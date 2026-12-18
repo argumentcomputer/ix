@@ -1005,13 +1005,24 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let m03Exe := w / "in3.m03.exe"
   let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "--exe", m03Exe.toString]
   expectEq a code 0 s!"IN3 --nat-cells Mode 0x03 compile: exit code ({msg})"
-  expect a (has msg "mode 0x03" && has msg "certification: grounded")
+  expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing")
     s!"IN3 --nat-cells Mode 0x03 compile output: {msg}"
   let (code, msg) ← cliCapture t ["verify-exe", m03Exe.toString, "--nat-cells"]
   expectEq a code 0 s!"IN3 --nat-cells Mode 0x03 verify-exe: exit code ({msg})"
-  expect a (has msg "mode 0x03" && has msg "certification: grounded")
+  expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing")
     s!"IN3 --nat-cells Mode 0x03 verify-exe output: {msg}"
+  -- Auto-dispatch without `--nat-cells` also verifies Mode `0x03` executables seamlessly.
+  let (code, msg) ← cliCapture t ["verify-exe", m03Exe.toString]
+  expectEq a code 0 s!"IN3 auto-dispatch Mode 0x03 verify-exe: exit code ({msg})"
+  expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing")
+    s!"IN3 auto-dispatch Mode 0x03 verify-exe output: {msg}"
   let m03Bytes ← IO.FS.readBinFile m03Exe
+  -- Mode disjointness: stdin Mode `0x03` verifier refuses a plain-argv Mode `0x03` executable.
+  match Exe.Cert.verifyCellsExeBytesGroundedBytes m03Bytes with
+  | .ok _ => expect a false "verifyCellsExeBytesGroundedBytes accepted plain-argv Mode 0x03 ELF"
+  | .error e =>
+    expect a (e.code == "exe.cert.mode")
+      s!"Mode 0x03 plain-argv refused by stdin verifier: expected exe.cert.mode, got {e.code}: {e.message}"
   match Exe.Cert.verifyCellsExeBytesGrounded m03Bytes, X86.Exe.Cert.extractTrailer m03Bytes with
   | .error e, _ => expect a false s!"verifyCellsExeBytesGrounded IN3: {e.render}"
   | _, .error e => expect a false s!"IN3 Mode 0x03 extractTrailer: {e.render}"
@@ -1025,6 +1036,16 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
       | some claim =>
         expect a (claim.policy == Exe.Cert.cellsGroundedPolicy)
           s!"IN3 Mode 0x03 claim policy is {repr claim.policy}"
+        -- Unpinned `roleTable = none` in Mode `0x03` claim must be refused (`exe.cert.claim`).
+        let noRolePayload := { payload with claimBytes := ({ claim with roleTable := none }).toClaimBytes }
+        match Exe.Cert.attachCellsGroundedTrailer coreBytes noRolePayload with
+        | .error e => expect a false s!"attach noRolePayload: {e.render}"
+        | .ok noRoleExe =>
+          match Exe.Cert.verifyCellsExeBytesGrounded noRoleExe with
+          | .ok _ => expect a false "Mode 0x03 accepted claim with roleTable = none"
+          | .error e =>
+            expect a (e.code == "exe.cert.claim")
+              s!"Mode 0x03 noRole: expected exe.cert.claim, got {e.code}: {e.message}"
         -- Non-plainRc policy in Mode 0x03 claim must be refused (`exe.cert.claim`).
         for badPol in [CompilePolicy.zeroRc, CompilePolicy.immortal] do
           let badPayload := { payload with claimBytes := ({ claim with policy := badPol }).toClaimBytes }

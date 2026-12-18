@@ -1817,7 +1817,7 @@ private theorem toRecheckArtifactBytes_allFields {c : Recheck.RcReplay.Cert}
         subst h
         exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem finishStdinShippedPath {claim : Claim} {envBytes exe payloadBytes : ByteArray}
+theorem finishStdinShippedPath {claim : Claim} {envBytes exe payloadBytes : ByteArray}
     {addrs : BytesAddrs} {ids : Exe.ByteArrayIds} {sc : SrcShape.Cert}
     {dBa : Nat} {root : CId} {res : FoTy}
     {acc : EnvReading} {inpExe : X86.Exe.Input}

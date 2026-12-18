@@ -381,4 +381,16 @@ theorem neverTraps_of_verifyExeBytesGroundedBytes {bytes : ByteArray}
   cases hids'
   exact hno
 
+/-- **Soundness of the two-kernel trap-free `Nat` library check.** -/
+theorem groundNatEntriesTB_sound {k k' : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {E : List (Lam.Prim × CId × CId)} {thm : Ixon.Address}
+    (h : groundNatEntriesTB k k' src ann E thm = .ok ())
+    (V : Type u) [Ix.Kernel.SetTheory V] :
+    groundNatEntries k src ann E = .ok () ∧
+    ∀ op e thmE, (op, e, thmE) ∈ E →
+      ∀ ns : List Nat, ns.length = op.arity →
+        ∀ fuel, IxCC.Src.run src fuel e (ns.map Value.lit) ≠ .trap := by
+  obtain ⟨h1, h2⟩ := groundNatEntriesTB_natEntries h
+  exact ⟨h1, groundNatEntriesT_noTrap h2 V⟩
+
 end IxCC.Correct

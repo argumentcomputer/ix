@@ -76,7 +76,7 @@ def buildCellsExeBytes (art : CellsArtifact) (layout : X86.Exe.Layout) : Except 
 
 /-! ## Front-end production from a raw `Src.Program` -/
 
-private def produceCellsFirFromProgram (cfg : Config) (P : Src.Program)
+def produceCellsFirFromProgram (cfg : Config) (P : Src.Program)
     (tableCert? : Option Src.Table.TableCert := none)
     (ann? : Option Src.Relevance.Ann := none)
     (splitUserRoots? : Option Nat := none) : Except Err ProducedFir := do
@@ -115,13 +115,14 @@ private def produceCellsFirFromProgram (cfg : Config) (P : Src.Program)
 
 /-! ## Shared counted-cells ownership & lowering production -/
 
-private structure ProducedCellsLowered where
+structure ProducedCellsLowered where
   ownP : Own.Plain.Certificate.Proposal
+  admittedOwn : Own.Plain.Program
   cfg : Cfg.Rc.Program
   slow : Rt.NatCells.NatSlow
   lowered : Cfg.Rc.Public.Lowered
 
-private def produceCellsLowered (cfg : Config) (front : ProducedFir)
+def produceCellsLowered (cfg : Config) (front : ProducedFir)
     (natLibEntries : List NatLib.Entry) (nUser : Nat)
     (diags : List (Option Lam.Prim × String)) (ll : Rt.Rc.Array.ListLayout) :
     Except Err ProducedCellsLowered := do
@@ -149,7 +150,7 @@ private def produceCellsLowered (cfg : Config) (front : ProducedFir)
       candidate admittedOwn.borrows admittedOwn.uniqs ll (natCells := true)
       (slow := slow)).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
-  pure { ownP, cfg := candidate, slow, lowered }
+  pure { ownP, admittedOwn, cfg := candidate, slow, lowered }
 
 /-! ## Finish producers from `ProducedFir` -/
 

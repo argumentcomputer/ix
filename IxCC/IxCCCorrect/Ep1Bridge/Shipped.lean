@@ -1,5 +1,6 @@
 import IxCCCorrect.Ep1Bridge
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.CellsGroundedBytesSound
 
 /-!
 # Route D on the shipped stdin ELF
@@ -262,5 +263,192 @@ theorem verify_sound {pins : Pins} {exe bin thm : ByteArray} {eqs : Option ByteA
   change [35, 49, 10] = vg.abi.render (.node 1 [])
   simp only [Abi.render, Abi.resultKind, hres]
   rfl
+
+/-! ## Mode `0x03` Counted-Cells `--stdin` Route D Verifier & Unified Entry Point -/
+
+/-- Untrusted discovery for a Mode `0x03` counted-cells `--stdin` artifact (`checkCells`
+revalidates every field). -/
+private def discoverCells (vg : Exe.Cert.VerifiedCellsExeGroundedBytes) (r t : EnvReading) :
+    Option Witness := do
+  let role ← vg.claim.roleTable
+  let .stdinBytes bytes := vg.abi.convention | none
+  let .enum [aF, aT] := vg.abi.result | none
+  let baMk ← r.keyAt bytes.byteArrayMk
+  let arrMk ← r.keyAt bytes.arrayMk
+  let listNil ← r.keyAt bytes.listNil
+  let listCons ← r.keyAt bytes.listCons
+  let u8Ind ← r.keyAt bytes.uint8
+  let u8OfNat ← r.keyAt bytes.uint8OfNat
+  let ba ← t.kenv.find? baMk
+  let arr ← t.kenv.find? arrMk
+  let .forallE (.app (.const arrInd _) _) (.const baInd _) _ := ba.toConstantVal.type | none
+  let .forallE _ (.forallE (.app (.const listInd _) _) _ _) _ := arr.toConstantVal.type | none
+  let bk := { baInd, baMk, arrInd, arrMk, listInd, listNil, listCons, u8Ind, u8OfNat : BytesKeys }
+  pure { role, bytes, aF, aT, bk }
+
+private def checkCells (pins : Pins) (vg : Exe.Cert.VerifiedCellsExeGroundedBytes) (i : Inputs)
+    (d : Witness) : Bool :=
+  decide (vg.claim.target = pins.target) &&
+  decide (vg.claim.env = pins.env) &&
+  decide (vg.claim.roleTable = some d.role) &&
+  decide (vg.abi.convention = .stdinBytes d.bytes) &&
+  decide (vg.abi.result = .enum [d.aF, d.aT]) &&
+  decide (i.r.keyAt d.aF = some boolFalseName) &&
+  decide (i.r.keyAt d.aT = some boolTrueName) &&
+  bytesHeldB d.bytes i.r &&
+  bytesKeysStoredB i.t.kenv d.bk &&
+  bytesKeysMatchB d.bytes i.r.keyAt d.bk &&
+  decide (i.argK = d.bk.baInd)
+
+/-- Result of checking a Mode `0x03` counted-cells stdin ELF, its committed closure, and the
+pinned theorem closure. -/
+structure CheckedCells extends Inputs where
+  vg : Exe.Cert.VerifiedCellsExeGroundedBytes
+  d : Witness
+
+/-- Run the Mode `0x03` counted-cells stdin verifier and IxCK and decide all Route D premises. -/
+def verifyCells (pins : Pins) (exe bin thm : ByteArray) (eqs : Option ByteArray)
+    (limits theoremLimits : Admission.Limits)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Option CheckedCells := do
+  let vg ← (Exe.Cert.verifyCellsExeBytesGroundedBytes exe (some bin) eqs limits ll).toOption
+  let i ← verifyClosures pins bin thm limits theoremLimits
+  let d ← discoverCells vg i.r i.t
+  guard (checkCells pins vg i d)
+  pure ⟨i, vg, d⟩
+
+/-- **Route D soundness for Mode `0x03` counted-cells `--stdin` executables**: identical
+end-to-end theorem conclusion to `verify_sound`, transferring exit `0` + `#1\n` on the shipped
+Mode `0x03` ELF directly to the pinned theorem's conclusion on the consumed stdin bytes. -/
+theorem verifyCells_sound (V₀ : Type w) [SetTheory V₀] {pins : Pins} {exe bin thm : ByteArray}
+    {eqs : Option ByteArray} {limits theoremLimits : Admission.Limits}
+    {ll : Rt.Rc.Array.ListLayout} {out : CheckedCells}
+    (h : verifyCells pins exe bin thm eqs limits theoremLimits ll = some out) :
+    let claim := cellsGroundedStdinClaim out.vg out.d.role limits
+    Ixon.Address.blake3Pure thm = pins.theoremDigest ∧
+    claim.target = pins.target ∧ claim.env = pins.env ∧
+    (∃ env acc, decodeTheorem theoremLimits thm = .ok env ∧
+      Src.KernelFront.accept env theoremLimits = .ok acc ∧ out.t = EnvReading.ofAccepted acc) ∧
+    out.t.keyAt pins.spec = some out.specK ∧
+    out.t.kenv.find? out.specK = some (.thmInfo out.cv out.pf) ∧
+    out.cv.type = out.statement ∧ out.argK = out.d.bk.baInd ∧
+    ReadsClaim claim bin out.r ∧ LayoutIs claim exe ∧ Tier2 claim exe ∧
+    HasModel.{w} out.t.kenv ∧
+    ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ → ∀ σ, FileTrace exe s₀ σ →
+      exitStatus σ = some 0 → stdout σ = [35, 49, 10] →
+      args = [] ∧ EndOfInput σ ∧ ∃ arg, bytesTerm out.d.bytes out.r.keyAt (stdin σ) = some arg ∧
+        ∀ (V : Type w) [SetTheory V] (N : Model V out.t.kenv) (φ : LevelParam → Nat)
+          (ρ : BVarIdx → V), ∃ X S z, Denotes N.cval out.t.kenv φ ρ arg X ∧
+            Denotes N.cval out.t.kenv φ (push pt (push X ρ)) out.body S ∧ z ∈ˢ S := by
+  simp only [verifyCells, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq, guard] at h
+  obtain ⟨vg, hv, i, hi, d, _, _, hc, rfl⟩ := h
+  split at hc
+  case isFalse => cases hc
+  rename_i checks
+  simp only [checkCells, Bool.and_eq_true, decide_eq_true_eq, and_assoc] at checks
+  obtain ⟨htarget, henv, hrole, hconv, hres, _, ht, hbytes, hst, hm, harg⟩ := checks
+  obtain ⟨hpin, ⟨env, hd, _, hr⟩, hacc, hf, hheldF, hheldT, hsub, hrec,
+    hspec, hT, hty, hmodel⟩ := verifyClosures_sound.{w} hi
+  obtain ⟨bin', bytes, r', hb, hconv', hread, hlay, h1, h2⟩ :=
+    correctCellsGroundedShippedStdin_reading V₀ (ok_of_some hv) hrole
+  have heq := hb bin rfl
+  subst bin'
+  have hbytesEq := Convention.stdinBytes.inj (hconv'.symm.trans hconv)
+  subst bytes
+  have hreadCopy := hread
+  obtain ⟨env', hd', _, _, hr'⟩ := hreadCopy
+  have henvEq := Except.ok.inj (hd'.symm.trans hd)
+  subst env'
+  have hrEq := Except.ok.inj (hr'.symm.trans hr)
+  subst r'
+  refine ⟨hpin, htarget, henv, hacc, hspec, hT, hty, harg, hread, hlay, h2, ?_⟩
+  rw [← htarget] at hf
+  unfold Inputs.statement at hty
+  rw [harg] at hty
+  have hbridge := endToEnd_bytes_of.{w} h1 hread hres hsub hmodel hf ht hheldF hheldT
+    (bytesHeld_of_B hbytes) hrec (List.mem_of_find?_eq_some hT) hty
+    (bytesArg_of_stored.{w} hst hm)
+  refine ⟨hbridge.1, fun args ha s hl σ hσ hex hout =>
+    hbridge.2 args ha s hl σ hσ hex (hout.trans ?_)⟩
+  change [35, 49, 10] = vg.abi.render (.node 1 [])
+  simp only [Abi.render, Abi.resultKind, hres]
+  rfl
+
+/-- Unified Route D result covering BOTH legacy Mode `0x01`/`0x02` (`Checked`) and unified
+Mode `0x03` counted-cells (`CheckedCells`) stdin ELFs. -/
+inductive CheckedUnified where
+  | legacy (c : Checked)
+  | cells (c : CheckedCells)
+
+/-- Underlying Route D `Inputs` of a `CheckedUnified` witness. -/
+def CheckedUnified.inputs : CheckedUnified → Inputs
+  | .legacy c => c.toInputs
+  | .cells c => c.toInputs
+
+/-- Underlying byte-ABI `Witness` of a `CheckedUnified` witness. -/
+def CheckedUnified.d : CheckedUnified → Witness
+  | .legacy c => c.d
+  | .cells c => c.d
+
+/-- Public `Claim` verified by a `CheckedUnified` witness. -/
+def CheckedUnified.claim (out : CheckedUnified) (limits : Admission.Limits) : Claim :=
+  match out with
+  | .legacy c => shippedStdinClaim c.vg c.d.role limits
+  | .cells c => cellsGroundedStdinClaim c.vg c.d.role limits
+
+/-- **Unified Route D verifier** covering all shipped `.ix.cert` stdin ELF modes: dispatches
+Mode `0x03` (`modeCellsGrounded`) executables to `verifyCells`, and Mode `0x01`/`0x02`
+executables to `verify`. -/
+def verifyUnified (pins : Pins) (exe bin thm : ByteArray) (eqs : Option ByteArray)
+    (limits theoremLimits : Admission.Limits)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Option CheckedUnified :=
+  match Exe.Cert.peekCellsGroundedPayload? exe with
+  | some _ => (verifyCells pins exe bin thm eqs limits theoremLimits ll).map .cells
+  | none => (verify pins exe bin thm eqs limits theoremLimits).map .legacy
+
+/-- **Unified Route D soundness theorem** covering Mode `0x01`, Mode `0x02`, and Mode `0x03`
+shipped stdin ELFs under one conclusion. -/
+theorem verifyUnified_sound (V₀ : Type w) [SetTheory V₀] {pins : Pins} {exe bin thm : ByteArray}
+    {eqs : Option ByteArray} {limits theoremLimits : Admission.Limits}
+    {ll : Rt.Rc.Array.ListLayout} {out : CheckedUnified}
+    (h : verifyUnified pins exe bin thm eqs limits theoremLimits ll = some out) :
+    let claim := out.claim limits
+    let i := out.inputs
+    let d := out.d
+    Ixon.Address.blake3Pure thm = pins.theoremDigest ∧
+    claim.target = pins.target ∧ claim.env = pins.env ∧
+    (∃ env acc, decodeTheorem theoremLimits thm = .ok env ∧
+      Src.KernelFront.accept env theoremLimits = .ok acc ∧ i.t = EnvReading.ofAccepted acc) ∧
+    i.t.keyAt pins.spec = some i.specK ∧
+    i.t.kenv.find? i.specK = some (.thmInfo i.cv i.pf) ∧
+    i.cv.type = i.statement ∧ i.argK = d.bk.baInd ∧
+    ReadsClaim claim bin i.r ∧ LayoutIs claim exe ∧ Tier2 claim exe ∧
+    HasModel.{w} i.t.kenv ∧
+    ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ → ∀ σ, FileTrace exe s₀ σ →
+      exitStatus σ = some 0 → stdout σ = [35, 49, 10] →
+      args = [] ∧ EndOfInput σ ∧ ∃ arg, bytesTerm d.bytes i.r.keyAt (stdin σ) = some arg ∧
+        ∀ (V : Type w) [SetTheory V] (N : Model V i.t.kenv) (φ : LevelParam → Nat)
+          (ρ : BVarIdx → V), ∃ X S z, Denotes N.cval i.t.kenv φ ρ arg X ∧
+            Denotes N.cval i.t.kenv φ (push pt (push X ρ)) i.body S ∧ z ∈ˢ S := by
+  unfold verifyUnified at h
+  cases hpeek : Exe.Cert.peekCellsGroundedPayload? exe with
+  | some p =>
+    rw [hpeek] at h
+    cases hv : verifyCells pins exe bin thm eqs limits theoremLimits ll with
+    | none => rw [hv] at h; cases h
+    | some c =>
+      rw [hv] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact verifyCells_sound V₀ hv
+  | none =>
+    rw [hpeek] at h
+    cases hv : verify pins exe bin thm eqs limits theoremLimits with
+    | none => rw [hv] at h; cases h
+    | some c =>
+      rw [hv] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact verify_sound.{w} hv
 
 end IxCC.Correct.Ep1Bridge

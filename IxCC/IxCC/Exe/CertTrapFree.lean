@@ -344,4 +344,26 @@ theorem trapFreeAStr_T {record : ByteArray} {thm : Ixon.Address} {inp : Recheck.
       rw [hR] at h
       exact ⟨k', h⟩
 
+/-- **The `Nat` library entries' grounding on `k`, trap-free on `k'`**: runs `groundNatEntries`
+on `k`, then `groundNatEntriesT` on `k'` with `ltKeysOf src thm`. -/
+def groundNatEntriesTB (k k' : Src.KernelFront.Kernel) (src : Src.Program)
+    (ann : Src.Relevance.Ann) (E : List (Lam.Prim × Src.CId × Src.CId))
+    (thm : Ixon.Address) : Except String Unit :=
+  match groundNatEntries k src ann E with
+  | .error e => .error e
+  | .ok () => groundNatEntriesT k' src ann E (ltKeysOf src thm)
+
+theorem groundNatEntriesTB_natEntries {k k' : Src.KernelFront.Kernel} {src : Src.Program}
+    {ann : Src.Relevance.Ann} {E : List (Lam.Prim × Src.CId × Src.CId)} {thm : Ixon.Address}
+    (h : groundNatEntriesTB k k' src ann E thm = .ok ()) :
+    groundNatEntries k src ann E = .ok () ∧
+    groundNatEntriesT k' src ann E (ltKeysOf src thm) = .ok () := by
+  unfold groundNatEntriesTB at h
+  cases h1 : groundNatEntries k src ann E with
+  | error e => rw [h1] at h; cases h
+  | ok u =>
+    cases u
+    rw [h1] at h
+    exact ⟨rfl, h⟩
+
 end IxCC.Correct

@@ -9,9 +9,9 @@ Self-contained `#guard` tests exercising:
    - `verify-exe --nat-cells` without `--closure` (self-contained Mode `0x03`), with
      `--expect-target`/`--expect-env`/`--isa`/`--stats`, and legacy `--closure`/`--cert`.
 2. Fail-closed option refusals (grounded without `--exe` or with `--no-embed-cert`, `--shape-only`,
-   `--machine`, `--stdin`, `--rc off`, `--cert-mode`, `check-cert` without `--cert`,
-   `verify-exe --nat-cells --cert` without `--closure` or with `--expect-target`, and unchanged
-   standard `verify-exe` validation).
+   `--machine`, `--stdin` without `--exe` on `compile`, `--rc off`, `--cert-mode`, `check-cert`
+   without `--cert`, `verify-exe --nat-cells --cert` without `--closure` or with `--expect-target`,
+   and unchanged standard `verify-exe` validation).
 3. Pure `cellsRouteOf?` + Mode `0x03` `CellsGroundedPayload.stripHeader?` dispatch, trailer
    round-trip, tamper rejection, and `CellsAsserts` certified compile-path enforcement. -/
 
@@ -83,6 +83,27 @@ private def zeroAddr64 : String :=
   fun o => o.natCells && o.effectiveCertLevel == .grounded && !o.opt &&
     o.isa == some .modern && o.embedCert
 
+-- Grounded and replay-only `--nat-cells --stdin` (`compile --exe` and `check-cert`).
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--exe", "foo", "--stdin"]
+  fun o => o.natCells && o.stdin && o.effectiveCertLevel == .grounded && o.embedCert
+
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--no-opt", "--exe", "foo", "--stdin"]
+  fun o => o.natCells && o.stdin && !o.opt && o.effectiveCertLevel == .grounded && o.embedCert
+
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--stdin", "--exe", "foo"]
+  fun o => o.natCells && o.stdin && o.effectiveCertLevel == .replayOnly && o.embedCert
+
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--stdin", "--exe", "foo", "--no-embed-cert"]
+  fun o => o.natCells && o.stdin && o.effectiveCertLevel == .replayOnly && !o.embedCert
+
+#guard parseCheck
+  ["check-cert", "foo.ixe", "--nat-cells", "--stdin", "--cert", "foo.cert"]
+  fun o => o.natCells && o.stdin && o.command == "check-cert" && o.cert == some "foo.cert"
+
 -- `check-cert --nat-cells --cert`.
 #guard parseCheck
   ["check-cert", "foo.ixe", "--nat-cells", "--cert", "foo.cert"]
@@ -126,7 +147,11 @@ private def zeroAddr64 : String :=
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--machine", "--exe", "foo"])
 #guard isErr (Cli.parse
-  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--stdin", "--exe", "foo"])
+  ["compile", "foo.ixe", "--nat-cells", "--stdin", "-o", "foo.o"])
+#guard isErr (Cli.parse
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--stdin", "--machine", "--exe", "foo"])
+#guard isErr (Cli.parse
+  ["verify-exe", "foo", "--nat-cells", "--stdin"])
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--rc", "off", "-o", "foo.o"])
 #guard isErr (Cli.parse
@@ -275,5 +300,18 @@ def checkCellsShapeDispatch : String :=
           else ""
 
 #guard checkCellsShapeDispatch == ""
+
+-- Mode `0x03` `isStdin` bit round-trip and `peekCellsGroundedPayload?` detection.
+#guard
+  let p : CellsGroundedPayload := {
+    isOpt := true, isaV3 := false, isStdin := true,
+    stack := 65536, region := 1048576, rootNames := ["entry"],
+    claimBytes := ByteArray.mk #[1, 2], certBytes := ByteArray.mk #[3],
+    envBytes := ByteArray.mk #[4], eqBytes := ByteArray.mk #[5],
+    shapeBytes := ByteArray.mk #[6]
+  }
+  match CellsGroundedPayload.decode p.encode with
+  | .ok p' => p' == p && p'.isStdin
+  | .error _ => false
 
 end IxCCTests.Cli.CellsCliTests

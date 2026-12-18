@@ -1,4 +1,6 @@
 import IxCCTests.Exe.Run
+import IxCCTests.IxonV3.Builder
+import IxCCTests.Recheck.Hostile
 import IxCC.Exe.Cert
 import IxCC.Check
 import IxCC.CompileClaim
@@ -345,6 +347,166 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
     runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AA" xorRcOptExe [] (ByteArray.mk #[0x41, 0x41]) 0 "#1\n" ""
     runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AB" xorRcOptExe [] (ByteArray.mk #[0x41, 0x42]) 0 "#0\n" ""
   out := out.push s!"xor_stdin_rc_opt_cert (stdin rc+opt mode 02 grounded): core {vcXorRc.verified.coreSize} B, total {xorRcOptBytes.size} B"
+
+  -- 3. Unified Mode `0x03` grounded counted-cells `--nat-cells --stdin` (`--opt` and `--no-opt`)
+  -- Negative control: raw `xor.ixe` calls `Nat.beq` without a checked `NatLib` entry, so
+  -- `--nat-cells --stdin` declines cleanly with `natlib.missing`.
+  let (cXorMissingOut, cXorMissing) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{stdinDir}/xor.ixe",
+     "--root", s!"entry={xorTarget}", "--nat-cells",
+     "--exe", (work / "xor_missing_m03").toString, "--stdin", "--embed-cert"])
+  expect a (cXorMissing == 1 && cXorMissingOut.contains "natlib.missing")
+    s!"negative control: xor.ixe without NatLib declines with natlib.missing (exit {cXorMissing}): {cXorMissingOut}"
+  -- Derive a `NatLib`-free `ByteArray → Bool` closure (`evenLenXor`, exercising `ByteArray.data`,
+  -- `Array.toList`, `xorList` / `UInt8.xor`, `List.rec`, and `Bool.rec`, returning `#1` iff stdin
+  -- byte length is even) inside `xor.ixe`'s role-bound kernel environment.
+  let xorRawBytes ← IO.FS.readBinFile s!"{stdinDir}/xor.ixe"
+  let xorEnv ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv xorRawBytes)
+  let some xorAddr := IxCC.Ixon.Address.fromString xorTarget
+    | throw (IO.userError "bad xorTarget hex")
+  let some xorRawConst := xorEnv.consts[xorAddr]?
+    | throw (IO.userError "xorTarget missing from xor.ixe")
+  let xorConst ← IO.ofExcept (IxCC.Ixon.V3.decodeConstant xorRawConst)
+  let xorInp ← IO.ofExcept ((Recheck.ingressAuto xorRawBytes [s!"entry={xorTarget}"]).mapError (·.render))
+  let xp := xorInp.program
+  let some trueC := xp.known.boolTrue | throw (IO.userError "xor.ixe missing Bool.true")
+  let some falseC := xp.known.boolFalse | throw (IO.userError "xor.ixe missing Bool.false")
+  let some listNil := xp.known.listNil | throw (IO.userError "xor.ixe missing List.nil")
+  let some listCons := xp.known.listCons | throw (IO.userError "xor.ixe missing List.cons")
+  let some listC := (match xp.decl? listNil with | some (.ctor _ _ ind _ _ _ _) => some ind | _ => none)
+    | throw (IO.userError "xor.ixe missing List inductive")
+  let mut listRecAddr? : Option IxCC.Ixon.Address := none
+  let mut boolRecAddr? : Option IxCC.Ixon.Address := none
+  for i in [:xp.size] do
+    match xp.decl? i with
+    | some (.recr _ _ 2 _ _ _ _ _ rules _) =>
+      if rules.length == 2 && rules[0]?.map (·.ctor) == some listNil then
+        listRecAddr? := some (xp.addr i)
+    | some (.recr _ _ 1 _ _ _ _ _ rules _) =>
+      if rules.length == 2 && rules[0]?.map (·.ctor) == some falseC then
+        boolRecAddr? := some (xp.addr i)
+    | _ => pure ()
+  let some listRecAddr := listRecAddr? | throw (IO.userError "xor.ixe missing List.rec")
+  let some boolRecAddr := boolRecAddr? | throw (IO.userError "xor.ixe missing Bool.rec")
+  let m03Refs := xorConst.value.refs ++
+    #[listRecAddr, xp.addr listC, xp.addr trueC, xp.addr falseC, boolRecAddr, xp.addr listCons]
+  let m03Univs := xorConst.value.univs ++ #[.succ .zero]
+  let u1Idx := UInt64.ofNat xorConst.value.univs.size
+  let listU8 : IxCC.Ixon.V3.Expr := .app (.ref 13 #[0]) (.share 0)
+  let bytesList : IxCC.Ixon.V3.Expr := .app (.app (.ref 8 #[0]) (.share 0)) (.app (.ref 2 #[]) (.var 0))
+  let xorU8 : IxCC.Ixon.V3.Expr := .app (.app (.ref 10 #[]) bytesList) (.share 1)
+  let consList : IxCC.Ixon.V3.Expr := .app (.app (.app (.ref 17 #[0]) (.share 0)) xorU8) bytesList
+  let notBool (e : IxCC.Ixon.V3.Expr) : IxCC.Ixon.V3.Expr :=
+    .app (.app (.app (.app (.ref 16 #[u1Idx]) (.lam (.ref 5 #[]) (.ref 5 #[]))) (.ref 14 #[])) (.ref 15 #[])) e
+  let m03Body : IxCC.Ixon.V3.Expr :=
+    .app (.app (.app (.app (.app (.ref 12 #[u1Idx, 0]) (.share 0))
+      (.lam listU8 (.ref 5 #[])))
+      (.ref 15 #[]))
+      (.lam (.share 0) (.lam listU8 (.lam (.ref 5 #[]) (notBool (.var 0))))))
+      consList
+  let m03Const : IxCC.Ixon.V3.Constant :=
+    { xorConst.value with
+      info := .defn {
+        kind := .defn, safety := .safe, asserts := {}, lvls := 0,
+        typ := .all (.ref 4 #[]) (.ref 5 #[]),
+        value := .lam (.ref 4 #[]) m03Body }
+      refs := m03Refs, univs := m03Univs, binders := #[] }
+  let (m03Env, m03RootAddr) := IxCCTests.IxonV3.Builder.store xorEnv m03Const
+  let m03Target := m03RootAddr.toHex
+  let xorM03Ixe := work / "xor_m03.ixe"
+  IO.FS.writeBinFile xorM03Ixe (IxCCTests.Recheck.Hostile.bytes m03Env)
+
+  let xorM03Exe := work / "xor_stdin_m03_cert"
+  let xorM03CertFile := work / "xor_stdin_m03.cert"
+  let (cXorM03Out, cXorM03) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", xorM03Ixe.toString,
+     "--root", s!"entry={m03Target}", "--nat-cells",
+     "--exe", xorM03Exe.toString, "--stdin", "--embed-cert",
+     "--emit-cert", xorM03CertFile.toString])
+  expectEq a cXorM03 0 s!"default grounded ixcc compile --nat-cells --stdin (evenLenXor): {cXorM03Out}"
+  expect a (cXorM03Out.contains "mode 0x03" && cXorM03Out.contains "certification: grounded" &&
+    !cXorM03Out.contains "trap-allowing")
+    s!"Mode 0x03 --nat-cells --stdin compile output should be unconditionally grounded: {cXorM03Out}"
+  let (ccXorM03Out, ccXorM03) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["check-cert", xorM03Ixe.toString,
+     "--root", s!"entry={m03Target}", "--nat-cells", "--stdin", "--cert", xorM03CertFile.toString])
+  expectEq a ccXorM03 0 s!"ixcc check-cert --nat-cells --stdin (evenLenXor): {ccXorM03Out}"
+  -- Negative control: `check-cert --nat-cells` without `--stdin` must reject a `--stdin` cells cert
+  let (_, ccXorM03NoStdin) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["check-cert", xorM03Ixe.toString,
+     "--root", s!"entry={m03Target}", "--nat-cells", "--cert", xorM03CertFile.toString])
+  expect a (ccXorM03NoStdin != 0)
+    "negative control: ixcc check-cert --nat-cells without --stdin refuses --stdin cells cert"
+  -- `--no-opt` Mode `0x03` `--nat-cells --stdin`
+  let xorM03UnoptExe := work / "xor_stdin_m03_unopt_cert"
+  let (cXorM03UnoptOut, cXorM03Unopt) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", xorM03Ixe.toString,
+     "--root", s!"entry={m03Target}", "--nat-cells", "--no-opt",
+     "--exe", xorM03UnoptExe.toString, "--stdin", "--embed-cert"])
+  expectEq a cXorM03Unopt 0 s!"ixcc compile --nat-cells --no-opt --stdin (evenLenXor): {cXorM03UnoptOut}"
+  let xorM03Bytes ← IO.FS.readBinFile xorM03Exe
+  let vgXorM03 ← match Exe.Cert.verifyCellsExeBytesGroundedBytes xorM03Bytes with
+    | .ok vg => pure vg
+    | .error e => throw (IO.userError s!"verifyCellsExeBytesGroundedBytes (evenLenXor): {e.render}")
+  expect a (vgXorM03.isOpt && vgXorM03.claim.roleTable.isSome &&
+    (vgXorM03.abi.convention matches .stdinBytes _))
+    "evenLenXor Mode 0x03 stdin verified as cells-opt with stdinBytes ABI and non-empty roleTable"
+  -- Negative control: plain-argv Mode `0x03` verifier must refuse an `isStdin = true` ELF
+  match Exe.Cert.verifyCellsExeBytesGrounded xorM03Bytes with
+  | .ok _ => expect a false "verifyCellsExeBytesGrounded accepted Mode 0x03 stdin ELF"
+  | .error e =>
+    expect a (e.code == "exe.cert.mode")
+      s!"Mode 0x03 stdin refused by plain-argv verifier: expected exe.cert.mode, got {e.code}"
+  -- Negative control: tampered core byte rejected by `verifyCellsExeBytesGroundedBytes`
+  let badXorM03Bytes := xorM03Bytes.set! 16 (xorM03Bytes.get! 16 ^^^ 0xff)
+  expect a (!(Exe.Cert.verifyCellsExeBytesGroundedBytes badXorM03Bytes).isOk)
+    "tamper control: flipping a core byte in evenLenXor Mode 0x03 stdin refused"
+  -- Negative control: unpinned `roleTable = none` claim rejected by `verifyCellsExeBytesGroundedBytes`
+  match X86.Exe.Cert.extractTrailer xorM03Bytes with
+  | .error e => expect a false s!"evenLenXor Mode 0x03 extractTrailer: {e.render}"
+  | .ok (_, m03PayloadBytes) =>
+    match Exe.Cert.CellsGroundedPayload.decode m03PayloadBytes with
+    | .error e => expect a false s!"evenLenXor Mode 0x03 decode payload: {e.render}"
+    | .ok m03Payload =>
+      let coreM03 ← IO.ofExcept ((Recheck.RcReplay.buildCellsBytesExeBytes vgXorM03.art vgXorM03.layout).mapError (·.render))
+      let badRolePayload := { m03Payload with claimBytes := ({ vgXorM03.claim with roleTable := none }).toClaimBytes }
+      match Exe.Cert.attachCellsGroundedTrailer coreM03 badRolePayload with
+      | .error e => expect a false s!"attach badRolePayload: {e.render}"
+      | .ok badRoleExe =>
+        match Exe.Cert.verifyCellsExeBytesGroundedBytes badRoleExe with
+        | .ok _ => expect a false "verifyCellsExeBytesGroundedBytes accepted roleTable = none"
+        | .error e =>
+          expect a (e.code == "exe.cert.claim")
+            s!"Mode 0x03 stdin roleTable = none: expected exe.cert.claim, got {e.code}: {e.message}"
+  -- CLI `verify-exe` both WITH `--nat-cells` and via automatic Mode `0x03` dispatch WITHOUT `--nat-cells`
+  let (vcM03NcOut, vcM03Nc) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", xorM03Exe.toString, "--nat-cells",
+     "--expect-target", m03Target, "--expect-env", vgXorM03.claim.env.toHex, "--stats"])
+  expectEq a vcM03Nc 0 s!"ixcc verify-exe --nat-cells (evenLenXor Mode 0x03 stdin): {vcM03NcOut}"
+  expect a (vcM03NcOut.contains "mode 0x03" && vcM03NcOut.contains "stdin" &&
+    vcM03NcOut.contains "certification: grounded" && !vcM03NcOut.contains "trap-allowing" &&
+    vcM03NcOut.contains "ABI: stdin bytes")
+    s!"verify-exe --nat-cells Mode 0x03 stdin output check: {vcM03NcOut}"
+  let (vcM03AutoOut, vcM03Auto) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", xorM03Exe.toString])
+  expectEq a vcM03Auto 0 s!"ixcc verify-exe auto-dispatch (evenLenXor Mode 0x03 stdin): {vcM03AutoOut}"
+  expect a (vcM03AutoOut.contains "mode 0x03" && vcM03AutoOut.contains "certification: grounded" &&
+    !vcM03AutoOut.contains "trap-allowing")
+    s!"verify-exe auto-dispatch Mode 0x03 stdin output check: {vcM03AutoOut}"
+  let (_, vcM03Shape) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", xorM03Exe.toString, "--shape-only"])
+  expectEq a vcM03Shape 3 "verify-exe --shape-only refuses Mode 0x03 stdin executable"
+  if o.run then
+    runCheckedStdin a "xor_stdin_m03_cert empty" xorM03Exe [] ByteArray.empty 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_m03_cert 1-byte A" xorM03Exe [] (ByteArray.mk #[0x41]) 0 "#0\n" ""
+    runCheckedStdin a "xor_stdin_m03_cert 2-byte AA" xorM03Exe [] (ByteArray.mk #[0x41, 0x41]) 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_m03_cert 3-byte ABC" xorM03Exe [] (ByteArray.mk #[0x41, 0x42, 0x43]) 0 "#0\n" ""
+    runCheckedStdin a "xor_stdin_m03_cert 4-byte ABCD" xorM03Exe [] (ByteArray.mk #[0x41, 0x42, 0x43, 0x44]) 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_m03_cert wrong argc" xorM03Exe ["extra"] ByteArray.empty 2 ""
+      "ixcc: expected no arguments; the input is read from standard input\n"
+    runCheckedStdin a "xor_stdin_m03_unopt 2-byte AA" xorM03UnoptExe [] (ByteArray.mk #[0x41, 0x41]) 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_m03_unopt 3-byte ABC" xorM03UnoptExe [] (ByteArray.mk #[0x41, 0x42, 0x43]) 0 "#0\n" ""
+  out := out.push s!"xor_stdin_m03_cert (stdin --nat-cells mode 0x03 grounded): core {vgXorM03.coreSize} B, total {xorM03Bytes.size} B"
   return out
 
 /-- `bytes` with the format byte of its trailer's payload magic set to `v`. -/

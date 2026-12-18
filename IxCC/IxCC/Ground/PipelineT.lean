@@ -110,4 +110,23 @@ def groundShapeCheckStdinAT (k : Src.KernelFront.Kernel) (src : Program)
       | .ok () => .ok abi
       | .error e => .error e
 
+/-- **The `Nat` library entries' grounding check, trap-free**: `groundNatEntries` followed by
+`trapFreeGate` directly on `k.acc.env` over `natEntryClosure src E` (no `selEnv` retyping,
+matching `groundOkNatEntriesB`). No entry: nothing to check. -/
+def groundNatEntriesT (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Relevance.Ann)
+    (E : List (Lam.Prim × CId × CId)) (ltKeys : List (CId × Ixon.Address)) : Except String Unit :=
+  match E with
+  | [] => .ok ()
+  | _ :: _ =>
+    match groundNatEntries k src ann E with
+    | .error e => .error e
+    | .ok () =>
+      let κ := keyMap k.rd
+      let Sl := natEntryClosure src E
+      let key : Ixon.Address → Option KKey :=
+        fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
+      let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
+      let lt : CId → Option KKey := fun c => (ltKeys.lookup c).bind key
+      trapFreeGate src k.acc.env κ aux.ak aux.lo lt Sl
+
 end IxCC.Correct

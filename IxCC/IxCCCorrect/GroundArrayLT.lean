@@ -3,6 +3,7 @@ import IxCCCorrect.AdmitsKernel
 import IxCCGrounding.NoTrapL
 import IxCC.Ground.PipelineT
 import IxCCCorrect.GroundExt
+import IxCCCorrect.NatEntryRoot
 
 /-!
 # The array grounding never traps (`IxCCCorrect.GroundArrayLT`)
@@ -439,5 +440,148 @@ theorem groundShapeCheckStdinAT_noTrap {k : Src.KernelFront.Kernel} {src : Progr
   rw [← hslot, srcByteArray?_eq_byteArrayVal? hids] at hBa
   obtain ⟨M⟩ := acceptedEnv_model V k.acc
   exact hG.noTrap hS M hBa
+
+/-! ### `Nat` library entries -/
+
+private theorem groundCheckArrL_of_natEntry {p : Program} {env : KEnv} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {ann : Src.Relevance.Ann} {Sl : List CId} {aux : ArrayAuxKeys}
+    (h : groundCheckBigNatCoreL p env κ lpsOf ann Sl (natEntryArrLimbB aux) = true) :
+    groundCheckArrL p env κ lpsOf ann Sl aux = true := by
+  unfold groundCheckBigNatCoreL natEntryArrLimbB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hparts, hlt⟩, ⟨harr, hnl⟩⟩, hpu⟩ := h
+  unfold groundCheckArrL checkPartsArrL
+  simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_eq_true, Bool.and_true]
+  exact ⟨⟨hparts, harr, hnl, hlt⟩, hpu⟩
+
+private theorem optOkInCtorPB_of_optOkInPB {p : Program} {ann : Src.Relevance.Ann}
+    {Inst : List (CId × Levels)} {oc : Option CId} {ls : Levels}
+    (h : optOkInPB p ann Inst oc ls = true) :
+    optOkInCtorPB p ann Inst oc ls = true := by
+  cases oc with
+  | none => rfl
+  | some c =>
+    simp only [optOkInPB] at h
+    simp [optOkInCtorPB, okInCtorPB, h]
+
+private theorem arrOkCtorPB_of_bigNatOkPB {p : Program} {ann : Src.Relevance.Ann}
+    {Inst : List (CId × Levels)} (h : bigNatOkPB p ann Inst = true) :
+    arrOkCtorPB p ann Inst = true := by
+  unfold bigNatOkPB at h
+  simp only [Bool.and_eq_true] at h
+  unfold arrOkCtorPB
+  simp only [Bool.and_eq_true]
+  exact ⟨⟨optOkInCtorPB_of_optOkInPB h.1.1.1, optOkInCtorPB_of_optOkInPB h.1.1.2⟩,
+    optOkInCtorPB_of_optOkInPB h.1.2⟩
+
+/-- **Every accepted `Nat` library entry never traps**: when `groundNatEntriesT` accepts, each
+entry `(op, e, thm) ∈ E` evaluated on `op.arity` `Nat` literals never traps at any clock, in every
+set theory. -/
+theorem groundNatEntriesT_noTrap {k : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {E : List (Lam.Prim × CId × CId)}
+    {ltKeys : List (CId × Ixon.Address)}
+    (h : groundNatEntriesT k src ann E ltKeys = .ok ())
+    (V : Type u) [Ix.Kernel.SetTheory V] :
+    ∀ op e thm, (op, e, thm) ∈ E →
+      ∀ ns : List Nat, ns.length = op.arity →
+        ∀ fuel, IxCC.Src.run src fuel e (ns.map Value.lit) ≠ .trap := by
+  cases E with
+  | nil => intro _ _ _ hm; cases hm
+  | cons x xs =>
+    unfold groundNatEntriesT at h
+    cases hg : groundNatEntries k src ann (x :: xs) with
+    | error err => rw [hg] at h; cases h
+    | ok u =>
+      cases u
+      rw [hg] at h
+      obtain ⟨hl, hlt, hrec, hcase⟩ := trapFreeGate_ok h
+      have hok : groundOkNatEntriesB src ann (x :: xs) (keyMap k.rd)
+          (lpsMap k.acc.env (keyMap k.rd)) (natEntryClosure src (x :: xs)) k.acc.env
+          ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD [])
+          ((arrayAuxOfEnv? k.acc.env
+            (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption)).getD
+            arrayAuxDummy) = true := by
+        simp only [groundNatEntries] at hg
+        by_cases hb : budgetB src k.acc.env (keyMap k.rd) (natEntryClosure src (x :: xs)) = true
+        · simp only [hb, ↓reduceIte] at hg
+          by_cases hok' : groundOkNatEntriesB src ann (x :: xs) (keyMap k.rd)
+              (lpsMap k.acc.env (keyMap k.rd)) (natEntryClosure src (x :: xs)) k.acc.env
+              ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD [])
+              ((arrayAuxOfEnv? k.acc.env
+                (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption)).getD
+                arrayAuxDummy) = true
+          · exact hok'
+          · simp only [hok', Bool.false_eq_true, ↓reduceIte] at hg
+            cases hg
+        · simp only [hb, Bool.false_eq_true, ↓reduceIte] at hg
+          cases hg
+      let κ := keyMap k.rd
+      let Sl := natEntryClosure src (x :: xs)
+      let lpsOf := lpsMap k.acc.env κ
+      let Inst := (instWalk src ((x :: xs).map (·.2.1)) instFuel).getD []
+      let key : Ixon.Address → Option KKey :=
+        fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
+      let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
+      obtain ⟨hchk, hnc, hld, hinst, hhr, hbok, -, -, -, -, hent⟩ :=
+        groundOkNatEntriesB_sound hok
+      have hArrL := groundCheckArrL_of_natEntry hchk
+      have hArrOk := arrOkCtorPB_of_bigNatOkPB hbok
+      obtain ⟨M⟩ := acceptedEnv_model V k.acc
+      obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
+      have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
+      let dummyLimb : LimbAuxKeys :=
+        { lk := { prodTy := natName, prodMk := natName, natLog2 := natName, boolToNat := natName,
+                  cond := natName },
+          kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
+          kLog2Thm := natName }
+      obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb hArrL
+      have hsans := sansKS_of_checkBigNatL hbn
+      obtain ⟨hfaith, hN, -, -⟩ :=
+        coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
+          (caseRecK_of_checkBigNatL hbn)
+      have H := fundHypsKS_of_groundCheckArrL_ctor (M := M) (strict := true) hArrL hnc hld hinst
+        hhr hArrOk (fun _ => hl)
+      have hO := trapOrigins_of_checkArrL (M := M) (Ok := OkInCtor src ann Inst) hLN.core hArrL
+        (arrayLt_of_check hlt) (emptyRecs_of_check hrec) (emptyCases_of_check hcase)
+      intro op e thm he ns hlen fuel
+      obtain ⟨-, hkind⟩ := natEntryOk_sound (hent _ he)
+      have hR : ∃ res, RootFacts src k.acc.env κ ann (· ∈ Sl) e
+          (List.replicate op.arity FoTy.nat) res := by
+        rcases hkind with ⟨-, hrc⟩ | ⟨D, -, hrc, -, -⟩
+        · exact ⟨.nat, rootFacts_of_check hrc⟩
+        · exact ⟨.enum D, rootFacts_of_check hrc⟩
+      obtain ⟨res, hrootF⟩ := hR
+      have hmem : e ∈ (x :: xs).map (·.2.1) := List.mem_map.mpr ⟨_, he, rfl⟩
+      have heInst : (e, ([] : Levels)) ∈ Inst := hseeds e hmem
+      have hOkE : OkInCtor src ann Inst e [] := ⟨hrootF.ok.1, .inl hrootF.ok, heInst⟩
+      let φ : LevelParam → Nat := fun _ => 0
+      let ρ : BVarIdx → V := fun _ => empty
+      obtain ⟨ci, hfr, hlr, htr⟩ := hrootF.stored
+      obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored e hrootF.mem
+      rw [hfr] at hf2
+      cases hf2
+      have hlv : LvAt φ (lpsOf e) [] := by
+        change LvAt φ (lpsMap k.acc.env (keyMap k.rd) e) []
+        rw [← hlps, hlr]
+        intro i q hq
+        simp at hq
+      have hF0 := natFacts M hN φ
+      have hchain : AppChain (M.cval (κ e) φ) (ns.map (litSet M φ)) := by
+        obtain ⟨TT, hTT, hmemT⟩ := mem_key M hfr φ ρ
+        rw [htr, ← hlen] at hTT
+        exact appChain_of_fits _ _ hTT hmemT (fits_nats M hF0 κ _ ns ρ) (by simp)
+          (fun b hb => by
+            simp only [List.mem_map] at hb
+            obtain ⟨_, _, rfl⟩ := hb
+            simp [regime])
+      unfold IxCC.Src.run
+      cases hec : IxCC.Src.evalConst src fuel [] e with
+      | ok f =>
+        have hrelf := (allPK H fuel).evalConst [] e f φ hec hrootF.mem hOkE hlv
+        exact (noTrapK H hO fuel).applyAll f _ _ _ hrelf (relSlots_lits hN φ ns) hchain
+      | trap => exact absurd hec (noTrap_const H hO hrootF.mem hOkE hlv fuel)
+      | timeout => simp
+      | resource _ => simp
+      | stuck => simp
 
 end IxCC.Correct

@@ -563,7 +563,8 @@ run_cmd do
       ``IxCC.Recheck.RcReplay.runUnified,
       ``IxCC.Recheck.RcReplay.runUnifiedBytes,
       ``IxCC.Recheck.OptReplay.runOpt, ``IxCC.Recheck.OptReplay.runOptRc,
-      ``IxCC.Recheck.OptReplay.runOptBytes, ``IxCC.Recheck.OptReplay.runOptRcBytes]
+      ``IxCC.Recheck.OptReplay.runOptBytes, ``IxCC.Recheck.OptReplay.runOptRcBytes,
+      ``IxCC.Recheck.RcReplay.runCellsBytes, ``IxCC.Recheck.RcReplay.runOptCellsBytes]
     #[`Init, `Std]
     recheckRulings
 
@@ -584,6 +585,8 @@ run_cmd do
       ``IxCC.Exe.Cert.verifyExeBytesShapedBytes,
       ``IxCC.Exe.Cert.verifyExeBytesGroundedBytes,
       ``IxCC.Exe.Cert.verifyExeBytesCertified,
+      ``IxCC.Exe.Cert.verifyCellsExeBytesGrounded,
+      ``IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes,
       ``IxCC.Compile.check,
       ``IxCC.Compile.build,
       ``IxCC.Compile.compile,

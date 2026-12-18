@@ -123,6 +123,9 @@ import IxCC.Recheck.Rc.Proof.CellsExeSound
 import IxCC.Recheck.Rc.Proof.CellsReplaySound
 import IxCC.Recheck.Codec.CellsCertRoundTrip
 import IxCC.Exe.Cert.Proof.CellsCheck
+import IxCC.Rt.Rc.Proof.LayListCells
+import IxCC.Recheck.Rc.Proof.CellsBytesSound
+import IxCC.Exe.Cells.BytesExe
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1920,3 +1923,21 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Exe.Cert.verifyCellsOptExeBytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyCellsOptExeBytes_sound
+
+/-- info: 'IxCC.Rt.Rc.Proof.bytesArrEntry_sim_fir_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Proof.bytesArrEntry_sim_fir_cells
+
+/-- info: 'IxCC.Rt.Rc.Proof.bytesListEntry_sim_fir_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Proof.bytesListEntry_sim_fir_cells
+
+/-- info: 'IxCC.Recheck.RcReplay.soundCellsBytes_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.soundCellsBytes_at
+
+/-- info: 'IxCC.Recheck.RcReplay.soundOptCellsBytes_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.soundOptCellsBytes_at
+
+/-- info: 'IxCC.Exe.Bytes.Cells.byte_exe_trailer_allT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.Cells.byte_exe_trailer_allT
+
+/-- info: 'IxCC.Exe.Bytes.Cells.byte_exe_opt_trailer_allT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.Cells.byte_exe_opt_trailer_allT

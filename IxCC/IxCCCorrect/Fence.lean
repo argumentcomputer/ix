@@ -48,6 +48,7 @@ import IxCCCorrect.CellsNatLibEqns
 import IxCCCorrect.CellsEndToEnd
 import IxCCCorrect.CellsShipped
 import IxCCCorrect.CellsGroundedSound
+import IxCCCorrect.CellsGroundedBytesSound
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -1528,3 +1529,30 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_shapeT
+
+/-- info: 'IxCC.Correct.groundNatEntriesT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundNatEntriesT_noTrap
+
+/-- info: 'IxCC.Correct.groundNatEntriesTB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundNatEntriesTB_sound
+
+/-- info: 'IxCC.Correct.cells_shipped_tier1_of_trailer_transferS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_shipped_tier1_of_trailer_transferS
+
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_unconditional
+
+/-- info: 'IxCC.Correct.verifyCellsExeBytesGroundedBytes_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsExeBytesGroundedBytes_noTrap
+
+/-- info: 'IxCC.Correct.correctCellsGroundedShippedStdin_reading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctCellsGroundedShippedStdin_reading
+
+/-- info: 'IxCC.Correct.correctCellsGroundedShippedStdin_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctCellsGroundedShippedStdin_unconditional
+
+/-- info: 'IxCC.Correct.Ep1Bridge.verifyCells_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verifyCells_sound
+
+/-- info: 'IxCC.Correct.Ep1Bridge.verifyUnified_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verifyUnified_sound

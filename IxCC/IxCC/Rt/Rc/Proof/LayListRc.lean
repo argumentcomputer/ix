@@ -528,7 +528,7 @@ private theorem step_pushTail_fail {p : Program} {s : Lir.State} {r : Sem.Resour
             cases he : evalArgs fr.env as >>= enter p g <;> simp [he] at hstep
           | trap => simp [hterm] at hstep
 
-private theorem reaches_frame_ok {p : Program} {s : Lir.State} {k : Nat}
+theorem reaches_frame_ok {p : Program} {s : Lir.State} {k : Nat}
     {vals : List Word} {mem' : Memory}
     (hr : Sem.Reaches (semStep p) s k (.ok (vals, mem'))) (hne : s.stack ≠ [])
     (caller : Frame) (tail : List Frame) {ρ' : Env}
@@ -573,7 +573,7 @@ private theorem reaches_frame_ok {p : Program} {s : Lir.State} {k : Nat}
     | timeout _ => intro hres; cases hres
   exact aux hr rfl hne
 
-private theorem reaches_frame_fail {p : Program} {s : Lir.State} {k : Nat} {r : Sem.Resource}
+theorem reaches_frame_fail {p : Program} {s : Lir.State} {k : Nat} {r : Sem.Resource}
     (hr : Sem.Reaches (semStep p) s k (.resource r)) (hne : s.stack ≠ []) (tail : List Frame) :
     Sem.Reaches (semStep p) { s with stack := s.stack ++ tail } k (.resource r) := by
   have aux : ∀ {s : Lir.State} {k : Nat} {res : Lir.Outcome},
@@ -606,7 +606,7 @@ private theorem reaches_frame_fail {p : Program} {s : Lir.State} {k : Nat} {r : 
 
 /-! ## Section 2: `X86.Exe.Bytes.layList` geometry & `ListAt` -/
 
-private theorem byteWord_odd (b : UInt8) : Cond.holds .tnz .w64 (byteWord b) 1 = true := by
+theorem byteWord_odd (b : UInt8) : Cond.holds .tnz .w64 (byteWord b) 1 = true := by
   have hlt : b.toNat < 256 := b.toNat_lt
   unfold byteWord Cond.holds
   have hnat : (UInt64.ofNat (2 * b.toNat + 1)).toNat = 2 * b.toNat + 1 :=
@@ -645,7 +645,7 @@ private theorem revCells_length (addr : Word) : ∀ n, (revCells addr n).length 
   | 0 => rfl
   | n + 1 => by simp [revCells, revCells_length addr n]
 
-private theorem revCells_mem {addr : Word} {n : Nat} {c : Word}
+theorem revCells_mem {addr : Word} {n : Nat} {c : Word}
     (hc : c ∈ revCells addr n) :
     ∃ i < n, c = addr + UInt64.ofNat (24 * i) := by
   induction n with
@@ -1027,21 +1027,21 @@ theorem layList_rc_init {D : Driver} {mem0 : Memory} {base limit : Word}
 
 /-! ## Section 3: Array-using (`hasArrPrim = true`) bridge (`bytesArrEntry_sim_fir`) -/
 
-private theorem incAll_odd {mem : Memory} :
+theorem incAll_odd {mem : Memory} :
     ∀ {xs : List Word}, (∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = true) → IncAll mem xs mem
   | [], _ => .nil mem
   | y :: _, hodd =>
     .cons (.inl ⟨hodd y List.mem_cons_self, rfl⟩)
       (incAll_odd fun z hz => hodd z (List.mem_cons_of_mem _ hz))
 
-private theorem countWords_odd_false {xs : List Word}
+theorem countWords_odd_false {xs : List Word}
     (hodd : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = true) (x : Nat) :
     ¬ CountWords xs x := by
   intro ⟨y, hy, hnot, _⟩
   rw [hodd y hy] at hnot
   cases hnot
 
-private theorem arrElemRel_byteWords (addresses : AddressMap) :
+theorem arrElemRel_byteWords (addresses : AddressMap) :
     ∀ bs : List UInt8,
       ListRel (arrElemRel addresses .boxed) (bs.map fun b => Own.RVal.lit (.nat b.toNat)) (bs.map byteWord)
   | [] => .nil
@@ -1351,7 +1351,7 @@ private theorem bytesArrEntry_step_call {prog' : Program} {entryFn rootFn wrapFn
 /-- Select `external` for a single-value root argument `[v]` so that
 `holdRoots external (selectOwnedVals b [v]) = fun l => refsIn l [v]`, matching both borrowed
 and owned calling conventions of `rootFn`. -/
-private theorem single_arg_ownership (b : List Bool) (v : Own.RVal) :
+theorem single_arg_ownership (b : List Bool) (v : Own.RVal) :
     let ext : Nat → Nat := if b.headD false then fun l => Own.Rc.refsIn l [v] else fun _ => 0
     Own.Rc.holdRoots ext (Own.Plain.selectOwnedVals b [v]) = (fun l => Own.Rc.refsIn l [v]) ∧
     (b.headD false = true →
@@ -2014,7 +2014,7 @@ private theorem listHeap_spec (nilInfo consInfo : Fir.CtorInfo) (hConsAr : consI
 `dynamicHeader 2 3 1 1` to `[c + 0]` of every cell `c ∈ revCells base bs.length`, preserving
 all bytes outside `⋃_{i < bs.length} [base + 24*i, base + 24*i + 8)`, and returning to
 block 3 in `bs.length` charges. -/
-private theorem stampList_star {p : Program} {entryFn rootFn : FunId} {sym : String}
+theorem stampList_star {p : Program} {entryFn rootFn : FunId} {sym : String}
     (hEntry : p.funcs[entryFn]? = some (bytesListEntry sym rootFn))
     {base : Word} (hAlign : base.toNat % 8 = 0) {ctx w0 : Word} :
     ∀ (bs : List UInt8) (cur : Word) (m : Memory) (e : Env),

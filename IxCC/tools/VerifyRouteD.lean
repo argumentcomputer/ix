@@ -39,7 +39,7 @@ def main (args : List String) : IO UInt32 := do
     return 5
   else
     let exeBytes ← IO.FS.readBinFile elf
-    let some _ := verify pins exeBytes binBytes thmBytes none Src.KernelFront.defaultLimits theoremLimits
+    let some _ := verifyUnified pins exeBytes binBytes thmBytes none Src.KernelFront.defaultLimits theoremLimits
       | IO.eprintln "Route D rejected the artifact, pins or theorem closure"
         return 3
     IO.println s!"ELF BLAKE3 {Ixon.Address.blake3Pure exeBytes}"
