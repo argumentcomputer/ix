@@ -184,12 +184,22 @@ def keepChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option
   | some (cand, s) => if checkFuncWf cand fi then some (cand, s) else none
   | none => none
 
+/-- Call summaries used by local optimization passes: skip whole-program `progSums`
+when the program has many or very large odd-entry dispatch candidates (e.g. large
+`--nat-cells` closures where `progSums` scans hundreds of functions per step). -/
+private def localSums (p : Program) : Array (Option CallSummary) :=
+  let cands := sumCandidates p
+  if cands.length ≤ 64 && cands.all fun (fi, _) =>
+      ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512 then
+    progSums p
+  else #[]
+
 /-- `runLocalAt` with its step. -/
 def localAtT (p : Program) (fi : FunId) : Program × Steps :=
   match p.funcs[fi]? with
   | none => (p, #[])
   | some F =>
-      match tierEntry fi F (progSums p) with
+      match tierEntry fi F (localSums p) with
       | (e, some (G, some pl)) =>
           match keepChecked p fi F G pl with
           | some (cand, s) => (cand, #[.tier { e with applied := true }, .step s])
@@ -293,7 +303,7 @@ def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
         if Fp == F || !checkFuncWf q1 fi || !(mergeJumpOnlyAtT q1 fi).2.isEmpty then seq ()
         else if isTrivialStub Fp then seq ()
         else
-          let sums := progSums p
+          let sums := localSums p
           let (G, pl?, t, tried) := optimizeFuncTier Fp sums
           let e : TierEntry := { fi, blocks := Fp.blocks.size, tier := t, tried }
           match pl? with
@@ -311,7 +321,7 @@ def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
                     let (b2, s4) := localAtT b1 fi
                     (b2, #[.tier e] ++ s3 ++ s4)
                   else
-                    let sums' := progSums q1'
+                    let sums' := localSums q1'
                     let ok := sums' == sums || checkFuncWithPlan Fp G pl sums'
                     match (if ok then keepChecked q1' fi Fp G pl else none) with
                     | some (cand, s) =>
@@ -392,15 +402,31 @@ def tailLoopPassT (fis : List FunId) (p : Program) : Program × Steps :=
     let (r, s) := tailLoopAtT q fi
     (r, acc ++ s)
 
-/-- `mergeJumpPassLoop` with its steps. -/
-def mergeJumpPassLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
-  | 0, _, p, acc => (p, acc)
-  | fuel + 1, doneFns, p, acc =>
-      match findNextMergeJumpFunc doneFns p with
-      | none => (p, acc)
-      | some fi =>
-          let (q, s) := mergeJumpAtT p fi
-          mergeJumpPassLoopT fuel (doneFns.insert fi) q (acc ++ s)
+private def findNextMergeJumpFuncFrom (doneFns : Src.NatSet) (p : Program) (start : Nat) :
+    Option FunId :=
+  let rec go (fi : Nat) : Option FunId :=
+    if h : fi < p.funcs.size then
+      if doneFns.contains fi then go (fi + 1)
+      else
+        let F := p.funcs[fi]
+        if F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome then some fi
+        else go (fi + 1)
+    else none
+  termination_by p.funcs.size - fi
+  go start
+
+/-- `mergeJumpPassLoop` with its steps (single linear scan over functions). -/
+def mergeJumpPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
+    Program × Steps :=
+  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
+    | 0, _, _, p, acc => (p, acc)
+    | fuel + 1, start, doneFns, p, acc =>
+        match findNextMergeJumpFuncFrom doneFns p start with
+        | none => (p, acc)
+        | some fi =>
+            let (q, s) := mergeJumpAtT p fi
+            go fuel (fi + 1) (doneFns.insert fi) q (acc ++ s)
+  go fuel 0 doneFns p acc
 
 /-- `sinkLoadFuncLoop` with its steps. -/
 def sinkLoadFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
@@ -426,15 +452,31 @@ def sinkLoadAtT (p : Program) (fi : FunId) : Program × Steps :=
     let (q2, s2) := mergeJumpOnlyAtT q1 fi
     if checkFuncWf q2 fi then (q2, s0 ++ s1 ++ s2) else (p, #[])
 
-/-- `sinkLoadPassLoop` with its steps. -/
-def sinkLoadPassLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
-  | 0, _, p, acc => (p, acc)
-  | fuel + 1, doneFns, p, acc =>
-      match findNextSinkLoadFunc doneFns p with
-      | none => (p, acc)
-      | some fi =>
-          let (q, s) := sinkLoadAtT p fi
-          sinkLoadPassLoopT fuel (doneFns.insert fi) q (acc ++ s)
+private def findNextSinkLoadFuncFrom (doneFns : Src.NatSet) (p : Program) (start : Nat) :
+    Option FunId :=
+  let rec go (fi : Nat) : Option FunId :=
+    if h : fi < p.funcs.size then
+      if doneFns.contains fi then go (fi + 1)
+      else
+        let F := p.funcs[fi]
+        if F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome then some fi
+        else go (fi + 1)
+    else none
+  termination_by p.funcs.size - fi
+  go start
+
+/-- `sinkLoadPassLoop` with its steps (single linear scan over functions). -/
+def sinkLoadPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
+    Program × Steps :=
+  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
+    | 0, _, _, p, acc => (p, acc)
+    | fuel + 1, start, doneFns, p, acc =>
+        match findNextSinkLoadFuncFrom doneFns p start with
+        | none => (p, acc)
+        | some fi =>
+            let (q, s) := sinkLoadAtT p fi
+            go fuel (fi + 1) (doneFns.insert fi) q (acc ++ s)
+  go fuel 0 doneFns p acc
 
 /-- One structural step at `fi` followed by its cleanup; `none` when the step is refused. -/
 def structStepT (p : Program) (fi : FunId) (s : Step) : Option (Program × Steps) :=
@@ -444,16 +486,44 @@ def structStepT (p : Program) (fi : FunId) (s : Step) : Option (Program × Steps
       let (q, sc) := cleanupAtT p1 fi
       some (q, #[.step s] ++ sc)
 
-/-- `versionOddFuncLoop` with its steps. -/
-def versionOddFuncLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
-  | 0, _, p, acc => (p, acc)
-  | fuel + 1, doneFns, p, acc =>
-      match findNextVersionOddFuncSite doneFns p with
-      | none => (p, acc)
-      | some (fi, oddParams) =>
-          match structStepT p fi (.versionOddFunc fi oddParams) with
-          | none => (p, acc)
-          | some (q, s) => versionOddFuncLoopT fuel (doneFns.insert fi) q (acc ++ s)
+private def versionOddFuncSimplifiesFast (p : Program) (fi : FunId)
+    (oddParams : List Lir.VReg) : Bool :=
+  match versionOddFuncSite p fi oddParams with
+  | none => false
+  | some q =>
+      let size (r : Program) : Nat := ((r.funcs[fi]?).map Func.size).getD 0
+      size (mergeJumpAtT (localAtT q fi).1 fi).1 <
+        2 * size (mergeJumpAtT (localAtT p fi).1 fi).1 + oddParams.length
+
+private def findNextVersionOddFuncSiteFrom (doneFns : Src.NatSet) (p : Program) (start : Nat) :
+    Option (FunId × List Lir.VReg) :=
+  let rec go (fi : Nat) : Option (FunId × List Lir.VReg) :=
+    if h : fi < p.funcs.size then
+      if doneFns.contains fi then go (fi + 1)
+      else
+        let F := p.funcs[fi]
+        match findVersionOddFuncSiteIn p fi F with
+        | none => go (fi + 1)
+        | some ps =>
+            if versionOddFuncSimplifiesFast p fi ps then some (fi, ps)
+            else go (fi + 1)
+    else none
+  termination_by p.funcs.size - fi
+  go start
+
+/-- `versionOddFuncLoop` with its steps (single linear scan over functions). -/
+def versionOddFuncLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
+    Program × Steps :=
+  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
+    | 0, _, _, p, acc => (p, acc)
+    | fuel + 1, start, doneFns, p, acc =>
+        match findNextVersionOddFuncSiteFrom doneFns p start with
+        | none => (p, acc)
+        | some (fi, oddParams) =>
+            match structStepT p fi (.versionOddFunc fi oddParams) with
+            | none => (p, acc)
+            | some (q, s) => go fuel (fi + 1) (doneFns.insert fi) q (acc ++ s)
+  go fuel 0 doneFns p acc
 
 /-- `inlineTailLoop deny` with its steps. -/
 def inlineTailLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps
@@ -516,16 +586,32 @@ def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program 
       if checkFuncWf q2 fi then some (q2, #[.step s] ++ s1 ++ s4 ++ s5 ++ s6)
       else none
 
-/-- `ifConvLoop` with its steps. -/
-def ifConvLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
-  | 0, _, p, acc => (p, acc)
-  | fuel + 1, skipFns, p, acc =>
-      match findNextIfConvSite skipFns p with
-      | none => (p, acc)
-      | some (fi, b) =>
-          match ifConvDiamondStepT p fi b with
-          | some (q, s) => ifConvLoopT fuel skipFns q (acc ++ s)
-          | none => ifConvLoopT fuel (skipFns.insert fi) p acc
+private def findNextIfConvSiteFrom (skipFns : Src.NatSet) (p : Program) (start : Nat) :
+    Option (FunId × Label) :=
+  let rec go (fi : Nat) : Option (FunId × Label) :=
+    if h : fi < p.funcs.size then
+      if skipFns.contains fi then go (fi + 1)
+      else
+        match findIfConvDiamondSite p.funcs[fi] with
+        | some b => some (fi, b)
+        | none => go (fi + 1)
+    else none
+  termination_by p.funcs.size - fi
+  go start
+
+/-- `ifConvLoop` with its steps (single linear scan over functions). -/
+def ifConvLoopT (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (acc : Steps) :
+    Program × Steps :=
+  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
+    | 0, _, _, p, acc => (p, acc)
+    | fuel + 1, start, skipFns, p, acc =>
+        match findNextIfConvSiteFrom skipFns p start with
+        | none => (p, acc)
+        | some (fi, b) =>
+            match ifConvDiamondStepT p fi b with
+            | some (q, s) => go fuel fi skipFns q (acc ++ s)
+            | none => go fuel (fi + 1) (skipFns.insert fi) p acc
+  go fuel 0 skipFns p acc
 
 /-- `inlineSelfLoop` with its steps. -/
 def inlineSelfLoopT : Nat → Src.NatMap Nat → Program → Steps → Program × Steps
@@ -706,7 +792,9 @@ def mergeCheckRun (p : Program) (run : List Step) : Program × List Step :=
       | some (fj, cs) => if fj == fi then acc.pop.push (fi, cs.push c) else acc.push (fi, #[c])
       | none => acc.push (fi, #[c])
   let (_, steps) := groups.foldl (init := (p, other)) fun (cur, acc) (fi, cs) =>
-    let acc' := acc ++ mergeChain cur fi cs.toList (progSums cur)
+    let acc' :=
+      if cs.size ≤ 1 then acc ++ cs.map (·.2.2)
+      else acc ++ mergeChain cur fi cs.toList (localSums cur)
     match cs.back? with
     | some (_, G, _) => ({ cur with funcs := cur.funcs.set! fi G }, acc')
     | none => (cur, acc')

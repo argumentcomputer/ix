@@ -2366,22 +2366,89 @@ private def cellArraysOpt (P : Program) (cert : ShapeCert) (f : FunId) :
   | some c => cellArraysCode P cert f c
 end
 
+mutual
+private def widenCodeCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
+    Code → CheckWiden
+  | .bind x r k =>
+    let dHere : CheckWiden := match r with
+      | .call g as =>
+        let badPs := widenBadArgIdxs fs 0 as (cert.fn g).params
+        if !badPs.isEmpty then { paramIdxs := badPs.map (g, ·) }
+        else if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
+        else { vars := [(f, x)] }
+      | _ =>
+        if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
+        else { vars := [(f, x)] }
+    dHere.add (widenCodeCheckCells P cert f fs k)
+  | .jp j ps _ b k =>
+    let dHere : CheckWiden :=
+      if paramsOk fs ps (fs.join j) then {}
+      else
+        { vars := ps.map (f, ·)
+          joinIdxs := (List.range ps.length).map fun i => (f, j, i) }
+    dHere.add ((widenCodeCheckCells P cert f fs b).add (widenCodeCheckCells P cert f fs k))
+  | .jmp j as =>
+    { joinIdxs := (widenBadArgIdxs fs 0 as (fs.join j)).map fun i => (f, j, i) }
+  | .case _ alts d =>
+    (widenAltsCheckCells P cert f fs alts).add (widenOptCheckCells P cert f fs d)
+  | .ret a =>
+    if argOk fs a fs.ret || fs.ret == .any then {} else { rets := [f] }
+  | .tcall g as =>
+    let dArgs : CheckWiden :=
+      { paramIdxs := (widenBadArgIdxs fs 0 as (cert.fn g).params).map (g, ·) }
+    if (cert.fn g).ret.le fs.ret || fs.ret == .any then dArgs
+    else dArgs.add { rets := [f] }
+  | .trap => {}
+
+private def widenAltsCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
+    List Alt → CheckWiden
+  | [] => {}
+  | .mk _ b :: rest =>
+    (widenCodeCheckCells P cert f fs b).add (widenAltsCheckCells P cert f fs rest)
+
+private def widenOptCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
+    Option Code → CheckWiden
+  | none => {}
+  | some c => widenCodeCheckCells P cert f fs c
+end
+
+private def settleFlowsCells (P : Program) (funs : List FunInfo) : Nat → ShapeCert → ShapeCert
+  | 0, cert => if flowsOkArr P cert && check P cert then cert else demoteAllPacked P cert
+  | fuel + 1, cert =>
+    if !flowsOkArr P cert then
+      let tbl := allBoxedTable cert
+      let d := P.funs.toList.foldl (init := ({} : FlowDemote)) fun acc (f, fd) =>
+        acc.add (demoteCodeFlow P cert tbl f (cert.fn f) fd.body)
+      if d.isEmpty then demoteAllPacked P cert
+      else settleFlowsCells P funs fuel (applyFlowDemote P funs cert d)
+    else if !check P cert then
+      let w := P.funs.toList.foldl (init := ({} : CheckWiden)) fun acc (f, fd) =>
+        acc.add (widenCodeCheckCells P cert f (cert.fn f) fd.body)
+      if w.isEmpty then demoteAllPacked P cert
+      else settleFlowsCells P funs fuel (applyCheckWiden funs cert w)
+    else cert
+
 /-- `run` for the cells layout: the arrays `cellArraysCode` finds are made boxed, with every
-array they flow into or from (`settleFlows`), when the certificate passes `check` and
-`flowsOkArr` afterwards; otherwise `run`'s certificate. -/
+array they flow into or from (`settleFlowsCells`), when the certificate passes `check` and
+`flowsOkArr` afterwards; otherwise the settled certificate. -/
 def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
   let cellsCfg : Config :=
     { cfg with
       rounds := max cfg.rounds 256
       maxDynDatas := max cfg.maxDynDatas 2048
       natPackTags := true }
-  let (cert, ok) := run P cellsCfg
+  let funs := funInfos P
+  let cert0 := settleFlowsCells P funs 256 (inferPreSettle P cellsCfg)
+  let (cert, ok) :=
+    if check P cert0 && flowsOkArr P cert0 then (cert0, true)
+    else
+      let cert2 := settleFlowsCells P funs 32 (demoteAllPacked P cert0)
+      if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
   let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
     acc ++ cellArraysCode P cert f fd.body
   if !ok || xs.isEmpty then (cert, ok)
   else
-    let funs := funInfos P
-    let cert2 := settleFlows P funs 32 (applyFlowDemote P funs cert { vars := xs })
+    let cert2 := settleFlowsCells P funs 32 (applyFlowDemote P funs cert { vars := xs })
     if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (cert, ok)
 
 /-! ## Reading a refusal -/
