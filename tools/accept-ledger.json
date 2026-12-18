@@ -117,7 +117,7 @@
       "verdict_fn": "Ix.Cli.BatchVerifier.check",
       "blocked_on": ["track-b"],
       "assumptions": ["rust_verifier_unproved", "lean_runtime_and_ffi"],
-      "notes": "Check-skipping switch selecting Rust-only verification so checkFixed and checkOuter return early and all Lean checks are skipped; move under ix dev verify and stop printing certified acceptance."
+      "notes": "Check-skipping switch selecting Rust-only verification so checkFixed and checkOuter return early and all Lean checks are skipped; move under ix dev verify and stop printing certified acceptance. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); --rust-verifier is now under ix dev verify."
     },
     {
       "id": "R10",
@@ -130,7 +130,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verify",
       "blocked_on": ["track-b"],
       "assumptions": ["user_supplied_pin", "lean_runtime_and_ffi"],
-      "notes": "Check-skipping switch bypassing committed IxVM key pins via devKeysForIxvm (including unpinned IX_IXVM_COMPILED_ARTIFACT); move under ix dev verify together with matching producer flags."
+      "notes": "Check-skipping switch bypassing committed IxVM key pins via devKeysForIxvm (including unpinned IX_IXVM_COMPILED_ARTIFACT); move under ix dev verify together with matching producer flags. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); --dev-keys is now under ix dev <subcommand> (including ix dev verify)."
     },
     {
       "id": "R11",
@@ -143,7 +143,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verify",
       "blocked_on": ["track-b"],
       "assumptions": ["user_supplied_pin", "lean_runtime_and_ffi"],
-      "notes": "Check-skipping switch allowing --ixvm-compiled with an unauthenticated or uncertified pin or --ixvm-vk without a pin; move under ix dev verify."
+      "notes": "Check-skipping switch allowing --ixvm-compiled with an unauthenticated or uncertified pin or --ixvm-vk without a pin; move under ix dev verify. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); --allow-uncertified-ixvm is now under ix dev <subcommand> (including ix dev verify)."
     },
     {
       "id": "R12",
@@ -416,7 +416,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verifyShrunkRawProofWith",
       "blocked_on": ["track-b"],
       "assumptions": ["rust_verifier_unproved", "lean_runtime_and_ffi"],
-      "notes": "Check-skipping switch on shrunk IXSTARK6 proofs causing checkOuter to return early so every Lean outer claim and key check is skipped; move under ix dev verify."
+      "notes": "Check-skipping switch on shrunk IXSTARK6 proofs causing checkOuter to return early so every Lean outer claim and key check is skipped; move under ix dev verify. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); --rust-verifier is now under ix dev verify."
     },
     {
       "id": "R33",
@@ -741,7 +741,7 @@
       "verdict_fn": "compileWith",
       "blocked_on": ["track-b"],
       "assumptions": ["lean_runtime_and_ffi"],
-      "notes": "Drops ungrounded constants, prints PARTIAL, emits ok: true under --json, and exits 0; partial check-skipping mode must exit non-zero and move under ix dev."
+      "notes": "Drops ungrounded constants, prints PARTIAL, emits ok: true under --json, and exits 0; partial check-skipping mode must exit non-zero and move under ix dev. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); --allow-partial itself remains on ix compile."
     },
     {
       "id": "R58",
@@ -832,7 +832,7 @@
       "verdict_fn": "Ix.Cli.CheckLeanCmd.runOptions",
       "blocked_on": ["track-b"],
       "assumptions": ["lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Partial per-record check skipping whole-artifact admission; now exits CheckLeanCmd.exitPartial = 4 (covered by CheckLeanCmd.runExit_zero). Moving out of certified release verification remains pending."
+      "notes": "Partial per-record check skipping whole-artifact admission; now exits CheckLeanCmd.exitPartial = 4 (covered by CheckLeanCmd.runExit_zero). Moving out of certified release verification remains pending. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); these ixck partial-check flags remain on ixck check."
     },
     {
       "id": "R65",
@@ -923,7 +923,7 @@
       "verdict_fn": "IxCC.Cli.verifyPlan",
       "blocked_on": ["track-b"],
       "assumptions": ["lean_runtime_and_ffi"],
-      "notes": "Check-skipping switch at the replay-only level where shape and grounding are not enforced and shipped_of_verifyExeBytesCertified concludes nothing; move out of release verification."
+      "notes": "Check-skipping switch at the replay-only level where shape and grounding are not enforced and shipped_of_verifyExeBytesCertified concludes nothing; move out of release verification. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); these ixcc verify-exe flags remain on ixcc."
     },
     {
       "id": "R72",
@@ -962,7 +962,7 @@
       "verdict_fn": "IxCC.Cli.verifyCellsExeCore",
       "blocked_on": ["track-b"],
       "assumptions": ["lean_runtime_and_ffi"],
-      "notes": "Replay-only verification of non-0x03 counted-cells executables that still exits 0 when --replay-only is explicit; enforce refusal inside the verifier function and move out of release verification."
+      "notes": "Replay-only verification of non-0x03 counted-cells executables that still exits 0 when --replay-only is explicit; enforce refusal inside the verifier function and move out of release verification. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); these ixcc verify-exe flags remain on ixcc."
     },
     {
       "id": "R75",
@@ -1079,7 +1079,7 @@
       "verdict_fn": "Scripts/VerifyMultiStark.lean:main",
       "blocked_on": ["track-b"],
       "assumptions": ["user_supplied_pin", "lean_runtime_and_ffi"],
-      "notes": "Standalone lean_exe accepting any user-supplied VK with no pin and printing ACCEPT, with flags relaxing the profile floor and preprocessed activity checks; treat strictly as a developer tool and never present as a pinned release verifier."
+      "notes": "Standalone lean_exe accepting any user-supplied VK with no pin and printing ACCEPT, with flags relaxing the profile floor and preprocessed activity checks; treat strictly as a developer tool and never present as a pinned release verifier. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress); verify-multistark remains a standalone developer executable."
     },
     {
       "id": "R84",
@@ -1092,7 +1092,7 @@
       "verdict_fn": "Ix.Cli.ValidateLeanCmd.runValidateLeanCmd",
       "blocked_on": [],
       "assumptions": [],
-      "notes": "Diagnostic commands already living under ix dev (also Ix.Cli.CodegenCmd.runCodegenCmd) that print PASS and exit 0; kept outside release verification and tracked for explicit non-verdict labeling."
+      "notes": "Diagnostic commands already living under ix dev (also Ix.Cli.CodegenCmd.runCodegenCmd) that print PASS and exit 0; kept outside release verification and tracked for explicit non-verdict labeling. Note: --dev-keys, --allow-uncertified-ixvm, --rust-verifier, and --record were also moved off release commands onto ix dev <subcommand> (keeping --mode stark-zk on release compress)."
     }
   ]
 }

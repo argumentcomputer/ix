@@ -586,7 +586,7 @@ impl AiurKeys<'_> {
         .map(Some)
         .ok_or_else(|| {
           format!(
-            "tools/formal-aiur.keys pins no shrinker verifying key for {}: the file has no `shrinker` line for this configuration. To pin the keys, run `{PIN_UPDATE_COMMAND}` (it rebuilds the formal programs; see \"Regenerating the pins\" in docs/aiur-stark-shrinker-migration.md), review the diff of tools/formal-aiur.keys and commit it. To verify without pins, pass --dev-keys (unpinned development keys)",
+            "tools/formal-aiur.keys pins no shrinker verifying key for {}: the file has no `shrinker` line for this configuration. To pin the keys, run `{PIN_UPDATE_COMMAND}` (it rebuilds the formal programs), review the diff of tools/formal-aiur.keys and commit it. To verify without pins, pass --dev-keys (unpinned development keys)",
             configuration_label_for(mode, params, hops, lowering)
           )
         }),
@@ -637,7 +637,7 @@ impl AiurKeys<'_> {
     }
     if header.key_policy == AiurKeyPolicy::Development {
       return Err(
-        "the proof was produced with unpinned development keys (`ix compress --dev-keys`); it is accepted only by `ix verify --dev-keys`"
+        "the proof was produced with unpinned development keys (`ix dev compress --dev-keys`); it is accepted only by `ix dev verify --dev-keys`"
           .into(),
       );
     }
@@ -3004,7 +3004,7 @@ pub fn read_package(
     let actual = *blake3::hash(&bytes).as_bytes();
     if &actual != expected {
       return Err(format!(
-        "package digest mismatch for {}: pinned {} != loaded {}. If the program changed on purpose, regenerate tools/formal-aiur.keys with `{PIN_UPDATE_COMMAND}` (see \"Regenerating the pins\" in docs/aiur-stark-shrinker-migration.md)",
+        "package digest mismatch for {}: pinned {} != loaded {}. If the program changed on purpose, regenerate tools/formal-aiur.keys with `{PIN_UPDATE_COMMAND}`",
         path.display(),
         hex_digest(expected),
         hex_digest(&actual)
