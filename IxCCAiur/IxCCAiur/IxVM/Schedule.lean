@@ -192,17 +192,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.loadConstForWitStore
   IxCCAiur.IxVM.preloadBlockRefsStore
   IxCCAiur.IxVM.blockIsModeledWithPreloadStore
-  IxCCAiur.IxVM.checkProjTargetAssumedModeledStore
-  IxCCAiur.IxVM.scanMutsDefnProjMajorsStore
-  IxCCAiur.IxVM.findAssumedModeledMajorsStore
-  IxCCAiur.IxVM.walkModelDepPathAuxStore
-  IxCCAiur.IxVM.walkModelDepPathStore
   IxCCAiur.IxVM.recMatchesBlockStore
-  IxCCAiur.IxVM.verifyOneModelWitnessStore
-  IxCCAiur.IxVM.verifyModelWitnessesStore
-  IxCCAiur.IxVM.verifyPromotedBlockStore
-  IxCCAiur.IxVM.verifyPromotedBlocksStore
-  IxCCAiur.IxVM.promoteAssumedModeledLoopStore
   IxCCAiur.IxVM.Wire.ioReadClaim
   IxCCAiur.IxVM.Wire.ioReadChannel
   IxCCAiur.IxVM.Wire.ioReadTag
@@ -479,9 +469,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.zetaElimAssumedFuel
   IxCCAiur.IxVM.ClaimVerify.finalizeAssumedExpr
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsAssumed
-  IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
-  IxCCAiur.IxVM.ClaimVerify.wRecMajorIndBlockAddr?
-  IxCCAiur.IxVM.ClaimVerify.findFirstMutsRecBlockAddr?
   IxCCAiur.IxVM.ClaimVerify.majorIndInfo
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
   IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
@@ -496,18 +483,9 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsDefnCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCis
   IxCCAiur.IxVM.ClaimVerify.roleIdxIsNeverInstalled
-  IxCCAiur.IxVM.ClaimVerify.isModelBasisRoleIdx
-  IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole
-  IxCCAiur.IxVM.ClaimVerify.natListContains
   IxCCAiur.IxVM.ClaimVerify.wConstOwnerBlock?
-  IxCCAiur.IxVM.ClaimVerify.wConstInfoIsMuts
   IxCCAiur.IxVM.ClaimVerify.wConstIsNonDefnDefn
-  IxCCAiur.IxVM.ClaimVerify.wCtorsHasCidx
-  IxCCAiur.IxVM.ClaimVerify.wConstIsValidProjInBlock
   IxCCAiur.IxVM.ClaimVerify.constUsedRefsOf
-  IxCCAiur.IxVM.ClaimVerify.wProjDefnEligibleInBlock
-  IxCCAiur.IxVM.ClaimVerify.insertIndCtorsProjs
-  IxCCAiur.IxVM.ClaimVerify.insertBlockIndCtorProjs
   IxCCAiur.IxVM.ClaimVerify.wLastAllDomFuel
   IxCCAiur.IxVM.ClaimVerify.wRecFirstMotiveIndAddr?
   IxCCAiur.IxVM.ClaimVerify.isAssumedStepNode
@@ -1377,9 +1355,6 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsAssumed
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsAssumedAux
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsFields
-  IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
-  IxCCAiur.IxVM.ClaimVerify.wRecMajorIndBlockAddr?
-  IxCCAiur.IxVM.ClaimVerify.findFirstMutsRecBlockAddr?
   IxCCAiur.IxVM.ClaimVerify.majorIndInfo
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
   IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
@@ -1396,18 +1371,9 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsDefnCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCis
   IxCCAiur.IxVM.ClaimVerify.roleIdxIsNeverInstalled
-  IxCCAiur.IxVM.ClaimVerify.isModelBasisRoleIdx
-  IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole
-  IxCCAiur.IxVM.ClaimVerify.natListContains
   IxCCAiur.IxVM.ClaimVerify.wConstOwnerBlock?
-  IxCCAiur.IxVM.ClaimVerify.wConstInfoIsMuts
   IxCCAiur.IxVM.ClaimVerify.wConstIsNonDefnDefn
-  IxCCAiur.IxVM.ClaimVerify.wCtorsHasCidx
-  IxCCAiur.IxVM.ClaimVerify.wConstIsValidProjInBlock
   IxCCAiur.IxVM.ClaimVerify.constUsedRefsOf
-  IxCCAiur.IxVM.ClaimVerify.wProjDefnEligibleInBlock
-  IxCCAiur.IxVM.ClaimVerify.insertIndCtorsProjs
-  IxCCAiur.IxVM.ClaimVerify.insertBlockIndCtorProjs
   IxCCAiur.IxVM.ClaimVerify.wLastAllDomFuel
   IxCCAiur.IxVM.ClaimVerify.wRecFirstMotiveIndAddr?
   IxCCAiur.IxVM.ClaimVerify.addrListDisjointFrom
@@ -1456,17 +1422,7 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.loadConstForWitStore
   IxCCAiur.IxVM.preloadBlockRefsStore
   IxCCAiur.IxVM.blockIsModeledWithPreloadStore
-  IxCCAiur.IxVM.checkProjTargetAssumedModeledStore
-  IxCCAiur.IxVM.scanMutsDefnProjMajorsStore
-  IxCCAiur.IxVM.findAssumedModeledMajorsStore
-  IxCCAiur.IxVM.walkModelDepPathAuxStore
-  IxCCAiur.IxVM.walkModelDepPathStore
   IxCCAiur.IxVM.recMatchesBlockStore
-  IxCCAiur.IxVM.verifyOneModelWitnessStore
-  IxCCAiur.IxVM.verifyModelWitnessesStore
-  IxCCAiur.IxVM.verifyPromotedBlockStore
-  IxCCAiur.IxVM.verifyPromotedBlocksStore
-  IxCCAiur.IxVM.promoteAssumedModeledLoopStore
 
 attribute [circuit_group "ixvm_hot_keytrie_find"]
   Ix.Kernel.KeyTrie.find?

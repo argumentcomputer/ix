@@ -3437,80 +3437,6 @@ def addrSetInsertList (acc : AddrNatTrie) : List DigestWords → AddrNatTrie
   | [] => acc
   | d :: rest => addrSetInsertList (addrSetInsert acc d) rest
 
-def allModelAddrsInAdviceDisjoint (advSet asmSet : AddrNatTrie)
-    (blockAddr recBlock : DigestWords) : List DigestWords → Bool
-  | [] => true
-  | a :: rest =>
-    match addrSetContains advSet a && !addrSetContains asmSet a &&
-          !digestWordsEq a blockAddr && !digestWordsEq a recBlock with
-    | false => false
-    | true => allModelAddrsInAdviceDisjoint advSet asmSet blockAddr recBlock rest
-
-def projModelsInAdviceDisjointLoop (c : WConstant) (advSet asmSet : AddrNatTrie)
-    (blockAddr recBlock : DigestWords) (ms : List WMutConst) (tail : ByteList) : Bool :=
-  match tail with
-  | .nil => true
-  | .cons _ _ =>
-    match ms with
-    | [] => true
-    | m :: restMs =>
-      match m with
-      | .indc ind =>
-        let eligFields : Option Nat :=
-          match Nat.beq ind.indices 0 && wIndTypeSortNever c ind.params ind.typ with
-          | false => none
-          | true =>
-            match ind.ctors with
-            | [] => none
-            | ct :: moreCtors =>
-              match moreCtors with
-              | _ :: _ => none
-              | [] =>
-                match Nat.beq ct.lvls ind.lvls && Nat.beq ct.params ind.params && Nat.blt 0 ct.fields with
-                | true => some ct.fields
-                | false => none
-        match eligFields with
-        | none => projModelsInAdviceDisjointLoop c advSet asmSet blockAddr recBlock restMs tail
-        | some nF =>
-          let pProjs := parseAddrWordsList (Nat.add nF nF) tail
-          match pProjs.ok with
-          | false => true
-          | true =>
-            match allModelAddrsInAdviceDisjoint advSet asmSet blockAddr recBlock pProjs.vals with
-            | false => false
-            | true => projModelsInAdviceDisjointLoop c advSet asmSet blockAddr recBlock restMs pProjs.rest
-      | .defn _ => projModelsInAdviceDisjointLoop c advSet asmSet blockAddr recBlock restMs tail
-      | .recr _ => projModelsInAdviceDisjointLoop c advSet asmSet blockAddr recBlock restMs tail
-
-/-- Verify that every channel-7 model slot address (`typeModels`, `ctorModels`, `recModels`,
-`iotas`, and any trailing `projModels`) is contained in `advAddrs` (`pHead.advice`), disjoint
-from `asmSet`, and distinct from `blockAddr` and `recBlock`. -/
-def modelSlotsValid (advAddrs : List DigestWords) (asmSet : AddrNatTrie)
-    (blockAddr recBlock : DigestWords) (pTail : ParseModelPayloadTail)
-    (c : WConstant) (ms : List WMutConst) : Bool :=
-  let curAdvSet := addrSetInsertList .empty advAddrs
-  allModelAddrsInAdviceDisjoint curAdvSet asmSet blockAddr recBlock pTail.typeModels &&
-  allModelAddrsInAdviceDisjoint curAdvSet asmSet blockAddr recBlock pTail.ctorModels &&
-  allModelAddrsInAdviceDisjoint curAdvSet asmSet blockAddr recBlock pTail.recModels &&
-  allModelAddrsInAdviceDisjoint curAdvSet asmSet blockAddr recBlock pTail.iotas &&
-  projModelsInAdviceDisjointLoop c curAdvSet asmSet blockAddr recBlock ms pTail.tail
-
-def indBlockHasPriorModelsInTrie (trie : FinalTrie .anon) : List (ConstantInfo .anon) → Bool
-  | [] => true
-  | ci :: rest =>
-    match ci with
-    | .indInfo cv _ =>
-      match indexedFind? trie 0 (auxKey cv.name .model) with
-      | some (.defnInfo _ _ _) => indBlockHasPriorModelsInTrie trie rest
-      | some (.axiomInfo _) | some (.thmInfo ..) | some (.indInfo ..)
-      | some (.ctorInfo ..) | some (.recInfo ..) | some (.projInfo _) | none => false
-    | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ =>
-      indBlockHasPriorModelsInTrie trie rest
-
-def indDeclHasPriorModelsInTrie (trie : FinalTrie .anon) : Declaration .anon → Bool
-  | .indDecl block _ => indBlockHasPriorModelsInTrie trie block
-  | .axiomDecl _ | .defnDecl .. | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .quotDecl .. => true
-
 def keyTrieInsertListBool (t : KeyTrie .anon Bool) : List (Key .anon) → KeyTrie .anon Bool
   | [] => t
   | k :: rest => keyTrieInsertListBool (t.insert k true) rest
@@ -3745,10 +3671,6 @@ def wRecRecords : List WRec → List Inductives.Gate.RecRecord
   | [] => []
   | r :: rest => wRecRecord r :: wRecRecords rest
 
-def listAppendWRec : List WRec → List WRec → List WRec
-  | [], ys => ys
-  | x :: xs, ys => x :: listAppendWRec xs ys
-
 /-- The constructor infos of a block, in block order. -/
 def blockCtorInfos : List (ConstantInfo .anon) → List (ConstantInfo .anon)
   | [] => []
@@ -3790,13 +3712,6 @@ def wIndCtorRecords : List WMutConst → List (ConstantInfo .anon) →
   | .recr _ :: rest, cis => wIndCtorRecords rest cis
   | .defn _ :: _, _ => none
 
-/-- The `.recr` members of `ms`, in order. -/
-def wRecsOfMuts : List WMutConst → List WRec
-  | [] => []
-  | .recr r :: rest => r :: wRecsOfMuts rest
-  | .indc _ :: rest => wRecsOfMuts rest
-  | .defn _ :: rest => wRecsOfMuts rest
-
 /-- `ms` read as a recursor family: every member a `.recr`. -/
 def wRecsOfAllRecr : List WMutConst → Option (List WRec)
   | [] => some []
@@ -3806,22 +3721,6 @@ def wRecsOfAllRecr : List WMutConst → Option (List WRec)
     | none => none
   | .indc _ :: _ => none
   | .defn _ :: _ => none
-
-/-- The recursor records of standalone recursors, in the order `collectStandaloneRecs`
-converts them. -/
-def wRecsOfStandalone : List LoadedConst → Option (List WRec)
-  | [] => some []
-  | lc :: rest =>
-    match lc.c.info with
-    | .recr r =>
-      match wRecsOfStandalone rest with
-      | some rs => some (r :: rs)
-      | none => none
-    | .muts [.recr r] =>
-      match wRecsOfStandalone rest with
-      | some rs => some (r :: rs)
-      | none => none
-    | _ => none
 
 /-- The recursor records of the recursor block `recBlock`, in the order `convertModelRecBlock`
 converts them. -/
@@ -3833,12 +3732,6 @@ def wRecsOfRecBlock (st : LoadedEnv) (recBlock : DigestWords) : Option (List WRe
     | .recr r => some [r]
     | .muts rms => wRecsOfAllRecr rms
     | _ => none
-
-def wIndsCtorCount : List WMutConst → Nat
-  | [] => 0
-  | .indc ind :: rest => ind.ctors.length + wIndsCtorCount rest
-  | .recr _ :: rest => wIndsCtorCount rest
-  | .defn _ :: rest => wIndsCtorCount rest
 
 /-- The stored recursors of an owned inductive block: the record its recursor head names
 (`modelRecBlocks`, filled by the channel-7 loader); `none` without one. -/
@@ -4344,66 +4237,6 @@ def inferStructFieldSortsAssumed (trie₀ : FinalTrie .anon) (cty : Ix.Kernel.Ex
     (nP nF : Nat) (natOps : Bool := true) : Option (List Ix.Kernel.Level) :=
   inferStructFieldSortsAssumedAux (mkFinalEnvAt0With natOps trie₀) 0 nP nF cty
 
-def lowerBVarsList (k : Nat) : List (Ix.Kernel.Expr .anon) → List (Ix.Kernel.Expr .anon)
-  | [] => []
-  | e :: rest => Ix.Kernel.Expr.lowerBVars k 0 e :: lowerBVarsList k rest
-
-def liftBVarsEqList (k : Nat)
-    (xs ys : List (Ix.Kernel.Expr .anon)) : Bool :=
-  match xs with
-  | [] =>
-    match ys with
-    | [] => true
-    | _ :: _ => false
-  | a :: as =>
-    match ys with
-    | [] => false
-    | p :: ps =>
-      match exprEqFO a (liftLooseBVarsFO k 0 p) with
-      | true => liftBVarsEqList k as ps
-      | false => false
-
-def bvarsDescEq (k i : Nat) : List (Ix.Kernel.Expr .anon) → Bool
-  | [] => Nat.beq i k
-  | e :: rest =>
-    match Nat.blt i k with
-    | false => false
-    | true =>
-      match e with
-      | .bvar n =>
-        match Nat.beq n (Nat.sub (Nat.sub k 1) i) with
-        | true => bvarsDescEq k (Nat.succ i) rest
-        | false => false
-      | .fvar .. | .sort _ | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit _ | .proj .. => false
-
-/-- First-order `nestedRuleShape` for assumed nested-auxiliary recursors
-(extracts `(lvls, pins)` directly from `tyA`, zero channel-7 advice needed). -/
-def nestedRuleShapeAssumed (tyA : Ix.Kernel.Expr .anon) (mI rP cnP : Nat) :
-    Option (List Ix.Kernel.Level × List (Ix.Kernel.Expr .anon)) :=
-  match Nat.ble rP mI with
-  | false => none
-  | true =>
-    match stripPisFO mI tyA with
-    | none => none
-    | some p =>
-      match p.2 with
-      | .forallE dom _ _ =>
-        match dom.getAppFn with
-        | .const _ lvls =>
-          let args := dom.getAppArgsFast
-          let k := Nat.sub mI rP
-          match Nat.beq args.length (Nat.add cnP k) with
-          | false => none
-          | true =>
-            let paramArgs := args.take cnP
-            let idxArgs := args.drop cnP
-            let pins := lowerBVarsList k paramArgs
-            match liftBVarsEqList k paramArgs pins && bvarsDescEq k 0 idxArgs with
-            | true => some (lvls, pins)
-            | false => none
-        | .bvar _ | .fvar .. | .sort _ | .app .. | .lam .. | .forallE .. | .letE .. | .lit _ | .proj .. => none
-      | .bvar _ | .fvar .. | .sort _ | .const .. | .app .. | .lam .. | .letE .. | .lit _ | .proj .. => none
-
 /-- Metadata of the major inductive family eliminated by a recursor `r`. -/
 structure MajorIndInfo where
   blockAddr : DigestWords
@@ -4413,28 +4246,6 @@ structure MajorIndInfo where
   nIndices : Nat
   ctorKeys : List (Key .anon)
   singleFormer : Bool
-
-/-- Resolve only the major inductive `.muts` block address of a recursor (without running
-`blockIsModeled*`), so `findAssumedModeledMajors*` can preload candidate container refs first. -/
-def wRecMajorIndBlockAddr? (st : LoadedEnv) (recC : WConstant) (r : WRec) : Option DigestWords :=
-  match wRecMajorIndAddr? recC r with
-  | none => none
-  | some majorIPrjAddr =>
-    match constTrieLookup st.consts majorIPrjAddr with
-    | none => none
-    | some iPrjLC =>
-      match iPrjLC.c.info with
-      | .iPrj _ mBlock => some mBlock
-      | _ => none
-
-def findFirstMutsRecBlockAddr? (st : LoadedEnv) (recC : WConstant) :
-    List WMutConst → Option DigestWords
-  | [] => none
-  | .recr r :: rest =>
-    match wRecMajorIndBlockAddr? st recC r with
-    | some blk => some blk
-    | none => findFirstMutsRecBlockAddr? st recC rest
-  | _ :: rest => findFirstMutsRecBlockAddr? st recC rest
 
 def majorIndInfo (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
     (recC : WConstant) (r : WRec) : Option MajorIndInfo :=
@@ -5143,34 +4954,12 @@ def rewriteMutsDefnDecls (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
           (d :: res.1, res.2.1, res.2.2)
       | .indc _ | .recr _ => (d :: res.1, res.2.1, res.2.2)
 
-/-- True iff `idx` is one of the pinned basis roles allowed in Channel-7 `basisRole` witnesses
-(`Nat` 0..3, `Eq` 8..10, `PUnit` 11..13, `Quot` 32..36). -/
-def isModelBasisRoleIdx (idx : Nat) : Bool :=
-  Nat.ble idx 3 || (Nat.ble 8 idx && Nat.ble idx 13) || (Nat.ble 32 idx && Nat.ble idx 36)
-
-def addrIsModelBasisRole (rt : WRoleTable) (addr : DigestWords) : Bool :=
-  let r1 := addrNatLookup rt.byAddr addr
-  match Nat.beq r1 0 with
-  | true => false
-  | false => isModelBasisRoleIdx (Nat.sub r1 1)
-
-def natListContains (x : Nat) : List Nat → Bool
-  | [] => false
-  | h :: t =>
-    match Nat.beq h x with
-    | true => true
-    | false => natListContains x t
-
 def wConstOwnerBlock? : WConstInfo → Option DigestWords
   | .iPrj _ b => some b
   | .cPrj _ _ b => some b
   | .rPrj _ b => some b
   | .dPrj _ b => some b
   | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => none
-
-def wConstInfoIsMuts : WConstInfo → Bool
-  | .muts _ => true
-  | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => false
 
 def wConstIsNonDefnDefn : WConstInfo → Bool
   | .defn d =>
@@ -5179,80 +4968,10 @@ def wConstIsNonDefnDefn : WConstInfo → Bool
     | .thm | .opaq => true
   | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
 
-def wCtorsHasCidx (cidx : Nat) : List WCtor → Bool
-  | [] => false
-  | ct :: rest =>
-    match Nat.beq ct.cidx cidx with
-    | true => true
-    | false => wCtorsHasCidx cidx rest
-
-def wConstIsValidProjInBlock (info : WConstInfo) (blkC : WConstant) : Bool :=
-  match blkC.info with
-  | .muts ms =>
-    match wMutConstsHomogeneous ms with
-    | false => false
-    | true =>
-      match info with
-      | .iPrj pos _ => (nthMutIndc? pos ms).isSome
-      | .cPrj pos cidx _ =>
-        match nthMutIndc? pos ms with
-        | none => false
-        | some ind => wCtorsHasCidx cidx ind.ctors
-      | .rPrj pos _ =>
-        match nthMutConst? pos ms with
-        | some (.recr _) => true
-        | some (.indc _) | some (.defn _) | none => false
-      | .dPrj pos _ =>
-        match nthMutConst? pos ms with
-        | some (.defn _) => true
-        | some (.indc _) | some (.recr _) | none => false
-      | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => true
-  | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => false
-
 def constUsedRefsOf (lc : LoadedConst) : List Nat :=
   match lc.refsExact with
   | true => lc.usedRefs.constRefs
   | false => (usedRefIdxsOfWConst lc.c).constRefs
-
-/-- True iff member `pos` of `.muts` block `blkC` is a projection-eligible 1-ctor, 0-index,
-non-`Prop` structure with `fidx < fields` and `ind.lvls == dLvls`. -/
-def wProjDefnEligibleInBlock (blkC : WConstant) (pos fidx dLvls : Nat) : Bool :=
-  match blkC.info with
-  | .muts ms =>
-    match nthMutIndc? pos ms with
-    | none => false
-    | some ind =>
-      match Nat.beq ind.indices 0 && Nat.beq ind.lvls dLvls &&
-            wIndTypeSortNever blkC ind.params ind.typ with
-      | false => false
-      | true =>
-        match ind.ctors with
-        | [] => false
-        | ct :: moreCs =>
-          match moreCs with
-          | _ :: _ => false
-          | [] => Nat.beq ct.params ind.params && Nat.blt fidx ct.fields
-  | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => false
-
-def insertIndCtorsProjs (hashWordsFn : ByteList → DigestWords)
-    (blockAddr : DigestWords) (indIdx : Nat) (acc : AddrNatTrie) :
-    List WCtor → AddrNatTrie
-  | [] => acc
-  | ct :: rest =>
-    let cAddr := mutCtorProjAddr hashWordsFn blockAddr indIdx ct.cidx
-    insertIndCtorsProjs hashWordsFn blockAddr indIdx (addrSetInsert acc cAddr) rest
-
-def insertBlockIndCtorProjs (hashWordsFn : ByteList → DigestWords)
-    (blockAddr : DigestWords) (idx : Nat) (acc : AddrNatTrie) :
-    List WMutConst → AddrNatTrie
-  | [] => acc
-  | m :: rest =>
-    let acc' := match m with
-      | .indc ind =>
-        let iAddr := mutMemberProjAddr hashWordsFn blockAddr idx (.indc ind)
-        insertIndCtorsProjs hashWordsFn blockAddr idx (addrSetInsert acc iAddr) ind.ctors
-      | .defn _ | .recr _ => acc
-    insertBlockIndCtorProjs hashWordsFn blockAddr (Nat.succ idx) acc' rest
 
 /-- Fast pre-filter: true iff `d` is a projection definition targeting a modeled block in
 `st.modelRecBlocks`. -/
