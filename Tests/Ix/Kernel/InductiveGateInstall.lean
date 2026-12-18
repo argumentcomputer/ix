@@ -1733,6 +1733,13 @@ def installCases : List InstallCase :=
     let cs ← blockConsts after names
     discard <| leanReplayThen before names
       (mapConst c (fun | .ctorInfo cv => .ctorInfo { cv with type := t } | ci => ci) cs)
+  -- `T (α : Type) : Type | mk : (f : dom) → T α`, its non-uniform occurrence `T Nat`, and
+  -- `(fun _ : Type => Type) e`, a type that mentions `e`
+  let u1Ctor := fun (n : Name) (dom : Expr) => Expr.forallE `α ty0 (pi dom (.app (cst n) (.bvar 1))) .implicit
+  let u1 := fun (n : Name) (dom : Expr) => indDecl [] 1 [ity n (pi ty0 ty0) [(n ++ `mk, u1Ctor n dom)]]
+  let tNat := fun (n : Name) => Expr.app (cst n) nat
+  let tyOf := fun (e : Expr) => Expr.app (lam ty0 ty0) e
+  let type1 := Expr.sort (.succ (.succ .zero))
   let deadLet := fun (e : Expr) => Expr.letE `x nat (mkConst ``Nat.zero) e false
   let letF := indDecl [] 0 [ity `LT1.S ty0 [(`LT1.S.mk, pi (.letE `y ty0 nat (.bvar 0) false) (cst `LT1.S))]]
   let letD := fun (n : Name) => indDecl [] 0 [ity n ty0 [(n ++ `mk, pi (.letE `y ty0 nat nat false) (cst n))]]
@@ -1849,6 +1856,42 @@ def installCases : List InstallCase :=
     { id := "let_occ/result_index/zeta", summary := "T : Nat → Type | z : T 0 | mk : T 1: accepted",
       leanAccepts := true, refuse := false,
       run := discard <| admit! (r1 `GL3z.T (mkNatLit 1)) },
+    { id := "let_uniform/let_type", summary := "T (α : Type) | mk : (let x : (fun _ => Type) (T Nat) := Nat; x) → T α, with the recursor of its ζ-reduced form: a non-uniform occurrence in a `let`'s type; refused by G2, which reads the `let` as declared",
+      leanAccepts := false, refuse := true, msg := "G2",
+      run := withCtor (u1 `GLU1.T nat) [`GLU1.T] `GLU1.T.mk
+        (u1Ctor `GLU1.T (.letE `x (tyOf (tNat `GLU1.T)) nat (.bvar 0) false)) },
+    { id := "let_uniform/let_value", summary := "T (α : Type) | mk : (let x : Nat := (fun _ : Type => Nat.zero) (T Nat); Nat) → T α: a non-uniform occurrence in a `let`'s unused value; refused by G2",
+      leanAccepts := false, refuse := true, msg := "G2",
+      run := withCtor (u1 `GLU2.T nat) [`GLU2.T] `GLU2.T.mk
+        (u1Ctor `GLU2.T (.letE `x nat (.app (lam ty0 (mkConst ``Nat.zero)) (tNat `GLU2.T)) nat false)) },
+    { id := "let_uniform/nested_let", summary := "T (α : Type) | mk : (let y : Type := Nat; let x : (fun _ => Type) (T Nat) := y; x) → T α: a non-uniform occurrence in an inner `let`'s type; refused by G2",
+      leanAccepts := false, refuse := true, msg := "G2",
+      run := withCtor (u1 `GLU3.T nat) [`GLU3.T] `GLU3.T.mk
+        (u1Ctor `GLU3.T (.letE `y ty0 nat (.letE `x (tyOf (tNat `GLU3.T)) (.bvar 0) (.bvar 0) false) false)) },
+    { id := "let_uniform/ctor_param", summary := "T (α : Type) | mk : {α : let x : (fun _ => Type 1) (T Nat) := Type; x} → Nat → T α: a non-uniform occurrence in a `let` in a constructor parameter's domain; refused by G2",
+      leanAccepts := false, refuse := true, msg := "G2",
+      run := withCtor (u1 `GLU4.T nat) [`GLU4.T] `GLU4.T.mk
+        (.forallE `α (.letE `x (.app (lam ty0 type1) (tNat `GLU4.T)) type1 ty0 false)
+          (pi nat (.app (cst `GLU4.T) (.bvar 1))) .implicit) },
+    { id := "let_uniform/own_type", summary := "T : (α : let x : (fun _ => Type 1) (T Nat) := Type; x) → Type | mk : Nat → T α: the block in a `let` in its own type; refused (an unknown constant), as Lean refuses it",
+      leanAccepts := false, refuse := true, msg := "unknown constant",
+      run := do
+        let (before, after) ← admit! (u1 `GLU5.T nat)
+        let cs ← blockConsts after [`GLU5.T]
+        let ownTy := Expr.forallE `α (.letE `x (.app (lam ty0 type1) (tNat `GLU5.T)) type1 ty0 false) ty0 .default
+        discard <| leanReplayThen before [`GLU5.T]
+          (mapConst `GLU5.T (fun | .inductInfo v => .inductInfo { v with type := ownTy } | ci => ci) cs) },
+    { id := "let_uniform/result_index", summary := "T (α : Type) : Nat → Type | mk : T α (let x : (fun _ => Type) (T Nat Nat.zero) := Nat; Nat.zero): a non-uniform occurrence in a `let` in a result index; refused by G2",
+      leanAccepts := false, refuse := true, msg := "G2",
+      run := withCtor (indDecl [] 1 [ity `GLU6.T (pi ty0 (pi nat ty0))
+          [(`GLU6.T.mk, .forallE `α ty0 (mkAppN (cst `GLU6.T) #[.bvar 0, mkConst ``Nat.zero]) .implicit)]])
+        [`GLU6.T] `GLU6.T.mk
+        (.forallE `α ty0 (mkAppN (cst `GLU6.T) #[.bvar 0,
+          .letE `x (tyOf (mkAppN (cst `GLU6.T) #[nat, mkConst ``Nat.zero])) nat (mkConst ``Nat.zero) false]) .implicit) },
+    { id := "let_uniform/redex_control", summary := "T (α : Type) | mk : (fun _ : Type => Nat) (T Nat) → T α: the same occurrence under a β-redex, no `let`; refused by G2",
+      leanAccepts := false, refuse := true, msg := "G2",
+      run := withCtor (u1 `GLU7.T nat) [`GLU7.T] `GLU7.T.mk
+        (u1Ctor `GLU7.T (.app (lam ty0 nat) (tNat `GLU7.T))) },
     { id := "let_occ/head_let", summary := "T | mk : (let y : Type := T; Nat) → T (a `let` naming the member at the head of a field domain): Lean accepts; declined, a listed difference (`installerDiffers`)",
       leanAccepts := true, refuse := true, msg := "`let`",
       run := discard <| admit! (indDecl [] 0 [ity `GL4.T ty0 [(`GL4.T.mk, pi (.letE `y ty1 (cst `GL4.T) nat false) (cst `GL4.T))]]) },

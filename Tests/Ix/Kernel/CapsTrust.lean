@@ -164,17 +164,34 @@ def annCV (env : Ix.Kernel.Env .source) (cv : Ix.Kernel.ConstantVal .source) :
     Ix.Kernel.ConstantVal .source :=
   { cv with type := ann env cv.type }
 
+def hasLet : KE → Bool
+  | .letE .. => true
+  | .app f a => hasLet f || hasLet a
+  | .lam t b _ | .forallE t b _ => hasLet t || hasLet b
+  | .proj _ _ e => hasLet e
+  | _ => false
+
+/-- A block term's binder annotations, as the front end stores them; a term with a `let` is
+stored as declared (the installer annotates it, ζ-reducing the `let`, while Lean's syntactic
+checks read the `let`). -/
+def annKeep (env : Ix.Kernel.Env .source) (e : KE) : KE :=
+  if hasLet e then e else ann env e
+
+def annCVKeep (env : Ix.Kernel.Env .source) (cv : Ix.Kernel.ConstantVal .source) :
+    Ix.Kernel.ConstantVal .source :=
+  { cv with type := annKeep env cv.type }
+
 def annBlock (env : Ix.Kernel.Env .source) (block : List (Ix.Kernel.ConstantInfo .source)) :
     List (Ix.Kernel.ConstantInfo .source) :=
-  let inds := block.filterMap fun | .indInfo cv caps => some (Ix.Kernel.ConstantInfo.indInfo (annCV env cv) caps) | _ => none
+  let inds := block.filterMap fun | .indInfo cv caps => some (Ix.Kernel.ConstantInfo.indInfo (annCVKeep env cv) caps) | _ => none
   let env₁ : Ix.Kernel.Env .source := ⟨inds ++ env.consts⟩
-  let ctors := block.filterMap fun | .ctorInfo cv nP nF => some (Ix.Kernel.ConstantInfo.ctorInfo (annCV env₁ cv) nP nF) | _ => none
+  let ctors := block.filterMap fun | .ctorInfo cv nP nF => some (Ix.Kernel.ConstantInfo.ctorInfo (annCVKeep env₁ cv) nP nF) | _ => none
   let env₂ : Ix.Kernel.Env .source := ⟨ctors ++ env₁.consts⟩
   let recs := block.filterMap fun
     | .recInfo cv mI rP rules =>
-      let cv' := annCV env₂ cv
+      let cv' := annCVKeep env₂ cv
       let self : Ix.Kernel.Env .source := ⟨.recInfo cv' mI rP rules :: env₂.consts⟩
-      some (Ix.Kernel.ConstantInfo.recInfo cv' mI rP (rules.map fun r => { r with rhs := ann self r.rhs }))
+      some (Ix.Kernel.ConstantInfo.recInfo cv' mI rP (rules.map fun r => { r with rhs := annKeep self r.rhs }))
     | _ => none
   inds ++ ctors ++ recs
 
