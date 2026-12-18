@@ -700,4 +700,202 @@ theorem compiledIxVMVectorizedLink_of_checks
   obtain ⟨hcommit, L, hunit⟩ := vectorizedProgramLink_unit_of_checks hb hex hk hsys hroot
   exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L.toDigest8, hunit⟩⟩
 
+/-! ## Verify-Time Key-Only Check Soundness (`W7` / `R19` G3) -/
+
+/-- Unpacked key-only guarantees of `verifyTimeKeyOnlyCheck` on `vkBytes` alone (without
+fixed-table source bytes). Covers every key-only hypothesis of `PinnedSoundness`,
+`ConsumerKeyCheck.consumerKeyCheck`, and CertiFRI's `keyChecksPinnedImported` /
+`keyChecksPinnedNoFixed`. -/
+structure VerifyTimeKeyOnlyFacts (claimLength : Nat) (vkBytes : ByteArray)
+    (key : Key) (sys : CertiFri.Stark.System Goldilocks Digest) : Prop where
+  decoded : decodeKey vkBytes = some key
+  pinnedSys : key.toPinnedSystem = some sys
+  wireOk : key.wireOk = true
+  checkOk : key.check = true
+  pinnedSysOk :
+    CertiFri.Stark.KeyChecks.pinnedSysOk (Pinned.aiurProfile key) .binary sys false true = true
+  pinnedGateOk : CertiFri.Stark.KeyChecks.pinnedGateOk (Pinned.aiurProfile key) sys = true
+  commitShape :
+    (Pinned.noFixedOk key = true ∧
+      (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true) ∨
+    (Pinned.noFixedOk key = false ∧ ∃ root : Digest, key.preprocessedCommit = some #[root])
+  keyOk : Pinned.keyOk key = true
+  keyedBaseOk : Pinned.keyedBaseOk key = true
+  keyedPlainOk : Pinned.keyedPlainOk key = true
+  tensorKeyOk : KeyBounds.tensorKeyOk sys 3 = true
+  claimLenLe : claimLength ≤ max 3 (Pinned.maxLookupLen key)
+  logBlowup : key.params.logBlowup = 2
+  numQueries : 128 ≤ key.params.numQueries
+  queryPowBits : key.params.queryPowBits = 20
+
+/-- Soundness of `verifyTimeKeyOnlyCheck`: discharges every key-only hypothesis of
+`PinnedSoundness`, `KeyBounds`, and CertiFRI's `pinnedSysOk`/`pinnedGateOk` from `vkBytes` alone.
+For no-fixed keys, this already discharges `keyChecksPinnedNoFixed`; for fixed-trace keys, only
+the fixed-trace shape (`fixedTraceOk sys T`) and fixed-trace root commitment equality remain. -/
+theorem verifyTimeKeyOnlyCheck_spec {claimLength : Nat} {vkBytes : ByteArray}
+    (h : verifyTimeKeyOnlyCheck claimLength vkBytes = true) :
+    ∃ key sys, VerifyTimeKeyOnlyFacts claimLength vkBytes key sys := by
+  unfold verifyTimeKeyOnlyCheck at h
+  cases hdec : decodeKey vkBytes with
+  | none => simp [hdec] at h
+  | some key =>
+    simp only [hdec] at h
+    cases hsys : key.toPinnedSystem with
+    | none => simp [hsys] at h
+    | some sys =>
+      simp only [hsys, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hw, hchk⟩, hpsys⟩, hpgate⟩, hcm⟩, hkOk⟩, hbase⟩, hplain⟩, hten⟩, hcl⟩,
+        hbl⟩, hqn⟩, hqpow⟩ := h
+      have hshape :
+          (Pinned.noFixedOk key = true ∧
+            (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true) ∨
+          (Pinned.noFixedOk key = false ∧
+            ∃ root : Digest, key.preprocessedCommit = some #[root]) := by
+        cases hnf : Pinned.noFixedOk key with
+        | true =>
+          simp only [hnf, ↓reduceIte] at hcm
+          left
+          refine ⟨rfl, ?_⟩
+          unfold CertiFri.Stark.Profile.keyChecksPinnedNoFixed
+          simp [hsys, hw, hchk, hcm, hpsys, hpgate]
+        | false =>
+          simp only [hnf, Bool.false_eq_true, ↓reduceIte] at hcm
+          right
+          refine ⟨rfl, ?_⟩
+          cases hpc : key.preprocessedCommit with
+          | none => simp [hpc] at hcm
+          | some cap =>
+            simp only [hpc] at hcm
+            cases cap with
+            | mk xs =>
+              cases xs with
+              | nil => simp at hcm
+              | cons r rest =>
+                cases rest with
+                | nil => exact ⟨r, rfl⟩
+                | cons _ _ => simp at hcm
+      exact ⟨key, sys,
+        ⟨hdec, hsys, hw, hchk, hpsys, hpgate, hshape, hkOk, hbase, hplain, hten,
+          of_decide_eq_true hcl, hbl, hqn, hqpow⟩⟩
+
+/-- Upgrading `VerifyTimeKeyOnlyFacts` to CertiFRI's full `keyChecksPinnedImported` requires
+only the two fixed-trace obligations (`KeyChecks.fixedTraceOk sys T` and root agreement with `T`). -/
+theorem VerifyTimeKeyOnlyFacts.keyChecksPinnedImported_of_fixedTrace
+    {claimLength : Nat} {vkBytes : ByteArray} {k : Key}
+    {sys : CertiFri.Stark.System Goldilocks Digest}
+    (hf : VerifyTimeKeyOnlyFacts claimLength vkBytes k sys)
+    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks}
+    (hT : CertiFri.Stark.KeyChecks.fixedTraceOk sys T = true)
+    (hRoot : k.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T]) :
+    (Pinned.aiurProfile k).keyChecksPinnedImported .binary vkBytes T false true = true := by
+  unfold CertiFri.Stark.Profile.keyChecksPinnedImported
+  simp [hf.decoded, hf.pinnedSys, hf.wireOk, hf.checkOk, hT, hRoot, hf.pinnedSysOk,
+    hf.pinnedGateOk]
+
+/-- Soundness of `verifyTimeKeyWithFixedCheck`: discharges both `VerifyTimeKeyOnlyFacts` and
+CertiFRI's full `keyChecksPinnedNoFixed` / `keyChecksPinnedImported` against `sourceBytes`. -/
+theorem verifyTimeKeyWithFixedCheck_spec {claimLength : Nat} {vkBytes sourceBytes : ByteArray}
+    (h : verifyTimeKeyWithFixedCheck claimLength vkBytes sourceBytes = true) :
+    ∃ k sys, VerifyTimeKeyOnlyFacts claimLength vkBytes k sys ∧
+      ((Pinned.noFixedOk k = true ∧
+          (Pinned.aiurProfile k).keyChecksPinnedNoFixed .binary k false true = true) ∨
+        (Pinned.noFixedOk k = false ∧
+          ∃ src, FixedTables.Source.ofBytes sourceBytes = some src ∧
+            (Pinned.aiurProfile k).keyChecksPinnedImported .binary vkBytes
+              (FixedTables.fixedTrace sys src.fixedTables) false true = true)) := by
+  unfold verifyTimeKeyWithFixedCheck at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨hkeyOnly, hcons⟩ := h
+  obtain ⟨k, sys, hfacts⟩ := verifyTimeKeyOnlyCheck_spec hkeyOnly
+  obtain ⟨hprogKey, -, -, -⟩ := ConsumerKeyCheck.consumerKeyCheck_spec hcons
+  obtain ⟨k', hdec', hbranch⟩ := FixedTables.programKeyCheck_spec hprogKey
+  have hkeyEq : k' = k := Option.some.inj (hdec'.symm.trans hfacts.decoded)
+  subst k'
+  refine ⟨k, sys, hfacts, ?_⟩
+  rcases hbranch with ⟨hnf, hnof⟩ | ⟨hnf, sys', src, hsrc, hsys', himp⟩
+  · exact Or.inl ⟨hnf, hnof⟩
+  · have hsysEq : sys' = sys := Option.some.inj (hsys'.symm.trans hfacts.pinnedSys)
+    subst hsysEq
+    exact Or.inr ⟨hnf, src, hsrc, himp⟩
+
+/-- Completeness / non-regression of `verifyTimeKeyOnlyCheck`: any verifying key `vkBytes` that
+decodes to `k` and passes `ConsumerKeyCheck.consumerKeyCheck claimLength vkBytes sourceBytes`
+together with the `Pinned` field hypotheses (`keyOk`, `keyedBaseOk`, `keyedPlainOk`, and
+production FRI parameters `logBlowup = 2`, `128 ≤ numQueries`, `queryPowBits = 20`) automatically
+passes `verifyTimeKeyOnlyCheck claimLength vkBytes = true` (and `verifyTimeKeyWithFixedCheck`). -/
+theorem verifyTimeKeyOnlyCheck_of_consumerKeyCheck
+    {claimLength : Nat} {vkBytes sourceBytes : ByteArray} {k : Key}
+    (hdec : decodeKey vkBytes = some k)
+    (hcons : ConsumerKeyCheck.consumerKeyCheck claimLength vkBytes sourceBytes = true)
+    (hkey : Pinned.keyOk k = true)
+    (hbase : Pinned.keyedBaseOk k = true)
+    (hplain : Pinned.keyedPlainOk k = true)
+    (hbl : k.params.logBlowup = 2)
+    (hqn : 128 ≤ k.params.numQueries)
+    (hqpow : k.params.queryPowBits = 20) :
+    verifyTimeKeyOnlyCheck claimLength vkBytes = true ∧
+    verifyTimeKeyWithFixedCheck claimLength vkBytes sourceBytes = true := by
+  have hcons' := hcons
+  unfold ConsumerKeyCheck.consumerKeyCheck at hcons
+  rw [Bool.and_eq_true] at hcons
+  obtain ⟨hprogKey, hcl⟩ := hcons
+  simp only [hdec] at hcl
+  unfold FixedTables.programKeyCheck at hprogKey
+  rw [Bool.and_eq_true] at hprogKey
+  obtain ⟨hcore, hbounds⟩ := hprogKey
+  unfold FixedTables.programKeyBoundsOk at hbounds
+  simp only [hdec] at hbounds
+  cases hsys : k.toPinnedSystem with
+  | none => simp [hsys] at hbounds
+  | some sys =>
+    simp only [hsys] at hbounds
+    unfold FixedTables.programKeyCheckCore at hcore
+    simp only [hdec] at hcore
+    have hko : verifyTimeKeyOnlyCheck claimLength vkBytes = true := by
+      unfold verifyTimeKeyOnlyCheck
+      simp only [hdec, hsys]
+      cases hnf : Pinned.noFixedOk k with
+      | true =>
+        simp only [hnf, ↓reduceIte] at hcore ⊢
+        unfold CertiFri.Stark.Profile.keyChecksPinnedNoFixed at hcore
+        simp only [hsys, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcore ⊢
+        obtain ⟨⟨⟨⟨hw, hchk⟩, hno⟩, hpsys⟩, hpgate⟩ := hcore
+        exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hw, hchk⟩, hpsys⟩, hpgate⟩, hno⟩, hkey⟩, hbase⟩, hplain⟩, hbounds⟩,
+          hcl⟩, hbl⟩, hqn⟩, hqpow⟩
+      | false =>
+        simp only [hnf, Bool.false_eq_true, ↓reduceIte] at hcore ⊢
+        simp only [hsys] at hcore
+        cases hsrc : FixedTables.Source.ofBytes sourceBytes with
+        | none => simp [hsrc] at hcore
+        | some src =>
+          simp only [hsrc] at hcore
+          unfold CertiFri.Stark.Profile.keyChecksPinnedImported at hcore
+          simp only [hdec, hsys, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcore ⊢
+          obtain ⟨⟨⟨⟨⟨hw, hchk⟩, _hT⟩, hpc⟩, hpsys⟩, hpgate⟩ := hcore
+          refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hw, hchk⟩, hpsys⟩, hpgate⟩, ?_⟩, hkey⟩, hbase⟩, hplain⟩, hbounds⟩,
+            hcl⟩, hbl⟩, hqn⟩, hqpow⟩
+          rw [hpc]
+          rfl
+    exact ⟨hko, by unfold verifyTimeKeyWithFixedCheck; simp [hko, hcons']⟩
+
+section VerifyTimeKeyOnlyAxiomFences
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyOnlyCheck_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyTimeKeyOnlyCheck_spec
+
+/-- info: 'Ix.Cert.ProgramBridge.VerifyTimeKeyOnlyFacts.keyChecksPinnedImported_of_fixedTrace' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms VerifyTimeKeyOnlyFacts.keyChecksPinnedImported_of_fixedTrace
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyWithFixedCheck_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyTimeKeyWithFixedCheck_spec
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyOnlyCheck_of_consumerKeyCheck' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyTimeKeyOnlyCheck_of_consumerKeyCheck
+
+end VerifyTimeKeyOnlyAxiomFences
+
 end Ix.Cert.ProgramBridge

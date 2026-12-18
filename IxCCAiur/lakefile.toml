@@ -98,12 +98,30 @@ name = "ixvm-translate-check"
 root = "IxCCAiur.Translate.CheckSlice"
 leanOptions = { warningAsError = true }
 
+# Whole-closure translation proof (`hRunTrans` / `IxccAll.*_instantiated`).
+# Generated into the gitignored `.lake/translate-closure` source tree by
+# `Scripts/VerifyIxvmTranslateClosure.sh --install-lake` (over 117 MB of generated
+# `Data/P1..N.lean`, not committed to git). Non-default targets under the dedicated
+# `IxTranslateClosure.*` module namespace; once generated,
+# `lake -d IxCCAiur build IxTranslateClosure` and
+# `lake -d IxCCAiur build ixvm-translate-check-all` build and install the kernel-checked
+# `.olean`s (`IxTranslateClosure.{Data,Hand,All,RootUse,CheckAll}`) directly into Lake's
+# library path so downstream modules can `import IxTranslateClosure.RootUse` and cite every
+# `IxccAll.*_instantiated` capstone.
+[[lean_lib]]
+name = "IxTranslateClosure"
+srcDir = ".lake/translate-closure"
+roots = ["IxTranslateClosure.Data", "IxTranslateClosure.Hand", "IxTranslateClosure.All", "IxTranslateClosure.RootUse", "IxTranslateClosure.CheckAll"]
+globs = ["IxTranslateClosure.Data", "IxTranslateClosure.Data.+", "IxTranslateClosure.Hand", "IxTranslateClosure.All", "IxTranslateClosure.RootUse", "IxTranslateClosure.CheckAll"]
+leanOptions = { maxHeartbeats = 40000000 }
+
 # The same check for the whole-closure manifest (plus root arity 9 and VerifyParams
-# structured-constructor checks). Its root and `IxCCTranslate.Closure.Data*` are generated
-# by `Scripts/VerifyIxvmTranslateClosure.sh` and are not committed; only this target needs them.
+# structured-constructor checks). Its root and `IxTranslateClosure.Data*` are generated
+# into `.lake/translate-closure` by `Scripts/VerifyIxvmTranslateClosure.sh --install-lake`.
 [[lean_exe]]
 name = "ixvm-translate-check-all"
-root = "IxCCAiur.Translate.CheckAll"
+srcDir = ".lake/translate-closure"
+root = "IxTranslateClosure.CheckAll"
 leanOptions = { warningAsError = true }
 
 # Link order of the two Rust archives. An executable here that imports root `Ix.*` modules

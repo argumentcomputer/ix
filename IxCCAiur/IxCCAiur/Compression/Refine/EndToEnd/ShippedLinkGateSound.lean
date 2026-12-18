@@ -217,6 +217,25 @@ theorem pinned_package_and_key_of_ok
   rw [Bool.and_eq_true] at hPkgHex
   exact ⟨hPkgBytes, eq_of_beq hPkgHex.1, eq_of_beq hPkgHex.2, eq_of_beq hVkHex⟩
 
+/-- **The gate's verdict guarantees verify-time key-only acceptance (`W7` / `R19` G3)**:
+any key passing `ShippedLinkGate.ok` automatically passes both `verifyTimeKeyOnlyCheck` (runnable
+on `vkBytes` alone on `--ixvm-vk` paths) and `verifyTimeKeyWithFixedCheck` (with `sourceBytes`),
+at `ConsumerKeyCheck.ixvmClaimLength = 10`. -/
+theorem verifyTimeKeyOnlyCheck_of_ok
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (hOk : IxCC.AiurBackend.ShippedLinkGate.ok ci fr l pc ex key pins = true) :
+    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey key) = true ∧
+    verifyTimeKeyWithFixedCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey key)
+      (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) = true := by
+  obtain ⟨_sys, _hsys, _hStrict, _hLinked, hdec, hkey, hbase, hplain, _hfixed, _hroot, hpin, _hT,
+    _hCount, _hExpand, _hPtrSlope, _hPtrSlack, _hRom, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
+  exact verifyTimeKeyOnlyCheck_of_consumerKeyCheck hdec
+    (checkCompiledIxVMKeyPinPerChip_spec hpin).consumerChecked hkey hbase hplain hbl hqn hqpow
+
 /-! ## Section 4: The pinned headlines from the verdict -/
 
 /-- **The single-run pinned headline from the gate's verdict.** If the shipped front returns
@@ -372,6 +391,10 @@ section AxiomFences
 /-- info: 'Refine.EndToEnd.ShippedLinkGateSound.pinned_package_and_key_of_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms pinned_package_and_key_of_ok
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.verifyTimeKeyOnlyCheck_of_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyTimeKeyOnlyCheck_of_ok
 
 /-- info: 'Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_single_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

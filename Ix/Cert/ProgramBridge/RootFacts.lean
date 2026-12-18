@@ -230,6 +230,52 @@ theorem programLink_unit_of_checks {groups : List (String × List String)}
   rw [callableIndexFast_eq] at hchk
   exact programLink_formalKey_result hb hex hk hsys (rootFactsOf_of_checks (rootChecksOfB_spec hchk))
 
+/-- Exact-certificate companion of `programLink_unit_of_checks`: constructs the unit-result
+`ProgramLink` from runnable checks while preserving `(⟨L.id, L.cert⟩ = ⟨id, cert⟩)`. -/
+theorem programLink_unit_exact_of_checks {groups : List (String × List String)}
+    {cert : CompiledCertOf source entry id} {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ}
+    {key : CertiFri.P3.Wire.Key}
+    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
+    (hchk : rootChecksOfB cert widths (callableIndexFast (certBytecodeOf cert ex)) entryIdx =
+      true) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+      ∃ L : ProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
+        (tupleWords (widths := widths)),
+        L.result = .tuple [] ∧
+        (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
+  obtain ⟨ex', hex', hid⟩ := buildExportedOf_id hb
+  rw [hex] at hex'
+  cases hex'
+  rw [callableIndexFast_eq] at hchk
+  exact programLink_formalKey_exact_of_id hid hk hsys (rootFactsOf_of_checks (rootChecksOfB_spec hchk))
+
+/-- Export-supplied companion of `programLink_unit_exact_of_checks` for `buildFromExport`
+(covering exports such as `Modules.Prepared.exportExecutionFromInlined` used by
+`aggregation-c`). -/
+theorem programLink_unit_exact_fromExport_of_checks {groups : List (String × List String)}
+    {ex : Aiur.Execution.Export Fp} {cert : CompiledCertOf source entry id} {entryIdx : ℕ}
+    {key : CertiFri.P3.Wire.Key}
+    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    (hb : buildFromExport source entry groups ex = .ok ⟨id, cert⟩)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
+    (hchk : rootChecksOfB cert widths (callableIndexFast (certBytecodeOf cert ex)) entryIdx =
+      true) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+      ∃ L : ProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
+        (tupleWords (widths := widths)),
+        L.result = .tuple [] ∧
+        (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
+  rw [callableIndexFast_eq] at hchk
+  exact programLink_formalKey_exact_of_id (buildFromExport_id hb) hk hsys
+    (rootFactsOf_of_checks (rootChecksOfB_spec hchk))
+
 /-- Vectorized companion of `programLink_unit_of_checks`. -/
 theorem vectorizedProgramLink_unit_of_checks {groups : List (String × List String)}
     {vcert : CompiledVectorizedCertOf source entry id} {ex : Aiur.Execution.Export Fp}
