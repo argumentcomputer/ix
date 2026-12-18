@@ -1,28 +1,19 @@
 import IxCCAiur.IxVM.ConditionalSound
 
-/-! # The verifier's modeled-block decision and the kernel's modeled route
+/-! # Model names on the verifier and kernel sides
 
-The verifier consumes a channel-7 payload for a block, and the kernel checks an inductive
-declaration with `checkModeledFO` exactly when `auxKey T .model` is installed for its type `T`
-(`checkDeclTrieFinal`'s `.indDecl` arm). This file proves the direction that the executed
-prior-model scan enforces: a type key the verifier collected from a block with a consumed payload
-(`collectModeledTypeKeysLoop` over `st.modelRecBlocks`) has its model definition installed in
-the kernel state at which any inductive declaration containing that type is checked
-(`runCertifiedKernelTrie_modeled_of_consumed`).
+Facts about names of shape `auxKey _ .model`, the verifier's prior-model scan and the kernel
+fold:
 
-- `declsHavePriorModelsLoop_prior`: the executed `allModeledBlocksHavePriorModels` scan puts a
+- `declsHavePriorModelsLoop_prior`: the executed `declsHavePriorModelsLoop` scan puts a
   `.defnDecl` named `auxKey T .model` before every inductive declaration with a modeled type `T`.
+- `loadModelAdviceStore_modelEntry`: the loader creates `auxKey X .model` overrides only for the
+  type, constructor and recursor keys of a block whose payload it consumes.
 - `checkDeclsTrieFinalLoop_defn_installed`: a kernel fold that accepts a `.defnDecl` keeps its
   name installed, and the trie agrees with the environment at every intermediate ceiling.
-
-For the converse, the kernel's route test reduces to the declarations: the kernel never installs
-a name of shape `auxKey _ .model` by itself, so a hit at a block names a declaration before it
-(`runCertifiedKernelTrie_modelRoute_declared`). On the verifier side such a name is a
-`modelKeys` override, and the loader creates `auxKey X .model` overrides only for the type,
-constructor and recursor keys of a block whose payload it consumes
-(`loadModelAdviceStore_modelEntry`). `route_agrees_on_accept` combines both directions, with the
-step from "a declaration of `dsPre` declares `auxKey T .model`" to "the verifier collected `T`"
-as its premise.
+- `checkDeclsTrieFinalLoop_modelGrow`: the kernel never installs a name of shape
+  `auxKey _ .model` that none of its declarations declares (the uniform block route installs
+  member names and projection tables only, `blockRouteJ_modelGrow`).
 -/
 
 namespace IxCCAiur.IxVM.RouteAgree
@@ -69,41 +60,44 @@ theorem indBlockHasPriorModelsInSeen_spec {mt seen : KeyTrie .anon Bool} :
 :: dsPost`, every type of `block` that the scan treats as modeled has a `.defnDecl` named
 `auxKey T .model` in `dsPre`, or the name was already seen. -/
 theorem declsHavePriorModelsLoop_prior {mt : KeyTrie .anon Bool} {block : List (ConstantInfo .anon)}
-    {nP : Nat} {dsPost : List (Declaration .anon)} :
-    ∀ (dsPre : List (Declaration .anon)) {seen : KeyTrie .anon Bool}, seen.WF →
-      declsHavePriorModelsLoop mt seen (dsPre ++ .indDecl block nP :: dsPost) = true →
+    {nP : Nat} {recs? : Option (BlockRecords .anon)}
+    {dsPost : List (Declaration .anon × Option (BlockRecords .anon))} :
+    ∀ (dsPre : List (Declaration .anon × Option (BlockRecords .anon))) {seen : KeyTrie .anon Bool}, seen.WF →
+      declsHavePriorModelsLoop mt seen (dsPre ++ (.indDecl block nP, recs?) :: dsPost) = true →
       ∀ cv caps, ConstantInfo.indInfo cv caps ∈ block → mt.contains cv.name = true →
         seen.contains (auxKey cv.name .model) = true ∨
-        ∃ cvD v h, Declaration.defnDecl cvD v h ∈ dsPre ∧ cvD.name = auxKey cv.name .model
+        ∃ cvD v h r, (Declaration.defnDecl cvD v h, r) ∈ dsPre ∧ cvD.name = auxKey cv.name .model
   | [], _, _, h, cv, caps, hm, hc => by
     simp only [List.nil_append, declsHavePriorModelsLoop] at h
     split at h
     · exact Or.inl (indBlockHasPriorModelsInSeen_spec ‹_› cv caps hm hc)
     · exact nomatch h
-  | d :: dsPre, seen, hwf, h, cv, caps, hm, hc => by
+  | (d, r) :: dsPre, seen, hwf, h, cv, caps, hm, hc => by
     simp only [List.cons_append, declsHavePriorModelsLoop] at h
     cases d
     case defnDecl cvD v hint =>
       dsimp only at h
       rcases declsHavePriorModelsLoop_prior dsPre (KeyTrie.WF_insert hwf cvD.name true) h
-          cv caps hm hc with hs | ⟨cvD', v', h', hmem, hn⟩
+          cv caps hm hc with hs | ⟨cvD', v', h', r', hmem, hn⟩
       · rw [KeyTrie.contains_insert hwf] at hs
         rcases Bool.or_eq_true_iff.mp hs with he | hs'
-        · exact Or.inr ⟨cvD, v, hint, List.mem_cons_self, (beq_iff_eq.mp he).symm⟩
+        · exact Or.inr ⟨cvD, v, hint, r, List.mem_cons_self, (beq_iff_eq.mp he).symm⟩
         · exact Or.inl hs'
-      · exact Or.inr ⟨cvD', v', h', List.mem_cons_of_mem _ hmem, hn⟩
+      · exact Or.inr ⟨cvD', v', h', r', List.mem_cons_of_mem _ hmem, hn⟩
     case indDecl blk nP' =>
       dsimp only at h
       split at h
-      · rcases declsHavePriorModelsLoop_prior dsPre hwf h cv caps hm hc with hs | ⟨cvD', v', h', hmem, hn⟩
+      · rcases declsHavePriorModelsLoop_prior dsPre hwf h cv caps hm hc with
+          hs | ⟨cvD', v', h', r', hmem, hn⟩
         · exact Or.inl hs
-        · exact Or.inr ⟨cvD', v', h', List.mem_cons_of_mem _ hmem, hn⟩
+        · exact Or.inr ⟨cvD', v', h', r', List.mem_cons_of_mem _ hmem, hn⟩
       · exact nomatch h
     all_goals
       dsimp only at h
-      rcases declsHavePriorModelsLoop_prior dsPre hwf h cv caps hm hc with hs | ⟨cvD', v', h', hmem, hn⟩
+      rcases declsHavePriorModelsLoop_prior dsPre hwf h cv caps hm hc with
+        hs | ⟨cvD', v', h', r', hmem, hn⟩
       · exact Or.inl hs
-      · exact Or.inr ⟨cvD', v', h', List.mem_cons_of_mem _ hmem, hn⟩
+      · exact Or.inr ⟨cvD', v', h', r', List.mem_cons_of_mem _ hmem, hn⟩
 
 theorem collectModeledTypeKeysLoop_empty (rt : WRoleTable) (H : ByteList → DigestWords)
     (st : LoadedEnv) (hE : st.modelRecBlocks = .empty) :
@@ -114,64 +108,6 @@ theorem collectModeledTypeKeysLoop_empty (rt : WRoleTable) (H : ByteList → Dig
     have hlk : addrDigestLookup st.modelRecBlocks a = none := by rw [hE]; rfl
     simp only [collectModeledTypeKeysLoop, hlk]
     exact collectModeledTypeKeysLoop_empty rt H st hE acc rest
-
-theorem buildDeclsFromLoaded_priorModels {rt : WRoleTable} {H : ByteList → DigestWords}
-    {st : LoadedEnv} {ds : List (Declaration .anon)} {ev : Evidences .anon} {pre : Bool}
-    (h : buildDeclsFromLoaded rt H st = some (ds, ev, pre)) :
-    allModeledBlocksHavePriorModels rt H st ds = true := by
-  unfold buildDeclsFromLoaded at h
-  cases hb : buildDeclsFromLoaded.buildList rt H st .empty [] true false st.order with
-  | none => rw [hb] at h; exact nomatch h
-  | some r =>
-    obtain ⟨restDs, pRest⟩ := r
-    rw [hb] at h
-    dsimp only at h
-    cases ha : allModeledBlocksHavePriorModels rt H st restDs with
-    | false => rw [ha] at h; exact nomatch h
-    | true =>
-      rw [ha] at h
-      dsimp only at h
-      suffices hds : ds = restDs by rw [hds]; exact ha
-      revert h
-      generalize (!effPreForDecls pRest (resolveEvEntries rt H st rt.evidence).2 restDs &&
-        anyOwnedHasBinders st st.order) = b
-      intro h
-      cases b with
-      | false => cases h; rfl
-      | true =>
-        dsimp only at h
-        repeat' split at h
-        all_goals first
-          | (cases h; done)
-          | (cases h; rfl)
-
-/-- A type key the verifier collected as modeled has a `.defnDecl` named `auxKey T .model`
-before every inductive declaration of `buildDeclsFromLoaded` that contains `T`. -/
-theorem buildDeclsFromLoaded_model_before {rt : WRoleTable} {H : ByteList → DigestWords}
-    {st : LoadedEnv} {ds : List (Declaration .anon)} {ev : Evidences .anon} {pre : Bool}
-    (hBuild : buildDeclsFromLoaded rt H st = some (ds, ev, pre))
-    {dsPre dsPost : List (Declaration .anon)} {block : List (ConstantInfo .anon)} {nP : Nat}
-    (hSplit : ds = dsPre ++ .indDecl block nP :: dsPost)
-    {cvT : ConstantVal .anon} {caps : IndCaps .anon} (hT : ConstantInfo.indInfo cvT caps ∈ block)
-    (hMod : (collectModeledTypeKeysLoop rt H st KeyTrie.empty st.order).contains cvT.name = true) :
-    ∃ cvD v h, Declaration.defnDecl cvD v h ∈ dsPre ∧ cvD.name = auxKey cvT.name .model := by
-  have hPrior := buildDeclsFromLoaded_priorModels hBuild
-  unfold allModeledBlocksHavePriorModels at hPrior
-  cases hE : addrDigestTrieIsEmpty st.modelRecBlocks with
-  | true =>
-    have hEmpty : st.modelRecBlocks = .empty := by
-      cases hm : st.modelRecBlocks <;> rw [hm] at hE <;> first | rfl | exact nomatch hE
-    rw [collectModeledTypeKeysLoop_empty rt H st hEmpty, KeyTrie.contains_empty] at hMod
-    exact nomatch hMod
-  | false =>
-    rw [hE] at hPrior
-    dsimp only at hPrior
-    rw [hSplit] at hPrior
-    rcases declsHavePriorModelsLoop_prior dsPre KeyTrie.WF_empty hPrior cvT caps hT hMod with
-      hs | hd
-    · rw [KeyTrie.contains_empty] at hs
-      exact nomatch hs
-    · exact hd
 
 /-! ## Verifier side: the model-name overrides channel 7 creates
 
@@ -312,6 +248,49 @@ theorem recordLoadedConst_modelKeys' (lc : LoadedConst) (st : LoadedEnv) :
   unfold recordLoadedConst
   cases constTrieLookup st.consts lc.addr <;> rfl
 
+theorem loadRecBlockStore_modelKeys {s : Store} {rt : WRoleTable} {recBlock : DigestWords}
+    {st st1 : LoadedEnv} {recC : WConstant} {deps : List DigestWords}
+    (h : loadRecBlockStore s rt recBlock st = some (recC, st1, deps)) :
+    st1.modelKeys = st.modelKeys := by
+  unfold loadRecBlockStore at h
+  cases hlk : constTrieLookup st.consts recBlock with
+  | some existing =>
+    rw [hlk] at h; dsimp only at h
+    cases hre : existing.refsExact <;> (rw [hre] at h; dsimp only at h)
+    all_goals
+      split at h
+      · exact nomatch h
+      · cases h; rfl
+  | none =>
+    rw [hlk] at h; dsimp only at h
+    cases hr : s.readConst recBlock with
+    | none => rw [hr] at h; exact nomatch h
+    | some recBytes =>
+      rw [hr] at h; dsimp only at h
+      cases hp : parseWConstantWithRefs recBytes with
+      | none => rw [hp] at h; exact nomatch h
+      | some recPC =>
+        rw [hp] at h; dsimp only at h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        cases h
+        exact recordLoadedConst_modelKeys' _ _
+
+/-- A `loadModelAdviceStore` step leaves `modelKeys` unchanged. -/
+theorem loadModelAdviceStore_modelKeys {s : Store} {rt : WRoleTable} {blockAddr : DigestWords}
+    {st : LoadedEnv} {asmSet : AddrNatTrie} :
+    (loadModelAdviceStore s rt blockAddr st asmSet).st.modelKeys = st.modelKeys := by
+  generalize hres : loadModelAdviceStore s rt blockAddr st asmSet = res
+  unfold loadModelAdviceStore at hres
+  dsimp only at hres
+  repeat' split at hres
+  all_goals subst hres
+  all_goals first
+    | rfl
+    | (dsimp only; exact loadRecBlockStore_modelKeys ‹_›)
+
 /-- **The loader's model names.** After one `loadModelAdviceStore` step for `blockAddr`, every
 `modelKeys` entry keyed `auxKey X .model` was already present, or was inserted while consuming
 the channel-7 payload of the `.muts` block at `blockAddr`, which the step records in
@@ -320,7 +299,7 @@ of the recursor block the payload names. -/
 theorem loadModelAdviceStore_modelEntry {s : Store} {rt : WRoleTable} {blockAddr : DigestWords}
     {st : LoadedEnv} {asmSet : AddrNatTrie} {a : DigestWords} {e : ModelKeyEntry} {X : Key .anon}
     (hlk : addrModelLookup (loadModelAdviceStore s rt blockAddr st asmSet).st.modelKeys a = some e)
-    (hX : e.key = auxKey X .model) :
+    (_hX : e.key = auxKey X .model) :
     addrModelLookup st.modelKeys a = some e ∨
     ∃ (lc : LoadedConst) (ms : List WMutConst) (recBlock : DigestWords) (recC : WConstant)
       (indLvls : Nat) (recMetas : List ModelRecMeta) (mrb : AddrDigestTrie),
@@ -331,116 +310,8 @@ theorem loadModelAdviceStore_modelEntry {s : Store} {rt : WRoleTable} {blockAddr
       (X ∈ (collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms).1 ∨
        X ∈ (collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms).2 ∨
        ∃ m ∈ recMetas, X = m.key) := by
-  have hms : e.key.isModelSuffix = true := by rw [hX]; rfl
-  revert hlk
-  generalize hres : loadModelAdviceStore s rt blockAddr st asmSet = res
-  intro hlk
-  unfold loadModelAdviceStore at hres
-  dsimp only at hres
-  cases hlkBlk : constTrieLookup st.consts blockAddr with
-  | none => rw [hlkBlk] at hres; subst hres; exact Or.inl hlk
-  | some lc =>
-    rw [hlkBlk] at hres; dsimp only at hres
-    cases hinfoBlk : lc.c.info with
-    | muts ms =>
-      rw [hinfoBlk] at hres; dsimp only at hres
-      rcases hmod : blockIsModeled blake3PureWords st blockAddr lc.c ms with _ | (_ | _)
-      · rw [hmod] at hres; subst hres; exact Or.inl hlk
-      · rw [hmod] at hres; subst hres; exact Or.inl hlk
-      · rw [hmod] at hres; dsimp only at hres
-        cases hnd : (wMutConstsNoDefn ms && !mutsHasRecr ms) with
-        | false => rw [hnd] at hres; subst hres; exact Or.inl hlk
-        | true =>
-        rw [hnd] at hres; dsimp only at hres
-        cases hreadAdv : s.readAdvice blockAddr with
-        | none => rw [hreadAdv] at hres; subst hres; exact Or.inl hlk
-        | some payloadBytes =>
-          rw [hreadAdv] at hres
-          cases payloadBytes with
-          | nil => subst hres; exact Or.inl hlk
-          | cons b bs =>
-            dsimp only at hres
-            cases hHeadOk : (parseModelPayloadHead (.cons b bs)).ok with
-            | false => rw [hHeadOk] at hres; subst hres; exact Or.inl hlk
-            | true =>
-              rw [hHeadOk] at hres; dsimp only at hres
-              split at hres
-              · subst hres; exact Or.inl hlk
-              rename_i recC st1 recDeps hrecLoad
-              have hmk1Eq : st1.modelKeys = st.modelKeys := by
-                repeat' split at hrecLoad
-                all_goals cases hrecLoad
-                all_goals first
-                  | rfl
-                  | exact recordLoadedConst_modelKeys' _ _
-              split at hres
-              · subst hres; exact Or.inl hlk
-              split at hres
-              · subst hres; exact Or.inl hlk
-              split at hres
-              · subst hres; exact Or.inl hlk
-              split at hres
-              · subst hres; exact Or.inl hlk
-              cases hFirst : findFirstIndc 0 ms with
-              | none => rw [hFirst] at hres; subst hres; exact Or.inl hlk
-              | some firstPair =>
-                rw [hFirst] at hres; dsimp only at hres
-                cases hMetas : collectRecBlockMeta rt blake3PureWords
-                    (parseModelPayloadHead (.cons b bs)).recBlock firstPair.2.lvls recC with
-                | none => rw [hMetas] at hres; subst hres; exact Or.inl hlk
-                | some recMetas =>
-                  rw [hMetas] at hres; dsimp only at hres
-                  split at hres
-                  · subst hres; exact Or.inl hlk
-                  split at hres
-                  · subst hres; exact Or.inl hlk
-                  split at hres
-                  · subst hres; exact Or.inl hlk
-                  rename_i mk1 hmk1
-                  split at hres
-                  · subst hres; exact Or.inl hlk
-                  rename_i mk2 hmk2
-                  split at hres
-                  · subst hres; exact Or.inl hlk
-                  rename_i mk3 hmk3
-                  split at hres
-                  · subst hres; exact Or.inl hlk
-                  rename_i mk4 hmk4
-                  subst hres
-                  have hkeyEq : ∀ {k : Key .anon}, e.key = auxKey k .model → X = k := by
-                    intro k hk
-                    have h0 := hX.symm.trans hk
-                    unfold auxKey at h0
-                    injection h0
-                  cases hRS : noRoleBoundInModelKeys mk4 rt.bound with
-                  | false =>
-                    simp only [hRS] at hlk
-                    rw [hmk1Eq] at hlk
-                    exact Or.inl hlk
-                  | true =>
-                    simp only [hRS] at hlk
-                    have hcases : addrModelLookup st.modelKeys a = some e ∨
-                        (X ∈ (collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms).1 ∨
-                         X ∈ (collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms).2 ∨
-                         ∃ m ∈ recMetas, X = m.key) := by
-                      rcases insertProjModelsLoop_entry hmk4 a e hlk with h3 | h3
-                      · rcases insertRecAndIotaModels_entry hmk3 a e h3 with h2 | ⟨m, hm, hk⟩ | h2
-                        · rcases insertSimpleModels_entry hmk2 a e h2 with h1 | ⟨k, hk, hkey⟩
-                          · rcases insertSimpleModels_entry hmk1 a e h1 with h0 | ⟨k, hk, hkey⟩
-                            · rw [hmk1Eq] at h0
-                              exact Or.inl h0
-                            · exact Or.inr (Or.inl (hkeyEq hkey ▸ hk))
-                          · exact Or.inr (Or.inr (Or.inl (hkeyEq hkey ▸ hk)))
-                        · exact Or.inr (Or.inr (Or.inr ⟨m, hm, hkeyEq hk⟩))
-                        · rw [h2] at hms
-                          exact nomatch hms
-                      · rw [h3] at hms
-                        exact nomatch hms
-                    rcases hcases with h0 | hx
-                    · exact Or.inl h0
-                    · exact Or.inr ⟨lc, ms, _, recC, _, recMetas, _, rfl, hinfoBlk, rfl, hMetas, hx⟩
-    | defn _ | axio _ | quot _ | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
-      rw [hinfoBlk] at hres; subst hres; exact Or.inl hlk
+  rw [loadModelAdviceStore_modelKeys] at hlk
+  exact Or.inl hlk
 
 /-! ## Kernel side -/
 
@@ -448,7 +319,7 @@ theorem loadModelAdviceStore_modelEntry {s : Store} {rt : WRoleTable} {blockAddr
 environment at the reached ceiling, lookups only grow, and every accepted `.defnDecl` is
 installed under its name. -/
 theorem checkDeclsTrieFinalLoop_defn_installed {fuel : Nat} {pre : Bool} {ev : Evidences .anon} :
-    ∀ {ds : List (Declaration .anon)} {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
+    ∀ {ds : List (Declaration .anon × Option (BlockRecords .anon))} {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
       {env env' : Env .anon},
       FinalTrieInv ctx.trie → ctx.trie.WF → EnvAgree ctx.trie limit env →
       NoLateAux ctx.trie limit' → FinalCapsMatch ctx env → StoreInv env →
@@ -456,18 +327,18 @@ theorem checkDeclsTrieFinalLoop_defn_installed {fuel : Nat} {pre : Bool} {ev : E
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧ EnvAgree ctx.trie limit' env' ∧
       (∀ k c, env.find? k = some c → env'.find? k = some c) ∧
-      (∀ cv v h, Declaration.defnDecl cv v h ∈ ds → (env'.find? cv.name).isSome = true)
+      (∀ cv v h r, (Declaration.defnDecl cv v h, r) ∈ ds → (env'.find? cv.name).isSome = true)
   | [], ctx, ctx', limit, limit', env, env', _, _, hag, _, _, _, _, _, _, h => by
     have ht := SilentM.ok.inj h
     have hcEq : ctx = ctx' := congrArg Prod.fst ht
     have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
     have heEq : env = env' := congrArg (fun p => p.2.2) ht
     subst hcEq; subst hlEq; subst heEq
-    exact ⟨rfl, hag, fun _ _ hf => hf, fun _ _ _ hm => nomatch hm⟩
-  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, hwfT, hag, hnlaEnd, hcaps, hS, hrc,
-      hnop, hprim, h => by
+    exact ⟨rfl, hag, fun _ _ hf => hf, fun _ _ _ _ hm => nomatch hm⟩
+  | (d, recs?) :: ds, ctx, ctx', limit, limit', env, env', hinv, hwfT, hag, hnlaEnd, hcaps, hS,
+      hrc, hnop, hprim, h => by
     simp only [checkDeclsTrieFinalLoop] at h
-    cases hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d with
+    cases hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? with
     | error _ => simp only [hchk] at h; exact nomatch h
     | ok st1 =>
       obtain ⟨ctx1, limit1, env1⟩ := st1
@@ -484,118 +355,34 @@ theorem checkDeclsTrieFinalLoop_defn_installed {fuel : Nat} {pre : Bool} {ev : E
       have hS1 : StoreInv env1 := by
         rcases hstep1 with rfl | hrun
         · exact hS
-        · exact declRunJ_preserves_storeInv_rulesJND hS hrun
+        · exact Ix.Kernel.Model.declRunJ_preserves_storeInv_rulesJNDU hS hrun
       have hnop1 : NatOpGuardInv env1 := by
         rcases hstep1 with rfl | hrun
         · exact hnop
-        · exact declRunJ_preserves_natOpGuardInv hnop hrun
+        · exact declRunJ_preserves_natOpGuardInvU hnop hrun
       have hprim1 : PrimEnableValidND ctx1.prim env1 := by
         rw [hp1]
         rcases hstep1 with rfl | hrun
         · exact hprim
-        · exact hprim.weaken_thmBlind (EnvExtThmBlind.of_envExt (declRunJ_envExt_routes hrun)) hpres1
+        · exact hprim.weaken_thmBlind (EnvExtThmBlind.of_envExt (declRunJ_envExt_routesU hrun)) hpres1
       have hmono1 : ∀ k c, env.find? k = some c → env1.find? k = some c := by
         intro k c hf
         rcases hstep1 with rfl | hrun
         · exact hf
-        · exact (declRunJ_envExt_routes hrun).find hf
+        · exact (declRunJ_envExt_routesU hrun).find hf
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
       obtain ⟨ht2, hag2, hmono2, hdefs2⟩ :=
         checkDeclsTrieFinalLoop_defn_installed hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1
           hprim1 h
       refine ⟨ht2.trans ht1, ht1 ▸ hag2, fun k c hf => hmono2 k c (hmono1 k c hf), ?_⟩
-      intro cv v hint hmem
+      intro cv v hint r hmem
       rcases List.mem_cons.mp hmem with he | hmem'
-      · subst he
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
         obtain ⟨_, _, _, _, hf⟩ :=
           checkDeclTrieFinal_stores_defn hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop hprim hchk
         rw [hmono2 _ _ hf]
         rfl
-      · exact hdefs2 cv v hint hmem'
-
-/-- **Verifier-modeled implies kernel-modeled.** Let `buildDeclsFromLoaded` produce `ds`, and
-let the certified kernel accept `ds`. For every inductive declaration of `ds` and every type
-`T` of its block that the verifier collected as modeled (a type key of a block with a consumed
-channel-7 payload), the kernel state `s` reached just before that declaration has
-`auxKey T .model` installed. So the kernel's route test at that declaration
-(`indexedFind? s.trie s.limit (auxKey T .model)`) selects `checkModeledFO` whenever `T` is the
-block's head type. -/
-theorem runCertifiedKernelTrie_modeled_of_consumed {rt : WRoleTable}
-    {H : ByteList → DigestWords} {st : LoadedEnv} {ds : List (Declaration .anon)}
-    {ev : Evidences .anon} {pre : Bool}
-    (hBuild : buildDeclsFromLoaded rt H st = some (ds, ev, pre))
-    {preK : Bool} {evK : Evidences .anon} {res : FinalEnv .anon × Env .anon}
-    (hRun : runCertifiedKernelTrie preK evK ds = some res)
-    {dsPre dsPost : List (Declaration .anon)} {block : List (ConstantInfo .anon)} {nP : Nat}
-    (hSplit : ds = dsPre ++ .indDecl block nP :: dsPost)
-    {cvT : ConstantVal .anon} {caps : IndCaps .anon} (hT : ConstantInfo.indInfo cvT caps ∈ block)
-    (hMod : (collectModeledTypeKeysLoop rt H st KeyTrie.empty st.order).contains cvT.name = true) :
-    ∃ (planned : List (ConstantInfo .anon)) (s fin : FinalEnv .anon × Nat × Env .anon),
-      planDeclsFinalFrom preK KeyTrie.empty Env.empty ds = some planned ∧
-      checkDeclsTrieFinalLoop claimKernelFuel preK evK
-        (mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty : Env .anon).consts)
-          (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length,
-          (Env.empty : Env .anon).consts.length, Env.empty) dsPre = .ok s ∧
-      checkDeclsTrieFinalLoop claimKernelFuel preK evK s (.indDecl block nP :: dsPost) = .ok fin ∧
-      (indexedFind? s.1.trie s.2.1 (auxKey cvT.name .model)).isSome = true := by
-  obtain ⟨cvD, v, hint, hmemD, hnD⟩ := buildDeclsFromLoaded_model_before hBuild hSplit hT hMod
-  unfold runCertifiedKernelTrie at hRun
-  cases hp : planDeclsFinalFrom preK KeyTrie.empty Env.empty ds with
-  | none => rw [hp] at hRun; exact nomatch hRun
-  | some planned =>
-    rw [hp] at hRun
-    dsimp only at hRun
-    cases hc : checkDeclsTrieFinalWithFinal claimKernelFuel preK evK planned ds with
-    | error _ => rw [hc] at hRun; exact nomatch hRun
-    | ok r =>
-      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hc
-      dsimp only at hc
-      by_cases hrcOk : addedRecCtorsOkIdx (mkFinalTrieFrom Env.empty planned)
-          (Env.empty : Env .anon).consts.length (Env.empty : Env .anon).consts = true
-      case neg => simp [hrcOk] at hc
-      simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc
-      cases hl : checkDeclsTrieFinalLoop claimKernelFuel preK evK
-          (mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty : Env .anon).consts)
-            (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length,
-            (Env.empty : Env .anon).consts.length, Env.empty) ds with
-      | error _ => rw [hl] at hc; exact nomatch hc
-      | ok fin =>
-        obtain ⟨ctx1, limit1, env1⟩ := fin
-        rw [hl] at hc
-        dsimp only at hc
-        split at hc
-        case isFalse => exact nomatch hc
-        case isTrue hlim =>
-        have hlimEq : limit1 = (Env.empty : Env .anon).consts.length + planned.length :=
-          Nat.eq_of_beq_eq_true hlim
-        rw [hSplit] at hl
-        obtain ⟨s, hs, hrest⟩ := (checkDeclsTrieFinalLoop_append _ _ _ _ _ _ _).mp hl
-        refine ⟨planned, s, (ctx1, limit1, env1), rfl, hs, hrest, ?_⟩
-        obtain ⟨sctx, slim, senv⟩ := s
-        have hinv := mkFinalTrieFrom_inv (Env.empty : Env .anon) planned
-        have hwfT := mkFinalTrieFrom_wf (Env.empty : Env .anon) planned
-        have hag0 := mkFinalTrieFrom_agree (Env.empty : Env .anon) planned
-        have hcaps0 :=
-          FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO (Env.empty : Env .anon).consts) hag0
-        have hrc0 : RecCtorsResolved (Env.empty : Env .anon) :=
-          RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
-            (fun _ hk => nomatch hk) hrcOk
-        have hnlaEnd : NoLateAux (mkFinalTrieFrom (Env.empty : Env .anon) planned) limit1 :=
-          NoLateAux.of_bound (fun _ _ _ hf =>
-            hlimEq ▸ mkFinalTrieFrom_bound (Env.empty : Env .anon) planned hf)
-        have hinvS : FinalTrieInv (mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty : Env .anon).consts)
-            (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length).trie := hinv
-        obtain ⟨htS, _, hnlaS⟩ := checkDeclsTrieFinalLoop_noLateAux hinvS hs
-        have hnlaSlim : NoLateAux (mkFinalTrieFrom (Env.empty : Env .anon) planned) slim := by
-          have h1 := (checkDeclsTrieFinalLoop_noLateAux (htS ▸ hinvS) hrest).2.2
-          rw [htS] at h1
-          exact h1 hnlaEnd
-        obtain ⟨htS', hagS, _, hdefsS⟩ :=
-          checkDeclsTrieFinalLoop_defn_installed hinvS hwfT hag0 hnlaSlim hcaps0 StoreInv.empty hrc0
-            NatOpGuardInv.empty (PrimEnableValidND.none _) hs
-        dsimp only
-        rw [htS', hagS, ← hnD]
-        exact hdefsS cvD v hint hmemD
+      · exact hdefs2 cv v hint r hmem'
 
 /-! ## Kernel side: model names are declared names -/
 
@@ -901,80 +688,55 @@ theorem nativeParts?_shape {md : Mode} {nP : Nat} {block : List (ConstantInfo md
     · exact nomatch hs
   · exact nomatch hs
 
-/-- The executed inductive arm of `checkDeclTrieFinal` takes the native or the modeled route, or
-installs a pinned basis block, so it installs no name of shape `auxKey _ .model` other than the
-block's own member names. -/
-theorem checkDeclTrieFinal_indDecl_modelGrow {ctx ctx' : FinalEnv .anon} {fuel : Nat} {pre : Bool}
-    {ev : Evidences .anon} {limit limit' : Nat} {env env' : Env .anon}
-    {block : List (ConstantInfo .anon)} {nP : Nat} (hwf : EnvWF env)
-    (hstep : env' = env ∨
-      DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND env) env (.indDecl block nP) env')
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.indDecl block nP) =
-      .ok (ctx', limit', env')) :
-    ModelGrow (block.map (·.name)) env env' := by
-  have hSC : StoreClosed env := StoreClosed.of_envWF hwf
-  unfold checkDeclTrieFinal at h
-  split at h
-  · exact nomatch h
-  dsimp only at h
-  split at h
-  · exact nomatch h
-  split at h
-  · rename_i kind hpin
-    rcases hstep with rfl | hrun
-    · exact ModelGrow.refl _ _
-    · rw [basisPinHitFO_eq] at hpin
-      have hb : DeclBasisRun env kind env' := by
-        unfold DeclRunJ at hrun
-        dsimp only at hrun
-        rw [hpin] at hrun
-        exact hrun
-      exact declBasisRun_modelGrow hb
-  · split at h
-    case isFalse => exact nomatch h
-    split at h
-    · cases h
-    rename_i e2 hres
-    have he : env' = e2 := by
-      split at h
-      · split at h
-        · cases h
-        · split at h
-          · split at h
-            · exact (congrArg (fun q => q.2.2) (SilentM.ok.inj h)).symm
-            · cases h
-          · cases h
-      · cases h
-    subst he
-    split at hres
-    · rename_i p hnat
-      split at hres
-      · rw [checkModeledFO_eq_nat] at hres
-        exact declIndRunJ_modelGrow (checkModeledFast_rulesJ
-          (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres)
-      · rw [checkNativeFast_eq_nat] at hres
-        rw [nativeParts?FO_eq] at hnat
-        obtain ⟨-, hT, hR, hC⟩ := nativeParts?_shape hnat
-        exact declNativeRunJ_modelGrow hT hR hC (checkNative_fast_rulesJ
-          (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres)
-    · rw [checkModeledFO_eq_nat] at hres
-      exact declIndRunJ_modelGrow (checkModeledFast_rulesJ
-        (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres)
+theorem ModelGrow.append {ns : List (Key .anon)} {env : Env .anon} :
+    ∀ {added : List (ConstantInfo .anon)},
+      (∀ c ∈ added, c.name.isModelSuffix = false ∨ c.name ∈ ns) →
+      ModelGrow ns env ⟨added ++ env.consts⟩
+  | [], _ => ModelGrow.refl ns env
+  | c :: _, h =>
+    (ModelGrow.append (fun c' h' => h c' (List.mem_cons_of_mem _ h'))).trans'
+      (ModelGrow.cons (h c List.mem_cons_self))
+
+/-- The uniform block route installs the block's members under their declared names and
+projection tables (`auxKey _ .projTable`), so no name of shape `auxKey _ .model` other than a
+member name. -/
+theorem blockRouteJ_modelGrow {J : Judgements .anon} {env env₂ : Env .anon}
+    {block : List (ConstantInfo .anon)} {nP : Nat}
+    (h : BlockRouteJ J env block nP env₂) : ModelGrow (block.map (·.name)) env env₂ := by
+  obtain ⟨p₀, hp, hR⟩ := h
+  obtain ⟨added, rfl, hadd⟩ := declBlockRunJ_added hp hR
+  refine ModelGrow.append fun c hc => ?_
+  rcases hadd c hc with ⟨c₀, hc₀, hn, -⟩ | ⟨ms, -, -, hn, -⟩
+  · exact Or.inr (List.mem_map.mpr ⟨c₀, hc₀, hn.symm⟩)
+  · left
+    rw [hn, projTableName, isModelSuffix_auxKey]
+    rfl
 
 /-- An accepted kernel step installs no name of shape `auxKey _ .model` that its declaration
 does not declare. -/
 theorem checkDeclTrieFinal_modelGrow {ctx ctx' : FinalEnv .anon} (hinv : FinalTrieInv ctx.trie)
     (hwfT : ctx.trie.WF) {fuel : Nat} {pre : Bool} {ev : Evidences .anon} {limit limit' : Nat}
-    {env env' : Env .anon} {d : Declaration .anon}
+    {env env' : Env .anon} {d : Declaration .anon} {recs? : Option (BlockRecords .anon)}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env) (hrc : RecCtorsResolved env)
     (hnop : NatOpGuardInv env) (hprim : PrimEnableValidND ctx.prim env)
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? = .ok (ctx', limit', env')) :
     ModelGrow d.names env env' := by
   obtain ⟨-, -, -, -, -, -, -, hstep⟩ :=
     checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim h
   cases d with
-  | indDecl block nP => exact checkDeclTrieFinal_indDecl_modelGrow hwf hstep h
+  | indDecl block nP =>
+    rcases hstep with rfl | hrun
+    · exact ModelGrow.refl _ _
+    · cases hpin : basisPinHit block with
+      | some kind =>
+        have hb : DeclBasisRun env kind env' := by
+          simp only [DeclRunJ, hpin] at hrun; exact hrun
+        exact declBasisRun_modelGrow hb
+      | none =>
+        have hr : BlockRouteJ Semantics.rulesJND env block nP env' := by
+          simp only [DeclRunJ, hpin] at hrun; exact hrun
+        exact blockRouteJ_modelGrow hr
   | defnDecl cv value hint =>
     rcases hstep with rfl | hrun
     · exact ModelGrow.refl _ _
@@ -1014,21 +776,21 @@ theorem checkDeclTrieFinal_modelGrow {ctx ctx' : FinalEnv .anon} (hinv : FinalTr
 /-- An accepted kernel fold installs no name of shape `auxKey _ .model` that one of its
 declarations does not declare. -/
 theorem checkDeclsTrieFinalLoop_modelGrow {fuel : Nat} {pre : Bool} {ev : Evidences .anon} :
-    ∀ {ds : List (Declaration .anon)} {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
+    ∀ {ds : List (Declaration .anon × Option (BlockRecords .anon))} {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
       {env env' : Env .anon},
       FinalTrieInv ctx.trie → ctx.trie.WF → EnvAgree ctx.trie limit env →
       NoLateAux ctx.trie limit' → FinalCapsMatch ctx env → StoreInv env →
       RecCtorsResolved env → NatOpGuardInv env → PrimEnableValidND ctx.prim env →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
-      ModelGrow (ds.flatMap Declaration.names) env env'
+      ModelGrow (ds.flatMap (·.1.names)) env env'
   | [], _, _, _, _, env, env', _, _, _, _, _, _, _, _, _, h => by
     have heEq : env = env' := congrArg (fun p => p.2.2) (SilentM.ok.inj h)
     subst heEq
     exact ModelGrow.refl _ _
-  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, hwfT, hag, hnlaEnd, hcaps, hS, hrc,
-      hnop, hprim, h => by
+  | (d, recs?) :: ds, ctx, ctx', limit, limit', env, env', hinv, hwfT, hag, hnlaEnd, hcaps, hS,
+      hrc, hnop, hprim, h => by
     simp only [checkDeclsTrieFinalLoop] at h
-    cases hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d with
+    cases hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? with
     | error _ => simp only [hchk] at h; exact nomatch h
     | ok st1 =>
       obtain ⟨ctx1, limit1, env1⟩ := st1
@@ -1045,16 +807,16 @@ theorem checkDeclsTrieFinalLoop_modelGrow {fuel : Nat} {pre : Bool} {ev : Eviden
       have hS1 : StoreInv env1 := by
         rcases hstep1 with rfl | hrun
         · exact hS
-        · exact declRunJ_preserves_storeInv_rulesJND hS hrun
+        · exact Ix.Kernel.Model.declRunJ_preserves_storeInv_rulesJNDU hS hrun
       have hnop1 : NatOpGuardInv env1 := by
         rcases hstep1 with rfl | hrun
         · exact hnop
-        · exact declRunJ_preserves_natOpGuardInv hnop hrun
+        · exact declRunJ_preserves_natOpGuardInvU hnop hrun
       have hprim1 : PrimEnableValidND ctx1.prim env1 := by
         rw [hp1]
         rcases hstep1 with rfl | hrun
         · exact hprim
-        · exact hprim.weaken_thmBlind (EnvExtThmBlind.of_envExt (declRunJ_envExt_routes hrun)) hpres1
+        · exact hprim.weaken_thmBlind (EnvExtThmBlind.of_envExt (declRunJ_envExt_routesU hrun)) hpres1
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
       have g1 :=
         checkDeclTrieFinal_modelGrow hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop hprim hchk
@@ -1062,138 +824,5 @@ theorem checkDeclsTrieFinalLoop_modelGrow {fuel : Nat} {pre : Bool} {ev : Eviden
         checkDeclsTrieFinalLoop_modelGrow hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprim1 h
       rw [List.flatMap_cons]
       exact g1.trans g2
-
-/-- **Kernel-modeled implies declared.** Let the certified kernel accept
-`ds = dsPre ++ .indDecl block nP :: dsPost`, and let `s` be its state after `dsPre`. If the
-kernel's route test at `block` finds `auxKey T .model` in `s`, some declaration of `dsPre`
-declares that name: the kernel itself never installs a name of that shape (its modeled route
-rejects member names of that shape, its native route installs the block's members and a
-projection table, and the pinned basis blocks carry none). -/
-theorem runCertifiedKernelTrie_modelRoute_declared {preK : Bool} {evK : Evidences .anon}
-    {ds : List (Declaration .anon)} {res : FinalEnv .anon × Env .anon}
-    (hRun : runCertifiedKernelTrie preK evK ds = some res)
-    {dsPre dsPost : List (Declaration .anon)} {block : List (ConstantInfo .anon)} {nP : Nat}
-    (hSplit : ds = dsPre ++ .indDecl block nP :: dsPost)
-    {planned : List (ConstantInfo .anon)}
-    (hp : planDeclsFinalFrom preK KeyTrie.empty Env.empty ds = some planned)
-    {s : FinalEnv .anon × Nat × Env .anon}
-    (hs : checkDeclsTrieFinalLoop claimKernelFuel preK evK
-      (mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty : Env .anon).consts)
-        (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length,
-        (Env.empty : Env .anon).consts.length, Env.empty) dsPre = .ok s)
-    {T : Key .anon} (hT : (indexedFind? s.1.trie s.2.1 (auxKey T .model)).isSome = true) :
-    ∃ d ∈ dsPre, auxKey T .model ∈ d.names := by
-  unfold runCertifiedKernelTrie at hRun
-  rw [hp] at hRun
-  dsimp only at hRun
-  cases hc : checkDeclsTrieFinalWithFinal claimKernelFuel preK evK planned ds with
-  | error _ => rw [hc] at hRun; exact nomatch hRun
-  | ok r =>
-    unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hc
-    dsimp only at hc
-    by_cases hrcOk : addedRecCtorsOkIdx (mkFinalTrieFrom Env.empty planned)
-        (Env.empty : Env .anon).consts.length (Env.empty : Env .anon).consts = true
-    case neg => simp [hrcOk] at hc
-    simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc
-    cases hl : checkDeclsTrieFinalLoop claimKernelFuel preK evK
-        (mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty : Env .anon).consts)
-          (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length,
-          (Env.empty : Env .anon).consts.length, Env.empty) ds with
-    | error _ => rw [hl] at hc; exact nomatch hc
-    | ok fin =>
-      obtain ⟨ctx1, limit1, env1⟩ := fin
-      rw [hl] at hc
-      dsimp only at hc
-      split at hc
-      case isFalse => exact nomatch hc
-      case isTrue hlim =>
-      have hlimEq : limit1 = (Env.empty : Env .anon).consts.length + planned.length :=
-        Nat.eq_of_beq_eq_true hlim
-      rw [hSplit] at hl
-      obtain ⟨s', hs', hrest⟩ := (checkDeclsTrieFinalLoop_append _ _ _ _ _ _ _).mp hl
-      rw [hs] at hs'
-      obtain rfl := SilentM.ok.inj hs'
-      obtain ⟨sctx, slim, senv⟩ := s
-      have hinv := mkFinalTrieFrom_inv (Env.empty : Env .anon) planned
-      have hwfT := mkFinalTrieFrom_wf (Env.empty : Env .anon) planned
-      have hag0 := mkFinalTrieFrom_agree (Env.empty : Env .anon) planned
-      have hcaps0 :=
-        FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO (Env.empty : Env .anon).consts) hag0
-      have hrc0 : RecCtorsResolved (Env.empty : Env .anon) :=
-        RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
-          (fun _ hk => nomatch hk) hrcOk
-      have hnlaEnd : NoLateAux (mkFinalTrieFrom (Env.empty : Env .anon) planned) limit1 :=
-        NoLateAux.of_bound (fun _ _ _ hf =>
-          hlimEq ▸ mkFinalTrieFrom_bound (Env.empty : Env .anon) planned hf)
-      have hinvS : FinalTrieInv (mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty : Env .anon).consts)
-          (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length).trie := hinv
-      obtain ⟨htS, _, -⟩ := checkDeclsTrieFinalLoop_noLateAux hinvS hs
-      have hnlaSlim : NoLateAux (mkFinalTrieFrom (Env.empty : Env .anon) planned) slim := by
-        have h1 := (checkDeclsTrieFinalLoop_noLateAux (htS ▸ hinvS) hrest).2.2
-        rw [htS] at h1
-        exact h1 hnlaEnd
-      obtain ⟨htS', hagS, _, _⟩ :=
-        checkDeclsTrieFinalLoop_defn_installed hinvS hwfT hag0 hnlaSlim hcaps0 StoreInv.empty hrc0
-          NatOpGuardInv.empty (PrimEnableValidND.none _) hs
-      have g := checkDeclsTrieFinalLoop_modelGrow hinvS hwfT hag0 hnlaSlim hcaps0 StoreInv.empty
-        hrc0 NatOpGuardInv.empty (PrimEnableValidND.none _) hs
-      dsimp only at hT
-      rw [htS', hagS] at hT
-      rcases g _ rfl hT with h0 | hmem
-      · have hnone : (Env.empty : Env .anon).find? (auxKey T .model) = none := rfl
-        rw [hnone] at h0
-        exact nomatch h0
-      · obtain ⟨d, hd, hk⟩ := List.mem_flatMap.mp hmem
-        exact ⟨d, hd, hk⟩
-
-/-- **Route agreement on acceptance.** Let `buildDeclsFromLoaded` produce `ds`, let the
-certified kernel accept `ds = dsPre ++ .indDecl block nP :: dsPost`, let `s` be the kernel
-state after `dsPre`, and let the native recogniser accept `block` with head type `p.cvT`. Then
-the kernel's route test at `block` equals the verifier's modeled classification of `p.cvT`,
-provided the verifier's classification covers every type whose model name a declaration of
-`dsPre` declares (`hDecl`). The direction from the verifier's classification to the kernel's
-route needs no such premise (`runCertifiedKernelTrie_modeled_of_consumed`); the converse rests
-on `runCertifiedKernelTrie_modelRoute_declared`, which reduces the kernel's route test to the
-names `dsPre` declares. -/
-theorem route_agrees_on_accept {rt : WRoleTable} {H : ByteList → DigestWords} {st : LoadedEnv}
-    {ds : List (Declaration .anon)} {ev : Evidences .anon} {pre : Bool}
-    (hBuild : buildDeclsFromLoaded rt H st = some (ds, ev, pre))
-    {preK : Bool} {evK : Evidences .anon} {res : FinalEnv .anon × Env .anon}
-    (hRun : runCertifiedKernelTrie preK evK ds = some res)
-    {dsPre dsPost : List (Declaration .anon)} {block : List (ConstantInfo .anon)} {nP : Nat}
-    (hSplit : ds = dsPre ++ .indDecl block nP :: dsPost)
-    {planned : List (ConstantInfo .anon)}
-    (hp : planDeclsFinalFrom preK KeyTrie.empty Env.empty ds = some planned)
-    {s : FinalEnv .anon × Nat × Env .anon}
-    (hs : checkDeclsTrieFinalLoop claimKernelFuel preK evK
-      (mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty : Env .anon).consts)
-        (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length,
-        (Env.empty : Env .anon).consts.length, Env.empty) dsPre = .ok s)
-    {p : NativeParts .anon} (hNat : nativeParts?FO nP block = some p)
-    (hDecl : (∃ d ∈ dsPre, auxKey p.cvT.name .model ∈ d.names) →
-      (collectModeledTypeKeysLoop rt H st KeyTrie.empty st.order).contains p.cvT.name = true) :
-    (indexedFind? s.1.trie s.2.1 (auxKey p.cvT.name .model)).isSome =
-      (collectModeledTypeKeysLoop rt H st KeyTrie.empty st.order).contains p.cvT.name := by
-  cases hm : (collectModeledTypeKeysLoop rt H st KeyTrie.empty st.order).contains p.cvT.name with
-  | true =>
-    rw [nativeParts?FO_eq] at hNat
-    obtain ⟨⟨caps, rest, hblk⟩, -⟩ := nativeParts?_shape hNat
-    have hT : ConstantInfo.indInfo p.cvT caps ∈ block := by
-      rw [hblk]; exact List.mem_cons_self
-    obtain ⟨planned', s', fin, hp', hs', -, hfind⟩ :=
-      runCertifiedKernelTrie_modeled_of_consumed hBuild hRun hSplit hT hm
-    rw [hp] at hp'
-    obtain rfl := Option.some.inj hp'
-    rw [hs] at hs'
-    obtain rfl := SilentM.ok.inj hs'
-    exact hfind
-  | false =>
-    cases hf : (indexedFind? s.1.trie s.2.1 (auxKey p.cvT.name .model)).isSome with
-    | false => rfl
-    | true =>
-      have h1 := hDecl (runCertifiedKernelTrie_modelRoute_declared hRun hSplit hp hs hf)
-      rw [hm] at h1
-      exact nomatch h1
-
 
 end IxCCAiur.IxVM.RouteAgree
