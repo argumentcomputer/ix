@@ -10,8 +10,9 @@ declaration here except the ones installed unchecked
 (`TutorialMeta.bad_thm`, `bad_decl`), the inputs of the wrong type:
 `levelWrong`, `falseThm` (its value is `True.intro`) and the false ι and
 constructor equations at the nested blocks (`nb4IotaFalse`, `ra1IotaFalse`,
-`bd2CtorFalse`, ...), and the false projection equations (`projLazySndFalse`,
-`projLazyFstFalse`). `BD1` and `BD2` are declared through Lean's kernel.
+`bd2CtorFalse`, ...), the false projection equations (`projLazySndFalse`,
+`projLazyFstFalse`), and `irrelCommit`, which Lean's elaborator accepts and its
+kernel rejects. `BD1` and `BD2` are declared through Lean's kernel.
 -/
 
 open Tests.Ix.Kernel.TutorialMeta
@@ -411,8 +412,8 @@ with `P` and `Q` spelled alike. Lean's kernel sees two constants and compares
 so here the lazy-delta step sees one constant on both sides and first compares
 its arguments, `slow 100000 =?= slow 100001`, as Lean's kernel does for a
 constant against itself (`is_def_eq_args` at equal regular heads). That
-comparison exhausts the knot's recursion budget (`checkFuel`) and the case is
-declined, where Lean's kernel, which has no such budget, accepts it. -/
+comparison exhausts the lazy-delta loop's step budget (`defeqLoopFuel`) and the
+case is declined, where Lean's kernel, which has no such budget, accepts it. -/
 namespace ProjLazySame
 
 def loop : Nat → Nat → Nat
@@ -428,6 +429,49 @@ def Q (a : Nat) : Nat × Nat := (0, a)
 theorem projLazyStruct : (P (slow 100000)).1 = (Q (slow 100001)).1 := rfl
 
 end ProjLazySame
+
+/-- Upstream con-leche's `typeCommitControl` (`tests/e2e/src/irrel_commit.lean`),
+verbatim: `irrelCommit`'s shape with a `Type`-valued motive, so the two sides
+`F a` and `F (Acc.intro x g)` are not proofs and no proof-irrelevance test
+applies; argument congruence equates them, through `a` and `Acc.intro x g`,
+two proofs of `Acc r x`. Lean accepts it. -/
+theorem IrrelCommit.typeCommitControl {α : Type} {r : α → α → Prop} {x : α}
+    (Ts : α → Type)
+    (g : ∀ y, r y x → Acc r y)
+    (F : (p : Acc r x) → (@Acc.rec α r (fun _ _ => Type) (fun z _ _ => Ts z) x p))
+    (G : (p : Acc r x) → (@Acc.rec α r (fun _ _ => Type) (fun z _ _ => Ts z) x p) → α)
+    (a : Acc r x) :
+    G a (F a) = G (Acc.intro x g) (F (Acc.intro x g)) := rfl
+
+namespace OmegaKloop
+
+/-! Upstream con-leche's `omega_kloop` (`tests/e2e/src/omega_kloop.lean`). `Ω`
+is a proof with no weak-head normal form: an impredicative `Prop`, `propext`
+and K-like `Eq.rec` reduction make it re-apply itself. `demo` never needs `Ω`
+reduced, and Lean accepts it. The checker meets `Ω ≟ ι` when it checks the
+β-redex's argument `f Ω ι` against the binder domain `Ω = ι`, and in Lean's
+order it head-normalises both sides before the proof-irrelevance test that
+would equate them. -/
+
+/-- The proposition both sides prove. -/
+def P : Prop := ∀ A : Prop, A → A
+
+local notation "δ" => (fun z : P => z (P → P) (fun x => x) z)
+local notation "Ω" =>
+  (δ (fun (A : Prop) (a : A) =>
+    @Eq.rec Prop (P → P)
+      (fun (B : Prop) (_ : (P → P) = B) => B)
+      δ A (propext (Iff.intro (fun _ => a) (fun _ x => x)))))
+local notation "ι" => (fun (A : Prop) (a : A) => a)
+local notation "E" =>
+  ((fun f : ∀ p q : P, p = q =>
+    (fun _ : Ω = ι => True.intro) (f Ω ι))
+    (fun p q : P => Eq.refl p))
+
+/-- `E` reduces by β to `True.intro` without touching `f Ω ι`. -/
+theorem demo : E = True.intro := Eq.refl E
+
+end OmegaKloop
 
 /-! ## Refused -/
 
@@ -486,5 +530,22 @@ bad_thm eaIotaFalse : eaVal (EA.mk (5 : Nat) [EA.base]) = 7 :=
 bad_thm projLazySndFalse : (ProjLazy.P 1).2 = (ProjLazy.Q 2).2 := unchecked (Eq.refl (ProjLazy.P 1).2)
 
 bad_thm projLazyFstFalse : (ProjLazy.R 1).1 = (ProjLazy.S 2).1 := unchecked (Eq.refl (ProjLazy.R 1).1)
+
+-- Upstream con-leche's `irrelCommit` (`tests/e2e/src/irrel_commit.lean`),
+-- installed in Lean unchecked: Lean's elaborator accepts `rfl` here and its
+-- kernel rejects the declaration. `F a` and `F (Acc.intro x g)` are proofs
+-- whose propositions are not definitionally equal (`Acc.rec` is stuck on `a`
+-- and reduces on `Acc.intro x g`), so proof irrelevance decides the pair as
+-- not equal, and the comparison ends there.
+bad_thm irrelCommit : ∀ {α : Type} {r : α → α → Prop} {x : α} (Ps : α → Prop)
+    (g : ∀ y, r y x → Acc r y)
+    (F : (p : Acc r x) → (@Acc.rec α r (fun _ _ => Prop) (fun z _ _ => Ps z) x p))
+    (G : (p : Acc r x) → (@Acc.rec α r (fun _ _ => Prop) (fun z _ _ => Ps z) x p) → α)
+    (a : Acc r x), G a (F a) = G (Acc.intro x g) (F (Acc.intro x g)) :=
+  unchecked (fun {α : Type} {r : α → α → Prop} {x : α} (Ps : α → Prop)
+    (_g : ∀ y, r y x → Acc r y)
+    (F : (p : Acc r x) → (@Acc.rec α r (fun _ _ => Prop) (fun z _ _ => Ps z) x p))
+    (G : (p : Acc r x) → (@Acc.rec α r (fun _ _ => Prop) (fun z _ _ => Ps z) x p) → α)
+    (a : Acc r x) => Eq.refl (G a (F a)))
 
 end Tests.Ix.Kernel.EntryCaseDefs

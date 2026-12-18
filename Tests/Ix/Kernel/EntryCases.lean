@@ -193,6 +193,10 @@ def cases : List Case := [
   -- same-slot projections compared by their projected fields
   { label := "projection-lazy-struct", seeds := [seed "ProjLazy.projLazyStruct"],
     expected := .accept },
+  -- `irrelCommit`'s shape at a `Type`-valued motive: no proof-irrelevance
+  -- test applies and argument congruence equates the sides
+  { label := "proof-irrelevance-commit-control", seeds := [seed "IrrelCommit.typeCommitControl"],
+    expected := .accept },
   { label := "nat-literal", seeds := [seed "natLit"], expected := .accept },
   { label := "nat-operation", seeds := [seed "natAdd"], expected := .accept },
   { label := "string-literal", seeds := [seed "strLit"], expected := .accept },
@@ -302,11 +306,18 @@ def cases : List Case := [
       | _ => throw "Nat.add is not a definition record" },
   -- declined
   -- `ProjLazy` with one address for both structures: their arguments are
-  -- compared first, which exhausts the knot's recursion budget (Lean's kernel
-  -- accepts it)
+  -- compared first, which exhausts the lazy-delta loop's budget (Lean's
+  -- kernel accepts it)
   { label := "projection-lazy-struct-same-address", seeds := [seed "ProjLazySame.projLazyStruct"],
     expected := .fail .declined "checker" fun _ e => match e with
-      | .kernel (.internal m) _ => Ix.Kernel.Msg.render toString m == "fuel exhausted: whnfCore"
+      | .kernel (.internal m) _ => Ix.Kernel.Msg.render toString m == "fuel exhausted: defeq loop"
+      | _ => false },
+  -- a proof with no weak-head normal form, met as `Ω ≟ ι`: the cheap head
+  -- normalisation before the proof-irrelevance test exhausts its budget
+  -- (Lean's kernel accepts it, never comparing the two)
+  { label := "proof-irrelevance-unreduced", seeds := [seed "OmegaKloop.demo"],
+    expected := .fail .declined "checker" fun _ e => match e with
+      | .kernel (.internal m) _ => Ix.Kernel.Msg.render toString m == "fuel exhausted: whnfCore loop"
       | _ => false },
   { label := "partial-definition", seeds := [seed "loop._unsafe_rec"],
     expected := .fail .declined "reader: safety" fun input e => match e with
@@ -373,6 +384,12 @@ def cases : List Case := [
       | _, _ => false },
   { label := "projection-lazy-struct-false-fst", seeds := [`projLazyFstFalse],
     expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazyFstFalse with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  -- two proofs of propositions that are not definitionally equal: proof
+  -- irrelevance decides them unequal, as Lean's kernel does
+  { label := "proof-irrelevance-commit", seeds := [`irrelCommit],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `irrelCommit with
       | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
       | _, _ => false },
   -- false ι equations at formers declared at a definition (nested; mutual)
