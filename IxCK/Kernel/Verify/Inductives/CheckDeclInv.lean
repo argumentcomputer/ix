@@ -25,8 +25,9 @@ What an accepted run of the exported entry `checkDeclU`/`checkDeclsU`
   per-check lemmas `gateDeclared_inv`, `gateRawRec_inv`, `gatePass_inv` and
   `gateInstalled_inv` (`BlockGateInv.lean`) read each call into its verdicts;
 * each structure-like member's projection table was installed at the member's
-  own sort, which ends its installed former and is `Level.isEquiv` to the
-  block's result sort (`checkDeclU_tableSort`);
+  own sort, which ends its installed former, is `Level.isEquiv` to the
+  block's result sort and is decided to be `Prop` exactly when that sort is
+  (`checkDeclU_tableSort`);
 * an accepted fold accepted every declaration at the environment its prefix
   produced, from the empty one (`checkDeclsU_inv`), so every inductive block of
   the list was admitted as above (`checkDeclsU_block_admitted`).
@@ -126,7 +127,8 @@ theorem checkDeclU_block_admitted {ops : CheckerOps md (CheckM md)} {ev : Eviden
 inductive declaration that is not a pinned basis block, run at the fueled
 operations, the pass's record `q` carries every structure-like member's own sort
 `s` (`q.p.memberSorts`), the member's installed former ends in `.sort s`, `s`
-is `Level.isEquiv` to the block's result sort (`StructTableSort`), and its
+is `Level.isEquiv` to the block's result sort and agrees with it on the zero
+test (`StructTableSort`), and its
 projection table was installed at `s` (`checkBlockPassTail_tableSort`). -/
 theorem checkDeclU_tableSort {F : Nat} {ev : Evidences md} {env env' : Env md}
     {block : List (ConstantInfo md)} {nP : Nat} {recs? : Option (BlockRecords md)}
