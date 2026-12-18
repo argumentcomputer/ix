@@ -52,9 +52,39 @@ theorem projCertAt_sim (hE : EnvRelG P f L env env') (hr : CoreSim P f r r') (d 
 
 /-! ## Head normalization -/
 
+theorem reduceProjCore_sim (mode : CheckMode) (hE : EnvRelG P f L env env') (hr : CoreSim P f r r')
+    (d : Nat) {sn : Key md} (hsn : sn.Good P) (i : Nat) {c : Expr md} (hc : c.Good P) :
+    SimO P f (reduceProjCore mode r env d sn i c)
+      (reduceProjCore mode r' env' d (sn.map f) i (c.mapKeys f)) := by
+  unfold reduceProjCore
+  refine SimE.bind (projLitToCtor_sim hE hr d hc) (fun w' hw' => ?_)
+  rw [hE.findProj? hsn i]
+  cases hent : env.findProj? sn i with
+  | none => exact SimE.pure' (fun _ h => nomatch h) rfl
+  | some entry =>
+    have hge := hE.findProj?_good hsn hent
+    simp only [Option.map_some]
+    rw [← Expr.mapKeys_getAppFn, Expr.getAppArgs_mapKeys]
+    have hg := Expr.Good.getAppFn hw'
+    have hargs := Expr.Good.getAppArgs hw'
+    generalize w'.getAppFn = g at hg ⊢
+    generalize w'.getAppArgs = args at hargs ⊢
+    cases g with
+    | const k us =>
+      simp only [Expr.mapKeys, ProjEntry.mapKeys, ProjEntry.fireOk_mapKeys, List.length_map,
+        Key.map_eq_map_iff hE.inj hg hge.2.1]
+      refine SimE.ite (by simp [ProjEntry.fireOk, ProjEntry.mapKeys]) (fun _ => ?_)
+        (fun _ => SimE.pure' (fun _ h => nomatch h) rfl)
+      refine SimE.bind (projCertAt_sim hE hr d _ _ hg us hargs) (fun ok _ => ?_)
+      refine SimE.ite Iff.rfl (fun _ => ?_) (fun _ => SimE.pure' (fun _ h => nomatch h) rfl)
+      exact SimE.pure' (fun x hx => by cases hx; exact hargs.getD _)
+        (by rw [Option.map_some, List.getD_map_bvar])
+    | _ => exact SimE.pure' (fun _ h => nomatch h) rfl
+
 theorem whnfCoreBody_sim (mode : CheckMode) (hE : EnvRelG P f L env env') (hr : CoreSim P f r r')
-    (d : Nat) {e : Expr md} (he : e.Good P) :
-    SimX P f (whnfCoreBody mode r env d e) (whnfCoreBody mode r' env' d (e.mapKeys f)) := by
+    (cheap : Bool) (d : Nat) {e : Expr md} (he : e.Good P) :
+    SimX P f (whnfCoreBody mode r env cheap d e)
+      (whnfCoreBody mode r' env' cheap d (e.mapKeys f)) := by
   cases e with
   | sort u => exact SimE.pure' he rfl
   | fvar idx ty => exact SimE.pure' he rfl
@@ -68,16 +98,16 @@ theorem whnfCoreBody_sim (mode : CheckMode) (hE : EnvRelG P f L env env') (hr : 
     have hfn : fn.Good P := he.1
     have ha : a.Good P := he.2
     simp only [whnfCoreBody, Expr.mapKeys]
-    refine SimE.bind (hr.whnfCore d fn hfn) (fun w hw => ?_)
+    refine SimE.bind (hr.whnfCore cheap d fn hfn) (fun w hw => ?_)
     cases w
     case lam ty body mb =>
       simp only [Expr.mapKeys]
       have hb : (body.instantiate1 a).Good P := Expr.Good.instantiate1 hw.2 ha 0
       refine SimE.ite Iff.rfl (fun _ => ?_) (fun _ => ?_)
-      · exact SimE.congr (by simp) (hr.whnfCore d _ hb)
+      · exact SimE.congr (by simp) (hr.whnfCore cheap d _ hb)
       · refine SimE.bind (hr.inferIO d a ha) (fun ta hta => ?_)
         refine SimE.bind (hr.defeq d ta ty hta hw.1) (fun ok _ => ?_)
-        exact SimE.ite Iff.rfl (fun _ => SimE.congr (by simp) (hr.whnfCore d _ hb))
+        exact SimE.ite Iff.rfl (fun _ => SimE.congr (by simp) (hr.whnfCore cheap d _ hb))
           (fun _ => SimE.pure' ⟨hw, ha⟩ rfl)
     all_goals
       simp only [Expr.mapKeys]
@@ -85,34 +115,23 @@ theorem whnfCoreBody_sim (mode : CheckMode) (hE : EnvRelG P f L env env') (hr : 
         (fun o ho => ?_)
       cases o with
       | none => exact SimE.pure' ⟨hw, ha⟩ (by simp)
-      | some e'' => exact hr.whnfCore d e'' (ho e'' rfl)
+      | some e'' => exact hr.whnfCore cheap d e'' (ho e'' rfl)
   | proj sn i pe =>
     have hsn : sn.Good P := he.1
     have hpe : pe.Good P := he.2
-    simp only [whnfCoreBody, Expr.mapKeys]
-    refine SimE.bind (hr.whnf d pe hpe) (fun w hw => ?_)
-    refine SimE.bind (projLitToCtor_sim hE hr d hw) (fun w' hw' => ?_)
-    rw [hE.findProj? hsn i]
-    cases hent : env.findProj? sn i with
-    | none => exact SimE.pure' he rfl
-    | some entry =>
-      have hge := hE.findProj?_good hsn hent
-      simp only [Option.map_some]
-      rw [← Expr.mapKeys_getAppFn, Expr.getAppArgs_mapKeys]
-      have hg := Expr.Good.getAppFn hw'
-      have hargs := Expr.Good.getAppArgs hw'
-      generalize w'.getAppFn = g at hg ⊢
-      generalize w'.getAppArgs = args at hargs ⊢
-      cases g with
-      | const c us =>
-        simp only [Expr.mapKeys, ProjEntry.mapKeys, ProjEntry.fireOk_mapKeys, List.length_map,
-          Key.map_eq_map_iff hE.inj hg hge.2.1]
-        refine SimE.ite (by simp [ProjEntry.fireOk, ProjEntry.mapKeys]) (fun _ => ?_)
-          (fun _ => SimE.pure' he rfl)
-        refine SimE.bind (projCertAt_sim hE hr d _ _ hg us hargs) (fun ok _ => ?_)
-        refine SimE.ite Iff.rfl (fun _ => ?_) (fun _ => SimE.pure' he rfl)
-        exact SimE.congr (by rw [List.getD_map_bvar]) (hr.whnfCore d _ (hargs.getD _))
-      | _ => exact SimE.pure' he rfl
+    cases cheap
+    · simp only [whnfCoreBody, Expr.mapKeys, Bool.false_eq_true, ↓reduceIte]
+      refine SimE.bind (hr.whnf d pe hpe) (fun w hw => ?_)
+      refine SimE.bind (reduceProjCore_sim mode hE hr d hsn i hw) (fun o ho => ?_)
+      cases o with
+      | none => exact SimE.pure' he rfl
+      | some m => exact hr.whnfCore false d m (ho m rfl)
+    · simp only [whnfCoreBody, Expr.mapKeys, ↓reduceIte]
+      refine SimE.bind (hr.whnfCore true d pe hpe) (fun w hw => ?_)
+      refine SimE.bind (reduceProjCore_sim mode hE hr d hsn i hw) (fun o ho => ?_)
+      cases o with
+      | none => exact SimE.pure' he rfl
+      | some m => exact hr.whnfCore true d m (ho m rfl)
 
 /-! ## The reduction loop -/
 
@@ -121,7 +140,7 @@ theorem whnfStep_sim (hE : EnvRelG P f L env env') (hr : CoreSim P f r r') (d : 
     (hk : ∀ e, e.Good P → SimX P f (k e) (k' (e.mapKeys f))) {e : Expr md} (he : e.Good P) :
     SimX P f (whnfStep r env d k e) (whnfStep r' env' d k' (e.mapKeys f)) := by
   unfold whnfStep
-  refine SimE.bind (hr.whnfCore d e he) (fun e₁ he₁ => ?_)
+  refine SimE.bind (hr.whnfCore false d e he) (fun e₁ he₁ => ?_)
   refine SimE.bind (reduceNat_sim hE hr d he₁) (fun o ho => ?_)
   cases o with
   | some e₂ => exact hk e₂ (ho e₂ rfl)

@@ -230,6 +230,18 @@ def cases : List Case := [
   -- canonical form, equal at every valuation (only the Géran fallback of the
   -- level comparison equates them; the shape of `RatFunc.liftOn_def`)
   { label := "level-comparison", seeds := [seed "levelCanon"], expected := .accept },
+  -- cheap projection of an expensive structure (`whnfCore true` + lazy delta)
+  { label := "proj-cheap-struct", seeds := [seed "projCheapStruct"], expected := .accept },
+  -- lazy delta projection reduction on distinct-body scrutinees (`lazyDeltaProjReduction` + `reduceProjCore`)
+  { label := "proj-lazy-struct-distinct", seeds := [seed "projLazyStructDistinct"], expected := .accept },
+  -- verbatim identical-body `proj_lazy_struct`: Ixon content-addressing merges
+  -- `projLazyP` and `projLazyQ` to the same constant address, so `lazyDeltaStep`'s
+  -- same-head argument check unfolds `projLazySlow 100000 =?= projLazySlow 100001`
+  -- and exhausts `checkFuel = 100_000` (distinct from `defeqLoopFuel = 2^62`).
+  { label := "proj-lazy-struct-verbatim", seeds := [seed "projLazyStructVerbatim"],
+    expected := .fail .declined "checker" fun _ e => match e with
+      | .kernel (.internal m) _ => Ix.Kernel.Msg.render toString m == "fuel exhausted: whnfCore"
+      | _ => false },
   -- rejected: malformed input
   -- a truncated record under its own hash: it fails to decode
   { label := "malformed-bytes", seeds := [seed "twiceId"],
@@ -364,6 +376,23 @@ def cases : List Case := [
       | _, _ => false },
   { label := "former-at-definition-mutual-false-iota", seeds := [`geIotaFalse],
     expected := .fail .declined "checker" fun input e => match e, keyOf input `geIotaFalse with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  -- adversarial projection mismatches: differing projected fields or swapped slots
+  { label := "proj-lazy-field-diff", seeds := [`projLazyFieldDiff],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazyFieldDiff with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  { label := "proj-lazy-same-def-diff", seeds := [`projLazySameDefDiff],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazySameDefDiff with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  { label := "proj-lazy-swapped-slot", seeds := [`projLazySwappedSlot],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazySwappedSlot with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  { label := "proj-cheap-swapped-field", seeds := [`projCheapSwappedField],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projCheapSwappedField with
       | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
       | _, _ => false } ]
 

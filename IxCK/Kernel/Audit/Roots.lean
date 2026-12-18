@@ -753,7 +753,13 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.UserAxioms.Mod
 -- `Key.beqPtr`, `Key.decEqFast`), and proved `CoreC`/`Installed` `@[csimp]` fast paths
 -- (`coreKnotI_eq_fast`, `checkPending_eq_fast`, `checkPendingTasks_eq_fast`) update counts
 -- with zero unruled findings.
-/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 5705 compiled functions; inherited externs 74, implemented_by 0, unsafe 40, csimp 10; ruled computed_field 31, implemented_by 1, csimp 44 -/
+-- Cheap projections (`whnfCore (cheap : Bool)`, `whnfCoreCheapC`, `reduceProjCore`), official
+-- `is_def_eq_core` staging (`quickDefEq`, `defeqOffset`, `tryUnfoldProjApp`, `lazyDeltaStep`,
+-- `lazyDeltaReduction`, `lazyDeltaProjReduction`, `defeqProjPair`, `defeqStuck`), and `2^62`
+-- `@[irreducible, noinline]` loop budgets add compiled functions net and retire 1 ruled csimp
+-- (`defeqLoopI_eq_defeqLoopFast`, replaced by direct tail recursion) with zero new externs,
+-- unsafe declarations, or unruled findings.
+/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 5751 compiled functions; inherited externs 74, implemented_by 0, unsafe 40, csimp 10; ruled computed_field 31, implemented_by 1, csimp 43 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -861,10 +867,12 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Ker
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts to this closure, the tiered one,
 -- and the user-axiom one, with zero unruled findings.
+-- Cheap projections, official `is_def_eq_core` staging, and `2^62` loop budgets update counts
+-- and retire 1 ruled csimp (`defeqLoopI_eq_defeqLoopFast`) with zero new externs or unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytes,
  Ix.Kernel.Admission.checkBytesWith,
  Ix.Kernel.Admission.checkConstantsWith,
- Ix.Kernel.Admission.checkConstants]: 10171 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.Kernel.Admission.checkConstants]: 10230 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -939,8 +947,10 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Ker
 -- DefAsserts extension byte adds 6 compiled functions (8491 -> 8497); other counts unchanged.
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
+-- Cheap projections, official `is_def_eq_core` staging, and `2^62` loop budgets update counts
+-- and retire 1 ruled csimp (`defeqLoopI_eq_defeqLoopFast`) with zero new externs or unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesTiered,
- Ix.Kernel.Admission.checkConstantsTiered]: 10612 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.Kernel.Admission.checkConstantsTiered]: 10680 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.tierOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -982,6 +992,8 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
 -- DefAsserts extension byte adds 6 compiled functions (8222 -> 8228); other counts unchanged.
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
+-- Cheap projections, official `is_def_eq_core` staging, and `2^62` loop budgets update counts
+-- and retire 1 ruled csimp (`defeqLoopI_eq_defeqLoopFast`) with zero new externs or unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesWithUserAxioms,
  Ix.Kernel.Admission.checkConstantsWithUserAxioms,
  Ix.Kernel.Admission.checkBytesTieredUsingWithUserAxioms,
@@ -991,7 +1003,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
  Ix.Kernel.Admission.checkBytesTieredUsingUnder,
  Ix.Kernel.Admission.checkConstantsTieredUnder,
  Ix.Kernel.Cached.checkDeclsWithUserAxioms,
- Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 9639 compiled functions; inherited externs 116, implemented_by 0, unsafe 43, csimp 12; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 9694 compiled functions; inherited externs 116, implemented_by 0, unsafe 43, csimp 12; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.userAxiomOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 

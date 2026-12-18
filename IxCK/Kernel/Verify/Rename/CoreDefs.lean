@@ -278,10 +278,6 @@ theorem litToCtorIfNat_ren (hE : EnvRelG P f L env env') (e : Expr md) :
 @[simp] theorem isBoolTrue_mapKeys (e : Expr md) : (e.mapKeys f).isBoolTrue = e.isBoolTrue := by
   rcases e with _ | _ | _ | ⟨c, _ | _⟩ | _ | _ | _ | _ | _ | _ <;> simp [Expr.isBoolTrue]
 
-@[simp] theorem quickPair_mapKeys (a b : Expr md) :
-    (a.mapKeys f).quickPair (b.mapKeys f) = a.quickPair b := by
-  cases a <;> cases b <;> rfl
-
 /-! ## The certified `Nat` operations -/
 
 /-- `all` over a list depends on the predicate only at the members. -/

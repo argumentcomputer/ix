@@ -126,8 +126,8 @@ arguments: every entry's success is the renamed entry's, with a good
 result. -/
 structure CoreSim (P : KeyScope md) (f : md.Id → md'.Id) (r : (CoreFns md) (CheckM md))
     (r' : (CoreFns md') (CheckM md')) : Prop where
-  whnfCore : ∀ d (e : Expr md), e.Good P →
-    SimE (Expr.Good P) (Expr.mapKeys f) (r.whnfCore d e) (r'.whnfCore d (e.mapKeys f))
+  whnfCore : ∀ (c : Bool) d (e : Expr md), e.Good P →
+    SimE (Expr.Good P) (Expr.mapKeys f) (r.whnfCore c d e) (r'.whnfCore c d (e.mapKeys f))
   whnf : ∀ d (e : Expr md), e.Good P →
     SimE (Expr.Good P) (Expr.mapKeys f) (r.whnf d e) (r'.whnf d (e.mapKeys f))
   infer : ∀ d (e : Expr md), e.Good P →
@@ -147,7 +147,7 @@ theorem CoreSim.ioView {r : (CoreFns md) (CheckM md)} {r' : (CoreFns md') (Check
 /-- The exhausted knot level simulates anything: it only fails. -/
 theorem CoreSim.zero (mode : CheckMode) (env : Env md) (env' : Env md') :
     CoreSim P f (coreKnot mode env id 0) (coreKnot mode env' id 0) :=
-  ⟨fun _ _ _ => SimE.throw', fun _ _ _ => SimE.throw', fun _ _ _ => SimE.throw',
+  ⟨fun _ _ _ _ => SimE.throw', fun _ _ _ => SimE.throw', fun _ _ _ => SimE.throw',
     fun _ _ _ _ _ => SimE.throw', fun _ _ _ => SimE.throw', fun _ _ _ => SimE.throw'⟩
 
 end Ix.Kernel

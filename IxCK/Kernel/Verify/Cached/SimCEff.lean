@@ -80,7 +80,7 @@ theorem CSOK.withLsimp {s : CState md} (hs : CSOK mode env s)
     {m' : Std.HashMap Level Level}
     (hm : ∀ u v, m'[u]? = some v → v = Level.simplify u) :
     CSOK mode env { s with lsimpC := m' } :=
-  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfC,
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hm, hs.eqv, hs.instC⟩
 
 /-- Replace the `Level.simplify` memo and the equivalence result cache
@@ -90,7 +90,7 @@ theorem CSOK.withLsimpEqv {s : CState md} (hs : CSOK mode env s)
     (hm : ∀ u v, m'[u]? = some v → v = Level.simplify u)
     (he : ∀ l r b, ec'[(l, r)]? = some b → Level.isEquiv l r = some b) :
     CSOK mode env { s with lsimpC := m', eqvC := ec' } :=
-  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfC,
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hm, he, hs.instC⟩
 
 /-- Replace the hash-consing table of the ∀ rule's levels: no clause reads
@@ -98,7 +98,7 @@ it (`internLM` validates a hit itself). -/
 theorem CSOK.withIntern {s : CState md} (hs : CSOK mode env s)
     (t : Std.HashMap Level Level) :
     CSOK mode env { s with lvlIntern := t } :=
-  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfC,
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
 
 /-! ### The memo-insert closures -/
@@ -333,7 +333,7 @@ private theorem isEquivLM_run {l r : Level} (h : ¬ (l == r) = true)
             | some none => .ok (none, { s with lsimpC := mp })
           | some none => .ok (none, { s with lsimpC := mp }) := by
   unfold isEquivLM; rw [if_neg h]
-  rcases s with ⟨c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, ec, c12, c13, core⟩
+  rcases s with ⟨c1, c2, c3, c4, c4b, c5, c6, c7, c8, c9, c10, ec, c12, c13, core⟩
   dsimp only [simplifyMemo, get, getThe, MonadStateOf.get, set, MonadStateOf.set,
     pure, Pure.pure, bind, Bind.bind, throw, throwThe, MonadExceptOf.throw,
     StateT.get, StateT.set, StateT.pure, StateT.bind, StateT.lift,
@@ -632,7 +632,7 @@ theorem CSOK.insertInstC {s : CState md} (hs : CSOK mode env s)
         r' = (Expr.instantiateList i vs' d'))
     (hE : r = (Expr.instantiateList e vs d)) :
     CSOK mode env { s with instC := mp.insert (e, vs, d) r } := by
-  refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfC,
+  refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, ?_⟩
   intro i' vs' d' r' hl
   simp only at hl
@@ -712,7 +712,7 @@ theorem CSOK.insertConstTy {s : CState md} (hs : CSOK mode env s)
     (hrel : RelC i (ci.toConstantVal.type.instantiateLevelParams
       ci.toConstantVal.levelParams us)) :
     CSOK mode env { s with constTyAt := s.constTyAt.insert (n, us) i } := by
-  refine ⟨?_, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfC, hs.inferC, hs.inferIOC,
+  refine ⟨?_, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro n' us' i' hl
   simp only at hl
@@ -735,7 +735,7 @@ theorem CSOK.insertConstVal {s : CState md} (hs : CSOK mode env s)
     (hfind : env.find? n = some (.defnInfo cv v hint))
     (hrel : RelC i (v.instantiateLevelParams cv.levelParams us)) :
     CSOK mode env { s with constValAt := s.constValAt.insert (n, us) i } := by
-  refine ⟨hs.constTy, ?_, hs.ruleRhs, hs.whnfCoreC, hs.whnfC, hs.inferC, hs.inferIOC,
+  refine ⟨hs.constTy, ?_, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro n' us' i' hl
   simp only at hl
@@ -760,7 +760,7 @@ theorem CSOK.insertRuleRhs {s : CState md} (hs : CSOK mode env s)
     (hrel : RelC i (rl.rhs.instantiateLevelParams cv.levelParams us)) :
     CSOK mode env
       { s with ruleRhsAt := s.ruleRhsAt.insert (c, j, us) i } := by
-  refine ⟨hs.constTy, hs.constVal, ?_, hs.whnfCoreC, hs.whnfC, hs.inferC, hs.inferIOC,
+  refine ⟨hs.constTy, hs.constVal, ?_, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro c' j' us' i' hl
   simp only at hl

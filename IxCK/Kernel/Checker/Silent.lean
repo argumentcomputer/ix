@@ -173,15 +173,15 @@ controlling whether `annotate` skips `annotPwPi`/`annotPwLam`. -/
 def coreKnotSilent (mode : CheckMode) (env : Env md) (preAnnotated : Bool) :
     Nat → (CoreFns md) (SilentM md)
   | 0 =>
-    { whnfCore := fun _ _ => .error ()
+    { whnfCore := fun _ _ _ => .error ()
       whnf := fun _ _ => .error ()
       infer := fun _ _ => .error ()
       defeq := fun _ _ _ => .error ()
       annotate := fun _ _ => .error ()
       inferIO := fun _ _ => .error () }
   | fuel + 1 =>
-    { whnfCore := fun d e =>
-        whnfCoreBody mode (coreKnotSilent mode env false fuel) env d e
+    { whnfCore := fun c d e =>
+        whnfCoreBody mode (coreKnotSilent mode env false fuel) env c d e
       whnf := fun d e =>
         whnfBody (coreKnotSilent mode env false fuel) env d e
       infer := fun d e =>
@@ -197,10 +197,12 @@ def coreKnotSilent (mode : CheckMode) (env : Env md) (preAnnotated : Bool) :
         else
           inferBody mode (coreKnotSilent mode env false fuel) env d e }
 
-/-- Silent head normalization without delta (fueled). -/
-def whnfCoreSilent (mode : CheckMode) (env : Env md) (fuel depth : Nat) (e : Expr md) :
+/-- Silent head normalization without delta (fueled); `cheap` is the official
+kernel's `cheap_proj`, off by default. -/
+def whnfCoreSilent (mode : CheckMode) (env : Env md) (fuel depth : Nat) (e : Expr md)
+    (cheap : Bool := false) :
     SilentM md (Expr md) :=
-  (coreKnotSilent mode env false fuel).whnfCore depth e
+  (coreKnotSilent mode env false fuel).whnfCore cheap depth e
 
 /-- Silent full reduction loop (fueled). -/
 def whnfSilent (mode : CheckMode) (env : Env md) (fuel depth : Nat) (e : Expr md) :

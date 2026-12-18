@@ -350,6 +350,48 @@ case by Géran's sublevels (`IxCK/Kernel/LevelGeran.lean`).
 theorem levelCanon.{w, x} {a b : {_f : (K : Type w) → (P : Sort x) → P // True}} (h : a = b) :
     a = b := h
 
+/-- Cheap projection of an expensive structure: `.re` unfolds on both sides to a
+`.proj` of `projCheapS projCheapU` and `projCheapS ()`. With `cheap_proj = true`,
+`whnfCore` leaves `projCheapS _` stuck and lazy delta compares `projCheapU =?= ()`
+without evaluating `List.range (2 ^ 17)`. -/
+structure ProjCheapC where
+  re : Nat
+  im : Nat
+
+def projCheapN : Nat := 2 ^ 17
+
+def projCheapS (_ : Unit) : ProjCheapC :=
+  (List.range projCheapN).foldr (fun i acc => ⟨i + acc.re, 0⟩) ⟨0, 0⟩
+
+def projCheapU : Unit := ()
+
+theorem projCheapStruct : (projCheapS projCheapU).re = (projCheapS ()).re := rfl
+
+def projCheapSmallS (_ : Unit) : ProjCheapC := ⟨1, 2⟩
+
+/-- Same-slot projections whose scrutinees differ only in a field the projection
+does not select. `projLazyP` and `projLazyQDistinct` have distinct bodies so Ixon
+content-addressing keeps their addresses distinct and exercises
+`lazyDeltaProjReduction` + `reduceProjCore` without evaluating `projLazySlow`;
+`projLazyQ` preserves the verbatim upstream identical-body shape as well. -/
+def projLazyLoop : Nat → Nat → Nat
+  | 0, acc => acc
+  | n + 1, acc => projLazyLoop n (acc + 1)
+
+def projLazySlow (n : Nat) : Nat := projLazyLoop n 0
+
+def projLazyP (a : Nat) : Nat × Nat := (0, a)
+
+def projLazyQ (a : Nat) : Nat × Nat := (0, a)
+
+def projLazyQDistinct (a : Nat) : Nat × Nat := (0, a + 1)
+
+theorem projLazyStructDistinct :
+    (projLazyP (projLazySlow 100000)).1 = (projLazyQDistinct (projLazySlow 100001)).1 := rfl
+
+theorem projLazyStructVerbatim :
+    (projLazyP (projLazySlow 100000)).1 = (projLazyQ (projLazySlow 100001)).1 := rfl
+
 /-! ## Refused -/
 
 /-- An axiom other than the pinned standard ones. -/
@@ -399,5 +441,22 @@ bad_thm bd2CtorFalse : BD2.mk [] = BD2.leaf := unchecked (Eq.refl (BD2.mk []))
 -- A false ι equation through `EA`'s erasing field, installed in Lean unchecked.
 bad_thm eaIotaFalse : eaVal (EA.mk (5 : Nat) [EA.base]) = 7 :=
   unchecked (Eq.refl (eaVal (EA.mk (5 : Nat) [EA.base])))
+
+-- Adversarial projection-mismatch equations, installed in Lean unchecked:
+-- (1) distinct-body scrutinees whose projected field differs (`0` vs `0 + 1`);
+-- (2) identical-body scrutinees whose projected field differs (`1` vs `2`);
+-- (3) swapped projection slots `.1` vs `.2` with differing values (`0` vs `1`);
+-- (4) swapped structure fields `.re` vs `.im` with differing values (`1` vs `2`).
+bad_thm projLazyFieldDiff : (projLazyP 0).2 = (projLazyQDistinct 0).2 :=
+  unchecked (Eq.refl (projLazyP 0).2)
+
+bad_thm projLazySameDefDiff : (projLazyP 1).2 = (projLazyQ 2).2 :=
+  unchecked (Eq.refl (projLazyP 1).2)
+
+bad_thm projLazySwappedSlot : (projLazyP 0).1 = (projLazyP 1).2 :=
+  unchecked (Eq.refl (projLazyP 0).1)
+
+bad_thm projCheapSwappedField : (projCheapSmallS projCheapU).re = (projCheapSmallS ()).im :=
+  unchecked (Eq.refl (projCheapSmallS projCheapU).re)
 
 end Tests.Ix.Kernel.EntryCaseDefs

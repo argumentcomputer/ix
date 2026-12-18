@@ -102,18 +102,28 @@ departures include:
     use Level.isZero (proved equal to isEquiv l .zero == some true by
     Level.isEquiv_zero_beq_true).
   * Native stack per step and per record (2026-11): Cached/CoreC.lean runs
-    whnfCoreLoopI, whnfLoopI and defeqLoopI, through three proved @[csimp]
-    theorems (whnfCoreLoopI_eq_whnfCoreLoopFast, whnfLoopI_eq_whnfLoopFast,
-    defeqLoopI_eq_defeqLoopFast), as loops over a twin of the step that
-    returns its tail call of the continuation instead of making it
-    (whnfCoreStepR, whnfAppR, betaPeelR, whnfStepR, defeqStepR; each step
-    proved to factor through its twin); FEnv.lean runs mkFEnvGo
+    whnfCoreLoopI and whnfLoopI, through two proved @[csimp] theorems
+    (whnfCoreLoopI_eq_whnfCoreLoopFast, whnfLoopI_eq_whnfLoopFast), as loops
+    over a twin of the step that returns its tail call of the continuation
+    instead of making it (whnfCoreStepR, whnfAppR, betaPeelR, whnfStepR; each
+    step proved to factor through its twin); FEnv.lean runs mkFEnvGo
     (mkFEnvGo_eq_mkFEnvGoFast) as a fold over the reversed list and
     Units.lean runs unitsGo (unitsGo_eq_unitsGoFast) with an accumulator.
     The functions themselves are unchanged. The loops called their
     continuation through a closure, which kept native frames per
     reduction step, and the two recursions kept one per installed
-    constant or declaration.
+    constant or declaration. (The former defeqLoopI / defeqStepR /
+    defeqLoopI_eq_defeqLoopFast triple was retired when defeqBody was ported
+    to official is_def_eq_core, whose lazyDeltaReductionI and
+    lazyDeltaProjReductionI are directly tail-recursive loops.)
+  * Cheap projections, official is_def_eq_core, and 2^62 loop budgets
+    (2026-12): ported from upstream con-leche commits 8afe1815c, b0a170c96,
+    and 65e74db49. CoreFns.whnfCore takes a cheap : Bool flag (with a second
+    memo map CState.whnfCoreCheapC in the cached knot); defeqBody follows
+    official is_def_eq_core (quickDefEq, propIrrel, lazyDeltaReduction,
+    defeqProjPair/lazyDeltaProjReduction, full whnfCore restart, defeqStuck);
+    whnfCoreLoopFuel, whnfLoopFuel, and defeqLoopFuel are 2^62 with
+    @[irreducible, noinline].
   * Telescopes that stop at a checked tail (2026-11): Cached/StateC.lean
     adds peelFuelTo and peelFuelToM, and Cached/CoreC.lean's inference and
     annotation clauses for ∀ and λ take the binder loops' peel fuel from

@@ -83,10 +83,14 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- Parallel artifact preparation, mode specialization, fast `Address`/`Key` equality,
 -- stream-reader interning, and proved `CoreC`/`Installed` `@[csimp]` fast paths update
 -- counts for v1 and v2 with zero unruled findings.
+-- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
+-- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54` in v1, `79 -> 78` in v2) and
+-- add 81 compiled functions (`12108 -> 12189`, `13497 -> 13578`); zero new externs, unsafe
+-- declarations, or unruled findings.
 -- Keep v1 under its original rulings. Only v2 reaches the compiler's
 -- K16 sharing pass. Its csimp replacements must pass the same axiom check.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 12108 compiled functions; inherited externs 132, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.HostAdmission.verifyAddressed]: 12189 compiled functions; inherited externs 132, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
@@ -99,7 +103,7 @@ run_cmd do
 -- so this exception cannot cover any other code under the same name.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 13497 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 22; ruled assumed 6, computed_field 31, implemented_by 2, csimp 79 -/
+ Ix.HostAdmission.V2.verifyAddressed]: 13578 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 22; ruled assumed 6, computed_field 31, implemented_by 2, csimp 78 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   let env ← getEnv
