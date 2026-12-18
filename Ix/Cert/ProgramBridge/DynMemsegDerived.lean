@@ -2093,6 +2093,281 @@ theorem buildInnerFixpoint_reach_empty (ao : Option Nat) (bpl bal zf : Nat)
   buildInnerFixpoint_reach ao bpl bal zf tz lz fuel isFirst pzl pbc st rawMapEmpty rawMapEmpty hi
     mapSetWF_empty (mapBd_empty _) mapSetWF_empty
 
+/-! ## Section 7: derivations through the fixpoint -/
+
+/-- Facts derived by the fixpoint rules covered here. -/
+inductive DFact where
+  /-- `a` is interned with `isBool` set. -/
+  | bool (a : Affine)
+  /-- `(id a, id b) ∈ prodPairs`. -/
+  | pair (a b : Affine)
+  /-- `c ∈ zwoCols[s]` (`(1 - s) * c = 0`). -/
+  | zwo (s c : Nat)
+  /-- `id b ∈ leEdges[id a]` (`a ≤ b`). -/
+  | le (a b : Affine)
+  deriving DecidableEq, Repr
+
+namespace DFact
+
+def isPair : DFact → Bool
+  | .pair _ _ => true
+  | _ => false
+
+/-- Meaning of a fact at a fixpoint state `(st, leEdges, zwoCols)`. -/
+def Holds (st : BuildState) (le zwo : LeMap) : DFact → Prop
+  | .bool a => StHasBool st a
+  | .pair a b => StHasPair st a b
+  | .zwo s c => MapHas zwo s c
+  | .le a b => LeHas st le a b
+
+theorem Holds.mono {st st' : BuildState} {le le' zwo zwo' : LeMap} {f : DFact}
+    (h : f.Holds st le zwo) (hm : BSMono st st') (hl : MapMono le le') (hz : MapMono zwo zwo') :
+    f.Holds st' le' zwo' := by
+  cases f with
+  | bool a => exact StHasBool.mono h hm
+  | pair a b => exact StHasPair.mono h hm
+  | zwo s c => exact hz s c h
+  | le a b => exact LeHas.mono h hm hl
+
+end DFact
+
+/-- Decidable form of `R3Shape`. -/
+def r3ShapeB (p q : Affine) : Bool :=
+  p.c == 0 && q.c == 0 && !p.terms.isEmpty && !q.terms.isEmpty && !(p.add q).terms.isEmpty
+
+theorem ne_empty_of_isEmpty {a : Array (Nat × Nat)} (h : (!a.isEmpty) = true) : a ≠ #[] := by
+  intro he
+  rw [he] at h
+  cases h
+
+theorem r3ShapeB_spec {p q : Affine} (h : r3ShapeB p q = true) : R3Shape p q := by
+  simp only [r3ShapeB, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  exact ⟨h1, h2, ne_empty_of_isEmpty h3, ne_empty_of_isEmpty h4, ne_empty_of_isEmpty h5⟩
+
+/-- One derivation step against the known facts `K`:
+* `bool (p + q)`, `le p (p + q)`, `le q (p + q)` by rule 3 from `pair p q`, `bool p`, `bool q`;
+* `zwo s c` from `pair (1 - s) c` (direct) or from `zwo s p`, `zwo p c` (transitive). -/
+def checkStep (K : List DFact) : DFact → Bool
+  | .bool s => K.any fun f => match f with
+      | .pair p q => s == p.add q && K.contains (.bool p) && K.contains (.bool q) && r3ShapeB p q
+      | _ => false
+  | .le a s => K.any fun f => match f with
+      | .pair p q => s == p.add q && (a == p || a == q) && K.contains (.bool p) &&
+          K.contains (.bool q) && r3ShapeB p q
+      | _ => false
+  | .zwo s c =>
+      (K.any fun f => match f with
+        | .pair a b => isOneMinusVar? a == some s && isSingleVar? b == some c
+        | _ => false) ||
+      (K.any fun f => match f with
+        | .zwo s' p => s' == s && K.contains (.zwo p c)
+        | _ => false)
+  | .pair _ _ => false
+
+/-- Check a derivation `fs` from the known facts `K` (each step may use all earlier facts). -/
+def checkDerivGo : List DFact → List DFact → Bool
+  | _, [] => true
+  | K, f :: fs => checkStep K f && checkDerivGo (f :: K) fs
+
+/-- Kernel-cheap derivation checker: base facts `B`, derived facts `ds` in order. -/
+def checkDeriv (B ds : List DFact) : Bool := checkDerivGo B ds
+
+theorem checkStep_not_pair {K : List DFact} {f : DFact} (h : checkStep K f = true) :
+    f.isPair = false := by
+  cases f with
+  | pair a b => simp [checkStep] at h
+  | _ => rfl
+
+theorem checkStep_fire {st : BuildState} {le zwo : LeMap} {o : StepOut}
+    (hpost : Post1 st le zwo false o) {K : List DFact} (hK : ∀ g ∈ K, g.Holds st le zwo)
+    {f : DFact} (hc : checkStep K f = true) : f.Holds o.2.2.2.1 o.2.2.2.2.1 o.2.2.2.2.2 := by
+  cases f with
+  | bool s =>
+    simp only [checkStep, List.any_eq_true] at hc
+    obtain ⟨g, hg, hgc⟩ := hc
+    cases g with
+    | pair p q =>
+      simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hgc
+      obtain ⟨⟨⟨hs, hbp⟩, hbq⟩, hsh⟩ := hgc
+      subst hs
+      exact (hpost.2.2.2.2 p q ⟨hK _ hg, hK _ hbp, hK _ hbq, r3ShapeB_spec hsh⟩).1
+    | _ => simp at hgc
+  | le a s =>
+    simp only [checkStep, List.any_eq_true] at hc
+    obtain ⟨g, hg, hgc⟩ := hc
+    cases g with
+    | pair p q =>
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at hgc
+      obtain ⟨⟨⟨⟨hs, ha⟩, hbp⟩, hbq⟩, hsh⟩ := hgc
+      subst hs
+      have hc := hpost.2.2.2.2 p q ⟨hK _ hg, hK _ hbp, hK _ hbq, r3ShapeB_spec hsh⟩
+      rcases ha with rfl | rfl
+      · exact hc.2.1
+      · exact hc.2.2
+    | _ => simp at hgc
+  | zwo s c =>
+    simp only [checkStep, Bool.or_eq_true, List.any_eq_true] at hc
+    rcases hc with ⟨g, hg, hgc⟩ | ⟨g, hg, hgc⟩
+    · cases g with
+      | pair a b =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hgc
+        exact hpost.2.1 a b s c (hK _ hg) hgc.1 hgc.2
+      | _ => simp at hgc
+    · cases g with
+      | zwo s' p =>
+        simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hgc
+        obtain ⟨rfl, hpc⟩ := hgc
+        exact hpost.2.2.1 s' p c (hK _ hg) (hK _ hpc)
+      | _ => simp at hgc
+  | pair a b => simp [checkStep] at hc
+
+theorem checkStep_closed {st : BuildState} {le zwo : LeMap} {o : StepOut}
+    (hpost : Post1 st le zwo false o) (hch : o.1 = false) {K : List DFact}
+    (hK : ∀ g ∈ K, g.Holds o.2.2.2.1 o.2.2.2.2.1 o.2.2.2.2.2)
+    (hKp : ∀ g ∈ K, g.isPair = true → g.Holds st le zwo)
+    {f : DFact} (hc : checkStep K f = true) : f.Holds o.2.2.2.1 o.2.2.2.2.1 o.2.2.2.2.2 := by
+  have hnf := (hpost.1.nf hch).2
+  have hb : ∀ a, DFact.bool a ∈ K → StHasBool st a := fun a ha => hnf.1 a (hK _ ha)
+  cases f with
+  | bool s =>
+    simp only [checkStep, List.any_eq_true] at hc
+    obtain ⟨g, hg, hgc⟩ := hc
+    cases g with
+    | pair p q =>
+      simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hgc
+      obtain ⟨⟨⟨hs, hbp⟩, hbq⟩, hsh⟩ := hgc
+      subst hs
+      exact (hpost.2.2.2.2 p q ⟨hKp _ hg rfl, hb p hbp, hb q hbq, r3ShapeB_spec hsh⟩).1
+    | _ => simp at hgc
+  | le a s =>
+    simp only [checkStep, List.any_eq_true] at hc
+    obtain ⟨g, hg, hgc⟩ := hc
+    cases g with
+    | pair p q =>
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at hgc
+      obtain ⟨⟨⟨⟨hs, ha⟩, hbp⟩, hbq⟩, hsh⟩ := hgc
+      subst hs
+      have hc := hpost.2.2.2.2 p q ⟨hKp _ hg rfl, hb p hbp, hb q hbq, r3ShapeB_spec hsh⟩
+      rcases ha with rfl | rfl
+      · exact hc.2.1
+      · exact hc.2.2
+    | _ => simp at hgc
+  | zwo s c =>
+    simp only [checkStep, Bool.or_eq_true, List.any_eq_true] at hc
+    rcases hc with ⟨g, hg, hgc⟩ | ⟨g, hg, hgc⟩
+    · cases g with
+      | pair a b =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hgc
+        exact hpost.2.1 a b s c (hKp _ hg rfl) hgc.1 hgc.2
+      | _ => simp at hgc
+    · cases g with
+      | zwo s' p =>
+        simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hgc
+        obtain ⟨rfl, hpc⟩ := hgc
+        exact hpost.2.2.2.1 hch s' p c (hK _ hg) (hK _ hpc)
+      | _ => simp at hgc
+  | pair a b => simp [checkStep] at hc
+
+theorem closure_all {st : BuildState} {le zwo : LeMap} {o : StepOut}
+    (hpost : Post1 st le zwo false o) (hch : o.1 = false) :
+    ∀ (K fs : List DFact), (∀ g ∈ K, g.Holds o.2.2.2.1 o.2.2.2.2.1 o.2.2.2.2.2) →
+      (∀ g ∈ K, g.isPair = true → g.Holds st le zwo) → checkDerivGo K fs = true →
+      ∀ g ∈ fs, g.Holds o.2.2.2.1 o.2.2.2.2.1 o.2.2.2.2.2
+  | _, [], _, _, _ => by simp
+  | K, f :: fs, hK, hKp, hc => by
+    simp only [checkDerivGo, Bool.and_eq_true] at hc
+    have hf := checkStep_closed hpost hch hK hKp hc.1
+    have hnp := checkStep_not_pair hc.1
+    have ih := closure_all hpost hch (f :: K) fs
+      (fun g hg => by
+        rcases List.mem_cons.mp hg with rfl | hg
+        · exact hf
+        · exact hK g hg)
+      (fun g hg hgp => by
+        rcases List.mem_cons.mp hg with rfl | hg
+        · rw [hnp] at hgp; cases hgp
+        · exact hKp g hg hgp) hc.2
+    intro g hg
+    rcases List.mem_cons.mp hg with rfl | hg
+    · exact hf
+    · exact ih g hg
+
+theorem fixpoint_derived (ao : Option Nat) (bpl bal zf : Nat) (tz : Array (Nat × Nat × Nat))
+    (lz : Array Affine) (B : List DFact) :
+    ∀ (fuel : Nat) (isFirst : Bool) (pzl pbc : Nat) (st : BuildState) (le zwo : LeMap)
+      (K ds : List DFact), Good st le zwo → (∀ g ∈ B, g.Holds st le zwo) →
+      (∀ g ∈ K, g.Holds st le zwo) → (∀ g ∈ K, g.isPair = true → g ∈ B) →
+      checkDerivGo K ds = true → ds.length ≤ fuel →
+      ∀ o, buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo = o →
+      ∀ g ∈ K ++ ds, g.Holds o.1 o.2.1 o.2.2
+  | 0, _, _, _, st, le, zwo, K, ds, _, _, hK, _, _, hlen, o, ho => by
+    have hds : ds = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hds
+    rw [← ho]
+    simpa [buildInnerFixpoint] using hK
+  | fuel + 1, isFirst, pzl, pbc, st, le, zwo, K, ds, hg, hB, hK, hKp, hc, hlen, o, ho => by
+    unfold buildInnerFixpoint at ho
+    have hpost := buildInnerStep_post ao bpl bal zf tz lz isFirst pzl pbc st le zwo hg
+    generalize buildInnerStep ao bpl bal zf tz lz isFirst pzl pbc st le zwo = o' at hpost ho
+    obtain ⟨ch, pzl', pbc', st', le', zwo'⟩ := o'
+    dsimp only at hpost ho
+    have hsr := hpost.1
+    have hB' : ∀ g ∈ B, g.Holds st' le' zwo' := fun g h' => (hB g h').mono hsr.mono hsr.leM hsr.zwoM
+    have hK' : ∀ g ∈ K, g.Holds st' le' zwo' := fun g h' => (hK g h').mono hsr.mono hsr.leM hsr.zwoM
+    cases ds with
+    | nil =>
+      split at ho
+      · exact fixpoint_derived ao bpl bal zf tz lz B fuel false pzl' pbc' st' le' zwo' K []
+          hsr.good hB' hK' hKp rfl (Nat.zero_le _) o ho
+      · subst ho
+        simpa using hK'
+    | cons f fs =>
+      simp only [checkDerivGo, Bool.and_eq_true] at hc
+      have hf : f.Holds st' le' zwo' := checkStep_fire hpost hK hc.1
+      have hnp := checkStep_not_pair hc.1
+      have hK2 : ∀ g ∈ f :: K, g.Holds st' le' zwo' := fun g h' => by
+        rcases List.mem_cons.mp h' with rfl | h'
+        · exact hf
+        · exact hK' g h'
+      have hKp2 : ∀ g ∈ f :: K, g.isPair = true → g ∈ B := fun g h' hgp => by
+        rcases List.mem_cons.mp h' with rfl | h'
+        · rw [hnp] at hgp; cases hgp
+        · exact hKp g h' hgp
+      have hsub : ∀ g ∈ K ++ f :: fs, g ∈ (f :: K) ++ fs := fun g h' => by
+        rcases List.mem_append.mp h' with h' | h'
+        · exact List.mem_append_left _ (List.mem_cons_of_mem f h')
+        · rcases List.mem_cons.mp h' with rfl | h'
+          · exact List.mem_append_left _ (List.mem_cons_self ..)
+          · exact List.mem_append_right _ h'
+      split at ho
+      · have ih := fixpoint_derived ao bpl bal zf tz lz B fuel false pzl' pbc' st' le' zwo' (f :: K) fs
+          hsr.good hB' hK2 hKp2 hc.2 (by simp at hlen; omega) o ho
+        exact fun g h' => ih g (hsub g h')
+      · rename_i hch
+        subst ho
+        have hch' : ch = false := by simpa using hch
+        have hall := closure_all hpost hch' (f :: K) fs hK2
+          (fun g h' hgp => hB g (hKp2 g h' hgp)) hc.2
+        intro g h'
+        rcases List.mem_append.mp (hsub g h') with h' | h'
+        · exact hK2 g h'
+        · exact hall g h'
+
+/-- **Derived facts at the fixpoint output.** If the base facts `B` hold at the fixpoint input
+`st` (with empty `leEdges` / `zwoCols`, as in `buildInner`) and `checkDeriv B ds` accepts a
+derivation of length `≤ 128`, then every fact of `B ++ ds` holds at the output. -/
+theorem buildInnerFixpoint_derived (ao : Option Nat) (bpl bal zf : Nat)
+    (tz : Array (Nat × Nat × Nat)) (lz : Array Affine) (st : BuildState) (hi : BSInv st)
+    (B ds : List DFact) (hB : ∀ g ∈ B, g.Holds st rawMapEmpty rawMapEmpty)
+    (hc : checkDeriv B ds = true) (hlen : ds.length ≤ 128) :
+    ∀ g ∈ B ++ ds, g.Holds
+      (buildInnerFixpoint ao bpl bal zf tz lz 128 true 0 0 st rawMapEmpty rawMapEmpty).1
+      (buildInnerFixpoint ao bpl bal zf tz lz 128 true 0 0 st rawMapEmpty rawMapEmpty).2.1
+      (buildInnerFixpoint ao bpl bal zf tz lz 128 true 0 0 st rawMapEmpty rawMapEmpty).2.2 :=
+  fixpoint_derived ao bpl bal zf tz lz B 128 true 0 0 st rawMapEmpty rawMapEmpty B ds
+    ⟨hi, mapSetWF_empty, mapBd_empty _, mapSetWF_empty⟩ hB hB (fun _ hg _ => hg) hc hlen _ rfl
+
 /-! ## Axiom fences -/
 
 section DerivedAxiomFences
