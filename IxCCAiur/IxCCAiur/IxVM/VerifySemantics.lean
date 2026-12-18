@@ -3917,9 +3917,9 @@ private theorem synthRecIfMissing_origin {rt : WRoleTable} {st : LoadedEnv}
         exact nomatch h
 
 private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
-    {recBlock : DigestWords} {indLvls : Nat} {fallbackCtors : List (Key .anon)}
+    {recBlock : DigestWords} {indLvls : Nat}
     {out : List (ConstantInfo .anon)}
-    (h : convertModelRecBlock rt blake3PureWords st recBlock indLvls fallbackCtors = some out) :
+    (h : convertModelRecBlock rt blake3PureWords st recBlock indLvls = some out) :
     ∀ c₀ ∈ out, IndBlockMemberOrigin rt st c₀ := by
   unfold convertModelRecBlock at h
   cases hlk : constTrieLookup st.consts recBlock with
@@ -4068,7 +4068,7 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
     | false => rw [hallm] at h; exact nomatch h
     | true =>
     rw [hallm] at h; dsimp only at h
-    cases hmrec : convertModelRecBlock rt blake3PureWords st recBlock indLvls ctorKeys with
+    cases hmrec : convertModelRecBlock rt blake3PureWords st recBlock indLvls with
     | none => rw [hmrec] at h; exact nomatch h
     | some _ =>
       rw [hmrec] at h; cases h
