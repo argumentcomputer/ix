@@ -1,8 +1,8 @@
 module
 
 public import IxCK.Kernel.Semantics.Inductives.DeclNative
+public import IxCK.Kernel.Verify.BlockRel.Sound
 import IxCK.Kernel.Semantics.Bridge.DeclRun
-import IxCK.Kernel.Semantics.Bridge.DeclIndRun
 
 @[expose] public section
 
@@ -11,17 +11,11 @@ import IxCK.Kernel.Semantics.Bridge.DeclIndRun
 
 `checkDecl` → `DeclRun` by dispatch, off no invariant at all.
 
-**What this file used to hold, and why it does not (2026-09-05).**  The
-assembly had two halves: the *derivation* bridge
-(`checkDeclR_ofEnvR`/`checkDeclR_ofEnvRE`, `checkDecl` → `DeclR` off
-the V-free `EnvFacts`) and the *run* bridge below.  S11a's whole point was
-that the graded fold needs only the second — the run/guard record, with
-no derivation on the path — and a proof-term probe at the SetR
-removal's Stage C confirmed it at the criterion that matters: the
-derivation half was absent from every capstone's closure AND from this
-file's own surviving theorem.  It went with the R tier
-(`Bridge/{Main,Decl,DeclInd,…}`, `SetBase/{Rel,Weaken,CtxOkR}`) that
-built it.
+The five non-inductive declaration kinds have run-only bridges in
+`Semantics/Bridge/DeclRun.lean`; an unpinned inductive block passes through
+the uniform installer (`checkBlock`, `IxCK/Kernel/Inductives/BlockTail.lean`)
+and is inverted into `DeclUniformRunJ (runJ μ F) (whnfRun μ F)` via
+`BlockRun.checkBlock_sound` (`Verify/BlockRel/Sound.lean`).
 -/
 
 namespace Ix.Kernel.Semantics
@@ -30,54 +24,28 @@ open Ix.Kernel.Term Ix.Kernel.Verify
 variable {ev : Evidences md}
 universe w
 
-
-/-- **The RUN bridge, whole, from an `EnvFacts`**: the
-run/guard record, from the checker, with **no derivation on the path
-except through the `ind` kind's premise**.
-
-This is `checkDeclR_ofEnvRE`'s run twin and the theorem the graded
-lane's fold now imports.  The difference is not cosmetic and is the
-batch's whole point (the S10 seal's residual B): the deleted
-`checkDeclRun_sound` — `DeclR.toRun` composed *after*
-`checkDeclR_sound` — projected the derivation conjuncts away in its
-*statement* while keeping them in its *proof term*, so the P lane
-inherited `Red.beta` for a record it never reads.  Here the five
-non-`ind` kinds never build one
-(`checkDeclRun_of`, `SetBase/Bridge/DeclRun.lean`), and the sixth
-enters through `declIndRR` alone — one named door, in the parameter
-slot S4 built for it, which S11b replaces with the `ind` run bridge.
-
-The collapsed lane's projection route (`checkDeclRun_sound`) is gone:
-S11b's opener deleted it, consumer-free. -/
+/-- **The RUN bridge, whole**: every accepted declaration produces a `DeclRun`
+record whose unpinned inductive branch is a `DeclUniformRunJ (runJ μ F) (whnfRun μ F)`
+witness. -/
 theorem checkDeclRun_ofEnvFactsE
     {μ : CheckMode} {F : Nat} {env env₂ : Env md}
     {d : Declaration md}
     (h : checkDecl μ (fueledOps μ F) ev env d = .ok env₂) :
-    DeclRun μ F (DeclIndRunDispatch μ F env) env d env₂ :=
+    DeclRun μ F (DeclUniformRunJ (runJ μ F) (whnfRun μ F) env) env d env₂ :=
   checkDeclRun_of
-    -- FLAG-AGNOSTIC: case on the `.indDecl`
-    -- clause's own `nativeParts?` dispatch — `declNativeRun_of`
-    -- on the direct arm, `declIndRun_of` on the modeled one.
     (fun {block nP} hpin hh => by
-      -- the pinned-block recognition came first, and this
-      -- block is not one of the five
       simp only [checkDecl] at hh
-      -- the declared-shape guard came before it
       obtain ⟨-, hh⟩ := checkIndShape_bind_ok hh
       simp only [hpin] at hh
-      rw [DeclIndRunDispatch]
-      -- the declared parameter count: a run that reached
-      -- the dispatch passed the guard
       by_cases hok : indParamsOk nP block = true
       · rw [if_pos hok] at hh
-        revert hh
-        cases hdf : nativeParts? nP block with
+        cases hparts : blockParts? nP block with
         | some p =>
-          intro hh
-          exact declNativeRun_of hh
+          rw [hparts] at hh
+          exact checkBlock_fueled_runJ hparts hh
         | none =>
-          intro hh
-          exact declIndRun_of hh
+          rw [hparts] at hh
+          exact (checkShapeless_ne_ok hh).elim
       · rw [if_neg hok] at hh
         exact nomatch hh) h
 

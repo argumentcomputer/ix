@@ -4,7 +4,7 @@ public import IxCK.Kernel.Model.AxiomPin
 public import IxCK.Kernel.Model.BasisEq
 public import IxCK.Kernel.Model.BasisFalse
 public import IxCK.Kernel.Model.ThmVal
-public import IxCK.Kernel.Model.Fold
+public import IxCK.Kernel.Model.FoldBase
 
 public section
 

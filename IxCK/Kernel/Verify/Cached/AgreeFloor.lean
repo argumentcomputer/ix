@@ -447,15 +447,55 @@ def nativeSkels (p : NativeParts md) (sk : List (InstallSkel md)) : List (Instal
     .proj (projTableName p.cvT.name) :: sumSkels p.toInductiveShape sk
   else sumSkels p.toInductiveShape sk
 
-/-- The dispatch below the direct-sum gate: the direct recursive gate
-(task #188; the sum's skeleton with the table at a structure-like
-block), then the modeled block.  The RECOGNISER decides, and nothing
-else (task #219), so the skeleton list needs no environment at all. -/
+/-! ### The uniform inductive installer
+
+The one route below the pin (`checkBlockS`): the formers, every member's
+constructors in member order, the stream's recursors in stream order, then
+a projection table per structure-like member (one constructor, no index).
+Every install decision is the recognised record's own, so the skeleton
+list is a function of the block alone. -/
+
+/-- A stream recursor's skeleton. -/
+def recSkelOf (rc : RecShape md) : InstallSkel md :=
+  .recr rc.cvR.name rc.mI rc.rP (rc.rules.map (·.ctor))
+
+/-- The table a member installs, read off its constructor count `a`, its
+field-sort-list count `b`, and its index count. -/
+def tabSkel (ms : MemberShape md) (a b : Nat) : Option (InstallSkel md) :=
+  if a == 1 && b == 1 && ms.nIdx == 0 then some (.proj (projTableName ms.cvT.name)) else none
+
+/-- The formers' skeletons, in install order. -/
+def blockIndSkels (p : BlockParts md) : List (InstallSkel md) :=
+  p.members.map fun ms => .ind ms.cvT.name
+
+/-- The constructors' skeletons, in install order. -/
+def blockCtorSkels (p : BlockParts md) : List (InstallSkel md) :=
+  (p.members.map fun ms => ms.ctors.map fun c => .ctor c.1.name p.nP c.2).flatten
+
+/-- The tables' skeletons, in install order. -/
+def blockTabSkels (p : BlockParts md) : List (InstallSkel md) :=
+  p.members.filterMap fun ms => tabSkel ms ms.ctors.length ms.ctors.length
+
+/-- The uniform install's skeleton (newest first). -/
+def blockSkels (p : BlockParts md) (sk : List (InstallSkel md)) : List (InstallSkel md) :=
+  (blockIndSkels p ++ blockCtorSkels p ++ p.recs.map recSkelOf ++ blockTabSkels p).reverse ++ sk
+
+/-- The dispatch below the pin: the recogniser decides (a recognised block
+is the uniform installer's, every other one declines), so the skeleton
+list needs no environment at all. -/
 def indDeclSkels (nP : Nat) (block : List (ConstantInfo md)) (sk : List (InstallSkel md)) :
     List (InstallSkel md) :=
-  match nativeParts? nP block with
-  | some p => nativeSkels p sk
-  | none => indDeclSkelsModeled block sk
+  match blockParts? nP block with
+  | some p => blockSkels p sk
+  | none => sk
+
+/-- The uniform route only adds skeletons. -/
+theorem indDeclSkels_suffix (nP : Nat) (block : List (ConstantInfo md))
+    (sk : List (InstallSkel md)) : sk <:+ indDeclSkels nP block sk := by
+  unfold indDeclSkels
+  split
+  · exact List.suffix_append _ _
+  · exact List.suffix_refl _
 
 /-- The skeletons one declaration installs. -/
 def declCSkels : Declaration md → List (InstallSkel md) → List (InstallSkel md)
@@ -1181,6 +1221,595 @@ theorem checkNativeS_skels (mode : CheckMode) {fe : FEnv md}
   intro fe' h'
   rwa [nativeSkels_withSort hq'] at h'
 
+/-! ### The uniform install's skeleton -/
+
+/-- A guard whose condition mentions a `have`-bound value: `split` cannot
+abstract it, but unification sees through the binders. -/
+theorem Yields.ite' {α : Type} {c : Prop} [Decidable c] {a b : (CheckCM md) α}
+    {P : α → Prop} (ha : c → Yields a P) (hb : ¬c → Yields b P) :
+    Yields (ite c a b) P := by
+  by_cases hc : c
+  · rw [if_pos hc]; exact ha hc
+  · rw [if_neg hc]; exact hb hc
+
+theorem Yields.dite' {α : Type} {c : Prop} [Decidable c] {a : c → (CheckCM md) α}
+    {b : ¬c → (CheckCM md) α} {P : α → Prop} (ha : ∀ hc, Yields (a hc) P)
+    (hb : ∀ hc, Yields (b hc) P) : Yields (dite c a b) P := by
+  by_cases hc : c
+  · rw [dif_pos hc]; exact ha hc
+  · rw [dif_neg hc]; exact hb hc
+
+/-- The clause walker with informative steps: at each bind, first try the
+given rules (`Yields.bind'` against each, `with_reducible` as above), then
+the guards through `have` binders, then an ordinary step. -/
+syntax "ystep_u" "[" term,+ "]" : tactic
+macro_rules
+  | `(tactic| ystep_u [$t]) => `(tactic| first
+      | ((with_reducible refine Yields.bind' ($t) (fun _ _ => ?_)))
+      | ((with_reducible apply Yields.ite') <;> intro)
+      | ((with_reducible apply Yields.dite') <;> intro)
+      | yields_step)
+  | `(tactic| ystep_u [$t, $ts,*]) => `(tactic| first
+      | ((with_reducible refine Yields.bind' ($t) (fun _ _ => ?_)))
+      | ystep_u [$ts,*])
+
+syntax "yields_u" "[" term,+ "]" : tactic
+macro_rules
+  | `(tactic| yields_u [$ts,*]) =>
+      `(tactic| all_goals (first | (ystep_u [$ts,*]; yields_u [$ts,*]) | skip))
+
+theorem Yields.pure_bind {α β : Type} {a : α} {f : α → (CheckCM md) β} {P : β → Prop}
+    (h : Yields (f a) P) : Yields (Pure.pure (f := CheckCM md) a >>= f) P :=
+  fun s b s' hr => h s b s' hr
+
+/-- A hypothesis-free form of a rule that needs one about the input. -/
+theorem Yields.forall_intro {α β : Type} {m : (CheckCM md) α} {R : β → Prop}
+    {Q : β → α → Prop} (h : ∀ b, R b → Yields m (Q b)) :
+    Yields m (fun a => ∀ b, R b → Q b a) :=
+  fun s a s' hr b hb => h b hb s a s' hr
+
+/-! #### Pushes, in list form -/
+
+theorem skelIs_pushAll : ∀ (L : List (ConstantInfo md)) (fe : FEnv md)
+    (sk : List (InstallSkel md)), SkelIs fe sk →
+      SkelIs (FEnv.pushAll L fe) ((L.map ciSkel).reverse ++ sk)
+  | [], _, _, h => by simpa [FEnv.pushAll] using h
+  | ci :: L, fe, sk, h => by
+    have := skelIs_pushAll L _ _ (h.push ci)
+    simpa [FEnv.pushAll] using this
+
+theorem consBlockIndsF_skels (p₁ : BlockShape md) (isRec : Bool) :
+    ∀ (cvs : List (ConstantVal md)) (i : Nat) (fe : FEnv md) (sk : List (InstallSkel md)),
+      SkelIs fe sk →
+      SkelIs (consBlockIndsF p₁ isRec cvs i fe)
+        ((cvs.map fun cv => InstallSkel.ind cv.name).reverse ++ sk)
+  | [], _, _, _, h => by simpa [consBlockIndsF] using h
+  | cv :: cvs, i, fe, sk, h => by
+    have := consBlockIndsF_skels p₁ isRec cvs (i + 1) _ _
+      (h.push (.indInfo cv (blockCapsAt p₁ i isRec)))
+    simpa [consBlockIndsF, ciSkel] using this
+
+theorem consSumCtorsF_skelsL (nP : Nat) :
+    ∀ (cs : List (ConstantVal md × Nat)) (fe : FEnv md) (sk : List (InstallSkel md)),
+      SkelIs fe sk →
+      SkelIs (consSumCtorsF nP cs fe)
+        ((cs.map fun c => InstallSkel.ctor c.1.name nP c.2).reverse ++ sk)
+  | [], _, _, h => by simpa [consSumCtorsF] using h
+  | c :: cs, fe, sk, h => by
+    have := consSumCtorsF_skelsL nP cs _ _ (h.push (.ctorInfo c.1 nP c.2))
+    simpa [consSumCtorsF, ciSkel] using this
+
+theorem consBlockCtorsF_skels (nP : Nat) :
+    ∀ (css : List (List (ConstantVal md × Nat))) (fe : FEnv md) (sk : List (InstallSkel md)),
+      SkelIs fe sk →
+      SkelIs (consBlockCtorsF nP css fe)
+        ((css.map fun cs => cs.map fun c => InstallSkel.ctor c.1.name nP c.2).flatten.reverse
+          ++ sk)
+  | [], _, _, h => by simpa [consBlockCtorsF] using h
+  | cs :: css, fe, sk, h => by
+    have := consBlockCtorsF_skels nP css _ _ (consSumCtorsF_skelsL nP cs fe sk h)
+    simpa [consBlockCtorsF] using this
+
+/-! #### List bookkeeping -/
+
+theorem map_zip_fst' {α β γ : Type} (g : α → γ) :
+    ∀ (l₁ : List α) (l₂ : List β), l₁.length ≤ l₂.length →
+      (l₁.zip l₂).map (fun x => g x.1) = l₁.map g
+  | [], _, _ => rfl
+  | a :: l₁, b :: l₂, h => by
+    simp only [List.zip_cons_cons, List.map_cons,
+      map_zip_fst' g l₁ l₂ (by simp at h; omega)]
+  | _ :: _, [], h => by simp at h
+
+theorem zip3_lens {α β : Type} :
+    ∀ {ms : List (MemberShape md)} {as : List (List α)} {bs : List (List β)},
+      as.map List.length = ms.map (·.ctors.length) →
+      bs.map List.length = ms.map (·.ctors.length) →
+      (ms.zip (as.zip bs)).map (fun x => (x.1, x.2.1.length, x.2.2.length))
+        = ms.map (fun m => (m, m.ctors.length, m.ctors.length))
+  | [], _, _, _, _ => rfl
+  | m :: ms, a :: as, b :: bs, ha, hb => by
+    simp only [List.map_cons, List.cons.injEq] at ha hb
+    simp only [List.zip_cons_cons, List.map_cons, List.cons.injEq, ha.1, hb.1, true_and]
+    exact zip3_lens ha.2 hb.2
+  | _ :: _, [], _, ha, _ => by simp at ha
+  | _ :: _, _ :: _, [], _, hb => by simp at hb
+
+theorem ctorSkels_of_names {css : List (List (ConstantVal md × Nat))}
+    {ms : List (MemberShape md)} (nP : Nat)
+    (h : css.map (·.map fun c => (c.1.name, c.2))
+      = ms.map (fun m => m.ctors.map fun c => (c.1.name, c.2))) :
+    css.map (fun cs => cs.map fun c => InstallSkel.ctor c.1.name nP c.2)
+      = ms.map (fun m => m.ctors.map fun c => InstallSkel.ctor c.1.name nP c.2) := by
+  have := congrArg (List.map (List.map fun nc : Key md × Nat => InstallSkel.ctor nc.1 nP nc.2)) h
+  simpa [List.map_map, Function.comp_def] using this
+
+theorem zipLeaf {ctorsAs : List (List (ConstantVal md × Nat))}
+    {sortsss : List (List (List Level))} {cvTas : List (ConstantVal md)}
+    {ms : List (MemberShape md)} (hlen : cvTas.length = ms.length)
+    (hc : ctorsAs.map (·.map fun c => (c.1.name, c.2))
+        = (ms.zip cvTas).map (fun x => x.1.ctors.map fun c => (c.1.name, c.2)) ∧
+      sortsss.map List.length = (ms.zip cvTas).map (fun x => x.1.ctors.length)) :
+    ctorsAs.map (·.map fun c => (c.1.name, c.2))
+        = ms.map (fun m => m.ctors.map fun c => (c.1.name, c.2)) ∧
+      sortsss.map List.length = ms.map (·.ctors.length) := by
+  have hle : ms.length ≤ cvTas.length := by omega
+  rw [map_zip_fst' (fun m : MemberShape md => m.ctors.map fun c => (c.1.name, c.2)) ms cvTas hle,
+    map_zip_fst' (fun m : MemberShape md => m.ctors.length) ms cvTas hle] at hc
+  exact hc
+
+/-! #### The formers -/
+
+theorem checkBlockTeleF_name (ops : (CheckerOps md) (CheckCM md)) (fe : FEnv md) (nP : Nat)
+    (ms : MemberShape md) :
+    Yields (checkBlockTeleF ops fe nP ms) (fun r => r.1.name = ms.cvT.name) := by
+  unfold checkBlockTeleF
+  refine Yields.bind' (checkConstantValF_name ops fe ms.cvT) fun cvTa₀ hn₀ => ?_
+  refine Yields.bind' (checkSumTeleF_name ops fe ms.cvT _ cvTa₀) fun r hn => ?_
+  obtain ⟨cvTa, s⟩ := r
+  have hn' : cvTa.name = ms.cvT.name := by
+    rcases hn with h1 | h1
+    · exact h1.trans hn₀
+    · exact h1
+  yields
+  all_goals (apply Yields.pure; exact hn')
+
+theorem checkBlockTelesF_names (ops : (CheckerOps md) (CheckCM md)) (fe : FEnv md)
+    (nP : Nat) :
+    ∀ (rest : List (MemberShape md)),
+      Yields (checkBlockTelesF ops fe nP rest)
+        (fun rs => rs.map (·.1.name) = rest.map (·.cvT.name))
+  | [] => Yields.pure rfl
+  | ms :: rest => by
+    unfold checkBlockTelesF
+    refine Yields.bind' (checkBlockTeleF_name ops fe nP ms) fun r hr => ?_
+    refine Yields.bind' (checkBlockTelesF_names ops fe nP rest) fun rs hrs => ?_
+    exact Yields.pure (by simp [hr, hrs])
+
+theorem checkBlockIndsF_skels (ops : (CheckerOps md) (CheckCM md)) {fe : FEnv md}
+    {sk : List (InstallSkel md)} (h : SkelIs fe sk) (p : BlockParts md) (isRec : Bool) :
+    Yields (checkBlockIndsF ops fe p isRec)
+      (fun r => SkelIs r.1 ((blockIndSkels p).reverse ++ sk) ∧
+        r.2.1.length = p.members.length ∧ ∃ s, r.2.2 = p.toBlockShape.withSort s) := by
+  unfold checkBlockIndsF
+  split
+  · exact Yields.ofThrow
+  · next ms0 rest hm =>
+    refine Yields.bind' (checkBlockTeleF_name ops fe p.nP ms0) fun r0 h0 => ?_
+    obtain ⟨cvTa0, s0⟩ := r0
+    refine Yields.bind' (checkBlockTelesF_names ops fe p.nP rest) fun cvs hcvs => ?_
+    ybind
+    apply Yields.pure
+    try dsimp only at h0
+    refine ⟨?_, ?_, s0, rfl⟩
+    · have hn : ((cvTa0 :: cvs.map (·.1)).map fun cv => InstallSkel.ind cv.name)
+          = blockIndSkels p := by
+        have hc := congrArg (List.map InstallSkel.ind) hcvs
+        simp only [List.map_map, Function.comp_def] at hc
+        simp only [blockIndSkels, hm, List.map_cons, List.map_map, Function.comp_def, hc, h0]
+      have := consBlockIndsF_skels (p.toBlockShape.withSort s0) isRec
+        (cvTa0 :: cvs.map (·.1)) 0 fe sk h
+      rw [hn] at this
+      exact this
+    · have hl := congrArg List.length hcvs
+      simp only [List.length_map] at hl
+      simp [hm, hl]
+
+/-! #### The constructors -/
+
+theorem checkBlockCtorF_name (ops : (CheckerOps md) (CheckCM md)) (w : StructWalkers md)
+    (fe₀ fe₁ : FEnv md) (p : BlockShape md) (ms : MemberShape md) (cvTa cvC : ConstantVal md)
+    (nF : Nat) :
+    Yields (checkBlockCtorF ops w fe₀ fe₁ p ms cvTa cvC nF) (fun r => r.1.name = cvC.name) := by
+  unfold checkBlockCtorF
+  refine Yields.bind' (checkConstantValF_name ops fe₁ cvC) fun cvCa hn => ?_
+  yields_u [checkConstantValF_name _ _ _]
+  all_goals (apply Yields.pure; exact hn)
+
+theorem checkBlockMemberCtorsF_names (ops : (CheckerOps md) (CheckCM md))
+    (w : StructWalkers md) (fe₀ fe₁ : FEnv md) (p : BlockShape md) (ms : MemberShape md)
+    (cvTa : ConstantVal md) :
+    ∀ (cs : List (ConstantVal md × Nat)),
+      Yields (checkBlockMemberCtorsF ops w fe₀ fe₁ p ms cvTa cs)
+        (fun r => r.1.map (fun c => (c.1.name, c.2)) = cs.map (fun c => (c.1.name, c.2)) ∧
+          r.2.1.length = cs.length)
+  | [] => Yields.pure ⟨rfl, rfl⟩
+  | c :: cs => by
+    unfold checkBlockMemberCtorsF
+    refine Yields.bind' (checkBlockCtorF_name ops w fe₀ fe₁ p ms cvTa c.1 c.2) fun q hn => ?_
+    obtain ⟨cvCa, sorts, sub⟩ := q
+    refine Yields.bind' (checkBlockMemberCtorsF_names ops w fe₀ fe₁ p ms cvTa cs)
+      fun r hr => ?_
+    obtain ⟨rest, srest, subRest⟩ := r
+    have hn' : cvCa.name = c.1.name := hn
+    exact Yields.pure ⟨by simp [hn', hr.1], by simpa using hr.2⟩
+
+theorem checkBlockCtorsF_names (ops : (CheckerOps md) (CheckCM md)) (w : StructWalkers md)
+    (fe₀ fe₁ : FEnv md) (p : BlockShape md) :
+    ∀ (l : List (MemberShape md × ConstantVal md)),
+      Yields (checkBlockCtorsF ops w fe₀ fe₁ p l)
+        (fun r => r.1.map (·.map fun c => (c.1.name, c.2))
+            = l.map (fun x => x.1.ctors.map fun c => (c.1.name, c.2)) ∧
+          r.2.1.map List.length = l.map (fun x => x.1.ctors.length))
+  | [] => Yields.pure ⟨rfl, rfl⟩
+  | (ms, cvTa) :: rest => by
+    unfold checkBlockCtorsF
+    refine Yields.bind' (checkBlockMemberCtorsF_names ops w fe₀ fe₁ p ms cvTa ms.ctors)
+      fun q hq => ?_
+    obtain ⟨ctorsA, sortss, sub⟩ := q
+    refine Yields.bind' (checkBlockCtorsF_names ops w fe₀ fe₁ p rest) fun r hr => ?_
+    obtain ⟨restC, restS, restSub⟩ := r
+    exact Yields.pure ⟨by simp [hq.1, hr.1], by simp [hq.2, hr.2]⟩
+
+theorem checkBlockCtorsF_namesW {ops : (CheckerOps md) (CheckCM md)} {w : StructWalkers md}
+    {fe₀ fe₁ : FEnv md} {p : BlockShape md} {l : List (MemberShape md × ConstantVal md)} :
+    Yields (checkBlockCtorsF ops w fe₀ fe₁ p l)
+      (fun r => r.1.map (·.map fun c => (c.1.name, c.2))
+          = l.map (fun x => x.1.ctors.map fun c => (c.1.name, c.2)) ∧
+        r.2.1.map List.length = l.map (fun x => x.1.ctors.length)) :=
+  checkBlockCtorsF_names ops w fe₀ fe₁ p l
+
+/-- The pass: the formers' skeletons, the record's shape (the sort read
+only), the constructors by name and field count, one field-sort list
+per constructor. -/
+theorem checkBlockPassS_skels (mode : CheckMode) {fe : FEnv md}
+    {sk : List (InstallSkel md)} (h : SkelIs fe sk) (p₀ : BlockParts md) (isRec : Bool) :
+    Yields (checkBlockPassS mode fe p₀ isRec)
+      (fun q => SkelIs q.env₁ ((blockIndSkels p₀).reverse ++ sk) ∧
+        q.p.members = p₀.members ∧ q.p.recs = p₀.recs ∧ q.p.nP = p₀.nP ∧
+        q.ctorsAs.map (·.map fun c => (c.1.name, c.2))
+          = p₀.members.map (fun ms => ms.ctors.map fun c => (c.1.name, c.2)) ∧
+        q.sortsss.map List.length = p₀.members.map (·.ctors.length)) := by
+  unfold checkBlockPassS
+  refine Yields.bind' (checkBlockIndsF_skels _ h p₀ isRec) fun r hr => ?_
+  obtain ⟨fe₁, cvTas, p₁⟩ := r
+  obtain ⟨h₁, hlen, s, hp₁⟩ := hr
+  try dsimp only at h₁ hlen hp₁
+  subst hp₁
+  dsimp only
+  yields_u [checkBlockCtorsF_namesW]
+  all_goals (try subst_vars)
+  all_goals (apply Yields.pure; exact ⟨h₁, rfl, rfl, rfl, zipLeaf hlen (by assumption)⟩)
+
+/-! #### The recursors -/
+
+theorem classRecTyOk_name (ops : (CheckerOps md) (CheckCM md)) (fe : FEnv md)
+    (g : ClassGen md) (k : Nat) (rc : RecShape md) (cvRi : ConstantVal md) (c : Nat) :
+    Yields (classRecTyOk ops fe g k rc cvRi c) (fun cvG => cvG.name = rc.cvR.name) := by
+  unfold classRecTyOk
+  yields_u [checkConstantValF_name _ _ _]
+  all_goals (apply Yields.pure; assumption)
+
+theorem classRecTysOk_names (ops : (CheckerOps md) (CheckCM md)) (fe : FEnv md)
+    (g : ClassGen md) (k : Nat) :
+    ∀ (rcs : List (RecShape md)) (cvs : List (ConstantVal md)) (cs : List Nat),
+      Yields (classRecTysOk ops fe g k rcs cvs cs)
+        (fun cvGs => cvGs.map (·.name) = rcs.map (·.cvR.name) ∧ cvGs.length = cs.length)
+  | rc :: rcs, cvRi :: cvs, c :: cs => by
+    simp only [classRecTysOk]
+    exact Yields.bind' (classRecTyOk_name ops fe g k rc cvRi c) fun x hx =>
+      Yields.bind' (classRecTysOk_names ops fe g k rcs cvs cs) fun xs hxs =>
+        Yields.pure (by simp [hx, hxs.1, hxs.2])
+  | [], [], [] => Yields.pure ⟨rfl, rfl⟩
+  | [], [], _ :: _ | [], _ :: _, [] | [], _ :: _, _ :: _ | _ :: _, [], []
+  | _ :: _, [], _ :: _ | _ :: _, _ :: _, [] => Yields.ofThrow
+
+theorem classRecTysOk_namesW {ops : (CheckerOps md) (CheckCM md)} {fe : FEnv md}
+    {g : ClassGen md} {k : Nat} {rcs : List (RecShape md)} {cvs : List (ConstantVal md)}
+    {cs : List Nat} :
+    Yields (classRecTysOk ops fe g k rcs cvs cs)
+      (fun cvGs => cvGs.map (·.name) = rcs.map (·.cvR.name) ∧ cvGs.length = cs.length) :=
+  classRecTysOk_names ops fe g k rcs cvs cs
+
+theorem classRecsRulesOk_fst (ops : (CheckerOps md) (CheckCM md)) (w : StructWalkers md)
+    (feT feR : FEnv md) (g : ClassGen md) (recOf : Nat → Option (Key md)) (pw : PropWhen) :
+    ∀ (cvs : List (ConstantVal md)) (cs : List Nat),
+      Yields (classRecsRulesOk ops w feT feR g recOf pw cvs cs)
+        (fun out => out.map (·.1) = (cvs.zip cs).map (·.1))
+  | cvG :: cvs, c :: cs => by
+    simp only [classRecsRulesOk]
+    exact Yields.bind fun _ =>
+      Yields.bind' (classRecsRulesOk_fst ops w feT feR g recOf pw cvs cs) fun xs hxs =>
+        Yields.pure (by simp [hxs])
+  | [], [] | [], _ :: _ | _ :: _, [] => Yields.pure (by simp)
+
+theorem classRecsRulesOk_fstW {ops : (CheckerOps md) (CheckCM md)} {w : StructWalkers md}
+    {feT feR : FEnv md} {g : ClassGen md} {recOf : Nat → Option (Key md)} {pw : PropWhen}
+    {cvs : List (ConstantVal md)} {cs : List Nat} :
+    Yields (classRecsRulesOk ops w feT feR g recOf pw cvs cs)
+      (fun out => out.map (·.1) = (cvs.zip cs).map (·.1)) :=
+  classRecsRulesOk_fst ops w feT feR g recOf pw cvs cs
+
+theorem genRec_leaf {out : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    {cvGs : List (ConstantVal md)} {cs : List Nat} {rcs : List (RecShape md)}
+    (h1 : cvGs.map (·.name) = rcs.map (·.cvR.name) ∧ cvGs.length = cs.length)
+    (h2 : out.map (·.1) = (cvGs.zip cs).map (·.1)) :
+    out.map (·.1.name) = rcs.map (·.cvR.name) := by
+  have h3 : out.map (·.1) = cvGs := by
+    rw [h2]; exact List.map_fst_zip (by omega)
+  rw [← h1.1, ← h3, List.map_map]
+  rfl
+
+/-- The generated family carries the stream recursors' names, in stream
+order (`classRecTyOk` checks `{rc.cvR with type := …}`). -/
+theorem genRecCheck_names {so : ShadowOps md (CheckCM md)} {fe : FEnv md} {p : BlockShape md}
+    {nestedBit sub : Bool} {params : List (Expr md)} {tbl : List (NestCtorNf md)}
+    {rd : ClassRead md} {Ms : List (TargetMajor md)} {auxList : List (AuxClassEntry md)}
+    {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)} :
+    Yields (genRecCheck so fe p nestedBit sub params tbl rd Ms auxList cvTas block)
+      (fun r => r.1.map (·.1.name) = p.recs.map (·.cvR.name)) := by
+  unfold genRecCheck
+  yields_u [classRecTysOk_namesW, classRecsRulesOk_fstW]
+  all_goals (apply Yields.pure; exact genRec_leaf (by assumption) (by assumption))
+
+/-- The stream recursors against the generated family: rule constructor
+names, rule counts. -/
+def RecsAgree :
+    List (RecShape md) → List (ConstantVal md × TargetMajor md × List (Expr md)) → Prop
+  | rc :: rcs, g :: gs =>
+    (rc.rules.map (·.ctor) = g.2.1.ctors.map (·.1.name) ∧ rc.rules.length = g.2.2.length) ∧
+      RecsAgree rcs gs
+  | [], [] => True
+  | _, _ => False
+
+theorem streamRulesShape_ctors (recName : Key md) :
+    ∀ (rs : List (RecRule md)) (cs : List (ConstantVal md × Nat)),
+      Yields (streamRulesShape (m := CheckCM md) recName rs cs)
+        (fun _ => rs.map (·.ctor) = cs.map (·.1.name))
+  | [], [] => Yields.pure rfl
+  | r :: rs, c :: cs => by
+    simp only [streamRulesShape]
+    yields
+    all_goals first
+      | exact Yields.ofThrow
+      | (refine Yields.mono (streamRulesShape_ctors recName rs cs) fun _ h => ?_
+         simp_all)
+  | [], _ :: _ => Yields.ofThrow
+  | _ :: _, [] => Yields.ofThrow
+
+theorem streamRulesCheck_len (ops : (CheckerOps md) (CheckCM md)) (feR : FEnv md)
+    (recName : Key md) (lps : List LevelParam) (rP : Nat) :
+    ∀ (rs : List (RecRule md)) (gs : List (Expr md)),
+      Yields (streamRulesCheck ops feR recName lps rP rs gs) (fun _ => rs.length = gs.length)
+  | [], [] => Yields.pure rfl
+  | r :: rs, g :: gs => by
+    simp only [streamRulesCheck]
+    ybind
+    ybind
+    exact Yields.mono (streamRulesCheck_len ops feR recName lps rP rs gs) fun _ h => by
+      simp [h]
+  | [], _ :: _ => Yields.ofThrow
+  | _ :: _, [] => Yields.ofThrow
+
+theorem streamRecCheck_agree (ops : (CheckerOps md) (CheckCM md)) (feR : FEnv md)
+    (p : BlockShape md) (aux : Nat) (rc : RecShape md)
+    (g : ConstantVal md × TargetMajor md × List (Expr md)) :
+    Yields (streamRecCheck ops feR p aux rc g)
+      (fun _ => rc.rules.map (·.ctor) = g.2.1.ctors.map (·.1.name) ∧
+        rc.rules.length = g.2.2.length) := by
+  unfold streamRecCheck
+  refine Yields.bind' (streamRulesShape_ctors _ _ _) fun _ h1 => ?_
+  ybind
+  exact Yields.mono (streamRulesCheck_len _ _ _ _ _ _ _) fun _ h2 => ⟨h1, h2⟩
+
+theorem streamRecsCheck_agree (ops : (CheckerOps md) (CheckCM md)) (feR : FEnv md)
+    (p : BlockShape md) (aux : Nat) :
+    ∀ (rcs : List (RecShape md)) (gs : List (ConstantVal md × TargetMajor md × List (Expr md))),
+      Yields (streamRecsCheck ops feR p aux rcs gs) (fun _ => RecsAgree rcs gs)
+  | rc :: rcs, g :: gs => by
+    simp only [streamRecsCheck]
+    exact Yields.bind' (streamRecCheck_agree ops feR p aux rc g) fun _ h =>
+      Yields.mono (streamRecsCheck_agree ops feR p aux rcs gs) fun _ h' => by
+        simp only [RecsAgree]; exact ⟨h, h'⟩
+  | [], [] => Yields.pure trivial
+  | [], _ :: _ => Yields.ofThrow
+  | _ :: _, [] => Yields.ofThrow
+
+theorem streamRecsCheck_agreeW {ops : (CheckerOps md) (CheckCM md)} {feR : FEnv md}
+    {p : BlockShape md} {aux : Nat} {rcs : List (RecShape md)}
+    {gs : List (ConstantVal md × TargetMajor md × List (Expr md))} :
+    Yields (streamRecsCheck ops feR p aux rcs gs) (fun _ => RecsAgree rcs gs) :=
+  streamRecsCheck_agree ops feR p aux rcs gs
+
+theorem tgtStoredRules_ctors (find? : Key md → Option (ConstantInfo md))
+    (res : Expr md → Bool) (cv : ConstantVal md) (mI rP : Nat) (M : TargetMajor md)
+    (rhss : List (Expr md)) (h : rhss.length = M.ctors.length) :
+    (tgtStoredRules find? res cv mI rP M rhss).map (·.ctor) = M.ctors.map (·.1.name) := by
+  simp only [tgtStoredRules]
+  split
+  · simp only [List.map_map, Function.comp_def]
+    exact sumRules_map_ctor _ _ _ _ _ _ h
+  · exact sumRules_map_ctor _ _ _ _ _ _ h
+
+/-- The installed recursors' skeletons are the stream recursors'. -/
+theorem blockRecInfosT_skels (find? : Key md → Option (ConstantInfo md))
+    (res : Expr md → Bool) (p : BlockShape md) :
+    ∀ (m : Nat) (out : List (ConstantVal md × TargetMajor md × List (Expr md))),
+      RecsAgree (p.recs.drop m) out →
+      out.map (·.1.name) = (p.recs.drop m).map (·.cvR.name) →
+      (blockRecInfosT find? res p m out).map ciSkel = (p.recs.drop m).map recSkelOf
+  | m, [], hA, _ => by
+    cases hd : p.recs.drop m with
+    | nil => rfl
+    | cons rc rcs => rw [hd] at hA; exact (hA : False).elim
+  | m, (cv, M, rhss) :: rest, hA, hN => by
+    cases hd : p.recs.drop m with
+    | nil => rw [hd] at hA; exact (hA : False).elim
+    | cons rc rcs =>
+      rw [hd] at hA hN
+      obtain ⟨⟨hc, hl⟩, hA'⟩ := (hA : (rc.rules.map (·.ctor) = M.ctors.map (·.1.name) ∧
+        rc.rules.length = rhss.length) ∧ RecsAgree rcs rest)
+      simp only [List.map_cons, List.cons.injEq] at hN
+      have hget : p.recs[m]? = some rc := by
+        rw [← List.head?_drop, hd]; try rfl
+      have hdrop : p.recs.drop (m + 1) = rcs := by
+        rw [← List.tail_drop, hd]; try rfl
+      have hmI : p.majorIdxAt m = rc.mI := by
+        simp only [BlockShape.majorIdxAt, List.getD_eq_getElem?_getD, hget, Option.getD_some]
+      have hrP : p.rulePrefixAt m = rc.rP := by
+        simp only [BlockShape.rulePrefixAt, List.getD_eq_getElem?_getD, hget, Option.getD_some]
+      have hc' : rc.rules.map (·.ctor) = M.ctors.map (·.1.name) := hc
+      have hl' : rc.rules.length = rhss.length := hl
+      have hlen : rhss.length = M.ctors.length := by
+        rw [← hl']; simpa using congrArg List.length hc'
+      have ih := blockRecInfosT_skels find? res p (m + 1) rest
+        (by rw [hdrop]; exact hA') (by rw [hdrop]; exact hN.2)
+      rw [hdrop] at ih
+      rw [show (rc :: rcs).map recSkelOf = recSkelOf rc :: rcs.map recSkelOf from rfl]
+      simp only [blockRecInfosT, List.map_cons]
+      rw [ih]
+      congr 1
+      simp only [ciSkel, recSkelOf, hmI, hrP, hN.1]
+      rw [tgtStoredRules_ctors _ _ _ _ _ _ _ hlen, hc']
+
+/-! #### The tables -/
+
+theorem checkBlockTablesF_skelsC (w : StructWalkers md) (p : BlockShape md) :
+    ∀ (l : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level)))
+      (fe : FEnv md) (sk : List (InstallSkel md)), SkelIs fe sk →
+      Yields (checkBlockTablesF (m := CheckCM md) w p l fe)
+        (fun fe' => SkelIs fe'
+          ((l.filterMap fun x => tabSkel x.1 x.2.1.length x.2.2.length).reverse ++ sk))
+  | [], fe, sk, h => Yields.pure (by simpa using h)
+  | (ms, ctorsA, sortss) :: rest, fe, sk, h => by
+    have ih := fun fe' sk' (h' : SkelIs fe' sk') => checkBlockTablesF_skelsC w p rest fe' sk' h'
+    simp only [checkBlockTablesF]
+    split
+    · next cA sorts =>
+      by_cases hi : (ms.nIdx == 0) = true
+      · rw [if_pos hi]
+        refine Yields.bind' (checkStructProjTableF_skels h _ _ _ _ _ _ _ _ _) fun fe' h' => ?_
+        refine Yields.mono (ih fe' _ h') fun fe'' h'' => ?_
+        have ht : tabSkel ms 1 1 = some (.proj (projTableName ms.cvT.name)) := by
+          simp [tabSkel, hi]
+        simpa [List.filterMap_cons, ht] using h''
+      · rw [if_neg hi]
+        refine Yields.pure_bind ?_
+        refine Yields.mono (ih fe sk h) fun fe'' h'' => ?_
+        have ht : tabSkel ms 1 1 = none := by
+          simp [tabSkel, hi]
+        simpa [List.filterMap_cons, ht] using h''
+    · next hne =>
+      refine Yields.pure_bind ?_
+      refine Yields.mono (ih fe sk h) fun fe'' h'' => ?_
+      have ht : tabSkel ms ctorsA.length sortss.length = none := by
+        unfold tabSkel
+        split
+        · next hc =>
+          simp only [Bool.and_eq_true, beq_iff_eq] at hc
+          obtain ⟨⟨h1, h2⟩, _⟩ := hc
+          obtain ⟨cA, rfl⟩ := List.length_eq_one_iff.mp h1
+          obtain ⟨sorts, rfl⟩ := List.length_eq_one_iff.mp h2
+          exact (hne cA sorts rfl rfl).elim
+        · rfl
+      simpa [List.filterMap_cons, ht] using h''
+
+theorem checkBlockTablesF_skelsU {w : StructWalkers md} {p : BlockShape md}
+    {l : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level))}
+    {fe : FEnv md} :
+    Yields (checkBlockTablesF (m := CheckCM md) w p l fe)
+      (fun fe' => ∀ sk, SkelIs fe sk → SkelIs fe'
+        ((l.filterMap fun x => tabSkel x.1 x.2.1.length x.2.2.length).reverse ++ sk)) :=
+  Yields.forall_intro fun sk h => checkBlockTablesF_skelsC w p l fe sk h
+
+/-! #### The tail and the whole install -/
+
+theorem tailLeaf {fe₂ fe' : FEnv md}
+    {out : List (ConstantVal md × TargetMajor md × List (Expr md))} {p p₀ : BlockParts md}
+    {find? : Key md → Option (ConstantInfo md)} {res : Expr md → Bool}
+    {sk L : List (InstallSkel md)}
+    (hG : out.map (·.1.name) = p.recs.map (·.cvR.name)) (hA : RecsAgree p.recs out)
+    (h₂ : SkelIs fe₂ ((blockCtorSkels p₀).reverse ++ ((blockIndSkels p₀).reverse ++ sk)))
+    (hT : ∀ sk', SkelIs (FEnv.pushAll (blockRecInfosT find? res p.toBlockShape 0 out) fe₂) sk' →
+      SkelIs fe' (L.reverse ++ sk'))
+    (hr : p.recs = p₀.recs) (hL : L = blockTabSkels p₀) :
+    SkelIs fe' (blockSkels p₀ sk) := by
+  have hR := blockRecInfosT_skels find? res p.toBlockShape 0 out
+    (by simpa using hA) (by simpa using hG)
+  have h₃ := skelIs_pushAll (blockRecInfosT find? res p.toBlockShape 0 out) fe₂ _ h₂
+  rw [hR] at h₃
+  have := hT _ h₃
+  rw [hL, List.drop_zero, hr] at this
+  unfold blockSkels
+  simpa [List.reverse_append, List.append_assoc] using this
+
+theorem checkBlockTailC_skels (mode : CheckMode) (block : List (ConstantInfo md))
+    {fe : FEnv md} {sk : List (InstallSkel md)} (q : BlockPass md (FEnv md))
+    (p₀ : BlockParts md)
+    (h₁ : SkelIs q.env₁ ((blockIndSkels p₀).reverse ++ sk))
+    (hm : q.p.members = p₀.members) (hr : q.p.recs = p₀.recs) (hn : q.p.nP = p₀.nP)
+    (hc : q.ctorsAs.map (·.map fun c => (c.1.name, c.2))
+      = p₀.members.map (fun ms => ms.ctors.map fun c => (c.1.name, c.2)))
+    (hs : q.sortsss.map List.length = p₀.members.map (·.ctors.length)) :
+    Yields (checkBlockTailC mode block fe q) (fun fe' => SkelIs fe' (blockSkels p₀ sk)) := by
+  have h₂ : SkelIs (consBlockCtorsF q.p.nP q.ctorsAs q.env₁)
+      ((blockCtorSkels p₀).reverse ++ ((blockIndSkels p₀).reverse ++ sk)) := by
+    have := consBlockCtorsF_skels q.p.nP q.ctorsAs q.env₁ _ h₁
+    have hl : (q.ctorsAs.map fun cs => cs.map fun c => InstallSkel.ctor c.1.name q.p.nP c.2).flatten
+        = blockCtorSkels p₀ := by
+      rw [ctorSkels_of_names q.p.nP hc, blockCtorSkels, hn]
+    rw [hl] at this
+    exact this
+  have hL : (q.p.members.zip (q.ctorsAs.zip q.sortsss)).filterMap
+      (fun x => tabSkel x.1 x.2.1.length x.2.2.length) = blockTabSkels p₀ := by
+    have hca : q.ctorsAs.map List.length = p₀.members.map (·.ctors.length) := by
+      have := congrArg (List.map List.length) hc
+      simpa [List.map_map, Function.comp_def] using this
+    have hz := zip3_lens (ms := p₀.members) hca hs
+    rw [hm]
+    calc _ = ((p₀.members.zip (q.ctorsAs.zip q.sortsss)).map
+            (fun x => (x.1, x.2.1.length, x.2.2.length))).filterMap
+            (fun t => tabSkel t.1 t.2.1 t.2.2) := by
+          rw [List.filterMap_map]; try rfl
+      _ = blockTabSkels p₀ := by
+          rw [hz, List.filterMap_map]; try rfl
+  unfold checkBlockTailC
+  yields_u [genRecCheck_names, streamRecsCheck_agreeW, checkBlockTablesF_skelsU]
+  all_goals (try subst_vars)
+  all_goals
+    (apply Yields.pure
+     exact tailLeaf (by assumption) (by assumption) h₂ (by assumption) hr hL)
+
+theorem checkBlockS_skels (mode : CheckMode) {fe : FEnv md}
+    {sk : List (InstallSkel md)} (h : SkelIs fe sk) (block : List (ConstantInfo md))
+    (p : BlockParts md) :
+    Yields (checkBlockS mode fe block p) (fun fe' => SkelIs fe' (blockSkels p sk)) := by
+  unfold checkBlockS
+  yields_u [checkBlockPassS_skels mode h p (blockRawRec p)]
+  all_goals
+    (rename_i hq
+     obtain ⟨h₁, hm, hr, hn, hc, hs⟩ := hq
+     exact checkBlockTailC_skels mode block _ p h₁ hm hr hn hc hs)
+
+/-- The shapeless route declines: it never returns. -/
+theorem checkShapelessS_yields (mode : CheckMode) (fe : FEnv md)
+    (block : List (ConstantInfo md)) (P : FEnv md → Prop) :
+    Yields (checkShapelessS mode fe block) P := by
+  unfold checkShapelessS
+  ybind
+  ybind
+  exact Yields.ofThrow
+
 /-! ### The tolerated-axiom branch
 
 `sorryAx` is the one axiom the checker tolerates as a declaration, and
@@ -1355,9 +1984,9 @@ theorem checkDeclC_skels (mode : CheckMode) {fe : FEnv md}
       rw [hk]
       split
       · unfold indDeclSkels
-        cases nativeParts? nP block with
-        | none => exact checkIndDeclSF_skels mode h block
-        | some p => exact checkNativeS_skels mode h p
+        cases blockParts? nP block with
+        | none => exact checkShapelessS_yields mode fe block _
+        | some p => exact checkBlockS_skels mode h block p
       · exact Yields.ofThrow
 
 theorem checkDeclStepC_skels (mode : CheckMode) {fe : FEnv md}

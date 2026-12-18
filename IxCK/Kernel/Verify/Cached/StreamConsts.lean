@@ -741,7 +741,7 @@ theorem installRun_declares (hμ : μ.verifiedChecks = true) {ds : List (Declara
     {p : Nat × FEnv md × Array (PendingCheck md)} {s : CState md}
     {q : Nat × FEnv md × Array (PendingCheck md)} {s' : CState md} {core : CoreConfig}
     (hrun : InstallRun μ ev ds p s q s') :
-    p.2.1 = mkFEnv p.2.1.env → EnvModelOk V μ p.2.1.env →
+    p.2.1 = mkFEnv p.2.1.env → EnvModelOkU V μ p.2.1.env →
     NodupNames q.2.1.env →
     (∀ pc ∈ q.2.2.toList, ∃ s'', checkPending μ q.2.1 pc { core } = .ok ((), s'')) →
     ∀ pd ∈ ds, ∀ cv : ConstantVal md, Declaration.Declares pd cv →
@@ -770,15 +770,7 @@ theorem installRun_declares (hμ : μ.verifiedChecks = true) {ds : List (Declara
 
 /-! ## The theorem -/
 
-/-- **What `checkDecls` stores of what it reads** (at any `FoldConfig`).
-Every record of the fold's input that declares a constant — a definition,
-a theorem, a non-inert opaque, or an installed axiom — leaves in the
-returned environment a constant of that very name, with the record's own
-level parameters, whose stored type is the *annotation* of the declared one:
-the same term with every `let` inlined and the binder data rewritten
-(`AnnotOf`).  `basisDecl`, `quotDecl` and inert declarations declare
-nothing of their own, and an `indDecl` block's members are outside the
-claim (see the module docstring). -/
+/-- **What `checkDecls` stores of what it reads** (at any `FoldConfig`). -/
 theorem checkDecls_consts_cfg (V : Type w) [SetTheory V]
     {ds : Array (Declaration md)} {cfg : FoldConfig} {env : Env md}
     (accepted : checkDecls .verified ev ds cfg = .ok env)
@@ -792,11 +784,10 @@ theorem checkDecls_consts_cfg (V : Type w) [SetTheory V]
   have hnd : NodupNames fc.1.fe.env := hchain.1.2.2 List.nodup_nil
   obtain ⟨c, hc, h1, h2, h3⟩ :=
     installRun_declares (V := V) rfl run rfl
-      ⟨⟨EnvModelM.empty V _⟩, EtaFamiliesClosed.empty⟩
-      hnd fc.records pd (Array.mem_toList_iff.mpr hmem) cv hcv
+      EnvModelOkU.empty hnd fc.records pd (Array.mem_toList_iff.mpr hmem) cv hcv
   exact ⟨c, h1 ▸ find?_of_mem_nodup hnd hc, h2, h3⟩
 
-/-- **What `checkDecls` stores of what it reads.** -/
+/-- **What `checkDecls` stores of what it reads**. -/
 theorem checkDecls_consts (V : Type w) [SetTheory V]
     {ds : Array (Declaration md)} {env : Env md} (accepted : checkDecls .verified ev ds = .ok env)
     {pd : Declaration md} (hmem : pd ∈ ds) {cv : ConstantVal md} (hcv : Declaration.Declares pd cv) :

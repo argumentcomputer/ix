@@ -339,10 +339,10 @@ def checkDivModEvidenceSilent (ops : (CheckerOps md) (SilentM md)) (ev : Evidenc
 
 /-- Core silent declaration checker parameterized by:
 * `ops`: operations for `defnDecl`/`thmDecl`/`opaqueDecl`/`axiomDecl` declarations;
-* `opsInd`: operations for `.indDecl` routes (`checkNative` / `checkModeled`);
+* `opsInd`: operations for the `.indDecl` route (the uniform installer `checkBlock`);
 * `storeAnnotThm`: whether `.thmDecl` stores annotated `jv` (`true` for `rulesJ`)
   or raw `value` (`false` for `checkDeclsPure` / `AcceptsRef`). -/
-def checkDeclSilentWith (mode : CheckMode) (ops opsInd : (CheckerOps md) (SilentM md))
+def checkDeclSilentWith (_mode : CheckMode) (ops opsInd : (CheckerOps md) (SilentM md))
     (storeAnnotThm : Bool) (ev : Evidences md) (env : Env md)
     (d : Declaration md) : SilentM md (Env md) := do
   match d with
@@ -416,9 +416,9 @@ def checkDeclSilentWith (mode : CheckMode) (ops opsInd : (CheckerOps md) (Silent
     | some kind => checkBasisDeclSilent env kind
     | none =>
       if indParamsOk nP block then
-        match nativeParts? nP block with
-        | some p => checkNative opsInd env p
-        | none => checkModeled mode opsInd env block
+        match blockParts? nP block with
+        | some p => checkBlock opsInd env block p
+        | none => .error ()
       else .error ()
   | .quotDecl k cv =>
     if quotPinHit k cv then

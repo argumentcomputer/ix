@@ -2,7 +2,7 @@ module
 
 public import IxCK.Kernel.Inductives.BlockRec
 public import IxCK.Kernel.Inductives.ClassRead
-public import IxCK.Kernel.DeclCheck
+public import IxCK.Kernel.Inductives.CheckF0
 public import IxCK.Kernel.Inductives.Scope
 public import IxCK.Kernel.Inductives.NativeInstallF
 

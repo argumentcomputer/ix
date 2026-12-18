@@ -754,7 +754,11 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.UserAxioms.Mod
 -- (`coreKnotI_eq_fast`, `checkPending_eq_fast`, `checkPendingTasks_eq_fast`) update counts
 -- with zero unruled findings.
 -- Adding `IndCaps.{all, nparams, ctors}` adds 21 compiled functions; externs, unsafe, csimp and rulings unchanged.
-/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 5726 compiled functions; inherited externs 74, implemented_by 0, unsafe 40, csimp 10; ruled computed_field 31, implemented_by 1, csimp 44 -/
+-- Host cutover to the uniform checked inductive installer (`checkBlockS`/`checkShapelessS` on
+-- `Cached.CheckerC` replacing the legacy native/modeled routes) updates counts (`5726 -> 6761`),
+-- adds 1 inherited stdlib csimp (`10 -> 11`), and drops 3 ruled csimps (`44 -> 41`); externs,
+-- `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
+/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 6761 compiled functions; inherited externs 74, implemented_by 0, unsafe 40, csimp 11; ruled computed_field 31, implemented_by 1, csimp 41 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -864,10 +868,14 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Ker
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts to this closure, the tiered one,
 -- and the user-axiom one, with zero unruled findings.
 -- Adding `IndCaps.{all, nparams, ctors}` adds 21 compiled functions to this closure, the tiered one, and the user-axiom one; other counts unchanged.
+-- Host cutover to the uniform checked inductive installer (`checkBlockS`/`checkShapelessS`)
+-- updates counts (`+1069` compiled functions, `+1` inherited stdlib csimp, `-1` ruled csimp)
+-- across this closure, the tiered one, and the user-axiom one; externs, `implemented_by`,
+-- `unsafe`, and `computed_field` counts are unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytes,
  Ix.Kernel.Admission.checkBytesWith,
  Ix.Kernel.Admission.checkConstantsWith,
- Ix.Kernel.Admission.checkConstants]: 10192 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.Kernel.Admission.checkConstants]: 11261 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -943,8 +951,11 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Ker
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
 -- Adding `IndCaps.{all, nparams, ctors}` adds 21 compiled functions; other counts unchanged.
+-- Host cutover to the uniform checked inductive installer (`10633 -> 11702`, inherited csimp
+-- `14 -> 15`, ruled csimp `55 -> 54`); externs, `implemented_by`, `unsafe`, and `computed_field`
+-- counts are unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesTiered,
- Ix.Kernel.Admission.checkConstantsTiered]: 10633 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.Kernel.Admission.checkConstantsTiered]: 11702 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.tierOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -987,6 +998,9 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
 -- Adding `IndCaps.{all, nparams, ctors}` adds 21 compiled functions; other counts unchanged.
+-- Host cutover to the uniform checked inductive installer (`9660 -> 10729`, inherited csimp
+-- `12 -> 13`, ruled csimp `55 -> 54`); externs, `implemented_by`, `unsafe`, and `computed_field`
+-- counts are unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesWithUserAxioms,
  Ix.Kernel.Admission.checkConstantsWithUserAxioms,
  Ix.Kernel.Admission.checkBytesTieredUsingWithUserAxioms,
@@ -996,7 +1010,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
  Ix.Kernel.Admission.checkBytesTieredUsingUnder,
  Ix.Kernel.Admission.checkConstantsTieredUnder,
  Ix.Kernel.Cached.checkDeclsWithUserAxioms,
- Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 9660 compiled functions; inherited externs 116, implemented_by 0, unsafe 43, csimp 12; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 10729 compiled functions; inherited externs 116, implemented_by 0, unsafe 43, csimp 13; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.userAxiomOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 

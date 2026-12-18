@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Verify.Rename.Union
+public import IxCK.Kernel.Verify.Rename.BlockPost
 
 @[expose] public section
 
@@ -767,14 +768,12 @@ theorem checkDecl_post (mode : CheckMode) (ops : (CheckerOps md) (CheckM md))
       have hn : Declaration.names (.indDecl block nP) = block.map (·.name) := rfl
       split
       · rename_i p hp
-        obtain ⟨hT, hR, hC⟩ := nativeParts?_names hp
+        obtain ⟨hT, hR, hC⟩ := blockParts?_names hp
         rw [hn]
-        exact checkNative_post env p (Over.of_mem hT) (Over.of_mem hR)
-          (fun c hc => Over.of_mem (hC c hc)) ((Over.of_mem hT).auxKey _)
-      · rw [hn]
-        exact checkModeled_post env block
-          (fun ci hci => Over.of_mem (List.mem_map_of_mem hci))
-          (fun ci hci i => (Over.of_mem (List.mem_map_of_mem hci)).auxKey _)
+        exact checkBlock_post env block p (fun k hk => Over.of_mem (hT k hk))
+          (fun rc hrc => Over.of_mem (hR rc hrc)) (fun c hc => Over.of_mem (hC c hc))
+          (fun k hk => (Over.of_mem (hT k hk)).auxKey _)
+      · exact fun e h => absurd h (checkShapeless_post env block e)
   | quotDecl k cv =>
     unfold checkDecl
     simp only [ExPost.post_ite, ExPost.post_throw, imp_true_iff, and_true]

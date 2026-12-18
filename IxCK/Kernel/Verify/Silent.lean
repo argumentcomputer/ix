@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Checker.Silent
 public import IxCK.Kernel.Verify.EvidencePure
 public import IxCK.Kernel.Verify.PairM
+public import IxCK.Kernel.Verify.BlockRel.Nat
 public import IxCK.Kernel.Verify.Rules.Bridge
 public import IxCK.Kernel.Rules.Annot
 public import IxCK.Kernel.Semantics.DeclJ
@@ -1113,6 +1114,43 @@ theorem toSilent_checkModeled (F : Nat) (env : Env md) (block : List (ConstantIn
     | (congr 1; funext _)
     | split)
 
+/-! ### `toSilent` for the uniform installer (`checkBlock`) and the shapeless decline
+
+One instantiation of the installer's stage lemmas (`BlockRel/Inst.lean`) at
+the erasure relation `silentRelX` (`BlockRel/Nat.lean`). -/
+
+theorem fueledOps_silentOpsRelAt (F : Nat) (env : Env md) :
+    OpsRelAt silentRelX env (fueledOps mode F) (fueledOpsSilent mode F false) :=
+  ⟨toSilent_fueledOps_annotate mode F env, toSilent_fueledOps_inferType mode F env,
+    toSilent_fueledOps_isDefEq mode F env, toSilent_fueledOps_ensureSort mode F env,
+    toSilent_fueledOps_whnf mode F env, toSilent_fueledOps_leqLevel mode F⟩
+
+theorem toSilent_checkBlock (F : Nat) (env : Env md) (block : List (ConstantInfo md))
+    (p : BlockParts md) :
+    toSilent (checkBlock (fueledOps mode F) env block p) =
+      checkBlock (fueledOpsSilent mode F false) env block p :=
+  checkBlock_rel (fun env' => fueledOps_silentOpsRelAt F env') env block p
+
+theorem toSilent_checkShapeless (F : Nat) (env : Env md) (block : List (ConstantInfo md)) :
+    toSilent (checkShapeless (fueledOps mode F) env block) =
+      checkShapeless (fueledOpsSilent mode F false) env block :=
+  checkShapeless_rel (fueledOps_silentOpsRelAt F env) block
+
+/-- The shapeless decline never returns (silent form). -/
+theorem checkShapeless_silent_error (ops : (CheckerOps md) (SilentM md)) (env : Env md)
+    (block : List (ConstantInfo md)) : checkShapeless ops env block = .error () := by
+  have key : ∀ {α β : Type} (x : SilentM md α) (e : CheckError md),
+      (x >>= fun _ => (throw e : SilentM md β)) = .error () := by
+    intro α β x e
+    cases x <;> rfl
+  unfold checkShapeless
+  exact key _ _
+
+/-- The shapeless decline never returns (erased form). -/
+theorem toSilent_checkShapeless_error (F : Nat) (env : Env md) (block : List (ConstantInfo md)) :
+    toSilent (checkShapeless (fueledOps mode F) env block) = .error () :=
+  (toSilent_checkShapeless F env block).trans (checkShapeless_silent_error _ env block)
+
 /-! ### `checkDivModEvidenceSilent` and `checkDeclSilent` soundness -/
 
 theorem checkDivModEvidenceSilent_sound_pure {F : Nat} {ev : Evidences md}
@@ -1386,17 +1424,15 @@ theorem checkDeclSilent_sound_pure {F : Nat} {ev : Evidences md}
       by_cases hnp : indParamsOk nP block = true
       case neg => rw [if_neg hnp] at h; exact nomatch h
       rw [if_pos hnp] at h ⊢
-      cases hnat : nativeParts? nP block with
+      cases hbp : blockParts? nP block with
       | some p =>
-        rw [hnat] at h
+        rw [hbp] at h
         dsimp only at h ⊢
-        rw [← toSilent_checkNative] at h
+        rw [← toSilent_checkBlock] at h
         exact toSilent_eq_ok h
       | none =>
-        rw [hnat] at h
-        dsimp only at h ⊢
-        rw [← toSilent_checkModeled] at h
-        exact toSilent_eq_ok h
+        rw [hbp] at h
+        exact nomatch h
   | quotDecl k cv =>
     dsimp only at h
     unfold checkDecl
@@ -1540,9 +1576,9 @@ theorem checkDeclSilent_eq_toSilent_of_not_divMod (F : Nat) (ev : Evidences md)
       | none =>
         by_cases hnp : indParamsOk nP block = true
         · simp only [hnp, ↓reduceIte]
-          cases nativeParts? nP block with
-          | some p => exact (toSilent_checkNative F env p).symm
-          | none => exact (toSilent_checkModeled F env block).symm
+          cases blockParts? nP block with
+          | some p => exact (toSilent_checkBlock F env block p).symm
+          | none => exact (toSilent_checkShapeless_error F env block).symm
         · simp [hnp]
     · simp [hsh, checkIndShape]
   | quotDecl k cv =>
@@ -2197,17 +2233,15 @@ theorem checkDeclSilentPre_step {J : Semantics.Judgements md} (hJ : RulesPack J)
       by_cases hnp : indParamsOk nP block = true
       case neg => rw [if_neg hnp] at h; exact nomatch h
       rw [if_pos hnp] at h ⊢
-      cases hnat : nativeParts? nP block with
+      cases hbp : blockParts? nP block with
       | some p =>
-        rw [hnat] at h
+        rw [hbp] at h
         dsimp only at h ⊢
-        rw [← toSilent_checkNative] at h
+        rw [← toSilent_checkBlock] at h
         exact toSilent_eq_ok h
       | none =>
-        rw [hnat] at h
-        dsimp only at h ⊢
-        rw [← toSilent_checkModeled] at h
-        exact toSilent_eq_ok h
+        rw [hbp] at h
+        exact nomatch h
   | quotDecl k cv =>
     dsimp only at h
     by_cases hqp : quotPinHit k cv = true

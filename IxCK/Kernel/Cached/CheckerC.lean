@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Inductives.NativeInstallF
+public import IxCK.Kernel.DeclCheck
 public import IxCK.Kernel.Cached.CoreC
 
 @[expose] public section
@@ -270,5 +271,174 @@ def checkIndDeclSF (fe : FEnv md) (block : List (ConstantInfo md)) :
   | _, _ => do
     let fe₂ ← nonrecs.foldlM (checkIndMemberS mode blockNames {}) fe
     checkIndRecsS mode blockNames fe₂ recs
+
+/-! ## The uniform inductive installer through the index
+
+`checkBlock` (`IxCK/Kernel/Inductives/BlockTail.lean`) at the cached core:
+each stage's operations are the cached ones at the index of the environment
+the stage checks in, with one flush at each environment transition.
+
+Two kinds of cheap runtime guards make the stages' simulation of the pure
+installer unconditional (`IxCK/Kernel/Verify/Cached/BlockRunC.lean`):
+
+* every operation checks that its argument is scoped at its depth
+  (`Expr.wscopedBC`, one memoised walk of the argument's free-variable part)
+  before entering the cached core (`blockOpsC`);
+* the formers' and the constructors' environments (where operations run)
+  and the final one are checked well formed on the constants the block added
+  (`newConstsWFC`, one pass over the new constants), and the block's new
+  names are checked pairwise distinct and fresh (`newNamesFreshC`). -/
+
+/-- The decline of an operation whose argument is not scoped at its depth. -/
+def blockScopeErr : CheckError md :=
+  .internal "uniform install: an operation's argument is not scoped at its depth"
+
+/-- The uniform installer's operations at one index: the shared entry points,
+each behind the scope guard of its arguments. -/
+def blockOpsC (fe : FEnv md) : (CheckerOps md) (CheckCM md) where
+  annotate _ d e :=
+    if Expr.wscopedBC d e then opE mode fe (·.annotate) d e else throw blockScopeErr
+  inferType _ d e :=
+    if Expr.wscopedBC d e then opE mode fe (·.infer) d e else throw blockScopeErr
+  isDefEq _ d a b :=
+    if Expr.wscopedBC d a && Expr.wscopedBC d b then opB mode fe d a b
+    else throw blockScopeErr
+  ensureSort _ d e :=
+    if Expr.wscopedBC d e then opS mode fe d e else throw blockScopeErr
+  whnf _ d e :=
+    if Expr.wscopedBC d e then opE mode fe (·.whnf) d e else throw blockScopeErr
+  leqLevel u s := isLeqLM u s
+  orElse x k := (sharedOpsC mode fe).orElse x k
+
+/-- The recursor stage's operations (`ShadowOps`): the guarded operations at
+whichever index the stage hands over, the cache flush, and the memoised
+walkers. -/
+def blockShadowC : ShadowOps md (CheckCM md) :=
+  ⟨fun fe => blockOpsC mode fe, fun fe => blockOpsC mode fe, flushC, structWalkersC⟩
+
+/-- A stored expression's syntactic well-formedness at an index (`ConstWF`'s
+per-expression clause): closed, its universe parameters declared, its
+constants resolving, its loose bound variables below `k`. -/
+def exprWFC (fe : FEnv md) (lps : List LevelParam) (k : Nat) (e : Expr md) : Bool :=
+  !e.hasFvar && Expr.allLevelParamsDefinedC lps e && constsResolveFC fe e &&
+    e.looseBVarsBounded k
+
+/-- A nested rule's stored instantiations and the recursor type's major premise
+(`ConstWF`'s nested-rule clause). -/
+def nestedFireWFC (fe : FEnv md) (cv : ConstantVal md) (mI rP : Nat) (lvls : List Level)
+    (pins : List (Expr md)) : Bool :=
+  decide (rP ≤ mI) && lvls.all (·.allParamsDefined cv.levelParams) &&
+    pins.all (exprWFC fe cv.levelParams rP) &&
+    match cv.type.stripPis mI with
+    | some (_, .forallE dom _ _) =>
+      (match dom.getAppFn with
+       | .const _ us => us == lvls
+       | _ => false) &&
+      dom.getAppArgs == pins.map (Expr.liftLooseBVars (mI - rP) 0) ++
+        (List.range (mI - rP)).map (fun i => Expr.bvar (mI - rP - 1 - i))
+    | _ => false
+
+/-- One stored constant's syntactic well-formedness at an index (the decision
+of `ConstWF`). -/
+def constWFC (fe : FEnv md) (c : ConstantInfo md) : Bool :=
+  exprWFC fe c.toConstantVal.levelParams 0 c.toConstantVal.type &&
+  match c with
+  | .defnInfo cv v _ => exprWFC fe cv.levelParams 0 v
+  | .recInfo cv mI rP rules => rules.all fun r =>
+    exprWFC fe cv.levelParams 0 r.rhs &&
+    match r.fire with
+    | .nested lvls pins => nestedFireWFC fe cv mI rP lvls pins
+    | _ => true
+  | .projInfo tbl => tbl.bodies.size == tbl.numFields &&
+    tbl.bodies.all (exprWFC fe tbl.levelParams (tbl.numParams + 1))
+  | .indInfo cv caps =>
+    (!caps.unitlike || (cv.type.stripPis caps.unitParams).isSome) &&
+    (!caps.eta || (cv.type.stripPis caps.etaParams).isSome)
+  | _ => true
+
+/-- The constants `fe'` holds above `fe` (by the installation counter). -/
+def newConstsC (fe fe' : FEnv md) : List (ConstantInfo md) :=
+  fe'.env.consts.take (fe'.visibleBelow - fe.visibleBelow)
+
+/-- Every constant `fe'` holds above `fe` is well formed at `fe'`. -/
+def newConstsWFC (fe fe' : FEnv md) : Bool :=
+  (newConstsC fe fe').all (constWFC fe')
+
+/-- The names of the constants `fe'` holds above `fe` are pairwise distinct and
+none is found at `fe`. -/
+def newNamesFreshC (fe fe' : FEnv md) : Bool :=
+  let ns := (newConstsC fe fe').map (·.name)
+  indShapeKeysNodup {} ns && ns.all (fun n => (fe.find? n).isNone)
+
+/-- The decline of a block whose installed constants are not well formed or
+not freshly named. -/
+def blockWFErr : CheckError md :=
+  .internal "uniform install: an installed constant is not well formed or not fresh"
+
+/-- `checkBlockPassF` through the index: the formers at the pre-block index,
+everything after them at the formers' index `fe₁`. -/
+def checkBlockPassS (fe : FEnv md) (p₀ : BlockParts md) (isRec : Bool) :
+    (CheckCM md) (BlockPass md (FEnv md)) := do
+  let (fe₁, cvTas, p₁) ← checkBlockIndsF (blockOpsC mode fe) fe p₀ isRec
+  unless newConstsWFC fe fe₁ do throw blockWFErr
+  let pC := p₀.complete p₁
+  flushC
+  let ops₁ := blockOpsC mode fe₁
+  let (ctorsAs, sortsss, singleCtorSub) ← checkBlockCtorsF ops₁ structWalkersC fe fe₁
+    pC.toBlockShape (pC.members.zip cvTas)
+  let (ctx, holes) ← blockNestCtx pC.toBlockShape cvTas fe₁.find?
+  let (rd, Ms, auxList) ← checkBlockClasses ops₁ fe₁ fe₁.env pC.toBlockShape ctx.params ctorsAs
+  let (kinds, nfs, pos) ← checkBlockPositivity ops₁ fe₁.env fe₁.find? pC cvTas ctorsAs
+  let st ← nestSeeds ops₁ fe₁.env ctx (classSeeds ctx holes Ms) pos
+  pure ⟨fe₁, cvTas, pC, ctorsAs, sortsss, singleCtorSub, kinds, nfs, ctx.params, rd, Ms, auxList,
+    st.ctorNfs⟩
+
+/-- `checkBlockTailS` through the index (`fe` is the pre-block index): the
+index sorts at the formers' index, the generated recursors at the
+constructors' index and the bare recursor index, the stream's recursors at
+the bare one, then the installs. -/
+def checkBlockTailC (block : List (ConstantInfo md)) (fe : FEnv md)
+    (q : BlockPass md (FEnv md)) : (CheckCM md) (FEnv md) := do
+  let p := q.p
+  let _isorts ← checkBlockIdxSortsF (blockOpsC mode q.env₁) q.env₁ p.toBlockShape
+    (p.members.zip q.cvTas)
+  let fe₂ := consBlockCtorsF p.nP q.ctorsAs q.env₁
+  unless newConstsWFC q.env₁ fe₂ do throw blockWFErr
+  flushC
+  let (out, feR, _cvRis) ← genRecCheck (blockShadowC mode) fe₂ p.toBlockShape
+    (blockNestedBit p.toBlockShape q.kinds) q.singleCtorSub q.params q.tbl.toList
+    q.rd q.cls q.auxList q.cvTas block
+  streamRecsCheck (blockOpsC mode feR) feR p.toBlockShape q.auxList.length p.recs out
+  flushC
+  let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) p.toBlockShape 0 out
+  let fe₃ := FEnv.pushAll recInfos fe₂
+  unless newNamesFreshC fe fe₃ do throw blockWFErr
+  let fe' ← checkBlockTablesF structWalkersC p.toBlockShape
+    (p.members.zip (q.ctorsAs.zip q.sortsss)) fe₃
+  unless newConstsWFC fe₂ fe' do throw blockWFErr
+  pure fe'
+
+/-- `checkBlockF` through the index: the name guards, the pass, and the tail. -/
+def checkBlockS (fe : FEnv md) (block : List (ConstantInfo md)) (p₀ : BlockParts md) :
+    (CheckCM md) (FEnv md) := do
+  unless (p₀.allCtors.map (·.1.name)).Nodup ∧ p₀.memberNames.Nodup do
+    throw (.invalid "direct rec: duplicate constructor")
+  unless !p₀.memberNames.contains boolTrueName && !p₀.memberNames.contains boolFalseName do
+    throw (.invalid "direct rec: a family at a Bool constructor's name")
+  flushC
+  let q ← checkBlockPassS mode fe p₀ (blockRawRec p₀)
+  checkBlockTailC mode block fe q
+
+/-- `checkShapeless` through the index: the formers checked as constants,
+then the decline. -/
+def checkShapelessS (fe : FEnv md) (block : List (ConstantInfo md)) : (CheckCM md) (FEnv md) := do
+  flushC
+  block.foldlM (fun (_ : Unit) ci => match ci with
+    | .indInfo cv _ => do
+      let _ ← checkConstantValF (sharedOpsC mode fe) fe cv
+      pure ()
+    | _ => pure ()) ()
+  throw (.notImplemented msg!"inductive block {(block.head?.map (·.name)).getD default}: \
+    shape not recognised")
 
 end Ix.Kernel.Cached

@@ -186,14 +186,12 @@ theorem checkDecl_post_free (mode : CheckMode) (ops : (CheckerOps md) (CheckM md
       have hn : Declaration.names (.indDecl block nP) = block.map (·.name) := rfl
       split
       · rename_i p hp
-        obtain ⟨hT, hR, hC⟩ := nativeParts?_names hp
+        obtain ⟨hT, hR, hC⟩ := blockParts?_names hp
         rw [hn]
-        exact checkNative_post env p (OverN.of_mem hT) (OverN.of_mem hR)
-          (fun c hc => OverN.of_mem (hC c hc)) ((OverN.of_mem hT).auxKey _)
-      · rw [hn]
-        exact checkModeled_post env block
-          (fun ci hci => OverN.of_mem (List.mem_map_of_mem hci))
-          (fun ci hci i => (OverN.of_mem (List.mem_map_of_mem hci)).auxKey _)
+        exact checkBlock_post env block p (fun k hk => OverN.of_mem (hT k hk))
+          (fun rc hrc => OverN.of_mem (hR rc hrc)) (fun c hc => OverN.of_mem (hC c hc))
+          (fun k hk => (OverN.of_mem (hT k hk)).auxKey _)
+      · exact fun e h => absurd h (checkShapeless_post env block e)
   | quotDecl k cv =>
     unfold checkDecl
     simp only [ExPost.post_ite, ExPost.post_throw, imp_true_iff, and_true]

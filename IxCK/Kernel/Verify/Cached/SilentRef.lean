@@ -4,12 +4,11 @@ public import IxCK.Kernel.Verify.Silent
 public import IxCK.Kernel.Verify.Cached.Reference
 public import IxCK.Kernel.Model.JudgeRules
 public import IxCK.Kernel.Model.Fold
-public import IxCK.Kernel.MainTheorem
-import IxCK.Kernel.Model.DeclInd
-import IxCK.Kernel.Model.Inductives.DeclNative
+public import IxCK.Kernel.Denotes
 import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Model.Denotes
 import IxCK.Kernel.Model.Iota
+import IxCK.Kernel.Model.Inductives.Uniform.BlockSound
 
 public section
 
@@ -39,14 +38,14 @@ theorem checkDeclsSilent_acceptsRef {mode : CheckMode} {F : Nat} {ev : Evidences
     Cached.AcceptsRef mode ev ds env :=
   Cached.AcceptsRef.iff.mpr ⟨F, checkDeclsSilent_sound_pure h⟩
 
-/-- Compositional `EnvModelOk` preservation for `checkDeclsSilentFrom`. -/
-theorem checkDeclsSilentFrom_envModelOk {V : Type w} [SetTheory V]
+/-- Compositional `EnvModelOkU` preservation for `checkDeclsSilentFrom`. -/
+theorem checkDeclsSilentFrom_envModelOkU {V : Type w} [SetTheory V]
     {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat} {ev : Evidences md}
     {ds : List (Declaration md)} {env₀ env' : Env md}
-    (h0 : EnvModelOk V μ env₀)
+    (h0 : EnvModelOkU V μ env₀)
     (h : checkDeclsSilentFrom μ F ev env₀ ds = .ok env') :
-    EnvModelOk V μ env' :=
-  foldPM hμ ds env₀ h0 (checkDeclsSilentFrom_sound_pure h)
+    EnvModelOkU V μ env' :=
+  foldPMU hμ ds env₀ h0 (checkDeclsSilentFrom_sound_pure h)
 
 /-- Model existence for `checkDeclsSilent`. -/
 theorem checkDeclsSilent_sound (V : Type w) [SetTheory V]
@@ -80,7 +79,7 @@ theorem checkDeclsSilent_no_proof_of_Empty (V : Type w) [SetTheory V]
     ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False :=
   no_proof_of_Empty_pure V hμ (checkDeclsSilent_sound_pure h)
 
-/-! ## `checkDeclsSilentPre` → `EnvModelT` (with `preAnnotated = true` binder skip) -/
+/-! ## `checkDeclsSilentPre` → `EnvModelTU` (with `preAnnotated = true` binder skip) -/
 
 /-- `Model.rulesJ` satisfies `RulesPack`. -/
 theorem rulesPack_rulesJ : RulesPack (Model.rulesJ (md := md)) where
@@ -92,54 +91,45 @@ theorem rulesPack_rulesJ : RulesPack (Model.rulesJ (md := md)) where
   thmValue := fun _ _ => rfl
 
 /-- Helper: an accepting pure `.indDecl` step preserves `EtaFamiliesClosed` and
-produces a `ModelExt` (covering pinned basis, native, and modeled inductives). -/
-private theorem pureInd_modelExt {V : Type w} [SetTheory V]
+produces a `ModelExt` on `EnvModelU` (covering pinned basis and uniform inductives). -/
+private theorem pureInd_modelExtU {V : Type w} [SetTheory V]
     {F : Nat} {ev : Evidences md} {env envI : Env md}
-    (mp : EnvModelM V .verified env) (hT : ThmValOk mp) (hE : EtaFamiliesClosed env)
+    (u : Uniform.EnvModelU V .verified env) (hT : ThmValOk u.mp) (hE : EtaFamiliesClosed env)
     {block : List (ConstantInfo md)} {nP : Nat}
     (hI : checkDecl .verified (fueledOps .verified F) ev env (.indDecl block nP) = .ok envI) :
-    EtaFamiliesClosed envI ∧ ∃ mp₂ : EnvModelM V .verified envI, ModelExt mp mp₂ := by
+    EtaFamiliesClosed envI ∧ ∃ u₂ : Uniform.EnvModelU V .verified envI, ModelExt u.mp u₂.mp := by
   have hrun := checkDeclRun_ofEnvFactsE hI
-  have hE' : EtaFamiliesClosed envI :=
-    declEtaStepRun (fun h' => declIndRunDispatchEtaClosed hE h') hE hrun
-  refine ⟨hE', ?_⟩
+  have hstep : ∀ {block' : List (ConstantInfo md)} {nP' : Nat} {envI' : Env md},
+      DeclUniformRunJ (runJ .verified F) (whnfRun .verified F) env block' nP' envI' →
+      EtaFamiliesClosed envI' ∧ ∃ u₂ : Uniform.EnvModelU V .verified envI', ModelExt u.mp u₂.mp :=
+    fun h' => Uniform.declUniformRunJ_rulesJ u hT hE
+      (h'.mapJW (judgeWHom_runJ_rulesPack rulesPack_rulesJ F))
+  refine ⟨declEtaStepRun (fun h' => (hstep h').1) hE hrun, ?_⟩
   simp only [DeclRun] at hrun
   split at hrun
-  · exact basisStepExt mp hrun
-  · have hdisp : DeclIndRunDispatch .verified F env block nP envI := hrun
-    unfold DeclIndRunDispatch at hdisp
-    cases hdf : nativeParts? nP block with
-    | some p =>
-      rw [hdf] at hdisp
-      obtain ⟨mp₂, hext⟩ :=
-        declNativeJ (fun _ => judgeFrames_runJ F) (fun m => judgeSound_runJ rfl m F)
-          (judgeInv_runJ rfl F) (fun m => sortClaim_runJ rfl m F) mp hE hdf
-          (declNativeRun_runJ hdisp)
-      exact ⟨mp₂, hext hT⟩
-    | none =>
-      rw [hdf] at hdisp
-      exact declIndExt rfl mp hE hdisp
+  · exact Uniform.basisStepExtU u hrun
+  · exact (hstep hrun).2
 
-/-- Single-declaration preservation of `EnvModelT` for `checkDeclSilentPre`
+/-- Single-declaration preservation of `EnvModelTU` for `checkDeclSilentPre`
 (at any `preAnnotated : Bool`). -/
-theorem checkDeclSilentPre_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclSilentPre_envModelTU {V : Type w} [SetTheory V]
     {F : Nat} {ev : Evidences md} {env env' : Env md} {dp : Declaration md × Bool}
-    (h0 : EnvModelT V .verified env)
+    (h0 : EnvModelTU V .verified env)
     (h : checkDeclSilentPre .verified F ev env dp = .ok env') :
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   rcases checkDeclSilentPre_step rulesPack_rulesJ h with rfl | hrun
   · exact h0
-  · obtain ⟨⟨mp, hT⟩, hE⟩ := h0
-    exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
-      (axiomBits_rulesJ env) hE (fun hI => pureInd_modelExt mp hT hE hI) hrun
+  · obtain ⟨⟨u, hT⟩, hE⟩ := h0
+    exact declStep_preservesTU rulesJ_thmValue u hT (judgeSound_rulesJ_of u.mp)
+      (axiomBits_rulesJ env) hE (fun hI => pureInd_modelExtU u hT hE hI) hrun
 
-/-- Compositional `EnvModelT` preservation for `checkDeclsSilentPreFrom`. -/
-theorem checkDeclsSilentPreFrom_envModelT {V : Type w} [SetTheory V]
+/-- Compositional `EnvModelTU` preservation for `checkDeclsSilentPreFrom`. -/
+theorem checkDeclsSilentPreFrom_envModelTU {V : Type w} [SetTheory V]
     {F : Nat} {ev : Evidences md} :
     ∀ {ds : List (Declaration md × Bool)} {env₀ env' : Env md},
-      EnvModelT V .verified env₀ →
+      EnvModelTU V .verified env₀ →
       checkDeclsSilentPreFrom .verified F ev env₀ ds = .ok env' →
-      EnvModelT V .verified env'
+      EnvModelTU V .verified env'
   | [], _, _, h0, h => by
     simp only [checkDeclsSilentPreFrom, List.foldlM, SilentM.pure_eq,
       SilentM.ok.injEq] at h
@@ -150,15 +140,14 @@ theorem checkDeclsSilentPreFrom_envModelT {V : Type w} [SetTheory V]
     | error _ => rw [hd] at h; exact nomatch h
     | ok env₁ =>
       rw [hd] at h
-      exact checkDeclsSilentPreFrom_envModelT (checkDeclSilentPre_envModelT h0 hd) h
+      exact checkDeclsSilentPreFrom_envModelTU (checkDeclSilentPre_envModelTU h0 hd) h
 
-/-- Model existence (`EnvModelM`) for `checkDeclsSilentPre` (with arbitrary
-per-declaration `preAnnotated` flags). -/
+/-- Model existence (`EnvModelM`) for `checkDeclsSilentPre`. -/
 theorem checkDeclsSilentPre_sound (V : Type w) [SetTheory V]
     {F : Nat} {ev : Evidences md} {ds : List (Declaration md × Bool)} {env : Env md}
     (h : checkDeclsSilentPre .verified F ev ds = .ok env) :
     Nonempty (EnvModelM V .verified env) := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsSilentPreFrom_envModelT (V := V) EnvModelT.empty h
+  obtain ⟨⟨mp, _⟩, _⟩ := (checkDeclsSilentPreFrom_envModelTU (V := V) EnvModelTU.empty h).toT
   exact ⟨mp⟩
 
 /-- Public `Ix.Kernel.Model` existence for `checkDeclsSilentPre`. -/
@@ -185,7 +174,7 @@ theorem checkDeclsSilentPre_no_proof_of_Empty (V : Type w) [SetTheory V]
   obtain ⟨mp⟩ := checkDeclsSilentPre_sound V h
   exact fun c hc hty => no_constant_of_Empty mp c hc hty
 
-/-- Model existence for `checkDeclsSilentAllPre` (uniform `preAnnotated` flag). -/
+/-- Model existence for `checkDeclsSilentAllPre`. -/
 theorem checkDeclsSilentAllPre_sound (V : Type w) [SetTheory V]
     {F : Nat} {preAnnotated : Bool} {ev : Evidences md}
     {ds : List (Declaration md)} {env : Env md}

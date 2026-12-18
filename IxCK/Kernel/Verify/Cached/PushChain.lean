@@ -579,6 +579,189 @@ theorem checkNativeS_push (mode : CheckMode) {env : Env md} {fe : FEnv md}
   case isTrue _ =>
   exact checkNativeTailS_push mode h₁' (by rw [hpC']; exact hnd) hns' hfrs'
 
+/-! ## The uniform installer
+
+Every environment the uniform installer builds before its projection
+tables is the pre-block index with an explicit list of constants pushed
+onto it (`FEnv.pushAll`): the formers, the constructors, the recursors.
+The installer's freshness guard (`newNamesFreshC`) reads exactly the
+names of that list, so the chain property of the index the tables start
+from is the guard's verdict. -/
+
+namespace PushBlock
+
+theorem pushAllF_append : ∀ (L₁ L₂ : List (ConstantInfo md)) (fe : FEnv md),
+    FEnv.pushAll (L₁ ++ L₂) fe = FEnv.pushAll L₂ (FEnv.pushAll L₁ fe)
+  | [], _, _ => rfl
+  | c :: L₁, L₂, fe => pushAllF_append L₁ L₂ (fe.push c)
+
+theorem pushAllF_consts : ∀ (L : List (ConstantInfo md)) (fe : FEnv md),
+    (FEnv.pushAll L fe).env.consts = L.reverse ++ fe.env.consts
+  | [], _ => rfl
+  | c :: L, fe => by
+    rw [FEnv.pushAll, pushAllF_consts L (fe.push c), List.reverse_cons, List.append_assoc]
+    rfl
+
+theorem pushAllF_visibleBelow : ∀ (L : List (ConstantInfo md)) (fe : FEnv md),
+    (FEnv.pushAll L fe).visibleBelow = fe.visibleBelow + L.length
+  | [], _ => rfl
+  | c :: L, fe => by
+    rw [FEnv.pushAll, pushAllF_visibleBelow L (fe.push c), List.length_cons]
+    show fe.visibleBelow + 1 + L.length = _
+    omega
+
+/-- The constants the counter places above the base are the pushed ones. -/
+theorem newConstsC_pushAll (L : List (ConstantInfo md)) (fe : FEnv md) :
+    newConstsC fe (FEnv.pushAll L fe) = L.reverse := by
+  unfold newConstsC
+  rw [pushAllF_consts, pushAllF_visibleBelow]
+  exact List.take_left' (by simp)
+
+/-- Pushing a list of pairwise distinct names, all fresh at the base, is a
+fresh chain. -/
+theorem pushChain_pushAll : ∀ (L : List (ConstantInfo md)) {env : Env md} {fe : FEnv md},
+    PushChain env fe → FreshNames fe.env (L.map (·.name)) →
+    PushChain env (FEnv.pushAll L fe)
+  | [], _, _, h, _ => h
+  | c :: L, env, fe, h, hf => by
+    have hfr : fe.find? c.name = none := by
+      rw [h.find?]
+      exact hf.2 _ (by simp)
+    exact pushChain_pushAll L (h.push hfr) (FreshNames.step (c := c) hf)
+
+/-- The freshness guard's verdict on a pushed list is a fresh chain. -/
+theorem pushChain_of_newNamesFreshC {env : Env md} {fe : FEnv md} (h : PushChain env fe)
+    (L : List (ConstantInfo md)) (hc : newNamesFreshC fe (FEnv.pushAll L fe) = true) :
+    PushChain env (FEnv.pushAll L fe) := by
+  have hc' : indShapeKeysNodup {} (L.reverse.map (·.name)) = true ∧
+      (L.reverse.map (·.name)).all (fun n => (fe.find? n).isNone) = true := by
+    simpa only [newNamesFreshC, newConstsC_pushAll, Bool.and_eq_true] using hc
+  obtain ⟨hnd, hall⟩ := hc'
+  rw [indShapeKeysNodup_spec, List.map_reverse] at hnd
+  rw [List.all_eq_true] at hall
+  refine pushChain_pushAll L h ⟨(List.reverse_perm _).nodup_iff.mp hnd.1, fun n hn => ?_⟩
+  rw [← h.find?]
+  exact Option.isNone_iff_eq_none.mp
+    (hall n (by rw [List.map_reverse, List.mem_reverse]; exact hn))
+
+theorem consSumCtorsF_eq_pushAll (nP : Nat) :
+    ∀ (cs : List (ConstantVal md × Nat)) (fe : FEnv md),
+      consSumCtorsF nP cs fe =
+        FEnv.pushAll (cs.map fun c => ConstantInfo.ctorInfo c.1 nP c.2) fe
+  | [], _ => rfl
+  | c :: cs, fe => by
+    simp only [consSumCtorsF, List.map_cons, FEnv.pushAll]
+    exact consSumCtorsF_eq_pushAll nP cs _
+
+theorem consBlockIndsF_eq_pushAll (p₁ : BlockShape md) (isRec : Bool) :
+    ∀ (cvs : List (ConstantVal md)) (i : Nat) (fe : FEnv md),
+      ∃ L, consBlockIndsF p₁ isRec cvs i fe = FEnv.pushAll L fe
+  | [], _, _ => ⟨[], rfl⟩
+  | cv :: rest, i, fe => by
+    obtain ⟨L, hL⟩ := consBlockIndsF_eq_pushAll p₁ isRec rest (i + 1)
+      (fe.push (.indInfo cv (blockCapsAt p₁ i isRec)))
+    refine ⟨.indInfo cv (blockCapsAt p₁ i isRec) :: L, ?_⟩
+    simp only [consBlockIndsF]
+    rw [hL]
+    rfl
+
+theorem consBlockCtorsF_eq_pushAll (nP : Nat) :
+    ∀ (css : List (List (ConstantVal md × Nat))) (fe : FEnv md),
+      ∃ L, consBlockCtorsF nP css fe = FEnv.pushAll L fe
+  | [], _ => ⟨[], rfl⟩
+  | cs :: rest, fe => by
+    obtain ⟨L, hL⟩ := consBlockCtorsF_eq_pushAll nP rest (consSumCtorsF nP cs fe)
+    refine ⟨cs.map (fun c => ConstantInfo.ctorInfo c.1 nP c.2) ++ L, ?_⟩
+    simp only [consBlockCtorsF]
+    rw [hL, consSumCtorsF_eq_pushAll, pushAllF_append]
+
+/-- The formers' stage returns the pre-block index with the formers pushed. -/
+theorem checkBlockIndsF_env (ops : (CheckerOps md) (CheckCM md)) (fe : FEnv md)
+    (p : BlockParts md) (isRec : Bool) :
+    Yields (checkBlockIndsF ops fe p isRec) (fun r => ∃ L, r.1 = FEnv.pushAll L fe) := by
+  unfold checkBlockIndsF
+  yields
+  all_goals exact Yields.pure (consBlockIndsF_eq_pushAll _ _ _ _ _)
+
+/-- The pass's formers' index is the pre-block index with a list pushed. -/
+theorem checkBlockPassS_env₁ (mode : CheckMode) (fe : FEnv md) (p₀ : BlockParts md)
+    (isRec : Bool) :
+    Yields (checkBlockPassS mode fe p₀ isRec)
+      (fun q => ∃ L, q.env₁ = FEnv.pushAll L fe) := by
+  unfold checkBlockPassS
+  refine Yields.bind' (checkBlockIndsF_env _ fe p₀ isRec) fun r hr => ?_
+  obtain ⟨fe₁, cvTas, p₁⟩ := r
+  obtain ⟨L, hL⟩ := hr
+  try simp only [] at hL
+  try simp only []
+  yields
+  all_goals exact Yields.pure ⟨L, hL⟩
+
+theorem checkBlockTablesF_push {w : StructWalkers md} (p : BlockShape md) :
+    ∀ (l : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level)))
+      {env : Env md} {fe : FEnv md}, PushChain env fe →
+      Yields (checkBlockTablesF (m := CheckCM md) w p l fe) (fun fe' => PushChain env fe')
+  | [], _, _, h => by
+    simp only [checkBlockTablesF]
+    exact Yields.pure h
+  | (ms, ctorsA, sortss) :: rest, env, fe, h => by
+    simp only [checkBlockTablesF]
+    refine Yields.bind' (Q := fun fe' => PushChain env fe') ?_ fun fe' h' =>
+      checkBlockTablesF_push p rest h'
+    split
+    · split
+      · exact checkStructProjTableF_push h _ _ _ _ _ _ _ _ _
+      · exact Yields.pure h
+    · exact Yields.pure h
+
+/-- The tables' stage, with the chain of its start as a premise. -/
+theorem checkBlockTablesF_push_imp {w : StructWalkers md} {env : Env md} {fe : FEnv md}
+    (p : BlockShape md)
+    (l : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level))) :
+    Yields (checkBlockTablesF (m := CheckCM md) w p l fe)
+      (fun fe' => PushChain env fe → PushChain env fe') :=
+  fun s a s' hr h => checkBlockTablesF_push p l h s a s' hr
+
+/-- The index the tables start from: the constructors and the recursors
+pushed onto the formers' index, a fresh chain by the freshness guard. -/
+theorem blockTail_fe₃_push {env : Env md} {fe fe₁ : FEnv md} (h : PushChain env fe)
+    {L₁ : List (ConstantInfo md)} (hL₁ : fe₁ = FEnv.pushAll L₁ fe) (nP : Nat)
+    (ctorsAs : List (List (ConstantVal md × Nat))) (recInfos : List (ConstantInfo md))
+    (hc : newNamesFreshC fe (FEnv.pushAll recInfos (consBlockCtorsF nP ctorsAs fe₁)) = true) :
+    PushChain env (FEnv.pushAll recInfos (consBlockCtorsF nP ctorsAs fe₁)) := by
+  subst hL₁
+  obtain ⟨L₂, hL₂⟩ := consBlockCtorsF_eq_pushAll nP ctorsAs (FEnv.pushAll L₁ fe)
+  rw [hL₂, ← pushAllF_append, ← pushAllF_append] at hc ⊢
+  exact pushChain_of_newNamesFreshC h _ hc
+
+theorem checkBlockTailC_push (mode : CheckMode) {env : Env md} {fe : FEnv md}
+    (h : PushChain env fe) (block : List (ConstantInfo md)) (q : BlockPass md (FEnv md))
+    (hq : ∃ L, q.env₁ = FEnv.pushAll L fe) :
+    Yields (checkBlockTailC mode block fe q) (fun fe' => PushChain env fe') := by
+  obtain ⟨L₁, hL₁⟩ := hq
+  unfold checkBlockTailC
+  -- walk the guards to the tables, then from the tables to the result
+  repeat (first
+    | (with_reducible
+        refine Yields.bind' (checkBlockTablesF_push_imp (env := env) _ _) fun feT hT => ?_)
+    | yields_step
+    | exact Yields.pure (hT (blockTail_fe₃_push h hL₁ _ _ _ ‹_›))
+    | dsimp only)
+
+end PushBlock
+
+/-- **The uniform installer is a fresh chain.** -/
+theorem checkBlockS_push (mode : CheckMode) {env : Env md} {fe : FEnv md}
+    (h : PushChain env fe) (block : List (ConstantInfo md)) (p : BlockParts md) :
+    Yields (checkBlockS mode fe block p) (fun fe' => PushChain env fe') := by
+  unfold checkBlockS
+  repeat (first
+    | (with_reducible
+        refine Yields.bind' (PushBlock.checkBlockPassS_env₁ mode fe p _) fun q hq => ?_)
+    | exact PushBlock.checkBlockTailC_push mode h block q hq
+    | yields_step
+    | dsimp only)
+
 /-! ## The declaration clause and the two drivers' steps -/
 
 theorem installBasisDeclF_push {env : Env md} {fe : FEnv md} (h : PushChain env fe)
@@ -719,9 +902,9 @@ theorem checkDeclC_push (mode : CheckMode) {env : Env md} {fe : FEnv md}
     split
     · exact checkBasisDeclC_push h _
     · split
-      · cases nativeParts? nP block with
-        | none => exact checkIndDeclSF_push mode h block
-        | some p => exact checkNativeS_push mode h p
+      · cases blockParts? nP block with
+        | none => exact checkShapelessS_yields mode fe block _
+        | some p => exact checkBlockS_push mode h block p
       · exact Yields.ofThrow
 
 theorem checkDeclStepC_push (mode : CheckMode) {env : Env md} {fe : FEnv md}

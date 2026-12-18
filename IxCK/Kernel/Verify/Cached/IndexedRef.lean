@@ -271,14 +271,14 @@ theorem checkDeclsIndexed_no_proof_of_Empty (V : Type w) [SetTheory V]
 
 /-! ## Pure compositional assumption-frontier entrypoints (`3.6`) -/
 
-/-- Compositional `EnvModelOk` preservation for `checkDeclsFrom` (via `Model.foldPM`). -/
+/-- Compositional `EnvModelOkU` preservation for `checkDeclsFrom` (via `Model.foldPMU`). -/
 theorem checkDeclsFrom_envModelOk {V : Type w} [SetTheory V]
     {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat} {ev : Evidences md}
     {ds : List (Declaration md)} {env₀ env' : Env md}
-    (h0 : EnvModelOk V μ env₀)
+    (h0 : EnvModelOkU V μ env₀)
     (h : checkDeclsFrom μ F ev env₀ ds = .ok env') :
-    EnvModelOk V μ env' :=
-  foldPM hμ ds env₀ h0 h
+    EnvModelOkU V μ env' :=
+  foldPMU hμ ds env₀ h0 h
 
 /-- Composing an `AcceptsRef` prefix with a `checkDeclsFrom` suffix yields
 `AcceptsRef` on `ds₁ ++ ds₂` (zero re-checking of assumed prefix bodies). -/
@@ -311,16 +311,16 @@ theorem checkDeclsFromUnder_acceptsRefUnder_of_prefix
   obtain ⟨F₁, hF₁⟩ := h₁
   exact ⟨max F₁ F₂, checkDeclsFromUnder_append hF₁ h₂⟩
 
-/-- Policy-parameterized `EnvModelOk` preservation when `ds` carries no user-declared constants. -/
+/-- Policy-parameterized `EnvModelOkU` preservation when `ds` carries no user-declared constants. -/
 theorem checkDeclsFromUnder_envModelOk_of_nil {V : Type w} [SetTheory V]
     {policy : Cached.AxiomPolicy} {μ : CheckMode} (hμ : μ.verifiedChecks = true)
     {F : Nat} {ev : Evidences md} {ds : List (Declaration md)} {env₀ env' : Env md}
-    (h0 : EnvModelOk V μ env₀)
+    (h0 : EnvModelOkU V μ env₀)
     (hnil : userAxiomsOfDecls ds = [])
     (h : checkDeclsFromUnder μ policy F ev env₀ ds = .ok env') :
-    EnvModelOk V μ env' := by
+    EnvModelOkU V μ env' := by
   unfold checkDeclsFromUnder at h
   rw [foldlM_checkDeclUnder_of_nil μ policy (fueledOps μ F) ev ds env₀ hnil] at h
-  exact foldPM hμ ds env₀ h0 h
+  exact foldPMU hμ ds env₀ h0 h
 
 end Ix.Kernel

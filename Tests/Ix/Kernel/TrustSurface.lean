@@ -171,7 +171,7 @@ list fails just as loudly as one in a bare file.
       `checkRuntimeWith` rejects unruled escapes (their csimps included).
 
   csimp in IxCK/Kernel/{Expr,Name,Key,Cached/CoreC,Cached/Installed,Cached/StateC,Canon,Core,
-  CoreDefs,DeclCheck,ExprOps,FEnv,Inductives/NativeInstall,Inductives/Scope,
+  CoreDefs,ExprOps,FEnv,Inductives/CheckF0,Inductives/NativeInstall,Inductives/Scope,
   Inductives/StructParts,Ixon/Reader,Level,StdAxioms,Units}.lean, IxCK/Ixon/Codec.lean and
   Ix/Cert/Compile.lean
       PROVED REPLACEMENTS: each `@[csimp] theorem f_eq : @f = @g` runs a
@@ -328,7 +328,7 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Canon.lean", ["csimp"]),
   ("IxCK/Kernel/Core.lean", ["csimp"]),
   ("IxCK/Kernel/CoreDefs.lean", ["csimp"]),
-  ("IxCK/Kernel/DeclCheck.lean", ["csimp"]),
+  ("IxCK/Kernel/Inductives/CheckF0.lean", ["csimp"]),
   ("IxCK/Kernel/ExprOps.lean", ["csimp"]),
   ("IxCK/Kernel/FEnv.lean", ["csimp"]),
   ("IxCK/Kernel/Inductives/NativeInstall.lean", ["csimp"]),

@@ -6,6 +6,7 @@ import IxCK.Kernel.Verify.Inductives.StructWF
 import IxCK.Kernel.Verify.Inductives.SumWF
 import IxCK.Kernel.Verify.Inductives.FixWF
 import IxCK.Kernel.Verify.Cached.WalkersC
+import IxCK.Kernel.Verify.Cached.BlockRunC
 
 public section
 
@@ -15,7 +16,7 @@ public section
 Port of `IxCK/Kernel/Verify/BridgeSDecl.lean` for the cached tier.  The tail
 of the per-declaration composition whose bulk is
 `IxCK/Kernel/Verify/Cached/BridgeCS4.lean`: the inductive-block driver
-(`checkIndDeclSF_run`), its dispatch (`checkModeledOrNativeSF_run`), and the
+(`checkIndDeclSF_run`), the uniform dispatch (`checkUniformSF_run`), and the
 per-declaration bridge (`checkDeclSharedF_bridge`).
 
 As in the interned original the *direct simple-structure* run has no
@@ -516,47 +517,46 @@ theorem checkNativeS_run (hμ : mode.verifiedChecks = true) {env : Env md} (henv
   simp only [Except.bind, ↓reduceIte]
   exact g₃
 
-/-- The inductive-block dispatch of the cached driver: a RECOGNISED
-block goes to `checkNativeS`, everything else to `checkIndDeclSF`,
-and either way the pure fueled `checkDecl` reproduces the run. -/
-theorem checkModeledOrNativeSF_run (hμ : mode.verifiedChecks = true) {env : Env md} (henv : EnvWF env)
+/-- The inductive-block dispatch of the cached driver: a RECOGNISED block
+goes to the uniform installer `checkBlockS` (`checkBlockS_run`), every
+other one to the decline `checkShapelessS`, and the pure fueled `checkDecl`
+reproduces the run. -/
+theorem checkUniformSF_run (hμ : mode.verifiedChecks = true) {env : Env md} (henv : EnvWF env)
     {block : List (ConstantInfo md)} {nP : Nat}
     (hshape : indShapeOk env.find? block = true) (hpin : basisPinHit block = none)
     (hok : indParamsOk nP block = true)
     {s₀ : CState md} (hwf : CSOKF s₀)
     {feOut : FEnv md} {s' : CState md}
-    (h : (match nativeParts? nP block with
-          | some p => checkNativeS mode (mkFEnv env) p
-          | none => checkIndDeclSF mode (mkFEnv env) block) s₀ =
+    (h : (match blockParts? nP block with
+          | some p => checkBlockS mode (mkFEnv env) block p
+          | none => checkShapelessS mode (mkFEnv env) block) s₀ =
       .ok (feOut, s')) :
-    CSOKF s' ∧ feOut = mkFEnv feOut.env ∧
+    CSOKF s' ∧ feOut = mkFEnv feOut.env ∧ EnvWF feOut.env ∧
     ∃ F, checkDecl mode (fueledOps mode F) ev env (.indDecl block nP) =
       .ok feOut.env := by
-  -- the declared shape and the declared parameter count (task #228) are
-  -- pure guards shared by the two drivers: `hshape` and `hok` are the
-  -- branches both take
-  show CSOKF s' ∧ feOut = mkFEnv feOut.env ∧
+  -- the declared shape and the declared parameter count are pure guards
+  -- shared by the two drivers: `hshape` and `hok` are the branches both take
+  show CSOKF s' ∧ feOut = mkFEnv feOut.env ∧ EnvWF feOut.env ∧
     ∃ F, (checkIndShape (m := CheckM md) env.find? block >>= fun _ =>
       match basisPinHit block with
       | some kind => checkBasisDecl (m := CheckM md) env kind
       | none =>
         if indParamsOk nP block = true then
-          (match nativeParts? nP block with
-            | some p => checkNative (fueledOps mode F) env p
-            | none => checkModeled mode (fueledOps mode F) env block)
+          (match blockParts? nP block with
+            | some p => checkBlock (fueledOps mode F) env block p
+            | none => checkShapeless (fueledOps mode F) env block)
         else throw (CheckError.invalid "number of parameters mismatch")) = .ok feOut.env
   simp only [checkIndShape_pass hshape]
-  -- task #293: this block is not one of the five pinned ones (the
-  -- recognition happened before the dispatch, on both sides)
+  -- this block is not one of the pinned ones (the recognition happened
+  -- before the dispatch, on both sides)
   simp only [hpin, if_pos hok]
-  cases hfp : nativeParts? nP block with
+  cases hfp : blockParts? nP block with
   | some p =>
     rw [hfp] at h
-    obtain ⟨hres, hfe, F, hF⟩ := checkNativeS_run hμ henv hwf h
-    exact ⟨hres, hfe, F, hF⟩
+    obtain ⟨hres, hfe, hwf', F, hF⟩ := checkBlockS_run hμ henv hwf h
+    exact ⟨hres, hfe, hwf', F, hF⟩
   | none =>
     rw [hfp] at h
-    obtain ⟨hres, hfe, F, hF⟩ := checkIndDeclSF_run hμ henv hwf h
-    exact ⟨hres, hfe, F, hF⟩
+    exact absurd h checkShapelessS_ne
 
 end Ix.Kernel.Cached

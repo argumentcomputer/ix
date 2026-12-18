@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.DeclCheck
+public import IxCK.Kernel.Inductives.CheckF0
 
 @[expose] public section
 

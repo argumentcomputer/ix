@@ -304,21 +304,21 @@ theorem annotStepC_model (hμ : μ.verifiedChecks = true)
     {s s₁ : CState md} {q : Nat × FEnv md × Array (PendingCheck md)} {new₁ : List (PendingCheck md)}
     {core : CoreConfig}
     (hfe : fe = mkFEnv fe.env) (hfe₁ : fe₁ = mkFEnv fe₁.env)
-    (hm : EnvModelOk V μ fe.env)
+    (hm : EnvModelOkU V μ fe.env)
     (hanc : pd.anchorMismatch? = none)
     (hstepC : annotStepC μ ev i fe pend pd s = .ok ((fe₁, pend₁), s₁))
     (hchainF : PushChain fe₁.env q.2.1)
     (hpend₁ : q.2.2.toList = pend₁.toList ++ new₁)
     (hnd : NodupNames q.2.1.env)
     (hB : ∀ pc ∈ q.2.2.toList, ∃ s'', checkPending μ q.2.1 pc { core } = .ok ((), s'')) :
-    EnvModelOk V μ fe₁.env ∧ CSOKF s₁ ∧
+    EnvModelOkU V μ fe₁.env ∧ CSOKF s₁ ∧
       ∃ F, checkDecl μ (fueledOps μ F) ev fe.env pd = .ok fe₁.env := by
-    obtain ⟨⟨mp⟩, hE⟩ := hm
-    have henv : EnvWF fe.env := mp.toEnvFacts.wf
+    obtain ⟨⟨u⟩, hE⟩ := hm
+    have henv : EnvWF fe.env := u.mp.toEnvFacts.wf
     -- the ordinary step: a declaration checked in full at its install
     have ordinary : ∀ (pd' : Declaration md),
         (checkDeclStepC μ ev fe pd' >>= fun fe' => pure (fe', pend)) s = .ok ((fe₁, pend₁), s₁) →
-        EnvModelOk V μ fe₁.env ∧ CSOKF s₁ ∧
+        EnvModelOkU V μ fe₁.env ∧ CSOKF s₁ ∧
           ∃ F, checkDecl μ (fueledOps μ F) ev fe.env pd' = .ok fe₁.env := by
       intro pd' hst
       obtain ⟨fe₁', s₁', hstepC', hp⟩ := bindC_ok hst
@@ -327,7 +327,7 @@ theorem annotStepC_model (hμ : μ.verifiedChecks = true)
       obtain ⟨rfl, rfl⟩ := hv
       rw [hfe] at hstepC'
       obtain ⟨hres₁, -, F, hF⟩ := checkDeclStepC_run hμ henv hstepC'
-      exact ⟨declStep_preserves hμ mp hE
+      exact ⟨declStep_preservesU hμ u hE
           (Ix.Kernel.Semantics.checkDeclRun_ofEnvFactsE hF), hres₁, F, hF⟩
     -- a separable value declaration: phase A's install (its facts
     -- given), phase B's check at the prefix view
@@ -341,7 +341,7 @@ theorem annotStepC_model (hμ : μ.verifiedChecks = true)
         (kind ≠ .thm → Expr.WScoped 0 jv) →
         (∀ F, checkValueGroup (fueledOps μ F) fe.env ⟨kind, cvA, jv⟩ = .ok () →
           ∃ F', checkDecl μ (fueledOps μ F') ev fe.env d = .ok ⟨mk cvA jv :: fe.env.consts⟩) →
-        EnvModelOk V μ fe₁.env ∧ CSOKF s₁ ∧
+        EnvModelOkU V μ fe₁.env ∧ CSOKF s₁ ∧
           ∃ F, checkDecl μ (fueledOps μ F) ev fe.env pd = .ok fe₁.env := by
       intro kind mk d cvA jv hdrel hres₁ hfe₁' hpend₁' hwty hwv hsplit
       subst hfe₁' hpend₁'
@@ -361,8 +361,8 @@ theorem annotStepC_model (hμ : μ.verifiedChecks = true)
         hwty hwv (CSOKF.ofCore core) hchk
       -- the two halves are the declaration's check
       obtain ⟨F', hF⟩ := hsplit F₂ hC
-      have hm₁ : EnvModelOk V μ (fe.push (mk cvA jv)).env :=
-        declStep_preserves hμ mp hE (Ix.Kernel.Semantics.checkDeclRun_ofEnvFactsE hF)
+      have hm₁ : EnvModelOkU V μ (fe.push (mk cvA jv)).env :=
+        declStep_preservesU hμ u hE (Ix.Kernel.Semantics.checkDeclRun_ofEnvFactsE hF)
       exact ⟨hm₁, hres₁, F', hdrel ▸ hF⟩
     cases pd with
     | defnDecl cv val hint =>
@@ -470,10 +470,10 @@ theorem installRun_model (hμ : μ.verifiedChecks = true) {ds : List (Declaratio
     {p : Nat × FEnv md × Array (PendingCheck md)} {s : CState md}
     {q : Nat × FEnv md × Array (PendingCheck md)} {s' : CState md} {core : CoreConfig}
     (hrun : InstallRun μ ev ds p s q s') :
-    p.2.1 = mkFEnv p.2.1.env → EnvModelOk V μ p.2.1.env →
+    p.2.1 = mkFEnv p.2.1.env → EnvModelOkU V μ p.2.1.env →
     NodupNames q.2.1.env →
     (∀ pc ∈ q.2.2.toList, ∃ s'', checkPending μ q.2.1 pc { core } = .ok ((), s'')) →
-    EnvModelOk V μ q.2.1.env := by
+    EnvModelOkU V μ q.2.1.env := by
   induction hrun with
   | nil p s => exact fun _ hm _ _ => hm
   | @cons pd ds p p₁ q s s₁ s' hstep rest ih =>
@@ -492,22 +492,16 @@ theorem installRun_model (hμ : μ.verifiedChecks = true) {ds : List (Declaratio
 
 /-! ## The letters on the fully checked environment -/
 
-/-- **A fully checked environment carries the model.**  The set theory
-is a hypothesis because the walk threads the model for the
-well-formedness it needs; the conclusion is the model itself. -/
+/-- **A fully checked environment carries the model**. -/
 theorem fullyChecked_sound (V : Type w) [SetTheory V] (hμ : μ.verifiedChecks = true)
     {ds : List (Declaration md)} {core : CoreConfig} (fc : FullyChecked μ ev ds core) :
     Nonempty (EnvModelM V μ fc.env) := by
   obtain ⟨n, s, r⟩ := fc.1.run
   have hchain := installRun_trace μ r (PushChain.refl Env.empty)
   exact (installRun_model (V := V) hμ r rfl
-    ⟨⟨EnvModelM.empty V μ⟩, EtaFamiliesClosed.empty⟩
-    (hchain.1.2.2 List.nodup_nil) fc.records).1
+    EnvModelOkU.empty (hchain.1.2.2 List.nodup_nil) fc.records).toOk.1
 
-/-- **The letter on the fully checked environment**: such an environment, in
-a validating mode, holds no constant of type `False`.  The step the main
-corollary rests on (`IxCK/Kernel/MainTheorem.lean`, about `checkDecls`) is
-this under `checkDecls_fullyChecked`. -/
+/-- **The letter on the fully checked environment (`False`)**. -/
 theorem no_proof_of_False_checked (V : Type w) [SetTheory V]
     {μ : CheckMode} (hμ : μ.verifiedChecks = true) {ds : List (Declaration md)}
     {core : CoreConfig} (fc : FullyChecked μ ev ds core) :
