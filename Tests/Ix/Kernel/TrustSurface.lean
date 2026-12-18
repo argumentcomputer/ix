@@ -205,6 +205,19 @@ list fails just as loudly as one in a bare file.
       (`Ix.Kernel.Audit.assumedSubstitutions`). The file's docstring is
       the justification.
 
+  Ix/Cert/ProgramBridge/DynMemsegSplit.lean addDecl
+  Ix/Cert/ProgramBridge/DynMemsegDerived.lean addDecl
+      ELABORATION ONLY, KERNEL-CHECKED. `split_forIn_bodies` and
+      `#split_def` lift the loop bodies, join points and continuations of an
+      existing definition (`BoolAnalysis.buildInner`, `buildInnerStep`) into
+      named definitions whose values are closed copies of its subterms, so
+      that each piece is reasoned about in its own declaration. Each is
+      installed by `Lean.addDecl` as an ordinary definition (no axiom,
+      opaque or theorem), which runs Lean's kernel on it (unless
+      `debug.skipKernelTC` is set, which the kernel-bypass scan forbids in
+      every certified library). The proofs that use them are kernel-checked
+      against the original definitions.
+
   Ix/KernelDisplay/Peek.lean    unsafe, unsafeCast
       DISPLAY ONLY; OUTSIDE THE CERTIFIED CLOSURE; `.meta` NEVER DECIDES.
       A binder's or a let's Lean name, and a
@@ -362,6 +375,8 @@ def allow : List (String × List String) := [
   ("Ix/Cert/Compile.lean", ["ofReduceBool", "sorryAx", "trustCompiler", "csimp"]),
   ("Ix/Cert/LayoutExtra.lean", ["sorryAx"]),
   ("Ix/Address/Admission.lean", ["implemented_by"]),
+  ("Ix/Cert/ProgramBridge/DynMemsegSplit.lean", ["addDecl"]),
+  ("Ix/Cert/ProgramBridge/DynMemsegDerived.lean", ["addDecl"]),
   ("Ix/KernelDisplay/Peek.lean", ["unsafe", "unsafeCast"])]
 
 /-- Additional certified-boundary directories scanned for lexical compiler

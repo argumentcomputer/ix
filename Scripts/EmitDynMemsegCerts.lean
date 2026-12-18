@@ -144,7 +144,7 @@ def buildWitA (c : KeyCircuit) : Option DynWitA := Id.run do
   let aw := r16Of (fun i => if i < n then some (affs[i]?.join) else none) n
   let nw := r16Of (fun i => if usedSet.contains i then view.nodes[i]? else none) n
   return some { aw, nw, bt := bt.toList, tab := tab.toList, ws := ws.toList,
-                nodesT := segOf c.graph.nodes.toList 256 }
+                nodesT := segOf c.graph.nodes.toList 128 }
 
 /-! ## Lean-source formatting -/
 
@@ -220,22 +220,40 @@ def listDefs {α : Type} (name ty : String) (f : α → String) (xs : List α) (
   let expr := if n == 0 then "[]" else " ++ ".intercalate ((List.range n).map fun i => s!"{name}_{i}")
   (defs, s!"({expr})")
 
-/-- `SegTree` with each leaf list as its own def. -/
-def segDefs {α : Type} (name ty : String) (f : α → String) (t : SegTree α) (ctr : IO.Ref Nat) :
-    IO (List String × String) := do
+/-- `SegTree` of nodes with each leaf and internal node as its own def, plus per-leaf length and
+witness-check theorems composed bottom-up in `O(1)` per internal node (avoiding elaborator
+recursion on `SegTree.length`). -/
+def segDefs (t : SegTree (Node Goldilocks)) (base : Nat) (lCtr nCtr : IO.Ref Nat) :
+    IO (List String × String × List String × String × String × String) := do
   match t with
   | .leaf xs =>
-    let i ← ctr.modifyGet fun n => (n, n + 1)
-    let nm := s!"{name}_{i}"
-    return ([s!"noncomputable def {nm} : List ({ty}) := [{", ".intercalate (xs.map f)}]\n"], s!"(.leaf {nm})")
+    let i ← lCtr.modifyGet fun n => (n, n + 1)
+    let nm := s!"nl_{i}"
+    let thms := [
+      s!"theorem th_len_l_{i} : (SegTree.leaf {nm}).length = {xs.length} := by decide +kernel\n\n",
+      s!"theorem th_aff_l_{i} : AffWitOk aw {base} (.leaf {nm}) := by\n  unfold AffWitOk; decide +kernel\n\n",
+      s!"theorem th_nw_l_{i} : NodesSparseOk nw {base} (.leaf {nm}) := by\n  unfold NodesSparseOk; decide +kernel\n\n"]
+    return ([s!"noncomputable def {nm} : List (Node Goldilocks) := [{", ".intercalate (xs.map fmtNode)}]\n"],
+      s!"(.leaf {nm})", thms, s!"th_len_l_{i}", s!"th_aff_l_{i}", s!"th_nw_l_{i}")
   | .node l r =>
-    let (dl, el) ← segDefs name ty f l ctr
-    let (dr, er) ← segDefs name ty f r ctr
-    return (dl ++ dr, s!"(.node {el} {er})")
+    let lLen := l.length
+    let rLen := r.length
+    let (dl, el, tl, lenl, affl, nwl) ← segDefs l base lCtr nCtr
+    let (dr, er, tr, lenr, affr, nwr) ← segDefs r (base + lLen) lCtr nCtr
+    let k ← nCtr.modifyGet fun n => (n, n + 1)
+    let nt := s!"nt_{k}"
+    let defN := s!"noncomputable def {nt} : SegTree (Node Goldilocks) := .node {el} {er}\n"
+    let thms := [
+      s!"theorem th_len_n_{k} : {nt}.length = {lLen + rLen} := by\n  unfold {nt}; exact seg_len_node_eq {lenl} {lenr} rfl\n\n",
+      s!"theorem th_aff_n_{k} : AffWitOk aw {base} {nt} := by\n  unfold {nt}; exact affWitOk_node_eq (seg_add_eq {lenl} rfl) {affl} {affr}\n\n",
+      s!"theorem th_nw_n_{k} : NodesSparseOk nw {base} {nt} := by\n  unfold {nt}; exact nodesSparseOk_node_eq (seg_add_eq {lenl} rfl) {nwl} {nwr}\n\n"]
+    return (dl ++ dr ++ [defN], nt, tl ++ tr ++ thms, s!"th_len_n_{k}", s!"th_aff_n_{k}", s!"th_nw_n_{k}")
 
 def emitCert (c : KeyCircuit) (w : DynWitA) (tag : String) : IO String := do
-  let ctr ← IO.mkRef 0
-  let (nDefs, nExpr) ← segDefs "nl" "Node Goldilocks" fmtNode w.nodesT ctr
+  let lCtr ← IO.mkRef 0
+  let nCtr ← IO.mkRef 0
+  let nNodes := c.graph.nodes.size
+  let (nDefs, nExpr, segThms, lenRoot, affRoot, nwRoot) ← segDefs w.nodesT 0 lCtr nCtr
   let (zDefs, zExpr) := listDefs "zs" "Nat" toString c.graph.zeros.toList
   let (lDefs, lExpr) := listDefs "lks" "Lookup" fmtLookup c.graph.lookups.toList
   let (aDefs, aExpr) := r16Defs "aw" "Radix16 (Option AdmissionSpec.Affine)" fmtOptAffine w.aw
@@ -260,10 +278,14 @@ def emitCert (c : KeyCircuit) (w : DynWitA) (tag : String) : IO String := do
     String.join bDefs ++ s!"noncomputable def bt : List (Nat × Nat) := {bExpr}\n\n" ++
     String.join tDefs ++ s!"noncomputable def tab : List DisjEntry := {tExpr}\n\n" ++
     String.join sDefs ++ s!"noncomputable def ws : List (Option (List Nat × Nat × List (List Nat))) := {sExpr}\n\n" ++
-    "theorem aff_ok : AffWitOk aw 0 nodesT := by\n  unfold AffWitOk; decide +kernel\n\n" ++
-    "theorem nw_ok : NodesSparseOk nw 0 nodesT := by\n  unfold NodesSparseOk; decide +kernel\n\n" ++
-    "theorem cap_ok : nodesT.length ≤ 2 ^ STR_TRIE_DEPTH := by decide +kernel\n\n" ++
-    "theorem chk_ok : checkDynAW nw aw kc.graph.nodes.size kc.graph.zeros kc.graph.lookups.toList bt tab ws = true := by\n  decide +kernel\n\n" ++
+    String.join segThms ++
+    s!"theorem aff_ok : AffWitOk aw 0 nodesT := by unfold nodesT; exact {affRoot}\n\n" ++
+    s!"theorem nw_ok : NodesSparseOk nw 0 nodesT := by unfold nodesT; exact {nwRoot}\n\n" ++
+    s!"theorem cap_ok : nodesT.length ≤ 2 ^ STR_TRIE_DEPTH := by\n  unfold nodesT; rw [{lenRoot}]; decide\n\n" ++
+    s!"theorem nNodes_eq : kc.graph.nodes.size = {nNodes} := by\n  change nodesT.flatten.length = {nNodes}\n  rw [← SegTree.length_eq_flatten_length]; unfold nodesT; exact {lenRoot}\n\n" ++
+    s!"theorem chk_ok' : checkDynAW nw aw {nNodes} kc.graph.zeros kc.graph.lookups.toList bt tab ws = true := by\n  decide +kernel\n\n" ++
+    "theorem chk_ok : checkDynAW nw aw kc.graph.nodes.size kc.graph.zeros kc.graph.lookups.toList bt tab ws = true := by\n" ++
+    "  rw [nNodes_eq]; exact chk_ok'\n\n" ++
     "theorem cert : Pinned.keyCircuitHasForbiddenMemseg kc = false :=\n" ++
     "  keyCircuitHasForbiddenMemseg_false_of_dynWit rfl cap_ok aff_ok nw_ok bt tab ws chk_ok\n\n" ++
     s!"end DynCert{tag}\n"
@@ -298,7 +320,9 @@ def main (args : List String) : IO UInt32 := do
         let ok := checkAffWitTree w.aw 0 w.nodesT && checkNodesSparseTree w.nw 0 w.nodesT &&
           checkDynAW w.nw w.aw n c.graph.zeros c.graph.lookups.toList w.bt w.tab w.ws
         if ok then nPass := nPass + 1 else fails := fails.push ci
-        if emitList.contains ci then
+        if emitList.contains ci && !ok then
+          IO.eprintln s!"  refusing to emit {name} ci={ci}: the witness check fails"
+        if emitList.contains ci && ok then
           let tag := s!"{name.replace "-" "_"}_{ci}"
           IO.FS.writeFile s!"{outDir}/DynCert_{tag}.lean" (← emitCert c w tag)
           IO.println s!"  emitted {name} ci={ci} nodes={n} ok={ok}"
