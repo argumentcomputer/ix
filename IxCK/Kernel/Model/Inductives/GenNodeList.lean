@@ -102,9 +102,9 @@ theorem classSeeds_mem' {ctx : (NestCtx md)} {holes : List (Expr md)} {Ms : List
 
 /-- **An outside class, checked as a major**: `TargetMajorRun`'s outside
 arm (`TargetTyEntry.outside_of`'s shape). -/
-theorem _root_.Ix.Kernel.ClassMajorRun.outside_of {mode : CheckMode} {F : Nat} {fe : FEnv md} {p : (BlockShape md)}
+theorem _root_.Ix.Kernel.ClassMajorRun.outside_of {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe : FEnv md} {p : (BlockShape md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)} {key : (ClassKey md)}
-    {M : (TargetMajor md)} (C : ClassMajorRun (Ix.Kernel.fueledOps mode F) fe p ctorsAs pfvs key M)
+    {M : (TargetMajor md)} (C : ClassMajorRun ops fe p ctorsAs pfvs key M)
     (hM : M.member = none) :
     ∃ sI, p.memberNames.findIdx? (· == M.ind) = none ∧ M.ind ≠ Ix.Kernel.quotName ∧
       Ix.Kernel.targetCtorsOf fe M.ind = some (M.nPc, M.ctors) ∧ M.ds.length = M.nPc ∧
@@ -118,9 +118,9 @@ theorem _root_.Ix.Kernel.ClassMajorRun.outside_of {mode : CheckMode} {F : Nat} {
     exact ⟨sI, ht, hnq, hct, hl, hsc, hinst, rfl⟩
 
 /-- A class's parameter openers are the run's canonical parameters. -/
-theorem _root_.Ix.Kernel.ClassMajorRun.pfvs_eq {mode : CheckMode} {F : Nat} {fe : FEnv md} {p : (BlockShape md)}
+theorem _root_.Ix.Kernel.ClassMajorRun.pfvs_eq {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe : FEnv md} {p : (BlockShape md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)} {key : (ClassKey md)}
-    {M : (TargetMajor md)} (C : ClassMajorRun (Ix.Kernel.fueledOps mode F) fe p ctorsAs pfvs key M) : M.pfvs = pfvs := by
+    {M : (TargetMajor md)} (C : ClassMajorRun ops fe p ctorsAs pfvs key M) : M.pfvs = pfvs := by
   obtain ⟨major, -⟩ := C
   cases major <;> rfl
 
@@ -196,9 +196,9 @@ theorem genTgtMajor
 
 
 /-- **A class checked as a MEMBER major**: `TargetMajorRun`'s member arm. -/
-theorem _root_.Ix.Kernel.ClassMajorRun.member_of {mode : CheckMode} {F : Nat} {fe : FEnv md}
+theorem _root_.Ix.Kernel.ClassMajorRun.member_of {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe : FEnv md}
     {p : (BlockShape md)} {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)}
-    {key : (ClassKey md)} {M : (TargetMajor md)} (C : ClassMajorRun (Ix.Kernel.fueledOps mode F) fe p ctorsAs pfvs key M)
+    {key : (ClassKey md)} {M : (TargetMajor md)} (C : ClassMajorRun ops fe p ctorsAs pfvs key M)
     {m : Nat} (hM : M.member = some m) :
     p.memberNames.findIdx? (· == M.ind) = some m ∧ ctorsAs[m]? = some M.ctors ∧
       M.lvls = p.lps.map .param ∧ M.ds = pfvs.take p.nP ∧ M.nPc = p.nP ∧ M.pfvs = pfvs ∧

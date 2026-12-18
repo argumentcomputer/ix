@@ -538,8 +538,8 @@ small block), and the type's check stores the record's
 /-- **A block's recursors share their level parameters.** -/
 theorem recStage_lps {envC : (Env md)} {p : Ix.Kernel.BlockParts md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     {i j : Nat} {r r' : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (hr' : rs[j]? = some r') :
     r.1.levelParams = r'.1.levelParams := by
@@ -567,6 +567,26 @@ theorem recStage_lps {envC : (Env md)} {p : Ix.Kernel.BlockParts md}
 /-- **The recursor types' readings are φ-congruent at ANY recursor's
 level parameters** — `BlockRecLeafOk.par`'s first half, so that what is left of
 it is the equation list's own ψ-dependence. -/
+theorem blockRecTyAV_params_ext_ops {envC : (Env md)} {O : RulesOps md}
+    (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) {ψ₁ ψ₂ : LevelParam → Nat}
+    (hq : ∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) {c' : Nat} (hc' : c' < rs.length) :
+    blockRecTyAV mpC.base2.acval envC rs ψ₁ c'
+      = blockRecTyAV mpC.base2.acval envC rs ψ₂ c' := by
+  have hr' : rs[c']? = some rs[c'] := List.getElem?_eq_getElem hc'
+  have hlps : rs[c'].1.levelParams = r.1.levelParams := recStage_lps h hr' hr
+  have hlpd := (Ix.Kernel.recStage_facts h rs[c'] (List.mem_of_getElem? hr')).2.1
+  obtain ⟨-, -, -, hread₁, -⟩ := recStage_tyPis_ops mpC h hr' ψ₁
+  obtain ⟨-, -, -, hread₂, -⟩ := recStage_tyPis_ops mpC h hr' ψ₂
+  have hext := denoteMeta_params_ext (V := V) mpC.base2
+    (ps := rs[c'].1.levelParams) (by rw [hlps]; exact hq) 0 rs[c'].1.type hlpd
+  rw [hread₁, hread₂] at hext
+  exact Option.some.inj hext
+
 theorem blockRecTyAV_params_ext {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -577,15 +597,8 @@ theorem blockRecTyAV_params_ext {envC : (Env md)} (hμ : μ.verifiedChecks = tru
     (hq : ∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) {c' : Nat} (hc' : c' < rs.length) :
     blockRecTyAV mpC.base2.acval envC rs ψ₁ c'
       = blockRecTyAV mpC.base2.acval envC rs ψ₂ c' := by
-  have hr' : rs[c']? = some rs[c'] := List.getElem?_eq_getElem hc'
-  have hlps : rs[c'].1.levelParams = r.1.levelParams := recStage_lps h hr' hr
-  have hlpd := (Ix.Kernel.recStage_facts h rs[c'] (List.mem_of_getElem? hr')).2.1
-  obtain ⟨-, -, -, hread₁, -⟩ := recStage_tyPis hμ mpC h hr' ψ₁
-  obtain ⟨-, -, -, hread₂, -⟩ := recStage_tyPis hμ mpC h hr' ψ₂
-  have hext := denoteMeta_params_ext (V := V) mpC.base2
-    (ps := rs[c'].1.levelParams) (by rw [hlps]; exact hq) 0 rs[c'].1.type hlpd
-  rw [hread₁, hread₂] at hext
-  exact Option.some.inj hext
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecTyAV_params_ext_ops (O := runOps F) mpC h hr hq hc'
 
 /-- **C-3 at the run, with the types' half discharged**: what is left
 of `BlockRecLeafOk.par` is the EQUATION LIST's own ψ-dependence. -/
@@ -1025,8 +1038,8 @@ theorem blockRecHiota {mpC : EnvModelM V μ envC}
 /-- **`hrPle`**: the recursor's rule prefix does not reach past its
 major premise — the stage's own equation `mI = rP + nIdx`. -/
 theorem blockRecHrPle {cvTas : List (ConstantVal md)}
-    {ctorsAs : List (List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {ctorsAs : List (List ((ConstantVal md) × Nat))} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     {j : Nat} (hj : j < rs.length) :
     p.toBlockShape.rulePrefixAt j ≤ p.toBlockShape.majorIdxAt j := by
   obtain ⟨-, hlenR, hall⟩ := recStageG_recNames h
@@ -1339,6 +1352,20 @@ five) is then the stage's two pins together: `rds.length = mI + 1` and
   ((blockRecRdsAV acval envC p rs ψ c).take (p.rulePrefixAt c)).map (·.2.2)
 
 /-- **`BlockRuleDataAt`'s first conjunct, at the run.** -/
+theorem blockRulePdomsAV_length_ops {envC : (Env md)} {O : RulesOps md}
+    (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[c]? = some r) (ψ : LevelParam → Nat) :
+    (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ c).length
+      = p.toBlockShape.rulePrefixAt c := by
+  obtain ⟨-, -, -, -, -, hlen, -⟩ := recStage_tyPis_ops mpC h hr ψ
+  have hle := blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
+  rw [blockRulePdomsAV, List.length_map, List.length_take, hlen]
+  omega
+
 theorem blockRulePdomsAV_length {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -1348,10 +1375,8 @@ theorem blockRulePdomsAV_length {envC : (Env md)} (hμ : μ.verifiedChecks = tru
     (hr : rs[c]? = some r) (ψ : LevelParam → Nat) :
     (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ c).length
       = p.toBlockShape.rulePrefixAt c := by
-  obtain ⟨-, -, -, -, -, hlen, -⟩ := recStage_tyPis hμ mpC h hr ψ
-  have hle := blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
-  rw [blockRulePdomsAV, List.length_map, List.length_take, hlen]
-  omega
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRulePdomsAV_length_ops (O := runOps F) mpC h hr ψ
 
 end Hnew
 
@@ -1485,6 +1510,24 @@ variable {envC : (Env md)} {p : Ix.Kernel.BlockParts md} {cvTas : List (Constant
 /-- **A-2's PREFIX half, generically**: whatever fits the `c`-th
 stored recursor type's reading fits its first `rP` binder domains —
 `spineFit_blockRecTy` truncated at the rule's prefix. -/
+theorem spineFit_blockRulePdomsAV_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[c]? = some r) (ψ : LevelParam → Nat)
+    {ρ : Nat → V} {ws : List AnnotTerm} {rest TVa : AnnotTerm}
+    (hTVa : denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some TVa)
+    (hlen : ws.length = p.toBlockShape.majorIdxAt c + 1)
+    (hfit : TeleFitPA V ρ TVa ws rest) :
+    SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ c)
+      ((ws.take (p.toBlockShape.rulePrefixAt c)).map (interp V ρ)) := by
+  have hsp := spineFit_blockRecTy_ops mpC h hr ψ hTVa hlen hfit
+  obtain ⟨-, -, -, -, -, hrdsLen, -⟩ := recStage_tyPis_ops mpC h hr ψ
+  have hle := blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
+  have hpre := spineFit_take hsp (i := p.toBlockShape.rulePrefixAt c)
+    (by rw [List.length_map, hrdsLen]; omega)
+  rw [blockRulePdomsAV, List.map_take, List.map_take]
+  exact hpre
+
 theorem spineFit_blockRulePdomsAV (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
@@ -1495,20 +1538,15 @@ theorem spineFit_blockRulePdomsAV (hμ : μ.verifiedChecks = true) (mpC : EnvMod
     (hfit : TeleFitPA V ρ TVa ws rest) :
     SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ c)
       ((ws.take (p.toBlockShape.rulePrefixAt c)).map (interp V ρ)) := by
-  have hsp := spineFit_blockRecTy hμ mpC h hr ψ hTVa hlen hfit
-  obtain ⟨-, -, -, -, -, hrdsLen, -⟩ := recStage_tyPis hμ mpC h hr ψ
-  have hle := blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
-  have hpre := spineFit_take hsp (i := p.toBlockShape.rulePrefixAt c)
-    (by rw [List.length_map, hrdsLen]; omega)
-  rw [blockRulePdomsAV, List.map_take, List.map_take]
-  exact hpre
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact spineFit_blockRulePdomsAV_ops (O := runOps F) mpC h hr ψ hTVa hlen hfit
 
 /-- **A-2's prefix half at the contract's own spine**: the fit
 `RecRuleLaw` hands (`hfitR`, at `xs ++ [C ys]`) restricted to the
 rule's prefix. -/
-theorem spineFit_blockRulePdomsAV_app (hμ : μ.verifiedChecks = true)
+theorem spineFit_blockRulePdomsAV_app_ops {O : RulesOps md}
     (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[c]? = some r) (ψ : LevelParam → Nat)
     {ρ : Nat → V} {xs : List AnnotTerm} {maj rest TVa : AnnotTerm}
@@ -1520,9 +1558,23 @@ theorem spineFit_blockRulePdomsAV_app (hμ : μ.verifiedChecks = true)
   have hle : p.toBlockShape.rulePrefixAt c ≤ xs.length := by
     rw [hxl]
     exact blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
-  have hq := spineFit_blockRulePdomsAV hμ mpC h hr ψ hTVa
+  have hq := spineFit_blockRulePdomsAV_ops mpC h hr ψ hTVa
     (by rw [List.length_append, List.length_singleton, hxl]) hfit
   rwa [List.take_append_of_le_length hle] at hq
+
+theorem spineFit_blockRulePdomsAV_app (hμ : μ.verifiedChecks = true)
+    (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[c]? = some r) (ψ : LevelParam → Nat)
+    {ρ : Nat → V} {xs : List AnnotTerm} {maj rest TVa : AnnotTerm}
+    (hTVa : denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some TVa)
+    (hxl : xs.length = p.toBlockShape.majorIdxAt c)
+    (hfit : TeleFitPA V ρ TVa (xs ++ [maj]) rest) :
+    SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ c)
+      ((xs.take (p.toBlockShape.rulePrefixAt c)).map (interp V ρ)) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact spineFit_blockRulePdomsAV_app_ops (O := runOps F) mpC h hr ψ hTVa hxl hfit
 
 end HspRun
 
@@ -1869,7 +1921,8 @@ recursors'** — `denoteMeta_consBlockRecsR_mono` at the run's own
 freshness (`recStage_cvFacts`) and at the consed valuation's
 agreement off the `k` recursor names. -/
 theorem blockRecDenote_cross {mpC : EnvModelM V μ envC}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     {m₃ : EnvModel V (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)}
     (hac : m₃.acval = blockRecAcv mpC.base2.acval envC rs s eqs)
     (ψ : LevelParam → Nat) (d : Nat) (e : (Expr md)) (hcb : ConstsBound envC e) {ea : AnnotTerm}
@@ -1946,8 +1999,8 @@ theorem blockRecDenote_cross_eq {mpC : EnvModelM V μ envC}
 /-- **The contract's `TVa` binder, ELIMINATED**: the recursor type's
 reading at the consed environment, at the rule's level arguments, IS
 `blockRecTyAV` at the substituted valuation. -/
-theorem blockRuleTVa_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRuleTVa_run_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     {m₃ : EnvModel V (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)}
     (hac : m₃.acval = blockRecAcv mpC.base2.acval envC rs s eqs)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
@@ -1957,10 +2010,22 @@ theorem blockRuleTVa_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ 
     TVa = blockRecTyAV mpC.base2.acval envC rs (Level.substFn φ r.1.levelParams us) j := by
   obtain ⟨-, -, hres, -, -⟩ := Ix.Kernel.recStage_facts h r (List.mem_of_getElem? hr)
   obtain ⟨-, -, -, hread, -⟩ :=
-    recStage_tyPis hμ mpC h hr (Level.substFn φ r.1.levelParams us)
+    recStage_tyPis_ops mpC h hr (Level.substFn φ r.1.levelParams us)
   rw [denoteMeta_instLevels (acvalParamsAt_of_core m₃) φ,
     blockRecDenote_cross h hac _ 0 _ (constsBound_of_constsResolve _ hres) hread] at hTVa
   exact (Option.some.inj hTVa).symm
+
+theorem blockRuleTVa_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {m₃ : EnvModel V (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)}
+    (hac : m₃.acval = blockRecAcv mpC.base2.acval envC rs s eqs)
+    {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[j]? = some r) (φ : LevelParam → Nat) (us : List Level) {TVa : AnnotTerm}
+    (hTVa : denoteMeta m₃.acval (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) φ 0
+        (r.1.type.instantiateLevelParams r.1.levelParams us) = some TVa) :
+    TVa = blockRecTyAV mpC.base2.acval envC rs (Level.substFn φ r.1.levelParams us) j := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRuleTVa_run_ops (O := runOps F) mpC h hac hr φ us hTVa
 
 /-- **§A.5c's FIFTH statement is not an obligation.**  The rule's
 reading is a λ-tower over the run's own domains (§A.19), and a graded
@@ -1999,6 +2064,18 @@ takes the recursor type's reading as a premise (`hTVa`); with the
 contract's `TVa` eliminated (`blockRuleTVa_run`) the fit the contract
 hands IS a fit of that reading, so the premise is discharged by
 `recStage_tyPis` and nothing is left of this half. -/
+theorem blockRuleHspPref_run_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[c]? = some r) (ψ : LevelParam → Nat)
+    {ρ : Nat → V} {xs : List AnnotTerm} {maj rest : AnnotTerm}
+    (hxl : xs.length = p.toBlockShape.majorIdxAt c)
+    (hfit : TeleFitPA V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) (xs ++ [maj]) rest) :
+    SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ c)
+      ((xs.take (p.toBlockShape.rulePrefixAt c)).map (interp V ρ)) := by
+  obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis_ops mpC h hr ψ
+  exact spineFit_blockRulePdomsAV_app_ops mpC h hr ψ hread hxl hfit
+
 theorem blockRuleHspPref_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
@@ -2008,9 +2085,8 @@ theorem blockRuleHspPref_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V
     (hfit : TeleFitPA V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) (xs ++ [maj]) rest) :
     SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ c)
       ((xs.take (p.toBlockShape.rulePrefixAt c)).map (interp V ρ)) := by
-  obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis hμ mpC h hr ψ
-  exact spineFit_blockRulePdomsAV_app hμ mpC h hr ψ hread hxl hfit
-
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRuleHspPref_run_ops (O := runOps F) mpC h hr ψ hxl hfit
 
 /-- **The seam's rule-side obligation at one (recursor, constructor)
 pair** — §A.5c's contract with both reading binders eliminated, its

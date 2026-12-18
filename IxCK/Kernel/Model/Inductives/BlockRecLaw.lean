@@ -240,6 +240,24 @@ theorem spineFit_of_teleFitPA {pds : List (Nat × Nat × AnnotTerm)} {b : AnnotT
 
 /-- **The block recursor's own flip**, at the run: whatever fits the
 `i`-th stored recursor type's reading fits its binder data. -/
+theorem spineFit_blockRecTy_ops {envC : (Env md)} {O : RulesOps md}
+    (mpC : EnvModelM V μ envC) {p : (Ix.Kernel.BlockParts md)}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List (RecDatum md)}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (RecDatum md)} (hr : rs[i]? = some r) (ψ : LevelParam → Nat)
+    {ρ : Nat → V} {ws : List AnnotTerm} {rest TVa : AnnotTerm}
+    (hTVa : denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some TVa)
+    (hlen : ws.length = p.toBlockShape.majorIdxAt i + 1)
+    (hfit : TeleFitPA V ρ TVa ws rest) :
+    SpineFit ρ ((blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).map (·.2.2))
+      (ws.map (interp V ρ)) := by
+  obtain ⟨-, -, -, hread, hpis, hrdsLen, -, -, -⟩ := recStage_tyPis_ops mpC h hr ψ
+  obtain rfl : TVa = blockRecTyAV mpC.base2.acval envC rs ψ i :=
+    Option.some.inj (hTVa.symm.trans hread)
+  rw [hpis] at hfit
+  exact spineFit_of_teleFitPA (by rw [hlen, hrdsLen]) hfit
+
 theorem spineFit_blockRecTy {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : (Ix.Kernel.BlockParts md)}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -252,11 +270,8 @@ theorem spineFit_blockRecTy {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (hfit : TeleFitPA V ρ TVa ws rest) :
     SpineFit ρ ((blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).map (·.2.2))
       (ws.map (interp V ρ)) := by
-  obtain ⟨-, -, -, hread, hpis, hrdsLen, -, -, -⟩ := recStage_tyPis hμ mpC h hr ψ
-  obtain rfl : TVa = blockRecTyAV mpC.base2.acval envC rs ψ i :=
-    Option.some.inj (hTVa.symm.trans hread)
-  rw [hpis] at hfit
-  exact spineFit_of_teleFitPA (by rw [hlen, hrdsLen]) hfit
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact spineFit_blockRecTy_ops (O := runOps F) mpC h hr ψ hTVa hlen hfit
 
 /-! ## 4. The CONVERSION: the ι equation is the rule's equality
 
