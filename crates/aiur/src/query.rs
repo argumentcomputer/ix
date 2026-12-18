@@ -33,6 +33,16 @@ const DIRECT_MAX_SPARSITY: usize = 6;
 const PAGE_UNALLOCATED: u32 = u32::MAX;
 /// Directory sentinel: keys in this 1024-key page live exclusively in `index`.
 const PAGE_HASH_OWNED: u32 = u32::MAX - 1;
+/// Entries of the direct-mapped `(tag, row + 1)` front cache that answers
+/// repeated native queries from L1 before probing [`RowIndex`].
+#[cfg(feature = "native")]
+const HOT_CACHE_LEN: usize = 1024;
+#[cfg(feature = "native")]
+const HOT_CACHE_MASK: usize = HOT_CACHE_LEN - 1;
+/// Rows a table holds before its front cache is allocated; smaller tables
+/// fit in cache without one.
+#[cfg(feature = "native")]
+const HOT_CACHE_MIN_ROWS: usize = 8192;
 
 #[cfg(feature = "native")]
 #[inline(always)]
@@ -275,6 +285,10 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   index_bytes: usize,
   index_dropped: bool,
   rebuilt_index: OnceLock<RowIndex>,
+  // Direct-mapped `(tag, row + 1)` front cache for repeated hash-path hits of
+  // `lookup_or_start_fixed`; a zero row marks an empty entry. Rows are never
+  // moved or removed except by `clear_storage`/`drop_index`, which empty it.
+  hot_cache: Vec<(u32, u32)>,
   // 3-state 2-level paged direct index for unary keys `k < DIRECT_MAX_KEY`
   // (especially ROM addresses, which often begin at non-zero offsets and reach
   // 13M–35M on Mathlib shards). Each 1024-key page `p = k >> 10` is in one of
@@ -331,6 +345,7 @@ impl<B: FieldBackend> QueryTable<B> {
       index_bytes: 0,
       index_dropped: false,
       rebuilt_index: OnceLock::new(),
+      hot_cache: Vec::new(),
       direct_pages: vec![],
       direct_data: Chunks::new(
         if template.input_width == 1 { DIRECT_PAGE_SIZE } else { 0 },
@@ -1604,29 +1619,87 @@ impl<B: FieldBackend> QueryTable<B> {
       }
     }
     let hash = hash_u64s(&canon);
+    let tg = tag(hash);
+    if !self.hot_cache.is_empty() {
+      let (cached_tag, cached_row) = self.hot_cache[tg as usize & HOT_CACHE_MASK];
+      if cached_row != 0 && cached_tag == tg {
+        let row = (cached_row - 1) as usize;
+        if self.matches_u64(row, &canon) {
+          return self.fixed_hit(row, output);
+        }
+      }
+    }
     let probe = self
       .index
-      .find_or_slot(tag(hash), |row| self.matches_u64(row as usize, &canon));
+      .find_or_slot(tg, |row| self.matches_u64(row as usize, &canon));
     match probe {
       Probe::Found(row) => {
         let row = row as usize;
-        match self.bump_completed_and_depth(row) {
-          Ok(height) => {
-            if let Some(out) = output {
-              self.read_output_fixed(row, out);
-            }
-            FixedStep::Cached(row, height)
-          },
-          Err(e) => FixedStep::HitErr(e),
-        }
+        self.record_hot(tg, row);
+        self.fixed_hit(row, output)
       },
       Probe::Empty { bucket, slot } => {
         match self.start_index_miss_u64(&canon, args, hash, bucket, slot) {
-          Ok(row) => FixedStep::Started(row),
+          Ok(row) => {
+            self.maybe_init_hot_cache();
+            self.record_hot(tg, row);
+            FixedStep::Started(row)
+          },
           Err(e) => FixedStep::StorageErr(e),
         }
       },
     }
+  }
+
+  /// A cache hit on completed `row`: bumps its multiplicity and copies its
+  /// outputs.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn fixed_hit<const M: usize>(
+    &mut self,
+    row: usize,
+    output: Option<&mut [B::Element; M]>,
+  ) -> FixedStep
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    match self.bump_completed_and_depth(row) {
+      Ok(height) => {
+        if let Some(out) = output {
+          self.read_output_fixed(row, out);
+        }
+        FixedStep::Cached(row, height)
+      },
+      Err(e) => FixedStep::HitErr(e),
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn record_hot(&mut self, tg: u32, row: usize) {
+    if !self.hot_cache.is_empty() {
+      #[allow(clippy::cast_possible_truncation)] // rows are below `u32::MAX`
+      let entry = (tg, row as u32 + 1);
+      self.hot_cache[tg as usize & HOT_CACHE_MASK] = entry;
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline]
+  fn maybe_init_hot_cache(&mut self) {
+    if self.hot_cache.is_empty()
+      && self.rows_len() >= HOT_CACHE_MIN_ROWS
+      && self.budget.vector(&mut self.hot_cache, HOT_CACHE_LEN).is_ok()
+    {
+      self.hot_cache.resize(HOT_CACHE_LEN, (0, 0));
+    }
+  }
+
+  /// Release the front cache and its budget charge.
+  fn drop_hot_cache(&mut self) {
+    let bytes = self.hot_cache.capacity().saturating_mul(size_of::<(u32, u32)>());
+    self.hot_cache = Vec::new();
+    self.budget.release(bytes);
   }
 
   /// Fused lookup + hit/miss insert for untrusted native Pass-1 demand
@@ -2164,6 +2237,12 @@ impl<B: FieldBackend> QueryTable<B> {
       self.budget.release(index_bytes);
       freed += index_bytes;
     }
+    let hot_bytes =
+      self.hot_cache.capacity().saturating_mul(size_of::<(u32, u32)>());
+    if hot_bytes > 0 {
+      self.drop_hot_cache();
+      freed += hot_bytes;
+    }
     self.index_dropped = true;
     self.rebuilt_index = OnceLock::new();
     freed
@@ -2204,6 +2283,7 @@ impl<B: FieldBackend> QueryTable<B> {
     let index_bytes = std::mem::take(&mut self.index_bytes);
     self.index = RowIndex::default();
     self.budget.release(index_bytes);
+    self.drop_hot_cache();
     self.index_dropped = false;
     self.rebuilt_index = OnceLock::new();
   }
@@ -2229,6 +2309,7 @@ impl<B: FieldBackend> QueryTable<B> {
       + self.meta.capacity_bytes()
       + self.direct_data.capacity_bytes()
       + self.direct_pages.capacity() * size_of::<u32>()
+      + self.hot_cache.capacity() * size_of::<(u32, u32)>()
       + self.static_map.as_ref().map_or(0, |map| map.counts.len() * 8);
     (
       payload,
@@ -2868,6 +2949,75 @@ mod tests {
     let step = table.lookup_or_start_fixed::<2, 1>(&extra_args, Some(&mut out));
     assert!(matches!(step, FixedStep::Cached(r, 0) if r == row));
     assert_eq!(out, [Small(0)]);
+  }
+
+  #[cfg(feature = "native")]
+  #[test]
+  fn hot_cache_serves_repeat_hits_and_is_released_with_the_index() {
+    use crate::budget::{Budget, RecordPool};
+
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let pool = RecordPool::new(1 << 28, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+    let mut table = QueryTable::wide(2, 1, field);
+    table.budget = Budget(Some(reservation.clone()));
+    assert!(table.hot_cache.is_empty());
+
+    let rows = HOT_CACHE_MIN_ROWS as u64 + 500;
+    for i in 0..rows {
+      let args = [i, i * 3 + 1];
+      let FixedStep::Started(row) =
+        table.lookup_or_start_fixed::<2, 1>(&args, None)
+      else {
+        panic!("expected miss for {i}");
+      };
+      table.finish_with_depth(row, &[i + 7], None).unwrap();
+    }
+    assert_eq!(table.hot_cache.len(), HOT_CACHE_LEN);
+
+    // Every row hits, whether or not its entry is still resident, and reads
+    // back its own output.
+    for pass in 0..2u64 {
+      for i in 0..rows {
+        let mut out = [0u64; 1];
+        let step =
+          table.lookup_or_start_fixed::<2, 1>(&[i, i * 3 + 1], Some(&mut out));
+        let row = usize::try_from(i).unwrap();
+        assert!(
+          matches!(step, FixedStep::Cached(r, 0) if r == row),
+          "pass {pass} key {i}"
+        );
+        assert_eq!(out, [i + 7]);
+      }
+    }
+    assert_eq!(table.count(7), 3);
+
+    // A tag collision never aliases another key: absent keys still miss.
+    let FixedStep::Started(extra) =
+      table.lookup_or_start_fixed::<2, 1>(&[rows + 1, 0], None)
+    else {
+      panic!("expected miss for an absent key");
+    };
+    assert_eq!(extra, usize::try_from(rows).unwrap());
+
+    // A pending row is never served as a completed hit.
+    assert!(matches!(
+      table.lookup_or_start_fixed::<2, 1>(&[rows + 1, 0], None),
+      FixedStep::HitErr(HitError::Pending)
+    ));
+
+    let (_, vectors, index) = table.storage_usage();
+    assert_eq!(reservation.bytes(), vectors + index);
+    table.drop_prefetched();
+    let before = reservation.bytes();
+    let freed = table.drop_index();
+    assert!(table.hot_cache.is_empty());
+    assert_eq!(reservation.bytes(), before - freed);
+    assert!(freed >= HOT_CACHE_LEN * size_of::<(u32, u32)>());
+
+    table.clear_storage();
+    assert!(table.hot_cache.is_empty());
+    assert_eq!(table.len(), 0);
   }
 
   #[test]
