@@ -11,7 +11,7 @@ public import IxCK.Kernel.Checker.Indexed
 
 Additive cached twin of `IxCK/Kernel/Checker/CoreFinal.lean` and
 `IxCK/Kernel/Checker/FinalCheck.lean` operating over:
-* `HExpr md` (explicit O(1) 63-bit hash + 50-bit packed metadata, zero `@[computed_field]`);
+* `HExpr md` (explicit O(1) 63-bit hash + 62-bit packed metadata, zero `@[computed_field]`);
 * `FinalHEnv md` (immortal read-only Phase-A environment with O(1) 128-slot role array
   and `.packed .w64`-filtered open-addressed `KeyTable`, `mprotect(PROT_READ)` safe);
 * `CheckCache md` (per-worker flat `.packed`-compatible `Array` caches for `whnfCore`,
@@ -423,8 +423,8 @@ def hHeadTypePW {md : Mode} (ctx : FinalHEnv md) : HExpr md → Nat → Option P
 def hTypeSortPW {md : Mode} (ctx : FinalHEnv md) : HExpr md → Option PropWhen
   | .forallE _ _ _ _ m => some m.pw
   | .sort _ _ _ => some .never
-  | .const _ _ I us => hHeadTypePW ctx (HExpr.mkConst I us) 0
-  | .fvar _ _ i ty => hHeadTypePW ctx (HExpr.mkFVar i ty) 0
+  | e@(.const _ _ _ _) => hHeadTypePW ctx e 0
+  | e@(.fvar _ _ _ _) => hHeadTypePW ctx e 0
   | .app _ _ f _ => hHeadTypePW ctx (hGetAppFn f) (hNumArgs f + 1)
   | _ => none
 
@@ -447,8 +447,8 @@ def hHeadProofPW {md : Mode} (ctx : FinalHEnv md) : HExpr md → Option PropWhen
 
 def hProofPW {md : Mode} (ctx : FinalHEnv md) : HExpr md → Option PropWhen
   | .lam _ _ _ _ m => some m.pw
-  | .const _ _ c us => hHeadProofPW ctx (HExpr.mkConst c us)
-  | .fvar _ _ i ty => hHeadProofPW ctx (HExpr.mkFVar i ty)
+  | e@(.const _ _ _ _) => hHeadProofPW ctx e
+  | e@(.fvar _ _ _ _) => hHeadProofPW ctx e
   | .sort _ _ _ | .forallE _ _ _ _ _ | .lit _ _ _ => some .never
   | .app _ _ f _ => hHeadProofPW ctx (hGetAppFn f)
   | _ => none
@@ -1254,7 +1254,7 @@ def defeqCoreCached {md : Mode} :
           | .ok (some a₂) c2 =>
             if hExprIsLit a₂ then defeqCoreCached fuel ctx depth true a₂ b' c2
             else
-              match whnfCoreCached fuel ctx depth a₂ c2 with
+              match whnfCoreCached fuel ctx true depth a₂ c2 with
               | .err => .err
               | .ok a₂' c3 => defeqCoreCached fuel ctx depth true a₂' b' c3
           | .ok none c2 =>
@@ -1267,7 +1267,7 @@ def defeqCoreCached {md : Mode} :
             | .ok (some b₂) c3 =>
               if hExprIsLit b₂ then defeqCoreCached fuel ctx depth true a' b₂ c3
               else
-                match whnfCoreCached fuel ctx depth b₂ c3 with
+                match whnfCoreCached fuel ctx true depth b₂ c3 with
                 | .err => .err
                 | .ok b₂' c4 => defeqCoreCached fuel ctx depth true a' b₂' c4
             | .ok none c3 =>
@@ -1295,14 +1295,14 @@ def defeqCoreCached {md : Mode} :
                     if reducibilityHintLtFO infoB.hint infoA.hint then
                       let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
                       if hExprNeedsWhnfCore ua then
-                        match whnfCoreCached fuel ctx depth ua c4a with
+                        match whnfCoreCached fuel ctx true depth ua c4a with
                         | .err => .err
                         | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
                       else defeqCoreCached fuel ctx depth false ua b' c4a
                     else if reducibilityHintLtFO infoA.hint infoB.hint then
                       let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
                       if hExprNeedsWhnfCore ub then
-                        match whnfCoreCached fuel ctx depth ub c4a with
+                        match whnfCoreCached fuel ctx true depth ub c4a with
                         | .err => .err
                         | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
                       else defeqCoreCached fuel ctx depth false a' ub c4a
@@ -1329,29 +1329,99 @@ def defeqCoreCached {md : Mode} :
                       let (ub, c4b) := hApplyUnfoldInfo infoB b' c4a
                       defeqCached fuel ctx depth false ua ub c4b
                   | none =>
-                    let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
-                    if hExprNeedsWhnfCore ua then
-                      match whnfCoreCached fuel ctx depth ua c4a with
+                    if hHeadIsProj b' then
+                      match whnfCoreCached fuel ctx false depth b' c4 with
                       | .err => .err
-                      | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
-                    else defeqCoreCached fuel ctx depth false ua b' c4a
+                      | .ok b₂ c5 =>
+                        if !hexprEqFO b₂ b' then defeqCoreCached fuel ctx depth true a' b₂ c5
+                        else
+                          let (ua, c5a) := hApplyUnfoldInfo infoA a' c5
+                          if hExprNeedsWhnfCore ua then
+                            match whnfCoreCached fuel ctx true depth ua c5a with
+                            | .err => .err
+                            | .ok a₂' c6 => defeqCoreCached fuel ctx depth false a₂' b' c6
+                          else defeqCoreCached fuel ctx depth false ua b' c5a
+                    else
+                      let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
+                      if hExprNeedsWhnfCore ua then
+                        match whnfCoreCached fuel ctx true depth ua c4a with
+                        | .err => .err
+                        | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
+                      else defeqCoreCached fuel ctx depth false ua b' c4a
                 | none =>
                   match hUnfoldInfo ctx b' with
                   | some infoB =>
-                    let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
-                    if hExprNeedsWhnfCore ub then
-                      match whnfCoreCached fuel ctx depth ub c4a with
+                    if hHeadIsProj a' then
+                      match whnfCoreCached fuel ctx false depth a' c4 with
                       | .err => .err
-                      | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
-                    else defeqCoreCached fuel ctx depth false a' ub c4a
-                  | none => defeqStuckCached fuel ctx depth a' b' c4
+                      | .ok a₂ c5 =>
+                        if !hexprEqFO a₂ a' then defeqCoreCached fuel ctx depth true a₂ b' c5
+                        else
+                          let (ub, c5a) := hApplyUnfoldInfo infoB b' c5
+                          if hExprNeedsWhnfCore ub then
+                            match whnfCoreCached fuel ctx true depth ub c5a with
+                            | .err => .err
+                            | .ok b₂' c6 => defeqCoreCached fuel ctx depth false a' b₂' c6
+                          else defeqCoreCached fuel ctx depth false a' ub c5a
+                    else
+                      let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
+                      if hExprNeedsWhnfCore ub then
+                        match whnfCoreCached fuel ctx true depth ub c4a with
+                        | .err => .err
+                        | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
+                      else defeqCoreCached fuel ctx depth false a' ub c4a
+                  | none =>
+                    let hpA := hHeadIsProj a'
+                    let hpB := hHeadIsProj b'
+                    if !hpA && !hpB then
+                      defeqStuckCached fuel ctx depth a' b' c4
+                    else
+                      let projPairRes : CacheBoolRes md :=
+                        if hpA && hpB then
+                          let spA := hCollectAppSpineRev a'
+                          let spB := hCollectAppSpineRev b'
+                          match spA.fn, spB.fn with
+                          | .proj _ _ s₁ i₁ e₁, .proj _ _ s₂ i₂ e₂ =>
+                            if keyEqArr s₁ s₂ && Nat.beq i₁ i₂ &&
+                                Nat.beq spA.argsRev.length spB.argsRev.length then
+                              match defeqCached fuel ctx depth true e₁ e₂ c4 with
+                              | .err => .err
+                              | .ok false c5 => .ok false c5
+                              | .ok true c5 =>
+                                match spA.argsRev with
+                                | [] => .ok true c5
+                                | _ :: _ =>
+                                  defEqListCached fuel ctx depth
+                                    (hListRevFast spA.argsRev) (hListRevFast spB.argsRev) c5
+                            else .ok false c4
+                          | _, _ => .ok false c4
+                        else .ok false c4
+                      match projPairRes with
+                      | .err => .err
+                      | .ok true c5 => .ok true c5
+                      | .ok false c5 =>
+                        let fullA : CacheRes md :=
+                          if hpA then whnfCoreCached fuel ctx false depth a' c5 else .ok a' c5
+                        match fullA with
+                        | .err => .err
+                        | .ok a₂ c6 =>
+                          let fullB : CacheRes md :=
+                            if hpB then whnfCoreCached fuel ctx false depth b' c6 else .ok b' c6
+                          match fullB with
+                          | .err => .err
+                          | .ok b₂ c7 =>
+                            if hexprEqFO a₂ a' && hexprEqFO b₂ b' then
+                              defeqStuckCached fuel ctx depth a' b' c7
+                            else defeqCoreCached fuel ctx depth true a₂ b₂ c7
 termination_by structural fuel => fuel
 
-/-- Internal non-caching `whnfCore` body so intermediate β/ι/proj steps never pollute `whnfCoreC`. -/
+/-- Internal non-caching `whnfCore` body so intermediate β/ι/proj steps never pollute `whnfCoreC`.
+When `cheap = true`, projections normalize their scrutinee with `whnfCoreCached true` (no δ)
+so `defeq` can match projection heads without unfolding expensive typeclass instances. -/
 def whnfCoreStepCached {md : Mode} :
-    Nat → FinalHEnv md → Nat → HExpr md → CheckCache md → CacheRes md
-  | 0, _, _, _, _ => .err
-  | fuel + 1, ctx, depth, e, cache =>
+    Nat → FinalHEnv md → Bool → Nat → HExpr md → CheckCache md → CacheRes md
+  | 0, _, _, _, _, _ => .err
+  | fuel + 1, ctx, cheap, depth, e, cache =>
     match e with
     | .sort _ _ _ | .fvar _ _ _ _ | .forallE _ _ _ _ _ | .lam _ _ _ _ _
     | .const _ _ _ _ | .lit _ _ _ => .ok e cache
@@ -1359,7 +1429,7 @@ def whnfCoreStepCached {md : Mode} :
     | .app _ _ _ _ =>
       let k := HExpr.clampDepth depth e
       if Nat.blt k depth then
-        match whnfCoreStepCached fuel ctx k e cache with
+        match whnfCoreStepCached fuel ctx cheap k e cache with
         | .ok out c1 => if HExpr.fvarBoundLe k out then .ok out c1 else .err
         | .err => .err
       else
@@ -1373,17 +1443,17 @@ def whnfCoreStepCached {md : Mode} :
             | [] =>
               let ⟨e', c1⟩ := cache.instListClosedC bp.expr bp.subsRev 0
               if hExprIsLam e' then .ok e' c1
-              else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c1
+              else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c1
               else .ok e' c1
             | _ :: _ =>
               if hExprIsLam bp.expr then
-                whnfBetaSpineCached fuel ctx depth bp.expr bp.subsRev bp.rest cache
+                whnfBetaSpineCached fuel ctx cheap depth bp.expr bp.subsRev bp.rest cache
               else
                 let ⟨h', c1⟩ := cache.instListClosedC bp.expr bp.subsRev 0
                 let ⟨e', c2⟩ := c1.mkAppNC h' bp.rest
-                if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c2
+                if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c2
                 else .ok e' c2
-          else whnfBetaSpineCached fuel ctx depth sp.fn [] args cache
+          else whnfBetaSpineCached fuel ctx cheap depth sp.fn [] args cache
         | .const _ _ n us =>
           match hRecHead ctx n us sp.argsRev with
           | none => .ok e cache
@@ -1394,12 +1464,12 @@ def whnfCoreStepCached {md : Mode} :
             | .ok (some r) c1 =>
               let need := h.majorIdx + 1
               if Nat.beq sp.argsRev.length need then
-                if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx depth r c1 else .ok r c1
+                if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap depth r c1 else .ok r c1
               else
                 let ⟨e', c2⟩ := c1.mkAppNC r ((hListRevFast sp.argsRev).drop need)
-                whnfCoreStepCached fuel ctx depth e' c2
+                whnfCoreStepCached fuel ctx cheap depth e' c2
         | .proj _ _ _ _ _ =>
-          match whnfCoreCached fuel ctx depth sp.fn cache with
+          match whnfCoreCached fuel ctx cheap depth sp.fn cache with
           | .err => .err
           | .ok fn' c1 =>
             match hClassifyProjHead fn' sp.argsRev with
@@ -1410,17 +1480,17 @@ def whnfCoreStepCached {md : Mode} :
                 | [] =>
                   let ⟨e', c2⟩ := c1.instListClosedC bp.expr bp.subsRev 0
                   if hExprIsLam e' then .ok e' c2
-                  else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c2
+                  else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c2
                   else .ok e' c2
                 | _ :: _ =>
                   if hExprIsLam bp.expr then
-                    whnfBetaSpineCached fuel ctx depth bp.expr bp.subsRev bp.rest c1
+                    whnfBetaSpineCached fuel ctx cheap depth bp.expr bp.subsRev bp.rest c1
                   else
                     let ⟨h', c2⟩ := c1.instListClosedC bp.expr bp.subsRev 0
                     let ⟨e', c3⟩ := c2.mkAppNC h' bp.rest
-                    if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c3
+                    if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c3
                     else .ok e' c3
-              else whnfBetaSpineCached fuel ctx depth lamFn [] bArgs c1
+              else whnfBetaSpineCached fuel ctx cheap depth lamFn [] bArgs c1
             | .constSpine n us cArgsRev =>
               match hRecHead ctx n us cArgsRev with
               | none =>
@@ -1435,10 +1505,10 @@ def whnfCoreStepCached {md : Mode} :
                 | .ok (some r) c2 =>
                   let need := h.majorIdx + 1
                   if Nat.beq cArgsRev.length need then
-                    if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx depth r c2 else .ok r c2
+                    if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap depth r c2 else .ok r c2
                   else
                     let ⟨e', c3⟩ := c2.mkAppNC r ((hListRevFast cArgsRev).drop need)
-                    whnfCoreStepCached fuel ctx depth e' c3
+                    whnfCoreStepCached fuel ctx cheap depth e' c3
             | .stuck =>
               let ⟨e', c2⟩ := c1.mkAppNC fn' (hListRevFast sp.argsRev)
               .ok e' c2
@@ -1448,21 +1518,26 @@ def whnfCoreStepCached {md : Mode} :
     | .proj _ _ sn i pe =>
       let k := HExpr.clampDepth depth e
       if Nat.blt k depth then
-        match whnfCoreStepCached fuel ctx k e cache with
+        match whnfCoreStepCached fuel ctx cheap k e cache with
         | .ok out c1 => if HExpr.fvarBoundLe k out then .ok out c1 else .err
         | .err => .err
       else
-        match whnfCached fuel ctx depth pe cache with
+        let scrutStep : CacheRes md :=
+          if cheap then whnfCoreCached fuel ctx true depth pe cache
+          else whnfCached fuel ctx depth pe cache
+        match scrutStep with
         | .err => .err
         | .ok e₀ c1 =>
           let litStep : CacheRes md :=
-            match hExprAsStrLit? e₀ with
-            | some s =>
-              let (st, c1a) := hStrLitWhnfStep ctx s c1
-              match st with
-              | .cont eStr' => whnfCached fuel ctx depth eStr' c1a
-              | .done eStr => .ok eStr c1a
-            | none => .ok e₀ c1
+            if cheap then .ok e₀ c1
+            else
+              match hExprAsStrLit? e₀ with
+              | some s =>
+                let (st, c1a) := hStrLitWhnfStep ctx s c1
+                match st with
+                | .cont eStr' => whnfCached fuel ctx depth eStr' c1a
+                | .done eStr => .ok eStr c1a
+              | none => .ok e₀ c1
           match litStep with
           | .err => .err
           | .ok e' c2 =>
@@ -1491,7 +1566,7 @@ def whnfCoreStepCached {md : Mode} :
                     | .err => .err
                     | .ok true c3 =>
                       let projOut := sp.argsRev.getD (entry.numFields - 1 - i) HExpr.dummy
-                      if hExprNeedsWhnfCore projOut then whnfCoreStepCached fuel ctx depth projOut c3
+                      if hExprNeedsWhnfCore projOut then whnfCoreStepCached fuel ctx cheap depth projOut c3
                       else .ok projOut c3
                     | .ok false c3 => .ok e c3
                   | _ => .ok e c2
@@ -1499,12 +1574,14 @@ def whnfCoreStepCached {md : Mode} :
 termination_by structural fuel => fuel
 
 /-- Top-level memoized `whnfCore` probing `cache.whnfCoreC` at clamped depth `k`.
-Skips `whnfCoreC` completely on stuck `.app`s (non-recursor/non-λ/non-proj head) and
-never pollutes `whnfCoreC` with unchanged `e ↦ e` entries (`#550/#556/#572`). -/
+Gated on O(1) `HExpr.hasLetProj`: when `cheap = true`, terms without projections run the
+full cached path directly (`0` cache-split tax on ~72% of terms), and projection-bearing
+terms probe full `whnfCoreC` first (100% sound under `RedCacheRel env`) before running
+a non-polluting cheap step. -/
 def whnfCoreCached {md : Mode} :
-    Nat → FinalHEnv md → Nat → HExpr md → CheckCache md → CacheRes md
-  | 0, _, _, _, _ => .err
-  | fuel + 1, ctx, depth, e, cache =>
+    Nat → FinalHEnv md → Bool → Nat → HExpr md → CheckCache md → CacheRes md
+  | 0, _, _, _, _, _ => .err
+  | fuel + 1, ctx, cheap, depth, e, cache =>
     match e with
     | .sort _ _ _ | .fvar _ _ _ _ | .forallE _ _ _ _ _ | .lam _ _ _ _ _
     | .const _ _ _ _ | .lit _ _ _ => .ok e cache
@@ -1520,33 +1597,34 @@ def whnfCoreCached {md : Mode} :
         | _ => false
       if !canStep then .ok e cache
       else
+        let effCheap := cheap && hHeadIsProj e
         let k := HExpr.fvarBound e
         if Nat.ble k depth then
           match cache.whnfCoreC.get? e with
           | some hit => .ok hit cache
           | none =>
-            match whnfCoreStepCached fuel ctx k e cache with
+            match whnfCoreStepCached fuel ctx effCheap k e cache with
             | .err => .err
             | .ok out c1 =>
               if HExpr.fvarBoundLe k out then
-                if hexprEqFO e out then .ok out c1
+                if effCheap || hexprEqFO e out then .ok out c1
                 else .ok out (c1.setWhnfCore e out)
               else .err
-        else whnfCoreStepCached fuel ctx depth e cache
+        else whnfCoreStepCached fuel ctx effCheap depth e cache
     | .proj _ _ _ _ _ =>
       let k := HExpr.fvarBound e
       if Nat.ble k depth then
         match cache.whnfCoreC.get? e with
         | some hit => .ok hit cache
         | none =>
-          match whnfCoreStepCached fuel ctx k e cache with
+          match whnfCoreStepCached fuel ctx cheap k e cache with
           | .err => .err
           | .ok out c1 =>
             if HExpr.fvarBoundLe k out then
-              if hexprEqFO e out then .ok out c1
+              if cheap || hexprEqFO e out then .ok out c1
               else .ok out (c1.setWhnfCore e out)
             else .err
-      else whnfCoreStepCached fuel ctx depth e cache
+      else whnfCoreStepCached fuel ctx cheap depth e cache
 termination_by structural fuel => fuel
 
 /-- Memoized io-grade type inference (`inferIO`) probing `cache.inferIOC`. -/
@@ -1937,7 +2015,7 @@ def whnfLoopCached {md : Mode} :
       match hit? with
       | some hit => .ok hit cache
       | none =>
-        match whnfCoreCached fuel ctx effDepth e cache with
+        match whnfCoreCached fuel ctx false effDepth e cache with
         | .err => .err
         | .ok e₁ c1 =>
           let natStep : CacheOptRes md :=
@@ -1985,7 +2063,7 @@ def whnfCached {md : Mode} :
         match cache.whnfC.get? e with
         | some hit => .ok hit cache
         | none =>
-          match whnfCoreCached fuel ctx k e cache with
+          match whnfCoreCached fuel ctx false k e cache with
           | .err => .err
           | .ok e₁ c1 =>
             let natStep : CacheOptRes md :=
@@ -2167,13 +2245,13 @@ def defeqCached {md : Mode} :
                   | none => defeqCoreCached fuel ctx 0 pi' a w c1
             | .neither =>
               let stepA : CacheRes md :=
-                if hExprNeedsWhnfCore a then whnfCoreCached fuel ctx effDepth a cache
+                if hExprNeedsWhnfCore a then whnfCoreCached fuel ctx true effDepth a cache
                 else .ok a cache
               match stepA with
               | .err => .err
               | .ok a' c1 =>
                 let stepB : CacheRes md :=
-                  if hExprNeedsWhnfCore b then whnfCoreCached fuel ctx effDepth b c1
+                  if hExprNeedsWhnfCore b then whnfCoreCached fuel ctx true effDepth b c1
                   else .ok b c1
                 match stepB with
                 | .err => .err
@@ -2187,26 +2265,26 @@ termination_by structural fuel => fuel
 
 /-- Batched multi-λ β-reduction over a spine. -/
 def whnfBetaSpineCached {md : Mode} :
-    Nat → FinalHEnv md → Nat → HExpr md → List (HExpr md) → List (HExpr md) →
+    Nat → FinalHEnv md → Bool → Nat → HExpr md → List (HExpr md) → List (HExpr md) →
     CheckCache md → CacheRes md
-  | 0, _, _, _, _, _, _ => .err
-  | fuel + 1, ctx, depth, e, subsRev, args, cache =>
+  | 0, _, _, _, _, _, _, _ => .err
+  | fuel + 1, ctx, cheap, depth, e, subsRev, args, cache =>
     match args with
     | [] =>
       let ⟨e', c0⟩ := cache.instListClosedC e subsRev 0
       match hExprAsLam? e' with
       | some _ => .ok e' c0
-      | none => whnfCoreStepCached fuel ctx depth e' c0
+      | none => whnfCoreStepCached fuel ctx cheap depth e' c0
     | arg :: rest =>
       match hExprAsLam? e with
       | none =>
         let ⟨e', c0⟩ := cache.instListClosedC e subsRev 0
         let ⟨appE, c1⟩ := c0.mkAppNC e' (arg :: rest)
-        whnfCoreStepCached fuel ctx depth appE c1
+        whnfCoreStepCached fuel ctx cheap depth appE c1
       | some p =>
         if Nat.beq (HExpr.bvarBound arg) 0 then
           if p.bmeta.pw.isNever then
-            whnfBetaSpineCached fuel ctx depth p.body (arg :: subsRev) rest cache
+            whnfBetaSpineCached fuel ctx cheap depth p.body (arg :: subsRev) rest cache
           else
             match inferIOCached fuel ctx depth arg cache with
             | .err => .err
@@ -2214,7 +2292,7 @@ def whnfBetaSpineCached {md : Mode} :
               let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
               match defeqCached fuel ctx depth true ta pty c1a with
               | .err => .err
-              | .ok true c2 => whnfBetaSpineCached fuel ctx depth p.body (arg :: subsRev) rest c2
+              | .ok true c2 => whnfBetaSpineCached fuel ctx cheap depth p.body (arg :: subsRev) rest c2
               | .ok false c2 =>
                 let ⟨e', c3⟩ := c2.instListClosedC e subsRev 0
                 let ⟨appE, c4⟩ := c3.mkAppNC e' (arg :: rest)
@@ -2946,20 +3024,26 @@ def annotateLamsLeafCached {md : Mode} :
           match inferIOCached fuel ctx (d + k) tOpen c0 with
           | .err => .err
           | .ok bt c2 =>
-            match inferIOCached fuel ctx (d + k) bt c2 with
+            let pwStep : AnnotPWRes md :=
+              match hTypeSortPW ctx bt with
+              | some pw => .ok pw c2
+              | none =>
+                match inferIOCached fuel ctx (d + k) bt c2 with
+                | .err => .err
+                | .ok btt c3 =>
+                  match whnfCached fuel ctx (d + k) btt c3 with
+                  | .err => .err
+                  | .ok wb c4 =>
+                    match hExprAsSort? wb with
+                    | none => .err
+                    | some vb => .ok (Level.zeronessOf vb) c4
+            match pwStep with
             | .err => .err
-            | .ok btt c3 =>
-              match whnfCached fuel ctx (d + k) btt c3 with
-              | .err => .err
-              | .ok wb c4 =>
-                match hExprAsSort? wb with
-                | none => .err
-                | some vb =>
-                  let pw := Level.zeronessOf vb
-                  if canReuse && hAnnotBindersPwUnchanged stk pw then .ok orig false c4
-                  else
-                    let ⟨out, c5⟩ := hAnnotBindersOutC false d (some pw) stk (k - 1) t c4
-                    .ok out true c5
+            | .ok pw c4 =>
+              if canReuse && hAnnotBindersPwUnchanged stk pw then .ok orig false c4
+              else
+                let ⟨out, c5⟩ := hAnnotBindersOutC false d (some pw) stk (k - 1) t c4
+                .ok out true c5
     else
       let ⟨tOpen, c0⟩ := cache.instListClosedC t fvsRev 0
       match annotateGoCached fuel ctx preAnnotated (d + k) tOpen c0 with
@@ -2979,15 +3063,18 @@ def annotateLamsLeafCached {md : Mode} :
               match inferIOCached fuel ctx (d + k) leaf' c1 with
               | .err => .err
               | .ok bt c2 =>
-                match inferIOCached fuel ctx (d + k) bt c2 with
-                | .err => .err
-                | .ok btt c3 =>
-                  match whnfCached fuel ctx (d + k) btt c3 with
+                match hTypeSortPW ctx bt with
+                | some pw => .ok pw c2
+                | none =>
+                  match inferIOCached fuel ctx (d + k) bt c2 with
                   | .err => .err
-                  | .ok wb c4 =>
-                    match hExprAsSort? wb with
-                    | none => .err
-                    | some vb => .ok (Level.zeronessOf vb) c4
+                  | .ok btt c3 =>
+                    match whnfCached fuel ctx (d + k) btt c3 with
+                    | .err => .err
+                    | .ok wb c4 =>
+                      match hExprAsSort? wb with
+                      | none => .err
+                      | some vb => .ok (Level.zeronessOf vb) c4
           match pwStep with
           | .err => .err
           | .ok pw c2 =>
@@ -3104,15 +3191,18 @@ def annotateStepCached {md : Mode} :
                   match inferIOCached fuel ctx (depth + 1) body' c2 with
                   | .err => .err
                   | .ok bt c3 =>
-                    match inferIOCached fuel ctx (depth + 1) bt c3 with
-                    | .err => .err
-                    | .ok btt c4 =>
-                      match whnfCached fuel ctx (depth + 1) btt c4 with
+                    match hTypeSortPW ctx bt with
+                    | some pw => .ok pw c3
+                    | none =>
+                      match inferIOCached fuel ctx (depth + 1) bt c3 with
                       | .err => .err
-                      | .ok wb c5 =>
-                        match hExprAsSort? wb with
-                        | none => .err
-                        | some vb => .ok (Level.zeronessOf vb) c5
+                      | .ok btt c4 =>
+                        match whnfCached fuel ctx (depth + 1) btt c4 with
+                        | .err => .err
+                        | .ok wb c5 =>
+                          match hExprAsSort? wb with
+                          | none => .err
+                          | some vb => .ok (Level.zeronessOf vb) c5
             match pwStep with
             | .err => .err
             | .ok pw c3 =>

@@ -308,7 +308,8 @@ structure CfkExprTables where
   hExprs   : Array (HExpr .anon)
   rawExprs : Array (Expr .anon)
 
-def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) :
+def cfkReadExprTablesGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) :
     Nat → Nat → Array (HExpr .anon) → Array (Expr .anon) → CfkRes CfkExprTables
   | 0, pos, hAcc, rAcc => ⟨true, ⟨hAcc, rAcc⟩, pos⟩
   | rem + 1, pos, hAcc, rAcc =>
@@ -318,7 +319,7 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
       | 0 =>
         let rI := cfkReadNat ws nWords rT.pos
         if !rI.ok then ⟨false, ⟨hAcc, rAcc⟩, rI.pos⟩
-        else cfkReadExprTablesGo ws nWords lvls rem rI.pos
+        else cfkReadExprTablesGo ctx ws nWords lvls rem rI.pos
           (hAcc.push (HExpr.mkBVar rI.val)) (rAcc.push (.bvar rI.val))
       | 1 =>
         let rI := cfkReadNat ws nWords rT.pos
@@ -327,13 +328,13 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
         else
           let he := HExpr.mkFVar rI.val (hAcc.getD rTy.val HExpr.dummy)
           let re := Expr.fvar rI.val (rAcc.getD rTy.val (.sort .zero))
-          cfkReadExprTablesGo ws nWords lvls rem rTy.pos (hAcc.push he) (rAcc.push re)
+          cfkReadExprTablesGo ctx ws nWords lvls rem rTy.pos (hAcc.push he) (rAcc.push re)
       | 2 =>
         let rU := cfkReadNat ws nWords rT.pos
         if !rU.ok || !Nat.blt rU.val lvls.size then ⟨false, ⟨hAcc, rAcc⟩, rU.pos⟩
         else
           let u := lvls.getD rU.val .zero
-          cfkReadExprTablesGo ws nWords lvls rem rU.pos
+          cfkReadExprTablesGo ctx ws nWords lvls rem rU.pos
             (hAcc.push (HExpr.mkSort u)) (rAcc.push (.sort u))
       | 3 =>
         let rK := cfkReadKey ws nWords rT.pos
@@ -342,9 +343,10 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
           let rUs := cfkReadLevelIdList ws nWords lvls rK.pos
           if !rUs.ok then ⟨false, ⟨hAcc, rAcc⟩, rUs.pos⟩
           else
-            cfkReadExprTablesGo ws nWords lvls rem rUs.pos
-              (hAcc.push (HExpr.mkConst rK.val rUs.val))
-              (rAcc.push (.const rK.val rUs.val))
+            let k := ctx.internKey rK.val
+            cfkReadExprTablesGo ctx ws nWords lvls rem rUs.pos
+              (hAcc.push (HExpr.mkConst k rUs.val))
+              (rAcc.push (.const k rUs.val))
       | 4 =>
         let rF := cfkReadNat ws nWords rT.pos
         let rA := cfkReadNat ws nWords rF.pos
@@ -353,7 +355,7 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
         else
           let he := HExpr.mkApp (hAcc.getD rF.val HExpr.dummy) (hAcc.getD rA.val HExpr.dummy)
           let re := Expr.app (rAcc.getD rF.val (.sort .zero)) (rAcc.getD rA.val (.sort .zero))
-          cfkReadExprTablesGo ws nWords lvls rem rA.pos (hAcc.push he) (rAcc.push re)
+          cfkReadExprTablesGo ctx ws nWords lvls rem rA.pos (hAcc.push he) (rAcc.push re)
       | 5 =>
         let rTy := cfkReadNat ws nWords rT.pos
         let rB := cfkReadNat ws nWords rTy.pos
@@ -365,7 +367,7 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
           else
             let he := HExpr.mkLam (hAcc.getD rTy.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rBm.val
             let re := Expr.lam (rAcc.getD rTy.val (.sort .zero)) (rAcc.getD rB.val (.sort .zero)) rBm.val
-            cfkReadExprTablesGo ws nWords lvls rem rBm.pos (hAcc.push he) (rAcc.push re)
+            cfkReadExprTablesGo ctx ws nWords lvls rem rBm.pos (hAcc.push he) (rAcc.push re)
       | 6 =>
         let rTy := cfkReadNat ws nWords rT.pos
         let rB := cfkReadNat ws nWords rTy.pos
@@ -377,7 +379,7 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
           else
             let he := HExpr.mkForallE (hAcc.getD rTy.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rBm.val
             let re := Expr.forallE (rAcc.getD rTy.val (.sort .zero)) (rAcc.getD rB.val (.sort .zero)) rBm.val
-            cfkReadExprTablesGo ws nWords lvls rem rBm.pos (hAcc.push he) (rAcc.push re)
+            cfkReadExprTablesGo ctx ws nWords lvls rem rBm.pos (hAcc.push he) (rAcc.push re)
       | 7 =>
         let rTy := cfkReadNat ws nWords rT.pos
         let rV := cfkReadNat ws nWords rTy.pos
@@ -393,13 +395,13 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
               (hAcc.getD rV.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rLm.val
             let re := Expr.letE (rAcc.getD rTy.val (.sort .zero))
               (rAcc.getD rV.val (.sort .zero)) (rAcc.getD rB.val (.sort .zero)) rLm.val
-            cfkReadExprTablesGo ws nWords lvls rem rLm.pos (hAcc.push he) (rAcc.push re)
+            cfkReadExprTablesGo ctx ws nWords lvls rem rLm.pos (hAcc.push he) (rAcc.push re)
       | 8 =>
         let rN := cfkReadBigNat ws nWords rT.pos
         if !rN.ok then ⟨false, ⟨hAcc, rAcc⟩, rN.pos⟩
         else
           let lit := Literal.natVal rN.val
-          cfkReadExprTablesGo ws nWords lvls rem rN.pos
+          cfkReadExprTablesGo ctx ws nWords lvls rem rN.pos
             (hAcc.push (HExpr.mkLit lit)) (rAcc.push (.lit lit))
       | 9 =>
         let rLen := cfkReadNat ws nWords rT.pos
@@ -410,7 +412,7 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
           if !rCs.ok then ⟨false, ⟨hAcc, rAcc⟩, rCs.pos⟩
           else
             let lit := Literal.strVal (String.ofList rCs.val)
-            cfkReadExprTablesGo ws nWords lvls rem rCs.pos
+            cfkReadExprTablesGo ctx ws nWords lvls rem rCs.pos
               (hAcc.push (HExpr.mkLit lit)) (rAcc.push (.lit lit))
       | 10 =>
         let rS := cfkReadKey ws nWords rT.pos
@@ -421,9 +423,10 @@ def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) 
           if !rIdx.ok || !rSub.ok || !Nat.blt rSub.val hAcc.size then
             ⟨false, ⟨hAcc, rAcc⟩, rSub.pos⟩
           else
-            let he := HExpr.mkProj rS.val rIdx.val (hAcc.getD rSub.val HExpr.dummy)
-            let re := Expr.proj rS.val rIdx.val (rAcc.getD rSub.val (.sort .zero))
-            cfkReadExprTablesGo ws nWords lvls rem rSub.pos (hAcc.push he) (rAcc.push re)
+            let s := ctx.internKey rS.val
+            let he := HExpr.mkProj s rIdx.val (hAcc.getD rSub.val HExpr.dummy)
+            let re := Expr.proj s rIdx.val (rAcc.getD rSub.val (.sort .zero))
+            cfkReadExprTablesGo ctx ws nWords lvls rem rSub.pos (hAcc.push he) (rAcc.push re)
       | _ => ⟨false, ⟨hAcc, rAcc⟩, rT.pos⟩
 
 /-! ## Full `Declaration .anon` and `Evidences .anon` decoders -/
@@ -774,14 +777,16 @@ def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
             if Nat.beq rMode.val 0 then
               cfkRunSyncDecl ev ⟨true, ctx, limit, indTrie, tasks, cache, lc, uc, rHint.pos⟩ d rHint.pos
             else if Nat.beq rMode.val 1 then
+              let isDefn := Nat.beq kind 0
+              let isThm := Nat.beq kind 1
               let rPTy := cfkReadNat ws nWords rHint.pos
               let rPVal : CfkRes Nat :=
-                if Nat.beq kind 2 then ⟨true, rVal.val, rPTy.pos⟩
-                else cfkReadNat ws nWords rPTy.pos
+                if isDefn then cfkReadNat ws nWords rPTy.pos
+                else ⟨true, rVal.val, rPTy.pos⟩
               if !rPTy.ok || !rPVal.ok ||
                   !Nat.blt rPTy.val tbl.hExprs.size || !Nat.blt rPVal.val tbl.hExprs.size then
                 cfkFailWork rPVal.pos
-              else if !cfkParallelDeclPreOk ctx limit (Nat.beq kind 0) d cvRaw then
+              else if !cfkParallelDeclPreOk ctx limit isDefn d cvRaw then
                 cfkFailWork rPVal.pos
               else
                 let tyH := tbl.hExprs.getD rCv.val.tyId HExpr.dummy
@@ -790,27 +795,26 @@ def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
                 let pValH := tbl.hExprs.getD rPVal.val HExpr.dummy
                 let pTyRaw := tbl.rawExprs.getD rPTy.val (.sort .zero)
                 let pValRaw := tbl.rawExprs.getD rPVal.val (.sort .zero)
-                let isOpaque := Nat.beq kind 2
                 if !HExpr.looseBVarsBounded 0 pTyH || HExpr.hasFvar pTyH ||
-                    (!isOpaque && (!HExpr.looseBVarsBounded 0 pValH || HExpr.hasFvar pValH)) then
+                    (isDefn && (!HExpr.looseBVarsBounded 0 pValH || HExpr.hasFvar pValH)) then
                   cfkFailWork rPVal.pos
                 else
                   let limit' := limit + 1
                   let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyH⟩
                   let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyRaw⟩
                   let hci : HConstInfo .anon :=
-                    if Nat.beq kind 0 then .defnInfo cvH pValH rHint.val
-                    else if Nat.beq kind 1 then .thmInfo cvH pValH
+                    if isDefn then .defnInfo cvH pValH rHint.val
+                    else if isThm then .thmInfo cvH valH
                     else .axiomInfo cvH
                   let ci : ConstantInfo .anon :=
-                    if Nat.beq kind 0 then .defnInfo cvInst pValRaw rHint.val
-                    else if Nat.beq kind 1 then .thmInfo cvInst pValRaw
+                    if isDefn then .defnInfo cvInst pValRaw rHint.val
+                    else if isThm then .thmInfo cvInst valRaw
                     else .axiomInfo cvInst
                   let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
                   let indTrie' := indTrie.overlay ci
                   let task : HDeclTask .anon :=
-                    ⟨Nat.beq kind 1, !isOpaque, false, false, limit, cvRaw.levelParams,
-                     tyH, valH, pTyH, pValH⟩
+                    ⟨isThm, isDefn, false, false, limit, cvRaw.levelParams,
+                     tyH, valH, pTyH, if isDefn then pValH else valH⟩
                   ⟨true, ctx', limit', indTrie', tasks.push task, cache, lc, uc, rPVal.pos⟩
             else if Nat.beq rMode.val 2 then
               if !cfkParallelDeclPreOk ctx limit (Nat.beq kind 0) d cvRaw then
@@ -998,7 +1002,7 @@ def cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : N
                 let rNE := cfkReadNat words nWords rLvls.pos
                 if !rNE.ok || !Nat.ble rNE.val (nWords - rNE.pos) then cfkFailEnv
                 else
-                  let rTbl := cfkReadExprTablesGo words nWords rLvls.val rNE.val rNE.pos
+                  let rTbl := cfkReadExprTablesGo ctx words nWords rLvls.val rNE.val rNE.pos
                     (Array.emptyWithCapacity rNE.val) (Array.emptyWithCapacity rNE.val)
                   if !rTbl.ok then cfkFailEnv
                   else

@@ -17,9 +17,10 @@ a `CFKC` container matching `IxCK/Kernel/Checker/CachedFinalABI.lean` and
 
 Usage:
   lake -d IxCK env lean --run tools/cached-final-export/DumpCfkc.lean \
-    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|2]
+    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2]
 
 Modes:
+  mode = 1:           Zero-trust-gap planned annotations verified bit-for-bit in parallel Phase B
   mode = 2 (default): Phase-A certified `annotateCached` + Phase-B parallel `infer`/`isDefEq`
   mode = 0:           100% synchronous Phase-A `checkDeclCachedFinalSeq`
 -/
@@ -589,6 +590,149 @@ private def pushDecl (valMode : Nat) (d : Declaration .anon) (cb : ChunkBuilder)
     let (ws1, c1) := pushConstValIds (pushQuotKind (cb.declWords.push 6) qk) cv cb
     { c1 with declWords := ws1, declCount := c1.declCount + 1 }
 
+private structure PlanState where
+  ctx     : FinalHEnv .anon
+  limit   : Nat
+  indTrie : FinalTrie .anon
+  cache   : CheckCache .anon
+  lc      : LiftCache .anon
+  uc      : UnliftCache .anon
+
+private def PlanState.dummy : PlanState :=
+  { ctx := FinalHEnv.empty 16 false
+    limit := 0
+    indTrie := KeyTrie.empty
+    cache := CheckCache.empty 8 8 8 8
+    lc := LiftCache.empty 16
+    uc := UnliftCache.empty 16 }
+
+private def PlanState.init (capHint : Nat) : PlanState :=
+  let cap := FinalHEnv.nextPow2Loop 26 (capHint * 2 + 16) 256
+  { ctx := FinalHEnv.empty cap true
+    limit := 0
+    indTrie := KeyTrie.empty
+    cache := CheckCache.empty 8192 16384 16384 4096
+    lc := LiftCache.empty 8192
+    uc := UnliftCache.empty 8192 }
+
+private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
+    (cb : ChunkBuilder) (ps : PlanState) : Except String (ChunkBuilder × PlanState) :=
+  match ps with
+  | ⟨ctx, limit, indTrie, cache, lc, uc⟩ =>
+    match d with
+    | .defnDecl cv val hint =>
+      if !canUseParallelMode true cv then
+        let st0 : CachedCheckState .anon :=
+          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+        match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+        | .error _ => .error "mode1 sync defn failed"
+        | .ok st1 =>
+          let ps' : PlanState :=
+            ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+          .ok (pushDecl 0 d cb, ps')
+      else
+        let c0 := cache.bumpIntern
+        let (tyH, lc1, c0a) := hLiftExprIC cv.type lc c0
+        match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+        | .err => .error "mode1 annotate defn type failed"
+        | .ok tyA c1 =>
+          let (valH, lc2, c1a) := hLiftExprIC val lc1 c1
+          match annotateCached cfPhaseAFuel ctx false 0 valH c1a with
+          | .err => .error "mode1 annotate defn val failed"
+          | .ok valA c2 =>
+            let (tyRawA, uc1) := hUnliftIfChanged cv.type tyH tyA uc
+            let (valRawA, uc2) := hUnliftIfChanged val valH valA uc1
+            let limit' := limit + 1
+            let cvH : HConstantVal .anon := ⟨cv.name, cv.levelParams, tyA⟩
+            let cvInst : ConstantVal .anon := ⟨cv.name, cv.levelParams, tyRawA⟩
+            let hci : HConstInfo .anon := .defnInfo cvH valA hint
+            let ci : ConstantInfo .anon := .defnInfo cvInst valRawA hint
+            let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+            let indTrie' := indTrie.overlay ci
+            let (ws1, c1b) := pushConstValIds ((cb.declWords.push 0).push 1) cv cb
+            let (vi, c2b) := encExpr val c1b
+            let ws2 := pushHint (ws1.push vi) hint
+            let (pTyI, c3b) := encExpr tyRawA c2b
+            let (pValI, c4b) := encExpr valRawA c3b
+            let cb' := { c4b with
+              declWords := (ws2.push pTyI).push pValI
+              declCount := c4b.declCount + 1
+              taskCount := c4b.taskCount + 1 }
+            .ok (cb', ⟨ctx', limit', indTrie', c2, lc2, uc2⟩)
+    | .thmDecl cv val =>
+      if !canUseParallelMode false cv then
+        let st0 : CachedCheckState .anon :=
+          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+        match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+        | .error _ => .error "mode1 sync thm failed"
+        | .ok st1 =>
+          let ps' : PlanState :=
+            ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+          .ok (pushDecl 0 d cb, ps')
+      else
+        let c0 := cache.bumpIntern
+        let (tyH, lc1, c0a) := hLiftExprIC cv.type lc c0
+        match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+        | .err => .error "mode1 annotate thm type failed"
+        | .ok tyA c1 =>
+          let (tyRawA, uc1) := hUnliftIfChanged cv.type tyH tyA uc
+          let limit' := limit + 1
+          let cvH : HConstantVal .anon := ⟨cv.name, cv.levelParams, tyA⟩
+          let cvInst : ConstantVal .anon := ⟨cv.name, cv.levelParams, tyRawA⟩
+          let hci : HConstInfo .anon := .thmInfo cvH HExpr.dummy
+          let ci : ConstantInfo .anon := .thmInfo cvInst val
+          let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+          let indTrie' := indTrie.overlay ci
+          let (ws1, c1b) := pushConstValIds ((cb.declWords.push 1).push 1) cv cb
+          let (vi, c2b) := encExpr val c1b
+          let (pTyI, c3b) := encExpr tyRawA c2b
+          let cb' := { c3b with
+            declWords := (ws1.push vi).push pTyI
+            declCount := c3b.declCount + 1
+            taskCount := c3b.taskCount + 1 }
+          .ok (cb', ⟨ctx', limit', indTrie', c1, lc1, uc1⟩)
+    | .opaqueDecl cv val =>
+      if !canUseParallelMode false cv then
+        let st0 : CachedCheckState .anon :=
+          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+        match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+        | .error _ => .error "mode1 sync opaque failed"
+        | .ok st1 =>
+          let ps' : PlanState :=
+            ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+          .ok (pushDecl 0 d cb, ps')
+      else
+        let c0 := cache.bumpIntern
+        let (tyH, lc1, c0a) := hLiftExprIC cv.type lc c0
+        match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+        | .err => .error "mode1 annotate opaque type failed"
+        | .ok tyA c1 =>
+          let (tyRawA, uc1) := hUnliftIfChanged cv.type tyH tyA uc
+          let limit' := limit + 1
+          let cvH : HConstantVal .anon := ⟨cv.name, cv.levelParams, tyA⟩
+          let cvInst : ConstantVal .anon := ⟨cv.name, cv.levelParams, tyRawA⟩
+          let hci : HConstInfo .anon := .axiomInfo cvH
+          let ci : ConstantInfo .anon := .axiomInfo cvInst
+          let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+          let indTrie' := indTrie.overlay ci
+          let (ws1, c1b) := pushConstValIds ((cb.declWords.push 2).push 1) cv cb
+          let (vi, c2b) := encExpr val c1b
+          let (pTyI, c3b) := encExpr tyRawA c2b
+          let cb' := { c3b with
+            declWords := (ws1.push vi).push pTyI
+            declCount := c3b.declCount + 1
+            taskCount := c3b.taskCount + 1 }
+          .ok (cb', ⟨ctx', limit', indTrie', c1, lc1, uc1⟩)
+    | _ =>
+      let st0 : CachedCheckState .anon :=
+        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+      match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+      | .error _ => .error "mode1 sync decl failed"
+      | .ok st1 =>
+        let ps' : PlanState :=
+          ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+        .ok (pushDecl 0 d cb, ps')
+
 private def wordsToBytes (ws : Array UInt32) : ByteArray := Id.run do
   let mut out := ByteArray.emptyWithCapacity (ws.size * 4)
   for w in ws do
@@ -630,10 +774,10 @@ def main (args : List String) : IO UInt32 := do
       let lim := if n == "0" || n == "all" then none else some n.toNat!
       pure (System.FilePath.mk i, System.FilePath.mk o, lim, m.toNat!)
     | _ =>
-      IO.eprintln "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|2]"
+      IO.eprintln "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2]"
       return 2
-  unless valMode == 0 || valMode == 2 do
-    IO.eprintln s!"unsupported mode {valMode} (expected 0 or 2)"
+  unless valMode == 0 || valMode == 1 || valMode == 2 do
+    IO.eprintln s!"unsupported mode {valMode} (expected 0, 1, or 2)"
     return 2
 
   let t0 ← IO.monoNanosNow
@@ -644,6 +788,7 @@ def main (args : List String) : IO UInt32 := do
 
   let mut chunks : Array ByteArray := #[]
   let mut cb : ChunkBuilder := pushEvidences ev {}
+  let mut ps : PlanState := if valMode == 1 then PlanState.init decls.size else PlanState.dummy
   let maxChunkWords : Nat := 1 <<< 20 -- 4 MiB target per CFK1 chunk
   let maxChunkDecls : Nat := 512
   let mut totalDecls : Nat := 0
@@ -654,7 +799,22 @@ def main (args : List String) : IO UInt32 := do
       chunks := chunks.push (finalizeChunk cb)
       cb := {}
     let prevTasks := cb.taskCount
-    cb := pushDecl valMode d cb
+    if valMode == 1 then
+      let cb0 := cb
+      let ps0 := ps
+      cb := {}
+      ps := PlanState.dummy
+      match pushDeclMode1 ev d cb0 ps0 with
+      | .ok (cb', ps') =>
+        cb := cb'
+        ps := ps'
+      | .error e =>
+        IO.eprintln s!"DumpCfkc mode=1 failed at decl {totalDecls}: {e}"
+        return 1
+    else
+      let cb0 := cb
+      cb := {}
+      cb := pushDecl valMode d cb0
     totalDecls := totalDecls + 1
     totalTasks := totalTasks + (cb.taskCount - prevTasks)
 

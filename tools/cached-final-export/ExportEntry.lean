@@ -228,7 +228,7 @@ theorem defeqCoreCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth
               | .ok (some a₂) c2 =>
                 if hExprIsLit a₂ then defeqCoreCached fuel ctx depth true a₂ b' c2
                 else
-                  match whnfCoreCached fuel ctx depth a₂ c2 with
+                  match whnfCoreCached fuel ctx true depth a₂ c2 with
                   | .err => .err
                   | .ok a₂' c3 => defeqCoreCached fuel ctx depth true a₂' b' c3
               | .ok none c2 =>
@@ -241,7 +241,7 @@ theorem defeqCoreCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth
                 | .ok (some b₂) c3 =>
                   if hExprIsLit b₂ then defeqCoreCached fuel ctx depth true a' b₂ c3
                   else
-                    match whnfCoreCached fuel ctx depth b₂ c3 with
+                    match whnfCoreCached fuel ctx true depth b₂ c3 with
                     | .err => .err
                     | .ok b₂' c4 => defeqCoreCached fuel ctx depth true a' b₂' c4
                 | .ok none c3 =>
@@ -269,14 +269,14 @@ theorem defeqCoreCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth
                         if reducibilityHintLtFO infoB.hint infoA.hint then
                           let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
                           if hExprNeedsWhnfCore ua then
-                            match whnfCoreCached fuel ctx depth ua c4a with
+                            match whnfCoreCached fuel ctx true depth ua c4a with
                             | .err => .err
                             | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
                           else defeqCoreCached fuel ctx depth false ua b' c4a
                         else if reducibilityHintLtFO infoA.hint infoB.hint then
                           let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
                           if hExprNeedsWhnfCore ub then
-                            match whnfCoreCached fuel ctx depth ub c4a with
+                            match whnfCoreCached fuel ctx true depth ub c4a with
                             | .err => .err
                             | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
                           else defeqCoreCached fuel ctx depth false a' ub c4a
@@ -303,22 +303,90 @@ theorem defeqCoreCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth
                           let (ub, c4b) := hApplyUnfoldInfo infoB b' c4a
                           defeqCached fuel ctx depth false ua ub c4b
                       | none =>
-                        let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
-                        if hExprNeedsWhnfCore ua then
-                          match whnfCoreCached fuel ctx depth ua c4a with
+                        if hHeadIsProj b' then
+                          match whnfCoreCached fuel ctx false depth b' c4 with
                           | .err => .err
-                          | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
-                        else defeqCoreCached fuel ctx depth false ua b' c4a
+                          | .ok b₂ c5 =>
+                            if !hexprEqFO b₂ b' then defeqCoreCached fuel ctx depth true a' b₂ c5
+                            else
+                              let (ua, c5a) := hApplyUnfoldInfo infoA a' c5
+                              if hExprNeedsWhnfCore ua then
+                                match whnfCoreCached fuel ctx true depth ua c5a with
+                                | .err => .err
+                                | .ok a₂' c6 => defeqCoreCached fuel ctx depth false a₂' b' c6
+                              else defeqCoreCached fuel ctx depth false ua b' c5a
+                        else
+                          let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
+                          if hExprNeedsWhnfCore ua then
+                            match whnfCoreCached fuel ctx true depth ua c4a with
+                            | .err => .err
+                            | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
+                          else defeqCoreCached fuel ctx depth false ua b' c4a
                     | none =>
                       match hUnfoldInfo ctx b' with
                       | some infoB =>
-                        let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
-                        if hExprNeedsWhnfCore ub then
-                          match whnfCoreCached fuel ctx depth ub c4a with
+                        if hHeadIsProj a' then
+                          match whnfCoreCached fuel ctx false depth a' c4 with
                           | .err => .err
-                          | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
-                        else defeqCoreCached fuel ctx depth false a' ub c4a
-                      | none => defeqStuckCached fuel ctx depth a' b' c4 := by
+                          | .ok a₂ c5 =>
+                            if !hexprEqFO a₂ a' then defeqCoreCached fuel ctx depth true a₂ b' c5
+                            else
+                              let (ub, c5a) := hApplyUnfoldInfo infoB b' c5
+                              if hExprNeedsWhnfCore ub then
+                                match whnfCoreCached fuel ctx true depth ub c5a with
+                                | .err => .err
+                                | .ok b₂' c6 => defeqCoreCached fuel ctx depth false a' b₂' c6
+                              else defeqCoreCached fuel ctx depth false a' ub c5a
+                        else
+                          let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
+                          if hExprNeedsWhnfCore ub then
+                            match whnfCoreCached fuel ctx true depth ub c4a with
+                            | .err => .err
+                            | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
+                          else defeqCoreCached fuel ctx depth false a' ub c4a
+                      | none =>
+                        let hpA := hHeadIsProj a'
+                        let hpB := hHeadIsProj b'
+                        if !hpA && !hpB then
+                          defeqStuckCached fuel ctx depth a' b' c4
+                        else
+                          let projPairRes : CacheBoolRes md :=
+                            if hpA && hpB then
+                              let spA := hCollectAppSpineRev a'
+                              let spB := hCollectAppSpineRev b'
+                              match spA.fn, spB.fn with
+                              | .proj _ _ s₁ i₁ e₁, .proj _ _ s₂ i₂ e₂ =>
+                                if keyEqArr s₁ s₂ && Nat.beq i₁ i₂ &&
+                                    Nat.beq spA.argsRev.length spB.argsRev.length then
+                                  match defeqCached fuel ctx depth true e₁ e₂ c4 with
+                                  | .err => .err
+                                  | .ok false c5 => .ok false c5
+                                  | .ok true c5 =>
+                                    match spA.argsRev with
+                                    | [] => .ok true c5
+                                    | _ :: _ =>
+                                      defEqListCached fuel ctx depth
+                                        (hListRevFast spA.argsRev) (hListRevFast spB.argsRev) c5
+                                else .ok false c4
+                              | _, _ => .ok false c4
+                            else .ok false c4
+                          match projPairRes with
+                          | .err => .err
+                          | .ok true c5 => .ok true c5
+                          | .ok false c5 =>
+                            let fullA : CacheRes md :=
+                              if hpA then whnfCoreCached fuel ctx false depth a' c5 else .ok a' c5
+                            match fullA with
+                            | .err => .err
+                            | .ok a₂ c6 =>
+                              let fullB : CacheRes md :=
+                                if hpB then whnfCoreCached fuel ctx false depth b' c6 else .ok b' c6
+                              match fullB with
+                              | .err => .err
+                              | .ok b₂ c7 =>
+                                if hexprEqFO a₂ a' && hexprEqFO b₂ b' then
+                                  defeqStuckCached fuel ctx depth a' b' c7
+                                else defeqCoreCached fuel ctx depth true a₂ b₂ c7 := by
   cases fuel <;> rfl
 
 end Ix.Kernel

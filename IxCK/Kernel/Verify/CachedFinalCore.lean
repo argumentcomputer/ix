@@ -1263,20 +1263,8 @@ theorem hTypeSortPW_sound {md : Mode} {env : Env md} {ctx : FinalHEnv md}
   cases e with
   | forallE _ _ _ _ m => exact h
   | sort _ _ _ => exact h
-  | const _ _ I us =>
-    have h' : hHeadTypePW ctx (HExpr.mkConst I us) 0 = some pw := h
-    have hcr' : (HExpr.mkConst I us).toExpr.constsResolve env = true := by
-      rw [HExpr.toExpr_mkConst]; exact hcr
-    have hres := hhead (hd := HExpr.mkConst I us) 0 hcr' h'
-    rw [HExpr.toExpr_mkConst] at hres
-    exact hres
-  | fvar _ _ i ty =>
-    have h' : hHeadTypePW ctx (HExpr.mkFVar i ty) 0 = some pw := h
-    have hcr' : (HExpr.mkFVar i ty).toExpr.constsResolve env = true := by
-      rw [HExpr.toExpr_mkFVar]; exact hcr
-    have hres := hhead (hd := HExpr.mkFVar i ty) 0 hcr' h'
-    rw [HExpr.toExpr_mkFVar] at hres
-    exact hres
+  | const _ _ I us => exact hhead 0 hcr h
+  | fvar _ _ i ty => exact hhead 0 hcr h
   | app _ _ f a =>
     have h' : hHeadTypePW ctx (hGetAppFn f) (hNumArgs f + 1) = some pw := h
     unfold typeSortPW
@@ -1346,20 +1334,8 @@ theorem hProofPW_sound {md : Mode} {env : Env md} {ctx : FinalHEnv md}
       exact nomatch hh
   cases e with
   | lam _ _ _ _ _ => exact h
-  | const _ _ c us =>
-    have h' : hHeadProofPW ctx (HExpr.mkConst c us) = some pw := h
-    have hcr' : (HExpr.mkConst c us).toExpr.constsResolve env = true := by
-      rw [HExpr.toExpr_mkConst]; exact hcr
-    have hres := hhead (hd := HExpr.mkConst c us) hcr' h'
-    rw [HExpr.toExpr_mkConst] at hres
-    exact hres
-  | fvar _ _ i ty =>
-    have h' : hHeadProofPW ctx (HExpr.mkFVar i ty) = some pw := h
-    have hcr' : (HExpr.mkFVar i ty).toExpr.constsResolve env = true := by
-      rw [HExpr.toExpr_mkFVar]; exact hcr
-    have hres := hhead (hd := HExpr.mkFVar i ty) hcr' h'
-    rw [HExpr.toExpr_mkFVar] at hres
-    exact hres
+  | const _ _ c us => exact hhead hcr h
+  | fvar _ _ i ty => exact hhead hcr h
   | sort _ _ _ | forallE _ _ _ _ _ | lit _ _ _ => exact h
   | app _ _ f a =>
     have h' : hHeadProofPW ctx (hGetAppFn f) = some pw := h
@@ -3407,13 +3383,13 @@ private structure CoreCachedSound {md : Mode} (env : Env md) (ctx : FinalHEnv md
     a.Wf → b.Wf → a.toExpr.constsResolve env = true → b.toExpr.constsResolve env = true →
     c.Ok env → defeqCoreCached fuel ctx d pi a b c = .ok res c' →
     c'.Ok env ∧ (res = true → DefEq env d a.toExpr b.toExpr)
-  whnfCoreStep : ∀ d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
-    whnfCoreStepCached fuel ctx d e c = .ok out c' →
+  whnfCoreStep : ∀ cheap d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
+    whnfCoreStepCached fuel ctx cheap d e c = .ok out c' →
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     (fvarBoundDeep e.toExpr ≤ d → fvarBoundDeep out.toExpr ≤ d) ∧
     Red env d e.toExpr out.toExpr ∧ c'.Ok env
-  whnfCore : ∀ d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
-    whnfCoreCached fuel ctx d e c = .ok out c' →
+  whnfCore : ∀ cheap d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
+    whnfCoreCached fuel ctx cheap d e c = .ok out c' →
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     (fvarBoundDeep e.toExpr ≤ d → fvarBoundDeep out.toExpr ≤ d) ∧
     Red env d e.toExpr out.toExpr ∧ c'.Ok env
@@ -3484,12 +3460,12 @@ private structure CoreCachedSound {md : Mode} (env : Env md) (ctx : FinalHEnv md
     a.Wf → b.Wf → a.toExpr.constsResolve env = true → b.toExpr.constsResolve env = true →
     c.Ok env → defeqCached fuel ctx d pi a b c = .ok res c' →
     c'.Ok env ∧ (res = true → DefEq env d a.toExpr b.toExpr)
-  whnfBetaSpine : ∀ d e subsRev args c out c',
+  whnfBetaSpine : ∀ cheap d e subsRev args c out c',
     e.Wf → e.toExpr.constsResolve env = true →
     (∀ s ∈ subsRev, s.Wf ∧ s.toExpr.constsResolve env = true) →
     (∀ a ∈ args, a.Wf ∧ a.toExpr.constsResolve env = true) →
     hAllBVarClosed subsRev = true → c.Ok env →
-    whnfBetaSpineCached fuel ctx d e subsRev args c = .ok out c' →
+    whnfBetaSpineCached fuel ctx cheap d e subsRev args c = .ok out c' →
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     ((fvarBoundDeep e.toExpr ≤ d ∧ (∀ s ∈ subsRev, fvarBoundDeep s.toExpr ≤ d) ∧
       (∀ a ∈ args, fvarBoundDeep a.toExpr ≤ d)) → fvarBoundDeep out.toExpr ≤ d) ∧
@@ -3540,8 +3516,8 @@ private theorem coreCached_zero {md : Mode} (env : Env md) (ctx : FinalHEnv md) 
   structEtaCertWith _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   structEtaCertWith_proj _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   defeqCore _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
-  whnfCoreStep _ _ _ _ _ _ _ _ h := nomatch h
-  whnfCore _ _ _ _ _ _ _ _ h := nomatch h
+  whnfCoreStep _ _ _ _ _ _ _ _ _ h := nomatch h
+  whnfCore _ _ _ _ _ _ _ _ _ h := nomatch h
   inferIO _ _ _ _ _ _ _ _ h := nomatch h
   inferIOStep _ _ _ _ _ _ _ _ h := nomatch h
   structUnitCert _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
@@ -3556,7 +3532,7 @@ private theorem coreCached_zero {md : Mode} (env : Env md) (ctx : FinalHEnv md) 
   etaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   defEqList _ _ _ _ _ _ _ _ _ h := nomatch h
   defeq _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
-  whnfBetaSpine _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
+  whnfBetaSpine _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   inferIOAppSpine _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   inferIOForallTele _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   inferIOLamTele _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
@@ -4890,7 +4866,7 @@ private theorem defeqCoreCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv m
         | .ok (some a₂) c2 =>
           if hExprIsLit a₂ then defeqCoreCached fuel ctx depth true a₂ b' c2
           else
-            match whnfCoreCached fuel ctx depth a₂ c2 with
+            match whnfCoreCached fuel ctx true depth a₂ c2 with
             | .err => .err
             | .ok a₂' c3 => defeqCoreCached fuel ctx depth true a₂' b' c3
         | .ok none c2 =>
@@ -4901,7 +4877,7 @@ private theorem defeqCoreCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv m
           | .ok (some b₂) c3 =>
             if hExprIsLit b₂ then defeqCoreCached fuel ctx depth true a' b₂ c3
             else
-              match whnfCoreCached fuel ctx depth b₂ c3 with
+              match whnfCoreCached fuel ctx true depth b₂ c3 with
               | .err => .err
               | .ok b₂' c4 => defeqCoreCached fuel ctx depth true a' b₂' c4
           | .ok none c3 =>
@@ -4927,14 +4903,14 @@ private theorem defeqCoreCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv m
                   if reducibilityHintLtFO infoB.hint infoA.hint then
                     let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
                     if hExprNeedsWhnfCore ua then
-                      match whnfCoreCached fuel ctx depth ua c4a with
+                      match whnfCoreCached fuel ctx true depth ua c4a with
                       | .err => .err
                       | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
                     else defeqCoreCached fuel ctx depth false ua b' c4a
                   else if reducibilityHintLtFO infoA.hint infoB.hint then
                     let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
                     if hExprNeedsWhnfCore ub then
-                      match whnfCoreCached fuel ctx depth ub c4a with
+                      match whnfCoreCached fuel ctx true depth ub c4a with
                       | .err => .err
                       | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
                     else defeqCoreCached fuel ctx depth false a' ub c4a
@@ -4959,22 +4935,90 @@ private theorem defeqCoreCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv m
                     let (ub, c4b) := hApplyUnfoldInfo infoB b' c4a
                     defeqCached fuel ctx depth false ua ub c4b
                 | none =>
-                  let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
-                  if hExprNeedsWhnfCore ua then
-                    match whnfCoreCached fuel ctx depth ua c4a with
+                  if hHeadIsProj b' then
+                    match whnfCoreCached fuel ctx false depth b' c4 with
                     | .err => .err
-                    | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
-                  else defeqCoreCached fuel ctx depth false ua b' c4a
+                    | .ok b₂ c5 =>
+                      if !hexprEqFO b₂ b' then defeqCoreCached fuel ctx depth true a' b₂ c5
+                      else
+                        let (ua, c5a) := hApplyUnfoldInfo infoA a' c5
+                        if hExprNeedsWhnfCore ua then
+                          match whnfCoreCached fuel ctx true depth ua c5a with
+                          | .err => .err
+                          | .ok a₂' c6 => defeqCoreCached fuel ctx depth false a₂' b' c6
+                        else defeqCoreCached fuel ctx depth false ua b' c5a
+                  else
+                    let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
+                    if hExprNeedsWhnfCore ua then
+                      match whnfCoreCached fuel ctx true depth ua c4a with
+                      | .err => .err
+                      | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
+                    else defeqCoreCached fuel ctx depth false ua b' c4a
               | none =>
                 match hUnfoldInfo ctx b' with
                 | some infoB =>
-                  let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
-                  if hExprNeedsWhnfCore ub then
-                    match whnfCoreCached fuel ctx depth ub c4a with
+                  if hHeadIsProj a' then
+                    match whnfCoreCached fuel ctx false depth a' c4 with
                     | .err => .err
-                    | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
-                  else defeqCoreCached fuel ctx depth false a' ub c4a
-                | none => defeqStuckCached fuel ctx depth a' b' c4) := rfl
+                    | .ok a₂ c5 =>
+                      if !hexprEqFO a₂ a' then defeqCoreCached fuel ctx depth true a₂ b' c5
+                      else
+                        let (ub, c5a) := hApplyUnfoldInfo infoB b' c5
+                        if hExprNeedsWhnfCore ub then
+                          match whnfCoreCached fuel ctx true depth ub c5a with
+                          | .err => .err
+                          | .ok b₂' c6 => defeqCoreCached fuel ctx depth false a' b₂' c6
+                        else defeqCoreCached fuel ctx depth false a' ub c5a
+                  else
+                    let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
+                    if hExprNeedsWhnfCore ub then
+                      match whnfCoreCached fuel ctx true depth ub c4a with
+                      | .err => .err
+                      | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
+                    else defeqCoreCached fuel ctx depth false a' ub c4a
+                | none =>
+                  let hpA := hHeadIsProj a'
+                  let hpB := hHeadIsProj b'
+                  if !hpA && !hpB then
+                    defeqStuckCached fuel ctx depth a' b' c4
+                  else
+                    let projPairRes : CacheBoolRes md :=
+                      if hpA && hpB then
+                        let spA := hCollectAppSpineRev a'
+                        let spB := hCollectAppSpineRev b'
+                        match spA.fn, spB.fn with
+                        | .proj _ _ s₁ i₁ e₁, .proj _ _ s₂ i₂ e₂ =>
+                          if keyEqArr s₁ s₂ && Nat.beq i₁ i₂ &&
+                              Nat.beq spA.argsRev.length spB.argsRev.length then
+                            match defeqCached fuel ctx depth true e₁ e₂ c4 with
+                            | .err => .err
+                            | .ok false c5 => .ok false c5
+                            | .ok true c5 =>
+                              match spA.argsRev with
+                              | [] => .ok true c5
+                              | _ :: _ =>
+                                defEqListCached fuel ctx depth
+                                  (hListRevFast spA.argsRev) (hListRevFast spB.argsRev) c5
+                          else .ok false c4
+                        | _, _ => .ok false c4
+                      else .ok false c4
+                    match projPairRes with
+                    | .err => .err
+                    | .ok true c5 => .ok true c5
+                    | .ok false c5 =>
+                      let fullA : CacheRes md :=
+                        if hpA then whnfCoreCached fuel ctx false depth a' c5 else .ok a' c5
+                      match fullA with
+                      | .err => .err
+                      | .ok a₂ c6 =>
+                        let fullB : CacheRes md :=
+                          if hpB then whnfCoreCached fuel ctx false depth b' c6 else .ok b' c6
+                        match fullB with
+                        | .err => .err
+                        | .ok b₂ c7 =>
+                          if hexprEqFO a₂ a' && hexprEqFO b₂ b' then
+                            defeqStuckCached fuel ctx depth a' b' c7
+                          else defeqCoreCached fuel ctx depth true a₂ b₂ c7) := rfl
 
 private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env)
     (ih : CoreCachedSound env ctx fuel) :
@@ -5037,11 +5081,11 @@ private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF
               obtain ⟨hc', hde⟩ := ih.defeqCore d true a₂ b' c2 res c' ha2W hbW ha2C hbC hc2 h
               exact ⟨hc', fun hr => .redL hredA (hde hr)⟩
             · rw [ite_eq_right hlit] at h
-              cases hwc : whnfCoreCached fuel ctx d a₂ c2 with
+              cases hwc : whnfCoreCached fuel ctx true d a₂ c2 with
               | err => simp only [hwc] at h; exact nomatch h
               | ok a₂' c3 =>
                 simp only [hwc] at h
-                obtain ⟨ha2'W, ha2'C, _, hredA2, hc3⟩ := ih.whnfCore d a₂ c2 a₂' c3 ha2W ha2C hc2 hwc
+                obtain ⟨ha2'W, ha2'C, _, hredA2, hc3⟩ := ih.whnfCore true d a₂ c2 a₂' c3 ha2W ha2C hc2 hwc
                 obtain ⟨hc', hde⟩ := ih.defeqCore d true a₂' b' c3 res c' ha2'W hbW ha2'C hbC hc3 h
                 exact ⟨hc', fun hr => .redL (.trans hredA hredA2) (hde hr)⟩
           · have hc2 : c2.Ok env := by
@@ -5067,11 +5111,11 @@ private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF
                 obtain ⟨hc', hde⟩ := ih.defeqCore d true a' b₂ c3 res c' haW hb2W haC hb2C hc3 h
                 exact ⟨hc', fun hr => .redR hredB (hde hr)⟩
               · rw [ite_eq_right hlit] at h
-                cases hwc : whnfCoreCached fuel ctx d b₂ c3 with
+                cases hwc : whnfCoreCached fuel ctx true d b₂ c3 with
                 | err => simp only [hwc] at h; exact nomatch h
                 | ok b₂' c4 =>
                   simp only [hwc] at h
-                  obtain ⟨hb2'W, hb2'C, _, hredB2, hc4⟩ := ih.whnfCore d b₂ c3 b₂' c4 hb2W hb2C hc3 hwc
+                  obtain ⟨hb2'W, hb2'C, _, hredB2, hc4⟩ := ih.whnfCore true d b₂ c3 b₂' c4 hb2W hb2C hc3 hwc
                   obtain ⟨hc', hde⟩ := ih.defeqCore d true a' b₂' c4 res c' haW hb2'W haC hb2'C hc4 h
                   exact ⟨hc', fun hr => .redR (.trans hredB hredB2) (hde hr)⟩
             · have hc3 : c3.Ok env := by
@@ -5144,7 +5188,7 @@ private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF
                     c0.Ok env → hUnfoldInfo ctx a' = some infoA →
                     hApplyUnfoldInfo infoA a' c0 = (ua, c4a) →
                     (if hExprNeedsWhnfCore ua then
-                      match whnfCoreCached fuel ctx d ua c4a with
+                      match whnfCoreCached fuel ctx true d ua c4a with
                       | .err => .err
                       | .ok a₂' c5 => defeqCoreCached fuel ctx d false a₂' b' c5
                     else defeqCoreCached fuel ctx d false ua b' c4a) = .ok res c' →
@@ -5156,7 +5200,7 @@ private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF
                   · rw [ite_eq_left hnw] at hstep
                     rcases match_cacheRes_eq hstep with ⟨_, hstep⟩ | ⟨a₂', c5, hwc, hL⟩
                     · exact nomatch hstep
-                    · obtain ⟨ha2'W, ha2'C, _, hredA2, hc5⟩ := ih.whnfCore d ua c4a a₂' c5 huaW huaC hc0a hwc
+                    · obtain ⟨ha2'W, ha2'C, _, hredA2, hc5⟩ := ih.whnfCore true d ua c4a a₂' c5 huaW huaC hc0a hwc
                       obtain ⟨hc', hde⟩ := ih.defeqCore d false a₂' b' c5 res c' ha2'W hbW ha2'C hbC hc5 hL
                       exact ⟨hc', fun hr => .redL (.trans (hredA d) hredA2) (hde hr)⟩
                   · rw [ite_eq_right hnw] at hstep
@@ -5166,7 +5210,7 @@ private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF
                     c0.Ok env → hUnfoldInfo ctx b' = some infoB →
                     hApplyUnfoldInfo infoB b' c0 = (ub, c4a) →
                     (if hExprNeedsWhnfCore ub then
-                      match whnfCoreCached fuel ctx d ub c4a with
+                      match whnfCoreCached fuel ctx true d ub c4a with
                       | .err => .err
                       | .ok b₂' c5 => defeqCoreCached fuel ctx d false a' b₂' c5
                     else defeqCoreCached fuel ctx d false a' ub c4a) = .ok res c' →
@@ -5178,7 +5222,7 @@ private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF
                   · rw [ite_eq_left hnw] at hstep
                     rcases match_cacheRes_eq hstep with ⟨_, hstep⟩ | ⟨b₂', c5, hwc, hR⟩
                     · exact nomatch hstep
-                    · obtain ⟨hb2'W, hb2'C, _, hredB2, hc5⟩ := ih.whnfCore d ub c4a b₂' c5 hubW hubC hc0a hwc
+                    · obtain ⟨hb2'W, hb2'C, _, hredB2, hc5⟩ := ih.whnfCore true d ub c4a b₂' c5 hubW hubC hc0a hwc
                       obtain ⟨hc', hde⟩ := ih.defeqCore d false a' b₂' c5 res c' haW hb2'W haC hb2'C hc5 hR
                       exact ⟨hc', fun hr => .redR (.trans (hredB d) hredB2) (hde hr)⟩
                   · rw [ite_eq_right hnw] at hstep
@@ -5269,12 +5313,199 @@ private theorem step_defeqCoreCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF
                               have h2 : defeqCached fuel ctx d false ua ub c4b = .ok res c' := by
                                 rw [hpB] at h1; exact h1
                               exact hunfBoth hc4 huA huB hpA hpB h2
-                  · generalize hpA : hApplyUnfoldInfo infoA a' c4 = pA at h
-                    cases pA with | mk ua c4a => exact hunfL hc4 huA hpA h
+                  · by_cases hpb : hHeadIsProj b' = true
+                    · rw [ite_eq_left hpb] at h
+                      rcases match_cacheRes_eq h with ⟨_, h⟩ | ⟨b₂, c5, hwcB, h⟩
+                      · exact nomatch h
+                      · obtain ⟨hb2W, hb2C, _, hredB, hc5⟩ := ih.whnfCore false d b' c4 b₂ c5 hbW hbC hc4 hwcB
+                        by_cases hchg : (!hexprEqFO b₂ b') = true
+                        · rw [ite_eq_left hchg] at h
+                          obtain ⟨hc', hde⟩ := ih.defeqCore d true a' b₂ c5 res c' haW hb2W haC hb2C hc5 h
+                          exact ⟨hc', fun hr => .redR hredB (hde hr)⟩
+                        · rw [ite_eq_right hchg] at h
+                          generalize hpA : hApplyUnfoldInfo infoA a' c5 = pA at h
+                          cases pA with | mk ua c5a => exact hunfL hc5 huA hpA h
+                    · rw [ite_eq_right hpb] at h
+                      generalize hpA : hApplyUnfoldInfo infoA a' c4 = pA at h
+                      cases pA with | mk ua c4a => exact hunfL hc4 huA hpA h
                 · rcases match_option_eq h with ⟨infoB, huB, h⟩ | ⟨huB, h⟩
-                  · generalize hpB : hApplyUnfoldInfo infoB b' c4 = pB at h
-                    cases pB with | mk ub c4a => exact hunfR hc4 huB hpB h
-                  · exact ih.defeqStuck d a' b' c4 res c' haW hbW haC hbC hc4 h
+                  · by_cases hpa : hHeadIsProj a' = true
+                    · rw [ite_eq_left hpa] at h
+                      rcases match_cacheRes_eq h with ⟨_, h⟩ | ⟨a₂, c5, hwcA, h⟩
+                      · exact nomatch h
+                      · obtain ⟨ha2W, ha2C, _, hredA, hc5⟩ := ih.whnfCore false d a' c4 a₂ c5 haW haC hc4 hwcA
+                        by_cases hchg : (!hexprEqFO a₂ a') = true
+                        · rw [ite_eq_left hchg] at h
+                          obtain ⟨hc', hde⟩ := ih.defeqCore d true a₂ b' c5 res c' ha2W hbW ha2C hbC hc5 h
+                          exact ⟨hc', fun hr => .redL hredA (hde hr)⟩
+                        · rw [ite_eq_right hchg] at h
+                          generalize hpB : hApplyUnfoldInfo infoB b' c5 = pB at h
+                          cases pB with | mk ub c5a => exact hunfR hc5 huB hpB h
+                    · rw [ite_eq_right hpa] at h
+                      generalize hpB : hApplyUnfoldInfo infoB b' c4 = pB at h
+                      cases pB with | mk ub c4a => exact hunfR hc4 huB hpB h
+                  · by_cases hno : (!hHeadIsProj a' && !hHeadIsProj b') = true
+                    · rw [ite_eq_left hno] at h
+                      exact ih.defeqStuck d a' b' c4 res c' haW hbW haC hbC hc4 h
+                    · rw [ite_eq_right hno] at h
+                      rcases match_boolRes_eq h with ⟨_, h⟩ | ⟨c5, hpp, h⟩ | ⟨c5, hpp, h⟩
+                      · exact nomatch h
+                      · cases h
+                        by_cases hboth : (hHeadIsProj a' && hHeadIsProj b') = true
+                        · rw [ite_eq_left hboth] at hpp; dsimp only at hpp
+                          obtain ⟨hspAFnW, hspAAW, hspAFnE, hspAAE⟩ := hCollectAppSpineRev_spec haW
+                          obtain ⟨hspBFnW, hspBAW, hspBFnE, hspBAE⟩ := hCollectAppSpineRev_spec hbW
+                          have hfnAC : (hCollectAppSpineRev a').fn.toExpr.constsResolve env = true :=
+                            hspAFnE ▸ constsResolve_getAppFn haC
+                          have hfnBC : (hCollectAppSpineRev b').fn.toExpr.constsResolve env = true :=
+                            hspBFnE ▸ constsResolve_getAppFn hbC
+                          cases hfnA : (hCollectAppSpineRev a').fn with
+                          | proj _ _ s₁ i₁ e₁ =>
+                            rw [hfnA] at hpp hspAFnW hspAFnE hfnAC
+                            cases hfnB : (hCollectAppSpineRev b').fn with
+                            | proj _ _ s₂ i₂ e₂ =>
+                              rw [hfnB] at hpp hspBFnW hspBFnE hfnBC
+                              dsimp only at hpp
+                              by_cases hcond : (keyEqArr s₁ s₂ && Nat.beq i₁ i₂ &&
+                                  Nat.beq (hCollectAppSpineRev a').argsRev.length
+                                    (hCollectAppSpineRev b').argsRev.length) = true
+                              · rw [ite_eq_left hcond] at hpp
+                                simp only [Bool.and_eq_true] at hcond
+                                have hs : s₁ = s₂ := keyEqArr_sound hcond.1.1; subst hs
+                                have hi : i₁ = i₂ := Nat.eq_of_beq_eq_true hcond.1.2; subst hi
+                                have hlen : (hCollectAppSpineRev a').argsRev.length =
+                                    (hCollectAppSpineRev b').argsRev.length := Nat.eq_of_beq_eq_true hcond.2
+                                have he1C : e₁.toExpr.constsResolve env = true := (Bool.and_eq_true .. |>.mp hfnAC).2
+                                have he2C : e₂.toExpr.constsResolve env = true := (Bool.and_eq_true .. |>.mp hfnBC).2
+                                cases hde1 : defeqCached fuel ctx d true e₁ e₂ c4 with
+                                | err => simp only [hde1] at hpp; exact nomatch hpp
+                                | ok ok1 c5a =>
+                                  simp only [hde1] at hpp
+                                  cases ok1 with
+                                  | false => exact nomatch hpp
+                                  | true =>
+                                    dsimp only at hpp
+                                    obtain ⟨hc5a, hde1S⟩ := ih.defeq d true e₁ e₂ c4 true c5a
+                                      hspAFnW.inv_proj hspBFnW.inv_proj he1C he2C hc4 hde1
+                                    have hfnDe : DefEq env d a'.toExpr.getAppFn b'.toExpr.getAppFn := by
+                                      rw [← hspAFnE, ← hspBFnE]; exact .proj (hde1S rfl)
+                                    cases hargsA : (hCollectAppSpineRev a').argsRev with
+                                    | nil =>
+                                      rw [hargsA] at hpp hlen hspAAE; dsimp only at hpp
+                                      cases hpp
+                                      have hargsB : (hCollectAppSpineRev b').argsRev = [] :=
+                                        List.eq_nil_of_length_eq_zero hlen.symm
+                                      rw [hargsB] at hspBAE
+                                      have hgaA : a'.toExpr.getAppArgs = [] := by
+                                        have := congrArg List.reverse hspAAE; simpa using this.symm
+                                      have hgaB : b'.toExpr.getAppArgs = [] := by
+                                        have := congrArg List.reverse hspBAE; simpa using this.symm
+                                      exact ⟨hc5a, fun _ => .spine hfnDe (by rw [hgaA, hgaB]; exact .nil)⟩
+                                    | cons _ _ =>
+                                      rw [hargsA] at hpp; dsimp only at hpp
+                                      have hAWC : ∀ x ∈ hListRevFast (hCollectAppSpineRev a').argsRev,
+                                          x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx => by
+                                        rw [hListRevFast_eq] at hx
+                                        have hm := List.mem_reverse.mp hx
+                                        exact ⟨hspAAW x hm, constsResolve_getAppArgs haC x.toExpr
+                                          (List.mem_reverse.mp (hspAAE ▸ List.mem_map_of_mem hm))⟩
+                                      have hBWC : ∀ x ∈ hListRevFast (hCollectAppSpineRev b').argsRev,
+                                          x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx => by
+                                        rw [hListRevFast_eq] at hx
+                                        have hm := List.mem_reverse.mp hx
+                                        exact ⟨hspBAW x hm, constsResolve_getAppArgs hbC x.toExpr
+                                          (List.mem_reverse.mp (hspBAE ▸ List.mem_map_of_mem hm))⟩
+                                      rw [← hargsA] at hpp
+                                      obtain ⟨hc', hdlS⟩ := ih.defEqList d _ _ c5a true c' hAWC hBWC hc5a hpp
+                                      have hdl := hdlS rfl
+                                      rw [hListRevFast_eq, hListRevFast_eq, List.map_reverse, List.map_reverse,
+                                        hspAAE, hspBAE, List.reverse_reverse, List.reverse_reverse] at hdl
+                                      exact ⟨hc', fun _ => .spine hfnDe hdl⟩
+                              · rw [ite_eq_right hcond] at hpp; exact nomatch hpp
+                            | _ => rw [hfnB] at hpp; exact nomatch hpp
+                          | _ => rw [hfnA] at hpp; exact nomatch hpp
+                        · rw [ite_eq_right hboth] at hpp; exact nomatch hpp
+                      · have hc5 : c5.Ok env := by
+                          by_cases hboth : (hHeadIsProj a' && hHeadIsProj b') = true
+                          · rw [ite_eq_left hboth] at hpp; dsimp only at hpp
+                            obtain ⟨hspAFnW, hspAAW, hspAFnE, hspAAE⟩ := hCollectAppSpineRev_spec haW
+                            obtain ⟨hspBFnW, hspBAW, hspBFnE, hspBAE⟩ := hCollectAppSpineRev_spec hbW
+                            have hfnAC : (hCollectAppSpineRev a').fn.toExpr.constsResolve env = true :=
+                              hspAFnE ▸ constsResolve_getAppFn haC
+                            have hfnBC : (hCollectAppSpineRev b').fn.toExpr.constsResolve env = true :=
+                              hspBFnE ▸ constsResolve_getAppFn hbC
+                            cases hfnA : (hCollectAppSpineRev a').fn with
+                            | proj _ _ s₁ i₁ e₁ =>
+                              rw [hfnA] at hpp hspAFnW hspAFnE hfnAC
+                              cases hfnB : (hCollectAppSpineRev b').fn with
+                              | proj _ _ s₂ i₂ e₂ =>
+                                rw [hfnB] at hpp hspBFnW hspBFnE hfnBC
+                                dsimp only at hpp
+                                by_cases hcond : (keyEqArr s₁ s₂ && Nat.beq i₁ i₂ &&
+                                    Nat.beq (hCollectAppSpineRev a').argsRev.length
+                                      (hCollectAppSpineRev b').argsRev.length) = true
+                                · rw [ite_eq_left hcond] at hpp
+                                  have he1C : e₁.toExpr.constsResolve env = true := (Bool.and_eq_true .. |>.mp hfnAC).2
+                                  have he2C : e₂.toExpr.constsResolve env = true := (Bool.and_eq_true .. |>.mp hfnBC).2
+                                  cases hde1 : defeqCached fuel ctx d true e₁ e₂ c4 with
+                                  | err => simp only [hde1] at hpp; exact nomatch hpp
+                                  | ok ok1 c5a =>
+                                    simp only [hde1] at hpp
+                                    cases ok1 with
+                                    | false =>
+                                      dsimp only at hpp; cases hpp
+                                      exact (ih.defeq d true e₁ e₂ c4 false c5
+                                        hspAFnW.inv_proj hspBFnW.inv_proj he1C he2C hc4 hde1).1
+                                    | true =>
+                                      dsimp only at hpp
+                                      have hc5a := (ih.defeq d true e₁ e₂ c4 true c5a
+                                        hspAFnW.inv_proj hspBFnW.inv_proj he1C he2C hc4 hde1).1
+                                      cases hargsA : (hCollectAppSpineRev a').argsRev with
+                                      | nil => rw [hargsA] at hpp; exact nomatch hpp
+                                      | cons _ _ =>
+                                        rw [hargsA] at hpp; dsimp only at hpp
+                                        have hAWC : ∀ x ∈ hListRevFast (hCollectAppSpineRev a').argsRev,
+                                            x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx => by
+                                          rw [hListRevFast_eq] at hx
+                                          have hm := List.mem_reverse.mp hx
+                                          exact ⟨hspAAW x hm, constsResolve_getAppArgs haC x.toExpr
+                                            (List.mem_reverse.mp (hspAAE ▸ List.mem_map_of_mem hm))⟩
+                                        have hBWC : ∀ x ∈ hListRevFast (hCollectAppSpineRev b').argsRev,
+                                            x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx => by
+                                          rw [hListRevFast_eq] at hx
+                                          have hm := List.mem_reverse.mp hx
+                                          exact ⟨hspBAW x hm, constsResolve_getAppArgs hbC x.toExpr
+                                            (List.mem_reverse.mp (hspBAE ▸ List.mem_map_of_mem hm))⟩
+                                        rw [← hargsA] at hpp
+                                        exact (ih.defEqList d _ _ c5a false c5 hAWC hBWC hc5a hpp).1
+                                · rw [ite_eq_right hcond] at hpp; cases hpp; exact hc4
+                              | _ => rw [hfnB] at hpp; cases hpp; exact hc4
+                            | _ => rw [hfnA] at hpp; cases hpp; exact hc4
+                          · rw [ite_eq_right hboth] at hpp; cases hpp; exact hc4
+                        rcases match_cacheRes_eq h with ⟨_, h⟩ | ⟨a₂, c6, hfullA, h⟩
+                        · exact nomatch h
+                        · have ⟨ha2W, ha2C, hredA, hc6⟩ : a₂.Wf ∧ a₂.toExpr.constsResolve env = true ∧
+                              Red env d a'.toExpr a₂.toExpr ∧ c6.Ok env := by
+                            by_cases hpa : hHeadIsProj a' = true
+                            · rw [ite_eq_left hpa] at hfullA
+                              obtain ⟨hw, hcr, _, hr, hc6⟩ := ih.whnfCore false d a' c5 a₂ c6 haW haC hc5 hfullA
+                              exact ⟨hw, hcr, hr, hc6⟩
+                            · rw [ite_eq_right hpa] at hfullA; cases hfullA; exact ⟨haW, haC, .refl, hc5⟩
+                          rcases match_cacheRes_eq h with ⟨_, h⟩ | ⟨b₂, c7, hfullB, h⟩
+                          · exact nomatch h
+                          · have ⟨hb2W, hb2C, hredB, hc7⟩ : b₂.Wf ∧ b₂.toExpr.constsResolve env = true ∧
+                                Red env d b'.toExpr b₂.toExpr ∧ c7.Ok env := by
+                              by_cases hpb : hHeadIsProj b' = true
+                              · rw [ite_eq_left hpb] at hfullB
+                                obtain ⟨hw, hcr, _, hr, hc7⟩ := ih.whnfCore false d b' c6 b₂ c7 hbW hbC hc6 hfullB
+                                exact ⟨hw, hcr, hr, hc7⟩
+                              · rw [ite_eq_right hpb] at hfullB; cases hfullB; exact ⟨hbW, hbC, .refl, hc6⟩
+                            by_cases hsame : (hexprEqFO a₂ a' && hexprEqFO b₂ b') = true
+                            · rw [ite_eq_left hsame] at h
+                              exact ih.defeqStuck d a' b' c7 res c' haW hbW haC hbC hc7 h
+                            · rw [ite_eq_right hsame] at h
+                              obtain ⟨hc', hde⟩ := ih.defeqCore d true a₂ b₂ c7 res c' ha2W hb2W ha2C hb2C hc7 h
+                              exact ⟨hc', fun hr => .redL hredA (.redR hredB (hde hr))⟩
 
 private theorem match_boolRes_ok_eq {md : Mode} {x : CacheBoolRes md}
     {fErr : CacheBoolRes md} {fOk : Bool → CheckCache md → CacheBoolRes md} {y : CacheBoolRes md}
@@ -5405,7 +5636,7 @@ private theorem step_defeqCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env
                       Red env effDepth a.toExpr a'.toExpr ∧ c1.Ok env := by
                     by_cases hna : hExprNeedsWhnfCore a = true
                     · rw [ite_eq_left hna] at hstepA
-                      obtain ⟨hw, hcr, _, hred, hc1⟩ := ih.whnfCore effDepth a c a' c1 haW haC hc hstepA
+                      obtain ⟨hw, hcr, _, hred, hc1⟩ := ih.whnfCore true effDepth a c a' c1 haW haC hc hstepA
                       exact ⟨hw, hcr, hred, hc1⟩
                     · rw [ite_eq_right hna] at hstepA; cases hstepA; exact ⟨haW, haC, .refl, hc⟩
                   rcases match_cacheRes_eq hbody with ⟨_, hbody⟩ | ⟨b', c2, hstepB, hbody⟩
@@ -5414,7 +5645,7 @@ private theorem step_defeqCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env
                         Red env effDepth b.toExpr b'.toExpr ∧ c2.Ok env := by
                       by_cases hnb : hExprNeedsWhnfCore b = true
                       · rw [ite_eq_left hnb] at hstepB
-                        obtain ⟨hw, hcr, _, hred, hc2⟩ := ih.whnfCore effDepth b c1 b' c2 hbW hbC hc1 hstepB
+                        obtain ⟨hw, hcr, _, hred, hc2⟩ := ih.whnfCore true effDepth b c1 b' c2 hbW hbC hc1 hstepB
                         exact ⟨hw, hcr, hred, hc2⟩
                       · rw [ite_eq_right hnb] at hstepB; cases hstepB; exact ⟨hbW, hbC, .refl, hc1⟩
                     obtain ⟨hcEnd, hdeE⟩ := ih.defeqCore effDepth pi' a' b' c2 ok0 cEnd ha'W hb'W ha'C hb'C hc2 hbody
@@ -5439,18 +5670,18 @@ private theorem step_defeqCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env
               exact ⟨hcEnd, hdeD⟩
 
 private theorem step_whnfBetaSpineCached (ih : CoreCachedSound env ctx fuel) :
-    ∀ d e subsRev args c out c',
+    ∀ cheap d e subsRev args c out c',
       e.Wf → e.toExpr.constsResolve env = true →
       (∀ s ∈ subsRev, s.Wf ∧ s.toExpr.constsResolve env = true) →
       (∀ a ∈ args, a.Wf ∧ a.toExpr.constsResolve env = true) →
       hAllBVarClosed subsRev = true → c.Ok env →
-      whnfBetaSpineCached (fuel + 1) ctx d e subsRev args c = .ok out c' →
+      whnfBetaSpineCached (fuel + 1) ctx cheap d e subsRev args c = .ok out c' →
       out.Wf ∧ out.toExpr.constsResolve env = true ∧
       ((fvarBoundDeep e.toExpr ≤ d ∧ (∀ s ∈ subsRev, fvarBoundDeep s.toExpr ≤ d) ∧
         (∀ a ∈ args, fvarBoundDeep a.toExpr ≤ d)) → fvarBoundDeep out.toExpr ≤ d) ∧
       Red env d (Expr.mkAppN (e.toExpr.instantiateList (subsRev.map HExpr.toExpr) 0)
         (args.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
-  intro d e subsRev args c out c' heW heC hsubs hargs hcl hc h
+  intro cheap d e subsRev args c out c' heW heC hsubs hargs hcl hc h
   unfold whnfBetaSpineCached at h
   have hsubsW : ∀ s ∈ subsRev, s.Wf := fun s hs => (hsubs s hs).1
   have hcl0 : ∀ s ∈ subsRev, s.toExpr.bvarBound = 0 := (hAllBVarClosed_iff hsubsW).mp hcl
@@ -5473,7 +5704,7 @@ private theorem step_whnfBetaSpineCached (ih : CoreCachedSound env ctx fuel) :
       simp only [List.map_nil, Expr.mkAppN, he'E]; exact .refl
     | none =>
       simp only [hlam] at h
-      obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := ih.whnfCoreStep d _ _ out c' he'W he'C hc0 h
+      obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := ih.whnfCoreStep cheap d _ _ out c' he'W he'C hc0 h
       refine ⟨hoW, hoC, fun ⟨hfve, hfvs, _⟩ => hoFv (he'Fv ⟨hfve, hfvs⟩), ?_, hc'⟩
       simp only [List.map_nil, Expr.mkAppN]; rwa [he'E] at hred
   | cons arg rest =>
@@ -5516,7 +5747,7 @@ private theorem step_whnfBetaSpineCached (ih : CoreCachedSound env ctx fuel) :
         rw [hapE]
         exact constsResolve_mkAppN _ _ he'C (fun x hx => by
           obtain ⟨a, ha0, rfl⟩ := List.mem_map.mp hx; exact (hargs a ha0).2)
-      obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := ih.whnfCoreStep d _ _ out c' hapW hapC hc1 h
+      obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := ih.whnfCoreStep cheap d _ _ out c' hapW hapC hc1 h
       refine ⟨hoW, hoC, fun ⟨hfve, hfvs, hfva⟩ => hoFv ?_, ?_, hc'⟩
       · rw [hapE, he'E]
         exact fvarBoundDeep_mkAppN_le _ _
@@ -5551,7 +5782,7 @@ private theorem step_whnfBetaSpineCached (ih : CoreCachedSound env ctx fuel) :
         by_cases hnev : p.bmeta.pw.isNever = true
         · simp only [hnev, ↓reduceIte] at h
           obtain ⟨hoW, hoC, hoFv, hnext, hc'⟩ :=
-            ih.whnfBetaSpine d p.body (arg :: subsRev) rest c out c' hpBodyW hpBodyC hsubs' hrest hcl' hc h
+            ih.whnfBetaSpine cheap d p.body (arg :: subsRev) rest c out c' hpBodyW hpBodyC hsubs' hrest hcl' hc h
           refine ⟨hoW, hoC, fun ⟨hfve, hfvs, hfva⟩ => hoFv (@hfvStep hfve hfvs hfva), ?_, hc'⟩
           simp only [List.map_cons] at hnext ⊢
           rw [Expr.instantiateList_cons] at hnext
@@ -5576,7 +5807,7 @@ private theorem step_whnfBetaSpineCached (ih : CoreCachedSound env ctx fuel) :
               | false => exact hfallback c2 hc2 h
               | true =>
                 obtain ⟨hoW, hoC, hoFv, hnext, hc'⟩ :=
-                  ih.whnfBetaSpine d p.body (arg :: subsRev) rest c2 out c' hpBodyW hpBodyC hsubs' hrest hcl' hc2 h
+                  ih.whnfBetaSpine cheap d p.body (arg :: subsRev) rest c2 out c' hpBodyW hpBodyC hsubs' hrest hcl' hc2 h
                 refine ⟨hoW, hoC, fun ⟨hfve, hfvs, hfva⟩ => hoFv (@hfvStep hfve hfvs hfva), ?_, hc'⟩
                 simp only [List.map_cons] at hnext ⊢
                 rw [Expr.instantiateList_cons] at hnext
@@ -8106,7 +8337,7 @@ private theorem match_optRes_ns_res_eq {md : Mode} {x : CacheOptRes md}
     | some e => exact Or.inr (Or.inr ⟨e, c, rfl, h⟩)
 
 private theorem step_whnfCore_beta (ih : CoreCachedSound env ctx fuel)
-    {d : Nat} {e lamFn : HExpr md} {bArgs : List (HExpr md)} {c0 : CheckCache md}
+    {cheap : Bool} {d : Nat} {e lamFn : HExpr md} {bArgs : List (HExpr md)} {c0 : CheckCache md}
     {out : HExpr md} {c' : CheckCache md}
     (hlamW : lamFn.Wf) (hlamC : lamFn.toExpr.constsResolve env = true)
     (hargsWC : ∀ a ∈ bArgs, a.Wf ∧ a.toExpr.constsResolve env = true)
@@ -8118,17 +8349,17 @@ private theorem step_whnfCore_beta (ih : CoreCachedSound env ctx fuel)
             | [] =>
               let ⟨e', c1⟩ := c0.instListClosedC bp.expr bp.subsRev 0
               if hExprIsLam e' then .ok e' c1
-              else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx d e' c1
+              else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap d e' c1
               else .ok e' c1
             | _ :: _ =>
               if hExprIsLam bp.expr then
-                whnfBetaSpineCached fuel ctx d bp.expr bp.subsRev bp.rest c0
+                whnfBetaSpineCached fuel ctx cheap d bp.expr bp.subsRev bp.rest c0
               else
                 let ⟨h', c1⟩ := c0.instListClosedC bp.expr bp.subsRev 0
                 let ⟨e', c2⟩ := c1.mkAppNC h' bp.rest
-                if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx d e' c2
+                if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap d e' c2
                 else .ok e' c2
-          else whnfBetaSpineCached fuel ctx d lamFn [] bArgs c0) = .ok out c') :
+          else whnfBetaSpineCached fuel ctx cheap d lamFn [] bArgs c0) = .ok out c') :
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     ((fvarBoundDeep lamFn.toExpr ≤ d ∧ ∀ a ∈ bArgs, fvarBoundDeep a.toExpr ≤ d) → fvarBoundDeep out.toExpr ≤ d) ∧
     Red env d (Expr.mkAppN lamFn.toExpr (bArgs.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
@@ -8166,14 +8397,14 @@ private theorem step_whnfCore_beta (ih : CoreCachedSound env ctx fuel)
       · rw [ite_eq_right hlam] at h
         by_cases hnw : hExprNeedsWhnfCore e' = true
         · rw [ite_eq_left hnw] at h
-          obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep d e' c1 out c' he'W he'C hc1 h
+          obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep cheap d e' c1 out c' he'W he'C hc1 h
           exact ⟨hoW, hoC, fun hf => hoFv (he'Fv hf), .trans hred1 hred2, hc'⟩
         · rw [ite_eq_right hnw] at h; cases h; exact ⟨he'W, he'C, he'Fv, hred1, hc1⟩
     · by_cases hlam : hExprIsLam (hPeelBetaNever lamFn [] bArgs).expr = true
       · rw [ite_eq_left hlam] at h
         have hsubsCl : hAllBVarClosed (hPeelBetaNever lamFn [] bArgs).subsRev = true :=
           (hAllBVarClosed_iff (fun s hs => (hbpSubW s hs).1)).mpr (fun s hs => (hbpSubW s hs).2)
-        obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfBetaSpine d _ _ _ c0 out c' hbpW hbpC
+        obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfBetaSpine cheap d _ _ _ c0 out c' hbpW hbpC
           (fun s hs => ⟨(hbpSubW s hs).1, hbpSubC s hs⟩)
           (fun a ha => ⟨(hbpRestW a ha).1, hbpRestC a ha⟩) hsubsCl hc0 h
         refine ⟨hoW, hoC, fun ⟨hfvl, hfva⟩ => ?_, .trans hbpRed hred2, hc'⟩
@@ -8207,17 +8438,17 @@ private theorem step_whnfCore_beta (ih : CoreCachedSound env ctx fuel)
           rw [he'E, hh'E]; exact hbpRed
         by_cases hnw : hExprNeedsWhnfCore e' = true
         · rw [ite_eq_left hnw] at h
-          obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep d e' c2 out c' he'W he'C hc2 h
+          obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep cheap d e' c2 out c' he'W he'C hc2 h
           exact ⟨hoW, hoC, fun hf => hoFv (he'Fv hf), .trans hred1 hred2, hc'⟩
         · rw [ite_eq_right hnw] at h; cases h; exact ⟨he'W, he'C, he'Fv, hred1, hc2⟩
   · rw [ite_eq_right hbb] at h
-    obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := ih.whnfBetaSpine d lamFn [] bArgs c0 out c'
+    obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := ih.whnfBetaSpine cheap d lamFn [] bArgs c0 out c'
       hlamW hlamC (fun _ hx => False.elim (List.not_mem_nil hx)) hargsWC rfl hc0 h
     rw [List.map_nil, Expr.instantiateList_nil] at hred
     exact ⟨hoW, hoC, fun ⟨hfvl, hfva⟩ => hoFv ⟨hfvl, (fun _ hx => False.elim (List.not_mem_nil hx)), hfva⟩, hred, hc'⟩
 
 private theorem step_whnfCore_iota (hfa : FinalHEnvAgree env ctx) (ih : CoreCachedSound env ctx fuel)
-    {d : Nat} {n : Key md} {us : List Level} {cArgsRev : List (HExpr md)} {c0 : CheckCache md}
+    {cheap : Bool} {d : Nat} {n : Key md} {us : List Level} {cArgsRev : List (HExpr md)} {c0 : CheckCache md}
     {r out : HExpr md} {c1 c' : CheckCache md} {hd : HIotaRecHead md}
     (hn : (env.find? n).isSome = true)
     (hargsWC : ∀ a ∈ cArgsRev, a.Wf ∧ a.toExpr.constsResolve env = true)
@@ -8226,10 +8457,10 @@ private theorem step_whnfCore_iota (hfa : FinalHEnvAgree env ctx) (ih : CoreCach
     (hiota : iotaRecCached fuel ctx d hd c0 = .ok (some r) c1)
     (h : (let need := hd.majorIdx + 1
           if Nat.beq cArgsRev.length need then
-            if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx d r c1 else .ok r c1
+            if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap d r c1 else .ok r c1
           else
             let ⟨e', c2⟩ := c1.mkAppNC r ((hListRevFast cArgsRev).drop need)
-            whnfCoreStepCached fuel ctx d e' c2) = .ok out c') :
+            whnfCoreStepCached fuel ctx cheap d e' c2) = .ok out c') :
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     ((∀ a ∈ cArgsRev, fvarBoundDeep a.toExpr ≤ d) → fvarBoundDeep out.toExpr ≤ d) ∧
     Red env d (Expr.mkAppN (.const n us) (cArgsRev.reverse.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
@@ -8247,7 +8478,7 @@ private theorem step_whnfCore_iota (hfa : FinalHEnvAgree env ctx) (ih : CoreCach
     rw [List.take_of_length_le (Nat.le_of_eq heqLen)] at hred0
     by_cases hnw : hExprNeedsWhnfCore r = true
     · rw [ite_eq_left hnw] at h
-      obtain ⟨hoW, hoC, hoFv, hred1, hc'⟩ := ih.whnfCoreStep d r c1 out c' hrW hrC hc1 h
+      obtain ⟨hoW, hoC, hoFv, hred1, hc'⟩ := ih.whnfCoreStep cheap d r c1 out c' hrW hrC hc1 h
       exact ⟨hoW, hoC, fun hf => hoFv (hrFv hf), .trans hred0 hred1, hc'⟩
     · rw [ite_eq_right hnw] at h; cases h; exact ⟨hrW, hrC, hrFv, hred0, hc1⟩
   · rw [ite_eq_right hlen] at h
@@ -8274,16 +8505,16 @@ private theorem step_whnfCore_iota (hfa : FinalHEnvAgree env ctx) (ih : CoreCach
       have hr1 := red_mkAppN_fn hred0 ((cArgsRev.reverse.drop (hd.majorIdx + 1)).map HExpr.toExpr)
       rw [mkAppN_append_eq', ← List.map_append, List.take_append_drop] at hr1
       rw [he'E, hListRevFast_eq]; exact hr1
-    obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep d e' c2 out c' he'W he'C hc2 h
+    obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep cheap d e' c2 out c' he'W he'C hc2 h
     exact ⟨hoW, hoC, fun hf => hoFv (he'Fv hf), .trans hred1 hred2, hc'⟩
 
 private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : FinalHEnv md)
-    (depth : Nat) (hh mm : UInt64) (f a : HExpr md) (cache : CheckCache md) :
-    whnfCoreStepCached (fuel + 1) ctx depth (.app hh mm f a) cache =
+    (cheap : Bool) (depth : Nat) (hh mm : UInt64) (f a : HExpr md) (cache : CheckCache md) :
+    whnfCoreStepCached (fuel + 1) ctx cheap depth (.app hh mm f a) cache =
     (let e : HExpr md := .app hh mm f a
     let k := HExpr.clampDepth depth e
     if Nat.blt k depth then
-      match whnfCoreStepCached fuel ctx k e cache with
+      match whnfCoreStepCached fuel ctx cheap k e cache with
       | .ok out c1 => if HExpr.fvarBoundLe k out then .ok out c1 else .err
       | .err => .err
     else
@@ -8297,17 +8528,17 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
           | [] =>
             let ⟨e', c1⟩ := cache.instListClosedC bp.expr bp.subsRev 0
             if hExprIsLam e' then .ok e' c1
-            else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c1
+            else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c1
             else .ok e' c1
           | _ :: _ =>
             if hExprIsLam bp.expr then
-              whnfBetaSpineCached fuel ctx depth bp.expr bp.subsRev bp.rest cache
+              whnfBetaSpineCached fuel ctx cheap depth bp.expr bp.subsRev bp.rest cache
             else
               let ⟨h', c1⟩ := cache.instListClosedC bp.expr bp.subsRev 0
               let ⟨e', c2⟩ := c1.mkAppNC h' bp.rest
-              if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c2
+              if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c2
               else .ok e' c2
-        else whnfBetaSpineCached fuel ctx depth sp.fn [] args cache
+        else whnfBetaSpineCached fuel ctx cheap depth sp.fn [] args cache
       | .const _ _ n us =>
         match hRecHead ctx n us sp.argsRev with
         | none => .ok e cache
@@ -8318,12 +8549,12 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
           | .ok (some r) c1 =>
             let need := h.majorIdx + 1
             if Nat.beq sp.argsRev.length need then
-              if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx depth r c1 else .ok r c1
+              if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap depth r c1 else .ok r c1
             else
               let ⟨e', c2⟩ := c1.mkAppNC r ((hListRevFast sp.argsRev).drop need)
-              whnfCoreStepCached fuel ctx depth e' c2
+              whnfCoreStepCached fuel ctx cheap depth e' c2
       | .proj _ _ _ _ _ =>
-        match whnfCoreCached fuel ctx depth sp.fn cache with
+        match whnfCoreCached fuel ctx cheap depth sp.fn cache with
         | .err => .err
         | .ok fn' c1 =>
           match hClassifyProjHead fn' sp.argsRev with
@@ -8334,17 +8565,17 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
               | [] =>
                 let ⟨e', c2⟩ := c1.instListClosedC bp.expr bp.subsRev 0
                 if hExprIsLam e' then .ok e' c2
-                else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c2
+                else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c2
                 else .ok e' c2
               | _ :: _ =>
                 if hExprIsLam bp.expr then
-                  whnfBetaSpineCached fuel ctx depth bp.expr bp.subsRev bp.rest c1
+                  whnfBetaSpineCached fuel ctx cheap depth bp.expr bp.subsRev bp.rest c1
                 else
                   let ⟨h', c2⟩ := c1.instListClosedC bp.expr bp.subsRev 0
                   let ⟨e', c3⟩ := c2.mkAppNC h' bp.rest
-                  if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx depth e' c3
+                  if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c3
                   else .ok e' c3
-            else whnfBetaSpineCached fuel ctx depth lamFn [] bArgs c1
+            else whnfBetaSpineCached fuel ctx cheap depth lamFn [] bArgs c1
           | .constSpine n us cArgsRev =>
             match hRecHead ctx n us cArgsRev with
             | none =>
@@ -8359,10 +8590,10 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
               | .ok (some r) c2 =>
                 let need := h.majorIdx + 1
                 if Nat.beq cArgsRev.length need then
-                  if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx depth r c2 else .ok r c2
+                  if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap depth r c2 else .ok r c2
                 else
                   let ⟨e', c3⟩ := c2.mkAppNC r ((hListRevFast cArgsRev).drop need)
-                  whnfCoreStepCached fuel ctx depth e' c3
+                  whnfCoreStepCached fuel ctx cheap depth e' c3
           | .stuck =>
             let ⟨e', c2⟩ := c1.mkAppNC fn' (hListRevFast sp.argsRev)
             .ok e' c2
@@ -8371,26 +8602,31 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
       | .letE _ _ _ _ _ _ | .bvar _ _ _ => .err) := rfl
 
 private theorem whnfCoreStepCached_succ_proj {md : Mode} (fuel : Nat) (ctx : FinalHEnv md)
-    (depth : Nat) (hh mm : UInt64) (sn : Key md) (i : Nat) (pe : HExpr md) (cache : CheckCache md) :
-    whnfCoreStepCached (fuel + 1) ctx depth (.proj hh mm sn i pe) cache =
+    (cheap : Bool) (depth : Nat) (hh mm : UInt64) (sn : Key md) (i : Nat) (pe : HExpr md) (cache : CheckCache md) :
+    whnfCoreStepCached (fuel + 1) ctx cheap depth (.proj hh mm sn i pe) cache =
     (let e : HExpr md := .proj hh mm sn i pe
     let k := HExpr.clampDepth depth e
     if Nat.blt k depth then
-      match whnfCoreStepCached fuel ctx k e cache with
+      match whnfCoreStepCached fuel ctx cheap k e cache with
       | .ok out c1 => if HExpr.fvarBoundLe k out then .ok out c1 else .err
       | .err => .err
     else
-      match whnfCached fuel ctx depth pe cache with
+      let scrutStep : CacheRes md :=
+        if cheap then whnfCoreCached fuel ctx true depth pe cache
+        else whnfCached fuel ctx depth pe cache
+      match scrutStep with
       | .err => .err
       | .ok e₀ c1 =>
         let litStep : CacheRes md :=
-          match hExprAsStrLit? e₀ with
-          | some s =>
-            let (st, c1a) := hStrLitWhnfStep ctx s c1
-            match st with
-            | .cont eStr' => whnfCached fuel ctx depth eStr' c1a
-            | .done eStr => .ok eStr c1a
-          | none => .ok e₀ c1
+          if cheap then .ok e₀ c1
+          else
+            match hExprAsStrLit? e₀ with
+            | some s =>
+              let (st, c1a) := hStrLitWhnfStep ctx s c1
+              match st with
+              | .cont eStr' => whnfCached fuel ctx depth eStr' c1a
+              | .done eStr => .ok eStr c1a
+            | none => .ok e₀ c1
         match litStep with
         | .err => .err
         | .ok e' c2 =>
@@ -8419,7 +8655,7 @@ private theorem whnfCoreStepCached_succ_proj {md : Mode} (fuel : Nat) (ctx : Fin
                   | .err => .err
                   | .ok true c3 =>
                     let projOut := sp.argsRev.getD (entry.numFields - 1 - i) HExpr.dummy
-                    if hExprNeedsWhnfCore projOut then whnfCoreStepCached fuel ctx depth projOut c3
+                    if hExprNeedsWhnfCore projOut then whnfCoreStepCached fuel ctx cheap depth projOut c3
                     else .ok projOut c3
                   | .ok false c3 => .ok e c3
                 | _ => .ok e c2
@@ -8427,12 +8663,12 @@ private theorem whnfCoreStepCached_succ_proj {md : Mode} (fuel : Nat) (ctx : Fin
 
 private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env)
     (ih : CoreCachedSound env ctx fuel) :
-    ∀ d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
-      whnfCoreStepCached (fuel + 1) ctx d e c = .ok out c' →
+    ∀ cheap d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
+      whnfCoreStepCached (fuel + 1) ctx cheap d e c = .ok out c' →
       out.Wf ∧ out.toExpr.constsResolve env = true ∧
       (fvarBoundDeep e.toExpr ≤ d → fvarBoundDeep out.toExpr ≤ d) ∧
       Red env d e.toExpr out.toExpr ∧ c'.Ok env := by
-  intro d e c out c' heW heC hc h
+  intro cheap d e c out c' heW heC hc h
   have hSC := StoreClosed.of_envWF hwf
   cases e with
   | sort _ _ _ | fvar _ _ _ _ | forallE _ _ _ _ _ | lam _ _ _ _ _ | const _ _ _ _ | lit _ _ _ =>
@@ -8445,7 +8681,7 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
     · rw [ite_eq_left hlt] at h
       obtain ⟨hkLe, hkEq⟩ := clampDepth_lt_spec heW hlt
       rcases match_cacheRes_ok_err_eq h with ⟨out0, c1, hrec, h⟩ | ⟨_, h⟩
-      · obtain ⟨hoW, hoC, _, hredK, hc1⟩ := ih.whnfCoreStep _ e0 c out0 c1 heW heC hc hrec
+      · obtain ⟨hoW, hoC, _, hredK, hc1⟩ := ih.whnfCoreStep cheap _ e0 c out0 c1 heW heC hc hrec
         by_cases hfv : HExpr.fvarBoundLe (HExpr.clampDepth d e0) out0 = true
         · rw [ite_eq_left hfv] at h; cases h
           have hfvOutK : fvarBoundDeep out.toExpr ≤ HExpr.clampDepth d e0 := (hoW.fvarBoundLe_iff _).mp hfv
@@ -8513,7 +8749,7 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
         · have hfnW0 : (HExpr.proj hp mp snP iP peP).Wf := hfn ▸ hspFnW
           have hfnC0 : (HExpr.proj hp mp snP iP peP).toExpr.constsResolve env = true := hfn ▸ hspFnC
           rw [hfn] at hwc
-          obtain ⟨hfn'W, hfn'C, hfn'Fv, hredFn0, hc1⟩ := ih.whnfCore d _ c fn' c1 hfnW0 hfnC0 hc hwc
+          obtain ⟨hfn'W, hfn'C, hfn'Fv, hredFn0, hc1⟩ := ih.whnfCore cheap d _ c fn' c1 hfnW0 hfnC0 hc hwc
           have hredFn : Red env d e0.toExpr
               (Expr.mkAppN fn'.toExpr ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr)) := by
             have hr := red_mkAppN_fn hredFn0 ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr)
@@ -8604,7 +8840,7 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
     · rw [ite_eq_left hlt] at h
       obtain ⟨hkLe, hkEq⟩ := clampDepth_lt_spec heW hlt
       rcases match_cacheRes_ok_err_eq h with ⟨out0, c1, hrec, h⟩ | ⟨_, h⟩
-      · obtain ⟨hoW, hoC, _, hredK, hc1⟩ := ih.whnfCoreStep _ e0 c out0 c1 heW heC hc hrec
+      · obtain ⟨hoW, hoC, _, hredK, hc1⟩ := ih.whnfCoreStep cheap _ e0 c out0 c1 heW heC hc hrec
         by_cases hfv : HExpr.fvarBoundLe (HExpr.clampDepth d e0) out0 = true
         · rw [ite_eq_left hfv] at h; cases h
           have hfvOutK : fvarBoundDeep out.toExpr ≤ HExpr.clampDepth d e0 := (hoW.fvarBoundLe_iff _).mp hfv
@@ -8619,7 +8855,16 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
       have hpeW : pe.Wf := heW.inv_proj
       rcases match_cacheRes_res_eq h with ⟨_, h⟩ | ⟨e₀, c1, hwpe, h⟩
       · exact nomatch h
-      · obtain ⟨he0W, he0C, he0Fv, hredPe, hc1⟩ := ih.whnf d pe c e₀ c1 hpeW hpeC hc hwpe
+      · have ⟨he0W, he0C, he0Fv, hredPe, hc1⟩ : e₀.Wf ∧ e₀.toExpr.constsResolve env = true ∧
+            (fvarBoundDeep pe.toExpr ≤ d → fvarBoundDeep e₀.toExpr ≤ d) ∧
+            Red env d pe.toExpr e₀.toExpr ∧ c1.Ok env := by
+          cases cheap with
+          | true =>
+            simp only [↓reduceIte] at hwpe
+            exact ih.whnfCore true d pe c e₀ c1 hpeW hpeC hc hwpe
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hwpe
+            exact ih.whnf d pe c e₀ c1 hpeW hpeC hc hwpe
         have hfbOk : ∀ {cEnd : CheckCache md}, cEnd.Ok env →
             (HExpr.proj hh mm sn i pe).Wf ∧
             (HExpr.proj hh mm sn i pe).toExpr.constsResolve env = true ∧
@@ -8631,24 +8876,30 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
         · have ⟨he'W, he'C, he'Fv, hredLit, hc2⟩ : e'.Wf ∧ e'.toExpr.constsResolve env = true ∧
               (fvarBoundDeep e₀.toExpr ≤ d → fvarBoundDeep e'.toExpr ≤ d) ∧
               Red env d e₀.toExpr e'.toExpr ∧ c2.Ok env := by
-            cases hs : hExprAsStrLit? e₀ with
-            | none => rw [hs] at hlit; dsimp only at hlit; cases hlit; exact ⟨he0W, he0C, fun hf => hf, .refl, hc1⟩
-            | some s =>
-              rw [hs] at hlit; dsimp only at hlit
-              have he0E : e₀.toExpr = .lit (.strVal s) := hExprAsStrLit?_eq_some hs
-              obtain ⟨hc1a, hstS⟩ := hStrLitWhnfStep_spec hfa hwf (d := d) s hc1 (he0E ▸ he0C)
-              have hstFv := fvarBoundDeep_hStrLitWhnfStep hfa hwf s hc1
-              cases hst : hStrLitWhnfStep ctx s c1 with
-              | mk st c1a =>
-                rw [hst] at hc1a hstS hstFv hlit; dsimp only at hlit
-                cases st with
-                | done eStr =>
-                  cases hlit
-                  exact ⟨hstS.1, hstS.2.1, fun _ => Nat.le_trans hstFv (Nat.zero_le d), he0E ▸ hstS.2.2, hc1a⟩
-                | cont eStr' =>
-                  obtain ⟨hw, hcr, hfvW, hredW, hc2b⟩ := ih.whnf d eStr' c1a e' c2 hstS.1 hstS.2.1 hc1a hlit
-                  exact ⟨hw, hcr, fun _ => hfvW (Nat.le_trans hstFv (Nat.zero_le d)),
-                    .trans (he0E ▸ hstS.2.2) hredW, hc2b⟩
+            cases cheap with
+            | true =>
+              simp only [↓reduceIte] at hlit; cases hlit
+              exact ⟨he0W, he0C, fun hf => hf, .refl, hc1⟩
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at hlit
+              cases hs : hExprAsStrLit? e₀ with
+              | none => rw [hs] at hlit; dsimp only at hlit; cases hlit; exact ⟨he0W, he0C, fun hf => hf, .refl, hc1⟩
+              | some s =>
+                rw [hs] at hlit; dsimp only at hlit
+                have he0E : e₀.toExpr = .lit (.strVal s) := hExprAsStrLit?_eq_some hs
+                obtain ⟨hc1a, hstS⟩ := hStrLitWhnfStep_spec hfa hwf (d := d) s hc1 (he0E ▸ he0C)
+                have hstFv := fvarBoundDeep_hStrLitWhnfStep hfa hwf s hc1
+                cases hst : hStrLitWhnfStep ctx s c1 with
+                | mk st c1a =>
+                  rw [hst] at hc1a hstS hstFv hlit; dsimp only at hlit
+                  cases st with
+                  | done eStr =>
+                    cases hlit
+                    exact ⟨hstS.1, hstS.2.1, fun _ => Nat.le_trans hstFv (Nat.zero_le d), he0E ▸ hstS.2.2, hc1a⟩
+                  | cont eStr' =>
+                    obtain ⟨hw, hcr, hfvW, hredW, hc2b⟩ := ih.whnf d eStr' c1a e' c2 hstS.1 hstS.2.1 hc1a hlit
+                    exact ⟨hw, hcr, fun _ => hfvW (Nat.le_trans hstFv (Nat.zero_le d)),
+                      .trans (he0E ▸ hstS.2.2) hredW, hc2b⟩
           rcases match_optProj_res_eq h with ⟨_, h⟩ | ⟨entry, hfp, h⟩
           · cases h; exact hfbOk hc2
           · obtain ⟨hspFnW, hspAW, hspFnE, hspAE⟩ := hCollectAppSpineRev_spec he'W
@@ -8748,7 +8999,7 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
                           (.proj hfpE hfnEq hilt halenE hulen hfire hfcCtor hcerts)
                       by_cases hnw : hExprNeedsWhnfCore ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy) = true
                       · rw [ite_eq_left hnw] at h
-                        obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep d _ c3 out c' hpW hpC hc3 h
+                        obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep cheap d _ c3 out c' hpW hpC hc3 h
                         exact ⟨hoW, hoC, fun hf => hoFv (hpFv hf), .trans hredProj hred2, hc'⟩
                       · rw [ite_eq_right hnw] at h; cases h; exact ⟨hpW, hpC, hpFv, hredProj, hc3⟩
                     · have hc3 : c3.Ok env := by
@@ -8773,8 +9024,8 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
               · rw [ite_eq_right hcond] at h; cases h; exact hfbOk hc2
 
 private theorem whnfCoreCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv md)
-    (depth : Nat) (e : HExpr md) (cache : CheckCache md) :
-    whnfCoreCached (fuel + 1) ctx depth e cache =
+    (cheap : Bool) (depth : Nat) (e : HExpr md) (cache : CheckCache md) :
+    whnfCoreCached (fuel + 1) ctx cheap depth e cache =
     (match e with
     | .sort _ _ _ | .fvar _ _ _ _ | .forallE _ _ _ _ _ | .lam _ _ _ _ _
     | .const _ _ _ _ | .lit _ _ _ => .ok e cache
@@ -8790,60 +9041,61 @@ private theorem whnfCoreCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv md
         | _ => false
       if !canStep then .ok e cache
       else
+        let effCheap := cheap && hHeadIsProj e
         let k := HExpr.fvarBound e
         if Nat.ble k depth then
           match cache.whnfCoreC.get? e with
           | some hit => .ok hit cache
           | none =>
-            match whnfCoreStepCached fuel ctx k e cache with
+            match whnfCoreStepCached fuel ctx effCheap k e cache with
             | .err => .err
             | .ok out c1 =>
               if HExpr.fvarBoundLe k out then
-                if hexprEqFO e out then .ok out c1
+                if effCheap || hexprEqFO e out then .ok out c1
                 else .ok out (c1.setWhnfCore e out)
               else .err
-        else whnfCoreStepCached fuel ctx depth e cache
+        else whnfCoreStepCached fuel ctx effCheap depth e cache
     | .proj _ _ _ _ _ =>
       let k := HExpr.fvarBound e
       if Nat.ble k depth then
         match cache.whnfCoreC.get? e with
         | some hit => .ok hit cache
         | none =>
-          match whnfCoreStepCached fuel ctx k e cache with
+          match whnfCoreStepCached fuel ctx cheap k e cache with
           | .err => .err
           | .ok out c1 =>
             if HExpr.fvarBoundLe k out then
-              if hexprEqFO e out then .ok out c1
+              if cheap || hexprEqFO e out then .ok out c1
               else .ok out (c1.setWhnfCore e out)
             else .err
-      else whnfCoreStepCached fuel ctx depth e cache) := rfl
+      else whnfCoreStepCached fuel ctx cheap depth e cache) := rfl
 
 private theorem step_whnfCoreCached (hwf : EnvWF env) (ih : CoreCachedSound env ctx fuel) :
-    ∀ d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
-      whnfCoreCached (fuel + 1) ctx d e c = .ok out c' →
+    ∀ cheap d e c out c', e.Wf → e.toExpr.constsResolve env = true → c.Ok env →
+      whnfCoreCached (fuel + 1) ctx cheap d e c = .ok out c' →
       out.Wf ∧ out.toExpr.constsResolve env = true ∧
       (fvarBoundDeep e.toExpr ≤ d → fvarBoundDeep out.toExpr ≤ d) ∧
       Red env d e.toExpr out.toExpr ∧ c'.Ok env := by
-  intro d e c out c' heW heC hc h
+  intro cheap d e c out c' heW heC hc h
   rw [whnfCoreCached_succ] at h
   have hSC := StoreClosed.of_envWF hwf
-  have hcacheBody : ∀ (e0 : HExpr md), e0.Wf → e0.toExpr.constsResolve env = true →
+  have hcacheBody : ∀ (effCheap : Bool) (e0 : HExpr md), e0.Wf → e0.toExpr.constsResolve env = true →
       (if Nat.ble (HExpr.fvarBound e0) d then
         match c.whnfCoreC.get? e0 with
         | some hit => .ok hit c
         | none =>
-          match whnfCoreStepCached fuel ctx (HExpr.fvarBound e0) e0 c with
+          match whnfCoreStepCached fuel ctx effCheap (HExpr.fvarBound e0) e0 c with
           | .err => .err
           | .ok out0 c1 =>
             if HExpr.fvarBoundLe (HExpr.fvarBound e0) out0 then
-              if hexprEqFO e0 out0 then .ok out0 c1
+              if effCheap || hexprEqFO e0 out0 then .ok out0 c1
               else .ok out0 (c1.setWhnfCore e0 out0)
             else .err
-       else whnfCoreStepCached fuel ctx d e0 c) = .ok out c' →
+       else whnfCoreStepCached fuel ctx effCheap d e0 c) = .ok out c' →
       out.Wf ∧ out.toExpr.constsResolve env = true ∧
       (fvarBoundDeep e0.toExpr ≤ d → fvarBoundDeep out.toExpr ≤ d) ∧
       Red env d e0.toExpr out.toExpr ∧ c'.Ok env := by
-    intro e0 he0W he0C h0
+    intro effCheap e0 he0W he0C h0
     by_cases hble : Nat.ble (HExpr.fvarBound e0) d = true
     · rw [ite_eq_left hble] at h0
       have hfvLe : fvarBoundDeep e0.toExpr ≤ d := he0W.fvarBound_eq ▸ Nat.le_of_ble_eq_true hble
@@ -8854,7 +9106,7 @@ private theorem step_whnfCoreCached (hwf : EnvWF env) (ih : CoreCachedSound env 
           Red.lift_fvarBound hSC hfvLe (Nat.le_refl _) hfvHit hred0, hc⟩
       · rcases match_cacheRes_res_eq h0 with ⟨_, h0⟩ | ⟨out0, c1, hst, h0⟩
         · exact nomatch h0
-        · obtain ⟨hoW, hoC, _, hredK, hc1⟩ := ih.whnfCoreStep (HExpr.fvarBound e0) e0 c out0 c1 he0W he0C hc hst
+        · obtain ⟨hoW, hoC, _, hredK, hc1⟩ := ih.whnfCoreStep effCheap (HExpr.fvarBound e0) e0 c out0 c1 he0W he0C hc hst
           by_cases hleO : HExpr.fvarBoundLe (HExpr.fvarBound e0) out0 = true
           · rw [ite_eq_left hleO] at h0
             have hfvOut : fvarBoundDeep out0.toExpr ≤ fvarBoundDeep e0.toExpr :=
@@ -8863,15 +9115,15 @@ private theorem step_whnfCoreCached (hwf : EnvWF env) (ih : CoreCachedSound env 
               he0W.fvarBound_eq ▸ hredK
             have hredD : Red env d e0.toExpr out0.toExpr :=
               Red.lift_fvarBound hSC hfvLe (Nat.le_refl _) hfvOut hredK'
-            by_cases heq : hexprEqFO e0 out0 = true
-            · rw [ite_eq_left heq] at h0; cases h0
+            by_cases hskip : (effCheap || hexprEqFO e0 out0) = true
+            · rw [ite_eq_left hskip] at h0; cases h0
               exact ⟨hoW, hoC, fun _ => Nat.le_trans hfvOut hfvLe, hredD, hc1⟩
-            · rw [ite_eq_right heq] at h0; cases h0
+            · rw [ite_eq_right hskip] at h0; cases h0
               exact ⟨hoW, hoC, fun _ => Nat.le_trans hfvOut hfvLe, hredD,
                 hc1.setWhnfCore he0W hoW ⟨hredK', hfvOut, hoC⟩⟩
           · rw [ite_eq_right hleO] at h0; exact nomatch h0
     · rw [ite_eq_right hble] at h0
-      exact ih.whnfCoreStep d e0 c out c' he0W he0C hc h0
+      exact ih.whnfCoreStep effCheap d e0 c out c' he0W he0C hc h0
   cases e with
   | sort _ _ _ | fvar _ _ _ _ | forallE _ _ _ _ _ | lam _ _ _ _ _ | const _ _ _ _ | lit _ _ _ =>
     cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc⟩
@@ -8882,8 +9134,8 @@ private theorem step_whnfCoreCached (hwf : EnvWF env) (ih : CoreCachedSound env 
         | .const _ _ n _ => match ctx.find? n with | some (.recInfo _ _ _ _) => true | _ => false
         | _ => false)) = true
     · rw [ite_eq_left hcs] at h; cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc⟩
-    · rw [ite_eq_right hcs] at h; exact hcacheBody _ heW heC h
-  | proj hh mm sn i pe => exact hcacheBody _ heW heC h
+    · rw [ite_eq_right hcs] at h; exact hcacheBody _ _ heW heC h
+  | proj hh mm sn i pe => exact hcacheBody _ _ heW heC h
 
 private theorem whnfLoopCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv md)
     (depth : Nat) (e : HExpr md) (cache : CheckCache md) :
@@ -8907,7 +9159,7 @@ private theorem whnfLoopCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv md
       match hit? with
       | some hit => .ok hit cache
       | none =>
-        match whnfCoreCached fuel ctx effDepth e cache with
+        match whnfCoreCached fuel ctx false effDepth e cache with
         | .err => .err
         | .ok e₁ c1 =>
           let natStep : CacheOptRes md :=
@@ -8958,7 +9210,7 @@ private theorem step_whnfLoopCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF 
       · cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc1⟩
   · let effDepth := if Nat.ble (HExpr.fvarBound e) d then HExpr.fvarBound e else d
     have hbody : ∀ c0, c0.Ok env →
-        (match whnfCoreCached fuel ctx effDepth e c0 with
+        (match whnfCoreCached fuel ctx false effDepth e c0 with
          | .err => CacheRes.err
          | .ok e₁ c1 =>
            let natStep : CacheOptRes md :=
@@ -8980,7 +9232,7 @@ private theorem step_whnfLoopCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF 
       intro c0 hc0 hb
       rcases match_cacheRes_res_eq hb with ⟨_, hb⟩ | ⟨e₁, c1, hwc, hb⟩
       · exact nomatch hb
-      · obtain ⟨he1W, he1C, he1Fv, hred1, hc1⟩ := ih.whnfCore effDepth e c0 e₁ c1 heW heC hc0 hwc
+      · obtain ⟨he1W, he1C, he1Fv, hred1, hc1⟩ := ih.whnfCore false effDepth e c0 e₁ c1 heW heC hc0 hwc
         rcases match_optRes_res_eq hb with ⟨_, hb⟩ | ⟨e₂, c2, hnat, hb⟩ | ⟨c2, hnat, hb⟩
         · exact nomatch hb
         · have ⟨he2W, he2C, he2Fv, hred2, hc2⟩ : e₂.Wf ∧ e₂.toExpr.constsResolve env = true ∧
@@ -9060,7 +9312,7 @@ private theorem whnfCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv md)
         match cache.whnfC.get? e with
         | some hit => .ok hit cache
         | none =>
-          match whnfCoreCached fuel ctx k e cache with
+          match whnfCoreCached fuel ctx false k e cache with
           | .err => .err
           | .ok e₁ c1 =>
             let natStep : CacheOptRes md :=
@@ -9168,7 +9420,7 @@ private theorem step_whnfCached (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env)
           Red.lift_fvarBound hSC hfvLe (Nat.le_refl _) hfvHit hred0, hc⟩
       · rcases match_cacheRes_res_eq h with ⟨_, h⟩ | ⟨e₁, c1, hwc, h⟩
         · exact nomatch h
-        · obtain ⟨he1W, he1C, _, hred1, hc1⟩ := ih.whnfCore (HExpr.fvarBound e) e c e₁ c1 heW heC hc hwc
+        · obtain ⟨he1W, he1C, _, hred1, hc1⟩ := ih.whnfCore false (HExpr.fvarBound e) e c e₁ c1 heW heC hc hwc
           rcases match_optRes_res_eq h with ⟨_, h⟩ | ⟨e₂, c2, hnat, h⟩ | ⟨c2, hnat, h⟩
           · exact nomatch h
           · have ⟨he2W, he2C, hred2, hc2⟩ : e₂.Wf ∧ e₂.toExpr.constsResolve env = true ∧
@@ -9260,13 +9512,13 @@ end CoreSteps
 theorem whnfCoreCached_sound {md : Mode} {env : Env md} {ctx : FinalHEnv md}
     (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
-    {fuel d : Nat} {e out : HExpr md} {c c' : CheckCache md}
+    {fuel : Nat} {cheap : Bool} {d : Nat} {e out : HExpr md} {c c' : CheckCache md}
     (heW : e.Wf) (heC : e.toExpr.constsResolve env = true) (hc : c.Ok env)
-    (h : whnfCoreCached fuel ctx d e c = .ok out c') :
+    (h : whnfCoreCached fuel ctx cheap d e c = .ok out c') :
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     (fvarBoundDeep e.toExpr ≤ d → fvarBoundDeep out.toExpr ≤ d) ∧
     Rules.Red env d e.toExpr out.toExpr ∧ c'.Ok env :=
-  (coreCached_sound hfa hwf hrc hnop fuel).whnfCore d e c out c' heW heC hc h
+  (coreCached_sound hfa hwf hrc hnop fuel).whnfCore cheap d e c out c' heW heC hc h
 
 theorem whnfCached_sound {md : Mode} {env : Env md} {ctx : FinalHEnv md}
     (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env)
@@ -10639,15 +10891,18 @@ private theorem annot_pwStep_lam_ok
         match inferIOCached fuel ctx d e c with
         | .err => .err
         | .ok bt c2 =>
-          match inferIOCached fuel ctx d bt c2 with
-          | .err => .err
-          | .ok btt c3 =>
-            match whnfCached fuel ctx d btt c3 with
+          match hTypeSortPW ctx bt with
+          | some pw => .ok pw c2
+          | none =>
+            match inferIOCached fuel ctx d bt c2 with
             | .err => .err
-            | .ok wb c4 =>
-              match hExprAsSort? wb with
-              | none => .err
-              | some vb => .ok (Level.zeronessOf vb) c4) = .ok pw c') :
+            | .ok btt c3 =>
+              match whnfCached fuel ctx d btt c3 with
+              | .err => .err
+              | .ok wb c4 =>
+                match hExprAsSort? wb with
+                | none => .err
+                | some vb => .ok (Level.zeronessOf vb) c4) = .ok pw c') :
     c'.Ok env := by
   cases hp : hProofPW ctx e with
   | some pw0 => simp only [hp] at h; cases h; exact hc
@@ -10658,19 +10913,7 @@ private theorem annot_pwStep_lam_ok
     | ok bt c2 =>
       simp only [hbt] at h
       obtain ⟨hbtW, hbtC, _, hc2⟩ := inferIOCached_sound hfa hwf hrc hnop heW heC hc hbt
-      cases hbtt : inferIOCached fuel ctx d bt c2 with
-      | err => simp only [hbtt] at h; exact nomatch h
-      | ok btt c3 =>
-        simp only [hbtt] at h
-        obtain ⟨hbttW, hbttC, _, hc3⟩ := inferIOCached_sound hfa hwf hrc hnop hbtW hbtC hc2 hbtt
-        cases hwb : whnfCached fuel ctx d btt c3 with
-        | err => simp only [hwb] at h; exact nomatch h
-        | ok wb c4 =>
-          simp only [hwb] at h
-          obtain ⟨_, _, _, _, hc4⟩ := whnfCached_sound hfa hwf hrc hnop hbttW hbttC hc3 hwb
-          cases hsv : hExprAsSort? wb with
-          | none => simp only [hsv] at h; exact nomatch h
-          | some vb => simp only [hsv] at h; cases h; exact hc4
+      exact annot_pwStep_pi_ok hfa hwf hrc hnop hbtW hbtC hc2 h
 
 private theorem match_annotPW_eq {md : Mode} {x : AnnotPWRes md}
     {fErr : HAnnotRes md} {fOk : PropWhen → CheckCache md → HAnnotRes md} {y : HAnnotRes md}
@@ -11018,21 +11261,9 @@ private theorem step_annotateLamsLeafCached
         | ok bt c2 =>
           simp only [hbt] at h
           obtain ⟨hbtW, hbtC, _, hc2⟩ := inferIOCached_sound hfa hwf hrc hnop htOpenW htOpenC hc0 hbt
-          cases hbtt : inferIOCached fuel ctx (d + k) bt c2 with
-          | err => simp only [hbtt] at h; exact nomatch h
-          | ok btt c3 =>
-            simp only [hbtt] at h
-            obtain ⟨hbttW, hbttC, _, hc3⟩ := inferIOCached_sound hfa hwf hrc hnop hbtW hbtC hc2 hbtt
-            cases hwb : whnfCached fuel ctx (d + k) btt c3 with
-            | err => simp only [hwb] at h; exact nomatch h
-            | ok wb c4 =>
-              simp only [hwb] at h
-              obtain ⟨_, _, _, _, hc4⟩ := whnfCached_sound hfa hwf hrc hnop hbttW hbttC hc3 hwb
-              cases hsv : hExprAsSort? wb with
-              | none => simp only [hsv] at h; exact nomatch h
-              | some vb =>
-                simp only [hsv] at h
-                exact hfastPw (Level.zeronessOf vb) c4 hc4 h
+          rcases match_annotPW_eq h with ⟨_, h⟩ | ⟨pw, c4, hpwS, h⟩
+          · exact nomatch h
+          · exact hfastPw pw c4 (annot_pwStep_pi_ok hfa hwf hrc hnop hbtW hbtC hc2 hpwS) h
   · rw [ite_eq_right hfast] at h
     cases hleaf : annotateGoCached fuel ctx pre (d + k)
         (c.instListClosedC t fvsRev 0).val (c.instListClosedC t fvsRev 0).cache with

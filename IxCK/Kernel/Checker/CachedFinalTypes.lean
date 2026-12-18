@@ -171,12 +171,18 @@ def hHashNatListGo : Nat → List Nat → UInt64 → UInt64
 
 /-! ## Zero-allocation `ByteArray` / `Key` equality for `KeyTable` probes -/
 
-/-- Zero-allocation 3-arg countdown byte equality on `Array UInt8` (`PtrEq-v2` certifiable!). -/
+/-- Zero-allocation 3-arg countdown byte equality on `Array UInt8` (`PtrEqReflect` & `WordDefs` certifiable!). -/
 def bytesEqRev (n : Nat) (a b : Array UInt8) : Bool :=
   match n with
   | 0 => true
   | n + 1 =>
-    Nat.beq (a.getD n (0 : UInt8)).toNat (b.getD n (0 : UInt8)).toNat && bytesEqRev n a b
+    if h1 : Nat.blt n a.size = true then
+      if h2 : Nat.blt n b.size = true then
+        Nat.beq (a[n]'(Nat.le_of_ble_eq_true h1)).toNat (b[n]'(Nat.le_of_ble_eq_true h2)).toNat &&
+          bytesEqRev n a b
+      else false
+    else
+      if Nat.blt n b.size then false else bytesEqRev n a b
 
 /-- Zero-allocation structural equality on `Address` (avoids `Array.toList`, `PtrEq-v2` certifiable!). -/
 @[inline] def addressEqArr (a b : Address) : Bool :=
@@ -290,7 +296,7 @@ def hMetaSat64 : UInt64 := 65535
 @[inline] def hIsSmallMeta (m : UInt64) : Bool :=
   (m &&& (0x0F00000000000000 : UInt64)) == (0 : UInt64)
 
-/-- O(1) 1-instruction test: saturating tree size `>= 256` (engage `InternCache` hash-consing!). -/
+/-- O(1) 1-instruction test: saturating tree size `>= 64` (engage `InternCache` hash-consing!). -/
 @[inline] def hShouldInternMeta (m : UInt64) : Bool :=
   (m &&& (0x0F00000000000000 : UInt64)) != (0 : UInt64)
 
@@ -339,7 +345,7 @@ def hLevelListMaxParam : List Level → UInt64
 /-! ## `HExpr md`: hash-and-metadata-carrying kernel expressions -/
 
 /-- Pure 10-constructor expression AST storing O(1) non-zero 63-bit hash `h` and
-O(1) 50-bit packed metadata `m` as real constructor fields (no `@[computed_field]`). -/
+O(1) 62-bit packed metadata `m` as real constructor fields (no `@[computed_field]`). -/
 inductive HExpr (md : Mode) where
   | bvar    (h : UInt64) (m : UInt64) (i : Nat)
   | fvar    (h : UInt64) (m : UInt64) (idx : Nat) (type : HExpr md)
@@ -556,8 +562,9 @@ end HExpr
 
 /-- Nested single-scrutinee structural equality on `HExpr md`.
 Checks `Nat.beq h1.toNat h2.toNat` first in every arm and delegates to
-`keyEqFO`/`levelEqFO`/`levelListEqFO` so `IxCC`'s certified `PtrEqReflect`
-emits `cmp rdi, rsi; je .Ltrue` automatically at entry. -/
+`keyEqArr`/`litEqArr`/`levelEqFO`/`levelListEqFO` (all zero-`Array.toList` and
+`PtrEqReflect`-certifiable) so `IxCC`'s certified `PtrEqReflect` emits
+`cmp rdi, rsi; je .Ltrue` automatically at entry. -/
 def hexprEqFO {md : Mode} (a b : HExpr md) : Bool :=
   match a with
   | .bvar h₁ _ i₁ =>
@@ -581,7 +588,7 @@ def hexprEqFO {md : Mode} (a b : HExpr md) : Bool :=
   | .const h₁ _ n₁ us₁ =>
     match b with
     | .const h₂ _ n₂ us₂ =>
-      Nat.beq h₁.toNat h₂.toNat && keyEqFO n₁ n₂ && levelListEqFO us₁ us₂
+      Nat.beq h₁.toNat h₂.toNat && keyEqArr n₁ n₂ && levelListEqFO us₁ us₂
     | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
     | .app _ _ _ _ => false | .lam _ _ _ _ _ => false | .forallE _ _ _ _ _ => false
     | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
@@ -615,14 +622,14 @@ def hexprEqFO {md : Mode} (a b : HExpr md) : Bool :=
     | .forallE _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
   | .lit h₁ _ l₁ =>
     match b with
-    | .lit h₂ _ l₂ => Nat.beq h₁.toNat h₂.toNat && litEqFO l₁ l₂
+    | .lit h₂ _ l₂ => Nat.beq h₁.toNat h₂.toNat && litEqArr l₁ l₂
     | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
     | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
     | .forallE _ _ _ _ _ => false | .letE _ _ _ _ _ _ => false | .proj _ _ _ _ _ => false
   | .proj h₁ _ s₁ i₁ e₁ =>
     match b with
     | .proj h₂ _ s₂ i₂ e₂ =>
-      Nat.beq h₁.toNat h₂.toNat && Nat.beq i₁ i₂ && keyEqFO s₁ s₂ && hexprEqFO e₁ e₂
+      Nat.beq h₁.toNat h₂.toNat && Nat.beq i₁ i₂ && keyEqArr s₁ s₂ && hexprEqFO e₁ e₂
     | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
     | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
     | .forallE _ _ _ _ _ => false | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false
@@ -1012,6 +1019,12 @@ def hExprListFvarLeavesSub {md : Mode} (target : HExpr md) : List (HExpr md) →
 @[inline] def hExprIsLam {md : Mode} : HExpr md → Bool
   | .lam _ _ _ _ _ => true | _ => false
 
+/-- O(1) spine-head check: whether `e` is `.proj ...` or an application of `.proj ...`. -/
+@[inline] def hHeadIsProj {md : Mode} (e : HExpr md) : Bool :=
+  match hGetAppFn e with
+  | .proj _ _ _ _ _ => true
+  | _ => false
+
 @[inline] def hExprNeedsWhnfCore {md : Mode} : HExpr md → Bool
   | .app _ _ _ _ | .proj _ _ _ _ _ | .letE _ _ _ _ _ _ | .bvar _ _ _ => true
   | .sort _ _ _ | .fvar _ _ _ _ | .forallE _ _ _ _ _ | .lam _ _ _ _ _
@@ -1299,93 +1312,75 @@ def cfMkFillLevelList (n : Nat) : Array (List Level) :=
 /-! ## Pure-`Array` `.packed`-compatible fixed-size flat caches -/
 
 /-- 4-way set-associative `HExpr → HExpr` cache with `.packed .w32` hash filter.
-All 4 hashes in a bucket sit in 16 contiguous bytes (quarter of one L1 cache line),
-zero `lean_box_uint64` heap allocation in `leanc`, `.packed .w32` in `IxCC --nat-cells`. -/
+Persistent across declarations in a batch (sound by `CheckCache.Ok.weaken`);
+zero `epochs` array, zero `lean_box_uint64` heap allocation, `.packed .w32` in `IxCC --nat-cells`. -/
 structure ExprCache (md : Mode) where
-  epochs   : Array UInt32
-  hashes   : Array UInt32
-  keys     : Array (HExpr md)
-  vals     : Array (HExpr md)
-  curEpoch : UInt32
-  mask     : UInt32
-  clock    : UInt32
+  hashes : Array UInt32
+  keys   : Array (HExpr md)
+  vals   : Array (HExpr md)
+  mask   : UInt32
+  clock  : UInt32
 
 namespace ExprCache
 
-def empty {md : Mode} (pow2Cap : Nat := 32768) : ExprCache md :=
+def empty {md : Mode} (pow2Cap : Nat := 8192) : ExprCache md :=
   let cap := if Nat.blt pow2Cap 16 then 16 else pow2Cap
-  { epochs   := cfMkFillU32A cap (0 : UInt32)
-    hashes   := cfMkFillU32B cap (0 : UInt32)
-    keys     := cfMkFillHExprA cap
-    vals     := cfMkFillHExprB cap
-    curEpoch := (2 : UInt32)
-    mask     := UInt32.ofNat (cap - 1)
-    clock    := (0 : UInt32) }
-
-@[inline] def bump {md : Mode} : ExprCache md → ExprCache md
-  | ⟨eps, hs, ks, vs, ep, m, clk⟩ =>
-    let ep' := ep + (1 : UInt32)
-    if ep' == (0 : UInt32) then
-      ⟨cfMkFillU32A (m.toNat + 1) (0 : UInt32), hs, ks, vs, (2 : UInt32), m, clk⟩
-    else ⟨eps, hs, ks, vs, ep', m, clk⟩
+  { hashes := cfMkFillU32B cap (0 : UInt32)
+    keys   := cfMkFillHExprA cap
+    vals   := cfMkFillHExprB cap
+    mask   := UInt32.ofNat (cap - 1)
+    clock  := (0 : UInt32) }
 
 @[inline] def get? {md : Mode} (c : ExprCache md) (e : HExpr md) : Option (HExpr md) :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
-  let wantEp := if hIsSmallMeta e.metaW then (1 : UInt32) else c.curEpoch
   let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  let e0 := c.epochs.getD i0 (0 : UInt32)
-  if e0 == (0 : UInt32) then none
-  else if e0 == wantEp && c.hashes.getD i0 (0 : UInt32) == h && hexprEqFO (c.keys.getD i0 HExpr.dummy) e then
+  let h0 := c.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then none
+  else if h0 == h && hexprEqFO (c.keys.getD i0 HExpr.dummy) e then
     some (c.vals.getD i0 HExpr.dummy)
   else
     let i1 := base + 1
-    let e1 := c.epochs.getD i1 (0 : UInt32)
-    if e1 == (0 : UInt32) then none
-    else if e1 == wantEp && c.hashes.getD i1 (0 : UInt32) == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
+    let h1 := c.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then none
+    else if h1 == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
       some (c.vals.getD i1 HExpr.dummy)
     else
       let i2 := base + 2
-      let e2 := c.epochs.getD i2 (0 : UInt32)
-      if e2 == (0 : UInt32) then none
-      else if e2 == wantEp && c.hashes.getD i2 (0 : UInt32) == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
+      let h2 := c.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then none
+      else if h2 == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
         some (c.vals.getD i2 HExpr.dummy)
       else
         let i3 := base + 3
-        let e3 := c.epochs.getD i3 (0 : UInt32)
-        if e3 == wantEp && c.hashes.getD i3 (0 : UInt32) == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
+        if c.hashes.getD i3 (0 : UInt32) == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
           some (c.vals.getD i3 HExpr.dummy)
         else none
 
 @[inline] def set {md : Mode} (c : ExprCache md) (e v : HExpr md) : ExprCache md :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
   match c with
-  | ⟨eps, hs, ks, vs, ep, m, clk⟩ =>
-    let wantEp := if hIsSmallMeta e.metaW then (1 : UInt32) else ep
+  | ⟨hs, ks, vs, m, clk⟩ =>
     let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
     let i0 := base
-    let e0 := eps.getD i0 (0 : UInt32)
+    let h0 := hs.getD i0 (0 : UInt32)
     let idx :=
-      if (e0 != (1 : UInt32) && e0 != ep) ||
-          (e0 == wantEp && hs.getD i0 (0 : UInt32) == h && hexprEqFO (ks.getD i0 HExpr.dummy) e) then i0
+      if h0 == (0 : UInt32) || (h0 == h && hexprEqFO (ks.getD i0 HExpr.dummy) e) then i0
       else
         let i1 := base + 1
-        let e1 := eps.getD i1 (0 : UInt32)
-        if (e1 != (1 : UInt32) && e1 != ep) ||
-            (e1 == wantEp && hs.getD i1 (0 : UInt32) == h && hexprEqFO (ks.getD i1 HExpr.dummy) e) then i1
+        let h1 := hs.getD i1 (0 : UInt32)
+        if h1 == (0 : UInt32) || (h1 == h && hexprEqFO (ks.getD i1 HExpr.dummy) e) then i1
         else
           let i2 := base + 2
-          let e2 := eps.getD i2 (0 : UInt32)
-          if (e2 != (1 : UInt32) && e2 != ep) ||
-              (e2 == wantEp && hs.getD i2 (0 : UInt32) == h && hexprEqFO (ks.getD i2 HExpr.dummy) e) then i2
+          let h2 := hs.getD i2 (0 : UInt32)
+          if h2 == (0 : UInt32) || (h2 == h && hexprEqFO (ks.getD i2 HExpr.dummy) e) then i2
           else
             let i3 := base + 3
-            let e3 := eps.getD i3 (0 : UInt32)
-            if (e3 != (1 : UInt32) && e3 != ep) ||
-                (e3 == wantEp && hs.getD i3 (0 : UInt32) == h && hexprEqFO (ks.getD i3 HExpr.dummy) e) then i3
+            let h3 := hs.getD i3 (0 : UInt32)
+            if h3 == (0 : UInt32) || (h3 == h && hexprEqFO (ks.getD i3 HExpr.dummy) e) then i3
             else base + (clk &&& (3 : UInt32)).toNat
-    ⟨eps.setIfInBounds idx wantEp, hs.setIfInBounds idx (h ||| (0 : UInt32)),
-     ks.setIfInBounds idx e, vs.setIfInBounds idx v, ep, m, clk + (1 : UInt32)⟩
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
+     vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
 
 end ExprCache
 
@@ -1395,64 +1390,50 @@ inductive HSubstHit (md : Mode) where
   | hit (val : HExpr md) (changed : Bool)
 
 /-- 4-way set-associative `HExpr → (HExpr, changed : Bool)` cache for `annotateCached`.
-Stores `.packed .w32` `hashes` + `.packed .w8` `flags` (`0 = val = key`, `1 = changed`) so hits return `changed` in O(1)
-with zero extra `hexprEqFO`, enabling 100% pointer-preserving DAG annotation and `out ↦ out`
-idempotent caching on `let`-expanded DAGs. -/
+Persistent across declarations in a batch (sound by `AnnotCache.Sound.weaken`);
+zero `epochs` array, `.packed .w32` `hashes` + `.packed .w8` `flags`. -/
 structure AnnotCache (md : Mode) where
-  epochs   : Array UInt32
-  hashes   : Array UInt32
-  keys     : Array (HExpr md)
-  vals     : Array (HExpr md)
-  flags    : Array UInt8
-  curEpoch : UInt32
-  mask     : UInt32
-  clock    : UInt32
+  hashes : Array UInt32
+  keys   : Array (HExpr md)
+  vals   : Array (HExpr md)
+  flags  : Array UInt8
+  mask   : UInt32
+  clock  : UInt32
 
 namespace AnnotCache
 
-def empty {md : Mode} (pow2Cap : Nat := 32768) : AnnotCache md :=
+def empty {md : Mode} (pow2Cap : Nat := 8192) : AnnotCache md :=
   let cap := if Nat.blt pow2Cap 16 then 16 else pow2Cap
-  { epochs   := cfMkFillU32A cap (0 : UInt32)
-    hashes   := cfMkFillU32B cap (0 : UInt32)
-    keys     := cfMkFillHExprA cap
-    vals     := cfMkFillHExprB cap
-    flags    := cfMkFillU8 cap (0 : UInt8)
-    curEpoch := (2 : UInt32)
-    mask     := UInt32.ofNat (cap - 1)
-    clock    := (0 : UInt32) }
-
-@[inline] def bump {md : Mode} : AnnotCache md → AnnotCache md
-  | ⟨eps, hs, ks, vs, fs, ep, m, clk⟩ =>
-    let ep' := ep + (1 : UInt32)
-    if ep' == (0 : UInt32) then
-      ⟨cfMkFillU32A (m.toNat + 1) (0 : UInt32), hs, ks, vs, fs, (2 : UInt32), m, clk⟩
-    else ⟨eps, hs, ks, vs, fs, ep', m, clk⟩
+  { hashes := cfMkFillU32B cap (0 : UInt32)
+    keys   := cfMkFillHExprA cap
+    vals   := cfMkFillHExprB cap
+    flags  := cfMkFillU8 cap (0 : UInt8)
+    mask   := UInt32.ofNat (cap - 1)
+    clock  := (0 : UInt32) }
 
 @[inline] def getHit {md : Mode} (c : AnnotCache md) (e : HExpr md) : HSubstHit md :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
-  let wantEp := if hIsSmallMeta e.metaW then (1 : UInt32) else c.curEpoch
   let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  let e0 := c.epochs.getD i0 (0 : UInt32)
-  if e0 == (0 : UInt32) then .miss
-  else if e0 == wantEp && c.hashes.getD i0 (0 : UInt32) == h && hexprEqFO (c.keys.getD i0 HExpr.dummy) e then
+  let h0 := c.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then .miss
+  else if h0 == h && hexprEqFO (c.keys.getD i0 HExpr.dummy) e then
     .hit (c.vals.getD i0 HExpr.dummy) (c.flags.getD i0 (0 : UInt8) != (0 : UInt8))
   else
     let i1 := base + 1
-    let e1 := c.epochs.getD i1 (0 : UInt32)
-    if e1 == (0 : UInt32) then .miss
-    else if e1 == wantEp && c.hashes.getD i1 (0 : UInt32) == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
+    let h1 := c.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then .miss
+    else if h1 == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
       .hit (c.vals.getD i1 HExpr.dummy) (c.flags.getD i1 (0 : UInt8) != (0 : UInt8))
     else
       let i2 := base + 2
-      let e2 := c.epochs.getD i2 (0 : UInt32)
-      if e2 == (0 : UInt32) then .miss
-      else if e2 == wantEp && c.hashes.getD i2 (0 : UInt32) == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
+      let h2 := c.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then .miss
+      else if h2 == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
         .hit (c.vals.getD i2 HExpr.dummy) (c.flags.getD i2 (0 : UInt8) != (0 : UInt8))
       else
         let i3 := base + 3
-        let e3 := c.epochs.getD i3 (0 : UInt32)
-        if e3 == wantEp && c.hashes.getD i3 (0 : UInt32) == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
+        if c.hashes.getD i3 (0 : UInt32) == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
           .hit (c.vals.getD i3 HExpr.dummy) (c.flags.getD i3 (0 : UInt8) != (0 : UInt8))
         else .miss
 
@@ -1465,66 +1446,51 @@ def empty {md : Mode} (pow2Cap : Nat := 32768) : AnnotCache md :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
   let fl : UInt8 := if ch then (1 : UInt8) else (0 : UInt8)
   match c with
-  | ⟨eps, hs, ks, vs, fs, ep, m, clk⟩ =>
-    let wantEp := if hIsSmallMeta e.metaW then (1 : UInt32) else ep
+  | ⟨hs, ks, vs, fs, m, clk⟩ =>
     let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
     let i0 := base
-    let e0 := eps.getD i0 (0 : UInt32)
+    let h0 := hs.getD i0 (0 : UInt32)
     let idx :=
-      if (e0 != (1 : UInt32) && e0 != ep) ||
-          (e0 == wantEp && hs.getD i0 (0 : UInt32) == h && hexprEqFO (ks.getD i0 HExpr.dummy) e) then i0
+      if h0 == (0 : UInt32) || (h0 == h && hexprEqFO (ks.getD i0 HExpr.dummy) e) then i0
       else
         let i1 := base + 1
-        let e1 := eps.getD i1 (0 : UInt32)
-        if (e1 != (1 : UInt32) && e1 != ep) ||
-            (e1 == wantEp && hs.getD i1 (0 : UInt32) == h && hexprEqFO (ks.getD i1 HExpr.dummy) e) then i1
+        let h1 := hs.getD i1 (0 : UInt32)
+        if h1 == (0 : UInt32) || (h1 == h && hexprEqFO (ks.getD i1 HExpr.dummy) e) then i1
         else
           let i2 := base + 2
-          let e2 := eps.getD i2 (0 : UInt32)
-          if (e2 != (1 : UInt32) && e2 != ep) ||
-              (e2 == wantEp && hs.getD i2 (0 : UInt32) == h && hexprEqFO (ks.getD i2 HExpr.dummy) e) then i2
+          let h2 := hs.getD i2 (0 : UInt32)
+          if h2 == (0 : UInt32) || (h2 == h && hexprEqFO (ks.getD i2 HExpr.dummy) e) then i2
           else
             let i3 := base + 3
-            let e3 := eps.getD i3 (0 : UInt32)
-            if (e3 != (1 : UInt32) && e3 != ep) ||
-                (e3 == wantEp && hs.getD i3 (0 : UInt32) == h && hexprEqFO (ks.getD i3 HExpr.dummy) e) then i3
+            let h3 := hs.getD i3 (0 : UInt32)
+            if h3 == (0 : UInt32) || (h3 == h && hexprEqFO (ks.getD i3 HExpr.dummy) e) then i3
             else base + (clk &&& (3 : UInt32)).toNat
-    ⟨eps.setIfInBounds idx wantEp, hs.setIfInBounds idx (h ||| (0 : UInt32)),
-     ks.setIfInBounds idx e, vs.setIfInBounds idx v, fs.setIfInBounds idx fl, ep, m, clk + (1 : UInt32)⟩
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
+     vs.setIfInBounds idx v, fs.setIfInBounds idx fl, m, clk + (1 : UInt32)⟩
 
 end AnnotCache
 
 /-- 4-way set-associative symmetric `(HExpr, HExpr) → UInt8` (`0=empty`, `1=false`, `2=true`) cache.
-`.packed .w32` `hashes` + `.packed .w8` `vals` reject misses with zero RC churn. -/
+Persistent across declarations in a batch (sound by `DefEqCache.Sound.weaken`);
+zero `epochs` array, `.packed .w32` `hashes` + `.packed .w8` `vals`. -/
 structure DefEqCache (md : Mode) where
-  epochs   : Array UInt32
-  hashes   : Array UInt32
-  keysA    : Array (HExpr md)
-  keysB    : Array (HExpr md)
-  vals     : Array UInt8
-  curEpoch : UInt32
-  mask     : UInt32
-  clock    : UInt32
+  hashes : Array UInt32
+  keysA  : Array (HExpr md)
+  keysB  : Array (HExpr md)
+  vals   : Array UInt8
+  mask   : UInt32
+  clock  : UInt32
 
 namespace DefEqCache
 
-def empty {md : Mode} (pow2Cap : Nat := 65536) : DefEqCache md :=
+def empty {md : Mode} (pow2Cap : Nat := 16384) : DefEqCache md :=
   let cap := if Nat.blt pow2Cap 16 then 16 else pow2Cap
-  { epochs   := cfMkFillU32A cap (0 : UInt32)
-    hashes   := cfMkFillU32B cap (0 : UInt32)
-    keysA    := cfMkFillHExprA cap
-    keysB    := cfMkFillHExprB cap
-    vals     := cfMkFillU8 cap (0 : UInt8)
-    curEpoch := (2 : UInt32)
-    mask     := UInt32.ofNat (cap - 1)
-    clock    := (0 : UInt32) }
-
-@[inline] def bump {md : Mode} : DefEqCache md → DefEqCache md
-  | ⟨eps, hs, ka, kb, vs, ep, m, clk⟩ =>
-    let ep' := ep + (1 : UInt32)
-    if ep' == (0 : UInt32) then
-      ⟨cfMkFillU32A (m.toNat + 1) (0 : UInt32), hs, ka, kb, vs, (2 : UInt32), m, clk⟩
-    else ⟨eps, hs, ka, kb, vs, ep', m, clk⟩
+  { hashes := cfMkFillU32B cap (0 : UInt32)
+    keysA  := cfMkFillHExprA cap
+    keysB  := cfMkFillHExprB cap
+    vals   := cfMkFillU8 cap (0 : UInt8)
+    mask   := UInt32.ofNat (cap - 1)
+    clock  := (0 : UInt32) }
 
 /-- Symmetric 4-way lookup returning `0` (miss), `1` (cached `false`), or `2` (cached `true`). -/
 @[inline] def getRaw {md : Mode} (c : DefEqCache md) (a b : HExpr md) : UInt8 :=
@@ -1536,32 +1502,30 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : DefEqCache md :=
   let h := hNonZeroHash32 (if swap then hMixHash hb ha else hMixHash ha hb)
   let qa := if swap then b else a
   let qb := if swap then a else b
-  let wantEp := if hIsSmallMeta a.metaW && hIsSmallMeta b.metaW then (1 : UInt32) else c.curEpoch
   let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  let e0 := c.epochs.getD i0 (0 : UInt32)
-  if e0 == (0 : UInt32) then (0 : UInt8)
-  else if e0 == wantEp && c.hashes.getD i0 (0 : UInt32) == h &&
+  let h0 := c.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then (0 : UInt8)
+  else if h0 == h &&
       hexprEqFO (c.keysA.getD i0 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i0 HExpr.dummy) qb then
     c.vals.getD i0 (0 : UInt8)
   else
     let i1 := base + 1
-    let e1 := c.epochs.getD i1 (0 : UInt32)
-    if e1 == (0 : UInt32) then (0 : UInt8)
-    else if e1 == wantEp && c.hashes.getD i1 (0 : UInt32) == h &&
+    let h1 := c.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then (0 : UInt8)
+    else if h1 == h &&
         hexprEqFO (c.keysA.getD i1 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i1 HExpr.dummy) qb then
       c.vals.getD i1 (0 : UInt8)
     else
       let i2 := base + 2
-      let e2 := c.epochs.getD i2 (0 : UInt32)
-      if e2 == (0 : UInt32) then (0 : UInt8)
-      else if e2 == wantEp && c.hashes.getD i2 (0 : UInt32) == h &&
+      let h2 := c.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then (0 : UInt8)
+      else if h2 == h &&
           hexprEqFO (c.keysA.getD i2 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i2 HExpr.dummy) qb then
         c.vals.getD i2 (0 : UInt8)
       else
         let i3 := base + 3
-        let e3 := c.epochs.getD i3 (0 : UInt32)
-        if e3 == wantEp && c.hashes.getD i3 (0 : UInt32) == h &&
+        if c.hashes.getD i3 (0 : UInt32) == h &&
             hexprEqFO (c.keysA.getD i3 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i3 HExpr.dummy) qb then
           c.vals.getD i3 (0 : UInt8)
         else (0 : UInt8)
@@ -1577,32 +1541,31 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : DefEqCache md :=
   let qb := if swap then a else b
   let v : UInt8 := if res then (2 : UInt8) else (1 : UInt8)
   match c with
-  | ⟨eps, hs, ka, kb, vs, ep, m, clk⟩ =>
-    let wantEp := if hIsSmallMeta a.metaW && hIsSmallMeta b.metaW then (1 : UInt32) else ep
+  | ⟨hs, ka, kb, vs, m, clk⟩ =>
     let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
     let i0 := base
-    let e0 := eps.getD i0 (0 : UInt32)
+    let h0 := hs.getD i0 (0 : UInt32)
     let idx :=
-      if (e0 != (1 : UInt32) && e0 != ep) ||
-          (e0 == wantEp && hs.getD i0 (0 : UInt32) == h && hexprEqFO (ka.getD i0 HExpr.dummy) qa && hexprEqFO (kb.getD i0 HExpr.dummy) qb) then i0
+      if h0 == (0 : UInt32) ||
+          (h0 == h && hexprEqFO (ka.getD i0 HExpr.dummy) qa && hexprEqFO (kb.getD i0 HExpr.dummy) qb) then i0
       else
         let i1 := base + 1
-        let e1 := eps.getD i1 (0 : UInt32)
-        if (e1 != (1 : UInt32) && e1 != ep) ||
-            (e1 == wantEp && hs.getD i1 (0 : UInt32) == h && hexprEqFO (ka.getD i1 HExpr.dummy) qa && hexprEqFO (kb.getD i1 HExpr.dummy) qb) then i1
+        let h1 := hs.getD i1 (0 : UInt32)
+        if h1 == (0 : UInt32) ||
+            (h1 == h && hexprEqFO (ka.getD i1 HExpr.dummy) qa && hexprEqFO (kb.getD i1 HExpr.dummy) qb) then i1
         else
           let i2 := base + 2
-          let e2 := eps.getD i2 (0 : UInt32)
-          if (e2 != (1 : UInt32) && e2 != ep) ||
-              (e2 == wantEp && hs.getD i2 (0 : UInt32) == h && hexprEqFO (ka.getD i2 HExpr.dummy) qa && hexprEqFO (kb.getD i2 HExpr.dummy) qb) then i2
+          let h2 := hs.getD i2 (0 : UInt32)
+          if h2 == (0 : UInt32) ||
+              (h2 == h && hexprEqFO (ka.getD i2 HExpr.dummy) qa && hexprEqFO (kb.getD i2 HExpr.dummy) qb) then i2
           else
             let i3 := base + 3
-            let e3 := eps.getD i3 (0 : UInt32)
-            if (e3 != (1 : UInt32) && e3 != ep) ||
-                (e3 == wantEp && hs.getD i3 (0 : UInt32) == h && hexprEqFO (ka.getD i3 HExpr.dummy) qa && hexprEqFO (kb.getD i3 HExpr.dummy) qb) then i3
+            let h3 := hs.getD i3 (0 : UInt32)
+            if h3 == (0 : UInt32) ||
+                (h3 == h && hexprEqFO (ka.getD i3 HExpr.dummy) qa && hexprEqFO (kb.getD i3 HExpr.dummy) qb) then i3
             else base + (clk &&& (3 : UInt32)).toNat
-    ⟨eps.setIfInBounds idx wantEp, hs.setIfInBounds idx (h ||| (0 : UInt32)),
-     ka.setIfInBounds idx qa, kb.setIfInBounds idx qb, vs.setIfInBounds idx v, ep, m, clk + (1 : UInt32)⟩
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx qa,
+     kb.setIfInBounds idx qb, vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
 
 end DefEqCache
 
@@ -2828,7 +2791,7 @@ def setRuleBody {md : Mode} : CheckCache md → Key md → Key md → List Level
 
 @[inline] def bumpIntern {md : Mode} : CheckCache md → CheckCache md
   | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
-    ⟨wc.bump, wf.bump, inf.bump, iio.bump, ann.bump, deq.bump, lvl, cty, cval, rb, sm, ic.bump⟩
+    ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic.bump⟩
 
 @[inline] def internAppC {md : Mode} : CheckCache md → HExpr md → HExpr md → HSubstCacheRes md
   | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, f, a =>
@@ -3686,6 +3649,24 @@ def insert {md : Mode} (t : KeyTable md) (k : Key md) (slot : UInt32)
   let idx := h &&& t1.mask
   probeInsertLoop t1 h k slot v t1.cap.toNat idx
 
+def probeInternLoop {md : Mode} (hashes : Array UInt32) (keys : Array (Key md))
+    (mask h : UInt32) (k : Key md) : Nat → UInt32 → Key md
+  | 0, _ => k
+  | fuel + 1, idx =>
+    let i := idx.toNat
+    let sh := hashes.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then k
+    else if sh == h && keyEqArr (keys.getD i (.role .nat)) k then
+      keys.getD i (.role .nat)
+    else
+      probeInternLoop hashes keys mask h k fuel ((idx + (1 : UInt32)) &&& mask)
+
+/-- Canonicalize `k` against existing keys in `t` so Phase-B `keyEqArr` hits `PtrEqReflect` in O(1). -/
+@[inline] def internKey {md : Mode} (t : KeyTable md) (k : Key md) : Key md :=
+  let h := hNonZeroHash32 (hHashKey k)
+  let idx := h &&& t.mask
+  probeInternLoop t.hashes t.keys t.mask h k t.cap.toNat idx
+
 end KeyTable
 
 /-- Immortal read-only Phase-A environment bundle for `CachedFinal`:
@@ -3925,6 +3906,13 @@ def ofEnvAndPlanned {md : Mode} (natOps : Bool) (env₀ : Env md)
   let ctx1 := insertListAt ctx0 1 env₀.consts.reverse
   let ctx2 := insertListAt ctx1 (env₀.consts.length + 1) plannedNew
   ctx2.refreshCaps env₀.consts.length
+
+/-- Canonicalize `k` against keys already installed in `ctx` (zero copy, propositionally `= k`). -/
+@[inline] def internKey {md : Mode} (ctx : FinalHEnv md) (k : Key md) : Key md :=
+  match k with
+  | .role _ => k
+  | .id _ => ctx.table.internKey k
+  | .aux _ _ => ctx.table.internKey k
 
 end FinalHEnv
 
