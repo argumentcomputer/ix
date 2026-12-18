@@ -108,12 +108,12 @@ theorem addedSlice_cons (envLeaf : Env .anon) (ci : ConstantInfo .anon) :
 theorem addedSlice_empty_singleton (ci : ConstantInfo .anon) :
     addedSlice Env.empty ⟨[ci]⟩ = [ci] := rfl
 
-/-- Every `DeclRunJ rulesJND (IndRoutesJ rulesJND envLeaf)` step prepends `addedSlice envLeaf env1`
+/-- Every `DeclRunJ rulesJND (BlockRouteJ rulesJND envLeaf)` step prepends `addedSlice envLeaf env1`
 onto `envLeaf.consts`. -/
 theorem declRunJ_addedSlice {envLeaf env1 : Env .anon} {d : Declaration .anon}
-    (hrun : DeclRunJ rulesJND (IndRoutesJ rulesJND envLeaf) envLeaf d env1) :
+    (hrun : DeclRunJ rulesJND (BlockRouteJ rulesJND envLeaf) envLeaf d env1) :
     env1 = ⟨addedSlice envLeaf env1 ++ envLeaf.consts⟩ := by
-  rcases hrun.congr_thmEquiv_indRoutes (EnvThmEquiv.refl envLeaf) with
+  rcases Ix.Kernel.Model.DeclRunJ.congr_thmEquiv_indRoutesU (EnvThmEquiv.refl envLeaf) hrun with
     ⟨hEq, _⟩ | ⟨added, hEq, _⟩
   · subst hEq; rw [addedSlice_self]; rfl
   · rw [hEq, addedSlice_append]
@@ -123,13 +123,13 @@ theorem declRunJ_addedSlice {envLeaf env1 : Env .anon} {d : Declaration .anon}
 theorem checkDeclTrieFinal_addedSlice
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
     {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {envLeaf env1 : Env .anon}
-    {d : Declaration .anon}
+    {d : Declaration .anon} {recs? : Option (BlockRecords .anon)}
     (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
     (hag : EnvAgree ctx.trie limit envLeaf) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : NatOpGuardInv envLeaf)
     (hprim : PrimEnableValidND ctx.prim envLeaf)
-    (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx1, limit1, env1)) :
+    (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx1, limit1, env1)) :
     env1 = ⟨addedSlice envLeaf env1 ++ envLeaf.consts⟩ := by
   obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
     checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hchk
@@ -209,7 +209,7 @@ upgrades `AssumedBatchCoherentGlued` to full `AssumedBatchCoherent envLeaf X pri
 `BindingLeafWitness` via `bindingLeafWitness_primEqnEnv`. -/
 theorem assumedBatchCoherent_of_bindingWitness (V : Type w) [SetTheory V]
     {pB : VerifyParams} {b : Address} {rtB : WRoleTable} {stB : LoadedEnv}
-    {dsB : List (Declaration .anon)} {evB : Evidences .anon} {preB : Bool}
+    {dsB : List (Declaration .anon × Option (BlockRecords .anon))} {evB : Evidences .anon} {preB : Bool}
     {resB : FinalEnv .anon × Env .anon} {envLeaf X : Env .anon} {prim : PrimEnable}
     {cis : List (ConstantInfo .anon)}
     (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB)
@@ -226,6 +226,7 @@ def OwnedDeclFresh (envLeaf env1 X : Env .anon) (d : Declaration .anon) : Prop :
   NoLateModel envLeaf X ∧
   DeclFresh X d ∧
   (∀ block nP, d = .indDecl block nP → basisPinHit block = none → IndBlockFresh X block nP) ∧
+  (∀ block nP, d = .indDecl block nP → basisPinHit block = none → BlockProjFnsFresh X block nP) ∧
   (∀ c ∈ addedSlice envLeaf env1, ∀ cv caps, c = .indInfo cv caps →
     X.find? (projTableName cv.name) = none)
 
@@ -237,11 +238,14 @@ theorem ownedDeclFresh_of_nonInd {envLeaf env1 X : Env .anon} {d : Declaration .
                (∃ cv val, d = .thmDecl cv val) ∨
                (∃ cv val, d = .opaqueDecl cv val) ∨
                (∃ cv, d = .axiomDecl cv))
-    (hstep : env1 = envLeaf ∨ DeclRunJ rulesJND (IndRoutesJ rulesJND envLeaf) envLeaf d env1)
+    (hstep : env1 = envLeaf ∨ DeclRunJ rulesJND (BlockRouteJ rulesJND envLeaf) envLeaf d env1)
     (hnlm : NoLateModel envLeaf X)
     (hfresh : DeclFresh X d) :
     OwnedDeclFresh envLeaf env1 X d := by
-  refine ⟨hnlm, hfresh, ?_, ?_⟩
+  refine ⟨hnlm, hfresh, ?_, ?_, ?_⟩
+  · intro block nP hd
+    rcases hNonInd with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
+      rw [h] at hd <;> exact nomatch hd
   · intro block nP hd
     rcases hNonInd with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
       rw [h] at hd <;> exact nomatch hd
@@ -276,10 +280,10 @@ prepending `addedSlice envLeaf env1` onto `X`) OR already coherently covered by 
 (`CoherentAdded`, leaving `X` unchanged). Requires ZERO manual `DeclsGlueFrom`, ZERO `hX1`, and
 ZERO existential `added` proofs! -/
 def DeclsTopoCovered (fuel : Nat) (pre : Bool) (ev : Evidences .anon) :
-    FinalEnv .anon → Nat → Env .anon → Env .anon → List (Declaration .anon) → Env .anon → Prop
+    FinalEnv .anon → Nat → Env .anon → Env .anon → List (Declaration .anon × Option (BlockRecords .anon)) → Env .anon → Prop
   | _, _, _, X, [], X' => X' = X
-  | ctx, limit, envLeaf, X, d :: rest, X' =>
-      match checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d with
+  | ctx, limit, envLeaf, X, (d, recs?) :: rest, X' =>
+      match checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? with
       | .error _ => True
       | .ok (ctx1, limit1, env1) =>
           (OwnedDeclFresh envLeaf env1 X d ∧
@@ -294,7 +298,7 @@ for ANY accepted `checkDeclsTrieFinalLoop` run under syntactic leaf invariants a
 invariants, `EnvExt X X'`, `StoreInv X'`, and `EnvExtCoherent envLeaf' X'`. -/
 theorem declsGlueFrom_of_topoCovered
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
-    {ds : List (Declaration .anon)}
+    {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {envLeaf envLeaf' X X' : Env .anon}
     (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
     (hag : EnvAgree ctx.trie limit envLeaf) (hnlaEnd : NoLateAux ctx.trie limit')
@@ -328,9 +332,10 @@ theorem declsGlueFrom_of_topoCovered
     subst hcEq; subst hlEq; subst heEq
     exact ⟨.nil _ _ _ _, rfl, rfl, Nat.le_refl _, hag, hcaps, hS, hrc, hnop, hprim,
       EnvExt.refl X, hSX, hx⟩
-  | cons d rest ih =>
+  | cons dr rest ih =>
+    obtain ⟨d, recs?⟩ := dr
     unfold checkDeclsTrieFinalLoop at hloop
-    cases hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d with
+    cases hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? with
     | error err =>
       rw [hchk] at hloop; exact nomatch hloop
     | ok st1 =>
@@ -350,23 +355,23 @@ theorem declsGlueFrom_of_topoCovered
       have hS1 : StoreInv env1 := by
         rcases hstep1 with rfl | hrun
         · exact hS
-        · exact declRunJ_preserves_storeInv_rulesJND hS hrun
+        · exact Ix.Kernel.Model.declRunJ_preserves_storeInv_rulesJNDU hS hrun
       have hnop1 : NatOpGuardInv env1 := by
         rcases hstep1 with rfl | hrun
         · exact hnop
-        · exact declRunJ_preserves_natOpGuardInv hnop hrun
+        · exact declRunJ_preserves_natOpGuardInvU hnop hrun
       have hprim1 : PrimEnableValidND ctx1.prim env1 := by
         rw [hp1]
         rcases hstep1 with rfl | hrun
         · exact hprim
-        · exact hprim.weaken_thmBlind (EnvExtThmBlind.of_envExt (declRunJ_envExt_routes hrun)) hpres1
+        · exact hprim.weaken_thmBlind (EnvExtThmBlind.of_envExt (declRunJ_envExt_routesU hrun)) hpres1
       have hAddEq : env1 = ⟨addedSlice envLeaf env1 ++ envLeaf.consts⟩ := by
         rcases hstep1 with rfl | hrun
         · rw [addedSlice_self]; rfl
         · exact declRunJ_addedSlice hrun
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
       rcases htopo with ⟨hFresh, hTopoRest⟩ | ⟨hCohAdd, hTopoRest⟩
-      · obtain ⟨hnlm, hdf, hindF, hptF⟩ := hFresh
+      · obtain ⟨hnlm, hdf, hindF, hpfF, hptF⟩ := hFresh
         let X1 : Env .anon := ⟨addedSlice envLeaf env1 ++ X.consts⟩
         have hfreshPt' : ∀ added, env1 = ⟨added ++ envLeaf.consts⟩ →
             ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps →
@@ -380,9 +385,7 @@ theorem declsGlueFrom_of_topoCovered
             have hX1Eq : X1 = X := by dsimp only [X1]; rw [hSl]; rfl
             rw [hX1Eq, hEq]
             exact ⟨EnvExt.refl X, hSX, hx⟩
-          · have hcompat : TwinEnvCompat envLeaf X :=
-              twinEnvCompat_of_leaf_invariants hS.wf hrc hnlm
-            rcases hrun.weaken_coherent_indRoutes hx hcompat hdf hindF with
+          · rcases Ix.Kernel.Model.DeclRunJ.weaken_coherent_indRoutesU hx hdf hindF hpfF hrun with
               hEq | ⟨added, hEq, hXrun⟩
             · have hSl : addedSlice envLeaf env1 = [] := by rw [hEq, addedSlice_self]
               have hX1Eq : X1 = X := by dsimp only [X1]; rw [hSl]; rfl
@@ -391,8 +394,8 @@ theorem declsGlueFrom_of_topoCovered
             · have hSl : addedSlice envLeaf env1 = added := by rw [hEq, addedSlice_append]
               have hX1Eq : X1 = ⟨added ++ X.consts⟩ := by dsimp only [X1]; rw [hSl]
               rw [hX1Eq]
-              refine ⟨declRunJ_envExt_routes hXrun,
-                declRunJ_preserves_storeInv_rulesJND hSX hXrun, ?_⟩
+              refine ⟨declRunJ_envExt_routesU hXrun,
+                Ix.Kernel.Model.declRunJ_preserves_storeInv_rulesJNDU hSX hXrun, ?_⟩
               rw [hEq]
               exact hx.append_same (fun c hc cv caps hcInd =>
                 hptF c (hSl.symm ▸ hc) cv caps hcInd)
@@ -400,7 +403,7 @@ theorem declsGlueFrom_of_topoCovered
         obtain ⟨hGlueRest, ht2, hp2, hle2, hag2, hcaps2, hS2, hrc2, hnop2, hprim2,
           hX1X', hSX', hx'⟩ :=
           ih hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprim1 hSX1 hx1 hloop hTopoRest
-        exact ⟨.consFresh hchk hnlm hdf hindF hfreshPt'
+        exact ⟨.consFresh hchk hnlm hdf hindF hpfF hfreshPt'
             (Or.inr ⟨addedSlice envLeaf env1, hAddEq, rfl⟩) hGlueRest,
           ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2,
           hS2, hrc2, hnop2, hprim2, hXX1.trans hX1X', hSX', hx'⟩
@@ -541,7 +544,7 @@ topologically onto the accumulated environment `X` yielding `X'`:
   declarations fresh or coherently idempotent in `X`). -/
 inductive ShardTopoStep (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
     (res : FinalEnv .anon × Env .anon) (X X' : Env .anon) : Prop where
-  | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
+  | selfContained (ds : List (Declaration .anon × Option (BlockRecords .anon))) (ev : Evidences .anon) (preOk : Bool)
       (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
       (hrun : runCertifiedKernelTrie preOk ev ds = some res)
       (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
@@ -790,24 +793,24 @@ theorem shardExecChain_of_topoOrdered {rtB : WRoleTable} {X₀ Xfin : Env .anon}
 
 /-- **Full Soundness of Any Finite `n`-Shard Topological DAG (`shardExecChain_sound_of_topoOrdered`):**
 composes `shardExecChain_of_topoOrdered` with `PartitionGlue.shardExecChain_sound`, lifting any
-`EnvModelT V .verified X₀` and `TopoExecDAG rtB X₀ execs Xfin` directly to `ShardExecChain`,
-`EnvExt X₀ Xfin`, `EnvModelT V .verified Xfin`, `PartitionScheduleFrom`, per-shard
+`EnvModelUT V .verified X₀` and `TopoExecDAG rtB X₀ execs Xfin` directly to `ShardExecChain`,
+`EnvExt X₀ Xfin`, `EnvModelUT V .verified Xfin`, `PartitionScheduleFrom`, per-shard
 `EnvExtCoherent`, per-shard `SeedStoredInEnv`, and per-shard `ShardDeclKeptIn`. -/
 theorem shardExecChain_sound_of_topoOrdered (V : Type w) [SetTheory V]
     {rtB : WRoleTable} {X₀ Xfin : Env .anon}
     {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
-    (hM0 : EnvModelT V .verified X₀)
+    (hM0 : EnvModelUT V .verified X₀)
     (hTopo : TopoExecDAG rtB X₀ execs Xfin) :
     ShardExecChain rtB X₀ execs Xfin ∧
     EnvExt X₀ Xfin ∧
-    EnvModelT V .verified Xfin ∧
+    EnvModelUT V .verified Xfin ∧
     PartitionScheduleFrom execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
     (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
       SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
   have hChain : ShardExecChain rtB X₀ execs Xfin :=
-    (shardExecChain_of_topoOrdered (EnvModelT.storeInv hM0) hTopo).1
+    (shardExecChain_of_topoOrdered (EnvModelT.storeInv hM0.toT) hTopo).1
   obtain ⟨hExt, hMFin, hSched, hExtLeaf, hSeeds, hKept⟩ := shardExecChain_sound V hM0 hChain
   exact ⟨hChain, hExt, hMFin, hSched, hExtLeaf, hSeeds, hKept⟩
 
@@ -818,7 +821,7 @@ uniquely determined collector-pinned shard executions `execs` matching `rtB` (`S
 `execs` forms a topologically ordered dependency-closed DAG `TopoExecDAG rtB resB.2 execs X_fin`
 starting from the verified binding environment `resB.2`. -/
 def TopoShardOrderedCore (pB : VerifyParams) (b : Address) (shards : List ShardLeafInput) : Prop :=
-  ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+  ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon × Option (BlockRecords .anon)))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
     (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
     BindingLeafWitness pB b rtB stB dsB evB preB resB →
@@ -866,7 +869,7 @@ because `bindingLeafWitness_unique` and `shardPreparedAt_unique` uniquely determ
 concrete binding/shard witness discharges `TopoShardOrdered V pB b shards`. -/
 theorem topoShardOrdered_of_witness (V : Type w) [SetTheory V]
     {pB : VerifyParams} {b : Address} {shards : List ShardLeafInput}
-    {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
+    {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon × Option (BlockRecords .anon))}
     {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
     {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
     {X_fin : Env .anon}
@@ -886,7 +889,7 @@ and an indexed sequence `accEnv : Fin (execs.length + 1) → Env .anon` of accum
 environments with `accEnv 0 = resB.2` and per-shard `ShardTopoStep`. -/
 theorem topoShardOrdered_of_indexed (V : Type w) [SetTheory V]
     {pB : VerifyParams} {b : Address} {shards : List ShardLeafInput}
-    {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
+    {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon × Option (BlockRecords .anon))}
     {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
     {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
     (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB)
@@ -909,7 +912,7 @@ theorem partitionOrderedCoherent_of_topoOrdered (V : Type w) [SetTheory V]
   intro rtB stB dsB evB preB resB execs hBindW hF2
   obtain ⟨X_fin, hDAG⟩ := hTopo rtB stB dsB evB preB resB execs hBindW hF2
   have hSX0 : StoreInv resB.2 :=
-    EnvModelT.storeInv (runCertifiedKernelTrie_envModelT_facts V hBindW.2.2.2.2.1).1
+    EnvModelT.storeInv (runCertifiedKernelTrie_envModelT_facts V hBindW.2.2.2.2.1).1.toT
   exact ⟨X_fin, (shardExecChain_of_topoOrdered hSX0 hDAG).1⟩
 
 /-! ### 1.4 Concrete Multi-Shard Non-Vacuity Witnesses (0, 1, 2, 3, and Arbitrary `n + 2` Shards) -/
@@ -939,17 +942,17 @@ private theorem coherentAdded_witnessCi1 :
 private theorem witness_shard1_facts :
     let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
     let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0 1, ⟨[witnessCi1]⟩)
-    checkDeclTrieFinal claimKernelFuel true [] (ctx0, 0, Env.empty) witnessDecl1 =
+    checkDeclTrieFinal claimKernelFuel true [] (ctx0, 0, Env.empty) witnessDecl1 none =
       .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi1]⟩) ∧
     runInterleavedWith false default blake3PureWords witnessStDefn = some res1 ∧
     seedsStored default blake3PureWords witnessStDefn res1.1.trie [witnessAddr1] = true := by
   obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
   let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
   let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0 1, ⟨[witnessCi1]⟩)
-  have hchk1 : checkDeclTrieFinal claimKernelFuel true [] (ctx0, 0, Env.empty) witnessDecl1 =
+  have hchk1 : checkDeclTrieFinal claimKernelFuel true [] (ctx0, 0, Env.empty) witnessDecl1 none =
       .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi1]⟩) := by
     rw [hfk]; exact checkDecl_witness1 fk
-  have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0, 0, Env.empty) [witnessDecl1] =
+  have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0, 0, Env.empty) [(witnessDecl1, none)] =
       .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
   have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
@@ -970,7 +973,7 @@ private theorem witness_shard1_topoStep :
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
   have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true []
       (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0, 0, Env.empty)
-      [witnessDecl1] =
+      [(witnessDecl1, none)] =
       .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
         1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
@@ -981,7 +984,7 @@ private theorem witness_shard1_topoStep :
   refine ⟨⟨[witnessCi1]⟩, ?_, rfl⟩
   unfold DeclsTopoCovered; rw [hchk1]; dsimp only
   left
-  refine ⟨⟨noLateModel_empty Env.empty, rfl, (fun _ _ h _ => by cases h), ?_⟩, rfl⟩
+  refine ⟨⟨noLateModel_empty Env.empty, rfl, (fun _ _ h _ => by cases h), (fun _ _ h _ => by cases h), ?_⟩, rfl⟩
   intro c hc _ _ hEq
   rw [addedSlice_empty_singleton] at hc
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
@@ -998,7 +1001,7 @@ private theorem witness_shard1_idemp_topoStep {X : Env .anon}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
   have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true []
       (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0, 0, Env.empty)
-      [witnessDecl1] =
+      [(witnessDecl1, none)] =
       .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
         1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
@@ -1025,11 +1028,11 @@ private theorem witness_shard2_topoStep :
   let ctx2 := refreshFinalEnvCaps ctx1 2
   have hadv1 : advanceAssumedListFinal (ctx0, 0, Env.empty) [witnessCi1] =
       some (ctx1, 1, ⟨[witnessCi1]⟩) := rfl
-  have hchk4 : checkDeclTrieFinal claimKernelFuel true [] (ctx1, 1, ⟨[witnessCi1]⟩) witnessDecl4 =
+  have hchk4 : checkDeclTrieFinal claimKernelFuel true [] (ctx1, 1, ⟨[witnessCi1]⟩) witnessDecl4 none =
       .ok (ctx2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
     rw [hfk]; exact checkDecl_witness4 fk
   have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1, 1, ⟨[witnessCi1]⟩)
-      [witnessDecl4] = .ok (ctx2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+      [(witnessDecl4, none)] = .ok (ctx2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk4]
   have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned =
       some (ctx2, ⟨[witnessCi4, witnessCi1]⟩) := by
@@ -1070,7 +1073,7 @@ private theorem witness_shard2_topoStep :
   unfold DeclsTopoCovered; rw [hchk4]; dsimp only
   left
   refine ⟨⟨noLateModel_witnessCi1 _, by unfold DeclFresh witnessDecl4; decide,
-    (fun _ _ h _ => by cases h), ?_⟩, ?_⟩
+    (fun _ _ h _ => by cases h), (fun _ _ h _ => by cases h), ?_⟩, ?_⟩
   · intro c hc _ _ hEq
     rw [addedSlice_cons] at hc
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
@@ -1106,10 +1109,10 @@ theorem topoExecDAG_one_shard_witness (W : Type u) [SetTheory W] :
   have hDAG : TopoExecDAG default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ :=
     .cons witness_shard1_topoStep (.nil _)
   obtain ⟨hChain, _, hMW, hSchedW, _, hSeedsW, _⟩ :=
-    shardExecChain_sound_of_topoOrdered W (EnvModelT.empty (V := W)) hDAG
+    shardExecChain_sound_of_topoOrdered W (EnvModelUT.empty (V := W)) hDAG
   obtain ⟨_, _, _, hConsW, _⟩ :=
-    partitionScheduleFrom_envModelT W (EnvModelT.empty (V := W)) hSchedW
-  exact ⟨res1, hDAG, hChain, hMW, hConsW,
+    partitionScheduleFrom_envModelT W (EnvModelUT.empty (V := W)) hSchedW
+  exact ⟨res1, hDAG, hChain, hMW.toT, hConsW,
     hSeedsW ⟨0, Nat.zero_lt_succ 0⟩ witnessAddr1 List.mem_cons_self⟩
 
 private theorem wExprDepthFuel_eq_add8_sq8 : ∃ fw, wExprDepthFuel = fw + 8 :=
@@ -1137,10 +1140,10 @@ private theorem wSingleton_witness1_sq8 :
 
 /-- **Non-Vacuity Witness 1b (1-Shard Self-Contained `ShardTopoStep.selfContained`):**
 inhabits the `selfContained` constructor of `ShardTopoStep` & `TopoExecDAG` using
-`selfContainedLeafCoherent_inhabited_defn` on `[witnessDecl1]`! -/
+`selfContainedLeafCoherent_inhabited_defn` on `[(witnessDecl1, none)]`! -/
 theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
     ∃ (res1 : FinalEnv .anon × Env .anon),
-      buildDeclsFromLoaded default blake3PureWords witnessStDefn = some ([witnessDecl1], [], true) ∧
+      buildDeclsFromLoaded default blake3PureWords witnessStDefn = some ([(witnessDecl1, none)], [], true) ∧
       ShardTopoStep default witnessStDefn [witnessAddr1] res1 Env.empty ⟨[witnessCi1]⟩ ∧
       TopoExecDAG default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ ∧
       ShardExecChain default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ ∧
@@ -1148,7 +1151,7 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
       Ix.Kernel.Consistent ⟨[witnessCi1]⟩ := by
   obtain ⟨_, res1, hrun1⟩ := selfContainedLeafCoherent_inhabited_defn
   have hbuild1 : buildDeclsFromLoaded default blake3PureWords witnessStDefn =
-      some ([witnessDecl1], [], true) := by
+      some ([(witnessDecl1, none)], [], true) := by
     unfold buildDeclsFromLoaded
     have hev : resolveEvEntries default blake3PureWords witnessStDefn
         (default : WRoleTable).evidence = ([], true) := rfl
@@ -1164,14 +1167,11 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
     have hmk : witnessStDefn.modelKeys = .empty := rfl
     have hbl : witnessStDefn.blobs = .empty := rfl
     rw [hinfo, hmk, hbl]; dsimp only
-    rw [wSingleton_witness1_sq8]; dsimp only
-    have hnp : isModeledProjDefn witnessStDefn witnessWConst1
-        (WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0)) = false := rfl
-    rw [hnp]; rfl
-  have hplanSC : planDeclsFinalFrom true KeyTrie.empty Env.empty [witnessDecl1] = some [witnessCi1] := rfl
+    rw [wSingleton_witness1_sq8]; rfl
+  have hplanSC : planDeclsFinalFrom true KeyTrie.empty Env.empty [(witnessDecl1, none)] = some [witnessCi1] := rfl
   have hUnpack : ∃ c' e',
       checkDeclTrieFinal claimKernelFuel true []
-        (mkFinalEnv (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 = .ok (c', 1, e') ∧
+        (mkFinalEnv (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 none = .ok (c', 1, e') ∧
       res1 = (c', e') := by
     have hr := hrun1
     unfold runCertifiedKernelTrie at hr
@@ -1187,7 +1187,7 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
     rw [hmkEq, hlen0, Nat.zero_add, hnat0, hctx0] at hr
     unfold checkDeclsTrieFinalLoop at hr
     cases hc : checkDeclTrieFinal claimKernelFuel true []
-        (mkFinalEnv (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 with
+        (mkFinalEnv (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 none with
     | error _ => rw [hc] at hr; exact nomatch hr
     | ok st =>
       obtain ⟨c', l', e'⟩ := st
@@ -1232,12 +1232,12 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
   have hseeds1 : seedsStored default blake3PureWords witnessStDefn res1.1.trie [witnessAddr1] = true := by
     rw [hres1Eq]; dsimp only; rw [ht1]; rfl
   have hStep : ShardTopoStep default witnessStDefn [witnessAddr1] res1 Env.empty ⟨[witnessCi1]⟩ := by
-    refine .selfContained [witnessDecl1] [] true hbuild1 hrun1 hseeds1 (fun planned hp => ?_)
+    refine .selfContained [(witnessDecl1, none)] [] true hbuild1 hrun1 hseeds1 (fun planned hp => ?_)
     have hEq := Option.some.inj (hp.symm.trans hplanSC)
     subst hEq
     unfold DeclsTopoCovered; rw [hchk1]; dsimp only
     left
-    refine ⟨⟨noLateModel_empty Env.empty, rfl, (fun _ _ h _ => by cases h), ?_⟩, rfl⟩
+    refine ⟨⟨noLateModel_empty Env.empty, rfl, (fun _ _ h _ => by cases h), (fun _ _ h _ => by cases h), ?_⟩, rfl⟩
     intro c hc _ _ hEq
     rw [addedSlice_empty_singleton] at hc
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
@@ -1245,10 +1245,10 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
   have hDAG : TopoExecDAG default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ :=
     .cons hStep (.nil _)
   obtain ⟨hChain, _, hMW, hSchedW, _, _, _⟩ :=
-    shardExecChain_sound_of_topoOrdered W (EnvModelT.empty (V := W)) hDAG
+    shardExecChain_sound_of_topoOrdered W (EnvModelUT.empty (V := W)) hDAG
   obtain ⟨_, _, _, hConsW, _⟩ :=
-    partitionScheduleFrom_envModelT W (EnvModelT.empty (V := W)) hSchedW
-  exact ⟨res1, hbuild1, hStep, hDAG, hChain, hMW, hConsW⟩
+    partitionScheduleFrom_envModelT W (EnvModelUT.empty (V := W)) hSchedW
+  exact ⟨res1, hbuild1, hStep, hDAG, hChain, hMW.toT, hConsW⟩
 
 /-- **Non-Vacuity Witness 2 (2-Shard Compositional DAG via `shardExecChain_sound_of_topoOrdered`):**
 generalizes `PartitionGlue.partitionGluesChain_inhabited_two_shard` by proving `TopoExecDAG`
@@ -1279,10 +1279,10 @@ theorem topoExecDAG_two_shard_witness (W : Type u) [SetTheory W] :
       ⟨[witnessCi4, witnessCi1]⟩ :=
     .cons witness_shard1_topoStep (.cons witness_shard2_topoStep (.nil _))
   obtain ⟨hChain, _, hMW, hSchedW, _, hSeedsW, _⟩ :=
-    shardExecChain_sound_of_topoOrdered W (EnvModelT.empty (V := W)) hDAG
+    shardExecChain_sound_of_topoOrdered W (EnvModelUT.empty (V := W)) hDAG
   obtain ⟨_, _, _, hConsW, _⟩ :=
-    partitionScheduleFrom_envModelT W (EnvModelT.empty (V := W)) hSchedW
-  exact ⟨res1, res2, hDAG, hChain, hMW, hConsW,
+    partitionScheduleFrom_envModelT W (EnvModelUT.empty (V := W)) hSchedW
+  exact ⟨res1, res2, hDAG, hChain, hMW.toT, hConsW,
     hSeedsW ⟨0, Nat.zero_lt_succ 1⟩ witnessAddr1 List.mem_cons_self,
     hSeedsW ⟨1, Nat.succ_lt_succ (Nat.zero_lt_succ 0)⟩ witnessAddr4 List.mem_cons_self⟩
 
@@ -1326,10 +1326,10 @@ theorem topoExecDAG_three_shard_witness (W : Type u) [SetTheory W] :
       ⟨[witnessCi4, witnessCi1]⟩ :=
     .cons witness_shard1_topoStep (.cons witness_shard2_topoStep (.cons hStep3 (.nil _)))
   obtain ⟨hChain, _, hMW, hSchedW, _, hSeedsW, _⟩ :=
-    shardExecChain_sound_of_topoOrdered W (EnvModelT.empty (V := W)) hDAG
+    shardExecChain_sound_of_topoOrdered W (EnvModelUT.empty (V := W)) hDAG
   obtain ⟨_, _, _, hConsW, _⟩ :=
-    partitionScheduleFrom_envModelT W (EnvModelT.empty (V := W)) hSchedW
-  exact ⟨res1, res2, hDAG, hChain, hMW, hConsW,
+    partitionScheduleFrom_envModelT W (EnvModelUT.empty (V := W)) hSchedW
+  exact ⟨res1, res2, hDAG, hChain, hMW.toT, hConsW,
     hSeedsW ⟨0, Nat.zero_lt_succ 2⟩ witnessAddr1 List.mem_cons_self,
     hSeedsW ⟨1, Nat.succ_lt_succ (Nat.zero_lt_succ 1)⟩ witnessAddr4 List.mem_cons_self⟩
 
@@ -1370,10 +1370,10 @@ theorem topoExecDAG_n_shard_witness (n : Nat) (W : Type u) [SetTheory W] :
   have hDAG : TopoExecDAG default Env.empty execs ⟨[witnessCi4, witnessCi1]⟩ :=
     .cons witness_shard1_topoStep (.cons witness_shard2_topoStep (hTail n))
   obtain ⟨hChain, _, hMW, hSchedW, _, _, _⟩ :=
-    shardExecChain_sound_of_topoOrdered W (EnvModelT.empty (V := W)) hDAG
+    shardExecChain_sound_of_topoOrdered W (EnvModelUT.empty (V := W)) hDAG
   obtain ⟨_, _, _, hConsW, _⟩ :=
-    partitionScheduleFrom_envModelT W (EnvModelT.empty (V := W)) hSchedW
-  exact ⟨execs, hLen, hDAG, hChain, hMW, hConsW⟩
+    partitionScheduleFrom_envModelT W (EnvModelUT.empty (V := W)) hSchedW
+  exact ⟨execs, hLen, hDAG, hChain, hMW.toT, hConsW⟩
 
 /-! ## Section 2: `hCoh`-Free Composed Sharded Headlines (`S8-08` part 1) -/
 
@@ -1385,7 +1385,7 @@ theorem gluePartition_actually_hashed_byte_tied_of_topoOrdered (V : Type w) [Set
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hTopo : TopoShardOrdered V pBind b shards) :
     ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
-    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon × Option (BlockRecords .anon)))
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
@@ -1421,7 +1421,7 @@ theorem gluePartition_no_False_seed_of_topoOrdered (V : Type w) [SetTheory V]
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hTopo : TopoShardOrdered V pBind b shards) :
     ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
-    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon × Option (BlockRecords .anon)))
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
       (leafSeeds : Fin shards.length → List DigestWords)
@@ -1462,7 +1462,7 @@ theorem gluePartition_no_assumed_only_const_in_glued_of_topoOrdered (V : Type w)
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hTopo : TopoShardOrdered V pBind b shards) :
     ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
-    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon × Option (BlockRecords .anon)))
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
@@ -1472,8 +1472,8 @@ theorem gluePartition_no_assumed_only_const_in_glued_of_topoOrdered (V : Type w)
         ∃ (fuel : Nat) (pre : Bool) (ev : Evidences .anon)
           (ctx ctx' : FinalEnv .anon) (limit limit' : Nat)
           (envLeaf envLeaf' : Env .anon) (d : Declaration .anon)
-          (added : List (ConstantInfo .anon)),
-          checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf') ∧
+          (recs? : Option (BlockRecords .anon)) (added : List (ConstantInfo .anon)),
+          checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf') ∧
           envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧
           c ∈ added :=
   gluePartition_no_assumed_only_const_in_glued V hPart
@@ -1843,7 +1843,7 @@ theorem gluePartition_move1_of_canonical (V : Type w) [SetTheory V]
     (hDag : PartitionDagClosed pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     PartitionLoadedCollision pBind bindRef b shards ∨
-    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon × Option (BlockRecords .anon)))
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
@@ -1887,7 +1887,7 @@ theorem gluePartition_move1_VSet_canonical_headline
     (hDag : PartitionDagClosed pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     PartitionLoadedCollision pBind bindRef b shards ∨
-    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon × Option (BlockRecords .anon)))
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)

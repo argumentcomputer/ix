@@ -3276,7 +3276,7 @@ theorem ixvmC_partition_glued_sound (V : Type w) [Ix.Kernel.SetTheory V] {n : Na
     (∀ (k : Fin n) (name : Ix.Kernel.Key .anon) (c : Ix.Kernel.ConstantInfo .anon),
       (leafEnvs k).find? name = some c →
       c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) :=
-  ⟨(Ix.Kernel.partition_fold_envModelT V hsched).1,
+  ⟨(Ix.Kernel.partition_fold_envModelT V hsched).1.toT,
    Ix.Kernel.partition_glued_model_sound V hsched,
    Ix.Kernel.partition_no_proof_of_False V hsched,
    Ix.Kernel.partition_no_proof_of_Empty V hsched,
