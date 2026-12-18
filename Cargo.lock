@@ -2303,13 +2303,14 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=784c2b8995cd581e7088e8332d74845db6c76fbf#784c2b8995cd581e7088e8332d74845db6c76fbf"
+source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=d4112ad050ae4f9760c4e66e480807af830b9418#d4112ad050ae4f9760c4e66e480807af830b9418"
 dependencies = [
  "bincode",
  "blake2b_simd",
  "blake3",
  "getrandom 0.4.2",
  "itertools 0.14.0",
+ "libc",
  "p3-air",
  "p3-blake3",
  "p3-challenger",
