@@ -480,10 +480,10 @@ def targetMajorPins (ops : CheckerOps md m) (env : (Env md)) (rP : Nat) (M : (Ta
 
 /-- **The recursor records' pins** (at any major).
 The level parameters and the reserved keys; the KEYS: the recursors
-whose major is a member are one per member (`blockRecNameSetOk`), and the
-whole family's keys are pairwise distinct.  (Lean's names `T_m.rec`,
-`T_0.rec_1 … T_0.rec_n` are the front end's spelling of the keys, not keys,
-so they are not compared here.)  The block's constructors in the stream's order are the members' in
+whose major is a member are one per member, in member order
+(`blockRecNameSetOk`), and the whole family's keys are pairwise distinct.
+Lean's names `T_m.rec`, `T_0.rec_1 … T_0.rec_n` are compared where keys are
+names (`blockRecLeanKeysOk`, Source mode); an Ixon key is an address.  The block's constructors in the stream's order are the members' in
 block order (the grouping).  The rule pins need
 the majors' constructors and are `targetRulePins`. -/
 def targetRecPins (p : (BlockShape md)) (block : List (ConstantInfo md)) : m Unit := do
@@ -496,6 +496,12 @@ def targetRecPins (p : (BlockShape md)) (block : List (ConstantInfo md)) : m Uni
   unless blockRecNameSetOk { p with recs := own } do
     throw (.invalid "target rec: the block's recursor names are not the generated ones \
       (one T.rec per member)")
+  -- Lean declares the member recursors in member order (IC:802-818)
+  unless own.map (·.tgt) == List.range p.k do
+    throw (.invalid "target rec: the member recursors do not eliminate the members one each, \
+      in member order")
+  unless blockRecLeanKeysOk p do
+    throw (.invalid "target rec: a recursor is not named as Lean names it (T.rec, T.rec_i)")
   -- the family's keys are distinct (Lean: a duplicate declaration); the
   -- install conses the family one key at a time
   unless (p.recs.map (·.cvR.name)).Nodup do

@@ -15,7 +15,7 @@ every member and every constructor, the reserved-name exclusions, the
 parameter count, and the MEMBERS themselves: the type formers zipped with their index counts, their
 GROUP of constructors and their recursor record, in block order.
 
-What the recogniser does NOT pin (#220) is
+What the recogniser does NOT pin is
 everything the recursor RECORDS claim: their names, their level
 parameters, their argument sums and their rules.  The recursor stage throws on them
 (`targetRecPins`, `blockRecLpsOk`, `targetRulePins`), so a block

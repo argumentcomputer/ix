@@ -311,7 +311,8 @@ def checkAbsCtorSorts (ops : CheckerOps md m) (env : (Env md)) (ctx : (NestCtx m
     let _ ← checkStructFieldSortsI ops env (Level.isEquiv ctx.sort .zero == some true) false
       ctx.sort (ctx.hiAt 0) xq.1 [] c.2
     checkAbsCtorSorts ops env ctx cs os
-  | _, _ => pure ()
+  | [], [] => pure ()
+  | _, _ => throw (.internal "direct rec: constructors and positivity normal forms differ in length")
 
 /-- `checkAbsCtorSorts` on every member's constructors. -/
 def checkAbsCtorSortsAll (ops : CheckerOps md m) (env : (Env md)) (ctx : (NestCtx md)) :
@@ -319,7 +320,8 @@ def checkAbsCtorSortsAll (ops : CheckerOps md m) (env : (Env md)) (ctx : (NestCt
   | cs :: css, os :: oss => do
     checkAbsCtorSorts ops env ctx cs os
     checkAbsCtorSortsAll ops env ctx css oss
-  | _, _ => pure ()
+  | [], [] => pure ()
+  | _, _ => throw (.internal "direct rec: members and positivity normal forms differ in length")
 
 /-- **The walk's context** of a block: the canonical parameter variables
 are the first former's opened telescope, `find?` the

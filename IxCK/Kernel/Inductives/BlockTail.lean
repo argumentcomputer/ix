@@ -7,7 +7,8 @@ public import IxCK.Kernel.Inductives.GenRec
 /-!
 # The inductive installer's pass and tail
 
-`checkBlock` (the installer's entry, dispatched from `checkDecl`):
+`checkBlockGated` (the installer, at given call points; its entry with every
+Lean-faithfulness check is `checkBlock`, `BlockGateLean.lean`):
 the pass (the formers and the constructors, `BlockInstall.lean`; the
 classes the stream's recursor family eliminates, `checkBlockClasses`;
 the positivity check walking every class), and the stages after it: the index sorts,
@@ -19,11 +20,18 @@ checker's stages.
 
 ## The Lean-faithfulness checks' call points
 
-`checkBlock` takes a `BlockGate`: the checks that tie the installer's
+`checkBlockGated` takes a `BlockGate`: the checks that tie the installer's
 verdict to Lean's own inductive admission (`inductive.cpp`) beyond what the
 model needs, each called where its inputs are in hand.  They only reject
 (a check returns or throws), so a run that passes a gate is a run of the
-installer, and the model's theorems hold at every gate.
+installer, and the model's theorems hold at every gate.  The one gate the
+entries run is `leanGate` (`BlockGateLean.lean`); no entry takes a gate
+from its caller.
+
+`BlockGate.declared` and `BlockGate.rawRec` see the recogniser's record
+`p₀`, whose result sort is a placeholder when a former is not declared as a
+syntactic telescope ending in a sort: a check of the sort or of `isProp`
+belongs at `BlockGate.pass`, on `BlockPass.p`.
 
 * `BlockGate.declared`, before the formers' stage, on the stream's records
   as declared: Lean's uniform-occurrence check (`check_uniform_ind_occs`)
@@ -41,10 +49,11 @@ installer, and the model's theorems hold at every gate.
   the elimination level and rule K (`elim_only_at_universe_zero`,
   `is_K_target`: the result sort is `BlockPass.p`'s, the fields' sorts
   `BlockPass.sortsss`), the record pins, and the member-freeness scan of the
-  walk's normal forms (`BlockPass.nfs`, `BlockPass.tbl`).
+  member constructors' walked normal forms (`BlockPass.nfs`).
 * `BlockGate.installed`, after the tail: the installed (generated)
   recursors, read off the returned environment by key, against the
-  stream's (`declare_recursors`' equality).
+  stream's (`declare_recursors`' equality), the stream's annotated through
+  the operations handed in.
 -/
 
 namespace Ix.Kernel
@@ -170,30 +179,28 @@ def checkBlockTail (ops : CheckerOps md m) (block : List (ConstantInfo md))
 docstring): each receives what is in hand where it runs, and either
 returns or throws. -/
 structure BlockGate (md : Mode) (m : Type → Type) where
-  /-- before the formers' stage, on the stream's records as declared -/
+  /-- before the formers' stage, on the stream's records as declared (the
+  record's `resSort`/`isProp` are not yet read) -/
   declared : List (ConstantInfo md) → BlockParts md → m Unit
   /-- where the formers' capability records are set: the declared records
   and the installer's `is_rec` verdict (`blockRawRec`) the formers are
-  installed at -/
+  installed at (the record's `resSort`/`isProp` are not yet read) -/
   rawRec : List (ConstantInfo md) → BlockParts md → Bool → m Unit
   /-- after the pass, before the tail: the checker's operations (for the
   reduction of the auxiliary-rewritten constructors), the stream's records
   and the pass -/
   pass : CheckerOps md m → List (ConstantInfo md) → BlockPass md (Env md) → m Unit
-  /-- after the tail: the stream's records, the pass and the environment
+  /-- after the tail: the checker's operations (for the annotation of the
+  stream's recursors), the stream's records, the pass and the environment
   holding the installed block -/
-  installed : List (ConstantInfo md) → BlockPass md (Env md) → Env md → m Unit
+  installed : CheckerOps md m → List (ConstantInfo md) → BlockPass md (Env md) → Env md → m Unit
 
-/-- **No Lean-faithfulness check**: every call point returns.  The
-installer's verdict is then the uniform route's alone. -/
-def BlockGate.none [Monad m] : BlockGate md m :=
-  ⟨fun _ _ => pure (), fun _ _ _ => pure (), fun _ _ _ => pure (), fun _ _ _ => pure ()⟩
-
-/-- Check and install an inductive block: the distinct
-names, the pass over the formers, the constructors and the classes at official's
-`is_rec` (`blockRawRec`), and the install after it; the Lean-faithfulness
-checks run at their call points (`BlockGate`). -/
-def checkBlock (gate : BlockGate md m) (ops : CheckerOps md m) (env : (Env md))
+/-- Check and install an inductive block at the call points `gate`: the
+distinct names, the pass over the formers, the constructors and the classes
+at official's `is_rec` (`blockRawRec`), and the install after it.  The
+statement the model's theorems are about; the executed entry is `checkBlock`,
+which fixes `gate` to `leanGate`. -/
+def checkBlockGated (gate : BlockGate md m) (ops : CheckerOps md m) (env : (Env md))
     (block : List (ConstantInfo md)) (p₀ : (BlockParts md)) : m (Env md) := do
   unless (p₀.allCtors.map (·.1.name)).Nodup ∧ p₀.memberNames.Nodup do
     throw (.invalid "direct rec: duplicate constructor")
@@ -203,7 +210,7 @@ def checkBlock (gate : BlockGate md m) (ops : CheckerOps md m) (env : (Env md))
   let q ← checkBlockPass ops env p₀ isRec
   gate.pass ops block q
   let env' ← checkBlockTail ops block q
-  gate.installed block q env'
+  gate.installed ops block q env'
   pure env'
 
 end Ix.Kernel

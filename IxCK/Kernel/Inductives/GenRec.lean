@@ -416,7 +416,7 @@ def classRecTysOk (ops : CheckerOps md m) (fe : (FEnv md)) (g : (ClassGen md)) (
     let x ← classRecTyOk ops fe g k rc cvRi c
     let xs ← classRecTysOk ops fe g k rcs cvs cs
     pure (x :: xs)
-  | [], _, _ => pure []
+  | [], [], [] => pure []
   | _, _, _ => throw (.internal "generated recursor: recursor list")
 
 /-- **One generated rule, installed** (as generated: its binder data are
@@ -469,7 +469,8 @@ def classRecsRulesOk (ops : CheckerOps md m) (w : (StructWalkers md)) (feT feR :
     let rhss ← classRulesOk ops w feT feR g recOf cvG pw c (g.ctors.getD c [])
     let xs ← classRecsRulesOk ops w feT feR g recOf pw cvs cs
     pure ((cvG, g.cls.getD c default, rhss) :: xs)
-  | _, _ => pure []
+  | [], [] => pure []
+  | _, _ => throw (.internal "generated recursor: the recursors and their classes differ in length")
 
 /-- The stream's recursor constants, checked (`checkConstantValF`): what
 the pre-pass reads and the generated types are compared with. -/

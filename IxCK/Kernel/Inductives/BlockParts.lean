@@ -337,17 +337,52 @@ def blockRecLpsOk (p : BlockShape md) : Bool :=
 
 /-- **The recursor keys, one per member and pairwise distinct.**  A
 recursor's key is its input identity (an address in the Ixon modes, a name
-in Source mode); the `T_m.rec` spelling is the front end's metadata, not a
-key, so the pin is the part of Lean's naming the keys carry: as many
+in Source mode); in the Ixon modes the `T_m.rec` spelling is metadata, not a
+key, so the pin is the part of Lean's naming every key carries: as many
 recursors as members, no key twice.  WHICH recursor eliminates which member
 is never read from its key: a recursor is assigned to its member by its
-MAJOR premise (`RecShape.tgt`) and by nothing else.
+MAJOR premise (`RecShape.tgt`) and by nothing else.  Where keys are names,
+`blockRecLeanKeysOk` pins the names themselves.
 
 This check is a pure accept-shrinker (the verified route and the model
 never read a recursor's key beyond its distinctness). -/
 def blockRecNameSetOk (p : BlockShape md) : Bool :=
   let got := p.recs.map fun rc => rc.cvR.name
   got.length == p.members.length && decide got.Nodup
+
+/-- **Lean's name for a recursor of the block constant `T`**: `T` followed by
+the string component `s` (`mk_rec_name`, IC:23-24, `s = "rec"`; the
+auxiliary recursors' `rec_i`, IC:1191-1216).  It exists only where a key is
+a Lean name (Source mode); an Ixon key is an address, from which no other
+key can be formed (`none`). -/
+def leanRecKey? : (md : Mode) → Key md → String → Option (Key md)
+  | .source, .id n, s => some (.id (n.str s))
+  | _, _, _ => none
+
+/-- **The recursor names Lean declares, where keys are names**: the recursor
+whose major is member `m` is `T_m.rec`, and the auxiliary recursors, in
+stored order, are `T_0.rec_1, T_0.rec_2, …`.  Lean requires each to be
+fresh (`check_name`, IC:260 and IC:816), which the install's duplicate check
+then enforces on these keys.  In the Ixon modes `leanRecKey?` forms no key
+and every recursor passes. -/
+def blockRecLeanKeysOk (p : BlockShape md) : Bool :=
+  let names := p.memberNames
+  let own := p.recs.filter fun rc => rc.tgt < p.k
+  let aux := p.recs.filter fun rc => !(rc.tgt < p.k)
+  (own.all fun rc =>
+    match names[rc.tgt]? with
+    | some n =>
+      match leanRecKey? md n "rec" with
+      | some want => rc.cvR.name == want
+      | none => true
+    | none => false) &&
+  (aux.zipIdx.all fun (rc, i) =>
+    match names.head? with
+    | some n0 =>
+      match leanRecKey? md n0 s!"rec_{i + 1}" with
+      | some want => rc.cvR.name == want
+      | none => true
+    | none => false)
 
 /-- **No recursor takes a name the environment's own guards look up**
 (`reservedRecName`, `IxCK/Kernel/CoreDefs.lean`): a basis pin, a
