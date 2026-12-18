@@ -264,6 +264,26 @@ theorem replaceFVarsKeyMapFO_eq (ds holes : List (Expr md)) :
   | proj s i e ih => simp only [replaceFVarsKeyMapFO, Expr.replaceFVars, ih]
   | bvar _ | sort _ | const _ _ | lit _ => rfl
 
+theorem replaceAppsKeyMapFO_eq (names : List (Key md)) (us : List Level) (n : Nat)
+    (ds holes : List (Expr md)) : ∀ e : Expr md,
+      replaceAppsKeyMapFO names us n ds holes e =
+        replaceFVarsKeyMapFO ds holes (replaceAppsCanonFO names us n e) := by
+  intro e
+  induction e with
+  | app a x iha ihx =>
+    simp only [replaceAppsKeyMapFO, replaceAppsCanonFO, iha, ihx]
+    cases nestCanonHoleFO names us n (.app a x) <;> rfl
+  | const c vs =>
+    simp only [replaceAppsKeyMapFO, replaceAppsCanonFO]
+    cases nestCanonHoleFO names us n (.const c vs) <;> rfl
+  | lam t b m iht ihb => simp only [replaceAppsKeyMapFO, replaceAppsCanonFO, replaceFVarsKeyMapFO, iht, ihb]
+  | forallE t b m iht ihb =>
+    simp only [replaceAppsKeyMapFO, replaceAppsCanonFO, replaceFVarsKeyMapFO, iht, ihb]
+  | letE t v b l iht ihv ihb =>
+    simp only [replaceAppsKeyMapFO, replaceAppsCanonFO, replaceFVarsKeyMapFO, iht, ihv, ihb]
+  | proj s i x ih => simp only [replaceAppsKeyMapFO, replaceAppsCanonFO, replaceFVarsKeyMapFO, ih]
+  | _ => rfl
+
 theorem nestCanonCrestFO_eq (names : List (Key md)) (us : List Level) (n : Nat) (cty : Expr md) :
     nestCanonCrestFO names us n cty = nestCanonCrest names us n cty := by
   unfold nestCanonCrestFO nestCanonCrest
@@ -275,10 +295,11 @@ theorem nestCanonCrestFO_eq (names : List (Key md)) (us : List Level) (n : Nat) 
 theorem nestCrestFO_eq (names : List (Key md)) (us : List Level) (ds holes : List (Expr md))
     (cty : Expr md) : nestCrestFO names us ds holes cty = nestCrest names us ds holes cty := by
   unfold nestCrestFO nestCrest
-  rw [nestCanonCrestFO_eq]
-  cases nestCanonCrest names us ds.length cty with
+  rw [← nestCanonCrestFO_eq]
+  unfold nestCanonCrestFO
+  cases instPisWithFO (nestPhsFO 0 ds.length) cty with
   | none => rfl
-  | some t => simp only [Option.map_some, replaceFVarsKeyMapFO_eq]
+  | some t => simp only [Option.map_some, replaceAppsKeyMapFO_eq, replaceFVarsKeyMapFO_eq]
 
 @[simp] theorem ofCtx_trie (ctx : NestCtx md) (trie : FinalTrie md) :
     (NestCtxF.ofCtx ctx trie).trie = trie := rfl
@@ -646,8 +667,8 @@ theorem seedDsFO_eq (ctx : NestCtx md) (trie : FinalTrie md) (holes : List (Expr
   | [] => rfl
   | x :: xs => by
     rw [seedDsFO, List.map_cons, seedDsFO_eq ctx trie holes xs]
-    simp only [NestCtxF.ofCtx, levelParamsToLevels_eq, replaceAppsCanonFO_eq,
-      replaceFVarsKeyMapFO_eq]
+    simp only [NestCtxF.ofCtx, replaceAppsKeyMapFO_eq, levelParamsToLevels_eq,
+      replaceAppsCanonFO_eq, replaceFVarsKeyMapFO_eq]
 
 theorem classSeedsFO_eq (ctx : NestCtx md) (trie : FinalTrie md) (holes : List (Expr md)) :
     ∀ Ms : List (TargetMajor md),

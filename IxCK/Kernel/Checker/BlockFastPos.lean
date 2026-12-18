@@ -193,6 +193,35 @@ def replaceFVarsKeyMapFO (ds holes : List (Expr md)) : Expr md → Expr md
   | .lit l => .lit l
   | .proj s i e => .proj s i (replaceFVarsKeyMapFO ds holes e)
 
+/-- `replaceFVarsKeyMapFO ds holes (replaceAppsCanonFO names us n e)` in one pass: a canonical
+hole's image read through the key map where the hole is found. -/
+def replaceAppsKeyMapFO (names : List (Key md)) (us : List Level) (n : Nat)
+    (ds holes : List (Expr md)) : Expr md → Expr md
+  | .app a x =>
+    match nestCanonHoleFO names us n (.app a x) with
+    | some h => replaceFVarsKeyMapFO ds holes h
+    | none => .app (replaceAppsKeyMapFO names us n ds holes a) (replaceAppsKeyMapFO names us n ds holes x)
+  | .const c vs =>
+    match nestCanonHoleFO names us n (.const c vs) with
+    | some h => replaceFVarsKeyMapFO ds holes h
+    | none => .const c vs
+  | .lam t body m =>
+    .lam (replaceAppsKeyMapFO names us n ds holes t) (replaceAppsKeyMapFO names us n ds holes body) m
+  | .forallE t body m =>
+    .forallE (replaceAppsKeyMapFO names us n ds holes t)
+      (replaceAppsKeyMapFO names us n ds holes body) m
+  | .letE t v body l =>
+    .letE (replaceAppsKeyMapFO names us n ds holes t) (replaceAppsKeyMapFO names us n ds holes v)
+      (replaceAppsKeyMapFO names us n ds holes body) l
+  | .proj s i x => .proj s i (replaceAppsKeyMapFO names us n ds holes x)
+  | .bvar i => .bvar i
+  | .fvar i ty =>
+    match nestKeyMapFO ds holes i with
+    | some v => v
+    | none => .fvar i ty
+  | .sort u => .sort u
+  | .lit l => .lit l
+
 /-- First-order `nestCanonCrest`. -/
 def nestCanonCrestFO (names : List (Key md)) (us : List Level) (n : Nat) (cty : Expr md) :
     Option (Expr md) :=
@@ -203,8 +232,8 @@ def nestCanonCrestFO (names : List (Key md)) (us : List Level) (n : Nat) (cty : 
 /-- First-order `nestCrest`. -/
 def nestCrestFO (names : List (Key md)) (us : List Level) (ds holes : List (Expr md))
     (cty : Expr md) : Option (Expr md) :=
-  match nestCanonCrestFO names us ds.length cty with
-  | some t => some (replaceFVarsKeyMapFO ds holes t)
+  match instPisWithFO (nestPhsFO 0 ds.length) cty with
+  | some t => some (replaceAppsKeyMapFO names us ds.length ds holes t)
   | none => none
 
 mutual
@@ -771,8 +800,7 @@ def seedFuelFO : List (Expr md) → Nat → Nat
 def seedDsFO (cf : NestCtxF md) (holes : List (Expr md)) : List (Expr md) → List (Expr md)
   | [] => []
   | x :: xs =>
-    replaceFVarsKeyMapFO cf.params holes
-        (replaceAppsCanonFO cf.names (levelParamsToLevels cf.lps) cf.nP x) ::
+    replaceAppsKeyMapFO cf.names (levelParamsToLevels cf.lps) cf.nP cf.params holes x ::
       seedDsFO cf holes xs
 
 /-- First-order `classSeeds`. -/
