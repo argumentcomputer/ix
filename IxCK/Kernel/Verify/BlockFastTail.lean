@@ -292,6 +292,19 @@ theorem findFun_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 e
 theorem resolveFun_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env) :
     constsResolveIdx trie 0 = (·.constsResolve env) := funext (constsResolveIdx_eq hag)
 
+theorem kShapeCtorsFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
+    (rP nPc : Nat) :
+    ∀ cs : List (ConstantVal md × Nat),
+      kShapeCtorsFO trie rP nPc cs = cs.all fun c => !recRuleKOf env.find? c.1.name || rP == nPc + 2
+  | [] => rfl
+  | c :: cs => by
+    simp only [kShapeCtorsFO, kShapeCtorsFO_eq hag rP nPc cs, List.all_cons, natBeq_eq_beq,
+      findFun_eq hag]
+
+theorem kShapeOkFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
+    (rP : Nat) (M : TargetMajor md) : kShapeOkFO trie rP M = kShapeOk env.find? rP M := by
+  simp only [kShapeOkFO, kShapeOk, kShapeCtorsFO_eq hag]
+
 theorem checkStoredRecFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
     (p : BlockShape md) (rd : ClassRead md) (lets : Bool) (i : Nat)
     (stored : ConstantVal md × Nat × Nat × List (RecRule md))
@@ -301,7 +314,7 @@ theorem checkStoredRecFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree
   rcases gen with ⟨cvG, M, rhssG⟩
   unfold checkStoredRecFO checkStoredRec
   simp only [keyEqFO_eq, natListEqFO_eq, ruleRhsLenEqFO_eq, ruleCtorLenEqFO_eq,
-    ruleFieldsMatchFO_eq, ruleRhssFO_eq, findFun_eq hag]
+    ruleFieldsMatchFO_eq, ruleRhssFO_eq, kShapeOkFO_eq hag, findFun_eq hag]
   cases (cvS.name == cvG.name && cvS.levelParams == cvG.levelParams) with
   | false => rfl
   | true =>
@@ -310,6 +323,10 @@ theorem checkStoredRecFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree
         (rulesS.zip M.ctors).all fun x => x.fst.nfields == x.snd.snd) with
     | false => rfl
     | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      cases kShapeOk env.find? (p.rulePrefixAt i) M with
+      | false => rfl
+      | true =>
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
       cases storedRecShape p rd i M with
       | none => rfl

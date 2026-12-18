@@ -361,21 +361,25 @@ stores for the recursor at position `j` is the `i`-th constructor's, at
 the `i`-th right-hand side, with the constructor's parameter count
 `nPc j` and the firing `fireOf j r cA` (the plain-rule test reads the
 constructor's level parameters), its two rescue bits read by
-`recRuleBits` at `find?`.  The install's rules have it
-(`recRulesShape_tgt`, `RecStage.lean`). -/
+`recRuleBits` at `find?`, except that the K bit is cleared at every
+position `j` the mask `kOff` sets.  The install's rules have it, with
+the mask set at the outside majors (`recRulesShape_tgt`,
+`RecStage.lean`). -/
 @[expose] def RecRulesShape (find? : Key md → Option (ConstantInfo md))
     (R : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (RecRule md))
     (rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)))
     (nPc : Nat → Nat)
     (fireOf : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) →
-      (ConstantVal md) × Nat → (RecRuleFire md)) :
+      (ConstantVal md) × Nat → (RecRuleFire md))
+    (kOff : Nat → Bool) :
     Prop :=
   ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)), rs[j]? = some r →
     ∀ rl ∈ R j r, ∃ (i : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
       r.2.2.2[i]? = some cA ∧ r.2.1[i]? = some rhs ∧
-      rl = recRuleBits find? r.1.name
-        { ctor := cA.1.name, nfields := cA.2, ctorParams := nPc j,
-          fire := fireOf j r cA, rhs := rhs, paramsBlind := true }
+      rl = { recRuleBits find? r.1.name
+          { ctor := cA.1.name, nfields := cA.2, ctorParams := nPc j,
+            fire := fireOf j r cA, rhs := rhs, paramsBlind := true } with
+        k := !kOff j && recRuleKOf find? cA.1.name }
 
 /-- The recursors' cons finds everything the environment below it
 finds. -/

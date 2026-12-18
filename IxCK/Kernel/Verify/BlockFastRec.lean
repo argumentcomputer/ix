@@ -30,19 +30,28 @@ local macro "osplit" : tactic =>
 
 /-! ## Telescopes -/
 
-theorem closeTelescopeFO_eq :
-    ∀ (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md),
-      closeTelescopeFO bs i body = closeTelescope bs i body
-  | [], _, _ => rfl
-  | (dom, bm) :: bs, i, body => by
-    rw [closeTelescopeFO, closeTelescope, closeTelescopeFO_eq bs (i + 1) body, abstract1FO_eq]
+theorem abstract1_closeLamsFromFO (i : Nat) :
+    ∀ (bs : List (Expr md × BinderMeta)) (j : Nat) (B : Expr md),
+      (closeLamsFromFO (i + 1) j bs B).abstract1 i j = closeLamsFromFO i (j + 1) bs B
+  | [], j, B => by
+    have := abstract1_abstractRange_bot B i j 0
+    simp only [Nat.zero_add] at this
+    simp only [closeLamsFromFO, abstractRangeFO_eq, this]
+  | (dom, bm) :: bs, j, B => by
+    have := abstract1_abstractRange_bot dom i j 0
+    simp only [Nat.zero_add] at this
+    simp only [closeLamsFromFO, Expr.abstract1, abstractRangeFO_eq, this,
+      abstract1_closeLamsFromFO i bs (j + 1) B]
 
 theorem closeLamsFO_eq :
     ∀ (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md),
       closeLamsFO bs i body = closeLams bs i body
-  | [], _, _ => rfl
+  | [], i, body => by
+    simp only [closeLamsFO, closeLamsFromFO, abstractRangeFO_eq, abstractRange_zero, closeLams]
   | (dom, bm) :: bs, i, body => by
-    rw [closeLamsFO, closeLams, closeLamsFO_eq bs (i + 1) body, abstract1FO_eq]
+    rw [closeLams, ← closeLamsFO_eq bs (i + 1) body]
+    simp only [closeLamsFO, closeLamsFromFO, abstractRangeFO_eq, abstractRange_zero,
+      abstract1_closeLamsFromFO]
 
 theorem targetPiDomsWithFO_eq :
     ∀ (xs : List (Expr md)) (e : Expr md), targetPiDomsWithFO xs e = targetPiDomsWith xs e
@@ -279,23 +288,32 @@ theorem classGenRuleFO_eq (g : ClassGen md) (recCls : List Nat) (cvGs : List (Co
 
 /-! ## Class data -/
 
-theorem classMinorHitsFO_gen (slots : List (ClassSlot md)) (c : Nat) (C : Key md)
+theorem classMinorWalkFO_gen (slots : List (ClassSlot md)) (c : Nat) (C : Key md)
     (f : Nat → Option (Nat × List (Nat × Nat))) (hf : ∀ s, f s = classMinorHitFO slots c C s) :
-    ∀ s n, classMinorHitsFO slots c C s n = (List.range' s n).filterMap f
-  | _, 0 => rfl
-  | s, n + 1 => by
-    rw [classMinorHitsFO, List.range'_succ, List.filterMap_cons, hf,
-      classMinorHitsFO_gen slots c C f hf (s + 1) n]
-    cases classMinorHitFO slots c C s <;> rfl
+    ∀ (rest : List (ClassSlot md)) (s : Nat), slots.drop s = rest →
+      classMinorWalkFO c C s rest = (List.range' s rest.length).filterMap f
+  | [], _, _ => rfl
+  | x :: rest, s, h => by
+    have hx : slots[s]? = some x := by
+      rw [← Nat.add_zero s, ← List.getElem?_drop, h]; rfl
+    have hd : slots.drop (s + 1) = rest := by
+      rw [← List.drop_drop, h]; rfl
+    rw [List.length_cons, List.range'_succ, List.filterMap_cons, hf, classMinorHitFO, hx,
+      ← classMinorWalkFO_gen slots c C f hf rest (s + 1) hd]
+    cases x with
+    | motive _ => rfl
+    | minor c' C' ihs =>
+      simp only [classMinorWalkFO]
+      split <;> rfl
 
 theorem classMinorSlotFO_eq (rd : ClassRead md) (c : Nat) (C : Key md) :
     classMinorSlotFO rd c C = classMinorSlot (m := SilentM md) rd c C := by
   unfold classMinorSlotFO classMinorSlot
   dsimp only
   simp only [List.range_eq_range']
-  rw [← classMinorHitsFO_gen rd.slots c C _ ?hf 0]
+  rw [← classMinorWalkFO_gen rd.slots c C _ ?hf rd.slots 0 (List.drop_zero)]
   case hf => intro s; simp only [classMinorHitFO]; rcases rd.slots[s]? with _ | (_ | _) <;> rfl
-  rcases classMinorHitsFO rd.slots c C 0 rd.slots.length with _ | ⟨q, _ | _⟩ <;> rfl
+  rcases classMinorWalkFO c C 0 rd.slots with _ | ⟨q, _ | _⟩ <;> rfl
 
 theorem ihsAtFO_eq (i : Nat) : ∀ ihs : List (Nat × Nat), ihsAtFO i ihs = ihs.filter (·.1 == i)
   | [] => rfl

@@ -162,10 +162,15 @@ theorem declBlockRunJ_replay {J : Judgements md} {R : Env md → Env md → Prop
       rw [hrecs] at hrc
       obtain ⟨ci, hci, hcin⟩ := blockParts?_rec_mem hp rc hrc
       exact fresh_appendAt (by rw [← hcin]; exact hfrB ci hci) (hE2 env) (hE2 X) hn) hRec
-  have hSt' := checkStoredRecs_replay_sim hF2 hSt
   have hc : ∀ t ∈ out', ∀ c ∈ t.2.1.ctors, CtorStoredAt
       (consBlockCtors (p₀.complete p₁).nP ctorsAs (consBlockInds p₁ isRec cvTas 0 env)).find?
       c.1.name := declBlockJ_ctorStored hnd1 hInd rfl hCtors hcls hRec hSt
+  have hSt' := checkStoredRecs_replay_sim hF2 (fun t ht r hr => by
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ht
+      obtain ⟨_, _, _, -, -, -, -, hall⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+      obtain ⟨-, x, -, hx, -, -, -, hM, -, -⟩ := hall i t hi
+      rw [kShapeOk_sim hF2 (fun c hc' => hc x (List.mem_of_getElem? hx) c (by rw [hM]; exact hc'))]
+      exact hr) hSt
   have hFire' := tgtStoredRules_fire_sim hF2 (fun e he => constsResolve_sim hF2 he) hc hFire
   -- the tables
   obtain ⟨AR, hAR, -⟩ := consBlockRecsT_added

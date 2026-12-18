@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Verify.BlockFastTail
 public import IxCK.Kernel.Checker.BlockFastClasses
 public import IxCK.Kernel.Verify.EnvBound
+public import IxCK.Kernel.Verify.InstList
 
 public section
 
@@ -467,15 +468,61 @@ theorem anyNestOccFO_eq (names : List (Key md)) (lo hi : Nat) :
   | e :: es => by
     simp only [anyNestOccFO, List.any_cons, nestOccFO_eq, anyNestOccFO_eq names lo hi es]
 
-theorem instPisWithFO_eq :
-    ∀ (as : List (Expr md)) (e : Expr md), instPisWithFO as e = instPisWith as e
+theorem instPisWithStepFO_eq :
+    ∀ (as : List (Expr md)) (e : Expr md), instPisWithStepFO as e = instPisWith as e
   | [], _ => rfl
   | a :: as, e => by
     cases e with
     | forallE _ body _ =>
-      simp only [instPisWithFO, instPisWith, instantiate1FO_eq]
-      exact instPisWithFO_eq as _
+      simp only [instPisWithStepFO, instPisWith, instantiate1FO_eq]
+      exact instPisWithStepFO_eq as _
     | _ => rfl
+
+/-- Instantiating a variable keeps the syntactic Πs, the body instantiated past them. -/
+theorem peelPisFO_instantiate1 (a : Expr md) :
+    ∀ (as : List (Expr md)) (X b : Expr md) (k : Nat), peelPisFO as X = some b →
+      peelPisFO as (X.instantiate1 a k) = some (b.instantiate1 a (k + as.length))
+  | [], X, b, k, h => by
+    simp only [peelPisFO, Option.some.injEq] at h
+    subst h
+    simp only [peelPisFO, List.length_nil, Nat.add_zero]
+  | _ :: as, X, b, k, h => by
+    cases X with
+    | forallE dom body m =>
+      simp only [peelPisFO] at h
+      simp only [Expr.instantiate1, peelPisFO, peelPisFO_instantiate1 a as body b (k + 1) h,
+        List.length_cons, Nat.add_assoc, Nat.add_comm 1 as.length]
+    | _ => simp [peelPisFO] at h
+
+theorem instPisWith_of_peelPisFO :
+    ∀ (as : List (Expr md)) (e b : Expr md), peelPisFO as e = some b →
+      instPisWith as e = some (b.instantiateList as.reverse 0)
+  | [], e, b, h => by
+    simp only [peelPisFO, Option.some.injEq] at h
+    subst h
+    simp [instPisWith, Expr.instantiateList_nil]
+  | a :: as, e, b, h => by
+    cases e with
+    | forallE dom body m =>
+      simp only [peelPisFO] at h
+      have h' := peelPisFO_instantiate1 a as body b 0 h
+      rw [instPisWith, instPisWith_of_peelPisFO as _ _ h', List.reverse_cons,
+        Expr.instantiateList_append_one, List.length_reverse, Nat.zero_add]
+    | _ => simp [peelPisFO] at h
+
+theorem instPisWithFO_eq (as : List (Expr md)) (e : Expr md) :
+    instPisWithFO as e = instPisWith as e := by
+  unfold instPisWithFO
+  simp only [listRevFast_eq]
+  by_cases hc : allBVarClosedFO as.reverse = true
+  · rw [if_pos hc]
+    cases hp : peelPisFO as e with
+    | none => exact instPisWithStepFO_eq as e
+    | some b =>
+      dsimp only
+      rw [instantiateListClosedFO_eq b as.reverse hc, instPisWith_of_peelPisFO as e b hp]
+  · rw [if_neg hc]
+    exact instPisWithStepFO_eq as e
 
 theorem targetOutsideInstFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
     (I : Key md) (us : List Level) (ds : List (Expr md)) :

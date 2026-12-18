@@ -109,6 +109,17 @@ def ruleRhssFO : List (RecRule md) → List (Expr md)
   | [] => []
   | r :: rs => r.rhs :: ruleRhssFO rs
 
+/-- First-order `M.ctors.all fun c => !recRuleKOf find? c.1.name || rP == nPc + 2` at the
+lookup of `trie`. -/
+def kShapeCtorsFO (trie : FinalTrie md) (rP nPc : Nat) : List (ConstantVal md × Nat) → Bool
+  | [] => true
+  | c :: cs => (!recRuleKOf (indexedFind? trie 0) c.1.name || Nat.beq rP (nPc + 2)) &&
+      kShapeCtorsFO trie rP nPc cs
+
+/-- First-order `kShapeOk` at the lookup of `trie`. -/
+def kShapeOkFO (trie : FinalTrie md) (rP : Nat) (M : TargetMajor md) : Bool :=
+  M.member.isNone || kShapeCtorsFO trie rP M.nPc M.ctors
+
 /-- First-order `checkStoredRec` at the lookup of `trie`. -/
 def checkStoredRecFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead md) (lets : Bool)
     (i : Nat)
@@ -123,6 +134,7 @@ def checkStoredRecFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead m
         .error ()
       else if !(ruleRhsLenEqFO rulesS rhssG && ruleCtorLenEqFO rulesS M.ctors &&
           ruleFieldsMatchFO rulesS M.ctors) then .error ()
+      else if !kShapeOkFO trie (p.rulePrefixAt i) M then .error ()
       else
         let dRhss := ruleRhssFO rulesS
         match storedRecShape p rd i M with

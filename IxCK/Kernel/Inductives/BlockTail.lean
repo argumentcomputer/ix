@@ -297,11 +297,20 @@ def auxMajorRead (p : BlockShape md) (i nPc : Nat) (lps : List LevelParam) (ty :
     Option (List Level × List (Expr md)) :=
   Expr.nestedRuleSyn (fun _ => true) lps ty (p.majorIdxAt i) (p.rulePrefixAt i) nPc
 
+/-- **The K shape** of the recursor at rule prefix `rP` whose major is `M`: at a member major,
+every constructor whose rule is stored with K (`recRuleKOf`) sits under the parameters, one
+motive and one minor premise (`rP = M.nPc + 2`). Rules at an outside major are stored without
+K (`tgtStoredRules`), so an outside major passes. -/
+def kShapeOk (find? : Key md → Option (ConstantInfo md)) (rP : Nat) (M : TargetMajor md) : Bool :=
+  M.member.isNone || M.ctors.all fun c => !recRuleKOf find? c.1.name || rP == M.nPc + 2
+
 /-- **One stored recursor against the generated one**: `stored` is recursor `i` as the block
 carries it, `gen` the generated recursor at the same position with its class major `M`, `lets`
 whether the block's declared terms carry a `let`. The name, the level parameters, the rule
-count and every rule's field count must be the generated ones; then `leanRecEq`, the stored
-recursor up to Lean's annotation consumption, at a member major and at an outside major alike
+count and every rule's field count must be the generated ones, and every rule the install
+stores with K must sit under one motive and one minor premise (`kShapeOk`); then `leanRecEq`,
+the stored recursor up to Lean's annotation consumption, at a member major and at an outside
+major alike
 (the minor premises are shared by every recursor of the block, and Lean builds all of them from
 the same consumed locals). At an outside major the built type must read as the generated one at
 the major premise (`auxMajorRead`), so the installed rules fire as the generated ones. With `lets`, stored `let`s are compared by their ζ-reducts, and each
@@ -321,6 +330,9 @@ def checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape
       (rulesS.zip M.ctors).all (fun (r, c) => r.nfields == c.2) do
     throw (.invalid "recursor: the stored recursor's rule count or a rule's field count is not \
       the generated one")
+  unless kShapeOk find? (p.rulePrefixAt i) M do
+    throw (.invalid "recursor: a rule stored with K is not under exactly one motive and one \
+      minor premise after the parameters")
   let dRhss := rulesS.map (·.rhs)
   let some sh := storedRecShape p rd i M
     | throw (.notImplemented "recursor: a rule's constructor has no minor premise")

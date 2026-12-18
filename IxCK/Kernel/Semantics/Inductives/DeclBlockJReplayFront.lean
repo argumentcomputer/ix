@@ -696,6 +696,8 @@ theorem checkStoredLets_sim (hm : WrapSim f f') {p : BlockShape md} {rd : ClassR
 theorem checkStoredRec_replay (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md}
     {lets : Bool} {i : Nat} {stored : ConstantVal md × Nat × Nat × List (RecRule md)}
     {gen x : ConstantVal md × TargetMajor md × List (Expr md)}
+    (hk : Ix.Kernel.kShapeOk f (p.rulePrefixAt i) gen.2.1 = true →
+      Ix.Kernel.kShapeOk f' (p.rulePrefixAt i) gen.2.1 = true)
     (h : Ix.Kernel.checkStoredRec (m := CheckM md) f p rd lets i stored gen = .ok x) :
     Ix.Kernel.checkStoredRec (m := CheckM md) f' p rd lets i stored gen = .ok x := by
   obtain ⟨cvS, mI, rP, rulesS⟩ := stored
@@ -713,6 +715,12 @@ theorem checkStoredRec_replay (hm : WrapSim f f') {p : BlockShape md} {rd : Clas
     simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
   simp only [hc, ↓reduceIte] at h ⊢
+  by_cases hk0 : Ix.Kernel.kShapeOk f (p.rulePrefixAt i) M = true
+  case neg =>
+    simp only [hk0, Bool.false_eq_true, ↓reduceIte] at h
+    exact nomatch h
+  have hk1 : Ix.Kernel.kShapeOk f' (p.rulePrefixAt i) M = true := hk hk0
+  simp only [hk0, hk1, ↓reduceIte] at h ⊢
   cases hsh : Ix.Kernel.storedRecShape p rd i M with
   | none => simp only [hsh] at h; exact nomatch h
   | some sh =>
@@ -765,37 +773,43 @@ theorem checkStoredRecsFrom_replay (hm : WrapSim f f') {p : BlockShape md} {rd :
     {lets : Bool} :
     ∀ {i : Nat} {rs : List (ConstantVal md × Nat × Nat × List (RecRule md))}
       {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))},
+      (∀ t ∈ out, ∀ r, Ix.Kernel.kShapeOk f r t.2.1 = true → Ix.Kernel.kShapeOk f' r t.2.1 = true) →
       Ix.Kernel.checkStoredRecsFrom (m := CheckM md) f p rd lets i rs out = .ok out' →
       Ix.Kernel.checkStoredRecsFrom (m := CheckM md) f' p rd lets i rs out = .ok out'
-  | _, [], [], _, h => h
-  | i, s :: ss, g :: gs, out', h => by
+  | _, [], [], _, _, h => h
+  | i, s :: ss, g :: gs, out', hk, h => by
     unfold Ix.Kernel.checkStoredRecsFrom at h ⊢
     obtain ⟨x, hx, h⟩ := exceptBind_ok h
-    refine bind_ok_intro (checkStoredRec_replay hm hx) ?_
+    refine bind_ok_intro (checkStoredRec_replay hm (hk g List.mem_cons_self _) hx) ?_
     obtain ⟨xs, hxs, h⟩ := exceptBind_ok h
-    exact bind_ok_intro (checkStoredRecsFrom_replay hm hxs) h
-  | _, [], _ :: _, _, h | _, _ :: _, [], _, h => nomatch h
+    exact bind_ok_intro
+      (checkStoredRecsFrom_replay hm (fun t ht => hk t (List.mem_cons_of_mem _ ht)) hxs) h
+  | _, [], _ :: _, _, _, h | _, _ :: _, [], _, _, h => nomatch h
 
 /-- **The stored recursors' comparison, replayed**: the lookup is read only for the wrapper
-definitions the comparison consumes, so any lookup reading those the same accepts with the
-same family. -/
+definitions the comparison consumes and for the K shape (`kShapeOk`), so any lookup reading
+those the same accepts with the same family. -/
 theorem checkStoredRecs_replay (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md}
     {block : List (ConstantInfo md)}
     {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (hk : ∀ t ∈ out, ∀ r, Ix.Kernel.kShapeOk f r t.2.1 = true →
+      Ix.Kernel.kShapeOk f' r t.2.1 = true)
     (h : Ix.Kernel.checkStoredRecs (m := CheckM md) f p rd block out = .ok out') :
     Ix.Kernel.checkStoredRecs (m := CheckM md) f' p rd block out = .ok out' := by
   unfold Ix.Kernel.checkStoredRecs at h ⊢
   split at h
-  · exact checkStoredRecsFrom_replay hm h
+  · exact checkStoredRecsFrom_replay hm hk h
   · exact nomatch h
 
 /-- `checkStoredRecs_replay` along a lookup simulation. -/
 theorem checkStoredRecs_replay_sim (hF : FindSim f f') {p : BlockShape md} {rd : ClassRead md}
     {block : List (ConstantInfo md)}
     {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (hk : ∀ t ∈ out, ∀ r, Ix.Kernel.kShapeOk f r t.2.1 = true →
+      Ix.Kernel.kShapeOk f' r t.2.1 = true)
     (h : Ix.Kernel.checkStoredRecs (m := CheckM md) f p rd block out = .ok out') :
     Ix.Kernel.checkStoredRecs (m := CheckM md) f' p rd block out = .ok out' :=
-  checkStoredRecs_replay hF.wrapSim h
+  checkStoredRecs_replay hF.wrapSim hk h
 
 end Lean
 
@@ -846,6 +860,24 @@ theorem recRuleKOf_sim (hF : FindSim f f') {c : Key md} (hc : CtorStoredAt f c) 
     rw [hci, h']
     cases ci <;> simp [ConstantInfo.presenceOnly] at hp <;>
       cases ci' <;> simp [ConstantInfo.presenceOnly] at hp' <;> rfl
+
+/-- The K shape read the same at any simulating lookup, when every constructor of the major is
+read the same. -/
+theorem kShapeOk_sim (hF : FindSim f f') {M : TargetMajor md}
+    (hc : ∀ c ∈ M.ctors, CtorStoredAt f c.1.name) (rP : Nat) :
+    Ix.Kernel.kShapeOk f' rP M = Ix.Kernel.kShapeOk f rP M := by
+  unfold Ix.Kernel.kShapeOk
+  suffices h : ∀ cs : List (ConstantVal md × Nat), (∀ c ∈ cs, CtorStoredAt f c.1.name) →
+      (cs.all fun c => !Ix.Kernel.recRuleKOf f' c.1.name || rP == M.nPc + 2) =
+        (cs.all fun c => !Ix.Kernel.recRuleKOf f c.1.name || rP == M.nPc + 2) by
+    rw [h M.ctors hc]
+  intro cs hcs
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    simp only [List.all_cons]
+    rw [recRuleKOf_sim hF (hcs c List.mem_cons_self),
+      ih (fun c' h' => hcs c' (List.mem_cons_of_mem _ h'))]
 
 theorem recRuleEtaOf_sim (hF : FindSim f f') {recName c : Key md} (hc : CtorStoredAt f c) :
     Ix.Kernel.recRuleEtaOf f' recName c = Ix.Kernel.recRuleEtaOf f recName c := by

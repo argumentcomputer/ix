@@ -67,6 +67,11 @@ theorem checkStoredRec_inv {find? : Key md → Option (ConstantInfo md)} {p : Bl
     simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
   simp only [hc, ↓reduceIte] at h
+  by_cases hk : kShapeOk find? (p.rulePrefixAt i) M = true
+  case neg =>
+    simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
+    exact nomatch h
+  simp only [hk, ↓reduceIte] at h
   refine ⟨hn.1, hn.2, ?_⟩
   cases hsh : storedRecShape p rd i M with
   | none => simp only [hsh] at h; exact nomatch h
@@ -123,6 +128,83 @@ theorem StoredRecAccepted.wrap {find? : Key md → Option (ConstantInfo md)} {p 
   refine ⟨?_, ?_, hM, hty, hr⟩
   · rw [hx]
   · rw [hx]
+
+/-- **An accepted stored recursor passes the K shape** at its major. -/
+theorem checkStoredRec_kShape {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
+    {rd : ClassRead md} {lets : Bool} {i : Nat}
+    {stored : ConstantVal md × Nat × Nat × List (RecRule md)}
+    {gen x : ConstantVal md × TargetMajor md × List (Expr md)}
+    (h : checkStoredRec (m := CheckM md) find? p rd lets i stored gen = .ok x) :
+    kShapeOk find? (p.rulePrefixAt i) gen.2.1 = true := by
+  obtain ⟨cvS, mI, rP, rulesS⟩ := stored
+  obtain ⟨cvG, M, rhssG⟩ := gen
+  unfold checkStoredRec at h
+  dsimp only at h ⊢
+  by_cases hn : (cvS.name == cvG.name && cvS.levelParams == cvG.levelParams) = true
+  case neg =>
+    simp only [hn, Bool.false_eq_true, ↓reduceIte] at h
+    exact nomatch h
+  simp only [hn, ↓reduceIte] at h
+  by_cases hc : (rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
+      (rulesS.zip M.ctors).all (fun (r, c) => r.nfields == c.2)) = true
+  case neg =>
+    simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
+    exact nomatch h
+  simp only [hc, ↓reduceIte] at h
+  by_cases hk : kShapeOk find? (p.rulePrefixAt i) M = true
+  · exact hk
+  · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
+    exact nomatch h
+
+theorem checkStoredRecsFrom_kShape {find? : Key md → Option (ConstantInfo md)}
+    {p : BlockShape md} {rd : ClassRead md} {lets : Bool} :
+    ∀ {i : Nat} {rs : List (ConstantVal md × Nat × Nat × List (RecRule md))}
+      {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))},
+      checkStoredRecsFrom (m := CheckM md) find? p rd lets i rs out = .ok out' →
+      ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)), out'[j]? = some t →
+        kShapeOk find? (p.rulePrefixAt (i + j)) t.2.1 = true
+  | _, [], [], out', h => by
+    simp only [checkStoredRecsFrom, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    intro j t ht
+    simp at ht
+  | i, s :: ss, g :: gs, out', h => by
+    unfold checkStoredRecsFrom at h
+    obtain ⟨x, hx, h⟩ := exceptBind_ok h
+    obtain ⟨xs, hxs, h⟩ := exceptBind_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    intro j t ht
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at ht
+      subst ht
+      rw [Nat.add_zero, (checkStoredRec_inv hx).2.2.1]
+      exact checkStoredRec_kShape hx
+    | succ j =>
+      simp only [List.getElem?_cons_succ] at ht
+      have := checkStoredRecsFrom_kShape hxs j t ht
+      rwa [Nat.add_assoc, Nat.add_comm 1 j] at this
+  | _, [], _ :: _, _, h | _, _ :: _, [], _, h => nomatch h
+
+/-- **Every recursor the stored recursors' check returns passes the K shape** at its
+position's rule prefix: a rule the install stores with K (at the lookup `find?`, member majors
+only) sits under one motive and one minor premise after the parameters. -/
+theorem checkStoredRecs_kShape {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
+    {rd : ClassRead md} {block : List (ConstantInfo md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (h : checkStoredRecs (m := CheckM md) find? p rd block out = .ok out') :
+    ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)), out'[j]? = some t →
+      kShapeOk find? (p.rulePrefixAt j) t.2.1 = true := by
+  unfold checkStoredRecs at h
+  cases hsp : blockSplit block with
+  | none => simp only [hsp] at h; exact nomatch h
+  | some sp =>
+  obtain ⟨cvTs, cs, rs⟩ := sp
+  simp only [hsp] at h
+  intro j t ht
+  have := checkStoredRecsFrom_kShape h j t ht
+  rwa [Nat.zero_add] at this
 
 theorem checkStoredRecsFrom_inv {find? : Key md → Option (ConstantInfo md)}
     {p : BlockShape md} {rd : ClassRead md} {lets : Bool} :

@@ -21,15 +21,15 @@ variable {md : Mode}
 
 /-! ## Telescopes -/
 
-/-- First-order `closeTelescope`. -/
-def closeTelescopeFO : List (Expr md × BinderMeta) → Nat → Expr md → Expr md
-  | [], _, body => body
-  | (dom, bm) :: bs, i, body => .forallE dom (abstract1FO (closeTelescopeFO bs (i + 1) body) i 0) bm
+/-- `closePisFromFO` (`IxCK/Kernel/Checker/BlockFastPos.lean`) with λ binders. -/
+def closeLamsFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md → Expr md
+  | j, [], body => abstractRangeFO body i j 0
+  | j, (dom, bm) :: bs, body =>
+    .lam (abstractRangeFO dom i j 0) (closeLamsFromFO i (j + 1) bs body) bm
 
 /-- First-order `closeLams`. -/
-def closeLamsFO : List (Expr md × BinderMeta) → Nat → Expr md → Expr md
-  | [], _, body => body
-  | (dom, bm) :: bs, i, body => .lam dom (abstract1FO (closeLamsFO bs (i + 1) body) i 0) bm
+def closeLamsFO (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md) : Expr md :=
+  closeLamsFromFO i 0 bs body
 
 /-- First-order `targetPiDomsWith`. -/
 def targetPiDomsWithFO : List (Expr md) → Expr md → Option (List (Expr md))
@@ -292,19 +292,21 @@ def classMinorHitFO (slots : List (ClassSlot md)) (c : Nat) (C : Key md) (s : Na
   | some (.motive _) => none
   | none => none
 
-/-- First-order `(List.range' s n).filterMap (classMinorHitFO slots c C)`. -/
-def classMinorHitsFO (slots : List (ClassSlot md)) (c : Nat) (C : Key md) :
-    Nat → Nat → List (Nat × List (Nat × Nat))
-  | _, 0 => []
-  | s, n + 1 =>
-    match classMinorHitFO slots c C s with
-    | some h => h :: classMinorHitsFO slots c C (s + 1) n
-    | none => classMinorHitsFO slots c C (s + 1) n
+/-- The slots from position `s` on that are the minor premise of class `c`'s constructor `C`,
+with their inductive hypotheses: `(List.range' s n).filterMap (classMinorHitFO slots c C)` read
+by walking the slots once. -/
+def classMinorWalkFO (c : Nat) (C : Key md) :
+    Nat → List (ClassSlot md) → List (Nat × List (Nat × Nat))
+  | _, [] => []
+  | s, .minor c' C' ihs :: rest =>
+    if c' == c && C' == C then (s, ihs) :: classMinorWalkFO c C (s + 1) rest
+    else classMinorWalkFO c C (s + 1) rest
+  | s, .motive _ :: rest => classMinorWalkFO c C (s + 1) rest
 
 /-- First-order `classMinorSlot rd c C`. -/
 def classMinorSlotFO (rd : ClassRead md) (c : Nat) (C : Key md) :
     SilentM md (Nat × List (Nat × Nat)) :=
-  match classMinorHitsFO rd.slots c C 0 rd.slots.length with
+  match classMinorWalkFO c C 0 rd.slots with
   | [x] => .ok x
   | _ => .error ()
 

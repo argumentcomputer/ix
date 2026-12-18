@@ -26,6 +26,20 @@ namespace Ix.Kernel
 
 variable {md : Mode}
 
+/-! ## Telescopes -/
+
+/-- The Π-telescope over `body` from the binder at variable `i + j` on: that binder's domain with
+the variables `i, …, i+j-1` closed, and the body with all the telescope's variables closed, each
+in one `abstractRangeFO` pass. -/
+def closePisFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md → Expr md
+  | j, [], body => abstractRangeFO body i j 0
+  | j, (dom, bm) :: bs, body =>
+    .forallE (abstractRangeFO dom i j 0) (closePisFromFO i (j + 1) bs body) bm
+
+/-- First-order `closeTelescope`. -/
+def closeTelescopeFO (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md) : Expr md :=
+  closePisFromFO i 0 bs body
+
 /-- The walk's context with the formers' environment's trie in place of its lookup. -/
 structure NestCtxF (md : Mode) where
   names : List (Key md)
@@ -179,6 +193,35 @@ def replaceFVarsKeyMapFO (ds holes : List (Expr md)) : Expr md → Expr md
   | .lit l => .lit l
   | .proj s i e => .proj s i (replaceFVarsKeyMapFO ds holes e)
 
+/-- `replaceFVarsKeyMapFO ds holes (replaceAppsCanonFO names us n e)` in one pass: a canonical
+hole's image read through the key map where the hole is found. -/
+def replaceAppsKeyMapFO (names : List (Key md)) (us : List Level) (n : Nat)
+    (ds holes : List (Expr md)) : Expr md → Expr md
+  | .app a x =>
+    match nestCanonHoleFO names us n (.app a x) with
+    | some h => replaceFVarsKeyMapFO ds holes h
+    | none => .app (replaceAppsKeyMapFO names us n ds holes a) (replaceAppsKeyMapFO names us n ds holes x)
+  | .const c vs =>
+    match nestCanonHoleFO names us n (.const c vs) with
+    | some h => replaceFVarsKeyMapFO ds holes h
+    | none => .const c vs
+  | .lam t body m =>
+    .lam (replaceAppsKeyMapFO names us n ds holes t) (replaceAppsKeyMapFO names us n ds holes body) m
+  | .forallE t body m =>
+    .forallE (replaceAppsKeyMapFO names us n ds holes t)
+      (replaceAppsKeyMapFO names us n ds holes body) m
+  | .letE t v body l =>
+    .letE (replaceAppsKeyMapFO names us n ds holes t) (replaceAppsKeyMapFO names us n ds holes v)
+      (replaceAppsKeyMapFO names us n ds holes body) l
+  | .proj s i x => .proj s i (replaceAppsKeyMapFO names us n ds holes x)
+  | .bvar i => .bvar i
+  | .fvar i ty =>
+    match nestKeyMapFO ds holes i with
+    | some v => v
+    | none => .fvar i ty
+  | .sort u => .sort u
+  | .lit l => .lit l
+
 /-- First-order `nestCanonCrest`. -/
 def nestCanonCrestFO (names : List (Key md)) (us : List Level) (n : Nat) (cty : Expr md) :
     Option (Expr md) :=
@@ -189,8 +232,8 @@ def nestCanonCrestFO (names : List (Key md)) (us : List Level) (n : Nat) (cty : 
 /-- First-order `nestCrest`. -/
 def nestCrestFO (names : List (Key md)) (us : List Level) (ds holes : List (Expr md))
     (cty : Expr md) : Option (Expr md) :=
-  match nestCanonCrestFO names us ds.length cty with
-  | some t => some (replaceFVarsKeyMapFO ds holes t)
+  match instPisWithFO (nestPhsFO 0 ds.length) cty with
+  | some t => some (replaceAppsKeyMapFO names us ds.length ds holes t)
   | none => none
 
 mutual
@@ -245,7 +288,7 @@ def nestCtorNfFO (cf : NestCtxF md) (prog : List (NestHole md)) (hi : Nat) (us :
     (ds : List (Expr md)) (cv : ConstantVal md) (nds : List (Expr md × BinderMeta))
     (cur : Expr md) : NestCtorNf md :=
   ⟨cv.name, us, replaceFVarsImgListFO cf prog ds,
-    replaceFVarsImgFO cf prog (closeTelescope nds hi cur)⟩
+    replaceFVarsImgFO cf prog (closeTelescopeFO nds hi cur)⟩
 
 /-- `NestFieldKind` is not `.ordinary`. -/
 def kindNotOrdinaryFO : NestFieldKind → Bool
@@ -376,11 +419,11 @@ def nestCtorPostFO (cf : NestCtxF md) (prog : List (NestHole md)) (hi : Nat) (us
     (ds : List (Expr md)) (cv : ConstantVal md) (nF : Nat) (ks : List NestFieldKind)
     (nds : List (Expr md × BinderMeta)) (cur : Expr md) (st : NestState md) :
     SilentM md ((List NestFieldKind × Expr md) × NestState md) :=
-  if fieldOrderBadFO ks (closeTelescope nds hi cur) 0 nF then .error ()
+  if fieldOrderBadFO ks (closeTelescopeFO nds hi cur) 0 nF then .error ()
   else if !(nestResHead cur && allNotNestOccFO cf.names cf.nP hi cur.getAppArgsFast) then
     .error ()
   else
-    .ok ((ks, closeTelescope nds hi cur),
+    .ok ((ks, closeTelescopeFO nds hi cur),
       { st with ctorNfs := st.ctorNfs.push (nestCtorNfFO cf prog hi us ds cv nds cur) })
 
 /-! ## The walk -/
@@ -757,8 +800,7 @@ def seedFuelFO : List (Expr md) → Nat → Nat
 def seedDsFO (cf : NestCtxF md) (holes : List (Expr md)) : List (Expr md) → List (Expr md)
   | [] => []
   | x :: xs =>
-    replaceFVarsKeyMapFO cf.params holes
-        (replaceAppsCanonFO cf.names (levelParamsToLevels cf.lps) cf.nP x) ::
+    replaceAppsKeyMapFO cf.names (levelParamsToLevels cf.lps) cf.nP cf.params holes x ::
       seedDsFO cf holes xs
 
 /-- First-order `classSeeds`. -/

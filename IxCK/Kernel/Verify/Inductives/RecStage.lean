@@ -553,12 +553,61 @@ theorem tgtFireOf_nested {resolves : (Expr md) → Bool} {q : (BlockShape md)} {
     · exact nomatch h
   · split at h <;> exact nomatch h
 
+/-- **At an outside major the stored rules carry no K bit.** -/
+theorem tgtStoredRules_k_of_outside {find? : Key md → Option (ConstantInfo md)}
+    {resolves : (Expr md) → Bool} {cv : ConstantVal md} {mI rP : Nat} {M : TargetMajor md}
+    {rhss : List (Expr md)} (hM : M.member = none) {rl : RecRule md}
+    (hrl : rl ∈ tgtStoredRules find? resolves cv mI rP M rhss) : rl.k = false := by
+  simp only [tgtStoredRules, hM, List.mem_map] at hrl
+  obtain ⟨_, -, rfl⟩ := hrl
+  rfl
+
+/-- At a member major the stored rules are `sumRules`' own. -/
+theorem tgtStoredRules_of_member {find? : Key md → Option (ConstantInfo md)}
+    {resolves : (Expr md) → Bool} {cv : ConstantVal md} {mI rP : Nat} {M : TargetMajor md}
+    {rhss : List (Expr md)} {m : Nat} (hM : M.member = some m) :
+    tgtStoredRules find? resolves cv mI rP M rhss
+      = sumRules find? cv.name M.nPc mI rP cv.type M.ctors rhss := by
+  simp only [tgtStoredRules, hM]
+
+/-- **A rule of the shape at a masked position has no K bit.** -/
+theorem RecRulesShape.k_eq_false {find? : Key md → Option (ConstantInfo md)}
+    {R : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (RecRule md)}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {nPc : Nat → Nat}
+    {fireOf : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) →
+      (ConstantVal md) × Nat → (RecRuleFire md)}
+    {kOff : Nat → Bool} (h : RecRulesShape find? R rs nPc fireOf kOff)
+    {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[j]? = some r) {rl : RecRule md} (hrl : rl ∈ R j r) (hk : kOff j = true) :
+    rl.k = false := by
+  obtain ⟨i, cA, rhs, -, -, rfl⟩ := h j r hr rl hrl
+  simp [hk]
+
+/-- **A set K bit of a rule of the shape is the lookup's verdict.** -/
+theorem RecRulesShape.k_true {find? : Key md → Option (ConstantInfo md)}
+    {R : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (RecRule md)}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {nPc : Nat → Nat}
+    {fireOf : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) →
+      (ConstantVal md) × Nat → (RecRuleFire md)}
+    {kOff : Nat → Bool} (h : RecRulesShape find? R rs nPc fireOf kOff)
+    {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[j]? = some r) {rl : RecRule md} (hrl : rl ∈ R j r) (hk : rl.k = true) :
+    recRuleKOf find? rl.ctor = true := by
+  obtain ⟨i, cA, rhs, -, -, rfl⟩ := h j r hr rl hrl
+  have hk' : (!kOff j && recRuleKOf find? cA.1.name) = true := hk
+  rw [Bool.and_eq_true] at hk'
+  exact hk'.2
+
 /-- **The install's rules have the shape**, at each major's
-parameter count and `tgtFireOf`. -/
+parameter count and `tgtFireOf`, with the K bit cleared at the outside
+majors. -/
 theorem recRulesShape_tgt (find? : Key md → Option (ConstantInfo md)) (resolves : (Expr md) → Bool)
     (q : (BlockShape md)) (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) :
     RecRulesShape find? (tgtRulesR find? resolves q (tgtMajorsOf out)) (tgtRs out)
-      (fun j => (tgtMajorsOf out j).nPc) (tgtFireOf resolves q (tgtMajorsOf out)) := by
+      (fun j => (tgtMajorsOf out j).nPc) (tgtFireOf resolves q (tgtMajorsOf out))
+      (fun j => (tgtMajorsOf out j).member.isNone) := by
   intro j r hr rl hrl
   obtain ⟨t, ht, rfl⟩ : ∃ t, out[j]? = some t ∧ r = (t.1, t.2.2, t.2.1.nIdx, t.2.1.ctors) := by
     simp only [tgtRs, List.getElem?_map] at hr

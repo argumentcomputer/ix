@@ -566,7 +566,7 @@ firing but `.inert` (`RecRules` asks nothing of an `.inert` rule). -/
 theorem hrecP_ofR {R : Nat → (RecDatum md) → List (RecRule md)} {q : BlockShape md} {rs : List (RecDatum md)}
     {envC : (Env md)} {acv : Key md → (LevelParam → Nat) → AnnotTerm} (mpC : EnvModelM V μ envC)
     {nPc : Nat → Nat} {fireOf : Nat → (RecDatum md) → (ConstantVal md) × Nat → (Ix.Kernel.RecRuleFire md)}
-    (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf)
+    {kOff : Nat → Bool} (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf kOff)
     (hfr : ∀ r ∈ rs, envC.find? r.1.name = none)
     (hpsh : ∀ r ∈ rs, r.1.name.isProjFnShape = false)
     (hag : ∀ n : Key md, (∀ r ∈ rs, n ≠ r.1.name) → acv n = mpC.base2.acval n)

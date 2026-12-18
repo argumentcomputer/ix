@@ -587,12 +587,16 @@ def auxRuleFireR (resolves : (Expr md) → Bool) (cv : (ConstantVal md)) (mI rP 
 MAJOR's parameter count and constructors;
 at an OUTSIDE major (a nested block's auxiliary recursor) every rule
 fires as `auxRuleFireR` reads it (`.nested` at the major's
-instantiation), at a member major as `sumRules` builds it. -/
+instantiation) and carries no K bit (the official kernel gives K only to
+a block of one inductive type after the nested-to-mutual translation,
+`init_K_target`, so no recursor of a nested block is K), at a member
+major as `sumRules` builds it. -/
 def tgtStoredRules (find? : Key md → Option (ConstantInfo md)) (resolves : (Expr md) → Bool)
     (cv : (ConstantVal md)) (mI rP : Nat) (M : (TargetMajor md)) (rhss : List (Expr md)) : List (RecRule md) :=
   let rules := sumRules find? cv.name M.nPc mI rP cv.type M.ctors rhss
   match M.member with
-  | none => rules.map fun rl => { rl with fire := auxRuleFireR resolves cv mI rP M.nPc }
+  | none => rules.map fun rl =>
+    { rl with fire := auxRuleFireR resolves cv mI rP M.nPc, k := false }
   | some _ => rules
 
 /-- **The block's container bit** (official's `m_nested`):

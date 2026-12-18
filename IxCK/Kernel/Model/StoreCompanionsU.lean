@@ -217,8 +217,7 @@ theorem recKU_blockRoute {J : Judgements md} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {nP : Nat} (hKC : KCapCtors env) (hK : RecKU env)
     (hB : BlockRouteJ J env block nP env₂) : RecKU env₂ := by
   refine recKU_step hK (blockRouteJ_envExt hB).find (fun n cv mI rP rules hf hn => ?_)
-  obtain ⟨h1, h2⟩ := blockRoute_recK_new hKC hB n cv mI rP rules hf hn
-  exact ⟨fun r hr _ => h1 r hr, h2⟩
+  exact blockRoute_recK_new hKC hB n cv mI rP rules hf hn
 
 /-- **One declaration step keeps the K facts**, over the uniform route, at a store whose
 K-capable inductives list at most one constructor. -/

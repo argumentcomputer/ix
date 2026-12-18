@@ -1007,7 +1007,8 @@ theorem blockRoute_storeInv_recs {J : Judgements md} (_hfr : ∀ e : Env md, Jud
       obtain ⟨M, hM', hcM, hnPc⟩ := (hent t (List.mem_of_getElem? ht)).2.1 cA hcA'
       obtain ⟨hfC, htele⟩ := hMs M hM' cA hcM
       rw [hnPc] at hfC htele
-      refine ⟨⟨cA.1, ?_, ?_, ?_, hfi, ?_⟩, fun hb => Ix.Kernel.recRuleKOf_mono hkeep' hb,
+      refine ⟨⟨cA.1, ?_, ?_, ?_, hfi, ?_⟩,
+        fun hb => Ix.Kernel.recRuleKOf_mono hkeep' (Bool.and_eq_true_iff.mp hb).2,
         fun hb => Ix.Kernel.recRuleEtaOf_mono hkeep' hb⟩
       · show _ = some (ConstantInfo.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out' j).nPc cA.2)
         rw [hM]
