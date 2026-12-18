@@ -376,11 +376,11 @@ Most belong to refactors IxCK cannot take piecemeal. Triage:
 | Upstream | What | Suggestion |
 | :--- | :--- | :--- |
 | `8afe1815c` cheap projections | this document | port |
-| `61f4c5ffc` #333 proof irrelevance before any head normalization in the defeq body | follow-up to the restructured `defeqBody` | consider with the port; cheap once the new structure exists |
+| `61f4c5ffc` #333 proof irrelevance before any head normalization in the defeq body | a deliberate departure from Lean v4.34.1, which runs proof irrelevance after the cheap `whnf_core` (`type_checker.cpp:1194-1203`; R29 §1.4) | not taken (PLAN W9) |
 | `0b2d9a244` #334 a K-like recursor never reduces its major premise | completeness and cost | candidate |
 | `db556111a` #353 part 1 `defeqSpine` compares arguments last to first | matches Lean; cost | candidate |
 | `a4d935784` #353 part 3 `eagerReduce` flag; `8ab74bed7` #452 | Lean's `m_eager_reduce` | candidate when a failure needs it |
-| `b0a170c96` #330, `c34ae27d3`, `c26f79316` #354 fuel budgets raised to effectively unbounded under a stack policy | IxCK's `checkFuel` and loop budgets are 100000 | port with the cheap-projection change: it removes that change's one known regression (§10); interacts with native stack depth tests |
+| `b0a170c96` #330, `c34ae27d3`, `c26f79316` #354 fuel budgets raised to effectively unbounded under a stack policy | IxCK's `checkFuel`, `whnfLoopFuel` and `defeqLoopFuel` were 100000 and `whnfCoreLoopFuel` 1000000; K1 sets the three loop budgets to 2^62 - 1 (#330 with `65e74db49`) and keeps `checkFuel` | loop budgets ported. They do not remove the regression of §10: with them `proj_lazy_struct` is declined on `checkFuel` (`fuel exhausted: whnfCore`, about 24 s) instead of `defeqLoopFuel`; accepting it needs `checkFuel` raised too (`c34ae27d3`, `c26f79316`), which interacts with the native stack depth tests |
 | `4cf1c135d` #556 official whnf arms (stuck spine, no-insert memo, literal answer, Nat dispatch) | strategy alignment | candidate |
 | `3871e1422` #632 η-expansion of partially applied recursors; `f04a8a52e` #669 structure η for a recursor's major | completeness (lean4#15374) | candidate |
 | `5a45beb0d` #633 applied projections compared lazily, reverted by `5a851da56` #637 | net zero | skip |
