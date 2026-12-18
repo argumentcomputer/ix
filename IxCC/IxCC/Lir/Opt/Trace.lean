@@ -265,7 +265,10 @@ def checkStep (p : Program) (fi : FunId) (pt : FuncPatch) (pc : PlanCode) : Opti
         match pc.expand (planListBound F G) with
         | none => none
         | some pl =>
-            if checkFuncWithPlan F G pl (progSums p) (some fi) then some { p with funcs := p.funcs.set! fi G }
+            if checkFuncWithPlan F G pl #[] (some fi) then
+              some { p with funcs := p.funcs.set! fi G }
+            else if checkFuncWithPlan F G pl (progSums p) (some fi) then
+              some { p with funcs := p.funcs.set! fi G }
             else none
       else none
 

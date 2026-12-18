@@ -100,7 +100,8 @@ structure LibProgramOk (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg
   libStopped : LibStopped lp' lp (cellsLib (cellsTablesOf F P pairs slow) P.base.size)
   libFun : ∀ f, f < P.base.size → (cellsTablesOf F P pairs slow).slow.library f = true →
     ∃ fd function starts, (consumed P pairs).fun? f = some fd ∧ lp'.funcs[f]? = some function ∧
-      LoweredCells (libTablesOf F P pairs slow) f fd function starts
+      LoweredCells (libTablesOf F P pairs slow) f fd function starts ∧
+      LoweredCells.Unguarded function starts
   runtime : ArrayInline.ArrRuntimeFuncs (layoutOf P) lp'
   reuse : ArrayInline.ArrReuseRuntimeFuncs (layoutOf P) lp'
   leaf : ∃ t : Rt.Rc.Array.Ops.Fns, (libTablesOf F P pairs slow).leafAlloc = some t.alloc ∧
@@ -278,10 +279,68 @@ theorem CellsAdmission.libProgramOk {F : Fir.Program} {bodies : Src.NatMap Own.P
   refine
     { libStopped := cellsStage_libStopped (cellsTablesOf F P pairs slow) P pairs rs entry ll
       libFun := fun f hf hlib => by
-        obtain ⟨fd, func, starts, hfd, hfunc, hlay, -⟩ :=
-          cellsStageRaw_cursor (rs := rs) (ll := ll) adm.lowered.1 entry hf
+        obtain ⟨fd, func, starts, hfd, hfunc, hlay, hung⟩ :=
+          cellsStageRaw_unguarded (rs := rs) (ll := ll) adm.lowered.1 entry hf
         rw [libTablesOf_funTables hlib] at hlay
-        exact ⟨fd, func, starts, hfd, hfunc, hlay⟩
+        exact ⟨fd, func, starts, hfd, hfunc, hlay, hung⟩
+      runtime
+      reuse := cellsRawProgram_arrReuseRuntimeFuncs hlen entry ll
+      leaf := ⟨((ArrayNative.staticFns (layoutOf P)).packed .w64).ops,
+        cellsTablesOf_leafAlloc F P pairs slow, wrap.packedFns .w64⟩
+      wrappers := ⟨ll, adm.listLayoutOk, hlcMatch, wrap⟩
+      ofLimbs := hm ((arrRaw_arrayProc hlen entry 127 (by omega) ll).trans rfl) rfl
+      freeLeaf := hm (arrRaw_freeLeaf hlen entry ll) rfl }
+
+/-- Every admitted cells compile satisfies `LibProgramOk` on `cellsPtrEqStageRaw` and `cellsPtrEqStage`. -/
+theorem CellsAdmission.libProgramOk_ptrEq {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {ll : ListLayout} {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func}
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (rs : List (Fir.FunId × String)) (entry : Nat) :
+    LibProgramOk F P pairs slow
+      (cellsPtrEqStageRaw F P pairs borrows slow rs entry ll)
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll) := by
+  have hlen : ((List.range P.base.size).map (cellsPtrEqSourceRaw F P pairs borrows slow)).length =
+      (layoutOf P).sourceCount := by simp [layoutOf]
+  have hm : LookupMono
+      (rawPublicArrProgram (layoutOf P)
+        ((List.range P.base.size).map (cellsPtrEqSourceRaw F P pairs borrows slow)) entry ll)
+      (cellsPtrEqStageRaw F P pairs borrows slow rs entry ll) :=
+    fun _ _ h internal => cellsRawProgram_of_public h internal
+  have runtime : ArrayInline.ArrRuntimeFuncs (layoutOf P)
+      (cellsPtrEqStageRaw F P pairs borrows slow rs entry ll) :=
+    cellsSourceStage_arrRuntimeFuncs P pairs rs _ entry ll
+  have wrap : ArrWrapperOk (cellsPtrEqStageRaw F P pairs borrows slow rs entry ll)
+      (ArrayNative.staticFns (layoutOf P))
+      (fun k op => ArrayNative.arrStaticOpId (layoutOf P) k op true) ll :=
+    ArrWrapperOk.congr_wrapId (ArrWrapperOk.mono hm (arrRaw_wrapperOk hlen entry ll))
+      fun k _ hop => arrStaticOpId_natCells (layoutOf P) k hop
+  have htables := generate_tables (checkScopedProgramN_generate adm.scopedProgram)
+  have hctorsEq : P.base.ctors = F.ctors := congrArg Own.Tables.ctors htables
+  have hknownEq : P.base.known = F.known := congrArg Own.Tables.known htables
+  have hlcMatch : ListCtorsMatch ll (Fir.listCtors F.ctors F.known) := by
+    intro nilC consC hEq
+    have hlcEq : Fir.listCtors P.base.ctors P.base.known = some (nilC, consC) := by
+      rw [hctorsEq, hknownEq, hEq]
+    have hneNone : (Fir.listCtors P.base.ctors P.base.known).isNone = false := by
+      rw [hlcEq]; rfl
+    have hm' : ArrayNative.listLayoutMatches P.base.ctors P.base.known ll = true := by
+      have hlm := adm.listMatch
+      simp only [hneNone, Bool.and_false, Bool.false_or] at hlm
+      exact hlm
+    obtain ⟨n', c', hlc', hmat', -, -⟩ :=
+      listLayoutMatches_spec (pairs := pairs) adm.listLayoutOk hm'
+    rw [hlcEq] at hlc'
+    cases hlc'
+    exact hmat' nilC consC rfl
+  refine
+    { libStopped := cellsPtrEqStage_libStopped F P pairs borrows slow rs entry ll
+      libFun := fun f hf hlib => by
+        obtain ⟨fd, func, starts, hfd, hfunc, hlay, hung⟩ :=
+          cellsPtrEqStageRaw_lib (rs := rs) (ll := ll) (borrows := borrows) adm.lowered.1 entry hf hlib
+        rw [libTablesOf_funTables hlib] at hlay
+        exact ⟨fd, func, starts, hfd, hfunc, hlay, hung⟩
       runtime
       reuse := cellsRawProgram_arrReuseRuntimeFuncs hlen entry ll
       leaf := ⟨((ArrayNative.staticFns (layoutOf P)).packed .w64).ops,
@@ -989,7 +1048,7 @@ theorem lib_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
     rw [generate_size (checkScopedProgramN_generate adm.scopedProgram)]; exact range
   obtain ⟨fd, block, lookup, blockLookup, params, length, _, bounds⟩ :=
     checked_entry_blockN adm.scopedProgram range sourceLookup bodyLookup
-  obtain ⟨consumedFd, function, starts, consumedLookup, targetLookup, layout⟩ :=
+  obtain ⟨consumedFd, function, starts, consumedLookup, targetLookup, layout, hung⟩ :=
     progOk.libFun f rangeP (library_true_of_lib hlib)
   obtain ⟨original, originalLookup, receipt⟩ := consumeAll_fun adm.consuming consumedLookup
   have sameOriginal : original = fd := Option.some.inj (originalLookup.symm.trans lookup)
@@ -1001,7 +1060,7 @@ theorem lib_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
   let env := Own.bindAll .leaf ps values
   obtain ⟨callee, prior, targetEnv, offset, entered, binding, trace, cursor⟩ :=
     CellsCursor.enter consumedLookup targetLookup layout entryBlock env words wordArity mem context
-      callers
+      callers (fun pa pb _ hne0 hbr0 _ => False.elim (hung pa pb hne0 hbr0))
   have psEq : ({ block with body := entryBody } : Cfg.Block).params.map Prod.fst = ps := params
   rw [psEq] at binding
   have hvw : (libTablesOf F P pairs slow).varWidth f = (cellsL F P).varWidth f :=

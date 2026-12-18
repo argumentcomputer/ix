@@ -134,6 +134,23 @@ theorem cellsStageRaw_cursor
   exact ⟨offset, start, fun sourceEnv targetEnv =>
     CellsCursor.head hfd lookup layout hblock start sourceEnv targetEnv⟩
 
+theorem cellsStageRaw_unguarded
+    (hfn : Rt.NatCells.functions R (consumed P pairs) (List.range P.base.size) = .ok functions)
+    (main : Nat) {f : Nat} (hf : f < P.base.size) :
+    ∃ fd function starts, (consumed P pairs).fun? f = some fd ∧
+      (cellsStageRaw R P pairs rs main ll).funcs[f]? = some function ∧
+      LoweredCells (funTables R f) f fd function starts ∧
+      LoweredCells.Unguarded function starts := by
+  obtain ⟨fd, F, hfd, hfunction, -⟩ :=
+    (functionsCells_spec hfn).2 (i := f) (f := f) (by simp [hf])
+  obtain ⟨params, raw, hraw, -, -⟩ := functionCells_spec hfunction
+  have lookup : (cellsStageRaw R P pairs rs main ll).funcs[f]? =
+      some { name := s!"f{f}", params, results := 1, blocks := raw.toArray, conv := .internal } := by
+    rw [cellsStageRaw, cellsSourceStage_get, ite_eq_left hf]
+    simp [cellsRawSourceRaw, hfd, hraw]
+  obtain ⟨starts, layout, hung⟩ := functionCells'_lowered_unguarded hraw s!"f{f}" .internal
+  exact ⟨fd, _, starts, hfd, lookup, layout, hung⟩
+
 end
 
 theorem cellsStageRaw_arrRuntimeFuncs (R : Rt.NatCells.CellTables) (P : Program)
@@ -141,5 +158,98 @@ theorem cellsStageRaw_arrRuntimeFuncs (R : Rt.NatCells.CellTables) (P : Program)
     (ll : ListLayout := {}) :
     ArrayInline.ArrRuntimeFuncs (layoutOf P) (cellsStageRaw R P pairs rs main ll) :=
   cellsSourceStage_arrRuntimeFuncs P pairs rs _ main ll
+
+/-! ## The `PtrEq`-instrumented raw stage (for library simulation) -/
+
+/-- `cellsPtrEqSource` before `libraryStops` is applied to library functions. -/
+def cellsPtrEqSourceRaw (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow) (f : Nat) : Lir.Func :=
+  PtrEq.instrumentAtBase (layoutOf P) (cellsPtrEqPlan F P borrows slow)
+    (cellsPtrEqBase F P pairs slow f) f
+    (cellsRawSourceRaw (cellsTablesOf F P pairs slow) (consumed P pairs) f)
+
+/-- `cellsPtrEqStage` before `libraryStops` is applied to library functions. -/
+abbrev cellsPtrEqStageRaw (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow)
+    (rs : List (Fir.FunId × String)) (main : Nat) (ll : ListLayout := {}) : Lir.Program :=
+  cellsSourceStage P pairs rs (cellsPtrEqSourceRaw F P pairs borrows slow) main ll
+
+theorem cellsPtrEqSource_libStop (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow) (f : Nat) :
+    cellsPtrEqSource F P pairs borrows slow f =
+      if (cellsTablesOf F P pairs slow).slow.library f then
+        libStopFunc (cellsPtrEqSourceRaw F P pairs borrows slow f)
+      else cellsPtrEqSourceRaw F P pairs borrows slow f := by
+  cases hlib : (cellsTablesOf F P pairs slow).slow.library f with
+  | true =>
+    have hnone := cellsPtrEqPlan_library_none (pairs := pairs) (borrows := borrows) hlib
+    simp only [cellsPtrEqSource, cellsPtrEqSourceRaw, PtrEq.instrumentAtBase, hnone, ↓reduceIte]
+    simpa [hlib] using cellsRawSource_libStop (cellsTablesOf F P pairs slow) (consumed P pairs) f
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, cellsPtrEqSource, cellsPtrEqSourceRaw]
+    have hraw := cellsRawSource_libStop (cellsTablesOf F P pairs slow) (consumed P pairs) f
+    simp only [hlib, Bool.false_eq_true, ↓reduceIte] at hraw
+    rw [hraw]
+
+/-- Generic `LibStopped` for two `cellsSourceStage` programs whose source functions agree up to
+`libStopFunc` on `lib`. Polymorphic in `srcRaw`/`src` so the kernel never unfolds them. -/
+theorem cellsSourceStage_libStopped (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (rs : List (Fir.FunId × String)) (srcRaw src : Nat → Lir.Func) (main : Nat)
+    (ll : ListLayout := {}) (lib : Nat → Bool)
+    (hsrc : ∀ g, g < P.base.size → src g = if lib g then libStopFunc (srcRaw g) else srcRaw g)
+    (hlibOut : ∀ g, ¬ g < P.base.size → lib g = false) :
+    LibStopped (cellsSourceStage P pairs rs srcRaw main ll)
+      (cellsSourceStage P pairs rs src main ll) lib where
+  main := by
+    change (cellsRawProgram (layoutOf P) (consumed P pairs) rs ((List.range P.base.size).map src)
+      main ll).main =
+      (cellsRawProgram (layoutOf P) (consumed P pairs) rs ((List.range P.base.size).map srcRaw)
+        main ll).main
+    rw [cellsRawProgram_main, cellsRawProgram_main]
+  funcs g := by
+    rw [cellsSourceStage_get, cellsSourceStage_get]
+    by_cases hg : g < P.base.size
+    · rw [ite_eq_left hg, ite_eq_left hg, hsrc g hg]
+      cases lib g <;> rfl
+    · rw [ite_eq_right hg, ite_eq_right hg, hlibOut g hg]
+      cases (cellsRuntimeFunctions (layoutOf P) (consumed P pairs) rs ll)[g - P.base.size]? <;> rfl
+
+/-- **`cellsPtrEqStage` is `cellsPtrEqStageRaw` with the library's overflow stops made heap stops.** -/
+theorem cellsPtrEqStage_libStopped (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow)
+    (rs : List (Fir.FunId × String)) (main : Nat) (ll : ListLayout := {}) :
+    LibStopped (cellsPtrEqStageRaw F P pairs borrows slow rs main ll)
+      (cellsPtrEqStage F P pairs borrows slow rs main ll)
+      (cellsLib (cellsTablesOf F P pairs slow) P.base.size) :=
+  cellsSourceStage_libStopped P pairs rs
+    (cellsPtrEqSourceRaw F P pairs borrows slow)
+    (cellsPtrEqSource F P pairs borrows slow) main ll
+    (cellsLib (cellsTablesOf F P pairs slow) P.base.size)
+    (fun g hg => by
+      simpa [cellsLib, hg] using cellsPtrEqSource_libStop F P pairs borrows slow g)
+    (fun g hg => by simp [cellsLib, hg])
+
+/-- **Every library function of `cellsPtrEqStageRaw` is laid out by `LoweredCells` and `Unguarded`.** -/
+theorem cellsPtrEqStageRaw_lib {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
+    {rs : List (Fir.FunId × String)} {functions : List Lir.Func} {ll : ListLayout}
+    (hfn : Rt.NatCells.functions (cellsTablesOf F P pairs slow) (consumed P pairs)
+      (List.range P.base.size) = .ok functions)
+    (main : Nat) {f : Nat} (hf : f < P.base.size)
+    (hlib : (cellsTablesOf F P pairs slow).slow.library f = true) :
+    ∃ fd function starts, (consumed P pairs).fun? f = some fd ∧
+      (cellsPtrEqStageRaw F P pairs borrows slow rs main ll).funcs[f]? = some function ∧
+      LoweredCells (funTables (cellsTablesOf F P pairs slow) f) f fd function starts ∧
+      LoweredCells.Unguarded function starts := by
+  obtain ⟨fd, F0, hfd, hfunction, -⟩ :=
+    (functionsCells_spec hfn).2 (i := f) (f := f) (by simp [hf])
+  obtain ⟨params, raw, hraw, -, -⟩ := functionCells_spec hfunction
+  have hnone := cellsPtrEqPlan_library_none (pairs := pairs) (borrows := borrows) hlib
+  have lookup : (cellsPtrEqStageRaw F P pairs borrows slow rs main ll).funcs[f]? =
+      some { name := s!"f{f}", params, results := 1, blocks := raw.toArray, conv := .internal } := by
+    rw [cellsPtrEqStageRaw, cellsSourceStage_get, ite_eq_left hf]
+    simp [cellsPtrEqSourceRaw, PtrEq.instrumentAtBase, hnone, cellsRawSourceRaw, hfd, hraw]
+  obtain ⟨starts, layout, hung⟩ := functionCells'_lowered_unguarded hraw s!"f{f}" .internal
+  exact ⟨fd, _, starts, hfd, lookup, layout, hung⟩
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

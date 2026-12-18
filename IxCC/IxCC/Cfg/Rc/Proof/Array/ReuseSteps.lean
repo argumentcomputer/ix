@@ -661,8 +661,8 @@ theorem arr_physical_reuse
     simp only [Own.evalArgs, Own.evalArg, slotSub s sv hsv, Cfg.Proof.evalArgs_sub sub ownArgs]
   have hfits : WantsFit ((arrRawTablesOf F P pairs).paramWidths callee 0) (sv :: vs) := by
     rw [habi.1]; exact WantsFit.of_tagged (fun _ h => nomatch h)
-  let lp := arrSourceStage P (arrRawSource config F P pairs) main ll
-  have hlenSpan := arr_source_stage_len P (arrRawSource config F P pairs)
+  let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
+  have hlenSpan := arr_source_stage_len P (arrPtrEqSource config F P borrows pairs)
   have hreuseWrap : lp.funcs[ArrayNative.arrReuseWrapper (layoutOf P) ci]? =
       some (mkReuseWrapper ((layoutOf P).allocProc ci) (CellLayout.ofFields ctor.arity ctor.tag) cls) := by
     have h1 := arrRaw_reuseWrapper hlenSpan main ci hrow ll
@@ -766,7 +766,8 @@ theorem arr_physical_reuse
           wCost
           { mem := memOut, ctx := context,
             stack := { cont with env := cont.env.insert dst resAddr, dsts := [] } :: callers } →
-        ArrResultAt P pairs lp H addresses external context base limit regionBytes clock
+        ArrResultAt P pairs lp H addresses external context base limit regionBytes
+          (clock / PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
           { mem := memory, ctx := context, stack := target :: callers } callers
           (Fir.eval F clock (sourceEnv.insert x (.ctor ctor logical)) sourceJoins (Own.Plain.eraseCode k))
           F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
@@ -1181,8 +1182,8 @@ theorem arr_physical_reset
       exact sub y u hy
     · apply joins.agree
       intro y hy; exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)
-  let lp := arrSourceStage P (arrRawSource config F P pairs) main ll
-  have hlenSpan := arr_source_stage_len P (arrRawSource config F P pairs)
+  let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
+  have hlenSpan := arr_source_stage_len P (arrPtrEqSource config F P borrows pairs)
   have hisULookup : lp.funcs[ArrayNative.arrIsUniqueProc (layoutOf P)]? = some Gen.isUnique := by
     simpa [lp, arrSourceStage] using arrRaw_isUniqueProc hlenSpan main ll
   have hincLookup : lp.funcs[(layoutOf P).incProc]? = some Rt.Rc.Procs.inc := by
@@ -1269,7 +1270,8 @@ theorem arr_physical_reset
               wCost
               { mem := memOut, ctx := context,
                 stack := { cont with env := cont.env.insert dst retW, dsts := [] } :: callers } →
-            ArrResultAt P pairs lp H addresses external context base limit regionBytes clock
+            ArrResultAt P pairs lp H addresses external context base limit regionBytes
+              (clock / PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
               { mem := memory, ctx := context, stack := target :: callers } callers
               (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
               F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
@@ -1356,7 +1358,8 @@ theorem arr_physical_reset
               exact arr_fails_prefix_res (hpreStar.trans hmid) hfailPost)
         -- Shared immediate handler for `.lit`, `.ctor0`, `.erased`.
         have finishImm : (∀ l, vx ≠ .loc l) →
-            ArrResultAt P pairs lp H addresses external context base limit regionBytes clock
+            ArrResultAt P pairs lp H addresses external context base limit regionBytes
+              (clock / PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
               { mem := memory, ctx := context, stack := target :: callers } callers
               (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
               F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)

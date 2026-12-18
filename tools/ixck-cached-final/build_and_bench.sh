@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Fail-closed compile, `check-cert --nat-cells`, link, `--verify-mprotect`,
+# and Phase-A/Phase-B benchmark runner for certified `ixck-x86` (`CachedFinal`).
+#
+# Zero Python dependencies; zero untracked `.json` sidecars; writes all build
+# outputs under `${IXCK_CF_OUT:-/tmp/ixck-cached-final-out}`.
+#
+# Usage:
+#   # Full compile -> check-cert -> link -> verify -> benchmark:
+#   ./tools/ixck-cached-final/build_and_bench.sh \
+#       --closure /path/to/cached_final_4roots.ixe \
+#       [--input /path/to/InitStd.cfkc] [-t 16] [--batch-size 256] [--stats]
+#
+#   # Link a prebuilt certified object (enforces check-cert before linking):
+#   ./tools/ixck-cached-final/build_and_bench.sh \
+#       --obj /path/to/ixck_cached_final.o \
+#       --closure /path/to/cached_final_4roots.ixe \
+#       --cert /path/to/ixck_cached_final.cert \
+#       [--input /path/to/InitStd.cfkc] [-t 16] [--batch-size 256] [--stats]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+OUT_DIR="${IXCK_CF_OUT:-/tmp/ixck-cached-final-out}"
+IXCC_BIN="${IXCC_BIN:-$REPO_ROOT/IxCC/.lake/build/bin/ixcc}"
+
+OBJ=""
+CLOSURE_IXE=""
+CERT=""
+INPUT=""
+WORKERS="${IXCK_CF_WORKERS:-16}"
+BATCH_SIZE="${IXCK_CF_BATCH_SIZE:-256}"
+FUEL="${IXCK_CF_FUEL:-100000}"
+STATS_FLAG=""
+ALLOW_UNCERTIFIED=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --obj)                   OBJ="$2"; shift 2 ;;
+    --closure|--ixe)         CLOSURE_IXE="$2"; shift 2 ;;
+    --cert)                  CERT="$2"; shift 2 ;;
+    --input)                 INPUT="$2"; shift 2 ;;
+    --ixcc)                  IXCC_BIN="$2"; shift 2 ;;
+    -t|--workers)            WORKERS="$2"; shift 2 ;;
+    --batch-size)            BATCH_SIZE="$2"; shift 2 ;;
+    --fuel)                  FUEL="$2"; shift 2 ;;
+    --stats)                 STATS_FLAG="--stats"; shift 1 ;;
+    --allow-uncertified-obj) ALLOW_UNCERTIFIED=1; shift 1 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+mkdir -p "$OUT_DIR"
+
+if [[ -n "$OBJ" ]]; then
+  if [[ -n "$CLOSURE_IXE" && -n "$CERT" ]]; then
+    echo "=== [1/3] Fail-closed check-cert --nat-cells & link ixck-x86 ==="
+    make -C "$SCRIPT_DIR" link-certified \
+      OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" \
+      CLOSURE_IXE="$CLOSURE_IXE" OBJ="$OBJ" CERT="$CERT"
+  elif [[ "$ALLOW_UNCERTIFIED" -eq 1 ]]; then
+    echo "=== [1/3] Linking uncertified object (--allow-uncertified-obj) ==="
+    cc -O2 -std=c11 -Wall -Wextra -Werror -pthread -DIXCC_NAT_CELLS \
+      "$SCRIPT_DIR/ixck_cached_final_harness.c" \
+      "$SCRIPT_DIR/ixe_loader.c" \
+      "$OBJ" -o "$OUT_DIR/ixck-x86"
+  else
+    echo "error: --obj requires --closure and --cert for fail-closed check-cert (or pass --allow-uncertified-obj)" >&2
+    exit 2
+  fi
+elif [[ -n "$CLOSURE_IXE" ]]; then
+  echo "=== [1/3] Compile -> check-cert --nat-cells -> link ixck-x86 ==="
+  make -C "$SCRIPT_DIR" ixck-x86 \
+    OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" CLOSURE_IXE="$CLOSURE_IXE"
+else
+  echo "error: specify --closure <cached_final_4roots.ixe> (or --obj + --closure + --cert)" >&2
+  exit 2
+fi
+
+echo "=== [2/3] Run self-tests (0..2) & hardware PROT_READ mprotect verification ==="
+make -C "$SCRIPT_DIR" verify-x86 OUT_DIR="$OUT_DIR" WORKERS="$WORKERS"
+
+if [[ -n "$INPUT" ]]; then
+  echo "=== [3/3] Run Phase-A/Phase-B check on $INPUT (-t $WORKERS, batch=$BATCH_SIZE) ==="
+  # shellcheck disable=SC2086
+  "$OUT_DIR/ixck-x86" --env "$INPUT" \
+    --workers "$WORKERS" --batch-size "$BATCH_SIZE" --fuel "$FUEL" $STATS_FLAG
+else
+  echo "=== [3/3] Certified binary ready at $OUT_DIR/ixck-x86 ==="
+fi

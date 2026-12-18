@@ -1,8 +1,6 @@
 # Ix Repository Guide (`AGENTS.md`)
 
-Concise working rules and invariants for contributors and coding agents. For
-IxCC-specific rules (trust ledger, Nix build graph, factoring), also read
-[IxCC/AGENTS.md](IxCC/AGENTS.md).
+Concise working rules and invariants for contributors and coding agents.
 
 ## 1. Repository Layout & Dependency Boundaries
 
@@ -13,7 +11,7 @@ IxCC-specific rules (trust ledger, Nix build graph, factoring), also read
 | `Aiur/` | Formal Aiur zkDSL, compiler, depth checker, tiling2 exporter | [Aiur/Aiur/Modules.lean](Aiur/Aiur/Modules.lean) |
 | `IxVM_A/` | Hand-authored Aiur IxVM (`ixvm-a`) and refinement proofs | [docs/claims.md](docs/claims.md), [Ix/Cert/IxVMBridge/EndToEnd.lean](Ix/Cert/IxVMBridge/EndToEnd.lean) |
 | `MultiStark/` | Recursive verifier, aggregation (`aggregation-c`), EP1 `FixedHop` / `CompressWrap`, `tiling_export2` | [docs/stark-parameters.md](docs/stark-parameters.md) |
-| `IxCC/` | Certified Ixon→x86-64 ELF compiler (`ixcc`, 0 native externs) | [IxCC/AGENTS.md](IxCC/AGENTS.md), [IxCC/README.md](IxCC/README.md) |
+| `IxCC/` | Certified Ixon→x86-64 ELF compiler (`ixcc`, 0 native externs) | [IxCC/README.md](IxCC/README.md) |
 | `IxCCAiur/` | Certified Lean→Formal-Aiur compiler (`ixvm-c`, frontend circuits, E2E proofs) | [IxCCAiur/README.md](IxCCAiur/README.md), [IxCCAiur/IxCCAiur.lean](IxCCAiur/IxCCAiur.lean) |
 | `crates/` | Rust prover, verifier, Ixon codec, STARK shrinker, FFI (`ix-ffi`, `stark-shrinker`) | [crates/ixon/src/lib.rs](crates/ixon/src/lib.rs), [crates/ffi/src/lib.rs](crates/ffi/src/lib.rs), [crates/ix-prover/src/lib.rs](crates/ix-prover/src/lib.rs) |
 | `docs/` | User, release, CLI, security, and CI guides only | [docs/README.md](docs/README.md) |
@@ -23,15 +21,36 @@ Enforced package boundaries (checked by `Scripts/CheckTcbDisjointness.lean` and 
 - **IxVM-A** must never import `IxCC*`; **CLI** must never import `IxVM_A` proof internals.
 - **Root `lakefile.lean`** owns `Aiur`, `IxVM_A`, `MultiStark`, `IxCK`, and `Ix`: always invoke `lake env lean` / `lake build` from the **repo root** for those packages (never `lake -d MultiStark`, which clones duplicate dependencies). Use `lake -d IxCC` for `IxCC` and `lake -d IxCCAiur` for `IxCCAiur`.
 
-## 2. Proof, Code, and Hygiene Invariants
+### IxCC package rules
 
-- **Standard axioms only:** Every certified theorem must depend exclusively on `[propext, Classical.choice, Quot.sound]`. Never introduce `sorry`, custom `axiom`, `native_decide`, or `bv_decide` into production or proof modules.
+- **Layout:** Production code lives under `IxCC.<Area>` (pipeline areas in [compiler-design.md](IxCC/docs/compiler-design.md)) and tests under `IxCCTests.<Area>` with their own Lake targets. Production modules never import tests, fixtures, example suites, or axiom-fence aggregators.
+- **Factoring:** Keep definitions and executable algorithms apart from large simulation proofs, corpora, and fences, and import the narrowest module, so frequently edited code does not invalidate expensive proofs. Moving a test or theorem preserves its assertions, premises, axiom set, and CI coverage; keep such refactors separate from semantic changes.
+- **Build inputs:** Every input IxCC reads stays inside `IxCC/` or is recorded in the [trust ledger](IxCC/docs/trusted-extern-ledger.md). When files move, update Lake roots, Nix source sets, and the ledger in the same change.
+- **CI cost:** Build shared artifacts once and reuse them across checks. Required jobs target 30 minutes cold on their runner ([ci.md](IxCC/docs/ci.md)); investigate repeated compilation before raising a timeout.
+
+## 2. Formalization & Soundness Principles
+
+- **Prove about the executed function:** State theorems on the exact function that ships (`verify*`, `check*`, `run*`, `compile*`) and its return value, never on a parallel `Prop` re-description or spec copy. Trusted paths are total and pure (no `partial`, `unsafe`, or unproved `@[implemented_by]`).
+- **Remove prover freedom in code:** Enforce a canonical value or a single route in code instead of leaving an advice channel, fallback, or prover-chosen parameter free and adding hypotheses. Every prover-supplied input is bound by the claim hash, canonicalized or rejected by executed code, or quantified over in a capstone whose conclusion does not depend on it.
+- **Accept means fidelity:** A capstone concludes a property of the objects the claim's hashes denote, not of whatever state the verifier built. Existential state in a conclusion comes with the executed call that produced it and the hash facts tying it to the claim.
+- **Few, visible hypotheses:** Minimize hypotheses and glue layers. No carve-outs inside statement predicates, and nothing hidden in section `variable`s, structure fields, or failure events. An assumption about input is allowed only when the shipped binary evaluates that exact fact on the same path.
+- **One copy, one decision:** No twin verifiers, loaders, or detectors, and a decision two components share is computed once. A fast path is justified by measurement and tied to the simple version by one equality or refinement theorem. Tests call the shipped entry point.
+- **Fail closed, with no unverified code between proof and verdict:** Unknown variants and partial checks reject with a non-zero exit. A check whose omission would cause a wrong accept lives in the verified function the theorem names; CLI code, scripts, environment variables, and caches only frame bytes.
+- **Keep the end-to-end chain and reject vacuity:** Never weaken a conclusion, drop a shipped route from coverage, or add an unsatisfiable hypothesis to make a proof pass. Capstones have non-vacuity witnesses that instantiate their premises (never `let _ := @Thm`), kept in sync with `Scripts/CheckNonVacuityWitnesses.lean` and `Scripts/CheckClaimTheorems.lean`. State security for a named adversary, extractor, or reduction, never as a bare `∃` of one, which is true of every system.
+- **Proofs over tests, validators over heuristics:** Tests and negative controls do not replace a proof for all inputs. Prefer an untrusted producer checked by a small proved validator. Every new executed check ships an adversarial fixture and an honest positive one.
+- **Repair proofs, not statements:** When a code change breaks a proof, fix the proof; changing a statement or an executed definition must be the stated purpose of the change and named in the commit message. A lemma that is false, or needs an unchecked assumption about prover input, is a finding: stop and report it. A lemma no capstone consumes proves nothing about the binary.
+- **Labels, docs, and pins match reality:** Banners, certification labels, exit codes, and docs claim only what the covering theorem proves, and every divergence from Lean's kernel is listed in `docs/claims.md`. A circuit or ELF change rotates its pins or leaves the gate red; never hand-edit a pin or bypass a gate.
+
+## 3. Proof, Code, and Hygiene Invariants
+
+- **Standard axioms only:** Every certified theorem must depend exclusively on `[propext, Classical.choice, Quot.sound]`. Never introduce `sorry`, custom `axiom`, `native_decide`, `bv_decide`, or a kernel bypass (`debug.skipKernelTC`, `addDeclWithoutChecking`, `addDeclCore`) into production or proof modules.
 - **Zero warnings:** Check changed Lean files with `-DwarningAsError=true` and replay new/modified theorem modules with `lake env lean --run Scripts/KernelReplay.lean --worker <Module>`.
+- **No unrun claims:** Say "proved", "builds", or "passes" only with that command's output in hand, and report every gate you did not run as skipped, with the reason.
 - **Pinned toolchains:** All subpackages must share the exact Lean version in `lean-toolchain` (checked by `lean --run Scripts/CheckSharedLakePins.lean`).
 - **Source hygiene:** `Scripts/SourceHygiene.lean` bans retired compiler identifiers and private queue/handoff labels across the tree. Keep comments, docstrings, and docs factual and free of scratch-iteration notes.
 - **Never commit scratch artifacts:** Keep temporary files in `/tmp` or gitignored `plans/` directories; never stage multi-GB `fixed.bin` bundles or `.lane/` directories.
 
-## 3. Documentation Policy
+## 4. Documentation Policy
 
 Documentation goes stale fastest when detached from code. Avoid proliferating standalone `.md` files:
 - **In-source docstrings first:** Necessary implementation, architecture, wire-format, and invariant documentation belongs directly in the `.lean` / `.rs` source files as module docstrings (`/-! ... -/`, `//! ...`) or declaration docstrings (`/-- ... -/`, `/// ...`). Do not create new `<Subsystem>/docs/` folders or dangling design memos.
@@ -39,7 +58,7 @@ Documentation goes stale fastest when detached from code. Avoid proliferating st
 - **No archive graveyard:** Do not create `docs/archive/` or branch/checkpoint/experiment logs in git. Update existing live docs or docstrings in place, or delete obsolete ones (git history preserves old snapshots).
 - **CI enforcement:** `Scripts/CheckDocs.lean --check-claim-policy` lints relative links, stale paths, and cited Lean declarations across `README.md`, `AGENTS.md`, and `docs/`.
 
-## 4. Essential Verification & Regeneration Commands
+## 5. Essential Verification & Regeneration Commands
 
 Run from the repository root (unless `-d` is specified):
 
@@ -82,7 +101,7 @@ lake env lean --run IxCC/tools/RecordLedgerPins.lean /tmp/ixcc-pins.json IxCC/do
 - `Scripts/BuildEp1Tiling2Bundle.sh` builds the 4-hop `lean-tiling2-v1` bundle on CPU from an exported `aggregation-c` root (hop 1 is the wide `CompressWrap`; hops 2 and 3 are `FixedHop` circuits at `W=12`, within the `≤ 16` pull-lane limit; outer hop 4 is `W=20`, one narrow shard of at most `2^24` rows and one wide unit; the script passes `--lookup-group-size 4`, while the code default `DEFAULT_TILING2_LOOKUP_GROUP_SIZE` is 3). The bundle itself (`bundle.json`, hop packages, `fixed.bin`) is not committed.
 - `lean --run Scripts/VerifyEp1Elf.lean [--profile compact|balanced]` builds and Route-D verifies the standalone key-pinning EP1 verifier ELFs (`Ix/Cert/MultiStark/OuterCompiledPinned.lean`).
 
-## 5. Operational Notes (CPU / High-RAM Hosts)
+## 6. Operational Notes (CPU / High-RAM Hosts)
 
 - **`mimalloc` arena retention in `ix`:** Because `.lake/build/bin/ix` links Lean's `mimalloc` as the global allocator (shared with Rust FFI), multi-hop CPU proving (`ix compress --hops 4`) should set `MIMALLOC_PURGE_DELAY=0 MIMALLOC_PURGE_DECOMMITS=1` so freed hop LDEs are returned to the OS immediately between hops.
 - **LDE spilling (`IX_SHRINK_SPILL_DIR`):** Production `lb=4`/`lb=5` proving auto-spills LDEs to `~/.ix/cache/stark-spill`. On high-RAM CPU hosts (e.g. 512 GiB RAM with smaller root disk), pass `IX_SHRINK_SPILL_DIR=none` for `CheckFormalKeys.lean --update-tiling2` and 4-hop `ix compress --hops 4` (note that `v6-zk` preprocessed LDEs use `log_blowup + 1`, doubling preprocessed memory relative to non-ZK).

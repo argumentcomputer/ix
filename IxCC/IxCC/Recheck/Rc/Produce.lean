@@ -1,5 +1,6 @@
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Produce
+import IxCC.Anf.DictSpec
 import IxCC.Own.Plain.Live
 import IxCC.Recheck.Codec.RcCertFile
 
@@ -244,11 +245,59 @@ preserved through `FirOpt.runRaw` and source-level contracts from `front.src`). 
 def ProducedFir.enrichedFir (front : ProducedFir) : Fir.Program :=
   Own.Plain.enrichFirContracts front.src front.firRawOpt
 
+/-- Adaptive ANF + closures producer: runs the standard `Anf.Pipeline.produce`
+schedule on normal programs (falling back to `Anf.DictSpec.produce` if standard
+declines or leaves residual closures), and tries `Anf.DictSpec.produce` first on
+large multi-constructor `.recStar` programs (`Anf.DictSpec.shouldPreferDictSpec`)
+to avoid minutes of doomed default rounds before `defun.budget`. Every accepted
+trace carries a standard `Anf.Pipeline.Cert` verified by unmodified `Recheck.anfOf`. -/
+def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
+    (lam : Lam.Program) (cap : Nat := Anf.maxBackWork)
+    (splitUserRoots? : Option Nat := none) :
+    Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) :=
+  let finishTrace (trace0 : Anf.Pipeline.Trace) :
+      Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) := do
+    let trace := match splitUserRoots? with
+      | some nUser => Anf.DictSpec.separateRootGroups budgets trace0 nUser cap
+      | none => trace0
+    let (anf, stages) ← Recheck.produceClosures src trace cap
+    pure (trace, anf, stages)
+  let runStd : Unit → Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) :=
+    fun _ => do
+      let trace ← (Anf.Pipeline.produce budgets lam).mapError fun m =>
+        { stage := .anf, code := "anf.produce", message := m }
+      finishTrace trace
+  let runDict : Unit → Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) :=
+    fun _ => do
+      let trace ← (Anf.DictSpec.produce budgets lam cap).mapError fun m =>
+        { stage := .anf, code := "anf.produce", message := m }
+      finishTrace trace
+  if Anf.DictSpec.shouldPreferDictSpec lam then
+    match runDict () with
+    | .ok r => .ok r
+    | .error _ => runStd ()
+  else
+    match runStd () with
+    | .ok r@(trStd, anfStd, _) =>
+      let stdPre := ((trStd.stages.getLast?).map Prod.snd).getD anfStd
+      if Anf.firstOrder stdPre then .ok r
+      else
+        match runDict () with
+        | .ok rDict@(trDict, anfDict, _) =>
+          let dictPre := ((trDict.stages.getLast?).map Prod.snd).getD anfDict
+          if Anf.firstOrder dictPre || anfDict.size < anfStd.size then .ok rDict
+          else .ok r
+        | .error _ => .ok r
+    | .error e =>
+      match runDict () with
+      | .ok r => .ok r
+      | .error _ => .error e
+
 /-- Run the front-end (`Table.build`, the kernel annotator, `Recheck.annotation`,
-`Src.admit`), `Lam.erase`, `Anf.Pipeline.produce`, the closures step
-(`Recheck.closuresOf`) and `Fir.lowerArr` once (identical to `Fir.lower` on all
-array-free programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
-def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := false) :
+`Src.admit`), `Lam.erase`, `produceAnfAdaptive`, and `Fir.lowerArr` once (identical
+to `Fir.lower` on all array-free programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
+def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := false)
+    (splitUserRoots? : Option Nat := none) :
     Except Err ProducedFir := do
   let P := inp.program
   let (table, tableDiags, tableStats) :=
@@ -271,10 +320,7 @@ def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := fals
       throw { Err.ofDiag .admit d with message := "; ".intercalate (diags.toList.map fun d => (splitCode d.render).2) }
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let budgets := Recheck.withAssertedNoInline inp.kernel.rd src cfg.budgets
-  let trace ← (Anf.Pipeline.produce budgets lam).mapError fun m =>
-    { stage := .anf, code := "anf.produce", message := m }
-  -- the closures step, as the replays run it (`Recheck.anfOf`)
-  let (anf, stages) ← Recheck.produceClosures src trace
+  let (trace, anf, stages) ← produceAnfAdaptive src budgets lam cfg.maxBackWork splitUserRoots?
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
   let firRawOpt := Own.Plain.FirOpt.runRaw cfg.copyGate rawFir
   let fir := Own.Plain.plainLowerFir firRawOpt

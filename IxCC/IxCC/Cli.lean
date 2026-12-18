@@ -647,6 +647,8 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.natCells then
     if o.certLevelExplicit && o.effectiveCertLevel == .shaped then
       throw "shape-only mode refuses verify-exe --nat-cells (use --grounded or --replay-only)"
+    if o.cert.isSome && o.effectiveCertLevel == .grounded then
+      throw "verify-exe --nat-cells --cert verifies a replay-only executable (pass --replay-only)"
     if o.cert.isSome && o.closure.isNone then
       throw "verify-exe --nat-cells --cert requires --closure FILE"
     if o.cert.isSome && (o.expectTarget.isSome || o.expectEnv.isSome) then
@@ -1103,7 +1105,8 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits) (needEqBytes : Bool) :
     ExceptT Err IO (Input × Nat × Nat × ByteArray) := do
   let env ← lift fun _ =>
-    (Ixon.V3.decodeAnonymousEnv bytes).mapError fun m =>
+    (Ixon.V3.decodeAnonymousEnv bytes limits.maxTotalBytes
+      (max limits.maxRecords limits.maxBlobs) limits.maxRecordBytes).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
   let chosen ← lift fun _ =>
     (Src.AutoHints.resolveRoots env roots).mapError fun m =>
@@ -2000,7 +2003,7 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
     (certRoots : List String := [])
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err (ByteArray × RcReplay.CellsArtifact × Option ByteArray × Bool ×
-      Option CompileClaim × Option IxCC.Correct.Abi) := do
+      Option CompileClaim × Option IxCC.Correct.Abi × Option Bool) := do
   let groundedExe :=
     o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
   let cfgStart :=
@@ -2066,7 +2069,7 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
       let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaNonBase
         certBytes art o.layout envBytes eqBytes shapeBytes
       let vg ← Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits
-      pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi)
+      pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, some vg.isScalarShape)
     else
       let ⟨_, ce⟩ ← RcReplay.buildCellsExe art o.layout
       if o.embedCert then
@@ -2074,22 +2077,22 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         if isOpt then
           let _ ← Exe.Cert.verifyCellsOptTrailedExeBytes cfgUsed lib.input.program lib.entries
             lib.nUser lib.diags o.layout shipped
-          pure (certBytes, art, some shipped, isOpt, none, none)
+          pure (certBytes, art, some shipped, isOpt, none, none, none)
         else
           let _ ← Exe.Cert.verifyCellsTrailedExeBytes cfgUsed lib.input.program lib.entries
             lib.nUser lib.diags o.layout shipped
-          pure (certBytes, art, some shipped, isOpt, none, none)
+          pure (certBytes, art, some shipped, isOpt, none, none, none)
       else
         if isOpt then
           let _ ← Exe.Cert.verifyCellsOptExeBytes cfgUsed lib.input.program lib.entries
             lib.nUser lib.diags o.layout certBytes ce.checked.bytes
-          pure (certBytes, art, some ce.checked.bytes, isOpt, none, none)
+          pure (certBytes, art, some ce.checked.bytes, isOpt, none, none, none)
         else
           let _ ← Exe.Cert.verifyCellsExeBytes cfgUsed lib.input.program lib.entries
             lib.nUser lib.diags o.layout certBytes ce.checked.bytes
-          pure (certBytes, art, some ce.checked.bytes, isOpt, none, none)
+          pure (certBytes, art, some ce.checked.bytes, isOpt, none, none, none)
   else
-    pure (certBytes, art, none, isOpt, none, none)
+    pure (certBytes, art, none, isOpt, none, none, none)
 
 /-- Pure certified counted-cells executable verifier: checks either a `.ix.cert`-trailed cells
 ELF (when `certBytes? = none`) or a bare core cells ELF paired with an external counted-cells
@@ -2105,10 +2108,12 @@ def verifyCellsExeCore (cfg : Config) (inp : Input) (layout : X86.Exe.Layout)
     | some .cells =>
       let v ← Exe.Cert.verifyCellsExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout certBytes exeBytes
+      Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells", v.input, v.art, exeBytes.size, certBytes.size)
     | some .cellsOpt =>
       let v ← Exe.Cert.verifyCellsOptExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout certBytes exeBytes
+      Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells-opt", v.input, v.art, exeBytes.size, certBytes.size)
     | none =>
       throw { stage := .cert, code := "cert.parse",
@@ -2120,10 +2125,12 @@ def verifyCellsExeCore (cfg : Config) (inp : Input) (layout : X86.Exe.Layout)
     | some .cells =>
       let v ← Exe.Cert.verifyCellsTrailedExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout exeBytes
+      Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells", v.input, v.art, coreSz, certBytes.size)
     | some .cellsOpt =>
       let v ← Exe.Cert.verifyCellsOptTrailedExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout exeBytes
+      Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells-opt", v.input, v.art, coreSz, certBytes.size)
     | none =>
       throw { stage := .cert, code := "cert.parse",
@@ -2177,17 +2184,22 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
         out := out.push "warning: no expected environment supplied. Check --expect-env \
           against an independent pin."
       out := out ++ abiLines vg.abi
-      out := out.push s!"certification: grounded (counted-cells {routeName}; mode 0x03 .ix.cert \
-        self-contained executable verified)"
+      if vg.isScalarShape then
+        out := out.push s!"certification: grounded (counted-cells {routeName}; mode 0x03 .ix.cert \
+          self-contained executable verified)"
+      else
+        out := out.push s!"certification: grounded, trap-allowing (counted-cells {routeName}; \
+          mode 0x03 .ix.cert verified under trap-allowing shape — no trap-freedom proof)"
       out := out.push s!"requires: {req.render}"
       if o.stats then
         out := out.push s!"layout: stack {vg.layout.stack} bytes, region {vg.layout.region} \
           bytes, unauthenticated root names {repr vg.rootNames}"
         out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
       return { stdout := out }
-    if o.certLevelExplicit && o.effectiveCertLevel == .grounded then
+    if o.effectiveCertLevel == .grounded then
       failure .rejected (Exe.err "exe.cert.level"
-        "verify-exe --nat-cells --grounded requires a Mode 0x03 grounded .ix.cert executable")
+        "verify-exe --nat-cells requires a Mode 0x03 grounded .ix.cert executable \
+          (pass --replay-only to verify a replay-only counted-cells executable)")
     if o.closure.isNone then
       failure .usage (cliErr "cli.args"
         "verify-exe --nat-cells requires --closure FILE for non-Mode-0x03 executables")
@@ -2568,7 +2580,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       | some f => some <$> phase .usage (readBin f)
       | none => pure none
     let failKind := if o.cert.isSome then Outcome.rejected else Outcome.declined
-    let (certBytes, art, exeBytes?, isOpt, claim?, abi?) ← phase failKind (lift fun _ =>
+    let (certBytes, art, exeBytes?, isOpt, claim?, abi?, isScalarShape?) ← phase failKind (lift fun _ =>
       compileCellsCertifiedCore o cfg inp certBytes? bytes eqBytes certRoots limits)
     let mut outputs : Array Output := #[]
     if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }
@@ -2583,7 +2595,10 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       if o.command == "check-cert" then
         s!"certification: replay-only (counted-cells {routeName} certificate verified)"
       else if o.exe.isSome && o.embedCert && o.effectiveCertLevel == .grounded then
-        s!"certification: grounded (counted-cells {routeName}; mode 0x03 .ix.cert self-verified)"
+        if isScalarShape? == some true then
+          s!"certification: grounded (counted-cells {routeName}; mode 0x03 .ix.cert self-verified)"
+        else
+          s!"certification: grounded, trap-allowing (counted-cells {routeName}; mode 0x03 .ix.cert self-verified under trap-allowing shape — no trap-freedom proof)"
       else if o.exe.isSome && o.embedCert then
         s!"certification: replay-only (counted-cells {routeName}; .ix.cert trailer self-verified)"
       else

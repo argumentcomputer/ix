@@ -161,6 +161,7 @@ import IxCC.Anf.Inline
 import IxCC.Anf.Specialize
 import IxCC.Anf.Prune
 import IxCC.Anf.Pipeline
+import IxCC.Anf.DictSpec
 import IxCC.Anf.Proof.Unfold
 import IxCC.Anf.Proof.Mono
 import IxCC.Anf.Proof.Lang

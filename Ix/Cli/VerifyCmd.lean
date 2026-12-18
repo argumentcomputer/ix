@@ -72,7 +72,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
         IO.println s!"ok: L3 {curve} PLONK proof {addr} verifies claim {Address.blake3 claimBytes} under the Filecoin powers of tau"
       | other =>
         throw <| IO.userError s!"unsupported L3 verification setup: {other}"
-      IO.println BatchVerifier.rustOnlyNotice
+      IO.println BatchVerifier.legacyRustOnlyNotice
       IO.println AiurCompression.legacyPairingNotice
       IO.println statement
     return exitOk
@@ -177,7 +177,7 @@ private def verifyStandaloneElabInputs (p : Cli.Parsed) : IO UInt32 := do
 
 /-- Verify a paired `--elab-proof <proof>` alongside target typing proof(s) and check
 end-to-end linkage (`elabClaim.outputAddr == checkEnv.root` or `check.const`). -/
-private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ixon.ElabClaim × String × Bool) := do
+private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ixon.ElabClaim × String × String) := do
   let (elabAddr, elabWrapper) ← Compression.readProofInput elabInput
   let .elab ec := elabWrapper.claim
     | throw <| IO.userError s!"--elab-proof {elabInput} states {elabWrapper.claim}, not an ElabClaim"
@@ -202,7 +202,9 @@ private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ix
     | other =>
       throw <| IO.userError s!"--elab-proof cannot link against non-typing claim {other} in proof {targetAddr}"
   let (program, certified) ← FormalAiur.verifyElabProofWrapper p elabWrapper
-  return (ec, program, certified)
+  let route := ClaimPolicy.Route.compiledFrontend certified program
+  let stmt ← ClaimPolicy.admit p elabWrapper.claim (route := route)
+  return (ec, program, stmt)
 
 private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
   try
@@ -288,7 +290,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
           IO.eprintln "verify: cannot mix ElabClaim proofs and non-ElabClaim proofs in one command (use --elab-proof <elab.proof> <typing.proof> to pair them)"
           return exitUsage
         return ← verifyStandaloneElabInputs p
-  let pairedElab? : Option (Ixon.ElabClaim × String × Bool) ← match elabProofFlag? with
+  let pairedElab? : Option (Ixon.ElabClaim × String × String) ← match elabProofFlag? with
     | none => pure none
     | some ep =>
       try
@@ -298,9 +300,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
         return exitError
   let reportPairedElab (code : UInt32) : IO UInt32 := do
     if code == exitOk then
-      if let some (ec, program, certified) := pairedElab? then
-        let route := ClaimPolicy.Route.compiledFrontend certified program
-        let stmt ← IO.ofExcept (ClaimPolicy.statement (.elab ec) (route := route))
+      if let some (ec, program, stmt) := pairedElab? then
         IO.println s!"ok: paired elab proof ({program}) links source {ec.sourceAddr} -> output {ec.outputAddr}"
         IO.println stmt
     return code

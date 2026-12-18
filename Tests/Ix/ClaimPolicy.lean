@@ -1408,8 +1408,12 @@ def compiledAggrTests : IO Spec := do
   let noticesOk :=
     [Ix.Cli.BatchVerifier.outerLeanNotice, Ix.Cli.BatchVerifier.outerZkNotice].all (fun msg =>
       contains msg "checkLinked" && contains msg "witness tree" && contains msg "ChildKnowledgeAfter") &&
-    contains Ix.Cli.BatchVerifier.outerLeanNotice "OuterCompact.outerAcceptsStrict" &&
+    contains Ix.Cli.BatchVerifier.outerLeanNotice "strict Lean outer verifier" &&
+    contains Ix.Cli.BatchVerifier.outerLeanNotice "OuterCompact.outerVerify_sound" &&
+    contains Ix.Cli.BatchVerifier.outerLeanNotice "fixed-root hypothesis" &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "Refine.EndToEnd.CompiledIxVMOuterE2E" &&
+    !contains Ix.Cli.BatchVerifier.outerLeanNotice "outerKeyChecksPinnedVk" &&
+    !contains Ix.Cli.BatchVerifier.outerLeanNotice "OuterCompact.outerAcceptsStrict" &&
     !contains Ix.Cli.BatchVerifier.outerLeanNotice "rests on the recursive-composition heuristic" &&
     contains Ix.Cli.BatchVerifier.outerZkNotice "OuterCompact.outerAcceptsStrict" &&
     contains Ix.Cli.BatchVerifier.outerZkNotice "outerVerify_zk_sound_pinnedVk_bits_123_7" &&
@@ -1743,6 +1747,61 @@ def pinnedLiteralSupportTests : IO Spec := do
     | .error _ => false
   let verifyFlagOk := parseOk verifyCmd ["--allow-custom-literal-support", toString (addr "p")]
   let compressFlagOk := parseOk compressCmd ["--allow-custom-literal-support", toString (addr "p")]
+  -- 6. L1: `--allow-custom-binding` alongside `--binding-proof` bypasses host-side pinned
+  --    literal-support and trust-anchor checks, so `ClaimPolicy.admit` must warn on stderr and
+  --    withhold `bindingEffective` / `--require-theorem` status, while a custom role table that
+  --    keeps all committed pinned roles intact succeeds under `--require-theorem` without
+  --    `--allow-custom-binding`.
+  let parseVerifyL1 (args : List String) : IO Cli.Parsed := do
+    match verifyCmd.parse args with
+    | .ok (_, p) => pure p
+    | .error _ => throw (IO.userError "L1 test parse failed")
+  let hasSub (hay needle : String) : Bool := (hay.splitOn needle).length > 1
+  let savedMode ← Ix.Cli.BatchVerifier.modeRef.get
+  Ix.Cli.BatchVerifier.modeRef.set .lean
+  let (l1ReqRefused, l1Downgraded, l1PositiveOk) ← try
+    let pBypassReq ← parseVerifyL1 ["--allow-custom-binding", "--require-theorem", toString (addr "p")]
+    let (w1, r1) ← IO.FS.withIsolatedStreams
+      (admit pBypassReq movedClaim (bindingProof := some movedAddr) (envs := pure [movedEnv])
+        (route := .direct)).toBaseIO
+    let reqRefused := match r1 with
+      | .error e =>
+        hasSub (toString e) "--require-theorem requires a proved soundness theorem" &&
+        hasSub w1 "--allow-custom-binding bypassed host-side pinned literal-support"
+      | .ok _ => false
+    let pBypass ← parseVerifyL1 ["--allow-custom-binding", toString (addr "p")]
+    let (w2, r2) ← IO.FS.withIsolatedStreams
+      (admit pBypass movedClaim (bindingProof := some movedAddr) (envs := pure [movedEnv])
+        (route := .direct)).toBaseIO
+    let downgraded := match r2 with
+      | .ok stmt =>
+        hasSub w2 "--allow-custom-binding bypassed host-side pinned literal-support" &&
+        hasSub stmt "theorem: none" &&
+        !hasSub stmt "established by the binding proof verified with it"
+      | .error _ => false
+    -- Positive control: custom role table changing a non-pinned role (`.natAdd`) keeps all
+    -- `Role.pinnedToReference` roles pinned; `--binding-proof` + `--require-theorem` (without
+    -- `--allow-custom-binding`) discharges `bindingEffective` with no bypass warning.
+    let pinnedOkBound := defaultTbl.bound.map fun (r, a) =>
+      if r == .natAdd then (r, addr "custom-nat-add") else (r, a)
+    let pinnedOkBytes := ({ defaultTbl with bound := pinnedOkBound } : Ix.Kernel.RoleTable).toBytes
+    let pinnedOkAddr := Address.admissionHash pinnedOkBytes
+    let pinnedOkEnv : Ixon.Env := { roleBinding := some { address := pinnedOkAddr, bytes := pinnedOkBytes } }
+    let pinnedOkClaim : Ix.Claim := .checkEnv { spec, binding := pinnedOkAddr, axioms := none } (addr "root") none
+    let pCleanReq ← parseVerifyL1 ["--require-theorem", toString (addr "p")]
+    let (w3, r3) ← IO.FS.withIsolatedStreams
+      (admit pCleanReq pinnedOkClaim (bindingProof := some pinnedOkAddr) (envs := pure [pinnedOkEnv])
+        (route := .direct)).toBaseIO
+    let positiveOk := match r3 with
+      | .ok stmt =>
+        pinnedOkAddr != defaultTable &&
+        !hasSub w3 "--allow-custom-binding bypassed" &&
+        !hasSub stmt "theorem: none" &&
+        hasSub stmt "established by the binding proof verified with it"
+      | .error _ => false
+    pure (reqRefused, downgraded, positiveOk)
+  finally
+    Ix.Cli.BatchVerifier.modeRef.set savedMode
   return do
     itBool "IX-7: custom role table without table bytes refuses fail-closed" missingRefused
     itBool "IX-7: moved String.ofList role refuses without --allow-custom-literal-support" movedRefused
@@ -1750,6 +1809,9 @@ def pinnedLiteralSupportTests : IO Spec := do
     itBool "IX-7: moved True trust-anchor role still refused even with --allow-custom-literal-support" trustAnchorRefused
     itBool "IX-7: non-default accept statement names default table and unestablished reason" stmtUnest
     itBool "IX-7: verify and compress accept --allow-custom-literal-support" (verifyFlagOk && compressFlagOk)
+    itBool "L1: --allow-custom-binding with --binding-proof warns and refuses --require-theorem" l1ReqRefused
+    itBool "L1: --allow-custom-binding with --binding-proof warns and withholds theorem attribution" l1Downgraded
+    itBool "L1: custom role table preserving pinned roles with --binding-proof passes --require-theorem without warning" l1PositiveOk
 
 def elabPolicyTests : Spec :=
   let ec : Ixon.ElabClaim := {

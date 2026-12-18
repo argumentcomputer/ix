@@ -52,7 +52,7 @@ The security of an endpoint is the **minimum** across every component:
 
 3. **Formal Verification Scope of Pairing Endpoints:**
    - As documented in [EndpointSecurity.lean](../Ix/Cert/AiurCompression/EndpointSecurity.lean), the pairing chain theorems (`l3_run_chain_sound_bn254`, `l3_run_chain_sound_bls12381`, `ixvm_pipeline_consumer_sound_*`) rest on multiple unproved heuristic assumptions (`PlonkBsb22KnowledgeSound*`, `QDlogHard`, `OptimalAteBilinear*`, `HonestAnchors*`, `CompilerBridges*`, and concrete-hash extraction across in-circuit verifications).
-   - Neither `ix legacy verify --backend ixvm-a --l3-verifier` nor `ix legacy verify --backend ixvm-a --aggregate --aiur-gl/--aiur-chain` runs a pure-Lean verifier — verification runs through Rust FFI only (`BatchVerifier.rustOnlyNotice`) and prints `AiurCompression.legacyPairingNotice`.
+   - Neither `ix legacy verify --backend ixvm-a --l3-verifier` nor `ix legacy verify --backend ixvm-a --aggregate --aiur-gl/--aiur-chain` runs a pure-Lean verifier — verification runs through Rust FFI only (`BatchVerifier.legacyRustOnlyNotice`) and prints `AiurCompression.legacyPairingNotice`.
 
 ---
 

@@ -73,6 +73,11 @@ structure Config where
   widenAfter : Nat := 6
   /-- Narrow a variable's shape in the arm of a `Nat` comparison against a literal. -/
   narrow : Bool := true
+  /-- Maximum number of dynamic struct/option `DataDecl` specializations. -/
+  maxDynDatas : Nat := 512
+  /-- Separate `nat` vs 64-bit word/`nat<2^64` in `FieldTag` and allow recursive/LUB
+  `DynData` joins (enabled by `runCells` for combined `--nat-cells` closures). -/
+  natPackTags : Bool := false
 
 /-! ## Shapes: join and rendering -/
 
@@ -173,6 +178,8 @@ structure Tables where
   with a polymorphic bottom/fallback entry at `optBase + gi` for the nullary constructors. -/
   autoOptions : List (List Key.CtorKey × Key.CtorKey × Nat) := []
   narrow : Bool := true
+  maxDynDatas : Nat := 512
+  natPackTags : Bool := false
   deriving Inhabited
 
 def listKindIdx : ElemKind → Nat
@@ -291,7 +298,9 @@ def tables (P : Program) (cfg : Config) : Tables :=
     listCons := listConsK
     autoStructs
     autoOptions
-    narrow := cfg.narrow }
+    narrow := cfg.narrow
+    maxDynDatas := cfg.maxDynDatas
+    natPackTags := cfg.natPackTags }
 
 def keyIndex (k : Key.CtorKey) : List (Key.CtorKey × Nat) → Nat → Option Nat
   | [], _ => none
@@ -358,6 +367,8 @@ inductive FieldTag where
   | arrNested (k : ElemKind)
   | data (d : Nat)
   | enum
+  | nat
+  | natPack
   deriving BEq, Inhabited
 
 /-- Dynamic data entry specialized by `(ctorKey, fieldTags)` (for single-ctor structs and
@@ -417,25 +428,42 @@ at most the other's. Two entries of one constructor that meet at a binder hold v
 arrays whose packed widths differ there differ only in the element range seen so far (an array
 filled with `0` is bytes, the limb array it meets is words); taking the wider entry keeps the
 struct instead of losing it to `any`, which no later round recovers. -/
-private def fieldTagsMoreSpecific (t : Tables) (dynDatas : List DynData) :
-    List FieldTag → List FieldTag → Bool
-  | [], [] => true
-  | t1 :: r1, t2 :: r2 =>
+private def fieldTagsMoreSpecificFuel (t : Tables) (dynDatas : List DynData) :
+    Nat → List FieldTag → List FieldTag → Bool
+  | _, [], [] => true
+  | fuel, t1 :: r1, t2 :: r2 =>
     let ok :=
       if t1 == t2 then true
       else match t1, t2 with
+        | .natPack, .nat => true
         | .data b, .data d =>
           match isOptBot t b, optGroupOf t dynDatas d with
           | some gi1, some gi2 => gi1 == gi2
-          | _, _ => false
+          | _, _ =>
+            match fuel with
+            | 0 => false
+            | fuel' + 1 =>
+              let db := dynBase t
+              if db ≤ b && db ≤ d then
+                match dynDatas[b - db]?, dynDatas[d - db]? with
+                | some dd1, some dd2 =>
+                  dd1.key == dd2.key && dd1.sig.length == dd2.sig.length &&
+                    fieldTagsMoreSpecificFuel t dynDatas fuel' dd1.sig dd2.sig
+                | _, _ => false
+              else false
         | .arr (.packed w1), .arr (.packed w2) => decide (w1.size ≤ w2.size)
         | .arrNested (.packed w1), .arrNested (.packed w2) => decide (w1.size ≤ w2.size)
         | _, _ => false
-    ok && fieldTagsMoreSpecific t dynDatas r1 r2
-  | _, _ => false
+    ok && fieldTagsMoreSpecificFuel t dynDatas fuel r1 r2
+  | _, _, _ => false
+
+private def fieldTagsMoreSpecific (t : Tables) (dynDatas : List DynData)
+    (s1 s2 : List FieldTag) : Bool :=
+  fieldTagsMoreSpecificFuel t dynDatas (if t.natPackTags then 6 else 0) s1 s2
 
 /-- If `d1` and `d2` are `DynData` entries of the same constructor where one subsumes the other
-(`fieldTagsMoreSpecific`), return the subsuming index. -/
+(`fieldTagsMoreSpecific`), or (when `t.natPackTags` is enabled) another existing entry of the
+same constructor subsumes both, return the subsuming index. -/
 def dynMoreSpecific (t : Tables) (dynDatas : List DynData) (d1 d2 : Nat) : Option Nat :=
   let db := dynBase t
   if db ≤ d1 && db ≤ d2 then
@@ -444,7 +472,17 @@ def dynMoreSpecific (t : Tables) (dynDatas : List DynData) (d1 d2 : Nat) : Optio
       if dd1.key == dd2.key && dd1.sig.length == dd2.sig.length then
         if fieldTagsMoreSpecific t dynDatas dd1.sig dd2.sig then some d2
         else if fieldTagsMoreSpecific t dynDatas dd2.sig dd1.sig then some d1
-        else none
+        else if !t.natPackTags then none
+        else
+          let rec findLub : List DynData → Nat → Option Nat
+            | [], _ => none
+            | dd :: rest, i =>
+              if dd.key == dd1.key && dd.sig.length == dd1.sig.length &&
+                  fieldTagsMoreSpecific t dynDatas dd1.sig dd.sig &&
+                  fieldTagsMoreSpecific t dynDatas dd2.sig dd.sig then
+                some (db + i)
+              else findLub rest (i + 1)
+          findLub dynDatas 0
       else none
     | _, _ => none
   else none
@@ -528,12 +566,15 @@ def joinFields (cx : Cx) (w : W) (d ci : Nat) (as : List Arg) : W :=
           fields := updAt w.st.fields d fun e => updAt e ci fun _ => new
           changed := true } }
 
-def fieldSigOf (s : Option Shape) : FieldTag :=
+def fieldSigOf (natPackTags : Bool := false) (s : Option Shape) : FieldTag :=
   match s with
   | some (.arr (.arr e' _) _) => if e' == emptyElem then .other else .arrNested e'.elemKind
   | some (.arr e _) => if e == emptyElem then .other else .arr e.elemKind
   | some (.data d) => .data d
   | some (.enum _) => .enum
+  | some (.word _) => if natPackTags then .natPack else .other
+  | some (.natLt b) => if natPackTags then (if b ≤ 2 ^ 64 then .natPack else .nat) else .other
+  | some .nat => if natPackTags then .nat else .other
   | _ => .other
 
 private def hasUnresolvedDynArg (t : Tables) : List (Option Shape) → Bool
@@ -554,7 +595,7 @@ def joinDynStruct (cx : Cx) (w : W) (k : Key.CtorKey) (as : List Arg)
   let aShapes := as.map (argShape? w.vm)
   if hasUnresolvedDynArg cx.t aShapes then (none, w)
   else
-    let sig := aShapes.map fieldSigOf
+    let sig := aShapes.map (fieldSigOf cx.t.natPackTags)
     let base := dynBase cx.t
     match findDynData k sig w.st.dynDatas 0 with
     | some idx =>
@@ -567,7 +608,7 @@ def joinDynStruct (cx : Cx) (w : W) (k : Key.CtorKey) (as : List Arg)
         (some (.data (base + idx)),
           { w with st := { w.st with dynDatas := updAt w.st.dynDatas idx (fun _ => dd'), changed := true } })
     | none =>
-      if w.st.dynDatas.length < 512 then
+      if w.st.dynDatas.length < cx.t.maxDynDatas then
         let idx := w.st.dynDatas.length
         let dd : DynData := { key := k, sig, fields := aShapes, nullaries, optGroup? }
         (some (.data (base + idx)),
@@ -1488,14 +1529,14 @@ private def materializeProjDemands (P : Program) (t : Tables) (liveDynLimit : Na
         | none =>
           match (P.ctors.find? (·.key == c)).map (·.arity) with
           | some arity =>
-            if st.dynDatas.length < 512 then
+            if st.dynDatas.length < t.maxDynDatas then
               let idx := st.dynDatas.length
               let reqFields := buildReqFields arity pairs
               let (nulls, og) := match classify t c with
                 | .autoOptSome gi ns _ => (ns, some gi)
                 | _ => ([], none)
               let dd : DynData :=
-                { key := c, sig := reqFields.map fieldSigOf, fields := reqFields,
+                { key := c, sig := reqFields.map (fieldSigOf t.natPackTags), fields := reqFields,
                   nullaries := nulls, optGroup? := og }
               let st' := { st with dynDatas := st.dynDatas ++ [dd] }
               (vm.insert y (.data (base + idx)), st', true)
@@ -2325,17 +2366,89 @@ private def cellArraysOpt (P : Program) (cert : ShapeCert) (f : FunId) :
   | some c => cellArraysCode P cert f c
 end
 
+mutual
+private def widenCodeCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
+    Code → CheckWiden
+  | .bind x r k =>
+    let dHere : CheckWiden := match r with
+      | .call g as =>
+        let badPs := widenBadArgIdxs fs 0 as (cert.fn g).params
+        if !badPs.isEmpty then { paramIdxs := badPs.map (g, ·) }
+        else if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
+        else { vars := [(f, x)] }
+      | _ =>
+        if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
+        else { vars := [(f, x)] }
+    dHere.add (widenCodeCheckCells P cert f fs k)
+  | .jp j ps _ b k =>
+    let dHere : CheckWiden :=
+      if paramsOk fs ps (fs.join j) then {}
+      else
+        { vars := ps.map (f, ·)
+          joinIdxs := (List.range ps.length).map fun i => (f, j, i) }
+    dHere.add ((widenCodeCheckCells P cert f fs b).add (widenCodeCheckCells P cert f fs k))
+  | .jmp j as =>
+    { joinIdxs := (widenBadArgIdxs fs 0 as (fs.join j)).map fun i => (f, j, i) }
+  | .case _ alts d =>
+    (widenAltsCheckCells P cert f fs alts).add (widenOptCheckCells P cert f fs d)
+  | .ret a =>
+    if argOk fs a fs.ret || fs.ret == .any then {} else { rets := [f] }
+  | .tcall g as =>
+    let dArgs : CheckWiden :=
+      { paramIdxs := (widenBadArgIdxs fs 0 as (cert.fn g).params).map (g, ·) }
+    if (cert.fn g).ret.le fs.ret || fs.ret == .any then dArgs
+    else dArgs.add { rets := [f] }
+  | .trap => {}
+
+private def widenAltsCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
+    List Alt → CheckWiden
+  | [] => {}
+  | .mk _ b :: rest =>
+    (widenCodeCheckCells P cert f fs b).add (widenAltsCheckCells P cert f fs rest)
+
+private def widenOptCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
+    Option Code → CheckWiden
+  | none => {}
+  | some c => widenCodeCheckCells P cert f fs c
+end
+
+private def settleFlowsCells (P : Program) (funs : List FunInfo) : Nat → ShapeCert → ShapeCert
+  | 0, cert => if flowsOkArr P cert && check P cert then cert else demoteAllPacked P cert
+  | fuel + 1, cert =>
+    if !flowsOkArr P cert then
+      let tbl := allBoxedTable cert
+      let d := P.funs.toList.foldl (init := ({} : FlowDemote)) fun acc (f, fd) =>
+        acc.add (demoteCodeFlow P cert tbl f (cert.fn f) fd.body)
+      if d.isEmpty then demoteAllPacked P cert
+      else settleFlowsCells P funs fuel (applyFlowDemote P funs cert d)
+    else if !check P cert then
+      let w := P.funs.toList.foldl (init := ({} : CheckWiden)) fun acc (f, fd) =>
+        acc.add (widenCodeCheckCells P cert f (cert.fn f) fd.body)
+      if w.isEmpty then demoteAllPacked P cert
+      else settleFlowsCells P funs fuel (applyCheckWiden funs cert w)
+    else cert
+
 /-- `run` for the cells layout: the arrays `cellArraysCode` finds are made boxed, with every
-array they flow into or from (`settleFlows`), when the certificate passes `check` and
-`flowsOkArr` afterwards; otherwise `run`'s certificate. -/
+array they flow into or from (`settleFlowsCells`), when the certificate passes `check` and
+`flowsOkArr` afterwards; otherwise the settled certificate. -/
 def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
-  let (cert, ok) := run P cfg
+  let cellsCfg : Config :=
+    { cfg with
+      rounds := max cfg.rounds 256
+      maxDynDatas := max cfg.maxDynDatas 2048
+      natPackTags := true }
+  let funs := funInfos P
+  let cert0 := settleFlowsCells P funs 256 (inferPreSettle P cellsCfg)
+  let (cert, ok) :=
+    if check P cert0 && flowsOkArr P cert0 then (cert0, true)
+    else
+      let cert2 := settleFlowsCells P funs 32 (demoteAllPacked P cert0)
+      if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
   let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
     acc ++ cellArraysCode P cert f fd.body
   if !ok || xs.isEmpty then (cert, ok)
   else
-    let funs := funInfos P
-    let cert2 := settleFlows P funs 32 (applyFlowDemote P funs cert { vars := xs })
+    let cert2 := settleFlowsCells P funs 32 (applyFlowDemote P funs cert { vars := xs })
     if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (cert, ok)
 
 /-! ## Reading a refusal -/

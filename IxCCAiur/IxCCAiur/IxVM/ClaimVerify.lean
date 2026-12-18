@@ -4060,8 +4060,20 @@ def collectRecBlockMeta (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
     go 0 rms
   | _ => none
 
-def insertSimpleModels (acc : AddrModelTrie)
-    (ks : List (Key .anon)) (as : List DigestWords) : Option AddrModelTrie :=
+/-- Validate a single channel-7 model slot address (contained in `advSet`, disjoint from `asmSet`,
+distinct from `blockAddr`/`recBlock`, and not already mapped in `acc`) and insert `entry`. -/
+def insertModelSlot (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
+    (acc : AddrModelTrie) (a : DigestWords) (entry : ModelKeyEntry) : Option AddrModelTrie :=
+  match addrSetContains advSet a && !addrSetContains asmSet a &&
+        !digestWordsEq a blockAddr && !digestWordsEq a recBlock with
+  | false => none
+  | true =>
+    match addrModelLookup acc a with
+    | some _ => none
+    | none => some (addrModelInsert acc a entry)
+
+def insertSimpleModels (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
+    (acc : AddrModelTrie) (ks : List (Key .anon)) (as : List DigestWords) : Option AddrModelTrie :=
   match ks with
   | [] =>
     match as with
@@ -4071,37 +4083,54 @@ def insertSimpleModels (acc : AddrModelTrie)
     match as with
     | [] => none
     | a :: as' =>
-      insertSimpleModels (addrModelInsert acc a { key := auxKey k .model, remapLarge := false, indLvls := 0 }) ks' as'
+      match insertModelSlot advSet asmSet blockAddr recBlock acc a
+          { key := auxKey k .model, remapLarge := false, indLvls := 0 } with
+      | none => none
+      | some acc' => insertSimpleModels advSet asmSet blockAddr recBlock acc' ks' as'
 
-def insertOneRecIotas (acc : AddrModelTrie) (rKey : Key .anon)
+def insertOneRecIotas (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
+    (acc : AddrModelTrie) (rKey : Key .anon)
     (isLarge : Bool) (indLvls : Nat) (j : Nat) :
     Nat → List DigestWords → Option (AddrModelTrie × List DigestWords)
   | 0, iotas => some (acc, iotas)
   | rem + 1, a :: rest =>
     let entry : ModelKeyEntry :=
       { key := auxKey (auxKey rKey .model) (.iota j), remapLarge := isLarge, indLvls := indLvls }
-    insertOneRecIotas (addrModelInsert acc a entry) rKey isLarge indLvls (Nat.succ j) rem rest
+    match insertModelSlot advSet asmSet blockAddr recBlock acc a entry with
+    | none => none
+    | some acc' =>
+      insertOneRecIotas advSet asmSet blockAddr recBlock acc' rKey isLarge indLvls (Nat.succ j) rem rest
   | _ + 1, [] => none
 
-def insertRecAndIotaModels (acc : AddrModelTrie) (indLvls : Nat) :
+def insertRecAndIotaModels (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
+    (acc : AddrModelTrie) (indLvls : Nat) :
     List ModelRecMeta → List DigestWords → List DigestWords → Option AddrModelTrie
   | [], [], [] => some acc
   | m :: ms, rm :: rms, iotas =>
-    let acc1 := addrModelInsert acc rm
-      { key := auxKey m.key .model, remapLarge := m.isLarge, indLvls := indLvls }
-    match insertOneRecIotas acc1 m.key m.isLarge indLvls 0 m.numRules iotas with
+    match insertModelSlot advSet asmSet blockAddr recBlock acc rm
+        { key := auxKey m.key .model, remapLarge := m.isLarge, indLvls := indLvls } with
     | none => none
-    | some (acc2, restIotas) => insertRecAndIotaModels acc2 indLvls ms rms restIotas
+    | some acc1 =>
+      match insertOneRecIotas advSet asmSet blockAddr recBlock acc1 m.key m.isLarge indLvls 0 m.numRules iotas with
+      | none => none
+      | some (acc2, restIotas) =>
+        insertRecAndIotaModels advSet asmSet blockAddr recBlock acc2 indLvls ms rms restIotas
   | _, _, _ => none
 
-def insertProjModelPairsAux (acc : AddrModelTrie) (tKey : Key .anon) (i : Nat) :
+def insertProjModelPairsAux (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
+    (acc : AddrModelTrie) (tKey : Key .anon) (i : Nat) :
     List DigestWords → Option AddrModelTrie
   | [] => some acc
   | pAddr :: ioAddr :: rest =>
     let pKey := projModelName tKey i
-    let acc1 := addrModelInsert acc pAddr { key := pKey, remapLarge := false, indLvls := 0 }
-    let acc2 := addrModelInsert acc1 ioAddr { key := auxKey pKey .projIota, remapLarge := false, indLvls := 0 }
-    insertProjModelPairsAux acc2 tKey (Nat.succ i) rest
+    match insertModelSlot advSet asmSet blockAddr recBlock acc pAddr
+        { key := pKey, remapLarge := false, indLvls := 0 } with
+    | none => none
+    | some acc1 =>
+      match insertModelSlot advSet asmSet blockAddr recBlock acc1 ioAddr
+          { key := auxKey pKey .projIota, remapLarge := false, indLvls := 0 } with
+      | none => none
+      | some acc2 => insertProjModelPairsAux advSet asmSet blockAddr recBlock acc2 tKey (Nat.succ i) rest
   | [_] => none
 
 def nthWUniv? : List WUniv → Nat → Option WUniv
@@ -4128,7 +4157,8 @@ def wIndTypeSortNever (c : WConstant) (nParams : Nat) (e : WExpr) : Bool :=
     | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
     | .app .. | .lam .. | .all .. | .letE .. | .letTail .. | .share _ => false
 
-def insertProjModelsLoop (c : WConstant) (acc : AddrModelTrie)
+def insertProjModelsLoop (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
+    (c : WConstant) (acc : AddrModelTrie)
     (typeKeys : List (Key .anon)) (ms : List WMutConst) (tail : ByteList) :
     Option AddrModelTrie :=
   match tail with
@@ -4156,30 +4186,73 @@ def insertProjModelsLoop (c : WConstant) (acc : AddrModelTrie)
                   | true => some ct.fields
                   | false => none
           match eligFields with
-          | none => insertProjModelsLoop c acc restKeys restMs tail
+          | none => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc restKeys restMs tail
           | some nF =>
             let pProjs := parseAddrWordsList (Nat.add nF nF) tail
             match pProjs.ok with
             | false => some acc
             | true =>
-              match insertProjModelPairsAux acc tKey 0 pProjs.vals with
+              match insertProjModelPairsAux advSet asmSet blockAddr recBlock acc tKey 0 pProjs.vals with
               | none => none
-              | some acc' => insertProjModelsLoop c acc' restKeys restMs pProjs.rest
-      | .defn _ => insertProjModelsLoop c acc typeKeys restMs tail
-      | .recr _ => insertProjModelsLoop c acc typeKeys restMs tail
+              | some acc' => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc' restKeys restMs pProjs.rest
+      | .defn _ => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys restMs tail
+      | .recr _ => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys restMs tail
 
 /-- For every projection-eligible member (single-constructor, 0-index, non-`Prop`, `fields > 0`,
 matching `Ix/IxVM/Model.lean:ixonMemberProjEligible` for both single- and multi-type mutual blocks)
-whose channel-7 payload carries trailing `(proj_i, proj_i.iota)` pairs, register their key overrides
-in `modelKeys`. -/
-def insertProjModelsIfPresent (c : WConstant) (acc : AddrModelTrie)
+whose channel-7 payload carries trailing `(proj_i, proj_i.iota)` pairs, validate each slot and
+register its key override in `modelKeys`. -/
+def insertProjModelsIfPresent (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
+    (c : WConstant) (acc : AddrModelTrie)
     (typeKeys : List (Key .anon)) (ms : List WMutConst) (tail : ByteList) :
     Option AddrModelTrie :=
-  insertProjModelsLoop c acc typeKeys ms tail
+  insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys ms tail
 
 def addrSetInsertList (acc : AddrNatTrie) : List DigestWords → AddrNatTrie
   | [] => acc
   | d :: rest => addrSetInsertList (addrSetInsert acc d) rest
+
+def indBlockHasPriorModelsInTrie (trie : FinalTrie .anon) : List (ConstantInfo .anon) → Bool
+  | [] => true
+  | ci :: rest =>
+    match ci with
+    | .indInfo cv _ =>
+      match indexedFind? trie 0 (auxKey cv.name .model) with
+      | some (.defnInfo _ _ _) => indBlockHasPriorModelsInTrie trie rest
+      | some (.axiomInfo _) | some (.thmInfo ..) | some (.indInfo ..)
+      | some (.ctorInfo ..) | some (.recInfo ..) | some (.projInfo _) | none => false
+    | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ =>
+      indBlockHasPriorModelsInTrie trie rest
+
+def indDeclHasPriorModelsInTrie (trie : FinalTrie .anon) : Declaration .anon → Bool
+  | .indDecl block _ => indBlockHasPriorModelsInTrie trie block
+  | .axiomDecl _ | .defnDecl .. | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .quotDecl .. => true
+
+def indBlockHasPriorModelsInSeen (seenDefns : KeyTrie .anon Bool) :
+    List (ConstantInfo .anon) → Bool
+  | [] => true
+  | ci :: rest =>
+    match ci with
+    | .indInfo cv _ =>
+      match seenDefns.contains (auxKey cv.name .model) with
+      | true => indBlockHasPriorModelsInSeen seenDefns rest
+      | false => false
+    | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ =>
+      indBlockHasPriorModelsInSeen seenDefns rest
+
+def indDeclHasPriorModelsInSeen (seenDefns : KeyTrie .anon Bool) :
+    Declaration .anon → Bool
+  | .indDecl block _ => indBlockHasPriorModelsInSeen seenDefns block
+  | .axiomDecl _ | .defnDecl .. | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .quotDecl .. => true
+
+def recordSeenModelDefn (modelKeys : AddrModelTrie) (addr : DigestWords)
+    (d : Declaration .anon) (seen : KeyTrie .anon Bool) : KeyTrie .anon Bool :=
+  match addrModelLookup modelKeys addr with
+  | none => seen
+  | some _ =>
+    match d with
+    | .defnDecl cv _ _ => seen.insert cv.name true
+    | .axiomDecl _ | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .indDecl .. | .quotDecl .. => seen
 
 def nthMutIndc? : Nat → List WMutConst → Option WInd
   | _, [] => none
@@ -7346,7 +7419,13 @@ def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrN
               else none
             | false =>
               match convertMutsIndBlockCircuit rt st (some planTrie) addr lc.c ms natOps with
-              | some d => some (emitted', [d], false)
+              | some d =>
+                match addrDigestLookup st.modelRecBlocks addr with
+                | none => some (emitted', [d], false)
+                | some _ =>
+                  match indDeclHasPriorModelsInTrie planTrie d with
+                  | true => some (emitted', [d], false)
+                  | false => none
               | none => none
         | false =>
           match mutsAllRecr ms with
@@ -7809,11 +7888,12 @@ modeled-structure projection definition is rewritten via `ProjRec`. -/
 def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
     Option (List (Declaration .anon) × Evidences .anon × Bool) :=
   let rec buildList (emittedBlocks : AddrNatTrie) (revDs : List (Declaration .anon))
-      (preOk punitAuto : Bool) : List DigestWords → Option (List (Declaration .anon) × Bool)
+      (preOk punitAuto : Bool) (seenModelDefns : KeyTrie .anon Bool) :
+      List DigestWords → Option (List (Declaration .anon) × Bool)
     | [] => some (listReverseDecl revDs, preOk)
     | addr :: rest =>
       match addrSetContains st.assumedSet addr with
-      | true => buildList emittedBlocks revDs preOk punitAuto rest
+      | true => buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
       | false =>
         match constTrieLookup st.consts addr with
         | none => none
@@ -7825,8 +7905,9 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
             | some res =>
               let d := res.1
               let p1 := res.2
+              let seen' := recordSeenModelDefn st.modelKeys addr d seenModelDefns
               match isModeledProjDefn st lc.c wd with
-              | false => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+              | false => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto seen' rest
               | true =>
                 match d with
                 | .defnDecl cv valE hint =>
@@ -7840,25 +7921,25 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
                       match (indexedFind? acc.trie 0 punitName).isNone with
                       | true =>
                         buildList emittedBlocks (.defnDecl cv valR hint :: .basisDecl .punitK :: revDs)
-                          false true rest
+                          false true seen' rest
                       | false =>
-                        buildList emittedBlocks (.defnDecl cv valR hint :: revDs) false punitAuto rest
-                    | none => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+                        buildList emittedBlocks (.defnDecl cv valR hint :: revDs) false punitAuto seen' rest
+                    | none => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto seen' rest
                 | .axiomDecl _ | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .indDecl .. | .quotDecl .. =>
-                  buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+                  buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto seen' rest
           | .axio _ | .quot _ =>
             match wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
             | none => none
-            | some res => buildList emittedBlocks (res.1 :: revDs) (preOk && res.2) punitAuto rest
+            | some res => buildList emittedBlocks (res.1 :: revDs) (preOk && res.2) punitAuto seenModelDefns rest
           | .recr r =>
             match majorIndInfoCircuit rt st lc.c r with
-            | some _ => buildList emittedBlocks revDs preOk punitAuto rest
+            | some _ => buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
             | none => none
           | .cPrj _ _ _ | .rPrj _ _ | .iPrj _ _ | .dPrj _ _ =>
-            buildList emittedBlocks revDs preOk punitAuto rest
+            buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
           | .muts ms =>
             match addrSetContains emittedBlocks addr with
-            | true => buildList emittedBlocks revDs preOk punitAuto rest
+            | true => buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
             | false =>
               let emitted' := addrSetInsert emittedBlocks addr
               match mutsHasIndc ms with
@@ -7875,7 +7956,7 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
                 match skipPU with
                 | true =>
                   if isCanonicalPUnitMutsBlockCircuit rt st none addr lc.c ms then
-                    buildList emitted' revDs preOk punitAuto rest
+                    buildList emitted' revDs preOk punitAuto seenModelDefns rest
                   else none
                 | false =>
                   let dOpt : Option (Declaration .anon) :=
@@ -7889,12 +7970,18 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
                       | some acc => convertMutsIndBlockCircuit rt st (some acc.trie) addr lc.c ms
                   match dOpt with
                   | none => none
-                  | some d => buildList emitted' (d :: revDs) preOk punitAuto rest
+                  | some d =>
+                    match addrDigestLookup st.modelRecBlocks addr with
+                    | none => buildList emitted' (d :: revDs) preOk punitAuto seenModelDefns rest
+                    | some _ =>
+                      match indDeclHasPriorModelsInSeen seenModelDefns d with
+                      | true => buildList emitted' (d :: revDs) preOk punitAuto seenModelDefns rest
+                      | false => none
               | false =>
                 match mutsAllRecr ms with
                 | true =>
                   if allMutsRecsMajorOkCircuit rt st addr lc.c false ms then
-                    buildList emitted' revDs preOk punitAuto rest
+                    buildList emitted' revDs preOk punitAuto seenModelDefns rest
                   else none
                 | false =>
                   match convertMutsDefnBlockCircuit rt st addr lc.c ms with
@@ -7903,7 +7990,7 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
                     let ds1 := res.1
                     let p1 := res.2
                     match mutsHasModeledProjDefn st lc.c ms with
-                    | false => buildList emitted' (listRevPrependDecl ds1 revDs) (preOk && p1) punitAuto rest
+                    | false => buildList emitted' (listRevPrependDecl ds1 revDs) (preOk && p1) punitAuto seenModelDefns rest
                     | true =>
                       match planDeclsFinalLoop false
                               { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
@@ -7914,10 +8001,10 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
                         match rw.2.2 with
                         | true =>
                           buildList emitted' (listRevPrependDecl rw.1 (.basisDecl .punitK :: revDs))
-                            (preOk && rw.2.1) true rest
+                            (preOk && rw.2.1) true seenModelDefns rest
                         | false =>
-                          buildList emitted' (listRevPrependDecl rw.1 revDs) (preOk && rw.2.1) punitAuto rest
-  match buildList .empty [] true false st.order with
+                          buildList emitted' (listRevPrependDecl rw.1 revDs) (preOk && rw.2.1) punitAuto seenModelDefns rest
+  match buildList .empty [] true false KeyTrie.empty st.order with
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntriesCircuit rt st rt.evidence
@@ -7937,11 +8024,12 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
 def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) : Option (List (Declaration .anon) × Evidences .anon × Bool) :=
   let rec buildList (emittedBlocks : AddrNatTrie) (revDs : List (Declaration .anon))
-      (preOk punitAuto : Bool) : List DigestWords → Option (List (Declaration .anon) × Bool)
+      (preOk punitAuto : Bool) (seenModelDefns : KeyTrie .anon Bool) :
+      List DigestWords → Option (List (Declaration .anon) × Bool)
     | [] => some (listReverseDecl revDs, preOk)
     | addr :: rest =>
       match addrSetContains st.assumedSet addr with
-      | true => buildList emittedBlocks revDs preOk punitAuto rest
+      | true => buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
       | false =>
         match constTrieLookup st.consts addr with
         | none => none
@@ -7953,8 +8041,9 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
             | some res =>
               let d := res.1
               let p1 := res.2
+              let seen' := recordSeenModelDefn st.modelKeys addr d seenModelDefns
               match isModeledProjDefn st lc.c wd with
-              | false => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+              | false => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto seen' rest
               | true =>
                 match d with
                 | .defnDecl cv valE hint =>
@@ -7968,25 +8057,25 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                       match (indexedFind? acc.trie 0 punitName).isNone with
                       | true =>
                         buildList emittedBlocks (.defnDecl cv valR hint :: .basisDecl .punitK :: revDs)
-                          false true rest
+                          false true seen' rest
                       | false =>
-                        buildList emittedBlocks (.defnDecl cv valR hint :: revDs) false punitAuto rest
-                    | none => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+                        buildList emittedBlocks (.defnDecl cv valR hint :: revDs) false punitAuto seen' rest
+                    | none => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto seen' rest
                 | .axiomDecl _ | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .indDecl .. | .quotDecl .. =>
-                  buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+                  buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto seen' rest
           | .axio _ | .quot _ =>
             match wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
             | none => none
-            | some res => buildList emittedBlocks (res.1 :: revDs) (preOk && res.2) punitAuto rest
+            | some res => buildList emittedBlocks (res.1 :: revDs) (preOk && res.2) punitAuto seenModelDefns rest
           | .recr r =>
             match majorIndInfo rt hashWordsFn st lc.c r with
-            | some _ => buildList emittedBlocks revDs preOk punitAuto rest
+            | some _ => buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
             | none => none
           | .cPrj _ _ _ | .rPrj _ _ | .iPrj _ _ | .dPrj _ _ =>
-            buildList emittedBlocks revDs preOk punitAuto rest
+            buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
           | .muts ms =>
             match addrSetContains emittedBlocks addr with
-            | true => buildList emittedBlocks revDs preOk punitAuto rest
+            | true => buildList emittedBlocks revDs preOk punitAuto seenModelDefns rest
             | false =>
               let emitted' := addrSetInsert emittedBlocks addr
               match mutsHasIndc ms with
@@ -8003,7 +8092,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                 match skipPU with
                 | true =>
                   if isCanonicalPUnitMutsBlock rt hashWordsFn st none addr lc.c ms then
-                    buildList emitted' revDs preOk punitAuto rest
+                    buildList emitted' revDs preOk punitAuto seenModelDefns rest
                   else none
                 | false =>
                   let dOpt : Option (Declaration .anon) :=
@@ -8017,12 +8106,18 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                       | some acc => convertMutsIndBlock rt hashWordsFn st (some acc.trie) addr lc.c ms
                   match dOpt with
                   | none => none
-                  | some d => buildList emitted' (d :: revDs) preOk punitAuto rest
+                  | some d =>
+                    match addrDigestLookup st.modelRecBlocks addr with
+                    | none => buildList emitted' (d :: revDs) preOk punitAuto seenModelDefns rest
+                    | some _ =>
+                      match indDeclHasPriorModelsInSeen seenModelDefns d with
+                      | true => buildList emitted' (d :: revDs) preOk punitAuto seenModelDefns rest
+                      | false => none
               | false =>
                 match mutsAllRecr ms with
                 | true =>
                   if allMutsRecsMajorNoAsm rt hashWordsFn st addr lc.c ms then
-                    buildList emitted' revDs preOk punitAuto rest
+                    buildList emitted' revDs preOk punitAuto seenModelDefns rest
                   else none
                 | false =>
                   match convertMutsDefnBlock rt hashWordsFn st addr lc.c ms with
@@ -8031,7 +8126,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                     let ds1 := res.1
                     let p1 := res.2
                     match mutsHasModeledProjDefn st lc.c ms with
-                    | false => buildList emitted' (listRevPrependDecl ds1 revDs) (preOk && p1) punitAuto rest
+                    | false => buildList emitted' (listRevPrependDecl ds1 revDs) (preOk && p1) punitAuto seenModelDefns rest
                     | true =>
                       match planDeclsFinalLoop false
                               { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
@@ -8042,10 +8137,10 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                         match rw.2.2 with
                         | true =>
                           buildList emitted' (listRevPrependDecl rw.1 (.basisDecl .punitK :: revDs))
-                            (preOk && rw.2.1) true rest
+                            (preOk && rw.2.1) true seenModelDefns rest
                         | false =>
-                          buildList emitted' (listRevPrependDecl rw.1 revDs) (preOk && rw.2.1) punitAuto rest
-  match buildList .empty [] true false st.order with
+                          buildList emitted' (listRevPrependDecl rw.1 revDs) (preOk && rw.2.1) punitAuto seenModelDefns rest
+  match buildList .empty [] true false KeyTrie.empty st.order with
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntries rt hashWordsFn st rt.evidence
@@ -9124,7 +9219,13 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
               else none
             | false =>
               match convertMutsIndBlock rt hashWordsFn st (some planTrie) addr lc.c ms natOps with
-              | some d => some (emitted', [d], false)
+              | some d =>
+                match addrDigestLookup st.modelRecBlocks addr with
+                | none => some (emitted', [d], false)
+                | some _ =>
+                  match indDeclHasPriorModelsInTrie planTrie d with
+                  | true => some (emitted', [d], false)
+                  | false => none
               | none => none
         | false =>
           match mutsAllRecr ms with
@@ -10014,16 +10115,17 @@ def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : Loa
                           match pTail.ok with
                           | false => fail
                           | true =>
-                            match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                            let curAdvSet := addrSetInsertList .empty pHead.advice
+                            match insertSimpleModels curAdvSet asmSet blockAddr recBlock st1.modelKeys typeKeys pTail.typeModels with
                             | none => fail
                             | some mk1 =>
-                              match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                              match insertSimpleModels curAdvSet asmSet blockAddr recBlock mk1 ctorKeys pTail.ctorModels with
                               | none => fail
                               | some mk2 =>
-                                match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                                match insertRecAndIotaModels curAdvSet asmSet blockAddr recBlock mk2 indLvls recMetas pTail.recModels pTail.iotas with
                                 | none => fail
                                 | some mk3 =>
-                                  match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                                  match insertProjModelsIfPresent curAdvSet asmSet blockAddr recBlock lc.c mk3 typeKeys ms pTail.tail with
                                   | none => fail
                                   | some mk4 =>
                                     let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
@@ -13163,16 +13265,17 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
                       match pTail.ok with
                       | false => fail
                       | true =>
-                        match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                        let curAdvSet := addrSetInsertList .empty pHead.advice
+                        match insertSimpleModels curAdvSet asmSet blockAddr recBlock st1.modelKeys typeKeys pTail.typeModels with
                         | none => fail
                         | some mk1 =>
-                          match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                          match insertSimpleModels curAdvSet asmSet blockAddr recBlock mk1 ctorKeys pTail.ctorModels with
                           | none => fail
                           | some mk2 =>
-                            match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                            match insertRecAndIotaModels curAdvSet asmSet blockAddr recBlock mk2 indLvls recMetas pTail.recModels pTail.iotas with
                             | none => fail
                             | some mk3 =>
-                              match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                              match insertProjModelsIfPresent curAdvSet asmSet blockAddr recBlock lc.c mk3 typeKeys ms pTail.tail with
                               | none => fail
                               | some mk4 =>
                                 let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound

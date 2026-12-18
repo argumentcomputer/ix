@@ -2242,7 +2242,7 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
 
 /-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining IX-10/IX-11 hardening and `addressOfDigestWordsDirect` in `IxonWire.keyOfAddr`). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
+  "6a4903f3f81ff5a629f181d3b686712270c75b51778d6b760564073b5f8ca25a"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=
@@ -2536,13 +2536,14 @@ def checkFrontPureVerifyP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
   checkFrontCtorMatchesP4 front P4 cids.paramsMk desc.params.idxMk 7
 
 /-- Decidable `S8-02` certified-bindings allowlist gate on a linked `Driver.TypedLinked`:
-1. Every actually linked intrinsic in `l.linkedBindings` is one of the 23 audited
-   `CertifiedBindings23.CertifiedBindingKind` symbols;
-2. Every `byAddress` intrinsic in `l.resolvedSched` is one of the 23 certified symbols,
-   and when an explicit content-address-pinned `allowlist` is supplied (`some al`),
-   matches an exact `{ addr, kind }` entry in `al`;
-3. Every `byFun` intrinsic in `l.resolvedSched` is one of the 23 certified symbols,
-   and when `some al` is supplied, matches a pinned kind in `al`;
+1. Every actually linked intrinsic in `l.linkedBindings` is one of the 32 audited
+   `CertifiedBindings23.CertifiedBindingKind` symbols (31 in the shipped `ixvm-c` allowlist);
+2. Every `byAddress` intrinsic in `l.resolvedSched` is one of the 32 `CertifiedBindingKind`
+   symbols (31 in the shipped `ixvm-c` allowlist), and when an explicit content-address-pinned
+   `allowlist` is supplied (`some al`), matches an exact `{ addr, kind }` entry in `al`;
+3. Every `byFun` intrinsic in `l.resolvedSched` is one of the 32 `CertifiedBindingKind`
+   symbols (31 in the shipped `ixvm-c` allowlist), and when `some al` is supplied, matches a
+   pinned kind in `al`;
 4. When `some al` is supplied, every actually linked binding in `l.linkedBindings`
    matches a pinned kind in `al` (so an empty allowlist `some []` fails closed on any
    linked intrinsic). -/
@@ -2765,8 +2766,9 @@ structure CertifiedCutoverReport where
   `checkActivePtrEqCtorBounded`). -/
   noRecursivePtrEqWrapsOk : Bool := true
   /-- Decidable `S8-02` gate (MANDATORY in `mandatoryOk`): true iff every actually linked
-  intrinsic and every scheduled `byAddress`/`byFun` intrinsic matches the 23 audited certified
-  bindings (and, when an explicit content-address allowlist is provided, matches it exactly). -/
+  intrinsic and every scheduled `byAddress`/`byFun` intrinsic matches the 32 `CertifiedBindingKind`
+  symbols (31 in the shipped `ixvm-c` allowlist, and matching any explicit content-address allowlist
+  exactly). -/
   certifiedBindingsAllowlistOk : Bool := true
   /-- Fail-closed FuelErase regression gate: true iff `l.fuelErase.extRejects = []`. -/
   fuelEraseNoExtRejectsOk : Bool := true
@@ -2774,8 +2776,8 @@ structure CertifiedCutoverReport where
 /-- Fail-closed certified-cutover gate: refuses uncertified `inlineFuse = true` (unless
 `allowCertifiedInlineFuse = true` and the dynamic `InlineFuse` + `U32WorldSpecBounded` checks pass),
 `fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, any root
-other than `IxCCAiur.IxVM.verify`, or any intrinsic binding outside the 23 certified bindings /
-content-address-pinned allowlist, and checks all decidable hypotheses of the certified cutover
+other than `IxCCAiur.IxVM.verify`, or any intrinsic binding outside the 32 `CertifiedBindingKind`
+symbols (31 in the shipped `ixvm-c` allowlist) / content-address-pinned allowlist, and checks all decidable hypotheses of the certified cutover
 soundness theorems (including `Blake3` + `IxVMIO` + demand-gated `BytesPrim` worlds, recursive
 `ptrEq` ctor-boundedness guard, alias selection, `BigLoweredWorld`, `{ firWork with exports := [] }`,
 and structural `H3`). -/
@@ -2883,7 +2885,8 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
 /-- Evaluate every decidable certified-cutover check on `(l, front?, allowlist?)`.
 Refuses `fuelEraseMin < 2^55`, `l.paramsDesc? = none`, `l.aliasSpec? = none`, `front? = none`,
 any root other than `expectedRootName` (default `IxCCAiur.IxVM.verify`), or any intrinsic binding
-outside the 23 audited certified bindings / content-address allowlist. When
+outside the 32 `CertifiedBindingKind` symbols (31 in the shipped `ixvm-c` allowlist) /
+content-address allowlist. When
 `allowCertifiedInlineFuse = false` (default), refuses `inlineFuseEnabled = true`; when
 `allowCertifiedInlineFuse = true`, validates dynamic `InlineFuse`, `U32WorldSpecBounded`,
 optional certified `--const-fold` (`constFoldEnabled`), and certified `DeadJpErase`
@@ -3149,7 +3152,8 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
        (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
        (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan))
   /-- `S8-02` certified-bindings allowlist invariant: every actually linked intrinsic and every
-  `byAddress`/`byFun` intrinsic in `l` belongs exclusively to the 23 audited certified bindings. -/
+  `byAddress`/`byFun` intrinsic in `l` belongs exclusively to the 32 `CertifiedBindingKind`
+  symbols (31 in the shipped `ixvm-c` allowlist). -/
   certifiedBindingsAllowlist : CertifiedBindingsAllowlistProp l none
 
 private theorem certifiedCutoverChecks_implies_hyps_aux
@@ -4423,7 +4427,8 @@ structure GeneralCertifiedReport where
   root present in the final program). -/
   p4RootOk : Bool
   /-- Decidable `S8-02` gate (MANDATORY in `mandatoryOk`): every linked/scheduled intrinsic
-  matches the 23 certified bindings and (when supplied) the content-address-pinned allowlist. -/
+  matches the 32 `CertifiedBindingKind` symbols (31 in the shipped `ixvm-c` allowlist) and
+  (when supplied) the content-address-pinned allowlist. -/
   certifiedBindingsAllowlistOk : Bool := true
   /-- True iff `FuelErase.minFuel55Bound ≤ fuelEraseMin` (`2^55` floor, Finding 5B). -/
   fuelFloor55Ok : Bool := true

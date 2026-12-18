@@ -259,6 +259,74 @@ theorem cellsResultAt_eval_sim_succ {P : Program} {pairs : List (Nat × Cfg.Fun)
     rw [timedOut] at execution
     exact CellsResultAt.eval_timeout initialized execution
 
+/-- Combined clock map for the counted-cells route with `PtrEq` fast-path guards: scales
+`ArrayInline.arrLoweredClock p k` by `PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes`
+plus `1` for entry. -/
+def cellsPtrEqEntryClock (F : Fir.Program) (regionBytes : Nat) (p : Lir.Program) (k : Nat) : Nat :=
+  PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes * ArrayInline.arrLoweredClock p k + 1
+
+theorem cellsResultAt_eval_sim_scaled {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
+    {origin : Own.Heap true} {addresses : AddressMap} {originMem : X86.Memory}
+    {external : Nat → Nat} {context base limit : Lir.Word} {regionBytes : Nat}
+    {words : List Lir.Word} {memory : X86.Memory}
+    {ctors : List Lam.CtorInfo} {retUniq retWord : Bool}
+    {retShape : Fir.Shape.ShapeCert × Shape.Shape} {strictCtor0 retDun : Bool}
+    {scale : Nat} (hscale : 1 ≤ scale)
+    {source : Nat → Sem.Result Fir.Val} (zero : source 0 = .timeout)
+    (physical : ∀ clock, ∃ initial,
+      Lir.State.initial lp words memory context = some initial ∧
+      CellsResultAt P pairs lp origin addresses originMem external context base limit regionBytes
+        (clock / scale) initial [] (source (clock + 1)) ctors retUniq (fun _ => False) none retWord
+        retShape strictCtor0 retDun) :
+    Sem.Sim
+      (CellsReturnedOutput P pairs lp origin addresses originMem external context base limit
+        regionBytes)
+      (fun k => scale * k + 1) source (fun clock => Lir.eval lp clock words memory context) where
+  forward clock regular := by
+    cases clock with
+    | zero => exact False.elim (regular zero)
+    | succ clock =>
+      obtain ⟨initial, initialized, execution⟩ := physical clock
+      exact CellsResultAt.eval_forward initialized execution regular
+  timeout clock timedOut := by
+    obtain ⟨initial, initialized, execution⟩ := physical (scale * clock)
+    rw [PtrEq.mul_scale_div scale clock hscale] at execution
+    rw [timedOut] at execution
+    exact CellsResultAt.eval_timeout initialized execution
+
+theorem cellsResultAt_eval_sim_scaled_caller {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {lp : Lir.Program} {origin : Own.Heap true} {addresses : AddressMap} {originMem : X86.Memory}
+    {external : Nat → Nat} {context base limit : Lir.Word} {regionBytes : Nat}
+    {words : List Lir.Word} {memory : X86.Memory}
+    {wfn lbl dst : Nat} {wF : Lir.Func} {wBlk : Lir.Block} {ρ : Lir.Env}
+    (hwF : lp.funcs[wfn]? = some wF) (hwB : wF.blocks[lbl]? = some wBlk)
+    (hwPos : wBlk.body.size = 1) (hwTerm : wBlk.term = .ret [.v dst])
+    {ctors : List Lam.CtorInfo} {retUniq retWord : Bool}
+    {retShape : Fir.Shape.ShapeCert × Shape.Shape} {strictCtor0 retDun : Bool}
+    {scale : Nat} (hscale : 1 ≤ scale)
+    {source : Nat → Sem.Result Fir.Val} (zero : source 0 = .timeout)
+    (physical : ∀ clock, ∃ initial,
+      Lir.State.initial lp words memory context = some initial ∧
+      CellsResultAt P pairs lp origin addresses originMem external context base limit regionBytes
+        (clock / scale) initial [{ fn := wfn, label := lbl, pos := 1, env := ρ, dsts := [dst] }]
+        (source (clock + 1)) ctors retUniq (fun _ => False) none retWord retShape strictCtor0
+        retDun) :
+    Sem.Sim
+      (CellsReturnedOutput P pairs lp origin addresses originMem external context base limit
+        regionBytes)
+      (fun k => scale * k + 1) source (fun clock => Lir.eval lp clock words memory context) where
+  forward clock regular := by
+    cases clock with
+    | zero => exact False.elim (regular zero)
+    | succ clock =>
+      obtain ⟨initial, initialized, execution⟩ := physical clock
+      exact CellsResultAt.eval_forward_caller initialized hwF hwB hwPos hwTerm execution regular
+  timeout clock timedOut := by
+    obtain ⟨initial, initialized, execution⟩ := physical (scale * clock)
+    rw [PtrEq.mul_scale_div scale clock hscale] at execution
+    rw [timedOut] at execution
+    exact CellsResultAt.eval_timeout initialized execution
+
 theorem cellsResultAt_eval_sim_succ_caller {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {lp : Lir.Program} {origin : Own.Heap true} {addresses : AddressMap} {originMem : X86.Memory}
     {external : Nat → Nat} {context base limit : Lir.Word} {regionBytes : Nat}
@@ -478,6 +546,33 @@ theorem CellsBoxedEntry.of_export {F : Fir.Program} {bodies : Src.NatMap Own.Pla
   · exact Own.Plain.uniqsValid_export
       (checkScopedProgramN_ownedParts adm.scopedProgram).2.2.2.2 exported
 
+/-- Any root with `CellsBoxedEntry` has all-`.any` parameter shapes, so `cellsPtrEqPlan`
+never instruments it (every `PtrEq` candidate requires `.data d` parameter shapes). -/
+theorem cellsBoxedEntry_ptrEq_none {F : Fir.Program} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {slow : Rt.NatCells.NatSlow} {root : Nat} {sourceFunction : Fir.Fun}
+    (sourceLookup : F.fun? root = some sourceFunction)
+    (entry : CellsBoxedEntry F P uniqs slow root sourceFunction) :
+    PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) root = none := by
+  cases he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) root with
+  | none => rfl
+  | some e =>
+    exfalso
+    obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+    obtain ⟨hfid', _, _, _, _, _, _, fd', pa, _, _, _, _, _, hfdLkp, _, hdrop, _, _, _, hvaData, _⟩ :=
+      PtrEq.buildEntry?_spec hbuild
+    have hcfEq : cand.fid = root := hfid'.symm.trans hfidEq
+    have hfdSame : fd' = sourceFunction :=
+      Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans sourceLookup)
+    subst fd'
+    have hpaMem : pa ∈ sourceFunction.params.map Prod.fst :=
+      List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self)
+    obtain ⟨p, hpMem, rfl⟩ := List.mem_map.mp hpaMem
+    have hany := (entry.2.1 p hpMem).2.1
+    rw [hcfEq] at hvaData
+    rw [hany] at hvaData
+    cases hvaData
+
 /-- **Exact decomposition of an accepted cells `lowerPublic`**: pins the wrapped roots list to
 `ArrayInline.cellsUserRoots slow (rootsOf config P)` and equates `main`, `pairs`, `functions` with
 the compile's `CellsAdmission`. -/
@@ -490,7 +585,8 @@ theorem cells_lowerPublic_exact {config : Rt.Config} {F : Fir.Program}
     (accepted : ArrayInline.lowerPublic config F bodies P borrows uniqs ll true slow =
       .ok lowered) :
     let rs := ArrayInline.cellsUserRoots slow (rootsOf config P)
-    lowered.runtime.program.funcs = (cellsBase P functions main ll).funcs ++
+    lowered.runtime.program.funcs =
+      (cellsBase P (cellsInstFuncs F P borrows slow functions) main ll).funcs ++
       (cellsRootFuncs (layoutOf P) (consumed P pairs) rs ++
         [Public.dropWrapper (layoutOf P).decProc]).toArray ∧
     lowered.runtime.program.main = (cellsBase P functions main ll).funcs.size ∧
@@ -574,16 +670,26 @@ theorem cells_lowerPublic_exact {config : Rt.Config} {F : Fir.Program}
   · cases native
   · simp only [Except.ok.injEq] at native
     subst original
-    refine ⟨?_, ?_, rfl, rfl, ?_⟩
-    · simp only [Public.Spec.assemble, wrapRoots_funcs, cellsBase, rootsOf]
+    have hszInst : (cellsBase P (cellsInstFuncs F P borrows slow functions) main ll).funcs.size =
+        (cellsBase P functions main ll).funcs.size :=
+      cellsBase_inst_size F P borrows slow functions main ll
+    have hszUnf := hszInst
+    conv at hszUnf =>
+      lhs
+      dsimp only [cellsBase, cellsInstFuncs, cellsPtrEqPlan, cellsL, cellsW, cellsArrL, layoutOf]
+    refine ⟨?_, ?_, ?_, rfl, ?_⟩
+    · simp only [Public.Spec.assemble, wrapRoots_funcs, cellsBase, cellsInstFuncs,
+        cellsPtrEqPlan, cellsL, cellsW, cellsArrL, layoutOf, rootsOf]
       rw [← Array.toList_inj]
       simp
       rfl
-    · simp only [Public.Spec.assemble, wrapRoots_main, cellsBase]
-      rfl
+    · simp only [Public.Spec.assemble, wrapRoots_main]
+      exact hszUnf
+    · simp only [Public.Spec.assemble, rootsOf]
+      rw [hszUnf]
     · simp only [Public.Spec.assemble, wrapRoots_funcs, Array.size_append, List.size_toArray,
-        cellsRootFuncs_length, cellsBase, rootsOf]
-      rfl
+        cellsRootFuncs_length, rootsOf]
+      rw [hszUnf]
 
 /-- The base size `(cellsBase P functions main ll).funcs.size` matches the raw program prefix of
 `cellsStage` (everything before the appended root wrappers, placed exports, and `cx_drop`). -/
@@ -634,6 +740,58 @@ theorem cellsStage_drop {R : Rt.NatCells.CellTables} {P : Program}
   rw [cellsStage_baseSize (R := R) (pairs := pairs) hlen main entry ll]
   exact cellsLowered_drop (B := ArrayNative.rawProgram (layoutOf P)
     ((List.range P.base.size).map (cellsRawSource R (consumed P pairs))) entry ll) rfl
+
+theorem cellsPtrEqStage_baseSize {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
+    {functions : List Lir.Func}
+    (hlen : functions.length = P.base.size) (main entry : Nat) (ll : ListLayout) :
+    (cellsBase P functions main ll).funcs.size =
+      (ArrayNative.rawProgram (layoutOf P)
+        ((List.range P.base.size).map (cellsPtrEqSource F P pairs borrows slow))
+        entry ll).funcs.size := by
+  simp only [cellsBase, Lir.Program.splitCriticalEdges_eq, Array.size_map,
+    ArrayInline.finishProgram_funcs_size, ArrayNative.rawProgram, List.size_toArray,
+    List.length_append, List.length_map, List.length_range, hlen]
+
+theorem cellsPtrEqStage_rootWrapper {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
+    {rs : List (Fir.FunId × String)} {functions : List Lir.Func}
+    (hlen : functions.length = P.base.size) (main entry : Nat) (ll : ListLayout)
+    {i : Nat} {f : Fir.FunId} {s : String} (hi : rs[i]? = some (f, s)) :
+    (cellsPtrEqStage F P pairs borrows slow rs entry ll).funcs[(cellsBase P functions main ll).funcs.size + i]? =
+      some (Rt.NatCells.rootWrapper (ArrayNative.packedOpsFns (layoutOf P) .w64).alloc f
+        (rootArity (consumed P pairs) f) s) := by
+  rw [cellsPtrEqStage_baseSize (F := F) (pairs := pairs) (borrows := borrows) (slow := slow) hlen
+    main entry ll]
+  exact cellsLowered_rootWrapper (B := ArrayNative.rawProgram (layoutOf P)
+    ((List.range P.base.size).map (cellsPtrEqSource F P pairs borrows slow)) entry ll) rfl hi
+
+theorem cellsPtrEqStage_placed {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
+    {rs : List (Fir.FunId × String)} {functions : List Lir.Func}
+    (hlen : functions.length = P.base.size) (main entry : Nat) (ll : ListLayout)
+    {i : Nat} {f : Fir.FunId} {s : String} (hi : rs[i]? = some (f, s)) :
+    let idx := (cellsBase P functions main ll).funcs.size + rs.length + i
+    (cellsPtrEqStage F P pairs borrows slow rs entry ll).funcs[idx]? =
+      some (NatCells.placedExport f (rootArity (consumed P pairs) f) s) := by
+  dsimp only
+  rw [cellsPtrEqStage_baseSize (F := F) (pairs := pairs) (borrows := borrows) (slow := slow) hlen
+    main entry ll]
+  exact cellsLowered_placed (B := ArrayNative.rawProgram (layoutOf P)
+    ((List.range P.base.size).map (cellsPtrEqSource F P pairs borrows slow)) entry ll) rfl hi
+
+theorem cellsPtrEqStage_drop {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
+    {rs : List (Fir.FunId × String)} {functions : List Lir.Func}
+    (hlen : functions.length = P.base.size) (main entry : Nat) (ll : ListLayout) :
+    let idx := (cellsBase P functions main ll).funcs.size + 2 * rs.length
+    (cellsPtrEqStage F P pairs borrows slow rs entry ll).funcs[idx]? =
+      some (Public.dropWrapper (layoutOf P).decProc) := by
+  dsimp only
+  rw [cellsPtrEqStage_baseSize (F := F) (pairs := pairs) (borrows := borrows) (slow := slow) hlen
+    main entry ll]
+  exact cellsLowered_drop (B := ArrayNative.rawProgram (layoutOf P)
+    ((List.range P.base.size).map (cellsPtrEqSource F P pairs borrows slow)) entry ll) rfl
 
 /-! ## Section 3: Direct root entry simulation & backend soundness -/
 
@@ -695,13 +853,13 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {memory : X86.Memory} {context base bump limit : Lir.Word} {regionBytes : Nat}
   {slots : List Slot} {lists : Nat → List Lir.Word}
 
-/-- **Entry simulation on `cellsStage`**, at any root with `CellsBoxedEntry`, parametric in
+/-- **Entry simulation on `cellsPtrEqStage`**, at any root with `CellsBoxedEntry`, parametric in
 `EntriesCover` and the stage's wrapped roots `rs`. -/
 theorem cells_entry_eval_sim_boxed
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (rs : List (Fir.FunId × String))
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs root ll)
+      (cellsPtrEqStage F P pairs borrows slow rs root ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (entry : CellsBoxedEntry F P uniqs slow root sourceFunction)
     (sourceLookup : F.fun? root = some sourceFunction)
@@ -721,16 +879,19 @@ theorem cells_entry_eval_sim_boxed
     (heap : CellsHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs root ll
+    let lp := cellsPtrEqStage F P pairs borrows slow rs root ll
     Sem.Sim
       (CellsReturnedOutput P pairs lp H addresses memory external context base limit regionBytes)
-      Nat.succ (fun clock => Fir.run F clock root logical)
+      (fun k => PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes * k + 1)
+      (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval lp clock words memory context) := by
   dsimp only
-  let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs root ll
+  let lp := cellsPtrEqStage F P pairs borrows slow rs root ll
   have progOk := adm.programOk rs root entries
   have facts := adm.funFacts
   have hparts := arrLayoutOk_parts adm.arrLayoutOk
+  have hrootNone : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) root = none :=
+    cellsBoxedEntry_ptrEq_none sourceLookup entry
   obtain ⟨hretNone, hparamsExp, hnoUniq, huser⟩ := entry
   obtain ⟨hpsOk, _⟩ := hparts.checked.funs root sourceFunction sourceLookup
   have hparamW : ∀ w ∈ (cellsTablesOf F P pairs slow).paramWidths root 0, w = none := by
@@ -780,9 +941,10 @@ theorem cells_entry_eval_sim_boxed
     rw [Own.Plain.selectUniqueVals_all_false _ _ _ hall] at hv
     cases hv
   obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, -, -, erased, entered, trace, _,
-    activation⟩ := cells_entry_result adm progOk sourceLookup huser den balance hbrw huniq'
-      hdunRoot (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
+    activation⟩ := cells_entry_result (adm.ptrEqOk rs root) adm progOk sourceLookup huser den
+      balance hbrw huniq' hdunRoot (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
       (cellSlots_of_tagged_listRel hparamW represented) hwordArgs compatible hvalsOk hrepsOk arity
+      (fun _ he => by rw [hrootNone] at he; cases he)
       [] context []
   have hinit : Lir.State.initial lp words memory context =
       some { mem := memory, ctx := context, stack := [callee] } := by
@@ -790,11 +952,12 @@ theorem cells_entry_eval_sim_boxed
     rw [show lp.main = root from rfl, entered]
     rfl
   have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
-  apply cellsResultAt_eval_sim_succ (ctors := F.ctors)
+  apply cellsResultAt_eval_sim_scaled (ctors := F.ctors)
     (retUniq := (uniqs.getD root ([], false)).2) (retWord := (cellsW F P).ret root)
     (retShape := ((cellsL F P).cert, ((cellsL F P).cert.fn root).ret))
     (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
     (retDun := ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD root ([], false)).2)
+    (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes)
   · simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]
     rfl
   · intro clock
@@ -832,7 +995,7 @@ theorem cells_public_entry_eval_sim_boxed
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (accepted : ArrayInline.lowerPublic config F bodies P borrows uniqs ll true slow = .ok lowered)
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (entry : CellsBoxedEntry F P uniqs slow root sourceFunction)
@@ -853,11 +1016,11 @@ theorem cells_public_entry_eval_sim_boxed
     (heap : CellsHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := cellsStage (cellsTablesOf F P pairs slow) P pairs
+    let raw := cellsPtrEqStage F P pairs borrows slow
       (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll
     Sem.Sim
       (CellsReturnedOutput P pairs raw H addresses memory external context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory
         context) := by
@@ -865,7 +1028,7 @@ theorem cells_public_entry_eval_sim_boxed
   exact (Sem.Sim.comp (Lir.eval_mono _ words memory context)
     (cells_entry_eval_sim_boxed adm (ArrayInline.cellsUserRoots slow (rootsOf config P)) entries
       entry sourceLookup den balance hbrw huniq represented compatible allBoxed arity heap)
-    (cells_inlined_eval_sim adm.lowered.1 hprog root words memory context)).mono
+    (cells_ptrEq_inlined_eval_sim adm.lowered.1 hprog root words memory context)).mono
     (by rintro _ _ ⟨_, hret, rfl⟩; exact hret)
 
 /-- **End-to-end FIR → `ArrayInline.lowerPublic … true slow` LIR simulation** at any exported user
@@ -874,7 +1037,7 @@ theorem cells_public_entry_eval_sim
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (accepted : ArrayInline.lowerPublic config F bodies P borrows uniqs ll true slow = .ok lowered)
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (exported : root ∈ F.exports) (huser : (NatCells.userSet F slow).contains root = true)
@@ -895,11 +1058,11 @@ theorem cells_public_entry_eval_sim
     (heap : CellsHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := cellsStage (cellsTablesOf F P pairs slow) P pairs
+    let raw := cellsPtrEqStage F P pairs borrows slow
       (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll
     Sem.Sim
       (CellsReturnedOutput P pairs raw H addresses memory external context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory
         context) :=
@@ -913,7 +1076,7 @@ theorem cells_public_entry_eval_refines
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (accepted : ArrayInline.lowerPublic config F bodies P borrows uniqs ll true slow = .ok lowered)
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (exported : root ∈ F.exports) (huser : (NatCells.userSet F slow).contains root = true)
@@ -934,7 +1097,7 @@ theorem cells_public_entry_eval_refines
     (heap : CellsHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := cellsStage (cellsTablesOf F P pairs slow) P pairs
+    let raw := cellsPtrEqStage F P pairs borrows slow
       (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll
     Sem.Behaviour.Refines
       (CellsReturnedOutput P pairs raw H addresses memory external context base limit regionBytes)
@@ -951,7 +1114,7 @@ theorem cells_object_call_sound
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (accepted : ArrayInline.lowerPublic config F bodies P borrows uniqs ll true slow = .ok lowered)
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (exported : root ∈ F.exports) (huser : (NatCells.userSet F slow).contains root = true)
@@ -984,14 +1147,14 @@ theorem cells_object_call_sound
     (inv : Xv.Stacking.Proof.EntryInv { l with main := root } bcfg.reps core₀ retAddr words memory
       context)
     (hout : art.encoded.text.size ≤ (retAddr - baseAddr).toNat) :
-    let raw := cellsStage (cellsTablesOf F P pairs slow) P pairs
+    let raw := cellsPtrEqStage F P pairs borrows slow
       (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll
     Sem.Sim
       (fun lv objOut => ∃ lirOut,
         CellsReturnedOutput P pairs raw H addresses memory external context base limit regionBytes
           lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F regionBytes lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root logical)
       (X86.ObjectEval.call art.object sym baseAddr core₀ flags) := by
@@ -1025,11 +1188,11 @@ theorem cells_public_entry_eval_sim_of_none
     (heap : CellsHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := cellsStage (cellsTablesOf F P pairs slow) P pairs
+    let raw := cellsPtrEqStage F P pairs borrows slow
       (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll
     Sem.Sim
       (CellsReturnedOutput P pairs raw H addresses memory external context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory
         context) :=
@@ -1059,7 +1222,7 @@ theorem cells_public_entry_eval_refines_of_none
     (heap : CellsHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := cellsStage (cellsTablesOf F P pairs slow) P pairs
+    let raw := cellsPtrEqStage F P pairs borrows slow
       (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll
     Sem.Behaviour.Refines
       (CellsReturnedOutput P pairs raw H addresses memory external context base limit regionBytes)
@@ -1104,14 +1267,14 @@ theorem cells_object_call_sound_of_none
     (inv : Xv.Stacking.Proof.EntryInv { l with main := root } bcfg.reps core₀ retAddr words memory
       context)
     (hout : art.encoded.text.size ≤ (retAddr - baseAddr).toNat) :
-    let raw := cellsStage (cellsTablesOf F P pairs slow) P pairs
+    let raw := cellsPtrEqStage F P pairs borrows slow
       (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll
     Sem.Sim
       (fun lv objOut => ∃ lirOut,
         CellsReturnedOutput P pairs raw H addresses memory external context base limit regionBytes
           lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F regionBytes lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root logical)
       (X86.ObjectEval.call art.object sym baseAddr core₀ flags) :=
@@ -1292,7 +1455,7 @@ theorem cells_placeNatArgs_public_sim
     (accepted : ArrayInline.lowerPublic config F bodies P borrows uniqs ll true slow = .ok lowered)
     {root : Nat} {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P)) root ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (exported : root ∈ F.exports) (huser : (NatCells.userSet F slow).contains root = true)
@@ -1304,7 +1467,7 @@ theorem cells_placeNatArgs_public_sim
       context base base limit regionBytes [] (fun _ => []))
     (hplace : Rt.placeNatArgs context memory ns = some (ws, mem')) :
     Sem.Sim (CellsObservedOutput P pairs context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock ws mem'
         context) := by
@@ -1347,7 +1510,7 @@ theorem cells_placedExport_stage_sim
     (hi : rs[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs
+      (cellsPtrEqStage F P pairs borrows slow rs
         ((cellsBase P functions main ll).funcs.size + rs.length + i) ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (exported : root ∈ F.exports) (huser : (NatCells.userSet F slow).contains root = true)
@@ -1359,18 +1522,21 @@ theorem cells_placedExport_stage_sim
       context base base limit regionBytes [] (fun _ => []))
     (hplace : Rt.placeNatArgs context memory ns = some (ws, mem')) :
     let pfn := (cellsBase P functions main ll).funcs.size + rs.length + i
-    let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs pfn ll
+    let lp := cellsPtrEqStage F P pairs borrows slow rs pfn ll
     Sem.Sim (CellsObservedOutput P pairs context base limit regionBytes)
-      Nat.succ (fun clock => Fir.run F clock root (Fir.litArgs ns))
+      (fun k => PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes * k + 1)
+      (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (fun clock => Lir.eval lp clock ws mem' context) := by
   dsimp only
   let pfn := (cellsBase P functions main ll).funcs.size + rs.length + i
-  let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs pfn ll
+  let lp := cellsPtrEqStage F P pairs borrows slow rs pfn ll
   have progOk := adm.programOk rs pfn entries
   have facts := adm.funFacts
   have hparts := arrLayoutOk_parts adm.arrLayoutOk
-  obtain ⟨hretNone, hparamsExp, hnoUniq, -⟩ :=
-    CellsBoxedEntry.of_export adm exported huser sourceLookup
+  have hboxEntry := CellsBoxedEntry.of_export adm exported huser sourceLookup
+  have hrootNone : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) root = none :=
+    cellsBoxedEntry_ptrEq_none sourceLookup hboxEntry
+  obtain ⟨hretNone, hparamsExp, hnoUniq, -⟩ := hboxEntry
   obtain ⟨hpsOk, _⟩ := hparts.checked.funs root sourceFunction sourceLookup
   obtain ⟨cfd, _, hcfd, -, hrangeP, hparamsEq, -⟩ := adm.consumed_source sourceLookup
   have harityEq : rootArity (consumed P pairs) root = sourceFunction.params.length := by
@@ -1378,7 +1544,7 @@ theorem cells_placedExport_stage_sim
   have hpfn : lp.funcs[pfn]? =
       some (NatCells.placedExport root sourceFunction.params.length sym) := by
     rw [← harityEq]
-    exact cellsStage_placed adm.lowered.2 main pfn ll hi
+    exact cellsPtrEqStage_placed adm.lowered.2 main pfn ll hi
   obtain ⟨vs, H', addresses', bump', slots', hpn, hwords, heap1⟩ := heap0.place hplace
   obtain ⟨hbal, heap2⟩ := cellsHeapState_split_borrows (borrows.getD root []) heap1
   have hden : Sem.Forall2 (Own.Proof.Den H') vs (Fir.litArgs ns) := by
@@ -1448,10 +1614,10 @@ theorem cells_placedExport_stage_sim
   let caller : Lir.Frame :=
     { fn := pfn, label := 0, pos := 1, env := env0, dsts := [sourceFunction.params.length] }
   obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, -, -, erased, entered, trace, _,
-    activation⟩ := cells_entry_result adm progOk sourceLookup huser hden hbal
+    activation⟩ := cells_entry_result (adm.ptrEqOk rs pfn) adm progOk sourceLookup huser hden hbal
       (selectBorrowed_reachable _ _) huniq' hdunRoot (Own.Plain.IsoClosed.empty _)
       (fun _ h => False.elim h) (cellSlots_of_tagged_listRel hparamW hwords) hwordArgs hcompat
-      hvalsOk hrepsOk hlenVs [] context [caller]
+      hvalsOk hrepsOk hlenVs (fun _ he => by rw [hrootNone] at he; cases he) [] context [caller]
   have hargsEval :
       Lir.evalArgs env0 ((List.range sourceFunction.params.length).map .v) = some ws := by
     have hget : ∀ j (hj : j < ws.length), env0[0 + j]? = some ws[j] := fun j hj => by
@@ -1478,7 +1644,7 @@ theorem cells_placedExport_stage_sim
     simp [NatCells.placedExport, henv0]
   have sourceArity : (Fir.litArgs ns).length = sourceFunction.params.length := by
     simp [Fir.litArgs, arity]
-  refine (cellsResultAt_eval_sim_succ_caller (P := P) (pairs := pairs) (lp := lp) (origin := H')
+  refine (cellsResultAt_eval_sim_scaled_caller (P := P) (pairs := pairs) (lp := lp) (origin := H')
     (addresses := addresses') (originMem := mem')
     (external := fun k => Own.Rc.refsIn k (Own.Plain.selectBorrowedVals (borrows.getD root []) vs))
     (context := context) (base := base) (limit := limit) (regionBytes := regionBytes)
@@ -1487,6 +1653,7 @@ theorem cells_placedExport_stage_sim
     (retShape := ((cellsL F P).cert, ((cellsL F P).cert.fn root).ret))
     (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
     (retDun := ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD root ([], false)).2)
+    (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes)
     ?_ ?_).mono (fun _ _ h => h.toObserved)
   · simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]
     rfl
@@ -1530,7 +1697,7 @@ theorem cells_placedExport_public_sim
     (hi : (ArrayInline.cellsUserRoots slow (rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (ArrayInline.cellsUserRoots slow (rootsOf config P)).length + i) ll)
@@ -1546,7 +1713,7 @@ theorem cells_placedExport_public_sim
     let rs := ArrayInline.cellsUserRoots slow (rootsOf config P)
     let pfn := (cellsBase P functions main ll).funcs.size + rs.length + i
     Sem.Sim (CellsObservedOutput P pairs context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (fun clock => Lir.eval { lowered.runtime.program with main := pfn } clock ws mem'
         context) := by
@@ -1554,7 +1721,7 @@ theorem cells_placedExport_public_sim
   exact (Sem.Sim.comp (Lir.eval_mono _ ws mem' context)
     (cells_placedExport_stage_sim adm (ArrayInline.cellsUserRoots slow (rootsOf config P)) hi
       entries exported huser sourceLookup arity heap0 hplace)
-    (cells_inlined_eval_sim adm.lowered.1 hprog _ ws mem' context)).mono
+    (cells_ptrEq_inlined_eval_sim adm.lowered.1 hprog _ ws mem' context)).mono
     (by rintro _ _ ⟨_, h, rfl⟩; exact h)
 
 /-- **`Rt.NatCells.rootWrapper` stage simulation**: calling the root wrapper of root `i`
@@ -1566,7 +1733,7 @@ theorem cells_rootWrapper_stage_sim
     (hi : rs[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs
+      (cellsPtrEqStage F P pairs borrows slow rs
         ((cellsBase P functions main ll).funcs.size + i) ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
     (exported : root ∈ F.exports) (huser : (NatCells.userSet F slow).contains root = true)
@@ -1576,18 +1743,21 @@ theorem cells_rootWrapper_stage_sim
     (heap0 : CellsHeapState P pairs ({} : Own.Heap true) (fun _ => none) memory (fun _ => 0) []
       context base base limit regionBytes [] (fun _ => [])) :
     let wfn := (cellsBase P functions main ll).funcs.size + i
-    let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs wfn ll
+    let lp := cellsPtrEqStage F P pairs borrows slow rs wfn ll
     Sem.Sim (CellsObservedOutput P pairs context base limit regionBytes)
-      Nat.succ (fun clock => Fir.run F clock root (Fir.litArgs (ws.map UInt64.toNat)))
+      (fun k => PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes * k + 1)
+      (fun clock => Fir.run F clock root (Fir.litArgs (ws.map UInt64.toNat)))
       (fun clock => Lir.eval lp clock ws memory context) := by
   dsimp only
   let wfn := (cellsBase P functions main ll).funcs.size + i
-  let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs wfn ll
+  let lp := cellsPtrEqStage F P pairs borrows slow rs wfn ll
   have progOk := adm.programOk rs wfn entries
   have facts := adm.funFacts
   have hparts := arrLayoutOk_parts adm.arrLayoutOk
-  obtain ⟨hretNone, hparamsExp, hnoUniq, -⟩ :=
-    CellsBoxedEntry.of_export adm exported huser sourceLookup
+  have hboxEntry := CellsBoxedEntry.of_export adm exported huser sourceLookup
+  have hrootNone : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) root = none :=
+    cellsBoxedEntry_ptrEq_none sourceLookup hboxEntry
+  obtain ⟨hretNone, hparamsExp, hnoUniq, -⟩ := hboxEntry
   obtain ⟨hpsOk, _⟩ := hparts.checked.funs root sourceFunction sourceLookup
   obtain ⟨cfd, _, hcfd, -, hrangeP, hparamsEq, -⟩ := adm.consumed_source sourceLookup
   have harityEq : rootArity (consumed P pairs) root = sourceFunction.params.length := by
@@ -1597,7 +1767,7 @@ theorem cells_rootWrapper_stage_sim
   have hwfn : lp.funcs[wfn]? =
       some (Rt.NatCells.rootWrapper tLeaf.alloc root sourceFunction.params.length sym) := by
     rw [← hleafEq, ← harityEq]
-    exact cellsStage_rootWrapper adm.lowered.2 main wfn ll hi
+    exact cellsPtrEqStage_rootWrapper adm.lowered.2 main wfn ll hi
   have hlibF : (cellsTablesOf F P pairs slow).slow.library root = false := by
     rw [cellsTablesOf_slow]
     exact adm.libraryOk.1.sharing root huser
@@ -1616,7 +1786,10 @@ theorem cells_rootWrapper_stage_sim
     have h := congrArg List.length hparamOrig
     simpa only [List.length_map] using h
   have hrootParams : rootF.params.length = sourceFunction.params.length := by
-    obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩ := hlow.entry hblk0
+    obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩ | ⟨_, _, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩⟩ :=
+      hlow.entry hblk0
+    · rw [hp]; simpa only [List.length_map] using hlenOrig
+    · exact hp.trans hlenOrig
     · rw [hp]; simpa only [List.length_map] using hlenOrig
     · exact hp.trans hlenOrig
   obtain ⟨env0, henv0⟩ := bindParams_length {} (List.range sourceFunction.params.length) ws
@@ -1705,16 +1878,16 @@ theorem cells_rootWrapper_stage_sim
       { fn := wfn, label := 3 * sourceFunction.params.length, pos := 1, env := ρ,
         dsts := [4 * sourceFunction.params.length] }
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, -, -, erased, entered, trace, _,
-      activation⟩ := cells_entry_result adm progOk sourceLookup huser hden hbal
+      activation⟩ := cells_entry_result (adm.ptrEqOk rs wfn) adm progOk sourceLookup huser hden hbal
         (selectBorrowed_reachable _ _) huniq' hdunRoot (Own.Plain.IsoClosed.empty _)
         (fun _ h => False.elim h) (cellSlots_of_tagged_listRel hparamW hwords) hwordArgs hcompat
-        hvalsOk hrepsOk hlenVs [] context [caller]
+        hvalsOk hrepsOk hlenVs (fun _ he => by rw [hrootNone] at he; cases he) [] context [caller]
     have hcalleeEq : callee = { fn := root, label := 0, pos := 0, env := rootEnv } := by
       simp only [Lir.enter, bind, Option.bind, hrootF, hbindRoot, Option.some.injEq] at entered
       exact entered.symm
     subst hcalleeEq
     have hprefix := (hstarWrap []).trans trace
-    refine (cellsResultAt_eval_sim_succ_caller (P := P) (pairs := pairs) (lp := lp) (origin := H')
+    refine (cellsResultAt_eval_sim_scaled_caller (P := P) (pairs := pairs) (lp := lp) (origin := H')
       (addresses := addresses') (originMem := mem')
       (external := fun k =>
         Own.Rc.refsIn k (Own.Plain.selectBorrowedVals (borrows.getD root []) vs))
@@ -1724,6 +1897,7 @@ theorem cells_rootWrapper_stage_sim
       (retShape := ((cellsL F P).cert, ((cellsL F P).cert.fn root).ret))
       (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
       (retDun := ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD root ([], false)).2)
+      (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes)
       ?_ ?_).mono (fun _ _ h => h.toObserved)
     · simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]
       rfl
@@ -1759,12 +1933,13 @@ theorem cells_rootWrapper_stage_sim
         (arrKindsPreserved_refl H' addresses' mem') (by omega) body
   · obtain ⟨_, hreach⟩ := hstop []
     have hfail := failsHeap_of_reachesHeap (hreach 0)
-    refine (cellsResultAt_eval_sim_succ (P := P) (pairs := pairs) (lp := lp)
+    refine (cellsResultAt_eval_sim_scaled (P := P) (pairs := pairs) (lp := lp)
       (origin := ({} : Own.Heap true)) (addresses := fun _ => none) (originMem := memory)
       (external := fun _ => 0) (context := context) (base := base) (limit := limit)
       (regionBytes := regionBytes) (ctors := F.ctors)
       (retUniq := false) (retWord := false) (retShape := ((cellsL F P).cert, .any))
-      (strictCtor0 := false) (retDun := false) ?_ ?_).mono (fun _ _ h => h.toObserved)
+      (strictCtor0 := false) (retDun := false)
+      (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes) ?_ ?_).mono (fun _ _ h => h.toObserved)
     · simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]
       rfl
     · intro clock
@@ -1780,7 +1955,7 @@ theorem cells_rootWrapper_public_sim
     (hi : (ArrayInline.cellsUserRoots slow (rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P))
         ((cellsBase P functions main ll).funcs.size + i) ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
@@ -1792,7 +1967,7 @@ theorem cells_rootWrapper_public_sim
       context base base limit regionBytes [] (fun _ => [])) :
     let wfn := (cellsBase P functions main ll).funcs.size + i
     Sem.Sim (CellsObservedOutput P pairs context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root (Fir.litArgs (ws.map UInt64.toNat)))
       (fun clock => Lir.eval { lowered.runtime.program with main := wfn } clock ws memory
         context) := by
@@ -1800,7 +1975,7 @@ theorem cells_rootWrapper_public_sim
   exact (Sem.Sim.comp (Lir.eval_mono _ ws memory context)
     (cells_rootWrapper_stage_sim adm (ArrayInline.cellsUserRoots slow (rootsOf config P)) hi
       entries exported huser sourceLookup hlen heap0)
-    (cells_inlined_eval_sim adm.lowered.1 hprog _ ws memory context)).mono
+    (cells_ptrEq_inlined_eval_sim adm.lowered.1 hprog _ ws memory context)).mono
     (by rintro _ _ ⟨_, h, rfl⟩; exact h)
 
 /-- **Full end-to-end FIR → x86-64 object soundness through `rootWrapper`**: composes
@@ -1812,7 +1987,7 @@ theorem cells_rootWrapper_object_call_sound
     (hi : (ArrayInline.cellsUserRoots slow (rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P))
         ((cellsBase P functions main ll).funcs.size + i) ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)))
@@ -1839,7 +2014,7 @@ theorem cells_rootWrapper_object_call_sound
       (fun lv objOut => ∃ lirOut,
         CellsObservedOutput P pairs context base limit regionBytes lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F regionBytes lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root (Fir.litArgs (ws.map UInt64.toNat)))
       (X86.ObjectEval.call art.object sym baseAddr core₀ flags) := by
@@ -1858,7 +2033,7 @@ theorem cells_placedExport_object_call_sound
     (hi : (ArrayInline.cellsUserRoots slow (rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (ArrayInline.cellsUserRoots slow (rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (ArrayInline.cellsUserRoots slow (rootsOf config P)).length + i) ll)
@@ -1890,7 +2065,7 @@ theorem cells_placedExport_object_call_sound
       (fun lv objOut => ∃ lirOut,
         CellsObservedOutput P pairs context base limit regionBytes lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F regionBytes lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (X86.ObjectEval.call art.object psym baseAddr core₀ flags) := by
@@ -1923,18 +2098,23 @@ theorem cells_public_drop_protected
   let rs := ArrayInline.cellsUserRoots slow (rootsOf config P)
   let l := layoutOf P
   let T : List Lir.Func := cellsRootFuncs l (consumed P pairs) rs ++ [Public.dropWrapper l.decProc]
-  let baseProg := ArrayNative.rawProgram l functions lowered.drop ll
+  let instFuncs := cellsInstFuncs F P borrows slow functions
+  let baseProg := ArrayNative.rawProgram l instFuncs lowered.drop ll
   let X := ArrayInline.finishProgram l baseProg
-  let rawDrop := cellsRawProgram l (consumed P pairs) rs functions lowered.drop ll
+  let rawDrop := cellsRawProgram l (consumed P pairs) rs instFuncs lowered.drop ll
   let inlDrop := ArrayInline.inlineProgram l rawDrop
   let instDrop := ArrayInline.finishProgram l rawDrop
   let target : Lir.Program := { lowered.runtime.program with main := lowered.drop }
-  have hlen : functions.length = l.sourceCount := adm.lowered.2
+  have hlen : instFuncs.length = l.sourceCount := by
+    rw [show instFuncs.length = functions.length from cellsInstFuncs_length F P borrows slow functions]
+    exact adm.lowered.2
   have hbaseSize : baseProg.funcs.size = (cellsBase P functions main ll).funcs.size := by
-    simp only [baseProg, cellsBase, Lir.Program.splitCriticalEdges_eq, Array.size_map,
-      ArrayInline.finishProgram_funcs_size, ArrayNative.rawProgram, List.size_toArray,
-      List.length_append, l]
-  have hbaseSize2 : baseProg.funcs.size = functions.length + (ArrayNative.wrappers l).length +
+    have h1 : baseProg.funcs.size = (cellsBase P instFuncs main ll).funcs.size := by
+      simp only [baseProg, cellsBase, Lir.Program.splitCriticalEdges_eq, Array.size_map,
+        ArrayInline.finishProgram_funcs_size, ArrayNative.rawProgram, List.size_toArray,
+        List.length_append, l]
+    exact h1.trans (cellsBase_inst_size F P borrows slow functions main ll)
+  have hbaseSize2 : baseProg.funcs.size = instFuncs.length + (ArrayNative.wrappers l).length +
       (ArrayNative.procedures l).length + 3 + (ArrayNative.arrayProcs l ll).length +
       (ArrayNative.arrReuseProcs l).length := by
     simp only [baseProg, ArrayNative.rawProgram, List.size_toArray, List.length_append,
@@ -2020,7 +2200,7 @@ theorem cells_public_drop_protected
     rw [hXsize]
     simpa [instDrop, rawDrop, cellsRawProgram, baseProg, T] using
       finishProgram_append_get l baseProg T.toArray hsrc hdecLt g
-  have hbaseX : (cellsBase P functions main ll).funcs =
+  have hbaseX : (cellsBase P instFuncs main ll).funcs =
       X.funcs.map Lir.Func.splitCriticalEdges := by
     simp only [cellsBase, Lir.Program.splitCriticalEdges_eq]; rfl
   have htargetGet : ∀ g, target.funcs[g]? =
@@ -2089,7 +2269,7 @@ theorem cells_placeNatArgs_public_sim_of_none
       context base base limit regionBytes [] (fun _ => []))
     (hplace : Rt.placeNatArgs context memory ns = some (ws, mem')) :
     Sem.Sim (CellsObservedOutput P pairs context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock ws mem'
         context) :=
@@ -2111,7 +2291,7 @@ theorem cells_rootWrapper_public_sim_of_none
       context base base limit regionBytes [] (fun _ => [])) :
     let wfn := (cellsBase P functions main ll).funcs.size + i
     Sem.Sim (CellsObservedOutput P pairs context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (cellsPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root (Fir.litArgs (ws.map UInt64.toNat)))
       (fun clock => Lir.eval { lowered.runtime.program with main := wfn } clock ws memory
         context) :=
@@ -2148,7 +2328,7 @@ theorem cells_rootWrapper_object_call_sound_of_none
       (fun lv objOut => ∃ lirOut,
         CellsObservedOutput P pairs context base limit regionBytes lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F regionBytes lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root (Fir.litArgs (ws.map UInt64.toNat)))
       (X86.ObjectEval.call art.object sym baseAddr core₀ flags) :=
@@ -2189,7 +2369,7 @@ theorem cells_placedExport_object_call_sound_of_none
       (fun lv objOut => ∃ lirOut,
         CellsObservedOutput P pairs context base limit regionBytes lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F regionBytes lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (X86.ObjectEval.call art.object psym baseAddr core₀ flags) :=

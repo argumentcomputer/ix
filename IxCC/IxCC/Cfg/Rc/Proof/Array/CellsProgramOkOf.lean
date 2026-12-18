@@ -1,4 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsActivation
+import IxCC.Cfg.Rc.Proof.Array.CellsAdmissionFacts
+import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
 import IxCC.Cfg.Rc.Proof.Ordinary
 import IxCC.Cfg.Rc.Proof.CheckN
 
@@ -163,8 +165,107 @@ theorem cellsTablesOf_leafAlloc (F : Fir.Program) (P : Program) (pairs : List (N
 
 /-! ## The program -/
 
-/-- **The stage of an admitted cells compile satisfies `CellsProgramOk`**, given the contracts of
-the library entries (`EntriesCover`). -/
+/-- **A user function of `cellsPtrEqStage`**: laid out by `LoweredCells`, unguarded when
+`lookupEntry = none`, and `PtrEq.instrumentFuncAtBase` of the raw function when `some e`. -/
+theorem cellsPtrEqStage_user {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {ll : ListLayout} {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func} {rs : List (Fir.FunId × String)}
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (entry : Nat) {f : Nat} (hf : f < P.base.size)
+    (user : (cellsTablesOf F P pairs slow).slow.library f = false) :
+    ∃ fd function starts, (consumed P pairs).fun? f = some fd ∧
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll).funcs[f]? = some function ∧
+      LoweredCells (cellsTablesOf F P pairs slow) f fd function starts ∧
+      (PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = none →
+        LoweredCells.Unguarded function starts) ∧
+      (∀ e, PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e →
+        ∃ orig base,
+          orig.blocks.isEmpty = false ∧
+          (∀ p ∈ orig.params, p < base) ∧
+          function = PtrEq.instrumentFuncAtBase (layoutOf P) e base orig) := by
+  obtain ⟨fd, Fsplit, hfd, hfunction, -⟩ :=
+    (functionsCells_spec adm.lowered.1).2 (i := f) (f := f) (by simp [hf])
+  obtain ⟨params, raw, hraw, -, -⟩ := functionCells_spec hfunction
+  have tables : funTables (cellsTablesOf F P pairs slow) f = cellsTablesOf F P pairs slow := by
+    simp [funTables, user]
+  have blocks : funBlocks (cellsTablesOf F P pairs slow) f raw = raw := by
+    simp [funBlocks, user]
+  have hrawR : Rt.NatCells.functionRaw' (cellsTablesOf F P pairs slow) f fd = .ok (params, raw) := by
+    rw [← tables]; exact hraw
+  obtain ⟨starts, layout, hung⟩ := functionCells'_lowered_unguarded hrawR s!"f{f}" .internal
+  let rawFn : Lir.Func :=
+    { name := s!"f{f}", params, results := 1, blocks := raw.toArray, conv := .internal }
+  have hrawSrc : cellsRawSource (cellsTablesOf F P pairs slow) (consumed P pairs) f = rawFn := by
+    simp [cellsRawSource, hfd, hraw, blocks, rawFn]
+  have hrawNe : rawFn.blocks.isEmpty = false := by
+    have hne := functionCells'_ne_nil hrawR
+    cases hrawL : raw with
+    | nil => exact absurd hrawL hne
+    | cons _ _ => simp [rawFn, hrawL]
+  have hbaseGt : ∀ p ∈ rawFn.params, p < cellsPtrEqBase F P pairs slow f := by
+    intro p hp
+    have hpr : (cellsPrunedSource (cellsTablesOf F P pairs slow) (consumed P pairs) f).splitCriticalEdges.params =
+        rawFn.params := by
+      have hsp : ∀ G : Lir.Func, G.splitCriticalEdges.params = G.params := fun G => by
+        unfold Lir.Func.splitCriticalEdges; dsimp only; split <;> rfl
+      rw [hsp]; simp [cellsPrunedSource, hfd, hraw, rawFn]
+    exact PtrEq.freshBase_gt_param _ (hpr ▸ hp)
+  have hlookup : (cellsPtrEqStage F P pairs borrows slow rs entry ll).funcs[f]? =
+      some (cellsPtrEqSource F P pairs borrows slow f) := by
+    rw [cellsPtrEqStage, cellsSourceStage_get, ite_eq_left hf]
+  cases he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f with
+  | none =>
+    have hEq : cellsPtrEqSource F P pairs borrows slow f = rawFn := by
+      simp [cellsPtrEqSource, PtrEq.instrumentAtBase, he, hrawSrc]
+    refine ⟨fd, rawFn, starts, hfd, hEq ▸ hlookup, layout, fun _ => hung, ?_⟩
+    intro e' he'
+    cases he'
+  | some e =>
+    have hEq : cellsPtrEqSource F P pairs borrows slow f =
+        PtrEq.instrumentFuncAtBase (layoutOf P) e (cellsPtrEqBase F P pairs slow f) rawFn := by
+      simp [cellsPtrEqSource, PtrEq.instrumentAtBase, he, hrawSrc]
+    obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+    obtain ⟨hfid', hpfx', _, _, _, _, _, fdF, _, _, _, _, _, _, hfdFLkp, hlenFdF, _⟩ :=
+      PtrEq.buildEntry?_spec hbuild
+    have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+    have hfdF' : F.fun? f = some fdF := hcfEq ▸ hfdFLkp
+    have hparamsEqF : fd.params.length = fdF.params.length := by
+      simpa using congrArg List.length (consumed_params adm hfdF' hfd)
+    have hrawParamsLen : rawFn.params.length = fd.params.length := by
+      obtain ⟨b0, hhead, hb0⟩ := functionCells'_head hrawR
+      obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry hb0
+      · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
+        exact congrArg List.length h1.2.2
+      · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
+        exact h2.2.2.2.2.2
+      · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
+        exact congrArg List.length h3.2.2
+      · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
+        exact h4.2.2.2.2.2
+    have hlenE : rawFn.params.length = e.prefixLen + 2 := by rw [hrawParamsLen, hparamsEqF, hlenFdF, hpfx']
+    obtain ⟨pa, pb, hdrop, _, _⟩ := PtrEq.drop_eq_pair_getElem? hlenE
+    refine ⟨fd, PtrEq.instrumentFuncAtBase (layoutOf P) e (cellsPtrEqBase F P pairs slow f) rawFn,
+      starts.map (· + 2), hfd, hEq ▸ hlookup,
+      loweredCells_instrumentFuncAtBase layout hung hrawNe hdrop, ?_, ?_⟩
+    · intro h; cases h
+    · intro e' he'
+      cases he'
+      exact ⟨rawFn, cellsPtrEqBase F P pairs slow f, hrawNe, hbaseGt, rfl⟩
+
+/-- The `PtrEq`-instrumented stage of an admitted cells compile satisfies `CellsPtrEqOk`. -/
+theorem CellsAdmission.ptrEqOk {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {ll : ListLayout} {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func}
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (rs : List (Fir.FunId × String)) (entry : Nat) :
+    CellsPtrEqOk F P pairs borrows slow
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll) where
+  userLayout := fun _ hf user => cellsPtrEqStage_user (rs := rs) adm entry hf user
+
+/-- **The `PtrEq`-instrumented stage of an admitted cells compile satisfies `CellsProgramOk`**,
+given the contracts of the library entries (`EntriesCover`). -/
 theorem CellsAdmission.programOk {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {ll : ListLayout} {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
@@ -172,17 +273,21 @@ theorem CellsAdmission.programOk {F : Fir.Program} {bodies : Src.NatMap Own.Plai
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (rs : List (Fir.FunId × String)) (entry : Nat) {ok : Own.Body → Prop}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll)
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll)
       (ownTables (cellsTablesOf F P pairs slow).base) ok) :
-    CellsProgramOk F P pairs slow (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll)
+    CellsProgramOk F P pairs slow (cellsPtrEqStage F P pairs borrows slow rs entry ll)
       ok := by
-  have hlen := cellsStage_sources_length (cellsTablesOf F P pairs slow) P pairs
-  have hm := cellsStage_lookupMono (R := cellsTablesOf F P pairs slow) (P := P) (pairs := pairs)
-    (rs := rs) (entry := entry) (ll := ll)
+  have hlen : ((List.range P.base.size).map (cellsPtrEqSource F P pairs borrows slow)).length =
+      (layoutOf P).sourceCount := by simp [layoutOf]
+  have hm : LookupMono
+      (rawPublicArrProgram (layoutOf P)
+        ((List.range P.base.size).map (cellsPtrEqSource F P pairs borrows slow)) entry ll)
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll) :=
+    fun _ _ h internal => cellsRawProgram_of_public h internal
   have runtime : ArrayInline.ArrRuntimeFuncs (layoutOf P)
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll) :=
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll) :=
     cellsSourceStage_arrRuntimeFuncs P pairs rs _ entry ll
-  have wrap : ArrWrapperOk (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll)
+  have wrap : ArrWrapperOk (cellsPtrEqStage F P pairs borrows slow rs entry ll)
       (ArrayNative.staticFns (layoutOf P))
       (fun k op => ArrayNative.arrStaticOpId (layoutOf P) k op true) ll :=
     ArrWrapperOk.congr_wrapId (ArrWrapperOk.mono hm (arrRaw_wrapperOk hlen entry ll))
@@ -206,7 +311,9 @@ theorem CellsAdmission.programOk {F : Fir.Program} {bodies : Src.NatMap Own.Plai
     cases hlc'
     exact hmat' nilC consC rfl
   refine
-    { user := fun f hf user => cellsStage_user (rs := rs) (ll := ll) adm.lowered.1 entry hf user
+    { user := fun f hf user => by
+        obtain ⟨fd, fn, st, hfd, hfn, hL, -⟩ := cellsPtrEqStage_user (rs := rs) adm entry hf user
+        exact ⟨fd, fn, st, hfd, hfn, hL⟩
       runtime
       reuse := cellsRawProgram_arrReuseRuntimeFuncs hlen entry ll
       entries

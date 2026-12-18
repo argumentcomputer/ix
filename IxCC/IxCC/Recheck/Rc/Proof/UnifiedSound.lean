@@ -824,16 +824,28 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
     simp only [Rt.Proof.convOf, found]
   obtain ⟨params, conv⟩ := functionRaw_params loweredFunction
   have hltFn : fn < functions.length := by omega
-  have raw : (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) functions main ll).funcs[fn]? = some function := by
+  let instFuncs := Cfg.Rc.PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) functions
+  let instFn := Cfg.Rc.PtrEq.instrumentAt (layoutOf P) (arrPtrEqPlan F borrows) fn function
+  have hinstLen : instFuncs.length = P.base.size := by
+    rw [Cfg.Rc.PtrEq.instrumentFuncs_length]; exact length
+  have hinstLkp : instFuncs[fn]? = some instFn := by
+    simp only [instFuncs, Cfg.Rc.PtrEq.instrumentFuncs_getElem?, functionLookup, Option.map_some, instFn]
+  have hinstParams : instFn.params = function.params := by
+    simp only [instFn, Cfg.Rc.PtrEq.instrumentAt]
+    cases Cfg.Rc.PtrEq.lookupEntry (arrPtrEqPlan F borrows) fn <;> simp [Cfg.Rc.PtrEq.instrumentFunc]
+  have hinstConv : instFn.conv = function.conv := by
+    simp only [instFn, Cfg.Rc.PtrEq.instrumentAt]
+    cases Cfg.Rc.PtrEq.lookupEntry (arrPtrEqPlan F borrows) fn <;> simp [Cfg.Rc.PtrEq.instrumentFunc]
+  have raw : (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) instFuncs main ll).funcs[fn]? = some instFn := by
     simp only [Cfg.Rc.ArrayNative.rawProgram, List.getElem?_toArray, List.append_assoc,
-      List.getElem?_append_left hltFn]
-    exact functionLookup
+      List.getElem?_append_left (show fn < instFuncs.length by omega)]
+    exact hinstLkp
   have final := arrAssembled_function range program raw
-  have hpc := Cfg.Rc.ArrayInline.inlineFunc_params_conv (layoutOf P) function
-  refine ⟨fd, (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
-  · exact (Rt.Proof.split_params_conv _).2.trans (hpc.2.trans (conv.trans convention))
+  have hpc := Cfg.Rc.ArrayInline.inlineFunc_params_conv (layoutOf P) instFn
+  refine ⟨fd, (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) instFn).splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
+  · exact (Rt.Proof.split_params_conv _).2.trans (hpc.2.trans (hinstConv.trans (conv.trans convention)))
   · have hcp : actual.params = fd.params := arrConsumed_params consumed
-    rw [(Rt.Proof.split_params_conv _).1, hpc.1]
+    rw [(Rt.Proof.split_params_conv _).1, hpc.1, hinstParams]
     exact params.trans (congrArg List.length hcp)
   · change fn ≠ original.init
     rw [init]
@@ -841,12 +853,15 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
     omega
   · change fn ≠ original.program.funcs.size
     have splitLookup : original.program.funcs[fn]? =
-        some (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges := by
+        some (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) instFn).splitCriticalEdges := by
       have hne : fn ≠ (layoutOf P).decProc := by
         simp only [layoutOf, Layout.decProc, Layout.incProc]; omega
       rw [program]
-      simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.finishProgram_get_ne (layoutOf P) _ hne,
-        Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range, raw]
+      simp only [Lir.Program.splitCriticalEdges_eq, Array.getElem?_map,
+        Cfg.Rc.ArrayInline.finishProgram_get_ne (layoutOf P) _ hne,
+        Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range]
+      change ((Cfg.Rc.ArrayNative.rawProgram (layoutOf P) instFuncs main ll).funcs[fn]?.map _).map _ = _
+      rw [raw]; rfl
     exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
 
 theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
@@ -860,14 +875,17 @@ theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
   obtain ⟨main, pairs, functions, _, _, _, _, _, _, _, _, _, _, _, _, length, program,
     init, _⟩ := arrayInline_lowerNative_parts native
   have hinit := arr_accepted_init accepted
+  have hinstLen : (Cfg.Rc.PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) functions).length =
+      (layoutOf P).sourceCount := by
+    rw [Cfg.Rc.PtrEq.instrumentFuncs_length]; exact length
+  generalize Cfg.Rc.PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) functions = instFuncs at program hinstLen
   have hltRaw : (layoutOf P).init <
-      (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) functions main ll).funcs.size := by
+      (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) instFuncs main ll).funcs.size := by
     simp only [Cfg.Rc.ArrayNative.rawProgram, Cfg.Rc.ArrayNative.wrappers,
       Cfg.Rc.ArrayNative.procedures, Cfg.Rc.ArrayNative.arrayProcs,
       Layout.init, Layout.incProc, List.size_toArray,
       List.length_append, List.length_cons, List.length_nil, List.length_map,
       List.length_zipIdx]
-    have hlen' : functions.length = (layoutOf P).sourceCount := length
     omega
   have hltInit : original.init < original.program.funcs.size := by
     rw [program, init, Lir.Program.splitCriticalEdges_eq]
@@ -1041,13 +1059,13 @@ private theorem arrHeapState_numeric_roots {P : Cfg.Rc.Program} {pairs : List (N
 /-- Clock scaling function for unified loaded calls: `Cfg.Rc.ArrayInline.arrInlineEntryClock` of
 the program `ArrayPublic.lower` built (`original`), before `Public.Lowered.stub`. The stub pass
 evaluates exactly like it from every entry, so the bound carries over unchanged. -/
-def unifiedEntryClock (original : Cfg.Rc.Public.Lowered) : Nat → Nat :=
-  Cfg.Rc.ArrayInline.arrInlineEntryClock original.runtime.program
+def unifiedEntryClock (F : Fir.Program) (regionBytes : Nat) (original : Cfg.Rc.Public.Lowered) : Nat → Nat :=
+  arrPtrEqEntryClock F regionBytes original.runtime.program
 
-theorem unifiedEntryClock_pos (original : Cfg.Rc.Public.Lowered) (k : Nat) :
-    0 < unifiedEntryClock original k := by
-  unfold unifiedEntryClock
-  simp [Cfg.Rc.ArrayInline.arrInlineEntryClock]
+theorem unifiedEntryClock_pos (F : Fir.Program) (regionBytes : Nat)
+    (original : Cfg.Rc.Public.Lowered) (k : Nat) :
+    0 < unifiedEntryClock F regionBytes original k :=
+  arrPtrEqEntryClock_pos F regionBytes original.runtime.program k
 
 theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) {model : Rt.Model}
@@ -1060,7 +1078,7 @@ theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {
     (sourceLookup : f.fir.fun? fn = some sourceFunction)
     (exported : fn ∈ f.fir.exports)
     (numbers : List Nat) (arity : numbers.length = sourceFunction.params.length) :
-    Sim (ViewedArrFirRel f root) (unifiedEntryClock original)
+    Sim (ViewedArrFirRel f root) (unifiedEntryClock f.fir model.size.toNat original)
       (fun clock => Fir.run f.fir clock fn (Fir.litArgs numbers))
       (fun clock => (f.loaded model).call
         { fn, params := sourceFunction.params.length, ty := f.tys root } numbers clock) := by
@@ -1131,10 +1149,10 @@ theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {l
     (region : Rt.Proof.RegionOk model.ctx model.size)
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
     (input : Nat × List Nat) :
-    Sim (ViewedArrFirRel f input.1) (unifiedEntryClock original)
+    Sim (ViewedArrFirRel f input.1) (unifiedEntryClock f.fir model.size.toNat original)
       (Fir.firRun f.fir input) ((f.loaded model).run input) := by
   obtain ⟨root, numbers⟩ := input
-  change Sim (ViewedArrFirRel f root) (unifiedEntryClock original) (Fir.firRun f.fir (root, numbers))
+  change Sim (ViewedArrFirRel f root) (unifiedEntryClock f.fir model.size.toNat original) (Fir.firRun f.fir (root, numbers))
     (fun clock => Rt.Loaded.run (f.loaded model) (root, numbers) clock)
   obtain ⟨_, _, _, _, _, hgen, checked, _, _⟩ := runFrontUnified_spec accepted
   unfold Fir.firRun
@@ -1172,8 +1190,8 @@ theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {l
           · simp only [empty, ↓reduceIte]
             exact Sim.okConst (erased_view_arr f root)
           · simp only [empty, ↓reduceIte]
-            exact Sim.laterConst (f := unifiedEntryClock original) (erased_view_arr f root)
-              (fun k h => absurd h (Nat.ne_of_gt (unifiedEntryClock_pos original k)))
+            exact Sim.laterConst (f := unifiedEntryClock f.fir model.size.toNat original) (erased_view_arr f root)
+              (fun k h => absurd h (Nat.ne_of_gt (unifiedEntryClock_pos f.fir model.size.toNat original k)))
         · simp only [Sem.entryRun, exactArity, underapplied, ↓reduceIte]
           exact Sim.bindStuck (g := fun _ _ => .stuck)
             (loaded_call_sim_unified accepted horig region readable root fn sourceLookup

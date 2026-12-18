@@ -1,0 +1,485 @@
+import IxCC.Cfg.Rc.PtrEq
+import IxCC.Cfg.Rc.ArrayInline
+import IxCC.Cfg.Rc.Auto
+import IxCC.Own.Plain.Live
+
+/-! # Certified `ptrEq` Reflexivity Discovery & LIR Entry-Guard Tests (`IxCCTests.Cfg.Rc.PtrEqTests`)
+
+Exercises `IxCC.Cfg.Rc.PtrEq` and its wiring in `IxCC.Cfg.Rc.ArrayInline.lowerNative` on both
+plain-RC (`natCells := false`) and counted-cells (`natCells := true`):
+1. 2-arg `[a, b]` borrowed recursive AST `exprEq : Expr → Expr → Bool` (`leaf Nat | node Expr Expr`):
+   discovered (`prefixLen = 0`), eligible (`ownedTaggedIdx = []`), and lowered to
+   Block `0`: `br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩`,
+   Block `1` (`cold := true`, 0 statements): `ret [.imm (Rt.ctor0Word trueTag)]`.
+2. 3-arg `[mode, a, b]` `Mode`-indexed recursive AST `exprEqFO : Mode → Expr → Expr → Bool`:
+   discovered (`prefixLen = 1`), eligible (`ownedTaggedIdx = []`), and lowered with Block `0`
+   comparing parameters `1` (`rsi`) and `2` (`rdx`).
+3. Owned-param reflexive equality (`borrows := .leaf`):
+   eligible with `ownedTaggedIdx = [0, 1]`, emitting two `l.decWrapper` calls on Block `1`
+   prior to `ArrayInline.inlineProgram` and inlined RC release blocks after `lowerNative`.
+4. Negative controls:
+   - non-reflexive function returning `false` on `leaf`/`leaf` is rejected;
+   - exported root reflexivity function is skipped by `buildPlan`;
+   - non-injective nullary tags are rejected by `dataWordInj`;
+   - pure arithmetic program has `ptrClockScale == 1` (zero clock overhead). -/
+
+set_option autoImplicit false
+
+namespace IxCCTests.Cfg.Rc.PtrEqTests
+
+open IxCC IxCC.Cfg.Rc
+
+private def kFalse : Key.CtorKey := .src 10
+private def kTrue  : Key.CtorKey := .src 11
+private def kLeaf  : Key.CtorKey := .src 12
+private def kNode  : Key.CtorKey := .src 13
+private def kMode0 : Key.CtorKey := .src 14
+private def kMode1 : Key.CtorKey := .src 15
+
+private def baseCtors : List Lam.CtorInfo :=
+  [{ key := kFalse, tag := 0, arity := 0 },
+   { key := kTrue,  tag := 1, arity := 0 },
+   { key := kLeaf,  tag := 2, arity := 1 },
+   { key := kNode,  tag := 3, arity := 2 },
+   { key := kMode0, tag := 4, arity := 0 },
+   { key := kMode1, tag := 5, arity := 0 }]
+
+private def baseKnown : Lam.Known :=
+  { boolFalse := some kFalse, boolTrue := some kTrue }
+
+private def falseInfo : Fir.CtorInfo :=
+  { key := kFalse, tag := 0, nobj := 0, nscalar := 0, fieldKinds := [] }
+
+private def trueInfo : Fir.CtorInfo :=
+  { key := kTrue, tag := 1, nobj := 0, nscalar := 0, fieldKinds := [] }
+
+private def leafInfo : Fir.CtorInfo :=
+  { key := kLeaf, tag := 2, nobj := 1, nscalar := 0, fieldKinds := [.shared] }
+
+private def nodeInfo : Fir.CtorInfo :=
+  { key := kNode, tag := 3, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+
+private def mode0Info : Fir.CtorInfo :=
+  { key := kMode0, tag := 4, nobj := 0, nscalar := 0, fieldKinds := [] }
+
+private def mkFalseRet (z : Nat) : Fir.Code :=
+  .bind z (.ctor falseInfo []) (.ret (.var z))
+
+private def mkTrueRet (z : Nat) : Fir.Code :=
+  .bind z (.ctor trueInfo []) (.ret (.var z))
+
+/-- Recursive 2-arg AST structural equality:
+```
+exprEq a b :=
+  match a with
+  | leaf x => match b with | leaf y => Nat.beq x y | node _ _ => false
+  | node al ar => match b with
+    | leaf _ => false
+    | node bl br =>
+      match exprEq al bl with
+      | true => exprEq ar br
+      | false => false
+``` -/
+private def exprEqFun (fid : Nat) : Fir.Fun :=
+  let a := 0; let b := 1
+  let x := 2; let y := 3; let eqxy := 4
+  let al := 5; let ar := 6; let bl := 7; let br := 8; let eql := 9
+  let rf1 := 10; let rf2 := 11; let rf3 := 12
+  let body : Fir.Code :=
+    .case a [
+      .mk kLeaf (.bind x (.proj a kLeaf 0) (
+        .case b [
+          .mk kLeaf (.bind y (.proj b kLeaf 0) (
+            .bind eqxy (.prim .natBeq [.var x, .var y]) (.ret (.var eqxy)))),
+          .mk kNode (mkFalseRet rf1)
+        ] none)),
+      .mk kNode (.bind al (.proj a kNode 0) (.bind ar (.proj a kNode 1) (
+        .case b [
+          .mk kLeaf (mkFalseRet rf2),
+          .mk kNode (.bind bl (.proj b kNode 0) (.bind br (.proj b kNode 1) (
+            .bind eql (.call fid [.var al, .var bl]) (
+              .case eql [
+                .mk kTrue (.tcall fid [.var ar, .var br]),
+                .mk kFalse (mkFalseRet rf3)
+              ] none))))
+        ] none)))
+    ] none
+  { key := .const fid [], params := [(a, .tobj), (b, .tobj)], body, vars := 13, joins := 0 }
+
+/-- Recursive 3-arg `Mode`-indexed AST structural equality (`prefixLen = 1`):
+`exprEqFO (m : Mode) (a b : Expr) : Bool`. -/
+private def exprEqFOFun (fid : Nat) : Fir.Fun :=
+  let m := 0; let a := 1; let b := 2
+  let x := 3; let y := 4; let eqxy := 5
+  let al := 6; let ar := 7; let bl := 8; let br := 9; let eql := 10
+  let rf1 := 11; let rf2 := 12; let rf3 := 13
+  let body : Fir.Code :=
+    .case a [
+      .mk kLeaf (.bind x (.proj a kLeaf 0) (
+        .case b [
+          .mk kLeaf (.bind y (.proj b kLeaf 0) (
+            .bind eqxy (.prim .natBeq [.var x, .var y]) (.ret (.var eqxy)))),
+          .mk kNode (mkFalseRet rf1)
+        ] none)),
+      .mk kNode (.bind al (.proj a kNode 0) (.bind ar (.proj a kNode 1) (
+        .case b [
+          .mk kLeaf (mkFalseRet rf2),
+          .mk kNode (.bind bl (.proj b kNode 0) (.bind br (.proj b kNode 1) (
+            .bind eql (.call fid [.var m, .var al, .var bl]) (
+              .case eql [
+                .mk kTrue (.tcall fid [.var m, .var ar, .var br]),
+                .mk kFalse (mkFalseRet rf3)
+              ] none))))
+        ] none)))
+    ] none
+  { key := .const fid [], params := [(m, .tobj), (a, .tobj), (b, .tobj)], body, vars := 14,
+    joins := 0 }
+
+/-- Non-reflexive control: returns `false` even when both sides are `leaf`. -/
+private def nonReflEqFun (fid : Nat) : Fir.Fun :=
+  let a := 0; let b := 1; let rf1 := 2; let rf2 := 3
+  let body : Fir.Code :=
+    .case a [
+      .mk kLeaf (mkFalseRet rf1),
+      .mk kNode (mkTrueRet rf2)
+    ] none
+  { key := .const fid [], params := [(a, .tobj), (b, .tobj)], body, vars := 4, joins := 0 }
+
+/-- Shared DAG builder: `mkDag n acc := if n == 0 then acc else mkDag (n - 1) (node acc acc)`. -/
+private def mkDagFun (fid : Nat) : Fir.Fun :=
+  let n := 0; let acc := 1; let isZ := 2; let n1 := 3; let next := 4
+  let body : Fir.Code :=
+    .bind isZ (.prim .natBeq [.var n, .lit (.nat 0)]) (
+      .case isZ [
+        .mk kTrue (.ret (.var acc)),
+        .mk kFalse (
+          .bind n1 (.prim .natSub [.var n, .lit (.nat 1)]) (
+            .bind next (.ctor nodeInfo [.var acc, .var acc]) (
+              .tcall fid [.var n1, .var next])))
+      ] none)
+  { key := .const fid [], params := [(n, .tobj), (acc, .tobj)], body, vars := 5, joins := 0 }
+
+/-- Root `main (n : Nat) : Bool`: builds shared DAG `t := mkDag n (leaf 7)` and returns
+`if exprEq t t then exprEqFO m0 t t else false`. -/
+private def mainFun (fid mkDagId eq2Id eq3Id : Nat) : Fir.Fun :=
+  let n := 0; let l0 := 1; let t := 2; let r1 := 3; let m0 := 4; let r2 := 5; let rf := 6
+  let body : Fir.Code :=
+    .bind l0 (.ctor leafInfo [.lit (.nat 7)]) (
+      .bind t (.call mkDagId [.var n, .var l0]) (
+        .bind r1 (.call eq2Id [.var t, .var t]) (
+          .case r1 [
+            .mk kTrue (
+              .bind m0 (.ctor mode0Info []) (
+                .bind r2 (.call eq3Id [.var m0, .var t, .var t]) (
+                  .ret (.var r2)))),
+            .mk kFalse (mkFalseRet rf)
+          ] none)))
+  { key := .const fid [], params := [(n, .tobj)], body, vars := 7, joins := 0 }
+
+private def kLeaf0 : Key.CtorKey := .src 16
+private def kLeaf1 : Key.CtorKey := .src 17
+private def kWrap  : Key.CtorKey := .src 18
+
+private def treeCtors : List Lam.CtorInfo :=
+  [{ key := kFalse, tag := 0, arity := 0 },
+   { key := kTrue,  tag := 1, arity := 0 },
+   { key := kLeaf0, tag := 2, arity := 0 },
+   { key := kLeaf1, tag := 3, arity := 0 },
+   { key := kWrap,  tag := 4, arity := 1 },
+   { key := kNode,  tag := 5, arity := 2 },
+   { key := kMode0, tag := 6, arity := 0 },
+   { key := kMode1, tag := 7, arity := 0 }]
+
+private def leaf0Info : Fir.CtorInfo :=
+  { key := kLeaf0, tag := 2, nobj := 0, nscalar := 0, fieldKinds := [] }
+
+private def wrapInfo : Fir.CtorInfo :=
+  { key := kWrap, tag := 4, nobj := 1, nscalar := 0, fieldKinds := [.shared] }
+
+private def treeNodeInfo : Fir.CtorInfo :=
+  { key := kNode, tag := 5, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+
+private def treeMode0Info : Fir.CtorInfo :=
+  { key := kMode0, tag := 6, nobj := 0, nscalar := 0, fieldKinds := [] }
+
+/-- 2-arg structural equality on `Tree := leaf0 | leaf1 | wrap Tree | node Tree Tree`
+(no `Nat` prims; exercises nullary tag injectivity + multi-ctor heap recursion on `nat-cells`). -/
+private def treeEqFun (fid : Nat) : Fir.Fun :=
+  let a := 0; let b := 1
+  let al := 2; let ar := 3; let bl := 4; let br := 5; let eql := 6
+  let aw := 16; let bw := 17
+  let r1 := 7; let r2 := 8; let r3 := 9; let r4 := 10; let r5 := 11; let r6 := 12; let r7 := 13
+  let r8 := 14; let r9 := 15; let r10 := 18; let r11 := 19; let r12 := 20; let r13 := 21
+  let r14 := 22; let r15 := 23
+  let body : Fir.Code :=
+    .case a [
+      .mk kLeaf0 (.case b [.mk kLeaf0 (mkTrueRet r1), .mk kLeaf1 (mkFalseRet r2),
+        .mk kWrap (mkFalseRet r10), .mk kNode (mkFalseRet r3)] none),
+      .mk kLeaf1 (.case b [.mk kLeaf0 (mkFalseRet r4), .mk kLeaf1 (mkTrueRet r5),
+        .mk kWrap (mkFalseRet r11), .mk kNode (mkFalseRet r6)] none),
+      .mk kWrap (.bind aw (.proj a kWrap 0) (
+        .case b [
+          .mk kLeaf0 (mkFalseRet r12),
+          .mk kLeaf1 (mkFalseRet r13),
+          .mk kWrap (.bind bw (.proj b kWrap 0) (.tcall fid [.var aw, .var bw])),
+          .mk kNode (mkFalseRet r14)
+        ] none)),
+      .mk kNode (.bind al (.proj a kNode 0) (.bind ar (.proj a kNode 1) (
+        .case b [
+          .mk kLeaf0 (mkFalseRet r7),
+          .mk kLeaf1 (mkFalseRet r8),
+          .mk kWrap (mkFalseRet r15),
+          .mk kNode (.bind bl (.proj b kNode 0) (.bind br (.proj b kNode 1) (
+            .bind eql (.call fid [.var al, .var bl]) (
+              .case eql [
+                .mk kTrue (.tcall fid [.var ar, .var br]),
+                .mk kFalse (mkFalseRet r9)
+              ] none))))
+        ] none)))
+    ] none
+  { key := .const fid [], params := [(a, .tobj), (b, .tobj)], body, vars := 24, joins := 0 }
+
+/-- 3-arg `Mode`-indexed structural equality on `Tree`. -/
+private def treeEqFOFun (fid : Nat) : Fir.Fun :=
+  let m := 0; let a := 1; let b := 2
+  let al := 3; let ar := 4; let bl := 5; let br := 6; let eql := 7
+  let aw := 17; let bw := 18
+  let r1 := 8; let r2 := 9; let r3 := 10; let r4 := 11; let r5 := 12; let r6 := 13; let r7 := 14
+  let r8 := 15; let r9 := 16; let r10 := 19; let r11 := 20; let r12 := 21; let r13 := 22
+  let r14 := 23; let r15 := 24
+  let body : Fir.Code :=
+    .case a [
+      .mk kLeaf0 (.case b [.mk kLeaf0 (mkTrueRet r1), .mk kLeaf1 (mkFalseRet r2),
+        .mk kWrap (mkFalseRet r10), .mk kNode (mkFalseRet r3)] none),
+      .mk kLeaf1 (.case b [.mk kLeaf0 (mkFalseRet r4), .mk kLeaf1 (mkTrueRet r5),
+        .mk kWrap (mkFalseRet r11), .mk kNode (mkFalseRet r6)] none),
+      .mk kWrap (.bind aw (.proj a kWrap 0) (
+        .case b [
+          .mk kLeaf0 (mkFalseRet r12),
+          .mk kLeaf1 (mkFalseRet r13),
+          .mk kWrap (.bind bw (.proj b kWrap 0) (.tcall fid [.var m, .var aw, .var bw])),
+          .mk kNode (mkFalseRet r14)
+        ] none)),
+      .mk kNode (.bind al (.proj a kNode 0) (.bind ar (.proj a kNode 1) (
+        .case b [
+          .mk kLeaf0 (mkFalseRet r7),
+          .mk kLeaf1 (mkFalseRet r8),
+          .mk kWrap (mkFalseRet r15),
+          .mk kNode (.bind bl (.proj b kNode 0) (.bind br (.proj b kNode 1) (
+            .bind eql (.call fid [.var m, .var al, .var bl]) (
+              .case eql [
+                .mk kTrue (.tcall fid [.var m, .var ar, .var br]),
+                .mk kFalse (mkFalseRet r9)
+              ] none))))
+        ] none)))
+    ] none
+  { key := .const fid [], params := [(m, .tobj), (a, .tobj), (b, .tobj)], body, vars := 25,
+    joins := 0 }
+
+private def chainDag (curVar : Nat) : Nat → (Nat → Fir.Code) → Fir.Code
+  | 0, k => k curVar
+  | d + 1, k =>
+    let nxt := curVar + 1
+    .bind nxt (.ctor treeNodeInfo [.var curVar, .var curVar]) (chainDag nxt d k)
+
+private def treeProg : Fir.Program :=
+  let main : Fir.Fun :=
+    let depth := 10
+    let body : Fir.Code :=
+      .bind 1 (.ctor leaf0Info []) (
+      .bind 2 (.ctor wrapInfo [.var 1]) (
+        chainDag 2 depth fun t =>
+          .bind (t + 1) (.call 1 [.var t, .var t]) (
+            .case (t + 1) [
+              .mk kTrue (
+                .bind (t + 2) (.ctor treeMode0Info []) (
+                  .bind (t + 3) (.call 2 [.var (t + 2), .var t, .var t]) (.ret (.var (t + 3))))),
+              .mk kFalse (mkFalseRet (t + 4))
+            ] none)))
+    { key := .const 0 [], params := [(0, .tobj)], body, vars := 2 + depth + 6, joins := 0 }
+  let funs := [main, treeEqFun 1, treeEqFOFun 2]
+  { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+    size := funs.length
+    exports := [0]
+    ctors := treeCtors
+    known := baseKnown }
+
+private def exprProg : Fir.Program :=
+  let funs := [mainFun 0 1 2 3, mkDagFun 1, exprEqFun 2, exprEqFOFun 3]
+  { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+    size := funs.length
+    exports := [0]
+    ctors := baseCtors
+    known := baseKnown }
+
+private def nonReflProg : Fir.Program :=
+  let main : Fir.Fun :=
+    let n := 0; let l0 := 1; let r := 2
+    { key := .const 0 [], params := [(n, .tobj)], vars := 3, joins := 0
+      body := .bind l0 (.ctor leafInfo [.var n]) (
+        .bind r (.call 1 [.var l0, .var l0]) (.ret (.var r))) }
+  let funs := [main, nonReflEqFun 1]
+  { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+    size := funs.length
+    exports := [0]
+    ctors := baseCtors
+    known := baseKnown }
+
+private def exportedEqProg : Fir.Program :=
+  { exprProg with exports := [0, 2] }
+
+private def arithProg : Fir.Program :=
+  let f0 : Fir.Fun :=
+    { key := .const 0 [], params := [(0, .tobj)], vars := 2, joins := 0
+      body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) (.ret (.var 1)) }
+  { funs := Src.NatMap.ofList [(0, f0)]
+    size := 1
+    exports := [0]
+    ctors := baseCtors
+    known := baseKnown }
+
+private def expect (label : String) (ok : Bool) : IO Unit := do
+  unless ok do throw (IO.userError s!"FAIL PtrEqTests: {label}")
+  IO.println s!"PASS PtrEqTests: {label}"
+
+private def certLower (F : Fir.Program) (natCells : Bool)
+    (forceOwned : Bool := false) :
+    IO (Own.Plain.BorrowSigs × Rt.Lowered) := do
+  let (bodies, borrows, uniqs) :=
+    if forceOwned then (Own.Plain.Live.liveMap F natCells, .leaf, .leaf)
+    else Own.Plain.Live.liveMapFull F
+  let some P := generate F bodies
+    | throw (IO.userError "FAIL PtrEqTests: Cfg.Rc.generate failed")
+  match ArrayInline.lowerNative { names := ["main"] } F bodies P borrows uniqs {} natCells {} with
+  | .error e => throw (IO.userError s!"FAIL PtrEqTests: lowerNative (natCells={natCells}): {e}")
+  | .ok lowered => pure (borrows, lowered)
+
+private def isPtrEqBranch (fn : Lir.Func) (idxA idxB : Nat) : Bool :=
+  match fn.blocks[0]?, fn.params[idxA]?, fn.params[idxB]? with
+  | some b0, some pa, some pb =>
+    b0.body.isEmpty && b0.term == .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩
+  | _, _, _ => false
+
+private def isZeroDecFastRet (fn : Lir.Func) (trueTag : Nat) : Bool :=
+  match fn.blocks[1]? with
+  | some b1 =>
+    b1.cold && b1.body.isEmpty && b1.term == .ret [.imm (Rt.ctor0Word trueTag)]
+  | none => false
+
+def tests : IO Unit := do
+  -- 1. Automatic discovery on 2-arg `exprEq` (fid 2) and 3-arg `exprEqFO` (fid 3).
+  let arrL := ArrayNative.verifiedArrLayout exprProg
+  let cands := PtrEq.discoverPtrEqCandsCtorBounded exprProg arrL.cert
+  expect "discover finds 2-arg exprEq (prefixLen=0)"
+    (cands.any fun c => c.fid == 2 && c.prefixLen == 0 && c.trueCtor == kTrue)
+  expect "discover finds 3-arg exprEqFO (prefixLen=1)"
+    (cands.any fun c => c.fid == 3 && c.prefixLen == 1 && c.trueCtor == kTrue)
+  expect "discover skips non-equality main and mkDag"
+    (cands.all fun c => c.fid == 2 || c.fid == 3)
+
+  -- 2. Plain-RC borrowed (`liveMapFull`): `ownedTaggedIdx = []`, 0-stmt fast-path return.
+  let (borrows, loweredPlain) ← certLower exprProg false (forceOwned := false)
+  let planPlain := PtrEq.buildPlan exprProg arrL borrows
+  expect "plain-RC borrowed: plan contains 2-arg exprEq (ownedTaggedIdx=[])"
+    (match PtrEq.lookupEntry planPlain 2 with
+     | some e => e.prefixLen == 0 && e.trueTag == 1 && e.ownedTaggedIdx.isEmpty
+     | none => false)
+  expect "plain-RC borrowed: plan contains 3-arg exprEqFO (ownedTaggedIdx=[])"
+    (match PtrEq.lookupEntry planPlain 3 with
+     | some e => e.prefixLen == 1 && e.trueTag == 1 && e.ownedTaggedIdx.isEmpty
+     | none => false)
+  let some fn2 := loweredPlain.program.funcs[2]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 2 (plain-RC)")
+  let some fn3 := loweredPlain.program.funcs[3]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 3 (plain-RC)")
+  expect "plain-RC borrowed: exprEq block 0 is `br .eq .w64 pa pb 1 2`"
+    (isPtrEqBranch fn2 0 1)
+  expect "plain-RC borrowed: exprEq block 1 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isZeroDecFastRet fn2 1)
+  expect "plain-RC borrowed: exprEqFO block 0 is `br .eq .w64 p1 p2 1 2`"
+    (isPtrEqBranch fn3 1 2)
+  expect "plain-RC borrowed: exprEqFO block 1 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isZeroDecFastRet fn3 1)
+
+  -- 3. Owned-param reflexive eq (`borrows := .leaf`) on plain-RC (`exprProg`) and counted-cells
+  -- (`treeProg`, matching the `CellsProduce` path): `ownedTaggedIdx = [0, 1]` and inlined decs.
+  let arrLC := ArrayNative.verifiedArrLayoutCells treeProg
+  let lCells : Native.Layout :=
+    ⟨treeProg.size, treeProg.ctors.filter (fun c => c.arity > 0)⟩
+  let WCells := WordDefs.checkedWordDefs
+    { funs := .leaf, size := treeProg.size, exports := treeProg.exports,
+      ctors := treeProg.ctors, known := treeProg.known } lCells arrLC
+  let effLCells := NatCells.cellsLayout WCells arrLC
+  let (_, treeBorrows, _) := Own.Plain.Live.liveMapFull treeProg
+  expect "nat-cells borrowed plan: treeEq & treeEqFO both have ownedTaggedIdx = []"
+    (let p := PtrEq.buildPlan treeProg effLCells treeBorrows
+     (match PtrEq.lookupEntry p 1 with
+      | some e => e.prefixLen == 0 && e.ownedTaggedIdx.isEmpty | none => false) &&
+     (match PtrEq.lookupEntry p 2 with
+      | some e => e.prefixLen == 1 && e.ownedTaggedIdx.isEmpty | none => false))
+
+  let checkOwned (mode : String) (prog : Fir.Program) (effL : Raw.ArrLayout)
+      (eq2Id eq3Id : Nat) (natCells : Bool) : IO Unit := do
+    let (ownedBorrows, ownedLowered) ← certLower prog natCells (forceOwned := true)
+    let ownedPlan := PtrEq.buildPlan prog effL ownedBorrows
+    expect s!"{mode}: 2-arg eq has ownedTaggedIdx = [0, 1]"
+      (match PtrEq.lookupEntry ownedPlan eq2Id with
+       | some e => e.ownedTaggedIdx == [0, 1]
+       | none => false)
+    expect s!"{mode}: 3-arg eqFO ownedTaggedIdx covers compared params 1 and 2"
+      (match PtrEq.lookupEntry ownedPlan eq3Id with
+       | some e => e.ownedTaggedIdx == [1, 2] || e.ownedTaggedIdx == [0, 1, 2]
+       | none => false)
+    let some ownedFn2 := ownedLowered.program.funcs[eq2Id]?
+      | throw (IO.userError s!"FAIL PtrEqTests: missing owned func {eq2Id} ({mode})")
+    let some ownedFn3 := ownedLowered.program.funcs[eq3Id]?
+      | throw (IO.userError s!"FAIL PtrEqTests: missing owned func {eq3Id} ({mode})")
+    expect s!"{mode}: 2-arg eq block 0 guards on pa == pb"
+      (match ownedFn2.blocks[0]?, ownedFn2.params[0]?, ownedFn2.params[1]? with
+       | some b0, some pa, some pb =>
+         b0.body.isEmpty &&
+         match b0.term with
+         | .br .eq .w64 (.v x) (.v y) _ _ => x == pa && y == pb
+         | _ => false
+       | _, _, _ => false)
+    expect s!"{mode}: 3-arg eqFO block 0 guards on p1 == p2"
+      (match ownedFn3.blocks[0]?, ownedFn3.params[1]?, ownedFn3.params[2]? with
+       | some b0, some pa, some pb =>
+         b0.body.isEmpty &&
+         match b0.term with
+         | .br .eq .w64 (.v x) (.v y) _ _ => x == pa && y == pb
+         | _ => false
+       | _, _, _ => false)
+    expect s!"{mode}: fast path expands dec wrappers inline (block 1 tests tag bit 1)"
+      (match ownedFn2.blocks[1]? with
+       | some b1 =>
+         b1.cold &&
+         match b1.term with
+         | .br .tnz .w64 _ (.imm 1) _ _ => true
+         | _ => false
+       | none => false)
+
+  checkOwned "plain-RC owned" exprProg arrL 2 3 false
+  checkOwned "nat-cells owned" treeProg effLCells 1 2 true
+
+  -- 4. Negative controls.
+  let nonReflL := ArrayNative.verifiedArrLayout nonReflProg
+  expect "negative: non-reflexive function rejected by discover"
+    (PtrEq.discoverPtrEqCandsCtorBounded nonReflProg nonReflL.cert).isEmpty
+  let expL := ArrayNative.verifiedArrLayout exportedEqProg
+  let (_, expBorrows, _) := Own.Plain.Live.liveMapFull exportedEqProg
+  let expPlan := PtrEq.buildPlan exportedEqProg expL expBorrows
+  expect "negative: exported root fid 2 skipped by buildPlan"
+    (PtrEq.lookupEntry expPlan 2).isNone
+  expect "negative: non-exported fid 3 still accepted when fid 2 is exported"
+    (PtrEq.lookupEntry expPlan 3).isSome
+  let badTagsProg : Fir.Program :=
+    { exprProg with
+      ctors := baseCtors.map fun c => if c.key == kMode1 then { c with tag := 4 } else c }
+  expect "negative: colliding nullary tags rejected by nullaryTagsInjective"
+    (!PtrEq.nullaryTagsInjective badTagsProg [kMode0, kMode1])
+  let arithL := ArrayNative.verifiedArrLayout arithProg
+  expect "control: pure arithmetic program has ptrClockScale == 1"
+    (PtrEq.ptrClockScale arithProg arithL.cert 65536 == 1)
+
+end IxCCTests.Cfg.Rc.PtrEqTests

@@ -46,7 +46,7 @@ def CellsReplayEntriesCover (cfg : Config) (ll : ListLayout) (a : CellsArtifact)
     CellsAdmission a.fir a.admittedOwn.bodies a.cfg a.admittedOwn.borrows a.admittedOwn.uniqs
       ll a.slow main pairs functions →
     EntriesCover (cellsTablesOf a.fir a.cfg pairs a.slow).slow
-      (cellsStage (cellsTablesOf a.fir a.cfg pairs a.slow) a.cfg pairs
+      (cellsPtrEqStage a.fir a.cfg pairs a.admittedOwn.borrows a.slow
         (Cfg.Rc.ArrayInline.cellsUserRoots a.slow (Spec.rootsOf { names := cfg.names } a.cfg))
         ((cellsBase a.cfg functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots a.slow

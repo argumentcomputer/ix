@@ -4314,20 +4314,20 @@ theorem stepSrcStmt_sound {st : SegState} {ρ₁₀ ρ₁ ρ₁' ρ₂ : Env} {m
           rw [← hperms.2]; exact hwa
         have haddr := SymExpr.norm_sound (addrToSym_eval h.srcEnvEval hm)
         have haddr_lt := SymExpr.norm_snapsLt (addrToSym_snapsLt h.srcEnvLt m)
-        have hval := SymExpr.norm_sound (argToSym_eval h.srcEnvEval ha)
-        have hval_lt := SymExpr.norm_snapsLt (argToSym_snapsLt h.srcEnvLt a)
+        have hval := SymExpr.normFacts_sound h.factsHold (SymExpr.norm_sound (argToSym_eval h.srcEnvEval ha))
+        have hval_lt := SymExpr.normFacts_snapsLt st.facts (SymExpr.norm_snapsLt (argToSym_snapsLt h.srcEnvLt a))
         have hca : ∀ c, toConstAddr (srcLookup st.srcEnv) m = some c → c.eval ρ₁₀ ctx snaps = some va :=
           fun c hc => toConstAddr_eval_src h.srcEnvEval hm hc
         by_cases hself : isSelfStore st.facts st.memEq0 st.smem1 w
             (addrToSym (srcLookup st.srcEnv) m).norm (toConstAddr (srcLookup st.srcEnv) m)
-            (argToSym (srcLookup st.srcEnv) a).norm = true
+            ((argToSym (srcLookup st.srcEnv) a).norm.normFacts st.facts) = true
         · have hself' := hself
           unfold isSelfStore at hself'
           simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq] at hself'
           obtain ⟨hdisj, hmatch⟩ := hself'
           have hr0 : mem₀.read w va = vv := by
             rcases hmatch with hdirect | ⟨mf, hmfMem, ⟨rfl, haEq⟩, hvEq⟩
-            · cases hvalEq : (argToSym (srcLookup st.srcEnv) a).norm with
+            · cases hvalEq : (argToSym (srcLookup st.srcEnv) a).norm.normFacts st.facts with
               | load s w' ext a' =>
                   rw [hvalEq] at hdirect hval
                   cases s with
@@ -4934,21 +4934,22 @@ theorem stepTgtStmt_sound {st st' : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem�
       obtain ⟨haddr_lt, hca_lt⟩ := evalTgtAddr_snapsLt h.tgtEnvLt haddr_eq
       obtain ⟨vv, ha, hval_ev⟩ := evalTgtArg_sound h.tgtEnvEval hval_eq
       have hval_lt := evalTgtArg_snapsLt h.tgtEnvLt hval_eq
+      have hvalN := SymExpr.normFacts_sound h.factsHold (SymExpr.norm_sound hval_ev)
+      have hvalN_lt := SymExpr.normFacts_snapsLt st.facts (SymExpr.norm_snapsLt hval_lt)
       split at hrest
       · cases hrest
       · rename_i hnsafe
         have hsafe : isSafeStore st w addr = true := by simpa using hnsafe
         simp only [Option.some.injEq] at hrest; subst hrest
         have hwa := isSafeStore_sound h hsafe haddr_ev
-        by_cases hself : isSelfStore st.facts st.memEq0 st.smem2 w addr ca val.norm = true
+        by_cases hself : isSelfStore st.facts st.memEq0 st.smem2 w addr ca (val.norm.normFacts st.facts) = true
         · have hself' := hself
           unfold isSelfStore at hself'
           simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq] at hself'
           obtain ⟨hdisj, hmatch⟩ := hself'
-          have hvalN := SymExpr.norm_sound hval_ev
           have hr0 : mem₀.read w va = vv := by
             rcases hmatch with hdirect | ⟨mf, hmfMem, ⟨rfl, haEq⟩, hvEq⟩
-            · cases hvalEq : val.norm with
+            · cases hvalEq : val.norm.normFacts st.facts with
               | load s w' ext a' =>
                   rw [hvalEq] at hdirect hvalN
                   cases s with
@@ -4981,17 +4982,17 @@ theorem stepTgtStmt_sound {st st' : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem�
             { h with
               smem2Ok := by
                 simp only [hself, Bool.false_eq_true, ↓reduceIte, SymMem.write, applyWrites, Option.bind_eq_bind, hm',
-                  SymExpr.norm_sound haddr_ev, SymExpr.norm_sound (SymExpr.norm_sound hval_ev),
+                  SymExpr.norm_sound haddr_ev, SymExpr.norm_sound hvalN,
                   Option.bind_some, hweq]
               smem2Valid := fun wr hmem => by
                 simp only [hself, Bool.false_eq_true, ↓reduceIte, SymMem.write, List.mem_cons] at hmem
                 rcases hmem with rfl | hmem
-                · exact ⟨va, vv, SymExpr.norm_sound haddr_ev, SymExpr.norm_sound (SymExpr.norm_sound hval_ev), hca⟩
+                · exact ⟨va, vv, SymExpr.norm_sound haddr_ev, SymExpr.norm_sound hvalN, hca⟩
                 · exact dropShadowed_valid h.smem2Valid wr hmem
               smem2Lt := fun wr hmem => by
                 simp only [hself, Bool.false_eq_true, ↓reduceIte, SymMem.write, List.mem_cons] at hmem
                 rcases hmem with rfl | hmem
-                · exact ⟨SymExpr.norm_snapsLt haddr_lt, SymExpr.norm_snapsLt (SymExpr.norm_snapsLt hval_lt), hca_lt⟩
+                · exact ⟨SymExpr.norm_snapsLt haddr_lt, SymExpr.norm_snapsLt hvalN_lt, hca_lt⟩
                 · exact dropShadowed_snapsLt h.smem2Lt wr hmem }⟩
   | call _ _ _ => simp [stepTgtStmt] at hstep
 

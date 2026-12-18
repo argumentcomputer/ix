@@ -3,6 +3,7 @@ import IxCC.Cfg.Rc.Inline
 import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.FastDecArr
 import IxCC.Cfg.Rc.NatCells
+import IxCC.Cfg.Rc.PtrEq
 
 /-! # Certified Static-Kind Inline Fast Paths for RC Arrays (`IxCC.Cfg.Rc.ArrayInline`)
 
@@ -1075,20 +1076,27 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let W := if natCells then WordDefs.checkedWordDefs P.base l arrL else {}
   if natCells then
     if let some why := NatCells.libraryRefusal F arrL W slow then throw why
+  let effL := if natCells then NatCells.cellsLayout W arrL else arrL
   let uniqSets :=
     DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs natCells)
   let pairs ←
-    consumeAll P (if natCells then NatCells.cellsLayout W arrL else arrL) uniqSets true natCells
+    consumeAll P effL uniqSets true natCells
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
   let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
-  let funcs ←
+  let rawFuncs ←
     if natCells then NatCells.lowerFunctions F l arrL W consumed slow P.base.size
     else
       let rtables := rawTables l arrL consumed
       (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
         Rt.Error.render
+  let isLib : Fir.FunId → Bool :=
+    if natCells then (NatCells.reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
+    else fun _ => false
+  let retWord : Fir.FunId → Bool := if natCells then W.ret else fun _ => false
+  let ptrPlan := PtrEq.buildPlan F effL borrows isLib retWord
+  let funcs := PtrEq.instrumentFuncs l ptrPlan rawFuncs
   let base : Lir.Program :=
     (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
   let program :=

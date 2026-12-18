@@ -22,7 +22,7 @@ open InlineFuseDriverBridge (unfusedWorldExcept)
 open ScalarEncoder (checkPins checkFn)
 
 
-def cm : CtorInfo := ⟨.src 5697, 0, 2, 0, [.shared, .shared]⟩
+def cm : CtorInfo := ⟨.src 5708, 0, 2, 0, [.shared, .shared]⟩
 def cf := ScalarEncoder.pinned.cf
 def ct := ScalarEncoder.pinned.ct
 
@@ -42,19 +42,19 @@ def checkLayout (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
   match cert.data? 193, P.ctors[533]?, P.ctors[6]?, P.ctors[7]? with
   | some D, some m, some f, some t =>
     checkPins P cf ct && Lower.allDistinct (P.ctors.map (·.key)) &&
-    !fast.isPtrData 193 && D.ctors == [(cm.key, [.enum 9353, .nat])] &&
+    !fast.isPtrData 193 && D.ctors == [(cm.key, [.enum 9369, .nat])] &&
     m.key == cm.key && m.arity == 2 &&
-    bigDataFieldRep plan fast 193 0 0 (.enum 9353) == .base (.enum 9353) &&
-    !bigDataFieldNeedsPtr fast 193 (.base (.enum 9353)) &&
+    bigDataFieldRep plan fast 193 0 0 (.enum 9369) == .base (.enum 9369) &&
+    !bigDataFieldNeedsPtr fast 193 (.base (.enum 9369)) &&
     bigDataFieldRep plan fast 193 0 1 .nat == .bigNat &&
-    cert.enum? 9353 == some [cf.key, ct.key] &&
+    cert.enum? 9369 == some [cf.key, ct.key] &&
     f.key == cf.key && t.key == ct.key && f.arity == 0 && t.arity == 0
   | _, _, _, _ => false
 
 def arg (a : String) : Expr :=
   .tuple [.matchValue (.var ("_kp_is_" ++ a))
-            [(.construct (.named "E9353" []) "C6" [], .literal 0),
-             (.construct (.named "E9353" []) "C7" [], .literal 1)],
+            [(.construct (.named "E9369" []) "C6" [], .literal 0),
+             (.construct (.named "E9369" []) "C7" [], .literal 1)],
           .var ("_kp_im_" ++ a)]
 
 def unwrap (a : String) (body : Expr) : Expr :=
@@ -65,8 +65,8 @@ def wrap (body : Expr) : Expr :=
   .letValue (.tuple [.bind "_kp_rs", .bind "_kp_rm"]) body
     (.construct "D193" (some []) "C533"
       [.matchValue (.var "_kp_rs")
-        [(.literal 0, .construct "E9353" (some []) "C6" []),
-         (.wildcard, .construct "E9353" (some []) "C7" [])], .var "_kp_rm"])
+        [(.literal 0, .construct "E9369" (some []) "C6" []),
+         (.wildcard, .construct "E9369" (some []) "C7" [])], .var "_kp_rm"])
 
 def signed : BigRep := .base (.data 193)
 
@@ -75,35 +75,35 @@ inside subtraction refer to the same checked FIR functions below. -/
 def check (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
   let call := checkCall P cert plan fns
   checkLayout P cert plan &&
-  call 850 [(0, .tobj)] (negCode cm cf ct)
-    [signed] signed ["l100142"]
-    (unwrap "l100142" (wrap (.call "KernelPrim::int_neg" (some []) [arg "l100142"]))) &&
-  call 851 [(0, .tobj)] (firCodeIntNatAbs cm.key)
-    [signed] .bigNat ["l100159"]
-    (unwrap "l100159" (.call "KernelPrim::int_nat_abs" (some []) [arg "l100159"])) &&
-  call 854 [(0, .tobj), (1, .tobj)] (addCode cm cf ct)
-    [signed, signed] signed ["l100169", "l100170"]
-    (unwrap "l100169" (unwrap "l100170" (wrap (.call "KernelPrim::int_add" (some []) [arg "l100169", arg "l100170"])))) &&
-  call 855 [(0, .tobj), (1, .tobj)] (.bind 2 (.call 850 [.var 1]) (.tcall 854 [.var 0, .var 2]))
-    [signed, signed] signed ["l100257", "l100258"]
-    (unwrap "l100257" (unwrap "l100258" (wrap (.call "KernelPrim::int_sub" (some []) [arg "l100257", arg "l100258"])))) &&
-  call 856 [(0, .tobj), (1, .tobj)] (mulCode cm cf ct)
-    [signed, signed] signed ["l100260", "l100261"]
-    (unwrap "l100260" (unwrap "l100261" (wrap (.call "KernelPrim::int_mul" (some []) [arg "l100260", arg "l100261"])))) &&
-  call 857 [(0, .tobj), (1, .tobj)] (edivCode cm cf ct)
-    [signed, signed] signed ["l100297", "l100298"]
-    (unwrap "l100297" (unwrap "l100298" (wrap (.call "KernelPrim::int_ediv" (some []) [arg "l100297", arg "l100298"])))) &&
-  call 858 [(0, .tobj), (1, .tobj)] (emodCode cm cf ct)
-    [signed, signed] signed ["l100368", "l100369"]
-    (unwrap "l100368" (unwrap "l100369" (wrap (.call "KernelPrim::int_emod" (some []) [arg "l100368", arg "l100369"])))) &&
-  call 859 [(0, .tobj), (1, .tobj)] (powCode cm cf ct)
-    [signed, .bigNat] signed ["l100408", "l100409"]
-    (unwrap "l100408" (wrap (.call "KernelPrim::int_pow" (some []) [arg "l100408", .var "l100409"]))) &&
-  call 860 [(0, .tobj), (1, .tobj)] (bmodCode cm cf ct)
-    [signed, .bigNat] signed ["l100431", "l100432"]
-    (unwrap "l100431" (wrap (.call "KernelPrim::int_bmod" (some []) [arg "l100431", .var "l100432"]))) &&
-  call 861 [(0, .tobj), (1, .tobj)] (bdivCode cm cf ct 854)
-    [signed, .bigNat] signed ["l100476", "l100477"]
-    (unwrap "l100476" (wrap (.call "KernelPrim::int_bdiv" (some []) [arg "l100476", .var "l100477"])))
+  call 852 [(0, .tobj)] (negCode cm cf ct)
+    [signed] signed ["l102700"]
+    (unwrap "l102700" (wrap (.call "KernelPrim::int_neg" (some []) [arg "l102700"]))) &&
+  call 853 [(0, .tobj)] (firCodeIntNatAbs cm.key)
+    [signed] .bigNat ["l102717"]
+    (unwrap "l102717" (.call "KernelPrim::int_nat_abs" (some []) [arg "l102717"])) &&
+  call 856 [(0, .tobj), (1, .tobj)] (addCode cm cf ct)
+    [signed, signed] signed ["l102727", "l102728"]
+    (unwrap "l102727" (unwrap "l102728" (wrap (.call "KernelPrim::int_add" (some []) [arg "l102727", arg "l102728"])))) &&
+  call 857 [(0, .tobj), (1, .tobj)] (.bind 2 (.call 852 [.var 1]) (.tcall 856 [.var 0, .var 2]))
+    [signed, signed] signed ["l102815", "l102816"]
+    (unwrap "l102815" (unwrap "l102816" (wrap (.call "KernelPrim::int_sub" (some []) [arg "l102815", arg "l102816"])))) &&
+  call 858 [(0, .tobj), (1, .tobj)] (mulCode cm cf ct)
+    [signed, signed] signed ["l102818", "l102819"]
+    (unwrap "l102818" (unwrap "l102819" (wrap (.call "KernelPrim::int_mul" (some []) [arg "l102818", arg "l102819"])))) &&
+  call 859 [(0, .tobj), (1, .tobj)] (edivCode cm cf ct)
+    [signed, signed] signed ["l102855", "l102856"]
+    (unwrap "l102855" (unwrap "l102856" (wrap (.call "KernelPrim::int_ediv" (some []) [arg "l102855", arg "l102856"])))) &&
+  call 860 [(0, .tobj), (1, .tobj)] (emodCode cm cf ct)
+    [signed, signed] signed ["l102926", "l102927"]
+    (unwrap "l102926" (unwrap "l102927" (wrap (.call "KernelPrim::int_emod" (some []) [arg "l102926", arg "l102927"])))) &&
+  call 861 [(0, .tobj), (1, .tobj)] (powCode cm cf ct)
+    [signed, .bigNat] signed ["l102966", "l102967"]
+    (unwrap "l102966" (wrap (.call "KernelPrim::int_pow" (some []) [arg "l102966", .var "l102967"]))) &&
+  call 862 [(0, .tobj), (1, .tobj)] (bmodCode cm cf ct)
+    [signed, .bigNat] signed ["l102989", "l102990"]
+    (unwrap "l102989" (wrap (.call "KernelPrim::int_bmod" (some []) [arg "l102989", .var "l102990"]))) &&
+  call 863 [(0, .tobj), (1, .tobj)] (bdivCode cm cf ct 856)
+    [signed, .bigNat] signed ["l103034", "l103035"]
+    (unwrap "l103034" (wrap (.call "KernelPrim::int_bdiv" (some []) [arg "l103034", .var "l103035"])))
 
 end IxCC.AiurBackend.StreamBindings.IntCheck

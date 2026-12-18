@@ -29,6 +29,10 @@ private def isErr {ε α : Type} : Except ε α → Bool
   | .ok _ => false
   | .error _ => true
 
+private def isErrSaying {α : Type} (needle : String) : Except String α → Bool
+  | .ok _ => false
+  | .error msg => (msg.splitOn needle).length > 1
+
 private def parseCheck (args : List String) (pred : Options → Bool) : Bool :=
   match Cli.parse args with
   | .ok o => pred o
@@ -102,9 +106,15 @@ private def zeroAddr64 : String :=
     o.closure == some "foo.ixe" && o.cert.isNone
 
 #guard parseCheck
-  ["verify-exe", "foo", "--nat-cells", "--closure", "foo.ixe", "--cert", "foo.cert",
+  ["verify-exe", "foo", "--nat-cells", "--replay-only", "--closure", "foo.ixe"]
+  fun o => o.natCells && o.command == "verify-exe" && o.verifyExe == some "foo" &&
+    o.closure == some "foo.ixe" && o.cert.isNone && o.effectiveCertLevel == .replayOnly
+
+#guard parseCheck
+  ["verify-exe", "foo", "--nat-cells", "--replay-only", "--closure", "foo.ixe", "--cert", "foo.cert",
     "--root", "main", "--stack", "65536", "--region", "1048576", "--isa", "avx512"]
   fun o => o.natCells && o.cert == some "foo.cert" && o.roots == ["main"] &&
+    o.effectiveCertLevel == .replayOnly &&
     o.layout.stack == 65536 && o.layout.region == 1048576 && o.isa == some .avx512
 
 -- Fail-closed refusals.
@@ -122,9 +132,16 @@ private def zeroAddr64 : String :=
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--cert-mode", "02", "--exe", "foo"])
 #guard isErr (Cli.parse ["check-cert", "foo.ixe", "--nat-cells"])
-#guard isErr (Cli.parse ["verify-exe", "foo", "--nat-cells", "--cert", "foo.cert"])
+#guard isErrSaying "--replay-only" (Cli.parse
+  ["verify-exe", "foo", "--nat-cells", "--cert", "foo.cert"])
+#guard isErrSaying "--replay-only" (Cli.parse
+  ["verify-exe", "foo", "--nat-cells", "--closure", "foo.ixe", "--cert", "foo.cert"])
+#guard isErrSaying "--replay-only" (Cli.parse
+  ["verify-exe", "foo", "--nat-cells", "--grounded", "--closure", "foo.ixe", "--cert", "foo.cert"])
 #guard isErr (Cli.parse
-  ["verify-exe", "foo", "--nat-cells", "--closure", "foo.ixe", "--cert", "foo.cert",
+  ["verify-exe", "foo", "--nat-cells", "--replay-only", "--cert", "foo.cert"])
+#guard isErr (Cli.parse
+  ["verify-exe", "foo", "--nat-cells", "--replay-only", "--closure", "foo.ixe", "--cert", "foo.cert",
     "--expect-target", zeroAddr64])
 #guard isErr (Cli.parse ["verify-exe", "foo", "--nat-cells", "--shape-only"])
 -- Standard (non-`--nat-cells`) `verify-exe` still refuses `--cert`.

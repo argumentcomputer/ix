@@ -1473,6 +1473,14 @@ def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
 
 /-- Recompute the optional expected root claim (and table-admission env list)
 from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification. -/
+private def reportAggregateCoverage (covered total : Nat) : IO Unit := do
+  let excluded := total - covered
+  if excluded == 0 then
+    IO.eprintln s!"note: aggregate root covers all {covered} of {total} environment constants"
+  else
+    IO.eprintln s!"note: aggregate root covers {covered} of {total} environment constants \
+      ({excluded} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+
 def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.Env) := do
   match (p.flag? "ixe").map (·.as! String),
       (p.flag? "ixes").map (·.as! String) with
@@ -1486,9 +1494,7 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
     let covered ← IO.ofExcept (auditAggregateConstantsWith env statement claimable)
-    if covered < env.consts.size then
-      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+    reportAggregateCoverage covered env.consts.size
     pure (some statement.claim, [env])
   | some envPath, some ixesPath => do
     let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile envPath))
@@ -1499,9 +1505,7 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     let root ← IO.ofExcept (Reference.expectedFromManifest env view above (inert? := some inert))
     let claimable := IxVM.ClaimHarness.claimableConstsWithInert env inert
     let covered ← IO.ofExcept (auditAggregateConstantsWith env root claimable)
-    if covered < env.consts.size then
-      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+    reportAggregateCoverage covered env.consts.size
     pure (some root.claim, [env])
 
 def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
@@ -1519,6 +1523,9 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   -- the expected claim, and the environment whose records the kernel's admission of
   -- the claim's table reads
   let (expected, tableEnvs) ← expectedClaimForVerify p
+  if expected.isNone then
+    IO.eprintln "note: no --ixe supplied; aggregate root is verified only against the proof itself \
+      (pass --ixe FILE [--ixes MANIFEST] to bind the root to an environment and report covered/excluded constants)"
   let proofs := p.variableArgsAs! String
   if proofs.isEmpty then throw (IO.userError "expected an aggregate proof address")
   let vctxRef ← IO.mkRef (none : Option VerifyContext)
@@ -1583,7 +1590,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
                 (fixedIxvmVk := true))
           else pure prelimStatement
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
-        IO.println BatchVerifier.rustOnlyNotice
+        IO.println BatchVerifier.legacyRustOnlyNotice
       else
         Compression.refuse addr wrapper.proof
     else

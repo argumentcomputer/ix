@@ -78,7 +78,8 @@ def buildCellsExeBytes (art : CellsArtifact) (layout : X86.Exe.Layout) : Except 
 
 private def produceCellsFirFromProgram (cfg : Config) (P : Src.Program)
     (tableCert? : Option Src.Table.TableCert := none)
-    (ann? : Option Src.Relevance.Ann := none) : Except Err ProducedFir := do
+    (ann? : Option Src.Relevance.Ann := none)
+    (splitUserRoots? : Option Nat := none) : Except Err ProducedFir := do
   let (tableCert, table) ← match tableCert? with
     | some tc =>
       let t ← (Src.Table.ofCert cfg.table P tc).mapError fun m =>
@@ -102,9 +103,7 @@ private def produceCellsFirFromProgram (cfg : Config) (P : Src.Program)
               message := "; ".intercalate (errs.toList.take 8 |>.map (·.render p0)) }
     | .error (.table m) => throw { stage := .table, code := "table.entry", message := m }
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
-  let trace ← (Anf.Pipeline.produce cfg.budgets lam).mapError fun m =>
-    { stage := .anf, code := "anf.produce", message := m }
-  let (anf, stages) ← Recheck.produceClosures src trace
+  let (trace, anf, stages) ← produceAnfAdaptive src cfg.budgets lam cfg.maxBackWork splitUserRoots?
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
   let firRawOpt := Own.Plain.FirOpt.runRaw cfg.copyGate rawFir
   let fir := Own.Plain.plainLowerFir firRawOpt
@@ -218,7 +217,7 @@ def produceCells (cfg : Config) (P : Src.Program)
     (ll : Rt.Rc.Array.ListLayout := {})
     (tableCert? : Option Src.Table.TableCert := none)
     (ann? : Option Src.Relevance.Ann := none) : Except Err (CellsCert × CellsArtifact) := do
-  let front ← produceCellsFirFromProgram cfg P tableCert? ann?
+  let front ← produceCellsFirFromProgram cfg P tableCert? ann? (splitUserRoots? := some nUser)
   finishCellsWith cfg P front natLibEntries nUser diags ll
 
 /-- **Optimized counted-cells producer** on a `Src.Program`: produces a `CellsOptCert` (including
@@ -229,7 +228,7 @@ def produceOptCells (cfg : Config) (P : Src.Program)
     (ll : Rt.Rc.Array.ListLayout := {})
     (tableCert? : Option Src.Table.TableCert := none)
     (ann? : Option Src.Relevance.Ann := none) : Except Err (CellsOptCert × CellsArtifact) := do
-  let front ← produceCellsFirFromProgram cfg P tableCert? ann?
+  let front ← produceCellsFirFromProgram cfg P tableCert? ann? (splitUserRoots? := some nUser)
   finishOptCellsWith cfg P front natLibEntries nUser diags ll
 
 /-- **Unoptimized counted-cells producer from `Recheck.Input`**: runs `NatLib.prepare`,

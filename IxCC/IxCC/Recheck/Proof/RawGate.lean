@@ -41,12 +41,14 @@ theorem lowerNative_rawLower {config : Rt.Config} {F : Fir.Program}
         (ArrayNative.rawProgram (layoutOf P) funcs main ll)).splitCriticalEdges := by
   obtain ⟨main, pairs, funcs, -, -, -, -, -, -, -, hmain, -, -, hca, hfn, hlen, hprog, -, -, -,
     hroots, -⟩ := arrayInline_lowerNative_parts h
-  refine ⟨funcs, main, hlen, ?_, hprog⟩
+  refine ⟨PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs, main,
+    by rw [PtrEq.instrumentFuncs_length]; exact hlen, ?_, hprog⟩
   rw [hroots]
   rw [arrLayoutOf_eq] at hca
   simp only [arrRawTablesOf, arrLayoutOf_eq, layoutOf, consumed] at hfn
   unfold rawLower
-  simp only [hmain, hca, hfn, bind, Except.bind, pure, Except.pure, Except.mapError, layoutOf]
+  simp only [hmain, hca, hfn, bind, Except.bind, pure, Except.pure, Except.mapError, layoutOf,
+    arrPtrEqPlan, arrLayoutOf_eq]
 
 /-- The raw program `rawLowerCells` recomputes from the lowering's inputs and slow table is the
 program `ArrayInline.lowerNative … (natCells := true) slow` finished (`ArrayInline.finishProgram`),
@@ -64,13 +66,15 @@ theorem lowerNative_rawLowerCells {config : Rt.Config} {F : Fir.Program}
         ((ArrayInline.finishProgram (layoutOf P)
           (ArrayNative.rawProgram (layoutOf P) funcs main ll)).splitCriticalEdges) := by
   obtain ⟨main, pairs, funcs, rs, adm, -, hprog, -⟩ := Cells.cells_lowerNative_parts h
-  refine ⟨funcs, main, pairs, rs, adm.lowered.2, ?_, hprog⟩
+  refine ⟨Cells.cellsInstFuncs F P borrows slow funcs, main, pairs, rs,
+    by rw [Cells.cellsInstFuncs_length]; exact adm.lowered.2, ?_, hprog⟩
   have hmain := adm.exportsHead
   have hca := adm.consuming
   have hfn := adm.lowering
   simp only [Cells.cellsL, Cells.cellsW, Cells.cellsArrL, layoutOf, consumed] at hca hfn
   unfold rawLowerCells
-  simp only [hmain, hca, hfn, bind, Except.bind, pure, Except.pure, layoutOf]
+  simp only [hmain, hca, hfn, bind, Except.bind, pure, Except.pure, layoutOf,
+    Cells.cellsInstFuncs, Cells.cellsPtrEqPlan, Cells.cellsL, Cells.cellsW, Cells.cellsArrL]
 
 /-! ## Each admitted id names its procedure in the raw program -/
 

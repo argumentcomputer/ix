@@ -193,14 +193,45 @@ structure CellsAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) 
   lowering : NatCells.lowerFunctions F (layoutOf P) (cellsArrL F) (cellsW F P) (consumed P pairs)
     slow P.base.size = .ok functions
 
+/-- The `PtrEq` instrumentation plan of a cells compile. -/
+def cellsPtrEqPlan (F : Fir.Program) (P : Program) (borrows : Own.Plain.BorrowSigs)
+    (slow : Rt.NatCells.NatSlow) : List PtrEq.PtrEqEntry :=
+  PtrEq.buildPlan F (cellsL F P) borrows
+    ((NatCells.reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains)
+    (cellsW F P).ret
+
+/-- The `PtrEq`-instrumented source functions of a cells compile. -/
+def cellsInstFuncs (F : Fir.Program) (P : Program) (borrows : Own.Plain.BorrowSigs)
+    (slow : Rt.NatCells.NatSlow) (functions : List Lir.Func) : List Lir.Func :=
+  PtrEq.instrumentFuncs (layoutOf P) (cellsPtrEqPlan F P borrows slow) functions
+
+@[simp] theorem cellsInstFuncs_length (F : Fir.Program) (P : Program)
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow) (functions : List Lir.Func) :
+    (cellsInstFuncs F P borrows slow functions).length = functions.length :=
+  PtrEq.instrumentFuncs_length _ _ _
+
 /-- The program of a cells compile before its root wrappers: the lowered source functions, the
 runtime procedures, the source-function fast paths and the specialised release, split. -/
 def cellsBase (P : Program) (functions : List Lir.Func) (main : Nat) (ll : ListLayout) :
     Lir.Program :=
   (ArrayInline.finishProgram (layoutOf P) (ArrayNative.rawProgram (layoutOf P) functions main ll)).splitCriticalEdges
 
+theorem cellsBase_size_of_length {P : Program} {f1 f2 : List Lir.Func}
+    (hlen : f1.length = f2.length) (main : Nat) (ll : ListLayout) :
+    (cellsBase P f1 main ll).funcs.size = (cellsBase P f2 main ll).funcs.size := by
+  simp only [cellsBase, Lir.Program.splitCriticalEdges_eq, Array.size_map,
+    ArrayInline.finishProgram, FastDecArr.install, ArrayInline.inlineProgram_eq_mapIdx,
+    Array.size_mapIdx, ArrayNative.rawProgram, List.size_toArray, List.length_append, hlen]
+
+theorem cellsBase_inst_size (F : Fir.Program) (P : Program) (borrows : Own.Plain.BorrowSigs)
+    (slow : Rt.NatCells.NatSlow) (functions : List Lir.Func) (main : Nat) (ll : ListLayout) :
+    (cellsBase P (cellsInstFuncs F P borrows slow functions) main ll).funcs.size =
+      (cellsBase P functions main ll).funcs.size :=
+  cellsBase_size_of_length (cellsInstFuncs_length F P borrows slow functions) main ll
+
 /-- **An accepted cells `lowerNative`**: its checks (`CellsAdmission`) and its program, the root
-wrappers of the exported roots `rs` (a sublist of `rootsOf config P`) appended to `cellsBase`. -/
+wrappers of the exported roots `rs` (a sublist of `rootsOf config P`) appended to `cellsBase`
+over the `PtrEq`-instrumented source functions. -/
 theorem cells_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {borrows : Own.Plain.BorrowSigs}
     {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {slow : Rt.NatCells.NatSlow}
@@ -210,7 +241,8 @@ theorem cells_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
       CellsAdmission F bodies P borrows uniqs ll slow main pairs functions ∧
       rs.Sublist (rootsOf config P) ∧
       lowered.program =
-        NatCells.wrapRoots (layoutOf P) (consumed P pairs) rs (cellsBase P functions main ll) ∧
+        NatCells.wrapRoots (layoutOf P) (consumed P pairs) rs
+          (cellsBase P (cellsInstFuncs F P borrows slow functions) main ll) ∧
       lowered.roots = NatCells.wrappedRoots (cellsBase P functions main ll).funcs.size rs ∧
       lowered.init = (layoutOf P).init ∧
       lowered.natPow = (layoutOf P).init + 1 ∧
@@ -289,11 +321,18 @@ theorem cells_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
   simp only [Except.ok.injEq] at accepted
   subst lowered
   refine ⟨main, pairs, funcs, _, ⟨hsc, hna, hkn.1, hkn.2, hll, hlm, hsw, hm, hok, hal, hlib, hca,
-    hfn⟩, ?_, rfl, rfl, rfl, rfl, rfl, hchk⟩
-  first
-    | exact List.Sublist.refl _
-    | exact List.filter_sublist _
-    | exact List.filter_sublist
+    hfn⟩, ?_, rfl, ?_, rfl, rfl, rfl, hchk⟩
+  · first
+      | exact List.Sublist.refl _
+      | exact List.filter_sublist _
+      | exact List.filter_sublist
+  · generalize hinst : PtrEq.instrumentFuncs _ _ funcs = instFuncs
+    have hlenInst : instFuncs.length = funcs.length := hinst ▸ PtrEq.instrumentFuncs_length _ _ _
+    rw [show (ArrayInline.finishProgram ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+        (ArrayNative.rawProgram ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+          instFuncs main ll)).splitCriticalEdges.funcs.size =
+        (cellsBase P funcs main ll).funcs.size from
+      cellsBase_size_of_length hlenInst main ll]
 
 /-- **An accepted cells `lowerPublic`** is its `lowerNative` with `cx_drop` appended. -/
 theorem cells_lowerPublic_parts {config : Rt.Config} {F : Fir.Program}
@@ -381,14 +420,16 @@ theorem cells_accepted_init {config : Rt.Config} {F : Fir.Program}
     lowered.runtime.program.funcs[lowered.runtime.init]? = some Rt.Procs.cxInit := by
   obtain ⟨original, native, rfl, _⟩ := cells_lowerPublic_parts accepted
   obtain ⟨main, pairs, funcs, rs, adm, -, hprog, -, hinit, -⟩ := cells_lowerNative_parts native
-  have hlen : funcs.length = (layoutOf P).sourceCount := adm.lowered.2
-  have hbase : (cellsBase P funcs main ll).funcs[(layoutOf P).init]? = some Rt.Procs.cxInit := by
+  have hlen : (cellsInstFuncs F P borrows slow funcs).length = (layoutOf P).sourceCount := by
+    rw [cellsInstFuncs_length]; exact adm.lowered.2
+  generalize cellsInstFuncs F P borrows slow funcs = instFuncs at hprog hlen
+  have hbase : (cellsBase P instFuncs main ll).funcs[(layoutOf P).init]? = some Rt.Procs.cxInit := by
     have hge : (layoutOf P).sourceCount ≤ (layoutOf P).init := by
       simp only [Layout.init, Layout.incProc]; omega
-    have hraw : (ArrayNative.rawProgram (layoutOf P) funcs main ll).funcs[(layoutOf P).init]? =
+    have hraw : (ArrayNative.rawProgram (layoutOf P) instFuncs main ll).funcs[(layoutOf P).init]? =
         some Rt.Procs.cxInit := by
-      have h1 := arrRaw_init (l := layoutOf P) (funcs := funcs) hlen main ll
-      have hlt : (layoutOf P).init < (ArrayNative.rawProgram (layoutOf P) funcs main ll).funcs.size := by
+      have h1 := arrRaw_init (l := layoutOf P) (funcs := instFuncs) hlen main ll
+      have hlt : (layoutOf P).init < (ArrayNative.rawProgram (layoutOf P) instFuncs main ll).funcs.size := by
         simp only [ArrayNative.rawProgram, ArrayNative.wrappers, ArrayNative.procedures,
           ArrayNative.arrayProcs, Layout.init, Layout.incProc, List.size_toArray,
           List.length_append, List.length_cons, List.length_nil, List.length_map,
@@ -400,7 +441,7 @@ theorem cells_accepted_init {config : Rt.Config} {F : Fir.Program}
     have hneInit : (layoutOf P).init ≠ (layoutOf P).decProc := by
       simp only [Layout.init, Layout.decProc, Layout.incProc]; omega
     have hinl : (ArrayInline.finishProgram (layoutOf P)
-        (ArrayNative.rawProgram (layoutOf P) funcs main ll)).funcs[(layoutOf P).init]? =
+        (ArrayNative.rawProgram (layoutOf P) instFuncs main ll)).funcs[(layoutOf P).init]? =
         some Rt.Procs.cxInit := by
       rw [ArrayInline.finishProgram_get_ne (layoutOf P) _ hneInit,
         ArrayInline.inlineProgram_get_ge (layoutOf P) _ hge]

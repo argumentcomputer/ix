@@ -47,12 +47,13 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 
 /-- **The entry activation of a user function** (`EntryActivationSpec`) on any admitted cells
 compile. -/
-theorem cells_entry_result :
+theorem cells_entry_result (hptr : CellsPtrEqOk F P pairs borrows slow lp) :
     EntryActivationSpec F bodies P borrows uniqs ll slow main pairs functions lp :=
-  fun adm => cells_entry_activation consumeFunction_blockAt adm.varsInvNested adm
+  fun adm => cells_entry_activation consumeFunction_blockAt adm.varsInvNested hptr adm
 
 /-- **All rows of the cells induction** (`CellsRowResults`), bundled from `CellsFunFacts`. -/
-theorem cellsRowResults (facts : CellsFunFacts F bodies P pairs slow) :
+theorem cellsRowResults (facts : CellsFunFacts F bodies P pairs slow)
+    (hptr : CellsPtrEqOk F P pairs borrows slow lp) :
     CellsRowResults F bodies P borrows uniqs ll slow main pairs functions lp where
   arg _ := cells_arg_result facts
   alloc _ := cells_alloc_result facts
@@ -66,13 +67,13 @@ theorem cellsRowResults (facts : CellsFunFacts F bodies P pairs slow) :
   reuse _ := cells_reuse_result facts
   dropSlot _ s adm := cells_dropSlot_result adm.dummyTagged s adm
   ensureUnique _ := cells_ensureUnique_result facts
-  call _ := cells_call_result cells_entry_result facts
+  call _ := cells_call_result (cells_entry_result hptr) facts hptr
   jump _ := cells_jump_result facts
   case _ := cells_case_result facts
   ret _ := cells_ret_result facts
-  tail _ := cells_tail_result facts cells_entry_result
+  tail _ := cells_tail_result facts (cells_entry_result hptr) hptr
   trap _ := cells_trap_result
-  entry := cells_entry_result
+  entry := cells_entry_result hptr
 
 /-- **Whole-code simulation of an admitted cells compile** at every clock, given contracts
 (`EntriesCover`) for its library entries. -/
@@ -80,12 +81,13 @@ theorem checked_physical_cells_of_entries
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (rs : List (Fir.FunId × String)) (entry : Nat)
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll)
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll)
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs))) :
     ∀ clock, CellsPhysicalAtClock F P pairs slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll) clock borrows bodies uniqs
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll) clock borrows bodies uniqs
       (Own.Plain.ownSigs F bodies borrows uniqs true).duns :=
-  checked_physical_cells (cellsRowResults adm.funFacts) adm (adm.programOk rs entry entries)
+  checked_physical_cells (cellsRowResults adm.funFacts (adm.ptrEqOk rs entry)) adm
+    (adm.programOk rs entry entries)
 
 /-- **Whole-code simulation of an admitted cells compile with no library entries** at every
 clock, discharging `EntriesCover` by `cellsEntriesCover_of_none`. -/
@@ -94,7 +96,7 @@ theorem checked_physical_cells_of_none
     (rs : List (Fir.FunId × String)) (entry : Nat)
     (hnone : ∀ op, slow.entry op = none) :
     ∀ clock, CellsPhysicalAtClock F P pairs slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll) clock borrows bodies uniqs
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll) clock borrows bodies uniqs
       (Own.Plain.ownSigs F bodies borrows uniqs true).duns :=
   checked_physical_cells_of_entries adm rs entry (cellsEntriesCover_of_none hnone)
 

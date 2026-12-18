@@ -79,3 +79,4 @@ import IxCCTests.Fences.TrapFree
 import IxCCTests.Fences.IxMP
 import IxCCTests.Fences.IxMPGuards
 import IxCCTests.Fences.IxMPInt
+import IxCCTests.Fences.PtrEq

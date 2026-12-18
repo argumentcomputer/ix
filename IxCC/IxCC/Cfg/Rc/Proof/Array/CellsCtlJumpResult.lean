@@ -654,7 +654,7 @@ theorem cells_jump_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
           cases clock with
           | zero =>
             simp only [Sem.later_zero]
-            exact CellsTimeoutOrHeap.star trace (fun h => by omega)
+            exact CellsTimeoutOrHeap.star trace (fun h => by simp only [Nat.zero_div] at h; omega)
           | succ k =>
             simp only [Sem.later_succ]
             have hnext := smaller k (Nat.lt_succ_self _) (entry.after rest) eo.body H addresses
@@ -664,7 +664,11 @@ theorem cells_jump_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
               ⟨source.fn, ablk, arest, aenv⟩ final mem' context base bump'
               limit regionBytes slots' lists' callers sourceLookup activation heapAfter
             exact CellsResultAt.prefix trace hreach hpriv history (LiveBack.refl H) step.kinds
-              (by omega) hnext
+              (by
+                have := PtrEq.div_scale_succ_le k
+                  (PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
+                  (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes)
+                omega) hnext
       · exact CellsResultAt.of_failsHeap failure
     · simp only [Fir.jumpTo, ite_eq_right length]; trivial
 

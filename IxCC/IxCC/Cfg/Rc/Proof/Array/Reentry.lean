@@ -142,9 +142,9 @@ theorem arr_recycled_entry
     (sourceLookup : F.fun? root = some source)
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words)
     (arity : numbers.length = source.params.length) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (arrPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root (Fir.litArgs numbers))
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory
         context) := by
@@ -177,7 +177,7 @@ theorem arr_recycled_call_and_release
     (arity : numbers.length = source.params.length)
     {sourceClock : Nat} {logical : Fir.Val}
     (success : Fir.run F sourceClock root (Fir.litArgs numbers) = .ok logical) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     (∃ (callClock : Nat)
         (returned : ArrReturned P pairs raw H addresses external context base limit regionBytes
           logical)
@@ -231,6 +231,7 @@ def ArrValidSessionCall (F : Fir.Program) (uniqs : Own.Plain.UniqSigs) (call : N
 `lowered.drop`, from an idle arena: every call and release completes and restores the idle
 `ArrHeapState`, or some call stops on a physical resource bound after a completed prefix. -/
 inductive ArrRecycledSession (F : Fir.Program) (P : Program) (config : Rt.Config)
+    (borrows : Own.Plain.BorrowSigs)
     (pairs : List (Nat × Cfg.Fun)) (lowered : Public.Lowered) (ll : ListLayout)
     (external : Nat → Nat) (context base limit : Lir.Word) (regionBytes : Nat) :
     List (Nat × List Nat) →
@@ -238,7 +239,7 @@ inductive ArrRecycledSession (F : Fir.Program) (P : Program) (config : Rt.Config
   | done {H addresses memory bump slots lists} :
       ArrHeapState P pairs H addresses memory external []
         context base bump limit regionBytes slots lists →
-      ArrRecycledSession F P config pairs lowered ll external context base limit regionBytes []
+      ArrRecycledSession F P config borrows pairs lowered ll external context base limit regionBytes []
         H addresses memory bump slots lists
   | resource {call : Nat × List Nat} {calls : List (Nat × List Nat)}
       {H addresses memory bump slots lists}
@@ -250,14 +251,14 @@ inductive ArrRecycledSession (F : Fir.Program) (P : Program) (config : Rt.Config
       call.2.length = source.params.length →
       Lir.eval { lowered.runtime.program with main := call.1 } callClock words memory context =
         .resource res →
-      ArrRecycledSession F P config pairs lowered ll external context base limit regionBytes
+      ArrRecycledSession F P config borrows pairs lowered ll external context base limit regionBytes
         (call :: calls) H addresses memory bump slots lists
   | step {call : Nat × List Nat} {calls : List (Nat × List Nat)}
       {H addresses memory bump slots lists}
       {H' memory' slots' lists'}
       {source : Fir.Fun} {words : List Lir.Word} {sourceClock callClock dropCharges : Nat}
       {logical : Fir.Val}
-      {returned : ArrReturned P pairs (arrSourceStage P (arrRawSource config F P pairs) call.1 ll)
+      {returned : ArrReturned P pairs (arrSourceStage P (arrPtrEqSource config F P borrows pairs) call.1 ll)
         H addresses external context base limit regionBytes logical} :
       ArrHeapState P pairs H addresses memory external []
         context base bump limit regionBytes slots lists →
@@ -274,9 +275,9 @@ inductive ArrRecycledSession (F : Fir.Program) (P : Program) (config : Rt.Config
       (∀ dropClock, 1 + dropCharges ≤ dropClock →
         Lir.eval { lowered.runtime.program with main := lowered.drop } dropClock
           [returned.word] returned.memory context = .ok ([1], memory')) →
-      ArrRecycledSession F P config pairs lowered ll external context base limit regionBytes calls
+      ArrRecycledSession F P config borrows pairs lowered ll external context base limit regionBytes calls
         H' returned.addresses memory' returned.bump slots' lists' →
-      ArrRecycledSession F P config pairs lowered ll external context base limit regionBytes
+      ArrRecycledSession F P config borrows pairs lowered ll external context base limit regionBytes
         (call :: calls) H addresses memory bump slots lists
 
 /-- Any finite session of valid public root calls, each released through `lowered.drop`, runs from
@@ -291,7 +292,7 @@ theorem arr_recycled_session
     {calls : List (Nat × List Nat)} (valid : ∀ call ∈ calls, ArrValidSessionCall F uniqs call)
     (heap : ArrHeapState P pairs H addresses memory external []
       context base bump limit regionBytes slots lists) :
-    ArrRecycledSession F P config pairs lowered ll external context base limit regionBytes calls
+    ArrRecycledSession F P config borrows pairs lowered ll external context base limit regionBytes calls
       H addresses memory bump slots lists := by
   induction calls generalizing H addresses memory bump slots lists with
   | nil => exact .done heap
@@ -321,7 +322,7 @@ theorem arr_recycled_call_and_release_idle
     (arity : numbers.length = source.params.length)
     {sourceClock : Nat} {logical : Fir.Val}
     (success : Fir.run F sourceClock root (Fir.litArgs numbers) = .ok logical) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     (∃ (callClock : Nat)
         (returned : ArrReturned P pairs raw H addresses (fun _ => 0) context base limit
           regionBytes logical)
@@ -351,7 +352,7 @@ theorem arr_recycled_session_idle
     {calls : List (Nat × List Nat)} (valid : ∀ call ∈ calls, ArrValidSessionCall F uniqs call)
     (heap : ArrHeapState P pairs H addresses memory (fun _ => 0) []
       context base bump limit regionBytes slots lists) :
-    ArrRecycledSession F P config pairs lowered ll (fun _ => 0) context base limit regionBytes
+    ArrRecycledSession F P config borrows pairs lowered ll (fun _ => 0) context base limit regionBytes
       calls H addresses memory bump slots lists :=
   arr_recycled_session admission accepted valid heap
 
@@ -371,6 +372,7 @@ theorem arrValidSessionCall_of_export
 `lowered.drop`, threading the arena `(H, addresses, memory, bump, slots, lists)` from an idle
 state to an idle state. -/
 inductive ArrRecycledPrefix (F : Fir.Program) (P : Program) (config : Rt.Config)
+    (borrows : Own.Plain.BorrowSigs)
     (pairs : List (Nat × Cfg.Fun)) (lowered : Public.Lowered) (ll : ListLayout)
     (external : Nat → Nat) (context base limit : Lir.Word) (regionBytes : Nat) :
     List (Nat × List Nat) →
@@ -379,7 +381,7 @@ inductive ArrRecycledPrefix (F : Fir.Program) (P : Program) (config : Rt.Config)
   | nil {H addresses memory bump slots lists} :
       ArrHeapState P pairs H addresses memory external []
         context base bump limit regionBytes slots lists →
-      ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes []
+      ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes []
         H addresses memory bump slots lists H addresses memory bump slots lists
   | cons {call : Nat × List Nat} {calls : List (Nat × List Nat)}
       {H addresses memory bump slots lists}
@@ -387,7 +389,7 @@ inductive ArrRecycledPrefix (F : Fir.Program) (P : Program) (config : Rt.Config)
       {H₂ addresses₂ memory₂ bump₂ slots₂ lists₂}
       {source : Fir.Fun} {words : List Lir.Word} {sourceClock callClock dropCharges : Nat}
       {logical : Fir.Val}
-      {returned : ArrReturned P pairs (arrSourceStage P (arrRawSource config F P pairs) call.1 ll)
+      {returned : ArrReturned P pairs (arrSourceStage P (arrPtrEqSource config F P borrows pairs) call.1 ll)
         H addresses external context base limit regionBytes logical} :
       ArrHeapState P pairs H addresses memory external []
         context base bump limit regionBytes slots lists →
@@ -404,10 +406,10 @@ inductive ArrRecycledPrefix (F : Fir.Program) (P : Program) (config : Rt.Config)
       (∀ dropClock, 1 + dropCharges ≤ dropClock →
         Lir.eval { lowered.runtime.program with main := lowered.drop } dropClock
           [returned.word] returned.memory context = .ok ([1], memory₁)) →
-      ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes calls
+      ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes calls
         H₁ returned.addresses memory₁ returned.bump slots₁ lists₁
         H₂ addresses₂ memory₂ bump₂ slots₂ lists₂ →
-      ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes
+      ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes
         (call :: calls) H addresses memory bump slots lists
         H₂ addresses₂ memory₂ bump₂ slots₂ lists₂
 
@@ -416,7 +418,7 @@ theorem ArrRecycledPrefix.final_heapState {external : Nat → Nat} {context base
     {regionBytes : Nat} {calls : List (Nat × List Nat)}
     {H addresses memory bump slots lists}
     {H' addresses' memory' bump' slots' lists'}
-    (trace : ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes
+    (trace : ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes
       calls H addresses memory bump slots lists H' addresses' memory' bump' slots' lists') :
     ArrHeapState P pairs H' addresses' memory' external []
       context base bump' limit regionBytes slots' lists' := by
@@ -430,11 +432,11 @@ theorem ArrRecycledPrefix.append {external : Nat → Nat} {context base limit : 
     {H₀ addresses₀ memory₀ bump₀ slots₀ lists₀}
     {H₁ addresses₁ memory₁ bump₁ slots₁ lists₁}
     {H₂ addresses₂ memory₂ bump₂ slots₂ lists₂}
-    (first : ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes
+    (first : ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes
       calls₁ H₀ addresses₀ memory₀ bump₀ slots₀ lists₀ H₁ addresses₁ memory₁ bump₁ slots₁ lists₁)
-    (second : ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes
+    (second : ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes
       calls₂ H₁ addresses₁ memory₁ bump₁ slots₁ lists₁ H₂ addresses₂ memory₂ bump₂ slots₂ lists₂) :
-    ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes
+    ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes
       (calls₁ ++ calls₂) H₀ addresses₀ memory₀ bump₀ slots₀ lists₀
       H₂ addresses₂ memory₂ bump₂ slots₂ lists₂ := by
   induction first with
@@ -451,15 +453,15 @@ theorem ArrRecycledPrefix.next_entry
     {calls : List (Nat × List Nat)}
     {H addresses memory bump slots lists}
     {H' addresses' memory' bump' slots' lists'}
-    (trace : ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes
+    (trace : ArrRecycledPrefix F P config borrows pairs lowered ll external context base limit regionBytes
       calls H addresses memory bump slots lists H' addresses' memory' bump' slots' lists')
     {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F uniqs root source)
     (sourceLookup : F.fun? root = some source)
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words)
     (arity : numbers.length = source.params.length) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs raw H' addresses' external context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (arrPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root (Fir.litArgs numbers))
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory'
         context) :=

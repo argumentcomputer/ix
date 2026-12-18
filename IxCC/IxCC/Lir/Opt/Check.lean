@@ -832,7 +832,7 @@ def stepSrcStmt (st : SegState) : Stmt → SegState
   | .store w m a =>
       let addr := (addrToSym (srcLookup st.srcEnv) m).norm
       let ca := toConstAddr (srcLookup st.srcEnv) m
-      let val := (argToSym (srcLookup st.srcEnv) a).norm
+      let val := ((argToSym (srcLookup st.srcEnv) a).norm).normFacts st.facts
       let smem1' :=
         if isSelfStore st.facts st.memEq0 st.smem1 w addr ca val then st.smem1
         else SymMem.write st.smem1 w addr ca val
@@ -1016,7 +1016,7 @@ def stepTgtStmt (st : SegState) : Stmt → Option SegState
   | .store w m a => do
       let (addr, ca) ← evalTgtAddr st.tgtEnv m
       let val ← evalTgtArg st.tgtEnv a
-      let valN := val.norm
+      let valN := val.norm.normFacts st.facts
       if !isSafeStore st w addr then none
       else
         let smem2' :=
@@ -2376,12 +2376,39 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
                !bn.vars.contains x && bn.vars.all srcDef1.contains then some bn
             else none
         | none => none
+  let findDefFactRep (e : SymExpr) (x : VReg) : Option VReg :=
+    facts.findSome? fun f =>
+      match f.lhs with
+      | .reg r =>
+          if ltOrder r x && srcDef1.contains r then
+            match f.defOf? r with
+            | some rhs =>
+                if rhs.norm == e && exprEquivFactsEx facts e (srcLookup srcEnv1 r) then some r
+                else none
+            | none => none
+          else none
+      | _ => none
+  let findRepFacts (e : SymExpr) (x : VReg) : Option VReg :=
+    match findRep e x with
+    | some x0 => some x0
+    | none =>
+        if facts.isEmpty then none
+        else
+          match findDefFactRep e x with
+          | some x0 => some x0
+          | none =>
+              let ef := e.normFacts facts
+              if ef == e then none
+              else match findRep ef x with
+                | some x0 =>
+                    if exprEquivFactsEx facts e (srcLookup srcEnv1 x0) then some x0 else none
+                | none => findDefFactRep ef x
   let srcEq0 := defList.filterMap fun x =>
     let sx := (srcLookup srcEnv1 x).norm
     match sx with
     | .imm k => some (x, SymExpr.imm k)
     | _ =>
-        match findRep sx x with
+        match findRepFacts sx x with
         | some x0 => some (x, SymExpr.reg x0)
         | none =>
             match sx with
@@ -2520,12 +2547,12 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
             | .reg r => (facts.findSome? (PFact.defOf? r)).getD sx
             | _ => sx) with
           | .select c w a b t f =>
-              match rewriteExpr 4 a, rewriteExpr 4 b, rewriteExpr 4 t, rewriteExpr 4 f with
+              match rewriteExpr 8 a, rewriteExpr 8 b, rewriteExpr 8 t, rewriteExpr 8 f with
               | some a', some b', some t', some f' => some (SymExpr.norm (.select c w a' b' t' f'))
               | _, _, _, _ => none
           | .bin o w a b =>
               if binOpIsTotal o then
-                match rewriteExpr 4 a, rewriteExpr 4 b with
+                match rewriteExpr 8 a, rewriteExpr 8 b with
                 | some a', some b' => some (mkBin o w a' b')
                 | _, _ => none
               else none
@@ -2545,7 +2572,7 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
   let isTrivialFact (f : PFact) : Bool :=
     condFromFacts [] f.cond f.width f.lhs f.rhs == some f.result
   let carriedFacts := facts.filterMap fun f =>
-    match rewriteExpr 4 f.lhs, rewriteExpr 4 f.rhs with
+    match rewriteExpr 8 f.lhs, rewriteExpr 8 f.rhs with
     | some l', some r' =>
         let ln := l'.norm; let rn := r'.norm
         let cand : PFact := { f with lhs := ln, rhs := rn }
@@ -2714,6 +2741,9 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
     match e with
     | .reg z => if isSelf z then some z else (exprToSrc.find? fun (se, _) => se == e).map (·.2)
     | _ => (exprToSrc.find? fun (se, _) => se == e).map (·.2)
+  let isFixed (x : VReg) : Bool :=
+    srcDefKeep.contains x && (srcLookup st.srcEnv x) == .reg x &&
+    findSrcReg (.reg x) == some x
   let rec rewriteExpr : Nat → SymExpr → Option SymExpr
     | 0, _ => none
     | fuel + 1, e =>
@@ -2721,7 +2751,8 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
         | .imm w => some (.imm w)
         | .ctx => some .ctx
         | _ =>
-          match findSrcReg e with
+          if e.isMemFree && e.vars.all isFixed then some e
+          else match findSrcReg e with
           | some x => some (.reg x)
           | none =>
               match e with
@@ -2840,12 +2871,39 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
                !bn.vars.contains x && bn.vars.all (fun v => !rs1.contains v && srcDefKeep.contains v) then some bn
             else none
         | none => none
+  let findDefFactRep (e : SymExpr) (x : VReg) : Option VReg :=
+    st.facts.findSome? fun f =>
+      match f.lhs with
+      | .reg r =>
+          if ltOrder r x && srcDefKeep.contains r then
+            match f.defOf? r with
+            | some rhs =>
+                if rhs.norm == e && exprEquivFactsEx st.facts e (srcLookup st.srcEnv r) then some r
+                else none
+            | none => none
+          else none
+      | _ => none
+  let findRepFacts (e : SymExpr) (x : VReg) : Option VReg :=
+    match findRep e x with
+    | some x0 => some x0
+    | none =>
+        if st.facts.isEmpty then none
+        else
+          match findDefFactRep e x with
+          | some x0 => some x0
+          | none =>
+              let ef := e.normFacts st.facts
+              if ef == e then none
+              else match findRep ef x with
+                | some x0 =>
+                    if exprEquivFactsEx st.facts e (srcLookup st.srcEnv x0) then some x0 else none
+                | none => findDefFactRep ef x
   let srcEq0 := defList.filterMap fun x =>
     let sx := (srcLookup st.srcEnv x).norm
     match sx with
     | .imm k => some (x, SymExpr.imm k)
     | _ =>
-        match findRep sx x with
+        match findRepFacts sx x with
         | some x0 => some (x, SymExpr.reg x0)
         | none =>
             match sx with
@@ -2905,10 +2963,41 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
     else
       let s2 := flatStep s1
       if s2 == s1 then s2 else flatStep s2
+  let tgtHeld : List SymExpr :=
+    st.tgtEnv.toList.filterMap fun (y, ty) => if !rs2.contains y && liveG.contains y then some ty.norm else none
+  let keptDefFacts : List PFact :=
+    defList.filterMap fun x =>
+      let sx := (srcLookup st.srcEnv x).norm
+      if srcEq.any (·.1 == x) || ((st.tgtEnv.get? x).isNone && !tgtHeld.contains sx) then none
+      else
+        let cand? : Option SymExpr :=
+          match (match sx with
+            | .reg r => (st.facts.findSome? (PFact.defOf? r)).getD sx
+            | _ => sx) with
+          | .select c w a b t f =>
+              match rewriteExpr 8 a, rewriteExpr 8 b, rewriteExpr 8 t, rewriteExpr 8 f with
+              | some a', some b', some t', some f' => some (SymExpr.norm (.select c w a' b' t' f'))
+              | _, _, _, _ => none
+          | .bin o w a b =>
+              if binOpIsTotal o then
+                match rewriteExpr 8 a, rewriteExpr 8 b with
+                | some a', some b' => some (mkBin o w a' b')
+                | _, _ => none
+              else none
+          | _ => none
+        match cand? with
+        | some en =>
+            let f : PFact := { cond := .eq, width := .w64, lhs := .reg x, rhs := en, result := true }
+            if f.isDef && en.isMemFree && en.isTotal && (symSmall 24 en).isSome &&
+               en.vars.all (fun v => v != x && !rs1.contains v && srcDefKeep.contains v) &&
+               condFromFactsEx st.facts .eq .w64 sx (en.subst (srcLookup st.srcEnv)) == some true then
+              some f
+            else none
+        | none => none
   let isTrivialFact (f : PFact) : Bool :=
     condFromFacts [] f.cond f.width f.lhs f.rhs == some f.result
   let carriedFacts := st.facts.filterMap fun f =>
-    match rewriteExpr 4 f.lhs, rewriteExpr 4 f.rhs with
+    match rewriteExpr 8 f.lhs, rewriteExpr 8 f.rhs with
     | some l', some r' =>
         let ln := l'.norm; let rn := r'.norm
         let cand : PFact := { f with lhs := ln, rhs := rn }
@@ -2960,7 +3049,7 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
             hiF ++ loF).take 48
   let resFacts : List PFact :=
     if summaryArgsOdd sums st g as1 then rs1.map fun x => oddFact (.reg x) else []
-  let facts := (dedupList (resFacts ++ parityFacts ++ carriedFacts ++ rangeFacts)).take 64
+  let facts := (dedupList (resFacts ++ parityFacts ++ keptDefFacts ++ carriedFacts ++ rangeFacts)).take 64
   { srcDef, tgtOf := retTgt ++ keptTgt, srcEq, facts }
 
 /-- Advance along a single outgoing edge `(e1, e2)` during untrusted plan inference,
@@ -3372,28 +3461,38 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
           else
             let (rest', ch) := setAfterCalls rest tgt' ac
             (p :: rest', ch)
+    let rec upsertOut (xs : List (Label × List (Label × Label))) (tgt' : Label)
+        (outs : List (Label × Label)) : List (Label × List (Label × Label)) :=
+      match xs with
+      | [] => [(tgt', outs)]
+      | (t, os) :: rest => if t == tgt' then (t, outs) :: rest else (t, os) :: upsertOut rest tgt' outs
     let initInEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv))) := Array.replicate n []
+    let initOutEdges : Array (List (Label × List (Label × Label))) := Array.replicate n []
     let pass (stk widen : Bool) (dirty : Src.NatSet) (plans : Array (List BlockPlan))
-        (inEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv)))) :
-        Array (List BlockPlan) × Array (List (Label × List ((Label × Label × Nat) × BlockInv))) × Src.NatSet × Bool :=
-      let (cur, edges, _, nextDirty, changed) :=
-        order.zipIdx.foldl (init := (plans, inEdges, dirty, (.leaf : Src.NatSet), false))
-          fun (cur, edges, todo, nextDirty, changed) (L, posL) =>
-            if !todo.contains L then (cur, edges, todo, nextDirty, changed)
+        (inEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv))))
+        (outEdges : Array (List (Label × List (Label × Label)))) :
+        Array (List BlockPlan) × Array (List (Label × List ((Label × Label × Nat) × BlockInv))) ×
+          Array (List (Label × List (Label × Label))) × Src.NatSet × Bool :=
+      let (cur, edges, outsMap, _, nextDirty, changed) :=
+        order.zipIdx.foldl (init := (plans, inEdges, outEdges, dirty, (.leaf : Src.NatSet), false))
+          fun (cur, edges, outsMap, todo, nextDirty, changed) (L, posL) =>
+            if !todo.contains L then (cur, edges, outsMap, todo, nextDirty, changed)
             else match F.blocks[L]? with
-            | none => (cur, edges, todo, nextDirty, changed)
+            | none => (cur, edges, outsMap, todo, nextDirty, changed)
             | some b1 =>
                 let bps := cur[L]?.getD []
-                bps.foldl (init := (cur, edges, todo, nextDirty, changed)) fun (curA, edgesA, todoA, ndA, chA) bp =>
+                bps.foldl (init := (cur, edges, outsMap, todo, nextDirty, changed)) fun (curA, edgesA, outsA, todoA, ndA, chA) bp =>
                   match G.blocks[bp.target]? with
-                  | none => (curA, edgesA, todoA, ndA, chA)
+                  | none => (curA, edgesA, outsA, todoA, ndA, chA)
                   | some b2 =>
                       let (seg1, calls1) := splitByCalls b1.body.toList
                       let (seg2, calls2) := splitByCalls b2.body.toList
                       let liveOutF := unionSuccLive liveInF b1.term
                       let liveOutG := unionSuccLive liveInG b2.term
                       match inferBlockCalls sums valOff hoistedTgt bp.entryInv liveOutF liveOutG b1.term b2.term seg1 seg2 calls1 calls2 with
-                      | none => (curA, edgesA, todoA, ndA, chA)
+                      | none =>
+                          let outsA' := outsA.set! L (upsertOut outsA[L]! bp.target [])
+                          (curA, edgesA, outsA', todoA, ndA, chA)
                       | some (afterCalls, stFinal) =>
                           let (ps1, chAc) := setAfterCalls curA[L]! bp.target afterCalls
                           let cur1 := if chAc then curA.set! L ps1 else curA
@@ -3404,94 +3503,130 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
                           -- fact, a target load reads memory, so equal comparisons can look different)
                           if stk && outs.isEmpty && !b1.term.edges.isEmpty && !bp.entryInv.memEq.isEmpty then
                             let (psL, _) := upsertPlan cur1[L]! bp.target { bp.entryInv with memEq := [] }
-                            (cur1.set! L psL, edgesA, todoA, Src.NatSet.insert ndA L, true)
+                            (cur1.set! L psL, edgesA, outsA, todoA, Src.NatSet.insert ndA L, true)
                           else
-                          outs.foldl (init := (cur1, edgesA, todoA, ndA, ch1)) fun (c, es, td, nd, ch) ((tgt, tgt', edgeInv), eIdx) =>
-                            if tgt < c.size then
-                              -- A changed entry edge into a source loop header restarts that loop's
-                              -- iteration: the back-edge invariants still stored were computed from the
-                              -- previous entry state (a first-iteration constant, say) and the meet with
-                              -- them would drop an equality the new entry state establishes and the loop
-                              -- preserves. Their sources are re-queued and send fresh back edges in this pass.
-                              -- Only the passes before widening restart: in nested loops an inner restart
-                              -- changes the outer back edge, which changes the inner entry edge again, so
-                              -- restarting throughout can keep the passes from ever reaching a fixpoint.
-                              let posT := rpoPos.getD tgt 0
-                              let bucket0 := ((es[tgt]!).find? (·.1 == tgt')).map (·.2)
-                              let restart : Bool :=
-                                !widen && loopHdrsF.contains tgt && posL < posT &&
-                                match bucket0 with
-                                | some ents =>
-                                    match ents.find? (·.1 == (L, bp.target, eIdx)) with
-                                    | some (_, old) => old != edgeInv
-                                    | none => false
-                                | none => false
-                              let staleSrcs : List Label :=
-                                if !restart then [] else
-                                  ((bucket0.getD []).filter fun ((s, _, _), _) => posT ≤ rpoPos.getD s 0).map (·.1.1)
-                              let es := if staleSrcs.isEmpty then es else
-                                es.set! tgt ((es[tgt]!).map fun (t, ents) =>
-                                  if t == tgt' then (t, ents.filter fun ((s, _, _), _) => !staleSrcs.contains s)
-                                  else (t, ents))
-                              let td := staleSrcs.foldl (fun s x => Src.NatSet.insert s x) td
-                              let (buckets', esTgt) := upsertInBucket es[tgt]! tgt' (L, bp.target, eIdx) edgeInv
-                              let es' := es.set! tgt buckets'
-                              let merged0 := meetEdges esTgt
-                              -- `sticky` (from the fifth pass on): a planned invariant only ever weakens (a
-                              -- descending chain; the first passes let the invariants reach their general form), so
-                              -- the passes reach a fixpoint even where range facts would oscillate; `widen` drops
-                              -- any strictly-growing `ule reg imm` counter bound not yet stable in `p0`.
-                              let merged1 := if !stk then merged0 else
-                                match (c[tgt]!).find? (·.target == tgt') with
-                                | some p0 => meetInv p0.entryInv merged0
-                                | none => merged0
-                              let merged := if !widen then merged1 else
-                                match (c[tgt]!).find? (·.target == tgt') with
-                                | some p0 => widenInv p0.entryInv merged1
-                                | none => merged1
-                              let (psTgt, chP) := upsertPlan c[tgt]! tgt' merged
-                              if chP then
-                                let (td', nd') :=
-                                  if rpoPos.getD tgt 0 > posL then (Src.NatSet.insert td tgt, nd)
-                                  else (td, Src.NatSet.insert nd tgt)
-                                (c.set! tgt psTgt, es', td', nd', true)
-                              else (c, es', td, nd, ch)
-                            else (c, es, td, nd, ch)
-      (cur, edges, nextDirty, changed)
+                          let outPairs := outs.map fun ((tgt, tgt', _), _) => (tgt, tgt')
+                          let outsA1 := outsA.set! L (upsertOut outsA[L]! bp.target outPairs)
+                          let (cur2, edges2, todo2, nd2, ch2) :=
+                            outs.foldl (init := (cur1, edgesA, todoA, ndA, ch1)) fun (c, es, td, nd, ch) ((tgt, tgt', edgeInv), eIdx) =>
+                              if tgt < c.size then
+                                -- A changed entry edge into a source loop header restarts that loop's
+                                -- iteration: the back-edge invariants still stored were computed from the
+                                -- previous entry state (a first-iteration constant, say) and the meet with
+                                -- them would drop an equality the new entry state establishes and the loop
+                                -- preserves. Their sources are re-queued and send fresh back edges in this pass.
+                                -- Only the passes before widening restart: in nested loops an inner restart
+                                -- changes the outer back edge, which changes the inner entry edge again, so
+                                -- restarting throughout can keep the passes from ever reaching a fixpoint.
+                                let posT := rpoPos.getD tgt 0
+                                let bucket0 := ((es[tgt]!).find? (·.1 == tgt')).map (·.2)
+                                let restart : Bool :=
+                                  !widen && loopHdrsF.contains tgt && posL < posT &&
+                                  match bucket0 with
+                                  | some ents =>
+                                      match ents.find? (·.1 == (L, bp.target, eIdx)) with
+                                      | some (_, old) => old != edgeInv
+                                      | none => false
+                                  | none => false
+                                let staleSrcs : List Label :=
+                                  if !restart then [] else
+                                    ((bucket0.getD []).filter fun ((s, _, _), _) => posT ≤ rpoPos.getD s 0).map (·.1.1)
+                                let es := if staleSrcs.isEmpty then es else
+                                  es.set! tgt ((es[tgt]!).map fun (t, ents) =>
+                                    if t == tgt' then (t, ents.filter fun ((s, _, _), _) => !staleSrcs.contains s)
+                                    else (t, ents))
+                                let td := staleSrcs.foldl (fun s x => Src.NatSet.insert s x) td
+                                let (buckets', esTgt) := upsertInBucket es[tgt]! tgt' (L, bp.target, eIdx) edgeInv
+                                let es' := es.set! tgt buckets'
+                                let merged0 := meetEdges esTgt
+                                -- `sticky` (from the fifth pass on): a planned invariant only ever weakens (a
+                                -- descending chain; the first passes let the invariants reach their general form), so
+                                -- the passes reach a fixpoint even where range facts would oscillate; `widen` drops
+                                -- any strictly-growing `ule reg imm` counter bound not yet stable in `p0`.
+                                let merged1 := if !stk then merged0 else
+                                  match (c[tgt]!).find? (·.target == tgt') with
+                                  | some p0 => meetInv p0.entryInv merged0
+                                  | none => merged0
+                                let merged := if !widen then merged1 else
+                                  match (c[tgt]!).find? (·.target == tgt') with
+                                  | some p0 => widenInv p0.entryInv merged1
+                                  | none => merged1
+                                let (psTgt, chP) := upsertPlan c[tgt]! tgt' merged
+                                if chP then
+                                  let (td', nd') :=
+                                    if rpoPos.getD tgt 0 > posL then (Src.NatSet.insert td tgt, nd)
+                                    else (td, Src.NatSet.insert nd tgt)
+                                  (c.set! tgt psTgt, es', td', nd', true)
+                                else (c, es', td, nd, ch)
+                              else (c, es, td, nd, ch)
+                          (cur2, edges2, outsA1, todo2, nd2, ch2)
+      (cur, edges, outsMap, nextDirty, changed)
     let allPlanned (bs : Array (List BlockPlan)) : Src.NatSet :=
       order.foldl (init := .leaf) fun s L =>
         if !(bs[L]?.getD []).isEmpty then s.insert L else s
     let maxBudget := min (8 * n + 8) passes
-    -- Returns the plans and, when the budget ran out before a fixpoint, the edge invariants of
-    -- the last pass.
+    -- Returns the plans, final outgoing edges, and, when the budget ran out before a fixpoint,
+    -- the edge invariants of the last pass.
     let rec fix : Nat → Bool → Src.NatSet → Array (List BlockPlan) →
         Array (List (Label × List ((Label × Label × Nat) × BlockInv))) →
-        Array (List BlockPlan) × Option (Array (List (Label × List ((Label × Label × Nat) × BlockInv))))
-      | 0, _, _, bs, es => (bs, some es)
-      | fuel + 1, prevWiden, dirty, bs, es =>
+        Array (List (Label × List (Label × Label))) →
+        Array (List BlockPlan) × Array (List (Label × List (Label × Label))) ×
+          Option (Array (List (Label × List ((Label × Label × Nat) × BlockInv))))
+      | 0, _, _, bs, es, os => (bs, os, some es)
+      | fuel + 1, prevWiden, dirty, bs, es, os =>
           let widen := fuel + 1 + 4 ≤ maxBudget
           let stk := sticky && widen
           let dirtyIn := if widen && !prevWiden then allPlanned bs else dirty
-          let (bs', es', nextDirty, ch) := pass stk widen dirtyIn bs es
-          if !ch && nextDirty.toList.isEmpty then (bs', none)
-          else fix fuel widen nextDirty bs' es'
+          let (bs', es', os', nextDirty, ch) := pass stk widen dirtyIn bs es os
+          if !ch && nextDirty.toList.isEmpty then (bs', os', none)
+          else fix fuel widen nextDirty bs' es' os'
     -- Sticky passes only weaken a planned invariant (each is met with the one it replaces), so they
     -- settle: at their fixpoint every planned invariant is implied by each incoming edge as
     -- recomputed from its source's final invariant.
     let rec settle : Nat → Src.NatSet → Array (List BlockPlan) →
-        Array (List (Label × List ((Label × Label × Nat) × BlockInv))) → Array (List BlockPlan)
-      | 0, _, bs, _ => bs
-      | fuel + 1, dirty, bs, es =>
-          let (bs', es', nextDirty, ch) := pass true true dirty bs es
-          if !ch && nextDirty.toList.isEmpty then bs' else settle fuel nextDirty bs' es'
-    let toPlan (bs : Array (List BlockPlan)) : FuncPlan :=
+        Array (List (Label × List ((Label × Label × Nat) × BlockInv))) →
+        Array (List (Label × List (Label × Label))) →
+        Array (List BlockPlan) × Array (List (Label × List (Label × Label)))
+      | 0, _, bs, _, os => (bs, os)
+      | fuel + 1, dirty, bs, es, os =>
+          let (bs', es', os', nextDirty, ch) := pass true true dirty bs es os
+          if !ch && nextDirty.toList.isEmpty then (bs', os') else settle fuel nextDirty bs' es' os'
+    let mkPlan (bs : Array (List BlockPlan)) : FuncPlan :=
       { blocks := bs.map List.head?
         extra := (List.range n).flatMap fun L =>
           match bs[L]? with
           | some (_ :: more) => more.map (L, ·)
           | _ => [] }
-    let (finalPlans, cut?) := fix maxBudget false (Src.NatSet.insert .leaf 0) initPlans initInEdges
-    let plan := toPlan finalPlans
+    -- Prune stale `(L, target)` pairs introduced on early passes that are no longer reachable from
+    -- `(0, 0)` under the final converged `outEdges` (e.g., when a branch arm that appeared taken
+    -- on pass 1 before loop-header weakening is folded to the other arm once invariants settle).
+    -- Only apply pruning when at least one pair is dropped AND the unpruned plan fails checking.
+    let toPlan (bs : Array (List BlockPlan)) (os : Array (List (Label × List (Label × Label)))) :
+        FuncPlan :=
+      let rec bfs : Nat → List (Label × Label) → Src.NatMap (List Label) → Src.NatMap (List Label)
+        | 0, _, vis => vis
+        | _, [], vis => vis
+        | fuel + 1, (L, tgt') :: work, vis =>
+            let cur := vis.getD L []
+            if cur.contains tgt' then bfs fuel work vis
+            else
+              let vis' := vis.insert L (tgt' :: cur)
+              let next := ((os[L]?.getD []).find? (·.1 == tgt')).map (·.2) |>.getD []
+              bfs fuel (next ++ work) vis'
+      let totalPlans := bs.foldl (fun acc ps => acc + ps.length) 0
+      let totalOuts := os.foldl (fun a xs => a + xs.foldl (fun b (_, l) => b + l.length) 0) 0
+      let reach := bfs (totalOuts + totalPlans + 8) [(0, 0)] .leaf
+      let bs' : Array (List BlockPlan) := (List.range n).toArray.map fun L =>
+        let kept := reach.getD L []
+        (bs[L]?.getD []).filter fun bp => kept.contains bp.target
+      let keptPlans := bs'.foldl (fun acc ps => acc + ps.length) 0
+      let raw := mkPlan bs
+      if keptPlans == totalPlans then raw
+      else if checkFuncWithPlan F G raw sums then raw
+      else mkPlan bs'
+    let (finalPlans, finalOuts, cut?) :=
+      fix maxBudget false (Src.NatSet.insert .leaf 0) initPlans initInEdges initOutEdges
+    let plan := toPlan finalPlans finalOuts
     -- A plan cut off by the budget can still state, at a block, an equality that held on the
     -- incoming edges seen in early passes (a loop header parameter's first-iteration value, say)
     -- but not on the others. If the checker refuses it, the passes go on as sticky passes until
@@ -3500,7 +3635,9 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
     | none => plan
     | some es =>
         if checkFuncWithPlan F G plan sums then plan
-        else toPlan (settle maxBudget (allPlanned finalPlans) finalPlans es)
+        else
+          let (sPlans, sOuts) := settle maxBudget (allPlanned finalPlans) finalPlans es finalOuts
+          toPlan sPlans sOuts
 
 /-- `inferFuncPlanWith` keeping, at a source loop header, only the registers defined in its
 strict dominators (`entryDomDefs`). The inference the pipeline and `check` use; after a call, the

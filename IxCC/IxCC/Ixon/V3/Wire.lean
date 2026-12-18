@@ -60,6 +60,11 @@ canonical decoder only. -/
 
 def countLimit : Nat := 4096
 
+/-- Sharing-table entry limit per constant record. Large kernel/checker definitions
+(bounded separately by `maxObjectBytes` and `kernelDepthLimit`) can carry > 4,096
+hash-consed subexpressions in their sharing table. -/
+def sharingLimit : Nat := 16384
+
 def exprDepthLimit : Nat := 256
 
 /-- Aggregate expanded universe constructors per constant (ix's bounded
@@ -87,7 +92,7 @@ def ConstantInfo.withinCounts : ConstantInfo → Bool
   | .recr r => r.rules.size ≤ countLimit
   | _ => true
 
-def Constant.withinBudget (c : Constant) (maxSharing : Nat := countLimit) : Bool :=
+def Constant.withinBudget (c : Constant) (maxSharing : Nat := sharingLimit) : Bool :=
   c.info.withinCounts && c.sharing.size ≤ maxSharing && c.refs.size ≤ countLimit &&
     c.univs.size ≤ countLimit &&
     (c.info.exprs ++ c.sharing.toList).all Expr.withinBudget

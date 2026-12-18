@@ -55,7 +55,8 @@ theorem libStopBlock_params (b : Lir.Block) : (libStopBlock b).params = b.params
 its blocks mapped by `libStopBlock`, is laid out as `LoweredLibCells` describes. -/
 theorem LoweredCells.libraryStops {R : Rt.NatCells.CellTables} {f : Fir.FunId} {fd : Cfg.Fun}
     {starts : NatMap Nat} (G : Lir.Func) {raw : List Lir.Block}
-    (hL : LoweredCells R f fd { G with blocks := raw.toArray } starts) :
+    (hL : LoweredCells R f fd { G with blocks := raw.toArray } starts)
+    (hung : LoweredCells.Unguarded { G with blocks := raw.toArray } starts) :
     LoweredLibCells R f fd { G with blocks := (Rt.NatCells.libraryStops raw).toArray } starts where
   edges := hL.edges
   chunk hb := by
@@ -71,12 +72,14 @@ theorem LoweredCells.libraryStops {R : Rt.NatCells.CellTables} {f : Fir.FunId} {
   entry hb0 := by
     obtain ⟨o0, ho0, h⟩ := hL.entry hb0
     refine ⟨o0, ho0, ?_⟩
-    rcases h with h | ⟨h1, h2, h3⟩
+    rcases h with h | ⟨h1, h2, h3⟩ | ⟨pa, pb, hbr, h3 | h4⟩
     · exact .inl h
     · refine .inr ⟨h1, ?_, h3⟩
       simp only [List.getElem?_toArray] at h2 ⊢
       rw [libraryStops_getElem?, h2]
       rfl
+    · exact False.elim (hung pa pb (by rw [ho0, h3.2.1]; decide) hbr)
+    · exact False.elim (hung pa pb (by rw [ho0]; intro h; cases h; have := h4.2.2.1; omega) hbr)
 
 /-- **`functionRaw'` followed by `libraryStops` lays its function out as `LoweredLibCells`
 says.** -/
@@ -86,9 +89,9 @@ theorem functionCells'_loweredLib {R : Rt.NatCells.CellTables} {f : Nat} {fd : C
     ∃ starts, LoweredLibCells R f fd
       { name, params, results := 1, blocks := (Rt.NatCells.libraryStops raw).toArray, conv }
       starts := by
-  obtain ⟨starts, hL⟩ := functionCells'_lowered h name conv
+  obtain ⟨starts, hL, hung⟩ := functionCells'_lowered_unguarded h name conv
   exact ⟨starts,
-    LoweredCells.libraryStops { name, params, results := 1, blocks := raw.toArray, conv } hL⟩
+    LoweredCells.libraryStops { name, params, results := 1, blocks := raw.toArray, conv } hL hung⟩
 
 /-- **The layout of `f`'s unpruned blocks `funBlocks R f raw`**: `LoweredLibCells` for a library
 function, `LoweredCells` otherwise, both under the tables `funTables R f` it was lowered with. -/

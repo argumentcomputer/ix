@@ -2086,19 +2086,19 @@ private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk
                     | false => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                     | true =>
                       dsimp only
-                      cases insertSimpleModels st1.modelKeys _ _ with
+                      cases insertSimpleModels _ _ _ _ st1.modelKeys _ _ with
                       | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                       | some mk1 =>
                         dsimp only
-                        cases insertSimpleModels mk1 _ _ with
+                        cases insertSimpleModels _ _ _ _ mk1 _ _ with
                         | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                         | some mk2 =>
                           dsimp only
-                          cases insertRecAndIotaModels mk2 _ _ _ _ with
+                          cases insertRecAndIotaModels _ _ _ _ mk2 _ _ _ _ with
                           | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                           | some mk3 =>
                             dsimp only
-                            cases insertProjModelsIfPresent lc.c mk3 _ ms _ with
+                            cases insertProjModelsIfPresent _ _ _ _ lc.c mk3 _ ms _ with
                             | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                             | some _ =>
                               refine ⟨hP1, ho1, hos1, ha1, fun a b hmem => ?_⟩
@@ -2360,19 +2360,19 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
                     | false => exact ⟨id, fun _ => id⟩
                     | true =>
                       dsimp only
-                      cases insertSimpleModels st1.modelKeys _ _ with
+                      cases insertSimpleModels _ _ _ _ st1.modelKeys _ _ with
                       | none => exact ⟨id, fun _ => id⟩
                       | some mk1 =>
                         dsimp only
-                        cases insertSimpleModels mk1 _ _ with
+                        cases insertSimpleModels _ _ _ _ mk1 _ _ with
                         | none => exact ⟨id, fun _ => id⟩
                         | some mk2 =>
                           dsimp only
-                          cases insertRecAndIotaModels mk2 _ _ _ _ with
+                          cases insertRecAndIotaModels _ _ _ _ mk2 _ _ _ _ with
                           | none => exact ⟨id, fun _ => id⟩
                           | some mk3 =>
                             dsimp only
-                            cases insertProjModelsIfPresent lc.c mk3 _ ms _ with
+                            cases insertProjModelsIfPresent _ _ _ _ lc.c mk3 _ ms _ with
                             | none => exact ⟨id, fun _ => id⟩
                             | some _ => exact hR
     | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
@@ -4085,17 +4085,18 @@ private theorem listReverseInterleavedStep_mem (xs : List InterleavedStep) (s : 
 private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
     (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) :
     ∀ (xs : List DigestWords) (em : AddrNatTrie) (revDs : List (Declaration .anon))
-      (preOk punitAuto : Bool) {ds : List (Declaration .anon)} {pre' : Bool},
-      buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs preOk punitAuto xs = some (ds, pre') →
+      (preOk punitAuto : Bool) (seen : KeyTrie .anon Bool)
+      {ds : List (Declaration .anon)} {pre' : Bool},
+      buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs preOk punitAuto seen xs = some (ds, pre') →
       ∀ d ∈ revDs, d ∈ ds
-  | [], _, revDs, _, _, _, _, h, d, hd => by
+  | [], _, revDs, _, _, _, _, _, h, d, hd => by
     unfold buildDeclsFromLoaded.buildList at h; cases h
     exact (listReverseDecl_mem revDs d).mpr hd
-  | addr :: rest, em, revDs, preOk, punitAuto, _, _, h, d, hd => by
+  | addr :: rest, em, revDs, preOk, punitAuto, seen, _, _, h, d, hd => by
     unfold buildDeclsFromLoaded.buildList at h
     cases hasm : addrSetContains st.assumedSet addr with
     | true =>
-      rw [hasm] at h; exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest em revDs preOk punitAuto h d hd
+      rw [hasm] at h; exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest em revDs preOk punitAuto seen h d hd
     | false =>
       rw [hasm] at h; dsimp only at h
       cases hlk : constTrieLookup st.consts addr with
@@ -4112,7 +4113,7 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
             cases hm : isModeledProjDefn st lc.c wd with
             | false =>
               rw [hm] at h
-              exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+              exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d (List.mem_cons_of_mem _ hd)
             | true =>
               rw [hm] at h; dsimp only at h
               cases hd0 : res.1 with
@@ -4126,41 +4127,41 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
                   cases hrw : tryProjRewriteDefn rt hashWordsFn st acc.trie lc.c wd cv valE with
                   | none =>
                     rw [hrw] at h
-                    exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+                    exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d (List.mem_cons_of_mem _ hd)
                   | some valR =>
                     rw [hrw] at h; dsimp only at h
                     cases hpu : (indexedFind? acc.trie 0 punitName).isNone with
                     | true =>
                       rw [hpu] at h
-                      exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d
+                      exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d
                         (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hd))
                     | false =>
                       rw [hpu] at h
-                      exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+                      exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d (List.mem_cons_of_mem _ hd)
               | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
                 rw [hd0] at h
-                exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+                exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d (List.mem_cons_of_mem _ hd)
         | axio _ | quot _ =>
           rw [hinfo] at h; dsimp only at h
           cases hw : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
           | none => rw [hw] at h; exact nomatch h
           | some _ =>
             rw [hw] at h
-            exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+            exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d (List.mem_cons_of_mem _ hd)
         | recr r =>
           rw [hinfo] at h; dsimp only at h
           split at h
-          · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
+          · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d hd
           · exact nomatch h
         | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
           rw [hinfo] at h
-          exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
+          exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d hd
         | muts ms =>
           rw [hinfo] at h; dsimp only at h
           cases hem : addrSetContains em addr with
           | true =>
             rw [hem] at h
-            exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
+            exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d hd
           | false =>
             rw [hem] at h; dsimp only at h
             cases hi : mutsHasIndc ms with
@@ -4169,18 +4170,22 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
               split at h; · exact nomatch h
               split at h
               · split at h
-                · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
+                · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d hd
                 · exact nomatch h
               · split at h
                 · exact nomatch h
-                · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+                · split at h
+                  · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+                  · split at h
+                    · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+                    · exact nomatch h
             | false =>
               rw [hi] at h; dsimp only at h
               cases har : mutsAllRecr ms with
               | true =>
                 rw [har] at h; dsimp only at h
                 split at h
-                · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
+                · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d hd
                 · exact nomatch h
               | false =>
                 rw [har] at h; dsimp only at h
@@ -4191,7 +4196,7 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
                   cases hmp : mutsHasModeledProjDefn st lc.c ms with
                   | false =>
                     rw [hmp] at h
-                    exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d
+                    exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d
                       ((listRevPrependDecl_mem _ revDs d).mpr (Or.inr hd))
                   | true =>
                     rw [hmp] at h; dsimp only at h
@@ -4203,11 +4208,11 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
                       cases hrw2 : (rewriteMutsDefnDecls rt hashWordsFn st acc.trie lc.c ms res.1 res.2 false).2.2 with
                       | true =>
                         rw [hrw2] at h
-                        exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d
+                        exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d
                           ((listRevPrependDecl_mem _ _ d).mpr (Or.inr (List.mem_cons_of_mem _ hd)))
                       | false =>
                         rw [hrw2] at h
-                        exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d
+                        exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d
                           ((listRevPrependDecl_mem _ revDs d).mpr (Or.inr hd))
 
 private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
@@ -4217,14 +4222,15 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
     (hlkA : constTrieLookup st.consts a = some lc)
     (hSing : (∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) :
     ∀ (xs : List DigestWords) (em : AddrNatTrie) (revDs : List (Declaration .anon))
-      (preOk punitAuto : Bool) {ds : List (Declaration .anon)} {pre' : Bool},
+      (preOk punitAuto : Bool) (seen : KeyTrie .anon Bool)
+      {ds : List (Declaration .anon)} {pre' : Bool},
       a ∈ xs →
-      buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs preOk punitAuto xs = some (ds, pre') →
+      buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs preOk punitAuto seen xs = some (ds, pre') →
       ∃ d0 p1 d,
         wSingletonToDeclPreWith rt st.modelKeys a lc.c (hintOfTag lc.hintTag) st.blobs = some (d0, p1) ∧
         SingletonDeclHeaderMatch d0 d ∧ d ∈ ds
-  | [], _, _, _, _, _, _, hm, _ => nomatch hm
-  | addr :: rest, em, revDs, preOk, punitAuto, _, _, hm, h => by
+  | [], _, _, _, _, _, _, _, hm, _ => nomatch hm
+  | addr :: rest, em, revDs, preOk, punitAuto, seen, _, _, hm, h => by
     rcases List.mem_cons.mp hm with rfl | hRest
     · unfold buildDeclsFromLoaded.buildList at h
       rw [hNotAsm, hlkA] at h; dsimp only at h
@@ -4241,7 +4247,7 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
           | false =>
             rw [hm] at h; dsimp only at h
             exact ⟨d0, p1, d0, rfl, hSelfMatch,
-              buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d0 List.mem_cons_self⟩
+              buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d0 List.mem_cons_self⟩
           | true =>
             rw [hm] at h; dsimp only at h
             cases hd0 : d0 with
@@ -4256,22 +4262,22 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
                 | none =>
                   rw [hrw] at h; dsimp only at h
                   exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valE hint, rfl, ⟨valE, rfl⟩,
-                    buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ List.mem_cons_self⟩
+                    buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h _ List.mem_cons_self⟩
                 | some valR =>
                   rw [hrw] at h; dsimp only at h
                   cases hpu : (indexedFind? acc.trie 0 punitName).isNone with
                   | true =>
                     rw [hpu] at h; dsimp only at h
                     exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, rfl, ⟨valR, rfl⟩,
-                      buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ List.mem_cons_self⟩
+                      buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h _ List.mem_cons_self⟩
                   | false =>
                     rw [hpu] at h; dsimp only at h
                     exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, rfl, ⟨valR, rfl⟩,
-                      buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ List.mem_cons_self⟩
+                      buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h _ List.mem_cons_self⟩
             | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
               rw [hd0] at h; dsimp only at h
               exact ⟨d0, p1, d0, by rw [hd0], hSelfMatch,
-                buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d0 (by rw [hd0]; exact List.mem_cons_self)⟩
+                buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d0 (by rw [hd0]; exact List.mem_cons_self)⟩
       · rw [hinfo] at h; dsimp only at h
         cases hw : wSingletonToDeclPreWith rt st.modelKeys a lc.c (hintOfTag lc.hintTag) st.blobs with
         | none => rw [hw] at h; exact nomatch h
@@ -4281,12 +4287,12 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
           have hSelfMatch : SingletonDeclHeaderMatch d0 d0 := by
             cases d0 <;> simp [SingletonDeclHeaderMatch]
           exact ⟨d0, p1, d0, rfl, hSelfMatch,
-            buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d0 List.mem_cons_self⟩
+            buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ _ h d0 List.mem_cons_self⟩
     · unfold buildDeclsFromLoaded.buildList at h
       repeat (first
         | contradiction
         | exact buildDeclsFromLoaded_buildList_emits_singleton rt hashWordsFn st hNotAsm hlkA hSing
-            rest _ _ _ _ hRest h
+            rest _ _ _ _ _ hRest h
         | dsimp only at h
         | split at h)
 
@@ -4306,7 +4312,7 @@ theorem buildDeclsFromLoaded_emits_owned_singleton {rt : WRoleTable}
       wSingletonToDeclPreWith rt st.modelKeys a lc.c (hintOfTag lc.hintTag) st.blobs = some (d0, p1) ∧
       SingletonDeclHeaderMatch d0 d ∧ d ∈ ds := by
   unfold buildDeclsFromLoaded at hbuild
-  cases hbl : buildDeclsFromLoaded.buildList rt hashWordsFn st .empty [] true false st.order with
+  cases hbl : buildDeclsFromLoaded.buildList rt hashWordsFn st .empty [] true false KeyTrie.empty st.order with
   | none => rw [hbl] at hbuild; exact nomatch hbuild
   | some p =>
     obtain ⟨ds0, pre0⟩ := p
@@ -4321,7 +4327,7 @@ theorem buildDeclsFromLoaded_emits_owned_singleton {rt : WRoleTable}
           · exact nomatch hbuild
     subst hdsEq
     exact buildDeclsFromLoaded_buildList_emits_singleton rt hashWordsFn st hNotAsm hlk hSing
-      st.order .empty [] true false hOrd hbl
+      st.order .empty [] true false KeyTrie.empty hOrd hbl
 
 private theorem planInterleavedLoop_mono (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (evPreOk : Bool) :
@@ -9760,6 +9766,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
   cases hinfo : c.info with
   | defn wd =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     cases hk : wd.kind with
     | defn =>
       rw [hk] at h; dsimp only at h
@@ -9777,6 +9784,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
       cases h; trivial
     | opaq =>
       rw [hk] at h; dsimp only at h
+      split at h; · exact nomatch h
       cases hs : wd.safety with
       | unsaf => rw [hs] at h; exact nomatch h
       | safe | part =>
@@ -9786,6 +9794,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
         cases h; trivial
   | axio wa =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     cases hu : wa.isUnsafe with
     | true => rw [hu] at h; exact nomatch h
     | false =>
@@ -9796,6 +9805,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
       · cases h; trivial
   | quot _ =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     split at h
     · exact nomatch h
     · cases h; trivial
@@ -10088,7 +10098,14 @@ theorem buildOwnedDeclsAt_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → 
               · cases hcm : convertMutsIndBlock rt hashWordsFn st (some planTrie) addr lc.c ms natOps with
                 | none => rw [hcm] at h; exact nomatch h
                 | some dInd =>
-                  rw [hcm] at h; cases h
+                  rw [hcm] at h; dsimp only at h
+                  have hdsEq : ds = [dInd] := by
+                    split at h
+                    · cases h; rfl
+                    · split at h
+                      · cases h; rfl
+                      · exact nomatch h
+                  subst hdsEq
                   intro d hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
                   subst hm; exact convertMutsIndBlock_nonTwin hi hcm
         | false =>
@@ -10134,17 +10151,18 @@ private theorem listReverseDecl_mem_iff (xs : List (Declaration .anon)) (d : Dec
 private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
     (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) :
     ∀ (xs : List DigestWords) (em : AddrNatTrie) (revDs : List (Declaration .anon))
-      (pre0 pu0 : Bool) {ds : List (Declaration .anon)} {preOut : Bool},
+      (pre0 pu0 : Bool) (seen : KeyTrie .anon Bool)
+      {ds : List (Declaration .anon)} {preOut : Bool},
       (∀ d ∈ revDs, NonTwinDecl d) →
-      buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs pre0 pu0 xs = some (ds, preOut) →
+      buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs pre0 pu0 seen xs = some (ds, preOut) →
       ∀ d ∈ ds, NonTwinDecl d
-  | [], _, revDs, _, _, _, _, hrev, h => by
+  | [], _, revDs, _, _, _, _, _, hrev, h => by
     unfold buildDeclsFromLoaded.buildList at h; cases h
     intro d hd; exact hrev d ((listReverseDecl_mem_iff revDs d).mp hd)
-  | addr :: rest, em, revDs, pre0, pu0, _, _, hrev, h => by
+  | addr :: rest, em, revDs, pre0, pu0, seen, _, _, hrev, h => by
     unfold buildDeclsFromLoaded.buildList at h
     cases hasm : addrSetContains st.assumedSet addr with
-    | true => rw [hasm] at h; exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+    | true => rw [hasm] at h; exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 seen hrev h
     | false =>
       rw [hasm] at h; dsimp only at h
       cases hlk : constTrieLookup st.consts addr with
@@ -10165,7 +10183,7 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
             cases hmp : isModeledProjDefn st lc.c wd with
             | false =>
               rw [hmp] at h; dsimp only at h
-              exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ hcons h
+              exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ _ hcons h
             | true =>
               rw [hmp] at h; dsimp only at h
               cases d0 with
@@ -10179,20 +10197,20 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
                   cases hrw : tryProjRewriteDefn rt hashWordsFn st acc.trie lc.c wd cv valE with
                   | none =>
                     rw [hrw] at h; dsimp only at h
-                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ hcons h
+                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ _ hcons h
                   | some valR =>
                     rw [hrw] at h; dsimp only at h
                     cases hpu : (indexedFind? acc.trie 0 punitName).isNone with
                     | false =>
                       rw [hpu] at h; dsimp only at h
-                      exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _
+                      exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ _
                         (fun d hm => by
                           rcases List.mem_cons.mp hm with rfl | hm'
                           · trivial
                           · exact hrev d hm') h
                     | true =>
                       rw [hpu] at h; dsimp only at h
-                      exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _
+                      exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ _
                         (fun d hm => by
                           rcases List.mem_cons.mp hm with rfl | hm'
                           · trivial
@@ -10200,29 +10218,29 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
                             · trivial
                             · exact hrev d hm'') h
               | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
-                exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ hcons h
+                exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ _ hcons h
         | axio _ | quot _ =>
           rw [hinfo] at h; dsimp only at h
           cases hw : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
           | none => rw [hw] at h; exact nomatch h
           | some res =>
             rw [hw] at h; dsimp only at h
-            exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _
+            exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ _
               (fun d hm => (List.mem_cons.mp hm).elim (fun he => he ▸ wSingletonToDeclPreWith_nonTwin hw) (hrev d)) h
         | recr _ =>
           rw [hinfo] at h; dsimp only at h
           split at h
-          · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+          · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 seen hrev h
           · exact nomatch h
         | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
           rw [hinfo] at h; dsimp only at h
-          exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+          exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 seen hrev h
         | muts ms =>
           rw [hinfo] at h; dsimp only at h
           cases haem : addrSetContains em addr with
           | true =>
             rw [haem] at h
-            exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+            exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 seen hrev h
           | false =>
             rw [haem] at h; dsimp only at h
             cases hi : mutsHasIndc ms with
@@ -10234,7 +10252,7 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
                 rw [hnd] at h; simp only [Bool.false_eq_true, ite_false] at h
                 split at h
                 · split at h
-                  · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ revDs pre0 pu0 hrev h
+                  · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ revDs pre0 pu0 seen hrev h
                   · exact nomatch h
                 · split at h
                   · exact nomatch h
@@ -10253,15 +10271,20 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
                         | some acc =>
                           rw [hpl] at hdOpt; dsimp only at hdOpt
                           exact convertMutsIndBlock_nonTwin hi hdOpt
-                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ (dInd :: revDs) pre0 pu0
-                      (fun d hm => (List.mem_cons.mp hm).elim (fun he => he ▸ hdNT) (hrev d)) h
+                    have hIndNT : ∀ d ∈ dInd :: revDs, NonTwinDecl d := fun d hm =>
+                      (List.mem_cons.mp hm).elim (fun he => he ▸ hdNT) (hrev d)
+                    split at h
+                    · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ (dInd :: revDs) pre0 pu0 seen hIndNT h
+                    · split at h
+                      · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ (dInd :: revDs) pre0 pu0 seen hIndNT h
+                      · exact nomatch h
             | false =>
               rw [hi] at h; dsimp only at h
               cases har : mutsAllRecr ms with
               | true =>
                 rw [har] at h; dsimp only at h
                 split at h
-                · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ revDs pre0 pu0 hrev h
+                · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ revDs pre0 pu0 seen hrev h
                 · exact nomatch h
               | false =>
                 rw [har] at h; dsimp only at h
@@ -10273,7 +10296,7 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
                   cases hmp : mutsHasModeledProjDefn st lc.c ms with
                   | false =>
                     rw [hmp] at h; dsimp only at h
-                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _
+                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _ _
                       (fun d hm => ((listRevPrependDecl_mem_iff _ _ d).mp hm).elim (hcdNT d) (hrev d)) h
                   | true =>
                     rw [hmp] at h; dsimp only at h
@@ -10287,14 +10310,14 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
                         (st := st) (trie := acc.trie) (c := lc.c) (natOps := true)
                         ms res.1 res.2 false hcdNT
                       split at h
-                      · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _
+                      · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _ _
                           (fun d hm => by
                             rcases (listRevPrependDecl_mem_iff _ _ d).mp hm with h1 | h2
                             · exact hrwNT d h1
                             · rcases List.mem_cons.mp h2 with rfl | h3
                               · trivial
                               · exact hrev d h3) h
-                      · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _
+                      · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _ _
                           (fun d hm => ((listRevPrependDecl_mem_iff _ _ d).mp hm).elim (hrwNT d) (hrev d)) h
 
 theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
@@ -10302,7 +10325,7 @@ theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList �
     (h : buildDeclsFromLoaded rt hashWordsFn st = some (ds, ev, preOk)) :
     ∀ d ∈ ds, NonTwinDecl d := by
   unfold buildDeclsFromLoaded at h
-  cases hbl : buildDeclsFromLoaded.buildList rt hashWordsFn st .empty [] true false st.order with
+  cases hbl : buildDeclsFromLoaded.buildList rt hashWordsFn st .empty [] true false KeyTrie.empty st.order with
   | none => rw [hbl] at h; exact nomatch h
   | some p =>
     obtain ⟨ds0, pre0⟩ := p
@@ -10316,7 +10339,7 @@ theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList �
           · cases h; rfl
           · exact nomatch h
     subst hdsEq
-    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st st.order .empty [] true false
+    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st st.order .empty [] true false KeyTrie.empty
       (fun _ hm => nomatch hm) hbl
 
 private theorem planInterleavedLoop_nonTwin_aux (rt : WRoleTable)

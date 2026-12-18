@@ -841,15 +841,22 @@ def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := 
       | some reason => s!" (the kernel's admission of the table is not established: {reason})"
       | none => ""
     throw (IO.userError s!"refused: {why}{detail}")
+  let mut bindingEffective := bindingDischarged
   if let some ctx := Ix.Claim.context? claim then
-    if bindingDischarged && !ctx.literalClass && ctx.binding != default && !pol.customBinding then
-      let es ← match suppliedEnvs? with
-        | some es => pure es
-        | none => loadSupplied
-      checkPinnedLiteralRoles pol default ctx es
+    if bindingDischarged && !ctx.literalClass && ctx.binding != default then
+      if !pol.customBinding then
+        let es ← match suppliedEnvs? with
+          | some es => pure es
+          | none => loadSupplied
+        checkPinnedLiteralRoles pol default ctx es
+      else
+        bindingEffective := false
+        IO.eprintln s!"warning: --allow-custom-binding bypassed host-side pinned literal-support \
+          and trust-anchor (True/True.intro) role checks for custom role table {ctx.binding}; \
+          the binding proof alone does not discharge those host-side pins"
   let mode ← BatchVerifier.modeRef.get
-  let stmt ← IO.ofExcept (statement claim bindingDischarged assumptionsDischarged tableAdmitted route unestablished mode)
-  if p.hasFlag "require-theorem" && !theoremApplies claim bindingDischarged route mode then
+  let stmt ← IO.ofExcept (statement claim bindingEffective assumptionsDischarged tableAdmitted route unestablished mode)
+  if p.hasFlag "require-theorem" && !theoremApplies claim bindingEffective route mode then
     throw (IO.userError "refused: --require-theorem requires a proved soundness theorem covering this verification route")
   return stmt
 

@@ -20,7 +20,7 @@ theorem guardedLinked_of_check {l : Driver.TypedLinked} (h : checkLinked l = tru
     GuardedLinked l := by
   simp only [checkLinked, Bool.and_eq_true, beq_iff_eq, and_assoc] at h
   obtain ⟨ids, hp, hb, hg, hc⟩ := h
-  refine Or.inr ⟨911, _, _, ScalarEncoder.pins_of_check hp, hg, hb, ?_⟩
+  refine Or.inr ⟨913, _, _, ScalarEncoder.pins_of_check hp, hg, hb, ?_⟩
   intro lp run desc hr hf hd _
   simp only [hr, hf, hd, Bool.and_eq_true, Option.any_eq_true, and_assoc] at hc
   obtain ⟨mem, ⟨spec, hs, hh⟩, hc, hstr, hi, ht, hu, he, hcrumb, hl, hn⟩ := hc
@@ -57,18 +57,18 @@ theorem guardedLinked_of_check {l : Driver.TypedLinked} (h : checkLinked l = tru
   · exact (outside (List.getElem_mem (n := 8) (by simp [CodecCheck.specs]))).elim
   · exact .inl (BitVecCheck.core774 _ ht)
   · exact .inl (BitVecCheck.core775 _ hu)
-  · exact .inl (IntCheck.of_check _ hi 850 (by decide))
-  · exact .inl (IntCheck.of_check _ hi 851 (by decide))
+  · exact .inl (IntCheck.of_check _ hi 852 (by decide))
+  · exact .inl (IntCheck.of_check _ hi 853 (by decide))
   · exact .inl size
   · exact .inl last
-  · exact .inl (IntCheck.of_check _ hi 854 (by decide))
-  · exact .inl (IntCheck.of_check _ hi 855 (by decide))
   · exact .inl (IntCheck.of_check _ hi 856 (by decide))
   · exact .inl (IntCheck.of_check _ hi 857 (by decide))
   · exact .inl (IntCheck.of_check _ hi 858 (by decide))
   · exact .inl (IntCheck.of_check _ hi 859 (by decide))
   · exact .inl (IntCheck.of_check _ hi 860 (by decide))
   · exact .inl (IntCheck.of_check _ hi 861 (by decide))
+  · exact .inl (IntCheck.of_check _ hi 862 (by decide))
+  · exact .inl (IntCheck.of_check _ hi 863 (by decide))
   · exact .inl eq
   · exact .inr ⟨rfl, scalar⟩
   · exact .inl append

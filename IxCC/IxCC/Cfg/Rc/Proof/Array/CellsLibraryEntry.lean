@@ -1022,7 +1022,7 @@ def LibEntrySim (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Prog
     ns.length = sourceG.params.length →
     SlowHeap (ArrBodyCtorOk (arrTablesOf P pairs)) H1 addresses mem
       (fun k => ext k + refsIn k vs) ctx base bump limit regionBytes slots lists →
-    let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll
+    let lp := cellsPtrEqStage F P pairs borrows slow rs entry ll
     ∃ gF env, lp.funcs[g]? = some gF ∧ Lir.bindParams {} gF.params ws = some env ∧
       ∀ clock, CellsResultAt P pairs lp H1 addresses mem ext ctx base limit regionBytes clock
         { mem, ctx, stack := [{ fn := g, label := 0, pos := 0, env }] } []
@@ -1066,7 +1066,7 @@ theorem entryOk_of_librarySim {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
     (heq : NatLibEqns F slow)
     (hsim : LibEntrySim F bodies P borrows uniqs ll slow main pairs functions rs entry)
     {op : Lam.Prim} (hop : op ∈ Rt.NatCells.natPrims) {g : Nat} (hg : slow.entry op = some g) :
-    EntryOk (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll) g op
+    EntryOk (cellsPtrEqStage F P pairs borrows slow rs entry ll) g op
       (ArrBodyCtorOk (arrTablesOf P pairs)) := by
   intro H0 H1 addresses mem ext ctx base bump limit regionBytes slots lists vs ws ns n
     hws hns hsem hHok0 hinc hslow1
@@ -1370,7 +1370,7 @@ theorem entryDecOk_of_librarySim {F : Fir.Program} {bodies : Src.NatMap Own.Plai
     (heq : NatLibEqns F slow)
     (hsim : LibEntrySim F bodies P borrows uniqs ll slow main pairs functions rs entry)
     {op : Lam.Prim} (hop : op ∈ Rt.NatCells.natPrims) {g : Nat} (hg : slow.entry op = some g) :
-    EntryDecOk (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll) g op
+    EntryDecOk (cellsPtrEqStage F P pairs borrows slow rs entry ll) g op
       (ownTables (cellsTablesOf F P pairs slow).base) (ArrBodyCtorOk (arrTablesOf P pairs)) := by
   intro H0 H1 addresses mem ext ctx base bump limit regionBytes slots lists vs ws r
     hws heval hctor hHok0 hinc hslow1
@@ -1420,7 +1420,7 @@ theorem cellsEntriesCover_of_librarySim {F : Fir.Program} {bodies : Src.NatMap O
     (heq : NatLibEqns F slow)
     (hsim : LibEntrySim F bodies P borrows uniqs ll slow main pairs functions rs entry) :
     EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll)
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll)
       (ownTables (cellsTablesOf F P pairs slow).base)
       (ArrBodyCtorOk (arrTablesOf P pairs)) :=
   cellsEntriesCover fun _ hop _ hg =>

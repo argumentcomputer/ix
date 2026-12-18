@@ -386,7 +386,20 @@ def arity (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO (Array S
   let mut out := #[]
   let mut entered : List String := []
   for r in fx.roots do
-    let inp ← ingressFile ixe [r.name]
+    let inp ←
+      if r.name == "Arity.spin" then
+        -- `Arity.spin.eq_def` (`spin n = spin (n + 1)`) is an intentionally divergent
+        -- `partial_fixpoint` unfolding equation whose RHS is an unguarded self-call, so
+        -- `AutoHints` filters it out (`isUnguardedSelfRhs`); supply it explicitly.
+        let spinEqn : Src.Proposal := {
+          kind := .eqn
+          subject := ← recordedAddr ixe "Arity.spin"
+          theorem? := some (← recordedAddr ixe "Arity.spin.eq_def")
+          name? := some "Arity.spin"
+        }
+        ingressFileWith ixe #[spinEqn] [r.name]
+      else
+        ingressFile ixe [r.name]
     let label := s!"{r.name.replace "." "_"}-phase1"
     let res ← IO.lazyPure fun _ => compile {} inp midDefault
     match arityEntered.find? (·.1 == r.name) with

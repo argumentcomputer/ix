@@ -527,10 +527,10 @@ every layer of the Protocol `v6` pipeline as pinned when the tables were taken u
 
 **Shapes measured on earlier artifacts.** None of the artifact or key digests in this
 section is a current pin in `tools/formal-aiur.keys` (`ixvm-a` `cb9e77c9…`, `ixvm-c`
-`26fee749…`, `verifier` `311d7b0e…`, `aggregation` `7fc6c71d…`, `aggregation-c`
-`8ed917bb…`), the Endpoint 1 rows describe the retired Plonkish `IXSTARK6` v2 route, and
+`c9185831…`, `verifier` `311d7b0e…`, `aggregation` `7fc6c71d…`, `aggregation-c`
+`46e00ff5…`), the Endpoint 1 rows describe the retired Plonkish `IXSTARK6` v2 route, and
 `crates/proof-compression/` no longer exists. The tables below have not been re-measured
-on the 0.5 pins; in particular the default IxVM-C artifact (317 circuits) has no row.
+on the 0.5 pins; in particular the default IxVM-C artifact (310 circuits) has no row.
 Regenerate a statistics fixture with
 `cargo run --release -p aiur --features stark --example artifact_statistics -- <artifact>.ixa 23`
 (`Scripts/CheckFormal.lean` compares the fixture's `artifact_blake3` with the key file).
@@ -692,7 +692,7 @@ and on-chain verification properties:
   - Constraint batching (ALI): $\varepsilon_{\text{ALI}} \le C / p^3$ ($\ge 176$b for $C \le 2^{16}$).
   - Out-of-domain evaluation (DEEP): $\varepsilon_{\text{DEEP}} \le (2|D| + \max(d_{\max} N, (q+1)N)) / p^3$ ($\ge 163$b for $N = 2^{24}, \text{lb} = 2$).
   - LogUp lookup argument (`fractionLE_logup_pair_or_zero_denom`): $\varepsilon_{\text{LogUp}} \le (W + 2) L / p^3$ ($\ge 157$b for $L = 2^{29}, W = 64$).
-  - FRI batching, commit phase, & DEEP-ALI STARK soundness: Lean proves `CertiFri.P3.Exec.curveListCA_fp3`, `batchedLineListCA_of_curveListCA`, `tensor2DMCA_johnson_of_curveListCA`, and `goldilocksExt3_tensor2DMCA_ud_128` / `goldilocksExt3_zk_tensor2DMCA_ud_128` over $\mathbb{F}_{p^3}$, and connects them to `CertiFRI` (`784c2b89`)'s executable tensor-batched verifiers—both binary `Stark.verifyBatchTensor` and multi-arity 2/4/8-ary `Stark.verifyBatchTensorMultiArity` at the shipped Endpoint 1 profiles. Across the entire Tier-2 Goldilocks domain (`tensorCapOk`: `kCol + kOpen ≤ 32 ∧ logMaxHeight ≤ 32`), `CertiFRI` eliminates the legacy `2^33`/`2^36` exponential `htensor` cap, proves incremental-sponge `SpongeCommitted` (`c = 3/2`) STARK soundness with collision term $3 N^2 / (2|D|)$ independent of shard count and rounds, and—via mandatory **Stage-1 pinning** (`stage_1_pinning = 1`)—proves full-cap Johnson-regime multi-shard **field-balance** (`BatchStatementHoldsFieldPlain`, $\varepsilon_{\text{rbr}} \le \frac{3}{4} \cdot 2^{-128}$), with a 133-bit round term for the guarded fixed-trace inner verifier (`guardedField_soundness_133`), alongside keyed byte-level soundness for `Profile.verifyBytesPinned` and 1-shard outer compact verifiers (`verifyCompactSingleBytes` / `verifyCompactZkBytes`). **Residual:** Rust `multi-stark` / `stark-shrinker` binaries and the 31 hand-bound chip specs remain differential/CI-tested rather than extracted from Lean (while pure-Lean `ix verify --ixvm-vk / --aggr-vk` and `OuterCompact.outerAcceptsStrict` run CertiFRI's Lean verifiers directly).
+  - FRI batching, commit phase, & DEEP-ALI STARK soundness: Lean proves `CertiFri.P3.Exec.curveListCA_fp3`, `batchedLineListCA_of_curveListCA`, `tensor2DMCA_johnson_of_curveListCA`, and `goldilocksExt3_tensor2DMCA_ud_128` / `goldilocksExt3_zk_tensor2DMCA_ud_128` over $\mathbb{F}_{p^3}$, and connects them to `CertiFRI` (`784c2b89`)'s executable tensor-batched verifiers—both binary `Stark.verifyBatchTensor` and multi-arity 2/4/8-ary `Stark.verifyBatchTensorMultiArity` at the shipped Endpoint 1 profiles. Across the entire Tier-2 Goldilocks domain (`tensorCapOk`: `kCol + kOpen ≤ 32 ∧ logMaxHeight ≤ 32`), `CertiFRI` eliminates the legacy `2^33`/`2^36` exponential `htensor` cap, proves incremental-sponge `SpongeCommitted` (`c = 3/2`) STARK soundness with collision term $3 N^2 / (2|D|)$ independent of shard count and rounds, and—via mandatory **Stage-1 pinning** (`stage_1_pinning = 1`)—proves full-cap Johnson-regime multi-shard **field-balance** (`BatchStatementHoldsFieldPlain`, $\varepsilon_{\text{rbr}} \le \frac{3}{4} \cdot 2^{-128}$), with a 133-bit round term for the guarded fixed-trace inner verifier (`guardedField_soundness_133`), alongside keyed byte-level soundness for `Profile.verifyBytesPinned` and 1-shard outer compact verifiers (`verifyCompactSingleBytes` / `verifyCompactZkBytes`). **Residual:** Rust `multi-stark` / `stark-shrinker` binaries remain differential/CI-tested rather than extracted from Lean, and the 31 substituted `ixvm-c` functions carry Lean-level kernel-checked backward contracts validated with the native link gate `ShippedLinkGate.ok` (while pure-Lean `ix verify --ixvm-vk / --aggr-vk` and `OuterCompact.outerAcceptsStrict` run CertiFRI's Lean verifiers directly).
 - **FRI query-phase soundness (classical & post-quantum QROM):**
   - For rate $\rho = 2^{-\text{lb}}$ and finite-$m$ ($m = 16$) Johnson agreement factor $\theta_J = (1 + \frac{1}{32})\sqrt{\rho} = \frac{33}{32} 2^{-\text{lb}/2}$, each query rejects a far codeword with failure $\le \theta_J$. With $q$ queries and $w$ query PoW bits:
     - Classical query-phase estimate (distinct from overall bits of hashing work): $q \cdot (-\log_2 \theta_J) + w$.
@@ -773,7 +773,7 @@ CertiFRI's Lean verifiers (`Profile.verifyBytesPinned`, `verifyCompactSingleByte
 `verifyCompactZkBytes`) directly with zero Mathlib, closing the verifier-model gap on the
 pure-Lean verification path. The [Route D checker](../IxCC/docs/ep1-bridge.md) requires a grounded
 ELF and pinned theorem environment. Rust provers/verifiers
-(`multi-stark`, `stark-shrinker`, `ix-proof-compression`), the 31 hand-bound chip specs,
+(`multi-stark`, `stark-shrinker`, `ix-proof-compression`), the native `ShippedLinkGate.ok` link gate for the 31 substituted `ixvm-c` functions,
 and Solidity verifiers remain differential/CI tested rather than extracted from Lean.
 
 "Lean-Certified" below means that a statement is proved, not that it is about

@@ -542,20 +542,21 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
   generalize ([] : List (Declaration .anon)) = revDs at hbl hrevInv
   generalize true = pre0 at hbl
   generalize false = pu0 at hbl
+  generalize (KeyTrie.empty : KeyTrie .anon Bool) = seen0 at hbl
   generalize st.order = ord at hbl
-  revert hrevInv; revert hbl; revert pu0; revert pre0; revert revDs; revert emitted
+  revert hrevInv; revert hbl; revert seen0; revert pu0; revert pre0; revert revDs; revert emitted
   induction ord with
   | nil =>
-    intro _ _ _ _ hbl hrevInv
+    intro _ _ _ _ _ hbl hrevInv
     unfold buildDeclsFromLoaded.buildList at hbl
     cases hbl
     intro d hm
     exact hrevInv d (mem_listReverseDecl'.mp hm)
   | cons addr rest ih =>
-    intro emitted revDs _ _ hbl hrevInv
+    intro emitted revDs _ _ _ hbl hrevInv
     unfold buildDeclsFromLoaded.buildList at hbl
     cases hasm : addrSetContains st.assumedSet addr with
-    | true => rw [hasm] at hbl; exact ih _ _ _ _ hbl hrevInv
+    | true => rw [hasm] at hbl; exact ih _ _ _ _ _ hbl hrevInv
     | false =>
       rw [hasm] at hbl; dsimp only at hbl
       cases hlk : constTrieLookup st.consts addr with
@@ -574,7 +575,7 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
             have hCons : ∀ x ∈ res.1 :: revDs, DeclTypedOrigin rt st x := by
               intro x hx; cases hx with | head => exact hOrigD | tail _ ht => exact hrevInv x ht
             cases hmod : isModeledProjDefn st lc.c wd with
-            | false => rw [hmod] at hbl; exact ih _ _ _ _ hbl hCons
+            | false => rw [hmod] at hbl; exact ih _ _ _ _ _ hbl hCons
             | true =>
               rw [hmod] at hbl; dsimp only at hbl
               cases hd : res.1 with
@@ -587,7 +588,7 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
                     Or.inr (Or.inl ⟨addr, lc, res.1, res.2, hlk, Or.inl ⟨wd, hinfo⟩, hsing,
                       Or.inr ⟨cv, valE, valR, hint, hd, rfl⟩⟩)
                   split at hbl
-                  · apply ih _ _ _ _ hbl
+                  · apply ih _ _ _ _ _ hbl
                     intro x hx
                     cases hx with
                     | head => exact hOrigR
@@ -595,21 +596,21 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
                       cases ht1 with
                       | head => exact Or.inr (Or.inr trivial)
                       | tail _ ht2 => exact hrevInv x ht2
-                  · apply ih _ _ _ _ hbl
+                  · apply ih _ _ _ _ _ hbl
                     intro x hx
                     cases hx with
                     | head => exact hOrigR
                     | tail _ ht => exact hrevInv x ht
-                · rw [hd] at hCons; exact ih _ _ _ _ hbl hCons
+                · rw [hd] at hCons; exact ih _ _ _ _ _ hbl hCons
               | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
-                rw [hd] at hbl hCons; exact ih _ _ _ _ hbl hCons
+                rw [hd] at hbl hCons; exact ih _ _ _ _ _ hbl hCons
         | axio a =>
           rw [hinfo] at hbl; dsimp only at hbl
           cases hsing : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
           | none => rw [hsing] at hbl; exact nomatch hbl
           | some res =>
             rw [hsing] at hbl; dsimp only at hbl
-            apply ih _ _ _ _ hbl
+            apply ih _ _ _ _ _ hbl
             intro x hx
             cases hx with
             | head =>
@@ -622,7 +623,7 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
           | none => rw [hsing] at hbl; exact nomatch hbl
           | some res =>
             rw [hsing] at hbl; dsimp only at hbl
-            apply ih _ _ _ _ hbl
+            apply ih _ _ _ _ _ hbl
             intro x hx
             cases hx with
             | head =>
@@ -632,14 +633,14 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
         | recr r =>
           rw [hinfo] at hbl; dsimp only at hbl
           split at hbl
-          · exact ih _ _ _ _ hbl hrevInv
+          · exact ih _ _ _ _ _ hbl hrevInv
           · exact nomatch hbl
         | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
-          rw [hinfo] at hbl; exact ih _ _ _ _ hbl hrevInv
+          rw [hinfo] at hbl; exact ih _ _ _ _ _ hbl hrevInv
         | muts ms =>
           rw [hinfo] at hbl; dsimp only at hbl
           cases hemit : addrSetContains emitted addr with
-          | true => rw [hemit] at hbl; exact ih _ _ _ _ hbl hrevInv
+          | true => rw [hemit] at hbl; exact ih _ _ _ _ _ hbl hrevInv
           | false =>
             rw [hemit] at hbl; dsimp only at hbl
             cases hindc : mutsHasIndc ms with
@@ -648,17 +649,22 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
               split at hbl; · exact nomatch hbl
               split at hbl
               · split at hbl
-                · exact ih _ _ _ _ hbl hrevInv
+                · exact ih _ _ _ _ _ hbl hrevInv
                 · exact nomatch hbl
               · cases h1 : convertMutsIndBlock rt blake3PureWords st none addr lc.c ms with
                 | some dInd =>
                   rw [h1] at hbl; dsimp only at hbl
                   obtain ⟨blk, nP, rfl⟩ := convertMutsIndBlock_isInd h1
-                  apply ih _ _ _ _ hbl
-                  intro x hx
-                  cases hx with
-                  | head => exact Or.inr (Or.inr trivial)
-                  | tail _ ht => exact hrevInv x ht
+                  have hIndCons : ∀ x ∈ Declaration.indDecl blk nP :: revDs, DeclTypedOrigin rt st x := by
+                    intro x hx
+                    cases hx with
+                    | head => exact Or.inr (Or.inr trivial)
+                    | tail _ ht => exact hrevInv x ht
+                  split at hbl
+                  · exact ih _ _ _ _ _ hbl hIndCons
+                  · split at hbl
+                    · exact ih _ _ _ _ _ hbl hIndCons
+                    · exact nomatch hbl
                 | none =>
                   rw [h1] at hbl; dsimp only at hbl
                   cases hplan : planDeclsFinalLoop false
@@ -672,18 +678,23 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
                     | some dInd =>
                       rw [h2] at hbl; dsimp only at hbl
                       obtain ⟨blk, nP, rfl⟩ := convertMutsIndBlock_isInd h2
-                      apply ih _ _ _ _ hbl
-                      intro x hx
-                      cases hx with
-                      | head => exact Or.inr (Or.inr trivial)
-                      | tail _ ht => exact hrevInv x ht
+                      have hIndCons : ∀ x ∈ Declaration.indDecl blk nP :: revDs, DeclTypedOrigin rt st x := by
+                        intro x hx
+                        cases hx with
+                        | head => exact Or.inr (Or.inr trivial)
+                        | tail _ ht => exact hrevInv x ht
+                      split at hbl
+                      · exact ih _ _ _ _ _ hbl hIndCons
+                      · split at hbl
+                        · exact ih _ _ _ _ _ hbl hIndCons
+                        · exact nomatch hbl
             | false =>
               rw [hindc] at hbl; dsimp only at hbl
               cases hallR : mutsAllRecr ms with
               | true =>
                 rw [hallR] at hbl; dsimp only at hbl
                 split at hbl
-                · exact ih _ _ _ _ hbl hrevInv
+                · exact ih _ _ _ _ _ hbl hrevInv
                 · exact nomatch hbl
               | false =>
                 rw [hallR] at hbl; dsimp only at hbl
@@ -704,7 +715,7 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
                   cases hmp : mutsHasModeledProjDefn st lc.c ms with
                   | false =>
                     rw [hmp] at hbl; dsimp only at hbl
-                    apply ih _ _ _ _ hbl
+                    apply ih _ _ _ _ _ hbl
                     intro x hx
                     rcases mem_listRevPrependDecl'.mp hx with h1 | h2
                     · obtain ⟨k, hk⟩ := exists_getElem?_of_mem' h1
@@ -720,7 +731,7 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
                       (rctx := mutsDefnRootCtx rt st.modelKeys st.blobs addr lc.c ms)
                       ms res.1 res.2 false 0 hDefTyped
                     split at hbl
-                    · apply ih _ _ _ _ hbl
+                    · apply ih _ _ _ _ _ hbl
                       intro x hx
                       rcases mem_listRevPrependDecl'.mp hx with h1 | h2
                       · obtain ⟨k, hk⟩ := exists_getElem?_of_mem' h1
@@ -729,7 +740,7 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
                       · cases h2 with
                         | head => exact Or.inr (Or.inr trivial)
                         | tail _ ht => exact hrevInv x ht
-                    · apply ih _ _ _ _ hbl
+                    · apply ih _ _ _ _ _ hbl
                       intro x hx
                       rcases mem_listRevPrependDecl'.mp hx with h1 | h2
                       · obtain ⟨k, hk⟩ := exists_getElem?_of_mem' h1

@@ -71,9 +71,17 @@ against the same target, environment root and pinned theorem.
 | Anonymous theorem closure | `aa3463510f2961629844e2049a3c28f121ad09fa970c2db7287962b4bcc19a41` |
 
 The balanced target `verifyEp1BalancedCompiled` reads its key from the input frame.
-The stored theorem places the key check inside its conclusion. Consumers
-must bind the STARK key and claims independently. The script's four pins
-authenticate the program and theorem, and do not select a STARK key.
+The stored theorem places the key check inside its conclusion. The standalone key-pinning
+EP1 ELFs (`verifyEp1CompactPinned`, `verifyEp1BalancedPinned`, and the `tiling2-*` variants)
+check only the outer verifying key against their internal pin and verify the outer STARK proof
+for the claim bytes carried in the frame — they do **not** bind the inner aggregation verifying
+key (`innerVk = BLAKE3(aggr_vk_bytes)`), the Ix statement digest
+(`claimDigest = BLAKE3(MultiStark.serializeClaims #[Aiur.buildClaim aggrEntry (Aggr.pubInput allowed (Ix.Claim.ser claim)) #[]])`),
+or `ClaimPolicy`. Do not treat an ELF exit `0` / `#1` alone as verifying an Ix claim: prepare
+frames with `Scripts/Ep1/MakeEp1Frame.lean` / `Scripts/Ep1/MakeEp1Tiling2Frame.lean` (which
+pin `innerVk` against `tools/formal-aiur.keys` by default and accept `--expected-claim-digest`),
+and check `ClaimPolicy` (or use `ix verify`, which performs all three checks). The script's four
+Route D pins authenticate the program and theorem, and do not select a STARK key.
 
 ## Historical design and original gap analysis
 

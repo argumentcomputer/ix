@@ -567,7 +567,8 @@ theorem cells_proj_at (facts : CellsFunFacts F bodies P pairs slow)
       retDun jDuns)
     (heap : CellsHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists) :
-    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes
+      (clock / PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins
         (Own.Plain.eraseCode (.bind x (.proj y c i) k)))

@@ -1,0 +1,1981 @@
+import IxCC.Cfg.Rc.Proof.PtrEqReflect
+import IxCC.Rt.Rc.Array.Proof.UnifiedRelease
+import IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers
+import IxCC.Rt.Rc.Proof.Readback.Fuel
+import IxCC.Lir.Proof.Relabel
+import IxCC.Own.Plain.Proof.Owned.Reach
+import IxCC.Own.Plain.Proof.Owned.Takes
+import IxCC.Rt.Proof.Heap
+import IxCC.Rt.Proof.Chunk
+import IxCC.Rt.Proof.Rel
+import IxCC.Rt.Proof.SwitchLink
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawWords
+import IxCC.X86.Width
+
+/-! # Soundness of Certified x86-64 `ptrEq` Entry Prologue (`IxCC.Cfg.Rc.Proof.PtrEq`)
+
+Mode-independent (`{nc : Bool}`) verification primitives bridging
+`IxCC.Cfg.Rc.Proof.PtrEqReflect` to both the plain-RC (`Array/Sound`) and counted-cells
+(`CellsWholeCode` / `CellsSound`) x86-64 lowering proofs:
+
+1. **Plan & eligibility inversion** (`lookupEntry_buildPlan_spec`): recovers the certified
+   candidate `cand ∈ discoverPtrEqCandsCtorBounded F effL.cert`, exact `trueInfo` row in
+   `F.ctorInfo?`, `dataWordInj`, and `ownedTaggedIdx` characterization.
+2. **`Lir.FuncSim` preservation** (`instrumentFuncAtBase_funcSim`, `instrumentAtBase_funcSim`):
+   proves `PtrEq` entry instrumentation commutes cleanly with `prune` and `splitCriticalEdges`
+   via a `+2` shifted label relation.
+3. **Word injectivity on `.data d`** (`fir_eq_of_word_eq`): combines live arena address
+   uniqueness (`UnifiedAllocatorReady.slot_unique_by_address`) on even words with
+   `dataWordInj` + `ctor0Word` injectivity on odd words to deduce exact `Fir.Val` equality
+   (and `FirValKeyEq`) from machine-word equality `w_a = w_b`.
+4. **Arena depth bound & clock scaling** (`ctorDepth_le_region`, `ptrClockScale_gt_budget`):
+   bounds `ctorDepth v₁ ≤ 1 + regionBytes / 8` from `Readback.liveBefore` capacity and
+   `Own.Rc.HeapOk`, proving `ptrSlopeOf * ctorDepth v₁ + ptrSlackOf < ptrClockScale`.
+5. **Block `0` guard & Block `1` release loop** (`ptrEq_enter_branch_ne`,
+   `ptrEq_enter_branch_eq`, `ptrEq_decStmts_run`, `refsIn_ownedTagged_eq`): executes Block `0`'s
+   `cmp + br` at cost `0` and Block `1`'s `l.decWrapper` calls via `decArr_release_unified_tags_kept`,
+   preserving `UnifiedAllocatorReady`, `HeapOk`, `ReachablePreserved`, `PrivPreserved`,
+   `ArrKindsPreserved`, and live-cell backwards existence, reaching `RetAt ... (Rt.ctor0Word e.trueTag)`. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Cfg.Rc.PtrEq
+
+open IxCC.Fir (Var FunId Arg Code CtorInfo)
+open IxCC.Key (CtorKey)
+open IxCC.Shape (Shape)
+open IxCC.Fir.Shape (FunShapes ShapeCert ValOk ValsOk arrEnc)
+open IxCC.Cfg.Rc.Native (Layout decrementWrapper)
+open IxCC.Rt.Rc.Procs (AddressMap valueWord Slot)
+open IxCC.Rt.Rc.Array (UnifiedAllocatorReady ArrKindsPreserved decArrEnv)
+open IxCC.Own (RVal Heap Body Cell OMode)
+open IxCC.Own.Rc (Balance HeapOk refsIn dropAll)
+
+/-! ## Section 1: Plan & Eligibility Inversion -/
+
+theorem ctorNullaryTag?_spec {F : Fir.Program} {k : CtorKey} {tag : Nat}
+    (h : ctorNullaryTag? F k = some tag) :
+    k ≠ .arr ∧ F.known.natZero ≠ some k ∧ F.known.natSucc ≠ some k ∧
+    ∃ ci : Fir.CtorInfo,
+      F.ctorInfo? k = some ci ∧ ci.key = k ∧ ci.arity = 0 ∧ ci.fieldless = true ∧
+      ci.tag = tag ∧ ci.tag ≤ Rt.maxTag := by
+  unfold ctorNullaryTag? at h
+  split at h
+  · cases h
+  · rename_i hnot
+    simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hnot
+    cases hci : F.ctorInfo? k with
+    | none => simp [hci] at h
+    | some ci =>
+      simp only [hci] at h
+      split at h
+      · rename_i hok
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hok
+        simp only [Option.some.injEq] at h
+        have hkey : ci.key = k := by
+          unfold Fir.Program.ctorInfo? Fir.CtorInfo.ofKey at hci
+          cases hf : F.ctors.find? (·.key == k) with
+          | none => simp [hf] at hci
+          | some e =>
+            simp only [hf, Option.map_some, Option.some.injEq] at hci
+            subst hci
+            rfl
+        exact ⟨hnot.1.1, hnot.1.2, hnot.2, ci, rfl, hkey, hok.1.1, hok.1.2, h, hok.2⟩
+      · cases h
+
+theorem nullaryTagsInjective_spec {F : Fir.Program} :
+    ∀ {ks : List CtorKey}, nullaryTagsInjective F ks = true →
+      ∀ {k₁ k₂ : CtorKey}, k₁ ∈ ks → k₂ ∈ ks →
+        ∃ t₁ t₂, ctorNullaryTag? F k₁ = some t₁ ∧ ctorNullaryTag? F k₂ = some t₂ ∧
+          (t₁ = t₂ → k₁ = k₂)
+  | [], _, _, _, h1, _ => by cases h1
+  | k :: rest, h, k₁, k₂, h1, h2 => by
+    unfold nullaryTagsInjective at h
+    cases hk : ctorNullaryTag? F k with
+    | none => simp [hk] at h
+    | some t =>
+      simp only [hk, Bool.and_eq_true] at h
+      obtain ⟨hall, hrest⟩ := h
+      rcases List.mem_cons.mp h1 with rfl | h1' <;> rcases List.mem_cons.mp h2 with rfl | h2'
+      · exact ⟨t, t, hk, hk, fun _ => rfl⟩
+      · have hcheck := List.all_eq_true.mp hall k₂ h2'
+        simp only [Bool.or_eq_true, beq_iff_eq] at hcheck
+        rcases hcheck with rfl | hne
+        · exact ⟨t, t, hk, hk, fun _ => rfl⟩
+        · cases hk2 : ctorNullaryTag? F k₂ with
+          | none => simp [hk2] at hne
+          | some t₂ =>
+            simp only [hk2, bne_iff_ne] at hne
+            exact ⟨t, t₂, hk, rfl, fun heq => absurd heq.symm hne⟩
+      · have hcheck := List.all_eq_true.mp hall k₁ h1'
+        simp only [Bool.or_eq_true, beq_iff_eq] at hcheck
+        rcases hcheck with rfl | hne
+        · exact ⟨t, t, hk, hk, fun _ => rfl⟩
+        · cases hk1 : ctorNullaryTag? F k₁ with
+          | none => simp [hk1] at hne
+          | some t₁ =>
+            simp only [hk1, bne_iff_ne] at hne
+            exact ⟨t₁, t, rfl, hk, fun heq => absurd heq hne⟩
+      · exact nullaryTagsInjective_spec hrest h1' h2'
+
+theorem dataWordInj_spec {F : Fir.Program} {cert : ShapeCert} {d : Nat}
+    (h : dataWordInj F cert d = true) :
+    ∃ D, cert.data? d = some D ∧
+      (∀ p ∈ D.ctors, p.1 ≠ .arr ∧ F.known.natZero ≠ some p.1 ∧ F.known.natSucc ≠ some p.1) ∧
+      ∀ k₁ k₂, (k₁, []) ∈ D.ctors → (k₂, []) ∈ D.ctors →
+        ∃ t₁ t₂, ctorNullaryTag? F k₁ = some t₁ ∧ ctorNullaryTag? F k₂ = some t₂ ∧
+          (t₁ = t₂ → k₁ = k₂) := by
+  unfold dataWordInj at h
+  cases hd : cert.data? d with
+  | none => simp [hd] at h
+  | some D =>
+    simp only [hd, Bool.and_eq_true] at h
+    obtain ⟨⟨_, hnoRes⟩, hinj⟩ := h
+    refine ⟨D, rfl, ?_, ?_⟩
+    · intro p hp
+      have hp' := List.all_eq_true.mp hnoRes p hp
+      simp only [Bool.and_eq_true, bne_iff_ne] at hp'
+      exact ⟨hp'.1.1, hp'.1.2, hp'.2⟩
+    · intro k₁ k₂ h1 h2
+      have hm1 : k₁ ∈ D.ctors.filterMap (fun (k, fl) => if fl.isEmpty then some k else none) :=
+        List.mem_filterMap.mpr ⟨(k₁, []), h1, by simp⟩
+      have hm2 : k₂ ∈ D.ctors.filterMap (fun (k, fl) => if fl.isEmpty then some k else none) :=
+        List.mem_filterMap.mpr ⟨(k₂, []), h2, by simp⟩
+      exact nullaryTagsInjective_spec hinj hm1 hm2
+
+theorem buildEntry?_spec {F : Fir.Program} {effL : Raw.ArrLayout} {borrows : Own.Plain.BorrowSigs}
+    {isLib retWord : FunId → Bool} {cand : PtrEqCand} {e : PtrEqEntry}
+    (h : buildEntry? F effL borrows isLib retWord cand = some e) :
+    e.fid = cand.fid ∧ e.prefixLen = cand.prefixLen ∧ e.trueCtor = cand.trueCtor ∧
+    cand.fid < F.size ∧ isLib cand.fid = false ∧ retWord cand.fid = false ∧
+    F.exports.contains cand.fid = false ∧
+    ∃ fd pa pb d retInd retKs trueInfo,
+      F.fun? cand.fid = some fd ∧
+      fd.params.length = cand.prefixLen + 2 ∧
+      (fd.params.map Prod.fst).drop cand.prefixLen = [pa, pb] ∧
+      effL.varWidth cand.fid pa = none ∧
+      effL.varWidth cand.fid pb = none ∧
+      effL.retWidth cand.fid = none ∧
+      (effL.cert.fn cand.fid).var pa = .data d ∧
+      (effL.cert.fn cand.fid).var pb = .data d ∧
+      (effL.cert.fn cand.fid).ret = .enum retInd ∧
+      dataWordInj F effL.cert d = true ∧
+      effL.cert.enum? retInd = some retKs ∧
+      cand.trueCtor ∈ retKs ∧
+      ctorNullaryTag? F cand.trueCtor = some e.trueTag ∧
+      F.ctorInfo? cand.trueCtor = some trueInfo ∧
+      cand.trueCtor ≠ .arr ∧
+      F.known.natZero ≠ some cand.trueCtor ∧
+      F.known.natSucc ≠ some cand.trueCtor ∧
+      trueInfo.key = cand.trueCtor ∧
+      trueInfo.arity = 0 ∧
+      trueInfo.fieldless = true ∧
+      trueInfo.tag = e.trueTag ∧
+      trueInfo.tag ≤ Rt.maxTag ∧
+      e.ownedTaggedIdx = ((fd.params.map Prod.fst).zipIdx).filterMap fun (pv, idx) =>
+        if (borrows.getD cand.fid []).getD idx false then none
+        else if (effL.varWidth cand.fid pv).isSome then none
+        else if isGuaranteedImmShape F effL.cert ((effL.cert.fn cand.fid).var pv) then none
+        else some idx := by
+  unfold buildEntry? at h
+  split at h
+  · cases h
+  · rename_i hlt
+    have hfidLt : cand.fid < F.size := by
+      cases hdec : decide (cand.fid < F.size) with
+      | true => exact of_decide_eq_true hdec
+      | false => exact absurd (by simp [hdec]) hlt
+    split at h
+    · cases h
+    · rename_i hlib
+      have hlibF : isLib cand.fid = false := Bool.eq_false_iff.mpr hlib
+      split at h
+      · cases h
+      · rename_i hrw
+        have hrwF : retWord cand.fid = false := Bool.eq_false_iff.mpr hrw
+        split at h
+        · cases h
+        · rename_i hexp
+          have hexpF : F.exports.contains cand.fid = false := Bool.eq_false_iff.mpr hexp
+          cases hfun : F.fun? cand.fid with
+          | none => simp [hfun] at h
+          | some fd =>
+            simp only [hfun] at h
+            split at h
+            · cases h
+            · rename_i hlenNe
+              have hlen : fd.params.length = cand.prefixLen + 2 := by
+                cases heq : (fd.params.length == cand.prefixLen + 2) with
+                | true => exact beq_iff_eq.mp heq
+                | false =>
+                  have : (fd.params.length != cand.prefixLen + 2) = true := by simp [bne, heq]
+                  exact absurd this hlenNe
+              cases hdrop : (fd.params.map Prod.fst).drop cand.prefixLen with
+              | nil => simp [hdrop] at h
+              | cons pa r1 =>
+                cases r1 with
+                | nil => simp [hdrop] at h
+                | cons pb r2 =>
+                  cases r2 with
+                  | cons _ _ => simp [hdrop] at h
+                  | nil =>
+                    simp only [hdrop] at h
+                    split at h
+                    · cases h
+                    · rename_i hwNe
+                      have hwa : effL.varWidth cand.fid pa = none := by
+                        cases h1 : effL.varWidth cand.fid pa with
+                        | none => rfl
+                        | some _ => exact absurd (by simp [h1]) hwNe
+                      have hwb : effL.varWidth cand.fid pb = none := by
+                        cases h1 : effL.varWidth cand.fid pb with
+                        | none => rfl
+                        | some _ => exact absurd (by simp [h1]) hwNe
+                      have hwr : effL.retWidth cand.fid = none := by
+                        cases h1 : effL.retWidth cand.fid with
+                        | none => rfl
+                        | some _ => exact absurd (by simp [h1]) hwNe
+                      cases hva : (effL.cert.fn cand.fid).var pa with
+                      | data da =>
+                        cases hvb : (effL.cert.fn cand.fid).var pb with
+                        | data db =>
+                          cases hret : (effL.cert.fn cand.fid).ret with
+                          | «enum» retInd =>
+                            simp only [hva, hvb, hret] at h
+                            split at h
+                            · cases h
+                            · rename_i hdOk
+                              have hdEq : da = db := by
+                                cases h1 : (da == db) with
+                                | true => exact beq_iff_eq.mp h1
+                                | false =>
+                                  have : ((da != db) || !dataWordInj F effL.cert da) = true := by simp [bne, h1]
+                                  exact absurd this hdOk
+                              subst hdEq
+                              have hinj : dataWordInj F effL.cert da = true := by
+                                cases h1 : dataWordInj F effL.cert da with
+                                | true => rfl
+                                | false => exact absurd (by simp [h1]) hdOk
+                              cases henum : effL.cert.enum? retInd with
+                              | none => simp [henum] at h
+                              | some retKs =>
+                                simp only [henum] at h
+                                split at h
+                                · cases h
+                                · rename_i hmemK
+                                  have hmemKs : cand.trueCtor ∈ retKs := by
+                                    cases hc : retKs.contains cand.trueCtor with
+                                    | true => exact List.contains_iff_mem.mp hc
+                                    | false =>
+                                      have : (!retKs.contains cand.trueCtor) = true := by rw [hc]; rfl
+                                      exact absurd this hmemK
+                                  cases htag : ctorNullaryTag? F cand.trueCtor with
+                                  | none => simp [htag] at h
+                                  | some tag =>
+                                    simp only [htag, Option.some.injEq] at h
+                                    subst h
+                                    obtain ⟨hneArr, hnz, hns, trueInfo, hci, hkey, har, hfl, htg, hle⟩ :=
+                                      ctorNullaryTag?_spec htag
+                                    exact ⟨rfl, rfl, rfl, hfidLt, hlibF, hrwF, hexpF,
+                                      fd, pa, pb, da, retInd, retKs, trueInfo,
+                                      rfl, hlen, hdrop, hwa, hwb, hwr, hva, hvb, rfl, hinj,
+                                      henum, hmemKs, rfl, hci, hneArr, hnz, hns, hkey, har, hfl,
+                                      htg, hle, rfl⟩
+                          | any | irr | nat | natLt _ | word _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
+                            simp [hva, hvb, hret] at h
+                        | any | irr | nat | natLt _ | word _ | «enum» _ | «fn» _ _ | inter _ _ | arr _ _ =>
+                          simp [hva, hvb] at h
+                      | any | irr | nat | natLt _ | word _ | «enum» _ | «fn» _ _ | inter _ _ | arr _ _ =>
+                        simp [hva] at h
+
+theorem lookupEntry_buildPlan_spec {F : Fir.Program} {effL : Raw.ArrLayout}
+    {borrows : Own.Plain.BorrowSigs} {isLib retWord : FunId → Bool} {f : FunId} {e : PtrEqEntry}
+    (h : lookupEntry (buildPlan F effL borrows isLib retWord) f = some e) :
+    let cands := discoverPtrEqCandsCtorBounded F effL.cert
+    cands ≠ [] ∧ programCtorsTableOk F = true ∧ e.fid = f ∧
+    ∃ cand ∈ cands, buildEntry? F effL borrows isLib retWord cand = some e := by
+  unfold lookupEntry buildPlan at h
+  dsimp only at h
+  let cands := discoverPtrEqCandsCtorBounded F effL.cert
+  split at h
+  · simp at h
+  · rename_i hneEmpty
+    split at h
+    · simp at h
+    · rename_i hctors
+      have hne : cands ≠ [] := by
+        intro heq
+        have : (discoverPtrEqCandsCtorBounded F effL.cert).isEmpty = true := by
+          change cands.isEmpty = true; rw [heq]; rfl
+        exact hneEmpty this
+      have hctorsT : programCtorsTableOk F = true := by
+        cases hc : programCtorsTableOk F with
+        | true => rfl
+        | false => exact absurd (by simp [hc]) hctors
+      have hmem := List.mem_of_find?_eq_some h
+      have hfid := List.find?_some h
+      simp only [beq_iff_eq] at hfid
+      obtain ⟨cand, hcmem, hbe⟩ := List.mem_filterMap.mp hmem
+      exact ⟨hne, hctorsT, hfid, cand, hcmem, hbe⟩
+
+/-! ## Section 2: `freshBase_gt_param` & `Lir.FuncSim` under `instrumentFuncAtBase` -/
+
+private theorem maxList_ge_acc (xs : List Lir.VReg) (acc : Nat) :
+    acc ≤ Inline.maxList xs acc := by
+  induction xs generalizing acc with
+  | nil => exact Nat.le_refl _
+  | cons x xs ih =>
+    exact Nat.le_trans (Nat.le_max_left acc x) (ih (max acc x))
+
+private theorem maxList_ge_mem {xs : List Lir.VReg} {p : Lir.VReg} (hp : p ∈ xs) (acc : Nat) :
+    p ≤ Inline.maxList xs acc := by
+  induction xs generalizing acc with
+  | nil => cases hp
+  | cons x xs ih =>
+    rcases List.mem_cons.mp hp with rfl | htl
+    · exact Nat.le_trans (Nat.le_max_right acc p) (maxList_ge_acc xs (max acc p))
+    · exact ih htl (max acc x)
+
+private theorem argMax_ge (a : Lir.Arg) (acc : Nat) : acc ≤ Inline.argMax a acc := by
+  cases a with
+  | v x => exact Nat.le_max_left _ _
+  | imm _ => exact Nat.le_refl _
+
+private theorem argsMax_ge (as : List Lir.Arg) (acc : Nat) : acc ≤ Inline.argsMax as acc := by
+  induction as generalizing acc with
+  | nil => exact Nat.le_refl _
+  | cons a as ih => exact Nat.le_trans (argMax_ge a acc) (ih _)
+
+private theorem addrMax_ge (m : Lir.Addr) (acc : Nat) : acc ≤ Inline.addrMax m acc := by
+  unfold Inline.addrMax
+  have h1 : acc ≤ match m.base with | some (.v x) => max acc x | _ => acc := by
+    cases m.base with
+    | none => exact Nat.le_refl _
+    | some b => cases b with | v x => exact Nat.le_max_left _ _ | _ => exact Nat.le_refl _
+  have h2 : ∀ a, a ≤ match m.index with | some (x, _) => max a x | none => a := by
+    intro a; cases m.index with | none => exact Nat.le_refl _ | some p => exact Nat.le_max_left _ _
+  exact Nat.le_trans h1 (h2 _)
+
+private theorem rhsMax_ge (r : Lir.Rhs) (acc : Nat) : acc ≤ Inline.rhsMax r acc := by
+  cases r with
+  | arg a => exact argMax_ge a acc
+  | bin _ _ a b => exact Nat.le_trans (argMax_ge a acc) (argMax_ge b _)
+  | load _ _ m => exact addrMax_ge m acc
+  | addr m => exact addrMax_ge m acc
+  | select _ _ a b t f =>
+    exact Nat.le_trans (argMax_ge a acc)
+      (Nat.le_trans (argMax_ge b _) (Nat.le_trans (argMax_ge t _) (argMax_ge f _)))
+  | test _ _ a b => exact Nat.le_trans (argMax_ge a acc) (argMax_ge b _)
+  | bsr64 a => exact argMax_ge a acc
+
+private theorem limbOpMax_ge (op : Lir.LimbOp) (acc : Nat) : acc ≤ Inline.limbOpMax op acc := by
+  cases op with
+  | mulWide64 a b => exact Nat.le_trans (argMax_ge a acc) (argMax_ge b _)
+  | divWide64 hi lo d =>
+    exact Nat.le_trans (argMax_ge hi acc) (Nat.le_trans (argMax_ge lo _) (argMax_ge d _))
+  | addCarry64 a b c | subBorrow64 a b c =>
+    exact Nat.le_trans (argMax_ge a acc) (Nat.le_trans (argMax_ge b _) (argMax_ge c _))
+  | mulAddCarry64 a b x c =>
+    exact Nat.le_trans (argMax_ge a acc)
+      (Nat.le_trans (argMax_ge b _) (Nat.le_trans (argMax_ge x _) (argMax_ge c _)))
+
+private theorem stmtMax_ge (s : Lir.Stmt) (acc : Nat) : acc ≤ Inline.stmtMax s acc := by
+  cases s with
+  | assign x r => exact Nat.le_trans (Nat.le_max_left acc x) (rhsMax_ge r _)
+  | limb r1 r2 op =>
+    exact Nat.le_trans (Nat.le_trans (Nat.le_max_left acc r1) (Nat.le_max_left _ r2))
+      (limbOpMax_ge op _)
+  | store _ m a => exact Nat.le_trans (addrMax_ge m acc) (argMax_ge a _)
+  | call rs _ as => exact Nat.le_trans (maxList_ge_acc rs acc) (argsMax_ge as _)
+
+private theorem termMax_ge (t : Lir.Term) (acc : Nat) : acc ≤ Inline.termMax t acc := by
+  cases t with
+  | jump e => exact argsMax_ge e.args acc
+  | br _ _ a b t f =>
+    exact Nat.le_trans (argMax_ge a acc)
+      (Nat.le_trans (argMax_ge b _) (Nat.le_trans (argsMax_ge t.args _) (argsMax_ge f.args _)))
+  | brOvf _ x a b ok ovf =>
+    exact Nat.le_trans (Nat.le_max_left acc x)
+      (Nat.le_trans (argMax_ge a _)
+        (Nat.le_trans (argMax_ge b _) (Nat.le_trans (argsMax_ge ok.args _) (argsMax_ge ovf.args _))))
+  | ret as | tail _ as => exact argsMax_ge as acc
+  | fail _ | trap => exact Nat.le_refl _
+
+private theorem blockMax_ge (b : Lir.Block) (acc : Nat) : acc ≤ Inline.blockMax b acc := by
+  unfold Inline.blockMax
+  have h1 : acc ≤ Inline.maxList b.params acc := maxList_ge_acc b.params acc
+  have hfold : ∀ (ss : List Lir.Stmt) (a : Nat), a ≤ ss.foldl (fun m s => Inline.stmtMax s m) a := by
+    intro ss
+    induction ss with
+    | nil => intro a; exact Nat.le_refl _
+    | cons s ss ih => intro a; exact Nat.le_trans (stmtMax_ge s a) (ih _)
+  exact Nat.le_trans h1 (Nat.le_trans (hfold b.body.toList _) (termMax_ge b.term _))
+
+/-- Every parameter of `fn` is strictly below `Inline.freshBase fn`. -/
+theorem freshBase_gt_param (fn : Lir.Func) {p : Lir.VReg} (hp : p ∈ fn.params) :
+    p < Inline.freshBase fn := by
+  have h1 : p ≤ Inline.maxList fn.params 0 := maxList_ge_mem hp 0
+  have hfold : ∀ (bs : List Lir.Block) (a : Nat), a ≤ bs.foldl (fun m b => Inline.blockMax b m) a := by
+    intro bs
+    induction bs with
+    | nil => intro a; exact Nat.le_refl _
+    | cons b bs ih => intro a; exact Nat.le_trans (blockMax_ge b a) (ih _)
+  have h2 : Inline.maxList fn.params 0 ≤ Inline.maxVReg fn :=
+    hfold fn.blocks.toList (Inline.maxList fn.params 0)
+  exact Nat.lt_of_le_of_lt (Nat.le_trans h1 h2) (Nat.lt_succ_self _)
+
+/-- Label relation shifted by `+2`, fixing the prepended guard block `0` and fast-path block `1`. -/
+def shiftRel (L : Lir.Label → Lir.Label → Prop) (a b : Lir.Label) : Prop :=
+  (a = 0 ∧ b = 0) ∨ (a = 1 ∧ b = 1) ∨ (∃ a' b', a = a' + 2 ∧ b = b' + 2 ∧ L a' b')
+
+/-- Label relation for `instrumentFuncAtBase l e baseReg F` when simulating `F → G` via `L`. -/
+def instrumentRel (e : PtrEqEntry) (F : Lir.Func) (L : Lir.Label → Lir.Label → Prop) :
+    Lir.Label → Lir.Label → Prop :=
+  if F.blocks.isEmpty then L
+  else match F.params.drop e.prefixLen with
+    | [_, _] => shiftRel L
+    | _ => L
+
+/-- Label relation for `instrumentAtBase l plan baseReg f F` when simulating `F → G` via `L`. -/
+def instrumentAtRel (plan : List PtrEqEntry) (f : FunId) (F : Lir.Func)
+    (L : Lir.Label → Lir.Label → Prop) : Lir.Label → Lir.Label → Prop :=
+  match lookupEntry plan f with
+  | some e => instrumentRel e F L
+  | none => L
+
+theorem instrumentFuncAtBase_blocks_getElem? (l : Layout) (e : PtrEqEntry)
+    (baseReg : Lir.VReg) (fn : Lir.Func) {pa pb : Lir.VReg}
+    (hne : fn.blocks.isEmpty = false) (hdrop : fn.params.drop e.prefixLen = [pa, pb]) :
+    (instrumentFuncAtBase l e baseReg fn).blocks[0]? =
+      some { params := [], body := #[], term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩, cold := false } ∧
+    (instrumentFuncAtBase l e baseReg fn).blocks[1]? =
+      some { params := [],
+             body := (decStmts l.decWrapper baseReg fn.params e.ownedTaggedIdx).toArray,
+             term := .ret [.imm (Rt.ctor0Word e.trueTag)],
+             cold := true } ∧
+    ∀ k, (instrumentFuncAtBase l e baseReg fn).blocks[k + 2]? =
+      (fn.blocks[k]?).map shiftBlock := by
+  simp only [instrumentFuncAtBase, hne, Bool.false_eq_true, ↓reduceIte, hdrop]
+  refine ⟨rfl, rfl, fun k => ?_⟩
+  simp only [List.getElem?_toArray, List.getElem?_cons_succ, List.getElem?_map, Array.getElem?_toList]
+
+theorem instrumentFuncAtBase_blocks_ne_empty (l : Layout) (e : PtrEqEntry) (baseReg : Lir.VReg)
+    (fn : Lir.Func) (hne : fn.blocks.isEmpty = false) :
+    (instrumentFuncAtBase l e baseReg fn).blocks.isEmpty = false := by
+  unfold instrumentFuncAtBase
+  simp only [hne, Bool.false_eq_true, ↓reduceIte]
+  split
+  · rfl
+  · exact hne
+
+private theorem edgeSim_shift {F G : Lir.Func} {L : Lir.Label → Lir.Label → Prop}
+    {l : Layout} {e : PtrEqEntry} {baseReg : Lir.VReg} {pa pb : Lir.VReg}
+    (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false)
+    (hFdrop : F.params.drop e.prefixLen = [pa, pb])
+    (hGdrop : G.params.drop e.prefixLen = [pa, pb])
+    {a b : Lir.Label} {ed ed' : Lir.Edge}
+    (he : Lir.EdgeSim F G L a b ed ed') :
+    Lir.EdgeSim (instrumentFuncAtBase l e baseReg F) (instrumentFuncAtBase l e baseReg G)
+      (shiftRel L) (a + 2) (b + 2)
+      (Inline.relabelEdge (· + 2) ed) (Inline.relabelEdge (· + 2) ed') := by
+  have ⟨_, _, hFk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg F hFne hFdrop
+  have ⟨_, _, hGk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg G hGne hGdrop
+  intro TB hTB
+  simp only [Inline.relabelEdge] at hTB ⊢
+  rw [hFk ed.target] at hTB
+  cases hFB : F.blocks[ed.target]? with
+  | none => simp [hFB] at hTB
+  | some TB0 =>
+    rcases he hFB with ⟨hargs, hL, hdec⟩ | ⟨hargs, hlt, ed'', c, hGb, hargs2, hL2, hdec2⟩
+    · refine .inl ⟨hargs, .inr (.inr ⟨ed.target, ed'.target, rfl, rfl, hL⟩), ?_⟩
+      simpa [Nat.add_le_add_iff_right] using hdec
+    · refine .inr ⟨hargs, Nat.add_lt_add_right hlt 2, Inline.relabelEdge (· + 2) ed'', c, ?_, hargs2,
+        .inr (.inr ⟨ed.target, ed''.target, rfl, rfl, hL2⟩), ?_⟩
+      · rw [hGk ed'.target, hGb]
+        rfl
+      · simpa [Inline.relabelEdge, Nat.add_le_add_iff_right] using hdec2
+
+/-- `instrumentFuncAtBase` preserves `Lir.FuncSim` under `instrumentRel e F L` (covering both
+`prune` and `splitCriticalEdges`). -/
+theorem instrumentFuncAtBase_funcSim (l : Layout) (e : PtrEqEntry) (baseReg : Lir.VReg)
+    {F G : Lir.Func} {L : Lir.Label → Lir.Label → Prop}
+    (hsim : Lir.FuncSim F G L)
+    (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false) :
+    Lir.FuncSim (instrumentFuncAtBase l e baseReg F) (instrumentFuncAtBase l e baseReg G)
+      (instrumentRel e F L) := by
+  unfold instrumentRel
+  simp only [hFne, Bool.false_eq_true, ↓reduceIte]
+  cases hdrop : F.params.drop e.prefixLen with
+  | nil =>
+    have hGdrop : G.params.drop e.prefixLen = [] := by rw [hsim.params, hdrop]
+    simp only [instrumentFuncAtBase, hFne, hGne, Bool.false_eq_true, ↓reduceIte, hdrop, hGdrop]
+    exact hsim
+  | cons pa r1 =>
+    cases r1 with
+    | nil =>
+      have hGdrop : G.params.drop e.prefixLen = [pa] := by rw [hsim.params, hdrop]
+      simp only [instrumentFuncAtBase, hFne, hGne, Bool.false_eq_true, ↓reduceIte, hdrop, hGdrop]
+      exact hsim
+    | cons pb r2 =>
+      cases r2 with
+      | cons pc r3 =>
+        have hGdrop : G.params.drop e.prefixLen = pa :: pb :: pc :: r3 := by rw [hsim.params, hdrop]
+        simp only [instrumentFuncAtBase, hFne, hGne, Bool.false_eq_true, ↓reduceIte, hdrop, hGdrop]
+        exact hsim
+      | nil =>
+        have hGdrop : G.params.drop e.prefixLen = [pa, pb] := by rw [hsim.params, hdrop]
+        obtain ⟨hF0, hF1, hFk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg F hFne hdrop
+        obtain ⟨hG0, hG1, hGk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg G hGne hGdrop
+        refine ⟨by simp [hsim.params], .inl ⟨rfl, rfl⟩, ?_⟩
+        intro a b B hrel hFB
+        rcases hrel with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨a', b', rfl, rfl, hLab⟩
+        · rw [hF0] at hFB; cases hFB
+          refine ⟨_, false, hG0, ⟨1, []⟩, ⟨2, []⟩, rfl, ?_, ?_⟩
+          · intro TB _
+            exact .inl ⟨rfl, .inr (.inl ⟨rfl, rfl⟩), rfl⟩
+          · intro TB _
+            exact .inl ⟨rfl, .inr (.inr ⟨0, 0, rfl, rfl, hsim.entry⟩), rfl⟩
+        · rw [hF1] at hFB; cases hFB
+          refine ⟨_, true, ?_, rfl⟩
+          rw [hG1, hsim.params]
+        · rw [hFk a'] at hFB
+          cases hFa : F.blocks[a']? with
+          | none => simp [hFa] at hFB
+          | some B0 =>
+            simp only [hFa, Option.map_some, Option.some.injEq] at hFB
+            subst hFB
+            obtain ⟨t', c, hGb, htsim⟩ := hsim.block hLab hFa
+            refine ⟨Inline.relabelTerm (· + 2) t', c, ?_, ?_⟩
+            · rw [hGk b', hGb]
+              rfl
+            · change Lir.TermSim (instrumentFuncAtBase l e baseReg F)
+                (instrumentFuncAtBase l e baseReg G) (shiftRel L) (a' + 2) (b' + 2)
+                (Inline.relabelTerm (· + 2) B0.term) (Inline.relabelTerm (· + 2) t')
+              cases ht : B0.term with
+              | jump ed =>
+                rw [ht] at htsim
+                obtain ⟨ed', rfl, hed⟩ := htsim
+                exact ⟨Inline.relabelEdge (· + 2) ed', rfl,
+                  edgeSim_shift hFne hGne hdrop hGdrop hed⟩
+              | br cc w x y ed1 ed2 =>
+                rw [ht] at htsim
+                obtain ⟨t1, f1, rfl, he1, he2⟩ := htsim
+                exact ⟨Inline.relabelEdge (· + 2) t1, Inline.relabelEdge (· + 2) f1, rfl,
+                  edgeSim_shift hFne hGne hdrop hGdrop he1,
+                  edgeSim_shift hFne hGne hdrop hGdrop he2⟩
+              | brOvf op r x y ed1 ed2 =>
+                rw [ht] at htsim
+                obtain ⟨ok1, ovf1, rfl, he1, he2⟩ := htsim
+                exact ⟨Inline.relabelEdge (· + 2) ok1, Inline.relabelEdge (· + 2) ovf1, rfl,
+                  edgeSim_shift hFne hGne hdrop hGdrop he1,
+                  edgeSim_shift hFne hGne hdrop hGdrop he2⟩
+              | ret as => rw [ht] at htsim; subst htsim; rfl
+              | tail g as => rw [ht] at htsim; subst htsim; rfl
+              | fail err => rw [ht] at htsim; subst htsim; rfl
+              | trap => rw [ht] at htsim; subst htsim; rfl
+
+theorem instrumentAtBase_funcSim (l : Layout) (plan : List PtrEqEntry) (baseReg : Lir.VReg)
+    (f : FunId) {F G : Lir.Func} {L : Lir.Label → Lir.Label → Prop}
+    (hsim : Lir.FuncSim F G L)
+    (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false) :
+    Lir.FuncSim (instrumentAtBase l plan baseReg f F) (instrumentAtBase l plan baseReg f G)
+      (instrumentAtRel plan f F L) := by
+  unfold instrumentAtBase instrumentAtRel
+  cases lookupEntry plan f with
+  | none => exact hsim
+  | some e => exact instrumentFuncAtBase_funcSim l e baseReg hsim hFne hGne
+
+/-! ## Section 3: Live Heap & Word Injectivity (`fir_eq_of_word_eq`) -/
+
+/-- Live heap address injectivity under `UnifiedAllocatorReady` (both `nc = false` and `nc = true`). -/
+theorem unified_live_loc_inj {nc : Bool} {H : Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    {l₁ l₂ r₁ r₂ : Nat} {m₁ m₂ : OMode} {b₁ b₂ : Body} {w : Lir.Word}
+    (hc₁ : H.cell? l₁ = some (.live r₁ m₁ b₁))
+    (hc₂ : H.cell? l₂ = some (.live r₂ m₂ b₂))
+    (ha₁ : addresses l₁ = some w) (ha₂ : addresses l₂ = some w) :
+    l₁ = l₂ := by
+  obtain ⟨rfl, s₁, hs₁, hk₁⟩ := ready.idle.placed l₁ r₁ m₁ b₁ hc₁
+  obtain ⟨_, _, _, ha₁', _⟩ := ready.idle.slot_live s₁ hs₁ l₁ hk₁
+  obtain ⟨rfl, s₂, hs₂, hk₂⟩ := ready.idle.placed l₂ r₂ m₂ b₂ hc₂
+  obtain ⟨_, _, _, ha₂', _⟩ := ready.idle.slot_live s₂ hs₂ l₂ hk₂
+  have haddrEq : s₁.address = s₂.address := by
+    have e1 : w = s₁.address := Option.some.inj (ha₁.symm.trans ha₁')
+    have e2 : w = s₂.address := Option.some.inj (ha₂.symm.trans ha₂')
+    exact e1.symm.trans e2
+  have hsEq := ready.idle.slot_unique_by_address hs₁ hs₂ haddrEq
+  subst hsEq
+  rw [hk₁] at hk₂
+  cases hk₂
+  rfl
+
+/-- Every live cell address under `UnifiedAllocatorReady` is even (8-byte aligned). -/
+theorem unified_live_address_even {nc : Bool} {H : Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    {l r : Nat} {m : OMode} {b : Body} {w : Lir.Word}
+    (hc : H.cell? l = some (.live r m b)) (ha : addresses l = some w) :
+    w.toNat % 2 = 0 := by
+  obtain ⟨_, s, hs, hk⟩ := ready.idle.placed l r m b hc
+  obtain ⟨_, _, _, ha', _⟩ := ready.idle.slot_live s hs l hk
+  have e : w = s.address := Option.some.inj (ha.symm.trans ha')
+  subst e
+  have halign := (ready.idle.slot_valid s hs).2.2.1
+  omega
+
+/-- `Rt.ctor0Word` is injective on valid constructor tags (`≤ Rt.maxTag`). -/
+theorem ctor0Word_inj {t₁ t₂ : Nat} (h₁ : t₁ ≤ Rt.maxTag) (h₂ : t₂ ≤ Rt.maxTag)
+    (heq : Rt.ctor0Word t₁ = Rt.ctor0Word t₂) : t₁ = t₂ := by
+  have hlt1 : t₁ < Rt.natLimit := by unfold Rt.maxTag Rt.natLimit at *; omega
+  have hlt2 : t₂ < Rt.natLimit := by unfold Rt.maxTag Rt.natLimit at *; omega
+  have hn := congrArg UInt64.toNat heq
+  rw [Rt.ctor0Word_toNat hlt1, Rt.ctor0Word_toNat hlt2] at hn
+  omega
+
+private theorem valsOk_length_eq {cert : ShapeCert} :
+    ∀ {σs : List Shape} {vs : List Fir.Val}, ValsOk cert arrEnc σs vs → vs.length = σs.length
+  | _, _, .nil => rfl
+  | _, _, .cons _ rest => by simp [valsOk_length_eq rest]
+
+/-- **Core x86-64 Word-Equality Injectivity Theorem**: on a `dataWordInj`-certified heap-ADT
+shape `.data d`, equal machine words `w_a = w_b` under `UnifiedAllocatorReady` force literal
+equality `lv₁ = lv₂` (hence `FirValKeyEq lv₁ lv₂`). -/
+theorem fir_eq_of_word_eq {nc : Bool} {F : Fir.Program} {cert : ShapeCert} {d : Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
+    {rv₁ rv₂ : RVal} {lv₁ lv₂ : Fir.Val} {w : Lir.Word}
+    (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hinj : dataWordInj F cert d = true)
+    (hden₁ : Own.Proof.Den H rv₁ lv₁) (hden₂ : Own.Proof.Den H rv₂ lv₂)
+    (hval₁ : ValOk cert arrEnc (.data d) lv₁) (hval₂ : ValOk cert arrEnc (.data d) lv₂)
+    (hctor₁ : ∀ c, rv₁ = .ctor0 c → c.key ≠ .arr → F.ctorInfo? c.key = some c ∧ c.tag ≤ Rt.maxTag)
+    (hctor₂ : ∀ c, rv₂ = .ctor0 c → c.key ≠ .arr → F.ctorInfo? c.key = some c ∧ c.tag ≤ Rt.maxTag)
+    (hw₁ : valueWord addresses rv₁ = some w) (hw₂ : valueWord addresses rv₂ = some w) :
+    lv₁ = lv₂ := by
+  obtain ⟨D, hD, hnoRes, hnullInj⟩ := dataWordInj_spec hinj
+  cases hval₁ with | data hD1 hc1 hfs1 =>
+  cases hval₂ with | data hD2 hc2 hfs2 =>
+  rw [hD, Option.some.injEq] at hD1 hD2
+  subst hD1 hD2
+  cases rv₁ with
+  | lit _ => simp [Own.Proof.Den, Own.Heap.value?, Own.toFir] at hden₁
+  | erased => simp [Own.Proof.Den, Own.Heap.value?, Own.toFir] at hden₁
+  | loc l₁ =>
+    obtain ⟨r₁, m₁, b₁, hcell₁, _⟩ := Own.Proof.den_locN hden₁
+    simp only [valueWord] at hw₁
+    have heven := unified_live_address_even ready hcell₁ hw₁
+    cases rv₂ with
+    | lit _ => simp [Own.Proof.Den, Own.Heap.value?, Own.toFir] at hden₂
+    | erased => simp [Own.Proof.Den, Own.Heap.value?, Own.toFir] at hden₂
+    | ctor0 c₂ =>
+      simp only [valueWord] at hw₂
+      split at hw₂
+      · simp only [Option.some.injEq] at hw₂; subst hw₂
+        have hodd := Rt.Proof.ctor0Word_odd c₂.tag
+        omega
+      · cases hw₂
+    | loc l₂ =>
+      obtain ⟨r₂, m₂, b₂, hcell₂, _⟩ := Own.Proof.den_locN hden₂
+      simp only [valueWord] at hw₂
+      have hlEq := unified_live_loc_inj ready hcell₁ hcell₂ hw₁ hw₂
+      subst hlEq
+      exact Option.some.inj (hden₁.symm.trans hden₂)
+  | ctor0 c₁ =>
+    simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq,
+      Fir.Val.ctor.injEq] at hden₁
+    obtain ⟨rfl, rfl⟩ := hden₁
+    have hfl1 : _ = [] := List.eq_nil_of_length_eq_zero (valsOk_length_eq hfs1).symm
+    rw [hfl1] at hc1
+    simp only [valueWord] at hw₁
+    split at hw₁
+    · simp only [Option.some.injEq] at hw₁
+      have hodd := Rt.Proof.ctor0Word_odd c₁.tag
+      cases rv₂ with
+      | lit _ => simp [Own.Proof.Den, Own.Heap.value?, Own.toFir] at hden₂
+      | erased => simp [Own.Proof.Den, Own.Heap.value?, Own.toFir] at hden₂
+      | loc l₂ =>
+        obtain ⟨r₂, m₂, b₂, hcell₂, _⟩ := Own.Proof.den_locN hden₂
+        simp only [valueWord] at hw₂
+        have heven := unified_live_address_even ready hcell₂ hw₂
+        rw [← hw₁] at heven; omega
+      | ctor0 c₂ =>
+        simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq,
+          Fir.Val.ctor.injEq] at hden₂
+        obtain ⟨rfl, rfl⟩ := hden₂
+        have hfl2 : _ = [] := List.eq_nil_of_length_eq_zero (valsOk_length_eq hfs2).symm
+        rw [hfl2] at hc2
+        simp only [valueWord] at hw₂
+        split at hw₂
+        · simp only [Option.some.injEq] at hw₂
+          have hne1 := (hnoRes _ hc1).1
+          have hne2 := (hnoRes _ hc2).1
+          obtain ⟨hci1, ht1⟩ := hctor₁ c₁ rfl hne1
+          obtain ⟨hci2, ht2⟩ := hctor₂ c₂ rfl hne2
+          have htagEq : c₁.tag = c₂.tag := ctor0Word_inj ht1 ht2 (hw₁.trans hw₂.symm)
+          obtain ⟨t₁, t₂, hnt1, hnt2, htagInj⟩ := hnullInj c₁.key c₂.key hc1 hc2
+          obtain ⟨_, _, _, ci1', hci1', _, _, _, ht1', _⟩ := ctorNullaryTag?_spec hnt1
+          obtain ⟨_, _, _, ci2', hci2', _, _, _, ht2', _⟩ := ctorNullaryTag?_spec hnt2
+          rw [hci1, Option.some.injEq] at hci1'; subst hci1'
+          rw [hci2, Option.some.injEq] at hci2'; subst hci2'
+          have hkeyEq : c₁.key = c₂.key := htagInj (ht1'.symm.trans (htagEq.trans ht2'))
+          rw [hkeyEq, hci2, Option.some.injEq] at hci1
+          subst hci1
+          rfl
+        · cases hw₂
+    · cases hw₁
+
+/-- Any value whose certified shape passes `isGuaranteedImmShape F cert` cannot be a heap `.loc`. -/
+theorem isGuaranteedImmShape_no_loc {nc : Bool} {F : Fir.Program} {cert : ShapeCert}
+    {H : Heap nc} {σ : Shape} {rv : RVal} {lv : Fir.Val}
+    (himm : isGuaranteedImmShape F cert σ = true)
+    (hden : Own.Proof.Den H rv lv) (hval : ValOk cert arrEnc σ lv)
+    (hheap : ∀ l r m b, H.cell? l = some (.live r m b) →
+      (F.ctorInfo? b.ctor.key = some b.ctor ∧ b.ctor.fieldless = false) ∨
+      (b.ctor = Fir.arrInfo b.fields.length ∧ 0 < b.fields.length) ∨
+      (∃ n, b = Own.natBody n)) :
+    ∀ l, rv ≠ .loc l := by
+  intro l hrv
+  subst hrv
+  cases σ with
+  | irr =>
+    cases hval
+    obtain ⟨r, m, b, hc, hcase⟩ := Own.Proof.den_locN hden
+    rcases hcase with ⟨_, _, hEq⟩ | ⟨_, _, hEq, _⟩ <;> cases hEq
+  | «enum» ind =>
+    simp only [isGuaranteedImmShape] at himm
+    cases he : cert.enum? ind with
+    | none => simp [he] at himm
+    | some ks =>
+      simp only [he] at himm
+      cases hval with | @«enum» _ _ c he' hmem =>
+      rw [he, Option.some.injEq] at he'; subst he'
+      have hisSome := List.all_eq_true.mp himm c.key hmem
+      cases htag : ctorNullaryTag? F c.key with
+      | none => simp [htag] at hisSome
+      | some tag =>
+        obtain ⟨hneArr, _, _, ci0, hci0, _, _, hfl0, _, _⟩ := ctorNullaryTag?_spec htag
+        obtain ⟨r, m, b, hc, hcase⟩ := Own.Proof.den_locN hden
+        rcases hcase with ⟨_, _, hEq⟩ | ⟨_, fields, hEq, hto⟩
+        · cases hEq
+        · cases hEq
+          rcases hheap l r m b hc with ⟨hcb, hflFalse⟩ | ⟨harr, _⟩ | ⟨n, hnat⟩
+          · rw [hci0, Option.some.injEq] at hcb
+            subst hcb
+            rw [hfl0] at hflFalse; cases hflFalse
+          · rw [harr] at hneArr
+            exact absurd rfl hneArr
+          · rw [hnat] at hneArr
+            exact absurd rfl hneArr
+  | any | nat | natLt _ | word _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
+    simp [isGuaranteedImmShape] at himm
+
+/-- Every FIR value denoted by a compatible `Own.RVal` in a compatible heap satisfies `FirValCtorsOk`. -/
+theorem firValCtorsOk_of_toFir {nc : Bool} {F : Fir.Program} {H : Heap nc}
+    (hheap : ∀ l r m b, H.cell? l = some (.live r m b) →
+      ((b.ctor.key = .arr ∨ F.ctorInfo? b.ctor.key = some b.ctor) ∧
+       ∀ u ∈ b.fields, ∀ c, u = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c)) :
+    ∀ fuel {rv : RVal} {lv : Fir.Val},
+      (∀ c, rv = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c) →
+      Own.toFir H fuel rv = some lv → FirValCtorsOk F lv := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro rv lv hrv hto
+    cases rv with
+    | lit l => simp only [Own.toFir, Option.some.injEq] at hto; subst hto; exact .lit l
+    | erased => simp only [Own.toFir, Option.some.injEq] at hto; subst hto; exact .erased
+    | ctor0 c =>
+      simp only [Own.toFir, Option.some.injEq] at hto; subst hto
+      exact .ctor (hrv c rfl) (fun _ h => by cases h)
+    | loc _ => simp [Own.toFir] at hto
+  | succ fuel ih =>
+    intro rv lv hrv hto
+    cases rv with
+    | lit l => simp only [Own.toFir, Option.some.injEq] at hto; subst hto; exact .lit l
+    | erased => simp only [Own.toFir, Option.some.injEq] at hto; subst hto; exact .erased
+    | ctor0 c =>
+      simp only [Own.toFir, Option.some.injEq] at hto; subst hto
+      exact .ctor (hrv c rfl) (fun _ h => by cases h)
+    | loc l =>
+      rw [Own.toFir_succ_loc] at hto
+      cases hc : H.cell? l with
+      | none => simp [hc] at hto
+      | some cell =>
+        simp only [hc] at hto
+        cases cell with
+        | dead => cases hto
+        | live r m b =>
+          cases hnat : Own.natCellAt nc m b with
+          | some n =>
+            simp only [hnat, Option.some.injEq] at hto; subst hto; exact .lit _
+          | none =>
+            simp only [hnat] at hto
+            cases hfs : Own.toFirList H fuel b.fields with
+            | none => simp [hfs] at hto
+            | some fs =>
+              simp only [hfs, Option.map_some, Option.some.injEq] at hto; subst hto
+              obtain ⟨hbCtor, hbFields⟩ := hheap l r m b hc
+              refine .ctor hbCtor (fun f hf => ?_)
+              have aux : ∀ {us : List RVal} {vs : List Fir.Val},
+                  (∀ u ∈ us, ∀ c, u = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c) →
+                  Own.toFirList H fuel us = some vs → ∀ v ∈ vs, FirValCtorsOk F v := by
+                intro us
+                induction us with
+                | nil =>
+                  intro vs _ htl v hv
+                  simp only [Own.toFirList, Option.some.injEq] at htl; subst htl; cases hv
+                | cons u us ihu =>
+                  intro vs hus htl v hv
+                  simp only [Own.toFirList] at htl
+                  cases hu : Own.toFir H fuel u with
+                  | none => simp [hu] at htl
+                  | some vu =>
+                    cases hus' : Own.toFirList H fuel us with
+                    | none => simp [hu, hus'] at htl
+                    | some vus =>
+                      simp only [hu, hus', Option.some.injEq] at htl; subst htl
+                      rcases List.mem_cons.mp hv with rfl | hmem
+                      · exact ih (hus u List.mem_cons_self) hu
+                      · exact ihu (fun y hy => hus y (List.mem_cons_of_mem u hy)) hus' v hmem
+              exact aux hbFields hfs f hf
+
+theorem firValCtorsOk_of_den {nc : Bool} {F : Fir.Program} {H : Heap nc}
+    {rv : RVal} {lv : Fir.Val}
+    (hheap : ∀ l r m b, H.cell? l = some (.live r m b) →
+      ((b.ctor.key = .arr ∨ F.ctorInfo? b.ctor.key = some b.ctor) ∧
+       ∀ u ∈ b.fields, ∀ c, u = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c))
+    (hrv : ∀ c, rv = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c)
+    (hden : Own.Proof.Den H rv lv) :
+    FirValCtorsOk F lv :=
+  firValCtorsOk_of_toFir hheap (H.size + 1) hrv hden
+
+/-! ## Section 4: Linear Arena Depth Bound & Clock Scaling -/
+
+private theorem unified_live_bounds_aux {nc : Bool} {H : Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    {location refs : Nat} {mode : OMode} {body : Body}
+    (cell : H.cell? location = some (.live refs mode body)) :
+    ∃ slot ∈ slots, slot.kind = .live location ∧ addresses location = some slot.address ∧
+      base.toNat ≤ slot.address.toNat ∧ slot.address.toNat + 8 ≤ limit.toNat := by
+  obtain ⟨rfl, slot, hsm, hsk⟩ := ready.idle.placed location refs mode body cell
+  obtain ⟨_, _, _, ha, _⟩ := ready.idle.slot_live slot hsm location hsk
+  have hval := ready.idle.slot_valid slot hsm
+  have hpos := ready.idle.slot_bytes_pos hsm
+  have hbnd := ready.idle.bounds
+  exact ⟨slot, hsm, hsk, ha, hval.2.2.2.2.1, by omega⟩
+
+/-- Mode-independent arena live-cell capacity bound: `liveBefore H H.size ≤ regionBytes / 8`. -/
+theorem liveBefore_capacity_unified {nc : Bool} {H : Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word} {regionBytes : Nat}
+    (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (region : limit.toNat - base.toNat ≤ regionBytes) :
+    Rt.Rc.Procs.Readback.liveBefore H H.size ≤ regionBytes / 8 := by
+  let addrIdx (loc : Nat) : Nat := (((addresses loc).getD 0).toNat - base.toNat) / 8
+  have hbound : ∀ location ∈ Rt.Rc.Procs.Readback.liveLocations H H.size,
+      addrIdx location < regionBytes / 8 := by
+    intro location member
+    obtain ⟨refs, mode, body, cell⟩ :=
+      Rt.Rc.Procs.Readback.liveAt_iff.mp (List.mem_filter.mp member).2
+    obtain ⟨slot, _, _, ha, hlo, hhi⟩ := unified_live_bounds_aux ready cell
+    simp only [addrIdx, ha, Option.getD_some]
+    omega
+  have hinj : ∀ {left right : Nat},
+      left ∈ Rt.Rc.Procs.Readback.liveLocations H H.size →
+      right ∈ Rt.Rc.Procs.Readback.liveLocations H H.size →
+      left ≠ right → addrIdx left ≠ addrIdx right := by
+    intro left right hl hr hne
+    obtain ⟨rl, ml, bl, cl⟩ := Rt.Rc.Procs.Readback.liveAt_iff.mp (List.mem_filter.mp hl).2
+    obtain ⟨rr, mr, br, cr⟩ := Rt.Rc.Procs.Readback.liveAt_iff.mp (List.mem_filter.mp hr).2
+    obtain ⟨sl, hsml, hskl, hal, _, _⟩ := unified_live_bounds_aux ready cl
+    obtain ⟨sr, hsmr, hskr, har, _, _⟩ := unified_live_bounds_aux ready cr
+    obtain ⟨il, hil, rfl⟩ := List.getElem_of_mem hsml
+    obtain ⟨ir, hir, rfl⟩ := List.getElem_of_mem hsmr
+    have hij : il ≠ ir := by
+      intro heq; subst heq; rw [hskl] at hskr; cases hskr; exact hne rfl
+    have hdisj := ready.idle.slot_disjoint il ir slots[il] slots[ir]
+      (List.getElem?_eq_getElem hil) (List.getElem?_eq_getElem hir) hij
+    have hpl := ready.idle.slot_bytes_pos hsml
+    have hpr := ready.idle.slot_bytes_pos hsmr
+    simp only [addrIdx, hal, har, Option.getD_some]
+    omega
+  have distinct : ((Rt.Rc.Procs.Readback.liveLocations H H.size).map addrIdx).Nodup := by
+    apply List.pairwise_map.mpr
+    exact List.Pairwise.imp_of_mem (fun hl hr hn => hinj hl hr hn)
+      (Rt.Rc.Procs.Readback.liveLocations_nodup H H.size)
+  have subset : (Rt.Rc.Procs.Readback.liveLocations H H.size).map addrIdx ⊆
+      List.range (regionBytes / 8) := by
+    intro index member
+    obtain ⟨location, live, rfl⟩ := List.mem_map.mp member
+    exact List.mem_range.mpr (hbound location live)
+  simpa [Rt.Rc.Procs.Readback.liveBefore] using distinct.length_le_of_subset subset
+
+private theorem ctorDepthList_le_of_mem {fs : List Fir.Val} {B : Nat}
+    (h : ∀ f ∈ fs, ctorDepth f ≤ B) : ctorDepthList fs ≤ B := by
+  induction fs with
+  | nil => exact Nat.zero_le _
+  | cons f fs ih =>
+    simp only [ctorDepthList]
+    exact Nat.max_le.mpr ⟨h f List.mem_cons_self, ih (fun x hx => h x (List.mem_cons_of_mem f hx))⟩
+
+/-- Constructor nesting depth of any value denoted in an ordered RC heap is at most
+`liveBefore + 1`. -/
+theorem ctorDepth_le_liveBefore {nc : Bool} {H : Heap nc} (ordered : HeapOk H) :
+    ∀ fuel {rv : RVal} {lv : Fir.Val},
+      Own.Proof.Den H rv lv →
+      (∀ l, rv = .loc l → Rt.Rc.Procs.Readback.liveBefore H l < fuel) →
+      ctorDepth lv ≤ fuel + 1 := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro rv lv hden hbd
+    cases rv with
+    | loc l => have := hbd l rfl; omega
+    | lit _ => simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq] at hden; subst hden; simp [ctorDepth]
+    | erased => simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq] at hden; subst hden; simp [ctorDepth]
+    | ctor0 _ => simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq] at hden; subst hden; simp [ctorDepth, ctorDepthList]
+  | succ fuel ih =>
+    intro rv lv hden hbd
+    cases rv with
+    | lit _ => simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq] at hden; subst hden; simp [ctorDepth]
+    | erased => simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq] at hden; subst hden; simp [ctorDepth]
+    | ctor0 _ => simp only [Own.Proof.Den, Own.Heap.value?, Own.toFir, Option.some.injEq] at hden; subst hden; simp [ctorDepth, ctorDepthList]
+    | loc l =>
+      obtain ⟨r, m, b, hc, ⟨n, _, rfl⟩ | ⟨_, fields, rfl, hto⟩⟩ := Own.Proof.den_locN hden
+      · simp [ctorDepth]
+      · have hshape := (ordered l r m b hc).2.2
+        have hdenFs := Own.Plain.Values.dens_of_toFirList (by omega : H.size ≤ H.size + 1) hto
+        have hlt : Rt.Rc.Procs.Readback.liveBefore H l ≤ fuel := Nat.lt_succ_iff.mp (hbd l rfl)
+        have hEach : ∀ f ∈ fields, ctorDepth f ≤ fuel + 1 := by
+          intro f hf
+          obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hf
+          have hlen := hdenFs.length
+          have hiR : i < b.fields.length := hlen.symm ▸ hi
+          have hdenI : Own.Proof.Den H b.fields[i] fields[i] := by
+            have aux : ∀ {us : List RVal} {vs : List Fir.Val} {j : Nat},
+                Sem.Forall2 (Own.Proof.Den H) us vs →
+                ∀ (hu : j < us.length) (hv : j < vs.length), Own.Proof.Den H us[j] vs[j] := by
+              intro us vs j hfa
+              induction hfa generalizing j with
+              | nil => intro hu; simp at hu
+              | cons hd _ ihf =>
+                intro hu hv
+                cases j with
+                | zero => exact hd
+                | succ j => exact ihf (Nat.lt_of_succ_lt_succ hu) (Nat.lt_of_succ_lt_succ hv)
+            exact aux hdenFs hiR hi
+          apply ih hdenI
+          intro child hch
+          have hmemB : RVal.loc child ∈ b.fields := hch ▸ List.getElem_mem hiR
+          have holder : child < l := hshape.2.2 child hmemB
+          obtain ⟨cr, cm, cb, hcc, _⟩ := Own.Proof.den_locN (hch ▸ hdenI)
+          have hstrict := Rt.Rc.Procs.Readback.liveBefore_strict hcc holder
+          omega
+        simp only [ctorDepth]
+        have := ctorDepthList_le_of_mem hEach
+        omega
+
+/-- Every live value in an ordered unified arena of size `regionBytes` has
+`ctorDepth lv ≤ 1 + regionBytes / 8`. -/
+theorem ctorDepth_le_region {nc : Bool} {H : Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word} {regionBytes : Nat}
+    {rv : RVal} {lv : Fir.Val}
+    (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (ordered : HeapOk H) (region : limit.toNat - base.toNat ≤ regionBytes)
+    (hden : Own.Proof.Den H rv lv) :
+    ctorDepth lv ≤ 1 + regionBytes / 8 := by
+  have hcap := liveBefore_capacity_unified ready region
+  have hbd := ctorDepth_le_liveBefore ordered (Rt.Rc.Procs.Readback.liveBefore H H.size) hden
+    (fun l hrv => by
+      subst hrv
+      obtain ⟨r, m, b, hc, _⟩ := Own.Proof.den_locN hden
+      have hlt : l < H.size := Own.Proof.cell?_some hc
+      have hm := Rt.Rc.Procs.Readback.liveBefore_mono H (by omega : l + 1 ≤ H.size)
+      rw [Rt.Rc.Procs.Readback.liveBefore_step hc] at hm
+      omega)
+  omega
+
+/-- The linear FIR reflexivity clock budget is strictly below `ptrClockScale F cert regionBytes`
+whenever `discoverPtrEqCandsCtorBounded F cert` is non-empty and `ctorDepth lv ≤ 1 + regionBytes / 8`. -/
+theorem ptrClockScale_gt_budget {F : Fir.Program} {cert : ShapeCert} {regionBytes : Nat}
+    {lv : Fir.Val}
+    (hne : discoverPtrEqCandsCtorBounded F cert ≠ [])
+    (hdep : ctorDepth lv ≤ 1 + regionBytes / 8) :
+    ptrSlopeOf F cert (discoverPtrEqCandsCtorBounded F cert) * ctorDepth lv +
+      ptrSlackOf F cert (discoverPtrEqCandsCtorBounded F cert) <
+      ptrClockScale F cert regionBytes := by
+  unfold ptrClockScale
+  dsimp only
+  have hneB : (discoverPtrEqCandsCtorBounded F cert).isEmpty = false := by
+    cases h : discoverPtrEqCandsCtorBounded F cert with
+    | nil => exact absurd h hne
+    | cons _ _ => rfl
+  simp only [hneB, Bool.false_eq_true, ↓reduceIte]
+  have hmul : ptrSlopeOf F cert (discoverPtrEqCandsCtorBounded F cert) * ctorDepth lv ≤
+      ptrSlopeOf F cert (discoverPtrEqCandsCtorBounded F cert) * (1 + regionBytes / 8) :=
+    Nat.mul_le_mul_left _ hdep
+  omega
+
+/-- Arithmetic helper for charging steps under `clock / S` scaling (`S ≥ 1`). -/
+theorem div_scale_succ_le (c S : Nat) (hS : 1 ≤ S) :
+    (c + 1) / S ≤ c / S + 1 := by
+  have h1 : c + 1 ≤ c + S := by omega
+  have h2 := Nat.div_le_div_right (c := S) h1
+  rwa [Nat.add_div_right c (by omega : 0 < S)] at h2
+
+theorem div_scale_eq_zero {c S : Nat} (h : c < S) : c / S = 0 :=
+  Nat.div_eq_of_lt h
+
+theorem mul_scale_div (S k : Nat) (hS : 1 ≤ S) : (S * k) / S = k :=
+  Nat.mul_div_right k (by omega : 0 < S)
+
+/-! ## Section 5: Block `0` Guard & Block `1` Release Loop Execution -/
+
+/-- Execute Block `0` of a `PtrEq`-instrumented function when `w_a ≠ w_b`: takes the false
+branch at cost `0` to Block `2` with the same environment. -/
+theorem ptrEq_guard_branch_ne {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
+    {baseReg : Lir.VReg} {f : FunId} {orig : Lir.Func} {pa pb : Lir.VReg}
+    {env : Lir.Env} {w_a w_b : Lir.Word} {mem : X86.Memory} {ctx : Lir.Word}
+    {callers : List Lir.Frame}
+    (hfn : lp.funcs[f]? = some (instrumentFuncAtBase l e baseReg orig))
+    (hne : orig.blocks.isEmpty = false)
+    (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hpa : env[pa]? = some w_a) (hpb : env[pb]? = some w_b) (hneq : w_a ≠ w_b)
+    {b0 : Lir.Block} (hb0 : orig.blocks[0]? = some b0) (hb0p : b0.params = []) :
+    Sem.Star (Lir.semStep lp)
+      { mem, ctx, stack := { fn := f, label := 0, pos := 0, env } :: callers } 0
+      { mem, ctx, stack := { fn := f, label := 2, pos := 0, env } :: callers } := by
+  obtain ⟨h0, _, hk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  have h2 : (instrumentFuncAtBase l e baseReg orig).blocks[2]? = some (shiftBlock b0) := by
+    rw [hk 0, hb0]; rfl
+  have hcond : Lir.Cond.holds .eq .w64 w_a w_b = false := by
+    simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]
+    exact hneq
+  have hstep : Lir.step lp { mem, ctx, stack := { fn := f, label := 0, pos := 0, env } :: callers } =
+      .next { mem, ctx, stack := { fn := f, label := 2, pos := 0, env } :: callers } false := by
+    have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := callers)
+      (fn := f) (L := 0) (pos := 0) (ρ := env) (c := .eq) (w := .w64)
+      (a := .v pa) (b := .v pb) (t := ⟨1, []⟩) (f := ⟨2, []⟩) (e := ⟨2, []⟩)
+      (va := w_a) (vb := w_b) (vals := []) (ρ' := env)
+      hfn h0 rfl rfl (by simp [Lir.Arg.eval, hpa]) (by simp [Lir.Arg.eval, hpb])
+      (by simp [hcond])
+      (by simp [Lir.evalArgs])
+      h2
+      (by simp [shiftBlock, hb0p, Lir.bindParams])
+    simpa [Lir.atState] using hbr
+  exact Lir.star_of_step hstep
+
+/-- Execute Block `0` of a `PtrEq`-instrumented function when `w_a = w_b`: takes the true
+branch at cost `0` to Block `1` with the same environment. -/
+theorem ptrEq_guard_branch_eq {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
+    {baseReg : Lir.VReg} {f : FunId} {orig : Lir.Func} {pa pb : Lir.VReg}
+    {env : Lir.Env} {w : Lir.Word} {mem : X86.Memory} {ctx : Lir.Word}
+    {callers : List Lir.Frame}
+    (hfn : lp.funcs[f]? = some (instrumentFuncAtBase l e baseReg orig))
+    (hne : orig.blocks.isEmpty = false)
+    (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hpa : env[pa]? = some w) (hpb : env[pb]? = some w) :
+    Sem.Star (Lir.semStep lp)
+      { mem, ctx, stack := { fn := f, label := 0, pos := 0, env } :: callers } 0
+      { mem, ctx, stack := { fn := f, label := 1, pos := 0, env } :: callers } := by
+  obtain ⟨h0, h1, _⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  have hcond : Lir.Cond.holds .eq .w64 w w = true := by
+    simp [Lir.Cond.holds]
+  have hstep : Lir.step lp { mem, ctx, stack := { fn := f, label := 0, pos := 0, env } :: callers } =
+      .next { mem, ctx, stack := { fn := f, label := 1, pos := 0, env } :: callers } false := by
+    have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := callers)
+      (fn := f) (L := 0) (pos := 0) (ρ := env) (c := .eq) (w := .w64)
+      (a := .v pa) (b := .v pb) (t := ⟨1, []⟩) (f := ⟨2, []⟩) (e := ⟨1, []⟩)
+      (va := w) (vb := w) (vals := []) (ρ' := env)
+      hfn h0 rfl rfl (by simp [Lir.Arg.eval, hpa]) (by simp [Lir.Arg.eval, hpb])
+      (by simp [hcond])
+      (by simp [Lir.evalArgs])
+      h1
+      (by simp [Lir.bindParams])
+    simpa [Lir.atState] using hbr
+  exact Lir.star_of_step hstep
+
+private theorem decWrapper_returns_local {lp : Lir.Program} {g p : Nat}
+    (hwrap : lp.funcs[g]? = some (decrementWrapper p))
+    (hproc : lp.funcs[p]? = some Rt.Rc.Gen.decArr)
+    {word context : Lir.Word} {mem mem' : X86.Memory} {charges : Nat}
+    (hret : Rt.Rc.Array.Returns0 lp p (decArrEnv word) mem context charges mem') :
+    Rt.Rc.Array.Returns1 lp g (({} : Lir.Env).insert 0 word) mem context (charges + 0 + 1) 1 mem' := by
+  have hargs : Lir.evalArgs (({} : Lir.Env).insert 0 word) [.v 0] = some [word] := by
+    simp [Lir.evalArgs, Lir.Arg.eval]
+  have hbind : Lir.bindParams {} Rt.Rc.Gen.decArr.params [word] = some (decArrEnv word) := by
+    simp [Rt.Rc.Gen.decArr, Lir.bindParams, decArrEnv]
+  refine Rt.Rc.Array.returns1_of_star
+    (blk := { body := #[.call [] p [.v 0]], term := .ret [.imm 1] })
+    (lbl := 0) (a := .imm 1) (env' := ({} : Lir.Env).insert 0 word) hwrap rfl rfl rfl (fun rest => ?_)
+  exact Rt.Rc.Array.star_call0 (c' := 0) hwrap rfl (by simp [decrementWrapper]) rfl
+    hargs hproc hbind hret (.refl _)
+
+private theorem dropAll_append_one {nc : Bool} {H H₁ H₂ : Heap nc} {v : RVal} {vs : List RVal}
+    (h1 : dropAll H [v] = some H₁) (h2 : dropAll H₁ vs = some H₂) :
+    dropAll H (v :: vs) = some H₂ := by
+  -- Use `dropAll` unfolding step-by-step via `releaseOne`
+  have aux : ∀ (H : Heap nc) (xs ys : List RVal) {H₁ H₂ : Heap nc},
+      dropAll H xs = some H₁ → dropAll H₁ ys = some H₂ → dropAll H (xs ++ ys) = some H₂ := by
+    intro H xs
+    induction H, xs using Own.Rc.dropAll.induct with
+    | case1 H =>
+      intro ys H₁ H₂ h1 h2
+      simp only [Own.Rc.dropAll, Option.some.injEq] at h1; subst h1
+      exact h2
+    | case2 H x xs hnone =>
+      intro ys H₁ H₂ h1 _
+      rw [Own.Rc.dropAll, hnone] at h1; cases h1
+    | case3 H x xs H' next hstep ih =>
+      intro ys H₁ H₂ h1 h2
+      rw [Own.Rc.dropAll, hstep] at h1
+      have hstep' : Own.Rc.releaseOne H x (xs ++ ys) = some (H', next ++ ys) := by
+        cases x with
+        | lit _ | ctor0 _ | erased =>
+          simp only [Own.Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at hstep ⊢
+          obtain ⟨rfl, rfl⟩ := hstep; exact ⟨rfl, rfl⟩
+        | loc l =>
+          unfold Own.Rc.releaseOne at hstep ⊢
+          cases hc : H.cell? l with
+          | none => simp [hc] at hstep
+          | some cell =>
+            simp only [hc] at hstep ⊢
+            cases cell with
+            | dead => cases hstep
+            | live rc m b =>
+              cases m with
+              | static =>
+                simp only [Option.some.injEq, Prod.mk.injEq] at hstep ⊢
+                obtain ⟨rfl, rfl⟩ := hstep; exact ⟨rfl, rfl⟩
+              | dyn =>
+                cases rc with
+                | zero => cases hstep
+                | succ rc' =>
+                  cases rc' with
+                  | zero =>
+                    simp only [Option.some.injEq, Prod.mk.injEq] at hstep ⊢
+                    obtain ⟨rfl, rfl⟩ := hstep; exact ⟨rfl, (List.append_assoc _ _ _).symm⟩
+                  | succ _ =>
+                    simp only [Option.some.injEq, Prod.mk.injEq] at hstep ⊢
+                    obtain ⟨rfl, rfl⟩ := hstep; exact ⟨rfl, rfl⟩
+      simp only [List.cons_append]
+      rw [Own.Rc.dropAll, hstep']
+      exact ih ys h1 h2
+  exact aux H [v] vs h1 h2
+
+/-- Live-cell backwards preservation across `dropAll`. -/
+theorem live_back_of_dropAll {nc : Bool} :
+    ∀ (H : Heap nc) (pending : List RVal) {H' : Heap nc},
+      dropAll H pending = some H' →
+      ∀ l rc m b, H'.cell? l = some (.live rc m b) → ∃ rc0, H.cell? l = some (.live rc0 m b) := by
+  intro H pending
+  induction H, pending using Own.Rc.dropAll.induct with
+  | case1 H =>
+    intro H' hd l rc m b hc
+    simp only [Own.Rc.dropAll, Option.some.injEq] at hd; subst hd
+    exact ⟨rc, hc⟩
+  | case2 H v ps hnone =>
+    intro H' hd; rw [Own.Rc.dropAll, hnone] at hd; cases hd
+  | case3 H v ps H₁ ps₁ hstep ih =>
+    intro H' hd l rc m b hc
+    rw [Own.Rc.dropAll, hstep] at hd
+    obtain ⟨rc₁, hc₁⟩ := ih hd l rc m b hc
+    cases v with
+    | lit _ | ctor0 _ | erased =>
+      simp only [Own.Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at hstep
+      obtain ⟨rfl, _⟩ := hstep; exact ⟨rc₁, hc₁⟩
+    | loc loc0 =>
+      unfold Own.Rc.releaseOne at hstep
+      cases hcl : H.cell? loc0 with
+      | none => simp [hcl] at hstep
+      | some cell =>
+        simp only [hcl] at hstep
+        cases cell with
+        | dead => cases hstep
+        | live r0 m0 b0 =>
+          cases m0 with
+          | static =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at hstep
+            obtain ⟨rfl, _⟩ := hstep; exact ⟨rc₁, hc₁⟩
+          | dyn =>
+            have hlt : loc0 < H.size := Own.Proof.cell?_some hcl
+            cases r0 with
+            | zero => cases hstep
+            | succ r0' =>
+              cases r0' with
+              | zero =>
+                simp only [Option.some.injEq, Prod.mk.injEq] at hstep
+                obtain ⟨rfl, _⟩ := hstep
+                rw [Own.Rc.setCell_cell H loc0 .dead hlt l] at hc₁
+                by_cases he : loc0 = l
+                · rw [ite_eq_left he] at hc₁; cases hc₁
+                · rw [ite_eq_right he] at hc₁; exact ⟨rc₁, hc₁⟩
+              | succ r0'' =>
+                simp only [Option.some.injEq, Prod.mk.injEq] at hstep
+                obtain ⟨rfl, _⟩ := hstep
+                rw [Own.Rc.setCell_cell H loc0 (.live (r0'' + 1) .dyn b0) hlt l] at hc₁
+                by_cases he : loc0 = l
+                · subst he
+                  rw [ite_eq_left rfl, Option.some.injEq, Cell.live.injEq] at hc₁
+                  obtain ⟨_, rfl, rfl⟩ := hc₁
+                  exact ⟨r0'' + 2, hcl⟩
+                · rw [ite_eq_right he] at hc₁; exact ⟨rc₁, hc₁⟩
+
+private theorem dropAll_size_local {nc : Bool} :
+    ∀ (H : Heap nc) (pending : List RVal) {H' : Heap nc},
+      dropAll H pending = some H' → H'.size = H.size := by
+  intro H pending
+  induction H, pending using Own.Rc.dropAll.induct with
+  | case1 H =>
+    intro H' hd; simp only [Own.Rc.dropAll, Option.some.injEq] at hd; subst hd; rfl
+  | case2 H v ps hnone =>
+    intro H' hd; rw [Own.Rc.dropAll, hnone] at hd; cases hd
+  | case3 H v ps H₁ ps₁ hstep ih =>
+    intro H' hd
+    rw [Own.Rc.dropAll, hstep] at hd
+    have hsz1 : H₁.size = H.size := by
+      cases v with
+      | lit _ | ctor0 _ | erased =>
+        simp only [Own.Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at hstep
+        obtain ⟨rfl, _⟩ := hstep; rfl
+      | loc l =>
+        unfold Own.Rc.releaseOne at hstep
+        cases hc : H.cell? l with
+        | none => simp [hc] at hstep
+        | some cell =>
+          simp only [hc] at hstep
+          cases cell with
+          | dead => cases hstep
+          | live rc m b =>
+            cases m with
+            | static =>
+              simp only [Option.some.injEq, Prod.mk.injEq] at hstep
+              obtain ⟨rfl, _⟩ := hstep; rfl
+            | dyn =>
+              cases rc with
+              | zero => cases hstep
+              | succ rc' =>
+                cases rc' with
+                | zero =>
+                  simp only [Option.some.injEq, Prod.mk.injEq] at hstep
+                  obtain ⟨rfl, _⟩ := hstep; exact Own.Rc.setCell_size _ _ _
+                | succ _ =>
+                  simp only [Option.some.injEq, Prod.mk.injEq] at hstep
+                  obtain ⟨rfl, _⟩ := hstep; exact Own.Rc.setCell_size _ _ _
+    exact (ih hd).trans hsz1
+
+/-- Execute a sequence of `l.decWrapper` calls starting at position `pos` of a block, releasing
+each corresponding value in `dropped` and keeping all heap/memory/uniqueness/isolation invariants. -/
+theorem ptrEq_decLoop_run {nc : Bool} {lp : Lir.Program} {l : Layout}
+    {f : FunId} {fn : Lir.Func} {blk : Lir.Block}
+    (hfn : lp.funcs[f]? = some fn)
+    (hblk : fn.blocks[1]? = some blk)
+    (hwrap : lp.funcs[l.decWrapper]? = some (decrementWrapper l.decProc))
+    (hproc : lp.funcs[l.decProc]? = some Rt.Rc.Gen.decArr)
+    {baseReg : Lir.VReg} {priv : Nat → Prop}
+    {addresses : AddressMap} {context base bump limit : Lir.Word} :
+    ∀ {items : List (Lir.VReg × RVal × Lir.Word)} {pos k0 : Nat}
+      {H : Heap nc} {mem : X86.Memory} {ext : Nat → Nat}
+      {slots : List Slot} {lists : Nat → List Lir.Word} {env : Lir.Env}
+      (callers : List Lir.Frame),
+      (∀ i (hi : i < items.length),
+        let p := (items[i]'hi).1
+        blk.body[pos + i]? = some (.call [baseReg + (k0 + i)] l.decWrapper [.v p])) →
+      (∀ item ∈ items, item.1 < baseReg ∧ env[item.1]? = some item.2.2 ∧
+        valueWord addresses item.2.1 = some item.2.2) →
+      (∀ item ∈ items, ∀ loc, priv loc → item.2.1 ≠ .loc loc) →
+      UnifiedAllocatorReady H addresses mem
+        (fun loc => ext loc + refsIn loc (items.map fun it => it.2.1))
+        context base bump limit slots lists →
+      HeapOk H →
+      Own.Plain.IsoClosed H priv →
+      ∃ H' mem' slots' lists' cost env',
+        dropAll H (items.map fun it => it.2.1) = some H' ∧
+        H'.size = H.size ∧
+        UnifiedAllocatorReady H' addresses mem' ext context base bump limit slots' lists' ∧
+        HeapOk H' ∧
+        Own.Plain.ReachablePreserved H H' ext ∧
+        Own.Plain.PrivPreserved H H' priv ∧
+        ArrKindsPreserved H H' addresses addresses mem mem' ∧
+        (∀ loc rc m b, H'.cell? loc = some (.live rc m b) →
+          ∃ rc0, H.cell? loc = some (.live rc0 m b)) ∧
+        Sem.Star (Lir.semStep lp)
+          { mem, ctx := context, stack := { fn := f, label := 1, pos, env } :: callers } cost
+          { mem := mem', ctx := context,
+            stack := { fn := f, label := 1, pos := pos + items.length, env := env' } :: callers }
+  | [], pos, _, H, mem, ext, slots, lists, env, callers, _, _, _, ready, hok, _ => by
+    refine ⟨H, mem, slots, lists, 0, env, by simp [Own.Rc.dropAll], rfl,
+      ready.congr_external (funext fun loc => by simp [refsIn]), hok,
+      Own.Plain.ReachablePreserved.refl H ext, Own.Plain.PrivPreserved.refl,
+      ArrKindsPreserved.refl H addresses mem, fun _ rc _ _ hc => ⟨rc, hc⟩, ?_⟩
+    simpa using Sem.Star.refl (step := Lir.semStep lp)
+      { mem, ctx := context, stack := { fn := f, label := 1, pos, env } :: callers }
+  | (p, v, w) :: rest, pos, k0, H, mem, ext, slots, lists, env, callers,
+      hstmts, hitems, hpriv, ready, hok, hiso => by
+    have hst0 : blk.body[pos]? = some (.call [baseReg + k0] l.decWrapper [.v p]) := by
+      have h0 := hstmts 0 (Nat.zero_lt_succ _)
+      dsimp only [List.getElem_cons_zero] at h0
+      simpa using h0
+    have hposLt : pos < blk.body.size := (Array.getElem?_eq_some_iff.mp hst0).1
+    have hst0' : blk.body[pos] = .call [baseReg + k0] l.decWrapper [.v p] := by
+      have := Array.getElem?_eq_getElem hposLt
+      rw [hst0] at this; exact Option.some.inj this.symm
+    obtain ⟨hpLt, hpEnv, hvw⟩ := hitems (p, v, w) List.mem_cons_self
+    have hsplitExt : (fun loc => ext loc + refsIn loc (v :: rest.map fun it => it.2.1)) =
+        (fun loc => (ext loc + refsIn loc (rest.map fun it => it.2.1)) + refsIn loc [v]) := by
+      funext loc
+      have h1 : refsIn loc (v :: rest.map fun it => it.2.1) =
+          refsIn loc [v] + refsIn loc (rest.map fun it => it.2.1) := by
+        cases v <;> simp [refsIn] <;> omega
+      omega
+    have hbal0 : Balance H (fun loc => ext loc + refsIn loc (rest.map fun it => it.2.1)) [v] := by
+      have hb := ready.idle.balance
+      simp only [Rt.Rc.Array.unifiedCursorTokens, List.map_cons, Option.toList_none,
+        List.map_nil, List.flatten_nil, List.append_nil] at hb
+      rw [hsplitExt] at hb
+      exact Own.Rc.balance_unhold hb
+    obtain ⟨H₁, mem₁, slots₁, lists₁, charges, -, hdrop1, ready₁, _, htag₁, hret0⟩ :=
+      Rt.Rc.Array.decArr_release_unified_tags_kept hproc (ready.congr_external hsplitExt) hvw
+    have hok₁ : HeapOk H₁ := by
+      obtain ⟨H₁', hdrop1', _, hok1'⟩ := Own.Rc.dropAll_heapOk H [v] hbal0 hok
+      rw [hdrop1, Option.some.injEq] at hdrop1'; subst hdrop1'; exact hok1'
+    have hsz₁ : H₁.size = H.size := dropAll_size_local H [v] hdrop1
+    have hreach₁ : Own.Plain.ReachablePreserved H H₁ ext := by
+      have hr := Own.Plain.ReachablePreserved.dropAll H [v] hbal0 hdrop1
+      refine ⟨hr.1, fun loc rc m b hre hc => hr.2 loc rc m b (Own.Plain.ReachableFrom.mono_ext (fun k => Nat.le_add_right _ _) hre) hc⟩
+    obtain ⟨hpriv₁, hiso₁⟩ := Own.Plain.PrivPreserved.dropAll_closed H [v] hiso
+      (fun u hu loc hpl => by
+        simp only [List.mem_singleton] at hu
+        rw [hu]
+        exact hpriv (p, v, w) List.mem_cons_self loc hpl) hdrop1
+    have hak₁ : ArrKindsPreserved H H₁ addresses addresses mem mem₁ :=
+      Rt.Rc.Array.TagPreserved.to_arrKindsPreserved (fun _ _ => rfl) htag₁
+    have hback₁ := live_back_of_dropAll H [v] hdrop1
+    have ha1 : Lir.evalArgs env [.v p] = some [w] := by
+      simp [Lir.evalArgs, Lir.Arg.eval, hpEnv]
+    have hb1 : Lir.bindParams {} (decrementWrapper l.decProc).params [w] =
+        some (({} : Lir.Env).insert 0 w) := by
+      simp [decrementWrapper, Lir.bindParams]
+    have hstep1 : Sem.Star (Lir.semStep lp)
+        { mem, ctx := context, stack := { fn := f, label := 1, pos, env } :: callers }
+        ((charges + 0 + 1) + 0 + 1)
+        { mem := mem₁, ctx := context,
+          stack := { fn := f, label := 1, pos := pos + 1, env := env.insert (baseReg + k0) 1 } :: callers } :=
+      Rt.Rc.Array.star_call1 (c := charges + 0 + 1) (c' := 0)
+        hfn hblk hposLt hst0' ha1 hwrap hb1 (decWrapper_returns_local hwrap hproc hret0) (.refl _)
+    have hstmts' : ∀ i (hi : i < rest.length),
+        let p' := (rest[i]'hi).1
+        blk.body[(pos + 1) + i]? = some (.call [baseReg + ((k0 + 1) + i)] l.decWrapper [.v p']) := by
+      intro i hi
+      have h := hstmts (i + 1) (by simp; omega)
+      simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h
+    have hitems' : ∀ item ∈ rest,
+        item.1 < baseReg ∧ (env.insert (baseReg + k0) 1)[item.1]? = some item.2.2 ∧
+        valueWord addresses item.2.1 = some item.2.2 := by
+      intro item hm
+      obtain ⟨hlt, henv, hvw'⟩ := hitems item (List.mem_cons_of_mem _ hm)
+      have hne : (baseReg + k0 == item.1) = false :=
+        beq_eq_false_iff_ne.mpr (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt (Nat.le_add_right _ _)))
+      exact ⟨hlt, by simp [Std.HashMap.getElem?_insert, hne, henv], hvw'⟩
+    have hprivRest : ∀ item ∈ rest, ∀ loc, priv loc → item.2.1 ≠ .loc loc :=
+      fun item hm => hpriv item (List.mem_cons_of_mem _ hm)
+    obtain ⟨H₂, mem₂, slots₂, lists₂, cost₂, env₂, hdrop₂, hsz₂, ready₂, hok₂, hreach₂, hpriv₂,
+        hak₂, hback₂, hstar₂⟩ :=
+      ptrEq_decLoop_run hfn hblk hwrap hproc (pos := pos + 1) (k0 := k0 + 1)
+        callers hstmts' hitems' hprivRest ready₁ hok₁ hiso₁
+    refine ⟨H₂, mem₂, slots₂, lists₂, ((charges + 0 + 1) + 0 + 1) + cost₂, env₂,
+      dropAll_append_one hdrop1 hdrop₂, hsz₂.trans hsz₁, ready₂, hok₂,
+      hreach₁.trans hreach₂, hpriv₁.trans hpriv₂,
+      fun loc rc m b k hlt hc hk => ?_,
+      fun loc rc m b hc => by
+        obtain ⟨rc₁, hc₁⟩ := hback₂ loc rc m b hc
+        exact hback₁ loc rc₁ m b hc₁, ?_⟩
+    · obtain ⟨rc₁, hc₁⟩ := hback₂ loc rc m b hc
+      exact hak₂ loc rc m b k (by omega) hc (hak₁ loc rc₁ m b k hlt hc₁ hk)
+    · simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hstep1.trans hstar₂
+
+/-- Helper: every owned value whose index is NOT in `e.ownedTaggedIdx` is non-`.loc`, so the
+`refsIn` multiset of `selectOwnedVals bs values` equals that of the `e.ownedTaggedIdx` slice. -/
+theorem refsIn_filterIdx_eq {pvars : List Var} {bs : List Bool} {values : List RVal}
+    {keep : Var → Nat → Bool}
+    (hlen : pvars.length = values.length)
+    (hskip : ∀ idx pv v, pvars[idx]? = some pv → values[idx]? = some v →
+      bs.getD idx false = false → keep pv idx = false → ∀ loc, v ≠ .loc loc) :
+    let idxs := (pvars.zipIdx).filterMap fun (pv, idx) =>
+      if bs.getD idx false then none
+      else if keep pv idx then some idx
+      else none
+    let keptVals := idxs.filterMap fun idx => values[idx]?
+    ∀ loc, refsIn loc (Own.Plain.selectOwnedVals bs values) = refsIn loc keptVals := by
+  have aux : ∀ (k : Nat) (ps : List Var) (vs : List RVal),
+      ps.length = vs.length →
+      (∀ i pv v, ps[i]? = some pv → vs[i]? = some v →
+        bs.getD (k + i) false = false → keep pv (k + i) = false → ∀ loc, v ≠ .loc loc) →
+      ∀ loc, refsIn loc (Own.Plain.selectOwnedVals (bs.drop k) vs) =
+        refsIn loc (((ps.zipIdx k).filterMap fun (pv, idx) =>
+          if bs.getD idx false then none
+          else if keep pv idx then some idx
+          else none).filterMap fun idx => vs[idx - k]?) := by
+    intro k ps
+    induction ps generalizing k with
+    | nil =>
+      intro vs hlen' _ loc
+      cases vs with
+      | nil => simp [Own.Plain.selectOwnedVals, refsIn]
+      | cons _ _ => simp at hlen'
+    | cons pv ps ih =>
+      intro vs hlen' hsk loc
+      cases vs with
+      | nil => simp at hlen'
+      | cons v vs =>
+        have hlenRest : ps.length = vs.length := by simpa using hlen'
+        have hdrop : (bs.drop k).headD false = bs.getD k false := by
+          cases hbk : bs.drop k with
+          | nil =>
+            have hle : bs.length ≤ k := List.drop_eq_nil_iff.mp hbk
+            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none hle]; rfl
+          | cons b rest =>
+            have hget : bs[k]? = some b := by
+              have := @List.getElem?_drop Bool bs k 0
+              rw [Nat.add_zero, hbk] at this
+              exact this.symm
+            rw [List.getD_eq_getElem?_getD, hget]; rfl
+        have htail : (bs.drop k).tail = bs.drop (k + 1) := by
+          have auxTail : ∀ (xs : List Bool) (n : Nat), (xs.drop n).tail = xs.drop (n + 1) := by
+            intro xs
+            induction xs with
+            | nil => intro n; simp
+            | cons b xs' ihx =>
+              intro n
+              cases n with
+              | zero => simp
+              | succ n' => simp [ihx n']
+          exact auxTail bs k
+        have hskRest : ∀ i pv' v', ps[i]? = some pv' → vs[i]? = some v' →
+            bs.getD (k + 1 + i) false = false → keep pv' (k + 1 + i) = false →
+            ∀ loc, v' ≠ .loc loc := by
+          intro i pv' v' hp hv hb hk
+          exact hsk (i + 1) pv' v' hp hv (by simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hb)
+            (by simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hk)
+        have hih := ih (k + 1) vs hlenRest hskRest loc
+        have hshift : ∀ (l : List Nat),
+            (∀ idx ∈ l, k + 1 ≤ idx) →
+            l.filterMap (fun idx => (v :: vs)[idx - k]?) =
+            l.filterMap (fun idx => vs[idx - (k + 1)]?) := by
+          intro l hl
+          induction l with
+          | nil => rfl
+          | cons idx rest ihr =>
+            have hge := hl idx List.mem_cons_self
+            have hsub : idx - k = (idx - (k + 1)) + 1 := by omega
+            simp only [List.filterMap_cons, hsub, List.getElem?_cons_succ]
+            rw [ihr (fun x hx => hl x (List.mem_cons_of_mem _ hx))]
+        have hgeRest : ∀ idx ∈ ((ps.zipIdx (k + 1)).filterMap fun (pv, idx) =>
+            if bs.getD idx false then none else if keep pv idx then some idx else none),
+            k + 1 ≤ idx := by
+          intro idx hm
+          obtain ⟨⟨pv', idx'⟩, hmz, hsome⟩ := List.mem_filterMap.mp hm
+          have hidxEq : idx' = idx := by
+            dsimp only at hsome
+            rw [List.getD_eq_getElem?_getD] at hsome
+            cases hb : bs[idx']?.getD false with
+            | true => simp [hb] at hsome
+            | false =>
+              cases hk : keep pv' idx' with
+              | false => simp [hb, hk] at hsome
+              | true => simp only [hb, hk, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hsome; exact hsome
+          subst hidxEq
+          obtain ⟨j, hj, hpair⟩ := List.mem_iff_getElem.mp hmz
+          simp only [List.getElem_zipIdx, Prod.mk.injEq] at hpair
+          omega
+        have hselect : Own.Plain.selectOwnedVals (bs.drop k) (v :: vs) =
+            if bs.getD k false then Own.Plain.selectOwnedVals (bs.drop (k + 1)) vs
+            else v :: Own.Plain.selectOwnedVals (bs.drop (k + 1)) vs := by
+          cases hbd : bs.drop k with
+          | nil =>
+            have hbF : bs.getD k false = false := by
+              rw [← hdrop, hbd]; rfl
+            have hdrop1 : bs.drop (k + 1) = [] := by
+              rw [← htail, hbd]; rfl
+            rw [hbF, hdrop1]
+            simp [Own.Plain.selectOwnedVals]
+          | cons b rest =>
+            have hbEq : b = bs.getD k false := by rw [← hdrop, hbd]; rfl
+            have hrestEq : rest = bs.drop (k + 1) := by rw [← htail, hbd]; rfl
+            subst hbEq hrestEq
+            cases hbk : bs.getD k false <;> simp [Own.Plain.selectOwnedVals]
+        rw [hselect]
+        simp only [List.zipIdx_cons, List.filterMap_cons]
+        cases hbk : bs.getD k false with
+        | true =>
+          simp only [↓reduceIte, hshift _ hgeRest]
+          exact hih
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          cases hk0 : keep pv k with
+          | true =>
+            simp only [↓reduceIte, List.filterMap_cons, Nat.sub_self, List.getElem?_cons_zero]
+            rw [hshift _ hgeRest]
+            have hr1 : refsIn loc (v :: Own.Plain.selectOwnedVals (bs.drop (k + 1)) vs) =
+                refsIn loc [v] + refsIn loc (Own.Plain.selectOwnedVals (bs.drop (k + 1)) vs) := by
+              cases v <;> simp [refsIn] <;> omega
+            have hr2 : refsIn loc (v :: ((ps.zipIdx (k + 1)).filterMap fun (pv, idx) =>
+                if bs.getD idx false then none else if keep pv idx then some idx else none).filterMap
+                (fun idx => vs[idx - (k + 1)]?)) =
+                refsIn loc [v] + refsIn loc (((ps.zipIdx (k + 1)).filterMap fun (pv, idx) =>
+                if bs.getD idx false then none else if keep pv idx then some idx else none).filterMap
+                (fun idx => vs[idx - (k + 1)]?)) := by
+              cases v <;> simp [refsIn] <;> omega
+            rw [hr1, hr2, hih]
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte, hshift _ hgeRest]
+            have hnoloc := hsk 0 pv v rfl rfl (by simpa using hbk) (by simpa using hk0) loc
+            have hv0 : refsIn loc (v :: Own.Plain.selectOwnedVals (bs.drop (k + 1)) vs) =
+                refsIn loc (Own.Plain.selectOwnedVals (bs.drop (k + 1)) vs) := by
+              cases v with
+              | loc l' =>
+                simp only [refsIn]
+                have hne : l' ≠ loc := fun h => hnoloc (by rw [h])
+                simp [hne]
+              | lit _ | ctor0 _ | erased => simp [refsIn]
+            rw [hv0]
+            exact hih
+  simpa using aux 0 pvars values hlen (by simpa using hskip)
+
+/-! ## Section 6: Lifting `Rt.Proof.Holds` Across `instrumentFuncAtBase` -/
+
+theorem natMap_get?_map {α β : Type} (g : α → β) :
+    ∀ (m : Src.NatMap α) (k : Nat), (m.map g).get? k = (m.get? k).map g
+  | .leaf, _ => rfl
+  | .node v z o, k => by
+    unfold Src.NatMap.map Src.NatMap.get?
+    by_cases h0 : (k == 0) = true
+    · simp [h0]
+    · simp only [h0, Bool.false_eq_true, ↓reduceIte]
+      by_cases he : (k % 2 == 0) = true
+      · simp only [he, ↓reduceIte]; exact natMap_get?_map g z (k / 2)
+      · simp only [he, Bool.false_eq_true, ↓reduceIte]; exact natMap_get?_map g o (k / 2)
+
+private theorem resolveTgt_shift {f off : Nat} {starts : Src.NatMap Nat} {t : Rt.Lower.Tgt} {l : Nat}
+    (h : Rt.Lower.resolveTgt f off starts t = .ok l) :
+    Rt.Lower.resolveTgt f (off + 2) (starts.map (· + 2)) t = .ok (l + 2) := by
+  cases t with
+  | loc j =>
+    simp only [Rt.Lower.resolveTgt, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h
+    exact Nat.add_right_comm off 2 j
+  | blk b =>
+    simp only [Rt.Lower.resolveTgt] at h ⊢
+    rw [natMap_get?_map]
+    cases hs : starts.get? b with
+    | none => simp [hs, throw, throwThe, MonadExceptOf.throw] at h
+    | some v =>
+      simp only [hs, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      rfl
+
+private theorem resolveEdge_shift {f off : Nat} {starts : Src.NatMap Nat} {ed : Rt.Lower.PEdge}
+    {led : Lir.Edge} (h : Rt.Lower.resolveEdge f off starts ed = .ok led) :
+    Rt.Lower.resolveEdge f (off + 2) (starts.map (· + 2)) ed = .ok (Inline.relabelEdge (· + 2) led) := by
+  unfold Rt.Lower.resolveEdge at h ⊢
+  cases ht : Rt.Lower.resolveTgt f off starts ed.tgt with
+  | error e => simp [ht, bind, Except.bind] at h
+  | ok l =>
+    simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    rw [resolveTgt_shift ht]
+    rfl
+
+private theorem resolveTerm_shift {f off : Nat} {starts : Src.NatMap Nat} {tm : Rt.Lower.PTerm}
+    {ltm : Lir.Term} (h : Rt.Lower.resolveTerm f off starts tm = .ok ltm) :
+    Rt.Lower.resolveTerm f (off + 2) (starts.map (· + 2)) tm = .ok (Inline.relabelTerm (· + 2) ltm) := by
+  cases tm with
+  | jump e =>
+    simp only [Rt.Lower.resolveTerm, bind, Except.bind] at h ⊢
+    cases he : Rt.Lower.resolveEdge f off starts e with
+    | error err => simp [he] at h
+    | ok le =>
+      simp only [he, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      rw [resolveEdge_shift he]; rfl
+  | br c a b t e =>
+    simp only [Rt.Lower.resolveTerm, bind, Except.bind] at h ⊢
+    cases ht : Rt.Lower.resolveEdge f off starts t with
+    | error err => simp [ht] at h
+    | ok lt =>
+      simp only [ht] at h
+      cases he : Rt.Lower.resolveEdge f off starts e with
+      | error err => simp [he] at h
+      | ok le =>
+        simp only [he, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rw [resolveEdge_shift ht, resolveEdge_shift he]; rfl
+  | brOvf o x a b ok ovf =>
+    simp only [Rt.Lower.resolveTerm, bind, Except.bind] at h ⊢
+    cases hok : Rt.Lower.resolveEdge f off starts ok with
+    | error err => simp [hok] at h
+    | ok lok =>
+      simp only [hok] at h
+      cases hov : Rt.Lower.resolveEdge f off starts ovf with
+      | error err => simp [hov] at h
+      | ok lov =>
+        simp only [hov, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rw [resolveEdge_shift hok, resolveEdge_shift hov]; rfl
+  | ret a =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+  | tail g as =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+  | fail r =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+  | trap =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+
+private theorem resolveBlock_shift {f off : Nat} {starts : Src.NatMap Nat} {b : Rt.Lower.PBlock}
+    {lb : Lir.Block} (h : Rt.Lower.resolveBlock f off starts b = .ok lb) :
+    Rt.Lower.resolveBlock f (off + 2) (starts.map (· + 2)) b = .ok (shiftBlock lb) := by
+  unfold Rt.Lower.resolveBlock at h ⊢
+  cases ht : Rt.Lower.resolveTerm f off starts b.term with
+  | error e => simp [ht, bind, Except.bind] at h
+  | ok lt =>
+    simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    rw [resolveTerm_shift ht]
+    rfl
+
+/-- `Rt.Proof.Holds` lifts directly across `instrumentFuncAtBase` by shifting `off` and `starts` by `+2`. -/
+theorem holds_instrumentFuncAtBase {l : Layout} {e : PtrEqEntry} {baseReg : Lir.VReg}
+    {f : FunId} {orig : Lir.Func} {off : Nat} {starts : Src.NatMap Nat} {C : List Rt.Lower.PBlock}
+    {pa pb : Lir.VReg}
+    (hne : orig.blocks.isEmpty = false) (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hH : Rt.Proof.Holds f orig off starts C) :
+    Rt.Proof.Holds f (instrumentFuncAtBase l e baseReg orig) (off + 2) (starts.map (· + 2)) C := by
+  obtain ⟨_, _, hk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  intro j b hj
+  obtain ⟨lb, hres, hblk⟩ := hH hj
+  refine ⟨shiftBlock lb, resolveBlock_shift hres, ?_⟩
+  rw [show off + 2 + j = (off + j) + 2 by omega, hk (off + j), hblk]
+  rfl
+
+/-! ## Section 7: Combined Entry Fast-Path & Reflexive Call Outcome Lemmas -/
+
+theorem bindParams_getElem?_of_nodup :
+    ∀ {ρ ρ' : Lir.Env} {ps : List Lir.VReg} {ws : List Lir.Word},
+      ps.Nodup → Lir.bindParams ρ ps ws = some ρ' →
+      ∀ {i : Nat} {p : Lir.VReg} {w : Lir.Word},
+        ps[i]? = some p → ws[i]? = some w → ρ'[p]? = some w
+  | ρ, ρ', [], [], _, _, i, _, _, hp, _ => by simp at hp
+  | ρ, ρ', _ :: _, [], _, hb, _, _, _, _, _ => by simp [Lir.bindParams] at hb
+  | ρ, ρ', [], _ :: _, _, hb, _, _, _, _, _ => by simp [Lir.bindParams] at hb
+  | ρ, ρ', p0 :: ps, w0 :: ws, hnd, hb, i, p, w, hp, hw => by
+    simp only [Lir.bindParams] at hb
+    obtain ⟨hnotMem, hndRest⟩ := List.nodup_cons.mp hnd
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hp hw
+      subst hp hw
+      have hpres : ∀ {r r' : Lir.Env} {xs : List Lir.VReg} {ys : List Lir.Word},
+          p0 ∉ xs → Lir.bindParams r xs ys = some r' → r'[p0]? = r[p0]? := by
+        intro r r' xs
+        induction xs generalizing r r' with
+        | nil =>
+          intro ys _ hbp
+          cases ys with
+          | nil => simp only [Lir.bindParams, Option.some.injEq] at hbp; subst hbp; rfl
+          | cons _ _ => simp [Lir.bindParams] at hbp
+        | cons x xs' ihx =>
+          intro ys hnm hbp
+          cases ys with
+          | nil => simp [Lir.bindParams] at hbp
+          | cons y ys' =>
+            simp only [Lir.bindParams] at hbp
+            have hne : x ≠ p0 := fun h => hnm (by rw [h]; exact List.mem_cons_self)
+            have hnm' : p0 ∉ xs' := fun h => hnm (List.mem_cons_of_mem _ h)
+            rw [ihx hnm' hbp]
+            simp [Std.HashMap.getElem?_insert, beq_eq_false_iff_ne.mpr hne]
+      rw [hpres hnotMem hb]
+      simp
+    | succ i' =>
+      simp only [List.getElem?_cons_succ] at hp hw
+      exact bindParams_getElem?_of_nodup hndRest hb hp hw
+
+theorem drop_eq_pair_getElem? {α : Type} {xs : List α} {k : Nat} (hlen : xs.length = k + 2) :
+    ∃ a b, xs.drop k = [a, b] ∧ xs[k]? = some a ∧ xs[k + 1]? = some b := by
+  have hk0 : k < xs.length := by omega
+  have hk1 : k + 1 < xs.length := by omega
+  refine ⟨xs[k], xs[k + 1], ?_, List.getElem?_eq_getElem hk0, List.getElem?_eq_getElem hk1⟩
+  apply List.ext_getElem
+  · simp [hlen]
+  · intro i hi1 hi2
+    have hlt : i < 2 := by simpa using hi2
+    cases i with
+    | zero => simp [List.getElem_drop]
+    | succ i' =>
+      cases i' with
+      | zero => simp [List.getElem_drop]
+      | succ _ => omega
+
+theorem take_append_pair {α : Type} {xs : List α} {k : Nat} {a b : α}
+    (hlen : xs.length = k + 2) (ha : xs[k]? = some a) (hb : xs[k + 1]? = some b) :
+    xs.take k ++ [a, b] = xs := by
+  obtain ⟨a', b', hdrop, ha', hb'⟩ := drop_eq_pair_getElem? hlen
+  have haEq : a' = a := Option.some.inj (ha'.symm.trans ha)
+  have hbEq : b' = b := Option.some.inj (hb'.symm.trans hb)
+  subst haEq hbEq
+  rw [← hdrop, List.take_append_drop]
+
+/-- Combined reflexive FIR outcome lemma: for any clock `clock`, a certified reflexive call on
+identical values either returns `.ok (.ctor trueInfo [])` directly or returns `.timeout` with
+`clock < ptrClockScale F cert regionBytes` (so `clock / ptrClockScale = 0`). -/
+theorem evalCall_refl_or_timeout {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {cand : PtrEqCand} {fd : Fir.Fun} {trueInfo : Fir.CtorInfo}
+    {logical : List Fir.Val} {v₁ v₂ : Fir.Val} {regionBytes clock : Nat}
+    (hchk : Fir.Shape.Checked F cert)
+    (hcand : cand ∈ discoverPtrEqCandsCtorBounded F cert)
+    (hctors : programCtorsTableOk F = true)
+    (_hfun : F.fun? cand.fid = some fd)
+    (hlen : fd.params.length = cand.prefixLen + 2)
+    (hci : F.ctorInfo? cand.trueCtor = some trueInfo)
+    (hneArr : cand.trueCtor ≠ .arr)
+    (hlogLen : logical.length = fd.params.length)
+    (hvalsOk : Fir.Shape.ValsOk cert Fir.Shape.arrEnc (cert.fn cand.fid).params logical)
+    (hvalsCtors : ∀ v ∈ logical, FirValCtorsOk F v)
+    (hv1 : logical[cand.prefixLen]? = some v₁)
+    (hv2 : logical[cand.prefixLen + 1]? = some v₂)
+    (hveq : v₁ = v₂)
+    (hdepth : ctorDepth v₁ ≤ 1 + regionBytes / 8) :
+    Fir.evalCall F clock cand.fid logical = .ok (.ctor trueInfo []) ∨
+    (Fir.evalCall F clock cand.fid logical = .timeout ∧
+      clock < ptrClockScale F cert regionBytes) := by
+  subst hveq
+  have hcheck := discoverPtrEqCandsCtorBounded_sound F cert
+  have hlogEq : logical.take cand.prefixLen ++ [v₁, v₁] = logical :=
+    take_append_pair (hlogLen.trans hlen) hv1 hv2
+  have hprefLen : (logical.take cand.prefixLen).length = cand.prefixLen := by
+    rw [List.length_take]; omega
+  obtain ⟨k, hkLe, hcallK⟩ := evalCall_refl_exact hchk hctors hcheck hcand hci hneArr hprefLen
+    (hlogEq.symm ▸ hvalsOk) (hlogEq.symm ▸ hvalsCtors) (FirValKeyEq.refl v₁)
+  rw [hlogEq] at hcallK
+  have hltScale : k < ptrClockScale F cert regionBytes :=
+    Nat.lt_of_le_of_lt hkLe (ptrClockScale_gt_budget (fun h => by rw [h] at hcand; cases hcand) hdepth)
+  cases hres : Fir.evalCall F clock cand.fid logical with
+  | timeout =>
+    by_cases hlt : clock < ptrClockScale F cert regionBytes
+    · exact .inr ⟨rfl, hlt⟩
+    · exfalso
+      have hge : k ≤ clock := by omega
+      have hok := FirFacts.evalCall_mono F hcallK hge
+      rw [hres] at hok; cases hok
+  | ok _ | trap | resource _ | stuck =>
+    have h1 := Fir.evalCall_agrees F (Nat.le_max_left clock k) cand.fid logical
+      (by rw [hres]; intro h; cases h)
+    have h2 := FirFacts.evalCall_mono F hcallK (Nat.le_max_right clock k)
+    rw [h2] at h1
+    exact .inl (hres.symm.trans h1.symm)
+
+/-- Execute the entire Block `0 → 1 → decStmts → ret` fast path of a `PtrEq`-instrumented
+function when `words[e.prefixLen]? = some w` and `words[e.prefixLen + 1]? = some w`, landing at a
+returning frame `retFrame` satisfying `Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag)`. -/
+theorem ptrEq_fastPath_star {nc : Bool} {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
+    {baseReg : Lir.VReg} {f : FunId} {orig : Lir.Func}
+    {values : List RVal} {words : List Lir.Word} {w : Lir.Word}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
+    {ext : Nat → Nat} {priv : Nat → Prop} {ownedVals : List RVal}
+    {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    {callee : Lir.Frame} {callers : List Lir.Frame}
+    (hfn : lp.funcs[f]? = some (instrumentFuncAtBase l e baseReg orig))
+    (hwrap : lp.funcs[l.decWrapper]? = some (decrementWrapper l.decProc))
+    (hproc : lp.funcs[l.decProc]? = some Rt.Rc.Gen.decArr)
+    (hne : orig.blocks.isEmpty = false)
+    (hlenP : orig.params.length = e.prefixLen + 2)
+    (hnodup : orig.params.Nodup)
+    (hbase : ∀ p ∈ orig.params, p < baseReg)
+    (hlenV : values.length = orig.params.length)
+    (hlenW : words.length = orig.params.length)
+    (hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < orig.params.length)
+    (henter : Lir.enter lp f words = some callee)
+    (hwa : words[e.prefixLen]? = some w)
+    (hwb : words[e.prefixLen + 1]? = some w)
+    (htagged : ∀ idx ∈ e.ownedTaggedIdx, ∀ v u,
+      values[idx]? = some v → words[idx]? = some u → valueWord addresses v = some u)
+    (hrefs : ∀ loc, refsIn loc ownedVals = refsIn loc (e.ownedTaggedIdx.filterMap fun idx => values[idx]?))
+    (hpriv : ∀ v ∈ values, ∀ loc, priv loc → v ≠ .loc loc)
+    (ready : UnifiedAllocatorReady H addresses mem
+      (fun loc => ext loc + refsIn loc ownedVals) context base bump limit slots lists)
+    (hok : HeapOk H)
+    (hiso : Own.Plain.IsoClosed H priv) :
+    ∃ H' mem' slots' lists' cost retFrame,
+      dropAll H (e.ownedTaggedIdx.filterMap fun idx => values[idx]?) = some H' ∧
+      H'.size = H.size ∧
+      UnifiedAllocatorReady H' addresses mem' ext context base bump limit slots' lists' ∧
+      HeapOk H' ∧
+      Own.Plain.ReachablePreserved H H' ext ∧
+      Own.Plain.PrivPreserved H H' priv ∧
+      ArrKindsPreserved H H' addresses addresses mem mem' ∧
+      (∀ loc rc m b, H'.cell? loc = some (.live rc m b) →
+        ∃ rc0, H.cell? loc = some (.live rc0 m b)) ∧
+      Sem.Star (Lir.semStep lp)
+        { mem, ctx := context, stack := callee :: callers } cost
+        { mem := mem', ctx := context, stack := retFrame :: callers } ∧
+      Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag) := by
+  obtain ⟨pa, pb, hdrop, hpaP, hpbP⟩ := drop_eq_pair_getElem? hlenP
+  obtain ⟨h0, h1, _⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  -- Invert `Lir.enter` to get `env`
+  simp only [Lir.enter, hfn, bind, Option.bind, instrumentFuncAtBase_params] at henter
+  cases hbind : Lir.bindParams {} orig.params words with
+  | none => simp [hbind] at henter
+  | some env =>
+    simp only [hbind, Option.some.injEq] at henter
+    subst callee
+    have hpaEnv : env[pa]? = some w := bindParams_getElem?_of_nodup hnodup hbind hpaP hwa
+    have hpbEnv : env[pb]? = some w := bindParams_getElem?_of_nodup hnodup hbind hpbP hwb
+    have hbr := ptrEq_guard_branch_eq hfn hne hdrop hpaEnv hpbEnv
+      (mem := mem) (ctx := context) (callers := callers)
+    let items : List (Lir.VReg × RVal × Lir.Word) :=
+      e.ownedTaggedIdx.filterMap fun idx =>
+        match orig.params[idx]?, values[idx]?, words[idx]? with
+        | some p, some v, some u => some (p, v, u)
+        | _, _, _ => none
+    let decVars : List Lir.VReg := e.ownedTaggedIdx.filterMap fun idx => orig.params[idx]?
+    have hitemsLen : items.length = e.ownedTaggedIdx.length := by
+      have aux : ∀ (idxs : List Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
+          (idxs.filterMap fun idx =>
+            match orig.params[idx]?, values[idx]?, words[idx]? with
+            | some p, some v, some u => some (p, v, u)
+            | _, _, _ => none).length = idxs.length := by
+        intro idxs
+        induction idxs with
+        | nil => intro _; rfl
+        | cons idx rest ih =>
+          intro hbd
+          have hlt := hbd idx List.mem_cons_self
+          have hp := List.getElem?_eq_getElem hlt
+          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+          simp only [List.filterMap_cons, hp, hv, hw, List.length_cons]
+          exact congrArg Nat.succ (ih fun x hx => hbd x (List.mem_cons_of_mem _ hx))
+      exact aux e.ownedTaggedIdx hidxBound
+    have hdecVarsEq : decVars = items.map Prod.fst := by
+      have aux : ∀ (idxs : List Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
+          (idxs.filterMap fun idx => orig.params[idx]?) =
+          (idxs.filterMap fun idx =>
+            match orig.params[idx]?, values[idx]?, words[idx]? with
+            | some p, some v, some u => some (p, v, u)
+            | _, _, _ => none).map Prod.fst := by
+        intro idxs
+        induction idxs with
+        | nil => intro _; rfl
+        | cons idx rest ih =>
+          intro hbd
+          have hlt := hbd idx List.mem_cons_self
+          have hp := List.getElem?_eq_getElem hlt
+          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+          simp only [List.filterMap_cons, hp, hv, hw, List.map_cons]
+          exact congrArg (orig.params[idx] :: ·) (ih fun x hx => hbd x (List.mem_cons_of_mem _ hx))
+      exact aux e.ownedTaggedIdx hidxBound
+    have hvalsEq : (e.ownedTaggedIdx.filterMap fun idx => values[idx]?) =
+        items.map (fun it => it.2.1) := by
+      have aux : ∀ (idxs : List Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
+          (idxs.filterMap fun idx => values[idx]?) =
+          (idxs.filterMap fun idx =>
+            match orig.params[idx]?, values[idx]?, words[idx]? with
+            | some p, some v, some u => some (p, v, u)
+            | _, _, _ => none).map (fun it => it.2.1) := by
+        intro idxs
+        induction idxs with
+        | nil => intro _; rfl
+        | cons idx rest ih =>
+          intro hbd
+          have hlt := hbd idx List.mem_cons_self
+          have hp := List.getElem?_eq_getElem hlt
+          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+          simp only [List.filterMap_cons, hp, hv, hw, List.map_cons]
+          exact congrArg (values[idx] :: ·) (ih fun x hx => hbd x (List.mem_cons_of_mem _ hx))
+      exact aux e.ownedTaggedIdx hidxBound
+    let blk1 : Lir.Block :=
+      { body := (decStmts l.decWrapper baseReg orig.params e.ownedTaggedIdx).toArray
+        term := .ret [.imm (Rt.ctor0Word e.trueTag)]
+        cold := true }
+    have hdecStmtsEq : decStmts l.decWrapper baseReg orig.params e.ownedTaggedIdx =
+        items.zipIdx.map fun (it, k) => Lir.Stmt.call [baseReg + k] l.decWrapper [.v it.1] := by
+      have aux : ∀ (idxs : List Nat) (k0 : Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
+          ((idxs.zipIdx k0).filterMap fun (idx, k) =>
+            (orig.params[idx]?).map fun p => Lir.Stmt.call [baseReg + k] l.decWrapper [.v p]) =
+          ((idxs.filterMap fun idx =>
+            match orig.params[idx]?, values[idx]?, words[idx]? with
+            | some p, some v, some u => some (p, v, u)
+            | _, _, _ => none).zipIdx k0).map fun (it, k) =>
+            Lir.Stmt.call [baseReg + k] l.decWrapper [.v it.1] := by
+        intro idxs
+        induction idxs with
+        | nil => intro _ _; rfl
+        | cons idx rest ih =>
+          intro k0 hbd
+          have hlt := hbd idx List.mem_cons_self
+          have hp := List.getElem?_eq_getElem hlt
+          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+          simp only [List.zipIdx_cons, List.filterMap_cons, hp, hv, hw, Option.map_some, List.map_cons]
+          exact congrArg (_ :: ·) (ih (k0 + 1) fun x hx => hbd x (List.mem_cons_of_mem _ hx))
+      exact aux e.ownedTaggedIdx 0 hidxBound
+    have hstmts : ∀ i (hi : i < items.length),
+        let p := (items[i]'hi).1
+        blk1.body[0 + i]? = some (.call [baseReg + (0 + i)] l.decWrapper [.v p]) := by
+      intro i hi
+      simp only [blk1, hdecStmtsEq, Nat.zero_add, List.getElem?_toArray, List.getElem?_map,
+        List.getElem?_zipIdx, List.getElem?_eq_getElem hi]
+      rfl
+    have hitems : ∀ item ∈ items, item.1 < baseReg ∧ env[item.1]? = some item.2.2 ∧
+        valueWord addresses item.2.1 = some item.2.2 := by
+      intro item hm
+      obtain ⟨idx, hidxM, hmatch⟩ := List.mem_filterMap.mp hm
+      have hlt := hidxBound idx hidxM
+      have hp := List.getElem?_eq_getElem hlt
+      have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+      have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+      simp only [hp, hv, hw, Option.some.injEq] at hmatch
+      subst hmatch
+      exact ⟨hbase _ (List.getElem_mem hlt),
+        bindParams_getElem?_of_nodup hnodup hbind hp hw,
+        htagged idx hidxM _ _ hv hw⟩
+    have hprivItems : ∀ item ∈ items, ∀ loc, priv loc → item.2.1 ≠ .loc loc := by
+      intro item hm loc hpl
+      obtain ⟨idx, hidxM, hmatch⟩ := List.mem_filterMap.mp hm
+      have hlt := hidxBound idx hidxM
+      have hp := List.getElem?_eq_getElem hlt
+      have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+      have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+      simp only [hp, hv, hw, Option.some.injEq] at hmatch
+      subst hmatch
+      exact hpriv _ (List.getElem_mem (by omega : idx < values.length)) loc hpl
+    have hreadyItems : UnifiedAllocatorReady H addresses mem
+        (fun loc => ext loc + refsIn loc (items.map fun it => it.2.1))
+        context base bump limit slots lists :=
+      ready.congr_external (funext fun loc => by rw [hrefs loc, hvalsEq])
+    obtain ⟨H', mem', slots', lists', cost, env', hdropAll, hsz, ready', hok', hreach',
+        hpriv', hak', hback', hloop⟩ :=
+      ptrEq_decLoop_run (pos := 0) (k0 := 0) hfn h1 hwrap hproc callers
+        hstmts hitems hprivItems hreadyItems hok hiso
+    have hposEq : 0 + items.length = blk1.body.size := by
+      simp [blk1, hdecStmtsEq]
+    refine ⟨H', mem', slots', lists', cost,
+      { fn := f, label := 1, pos := 0 + items.length, env := env' },
+      by rw [hvalsEq]; exact hdropAll, hsz, ready', hok', hreach', hpriv', hak', hback',
+      by simpa using hbr.trans hloop, ?_⟩
+    exact ⟨rfl, instrumentFuncAtBase l e baseReg orig, blk1, .imm (Rt.ctor0Word e.trueTag),
+      hfn, h1, hposEq, rfl, rfl⟩
+
+end IxCC.Cfg.Rc.PtrEq

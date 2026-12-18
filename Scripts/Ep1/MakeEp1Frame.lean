@@ -4,7 +4,10 @@ import Ix.Cert.MultiStark.OuterCompiledPinned
 /-! # A frame for a key-pinning EP1 verifier ELF from a 1-hop envelope (`Scripts/Ep1/MakeEp1Frame.lean`)
 
 ```
-lake env lean --run Scripts/Ep1/MakeEp1Frame.lean ENVELOPE KEY FRAME [KEYS]
+lake env lean --run Scripts/Ep1/MakeEp1Frame.lean \
+  [--inner-key aggregation-c|aggregation-a|aggregation|<64-hex>] \
+  [--expected-claim-digest <64-hex>] [--allow-unpinned-inner-vk] \
+  ENVELOPE KEY FRAME [KEYS]
 ```
 
 `ENVELOPE` is a transparent 1-hop `compiled-trace-v1` `IXSTARK6\0` v3 envelope
@@ -21,14 +24,15 @@ object `ix compress` writes and names by its address (`Ixon.Proof.ser`, at
   key digest and claim digest, `[1, 0] ++ digestWords innerVk ++ digestWords claimDigest`
   (`OuterCompact.outerClaimOkWideWithEntry 0`).
 
-The header offsets are those of `Ix.Cli.StarkShrinker` (`aiurEnvelopeHops`, `…Lowering`,
-`…IsZk`, `…Profile`, `pinnedWideEntry`), read here directly so that the script imports the
-verifier and nothing of the CLI. Refuses an envelope in another configuration, a header whose
-shrinker key digest is not the `KEYS` pin (default `tools/formal-aiur.keys`), and a key whose
-BLAKE3 is not the Lean pin of the profile. The ELF checks the proof against these claims only.
-Comparing the two header digests with the statement you mean is the caller's job (`ix verify`
-derives them from the aggregate root); this tool does not do it. Exit status `0` when the frame
-is written, `1` when the inputs are refused, `2` on a usage error. -/
+The standalone EP1 ELF verifies ONLY the outer STARK under its pinned outer verifying key against
+the 18-word `claims` in `FRAME` — it does not pin the inner aggregation verifying key or check
+claim policy internally. Therefore this tool enforces `innerVk` against the pinned aggregation key
+in `KEYS` (`aggregation-c` by default; override with `--inner-key` or opt out with
+`--allow-unpinned-inner-vk`) and optionally checks `claimDigest` against `--expected-claim-digest`
+(`BLAKE3(MultiStark.serializeClaims #[Aiur.buildClaim aggrEntry (Aggr.pubInput allowed (Ix.Claim.ser claim)) #[]])`).
+When `--expected-claim-digest` is omitted, a warning is printed to stderr reminding the caller to
+check the claim digest and apply `ClaimPolicy` independently. Exit status `0` when the frame is
+written, `1` when the inputs are refused, `2` on a usage error. -/
 
 open Ix.Cert.MultiStark
 
@@ -80,8 +84,39 @@ def frameEnvelope (input : ByteArray) : Except String ByteArray :=
     | .ok p => .ok p.proof
     | .error e => .error s!"neither an IXSTARK6 envelope nor a stored Ixon.Proof ({e})"
 
+def isHex64 (s : String) : Bool :=
+  s.length == 64 && s.toList.all fun c =>
+    ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
+
+/-- Pinned inner verifying key digest (3rd whitespace field) for `program` in `tools/formal-aiur.keys`. -/
+def frameInnerVkPin (keys program : String) : Except String String := do
+  let lines := (keys.splitOn "\n").map (·.trimAscii.toString)
+    |>.filter fun l => !l.isEmpty && !l.startsWith "#"
+  let matches_ := lines.filter fun l =>
+    match l.splitOn " " |>.filter (!·.isEmpty) with
+    | name :: _ => name == program
+    | [] => false
+  match matches_ with
+  | [line] =>
+    match line.splitOn " " |>.filter (!·.isEmpty) with
+    | _ :: _ :: vkHex :: _ =>
+      if isHex64 vkHex then return vkHex.toLower
+      else throw s!"malformed keys-file VK digest for {program}: {line}"
+    | _ => throw s!"malformed keys-file line for {program}: {line}"
+  | _ => throw s!"expected one keys-file line for '{program}'"
+
+/-- Resolve `--inner-key` (either a program name in `KEYS` or a 64-hex digest). -/
+def resolveExpectedInnerVk (keys : String) (spec : String) : Except String (String × String) := do
+  if isHex64 spec then
+    return ("explicit digest", spec.toLower)
+  else
+    let hex ← frameInnerVkPin keys spec
+    return (s!"pinned `{spec}`", hex)
+
 /-- The frame of `input` and `key`, or why they are refused. -/
-def makeFrame (keys : String) (input key : ByteArray) : Except String (String × ByteArray) := do
+def makeFrame (keys : String) (input key : ByteArray)
+    (innerKeySpec? : Option String := some "aggregation-c")
+    (expectedClaimDigest? : Option String := none) : Except String (String × ByteArray) := do
   let env ← frameEnvelope input
   unless env.size > frameHeaderSize && env.extract 0 9 == "IXSTARK6\x00".toUTF8 &&
       frameLe env 9 2 == 3 do
@@ -107,28 +142,81 @@ def makeFrame (keys : String) (input key : ByteArray) : Except String (String ×
   let payload := env.extract frameHeaderSize env.size
   let innerVk := env.extract 70 102
   let claimDigest := env.extract 102 134
+  let innerVkHex := frameHex innerVk
+  let claimDigestHex := frameHex claimDigest
+  let innerLabel ← match innerKeySpec? with
+    | some spec =>
+      let (lbl, expHex) ← resolveExpectedInnerVk keys spec
+      unless innerVkHex == expHex do
+        throw s!"header inner key digest {innerVkHex} does not match {lbl} ({expHex})"
+      pure s!" ({lbl})"
+    | none => pure " (UNPINNED)"
+  if let some expClaim := expectedClaimDigest? then
+    unless isHex64 expClaim do
+      throw s!"--expected-claim-digest must be 64 hex chars, got '{expClaim}'"
+    unless claimDigestHex == expClaim.toLower do
+      throw s!"header claim digest {claimDigestHex} does not match --expected-claim-digest {expClaim.toLower}"
   let claims := OuterCompact.serializeSingleClaimWords
     ([1, 0] ++ OuterCompact.digestWords innerVk ++ OuterCompact.digestWords claimDigest)
   unless OuterCompact.outerClaimOkWideWithEntry 0 claims innerVk claimDigest do
     throw "internal: the claims do not have the recursive verifier's shape"
-  return (s!"{profile}: inner key digest {frameHex innerVk}, claim digest {frameHex claimDigest}, \
+  return (s!"{profile}: inner key digest {innerVkHex}{innerLabel}, claim digest {claimDigestHex}, \
     proof {payload.size} bytes", frameBytes key claims payload)
 
+private structure CliOpts where
+  innerKeySpec? : Option String := some "aggregation-c"
+  explicitInnerKey : Bool := false
+  allowUnpinned : Bool := false
+  expectedClaim? : Option String := none
+  positional : List String := []
+
+private def parseCliArgs : List String → CliOpts → Except String CliOpts
+  | [], opts =>
+    if opts.explicitInnerKey && opts.allowUnpinned then
+      .error "--inner-key and --allow-unpinned-inner-vk cannot be combined"
+    else
+      .ok { opts with positional := opts.positional.reverse }
+  | "--allow-unpinned-inner-vk" :: rest, opts =>
+    parseCliArgs rest { opts with innerKeySpec? := none, allowUnpinned := true }
+  | ["--inner-key"], _ =>
+    .error "--inner-key requires a value"
+  | "--inner-key" :: v :: rest, opts =>
+    if v.startsWith "--" then .error s!"--inner-key requires a value, got flag {v}"
+    else parseCliArgs rest { opts with innerKeySpec? := some v, explicitInnerKey := true }
+  | ["--expected-claim-digest"], _ =>
+    .error "--expected-claim-digest requires a value"
+  | "--expected-claim-digest" :: v :: rest, opts =>
+    if v.startsWith "--" then .error s!"--expected-claim-digest requires a value, got flag {v}"
+    else parseCliArgs rest { opts with expectedClaim? := some v }
+  | a :: rest, opts =>
+    if a.startsWith "--" then .error s!"unknown flag {a}"
+    else parseCliArgs rest { opts with positional := a :: opts.positional }
+
 def main (args : List String) : IO UInt32 := do
-  let (envPath, keyPath, outPath, keysPath) ← match args with
+  let opts ← match parseCliArgs args {} with
+    | .ok o => pure o
+    | .error e =>
+      IO.eprintln s!"MakeEp1Frame: {e}"
+      IO.eprintln "usage: lake env lean --run Scripts/Ep1/MakeEp1Frame.lean [--inner-key NAME|HEX] [--expected-claim-digest HEX] [--allow-unpinned-inner-vk] ENVELOPE KEY FRAME [KEYS]"
+      return 2
+  let (envPath, keyPath, outPath, keysPath) ← match opts.positional with
     | [e, k, o] => pure (e, k, o, "tools/formal-aiur.keys")
     | [e, k, o, f] => pure (e, k, o, f)
     | _ =>
-      IO.eprintln "usage: lake env lean --run Scripts/Ep1/MakeEp1Frame.lean ENVELOPE KEY FRAME [KEYS]"
+      IO.eprintln "usage: lake env lean --run Scripts/Ep1/MakeEp1Frame.lean [--inner-key NAME|HEX] [--expected-claim-digest HEX] [--allow-unpinned-inner-vk] ENVELOPE KEY FRAME [KEYS]"
       return 2
   let env ← IO.FS.readBinFile envPath
   let key ← IO.FS.readBinFile keyPath
   let keys ← IO.FS.readFile keysPath
-  match makeFrame keys env key with
+  match makeFrame keys env key opts.innerKeySpec? opts.expectedClaim? with
   | .error e =>
     IO.eprintln s!"MakeEp1Frame: {e}"
     return 1
   | .ok (summary, frame) =>
+    if opts.innerKeySpec?.isNone then
+      IO.eprintln "warning: --allow-unpinned-inner-vk disabled inner verifying-key binding; do not trust ELF output as an Ix claim without checking the inner key digest"
+    if opts.expectedClaim?.isNone then
+      IO.eprintln "warning: no --expected-claim-digest supplied; compare the printed claim digest against BLAKE3(MultiStark.serializeClaims #[Aiur.buildClaim aggrEntry (Aggr.pubInput allowed (Ix.Claim.ser claim)) #[]]) and apply ClaimPolicy independently"
     IO.FS.writeBinFile outPath frame
     IO.println s!"{summary}; wrote {frame.size} bytes to {outPath}"
     return 0

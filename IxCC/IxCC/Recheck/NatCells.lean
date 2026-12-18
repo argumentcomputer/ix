@@ -75,7 +75,7 @@ def cellsFront (cfg : Config) (inp : Recheck.Input) :
     Except Err (NatLib.Prepared × Config × RcReplay.ProducedFir) := do
   let lib ← NatLib.prepare inp
   let cfg := cfg.forInput lib.input
-  let front ← RcReplay.produceFir cfg lib.input (nativeArrays := true)
+  let front ← RcReplay.produceFir cfg lib.input (nativeArrays := true) (splitUserRoots? := some lib.nUser)
   NatLib.repChecked lib.input lib.entries front.src
   pure (lib, cfg, front)
 
