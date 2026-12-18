@@ -14,9 +14,12 @@ byte-identical. Enforces:
     `lb = 4`, `lfp = 8`, `mla = 3`, `cpow = 0`, `(q, qpow) ∈ {(58, 28), (55, 30)}`
     (explicitly rejecting `Preset.fast` `(4, 8, 3, 62, 0, 24)` and all off-preset tuples),
 * preset-specific pinned row budgets `floor(ROUND_BUDGET / C(L, 2))` for `L ∈ {5, 8, 10}`,
-* the unified unsegmented-ROM 1-shard gate (`headers.len == 1` whenever any circuit without
-  `MEMSEG = 16` has either a `ROM = 2` receive pull or `preprocessed_height > 0` with a lookup
-  whose `args` transitively reference any `Main` column),
+* the full BoolAnalysis-backed unsegmented-ROM 1-shard gate (`assert_unsegmented_rom_shards_ok`
+  / `sys_has_unsegmented_rom`, mirroring `StarkVerifier.lean` and `AdmissionSpec.circuitHasUnsegmentedRomPull`:
+  `headers.len == 1` whenever any circuit without a canonical segmented `<ROM:w>` `MEMSEG = 16`
+  layout has a witness-valued preprocessed lookup, a forbidden `MEMSEG = 16` lookup, an empty-arg
+  lookup, a dynamic non-boolean channel tag, an unbounded multiplicity on `ROM = 2`, or a per-row
+  ROM send-bound sum exceeding `2^24`),
 
 dispatching FRI verification to `PcsMultiArity` (`Pcs::pcs_fri_verify` with
 `log_final_poly_len` and `max_log_arity`). -/

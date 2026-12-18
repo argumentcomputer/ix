@@ -1,5 +1,6 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.BoundsRows
 import IxCCAiur.Compression.Refine.SysDes.VkJumpLookup
+import IxCCAiur.Compression.WireBridge.UnsegRomMirror
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier2
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier3
 
@@ -2237,5 +2238,29 @@ theorem assert_unsegmented_rom_shards_ok_refines
       · rw [hb, h0] at hrSys; simp [natV] at hrSys
     subst hr hh'
     exact ⟨rfl, ext, by unfold assertUnsegmentedRomShardsOk; split <;> simp [hsf]⟩
+
+/-- **Circuit-to-native unsegmented-ROM single-shard bridge (`D3` §2 item 2b / L14):**
+if the decoded key `k` passes the native ⇒ generic differential check `keyUnsegRomMirrorOk k`
+and native `Pinned.keyHasUnsegmentedRom k = true`, then any accepting in-circuit
+`StarkVerifier::assert_unsegmented_rom_shards_ok` execution forces a single shard
+(`(headersL H).length = 1`). -/
+theorem assert_unsegmented_rom_shards_ok_single_shard_of_mirror
+    {C : SysCircuitList} {k : CertiFri.P3.Wire.Key} {H : ShardHeaderList}
+    {vc vh r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hc : RepSysCircuits h C vc) (hok : ∀ c ∈ circuitsL C, CircuitOk c)
+    (hh : RepHeaders h H vh) (hlen : (headersL H).length < 2 ^ 56)
+    (hrel : WireBridge.LRel WireBridge.CircuitRel
+      (WireBridge.sysCircuitListToList C) k.circuits.toList)
+    (hmir : WireBridge.keyUnsegRomMirrorOk k = true)
+    (hnat : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = true)
+    (ob : ObsFn W "StarkVerifier::assert_unsegmented_rom_shards_ok" [vc, vh] h r h' cs) :
+    (headersL H).length = 1 := by
+  obtain ⟨-, -, hgate⟩ := assert_unsegmented_rom_shards_ok_refines hc hok hh hlen ob
+  have h1 := WireBridge.single_shard_of_keyUnsegRomMirrorOk hrel hmir hnat hgate
+  rwa [← shardHeaderListLen_eq]
+
+/-- info: 'Refine.StarkVerifier.assert_unsegmented_rom_shards_ok_single_shard_of_mirror' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms assert_unsegmented_rom_shards_ok_single_shard_of_mirror
 
 end Refine.StarkVerifier

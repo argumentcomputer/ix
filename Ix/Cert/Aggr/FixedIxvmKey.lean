@@ -1,5 +1,6 @@
 import MultiStark.FixedIxvmKey
 import Ix.Cert.Aggr.EndToEnd
+import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStarkRefinement.MutationControl
 import Ix.Cert.MultiStarkRefinement.WireDeserialize
 
@@ -2889,6 +2890,76 @@ theorem aggregated_root_sound_fixed_ixvm
   exact ⟨recursionProgram_ast_pinned, aggregateProgramWithIxvmKeyFromDigest_ast_pinned hprog,
     hObs, aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩
 
+/-! ## 7b. Keygen Admission Gate (`fixedIxvmKeyAdmissible`, D3 §2 item 2a / L13)
+
+The fixed-`IxVM`-VK aggregator (`MultiStark.FixedIxvmKey`) bakes a syntactic `HAS_UNSEG_ROM` flag
+and omits the dynamic `MEMSEG = 16` check because its verifying key is constant. Keygen must
+therefore refuse any IxVM verifying key that does not satisfy the native admission policy
+`Pinned.keyOk k && !Pinned.keyHasUnsegmentedRom k` (matching `WireBridge.FixedChild.keyChecks`). -/
+
+/-- Keygen admission predicate for fixed-`IxVM`-VK aggregation (`D3` §2 item 2a / L13):
+a serialized verifying key `kb` is admissible iff it decodes cleanly under
+`CertiFri.P3.Wire.decodeKey`, passes `Pinned.keyOk` (stage-1 pinning, security floor,
+`keyAdmissionOk`, `wireOk`, and `!keyHasForbiddenMemseg`), and carries no unsegmented ROM
+circuit (`!Pinned.keyHasUnsegmentedRom`). -/
+def fixedIxvmKeyAdmissible (kb : ByteArray) : Bool :=
+  match CertiFri.P3.Wire.decodeKey kb with
+  | some k => Pinned.keyOk k && !Pinned.keyHasUnsegmentedRom k
+  | none => false
+
+/-- Specification of `fixedIxvmKeyAdmissible`: acceptance yields a decoded CertiFRI `Key`
+passing both `Pinned.keyOk` and `!Pinned.keyHasUnsegmentedRom`. -/
+theorem fixedIxvmKeyAdmissible_spec {kb : ByteArray} (h : fixedIxvmKeyAdmissible kb = true) :
+    ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+      Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false := by
+  unfold fixedIxvmKeyAdmissible at h
+  cases hd : CertiFri.P3.Wire.decodeKey kb with
+  | none => simp [hd] at h
+  | some k =>
+    simp only [hd, Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact ⟨k, rfl, h.1, h.2⟩
+
+/-- Biconditional characterization of `fixedIxvmKeyAdmissible`. -/
+theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
+    fixedIxvmKeyAdmissible kb = true ↔
+      ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+        Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false := by
+  constructor
+  · exact fixedIxvmKeyAdmissible_spec
+  · rintro ⟨k, hd, hok, hunseg⟩
+    simp [fixedIxvmKeyAdmissible, hd, hok, hunseg]
+
+/-- Executable keygen refusal gate for fixed-`IxVM`-VK aggregation.
+Refuses any key that fails canonical v6 decoding, contains a forbidden `MEMSEG = 16` lookup,
+fails `Pinned.keyOk`, or is flagged by `Pinned.keyHasUnsegmentedRom`. -/
+def checkFixedIxvmKeyAdmissible (kb : ByteArray) : Except String Unit :=
+  match CertiFri.P3.Wire.decodeKey kb with
+  | none => .error "fixed IxVM verifying key failed canonical v6 key decoding"
+  | some k =>
+    if Pinned.keyHasForbiddenMemseg k then
+      .error "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
+    else if !Pinned.keyOk k then
+      .error "fixed IxVM verifying key failed pinned keyOk admission checks"
+    else if Pinned.keyHasUnsegmentedRom k then
+      .error "fixed IxVM verifying key contains an unsegmented ROM circuit (refused for fixed aggregation)"
+    else
+      .ok ()
+
+/-- `checkFixedIxvmKeyAdmissible` succeeds iff `fixedIxvmKeyAdmissible` returns `true`. -/
+theorem checkFixedIxvmKeyAdmissible_isOk (kb : ByteArray) :
+    (checkFixedIxvmKeyAdmissible kb).isOk = fixedIxvmKeyAdmissible kb := by
+  unfold checkFixedIxvmKeyAdmissible fixedIxvmKeyAdmissible
+  cases hd : CertiFri.P3.Wire.decodeKey kb with
+  | none => rfl
+  | some k =>
+    by_cases hfm : Pinned.keyHasForbiddenMemseg k = true
+    · have hok : Pinned.keyOk k = false := by
+        simp [Pinned.keyOk, hfm]
+      simp [hfm, hok, Except.isOk, Except.toBool]
+    · simp only [Bool.not_eq_true] at hfm
+      cases hok : Pinned.keyOk k <;> cases hu : Pinned.keyHasUnsegmentedRom k <;>
+        simp [hfm, hok, hu, Except.isOk, Except.toBool]
+
 end Ix.Cert.Aggr
 
 /-! ## 8. Axiom Audit Fences -/
@@ -3000,3 +3071,15 @@ end Ix.Cert.Aggr
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm
+
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec
+
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff
+
+/-- info: 'Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk

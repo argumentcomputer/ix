@@ -1954,7 +1954,7 @@ jobs:
       # aggregation-c programs (it checks both against `tools/formal-aiur.keys`).
       # No `--wfail` on the IxCCAiur build, for the reason given at the first
       # IxCCAiur build step; the exe sets `warningAsError` itself.
-      - name: Evaluate the fixed-child key premise on the pinned IxVM-C and aggregation-c keys
+      - name: Evaluate the fixed-child key premise on the pinned IxVM-C/aggregation-c and IxVM-A/aggregation-a keys
         run: |
           set -euo pipefail
           lake build --wfail formal-keys
@@ -1962,9 +1962,11 @@ jobs:
           keys=$(mktemp -d)
           trap 'rm -rf "$keys"' EXIT
           lake env .lake/build/bin/formal-keys --export "$keys" \
-            --ixvm-c "$IX_IXVM_COMPILED_ARTIFACT" --with-aggr-c
+            --ixvm-c "$IX_IXVM_COMPILED_ARTIFACT" --with-aggr-c --with-aggr-a
           lake -d IxCCAiur env IxCCAiur/.lake/build/bin/check-ixvm-child-keys \
             --fixed "$keys/ixvm-c.rust.key.bin" "$keys/aggregation-c.rust.key.bin"
+          lake -d IxCCAiur env IxCCAiur/.lake/build/bin/check-ixvm-child-keys \
+            --fixed-a "$keys/ixvm.rust.key.bin" "$keys/aggregation-a.rust.key.bin"
       - name: Check CI filter coverage, TCB disjointness, IxVM-C closure manifest pin and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
           lean --run Scripts/CheckCiFilters.lean

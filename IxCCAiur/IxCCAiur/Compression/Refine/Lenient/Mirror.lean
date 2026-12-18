@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.RecursionEntryPure
+import IxCCAiur.Compression.WireBridge.CanonicalSchedule
 
 /-! # The lenient mirror: the sampling path with a sampler-fuel parameter (`Refine.Lenient`)
 
@@ -470,5 +471,15 @@ theorem verifyMultiStarkProofPureF_64 : verifyMultiStarkProofPureF 64 = verifyMu
 theorem aggrVerifyChildBytesF_64 : aggrVerifyChildBytesF 64 = aggrVerifyChildBytes := by
   funext
   simp only [aggrVerifyChildBytesF, aggrVerifyChildBytes, verifyBatchBytesCoreF_64]
+
+/-- Re-export of the pure canonical FRI fold schedule (`WireBridge.foldScheduleFromNat`) for
+`Refine.Lenient` and `Refine.Outer` refinement proofs. -/
+abbrev foldScheduleFromNat := WireBridge.foldScheduleFromNat
+
+/-- Re-export of `WireBridge.foldScheduleNat` (`CertiFri.foldSchedule` mirror). -/
+abbrev foldScheduleNat := WireBridge.foldScheduleNat
+
+/-- Re-export of `WireBridge.canonicalScheduleOk` (`D3` §2 / M1). -/
+abbrev canonicalScheduleOk := WireBridge.canonicalScheduleOk
 
 end Refine.Lenient

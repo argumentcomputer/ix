@@ -1,5 +1,6 @@
 import IxCCAiur.Compression.WireBridge.MmcsOpening
 import IxCCAiur.Compression.WireBridge.FriFold
+import IxCCAiur.Compression.WireBridge.CanonicalSchedule
 
 /-! # Shape checks the deployed verifier makes and the mirror does not (`WireBridge.ShapeChecks`)
 
@@ -360,6 +361,147 @@ theorem schedule_eq_scheduleOfShape {logDegrees : NatList}
       exact List.ne_nil_of_mem hm
   refine ⟨hn, hR, ?_⟩
   rw [Fri.scheduleOfShape_binary hma1 hflat, hR, arities_of_foldScheduleOk hs]
+
+/-! ### 4b. Multi-arity canonical fold schedule (`D3` §2 / M1) -/
+
+theorem logArityForRoundNat_eq_certiFri (logHeight : Nat) (nextInput : Option Nat)
+    (logFinalHeight maxLogArity : Nat) :
+    logArityForRoundNat logHeight nextInput logFinalHeight maxLogArity =
+      CertiFri.logArityForRound logHeight nextInput logFinalHeight maxLogArity := rfl
+
+theorem foldScheduleFromNat_eq_certiFri (logFinalHeight maxLogArity : Nat) :
+    ∀ (fuel logHeight : Nat) (pending : List Nat),
+      foldScheduleFromNat logFinalHeight maxLogArity fuel logHeight pending =
+        CertiFri.foldScheduleFrom logFinalHeight maxLogArity fuel logHeight pending
+  | 0, _, _ => rfl
+  | fuel + 1, logHeight, pending => by
+    unfold foldScheduleFromNat CertiFri.foldScheduleFrom
+    by_cases hdone : logHeight ≤ logFinalHeight
+    · simp [hdone]
+    · simp only [hdone, ↓reduceIte, logArityForRoundNat_eq_certiFri]
+      rw [foldScheduleFromNat_eq_certiFri logFinalHeight maxLogArity fuel]
+      rfl
+
+theorem foldScheduleNat_eq_certiFri (inputLogHeights : List Nat)
+    (logFinalHeight maxLogArity : Nat) :
+    foldScheduleNat inputLogHeights logFinalHeight maxLogArity =
+      CertiFri.foldSchedule inputLogHeights logFinalHeight maxLogArity := by
+  cases inputLogHeights with
+  | nil => rfl
+  | cons tallest rest =>
+    exact foldScheduleFromNat_eq_certiFri logFinalHeight maxLogArity
+      (tallest - logFinalHeight) tallest rest
+
+private theorem natListToL_eq_natListToList : ∀ xs : NatList,
+    natListToL xs = natListToList xs
+  | .nil => rfl
+  | .cons x rest => by
+    simp only [natListToL, natListToList, natListToL_eq_natListToList rest]
+
+theorem collectHeightsDesc_eq_distinctLogHeights {logDegrees : NatList}
+    {shape : Fri.ClaimShape} (hsh : ShapeDegrees logDegrees shape) (logBlowup : Nat) :
+    natListToList (collectHeightsDesc logDegrees logBlowup .nil) =
+      Fri.distinctLogHeights logBlowup shape := by
+  rw [← natListToL_eq_natListToList]
+  refine eq_of_pairwise_gt_mem_iff (pairwise_gt_collectHeightsDesc_nil logDegrees logBlowup)
+    (Fri.distinctLogHeights_pairwise logBlowup shape) fun y => ?_
+  rw [mem_collectHeightsDesc_nil, Fri.mem_distinctLogHeights]
+  constructor
+  · rintro ⟨d, hd, rfl⟩
+    rw [natListToL_eq_natListToList] at hd
+    obtain ⟨m, hm, rfl⟩ := hsh.2 d hd
+    exact ⟨m, hm, rfl⟩
+  · rintro ⟨m, hm, rfl⟩
+    refine ⟨m.logDegree, ?_, rfl⟩
+    rw [natListToL_eq_natListToList]
+    exact hsh.1 m hm
+
+theorem canonicalScheduleOk_iff (logDegrees : NatList)
+    (logBlowup logFinalPolyLen maxLogArity : Nat) (arities : NatList) :
+    canonicalScheduleOk logDegrees logBlowup logFinalPolyLen maxLogArity arities = true ↔
+      natListToList arities =
+        CertiFri.foldSchedule (natListToList (collectHeightsDesc logDegrees logBlowup .nil))
+          (logBlowup + logFinalPolyLen) maxLogArity := by
+  unfold canonicalScheduleOk
+  rw [beq_iff_eq, natListToL_eq_natListToList, natListToL_eq_natListToList,
+    foldScheduleNat_eq_certiFri]
+
+/-- **Multi-arity mirror schedule equals CertiFRI's `scheduleOfShape` (`D3` §2 / M1):**
+generalizes `schedule_eq_scheduleOfShape` from binary `maxLogArity = 1, logFinalPolyLen = 0`
+to arbitrary `p : FriParams` (including the 4-hop outer multi-arity presets `lb = 4, lfp = 8,
+mla = 3`). Under `canonicalScheduleOk` and `ShapeDegrees`, CertiFRI's `scheduleOfShape p shape`
+equals the proof's list of round arities identically. -/
+theorem schedule_eq_scheduleOfShape_multi {logDegrees : NatList} {opening : FriProof}
+    {p : FriParams} {shape : Fri.ClaimShape}
+    (hc : canonicalScheduleOk logDegrees p.logBlowup p.logFinalPolyLen p.maxLogArity
+      (extractStepArities opening.commitPhaseOpenings) = true)
+    (hsh : ShapeDegrees logDegrees shape) :
+    Fri.scheduleOfShape p shape = natListToList (extractStepArities opening.commitPhaseOpenings) := by
+  have heq := (canonicalScheduleOk_iff logDegrees p.logBlowup p.logFinalPolyLen p.maxLogArity
+    (extractStepArities opening.commitPhaseOpenings)).mp hc
+  rw [collectHeightsDesc_eq_distinctLogHeights hsh p.logBlowup] at heq
+  unfold Fri.scheduleOfShape FriParams.logFinalHeight
+  exact heq.symm
+
+/-- Corollary of `schedule_eq_scheduleOfShape_multi`: for any non-empty shape and `1 ≤ p.maxLogArity`,
+`canonicalScheduleOk` pins the total fold reduction to `logMaxHeight p.logBlowup shape - p.logFinalHeight`
+and bounds every round arity to `1 ≤ a ≤ p.maxLogArity`. -/
+theorem schedule_eq_scheduleOfShape_multi_bounds {logDegrees : NatList} {opening : FriProof}
+    {p : FriParams} {shape : Fri.ClaimShape}
+    (hc : canonicalScheduleOk logDegrees p.logBlowup p.logFinalPolyLen p.maxLogArity
+      (extractStepArities opening.commitPhaseOpenings) = true)
+    (hsh : ShapeDegrees logDegrees shape) (hne : logDegrees ≠ .nil)
+    (hmPos : 0 < p.maxLogArity) :
+    Fri.scheduleOfShape p shape = natListToList (extractStepArities opening.commitPhaseOpenings) ∧
+      sumNatList (extractStepArities opening.commitPhaseOpenings) =
+        Fri.logMaxHeight p.logBlowup shape - p.logFinalHeight ∧
+      ∀ a ∈ natListToList (extractStepArities opening.commitPhaseOpenings),
+        1 ≤ a ∧ a ≤ p.maxLogArity := by
+  have hsched := schedule_eq_scheduleOfShape_multi hc hsh
+  have hflat : shape.flatten ≠ [] := by
+    cases logDegrees with
+    | nil => exact absurd rfl hne
+    | cons d _ =>
+      obtain ⟨m, hm, -⟩ := hsh.2 d (by simp [natListToList])
+      exact List.ne_nil_of_mem hm
+  have hdh_ne : Fri.distinctLogHeights p.logBlowup shape ≠ [] := by
+    intro hemp
+    cases hfl : shape.flatten with
+    | nil => exact hflat hfl
+    | cons m _ =>
+      have hmem : m.logDegree + p.logBlowup ∈ Fri.distinctLogHeights p.logBlowup shape :=
+        Fri.mem_distinctLogHeights.mpr ⟨m, by simp [hfl], rfl⟩
+      rw [hemp] at hmem
+      exact List.not_mem_nil hmem
+  cases hdh : Fri.distinctLogHeights p.logBlowup shape with
+  | nil => exact absurd hdh hdh_ne
+  | cons tallest rest =>
+    have hpw : (tallest :: rest).Pairwise (· > ·) :=
+      hdh ▸ Fri.distinctLogHeights_pairwise p.logBlowup shape
+    have htallest : tallest = Fri.logMaxHeight p.logBlowup shape := by
+      unfold Fri.logMaxHeight
+      rw [List.pairwise_cons] at hpw
+      apply Nat.le_antisymm
+      · have hmem : tallest ∈ Fri.distinctLogHeights p.logBlowup shape := by
+          rw [hdh]; exact List.mem_cons_self
+        obtain ⟨m, hm, hm_eq⟩ := Fri.mem_distinctLogHeights.mp hmem
+        exact le_foldr_max (List.mem_map.mpr ⟨m, hm, hm_eq⟩)
+      · apply foldr_max_le
+        intro x hx
+        obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hx
+        have hmem : m.logDegree + p.logBlowup ∈ tallest :: rest :=
+          hdh ▸ Fri.mem_distinctLogHeights.mpr ⟨m, hm, rfl⟩
+        rcases List.mem_cons.mp hmem with h1 | h2
+        · omega
+        · have := hpw.1 _ h2; omega
+    have hsum := CertiFri.foldSchedule_sum (logFinalHeight := p.logFinalHeight) hpw hmPos
+    have hbnd := CertiFri.foldSchedule_bounds (logFinalHeight := p.logFinalHeight) hpw hmPos
+    have hEqSched : natListToList (extractStepArities opening.commitPhaseOpenings) =
+        CertiFri.foldSchedule (tallest :: rest) p.logFinalHeight p.maxLogArity := by
+      rw [← hsched]; unfold Fri.scheduleOfShape; rw [hdh]
+    refine ⟨hsched, ?_, ?_⟩
+    · rw [sumNatList_eq_sum, hEqSched, hsum, htallest]
+    · rw [hEqSched]; exact hbnd
 
 /-! ## The conjunction -/
 
@@ -879,5 +1021,29 @@ example : foldScheduleOk 1 (shapeProof 2 (.cons binaryStep .nil) (.cons extOne .
 
 example : foldScheduleOk 1 (shapeProof 1 (.cons binaryStep .nil) (.cons extOne .nil)) = true := by
   decide
+
+/-! ### Multi-arity canonical schedule unit tests & adversarial controls (`D3` §6 M1) -/
+
+/-- Outer preset (`lb = 4, lfp = 8, mla = 3`, `logFinalHeight = 12`), max log-degree `15`
+(`tallest = 19`): canonical schedule is `[3, 3, 1]` (sum `7`). Swapped non-canonical
+`[1, 3, 3]` (same sum `7`) is rejected. -/
+example : canonicalScheduleOk (.cons 15 .nil) 4 8 3 (.cons 3 (.cons 3 (.cons 1 .nil))) = true := by
+  decide
+
+example : canonicalScheduleOk (.cons 15 .nil) 4 8 3 (.cons 1 (.cons 3 (.cons 3 .nil))) = false := by
+  decide
+
+/-- Multi-height roll-in (`[10, 6]` with `lfh = 2, mla = 3`): canonical schedule is `[3, 1, 3, 1]`. -/
+example : canonicalScheduleOk (.cons 8 (.cons 4 .nil)) 2 0 3
+    (.cons 3 (.cons 1 (.cons 3 (.cons 1 .nil)))) = true := by
+  decide
+
+/-- info: 'WireBridge.schedule_eq_scheduleOfShape_multi' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms schedule_eq_scheduleOfShape_multi
+
+/-- info: 'WireBridge.schedule_eq_scheduleOfShape_multi_bounds' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms schedule_eq_scheduleOfShape_multi_bounds
 
 end WireBridge
