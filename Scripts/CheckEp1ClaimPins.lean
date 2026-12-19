@@ -631,6 +631,16 @@ def runPureSelfTests : Except String Nat := do
   expectRejected "truncated hop_pins" (checkMetaText "neg/short-hops" shortHops)
   count := count + 1
 
+  let reorderedHop12 := (metaToJson expectedEntrypoint OuterCompiled.ep1Tiling2TerminalSpec
+    [(h0Hex, h0Pin), (h2Hex, h2Pin), (h1Hex, h1Pin)]).compress
+  expectRejected "reordered hop_pins[1,2]" (checkMetaText "neg/reorder-hop12" reorderedHop12)
+  count := count + 1
+
+  let reorderedHop01 := (metaToJson expectedEntrypoint OuterCompiled.ep1Tiling2TerminalSpec
+    [(h1Hex, h1Pin), (h0Hex, h0Pin), (h2Hex, h2Pin)]).compress
+  expectRejected "reordered hop_pins[0,1]" (checkMetaText "neg/reorder-hop01" reorderedHop01)
+  count := count + 1
+
   -- manifest.json negative controls.
   let badCompact := (manifestToJson expectedHops expectedMetaFile goodMetaHash
     (flipFirstHex compactHex) balancedHex).compress

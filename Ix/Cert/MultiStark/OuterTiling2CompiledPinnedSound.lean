@@ -294,7 +294,7 @@ def pinnedTiling2ZkBalancedVkHash : Blake3.Blake3Hash :=
 
 /-- If `verifyEp1Tiling2CompactPinned` accepts `bs`, then `bs` decodes to
 `(vkBytes, claimsBytes, compactBytes)` whose `vkBytes` has `Blake3.Pure.hash` equal to
-`pinnedTiling2CompactVkHash` and is accepted by `outerAcceptsStrict false "compact"`. -/
+`pinnedTiling2CompactVkHash` and is accepted by `outerAcceptsStrict false "compact-lb5"`. -/
 theorem verifyEp1Tiling2CompactPinned_frame_accepts {bs : ByteArray}
     (h : verifyEp1Tiling2CompactPinned bs = true) :
     ∃ vkBytes claimsBytes compactBytes,
@@ -316,8 +316,8 @@ theorem verifyEp1Tiling2CompactPinned_frame_accepts {bs : ByteArray}
 top-level type `∀ (bs : ByteArray), verifyEp1Tiling2CompactPinned bs = true → P`.
 
 An accepted input decodes to a frame whose key bytes hash to the pin of the committed
-`tools/ep1-tiling2/outer-stark-compact.vk`, CertiFRI's strict reference verifier accepts it at
-`"compact"`, and `TerminalOuterSoundBits124 "compact"` holds: CertiFRI's 124-bit random-oracle
+`tools/ep1-tiling2/outer-stark-compact-lb5.vk`, CertiFRI's strict reference verifier accepts it at
+`"compact-lb5"`, and `TerminalOuterSoundBits124 "compact-lb5"` holds: CertiFRI's 124-bit random-oracle
 bound for the terminal outer circuit, conditional on the key checks.
 
 Not covered: the fixed-root hypothesis inside `TerminalOuterSoundBits124` (evaluated by no run
@@ -351,7 +351,7 @@ theorem verifyEp1Tiling2CompactPinned_rejects_wrong_vk_pure
 
 /-- If `verifyEp1Tiling2BalancedPinned` accepts `bs`, then `bs` decodes to
 `(vkBytes, claimsBytes, compactBytes)` whose `vkBytes` has `Blake3.Pure.hash` equal to
-`pinnedTiling2BalancedVkHash` and is accepted by `outerAcceptsStrict false "balanced"`. -/
+`pinnedTiling2BalancedVkHash` and is accepted by `outerAcceptsStrict false "balanced-lb5"`. -/
 theorem verifyEp1Tiling2BalancedPinned_frame_accepts {bs : ByteArray}
     (h : verifyEp1Tiling2BalancedPinned bs = true) :
     ∃ vkBytes claimsBytes compactBytes,
@@ -373,8 +373,8 @@ theorem verifyEp1Tiling2BalancedPinned_frame_accepts {bs : ByteArray}
 top-level type `∀ (bs : ByteArray), verifyEp1Tiling2BalancedPinned bs = true → P`.
 
 An accepted input decodes to a frame whose key bytes hash to the pin of the committed
-`tools/ep1-tiling2/outer-stark-balanced.vk`, CertiFRI's strict reference verifier accepts it at
-`"balanced"`, and `TerminalOuterSoundBits124 "balanced"` holds.
+`tools/ep1-tiling2/outer-stark-balanced-lb5.vk`, CertiFRI's strict reference verifier accepts it at
+`"balanced-lb5"`, and `TerminalOuterSoundBits124 "balanced-lb5"` holds.
 
 Not covered: the fixed-root hypothesis inside `TerminalOuterSoundBits124` (evaluated by no run
 today), the meaning of the terminal circuit, hops 1 to 3, the claims, the envelope header. See
@@ -407,7 +407,7 @@ theorem verifyEp1Tiling2BalancedPinned_rejects_wrong_vk_pure
 
 /-- If `verifyEp1Tiling2ZkCompactPinnedSpec` accepts `bs`, then `bs` decodes to
 `(vkBytes, claimsBytes, compactBytes)` whose `vkBytes` has `Blake3.Pure.hash` equal to
-`pinnedTiling2ZkCompactVkHash` and is accepted by `outerAcceptsStrict true "compact"`. -/
+`pinnedTiling2ZkCompactVkHash` and is accepted by `outerAcceptsStrict true "compact-lb5"`. -/
 theorem verifyEp1Tiling2ZkCompactPinnedSpec_frame_accepts {bs : ByteArray}
     (h : verifyEp1Tiling2ZkCompactPinnedSpec bs = true) :
     ∃ vkBytes claimsBytes compactBytes,
@@ -428,8 +428,8 @@ theorem verifyEp1Tiling2ZkCompactPinnedSpec_frame_accepts {bs : ByteArray}
 in the shape Route D reads (`∀ (bs : ByteArray), verifier bs = true → P`).
 
 An accepted input decodes to a frame whose key bytes hash to the pin of the committed
-`tools/ep1-tiling2/outer-stark-zk-compact.vk`, CertiFRI's strict hiding verifier accepts it at
-`"compact"`, and `TerminalOuterZkSoundBits123_7 "compact"` holds.
+`tools/ep1-tiling2/outer-stark-zk-compact-lb5.vk`, CertiFRI's strict hiding verifier accepts it at
+`"compact-lb5"`, and `TerminalOuterZkSoundBits123_7 "compact-lb5"` holds.
 
 Not covered: the fixed-root hypothesis inside `TerminalOuterZkSoundBits123_7` (evaluated by no run
 today), any hiding property, the meaning of the terminal circuit, hops 1 to 3, the claims, the
@@ -453,7 +453,7 @@ theorem verifyEp1Tiling2ZkCompactPinnedSpec_sound_bits_123_7_ep1
 
 /-- If `verifyEp1Tiling2ZkBalancedPinnedSpec` accepts `bs`, then `bs` decodes to
 `(vkBytes, claimsBytes, compactBytes)` whose `vkBytes` has `Blake3.Pure.hash` equal to
-`pinnedTiling2ZkBalancedVkHash` and is accepted by `outerAcceptsStrict true "balanced"`. -/
+`pinnedTiling2ZkBalancedVkHash` and is accepted by `outerAcceptsStrict true "balanced-lb5"`. -/
 theorem verifyEp1Tiling2ZkBalancedPinnedSpec_frame_accepts {bs : ByteArray}
     (h : verifyEp1Tiling2ZkBalancedPinnedSpec bs = true) :
     ∃ vkBytes claimsBytes compactBytes,
@@ -475,8 +475,8 @@ theorem verifyEp1Tiling2ZkBalancedPinnedSpec_frame_accepts {bs : ByteArray}
 (`∀ (bs : ByteArray), verifier bs = true → P`).
 
 An accepted input decodes to a frame whose key bytes hash to the pin of the committed
-`tools/ep1-tiling2/outer-stark-zk-balanced.vk`, CertiFRI's strict hiding verifier accepts it at
-`"balanced"`, and `TerminalOuterZkSoundBits123_7 "balanced"` holds.
+`tools/ep1-tiling2/outer-stark-zk-balanced-lb5.vk`, CertiFRI's strict hiding verifier accepts it at
+`"balanced-lb5"`, and `TerminalOuterZkSoundBits123_7 "balanced-lb5"` holds.
 
 Not covered: the fixed-root hypothesis inside `TerminalOuterZkSoundBits123_7` (evaluated by no run
 today), any hiding property, the meaning of the terminal circuit, hops 1 to 3, the claims, the

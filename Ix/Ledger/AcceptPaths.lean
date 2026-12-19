@@ -832,8 +832,8 @@ def acceptPaths : Array AcceptPathEntry := #[
     disposition := .release
     theoremStatus := .pendingTracks
       ["IxCC.Correct.Ep1Bridge.verify_sound",
-       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1CompactPinned_sound_bits_124_ep1",
-       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedPinned_sound_bits_124_ep1"]
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned_sound_bits_124_ep1",
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1"]
       [.trackA_recursion, .trackC_offlineCerts, .trackD_ep1Binding]
       [.cryptoAssumptions, .setTheory, .offlineFact, .x86Model]
       "1-hop EP1 ELF sound for pinned outer VK (124 bits); Track D binds inner aggregation key and claim bytes inside the verifier." },
@@ -844,8 +844,8 @@ def acceptPaths : Array AcceptPathEntry := #[
     disposition := .release
     theoremStatus := .pendingTracks
       ["IxCC.Correct.Ep1Bridge.verify_sound",
-       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2CompactPinned_sound_bits_124_ep1",
-       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1"]
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1",
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1"]
       [.trackA_recursion, .trackC_offlineCerts, .trackD_ep1Binding, .trackE_circuits]
       [.cryptoAssumptions, .setTheory, .offlineFact, .x86Model]
       "4-hop EP1 ELF terminal outer verifier sound (124 bits); Tracks A/C/D/E close multi-hop links, inner-key/claim binding, and L9/M1." },

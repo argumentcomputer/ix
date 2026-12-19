@@ -8,6 +8,8 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.MultiStark.OuterZkSound
 import Ix.Cert.MultiStark.OuterCompiledPinnedSound
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound
+import Ix.Cert.MultiStark.OuterClaimPinnedSound
+import Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.EndToEnd
 import Ix.HostAdmission.Theorems
