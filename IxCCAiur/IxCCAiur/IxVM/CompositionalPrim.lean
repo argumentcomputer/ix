@@ -42,13 +42,16 @@ open Ix.Kernel.Rules Ix.Kernel.Semantics Ix.Kernel.Model
 
 /-! ## Section 1: Assumed-theorem-tolerant environment extension (`EnvExtAssumed`) -/
 
-/-- Collapse `.thmInfo cv _` to `.axiomInfo cv` and erase non-`Prop` projection-table
-`guards` (`ProjTable.canonNonPropGuards`), leaving all other constant kinds unchanged.
+/-- Collapse `.thmInfo cv _` to `.axiomInfo cv`, canonicalize `.defnInfo` reducibility
+hints to `.opaque`, and erase non-`Prop` projection-table `guards`
+(`ProjTable.canonNonPropGuards`), leaving all other constant kinds unchanged.
 For every `Red.deltaThm`-free kernel operation (`CoreFast`, `CoreFinal`, `FinalCheck`),
-`.axiomInfo cv` and `.thmInfo cv _` are behaviorally indistinguishable, and non-`Prop`
-`ProjTable.guards` are semantically vacuous by `fireSem_nonProp_guards_irrel`. -/
+`.axiomInfo cv` and `.thmInfo cv _` are behaviorally indistinguishable, reducibility
+hints are ignored by `unfoldDefinition`, and non-`Prop` `ProjTable.guards` are
+semantically vacuous by `fireSem_nonProp_guards_irrel`. -/
 def ConstantInfo.eraseThmOrAxiom : ConstantInfo md → ConstantInfo md
   | .thmInfo cv _ => .axiomInfo cv
+  | .defnInfo cv v _ => .defnInfo cv v .opaque
   | .projInfo tbl => .projInfo tbl.canonNonPropGuards
   | c => c
 
@@ -94,9 +97,11 @@ theorem ConstantInfo.eraseThmOrAxiom_eq_of_canonCoherent_eq {c₁ c₂ : Constan
 theorem ConstantInfo.eraseThmOrAxiom_eq_defn_mp {c₂ : ConstantInfo md}
     {cv : ConstantVal md} {v : Expr md} {hint : ReducibilityHint}
     (h : ConstantInfo.eraseThmOrAxiom (.defnInfo cv v hint) = c₂.eraseThmOrAxiom) :
-    c₂ = .defnInfo cv v hint := by
+    ∃ hint₂, c₂ = .defnInfo cv v hint₂ := by
   cases c₂ with
-  | defnInfo _ _ _ => exact h.symm
+  | defnInfo cv₂ v₂ hint₂ =>
+    simp only [ConstantInfo.eraseThmOrAxiom, ConstantInfo.defnInfo.injEq, and_true] at h
+    exact ⟨hint₂, by rw [h.1, h.2]⟩
   | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
     exact nomatch h
 
@@ -260,10 +265,10 @@ theorem find_isSome {env X : Env md} (h : EnvExtAssumed env X) {k : Key md}
 theorem find_defn {env X : Env md} (h : EnvExtAssumed env X) {k : Key md}
     {cv : ConstantVal md} {v : Expr md} {hint : ReducibilityHint}
     (hf : env.find? k = some (.defnInfo cv v hint)) :
-    X.find? k = some (.defnInfo cv v hint) := by
+    ∃ hintX, X.find? k = some (.defnInfo cv v hintX) := by
   obtain ⟨cX, hcX, heq⟩ := h.find hf
-  rw [ConstantInfo.eraseThmOrAxiom_eq_defn_mp heq] at hcX
-  exact hcX
+  obtain ⟨hintX, rfl⟩ := ConstantInfo.eraseThmOrAxiom_eq_defn_mp heq
+  exact ⟨hintX, hcX⟩
 
 theorem find_ind {env X : Env md} (h : EnvExtAssumed env X) {k : Key md}
     {cv : ConstantVal md} {caps : IndCaps md}
@@ -392,7 +397,9 @@ theorem natOpStored_mono {env X : Env md} (h : EnvExtAssumed env X) {c : Key md}
   | some ci =>
     rw [hf] at hs
     cases ci with
-    | defnInfo cv v hint => rw [h.find_defn hf]
+    | defnInfo cv v hint =>
+      obtain ⟨_, hfX⟩ := h.find_defn hf
+      rw [hfX]
     | _ => exact nomatch hs
 
 theorem natAddTyOk_mono {env X : Env md} (h : EnvExtAssumed env X)
@@ -403,7 +410,9 @@ theorem natAddTyOk_mono {env X : Env md} (h : EnvExtAssumed env X)
   | some ci =>
     rw [hf] at hs
     cases ci with
-    | defnInfo cv v hint => rw [h.find_defn hf]; exact hs
+    | defnInfo cv v hint =>
+      obtain ⟨_, hfX⟩ := h.find_defn hf
+      rw [hfX]; exact hs
     | _ => exact nomatch hs
 
 theorem unfoldDefinition_mono {env X : Env md} (h : EnvExtAssumed env X) {e e' : Expr md}
@@ -419,7 +428,8 @@ theorem unfoldDefinition_mono {env X : Env md} (h : EnvExtAssumed env X) {e e' :
       rw [hf] at hu
       cases ci with
       | defnInfo cv v hint =>
-        rw [h.find_defn hf]
+        obtain ⟨_, hfX⟩ := h.find_defn hf
+        rw [hfX]
         exact hu
       | _ => exact nomatch hu
   | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
@@ -656,7 +666,9 @@ theorem natOpGuard_mono {env X : Env md} (h : EnvExtAssumed env X) {c : Key md}
     | some ci =>
       rw [hf] at hdn
       cases ci with
-      | defnInfo cv v hint => rw [h.find_defn hf]; exact hdn
+      | defnInfo cv v hint =>
+        obtain ⟨_, hfX⟩ := h.find_defn hf
+        rw [hfX]; exact hdn
       | _ => exact nomatch hdn
   · split
     · next hcond =>
@@ -722,7 +734,8 @@ theorem natOpStoredOk_mono {env X : Env md} (h : EnvExtAssumed env X) {n : Key m
     rw [hf] at hs
     cases ci with
     | defnInfo cv v hint =>
-      rw [h.find_defn hf]
+      obtain ⟨_, hfX⟩ := h.find_defn hf
+      rw [hfX]
       simp only [Bool.and_eq_true] at hs ⊢
       exact ⟨hs.1, h.natOpTyPinned_mono hs.2⟩
     | _ => exact nomatch hs

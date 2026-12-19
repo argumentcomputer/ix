@@ -2,6 +2,7 @@ import IxCCAiur.IxVM.PinChecks
 import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.VerifySemantics
 import IxCCAiur.IxVM.ConditionalSound
+import IxCCAiur.IxVM.Fidelity
 import IxCCAiur.IxVM.AxiomsTreeSemantics
 import IxCK.Kernel.SetTheory.FiniteChain
 import Aiur.Memory.Cells
@@ -4653,5 +4654,79 @@ private def fixtureContainsParams : IxCCAiur.IxVM.VerifyParams :=
 /-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fromExport_perChip
+
+/-! ## Section 5: Advice-Free Content-Fidelity Adapter (`IxCCAiur.IxVM.Fidelity`) -/
+
+/-- Advice-free content-fidelity conclusion for an accepted compiled IxVM execution on public
+digest `d8 : Digest8`, upgrading `IxVMCompiledConclusion` with `Fidelity.verify_leaf_fidelity`
+(covering singletons, mutual defs, and uniform single/mutual/nested inductive blocks with zero
+`PartitionChannelConsistent` or channel-7 advice hypotheses). -/
+def IxVMCompiledFidelityConclusion (V : Type w) [Ix.Kernel.SetTheory V]
+    (d8 : Digest8) : Prop :=
+  let d := digestWordsOfDigest8 d8
+  ∃ p : IxCCAiur.IxVM.VerifyParams,
+    ParamsByteListOk p ∧
+    IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
+    blake3PureWords p.claim = d ∧
+    ((let hdr := Wire.parseClaimHeader p.claim
+      hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding) →
+     ∃ r : IxCCAiur.IxVM.ConditionalSound.LeafRunSpec,
+       IxCCAiur.IxVM.Fidelity.leafRun? p.index d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = some r ∧
+       (∀ k, Ix.Kernel.finalFind? r.fin.trie k = r.env.find? k) ∧
+       (∀ a ∈ r.seeds, IxCCAiur.IxVM.Fidelity.LeafSeedStored r a) ∧
+       (∀ X₀, IxCCAiur.IxVM.Fidelity.LeafBase V r X₀ →
+         let X := Ix.Kernel.installIdempSpec X₀ r.env.consts.reverse
+         Ix.Kernel.EnvExt X₀ X ∧
+         Ix.Kernel.Model.EnvModelTU V .verified X ∧
+         Ix.Kernel.Model.EnvModelT V .verified X ∧
+         Ix.Kernel.Semantics.NoProjFnNames X ∧
+         IxCCAiur.IxVM.PartitionGlue.AuxOwnedByInd X ∧
+         IxCCAiur.IxVM.PartitionGlue.BasisClosed X ∧
+         Ix.Kernel.EnvExtCoherent r.env X ∧
+         IxCCAiur.IxVM.Fidelity.PublicFidelityFull r ∧
+         (∀ k ci, X.find? k = some ci → X₀.find? k = none → k.isAux = false →
+           IxCCAiur.IxVM.VerifySemantics.PinnedBasis ci ∨
+           ∃ c₀, IxCCAiur.IxVM.Fidelity.PlainDecodedFrom r.rt blake3PureWords r.st c₀ ∧
+             c₀.name = k ∧ IxCCAiur.IxVM.Fidelity.InstallsOwned r.env c₀ ci)) ∧
+       (r.kind = .eval → IxCCAiur.IxVM.Fidelity.LeafEvalMeaning V r) ∧
+       (r.kind = .binding → IxCCAiur.IxVM.Fidelity.LeafBindingMeaning V r))
+
+theorem ixvmCompiledFidelityConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.SetTheory V]
+    {d8 : Digest8} {p : IxCCAiur.IxVM.VerifyParams}
+    (hok : ParamsByteListOk p)
+    (hver : let d := digestWordsOfDigest8 d8
+      IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+    IxVMCompiledFidelityConclusion V d8 := by
+  let d := digestWordsOfDigest8 d8
+  have hHash : blake3PureWords p.claim = d := by
+    have hv := hver
+    dsimp only at hv
+    unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hv
+    cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
+    | none => rw [hrc] at hv; exact nomatch hv
+    | some _ =>
+      obtain ⟨rfl, hH⟩ := IxCCAiur.IxVM.readClaim_sound hrc
+      have hdEq : (⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ : DigestWords) = d := by cases d; rfl
+      exact hH.trans hdEq
+  refine ⟨p, hok, hver, hHash, fun hKind => ?_⟩
+  obtain ⟨r, hRun, _, _, _, _, _, hFindEq, _, hSeeds, hExtAll, hEval, hBind⟩ :=
+    IxCCAiur.IxVM.Fidelity.verify_leaf_fidelity V hver hKind
+  refine ⟨r, hRun, hFindEq, hSeeds, fun X₀ hBase => ?_, hEval, hBind⟩
+  obtain ⟨_, hExt, hMU, hMT, hnpf, hAux, hBas, hx, hPub, hNew⟩ := hExtAll X₀ hBase
+  exact ⟨hExt, hMU, hMT, hnpf, hAux, hBas, hx, hPub, hNew⟩
+
+theorem ixvmCompiledFidelityConclusion_of_compiledConclusion (V : Type w) [Ix.Kernel.SetTheory V]
+    {d8 : Digest8} (h : IxVMCompiledConclusion V d8) :
+    IxVMCompiledFidelityConclusion V d8 := by
+  obtain ⟨p, hok, hver, _⟩ := h
+  exact ixvmCompiledFidelityConclusion_of_verify_eq_one V hok hver
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmCompiledFidelityConclusion_of_verify_eq_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmCompiledFidelityConclusion_of_verify_eq_one
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmCompiledFidelityConclusion_of_compiledConclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmCompiledFidelityConclusion_of_compiledConclusion
 
 end IxCCAiur.IxVM.CompiledChain

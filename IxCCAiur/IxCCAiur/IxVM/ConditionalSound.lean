@@ -618,9 +618,9 @@ non-special `axiom`) is stored in `env` at its exact `cv.name` with matching `le
 matching constant kind (`.defnInfo` / `.thmInfo` / `.axiomInfo`), and an annotated type `type'`
 satisfying `Rules.Annot 0 cv.type type'`. -/
 def DeclKeptIn (env : Env .anon) : Declaration .anon → Prop
-  | .defnDecl cv _ hint =>
-      ∃ type' value', Rules.Annot 0 cv.type type' ∧
-        env.find? cv.name = some (.defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint)
+  | .defnDecl cv _ _ =>
+      ∃ type' value' hint', Rules.Annot 0 cv.type type' ∧
+        env.find? cv.name = some (.defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint')
   | .thmDecl cv _ =>
       ∃ type' value', Rules.Annot 0 cv.type type' ∧
         env.find? cv.name = some (.thmInfo ⟨cv.name, cv.levelParams, type'⟩ value')
@@ -640,9 +640,9 @@ theorem DeclKeptIn.mono_find {env env' : Env .anon}
     (hmono : ∀ {k : Key .anon} {c : ConstantInfo .anon}, env.find? k = some c → env'.find? k = some c)
     {d : Declaration .anon} (h : DeclKeptIn env d) : DeclKeptIn env' d := by
   cases d with
-  | defnDecl cv _ hint =>
-    obtain ⟨type', value', hann, hf⟩ := h
-    exact ⟨type', value', hann, hmono hf⟩
+  | defnDecl cv _ _ =>
+    obtain ⟨type', value', hint', hann, hf⟩ := h
+    exact ⟨type', value', hint', hann, hmono hf⟩
   | thmDecl cv _ =>
     obtain ⟨type', value', hann, hf⟩ := h
     exact ⟨type', value', hann, hmono hf⟩
@@ -659,15 +659,17 @@ theorem DeclKeptIn.mono_find {env env' : Env .anon}
 theorem DeclKeptIn.to_glued_coherent {env X : Env .anon} (hx : EnvExtCoherent env X)
     {d : Declaration .anon} (h : DeclKeptIn env d) : DeclKeptIn X d := by
   cases d with
-  | defnDecl cv _ hint =>
-    obtain ⟨type', value', hann, hf⟩ := h
-    exact ⟨type', value', hann, hx.find_nonThmProj hf rfl⟩
+  | defnDecl cv _ _ =>
+    obtain ⟨type', value', hint', hann, hf⟩ := h
+    obtain ⟨hintX, hfX⟩ := hx.find_defnInfo hf
+    exact ⟨type', value', hintX, hann, hfX⟩
   | thmDecl cv _ =>
     obtain ⟨type', value', hann, hf⟩ := h
     obtain ⟨cX, hfX, hcoh, _⟩ := hx.find?_coherent hf
     rcases (ConstantInfo.canonCoherent_eq_iff).mp hcoh with
-      ⟨_, _, v₂, h1, h2⟩ | ⟨_, _, h1, _⟩ | hEq
+      ⟨_, _, v₂, h1, h2⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, _⟩ | hEq
     · cases h1; subst h2; exact ⟨type', v₂, hann, hfX⟩
+    · exact nomatch h1
     · exact nomatch h1
     · subst hEq; exact ⟨type', value', hann, hfX⟩
   | opaqueDecl cv _ =>
@@ -702,7 +704,7 @@ theorem checkDeclTrieFinal_keptIn
   | defnDecl cv value hint =>
     obtain ⟨type', value', hann, _, hf⟩ :=
       checkDeclTrieFinal_stores_defn hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
-    exact ⟨type', value', hann, hf⟩
+    exact ⟨type', value', hint, hann, hf⟩
   | thmDecl cv value =>
     obtain ⟨type', value', hann, _, hf⟩ :=
       checkDeclTrieFinal_stores_thm hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
@@ -3328,7 +3330,8 @@ theorem interleavedLeafCoherent_inhabited (V : Type w) [SetTheory V] :
       EnvExt X1 X2 ∧
       EnvModelT V .verified X2 ∧
       X2.find? witnessKey1 = some witnessCi1 ∧
-      X2.find? witnessKey4 = some witnessCi4 := by
+      ∃ hint, X2.find? witnessKey4 =
+        some (.defnInfo ⟨witnessKey4, [], .sort (.succ .zero)⟩ (.const witnessKey1 []) hint) := by
   obtain ⟨hSC, _⟩ := selfContainedLeafCoherent_inhabited_defn
   obtain ⟨hDefn, res1, hRun1⟩ := interleavedLeafCoherent_inhabited_defn
   obtain ⟨hOpaq, _⟩ := interleavedLeafCoherent_inhabited_opaque
@@ -3416,8 +3419,9 @@ theorem interleavedLeafCoherent_inhabited (V : Type w) [SetTheory V] :
     exact congrArg Prod.snd (Option.some.inj (hRun2.symm.trans hrunExact))
   have hres2Find4 : res2.2.find? witnessKey4 = some witnessCi4 := by
     rw [hres2Eq]; decide
-  have hfind4 : X2.find? witnessKey4 = some witnessCi4 :=
-    hx2.find_nonThmProj hres2Find4 rfl
+  have hfind4 : ∃ hint, X2.find? witnessKey4 =
+      some (.defnInfo ⟨witnessKey4, [], .sort (.succ .zero)⟩ (.const witnessKey1 []) hint) :=
+    hx2.find_defnInfo hres2Find4
   have hfind1Init : (⟨[witnessCi1]⟩ : Env .anon).find? witnessKey1 = some witnessCi1 := by
     decide
   exact ⟨hSC, hDefn, hOpaq, hThm, hComp, hIdemp,
@@ -7448,10 +7452,13 @@ theorem recRuleKOfIdx_eq_of_envExtCoherent
                 have hEqT2 : ciT2 = .indInfo cvT caps :=
                   ConstantInfo.canonCoherent_eq_nonThmProj_mp hSameT.symm rfl
                 subst hEqT2; rfl
-              | axiomInfo _ | defnInfo _ _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+              | axiomInfo _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
                 have hEqT2 := ConstantInfo.canonCoherent_eq_nonThmProj_mp hSameT.symm rfl
                 dsimp only [ConstantInfo.canonCoherent] at hEqT2
                 rw [hEqT2]
+              | defnInfo _ _ _ =>
+                obtain ⟨_, _, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp hSameT.symm
+                rfl
               | thmInfo _ _ =>
                 obtain ⟨_, _, rfl, _⟩ := ConstantInfo.canonCoherent_eq_thmInfo_iff.mp hSameT.symm
                 rfl
@@ -7459,10 +7466,13 @@ theorem recRuleKOfIdx_eq_of_envExtCoherent
                 obtain ⟨_, rfl, _⟩ := ConstantInfo.canonCoherent_eq_projInfo_iff.mp hSameT.symm
                 rfl
         | _ => rfl
-      | axiomInfo _ | defnInfo _ _ _ | indInfo _ _ | recInfo _ _ _ _ =>
+      | axiomInfo _ | indInfo _ _ | recInfo _ _ _ _ =>
         have hEq2 := ConstantInfo.canonCoherent_eq_nonThmProj_mp hSameTag.symm rfl
         dsimp only [ConstantInfo.canonCoherent] at hEq2
         rw [hEq2]
+      | defnInfo _ _ _ =>
+        obtain ⟨_, _, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp hSameTag.symm
+        rfl
       | thmInfo _ _ =>
         obtain ⟨_, _, rfl, _⟩ := ConstantInfo.canonCoherent_eq_thmInfo_iff.mp hSameTag.symm
         rfl
@@ -7518,10 +7528,13 @@ theorem recRuleEtaOfIdx_eq_of_envExtCoherent
                 have hEqT2 : ciT2 = .indInfo cvT caps :=
                   ConstantInfo.canonCoherent_eq_nonThmProj_mp hSameT.symm rfl
                 subst hEqT2; rfl
-              | axiomInfo _ | defnInfo _ _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+              | axiomInfo _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
                 have hEqT2 := ConstantInfo.canonCoherent_eq_nonThmProj_mp hSameT.symm rfl
                 dsimp only [ConstantInfo.canonCoherent] at hEqT2
                 rw [hEqT2]
+              | defnInfo _ _ _ =>
+                obtain ⟨_, _, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp hSameT.symm
+                rfl
               | thmInfo _ _ =>
                 obtain ⟨_, _, rfl, _⟩ := ConstantInfo.canonCoherent_eq_thmInfo_iff.mp hSameT.symm
                 rfl
@@ -7529,10 +7542,13 @@ theorem recRuleEtaOfIdx_eq_of_envExtCoherent
                 obtain ⟨_, rfl, _⟩ := ConstantInfo.canonCoherent_eq_projInfo_iff.mp hSameT.symm
                 rfl
         | _ => rfl
-      | axiomInfo _ | defnInfo _ _ _ | indInfo _ _ | recInfo _ _ _ _ =>
+      | axiomInfo _ | indInfo _ _ | recInfo _ _ _ _ =>
         have hEq2 := ConstantInfo.canonCoherent_eq_nonThmProj_mp hSameTag.symm rfl
         dsimp only [ConstantInfo.canonCoherent] at hEq2
         rw [hEq2]
+      | defnInfo _ _ _ =>
+        obtain ⟨_, _, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp hSameTag.symm
+        rfl
       | thmInfo _ _ =>
         obtain ⟨_, _, rfl, _⟩ := ConstantInfo.canonCoherent_eq_thmInfo_iff.mp hSameTag.symm
         rfl
@@ -7716,10 +7732,13 @@ private theorem constCoherent_levelParams_eq {c₁ c₂ : ConstantInfo .anon}
     (h : ConstCoherent c₁ c₂) :
     c₁.toConstantVal.levelParams = c₂.toConstantVal.levelParams := by
   cases c₁ with
-  | axiomInfo _ | defnInfo _ _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+  | axiomInfo _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
     have hEq := ConstantInfo.canonCoherent_eq_nonThmProj_mp h.symm rfl
     dsimp only [ConstantInfo.canonCoherent] at hEq
     rw [hEq]
+  | defnInfo _ _ _ =>
+    obtain ⟨_, _, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp h.symm
+    rfl
   | thmInfo cv₁ v₁ =>
     obtain ⟨_, v₂, rfl⟩ := ConstantInfo.canonCoherent_eq_thmInfo_iff.mp h.symm
     rfl
@@ -7738,7 +7757,8 @@ theorem natOpStored_of_envExtCoherent {env1 X : Env .anon} {k : Key .anon}
     rw [hf] at h1
     cases ci with
     | defnInfo cv val hint =>
-      rw [hx.find_nonThmProj hf rfl]
+      obtain ⟨hX, hfX⟩ := hx.find_defnInfo hf
+      rw [hfX]
     | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
       exact nomatch h1
 
@@ -7793,7 +7813,18 @@ theorem natOpGuard_of_envExtCoherent_deps {env1 X : Env .anon} {k : Key .anon}
       rw [hf] at hXn
       cases ci with
       | defnInfo cv val hint =>
-        rw [hx.find?_isSome_eq_nonThmProj hf rfl (hDeps n hn)]; exact hXn
+        have hDep := hDeps n hn
+        cases hfL : env1.find? n with
+        | none => rw [hfL] at hDep; exact nomatch hDep
+        | some ciL =>
+          obtain ⟨cX, hcX, hcoh⟩ := hx.find hfL
+          rw [hf] at hcX; obtain rfl := Option.some.inj hcX
+          cases ciL with
+          | defnInfo cv' val' hint' =>
+            simp only [ConstantInfo.canonCoherent] at hcoh
+            obtain ⟨rfl, rfl, _⟩ := ConstantInfo.defnInfo.inj hcoh
+            exact hXn
+          | _ => simp only [ConstantInfo.canonCoherent] at hcoh; exact nomatch hcoh
       | _ => exact nomatch hXn
   · cases hCond : (decide (k = natBeqName) || decide (k = natBleName) || natDivModNames.contains k) with
     | false => simp only [Bool.false_eq_true, ↓reduceIte]
@@ -7977,8 +8008,7 @@ theorem LeafBaseSpec.empty_selfContained (V : Type w) [SetTheory V]
     · exact absurd h4 hVal.1
     · exact absurd h11 hVal.2
 
-/-- Exact `D8 §1.2` postcondition shape for Capstone 1 (`verify_leaf_fidelity`), ready to
-retire `PartitionChannelConsistent` once `K3` inductive checking lands. -/
+/-- Postcondition shape for single-leaf content fidelity (`verify_leaf_fidelity`). -/
 def VerifyLeafFidelityConclusion (V : Type w) [SetTheory V]
     (AssumedNatOpsCertified : Env .anon → List (ConstantInfo .anon) → Prop)
     (EvalMeaning : LeafRunSpec → Prop)
@@ -8962,11 +8992,10 @@ private theorem env_find?_mem_and_name {env : Env .anon} {k : Key .anon} {ci : C
         obtain ⟨hm, hn⟩ := ih hf
         exact ⟨List.mem_cons_of_mem c hm, hn⟩
 
-/-- **Non-inductive advice-free fidelity for `runCertifiedKernelTrie` & `runSteps PrimEnable.none`
-(`D8 §1.1–§1.2`, retiring `PartitionChannelConsistent` on the non-inductive fragment):**
+/-- **Non-inductive advice-free fidelity for `runCertifiedKernelTrie` & `runSteps PrimEnable.none`:**
 any accepted self-contained non-inductive kernel run produces an environment satisfying
-`PublicFidelitySpec` directly against `plainConstsOf`, with zero `PartitionChannelConsistent`,
-zero `ModelKeysOnlyAux`, and zero channel-7 hypotheses! -/
+`PublicFidelitySpec` directly against `plainConstsOf`, with zero auxiliary channel or advice
+hypotheses. -/
 theorem runSteps_nonInd_publicFidelity (V : Type w) [SetTheory V]
     {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
     {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
@@ -9001,8 +9030,8 @@ private theorem prepareCheckStore_selfContained_buildDecls
   assumption
 
 /-- **End-to-end advice-free `PublicFidelitySpec` on `verifyCheckStore`**
-for every accepted self-contained non-inductive `Check` claim (zero `PartitionChannelConsistent`
-or channel-7 hypotheses!). -/
+for every accepted self-contained non-inductive `Check` claim (zero prover-channel or
+advice hypotheses). -/
 theorem verifyCheckStore_selfContained_nonInd_publicFidelity (V : Type w) [SetTheory V]
     {s : Store} {validator : Nat} {payload : ByteList}
     {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}

@@ -759,7 +759,7 @@ theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : Lo
     rw [constTrieLookup_eq_descendRem] at h ⊢
     exact constTrieDescendRem_insertAux_mem k k' v' 6 (.bucket es) h
 
-private def ConstTrieDepthLe (n : Nat) : ConstTrie → Prop
+def ConstTrieDepthLe (n : Nat) : ConstTrie → Prop
   | .empty => True
   | .leaf _ _ => True
   | .bucket _ => True
@@ -818,7 +818,7 @@ private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) :
     · exact ⟨h0, h1, constTrieInsertAux_depthLe k v rem c2 h2, h3⟩
     · exact ⟨h0, h1, h2, constTrieInsertAux_depthLe k v rem c3 h3⟩
 
-private theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
+theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
     (k : DigestWords) (v : LoadedConst) :
     ConstTrieDepthLe 6 (constTrieInsert t k v) := by
   unfold constTrieInsert
@@ -998,7 +998,7 @@ private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k �
       simp only [constTrieDescendRem, hq]
     all_goals exact constTrieDescendRem_insertAux_ne hne v rem _
 
-private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
+theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
     (k : DigestWords) (v : LoadedConst) :
     constTrieLookup (constTrieInsert t k v) k = some v := by
   unfold constTrieInsert
@@ -1014,7 +1014,7 @@ private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepth
     rw [constTrieLookup_eq_descendRem]
     exact constTrieDescendRem_insertAux_self k v 6 (.bucket es) hd
 
-private theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (hne : k ≠ k')
+theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (hne : k ≠ k')
     (v : LoadedConst) :
     constTrieLookup (constTrieInsert t k' v) k = constTrieLookup t k := by
   unfold constTrieInsert
@@ -5142,7 +5142,7 @@ theorem seedSingletonByteTied_no_False {rtB : WRoleTable} {st : LoadedEnv} {p : 
   · intro cv _ _ hd0 hty
     subst hd0
     obtain ⟨_, rfl⟩ := hm
-    obtain ⟨type', _, hAnn, hFind⟩ := hdk
+    obtain ⟨type', _, _, hAnn, hFind⟩ := hdk
     rw [hty] at hAnn
     have hEq := annot_const_eq hAnn
     subst hEq
@@ -7048,7 +7048,7 @@ theorem checkDeclTrieFinal_keptIn_gluedPrim
     rcases hstep with heq | hrun
     · exact absurd heq (checkDeclTrieFinal_ne_env_of_defn_cp hcheck)
     · obtain ⟨type', value', hcv, _, henv', _, _⟩ := hrun
-      refine ⟨type', value', hcv.2.2.2.2.2.2.1, ?_⟩
+      refine ⟨type', value', hint, hcv.2.2.2.2.2.2.1, ?_⟩
       rw [henv', Env.find?_cons]
       simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
   | thmDecl cv value =>
@@ -10159,7 +10159,7 @@ theorem checkDeclTrieFinal_keptIn_natOpt
     rcases hstep with heq | hrun
     · exact absurd heq (checkDeclTrieFinal_ne_env_of_defn_cp hcheck)
     · obtain ⟨type', value', hcv, _, henv', _, _⟩ := hrun
-      refine ⟨type', value', hcv.2.2.2.2.2.2.1, ?_⟩
+      refine ⟨type', value', hint, hcv.2.2.2.2.2.2.1, ?_⟩
       rw [henv', Env.find?_cons]
       simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
   | thmDecl cv value =>
@@ -11692,7 +11692,6 @@ directly from `VerifiedPartition` plus concrete, non-circular cross-shard predic
 - `PartitionLoadedCollision` (verifier-authenticated BLAKE3 collision disjunct);
 - `AuxOwnedByInd` & `BasisClosed` (pure kernel glued-env structural invariants, proved for `resB.2`
   and preserved across every accepted `checkDeclTrieFinal` step);
-- `PartitionChannelConsistent` (Channel 3 `hintTag` agreement);
 - `PartitionDagClosed` (unidirectional DAG ownership closure + non-basis owned-key disjointness +
   intra-shard assumed dependency completeness);
 - `CrossEnvKernelEvalAgree` (strictly isolated to non-canonical evaluation fallbacks — ZERO
@@ -13697,26 +13696,6 @@ def DeclNonBasisFreshIn (env : Env .anon) : Declaration .anon → Prop
   | .indDecl block _ => basisPinHit block = none → ∀ ci ∈ block, env.find? ci.name = none
   | .basisDecl _ | .quotDecl _ _ => True
 
-/-- Non-hashed channel consistency (Channel 3 `hintTag`) on every wire address
-loaded by both `st₁` and `st₂`. -/
-def LoadedChannelsAgree (st₁ st₂ : LoadedEnv) : Prop :=
-  ∀ addr lc₁ lc₂,
-    constTrieLookup st₁.consts addr = some lc₁ →
-    constTrieLookup st₂.consts addr = some lc₂ →
-    lc₁.hintTag = lc₂.hintTag
-
-/-- Partition-wide Channel-3 (`hintTag`) consistency on shared wire addresses
-(Channels 0/1/2/4/6 are content-addressed and unified by `¬ PartitionLoadedCollision`). -/
-def PartitionChannelConsistent (pBind : VerifyParams) (b : Address)
-    (shards : List ShardLeafInput) : Prop :=
-  ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
-    (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
-    BindingLeafWitness pBind b rtB stB dsB evB preB resB →
-    List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
-    (∀ ex ∈ execs, LoadedChannelsAgree stB ex.1) ∧
-    (∀ ex₁ ∈ execs, ∀ ex₂ ∈ execs, LoadedChannelsAgree ex₁.1 ex₂.1)
-
 /-- Concrete, non-circular topological DAG closure at shard index `i` over `(stB, envB, execs)`
 (ZERO mention of any glued environment `X`, `CoherentAssumed`, `CoherentAdded`, `DeclsMove1Covered`,
 `StepsMove1Covered`, `ShardMove1Step`, `PartitionMove1DAG`, `AssumedBatchCoherentMove1`, or
@@ -13968,7 +13947,7 @@ every non-basis assumed step `(addr, acc, cis)` in a compositional shard is eith
 earlier owner `(stOwn, envOwn)` in `OwnerLeafBefore` loaded `addr` (with consistent blob
 environment) and verified it via F42 `checkOwnedPreSlotsAt` (when `c.binders ≠ []`) or
 `preAnnotated = true` with `hasLetFO = false`.
-Under `VerifiedPartition` + `¬ PartitionLoadedCollision` + `PartitionChannelConsistent`, this
+Under `VerifiedPartition` + `¬ PartitionLoadedCollision`, this
 constructively DISCHARGES `CrossEnvKernelEvalAgree` in full! -/
 def PartitionCanonicalPreAnnot (pBind : VerifyParams) (b : Address)
     (shards : List ShardLeafInput) : Prop :=
@@ -14022,18 +14001,17 @@ def PartitionCanonicalPreAnnot (pBind : VerifyParams) (b : Address)
                 some (.defnInfo ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, tyPre⟩
                   valPre (hintOfTag lcOwn.hintTag))))
 
-/-- **Constructive F42 + BLAKE3 + Channel-Consistency Discharge of `CrossEnvKernelEvalAgree`**:
-on any canonical pre-annotated partition with no loaded BLAKE3 collision and consistent Channel 3,
-`CrossEnvKernelEvalAgree` is PROVED constructively (ZERO evaluation oracle)! -/
+/-- **Constructive F42 + BLAKE3 Discharge of `CrossEnvKernelEvalAgree`**:
+on any canonical pre-annotated partition with no loaded BLAKE3 collision,
+`CrossEnvKernelEvalAgree` is PROVED constructively (ZERO evaluation oracle and ZERO
+non-hashed channel-consistency hypotheses — `ConstCoherent` is hint-blind via `k1b_defn_hint_coherent`)! -/
 theorem crossEnvKernelEvalAgree_of_canonical
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
-    (hChan : PartitionChannelConsistent pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     CrossEnvKernelEvalAgree pBind b shards := by
   intro rtB stB dsB evB preB resB execs hBindW hF2
-  obtain ⟨hChanB, hChanS⟩ := hChan rtB stB dsB evB preB resB execs hBindW hF2
   obtain ⟨hLen, hGet⟩ := forall₂_getElem hF2
   have hAuthB : ConstTrieAuthBoth pBind.index stB.consts := bindingLeafWitness_constTrieAuthBoth hBindW
   dsimp only [CrossEnvKernelEvalAgreeExec]
@@ -14053,27 +14031,23 @@ theorem crossEnvKernelEvalAgree_of_canonical
       List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, hSiMem, rfl⟩)
     have hOkI : ParamsByteListOk (shards[i.1]'hiS).params :=
       (hPart.shardsValid _ hSiMem).1
-    have hOwnAuthAndChan :
-        (∃ pOwn, pOwn ∈ pBind :: shards.map (·.params) ∧ ParamsByteListOk pOwn ∧
-          ConstTrieAuthBoth pOwn.index stOwn.consts) ∧
-        LoadedChannelsAgree stOwn (execs[i.1]'i.2).1 := by
+    have hOwnAuth :
+        ∃ pOwn, pOwn ∈ pBind :: shards.map (·.params) ∧ ParamsByteListOk pOwn ∧
+          ConstTrieAuthBoth pOwn.index stOwn.consts := by
       rcases hOwnBef with ⟨rfl, rfl⟩ | ⟨j, hj, _, rfl, rfl⟩
-      · exact ⟨⟨pBind, List.mem_cons_self, hPart.bindOk, hAuthB⟩,
-               hChanB _ (List.getElem_mem i.2)⟩
+      · exact ⟨pBind, List.mem_cons_self, hPart.bindOk, hAuthB⟩
       · have hjS : j < shards.length := hLen.symm ▸ hj
         have hPrepJ := hGet j hjS hj
         have hSjMem : shards[j]'hjS ∈ shards := List.getElem_mem hjS
-        exact ⟨⟨(shards[j]'hjS).params,
-                List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, hSjMem, rfl⟩),
-                (hPart.shardsValid _ hSjMem).1,
-                hPrepJ.2.1⟩,
-               hChanS _ (List.getElem_mem hj) _ (List.getElem_mem i.2)⟩
-    obtain ⟨⟨pOwn, hpOwnMem, hOkOwn, hAuthOwn⟩, hChOwnI⟩ := hOwnAuthAndChan
+        exact ⟨(shards[j]'hjS).params,
+          List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, hSjMem, rfl⟩),
+          (hPart.shardsValid _ hSjMem).1,
+          hPrepJ.2.1⟩
+    obtain ⟨pOwn, hpOwnMem, hOkOwn, hAuthOwn⟩ := hOwnAuth
     have hCEq : lc.c = lcOwn.c :=
       constTrieLookup_c_eq_of_noCollision hNoCol hPiMem hpOwnMem hOkI hOkOwn
         hPrepI.2.1 hAuthOwn hlk hlkOwn
         (fun d hd => by rw [hInfo] at hd; cases hd; exact hKind) hNotTOOwn
-    have hHintEq : lcOwn.hintTag = lc.hintTag := hChOwnI addr lcOwn lc hlkOwn hlk
     have hCisEq : cis =
         [.defnInfo ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, zetaElimIfHasLet tyPre⟩
           (zetaElimIfHasLet valPre) (hintOfTag lc.hintTag)] := by
@@ -14155,15 +14129,15 @@ theorem crossEnvKernelEvalAgree_of_canonical
         | mk nm lp ty =>
           simp only at hCvN hCvL hTyEq
           rw [hCvN, hCvL, hTyEq]
-      rw [hCvEq, hValEq, hHintEq]
-      exact ConstCoherent.refl _
+      rw [hCvEq, hValEq]
+      exact k1b_defn_hint_coherent _ _ _ _
     · have hZT : zetaElimIfHasLet tyPre = tyPre := by unfold zetaElimIfHasLet; rw [hNoLetT]
       have hZV : zetaElimIfHasLet valPre = valPre := by unfold zetaElimIfHasLet; rw [hNoLetV]
       refine ⟨stOwn, envOwn,
         .defnInfo ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, tyPre⟩ valPre (hintOfTag lcOwn.hintTag),
         hOwnBef, hEnvFind, ?_⟩
-      rw [hZT, hZV, hHintEq]
-      exact ConstCoherent.refl _
+      rw [hZT, hZV]
+      exact k1b_defn_hint_coherent _ _ _ _
 
 /-! ### 8.6.4 Inductive Constructive Discharge of `PartitionMove1DAG` & `PartitionMove1Closed` -/
 
@@ -15442,18 +15416,17 @@ theorem partitionMove1Closed_of_verifiedPartition
 /-- **Zero-`CrossEnvKernelEvalAgree` Canonical Pre-Annotated Discharge of `PartitionMove1Closed`
 (`partitionMove1Closed_of_verifiedPartition_canonical`)**:
 DERIVES `PartitionMove1Closed pBind b shards` directly from `VerifiedPartition` +
-`¬ PartitionLoadedCollision` + `PartitionChannelConsistent` + `PartitionDagClosed` +
-`PartitionCanonicalPreAnnot`, discharging `CrossEnvKernelEvalAgree` constructively via F42! -/
+`¬ PartitionLoadedCollision` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot`,
+discharging `CrossEnvKernelEvalAgree` constructively via F42! -/
 theorem partitionMove1Closed_of_verifiedPartition_canonical
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
-    (hChan : PartitionChannelConsistent pBind b shards)
     (hDag : PartitionDagClosed pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     PartitionMove1Closed pBind b shards :=
   partitionMove1Closed_of_verifiedPartition hDag
-    (crossEnvKernelEvalAgree_of_canonical hPart hNoCol hChan hCanon)
+    (crossEnvKernelEvalAgree_of_canonical hPart hNoCol hCanon)
 
 /-! ### 8.6.5 Discharged Move 1 Headline Theorems (ZERO `PartitionMove1Closed` / `PartitionOrderedCoherent`!) -/
 
@@ -15640,13 +15613,12 @@ theorem gluePartition_move1_VSet_of_verifiedPartition
 /-- **Canonical Pre-Annotated `VSet.{u}` `no-False` Headline Theorem (`gluePartition_move1_VSet_canonical`)**:
 ZERO `PartitionMove1Closed`, ZERO `PartitionOrderedCoherent`, ZERO `CrossEnvKernelEvalAgree`,
 and ZERO `[SetTheory V]`! Discharges the entire Move 1 gluing theorem from `VerifiedPartition` +
-`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot` (with explicit
+`PartitionDagClosed` + `PartitionCanonicalPreAnnot` (with explicit
 `PartitionLoadedCollision` disjunct)! -/
 theorem gluePartition_move1_VSet_canonical
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
-    (hChan : PartitionChannelConsistent pBind b shards)
     (hDag : PartitionDagClosed pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     PartitionLoadedCollision pBind bindRef b shards ∨
@@ -15689,7 +15661,7 @@ theorem gluePartition_move1_VSet_canonical
                   cv.type ≠ .const falseName [])) := by
   by_cases hCol : PartitionLoadedCollision pBind bindRef b shards
   · exact Or.inl hCol
-  · have hClosed := partitionMove1Closed_of_verifiedPartition_canonical hPart hCol hChan hDag hCanon
+  · have hClosed := partitionMove1Closed_of_verifiedPartition_canonical hPart hCol hDag hCanon
     rcases gluePartition_move1_VSet_no_False hΩ hPart hClosed with hActCol | hRest
     · exact Or.inl (actuallyHashedCollision_imp_partitionLoadedCollision hActCol)
     · exact Or.inr hRest

@@ -1,4 +1,5 @@
 import IxCCAiur.IxVM.VerifySemantics
+import IxCCAiur.IxVM.Fidelity
 import IxCCAiur.IxVM.AxiomsTreeSemantics
 import IxCCAiur.IxVMCertChain
 import IxCK.Kernel.SetTheory.FiniteChain
@@ -2700,5 +2701,73 @@ theorem ixvmC_alias_checkEnv_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
 /-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_partition_glued_sound_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_partition_glued_sound_VSet
+
+/-! ## Section 3: Concrete `VSet.{u}` Single-Leaf Content-Fidelity Corollaries (`IxCCAiur.IxVM.Fidelity`) -/
+
+/-- Concrete `VSet.{u}` self-contained single-leaf advice-free content-fidelity & `no-False`
+corollary (re-exported cleanly alongside `ConsistencyCorollary`'s existing `VSet.{u}` suite). -/
+theorem verify_leaf_fidelity_VSet
+    (hΩ : VSet.OmegaUniverses.{u})
+    {p : VerifyParams} {d : DigestWords} {r : ConditionalSound.LeafRunSpec}
+    (hver : IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1)
+    (hRun : Fidelity.leafRun? p.index d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = some r)
+    (hNoAsmSteps : ∀ cis, ClaimVerify.InterleavedStep.assumed cis ∉ r.steps)
+    (hPrim : r.fin.prim = PrimEnable.none) :
+    letI := VSet.setTheoryOfOmegaUniverses hΩ
+    IxCCAiur.IxVM.blake3PureWords p.claim = d ∧
+    (∀ k, Ix.Kernel.finalFind? r.fin.trie k = r.env.find? k) ∧
+    (∀ a ∈ r.seeds, Fidelity.LeafSeedStored r a) ∧
+    Fidelity.OwnedPublicFidelity r ∧
+    EnvModelT VSet.{u} .verified r.env ∧
+    Nonempty (Ix.Kernel.Model VSet.{u} r.env) ∧
+    (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const falseName [] → False) ∧
+    (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const emptyName [] → False) := by
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hHash, hFind, hSeeds, hFid, _, hMT, hM, ⟨hNF, hNE⟩, _, _, _, _, _⟩ :=
+    Fidelity.verify_leaf_fidelity_selfContained_VSet hΩ hver hRun hNoAsmSteps hPrim
+  exact ⟨hHash, hFind, hSeeds, hFid, hMT, hM, hNF, hNE⟩
+
+/-- Compiled-circuit `IxVMKernelConclusion` concrete `VSet.{u}` advice-free content-fidelity &
+`no-False` corollary: upgrades any compiled-circuit `IxVMKernelConclusion` on a self-contained
+kernel claim to full `OwnedPublicFidelity`, `VSet.{u}` model soundness, consistency, and
+`no-False` / `no-Empty` / `no-alias-False` (for arbitrary retired `p.advice`). -/
+theorem ixvmC_conclusion_fidelity_VSet
+    (hΩ : VSet.OmegaUniverses.{u})
+    {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d : DigestWords}
+    {r : ConditionalSound.LeafRunSpec}
+    (hConc : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d)
+    (hRun : Fidelity.leafRun? (toPureVerifyParams p).index
+      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = some r)
+    (hNoAsmSteps : ∀ cis, ClaimVerify.InterleavedStep.assumed cis ∉ r.steps)
+    (hPrim : r.fin.prim = PrimEnable.none) :
+    letI := VSet.setTheoryOfOmegaUniverses hΩ
+    IxCCAiur.IxVM.blake3PureWords (toPureVerifyParams p).claim = d ∧
+    (∀ k, Ix.Kernel.finalFind? r.fin.trie k = r.env.find? k) ∧
+    (∀ a ∈ r.seeds, Fidelity.LeafSeedStored r a) ∧
+    Fidelity.OwnedPublicFidelity r ∧
+    EnvModelT VSet.{u} .verified r.env ∧
+    Nonempty (Ix.Kernel.Model VSet.{u} r.env) ∧
+    (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const falseName [] → False) ∧
+    (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const emptyName [] → False) ∧
+    (∀ pName cvP hint ciT,
+      r.env.find? pName = some (.defnInfo cvP (.const falseName []) hint) →
+      cvP.levelParams = [] →
+      ciT ∈ r.env.consts →
+      ciT.toConstantVal.type = .const pName [] → False) := by
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  have hver := hConc.2.2.2.2.1
+  obtain ⟨hHash, hFind, hSeeds, hFid, _, hMT, hM, _, _, _, _, _, _⟩ :=
+    Fidelity.verify_leaf_fidelity_selfContained_VSet hΩ hver hRun hNoAsmSteps hPrim
+  obtain ⟨hNF, hNE, hNA⟩ :=
+    Fidelity.verify_leaf_fidelity_no_False_VSet hΩ hver hRun hNoAsmSteps hPrim
+  exact ⟨hHash, hFind, hSeeds, hFid, hMT, hM, hNF, hNE, hNA⟩
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.verify_leaf_fidelity_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_leaf_fidelity_VSet
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_fidelity_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_conclusion_fidelity_VSet
 
 end IxCCAiur.IxVM.ConsistencyCorollary

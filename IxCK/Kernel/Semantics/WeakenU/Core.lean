@@ -30,9 +30,10 @@ open Ix.Kernel (Mode Env Expr Key Level ConstantInfo ConstantVal IndCaps EnvExt 
 
 /-- An environment-extension relation along which uniform block records transport. -/
 structure EnvRelU (R : Env md → Env md → Prop) : Prop where
-  /-- Every stored non-theorem, non-projection-table constant is stored verbatim. -/
+  /-- Every stored non-theorem, non-definition, non-projection-table constant is stored verbatim. -/
   find : ∀ {E XE : Env md} {k : Key md} {c : ConstantInfo md}, R E XE →
     E.find? k = some c → (∀ cv v, c ≠ .thmInfo cv v) → (∀ t, c ≠ .projInfo t) →
+    (∀ cv v h, c ≠ .defnInfo cv v h) →
     XE.find? k = some c
   /-- Stored keys stay stored. -/
   isSome : ∀ {E XE : Env md} {k : Key md}, R E XE →
@@ -76,18 +77,18 @@ theorem find?_eq_none_of (hR : EnvRelU R) {E XE : Env md} (hx : R E XE) {k : Key
 theorem find_indInfo (hR : EnvRelU R) {E XE : Env md} (hx : R E XE) {k : Key md}
     {cv : ConstantVal md} {caps : IndCaps md} (h : E.find? k = some (.indInfo cv caps)) :
     XE.find? k = some (.indInfo cv caps) :=
-  hR.find hx h (fun _ _ hh => nomatch hh) (fun _ hh => nomatch hh)
+  hR.find hx h (fun _ _ hh => nomatch hh) (fun _ hh => nomatch hh) (fun _ _ _ hh => nomatch hh)
 
 theorem find_ctorInfo (hR : EnvRelU R) {E XE : Env md} (hx : R E XE) {k : Key md}
     {cv : ConstantVal md} {nP nF : Nat} (h : E.find? k = some (.ctorInfo cv nP nF)) :
     XE.find? k = some (.ctorInfo cv nP nF) :=
-  hR.find hx h (fun _ _ hh => nomatch hh) (fun _ hh => nomatch hh)
+  hR.find hx h (fun _ _ hh => nomatch hh) (fun _ hh => nomatch hh) (fun _ _ _ hh => nomatch hh)
 
 theorem find_recInfo (hR : EnvRelU R) {E XE : Env md} (hx : R E XE) {k : Key md}
     {cv : ConstantVal md} {mI rP : Nat} {rules : List (Ix.Kernel.RecRule md)}
     (h : E.find? k = some (.recInfo cv mI rP rules)) :
     XE.find? k = some (.recInfo cv mI rP rules) :=
-  hR.find hx h (fun _ _ hh => nomatch hh) (fun _ hh => nomatch hh)
+  hR.find hx h (fun _ _ hh => nomatch hh) (fun _ hh => nomatch hh) (fun _ _ _ hh => nomatch hh)
 
 /-- Resolution transports along `R`. -/
 theorem constsResolve (hR : EnvRelU R) {E XE : Env md} (hx : R E XE) {e : Expr md}
@@ -150,7 +151,7 @@ end EnvRelU
 
 /-- Plain weakening: `EnvExt` is an extension relation for uniform blocks. -/
 theorem envRelU_envExt : EnvRelU (EnvExt (md := md)) where
-  find := fun hx h _ _ => hx.find h
+  find := fun hx h _ _ _ => hx.find h
   isSome := fun hx h => by
     obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp h
     rw [hx.find hc]; rfl

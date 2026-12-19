@@ -534,10 +534,12 @@ theorem ProjTable.canonNonPropGuards_eq_fields {tbl₁ tbl₂ : ProjTable md}
       (by rw [h]; exact (tbl₂.canonNonPropGuards_fireSem i us).symm)
 
 /-- Canonicalize a `ConstantInfo` for partition coherence: erase stored theorem values
-(`.thmInfo cv _ ↦ .thmInfo cv (.bvar 0)`) and erase semantically vacuous `guards` lists
+(`.thmInfo cv _ ↦ .thmInfo cv (.bvar 0)`), erase non-semantic definition reducibility hints
+(`.defnInfo cv v _ ↦ .defnInfo cv v .opaque`), and erase semantically vacuous `guards` lists
 on non-`Prop` projection tables (`ProjTable.canonNonPropGuards`). -/
 def ConstantInfo.canonCoherent : ConstantInfo md → ConstantInfo md
   | .thmInfo cv _ => .thmInfo cv (.bvar 0)
+  | .defnInfo cv v _ => .defnInfo cv v .opaque
   | .projInfo tbl => .projInfo tbl.canonNonPropGuards
   | c => c
 
@@ -571,10 +573,11 @@ def ConstantInfo.canonCoherent : ConstantInfo md → ConstantInfo md
     c.canonCoherent.eraseThmVal = c.canonCoherent := by
   cases c <;> rfl
 
-/-- Whether `c` is a theorem or a projection table (the two constant kinds normalized by
-`ConstantInfo.canonCoherent`). -/
+/-- Whether `c` is a theorem, definition, or projection table (the three constant kinds
+normalized by `ConstantInfo.canonCoherent`). -/
 def ConstantInfo.isThmOrProj : ConstantInfo md → Bool
   | .thmInfo _ _ => true
+  | .defnInfo _ _ _ => true
   | .projInfo _ => true
   | _ => false
 
@@ -587,11 +590,15 @@ theorem ConstantInfo.canonCoherent_eq_nonThmProj_iff {c c' : ConstantInfo md}
   cases c with
   | thmInfo _ _ =>
     cases c' with
-    | thmInfo _ _ | projInfo _ => exact nomatch hnt
+    | thmInfo _ _ | defnInfo _ _ _ | projInfo _ => exact nomatch hnt
+    | _ => exact ⟨(fun h => nomatch h), (fun h => nomatch h)⟩
+  | defnInfo _ _ _ =>
+    cases c' with
+    | thmInfo _ _ | defnInfo _ _ _ | projInfo _ => exact nomatch hnt
     | _ => exact ⟨(fun h => nomatch h), (fun h => nomatch h)⟩
   | projInfo _ =>
     cases c' with
-    | thmInfo _ _ | projInfo _ => exact nomatch hnt
+    | thmInfo _ _ | defnInfo _ _ _ | projInfo _ => exact nomatch hnt
     | _ => exact ⟨(fun h => nomatch h), (fun h => nomatch h)⟩
   | _ => exact Iff.rfl
 
@@ -609,6 +616,16 @@ theorem ConstantInfo.canonCoherent_eq_thmInfo_iff {c : ConstantInfo md}
     · rintro ⟨rfl, _, h⟩; cases h; rfl
   | _ => exact ⟨(fun h => nomatch h), (fun ⟨_, _, h⟩ => nomatch h)⟩
 
+theorem ConstantInfo.canonCoherent_eq_defnInfo_iff {c : ConstantInfo md}
+    {cv : ConstantVal md} {v : Expr md} {h : ReducibilityHint} :
+    c.canonCoherent = .defnInfo cv v h ↔ h = .opaque ∧ ∃ h₀, c = .defnInfo cv v h₀ := by
+  cases c with
+  | defnInfo cv₀ v₀ h₀ =>
+    constructor
+    · intro heq; cases heq; exact ⟨rfl, h₀, rfl⟩
+    · rintro ⟨rfl, _, heq⟩; cases heq; rfl
+  | _ => exact ⟨(fun heq => nomatch heq), (fun ⟨_, _, heq⟩ => nomatch heq)⟩
+
 theorem ConstantInfo.canonCoherent_eq_projInfo_iff {c : ConstantInfo md}
     {tbl' : ProjTable md} :
     c.canonCoherent = .projInfo tbl' ↔ ∃ tbl, c = .projInfo tbl ∧ tbl.canonNonPropGuards = tbl' := by
@@ -622,6 +639,7 @@ theorem ConstantInfo.canonCoherent_eq_projInfo_iff {c : ConstantInfo md}
 theorem ConstantInfo.canonCoherent_eq_iff {c₁ c₂ : ConstantInfo md} :
     c₁.canonCoherent = c₂.canonCoherent ↔
       (∃ cv v₁ v₂, c₁ = .thmInfo cv v₁ ∧ c₂ = .thmInfo cv v₂) ∨
+      (∃ cv v h₁ h₂, c₁ = .defnInfo cv v h₁ ∧ c₂ = .defnInfo cv v h₂) ∨
       (∃ tbl₁ tbl₂, c₁ = .projInfo tbl₁ ∧ c₂ = .projInfo tbl₂ ∧
         tbl₁.canonNonPropGuards = tbl₂.canonNonPropGuards) ∨
       c₁ = c₂ := by
@@ -634,14 +652,37 @@ theorem ConstantInfo.canonCoherent_eq_iff {c₁ c₂ : ConstantInfo md} :
         have hcv : cv₁ = cv₂ := congrArg ConstantInfo.toConstantVal h
         subst hcv
         exact Or.inl ⟨cv₁, v₁, v₂, rfl, rfl⟩
-      · rintro (⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, _, _⟩ | h)
+      · rintro (⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · cases h1; cases h2; rfl
+        · exact nomatch h1
+        · exact nomatch h1
+        · cases h; rfl
+    | _ =>
+      constructor
+      · intro h; exact nomatch h
+      · rintro (⟨_, _, _, _, h2⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · exact nomatch h2
+        · exact nomatch h1
+        · exact nomatch h1
+        · exact nomatch h
+  | defnInfo cv₁ v₁ h₁ =>
+    cases c₂ with
+    | defnInfo cv₂ v₂ h₂ =>
+      constructor
+      · intro h
+        have hEq := ConstantInfo.defnInfo.inj h
+        rcases hEq with ⟨rfl, rfl, _⟩
+        exact Or.inr (Or.inl ⟨cv₁, v₁, h₁, h₂, rfl, rfl⟩)
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · exact nomatch h1
         · cases h1; cases h2; rfl
         · exact nomatch h1
         · cases h; rfl
     | _ =>
       constructor
       · intro h; exact nomatch h
-      · rintro (⟨_, _, _, _, h2⟩ | ⟨_, _, h1, _, _⟩ | h)
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, _, h2⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · exact nomatch h1
         · exact nomatch h2
         · exact nomatch h1
         · exact nomatch h
@@ -650,15 +691,17 @@ theorem ConstantInfo.canonCoherent_eq_iff {c₁ c₂ : ConstantInfo md} :
     | projInfo tbl₂ =>
       constructor
       · intro h
-        exact Or.inr (Or.inl ⟨tbl₁, tbl₂, rfl, rfl, ConstantInfo.projInfo.inj h⟩)
-      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, h1, h2, hcg⟩ | h)
+        exact Or.inr (Or.inr (Or.inl ⟨tbl₁, tbl₂, rfl, rfl, ConstantInfo.projInfo.inj h⟩))
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, h2, hcg⟩ | h)
+        · exact nomatch h1
         · exact nomatch h1
         · cases h1; cases h2; exact congrArg ConstantInfo.projInfo hcg
         · cases h; rfl
     | _ =>
       constructor
       · intro h; exact nomatch h
-      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, h2, _⟩ | h)
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, _, h2, _⟩ | h)
+        · exact nomatch h1
         · exact nomatch h1
         · exact nomatch h2
         · exact nomatch h
@@ -667,21 +710,32 @@ theorem ConstantInfo.canonCoherent_eq_iff {c₁ c₂ : ConstantInfo md} :
     | thmInfo _ _ =>
       constructor
       · intro h; exact nomatch h
-      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · exact nomatch h1
+        · exact nomatch h1
+        · exact nomatch h1
+        · exact nomatch h
+    | defnInfo _ _ _ =>
+      constructor
+      · intro h; exact nomatch h
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · exact nomatch h1
         · exact nomatch h1
         · exact nomatch h1
         · exact nomatch h
     | projInfo _ =>
       constructor
       · intro h; exact nomatch h
-      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · exact nomatch h1
         · exact nomatch h1
         · exact nomatch h1
         · exact nomatch h
     | _ =>
       constructor
-      · intro h; exact Or.inr (Or.inr h)
-      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+      · intro h; exact Or.inr (Or.inr (Or.inr h))
+      · rintro (⟨_, _, _, h1, _⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, h1, _, _⟩ | h)
+        · exact nomatch h1
         · exact nomatch h1
         · exact nomatch h1
         · exact h
@@ -759,6 +813,18 @@ theorem Env.find?_canonCoherent_nonThmProj_mpr {env : Env md} {k : Key md} {c : 
     (hf : env.find? k = some c) (hnt : c.isThmOrProj = false) :
     env.canonCoherent.find? k = some c :=
   (Env.find?_canonCoherent_nonThmProj_iff hnt).mpr hf
+
+theorem Env.find?_canonCoherent_defnInfo_iff {env : Env md} {k : Key md}
+    {cv : ConstantVal md} {v : Expr md} {h : ReducibilityHint} :
+    env.canonCoherent.find? k = some (.defnInfo cv v h) ↔
+      h = .opaque ∧ ∃ h₀, env.find? k = some (.defnInfo cv v h₀) := by
+  rw [Env.find?_canonCoherent, Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨c₀, hc₀, heq⟩
+    obtain ⟨rfl, h₀, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp heq
+    exact ⟨rfl, h₀, hc₀⟩
+  · rintro ⟨rfl, h₀, hc₀⟩
+    exact ⟨.defnInfo cv v h₀, hc₀, rfl⟩
 
 theorem Expr.constsResolve_canonCoherent (env : Env md) :
     ∀ e : Expr md, e.constsResolve env.canonCoherent = e.constsResolve env
@@ -862,6 +928,7 @@ theorem find?_nonThmProj_mpr {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ en
 theorem find_cases {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂) (k : Key md) :
     (env₁.find? k = none ∧ env₂.find? k = none) ∨
     (∃ cv v₁ v₂, env₁.find? k = some (.thmInfo cv v₁) ∧ env₂.find? k = some (.thmInfo cv v₂)) ∨
+    (∃ cv v h₁ h₂, env₁.find? k = some (.defnInfo cv v h₁) ∧ env₂.find? k = some (.defnInfo cv v h₂)) ∨
     (∃ tbl₁ tbl₂, env₁.find? k = some (.projInfo tbl₁) ∧ env₂.find? k = some (.projInfo tbl₂) ∧
       tbl₁.canonNonPropGuards = tbl₂.canonNonPropGuards) ∨
     (∃ c, env₁.find? k = some c ∧ env₂.find? k = some c) := by
@@ -880,10 +947,11 @@ theorem find_cases {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂) (k :
       rw [h2] at hk
       simp only [Option.map_some, Option.some.injEq] at hk
       rcases ConstantInfo.canonCoherent_eq_iff.mp hk with
-        ⟨cv, v₁, v₂, rfl, rfl⟩ | ⟨t1, t2, rfl, rfl, hcg⟩ | rfl
+        ⟨cv, v₁, v₂, rfl, rfl⟩ | ⟨cv, v, h₁, h₂, rfl, rfl⟩ | ⟨t1, t2, rfl, rfl, hcg⟩ | rfl
       · exact Or.inr (Or.inl ⟨cv, v₁, v₂, rfl, rfl⟩)
-      · exact Or.inr (Or.inr (Or.inl ⟨t1, t2, rfl, rfl, hcg⟩))
-      · exact Or.inr (Or.inr (Or.inr ⟨c₁, rfl, rfl⟩))
+      · exact Or.inr (Or.inr (Or.inl ⟨cv, v, h₁, h₂, rfl, rfl⟩))
+      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨t1, t2, rfl, rfl, hcg⟩)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨c₁, rfl, rfl⟩)))
 
 theorem constsResolve_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂) (e : Expr md) :
     e.constsResolve env₁ = e.constsResolve env₂ := by
@@ -905,8 +973,10 @@ theorem constsResolve_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂
 theorem findCV?_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂) (k : Key md) :
     env₁.findCV? k = env₂.findCV? k := by
   unfold Env.findCV?
-  rcases h.find_cases k with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨t1, t2, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
+  rcases h.find_cases k with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨t1, t2, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
   · rw [h1, h2]
+  · rw [h1, h2]; rfl
   · rw [h1, h2]; rfl
   · rw [h1, h2]
     obtain ⟨hsn, hlps, _⟩ := ProjTable.canonNonPropGuards_eq_fields hcg
@@ -928,7 +998,8 @@ theorem findProj?_coh {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂)
   rw [Env.findProj?_eraseThmVals] at hp ⊢
   unfold Env.findProj? at hp ⊢
   rcases h.find_cases (projTableName sn) with
-    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨t1, t2, h1, h2, hcg⟩ | ⟨c, h1, h2⟩
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨t1, t2, h1, h2, hcg⟩ | ⟨c, h1, h2⟩
+  · rw [h1] at hp; exact nomatch hp
   · rw [h1] at hp; exact nomatch hp
   · rw [h1] at hp; exact nomatch hp
   · rw [h1] at hp; rw [h2]; dsimp only at hp ⊢
@@ -991,7 +1062,8 @@ theorem unfoldDefinition_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env
   cases e.getAppFn with
   | const n _ =>
     dsimp only
-    rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    rcases h.find_cases n with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
       simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some,
         ConstantInfo.eraseThmVal]
   | _ => rfl
@@ -1001,13 +1073,16 @@ theorem natLitSupported_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env�
   unfold natLitSupported
   congr 1
   · congr 1
-    · rcases h.find_cases natName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    · rcases h.find_cases natName with
+        ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
         simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some, ConstantInfo.eraseThmVal] <;>
         rfl
-    · rcases h.find_cases natZeroName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    · rcases h.find_cases natZeroName with
+        ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
         simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some, ConstantInfo.eraseThmVal] <;>
         rfl
-  · rcases h.find_cases natSuccName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+  · rcases h.find_cases natSuccName with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
       simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some, ConstantInfo.eraseThmVal] <;>
       rfl
 
@@ -1017,9 +1092,12 @@ theorem strLitSupported_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env�
       (∀ c₁ c₂, c₁.toConstantVal = c₂.toConstantVal → p (some c₁) = p (some c₂)) →
       p (env₁.eraseThmVals.find? k) = p (env₂.eraseThmVals.find? k) := by
     intro p k hp
-    rcases h.find_cases k with ⟨h1, h2⟩ | ⟨cv, v₁, v₂, h1, h2⟩ | ⟨t1, t2, h1, h2, hcg⟩ | ⟨c, h1, h2⟩
+    rcases h.find_cases k with
+      ⟨h1, h2⟩ | ⟨cv, v₁, v₂, h1, h2⟩ | ⟨cv, v, h₁, h₂, h1, h2⟩ | ⟨t1, t2, h1, h2, hcg⟩ | ⟨c, h1, h2⟩
     · simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none]
     · simp only [Env.find?_eraseThmVals, h1, h2, Option.map_some, ConstantInfo.eraseThmVal]
+    · simp only [Env.find?_eraseThmVals, h1, h2, Option.map_some, ConstantInfo.eraseThmVal]
+      exact hp (.defnInfo cv v h₁) (.defnInfo cv v h₂) rfl
     · simp only [Env.find?_eraseThmVals, h1, h2, Option.map_some, ConstantInfo.eraseThmVal]
       have hcc : (ConstantInfo.projInfo t1).canonCoherent = (ConstantInfo.projInfo t2).canonCoherent :=
         congrArg ConstantInfo.projInfo hcg
@@ -1039,13 +1117,15 @@ theorem strLitSupported_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env�
 theorem natOpStored_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂) (c : Key md) :
     natOpStored env₁.eraseThmVals c = natOpStored env₂.eraseThmVals c := by
   unfold natOpStored
-  rcases h.find_cases c with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+  rcases h.find_cases c with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
     simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some, ConstantInfo.eraseThmVal]
 
 theorem natAddTyOk_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂) :
     Rules.natAddTyOk (env₁.eraseThmVals.find? natAddName) =
       Rules.natAddTyOk (env₂.eraseThmVals.find? natAddName) := by
-  rcases h.find_cases natAddName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+  rcases h.find_cases natAddName with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
     simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some,
       ConstantInfo.eraseThmVal, Rules.natAddTyOk]
 
@@ -1056,9 +1136,11 @@ theorem isUnitLikeTy_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ e
     simp only [isUnitLikeTy]
     congr 1
     · congr 1
-      rcases h.find_cases punitName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+      rcases h.find_cases punitName with
+        ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
         simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some, ConstantInfo.eraseThmVal]
-    · rcases h.find_cases punitRecName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    · rcases h.find_cases punitRecName with
+        ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
         simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some, ConstantInfo.eraseThmVal]
   | _ => rfl
 
@@ -1093,7 +1175,8 @@ theorem recSlotsAll_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ en
   unfold recSlotsAll
   apply list_all_eq_of_eq
   intro j _
-  rcases h.find_cases (projFnName T j) with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+  rcases h.find_cases (projFnName T j) with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
     simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some, ConstantInfo.eraseThmVal]
 
 theorem headTypePW_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂)
@@ -1102,9 +1185,11 @@ theorem headTypePW_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env
   cases e with
   | const I us =>
     simp only [headTypePW]
-    rcases h.find_cases I with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    rcases h.find_cases I with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
       simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some,
-        ConstantInfo.eraseThmVal, ConstantInfo.isTowerEntry, ConstantInfo.toConstantVal, ↓reduceIte]
+        ConstantInfo.eraseThmVal, ConstantInfo.isTowerEntry, ConstantInfo.toConstantVal, ↓reduceIte] <;>
+      rfl
   | _ => rfl
 
 theorem typeSortPW_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ env₂) (e : Expr md) :
@@ -1122,7 +1207,8 @@ theorem headProofPW_erase_eq {env₁ env₂ : Env md} (h : EnvCohEquiv env₁ en
     simp only [headProofPW]
     have hts : ∀ ty, typeSortPW env₁.eraseThmVals.find? ty = typeSortPW env₂.eraseThmVals.find? ty :=
       typeSortPW_erase_eq h
-    rcases h.find_cases c with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    rcases h.find_cases c with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
       simp only [Env.find?_eraseThmVals, h1, h2, Option.map_none, Option.map_some,
         ConstantInfo.eraseThmVal, ConstantInfo.isTowerEntry, ConstantInfo.toConstantVal, hts, ↓reduceIte] <;>
       rfl
@@ -1502,6 +1588,14 @@ theorem find_proj_coh {env X : Env md} (hx : EnvExtCoherent env X)
   obtain ⟨tblX, rfl, hcg⟩ := ConstantInfo.canonCoherent_eq_projInfo_iff.mp heq.symm
   exact ⟨tblX, hcX, hcg.symm⟩
 
+theorem find_defnInfo {env X : Env md} (hx : EnvExtCoherent env X)
+    {k : Key md} {cv : ConstantVal md} {v : Expr md} {h : ReducibilityHint}
+    (hf : env.find? k = some (.defnInfo cv v h)) :
+    ∃ hX, X.find? k = some (.defnInfo cv v hX) := by
+  obtain ⟨cX, hcX, heq⟩ := hx.find hf
+  obtain ⟨_, hX, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp heq.symm
+  exact ⟨hX, hcX⟩
+
 end EnvExtCoherent
 
 end CohEquivCore
@@ -1535,19 +1629,24 @@ theorem EnvCohEquiv.natOpGuard_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv en
   · congr 1
     apply list_all_congr_pc
     intro n _
-    rcases heq.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    rcases heq.find_cases n with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
       rw [h1, h2]
   · split
     · congr 1
-      · rcases heq.find_cases boolTrueName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
+      · rcases heq.find_cases boolTrueName with
+          ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
         · rw [h1, h2]
+        · rw [h1, h2]; rfl
         · rw [h1, h2]; rfl
         · rw [h1, h2]
           obtain ⟨_, hlps, _⟩ := ProjTable.canonNonPropGuards_eq_fields hcg
           simp only [ConstantInfo.toConstantVal, hlps]
         · rw [h1, h2]
-      · rcases heq.find_cases boolFalseName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
+      · rcases heq.find_cases boolFalseName with
+          ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
         · rw [h1, h2]
+        · rw [h1, h2]; rfl
         · rw [h1, h2]; rfl
         · rw [h1, h2]
           obtain ⟨_, hlps, _⟩ := ProjTable.canonNonPropGuards_eq_fields hcg
@@ -1560,8 +1659,10 @@ theorem EnvCohEquiv.natOpCod_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv env�
   unfold natOpCod
   split
   · congr 1
-    rcases heq.find_cases boolName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
+    rcases heq.find_cases boolName with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
     · rw [h1, h2]
+    · rw [h1, h2]; rfl
     · rw [h1, h2]; rfl
     · rw [h1, h2]
       obtain ⟨_, hlps, _⟩ := ProjTable.canonNonPropGuards_eq_fields hcg
@@ -1586,9 +1687,11 @@ theorem EnvCohEquiv.natOpTyPinned_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv
 theorem EnvCohEquiv.natOpStoredOk_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv env₁ env₂)
     (n : Key md) : natOpStoredOk env₁ n = natOpStoredOk env₂ n := by
   unfold natOpStoredOk
-  rcases heq.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨c₁, h1, h2⟩
+  rcases heq.find_cases n with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨c₁, h1, h2⟩
   · rw [h1, h2]
   · rw [h1, h2]
+  · rw [h1, h2]; dsimp only; rw [heq.natOpTyPinned_eq]
   · rw [h1, h2]
   · rw [h1, h2]
     cases c₁ with
@@ -1607,15 +1710,19 @@ theorem EnvCohEquiv.divModEnvGuard_eq {env₁ env₂ : Env md} (heq : EnvCohEqui
   rw [hall, heqA]
   congr 1
   · congr 1
-    rcases heq.find_cases boolTrueName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
+    rcases heq.find_cases boolTrueName with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
     · rw [h1, h2]
+    · rw [h1, h2]; rfl
     · rw [h1, h2]; rfl
     · rw [h1, h2]
       obtain ⟨_, hlps, _⟩ := ProjTable.canonNonPropGuards_eq_fields hcg
       simp only [ConstantInfo.toConstantVal, hlps]
     · rw [h1, h2]
-  · rcases heq.find_cases boolFalseName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
+  · rcases heq.find_cases boolFalseName with
+      ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, hcg⟩ | ⟨_, h1, h2⟩
     · rw [h1, h2]
+    · rw [h1, h2]; rfl
     · rw [h1, h2]; rfl
     · rw [h1, h2]
       obtain ⟨_, hlps, _⟩ := ProjTable.canonNonPropGuards_eq_fields hcg
@@ -1647,21 +1754,27 @@ theorem EnvCohEquiv.stdAxiomOk_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv en
       · congr 1
         · rw [Bool.eq_iff_iff, decide_eq_true_eq, decide_eq_true_eq]
           exact ⟨fun h => heq.find?_nonThmProj_mp h rfl, fun h => heq.find?_nonThmProj_mpr h rfl⟩
-        · rcases heq.find_cases iffName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+        · rcases heq.find_cases iffName with
+            ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
             rw [h1, h2]
-      · rcases heq.find_cases iffIntroName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+      · rcases heq.find_cases iffIntroName with
+          ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
           rw [h1, h2]
-    · rcases heq.find_cases iffRecName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+    · rcases heq.find_cases iffRecName with
+        ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
         rw [h1, h2]
   · split
     · congr 1
       congr 1
       · congr 1
-        · rcases heq.find_cases nonemptyName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+        · rcases heq.find_cases nonemptyName with
+            ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
             rw [h1, h2]
-        · rcases heq.find_cases nonemptyIntroName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+        · rcases heq.find_cases nonemptyIntroName with
+            ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
             rw [h1, h2]
-      · rcases heq.find_cases nonemptyRecName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+      · rcases heq.find_cases nonemptyRecName with
+          ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
           rw [h1, h2]
     · rfl
 
@@ -1695,7 +1808,9 @@ theorem EnvCohEquiv.nestedRuleShape_eq {env₁ env₂ envS₁ envS₂ : Env md}
 theorem EnvCohEquiv.recRuleKOf_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv env₁ env₂)
     (ctor : Key md) : recRuleKOf env₁.find? ctor = recRuleKOf env₂.find? ctor := by
   unfold recRuleKOf
-  rcases heq.find_cases ctor with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨c, h1, h2⟩
+  rcases heq.find_cases ctor with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨c, h1, h2⟩
+  · rw [h1, h2]
   · rw [h1, h2]
   · rw [h1, h2]
   · rw [h1, h2]
@@ -1706,7 +1821,8 @@ theorem EnvCohEquiv.recRuleKOf_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv en
       cases (cvj.type.piResult).getAppFn with
       | const T _ =>
         dsimp only
-        rcases heq.find_cases T with ⟨ht1, ht2⟩ | ⟨_, _, _, ht1, ht2⟩ | ⟨_, _, ht1, ht2, _⟩ | ⟨_, ht1, ht2⟩ <;>
+        rcases heq.find_cases T with
+          ⟨ht1, ht2⟩ | ⟨_, _, _, ht1, ht2⟩ | ⟨_, _, _, _, ht1, ht2⟩ | ⟨_, _, ht1, ht2, _⟩ | ⟨_, ht1, ht2⟩ <;>
           rw [ht1, ht2]
       | _ => rfl
     | _ => rfl
@@ -1715,7 +1831,9 @@ theorem EnvCohEquiv.recRuleEtaOf_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv 
     (recName ctor : Key md) :
     recRuleEtaOf env₁.find? recName ctor = recRuleEtaOf env₂.find? recName ctor := by
   unfold recRuleEtaOf
-  rcases heq.find_cases ctor with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨c, h1, h2⟩
+  rcases heq.find_cases ctor with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨c, h1, h2⟩
+  · rw [h1, h2]
   · rw [h1, h2]
   · rw [h1, h2]
   · rw [h1, h2]
@@ -1726,7 +1844,8 @@ theorem EnvCohEquiv.recRuleEtaOf_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv 
       cases (cvj.type.piResult).getAppFn with
       | const T _ =>
         dsimp only
-        rcases heq.find_cases T with ⟨ht1, ht2⟩ | ⟨_, _, _, ht1, ht2⟩ | ⟨_, _, ht1, ht2, _⟩ | ⟨_, ht1, ht2⟩ <;>
+        rcases heq.find_cases T with
+          ⟨ht1, ht2⟩ | ⟨_, _, _, ht1, ht2⟩ | ⟨_, _, _, _, ht1, ht2⟩ | ⟨_, _, ht1, ht2, _⟩ | ⟨_, ht1, ht2⟩ <;>
           rw [ht1, ht2]
       | _ => rfl
     | _ => rfl
@@ -1906,7 +2025,8 @@ theorem EnvCohEquiv.checkNativeTable_eq {env₁ env₂ env₁' : Env md}
 theorem EnvCohEquiv.wrapperArity_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv env₁ env₂)
     (w : Key md) : wrapperArity env₁.find? w = wrapperArity env₂.find? w := by
   unfold wrapperArity
-  rcases heq.find_cases w with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
+  rcases heq.find_cases w with
+    ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, _, _, _, h1, h2⟩ | ⟨_, _, h1, h2, _⟩ | ⟨_, h1, h2⟩ <;>
     rw [h1, h2]
 
 theorem EnvCohEquiv.consumeWrapper_eq {env₁ env₂ : Env md} (heq : EnvCohEquiv env₁ env₂)
@@ -2075,8 +2195,11 @@ theorem MemberValRunJ.congr_cohEquiv_rulesJND {env₁ env₂ : Env md} (heq : En
     (h : MemberValRunJ rulesJND env₁ blockNames cv cvA) :
     MemberValRunJ rulesJND env₂ blockNames cv cvA := by
   obtain ⟨type', hcv, heqA, hsuf, cvm, mval, hint, hfm, hlps, hty⟩ := h
-  exact ⟨type', hcv.congr_cohEquiv_rulesJND heq, heqA, hsuf, cvm, mval, hint,
-    heq.find?_nonThmProj_mp hfm rfl, hlps, hty⟩
+  have hcanon : env₂.canonCoherent.find? (auxKey cvA.name .model) =
+      some (.defnInfo cvm mval .opaque) := by
+    rw [Env.find?_canonCoherent, ← heq (auxKey cvA.name .model), hfm]; rfl
+  obtain ⟨_, hint₂, hfm₂⟩ := Env.find?_canonCoherent_defnInfo_iff.mp hcanon
+  exact ⟨type', hcv.congr_cohEquiv_rulesJND heq, heqA, hsuf, cvm, mval, hint₂, hfm₂, hlps, hty⟩
 
 theorem IndMembersRunJ.congr_cohEquiv_rulesJND {blockNames : List (Key md)} {caps : IndCaps md} :
     ∀ {cs : List (ConstantInfo md)} {env₁ env₁' env₂ : Env md},
@@ -2365,7 +2488,11 @@ theorem TwinRuleJ.congr_cohEquiv_rulesJND {env₁ env₂ envS₁ envS₂ : Env m
   · exact Or.inr (Or.inr (TwinRuleMatch.of_cohEquiv h₁ hC))
 
 theorem DeclRecTwinRunJ.congr_cohEquiv_rulesJND {env₁ env₁' env₂ : Env md}
-    (heq : EnvCohEquiv env₁ env₂) {block : List (ConstantInfo md)}
+    (heq : EnvCohEquiv env₁ env₂)
+    (hModelHint : ∀ k cvm mval hint,
+      env₁.find? (auxKey k .model) = some (.defnInfo cvm mval hint) →
+      env₂.find? (auxKey k .model) = some (.defnInfo cvm mval hint))
+    {block : List (ConstantInfo md)}
     (h : DeclRecTwinRunJ rulesJND env₁ block env₁') :
     ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
       DeclRecTwinRunJ rulesJND env₂ block ⟨added ++ env₂.consts⟩ := by
@@ -2386,11 +2513,19 @@ theorem DeclRecTwinRunJ.congr_cohEquiv_rulesJND {env₁ env₁' env₂ : Env md}
   · cases hm : w.model? with
     | some p =>
       rw [hm] at hmod
-      exact heq.find?_nonThmProj_mp hmod rfl
+      rcases p with ⟨cvm, mval, hint⟩
+      exact hModelHint w.kC cvm mval hint hmod
     | none =>
       rw [hm] at hmod
-      exact ⟨fun cvm mval hint hf2 =>
-        hmod.1 cvm mval hint (heq.find?_nonThmProj_mpr hf2 rfl), hmod.2⟩
+      refine ⟨fun cvm mval hint hf2 => ?_, hmod.2⟩
+      have hcc := heq (auxKey w.kC .model)
+      rw [hf2] at hcc
+      cases hf1 : env₁.find? (auxKey w.kC .model) with
+      | none => rw [hf1] at hcc; exact nomatch hcc
+      | some c₁ =>
+        rw [hf1] at hcc
+        obtain ⟨_, h₀, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp (Option.some.inj hcc)
+        exact hmod.1 cvm mval h₀ hf1
   · rcases htybr with hA | ⟨a1, a2, a3, a4, sty, hsty⟩ | hC
     · exact Or.inl hA
     · exact Or.inr (Or.inl ⟨a1, a2, by rw [← heq.constsResolve_eq]; exact a3, a4,
@@ -2398,7 +2533,11 @@ theorem DeclRecTwinRunJ.congr_cohEquiv_rulesJND {env₁ env₁' env₂ : Env md}
     · exact Or.inr (Or.inr (hC.of_cohEquiv heq))
 
 theorem IndRoutesJ.congr_cohEquiv_rulesJND {env₁ env₁' env₂ : Env md}
-    (heq : EnvCohEquiv env₁ env₂) {block : List (ConstantInfo md)} {nP : Nat}
+    (heq : EnvCohEquiv env₁ env₂)
+    (hModelHint : ∀ k cvm mval hint,
+      env₁.find? (auxKey k .model) = some (.defnInfo cvm mval hint) →
+      env₂.find? (auxKey k .model) = some (.defnInfo cvm mval hint))
+    {block : List (ConstantInfo md)} {nP : Nat}
     (h : IndRoutesJ rulesJND env₁ block nP env₁') :
     ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
       IndRoutesJ rulesJND env₂ block nP ⟨added ++ env₂.consts⟩ := by
@@ -2409,19 +2548,20 @@ theorem IndRoutesJ.congr_cohEquiv_rulesJND {env₁ env₁' env₂ : Env md}
     exact ⟨added, rfl, Or.inr (Or.inl hM₂)⟩
   · obtain ⟨added, rfl, hNR₂⟩ := hNR.congr_cohEquiv_rulesJND heq
     exact ⟨added, rfl, Or.inr (Or.inr (Or.inl ⟨p₀, hp, hNR₂⟩))⟩
-  · obtain ⟨added, rfl, hT₂⟩ := hT.congr_cohEquiv_rulesJND heq
+  · obtain ⟨added, rfl, hT₂⟩ := hT.congr_cohEquiv_rulesJND heq hModelHint
     exact ⟨added, rfl, Or.inr (Or.inr (Or.inr hT₂))⟩
 
-/-- **Symmetric theorem-value-blind congruence across all declaration kinds and inductive routes**:
-if `env₁` and `env₂` agree up to stored theorem values, any `rulesJND` step from `env₁`
-replays identically from `env₂` installing the exact same `added` constants (including real
-annotated theorem proof terms). -/
-theorem DeclRunJ.congr_cohEquiv_indRoutes {env₁ env₁' env₂ : Env md}
+/-- **Symmetric coherent congruence for all non-inductive and pinned-basis declarations**:
+does not depend on any inductive route (`Ind₁`/`Ind₂`). -/
+theorem DeclRunJ.congr_cohEquiv_nonInd
+    {Ind₁ Ind₂ : List (ConstantInfo md) → Nat → Env md → Prop}
+    {env₁ env₁' env₂ : Env md}
     (heq : EnvCohEquiv env₁ env₂) {d : Declaration md}
-    (h : DeclRunJ rulesJND (IndRoutesJ rulesJND env₁) env₁ d env₁') :
-    (env₁' = env₁ ∧ DeclRunJ rulesJND (IndRoutesJ rulesJND env₂) env₂ d env₂) ∨
+    (hnonInd : ∀ block nP, d = .indDecl block nP → basisPinHit block ≠ none)
+    (h : DeclRunJ rulesJND Ind₁ env₁ d env₁') :
+    (env₁' = env₁ ∧ DeclRunJ rulesJND Ind₂ env₂ d env₂) ∨
       ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
-        DeclRunJ rulesJND (IndRoutesJ rulesJND env₂) env₂ d ⟨added ++ env₂.consts⟩ := by
+        DeclRunJ rulesJND Ind₂ env₂ d ⟨added ++ env₂.consts⟩ := by
   cases d with
   | defnDecl cv value hint =>
     obtain ⟨type', value', hcv, hvf, rfl, hnat, hdm⟩ := h
@@ -2477,9 +2617,35 @@ theorem DeclRunJ.congr_cohEquiv_indRoutes {env₁ env₁' env₂ : Env md}
       obtain ⟨added, rfl, hb₂⟩ := DeclBasisRun.congr_cohEquiv heq h
       exact Or.inr ⟨added, rfl, hb₂⟩
     | none =>
+      exact absurd hpin (hnonInd block nP rfl)
+
+/-- **Symmetric theorem-value-blind congruence across all declaration kinds and legacy inductive routes**:
+if `env₁` and `env₂` are coherently equivalent (and agree on `.model` definition hints for legacy twin
+recursors), any `rulesJND` step from `env₁` replays identically from `env₂`. -/
+theorem DeclRunJ.congr_cohEquiv_indRoutes {env₁ env₁' env₂ : Env md}
+    (heq : EnvCohEquiv env₁ env₂)
+    (hModelHint : ∀ k cvm mval hint,
+      env₁.find? (auxKey k .model) = some (.defnInfo cvm mval hint) →
+      env₂.find? (auxKey k .model) = some (.defnInfo cvm mval hint))
+    {d : Declaration md}
+    (h : DeclRunJ rulesJND (IndRoutesJ rulesJND env₁) env₁ d env₁') :
+    (env₁' = env₁ ∧ DeclRunJ rulesJND (IndRoutesJ rulesJND env₂) env₂ d env₂) ∨
+      ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
+        DeclRunJ rulesJND (IndRoutesJ rulesJND env₂) env₂ d ⟨added ++ env₂.consts⟩ := by
+  cases d with
+  | indDecl block nP =>
+    simp only [DeclRunJ] at h ⊢
+    cases hpin : basisPinHit block with
+    | some kind =>
       rw [hpin] at h
-      obtain ⟨added, rfl, hind₂⟩ := IndRoutesJ.congr_cohEquiv_rulesJND heq h
+      obtain ⟨added, rfl, hb₂⟩ := DeclBasisRun.congr_cohEquiv heq h
+      exact Or.inr ⟨added, rfl, hb₂⟩
+    | none =>
+      rw [hpin] at h
+      obtain ⟨added, rfl, hind₂⟩ := IndRoutesJ.congr_cohEquiv_rulesJND heq hModelHint h
       exact Or.inr ⟨added, rfl, hind₂⟩
+  | defnDecl _ _ _ | thmDecl _ _ | opaqueDecl _ _ | axiomDecl _ | basisDecl _ | quotDecl _ _ =>
+    exact h.congr_cohEquiv_nonInd heq (fun _ _ hd => nomatch hd)
 
 /-- Backwards-compatible `EnvThmEquiv` corollary of `DeclRunJ.congr_cohEquiv_indRoutes`. -/
 theorem DeclRunJ.congr_thmEquiv_indRoutes {env₁ env₁' env₂ : Env md}
@@ -2488,7 +2654,7 @@ theorem DeclRunJ.congr_thmEquiv_indRoutes {env₁ env₁' env₂ : Env md}
     (env₁' = env₁ ∧ DeclRunJ rulesJND (IndRoutesJ rulesJND env₂) env₂ d env₂) ∨
       ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
         DeclRunJ rulesJND (IndRoutesJ rulesJND env₂) env₂ d ⟨added ++ env₂.consts⟩ :=
-  h.congr_cohEquiv_indRoutes (EnvCohEquiv.of_thmEquiv heq)
+  h.congr_cohEquiv_indRoutes (EnvCohEquiv.of_thmEquiv heq) (fun _ _ _ _ hf => heq.find?_nonThm_mp hf rfl)
 
 /-! ### `K1` + Non-`Prop` Projection-Guard Declaration Weakening (reusing `DeclWeaken.lean`) -/
 
@@ -2500,10 +2666,11 @@ theorem TwinEnvCompat.canonCoherent {env X : Env md} (hc : TwinEnvCompat env X) 
   recCtorsResolve := fun hf r hr => by
     rw [Env.find?_canonCoherent_isSome]
     exact hc.recCtorsResolve (Env.find?_canonCoherent_nonThmProj_mp hf rfl) r hr
-  noLateModel := fun hf hno cvm mval hint hX =>
-    hc.noLateModel (Env.find?_canonCoherent_nonThmProj_mp hf rfl)
-      (fun c m h hf1 => hno c m h (Env.find?_canonCoherent_nonThmProj_mpr hf1 rfl))
-      cvm mval hint (Env.find?_canonCoherent_nonThmProj_mp hX rfl)
+  noLateModel := fun hf hno cvm mval hint hX => by
+    obtain ⟨_, h₀, hX₀⟩ := Env.find?_canonCoherent_defnInfo_iff.mp hX
+    exact hc.noLateModel (Env.find?_canonCoherent_nonThmProj_mp hf rfl)
+      (fun c m h hf1 => hno c m .opaque (Env.find?_canonCoherent_defnInfo_iff.mpr ⟨rfl, h, hf1⟩))
+      cvm mval h₀ hX₀
 
 theorem DeclFresh.canonCoherent {X : Env md} {d : Declaration md} (h : DeclFresh X d) :
     DeclFresh X.canonCoherent d := by
@@ -2535,27 +2702,27 @@ theorem IndBlockFresh.canonCoherent {X : Env md} {block : List (ConstantInfo md)
   twinModels := fun ci hci hrec =>
     (Env.find?_canonCoherent_eq_none_iff X (auxKey ci.name .model)).mpr (h.twinModels ci hci hrec)
 
-/-- **Coherent declaration weakening across all declaration kinds and inductive routes**:
-weakens any `rulesJND` declaration run from a leaf environment `env` (whose assumed theorems
-may carry placeholders and whose assumed non-`Prop` structures may carry dummy `guards` such
-as `[.zero, ...]`) to any glued environment `X` satisfying `EnvExtCoherent env X`, adding the
-exact same `added` constants. -/
-theorem DeclRunJ.weaken_coherent_indRoutes {env env₂ X : Env md} {d : Declaration md}
+/-- **Coherent declaration weakening for all non-inductive and pinned-basis declarations**:
+weakens any `rulesJND` non-unpinned-inductive declaration run from `env` to `X` along full
+hint-blind `EnvExtCoherent env X`, adding the exact same `added` constants. -/
+theorem DeclRunJ.weaken_coherent_nonInd
+    {Ind₁ Ind₂ : List (ConstantInfo md) → Nat → Env md → Prop}
+    {env env₂ X : Env md} {d : Declaration md}
     (hx : EnvExtCoherent env X) (hcompat : TwinEnvCompat env X)
     (hfresh : DeclFresh X d)
-    (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
-      IndBlockFresh X block nP)
-    (h : DeclRunJ rulesJND (IndRoutesJ rulesJND env) env d env₂) :
+    (hnonInd : ∀ block nP, d = .indDecl block nP → basisPinHit block ≠ none)
+    (h : DeclRunJ rulesJND Ind₁ env d env₂) :
     env₂ = env ∨
       ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧
-        DeclRunJ rulesJND (IndRoutesJ rulesJND X) X d ⟨added ++ X.consts⟩ := by
+        DeclRunJ rulesJND Ind₂ X d ⟨added ++ X.consts⟩ := by
   have heqL := EnvCohEquiv.of_canonCoherent_right env
   have heqR := EnvCohEquiv.of_canonCoherent_left X
-  rcases h.congr_cohEquiv_indRoutes heqL with ⟨rfl, -⟩ | ⟨added, rfl, hE⟩
+  rcases h.congr_cohEquiv_nonInd (Ind₂ := IndRoutesJ rulesJND env.canonCoherent) heqL hnonInd with
+    ⟨rfl, -⟩ | ⟨added, rfl, hE⟩
   · exact Or.inl rfl
   · rcases DeclRunJ.weaken_indRoutes judgementsWeaken_rulesJND hx.toEnvExt_canonCoherent
       hcompat.canonCoherent hfresh.canonCoherent
-      (fun b nP hd hpin => (hfreshInd b nP hd hpin).canonCoherent) hE with hnoop | ⟨added', hlen, hXE⟩
+      (fun b nP hd hpin => absurd hpin (hnonInd b nP hd)) hE with hnoop | ⟨added', hlen, hXE⟩
     · have hnil : added = [] := by
         have hl := congrArg (fun e : Env md => e.consts.length) hnoop
         simp only [List.length_append] at hl
@@ -2567,7 +2734,7 @@ theorem DeclRunJ.weaken_coherent_indRoutes {env env₂ X : Env md} {d : Declarat
           congrArg Env.consts hlen
         exact (list_append_cancel_right hconsts).symm
       rw [hsame] at hXE
-      rcases hXE.congr_cohEquiv_indRoutes heqR with ⟨hnoop', -⟩ | ⟨added'', hEq', hX⟩
+      rcases hXE.congr_cohEquiv_nonInd (Ind₂ := Ind₂) heqR hnonInd with ⟨hnoop', -⟩ | ⟨added'', hEq', hX⟩
       · have hnil : added = [] := by
           have hl := congrArg (fun e : Env md => e.consts.length) hnoop'
           simp only [List.length_append] at hl
@@ -2624,8 +2791,7 @@ theorem IndBlockFresh.eraseThmVals {X : Env md} {block : List (ConstantInfo md)}
   twinModels := fun ci hci hrec =>
     (Env.find?_eraseThmVals_eq_none_iff X (auxKey ci.name .model)).mpr (h.twinModels ci hci hrec)
 
-/-- **`K1` Theorem-value-blind declaration weakening across all declaration kinds and inductive routes**:
-backwards-compatible corollary of `DeclRunJ.weaken_coherent_indRoutes`. -/
+/-- **`K1` Theorem-value-blind declaration weakening across all declaration kinds and legacy inductive routes**. -/
 theorem DeclRunJ.weaken_thmBlind_indRoutes {env env₂ X : Env md} {d : Declaration md}
     (hx : EnvExtThmBlind env X) (hcompat : TwinEnvCompat env X)
     (hfresh : DeclFresh X d)
@@ -2634,8 +2800,38 @@ theorem DeclRunJ.weaken_thmBlind_indRoutes {env env₂ X : Env md} {d : Declarat
     (h : DeclRunJ rulesJND (IndRoutesJ rulesJND env) env d env₂) :
     env₂ = env ∨
       ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧
-        DeclRunJ rulesJND (IndRoutesJ rulesJND X) X d ⟨added ++ X.consts⟩ :=
-  h.weaken_coherent_indRoutes (EnvExtCoherent.of_envExtThmBlind hx) hcompat hfresh hfreshInd
+        DeclRunJ rulesJND (IndRoutesJ rulesJND X) X d ⟨added ++ X.consts⟩ := by
+  have heqL := EnvThmEquiv.of_eraseThmVals_right env
+  have heqR := EnvThmEquiv.of_eraseThmVals_left X
+  rcases h.congr_thmEquiv_indRoutes heqL with ⟨rfl, -⟩ | ⟨added, rfl, hE⟩
+  · exact Or.inl rfl
+  · rcases DeclRunJ.weaken_indRoutes judgementsWeaken_rulesJND hx.toEnvExt_eraseThmVals
+      hcompat.eraseThmVals hfresh.eraseThmVals
+      (fun b nP hd hpin => (hfreshInd b nP hd hpin).eraseThmVals) hE with hnoop | ⟨added', hlen, hXE⟩
+    · have hnil : added = [] := by
+        have hl := congrArg (fun e : Env md => e.consts.length) hnoop
+        simp only [List.length_append] at hl
+        exact List.eq_nil_of_length_eq_zero (by omega)
+      subst hnil
+      exact Or.inl rfl
+    · have hsame : added' = added := by
+        have hconsts : added ++ env.eraseThmVals.consts = added' ++ env.eraseThmVals.consts :=
+          congrArg Env.consts hlen
+        exact (list_append_cancel_right hconsts).symm
+      rw [hsame] at hXE
+      rcases hXE.congr_thmEquiv_indRoutes heqR with ⟨hnoop', -⟩ | ⟨added'', hEq', hX⟩
+      · have hnil : added = [] := by
+          have hl := congrArg (fun e : Env md => e.consts.length) hnoop'
+          simp only [List.length_append] at hl
+          exact List.eq_nil_of_length_eq_zero (by omega)
+        subst hnil
+        exact Or.inl rfl
+      · have hsame' : added'' = added := by
+          have hconsts : added ++ X.eraseThmVals.consts = added'' ++ X.eraseThmVals.consts :=
+            congrArg Env.consts hEq'
+          exact (list_append_cancel_right hconsts).symm
+        rw [hsame'] at hX
+        exact Or.inr ⟨added, rfl, hX⟩
 
 end Semantics
 
@@ -2772,9 +2968,10 @@ theorem EnvExtThmBlind.append_same {env X : Env md} (hx : EnvExtThmBlind env X) 
 
 /-- `EnvExtCoherent` is an extension relation for uniform blocks. -/
 theorem envRelU_envExtCoherent : Semantics.EnvRelU (EnvExtCoherent (md := md)) where
-  find := fun {_ _ _ c} hx hf hnt hnp => hx.find_nonThmProj hf (by
+  find := fun {_ _ _ c} hx hf hnt hnp hnd => hx.find_nonThmProj hf (by
     cases c with
     | thmInfo cv v => exact absurd rfl (hnt cv v)
+    | defnInfo cv v h => exact absurd rfl (hnd cv v h)
     | projInfo t => exact absurd rfl (hnp t)
     | _ => rfl)
   isSome := fun hx hs => by
@@ -2807,9 +3004,10 @@ theorem judgeRelU_rulesJND :
 
 /-- `EnvCohEquiv` is an extension relation for uniform blocks. -/
 theorem envRelU_envCohEquiv : Semantics.EnvRelU (EnvCohEquiv (md := md)) where
-  find := fun {_ _ _ c} heq hf hnt hnp => heq.find?_nonThmProj_mp hf (by
+  find := fun {_ _ _ c} heq hf hnt hnp hnd => heq.find?_nonThmProj_mp hf (by
     cases c with
     | thmInfo cv v => exact absurd rfl (hnt cv v)
+    | defnInfo cv v h => exact absurd rfl (hnd cv v h)
     | projInfo t => exact absurd rfl (hnp t)
     | _ => rfl)
   isSome := fun heq hs => by rw [← heq.find?_isSome]; exact hs
@@ -2982,27 +3180,13 @@ theorem DeclRunJ.congr_cohEquiv_uniform {env₁ env₁' env₂ : Env md}
   | indDecl block nP =>
     cases hpin : basisPinHit block with
     | some kind =>
-      have h' : DeclRunJ rulesJND (IndRoutesJ rulesJND env₁) env₁ (.indDecl block nP) env₁' :=
-        (DeclRunJ.indDecl_pinned_iff hpin).mp h
-      rcases h'.congr_cohEquiv_indRoutes heq with ⟨h1, h2⟩ | ⟨added, rfl, h2⟩
-      · exact Or.inl ⟨h1, (DeclRunJ.indDecl_pinned_iff hpin).mp h2⟩
-      · exact Or.inr ⟨added, rfl, (DeclRunJ.indDecl_pinned_iff hpin).mp h2⟩
+      exact h.congr_cohEquiv_nonInd heq (fun b n hd => by cases hd; rw [hpin]; exact Option.some_ne_none _)
     | none =>
       simp only [DeclRunJ, hpin] at h ⊢
       obtain ⟨added, rfl, h2⟩ := h.congr_cohEquiv_rulesJND heq hwf (hshape block nP rfl)
       exact Or.inr ⟨added, rfl, h2⟩
-  | defnDecl cv v hint => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .defnDecl cv v hint) heq h
-  | thmDecl cv v => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .thmDecl cv v) heq h
-  | opaqueDecl cv v => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .opaqueDecl cv v) heq h
-  | axiomDecl cv => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .axiomDecl cv) heq h
-  | basisDecl kind => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .basisDecl kind) heq h
-  | quotDecl k cv =>
-    cases k with
-    | type => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .type cv) heq h
-    | ctor => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .ctor cv) heq h
-    | lift => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .lift cv) heq h
-    | ind => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .ind cv) heq h
-    | sound => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .sound cv) heq h
+  | defnDecl _ _ _ | thmDecl _ _ | opaqueDecl _ _ | axiomDecl _ | basisDecl _ | quotDecl _ _ =>
+    exact h.congr_cohEquiv_nonInd heq (fun _ _ hd => nomatch hd)
 
 /-- `EnvThmEquiv` corollary of `DeclRunJ.congr_cohEquiv_uniform`. -/
 theorem DeclRunJ.congr_thmEquiv_uniform {env₁ env₁' env₂ : Env md}
@@ -3033,13 +3217,8 @@ theorem DeclRunJ.weaken_coherent_uniform_of_fresh {env env₂ X : Env md} {d : D
   | indDecl block nP =>
     cases hpin : basisPinHit block with
     | some kind =>
-      have h' : DeclRunJ rulesJND (IndRoutesJ rulesJND env) env (.indDecl block nP) env₂ :=
-        (DeclRunJ.indDecl_pinned_iff hpin).mp h
-      rcases h'.weaken_coherent_indRoutes hx hcompat hfresh
-          (fun b n hd hp => by cases hd; rw [hpin] at hp; exact nomatch hp)
-        with h1 | ⟨added, rfl, hX⟩
-      · exact Or.inl h1
-      · exact Or.inr ⟨added, rfl, (DeclRunJ.indDecl_pinned_iff hpin).mp hX⟩
+      exact h.weaken_coherent_nonInd hx hcompat hfresh
+        (fun b n hd => by cases hd; rw [hpin]; exact Option.some_ne_none _)
     | none =>
       simp only [DeclRunJ, hpin] at h ⊢
       obtain ⟨added, rfl, hX⟩ := DeclUniformRunJ.weakenU envRelU_envExtCoherent
@@ -3047,19 +3226,8 @@ theorem DeclRunJ.weaken_coherent_uniform_of_fresh {env env₂ X : Env md} {d : D
         (hfreshU block nP rfl hpin)
         (fun hk => (hwf _ (List.mem_of_find?_eq_some hk)).2.2.1) (hshape block nP rfl) h
       exact Or.inr ⟨added, rfl, hX⟩
-  | defnDecl _ _ _ =>
-    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
-  | thmDecl _ _ =>
-    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
-  | opaqueDecl _ _ =>
-    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
-  | axiomDecl _ =>
-    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
-  | basisDecl _ =>
-    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
-  | quotDecl k _ =>
-    cases k <;>
-      exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
+  | defnDecl _ _ _ | thmDecl _ _ | opaqueDecl _ _ | axiomDecl _ | basisDecl _ | quotDecl _ _ =>
+    exact h.weaken_coherent_nonInd hx hcompat hfresh (fun _ _ hd => nomatch hd)
 
 /-- **Coherent declaration weakening along the uniform inductive route**: takes the
 standard `IndBlockFresh` plus `NoProjFnNames X`. -/
@@ -3312,6 +3480,11 @@ theorem ConstCoherent.of_eraseThmVal_eq {c₁ c₂ : ConstantInfo md}
 (in particular `.sort .zero`) is coherent with the owning leaf's real annotated proof term `jv`. -/
 theorem k1_thm_placeholder_coherent (cv : ConstantVal md) (placeholder jv : Expr md) :
     ConstCoherent (.thmInfo cv placeholder) (.thmInfo cv jv) := rfl
+
+/-- **Definition reducibility-hint coherence**: definitions agreeing on `(cv, v)` are
+partition-coherent regardless of their non-semantic `ReducibilityHint`. -/
+theorem k1b_defn_hint_coherent (cv : ConstantVal md) (v : Expr md) (h₁ h₂ : ReducibilityHint) :
+    ConstCoherent (.defnInfo cv v h₁) (.defnInfo cv v h₂) := rfl
 
 /-- **`K2c` (Non-`Prop` projection-table guard coherence)**: on every non-`Prop` structure
 (`tbl.structSort.evalOne ≠ 0`, such as `Prod`, `Sigma`, `Subtype`, `String`, `Char`, `ByteArray`),
@@ -3697,8 +3870,8 @@ theorem constWF_of_constCoherent_resolves {env X : Env md} {c cX : ConstantInfo 
   refine ⟨hcvEq ▸ ht1, hcvEq ▸ ht2, hrT, hcvEq ▸ ht4, ?_, ?_, ?_, ?_⟩
   · intro cv v hint hc
     subst hc
-    have hcX : cX = .defnInfo cv v hint := ConstantInfo.canonCoherent_eq_nonThmProj_mp hcoh.symm rfl
-    obtain ⟨g1, g2, _, g4⟩ := hdX cv v hint hcX
+    obtain ⟨_, hintX, rfl⟩ := ConstantInfo.canonCoherent_eq_defnInfo_iff.mp hcoh.symm
+    obtain ⟨g1, g2, _, g4⟩ := hdX cv v hintX rfl
     exact ⟨g1, g2, hrD cv v hint rfl, g4⟩
   · intro cv mI rP rules hc r hr
     subst hc

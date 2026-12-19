@@ -37,9 +37,10 @@ open Ix.Kernel (Mode Env Expr Key Level LevelParam ConstantInfo ConstantVal IndC
 
 /-! ## Kind stability and key-level view agreement -/
 
-/-- Theorem or projection-table record (the kinds `EnvRelU.find` does not pin). -/
+/-- Theorem, definition, or projection-table record (the kinds `EnvRelU.find` does not pin). -/
 def thmProjU : ConstantInfo md → Bool
   | .thmInfo _ _ => true
+  | .defnInfo _ _ _ => true
   | .projInfo _ => true
   | _ => false
 
@@ -77,6 +78,7 @@ theorem viewU_of {R : Env md → Env md → Prop} (hR : EnvRelU R) {E XE : Env m
     rw [hc]
     exact hR.find hx hc (fun cv v he => by subst he; simp [thmProjU] at htp)
       (fun t he => by subst he; simp [thmProjU] at htp)
+      (fun cv v h he => by subst he; simp [thmProjU] at htp)
 
 theorem ViewU.isSome {E XE : Env md} (hV : ViewU E XE) {k : Key md}
     (hk : (E.find? k).isSome = true) : (XE.find? k).isSome = true := by

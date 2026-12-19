@@ -1875,21 +1875,20 @@ theorem ixvmC_compiled_partition_glued_sound_coherent_VSet
 /-! ## Section 2b: Wave 18 Move 1 Canonical Discharge Bridges (ZERO `TopoShardOrdered`, ZERO `PartitionOrderedCoherent`, ZERO `CrossEnvKernelEvalAgree`) -/
 
 /-- **Move 1 Canonical Discharge of `PartitionMove1Closed` (`partitionMove1Closed_of_canonical`):**
-re-exports Stage 2 Packet 2A's constructive `PartitionGlue.partitionMove1Closed_of_verifiedPartition_canonical`,
+re-exports `PartitionGlue.partitionMove1Closed_of_verifiedPartition_canonical`,
 discharging `PartitionMove1Closed` directly from `VerifiedPartition` + `¬ PartitionLoadedCollision` +
-`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot`. -/
+`PartitionDagClosed` + `PartitionCanonicalPreAnnot`. -/
 theorem partitionMove1Closed_of_canonical
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
-    (hChan : PartitionChannelConsistent pBind b shards)
     (hDag : PartitionDagClosed pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     PartitionMove1Closed pBind b shards :=
-  partitionMove1Closed_of_verifiedPartition_canonical hPart hNoCol hChan hDag hCanon
+  partitionMove1Closed_of_verifiedPartition_canonical hPart hNoCol hDag hCanon
 
 /-- **Universe-Polymorphic Move 1 Canonical Gluing Headline (`gluePartition_move1_of_canonical`):**
-discharges `PartitionMove1Closed` constructively from `VerifiedPartition` + `PartitionChannelConsistent` +
+discharges `PartitionMove1Closed` constructively from `VerifiedPartition` +
 `PartitionDagClosed` + `PartitionCanonicalPreAnnot` (ZERO `TopoShardOrdered`, ZERO
 `PartitionOrderedCoherent`, ZERO `CrossEnvKernelEvalAgree`), yielding either a `PartitionLoadedCollision`
 or the full `EnvExtCoherent` glued `EnvModelT V .verified X_final`, universal `Model W X_final`,
@@ -1897,7 +1896,6 @@ or the full `EnvExtCoherent` glued `EnvModelT V .verified X_final`, universal `M
 theorem gluePartition_move1_of_canonical (V : Type w) [SetTheory V]
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
-    (hChan : PartitionChannelConsistent pBind b shards)
     (hDag : PartitionDagClosed pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     PartitionLoadedCollision pBind bindRef b shards ∨
@@ -1930,7 +1928,7 @@ theorem gluePartition_move1_of_canonical (V : Type w) [SetTheory V]
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
   by_cases hCol : PartitionLoadedCollision pBind bindRef b shards
   · exact Or.inl hCol
-  · have hClosed := partitionMove1Closed_of_verifiedPartition_canonical hPart hCol hChan hDag hCanon
+  · have hClosed := partitionMove1Closed_of_verifiedPartition_canonical hPart hCol hDag hCanon
     rcases gluePartition_move1_sound.{w, u} V hPart hClosed with hActCol | hRest
     · exact Or.inl (actuallyHashedCollision_imp_partitionLoadedCollision hActCol)
     · exact Or.inr hRest
@@ -1941,7 +1939,6 @@ theorem gluePartition_move1_VSet_canonical_headline
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
-    (hChan : PartitionChannelConsistent pBind b shards)
     (hDag : PartitionDagClosed pBind b shards)
     (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
     PartitionLoadedCollision pBind bindRef b shards ∨
@@ -1982,7 +1979,7 @@ theorem gluePartition_move1_VSet_canonical_headline
                   cv.name ≠ quotSoundName →
                   cv.name ≠ sorryAxName →
                   cv.type ≠ .const falseName [])) :=
-  gluePartition_move1_VSet_canonical hΩ hPart hChan hDag hCanon
+  gluePartition_move1_VSet_canonical hΩ hPart hDag hCanon
 
 private theorem shardLeafInputs_of_runOk_sq8 (V : Type w) [Ix.Kernel.SetTheory V] {b : Address}
     {shardSpecs : List (ByteArray × Ix.Claim)}
@@ -2017,10 +2014,10 @@ private theorem shardLeafInputs_of_runOk_sq8 (V : Type w) [Ix.Kernel.SetTheory V
         hConcHd.2.2.2.2.1, pHd, rfl, hConcHd⟩
     · exact hAllTl s hmem
 
-/-- **Wave 18 Move 1 Canonical Sharded Partition Gluing from `IxVMLeafRunOk`
+/-- **Move 1 Canonical Sharded Partition Gluing from `IxVMLeafRunOk`
 (`ixvmC_partition_glued_of_runOk_move1_canonical`):**
 replaces `TopoShardOrdered` / `PartitionOrderedCoherent` with constructive Move 1 canonical discharge
-(`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot`) via
+(`PartitionDagClosed` + `PartitionCanonicalPreAnnot`) via
 `partitionMove1Closed_of_verifiedPartition_canonical` and `gluePartition_move1_sound`! -/
 theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.SetTheory V]
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
@@ -2031,10 +2028,6 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.S
       Ix.Claim.de pr.1 = .ok pr.2 ∧
       ShardClaimInScope b pr.2 ∧
       ∃ blobs, IxVMLeafRunOk V (Address.blake3Pure pr.1) blobs)
-    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
-      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
-      VerifiedPartition pBind bindRef b shards →
-      PartitionChannelConsistent pBind b shards)
     (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
       VerifiedPartition pBind bindRef b shards →
@@ -2074,7 +2067,6 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.S
         ⟨hok, hde, hsc, hver⟩ }
   refine ⟨pBind, shards, hMapEq, hConcBind, fun s hs => (hShardFacts s hs).2.2.2.2, ?_⟩
   rcases gluePartition_move1_of_canonical.{w, u} V hVerPart
-      (hChan (toPureVerifyParams pBind) shards hMapEq hVerPart)
       (hDag (toPureVerifyParams pBind) shards hMapEq hVerPart)
       (hCanon (toPureVerifyParams pBind) shards hMapEq hVerPart) with
     hCol | ⟨rtB, _, _, _, _, _, X_final, leafSts, leafSeeds, _,
@@ -2109,10 +2101,6 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical_VSet
       ∃ blobs,
         @IxVMLeafRunOk.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
           (Address.blake3Pure pr.1) blobs)
-    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
-      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
-      VerifiedPartition pBind bindRef b shards →
-      PartitionChannelConsistent pBind b shards)
     (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
       VerifiedPartition pBind bindRef b shards →
@@ -2145,7 +2133,7 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical_VSet
               PartitionSeedCovered rtB sts X_final a)) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_partition_glued_of_runOk_move1_canonical.{u + 1, v} Ix.Kernel.VSet.{u}
-    hBindDe hBindRun hShards hChan hDag hCanon
+    hBindDe hBindRun hShards hDag hCanon
 
 /-- **Wave 18 Move 1 Canonical End-to-End Compiled-Circuit Partition Gluing
 (`ixvmC_compiled_partition_glued_sound_move1_canonical`):**
@@ -2209,10 +2197,6 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical (V : Type w) [Ix.Ke
       Ix.Claim.de pr.1 = .ok pr.2 ∧
       ShardClaimInScope b pr.2 ∧
       Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure pr.1))
-    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
-      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
-      VerifiedPartition pBind bindRef b shards →
-      PartitionChannelConsistent pBind b shards)
     (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
       VerifiedPartition pBind bindRef b shards →
@@ -2257,7 +2241,7 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical (V : Type w) [Ix.Ke
     obtain ⟨blobs, hRun, _⟩ := hLeafSound.sound (Address.blake3Pure pr.1) pr.1 pr.2 hAcc rfl hDe
     exact ⟨hDe, hSc, blobs, hRun⟩
   exact ixvmC_partition_glued_of_runOk_move1_canonical.{w, u} V
-    hBindDe hBindRun hShardsRun hChan hDag hCanon
+    hBindDe hBindRun hShardsRun hDag hCanon
 
 /-- **Concrete `VSet.{u}` Specialization of `ixvmC_compiled_partition_glued_sound_move1_canonical`.** -/
 theorem ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
@@ -2319,10 +2303,6 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
       Ix.Claim.de pr.1 = .ok pr.2 ∧
       ShardClaimInScope b pr.2 ∧
       Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure pr.1))
-    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
-      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
-      VerifiedPartition pBind bindRef b shards →
-      PartitionChannelConsistent pBind b shards)
     (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
       VerifiedPartition pBind bindRef b shards →
@@ -2357,7 +2337,7 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
   exact ixvmC_compiled_partition_glued_sound_move1_canonical.{u + 1, v} Ix.Kernel.VSet.{u}
     hc prepared lw hbc hix compiled physical certified bits groupPlan activated selected hname
     hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc hexpFront hCD3
-    hbud hBound hEmpty hExt hBindDe hBindAcc hShardsAcc hChan hDag hCanon
+    hbud hBound hEmpty hExt hBindDe hBindAcc hShardsAcc hDag hCanon
 
 /-! ## Section 3: Mechanical Axiom Hygiene Fences -/
 

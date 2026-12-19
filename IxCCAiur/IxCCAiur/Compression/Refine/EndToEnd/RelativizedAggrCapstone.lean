@@ -6,6 +6,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.AcceptedSoundFixed
 import IxCCAiur.Compression.Refine.EndToEnd.AcceptedSoundGeneric
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversalRel
+import IxCCAiur.Compression.Refine.AggrFidelity
 import IxCCAiur.Compression.WireBridge.FixedAggrLink
 
 /-! # Post-Setup Relativized-ROM Aggregation Capstone (`Refine.EndToEnd.RelativizedAggrCapstone`)
@@ -3451,5 +3452,299 @@ theorem not_accepts_twoKeyEntryWeakM_of_checkEntry_false (PA PV : Profile) (kA k
 /-- info: 'Refine.EndToEnd.RelativizedAggrCapstone.fixed_aggr_relativizedAfter_no_mixed_backends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixed_aggr_relativizedAfter_no_mixed_backends
+
+/-! ## Section 5: Tree-Order Advice-Free Content-Fidelity Relativized-ROM Capstones (`AggrFidelity`) -/
+
+/-- Rooted tree-order advice-free `VSet.{u}` content-fidelity outcome combining
+`FixedTraversalRel.extract_tree_rel`, `Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed`, and
+`AggrFidelity.aggregate_fidelity_VSet` (ZERO `WellFounded Dep`, ZERO `TopoShardOrdered`,
+ZERO `PartitionChannelConsistent`, ZERO `ChildKnowledgeAfter`). -/
+def FixedTreeFidelityOutcome.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Generic.Source Fp} {kb vkA : ByteArray}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
+    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : Nat} {blob : List UInt8}
+    (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (l : Log ByteAns) (n₀ : ByteNode) (od : Digest32Words) : Prop :=
+  letI := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  let readRel := fixedWeakReadRel (sysV := sysV) (TV := TV) P hchkA hsA linkA l
+  let rootAllowed := allowedParamsOfStatic kb vkA idxV idxA
+  let rootDig := _root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+  (∃ (rootBlob : ByteArray) (kids : List Ix.Cert.Aggr.AllowedAggrTree),
+    let tA := Ix.Cert.Aggr.AllowedAggrTree.node rootDig rootBlob kids
+    tA.Valid ∧ Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed tA) ∧
+  ∃ sum : TreeSummaryRel s,
+    (∀ cs ∈ sum.traces, ∃ m step, readRel m = some step ∧ step.cs = cs ∧
+      VerifiedNodeWeak idxA l m
+        (computesByteVerifier_fixedCheckWeakM (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (computesByteVerifier_fixedCheckWeakM (aiurProfile kV) kV (sysV.withFixedCommit default) TV)) ∧
+    (∃ st, readRel n₀ = some st ∧ st.cs ∈ sum.traces) ∧
+    (Collision sum.hashed ∨
+      ¬ NoZeroMerkleOn sum.preimages ∨
+      (TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum ∧
+        ∃ t : TreeRel od,
+          TreeRelValid kb tbl (params blob) (keyDigest blob) t ∧
+          t.preimages = sum.preimages ∧
+          t.leaves = sum.leaves ∧
+          (let tA := allowedTreeOfTreeRel rootAllowed t
+           let wrapped := Ix.Cert.Aggr.AllowedAggrTree.node rootDig
+             (Ix.Cert.Aggr.encodeAllowed rootAllowed) [tA]
+           tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.blake3Pure lf.2.1) ∧
+           (∀ b ∈ wrapped.allowedBlobs, b = Ix.Cert.Aggr.encodeAllowed rootAllowed) ∧
+           (∀ vk ∈ wrapped.leafVkDigests, vk = rootAllowed.ixvmVkDigest) ∧
+           Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed wrapped) ∧
+          (∀ (hce : IsCheckEnvJoinTree t)
+             (entryOf : (Digest32Words × ByteNode) → IxCCAiur.Compression.Refine.AggrFidelity.VerifiedLeafEntry)
+             (_hBound : ∀ lf ∈ t.checkEnvLeaves,
+               IxCCAiur.Compression.Refine.AggrFidelity.FixedLeafEntryBound kb idxV sum.preimages lf (entryOf lf))
+             (_hRootEmpty : ∀ x, ¬ stmtAssumptions (AggregateSpec.canonicalAggrDecodersOn sum.preimages) od x)
+             (_hBaseStep : ∀ lf ∈ t.checkEnvLeaves, ∀ X₀,
+               IxCCAiur.Compression.Refine.AggrFidelity.AggrStateValid Ix.Kernel.VSet.{u}
+                 (t.checkEnvLeaves.map (fun x => (entryOf x).r)) X₀ →
+               (∀ a, stmtAssumptions (AggregateSpec.canonicalAggrDecodersOn sum.preimages) lf.1 a →
+                 IxCCAiur.Compression.Refine.AggrFidelity.AddrStoredInEnv
+                   (t.checkEnvLeaves.map (fun x => (entryOf x).r)) X₀ a) →
+               IxCCAiur.IxVM.Fidelity.LeafBase Ix.Kernel.VSet.{u} (entryOf lf).r X₀),
+            let rs := t.checkEnvLeaves.map (fun lf => (entryOf lf).r)
+            let X := IxCCAiur.Compression.Refine.AggrFidelity.aggrEnv rs
+            Ix.Kernel.Model.EnvModelTU Ix.Kernel.VSet.{u} .verified X ∧
+            Ix.Kernel.Model.EnvModelT Ix.Kernel.VSet.{u} .verified X ∧
+            Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} X) ∧
+            IxCCAiur.Compression.Refine.AggrFidelity.AggrOwnedFidelity rs X ∧
+            (∀ lf ∈ t.checkEnvLeaves,
+              Ix.Kernel.EnvExtCoherent (entryOf lf).r.env X ∧
+              IxCCAiur.IxVM.Fidelity.PublicFidelityFull (entryOf lf).r ∧
+              IxCCAiur.IxVM.blake3PureWords (entryOf lf).p.claim =
+                IxCCAiur.Compression.Refine.AggrFidelity.digestWordsOfDigest32Words lf.1 ∧
+              IxCCAiur.IxVM.Wire.byteArrayOfByteList (entryOf lf).p.claim ∈ sum.preimages ∧
+              (∀ ba ∈ sum.preimages,
+                StarkWire.packDigest (StarkWire.blake3HashBytes (AggregateSpec.byteArrayToByteList ba)) = lf.1 →
+                ba = IxCCAiur.IxVM.Wire.byteArrayOfByteList (entryOf lf).p.claim)) ∧
+            (∀ subjAddr, stmtSubjects (AggregateSpec.canonicalAggrDecodersOn sum.preimages) od subjAddr →
+              IxCCAiur.Compression.Refine.AggrFidelity.AddrStoredInEnv rs X subjAddr) ∧
+            (∀ ci ∈ X.consts, ci.toConstantVal.type = .const Ix.Kernel.falseName [] → False) ∧
+            (∀ ci ∈ X.consts, ci.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+            (∀ pName cvP hint ciT,
+              X.find? pName = some (.defnInfo cvP (.const Ix.Kernel.falseName []) hint) →
+              cvP.levelParams = [] →
+              ciT ∈ X.consts →
+              ciT.toConstantVal.type = .const pName [] → False))))
+
+/-- Failure event for `fixed_aggr_relativizedAfter_fidelity_vset_bits_123`. -/
+def FixedTreeFidelityFails.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Generic.Source Fp} {kb vkA : ByteArray}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
+    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : Nat} {blob : List UInt8}
+    (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (k : Digest × Digest) (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA
+  let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+    (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV idxA sel.children (calls k)
+  (∃ p n, p.length ≤ d ∧ nodeAt ch l n₀ p = some n ∧
+    (¬ RelativizedValid Rk l n ∨
+     (IsVmNode kA kV n ∧
+       ¬ Ix.Cert.Aggr.MultiStarkAggrPcd.VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV
+           idxV n) ∨
+     (¬ IsVmNode kA kV n ∧ ¬ FixedInnerWitnessed s kb tbl linkA.cert kA kV idxA n (ch l n)))) ∨
+  (∃ od, TreeClosedRel (fixedWeakReadRel (sysV := sysV) (TV := TV) P hchkA hsA linkA l)
+      vkA blob d n₀ od ∧
+    ¬ FixedTreeFidelityOutcome hΩ (sysV := sysV) (TV := TV) P hchkA hsA linkA l n₀ od)
+
+private theorem not_fixedTreeFidelityFails_of_valid.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Generic.Source Fp} {kb vkA : ByteArray}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
+    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : Nat} {blob : List UInt8}
+    (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode) (d : ℕ)
+    (hall : ∀ p n, p.length ≤ d →
+      nodeAt (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children
+        l n₀ p = some n →
+      RelativizedValid (twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
+        idxA (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children
+        (calls k)) l n)
+    (hleaf : ∀ l' n,
+      RelativizedValid (twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
+        idxA (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children
+        (calls k)) l' n →
+      IsVmNode kA kV n →
+      Ix.Cert.Aggr.MultiStarkAggrPcd.VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV idxV n)
+    (hinner : ∀ l' n,
+      RelativizedValid (twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
+        idxA (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children
+        (calls k)) l' n →
+      ¬ IsVmNode kA kV n →
+      FixedInnerWitnessed s kb tbl linkA.cert kA kV idxA n
+        ((fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children l' n)) :
+    ¬ FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV) P hchkA hsA linkA calls k
+        (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children
+        n₀ d l := by
+  rintro (⟨p, n, hp, hn, hbad | ⟨hV, hnv⟩ | ⟨hnV, hni⟩⟩ | ⟨od, hclosed, hno⟩)
+  · exact hbad (hall p n hp hn)
+  · exact hnv (hleaf l n (hall p n hp hn) hV)
+  · exact hni (hinner l n (hall p n hp hn) hnV)
+  · obtain ⟨sum, htr, hroot, hres⟩ := extract_tree_rel P hclosed
+    have hcl₀ : BoundClaim idxA n₀ (keyDigest blob) od := by
+      cases d with
+      | zero => exact False.elim hclosed
+      | succ _ =>
+        obtain ⟨_, step, _, had, hod, _⟩ := hclosed
+        rw [← had, ← hod]
+        exact step.claim
+    obtain ⟨rootBlob, kids, hvalA, houtA, _⟩ :=
+      allowedTree_of_fixedNodeAt (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA
+        l d n₀ od hcl₀
+    refine hno ⟨⟨rootBlob, kids, hvalA, houtA⟩, sum, fun cs hcs => ?_, hroot, ?_⟩
+    · obtain ⟨m, st, hm, he⟩ := htr cs hcs
+      exact ⟨m, st, hm, he,
+        (fixedWeakReadRel_eq_some (sysV := sysV) (TV := TV) P hchkA hsA linkA hm).1⟩
+    · rcases hres with hcol | ⟨hvSum, t, hvt, hpre, hlfEq⟩
+      · exact .inl hcol
+      · by_cases hnz : NoZeroMerkleOn sum.preimages
+        · by_cases nc : Collision sum.hashed
+          · exact .inl nc
+          · refine .inr (.inr ⟨hvSum, t, hvt, hpre, hlfEq, ?_, ?_⟩)
+            · have hnm := allowedTreeOfTreeRel_nonMixing (kb := kb) (vkA := vkA) (idxA := idxA) t
+                (fun lf h => hvSum.leavesValid lf (hlfEq ▸ h))
+              exact ⟨hnm.2.1, hnm.2.2.1, hnm.2.2.2.1, hnm.2.2.2.2⟩
+            · intro hce entryOf hBound hRootEmpty hBaseStep
+              have hRes := IxCCAiur.Compression.Refine.AggrFidelity.aggregate_fidelity_VSet hΩ
+                hvSum t hvt (by rw [hpre]; exact AggregateSpec.preimagesIn_refl _) hce
+                entryOf (fun _ _ => hBound) (fun _ _ => hRootEmpty) (fun _ _ => hBaseStep)
+              rcases hRes with hC | hZ | hOk
+              · exact absurd hC nc
+              · exact absurd hnz hZ
+              · exact hOk
+        · exact .inr (.inl hnz)
+
+/-- **123-Bit Post-Setup Relativized-ROM Tree-Order `VSet.{u}` Content-Fidelity Capstone
+(`fixed_aggr_relativizedAfter_fidelity_vset_bits_123`):**
+zero `PartitionChannelConsistent`, zero `WellFounded Dep`, zero `TopoShardOrdered`,
+zero `ChildKnowledgeAfter`, zero depth/branching loss! -/
+theorem fixed_aggr_relativizedAfter_fidelity_vset_bits_123.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
+    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
+    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : Nat} {blob : List UInt8}
+    (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hRel : RelativizedAfter
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      fun k => twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+        (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV idxA
+        (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children
+        (calls k))
+    (d : ℕ)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA
+    let V := (twoKeyVerifierWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV).gate
+      (aggrEntryGate kA kV idxA)
+    let R : Digest × Digest → RecSystem ByteAns ByteNode := fun k =>
+      twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+        (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV idxA
+        sel.children (calls k)
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (R rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV) P hchkA hsA linkA calls
+          rl.1.1.1 sel.children (root rl.1.1) d rl.2)
+      (resolveTreeAfter R d (fun r => r.1.1) (fun r => root r.1)
+        (experiment V (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
+          (sysV.withFixedCommit default) TV) adv) root)) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 :=
+  fixed_aggr_relativizedAfter_pcd_bits_123 P.toStaticPolicy hchkA hsA linkA hchkV hsV s₀ calls hRel
+    (FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV) P hchkA hsA linkA calls) d
+    (fun k l n₀ hall hleaf hinner =>
+      not_fixedTreeFidelityFails_of_valid hΩ P hchkA hsA linkA calls k l n₀ d hall hleaf hinner)
+    adv hQ root hW
+
+/-- Logged twin of `fixed_aggr_relativizedAfter_fidelity_vset_bits_123` (no `+ 1 / 2 ^ 256`). -/
+theorem fixed_aggr_relativizedAfter_fidelity_vset_logged_bits_123.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
+    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
+    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : Nat} {blob : List UInt8}
+    (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hRel : RelativizedAfter
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      fun k => twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+        (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV idxA
+        (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA).children
+        (calls k))
+    (d : ℕ)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hchkA hsA linkA
+    let V := (twoKeyVerifierWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV).gate
+      (aggrEntryGate kA kV idxA)
+    let R : Digest × Digest → RecSystem ByteAns ByteNode := fun k =>
+      twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+        (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV idxA
+        sel.children (calls k)
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (R r.1.1) l (root r.1) d ∧
+        FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV) P hchkA hsA linkA calls
+          r.1.1 sel.children (root r.1) d l)
+      (experiment V (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
+        (sysV.withFixedCommit default) TV) adv) root) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 :=
+  fixed_aggr_relativizedAfter_pcd_logged_bits_123 P.toStaticPolicy hchkA hsA linkA hchkV hsV s₀
+    calls hRel (FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV) P hchkA hsA linkA calls) d
+    (fun k l n₀ hall hleaf hinner =>
+      not_fixedTreeFidelityFails_of_valid hΩ P hchkA hsA linkA calls k l n₀ d hall hleaf hinner)
+    adv hQ root hW
+
+/-- info: 'Refine.EndToEnd.RelativizedAggrCapstone.fixed_aggr_relativizedAfter_fidelity_vset_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixed_aggr_relativizedAfter_fidelity_vset_bits_123
+
+/-- info: 'Refine.EndToEnd.RelativizedAggrCapstone.fixed_aggr_relativizedAfter_fidelity_vset_logged_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixed_aggr_relativizedAfter_fidelity_vset_logged_bits_123
 
 end Refine.EndToEnd.RelativizedAggrCapstone

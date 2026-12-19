@@ -1483,4 +1483,205 @@ theorem not_relativized_v6GateChain (d₀ : Digest) : ¬ Relativized (v6GateChai
 #guard_msgs (whitespace := lax) in
 #print axioms Oracle.RelativizedAggr.fourHop_relativizedAfter_extract_fixed_ixvm_aggr_of_oracleGate
 
+/-! ## Section 7: Callback-Free Tree-Order Content-Fidelity Capstones (`AggrFidelity`) -/
+
+/-- **Callback-free 123-bit fixed-key oracle-gate tree-order `VSet.{u}` content-fidelity capstone
+(`fixed_aggr_fidelity_capstone_of_oracleGate_closed`):**
+snaps `relativizedAfter_ixAggr_fixed_obligation_closed` directly into
+`RelativizedAggrCapstone.fixed_aggr_relativizedAfter_fidelity_vset_bits_123` with ZERO
+`ChildWeakBridgeG`, ZERO `PartitionChannelConsistent`, ZERO `WellFounded Dep`, and ZERO
+`TopoShardOrdered`. -/
+theorem fixed_aggr_fidelity_capstone_of_oracleGate_closed.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Aiur.Generic.Source F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
+    {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : ℕ} {blob : List UInt8}
+    (P : Refine.Aggr.FixedTraversalRel.StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk kb kV sysV TV)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hExec : ∀ k l₀ l n,
+      let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA sel.children (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      oracleGatedFixedGood kA kV idxA (fun _ => sel.children) calls k l n)
+    (d : ℕ)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+    let ob := relativizedAfter_ixAggr_fixed_obligation_closed s₀ hkA hwtA hkV
+      (fun _ => sel.children) calls hExec
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (ob.recSystem rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        Refine.EndToEnd.RelativizedAggrCapstone.FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV)
+          P hkA.chk hkA.sys_eq linkA calls rl.1.1.1 sel.children (root rl.1.1) d rl.2)
+      (resolveTreeAfter ob.recSystem d (fun r => r.1.1) (fun r => root r.1)
+        (experiment ob.verifier (afterSetup ob.setup adv) root)) [] ≤
+      (((ob.setupQueries + Q) + ob.verifier.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 :=
+  Refine.EndToEnd.RelativizedAggrCapstone.fixed_aggr_relativizedAfter_fidelity_vset_bits_123 hΩ
+    P hkA.chk hkA.sys_eq linkA hkV.chk hkV.sys_eq s₀ calls
+    (relativizedAfter_ixAggr_fixed_of_children_closed hkA hwtA hkV
+      (fun _ => (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA).children)
+      calls hExec)
+    d adv hQ root hW
+
+/-- Logged twin of `fixed_aggr_fidelity_capstone_of_oracleGate_closed` (no `+ 1 / 2 ^ 256`). -/
+theorem fixed_aggr_fidelity_logged_capstone_of_oracleGate_closed.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Aiur.Generic.Source F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
+    {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : ℕ} {blob : List UInt8}
+    (P : Refine.Aggr.FixedTraversalRel.StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk kb kV sysV TV)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hExec : ∀ k l₀ l n,
+      let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA sel.children (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      oracleGatedFixedGood kA kV idxA (fun _ => sel.children) calls k l n)
+    (d : ℕ)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+    let ob := relativizedAfter_ixAggr_fixed_obligation_closed s₀ hkA hwtA hkV
+      (fun _ => sel.children) calls hExec
+    prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (ob.recSystem r.1.1) l (root r.1) d ∧
+        Refine.EndToEnd.RelativizedAggrCapstone.FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV)
+          P hkA.chk hkA.sys_eq linkA calls r.1.1 sel.children (root r.1) d l)
+      (experiment ob.verifier (afterSetup ob.setup adv) root) [] ≤
+      (((ob.setupQueries + Q) + ob.verifier.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 :=
+  Refine.EndToEnd.RelativizedAggrCapstone.fixed_aggr_relativizedAfter_fidelity_vset_logged_bits_123 hΩ
+    P hkA.chk hkA.sys_eq linkA hkV.chk hkV.sys_eq s₀ calls
+    (relativizedAfter_ixAggr_fixed_of_children_closed hkA hwtA hkV
+      (fun _ => (fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA).children)
+      calls hExec)
+    d adv hQ root hW
+
+/-- **Callback-free 123-bit generic oracle-gate tree-order `VSet.{u}` content-fidelity capstone
+(`generic_aggr_fidelity_capstone_of_oracleGate_closed`):**
+snaps `generic_aggr_capstone_of_oracleGate_closed` directly into `AggrFidelity.aggregate_fidelity_of_inorder_stored_VSet`
+for any caller-supplied failure predicate discharged from the valid tree + `InorderDischarged`
+fidelity fold (zero `ChildWeakBridgeG`, zero `PartitionChannelConsistent`, zero `WellFounded Dep`). -/
+theorem generic_aggr_fidelity_capstone_of_oracleGate_closed.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {source : Aiur.Generic.Source F} {entry : String}
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA idxV : ℕ}
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk vkV kV sysV TV) (hwtV : keyRowWeightsMirrorOk kV = true)
+    (linkA : DigestLink source entry kA sysA TA idxA)
+    (unitA : linkA.result = .tuple [])
+    (hEntry : CompiledAggrEntrySound source entry)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hMatch : ∀ k l₀ l n,
+      let sel := genericWeakSelectorM (kV := kV) (sysV := sysV) (TV := TV)
+        hkA.dec hkA.chk hkA.sys_eq linkA unitA hEntry
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA sel.children (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      ∀ c ∈ sel.children l n, ∃ G cs tr,
+        OracleGatedAggrWitness aggrRepIface kA kV idxA k n G cs tr ∧
+        c ∈ decodedChildren (childDec aggrRepIface) cs ∧
+        CallsLogged (oracleTraceToLog (childTraceCore G c)) (calls k l n c))
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : letI := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+      ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let sel := genericWeakSelectorM (kV := kV) (sysV := sysV) (TV := TV)
+        hkA.dec hkA.chk hkA.sys_eq linkA unitA hEntry
+      let ob := relativizedAfter_ixAggr_obligation_of_children_closed s₀ hkA hwtA hkV hwtV
+        (fun _ => sel.children) calls hMatch
+      (∀ p n, p.length ≤ d → nodeAt sel.children l n₀ p = some n →
+        RelativizedValid (ob.recSystem k) l n) →
+      (∀ l' n, RelativizedValid (ob.recSystem k) l' n → IsVmNode kA kV n →
+        Ix.Cert.Aggr.MultiStarkAggrPcd.VmChildStatementWithCap MAX_BATCH_ROWS
+          kA kV sysV TV idxV n) →
+      (∀ l' n, RelativizedValid (ob.recSystem k) l' n → ¬ IsVmNode kA kV n →
+        Refine.EndToEnd.AcceptedSoundGeneric.GenericInnerWitnessed source entry kA kV idxA n
+          (sel.children l' n)) →
+      (∀ (leaves : List ByteNode) (subj asm : ByteNode → _root_.Address → Prop)
+         (rootS rootA : _root_.Address → Prop)
+         (entryOf : ByteNode → IxCCAiur.Compression.Refine.AggrFidelity.VerifiedLeafEntry),
+        _root_.Aggr.InorderDischarged subj asm leaves rootS rootA →
+        (∀ x, ¬ rootA x) →
+        (∀ lf ∈ leaves, ∀ s, subj lf s →
+          IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ (entryOf lf).r.seeds) →
+        (∀ lf ∈ leaves, ∀ X₀,
+          IxCCAiur.Compression.Refine.AggrFidelity.AggrStateValid Ix.Kernel.VSet.{u}
+            (leaves.map (fun x => (entryOf x).r)) X₀ →
+          (∀ a, asm lf a →
+            IxCCAiur.Compression.Refine.AggrFidelity.AddrStoredInEnv
+              (leaves.map (fun x => (entryOf x).r)) X₀ a) →
+          IxCCAiur.IxVM.Fidelity.LeafBase Ix.Kernel.VSet.{u} (entryOf lf).r X₀) →
+        let rs := leaves.map (fun lf => (entryOf lf).r)
+        let X := IxCCAiur.Compression.Refine.AggrFidelity.aggrEnv rs
+        Ix.Kernel.Model.EnvModelTU Ix.Kernel.VSet.{u} .verified X ∧
+        Ix.Kernel.Model.EnvModelT Ix.Kernel.VSet.{u} .verified X ∧
+        Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} X) ∧
+        IxCCAiur.Compression.Refine.AggrFidelity.AggrOwnedFidelity rs X ∧
+        (∀ lf ∈ leaves, Ix.Kernel.EnvExtCoherent (entryOf lf).r.env X ∧
+          IxCCAiur.IxVM.Fidelity.PublicFidelityFull (entryOf lf).r) ∧
+        (∀ s, rootS s → IxCCAiur.Compression.Refine.AggrFidelity.AddrStoredInEnv rs X s) ∧
+        (∀ ci ∈ X.consts, ci.toConstantVal.type = .const Ix.Kernel.falseName [] → False)) →
+      ¬ TreeFails k sel.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := genericWeakSelectorM (kV := kV) (sysV := sysV) (TV := TV)
+      hkA.dec hkA.chk hkA.sys_eq linkA unitA hEntry
+    let ob := relativizedAfter_ixAggr_obligation_of_children_closed s₀ hkA hwtA hkV hwtV
+      (fun _ => sel.children) calls hMatch
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (ob.recSystem rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        TreeFails rl.1.1.1 sel.children (root rl.1.1) d rl.2)
+      (resolveTreeAfter ob.recSystem d (fun r => r.1.1) (fun r => root r.1)
+        (experiment ob.verifier (afterSetup ob.setup adv) root)) [] ≤
+      (((ob.setupQueries + Q) + ob.verifier.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 :=
+  generic_aggr_capstone_of_oracleGate_closed (idxV := idxV) hkA hwtA hkV hwtV linkA unitA hEntry s₀
+    calls hMatch TreeFails d
+    (fun k l n₀ hall hleaf hinner =>
+      hNotFails k l n₀ hall hleaf hinner (fun _ _ _ _ _ entryOf hOrd hEmpty hSubjSeed hBase =>
+        let h := IxCCAiur.Compression.Refine.AggrFidelity.aggregate_fidelity_of_inorder_stored_VSet hΩ
+          entryOf hOrd hEmpty hSubjSeed hBase
+        ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1⟩))
+    adv hQ root hW
+
+/-- info: 'Oracle.RelativizedAggr.fixed_aggr_fidelity_capstone_of_oracleGate_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggr.fixed_aggr_fidelity_capstone_of_oracleGate_closed
+
+/-- info: 'Oracle.RelativizedAggr.fixed_aggr_fidelity_logged_capstone_of_oracleGate_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggr.fixed_aggr_fidelity_logged_capstone_of_oracleGate_closed
+
+/-- info: 'Oracle.RelativizedAggr.generic_aggr_fidelity_capstone_of_oracleGate_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggr.generic_aggr_fidelity_capstone_of_oracleGate_closed
+
 end Oracle.RelativizedAggr

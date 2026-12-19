@@ -2724,12 +2724,6 @@ theorem pcdCompiledPartitionCoherence_move1_canonical
         entries.map (fun e => (e.claimBytes, e.claim)) →
       IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
       ¬ IxCCAiur.IxVM.PartitionGlue.PartitionLoadedCollision pB bindingBytes b shards)
-    (hChan : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
-      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-      shards.map (fun s => (s.claimBytes, s.claim)) =
-        entries.map (fun e => (e.claimBytes, e.claim)) →
-      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
-      IxCCAiur.IxVM.PartitionGlue.PartitionChannelConsistent pB b shards)
     (hDag : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
       (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) =
@@ -2749,7 +2743,6 @@ theorem pcdCompiledPartitionCoherence_move1_canonical
     (fun pB bindingBytes shards hMap hVP =>
       IxCCAiur.IxVM.PartitionGlue.partitionMove1Closed_of_verifiedPartition_canonical hVP
         (hNoCol pB bindingBytes shards hMap hVP)
-        (hChan pB bindingBytes shards hMap hVP)
         (hDag pB bindingBytes shards hMap hVP)
         (hCanon pB bindingBytes shards hMap hVP))
 
@@ -3257,10 +3250,10 @@ def ShardedPartitionMove1CanonicalOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{
                    cv.name ≠ Ix.Kernel.sorryAxName →
                    cv.type ≠ .const Ix.Kernel.falseName [])))
 
-/-- **Stage 2 Move 1 Deterministic Canonical PCD-Tree Sharded Partition Gluing Theorem:**
+/-- **Move 1 Deterministic Canonical PCD-Tree Sharded Partition Gluing Theorem:**
 discharges `ShardedPartitionMove1CanonicalOutcome` directly from
 `¬ CompiledIxVMVSetFullConsumerFails` + `PcdShardedPartitionWitness` +
-`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot` via
+`PartitionDagClosed` + `PartitionCanonicalPreAnnot` via
 `PartitionGlue.gluePartition_move1_VSet_canonical` (ZERO opaque `PartitionMove1Closed`,
 ZERO `CrossEnvKernelEvalAgree`, ZERO `PartitionOrderedCoherent`). -/
 theorem shardedPartitionMove1CanonicalOutcome_of_not_fullFails
@@ -3270,11 +3263,6 @@ theorem shardedPartitionMove1CanonicalOutcome_of_not_fullFails
     (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
     {bindRef : ByteArray} {b : _root_.Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hPart : PcdShardedPartitionWitness kA kV idxV ch n₀ d l bindRef b shardSpecs)
-    (hChan : ∀ (pBind : IxCCAiur.IxVM.VerifyParams)
-        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
-      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
-      IxCCAiur.IxVM.PartitionGlue.PartitionChannelConsistent pBind b shards)
     (hDag : ∀ (pBind : IxCCAiur.IxVM.VerifyParams)
         (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
@@ -3314,7 +3302,6 @@ theorem shardedPartitionMove1CanonicalOutcome_of_not_fullFails
             ⟨hok, hde, hsc, hAllVer s hs⟩ }
       exact Or.inr (Or.inr
         (IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_VSet_canonical hΩ hVP
-          (hChan pBind shards hMapEq hVP)
           (hDag pBind shards hMapEq hVP)
           (hCanon pBind shards hMapEq hVP)))
     · have hColEx : ∃ s ∈ shards, ClaimBytesCollision s.params s.claimBytes := by
