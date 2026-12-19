@@ -1,6 +1,8 @@
 import IxCC.Exe.Cells.BytesExe
 import IxCC.Exe.Cert.CellsGrounded
-import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.VerifySoundStdinA
+import IxCCCorrect.GroundArrayL
+import IxCCCorrect.GroundExt
 import IxCCCorrect.CellsGroundedSound
 
 /-!

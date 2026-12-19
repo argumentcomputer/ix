@@ -135,16 +135,6 @@ def part (a : Assert) (_ : Options) (work : FilePath) : IO (Array String) := do
           expect a ok s!"the {root} object on {ns} returns {want}"
       | .zero .. => expect a false s!"Compile.check compiled {root} without plain RC at --rc on"
   out := out.push "mulHi32, rotr32: grounded under --grounded, objects return the word on 4 inputs each"
-  -- `wordRouteDecision`: the named refusal is the verdict whatever the `Nat` routes decided
-  let w64 : IxCC.Recheck.Err := { stage := .cert, code := IxCC.Cli.wordW64Code, message := "w" }
-  for lvl in ([.grounded, .shaped, .replayOnly] : List X86.Exe.Cert.CertLevel) do
-    for d in [(.ok (false, false, false, none) :
-          Except IxCC.Recheck.Err (Bool × Bool × Bool × Option IxCC.SrcShape.Cert)),
-        .ok (true, false, true, none),
-        .error { stage := .cert, code := "shape.root", message := "n" }] do
-      expect a (match IxCC.Cli.wordRouteDecision lvl (some (.error w64)) d with
-          | .error e => e.code == IxCC.Cli.wordW64Code | .ok _ => false)
-        "word route: word.w64-root is the verdict at every level"
   return out
 
 end IxCCTests.Exe.WordRoots

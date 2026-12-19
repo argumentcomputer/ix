@@ -1,6 +1,4 @@
 import IxCC.X86.Exe.Bytes.Proof.Main
-import IxCC.Exe.Cert.Proof
-import IxCC.Exe.CertShaped
 import IxCC.Exe.Bytes.RcExe
 import IxCC.Exe.Bytes.Kept
 import IxCC.Shape.Src.ByteCheck
@@ -96,9 +94,6 @@ lemmas. Every theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Bytes.byte_shell_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.byte_shell_sound
 
-/-- info: 'IxCC.Exe.Cert.verifyExeBytesStdin_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesStdin_sound
-
 /-- info: 'IxCC.Rt.Proof.layList_heapAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.layList_heapAt
 
@@ -119,9 +114,6 @@ lemmas. Every theorem's axiom set, exactly. -/
 
 /-- info: 'IxCC.Exe.Bytes.byte_exe_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Bytes.byte_exe_sound
-
-/-- info: 'IxCC.Exe.Bytes.verifyExeBytesStdin_exe_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Bytes.verifyExeBytesStdin_exe_sound
 
 /-- info: 'IxCC.Rt.Rc.Proof.bytesArrEntry_sim_fir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Proof.bytesArrEntry_sim_fir
@@ -182,6 +174,3 @@ lemmas. Every theorem's axiom set, exactly. -/
 
 /-- info: 'IxCC.Exe.Bytes.RcOpt.byte_exe_trailer_allT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Bytes.RcOpt.byte_exe_trailer_allT
-
-/-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound

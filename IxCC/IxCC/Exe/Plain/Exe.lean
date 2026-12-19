@@ -1,24 +1,95 @@
-import IxCC.Exe.Machine.Exe
-import IxCC.Exe.Cert.Proof
+import IxCC.Exe
+import IxCC.Backend.Proof.Emit
+import IxCC.Recheck.Proof.Parts
+import IxCC.Recheck.Proof.Front
+import IxCC.Recheck.Proof.Sound
+import IxCC.Recheck.Rc.Proof.Parts
+import IxCC.Recheck.Rc.Proof.UnifiedSound
+import IxCC.CompileClaim.Proof
+import IxCC.Recheck.OptReplay
 import IxCC.X86.Exe.Plain.Proof.Shell
 
-/-! # End-to-End Plain Executable & Certified-Executable Theorems
+/-! # End-to-End Plain Executable Theorems
 
 Composes the plain `--exe` shell theorem (`X86.Exe.Plain.plain_shell_sound` /
 `plain_shell_unspecified`) with the per-call compiler refinement theorems
 (`Recheck.sound_at` for immortal & zero-RC, `Recheck.RcReplay.soundUnified_at` for
-plain RC), and lifts `Exe.Cert.verifyExeBytes_sound` all the way to x86-64
-process execution for BOTH plain `--exe` (`verifyExeBytes_plain_sound`) and
-`--exe --machine` (`verifyExeBytes_machine_sound`):
+plain RC):
 
 - `plain_exe_sound`, `plain_exe_unspecified`
-- `Rc.plain_exe_sound`, `Rc.plain_exe_unspecified`
-- `verifyExeBytes_plain_sound`, `verifyExeBytes_machine_sound`
-
-This retires the unproved `x86-linux-exe-shell` trust entry and bridges the
-`.o` vs. runnable certified `f.x86` gap (`BE-1`, `BE-2`, `BE-3`, `KF-4`, `N5`). -/
+- `Rc.plain_exe_sound`, `Rc.plain_exe_unspecified` -/
 
 set_option autoImplicit false
+
+namespace IxCC.X86.Exe.Process
+
+/-- `Rt.lower` exports the Cfg program's exports, in order. -/
+theorem lower_roots_fst {rc : Rt.Config} {C : Cfg.Program} {l : Rt.Lowered} (h : Rt.lower rc C = .ok l) :
+    l.roots.map Prod.fst = C.exports := by
+  unfold Rt.lower at h
+  cases hm : C.exports.head? with
+  | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at h
+  | some main =>
+    simp only [hm, bind, Except.bind] at h
+    cases hr : C.funs.toList.find? (C.size ≤ ·.1) with
+    | some p => simp [hr, throw, throwThe, MonadExceptOf.throw] at h
+    | none =>
+      simp only [hr] at h
+      split at h
+      · cases h
+      · simp only [pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        apply List.ext_getElem
+        · simp
+        · intro i h1 h2
+          simp [List.getElem_zipIdx]
+
+/-- The first root of `rootsOf` over the standard rows is the linked object's root 0. -/
+theorem head_linkedRoot {rcfg : Recheck.Config} {src : Src.Program} {C : Cfg.Program} {l : Rt.Lowered}
+    (hfst : l.roots.map Prod.fst = C.exports) {r : Recheck.Root}
+    (hr : (Recheck.rootsOf rcfg src C l
+      ((List.range src.roots.length).zip (src.roots.zip (C.exports.zip l.roots)))).head? = some r) :
+    (l.roots.zipIdx.map fun (p, i) =>
+      ({ symbol := p.2, params := Recheck.cfgParams C p.1,
+         ty := (src.roots[i]?).bind fun entry => Recheck.rootTy src C entry.2 } : X86.Linked.Root))[0]? =
+      some { symbol := r.symbol, params := r.params, ty := r.ty } := by
+  cases hs : src.roots with
+  | nil => simp [hs, Recheck.rootsOf] at hr
+  | cons s0 srest =>
+    cases hl : l.roots with
+    | nil => simp [hs, hl, Recheck.rootsOf] at hr
+    | cons l0 lrest =>
+      cases he : C.exports with
+      | nil => rw [hl, he] at hfst; simp at hfst
+      | cons e0 erest =>
+        rw [hl, he] at hfst
+        have h0 : l0.1 = e0 := (List.cons.inj hfst).1
+        obtain ⟨addr, cst⟩ := s0
+        obtain ⟨fn, sym⟩ := l0
+        rw [hs, he, hl, List.length_cons, List.range_succ_eq_map] at hr
+        simp only [List.zip_cons_cons, Recheck.rootsOf, List.head?_cons, Option.some.injEq] at hr
+        subst hr
+        simp only at h0
+        subst h0
+        rfl
+
+/-- `toRecheckArtifact`'s artifact: `RcReplay.runUnified`'s levels, object and roots. -/
+theorem toRecheck_spec {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact} {a' : Recheck.Artifact}
+    (h' : a.toRecheckArtifact c = .ok a') :
+    ∃ xv xl, a' =
+      { src := a.front.src, checked := a.front.checked, lam := a.front.lam, anf := a.front.anf,
+        fir := a.front.fir, own := Own.immortal a.front.fir, cfg := a.front.cfg.base, lowered := a.front.lowered,
+        xv, xl, backend := a.backend, roots := a.roots } := by
+  unfold Recheck.RcReplay.Artifact.toRecheckArtifact at h'
+  simp only [bind, Except.bind, Except.mapError] at h'
+  split at h'
+  · cases h'
+  · split at h'
+    · cases h'
+    · simp only [pure, Except.pure, Except.ok.injEq] at h'
+      exact ⟨_, _, h'.symm⟩
+
+end IxCC.X86.Exe.Process
 
 namespace IxCC.Exe.Plain
 
@@ -610,170 +681,5 @@ inductive ReplaySource (cfg : Recheck.Config) (P : Src.Program) :
       (h : Recheck.OptReplay.runOptRc cfg P c = .ok a) :
       ReplaySource cfg P a.toRecheckArtifact (srcPlainEval a.front.src a.front.checked a.front.view)
         (fun ns => a.front.GoesWrong (0, ns))
-
-/-- `ReplaySource` for the `--machine` kind: the source call and the "goes wrong" set over
-(state, event) pairs of the replay's artifact. -/
-inductive MachineReplaySource (cfg : Recheck.Config) (P : Src.Program) :
-    Recheck.Artifact → Exe.Machine.Call → (Nat → Nat → Prop) → Prop
-  | replay {c : Recheck.Cert} {a : Recheck.Artifact} (h : Recheck.run cfg P c = .ok a) :
-      MachineReplaySource cfg P a (Exe.Machine.srcCall a) (fun s e => a.front.GoesWrong (0, [s, e]))
-  | rcReplay {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact} {a' : Recheck.Artifact}
-      (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (h' : a.toRecheckArtifact c = .ok a') :
-      MachineReplaySource cfg P a' (Exe.Machine.Rc.srcCall a)
-        (fun s e => a.front.GoesWrong (0, [s, e]))
-  | optReplay {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
-      (h : Recheck.OptReplay.runOpt cfg P c = .ok a) :
-      MachineReplaySource cfg P a.toRecheckArtifact (Exe.Machine.Opt.srcCall a)
-        (fun s e => a.front.GoesWrong (0, [s, e]))
-  | rcOptReplay {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
-      (h : Recheck.OptReplay.runOptRc cfg P c = .ok a) :
-      MachineReplaySource cfg P a.toRecheckArtifact (Exe.Machine.RcOpt.srcCall a)
-        (fun s e => a.front.GoesWrong (0, [s, e]))
-
-/-- **Plain executables accepted by `ixcc verify-exe`** (`v.exeKind = .plain`,
-default kernel limits). There are an ingested input `inp` whose seed closure the kernel
-admitted for the claim's target, an artifact `a` that a replay of `inp.program` under some
-certificate produced (`ReplaySource`), and the core image `ce.bytes` that `Exe.build a`
-writes, which the file reproduces under `zeroShdr` with an `int3` page tail and a valid
-trailer, such that every finite trace of the core image satisfies `PlainExeOutcome`
-against that replay's source evaluator and "goes wrong" set.
-
-This is safety relative to SrcEval on a certificate-derived program: `PlainExeOutcome`
-allows the resource outcomes and the empty trace on every input, and leaves the trace
-unconstrained wherever the replay's program goes wrong (W1, W3, W4 of `IxCCCorrect.Today`).
-`IxCCCorrect.correctToday_of_verifyExeBytes` states the same over the file's loader state. -/
-theorem verifyExeBytes_plain_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {v : Exe.Cert.VerifiedExe}
-    (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .plain) :
-    ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
-      (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
-      (a : Recheck.Artifact) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe)
-      (srcEval : List Nat → Option Obs → Prop) (goesWrong : List Nat → Prop),
-      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
-        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
-        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
-      Exe.build a v.layout = .ok ⟨inpExe, ce⟩ ∧
-      ReplaySource (Recheck.Config.forInput { names := v.rootNames, isa := some v.replayIsa } inp) inp.program a
-        srcEval goesWrong ∧
-      X86.Exe.Cert.zeroShdr (exeBytes.extract 0 ce.bytes.size) = ce.bytes ∧
-      (∀ i, ce.bytes.size ≤ i → i < alignUp ce.bytes.size X86.Exe.Cert.certPageSize →
-        exeBytes.data[i]? = some X86.Exe.Cert.trapByte) ∧
-      X86.Exe.Cert.checkTrailer ce.bytes payloadBytes exeBytes = true ∧
-      (∀ {args : List (List Nat)}, ArgsOk args →
-        ∀ {s₀ : ByteEval.State}, Loaded (Certified.checked ce) args s₀ →
-        ∀ {σ : List Sys}, Trace ce.bytes s₀ σ →
-          PlainExeOutcome srcEval goesWrong inpExe.arity inpExe.result
-            (fileBase + ce.plan.placement.dataOffset) args σ) := by
-  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
-    -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, hcore, hsled, -, -,
-    hImmRun, hRcRun, hPlain, -⟩ := Exe.Cert.verifyExeBytes_sound h
-  obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
-  subst hceEq
-  cases hpol : v.claim.policy with
-  | immortal =>
-    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
-    · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce, _, _,
-        hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => plain_exe_sound hrun hb hargs hload hσ⟩
-    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, inpExe, ce, _, _,
-        hacc, hrest, hmod, hb, .optReplay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => Opt.plain_exe_sound hrun hb hargs hload hσ⟩
-  | zeroRc =>
-    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
-    · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce, _, _,
-        hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => plain_exe_sound hrun hb hargs hload hσ⟩
-    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, inpExe, ce, _, _,
-        hacc, hrest, hmod, hb, .optReplay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => Opt.plain_exe_sound hrun hb hargs hload hσ⟩
-  | plainRc =>
-    rcases hRcRun hpol with ⟨cert, rcArt, _, hrun, hto⟩ | ⟨cert, rcOptArt, _, hrun, rfl⟩
-    · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce, _, _,
-        hacc, hrest, hmod, hb, .rcReplay hrun hto, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => Rc.plain_exe_sound hrun hto hb hargs hload hσ⟩
-    · exact ⟨payloadBytes, inp, tc, cl, rcOptArt.toRecheckArtifact, inpExe, ce, _, _,
-        hacc, hrest, hmod, hb, .rcOptReplay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => RcOpt.plain_exe_sound hrun hb hargs hload hσ⟩
-
-/-- **Machine executables accepted by `ixcc verify-exe`** (`v.exeKind = .machine`): the
-statement of `verifyExeBytes_plain_sound` over `Process.Outcome`, with the source call and
-"goes wrong" set of the replay that produced `a` (`MachineReplaySource`). The same weaknesses
-apply: SrcEval on a certificate-derived program, resource outcomes allowed, and no constraint
-past a state and event where the replay's program goes wrong. -/
-theorem verifyExeBytes_machine_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {v : Exe.Cert.VerifiedExe}
-    (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .machine) :
-    let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
-    ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
-      (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
-      (a : Recheck.Artifact) (root : Recheck.Root)
-      (ce : X86.Exe.Machine.Certified L root.symbol a.object)
-      (srcCall : Exe.Machine.Call) (goesWrong : Nat → Nat → Prop),
-      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
-        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
-        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
-      Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧
-      MachineReplaySource (Recheck.Config.forInput { names := v.rootNames, isa := some v.replayIsa } inp) inp.program a
-        srcCall goesWrong ∧
-      X86.Exe.Cert.zeroShdr (exeBytes.extract 0 ce.checked.bytes.size) = ce.checked.bytes ∧
-      (∀ i, ce.checked.bytes.size ≤ i → i < alignUp ce.checked.bytes.size X86.Exe.Cert.certPageSize →
-        exeBytes.data[i]? = some X86.Exe.Cert.trapByte) ∧
-      X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
-      (∀ {args : List (List Nat)}, ArgsOk args →
-        ∀ {s₀ : ByteEval.State}, Loaded ce.checked args s₀ →
-        ∀ {σ : List Sys}, Trace ce.checked.bytes s₀ σ →
-          Outcome srcCall goesWrong
-            (fileBase + ce.checked.plan.placement.dataOffset) args σ) := by
-  intro L
-  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
-    -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, hcore, hsled, -, -,
-    hImmRun, hRcRun, -, hMach⟩ := Exe.Cert.verifyExeBytes_sound h
-  obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind
-  subst hceEq
-  have hm : Exe.machine a = .ok root := by
-    unfold Exe.buildMachine at hb
-    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hb
-    cases hmr : Exe.machine a with
-    | error e => simp [hmr] at hb
-    | ok r0 =>
-      simp only [hmr] at hb
-      split at hb
-      · split at hb
-        · simp only [Except.ok.injEq, Sigma.mk.injEq] at hb
-          rcases hb with ⟨rfl, _⟩
-          rfl
-        · cases hb
-      · cases hb
-  cases hpol : v.claim.policy with
-  | immortal =>
-    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
-    · exact ⟨payloadBytes, inp, tc, cl, a, root, ce, _, _,
-        hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => machine_exe_sound hrun hm ce hargs hload hσ⟩
-    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, root, ce, _, _,
-        hacc, hrest, hmod, hb, .optReplay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => Opt.machine_exe_sound hrun hm ce hargs hload hσ⟩
-  | zeroRc =>
-    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
-    · exact ⟨payloadBytes, inp, tc, cl, a, root, ce, _, _,
-        hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => machine_exe_sound hrun hm ce hargs hload hσ⟩
-    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, root, ce, _, _,
-        hacc, hrest, hmod, hb, .optReplay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => Opt.machine_exe_sound hrun hm ce hargs hload hσ⟩
-  | plainRc =>
-    rcases hRcRun hpol with ⟨cert, rcArt, _, hrun, hto⟩ | ⟨cert, rcOptArt, _, hrun, rfl⟩
-    · exact ⟨payloadBytes, inp, tc, cl, a, root, ce, _, _,
-        hacc, hrest, hmod, hb, .rcReplay hrun hto, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => Rc.machine_exe_sound hrun hto hm ce hargs hload hσ⟩
-    · exact ⟨payloadBytes, inp, tc, cl, rcOptArt.toRecheckArtifact, root, ce, _, _,
-        hacc, hrest, hmod, hb, .rcOptReplay hrun, hcore, hsled, hchk,
-        fun {_} hargs {_} hload {_} hσ => RcOpt.machine_exe_sound hrun hm ce hargs hload hσ⟩
 
 end IxCC.Exe.Plain

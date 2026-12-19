@@ -2,7 +2,6 @@ import IxCC.Recheck.DefAsserts
 import IxCC.Compile
 import IxCC.Cli
 import IxCC.Recheck.Proof.LiveClosed
-import IxCC.X86.Exe.Machine.Proof.Loaded
 import IxCCTests.Exe.Run
 import IxCCTests.KernelFront.Report
 
@@ -440,8 +439,6 @@ def partExe (a : Assert) : IO Unit := do
     expect a (!(X86.Exe.writeChecked badEnum0).isOk) "BE-2: writeChecked refuses .enum 0"
     let badEnumBig : X86.Exe.Input := { inp with result := .enum (2 ^ 31) }
     expect a (!(X86.Exe.writeChecked badEnumBig).isOk) "BE-2: writeChecked refuses .enum (2^31)"
-    -- BE-7: `bootBase` is canonical x86-64 user-space (`< 2^47`)
-    expect a (X86.Exe.Process.bootBase < 2 ^ 47) "BE-7: bootBase < 2^47 (canonical user-space)"
 
 /-! ## 6. EM-0: `DefAsserts` enforcement (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) -/
 
@@ -588,11 +585,6 @@ def partEM0 (a : Assert) : IO Unit := do
         expect a (e.code == "assert.no_rc")
           s!"H-8: Compile.certifyAuto fails closed with assert.no_rc (got {e.code}: {e.message})"
       | .ok _ => expect a false "H-8: Compile.certifyAuto bypassed @[no_rc] via immortal fallback!"
-    match Cli.produceCert .auto rcCfgFor rcInpNoRc with
-    | .error e =>
-      expect a (e.code == "assert.no_rc")
-        s!"H-8: Cli.produceCert .auto fails closed with assert.no_rc (got {e.code}: {e.message})"
-      | .ok _ => expect a false "H-8: Cli.produceCert .auto bypassed @[no_rc] via immortal fallback!"
     let cfgSingle : Cfg.Program :=
       { funs := NatMap.ofDense [mkCfgFun 10]
         size := 1

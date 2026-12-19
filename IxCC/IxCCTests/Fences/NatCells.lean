@@ -5,7 +5,6 @@ import IxCC.Cfg.Rc.Proof.Array.CellsLimbs
 import IxCC.Cfg.Rc.Proof.Array.CellsRoot
 import IxCC.Cfg.Rc.Proof.Array.CellsCompare
 import IxCC.Cfg.Rc.Proof.NatCtorFree
-import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.NatCells
 import IxCC.Cfg.Rc.Proof.CheckN
 import IxCC.Cfg.Rc.Proof.Array.UniqOps
@@ -127,38 +126,9 @@ import IxCC.Rt.Rc.Proof.LayListCells
 import IxCC.Recheck.Rc.Proof.CellsBytesSound
 import IxCC.Exe.Cells.BytesExe
 
-/-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
+/-! # Fences: the counted-cells `Nat` route
 
-Every text verifier entry refuses an ownership certificate under the big-`Nat` mode's tag
-(`Own.Plain.Certificate.formatNatCells`) until the machine-level theorem at `true` exists
-(`IxCC/Exe/Cert/NatCells.lean`). Each statement within the three standard axioms. -/
-
-/-- info: 'IxCC.Own.Plain.Certificate.decodeFull_natCells' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.Certificate.decodeFull_natCells
-
-/-- info: 'IxCC.Own.Plain.Certificate.admit_natCells' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_natCells
-
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_natCells' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_natCells
-
-/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_natCells
-
-/-- info: 'IxCC.Recheck.RcReplay.runUnified_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runUnified_natCells
-
-/-- info: 'IxCC.Recheck.RcReplay.runArrFirFront_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runArrFirFront_natCells
-
-/-- info: 'IxCC.Recheck.RcReplay.runArrFir_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runArrFir_natCells
-
-/-- info: 'IxCC.Recheck.OptReplay.runOptRc_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOptRc_natCells
-
-/-- info: 'IxCC.Exe.Cert.replayRouteCert_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Cert.replayRouteCert_natCells
+Each statement within the three standard axioms. -/
 
 /-! The tag is not one of the default tags, so no default certificate is read as the mode. -/
 example : IxCC.Own.Plain.Certificate.formatNatCells ≠ IxCC.Own.Plain.Certificate.format ∧

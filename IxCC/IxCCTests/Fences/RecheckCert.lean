@@ -4,13 +4,11 @@ import IxCC.Recheck.Proof.DefAssertsNoRc
 import IxCC.Recheck.Proof.RawGate
 import IxCC.Recheck.Proof.UnboxedCheck
 import IxCC.Target.VerifyOnly
-import IxCC.VerifySound
 
 /-! Required axiom fences for the binary certificate codec (`IxCC.Recheck.Proof.BinaryCert`), the
 semantic `@[no_rc]` and written-contract bridges (`IxCC.Recheck.Proof.DefAssertsNoRc`), the raw-program
 gate (`IxCC.Recheck.Proof.RawGate`), the unboxed
-check (`IxCC.Recheck.Proof.UnboxedCheck`), the verify-only admission (`IxCC.Target.VerifyOnly`) and the
-certificate-level check of `verify-exe` (`verifyExeBytesCertified_sound`).
+check (`IxCC.Recheck.Proof.UnboxedCheck`), and the verify-only admission (`IxCC.Target.VerifyOnly`).
 
 Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. -/
 
@@ -41,9 +39,6 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 
 /-- info: 'IxCC.Target.VerifyOnly.admitClosure_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Target.VerifyOnly.admitClosure_sound
-
-/-- info: 'IxCC.verifyExeBytesCertified_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.verifyExeBytesCertified_sound
 
 /-- info: 'IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved

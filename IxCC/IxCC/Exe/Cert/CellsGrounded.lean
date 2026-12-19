@@ -15,8 +15,8 @@ Pure, total, D17-compliant (zero `Lean.Json`, zero proof/grounding-model imports
 and standalone verifier for self-contained grounded counted-cells (`natCells := true`) ELF64
 executables carrying a hardened `.ix.cert` Mode `0x03` trailer:
 
-* `modeCellsGrounded` (`0x03`): disjoint from `X86.Exe.Cert.modeRecheck` (`0x01`),
-  `X86.Exe.Cert.modeSuccinct` (`0x02`), and bare `CellsCertFile` route tags (`4` / `5`).
+* `modeCellsGrounded` (`0x03`): disjoint from retired version tags `0x01` and `0x02`,
+  and from bare `CellsCertFile` route tags (`4` / `5`).
 * `CellsGroundedPayload`: canonical binary framing carrying `isOpt`, `isaV3`, layout (`stack`,
   `region`), `rootNames`, `CompileClaim` wire bytes, `CellsCert` / `CellsOptCert` bytes,
   embedded closure (`envBytes`), `Src.Hints` sidecar (`eqBytes`), and `SrcShape.Cert`
@@ -45,8 +45,8 @@ open IxCC.Rt.Rc.Array (ListLayout)
 
 /-! ## Section 1: Mode `0x03` Self-Contained Grounded Cells Payload Codec -/
 
-/-- Packaging mode byte `0x03`: self-contained grounded counted-cells `.ix.cert` payload,
-disjoint from `X86.Exe.Cert.modeRecheck` (`0x01`) and `X86.Exe.Cert.modeSuccinct` (`0x02`). -/
+/-- Format version tag `0x03`: self-contained grounded counted-cells `.ix.cert` payload,
+following `X86.Exe.Cert.certMagic` so stale `0x01`/`0x02` trailers fail on the first tag byte. -/
 def modeCellsGrounded : UInt8 := 0x03
 
 /-- Fixed memory-management policy carried and enforced by Mode `0x03` grounded counted-cells
@@ -1282,8 +1282,8 @@ theorem verifyCellsExeBytesGroundedBytes_parts {exeBytes : ByteArray}
 
 /-! ## Section 7: Mode-Byte Disjointness & Codec Smoke Guards -/
 
-#guard modeCellsGrounded != X86.Exe.Cert.modeRecheck
-#guard modeCellsGrounded != X86.Exe.Cert.modeSuccinct
+#guard modeCellsGrounded != 0x01
+#guard modeCellsGrounded != 0x02
 #guard
   let sample : CellsGroundedPayload := {
     isOpt := true

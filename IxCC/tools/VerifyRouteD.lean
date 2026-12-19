@@ -1,4 +1,4 @@
-import IxCCCorrect.Ep1Bridge.Shipped
+import IxCCCorrect.Ep1Bridge.CellsShipped
 
 /-! Independent consumer of the grounded stdin verifier. Run with `lake env lean --run`
 in IxCC. Keep the proof library outside the production compiler's import closure.
@@ -9,7 +9,7 @@ Exit codes:
 - `3`: Route D rejected the artifact, pins, or theorem closure.
 - `5`: `--closures-only` passed (partial check — no executable or ABI verified; intentionally non-zero). -/
 
-open IxCC IxCC.Correct.Ep1Bridge
+open IxCC IxCC.Correct.Ep1Bridge IxCC.Correct.Ep1Bridge.Cells
 
 private def pin (s : String) : IO Ixon.Address := do
   let some a := Ixon.Address.fromString s
@@ -42,7 +42,7 @@ def main (args : List String) : IO UInt32 := do
     return 5
   else
     let exeBytes ← IO.FS.readBinFile elf
-    let some _ := verifyUnified pins exeBytes binBytes thmBytes none binaryLimits theoremLimits
+    let some _ := IxCC.Correct.Ep1Bridge.Cells.verify pins exeBytes binBytes thmBytes none binaryLimits theoremLimits
       | IO.eprintln "Route D rejected the artifact, pins or theorem closure"
         return 3
     IO.println s!"ELF BLAKE3 {Ixon.Address.blake3Pure exeBytes}"

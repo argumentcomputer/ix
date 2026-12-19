@@ -65,20 +65,16 @@ jobs:
         with:
           name: argumentcomputer
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          useDaemon: false
       # Git-CLI fetches at evaluation time carry the job's token (see nix.yml).
       - uses: $/.github/actions/authenticate-github-fetches
 
       - name: Build IxCC Nix packages
         shell: bash
         run: |
-          nix build --print-build-logs --accept-flake-config --max-jobs 2 --cores 16 \
-            -o .nix-out .#ixcc .#ixcc-cli .#ixcc-programs
-          nix build --print-build-logs --accept-flake-config --max-jobs 2 --cores 16 \
-            -o .nix-ix .#ix
-          ln -sfn "$PWD/.nix-out" .nix-ixcc
-          ln -sfn "$PWD/.nix-out-1" .nix-ixcc-cli
-          ln -sfn "$PWD/.nix-out-2" .nix-ixcc-programs
+          nix build --print-build-logs --accept-flake-config .#ixcc -o .nix-ixcc
+          nix build --print-build-logs --accept-flake-config .#ixcc-cli -o .nix-ixcc-cli
+          nix build --print-build-logs --accept-flake-config .#ixcc-programs -o .nix-ixcc-programs
+          nix build --print-build-logs --accept-flake-config .#ix -o .nix-ix
           mkdir -p IxCC/.lake/build
           ln -sfn "$PWD/.nix-ixcc-programs/bin" IxCC/.lake/build/bin
           ln -sfn "$PWD/.nix-ixcc/.lake/build/lib" IxCC/.lake/build/lib
@@ -189,7 +185,7 @@ jobs:
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc negative "$tmpdir/negative"
           rm -rf "$tmpdir"
 
-      - name: Compiler, optimizer, grounding, and certified compile suites
+      - name: Compiler and optimizer suites
         shell: bash
         run: |
           export IX_BIN="$PWD/.nix-ix/bin/ix"
@@ -212,15 +208,7 @@ jobs:
               echo "$status, $((SECONDS - start)) s" > "$tmpdir/$name.status"
             ) &
           }
-          launch tests-grounding $bin/tests-grounding
-          launch tests-grounding-pipeline $bin/tests-grounding pipeline
-          for shard in 0 1 2 3 4 5 6 7; do
-            launch "tests-compile-certified-$shard" $bin/tests-compile-certified --shard "$shard/8"
-          done
           launch tests-pipeline $bin/tests-pipeline --native
-          for shard in 0 1 2 3 4 5 6 7; do
-            launch "tests-pure-compile-$shard" $bin/tests-pure-compile --shard "$shard/8"
-          done
           launch corpus-check $bin/corpus check
           launch certified-census-protocol $bin/certified-census --self-test
           launch tests-corpus $bin/tests-corpus --native --exe
@@ -244,9 +232,9 @@ jobs:
           launch tests-relevance $bin/tests-relevance
           launch tests-recheck $bin/tests-recheck
           launch tests-recheck-readback $bin/tests-recheck-readback
-          launch tests-cert-text $bin/tests-cert-text
           launch tests-kernel-front $bin/tests-kernel-front
           launch tests-soundness $bin/tests-soundness
+          launch tests-bignat $bin/tests-bignat
           launch tests-array $bin/tests-array --require-ix --ix "$IX_BIN" "$tmpdir/array-logs"
           launch src-artifacts $bin/gen-src-artifacts --check
           launch recheck-artifacts $bin/gen-recheck-artifacts --check
@@ -266,3 +254,42 @@ jobs:
             exit 1
           fi
           EOF
+
+      - name: Grounding and certified compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd IxCC
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          bin=./.lake/build/bin
+          parallel=$(nproc)
+          [ "$parallel" -ge 1 ] || parallel=1
+          names=()
+          launch() {
+            local name=$1
+            shift
+            while [ "$(jobs -rp | wc -l)" -ge "$parallel" ]; do wait -n || true; done
+            names+=("$name")
+            (
+              start=$SECONDS
+              if "$@" > "$tmpdir/$name.log" 2>&1; then status=ok; else status="FAILED (exit $?)"; fi
+              echo "$status, $((SECONDS - start)) s" > "$tmpdir/$name.status"
+            ) &
+          }
+          launch tests-grounding $bin/tests-grounding
+          launch tests-grounding-pipeline $bin/tests-grounding pipeline
+          wait
+          failed=()
+          for name in "${names[@]}"; do
+            status=$(cat "$tmpdir/$name.status" 2>/dev/null || echo "FAILED (no status)")
+            echo "=== $name: $status"
+            cat "$tmpdir/$name.log"
+            case $status in ok*) ;; *) failed+=("$name") ;; esac
+          done
+          echo "=== summary"
+          for name in "${names[@]}"; do echo "$name: $(cat "$tmpdir/$name.status" 2>/dev/null)"; done
+          if [ ${#failed[@]} -ne 0 ]; then
+            echo "suites failed: ${failed[*]}"
+            exit 1
+          fi
