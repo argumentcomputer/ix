@@ -1347,7 +1347,7 @@ theorem checkAbsCtorSorts_inv (hO : OpsPackW X ops J W P) {env : Env md} (hP : P
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hc ho
       subst hc; subst ho
-      exact ⟨xq, sorts, hxq', checkStructFieldSortsI_inv_false hO hP hsorts⟩
+      exact ⟨xq, sorts, hxq', (Level.isEquiv_zero_beq_true ctx.sort) ▸ checkStructFieldSortsI_inv_false hO hP hsorts⟩
     | succ ci' =>
       simp only [List.getElem?_cons_succ] at hc ho
       exact checkAbsCtorSorts_inv hO hP hrest ci' c' o' hc ho

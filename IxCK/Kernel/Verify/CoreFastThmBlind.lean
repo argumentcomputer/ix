@@ -1531,8 +1531,7 @@ theorem checkConstantValFinal_rulesJND_natOpt
   | ok type' =>
     simp only [hann] at h
     by_cases hlp : (type'.allLevelParamsDefined cv.levelParams &&
-        Bool.casesOn (motive := fun _ => Bool) pre
-          (cv.type.allLevelParamsDefined cv.levelParams) true) = true
+        cv.type.allLevelParamsDefined cv.levelParams) = true
     case neg => simp [hlp] at h
     simp only [hlp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨hlp2, _⟩ := Bool.and_eq_true _ _ |>.mp hlp
@@ -1818,8 +1817,7 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
         | ok jv =>
           simp only [hannv] at hdef
           by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
-              Bool.casesOn (motive := fun _ => Bool) pre
-                (value.allLevelParamsDefined cv.levelParams) true) = true
+              value.allLevelParamsDefined cv.levelParams) = true
           case neg => simp [hlpv] at hdef
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hdef
           obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
@@ -2009,8 +2007,7 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
             | ok jv =>
               simp only [hannv] at h
               by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
-                  Bool.casesOn (motive := fun _ => Bool) pre
-                    (value.allLevelParamsDefined cv.levelParams) true) = true
+                  value.allLevelParamsDefined cv.levelParams) = true
               case neg => simp [hlpv] at h
               simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
               obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
@@ -2119,8 +2116,7 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
         | ok jv =>
           simp only [hannv] at h
           by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
-              Bool.casesOn (motive := fun _ => Bool) pre
-                (value.allLevelParamsDefined cv.levelParams) true) = true
+              value.allLevelParamsDefined cv.levelParams) = true
           case neg => simp [hlpv] at h
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
           obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv

@@ -206,13 +206,13 @@ theorem constsResolve_instantiateLevelParams (env : Env .anon)
       constsResolve_instantiateLevelParams env ks us e]
 
 /-- Complete environment and lookup invariants extracted from an accepted
-`checkDeclsTrieFinalFromWithFinal` run, including bi-directional exact lookup agreement
-`∀ k, finalFind? ctx.trie k = env.find? k`. -/
-theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
+`checkDeclsTrieFinalFromWithFinal` run (at `EnvModelTU`), including bi-directional exact lookup
+agreement `∀ k, finalFind? ctx.trie k = env.find? k`. -/
+theorem checkDeclsTrieFinalFromWithFinal_factsU (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
     {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
     {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
     FinalTrieInv ctx.trie ∧
     FinalEnvAgree env ctx ∧
@@ -221,7 +221,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
     StoreClosed env ∧
     RecCtorsResolved env ∧
     NatOpGuardInv env ∧
-    EnvModelT V .verified env ∧
+    EnvModelTU V .verified env ∧
     PrimEnableValid ctx.prim env := by
   unfold checkDeclsTrieFinalFromWithFinal at h
   dsimp only at h
@@ -252,7 +252,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
       obtain ⟨htrie', _, _, hag', _, hrc', hfa', hprim', hm'⟩ :=
-        checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0 hrc0
+        checkDeclsTrieFinalLoop_envModelTU (V := V) hinv hag0 hnlaEnd hcaps0 hrc0
           (PrimEnableValid.none env₀) h0 hl
       have htrieEq : ctx1.trie = mkFinalTrieFrom env₀ plannedNew := htrie'
       have hag1 : EnvAgree (mkFinalTrieFrom env₀ plannedNew) limit1 env1 := hag'
@@ -266,11 +266,50 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
           obtain ⟨c, _⟩ := p
           have hle : c ≤ limit1 := hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hfk
           simp [hle]
-      obtain ⟨⟨mp, hT⟩, hE⟩ := hm'
-      have hwf : EnvWF env1 := mp.base2.wf
+      obtain ⟨⟨u, hT⟩, hE⟩ := hm'
+      have hwf : EnvWF env1 := u.mp.base2.wf
       exact ⟨htrieEq.symm ▸ hinv, hfa', hfind, hwf, StoreClosed.of_envWF hwf,
-        hrc', mp.toEnvFacts.nat_op_guard, ⟨⟨mp, hT⟩, hE⟩, hprim'⟩
+        hrc', u.mp.toEnvFacts.nat_op_guard, ⟨⟨u, hT⟩, hE⟩, hprim'⟩
     · exact nomatch h
+
+/-- Complete environment and lookup invariants extracted from an accepted
+`checkDeclsTrieFinalFromWithFinal` run, including bi-directional exact lookup agreement
+`∀ k, finalFind? ctx.trie k = env.find? k`. -/
+theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
+    {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
+    (h0 : EnvModelTU V .verified env₀)
+    (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
+    FinalTrieInv ctx.trie ∧
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    EnvWF env ∧
+    StoreClosed env ∧
+    RecCtorsResolved env ∧
+    NatOpGuardInv env ∧
+    EnvModelT V .verified env ∧
+    PrimEnableValid ctx.prim env :=
+  let ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := checkDeclsTrieFinalFromWithFinal_factsU V h0 h
+  ⟨h1, h2, h3, h4, h5, h6, h7, h8.toT, h9⟩
+
+/-- Complete environment and lookup invariants extracted from an accepted
+`checkDeclsTrieFinalWithFinal` run from `Env.empty` (`EnvModelTU`). -/
+theorem checkDeclsTrieFinalWithFinal_factsU (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {planned : List (ConstantInfo .anon)} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx, env)) :
+    FinalTrieInv ctx.trie ∧
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    EnvWF env ∧
+    StoreClosed env ∧
+    RecCtorsResolved env ∧
+    NatOpGuardInv env ∧
+    EnvModelTU V .verified env ∧
+    PrimEnableValid ctx.prim env :=
+  checkDeclsTrieFinalFromWithFinal_factsU V EnvModelTU.empty h
 
 /-- Complete environment and lookup invariants extracted from an accepted
 `checkDeclsTrieFinalWithFinal` run from `Env.empty`. -/
@@ -288,7 +327,34 @@ theorem checkDeclsTrieFinalWithFinal_facts (V : Type w) [SetTheory V]
     NatOpGuardInv env ∧
     EnvModelT V .verified env ∧
     PrimEnableValid ctx.prim env :=
-  checkDeclsTrieFinalFromWithFinal_facts V EnvModelT.empty h
+  checkDeclsTrieFinalFromWithFinal_facts V EnvModelTU.empty h
+
+/-- Environment and lookup invariants extracted from `ClaimVerify.runCertifiedKernelTrie`
+(`EnvModelTU`). -/
+theorem runCertifiedKernelTrie_factsU (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
+    FinalTrieInv ctx.trie ∧
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    EnvWF env ∧
+    StoreClosed env ∧
+    RecCtorsResolved env ∧
+    NatOpGuardInv env ∧
+    EnvModelTU V .verified env ∧
+    PrimEnableValid ctx.prim env := by
+  unfold runCertifiedKernelTrie at h
+  cases hp : planDeclsFinalFrom pre KeyTrie.empty Env.empty ds with
+  | none => simp only [hp] at h; cases h
+  | some planned =>
+    simp only [hp] at h
+    cases hc : checkDeclsTrieFinalWithFinal claimKernelFuel pre ev planned ds with
+    | error _ => simp only [hc] at h; cases h
+    | ok res =>
+      simp only [hc] at h
+      cases h
+      exact checkDeclsTrieFinalWithFinal_factsU V hc
 
 /-- Environment and lookup invariants extracted from `ClaimVerify.runCertifiedKernelTrie`. -/
 theorem runCertifiedKernelTrie_facts (V : Type w) [SetTheory V]
@@ -303,18 +369,9 @@ theorem runCertifiedKernelTrie_facts (V : Type w) [SetTheory V]
     RecCtorsResolved env ∧
     NatOpGuardInv env ∧
     EnvModelT V .verified env ∧
-    PrimEnableValid ctx.prim env := by
-  unfold runCertifiedKernelTrie at h
-  cases hp : planDeclsFinalFrom pre KeyTrie.empty Env.empty ds with
-  | none => simp only [hp] at h; cases h
-  | some planned =>
-    simp only [hp] at h
-    cases hc : checkDeclsTrieFinalWithFinal claimKernelFuel pre ev planned ds with
-    | error _ => simp only [hc] at h; cases h
-    | ok res =>
-      simp only [hc] at h
-      cases h
-      exact checkDeclsTrieFinalWithFinal_facts V hc
+    PrimEnableValid ctx.prim env :=
+  let ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := runCertifiedKernelTrie_factsU V h
+  ⟨h1, h2, h3, h4, h5, h6, h7, h8.toT, h9⟩
 
 /-- Trie well-formedness (`ctx.trie.WF`) and unenabled-prim invariant
 (`ctx.prim = PrimEnable.none`) extracted from an accepted `checkDeclsTrieFinalFromWithFinal` run. -/
@@ -322,7 +379,7 @@ theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
     {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
     {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
     ctx.trie.WF ∧ ctx.prim = PrimEnable.none := by
   unfold checkDeclsTrieFinalFromWithFinal at h
@@ -354,7 +411,7 @@ theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
       obtain ⟨htrie', hprimEq, _, _, _, _, _, _, _⟩ :=
-        checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0 hrc0
+        checkDeclsTrieFinalLoop_envModelTU (V := V) hinv hag0 hnlaEnd hcaps0 hrc0
           (PrimEnableValid.none env₀) h0 hl
       exact ⟨htrie'.symm ▸ mkFinalTrieFrom_wf env₀ plannedNew, hprimEq⟩
     · exact nomatch h
@@ -367,7 +424,7 @@ theorem checkDeclsTrieFinalWithFinal_trieWF_and_prim (V : Type w) [SetTheory V]
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx, env)) :
     ctx.trie.WF ∧ ctx.prim = PrimEnable.none :=
-  checkDeclsTrieFinalFromWithFinal_trieWF_and_prim V EnvModelT.empty h
+  checkDeclsTrieFinalFromWithFinal_trieWF_and_prim V EnvModelTU.empty h
 
 /-- Trie well-formedness (`ctx.trie.WF`) and `ctx.prim = PrimEnable.none` extracted from
 `ClaimVerify.runCertifiedKernelTrie`. -/

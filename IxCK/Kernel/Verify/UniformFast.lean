@@ -896,7 +896,7 @@ private theorem blockShape?FO_eq (nPd : Nat) (block : List (ConstantInfo md)) :
           · rename_i hc
             simp only [hc, ↓reduceIte, stripPisFO_eq, mapShapeCtors_eq', blockGroupsFO_eq,
               zipBlockMembersFO_eq, mapBlockRecsFO_eq, levelIsZeroFO_eq, natListEqFO_eq,
-              natListContainsFO_eq, Level.isEquiv_zero_beq_true]
+              natListContainsFO_eq]
             cases nIdxs with
             | nil =>
               simp only [List.headD_nil, Nat.add_zero]

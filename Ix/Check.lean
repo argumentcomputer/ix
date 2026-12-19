@@ -110,16 +110,14 @@ def mkWitness (addr : Address) (ixonEnv : Ixon.Env)
     IxVM.ClaimHarness.buildClaimWitness ixonEnv claim {}
 
 /-- Load an `.ixe` for IxVM claims: its environment, given the default role
-    binding when the file carries none (`withDefaultRoleBinding`) and its
-    IxVM model advice (`IxVM.Model.attach`), and a Rust handle over that same
-    environment and advice. -/
+    binding when the file carries none (`withDefaultRoleBinding`), and a Rust
+    handle over that same environment. -/
 def loadBoundIxe (path : String) : IO (Ixon.Env × Aiur.EnvHandle) := do
   let bytes ← IO.FS.readBinFile path
   let env ← match Ixon.deEnvAnon bytes with
     | .error e => throw <| IO.userError s!"Failed to deserialize {path}: {e}"
     | .ok env => pure env
   if env.roleBinding.isSome then
-    let env ← IO.ofExcept (IxVM.Model.attach env)
     match Aiur.EnvHandle.fromBytes bytes (IxVM.ClaimHarness.modelAdviceBytes env) with
     | .error e => throw <| IO.userError s!"EnvHandle.fromBytes {path}: {e}"
     | .ok h => return (env, h)
@@ -267,7 +265,6 @@ def forEachClaim
         let envBytes ← match Ixon.serEnv ixonEnv with
           | .error e => throw (IO.userError s!"serEnv failed for {label}: {e}")
           | .ok b => pure b
-        let ixonEnv ← IO.ofExcept (IxVM.Model.attach ixonEnv)
         let envHandle ← match Aiur.EnvHandle.fromBytes envBytes
             (IxVM.ClaimHarness.modelAdviceBytes ixonEnv) with
           | .error e => throw (IO.userError s!"EnvHandle.fromBytes failed for {label}: {e}")

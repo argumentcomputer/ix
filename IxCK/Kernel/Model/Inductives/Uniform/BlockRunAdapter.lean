@@ -18239,7 +18239,7 @@ theorem uniformBlockChecked_of_declUniformRunJ {env₀ env₂ : Env md}
             exact hst⟩)
       member_lps := hRecsProof.member_lps
       ctor_lps := fun e he => (hCtorFresh1 e he).2.2.2
-      isProp_ok := by rw [show spec.isProp = w.p₁.isProp from rfl, show spec.resSort = w.p₁.resSort from rfl, hw.inds_ok.head_sort]; rfl
+      isProp_ok := by rw [show spec.isProp = w.p₁.isProp from rfl, show spec.resSort = w.p₁.resSort from rfl, hw.inds_ok.head_sort]; exact BlockShape.withSort_isProp _ _
       members_capsWF := fun mem hmem => by
         simp only [spec, mkUniformBlockSpec, List.mem_map, List.mem_range] at hmem
         obtain ⟨m, hm1, rfl⟩ := hmem
@@ -18647,7 +18647,7 @@ theorem uniformBlockChecked_of_declUniformRunJ {env₀ env₂ : Env md}
                   rw [hsn, hlpT, hnpT, hnfT, ← hmsEq, hnF0]; rw [hnIdxM] at hresOk; exact hresOk)
                 (by omega) hi
             · exact towerO5_of_blockFieldSortsJ
-                (by rw [hw.inds_ok.head_sort]; rfl) hbfs hssT
+                (by rw [hw.inds_ok.head_sort]; exact BlockShape.withSort_isProp _ _) hbfs hssT
                 (by rw [← hnF0]; exact hgrT) (by rw [← hnF0, ← hnfT]; exact hi))⟩
       env_eq := henv2Eq.symm }⟩
 

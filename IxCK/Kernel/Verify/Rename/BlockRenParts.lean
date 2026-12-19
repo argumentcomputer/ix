@@ -302,8 +302,8 @@ def blockShapeBody (nPd : Nat) (cvT0 cvR0 : ConstantVal md) (cvTs : List (Consta
         (blockGroups (cvTs.map (·.name)) cvT0.levelParams nPd cvTs.length (blockCtorsOf cs))
       let recsL := blockRecsOf (cvTs.map (·.name)) rs
       match blockLargeOf cvT0.levelParams cvR0 with
-      | some elim => some ⟨members, recsL, nPd, elim, s, true, Level.isEquiv s .zero == some true⟩
-      | none => some ⟨members, recsL, nPd, 0, s, false, Level.isEquiv s .zero == some true⟩
+      | some elim => some ⟨members, recsL, nPd, elim, s, true, Level.isZero s⟩
+      | none => some ⟨members, recsL, nPd, 0, s, false, Level.isZero s⟩
     else none
 
 /-- The recogniser past the splitter, by its shape. -/

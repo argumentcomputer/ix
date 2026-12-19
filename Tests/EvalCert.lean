@@ -2,7 +2,6 @@ import Ix.AssumptionTree
 import Ix.Claim
 import Ix.ClaimContext
 import Ix.IxVM.ClaimHarness
-import Ix.IxVM.Model
 import Ix.Ixon
 import Ix.Store
 
@@ -56,8 +55,7 @@ def run : IO UInt32 := do
     | some _, _ => some <$> hexEnv "IX_EVC_ASM"
     | none, some _ =>
       -- every constant the two endpoints reach but the endpoints themselves
-      let modeled ← IO.ofExcept (IxVM.Model.attach env)
-      let leaves := (IxVM.ClaimHarness.closureFromRoots modeled #[input, output]).toArray.filter
+      let leaves := (IxVM.ClaimHarness.closureFromRoots env #[input, output]).toArray.filter
         fun a => a != input && a != output
       if let some t := check? then
         if leaves.contains t then
@@ -107,9 +105,8 @@ def forge : IO UInt32 := do
   let env ← match Ixon.deEnv (← IO.FS.readBinFile path) with
     | .ok env => pure env
     | .error e => throw <| IO.userError s!"{path}: {e}"
-  let modeled ← IO.ofExcept (IxVM.Model.attach env)
-  let kept := IxVM.ClaimHarness.closureFromRoots modeled keep
-  let own := (IxVM.ClaimHarness.closureFromRoots modeled #[thm]).toArray.filter (!kept.contains ·)
+  let kept := IxVM.ClaimHarness.closureFromRoots env keep
+  let own := (IxVM.ClaimHarness.closureFromRoots env #[thm]).toArray.filter (!kept.contains ·)
   IO.println s!"the theorem's own constants: {own.size}"
   -- rewrite a constant after the own constants it references (the reference graph is
   -- acyclic, so `own.size + 1` rounds settle every one)

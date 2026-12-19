@@ -569,210 +569,6 @@ def blobTrieInsert (t : BlobTrie) (k : DigestWords) (v : ByteList) : BlobTrie :=
   | .empty => .leaf k v
   | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux (mkRadixKey k) v 6 t
 
-/-- Model-advice key override entry: maps a channel-2 model record address to its
-`IxCK` `auxKey ... .model` / `auxKey (auxKey ... .model) (.iota j)` key, plus
-optional `largeIndLvls?` when the model record belongs to a large-eliminator recursor
-(`recLevelParams indLvls d.lvls = indLvls :: [0..indLvls-1]`). -/
-structure ModelKeyEntry where
-  key : Key .anon
-  remapLarge : Bool
-  indLvls : Nat
-  deriving BEq, DecidableEq, Inhabited
-
-/-- Bucket list for 6-level radix `DigestWords → ModelKeyEntry` trie. -/
-inductive AddrModelBucket where
-  | nil
-  | cons (k : DigestWords) (v : ModelKeyEntry) (rest : AddrModelBucket)
-  deriving BEq, DecidableEq, Inhabited
-
-/-- 4-way radix trie mapping `DigestWords → ModelKeyEntry` (`O(1)` `.empty` fast-path). -/
-inductive AddrModelTrie where
-  | empty
-  | leaf (k : DigestWords) (v : ModelKeyEntry)
-  | branch (c0 c1 c2 c3 : AddrModelTrie)
-  | bucket (es : AddrModelBucket)
-  deriving BEq, DecidableEq, Inhabited
-
-def addrModelBucketLookup (k : DigestWords) : AddrModelBucket → Option ModelKeyEntry
-  | .nil => none
-  | .cons ek ev rest =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => addrModelBucketLookup k rest
-
-def addrModelBucketInsert (k : DigestWords) (v : ModelKeyEntry) : AddrModelBucket → AddrModelBucket
-  | .nil => .cons k v .nil
-  | .cons ek ev rest =>
-    match digestWordsEq ek k with
-    | true => .cons ek v rest
-    | false => .cons ek ev (addrModelBucketInsert k v rest)
-
-def addrModelLookupAux (k : DigestWords) (r : SplitRadix6) (depth : Nat) :
-    AddrModelTrie → Option ModelKeyEntry
-  | .empty => none
-  | .leaf ek ev =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => none
-  | .bucket es => addrModelBucketLookup k es
-  | .branch c0 c1 c2 c3 =>
-    let nd := Nat.succ depth
-    match quadAt r depth with
-    | .q0 => addrModelLookupAux k r nd c0
-    | .q1 => addrModelLookupAux k r nd c1
-    | .q2 => addrModelLookupAux k r nd c2
-    | .q3 => addrModelLookupAux k r nd c3
-
-def addrModelLookup (t : AddrModelTrie) (k : DigestWords) : Option ModelKeyEntry :=
-  match t with
-  | .empty => none
-  | .leaf ek ev =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => none
-  | .branch .. => addrModelLookupAux k (splitRadix6Fast k.w0) 0 t
-  | .bucket es => addrModelBucketLookup k es
-
-def addrModelInsertAux (k : DigestWords) (v : ModelKeyEntry) (r : SplitRadix6) :
-    Nat → Nat → AddrModelTrie → AddrModelTrie
-  | 0, _, t =>
-    match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false => .bucket (.cons k v (.cons ek ev .nil))
-    | .bucket es => .bucket (addrModelBucketInsert k v es)
-    | .branch .. => t
-  | rem + 1, depth, t =>
-    match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false =>
-        let eq := quadAt (splitRadix6Fast ek.w0) depth
-        let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
-        let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
-        let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
-        let c3 := match eq with | .q3 => .leaf ek ev | .q0 | .q1 | .q2 => .empty
-        let nd := Nat.succ depth
-        match quadAt r depth with
-        | .q0 => .branch (addrModelInsertAux k v r rem nd c0) c1 c2 c3
-        | .q1 => .branch c0 (addrModelInsertAux k v r rem nd c1) c2 c3
-        | .q2 => .branch c0 c1 (addrModelInsertAux k v r rem nd c2) c3
-        | .q3 => .branch c0 c1 c2 (addrModelInsertAux k v r rem nd c3)
-    | .bucket es => .bucket (addrModelBucketInsert k v es)
-    | .branch c0 c1 c2 c3 =>
-      let nd := Nat.succ depth
-      match quadAt r depth with
-      | .q0 => .branch (addrModelInsertAux k v r rem nd c0) c1 c2 c3
-      | .q1 => .branch c0 (addrModelInsertAux k v r rem nd c1) c2 c3
-      | .q2 => .branch c0 c1 (addrModelInsertAux k v r rem nd c2) c3
-      | .q3 => .branch c0 c1 c2 (addrModelInsertAux k v r rem nd c3)
-
-def addrModelInsert (t : AddrModelTrie) (k : DigestWords) (v : ModelKeyEntry) : AddrModelTrie :=
-  match t with
-  | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrModelInsertAux k v (splitRadix6Fast k.w0) 6 0 t
-
-/-- Bucket list for 6-level radix `DigestWords → DigestWords` trie (`blockAddr → recBlock`). -/
-inductive AddrDigestBucket where
-  | nil
-  | cons (k : DigestWords) (v : DigestWords) (rest : AddrDigestBucket)
-  deriving BEq, DecidableEq, Inhabited
-
-/-- 4-way radix trie mapping `DigestWords → DigestWords` (`O(1)` `.empty` fast-path). -/
-inductive AddrDigestTrie where
-  | empty
-  | leaf (k : DigestWords) (v : DigestWords)
-  | branch (c0 c1 c2 c3 : AddrDigestTrie)
-  | bucket (es : AddrDigestBucket)
-  deriving BEq, DecidableEq, Inhabited
-
-def addrDigestBucketLookup (k : DigestWords) : AddrDigestBucket → Option DigestWords
-  | .nil => none
-  | .cons ek ev rest =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => addrDigestBucketLookup k rest
-
-def addrDigestBucketInsert (k : DigestWords) (v : DigestWords) : AddrDigestBucket → AddrDigestBucket
-  | .nil => .cons k v .nil
-  | .cons ek ev rest =>
-    match digestWordsEq ek k with
-    | true => .cons ek v rest
-    | false => .cons ek ev (addrDigestBucketInsert k v rest)
-
-def addrDigestLookupAux (k : DigestWords) (r : SplitRadix6) (depth : Nat) :
-    AddrDigestTrie → Option DigestWords
-  | .empty => none
-  | .leaf ek ev =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => none
-  | .bucket es => addrDigestBucketLookup k es
-  | .branch c0 c1 c2 c3 =>
-    let nd := Nat.succ depth
-    match quadAt r depth with
-    | .q0 => addrDigestLookupAux k r nd c0
-    | .q1 => addrDigestLookupAux k r nd c1
-    | .q2 => addrDigestLookupAux k r nd c2
-    | .q3 => addrDigestLookupAux k r nd c3
-
-def addrDigestLookup (t : AddrDigestTrie) (k : DigestWords) : Option DigestWords :=
-  match t with
-  | .empty => none
-  | .leaf ek ev =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => none
-  | .branch .. => addrDigestLookupAux k (splitRadix6Fast k.w0) 0 t
-  | .bucket es => addrDigestBucketLookup k es
-
-def addrDigestInsertAux (k : DigestWords) (v : DigestWords) (r : SplitRadix6) :
-    Nat → Nat → AddrDigestTrie → AddrDigestTrie
-  | 0, _, t =>
-    match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false => .bucket (.cons k v (.cons ek ev .nil))
-    | .bucket es => .bucket (addrDigestBucketInsert k v es)
-    | .branch .. => t
-  | rem + 1, depth, t =>
-    match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false =>
-        let eq := quadAt (splitRadix6Fast ek.w0) depth
-        let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
-        let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
-        let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
-        let c3 := match eq with | .q3 => .leaf ek ev | .q0 | .q1 | .q2 => .empty
-        let nd := Nat.succ depth
-        match quadAt r depth with
-        | .q0 => .branch (addrDigestInsertAux k v r rem nd c0) c1 c2 c3
-        | .q1 => .branch c0 (addrDigestInsertAux k v r rem nd c1) c2 c3
-        | .q2 => .branch c0 c1 (addrDigestInsertAux k v r rem nd c2) c3
-        | .q3 => .branch c0 c1 c2 (addrDigestInsertAux k v r rem nd c3)
-    | .bucket es => .bucket (addrDigestBucketInsert k v es)
-    | .branch c0 c1 c2 c3 =>
-      let nd := Nat.succ depth
-      match quadAt r depth with
-      | .q0 => .branch (addrDigestInsertAux k v r rem nd c0) c1 c2 c3
-      | .q1 => .branch c0 (addrDigestInsertAux k v r rem nd c1) c2 c3
-      | .q2 => .branch c0 c1 (addrDigestInsertAux k v r rem nd c2) c3
-      | .q3 => .branch c0 c1 c2 (addrDigestInsertAux k v r rem nd c3)
-
-def addrDigestInsert (t : AddrDigestTrie) (k : DigestWords) (v : DigestWords) : AddrDigestTrie :=
-  match t with
-  | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrDigestInsertAux k v (splitRadix6Fast k.w0) 6 0 t
-
 /-- 4-way radix index set `Nat → Bool` (`O(log_4 N)` via Tier-2 `splitQuad`). -/
 inductive IdxBoolTree where
   | empty
@@ -4432,14 +4228,6 @@ def mapRefKeys (roleTable : WRoleTable) : List DigestWords → List (Key .anon)
   | [] => []
   | a :: rest => keyOfAddr roleTable a :: mapRefKeys roleTable rest
 
-/-- Convert a flat 8-word `DigestWords` into an `Ix.Kernel.Key .anon`, checking
-channel-7 model overrides (`modelKeys`) first and then `roleTable`. -/
-def keyOfAddrWith (roleTable : WRoleTable) (modelKeys : AddrModelTrie)
-    (addr : DigestWords) : Key .anon :=
-  match addrModelLookup modelKeys addr with
-  | some entry => entry.key
-  | none => keyOfAddr roleTable addr
-
 /-- Build 4-slot block `IdxKeyTree` directly from `c.refs : List DigestWords` in one pass. -/
 def buildRefKeysTreeAux (rt : WRoleTable) (q : Nat) (acc : IdxKeyTree) :
     List DigestWords → IdxKeyTree
@@ -4461,32 +4249,6 @@ def buildRefKeysTreeAux (rt : WRoleTable) (q : Nat) (acc : IdxKeyTree) :
 
 def buildRefKeysTree (rt : WRoleTable) (refs : List DigestWords) : IdxKeyTree :=
   buildRefKeysTreeAux rt 0 .empty refs
-
-/-- Build 4-slot block `IdxKeyTree` from `c.refs` with optional channel-7 model key overrides. -/
-def buildRefKeysTreeWithAux (rt : WRoleTable) (modelKeys : AddrModelTrie)
-    (q : Nat) (acc : IdxKeyTree) : List DigestWords → IdxKeyTree
-  | [] => acc
-  | [a0] =>
-    idxKeyBlockInsertFuel 17 acc q (.mk (some (keyOfAddrWith rt modelKeys a0)) none none none)
-  | [a0, a1] =>
-    idxKeyBlockInsertFuel 17 acc q
-      (.mk (some (keyOfAddrWith rt modelKeys a0)) (some (keyOfAddrWith rt modelKeys a1)) none none)
-  | [a0, a1, a2] =>
-    idxKeyBlockInsertFuel 17 acc q
-      (.mk (some (keyOfAddrWith rt modelKeys a0)) (some (keyOfAddrWith rt modelKeys a1))
-           (some (keyOfAddrWith rt modelKeys a2)) none)
-  | a0 :: a1 :: a2 :: a3 :: rest =>
-    buildRefKeysTreeWithAux rt modelKeys (Nat.succ q)
-      (idxKeyBlockInsertFuel 17 acc q
-        (.mk (some (keyOfAddrWith rt modelKeys a0)) (some (keyOfAddrWith rt modelKeys a1))
-             (some (keyOfAddrWith rt modelKeys a2)) (some (keyOfAddrWith rt modelKeys a3))))
-      rest
-
-def buildRefKeysTreeWith (rt : WRoleTable) (modelKeys : AddrModelTrie)
-    (refs : List DigestWords) : IdxKeyTree :=
-  match modelKeys with
-  | .empty => buildRefKeysTree rt refs
-  | .leaf .. | .branch .. | .bucket .. => buildRefKeysTreeWithAux rt modelKeys 0 .empty refs
 
 /-- Read-only constant conversion tables packed into one struct (boxed to 1 pointer
 column by `&D<d>` instead of threading 5 separate table arguments across every AST step). -/
@@ -4862,13 +4624,11 @@ def buildBinderTables (blocks : List WBinderBlock) : BinderTables :=
   | [] => { rootTree := .empty, sharedTree := .empty }
   | _ :: _ => buildBinderTablesAux .empty .empty blocks
 
-/-- Compact read-only binder-annotation context packed into one 4-field struct (no `binders`,
+/-- Compact read-only binder-annotation context packed into one 2-field struct (no `binders`,
 no `rawTree`, no `hasBinderTree` — all sharing entries are already pre-converted in `slots`). -/
 structure AnnotSlotCtx where
   slots : IdxShareSlotTree
   conv : ConvCtx
-  remapLarge : Bool
-  indLvls : Nat
   deriving BEq, DecidableEq, Inhabited
 
 mutual
@@ -4969,44 +4729,14 @@ def lookupBinderBlock (shared : Bool) (index variant : Nat) :
     | true => some b.nodes
     | false => lookupBinderBlock shared index variant rest
 
-/-- Remap positional Ixon universe variables of a large-eliminator recursor or model
-(`0 ↦ indLvls`, `k + 1 ↦ k`). -/
-def remapLargeElimLevelIxon (indLvls : Nat) : Ix.Kernel.Level → Ix.Kernel.Level
-  | .zero => .zero
-  | .succ u => .succ (remapLargeElimLevelIxon indLvls u)
-  | .max a b => .max (remapLargeElimLevelIxon indLvls a) (remapLargeElimLevelIxon indLvls b)
-  | .imax a b => .imax (remapLargeElimLevelIxon indLvls a) (remapLargeElimLevelIxon indLvls b)
-  | .param 0 => .param indLvls
-  | .param (k + 1) => .param k
-
-def mapWUnivsLargeIxon (indLvls : Nat) : List WUniv → List Ix.Kernel.Level
-  | [] => []
-  | u :: rest => remapLargeElimLevelIxon indLvls (wUnivToLevel u) :: mapWUnivsLargeIxon indLvls rest
-
-def remapLargeParamNatList (indLvls : Nat) : NatList → List LevelParam
-  | .nil => []
-  | .cons p rest =>
-    let p' := match p with
-      | 0 => indLvls
-      | k + 1 => k
-    p' :: remapLargeParamNatList indLvls rest
-
-/-- Decode one `WBinderNode` into a pre-annotated `Ix.Kernel.BinderMeta`
-(`IxVM/IxVM/Source/Convert.lean:357-370`); returns `none` for `.undecided`/`.share`.
-When `remapLarge = true`, remaps positional Ixon params `0 ↦ indLvls, k+1 ↦ k`. -/
-def wBinderNodeToMetaWith? (remapLarge : Bool) (indLvls : Nat) : WBinderNode → Option BinderMeta
+/-- Decode one `WBinderNode` into a pre-annotated `Ix.Kernel.BinderMeta`;
+returns `none` for `.undecided`/`.share`. -/
+def wBinderNodeToMeta? : WBinderNode → Option BinderMeta
   | .never _ => some BinderMeta.leanNever
   | .zero _ => some BinderMeta.leanAlways
-  | .ifAllZero ps _ =>
-    let lps := match remapLarge with
-      | false => natListToList ps
-      | true => remapLargeParamNatList indLvls ps
-    some { pw := PropWhen.ifAllZero lps }
+  | .ifAllZero ps _ => some { pw := PropWhen.ifAllZero (natListToList ps) }
   | .share _ => none
   | .undecided _ => none
-
-def wBinderNodeToMeta? (n : WBinderNode) : Option BinderMeta :=
-  wBinderNodeToMetaWith? false 0 n
 
 /-- Unboxed 3-word result of pre-order `BinderBlock` annotation (2 constructors, `w = 3 ≤ 3`,
 zero ROM allocation per recursive call). -/
@@ -5094,7 +4824,7 @@ def annotateWExprSlotAppFuel
       | .ok ka n2 => .ok (.app kf ka) n2
 
 /-- Out-of-line binder arms (`.lam` / `.all`) for `annotateWExprSlotFuel`, keeping
-`wBinderNodeToMetaWith?` and binder-node destructuring out of the hot `.app` fast path. -/
+`wBinderNodeToMeta?` and binder-node destructuring out of the hot `.app` fast path. -/
 def annotateWExprSlotBinderFuel
     (actx : AnnotSlotCtx) (isLam : Bool) :
     Nat → WExpr → WExpr → List WBinderNode → AnnotRes
@@ -5103,7 +4833,7 @@ def annotateWExprSlotBinderFuel
     match nodes with
     | [] => .fail
     | nd :: n0 =>
-      match wBinderNodeToMetaWith? actx.remapLarge actx.indLvls nd with
+      match wBinderNodeToMeta? nd with
       | none => .fail
       | some mb =>
         match annotateWExprSlotFuel actx fuel ty n0 with
@@ -5187,7 +4917,7 @@ def annotShareVariants (actx : AnnotSlotCtx) (se : WExpr) : VariantNodes → Var
 /-- Convert one sharing entry `se` at `idx` into its `ShareSlot` against `acc`. -/
 def evalShareSlot
     (acc : IdxShareSlotTree) (conv : ConvCtx) (sharedTree : IdxBinderTree)
-    (remapLarge : Bool) (indLvls : Nat) (idx : Nat) (se : WExpr) : ShareSlot :=
+    (idx : Nat) (se : WExpr) : ShareSlot :=
   match idxBinderLookup sharedTree idx with
   | .nil =>
     match convPlainSlotFuel acc conv wExprDepthFuel se with
@@ -5202,7 +4932,7 @@ def evalShareSlot
         | some ke => .plain ke
         | none => .none
       | _ :: _ =>
-        let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
+        let actx : AnnotSlotCtx := { slots := acc, conv }
         match annotateWExprSlotFuel actx wExprDepthFuel se ns0 with
         | .ok ke [] =>
           match v0 with
@@ -5210,7 +4940,7 @@ def evalShareSlot
           | _ + 1 => .multi (.cons v0 ke .nil)
         | .ok _ (_ :: _) | .fail => .none
     | .cons _ _ _ =>
-      let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
+      let actx : AnnotSlotCtx := { slots := acc, conv }
       let ves := annotShareVariants actx se (.cons v0 ns0 tail)
       match ves with
       | .nil => .none
@@ -5219,15 +4949,15 @@ def evalShareSlot
 /-- Filtered `evalShareSlot`: skips sharing entries absent from `usedShare`. -/
 def evalShareSlotFiltered
     (usedShare : IdxBoolTree) (acc : IdxShareSlotTree) (conv : ConvCtx) (sharedTree : IdxBinderTree)
-    (remapLarge : Bool) (indLvls : Nat) (idx : Nat) (se : WExpr) : ShareSlot :=
+    (idx : Nat) (se : WExpr) : ShareSlot :=
   match idxBoolLookup usedShare idx with
   | false => .none
-  | true => evalShareSlot acc conv sharedTree remapLarge indLvls idx se
+  | true => evalShareSlot acc conv sharedTree idx se
 
 /-- Build 4-slot block `IdxShareSlotTree` in ONE bottom-up pass over `sharing` (`0 .. S - 1`),
 buffering up to 4 consecutive entries in `.withTail` and flushing ONE radix block every 4 entries. -/
 def buildShareSlotTreeAux
-    (conv : ConvCtx) (sharedTree : IdxBinderTree) (remapLarge : Bool) (indLvls : Nat)
+    (conv : ConvCtx) (sharedTree : IdxBinderTree)
     (q idx : Nat) (rem : Quad) (tail : ShareSlot4) (base : IdxShareSlotTree) :
     List WExpr → IdxShareSlotTree
   | [] =>
@@ -5239,24 +4969,24 @@ def buildShareSlotTreeAux
       match rem with
       | .q0 => base
       | .q1 | .q2 | .q3 => .withTail q tail base
-    let slot := evalShareSlot acc conv sharedTree remapLarge indLvls idx se
+    let slot := evalShareSlot acc conv sharedTree idx se
     match rem with
     | .q3 =>
       let tail' := shareSlot4Set tail .q3 slot
       let base' := idxShareSlotBlockInsertFuel 17 base q tail'
-      buildShareSlotTreeAux conv sharedTree remapLarge indLvls
+      buildShareSlotTreeAux conv sharedTree
         (Nat.succ q) (Nat.succ idx) .q0 emptyShareSlot4 base' rest
     | .q0 | .q1 | .q2 =>
       let tail' := shareSlot4Set tail rem slot
       let rem' := match rem with | .q0 => .q1 | .q1 => .q2 | .q2 | .q3 => .q3
-      buildShareSlotTreeAux conv sharedTree remapLarge indLvls
+      buildShareSlotTreeAux conv sharedTree
         q (Nat.succ idx) rem' tail' base rest
 
 /-- Filtered bottom-up 4-slot block `IdxShareSlotTree` builder converting ONLY sharing entries
 marked in `usedShare` (`O(|d.typ|)` for assumed `.thm`/`.opaq`/`.rPrj`/`.dPrj` constants). -/
 def buildShareSlotTreeFilteredAux
     (usedShare : IdxBoolTree)
-    (conv : ConvCtx) (sharedTree : IdxBinderTree) (remapLarge : Bool) (indLvls : Nat)
+    (conv : ConvCtx) (sharedTree : IdxBinderTree)
     (q idx : Nat) (rem : Quad) (hasAny : Bool) (tail : ShareSlot4) (base : IdxShareSlotTree) :
     List WExpr → IdxShareSlotTree
   | [] =>
@@ -5268,7 +4998,7 @@ def buildShareSlotTreeFilteredAux
       match hasAny with
       | false => base
       | true => .withTail q tail base
-    let slot := evalShareSlotFiltered usedShare acc conv sharedTree remapLarge indLvls idx se
+    let slot := evalShareSlotFiltered usedShare acc conv sharedTree idx se
     let isSome := !shareSlotIsNone slot
     let hasAny' := hasAny || isSome
     let tail' := match isSome with
@@ -5279,11 +5009,11 @@ def buildShareSlotTreeFilteredAux
       let base' := match hasAny' with
         | false => base
         | true => idxShareSlotBlockInsertFuel 17 base q tail'
-      buildShareSlotTreeFilteredAux usedShare conv sharedTree remapLarge indLvls
+      buildShareSlotTreeFilteredAux usedShare conv sharedTree
         (Nat.succ q) (Nat.succ idx) .q0 false emptyShareSlot4 base' rest
     | .q0 | .q1 | .q2 =>
       let rem' := match rem with | .q0 => .q1 | .q1 => .q2 | .q2 | .q3 => .q3
-      buildShareSlotTreeFilteredAux usedShare conv sharedTree remapLarge indLvls
+      buildShareSlotTreeFilteredAux usedShare conv sharedTree
         q (Nat.succ idx) rem' hasAny' tail' base rest
 
 /-- Unboxed 2-word result of converting one root expression `r` of a `WConstant` with optional
@@ -5307,7 +5037,7 @@ def RootConvRes.isPre : RootConvRes → Bool
   | .fail | .okUnannot _ => false
 
 /-- Pre-built root-conversion context for one `WConstant` (built ONCE per constant):
-- `actx`: compact 4-field `AnnotSlotCtx` (`slots`, `conv`, `remapLarge`, `indLvls`)
+- `actx`: compact 2-field `AnnotSlotCtx` (`slots`, `conv`)
 - `rootTree`: indexed root `WBinderBlock` table (`binders.rootTree`)
 - `sharing`: raw sharing list, only touched by cold `convertRootUnannotFallback`. -/
 structure RootConvCtx where
@@ -5318,25 +5048,25 @@ structure RootConvCtx where
 
 /-- Build `RootConvCtx` once per constant (`buildBinderTables` + 1-pass bottom-up `IdxShareSlotTree`). -/
 def mkRootConvCtx (conv : ConvCtx) (blocks : List WBinderBlock)
-    (remapLarge : Bool) (indLvls : Nat) (sharing : List WExpr) : RootConvCtx :=
+    (sharing : List WExpr) : RootConvCtx :=
   let binders := buildBinderTables blocks
   let slots := match sharing with
     | [] => .empty
     | _ :: _ =>
-      buildShareSlotTreeAux conv binders.sharedTree remapLarge indLvls
+      buildShareSlotTreeAux conv binders.sharedTree
         0 0 .q0 emptyShareSlot4 .empty sharing
-  { actx := { slots, conv, remapLarge, indLvls }, rootTree := binders.rootTree, sharing }
+  { actx := { slots, conv }, rootTree := binders.rootTree, sharing }
 
 /-- Build filtered `RootConvCtx` once per assumed constant (`usedShare`-restricted bottom-up slots). -/
 def mkRootConvCtxFiltered (usedShare : IdxBoolTree) (conv : ConvCtx) (blocks : List WBinderBlock)
-    (remapLarge : Bool) (indLvls : Nat) (sharing : List WExpr) : RootConvCtx :=
+    (sharing : List WExpr) : RootConvCtx :=
   let binders := buildBinderTables blocks
   let slots := match sharing with
     | [] => .empty
     | _ :: _ =>
-      buildShareSlotTreeFilteredAux usedShare conv binders.sharedTree remapLarge indLvls
+      buildShareSlotTreeFilteredAux usedShare conv binders.sharedTree
         0 0 .q0 false emptyShareSlot4 .empty sharing
-  { actx := { slots, conv, remapLarge, indLvls }, rootTree := binders.rootTree, sharing }
+  { actx := { slots, conv }, rootTree := binders.rootTree, sharing }
 
 /-- Cold unannotated fallback (only reached when a binder-bearing root has no valid decided
 `WBinderBlock`): builds plain `IdxExprTree` on `sharing` and converts `e` without pre-annotation. -/
@@ -5364,99 +5094,6 @@ def convertRootSlotCtx (rctx : RootConvCtx) (rootIdx : Nat) (e : WExpr) : RootCo
     | none => convertRootUnannotFallback rctx.actx.conv rctx.sharing e
 
 /-- Decode a singleton `WConstant` (`defn`, `axio`, `quot`) into `(Declaration .anon, preAnnotated)`
-with optional channel-7 model key overrides (`modelKeys`, supporting `auxKey ... .model`,
-`auxKey (auxKey ... .model) (.iota j)`, and large-eliminator `levelParams` remapping). -/
-def wSingletonToDeclPreWith
-    (roleTable : WRoleTable)
-    (modelKeys : AddrModelTrie)
-    (selfAddr : DigestWords)
-    (c : WConstant)
-    (hint : ReducibilityHint)
-    (blobs : BlobTrie) :
-    Option (Declaration .anon × Bool) :=
-  let (hasModelKey, selfKey, remapLarge, indLvls) := match addrModelLookup modelKeys selfAddr with
-    | some entry => (true, entry.key, entry.remapLarge, entry.indLvls)
-    | none => (false, keyOfAddr roleTable selfAddr, false, 0)
-  let conv : ConvCtx :=
-    { refsTree := buildIdxDigestTree c.refs
-      refKeysTree := buildRefKeysTreeWith roleTable modelKeys c.refs
-      recurKeysTree := idxKeyInsert .empty 0 selfKey
-      univsTree := buildIdxLevelTree (match remapLarge with
-        | true => mapWUnivsLargeIxon indLvls c.univs
-        | false => mapWUnivs c.univs)
-      blobs }
-  match c.info with
-  | .defn d =>
-    match remapLarge && !Nat.beq d.lvls (Nat.succ indLvls) with
-    | true => none
-    | false =>
-      let lps := match remapLarge with
-        | true => indLvls :: levelParamsRange indLvls
-        | false => levelParamsRange d.lvls
-      match d.kind with
-      | .defn =>
-        match d.safety with
-        | .safe =>
-          let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
-          let rt := convertRootSlotCtx rctx 0 d.typ
-          match rt.toExpr? with
-          | none => none
-          | some tyE =>
-            let rv := convertRootSlotCtx rctx 1 d.value
-            match rv.toExpr? with
-            | none => none
-            | some valE => some (.defnDecl ⟨selfKey, lps, tyE⟩ valE hint, rt.isPre && rv.isPre)
-        | .unsaf | .part => none
-      | .thm =>
-        let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
-        let rt := convertRootSlotCtx rctx 0 d.typ
-        match rt.toExpr? with
-        | none => none
-        | some tyE =>
-          let rv := convertRootSlotCtx rctx 1 d.value
-          match rv.toExpr? with
-          | none => none
-          | some valE => some (.thmDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
-      | .opaq =>
-        match hasModelKey with
-        | true => none
-        | false =>
-          match d.safety with
-          | .unsaf => none
-          | .safe | .part =>
-            let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
-            let rt := convertRootSlotCtx rctx 0 d.typ
-            match rt.toExpr? with
-            | none => none
-            | some tyE =>
-              let rv := convertRootSlotCtx rctx 1 d.value
-              match rv.toExpr? with
-              | none => none
-              | some valE => some (.opaqueDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
-  | .axio a =>
-    match hasModelKey with
-    | true => none
-    | false =>
-      match a.isUnsafe with
-      | true => none
-      | false =>
-        let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-        match convertRootSlotCtx rctx 0 a.typ with
-        | .fail => none
-        | .okPre tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, true)
-        | .okUnannot tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, false)
-  | .quot q =>
-    match hasModelKey with
-    | true => none
-    | false =>
-      let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-      match convertRootSlotCtx rctx 0 q.typ with
-      | .fail => none
-      | .okPre tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, true)
-      | .okUnannot tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, false)
-  | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
-
-/-- Decode a singleton `WConstant` (`defn`, `axio`, `quot`) into `(Declaration .anon, preAnnotated)`
 using bottom-up DAG `mkRootConvCtx` + `convertRootSlotCtx` (attaching exact Ixon v5 `BinderBlock`
 `PropWhen` tags whenever present & decided). -/
 def wSingletonToDeclPre
@@ -5466,7 +5103,69 @@ def wSingletonToDeclPre
     (hint : ReducibilityHint)
     (blobs : BlobTrie) :
     Option (Declaration .anon × Bool) :=
-  wSingletonToDeclPreWith roleTable .empty selfAddr c hint blobs
+  let selfKey := keyOfAddr roleTable selfAddr
+  let conv : ConvCtx :=
+    { refsTree := buildIdxDigestTree c.refs
+      refKeysTree := buildRefKeysTree roleTable c.refs
+      recurKeysTree := idxKeyInsert .empty 0 selfKey
+      univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      blobs }
+  match c.info with
+  | .defn d =>
+    let lps := levelParamsRange d.lvls
+    match d.kind with
+    | .defn =>
+      match d.safety with
+      | .safe =>
+        let rctx := mkRootConvCtx conv c.binders c.sharing
+        let rt := convertRootSlotCtx rctx 0 d.typ
+        match rt.toExpr? with
+        | none => none
+        | some tyE =>
+          let rv := convertRootSlotCtx rctx 1 d.value
+          match rv.toExpr? with
+          | none => none
+          | some valE => some (.defnDecl ⟨selfKey, lps, tyE⟩ valE hint, rt.isPre && rv.isPre)
+      | .unsaf | .part => none
+    | .thm =>
+      let rctx := mkRootConvCtx conv c.binders c.sharing
+      let rt := convertRootSlotCtx rctx 0 d.typ
+      match rt.toExpr? with
+      | none => none
+      | some tyE =>
+        let rv := convertRootSlotCtx rctx 1 d.value
+        match rv.toExpr? with
+        | none => none
+        | some valE => some (.thmDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
+    | .opaq =>
+      match d.safety with
+      | .unsaf => none
+      | .safe | .part =>
+        let rctx := mkRootConvCtx conv c.binders c.sharing
+        let rt := convertRootSlotCtx rctx 0 d.typ
+        match rt.toExpr? with
+        | none => none
+        | some tyE =>
+          let rv := convertRootSlotCtx rctx 1 d.value
+          match rv.toExpr? with
+          | none => none
+          | some valE => some (.opaqueDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
+  | .axio a =>
+    match a.isUnsafe with
+    | true => none
+    | false =>
+      let rctx := mkRootConvCtx conv c.binders c.sharing
+      match convertRootSlotCtx rctx 0 a.typ with
+      | .fail => none
+      | .okPre tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, true)
+      | .okUnannot tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, false)
+  | .quot q =>
+    let rctx := mkRootConvCtx conv c.binders c.sharing
+    match convertRootSlotCtx rctx 0 q.typ with
+    | .fail => none
+    | .okPre tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, true)
+    | .okUnannot tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, false)
+  | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
 
 /-- Decode a singleton `WConstant` (`defn`, `axio`, `quot`) into one
 `Ix.Kernel.Declaration .anon` (projection over `wSingletonToDeclPre`). -/
@@ -5640,11 +5339,11 @@ private def sampleAssumedThmBytes : ByteList :=
            univsTree := idxLevelInsert .empty 0 (.param 0), blobs := .empty }
        let blkOk : WBinderBlock := { shared := false, index := 0, variant := 0, nodes := [.never 0, .zero 0] }
        let blkTrail : WBinderBlock := { shared := false, index := 0, variant := 0, nodes := [.never 0, .zero 0, .never 0] }
-       let r1 := convertRootSlotCtx (mkRootConvCtx conv [blkOk] false 0 []) 0 sampleIdTy
-       let r2 := convertRootSlotCtx (mkRootConvCtx conv [] false 0 []) 0 sampleIdTy
-       let r3 := convertRootSlotCtx (mkRootConvCtx conv [blkTrail] false 0 []) 0 sampleIdTy
-       let r4 := convertRootSlotCtx (mkRootConvCtx conv [] false 0 []) 0 (.sort 0)
-       let r5 := convertRootSlotCtx (mkRootConvCtx conv [{ shared := false, index := 0, variant := 0, nodes := [.never 0] }] false 0 []) 0 (.all (.sort 99) (.var 0))
+       let r1 := convertRootSlotCtx (mkRootConvCtx conv [blkOk] []) 0 sampleIdTy
+       let r2 := convertRootSlotCtx (mkRootConvCtx conv [] []) 0 sampleIdTy
+       let r3 := convertRootSlotCtx (mkRootConvCtx conv [blkTrail] []) 0 sampleIdTy
+       let r4 := convertRootSlotCtx (mkRootConvCtx conv [] []) 0 (.sort 0)
+       let r5 := convertRootSlotCtx (mkRootConvCtx conv [{ shared := false, index := 0, variant := 0, nodes := [.never 0] }] []) 0 (.all (.sort 99) (.var 0))
        -- Chained multi-variant DAG: share[0] = plain (.sort 0), share[1] = .lam (.share 0) (.var 0) with v0=.never & v1=.zero,
        -- share[2] = .app (.share 1) (.share 1) with v0=[.share 0, .share 1], root 0 = .app (.share 2) (.share 0) with [.share 0]
        let dagSharing : List WExpr := [.sort 0, .lam (.share 0) (.var 0), .app (.share 1) (.share 1)]
@@ -5654,7 +5353,7 @@ private def sampleAssumedThmBytes : ByteList :=
          { shared := true,  index := 2, variant := 0, nodes := [.share 0, .share 1] },
          { shared := false, index := 0, variant := 0, nodes := [.share 0] }
        ]
-       let r6 := convertRootSlotCtx (mkRootConvCtx conv dagBlks false 0 dagSharing) 0 (.app (.share 2) (.share 0))
+       let r6 := convertRootSlotCtx (mkRootConvCtx conv dagBlks dagSharing) 0 (.app (.share 2) (.share 0))
        let ke0 : Ix.Kernel.Expr .anon := .lam (.sort (.param 0)) (.bvar 0) BinderMeta.leanNever
        let ke1 : Ix.Kernel.Expr .anon := .lam (.sort (.param 0)) (.bvar 0) BinderMeta.leanAlways
        r1 == .okPre (.forallE (.sort (.param 0)) (.forallE (.bvar 0) (.bvar 1) BinderMeta.leanAlways) BinderMeta.leanNever) &&

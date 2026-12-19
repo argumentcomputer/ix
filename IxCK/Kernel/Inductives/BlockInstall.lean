@@ -228,7 +228,7 @@ def checkAbsCtorSorts (ops : (CheckerOps md) m) (env : Env md) (ctx : NestCtx md
         parameters")
     let xq ← unwrapOr (openPisAtFvars c.2 o.2 (ctx.hiAt 0))
       (.internal "direct rec: abstracted constructor fields")
-    let _ ← checkStructFieldSortsI ops env (Level.isEquiv ctx.sort .zero == some true) false
+    let _ ← checkStructFieldSortsI ops env (Level.isZero ctx.sort) false
       ctx.sort (ctx.hiAt 0) xq.1 [] c.2
     checkAbsCtorSorts ops env ctx cs os
   | _, _ => pure ()
