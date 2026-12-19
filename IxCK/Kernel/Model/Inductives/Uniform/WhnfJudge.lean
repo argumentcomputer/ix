@@ -15,7 +15,7 @@ import IxCK.Kernel.Verify.InferLemmas
 @[expose] public section
 
 /-!
-# Additive `JudgementsW`: `Judgements` extended with `whnf` (D13 §1–§2)
+# Additive `JudgementsW`: `Judgements` extended with `whnf`
 
 `Semantics.Judgements md` (`Semantics/DeclJ.lean`) carries the five relations
 used by non-uniform declaration records (`annot`, `infer`, `defeq`, `sort`,
@@ -32,7 +32,7 @@ To stay 100% strictly additive (zero modifications to existing `Judgements`,
 * `JudgementsWWeaken` + `judgementsWWeaken_rulesJW` / `judgementsWWeaken_rulesJNDW`,
 * `WhnfClaimJ` (exact `Rules.RedSem` shape: frame preservation + `LeavesSub` +
   reduct reads + graded + `interp` equality), `JudgeSoundW`, and `JudgeInvW`
-  (carrying the D13 §1.2 class `I0` inversions `infer_fvar`, `infer_const`,
+  (carrying the structural inversions `infer_fvar`, `infer_const`,
   `infer_app`, `whnf_rigid` plus derived `mkAppN`/`openPis` lemmas),
 * complete instances for both `rulesJW` and `runJW`.
 -/
@@ -169,7 +169,7 @@ theorem judgeSoundW_runJW {μ : CheckMode} (hμ : μ.verifiedChecks = true) {env
 
 end Sound
 
-/-! ## Inversion contract (`JudgeInvW`) and D13 §1.2 class `I0` lemmas -/
+/-! ## Inversion contract (`JudgeInvW`) and structural inversion lemmas -/
 
 /-- **Extended syntactic inversions** for uniform inductives (`JudgeInv` plus
 `fvar`, `const`, `app`, and `whnf` rigidity on sorts and `∀`). -/
@@ -218,7 +218,7 @@ theorem judgeInvW_runJW {μ : CheckMode} (hμ : μ.verifiedChecks = true) (F : N
     Ix.Kernel.inferTypeCore_app_inv' h
   exact ⟨tf, ty, body, mb, ta, htf, hwf, hta, hde, rfl⟩
 
-/-! ## Derived inversion helpers over any `JudgeInvW` (D13 §1.2 class `I0`) -/
+/-! ## Derived inversion helpers over any `JudgeInvW` -/
 
 section DerivedInv
 

@@ -8,7 +8,7 @@ public import IxCK.Kernel.Inductives.BlockParts
 # The recursor stage's elimination & K-rule gates (`BlockRec` — Gate G5 & G1)
 
 Implements Lean `v4.34.1`'s exact **two-way** `elim_only_at_universe_zero`
-criterion (`inductive.cpp:522-577`, Gate G5 in `R30 §1`) and K-like rule flag
+criterion (`inductive.cpp:522-577`, Gate G5) and K-like rule flag
 check (`IC:594-616`, Gate G1 + `StreamRecs.lean:206-295`):
 
 * **Gate G5 (two-way `elim_only_at_universe_zero`)**:

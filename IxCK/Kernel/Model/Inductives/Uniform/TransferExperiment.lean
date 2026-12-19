@@ -5,7 +5,7 @@ public import IxCK.Kernel.Model.Inductives.Uniform.PosTeleAcc
 @[expose] public section
 
 /-!
-# Milestone 1 (`D13 §7.3` Go/No-Go Transfer Experiment)
+# Rules-tier uniform inductive transfer witness (`TransferExperiment`)
 
 End-to-end proof at IxCK's rules tier (`rulesJW`, where `whnf := Rules.Red` is
 non-deterministic and lacks unconditional `WScoped` preservation) that a concrete
@@ -14,13 +14,13 @@ step inside a constructor field** (`Even` / `Odd` in `Type u`, `w = ψ u + 1 ≠
 has a complete `SetTheory V` model via:
 
 1. **Executed syntactic member-freeness scan** (`exprMemberFree = true` by `rfl` +
-   `denoteMeta_congr_of_memberFree`), replacing `NfMemberFree.lean` (`D13 §1.3` item 1);
+   `denoteMeta_congr_of_memberFree`), replacing `NfMemberFree.lean`;
 2. **Carried normal-form table** (`CarriedCtorNfTable`) together with a concrete
    **functionality consumer** (`ctorNf_spine_reads_eq`) that reads the carried
    normal forms and proves `SpineFit` agreement with the declared constructor
-   telescopes without ever equating two `whnf`/`infer` runs (`D13 §1.3` item 2);
+   telescopes without ever equating two `whnf`/`infer` runs;
 3. **Conditional `RedSem` scoping** via `posTeleD_redJ` / `posTeleD_accJ` with zero
-   `whnf_WScoped` (`D13 §1.3` item 3);
+   `whnf_WScoped`;
 4. **`LfpTuple` + Brouwer-tree `AccTuple` accessibility** (`ctor_fitAcc_of_posTeleD` →
    `fitAcc_of_per_ctor` → `fitAcc_lfpTuple_fixed` using `closed_of_acc`), yielding:
    * exact mutual fixed-point equations (`even_carrier_eq`, `odd_carrier_eq`),
@@ -82,7 +82,7 @@ def esuccCur : Expr md := .forallE (betaOddDom uParam) (fvEven uParam) default
 /-- Constructor 0 of `Odd`: `osucc : Even → Odd`. -/
 def osuccCur : Expr md := .forallE (fvEven uParam) (fvOdd uParam) default
 
-/-- **Carried normal-form table** (`D13 §1.3` item 2): bundles each constructor's
+/-- **Carried normal-form table**: bundles each constructor's
 declared telescope with its single-run carried normal forms (`domNfs`, `ords`, `resArgs`),
 its `PosTeleD rulesJW` derivation, and its executed `exprMemberFree` check. -/
 structure CarriedCtorNfEntry (env : Env md) (ctx : PosCtx md) (c : Nat) where
@@ -95,7 +95,7 @@ structure CarriedCtorNfEntry (env : Env md) (ctx : PosCtx md) (c : Nat) where
   memberFree_ok : (domNfs.all (exprMemberFree ctx.names) &&
                    resArgs.all (exprMemberFree ctx.names)) = true
 
-/-- Executed member-freeness scan passes by reflexivity (`D13 §1.3` item 1). -/
+/-- Executed member-freeness scan passes by reflexivity. -/
 theorem evenOdd_memberFree_exec :
     ([fvOdd uParam (md := md)].all (exprMemberFree [kEven, kOdd]) &&
      [].all (exprMemberFree [kEven, kOdd])) = true ∧
@@ -156,14 +156,14 @@ def osuccEntry (env : Env md) :
 
 end Syntax
 
-/-! ## Functionality consumer (`D13 §1.3` item 2) & full `SetTheory V` model via `LfpTuple` + Brouwer-tree `AccTuple` -/
+/-! ## Functionality consumer & full `SetTheory V` model via `LfpTuple` + Brouwer-tree `AccTuple` -/
 
 section Model
 
 variable {V : Type w} [SetTheory V] {md : Mode} {μ : CheckMode} {env : Env md}
   (uParam : LevelParam) (kEven kOdd kEZero kESucc kOSucc : Key md)
 
-/-- **D13 §1.3 item 2 functionality consumer**: given ANY `CarriedCtorNfEntry` at
+/-- **Carried normal-form functionality consumer**: given ANY `CarriedCtorNfEntry` at
 `rulesJW`, a consumer reading ONLY the carried normal-form table obtains exact
 `SpineFit` equivalence between the declared constructor telescope `domAs` and the
 carried normal-form telescope `nfAs` — NEVER equating two `whnf`/`infer` runs! -/
@@ -340,7 +340,7 @@ private theorem evenOdd_fib (ψ : LevelParam → Nat) (ρp : Nat → V) :
             have hy : y ∈ˢ interp V (D.frame ψ ρp X) (.bvar 1) := hsp.1
             rwa [interp_bvar, hfr1] at hy
 
-/-- **MILESTONE 1 MAIN THEOREM (`D13 §7.3` Go/No-Go Transfer Witness)**:
+/-- **Rules-tier mutual-block transfer witness**:
 Given ANY base `EnvModelM V μ env` and ANY level assignment `ψ`, the rules-tier
 (`rulesJW`) 2-member mutual block `Even` / `Odd` (with a genuine `Rules.Red.betaGate`
 `whnf` step inside `esucc`, executed `exprMemberFree` check, and carried normal-form

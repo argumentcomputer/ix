@@ -22,7 +22,7 @@ Parameterized over ANY `(J : Judgements md)` and weak-head-reduction relation
 
 Provides:
 * `PosFieldRunJ` / `PosTeleRunJ`: carried normal-form positivity derivations
-  with executed `Expr.memberFree` / `Expr.noFvarIn` scans (`D13 §1.3`) and
+  with executed `Expr.memberFree` / `Expr.noFvarIn` scans and
   nested container `.cont` recursion;
 * the stage records `BlockIndsRunJ` / `BlockCtorsRunJ` / `BlockIdxSortsRunJ` /
   `BlockTablesRunJ`, each with its covariant `mapJW`.
