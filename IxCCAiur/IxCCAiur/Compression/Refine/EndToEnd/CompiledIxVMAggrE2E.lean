@@ -3029,7 +3029,7 @@ def ShardedPartitionGluedOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
              IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs raw = some pc →
              ((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
              ∀ d0 p1,
-               IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+               IxCCAiur.IxVM.IxonWire.wSingletonToDeclPre rtB a lc.c
                  (IxCCAiur.IxVM.ClaimVerify.hintOfTag lc.hintTag) (leafSts j).blobs =
                  some (d0, p1) →
                (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const Ix.Kernel.falseName []) ∧
@@ -3244,7 +3244,7 @@ def ShardedPartitionMove1CanonicalOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{
              IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs raw = some pc ∧
              (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
                ∀ d0 p1,
-                 IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                 IxCCAiur.IxVM.IxonWire.wSingletonToDeclPre rtB a lc.c
                    (IxCCAiur.IxVM.ClaimVerify.hintOfTag lc.hintTag) (leafSts j).blobs =
                    some (d0, p1) →
                  (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const Ix.Kernel.falseName []) ∧

@@ -1162,23 +1162,82 @@ theorem finalFind?_eq_env_find? {md : Mode} {ctx : FinalEnv md} {limit : Nat} {e
     have hle := hbound k c ci hf
     simp only [hle, ↓reduceIte]
 
-private theorem declRunJ_liftRoutes {md : Mode} {J : Judgements md}
-    {env env₂ : Env md} {d : Declaration md}
-    (h : DeclRunJ J
-      (fun b nP e₂ =>
-        (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
-        DeclIndRunJ J env b e₂)
-      env d env₂) :
-    DeclRunJ J (IndRoutesJ J env) env d env₂ := by
+private theorem consBlockInds_noThm {md : Mode} (p₁ : BlockShape md) (isRec : Bool) :
+    ∀ (cvTas : List (ConstantVal md)) (i : Nat) (env : Env md),
+      NewSat env (consBlockInds p₁ isRec cvTas i env) NotThm
+  | [], _, env => NewSat.refl env NotThm
+  | cvTa :: rest, i, env => by
+    simp only [consBlockInds]
+    exact (NewSat.cons (Q := NotThm) (fun _ _ h => by cases h)).trans
+      (consBlockInds_noThm p₁ isRec rest (i + 1) _)
+
+private theorem consBlockCtors_noThm {md : Mode} (nP : Nat) :
+    ∀ (ctorss : List (List (ConstantVal md × Nat))) (env : Env md),
+      NewSat env (consBlockCtors nP ctorss env) NotThm
+  | [], env => NewSat.refl env NotThm
+  | cs :: rest, env => by
+    simp only [consBlockCtors]
+    exact (consSumCtors_newSat (Q := NotThm) (fun _ _ _ _ _ h => by cases h)).trans
+      (consBlockCtors_noThm nP rest _)
+
+private theorem consBlockRecsT_noThm {md : Mode} (find? : Key md → Option (ConstantInfo md))
+    (resolves : Expr md → Bool) (p : BlockShape md) :
+    ∀ (m : Nat) (out : List (ConstantVal md × TargetMajor md × List (Expr md))) (env : Env md),
+      NewSat env (consBlockRecsT find? resolves p m out env) NotThm
+  | _, [], env => NewSat.refl env NotThm
+  | m, (cv, M, rhss) :: rest, env => by
+    simp only [consBlockRecsT]
+    exact (NewSat.cons (Q := NotThm) (fun _ _ h => by cases h)).trans
+      (consBlockRecsT_noThm find? resolves p (m + 1) rest _)
+
+private theorem blockTablesRunJ_noThm {md : Mode} {p : BlockShape md}
+    {rows : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level))}
+    {env env' : Env md} (h : BlockTablesRunJ p rows env env') : NewSat env env' NotThm := by
+  induction h with
+  | nil => exact NewSat.refl _ NotThm
+  | cons_table _ _ _ _ _ _ _ ih => exact (NewSat.cons (Q := NotThm) (fun _ _ h => by cases h)).trans ih
+  | cons_skip _ _ ih => exact ih
+
+private theorem declUniformRunJ_newSat_noThm {md : Mode} {J : Judgements md}
+    {W : Env md → Nat → Expr md → Expr md → Prop}
+    {env env₂ : Env md} {block : List (ConstantInfo md)} {nP : Nat}
+    (hrun : DeclUniformRunJ J W env block nP env₂) : NewSat env env₂ NotThm := by
+  obtain ⟨w, hw⟩ := hrun
+  let envC := consBlockCtors w.p₁.nP w.ctorsAs w.env₁
+  have h1 : NewSat env w.env₁ NotThm := by
+    rw [hw.inds_ok.env_eq]
+    exact consBlockInds_noThm w.p₁ (blockRawRec w.p₀) w.cvTas 0 env
+  have h2 : NewSat w.env₁ envC NotThm := consBlockCtors_noThm w.p₁.nP w.ctorsAs w.env₁
+  have h3 := consBlockRecsT_noThm envC.find? (·.constsResolve envC) w.p₁ 0 w.out envC
+  have h4 := blockTablesRunJ_noThm hw.tables_ok
+  exact h1.trans (h2.trans (h3.trans h4))
+
+private theorem thmTyped_declRunJ_uniform {md : Mode} {env env₂ : Env md} {d : Declaration md}
+    (hTT : ThmTyped env)
+    (h : DeclRunJ rulesJ (DeclUniformRunJ rulesJ Ix.Kernel.Rules.Red env) env d env₂) :
+    ThmTyped env₂ := by
   cases d with
   | indDecl block nP =>
-    simp only [DeclRunJ] at h ⊢
-    split at h
-    · exact h
-    · rcases h with hN | hM
-      · exact Or.inl hN
-      · exact Or.inr (Or.inl hM)
-  | _ => exact h
+    simp only [DeclRunJ] at h
+    cases hpin : basisPinHit block with
+    | some kind =>
+      rw [hpin] at h
+      exact thmTyped_step_noThm (basisRun_envExt h) hTT (basis_newSat_noThm h)
+    | none =>
+      rw [hpin] at h
+      exact thmTyped_step_noThm h.envExt hTT (declUniformRunJ_newSat_noThm h)
+  | defnDecl cv value hint => exact thmTyped_declRunJ (d := .defnDecl cv value hint) hTT h
+  | thmDecl cv value => exact thmTyped_declRunJ (d := .thmDecl cv value) hTT h
+  | opaqueDecl cv value => exact thmTyped_declRunJ (d := .opaqueDecl cv value) hTT h
+  | axiomDecl cv => exact thmTyped_declRunJ (d := .axiomDecl cv) hTT h
+  | basisDecl kind => exact thmTyped_declRunJ (d := .basisDecl kind) hTT h
+  | quotDecl k cv =>
+    cases k with
+    | type => exact thmTyped_declRunJ (d := .quotDecl .type cv) hTT h
+    | ctor => exact thmTyped_declRunJ (d := .quotDecl .ctor cv) hTT h
+    | lift => exact thmTyped_declRunJ (d := .quotDecl .lift cv) hTT h
+    | ind => exact thmTyped_declRunJ (d := .quotDecl .ind cv) hTT h
+    | sound => exact thmTyped_declRunJ (d := .quotDecl .sound cv) hTT h
 
 /-- Single-declaration preservation of `ThmTyped` for `checkDeclTrieFinal`. -/
 theorem checkDeclTrieFinal_thmTyped {V : Type w} [SetTheory V] {md : Mode}
@@ -1188,19 +1247,19 @@ theorem checkDeclTrieFinal_thmTyped {V : Type w} [SetTheory V] {md : Mode}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hrc : RecCtorsResolved env)
     (hprim : PrimEnableValid ctx.prim env)
-    (h0 : EnvModelT V .verified env) (hTT : ThmTyped env)
+    (h0 : EnvModelTU V .verified env) (hTT : ThmTyped env)
     (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
     ThmTyped env' := by
-  obtain ⟨⟨mp, _⟩, _⟩ := h0
+  obtain ⟨⟨u, _⟩, _⟩ := h0
   obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
-    checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnla hcaps mp.base2.wf hrc
-      mp.toEnvFacts.nat_op_guard hprim h
+    checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnla hcaps u.mp.base2.wf hrc
+      u.mp.toEnvFacts.nat_op_guard hprim h
   rcases hstep with rfl | hrun
   · exact hTT
-  · exact thmTyped_declRunJ hTT (declRunJ_liftRoutes hrun)
+  · exact thmTyped_declRunJ_uniform hTT hrun
 
 /-- Loop preservation of `EnvAgree`, `FinalEnvAgree`, `RecCtorsResolved`, `PrimEnableValid`,
-`EnvModelT`, and `ThmTyped` across `checkDeclsTrieFinalLoop`. -/
+`EnvModelTU`, and `ThmTyped` across `checkDeclsTrieFinalLoop`. -/
 theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
@@ -1211,7 +1270,7 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       FinalCapsMatch ctx env →
       RecCtorsResolved env →
       PrimEnableValid ctx.prim env →
-      EnvModelT V .verified env →
+      EnvModelTU V .verified env →
       ThmTyped env →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧
@@ -1222,7 +1281,7 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       RecCtorsResolved env' ∧
       FinalEnvAgree env' ctx' ∧
       PrimEnableValid ctx'.prim env' ∧
-      EnvModelT V .verified env' ∧
+      EnvModelTU V .verified env' ∧
       ThmTyped env'
   | [], ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, hTT, h => by
     have ht := SilentM.ok.inj h
@@ -1246,7 +1305,7 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
       have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
       obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, hprim1, hm1⟩ :=
-        checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc hprim h0 hd
+        checkDeclTrieFinal_envModelTU hinv hag hnlaLim0 hcaps hrc hprim h0 hd
       have hTT1 : ThmTyped env1 :=
         checkDeclTrieFinal_thmTyped hinv hag hnlaLim0 hcaps hrc hprim h0 hTT hd
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
@@ -1262,7 +1321,7 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)} {ctx' : FinalEnv md}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (hTT0 : ThmTyped env₀)
     (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx', env')) :
     FinalEnvAgree env' ctx' ∧
@@ -1305,7 +1364,7 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
         refine finalFind?_eq_env_find? (htrie.symm ▸ hag') (fun _ _ _ hfk => ?_) k
         rw [htrie] at hfk
         exact hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hfk
-      exact ⟨hfa', hfindEq, hrc', hprim', hm', hTT'⟩
+      exact ⟨hfa', hfindEq, hrc', hprim', hm'.toT, hTT'⟩
     · simp only [hlim] at h
       exact nomatch h
 
@@ -1333,7 +1392,7 @@ theorem runCertifiedKernelTrie_full (V : Type w) [SetTheory V]
     | ok res =>
       rw [hchk] at h
       obtain rfl := Option.some.inj h
-      exact checkDeclsTrieFinalFromWithFinal_full V EnvModelT.empty ThmTyped.empty hchk
+      exact checkDeclsTrieFinalFromWithFinal_full V EnvModelTU.empty ThmTyped.empty hchk
 
 /-! ## Section 5: Semantic Soundness for `checkEvalEnvPair` and `verifyEvalStore` -/
 
@@ -1777,7 +1836,7 @@ theorem runSteps_owned_full (V : Type w) [SetTheory V]
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h0)
           rfl
     obtain ⟨hfa0, hfind0, hrc0, hprim0, hEnv0, hTT0⟩ :=
-      checkDeclsTrieFinalFromWithFinal_full V EnvModelT.empty ThmTyped.empty hchk
+      checkDeclsTrieFinalFromWithFinal_full V EnvModelTU.empty ThmTyped.empty hchk
     exact ⟨hEq.finalEnvAgree hfa0, fun k => hEq.trie ▸ hfind0 k, hrc0,
       hEq.prim ▸ hprim0, hEnv0, hTT0⟩
 

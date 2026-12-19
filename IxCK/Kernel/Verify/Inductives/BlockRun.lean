@@ -141,7 +141,7 @@ theorem checkBlock_sound (hO : OpsPackW X ops J W P) {env env₂ : Env md} (hP :
         hroot mi csA hcs ci cA hc
       have hsort : ctx.sort = p₁.resSort := by rw [hce]; rfl
       have hisProp : (Level.isEquiv p₁.resSort .zero == some true) = p₁.isProp := by
-        rw [hIR.head_sort]; rfl
+        rw [hIR.head_sort]; exact (BlockShape.withSort_isProp _ _).symm
       rw [hposC] at hinf hsr hpt hop hbfs
       rw [hsort, hisProp] at hbfs
       rw [hnames, hlps] at hcr hpt

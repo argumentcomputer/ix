@@ -55,12 +55,11 @@ under the explicit set-theoretic hypothesis `hΩ : Ix.Kernel.VSet.OmegaUniverses
   `.ref rIdx .nil` pointing to `falseAddr` (with `keyOfAddr rt falseAddr = falseName` checked on
   the consumer's concrete role table `rt`); inductive blocks (`A2c-4`/`V1-8`), non-literal `False`
   aliases, and compositional (assumption-tree) claims lie outside `IsRefFalseConst` / `hSC`.
-- Channel-7 model advice (`PureVerify.lean`): `loadModelAdviceStore` now enforces
-  `noRoleBoundInModelKeys mk4 rt.bound`, unconditionally rejecting any channel-7 advice payload
-  that attempts to remap a role-bound address. Consequently `ModelAdviceRemapsAddr` is
-  eliminated unconditionally for arbitrary `p.advice` across all `Check`, `CheckEnv`, and
-  two-run `Binding + Check` / `Binding + CheckEnv` `no-False` corollaries (including
-  `ixvmC_conclusion_check_no_False_VSet`).
+- Legacy channel-7 model advice has been retired (`PureVerify.lean` ignores `p.advice`); all
+  inductive blocks go through the uniform checked inductive installer (`IxCK` `checkBlockFast`),
+  so `ModelAdviceRemapsAddr` is eliminated unconditionally for arbitrary `p.advice` across all
+  `Check`, `CheckEnv`, and two-run `Binding + Check` / `Binding + CheckEnv` `no-False` corollaries
+  (including `ixvmC_conclusion_check_no_False_VSet`).
 - Remaining non-certified boundaries outside the Lean proof chain remain unchanged: Rust
   Multi-STARK/FRI/LogUp cryptographic soundness, `aiur⟦⟧` DSL elaboration, Rust vs pure-Lean
   BLAKE3 (`@[implemented_by]`), and the explicit compiler/circuit hypotheses of `ixvmC_sound*`.
@@ -373,7 +372,6 @@ theorem verify_check_seeds_inhabited_VSet (hΩ : VSet.OmegaUniverses.{u})
       AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt ∧
       LoadedEnvInv p.index st ∧
       BlobTrieAuthIn p st.blobs ∧
-      (p.advice = [] → st.modelKeys = .empty) ∧
       Nonempty (@Ix.Kernel.Model .anon VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) env) ∧
       Ix.Kernel.Consistent env ∧
       @SeedAllInhabited.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) rt p st env
@@ -396,7 +394,6 @@ theorem verify_checkEnv_seeds_inhabited_VSet (hΩ : VSet.OmegaUniverses.{u})
       seeds ≠ [] ∧
       LoadedEnvInv p.index st ∧
       BlobTrieAuthIn p st.blobs ∧
-      (p.advice = [] → st.modelKeys = .empty) ∧
       Nonempty (@Ix.Kernel.Model .anon VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) env) ∧
       Ix.Kernel.Consistent env ∧
       (∀ a ∈ seeds, @SeedAllInhabited.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) rt p st env a) :=

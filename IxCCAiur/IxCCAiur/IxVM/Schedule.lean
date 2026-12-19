@@ -109,7 +109,6 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.IxonWire.utf8Byte3SecondOk
   IxCCAiur.IxVM.IxonWire.utf8Byte4SecondOk
   IxCCAiur.IxVM.ClaimVerify.isEvProofAddr
-  IxCCAiur.IxVM.ClaimVerify.addrIsInductive
   IxCCAiur.IxVM.ClaimVerify.boolEqDirect
   IxCCAiur.IxVM.ClaimVerify.wDefKindTag
   IxCCAiur.IxVM.ClaimVerify.wDefKindEq
@@ -134,13 +133,11 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.Store.readRole
   IxCCAiur.IxVM.Store.readClaim
   IxCCAiur.IxVM.Store.readTree
-  IxCCAiur.IxVM.Store.readAdvice
   IxCCAiur.IxVM.Store.readHint
   IxCCAiur.IxVM.Store.absent
   IxCCAiur.IxVM.prepareCheckStore
   IxCCAiur.IxVM.prepareCheckEnvStore
   IxCCAiur.IxVM.prepareEvalStore
-  IxCCAiur.IxVM.ClaimVerify.ownerInAdvice
   IxCCAiur.IxVM.ClaimVerify.mutConstRootCount
   IxCCAiur.IxVM.ClaimVerify.mutMemberRootOff
   IxCCAiur.IxVM.ClaimVerify.basisKindOfKey?
@@ -153,10 +150,6 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.ClaimVerify.basisCtorKeysOfKind
   IxCCAiur.IxVM.ClaimVerify.cacheAssumedSelf
   IxCCAiur.IxVM.ClaimVerify.isQuotSoundKey
-  IxCCAiur.IxVM.ClaimVerify.insertModelSlot
-  IxCCAiur.IxVM.ClaimVerify.indDeclHasPriorModelsInTrie
-  IxCCAiur.IxVM.ClaimVerify.indDeclHasPriorModelsInSeen
-  IxCCAiur.IxVM.ClaimVerify.recordSeenModelDefn
 
 attribute [circuit_noinline]
   IxCCAiur.IxVM.Entry.entryCheckSlice
@@ -185,26 +178,10 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.loadBlobsStore
   IxCCAiur.IxVM.loadOneEvConstStore
   IxCCAiur.IxVM.loadEvProofsStore
-  IxCCAiur.IxVM.loadModelAdviceStore
-  IxCCAiur.IxVM.preloadIndRefsStore
   IxCCAiur.IxVM.loadBlockCachedStore
   IxCCAiur.IxVM.finishAssumedRefsStore
   IxCCAiur.IxVM.collectAssumedNodeStore
   IxCCAiur.IxVM.collectOwnedNodeStore
-  IxCCAiur.IxVM.loadConstForWitStore
-  IxCCAiur.IxVM.preloadBlockRefsStore
-  IxCCAiur.IxVM.blockIsModeledWithPreloadStore
-  IxCCAiur.IxVM.checkProjTargetAssumedModeledStore
-  IxCCAiur.IxVM.scanMutsDefnProjMajorsStore
-  IxCCAiur.IxVM.findAssumedModeledMajorsStore
-  IxCCAiur.IxVM.walkModelDepPathAuxStore
-  IxCCAiur.IxVM.walkModelDepPathStore
-  IxCCAiur.IxVM.recMatchesBlockStore
-  IxCCAiur.IxVM.verifyOneModelWitnessStore
-  IxCCAiur.IxVM.verifyModelWitnessesStore
-  IxCCAiur.IxVM.verifyPromotedBlockStore
-  IxCCAiur.IxVM.verifyPromotedBlocksStore
-  IxCCAiur.IxVM.promoteAssumedModeledLoopStore
   IxCCAiur.IxVM.Wire.ioReadClaim
   IxCCAiur.IxVM.Wire.ioReadChannel
   IxCCAiur.IxVM.Wire.ioReadTag
@@ -327,7 +304,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.convNatLit?
   IxCCAiur.IxVM.IxonWire.convStrLit?
   IxCCAiur.IxVM.IxonWire.validateUtf8Multi
-  IxCCAiur.IxVM.IxonWire.wBinderNodeToMetaWith?
   IxCCAiur.IxVM.IxonWire.convPlainSlotFuel
   IxCCAiur.IxVM.IxonWire.convPlainSlotColdFuel
   IxCCAiur.IxVM.IxonWire.annotShareV0Slot
@@ -340,7 +316,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.Wire.prependWordLEU8
   IxCCAiur.IxVM.Wire.addressOfDigestWordsDirect
   IxCCAiur.IxVM.IxonWire.keyOfAddr
-  IxCCAiur.IxVM.IxonWire.keyOfAddrWith
   IxCCAiur.IxVM.IxonWire.annotShareVariants
   IxCCAiur.IxVM.IxonWire.buildShareSlotTreeAux
   IxCCAiur.IxVM.IxonWire.buildShareSlotTreeFilteredAux
@@ -352,7 +327,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.recordNatBlobRefIdx
   IxCCAiur.IxVM.IxonWire.recordStrBlobRefIdx
   IxCCAiur.IxVM.IxonWire.wSingletonToDeclPre
-  IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith
   IxCCAiur.IxVM.IxonWire.serWProjConstant
   IxCCAiur.IxVM.IxonWire.serWExpr
   IxCCAiur.IxVM.IxonWire.serWBinderBlocks
@@ -372,18 +346,16 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.isCanonicalNativeRecLC
   IxCCAiur.IxVM.ClaimVerify.filterOwnedStandaloneRecs
   IxCCAiur.IxVM.ClaimVerify.findFirstCanonicalAssumedRec
-  IxCCAiur.IxVM.ClaimVerify.selectStandaloneRecsForInd
+  IxCCAiur.IxVM.ClaimVerify.selectRecsForInd
   IxCCAiur.IxVM.ClaimVerify.recKindsAllSupported
-  IxCCAiur.IxVM.ClaimVerify.normCtorListForSynth
   IxCCAiur.IxVM.ClaimVerify.synthRecFromParts
-  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissingFallback
-  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissing
-  IxCCAiur.IxVM.ClaimVerify.ownedStandaloneRecsMatchBlock
-  IxCCAiur.IxVM.ClaimVerify.allIndOwnedRecsMatchBlock
-  IxCCAiur.IxVM.ClaimVerify.isCanonicalPUnitMutsBlock
-  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsmAux
+  IxCCAiur.IxVM.ClaimVerify.synthBlockRecsGeneral
+  IxCCAiur.IxVM.ClaimVerify.synthBlockRecs
+  IxCCAiur.IxVM.ClaimVerify.checkWRecWirePins
+  IxCCAiur.IxVM.ClaimVerify.checkMutsRecsWirePins
+  IxCCAiur.IxVM.ClaimVerify.convertLoadedRecLC
+  IxCCAiur.IxVM.ClaimVerify.collectExternalRecs
   IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsm
-  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkAux
   IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOk
   IxCCAiur.IxVM.ClaimVerify.basisBlockMatchesKind
   IxCCAiur.IxVM.ClaimVerify.natOpAssumedRoles
@@ -394,7 +366,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.verifyAssumedQuotSoundPin
   IxCCAiur.IxVM.ClaimVerify.checkBindingAnchorsFinalFO
   IxCCAiur.IxVM.ClaimVerify.verifyAnchorPinOnConst
-  IxCCAiur.IxVM.ClaimVerify.addrListDisjointFrom
   IxCCAiur.IxVM.ClaimVerify.zetaElimIfHasLet
   IxCCAiur.IxVM.ClaimVerify.checkPreSlotType
   IxCCAiur.IxVM.ClaimVerify.anyOwnedHasBinders
@@ -403,96 +374,11 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.checkOwnedPreSlotsAt
   IxCCAiur.IxVM.ClaimVerify.verifyPreSlotsSelfContained
   IxCCAiur.IxVM.ClaimVerify.normAssumedIndType
-  IxCCAiur.IxVM.ClaimVerify.normAssumedCtor
-  IxCCAiur.IxVM.ClaimVerify.normAssumedCtorList
-  IxCCAiur.IxVM.ClaimVerify.lookupAssumedCtorsA
-  IxCCAiur.IxVM.ClaimVerify.buildNativeRecRhss
-  IxCCAiur.IxVM.ClaimVerify.buildAssumedNativeRecCi
   IxCCAiur.IxVM.ClaimVerify.convertMutsIndBlock
   IxCCAiur.IxVM.ClaimVerify.convertMutsDefnBlock
   IxCCAiur.IxVM.ClaimVerify.convertWRec
-  IxCCAiur.IxVM.ClaimVerify.blockIsModeled
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadHead
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadTail
-  IxCCAiur.IxVM.ClaimVerify.parseTagN0SmallList
-  IxCCAiur.IxVM.ClaimVerify.parseModelWitnessList
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadWitnessHead
-  IxCCAiur.IxVM.ClaimVerify.wExprProjQuickCheck
-  IxCCAiur.IxVM.ClaimVerify.peelLamsWExprNoShare
-  IxCCAiur.IxVM.ClaimVerify.peelLamsWExprFuel
-  IxCCAiur.IxVM.ClaimVerify.wExprAsVar0Fuel
-  IxCCAiur.IxVM.ClaimVerify.wProjDefnTarget?
-  IxCCAiur.IxVM.ClaimVerify.projStripPisAllFO
-  IxCCAiur.IxVM.ClaimVerify.projMkLamsFO
-  IxCCAiur.IxVM.ClaimVerify.projPiResultFO
-  IxCCAiur.IxVM.ClaimVerify.projIotaLevelFO
-  IxCCAiur.IxVM.ClaimVerify.projHeadIsFO
-  IxCCAiur.IxVM.ClaimVerify.projInstPisOpenFO
-  IxCCAiur.IxVM.ClaimVerify.projBvarsDescFO
-  IxCCAiur.IxVM.ClaimVerify.projListLastExpr?
-  IxCCAiur.IxVM.ClaimVerify.projListAppendExpr
-  IxCCAiur.IxVM.ClaimVerify.projMkAppNFO
-  IxCCAiur.IxVM.ClaimVerify.projBuildMotivesFO
-  IxCCAiur.IxVM.ClaimVerify.projBuildMinorsFO
-  IxCCAiur.IxVM.ClaimVerify.projRecValueFO
-  IxCCAiur.IxVM.ClaimVerify.inferFieldSortFromType
-  IxCCAiur.IxVM.ClaimVerify.checkRecMatchesStruct
-  IxCCAiur.IxVM.ClaimVerify.findRecForStructMuts
-  IxCCAiur.IxVM.ClaimVerify.findRecForStruct
-  IxCCAiur.IxVM.ClaimVerify.tryProjRewriteDefn
   IxCCAiur.IxVM.ClaimVerify.overlayCisList
-  IxCCAiur.IxVM.ClaimVerify.rewriteMutsDefnDecls
-  IxCCAiur.IxVM.ClaimVerify.isModeledProjDefn
-  IxCCAiur.IxVM.ClaimVerify.mutsHasModeledProjDefn
   IxCCAiur.IxVM.ClaimVerify.ctorKeysOfRecMajor
-  IxCCAiur.IxVM.ClaimVerify.exprMentionsAnyKey
-  IxCCAiur.IxVM.ClaimVerify.bindersMentionAnyKey
-  IxCCAiur.IxVM.ClaimVerify.exprListMentionsAnyKey
-  IxCCAiur.IxVM.ClaimVerify.stripAllLamsCount
-  IxCCAiur.IxVM.ClaimVerify.isBvarRangeRev
-  IxCCAiur.IxVM.ClaimVerify.splitTakeExpr
-  IxCCAiur.IxVM.ClaimVerify.splitInitLastExpr
-  IxCCAiur.IxVM.ClaimVerify.checkOneCanonicalIH
-  IxCCAiur.IxVM.ClaimVerify.checkCanonicalIHList
-  IxCCAiur.IxVM.ClaimVerify.modeledRuleCanonicalSlot?
-  IxCCAiur.IxVM.ClaimVerify.modeledRulesCanonicalLoop
-  IxCCAiur.IxVM.ClaimVerify.collectRecKeys
-  IxCCAiur.IxVM.ClaimVerify.modeledRecInfosCanonicalLoop
-  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyShapeLoop
-  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyMinors?
-  IxCCAiur.IxVM.ClaimVerify.convertModelRecBlock
-  IxCCAiur.IxVM.ClaimVerify.mkBvarRangeRev
-  IxCCAiur.IxVM.ClaimVerify.binderDomsEqNoMeta
-  IxCCAiur.IxVM.ClaimVerify.checkOneProjModelPair
-  IxCCAiur.IxVM.ClaimVerify.checkMemberProjModelsLoop
-  IxCCAiur.IxVM.ClaimVerify.ctorsTargetingInd
-  IxCCAiur.IxVM.ClaimVerify.modeledBlockProjModelsLoop
-  IxCCAiur.IxVM.ClaimVerify.modeledBlockGuardsOk
-  IxCCAiur.IxVM.ClaimVerify.peelToSortSyntactic
-  IxCCAiur.IxVM.ClaimVerify.peelToSortFuel
-  IxCCAiur.IxVM.ClaimVerify.indResultSort?
-  IxCCAiur.IxVM.ClaimVerify.splitIndBlockCis
-  IxCCAiur.IxVM.ClaimVerify.anyRecLarge
-  IxCCAiur.IxVM.ClaimVerify.checkIndLargeElimAll
-  IxCCAiur.IxVM.ClaimVerify.indBlockLargeElimOk
-  IxCCAiur.IxVM.ClaimVerify.collectBlockTypeAndCtorKeysAux
-  IxCCAiur.IxVM.ClaimVerify.collectRecBlockMeta
-  IxCCAiur.IxVM.ClaimVerify.insertSimpleModels
-  IxCCAiur.IxVM.ClaimVerify.insertRecAndIotaModels
-  IxCCAiur.IxVM.ClaimVerify.nthWUniv?
-  IxCCAiur.IxVM.ClaimVerify.wUnivIsNotZero
-  IxCCAiur.IxVM.ClaimVerify.wIndTypeSortNever
-  IxCCAiur.IxVM.ClaimVerify.insertProjModelsLoop
-  IxCCAiur.IxVM.ClaimVerify.insertProjModelsIfPresent
-  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInTrie
-  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInSeen
-  IxCCAiur.IxVM.ClaimVerify.wExprMentionsSelfStackFuel
-  IxCCAiur.IxVM.ClaimVerify.wExprHasNestedStackFuel
-  IxCCAiur.IxVM.ClaimVerify.buildModelScanTablesAux
-  IxCCAiur.IxVM.ClaimVerify.buildNestedCandTablesAux
-  IxCCAiur.IxVM.ClaimVerify.collectNestedRefsStackFuel
-  IxCCAiur.IxVM.ClaimVerify.collectCtorsNestedRefs
-  IxCCAiur.IxVM.ClaimVerify.collectNestedContainerRefs
   IxCCAiur.IxVM.ClaimVerify.usedRefIdxsOfAssumedWConst
   IxCCAiur.IxVM.ClaimVerify.evItemsContainAddr
   IxCCAiur.IxVM.ClaimVerify.evEntriesContainAddr
@@ -511,13 +397,10 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.finalizeAssumedExpr
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsAssumed
   IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
-  IxCCAiur.IxVM.ClaimVerify.wRecMajorIndBlockAddr?
-  IxCCAiur.IxVM.ClaimVerify.findFirstMutsRecBlockAddr?
   IxCCAiur.IxVM.ClaimVerify.majorIndInfo
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
   IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
   IxCCAiur.IxVM.ClaimVerify.listAppendOwnedSetItem
-  IxCCAiur.IxVM.ClaimVerify.workItemEnterAddrs
   IxCCAiur.IxVM.ClaimVerify.buildAssumedStandaloneRecCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsRecsCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsIndCis
@@ -530,20 +413,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.hasOwnedStandaloneRec
   IxCCAiur.IxVM.ClaimVerify.blockPromotedToOwned
   IxCCAiur.IxVM.ClaimVerify.roleIdxIsNeverInstalled
-  IxCCAiur.IxVM.ClaimVerify.isModelBasisRoleIdx
-  IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole
-  IxCCAiur.IxVM.ClaimVerify.natListContains
-  IxCCAiur.IxVM.ClaimVerify.wConstOwnerBlock?
-  IxCCAiur.IxVM.ClaimVerify.wConstInfoIsMuts
-  IxCCAiur.IxVM.ClaimVerify.wConstIsNonDefnDefn
-  IxCCAiur.IxVM.ClaimVerify.wCtorsHasCidx
-  IxCCAiur.IxVM.ClaimVerify.wConstIsValidProjInBlock
-  IxCCAiur.IxVM.ClaimVerify.constUsedRefsOf
-  IxCCAiur.IxVM.ClaimVerify.wProjDefnEligibleInBlock
-  IxCCAiur.IxVM.ClaimVerify.insertIndCtorsProjs
-  IxCCAiur.IxVM.ClaimVerify.insertBlockIndCtorProjs
-  IxCCAiur.IxVM.ClaimVerify.wLastAllDomFuel
-  IxCCAiur.IxVM.ClaimVerify.wRecFirstMotiveIndAddr?
   IxCCAiur.IxVM.ClaimVerify.isAssumedStepNode
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAt
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAt
@@ -590,22 +459,18 @@ attribute [circuit_noinline]
   Ix.Kernel.checkBasisDeclFinal
   Ix.Kernel.installBasisDeclFinal
   Ix.Kernel.checkDivModEvidenceFinal
-  Ix.Kernel.checkNative
-  Ix.Kernel.checkNativeTail
-  Ix.Kernel.checkNativePass
-  Ix.Kernel.checkNativeRec
-  Ix.Kernel.checkModeled
-  Ix.Kernel.checkIndMember
-  Ix.Kernel.checkIndRecs
-  Ix.Kernel.checkProjIota
-  Ix.Kernel.nativeParts?FO
-  Ix.Kernel.checkNativeFast
-  Ix.Kernel.checkNativeTailFast
-  Ix.Kernel.checkNativePassFast
-  Ix.Kernel.checkNativeRecFast
-  Ix.Kernel.checkModeledFO
-  Ix.Kernel.checkIndMemberFast
-  Ix.Kernel.checkIndRecsFast
+  Ix.Kernel.blockParts?FO
+  Ix.Kernel.checkBlockFast
+  Ix.Kernel.checkBlockTailFast
+  Ix.Kernel.checkBlockPassFast
+  Ix.Kernel.checkBlockIndsFast
+  Ix.Kernel.checkBlockCtorsFast
+  Ix.Kernel.checkBlockPositivityFast
+  Ix.Kernel.checkBlockIdxSortsFast
+  Ix.Kernel.checkBlockClassesFast
+  Ix.Kernel.genRecCheckFast
+  Ix.Kernel.streamRecsCheckFast
+  Ix.Kernel.checkBlockTablesFast
   Ix.Kernel.exprMetaMergeLetEFO
   Ix.Kernel.exprMetaMergeBinFO
   Ix.Kernel.mkBvarCold
@@ -1066,14 +931,6 @@ attribute [circuit_group "ixvm_trie"]
   IxCCAiur.IxVM.ClaimVerify.recsTrieLookupAux
   IxCCAiur.IxVM.ClaimVerify.recsTrieCons
   IxCCAiur.IxVM.ClaimVerify.recsTrieConsAux
-  IxCCAiur.IxVM.IxonWire.addrModelLookup
-  IxCCAiur.IxVM.IxonWire.addrModelLookupAux
-  IxCCAiur.IxVM.IxonWire.addrModelInsert
-  IxCCAiur.IxVM.IxonWire.addrModelInsertAux
-  IxCCAiur.IxVM.IxonWire.addrDigestLookup
-  IxCCAiur.IxVM.IxonWire.addrDigestLookupAux
-  IxCCAiur.IxVM.IxonWire.addrDigestInsert
-  IxCCAiur.IxVM.IxonWire.addrDigestInsertAux
   IxCCAiur.IxVM.blobTrieOfList
   IxCCAiur.IxVM.addrNatTrieOfList
 
@@ -1236,18 +1093,14 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.isCanonicalNativeRecLC
   IxCCAiur.IxVM.ClaimVerify.filterOwnedStandaloneRecs
   IxCCAiur.IxVM.ClaimVerify.findFirstCanonicalAssumedRec
-  IxCCAiur.IxVM.ClaimVerify.selectStandaloneRecsForInd
+  IxCCAiur.IxVM.ClaimVerify.selectRecsForInd
   IxCCAiur.IxVM.ClaimVerify.recKindsAllSupported
-  IxCCAiur.IxVM.ClaimVerify.normCtorListForSynth
-  IxCCAiur.IxVM.ClaimVerify.synthRecFromParts
-  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissingFallback
-  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissing
-  IxCCAiur.IxVM.ClaimVerify.ownedStandaloneRecsMatchBlock
-  IxCCAiur.IxVM.ClaimVerify.allIndOwnedRecsMatchBlock
-  IxCCAiur.IxVM.ClaimVerify.isCanonicalPUnitMutsBlock
-  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsmAux
+  IxCCAiur.IxVM.ClaimVerify.checkWRecWirePins
+  IxCCAiur.IxVM.ClaimVerify.checkMutsRecsWirePins
+  IxCCAiur.IxVM.ClaimVerify.sumWRecRulesInMuts
+  IxCCAiur.IxVM.ClaimVerify.convertLoadedRecLC
+  IxCCAiur.IxVM.ClaimVerify.collectExternalRecs
   IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsm
-  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkAux
   IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOk
   IxCCAiur.IxVM.ClaimVerify.natOpAssumedRoles
   IxCCAiur.IxVM.ClaimVerify.isCanonicalBasisMutsBlock
@@ -1263,6 +1116,11 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.convertWCtors
   IxCCAiur.IxVM.ClaimVerify.convertWRec
   IxCCAiur.IxVM.ClaimVerify.convertWRecRules
+  IxCCAiur.IxVM.ClaimVerify.ctorKeysOfRecMajor
+  IxCCAiur.IxVM.ClaimVerify.overlayCisList
+  IxCCAiur.IxVM.ClaimVerify.findFirstIndc
+  IxCCAiur.IxVM.ClaimVerify.countInlineRecsMuts
+  IxCCAiur.IxVM.ClaimVerify.sumInlineRecRulesMuts
   IxCCAiur.IxVM.IxonWire.takeNatChunk4
   IxCCAiur.IxVM.IxonWire.takeNatChunk3
   IxCCAiur.IxVM.IxonWire.decodeNatBlobResFuel
@@ -1270,7 +1128,6 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.IxonWire.convStrLit?
   IxCCAiur.IxVM.IxonWire.validateUtf8ByteList
   IxCCAiur.IxVM.IxonWire.validateUtf8Multi
-  IxCCAiur.IxVM.IxonWire.wBinderNodeToMetaWith?
   IxCCAiur.IxVM.IxonWire.convPlainSlotColdFuel
   IxCCAiur.IxVM.IxonWire.annotShareMultiSlot
   IxCCAiur.IxVM.IxonWire.annotateWExprSlotColdFuel
@@ -1286,8 +1143,33 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.IxonWire.buildBinderTables
   IxCCAiur.IxVM.IxonWire.buildBinderTablesAux
   IxCCAiur.IxVM.IxonWire.wSingletonToDeclPre
-  IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith
   IxCCAiur.IxVM.IxonWire.wSingletonToDecl
+
+attribute [circuit_group "ixvm_ind_synth"]
+  IxCCAiur.IxVM.ClaimVerify.synthRecFromParts
+  IxCCAiur.IxVM.ClaimVerify.extractIndCVs
+  IxCCAiur.IxVM.ClaimVerify.extractCtorListChecked
+  IxCCAiur.IxVM.ClaimVerify.extractCtorList
+  IxCCAiur.IxVM.ClaimVerify.classifyCtors4
+  IxCCAiur.IxVM.ClaimVerify.buildSynthRecRules
+  IxCCAiur.IxVM.ClaimVerify.synthRecName
+  IxCCAiur.IxVM.ClaimVerify.whnfPiCountFuel
+  IxCCAiur.IxVM.ClaimVerify.memberIdxCountSynth
+  IxCCAiur.IxVM.ClaimVerify.buildSynthMembers
+  IxCCAiur.IxVM.ClaimVerify.mkMemberClassKeys
+  IxCCAiur.IxVM.ClaimVerify.mkAuxClassKeys
+  IxCCAiur.IxVM.ClaimVerify.listAppendClassKey
+  IxCCAiur.IxVM.ClaimVerify.listAppendClassSlot
+  IxCCAiur.IxVM.ClaimVerify.synthMotiveSlots
+  IxCCAiur.IxVM.ClaimVerify.synthFieldIhs
+  IxCCAiur.IxVM.ClaimVerify.synthClassMinorSlots
+  IxCCAiur.IxVM.ClaimVerify.synthAllMinorSlots
+  IxCCAiur.IxVM.ClaimVerify.natRangeFrom
+  IxCCAiur.IxVM.ClaimVerify.synthRecCVs
+  IxCCAiur.IxVM.ClaimVerify.synthClassRecRules
+  IxCCAiur.IxVM.ClaimVerify.synthRecInfos
+  IxCCAiur.IxVM.ClaimVerify.synthBlockRecsGeneral
+  IxCCAiur.IxVM.ClaimVerify.synthBlockRecs
 
 attribute [circuit_group "ixvm_hot_collect_refs"]
   IxCCAiur.IxVM.ClaimVerify.collectWExprRefsFuel
@@ -1324,97 +1206,6 @@ attribute [circuit_group "ixvm_hot_share_tree"]
 attribute [circuit_group "ixvm_hot_conv_root"]
   IxCCAiur.IxVM.IxonWire.convertRootSlotCtx
 
-attribute [circuit_group "ixvm_modeled"]
-  IxCCAiur.IxVM.loadModelAdviceStore
-  IxCCAiur.IxVM.noRoleBoundInModelKeys
-  IxCCAiur.IxVM.ClaimVerify.blockIsModeled
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadHead
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadTail
-  IxCCAiur.IxVM.ClaimVerify.parseTagN0SmallList
-  IxCCAiur.IxVM.ClaimVerify.parseModelWitnessList
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadWitnessHead
-  IxCCAiur.IxVM.ClaimVerify.wExprProjQuickCheck
-  IxCCAiur.IxVM.ClaimVerify.peelLamsWExprNoShare
-  IxCCAiur.IxVM.ClaimVerify.peelLamsWExprFuel
-  IxCCAiur.IxVM.ClaimVerify.wExprAsVar0Fuel
-  IxCCAiur.IxVM.ClaimVerify.wProjDefnTarget?
-  IxCCAiur.IxVM.ClaimVerify.projStripPisAllFO
-  IxCCAiur.IxVM.ClaimVerify.projMkLamsFO
-  IxCCAiur.IxVM.ClaimVerify.projPiResultFO
-  IxCCAiur.IxVM.ClaimVerify.projIotaLevelFO
-  IxCCAiur.IxVM.ClaimVerify.projHeadIsFO
-  IxCCAiur.IxVM.ClaimVerify.projInstPisOpenFO
-  IxCCAiur.IxVM.ClaimVerify.projBvarsDescFO
-  IxCCAiur.IxVM.ClaimVerify.projListLastExpr?
-  IxCCAiur.IxVM.ClaimVerify.projListAppendExpr
-  IxCCAiur.IxVM.ClaimVerify.projMkAppNFO
-  IxCCAiur.IxVM.ClaimVerify.projBuildMotivesFO
-  IxCCAiur.IxVM.ClaimVerify.projBuildMinorsFO
-  IxCCAiur.IxVM.ClaimVerify.projRecValueFO
-  IxCCAiur.IxVM.ClaimVerify.inferFieldSortFromType
-  IxCCAiur.IxVM.ClaimVerify.checkRecMatchesStruct
-  IxCCAiur.IxVM.ClaimVerify.findRecForStructMuts
-  IxCCAiur.IxVM.ClaimVerify.findRecForStruct
-  IxCCAiur.IxVM.ClaimVerify.tryProjRewriteDefn
-  IxCCAiur.IxVM.ClaimVerify.overlayCisList
-  IxCCAiur.IxVM.ClaimVerify.rewriteMutsDefnDecls
-  IxCCAiur.IxVM.ClaimVerify.isModeledProjDefn
-  IxCCAiur.IxVM.ClaimVerify.mutsHasModeledProjDefn
-  IxCCAiur.IxVM.ClaimVerify.ctorKeysOfRecMajor
-  IxCCAiur.IxVM.ClaimVerify.exprMentionsAnyKey
-  IxCCAiur.IxVM.ClaimVerify.bindersMentionAnyKey
-  IxCCAiur.IxVM.ClaimVerify.exprListMentionsAnyKey
-  IxCCAiur.IxVM.ClaimVerify.stripAllLamsCount
-  IxCCAiur.IxVM.ClaimVerify.isBvarRangeRev
-  IxCCAiur.IxVM.ClaimVerify.splitTakeExpr
-  IxCCAiur.IxVM.ClaimVerify.splitInitLastExpr
-  IxCCAiur.IxVM.ClaimVerify.checkOneCanonicalIH
-  IxCCAiur.IxVM.ClaimVerify.checkCanonicalIHList
-  IxCCAiur.IxVM.ClaimVerify.modeledRuleCanonicalSlot?
-  IxCCAiur.IxVM.ClaimVerify.modeledRulesCanonicalLoop
-  IxCCAiur.IxVM.ClaimVerify.collectRecKeys
-  IxCCAiur.IxVM.ClaimVerify.modeledRecInfosCanonicalLoop
-  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyShapeLoop
-  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyMinors?
-  IxCCAiur.IxVM.ClaimVerify.convertModelRecBlock
-  IxCCAiur.IxVM.ClaimVerify.mkBvarRangeRev
-  IxCCAiur.IxVM.ClaimVerify.binderDomsEqNoMeta
-  IxCCAiur.IxVM.ClaimVerify.checkOneProjModelPair
-  IxCCAiur.IxVM.ClaimVerify.checkMemberProjModelsLoop
-  IxCCAiur.IxVM.ClaimVerify.ctorsTargetingInd
-  IxCCAiur.IxVM.ClaimVerify.modeledBlockProjModelsLoop
-  IxCCAiur.IxVM.ClaimVerify.modeledBlockGuardsOk
-  IxCCAiur.IxVM.ClaimVerify.peelToSortSyntactic
-  IxCCAiur.IxVM.ClaimVerify.peelToSortFuel
-  IxCCAiur.IxVM.ClaimVerify.indResultSort?
-  IxCCAiur.IxVM.ClaimVerify.splitIndBlockCis
-  IxCCAiur.IxVM.ClaimVerify.anyRecLarge
-  IxCCAiur.IxVM.ClaimVerify.checkIndLargeElimAll
-  IxCCAiur.IxVM.ClaimVerify.indBlockLargeElimOk
-  IxCCAiur.IxVM.ClaimVerify.collectBlockTypeAndCtorKeysAux
-  IxCCAiur.IxVM.ClaimVerify.collectRecBlockMeta
-  IxCCAiur.IxVM.ClaimVerify.insertSimpleModels
-  IxCCAiur.IxVM.ClaimVerify.insertOneRecIotas
-  IxCCAiur.IxVM.ClaimVerify.insertRecAndIotaModels
-  IxCCAiur.IxVM.ClaimVerify.nthWUniv?
-  IxCCAiur.IxVM.ClaimVerify.wUnivIsNotZero
-  IxCCAiur.IxVM.ClaimVerify.wIndTypeSortNever
-  IxCCAiur.IxVM.ClaimVerify.insertProjModelsLoop
-  IxCCAiur.IxVM.ClaimVerify.insertProjModelsIfPresent
-  IxCCAiur.IxVM.ClaimVerify.insertProjModelPairsAux
-  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInTrie
-  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInSeen
-  IxCCAiur.IxVM.ClaimVerify.wExprMentionsSelfStackFuel
-  IxCCAiur.IxVM.ClaimVerify.collectWExprSpineFuel
-  IxCCAiur.IxVM.ClaimVerify.wExprHasNestedStackFuel
-  IxCCAiur.IxVM.ClaimVerify.peelForallsWExprFuel
-  IxCCAiur.IxVM.ClaimVerify.buildModelScanTablesAux
-  IxCCAiur.IxVM.ClaimVerify.ctorsHaveNested
-  IxCCAiur.IxVM.ClaimVerify.buildNestedCandTablesAux
-  IxCCAiur.IxVM.ClaimVerify.collectNestedRefsStackFuel
-  IxCCAiur.IxVM.ClaimVerify.collectCtorsNestedRefs
-  IxCCAiur.IxVM.ClaimVerify.collectNestedContainerRefs
-
 attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.resolveRecurSiblingAddrs
   IxCCAiur.IxVM.ClaimVerify.usedRefIdxsOfAssumedWConst
@@ -1439,13 +1230,10 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsAssumedAux
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsFields
   IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
-  IxCCAiur.IxVM.ClaimVerify.wRecMajorIndBlockAddr?
-  IxCCAiur.IxVM.ClaimVerify.findFirstMutsRecBlockAddr?
   IxCCAiur.IxVM.ClaimVerify.majorIndInfo
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
   IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
   IxCCAiur.IxVM.ClaimVerify.listAppendOwnedSetItem
-  IxCCAiur.IxVM.ClaimVerify.workItemEnterAddrs
   IxCCAiur.IxVM.ClaimVerify.buildAssumedStandaloneRecCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsRecsCis
   IxCCAiur.IxVM.ClaimVerify.buildIndcRecurKeysTree
@@ -1460,21 +1248,13 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.hasOwnedStandaloneRec
   IxCCAiur.IxVM.ClaimVerify.blockPromotedToOwned
   IxCCAiur.IxVM.ClaimVerify.roleIdxIsNeverInstalled
-  IxCCAiur.IxVM.ClaimVerify.isModelBasisRoleIdx
-  IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole
-  IxCCAiur.IxVM.ClaimVerify.natListContains
-  IxCCAiur.IxVM.ClaimVerify.wConstOwnerBlock?
-  IxCCAiur.IxVM.ClaimVerify.wConstInfoIsMuts
-  IxCCAiur.IxVM.ClaimVerify.wConstIsNonDefnDefn
-  IxCCAiur.IxVM.ClaimVerify.wCtorsHasCidx
-  IxCCAiur.IxVM.ClaimVerify.wConstIsValidProjInBlock
-  IxCCAiur.IxVM.ClaimVerify.constUsedRefsOf
-  IxCCAiur.IxVM.ClaimVerify.wProjDefnEligibleInBlock
-  IxCCAiur.IxVM.ClaimVerify.insertIndCtorsProjs
-  IxCCAiur.IxVM.ClaimVerify.insertBlockIndCtorProjs
-  IxCCAiur.IxVM.ClaimVerify.wLastAllDomFuel
-  IxCCAiur.IxVM.ClaimVerify.wRecFirstMotiveIndAddr?
-  IxCCAiur.IxVM.ClaimVerify.addrListDisjointFrom
+  IxCCAiur.IxVM.ClaimVerify.assumedRecLargeOk
+  IxCCAiur.IxVM.ClaimVerify.findFirstMutsRecInfo
+  IxCCAiur.IxVM.ClaimVerify.assumedCtorNamesOf
+  IxCCAiur.IxVM.ClaimVerify.preparedIndNames
+  IxCCAiur.IxVM.ClaimVerify.assumedRawCtorMentionsAny
+  IxCCAiur.IxVM.ClaimVerify.assumedBlockRawRec
+  IxCCAiur.IxVM.ClaimVerify.assumedCapsAt
   IxCCAiur.IxVM.ClaimVerify.zetaElimIfHasLet
   IxCCAiur.IxVM.ClaimVerify.checkPreSlotType
   IxCCAiur.IxVM.ClaimVerify.anyOwnedHasBinders
@@ -1483,11 +1263,6 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.checkOwnedPreSlotsAt
   IxCCAiur.IxVM.ClaimVerify.verifyPreSlotsSelfContained
   IxCCAiur.IxVM.ClaimVerify.normAssumedIndType
-  IxCCAiur.IxVM.ClaimVerify.normAssumedCtor
-  IxCCAiur.IxVM.ClaimVerify.normAssumedCtorList
-  IxCCAiur.IxVM.ClaimVerify.lookupAssumedCtorsA
-  IxCCAiur.IxVM.ClaimVerify.buildNativeRecRhss
-  IxCCAiur.IxVM.ClaimVerify.buildAssumedNativeRecCi
   IxCCAiur.IxVM.ClaimVerify.isAssumedStepNode
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAt
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAt
@@ -1515,22 +1290,7 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.collectAssumedNodeStore
   IxCCAiur.IxVM.loadBlockCachedStore
   IxCCAiur.IxVM.finishAssumedRefsStore
-  IxCCAiur.IxVM.preloadIndRefsStore
   IxCCAiur.IxVM.collectOwnedSetEnvStoreFuel
-  IxCCAiur.IxVM.loadConstForWitStore
-  IxCCAiur.IxVM.preloadBlockRefsStore
-  IxCCAiur.IxVM.blockIsModeledWithPreloadStore
-  IxCCAiur.IxVM.checkProjTargetAssumedModeledStore
-  IxCCAiur.IxVM.scanMutsDefnProjMajorsStore
-  IxCCAiur.IxVM.findAssumedModeledMajorsStore
-  IxCCAiur.IxVM.walkModelDepPathAuxStore
-  IxCCAiur.IxVM.walkModelDepPathStore
-  IxCCAiur.IxVM.recMatchesBlockStore
-  IxCCAiur.IxVM.verifyOneModelWitnessStore
-  IxCCAiur.IxVM.verifyModelWitnessesStore
-  IxCCAiur.IxVM.verifyPromotedBlockStore
-  IxCCAiur.IxVM.verifyPromotedBlocksStore
-  IxCCAiur.IxVM.promoteAssumedModeledLoopStore
 
 attribute [circuit_group "ixvm_hot_keytrie_find"]
   Ix.Kernel.KeyTrie.find?
@@ -2016,32 +1776,12 @@ attribute [circuit_group "ixvm_k_decl"]
   Ix.Kernel.substConst0List
   Ix.Kernel.substNatOpEqs
 
-attribute [circuit_group "ixvm_k_ind"]
-  Ix.Kernel.checkNative
-  Ix.Kernel.checkNativeTail
-  Ix.Kernel.checkNativePass
-  Ix.Kernel.checkNativeRec
-  Ix.Kernel.checkNativeRules
-  Ix.Kernel.checkNativeTable
-  Ix.Kernel.checkModeled
-  Ix.Kernel.checkIndMember
-  Ix.Kernel.checkIndRecs
-  Ix.Kernel.checkProjIota
-  Ix.Kernel.indFormerNamesFO
-  Ix.Kernel.indCtorNamesFO
+attribute [circuit_group "ixvm_k_ind_shape"]
   Ix.Kernel.keysNodupFO
-  Ix.Kernel.constsResolveShapeIdx
-  Ix.Kernel.indShapeBlockResolveIdx
-  Ix.Kernel.indShapeCtorsFreshIdx
-  Ix.Kernel.indShapeOkIdx
   Ix.Kernel.levelParamsToLevels
   Ix.Kernel.mapFvarTypeD
   Ix.Kernel.mapCtorNames
   Ix.Kernel.mapConstNames
-  Ix.Kernel.filterRecs
-  Ix.Kernel.filterNonRecs
-  Ix.Kernel.allIsRecInfo
-  Ix.Kernel.recsFormSuffixFO
   Ix.Kernel.zipParamBinders
   Ix.Kernel.mapLiftLooseBVars
   Ix.Kernel.mapLowerBVars
@@ -2064,50 +1804,11 @@ attribute [circuit_group "ixvm_k_ind"]
   Ix.Kernel.structProjGuardsFO
   Ix.Kernel.structProjBodiesGoFO
   Ix.Kernel.structProjBodiesFO
-  Ix.Kernel.allNoMentionsConst
-  Ix.Kernel.recFamOkFO
-  Ix.Kernel.recPositivityFO
-  Ix.Kernel.recFieldKindFO
-  Ix.Kernel.recCtorKindsAcc
-  Ix.Kernel.negateKindList
-  Ix.Kernel.recCtorKindsFO
-  Ix.Kernel.recIdxOfAcc
-  Ix.Kernel.recIdxOfFO
   Ix.Kernel.mentionsFvarFO
   Ix.Kernel.anyFvarTypeDMentionsFvar
-  Ix.Kernel.allExprResolveShallowIdx
-  Ix.Kernel.allFvarTypeDResolveShallowIdx
-  Ix.Kernel.nativeOpenedFieldsOkIdx
-  Ix.Kernel.nativeOpenedOkIdx
-  Ix.Kernel.nativeFieldsOkAtIdx
-  Ix.Kernel.nativeFieldsOkIdx
-  Ix.Kernel.kindListIsRec
-  Ix.Kernel.nativeIsRecFO
-  Ix.Kernel.bindersAnyMentionsConst
-  Ix.Kernel.nativeRawRecFO
-  Ix.Kernel.nativeRecPinOkAtFO
-  Ix.Kernel.sumSplitFO
-  Ix.Kernel.nativeRecPinOkFO
-  Ix.Kernel.allShapeCtorsOk
-  Ix.Kernel.mapShapeCtors
-  Ix.Kernel.mapRuleRhss
-  Ix.Kernel.nativeShape?FO
-  Ix.Kernel.nativeParts?FO
-  Ix.Kernel.mapRecCtorKinds
-  Ix.Kernel.kindListAnyNeg
-  Ix.Kernel.kindsAnyNeg
-  Ix.Kernel.kindListAnyUnsup
-  Ix.Kernel.kindsAnyUnsup
-  Ix.Kernel.allRecRulePlain
-  Ix.Kernel.nativeCtors4FO
   Ix.Kernel.recRuleKOfIdx
   Ix.Kernel.recRuleEtaOfIdx
   Ix.Kernel.recRuleBitsIdx
-  Ix.Kernel.sumRulesIdx
-  Ix.Kernel.findCVIdx
-  Ix.Kernel.renameConstsBlock
-  Ix.Kernel.mapInstSpineBlock
-  Ix.Kernel.mapInstSpinePlain
   Ix.Kernel.structTeleAtAcc
   Ix.Kernel.structTeleAtFast
   Ix.Kernel.structIhAppFast
@@ -2119,47 +1820,309 @@ attribute [circuit_group "ixvm_k_ind"]
   Ix.Kernel.structMinorsLamsRFast
   Ix.Kernel.structRecTyRFast
   Ix.Kernel.structRecRhsRFast
-  Ix.Kernel.binderDomsResetEqAt
-  Ix.Kernel.nativeRulePrefixOkFast
-  Ix.Kernel.nativeRulesOkAtFast
-  Ix.Kernel.nativeRulesOkFast
-  Ix.Kernel.allNestedPinsOkIdx
-  Ix.Kernel.nestedRuleShapeFast
   Ix.Kernel.checkConstantValFast
   Ix.Kernel.checkStructDomsAtFast
   Ix.Kernel.checkStructProjTableFast
   Ix.Kernel.whnfTelescopeFast
-  Ix.Kernel.checkSumTeleFallbackFast
-  Ix.Kernel.checkSumTeleFast
-  Ix.Kernel.checkSumIndFast
   Ix.Kernel.checkStructFieldSortsIFast
-  Ix.Kernel.normPosDomFast
-  Ix.Kernel.normFieldDomsFast
-  Ix.Kernel.normCtorValFast
-  Ix.Kernel.checkSumCtorFast
-  Ix.Kernel.checkSumCtorsFast
-  Ix.Kernel.checkNativeRulesFast
-  Ix.Kernel.checkNativeRecFast
-  Ix.Kernel.checkNativeTableFast
-  Ix.Kernel.classifyFixKindsFast
-  Ix.Kernel.checkNativePassFast
-  Ix.Kernel.checkNativeTailFast
-  Ix.Kernel.checkNativeFast
-  Ix.Kernel.checkDefEqListFast
-  Ix.Kernel.checkAnnotListFast
-  Ix.Kernel.checkTypedListFast
-  Ix.Kernel.checkIotaSidesTyFast
-  Ix.Kernel.checkIotaThmFast
-  Ix.Kernel.checkIotaThmNFast
-  Ix.Kernel.checkIotaRuleFast
-  Ix.Kernel.checkIotaRulesFast
-  Ix.Kernel.checkMemberValFast
-  Ix.Kernel.checkIndMemberFast
-  Ix.Kernel.checkIndMembersFast
-  Ix.Kernel.provisionRecsFast
-  Ix.Kernel.installModeledRecsFast
-  Ix.Kernel.checkIndRecsFast
-  Ix.Kernel.checkModeledFO
+  Ix.Kernel.levelLeqByCasesFO
+  Ix.Kernel.levelLeqRightImaxFO
+  Ix.Kernel.levelLeqLeftImaxFO
+  Ix.Kernel.levelLeqImaxPairFO
+  Ix.Kernel.levelLeqCoreFO
+  Ix.Kernel.levelIsEquivFO
+  Ix.Kernel.levelIsEquivTrueFO
+  Ix.Kernel.fvarRangeFO
+  Ix.Kernel.exprDepthFO
+  Ix.Kernel.whnfWalkFuelFO
+  Ix.Kernel.piBindersFO
+  Ix.Kernel.piResultFO
+  Ix.Kernel.fvarTypeDFO
+  Ix.Kernel.eraseFvarTypesFO
+  Ix.Kernel.lowerBVarsFO
+  Ix.Kernel.mapLowerBVarsFO
+  Ix.Kernel.closeTelescopeFO
+  Ix.Kernel.closeLamsFO
+  Ix.Kernel.instPisWithFO
+  Ix.Kernel.memberFreeFO
+  Ix.Kernel.mentionsAnyConstFO
+  Ix.Kernel.nestOccFO
+  Ix.Kernel.piDomsOccFO
+  Ix.Kernel.piDomsMentionAnyFO
+  Ix.Kernel.keyListFindIdxFO
+  Ix.Kernel.natListFindIdxFO
+  Ix.Kernel.optNatEqFO
+  Ix.Kernel.keyListEraseDupsLoopFO
+  Ix.Kernel.keyListEraseDupsFO
+  Ix.Kernel.keyListFilterNeFO
+  Ix.Kernel.exprListGetLast?FO
+  Ix.Kernel.binderListGetLast?FO
+  Ix.Kernel.replaceFVarsTableFO
+  Ix.Kernel.mapReplaceFVarsTableFO
+  Ix.Kernel.phApp?FO
+  Ix.Kernel.appHoleCanon?FO
+  Ix.Kernel.replaceAppsCanonFO
+  Ix.Kernel.blockSplitFO
+  Ix.Kernel.recTargetOfFO
+  Ix.Kernel.blockCountsFallbackFO
+  Ix.Kernel.blockCounts?FO
+  Ix.Kernel.memberIdxAt?FO
+  Ix.Kernel.ctorMember?FO
+  Ix.Kernel.filterCtorMemberFO
+  Ix.Kernel.blockGroupsAcc
+  Ix.Kernel.blockGroupsFO
+  Ix.Kernel.findRecTargetFO
+  Ix.Kernel.blockMemberCounts?FO
+  Ix.Kernel.mapCVNamesFO
+  Ix.Kernel.allCVNotReservedFO
+  Ix.Kernel.allRecNotReservedFO
+  Ix.Kernel.allCVLpsEqFO
+  Ix.Kernel.zipBlockMembersFO
+  Ix.Kernel.mapBlockRecsFO
+  Ix.Kernel.blockShape?FO
+  Ix.Kernel.blockParts?FO
+  Ix.Kernel.blockMemberNamesFO
+  Ix.Kernel.blockNIdxsFO
+  Ix.Kernel.blockLpsFO
+  Ix.Kernel.blockAllCtorsFO
+  Ix.Kernel.blockWithSortFO
+  Ix.Kernel.blockRecLpsOkGoFO
+  Ix.Kernel.blockRecLpsOkFO
+  Ix.Kernel.reservedRecKeyFO
+  Ix.Kernel.blockRecNamesUnreservedGoFO
+  Ix.Kernel.blockRecNamesUnreservedFO
+  Ix.Kernel.blockElimOnlyAtZeroFO
+  Ix.Kernel.recKExpectedFO
+  Ix.Kernel.blockCapsAtFO
+  Ix.Kernel.anyCtorRawRecFO
+  Ix.Kernel.anyMemberRawRecFO
+  Ix.Kernel.blockRawRecFO
+  Ix.Kernel.checkBlockTeleFast
+  Ix.Kernel.checkBlockTelesFast
+  Ix.Kernel.checkBlockAgreeFast
+  Ix.Kernel.consBlockIndsFO
+  Ix.Kernel.mapCVPairFstFO
+  Ix.Kernel.checkBlockIndsFast
+  Ix.Kernel.checkBlockFieldSortsFast
+  Ix.Kernel.allIdxArgsOkIdx
+  Ix.Kernel.checkBlockCtorFast
+  Ix.Kernel.checkBlockMemberCtorsFast
+  Ix.Kernel.checkBlockCtorsFast
+  Ix.Kernel.checkBlockIdxSortsFast
+  Ix.Kernel.checkBlockTablesFast
+  Ix.Kernel.checkBlockPassFast
+  Ix.Kernel.checkBlockTailFast
+  Ix.Kernel.checkBlockFast
+
+attribute [circuit_group "ixvm_k_ind_pos"]
+  Ix.Kernel.levelListEquivFO
+  Ix.Kernel.exprEqGeranFO
+  Ix.Kernel.exprEqPWFO
+  Ix.Kernel.exprListEqGeranFO
+  Ix.Kernel.auxClassEntryEquivFO
+  Ix.Kernel.anyMentionsAnyConstFO
+  Ix.Kernel.auxNestedOcc?Idx
+  Ix.Kernel.anyAuxEntryEquivFO
+  Ix.Kernel.auxAddMembersFO
+  Ix.Kernel.allLooseBVarsZeroFO
+  Ix.Kernel.auxNestedScanIdx
+  Ix.Kernel.auxNestedScanListIdx
+  Ix.Kernel.auxEntryCtorBodiesGoIdx
+  Ix.Kernel.auxEntryCtorBodiesIdx
+  Ix.Kernel.auxNestedWalkIdx
+  Ix.Kernel.instCtorsWithParamsFO
+  Ix.Kernel.computeAuxClassesIdx
+  Ix.Kernel.auxListFindIdxFO
+  Ix.Kernel.auxTargetClassIdx?FO
+  Ix.Kernel.auxListPairEquivFO
+  Ix.Kernel.checkAuxClassesMatchFO
+  Ix.Kernel.NestCtxFO.hiAt
+  Ix.Kernel.nestKeyEqFO
+  Ix.Kernel.nestKeyListContainsFO
+  Ix.Kernel.nestFieldKindFlatFO
+  Ix.Kernel.nestFieldKindIsOrdinaryFO
+  Ix.Kernel.allNestKindsFlat1FO
+  Ix.Kernel.allNestKindsFlat2FO
+  Ix.Kernel.nestKindsFlatFO
+  Ix.Kernel.nestCtorEntryFO
+  Ix.Kernel.collectContainerCtorsIdx
+  Ix.Kernel.nestContainerIdx
+  Ix.Kernel.nestRootHolesGoFO
+  Ix.Kernel.nestRootHolesFO
+  Ix.Kernel.nestHoleAtFO
+  Ix.Kernel.nestHoleImgRootFO
+  Ix.Kernel.nestHoleImgTableFO
+  Ix.Kernel.nestPhsAccFO
+  Ix.Kernel.nestPhsFO
+  Ix.Kernel.nestCanonCrestFO
+  Ix.Kernel.nestCrestFO
+  Ix.Kernel.nestRootCanonFO
+  Ix.Kernel.nestUniformOkFO
+  Ix.Kernel.nestUniformMemberFO
+  Ix.Kernel.nestUniformFO
+  Ix.Kernel.anyBinderNestOccFO
+  Ix.Kernel.nestInstTypeFO
+  Ix.Kernel.nestResHeadFO
+  Ix.Kernel.nestCtorNfFO
+  Ix.Kernel.nestGroupCtorsFO
+  Ix.Kernel.nestBlockOfFO
+  Ix.Kernel.nestFrameMatesFO
+  Ix.Kernel.nestArityFO
+  Ix.Kernel.nestGrowGroupFO
+  Ix.Kernel.nestAcceptGroupFO
+  Ix.Kernel.allFvarLeFO
+  Ix.Kernel.allBvarZeroFvarLeFO
+  Ix.Kernel.nestWalkStackFO
+  Ix.Kernel.nestFrameProgFO
+  Ix.Kernel.mapPairFstKeyFO
+  Ix.Kernel.nestFrameHolesFO
+  Ix.Kernel.prependGroupKeysFO
+  Ix.Kernel.anyRecFieldUsedLaterFO
+  Ix.Kernel.allNoNestOccFO
+  Ix.Kernel.allBindersMemberFreeFO
+  Ix.Kernel.allExprsMemberFreeFO
+  Ix.Kernel.nestPosFO
+  Ix.Kernel.nestPosAppFO
+  Ix.Kernel.nestContFO
+  Ix.Kernel.nestContKeyFO
+  Ix.Kernel.nestContNewFO
+  Ix.Kernel.nestFrameFO
+  Ix.Kernel.nestCtorsFO
+  Ix.Kernel.nestFieldsFO
+  Ix.Kernel.nestHolesGoFO
+  Ix.Kernel.nestHolesFO
+  Ix.Kernel.nestCtorsRootFO
+  Ix.Kernel.nestRootFO
+  Ix.Kernel.mapNestSeedDsFO
+  Ix.Kernel.nestSeedOfFO
+  Ix.Kernel.foldMaxWalkFuelFO
+  Ix.Kernel.nestSeedsFO
+  Ix.Kernel.checkAbsCtorSortsFast
+  Ix.Kernel.checkAbsCtorSortsAllFast
+  Ix.Kernel.blockNestCtxFO
+  Ix.Kernel.mapMemberCtorsFO
+  Ix.Kernel.mapOutKinds1FO
+  Ix.Kernel.mapOutKindsFO
+  Ix.Kernel.mapOutNfs1FO
+  Ix.Kernel.mapOutNfsFO
+  Ix.Kernel.checkBlockPositivityFast
+
+attribute [circuit_group "ixvm_k_ind_cls"]
+  Ix.Kernel.classReadClassesFO
+  Ix.Kernel.classReadMotiveSlotGoFO
+  Ix.Kernel.classOfMotiveVarFO
+  Ix.Kernel.classReadMinorIhsFO
+  Ix.Kernel.classReadMinorFO
+  Ix.Kernel.classNPcOfIdx
+  Ix.Kernel.classReadMotiveSlotFO
+  Ix.Kernel.classReadSlotsIdx
+  Ix.Kernel.classReadMotPosFO
+  Ix.Kernel.classReadRecClsFO
+  Ix.Kernel.classReadRecClssFO
+  Ix.Kernel.classReadIdx
+  Ix.Kernel.targetAbsFO
+  Ix.Kernel.targetHolesGoFO
+  Ix.Kernel.targetCanonParamsFO
+  Ix.Kernel.targetLevelsEquivFO
+  Ix.Kernel.targetParamsDefEqFast
+  Ix.Kernel.targetClassMatchFast
+  Ix.Kernel.anyCtorNameEqFO
+  Ix.Kernel.targetMajorNfsFast
+  Ix.Kernel.targetOutsideInstIdx
+  Ix.Kernel.anyNestOccZeroFO
+  Ix.Kernel.targetMajorOfIdx
+  Ix.Kernel.targetPinTysFast
+  Ix.Kernel.targetMajorPinsFast
+  Ix.Kernel.mapRecNamesFO
+  Ix.Kernel.mapRawCtorNamesFO
+  Ix.Kernel.targetRecPinsFO
+  Ix.Kernel.targetCtorAtFO
+  Ix.Kernel.binderListEraseEqFO
+  Ix.Kernel.exprListEraseEqFO
+  Ix.Kernel.targetK53Fast
+  Ix.Kernel.targetPiDomsWithFO
+  Ix.Kernel.nestedRuleSynIdx
+  Ix.Kernel.auxRuleFireRIdx
+  Ix.Kernel.mapAuxRecRulesFO
+  Ix.Kernel.tgtStoredRulesIdx
+  Ix.Kernel.anyRecOutsideFO
+  Ix.Kernel.blockNestedBitFO
+  Ix.Kernel.consBlockRecsBareTrieFO
+  Ix.Kernel.consBlockRecsTIdx
+  Ix.Kernel.classMajorsFast
+  Ix.Kernel.classesNfsFast
+  Ix.Kernel.classFormerTyIdx
+  Ix.Kernel.classFormerTysIdx
+  Ix.Kernel.classStreamRecsFast
+  Ix.Kernel.classKeyCanonFO
+  Ix.Kernel.classSeedsFO
+  Ix.Kernel.annotateListFast
+  Ix.Kernel.classKeyOfFast
+  Ix.Kernel.mapClassKeysOfFast
+  Ix.Kernel.checkFirstKMembersFO
+  Ix.Kernel.allMembersNoneFO
+  Ix.Kernel.mapTargetMajorsToAuxFO
+  Ix.Kernel.isRangeNatListFO
+  Ix.Kernel.zipAuxPairsFO
+  Ix.Kernel.auxMatesAgreeInnerFO
+  Ix.Kernel.auxMatesAgreeOuterFO
+  Ix.Kernel.auxMatesAgreeFO
+  Ix.Kernel.checkBlockClassesFast
+
+attribute [circuit_group "ixvm_k_ind_gen"]
+  Ix.Kernel.mapClassBinderFO
+  Ix.Kernel.mapGenBinderFO
+  Ix.Kernel.classGenBmFO
+  Ix.Kernel.classGenSlotVarFO
+  Ix.Kernel.classGenMotVarFO
+  Ix.Kernel.classGenMajorFO
+  Ix.Kernel.classGenMotiveTyFO
+  Ix.Kernel.classGenIhPartsFO
+  Ix.Kernel.classGenMinorRecsAcc
+  Ix.Kernel.classGenMinorIhsFO
+  Ix.Kernel.classGenMinorTyFO
+  Ix.Kernel.findClassCtorFO
+  Ix.Kernel.classGenPrefixSlotsFO
+  Ix.Kernel.classGenPrefixBindersFO
+  Ix.Kernel.classGenRecTyFO
+  Ix.Kernel.findMinorSlotIdxFO
+  Ix.Kernel.mkClassPvarsAcc
+  Ix.Kernel.classRecOfGoFO
+  Ix.Kernel.classRecOfFO
+  Ix.Kernel.classGenRuleIhsFO
+  Ix.Kernel.classGenRuleFO
+  Ix.Kernel.classMinorSlotHitsFO
+  Ix.Kernel.classMinorSlotFO
+  Ix.Kernel.filterIhsByFieldFO
+  Ix.Kernel.isSingleIhHitFO
+  Ix.Kernel.classFieldsOfFO
+  Ix.Kernel.classLeafAtFO
+  Ix.Kernel.classFieldAgreeEntriesFast
+  Ix.Kernel.classFieldsAgreeFast
+  Ix.Kernel.filterNfsByCtorFO
+  Ix.Kernel.countRecFieldsFO
+  Ix.Kernel.classCtorOfFast
+  Ix.Kernel.classCtorsOfFast
+  Ix.Kernel.classesCtorsFast
+  Ix.Kernel.classRecTyOkFast
+  Ix.Kernel.classRecTysOkFast
+  Ix.Kernel.allBindersResolveIdx
+  Ix.Kernel.allBindersPwEqFO
+  Ix.Kernel.classRuleOkFast
+  Ix.Kernel.classRulesOkFast
+  Ix.Kernel.classRecsRulesOkFast
+  Ix.Kernel.countMinorSlotsFO
+  Ix.Kernel.sumClassCtorLensFO
+  Ix.Kernel.mapCVTypesFO
+  Ix.Kernel.genRecCheckFast
+  Ix.Kernel.streamRulesShapeFO
+  Ix.Kernel.streamRuleBindsFO
+  Ix.Kernel.streamRuleAgreeFast
+  Ix.Kernel.streamRulesCheckFast
+  Ix.Kernel.streamRecKCheckRulesFO
+  Ix.Kernel.streamRecKCheckFO
+  Ix.Kernel.streamRecCheckFast
+  Ix.Kernel.streamRecsCheckFast
 
 attribute [circuit_group "ixvm_k_prim_dispatch"]
   Ix.Kernel.reducePrimFinal

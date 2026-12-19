@@ -64,9 +64,6 @@ def build : Except String (Ixon.Env × _root_.Address × Ixon.Constant × Ixon.C
   let rq : Ixon.Constant := ⟨.rPrj ⟨1, canonicalAddress⟩, #[], #[], #[], #[]⟩
   let env := (env.storeConst (_root_.Address.blake3 (Ixon.ser rp)) rp).storeConst
     (_root_.Address.blake3 (Ixon.ser rq)) rq
-  let (env, report) ← IxVM.Model.generateReport env
-  unless report.advice.size > 0 do
-    throw s!"no model advice: {reprStr (report.blocks.map (fun (_, answer) => answer))}"
   let standaloneRaw : Ixon.Constant :=
     ⟨.recr (recursor 1 (standaloneType false)), #[], #[pAddress, qAddress, nat, zero],
       #[.succ .zero, .var 0], #[]⟩

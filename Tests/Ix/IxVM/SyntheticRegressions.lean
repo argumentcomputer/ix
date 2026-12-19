@@ -3,7 +3,6 @@ import Ix.Check
 import Ix.KernelCheck
 import Ix.Compile.BinderData
 import Ix.Shard.Environment
-import Ix.IxVM.Model
 import Ix.IxVM.ClaimHarness
 import Ix.ClaimContext
 import Ix.AssumptionTree
@@ -17,7 +16,7 @@ End-to-end regressions covering:
 1. **`ix shard extract` modeled-family closure (`extractCases`)**: extracting a leaf that
    references a modeled inductive (`autoParam` → `Lean.Syntax`, 8-member mutual+nested
    `AstExpr`, and nested-in-nested `NestedInNested`) without naming its recursors carries
-   the recursor families and container recursors needed by `IxVM.Model` and `ix check`.
+   the recursor families and container recursors needed by uniform inductive checking and `ix check`.
 2. **Lean 4.34 `native_decide` inert compiler-trust classification (`nativeDecideCases`)**:
    per-theorem `_native.native_decide.ax_*` axioms are classified as inert compiler-trust
    axioms rather than custom user axioms, so `native_decide` theorems and their dependents
@@ -112,17 +111,9 @@ private def extractCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
     -- Extract ONLY `SynReg.autoParamLeaf` (touches `Lean.Syntax` via `autoParam`, naming no rec).
     Ix.KernelCheck.rsEnvExtractFFI fullPath #["SynReg.autoParamLeaf"] autoPath true
     let autoRaw ← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile autoPath))
-    let (autoEnv, autoRep) ← IO.ofExcept
-      (IxVM.Model.generateReport (← IO.ofExcept (withDefaultRoleBinding autoRaw)))
-    if autoRep.blocks.isEmpty then
-      throw (IO.userError "[ixvm-synthetic-regressions] extract(autoParamLeaf): expected modeled \
-        Lean.Syntax block in extracted env")
-    for (b, r) in autoRep.blocks do
-      match r with
-      | .ok _ => pure ()
-      | .error e =>
-        throw (IO.userError s!"[ixvm-synthetic-regressions] extract(autoParamLeaf): model advice \
-          failed for block {b}: {e}")
+    let autoEnv ← IO.ofExcept (withDefaultRoleBinding autoRaw)
+    let autoVerdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts autoEnv
+    checkIxcOutcome autoVerdicts `SynReg.autoParamLeaf true
     let autoLeafA ← lookupAddr autoEnv `SynReg.autoParamLeaf
     let autoCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv autoEnv true)
     let autoClaimable := claimableConsts autoEnv
@@ -131,23 +122,20 @@ private def extractCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
     Ix.KernelCheck.rsEnvExtractFFI fullPath
       #["SynReg.usesAstType", "SynReg.NestedInNested"] modeledPath true
     let modRaw ← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile modeledPath))
-    let (modEnv, modRep) ← IO.ofExcept
-      (IxVM.Model.generateReport (← IO.ofExcept (withDefaultRoleBinding modRaw)))
-    if modRep.blocks.size < 3 then
-      throw (IO.userError s!"[ixvm-synthetic-regressions] extract(usesAstType,NestedInNested): \
-        expected >= 3 modeled blocks (AstMod, NestedInNested, RoseCont), got {modRep.blocks.size}")
-    for (b, r) in modRep.blocks do
-      match r with
-      | .ok _ => pure ()
-      | .error e =>
+    let modEnv ← IO.ofExcept (withDefaultRoleBinding modRaw)
+    for recName in #[`SynReg.AstExpr.rec, `SynReg.NestedInNested.rec] do
+      let recA ← lookupAddr env recName
+      unless modEnv.consts.contains recA do
         throw (IO.userError s!"[ixvm-synthetic-regressions] extract(usesAstType,NestedInNested): \
-          model advice failed for block {b}: {e}")
+          expected {recName} in extracted env")
+    let modVerdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts modEnv
+    checkIxcOutcome modVerdicts `SynReg.usesAstType true
+    checkIxcOutcome modVerdicts `SynReg.NestedInNested true
     let usesAstA ← lookupAddr modEnv `SynReg.usesAstType
     let nestNestA ← lookupAddr modEnv `SynReg.NestedInNested
     let modCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv modEnv true)
-    IO.println s!"[ixvm-synthetic-regressions] extract checks passed \
-      (autoParamLeaf: {autoRep.blocks.size} modeled block(s), \
-      usesAstType+NestedInNested: {modRep.blocks.size} modeled block(s))"
+    IO.println "[ixvm-synthetic-regressions] extract checks passed \
+      (autoParamLeaf, usesAstType, NestedInNested accepted by IxCK)"
     return #[
       fun _ => Case.ofClaim "extract-autoparam-leaf-check" autoEnv
         (.check autoCtx autoLeafA none) {} true,
@@ -303,29 +291,12 @@ private def positiveNames : Array Lean.Name := #[
 
 private def positiveCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
   let env ← loadSharedIxonEnv positiveNames leanEnv
-  -- Confirm `IxVM.Model.generateReport` models the multi-container and 8-member AST blocks cleanly.
-  let (env, rep) ← IO.ofExcept (IxVM.Model.generateReport { env with modelsAttached := false })
-  let mut maxContainerRecs := 0
-  let mut maxAdviceRecs := 0
-  for (b, r) in rep.blocks do
-    match r with
-    | .ok (nRecs, outside) =>
-      let cRecs := (outside.filter (·.2 == 2)).size
-      maxContainerRecs := max maxContainerRecs cRecs
-      maxAdviceRecs := max maxAdviceRecs nRecs
-    | .error e =>
-      throw (IO.userError s!"[ixvm-synthetic-regressions] positive modeled block {b} failed: {e}")
-  -- `MultiContDoc` nests through `List` (role-bound), `Array`, `Option`, `Prod`, and `Sum`
-  -- (4 non-role kind-2 container recursors alongside `List.rec`).
-  unless maxContainerRecs ≥ 4 do
-    throw (IO.userError s!"[ixvm-synthetic-regressions] expected >= 4 non-role container recursors \
-      on MultiContDoc, observed max {maxContainerRecs}")
   -- Verify IxCK accepts every single positive regression!
   let verdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts env
   for nm in positiveNames do
     checkIxcOutcome verdicts nm true
   IO.println s!"[ixvm-synthetic-regressions] IxCK accepted all {positiveNames.size} positive \
-    regressions (max {maxContainerRecs} container recs, max {maxAdviceRecs} advice records)"
+    regressions"
 
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env true)
   let mut cases : Array Builder := #[]

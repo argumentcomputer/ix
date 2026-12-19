@@ -19,7 +19,6 @@ import Tests.Ix.IxVM.SafeReferences
 import Tests.Ix.IxVM.RecursorParentRoute
 import Tests.Ix.IxVM.ShapeGuards
 import Tests.Ix.IxVM.PwHints
-import Tests.Ix.IxVM.ModelAdvice
 import Tests.Ix.IxVM.ModeledProj
 import Tests.Ix.IxVM.FieldReduction
 import Tests.Ix.IxVM.SyntheticRegressions
@@ -93,11 +92,7 @@ def registry : List Entry := [
   .runner "ixvm-binding-frontier" (.ci .ixvm) Tests.Ix.IxVM.BindingFrontier.run,
   -- A constant byte out of range is refused.
   .runner "ixvm-io-ingress" (.ci .ixvm) Tests.IOIngress.run,
-  .env "ixvm-model-advice" (.ci .ixvm) Tests.Ix.IxVM.ModelAdvice.run,
   .env "ixvm-modeled-proj" (.ci .ixvm) Tests.Ix.IxVM.ModeledProj.run,
-  .env "ixvm-model-report" (.manual "model advice per mutual or nested block of IX_MODEL_IXE") Tests.Ix.IxVM.ModelAdvice.report,
-  .env "ixvm-model-coverage" (.manual "every modeled block of IX_MODEL_IXE through IxVM") Tests.Ix.IxVM.ModelAdvice.coverage,
-  .env "ixvm-model-proj" (.manual "records of IX_MODEL_IXE that project at a modeled block") Tests.Ix.IxVM.ModelAdvice.projUse,
   -- Execution with every assertion checked gives the circuit's verdict on a witness;
   -- default execution skips the deferred range checks and can accept what the
   -- circuit cannot prove.
@@ -147,7 +142,6 @@ def required : List (String × String) := [
   ("ixvm-user-axioms", "ci:ixvm"),
   ("ixvm-decision-roles", "ci:ixvm"),
   ("ixvm-io-ingress", "ci:ixvm"),
-  ("ixvm-model-advice", "ci:ixvm"),
   ("ixvm-modeled-proj", "ci:ixvm"),
   ("ixvm-circuit-verdict", "ci:ixvm"),
   ("ixvm-field-reduction", "ci:ixvm"),

@@ -427,12 +427,16 @@ def structIndDecl (lps : List Ix.Kernel.LevelParam) (formerSort fieldTypeSort : 
   let eC : Expr .anon := .const cKey plvls
   let cvT : ConstantVal .anon := ⟨tKey, lps, .sort formerSort⟩
   let cvC : ConstantVal .anon := ⟨cKey, lps, .forallE (.sort fieldTypeSort) eT never⟩
-  let motTy : Expr .anon := .forallE eT (.sort .zero) never
+  let large : Bool := formerSort.isNeverZero
+  let elimLp : Ix.Kernel.LevelParam := lps.length
+  let motSort : Level := if large then .param elimLp else .zero
+  let recLps : List Ix.Kernel.LevelParam := if large then elimLp :: lps else lps
+  let motTy : Expr .anon := .forallE eT (.sort motSort) never
   let minorTy : Expr .anon := .forallE (.sort fieldTypeSort) (.app (.bvar 1) (.app eC (.bvar 0))) never
   let recTy : Expr .anon := .forallE motTy (.forallE minorTy (.forallE eT (.app (.bvar 2) (.bvar 0)) never) never) never
   let rhs : Expr .anon := .lam motTy (.lam minorTy (.lam (.sort fieldTypeSort) (.app (.bvar 1) (.bvar 0)) never) never) never
   let rule : Ix.Kernel.RecRule .anon := ⟨cKey, 1, 0, .plain, rhs, false, false, false⟩
-  let cvR : ConstantVal .anon := ⟨rKey, lps, recTy⟩
+  let cvR : ConstantVal .anon := ⟨rKey, recLps, recTy⟩
   let decl : Declaration .anon := .indDecl [.indInfo cvT {}, .ctorInfo cvC 0 1, .recInfo cvR 2 2 [rule]] 0
   let tier : Ix.Kernel.Tier.TierInd .anon :=
     { numParams := 0, types := [(cvT, 0)], ctors := [(cvC, 0, 1)], recs := [] }

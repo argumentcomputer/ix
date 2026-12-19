@@ -74,7 +74,7 @@ def rulePrefixAt (p : BlockShape md) (r : Nat) : Nat := (p.recs.getD r default).
 def majorIdxAt (p : BlockShape md) (r : Nat) : Nat := (p.recs.getD r default).mI
 
 def withSort (p : BlockShape md) (s : Level) : BlockShape md :=
-  { p with resSort := s, isProp := Level.isEquiv s .zero == some true }
+  { p with resSort := s, isProp := Level.isZero s }
 
 @[simp] theorem withSort_members (p : BlockShape md) (s : Level) :
     (p.withSort s).members = p.members := rfl
@@ -89,7 +89,8 @@ def withSort (p : BlockShape md) (s : Level) : BlockShape md :=
 @[simp] theorem withSort_large (p : BlockShape md) (s : Level) :
     (p.withSort s).large = p.large := rfl
 @[simp] theorem withSort_isProp (p : BlockShape md) (s : Level) :
-    (p.withSort s).isProp = (Level.isEquiv s .zero == some true) := rfl
+    (p.withSort s).isProp = (Level.isEquiv s .zero == some true) :=
+  (Level.isEquiv_zero_beq_true s).symm
 @[simp] theorem withSort_k (p : BlockShape md) (s : Level) : (p.withSort s).k = p.k := rfl
 @[simp] theorem withSort_numCtors (p : BlockShape md) (s : Level) :
     (p.withSort s).numCtors = p.numCtors := rfl
@@ -233,7 +234,7 @@ def blockShape? (nPd : Nat) (block : List (ConstantInfo md)) : Option (BlockShap
           let s : Level := match cvT0.type.stripPis (nP + nIdxs.headD 0) with
             | some (_, .sort s) => s
             | _ => .zero
-          let isProp := Level.isEquiv s .zero == some true
+          let isProp := Level.isZero s
           let ctors : List (ConstantVal md × Nat) :=
             cs.map fun (c : ConstantVal md × Nat × Nat) => (c.1, c.2.2)
           let groups := blockGroups names lps nP k ctors

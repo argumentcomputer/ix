@@ -604,8 +604,8 @@ private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
           have hnlaEnd : NoLateAux (mkFinalTrie planned) planned.length :=
             NoLateAux.of_bound (fun _ _ _ hf => mkFinalTrie_bound planned hf)
           obtain ⟨htEq, _, _, hag', _, _, _, _, _⟩ :=
-            checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0
-              RecCtorsResolved.empty (PrimEnableValid.none _) EnvModelT.empty hloop
+            checkDeclsTrieFinalLoop_envModelTU (V := V) hinv hag0 hnlaEnd hcaps0
+              RecCtorsResolved.empty (PrimEnableValid.none _) EnvModelTU.empty hloop
           intro k
           rw [htEq]
           have hidx := hag' k
@@ -1868,8 +1868,7 @@ private theorem checkDefnValFinal_capsEquiv {md : Mode} {ctx₁ ctx₂ : FinalEn
         | ok jv =>
           dsimp only
           by_cases h4 : (!(exprAllLevelParamsDefinedFO cv.levelParams jv &&
-              Bool.casesOn (motive := fun _ => Bool) pre
-                (exprAllLevelParamsDefinedFO cv.levelParams value) true)) = true
+              exprAllLevelParamsDefinedFO cv.levelParams value)) = true
           · simp only [h4, ↓reduceIte]; trivial
           · simp only [h4]
             cases inferFinal fuel ctx₂ 0 jv with
@@ -1921,8 +1920,7 @@ private theorem checkThmValFinal_capsEquiv {md : Mode} {ctx₁ ctx₂ : FinalEnv
               | ok jv =>
                 dsimp only
                 by_cases h4 : (!(exprAllLevelParamsDefinedFO cv.levelParams jv &&
-                    Bool.casesOn (motive := fun _ => Bool) pre
-                      (exprAllLevelParamsDefinedFO cv.levelParams value) true)) = true
+                    exprAllLevelParamsDefinedFO cv.levelParams value)) = true
                 · simp only [h4, ↓reduceIte]; trivial
                 · simp only [h4]
                   cases inferFinal fuel ctx₂ 0 jv with
@@ -1962,8 +1960,7 @@ private theorem checkOpaqueValFinal_capsEquiv {md : Mode} {ctx₁ ctx₂ : Final
         | ok jv =>
           dsimp only
           by_cases h4 : (!(exprAllLevelParamsDefinedFO cv.levelParams jv &&
-              Bool.casesOn (motive := fun _ => Bool) pre
-                (exprAllLevelParamsDefinedFO cv.levelParams value) true)) = true
+              exprAllLevelParamsDefinedFO cv.levelParams value)) = true
           · simp only [h4, ↓reduceIte]; trivial
           · simp only [h4]
             cases inferFinal fuel ctx₂ 0 jv with

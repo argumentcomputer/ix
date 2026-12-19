@@ -840,7 +840,6 @@ theorem checkAbsCtorSortsPure_eq (ops : (CheckerOps md) (SilentM md)) (env : Env
     ∀ cs os, checkAbsCtorSortsPure ops env ctx cs os = checkAbsCtorSorts ops env ctx cs os
   | c :: cs, o :: os => by
     unfold checkAbsCtorSortsPure checkAbsCtorSorts
-    rw [Level.isEquiv_zero_beq_true]
     repeat' pstep
     exact checkAbsCtorSortsPure_eq ops env ctx cs os
   | [], _ | _ :: _, [] => rfl
@@ -1660,8 +1659,7 @@ def withSortPure (p : BlockShape md) (s : Level) : BlockShape md :=
   { p with resSort := s, isProp := Level.isZero s }
 
 theorem withSortPure_eq (p : BlockShape md) (s : Level) :
-    withSortPure p s = p.withSort s := by
-  simp only [withSortPure, BlockShape.withSort, Level.isEquiv_zero_beq_true]
+    withSortPure p s = p.withSort s := rfl
 
 def checkBlockIndsPure (ops : (CheckerOps md) (SilentM md)) (env : Env md)
     (p : BlockParts md) (isRec : Bool) :
@@ -1788,51 +1786,7 @@ def blockPartsPure? (nPd : Nat) (block : List (ConstantInfo md)) : Option (Block
   (blockShapePure? nPd block).map BlockParts.mk
 
 theorem blockShapePure?_eq (nPd : Nat) (block : List (ConstantInfo md)) :
-    blockShapePure? nPd block = blockShape? nPd block := by
-  unfold blockShapePure? blockShape?
-  cases blockSplit block with
-  | none => rfl
-  | some q =>
-    rcases q with ⟨cvTs, cs, rs⟩
-    cases cvTs with
-    | nil => rfl
-    | cons cvT0 tail =>
-      cases rs with
-      | nil => rfl
-      | cons r0 tail₁ =>
-        rcases r0 with ⟨cvR0, a, b, c⟩
-        dsimp only
-        cases blockMemberCounts? nPd (cvT0 :: tail).length cs.length
-            ((cvT0 :: tail).map (·.name)) ((cvR0, a, b, c) :: tail₁) 0 (cvT0 :: tail) with
-        | none => rfl
-        | some nIdxs =>
-          dsimp only
-          split
-          · cases cvR0.levelParams with
-            | nil =>
-              cases Expr.stripPis (nPd + nIdxs.headD 0) cvT0.type with
-              | none => simp only [Level.isEquiv_zero_beq_true]
-              | some p =>
-                rcases p with ⟨_, b2⟩
-                cases b2 <;> simp only [Level.isEquiv_zero_beq_true]
-            | cons elim relps =>
-              dsimp only
-              cases hlp : (relps == cvT0.levelParams && !cvT0.levelParams.contains elim) with
-              | true =>
-                simp only [↓reduceIte]
-                cases Expr.stripPis (nPd + nIdxs.headD 0) cvT0.type with
-                | none => simp only [Level.isEquiv_zero_beq_true]
-                | some p =>
-                  rcases p with ⟨_, b2⟩
-                  cases b2 <;> simp only [Level.isEquiv_zero_beq_true]
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte]
-                cases Expr.stripPis (nPd + nIdxs.headD 0) cvT0.type with
-                | none => simp only [Level.isEquiv_zero_beq_true]
-                | some p =>
-                  rcases p with ⟨_, b2⟩
-                  cases b2 <;> simp only [Level.isEquiv_zero_beq_true]
-          · rfl
+    blockShapePure? nPd block = blockShape? nPd block := rfl
 
 theorem blockPartsPure?_eq (nPd : Nat) (block : List (ConstantInfo md)) :
     blockPartsPure? nPd block = blockParts? nPd block := by

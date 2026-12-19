@@ -270,7 +270,7 @@ private def modeledType (member : UInt64) (wrapped : Bool) : Ixon.Expr :=
   .all (motive 0) (.all (motive 1) (.all indexDomain (.all (carrier member 0) result)))
 
 /-- A modeled family's recursors, the first with a `let` in its index's domain when
-`wrapped`, claimed with the model advice generated for that family record. -/
+`wrapped`, claimed against that family record. -/
 private def modeledHeaderCase (guards recursorsRefused wrapped : Bool) : Except String Case := do
   let env ← IxVM.ClaimHarness.withRoleTable {} (← defaultTableBytes)
   let table ← defaultTable
@@ -294,9 +294,6 @@ private def modeledHeaderCase (guards recursorsRefused wrapped : Bool) : Except 
   let rp : Ixon.Constant := ⟨.rPrj ⟨0, recursorsAddress⟩, #[], #[], #[], #[]⟩
   let rq : Ixon.Constant := ⟨.rPrj ⟨1, recursorsAddress⟩, #[], #[], #[], #[]⟩
   let env := (env.storeConst (address rp) rp).storeConst (address rq) rq
-  let (env, report) ← IxVM.Model.generateReport env
-  unless report.advice.size > 0 do
-    throw s!"no model advice: {reprStr (report.blocks.map (fun (_, answer) => answer))}"
   let context ← Ix.ClaimContext.ofEnv env true
   let witness ← IxVM.ClaimHarness.buildClaimWitness env (.check context recursorsAddress none)
   let c : Case := {

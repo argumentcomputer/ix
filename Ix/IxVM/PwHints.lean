@@ -56,7 +56,7 @@ needs more. Occurrences under the same enclosing binders are memoized.
 ## The witness
 
 The data travel in the claim's IO, never in the claim, its digest or the
-`.ixe`: channel 8 (channel 7 holds `IxVM.Model`'s payloads), one stream per
+`.ixe`: channel 8 (channel 7 is reserved for legacy model payloads), one stream per
 record, keyed by the record's 32 address bytes, its values the record's
 conversions:
 
