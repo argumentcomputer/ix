@@ -1818,14 +1818,16 @@ def elabPolicyTests : Spec :=
       (s.splitOn "FrontendLinkGateSound").length > 1
     | .error _ => false
   let flagsOk :=
-    parseOk verifyCmd ["--allow-elab-claim", "--frontend-vk", "vk.bin", toString (addr "p")] &&
-    parseOk verifyCmd ["--elab-proof", "elab.proof", "--frontend-artifact", "fe.ixa", toString (addr "p")]
+    !parseOk verifyCmd ["--allow-elab-claim", "--frontend-vk", "vk.bin", toString (addr "p")] &&
+    !parseOk verifyCmd ["--elab-proof", "elab.proof", "--frontend-artifact", "fe.ixa", toString (addr "p")] &&
+    parseOk devVerifyCmd ["--allow-elab-claim", "--frontend-vk", "vk.bin", toString (addr "p")] &&
+    parseOk devVerifyCmd ["--elab-proof", "elab.proof", "--frontend-artifact", "fe.ixa", toString (addr "p")]
   do
     itBool "ElabClaim refused by default without --allow-elab-claim" defaultRefused
     itBool "ElabClaim accepted with --allow-elab-claim when fullCompiler=false" optInAccepted
     itBool "ElabClaim with fullCompiler=true refused even with --allow-elab-claim" fullRefused
     itBool "ElabClaim statement on compiledFrontend cites FrontendLinkGateSound honestly" stmtOk
-    itBool "verify CLI accepts --allow-elab-claim, --elab-proof, --frontend-vk, --frontend-artifact" flagsOk
+    itBool "ElabClaim flags confined strictly to devVerifyCmd (rejected by release verifyCmd)" flagsOk
 
 def suite : IO Spec := do
   let standing ← standingTests

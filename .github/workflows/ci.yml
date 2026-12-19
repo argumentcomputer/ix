@@ -726,6 +726,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: lean --run Scripts/CheckNewTaskLabels.lean "$BASE_SHA"
+      - name: Run ixck-native mock harness tests
+        run: make -C tools/ixck-native test-mock WORKERS=4
 
   rust-test:
     name: Rust lint & tests
@@ -763,7 +765,7 @@ jobs:
       # Clippy runs full rustc checking across every target and feature set,
       # superseding a separate `cargo check`.
       - name: Check clippy warnings
-        run: cargo clippy --release --workspace --all-targets --features ix-ffi/parallel,ix-ffi/net,ix-ffi/test-ffi,aiur/parallel,ixvm/parallel -- -D warnings
+        run: cargo clippy --locked --release --workspace --all-targets --features ix-ffi/parallel,ix-ffi/net,ix-ffi/test-ffi,aiur/parallel,ixvm/parallel -- -D warnings
       - name: Tests
         env:
           IS_PUSH: ${{ needs.changes.outputs.is_push }}
@@ -776,7 +778,7 @@ jobs:
             extra="--no-run"
           fi
           # shellcheck disable=SC2086
-          cargo nextest run --release --profile ci --workspace \
+          cargo nextest run --locked --release --profile ci --workspace \
             --features ix-ffi/parallel,ix-ffi/test-ffi,aiur/parallel,ixvm/parallel $extra
       - name: Get Rust version
         run: |

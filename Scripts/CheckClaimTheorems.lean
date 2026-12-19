@@ -247,6 +247,10 @@ run_cmd do
     throwError "The claims guide must link the checked binder inventory"
   let some sectionText := (claims.splitOn "## 2. Machine-Checked Theorems")[1]?
     | throwError "Missing claims theorem section"
+  let claimsNonTheoremAllowlist : List Name := [
+    `Ix.Cert.compileReport,
+    `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+  ]
   let mut documented : NameSet := {}
   for line in sectionText.splitOn "\n" do
     if line.startsWith "### " then break
@@ -257,9 +261,17 @@ run_cmd do
           (item.startsWith ·) do continue
       let short := (item.splitOn ".").getLast!
       if short.toList.head?.any Char.isLower then
-        unless env.contains item.toName do
+        let n := item.toName
+        match env.find? n with
+        | some (.thmInfo _) => documented := documented.insert n
+        | some (.defnInfo _) =>
+          unless claimsNonTheoremAllowlist.contains n do
+            throwError "docs/claims.md cites non-theorem definition {item} (not in claimsNonTheoremAllowlist)"
+          documented := documented.insert n
+        | some _ =>
+          throwError "docs/claims.md cites non-theorem/non-def declaration {item}"
+        | none =>
           throwError "docs/claims.md cites missing declaration {item}"
-        documented := documented.insert item.toName
   unless documented.contains `Ix.Cert.ReaderStreamsTrace.compileCorrect do
     throwError "Missing compiler theorem from the claims table"
   logInfo m!"Resolved {documented.toList.length} documented declarations in the theorem table"

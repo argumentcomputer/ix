@@ -20,7 +20,7 @@ check (`Ix.Cli.FormalAggregate.context`, `accept`) embed the pins and reject key
 differ, and aggregate proofs commit to the pinned IxVM and aggregation keys. The file also
 pins the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one
 per admitted mode, outer FRI profile, hop count `1..=8`, and lowering), which
-`ix compress --stark[-zk]` and `ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
+`ix compress --mode stark|stark-zk` and `ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
 (`Tests/FormalKeys.lean`) derives the pin file from the checkout's programs,
 compiling any missing from the compiled-program cache, and this script compares
 it with the committed file, requires a valid `ixvm-c` pin matching `tools/ixvm-c.pin.json`
@@ -48,7 +48,13 @@ keys and metadata in `tools/ep1-tiling2/` (see `Tiling2Derive`); `--check-tiling
 step, on the CPU in seconds, without building anything.
 
 Usage:
-  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --check-tiling2 | --self-test | --help] [--binding-proof <64-hex>] [--binding-c <64-hex>]`
+  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--with-aggr-a] [--binding-proof <64-hex>] [--binding-c <64-hex>]`
+
+Exit codes:
+- `0`: all requested checks/updates succeeded (or `--help` / `--self-test` passed).
+- `1`: pin mismatch, missing/inconsistent manifest or key file, or Lean↔Rust parity failure
+  (or the exit code returned by a failing `lake exe formal-keys` sub-invocation).
+- `2`: invalid CLI arguments or usage error.
 -/
 
 namespace CheckFormalKeys
@@ -274,7 +280,11 @@ def scrubbedEnvVars : Array String := #[
   "IX_FRONTEND_ELAB_ARTIFACT",
   "IX_FRONTEND_IXON_LITE_ARTIFACT",
   "IX_AIUR_PIN",
+  "IX_AIUR_PIN_DIGEST",
+  "IX_AIUR_ALLOW_UNSIGNED_PIN",
   "IX_AIUR_ADVICE",
+  "IX_AIUR_CIRCUIT_VERDICT",
+  "IX_PROVER_EXECUTOR",
   "MULTI_STARK_PREPROC_CACHE_DIR"
 ]
 
@@ -1741,7 +1751,9 @@ def selfTest : IO Unit := do
       "IX_IXVM_COMPILED_VK_DIGEST",
       "IX_FRONTEND_PARSE_ARTIFACT", "IX_FRONTEND_ELAB_STX_ARTIFACT",
       "IX_FRONTEND_ELAB_ARTIFACT", "IX_FRONTEND_IXON_LITE_ARTIFACT",
-      "IX_AIUR_PIN", "IX_AIUR_ADVICE", "MULTI_STARK_PREPROC_CACHE_DIR"] do
+      "IX_AIUR_PIN", "IX_AIUR_PIN_DIGEST", "IX_AIUR_ALLOW_UNSIGNED_PIN",
+      "IX_AIUR_ADVICE", "IX_AIUR_CIRCUIT_VERDICT", "IX_PROVER_EXECUTOR",
+      "MULTI_STARK_PREPROC_CACHE_DIR"] do
     ensure (childEnv.any fun (name, val) => name == k && val.isNone) s!"lakeChildEnv must scrub {k}"
   let hexA := String.ofList (List.replicate 64 'a')
   let hexB := String.ofList (List.replicate 64 'b')

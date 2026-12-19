@@ -97,6 +97,8 @@ def suite : IO Spec := do
     !parseOk verifyCmd ["--outer-vk-digest", zeroHex, zeroHex] &&
     !parseOk verifyCmd ["--outer-meta", "o.json", zeroHex] &&
     !parseOk verifyCmd ["--outer-meta-digest", zeroHex, zeroHex] &&
+    !parseOk verifyCmd ["--allow-elab-claim", zeroHex] &&
+    !parseOk verifyCmd ["--elab-proof", "e.proof", zeroHex] &&
     !parseOk verifyCmd ["--allow-legacy", zeroHex] &&
     !parseOk legacyVerifyCmd ["--allow-legacy", zeroHex]
 
@@ -134,6 +136,8 @@ def suite : IO Spec := do
       "--outer-meta", "o.json", "--outer-meta-digest", zeroHex, zeroHex] &&
     parseOk devVerifyCmd ["--dynamic-claim", "c.bin", "--dynamic-vk", "v.vk",
       "--allow-dynamic-circuit", s!"{zeroHex}:0:1:1", zeroHex] &&
+    parseOk devVerifyCmd ["--allow-elab-claim", zeroHex] &&
+    parseOk devVerifyCmd ["--elab-proof", "e.proof", zeroHex] &&
     parseOk devCmd ["verify", "--rust-verifier", zeroHex] &&
     parseOk devCmd ["prove", "claim", "--dev-keys"] &&
     parseOk devCmd ["prove", "env", "--dev-keys", "--ixes", "m.ixes", "e.ixe"] &&
@@ -144,12 +148,124 @@ def suite : IO Spec := do
     parseOk devCmd ["check-vm", "--dev-keys"] &&
     parseOk codegenCmd ["--check", "--dev-keys"]
 
-  -- Belt-and-suspenders runtime guard: `runVerifyCmd` rejects dev-parsed flags
-  let runtimeGuardOk ← match devVerifyCmd.process ["--rust-verifier", zeroHex] with
-    | .ok (_, parsed) =>
-      let (out, rc) ← IO.FS.withIsolatedStreams (Ix.Cli.VerifyCmd.runVerifyCmd parsed)
-      pure (rc == exitUsage && hasSub out "ix dev verify")
-    | .error _ => pure false
+  -- Belt-and-suspenders runtime guard: `runVerifyCmd` rejects dev-parsed flags and standalone ElabClaim proofs
+  let runtimeGuardOk ← do
+    let checkDevFlag (args : List String) : IO Bool :=
+      match devVerifyCmd.process args with
+      | .ok (_, parsed) => do
+        let (out, rc) ← IO.FS.withIsolatedStreams (Ix.Cli.VerifyCmd.runVerifyCmd parsed)
+        pure (rc == exitUsage && hasSub out "ix dev verify")
+      | .error _ => pure false
+    let rustOk ← checkDevFlag ["--rust-verifier", zeroHex]
+    let allowElabOk ← checkDevFlag ["--allow-elab-claim", zeroHex]
+    let elabProofOk ← checkDevFlag ["--elab-proof", "e.proof", zeroHex]
+    let standaloneElabOk ← IO.FS.withTempDir fun dir => do
+      let elabAddr := Address.blake3 "accept-ledger-elab".toUTF8
+      let ec : Ixon.ElabClaim := {
+        kind := .ixonEnv
+        seedPrelude := true
+        fullCompiler := false
+        sourceAddr := elabAddr
+        outputAddr := elabAddr
+      }
+      let wrapper : Ixon.Proof := { claim := .elab ec, proof := ByteArray.empty }
+      let proofFile := dir / "elab.proof"
+      IO.FS.writeBinFile proofFile (Ixon.Proof.ser wrapper)
+      match verifyCmd.process [proofFile.toString] with
+      | .ok (_, parsed) => do
+        let (out, rc) ← IO.FS.withIsolatedStreams (Ix.Cli.VerifyCmd.runVerifyCmd parsed)
+        pure (rc == exitUsage && hasSub out "ElabClaim" && hasSub out "ix dev verify")
+      | .error _ => pure false
+    pure (rustOk && allowElabOk && elabProofOk && standaloneElabOk)
+
+  -- Verify forbidden env vars (including the 6 prover/loader runtime vars) and scoped overrides
+  let envGuardOk ← do
+    let checkRejects (p : Cli.Parsed) (name : String) : IO Bool := do
+      match ← (Ix.Cli.FormalAiur.rejectVerifyEnvVarsWith p (fun k =>
+          pure (if k == name then some "override-val" else none))).toBaseIO with
+      | .ok () => pure false
+      | .error e => pure (hasSub (toString e) name)
+    let checkAllows (p : Cli.Parsed) (name : String) : IO Bool := do
+      match ← (Ix.Cli.FormalAiur.rejectVerifyEnvVarsWith p (fun k =>
+          pure (if k == name then some "override-val" else none))).toBaseIO with
+      | .ok () => pure true
+      | .error _ => pure false
+    let newSix : Array String := #[
+      "IX_AIUR_PIN", "IX_AIUR_PIN_DIGEST", "IX_AIUR_ALLOW_UNSIGNED_PIN",
+      "IX_AIUR_ADVICE", "IX_AIUR_CIRCUIT_VERDICT", "IX_PROVER_EXECUTOR"
+    ]
+    let allListed := newSix.all fun n =>
+      Ix.Cli.FormalAiur.verifyForbiddenIxvmEnvVars.any (·.1 == n)
+    let mut releaseOk := allListed
+    if let .ok (_, pRel) := verifyCmd.process [zeroHex] then
+      for (name, _) in Ix.Cli.FormalAiur.verifyForbiddenEnvVars do
+        releaseOk := releaseOk && (← checkRejects pRel name)
+    else
+      releaseOk := false
+    let scopedOk ← do
+      let bareDev ← match devVerifyCmd.process ["--dev-keys", zeroHex] with
+        | .ok (_, p) =>
+          let mut ok := true
+          for (name, _) in Ix.Cli.FormalAiur.verifyForbiddenEnvVars do
+            ok := ok && (← checkRejects p name)
+          pure ok
+        | .error _ => pure false
+      let ixvmVkDev ← match devVerifyCmd.process ["--dev-keys", "--ixvm-vk", "vk.bin", zeroHex] with
+        | .ok (_, p) =>
+          let mut ok := true
+          for (name, _) in Ix.Cli.FormalAiur.verifyForbiddenEnvVars do
+            ok := ok && (← checkRejects p name)
+          pure ok
+        | .error _ => pure false
+      let compiledDev ← match devVerifyCmd.process ["--dev-keys", "--ixvm-compiled", "c.ixa", zeroHex] with
+        | .ok (_, p) =>
+          pure ((← checkAllows p "IX_IXVM_COMPILED_ARTIFACT") &&
+                (← checkRejects p "IX_AIUR_ARTIFACT") &&
+                (← checkRejects p "IX_AGGR_ARTIFACT") &&
+                (← checkRejects p "IX_VERIFIER_ARTIFACT") &&
+                (← checkRejects p "IX_FRONTEND_PARSE_ARTIFACT") &&
+                (← newSix.allM (checkRejects p)))
+        | .error _ => pure false
+      let aiurDev ← match devVerifyCmd.process ["--dev-keys", "--aiur-artifact", "a.ixa", zeroHex] with
+        | .ok (_, p) =>
+          pure ((← checkAllows p "IX_AIUR_ARTIFACT") &&
+                (← checkRejects p "IX_IXVM_COMPILED_ARTIFACT") &&
+                (← checkRejects p "IX_AGGR_ARTIFACT") &&
+                (← checkRejects p "IX_VERIFIER_ARTIFACT") &&
+                (← newSix.allM (checkRejects p)))
+        | .error _ => pure false
+      let aggrDev ← match devVerifyCmd.process ["--dev-keys", "--aggr-artifact", "g.ixa", zeroHex] with
+        | .ok (_, p) =>
+          pure ((← checkAllows p "IX_AGGR_ARTIFACT") &&
+                (← checkRejects p "IX_IXVM_COMPILED_ARTIFACT") &&
+                (← checkRejects p "IX_AIUR_ARTIFACT") &&
+                (← checkRejects p "IX_VERIFIER_ARTIFACT") &&
+                (← newSix.allM (checkRejects p)))
+        | .error _ => pure false
+      let verifierDev ← match devVerifyCmd.process ["--dev-keys", "--verifier-artifact", "v.ixa", zeroHex] with
+        | .ok (_, p) =>
+          pure ((← checkAllows p "IX_VERIFIER_ARTIFACT") &&
+                (← checkRejects p "IX_IXVM_COMPILED_ARTIFACT") &&
+                (← checkRejects p "IX_AIUR_ARTIFACT") &&
+                (← checkRejects p "IX_AGGR_ARTIFACT") &&
+                (← newSix.allM (checkRejects p)))
+        | .error _ => pure false
+      let feVkDev ← match devVerifyCmd.process ["--dev-keys", "--frontend-vk", "f.vk", zeroHex] with
+        | .ok (_, p) =>
+          pure ((← checkRejects p "IX_FRONTEND_PARSE_ARTIFACT") &&
+                (← checkRejects p "IX_IXVM_COMPILED_ARTIFACT"))
+        | .error _ => pure false
+      let feArtDev ← match devVerifyCmd.process ["--dev-keys", "--frontend-artifact", "f.ixa", zeroHex] with
+        | .ok (_, p) =>
+          pure ((← checkAllows p "IX_FRONTEND_PARSE_ARTIFACT") &&
+                (← checkRejects p "IX_IXVM_COMPILED_ARTIFACT") &&
+                (← newSix.allM (checkRejects p)))
+        | .error _ => pure false
+      let ixvmADev ← match devVerifyCmd.process ["--backend", "ixvm-a", "--dev-keys", "--ixvm-compiled", "c.ixa", zeroHex] with
+        | .ok (_, p) => checkRejects p "IX_IXVM_COMPILED_ARTIFACT"
+        | .error _ => pure false
+      pure (bareDev && ixvmVkDev && compiledDev && aiurDev && aggrDev && verifierDev && feVkDev && feArtDev && ixvmADev)
+    pure (releaseOk && scopedOk)
 
   -- 4. L2: `CheckLeanCmd.runExit` returns `exitPartial` (4) for selected/declined/unbound
   let emptyReport : Ix.Cli.CheckLeanCmd.CheckReport := {
@@ -252,8 +368,10 @@ def suite : IO Spec := do
       releaseVerifyKeepsPinnedPaths
     itBool "`ix dev` mounts dev verify, prove, compress, aggregate, check-vm, and codegen with bypass flags"
       devCommandsAcceptDevFlags
-    itBool "`VerifyCmd.runVerifyCmd` runtime guard refuses dev-parsed flags fail-closed"
+    itBool "`VerifyCmd.runVerifyCmd` runtime guard refuses dev-parsed flags and standalone ElabClaim fail-closed"
       runtimeGuardOk
+    itBool "release `verifyForbiddenEnvVars` rejects all 22 env vars (incl. 6 prover/loader vars) and `ix dev verify` scopes overrides per target flag"
+      envGuardOk
     itBool "L2: `CheckLeanCmd.runExit` exits 4 (`partial`) on selected, --allow-declined, and unbound runs"
       l2ExitOk
     itBool "L3: bare `--dev-keys` cannot bypass committed frontend pin without --frontend-artifact or --frontend-vk"

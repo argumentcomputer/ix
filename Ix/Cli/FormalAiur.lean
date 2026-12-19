@@ -1014,27 +1014,59 @@ private def forbiddenVerifyEnvMessage (name flagHint : String) : String :=
     forbidden on release verification paths (pass {flagHint} explicitly instead)"
 
 /-- Fail closed if any `(envVar, flagHint)` pair in `vars` is set to a non-empty value. -/
-private def rejectEnvVarList (vars : Array (String × String)) : IO Unit := do
+private def rejectEnvVarListWith (getEnv : String → IO (Option String))
+    (vars : Array (String × String)) : IO Unit := do
   for (name, flagHint) in vars do
-    if ((← IO.getEnv name).filter (!·.isEmpty)).isSome then
+    if ((← getEnv name).filter (!·.isEmpty)).isSome then
       throw (IO.userError (forbiddenVerifyEnvMessage name flagHint))
 
-/-- Trust-affecting IxVM, aggregation, and verifier environment variables forbidden on
-release verification paths, paired with their explicit CLI flag replacements. -/
-def verifyForbiddenIxvmEnvVars : Array (String × String) := #[
+/-- Compiled IxVM-C artifact and pin environment variables forbidden on release verification paths. -/
+def verifyForbiddenCompiledIxvmEnvVars : Array (String × String) := #[
   ("IX_IXVM_COMPILED_ARTIFACT", "--ixvm-compiled"),
   ("IX_IXVM_COMPILED_PIN", "--ixvm-compiled-pin"),
   ("IX_IXVM_COMPILED_PIN_DIGEST", "--ixvm-compiled-pin-digest"),
   ("IX_IXVM_COMPILED_DIGEST", "--ixvm-compiled-digest"),
-  ("IX_IXVM_COMPILED_VK_DIGEST", "--ixvm-compiled-vk-digest"),
+  ("IX_IXVM_COMPILED_VK_DIGEST", "--ixvm-compiled-vk-digest")
+]
+
+/-- Aiur-authored IxVM artifact environment variables forbidden on release verification paths. -/
+def verifyForbiddenAiurArtifactEnvVars : Array (String × String) := #[
   ("IX_AIUR_ARTIFACT", "--aiur-artifact"),
-  ("IX_AIUR_ARTIFACT_DIGEST", "--aiur-artifact-digest"),
+  ("IX_AIUR_ARTIFACT_DIGEST", "--aiur-artifact-digest")
+]
+
+/-- Aggregation artifact and mode environment variables forbidden on release verification paths. -/
+def verifyForbiddenAggrEnvVars : Array (String × String) := #[
   ("IX_AGGR_ARTIFACT", "--aggr-artifact"),
   ("IX_AGGR_ARTIFACT_DIGEST", "--aggr-artifact-digest"),
-  ("IX_AGGR_FIXED_IXVM_VK", "--aggr-mode"),
+  ("IX_AGGR_FIXED_IXVM_VK", "--aggr-mode")
+]
+
+/-- Recursive verifier artifact environment variables forbidden on release verification paths. -/
+def verifyForbiddenVerifierEnvVars : Array (String × String) := #[
   ("IX_VERIFIER_ARTIFACT", "--verifier-artifact"),
   ("IX_VERIFIER_ARTIFACT_DIGEST", "--verifier-artifact-digest")
 ]
+
+/-- Prover/loader runtime environment variables read on `ix_prover::load_program` /
+`Executor::select` paths and forbidden on verification paths. -/
+def verifyForbiddenProverRuntimeEnvVars : Array (String × String) := #[
+  ("IX_AIUR_PIN", "--ixvm-compiled-pin"),
+  ("IX_AIUR_PIN_DIGEST", "--ixvm-compiled-pin-digest"),
+  ("IX_AIUR_ALLOW_UNSIGNED_PIN", "no CLI flag on release verify"),
+  ("IX_AIUR_ADVICE", "no CLI flag on release verify"),
+  ("IX_AIUR_CIRCUIT_VERDICT", "ix check vm (not ix verify)"),
+  ("IX_PROVER_EXECUTOR", "no CLI flag on release verify")
+]
+
+/-- Trust-affecting IxVM, aggregation, verifier, and prover-runtime environment variables forbidden
+on release verification paths, paired with their explicit CLI flag replacements. -/
+def verifyForbiddenIxvmEnvVars : Array (String × String) :=
+  verifyForbiddenCompiledIxvmEnvVars ++
+  verifyForbiddenAiurArtifactEnvVars ++
+  verifyForbiddenAggrEnvVars ++
+  verifyForbiddenVerifierEnvVars ++
+  verifyForbiddenProverRuntimeEnvVars
 
 /-- Trust-affecting frontend circuit environment variables forbidden on release verification
 paths, paired with their explicit CLI flag replacement. -/
@@ -1059,28 +1091,54 @@ def hasExplicitCliCustomIxvm (p : Cli.Parsed) : Bool :=
 def hasExplicitCliCustomFrontend (p : Cli.Parsed) : Bool :=
   p.hasFlag "frontend-artifact" || p.hasFlag "frontend-vk"
 
-/-- Whether IxVM/aggregation/verifier environment overrides are permitted during
-verification: only when `--dev-keys` is explicitly paired with a custom CLI IxVM flag
-(`hasExplicitCliCustomIxvm`), and never under `--backend ixvm-a` (which does not support
-`--dev-keys`). Bare `--dev-keys` and release verification paths return `false`. -/
-def verifyAllowsIxvmEnvOverrides (p : Cli.Parsed) : Bool :=
-  p.hasFlag "dev-keys" && !ixvmASelected p && hasExplicitCliCustomIxvm p
+/-- Whether compiled IxVM-C environment overrides are permitted during verification: only when
+`--dev-keys` is paired with explicit `--ixvm-compiled`, and never under `--backend ixvm-a`. -/
+def verifyAllowsCompiledIxvmEnvOverrides (p : Cli.Parsed) : Bool :=
+  p.hasFlag "dev-keys" && !ixvmASelected p && p.hasFlag "ixvm-compiled"
+
+/-- Whether Aiur IxVM artifact environment overrides are permitted during verification: only
+when `--dev-keys` is paired with explicit `--aiur-artifact`, and never under `--backend ixvm-a`. -/
+def verifyAllowsAiurArtifactEnvOverrides (p : Cli.Parsed) : Bool :=
+  p.hasFlag "dev-keys" && !ixvmASelected p && p.hasFlag "aiur-artifact"
+
+/-- Whether aggregation artifact environment overrides are permitted during verification: only
+when `--dev-keys` is paired with explicit `--aggr-artifact`, and never under `--backend ixvm-a`. -/
+def verifyAllowsAggrEnvOverrides (p : Cli.Parsed) : Bool :=
+  p.hasFlag "dev-keys" && !ixvmASelected p && p.hasFlag "aggr-artifact"
+
+/-- Whether recursive verifier artifact environment overrides are permitted during verification:
+only when `--dev-keys` is paired with explicit `--verifier-artifact`, and never under
+`--backend ixvm-a`. -/
+def verifyAllowsVerifierEnvOverrides (p : Cli.Parsed) : Bool :=
+  p.hasFlag "dev-keys" && !ixvmASelected p && p.hasFlag "verifier-artifact"
 
 /-- Whether frontend artifact environment overrides are permitted during verification: only
-when `--dev-keys` is explicitly paired with a custom CLI frontend flag
-(`hasExplicitCliCustomFrontend`). Bare `--dev-keys` and release verification paths return
-`false`. -/
+when `--dev-keys` is explicitly paired with `--frontend-artifact`. Pure-Lean `--frontend-vk`,
+bare `--dev-keys`, and release verification paths return `false`. -/
 def verifyAllowsFrontendEnvOverrides (p : Cli.Parsed) : Bool :=
-  p.hasFlag "dev-keys" && hasExplicitCliCustomFrontend p
+  p.hasFlag "dev-keys" && p.hasFlag "frontend-artifact"
+
+/-- Testable `rejectVerifyEnvVars` using an injected `getEnv` lookup.
+Pure-Lean `--ixvm-vk` / `--frontend-vk` never unlock artifact env vars, and prover/loader runtime
+env vars (`IX_AIUR_PIN*`, `IX_AIUR_ALLOW_UNSIGNED_PIN`, `IX_AIUR_ADVICE`, `IX_AIUR_CIRCUIT_VERDICT`,
+`IX_PROVER_EXECUTOR`) are always rejected. -/
+def rejectVerifyEnvVarsWith (p : Cli.Parsed) (getEnv : String → IO (Option String)) : IO Unit := do
+  unless verifyAllowsCompiledIxvmEnvOverrides p do
+    rejectEnvVarListWith getEnv verifyForbiddenCompiledIxvmEnvVars
+  unless verifyAllowsAiurArtifactEnvOverrides p do
+    rejectEnvVarListWith getEnv verifyForbiddenAiurArtifactEnvVars
+  unless verifyAllowsAggrEnvOverrides p do
+    rejectEnvVarListWith getEnv verifyForbiddenAggrEnvVars
+  unless verifyAllowsVerifierEnvOverrides p do
+    rejectEnvVarListWith getEnv verifyForbiddenVerifierEnvVars
+  rejectEnvVarListWith getEnv verifyForbiddenProverRuntimeEnvVars
+  unless verifyAllowsFrontendEnvOverrides p do
+    rejectEnvVarListWith getEnv verifyForbiddenFrontendEnvVars
 
 /-- Fail closed if any trust-affecting environment variable in `verifyForbiddenEnvVars` is
-set on a release verification path (unless the corresponding scoped `--dev-keys` override is
-active with an explicit custom CLI artifact/key flag). -/
-def rejectVerifyEnvVars (p : Cli.Parsed) : IO Unit := do
-  unless verifyAllowsIxvmEnvOverrides p do
-    rejectEnvVarList verifyForbiddenIxvmEnvVars
-  unless verifyAllowsFrontendEnvOverrides p do
-    rejectEnvVarList verifyForbiddenFrontendEnvVars
+set on a release verification path (or outside the matching target-scoped `--dev-keys` override). -/
+def rejectVerifyEnvVars (p : Cli.Parsed) : IO Unit :=
+  rejectVerifyEnvVarsWith p (fun k => IO.getEnv k)
 
 /-- Effective `--dev-keys` allowance for IxVM identity pinning: `true` only when
 `--dev-keys` is paired with an explicit custom IxVM artifact or verifying key

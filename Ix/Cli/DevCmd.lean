@@ -18,7 +18,7 @@ public import Ix.Cli.VerifyCmd
 /-!
   `ix dev <subcommand>`: grouped developer, diagnostic, benchmarking,
   networking, and non-release bypass subcommands (`verify`, `prove`,
-  `compress`, `aggregate`, `check-vm`, `bench`, `codegen`, `validate-lean`,
+  `compress`, `aggregate`, `check-vm`, `margin`, `bench`, `codegen`, `validate-lean`,
   `diff`, `decompile`, `compile-export`, `net`).
 -/
 

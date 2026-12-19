@@ -9,8 +9,8 @@ public import Ix.Store
 
 FFI bindings, envelope header decoders, and pinned-VK metadata parsers for Endpoint 1
 `IXSTARK6\0` v3 shrunk STARK proofs (zero trusted setup):
-- Supports `--stark` (alias `--stark-128`, transparent Protocol `v6`) and `--stark-zk`
-  (alias `--stark-128-zk`, Protocol `v6-zk`, hiding by design; CertiFRI proves Lean-model
+- Supports `--mode stark` (transparent Protocol `v6`) and `--mode stark-zk`
+  (Protocol `v6-zk`, hiding by design; CertiFRI proves Lean-model
   ROM HVZK while no hiding property is proved for the shipped Rust prover).
 - Uses 32-byte `BLAKE3-256` (`127.71b` ideal-sponge classical ceiling; `124b` single-proof /
   `123b` multi-stage classical byte-ROM; `~61.7b` full-cap concrete ideal-sponge standard-QRO /

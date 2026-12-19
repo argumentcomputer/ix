@@ -48,11 +48,12 @@ import edges:
 
 Every import kind is an edge: `public`, `private`, `meta`, `import all`.
 Lake gives no import barrier between `lean_lib`s of one package, so this
-fence, not the library split, is the fence. The scan is upstream's: block
-comments `/-…-/` are stripped first (shortest match, not nested), then every
-line that begins, after blanks, with `public`/`private`/`meta` keywords and
-`import` (with `all`) names one import (Python `re`'s grammar, with its
-Unicode whitespace). Changes from upstream: the checked files and their
+fence, not the library split, is the fence. The scan strips Lean comments and
+string literals with a comment/string-aware lexer (`--` line comments, nested
+`/- … -/` block comments, `"…"` strings with backslash escapes, and single-char
+literals) before matching every line that begins, after blanks, with
+`public`/`private`/`meta` keywords and `import` (with `all`) (Python `re`'s
+grammar, with its Unicode whitespace). Changes from upstream: the checked files and their
 classes come from the repository's own layout; upstream's dead base→model
 clause (it compared with a lane that never occurs) is repaired, with the
 capstone assembly classified by path as upstream's comment states; the
@@ -71,26 +72,71 @@ open Tests.Ix.Kernel.KernelLayout
 
 /-! ## The scan -/
 
-/-- Strip block comments as Python's `re.sub(r'/-.*?-/', '', src, flags=re.S)`
-does: the shortest `/-` … `-/` match, left to right, not nested. -/
-def stripBlockComments (src : Array Char) : Array Char := Id.run do
+/-- Strip Lean comments (line comments and nested block comments), string literals
+(with backslash escapes), and single-character literals, matching Lean's lexical nesting
+so a line comment containing a block-comment opener cannot hide a following `import`, and
+a block-comment opener inside a string literal cannot open a comment. Block comments,
+string literals, and character literals each collapse to a single space; line comments stop
+before `\n` (keeping `\n`). -/
+def stripCommentsAndStrings (src : Array Char) : Array Char := Id.run do
   let n := src.size
   let at2 (i : Nat) (a b : Char) : Bool := i + 1 < n && src[i]! == a && src[i + 1]! == b
+  let isIdentChar (c : Char) : Bool := c.isAlphanum || c == '_' || c == '\''
   let mut out : Array Char := Array.mkEmpty n
   let mut i := 0
+  let mut prevIdent := false
   while i < n do
-    if at2 i '/' '-' then
-      -- the closing `-/` at or after `i + 2`
-      let mut j := i + 2
-      let mut close : Option Nat := none
-      while j + 1 < n && close.isNone do
-        if at2 j '-' '/' then close := some j else j := j + 1
-      match close with
-      | some c => i := c + 2
-      | none => out := out.push src[i]!; i := i + 1
-    else
-      out := out.push src[i]!
+    let c := src[i]!
+    if at2 i '-' '-' then
+      -- Line comment: consume until `\n` (leaving `\n` for the next iteration).
+      i := i + 2
+      while i < n && src[i]! != '\n' do i := i + 1
+      prevIdent := false
+    else if at2 i '/' '-' then
+      -- Nested block comment: track `/-` / `-/` depth, ignoring `--` and `"` inside.
+      let mut depth := 1
+      i := i + 2
+      while i < n && depth > 0 do
+        if at2 i '/' '-' then
+          depth := depth + 1; i := i + 2
+        else if at2 i '-' '/' then
+          depth := depth - 1; i := i + 2
+        else
+          i := i + 1
+      out := out.push ' '
+      prevIdent := false
+    else if c == '"' then
+      -- String literal: consume through unescaped closing `"`.
       i := i + 1
+      while i < n do
+        let ch := src[i]!
+        if ch == '\\' then
+          i := if i + 1 < n then i + 2 else i + 1
+        else if ch == '"' then
+          i := i + 1
+          break
+        else
+          i := i + 1
+      out := out.push ' '
+      prevIdent := false
+    else if c == '\'' && !prevIdent && i + 1 < n then
+      -- Single-character literal (so `'"'` cannot open a string literal).
+      if src[i + 1]! == '\\' && i + 3 < n && src[i + 3]! == '\'' then
+        i := i + 4
+        out := out.push ' '
+        prevIdent := false
+      else if src[i + 1]! != '\'' && i + 2 < n && src[i + 2]! == '\'' then
+        i := i + 3
+        out := out.push ' '
+        prevIdent := false
+      else
+        out := out.push c
+        i := i + 1
+        prevIdent := true
+    else
+      out := out.push c
+      i := i + 1
+      prevIdent := isIdentChar c
   return out
 
 def isModChar (c : Char) : Bool := c.isAlphanum || c == '_' || c == '.'
@@ -317,13 +363,45 @@ def answersFenceSelfTest : Bool :=
     ["public"] true
   let multiLine3 := findImports ("import Init.Core public import IxCK.Kernel.Core\n".toList.toArray)
     ["public"] true
-  let withComment := findImports ("import Init.Core -- import IxCK.Kernel.Tier.Answer\n".toList.toArray)
+  let withComment := findImports (stripCommentsAndStrings "import Init.Core -- import IxCK.Kernel.Tier.Answer\n".toList.toArray)
     ["public", "private", "meta"] false
+  let dashBlockBypass := findImports (stripCommentsAndStrings "-- /-\nimport Foo\n-- -/\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let nestedBlock := findImports (stripCommentsAndStrings "/- outer /- inner -/ import Evil -/\nimport Real\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let stringFakeOpen := findImports (stripCommentsAndStrings "def s := \"/-\"\nimport Real\n-- -/\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let multilineStr := findImports (stripCommentsAndStrings "def s := \"line1\nimport Evil\nline2\"\nimport Real\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let escapedQuoteStr := findImports (stripCommentsAndStrings "def s := \"\\\" /-\"\nimport Real\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let blockWithDashes := findImports (stripCommentsAndStrings "/- -- -/\nimport Real\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let lineWithQuote := findImports (stripCommentsAndStrings "-- unclosed \"\nimport Real\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let charQuote := findImports (stripCommentsAndStrings "def c := '\"'\nimport Real\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let inlineBlock := findImports (stripCommentsAndStrings "import A /- c -/ public import B\n".toList.toArray)
+    ["public", "private", "meta"] false
+  let inlineBlockPub := findImports (stripCommentsAndStrings "import A /- c -/ public import B\n".toList.toArray)
+    ["public"] true
   fenceOk &&
     multiLine1 == #["Init.Core", "IxCK.Kernel.Tier.Answer"] &&
     multiLine2 == #["Init.Core", "IxCK.Kernel.Core"] &&
     multiLine3 == #["IxCK.Kernel.Core"] &&
-    withComment == #["Init.Core"]
+    withComment == #["Init.Core"] &&
+    dashBlockBypass == #["Foo"] &&
+    nestedBlock == #["Real"] &&
+    stringFakeOpen == #["Real"] &&
+    multilineStr == #["Real"] &&
+    escapedQuoteStr == #["Real"] &&
+    blockWithDashes == #["Real"] &&
+    lineWithQuote == #["Real"] &&
+    charQuote == #["Real"] &&
+    inlineBlock == #["A", "B"] &&
+    inlineBlockPub == #["B"]
+
+#guard answersFenceSelfTest
 
 def pairLt (a b : String × String) : Bool := a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)
 
@@ -365,7 +443,7 @@ def importClosure (roots : List String) : IO (Std.HashMap String String) := do
       if seen.contains m then continue
       seen := seen.insert m parent
       let some rel ← sourceOf m | continue
-      let src := stripBlockComments (← readText rel).toList.toArray
+      let src := stripCommentsAndStrings (← readText rel).toList.toArray
       for i in findImports src ["public", "private", "meta"] false do
         unless seen.contains i do todo := (i, m) :: todo
   return seen
@@ -386,7 +464,7 @@ def run (args : List String) : IO UInt32 := do
   let mut dir : Std.HashMap String (Array String) := {}
   for rel in tree do
     let name := modName rel
-    let src := stripBlockComments (← readText rel).toList.toArray
+    let src := stripCommentsAndStrings (← readText rel).toList.toArray
     path := path.insert name rel
     imports := imports.insert name (findImports src ["public", "private", "meta"] false)
     pub := pub.insert name ((findImports src ["public"] true).filter modSet.contains)
@@ -468,7 +546,7 @@ def run (args : List String) : IO UInt32 := do
     let files := if ← System.FilePath.pathExists (fdir ++ ".lean") then under.push (fdir ++ ".lean")
       else under
     for rel in files do
-      let src := stripBlockComments (← readText rel).toList.toArray
+      let src := stripCommentsAndStrings (← readText rel).toList.toArray
       fenced := fenced.push (modName rel, findImports src ["public", "private", "meta"] false)
   let answersv := answersFence fenced
   fail := (← report "a checking or certified module importing the answer view" answersv

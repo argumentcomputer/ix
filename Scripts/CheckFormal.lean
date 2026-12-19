@@ -91,6 +91,12 @@ def verifyForbiddenEnvVars : Array String := #[
   "IX_AGGR_FIXED_IXVM_VK",
   "IX_VERIFIER_ARTIFACT",
   "IX_VERIFIER_ARTIFACT_DIGEST",
+  "IX_AIUR_PIN",
+  "IX_AIUR_PIN_DIGEST",
+  "IX_AIUR_ALLOW_UNSIGNED_PIN",
+  "IX_AIUR_ADVICE",
+  "IX_AIUR_CIRCUIT_VERDICT",
+  "IX_PROVER_EXECUTOR",
   "IX_FRONTEND_PARSE_ARTIFACT",
   "IX_FRONTEND_ELAB_STX_ARTIFACT",
   "IX_FRONTEND_ELAB_ARTIFACT",
@@ -1241,9 +1247,9 @@ def selfTest : IO Unit := do
     ("IX_AGGR_ARTIFACT", some "/a/aggr.ixa")
   ]
   ensure (getEnvVal scrubbed "IX_CUDA" == some "0") "scrubVerifyEnv keeps IX_CUDA"
-  ensure (verifyForbiddenEnvVars.size == 16 && verifyForbiddenEnvVars.all fun k =>
+  ensure (verifyForbiddenEnvVars.size == 22 && verifyForbiddenEnvVars.all fun k =>
       scrubbed.any fun (ek, ev) => ek == k && ev.isNone)
-    "scrubVerifyEnv unsets all 16 forbidden verification env vars"
+    "scrubVerifyEnv unsets all 22 forbidden verification env vars"
   let sampleArtEnv : Array (String × Option String) := #[
     ("IX_IXVM_COMPILED_ARTIFACT", some "/a/ixvm-c.ixa"),
     ("IX_AIUR_ARTIFACT", some "/a/ixvm.ixa")

@@ -77,7 +77,7 @@ public def run : IO UInt32 := do
     ["compile-lean"]
   checkHelp ix #["dev", "verify", "--help"]
     ["--rust-verifier", "--dev-keys", "--allow-uncertified-ixvm",
-     "--dynamic-claim", "--outer-vk", "--outer-meta"]
+     "--dynamic-claim", "--allow-elab-claim", "--elab-proof", "--outer-vk", "--outer-meta"]
   checkHelp ix #["dev", "net", "--help"] ["serve", "put", "get"]
 
   -- 5. `ix margin --help`
@@ -100,10 +100,10 @@ public def run : IO UInt32 := do
   -- 8. `ix verify --help`, `ix legacy verify --help`, `ix prove * --help`, `ix check vm --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]
     ["--backend", "--aggr-mode", "--root-only", "--allow-custom-binding", "--binding-proof",
-     "--allow-elab-claim", "--elab-proof", "--frontend-vk"]
+     "--frontend-vk"]
     ["--allow-legacy", "--l3-verifier", "--aiur-gl", "--aiur-chain", "--dev-srs",
      "--rust-verifier", "--dev-keys", "--allow-uncertified-ixvm",
-     "--dynamic-claim", "--outer-vk", "--outer-meta",
+     "--dynamic-claim", "--allow-elab-claim", "--elab-proof", "--outer-vk", "--outer-meta",
      "IX_TABLE_ADMISSION_CACHE=1", "table the kernel's executable admission admits"]
   checkHelp ix #["legacy", "verify", "--help"]
     ["--l3-verifier", "--l3-verifier-digest", "--aiur-gl", "--aiur-chain", "--dev-srs"]
@@ -119,7 +119,24 @@ public def run : IO UInt32 := do
   checkHelp ix #["dev", "bench", "run", "--help"]
     ["stark (default", "stark-zk", "kzg and plonk are refused", "--ixvm-backend"]
 
-  -- 10. Golden `ClaimPolicy.statement` claim strings across direct, aggregate, and compressed
+  -- 10. Live exit-2 checks for newly forbidden env vars and dev-only ElabClaim flags on release `ix verify`
+  let zeroHex := String.ofList (List.replicate 64 '0')
+  for envVar in #["IX_AIUR_PIN", "IX_AIUR_PIN_DIGEST", "IX_AIUR_ALLOW_UNSIGNED_PIN",
+      "IX_AIUR_ADVICE", "IX_AIUR_CIRCUIT_VERDICT", "IX_PROVER_EXECUTOR"] do
+    let out ← IO.Process.output {
+      cmd := ix.toString
+      args := #["verify", zeroHex]
+      env := #[(envVar, some "1")]
+    }
+    ensure (out.exitCode == 2 && has out.stderr envVar)
+      s!"`{envVar}=1 ix verify` expected exit 2 mentioning {envVar}, got exit {out.exitCode}:\n{out.stdout}\n{out.stderr}"
+  for elabArgs in #[#["verify", "--allow-elab-claim", zeroHex],
+      #["verify", "--elab-proof", "elab.proof", zeroHex]] do
+    let out ← IO.Process.output { cmd := ix.toString, args := elabArgs }
+    ensure (out.exitCode == 2)
+      s!"`ix {" ".intercalate elabArgs.toList}` expected exit 2, got exit {out.exitCode}:\n{out.stdout}\n{out.stderr}"
+
+  -- 11. Golden `ClaimPolicy.statement` claim strings across direct, aggregate, and compressed
   --     routes for both IxVM-A and default compiled IxVM-C
   let ctx ← IO.ofExcept Ix.ClaimContext.ofDefaultTable
   let root := Address.blake3 "cli-surface-root".toUTF8

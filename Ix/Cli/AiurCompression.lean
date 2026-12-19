@@ -8,9 +8,9 @@ public import Ix.Cli.Options
 CLI option parsing and Rust FFI bindings for the legacy pairing-based Aiur proof-compression
 demonstrations (`--aiur-gl` / `CompressGL` and `--aiur-chain` / GL-to-BN chain, envelopes
 `IXACG` / `IXAUCH`). Pairing endpoints (BN254 ~100b classical, BLS12-381 ~113.4b classical
-limited by Cheon on the Filecoin setup, 0b PQ) are refused in production without
-`--allow-legacy` (`legacyPairingNotice`); use Endpoint 1 STARK shrinking
-(`ix compress --stark` / `--stark-zk`) for supported compressed proofs. -/
+limited by Cheon on the Filecoin setup, 0b PQ) are confined to `ix legacy` and refused on
+release `ix compress` / `ix verify` (`legacyPairingNotice`); use Endpoint 1 STARK shrinking
+(`ix compress --mode stark|stark-zk`) for supported compressed proofs. -/
 
 public section
 namespace Ix.Cli.AiurCompression

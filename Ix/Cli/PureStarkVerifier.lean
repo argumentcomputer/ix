@@ -23,14 +23,14 @@ The pure-Lean production path of `ix verify`, selected by `--ixvm-vk` / `--aggr-
    instead, which `ix verify` checks with the Rust verifier and CertiFRI's strict compact
    verifiers (`OuterCompact.outerAcceptsStrict`); no `ix verify` path calls this function (see
    `Ep1PureVerifier`). The Plonkish and standalone v1 forms were removed with those shrinkers.
-   Hiding `--stark-zk` (`--stark-128-zk`, `v6-zk`) is not read here.
+   Hiding `--mode stark-zk` (`v6-zk`) is not read here.
 -/
 
 public section
 
 namespace Ix.Cli.PureStarkVerifier
 
-/-- Verified transparent Endpoint 1 (`--stark-128`) header summary returned by pure-Lean
+/-- Verified transparent Endpoint 1 (`--mode stark`) header summary returned by pure-Lean
 `CertiFri.Stark.Profile.verifyBytesPinned` verification. -/
 structure Ep1VerifiedSummary where
   logBlowup : Nat
@@ -140,7 +140,7 @@ private def formatMs (elapsedNs : Nat) : String :=
   let fracStr := if frac < 10 then s!"0{frac}" else s!"{frac}"
   s!"{whole}.{fracStr}"
 
-/-- Pure-Lean verification of a transparent `--stark-128` Aiur `IXSTARK6\0` v3 envelope
+/-- Pure-Lean verification of a transparent `--mode stark` Aiur `IXSTARK6\0` v3 envelope
 directly via `CertiFri.Stark.Profile.verifyBytesPinned` (zero Rust STARK verification).
 Returns the formatted honest trust & verifier metadata banner. -/
 def verifyEp1AiurV3

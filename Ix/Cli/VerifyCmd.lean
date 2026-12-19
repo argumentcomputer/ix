@@ -15,8 +15,8 @@ fail-closed `ClaimPolicy` admission and Lean + pure-Lean + Rust verification (`M
 
 Bypass flags (`--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`) and prover-chosen
 or unpinned-key flags (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`,
-`--allow-dynamic-circuit`, `--allow-linked-circuit`, `--outer-vk*`, `--outer-meta*`) are
-confined strictly to `ix dev verify` (`devVerifyCmd`).
+`--allow-dynamic-circuit`, `--allow-linked-circuit`, `--allow-elab-claim`, `--elab-proof`,
+`--outer-vk*`, `--outer-meta*`) are confined strictly to `ix dev verify` (`devVerifyCmd`).
 
 All legacy BN254 / BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`,
 `--aiur-chain`, `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`). -/
@@ -218,6 +218,7 @@ def devOnlyVerifyFlags : Array String := #[
   "rust-verifier", "dev-keys", "allow-uncertified-ixvm",
   "dynamic-claim", "dynamic-vk", "linked-entry",
   "allow-dynamic-circuit", "allow-linked-circuit",
+  "allow-elab-claim", "elab-proof",
   "outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"
 ]
 
@@ -307,6 +308,9 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
         else
           allElab := false
       if anyElab then
+        if !devMode then
+          IO.eprintln "verify: ElabClaim proofs are not accepted on release `ix verify`; use `ix dev verify --allow-elab-claim`"
+          return exitUsage
         if !allElab then
           IO.eprintln "verify: cannot mix ElabClaim proofs and non-ElabClaim proofs in one command (use --elab-proof <elab.proof> <typing.proof> to pair them)"
           return exitUsage
@@ -386,7 +390,6 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   strFlag "ixe" "Path to a serialized `.ixe` environment.",
   strFlag "ixes" "Shard partition manifest for `--ixe`.",
   strFlag "binding-proof" "Proof of the `binding` claim (`ix prove binding`) verified alongside typing proofs.",
-  strFlag "elab-proof" "Proof of the `ElabClaim` (`ix prove elab`) verified alongside a `checkEnv`/`check` proof to bind source text to the verified output root.",
   natFlag "shard" "0-based shard index K (with `--ixe` and `--ixes`).",
   boolFlag "aggregate" "Interpret proofs as aggregate roots (or catalog roots with `--ixc`).",
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
@@ -398,7 +401,9 @@ private def devVerifySpecificFlags : Array Cli.Flag := #[
   boolFlag "rust-verifier" "DEV ONLY: use the Rust verifier alone (no Lean soundness theorem; incompatible with --ixvm-vk/--aggr-vk/--qrom64).",
   strFlag "dynamic-claim" "DEV ONLY: path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement / LinkedClaim / EvalAssumedClaim).",
   strArrayFlag "linked-entry" "DEV ONLY: path or 64-hex store address of canonical LinkedCircuitEntry preimage for Mode-3a LinkedClaim.",
-  strArrayFlag "dynamic-vk" "DEV ONLY: path or 64-hex store address of raw Protocol v6 external VK backing --allow-dynamic-circuit / --allow-linked-circuit."
+  strArrayFlag "dynamic-vk" "DEV ONLY: path or 64-hex store address of raw Protocol v6 external VK backing --allow-dynamic-circuit / --allow-linked-circuit.",
+  boolFlag "allow-elab-claim" "DEV ONLY: accept standalone elaboration claims (`ElabClaim`, `0xE8 0x0B`; states frontend parsing/elaboration rather than kernel typing).",
+  strFlag "elab-proof" "DEV ONLY: proof of the `ElabClaim` (`ix prove elab`) verified alongside a `checkEnv`/`check` proof to bind source text to the verified output root."
 ]
 
 private def legacyVerifyExtraFlags : Array Cli.Flag := #[

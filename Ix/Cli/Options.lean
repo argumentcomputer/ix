@@ -155,8 +155,7 @@ def claimPolicyVerifyExtraFlags : Array Cli.Flag := #[
   boolFlag "allow-eval-claim" "Accept `eval` claims and Mode-2 `EvalDischargedClaim` roots (no normal-form guarantee).",
   boolFlag "allow-reveal-claim" "Accept `reveal` claims (no typing guarantee).",
   boolFlag "allow-contains-claim" "Accept `contains` claims (no typing guarantee).",
-  boolFlag "allow-binding-claim" "Accept standalone `binding` claims (no typing guarantee).",
-  boolFlag "allow-elab-claim" "Accept standalone elaboration claims (`ElabClaim`, `0xE8 0x0B`; states frontend parsing/elaboration rather than kernel typing)."
+  boolFlag "allow-binding-claim" "Accept standalone `binding` claims (no typing guarantee)."
 ]
 
 /-- Developer-only prover-chosen dynamic-circuit allowlist flags (`ix dev verify` only). -/
