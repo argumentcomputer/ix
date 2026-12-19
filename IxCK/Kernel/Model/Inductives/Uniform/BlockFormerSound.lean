@@ -6,6 +6,7 @@ public import IxCK.Kernel.Model.Inductives.Uniform.PosContKit
 import IxCK.Kernel.Rules.Inversion
 import IxCK.Kernel.Model.Inductives.StructRows
 import IxCK.Kernel.Model.Inductives.StructCtorFrames
+import IxCK.Kernel.Model.Inductives.SharedParams
 import IxCK.Kernel.Model.Inductives.StructBits
 import IxCK.Kernel.Model.Inductives.StructIntro
 import IxCK.Kernel.Model.Inductives.FixTeleBound
@@ -835,7 +836,8 @@ private theorem mkPisAV_eq_mkPisAV_sort_inv :
   | [], _ :: _, _, _, _, _, hlen, _, _ => by simp at hlen
   | _ :: _, [], _, _, _, _, hlen, _, _ => by simp at hlen
 
-/-- Parameter-context `Sat` equivalence between two opened Pi-telescopes linked by `StructDomsJ`. -/
+/-- Parameter-context `Sat` equivalence between two opened Pi-telescopes linked by
+`StructDomsJ` or `SharedStructDomsJ`. -/
 private theorem sat_params_iff_of_structDomsJ {env : Env md} {m : EnvModel V env}
     (hJ : JudgeSound (rulesJW (md := md)).toJudgements m)
     {nP : Nat} {e₁ e₂ : Expr md} {q₁ q₂ : List (Expr md) × Expr md}
@@ -845,7 +847,8 @@ private theorem sat_params_iff_of_structDomsJ {env : Env md} {m : EnvModel V env
     (hfv₂ : e₂.hasFvar = false) (hlb₂ : e₂.looseBVarsBounded 0 = true)
     (hop₁ : openPisAtFvars nP e₁ 0 = some q₁)
     (hop₂ : openPisAtFvars nP e₂ 0 = some q₂)
-    (hdoms : StructDomsJ (rulesJW (md := md)).toJudgements env 0 q₁.1 (q₂.1.map Expr.fvarTypeD) nP)
+    (hdoms : StructDomsJ (rulesJW (md := md)).toJudgements env 0 q₁.1 (q₂.1.map Expr.fvarTypeD) nP ∨
+      SharedStructDomsJ (rulesJW (md := md)).toJudgements env q₁.1 q₂.1 nP)
     (hden₁ : denoteMeta m.acval env ψ 0 e₁ = some (mkPisAV ds₁ b₁))
     (hden₂ : denoteMeta m.acval env ψ 0 e₂ = some (mkPisAV ds₂ b₂))
     (hlen₁ : nP ≤ ds₁.length) (hlen₂ : nP ≤ ds₂.length)
@@ -870,131 +873,168 @@ private theorem sat_params_iff_of_structDomsJ {env : Env md} {m : EnvModel V env
     rw [← mkPisAV_append, List.take_append_drop]; exact hwd₂
   have hO₁ := opened_of_peel hop₁ hfv₁ hlb₁ hta₁ (by simp [Nat.min_eq_left hlen₁]) hwd₁'
   have hO₂ := opened_of_peel hop₂ hfv₂ hlb₂ hta₂ (by simp [Nat.min_eq_left hlen₂]) hwd₂'
-  intro k
-  induction k with
-  | zero => intro _; exact ⟨fun _ => Iff.rfl, fun _ hp => nomatch hp⟩
-  | succ k ih =>
-    intro hk
-    obtain ⟨ihIff, ihEq⟩ := ih (by omega)
-    have hstepEq : ∀ (ρ : Nat → V), Sat V ((ds₁.take k).map (·.2.2)).reverse ρ →
-        interp V ρ (ds₁[k]'(by omega)).2.2 = interp V ρ (ds₂[k]'(by omega)).2.2 := by
-      intro ρ hsatk
-      obtain ⟨a₁, b₂ty, ha₁, hb₂ty, hde⟩ := hdoms k (by omega)
-      have hb₂' : ∃ a₂, q₂.1[k]? = some a₂ ∧ a₂.fvarTypeD = b₂ty := by
-        rw [List.getElem?_map] at hb₂ty
-        cases hq : q₂.1[k]? with
-        | none => rw [hq] at hb₂ty; exact nomatch hb₂ty
-        | some a₂ => rw [hq] at hb₂ty; exact ⟨a₂, rfl, Option.some.inj hb₂ty⟩
-      obtain ⟨a₂, ha₂, rfl⟩ := hb₂'
-      obtain ⟨_, hW₁, hB₁, hL₁, hleaves₁⟩ := hO₁.var k a₁ ha₁
-      obtain ⟨_, hW₂, hB₂, hL₂, hleaves₂⟩ := hO₂.var k a₂ ha₂
-      have hC₁ := hO₁.ctx (show k ≤ nP by omega) hW₁ hleaves₁
-      have hC₂0 := hO₂.ctx (show k ≤ nP by omega) hW₂ hleaves₂
-      have hdrop₁ : (((ds₁.take nP).map (·.2.2)).reverse).drop (nP - k) =
-          ((ds₁.take k).map (·.2.2)).reverse := by
-        rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left hlen₁,
-          ← List.map_take, List.take_take, show min (nP - (nP - k)) nP = k by omega]
-      have hdrop₂ : (((ds₂.take nP).map (·.2.2)).reverse).drop (nP - k) =
-          ((ds₂.take k).map (·.2.2)).reverse := by
-        rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left hlen₂,
-          ← List.map_take, List.take_take, show min (nP - (nP - k)) nP = k by omega]
-      rw [hdrop₁] at hC₁
-      rw [hdrop₂] at hC₂0
-      have hC₂ : CtxOk m ψ k ((ds₁.take k).map (·.2.2)).reverse a₂.fvarTypeD := by
-        refine ⟨by simp [Nat.min_eq_left (show k ≤ ds₁.length by omega)], fun l hl => ?_⟩
-        obtain ⟨hl1, hfb, tya, Aa₂, htya, hget₂, hint₂, hwdl⟩ := hC₂0.2 l hl
-        have hget₂' : Aa₂ = (ds₂[l.1]'(by omega)).2.2 := by
-          rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ ds₂.length by omega)]; omega),
-            List.length_map, List.length_take, Nat.min_eq_left (show k ≤ ds₂.length by omega),
+  rcases hdoms with hdoms | hsh
+  · intro k
+    induction k with
+    | zero => intro _; exact ⟨fun _ => Iff.rfl, fun _ hp => nomatch hp⟩
+    | succ k ih =>
+      intro hk
+      obtain ⟨ihIff, ihEq⟩ := ih (by omega)
+      have hstepEq : ∀ (ρ : Nat → V), Sat V ((ds₁.take k).map (·.2.2)).reverse ρ →
+          interp V ρ (ds₁[k]'(by omega)).2.2 = interp V ρ (ds₂[k]'(by omega)).2.2 := by
+        intro ρ hsatk
+        obtain ⟨a₁, b₂ty, ha₁, hb₂ty, hde⟩ := hdoms k (by omega)
+        have hb₂' : ∃ a₂, q₂.1[k]? = some a₂ ∧ a₂.fvarTypeD = b₂ty := by
+          rw [List.getElem?_map] at hb₂ty
+          cases hq : q₂.1[k]? with
+          | none => rw [hq] at hb₂ty; exact nomatch hb₂ty
+          | some a₂ => rw [hq] at hb₂ty; exact ⟨a₂, rfl, Option.some.inj hb₂ty⟩
+        obtain ⟨a₂, ha₂, rfl⟩ := hb₂'
+        obtain ⟨_, hW₁, hB₁, hL₁, hleaves₁⟩ := hO₁.var k a₁ ha₁
+        obtain ⟨_, hW₂, hB₂, hL₂, hleaves₂⟩ := hO₂.var k a₂ ha₂
+        have hC₁ := hO₁.ctx (show k ≤ nP by omega) hW₁ hleaves₁
+        have hC₂0 := hO₂.ctx (show k ≤ nP by omega) hW₂ hleaves₂
+        have hdrop₁ : (((ds₁.take nP).map (·.2.2)).reverse).drop (nP - k) =
+            ((ds₁.take k).map (·.2.2)).reverse := by
+          rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left hlen₁,
+            ← List.map_take, List.take_take, show min (nP - (nP - k)) nP = k by omega]
+        have hdrop₂ : (((ds₂.take nP).map (·.2.2)).reverse).drop (nP - k) =
+            ((ds₂.take k).map (·.2.2)).reverse := by
+          rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left hlen₂,
+            ← List.map_take, List.take_take, show min (nP - (nP - k)) nP = k by omega]
+        rw [hdrop₁] at hC₁
+        rw [hdrop₂] at hC₂0
+        have hC₂ : CtxOk m ψ k ((ds₁.take k).map (·.2.2)).reverse a₂.fvarTypeD := by
+          refine ⟨by simp [Nat.min_eq_left (show k ≤ ds₁.length by omega)], fun l hl => ?_⟩
+          obtain ⟨hl1, hfb, tya, Aa₂, htya, hget₂, hint₂, hwdl⟩ := hC₂0.2 l hl
+          have hget₂' : Aa₂ = (ds₂[l.1]'(by omega)).2.2 := by
+            rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ ds₂.length by omega)]; omega),
+              List.length_map, List.length_take, Nat.min_eq_left (show k ≤ ds₂.length by omega),
+              List.getElem?_map, List.getElem?_take_of_lt (by omega),
+              show k - 1 - (k - 1 - l.1) = l.1 by omega,
+              List.getElem?_eq_getElem (by omega)] at hget₂
+            exact (Option.some.inj hget₂).symm
+          have hget₁ : ((ds₁.take k).map (·.2.2)).reverse[k - 1 - l.1]? =
+              some (ds₁[l.1]'(by omega)).2.2 := by
+            rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ ds₁.length by omega)]; omega),
+              List.length_map, List.length_take, Nat.min_eq_left (show k ≤ ds₁.length by omega),
+              List.getElem?_map, List.getElem?_take_of_lt (by omega),
+              show k - 1 - (k - 1 - l.1) = l.1 by omega,
+              List.getElem?_eq_getElem (by omega)]
+            rfl
+          refine ⟨hl1, hfb, tya, (ds₁[l.1]'(by omega)).2.2, htya, hget₁, fun σ hsatσ => ?_,
+            fun σ hsatσ => hwdl σ ((ihIff σ).mp hsatσ)⟩
+          rw [hint₂ σ ((ihIff σ).mp hsatσ), hget₂']
+          have hsatDrop : Sat V ((ds₁.take l.1).map (·.2.2)).reverse
+              (fun j => σ (j + (k - 1 - l.1) + 1)) := by
+            have hsd := Sat_drop hsatσ (k - 1 - l.1 + 1)
+            have hdropL : ((ds₁.take k).map (·.2.2)).reverse.drop (k - 1 - l.1 + 1) =
+                ((ds₁.take l.1).map (·.2.2)).reverse := by
+              rw [List.drop_reverse, List.length_map, List.length_take,
+                Nat.min_eq_left (show k ≤ ds₁.length by omega), ← List.map_take, List.take_take,
+                show min (k - (k - 1 - l.1 + 1)) k = l.1 by omega]
+            rw [hdropL] at hsd
+            simpa [Nat.add_assoc] using hsd
+          exact (ihEq l.1 hl1 _ hsatDrop).symm
+        have hread₁ := hO₁.doms k a₁ ha₁
+        have hread₂ := hO₂.doms k a₂ ha₂
+        have hgetD₁ : (((ds₁.take nP).map (·.2.2)).reverse).getD (nP - 1 - k) default =
+            (ds₁[k]'(by omega)).2.2 := by
+          rw [List.getD_eq_getElem?_getD,
+            List.getElem?_reverse (by simp [Nat.min_eq_left hlen₁]; omega),
+            List.length_map, List.length_take, Nat.min_eq_left hlen₁,
             List.getElem?_map, List.getElem?_take_of_lt (by omega),
-            show k - 1 - (k - 1 - l.1) = l.1 by omega,
-            List.getElem?_eq_getElem (by omega)] at hget₂
-          exact (Option.some.inj hget₂).symm
-        have hget₁ : ((ds₁.take k).map (·.2.2)).reverse[k - 1 - l.1]? =
-            some (ds₁[l.1]'(by omega)).2.2 := by
-          rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ ds₁.length by omega)]; omega),
-            List.length_map, List.length_take, Nat.min_eq_left (show k ≤ ds₁.length by omega),
-            List.getElem?_map, List.getElem?_take_of_lt (by omega),
-            show k - 1 - (k - 1 - l.1) = l.1 by omega,
+            show nP - 1 - (nP - 1 - k) = k by omega,
             List.getElem?_eq_getElem (by omega)]
           rfl
-        refine ⟨hl1, hfb, tya, (ds₁[l.1]'(by omega)).2.2, htya, hget₁, fun σ hsatσ => ?_,
-          fun σ hsatσ => hwdl σ ((ihIff σ).mp hsatσ)⟩
-        rw [hint₂ σ ((ihIff σ).mp hsatσ), hget₂']
-        have hsatDrop : Sat V ((ds₁.take l.1).map (·.2.2)).reverse
-            (fun j => σ (j + (k - 1 - l.1) + 1)) := by
-          have hsd := Sat_drop hsatσ (k - 1 - l.1 + 1)
-          have hdropL : ((ds₁.take k).map (·.2.2)).reverse.drop (k - 1 - l.1 + 1) =
-              ((ds₁.take l.1).map (·.2.2)).reverse := by
-            rw [List.drop_reverse, List.length_map, List.length_take,
-              Nat.min_eq_left (show k ≤ ds₁.length by omega), ← List.map_take, List.take_take,
-              show min (k - (k - 1 - l.1 + 1)) k = l.1 by omega]
-          rw [hdropL] at hsd
-          simpa [Nat.add_assoc] using hsd
-        exact (ihEq l.1 hl1 _ hsatDrop).symm
-      have hread₁ := hO₁.doms k a₁ ha₁
-      have hread₂ := hO₂.doms k a₂ ha₂
-      have hgetD₁ : (((ds₁.take nP).map (·.2.2)).reverse).getD (nP - 1 - k) default =
-          (ds₁[k]'(by omega)).2.2 := by
+        have hgetD₂ : (((ds₂.take nP).map (·.2.2)).reverse).getD (nP - 1 - k) default =
+            (ds₂[k]'(by omega)).2.2 := by
+          rw [List.getD_eq_getElem?_getD,
+            List.getElem?_reverse (by simp [Nat.min_eq_left hlen₂]; omega),
+            List.length_map, List.length_take, Nat.min_eq_left hlen₂,
+            List.getElem?_map, List.getElem?_take_of_lt (by omega),
+            show nP - 1 - (nP - 1 - k) = k by omega,
+            List.getElem?_eq_getElem (by omega)]
+          rfl
+        rw [hgetD₁] at hread₁
+        rw [hgetD₂] at hread₂
+        have hok₁ : ∀ σ : Nat → V, Sat V ((ds₁.take k).map (·.2.2)).reverse σ →
+            WellDenotedV V σ (ds₁[k]'(by omega)).2.2 := fun σ hσ => by
+          have h := hO₁.okΓ k (by omega) σ (by rwa [hdrop₁])
+          rwa [hgetD₁] at h
+        have hok₂ : ∀ σ : Nat → V, Sat V ((ds₁.take k).map (·.2.2)).reverse σ →
+            WellDenotedV V σ (ds₂[k]'(by omega)).2.2 := fun σ hσ => by
+          have h := hO₂.okΓ k (by omega) σ (by rw [hdrop₂]; exact (ihIff σ).mp hσ)
+          rwa [hgetD₂] at h
+        rw [Nat.zero_add] at hde
+        exact defEqRowJ hJ hde hW₁ hB₁ hL₁ hW₂ hB₂ hL₂ hC₁ hC₂ hread₁ hread₂ hok₁ hok₂ ρ hsatk
+      refine ⟨fun ρ => ?_, fun p hp ρ hsatp => ?_⟩
+      · have htake₁ : ((ds₁.take (k + 1)).map (·.2.2)).reverse =
+            (ds₁[k]'(by omega)).2.2 :: ((ds₁.take k).map (·.2.2)).reverse := by
+          rw [List.take_succ_eq_append_getElem (by omega), List.map_append, List.map_singleton,
+            List.reverse_append, List.reverse_singleton, List.singleton_append]
+        have htake₂ : ((ds₂.take (k + 1)).map (·.2.2)).reverse =
+            (ds₂[k]'(by omega)).2.2 :: ((ds₂.take k).map (·.2.2)).reverse := by
+          rw [List.take_succ_eq_append_getElem (by omega), List.map_append, List.map_singleton,
+            List.reverse_append, List.reverse_singleton, List.singleton_append]
+        rw [htake₁, htake₂]
+        constructor
+        · intro hsat
+          have htl := Sat_tail hsat
+          have h0 : ρ 0 ∈ˢ interp V (fun j => ρ (j + 1)) (ds₁[k]'(by omega)).2.2 := by
+            have := hsat 0 _ rfl; simpa using this
+          have hcons : cons (ρ 0) (fun j => ρ (j + 1)) = ρ := by funext i; cases i <;> rfl
+          have h' := Sat_cons V ((ihIff _).mp htl) (by rw [← hstepEq _ htl]; exact h0)
+          rwa [hcons] at h'
+        · intro hsat
+          have htl2 := Sat_tail hsat
+          have htl1 := (ihIff _).mpr htl2
+          have h0 : ρ 0 ∈ˢ interp V (fun j => ρ (j + 1)) (ds₂[k]'(by omega)).2.2 := by
+            have := hsat 0 _ rfl; simpa using this
+          have hcons : cons (ρ 0) (fun j => ρ (j + 1)) = ρ := by funext i; cases i <;> rfl
+          have h' := Sat_cons V htl1 (by rw [hstepEq _ htl1]; exact h0)
+          rwa [hcons] at h'
+      · by_cases hlt : p < k
+        · exact ihEq p hlt ρ hsatp
+        · have hpEq : p = k := by omega
+          subst hpEq
+          exact hstepEq ρ hsatp
+  · have hpf := paramFramesShared hJ hO₂ (nF := 0) (by simpa only [Nat.add_zero] using hO₁) hsh
+    intro k hk
+    have hdrop₁ : ∀ j, j ≤ nP → (((ds₁.take nP).map (·.2.2)).reverse).drop (nP - j) =
+        ((ds₁.take j).map (·.2.2)).reverse := fun j hj => by
+      rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left hlen₁,
+        ← List.map_take, List.take_take, show min (nP - (nP - j)) nP = j by omega]
+    have hdrop₂ : ∀ j, j ≤ nP → (((ds₂.take nP).map (·.2.2)).reverse).drop (nP - j) =
+        ((ds₂.take j).map (·.2.2)).reverse := fun j hj => by
+      rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left hlen₂,
+        ← List.map_take, List.take_take, show min (nP - (nP - j)) nP = j by omega]
+    refine ⟨fun ρ => ?_, fun p hp ρ hsatp => ?_⟩
+    · have h1 := (hpf k hk).1 ρ
+      simp only [Nat.add_zero] at h1
+      rwa [hdrop₁ k hk, hdrop₂ k hk] at h1
+    · have hpN : p < nP := by omega
+      have h1 := (hpf p (by omega)).2 hpN ρ
+      simp only [Nat.add_zero] at h1
+      rw [hdrop₁ p (by omega)] at h1
+      have hgetD₁ : (((ds₁.take nP).map (·.2.2)).reverse).getD (nP - 1 - p) default =
+          (ds₁[p]'(by omega)).2.2 := by
         rw [List.getD_eq_getElem?_getD,
           List.getElem?_reverse (by simp [Nat.min_eq_left hlen₁]; omega),
           List.length_map, List.length_take, Nat.min_eq_left hlen₁,
-          List.getElem?_map, List.getElem?_take_of_lt (by omega),
-          show nP - 1 - (nP - 1 - k) = k by omega,
-          List.getElem?_eq_getElem (by omega)]
+          List.getElem?_map, show nP - 1 - (nP - 1 - p) = p by omega,
+          List.getElem?_take_of_lt hpN, List.getElem?_eq_getElem (by omega)]
         rfl
-      have hgetD₂ : (((ds₂.take nP).map (·.2.2)).reverse).getD (nP - 1 - k) default =
-          (ds₂[k]'(by omega)).2.2 := by
+      have hgetD₂ : (((ds₂.take nP).map (·.2.2)).reverse).getD (nP - 1 - p) default =
+          (ds₂[p]'(by omega)).2.2 := by
         rw [List.getD_eq_getElem?_getD,
           List.getElem?_reverse (by simp [Nat.min_eq_left hlen₂]; omega),
           List.length_map, List.length_take, Nat.min_eq_left hlen₂,
-          List.getElem?_map, List.getElem?_take_of_lt (by omega),
-          show nP - 1 - (nP - 1 - k) = k by omega,
-          List.getElem?_eq_getElem (by omega)]
+          List.getElem?_map, show nP - 1 - (nP - 1 - p) = p by omega,
+          List.getElem?_take_of_lt hpN, List.getElem?_eq_getElem (by omega)]
         rfl
-      rw [hgetD₁] at hread₁
-      rw [hgetD₂] at hread₂
-      have hok₁ : ∀ σ : Nat → V, Sat V ((ds₁.take k).map (·.2.2)).reverse σ →
-          WellDenotedV V σ (ds₁[k]'(by omega)).2.2 := fun σ hσ => by
-        have h := hO₁.okΓ k (by omega) σ (by rwa [hdrop₁])
-        rwa [hgetD₁] at h
-      have hok₂ : ∀ σ : Nat → V, Sat V ((ds₁.take k).map (·.2.2)).reverse σ →
-          WellDenotedV V σ (ds₂[k]'(by omega)).2.2 := fun σ hσ => by
-        have h := hO₂.okΓ k (by omega) σ (by rw [hdrop₂]; exact (ihIff σ).mp hσ)
-        rwa [hgetD₂] at h
-      rw [Nat.zero_add] at hde
-      exact defEqRowJ hJ hde hW₁ hB₁ hL₁ hW₂ hB₂ hL₂ hC₁ hC₂ hread₁ hread₂ hok₁ hok₂ ρ hsatk
-    refine ⟨fun ρ => ?_, fun p hp ρ hsatp => ?_⟩
-    · have htake₁ : ((ds₁.take (k + 1)).map (·.2.2)).reverse =
-          (ds₁[k]'(by omega)).2.2 :: ((ds₁.take k).map (·.2.2)).reverse := by
-        rw [List.take_succ_eq_append_getElem (by omega), List.map_append, List.map_singleton,
-          List.reverse_append, List.reverse_singleton, List.singleton_append]
-      have htake₂ : ((ds₂.take (k + 1)).map (·.2.2)).reverse =
-          (ds₂[k]'(by omega)).2.2 :: ((ds₂.take k).map (·.2.2)).reverse := by
-        rw [List.take_succ_eq_append_getElem (by omega), List.map_append, List.map_singleton,
-          List.reverse_append, List.reverse_singleton, List.singleton_append]
-      rw [htake₁, htake₂]
-      constructor
-      · intro hsat
-        have htl := Sat_tail hsat
-        have h0 : ρ 0 ∈ˢ interp V (fun j => ρ (j + 1)) (ds₁[k]'(by omega)).2.2 := by
-          have := hsat 0 _ rfl; simpa using this
-        have hcons : cons (ρ 0) (fun j => ρ (j + 1)) = ρ := by funext i; cases i <;> rfl
-        have h' := Sat_cons V ((ihIff _).mp htl) (by rw [← hstepEq _ htl]; exact h0)
-        rwa [hcons] at h'
-      · intro hsat
-        have htl2 := Sat_tail hsat
-        have htl1 := (ihIff _).mpr htl2
-        have h0 : ρ 0 ∈ˢ interp V (fun j => ρ (j + 1)) (ds₂[k]'(by omega)).2.2 := by
-          have := hsat 0 _ rfl; simpa using this
-        have hcons : cons (ρ 0) (fun j => ρ (j + 1)) = ρ := by funext i; cases i <;> rfl
-        have h' := Sat_cons V htl1 (by rw [hstepEq _ htl1]; exact h0)
-        rwa [hcons] at h'
-    · by_cases hlt : p < k
-      · exact ihEq p hlt ρ hsatp
-      · have hpEq : p = k := by omega
-        subst hpEq
-        exact hstepEq ρ hsatp
+      rw [hgetD₁, hgetD₂] at h1
+      exact h1 hsatp
 
 end PiSetInv
 

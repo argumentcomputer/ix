@@ -133,6 +133,14 @@ theorem structDomsJ_mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ 
     let ⟨a, b, ha, hb, hd⟩ := h i hi
     ⟨a, b, ha, hb, hH.defeq hd⟩
 
+theorem sharedStructDomsJ_mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
+    {env : Env md} {fvs tfvs : List (Expr md)} {n : Nat}
+    (h : SharedStructDomsJ J₁.toJudgements env fvs tfvs n) :
+    SharedStructDomsJ J₂.toJudgements env fvs tfvs n :=
+  fun i hi =>
+    let ⟨a, b, a', ha, hb, heq, hd, hleaves⟩ := h i hi
+    ⟨a, b, a', ha, hb, heq, hH.defeq hd, hleaves⟩
+
 theorem blockFieldSortsJ_mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
     {env : Env md} {isProp : Bool} {s : Level} {nP : Nat}
     {fvs idxArgs : List (Expr md)} {n : Nat} {sorts : List Level} {sub : Bool}
@@ -658,7 +666,7 @@ def RecCtorCheckedJ (J : JudgementsW md) (env : Env md) (spec : UniformBlockSpec
     ∀ i, i < x.nF →
       let w_i := ws.getD i default
       match x.kinds.getD i .ordinary with
-      | .ordinary => exprMemberFree spec.memberNames w_i = true
+      | .ordinary => True
       | .recursive t tele =>
         t < g.cls.length ∧
         let ct := g.cls.getD t default
@@ -806,8 +814,7 @@ structure UniformRecsProof (J : JudgementsW md) (env : Env md)
     ci.lvls.length = cvC.levelParams.length ∧
     ci.nPc = capsC.nparams ∧ ci.ds.length = ci.nPc ∧
     (∀ d ∈ ci.ds, d.looseBVarsBounded 0 = true ∧ Expr.WScoped spec.nP d ∧
-      FvarLeavesMatch w.g.params d ∧ d.constsResolve env = true ∧ ∃ td, J.infer env spec.nP d td) ∧
-    (∃ tM, J.infer env spec.nP (Expr.mkAppN (.const ci.ind ci.lvls) ci.ds) tM) ∧
+      FvarLeavesMatch w.g.params d ∧ d.constsResolve env = true) ∧
     w.g.formerTys[c]? = some (cvC.type.instantiateLevelParams cvC.levelParams ci.lvls) ∧
     uInstPisWith ci.ds (cvC.type.instantiateLevelParams cvC.levelParams ci.lvls) = some instTy ∧
     instTy.stripPis ci.nIdx = some (ibs, .sort sC) ∧
@@ -1023,11 +1030,10 @@ theorem UniformRecsProof.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom 
   minor_count := h.minor_count
   member_classes := h.member_classes
   aux_classes := fun c hc1 hc2 => by
-    obtain ⟨ci, cvC, capsC, instTy, ibs, sC, h1, h2, h3, h4, h5, h6, h7, h8, hds, ⟨tM, htM⟩,
+    obtain ⟨ci, cvC, capsC, instTy, ibs, sC, h1, h2, h3, h4, h5, h6, h7, h8, hds,
       h9, h10, h11, h12, h13, h14, hgrp⟩ := h.aux_classes c hc1 hc2
     refine ⟨ci, cvC, capsC, instTy, ibs, sC, h1, h2, h3, h4, h5, h6, h7, h8,
-      fun d hd => let ⟨a, b, flm, cr, td, htd⟩ := hds d hd; ⟨a, b, flm, cr, td, hH.infer htd⟩,
-      ⟨tM, hH.infer htM⟩, h9, h10, h11, h12, h13, h14, fun I' hI' => ?_⟩
+      hds, h9, h10, h11, h12, h13, h14, fun I' hI' => ?_⟩
     obtain ⟨c', hc'1, hc'2, ci', hci', hind, hlvl, hev, hdsl, hdp⟩ := hgrp I' hI'
     refine ⟨c', hc'1, hc'2, ci', hci', hind, hlvl, hev, hdsl, fun p hp => ?_⟩
     obtain ⟨d, d', hd, hd', hrel⟩ := hdp p hp
@@ -1212,7 +1218,8 @@ structure UniformBlockProof (J : JudgementsW md) (env : Env md)
     openPisAtFvars spec.nP syn0 0 = some tq0 ∧
     openPisAtFvars spec.nP synM 0 = some tqM ∧
     tqM.1.length = tq0.1.length ∧
-    StructDomsJ J.toJudgements env 0 tqM.1 (tq0.1.map Expr.fvarTypeD) spec.nP
+    (StructDomsJ J.toJudgements env 0 tqM.1 (tq0.1.map Expr.fvarTypeD) spec.nP ∨
+     SharedStructDomsJ J.toJudgements env tqM.1 tq0.1 spec.nP)
   /-- Stage 2: block constructors checked at `envAfterFormers`, with declared
   telescopes, pre-block member-free result index args, field sorts, and `PosTeleD`
   derivations (including `.cont` for nested containers) over `spec.posCtx`. -/
@@ -1233,14 +1240,16 @@ structure UniformBlockProof (J : JudgementsW md) (env : Env md)
         Ix.Kernel.structCtorResidOk mem.cv.name spec.lps spec.nP c.nF mem.nIdx cbody = true ∧
         openPisAtFvars spec.nP c.cv.type 0 = some cq ∧
         openPisAtFvars spec.nP synM 0 = some tq ∧
-        StructDomsJ J.toJudgements env₁ 0 cq.1 (tq.1.map Expr.fvarTypeD) spec.nP ∧
+        (StructDomsJ J.toJudgements env₁ 0 cq.1 (tq.1.map Expr.fvarTypeD) spec.nP ∨
+         SharedStructDomsJ J.toJudgements env₁ cq.1 tq.1 spec.nP) ∧
         openPisAtFvars c.nF cq.2 spec.nP = some xq ∧
         xq.2.getAppFn = .const mem.cv.name (spec.lps.map .param) ∧
         xq.2.getAppArgs.take spec.nP = cq.1 ∧
         xq.2.getAppArgs.length = spec.nP + mem.nIdx ∧
         (∀ x ∈ xq.1, x.fvarTypeD.constsResolve env₁ = true) ∧
         (∀ e ∈ xq.2.getAppArgs.drop spec.nP,
-          e.constsResolve env = true ∧ exprMemberFree spec.memberNames e = true) ∧
+          (e.constsResolve env = true ∨ e.constsResolve env₁ = true) ∧
+          exprMemberFree spec.memberNames e = true) ∧
         BlockFieldSortsJ J.toJudgements env₁ spec.isProp spec.resSort
           spec.nP xq.1 (xq.2.getAppArgs.drop spec.nP) c.nF sorts false ∧
         uNestCrest spec.memberNames (spec.lps.map .param) w.params w.holes c.cv.type =
@@ -1332,7 +1341,9 @@ theorem UniformBlockProof.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom
     · exact Or.inr ⟨hnob, hsortEq, synRaw, UniformBlockRecord.constantValRunJ_mapJ hH hsr, hH.defeq hde⟩
   formers_agree := fun m hm1 hm2 => by
     obtain ⟨syn0, synM, tq0, tqM, h1, h2, h3, h4, h5, hdoms⟩ := h.formers_agree m hm1 hm2
-    exact ⟨syn0, synM, tq0, tqM, h1, h2, h3, h4, h5, structDomsJ_mapJ hH hdoms⟩
+    exact ⟨syn0, synM, tq0, tqM, h1, h2, h3, h4, h5,
+      hdoms.elim (fun h' => Or.inl (structDomsJ_mapJ hH h'))
+        (fun h' => Or.inr (sharedStructDomsJ_mapJ hH h'))⟩
   ctorFieldSorts_len := h.ctorFieldSorts_len
   ctors_ok := fun m hm => by
     obtain ⟨mem, synM, ss, h1, h2, h3, h4, hctors⟩ := h.ctors_ok m hm
@@ -1342,7 +1353,10 @@ theorem UniformBlockProof.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom
       hcrest, hcanon, hinf, hso, hpt, hmf, habs⟩ := hctors j hj
     exact ⟨c, sorts, cbs, cbody, cq, tq, xq, tyC, sC,
       d1, d2, UniformBlockRecord.constantValRunJ_mapJ hH hrun,
-      d4, d5, d6, d7, structDomsJ_mapJ hH hdoms, d8, d9, d10, d11, d12, d13,
+      d4, d5, d6, d7,
+      hdoms.elim (fun h' => Or.inl (structDomsJ_mapJ hH h'))
+        (fun h' => Or.inr (sharedStructDomsJ_mapJ hH h')),
+      d8, d9, d10, d11, d12, d13,
       blockFieldSortsJ_mapJ hH hfs, hcrest, hcanon, hH.infer hinf, hH.sort hso,
       hpt.mapJ hH, hmf,
       habs.elim
