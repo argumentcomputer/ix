@@ -4,7 +4,7 @@ import IxCC.Exe
 import IxCC.Exe.Isa
 import IxCC.Recheck.NatCells
 import IxCC.Recheck.Rc.CellsProduce
-import IxCC.Recheck.Rc.CellsBytesProduce
+import IxCC.Recheck.Rc.CellsBytesReplay
 import IxCC.Compile.CellsDirect
 import IxCC.Recheck.Codec.CellsCertFile
 import IxCC.Exe.Cert.CellsCheck
@@ -299,6 +299,8 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
 /-- Validation for `verify-exe` options. -/
 def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.verifyExe.isNone then throw "no executable given"
+  if o.cert.isSome && o.effectiveCertLevel == .grounded then
+    throw "verify-exe --cert verifies a replay-only executable (pass --replay-only)"
   if o.cert.isSome && o.closure.isNone then
     throw "verify-exe --cert requires --closure FILE"
   if o.cert.isSome && (o.expectTarget.isSome || o.expectEnv.isSome) then

@@ -741,32 +741,24 @@ def acceptPaths : Array AcceptPathEntry := #[
     exitZeroBug := .notApplicable },
   { id := "R68"
     group := .ixcc
-    command := "ixcc verify-exe X (default grounded, plain kind, Mode 01/02)"
-    verdictSite := "IxCC/IxCC/Cli.lean:runVerifyExe"
-    disposition := .release
-    theoremStatus := .proved
-      ["IxCC.Correct.shipped_of_verifyExeBytesCertified"]
-      [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
+    command := "ixcc verify-exe X (retired Mode 01/02 plain kind)"
+    verdictSite := "IxCC/IxCC/Cli.lean:verifyPlan"
+    disposition := .dev
+    theoremStatus := .nonRelease "Retired in sb/ixcc-unify Bucket B (Modes 0x01/0x02 removed; replaced by Mode 0x03 in R72)."
     exitZeroBug := .notApplicable },
   { id := "R69"
     group := .ixcc
-    command := "ixcc verify-exe X (--stdin .bytes or --machine executable)"
-    verdictSite := "IxCC/IxCC/Cli.lean:runVerifyExe"
-    disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCC.Correct.shipped_of_verifyExeBytesCertified"]
-      [.trackC_offlineCerts, .trackD_ep1Binding]
-      [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
-      "`.bytes` / `--stdin` executable verified by verifyExeBytesCertified; Ep1Bridge/unified cert closes `.bytes` kind theorem." },
+    command := "ixcc verify-exe X (retired Mode 01/02 --stdin .bytes / --machine)"
+    verdictSite := "IxCC/IxCC/Cli.lean:verifyPlan"
+    disposition := .dev
+    theoremStatus := .nonRelease "Retired in sb/ixcc-unify Bucket B (--machine and Modes 0x01/0x02 removed; --stdin uses Mode 0x03)."
+    exitZeroBug := .notApplicable },
   { id := "R70"
     group := .ixcc
-    command := "ixcc verify-exe --shape-only / --strict-shape X"
-    verdictSite := "IxCC/IxCC/Cli.lean:runVerifyExe"
-    disposition := .release
-    theoremStatus := .proved
-      ["IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped",
-       "IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trapFree"]
-      [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
+    command := "ixcc verify-exe --shape-only / --strict-shape X (retired)"
+    verdictSite := "IxCC/IxCC/Cli.lean:parseRest"
+    disposition := .dev
+    theoremStatus := .nonRelease "Retired in sb/ixcc-unify Bucket B (exits 2; shape-only mode removed)."
     exitZeroBug := .notApplicable },
   { id := "R71"
     group := .ixcc
@@ -801,10 +793,11 @@ def acceptPaths : Array AcceptPathEntry := #[
   { id := "R75"
     group := .ixcc
     command := "ixcc compile ... --exe X [--embed-cert]"
-    verdictSite := "IxCC/IxCC/Cli.lean:runCompile"
+    verdictSite := "IxCC/IxCC/Cli.lean:compileCellsCertifiedCore"
     disposition := .release
     theoremStatus := .proved
-      ["IxCC.Correct.shipped_of_verifyExeBytesCertified"]
+      ["IxCC.Correct.cellsGrounded_shipped_sound_unconditional",
+       "IxCC.Correct.correctCellsGroundedShippedStdin_unconditional"]
       [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .notApplicable },
   { id := "R76"

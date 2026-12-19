@@ -15,7 +15,7 @@ is the primitive's natural result, and one that reads as a `Bool` is its `Bool` 
 The proof, in any model of the admitted environment:
 * the entry's run on literals and the kernel application of the entry to the literals denote one
   set (`rootSound_faithWK` at a `Nat` result, `rootCanon_faithWK` at a `Bool` result, both over
-  `allPK_of_checkBigNatL`), the entry being among the instance walk's seeds;
+  `allPK_of_checkNatLibL`), the entry being among the instance walk's seeds;
 * the entry's stored equation makes that set the primitive's result (`natEntryStored_model`);
 * the recursors of `Nat` and `Bool` separate numerals (`litSet_inj_rec`) and the two `Bool`
   constructors (`bool_true_ne_false_iota`).
@@ -71,15 +71,15 @@ theorem limbB_of_noLimbPB {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf 
   | some r => cases r <;> simp
 
 /-- The entries' `BigNat` check is the grounding library's, at any limb keys. -/
-theorem groundCheckBigNatL_of_natEntry {p : Program} {env : KEnv} {κ : CId → KKey}
+theorem groundCheckNatLibL_of_natEntry {p : Program} {env : KEnv} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : Src.Relevance.Ann} {Sl : List CId} {aux : ArrayAuxKeys}
     (limbAux : LimbAuxKeys)
-    (h : groundCheckBigNatCoreL p env κ lpsOf ann Sl (natEntryArrLimbB aux) = true) :
-    groundCheckBigNatL p env κ lpsOf ann Sl aux limbAux = true := by
-  unfold groundCheckBigNatCoreL at h
+    (h : groundCheckNatLibCoreL p env κ lpsOf ann Sl (natEntryArrLimbB aux) = true) :
+    groundCheckNatLibL p env κ lpsOf ann Sl aux limbAux = true := by
+  unfold groundCheckNatLibCoreL at h
   simp only [natEntryArrLimbB, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨⟨hparts, hlt⟩, harr, hnl⟩, hpu⟩ := h
-  unfold groundCheckBigNatL checkPartsBigNatL
+  unfold groundCheckNatLibL checkPartsNatLibL
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_append, List.mem_cons,
     List.not_mem_nil, or_false]
   refine ⟨?_, hpu⟩
@@ -92,9 +92,9 @@ theorem groundCheckBigNatL_of_natEntry {p : Program} {env : KEnv} {κ : CId → 
 /-- The entry core check implies the array-only production check `groundCheckArrL`. -/
 theorem groundCheckArrL_of_natEntry {p : Program} {env : KEnv} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : Src.Relevance.Ann} {Sl : List CId} {aux : ArrayAuxKeys}
-    (h : groundCheckBigNatCoreL p env κ lpsOf ann Sl (natEntryArrLimbB aux) = true) :
+    (h : groundCheckNatLibCoreL p env κ lpsOf ann Sl (natEntryArrLimbB aux) = true) :
     groundCheckArrL p env κ lpsOf ann Sl aux = true := by
-  unfold groundCheckBigNatCoreL at h
+  unfold groundCheckNatLibCoreL at h
   simp only [natEntryArrLimbB, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨⟨hparts, hlt⟩, harr, hnl⟩, hpu⟩ := h
   unfold groundCheckArrL checkPartsArrL
@@ -250,14 +250,14 @@ theorem groundNatEntries_src_sound {k : Src.KernelFront.Kernel} {src : Program}
   · subst hE; cases he
   obtain ⟨hchk, hnc, hld, hinst, hhr, harr, hEq, hBB, hNR, hBR, hent⟩ :=
     groundOkNatEntriesB_sound hok
-  have hchk' := groundCheckBigNatL_of_natEntry noLimbKeys hchk
+  have hchk' := groundCheckNatLibL_of_natEntry noLimbKeys hchk
   have hchkA := groundCheckArrL_of_natEntry hchk
   obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
   have hmem : e ∈ E.map (·.2.1) := List.mem_map.mpr ⟨_, he, rfl⟩
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
   obtain ⟨hfaith, hN, -, -⟩ :=
-    coreFacts_of_sansKS (sansKS_of_checkBigNatL hchk')
-      (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk')) (caseRecK_of_checkBigNatL hchk')
+    coreFacts_of_sansKS (sansKS_of_checkNatLibL hchk')
+      (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hchk')) (caseRecK_of_checkNatLibL hchk')
   have hAll := allPK_of_groundCheckArrL_ctor (M := M) hchkA hnc hld hinst hhr harr
   have hEB := eqBasis_of_check hEq
   have hB : BoolBasis k.acc.env := boolBasis_of_check (by rw [← boolBasisPB_eq]; exact hBB)

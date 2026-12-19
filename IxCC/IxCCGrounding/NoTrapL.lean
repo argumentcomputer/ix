@@ -40,12 +40,12 @@ theorem trapOrigins_of_checkArrL (hL : LawsCore M) {p : Program} {κ : CId → K
               cond := natName },
       kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
       kLog2Thm := natName }
-  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb hchk
-  have hsans := sansKS_of_checkBigNatL hbn
+  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_natLibL dummyLimb hchk
+  have hsans := sansKS_of_checkNatLibL hbn
   obtain ⟨-, hN, -, -⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
-      (caseRecK_of_checkBigNatL hbn)
-  refine ⟨arrayNoTrap_of_facts hL hN (arrayFacts_of_check (array_of_checkBigNatL hbn))
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hbn))
+      (caseRecK_of_checkNatLibL hbn)
+  refine ⟨arrayNoTrap_of_facts hL hN (arrayFacts_of_check (array_of_checkNatLibL hbn))
     fun c thm hc hr => ?_, fun r hr hk => hrec r hr hk, fun c r hc hr hk => hcase c hc r hr hk⟩
   obtain ⟨kLt, h⟩ := hlt c hc thm hr
   exact ⟨kLt, arrayLtStmtOk_of_check h⟩

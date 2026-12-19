@@ -154,6 +154,331 @@ theorem verifyCellsExeBytesGroundedBytes_noTrap (V : Type u) [SetTheory V]
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, p⟩ := verifyCellsExeBytesGroundedBytes_parts h
   exact (groundShapeCheckStdinATB_sound p.groundStdinATB V).2
 
+private theorem layoutIs_trailer_bytes {claim : Claim} {inp : X86.Exe.Input}
+    (hlay : inp.layout = claim.layout) (ce : X86.Exe.Bytes.Certified inp)
+    {payload shipped : ByteArray} (hchk : checkTrailer ce.checked.bytes payload shipped = true) :
+    LayoutIs claim shipped := by
+  obtain ⟨parts, -, -, hf⟩ := ce.checked.valid
+  obtain ⟨view, hparse, hhdr, hprog⟩ := hf.header
+  have hpoff : 64 ≤ view.header.programOffset := by
+    rw [congrArg X86.ELFRead.Header.programOffset hhdr]; exact Nat.le_refl 64
+  obtain ⟨view', hparse', -, hprog', -, -, -, -⟩ := read_parse_trailer hchk hparse hpoff
+  have hpos : 0 < ce.checked.plan.placement.fileSize := by
+    have h64 := (checked_offsets_ge64 ce.checked).2.2
+    have hfs : ce.checked.plan.placement.fileSize =
+        ce.checked.plan.placement.shellOffset + ce.checked.plan.placement.shellSize := rfl
+    omega
+  refine ⟨by rw [← hlay]; exact ce.layoutOk, view', hparse', ?_⟩
+  rw [hprog', hprog, X86.Exe.programHeadersFor_zeroFilled_filter hpos]
+  show inp.layout.segments = claim.layout.segments
+  rw [hlay]
+
+private theorem sysAllowedStdin_prefix {p q : List Sys} (hp : p <+: q)
+    (hq : ∀ e ∈ q, SysAllowedStdin e) : ∀ e ∈ p, SysAllowedStdin e := by
+  obtain ⟨t, rfl⟩ := hp
+  intro e hm
+  exact hq e (List.mem_append_left t hm)
+
+private theorem sysAllowedStdin_writeSeq {fd : X86.Word} (hfd : fd = 1 ∨ fd = 2)
+    {status : Nat} {bs : List UInt8} {ok : Bool} {σ : List Sys}
+    (h : Plain.WriteSeq fd status bs ok σ) : ∀ e ∈ σ, SysAllowedStdin e := by
+  induction h with
+  | done =>
+    intro e hm
+    simp only [List.mem_singleton] at hm
+    subst hm
+    exact .inl trivial
+  | step _ _ _ _ ih =>
+    intro e hm
+    rcases List.mem_cons.mp hm with rfl | hrest
+    · exact .inl hfd
+    · exact ih e hrest
+  | refused _ _ =>
+    intro e hm
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with rfl | rfl
+    · exact .inl hfd
+    · exact .inl trivial
+
+private theorem sysAllowedStdin_reportsMsg {m : X86.Exe.Bytes.Message} {ρ : List Sys}
+    (h : X86.Exe.Bytes.ReportsMsg m ρ) : ∀ e ∈ ρ, SysAllowedStdin e := by
+  obtain ⟨ok, full, hw, hp⟩ := h
+  exact sysAllowedStdin_prefix hp (sysAllowedStdin_writeSeq (.inr rfl) hw)
+
+private theorem sysAllowedStdin_startedB {D : Nat} : ∀ e ∈ X86.Exe.Bytes.startedB D, SysAllowedStdin e := by
+  intro e hm
+  simp only [X86.Exe.Bytes.startedB, List.mem_cons, List.not_mem_nil, or_false] at hm
+  rcases hm with rfl | rfl
+  · exact .inl ⟨rfl, rfl⟩
+  · exact .inl ⟨rfl, rfl⟩
+
+private theorem sysAllowedStdin_readsTo {cap : Nat} {acc : List UInt8} {out : X86.Exe.Bytes.ReadEnd}
+    {ρ : List Sys} (h : X86.Exe.Bytes.ReadsTo cap acc out ρ) : ∀ e ∈ ρ, SysAllowedStdin e := by
+  induction h with
+  | eof _ =>
+    intro e hm
+    simp only [List.mem_singleton] at hm
+    subst hm
+    exact .inr ⟨[], 0, rfl⟩
+  | more _ _ _ _ _ ih =>
+    intro e hm
+    rcases List.mem_cons.mp hm with rfl | hrest
+    · exact .inr ⟨_, _, rfl⟩
+    · exact ih e hrest
+  | full _ =>
+    intro e hm; cases hm
+  | error _ _ =>
+    intro e hm
+    simp only [List.mem_singleton] at hm
+    subst hm
+    exact .inr ⟨[], _, rfl⟩
+
+private theorem sysAllowedStdin_of_byteExeOutcomeT {srcEval : List UInt8 → Option Obs → Prop}
+    {traps : List UInt8 → Prop} {result : ResultKind} {D cap : Nat}
+    {args : List (List Nat)} {σ : List Sys}
+    (h : IxCC.Exe.Bytes.ByteExeOutcomeT srcEval traps (fun _ => False) result D cap args σ) :
+    ∀ e ∈ σ, SysAllowedStdin e := by
+  rcases h with ho | htrap
+  · rcases ho with href | hpre | ⟨ρ, rfl, hbody⟩
+    · rcases href with ⟨r, ρ, -, hrep, hp⟩ | ⟨r, ρ, -, hrep, hp⟩
+      · refine sysAllowedStdin_prefix hp fun e hm => ?_
+        rcases List.mem_cons.mp hm with rfl | h2
+        · exact .inl ⟨rfl, rfl⟩
+        · exact sysAllowedStdin_reportsMsg hrep e h2
+      · refine sysAllowedStdin_prefix hp fun e hm => ?_
+        rcases List.mem_cons.mp hm with rfl | h2
+        · exact .inl ⟨rfl, rfl⟩
+        · rcases List.mem_cons.mp h2 with rfl | h3
+          · exact .inl ⟨rfl, rfl⟩
+          · exact sysAllowedStdin_reportsMsg hrep e h3
+    · exact sysAllowedStdin_prefix hpre sysAllowedStdin_startedB
+    · intro e hm
+      rcases List.mem_append.mp hm with h1 | h2
+      · exact sysAllowedStdin_startedB e h1
+      · rcases hbody with hcnt | ⟨-, hread⟩
+        · exact sysAllowedStdin_reportsMsg hcnt e h2
+        · rcases hread with ⟨out, ρr, hrd, hp⟩ | ⟨out, ρr, ρ', hrd, rfl, hrest⟩
+          · exact sysAllowedStdin_prefix hp (sysAllowedStdin_readsTo hrd) e h2
+          · rcases List.mem_append.mp h2 with hr1 | hr2
+            · exact sysAllowedStdin_readsTo hrd e hr1
+            · cases out with
+              | full => exact sysAllowedStdin_reportsMsg hrest e hr2
+              | error => exact sysAllowedStdin_reportsMsg hrest e hr2
+              | eof bs =>
+                rcases hrest with ⟨v, _, _, ok, full, hw, hp⟩ | ⟨o, _, _, hrep⟩ | ⟨m, _, hrep⟩ | rfl | hfalse
+                · exact sysAllowedStdin_prefix hp (sysAllowedStdin_writeSeq (.inl rfl) hw) e hr2
+                · exact sysAllowedStdin_reportsMsg hrep e hr2
+                · exact sysAllowedStdin_reportsMsg hrep e hr2
+                · cases hr2
+                · exact hfalse.elim
+  · obtain ⟨ρ, ρr, ρ', bs, rfl, -, hrd, rfl, -, hrep⟩ := htrap
+    intro e hm
+    rcases List.mem_append.mp hm with h1 | h2
+    · exact sysAllowedStdin_startedB e h1
+    · rcases List.mem_append.mp h2 with hr1 | hr2
+      · exact sysAllowedStdin_readsTo hrd e hr1
+      · exact sysAllowedStdin_reportsMsg hrep e hr2
+
+private theorem finishStdinShippedPath {claim : Claim} {envBytes exe payloadBytes : ByteArray}
+    {addrs : BytesAddrs} {ids : Exe.ByteArrayIds} {sc : SrcShape.Cert}
+    {dBa : Nat} {root : Src.CId} {res : FoTy}
+    {acc : EnvReading} {inpExe : X86.Exe.Input}
+    {ce : X86.Exe.Bytes.Certified inpExe}
+    {src : Src.Program} {checked : Src.Relevance.Checked}
+    {view : Nat → Option Obs → Option (Option Obs)}
+    (hchk : checkTrailer ce.checked.bytes payloadBytes exe = true)
+    (hadm : Admits.{u} claim envBytes acc)
+    (hsysConv : claim.abi.sysAllowed = SysAllowedStdin)
+    (hokV : GroundOkStdinRA acc src (Lam.Erase.Input.ofProgram src checked) (view 0)
+      ids claim.target addrs claim.abi)
+    (hcertV : SrcShape.certOkT src sc = true)
+    (hrootV : src.roots.head? = some (claim.target, root))
+    (hresV : resTy src root = some res)
+    (hshapeV : shapeByteRootBT src sc ids root dBa res = true)
+    (hnatV : ViewNat (view 0))
+    (hviewNat : Recheck.resultTy src root = some .nat → ∀ n : Nat, view 0 (some (.nat n)) ≠ none)
+    (hAll : ∀ (pArr pList : Src.Slot) {args : List (List Nat)} {s_core s_img : X86.ByteEval.State},
+      Loaded ce.checked args s_core →
+      ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+        (fun addr => OutsideSegments inpExe.layout.segments addr ∧ CanonicalUser addr ∧ ¬ HeaderAddr addr) →
+      HeaderEquiv s_core s_img →
+      (∀ {σ : List Sys}, Trace (exe.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s_img σ →
+        IxCC.Exe.Bytes.ByteExeOutcomeT (IxCC.Exe.Bytes.srcByteEvalF src checked view ids pArr pList)
+          (IxCC.Exe.Bytes.ByteSourceTraps src checked view ids pArr pList)
+          (IxCC.Exe.Bytes.ByteSourceStuck src checked view ids pArr pList)
+          inpExe.result (fileBase + ce.checked.plan.placement.dataOffset)
+          (X86.Exe.Bytes.inputCap inpExe.layout) args σ) ∧
+      (∀ {σ : List Sys} {t_img : X86.ByteEval.State},
+        Run (exe.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s_img σ t_img →
+        (∀ addr, OutsideSegments inpExe.layout.segments addr →
+          t_img.core.memory.bytes addr = s_img.core.memory.bytes addr) ∨
+        (args = [] ∧ ∃ bs ρr, X86.Exe.Bytes.ReadsTo (X86.Exe.Bytes.inputCap inpExe.layout) [] (.eof bs) ρr ∧
+          IxCC.Exe.Bytes.ByteSourceStuck src checked view ids pArr pList bs ∧
+          X86.Exe.Bytes.startedB (fileBase + ce.checked.plan.placement.dataOffset) ++ ρr <+: σ)) ∧
+      (∀ {σ : List Sys} {t_img : X86.ByteEval.State},
+        Run (exe.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s_img σ t_img →
+        Unspecified (exe.extract 0 (alignUp ce.checked.bytes.size certPageSize)) t_img →
+        args = [] ∧ ∃ bs ρr, X86.Exe.Bytes.ReadsTo (X86.Exe.Bytes.inputCap inpExe.layout) [] (.eof bs) ρr ∧
+          IxCC.Exe.Bytes.ByteSourceStuck src checked view ids pArr pList bs ∧
+          X86.Exe.Bytes.startedB (fileBase + ce.checked.plan.placement.dataOffset) ++ ρr <+: σ)) :
+    Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
+  have himg := execImage_trailer ce.checked hchk
+  have hok0 := hokV
+  obtain ⟨sch', κ', lpsOf', ann', Sl', Inst', aux', root', res',
+    hroot', hres', hkey', hAddrs', hIds', hG', hRes'⟩ := hokV
+  have hrr : root' = root :=
+    (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hrootV))).2
+  subst hrr
+  rw [hresV] at hres'
+  have hresEq : res = res' := Option.some.inj hres'
+  subst hresEq
+  have hcanon : ∀ bs : List UInt8,
+      ReturnsCanonByte src ids (u8TypeSlot sch') (u8TypeSlot sch') bs :=
+    fun bs => returnsCanonByte_of_shapeT hcertV hrootV hresV hshapeV
+      (u8TypeSlot sch') (u8TypeSlot sch') bs
+  have hnoStuck : ∀ bs : List UInt8,
+      ¬ IxCC.Exe.Bytes.ByteSourceStuck src checked view ids
+        (u8TypeSlot sch') (u8TypeSlot sch') bs := fun bs =>
+    byteNotStuck_of_groundShapeRA hok0 hcertV hrootV hresV hshapeV hviewNat
+      (u8TypeSlot sch') (u8TypeSlot sch') bs
+  refine ⟨⟨acc, hadm, fun args _ s₀ hload σ hσ => ?_⟩, fun args _ s₀ hload => ?_⟩
+  · obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
+    have hσ' : Trace (exe.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s₀ σ := by
+      unfold FileTrace at hσ; rwa [himg] at hσ
+    have hout := byteExeOutcomeT_noStuck
+      ((hAll (u8TypeSlot sch') (u8TypeSlot sch') hcoreLoad hargCore heq).1 hσ') hnoStuck
+    exact tier1StdinClauses_of_outcomeTA.{u} hroot' hresV hkey' hAddrs' hIds' hG' hRes'
+      hnatV hcanon hout
+  · obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
+    obtain ⟨hOut, hKept, hUnspec⟩ := hAll (u8TypeSlot sch') (u8TypeSlot sch') hcoreLoad hargCore heq
+    constructor
+    · intro σ hσ
+      have hσ' : Trace (exe.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s₀ σ := by
+        unfold FileTrace at hσ; rwa [himg] at hσ
+      have hout := byteExeOutcomeT_noStuck (hOut hσ') hnoStuck
+      rw [hsysConv]
+      exact sysAllowedStdin_of_byteExeOutcomeT hout
+    · intro σ s hr
+      have hr' : Run (exe.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s₀ σ s := by
+        unfold FileRun at hr; rwa [himg] at hr
+      constructor
+      · intro hu
+        rw [himg] at hu
+        obtain ⟨-, bs, -, -, hst, -⟩ := hUnspec hr' hu
+        exact hnoStuck bs hst
+      · intro addr hnw
+        have hout := (writable_trailer_iff ce.checked hchk addr).mp hnw
+        rcases hKept hr' with hk | ⟨-, bs, -, -, hst, -⟩
+        · exact hk addr hout
+        · exact (hnoStuck bs hst).elim
+
+private theorem byteArrayCtorsPB_eq (p : Src.Program) (env : KEnv) (sch : ExtSchemaP)
+    (κ : Src.CId → KKey) (lpsOf : Src.CId → List Nat) (ann : Src.Relevance.Ann) (Sl : List Src.CId)
+    (Inst : List (Src.CId × Src.Levels)) :
+    byteArrayCtorsPB p env sch κ lpsOf ann Sl Inst =
+      byteArrayCtorsCtorB p env sch.toGrounding κ lpsOf ann Sl Inst := rfl
+
+private theorem bytesAddrsMatchPB_eq (addrs : BytesAddrs) (key : Ixon.Address → Option KKey)
+    (sch : ExtSchemaP) (κ : Src.CId → KKey) :
+    bytesAddrsMatchPB addrs key sch κ = bytesAddrsMatchB addrs key sch.toGrounding κ := rfl
+
+private theorem idsMatchSchema_of_byteSchemaOf? {src : Src.Program} {ids : Exe.ByteArrayIds}
+    {sch : ExtSchemaP} (h : byteSchemaOf? src ids = some sch) :
+    IdsMatchSchema ids sch.toGrounding := by
+  unfold byteSchemaOf? at h
+  cases hw : wordOpId src .w8 .ofNat with
+  | none => simp [hw] at h
+  | some u8OfNat =>
+    simp only [hw, bind, Option.bind, pure, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- **Soundness of production `groundShapeCheckStdinA`**: connects the `Denotes`-free
+production Route M + F6a `Array` stdin checker directly to `GroundOkStdinRA`, `SrcShape.certOkT`,
+and `shapeByteRootBT` on `k.acc`. -/
+theorem groundShapeCheckStdinA_sound {k : Src.KernelFront.Kernel} {src : Src.Program}
+    {checked : Src.Relevance.Checked} {ann : Src.Relevance.Ann} {view : View}
+    {ids : Exe.ByteArrayIds} {sc : SrcShape.Cert} {target : Ixon.Address} {abi : Abi}
+    (h : groundShapeCheckStdinA k src checked ann view ids sc target = .ok abi) :
+    ∃ (addrs : BytesAddrs) (dBa : Nat) (root : Src.CId) (res : FoTy),
+      abi.convention = .stdinBytes addrs ∧
+      GroundOkStdinRA k.acc src (Lam.Erase.Input.ofProgram src checked) view ids target addrs abi ∧
+      SrcShape.certOkT src sc = true ∧
+      src.roots.head? = some (target, root) ∧
+      resTy src root = some res ∧
+      shapeByteRootBT src sc ids root dBa res = true := by
+  unfold groundShapeCheckStdinA at h
+  cases hr : src.roots.head? with
+  | none => rw [hr] at h; cases h
+  | some ar =>
+    obtain ⟨addr, root⟩ := ar
+    rw [hr] at h; dsimp only at h
+    cases hres : resTy src root with
+    | none => rw [hres] at h; cases h
+    | some res =>
+      rw [hres] at h; dsimp only at h
+      cases hc : SrcShape.certOkT src sc with
+      | false => simp [hc] at h
+      | true =>
+        simp only [hc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have hite : ∀ {b : Bool} {e : String} {x : Except String Abi},
+            (if (!b) = true then Except.error e else x) = .ok abi → b = true ∧ x = .ok abi := by
+          intro b e x h'
+          cases b
+          · simp at h'
+          · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h'
+            exact ⟨rfl, h'⟩
+        obtain ⟨hsb, h⟩ := hite h
+        obtain ⟨dBa, hshape⟩ : ∃ dBa, shapeByteRootBT src sc ids root dBa res = true := by
+          cases res with
+          | nat =>
+            simp only [Bool.and_eq_true] at hsb
+            obtain ⟨dBa, hdBa⟩ := Option.isSome_iff_exists.1 hsb.1
+            exact ⟨dBa, by simp [shapeByteRootBT, SrcShape.findByteRootShapeT?_some hdBa, hsb.2]⟩
+          | enum D =>
+            simp only [Bool.and_eq_true] at hsb
+            obtain ⟨dBa, hdBa⟩ := Option.isSome_iff_exists.1 hsb.1
+            exact ⟨dBa, by simp [shapeByteRootBT, SrcShape.findByteRootShapeT?_some hdBa, hsb.2]⟩
+        unfold groundCheckStdinA at h
+        rw [hr] at h; dsimp only at h
+        rw [hres] at h; dsimp only at h
+        cases hsch : byteSchemaOf? src ids with
+        | none => rw [hsch] at h; cases h
+        | some sch =>
+          rw [hsch] at h; dsimp only at h
+          split at h
+          · split at h
+            · rename_i hbud hok
+              simp only [Except.ok.injEq] at h
+              subst h
+              unfold groundOkStdinProdBA at hok
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
+              obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hRext, hCtors⟩, hArrL⟩, hNC⟩, hLD⟩, hInst⟩, hHR⟩, hArrOk⟩,
+                haddr⟩, hkey⟩, hAddrs⟩, hResOk⟩ := hok
+              subst haddr
+              rw [rootCheckExtPB_eq] at hRext
+              have hResToExt : (FoTy.toExtP res).toGrounding = res.toExt := by
+                cases res <;> rfl
+              rw [hResToExt] at hRext
+              rw [byteArrayCtorsPB_eq] at hCtors
+              rw [bytesAddrsMatchPB_eq] at hAddrs
+              refine ⟨bytesAddrsOfSchema src sch, dBa, root, res, rfl, ?_, rfl, rfl, hres, hshape⟩
+              unfold GroundOkStdinRA
+              dsimp only [EnvReading.ofAccepted]
+              rw [keyOf_eq]
+              refine ⟨sch.toGrounding, keyMap k.rd, lpsMap k.acc.env (keyMap k.rd), ann,
+                closureOfStdin src root ids,
+                instOfStdin src ids ((instWalk src [root] instFuel).getD []),
+                (arrayAuxOfEnv? k.acc.env (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption)).getD arrayAuxDummy,
+                root, res, hr, hres, hkey,
+                bytesAddrsMatch_of_check hAddrs,
+                idsMatchSchema_of_byteSchemaOf? hsch,
+                ⟨hArrL, hNC, hLD, hInst, hHR, hArrOk,
+                  rootFactsExt_of_check hRext, byteArrayCtorsCtor_of_check hCtors⟩, ?_⟩
+              exact resultOk_sound hResOk
+            · cases h
+          · cases h
+
 /-- **End-to-end shipped kernel-meaning soundness of Mode `0x03` counted-cells `--stdin`
 verification (`verifyCellsExeBytesGroundedBytes`) at any kernel `limits`** (across unoptimized
 `runCellsBytes` and optimized + GC `runOptCellsBytes`, and both native-array and cons-list

@@ -38,6 +38,7 @@ import IxCCCorrect.CellsEndToEnd
 import IxCCCorrect.CellsShipped
 import IxCCCorrect.CellsGroundedSound
 import IxCCCorrect.CellsGroundedBytesSound
+import IxCCCorrect.Ep1Bridge.CellsShipped
 import IxCCCorrect.CellsExtDirect
 import IxCCCorrect.CellsExtDirectW
 
@@ -1130,11 +1131,8 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.correctCellsGroundedShippedStdin_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctCellsGroundedShippedStdin_unconditional
 
-/-- info: 'IxCC.Correct.Ep1Bridge.verifyCells_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verifyCells_sound
-
-/-- info: 'IxCC.Correct.Ep1Bridge.verifyUnified_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verifyUnified_sound
+/-- info: 'IxCC.Correct.Ep1Bridge.Cells.verify_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.Cells.verify_sound
 
 /-- info: 'IxCC.Correct.checkGroundReplayCellsExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsExt_direct

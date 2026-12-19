@@ -3,7 +3,7 @@ import IxCC.Ground.StrictLetsL
 import IxCC.Ground.StrictCheck
 import IxCCGrounding.Direct.Sound
 import IxCCGrounding.GradedHead
-import IxCCGrounding.BigNatRoot
+import IxCCGrounding.NatLibRoot
 
 /-!
 # Route M (`LetTyped`): Soundness for `let`-under-binder (`IxCCGrounding.LetTyped`)
@@ -21,7 +21,7 @@ Proves semantic soundness over `Ix.Kernel.Model V env` for the decidable Route M
 4. **`sitesOkL_of_headRegimeL` & `runs_of_corrL`**: extends `GradedHead` and `Runs` to `TermCorrL`
    and `evalSitesL` / `spinesPsL` / `headRegimeSBL` (using `Runs.letRel` and `Runs.letIrrDen`,
    requiring no changes to `Fundamental.allPK`).
-5. **`checkPartsBigNatL` / `groundCheckBigNatL` & `allPK_of_checkArrL`**: full `AllP` over
+5. **`checkPartsNatLibL` / `groundCheckNatLibL` & `allPK_of_checkArrL`**: full `AllP` over
    `Ix.Kernel.Model` with F6w + F6a (`Array`) + `PUnit` at `Prop` + `String` literals + Route M
    `letTyped`, strictly `[propext, Classical.choice, Quot.sound]`. -/
 
@@ -1326,26 +1326,26 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
 
 end RunsL
 
-/-! ## Route M widened BigNat/Array grounding check (`groundCheckBigNatL`, `allPK_of_checkArrL`) -/
+/-! ## Route M widened BigNat/Array grounding check (`groundCheckNatLibL`, `allPK_of_checkArrL`) -/
 
-/-- **Route M widened BigNat/Array grounding conjuncts**: `checkPartsBigNatCoreL` plus `"array"`
+/-- **Route M widened BigNat/Array grounding conjuncts**: `checkPartsNatLibCoreL` plus `"array"`
 (`arrayB`), `"limb"` (`limbB`) and `"letTyped"` (`letTypedCheckB`). -/
-def checkPartsBigNatL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+def checkPartsNatLibL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys)
     (limbAux : LimbAuxKeys) : List (String × Bool) :=
-  checkPartsBigNatCoreL p env κ lpsOf ann Sl ++
+  checkPartsNatLibCoreL p env κ lpsOf ann Sl ++
   [ ("array", arrayB p env κ lpsOf Sl arrAux),
     ("limb", limbB p env κ lpsOf Sl limbAux),
     ("letTyped", letTypedCheckB p env κ lpsOf ann Sl) ]
 
-/-- **Route M widened BigNat/Array grounding check**: `checkPartsBigNatL` plus `punitSortB`. -/
-def groundCheckBigNatL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+/-- **Route M widened BigNat/Array grounding check**: `checkPartsNatLibL` plus `punitSortB`. -/
+def groundCheckNatLibL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys)
     (limbAux : LimbAuxKeys) : Bool :=
-  (checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux).all (·.2) &&
+  (checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux).all (·.2) &&
     Sl.all (punitSortB p env κ)
 
-section BigNatLCheck
+section NatLibLCheck
 
 variable {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
   {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys}
@@ -1386,19 +1386,19 @@ private theorem letWit_of_letWitL {c : CId} (h : letWitLB p env κ c = true) :
           | _ => rfl
       | _ => rfl
 
-theorem letWitL_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem letWitL_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → letWitLB p env κ c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("letWit", Sl.all (letWitB p env κ)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
   have hm : ("letWitL", Sl.all (letWitLB p env κ)) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
-theorem sansKS_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem sansKS_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     CheckSansKS p env κ lpsOf ann Sl := by
   intro name b hm hn
   by_cases hlw : name = "letWit"
@@ -1407,7 +1407,7 @@ theorem sansKS_of_checkBigNatL
       simp [checkParts, checkPartsWith] at hm
       exact hm
     subst hb
-    exact List.all_eq_true.mpr fun c hc => letWit_of_letWitL (letWitL_of_checkBigNatL h c hc)
+    exact List.all_eq_true.mpr fun c hc => letWit_of_letWitL (letWitL_of_checkNatLibL h c hc)
   · have h1 := (Bool.and_eq_true _ _ ▸ h).1
     obtain ⟨hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩ := hn
     have hneW : name ≠ "word" := by
@@ -1415,43 +1415,43 @@ theorem sansKS_of_checkBigNatL
     have hneCS : name ≠ "caseShapeP" := by
       intro heq; subst heq; simp [checkParts, checkPartsWith] at hm
     have hmWP := mem_checkPartsWP hm ⟨hn1, hn2, hn3⟩
-    have hmL : (name, b) ∈ checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+    have hmL : (name, b) ∈ checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
       List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨(name, b), hmWP,
         by simp [hneW, hneCS, hn4, hn5, hn6, hn7, hlw]⟩))
     exact List.all_eq_true.mp h1 _ hmL
 
-theorem letTyped_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem letTyped_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     letTypedCheckB p env κ lpsOf ann Sl = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   exact List.all_eq_true.mp h1 ("letTyped", letTypedCheckB p env κ lpsOf ann Sl)
     (List.mem_append_right _ (by simp))
 
-theorem eqnCorrLet_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem eqnCorrLet_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → eqnCorrLetB p env κ lpsOf c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("eqnCorr", Sl.all (eqnCorrB p env κ lpsOf)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
   have hm : ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf)) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
-theorem valueCorrLet_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem valueCorrLet_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → valueCorrLetB p env κ lpsOf c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("valueCorr", Sl.all (valueCorrB p env κ lpsOf)) ∈
       checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
   have hm : ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf)) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
-theorem wordOnly_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem wordOnly_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     wordBOnly p env κ lpsOf Sl = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("word", wordB p env κ lpsOf Sl) ∈ checkPartsWP p env κ lpsOf ann Sl :=
@@ -1459,46 +1459,46 @@ theorem wordOnly_of_checkBigNatL
       List.mem_map.mpr ⟨("noWord", Sl.all (noWordB p)), by simp [checkParts, checkPartsWith],
         by simp⟩, by simp⟩
   have hm : ("wordOnly", wordBOnly p env κ lpsOf Sl) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp h1 _ hm
 
-theorem strLits_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem strLits_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     strLitsB p env κ lpsOf Sl = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("strs", noE9StrsB p Sl) ∈ checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
   have hm : ("strLits", strLitsB p env κ lpsOf Sl) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp h1 _ hm
 
-theorem array_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem array_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     arrayB p env κ lpsOf Sl arrAux = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   exact List.all_eq_true.mp h1 ("array", arrayB p env κ lpsOf Sl arrAux)
     (List.mem_append_right _ (by simp))
 
-theorem limb_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem limb_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     limbB p env κ lpsOf Sl limbAux = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   exact List.all_eq_true.mp h1 ("limb", limbB p env κ lpsOf Sl limbAux)
     (List.mem_append_right _ (by simp))
 
-theorem listCtors_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem listCtors_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     listCtorsB env = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hm : ("listCtors", listCtorsPB env) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_right _ (by simp))
   exact List.all_eq_true.mp h1 _ hm
 
-theorem caseRecP_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem caseRecP_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → caseRecPB p env κ ann Sl c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("caseRecP", Sl.all (caseRecPB p env κ ann Sl)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
@@ -1507,12 +1507,12 @@ theorem caseRecP_of_checkBigNatL
         by simp [checkParts, checkPartsWith],
         by simp⟩, by simp⟩
   have hm : ("caseRecP", Sl.all (caseRecPB p env κ ann Sl)) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
-theorem caseShapeOkP_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem caseShapeOkP_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → caseShapeOkPB p env κ ann c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("caseShapeP", Sl.all (caseShapePB p env κ)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
@@ -1520,27 +1520,27 @@ theorem caseShapeOkP_of_checkBigNatL
       List.mem_map.mpr ⟨("caseShape", Sl.all (caseShapeB p env κ)),
         by simp [checkParts, checkPartsWith], by simp⟩, by simp⟩
   have hm : ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann)) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
-theorem caseProgOkP_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem caseProgOkP_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → caseProgOkPB p env κ ann Sl c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("caseProg", Sl.all (caseProgOkB p env κ Sl)) ∈
       checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
   have hm : ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl)) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+      checkPartsNatLibL p env κ lpsOf ann Sl arrAux limbAux :=
     List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
-theorem caseRecK_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem caseRecK_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     CaseRecK (KindsP p) p env κ (· ∈ Sl) := by
   intro c r hc hr
-  have h0 := caseRecP_of_checkBigNatL h c hc
+  have h0 := caseRecP_of_checkNatLibL h c hc
   simp only [caseRecPB, hr, Bool.and_eq_true] at h0
   obtain ⟨h1, h2⟩ := h0
   refine ⟨?_, ?_⟩
@@ -1554,8 +1554,8 @@ theorem caseRecK_of_checkBigNatL
     · rename_i ci hf; exact ⟨ci, hf, of_decide_eq_true h2⟩
     · cases h2
 
-theorem caseFactsReadOkP_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem caseFactsReadOkP_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c r, c ∈ Sl → (constClass ann c).isSome = true → p.table.resolveOf c = some (.case r) →
       p.table.recKindOf r ≠ some .empty →
       ∃ sh, caseShape? env (κ c) (κ r) = some sh ∧
@@ -1566,9 +1566,9 @@ theorem caseFactsReadOkP_of_checkBigNatL
     cases hcc : constClass ann c with
     | none => simp [hcc] at hcls
     | some _ => rfl
-  have h1 := caseShapeOkP_of_checkBigNatL h c hc
+  have h1 := caseShapeOkP_of_checkNatLibL h c hc
   simp only [caseShapeOkPB, hnone, Bool.false_or] at h1
-  have h2 := caseProgOkP_of_checkBigNatL h c hc
+  have h2 := caseProgOkP_of_checkNatLibL h c hc
   simp only [caseProgOkPB, hnone, Bool.false_or] at h2
   obtain ⟨sh, hsh, hst⟩ : ∃ sh, caseShape? env (κ c) (κ r) = some sh ∧
       CaseStoredWith (fun _ _ => True) env (κ c) (κ r) sh := by
@@ -1587,11 +1587,11 @@ theorem caseFactsReadOkP_of_checkBigNatL
   simp only [caseProgOkB, hr, hsh] at h2
   exact caseProg_of_check h2
 
-theorem punitPropFacts_of_checkBigNatL
-    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+theorem punitPropFacts_of_checkNatLibL
+    (h : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true) :
     PUnitPropFacts p env κ (· ∈ Sl) := by
   intro c r w srcs hc hr hk
-  have hrec := caseRecP_of_checkBigNatL h c hc
+  have hrec := caseRecP_of_checkNatLibL h c hc
   simp only [caseRecPB, hr, hk, Bool.and_eq_true] at hrec
   have hpu : punitShapeB p env κ ann Sl c r w srcs = true := hrec.1
   have hps := List.all_eq_true.mp (Bool.and_eq_true _ _ ▸ h).2 c hc
@@ -1647,27 +1647,27 @@ theorem punitPropFacts_of_checkBigNatL
         | _ => rw [htyD] at hps; cases hps
       | _ => cases hps
 
-end BigNatLCheck
+end NatLibLCheck
 
-/-! ## `AllP` over `Ix.Kernel.Model` with Route M (`allPK_of_checkBigNatL`, `allPK_of_checkArrL`) -/
+/-! ## `AllP` over `Ix.Kernel.Model` with Route M (`allPK_of_checkNatLibL`, `allPK_of_checkArrL`) -/
 
 section AllPL
 
 variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env}
 
-private theorem runs_of_checkBigNatL (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+private theorem runs_of_checkNatLibL (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys} {Inst : List (CId × Levels)}
-    (hchk : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true)
+    (hchk : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true)
     (hT : SitesOkL M p κ lpsOf ann (· ∈ Sl)) (hI : InstClosed p Inst)
     {c : CId} {ls : Levels} {t : Term} {e : KExpr} {φ : LevelParam → Nat}
     (hc : c ∈ Sl) (hOk : OkIn p ann Inst c ls) (hrp : RunPair p env κ c t e)
     (hlv : LvAt φ (lpsOf c) ls) :
     Runs M κ (OkIn p ann Inst) (lpsOf c) ls φ [] [] t e := by
-  have hsans := sansKS_of_checkBigNatL hchk
+  have hsans := sansKS_of_checkNatLibL hchk
   obtain ⟨hfaith, hN, heqnSh, hokCl⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk))
-      (caseRecK_of_checkBigNatL hchk)
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hchk))
+      (caseRecK_of_checkNatLibL hchk)
   have hpair := runPair_mem_of_sansKS hsans hc hrp
   have hlen : ls.length = (lpsOf c).length := hOk.1.1.trans (hfaith.lvls c hc)
   have hP := profileOf_mem_okProfiles hOk.1
@@ -1675,19 +1675,19 @@ private theorem runs_of_checkBigNatL (hL : LawsCore M) {p : Program} {κ : CId �
     cases hq : okProfiles p ann c with
     | nil => rw [hq] at hP; simp at hP
     | cons _ _ => rfl
-  have hlt1 := List.all_eq_true.mp (letTyped_of_checkBigNatL hchk) c hc
+  have hlt1 := List.all_eq_true.mp (letTyped_of_checkNatLibL hchk) c hc
   simp only [letTypedCheck1, hPne, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hlt1
   have hltS := letTypedSitesP_sound hL hN (KTab.get_of env) (profAt_of_lvAt hlv hlen)
     strBasis_of_strBasisPB (List.all_eq_true.mp hlt1.2 (t, e) hpair)
   have hcorr : TermCorrL κ (lpsOf c) [] t e := by
     cases hrp with
     | value hr hd hf =>
-      have h1 := valueCorrLet_of_checkBigNatL hchk c hc
+      have h1 := valueCorrLet_of_checkNatLibL hchk c hc
       simp only [valueCorrLetB, hr, hd, hf] at h1
       exact termCorrL_of_check _ _ _ h1
     | eqn hr hsh =>
       obtain ⟨d, hd, hsh', _⟩ := heqnSh c _ _ hc hr
-      have h1 := eqnCorrLet_of_checkBigNatL hchk c hc
+      have h1 := eqnCorrLet_of_checkNatLibL hchk c hc
       simp only [eqnCorrLetB, hr, hd] at h1
       rw [eqnShape_body hsh hsh']
       exact termCorrL_of_check _ _ _ h1
@@ -1702,7 +1702,7 @@ private theorem runs_of_checkBigNatL (hL : LawsCore M) {p : Program} {κ : CId �
     | eqn hr _ => simp [runTerms, hr]
   have hwit : ∀ A ∈ witDomsL t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A := by
     intro A hA
-    have h1 := letWitL_of_checkBigNatL hchk c hc
+    have h1 := letWitL_of_checkNatLibL hchk c hc
     cases hrp with
     | value hr hd hf =>
       simp only [letWitLB, hr, hd, hf] at h1
@@ -1718,29 +1718,29 @@ private theorem runs_of_checkBigNatL (hL : LawsCore M) {p : Program} {κ : CId �
     hwit (fun site hsm hpr => (hltS site hsm hpr).1)
 
 /-- **`AllP` over `Ix.Kernel.Model` with F6w + F6a (`Array`) + F6l (`LimbOps`) + Route M `letTyped`.** -/
-theorem allPK_of_checkBigNatL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+theorem allPK_of_checkNatLibL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
     {limbAux : LimbAuxKeys} {seeds : List CId} {Inst : List (CId × Levels)}
-    (hchk : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true)
+    (hchk : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true)
     (hnc : noCanonAB p env κ Sl = true) (hld : litDefsB env = true)
     (hinst : instCheckB p env κ lpsOf seeds Inst = true)
     (hhr : headRegimeSBL p env κ lpsOf ann Sl = true)
-    (hbok : bigNatOkB p ann Inst = true) :
+    (hbok : natLibOkB p ann Inst = true) :
     ∀ k, AllP M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) k := by
   obtain ⟨_, hI, hU⟩ := instFacts_of_check hinst
-  obtain ⟨hOkArr, hOkPM⟩ := bigNatOk_of_check hbok
+  obtain ⟨hOkArr, hOkPM⟩ := natLibOk_of_check hbok
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
-  have hsans := sansKS_of_checkBigNatL hchk
+  have hsans := sansKS_of_checkNatLibL hchk
   obtain ⟨hfaith, hN, heqnSh, _⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk))
-      (caseRecK_of_checkBigNatL hchk)
-  have hC := caseFactsReadOkP_of_checkBigNatL hchk
-  have hPU := punitPropFacts_of_checkBigNatL hchk
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hchk))
+      (caseRecK_of_checkNatLibL hchk)
+  have hC := caseFactsReadOkP_of_checkNatLibL hchk
+  have hPU := punitPropFacts_of_checkNatLibL hchk
   have hNC := noCanonA_of_check hnc
   have hT := sitesOkL_of_headRegimeL (M := M) hLN.core hN hsans
-    (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkBigNatL hchk)
-  have hAF := arrayFacts_of_check (array_of_checkBigNatL hchk)
-  have hLF := limbFacts_of_check (limb_of_checkBigNatL hchk)
+    (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkNatLibL hchk)
+  have hAF := arrayFacts_of_check (array_of_checkNatLibL hchk)
+  have hLF := limbFacts_of_check (limb_of_checkNatLibL hchk)
   refine allPK {
     laws := hLN.core
     canon := .inr hNC.recs
@@ -1751,9 +1751,9 @@ theorem allPK_of_checkBigNatL {p : Program} {κ : CId → KKey} {lpsOf : CId →
     faith := (hfaith.monoW fun _ => trivial).monoK fun _ _ => trivial
     words := wordFires_of_factsOnly hLN.core M.proj_law M.graded hN hfaith.words
     arrays := arrayFires_of_facts hLN.core hN hAF
-      (listCtors_of_check (listCtors_of_checkBigNatL hchk)) hOkArr
+      (listCtors_of_check (listCtors_of_checkNatLibL hchk)) hOkArr
     limbs := limbFires_of_facts hLN.core M.proj_law M.graded hN hLF hOkPM
-    strs := strLitsB_sound (strLits_of_checkBigNatL hchk) fun _ => hOkArr
+    strs := strLitsB_sound (strLits_of_checkNatLibL hchk) fun _ => hOkArr
     kindAt := fun c r ls hS hr _ => by
       rcases (hfaith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
       · exact .inl (by rw [hk]; rfl)
@@ -1786,17 +1786,17 @@ theorem allPK_of_checkBigNatL {p : Program} {κ : CId → KKey} {lpsOf : CId →
     eqn := fun c thm body hS hr => by
       obtain ⟨d, _, hsh, _⟩ := heqnSh c thm body hS hr
       exact ⟨d.body, fun φ ρ X hX => Denotes_functional (eqn_den M hsh φ ρ) hX,
-        fun ls φ hOk hlv => runs_of_checkBigNatL hLN.core hchk hT hI hS hOk (.eqn hr hsh) hlv⟩
+        fun ls φ hOk hlv => runs_of_checkNatLibL hLN.core hchk hT hI hS hOk (.eqn hr hsh) hlv⟩
     value := fun c ls _ _ _ _ _ _ hS hOk hr hd hf φ hlv =>
-      runs_of_checkBigNatL hLN.core hchk hT hI hS hOk (.value hr hd hf) hlv
+      runs_of_checkNatLibL hLN.core hchk hT hI hS hOk (.value hr hd hf) hlv
   }
 
-/-- **`AllP` for the array family without limb entries + Route M `letTyped`**: `allPK_of_checkBigNatL`
+/-- **`AllP` for the array family without limb entries + Route M `letTyped`**: `allPK_of_checkNatLibL`
 with the limb clause discharged by `NoLimb` (so `Prod.mk` need not be in `Inst`). -/
 theorem allPK_of_checkArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
     {limbAux : LimbAuxKeys} {seeds : List CId} {Inst : List (CId × Levels)}
-    (hchk : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true)
+    (hchk : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true)
     (hnc : noCanonAB p env κ Sl = true) (hld : litDefsB env = true)
     (hinst : instCheckB p env κ lpsOf seeds Inst = true)
     (hhr : headRegimeSBL p env κ lpsOf ann Sl = true)
@@ -1814,16 +1814,16 @@ theorem allPK_of_checkArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → Li
     · have hn := harr.2.1; simp only [optOkInB, h2] at hn; exact okIn_of_check hn
     · have hk := harr.2.2; simp only [optOkInB, h3] at hk; exact okIn_of_check hk
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
-  have hsans := sansKS_of_checkBigNatL hchk
+  have hsans := sansKS_of_checkNatLibL hchk
   obtain ⟨hfaith, hN, heqnSh, _⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk))
-      (caseRecK_of_checkBigNatL hchk)
-  have hC := caseFactsReadOkP_of_checkBigNatL hchk
-  have hPU := punitPropFacts_of_checkBigNatL hchk
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hchk))
+      (caseRecK_of_checkNatLibL hchk)
+  have hC := caseFactsReadOkP_of_checkNatLibL hchk
+  have hPU := punitPropFacts_of_checkNatLibL hchk
   have hNC := noCanonA_of_check hnc
   have hT := sitesOkL_of_headRegimeL (M := M) hLN.core hN hsans
-    (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkBigNatL hchk)
-  have hAF := arrayFacts_of_check (array_of_checkBigNatL hchk)
+    (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkNatLibL hchk)
+  have hAF := arrayFacts_of_check (array_of_checkNatLibL hchk)
   refine allPK {
     laws := hLN.core
     canon := .inr hNC.recs
@@ -1834,9 +1834,9 @@ theorem allPK_of_checkArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → Li
     faith := (hfaith.monoW fun _ => trivial).monoK fun _ _ => trivial
     words := wordFires_of_factsOnly hLN.core M.proj_law M.graded hN hfaith.words
     arrays := arrayFires_of_facts hLN.core hN hAF
-      (listCtors_of_check (listCtors_of_checkBigNatL hchk)) hOkArr
+      (listCtors_of_check (listCtors_of_checkNatLibL hchk)) hOkArr
     limbs := limbFires_of_noLimb hnl
-    strs := strLitsB_sound (strLits_of_checkBigNatL hchk) fun _ => hOkArr
+    strs := strLitsB_sound (strLits_of_checkNatLibL hchk) fun _ => hOkArr
     kindAt := fun c r ls hS hr _ => by
       rcases (hfaith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
       · exact .inl (by rw [hk]; rfl)
@@ -1869,18 +1869,18 @@ theorem allPK_of_checkArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → Li
     eqn := fun c thm body hS hr => by
       obtain ⟨d, _, hsh, _⟩ := heqnSh c thm body hS hr
       exact ⟨d.body, fun φ ρ X hX => Denotes_functional (eqn_den M hsh φ ρ) hX,
-        fun ls φ hOk hlv => runs_of_checkBigNatL hLN.core hchk hT hI hS hOk (.eqn hr hsh) hlv⟩
+        fun ls φ hOk hlv => runs_of_checkNatLibL hLN.core hchk hT hI hS hOk (.eqn hr hsh) hlv⟩
     value := fun c ls _ _ _ _ _ _ hS hOk hr hd hf φ hlv =>
-      runs_of_checkBigNatL hLN.core hchk hT hI hS hOk (.value hr hd hf) hlv
+      runs_of_checkNatLibL hLN.core hchk hT hI hS hOk (.value hr hd hf) hlv
   }
 
-/-- Production `groundCheckArrL` implies `groundCheckBigNatL` (at any `limbAux`, since `noLimbPB`
+/-- Production `groundCheckArrL` implies `groundCheckNatLibL` (at any `limbAux`, since `noLimbPB`
 vacuously discharges `limbB`) and `NoLimb`. -/
-theorem groundCheckArrL_implies_bigNatL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+theorem groundCheckArrL_implies_natLibL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
     (limbAux : LimbAuxKeys)
     (h : groundCheckArrL p env κ lpsOf ann Sl arrAux = true) :
-    groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true ∧ NoLimb p (· ∈ Sl) := by
+    groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true ∧ NoLimb p (· ∈ Sl) := by
   unfold groundCheckArrL at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨hparts, hpu⟩ := h
@@ -1902,11 +1902,11 @@ theorem groundCheckArrL_implies_bigNatL {p : Program} {κ : CId → KKey} {lpsOf
       | limb op thm => exact hNoLimb c op thm hc hr
       | _ => simp [hr] at hcm
   refine ⟨?_, hNoLimb⟩
-  unfold groundCheckBigNatL
+  unfold groundCheckNatLibL
   simp only [Bool.and_eq_true, List.all_eq_true]
   refine ⟨?_, hpu⟩
   intro x hx
-  unfold checkPartsBigNatL at hx
+  unfold checkPartsNatLibL at hx
   simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with hx | rfl | rfl | rfl
   · exact hparts x (List.mem_append_left _ hx)
@@ -1942,7 +1942,7 @@ theorem allPK_of_groundCheckArrL {p : Program} {κ : CId → KKey} {lpsOf : CId 
               cond := natName },
       kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
       kLog2Thm := natName }
-  obtain ⟨hbn, hnl⟩ := groundCheckArrL_implies_bigNatL dummyLimb hchk
+  obtain ⟨hbn, hnl⟩ := groundCheckArrL_implies_natLibL dummyLimb hchk
   unfold arrOkPB at harr
   simp only [Bool.and_eq_true] at harr
   exact allPK_of_checkArrL hbn hnc hld hinst hhr
@@ -1984,7 +1984,7 @@ private theorem not_isCtorDecl_of_eqn {p : Program} {c thm : CId} {body : Term}
 theorem runs_of_sitesLS {strict : Bool} (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys} {Inst : List (CId × Levels)}
-    (hchk : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true)
+    (hchk : groundCheckNatLibL p env κ lpsOf ann Sl arrAux limbAux = true)
     (hT : SitesOkL M p κ lpsOf ann (· ∈ Sl)) (hI : InstClosed p Inst)
     {c : CId} {ls : Levels} {t : Term} {e : KExpr} {φ : LevelParam → Nat}
     (hc : c ∈ Sl) (hOk : OkInCtor p ann Inst c ls) (hrp : RunPair p env κ c t e)
@@ -1996,10 +1996,10 @@ theorem runs_of_sitesLS {strict : Bool} (hL : LawsCore M) {p : Program} {κ : CI
     · cases hrp with
       | value _ hd _ => simp [isCtorDecl, hd] at hct
       | eqn hr _ => rw [not_isCtorDecl_of_eqn hr] at hct; cases hct
-  have hsans := sansKS_of_checkBigNatL hchk
+  have hsans := sansKS_of_checkNatLibL hchk
   obtain ⟨hfaith, hN, heqnSh, hokCl⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk))
-      (caseRecK_of_checkBigNatL hchk)
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hchk))
+      (caseRecK_of_checkNatLibL hchk)
   have hpair := runPair_mem_of_sansKS hsans hc hrp
   have hlen : ls.length = (lpsOf c).length := hOk0.1.trans (hfaith.lvls c hc)
   have hP := profileOf_mem_okProfiles hOk0
@@ -2007,19 +2007,19 @@ theorem runs_of_sitesLS {strict : Bool} (hL : LawsCore M) {p : Program} {κ : CI
     cases hq : okProfiles p ann c with
     | nil => rw [hq] at hP; simp at hP
     | cons _ _ => rfl
-  have hlt1 := List.all_eq_true.mp (letTyped_of_checkBigNatL hchk) c hc
+  have hlt1 := List.all_eq_true.mp (letTyped_of_checkNatLibL hchk) c hc
   simp only [letTypedCheck1, hPne, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hlt1
   have hltS := letTypedSitesP_sound hL hN (KTab.get_of env) (profAt_of_lvAt hlv hlen)
     strBasis_of_strBasisPB (List.all_eq_true.mp hlt1.2 (t, e) hpair)
   have hcorr : TermCorrL κ (lpsOf c) [] t e := by
     cases hrp with
     | value hr hd hf =>
-      have h1 := valueCorrLet_of_checkBigNatL hchk c hc
+      have h1 := valueCorrLet_of_checkNatLibL hchk c hc
       simp only [valueCorrLetB, hr, hd, hf] at h1
       exact termCorrL_of_check _ _ _ h1
     | eqn hr hsh =>
       obtain ⟨d, hd, hsh', _⟩ := heqnSh c _ _ hc hr
-      have h1 := eqnCorrLet_of_checkBigNatL hchk c hc
+      have h1 := eqnCorrLet_of_checkNatLibL hchk c hc
       simp only [eqnCorrLetB, hr, hd] at h1
       rw [eqnShape_body hsh hsh']
       exact termCorrL_of_check _ _ _ h1
@@ -2034,7 +2034,7 @@ theorem runs_of_sitesLS {strict : Bool} (hL : LawsCore M) {p : Program} {κ : CI
     | eqn hr _ => simp [runTerms, hr]
   have hwit : ∀ A ∈ witDomsL t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A := by
     intro A hA
-    have h1 := letWitL_of_checkBigNatL hchk c hc
+    have h1 := letWitL_of_checkNatLibL hchk c hc
     cases hrp with
     | value hr hd hf =>
       simp only [letWitLB, hr, hd, hf] at h1
@@ -2074,7 +2074,7 @@ theorem fundHypsKS_of_groundCheckArrL_ctor {strict : Bool} {p : Program} {κ : C
               cond := natName },
       kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
       kLog2Thm := natName }
-  obtain ⟨hbn, hnl⟩ := groundCheckArrL_implies_bigNatL dummyLimb hchk
+  obtain ⟨hbn, hnl⟩ := groundCheckArrL_implies_natLibL dummyLimb hchk
   obtain ⟨_, hI, hU⟩ := instFacts_of_check hinst
   unfold arrOkCtorPB at harr
   simp only [Bool.and_eq_true] at harr
@@ -2086,16 +2086,16 @@ theorem fundHypsKS_of_groundCheckArrL_ctor {strict : Bool} {p : Program} {κ : C
     · have hn := harr.1.2; simp only [optOkInCtorPB, h2] at hn; exact okInCtor_of_check hn
     · have hk := harr.2; simp only [optOkInCtorPB, h3] at hk; exact okInCtor_of_check hk
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
-  have hsans := sansKS_of_checkBigNatL hbn
+  have hsans := sansKS_of_checkNatLibL hbn
   obtain ⟨hfaith, hN, heqnSh, _⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
-      (caseRecK_of_checkBigNatL hbn)
-  have hC := caseFactsReadOkP_of_checkBigNatL hbn
-  have hPU := punitPropFacts_of_checkBigNatL hbn
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hbn))
+      (caseRecK_of_checkNatLibL hbn)
+  have hC := caseFactsReadOkP_of_checkNatLibL hbn
+  have hPU := punitPropFacts_of_checkNatLibL hbn
   have hNC := noCanonA_of_check hnc
   have hT := sitesOkL_of_headRegimeL (M := M) hLN.core hN hsans
-    (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkBigNatL hbn)
-  have hAF := arrayFacts_of_check (array_of_checkBigNatL hbn)
+    (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkNatLibL hbn)
+  have hAF := arrayFacts_of_check (array_of_checkNatLibL hbn)
   have hstrc : ∀ c ∈ Sl, strict = true → strictLetsLB p env κ c = true :=
     fun c hc hs => List.all_eq_true.mp (hstr hs) c hc
   exact {
@@ -2108,9 +2108,9 @@ theorem fundHypsKS_of_groundCheckArrL_ctor {strict : Bool} {p : Program} {κ : C
     faith := (hfaith.monoW fun _ => trivial).monoK fun _ _ => trivial
     words := wordFires_of_factsOnly hLN.core M.proj_law M.graded hN hfaith.words
     arrays := arrayFires_of_facts hLN.core hN hAF
-      (listCtors_of_check (listCtors_of_checkBigNatL hbn)) hOkArr
+      (listCtors_of_check (listCtors_of_checkNatLibL hbn)) hOkArr
     limbs := limbFires_of_noLimb hnl
-    strs := strLitsB_sound (strLits_of_checkBigNatL hbn) fun _ => hOkArr
+    strs := strLitsB_sound (strLits_of_checkNatLibL hbn) fun _ => hOkArr
     kindAt := fun c r ls hS hr _ => by
       rcases (hfaith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
       · exact .inl (by rw [hk]; rfl)
@@ -2188,8 +2188,8 @@ end IxCC.Grounding
 /-- info: 'IxCC.Grounding.typedGradedExpr_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.typedGradedExpr_sound
 
-/-- info: 'IxCC.Grounding.allPK_of_checkBigNatL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkBigNatL
+/-- info: 'IxCC.Grounding.allPK_of_checkNatLibL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkNatLibL
 
 /-- info: 'IxCC.Grounding.allPK_of_checkArrL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkArrL

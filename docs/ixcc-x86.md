@@ -97,7 +97,7 @@ Every formal claim is **partial correctness and safety only** (`tiers.total := f
 
 ## 4. Published x86-64 Architecture Profiles
 
-Rather than exposing the 2020 psABI levels (`x86-64-v1`..`v4`) — whose feature boundaries do not match real silicon (e.g., psABI `x86-64-v3` omits 2010-era `AES-NI` and `PCLMULQDQ`, while `x86-64-v4` stops at early Skylake-X AVX-512; see Daniel Lemire's [*The x86-64 levels do not match the hardware*](https://lemire.me/blog/2026/12/09/the-x86-64-levels-do-not-match-the-hardware/)) — IxCC (`--isa base|modern|avx512`, [IsaTarget.lean](../IxCC/IxCC/Xv/Select/IsaTarget.lean), [Cert.lean](../IxCC/IxCC/Exe/Cert.lean)), [flake.nix](../flake.nix#L125), and CI ([action.yml](../.github/actions/setup-rust-toolchain/action.yml)) publish **three hardware-aligned profiles** backed by an instruction-level feature bitmask (`IsaTarget.programFeatures`):
+Rather than exposing the 2020 psABI levels (`x86-64-v1`..`v4`) — whose feature boundaries do not match real silicon (e.g., psABI `x86-64-v3` omits 2010-era `AES-NI` and `PCLMULQDQ`, while `x86-64-v4` stops at early Skylake-X AVX-512; see Daniel Lemire's [*The x86-64 levels do not match the hardware*](https://lemire.me/blog/2026/12/09/the-x86-64-levels-do-not-match-the-hardware/)) — IxCC (`--isa base|modern|avx512`, [IsaTarget.lean](../IxCC/IxCC/Xv/Select/IsaTarget.lean), [CellsGrounded.lean](../IxCC/IxCC/Exe/Cert/CellsGrounded.lean)), [flake.nix](../flake.nix#L125), and CI ([action.yml](../.github/actions/setup-rust-toolchain/action.yml)) publish **three hardware-aligned profiles** backed by an instruction-level feature bitmask (`IsaTarget.programFeatures`):
 
 | Profile | Hardware Floor | Feature Bundle | Primary Ix / IxCC / IxMP Acceleration |
 |---|---|---|---|
@@ -149,7 +149,7 @@ Almost the entire remaining gap vs. Clang/GCC/Rust sits in **K4 arrays & crypto 
 Today, `--isa avx512` is formally proved through instruction selection, optimization, and object verification (`check-cert --isa avx512`), and emits the same proved instruction set as `--isa modern`. However, `--isa avx512 --exe --embed-cert` is refused because the `.ix.cert` header currently packs the replay ISA into a single boolean bit (`isaV3 : Bool` in [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean#L378-L379)), which can only distinguish `x86_64-base` from `x86_64-modern`.
 
 - [ ] **Widen trailer ISA field (`isaV3 : Bool` → `IsaTarget` / `FeatureSet` tag)** in [X86/Exe/Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean) and [CellsGrounded.lean](../IxCC/IxCC/Exe/Cert/CellsGrounded.lean) so `base`, `modern`, and `avx512` (or an explicit feature bitmask) all round-trip cleanly.
-- [ ] **Update trailer roundtrip and verifier proofs** in [Exe/Cert.lean](../IxCC/IxCC/Exe/Cert.lean), [Exe/Cert/Proof.lean](../IxCC/IxCC/Exe/Cert/Proof.lean), [Exe/CertShaped.lean](../IxCC/IxCC/Exe/CertShaped.lean), and [Check.lean](../IxCC/IxCC/Check.lean) (removing the `.avx512` refusal branch in `Check.run`).
+- [ ] **Update trailer roundtrip and verifier proofs** in [CellsGrounded.lean](../IxCC/IxCC/Exe/Cert/CellsGrounded.lean) and [X86/Exe/Cert/TrailerProof.lean](../IxCC/IxCC/X86/Exe/Cert/TrailerProof.lean) (removing the `.avx512` refusal branch in `CellsGrounded.lean` and `Cli.lean`).
 - [ ] **Remove the CLI refusal** in [Cli.lean](../IxCC/IxCC/Cli.lean) and add grounded `--isa avx512 --exe --embed-cert` / `verify-exe` end-to-end tests.
 
 ### 2. Verified `x86_64-modern` & `x86_64-avx512` Instruction Lowering
