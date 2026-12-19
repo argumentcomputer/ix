@@ -16,7 +16,7 @@ arbitrary `k`-member uniform inductive block over ANY `J : JudgementsW md`
 
 * `UniformCtorSpec` / `UniformMemberSpec` / `UniformRecSpec` / `UniformBlockSpec`:
   syntax-level specification of the block's formers, constructors (with their
-  carried normal-form table `domNfs`, `ords`, `resArgs` per `D13 §1.3`),
+  carried normal-form table `domNfs`, `ords`, `resArgs`),
   recursors, and optional projection tables.
 * `consUniformFormers` / `consUniformCtors` / `consUniformRecs` / `consUniformTables` /
   `consUniformBlock`: exact deterministic environment-extension spine.
@@ -27,8 +27,8 @@ arbitrary `k`-member uniform inductive block over ANY `J : JudgementsW md`
   `rulesJNDW → rulesJW` and `runJW → rulesJW`) and `UniformBlockRecord.weaken`
   (transport along `JudgementsWWeaken` + `EnvExt`).
 
-Wave W9-2 (`w9-k3b-installer` and `w9-k3c-ixvma`) produces a `UniformBlockRecord`
-from the kernel / IxVM-A uniform installer and feeds it directly into
+Both the kernel uniform installer and IxVM-A's checked-route refinement produce
+a `UniformBlockRecord` and feed it directly into
 `DeclBlockStep.declUniformBlockJ` / `declUniformBlock_rulesJW` /
 `declUniformBlock_rulesJNDW`.
 -/
@@ -43,7 +43,7 @@ open Ix.Kernel (Mode CheckMode Env Expr Key Level LevelParam ConstantInfo Consta
 /-! ## Block specification (`UniformBlockSpec`) -/
 
 /-- Specification of one constructor of a uniform inductive block, carrying its
-single-run normal-form table (`ords`, `domNfs`, `resArgs`, per `D13 §1.3`). -/
+single-run normal-form table (`ords`, `domNfs`, `resArgs`). -/
 structure UniformCtorSpec (md : Mode) where
   /-- Constructor header (`cv.type` is the annotated constructor type). -/
   cv : ConstantVal md
@@ -273,8 +273,7 @@ Carries:
 2. `ConstantValRunJ` checks for every member former (at `env`), every constructor
    (at `envAfterFormers`), and every recursor (at `envAfterCtors`).
 3. **Executed member-freeness scan** (`exprMemberFree = true`) and **carried
-   `PosTeleD J` positivity derivation** at `envAfterFormers` for every constructor
-   (`D13 §1.3`).
+   `PosTeleD J` positivity derivation** at `envAfterFormers` for every constructor.
 4. Recursor rule constructor-storage and rescue-bit checks (`RuleCtorOk`,
    `recRuleKOf`, `recRuleEtaOf`).
 5. Optional projection-table `TowerHead` and `TowerO5` checks.
@@ -307,7 +306,7 @@ structure UniformBlockRecord (J : JudgementsW md) (env : Env md)
   ctors_check : ∀ e ∈ spec.flatCtors,
     ConstantValRunJ J.toJudgements (envAfterFormers spec env)
       ⟨e.2.2.cv.name, e.2.2.cv.levelParams, e.2.2.rawType⟩ e.2.2.cv.type
-  /-- Stage 2 (`D13 §1.3` carried normal-form table + executed member-freeness scan):
+  /-- Stage 2 (carried normal-form table + executed member-freeness scan):
   every constructor carries a `PosTeleD J` derivation at `envAfterFormers` whose
   normal-form domains and result indices pass the executed `exprMemberFree` scan. -/
   ctors_pos : ∀ e ∈ spec.flatCtors,

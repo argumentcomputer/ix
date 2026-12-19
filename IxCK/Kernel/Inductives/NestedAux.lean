@@ -9,7 +9,7 @@ public import IxCK.Kernel.Inductives.BlockParts
 
 Implements Lean `v4.34.1`'s exact syntactic auxiliary-type discovery BFS worklist
 (`inductive.cpp:1023-1178`) over the stored environment (`find?`) using
-`IndCaps.{all, nparams, ctors}` and Géran `Level.isEquiv` (`R30 §1, §4.5`):
+`IndCaps.{all, nparams, ctors}` and Géran `Level.isEquiv`:
 
 * **Gate G3**: derives the exact ordered list `A_L` of auxiliary container classes
   from the block's constructors in stored order:
@@ -37,7 +37,7 @@ structure AuxClassEntry (md : Mode) where
   ds : List (Expr md)
   deriving Inhabited
 
-/-- Level-list Géran equivalence (`Level.isEquiv` pairwise, `R30 §4.5`). -/
+/-- Level-list Géran equivalence (`Level.isEquiv` pairwise). -/
 def levelListEquiv : List Level → List Level → Bool
   | [], [] => true
   | l₁ :: ls₁, l₂ :: ls₂ =>

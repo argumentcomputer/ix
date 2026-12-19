@@ -13,25 +13,25 @@ import IxCK.Kernel.Verify.Leaves
 @[expose] public section
 
 /-!
-# Rules-tier positivity derivations (`PosDJ`), carried normal forms, and member-freeness (D13 §1–§2, §7.3)
+# Rules-tier positivity derivations (`PosDJ`), carried normal forms, and member-freeness
 
 At IxCK's rules tier (`rulesJW` / `rulesJNDW`), `Rules.Red` has extra constructors
 (`eqProof`, `defEqClosed`, `deltaThm`, `appArg`, etc.) so reduction is neither
-deterministic nor unconditionally member-free (`D13 §0, §1.3`).
+deterministic nor unconditionally member-free.
 
-This module implements the `D13 §1.3` relation-level solution cleanly:
+This module implements the relation-level solution cleanly:
 1. **Executed syntactic scans** (`exprMemberFree`, `exprNoFvarIn`): cheap boolean
    scans checked once per carried normal form, replacing the 1,508-line fuel
    induction `NfMemberFree.lean`.
 2. **Carried normal-form derivations** (`PosFieldD`, `PosTeleD`) parameterized
    over ANY `J : JudgementsW md`: each rule carries the exact reduct / normal
    form `nf` together with its `J.whnf` derivation and syntactic scans, so
-   consumers never equate two independent `whnf` runs (`D13 §1.3` item 2).
+   consumers never equate two independent `whnf` runs.
 3. **Semantic reading & accessibility theorems** (`posFieldD_redJ`, `posFieldD_accJ`,
    `posTeleD_redJ`, `posTeleD_fitAccJ`): proved over ANY `JudgeSoundW J m` using
    `hJ.whnf` (= `RedSem`, which delivers frame preservation, `LeavesSub`, reduct
-   readability, grading, and `interp` equality in one step — closing `D13 §1.3`
-   item 3 without unconditional `whnf_WScoped`).
+   readability, grading, and `interp` equality in one step without unconditional
+   `whnf_WScoped`).
 -/
 
 namespace Ix.Kernel.Model.Uniform
@@ -48,7 +48,7 @@ open Ix.Kernel (Mode CheckMode Env Expr Key Level LevelParam ConstantInfo Consta
 
 universe w
 
-/-! ## Executed syntactic scans (D13 §1.3 item 1) -/
+/-! ## Executed syntactic scans -/
 
 /-- Cheap executable check: `e` mentions no constant or projection structure key
 in `names`. Replaces the `NfMemberFree` fuel induction at the rules tier. -/
@@ -809,7 +809,7 @@ mutual
 
 /-- **Rules-tier positivity derivation for a single field** over ANY `J : JudgementsW md`.
 Carries the exact normal form `nf` together with its `J.whnf` witness and executed
-member-freeness / hole-freeness scans (`D13 §1.3`).
+member-freeness / hole-freeness scans.
 
 Supports:
 * `constSelf`: `e` itself mentions no member and no active hole (`nf = e`, matching
@@ -1116,7 +1116,7 @@ theorem PosTeleD.memberFree {J : JudgementsW md} {env : Env md} {ctx : PosCtx md
       · exact hfd.memberFree
       · exact ih1 nf hnf, ih2⟩
 
-/-! ## Core rules-tier theorems: `posFieldD_redJ` and `posFieldD_accJ` (D13 §7.3) -/
+/-! ## Core rules-tier theorems: `posFieldD_redJ` and `posFieldD_accJ` -/
 
 section FieldSem
 

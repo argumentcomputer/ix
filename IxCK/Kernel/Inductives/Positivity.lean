@@ -13,7 +13,7 @@ with:
 * `4b413316a` Gate G2 (`nestUniform` / `check_uniform_ind_occs` on raw pre-zeta
   constructors, blocking `restrict_a27`, `uh_let_erase_*`, `uh_root_*`,
   `uh_param_domain`),
-* `D13 §1.3` executed syntactic scans (`Expr.memberFree`, `Expr.noFvarIn`),
+* executed syntactic scans (`Expr.memberFree`, `Expr.noFvarIn`),
 * zero new `@[csimp]` attributes (memoized DAG helpers paired with direct
   equality theorems to their pure structural specs).
 -/
@@ -22,10 +22,10 @@ set_option linter.unusedSimpArgs false
 
 namespace Ix.Kernel
 
-/-! ## Executed syntactic scans (D13 §1.3) and memoized DAG walks -/
+/-! ## Executed syntactic scans and memoized DAG walks -/
 
 /-- Cheap executable check: `e` mentions no constant or projection structure key
-in `names`. Mirrors `Uniform.exprMemberFree` for `D13 §1.3` carried normal forms. -/
+in `names`. Mirrors `Uniform.exprMemberFree` for carried normal forms. -/
 def Expr.memberFree (names : List (Key md)) : Expr md → Bool
   | .bvar _ | .sort _ | .fvar _ _ | .lit _ => true
   | .const n _ => !names.contains n
@@ -896,7 +896,7 @@ def nestCtorNf (ctx : NestCtx md) (prog : List (NestHole md)) (hi : Nat) (us : L
     (closeTelescope nds hi cur).replaceFVarsMemo (nestHoleImg ctx prog)⟩
 
 /-- Walk all constructors of one frame (root or container frame), checking typing,
-positivity, U4, result indices, and D13 §1.3 executed `memberFree` scans. -/
+positivity, U4, result indices, and executed `memberFree` scans. -/
 def nestCtors (ctx : NestCtx md) (ops : (CheckerOps md) m) (env : Env md)
     (rec : Expr md → List (NestHole md) → Nat → Nat → Expr md → NestState md →
       m (NestFieldKind × Expr md × NestState md))
@@ -923,7 +923,7 @@ def nestCtors (ctx : NestCtx md) (ops : (CheckerOps md) m) (env : Env md)
         (fun x => !x.nestOccMemo ctx.names ctx.nP hi) do
       throw (.invalid "nested positivity: invalid return type — a constructor's result \
         index mentions the block")
-    -- D13 §1.3 executed syntactic member-freeness scan on carried normal forms
+    -- Executed syntactic member-freeness scan on carried normal forms
     unless nds.all (fun b => b.1.memberFree ctx.names) &&
         cur.getAppArgs.all (fun x => x.memberFree ctx.names) do
       throw (.invalid "nested positivity: carried normal form mentions block member")

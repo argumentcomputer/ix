@@ -20,7 +20,7 @@ import IxCK.Kernel.Semantics.DenoteClosed
 /-!
 # Full ZFC model-extension theorem for uniform inductive blocks (`DeclBlockStep`)
 
-Assembles the complete `W9 K3` Steps 1–2 ZFC model base for an arbitrary
+Assembles the complete ZFC model base for an arbitrary
 `k`-member heterogeneous uniform inductive block over ANY `J : JudgementsW md`
 (`rulesJW`, `rulesJNDW`, `runJW`):
 
@@ -45,7 +45,7 @@ Assembles the complete `W9 K3` Steps 1–2 ZFC model base for an arbitrary
      via `capsOk_cons_rec_nonproj` and `RecRules` via `recRules_cons_rec`)
    * `stageUniformTables` (`envAfterRecs → envAfterTables`, via
      `declStep_preserves_of_tower_cons` and `ModelExt.step`)
-5. **Top-level Wave W9-2 entry points**:
+5. **Top-level entry points**:
    * `declUniformBlockJ` (parametric over any `J : JudgementsW md`),
    * `declUniformBlock_rulesJW` (at `rulesJW`),
    * `declUniformBlock_rulesJNDW` (at `rulesJNDW`, via `of_rulesJNDW`),
@@ -1593,8 +1593,8 @@ members (built via `uniformFormerAV`), constructors, and recursors (built via
 the block's own `CapsLawsAt` (via `Tower.uniform_{eta,unit}_of_lfpClause` or
 vacuously), recursor ι-rules, and optional projection-table laws.
 
-Wave W9-2 (`w9-k3b-installer` and `w9-k3c-ixvma`) instantiates this bundle once
-for the uniform installer and invokes `declUniformBlockJ` / `declUniformBlock_rulesJW`
+The uniform checked installer and modeled-route refinement instantiate this bundle
+once and invoke `declUniformBlockJ` / `declUniformBlock_rulesJW`
 / `declUniformBlock_rulesJNDW` / `blockModel_exists`. -/
 structure UniformBlockSemantics (V : Type w) [SetTheory V] (μ : CheckMode)
     (J : JudgementsW md) (env : Env md) (spec : UniformBlockSpec md) (env₂ : Env md)

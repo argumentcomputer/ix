@@ -286,7 +286,7 @@ theorem emptyLfp_clause {acval : Key md → (LevelParam → Nat) → AnnotTerm} 
 
 /-! ## `PUnit`: 0 params, 0 indices, 1 fieldless constructor, polymorphic sort `u` -/
 
-/-- `PUnit`'s datum (`D13 §5`): 0 params, 0 indices, 1 constructor `un` with 0 fields,
+/-- `PUnit`'s datum: 0 params, 0 indices, 1 constructor `un` with 0 fields,
 sort `lv`, leaf `unitSet`, constructor value `pt`. -/
 noncomputable def punitLfp (nm un : Key md) (lv : (LevelParam → Nat) → Nat) : LfpDatum V md :=
   lfp0 nm lv (fun _ => unitSet) (fun _ _ => pt) 1 (fun _ => un) (fun _ => [])

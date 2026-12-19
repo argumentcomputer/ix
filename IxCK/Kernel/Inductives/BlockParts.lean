@@ -8,9 +8,9 @@ public import IxCK.Kernel.Inductives.Positivity
 # The k-ary block: record and recogniser (`BlockParts`)
 
 Ported from `con-leche` `7efab4142:ConLeche/Kernel/Inductives/BlockParts.lean`,
-adapted to IxCK's `Mode`-indexed `Key md`, `LevelParam`, and Gate G1 / R31 item 3:
+adapted to IxCK's `Mode`-indexed `Key md`, `LevelParam`, and Gate G1 / syntactic parameter guards:
 * `RecShape md` preserves the stream's full `List (RecRule md)` (for Gate G1 & G6).
-* `blockCounts?` enforces R31 item 3 (`ind_defhead_param_bad`): even a def-headed
+* `blockCounts?` enforces syntactic leading parameters (`ind_defhead_param_bad`): even a def-headed
   former must expose `nP` syntactic leading `∀` binders (`cvT.type.stripPis nPd`).
 * Mode-polymorphic (`Key md`, zero `.str` name assumptions).
 -/
@@ -147,7 +147,7 @@ def recTargetOf (names : List (Key md)) (mI : Nat) (ty : Expr md) : Nat :=
   | _ => names.length
 
 /-- Read one member's `(nP, nIdx)`.
-Enforces **R31 item 3 (`ind_defhead_param_bad`)**: even when a former's index
+Enforces syntactic leading parameters (`ind_defhead_param_bad`): even when a former's index
 telescope is behind a definition, its first `nPd` parameter binders MUST be
 syntactic `∀` binders (`cvT.type.stripPis nPd = some _`). -/
 def blockCounts? (nPd k nC nR : Nat) (cvT : ConstantVal md) (r : Option (Nat × Nat)) :
@@ -213,7 +213,7 @@ def blockMemberCounts? (nPd k nC : Nat) (names : List (Key md))
 /-- Parse an `.indDecl` block into its `BlockShape md`.
 Returns `none` only if the block fails basic structural recognition (wrong
 constant kinds, empty formers/recursors, reserved names, mismatched `nP` or
-`lps`, or R31 item 3 def-headed former missing `nP` syntactic parameter binders). -/
+`lps`, or a def-headed former missing `nP` syntactic parameter binders). -/
 def blockShape? (nPd : Nat) (block : List (ConstantInfo md)) : Option (BlockShape md) :=
   match blockSplit block with
   | some (cvTs, cs, rs) =>

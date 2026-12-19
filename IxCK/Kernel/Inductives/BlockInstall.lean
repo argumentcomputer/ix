@@ -14,15 +14,15 @@ Lean `v4.34.1`'s order (`declare_inductive_types`, `check_constructors`,
 `declare_recursors`):
 
 1. **Stage 1 (formers):** check every member's type former (`checkBlockTele`,
-   with R31 item 3 syntactic parameter guard enforced in `BlockParts`), check
+   with the syntactic parameter guard enforced in `BlockParts`), check
    pairwise parameter-domain & universe agreement (`checkBlockAgree`), and cons
    all `k` formers with `blockCapsAt` at official's raw syntactic `is_rec`
-   (`blockRawRec`, R31 item 2).
+   (`blockRawRec`).
 2. **Stage 1b (constructors):** check every constructor of every member at the
    environment holding all `k` formers (`checkBlockCtors`), storing declared
    annotated constructors (NO `normCtorVal` mutation), checking field sorts
    against `resSort` when `!isProp`, verifying index arguments are pre-block &
-   member-free (D13 §1.3), and tracking `singleCtorSubsingleton` across every
+   member-free, and tracking `singleCtorSubsingleton` across every
    possibly-zero block (Gate G5: `Foo.big` / `Foo.atProp`).
 3. **Stage 1c (positivity):** run Gate G2 `nestUniform` on **raw pre-zeta**
    declared constructors FIRST (blocking `uh_let_erase_type`,
@@ -39,7 +39,7 @@ variable {m : Type → Type} [Monad m] [MonadExcept (CheckError md) m]
 
 /-! ## The capability record, per member -/
 
-/-- **The capability record of member `mi`** (R31 item 2: `is_non_rec_structure`
+/-- **The capability record of member `mi`** (`is_non_rec_structure`
 gated on official's raw syntactic `isRec = blockRawRec`, including `unitlike`).
 Populates `all`, `nparams`, and `ctors` so downstream nested blocks can read
 this member as a container without scanning `env.consts`. -/
@@ -66,7 +66,7 @@ def Expr.piDomsMentionAny (names : List (Key md)) : Expr md → Bool
   | .forallE ty b _ => ty.mentionsAnyConstMemo names || b.piDomsMentionAny names
   | _ => false
 
-/-- **Official's raw syntactic `is_rec`** (`inductive.cpp:308`, R31 item 2):
+/-- **Official's raw syntactic `is_rec`** (`inductive.cpp:308`):
 does some member of the block occur in some syntactic `∀`-binder domain
 (parameters included) of some declared constructor of some member? -/
 def blockRawRec (p : BlockParts md) : Bool :=
@@ -165,7 +165,7 @@ def checkBlockFieldSorts (ops : (CheckerOps md) m) (env : Env md) (isProp : Bool
 
 /-- Check one constructor of member `ms` at `env₁` (holding all `k` formers),
 storing the annotated declared constructor verbatim (no `normCtorVal`).
-Index arguments must resolve in pre-block `env₀` and be member-free (D13 §1.3).
+Index arguments must resolve in pre-block `env₀` and be member-free.
 Returns `(cvCa, fieldSorts, ctorSubsingleton)`. -/
 def checkBlockCtor (ops : (CheckerOps md) m) (env₀ env₁ : Env md) (p : BlockShape md)
     (ms : MemberShape md) (cvTa : ConstantVal md) (cvC : ConstantVal md) (nF : Nat) :

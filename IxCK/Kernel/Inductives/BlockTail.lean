@@ -11,8 +11,8 @@ public import IxCK.Kernel.Inductives.StreamRecs
 
 Entry points `checkBlock` (pure `Env`) and `checkBlockF` (indexed `FEnv`):
 1. Distinctness of member and constructor names + `Bool` constructor name guard.
-2. **Pass (`checkBlockPass`)**: formers at raw syntactic `is_rec` (`blockRawRec`,
-   R31 item 2), constructors storing declared annotated types + computing Gate G5
+2. **Pass (`checkBlockPass`)**: formers at raw syntactic `is_rec` (`blockRawRec`),
+   constructors storing declared annotated types + computing Gate G5
    `singleCtorSubsingleton`, class reading + Gate G3/G7 Lean auxiliary list
    matching (`checkBlockClasses`), positivity (`checkBlockPositivity`: Gate G2
    raw pre-zeta + annotated `nestUniform` + `nestRoot` + sorts), and outside

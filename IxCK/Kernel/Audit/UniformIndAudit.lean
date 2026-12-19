@@ -8,7 +8,7 @@ import IxCK.Kernel.Audit.Axioms
 import IxCK.Kernel.Audit.Imports
 
 /-!
-# Axiom and import audit for W9 K3 uniform inductive model base (`LfpTuple` + `Uniform.*`)
+# Axiom and import audit for the uniform inductive model base (`LfpTuple` + `Uniform.*`)
 
 Verifies:
 1. All 23 new additive modules (`IxCK.Kernel.SetTheory.Derive.LfpTuple` and all 22

@@ -9,7 +9,7 @@ public import IxCK.Kernel.Inductives.NestedAux
 # Generated recursor stage with Gate G3, G4, G5, G7 (`GenRec`)
 
 Ported from `con-leche` `7efab4142:ConLeche/Kernel/Inductives/GenRec.lean`
-with Gate G (`R30 §1`):
+with Gate G:
 * **Gate G3**: `checkBlockClasses` computes Lean's exact ordered auxiliary list
   `A_L` via `computeAuxClasses` and checks that the stream's motive classes equal
   `[members 0..k-1] ++ A_L` as an ordered list (declining on Gate G3 hazard 2).
