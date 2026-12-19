@@ -979,10 +979,13 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let some (fibAddr, _) := fibRoots[0]? | throw (IO.userError "fib: no recorded root")
   let envRoot := (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile (benchIxe "fib")))).root
   let other := toString (IxCC.Ixon.Address.replicate 7)
+  let fibExeBytes ← IO.FS.readBinFile fibExe
+  let fibExeHash := Ixon.Address.blake3Pure fibExeBytes
   let (code, msg) ← cliCapture t ["verify-exe", fibExe.toString]
   expectEq a code 0 s!"verify-exe: exit code ({msg})"
-  expect a (has msg s!"target {fibAddr}" && has msg s!"environment: root {envRoot}")
-    s!"verify-exe does not state the target and environment: {msg}"
+  expect a (has msg s!"target {fibAddr}" && has msg s!"environment: root {envRoot}" &&
+      has msg "object-hash" && has msg s!"elf-blake3 {fibExeHash}")
+    s!"verify-exe does not state the target, environment, and distinct digests: {msg}"
   let (code, msg) ← cliCapture t ["verify-exe", fibExe.toString, "--expect-target", toString fibAddr,
     "--expect-env", toString envRoot]
   expectEq a code 0 s!"verify-exe with the claim's own target and environment: exit code ({msg})"
@@ -1002,21 +1005,63 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let in3Path : FilePath := "fixtures/annotations/IN3P.ixe"
   let in3Ixe := in3Path.toString
   let in3Inp ← ingressFile in3Path []
+  -- `--isa avx512` is refused on Mode `0x03` (`--nat-cells --embed-cert`), never silently folded to `.modern`.
+  let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "--isa", "avx512",
+    "--exe", (w / "in3.avx512.exe").toString]
+  expectEq a code 2 s!"IN3 --nat-cells --isa avx512 --embed-cert: expected exit 2 ({msg})"
+  expect a (has msg "Mode 0x03" && has msg "--isa base" && has msg "--isa modern")
+    s!"IN3 --nat-cells --isa avx512 refusal message: {msg}"
+  -- Grounded direct-object (`-o`, no `--exe`) via `Compile/CellsDirect.lean`.
+  let in3DirectO := w / "in3.direct.o"
+  let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "-o", in3DirectO.toString]
+  expectEq a code 0 s!"IN3 --nat-cells -o (grounded direct object): exit code ({msg})"
+  expect a (has msg "certification: grounded" && has msg "direct object-level:" &&
+      has msg "not Tier1/Tier2" && (← in3DirectO.pathExists))
+    s!"IN3 --nat-cells -o grounded direct object output: {msg}"
   let m03Exe := w / "in3.m03.exe"
   let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "--exe", m03Exe.toString]
   expectEq a code 0 s!"IN3 --nat-cells Mode 0x03 compile: exit code ({msg})"
   expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing")
     s!"IN3 --nat-cells Mode 0x03 compile output: {msg}"
+  let m03Bytes ← IO.FS.readBinFile m03Exe
+  let m03ElfHash := Ixon.Address.blake3Pure m03Bytes
   let (code, msg) ← cliCapture t ["verify-exe", m03Exe.toString, "--nat-cells"]
   expectEq a code 0 s!"IN3 --nat-cells Mode 0x03 verify-exe: exit code ({msg})"
-  expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing")
+  expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing" &&
+      has msg "object-hash" && has msg s!"elf-blake3 {m03ElfHash}")
     s!"IN3 --nat-cells Mode 0x03 verify-exe output: {msg}"
   -- Auto-dispatch without `--nat-cells` also verifies Mode `0x03` executables seamlessly.
   let (code, msg) ← cliCapture t ["verify-exe", m03Exe.toString]
   expectEq a code 0 s!"IN3 auto-dispatch Mode 0x03 verify-exe: exit code ({msg})"
-  expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing")
+  expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing" &&
+      has msg "object-hash" && has msg s!"elf-blake3 {m03ElfHash}")
     s!"IN3 auto-dispatch Mode 0x03 verify-exe output: {msg}"
-  let m03Bytes ← IO.FS.readBinFile m03Exe
+  -- Canonical Mode `0x03` wire-layout golden check (field #3 = `isStdin` at byte index 11).
+  let m03GoldenP : Exe.Cert.CellsGroundedPayload := {
+    isOpt := true, isaV3 := false, isStdin := true,
+    stack := 65536, region := 200, rootNames := ["ab"],
+    claimBytes := ByteArray.mk #[0x11, 0x22], certBytes := ByteArray.mk #[0x33],
+    envBytes := ByteArray.mk #[0x44], eqBytes := ByteArray.empty,
+    shapeBytes := ByteArray.mk #[0x55]
+  }
+  let m03GoldenBytes : List UInt8 :=
+    [0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x03, 0x03,
+     0x01, 0x00, 0x01,
+     0x80, 0x80, 0x04, 0xC8, 0x01,
+     0x01, 0x02, 0x61, 0x62,
+     0x02, 0x11, 0x22, 0x01, 0x33, 0x01, 0x44, 0x00, 0x01, 0x55]
+  expect a (m03GoldenP.encode.data.toList == m03GoldenBytes)
+    "Mode 0x03 CellsGroundedPayload golden wire layout drifted"
+  expect a (match Exe.Cert.CellsGroundedPayload.decode ⟨m03GoldenBytes.toArray⟩ with
+      | .ok p => p == m03GoldenP | .error _ => false)
+    "Mode 0x03 CellsGroundedPayload golden decode failed"
+  let m03NoStdin := m03GoldenBytes.take 11 ++ m03GoldenBytes.drop 12
+  expect a (!(Exe.Cert.CellsGroundedPayload.decode ⟨m03NoStdin.toArray⟩).isOk)
+    "Mode 0x03 decoder accepted pre-isStdin payload layout"
+  expect a (!(Exe.Cert.CellsGroundedPayload.decode ⟨(m03GoldenBytes.set 11 0x02).toArray⟩).isOk)
+    "Mode 0x03 decoder accepted invalid isStdin byte 0x02"
+  expect a (!(Exe.Cert.CellsGroundedPayload.decode ⟨(m03GoldenBytes.set 8 0x04).toArray⟩).isOk)
+    "Mode 0x03 decoder accepted wrong mode byte 0x04"
   -- Mode disjointness: stdin Mode `0x03` verifier refuses a plain-argv Mode `0x03` executable.
   match Exe.Cert.verifyCellsExeBytesGroundedBytes m03Bytes with
   | .ok _ => expect a false "verifyCellsExeBytesGroundedBytes accepted plain-argv Mode 0x03 ELF"
@@ -1159,6 +1204,16 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
             "--nat-cells", "--replay-only", "--exe", ncBareExe.toString,
               "--no-embed-cert", "--emit-cert", ncCert.toString]
           expectEq a code 0 s!"IN3 --nat-cells --replay-only bare+cert compile: exit code ({msg})"
+          -- `check-cert --nat-cells` keeps exit 0 + replay-only line and prints a loud warning.
+          let (code, msg) ← cliCapture t ["check-cert", in3Ixe, "--nat-cells", "--cert", ncCert.toString]
+          expectEq a code 0 s!"IN3 --nat-cells check-cert: exit code ({msg})"
+          expect a (has msg "certification: replay-only" && has msg "warning: check-cert --nat-cells is replay-only" &&
+              has msg "checkSeedClosure" && has msg "checkCanonicalRelevance" &&
+              has msg "NatLib" && has msg "verify-exe")
+            s!"IN3 --nat-cells check-cert replay-only warning missing: {msg}"
+          -- Verify distinct `object-hash` and `elf-blake3` on Mode 0x03 (also check claim.elfHash != elfHash).
+          expect a (has msg s!"verify-exe" && m03ElfHash != claim.elfHash)
+            "Mode 0x03 object-hash and elf-blake3 unexpectedly matched"
           -- L8 fail-closed: default grounded `verify-exe --nat-cells` refuses non-Mode-0x03 exes.
           for args in [
               ["verify-exe", ncReplayExe.toString, "--nat-cells"],
@@ -1168,10 +1223,12 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
             expect a (has msg "Mode 0x03" && has msg "--replay-only")
               s!"L8 {args}: expected Mode 0x03 / --replay-only guidance: {msg}"
           -- L8 opt-in: `--replay-only --closure` accepts the trailed replay-only exe.
+          let ncReplayHash := Ixon.Address.blake3Pure (← IO.FS.readBinFile ncReplayExe)
           let (code, msg) ← cliCapture t ["verify-exe", ncReplayExe.toString, "--nat-cells",
             "--replay-only", "--closure", in3Ixe]
           expectEq a code 0 s!"L8 trailed --replay-only verify-exe: exit code ({msg})"
-          expect a (has msg "certification: replay-only")
+          expect a (has msg "certification: replay-only" && has msg "object-hash" &&
+              has msg s!"elf-blake3 {ncReplayHash}")
             s!"L8 trailed --replay-only verify-exe output: {msg}"
           -- `--cert` without `--replay-only` is refused early at option validation (exit 2).
           let (code, msg) ← cliCapture t ["verify-exe", ncBareExe.toString, "--nat-cells",

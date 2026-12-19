@@ -24,7 +24,7 @@ Hardened trust boundaries:
 Unified Mode `0x03` (`--nat-cells`, opt-in, Phase D2 prep): seeds each profile's exact reached
 `Nat` library definitions and canonical equation theorems (`IxCC.BigNat.NatEntry.{op,op_eqn}`)
 plus the four `IxCC.NatRep` representation equations into both closures, compiles with
-`ixcc compile --nat-cells --max-total-bytes 67108864 --max-records 65536 --stdin --rc on --opt --embed-cert`,
+`ixcc compile --nat-cells --max-total-bytes 67108864 --max-records 65536 --max-blobs 65536 --max-record-bytes 1048576 --stdin --rc on --opt --embed-cert`,
 and runs `ixcc check-cert --nat-cells --stdin` and `ixcc verify-exe`. Mode `0x03` Route D pins are
 not committed yet (Wave R3): until they are, `--nat-cells` builds and self-verifies the ELF
 through `ixcc` (`check-cert` + `verify-exe`) and exits `5` without applying Route D, and
@@ -204,6 +204,8 @@ private def natCellsSeedsOf (prims : List String) : List String :=
 (about 21 MiB measured). -/
 private def natCellsMaxTotalBytes : String := "67108864"
 private def natCellsMaxRecords : String := "65536"
+private def natCellsMaxBlobs : String := "65536"
+private def natCellsMaxRecordBytes : String := "1048576"
 
 private structure ProfileSpec where
   name : String
@@ -549,6 +551,12 @@ private def runSelfTest : IO Unit := do
     unless o.natCells && o.profile == "tiling2-compact" && o.mode == .build do
       throw <| IO.userError "VerifyEp1Elf --nat-cells option parse mismatch"
   | .error e => throw <| IO.userError s!"VerifyEp1Elf --nat-cells option parse failed: {e}"
+  -- Keep Mode `0x03` closure decode limits aligned with `IxCC/tools/VerifyRouteD.lean`'s
+  -- `binaryLimits` (`maxRecords := 65536`, `maxBlobs := 65536`, `maxTotalBytes := 64 MiB`,
+  -- `maxRecordBytes := 1 MiB`).
+  unless natCellsMaxTotalBytes == "67108864" && natCellsMaxRecords == "65536" &&
+      natCellsMaxBlobs == "65536" && natCellsMaxRecordBytes == "1048576" do
+    throw <| IO.userError "VerifyEp1Elf Mode 0x03 closure limits drifted from VerifyRouteD.binaryLimits"
 
 def run (args : List String) : IO UInt32 := do
   let opts ← match parseOpts args {} with
@@ -707,7 +715,8 @@ def run (args : List String) : IO UInt32 := do
       runChecked "lake" #["build", "ixcc"] (cwd := some ixccDir)
       let certPath := work / "ep1.cert"
       let cellsLimitArgs : Array String :=
-        #["--max-total-bytes", natCellsMaxTotalBytes, "--max-records", natCellsMaxRecords]
+        #["--max-total-bytes", natCellsMaxTotalBytes, "--max-records", natCellsMaxRecords,
+          "--max-blobs", natCellsMaxBlobs, "--max-record-bytes", natCellsMaxRecordBytes]
       let cellsArgs : Array String :=
         if opts.natCells then
           #["--nat-cells"] ++ cellsLimitArgs ++ #["--emit-cert", certPath.toString]

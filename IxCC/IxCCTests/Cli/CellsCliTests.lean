@@ -138,10 +138,27 @@ private def zeroAddr64 : String :=
     o.effectiveCertLevel == .replayOnly &&
     o.layout.stack == 65536 && o.layout.region == 1048576 && o.isa == some .avx512
 
+-- Grounded direct-object `--nat-cells -o` (wired to `Compile/CellsDirect.lean`).
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "-o", "foo.o"]
+  fun o => o.natCells && o.effectiveCertLevel == .grounded && o.out == some "foo.o" &&
+    o.exe.isNone && !o.embedCert
+
 -- Fail-closed refusals.
-#guard isErr (Cli.parse ["compile", "foo.ixe", "--nat-cells", "-o", "foo.o"])
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--grounded", "--exe", "foo", "--no-embed-cert"])
+#guard isErrSaying "Mode 0x03" (Cli.parse
+  ["compile", "foo.ixe", "--nat-cells", "--exe", "foo", "--isa", "avx512"])
+#guard isErrSaying "Mode 0x03" (Cli.parse
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--exe", "foo", "--embed-cert",
+    "--isa", "avx512"])
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--isa", "avx512", "-o", "foo.o"]
+  fun o => o.natCells && o.isa == some .avx512 && !o.embedCert
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--isa", "avx512",
+    "--exe", "foo", "--no-embed-cert"]
+  fun o => o.natCells && o.isa == some .avx512 && !o.embedCert
 #guard isErr (Cli.parse ["compile", "foo.ixe", "--nat-cells", "--shape-only", "-o", "foo.o"])
 #guard isErr (Cli.parse ["compile", "foo.ixe", "--nat-cells", "--shape-only", "--exe", "foo"])
 #guard isErr (Cli.parse
@@ -313,5 +330,79 @@ def checkCellsShapeDispatch : String :=
   match CellsGroundedPayload.decode p.encode with
   | .ok p' => p' == p && p'.isStdin
   | .error _ => false
+
+-- Frozen canonical Mode `0x03` wire layout (`CellsGroundedPayload`, `isStdin` at field #3,
+-- byte index 11): exact byte-level golden roundtrip and mutation rejections.
+private def m03GoldenP1 : CellsGroundedPayload := {
+  isOpt := true, isaV3 := false, isStdin := true,
+  stack := 65536, region := 200, rootNames := ["ab"],
+  claimBytes := ByteArray.mk #[0x11, 0x22],
+  certBytes := ByteArray.mk #[0x33],
+  envBytes := ByteArray.mk #[0x44],
+  eqBytes := ByteArray.empty,
+  shapeBytes := ByteArray.mk #[0x55]
+}
+
+private def m03GoldenBytes1 : List UInt8 :=
+  -- Header: "IXCERT\0\3" (8 bytes) ++ modeCellsGrounded (0x03)
+  [0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x03, 0x03] ++
+  -- Field #1 isOpt=true, field #2 isaV3=false, field #3 isStdin=true
+  [0x01, 0x00, 0x01] ++
+  -- Field #4 stack=65536 (LEB128), field #5 region=200 (LEB128)
+  [0x80, 0x80, 0x04, 0xC8, 0x01] ++
+  -- Field #6 rootNames=["ab"]
+  [0x01, 0x02, 0x61, 0x62] ++
+  -- Fields #7..#11 claimBytes, certBytes, envBytes, eqBytes, shapeBytes
+  [0x02, 0x11, 0x22, 0x01, 0x33, 0x01, 0x44, 0x00, 0x01, 0x55]
+
+private def m03GoldenP2 : CellsGroundedPayload := {
+  isOpt := false, isaV3 := true, isStdin := false,
+  stack := 0, region := 1, rootNames := [],
+  claimBytes := ByteArray.empty, certBytes := ByteArray.empty,
+  envBytes := ByteArray.empty, eqBytes := ByteArray.empty,
+  shapeBytes := ByteArray.empty
+}
+
+private def m03GoldenBytes2 : List UInt8 :=
+  [0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x03, 0x03,
+   0x00, 0x01, 0x00,
+   0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+private def bytesOfList (xs : List UInt8) : ByteArray := ⟨xs.toArray⟩
+
+private def setByteAt (xs : List UInt8) (i : Nat) (v : UInt8) : List UInt8 :=
+  xs.set i v
+
+private def dropByteAt (xs : List UInt8) (i : Nat) : List UInt8 :=
+  xs.take i ++ xs.drop (i + 1)
+
+#guard m03GoldenP1.encode.data.toList == m03GoldenBytes1
+#guard match CellsGroundedPayload.decode (bytesOfList m03GoldenBytes1) with
+  | .ok p => p == m03GoldenP1 && p.isOpt && !p.isaV3 && p.isStdin
+  | .error _ => false
+#guard m03GoldenP2.encode.data.toList == m03GoldenBytes2
+#guard match CellsGroundedPayload.decode (bytesOfList m03GoldenBytes2) with
+  | .ok p => p == m03GoldenP2 && !p.isOpt && p.isaV3 && !p.isStdin
+  | .error _ => false
+-- Wrong magic / mode bytes
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 0 0x48)))
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 7 0x02)))
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 8 0x01)))
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 8 0x02)))
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 8 0x04)))
+-- Non-boolean tags in fields #1..#3
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 9 0x02)))
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 10 0x02)))
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 11 0x02)))
+-- Legacy layout omitting field #3 (`isStdin` at byte index 11)
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (dropByteAt m03GoldenBytes1 11)))
+-- Non-shortest LEB128 for `stack` (65536 encoded with trailing 0x00)
+#guard isErr (CellsGroundedPayload.decode (bytesOfList
+  (m03GoldenBytes1.take 12 ++ [0x80, 0x80, 0x84, 0x00] ++ m03GoldenBytes1.drop 15)))
+-- Truncation and trailing byte
+#guard isErr (CellsGroundedPayload.decode (bytesOfList m03GoldenBytes1.dropLast))
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (m03GoldenBytes1 ++ [0x00])))
+-- Invalid UTF-8 byte in `rootNames`
+#guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 19 0xFF)))
 
 end IxCCTests.Cli.CellsCliTests
