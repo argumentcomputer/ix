@@ -1,6 +1,6 @@
-import IxCC.BigNat.Basic
+import IxCC.Nat.Basic
 
-/-! # Layer-1 Proofs for `IxCC.BigNat.Basic` (`IxCC.BigNat.Proof.Basic`)
+/-! # Layer-1 Proofs for `IxCC.Nat.Basic` (`IxCC.Nat.Proof.Basic`)
 
 Core algebraic properties of the little-endian `Array UInt64` representation:
 limb accessors, `toNatPrefix` / `toNat` bounds, limb updates, slice splitting,
@@ -10,7 +10,7 @@ and exact bit-level characterization `testBit_toNat`.
 All theorems depend strictly on Lean's standard axioms `[propext, Classical.choice, Quot.sound]`.
 -/
 
-namespace IxCC.BigNat
+namespace IxCC.NatLib
 
 /-! ### Limb Accessor Lemmas -/
 
@@ -718,4 +718,4 @@ theorem testBit_toNat (xs : Array UInt64) (bit : Nat) :
     rw [getLimb_ge (by omega)]
     simp
 
-end IxCC.BigNat
+end IxCC.NatLib

@@ -1,4 +1,4 @@
-import IxCCGrounding.BigNatBridge
+import IxCCGrounding.NatLibBridge
 import IxCC.Nat.Rep
 
 /-!

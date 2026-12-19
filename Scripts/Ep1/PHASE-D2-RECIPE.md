@@ -16,7 +16,7 @@ Before running this recipe, ensure all three upstream dependencies are merged on
 
 1. **Unified certificate Mode `0x03` (`sb/ixcc-unify`, landed on `origin/jcb/ixcc` as `42cba59b8f` / `jcb/ixcc-unify` `5bc1964f80`):**
    grounded `--nat-cells --stdin` ELF compilation and Route D verification
-   (`IxCC/tools/VerifyRouteD.lean` → `IxCCCorrect.Ep1Bridge.Shipped.verifyUnified`), **plus the EP1
+   (`IxCC/tools/VerifyRouteD.lean` → `IxCCCorrect.Ep1Bridge.CellsShipped.verify`), **plus the EP1
    follow-ups on `jcb/ixcc-ep1-cells`** (`7228a2d64b`..`783d70e1bc` and the `settleFlowsCells`
    fuel bump for `claim-tiling2-*`; see §1.1).
 2. **Wave R1 (Inner circuit keys):** final `ixvm-c` and `aggregation-c` verifying-key digests and
@@ -48,11 +48,11 @@ Live end-to-end dry-runs of both `tiling2-compact` (`verifyEp1Tiling2CompactPinn
    `shiftLeft`).
    - Seeding unreached `gcd`/`xor`/`shiftLeft` entries pollutes shared limb-helper shapes; therefore
      `Scripts/VerifyEp1Elf.lean --nat-cells` seeds ONLY the 13 reached primitives.
-   - Seeding ONLY `IxCC.BigNat.NatEntry.<op>_eqn` theorems causes `ix compile --equations` to omit
+   - Seeding ONLY `IxCC.NatEntry.<op>_eqn` theorems causes `ix compile --equations` to omit
      word equations (`UInt64.div`/`mod`) and `IxArrayEquations.{Array_set,Array_pop}` for library
      helpers, causing `ground.natlib: arrayB` refusals. `Scripts/VerifyEp1Elf.lean --nat-cells`
-     therefore imports `IxCC.BigNat.Proof.NatLibEqns` into the helper module and seeds **both**
-     `IxCC.BigNat.NatEntry.<op>` (definition) and `IxCC.BigNat.NatEntry.<op>_eqn` (theorem) for
+     therefore imports `IxCC.Nat.Proof.LibEqns` into the helper module and seeds **both**
+     `IxCC.NatEntry.<op>` (definition) and `IxCC.NatEntry.<op>_eqn` (theorem) for
      all 13 reached primitives plus the four `IxCC.NatRep.{toLimbs_zero,toLimbs_succ,ofLimbs_nil,
      ofLimbs_cons}_eqn` theorems (**30 distinct seeds**) into **both** closures (so Route D's
      sub-reading check holds).

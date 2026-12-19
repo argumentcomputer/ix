@@ -24,7 +24,10 @@ Before writing, `--embed-cert` re-verifies the bytes it is about to write with
 existing file.
 
 **The theorem.** `IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded`
-(`IxCCCorrect/VerifySoundShipped.lean`) covers standard-argument executables. The
+(`IxCCCorrect/CellsGroundedSound.lean`, `IxCCCorrect/CellsGroundedBytesSound.lean`) covers
+standard-argument and `--stdin` executables on the unified Mode `0x03` backend (the earlier
+Mode `0x01`/`0x02` `VerifySoundShipped.lean` / `CliCompile.lean` / `ShapedT.lean` modules were
+removed). The
 `--stdin` variant is `correctGroundedShipped_of_verifyExeBytesGroundedBytes` in the same file,
 concluding `Tier1Stdin`.
 
@@ -50,22 +53,10 @@ concluding `Tier1Stdin`.
   - no reachable state is one the processor model leaves unspecified (`¬ Unspecified`);
   - no byte outside the file's zero-filled segments changes (`Kept`).
 
-**The grounded level is trap-free.** `IxCC.Correct.GroundedShipped` (`IxCCCorrect/CliCompile.lean`),
-which every grounded `--embed-cert` executable meets (`Embedded.shipped_of_grounded`), also states
-`NeverTraps` (`IxCCCorrect/TrapFreeB.lean`) in every set theory: the trailer carries the core the
-artifact builds to, a certificate replays that artifact from the program ingested from the
-claim's environment, and the artifact's first root, the claim's target, never traps at any
-clock, on `Nat` literals of its arity (a plain executable) or on the `ByteArray` of any byte
-string (`--stdin`). On the scalar route the shape check gives it
-(`neverTraps_of_verifyExeBytesGrounded`). On the array and standard-input routes the grounding
-also runs the trap-free decisions on the kernel's acceptance of the closure with the in-range
-record `IxCC.Correct.arrayLtRecord` added (`neverTraps_of_verifyExeBytesGroundedAT`,
-`neverTraps_of_verifyExeBytesGroundedBytes`); a root they refuse is refused by name
-(`trapFree.lets`, `trapFree.arrayLt`, `trapFree.emptyRec`, `trapFree.emptyCases`, and
-`trapFree.blob` for a record the kernel does not accept), naming `--shape-only`. A program that
-can trap is shaped at most. There is no flag that turns the decisions off. Note that
-`GroundedShipped` / `Embedded.shipped_of_grounded` cover Modes `0x01` and `0x02`; Mode `0x03`
-(`--nat-cells`) has its own unconditional shipped-ELF theorems:
+**The grounded level is trap-free.** Mode `0x03` (`--nat-cells`, now the sole backend;
+the earlier Mode `0x01`/`0x02` `GroundedShipped` / `Embedded.shipped_of_grounded` /
+`--shape-only` routes have been removed) enforces unconditional trap-freedom via its
+shipped-ELF theorems:
 `IxCC.Correct.cellsGrounded_shipped_sound_unconditional` (`IxCCCorrect/CellsGroundedSound.lean`,
 plain argv, scalar or array shape) and
 `IxCC.Correct.correctCellsGroundedShippedStdin_unconditional`

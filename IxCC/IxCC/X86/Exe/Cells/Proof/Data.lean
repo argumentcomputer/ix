@@ -1,7 +1,7 @@
 import IxCC.X86.Exe.CellsCode
 import IxCC.X86.Exe.Plain.Proof.Decimal
 import IxCC.Rt.PlaceNat
-import IxCC.Rt.BigNat.Cell
+import IxCC.Rt.NatCells.Cell
 
 /-! # Facts of the cells shell's data and of the cells it places
 
@@ -166,8 +166,8 @@ theorem topNonzero_concat {init : List Word} {w : Word} : TopNonzero (init ++ [w
   unfold TopNonzero
   simp
 
-theorem topNonzero_wf {ls : List Word} (h : TopNonzero ls) : IxCC.BigNat.WF ls.toArray := by
-  unfold IxCC.BigNat.WF IxCC.BigNat.getLimb
+theorem topNonzero_wf {ls : List Word} (h : TopNonzero ls) : IxCC.NatLib.WF ls.toArray := by
+  unfold IxCC.NatLib.WF IxCC.NatLib.getLimb
   by_cases hn : ls = []
   · subst hn; left; rfl
   · obtain ⟨init, w, rfl⟩ := split_last hn
@@ -180,9 +180,9 @@ theorem topNonzero_wf {ls : List Word} (h : TopNonzero ls) : IxCC.BigNat.WF ls.t
 theorem natLimbs_eq_of_top {ls : List Word} (h : TopNonzero ls) :
     natLimbs (limbsToNatList ls) = ls := by
   unfold natLimbs
-  have he : IxCC.BigNat.ofNat (limbsToNatList ls) = ls.toArray := by
-    apply IxCC.BigNat.toNat_inj (IxCC.BigNat.wf_ofNat _) (topNonzero_wf h)
-    rw [IxCC.BigNat.toNat_ofNat, IxCC.Rt.BigNat.limbsToNatList_eq_toNat]
+  have he : IxCC.NatLib.ofNat (limbsToNatList ls) = ls.toArray := by
+    apply IxCC.NatLib.toNat_inj (IxCC.NatLib.wf_ofNat _) (topNonzero_wf h)
+    rw [IxCC.NatLib.toNat_ofNat, IxCC.Rt.NatCells.limbsToNatList_eq_toNat]
   rw [he, List.toList_toArray]
 
 private theorem pow_succ64 (n : Nat) : 2 ^ (64 * (n + 1)) = 2 ^ 64 * 2 ^ (64 * n) := by

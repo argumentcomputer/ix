@@ -225,12 +225,12 @@ def checkWord (cfg : Config) (p : Program) (f : CId) (w : Width) (op : WordOp) (
   unless ty.eqv expected do throw s!"word: the theorem does not state {op.leanName w}'s equation"
   checkAxiomClosure p thm
 
-/-! ## Hardware 64-bit limb primitive equations (`IxCC.BigNat.LimbOps`) -/
+/-! ## Hardware 64-bit limb primitive equations (`IxCC.Nat.LimbOps`) -/
 
 private def app3 (f a b c : Term) : Term := app (app2 f a b) c
 private def app4 (f a b c d : Term) : Term := app (app3 f a b c) d
 
-/-- The syntactic theorem statement checked for a `LimbOp` pin against `IxCC.BigNat.LimbOps`. -/
+/-- The syntactic theorem statement checked for a `LimbOp` pin against `IxCC.Nat.LimbOps`. -/
 def limbEqnType (p : Program) (pins : Pinned.LimbPins) (op : LimbOp) : Option Term := do
   let natC ← p.known.nat
   let eqC ← p.known.eq

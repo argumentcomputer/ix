@@ -1381,7 +1381,7 @@ def groundNatEntriesParts (src : Program) (ann : Src.Relevance.Ann)
     (E : List (Lam.Prim × CId × CId)) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (Sl : List CId) (env : KEnv) (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) :
     List (String × (Unit → Bool)) :=
-  [("check", fun _ => groundCheckBigNatCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux)),
+  [("check", fun _ => groundCheckNatLibCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux)),
    ("noCanon", fun _ => noCanonAB src env κ Sl),
    ("litDefs", fun _ => litDefsB env),
    ("instCheck", fun _ => instCheckB src env κ lpsOf (E.map (·.2.1)) Inst),
@@ -1397,7 +1397,7 @@ def groundNatEntriesParts (src : Program) (ann : Src.Relevance.Ann)
 def groundOkNatEntriesB (src : Program) (ann : Src.Relevance.Ann)
     (E : List (Lam.Prim × CId × CId)) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (Sl : List CId) (env : KEnv) (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
-  groundCheckBigNatCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux) &&
+  groundCheckNatLibCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux) &&
   noCanonAB src env κ Sl &&
   litDefsB env &&
   instCheckB src env κ lpsOf (E.map (·.2.1)) Inst &&
@@ -1413,7 +1413,7 @@ theorem groundOkNatEntriesB_sound {src : Program} {ann : Src.Relevance.Ann}
     {E : List (Lam.Prim × CId × CId)} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {Sl : List CId} {env : KEnv} {Inst : List (CId × Levels)} {aux : ArrayAuxKeys}
     (h : groundOkNatEntriesB src ann E κ lpsOf Sl env Inst aux = true) :
-    groundCheckBigNatCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux) = true ∧
+    groundCheckNatLibCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux) = true ∧
     noCanonAB src env κ Sl = true ∧ litDefsB env = true ∧
     instCheckB src env κ lpsOf (E.map (·.2.1)) Inst = true ∧
     headRegimeSBL src env κ lpsOf ann Sl = true ∧ arrOkCtorPB src ann Inst = true ∧
@@ -1556,13 +1556,13 @@ def corrLetMiss (κ : CId → KKey) (lps : List Nat) : Src.Term → Sig → KExp
     if corrLetSB κ lps σ t e then none else some s!"{srcTermTag t} ≠ {kExprTag e}"
 
 /-- The parts of the entries' `BigNat` core check that fail on `Sl`, by name: the failing parts of
-`checkPartsBigNatCoreL` (with the first constant `valueCorrLetB` refuses and the first mismatch
+`checkPartsNatLibCoreL` (with the first constant `valueCorrLetB` refuses and the first mismatch
 `corrLetMiss` finds in it), `letTypedCheckB`, `arrayB` (with its failing parts,
 `natEntryArrayMisses`), the `.limb` entries `noLimbPB` refuses (at most eight), and the first
 constant `punitSortB` refuses. Constants are shown by their Src index. -/
 def natEntryCoreMisses (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : Src.Relevance.Ann) (Sl : List CId) (aux : ArrayAuxKeys) : List String :=
-  let parts := ((checkPartsBigNatCoreL src env κ lpsOf ann Sl).filter (!·.2)).map fun x =>
+  let parts := ((checkPartsNatLibCoreL src env κ lpsOf ann Sl).filter (!·.2)).map fun x =>
     if x.1 = "valueCorrLet" then
       match Sl.find? fun c => !valueCorrLetB src env κ lpsOf c with
       | some c =>

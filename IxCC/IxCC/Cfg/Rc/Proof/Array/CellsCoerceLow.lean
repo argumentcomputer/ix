@@ -29,14 +29,14 @@ open IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW (SlotValW deliverRaw_run mono_delive
 /-! ## The low limb of a canonical cell -/
 
 /-- The natural of a limb array with at least one limb, modulo `2^64`, is its first limb. -/
-theorem bigNat_toNat_mod_low (xs : Array UInt64) (h : 0 < xs.size) :
-    BigNat.toNat xs % 2 ^ 64 = (xs[0]'h).toNat := by
-  have hsplit := BigNat.toNatPrefix_add xs 1 (xs.size - 1)
+theorem natCell_toNat_mod_low (xs : Array UInt64) (h : 0 < xs.size) :
+    NatLib.toNat xs % 2 ^ 64 = (xs[0]'h).toNat := by
+  have hsplit := NatLib.toNatPrefix_add xs 1 (xs.size - 1)
   rw [show 1 + (xs.size - 1) = xs.size by omega] at hsplit
-  unfold BigNat.toNat
+  unfold NatLib.toNat
   rw [hsplit]
-  have h1 : BigNat.toNatPrefix xs 1 = (xs[0]'h).toNat := by
-    simp [BigNat.toNatPrefix, BigNat.getLimb, h]
+  have h1 : NatLib.toNatPrefix xs 1 = (xs[0]'h).toNat := by
+    simp [NatLib.toNatPrefix, NatLib.getLimb, h]
   rw [h1, Nat.pow_one, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt (UInt64.toNat_lt _)]
 
 /-- The word of a natural's cell's first limb is the natural modulo `2^64`. -/
@@ -49,7 +49,7 @@ theorem NatCellView.low {mem : Memory} {w : Word} {limbs : List Word} {n : Nat}
     | exact UInt64.toNat_ofNat'
     | exact UInt64.toNat_ofNat
     | simp
-  rw [hof, ← h.val, bigNat_toNat_mod_low _ (by simpa using hpos)]
+  rw [hof, ← h.val, natCell_toNat_mod_low _ (by simpa using hpos)]
   simp
 
 /-! ## `untagLow` -/
@@ -139,7 +139,7 @@ theorem untagLow_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     intro y hy; cases hy; show st.fresh < st.fresh + 3; exact Nat.lt_add_of_pos_right (by decide)
   rcases hrep with ⟨hlt, rfl⟩ | ⟨hge, limbs, hv⟩
   · have hnat : natWord n = some (UInt64.ofNat (2 * n + 1)) := natWord_of_lt hlt
-    have hodd : UInt64.ofNat (2 * n + 1) &&& 1 = 1 := IxCC.Rt.BigNat.natWord_low_bit hnat
+    have hodd : UInt64.ofNat (2 * n + 1) &&& 1 = 1 := IxCC.Rt.NatCells.natWord_low_bit hnat
     have h1 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
       (e := ⟨off + st.next, []⟩) (vals := []) hF hlb hpos hterm.symm ht rfl
       (by rw [holds_tz_odd hodd] <;> rfl) rfl hib (by simp [hibp, Lir.bindParams])
@@ -473,7 +473,7 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
       valueWord addresses'' v = some uw ∧
       NatRep mem'' u.toNat uw ∧
       ((u.toNat < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * u.toNat + 1)) ∨
-        ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs u.toNat)) ∨
+        ∃ cls cap limbs, NatCells.NatLeafCell mem'' uw 1 cls cap limbs u.toNat)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c)
       (.resource .heap) := by

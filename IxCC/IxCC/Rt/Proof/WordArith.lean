@@ -398,7 +398,7 @@ theorem rawClz64_nz {p : Nat} {a : Word} (ha : a.toNat = p) (hnz : a ≠ 0) :
     ((63 : Word) - UInt64.ofNat a.toNat.log2).toNat = (WordOp.eval .w64 .clz64 p 0).val := by
   have hp0 : p ≠ 0 := fun h => hnz (UInt64.toNat_inj.mp (by rw [ha, h]; rfl))
   have hbeq : (p == 0) = false := beq_false_of_ne hp0
-  have hlog : a.toNat.log2 < 64 := IxCC.BigNat.log2_uint64_lt_64 a
+  have hlog : a.toNat.log2 < 64 := IxCC.NatLib.log2_uint64_lt_64 a
   rw [ha] at hlog
   have hof : (UInt64.ofNat a.toNat.log2).toNat = p.log2 := by
     rw [ha]; exact toNat_ofNat_lt (by omega)
@@ -442,7 +442,7 @@ theorem rawDivWideQ_toNat {hi lo d : Nat} {whi wlo wd : Word}
     (UInt64.ofNat ((whi.toNat * 2 ^ 64 + wlo.toNat) / wd.toNat)).toNat =
       ((hi * Width.size .w64 + lo) / d) := by
   have hlt' : whi < wd := UInt64.lt_iff_toNat_lt.mpr (by omega)
-  have hq := IxCC.BigNat.divWide64_div_lt whi wlo wd hlt'
+  have hq := IxCC.NatLib.divWide64_div_lt whi wlo wd hlt'
   rw [toNat_ofNat_lt hq, hhi, hlo, hd]; rfl
 
 theorem rawDivWideR_toNat {hi lo d : Nat} {whi wlo wd : Word}

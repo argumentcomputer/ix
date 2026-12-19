@@ -1,10 +1,10 @@
 import IxCC.Ground.ArrayCheck
 import IxCCGrounding.LimbWord
 import IxCCGrounding.StrLit
-import IxCC.BigNat.Basic
+import IxCC.Nat.Basic
 
 /-!
-# `ArraySpec` & `BigNat` Layer-3 Adequacy Bridge (`IxCCGrounding.BigNatBridge`)
+# `ArraySpec` & `BigNat` Layer-3 Adequacy Bridge (`IxCCGrounding.NatLibBridge`)
 
 This module proves the Layer-3 adequacy bridge over `Ix.Kernel.Model` linking:
 1. **`FalseBasis`, `bool_true_ne_false`, and `litSet_inj`**:
@@ -21,7 +21,7 @@ This module proves the Layer-3 adequacy bridge over `Ix.Kernel.Model` linking:
    equality in `M` via `array_eta` and `toList_arraySet`.
 4. **`BigNat` Limb-Array Denotation, `toNat` Adequacy, and Layer-1 × Layer-3 Composition**:
    proving `towV_mem_of_ofNat` and `toNat_towV_of_eqn`, defining `limbArraySet M tk ak φ xs`,
-   proving `app (M.cval bn.toNat φ) (limbArraySet M tk ak φ xs) = litSet M φ (IxCC.BigNat.toNat xs)`
+   proving `app (M.cval bn.toNat φ) (limbArraySet M tk ak φ xs) = litSet M φ (IxCC.NatLib.toNat xs)`
    from stored `toNatPrefix` / `getLimb` / `toNat` equations, and composing any stored Layer-1
    correctness theorem (`toNat (op a b) = natOp (toNat a) (toNat b)`) with `litSet_inj` and
    `bool_true_ne_false` to conclude exact meta-level `Nat` / `Bool` equality directly over
@@ -30,30 +30,30 @@ This module proves the Layer-3 adequacy bridge over `Ix.Kernel.Model` linking:
 ## Exact Minimal Remaining Layer-3 Specification Boundary (`docs/bignum-design.md:162-167`)
 
 Everything that belongs purely to `Ix.Kernel.Model` is proved without axioms across `LimbWord`,
-`PcProp`, `StrLit`, and `BigNatBridge`:
-- All 5 `IxCC.BigNat.LimbOps` word equations (`clz64`, `mulWide64`, `divWide64`, `addCarry64`,
+`PcProp`, `StrLit`, and `NatLibBridge`:
+- All 5 `IxCC.Nat.LimbOps` word equations (`clz64`, `mulWide64`, `divWide64`, `addCarry64`,
   `subBorrow64`) and `Prod` projections (`LimbWord.lean`);
 - `PUnit.casesOn` at both ordinary and `Prop` instances (`PcProp.lean`);
 - `Lit.str` denotation and the literal-admitting correspondence check (`StrLit.lean`);
 - `Array` structure η/extensionality (`M.proj_law`), `ArraySpec` model adequacy, `litSet_inj`,
-  `toNat` adequacy, and Layer-1 × Layer-3 composition (`BigNatBridge.lean`).
+  `toNat` adequacy, and Layer-1 × Layer-3 composition (`NatLibBridge.lean`).
 
 What remains for Wave 3b / Wave 4 (outside `IxCCGrounding/**`, after `arrays-wire` merges
-`Resolve.array` into `IxCC/Src/` and the `Nat` entries `IxCC.BigNat.NatEntry` are frozen in
+`Resolve.array` into `IxCC/Src/` and the `Nat` entries `IxCC.NatEntry` are frozen in
 `Ixon`) is strictly:
 1. Wiring `Resolve.array` head firing in `SrcEval` (`ArrayFires` in `Hyps.lean` / `Fundamental.lean`,
-   mirroring `WordFires` / `WordFire.lean`) to call `BigNatBridge`'s already-proved `ArraySpec`
+   mirroring `WordFires` / `WordFire.lean`) to call `NatLibBridge`'s already-proved `ArraySpec`
    acceleration theorems (`arrayEmpty_accel`, `arraySize_accel`, `arrayPush_accel`,
    `arrayPop_accel`, `arraySetIfInBounds_accel`, `arrayGetD_accel`, `arraySet_of_toList_eqn`).
-2. Wiring `IxCC.BigNat.LimbOps` 3-arg / `Prod`-returning limb entries into `WordFire` using
+2. Wiring `IxCC.Nat.LimbOps` 3-arg / `Prod`-returning limb entries into `WordFire` using
    `LimbWord`'s already-proved adequacy theorems (`clz64_accel`, `mulWide64_accel`,
    `divWide64_accel`, `addCarry64_accel`, `subBorrow64_accel`).
-3. Freezing `IxCC.BigNat.NatEntry` in `Ixon` together with its Layer-1 theorem proofs and
-   `ArraySpec` / `LimbOps` equation seeds, and running `groundCheckBigNatL` + `BigNatBridge`'s
+3. Freezing `IxCC.NatEntry` in `Ixon` together with its Layer-1 theorem proofs and
+   `ArraySpec` / `LimbOps` equation seeds, and running `groundCheckNatLibL` + `NatLibBridge`'s
    decidable basis/equation checks on the frozen closure.
 
 Until (1)–(3) are wired on the frozen `BigNat` closure, the minimal remaining Layer-3 entry in
-`trusted-externs.json` is ONLY the `SrcEval`-to-`Model` relation (`RelV` on `IxCC.BigNat` entry
+`trusted-externs.json` is ONLY the `SrcEval`-to-`Model` relation (`RelV` on `IxCC.NatLib` entry
 calls when `Resolve.array` fires), with zero arithmetic, array-extensionality, limb-op, or `toNat`
 axioms trusted.
 -/
@@ -1177,7 +1177,7 @@ theorem limbElems_mem (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env) 
     ∀ x ∈ xs.toList.map (fun u => towV M tk 64 size64 φ u.toNat), x ∈ˢ M.cval tk.ty φ := by
   intro x hx
   obtain ⟨u, _, rfl⟩ := List.mem_map.mp hx
-  exact towV_mem_of_ofNat M hacc hN hE hBr hU φ (IxCC.BigNat.uint64_toNat_lt u)
+  exact towV_mem_of_ofNat M hacc hN hE hBr hU φ (IxCC.NatLib.uint64_toNat_lt u)
 
 /-- `limbArraySet M tk ak φ xs` lies in `Array.{0} UInt64`. -/
 theorem limbArraySet_mem (M : Model V env) (hacc : NatAccel M) (hcv : CvalParams M)
@@ -1192,24 +1192,24 @@ theorem limbArraySet_mem (M : Model V env) (hacc : NatAccel M) (hcv : CvalParams
     simpa [Level.eval] using den_sort.mp hT ▸ hm
   exact arraySet_mem M hcv hL hA hT1 (limbElems_mem M hacc hN hE hBr hU φ xs)
 
-/-- Keys for the `IxCC.BigNat` specification functions (`UInt64.toNat`, `getLimb`, `toNatPrefix`,
+/-- Keys for the `IxCC.NatLib` specification functions (`UInt64.toNat`, `getLimb`, `toNatPrefix`,
 `toNat`, `WF`). -/
-structure BigNatSpecKeys where
+structure NatLibSpecKeys where
   uint64ToNat : KKey
   getLimb : KKey
   toNatPrefix : KKey
   toNat : KKey
   wf : KKey
 
-/-- Stored specification equations for `UInt64.toNat`, `IxCC.BigNat.getLimb`, `toNatPrefix`, and
+/-- Stored specification equations for `UInt64.toNat`, `IxCC.NatLib.getLimb`, `toNatPrefix`, and
 `toNat` in `M`. -/
-structure ToNatModel (M : Model V env) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+structure ToNatModel (M : Model V env) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (φ : LevelParam → Nat) : Prop where
   uint64ToNat_eq : ∀ n : Nat, n < size64 →
     app (M.cval bn.uint64ToNat φ) (towV M tk 64 size64 φ n) = litSet M φ n
   getLimb_eq : ∀ (xs : Array UInt64) (i : Nat),
     app (app (M.cval bn.getLimb φ) (limbArraySet M tk ak φ xs)) (litSet M φ i) =
-      towV M tk 64 size64 φ (IxCC.BigNat.getLimb xs i).toNat
+      towV M tk 64 size64 φ (IxCC.NatLib.getLimb xs i).toNat
   toNatPrefix_zero : ∀ xs : Array UInt64,
     app (app (M.cval bn.toNatPrefix φ) (limbArraySet M tk ak φ xs)) (litSet M φ 0) =
       litSet M φ 0
@@ -1225,10 +1225,10 @@ structure ToNatModel (M : Model V env) (tk : TowKeys) (ak : ArrayKeys) (bn : Big
     app (M.cval bn.toNat φ) (limbArraySet M tk ak φ xs) =
       app (app (M.cval bn.toNatPrefix φ) (limbArraySet M tk ak φ xs)) (litSet M φ xs.size)
 
-/-- **`IxCC.BigNat.toNatPrefix` adequacy over `Ix.Kernel.Model`**: by induction on `k`,
-`toNatPrefix (limbArraySet xs) (litSet k) = litSet (IxCC.BigNat.toNatPrefix xs k)`. -/
+/-- **`IxCC.NatLib.toNatPrefix` adequacy over `Ix.Kernel.Model`**: by induction on `k`,
+`toNatPrefix (limbArraySet xs) (litSet k) = litSet (IxCC.NatLib.toNatPrefix xs k)`. -/
 theorem toNatPrefix_limbArraySet (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
-    {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
+    {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
     {ciAdd ciMul ciPow : ConstantInfo .anon}
     (hfAdd : env.find? natAddName = some ciAdd) (hlAdd : ciAdd.toConstantVal.levelParams = [])
     (hfMul : env.find? natMulName = some ciMul) (hlMul : ciMul.toConstantVal.levelParams = [])
@@ -1236,38 +1236,38 @@ theorem toNatPrefix_limbArraySet (M : Model V env) (hacc : NatAccel M) (hN : Nat
     (φ : LevelParam → Nat) (hTN : ToNatModel M tk ak bn φ) (xs : Array UInt64) :
     ∀ k : Nat,
       app (app (M.cval bn.toNatPrefix φ) (limbArraySet M tk ak φ xs)) (litSet M φ k) =
-        litSet M φ (IxCC.BigNat.toNatPrefix xs k)
+        litSet M φ (IxCC.NatLib.toNatPrefix xs k)
   | 0 => hTN.toNatPrefix_zero xs
   | k + 1 => by
     have hMul := natPrimBin_accel M hacc hN (op := .mul) rfl hfMul hlMul φ
-      (a := (IxCC.BigNat.getLimb xs k).toNat) (b := size64 ^ k) rfl
+      (a := (IxCC.NatLib.getLimb xs k).toNat) (b := size64 ^ k) rfl
     have hAdd := natPrimBin_accel M hacc hN (op := .add) rfl hfAdd hlAdd φ
-      (a := IxCC.BigNat.toNatPrefix xs k) (b := (IxCC.BigNat.getLimb xs k).toNat * size64 ^ k) rfl
+      (a := IxCC.NatLib.toNatPrefix xs k) (b := (IxCC.NatLib.getLimb xs k).toNat * size64 ^ k) rfl
     simp only [primKey] at hMul hAdd
     rw [hTN.toNatPrefix_succ xs k, toNatPrefix_limbArraySet M hacc hN hfAdd hlAdd hfMul hlMul
       hfPow hlPow φ hTN xs k, hTN.getLimb_eq xs k,
-      hTN.uint64ToNat_eq _ (IxCC.BigNat.uint64_toNat_lt (IxCC.BigNat.getLimb xs k)),
+      hTN.uint64ToNat_eq _ (IxCC.NatLib.uint64_toNat_lt (IxCC.NatLib.getLimb xs k)),
       natPow_accel M hacc hN hfPow hlPow φ size64 k, hMul, hAdd]
     rfl
 
-/-- **`IxCC.BigNat.toNat` adequacy over `Ix.Kernel.Model`**:
-`toNat (limbArraySet xs) = litSet (IxCC.BigNat.toNat xs)`. -/
+/-- **`IxCC.NatLib.toNat` adequacy over `Ix.Kernel.Model`**:
+`toNat (limbArraySet xs) = litSet (IxCC.NatLib.toNat xs)`. -/
 theorem toNat_limbArraySet (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
-    {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
+    {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
     {ciAdd ciMul ciPow : ConstantInfo .anon}
     (hfAdd : env.find? natAddName = some ciAdd) (hlAdd : ciAdd.toConstantVal.levelParams = [])
     (hfMul : env.find? natMulName = some ciMul) (hlMul : ciMul.toConstantVal.levelParams = [])
     (hfPow : env.find? natPowName = some ciPow) (hlPow : ciPow.toConstantVal.levelParams = [])
     (φ : LevelParam → Nat) (hTN : ToNatModel M tk ak bn φ) (xs : Array UInt64) :
     app (M.cval bn.toNat φ) (limbArraySet M tk ak φ xs) =
-      litSet M φ (IxCC.BigNat.toNat xs) := by
+      litSet M φ (IxCC.NatLib.toNat xs) := by
   rw [hTN.toNat_eq xs, toNatPrefix_limbArraySet M hacc hN hfAdd hlAdd hfMul hlMul hfPow hlPow φ
     hTN xs xs.size]
   rfl
 
 /-- A stored Layer-1 binary `BigNat` correctness theorem in `env`:
 `∀ (a b : Array.{0} UInt64), @Eq.{1} Nat (toNat (kOp a b)) (natOp (toNat a) (toNat b))`. -/
-def BigNatBinThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+def NatLibBinThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (kOp kNatOp kThm : KKey) : Prop :=
   ∃ (ci : ConstantInfo .anon) (mb1 mb2 : BinderMeta),
     env.find? kThm = some ci ∧ ci.toConstantVal.levelParams = [] ∧
@@ -1279,8 +1279,8 @@ def BigNatBinThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNat
             (.app (.app (.const kNatOp []) (.app (.const bn.toNat []) (.bvar 1)))
               (.app (.const bn.toNat []) (.bvar 0)))) mb2) mb1
 
-/-- Decidable check for `BigNatBinThmStored`. -/
-def bigNatBinThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+/-- Decidable check for `NatLibBinThmStored`. -/
+def natLibBinThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (kOp kNatOp kThm : KKey) : Bool :=
   match env.find? kThm with
   | some ci =>
@@ -1296,10 +1296,10 @@ def bigNatBinThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecK
     | _ => false
   | none => false
 
-theorem bigNatBinThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
-    {kOp kNatOp kThm : KKey} (h : bigNatBinThmB env tk ak bn kOp kNatOp kThm = true) :
-    BigNatBinThmStored env tk ak bn kOp kNatOp kThm := by
-  unfold bigNatBinThmB at h
+theorem natLibBinThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
+    {kOp kNatOp kThm : KKey} (h : natLibBinThmB env tk ak bn kOp kNatOp kThm = true) :
+    NatLibBinThmStored env tk ak bn kOp kNatOp kThm := by
+  unfold natLibBinThmB at h
   split at h
   · rename_i ci hf
     simp only [Bool.and_eq_true, List.isEmpty_iff] at h
@@ -1318,16 +1318,16 @@ theorem bigNatBinThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKe
 
 /-- Instantiate a stored Layer-1 binary `BigNat` theorem in any `Ix.Kernel.Model` (via
 `eq_of_inhabited_pt`: no separate membership premises on the two sides are needed). -/
-theorem bigNatBinThm_eval (M : Model V env) (hacc : NatAccel M) (hcv : CvalParams M)
+theorem natLibBinThm_eval (M : Model V env) (hacc : NatAccel M) (hcv : CvalParams M)
     (hN : NatBasis env) (hE : EqBasis env) (hL : ListBasis env) {tk : TowKeys} {ak : ArrayKeys}
-    {bn : BigNatSpecKeys} {kB kR kS kOp kNatOp kThm : KKey}
+    {bn : NatLibSpecKeys} {kB kR kS kOp kNatOp kThm : KKey}
     {ciToNat ciOp ciNatOp : ConstantInfo .anon}
     (hBr : BridgeStored env tk 64 size64 kB kR kS) (hU : UInt64Basis env tk)
     (hA : ArrayBasis env ak)
     (hfTN : env.find? bn.toNat = some ciToNat) (hlTN : ciToNat.toConstantVal.levelParams = [])
     (hfOp : env.find? kOp = some ciOp) (hlOp : ciOp.toConstantVal.levelParams = [])
     (hfNO : env.find? kNatOp = some ciNatOp) (hlNO : ciNatOp.toConstantVal.levelParams = [])
-    (hThm : BigNatBinThmStored env tk ak bn kOp kNatOp kThm)
+    (hThm : NatLibBinThmStored env tk ak bn kOp kNatOp kThm)
     (φ : LevelParam → Nat) (xs ys : Array UInt64) :
     app (M.cval bn.toNat φ)
       (app (app (M.cval kOp φ) (limbArraySet M tk ak φ xs)) (limbArraySet M tk ak φ ys)) =
@@ -1368,10 +1368,10 @@ theorem bigNatBinThm_eval (M : Model V env) (hacc : NatAccel M) (hcv : CvalParam
 /-- **Layer-1 × Layer-3 composition for binary `BigNat` arithmetic operations** directly over
 `Ix.Kernel.Model`: if `kOp` applied to `limbArraySet xs` and `limbArraySet ys` equals
 `limbArraySet zs` in `M`, then the stored Layer-1 theorem + `toNat_limbArraySet` + `NatAccel` +
-`litSet_inj` imply the exact meta-level `Nat` equality `IxCC.BigNat.toNat zs = r`. -/
-theorem bigNat_binop_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+`litSet_inj` imply the exact meta-level `Nat` equality `IxCC.NatLib.toNat zs = r`. -/
+theorem natLib_binop_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hB : BoolBasis env) (hE : EqBasis env) (hL : ListBasis env)
-    (hBeq : NatBeqStored env) {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
+    (hBeq : NatBeqStored env) {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
     {kB kR kS kNe kOp kThm : KKey} {op : PrimOp}
     {ciAdd ciMul ciPow ciToNat ciOp ciNatOp : ConstantInfo .anon}
     (hNe : BoolTrueNeFalseStored env kNe) (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -1382,14 +1382,14 @@ theorem bigNat_binop_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : Na
     (hfTN : env.find? bn.toNat = some ciToNat) (hlTN : ciToNat.toConstantVal.levelParams = [])
     (hfOp : env.find? kOp = some ciOp) (hlOp : ciOp.toConstantVal.levelParams = [])
     (hfNO : env.find? (primKey op) = some ciNatOp) (hlNO : ciNatOp.toConstantVal.levelParams = [])
-    (hThm : BigNatBinThmStored env tk ak bn kOp (primKey op) kThm)
+    (hThm : NatLibBinThmStored env tk ak bn kOp (primKey op) kThm)
     (φ : LevelParam → Nat) (hTN : ToNatModel M tk ak bn φ)
     {xs ys zs : Array UInt64} {r : Nat}
-    (hev : op.eval2 (IxCC.BigNat.toNat xs) (IxCC.BigNat.toNat ys) = .nat r)
+    (hev : op.eval2 (IxCC.NatLib.toNat xs) (IxCC.NatLib.toNat ys) = .nat r)
     (hModelEq : app (app (M.cval kOp φ) (limbArraySet M tk ak φ xs)) (limbArraySet M tk ak φ ys) =
       limbArraySet M tk ak φ zs) :
-    IxCC.BigNat.toNat zs = r := by
-  have h1 := bigNatBinThm_eval M hacc M.cval_params hN hE hL hBr hU hA hfTN hlTN hfOp hlOp hfNO hlNO
+    IxCC.NatLib.toNat zs = r := by
+  have h1 := natLibBinThm_eval M hacc M.cval_params hN hE hL hBr hU hA hfTN hlTN hfOp hlOp hfNO hlNO
     hThm φ xs ys
   rw [hModelEq,
     toNat_limbArraySet M hacc hN hfAdd hlAdd hfMul hlMul hfPow hlPow φ hTN zs,
@@ -1400,7 +1400,7 @@ theorem bigNat_binop_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : Na
 
 /-- A stored `WF`-guarded Layer-1 binary `BigNat` correctness theorem in `env`:
 `∀ (a b : Array.{0} UInt64), WF a → WF b → @Eq.{1} Nat (toNat (kOp a b)) (natOp (toNat a) (toNat b))`. -/
-def BigNatBinWFThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+def NatLibBinWFThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (kOp kNatOp kThm : KKey) : Prop :=
   ∃ (ci : ConstantInfo .anon) (mb1 mb2 mb3 mb4 : BinderMeta),
     env.find? kThm = some ci ∧ ci.toConstantVal.levelParams = [] ∧
@@ -1414,8 +1414,8 @@ def BigNatBinWFThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigN
                 (.app (.app (.const kNatOp []) (.app (.const bn.toNat []) (.bvar 3)))
                   (.app (.const bn.toNat []) (.bvar 2)))) mb4) mb3) mb2) mb1
 
-/-- Decidable check for `BigNatBinWFThmStored`. -/
-def bigNatBinWFThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+/-- Decidable check for `NatLibBinWFThmStored`. -/
+def natLibBinWFThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (kOp kNatOp kThm : KKey) : Bool :=
   match env.find? kThm with
   | some ci =>
@@ -1434,10 +1434,10 @@ def bigNatBinWFThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpe
     | _ => false
   | none => false
 
-theorem bigNatBinWFThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
-    {kOp kNatOp kThm : KKey} (h : bigNatBinWFThmB env tk ak bn kOp kNatOp kThm = true) :
-    BigNatBinWFThmStored env tk ak bn kOp kNatOp kThm := by
-  unfold bigNatBinWFThmB at h
+theorem natLibBinWFThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
+    {kOp kNatOp kThm : KKey} (h : natLibBinWFThmB env tk ak bn kOp kNatOp kThm = true) :
+    NatLibBinWFThmStored env tk ak bn kOp kNatOp kThm := by
+  unfold natLibBinWFThmB at h
   split at h
   · rename_i ci hf
     simp only [Bool.and_eq_true, List.isEmpty_iff] at h
@@ -1461,9 +1461,9 @@ theorem bigNatBinWFThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpec
   · cases h
 
 /-- **`WF`-guarded Layer-1 × Layer-3 composition for binary `BigNat` operations.** -/
-theorem bigNat_binop_layer3_wf_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+theorem natLib_binop_layer3_wf_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hB : BoolBasis env) (hE : EqBasis env) (hL : ListBasis env)
-    (hBeq : NatBeqStored env) {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
+    (hBeq : NatBeqStored env) {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
     {kB kR kS kNe kOp kThm : KKey} {op : PrimOp}
     {ciAdd ciMul ciPow ciToNat ciOp ciNatOp ciWF : ConstantInfo .anon}
     (hNe : BoolTrueNeFalseStored env kNe) (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -1475,15 +1475,15 @@ theorem bigNat_binop_layer3_wf_sound (M : Model V env) (hacc : NatAccel M) (hN :
     (hfOp : env.find? kOp = some ciOp) (hlOp : ciOp.toConstantVal.levelParams = [])
     (hfNO : env.find? (primKey op) = some ciNatOp) (hlNO : ciNatOp.toConstantVal.levelParams = [])
     (hfWF : env.find? bn.wf = some ciWF) (hlWF : ciWF.toConstantVal.levelParams = [])
-    (hThm : BigNatBinWFThmStored env tk ak bn kOp (primKey op) kThm)
+    (hThm : NatLibBinWFThmStored env tk ak bn kOp (primKey op) kThm)
     (φ : LevelParam → Nat) (hTN : ToNatModel M tk ak bn φ)
     {xs ys zs : Array UInt64} {r : Nat} {px py : V}
     (hpx : px ∈ˢ app (M.cval bn.wf φ) (limbArraySet M tk ak φ xs))
     (hpy : py ∈ˢ app (M.cval bn.wf φ) (limbArraySet M tk ak φ ys))
-    (hev : op.eval2 (IxCC.BigNat.toNat xs) (IxCC.BigNat.toNat ys) = .nat r)
+    (hev : op.eval2 (IxCC.NatLib.toNat xs) (IxCC.NatLib.toNat ys) = .nat r)
     (hModelEq : app (app (M.cval kOp φ) (limbArraySet M tk ak φ xs)) (limbArraySet M tk ak φ ys) =
       limbArraySet M tk ak φ zs) :
-    IxCC.BigNat.toNat zs = r := by
+    IxCC.NatLib.toNat zs = r := by
   obtain ⟨cvA, caps, _, hfA, hlpA, _⟩ := hA.array
   obtain ⟨ciT, hfT, hlpT, _⟩ := hU.ty
   obtain ⟨ciThm, mb1, mb2, mb3, mb4, hfThm, _, htyThm⟩ := hThm
@@ -1528,7 +1528,7 @@ theorem bigNat_binop_layer3_wf_sound (M : Model V env) (hacc : NatAccel M) (hN :
 
 /-- A stored Layer-1 binary `BigNat` comparison theorem in `env`:
 `∀ (a b : Array.{0} UInt64), @Eq.{1} Bool (kCmp a b) (kNatCmp (toNat a) (toNat b))`. -/
-def BigNatCmpThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+def NatLibCmpThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (kCmp kNatCmp kThm : KKey) : Prop :=
   ∃ (ci : ConstantInfo .anon) (mb1 mb2 : BinderMeta),
     env.find? kThm = some ci ∧ ci.toConstantVal.levelParams = [] ∧
@@ -1540,8 +1540,8 @@ def BigNatCmpThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNat
             (.app (.app (.const kNatCmp []) (.app (.const bn.toNat []) (.bvar 1)))
               (.app (.const bn.toNat []) (.bvar 0)))) mb2) mb1
 
-/-- Decidable check for `BigNatCmpThmStored`. -/
-def bigNatCmpThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+/-- Decidable check for `NatLibCmpThmStored`. -/
+def natLibCmpThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (kCmp kNatCmp kThm : KKey) : Bool :=
   match env.find? kThm with
   | some ci =>
@@ -1557,10 +1557,10 @@ def bigNatCmpThmB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecK
     | _ => false
   | none => false
 
-theorem bigNatCmpThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
-    {kCmp kNatCmp kThm : KKey} (h : bigNatCmpThmB env tk ak bn kCmp kNatCmp kThm = true) :
-    BigNatCmpThmStored env tk ak bn kCmp kNatCmp kThm := by
-  unfold bigNatCmpThmB at h
+theorem natLibCmpThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
+    {kCmp kNatCmp kThm : KKey} (h : natLibCmpThmB env tk ak bn kCmp kNatCmp kThm = true) :
+    NatLibCmpThmStored env tk ak bn kCmp kNatCmp kThm := by
+  unfold natLibCmpThmB at h
   split at h
   · rename_i ci hf
     simp only [Bool.and_eq_true, List.isEmpty_iff] at h
@@ -1579,9 +1579,9 @@ theorem bigNatCmpThm_of_check {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKe
 
 /-- **Layer-1 × Layer-3 composition for binary `BigNat` comparisons** (`beq`, `ble`) directly over
 `Ix.Kernel.Model`: concludes the exact meta-level `Bool` equality `b = res`. -/
-theorem bigNat_cmp_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+theorem natLib_cmp_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hB : BoolBasis env) (hE : EqBasis env) (hL : ListBasis env)
-    {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
+    {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
     {kB kR kS kNe kCmp kThm : KKey} {op : PrimOp}
     {ciAdd ciMul ciPow ciToNat ciCmp ciNatCmp : ConstantInfo .anon}
     (hNe : BoolTrueNeFalseStored env kNe) (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -1592,10 +1592,10 @@ theorem bigNat_cmp_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatB
     (hfTN : env.find? bn.toNat = some ciToNat) (hlTN : ciToNat.toConstantVal.levelParams = [])
     (hfCmp : env.find? kCmp = some ciCmp) (hlCmp : ciCmp.toConstantVal.levelParams = [])
     (hfNC : env.find? (primKey op) = some ciNatCmp) (hlNC : ciNatCmp.toConstantVal.levelParams = [])
-    (hThm : BigNatCmpThmStored env tk ak bn kCmp (primKey op) kThm)
+    (hThm : NatLibCmpThmStored env tk ak bn kCmp (primKey op) kThm)
     (φ : LevelParam → Nat) (hTN : ToNatModel M tk ak bn φ)
     {xs ys : Array UInt64} {b res : Bool}
-    (hev : op.eval2 (IxCC.BigNat.toNat xs) (IxCC.BigNat.toNat ys) = .bool res)
+    (hev : op.eval2 (IxCC.NatLib.toNat xs) (IxCC.NatLib.toNat ys) = .bool res)
     (hModelEq : app (app (M.cval kCmp φ) (limbArraySet M tk ak φ xs)) (limbArraySet M tk ak φ ys) =
       boolSet M φ b) :
     b = res := by
@@ -1636,7 +1636,7 @@ theorem bigNat_cmp_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatB
 
 /-- A stored Layer-1 unary `BigNat` theorem in `env` (`pred`, `log2`, `sqr`):
 `∀ (a : Array.{0} UInt64), @Eq.{1} Nat (toNat (kOp a)) (kNatOp (toNat a))`. -/
-def BigNatUnThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatSpecKeys)
+def NatLibUnThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : NatLibSpecKeys)
     (kOp kNatOp kThm : KKey) : Prop :=
   ∃ (ci : ConstantInfo .anon) (mb1 : BinderMeta),
     env.find? kThm = some ci ∧ ci.toConstantVal.levelParams = [] ∧
@@ -1647,9 +1647,9 @@ def BigNatUnThmStored (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (bn : BigNatS
           (.app (.const kNatOp []) (.app (.const bn.toNat []) (.bvar 0)))) mb1
 
 /-- **Layer-1 × Layer-3 composition for unary `BigNat` operations** (`pred`, `log2`, `sqr`). -/
-theorem bigNat_unop_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+theorem natLib_unop_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hB : BoolBasis env) (hE : EqBasis env) (hL : ListBasis env)
-    (hBeq : NatBeqStored env) {tk : TowKeys} {ak : ArrayKeys} {bn : BigNatSpecKeys}
+    (hBeq : NatBeqStored env) {tk : TowKeys} {ak : ArrayKeys} {bn : NatLibSpecKeys}
     {kB kR kS kNe kOp kNatOp kThm : KKey}
     {ciAdd ciMul ciPow ciToNat ciOp ciNatOp : ConstantInfo .anon}
     (hNe : BoolTrueNeFalseStored env kNe) (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -1660,12 +1660,12 @@ theorem bigNat_unop_layer3_sound (M : Model V env) (hacc : NatAccel M) (hN : Nat
     (hfTN : env.find? bn.toNat = some ciToNat) (hlTN : ciToNat.toConstantVal.levelParams = [])
     (hfOp : env.find? kOp = some ciOp) (hlOp : ciOp.toConstantVal.levelParams = [])
     (hfNO : env.find? kNatOp = some ciNatOp) (hlNO : ciNatOp.toConstantVal.levelParams = [])
-    (hThm : BigNatUnThmStored env tk ak bn kOp kNatOp kThm)
+    (hThm : NatLibUnThmStored env tk ak bn kOp kNatOp kThm)
     (φ : LevelParam → Nat) (hTN : ToNatModel M tk ak bn φ)
     (f : Nat → Nat) (hfEval : ∀ n, app (M.cval kNatOp φ) (litSet M φ n) = litSet M φ (f n))
     {xs zs : Array UInt64}
     (hModelEq : app (M.cval kOp φ) (limbArraySet M tk ak φ xs) = limbArraySet M tk ak φ zs) :
-    IxCC.BigNat.toNat zs = f (IxCC.BigNat.toNat xs) := by
+    IxCC.NatLib.toNat zs = f (IxCC.NatLib.toNat xs) := by
   obtain ⟨cvA, caps, _, hfA, hlpA, _⟩ := hA.array
   obtain ⟨ciT, hfT, hlpT, _⟩ := hU.ty
   obtain ⟨ciThm, mb1, hfThm, _, htyThm⟩ := hThm

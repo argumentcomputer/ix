@@ -10,7 +10,7 @@ Checked when this module is built (it is part of the proof aggregate `IxCCTests.
   compiler, the Aiur backend, the IxVM refinement) can import it: every module in its import
   closure is `Init` or under it, or a module of `IxMP.Spec`.
 * **`IxMP.Word` imports nothing beyond `Init` and `IxMP.Spec`**: the word layer is ordinary Lean
-  over `UInt64`, with no dependency on the compiler (in particular not on `IxCC.BigNat.LimbOps`,
+  over `UInt64`, with no dependency on the compiler (in particular not on `IxCC.Nat.LimbOps`,
   whose primitives do not run on the certified route).
 
 The closure is read from the environment header, whose modules are listed after their imports. -/

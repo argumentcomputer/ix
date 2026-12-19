@@ -215,7 +215,7 @@ def rodataObjectAccepted : Bool :=
   | .error _ => false
   | .ok encoded =>
       let (t1, strOff) := ELFRodata.RodataTable.empty.addString "ixcc_str_hello" "hello, ixcc!"
-      let (t2, bigOff) := t1.addLimbArray "ixcc_bignat_2p64" [0, 1]
+      let (t2, bigOff) := t1.addLimbArray "ixcc_natcell_2p64" [0, 1]
       let (t3, ctorOff) := t2.addCtor "ixcc_ctor_pair" 0 [3, 5]
       let input : Input :=
         { encoded
@@ -228,7 +228,7 @@ def rodataObjectAccepted : Bool :=
       | .ok cert =>
           ELFRead.rodata? cert.bytes == some t3.bytes &&
           ELF.rodataSymbol? cert.bytes "ixcc_str_hello" == some (strOff, (ELFRodata.encodeStaticString "hello, ixcc!").size) &&
-          ELF.rodataSymbol? cert.bytes "ixcc_bignat_2p64" == some (bigOff, 40) &&
+          ELF.rodataSymbol? cert.bytes "ixcc_natcell_2p64" == some (bigOff, 40) &&
           ELF.rodataSymbol? cert.bytes "ixcc_ctor_pair" == some (ctorOff, 24) &&
           readNatural cert.bytes 60 2 == 9 &&
           readNatural cert.bytes 62 2 == 8

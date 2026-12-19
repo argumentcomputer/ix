@@ -14,7 +14,7 @@ is one step of such a loop, or a bound on one limb operation:
   `mul_div_base_lt`) and the 128-by-64 division identity (`div_wide_lt`, `div_wide_spec`).
 
 The steps are stated with the shapes of the limb primitives' specifications
-(`IxCC.BigNat.addCarry64_spec` and its siblings, re-exported by `IxMP.Word`) and of
+(`IxCC.NatLib.addCarry64_spec` and its siblings, re-exported by `IxMP.Word`) and of
 `natOfWindow_succ_high` (a loop from low to high limbs) or `natOfWindow_succ` (a loop from high to
 low limbs), so that a kernel proof instantiates them without rearranging.
 

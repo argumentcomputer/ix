@@ -159,7 +159,7 @@ touches no heap, from the signature's contract (`prim_step_pure`, `lamSig_pureSo
 
 /-! The big-`Nat` mode (`natCells`, lane N): the flagged top theorems, over the checker's mode and
 a heap of that mode (`Own.Heap nc`); today's theorems are them at `false`, by definitional
-unfolding; and the mode's own step, a scalar primitive under `PrimSig.bigNat` (`evalPrim`). -/
+unfolding; and the mode's own step, a scalar primitive under `PrimSig.natCell` (`evalPrim`). -/
 
 /-- info: 'IxCC.Own.Plain.checkOwned_refinesN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkOwned_refinesN

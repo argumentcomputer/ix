@@ -14,7 +14,7 @@ that it runs on the compiler's certified route as it stands, with full 64-bit li
 * every value that passes through a branch is a small number (a carry, a shift amount).
 
 These are the rules lane S measured (`notes/slice.md`, R1 to R4). The limb primitives of
-`IxCC.BigNat.LimbOps` are defined by these functions.
+`IxCC.Nat.LimbOps` are defined by these functions.
 
 | function | meaning (`IxMP.Spec.WordFn.sem`) | method |
 |---|---|---|
@@ -30,7 +30,7 @@ These are the rules lane S measured (`notes/slice.md`, R1 to R4). The limb primi
 
 Each has its theorem against `WordFn.sem` (`addCarryLo_sem`, …), and the pairs have the
 identities kernel proofs use (`addCarry_spec`, `subBorrow_spec`, `mulWide_spec`, `divWide_spec`).
-The equalities with `IxCC.BigNat.LimbOps` and with the compiler's limb-component operations are in
+The equalities with `IxCC.Nat.LimbOps` and with the compiler's limb-component operations are in
 `IxMP.Bridge.LimbOps`. Several functions are slow (division takes 64 steps); a pinned primitive
 (lane W) replaces the body with one instruction without changing any statement here.
 

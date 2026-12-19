@@ -831,7 +831,7 @@ def acceptPaths : Array AcceptPathEntry := #[
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
     theoremStatus := .pendingTracks
-      ["IxCC.Correct.Ep1Bridge.verify_sound",
+      ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1"]
       [.trackA_recursion, .trackC_offlineCerts, .trackD_ep1Binding]
@@ -843,7 +843,7 @@ def acceptPaths : Array AcceptPathEntry := #[
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
     theoremStatus := .pendingTracks
-      ["IxCC.Correct.Ep1Bridge.verify_sound",
+      ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1"]
       [.trackA_recursion, .trackC_offlineCerts, .trackD_ep1Binding, .trackE_circuits]

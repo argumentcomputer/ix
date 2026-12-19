@@ -1,6 +1,6 @@
-import IxCC.BigNat.Proof.NatEntry
+import IxCC.Nat.Proof.Entry
 
-/-! # The canonical entry equations of the `Nat` library (`IxCC.BigNat.Proof.NatLibEqns`)
+/-! # The canonical entry equations of the `Nat` library (`IxCC.Nat.Proof.LibEqns`)
 
 One theorem per slow `Nat` primitive (`Rt.NatCells.natPrims`), stating that the library entry
 is the primitive, in the exact form the stored-statement check compares term for term:
@@ -19,7 +19,7 @@ library, and the kernel re-checks them whenever such a closure is admitted.
 
 set_option autoImplicit false
 
-namespace IxCC.BigNat.NatEntry
+namespace IxCC.NatEntry
 
 theorem add_eqn : ∀ a b : Nat, @Eq Nat (add a b) (Nat.add a b) :=
   fun a b => add_eq a b
@@ -72,4 +72,4 @@ theorem blt_eqn : ∀ a b : Nat, @Eq Bool (blt a b) (Nat.ble (Nat.succ a) b) :=
   fun a b => (blt_eq a b).trans
     (Bool.eq_iff_iff.mpr (decide_eq_true_iff.trans (Nat.ble_eq).symm.to_iff))
 
-end IxCC.BigNat.NatEntry
+end IxCC.NatEntry

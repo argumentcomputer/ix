@@ -6,7 +6,7 @@ import IxCC.Rt.Readback.Array
 import IxCC.X86.ELFWriteK
 import IxCC.X86.ELFValidate
 import IxCC.X86.ELFCheckK
-import IxCC.BigNat.Basic
+import IxCC.Nat.Basic
 import IxMP.Nat.Add
 import IxMP.Nat.MulFast
 import IxMP.Nat.Div
@@ -41,7 +41,7 @@ Verifies the full `Src → Lam → Anf → Fir → Fir.Rep → Own → Cfg → R
    * **K4 `blake3`**: official vector `8193` → `ByteArray` cell matching
      `bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3b` (`expected.txt`),
      plus vectors `0`, `64`, `1024`, `1025`.
-   * **`Array UInt64` `BigNat` smoke test**: `IxCC.BigNat.{add, mul, divMod}` on unboxed
+   * **`Array UInt64` `BigNat` smoke test**: `IxCC.NatLib.{add, mul, divMod}` on unboxed
      `LimbArray` (`tag = 0x7F03`) with `≥ 2^63` 64-bit limbs and fused `LimbOps` pins.
    * **Aliasing / COW / op coverage**: shared `Array`/`ByteArray` COW, local alias,
      `idArr` escape, nested `Array (Array Nat)`, `pop`, `extract`, `uget`/`uset`,
@@ -675,7 +675,7 @@ private def testK4Blake3 (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat) :
         s!"K4 blake3({n}) == {expectedHex} (got {gotHex})"
   IO.println "PASS WireTests: K4 blake3 official vectors (0, 64, 1024, 1025, 8193) natively on Xeon"
 
-private def bigNatSmokeSource : String :=
+private def natLibSmokeSource : String :=
 "import IxMP.Nat.Add
 import IxMP.Nat.MulFast
 import IxMP.Nat.Div
@@ -691,21 +691,21 @@ def entry (mode : Nat) : Array UInt64 :=
   else (IxMP.Natural.mod (IxMP.Natural.add (IxMP.Natural.mul aLimbs bLimbs) cLimbs) bLimbs).limbs
 "
 
-private def testBigNatLimbArray (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat) : IO Unit := do
-  let leanFile := logs / "BigNatWireSmoke.lean"
-  IO.FS.writeFile leanFile bigNatSmokeSource
+private def testNatLibLimbArray (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat) : IO Unit := do
+  let leanFile := logs / "NatLibWireSmoke.lean"
+  IO.FS.writeFile leanFile natLibSmokeSource
   let cwd ← IO.currentDir
   let buildLean := (cwd / ".lake" / "build" / "lib" / "lean").toString
   let curLp := (← IO.getEnv "LEAN_PATH").getD ""
   let lp := if curLp.isEmpty then buildLean else s!"{buildLean}:{curLp}"
-  let (namedMap, inp) ← freezeToRecheckInput ixBin leanFile logs "bignat_smoke" "entry" #[("LEAN_PATH", some lp)]
-  -- Resolve IxCC.BigNat.LimbOps + Prod.mk pins from the named `.ixe` §5 table
+  let (namedMap, inp) ← freezeToRecheckInput ixBin leanFile logs "natlib_smoke" "entry" #[("LEAN_PATH", some lp)]
+  -- Resolve IxCC.Nat.LimbOps + Prod.mk pins from the named `.ixe` §5 table
   let limbNames : List (String × Src.LimbOp) := [
-    ("IxCC.BigNat.addCarry64", .addCarry64),
-    ("IxCC.BigNat.subBorrow64", .subBorrow64),
-    ("IxCC.BigNat.mulWide64", .mulWide64),
-    ("IxCC.BigNat.divWide64", .divWide64),
-    ("IxCC.BigNat.clz64", .clz64)
+    ("IxCC.NatLib.addCarry64", .addCarry64),
+    ("IxCC.NatLib.subBorrow64", .subBorrow64),
+    ("IxCC.NatLib.mulWide64", .mulWide64),
+    ("IxCC.NatLib.divWide64", .divWide64),
+    ("IxCC.NatLib.clz64", .clz64)
   ]
   let mut limbPins : List (Src.CId × Src.LimbOp) := []
   for (nm, op) in limbNames do
@@ -745,7 +745,7 @@ private def testBigNatLimbArray (ixBin : String) (logs : FilePath) (cnt : IO.Ref
         let got := ← Session.readWord s (p + 24 + 8 * idx)
         require cnt (got == limb)
           s!"BigNat mode {mode} limb[{idx}]: got {got}, expected {limb}"
-  IO.println "PASS WireTests: IxCC.BigNat.{add, mul, divMod} on unboxed Array UInt64 (tag=0x7F03) natively on Xeon"
+  IO.println "PASS WireTests: IxCC.NatLib.{add, mul, divMod} on unboxed Array UInt64 (tag=0x7F03) natively on Xeon"
 
 private def aliasingCowSource : String :=
 "@[noinline] def idArr (a : Array Nat) : Array Nat := a
@@ -1101,7 +1101,7 @@ def run (logs : FilePath) (cliIx : Option String := none) (requireIx : Bool := f
     testK3RbmapCheckpoint ixBin logs cnt
     testK4ArrayQsort ixBin logs cnt
     testK4Blake3 ixBin logs cnt
-    testBigNatLimbArray ixBin logs cnt
+    testNatLibLimbArray ixBin logs cnt
     testAliasingCow ixBin logs cnt
     testBoxedStrLiteral ixBin logs cnt
   | none =>

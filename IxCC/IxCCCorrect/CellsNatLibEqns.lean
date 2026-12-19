@@ -415,14 +415,14 @@ theorem groundNatEntries_src_sound_bool_con {V : Type u} [Ix.Kernel.SetTheory V]
   · subst hE; cases he
   obtain ⟨hchk, hnc, hld, hinst, hhr, harr, hEq, hBB, hNR, hBR, hent⟩ :=
     groundOkNatEntriesB_sound hok
-  have hchk' := groundCheckBigNatL_of_natEntry noLimbKeys hchk
+  have hchk' := groundCheckNatLibL_of_natEntry noLimbKeys hchk
   have hchkA := groundCheckArrL_of_natEntry hchk
   obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
   have hmem : e ∈ E.map (·.2.1) := List.mem_map.mpr ⟨_, he, rfl⟩
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
   obtain ⟨hfaith, hN, -, -⟩ :=
-    coreFacts_of_sansKS (sansKS_of_checkBigNatL hchk')
-      (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk')) (caseRecK_of_checkBigNatL hchk')
+    coreFacts_of_sansKS (sansKS_of_checkNatLibL hchk')
+      (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hchk')) (caseRecK_of_checkNatLibL hchk')
   have hAll := allPK_of_groundCheckArrL_ctor (M := M) hchkA hnc hld hinst hhr harr
   have hEB := eqBasis_of_check hEq
   have hB : BoolBasis k.acc.env := boolBasis_of_check (by rw [← boolBasisPB_eq]; exact hBB)

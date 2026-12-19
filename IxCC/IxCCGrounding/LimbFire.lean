@@ -1,4 +1,4 @@
-import IxCCGrounding.BigNatBridge
+import IxCCGrounding.NatLibBridge
 
 /-!
 # F6l's meaning from the checked 64-bit limb facts (`IxCCGrounding.LimbFire`)

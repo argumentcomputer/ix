@@ -11,7 +11,7 @@ remainder by nonzero compile-time constants:
 2. **Granlund–Montgomery magic multipliers** at `w64`:
    - **Case 1 (simple multiply-shift):** `q = mulHi(a, m) >>> s` whenever
      `2^(64 + s) ≤ d * m` and `(d * m - 2^(64 + s)) * (2^64 - 1) < 2^(64 + s)`.
-     Covers `d = 3, 5, 6, 9, 10, 11, 12, 100, 1000, ..., 10^19` (including `BigNat.toDecimal`).
+     Covers `d = 3, 5, 6, 9, 10, 11, 12, 100, 1000, ..., 10^19` (including `NatLib.toDecimal`).
    - **Case 2 (add-shift multiply-high):** `hi = mulHi(a, m')`,
      `q = (((a - hi) >>> 1) + hi) >>> (s - 1)` whenever
      `2^(64 + s) ≤ d * (2^64 + m')` and

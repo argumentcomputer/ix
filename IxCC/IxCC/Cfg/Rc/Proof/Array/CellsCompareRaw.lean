@@ -125,7 +125,7 @@ theorem untagW_w64_to_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
   · intro hn
     rcases hrep with ⟨hlt, rfl⟩ | ⟨hge, limbs, hv⟩
     · have hnat : natWord n = some (UInt64.ofNat (2 * n + 1)) := natWord_of_lt hlt
-      have hodd : UInt64.ofNat (2 * n + 1) &&& 1 = 1 := IxCC.Rt.BigNat.natWord_low_bit hnat
+      have hodd : UInt64.ofNat (2 * n + 1) &&& 1 = 1 := IxCC.Rt.NatCells.natWord_low_bit hnat
       have h1 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
         (e := ⟨off + st.next, []⟩) (vals := []) hF hlb hpos hterm.symm ht rfl
         (by rw [holds_tz_odd hodd] <;> rfl) rfl hib (by simp [hibp, Lir.bindParams])

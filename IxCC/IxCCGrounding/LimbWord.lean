@@ -5,14 +5,14 @@ import IxCCGrounding.WordCheck
 # Hardware 64-bit Limb Primitive Adequacy (`IxCCGrounding.LimbWord`, W2)
 
 Model-level adequacy over `Ix.Kernel.Model` for the five 64-bit hardware limb primitives of
-`IxCC.BigNat.LimbOps` whose equations landed in Checkpoint 2a (`IxCC.Src.Table.limbEqnType`,
+`IxCC.Nat.LimbOps` whose equations landed in Checkpoint 2a (`IxCC.Src.Table.limbEqnType`,
 `Ix.Compile.WordEquations.limbEquations`):
 
-1. `IxCC.BigNat.clz64 : UInt64 → UInt64`
-2. `IxCC.BigNat.mulWide64 : UInt64 → UInt64 → UInt64 × UInt64`
-3. `IxCC.BigNat.divWide64 : (hi lo d : UInt64) → hi < d → UInt64 × UInt64`
-4. `IxCC.BigNat.addCarry64 : UInt64 → UInt64 → Bool → UInt64 × Bool`
-5. `IxCC.BigNat.subBorrow64 : UInt64 → UInt64 → Bool → UInt64 × Bool`
+1. `IxCC.NatLib.clz64 : UInt64 → UInt64`
+2. `IxCC.NatLib.mulWide64 : UInt64 → UInt64 → UInt64 × UInt64`
+3. `IxCC.NatLib.divWide64 : (hi lo d : UInt64) → hi < d → UInt64 × UInt64`
+4. `IxCC.NatLib.addCarry64 : UInt64 → UInt64 → Bool → UInt64 × Bool`
+5. `IxCC.NatLib.subBorrow64 : UInt64 → UInt64 → Bool → UInt64 × Bool`
 
 Every equation is discharged directly over `M : Ix.Kernel.Model V env` with zero new model laws:
 * `M.mem` and `M.eq_equality` (`EqBasis`) instantiate each stored limb theorem at literal / `Bool` /
@@ -25,7 +25,7 @@ Every equation is discharged directly over `M : Ix.Kernel.Model V env` with zero
 * `ofNat_tow` (`IxCCGrounding.WordBridge`) converts every `UInt64.ofNat` input and output to its
   canonical `UInt64` word tower `towV M tk 64 (2 ^ 64) φ`;
 * `proj_prod_fst` / `proj_prod_snd` (`M.proj_law`) extract the two components of each pair result,
-  matching all 9 scalar `WordOp` limb components (`Lam.Erase.Limb`) and `IxCC.BigNat.LimbOps`.
+  matching all 9 scalar `WordOp` limb components (`Lam.Erase.Limb`) and `IxCC.Nat.LimbOps`.
 -/
 
 namespace IxCC.Grounding
@@ -53,7 +53,7 @@ def boolLitK : Bool → KExpr
 /-- The 64-bit word modulus `2 ^ 64`. -/
 abbrev size64 : Nat := Width.size .w64
 
-/-- Keys beyond `TowKeys` (`w64`) named by the five `IxCC.BigNat.LimbOps` equations. -/
+/-- Keys beyond `TowKeys` (`w64`) named by the five `IxCC.Nat.LimbOps` equations. -/
 structure LimbKeys where
   prodTy : KKey
   prodMk : KKey
@@ -145,9 +145,9 @@ structure ProdBasis (env : KEnv) (lk : LimbKeys) : Prop where
     e.ctor = lk.prodMk ∧ e.numParams = 2 ∧ e.numFields = 2 ∧
     ∀ ψ, Level.eval ψ e.structSort ≠ 0
 
-/-! ## Exact kernel statements of the five `IxCC.BigNat.LimbOps` equations -/
+/-! ## Exact kernel statements of the five `IxCC.Nat.LimbOps` equations -/
 
-/-- Exact kernel statement of each of the five `IxCC.BigNat.LimbOps` equations
+/-- Exact kernel statement of each of the five `IxCC.Nat.LimbOps` equations
 (matching `IxCC.Src.Table.limbEqnType` and `Ix.Compile.WordEquations.limbEquations`). -/
 def limbStmtK (tk : TowKeys) (lk : LimbKeys) (kc : KKey) (ms : List BinderMeta) : LimbOp → KExpr
   | .clz64 =>
@@ -484,7 +484,7 @@ theorem log2_accel_of_eqn (M : Model V env) (hacc : NatAccel M) (hN : NatBasis e
     · have hlog : Nat.log2 n = 0 := by rw [Nat.log2_def]; simp [h2]
       simp only [h2, decide_false, Bool.false_eq_true, ↓reduceIte, hlog]
 
-/-! ## The five `IxCC.BigNat.LimbOps` model acceleration theorems -/
+/-! ## The five `IxCC.Nat.LimbOps` model acceleration theorems -/
 
 /-- **1. `clz64` adequacy over `Ix.Kernel.Model`**: for every `x < 2 ^ 64`, `clz64` applied to
 `x`'s canonical `UInt64` tower equals the tower of `if x == 0 then 64 else 63 - Nat.log2 x`. -/
@@ -561,16 +561,16 @@ theorem clz64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env) (h
     split <;> (simp only [size64, Width.size, Width.bits]; omega)
   rw [Nat.mod_eq_of_lt hlt]
 
-/-- **`clz64` matches `IxCC.BigNat.clz64` directly in every `Ix.Kernel.Model`.** -/
-theorem clz64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+/-- **`clz64` matches `IxCC.NatLib.clz64` directly in every `Ix.Kernel.Model`.** -/
+theorem clz64_accel_natlib (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hB : BoolBasis env) (hE : EqBasis env) {tk : TowKeys} {lk : LimbKeys}
     {kB kR kS kCT kCF kLogThm kc kThm : KKey}
     (hBr : BridgeStored env tk 64 size64 kB kR kS)
     (hC : CondNatStored env lk.cond kCT kCF) (hLog : Log2Stored env lk kLogThm)
     (hst : LimbStmt env tk lk kc kThm .clz64) (φ : LevelParam → Nat) (x : UInt64) :
     app (M.cval kc φ) (towV M tk 64 size64 φ x.toNat) =
-      towV M tk 64 size64 φ (IxCC.BigNat.clz64 x).toNat := by
-  rw [clz64_accel M hacc hN hB hE hBr hC hLog hst φ (IxCC.BigNat.uint64_toNat_lt x)]
+      towV M tk 64 size64 φ (IxCC.NatLib.clz64 x).toNat := by
+  rw [clz64_accel M hacc hN hB hE hBr hC hLog hst φ (IxCC.NatLib.uint64_toNat_lt x)]
   have hc := LimbOp.clz64_conservative x
   simpa [WordOp.eval, WordResult.val] using congrArg (towV M tk 64 size64 φ) hc
 
@@ -665,18 +665,18 @@ theorem mulWide64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env
     omega
   rw [Nat.mod_eq_of_lt hloLt, Nat.mod_eq_of_lt hhiLt]
 
-/-- **`mulWide64` matches `IxCC.BigNat.mulWide64` directly in every `Ix.Kernel.Model`.** -/
-theorem mulWide64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+/-- **`mulWide64` matches `IxCC.NatLib.mulWide64` directly in every `Ix.Kernel.Model`.** -/
+theorem mulWide64_accel_natlib (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hE : EqBasis env) {tk : TowKeys} {lk : LimbKeys} {kB kR kS kc kThm : KKey}
     {cvP : ConstantVal .anon} (hBr : BridgeStored env tk 64 size64 kB kR kS)
     (hfP : env.find? lk.prodMk = some (.ctorInfo cvP 2 2)) (hlP : cvP.levelParams.length = 2)
     (hst : LimbStmt env tk lk kc kThm .mulWide64) (φ : LevelParam → Nat) (a b : UInt64) :
     app (app (M.cval kc φ) (towV M tk 64 size64 φ a.toNat)) (towV M tk 64 size64 φ b.toNat) =
       prodV M lk.prodMk cvP.levelParams φ (M.cval tk.ty φ) (M.cval tk.ty φ)
-        (towV M tk 64 size64 φ (IxCC.BigNat.mulWide64 a b).1.toNat)
-        (towV M tk 64 size64 φ (IxCC.BigNat.mulWide64 a b).2.toNat) := by
+        (towV M tk 64 size64 φ (IxCC.NatLib.mulWide64 a b).1.toNat)
+        (towV M tk 64 size64 φ (IxCC.NatLib.mulWide64 a b).2.toNat) := by
   rw [mulWide64_accel M hacc hN hE hBr hfP hlP hst φ
-    (IxCC.BigNat.uint64_toNat_lt a) (IxCC.BigNat.uint64_toNat_lt b)]
+    (IxCC.NatLib.uint64_toNat_lt a) (IxCC.NatLib.uint64_toNat_lt b)]
   have h1 := LimbOp.mulWide64_lo_conservative a b
   have h2 := LimbOp.mulWide64_hi_conservative a b
   simp only [WordOp.eval, WordResult.val] at h1 h2
@@ -810,8 +810,8 @@ theorem divWide64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env
   have hrLt : (hi * size64 + lo) % d < size64 := Nat.lt_trans (Nat.mod_lt _ hdPos) hd
   rw [Nat.mod_eq_of_lt hqLt, Nat.mod_eq_of_lt hrLt]
 
-/-- **`divWide64` matches `IxCC.BigNat.divWide64` directly in every `Ix.Kernel.Model`.** -/
-theorem divWide64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+/-- **`divWide64` matches `IxCC.NatLib.divWide64` directly in every `Ix.Kernel.Model`.** -/
+theorem divWide64_accel_natlib (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hE : EqBasis env) {tk : TowKeys} {lk : LimbKeys} {kB kR kS kc kThm : KKey}
     {cvP : ConstantVal .anon} (hBr : BridgeStored env tk 64 size64 kB kR kS)
     (hfP : env.find? lk.prodMk = some (.ctorInfo cvP 2 2)) (hlP : cvP.levelParams.length = 2)
@@ -820,12 +820,12 @@ theorem divWide64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatBa
     [towV M tk 64 size64 φ hi.toNat, towV M tk 64 size64 φ lo.toNat,
      towV M tk 64 size64 φ d.toNat, pt].foldl app (M.cval kc φ) =
       prodV M lk.prodMk cvP.levelParams φ (M.cval tk.ty φ) (M.cval tk.ty φ)
-        (towV M tk 64 size64 φ (IxCC.BigNat.divWide64 hi lo d h).1.toNat)
-        (towV M tk 64 size64 φ (IxCC.BigNat.divWide64 hi lo d h).2.toNat) := by
+        (towV M tk 64 size64 φ (IxCC.NatLib.divWide64 hi lo d h).1.toNat)
+        (towV M tk 64 size64 φ (IxCC.NatLib.divWide64 hi lo d h).2.toNat) := by
   rw [divWide64_accel M hacc hN hE hBr hfP hlP hst φ
-    (IxCC.BigNat.uint64_toNat_lt hi) (IxCC.BigNat.uint64_toNat_lt lo)
-    (IxCC.BigNat.uint64_toNat_lt d) (UInt64.lt_iff_toNat_lt.mp h)]
-  rw [IxCC.BigNat.divWide64_fst hi lo d h, IxCC.BigNat.divWide64_snd hi lo d h]
+    (IxCC.NatLib.uint64_toNat_lt hi) (IxCC.NatLib.uint64_toNat_lt lo)
+    (IxCC.NatLib.uint64_toNat_lt d) (UInt64.lt_iff_toNat_lt.mp h)]
+  rw [IxCC.NatLib.divWide64_fst hi lo d h, IxCC.NatLib.divWide64_snd hi lo d h]
   rfl
 
 /-- **4. `addCarry64` adequacy over `Ix.Kernel.Model`**: for all `x y < 2 ^ 64` and `c : Bool`,
@@ -917,8 +917,8 @@ theorem addCarry64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis en
   have heq := (Denotes_functional hv1 hlhs).symm.trans (Denotes_functional hv2 hrhs)
   rw [heq, hofN]
 
-/-- **`addCarry64` matches `IxCC.BigNat.addCarry64` directly in every `Ix.Kernel.Model`.** -/
-theorem addCarry64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+/-- **`addCarry64` matches `IxCC.NatLib.addCarry64` directly in every `Ix.Kernel.Model`.** -/
+theorem addCarry64_accel_natlib (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hB : BoolBasis env) (hE : EqBasis env) {tk : TowKeys} {lk : LimbKeys}
     {kB kR kS kBF kBT kc kThm : KKey} {cvP : ConstantVal .anon}
     (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -929,11 +929,11 @@ theorem addCarry64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatB
     [towV M tk 64 size64 φ a.toNat, towV M tk 64 size64 φ b.toNat, boolSet M φ c].foldl app
       (M.cval kc φ) =
       prodV M lk.prodMk cvP.levelParams φ (M.cval tk.ty φ) (M.cval boolKey φ)
-        (towV M tk 64 size64 φ (IxCC.BigNat.addCarry64 a b c).1.toNat)
-        (boolSet M φ (IxCC.BigNat.addCarry64 a b c).2) := by
+        (towV M tk 64 size64 φ (IxCC.NatLib.addCarry64 a b c).1.toNat)
+        (boolSet M φ (IxCC.NatLib.addCarry64 a b c).2) := by
   rw [addCarry64_accel M hacc hN hB hE hBr hBN hfP hlP hst φ
-    (IxCC.BigNat.uint64_toNat_lt a) (IxCC.BigNat.uint64_toNat_lt b) c]
-  simp only [IxCC.BigNat.addCarry64_eq_nat, size64, Width.size, Width.bits, UInt64.toNat_ofNat']
+    (IxCC.NatLib.uint64_toNat_lt a) (IxCC.NatLib.uint64_toNat_lt b) c]
+  simp only [IxCC.NatLib.addCarry64_eq_nat, size64, Width.size, Width.bits, UInt64.toNat_ofNat']
   rfl
 
 /-- **5. `subBorrow64` adequacy over `Ix.Kernel.Model`**: for all `x y < 2 ^ 64` and `b : Bool`,
@@ -1084,8 +1084,8 @@ theorem subBorrow64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis e
     split <;> omega
   rw [Nat.mod_eq_of_lt hdiffLt]
 
-/-- **`subBorrow64` matches `IxCC.BigNat.subBorrow64` directly in every `Ix.Kernel.Model`.** -/
-theorem subBorrow64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
+/-- **`subBorrow64` matches `IxCC.NatLib.subBorrow64` directly in every `Ix.Kernel.Model`.** -/
+theorem subBorrow64_accel_natlib (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
     (hB : BoolBasis env) (hE : EqBasis env) {tk : TowKeys} {lk : LimbKeys}
     {kB kR kS kBF kBT kCT kCF kc kThm : KKey} {cvP : ConstantVal .anon}
     (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -1097,13 +1097,13 @@ theorem subBorrow64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : Nat
     [towV M tk 64 size64 φ a.toNat, towV M tk 64 size64 φ b.toNat, boolSet M φ bIn].foldl app
       (M.cval kc φ) =
       prodV M lk.prodMk cvP.levelParams φ (M.cval tk.ty φ) (M.cval boolKey φ)
-        (towV M tk 64 size64 φ (IxCC.BigNat.subBorrow64 a b bIn).1.toNat)
-        (boolSet M φ (IxCC.BigNat.subBorrow64 a b bIn).2) := by
-  have ha := IxCC.BigNat.uint64_toNat_lt a
-  have hb := IxCC.BigNat.uint64_toNat_lt b
+        (towV M tk 64 size64 φ (IxCC.NatLib.subBorrow64 a b bIn).1.toNat)
+        (boolSet M φ (IxCC.NatLib.subBorrow64 a b bIn).2) := by
+  have ha := IxCC.NatLib.uint64_toNat_lt a
+  have hb := IxCC.NatLib.uint64_toNat_lt b
   have hbi : bIn.toNat ≤ 1 := by cases bIn <;> decide
   rw [subBorrow64_accel M hacc hN hB hE hBr hBN hC hfP hlP hst φ ha hb bIn]
-  simp only [IxCC.BigNat.subBorrow64_eq_nat, UInt64.toNat_ofNat', size64, Width.size, Width.bits]
+  simp only [IxCC.NatLib.subBorrow64_eq_nat, UInt64.toNat_ofNat', size64, Width.size, Width.bits]
   split <;> ·
     congr 2
     exact (Nat.mod_eq_of_lt (by omega)).symm

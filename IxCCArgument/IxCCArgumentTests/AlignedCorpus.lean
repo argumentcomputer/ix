@@ -456,11 +456,6 @@ def rootSpecsForAligned (ixe : System.FilePath) : IO (List String) := do
       "Strings.push", "Strings.repr", "Strings.stringLength"]
   if norm.endsWith "src-statement-words/statement-words.ixe" then
     return ["StatementWords.entry"]
-  if norm.endsWith "bignat/bignat-ground.ixe" then
-    return ["IxCC.BigNat.Entry.add", "IxCC.BigNat.Entry.sub", "IxCC.BigNat.Entry.pred",
-      "IxCC.BigNat.Entry.mul", "IxCC.BigNat.Entry.div", "IxCC.BigNat.Entry.mod",
-      "IxCC.BigNat.Entry.beq", "IxCC.BigNat.Entry.ble", "IxCC.BigNat.Entry.blt",
-      "IxCC.BigNat.Entry.land", "IxCC.BigNat.Entry.lor", "IxCC.BigNat.Entry.xor"]
   return []
 
 /-- Stand-in view for closures where the compiler declines a root (matches `Grounding.Pipeline`). -/

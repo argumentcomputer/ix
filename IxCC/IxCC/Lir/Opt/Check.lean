@@ -774,7 +774,7 @@ def stepSrcRhs (st : SegState) : Rhs → SymExpr × SegState
 
 /-- Canonical symbolic `(lo, hi)` of `mulAddCarry64 a b acc carry`, matching both the 3-stmt
 `mulWide64 + addCarry64(_, _, 0) + add` idiom (when `ecarry == .imm 0`) and the 5-stmt
-`mulWide64 + 2×addCarry64(_, _, 0) + 2×add` idiom (`BigNat.LimbOps.mulAddCarry64`). -/
+`mulWide64 + 2×addCarry64(_, _, 0) + 2×add` idiom (`Nat.LimbOps.mulAddCarry64`). -/
 def mulAddCarrySym (ea eb eacc ecarry : SymExpr) : SymExpr × SymExpr :=
   let pLo := mkBin .mul .w64 ea eb
   let pHi := (SymExpr.mulHi ea eb).norm

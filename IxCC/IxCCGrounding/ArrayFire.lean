@@ -4,7 +4,7 @@ import IxCCGrounding.RecOrdinary
 /-!
 # F6a's meaning from the checked `Array` facts (`IxCCGrounding.ArrayFire`)
 
-Connects `SrcEval`'s F6a firing (`Resolve.array op thm`, `Program.arrayValue`) to `BigNatBridge`'s
+Connects `SrcEval`'s F6a firing (`Resolve.array op thm`, `Program.arrayValue`) to `NatLibBridge`'s
 already-proved model-level `ArraySpec` acceleration theorems over `Ix.Kernel.Model`:
 * `arrayEmpty_accel`
 * `arraySize_accel`
@@ -1419,7 +1419,7 @@ end Canon
 
 /-! ### `ListOpsModel` from `ListOpsStored` -/
 
-/-- Build `BigNatBridge.ListOpsModel M A` for any `A ∈ˢ univ 1` from the 13 stored universe-0
+/-- Build `NatLibBridge.ListOpsModel M A` for any `A ∈ˢ univ 1` from the 13 stored universe-0
 `List` equations (`ListOpsStored`). -/
 noncomputable def listOpsModel_of_stored (M : Model V env) (hcv : CvalParams M) (hN : NatBasis env)
     (hE : EqBasis env) (hLB : ListBasis env) {lo : ListOpsKeys} (hLO : ListOpsStored env lo)

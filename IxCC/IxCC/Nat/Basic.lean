@@ -1,6 +1,6 @@
-import IxCC.BigNat.LimbOps
+import IxCC.Nat.LimbOps
 
-/-! # BigNat Representation and Canonical Normal Form (`IxCC.BigNat.Basic`)
+/-! # BigNat Representation and Canonical Normal Form (`IxCC.Nat.Basic`)
 
 Little-endian multi-precision unsigned integer representation over `Array UInt64`,
 together with its canonical normal-form invariant `WF`, mathematical denotation
@@ -31,7 +31,7 @@ together with its canonical normal-form invariant `WF`, mathematical denotation
 - `IxCC/docs/bignum-design.md` (Representation, Normal form, Promotion and demotion).
 -/
 
-namespace IxCC.BigNat
+namespace IxCC.NatLib
 
 /-- Canonical representation of `0`. -/
 def zero : Array UInt64 := #[]
@@ -235,4 +235,4 @@ theorem size_normalize_le (xs : Array UInt64) : (normalize xs).size ≤ xs.size 
       omega
     · omega
 
-end IxCC.BigNat
+end IxCC.NatLib

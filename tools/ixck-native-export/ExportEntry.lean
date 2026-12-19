@@ -1,5 +1,5 @@
 import IxCK.Kernel.Native
-import IxCC.BigNat.Proof.NatLibEqns
+import IxCC.Nat.Proof.LibEqns
 import IxCC.Nat.Rep
 
 /-!
@@ -7,7 +7,7 @@ import IxCC.Nat.Rep
 
 Compiled via `ix compile --no-build --consts ... --out native_7roots.ixe`
 bundling the 7 placed ABI roots alongside the 16 canonical
-`IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn` theorems, then lowered
+`IxCC.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn` theorems, then lowered
 via `AutoHints` (zero `equations.json` sidecar):
 
 * Multi-root replay-only staging Option-A `.o` for `tools/ixck-native`

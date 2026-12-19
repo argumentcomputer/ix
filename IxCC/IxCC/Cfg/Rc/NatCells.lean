@@ -62,7 +62,7 @@ def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
 /-! ## The library's own `Nat` arithmetic
 
 The slow edge of a program's `Nat` primitive calls the primitive's library entry
-(`IxCC.BigNat.NatEntry.<op>`, a root of the program). The library's own functions take no slow
+(`IxCC.NatEntry.<op>`, a root of the program). The library's own functions take no slow
 edge: lowered with `Rt.NatCells.NatSlow.library`, each of their `Nat` overflows is the resource
 stop `.heap`. Four checks, all by function, keep this sound and keep that stop to operands that
 cannot be in memory:
@@ -72,7 +72,7 @@ cannot be in memory:
   limb read as a natural (`UInt64.toNat`) unless the certified shape of the result is below
   `2^64`. A limb's natural is below `2^64` but not below `2^63`, so such arithmetic would stop
   for ordinary operands; the library computes it with the word-only limb primitives of
-  `IxCC.BigNat.LimbOps` instead. What is left is index arithmetic (sizes, positions, bit counts
+  `IxCC.Nat.LimbOps` instead. What is left is index arithmetic (sizes, positions, bit counts
   and fuels), whose values are at most a limb count times 64 plus a constant;
 * `libraryCellRefusal`: no library function applies a `Nat` primitive that is lowered tagged to
   an operand that may be a limb cell: a word not bounded below `2^63` (a cell from `2^63` on,

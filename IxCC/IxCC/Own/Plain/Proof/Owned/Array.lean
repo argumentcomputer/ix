@@ -2653,10 +2653,10 @@ theorem lamSig_pureSound_big {ctors : List Lam.CtorInfo} {op : Lam.Prim} {arity 
     (lamSig op arity true).PureSound ctors vs v where
   immArgs i _ hi _ := by
     have hm : ArgUse.imm ∈ (lamSig op arity true).args := List.mem_of_getElem? hi
-    simp [lamSig, PrimSig.bigNat] at hm
+    simp [lamSig, PrimSig.natCell] at hm
   consumed i _ hi _ := by
     have hm : ArgUse.consume ∈ (lamSig op arity true).args := List.mem_of_getElem? hi
-    simp [lamSig, PrimSig.bigNat] at hm
+    simp [lamSig, PrimSig.natCell] at hm
   result := himm
 
 /-- **A fresh natural's leaf cell bound as an owned, statically unique value**: the big-`Nat`
@@ -2788,16 +2788,16 @@ theorem scalar_prim_step_refs {H : Heap true} {F : Fir.Program} (pins : BoolPins
       | _ => simp [refsIn]
     rw [show v :: owned = [v] ++ owned from rfl, refsIn_append, h0, ← hsame l]
     omega
-  · have hsig : lamSig op args.length true = PrimSig.bigNat args.length false := by
+  · have hsig : lamSig op args.length true = PrimSig.natCell args.length false := by
       simp [lamSig, hsi]
     rw [hsig] at htake hΓ'
     rw [takeConsumed_noConsume Γ args (fun u hu => by
-      simp only [PrimSig.bigNat] at hu
+      simp only [PrimSig.natCell] at hu
       rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)] at htake
     cases htake
     have hΓ : Γ' = Γ.addUniqOwn x := by
       rw [hΓ']
-      simp only [PrimSig.bigNat, Bool.false_eq_true, ↓reduceIte]
+      simp only [PrimSig.natCell, Bool.false_eq_true, ↓reduceIte]
       rw [markImm_noImm Γ args (by simp)]
       rfl
     subst hΓ

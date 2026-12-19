@@ -490,13 +490,13 @@ def testStatementWordsAndLimbs (a : Assert) : IO String := do
     let some tc := swLoaded.program.lookup ta | throw (IO.userError s!"statement-words: {t} not read")
     expect a (swLoaded.program.table.resolveOf sc == some (.word .w64 op tc))
       s!"loadAuto must resolve {s} to .word .w64 {op.leanName .w64}"
-  -- 2. Project-local `Pinned.LimbPins` (`discoverWithLimbs`) on `bignat-ground.ixe`.
-  let bnBytes ← IO.FS.readBinFile "fixtures/bignat/bignat-ground.ixe"
+  -- 2. Project-local `Pinned.LimbPins` (`discoverWithLimbs`) on `natlib-ground.ixe`.
+  let bnBytes ← IO.FS.readBinFile "fixtures/natlib/natlib-ground.ixe"
   let bnEnv ← IO.ofExcept (V3.decodeAnonymousEnv bnBytes)
   let bnNames ← IO.ofExcept (extractNamedMap bnEnv)
   let bnAddrNat (nm : String) : IO Nat := match bnNames[nm]? with
     | some addr => pure (Pinned.addrNat addr)
-    | none => throw (IO.userError s!"bignat-ground: missing {nm}")
+    | none => throw (IO.userError s!"natlib-ground: missing {nm}")
   let limbOps ← LimbOp.all.mapM fun op => do pure (op, ← bnAddrNat op.leanName)
   let limbPins : Pinned.LimbPins := {
     ops := limbOps
@@ -508,7 +508,7 @@ def testStatementWordsAndLimbs (a : Assert) : IO String := do
   }
   let bnProps := AutoHints.discoverWithLimbs bnEnv Pins.fixed limbPins
   for op in LimbOp.all do
-    let some sa := bnNames[op.leanName]? | throw (IO.userError s!"bignat-ground: missing {op.leanName}")
+    let some sa := bnNames[op.leanName]? | throw (IO.userError s!"natlib-ground: missing {op.leanName}")
     expect a (bnProps.any fun p => p.kind == .limb && p.subject == sa && p.theorem?.isSome)
       s!"discoverWithLimbs must discover .limb proposal for {op.leanName}"
   -- 3. Mode-check ordering on mode-annotated recursive fixture (`WR1.ixe`).

@@ -93,7 +93,7 @@ nothing beyond Lean's `Init` so that every backend can state its representation 
 layer and the operations; and the bridge theorems to the compiler's existing limb readings
 (`IxMP.Bridge`). A library of this package, not a package of its own, because the bridges import
 the compiler and the compiler imports the library: the production library (`IxCC`) imports
-`IxMP.Word` through `IxCC.BigNat.LimbOps`. Every module under `IxMP/` is built with it. -/
+`IxMP.Word` through `IxCC.Nat.LimbOps`. Every module under `IxMP/` is built with it. -/
 lean_lib IxMP where
   roots := #[`IxMP]
   globs := #[.andSubmodules `IxMP]

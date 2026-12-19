@@ -300,7 +300,7 @@ def unitDivMagic : IO Unit := do
   expectOk "div-pow2-w8-w16" pSmall [[0], [7], [8], [255], [0xdeadbeef]] fun q => do
     if hasDivRem q then throw "w8/w16 pow2 udiv/urem was not reduced!"
 
-  -- 3e. Nested div/mod inside retag & arithmetic expressions (`BigNat.toDecimal` / `Rt.lower` pattern)
+  -- 3e. Nested div/mod inside retag & arithmetic expressions (`NatLib.toDecimal` / `Rt.lower` pattern)
   let pNested := mkProg <| mkFunc [0] 2 #[
     { params := []
       body := #[
@@ -2115,7 +2115,7 @@ def benchK2K3 : IO (Array String) := do
       | throw (IO.userError s!"{label}: root {fnIdx} not found")
     let line ← measureOne label lVal sym args
     out := out.push line
-  -- K3-style constant division by 10 & 10^19 (`BigNat.toDecimal` pattern!)
+  -- K3-style constant division by 10 & 10^19 (`NatLib.toDecimal` pattern!)
   let div10Prog := IxCCTests.Rt.Cases.prog [
     ([0], .bind 1 (.prim .natDiv [IxCCTests.Rt.Cases.v 0, IxCCTests.Rt.Cases.n 10]) (.ret (IxCCTests.Rt.Cases.v 1)))
   ]

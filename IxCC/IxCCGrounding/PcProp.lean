@@ -24,7 +24,7 @@ with no new model law and no constructor canonicity:
 5. `caseIotaGWith` then evaluates `casesOn` applied to `As` directly to minor 0 (`CaseSubFires`),
    matching `SrcEval`'s subsingleton branch without forcing the major.
 
-`caseSubFires_of_instWPP` and `fundHypsK_of_instBigNat` carry this to the fundamental lemma's
+`caseSubFires_of_instWPP` and `fundHypsK_of_instNatLib` carry this to the fundamental lemma's
 hypotheses; the typed-let root theorem (`IxCCGrounding.PcLet.rootSound_678AGpWPL_of_check`) reads
 them through `allPK_of_checkWPL`, without `pcInstB`.
 -/
@@ -326,7 +326,7 @@ theorem caseSubFires_of_instWPP (hδ : DefnValue M) (hι : IotaLaw M.cval env) (
 64-bit hardware `Limb` entries**: at every `OkIn` instance of a `subsingleton w []` `case` entry,
 `w.holds ls` either fails (`ordinary`, handled by `CaseFires`) or holds (`subsingleton w []`,
 handled by `CaseSubFires`), while `hW`, `hA`, and `hLm` discharge F6w, F6a, and F6l. -/
-theorem fundHypsK_of_instBigNat (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+theorem fundHypsK_of_instNatLib (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {S : CId → Prop}
     {Inst : List (CId × Levels)} {Wd : Prop}
     (hcanon : CtorCanon M ∨ ∀ r, S r →

@@ -22,7 +22,7 @@ inductive Head where
   | word (w : Width) (op : WordOp)
   /-- An `Array` primitive operation (F6a). -/
   | array (op : ArrayOp)
-  /-- A 64-bit hardware limb primitive (`IxCC.BigNat.LimbOps`, F6l). -/
+  /-- A 64-bit hardware limb primitive (`IxCC.Nat.LimbOps`, F6l). -/
   | limb (op : LimbOp)
   deriving BEq, DecidableEq, Repr, Inhabited
 

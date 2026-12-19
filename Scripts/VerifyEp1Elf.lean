@@ -22,7 +22,7 @@ Hardened trust boundaries:
   because neither the ELF binary nor its ABI was verified.
 
 Unified Mode `0x03` (`--nat-cells`, opt-in, Phase D2 prep): seeds each profile's exact reached
-`Nat` library definitions and canonical equation theorems (`IxCC.BigNat.NatEntry.{op,op_eqn}`)
+`Nat` library definitions and canonical equation theorems (`IxCC.NatEntry.{op,op_eqn}`)
 plus the four `IxCC.NatRep` representation equations into both closures, compiles with
 `ixcc compile --nat-cells --max-total-bytes 67108864 --max-records 65536 --max-blobs 65536 --max-record-bytes 1048576 --stdin --rc on --opt --embed-cert`,
 and runs `ixcc check-cert --nat-cells --stdin` and `ixcc verify-exe`. Mode `0x03` Route D pins are
@@ -192,10 +192,10 @@ private def defaultEp1NatPrims : List String :=
   ["add", "sub", "mul", "div", "mod", "pow", "beq", "ble", "land", "lor", "shiftRight",
    "pred", "blt"]
 
-/-- The checked `Nat` library seeds (`IxCC.BigNat.NatEntry.{op,op_eqn}` for each reached primitive)
+/-- The checked `Nat` library seeds (`IxCC.NatEntry.{op,op_eqn}` for each reached primitive)
 plus the four `IxCC.NatRep` representation equations (`toLimbs`/`ofLimbs`). -/
 private def natCellsSeedsOf (prims : List String) : List String :=
-  (prims.flatMap fun s => [s!"IxCC.BigNat.NatEntry.{s}", s!"IxCC.BigNat.NatEntry.{s}_eqn"]) ++
+  (prims.flatMap fun s => [s!"IxCC.NatEntry.{s}", s!"IxCC.NatEntry.{s}_eqn"]) ++
   (["toLimbs_zero", "toLimbs_succ", "ofLimbs_nil", "ofLimbs_cons"].map fun s =>
     s!"IxCC.NatRep.{s}_eqn")
 
@@ -644,12 +644,12 @@ def run (args : List String) : IO UInt32 := do
     -- Mode `0x03`: the helper module (same name, so the theorem source's `import` resolves to it)
     -- also imports the checked `Nat` library, so both closures carry it.
     let (helperSrc, extraLeanPath, extraSeeds) ← if opts.natCells then do
-        runChecked "lake" #["build", "IxCC.BigNat.Proof.NatLibEqns"] (cwd := some ixccDir)
+        runChecked "lake" #["build", "IxCC.Nat.Proof.LibEqns"] (cwd := some ixccDir)
         let ixccLeanPath :=
           (← runCapture "lake" #["env", "printenv", "LEAN_PATH"] (cwd := some ixccDir)).trimAscii.toString
         let src := work / s!"{helperStem}.lean"
         IO.FS.writeFile src
-          ("import IxCC.BigNat.Proof.NatLibEqns\n" ++ (← IO.FS.readFile (FilePath.mk prof.helpers)))
+          ("import IxCC.Nat.Proof.LibEqns\n" ++ (← IO.FS.readFile (FilePath.mk prof.helpers)))
         pure (src.toString, ixccLeanPath, natCellsSeedsOf prof.natCellsPrims)
       else pure (prof.helpers, "", [])
     let mergedLeanPath :=
@@ -752,8 +752,8 @@ def run (args : List String) : IO UInt32 := do
       IO.eprintln "No Mode 0x03 Route D pins are committed: Route D was not applied (exiting 5; partial check)."
       return 5
 
-    let modName := "IxCCCorrect.Ep1Bridge.Shipped"
-    let irBase := ".lake/build/ir/IxCCCorrect/Ep1Bridge/Shipped"
+    let modName := "IxCCCorrect.Ep1Bridge.CellsShipped"
+    let irBase := ".lake/build/ir/IxCCCorrect/Ep1Bridge/CellsShipped"
     runChecked "lake" #["build", "ixcc", "IxCCCorrect"] (cwd := some ixccDir)
     let (mods, objs) ← parseSetupJson (ixccDir / s!"{irBase}.setup.json")
     runChecked "lake" (#["build", s!"+{modName}:o.export"] ++ mods) (cwd := some ixccDir)

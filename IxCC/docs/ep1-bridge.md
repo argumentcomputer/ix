@@ -1,8 +1,8 @@
 # Route D for grounded stdin executables
 
-[The checker](../IxCCCorrect/Ep1Bridge/Shipped.lean) joins the shipped
-`verifyExeBytesGroundedBytes` path to an IxCK-accepted theorem environment.
-`IxCC.Correct.Ep1Bridge.verify_sound` takes one successful check as its
+[The checker](../IxCCCorrect/Ep1Bridge/CellsShipped.lean) joins the shipped
+`verifyCellsExeBytesGroundedBytes` path to an IxCK-accepted theorem environment.
+`IxCC.Correct.Ep1Bridge.Cells.verify_sound` takes one successful check as its
 premise. It proves that, for every modeled run of the exact ELF that exits
 zero and prints `#1`, the conclusion of the selected theorem holds in every
 model of the accepted theorem environment on the bytes consumed from stdin.
@@ -193,14 +193,10 @@ So with `claim.abi.result = .enum [Bool.false, Bool.true]`, "printed `#1` and
 exited 0" gives `⟦target xs⟧ = ⟦Bool.true⟧` in every model. §7.1 proves this
 step in Lean (`agrees_true_of_render`).
 
-**Shipped variants:**
-- `verifySoundShipped_sound` (`X:IxCC/IxCCCorrect/VerifySoundShipped.lean:420`)
-  adds `Tier2`, on the trailered file.
-- `verifySoundShippedMode02_sound` (`:480`) adds the `0x02` header equalities,
-  but `proofBytes` is unconstrained (`:138-160`).
-
-**EP1 must use mode `0x01` or the plain `verifySoundShipped`.** Lane B §4.5
-covers why.
+**Historical note (retired in Bucket B):** earlier revisions carried Mode `0x01`/`0x02`
+shipped-file verifiers (`VerifySoundShipped.lean`, `verifySoundShipped_sound`,
+`verifySoundShippedMode02_sound`). Those legacy modes have been removed; EP1 now uses
+Mode `0x03` (`verifyCellsExeBytesGroundedBytes` via `Ep1Bridge/CellsShipped.lean`).
 
 ### 1.2 Scope today, and what EP1 needs from P3/P4
 
@@ -456,7 +452,7 @@ Chain, in every `V` with `SetTheory V` and every `N : Model V rT.kenv`:
 **Why a second environment.** Putting `T'` into `E_bin` would put
 CertiFRI's Mathlib closure through:
 - IxCC's ingress (16 MiB decode budget, `Env.lean:212`);
-- the `0x01` trailer, which `verify-exe` re-checks.
+- the Mode `0x03` trailer, which `verify-exe` re-checks.
 
 `E_thm` is checked once by IxCK's host checker. IxCK has checked all of
 Mathlib (`X:docs/kernel.md:1783-1787`, 14.7 GB streaming), so this is an

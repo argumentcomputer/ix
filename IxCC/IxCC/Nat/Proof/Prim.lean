@@ -1,14 +1,14 @@
-import IxCC.BigNat.Proof.NatEntry
+import IxCC.Nat.Proof.Entry
 import IxCC.Lam.Syntax
 
-/-! # The library's contract, indexed by the evaluators' primitives (`IxCC.BigNat.Proof.NatPrim`)
+/-! # The library's contract, indexed by the evaluators' primitives (`IxCC.Nat.Proof.Prim`)
 
 Design note: `plans/ONE-PIPELINE.md`, sections 4.3, 4.4 and 4.6; statement `NatLib.Spec` of the
 design's statement library.
 
 `Lam.Prim.sem` is the meaning every evaluator from Lam to `Fir` gives a `Nat` primitive on
 literals. `primEntry` is the library's answer for the same primitive: its entry over `Nat`
-(`IxCC.BigNat.NatEntry`), applied to the same naturals. `primEntry_eq_sem` says the two are the
+(`IxCC.NatEntry`), applied to the same naturals. `primEntry_eq_sem` says the two are the
 same function for every `Nat` primitive: where the primitive has a result, the entry returns
 it, and they agree on an arity mismatch as well.
 
@@ -22,7 +22,7 @@ is obtained from this one by the correctness of the pipeline on the library as a
 
 set_option autoImplicit false
 
-namespace IxCC.BigNat.NatEntry
+namespace IxCC.NatEntry
 
 open IxCC.Src (PrimResult)
 
@@ -50,22 +50,22 @@ def primEntry : Lam.Prim → List Nat → Option PrimResult
 /-- The Lean constant that is the slow path of each `Nat` primitive (`none` for a word or an
 array operation). -/
 def primEntryName : Lam.Prim → Option String
-  | .natAdd => some "IxCC.BigNat.NatEntry.add"
-  | .natSub => some "IxCC.BigNat.NatEntry.sub"
-  | .natMul => some "IxCC.BigNat.NatEntry.mul"
-  | .natDiv => some "IxCC.BigNat.NatEntry.div"
-  | .natMod => some "IxCC.BigNat.NatEntry.mod"
-  | .natPow => some "IxCC.BigNat.NatEntry.pow"
-  | .natGcd => some "IxCC.BigNat.NatEntry.gcd"
-  | .natBeq => some "IxCC.BigNat.NatEntry.beq"
-  | .natBle => some "IxCC.BigNat.NatEntry.ble"
-  | .natBlt => some "IxCC.BigNat.NatEntry.blt"
-  | .natLand => some "IxCC.BigNat.NatEntry.land"
-  | .natLor => some "IxCC.BigNat.NatEntry.lor"
-  | .natXor => some "IxCC.BigNat.NatEntry.xor"
-  | .natShl => some "IxCC.BigNat.NatEntry.shiftLeft"
-  | .natShr => some "IxCC.BigNat.NatEntry.shiftRight"
-  | .natPred => some "IxCC.BigNat.NatEntry.pred"
+  | .natAdd => some "IxCC.NatEntry.add"
+  | .natSub => some "IxCC.NatEntry.sub"
+  | .natMul => some "IxCC.NatEntry.mul"
+  | .natDiv => some "IxCC.NatEntry.div"
+  | .natMod => some "IxCC.NatEntry.mod"
+  | .natPow => some "IxCC.NatEntry.pow"
+  | .natGcd => some "IxCC.NatEntry.gcd"
+  | .natBeq => some "IxCC.NatEntry.beq"
+  | .natBle => some "IxCC.NatEntry.ble"
+  | .natBlt => some "IxCC.NatEntry.blt"
+  | .natLand => some "IxCC.NatEntry.land"
+  | .natLor => some "IxCC.NatEntry.lor"
+  | .natXor => some "IxCC.NatEntry.xor"
+  | .natShl => some "IxCC.NatEntry.shiftLeft"
+  | .natShr => some "IxCC.NatEntry.shiftRight"
+  | .natPred => some "IxCC.NatEntry.pred"
   | .word _ _ => none
   | .arr _ => none
 
@@ -190,4 +190,4 @@ theorem primEntryName_isSome (op : Lam.Prim) :
     (primEntryName op).isSome = (!op.isWord && !op.isArr) := by
   cases op <;> rfl
 
-end IxCC.BigNat.NatEntry
+end IxCC.NatEntry

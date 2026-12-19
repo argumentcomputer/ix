@@ -637,7 +637,7 @@ theorem readback_cell (m : Memory) {D : Driver} {w : Word} (heven : w.toNat % 2 
     (hlo : D.region.toNat + 16 ≤ w.toNat) (hhi : w.toNat + 24 ≤ D.region.toNat + D.size.toNat)
     (hE : D.region.toNat + D.size.toNat < 2 ^ 63) :
     Rt.readbackNatWord (D.lirView m) w =
-      if ((m.read64 w &&& 0xFF).toNat == 0 && ((m.read64 w >>> 16) &&& 0xFFFF).toNat == Rt.bigNatTag &&
+      if ((m.read64 w &&& 0xFF).toNat == 0 && ((m.read64 w >>> 16) &&& 0xFFFF).toNat == Rt.natCellTag &&
           decide ((m.read64 (w + 8)).toNat ≤ (m.read64 (w + 16)).toNat)) = true then
         match Rt.readWordsList (D.lirView m) w 0 (m.read64 (w + 8)).toNat with
         | some limbs => if Rt.isCanonicalLimbsList limbs then some (Rt.limbsToNatList limbs) else none
@@ -745,13 +745,13 @@ theorem readNat_run {P : ShellAt} {base : Nat} {t : RenderTargets} {D : Driver}
   have k03 := k02.trans k3
   by_cases ht : ((core.memory.read64 w >>> UInt64.ofNat 16) &&& UInt64.ofNat 0xFFFF).toNat ≠ 0x7F03
   · simp only [ht, ne_eq, not_false_eq_true, ↓reduceIte] at g3
-    have ht' : ((core.memory.read64 w >>> 16) &&& 0xFFFF).toNat ≠ Rt.bigNatTag := ht
+    have ht' : ((core.memory.read64 w >>> 16) &&& 0xFFFF).toNat ≠ Rt.natCellTag := ht
     rw [hrc]
     simp only [beq_iff_eq.mpr hs', beq_eq_false_iff_ne.mpr ht', Bool.true_and, Bool.false_and,
       Bool.false_eq_true, ↓reduceIte]
     exact finNone c3 (((g0.trans g1).trans g2).trans g3) k03
   simp only [ht, ↓reduceIte] at g3
-  have ht' : ((core.memory.read64 w >>> 16) &&& 0xFFFF).toNat = Rt.bigNatTag := Decidable.not_not.mp ht
+  have ht' : ((core.memory.read64 w >>> 16) &&& 0xFFFF).toNat = Rt.natCellTag := Decidable.not_not.mp ht
   -- big4: size and capacity
   have hr8 : core.memory.read64 (w + UInt64.ofNat 8) = core.memory.read64 (w + 8) := rfl
   have hr16 : core.memory.read64 (w + UInt64.ofNat 16) = core.memory.read64 (w + 16) := rfl

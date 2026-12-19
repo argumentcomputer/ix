@@ -34,10 +34,9 @@ Release 0.5.0 (Lean `4.34.1`, `0` native externs in `docs/trusted-externs.json`,
 plain-RC compiler (`Rt.Rc.Gen` + proved ownership checker `Own.Plain.checkOwned`),
 closed-world defunctionalisation (P8), monomorphic unboxed scalar arrays, Phase B
 `IxMP` certified numeric library (with `IxMP.Natural.mul` dispatched to
-Karatsuba/Toom-3 `mulFast`), standalone executables (`--exe`, `--machine`,
-`--stdin`), the Route D checker `IxCCCorrect.Ep1Bridge.Shipped`,
+Karatsuba/Toom-3 `mulFast`), standalone executables (`--exe`, `--stdin`), the Route D checker `IxCCCorrect.Ep1Bridge.CellsShipped`,
 and the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
-through register allocation and the Lir RC runtime to ELF (`--rc auto|on|off`).
+through register allocation and the Lir RC runtime to ELF (`--rc auto|on`).
 `Recheck.sound`, `Recheck.RcReplay.soundUnified`, `Recheck.OptReplay.runOpt_sound`,
 `Compiler.compileHints_sound`, `CompileClaim`,
 `Ring0` (`verifyRing0Sip_sound`), and `IxCCCorrect.Ep1Bridge.endToEnd_bytes_of*`

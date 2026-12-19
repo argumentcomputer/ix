@@ -2,7 +2,7 @@ import IxCC.Ground.Pipeline
 import IxCCCorrect.GroundCheck
 import IxCCGrounding.RootCheckExt
 import IxCCGrounding.StrLit
-import IxCCGrounding.BigNatRoot
+import IxCCGrounding.NatLibRoot
 import IxCCGrounding.CsimpQuot
 
 /-!
@@ -10,12 +10,12 @@ import IxCCGrounding.CsimpQuot
 
 Unifies all Square 1 extended grounding checkers in production `IxCC.Ground.Pipeline` with their
 semantic soundness theorems over `Ix.Kernel.Model V env` (`IxCCGrounding.{RootCheckExt, StrLit,
-BigNatRoot, CsimpQuot}`):
+NatLibRoot, CsimpQuot}`):
 
 1. **Exact production ↔ grounding equivalence bridges** (`FoTyExtP ↔ FoTyExt`,
    `ExtSchemaP ↔ ExtSchema`, `rootCheckExtPB = rootCheckExt`, `foValExtPB = foValExtB`,
    `foArgsExtPB = foArgsExtB`, `strBasisPB = strBasisB`,
-   `listCtorsPB = listCtorsB`, `bigNatOkPB = bigNatOkB`).
+   `listCtorsPB = listCtorsB`, `natLibOkPB = natLibOkB`).
 2. **`groundCheckExt_sound` (+ `groundCheckExtRecheck_sound`, `groundCheckExtFir_sound`)**:
    unifies `Pipeline.groundCheckExt` with `RootCheckExt.rootSoundExt_of_check` across all 7
    `FoTyExt` shapes (`Nat`, `Enum`, `Word`, `Option`, `Prod`, `List`, `ByteArray`).
@@ -256,8 +256,8 @@ theorem strBasisPB_eq (env : KEnv) : strBasisPB env = strBasisB env := rfl
 
 theorem listCtorsPB_eq (env : KEnv) : listCtorsPB env = listCtorsB env := rfl
 
-theorem bigNatOkPB_eq (p : Program) (ann : Src.Relevance.Ann) (Inst : List (CId × Levels)) :
-    bigNatOkPB p ann Inst = bigNatOkB p ann Inst := rfl
+theorem natLibOkPB_eq (p : Program) (ann : Src.Relevance.Ann) (Inst : List (CId × Levels)) :
+    natLibOkPB p ann Inst = natLibOkB p ann Inst := rfl
 
 /-! ## Section 2: Extended First-Order Root Soundness (`groundCheckExt_sound`, `S1-07`) -/
 

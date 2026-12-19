@@ -16,7 +16,7 @@ Coordinates `Src → Lam` erasure for programs using native contiguous arrays
    callers before `Rt.lowerRep` lowers them to O(1) `Rt.Rc.Array.Procs`.
 3. Detects `Array UInt64` (`ArrayRepKind.limbs`) usage from the pre-erasure
    `Src.Program` types/terms so unboxed `Array UInt64` programs (e.g.
-   `IxCC.BigNat.{add, mul, divMod}`) route directly to `LimbArray` (`tag = 0x7F03`)
+   `IxCC.NatLib.{add, mul, divMod}`) route directly to `LimbArray` (`tag = 0x7F03`)
    with raw 64-bit `.word` limbs, while polymorphic/boxed arrays route to
    `BoxedArray` (`tag = 0x7F01`).
 -/
@@ -177,7 +177,7 @@ def collectInfo (p : Src.Program) (L : Lam.Program) (pins : ArrayPins := .fixed)
     listConsKey := (resolvePin p pins.listCons).map .src }
 
 /-- DR3 array-aware erasure: suppresses `Array`/`ByteArray` unboxing (while keeping `String`
-unboxed to `ByteArray`), optionally rewrites pinned `IxCC.BigNat.LimbOps` globals via
+unboxed to `ByteArray`), optionally rewrites pinned `IxCC.Nat.LimbOps` globals via
 `Lam.Erase.Limb.rewriteProgram`, and returns `(Lam.Program, Erase.Stats, ArrayEraseInfo)`. -/
 def eraseWithArrays (p : Src.Program) (ch : Src.Relevance.Checked)
     (pins : ArrayPins := .fixed) (limbPins : List (CId × Src.LimbOp) := [])

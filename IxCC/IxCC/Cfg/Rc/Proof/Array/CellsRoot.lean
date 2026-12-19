@@ -56,7 +56,7 @@ theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : 
       Own.Plain.placeNat H w.toNat = (.loc H.size, (H.alloc .rc (Own.natBody w.toNat)).2) ∧
       UnifiedAllocatorReady (H.alloc .rc (Own.natBody w.toNat)).2 (placeAddr addresses H.size u)
         mem' (fun k => ext k + Own.Rc.refsIn k [.loc H.size]) ctx base bump' limit slots' lists' ∧
-      (∃ cls cap, BigNat.NatLeafCell mem' u 1 cls cap [w] w.toNat) ∧
+      (∃ cls cap, NatCells.NatLeafCell mem' u 1 cls cap [w] w.toNat) ∧
       ArrKindsPreserved H (H.alloc .rc (Own.natBody w.toNat)).2 addresses
         (placeAddr addresses H.size u) mem mem') ∨
     ∀ rest, ∃ c', ∀ clock, Sem.Reaches (Lir.semStep P) (Lir.atState mem ctx fn lbl 0 ρ rest)
@@ -132,11 +132,11 @@ theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : 
       cases a with
       | v y => rw [← ha]; exact Lir.env_insert_ne _ _ (hca y rfl).symm
       | imm _ => exact ha
-    have hleaf : BigNat.NatLeafCell mem3 u 1 (allocClass (.packed .w64) 1)
+    have hleaf : NatCells.NatLeafCell mem3 u 1 (allocClass (.packed .w64) 1)
         ((ElemKind.packed .w64).capOfClass (allocClass (.packed .w64) 1)) [w] w.toNat := by
       refine ⟨hpush, .inr ?_, toNat_singleton w, by unfold Own.natCellMin; omega⟩
       intro h0
-      have : w = 0 := by simpa [IxCC.BigNat.getLimb] using h0
+      have : w = 0 := by simpa [IxCC.NatLib.getLimb] using h0
       subst this
       simp at hge
     have hfr : MemFrame mem mem3

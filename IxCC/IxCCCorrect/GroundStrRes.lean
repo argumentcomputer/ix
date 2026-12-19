@@ -127,11 +127,11 @@ theorem GroundedNatALStr.sameCall {p : Program} {κ : CId → KKey} {lpsOf : CId
               cond := natName },
       kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
       kLog2Thm := natName }
-  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb h.check
-  have hsans := sansKS_of_checkBigNatL hbn
+  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_natLibL dummyLimb h.check
+  have hsans := sansKS_of_checkNatLibL hbn
   obtain ⟨hfaith, hN, -, -⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
-      (caseRecK_of_checkBigNatL hbn)
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hbn))
+      (caseRecK_of_checkNatLibL hbn)
   have hroot : (root, ([] : Levels)) ∈ Inst := hseeds root (List.mem_singleton_self _)
   have hF0 := natFacts M' hN φ
   obtain ⟨ci, hfr, hlr, -⟩ := h.root.stored

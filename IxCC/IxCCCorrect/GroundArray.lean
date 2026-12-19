@@ -1,4 +1,4 @@
-import IxCCGrounding.BigNatRoot
+import IxCCGrounding.NatLibRoot
 import IxCCCorrect.TrapTiers
 
 /-!

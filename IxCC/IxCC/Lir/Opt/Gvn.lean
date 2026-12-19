@@ -1587,7 +1587,7 @@ private def argUsesReg (a : Arg) (x : VReg) : Bool :=
   a == .v x
 
 /-- Fuse canonical `mulWide64 + addCarry64(_, _, 0) + add` (3-stmt half-form) and
-`mulWide64 + 2×addCarry64(_, _, 0) + 2×add` (5-stmt full `BigNat.LimbOps.mulAddCarry64` form)
+`mulWide64 + 2×addCarry64(_, _, 0) + 2×add` (5-stmt full `Nat.LimbOps.mulAddCarry64` form)
 into a single `.limb lo hi (.mulAddCarry64 a b acc carry)` statement whenever intermediates are
 single-use. Certified directly by `Lir.Opt.check` via `mulAddCarrySym`. -/
 def fuseMulAddCarryStmts (uses : Src.NatMap Nat) : List Stmt → List Stmt

@@ -1,13 +1,13 @@
-import IxCC.Rt.BigNat.Cell
+import IxCC.Rt.NatCells.Cell
 import IxCC.Rt.Rc.Array.Cell
 import IxCC.Own.Heap
 
-/-! # A natural's leaf cell on the counted array heap (`IxCC.Rt.BigNat.LeafCell`)
+/-! # A natural's leaf cell on the counted array heap (`IxCC.Rt.NatCells.LeafCell`)
 
 In the big-`Nat` mode the model places a natural `n ≥ Own.natCellMin` that a `Nat` primitive
 computes in a counted leaf cell `Own.natBody n` (`Own.Plain.placeNat`). On the counted array heap
 that cell is a dynamic `LimbArray` cell: the unified array cell `ArrCell` of element kind
-`ElemKind.packed .w64` (header tag `bigNatTag`, scan 0) whose elements are the canonical limbs of
+`ElemKind.packed .w64` (header tag `natCellTag`, scan 0) whose elements are the canonical limbs of
 `n`. `NatLeafCell` states this, and this module connects it to the runtime's `Nat` word relation
 `NatVal` and to the arbitrary-precision readback:
 
@@ -21,7 +21,7 @@ that cell is a dynamic `LimbArray` cell: the unified array cell `ArrCell` of ele
 
 set_option autoImplicit false
 
-namespace IxCC.Rt.BigNat
+namespace IxCC.Rt.NatCells
 
 open IxCC.Lir (Word)
 open IxCC.Rt
@@ -33,8 +33,8 @@ size class `cls` and capacity `cap`, whose limbs are canonical (`WF`) and denote
 structure NatLeafCell (mem : Memory) (addr : Word) (refs cls cap : Nat) (limbs : List Word)
     (n : Nat) : Prop where
   cell : ArrCell mem addr refs cls cap (.packed .w64) limbs
-  wf : IxCC.BigNat.WF limbs.toArray
-  val : IxCC.BigNat.toNat limbs.toArray = n
+  wf : IxCC.NatLib.WF limbs.toArray
+  val : IxCC.NatLib.toNat limbs.toArray = n
   ge : Own.natCellMin ≤ n
 
 /-- A unified `.packed .w64` array cell is a side-path `LimbArray` cell. -/
@@ -66,14 +66,14 @@ namespace NatLeafCell
 
 variable {mem : Memory} {addr : Word} {refs cls cap n : Nat} {limbs : List Word}
 
-theorem bigNatCell (h : NatLeafCell mem addr refs cls cap limbs n) : BigNatCell mem addr limbs where
+theorem natCell (h : NatLeafCell mem addr refs cls cap limbs n) : NatCell mem addr limbs where
   storage := .live refs cls cap (ArrCell.toLiveLimbs h.cell)
   wf := h.wf
   ge_limit := by rw [h.val]; exact h.ge
 
 /-- The cell's address is the runtime word of `n`. -/
 theorem natVal (h : NatLeafCell mem addr refs cls cap limbs n) : NatVal mem n addr := by
-  have hv := NatVal.big h.bigNatCell
+  have hv := NatVal.big h.natCell
   rw [h.val] at hv
   exact hv
 
@@ -84,7 +84,7 @@ theorem readbackBig (h : NatLeafCell mem addr refs cls cap limbs n) {sig : Sig} 
 
 /-- The cell's address is even: the fast path's low-bit test sends it to the slow path. -/
 theorem even (h : NatLeafCell mem addr refs cls cap limbs n) : addr &&& 1 = 0 :=
-  h.bigNatCell.even_word
+  h.natCell.even_word
 
 /-- The natural a word denotes is unique: a leaf cell's address denotes no other natural, as an
 immediate or as a cell. -/
@@ -107,4 +107,4 @@ theorem withCount (h : NatLeafCell mem addr refs cls cap limbs n) {refs' : Nat} 
 
 end NatLeafCell
 
-end IxCC.Rt.BigNat
+end IxCC.Rt.NatCells

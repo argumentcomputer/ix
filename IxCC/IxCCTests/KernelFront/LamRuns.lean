@@ -160,12 +160,7 @@ def namedFixtureRoots : List (String × List String) :=
   [("src-statement-words/statement-words.ixe", ["StatementWords.entry"]),
    ("corpus/strings05/strings05.ixe",
     ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq", "Strings.push",
-     "Strings.repr", "Strings.stringLength"]),
-   ("bignat/bignat-ground.ixe",
-    ["IxCC.BigNat.Entry.add", "IxCC.BigNat.Entry.sub", "IxCC.BigNat.Entry.pred",
-     "IxCC.BigNat.Entry.mul", "IxCC.BigNat.Entry.div", "IxCC.BigNat.Entry.mod",
-     "IxCC.BigNat.Entry.beq", "IxCC.BigNat.Entry.ble", "IxCC.BigNat.Entry.blt",
-     "IxCC.BigNat.Entry.land", "IxCC.BigNat.Entry.lor", "IxCC.BigNat.Entry.xor"])]
+     "Strings.repr", "Strings.stringLength"])]
 
 /-- The roots `tests-annot` compiles an annotation fixture at (`fixtures/annotations/verdicts.json`:
 the `consts` of the verdict whose `fixture` is the closure's stem; none when they are the default

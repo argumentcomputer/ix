@@ -1,6 +1,6 @@
 import IxCC.Rt.Rc.Array.Proof.Allocator
 import IxCC.Rt.Rc.Array.Proof.DecArrCell
-import IxCC.Rt.BigNat.LeafCell
+import IxCC.Rt.NatCells.LeafCell
 import IxCC.Rt.Rc.Gen.Proof.AllocatorReady
 import IxCC.Rt.Rc.Gen.Proof.ProtectedFrame
 import IxCC.Rt.Rc.Gen.Proof.LiveHeader
@@ -214,7 +214,7 @@ theorem arrShell_tag_load {mem : Memory} {addr : Word} {refs cls cap : Nat} {k :
 /-- A live dynamic cell in the unified counted heap: an ordinary constructor cell
 (`body.ctor.key ≠ .arr`), a non-empty array cell (`body.ctor = Fir.arrInfo body.fields.length`,
 `0 < body.fields.length`, of any element kind), or a natural's leaf cell (`body = Own.natBody n`,
-stored as the `.packed .w64` array of the canonical limbs of `n`, `BigNat.NatLeafCell`). The
+stored as the `.packed .w64` array of the canonical limbs of `n`, `NatCells.NatLeafCell`). The
 three are told apart by `body.ctor`: `natInfo` has key `.arr` but tag 1, an array tag 0. A leaf
 cell exists only in the big-`Nat` mode (`nc = true`): in the default mode a cell under `natInfo` would
 read as an array (`Own.RVal.asArr`), so the heap index `nc` of the invariant that holds this cell
@@ -233,7 +233,7 @@ inductive UnifiedLiveCell {nc : Bool} (addresses : AddressMap) (mem : Memory)
       (hcell : ArrCell mem addr refs cls cap k xs)
       (hwords : ListRel (arrElemRel addresses k) body.fields xs)
   | nat (n : Nat) (hbody : body = Own.natBody n) (cap : Nat) (limbs : List Word)
-      (hcell : BigNat.NatLeafCell mem addr refs cls cap limbs n)
+      (hcell : NatCells.NatLeafCell mem addr refs cls cap limbs n)
       (hnc : nc = true)
 
 namespace UnifiedLiveCell
@@ -877,7 +877,7 @@ theorem live_nat (h : UnifiedReleaseInvariant heap addresses mem external curren
     (hc : heap.cell? l = some (.live refs mode body)) (hnat : body.ctor = Own.natInfo) :
     mode = .dyn ∧ ∃ slot ∈ slots, slot.kind = .live l ∧ addresses l = some slot.address ∧
       ∃ n cap limbs, body = Own.natBody n ∧
-        BigNat.NatLeafCell mem slot.address refs slot.cls cap limbs n ∧ nc = true := by
+        NatCells.NatLeafCell mem slot.address refs slot.cls cap limbs n ∧ nc = true := by
   obtain ⟨rfl, slot, hsm, hsk, ha, hcell⟩ := h.live_slot hc
   cases hcell with
   | ctor hne _ _ => rw [hnat] at hne; exact absurd rfl hne

@@ -99,7 +99,7 @@ def equations : List Equation :=
 
 /-- The `List` helpers the grounding reads with any `Array` entry: `list_id_eq` (the
 canonicalizer) and the thirteen defining equations of `List.length`, `List.concat`,
-`List.dropLast`, `List.set` and `List.getD` at universe 0 (as `IxCC.BigNat.Bootstrap` states
+`List.dropLast`, `List.set` and `List.getD` at universe 0 (as `IxCC.NatLib.Bootstrap` states
 them). The operation field names the `List` function (unused by `theorems`). -/
 def listHelpers : List Equation :=
   let mk := fun (op : Lean.Name) (n : String) (text : String) =>

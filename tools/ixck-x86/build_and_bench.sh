@@ -27,42 +27,42 @@ done
   "$OUT_DIR/IxckX86LeanBench.c" \
   -o "$OUT_DIR/ixck_x86_lean_bench")
 
-echo "=== [3/6] Export 4-root Option-A + BigNat closure via ix compile (AutoHints) ==="
+echo "=== [3/6] Export 4-root Option-A + NatLib closure via ix compile (AutoHints) ==="
 cat > "$OUT_DIR/roots_natcells.consts" <<'EOF'
 ixck_x86_env_empty
 ixck_x86_env_add_batch
 ixck_x86_check_batch
 ixck_x86_selftest
-IxCC.BigNat.NatEntry.add
-IxCC.BigNat.NatEntry.sub
-IxCC.BigNat.NatEntry.mul
-IxCC.BigNat.NatEntry.div
-IxCC.BigNat.NatEntry.mod
-IxCC.BigNat.NatEntry.pow
-IxCC.BigNat.NatEntry.beq
-IxCC.BigNat.NatEntry.ble
-IxCC.BigNat.NatEntry.blt
-IxCC.BigNat.NatEntry.land
-IxCC.BigNat.NatEntry.lor
-IxCC.BigNat.NatEntry.xor
-IxCC.BigNat.NatEntry.shiftLeft
-IxCC.BigNat.NatEntry.shiftRight
-IxCC.BigNat.NatEntry.pred
-IxCC.BigNat.NatEntry.add_eqn
-IxCC.BigNat.NatEntry.sub_eqn
-IxCC.BigNat.NatEntry.mul_eqn
-IxCC.BigNat.NatEntry.div_eqn
-IxCC.BigNat.NatEntry.mod_eqn
-IxCC.BigNat.NatEntry.pow_eqn
-IxCC.BigNat.NatEntry.beq_eqn
-IxCC.BigNat.NatEntry.ble_eqn
-IxCC.BigNat.NatEntry.blt_eqn
-IxCC.BigNat.NatEntry.land_eqn
-IxCC.BigNat.NatEntry.lor_eqn
-IxCC.BigNat.NatEntry.xor_eqn
-IxCC.BigNat.NatEntry.shiftLeft_eqn
-IxCC.BigNat.NatEntry.shiftRight_eqn
-IxCC.BigNat.NatEntry.pred_eqn
+IxCC.NatEntry.add
+IxCC.NatEntry.sub
+IxCC.NatEntry.mul
+IxCC.NatEntry.div
+IxCC.NatEntry.mod
+IxCC.NatEntry.pow
+IxCC.NatEntry.beq
+IxCC.NatEntry.ble
+IxCC.NatEntry.blt
+IxCC.NatEntry.land
+IxCC.NatEntry.lor
+IxCC.NatEntry.xor
+IxCC.NatEntry.shiftLeft
+IxCC.NatEntry.shiftRight
+IxCC.NatEntry.pred
+IxCC.NatEntry.add_eqn
+IxCC.NatEntry.sub_eqn
+IxCC.NatEntry.mul_eqn
+IxCC.NatEntry.div_eqn
+IxCC.NatEntry.mod_eqn
+IxCC.NatEntry.pow_eqn
+IxCC.NatEntry.beq_eqn
+IxCC.NatEntry.ble_eqn
+IxCC.NatEntry.blt_eqn
+IxCC.NatEntry.land_eqn
+IxCC.NatEntry.lor_eqn
+IxCC.NatEntry.xor_eqn
+IxCC.NatEntry.shiftLeft_eqn
+IxCC.NatEntry.shiftRight_eqn
+IxCC.NatEntry.pred_eqn
 IxCC.NatRep.toLimbs_zero_eqn
 IxCC.NatRep.toLimbs_succ_eqn
 IxCC.NatRep.ofLimbs_nil_eqn

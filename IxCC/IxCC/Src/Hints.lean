@@ -25,7 +25,7 @@ inductive ProposalKind where
   /-- A pinned `Array` operation and its stored `Array.toList` equation (the sidecar's `theorems`
   list, kind `array`). -/
   | array
-  /-- A pinned 64-bit hardware limb operation (`IxCC.BigNat.LimbOps`) and its stored equation
+  /-- A pinned 64-bit hardware limb operation (`IxCC.Nat.LimbOps`) and its stored equation
   (the sidecar's `theorems` list, kind `limb`). -/
   | limb
   /-- A Phase 2.2 Tier-2 guess-and-verify proposal (`guess f c θ [θc]`). -/

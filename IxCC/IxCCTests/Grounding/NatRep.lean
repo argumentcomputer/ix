@@ -5,7 +5,7 @@ import IxCC.Shape.Src.ProduceT
 
 /-! # `tests-grounding natrep CLOSURE EQUATIONS`: the representation primitives ground
 
-A root calling a limb-library entry (`IxCC.BigNat.NatEntry.add`, `mul`, `div`) reaches
+A root calling a limb-library entry (`IxCC.NatEntry.add`, `mul`, `div`) reaches
 `IxCC.NatRep.toLimbs` and `IxCC.NatRep.ofLimbs`. On a closure that carries their four canonical
 equations (`IxCC.NatRep.toLimbs_zero_eqn`, `toLimbs_succ_eqn`, `ofLimbs_nil_eqn`,
 `ofLimbs_cons_eqn`) and a sidecar proposing them, each root is read as the RC front reads it
@@ -103,8 +103,8 @@ def run (closure eqs noZero : String) : IO Bool := do
       failures.modify (· + 1)
   let bytes ← IO.FS.readBinFile closure
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  for root in ["IxCC.BigNat.NatEntry.add", "IxCC.BigNat.NatEntry.mul",
-      "IxCC.BigNat.NatEntry.div"] do
+  for root in ["IxCC.NatEntry.add", "IxCC.NatEntry.mul",
+      "IxCC.NatEntry.div"] do
     let l ← read bytes json root
     check (byTheorem l .toLimbs && byTheorem l .ofLimbs)
       s!"{root}: toLimbs and ofLimbs resolve by their theorems"
@@ -115,7 +115,7 @@ def run (closure eqs noZero : String) : IO Bool := do
     let n := arityOf l.src l.root
     check (SrcShape.certOkT l.src sc && SrcShape.natRootOk l.src sc 0 n)
       s!"{root}: certOkT {SrcShape.certOkT l.src sc}, natRootOk {SrcShape.natRootOk l.src sc 0 n}"
-  let add := "IxCC.BigNat.NatEntry.add"
+  let add := "IxCC.NatEntry.add"
   -- the successor equation's proposal dropped: the theorem-free entry, refused by name
   let l ← read bytes (dropTheorem json "IxCC.NatRep.toLimbs_succ_eqn") add
   match l.ground with

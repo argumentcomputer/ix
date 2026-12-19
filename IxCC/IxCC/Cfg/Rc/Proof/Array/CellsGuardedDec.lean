@@ -336,13 +336,13 @@ theorem beq_word_iff {mem : Memory} {na nb : Nat} {wa wb : Word} (ha : NatRep me
   rcases ha with ⟨hla, rfl⟩ | ⟨hga, hva⟩ <;> rcases hb with ⟨hlb, rfl⟩ | ⟨hgb, hvb⟩
   · exact natWord_eq_iff (natWord_of_lt hla) (natWord_of_lt hlb)
   · have hodd : UInt64.ofNat (2 * na + 1) &&& 1 = 1 :=
-      IxCC.Rt.BigNat.natWord_low_bit (natWord_of_lt hla)
+      IxCC.Rt.NatCells.natWord_low_bit (natWord_of_lt hla)
     have heven : wb &&& 1 = 0 := (NatRep.even_iff (.inr ⟨hgb, hvb⟩)).mpr hgb
     refine ⟨fun h => ?_, fun h => by omega⟩
     rw [h, heven] at hodd
     exact absurd hodd (by decide)
   · have hodd : UInt64.ofNat (2 * nb + 1) &&& 1 = 1 :=
-      IxCC.Rt.BigNat.natWord_low_bit (natWord_of_lt hlb)
+      IxCC.Rt.NatCells.natWord_low_bit (natWord_of_lt hlb)
     have heven : wa &&& 1 = 0 := (NatRep.even_iff (.inr ⟨hga, hva⟩)).mpr hga
     refine ⟨fun h => ?_, fun h => by omega⟩
     rw [← h, heven] at hodd

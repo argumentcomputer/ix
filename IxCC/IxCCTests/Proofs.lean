@@ -19,7 +19,7 @@ import IxCC.X86.ELFExamples
 import IxCCTests.Sem.Toy.Cases
 import IxCCTests.Sem.Toy.IO.Cases
 import IxCCTests.Fences
-import IxCCTests.Fences.BigNat
+import IxCCTests.Fences.NatLib
 import IxCCTests.Fences.ArrayElf
 import IxCCTests.Fences.ArrayReadback
 import IxCCTests.Fences.ArrayRt

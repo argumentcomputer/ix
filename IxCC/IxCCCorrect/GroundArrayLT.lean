@@ -89,11 +89,11 @@ theorem GroundedNatAL.noTrap {p : Program} {κ : CId → KKey} {lpsOf : CId → 
               cond := natName },
       kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
       kLog2Thm := natName }
-  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb h.check
-  have hsans := sansKS_of_checkBigNatL hbn
+  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_natLibL dummyLimb h.check
+  have hsans := sansKS_of_checkNatLibL hbn
   obtain ⟨hfaith, hN, -, -⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
-      (caseRecK_of_checkBigNatL hbn)
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hbn))
+      (caseRecK_of_checkNatLibL hbn)
   have H := fundHypsKS_of_groundCheckArrL_ctor (M := M') (strict := true) h.check h.noCanon
     h.litDefs h.inst h.headRegime h.arrOk (fun _ => hS.lets)
   have hO := trapOrigins_of_checkArrL (M := M') (Ok := OkInCtor p ann Inst) hLN.core h.check
@@ -144,11 +144,11 @@ theorem GroundedByteA.noTrap {p : Program} {sch : ExtSchema} {κ : CId → KKey}
               cond := natName },
       kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
       kLog2Thm := natName }
-  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb h.check
-  have hsans := sansKS_of_checkBigNatL hbn
+  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_natLibL dummyLimb h.check
+  have hsans := sansKS_of_checkNatLibL hbn
   obtain ⟨hfaith, -, -, -⟩ :=
-    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
-      (caseRecK_of_checkBigNatL hbn)
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkNatLibL hbn))
+      (caseRecK_of_checkNatLibL hbn)
   have H := fundHypsKS_of_groundCheckArrL_ctor (M := M') (strict := true) h.check h.noCanon
     h.litDefs h.inst h.headRegime h.arrOk (fun _ => hS.lets)
   have hO := trapOrigins_of_checkArrL (M := M') (Ok := OkInCtor p ann Inst) hLN.core h.check

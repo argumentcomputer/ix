@@ -1,4 +1,4 @@
-import IxCC.BigNat.LimbOps
+import IxCC.Nat.LimbOps
 
 /-! # Fixed-width words: widths, operations and their exact meaning
 
@@ -60,7 +60,7 @@ end Width
 operations, the three decisions (`decEq`, `decLt`, `decLe`, whose results are `Decidable`
 values), the conversions from and to `Nat`, the conversions to another width
 (`UIntN.toUIntM`), and the 9 scalar 64-bit hardware limb-component operations
-(DR2 Stage W2 / `IxCC.BigNat.LimbOps`: lowered directly to `Lir.Stmt.limb` and `Lir.Rhs.bsr64`,
+(DR2 Stage W2 / `IxCC.Nat.LimbOps`: lowered directly to `Lir.Stmt.limb` and `Lir.Rhs.bsr64`,
 with adjacent pairs fused into single hardware instructions with zero heap allocation). -/
 inductive WordOp where
   | add | sub | mul | div | mod | land | lor | xor | shiftLeft | shiftRight
@@ -115,15 +115,15 @@ def leanName (w : Width) : WordOp → String
   | .decEq => s!"{w.name}.decEq" | .decLt => s!"{w.name}.decLt" | .decLe => s!"{w.name}.decLe"
   | .ofNat => s!"{w.name}.ofNat" | .toNat => s!"{w.name}.toNat"
   | .convert w' => s!"{w.name}.to{w'.name}"
-  | .clz64 => "IxCC.BigNat.clz64"
-  | .mulWideLo => "IxCC.BigNat.mulWide64.lo"
-  | .mulWideHi => "IxCC.BigNat.mulWide64.hi"
-  | .divWideQ => "IxCC.BigNat.divWide64.q"
-  | .divWideR => "IxCC.BigNat.divWide64.r"
-  | .addCarryLo => "IxCC.BigNat.addCarry64.lo"
-  | .addCarryOut => "IxCC.BigNat.addCarry64.carry"
-  | .subBorrowLo => "IxCC.BigNat.subBorrow64.lo"
-  | .subBorrowOut => "IxCC.BigNat.subBorrow64.borrow"
+  | .clz64 => "IxCC.NatLib.clz64"
+  | .mulWideLo => "IxCC.NatLib.mulWide64.lo"
+  | .mulWideHi => "IxCC.NatLib.mulWide64.hi"
+  | .divWideQ => "IxCC.NatLib.divWide64.q"
+  | .divWideR => "IxCC.NatLib.divWide64.r"
+  | .addCarryLo => "IxCC.NatLib.addCarry64.lo"
+  | .addCarryOut => "IxCC.NatLib.addCarry64.carry"
+  | .subBorrowLo => "IxCC.NatLib.subBorrow64.lo"
+  | .subBorrowOut => "IxCC.NatLib.subBorrow64.borrow"
 
 /-- Whether the operation is a decision (its result a `Decidable` value). -/
 def isDecision : WordOp → Bool
@@ -308,14 +308,14 @@ theorem eval3_word_lt (w : Width) (op : WordOp) (a b c : Nat) (ha : a < w.size) 
 
 end WordOp
 
-/-! ## Hardware 64-bit Limb Primitives (`IxCC.BigNat.LimbOps`)
+/-! ## Hardware 64-bit Limb Primitives (`IxCC.Nat.LimbOps`)
 
-The five user-level 64-bit hardware limb primitives pinned from `IxCC.BigNat.LimbOps`, their
+The five user-level 64-bit hardware limb primitives pinned from `IxCC.Nat.LimbOps`, their
 decomposition into scalar `WordOp` components (erased into `Prod.mk` and eliminated by `Anf.shrink`,
 then pair-fused directly onto single `Lir.Stmt.limb` / `Lir.Rhs.bsr64` instructions with zero heap
-allocation), and exact conservativity theorems against `IxCC.BigNat.LimbOps`. -/
+allocation), and exact conservativity theorems against `IxCC.Nat.LimbOps`. -/
 
-/-- The five 64-bit hardware limb primitives in `IxCC.BigNat.LimbOps`. -/
+/-- The five 64-bit hardware limb primitives in `IxCC.Nat.LimbOps`. -/
 inductive LimbOp where
   | addCarry64
   | subBorrow64
@@ -329,11 +329,11 @@ namespace LimbOp
 def all : List LimbOp := [.addCarry64, .subBorrow64, .mulWide64, .divWide64, .clz64]
 
 def leanName : LimbOp → String
-  | .addCarry64 => "IxCC.BigNat.addCarry64"
-  | .subBorrow64 => "IxCC.BigNat.subBorrow64"
-  | .mulWide64 => "IxCC.BigNat.mulWide64"
-  | .divWide64 => "IxCC.BigNat.divWide64"
-  | .clz64 => "IxCC.BigNat.clz64"
+  | .addCarry64 => "IxCC.NatLib.addCarry64"
+  | .subBorrow64 => "IxCC.NatLib.subBorrow64"
+  | .mulWide64 => "IxCC.NatLib.mulWide64"
+  | .divWide64 => "IxCC.NatLib.divWide64"
+  | .clz64 => "IxCC.NatLib.clz64"
 
 /-- Full source-level arity (including `divWide64`'s proof argument `_h : hi < d`). -/
 def srcArity : LimbOp → Nat
@@ -356,28 +356,28 @@ def sndIsBool : LimbOp → Bool
   | .addCarry64 | .subBorrow64 => true
   | .mulWide64 | .divWide64 | .clz64 => false
 
-/-! ### Conservativity Theorems against `IxCC.BigNat.LimbOps` -/
+/-! ### Conservativity Theorems against `IxCC.Nat.LimbOps` -/
 
 theorem clz64_conservative (x : UInt64) :
-    (WordOp.eval .w64 .clz64 x.toNat 0).val = (IxCC.BigNat.clz64 x).toNat := by
+    (WordOp.eval .w64 .clz64 x.toNat 0).val = (IxCC.NatLib.clz64 x).toNat := by
   by_cases hx : x = 0
   · subst hx; decide
   · have hx0 : x.toNat ≠ 0 := fun h0 => hx (UInt64.toNat_inj.mp (by simpa using h0))
     have hbeq : (x.toNat == 0) = false := beq_false_of_ne hx0
-    rw [IxCC.BigNat.clz64_toNat_of_ne_zero x hx]
+    rw [IxCC.NatLib.clz64_toNat_of_ne_zero x hx]
     simp only [WordOp.eval, WordResult.val, hbeq, Bool.false_eq_true, ↓reduceIte]
 
 theorem mulWide64_lo_conservative (a b : UInt64) :
-    (WordOp.eval .w64 .mulWideLo a.toNat b.toNat).val = (IxCC.BigNat.mulWide64 a b).1.toNat := by
-  rw [IxCC.BigNat.mulWide64_eq_nat]
+    (WordOp.eval .w64 .mulWideLo a.toNat b.toNat).val = (IxCC.NatLib.mulWide64 a b).1.toNat := by
+  rw [IxCC.NatLib.mulWide64_eq_nat]
   simp only [WordOp.eval, WordResult.val, Width.size, Width.bits, UInt64.toNat_ofNat']
   exact (Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)).symm
 
 theorem mulWide64_hi_conservative (a b : UInt64) :
-    (WordOp.eval .w64 .mulWideHi a.toNat b.toNat).val = (IxCC.BigNat.mulWide64 a b).2.toNat := by
-  rw [IxCC.BigNat.mulWide64_eq_nat]
-  have ha := IxCC.BigNat.uint64_toNat_lt a
-  have hb := IxCC.BigNat.uint64_toNat_lt b
+    (WordOp.eval .w64 .mulWideHi a.toNat b.toNat).val = (IxCC.NatLib.mulWide64 a b).2.toNat := by
+  rw [IxCC.NatLib.mulWide64_eq_nat]
+  have ha := IxCC.NatLib.uint64_toNat_lt a
+  have hb := IxCC.NatLib.uint64_toNat_lt b
   have hdiv : a.toNat * b.toNat / 2 ^ 64 < 2 ^ 64 := by
     rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 64)]
     have h1 : a.toNat * b.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
@@ -388,57 +388,57 @@ theorem mulWide64_hi_conservative (a b : UInt64) :
 
 theorem divWide64_q_conservative (hi lo d : UInt64) (h : hi < d) :
     WordOp.eval3 .w64 .divWideQ hi.toNat lo.toNat d.toNat =
-      some (.word .w64 (IxCC.BigNat.divWide64 hi lo d h).1.toNat) := by
+      some (.word .w64 (IxCC.NatLib.divWide64 hi lo d h).1.toNat) := by
   have hlt : hi.toNat < d.toNat := UInt64.lt_iff_toNat_lt.mp h
-  rw [IxCC.BigNat.divWide64_fst hi lo d h]
+  rw [IxCC.NatLib.divWide64_fst hi lo d h]
   simp only [WordOp.eval3, Width.size, Width.bits, hlt, ↓reduceIte]
 
 theorem divWide64_r_conservative (hi lo d : UInt64) (h : hi < d) :
     WordOp.eval3 .w64 .divWideR hi.toNat lo.toNat d.toNat =
-      some (.word .w64 (IxCC.BigNat.divWide64 hi lo d h).2.toNat) := by
+      some (.word .w64 (IxCC.NatLib.divWide64 hi lo d h).2.toNat) := by
   have hlt : hi.toNat < d.toNat := UInt64.lt_iff_toNat_lt.mp h
-  rw [IxCC.BigNat.divWide64_snd hi lo d h]
+  rw [IxCC.NatLib.divWide64_snd hi lo d h]
   simp only [WordOp.eval3, Width.size, Width.bits, hlt, ↓reduceIte]
 
 theorem addCarry64_lo_conservative (a b : UInt64) (c : Bool) :
     WordOp.eval3 .w64 .addCarryLo a.toNat b.toNat c.toNat =
-      some (.word .w64 (IxCC.BigNat.addCarry64 a b c).1.toNat) := by
+      some (.word .w64 (IxCC.NatLib.addCarry64 a b c).1.toNat) := by
   cases c <;>
-    simp [WordOp.eval3, IxCC.BigNat.addCarry64_eq_nat, Width.size, Width.bits]
+    simp [WordOp.eval3, IxCC.NatLib.addCarry64_eq_nat, Width.size, Width.bits]
 
 theorem addCarry64_out_conservative (a b : UInt64) (c : Bool) :
     WordOp.eval3 .w64 .addCarryOut a.toNat b.toNat c.toNat =
-      some (.word .w64 (IxCC.BigNat.addCarry64 a b c).2.toNat) := by
+      some (.word .w64 (IxCC.NatLib.addCarry64 a b c).2.toNat) := by
   cases c
-  · simp only [WordOp.eval3, IxCC.BigNat.addCarry64_eq_nat, Width.size, Width.bits, Bool.toNat_false,
+  · simp only [WordOp.eval3, IxCC.NatLib.addCarry64_eq_nat, Width.size, Width.bits, Bool.toNat_false,
       beq_self_eq_true, ↓reduceIte, Nat.add_zero, Option.some.injEq, WordResult.word.injEq, true_and]
     split <;> simp [*]
-  · simp only [WordOp.eval3, IxCC.BigNat.addCarry64_eq_nat, Width.size, Width.bits, Bool.toNat_true,
+  · simp only [WordOp.eval3, IxCC.NatLib.addCarry64_eq_nat, Width.size, Width.bits, Bool.toNat_true,
       show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
       WordResult.word.injEq, true_and]
     split <;> simp [*]
 
 theorem subBorrow64_lo_conservative (a b : UInt64) (bIn : Bool) :
     WordOp.eval3 .w64 .subBorrowLo a.toNat b.toNat bIn.toNat =
-      some (.word .w64 (IxCC.BigNat.subBorrow64 a b bIn).1.toNat) := by
-  have ha := IxCC.BigNat.uint64_toNat_lt a
-  have hb := IxCC.BigNat.uint64_toNat_lt b
+      some (.word .w64 (IxCC.NatLib.subBorrow64 a b bIn).1.toNat) := by
+  have ha := IxCC.NatLib.uint64_toNat_lt a
+  have hb := IxCC.NatLib.uint64_toNat_lt b
   cases bIn
-  · simp only [WordOp.eval3, IxCC.BigNat.subBorrow64_eq_nat, Width.size, Width.bits, Bool.toNat_false,
+  · simp only [WordOp.eval3, IxCC.NatLib.subBorrow64_eq_nat, Width.size, Width.bits, Bool.toNat_false,
       UInt64.toNat_ofNat', beq_self_eq_true, ↓reduceIte]
     split <;> · congr 2; exact (Nat.mod_eq_of_lt (by omega)).symm
-  · simp only [WordOp.eval3, IxCC.BigNat.subBorrow64_eq_nat, Width.size, Width.bits, Bool.toNat_true,
+  · simp only [WordOp.eval3, IxCC.NatLib.subBorrow64_eq_nat, Width.size, Width.bits, Bool.toNat_true,
       UInt64.toNat_ofNat', show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
     split <;> · congr 2; exact (Nat.mod_eq_of_lt (by omega)).symm
 
 theorem subBorrow64_out_conservative (a b : UInt64) (bIn : Bool) :
     WordOp.eval3 .w64 .subBorrowOut a.toNat b.toNat bIn.toNat =
-      some (.word .w64 (IxCC.BigNat.subBorrow64 a b bIn).2.toNat) := by
+      some (.word .w64 (IxCC.NatLib.subBorrow64 a b bIn).2.toNat) := by
   cases bIn
-  · simp only [WordOp.eval3, IxCC.BigNat.subBorrow64_eq_nat, Bool.toNat_false,
+  · simp only [WordOp.eval3, IxCC.NatLib.subBorrow64_eq_nat, Bool.toNat_false,
       beq_self_eq_true, ↓reduceIte, Nat.add_zero, Option.some.injEq, WordResult.word.injEq, true_and]
     split <;> simp [*]
-  · simp only [WordOp.eval3, IxCC.BigNat.subBorrow64_eq_nat, Bool.toNat_true,
+  · simp only [WordOp.eval3, IxCC.NatLib.subBorrow64_eq_nat, Bool.toNat_true,
       show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
       WordResult.word.injEq, true_and]
     split <;> simp [*]

@@ -1,8 +1,8 @@
 import IxCC.Rt.Rc.Array.Proof.OpsExtract
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
 import IxCC.Rt.Rc.Array.Wrappers
-import IxCC.Rt.BigNat.LeafCell
-import IxCC.BigNat.Proof.NatEntry
+import IxCC.Rt.NatCells.LeafCell
+import IxCC.Nat.Proof.Entry
 
 /-! # `natToLimbs`, specified
 
@@ -29,11 +29,11 @@ open IxCC.X86 (Memory)
 open Ops
 
 /-- The limbs of a leaf cell are the canonical limbs of its natural. -/
-theorem _root_.IxCC.Rt.BigNat.NatLeafCell.limbs_eq {mem : Memory} {addr : Word}
+theorem _root_.IxCC.Rt.NatCells.NatLeafCell.limbs_eq {mem : Memory} {addr : Word}
     {refs cls cap : Nat} {limbs : List Word} {n : Nat}
-    (h : IxCC.Rt.BigNat.NatLeafCell mem addr refs cls cap limbs n) :
+    (h : IxCC.Rt.NatCells.NatLeafCell mem addr refs cls cap limbs n) :
     limbs = (IxCC.NatRep.limbsOf n).map UInt64.ofNat := by
-  have ht := IxCC.BigNat.NatEntry.toLimbs_toNat h.wf
+  have ht := IxCC.NatEntry.toLimbs_toNat h.wf
   rw [h.val] at ht
   rw [← IxCC.NatRep.toList_toLimbs, ht]
 
@@ -160,7 +160,7 @@ theorem wrapToLimbs_big {P : Program} {fn : FunId} {t : ArrWrapperFns}
     (hx : P.funcs[t.extract]? = some (extract t.ops (.packed .w64)))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
-    {limbs : List Word} {n : Nat} (h : IxCC.Rt.BigNat.NatLeafCell mem a refs cls cap limbs n)
+    {limbs : List Word} {n : Nat} (h : IxCC.Rt.NatCells.NatLeafCell mem a refs cls cap limbs n)
     (ha : Allocated base bump lists a (classBytes cls))
     (hroom : AllocRoom bump limit lists (.packed .w64) limbs.length) :
     ∃ b mem' bump' lists',
@@ -168,7 +168,7 @@ theorem wrapToLimbs_big {P : Program} {fn : FunId} {t : ArrWrapperFns}
       ArrCell mem' b 1 (allocClass (.packed .w64) limbs.length)
         ((ElemKind.packed .w64).capOfClass (allocClass (.packed .w64) limbs.length)) (.packed .w64)
         ((IxCC.NatRep.limbsOf n).map UInt64.ofNat) ∧
-      IxCC.Rt.BigNat.NatLeafCell mem' a refs cls cap limbs n ∧
+      IxCC.Rt.NatCells.NatLeafCell mem' a refs cls cap limbs n ∧
       ArrayAllocator mem' ctx base bump' limit lists' ∧
       Allocated base bump' lists' b (classBytes (allocClass (.packed .w64) limbs.length)) ∧
       Allocated base bump' lists' a (classBytes cls) ∧
@@ -303,11 +303,11 @@ theorem canonical_trim (xs : List Word) :
 
 /-- The significant limbs as the library's array: canonical, with the natural's value. -/
 theorem trim_wf_val (xs : List Word) :
-    IxCC.BigNat.WF (xs.take (trimLen xs xs.length)).toArray ∧
-      IxCC.BigNat.toNat (xs.take (trimLen xs xs.length)).toArray =
+    IxCC.NatLib.WF (xs.take (trimLen xs xs.length)).toArray ∧
+      IxCC.NatLib.toNat (xs.take (trimLen xs xs.length)).toArray =
         IxCC.NatRep.natOfLimbs (xs.map UInt64.toNat) := by
-  refine ⟨IxCC.BigNat.NatEntry.wf_of_canonical (by simpa using canonical_trim xs), ?_⟩
-  rw [← IxCC.BigNat.NatEntry.ofLimbs_eq_toNat, IxCC.NatRep.ofLimbs_spec, natOfLimbs_trim xs]
+  refine ⟨IxCC.NatEntry.wf_of_canonical (by simpa using canonical_trim xs), ?_⟩
+  rw [← IxCC.NatEntry.ofLimbs_eq_toNat, IxCC.NatRep.ofLimbs_spec, natOfLimbs_trim xs]
 
 /-- The scan of `wrapOfLimbs` (blocks 3 and 4) from `L` limbs: one charge per skipped limb, then
 block 9 when no limb is significant, else block 5 with the count and the top limb. -/
@@ -551,7 +551,7 @@ theorem wrapOfLimbs_big {P : Program} {fn : FunId} {t : ArrWrapperFns}
       Returns1 P fn (toLimbsEnv a) mem ctx
         (xs.length - trimLen xs xs.length + (copyCharges (.packed .w64) (trimLen xs xs.length) + 5))
         b mem' ∧
-      IxCC.Rt.BigNat.NatLeafCell mem' b 1 (allocClass (.packed .w64) (trimLen xs xs.length))
+      IxCC.Rt.NatCells.NatLeafCell mem' b 1 (allocClass (.packed .w64) (trimLen xs xs.length))
         ((ElemKind.packed .w64).capOfClass (allocClass (.packed .w64) (trimLen xs xs.length)))
         (xs.take (trimLen xs xs.length)) (IxCC.NatRep.natOfLimbs (xs.map UInt64.toNat)) ∧
       ArrCell mem' a refs cls cap (.packed .w64) xs ∧
@@ -645,7 +645,7 @@ theorem wrapToLimbs_big_refuses {P : Program} {fn : FunId} {t : ArrWrapperFns}
     (hx : P.funcs[t.extract]? = some (extract t.ops (.packed .w64)))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
-    {limbs : List Word} {n : Nat} (h : IxCC.Rt.BigNat.NatLeafCell mem a refs cls cap limbs n)
+    {limbs : List Word} {n : Nat} (h : IxCC.Rt.NatCells.NatLeafCell mem a refs cls cap limbs n)
     (hno : Refused bump limit lists (.packed .w64) limbs.length)
     (rest : List Frame) (clock : Nat) :
     Sem.Reaches (semStep P) (State.mk mem ctx ({ fn, label := 0, pos := 0, env := toLimbsEnv a } ::

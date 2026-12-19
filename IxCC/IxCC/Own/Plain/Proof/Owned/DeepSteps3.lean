@@ -1415,7 +1415,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
       · exact absurd rfl (hnotArrEq _)
       · rfl
     have hnoCons : ArgUse.consume ∉ (lamSig op args.length nc).args := by
-      cases nc <;> simp [lamSig, PrimSig.scalar, PrimSig.bigNat]
+      cases nc <;> simp [lamSig, PrimSig.scalar, PrimSig.natCell]
     have hΓ1 : Γ₁ = Γ ∧ allCD = true := by
       rw [hsigEq, takeConsumedDun_noConsume Γ args hnoCons] at htcD
       simp only [Except.ok.injEq, Prod.mk.injEq] at htcD
@@ -1440,7 +1440,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
       cases nc with
       | false => exact Or.inl rfl
       | true =>
-        simp only [lamSig, PrimSig.bigNat]
+        simp only [lamSig, PrimSig.natCell]
         cases scalarImmResult op <;> simp
     exact deep_bind_readOnly st hx (lamSig op args.length nc) hev flat' hreach hΓ'Eq hresCase
       hPrimHeap

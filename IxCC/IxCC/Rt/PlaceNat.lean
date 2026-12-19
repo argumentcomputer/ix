@@ -1,6 +1,6 @@
 import IxCC.Rt.Rc.Proof.AllocBump
 import IxCC.Rt.Rc.Array.Kind
-import IxCC.BigNat.Basic
+import IxCC.Nat.Basic
 
 /-!
 # Placing `Nat` inputs of any size in the region (`Rt.placeNatArgs`)
@@ -28,7 +28,7 @@ def storeWordsFrom (m : X86.Memory) (base : Word) : Nat → List Word → X86.Me
   | k, w :: ws => storeWordsFrom (m.write .w64 (base + UInt64.ofNat (8 * k)) w) base (k + 1) ws
 
 /-- The canonical limbs of a natural. -/
-def natLimbs (n : Nat) : List Word := (IxCC.BigNat.ofNat n).toList
+def natLimbs (n : Nat) : List Word := (IxCC.NatLib.ofNat n).toList
 
 /-- The size class of a leaf cell of `k` limbs: the least class holding its header, size and
 capacity words and the limbs. -/
