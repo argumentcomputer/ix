@@ -16578,23 +16578,7 @@ private theorem recCtorCheckedJ_of_declUniformProof {env₀ env₂ : Env md}
   have hfvGetD : fvs0.getD i default = fvs0[i] := by simp [List.getD_eq_getElem?_getD, hfvSome]
   dsimp only
   cases hki : x.kinds.getD i .ordinary with
-  | ordinary =>
-    have hkiSome : x.kinds[i]? = some .ordinary := by
-      have hiK : i < x.kinds.length := by omega
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hiK, Option.getD_some] at hki
-      rw [List.getElem?_eq_getElem hiK, hki]
-    have hfkI := hfk i fvs0[i] .ordinary hfvSome hkiSome
-    rcases hfkI with ⟨hnoOcc, _, _⟩ | ⟨_, _, _, _, _, _, _, hcon⟩
-    · rw [Expr.nestOccMemo_eq] at hnoOcc
-      have hmf0 : fvs0[i].fvarTypeD.memberFree w.p₁.memberNames = true :=
-        memberFree_of_nestOcc_false hnoOcc
-      rw [← hfvGetD, hfvIEq] at hmf0
-      have hmfBs : (bsN.getD i default).1.memberFree w.p₁.memberNames = true :=
-        memberFree_of_instLeft (fvs0.take i) 0 _ hmf0
-      rw [exprMemberFree_eq_memberFree, hspecNames, hwiEq]
-      refine memberFree_instLeft (fun v hv => ?_) hmfBs
-      obtain ⟨_, _, rfl⟩ := hdfvsAreFvars i v hv; rfl
-    · cases hcon
+  | ordinary => trivial
   | recursive t tl =>
     have hkiSome : x.kinds[i]? = some (.recursive t tl) := by
       have hiK : i < x.kinds.length := by omega
@@ -17644,7 +17628,7 @@ private theorem uniformRecsProof_of_declUniformProof {env₀ env₂ : Env md} {b
         have hcFt : c < w.g.formerTys.length := by rw [hG.formerTys_len]; exact hcLt
         obtain ⟨ci, hci, hciPfvs, hciDs, _, hauxP⟩ := B.hClsProps c hcLt
         obtain ⟨hciNone, hciNeQ, hciNotMem, cvC, capsC, instTy, ibs, sC, hfC, husLenC, hnpC, hdsLenC,
-          hinstTyC, hpiSortC, hnIdxC, hsCEval, _, hctLenC, hctAlignC, hdsInf, hAppInf⟩ := hauxP hcGe
+          hinstTyC, hpiSortC, hnIdxC, hsCEval, _, hctLenC, hctAlignC, _, _⟩ := hauxP hcGe
         have hft := hG.formerTys_ok c ci w.g.formerTys[c] hci (List.getElem?_eq_getElem hcFt)
         have hftEq : w.g.formerTys[c] = cvC.type.instantiateLevelParams cvC.levelParams ci.lvls := by
           rcases hft with ⟨_, htm, _⟩ | ⟨_, cvC', capsC', hfC', hfeq⟩
@@ -17655,9 +17639,7 @@ private theorem uniformRecsProof_of_declUniformProof {env₀ env₂ : Env md} {b
           B.hExt1C.find hfC, husLenC, hnpC, hdsLenC,
           fun d hd =>
             let ⟨hlbb, hws, _, hflm, hcr⟩ := hciDs d hd
-            let ⟨td, htd⟩ := hdsInf d hd
-            ⟨hlbb, hws, hflm, constsResolve_of_envExt B.hExt1C hcr, td, Ix.Kernel.Rules.Infer.weaken B.hExt1C htd⟩,
-          let ⟨tM, htM⟩ := hAppInf; ⟨tM, Ix.Kernel.Rules.Infer.weaken B.hExt1C htM⟩,
+            ⟨hlbb, hws, hflm, constsResolve_of_envExt B.hExt1C hcr⟩,
           by rw [List.getElem?_eq_getElem hcFt, hftEq],
           hinstTyC,
           by rw [hnIdxC]; exact piBinders_stripPis instTy ibs (.sort sC) hpiSortC,
@@ -18407,7 +18389,7 @@ theorem uniformBlockChecked_of_declUniformRunJ {env₀ env₂ : Env md}
         exact ⟨w.cvTas[0].type, w.cvTas[m].type, tq0, tqM,
           by simp [bw, List.getElem?_map, List.getElem?_eq_getElem h0Cv],
           by simp [bw, List.getElem?_map, List.getElem?_eq_getElem hmCv],
-          h0', hM', hlen, hdoms'⟩
+          h0', hM', hlen, Or.inl hdoms'⟩
       ctorFieldSorts_len := by simp [bw, hw.ctors_ok.2.1, hspecLen]
       ctors_ok := fun m hm => by
         have hm1 : m < w.p₁.members.length := hspecLen ▸ hm
@@ -18505,13 +18487,13 @@ theorem uniformBlockChecked_of_declUniformRunJ {env₀ env₂ : Env md}
             rw [henv1Eq, h1, h2]; exact hrunC,
           by rw [hprops.1, hprops.2.2.1, hnF_j]; exact hstC,
           by rw [hmemNameEq, hprops.2.2.1, hnF_j, hmemNIdx]; exact hresOk,
-          by rw [hprops.1]; exact hcq, htq, by rw [henv1Eq]; exact hdoms,
+          by rw [hprops.1]; exact hcq, htq, Or.inl (by rw [henv1Eq]; exact hdoms),
           by rw [hprops.2.2.1, hnF_j]; exact hxq,
           by rw [hmemNameEq]; exact hfnXq, htkXq, by rw [hmemNIdx]; exact hlenXq,
           by rw [henv1Eq]; exact hcrXq,
           fun e he =>
             let ⟨h1, h2⟩ := hidxXq e he
-            ⟨h1, by rw [exprMemberFree_eq_memberFree, hspecNames]; exact h2⟩,
+            ⟨Or.inl h1, by rw [exprMemberFree_eq_memberFree, hspecNames]; exact h2⟩,
           ⟨by rw [hprops.2.2.1, hnF_j]; exact hbfs.1, fun i hi => by
             have hi' : i < w.p₁.members[m].ctors[j].2 := by rw [hprops.2.2.1, hnF_j] at hi; exact hi
             obtain ⟨fv, ty', u', hfv, hu', hinf, hsr, hle, _⟩ := hbfs.2 i hi'

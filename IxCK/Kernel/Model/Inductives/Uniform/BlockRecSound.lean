@@ -8670,466 +8670,230 @@ structure ClassDatum {μ : CheckMode} {env env₂ : Env md}
   hMSlotLt : mSlot < w.g.slots.length
   hDCanon : u.lfpBlocks.find? (fun D' => D'.names == capsC.all) = some D
 
-/-- Construct `ClassDatum` for every class `c < w.g.cls.length`. -/
-theorem classDatum_exists {μ : CheckMode} {env env₂ : Env md}
+/-- Construct `ClassDatum` for root member classes `c < spec.members.length`. -/
+private theorem classDatum_root_exists {μ : CheckMode} {env env₂ : Env md}
     {spec : UniformBlockSpec md} {w : UniformRecsWitness md}
     (u : EnvModelU V μ env) (h : UniformRecsProof (rulesJW (md := md)) env spec env₂ w)
     (φ : LevelParam → Nat) (rb : RootBlockData u h φ)
-    {c : Nat} (hc : c < w.g.cls.length) :
+    {c : Nat} (hck : c < spec.members.length) :
     Nonempty (ClassDatum u h φ rb c) := by
   let m := u.mp.base2
-  let hJ := judgeSoundW_rulesJW u.mp
-  obtain ⟨mSlot, hMSlot, hMSlotLt, _⟩ := h.motive_slots c hc
-  -- Helper: `CtxOk` at `rb.paramAs.reverse` for any expression with `FvarLeavesMatch w.g.params`
-  have hCtxOfParams : ∀ {e : Expr md}, FvarLeavesMatch w.g.params e →
-      CtxOk m φ spec.nP rb.paramAs.reverse e := by
-    intro e hfm
-    have hPre := fvarLeavesMatch_ctxOkPrefix (m := m) (φ := φ)
-      (fvs := w.g.params) (As := rb.paramAs)
-      (by rw [rb.hParamAsLen, h.g_params_len])
-      (fun i fv a hfv ha => by
-        obtain ⟨_, hws, _, _, hden, hwd⟩ := rb.hParamsFvs i fv a hfv ha
-        exact ⟨hws, hden, hwd⟩) hfm
-    rw [h.g_params_len] at hPre
-    exact hPre.toCtxOk
-  by_cases hck : c < spec.members.length
-  · -- Root member class `c < k`
-    obtain ⟨mem, synTy, ci, hmem, hsyn, hci, _, hind, hlvls, hds, hnPc, hnIdx, hctors, hFT⟩ :=
-      h.member_classes c hck
-    obtain ⟨mem', hmem', _, hall, hnP, hcapsCtors, hFind, hCtorsFind⟩ := h.members_stored c hck
-    rw [hmem] at hmem'; cases hmem'
-    obtain ⟨mem2, synTy2, abSyn, hmem2, hsyn2, hnfSyn, hlbSyn, habSynLen, habSynPos,
-      hsynDen, hsynWd, _, hTakeEq, hDropEq⟩ := rb.synOk c hck
-    rw [hmem] at hmem2; cases hmem2
-    rw [hsyn] at hsyn2; cases hsyn2
-    obtain ⟨mem3, synTy3, bs3, s3, hmem3, hsyn3, hstrip3, _, _⟩ := h.member_syn_ok c hck
-    rw [hmem] at hmem3; cases hmem3
-    rw [hsyn] at hsyn3; cases hsyn3
-    have hcK : c < rb.D₀.k := by rw [rb.hK]; exact hck
-    have hDlen : rb.D₀.names.length = rb.D₀.k := u.lfpCover.len rb.D₀ rb.hD₀in
-    have hIndD : rb.D₀.member c = ci.ind := by
-      rw [hind]
-      show rb.D₀.names.getD c default = mem.cv.name
-      rw [rb.hNames]
-      simp [UniformBlockSpec.memberNames, List.getD_eq_getElem?_getD, hmem]
-    have hMemLps : mem.cv.levelParams = spec.lps :=
-      h.member_lps mem (List.mem_of_getElem? hmem)
-    have hψEq : Level.substFn φ mem.cv.levelParams ci.lvls = φ := by
-      rw [hMemLps, hlvls]
-      exact Ix.Kernel.Level.substFn_param_self φ spec.lps
-    have hDsLen : ci.ds.length = ci.nPc := by rw [hds, hnPc, h.g_params_len]
-    have hDsW : ∀ d ∈ ci.ds, Expr.WScoped spec.nP d ∧ d.looseBVarsBounded 0 = true ∧
-        FvarLeavesMatch w.g.params d := by
-      intro d hd
-      rw [hds] at hd
-      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hd
-      have hiN : i < spec.nP := by rw [← h.g_params_len]; exact hi
-      have hpA : rb.paramAs[i]? = some (rb.paramAs[i]'(by rw [rb.hParamAsLen]; exact hiN)) :=
-        List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hiN)
-      obtain ⟨⟨dom, hfvEq⟩, hws, _, hfm, _, _⟩ :=
-        rb.hParamsFvs i w.g.params[i] _ (List.getElem?_eq_getElem hi) hpA
-      have hdomEq : w.g.params[i].fvarTypeD = dom := by rw [hfvEq]; rfl
-      refine ⟨?_, ?_, ?_⟩
-      · rw [hfvEq]; simp [Expr.WScoped, hiN, hdomEq ▸ hws]
-      · rw [hfvEq]; rfl
-      · intro l hl
-        rw [hfvEq] at hl
-        simp only [Expr.fvarLeaves, List.mem_cons] at hl
-        rcases hl with rfl | hl'
-        · exact ⟨w.g.params[i], List.getElem?_eq_getElem hi, by rw [hfvEq]; rfl⟩
-        · exact hfm l (by rw [hdomEq]; exact hl')
-    let dsAs : List AnnotTerm := (List.range spec.nP).map fun i => .bvar (spec.nP - 1 - i)
-    have hDsSp : DenoteMetaSpine m.acval env φ spec.nP ci.ds dsAs := by
-      rw [hds]
-      have hgo : ∀ (k : Nat), k ≤ spec.nP →
-          DenoteMetaSpine m.acval env φ spec.nP (w.g.params.drop (spec.nP - k))
-            (((List.range spec.nP).drop (spec.nP - k)).map fun i => AnnotTerm.bvar (spec.nP - 1 - i)) := by
-        intro k
-        induction k with
-        | zero =>
-          intro _
-          rw [Nat.sub_zero, List.drop_of_length_le (by rw [h.g_params_len]; exact Nat.le_refl _),
-              List.drop_of_length_le (by simp)]
-          exact .nil
-        | succ k ih =>
-          intro hle
-          have hidx : spec.nP - (k + 1) < spec.nP := by omega
-          have hfvGet : w.g.params[spec.nP - (k + 1)]? = some (w.g.params[spec.nP - (k + 1)]'(by rw [h.g_params_len]; exact hidx)) :=
-            List.getElem?_eq_getElem (by rw [h.g_params_len]; exact hidx)
-          have hpA : rb.paramAs[spec.nP - (k + 1)]? = some (rb.paramAs[spec.nP - (k + 1)]'(by rw [rb.hParamAsLen]; exact hidx)) :=
-            List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hidx)
-          obtain ⟨⟨dom, hfvEq⟩, _, _, _, _, _⟩ := rb.hParamsFvs _ _ _ hfvGet hpA
-          have hdropR : (List.range spec.nP).drop (spec.nP - (k + 1)) =
-              (spec.nP - (k + 1)) :: (List.range spec.nP).drop (spec.nP - (k + 1) + 1) := by
-            rw [List.drop_eq_getElem_cons (by rw [List.length_range]; exact hidx), List.getElem_range]
-          rw [List.drop_eq_getElem_cons (by rw [h.g_params_len]; exact hidx), hdropR, List.map_cons]
-          refine .cons ?_ ?_
-          · rw [hfvEq]; simp [denoteMeta]
-          · have hsub : spec.nP - (k + 1) + 1 = spec.nP - k := by omega
-            rw [hsub]; exact ih (by omega)
-      simpa using hgo spec.nP (Nat.le_refl _)
-    have hDsEval : ∀ (ρ : Nat → V) (pVals : List V), pVals.length = spec.nP →
-        dsAs.map (interp V (consList pVals ρ)) = pVals := by
-      intro ρ pVals hpLen
-      refine List.ext_getElem (by simp [dsAs, hpLen]) fun i hi1 hi2 => ?_
-      have hiN : i < spec.nP := by simp [dsAs] at hi1; exact hi1
-      simp only [dsAs, List.getElem_map, List.getElem_range, interp_bvar]
-      rw [← hpLen]
-      exact consList_getElem pVals ρ i hi2
-    have hDsFit : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-        (∀ a ∈ dsAs, WellDenotedV V (consList pVals ρ) a) ∧
-        SpineFit ρ (rb.D₀.params (Level.substFn φ mem.cv.levelParams ci.lvls))
-          (dsAs.map (interp V (consList pVals ρ))) := by
-      intro ρ pVals hfit
-      have hpLen : pVals.length = spec.nP := (SpineFit.length_eq hfit).trans rb.hParamAsLen
-      refine ⟨fun a ha => ?_, ?_⟩
-      · obtain ⟨i, _, rfl⟩ := List.mem_map.mp ha
-        unfold WellDenotedV; simp
-      · rw [hψEq, hDsEval ρ pVals hpLen]
-        exact (rb.hParamFit ρ pVals).mp hfit
-    obtain ⟨instTy, hInstTy⟩ := uInstPisWith_exists_of_stripPis
-      ci.ds (k := mem.nIdx) (by rw [hDsLen, hnPc]; exact hstrip3)
-    have hInstTyW : Expr.WScoped spec.nP instTy := by
-      have hfr := uInstPisWith_frame (d := spec.nP) ci.ds hInstTy
-        ⟨Expr.WScoped.of_not_hasFvar hnfSyn, hlbSyn, fun l hl => by
-          rw [Expr.fvarLeaves_eq_nil_of_not_hasFvar hnfSyn] at hl; exact nomatch hl⟩
-        (fun a ha => ⟨(hDsW a ha).1, (hDsW a ha).2.1,
-          fvarLeavesMatch_leavesBounded (fun i fv hfv => by
-            have hi : i < spec.nP := by rw [← h.g_params_len]; exact (List.getElem?_eq_some_iff.mp hfv).1
-            exact (rb.hParamsFvs i fv _ hfv (List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hi))).2.2.1)
-            (hDsW a ha).2.2⟩)
-      exact hfr.1
-    have hInstTyLb : instTy.looseBVarsBounded 0 = true :=
-      uInstPisWith_looseBVarsBounded ci.ds (fun a ha => (hDsW a ha).2.1) hlbSyn hInstTy
-    have hdenInst0 : denoteMeta m.acval env φ spec.nP instTy =
-        some (Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1)
-          (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ)))) := by
-      have hsynD : denoteMeta m.acval env φ spec.nP synTy =
-          some (mkPisAV abSyn (.sort (spec.resSort.eval φ))) :=
-        denoteMeta_depth_of_closed m.acval_closed hnfSyn
-          (fun k => denoteMeta_closed m.acval_erase m.cval_closed hnfSyn hlbSyn hsynDen 1 k)
-          hsynDen spec.nP
-      obtain ⟨dsPis, hinstAt⟩ := uInstPisWith_eq_instPisAt ci.ds hInstTy
-      obtain ⟨restA, hrestDen, hpeel⟩ :=
-        Rules.denoteMeta_instPisAt_peel m.acval_closed (acval_inst_self_of m) ci.ds hinstAt
-          (Expr.WScoped.of_not_hasFvar hnfSyn)
-          (fun a ha => ⟨(hDsW a ha).1, (hDsW a ha).2.1⟩)
-          hsynD hDsSp
-      have hsplit : abSyn = abSyn.take spec.nP ++ abSyn.drop spec.nP :=
-        (List.take_append_drop _ _).symm
-      have htele : PiTeleAV spec.nP (mkPisAV abSyn (.sort (spec.resSort.eval φ)))
-          (((abSyn.take spec.nP).map (·.2.2)).reverse)
-          (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ))) := by
-        have h1 := piTeleAV_mkPisAV (abSyn.take spec.nP)
-          (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ)))
-        rw [← mkPisAV_append, ← hsplit, List.length_take, habSynLen,
-          show min spec.nP (spec.nP + mem.nIdx) = spec.nP by omega] at h1
-        exact h1
-      have hdsLen : dsAs.length = spec.nP := by simp [dsAs]
-      have hpeel' := peelPis_of_piTeleAV spec.nP htele hdsLen
-      rw [hpeel] at hpeel'
-      have hrestEq : restA = Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1)
-          (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ))) := by
-        rw [hdsLen]
-        exact Option.some.inj hpeel'
-      rw [← hrestEq]; exact hrestDen
-    let idxBs : List (Nat × Nat × AnnotTerm) :=
-      (abSyn.drop spec.nP).zipIdx.map fun p =>
-        (p.1.1, p.1.2.1, Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1 + p.2) p.1.2.2)
-    obtain ⟨hIdxLen0, hInstSeqEq, hIdxSpEq⟩ :=
-      mkPisAV_instSeq_sort (V := V) dsAs (abSyn.drop spec.nP) (spec.resSort.eval φ)
-    have hIdxLen : idxBs.length = ci.nIdx := by
-      dsimp only [idxBs]; rw [hIdxLen0, List.length_drop, habSynLen, hnIdx]; omega
-    have hInstDen : denoteMeta m.acval env φ spec.nP instTy =
-        some (mkPisAV idxBs (.sort (spec.resSort.eval φ))) := by
-      rw [hdenInst0, hInstSeqEq]
-    have hIdxOk : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-        let ψ := Level.substFn φ mem.cv.levelParams ci.lvls
-        let psC := dsAs.map (interp V (consList pVals ρ))
-        WellDenotedV V (consList pVals ρ) (mkPisAV idxBs (.sort (spec.resSort.eval φ))) ∧
-        (∀ is : List V,
-          SpineFit (consList pVals ρ) (idxBs.map (·.2.2)) is ↔
-            SpineFit (consList psC ρ) (rb.D₀.ids c ψ) is) ∧
-        (∀ is : List V, SpineFit (consList psC ρ) (rb.D₀.ids c ψ) is →
-          ci.nIdx = (rb.D₀.ids c ψ).length ∧
-          rb.D₀.w ψ = spec.resSort.eval φ ∧
-          appList (interp V (consList pVals ρ)
-            (AnnotTerm.mkAppN (m.acval ci.ind ψ) dsAs)) is =
-            app (rb.D₀.carrier ψ (consList psC ρ) c) (tupW (rb.D₀.u c ψ) is)) := by
-      intro ρ pVals hfit
-      dsimp only
-      have hpLen : pVals.length = spec.nP := (SpineFit.length_eq hfit).trans rb.hParamAsLen
-      have hpsC : dsAs.map (interp V (consList pVals ρ)) = pVals := hDsEval ρ pVals hpLen
-      have hDfit : SpineFit ρ (rb.D₀.params φ) pVals := (rb.hParamFit ρ pVals).mp hfit
-      have hDfit' : SpineFit (consList pVals ρ) (rb.D₀.params φ) pVals :=
-        ((lfp_closed_params_ids m rb.hReads₀ rb.hClause₀ hcK φ).1 ρ (consList pVals ρ) pVals).mp hDfit
-      have hSynTake : SpineFit (consList pVals ρ) ((abSyn.take spec.nP).map (·.2.2)) pVals :=
-        (hTakeEq (consList pVals ρ) pVals).mpr hDfit'
-      have hWdDrop : WellDenotedV V (chain V (consList pVals ρ) dsAs)
-          (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ))) := by
-        rw [chain_eq_consList, hpsC]
-        have h1 := wellDenotedV_mkPisAV_drop (as := pVals) (by rw [hpLen, habSynLen]; omega)
-          (hsynWd (consList pVals ρ)) (by rw [hpLen]; exact hSynTake)
-        rwa [hpLen] at h1
-      have hWdIdx : WellDenotedV V (consList pVals ρ) (mkPisAV idxBs (.sort (spec.resSort.eval φ))) := by
-        rw [← hInstSeqEq]
-        exact wellDenotedV_instSeq dsAs (hDsFit ρ pVals hfit).1 hWdDrop
-      refine ⟨hWdIdx, fun is => ?_, fun is his => ?_⟩
-      · rw [hIdxSpEq (consList pVals ρ) is, hpsC, hψEq]
-        refine (hDropEq (consList pVals ρ) pVals hDfit').1 is |>.trans ?_
-        exact (lfp_closed_params_ids m rb.hReads₀ rb.hClause₀ hcK φ).2 (consList pVals ρ) ρ pVals hDfit' is
-      · rw [hψEq, hpsC] at his ⊢
-        obtain ⟨hnI, hwEq⟩ := (hDropEq ρ pVals hDfit).2 is his
-        refine ⟨hnIdx.trans hnI, hwEq, ?_⟩
-        rw [interp_mkAppN,
-          ← List.foldl_map (f := interp V (consList pVals ρ)) (g := app), hpsC]
-        show is.foldl app (pVals.foldl app (interp V (consList pVals ρ) (m.acval ci.ind φ))) = _
-        rw [← List.foldl_append,
-          interp_eq_of_closed (m.cval_closed ci.ind φ) (consList pVals ρ) ρ, ← hIndD]
-        exact rb.hClause₀.leaf c hcK φ ρ pVals is hDfit his
-    have hCaps := rb.hOwn₀.capsCtors c hcK mem.cv mem.caps ((hIndD.trans hind).symm ▸ hFind)
-    have hCtorsLen : ci.ctors.length = rb.D₀.nctors c := by
-      rw [hctors, List.length_map, ← List.length_map (f := fun x : UniformCtorSpec md => x.cv.name),
-          ← hcapsCtors, hCaps.1]
-    have hCtorsAlign : ∀ j, j < ci.ctors.length → ∃ cA,
-        ci.ctors[j]? = some cA ∧ cA.1.name = rb.D₀.ctorName c j ∧
-        env.find? cA.1.name = some (.ctorInfo cA.1 ci.nPc cA.2) := by
-      intro j hj
-      have hjM : j < mem.ctors.length := by rw [hctors, List.length_map] at hj; exact hj
-      refine ⟨(mem.ctors[j].cv, mem.ctors[j].nF), ?_, ?_, ?_⟩
-      · rw [hctors, List.getElem?_map, List.getElem?_eq_getElem hjM]; rfl
-      · have h1 := hCaps.2.1 j (hCtorsLen ▸ hj)
-        rw [hcapsCtors, List.getD_eq_getElem?_getD, List.getElem?_map,
-            List.getElem?_eq_getElem hjM] at h1
-        exact h1
-      · rw [hnPc]; exact hCtorsFind mem.ctors[j] (List.getElem_mem hjM)
-    exact ⟨⟨ci, hci, rb.D₀, rb.hD₀in, rb.hClause₀, rb.hStored₀, rb.hReads₀, rb.hCtorReads₀,
-      rb.hOwn₀, hDlen, rb.hN, c, hcK, hIndD, mem.cv, mem.caps, hind.symm ▸ hFind,
-      by rw [hMemLps, hlvls, List.length_map], hnPc.trans hnP.symm, hDsLen, hDsW, dsAs, hDsSp,
-      hDsFit, synTy, hFT, instTy, hInstTy, hInstTyW, hInstTyLb, idxBs, hIdxLen, hInstDen, hIdxOk,
-      fun _ => ⟨rfl, rfl, hψEq, hDsEval⟩, fun hge => absurd hck (Nat.not_lt.mpr hge),
-      hCtorsLen, hCtorsAlign, mSlot, hMSlot, hMSlotLt, hall.symm ▸ rb.hD₀Canon⟩⟩
-  · -- Auxiliary outside container class `k ≤ c < K`
-    have hckGe : spec.members.length ≤ c := Nat.le_of_not_lt hck
-    obtain ⟨ci, cvC, capsC, instTy, ibs, sC, hci, _, hneQ, _, hFind, hLvlsLen, hNParams,
-      hDsLen, hDsInf, ⟨tM, htM⟩, hFT, hInstTy, hInstStrip, hsCEv, hCtorsLen0, hCtorsInf, _⟩ :=
-      h.aux_classes c hckGe hc
-    obtain ⟨D, mc, hDCanon, hDin, _, hmc, hInd⟩ :=
-      findLfpFor_exists u hFind hneQ
-    obtain ⟨hClause, hStored, hReads, hCtorReads⟩ := u.lfp_ok D hDin
-    have hOwn : LfpOwn env D := u.lfpCover.own D hDin
-    have hDlen : D.names.length = D.k := u.lfpCover.len D hDin
-    have hDwid : D.N = D.k := u.lfpCover.wid D hDin
-    let ψ := Level.substFn φ cvC.levelParams ci.lvls
-    have hFormerSort := hOwn.formerSort mc hmc cvC capsC (hInd.symm ▸ hFind)
-      cvC.levelParams ci.lvls ci.ds instTy ci.nIdx ibs sC rfl hLvlsLen
-      (hDsLen.trans hNParams) hInstTy hInstStrip
-    have hWaux : D.w ψ = spec.resSort.eval φ := by
-      have h1 := (hFormerSort.2 φ).1
-      rw [hsCEv φ] at h1
-      exact h1.symm
-    have hNIdxAux : ci.nIdx = (D.ids mc ψ).length := (hFormerSort.2 φ).2
-    have hDsW : ∀ d ∈ ci.ds, Expr.WScoped spec.nP d ∧ d.looseBVarsBounded 0 = true ∧
-        FvarLeavesMatch w.g.params d := fun d hd => by
-      obtain ⟨hlb, hws, hfm, _, _⟩ := hDsInf d hd
-      exact ⟨hws, hlb, hfm⟩
-    have hLbOfFm : ∀ {e : Expr md}, FvarLeavesMatch w.g.params e → Expr.LeavesBounded e :=
-      fun hfm => fvarLeavesMatch_leavesBounded (fun i fv hfv => by
-        have hi : i < spec.nP := by rw [← h.g_params_len]; exact (List.getElem?_eq_some_iff.mp hfv).1
-        exact (rb.hParamsFvs i fv _ hfv (List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hi))).2.2.1) hfm
-    have hDsReadAll : ∀ d ∈ ci.ds, ∃ dA, denoteMeta m.acval env φ spec.nP d = some dA ∧
-        ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-          WellDenotedV V (consList pVals ρ) dA := by
-      intro d hd
-      obtain ⟨hlb, hws, hfm, _, td, htd⟩ := hDsInf d hd
-      have hCtx := hCtxOfParams hfm
-      obtain ⟨dA, hdDen⟩ := hJ.accepted φ htd hws hlb (hLbOfFm hfm)
-      obtain ⟨tdA, htdDen⟩ := hJ.reads φ htd hws hlb (hLbOfFm hfm) hCtx hdDen
-      obtain ⟨hwd, _, _⟩ := hJ.infer φ htd hws hlb (hLbOfFm hfm) hCtx hdDen htdDen
-      exact ⟨dA, hdDen, fun ρ pVals hfit => hwd (consList pVals ρ) (sat_reverse_of_spineFit hfit)⟩
-    have hDsSpEx : ∃ dsAs : List AnnotTerm,
-        DenoteMetaSpine m.acval env φ spec.nP ci.ds dsAs ∧
-        ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-          ∀ a ∈ dsAs, WellDenotedV V (consList pVals ρ) a := by
-      have hgo : ∀ (xs : List (Expr md)), (∀ d ∈ xs, ∃ dA, denoteMeta m.acval env φ spec.nP d = some dA ∧
-          ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-            WellDenotedV V (consList pVals ρ) dA) →
-          ∃ xAs, DenoteMetaSpine m.acval env φ spec.nP xs xAs ∧
-            ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-              ∀ a ∈ xAs, WellDenotedV V (consList pVals ρ) a := by
-        intro xs
-        induction xs with
-        | nil => intro _; exact ⟨[], .nil, fun _ _ _ _ h => nomatch h⟩
-        | cons x xs ih =>
-          intro hall
-          obtain ⟨xA, hxDen, hxWd⟩ := hall x (.head _)
-          obtain ⟨xAs, hsp, hwd⟩ := ih (fun d hd => hall d (.tail _ hd))
-          refine ⟨xA :: xAs, .cons hxDen hsp, fun ρ pVals hfit a ha => ?_⟩
-          rcases List.mem_cons.mp ha with rfl | ha'
-          · exact hxWd ρ pVals hfit
-          · exact hwd ρ pVals hfit a ha'
-      exact hgo ci.ds hDsReadAll
-    obtain ⟨dsAs, hDsSp, hDsWd⟩ := hDsSpEx
-    -- Grade `Expr.mkAppN (.const ci.ind ci.lvls) ci.ds` via `htM` to get `SpineFit` on `D.params ψ`!
-    let appE := Expr.mkAppN (.const ci.ind ci.lvls) ci.ds
-    have hAppWs : Expr.WScoped spec.nP appE := by
-      have go : ∀ (fn : Expr md) (xs : List (Expr md)), Expr.WScoped spec.nP fn →
-          (∀ a ∈ xs, Expr.WScoped spec.nP a) → Expr.WScoped spec.nP (Expr.mkAppN fn xs) := by
-        intro fn xs
-        induction xs generalizing fn with
-        | nil => intro h _; exact h
-        | cons x xs ih =>
-          intro hfn hxs
-          exact ih (.app fn x) (by simp [Expr.WScoped, hfn, hxs x (.head _)])
-            (fun a ha => hxs a (.tail _ ha))
-      exact go (.const ci.ind ci.lvls) ci.ds (by simp [Expr.WScoped]) (fun d hd => (hDsW d hd).1)
-    have hAppLb : appE.looseBVarsBounded 0 = true := by
-      have go : ∀ (fn : Expr md) (xs : List (Expr md)), fn.looseBVarsBounded 0 = true →
-          (∀ a ∈ xs, a.looseBVarsBounded 0 = true) → (Expr.mkAppN fn xs).looseBVarsBounded 0 = true := by
-        intro fn xs
-        induction xs generalizing fn with
-        | nil => intro h _; exact h
-        | cons x xs ih =>
-          intro hfn hxs
-          exact ih (.app fn x) (by simp [Expr.looseBVarsBounded, hfn, hxs x (.head _)])
-            (fun a ha => hxs a (.tail _ ha))
-      exact go (.const ci.ind ci.lvls) ci.ds rfl (fun d hd => (hDsW d hd).2.1)
-    have hAppFm : FvarLeavesMatch w.g.params appE := by
-      have go : ∀ (fn : Expr md) (xs : List (Expr md)), FvarLeavesMatch w.g.params fn →
-          (∀ a ∈ xs, FvarLeavesMatch w.g.params a) → FvarLeavesMatch w.g.params (Expr.mkAppN fn xs) := by
-        intro fn xs
-        induction xs generalizing fn with
-        | nil => intro h _; exact h
-        | cons x xs ih =>
-          intro hfn hxs
-          refine ih (.app fn x) (fun l hl => ?_) (fun a ha => hxs a (.tail _ ha))
-          simp only [Expr.fvarLeaves, List.mem_append] at hl
-          rcases hl with h1 | h2
-          · exact hfn l h1
-          · exact hxs x (.head _) l h2
-      exact go (.const ci.ind ci.lvls) ci.ds (fvarLeavesMatch_of_hasFvar_false rfl) (fun d hd => (hDsW d hd).2.2)
-    have hAppDen : denoteMeta m.acval env φ spec.nP appE =
-        some (AnnotTerm.mkAppN (m.acval ci.ind ψ) dsAs) := by
-      refine denoteMeta_mkAppN (denoteMetaSpine_length_eq hDsSp) ?_ (fun i a aa ha haa => ?_)
-      · simp [denoteMeta, hFind, ConstantInfo.toConstantVal, hLvlsLen, ψ]
-      · obtain ⟨aa', haa', hden⟩ := denoteMetaSpine_getElem? hDsSp i a ha
-        have hEq : aa' = aa := Option.some.inj (haa'.symm.trans haa)
-        exact hEq ▸ hden
-    have hAppCtx := hCtxOfParams hAppFm
-    obtain ⟨tMA, htMDen⟩ := hJ.reads φ htM hAppWs hAppLb (hLbOfFm hAppFm) hAppCtx hAppDen
-    obtain ⟨hAppWd, _, _⟩ := hJ.infer φ htM hAppWs hAppLb (hLbOfFm hAppFm) hAppCtx hAppDen htMDen
-    -- Extract `LfpReads` for `D` at `mc` and `ψ`
-    obtain ⟨cvC', capsC', hFindD, hψR⟩ := hReads mc hmc
-    rw [hInd, hFind] at hFindD; cases hFindD
-    obtain ⟨taC, abC, htaC, htaEqC, habMapC, habPosC, _⟩ := hψR ψ
-    have hNameC : cvC.name = ci.ind := Ix.Kernel.Semantics.Env.find?_name hFind
-    have hMemC : ∀ ρ, interp V ρ (m.acval ci.ind ψ) ∈ˢ interp V ρ (mkPisAV abC (.sort (D.w ψ))) := by
-      intro ρ
-      rw [← htaEqC ρ, ← hNameC]
-      exact u.mp.mem_type _ (Ix.Kernel.Semantics.Env.find?_mem hFind) ψ taC htaC ρ
-    have hParsLenC : (D.pars mc ψ).length = ci.nPc := by
-      rw [hClause.parsLen mc hmc ψ, (hOwn.capsCtors mc hmc cvC capsC (hInd.symm ▸ hFind)).2.2 ψ, hNParams]
-    have habCLen : abC.length = ci.nPc + (D.ids mc ψ).length := by
-      have h1 := congrArg List.length habMapC
-      simp only [List.length_map, List.length_append, hParsLenC] at h1
+  obtain ⟨mSlot, hMSlot, hMSlotLt, _⟩ := h.motive_slots c (Nat.lt_of_lt_of_le hck h.g_cls_ge)
+  obtain ⟨mem, synTy, ci, hmem, hsyn, hci, _, hind, hlvls, hds, hnPc, hnIdx, hctors, hFT⟩ :=
+    h.member_classes c hck
+  obtain ⟨mem', hmem', _, hall, hnP, hcapsCtors, hFind, hCtorsFind⟩ := h.members_stored c hck
+  rw [hmem] at hmem'; cases hmem'
+  obtain ⟨mem2, synTy2, abSyn, hmem2, hsyn2, hnfSyn, hlbSyn, habSynLen, habSynPos,
+    hsynDen, hsynWd, _, hTakeEq, hDropEq⟩ := rb.synOk c hck
+  rw [hmem] at hmem2; cases hmem2
+  rw [hsyn] at hsyn2; cases hsyn2
+  obtain ⟨mem3, synTy3, bs3, s3, hmem3, hsyn3, hstrip3, _, _⟩ := h.member_syn_ok c hck
+  rw [hmem] at hmem3; cases hmem3
+  rw [hsyn] at hsyn3; cases hsyn3
+  have hcK : c < rb.D₀.k := by rw [rb.hK]; exact hck
+  have hDlen : rb.D₀.names.length = rb.D₀.k := u.lfpCover.len rb.D₀ rb.hD₀in
+  have hIndD : rb.D₀.member c = ci.ind := by
+    rw [hind]
+    show rb.D₀.names.getD c default = mem.cv.name
+    rw [rb.hNames]
+    simp [UniformBlockSpec.memberNames, List.getD_eq_getElem?_getD, hmem]
+  have hMemLps : mem.cv.levelParams = spec.lps :=
+    h.member_lps mem (List.mem_of_getElem? hmem)
+  have hψEq : Level.substFn φ mem.cv.levelParams ci.lvls = φ := by
+    rw [hMemLps, hlvls]
+    exact Ix.Kernel.Level.substFn_param_self φ spec.lps
+  have hDsLen : ci.ds.length = ci.nPc := by rw [hds, hnPc, h.g_params_len]
+  have hDsW : ∀ d ∈ ci.ds, Expr.WScoped spec.nP d ∧ d.looseBVarsBounded 0 = true ∧
+      FvarLeavesMatch w.g.params d := by
+    intro d hd
+    rw [hds] at hd
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hd
+    have hiN : i < spec.nP := by rw [← h.g_params_len]; exact hi
+    have hpA : rb.paramAs[i]? = some (rb.paramAs[i]'(by rw [rb.hParamAsLen]; exact hiN)) :=
+      List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hiN)
+    obtain ⟨⟨dom, hfvEq⟩, hws, _, hfm, _, _⟩ :=
+      rb.hParamsFvs i w.g.params[i] _ (List.getElem?_eq_getElem hi) hpA
+    have hdomEq : w.g.params[i].fvarTypeD = dom := by rw [hfvEq]; rfl
+    refine ⟨?_, ?_, ?_⟩
+    · rw [hfvEq]; simp [Expr.WScoped, hiN, hdomEq ▸ hws]
+    · rw [hfvEq]; rfl
+    · intro l hl
+      rw [hfvEq] at hl
+      simp only [Expr.fvarLeaves, List.mem_cons] at hl
+      rcases hl with rfl | hl'
+      · exact ⟨w.g.params[i], List.getElem?_eq_getElem hi, by rw [hfvEq]; rfl⟩
+      · exact hfm l (by rw [hdomEq]; exact hl')
+  let dsAs : List AnnotTerm := (List.range spec.nP).map fun i => .bvar (spec.nP - 1 - i)
+  have hDsSp : DenoteMetaSpine m.acval env φ spec.nP ci.ds dsAs := by
+    rw [hds]
+    have hgo : ∀ (k : Nat), k ≤ spec.nP →
+        DenoteMetaSpine m.acval env φ spec.nP (w.g.params.drop (spec.nP - k))
+          (((List.range spec.nP).drop (spec.nP - k)).map fun i => AnnotTerm.bvar (spec.nP - 1 - i)) := by
+      intro k
+      induction k with
+      | zero =>
+        intro _
+        rw [Nat.sub_zero, List.drop_of_length_le (by rw [h.g_params_len]; exact Nat.le_refl _),
+            List.drop_of_length_le (by simp)]
+        exact .nil
+      | succ k ih =>
+        intro hle
+        have hidx : spec.nP - (k + 1) < spec.nP := by omega
+        have hfvGet : w.g.params[spec.nP - (k + 1)]? = some (w.g.params[spec.nP - (k + 1)]'(by rw [h.g_params_len]; exact hidx)) :=
+          List.getElem?_eq_getElem (by rw [h.g_params_len]; exact hidx)
+        have hpA : rb.paramAs[spec.nP - (k + 1)]? = some (rb.paramAs[spec.nP - (k + 1)]'(by rw [rb.hParamAsLen]; exact hidx)) :=
+          List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hidx)
+        obtain ⟨⟨dom, hfvEq⟩, _, _, _, _, _⟩ := rb.hParamsFvs _ _ _ hfvGet hpA
+        have hdropR : (List.range spec.nP).drop (spec.nP - (k + 1)) =
+            (spec.nP - (k + 1)) :: (List.range spec.nP).drop (spec.nP - (k + 1) + 1) := by
+          rw [List.drop_eq_getElem_cons (by rw [List.length_range]; exact hidx), List.getElem_range]
+        rw [List.drop_eq_getElem_cons (by rw [h.g_params_len]; exact hidx), hdropR, List.map_cons]
+        refine .cons ?_ ?_
+        · rw [hfvEq]; simp [denoteMeta]
+        · have hsub : spec.nP - (k + 1) + 1 = spec.nP - k := by omega
+          rw [hsub]; exact ih (by omega)
+    simpa using hgo spec.nP (Nat.le_refl _)
+  have hDsEval : ∀ (ρ : Nat → V) (pVals : List V), pVals.length = spec.nP →
+      dsAs.map (interp V (consList pVals ρ)) = pVals := by
+    intro ρ pVals hpLen
+    refine List.ext_getElem (by simp [dsAs, hpLen]) fun i hi1 hi2 => ?_
+    have hiN : i < spec.nP := by simp [dsAs] at hi1; exact hi1
+    simp only [dsAs, List.getElem_map, List.getElem_range, interp_bvar]
+    rw [← hpLen]
+    exact consList_getElem pVals ρ i hi2
+  have hDsFit : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
+      (∀ a ∈ dsAs, WellDenotedV V (consList pVals ρ) a) ∧
+      SpineFit ρ (rb.D₀.params (Level.substFn φ mem.cv.levelParams ci.lvls))
+        (dsAs.map (interp V (consList pVals ρ))) := by
+    intro ρ pVals hfit
+    have hpLen : pVals.length = spec.nP := (SpineFit.length_eq hfit).trans rb.hParamAsLen
+    refine ⟨fun a ha => ?_, ?_⟩
+    · obtain ⟨i, _, rfl⟩ := List.mem_map.mp ha
+      unfold WellDenotedV; simp
+    · rw [hψEq, hDsEval ρ pVals hpLen]
+      exact (rb.hParamFit ρ pVals).mp hfit
+  obtain ⟨instTy, hInstTy⟩ := uInstPisWith_exists_of_stripPis
+    ci.ds (k := mem.nIdx) (by rw [hDsLen, hnPc]; exact hstrip3)
+  have hInstTyW : Expr.WScoped spec.nP instTy := by
+    have hfr := uInstPisWith_frame (d := spec.nP) ci.ds hInstTy
+      ⟨Expr.WScoped.of_not_hasFvar hnfSyn, hlbSyn, fun l hl => by
+        rw [Expr.fvarLeaves_eq_nil_of_not_hasFvar hnfSyn] at hl; exact nomatch hl⟩
+      (fun a ha => ⟨(hDsW a ha).1, (hDsW a ha).2.1,
+        fvarLeavesMatch_leavesBounded (fun i fv hfv => by
+          have hi : i < spec.nP := by rw [← h.g_params_len]; exact (List.getElem?_eq_some_iff.mp hfv).1
+          exact (rb.hParamsFvs i fv _ hfv (List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hi))).2.2.1)
+          (hDsW a ha).2.2⟩)
+    exact hfr.1
+  have hInstTyLb : instTy.looseBVarsBounded 0 = true :=
+    uInstPisWith_looseBVarsBounded ci.ds (fun a ha => (hDsW a ha).2.1) hlbSyn hInstTy
+  have hdenInst0 : denoteMeta m.acval env φ spec.nP instTy =
+      some (Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1)
+        (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ)))) := by
+    have hsynD : denoteMeta m.acval env φ spec.nP synTy =
+        some (mkPisAV abSyn (.sort (spec.resSort.eval φ))) :=
+      denoteMeta_depth_of_closed m.acval_closed hnfSyn
+        (fun k => denoteMeta_closed m.acval_erase m.cval_closed hnfSyn hlbSyn hsynDen 1 k)
+        hsynDen spec.nP
+    obtain ⟨dsPis, hinstAt⟩ := uInstPisWith_eq_instPisAt ci.ds hInstTy
+    obtain ⟨restA, hrestDen, hpeel⟩ :=
+      Rules.denoteMeta_instPisAt_peel m.acval_closed (acval_inst_self_of m) ci.ds hinstAt
+        (Expr.WScoped.of_not_hasFvar hnfSyn)
+        (fun a ha => ⟨(hDsW a ha).1, (hDsW a ha).2.1⟩)
+        hsynD hDsSp
+    have hsplit : abSyn = abSyn.take spec.nP ++ abSyn.drop spec.nP :=
+      (List.take_append_drop _ _).symm
+    have htele : PiTeleAV spec.nP (mkPisAV abSyn (.sort (spec.resSort.eval φ)))
+        (((abSyn.take spec.nP).map (·.2.2)).reverse)
+        (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ))) := by
+      have h1 := piTeleAV_mkPisAV (abSyn.take spec.nP)
+        (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ)))
+      rw [← mkPisAV_append, ← hsplit, List.length_take, habSynLen,
+        show min spec.nP (spec.nP + mem.nIdx) = spec.nP by omega] at h1
       exact h1
-    have hDsFit : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-        (∀ a ∈ dsAs, WellDenotedV V (consList pVals ρ) a) ∧
-        SpineFit ρ (D.params ψ) (dsAs.map (interp V (consList pVals ρ))) := by
-      intro ρ pVals hfit
-      refine ⟨hDsWd ρ pVals hfit, ?_⟩
-      have hWdA := (hAppWd (consList pVals ρ) (sat_reverse_of_spineFit hfit)).1
-      have hdsAsLen : dsAs.length = ci.nPc := by
-        rw [← denoteMetaSpine_length_eq hDsSp, hDsLen]
-      have hSplitC : mkPisAV abC (.sort (D.w ψ)) =
-          mkPisAV (abC.take ci.nPc) (mkPisAV (abC.drop ci.nPc) (.sort (D.w ψ))) := by
-        rw [← mkPisAV_append, List.take_append_drop]
-      have hMemC' : interp V (consList pVals ρ) (m.acval ci.ind ψ) ∈ˢ
-          interp V ρ (mkPisAV (abC.take ci.nPc) (mkPisAV (abC.drop ci.nPc) (.sort (D.w ψ)))) := by
-        rw [← hSplitC, interp_eq_of_closed (m.cval_closed ci.ind ψ) (consList pVals ρ) ρ]
-        exact hMemC ρ
-      have hspPar := spineFit_of_wellDenoted_mkAppN_pi_gen (σ := ρ)
-        (ab := abC.take ci.nPc) (ret := mkPisAV (abC.drop ci.nPc) (.sort (D.w ψ)))
-        (by rw [hdsAsLen, List.length_take]; omega)
-        (fun d hd => habPosC d (List.mem_of_mem_take hd)) hWdA hMemC'
-      have hTakeMapC : (abC.take ci.nPc).map (·.2.2) = D.pars mc ψ := by
-        rw [List.map_take, habMapC,
-          List.take_append_of_le_length (by rw [hParsLenC]; exact Nat.le_refl _),
-          List.take_of_length_le (by rw [hParsLenC]; exact Nat.le_refl _)]
-      rw [hTakeMapC] at hspPar
-      have hsat := hClause.parsSatInv mc hmc ψ _ (sat_reverse_of_spineFit hspPar)
-      exact spineFit_of_sat_reverse (by rw [SpineFit.length_eq hspPar, hClause.parsLen mc hmc ψ]) hsat
-    -- Use `denoteMeta_uInstPisWith_former` to read `instTy`!
-    have hFormerPkg := denoteMeta_uInstPisWith_former (m := m) (φ := φ)
-      (D := D) (lps := cvC.levelParams) (us := ci.lvls) (mc := mc) (d := spec.nP) (nI := ci.nIdx)
-      (cvCm := cvC) (capsCm := capsC) (pArgs := ci.ds) (instTy := instTy) (ibs := ibs) (sC := sC)
-      (Δ := rb.paramAs.reverse) (paAs := dsAs)
-      (hInd.symm ▸ hFind) hmc rfl hLvlsLen (hDsLen.trans hNParams) hInstTy hInstStrip
-      hOwn hReads hClause
-      (fun ta hta => u.mp.type_wellDenotedV _ (Ix.Kernel.Semantics.Env.find?_mem hFind) ψ ta hta)
-      (by simp [rb.hParamAsLen])
-      (fun a ha => ⟨(hDsW a ha).1, (hDsW a ha).2.1, hLbOfFm (hDsW a ha).2.2⟩)
-      (fun a ha => hCtxOfParams (hDsW a ha).2.2) hDsSp
-    obtain ⟨hFrInst, _, instTyA, abI, hInstDen0, habIMap, hInstSeq0, hInstEval⟩ := hFormerPkg
-    let idxBs : List (Nat × Nat × AnnotTerm) :=
-      abI.zipIdx.map fun p =>
-        (p.1.1, p.1.2.1, Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1 + p.2) p.1.2.2)
-    obtain ⟨hIdxLen0, hInstSeqEq, hIdxSpEq⟩ :=
-      mkPisAV_instSeq_sort (V := V) dsAs abI (D.w ψ)
-    have hIdxLen : idxBs.length = ci.nIdx := by
-      have h1 : abI.length = (D.ids mc ψ).length := by
-        have := congrArg List.length habIMap; simpa using this
-      dsimp only [idxBs]; rw [hIdxLen0, h1, ← hNIdxAux]
-    have hInstDen : denoteMeta m.acval env φ spec.nP instTy =
-        some (mkPisAV idxBs (.sort (spec.resSort.eval φ))) := by
-      rw [← hWaux, ← hInstSeqEq, ← hInstSeq0]
-      exact hInstDen0
-    have hIdxOk : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
-        let psC := dsAs.map (interp V (consList pVals ρ))
-        WellDenotedV V (consList pVals ρ) (mkPisAV idxBs (.sort (spec.resSort.eval φ))) ∧
-        (∀ is : List V,
-          SpineFit (consList pVals ρ) (idxBs.map (·.2.2)) is ↔
-            SpineFit (consList psC ρ) (D.ids mc ψ) is) ∧
-        (∀ is : List V, SpineFit (consList psC ρ) (D.ids mc ψ) is →
-          ci.nIdx = (D.ids mc ψ).length ∧
-          D.w ψ = spec.resSort.eval φ ∧
-          appList (interp V (consList pVals ρ)
-            (AnnotTerm.mkAppN (m.acval ci.ind ψ) dsAs)) is =
-            app (D.carrier ψ (consList psC ρ) mc) (tupW (D.u mc ψ) is)) := by
-      intro ρ pVals hfit
-      dsimp only
-      obtain ⟨hpaWd, hpsFit⟩ := hDsFit ρ pVals hfit
-      have hpsFit' : SpineFit (consList pVals ρ) (D.params ψ) (dsAs.map (interp V (consList pVals ρ))) :=
-        ((lfp_closed_params_ids m hReads hClause hmc ψ).1 ρ (consList pVals ρ) _).mp hpsFit
-      have hWdInst := (hInstEval (consList pVals ρ) hpaWd (sat_reverse_of_spineFit hpsFit')).1
-      rw [hInstSeq0, hInstSeqEq, hWaux] at hWdInst
-      refine ⟨hWdInst, fun is => ?_, fun is his => ⟨hNIdxAux, hWaux, ?_⟩⟩
-      · rw [hIdxSpEq (consList pVals ρ) is, habIMap]
-        exact (lfp_closed_params_ids m hReads hClause hmc ψ).2 (consList pVals ρ) ρ _ hpsFit' is
-      · rw [interp_mkAppN, ← List.foldl_map (f := interp V (consList pVals ρ)) (g := app)]
-        show is.foldl app ((dsAs.map (interp V (consList pVals ρ))).foldl app
-          (interp V (consList pVals ρ) (m.acval ci.ind ψ))) = _
-        rw [← List.foldl_append,
-          interp_eq_of_closed (m.cval_closed ci.ind ψ) (consList pVals ρ) ρ, ← hInd]
-        exact hClause.leaf mc hmc ψ ρ _ is hpsFit his
-    have hCaps := hOwn.capsCtors mc hmc cvC capsC (hInd.symm ▸ hFind)
-    have hCtorsLen : ci.ctors.length = D.nctors mc := hCtorsLen0.trans hCaps.1
-    have hCtorsAlign : ∀ j, j < ci.ctors.length → ∃ cA,
-        ci.ctors[j]? = some cA ∧ cA.1.name = D.ctorName mc j ∧
-        env.find? cA.1.name = some (.ctorInfo cA.1 ci.nPc cA.2) := by
-      intro j hj
-      obtain ⟨cA, cn, hcn, hcA, hname, hfCtor⟩ := hCtorsInf j hj
-      have hcnEq : cn = D.ctorName mc j := by
-        have h1 := hCaps.2.1 j (hCtorsLen ▸ hj)
-        rw [List.getD_eq_getElem?_getD, hcn] at h1
-        exact h1
-      exact ⟨cA, hcA, hname.trans hcnEq, hname.symm ▸ hfCtor⟩
-    exact ⟨⟨ci, hci, D, hDin, hClause, hStored, hReads, hCtorReads, hOwn, hDlen, hDwid,
-      mc, hmc, hInd, cvC, capsC, hFind, hLvlsLen, hNParams, hDsLen, hDsW, dsAs, hDsSp, hDsFit,
-      cvC.type.instantiateLevelParams cvC.levelParams ci.lvls, hFT, instTy, hInstTy,
-      hFrInst.1, hFrInst.2.1, idxBs, hIdxLen, hInstDen, hIdxOk,
-      fun hlt => absurd hlt (Nat.not_lt.mpr hckGe), fun _ => ⟨hNIdxAux, hWaux⟩,
-      hCtorsLen, hCtorsAlign, mSlot, hMSlot, hMSlotLt, hDCanon⟩⟩
+    have hdsLen : dsAs.length = spec.nP := by simp [dsAs]
+    have hpeel' := peelPis_of_piTeleAV spec.nP htele hdsLen
+    rw [hpeel] at hpeel'
+    have hrestEq : restA = Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1)
+        (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ))) := by
+      rw [hdsLen]
+      exact Option.some.inj hpeel'
+    rw [← hrestEq]; exact hrestDen
+  let idxBs : List (Nat × Nat × AnnotTerm) :=
+    (abSyn.drop spec.nP).zipIdx.map fun p =>
+      (p.1.1, p.1.2.1, Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1 + p.2) p.1.2.2)
+  obtain ⟨hIdxLen0, hInstSeqEq, hIdxSpEq⟩ :=
+    mkPisAV_instSeq_sort (V := V) dsAs (abSyn.drop spec.nP) (spec.resSort.eval φ)
+  have hIdxLen : idxBs.length = ci.nIdx := by
+    dsimp only [idxBs]; rw [hIdxLen0, List.length_drop, habSynLen, hnIdx]; omega
+  have hInstDen : denoteMeta m.acval env φ spec.nP instTy =
+      some (mkPisAV idxBs (.sort (spec.resSort.eval φ))) := by
+    rw [hdenInst0, hInstSeqEq]
+  have hIdxOk : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
+      let ψ := Level.substFn φ mem.cv.levelParams ci.lvls
+      let psC := dsAs.map (interp V (consList pVals ρ))
+      WellDenotedV V (consList pVals ρ) (mkPisAV idxBs (.sort (spec.resSort.eval φ))) ∧
+      (∀ is : List V,
+        SpineFit (consList pVals ρ) (idxBs.map (·.2.2)) is ↔
+          SpineFit (consList psC ρ) (rb.D₀.ids c ψ) is) ∧
+      (∀ is : List V, SpineFit (consList psC ρ) (rb.D₀.ids c ψ) is →
+        ci.nIdx = (rb.D₀.ids c ψ).length ∧
+        rb.D₀.w ψ = spec.resSort.eval φ ∧
+        appList (interp V (consList pVals ρ)
+          (AnnotTerm.mkAppN (m.acval ci.ind ψ) dsAs)) is =
+          app (rb.D₀.carrier ψ (consList psC ρ) c) (tupW (rb.D₀.u c ψ) is)) := by
+    intro ρ pVals hfit
+    dsimp only
+    have hpLen : pVals.length = spec.nP := (SpineFit.length_eq hfit).trans rb.hParamAsLen
+    have hpsC : dsAs.map (interp V (consList pVals ρ)) = pVals := hDsEval ρ pVals hpLen
+    have hDfit : SpineFit ρ (rb.D₀.params φ) pVals := (rb.hParamFit ρ pVals).mp hfit
+    have hDfit' : SpineFit (consList pVals ρ) (rb.D₀.params φ) pVals :=
+      ((lfp_closed_params_ids m rb.hReads₀ rb.hClause₀ hcK φ).1 ρ (consList pVals ρ) pVals).mp hDfit
+    have hSynTake : SpineFit (consList pVals ρ) ((abSyn.take spec.nP).map (·.2.2)) pVals :=
+      (hTakeEq (consList pVals ρ) pVals).mpr hDfit'
+    have hWdDrop : WellDenotedV V (chain V (consList pVals ρ) dsAs)
+        (mkPisAV (abSyn.drop spec.nP) (.sort (spec.resSort.eval φ))) := by
+      rw [chain_eq_consList, hpsC]
+      have h1 := wellDenotedV_mkPisAV_drop (as := pVals) (by rw [hpLen, habSynLen]; omega)
+        (hsynWd (consList pVals ρ)) (by rw [hpLen]; exact hSynTake)
+      rwa [hpLen] at h1
+    have hWdIdx : WellDenotedV V (consList pVals ρ) (mkPisAV idxBs (.sort (spec.resSort.eval φ))) := by
+      rw [← hInstSeqEq]
+      exact wellDenotedV_instSeq dsAs (hDsFit ρ pVals hfit).1 hWdDrop
+    refine ⟨hWdIdx, fun is => ?_, fun is his => ?_⟩
+    · rw [hIdxSpEq (consList pVals ρ) is, hpsC, hψEq]
+      refine (hDropEq (consList pVals ρ) pVals hDfit').1 is |>.trans ?_
+      exact (lfp_closed_params_ids m rb.hReads₀ rb.hClause₀ hcK φ).2 (consList pVals ρ) ρ pVals hDfit' is
+    · rw [hψEq, hpsC] at his ⊢
+      obtain ⟨hnI, hwEq⟩ := (hDropEq ρ pVals hDfit).2 is his
+      refine ⟨hnIdx.trans hnI, hwEq, ?_⟩
+      rw [interp_mkAppN,
+        ← List.foldl_map (f := interp V (consList pVals ρ)) (g := app), hpsC]
+      show is.foldl app (pVals.foldl app (interp V (consList pVals ρ) (m.acval ci.ind φ))) = _
+      rw [← List.foldl_append,
+        interp_eq_of_closed (m.cval_closed ci.ind φ) (consList pVals ρ) ρ, ← hIndD]
+      exact rb.hClause₀.leaf c hcK φ ρ pVals is hDfit his
+  have hCaps := rb.hOwn₀.capsCtors c hcK mem.cv mem.caps ((hIndD.trans hind).symm ▸ hFind)
+  have hCtorsLen : ci.ctors.length = rb.D₀.nctors c := by
+    rw [hctors, List.length_map, ← List.length_map (f := fun x : UniformCtorSpec md => x.cv.name),
+        ← hcapsCtors, hCaps.1]
+  have hCtorsAlign : ∀ j, j < ci.ctors.length → ∃ cA,
+      ci.ctors[j]? = some cA ∧ cA.1.name = rb.D₀.ctorName c j ∧
+      env.find? cA.1.name = some (.ctorInfo cA.1 ci.nPc cA.2) := by
+    intro j hj
+    have hjM : j < mem.ctors.length := by rw [hctors, List.length_map] at hj; exact hj
+    refine ⟨(mem.ctors[j].cv, mem.ctors[j].nF), ?_, ?_, ?_⟩
+    · rw [hctors, List.getElem?_map, List.getElem?_eq_getElem hjM]; rfl
+    · have h1 := hCaps.2.1 j (hCtorsLen ▸ hj)
+      rw [hcapsCtors, List.getD_eq_getElem?_getD, List.getElem?_map,
+          List.getElem?_eq_getElem hjM] at h1
+      exact h1
+    · rw [hnPc]; exact hCtorsFind mem.ctors[j] (List.getElem_mem hjM)
+  exact ⟨⟨ci, hci, rb.D₀, rb.hD₀in, rb.hClause₀, rb.hStored₀, rb.hReads₀, rb.hCtorReads₀,
+    rb.hOwn₀, hDlen, rb.hN, c, hcK, hIndD, mem.cv, mem.caps, hind.symm ▸ hFind,
+    by rw [hMemLps, hlvls, List.length_map], hnPc.trans hnP.symm, hDsLen, hDsW, dsAs, hDsSp,
+    hDsFit, synTy, hFT, instTy, hInstTy, hInstTyW, hInstTyLb, idxBs, hIdxLen, hInstDen, hIdxOk,
+    fun _ => ⟨rfl, rfl, hψEq, hDsEval⟩, fun hge => absurd hck (Nat.not_lt.mpr hge),
+    hCtorsLen, hCtorsAlign, mSlot, hMSlot, hMSlotLt, hall.symm ▸ rb.hD₀Canon⟩⟩
 
 /-! ### 5.1.7: `denoteMeta_uReplaceFVars_wd_interp`, canonical crest equality, and `CtorDatum` -/
 
@@ -13280,7 +13044,7 @@ theorem rootPosFrame_exists {μ : CheckMode} {env env₂ : Env md}
   let m := u.mp.base2
   let k := spec.members.length
   have hCD : ∀ mm, mm < k → Nonempty (ClassDatum u h φ rb mm) :=
-    fun mm hmm => classDatum_exists u h φ rb (Nat.lt_of_lt_of_le hmm h.g_cls_ge)
+    fun mm hmm => classDatum_root_exists u h φ rb hmm
   let cdOf : ∀ mm, mm < k → ClassDatum u h φ rb mm := fun mm hmm => Classical.choice (hCD mm hmm)
   let holeTyAs : List AnnotTerm := (List.range k).map fun mm =>
     if hmm : mm < k then (mkPisAV (cdOf mm hmm).idxBs (.sort (spec.resSort.eval φ))).liftN mm 0
@@ -14638,6 +14402,395 @@ structure AuxSeedFrame {μ : CheckMode} {env env₂ : Env md}
         (recContTargets spec.nP spec.posCtx.hi (rootMemberTargets spec w.g)
           cd.ci.lvls pArgs grpNames) []) instCur) ctd.x.tyD
 
+/-- Construct `ClassDatum` for every class `c < w.g.cls.length`.
+Root classes `c < k` use `classDatum_root_exists`; auxiliary outside container classes
+`k ≤ c < K` derive `dsAs`, `hDsSp`, and `hDsFit` directly from `h.aux_seeds c` and
+`rootPosFrame_exists` via `denoteMeta_uReplaceFVars_wd_interp`. -/
+theorem classDatum_exists {μ : CheckMode} {env env₂ : Env md}
+    {spec : UniformBlockSpec md} {w : UniformRecsWitness md}
+    (u : EnvModelU V μ env) (h : UniformRecsProof (rulesJW (md := md)) env spec env₂ w)
+    (φ : LevelParam → Nat) (rb : RootBlockData u h φ)
+    {c : Nat} (hc : c < w.g.cls.length) :
+    Nonempty (ClassDatum u h φ rb c) := by
+  by_cases hck : c < spec.members.length
+  · exact classDatum_root_exists u h φ rb hck
+  · have hckGe : spec.members.length ≤ c := Nat.le_of_not_lt hck
+    let m := u.mp.base2
+    let hJ := judgeSoundW_rulesJW u.mp
+    let k := spec.members.length
+    obtain ⟨mSlot, hMSlot, hMSlotLt, _⟩ := h.motive_slots c hc
+    have hCtxOfParams : ∀ {e : Expr md}, FvarLeavesMatch w.g.params e →
+        CtxOk m φ spec.nP rb.paramAs.reverse e := by
+      intro e hfm
+      have hPre := fvarLeavesMatch_ctxOkPrefix (m := m) (φ := φ)
+        (fvs := w.g.params) (As := rb.paramAs)
+        (by rw [rb.hParamAsLen, h.g_params_len])
+        (fun i fv a hfv ha => by
+          obtain ⟨_, hws, _, _, hden, hwd⟩ := rb.hParamsFvs i fv a hfv ha
+          exact ⟨hws, hden, hwd⟩) hfm
+      rw [h.g_params_len] at hPre
+      exact hPre.toCtxOk
+    obtain ⟨ci, cvC, capsC, instTy, ibs, sC, hci, _, hneQ, _, hFind, hLvlsLen, hNParams,
+      hDsLen, hDsMeta, hFT, hInstTy, hInstStrip, hsCEv, hCtorsLen0, hCtorsInf, _⟩ :=
+      h.aux_classes c hckGe hc
+    obtain ⟨D, mc, hDCanon, hDin, _, hmc, hInd⟩ :=
+      findLfpFor_exists u hFind hneQ
+    obtain ⟨hClause, hStored, hReads, hCtorReads⟩ := u.lfp_ok D hDin
+    have hOwn : LfpOwn env D := u.lfpCover.own D hDin
+    have hDlen : D.names.length = D.k := u.lfpCover.len D hDin
+    have hDwid : D.N = D.k := u.lfpCover.wid D hDin
+    let ψ := Level.substFn φ cvC.levelParams ci.lvls
+    have hFormerSort := hOwn.formerSort mc hmc cvC capsC (hInd.symm ▸ hFind)
+      cvC.levelParams ci.lvls ci.ds instTy ci.nIdx ibs sC rfl hLvlsLen
+      (hDsLen.trans hNParams) hInstTy hInstStrip
+    have hWaux : D.w ψ = spec.resSort.eval φ := by
+      have h1 := (hFormerSort.2 φ).1
+      rw [hsCEv φ] at h1
+      exact h1.symm
+    have hNIdxAux : ci.nIdx = (D.ids mc ψ).length := (hFormerSort.2 φ).2
+    have hDsW : ∀ d ∈ ci.ds, Expr.WScoped spec.nP d ∧ d.looseBVarsBounded 0 = true ∧
+        FvarLeavesMatch w.g.params d := fun d hd => by
+      obtain ⟨hlb, hws, hfm, _⟩ := hDsMeta d hd
+      exact ⟨hws, hlb, hfm⟩
+    have hLbOfFm : ∀ {e : Expr md}, FvarLeavesMatch w.g.params e → Expr.LeavesBounded e :=
+      fun hfm => fvarLeavesMatch_leavesBounded (fun i fv hfv => by
+        have hi : i < spec.nP := by rw [← h.g_params_len]; exact (List.getElem?_eq_some_iff.mp hfv).1
+        exact (rb.hParamsFvs i fv _ hfv (List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hi))).2.2.1) hfm
+    -- Unpack `h.aux_seeds c` to read `pArgs` at `spec.posCtx.hi` and transport to `ci.ds` at `spec.nP`.
+    obtain ⟨ci', cvC', capsC', holes0, pArgs, grpNames, cIdxs, instTys, grpClsRel, cLoc,
+      hci', hFind', _, _, _, _, hHolesLen, hHolesOk, _, hpArgsOk, hpArgsLen, hpArgsBack,
+      _, hGrpIff, _, _, hcLocLt, _, _, ⟨tyF, hInf0⟩, hMems⟩ := h.aux_seeds c hckGe hc
+    rw [hci] at hci'; cases hci'
+    rw [hFind] at hFind'
+    simp only [Option.some.injEq, ConstantInfo.indInfo.injEq] at hFind'
+    obtain ⟨rfl, rfl⟩ := hFind'
+    have rpf : RootPosFrame u h φ rb holes0 :=
+      Classical.choice (rootPosFrame_exists u h φ rb hHolesLen hHolesOk)
+    have hPosHi : spec.posCtx.hi = spec.nP + k := by
+      simp [UniformBlockSpec.posCtx, PosCtx.hi, PosCtx.totalHoles, PosCtx.k,
+        UniformBlockSpec.memberNames, UniformBlockSpec.memberNIdxs, k]
+    have hAllEq : capsC.all = D.names :=
+      u.lfpCover.all D hDin mc hmc cvC capsC (hInd.symm ▸ hFind)
+    have h0Lt : 0 < grpNames.length := Nat.lt_of_le_of_lt (Nat.zero_le _) hcLocLt
+    have hmemD0 : grpNames[0] ∈ D.names := hAllEq ▸ (hGrpIff _).mp (List.getElem_mem h0Lt)
+    obtain ⟨m0, hm0Len, hm0Eq⟩ := List.mem_iff_getElem.mp hmemD0
+    have hm0 : m0 < D.k := by rw [← hDlen]; exact hm0Len
+    have hm0Name : D.member m0 = grpNames.getD 0 default := by
+      show D.names.getD m0 default = grpNames.getD 0 default
+      rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem hm0Len, List.getElem?_eq_getElem h0Lt]
+      exact hm0Eq
+    have hWsRoot : ∀ {e : Expr md}, FvarLeavesMatch (w.g.params ++ holes0) e →
+        Expr.WScoped spec.posCtx.hi e := by
+      intro e hfm
+      have h1 := fvarLeavesMatch_wscoped (fvs := w.g.params ++ holes0) (fun r fv hfv => by
+        by_cases hr : r < spec.nP
+        · rw [List.getElem?_append_left (by rw [h.g_params_len]; exact hr)] at hfv
+          exact (rb.hParamsFvs r fv _ hfv (List.getElem?_eq_getElem (by rw [rb.hParamAsLen]; exact hr))).2.1
+        · rw [List.getElem?_append_right (by rw [h.g_params_len]; exact Nat.le_of_not_lt hr), h.g_params_len] at hfv
+          have hrK : r - spec.nP < k := by have := (List.getElem?_eq_some_iff.mp hfv).1; omega
+          have h2 := (rpf.hHoleDen (r - spec.nP) fv _ hfv
+            (List.getElem?_eq_getElem (by rw [rpf.hHoleTyLen]; exact hrK))).1
+          rwa [show spec.nP + (r - spec.nP) = r by omega] at h2) hfm
+      rwa [List.length_append, h.g_params_len, hHolesLen, ← hPosHi] at h1
+    let app0 := Expr.mkAppN (.const (grpNames.getD 0 default) ci.lvls) pArgs
+    have hApp0Fm : FvarLeavesMatch (w.g.params ++ holes0) app0 := by
+      have go : ∀ (fn : Expr md) (xs : List (Expr md)),
+          FvarLeavesMatch (w.g.params ++ holes0) fn →
+          (∀ a ∈ xs, FvarLeavesMatch (w.g.params ++ holes0) a) →
+          FvarLeavesMatch (w.g.params ++ holes0) (Expr.mkAppN fn xs) := by
+        intro fn xs; induction xs generalizing fn with
+        | nil => intro h0 _; exact h0
+        | cons a xs ih =>
+          intro hfn hxs
+          exact ih (.app fn a)
+            (fun l hl => (List.mem_append.mp (by simpa [Expr.fvarLeaves] using hl)).elim (hfn l) (hxs a (.head _) l))
+            (fun b hb => hxs b (.tail _ hb))
+      exact go _ pArgs (fun _ hl => by simp [Expr.fvarLeaves] at hl) (fun d hd => (hpArgsOk d hd).2.2.1)
+    have hApp0Lb : app0.looseBVarsBounded 0 = true :=
+      mkAppN_lb0_of_parts rfl (fun d hd => (hpArgsOk d hd).1)
+    have hApp0Fr : Rules.Frame spec.posCtx.hi app0 := ⟨hWsRoot hApp0Fm, hApp0Lb, rpf.hLb hApp0Fm⟩
+    have hApp0Ctx : CtxOk m φ spec.posCtx.hi rpf.Δ_root app0 := rpf.hCtx hApp0Fm
+    obtain ⟨app0A, happ0Den⟩ := hJ.accepted φ hInf0 hApp0Fr.1 hApp0Fr.2.1 hApp0Fr.2.2
+    obtain ⟨tyFA, htyFDen⟩ := hJ.reads φ hInf0 hApp0Fr.1 hApp0Fr.2.1 hApp0Fr.2.2 hApp0Ctx happ0Den
+    obtain ⟨happ0Gr, _, _⟩ := hJ.infer φ hInf0 hApp0Fr.1 hApp0Fr.2.1 hApp0Fr.2.2 hApp0Ctx happ0Den htyFDen
+    obtain ⟨hd0A, pArgAs, hhd0Den, hPArgAsSp, happ0Eq⟩ := denoteMeta_mkAppN_inv happ0Den
+    have hpArgAsLen : pArgAs.length = pArgs.length := (denoteMetaSpine_length_eq hPArgAsSp).symm
+    have hPArgAsAny : ∀ σ_r : Nat → V, Sat V rpf.Δ_root σ_r →
+        (∀ a ∈ pArgAs, WellDenotedV V σ_r a) ∧
+        SpineFit σ_r (D.params ψ) (pArgAs.map (interp V σ_r)) := by
+      have hMem0 := hMems 0 h0Lt
+      cases hMem0 with
+      | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ cv0 caps0 _ _ hf0 hlps0 _ _ _ _ _ _ _ =>
+        have hFind0 : env.find? (D.member m0) = some (.indInfo cv0 caps0) := by
+          rw [hm0Name]; exact hf0
+        have hhd0Eq : hd0A = m.acval (D.member m0) ψ := by
+          have hlen0 : ci.lvls.length = cv0.levelParams.length := by rw [hlps0]; exact hLvlsLen
+          simp only [denoteMeta, hf0, ConstantInfo.toConstantVal, hlen0, ↓reduceIte,
+            Option.some.injEq] at hhd0Den
+          rw [← hhd0Den, hm0Name, hlps0]
+        obtain ⟨cv0', caps0', hf0', hψ0⟩ := hReads m0 hm0
+        rw [hFind0] at hf0'; simp only [Option.some.injEq, ConstantInfo.indInfo.injEq] at hf0'
+        obtain ⟨rfl, rfl⟩ := hf0'
+        obtain ⟨ta0, ab0, hta0, hta0Eq, hab0Map, hab0Pos, _⟩ := hψ0 ψ
+        have hName0 : cv0.name = D.member m0 := Ix.Kernel.Semantics.Env.find?_name hFind0
+        have hCapsNPar0 : pArgs.length = caps0.nparams := by
+          have h1 := (hOwn.capsCtors mc hmc cvC capsC (hInd.symm ▸ hFind)).2.2 ψ
+          have h2 := (hOwn.capsCtors m0 hm0 cv0 caps0 hFind0).2.2 ψ
+          omega
+        have hParsLen0 : (D.pars m0 ψ).length = pArgs.length := by
+          rw [hClause.parsLen m0 hm0 ψ, (hOwn.capsCtors m0 hm0 cv0 caps0 hFind0).2.2 ψ, ← hCapsNPar0]
+        have hab0Len : ab0.length = pArgs.length + (D.ids m0 ψ).length := by
+          have h1 := congrArg List.length hab0Map
+          simp only [List.length_map, List.length_append, hParsLen0] at h1; exact h1
+        intro σ_r hsatR
+        have hwdApp := happ0Gr σ_r hsatR
+        rw [happ0Eq, hhd0Eq] at hwdApp
+        refine ⟨?_, ?_⟩
+        · have go : ∀ (hd : AnnotTerm) (as : List AnnotTerm),
+              WellDenotedV V σ_r (AnnotTerm.mkAppN hd as) →
+              ∀ x ∈ as, WellDenotedV V σ_r x := by
+            intro hd as; induction as generalizing hd with
+            | nil => intro _ _ hm; exact nomatch hm
+            | cons x xs ih =>
+              intro hw y hy
+              rcases List.mem_cons.mp hy with rfl | hy'
+              · have go2 : ∀ (rs : List AnnotTerm) (f0 : AnnotTerm),
+                    WellDenotedV V σ_r (AnnotTerm.mkAppN f0 rs) → WellDenotedV V σ_r f0 := by
+                  intro rs; induction rs with
+                  | nil => intro _ h0; exact h0
+                  | cons b bs ihb =>
+                    intro f0 h0
+                    have h1 := ihb (.app f0 b) h0
+                    exact ⟨(WellDenoted_app V _ _ _ ▸ h1.1).1, (AnnotValid_app V _ _ _ ▸ h1.2).1⟩
+                have h1 := go2 xs (.app hd y) hw
+                exact ⟨(WellDenoted_app V _ _ _ ▸ h1.1).2.1, (AnnotValid_app V _ _ _ ▸ h1.2).2⟩
+              · exact ih (.app hd x) hw y hy'
+          exact go _ pArgAs hwdApp
+        · have hSplit0 : mkPisAV ab0 (.sort (D.w ψ)) =
+              mkPisAV (ab0.take pArgs.length) (mkPisAV (ab0.drop pArgs.length) (.sort (D.w ψ))) := by
+            rw [← mkPisAV_append, List.take_append_drop]
+          have hMem0' : interp V σ_r (m.acval (D.member m0) ψ) ∈ˢ
+              interp V σ_r (mkPisAV (ab0.take pArgs.length) (mkPisAV (ab0.drop pArgs.length) (.sort (D.w ψ)))) := by
+            rw [← hSplit0, ← hta0Eq σ_r, ← hName0]
+            exact u.mp.mem_type _ (Ix.Kernel.Semantics.Env.find?_mem hFind0) ψ ta0 hta0 σ_r
+          have hspPar := spineFit_of_wellDenoted_mkAppN_pi_gen (σ := σ_r)
+            (ab := ab0.take pArgs.length) (ret := mkPisAV (ab0.drop pArgs.length) (.sort (D.w ψ)))
+            (by rw [hpArgAsLen, List.length_take]; omega)
+            (fun d hd => hab0Pos d (List.mem_of_mem_take hd)) hwdApp.1 hMem0'
+          have hTakeMap0 : (ab0.take pArgs.length).map (·.2.2) = D.pars m0 ψ := by
+            rw [List.map_take, hab0Map,
+              List.take_append_of_le_length (by rw [hParsLen0]; exact Nat.le_refl _),
+              List.take_of_length_le (by rw [hParsLen0]; exact Nat.le_refl _)]
+          rw [hTakeMap0] at hspPar
+          have hsat := hClause.parsSatInv m0 hm0 ψ _ (sat_reverse_of_spineFit hspPar)
+          exact spineFit_of_sat_reverse (by rw [SpineFit.length_eq hspPar, hClause.parsLen m0 hm0 ψ]) hsat
+    -- Transport `pArgAs` at `spec.posCtx.hi` back to `ci.ds` at `spec.nP` via `denoteMeta_uReplaceFVars_wd_interp`.
+    let fRoot := recNfBackMap spec.nP spec.posCtx.hi (rootMemberTargets spec w.g) []
+    let raRoot : Nat → AnnotTerm := fun r =>
+      if r < spec.nP then .bvar (spec.nP - 1 - r)
+      else AnnotTerm.mkAppN (m.acval (rb.D₀.member (r - spec.nP)) φ)
+        ((List.range spec.nP).map fun p => AnnotTerm.bvar (spec.nP - 1 - p))
+    have hfRootOk : ∀ r, r < spec.posCtx.hi →
+        (fRoot r = none ∧ r < spec.nP ∧ raRoot r = .bvar (spec.nP - 1 - r)) ∨
+        (∃ res, fRoot r = some res ∧ Expr.WScoped spec.nP res ∧ res.looseBVarsBounded 0 = true ∧
+          denoteMeta m.acval env φ spec.nP res = some (raRoot r)) := by
+      intro r hr
+      by_cases h1 : r < spec.nP
+      · exact Or.inl ⟨by simp only [fRoot, recNfBackMap, h1, ↓reduceIte], h1, by simp only [raRoot, h1, ↓reduceIte]⟩
+      · have hrK : r - spec.nP < k := by omega
+        have hget : (rootMemberTargets spec w.g)[r - spec.nP]? =
+            some ((rootMemberTargets spec w.g).getD (r - spec.nP) default) := by
+          rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by simp [rootMemberTargets]; exact hrK)]; rfl
+        obtain ⟨hws, hlb, hden, _⟩ := rpf.hBackTargets (r - spec.nP) hrK
+        exact Or.inr ⟨_, by simp only [fRoot, recNfBackMap, h1, hr, ↓reduceIte, hget], hws, hlb,
+          by simp only [raRoot, h1, ↓reduceIte]; exact hden⟩
+    have hfRootAll : ∀ r res, fRoot r = some res → res.looseBVarsBounded 0 = true := by
+      intro r res hres
+      simp only [fRoot, recNfBackMap] at hres
+      split at hres
+      · exact nomatch hres
+      · split at hres
+        · have hrK : r - spec.nP < k := by omega
+          have hget : (rootMemberTargets spec w.g)[r - spec.nP]? =
+              some ((rootMemberTargets spec w.g).getD (r - spec.nP) default) := by
+            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by simp [rootMemberTargets]; exact hrK)]; rfl
+          rw [hget] at hres; cases hres
+          exact (rpf.hBackTargets (r - spec.nP) hrK).2.1
+        · simp at hres
+    have hPerP : ∀ (p : Nat) (hp : p < ci.ds.length),
+        ∃ dA : AnnotTerm,
+          denoteMeta m.acval env φ spec.nP (ci.ds[p]'hp) = some dA ∧
+          ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
+            let rootVs := (List.range k).map fun mm =>
+              rb.D₀.holeVal φ (consList pVals ρ) (rb.D₀.carrier φ (consList pVals ρ)) mm
+            WellDenotedV V (consList pVals ρ) dA ∧
+            interp V (consList pVals ρ) dA =
+              interp V (consList rootVs (consList pVals ρ)) (pArgAs[p]'(by omega)) := by
+      intro p hp
+      have hpLt : p < pArgs.length := hpArgsLen.symm ▸ hp
+      have hpaGet : pArgs[p]? = some (pArgs[p]'hpLt) := List.getElem?_eq_getElem hpLt
+      obtain ⟨paA, hpaA, hpaDen⟩ := denoteMetaSpine_getElem? hPArgAsSp p _ hpaGet
+      have hpaAEq : pArgAs[p]'(by omega) = paA :=
+        Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans hpaA)
+      have hpaWs : Expr.WScoped spec.posCtx.hi (pArgs[p]'hpLt) :=
+        hWsRoot (hpArgsOk _ (List.getElem_mem hpLt)).2.2.1
+      obtain ⟨eb, hebDen0, hebSem⟩ := denoteMeta_uReplaceFVars_wd_interp u.mp (lps := []) (us := [])
+        (pArgs[p]'hpLt) spec.posCtx.hi spec.nP fRoot raRoot paA
+        (fun r ty hm => Expr.fvarLeaves_fst_lt hpaWs (r, ty) hm) hfRootOk hfRootAll
+        (by simpa [Level.substFn] using hpaDen)
+      have hebDen : denoteMeta m.acval env φ spec.nP (uReplaceFVars fRoot (pArgs[p]'hpLt)) = some eb :=
+        (denoteMeta_of_exprEqPW (ExprEqPW.uReplaceFVars_self fRoot (exprEqPW_instantiateLevelParams_nil _))).symm.trans hebDen0
+      have hBackP := hpArgsBack p hp
+      have hdGet : ci.ds[p]? = some (ci.ds[p]'hp) := List.getElem?_eq_getElem hp
+      simp only [List.getD_eq_getElem?_getD, hpaGet, hdGet, Option.getD_some] at hBackP
+      have hdDen : denoteMeta m.acval env φ spec.nP (ci.ds[p]'hp) = some eb :=
+        (denoteMeta_of_exprEqPW hBackP).symm.trans hebDen
+      refine ⟨eb, hdDen, fun ρ pVals hfit => ?_⟩
+      dsimp only
+      let rootVs := (List.range k).map fun mm =>
+        rb.D₀.holeVal φ (consList pVals ρ) (rb.D₀.carrier φ (consList pVals ρ)) mm
+      have hσRoot : ∀ r, r < spec.posCtx.hi →
+          WellDenotedV V (consList pVals ρ) (raRoot r) ∧
+          (consList rootVs (consList pVals ρ)) (spec.posCtx.hi - 1 - r) =
+            interp V (consList pVals ρ) (raRoot r) := by
+        intro r hr
+        by_cases h1 : r < spec.nP
+        · simp only [raRoot, h1, ↓reduceIte, interp_bvar]
+          refine ⟨by unfold WellDenotedV; simp, ?_⟩
+          rw [consList_get_ge _ _ _ (by simp [rootVs]; omega)]
+          simp only [rootVs, List.length_map, List.length_range]
+          congr 1; omega
+        · simp only [raRoot, h1, ↓reduceIte]
+          have hrK : r - spec.nP < k := by omega
+          obtain ⟨hwdT, heqT⟩ := (rpf.hBackTargets (r - spec.nP) hrK).2.2.2 ρ pVals hfit
+          refine ⟨hwdT, ?_⟩
+          rw [heqT, show spec.posCtx.hi - 1 - r = rootVs.length - 1 - (r - spec.nP) by simp [rootVs]; omega,
+            consList_getElem _ _ (r - spec.nP) (by simp [rootVs]; exact hrK)]
+          simp [rootVs]
+      have hsatR : Sat V rpf.Δ_root (consList rootVs (consList pVals ρ)) := rpf.hSat ρ pVals hfit
+      have hpaWd : WellDenotedV V (consList rootVs (consList pVals ρ)) paA :=
+        (hPArgAsAny _ hsatR).1 paA (List.mem_of_getElem? hpaA)
+      have hsem := hebSem (consList rootVs (consList pVals ρ)) (consList pVals ρ) hσRoot
+      exact ⟨hsem.1.mpr hpaWd, by rw [hpaAEq]; exact hsem.2⟩
+    let dsAs : List AnnotTerm :=
+      (List.range ci.ds.length).map fun p => if hp : p < ci.ds.length then (hPerP p hp).choose else default
+    have hDsSp : DenoteMetaSpine m.acval env φ spec.nP ci.ds dsAs := by
+      have hgo : ∀ (n : Nat), n ≤ ci.ds.length →
+          DenoteMetaSpine m.acval env φ spec.nP (ci.ds.drop (ci.ds.length - n))
+            (dsAs.drop (ci.ds.length - n)) := by
+        intro n
+        induction n with
+        | zero =>
+          intro _
+          rw [Nat.sub_zero, List.drop_of_length_le (Nat.le_refl _),
+            List.drop_of_length_le (by simp [dsAs])]
+          exact .nil
+        | succ n ih =>
+          intro hle
+          have hidx : ci.ds.length - (n + 1) < ci.ds.length := by omega
+          have hidxD : ci.ds.length - (n + 1) < dsAs.length := by simp [dsAs]; exact hidx
+          rw [List.drop_eq_getElem_cons (l := ci.ds) hidx,
+            List.drop_eq_getElem_cons (l := dsAs) hidxD]
+          refine .cons ?_ ?_
+          · simp only [dsAs, List.getElem_map, List.getElem_range, dif_pos hidx]
+            exact (hPerP _ hidx).choose_spec.1
+          · have hsub : ci.ds.length - (n + 1) + 1 = ci.ds.length - n := by omega
+            rw [hsub]; exact ih (by omega)
+      simpa using hgo ci.ds.length (Nat.le_refl _)
+    have hDsFit : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
+        (∀ a ∈ dsAs, WellDenotedV V (consList pVals ρ) a) ∧
+        SpineFit ρ (D.params ψ) (dsAs.map (interp V (consList pVals ρ))) := by
+      intro ρ pVals hfit
+      let rootVs := (List.range k).map fun mm =>
+        rb.D₀.holeVal φ (consList pVals ρ) (rb.D₀.carrier φ (consList pVals ρ)) mm
+      have hMapEq : dsAs.map (interp V (consList pVals ρ)) =
+          pArgAs.map (interp V (consList rootVs (consList pVals ρ))) := by
+        refine List.ext_getElem (by simp [dsAs, hpArgAsLen, hpArgsLen]) fun p hp1 hp2 => ?_
+        have hpLt : p < ci.ds.length := by simp [dsAs] at hp1; exact hp1
+        simp only [dsAs, List.getElem_map, List.getElem_range, dif_pos hpLt]
+        exact ((hPerP p hpLt).choose_spec.2 ρ pVals hfit).2
+      refine ⟨fun a ha => ?_, ?_⟩
+      · obtain ⟨p, hpMem, rfl⟩ := List.mem_map.mp ha
+        have hpLt : p < ci.ds.length := List.mem_range.mp hpMem
+        simp only [dif_pos hpLt]
+        exact ((hPerP p hpLt).choose_spec.2 ρ pVals hfit).1
+      · rw [hMapEq]
+        exact ((lfp_closed_params_ids m hReads hClause hmc ψ).1
+          (consList rootVs (consList pVals ρ)) ρ _).mp
+          (hPArgAsAny _ (rpf.hSat ρ pVals hfit)).2
+    -- Use `denoteMeta_uInstPisWith_former` to read `instTy`!
+    have hFormerPkg := denoteMeta_uInstPisWith_former (m := m) (φ := φ)
+      (D := D) (lps := cvC.levelParams) (us := ci.lvls) (mc := mc) (d := spec.nP) (nI := ci.nIdx)
+      (cvCm := cvC) (capsCm := capsC) (pArgs := ci.ds) (instTy := instTy) (ibs := ibs) (sC := sC)
+      (Δ := rb.paramAs.reverse) (paAs := dsAs)
+      (hInd.symm ▸ hFind) hmc rfl hLvlsLen (hDsLen.trans hNParams) hInstTy hInstStrip
+      hOwn hReads hClause
+      (fun ta hta => u.mp.type_wellDenotedV _ (Ix.Kernel.Semantics.Env.find?_mem hFind) ψ ta hta)
+      (by simp [rb.hParamAsLen])
+      (fun a ha => ⟨(hDsW a ha).1, (hDsW a ha).2.1, hLbOfFm (hDsW a ha).2.2⟩)
+      (fun a ha => hCtxOfParams (hDsW a ha).2.2) hDsSp
+    obtain ⟨hFrInst, _, instTyA, abI, hInstDen0, habIMap, hInstSeq0, hInstEval⟩ := hFormerPkg
+    let idxBs : List (Nat × Nat × AnnotTerm) :=
+      abI.zipIdx.map fun p =>
+        (p.1.1, p.1.2.1, Ix.Kernel.Model.AnnotTerm.instSeq dsAs (dsAs.length - 1 + p.2) p.1.2.2)
+    obtain ⟨hIdxLen0, hInstSeqEq, hIdxSpEq⟩ :=
+      mkPisAV_instSeq_sort (V := V) dsAs abI (D.w ψ)
+    have hIdxLen : idxBs.length = ci.nIdx := by
+      have h1 : abI.length = (D.ids mc ψ).length := by
+        have := congrArg List.length habIMap; simpa using this
+      dsimp only [idxBs]; rw [hIdxLen0, h1, ← hNIdxAux]
+    have hInstDen : denoteMeta m.acval env φ spec.nP instTy =
+        some (mkPisAV idxBs (.sort (spec.resSort.eval φ))) := by
+      rw [← hWaux, ← hInstSeqEq, ← hInstSeq0]
+      exact hInstDen0
+    have hIdxOk : ∀ (ρ : Nat → V) (pVals : List V), SpineFit ρ rb.paramAs pVals →
+        let psC := dsAs.map (interp V (consList pVals ρ))
+        WellDenotedV V (consList pVals ρ) (mkPisAV idxBs (.sort (spec.resSort.eval φ))) ∧
+        (∀ is : List V,
+          SpineFit (consList pVals ρ) (idxBs.map (·.2.2)) is ↔
+            SpineFit (consList psC ρ) (D.ids mc ψ) is) ∧
+        (∀ is : List V, SpineFit (consList psC ρ) (D.ids mc ψ) is →
+          ci.nIdx = (D.ids mc ψ).length ∧
+          D.w ψ = spec.resSort.eval φ ∧
+          appList (interp V (consList pVals ρ)
+            (AnnotTerm.mkAppN (m.acval ci.ind ψ) dsAs)) is =
+            app (D.carrier ψ (consList psC ρ) mc) (tupW (D.u mc ψ) is)) := by
+      intro ρ pVals hfit
+      dsimp only
+      obtain ⟨hpaWd, hpsFit⟩ := hDsFit ρ pVals hfit
+      have hpsFit' : SpineFit (consList pVals ρ) (D.params ψ) (dsAs.map (interp V (consList pVals ρ))) :=
+        ((lfp_closed_params_ids m hReads hClause hmc ψ).1 ρ (consList pVals ρ) _).mp hpsFit
+      have hWdInst := (hInstEval (consList pVals ρ) hpaWd (sat_reverse_of_spineFit hpsFit')).1
+      rw [hInstSeq0, hInstSeqEq, hWaux] at hWdInst
+      refine ⟨hWdInst, fun is => ?_, fun is his => ⟨hNIdxAux, hWaux, ?_⟩⟩
+      · rw [hIdxSpEq (consList pVals ρ) is, habIMap]
+        exact (lfp_closed_params_ids m hReads hClause hmc ψ).2 (consList pVals ρ) ρ _ hpsFit' is
+      · rw [interp_mkAppN, ← List.foldl_map (f := interp V (consList pVals ρ)) (g := app)]
+        show is.foldl app ((dsAs.map (interp V (consList pVals ρ))).foldl app
+          (interp V (consList pVals ρ) (m.acval ci.ind ψ))) = _
+        rw [← List.foldl_append,
+          interp_eq_of_closed (m.cval_closed ci.ind ψ) (consList pVals ρ) ρ, ← hInd]
+        exact hClause.leaf mc hmc ψ ρ _ is hpsFit his
+    have hCaps := hOwn.capsCtors mc hmc cvC capsC (hInd.symm ▸ hFind)
+    have hCtorsLen : ci.ctors.length = D.nctors mc := hCtorsLen0.trans hCaps.1
+    have hCtorsAlign : ∀ j, j < ci.ctors.length → ∃ cA,
+        ci.ctors[j]? = some cA ∧ cA.1.name = D.ctorName mc j ∧
+        env.find? cA.1.name = some (.ctorInfo cA.1 ci.nPc cA.2) := by
+      intro j hj
+      obtain ⟨cA, cn, hcn, hcA, hname, hfCtor⟩ := hCtorsInf j hj
+      have hcnEq : cn = D.ctorName mc j := by
+        have h1 := hCaps.2.1 j (hCtorsLen ▸ hj)
+        rw [List.getD_eq_getElem?_getD, hcn] at h1
+        exact h1
+      exact ⟨cA, hcA, hname.trans hcnEq, hname.symm ▸ hfCtor⟩
+    exact ⟨⟨ci, hci, D, hDin, hClause, hStored, hReads, hCtorReads, hOwn, hDlen, hDwid,
+      mc, hmc, hInd, cvC, capsC, hFind, hLvlsLen, hNParams, hDsLen, hDsW, dsAs, hDsSp, hDsFit,
+      cvC.type.instantiateLevelParams cvC.levelParams ci.lvls, hFT, instTy, hInstTy,
+      hFrInst.1, hFrInst.2.1, idxBs, hIdxLen, hInstDen, hIdxOk,
+      fun hlt => absurd hlt (Nat.not_lt.mpr hckGe), fun _ => ⟨hNIdxAux, hWaux⟩,
+      hCtorsLen, hCtorsAlign, mSlot, hMSlot, hMSlotLt, hDCanon⟩⟩
+
 /-- Build `AuxSeedFrame` for any auxiliary container class `k ≤ c < K`. -/
 private theorem auxSeedFrame_exists {μ : CheckMode} {env env₂ : Env md}
     {spec : UniformBlockSpec md} {w : UniformRecsWitness md}
@@ -15793,7 +15946,7 @@ private theorem recFieldSem_exists {μ : CheckMode} {env env₂ : Env md}
         have := (List.getElem?_eq_some_iff.mp ctd.hx).1; rwa [hxsGet] at this
       have hjC : j < cd.ci.ctors.length := hxsCLen ▸ hjX
       have hjM : j < ctorsM.length := by
-        obtain ⟨ci'', _, caps'', _, _, _, hci'', _, _, _, hFind'', _, _, _, _, _, _, _, _, _, hCLen0, _, _⟩ :=
+        obtain ⟨ci'', _, caps'', _, _, _, hci'', _, _, _, hFind'', _, _, _, _, _, _, _, _, hCLen0, _, _⟩ :=
           h.aux_classes c hckGe hc
         rw [cd.hci] at hci''; cases hci''
         rw [cd.hFind] at hFind''; simp only [Option.some.injEq, ConstantInfo.indInfo.injEq] at hFind''
@@ -15802,7 +15955,7 @@ private theorem recFieldSem_exists {μ : CheckMode} {env env₂ : Env md}
       cases hContCtor with
       | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ instCur tyCj sCj ords nfs resArgs fieldCalls
           hfCj hCrest hInfC hSortC hRecPT _ _ hK53All =>
-        obtain ⟨ci'', _, caps'', _, _, _, hci'', _, _, _, hFind'', _, _, _, _, _, _, _, _, _, _, hCtorAlign0, _⟩ :=
+        obtain ⟨ci'', _, caps'', _, _, _, hci'', _, _, _, hFind'', _, _, _, _, _, _, _, _, _, hCtorAlign0, _⟩ :=
           h.aux_classes c hckGe hc
         rw [cd.hci] at hci''; cases hci''
         rw [cd.hFind] at hFind''; simp only [Option.some.injEq, ConstantInfo.indInfo.injEq] at hFind''

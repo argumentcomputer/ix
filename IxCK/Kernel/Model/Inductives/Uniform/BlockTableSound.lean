@@ -13,6 +13,7 @@ import IxCK.Kernel.Model.Inductives.FixData
 import IxCK.Kernel.Model.Inductives.StructTele
 import IxCK.Kernel.Model.Inductives.StructEntryFree
 import IxCK.Kernel.Model.Inductives.StructIntro
+import IxCK.Kernel.Model.Inductives.SharedParams
 import IxCK.Kernel.Verify.Inductives.StructBody
 import IxCK.Kernel.Verify.Inductives.StructPartsInv
 import IxCK.Kernel.Verify.ProjSlots
@@ -152,6 +153,43 @@ private theorem NoProjAtSkel.of_memberFree {names : List (Key md)} {T : Key md} 
     rintro ⟨rfl, _⟩
     rw [hT] at h
     exact nomatch h.1
+
+private theorem NoProjAtSkel.uReplaceFVars {T : Key md} {i : Nat} {f : Nat → Option (Expr md)}
+    (hf : ∀ r e, f r = some e → NoProjAtSkel T i e) :
+    ∀ {e : Expr md}, NoProjAtSkel T i e → NoProjAtSkel T i (uReplaceFVars f e)
+  | .bvar _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => trivial
+  | .fvar r _, _ => by
+    unfold Ix.Kernel.Model.Uniform.uReplaceFVars
+    cases hfr : f r with
+    | none => trivial
+    | some e => exact hf r e hfr
+  | .app _ _, h => ⟨NoProjAtSkel.uReplaceFVars hf h.1, NoProjAtSkel.uReplaceFVars hf h.2⟩
+  | .lam _ _ _, h => ⟨NoProjAtSkel.uReplaceFVars hf h.1, NoProjAtSkel.uReplaceFVars hf h.2⟩
+  | .forallE _ _ _, h => ⟨NoProjAtSkel.uReplaceFVars hf h.1, NoProjAtSkel.uReplaceFVars hf h.2⟩
+  | .letE _ _ _ _, h =>
+    ⟨NoProjAtSkel.uReplaceFVars hf h.1, NoProjAtSkel.uReplaceFVars hf h.2.1,
+      NoProjAtSkel.uReplaceFVars hf h.2.2⟩
+  | .proj _ _ _, h => ⟨h.1, NoProjAtSkel.uReplaceFVars hf h.2⟩
+
+private theorem NoProjAtSkel.of_exprEqPW {T : Key md} {i : Nat} :
+    ∀ {e₁ e₂ : Expr md}, ExprEqPW e₁ e₂ → NoProjAtSkel T i e₁ → NoProjAtSkel T i e₂ := by
+  intro e₁
+  induction e₁ with
+  | bvar _ | fvar _ _ | sort _ | const _ _ | lit _ =>
+    intro e₂ heq _; cases e₂ <;> first | exact False.elim heq | trivial
+  | app _ _ ihf iha =>
+    intro e₂ heq h; cases e₂ <;> first | exact False.elim heq | exact ⟨ihf heq.1 h.1, iha heq.2 h.2⟩
+  | lam _ _ _ iht ihb | forallE _ _ _ iht ihb =>
+    intro e₂ heq h; cases e₂ <;> first | exact False.elim heq | exact ⟨iht heq.1 h.1, ihb heq.2.1 h.2⟩
+  | letE _ _ _ _ iht ihv ihb =>
+    intro e₂ heq h; cases e₂ <;> first | exact False.elim heq | exact ⟨iht heq.1 h.1, ihv heq.2.1 h.2.1, ihb heq.2.2 h.2.2⟩
+  | proj _ _ _ ihe =>
+    intro e₂ heq h
+    cases e₂ with
+    | proj s₂ j₂ e₂ =>
+      obtain ⟨rfl, rfl, hsub⟩ := heq
+      exact ⟨h.1, ihe hsub h.2⟩
+    | _ => exact False.elim heq
 
 private theorem NoProjAtSkel.instantiate1 {T : Key md} {i : Nat} {v : Expr md}
     (hv : NoProjAtSkel T i v) :
@@ -860,7 +898,7 @@ private theorem noProjAtSkel_classGenRule {env env₂ envC : Env md} {spec : Uni
       obtain ⟨_, hop⟩ := hrw.g_params_open syn0 hsyn0
       obtain ⟨_, _, rfl⟩ := openPisAtFvars_isFvar hop d hd
       trivial
-    · obtain ⟨ci', cvC, capsC, _, _, _, hci', _, _, _, hfC, _, _, _, hds, _, hft, _⟩ :=
+    · obtain ⟨ci', cvC, capsC, _, _, _, hci', _, _, _, hfC, _, _, _, _, hft, _⟩ :=
         hrw.aux_classes c' (by omega) hc'
       have hciD : rwW.g.cls.getD c' default = ci' := by
         rw [List.getD_eq_getElem?_getD, hci']; rfl
@@ -869,8 +907,35 @@ private theorem noProjAtSkel_classGenRule {env env₂ envC : Env md} {spec : Uni
         rw [List.getD_eq_getElem?_getD, hft]; rfl
       rw [hciD, hftD]
       refine ⟨fun d hd => ?_, ?_⟩
-      · obtain ⟨_, _, _, _, td, hinfD⟩ := hds d hd
-        exact infer_noProjAtSkel hslotC hinfD rfl
+      · obtain ⟨ci'', _, _, _, pArgs, _, _, _, _, _, hci'', _, _, _, _, _, _, _, _,
+          hpArgsOk, hpArgsLen, hpArgsBack, _⟩ := hrw.aux_seeds c' (by omega) hc'
+        rw [hci'] at hci''; cases hci''
+        obtain ⟨p, hp, rfl⟩ := List.getElem_of_mem hd
+        have hpP : p < pArgs.length := hpArgsLen.symm ▸ hp
+        have hpaNP : NoProjAtSkel T i (pArgs.getD p default) := by
+          rw [getD_eq_of_lt hpP]
+          exact NoProjAtSkel.of_memberFree hTmem (hpArgsOk _ (List.getElem_mem hpP)).2.2.2
+        have h0lt : 0 < rwW.memberSynTys.length := by rw [hrw.memberSynTys_len]; exact h.k_pos
+        obtain ⟨syn0, hsyn0⟩ : ∃ syn0, rwW.memberSynTys[0]? = some syn0 :=
+          ⟨rwW.memberSynTys[0], List.getElem?_eq_getElem h0lt⟩
+        obtain ⟨_, hop⟩ := hrw.g_params_open syn0 hsyn0
+        have hBackNP : ∀ r e, recNfBackMap spec.nP spec.posCtx.hi
+            (rootMemberTargets spec rwW.g) [] r = some e → NoProjAtSkel T i e := by
+          intro r e hfe
+          simp only [recNfBackMap] at hfe
+          split at hfe
+          · exact nomatch hfe
+          · split at hfe
+            · have hm := List.mem_of_getElem? hfe
+              obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm
+              refine NoProjAtSkel.mkAppN trivial fun a ha => ?_
+              obtain ⟨_, _, rfl⟩ := openPisAtFvars_isFvar hop a ha
+              trivial
+            · simp at hfe
+        have hrepNP := NoProjAtSkel.uReplaceFVars hBackNP hpaNP
+        have hEqP := hpArgsBack p hp
+        rw [getD_eq_of_lt hp] at hEqP
+        exact NoProjAtSkel.of_exprEqPW hEqP hrepNP
       · exact NoProjAtSkel.instantiateLevelParams _
           (NoProjAtSkel.of_noProjAt (hnpC.type _ (Ix.Kernel.Semantics.Env.find?_mem hfC)))
   -- Step 4: Every constructor `x'` of class `c'` has `NoProjAtSkel T i` on `x'.tyD` and on `ihParts`
@@ -906,7 +971,7 @@ private theorem noProjAtSkel_classGenRule {env env₂ envC : Env md} {spec : Uni
         have hfCtor : envC.find? cs0.cv.name = some (.ctorInfo cs0.cv spec.nP cs0.nF) := hst0 cs0 hcs0
         rw [← (Prod.mk.inj heq0).1]
         exact NoProjAtSkel.of_noProjAt (hnpC.type _ (Ix.Kernel.Semantics.Env.find?_mem hfCtor))
-      · obtain ⟨ci'', _, _, _, _, _, hci'', _, _, _, _, _, _, _, _, _, _, _, _, _, hclen, hctorsA, _⟩ :=
+      · obtain ⟨ci'', _, _, _, _, _, hci'', _, _, _, _, _, _, _, _, _, _, _, _, hclen, hctorsA, _⟩ :=
           hrw.aux_classes c' (by omega) hc'
         rw [hci'] at hci''; obtain rfl := Option.some.inj hci''
         have hjC : j < ci'.ctors.length := by omega
@@ -2692,6 +2757,14 @@ private theorem structDomsJ_weaken {env env' : Env md} (hext : EnvExt env env')
     let ⟨a, b, ha, hb, hd⟩ := h i hi
     ⟨a, b, ha, hb, Ix.Kernel.Rules.DefEq.weaken hext hd⟩
 
+private theorem sharedStructDomsJ_weaken {env env' : Env md} (hext : EnvExt env env')
+    {n : Nat} {fvs tfvs : List (Expr md)}
+    (h : SharedStructDomsJ (rulesJW (md := md)).toJudgements env fvs tfvs n) :
+    SharedStructDomsJ (rulesJW (md := md)).toJudgements env' fvs tfvs n :=
+  fun i hi =>
+    let ⟨a, b, a', ha, hb, heq, hd, hleaves⟩ := h i hi
+    ⟨a, b, a', ha, hb, heq, Ix.Kernel.Rules.DefEq.weaken hext hd, hleaves⟩
+
 private theorem tupW_nil (u : Nat) : tupW (V := V) u [] = pt := by
   unfold tupW; split <;> rfl
 
@@ -2832,7 +2905,8 @@ private theorem towerEntryLaw_parIff
     (hopCq : openPisAtFvars spec.nP c0.cv.type 0 = some cq)
     (hopTq : openPisAtFvars spec.nP synM 0 = some tq)
     (hdomsR : StructDomsJ (rulesJW (md := md)).toJudgements envR 0 cq.1
-      (tq.1.map Expr.fvarTypeD) spec.nP)
+      (tq.1.map Expr.fvarTypeD) spec.nP ∨
+      SharedStructDomsJ (rulesJW (md := md)).toJudgements envR cq.1 tq.1 spec.nP)
     (hExt0R : EnvExt env envR)
     {ψ : LevelParam → Nat} {ds : List (Nat × Nat × AnnotTerm)} {bodyC : AnnotTerm}
     (hta : denoteMeta u₃.mp.base2.acval envR ψ 0 c0.cv.type = some (mkPisAV ds bodyC))
@@ -2947,130 +3021,135 @@ private theorem towerEntryLaw_parIff
       rw [← mkPisAV_append, List.take_append_drop]; exact hwdC
     have hOC := opened_of_peel hopCq hCf hCb htaTake (by simp [hlenDs]) hwdTake
     have hOS := opened_of_peel hopTq hsfv hslb htaS hlenAbS hwdS
-    have hspCtoS : ∀ k (_hk : k ≤ spec.nP),
-        (∀ ρ' : Nat → V, Sat V ((ds.take k).map (·.2.2)).reverse ρ' →
-          Sat V ((abS.take k).map (·.2.2)).reverse ρ') ∧
-        (∀ p (hp : p < k) (ρ' : Nat → V), Sat V ((ds.take p).map (·.2.2)).reverse ρ' →
-          interp V ρ' (ds[p]'(by omega)).2.2 = interp V ρ' (abS[p]'(by omega)).2.2) := by
-      intro k
-      induction k with
-      | zero => intro _; exact ⟨fun ρ' _ => Sat_nil V ρ', fun _ hp => nomatch hp⟩
-      | succ k ih =>
-        intro hk
-        obtain ⟨ihSat, ihEq⟩ := ih (by omega)
-        have hstepEq : ∀ (ρ' : Nat → V), Sat V ((ds.take k).map (·.2.2)).reverse ρ' →
-            interp V ρ' (ds[k]'(by omega)).2.2 = interp V ρ' (abS[k]'(by omega)).2.2 := by
-          intro ρ' hsatk
-          obtain ⟨a, b, ha, hb, hde⟩ := hdomsR k (by omega)
-          have hb' : ∃ fvS, tq.1[k]? = some fvS ∧ fvS.fvarTypeD = b := by
-            rw [List.getElem?_map] at hb
-            cases hq : tq.1[k]? with
-            | none => rw [hq] at hb; exact nomatch hb
-            | some fvS => rw [hq] at hb; exact ⟨fvS, rfl, Option.some.inj hb⟩
-          obtain ⟨fvS, hfvS, rfl⟩ := hb'
-          obtain ⟨_, hWC, hBC, hLC, hleavesC⟩ := hOC.var k a ha
-          obtain ⟨_, hWS, hBS, hLS, hleavesS⟩ := hOS.var k fvS hfvS
-          have hCC0 := hOC.ctx (show k ≤ spec.nP by omega) hWC hleavesC
-          have hCS0 := hOS.ctx (show k ≤ spec.nP by omega) hWS hleavesS
-          have hdropC : (((ds.take spec.nP).map (·.2.2)).reverse).drop (spec.nP - k) =
-              ((ds.take k).map (·.2.2)).reverse := by
-            rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left (by omega),
-              ← List.map_take, List.take_take, show min (spec.nP - (spec.nP - k)) spec.nP = k by omega]
-          have hdropS : ((abS.map (·.2.2)).reverse).drop (spec.nP - k) =
-              ((abS.take k).map (·.2.2)).reverse := by
-            rw [List.drop_reverse, List.length_map, hlenAbS, List.map_take]
-            congr 2; omega
-          rw [hdropC] at hCC0
-          rw [hdropS] at hCS0
-          have hCS' : CtxOk u₃.mp.base2 ψ k ((ds.take k).map (·.2.2)).reverse fvS.fvarTypeD := by
-            refine ⟨by simp [Nat.min_eq_left (show k ≤ ds.length by omega)], fun l hl => ?_⟩
-            obtain ⟨hl1, hfb, tya, AaS, htya, hgetS, hintS, hwdl⟩ := hCS0.2 l hl
-            have hgetS' : AaS = (abS[l.1]'(by omega)).2.2 := by
-              rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ abS.length by omega)]; omega),
-                List.length_map, List.length_take, Nat.min_eq_left (show k ≤ abS.length by omega),
-                List.getElem?_map, List.getElem?_take_of_lt (by omega),
-                show k - 1 - (k - 1 - l.1) = l.1 by omega,
-                List.getElem?_eq_getElem (by omega)] at hgetS
-              exact (Option.some.inj hgetS).symm
-            have hgetC : ((ds.take k).map (·.2.2)).reverse[k - 1 - l.1]? =
-                some (ds[l.1]'(by omega)).2.2 := by
-              rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ ds.length by omega)]; omega),
-                List.length_map, List.length_take, Nat.min_eq_left (show k ≤ ds.length by omega),
-                List.getElem?_map, List.getElem?_take_of_lt (by omega),
-                show k - 1 - (k - 1 - l.1) = l.1 by omega,
-                List.getElem?_eq_getElem (by omega)]
-              rfl
-            refine ⟨hl1, hfb, tya, (ds[l.1]'(by omega)).2.2, htya, hgetC, fun σ hsatσ => ?_,
-              fun σ hsatσ => hwdl σ (ihSat σ hsatσ)⟩
-            rw [hintS σ (ihSat σ hsatσ), hgetS']
-            have hsatDrop : Sat V ((ds.take l.1).map (·.2.2)).reverse
-                (fun j => σ (j + (k - 1 - l.1) + 1)) := by
-              have hsd := Sat_drop hsatσ (k - 1 - l.1 + 1)
-              have hdropL : ((ds.take k).map (·.2.2)).reverse.drop (k - 1 - l.1 + 1) =
-                  ((ds.take l.1).map (·.2.2)).reverse := by
-                rw [List.drop_reverse, List.length_map, List.length_take,
-                  Nat.min_eq_left (show k ≤ ds.length by omega), ← List.map_take, List.take_take,
-                  show min (k - (k - 1 - l.1 + 1)) k = l.1 by omega]
-              rw [hdropL] at hsd
-              simpa [Nat.add_assoc] using hsd
-            exact (ihEq l.1 hl1 _ hsatDrop).symm
-          have hreadC := hOC.doms k a ha
-          have hreadS := hOS.doms k fvS hfvS
-          have hgetC : (((ds.take spec.nP).map (·.2.2)).reverse).getD (spec.nP - 1 - k) default =
-              (ds[k]'(by omega)).2.2 := by
-            rw [List.getD_eq_getElem?_getD,
-              List.getElem?_reverse (by simp [Nat.min_eq_left (show spec.nP ≤ ds.length by omega)]; omega),
-              List.length_map, List.length_take, Nat.min_eq_left (show spec.nP ≤ ds.length by omega),
-              List.getElem?_map, List.getElem?_take_of_lt (by omega),
-              show spec.nP - 1 - (spec.nP - 1 - k) = k by omega,
-              List.getElem?_eq_getElem (by omega)]
-            rfl
-          have hgetS : ((abS.map (·.2.2)).reverse).getD (spec.nP - 1 - k) default =
-              (abS[k]'(by omega)).2.2 := by
-            conv =>
-              lhs
-              rw [List.getD_eq_getElem?_getD,
-                List.getElem?_reverse (by simp [hlenAbS]; omega),
-                List.length_map, hlenAbS, List.getElem?_map,
-                show spec.nP - 1 - (spec.nP - 1 - k) = k by omega,
-                List.getElem?_eq_getElem (by omega)]
-            rfl
-          rw [hgetC] at hreadC
-          rw [hgetS] at hreadS
-          have hokC : ∀ σ, Sat V ((ds.take k).map (·.2.2)).reverse σ →
-              WellDenotedV V σ (ds[k]'(by omega)).2.2 := fun σ hσ => by
-            have := hOC.okΓ k (by omega) σ (by rwa [hdropC])
-            rwa [hgetC] at this
-          have hokS' : ∀ σ, Sat V ((ds.take k).map (·.2.2)).reverse σ →
-              WellDenotedV V σ (abS[k]'(by omega)).2.2 := fun σ hσ => by
-            have := hOS.okΓ k (by omega) σ (by rw [hdropS]; exact ihSat σ hσ)
-            rwa [hgetS] at this
-          rw [Nat.zero_add] at hde
-          exact defEqRowJ hJ3 hde hWC hBC hLC hWS hBS hLS hCC0 hCS' hreadC hreadS hokC hokS' ρ' hsatk
-        refine ⟨fun ρ' hs' => ?_, fun p hp ρ' hs' => ?_⟩
-        · have htkC : ds.take (k + 1) = ds.take k ++ [ds[k]'(by omega)] := by
-            rw [List.take_succ, List.getElem?_eq_getElem (by omega), Option.toList_some]
-          have htkS : abS.take (k + 1) = abS.take k ++ [abS[k]'(by omega)] := by
-            rw [List.take_succ, List.getElem?_eq_getElem (by omega), Option.toList_some]
-          rw [htkC, List.map_append, List.reverse_append, List.map_singleton, List.reverse_singleton,
-            List.singleton_append] at hs'
-          rw [htkS, List.map_append, List.reverse_append, List.map_singleton, List.reverse_singleton,
-            List.singleton_append]
-          have htailC := Sat_tail hs'
-          have htailS := ihSat _ htailC
-          have h0C : ρ' 0 ∈ˢ interp V (fun j => ρ' (j + 1)) (ds[k]'(by omega)).2.2 := by
-            have := hs' 0 _ rfl; simpa using this
-          have hcons : cons (ρ' 0) (fun j => ρ' (j + 1)) = ρ' := by funext x; cases x <;> rfl
-          have hsOut := Sat_cons V htailS (by rwa [← hstepEq _ htailC])
-          rwa [hcons] at hsOut
-        · by_cases hlt : p < k
-          · exact ihEq p hlt ρ' hs'
-          · have hpeq : p = k := by omega
-            subst hpeq
-            exact hstepEq ρ' hs'
     have hsatS : Sat V (abS.map (·.2.2)).reverse ρ := by
-      have h1 := (hspCtoS spec.nP (Nat.le_refl _)).1 ρ hsat
-      rwa [show abS.take spec.nP = abS from List.take_of_length_le (by omega)] at h1
+      rcases hdomsR with hdomsR | hsh
+      · have hspCtoS : ∀ k (_hk : k ≤ spec.nP),
+          (∀ ρ' : Nat → V, Sat V ((ds.take k).map (·.2.2)).reverse ρ' →
+            Sat V ((abS.take k).map (·.2.2)).reverse ρ') ∧
+          (∀ p (hp : p < k) (ρ' : Nat → V), Sat V ((ds.take p).map (·.2.2)).reverse ρ' →
+            interp V ρ' (ds[p]'(by omega)).2.2 = interp V ρ' (abS[p]'(by omega)).2.2) := by
+          intro k
+          induction k with
+          | zero => intro _; exact ⟨fun ρ' _ => Sat_nil V ρ', fun _ hp => nomatch hp⟩
+          | succ k ih =>
+            intro hk
+            obtain ⟨ihSat, ihEq⟩ := ih (by omega)
+            have hstepEq : ∀ (ρ' : Nat → V), Sat V ((ds.take k).map (·.2.2)).reverse ρ' →
+                interp V ρ' (ds[k]'(by omega)).2.2 = interp V ρ' (abS[k]'(by omega)).2.2 := by
+              intro ρ' hsatk
+              obtain ⟨a, b, ha, hb, hde⟩ := hdomsR k (by omega)
+              have hb' : ∃ fvS, tq.1[k]? = some fvS ∧ fvS.fvarTypeD = b := by
+                rw [List.getElem?_map] at hb
+                cases hq : tq.1[k]? with
+                | none => rw [hq] at hb; exact nomatch hb
+                | some fvS => rw [hq] at hb; exact ⟨fvS, rfl, Option.some.inj hb⟩
+              obtain ⟨fvS, hfvS, rfl⟩ := hb'
+              obtain ⟨_, hWC, hBC, hLC, hleavesC⟩ := hOC.var k a ha
+              obtain ⟨_, hWS, hBS, hLS, hleavesS⟩ := hOS.var k fvS hfvS
+              have hCC0 := hOC.ctx (show k ≤ spec.nP by omega) hWC hleavesC
+              have hCS0 := hOS.ctx (show k ≤ spec.nP by omega) hWS hleavesS
+              have hdropC : (((ds.take spec.nP).map (·.2.2)).reverse).drop (spec.nP - k) =
+                  ((ds.take k).map (·.2.2)).reverse := by
+                rw [List.drop_reverse, List.length_map, List.length_take, Nat.min_eq_left (by omega),
+                  ← List.map_take, List.take_take, show min (spec.nP - (spec.nP - k)) spec.nP = k by omega]
+              have hdropS : ((abS.map (·.2.2)).reverse).drop (spec.nP - k) =
+                  ((abS.take k).map (·.2.2)).reverse := by
+                rw [List.drop_reverse, List.length_map, hlenAbS, List.map_take]
+                congr 2; omega
+              rw [hdropC] at hCC0
+              rw [hdropS] at hCS0
+              have hCS' : CtxOk u₃.mp.base2 ψ k ((ds.take k).map (·.2.2)).reverse fvS.fvarTypeD := by
+                refine ⟨by simp [Nat.min_eq_left (show k ≤ ds.length by omega)], fun l hl => ?_⟩
+                obtain ⟨hl1, hfb, tya, AaS, htya, hgetS, hintS, hwdl⟩ := hCS0.2 l hl
+                have hgetS' : AaS = (abS[l.1]'(by omega)).2.2 := by
+                  rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ abS.length by omega)]; omega),
+                    List.length_map, List.length_take, Nat.min_eq_left (show k ≤ abS.length by omega),
+                    List.getElem?_map, List.getElem?_take_of_lt (by omega),
+                    show k - 1 - (k - 1 - l.1) = l.1 by omega,
+                    List.getElem?_eq_getElem (by omega)] at hgetS
+                  exact (Option.some.inj hgetS).symm
+                have hgetC : ((ds.take k).map (·.2.2)).reverse[k - 1 - l.1]? =
+                    some (ds[l.1]'(by omega)).2.2 := by
+                  rw [List.getElem?_reverse (by simp [Nat.min_eq_left (show k ≤ ds.length by omega)]; omega),
+                    List.length_map, List.length_take, Nat.min_eq_left (show k ≤ ds.length by omega),
+                    List.getElem?_map, List.getElem?_take_of_lt (by omega),
+                    show k - 1 - (k - 1 - l.1) = l.1 by omega,
+                    List.getElem?_eq_getElem (by omega)]
+                  rfl
+                refine ⟨hl1, hfb, tya, (ds[l.1]'(by omega)).2.2, htya, hgetC, fun σ hsatσ => ?_,
+                  fun σ hsatσ => hwdl σ (ihSat σ hsatσ)⟩
+                rw [hintS σ (ihSat σ hsatσ), hgetS']
+                have hsatDrop : Sat V ((ds.take l.1).map (·.2.2)).reverse
+                    (fun j => σ (j + (k - 1 - l.1) + 1)) := by
+                  have hsd := Sat_drop hsatσ (k - 1 - l.1 + 1)
+                  have hdropL : ((ds.take k).map (·.2.2)).reverse.drop (k - 1 - l.1 + 1) =
+                      ((ds.take l.1).map (·.2.2)).reverse := by
+                    rw [List.drop_reverse, List.length_map, List.length_take,
+                      Nat.min_eq_left (show k ≤ ds.length by omega), ← List.map_take, List.take_take,
+                      show min (k - (k - 1 - l.1 + 1)) k = l.1 by omega]
+                  rw [hdropL] at hsd
+                  simpa [Nat.add_assoc] using hsd
+                exact (ihEq l.1 hl1 _ hsatDrop).symm
+              have hreadC := hOC.doms k a ha
+              have hreadS := hOS.doms k fvS hfvS
+              have hgetC : (((ds.take spec.nP).map (·.2.2)).reverse).getD (spec.nP - 1 - k) default =
+                  (ds[k]'(by omega)).2.2 := by
+                rw [List.getD_eq_getElem?_getD,
+                  List.getElem?_reverse (by simp [Nat.min_eq_left (show spec.nP ≤ ds.length by omega)]; omega),
+                  List.length_map, List.length_take, Nat.min_eq_left (show spec.nP ≤ ds.length by omega),
+                  List.getElem?_map, List.getElem?_take_of_lt (by omega),
+                  show spec.nP - 1 - (spec.nP - 1 - k) = k by omega,
+                  List.getElem?_eq_getElem (by omega)]
+                rfl
+              have hgetS : ((abS.map (·.2.2)).reverse).getD (spec.nP - 1 - k) default =
+                  (abS[k]'(by omega)).2.2 := by
+                conv =>
+                  lhs
+                  rw [List.getD_eq_getElem?_getD,
+                    List.getElem?_reverse (by simp [hlenAbS]; omega),
+                    List.length_map, hlenAbS, List.getElem?_map,
+                    show spec.nP - 1 - (spec.nP - 1 - k) = k by omega,
+                    List.getElem?_eq_getElem (by omega)]
+                rfl
+              rw [hgetC] at hreadC
+              rw [hgetS] at hreadS
+              have hokC : ∀ σ, Sat V ((ds.take k).map (·.2.2)).reverse σ →
+                  WellDenotedV V σ (ds[k]'(by omega)).2.2 := fun σ hσ => by
+                have := hOC.okΓ k (by omega) σ (by rwa [hdropC])
+                rwa [hgetC] at this
+              have hokS' : ∀ σ, Sat V ((ds.take k).map (·.2.2)).reverse σ →
+                  WellDenotedV V σ (abS[k]'(by omega)).2.2 := fun σ hσ => by
+                have := hOS.okΓ k (by omega) σ (by rw [hdropS]; exact ihSat σ hσ)
+                rwa [hgetS] at this
+              rw [Nat.zero_add] at hde
+              exact defEqRowJ hJ3 hde hWC hBC hLC hWS hBS hLS hCC0 hCS' hreadC hreadS hokC hokS' ρ' hsatk
+            refine ⟨fun ρ' hs' => ?_, fun p hp ρ' hs' => ?_⟩
+            · have htkC : ds.take (k + 1) = ds.take k ++ [ds[k]'(by omega)] := by
+                rw [List.take_succ, List.getElem?_eq_getElem (by omega), Option.toList_some]
+              have htkS : abS.take (k + 1) = abS.take k ++ [abS[k]'(by omega)] := by
+                rw [List.take_succ, List.getElem?_eq_getElem (by omega), Option.toList_some]
+              rw [htkC, List.map_append, List.reverse_append, List.map_singleton, List.reverse_singleton,
+                List.singleton_append] at hs'
+              rw [htkS, List.map_append, List.reverse_append, List.map_singleton, List.reverse_singleton,
+                List.singleton_append]
+              have htailC := Sat_tail hs'
+              have htailS := ihSat _ htailC
+              have h0C : ρ' 0 ∈ˢ interp V (fun j => ρ' (j + 1)) (ds[k]'(by omega)).2.2 := by
+                have := hs' 0 _ rfl; simpa using this
+              have hcons : cons (ρ' 0) (fun j => ρ' (j + 1)) = ρ' := by funext x; cases x <;> rfl
+              have hsOut := Sat_cons V htailS (by rwa [← hstepEq _ htailC])
+              rwa [hcons] at hsOut
+            · by_cases hlt : p < k
+              · exact ihEq p hlt ρ' hs'
+              · have hpeq : p = k := by omega
+                subst hpeq
+                exact hstepEq ρ' hs'
+        have h1 := (hspCtoS spec.nP (Nat.le_refl _)).1 ρ hsat
+        rwa [show abS.take spec.nP = abS from List.take_of_length_le (by omega)] at h1
+      · have hpf := paramFramesShared hJ3 hOS (nF := 0) (by simpa only [Nat.add_zero] using hOC) hsh
+        have h1 := (hpf spec.nP (Nat.le_refl _)).1 ρ
+        simp only [Nat.add_zero, Nat.sub_self, List.drop_zero] at h1
+        exact h1.mp hsat
     have hspS := spineFit_frameIdx_of_sat (Ds := abS.map (·.2.2)) hsatS
     have habTlen : abT.length = spec.nP := by
       have := congrArg List.length habTmap'
@@ -3445,7 +3524,8 @@ private theorem towerEntryLaw_uniform
     exact ⟨ds, bodyC, hta, hlenDs, (bvarsBelow_mkPisAV_inv hcl).1, hwdTa⟩
   -- `BlockFieldSortsJ` weakened to `envR` gives `FieldsOkB`, `FieldsValid`, and `hsorts`
   have hbfsR := blockFieldSortsJ_weaken hExt1R hbfs
-  have hdomsR := structDomsJ_weaken hExt1R hdomsP
+  have hdomsR := hdomsP.elim (fun h' => Or.inl (structDomsJ_weaken hExt1R h'))
+    (fun h' => Or.inr (sharedStructDomsJ_weaken hExt1R h'))
   have hFieldsProps : ∀ (ψ : LevelParam → Nat) (ds : List (Nat × Nat × AnnotTerm)) (bodyC : AnnotTerm),
       denoteMeta u₃.mp.base2.acval envR ψ 0 c0.cv.type = some (mkPisAV ds bodyC) →
       ds.length = spec.nP + c0.nF →
