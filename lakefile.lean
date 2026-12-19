@@ -59,10 +59,10 @@ require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "d4112ad050ae4f9760c4e66e480807af830b9418"
+  "https://github.com/argumentcomputer/CertiFRI" @ "64a17ec8d298f210850c74394c3092d85d00b8f4"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "d4112ad050ae4f9760c4e66e480807af830b9418" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "64a17ec8d298f210850c74394c3092d85d00b8f4" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"

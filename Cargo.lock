@@ -2318,7 +2318,7 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=d4112ad050ae4f9760c4e66e480807af830b9418#d4112ad050ae4f9760c4e66e480807af830b9418"
+source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=64a17ec8d298f210850c74394c3092d85d00b8f4#64a17ec8d298f210850c74394c3092d85d00b8f4"
 dependencies = [
  "bincode",
  "blake2b_simd",
