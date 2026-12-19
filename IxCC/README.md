@@ -28,7 +28,8 @@ The design combines three ideas:
 
 Release 0.5.0 (Lean `4.34.1`, `0` native externs in `docs/trusted-externs.json`,
 `9,446` proof + `641` grounding + `342` target-statement exact axiom fences in
-`nix/ci-coverage.json`, `202/202` `RootUse` capstones in
+`nix/ci-coverage.json`, `RootUse` instantiations covering all `466` roots of
+`compiled-ixvm-e2e-closure-manifest.txt` via
 `IxCCTranslate/Tools/box/RootUse.lean.in`). The Phase 1 scalar pipeline, general
 plain-RC compiler (`Rt.Rc.Gen` + proved ownership checker `Own.Plain.checkOwned`),
 closed-world defunctionalisation (P8), monomorphic unboxed scalar arrays, Phase B
@@ -100,10 +101,14 @@ names from the payload or sidecar are unauthenticated.
 
 `--rc on|auto` uses unified RC replay (`Recheck.RcReplay.runUnified`).
 `--opt` validates Lir SSA optimization (`Recheck.OptReplay`). `--nat-cells`
-(only with `--replay-only`) is an uncertified staging route that holds naturals
-from 2^63 on in leaf cells: it writes an object or executable with no
-certificate, and it refuses a closure that carries definition assertions,
-which it does not check. See [compiler design](docs/compiler-design.md#the-command-line-fails-closed).
+implicitly selects grounded Mode `0x03` counted-cells `.ix.cert` executables
+by default (holding naturals from `2^63` on in leaf cells; `--cert-mode`
+accepts `01|02` only). It refuses `--shape-only` and `--isa avx512 --exe
+--embed-cert`; bare `--replay-only` (without `--emit-cert`/`--embed-cert`) is
+the uncertified big-`Nat` staging route (no certificate, no replay; refuses
+closures that carry definition assertions, which it does not check).
+`check-cert --nat-cells` is replay-only (use `ixcc verify-exe` for grounded
+verification). See [compiler design](docs/compiler-design.md#the-command-line-fails-closed).
 
 The [roadmap](docs/roadmap.md) states the fragment exactly, plans the way to
 end-to-end certification for both back ends, and keeps the decision register.
@@ -141,8 +146,9 @@ required Nix checks** (`ixcc-cli`, `ixcc-lib`, `ixcc-proofs`,
 `ixcc-trusted-extern-ledger` in `nix/checks.nix`):
 
 ```sh
-nix build .#ixcc                   # production library
-nix run .#ixcc -- --help           # the compiler's command line
+nix build .#ixcc                   # production library (ixccLib)
+nix build .#ixcc-cli               # the compiler's command-line binary (ixccCLI)
+nix run .#ixcc -- --help           # run apps.ixcc (invokes ixccCLI)
 nix build .#checks.x86_64-linux.ixcc-proofs  # one required check (docs/ci.md)
 nix develop -c lake build          # local development build, from IxCC/
 ```

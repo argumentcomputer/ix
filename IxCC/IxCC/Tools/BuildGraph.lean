@@ -114,7 +114,8 @@ def correctAssertions (root : FilePath) (graph : Json) : IO (List String × List
 /-- The kernel's model, which only the grounding library and the target statements
 (`IxCCCorrect`) may import. -/
 def modelModule (name : String) : Bool :=
-  ["IxCK.Kernel.Denotes", "IxCK.Kernel.SetModel", "IxCK.Kernel.SetTheory", "IxCK.Kernel.Verify"].any
+  ["IxCK.Kernel.Denotes", "IxCK.Kernel.Model", "IxCK.Kernel.Semantics",
+   "IxCK.Kernel.SetModel", "IxCK.Kernel.SetTheory", "IxCK.Kernel.Verify"].any
     fun p => name == p || name.startsWith (p ++ ".")
 
 /-- The executables built by the grounding build rather than by the shared program build: the

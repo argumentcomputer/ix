@@ -221,9 +221,9 @@ It prints the claim (`executable certificate verified: …`).
 arity and sizes, then its environment root and role table; `--expect-target ADDR` and
 `--expect-env ADDR` (64 hexadecimal digits) reject (exit 3) an executable whose claim names
 another target or environment root, so "verified" can mean "a correct compile of this target in
-this environment". Its `--equations EQ.json` is `ix`'s sidecar, read as `compile` reads it; its
+this environment". For Modes `0x01` and `0x02`, its `--equations EQ.json` is `ix`'s sidecar, read as `compile` reads it; its
 binary encoding (`Src.Hints.encode`, the form the trailer carries) must equal the embedded one,
-or stands in for it when the trailer omits it. -/
+or stands in for it when the trailer omits it (Mode `0x03` passes `extEq? := none` and reads hints from the trailer). -/
 
 namespace IxCC.Cli
 
@@ -300,9 +300,11 @@ structure Options where
   (bound to no claim, certificate or trailer). -/
   experimental : Bool := false
 
-  /-- `--nat-cells`: the uncertified big-`Nat` staging route (`Recheck.NatCells.produceObject`):
-  naturals from `2^63` on as leaf cells, an object and no certificate. Only with `--replay-only`.
-  The slow paths call the `Nat` library entries the closure proves (`Recheck.NatLib`). -/
+  /-- `--nat-cells`: counted-cells big-`Nat` route (naturals from `2^63` on as leaf cells; slow
+  paths call the `Nat` library entries the closure proves via `Recheck.NatLib`). Ships grounded
+  Mode `0x03` self-verified `.ix.cert` executables by default, refuses `--shape-only`, and reserves
+  uncertified staging (`Recheck.NatCells.produceObject`, no certificate/replay) for bare
+  `--replay-only` without `--emit-cert`/`--embed-cert`. -/
   natCells : Bool := false
 
   /-- `verify-exe --expect-target ADDR`: the target the claim must name. -/
@@ -375,10 +377,13 @@ def usage : String :=
     "      grounding not run — kernel meaning not established);",
     "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
     "      enforced; stuck-source escape present; required for loops outside shape);",
-    "  --nat-cells (with --replay-only; -o, or --exe with --no-embed-cert): uncertified big-Nat",
-    "      staging route; naturals from 2^63 on as leaf cells; emits an object or executable and no",
-    "      certificate (no replay); refused at every other level; each function lowered once; the
-      slow paths call the Nat library entries the closure proves (natlib.missing otherwise);",
+    "  --nat-cells (grounded Mode 0x03 by default; --cert-mode accepts 01|02 only): counted-cells",
+    "      big-Nat route; naturals from 2^63 on as leaf cells; ships self-verified Mode 0x03",
+    "      .ix.cert executables by default; refuses --shape-only and --isa avx512 --exe",
+    "      --embed-cert; bare --replay-only (without --emit-cert/--embed-cert) uses the",
+    "      uncertified staging route (no certificate, no replay; refuses definition assertions);",
+    "      check-cert --nat-cells is replay-only; slow paths call the Nat library entries the",
+    "      closure proves (natlib.missing otherwise);",
     "--split-recheck and --check-ct are experimental and need --experimental; their results are",
     "      advisory and not covered by the certificate, the claim or the .ix.cert trailer:",
     "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",
@@ -388,7 +393,7 @@ def usage : String :=
     "      BMI2/ADX/AVX2/AES-NI/PCLMULQDQ), or x86_64-avx512 (Ice Lake+/Zen 4+) and refuses a",
     "      certificate whose replayed program runs an instruction outside the profile; routes that do",
     "      not select for a profile (plain RC without --opt, --stdin) are refused past an explicit",
-    "      --isa base, noted on standard error by default; --isa modern|avx512 --exe needs",
+    "      --isa base, noted on standard error by default; --isa avx512 --exe needs",
     "      --no-embed-cert; every command reports the profile the replayed program requires",
     "      (requires: x86_64-base, x86_64-modern, or x86_64-avx512); verify-exe --isa refuses more;",
     "thread-exe is not available (worker objects are not certificate-replayed);",
@@ -2293,7 +2298,8 @@ def verifyCellsExeCore (cfg : Config) (inp : Input) (layout : X86.Exe.Layout)
               message := "trailer does not carry a counted-cells certificate" }
 
 /-- Verify a self-contained Mode `0x03` grounded counted-cells executable (either plain-argv or
-`--stdin`, dispatched automatically from `payload.isStdin`). -/
+`--stdin`, dispatched automatically from `payload.isStdin`). Passes `extEq? := none` (hints come
+from the embedded Mode `0x03` trailer rather than `--equations`). -/
 private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     (exeBytes : ByteArray) (tRead : Nat) : ExceptT Failure IO Plan := do
   let extEnv? ← phase .usage (match o.closure with

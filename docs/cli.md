@@ -57,7 +57,7 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 
 | Command | Summary |
 |---|---|
-| `ix dev <subcommand>` | Non-release bypass verifiers/producers, diagnostics, benchmarking, and P2P tools (see §6): `verify`, `prove {claim,env,binding,elab}`, `compress`, `aggregate`, `check-vm`, `bench`, `codegen`, `validate-lean`, `diff`, `decompile`, `compile-export`, `net {serve, put, get}`. |
+| `ix dev <subcommand>` | Non-release bypass verifiers/producers, diagnostics, benchmarking, and P2P tools (see §6): `verify`, `prove {claim,env,binding,elab}`, `compress`, `aggregate`, `check-vm`, `margin {export,verify}`, `bench`, `codegen`, `validate-lean`, `diff`, `decompile`, `compile-export`, `net {serve, put, get}`. |
 | `ix legacy <subcommand>` | Legacy BN254/BLS12-381 KZG/PLONK pairing demonstrations — **not supported in production** (see §5): `setup`, `aiur-key`, `aiur-check`, `aiur-chain-key`, `run-stages`, `compress`, `verify`. |
 
 ---
@@ -96,13 +96,21 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 - **`--binding-env <file.ixe>`:** Run diagnostic off-circuit kernel table admission (does **not** waive `--allow-custom-binding`) and supply role-table bytes for pinned literal-support verification.
 - **`--allow-custom-binding`:** Accept a non-default role binding without `--binding-proof`, or a custom literal class.
 - **`--allow-axioms` / `--allow-assumptions` / `--allow-assumed-binding`:** Opt into extra axioms, undischarged assumption trees, or assumed bindings.
-- **`--allow-eval-claim` / `--allow-contains-claim` / `--allow-reveal-claim` / `--allow-binding-claim` / `--allow-elab-claim` / `--elab-proof`:** Opt into non-typing claim kinds (and frontend `ElabClaim` proofs). Shape-18 Mode 2 equality-reflection roots (`EvalDischargedClaim`, validators `14`/`15`) require `--allow-eval-claim` and explicitly report `theorem: none` (distinct from direct typing validators `3`/`4`).
+- **`--allow-eval-claim` / `--allow-contains-claim` / `--allow-reveal-claim` / `--allow-binding-claim`:** Opt into non-typing claim kinds. Shape-18 Mode 2 equality-reflection roots (`EvalDischargedClaim`, validators `14`/`15`) require `--allow-eval-claim` and explicitly report `theorem: none` (distinct from direct typing validators `3`/`4`). Standalone and paired frontend `ElabClaim` routes (`--allow-elab-claim`, `--elab-proof`) are classified as non-release (`.dev`) in [`Ix/Ledger/AcceptPaths.lean`](../Ix/Ledger/AcceptPaths.lean) and documented under `ix dev verify` (§6).
 
-### Removed trust-altering environment variables and disk caches
-The following environment variables are no longer read on release verification paths:
+### Rejected trust-altering environment variables and removed disk caches
+Deleted disk-cache environment variables (no longer read):
 - `IX_KEY_CHECK_CACHE` / `IX_NO_KEY_CHECK_CACHE` and `IX_TABLE_ADMISSION_CACHE` / `IX_NO_TABLE_ADMISSION_CACHE` (disk caches deleted; every key check runs in-process).
-- `IX_AGGR_FIXED_IXVM_VK` (use explicit `--aggr-mode fixed|dynamic`).
-- `IX_IXVM_COMPILED_PIN`, `IX_IXVM_COMPILED_PIN_DIGEST`, `IX_IXVM_COMPILED_DIGEST`, `IX_IXVM_COMPILED_VK_DIGEST`, `IX_AIUR_ARTIFACT_DIGEST`, `IX_AGGR_ARTIFACT_DIGEST`, and `IX_VERIFIER_ARTIFACT_DIGEST` (supply explicit CLI flags; committed release pins come from embedded `tools/formal-aiur.keys` and `tools/ixvm-c.pin.json`).
+
+Release `ix verify` **fails closed with exit `2`** if any of the following 22 trust-affecting environment variables is set to a non-empty value (committed release pins come from embedded `tools/formal-aiur.keys` and `tools/ixvm-c.pin.json`; supply explicit CLI flags instead):
+- **IxVM, aggregation, verifier, and prover variables (18):**
+  - `IX_IXVM_COMPILED_ARTIFACT` (`--ixvm-compiled`), `IX_IXVM_COMPILED_PIN` (`--ixvm-compiled-pin`), `IX_IXVM_COMPILED_PIN_DIGEST` (`--ixvm-compiled-pin-digest`), `IX_IXVM_COMPILED_DIGEST` (`--ixvm-compiled-digest`), `IX_IXVM_COMPILED_VK_DIGEST` (`--ixvm-compiled-vk-digest`)
+  - `IX_AIUR_ARTIFACT` (`--aiur-artifact`), `IX_AIUR_ARTIFACT_DIGEST` (`--aiur-artifact-digest`)
+  - `IX_AGGR_ARTIFACT` (`--aggr-artifact`), `IX_AGGR_ARTIFACT_DIGEST` (`--aggr-artifact-digest`), `IX_AGGR_FIXED_IXVM_VK` (`--aggr-mode fixed|dynamic`)
+  - `IX_VERIFIER_ARTIFACT` (`--verifier-artifact`), `IX_VERIFIER_ARTIFACT_DIGEST` (`--verifier-artifact-digest`)
+  - `IX_AIUR_PIN`, `IX_AIUR_PIN_DIGEST`, `IX_AIUR_ALLOW_UNSIGNED_PIN`, `IX_AIUR_ADVICE`, `IX_AIUR_CIRCUIT_VERDICT`, `IX_PROVER_EXECUTOR`
+- **Frontend circuit artifact variables (4):**
+  - `IX_FRONTEND_PARSE_ARTIFACT`, `IX_FRONTEND_ELAB_STX_ARTIFACT`, `IX_FRONTEND_ELAB_ARTIFACT`, `IX_FRONTEND_IXON_LITE_ARTIFACT` (`--frontend-artifact`).
 
 ### Consumer trust boundary & 5-step self-compile / audit workflow
 
@@ -132,7 +140,8 @@ All pairing-based BN254 (~100b classical, 0b PQ) and BLS12-381 (~113.4b classica
 
 Non-release bypass verifiers/producers, diagnostics, benchmarking, and P2P commands live exclusively under `ix dev`:
 
-- `ix dev verify [flags] <proof...>` — Non-release developer verifier (prints `[DEV — NOT A RELEASE VERIFIER]`) supporting bypass flags (`--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`), custom outer chains (`--outer-vk*`, `--outer-meta*`), and prover-chosen dynamic-circuit claims (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`, `--allow-dynamic-circuit`, `--allow-linked-circuit`).
+- `ix dev verify [flags] <proof...>` — Non-release developer verifier (prints `[DEV — NOT A RELEASE VERIFIER]`) supporting bypass flags (`--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`), custom outer chains (`--outer-vk*`, `--outer-meta*`), prover-chosen dynamic-circuit claims (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`, `--allow-dynamic-circuit`, `--allow-linked-circuit`), and frontend `ElabClaim` routes (`--allow-elab-claim`, `--elab-proof`, classified as `.dev` / non-release in [`Ix/Ledger/AcceptPaths.lean`](../Ix/Ledger/AcceptPaths.lean); rejects `fullCompiler = true`).
+- `ix dev margin <export|verify>` — Developer variant of `ix margin export` and `ix margin verify` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).
 - `ix dev prove <claim|env|binding|elab>` / `ix dev compress` / `ix dev aggregate` / `ix dev check-vm` — Non-release producer and execution counterparts accepting `--dev-keys` and `--allow-uncertified-ixvm` alongside standard flags.
 - `ix dev bench <run|compare|report|bmf|fetch-main|plots|ci>` — Benchmark runner and reporting (supports `--env-mode compress` with `stark` / `stark-zk` Endpoint 1 modes and `--ixvm-backend ixvm-c|ixvm-a`).
 - `ix dev codegen [--check] [-o <dir>]` — Regenerate or verify formal generated code and `KernelRoleSpec.lean`.
@@ -150,6 +159,6 @@ Non-release bypass verifiers/producers, diagnostics, benchmarking, and P2P comma
 
 | Command | Summary |
 |---|---|
-| `ixcc compile <closure.ixe> [--equations eq.json] --root <target> [flags]` | Compile with fail-closed certificate replay (`--rc auto\|on\|off`, `--opt`/`--no-opt`, `--isa base\|modern\|avx512`, `--nat-cells`, `--exe <out> [--embed-cert] [--machine\|--stdin]`, `--emit-cert <file>`). The default certification level is grounded (`--grounded`); `--opt`, `--stdin`, `--nat-cells`, and `--isa base\|modern` are grounded end-to-end; `--machine` needs `--shape-only`. The command prints the level it reached. |
-| `ixcc check-cert <closure.ixe> [--equations eq.json] --root <target> --cert <file> [--stdin]` | Independently recheck an emitted compilation certificate (including `--stdin` `ByteArray` executable targets). |
+| `ixcc compile <closure.ixe> [--equations eq.json] --root <target> [flags]` | Compile with fail-closed certificate replay (`--rc auto\|on\|off`, `--opt`/`--no-opt`, `--isa base\|modern\|avx512`, `--nat-cells`, `--exe <out> [--embed-cert] [--machine\|--stdin]`, `--emit-cert <file>`). The default certification level is grounded (`--grounded`); `--opt`, `--stdin`, `--nat-cells`, and `--isa base\|modern` are grounded end-to-end; `--machine` needs `--shape-only`. `--nat-cells` implicitly selects Mode `0x03` self-verified `.ix.cert` executables by default (`--cert-mode` accepts `01\|02` only), refuses `--shape-only` and `--isa avx512 --exe --embed-cert`, and reserves bare `--replay-only` (without `--emit-cert`/`--embed-cert`) for uncertified big-`Nat` staging (no certificate, no replay; refuses closures with definition assertions). The command prints the level it reached. |
+| `ixcc check-cert <closure.ixe> [--equations eq.json] --root <target> --cert <file> [--stdin] [--nat-cells]` | Independently recheck an emitted compilation certificate (including `--stdin` `ByteArray` executable targets). `check-cert --nat-cells` is replay-only (skips grounding, `checkSeedClosure`, `checkCanonicalRelevance`, and `NatLib` gates; use `ixcc verify-exe` for grounded verification). |
 | `ixcc verify-exe <elf-bin> [--expect-target <addr>] [--expect-env <addr>]` | Verify an embedded certificate inside a standalone `--exe --embed-cert` ELF binary. |

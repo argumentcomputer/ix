@@ -37,21 +37,29 @@ The tool stays outside the production compiler's imports.
 
 [VerifyEp1Elf.lean](../../Scripts/VerifyEp1Elf.lean) fixes the target and binary
 environment addresses, the complete theorem-envelope BLAKE3 digest and the
-address of `verifyEp1BalancedCompiled_sound_bits_124_ep1`. From the repository
-root, build the imports, then supply an existing ELF or omit the path to
-compile the grounded ELF with `--stdin --rc on --opt --embed-cert`.
+address of the default `compact` profile's theorem
+`verifyEp1CompactPinned_sound_bits_124_ep1` (it also supports `balanced`,
+`tiling2-compact` / `tiling2-balanced` via `OuterTiling2CompiledPinnedSound`,
+and unpinned `claim-*` profiles via `OuterClaimPinnedSound` /
+`OuterClaimTiling2PinnedSound`). From the repository root, build the imports,
+then supply an existing ELF or omit the path to compile the grounded ELF with
+`--stdin --rc on --opt --embed-cert`.
 
 ```sh
-lake build ix Ix.Cert.MultiStark.OuterCompiledSound
+lake build ix Ix.Cert.MultiStark.OuterCompiledPinnedSound
 lean --run Scripts/VerifyEp1Elf.lean
 ```
 
 The script rebuilds the named binary closure and the anonymous theorem
-closure and links the checker natively. The binary name table lets IxCC
-resolve the explicit `--equations` sidecar, including array equations.
-Run `lean --run Scripts/VerifyEp1Elf.lean --closures-only` to reproduce the pins, IxCK
-admission and sub-reading check without compiling an ELF. This diagnostic
-does not establish a claim about an executable or its ABI.
+closure and links `IxCC/tools/VerifyRouteD.lean` natively (`ixcc compile` is
+invoked with no explicit `--equations` flag). Run
+`lean --run Scripts/VerifyEp1Elf.lean --closures-only` to reproduce the pins,
+IxCK admission and sub-reading check without compiling an ELF; `--closures-only`
+exits `5` (partial check, not `0`) and does not establish a claim about an
+executable or its ABI. With `--nat-cells`, the script compiles and self-verifies
+a Mode `0x03` ELF through `ixcc check-cert --nat-cells --stdin` and
+`ixcc verify-exe`, and exits `5` without applying Route D because Mode `0x03`
+Route D pins are not yet committed.
 The 59,304-constant theorem closure exceeds IxCC's binary ingress limits.
 Only its independently pinned envelope uses the larger limits in
 `tools/VerifyRouteD.lean`. IxCK accepted that closure and the binary

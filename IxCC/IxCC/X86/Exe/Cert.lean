@@ -134,7 +134,7 @@ def CertError.render : CertError → String
       target tier or the shape certificate; rebuild it with this ixcc"
   | .oldFormatV2 => ".ix.cert format 2 (IXCERT\\0\\2) does not record the certificate's replay \
       route; rebuild it with this ixcc"
-  | .unsupportedMode m => s!"unsupported .ix.cert mode byte {m} (expected 0x01)"
+  | .unsupportedMode m => s!"unsupported .ix.cert mode byte {m} (expected 0x01, 0x02, or 0x03)"
   | .badPayload r => s!"malformed .ix.cert payload: {r}"
   | .trailerMismatch => "certified executable bytes do not match deterministic re-assembly"
 

@@ -64,11 +64,15 @@ record `IxCC.Correct.arrayLtRecord` added (`neverTraps_of_verifyExeBytesGrounded
 (`trapFree.lets`, `trapFree.arrayLt`, `trapFree.emptyRec`, `trapFree.emptyCases`, and
 `trapFree.blob` for a record the kernel does not accept), naming `--shape-only`. A program that
 can trap is shaped at most. There is no flag that turns the decisions off. Note that
-`GroundedShipped` / `Embedded.shipped_of_grounded` cover Modes `0x01` and `0x02`, not Mode
-`0x03` (`--nat-cells`). On Mode `0x03`, only the scalar shape (`SrcShape.certOk`) is trap-free
-(`cellsGrounded_witness_outcomes` in `IxCCCorrect/CellsGroundedSound.lean`); when a Mode `0x03`
-executable falls back to the trap-allowing shape (`SrcShape.certOkT`), its theorem takes an
-undischarged `hnoTrap` hypothesis and the CLI prints `certification: grounded, trap-allowing (...)`.
+`GroundedShipped` / `Embedded.shipped_of_grounded` cover Modes `0x01` and `0x02`; Mode `0x03`
+(`--nat-cells`) has its own unconditional shipped-ELF theorems:
+`IxCC.Correct.cellsGrounded_shipped_sound_unconditional` (`IxCCCorrect/CellsGroundedSound.lean`,
+plain argv, scalar or array shape) and
+`IxCC.Correct.correctCellsGroundedShippedStdin_unconditional`
+(`IxCCCorrect/CellsGroundedBytesSound.lean`, `--stdin`). Neither takes `hscalar`, `hnoTrap`, or
+`hroleSome` hypotheses: `verifyCellsExeBytesGrounded` / `verifyCellsExeBytesGroundedBytes`
+refuse `claim.roleTable = none` before any banner, and the earlier trap-allowing `certOkT`
+fallback and `certification: grounded, trap-allowing (...)` banner have been retired.
 
 The verifier's own decomposition is `IxCC.Exe.Cert.verifyExeBytesGrounded_sound`
 (`IxCC/Exe/CertShaped.lean`). It has four route cases:

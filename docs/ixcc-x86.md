@@ -54,7 +54,7 @@ Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc ver
   - Register-resident 128-bit SSE2 vectorization (`VecReg`/`RegSimd`/`RegSimdMulti`) with lane canonicalization (`pshufd`).
   - 345-row x86-64 instruction table covering baseline x86-64 + SSE2, SSSE3 (`pshufb`), SSE4.2 (`popcnt`), ABM/BMI1 (`lzcnt`/`tzcnt`), BMI2 (`mulx`, `rorx`, `shlx`, `shrx`, `sarx`), windowed ADX dual-carry chains (`adcx`, `adox`), AES-NI, and `pclmulqdq` (plus a verified 17-instruction 256-bit AVX2 encoder/semantics module in `IxCC.X86.Avx2`).
 - **Output formats & verification:**
-  - **Standalone static Linux ELFs (`--exe`):** Zero-libc, zero-dynamic-linker binaries with embedded `.ix.cert` trailers (`Mode 0x01` full replay, `Mode 0x02` succinct/ZK envelope, `Mode 0x03` grounded counted-cells) checked by `ixcc verify-exe`.
+  - **Standalone static Linux ELFs (`--exe`):** Zero-libc, zero-dynamic-linker binaries with embedded `.ix.cert` trailers (`Mode 0x01` full replay, `Mode 0x02` replay-backed envelope with an unimplemented proof slot — no succinct/ZK proof verification in 0.5.0, `Mode 0x03` grounded counted-cells) checked by `ixcc verify-exe`.
   - **Root interfaces:** Up to 5 `Nat` argv arguments (plain `--exe`), arbitrary `ByteArray` on standard input (`--exe --stdin`), numeric state machines (`--exe --machine`), or relocatable `.o` objects (`-o`, checked by `ixcc check-cert`, including first-order data and `String` results).
   - **Ring-0 PCC (`IxCC.Ring0`):** Base-tier portable proof-carrying code admission with definition assertions (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`).
 
@@ -92,7 +92,7 @@ Every formal claim is **partial correctness and safety only** (`tiers.total := f
 | **x86-64 ISA semantics (`x86-v0-local-semantics`)** | **Primary technical TCB gap** | IxCC's 345-row instruction model defines `ByteEval` and `Unspecified`. 288 rows are mapped by source inspection to pinned Sail-x86 entry points (`IxCC/docs/x86-reference-model.json`); 57 newer rows (BMI2, ADX, SSSE3, POPCNT, LZCNT, AES-NI, PCLMULQDQ) are unmapped; **no formal Sail-x86 / LNSym equivalence proof is completed yet**. Hardware fidelity is validated empirically by **78,416+ differential tests** against live Ryzen 9 7900 silicon and LLVM 21.1.2 `llvm-mc`. |
 | **Linux ELF loader & syscall envelope** | Modeled (`Loaded`, `Syscall`, `Step`) | Captures single-threaded static `ET_EXEC` startup and minimal syscalls; assumes Linux kernel ABI fidelity. |
 | **W^X segment layout** | Shared RX `PT_LOAD[0]` | `.rodata`, `.note.ixcc`, and shell data share read+execute `PT_LOAD[0]` (never writable+executable). Splitting headers/`.rodata` into a `PF_R`-only `PT_LOAD` is planned. |
-| **Host `ixcc` binary (Gen-0)** | Untrusted for compilation; trusted only to run `verify-exe` | Compilation is translation-validated; running `verify-exe` inside a self-hosted or ZK-proved verifier (Mode `0x02`) retires Gen-0 host trust. |
+| **Host `ixcc` binary (Gen-0)** | Untrusted for compilation; trusted only to run `verify-exe` | Compilation is translation-validated. In 0.5.0, Mode `0x02` is a replay-backed envelope whose proof slot is unimplemented (non-empty `proofBytes` and `production` `certKind` are rejected; no succinct/ZK proof verification is wired in). Retiring Gen-0 host trust waits on a future self-hosted or cryptographically proved verifier. |
 
 ---
 
