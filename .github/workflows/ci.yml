@@ -948,8 +948,8 @@ jobs:
           lean --run Scripts/CheckTcbDisjointness.lean
       - name: Run primary IxTests
         run: |
-          lake env .lake/build/bin/IxTests --exclude=kernel-depth -j 16
-          lake env .lake/build/bin/IxTests kernel-depth
+          lake env .lake/build/bin/IxTests --exclude=kernel-depth,kernel-level-sharing -j 16
+          lake env .lake/build/bin/IxTests kernel-depth kernel-level-sharing
       - name: Test Ixon contracts and primitives
         run: |
           lake env .lake/build/bin/ixon-primitives
