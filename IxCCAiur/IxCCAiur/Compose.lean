@@ -1705,22 +1705,29 @@ theorem tableRefines_of_tableSemExtends {P : Src.Program} {table : Src.Table}
       show table.resolveOf c = _ ↔ P.table.resolveOf c = _
       rw [hExt.resolveEq c])
 
-private theorem resolveOfCert_inv {cfg : Src.Table.Config} {P : Src.Program} :
+private theorem resolveOfCertSpec_inv {cfg : Src.Table.Config} {P : Src.Program} :
     ∀ (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve),
       Src.NatMap.Inv m →
-      Src.Table.resolveOfCert cfg P entries m = .ok res →
+      Src.Table.resolveOfCertSpec cfg P entries m = .ok res →
       Src.NatMap.Inv res
   | [], _, _, hInv, h => by
-    unfold Src.Table.resolveOfCert at h
+    unfold Src.Table.resolveOfCertSpec at h
     cases h
     exact hInv
   | (f, e) :: rest, m, res, hInv, h => by
-    unfold Src.Table.resolveOfCert at h
+    unfold Src.Table.resolveOfCertSpec at h
     cases he : Src.Table.entryOf cfg P f e with
     | error _ => rw [he] at h; cases h
     | ok r =>
       rw [he] at h
-      exact resolveOfCert_inv rest (m.insert f r) res (Src.NatMap.inv_insert hInv f r) h
+      exact resolveOfCertSpec_inv rest (m.insert f r) res (Src.NatMap.inv_insert hInv f r) h
+
+private theorem resolveOfCert_inv {cfg : Src.Table.Config} {P : Src.Program}
+    (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve)
+    (hInv : Src.NatMap.Inv m) (h : Src.Table.resolveOfCert cfg P entries m = .ok res) :
+    Src.NatMap.Inv res := by
+  rw [Src.Table.resolveOfCert_eq_spec] at h
+  exact resolveOfCertSpec_inv entries m res hInv h
 
 private theorem ofCert_resolve_eq_of_cert {cfg : Src.Table.Config} {P : Src.Program}
     {cert : Src.Table.TableCert} {table : Src.Table}
@@ -1879,22 +1886,22 @@ private theorem entryOf_of_validateResolve {cfg : Src.Table.Config} {P : Src.Pro
       rw [resolve_case_eq_of_beq hbeq] at he
       exact he
 
-private theorem resolveOfCert_preserves_consistent {cfg : Src.Table.Config} {P : Src.Program} :
+private theorem resolveOfCertSpec_preserves_consistent {cfg : Src.Table.Config} {P : Src.Program} :
     ∀ (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve),
-      Src.Table.resolveOfCert cfg P entries m = .ok res →
+      Src.Table.resolveOfCertSpec cfg P entries m = .ok res →
       (∀ f e, (f, e) ∈ entries → ∀ r, Src.Table.entryOf cfg P f e = .ok r → P.table.resolveOf f = some r) →
       ∀ c r, P.table.resolveOf c = some r → m.get? c = some r → res.get? c = some r
   | [], m, res, h, _, c, r, _, hm => by
-    unfold Src.Table.resolveOfCert at h
+    unfold Src.Table.resolveOfCertSpec at h
     cases h
     exact hm
   | (f₀, e₀) :: rest, m, res, h, hcons, c, r, hPr, hm => by
-    unfold Src.Table.resolveOfCert at h
+    unfold Src.Table.resolveOfCertSpec at h
     cases he : Src.Table.entryOf cfg P f₀ e₀ with
     | error _ => rw [he] at h; cases h
     | ok r₀ =>
       rw [he] at h
-      refine resolveOfCert_preserves_consistent rest (m.insert f₀ r₀) res h
+      refine resolveOfCertSpec_preserves_consistent rest (m.insert f₀ r₀) res h
         (fun f e hmem => hcons f e (List.mem_cons_of_mem _ hmem)) c r hPr ?_
       rw [Src.NatMap.get?_insert]
       by_cases hcf : c = f₀
@@ -1904,14 +1911,14 @@ private theorem resolveOfCert_preserves_consistent {cfg : Src.Table.Config} {P :
         simp [hP0]
       · simp [hcf, hm]
 
-private theorem resolveOfCert_mem_consistent {cfg : Src.Table.Config} {P : Src.Program} :
+private theorem resolveOfCertSpec_mem_consistent {cfg : Src.Table.Config} {P : Src.Program} :
     ∀ (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve),
-      Src.Table.resolveOfCert cfg P entries m = .ok res →
+      Src.Table.resolveOfCertSpec cfg P entries m = .ok res →
       (∀ f e, (f, e) ∈ entries → ∀ r, Src.Table.entryOf cfg P f e = .ok r → P.table.resolveOf f = some r) →
       ∀ c e r, (c, e) ∈ entries → P.table.resolveOf c = some r → res.get? c = some r
   | [], _, _, _, _, _, _, _, hmem, _ => by cases hmem
   | (f₀, e₀) :: rest, m, res, h, hcons, c, e, r, hmem, hPr => by
-    unfold Src.Table.resolveOfCert at h
+    unfold Src.Table.resolveOfCertSpec at h
     cases he : Src.Table.entryOf cfg P f₀ e₀ with
     | error _ => rw [he] at h; cases h
     | ok r₀ =>
@@ -1923,11 +1930,21 @@ private theorem resolveOfCert_mem_consistent {cfg : Src.Table.Config} {P : Src.P
         have hP0 := hcons c e List.mem_cons_self r₀ he
         rw [hPr, Option.some.injEq] at hP0
         subst hP0
-        exact resolveOfCert_preserves_consistent rest (m.insert c r) res h
+        exact resolveOfCertSpec_preserves_consistent rest (m.insert c r) res h
           (fun f e' hm' => hcons f e' (List.mem_cons_of_mem _ hm')) c r hPr
           (Src.NatMap.get?_insert_self m c r)
-      · exact resolveOfCert_mem_consistent rest (m.insert f₀ r₀) res h
+      · exact resolveOfCertSpec_mem_consistent rest (m.insert f₀ r₀) res h
           (fun f e' hm' => hcons f e' (List.mem_cons_of_mem _ hm')) c e r htail hPr
+
+private theorem resolveOfCert_mem_consistent {cfg : Src.Table.Config} {P : Src.Program}
+    (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve)
+    (h : Src.Table.resolveOfCert cfg P entries m = .ok res)
+    (hcons : ∀ f e, (f, e) ∈ entries → ∀ r, Src.Table.entryOf cfg P f e = .ok r → P.table.resolveOf f = some r)
+    (c : Src.CId) (e : Src.Table.Entry) (r : Src.Resolve)
+    (hmem : (c, e) ∈ entries) (hPr : P.table.resolveOf c = some r) :
+    res.get? c = some r := by
+  rw [Src.Table.resolveOfCert_eq_spec] at h
+  exact resolveOfCertSpec_mem_consistent entries m res h hcons c e r hmem hPr
 
 /-- **Discharge 1 for `FrontTableRefines`**: whenever `Table.ofCert` leaves `P.table` unchanged,
 `FrontTableRefines cfg P c` holds immediately by reflexivity. -/
@@ -1951,8 +1968,8 @@ theorem frontTableRefines_of_empty_resolve {cfg : Recheck.Config} {P : Src.Progr
   intro table hOf
   have hResLeaf : table.resolve = .leaf := by
     have hres := ofCert_resolve_eq_of_cert hOf
-    rw [hCRes] at hres
-    unfold Src.Table.resolveOfCert at hres
+    rw [hCRes, Src.Table.resolveOfCert_eq_spec] at hres
+    unfold Src.Table.resolveOfCertSpec at hres
     exact (Except.ok.inj hres).symm
   refine tableRefines_of_tableSemExtends ?_ (hPRes ▸ Src.NatMap.inv_leaf) (hResLeaf ▸ Src.NatMap.inv_leaf)
   refine
