@@ -272,6 +272,67 @@ module Pcs {
       }
     }
 
+  -- Minimum of two `< 2^32` field values.
+  fn min2(a: Field, b: Field) -> Field {
+      match UInt32::less_than_fields(a, b) {
+        1 => { a } ,
+        _ => { b } ,
+      }
+    }
+
+  -- Exact element-wise equality of two `Lists::List<Field>` values (`1` iff equal, else `0`).
+  fn nat_list_eq(xs: Lists::List<Field>, ys: Lists::List<Field>) -> Field {
+      match (*(xs)) {
+        Lists::Node::Nil => {
+          match (*(ys)) {
+            Lists::Node::Nil => { 1 } ,
+            _ => { 0 } ,
+          } } ,
+        Lists::Node::Cons(x, xr) => {
+          match (*(ys)) {
+            Lists::Node::Nil => { 0 } ,
+            Lists::Node::Cons(y, yr) => {
+              Fields::is_zero(x - y) * nat_list_eq(xr, yr) } ,
+          } } ,
+      }
+    }
+
+  -- Canonical FRI fold schedule loop (`CertiFri.foldScheduleFrom`): folds strictly descending
+  -- pending heights from `h` down to `lfh` under per-round cap `mla`.
+  fn fold_schedule_from(lfh: Field, mla: Field, h: Field, pending: Lists::List<Field>)
+        -> Lists::List<Field> {
+      match UInt32::less_than_fields(lfh, h) {
+        0 => { (&(Lists::Node::Nil)) } ,
+        _ => {
+          let to_target = h - lfh;
+          match (*(pending)) {
+            Lists::Node::Nil => {
+              let la = min2(to_target, mla);
+              (&(Lists::Node::Cons(la, fold_schedule_from(lfh, mla, h - la, pending)))) } ,
+            Lists::Node::Cons(next, ptail) => {
+              assert_eq!(UInt32::less_than_fields(next, h), 1,
+                "fri: fold_schedule heights must be strictly descending");
+              let la = min2(min2(h - next, to_target), mla);
+              let folded = h - la;
+              let pending2 = match Fields::is_zero(next - folded) {
+                1 => { ptail } ,
+                _ => { pending } ,
+              };
+              (&(Lists::Node::Cons(la, fold_schedule_from(lfh, mla, folded, pending2)))) } ,
+          } } ,
+      }
+    }
+
+  -- Canonical FRI fold schedule (`CertiFri.foldSchedule`): derives the unique per-round
+  -- log-arity list from strictly descending `hs`, final height `lfh`, and cap `mla`.
+  fn fold_schedule(hs: Lists::List<Field>, lfh: Field, mla: Field) -> Lists::List<Field> {
+      match (*(hs)) {
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(tallest, rest) => {
+          fold_schedule_from(lfh, mla, tallest, rest) } ,
+      }
+    }
+
   -- Multilinear tensor FRI batching helpers (`FriBatching::Tensor`).
   inline fn max2(a: Field, b: Field) -> Field {
       match UInt32::less_than_fields(a, b) {
@@ -1111,6 +1172,8 @@ module Pcs {
 
       assert_eq!(UInt32::less_than_fields(log_gmax, 33), 1);
       assert_eq!(heights_fit(log_degrees, log_blowup, log_gmax, num_circuits), 1);
+      assert_eq!(nat_list_eq(arities, fold_schedule(distinct_hs, log_final_height, max_log_arity)), 1,
+        "fri: non-canonical fold schedule");
       let indices = sample_query_indices(input, output, num_queries, log_gmax);
       let &Lists::Node::Cons(bo_s1, io1) = input_openings;
       let &Lists::Node::Cons(bo_s2, io2) = io1;

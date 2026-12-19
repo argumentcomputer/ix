@@ -483,11 +483,7 @@ def env_walk_refs := aiur_fn⟦
               KernelRoles::assert_ref_allowed(rc, a);
               match KernelRoles::walk_covered(rc, a) {
                 0 => {
-                  -- an assumed constant is not loaded
-                  match addr_set_member(a, asm) {
-                    1 => {  () } ,
-                    _ => {  assert_not_block_ref(a) } ,
-                  };
+                  assert_not_block_ref(a);
                   env_walk(KernelRoles::walk_ctx(rc, a), a, owned, asm, strict) } ,
                 _ => {  () } ,
               } } ,

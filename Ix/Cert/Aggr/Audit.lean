@@ -607,10 +607,9 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
         IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {assumed : Bool} {V : IxVM.Refinement.View} {entries : List Ix.Cert.Aggr.ShardClaimEntry},
             Ix.Cert.Aggr.ClosedShardPartition ds a assumed V entries →
-              Ix.Cert.Aggr.NoBlockAssumedRef shardCalls.flatten (Ix.Cert.Aggr.ShardClaimEntry.allAsms entries) →
-                Ix.Cert.Aggr.ShardedModelConclusion shardCalls.flatten callsB
-                  (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries) bytesB V a
-                  (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) -/
+              Ix.Cert.Aggr.ShardedModelConclusion shardCalls.flatten callsB
+                (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries) bytesB V a
+                (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.shardedModelConclusion_of_shardedComposedSpec
 /-- info: @Ix.Cert.Aggr.shardedModelConclusion_has_model : ∀ {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)}
   {shardBytes : List ByteArray} {bytesB : ByteArray} {V : IxVM.Refinement.View} {a : Address} {seeds : List Address},
@@ -673,28 +672,27 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
         IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {assumed : Bool} {V : IxVM.Refinement.View} {entries : List Ix.Cert.Aggr.ShardClaimEntry},
             Ix.Cert.Aggr.ClosedShardPartition ds b assumed V entries →
-              Ix.Cert.Aggr.NoBlockAssumedRef shardCalls.flatten (Ix.Cert.Aggr.ShardClaimEntry.allAsms entries) →
-                (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) →
-                  ∀
-                    (t :
-                      Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim
-                        (Aggr.AggrNodeStmt.checkEnv (Aggr.ValidatorMode.validated b) S (fun x => False) (fun x => False)
-                          (fun x => False) fun x => False)),
-                    (∀ (x : Address), S x → sem.Checked b (fun x => False) (fun x => False) (fun x => False) x) ∧
-                      (∀ (x y : Address), S x → sem.Dep x y → S y) ∧
-                        (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
-                          t.dynamicLinkDischarges = 0 ∧
-                              (V.HashedCollision
-                                  (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries ++
-                                    bytesB :: IxVM.Consistency.committedFootprint)
-                                  (shardCalls.flatten ++ callsB) ∨
-                                IxVM.Consistency.ComposedWith
-                                  (fun tRole R envT =>
-                                    IxVM.Consistency.ConsistentReadOver shardCalls.flatten tRole R envT
-                                        (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
-                                      IxVM.Consistency.SeedsNotFalse shardCalls.flatten tRole R
-                                        (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries))
-                                  callsB b) -/
+              (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) →
+                ∀
+                  (t :
+                    Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim
+                      (Aggr.AggrNodeStmt.checkEnv (Aggr.ValidatorMode.validated b) S (fun x => False) (fun x => False)
+                        (fun x => False) fun x => False)),
+                  (∀ (x : Address), S x → sem.Checked b (fun x => False) (fun x => False) (fun x => False) x) ∧
+                    (∀ (x y : Address), S x → sem.Dep x y → S y) ∧
+                      (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
+                        t.dynamicLinkDischarges = 0 ∧
+                            (V.HashedCollision
+                                (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries ++
+                                  bytesB :: IxVM.Consistency.committedFootprint)
+                                (shardCalls.flatten ++ callsB) ∨
+                              IxVM.Consistency.ComposedWith
+                                (fun tRole R envT =>
+                                  IxVM.Consistency.ConsistentReadOver shardCalls.flatten tRole R envT
+                                      (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
+                                    IxVM.Consistency.SeedsNotFalse shardCalls.flatten tRole R
+                                      (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries))
+                                callsB b) -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_no_axioms_model
 /-- info: @Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited : ∀
   {sem :
@@ -713,26 +711,25 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
         IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {assumed : Bool} {V : IxVM.Refinement.View} {entries : List Ix.Cert.Aggr.ShardClaimEntry},
             Ix.Cert.Aggr.ClosedShardPartition ds b assumed V entries →
-              Ix.Cert.Aggr.NoBlockAssumedRef shardCalls.flatten (Ix.Cert.Aggr.ShardClaimEntry.allAsms entries) →
-                (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) →
-                  ∀
-                    (t :
-                      Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim
-                        (Aggr.AggrNodeStmt.checkEnv (Aggr.ValidatorMode.validated b) S (fun x => False) (fun x => False)
-                          (fun x => False) fun x => False)),
-                    (∀ (x : Address), S x → sem.Checked b (fun x => False) (fun x => False) (fun x => False) x) ∧
-                      (∀ (x y : Address), S x → sem.Dep x y → S y) ∧
-                        (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
-                          t.dynamicLinkDischarges = 0 ∧
-                              (V.HashedCollision
-                                  (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries ++
-                                    bytesB :: IxVM.Consistency.committedFootprint)
-                                  (shardCalls.flatten ++ callsB) ∨
-                                IxVM.Consistency.ComposedWith
-                                  (fun tRole R x =>
-                                    IxVM.Consistency.SeedsInhabited shardCalls.flatten tRole R
-                                      (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries))
-                                  callsB b) -/
+              (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) →
+                ∀
+                  (t :
+                    Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim
+                      (Aggr.AggrNodeStmt.checkEnv (Aggr.ValidatorMode.validated b) S (fun x => False) (fun x => False)
+                        (fun x => False) fun x => False)),
+                  (∀ (x : Address), S x → sem.Checked b (fun x => False) (fun x => False) (fun x => False) x) ∧
+                    (∀ (x y : Address), S x → sem.Dep x y → S y) ∧
+                      (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
+                        t.dynamicLinkDischarges = 0 ∧
+                            (V.HashedCollision
+                                (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries ++
+                                  bytesB :: IxVM.Consistency.committedFootprint)
+                                (shardCalls.flatten ++ callsB) ∨
+                              IxVM.Consistency.ComposedWith
+                                (fun tRole R x =>
+                                  IxVM.Consistency.SeedsInhabited shardCalls.flatten tRole R
+                                    (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries))
+                                callsB b) -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited
 /-- info: 'Ix.Cert.Aggr.rangeLeaf_childProofs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.rangeLeaf_childProofs

@@ -124,14 +124,11 @@ theorem keyDigestBytes_size (key : ByteArray) : (keyDigestBytes key).size = 32 :
 
 /-! ### Exact 7 added `Generic.Function F` definitions -/
 
-/-- Shared 7-step verification tail of `FixedHop::verify_root` and `FixedHop::verify_pinned`. -/
+/-- Shared 6-step verification tail of `FixedHop::verify_root` and `FixedHop::verify_pinned`
+(consuming the already-streamed & BLAKE3-committed `key_bytes` and `claims_bytes` bindings). -/
 def fixedHopVerifyTail : Generic.Expr F :=
   .letValue (.tuple [.bind "sys", .bind "srest"])
-    (.call "SystemDeserialize::read_system" (some [])
-      [.call "FixedHop::skip_bytes" (some [])
-        [.call "FixedHop::key_stream" (some [])
-          [.literal 0, .global "FixedHop::KEY_WORDS" (some .field)],
-         .global "FixedHop::KEY_OFFSET" (some .field)]])
+    (.call "SystemDeserialize::read_system" (some []) [.var "key_bytes"])
     (.letValue (.construct (.named "Lists::Node" [.field]) "Nil" [])
       (.load (.var "srest"))
       (.letValue (.tuple [.bind "claims", .bind "crest"])
@@ -263,10 +260,14 @@ def FixedHop.skip_bytes : Generic.Function F := {
     .matchValue (.var "count") [
       (.literal 0, .var "stream"),
       (.wildcard,
-        .letValue (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "_byte", .bind "rest"])
+        .letValue (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "byte", .bind "rest"])
           (.load (.var "stream"))
-          (.call "FixedHop::skip_bytes" (some [])
-            [.var "rest", .binary .sub (.var "count") (.literal 1)]))
+          (.letValue .wildcard
+            (.builtin (.assertEq
+                ⟨some "fixed-hop key pad byte must be zero", true⟩)
+              [.call "UInt8::to_field" (some []) [.var "byte"], .literal 0])
+            (.call "FixedHop::skip_bytes" (some [])
+              [.var "rest", .binary .sub (.var "count") (.literal 1)])))
     ]
 }
 
@@ -322,17 +323,30 @@ def FixedHop.verify_root : Generic.Function F := {
           (.call "StarkIO::read_byte_stream" (some []) [.literal 2, .var "cidx", .var "clen"])
           (.letValue (.bind "claims_digest")
             (.call "Blake3::hash" (some []) [.var "claims_bytes"])
-            (.letValue (.bind "bytes")
-              (.call "CompressWrap::statement_bytes" (some [])
-                [.call "FixedHop::key_digest" (some []) [], .var "claims_digest"])
-              (.letValue .wildcard
-                (.builtin (.assertEq {
-                    message := some "fixed-hop wrapper statement digest mismatch",
-                    runtimeCheck := true })
-                  [.call "Blake3::pack_digest" (some [])
-                    [.call "Blake3::hash" (some []) [.var "bytes"]],
-                   .var "statement_digest"])
-                fixedHopVerifyTail)))))
+            (.letValue (.bind "key_bytes")
+              (.call "FixedHop::skip_bytes" (some [])
+                [.call "FixedHop::key_stream" (some [])
+                  [.literal 0, .global "FixedHop::KEY_WORDS" (some .field)],
+                 .global "FixedHop::KEY_OFFSET" (some .field)])
+              (.letValue (.bind "computed_key_digest")
+                (.call "Blake3::hash" (some []) [.var "key_bytes"])
+                (.letValue .wildcard
+                  (.builtin (.assertEq {
+                      message := some "fixed-hop key_values digest mismatch",
+                      runtimeCheck := true })
+                    [.call "Blake3::pack_digest" (some []) [.var "computed_key_digest"],
+                     .call "Blake3::pack_digest" (some []) [.call "FixedHop::key_digest" (some []) []]])
+                  (.letValue (.bind "bytes")
+                    (.call "CompressWrap::statement_bytes" (some [])
+                      [.var "computed_key_digest", .var "claims_digest"])
+                    (.letValue .wildcard
+                      (.builtin (.assertEq {
+                          message := some "fixed-hop wrapper statement digest mismatch",
+                          runtimeCheck := true })
+                        [.call "Blake3::pack_digest" (some [])
+                          [.call "Blake3::hash" (some []) [.var "bytes"]],
+                         .var "statement_digest"])
+                      fixedHopVerifyTail))))))))
 }
 
 def FixedHop.verify_pinned : Generic.Function F := {
@@ -342,23 +356,36 @@ def FixedHop.verify_pinned : Generic.Function F := {
   result := .tuple []
   isInline := false
   body :=
-    .letValue .wildcard
-      (.builtin (.assertEq
-          ⟨some "fixed-hop pinned verifying key digest mismatch", true⟩)
-        [.call "Blake3::pack_digest" (some []) [.call "FixedHop::key_digest" (some []) []],
-         .var "inner_vk_digest"])
-      (.letValue (.tuple [.bind "cidx", .bind "clen"])
-        (.hint (.tuple [.field, .field]) (.tuple [.literal 2, .literal 0]) "stark.io.info")
-        (.letValue (.bind "claims_bytes")
-          (.call "StarkIO::read_byte_stream" (some []) [.literal 2, .var "cidx", .var "clen"])
-          (.letValue (.bind "claims_digest")
-            (.call "Blake3::hash" (some []) [.var "claims_bytes"])
+    .letValue (.bind "key_bytes")
+      (.call "FixedHop::skip_bytes" (some [])
+        [.call "FixedHop::key_stream" (some [])
+          [.literal 0, .global "FixedHop::KEY_WORDS" (some .field)],
+         .global "FixedHop::KEY_OFFSET" (some .field)])
+      (.letValue (.bind "computed_key_digest")
+        (.call "Blake3::hash" (some []) [.var "key_bytes"])
+        (.letValue (.bind "packed_key_digest")
+          (.call "Blake3::pack_digest" (some []) [.var "computed_key_digest"])
+          (.letValue .wildcard
+            (.builtin (.assertEq
+                ⟨some "fixed-hop key_values digest mismatch", true⟩)
+              [.var "packed_key_digest",
+               .call "Blake3::pack_digest" (some []) [.call "FixedHop::key_digest" (some []) []]])
             (.letValue .wildcard
               (.builtin (.assertEq
-                  ⟨some "fixed-hop claims digest mismatch", true⟩)
-                [.call "Blake3::pack_digest" (some []) [.var "claims_digest"],
-                 .var "claims_digest_words"])
-              fixedHopVerifyTail))))
+                  ⟨some "fixed-hop pinned verifying key digest mismatch", true⟩)
+                [.var "packed_key_digest", .var "inner_vk_digest"])
+              (.letValue (.tuple [.bind "cidx", .bind "clen"])
+                (.hint (.tuple [.field, .field]) (.tuple [.literal 2, .literal 0]) "stark.io.info")
+                (.letValue (.bind "claims_bytes")
+                  (.call "StarkIO::read_byte_stream" (some []) [.literal 2, .var "cidx", .var "clen"])
+                  (.letValue (.bind "claims_digest")
+                    (.call "Blake3::hash" (some []) [.var "claims_bytes"])
+                    (.letValue .wildcard
+                      (.builtin (.assertEq
+                          ⟨some "fixed-hop claims digest mismatch", true⟩)
+                        [.call "Blake3::pack_digest" (some []) [.var "claims_digest"],
+                         .var "claims_digest_words"])
+                      fixedHopVerifyTail))))))))
 }
 
 def addedFunctions : List (Generic.Function F) := [
@@ -2994,14 +3021,15 @@ theorem fixedHop_key_stream_spec {key : ByteArray} (hsz : key.size < 2 ^ 64) :
 private theorem fixedHop_skip_bytes_noControl :
     ControlLower.hasControl NarrowFixedHop.FixedHop.skip_bytes.body = false := by decide +kernel
 
-/-- **`FixedHop::skip_bytes(stream, k)`** drops exactly `k` leading bytes from a byte stream
-without modifying the heap (for any `k < Refine.p`). -/
+/-- **`FixedHop::skip_bytes(stream, k)`** drops exactly `k` leading zero-pad bytes from a byte
+stream without modifying the heap (for any `k < Refine.p`), enforcing strictly that every skipped
+pad byte is `0`. -/
 theorem fixedHop_skip_bytes_spec (key : ByteArray) :
     ∀ (k : Nat), k < Refine.p →
       ∀ {l : List UInt8} {s r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       Stream h l s →
       ObsFn (NarrowFixedHop.W key) "FixedHop::skip_bytes" [s, .field (k : F)] h r h' cs →
-      h' = h ∧ k ≤ l.length ∧ Stream h (l.drop k) r
+      h' = h ∧ k ≤ l.length ∧ (∀ b ∈ l.take k, b = 0) ∧ Stream h (l.drop k) r
   | 0, _, l, s, r, h, h', cs, hs, ob => by
     have body := fh_obsFn_function_inv (NarrowFixedHop.skip_bytes_lookup key)
       fixedHop_skip_bytes_noControl ob
@@ -3014,7 +3042,7 @@ theorem fixedHop_skip_bytes_spec (key : ByteArray) :
     · obtain ⟨ls, rfl, rfl⟩ := dbr.var_inv
       simp at ls
       subst ls
-      exact ⟨rfl, Nat.zero_le _, by simpa using hs⟩
+      exact ⟨rfl, Nat.zero_le _, by simp, by simpa using hs⟩
     · exact absurd (by simp) hne
   | k + 1, hk, l, s, r, h, h', cs, hs, ob => by
     have body := fh_obsFn_function_inv (NarrowFixedHop.skip_bytes_lookup key)
@@ -3035,7 +3063,7 @@ theorem fixedHop_skip_bytes_spec (key : ByteArray) :
     · simp only [SourceSemantics.selectArm, matchPattern_wildcard, bind, Except.bind, pure, Except.pure,
         Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at hsel2
       obtain ⟨rfl, rfl⟩ := hsel2
-      obtain ⟨_, _, _, _, _, dl, mt, drec, _⟩ := dbr.letValue_inv
+      obtain ⟨_, _, _, _, _, dl, mt, dpad, _⟩ := dbr.letValue_inv
       obtain ⟨_, dvs, hld⟩ := dl.load_inv
       obtain ⟨lvs, rfl, rfl⟩ := dvs.var_inv
       simp at lvs
@@ -3046,41 +3074,74 @@ theorem fixedHop_skip_bytes_spec (key : ByteArray) :
       subst hv2
       simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml2
       subst ml2
-      cases hs with
-      | nil hcell => simp [loadValue, hcell] at hld
-      | cons hcell hhead htail =>
-        simp only [loadValue, hcell, bind, Except.bind] at hld
-        split at hld
-        · cases hld
-        · simp only [pure, Except.pure, Except.ok.injEq, Value.construct.injEq, List.cons.injEq,
-            true_and, and_true] at hld
-          obtain ⟨_, rfl⟩ := hld
-          obtain ⟨_, _, _, _, arec, evRec, _⟩ := drec.call_inv
-          obtain ⟨_, rfl, arec1⟩ := fh_obsArgs_cons_var arec rfl
-          obtain ⟨_, _, _, _, _, rfl, dsub, arec2, _⟩ := arec1.cons_inv
-          obtain ⟨_, _, _, _, _, dsubL, dsubR, hopSub, _⟩ := dsub.binary_inv
-          obtain ⟨lCnt, rfl, rfl⟩ := dsubL.var_inv
-          simp at lCnt
-          subst lCnt
-          obtain ⟨rfl, rfl, rfl⟩ := dsubR.literal_inv
-          simp only [evalBinOp, Except.ok.injEq] at hopSub
-          subst hopSub
-          obtain ⟨rfl, rfl, rfl⟩ := arec2.nil_inv
-          rw [instanceName_plain_some] at evRec
-          have hkCast : ((k : F) + 1) - 1 = (k : F) := by ring
-          rw [hkCast] at evRec
-          obtain ⟨rfl, hle, hst⟩ := fixedHop_skip_bytes_spec key k (by omega) htail evRec
-          exact ⟨rfl, Nat.succ_le_succ hle, by simpa using hst⟩
+      cases l with
+      | nil =>
+        cases hs with
+        | nil hcell => simp [loadValue, hcell] at hld
+      | cons bHead lTail =>
+        cases hs with
+        | cons hcell hhead htail =>
+          simp only [loadValue, hcell, bind, Except.bind] at hld
+          split at hld
+          · cases hld
+          · simp only [pure, Except.pure, Except.ok.injEq, Value.construct.injEq, List.cons.injEq,
+              true_and, and_true] at hld
+            obtain ⟨rfl, rfl⟩ := hld
+            obtain ⟨_, _, _, _, _, dPad, mtPad, drec, _⟩ := dpad.letValue_inv
+            obtain ⟨_, aPad, apPad⟩ := dPad.builtin_inv
+            obtain ⟨_, _, _, _, _, rfl, dToF, aPad1, _⟩ := aPad.cons_inv
+            obtain ⟨_, _, _, _, aToF, evToF, _⟩ := dToF.call_inv
+            obtain ⟨_, rfl, aToF1⟩ := fh_obsArgs_cons_var aToF rfl
+            obtain ⟨rfl, rfl, rfl⟩ := aToF1.nil_inv
+            obtain ⟨_, rfl, aPad2⟩ := fh_obsArgs_cons_lit aPad1
+            obtain ⟨rfl, rfl, rfl⟩ := aPad2.nil_inv
+            obtain ⟨hPadEq, rfl⟩ := Builtin.assertEq_inv apPad
+            rw [instanceName_plain_some] at evToF
+            obtain ⟨rfl, rfl⟩ := Refine.StarkVerifier.u8_to_field (fh_transfer_aggr key evToF).erase
+            have hmtPad := matchPattern_wildcard_inv mtPad; subst hmtPad
+            have hb0 : bHead = 0 := by
+              have hNat : bHead.toNat = 0 :=
+                Refine.natCast_inj
+                  (by
+                    unfold Refine.Canon
+                    have hlt : bHead.toNat < 256 := bHead.toNat_lt
+                    have hmod : Refine.p = 18446744069414584321 := rfl
+                    omega)
+                  (by unfold Refine.Canon; decide)
+                  (Value.field.inj (hhead.symm.trans hPadEq))
+              exact UInt8.toNat_inj.mp (by simpa using hNat)
+            obtain ⟨_, _, _, _, arec, evRec, _⟩ := drec.call_inv
+            obtain ⟨_, rfl, arec1⟩ := fh_obsArgs_cons_var arec rfl
+            obtain ⟨_, _, _, _, _, rfl, dsub, arec2, _⟩ := arec1.cons_inv
+            obtain ⟨_, _, _, _, _, dsubL, dsubR, hopSub, _⟩ := dsub.binary_inv
+            obtain ⟨lCnt, rfl, rfl⟩ := dsubL.var_inv
+            simp at lCnt
+            subst lCnt
+            obtain ⟨rfl, rfl, rfl⟩ := dsubR.literal_inv
+            simp only [evalBinOp, Except.ok.injEq] at hopSub
+            subst hopSub
+            obtain ⟨rfl, rfl, rfl⟩ := arec2.nil_inv
+            rw [instanceName_plain_some] at evRec
+            have hkCast : ((k : F) + 1) - 1 = (k : F) := by ring
+            rw [hkCast] at evRec
+            obtain ⟨rfl, hle, hzeros, hst⟩ := fixedHop_skip_bytes_spec key k (by omega) htail evRec
+            refine ⟨rfl, Nat.succ_le_succ hle, ?_, by simpa using hst⟩
+            intro b hb
+            simp only [List.take_succ_cons, List.mem_cons] at hb
+            rcases hb with rfl | hb'
+            · exact hb0
+            · exact hzeros b hb'
 
-/-- **Combined fixed-table key stream recovery**: `FixedHop::skip_bytes(FixedHop::key_stream(0, KEY_WORDS), KEY_OFFSET)`
-yields an exact `Refine.RepBytes` of `key.data.toList` for any `key.size < 2 ^ 64`. -/
-theorem fixedHop_key_bytes_spec {key : ByteArray} (hsz : key.size < 2 ^ 64)
+/-- **Combined fixed-table key stream recovery (`Stream`)**:
+`FixedHop::skip_bytes(FixedHop::key_stream(0, KEY_WORDS), KEY_OFFSET)` yields an exact
+`Stream m2 key.data.toList s2` for any `key.size < 2 ^ 64`. -/
+theorem fixedHop_key_bytes_stream_spec {key : ByteArray} (hsz : key.size < 2 ^ 64)
     {s1 s2 : SourceValue F} {h m1 m2 : Heap F} {cs1 cs2 : List (Call F)}
     (obStream : ObsFn (NarrowFixedHop.W key) "FixedHop::key_stream"
       [.field 0, .field (NarrowFixedHop.words key : F)] h s1 m1 cs1)
     (obSkip : ObsFn (NarrowFixedHop.W key) "FixedHop::skip_bytes"
       [s1, .field (NarrowFixedHop.pad key : F)] m1 s2 m2 cs2) :
-    Heap.Extends h m2 ∧ m2 = m1 ∧ Refine.RepBytes m2 (ofBytes key.data.toList) s2 := by
+    Heap.Extends h m2 ∧ m2 = m1 ∧ Stream m2 key.data.toList s2 := by
   have obStream' : ObsFn (NarrowFixedHop.W key) "FixedHop::key_stream"
       [.field ((0 : Nat) : F), .field (NarrowFixedHop.words key : F)] h s1 m1 cs1 := by
     simpa using obStream
@@ -3095,10 +3156,22 @@ theorem fixedHop_key_bytes_spec {key : ByteArray} (hsz : key.size < 2 ^ 64)
     have h2 := NarrowFixedHop.four_mul_words key
     omega
   rw [htake] at hst1
-  obtain ⟨rfl, -, hst2⟩ :=
+  obtain ⟨rfl, -, -, hst2⟩ :=
     fixedHop_skip_bytes_spec key (NarrowFixedHop.pad key) (NarrowFixedHop.pad_lt_modulus key) hst1 obSkip
   rw [NarrowFixedHop.padded_drop_pad key] at hst2
-  exact ⟨ext1, rfl, key.data.toList, rfl, hst2⟩
+  exact ⟨ext1, rfl, hst2⟩
+
+/-- **Combined fixed-table key stream recovery**: `FixedHop::skip_bytes(FixedHop::key_stream(0, KEY_WORDS), KEY_OFFSET)`
+yields an exact `Refine.RepBytes` of `key.data.toList` for any `key.size < 2 ^ 64`. -/
+theorem fixedHop_key_bytes_spec {key : ByteArray} (hsz : key.size < 2 ^ 64)
+    {s1 s2 : SourceValue F} {h m1 m2 : Heap F} {cs1 cs2 : List (Call F)}
+    (obStream : ObsFn (NarrowFixedHop.W key) "FixedHop::key_stream"
+      [.field 0, .field (NarrowFixedHop.words key : F)] h s1 m1 cs1)
+    (obSkip : ObsFn (NarrowFixedHop.W key) "FixedHop::skip_bytes"
+      [s1, .field (NarrowFixedHop.pad key : F)] m1 s2 m2 cs2) :
+    Heap.Extends h m2 ∧ m2 = m1 ∧ Refine.RepBytes m2 (ofBytes key.data.toList) s2 := by
+  obtain ⟨ext1, hm, hst2⟩ := fixedHop_key_bytes_stream_spec hsz obStream obSkip
+  exact ⟨ext1, hm, key.data.toList, rfl, hst2⟩
 
 /-! ### 3.5 `FixedHop::key_digest` exact recovery of `cvV (blake3HashBytes (ofBytes key.data.toList))` -/
 
@@ -3315,12 +3388,14 @@ private theorem fh_isNarrowBase_verify_batch_at :
     (by decide +kernel) (by decide +kernel)
 
 /-- **Shared refinement of `fixedHopVerifyTail`** (used verbatim by BOTH `FixedHop::verify_root`
-and `FixedHop::verify_pinned`): streams `predKey` from fixed tables via `skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET)`,
-deserializes system & claims with empty remainders, and refines `StarkVerifier::verify_batch_at`
+and `FixedHop::verify_pinned`): deserializes the already-streamed & BLAKE3-committed `key_bytes`
+and `claims_bytes` with empty remainders, and refines `StarkVerifier::verify_batch_at`
 via `NarrowFixedHop.fixedHop_to_narrow_obs` + `verify_batch_at_narrow_coreF`. -/
 theorem fixedHop_verify_tail_spec {fuel : Nat} {predKey cb : ByteArray}
-    (hsz : predKey.size < 2 ^ 64) {locals : Environment F Nat} {cbytes r : SourceValue F}
+    {locals : Environment F Nat} {kbytes cbytes r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
+    (hKeyBind : locals.find? (·.1 == "key_bytes") = some ("key_bytes", kbytes))
+    (hkbRep : Refine.RepBytes h (ofBytes predKey.data.toList) kbytes)
     (hClBind : locals.find? (·.1 == "claims_bytes") = some ("claims_bytes", cbytes))
     (hcbRep : Refine.RepBytes h (ofBytes cb.data.toList) cbytes)
     (d : ObsExpr (NarrowFixedHop.W predKey) [] locals NarrowFixedHop.fixedHopVerifyTail h r h' cs)
@@ -3334,25 +3409,13 @@ theorem fixedHop_verify_tail_spec {fuel : Nat} {predKey cb : ByteArray}
       ∃ pb : ByteArray,
         verifyBatchBytesCoreF fuel 1 (ofBytes predKey.data.toList)
           (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) := by
-  -- 1. let (sys, srest) = SystemDeserialize::read_system(skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET))
+  -- 1. let (sys, srest) = SystemDeserialize::read_system(key_bytes)
   obtain ⟨_, mSys, _, _, csAfterSys, dSys, mtSys, dLoadS, hcSys⟩ := d.letValue_inv
   obtain ⟨_, _, _, _, aSys, evSys, _⟩ := dSys.call_inv
-  obtain ⟨sbytes, _, mSkip, _, _, rfl, dSkip, aSys1, _⟩ := aSys.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := aSys1.nil_inv
-  obtain ⟨_, _, _, _, aSkip, evSkip, _⟩ := dSkip.call_inv
-  obtain ⟨sraw, _, mStream, _, _, rfl, dStream, aSkip1, _⟩ := aSkip.cons_inv
-  obtain ⟨_, _, _, _, _, rfl, dOff, aSkip2, _⟩ := aSkip1.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := dOff.global_literal_inv
-    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_offset predKey)
-  obtain ⟨rfl, rfl, rfl⟩ := aSkip2.nil_inv
-  obtain ⟨_, _, _, _, aStream, evStream, _⟩ := dStream.call_inv
-  obtain ⟨_, rfl, aStream1⟩ := fh_obsArgs_cons_lit aStream
-  obtain ⟨_, _, _, _, _, rfl, dWords, aStream2, _⟩ := aStream1.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := dWords.global_literal_inv
-    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_words predKey)
-  obtain ⟨rfl, rfl, rfl⟩ := aStream2.nil_inv
-  rw [instanceName_plain_some] at evStream evSkip evSys
-  obtain ⟨extKey, -, hkbRep⟩ := fixedHop_key_bytes_spec hsz evStream evSkip
+  obtain ⟨_, rfl, aSys1⟩ := fh_obsArgs_cons_var aSys hKeyBind
+  obtain ⟨rfl, hmSysArg, rfl⟩ := aSys1.nil_inv
+  rw [hmSysArg] at evSys
+  rw [instanceName_plain_some] at evSys
   obtain ⟨sysV, srestV, rfl, rfl⟩ := fh_matchPattern_pair_bind_inv mtSys
   -- 2. let Lists::Node::Nil = *srest
   obtain ⟨_, mAfterS, _, _, csAfterNilS, dlS, mtNilS, dClLet, hcNilS⟩ := dLoadS.letValue_inv
@@ -3398,7 +3461,7 @@ theorem fixedHop_verify_tail_spec {fuel : Nat} {predKey cb : ByteArray}
   subst mlNilC
   have hcbRepM : Refine.RepBytes mSys (ofBytes cb.data.toList) cbytes := by
     obtain ⟨l, hl, hst⟩ := hcbRep
-    exact ⟨l, hl, stream_mono (extKey.trans extSys) hst⟩
+    exact ⟨l, hl, stream_mono extSys hst⟩
   obtain ⟨extCl, hClLaxOk, claimsV', crestV', htupleC, hClLaxRep, hrbC⟩ :=
     Refine.StarkVerifier.read_claims_refines_lax (fh_transfer_aggr predKey evCl) hcbRepM
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupleC
@@ -3772,7 +3835,7 @@ theorem verify_root_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
   have hcb64 : cb.size < 2 ^ 64 := lt_of_le_of_lt hcbSize (by decide)
   have hlCl64 : lCl.length < 2 ^ 64 := lt_of_le_of_lt hlClLen (by decide)
   -- 4. let claims_digest = Blake3::hash(claims_bytes)
-  obtain ⟨cdV, m2, _, _, csAfterHashC, dHashCExpr, mtHashC, dStmt, hcHashC⟩ := dHashC.letValue_inv
+  obtain ⟨cdV, m2, _, _, csAfterHashC, dHashCExpr, mtHashC, dKeyBytes, hcHashC⟩ := dHashC.letValue_inv
   obtain ⟨_, _, _, _, aHashC, evHashC, _⟩ := dHashCExpr.call_inv
   obtain ⟨_, rfl, aHashC1⟩ := fh_obsArgs_cons_var aHashC rfl
   obtain ⟨rfl, rfl, rfl⟩ := aHashC1.nil_inv
@@ -3783,21 +3846,65 @@ theorem verify_root_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
   have hcvCl : IxVM.Refinement.Ingress.vecV (Aiur.Library.Blake3.hashModel lCl) =
       cvV (blake3HashBytes (ofBytes cb.data.toList)) := by
     rw [hcbToList, ← Refine.Aggregation.digest32ToCV_blake3HashBytes lCl hlCl64]
-  -- 5. let bytes = CompressWrap::statement_bytes(FixedHop::key_digest(), claims_digest)
+  -- 5. let key_bytes = FixedHop::skip_bytes(FixedHop::key_stream(0, KEY_WORDS), KEY_OFFSET)
+  obtain ⟨kbytes, mKey, _, _, csAfterKey, dKeyExpr, mtKey, dHashK, hcKey⟩ := dKeyBytes.letValue_inv
+  obtain ⟨_, _, _, _, aSkip, evSkip, _⟩ := dKeyExpr.call_inv
+  obtain ⟨sraw, _, mStream, _, _, rfl, dStream, aSkip1, _⟩ := aSkip.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dOff, aSkip2, _⟩ := aSkip1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dOff.global_literal_inv
+    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_offset predKey)
+  obtain ⟨rfl, rfl, rfl⟩ := aSkip2.nil_inv
+  obtain ⟨_, _, _, _, aStream, evStream, _⟩ := dStream.call_inv
+  obtain ⟨_, rfl, aStream1⟩ := fh_obsArgs_cons_lit aStream
+  obtain ⟨_, _, _, _, _, rfl, dWords, aStream2, _⟩ := aStream1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dWords.global_literal_inv
+    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_words predKey)
+  obtain ⟨rfl, rfl, rfl⟩ := aStream2.nil_inv
+  rw [instanceName_plain_some] at evStream evSkip
+  obtain ⟨eKey, -, hstKey⟩ := fixedHop_key_bytes_stream_spec hsz evStream evSkip
+  have hmtKey := matchPattern_bind_inv mtKey; subst hmtKey
+  -- 6. let computed_key_digest = Blake3::hash(key_bytes)
+  obtain ⟨ckdV, mHashK, _, _, csAfterHashK, dHashKExpr, mtHashK, dAsKey, hcHashK⟩ := dHashK.letValue_inv
+  obtain ⟨_, _, _, _, aHashK, evHashK, _⟩ := dHashKExpr.call_inv
+  obtain ⟨_, rfl, aHashK1⟩ := fh_obsArgs_cons_var aHashK rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aHashK1.nil_inv
+  rw [instanceName_plain_some] at evHashK
+  have evHashKA := NarrowFixedHop.fixedHop_blake3_hash_to_aggr predKey evHashK
+  obtain ⟨eHashK, rfl⟩ := MultiStarkSource.Aggregate.Hash.hash_spec evHashKA.erase hstKey
+  have hmtHashK := matchPattern_bind_inv mtHashK; subst hmtHashK
+  have hcvKey : IxVM.Refinement.Ingress.vecV (Aiur.Library.Blake3.hashModel predKey.data.toList) =
+      cvV (blake3HashBytes (ofBytes predKey.data.toList)) := by
+    rw [← Refine.Aggregation.digest32ToCV_blake3HashBytes predKey.data.toList
+      (by rw [Array.length_toList]; exact hsz)]
+  -- 7. assert_eq!(Blake3::pack_digest(computed_key_digest), Blake3::pack_digest(FixedHop::key_digest()))
+  obtain ⟨_, mAsKey, _, _, csAfterAsKey, dAsKeyExpr, mtAsKey, dStmt, hcAsKey⟩ := dAsKey.letValue_inv
+  obtain ⟨_, aAsKey, apAsKey⟩ := dAsKeyExpr.builtin_inv
+  obtain ⟨_, _, mPackK1, _, _, rfl, dPackK1, aAsKey1, _⟩ := aAsKey.cons_inv
+  obtain ⟨_, _, _, _, aPackK1, evPackK1, _⟩ := dPackK1.call_inv
+  obtain ⟨_, rfl, aPackK1a⟩ := fh_obsArgs_cons_var aPackK1 rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aPackK1a.nil_inv
+  obtain ⟨_, _, mPackK2, _, _, rfl, dPackK2, aAsKey2, _⟩ := aAsKey1.cons_inv
+  obtain ⟨_, _, _, _, aPackK2, evPackK2, _⟩ := dPackK2.call_inv
+  obtain ⟨_, _, mKd2, _, _, rfl, dKd2, aPackK2a, _⟩ := aPackK2.cons_inv
+  obtain ⟨_, _, _, _, aKd2, evKd2, _⟩ := dKd2.call_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aKd2.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aPackK2a.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aAsKey2.nil_inv
+  obtain ⟨-, rfl⟩ := Builtin.assertEq_inv apAsKey
+  have eAsKey : Heap.Extends _ _ :=
+    evPackK1.heap_extends.trans (evKd2.heap_extends.trans evPackK2.heap_extends)
+  have hmtAsKey := matchPattern_wildcard_inv mtAsKey; subst hmtAsKey
+  -- 8. let bytes = CompressWrap::statement_bytes(computed_key_digest, claims_digest)
   obtain ⟨bytesV, m3, _, _, csAfterStmt, dStmtExpr, mtStmt, dAssertStmt, hcStmt⟩ := dStmt.letValue_inv
   obtain ⟨_, _, _, _, aStmt, evStmt, _⟩ := dStmtExpr.call_inv
-  obtain ⟨_, _, _, _, _, rfl, dKd, aStmt1, _⟩ := aStmt.cons_inv
-  obtain ⟨_, _, _, _, aKd, evKd, _⟩ := dKd.call_inv
-  obtain ⟨rfl, rfl, rfl⟩ := aKd.nil_inv
-  rw [instanceName_plain_some] at evKd
-  obtain ⟨rfl, rfl⟩ := fixedHop_key_digest_spec hsz evKd
+  obtain ⟨_, rfl, aStmt1⟩ := fh_obsArgs_cons_var aStmt rfl
   obtain ⟨_, rfl, aStmt2⟩ := fh_obsArgs_cons_var aStmt1 rfl
   obtain ⟨rfl, rfl, rfl⟩ := aStmt2.nil_inv
   rw [instanceName_plain_some] at evStmt
-  rw [hcvCl] at evStmt
+  rw [hcvKey, hcvCl] at evStmt
   obtain ⟨eStmt, hRepPre⟩ := compressWrap_statement_bytes_spec predKey evStmt
   have hmtStmt := matchPattern_bind_inv mtStmt; subst hmtStmt
-  -- 6. assert_eq!(Blake3::pack_digest(Blake3::hash(bytes)), statement_digest)
+  -- 9. assert_eq!(Blake3::pack_digest(Blake3::hash(bytes)), statement_digest)
   obtain ⟨_, m5, _, _, csTail, dAsStmt, mtAsStmt, dTail, hcAsStmt⟩ := dAssertStmt.letValue_inv
   obtain ⟨_, aAsStmt, apAsStmt⟩ := dAsStmt.builtin_inv
   obtain ⟨_, _, _, _, _, rfl, dPack, aAsStmt1, _⟩ := aAsStmt.cons_inv
@@ -3828,18 +3935,25 @@ theorem verify_root_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
         stmtDig :=
     fh_digest8OfWords_of_digestWV_eq hStmtWV
   have hmtAsStmt := matchPattern_wildcard_inv mtAsStmt; subst hmtAsStmt
-  -- 7. Shared `fixedHopVerifyTail`
+  -- 10. Shared `fixedHopVerifyTail`
   have hsubTail : csTail ⊆ calls := by
     intro c hc
     have h1 : c ∈ csAfterStmt := by simp [hcAsStmt, hc]
-    have h2 : c ∈ csAfterHashC := by simp [hcStmt, h1]
-    have h3 : c ∈ csAfterRbs := by simp [hcHashC, h2]
-    have h4 : c ∈ csAfterRes := hsubAfterRbs h3
-    simp [hcRes, h4]
+    have h2 : c ∈ csAfterAsKey := by simp [hcStmt, h1]
+    have h3 : c ∈ csAfterHashK := by simp [hcAsKey, h2]
+    have h4 : c ∈ csAfterKey := by simp [hcHashK, h3]
+    have h5 : c ∈ csAfterHashC := by simp [hcKey, h4]
+    have h6 : c ∈ csAfterRbs := by simp [hcHashC, h5]
+    have h7 : c ∈ csAfterRes := hsubAfterRbs h6
+    simp [hcRes, h7]
+  have eKeyToM5 : Heap.Extends _ _ :=
+    eHashK.trans (eAsKey.trans (eStmt.trans ePack))
+  have hkbRepM5 : Refine.RepBytes m5 (ofBytes predKey.data.toList) kbytes :=
+    ⟨predKey.data.toList, rfl, stream_mono eKeyToM5 hstKey⟩
   have hcbRepM5 : Refine.RepBytes m5 (ofBytes cb.data.toList) cbytes :=
-    ⟨lCl, by rw [hcbToList], stream_mono (eHashC.trans (eStmt.trans ePack)) hstCl⟩
+    ⟨lCl, by rw [hcbToList], stream_mono (eHashC.trans (eKey.trans eKeyToM5)) hstCl⟩
   obtain ⟨-, hSysOk, hClLaxOk, hClLaxRest, hCore⟩ :=
-    fixedHop_verify_tail_spec (fuel := fuel) hsz (by rfl) hcbRepM5 dTail
+    fixedHop_verify_tail_spec (fuel := fuel) (by rfl) hkbRepM5 (by rfl) hcbRepM5 dTail
       (hb.mono hsubTail) (hsamp.mono fun c hc => hsubTail hc)
   let sd := packDigest (blake3HashBytes (ofBytes predKey.data.toList))
   let cd := packDigest (blake3HashBytes (ofBytes cb.data.toList))
@@ -4006,42 +4120,84 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
   have body := fh_obsFn_function_inv (NarrowFixedHop.verify_pinned_lookup predKey)
     fixedHop_verify_pinned_noControl ob
   simp only [NarrowFixedHop.FixedHop.verify_pinned, List.map, List.zip] at body
-  -- 1. assert_eq!(Blake3::pack_digest(FixedHop::key_digest()), inner_vk_digest)
-  obtain ⟨_, m1, _, _, csAfterVk, dVk, mtVk, dHintC, hcVk⟩ := body.letValue_inv
-  obtain ⟨_, aVk, apVk⟩ := dVk.builtin_inv
-  obtain ⟨_, _, _, _, _, rfl, dPackK, aVk1, _⟩ := aVk.cons_inv
-  obtain ⟨_, _, _, _, aPackK, evPackK, _⟩ := dPackK.call_inv
-  obtain ⟨_, _, _, _, _, rfl, dKd, aPackK1, _⟩ := aPackK.cons_inv
-  obtain ⟨_, _, _, _, aKd, evKd, _⟩ := dKd.call_inv
-  obtain ⟨rfl, rfl, rfl⟩ := aKd.nil_inv
+  -- 1. let key_bytes = FixedHop::skip_bytes(FixedHop::key_stream(0, KEY_WORDS), KEY_OFFSET)
+  obtain ⟨kbytes, mKey, _, _, csAfterKey, dKeyExpr, mtKey, dHashK, hcKey⟩ := body.letValue_inv
+  obtain ⟨_, _, _, _, aSkip, evSkip, _⟩ := dKeyExpr.call_inv
+  obtain ⟨sraw, _, mStream, _, _, rfl, dStream, aSkip1, _⟩ := aSkip.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dOff, aSkip2, _⟩ := aSkip1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dOff.global_literal_inv
+    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_offset predKey)
+  obtain ⟨rfl, rfl, rfl⟩ := aSkip2.nil_inv
+  obtain ⟨_, _, _, _, aStream, evStream, _⟩ := dStream.call_inv
+  obtain ⟨_, rfl, aStream1⟩ := fh_obsArgs_cons_lit aStream
+  obtain ⟨_, _, _, _, _, rfl, dWords, aStream2, _⟩ := aStream1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dWords.global_literal_inv
+    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_words predKey)
+  obtain ⟨rfl, rfl, rfl⟩ := aStream2.nil_inv
+  rw [instanceName_plain_some] at evStream evSkip
+  obtain ⟨eKey, -, hstKey⟩ := fixedHop_key_bytes_stream_spec hsz evStream evSkip
+  have hmtKey := matchPattern_bind_inv mtKey; subst hmtKey
+  -- 2. let computed_key_digest = Blake3::hash(key_bytes)
+  obtain ⟨ckdV, mHashK, _, _, csAfterHashK, dHashKExpr, mtHashK, dPackKLet, hcHashK⟩ := dHashK.letValue_inv
+  obtain ⟨_, _, _, _, aHashK, evHashK, _⟩ := dHashKExpr.call_inv
+  obtain ⟨_, rfl, aHashK1⟩ := fh_obsArgs_cons_var aHashK rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aHashK1.nil_inv
+  rw [instanceName_plain_some] at evHashK
+  have hmtHashK := matchPattern_bind_inv mtHashK; subst hmtHashK
+  -- 3. let packed_key_digest = Blake3::pack_digest(computed_key_digest)
+  obtain ⟨pkdV, mPackK, _, _, csAfterPackK, dPackKExpr, mtPackK, dAsKey, hcPackK⟩ := dPackKLet.letValue_inv
+  obtain ⟨_, _, _, _, aPackK, evPackK, _⟩ := dPackKExpr.call_inv
+  obtain ⟨_, rfl, aPackK1⟩ := fh_obsArgs_cons_var aPackK rfl
   obtain ⟨rfl, rfl, rfl⟩ := aPackK1.nil_inv
+  rw [instanceName_plain_some] at evPackK
+  obtain ⟨eKeyHP, hPkdWV⟩ := pack_hash_spec hstKey (by rw [Array.length_toList]; exact hsz)
+    (NarrowFixedHop.fixedHop_blake3_hash_to_aggr predKey evHashK).erase
+    (fh_transfer_aggr predKey evPackK).erase
+  have hmtPackK := matchPattern_bind_inv mtPackK; subst hmtPackK
+  -- 4. assert_eq!(packed_key_digest, Blake3::pack_digest(FixedHop::key_digest()))
+  obtain ⟨_, mAsKey, _, _, csAfterAsKey, dAsKeyExpr, mtAsKey, dAsVk, hcAsKey⟩ := dAsKey.letValue_inv
+  obtain ⟨_, aAsKey, apAsKey⟩ := dAsKeyExpr.builtin_inv
+  obtain ⟨_, rfl, aAsKey1⟩ := fh_obsArgs_cons_var aAsKey rfl
+  obtain ⟨_, _, mPackK2, _, _, rfl, dPackK2, aAsKey2, _⟩ := aAsKey1.cons_inv
+  obtain ⟨_, _, _, _, aPackK2, evPackK2, _⟩ := dPackK2.call_inv
+  obtain ⟨_, _, mKd2, _, _, rfl, dKd2, aPackK2a, _⟩ := aPackK2.cons_inv
+  obtain ⟨_, _, _, _, aKd2, evKd2, _⟩ := dKd2.call_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aKd2.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aPackK2a.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aAsKey2.nil_inv
+  obtain ⟨-, rfl⟩ := Builtin.assertEq_inv apAsKey
+  have eAsKey : Heap.Extends _ _ :=
+    evKd2.heap_extends.trans evPackK2.heap_extends
+  have hmtAsKey := matchPattern_wildcard_inv mtAsKey; subst hmtAsKey
+  -- 5. assert_eq!(packed_key_digest, inner_vk_digest)
+  obtain ⟨_, m1, _, _, csAfterVk, dVk, mtVk, dHintC, hcVk⟩ := dAsVk.letValue_inv
+  obtain ⟨_, aVk, apVk⟩ := dVk.builtin_inv
+  obtain ⟨_, rfl, aVk1⟩ := fh_obsArgs_cons_var aVk rfl
   obtain ⟨_, rfl, aVk2⟩ := fh_obsArgs_cons_var aVk1 rfl
   obtain ⟨rfl, rfl, rfl⟩ := aVk2.nil_inv
   obtain ⟨hVkEq, rfl⟩ := Builtin.assertEq_inv apVk
-  subst hVkEq
-  rw [instanceName_plain_some] at evKd evPackK
-  obtain ⟨rfl, rfl⟩ := fixedHop_key_digest_spec hsz evKd
-  have evPackKI := MultiStarkSource.Transfer.EvalFn.transfer Refine.Aggregation.packDigest_agree
-    (fh_transfer_aggr predKey evPackK).erase (by decide +kernel)
-  obtain ⟨_, obPackKI⟩ := evPackKI.observe
-  obtain ⟨hVkVal, rfl⟩ := Refine.Aggregation.pack_digest_spec_ix obPackKI
   have hVkWV : IxVM.Refinement.digestValue a =
-      digestWV (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) := by
-    rw [hVkVal]
-    simp only [digestWV, packDigest, CompressWrapSpec.digest32ToCV]
-    rfl
+      digestWV (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) :=
+    hVkEq.symm.trans hPkdWV
   have hsdA : digest8OfWords (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) = a :=
     fh_digest8OfWords_of_digestWV_eq hVkWV
   have hpkA : packDigest8 (Address.blake3Pure predKey) = a := by
     rw [packDigest8_blake3Pure_eq predKey hsz]
     exact hsdA
   have hmtVk := matchPattern_wildcard_inv mtVk; subst hmtVk
-  -- 2. let (cidx, clen) = hint("stark.io.info", (2, 0))
+  -- 6. let (cidx, clen) = hint("stark.io.info", (2, 0))
   obtain ⟨cidx, clen, dRbs⟩ := fh_let_hint_pair_inv dHintC
-  -- 3. let claims_bytes = StarkIO::read_byte_stream(2, cidx, clen)
+  -- 7. let claims_bytes = StarkIO::read_byte_stream(2, cidx, clen)
   obtain ⟨cbytes, m2, csRbs, csAfterRbs, evRbs, dHashC, hsubRbs, hsubAfterRbs⟩ :=
     fh_let_read_byte_stream_inv dRbs rfl rfl
-  have hsubRbsAll : csRbs ⊆ calls := fun c hc => by simp [hcVk, hsubRbs hc]
+  have hsubRbsAll : csRbs ⊆ calls := by
+    intro c hc
+    have h1 : c ∈ csAfterVk := hsubRbs hc
+    have h2 : c ∈ csAfterAsKey := by simp [hcVk, h1]
+    have h3 : c ∈ csAfterPackK := by simp [hcAsKey, h2]
+    have h4 : c ∈ csAfterHashK := by simp [hcPackK, h3]
+    have h5 : c ∈ csAfterKey := by simp [hcHashK, h4]
+    simp [hcKey, h5]
   obtain ⟨eRbs, lCl, hlClLen, hstCl⟩ := read_byte_stream_bounded evRbs (hb.mono hsubRbsAll)
   let cb : ByteArray := ⟨lCl.toArray⟩
   have hcbToList : cb.data.toList = lCl := by simp [cb]
@@ -4049,14 +4205,14 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
     simpa [cb, ByteArray.size] using hlClLen
   have hcb64 : cb.size < 2 ^ 64 := lt_of_le_of_lt hcbSize (by decide)
   have hlCl64 : lCl.length < 2 ^ 64 := lt_of_le_of_lt hlClLen (by decide)
-  -- 4. let claims_digest = Blake3::hash(claims_bytes)
+  -- 8. let claims_digest = Blake3::hash(claims_bytes)
   obtain ⟨cdV, m3, _, _, csAfterHashC, dHashCExpr, mtHashC, dAssertCl, hcHashC⟩ := dHashC.letValue_inv
   obtain ⟨_, _, _, _, aHashC, evHashC, _⟩ := dHashCExpr.call_inv
   obtain ⟨_, rfl, aHashC1⟩ := fh_obsArgs_cons_var aHashC rfl
   obtain ⟨rfl, rfl, rfl⟩ := aHashC1.nil_inv
   rw [instanceName_plain_some] at evHashC
   have hmtHashC := matchPattern_bind_inv mtHashC; subst hmtHashC
-  -- 5. assert_eq!(Blake3::pack_digest(claims_digest), claims_digest_words)
+  -- 9. assert_eq!(Blake3::pack_digest(claims_digest), claims_digest_words)
   obtain ⟨_, m4, _, _, csTail, dAsCl, mtAsCl, dTail, hcAsCl⟩ := dAssertCl.letValue_inv
   obtain ⟨_, aAsCl, apAsCl⟩ := dAsCl.builtin_inv
   obtain ⟨_, _, _, _, _, rfl, dPackC, aAsCl1, _⟩ := aAsCl.cons_inv
@@ -4076,17 +4232,25 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
   have hcbB : packDigest8 (Address.blake3Pure cb) = b := by
     rw [packDigest8_blake3Pure_eq cb hcb64]; exact hcdB
   have hmtAsCl := matchPattern_wildcard_inv mtAsCl; subst hmtAsCl
-  -- 6. Shared `fixedHopVerifyTail`
+  -- 10. Shared `fixedHopVerifyTail`
   have hsubTail : csTail ⊆ calls := by
     intro c hc
     have h1 : c ∈ csAfterHashC := by simp [hcAsCl, hc]
     have h2 : c ∈ csAfterRbs := by simp [hcHashC, h1]
     have h3 : c ∈ csAfterVk := hsubAfterRbs h2
-    simp [hcVk, h3]
+    have h4 : c ∈ csAfterAsKey := by simp [hcVk, h3]
+    have h5 : c ∈ csAfterPackK := by simp [hcAsKey, h4]
+    have h6 : c ∈ csAfterHashK := by simp [hcPackK, h5]
+    have h7 : c ∈ csAfterKey := by simp [hcHashK, h6]
+    simp [hcKey, h7]
+  have eKeyToM4 : Heap.Extends _ _ :=
+    eKeyHP.trans (eAsKey.trans (eRbs.trans eClHP))
+  have hkbRepM4 : Refine.RepBytes m4 (ofBytes predKey.data.toList) kbytes :=
+    ⟨predKey.data.toList, rfl, stream_mono eKeyToM4 hstKey⟩
   have hcbRepM4 : Refine.RepBytes m4 (ofBytes cb.data.toList) cbytes :=
     ⟨lCl, by rw [hcbToList], stream_mono eClHP hstCl⟩
   obtain ⟨-, hSysOk, hClLaxOk, hClLaxRest, hCore⟩ :=
-    fixedHop_verify_tail_spec (fuel := fuel) hsz (by rfl) hcbRepM4 dTail
+    fixedHop_verify_tail_spec (fuel := fuel) (by rfl) hkbRepM4 (by rfl) hcbRepM4 dTail
       (hb.mono hsubTail) (hsamp.mono fun c hc => hsubTail hc)
   let sd := packDigest (blake3HashBytes (ofBytes predKey.data.toList))
   let cd := packDigest (blake3HashBytes (ofBytes cb.data.toList))

@@ -95,7 +95,6 @@ theorem aggregated_root_sharded_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel
     (hdB : packDigest (Address.blake3Pure bytesB) = dB)
     {assumed : Bool} {V : View} {entries : List ShardClaimEntry}
     (hPart : ClosedShardPartition ds b assumed V entries)
-    (hNoBlk : NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries))
     (hS : ∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries)
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv (.validated b) S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
@@ -112,7 +111,7 @@ theorem aggregated_root_sharded_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel
           SeedsNotFalse shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
         callsB b) := by
   obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
-  have hMod := shardedModelConclusion_of_shardedComposedSpec hComp hdeB hdB hPart hNoBlk
+  have hMod := shardedModelConclusion_of_shardedComposedSpec hComp hdeB hdB hPart
   refine ⟨hChk trivial, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
     hS, acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t, ?_⟩
   rcases hMod with hCol | hOk
@@ -140,7 +139,6 @@ theorem aggregated_root_sharded_checkEnv_seeds_inhabited
     (hdB : packDigest (Address.blake3Pure bytesB) = dB)
     {assumed : Bool} {V : View} {entries : List ShardClaimEntry}
     (hPart : ClosedShardPartition ds b assumed V entries)
-    (hNoBlk : NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries))
     (hS : ∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries)
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv (.validated b) S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
@@ -155,7 +153,7 @@ theorem aggregated_root_sharded_checkEnv_seeds_inhabited
           SeedsInhabited.{u} shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
         callsB b) := by
   obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
-  have hMod := shardedModelConclusion_of_shardedComposedSpec hComp hdeB hdB hPart hNoBlk
+  have hMod := shardedModelConclusion_of_shardedComposedSpec hComp hdeB hdB hPart
   exact ⟨hChk trivial, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
     hS, acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t,
     shardedModelConclusion_seeds_inhabited hMod⟩
