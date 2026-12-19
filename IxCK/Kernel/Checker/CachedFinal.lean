@@ -3711,8 +3711,59 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : LiftCache md :=
     mask   := UInt32.ofNat (cap - 1)
     clock  := (0 : UInt32) }
 
+/-- O(1) shallow tag/param hash for `Level` (zero recursion; uses `mixHash`). -/
+def levelShallowHash : Level → UInt64
+  | .zero => (17 : UInt64)
+  | .succ _ => (19 : UInt64)
+  | .max _ _ => (23 : UInt64)
+  | .imax _ _ => (29 : UInt64)
+  | .param n => mixHash (31 : UInt64) (UInt64.ofNat n)
+
+/-- Depth-0 O(1) structural hash for raw `Expr md` (never walks `.fvar` type annotations). -/
+def exprShallowHash0 {md : Mode} : Expr md → UInt64
+  | .bvar i => mixHash (3 : UInt64) (UInt64.ofNat i)
+  | .fvar idx _ => mixHash (5 : UInt64) (UInt64.ofNat idx)
+  | .sort u => mixHash (7 : UInt64) (levelShallowHash u)
+  | .const n us =>
+    let uh := match us with
+      | [] => (13 : UInt64)
+      | u :: _ => levelShallowHash u
+    mixHash (11 : UInt64) (mixHash (hHashKey n) uh)
+  | .lit (.natVal n) => mixHash (31 : UInt64) (UInt64.ofNat n)
+  | .lit (.strVal s) => mixHash (33 : UInt64) (hHashString s)
+  | .app _ _ => (17 : UInt64)
+  | .lam _ _ _ => (19 : UInt64)
+  | .forallE _ _ _ => (23 : UInt64)
+  | .letE _ _ _ _ => (29 : UInt64)
+  | .proj s i _ => mixHash (37 : UInt64) (mixHash (hHashKey s) (UInt64.ofNat i))
+
+/-- Depth-1 O(1) structural hash for raw `Expr md`. -/
+def exprShallowHash1 {md : Mode} : Expr md → UInt64
+  | .app f a => mixHash (17 : UInt64) (mixHash (exprShallowHash0 f) (exprShallowHash0 a))
+  | .lam ty b _ => mixHash (19 : UInt64) (mixHash (exprShallowHash0 ty) (exprShallowHash0 b))
+  | .forallE ty b _ => mixHash (23 : UInt64) (mixHash (exprShallowHash0 ty) (exprShallowHash0 b))
+  | .letE ty v b _ =>
+    mixHash (29 : UInt64) (mixHash (exprShallowHash0 ty)
+      (mixHash (exprShallowHash0 v) (exprShallowHash0 b)))
+  | .proj s i sub =>
+    mixHash (37 : UInt64) (mixHash (hHashKey s) (mixHash (UInt64.ofNat i) (exprShallowHash0 sub)))
+  | e => exprShallowHash0 e
+
+/-- Depth-2 O(1) structural hash for raw `Expr md` (never walks `.fvar` type annotations
+or deep shared DAGs; `LiftCache` verifies exact equality via `exprEqFO` + `PtrEqReflect`). -/
+def exprShallowHashW {md : Mode} : Expr md → UInt64
+  | .app f a => mixHash (17 : UInt64) (mixHash (exprShallowHash1 f) (exprShallowHash1 a))
+  | .lam ty b _ => mixHash (19 : UInt64) (mixHash (exprShallowHash1 ty) (exprShallowHash1 b))
+  | .forallE ty b _ => mixHash (23 : UInt64) (mixHash (exprShallowHash1 ty) (exprShallowHash1 b))
+  | .letE ty v b _ =>
+    mixHash (29 : UInt64) (mixHash (exprShallowHash1 ty)
+      (mixHash (exprShallowHash1 v) (exprShallowHash1 b)))
+  | .proj s i sub =>
+    mixHash (37 : UInt64) (mixHash (hHashKey s) (mixHash (UInt64.ofNat i) (exprShallowHash1 sub)))
+  | e => exprShallowHash0 e
+
 @[inline] def get? {md : Mode} (c : LiftCache md) (e : Expr md) : Option (HExpr md) :=
-  let h := hNonZeroHash32 e.hashW
+  let h := hNonZeroHash32 (exprShallowHashW e)
   let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
   if c.hashes.getD i0 (0 : UInt32) == h && exprEqFO (c.keys.getD i0 (.bvar 0)) e then
@@ -3732,7 +3783,7 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : LiftCache md :=
         else none
 
 @[inline] def set {md : Mode} (c : LiftCache md) (e : Expr md) (v : HExpr md) : LiftCache md :=
-  let h := hNonZeroHash32 e.hashW
+  let h := hNonZeroHash32 (exprShallowHashW e)
   match c with
   | ⟨hs, ks, vs, m, clk⟩ =>
     let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
@@ -4866,6 +4917,410 @@ def checkDeclsCachedFinal {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : E
     (planned : List (ConstantInfo md)) (ds : List (Declaration md)) : SilentM md (Env md) :=
   checkDeclsCachedFinalFrom fuel preAnnotated ev Env.empty planned ds
 
+/-! ## Zero-`exprMetaFO` direct `Expr` helpers for Phase-A inductive checking
+
+`SubstFast` guards every node with `exprMetaFO`, which descends into `.fvar idx ty` type
+annotations and becomes exponential on dependent multi-field telescopes without global
+pointer memoization. The direct helpers below skip `.fvar` in O(1), match the kernel
+`Expr` spec identically, and implement `openPisAtFvarsDirect` as a single bulk pass. -/
+
+def exprInst1Direct {md : Mode} (v : Expr md) (d : Nat) : Expr md → Expr md
+  | .bvar i =>
+    if Nat.beq i d then v
+    else if Nat.blt d i then .bvar (i - 1)
+    else .bvar i
+  | e@(.fvar _ _) => e
+  | e@(.sort _) => e
+  | e@(.const _ _) => e
+  | .app f a => .app (exprInst1Direct v d f) (exprInst1Direct v d a)
+  | .lam ty body bm => .lam (exprInst1Direct v d ty) (exprInst1Direct v (d + 1) body) bm
+  | .forallE ty body bm => .forallE (exprInst1Direct v d ty) (exprInst1Direct v (d + 1) body) bm
+  | .letE ty val body lm =>
+    .letE (exprInst1Direct v d ty) (exprInst1Direct v d val) (exprInst1Direct v (d + 1) body) lm
+  | e@(.lit _) => e
+  | .proj s i sub => .proj s i (exprInst1Direct v d sub)
+
+def exprInstListClosedDirect {md : Mode} (vs : List (Expr md)) (nVs : Nat) (d : Nat) :
+    Expr md → Expr md
+  | .bvar i =>
+    if Nat.blt i d then .bvar i
+    else
+      match listNthExpr? vs (i - d) with
+      | some v => v
+      | none => .bvar (i - nVs)
+  | e@(.fvar _ _) => e
+  | e@(.sort _) => e
+  | e@(.const _ _) => e
+  | .app f a => .app (exprInstListClosedDirect vs nVs d f) (exprInstListClosedDirect vs nVs d a)
+  | .lam ty body bm =>
+    .lam (exprInstListClosedDirect vs nVs d ty) (exprInstListClosedDirect vs nVs (d + 1) body) bm
+  | .forallE ty body bm =>
+    .forallE (exprInstListClosedDirect vs nVs d ty)
+      (exprInstListClosedDirect vs nVs (d + 1) body) bm
+  | .letE ty val body lm =>
+    .letE (exprInstListClosedDirect vs nVs d ty) (exprInstListClosedDirect vs nVs d val)
+      (exprInstListClosedDirect vs nVs (d + 1) body) lm
+  | e@(.lit _) => e
+  | .proj s i sub => .proj s i (exprInstListClosedDirect vs nVs d sub)
+
+def exprLiftGoDirect {md : Mode} (amount : Nat) (c : Nat) : Expr md → Expr md
+  | .bvar i => if Nat.ble c i then .bvar (i + amount) else .bvar i
+  | e@(.fvar _ _) => e
+  | e@(.sort _) => e
+  | e@(.const _ _) => e
+  | .app f a => .app (exprLiftGoDirect amount c f) (exprLiftGoDirect amount c a)
+  | .lam ty body bm => .lam (exprLiftGoDirect amount c ty) (exprLiftGoDirect amount (c + 1) body) bm
+  | .forallE ty body bm =>
+    .forallE (exprLiftGoDirect amount c ty) (exprLiftGoDirect amount (c + 1) body) bm
+  | .letE ty val body lm =>
+    .letE (exprLiftGoDirect amount c ty) (exprLiftGoDirect amount c val)
+      (exprLiftGoDirect amount (c + 1) body) lm
+  | e@(.lit _) => e
+  | .proj s i sub => .proj s i (exprLiftGoDirect amount c sub)
+
+@[inline] def exprLiftDirect {md : Mode} (amount c : Nat) (e : Expr md) : Expr md :=
+  if Nat.beq amount 0 then e else exprLiftGoDirect amount c e
+
+def mapLiftLooseBVarsDirect {md : Mode} (amount cutoff : Nat) : List (Expr md) → List (Expr md)
+  | [] => []
+  | e :: rest => exprLiftDirect amount cutoff e :: mapLiftLooseBVarsDirect amount cutoff rest
+
+def exprInst1LiftDirect {md : Mode} (v : Expr md) (d : Nat) : Expr md → Expr md
+  | .bvar i =>
+    if Nat.beq i d then exprLiftDirect d 0 v
+    else if Nat.blt d i then .bvar (i - 1)
+    else .bvar i
+  | e@(.fvar _ _) => e
+  | e@(.sort _) => e
+  | e@(.const _ _) => e
+  | .app f a => .app (exprInst1LiftDirect v d f) (exprInst1LiftDirect v d a)
+  | .lam ty body bm => .lam (exprInst1LiftDirect v d ty) (exprInst1LiftDirect v (d + 1) body) bm
+  | .forallE ty body bm =>
+    .forallE (exprInst1LiftDirect v d ty) (exprInst1LiftDirect v (d + 1) body) bm
+  | .letE ty val body lm =>
+    .letE (exprInst1LiftDirect v d ty) (exprInst1LiftDirect v d val)
+      (exprInst1LiftDirect v (d + 1) body) lm
+  | e@(.lit _) => e
+  | .proj s i sub => .proj s i (exprInst1LiftDirect v d sub)
+
+def exprAbstract1Direct {md : Mode} (d k : Nat) : Expr md → Expr md
+  | e@(.bvar _) => e
+  | e@(.fvar idx _) => if Nat.beq idx d then .bvar k else e
+  | e@(.sort _) => e
+  | e@(.const _ _) => e
+  | .app f a => .app (exprAbstract1Direct d k f) (exprAbstract1Direct d k a)
+  | .lam ty body bm => .lam (exprAbstract1Direct d k ty) (exprAbstract1Direct d (k + 1) body) bm
+  | .forallE ty body bm =>
+    .forallE (exprAbstract1Direct d k ty) (exprAbstract1Direct d (k + 1) body) bm
+  | .letE ty val body lm =>
+    .letE (exprAbstract1Direct d k ty) (exprAbstract1Direct d k val)
+      (exprAbstract1Direct d (k + 1) body) lm
+  | e@(.lit _) => e
+  | .proj s i sub => .proj s i (exprAbstract1Direct d k sub)
+
+def exprHasLooseBVarDirect {md : Mode} (i : Nat) : Expr md → Bool
+  | .bvar j => Nat.beq j i
+  | .fvar _ _ => false
+  | .sort _ => false
+  | .const _ _ => false
+  | .app f a => exprHasLooseBVarDirect i f || exprHasLooseBVarDirect i a
+  | .lam ty body _ => exprHasLooseBVarDirect i ty || exprHasLooseBVarDirect (i + 1) body
+  | .forallE ty body _ => exprHasLooseBVarDirect i ty || exprHasLooseBVarDirect (i + 1) body
+  | .letE ty val body _ =>
+    exprHasLooseBVarDirect i ty || exprHasLooseBVarDirect i val ||
+      exprHasLooseBVarDirect (i + 1) body
+  | .lit _ => false
+  | .proj _ _ sub => exprHasLooseBVarDirect i sub
+
+def openPisAtFvarsAccDirect {md : Mode} :
+    Nat → Expr md → Nat → List (Expr md) → Nat → Option (List (Expr md) × Expr md)
+  | 0, e, _, fvsRev, nVs =>
+    if Nat.beq nVs 0 then some ([], e)
+    else some ([], exprInstListClosedDirect fvsRev nVs 0 e)
+  | n + 1, e, i, fvsRev, nVs =>
+    match e with
+    | .forallE dom body _ =>
+      let dom' :=
+        if Nat.beq nVs 0 then dom else exprInstListClosedDirect fvsRev nVs 0 dom
+      let fv := Expr.fvar i dom'
+      match openPisAtFvarsAccDirect n body (i + 1) (fv :: fvsRev) (nVs + 1) with
+      | some (fvs, rem) => some (fv :: fvs, rem)
+      | none => none
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+    | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none
+    | .lit _ => none | .proj _ _ _ => none
+
+@[inline] def openPisAtFvarsDirect {md : Mode} (n : Nat) (e : Expr md) (i : Nat) :
+    Option (List (Expr md) × Expr md) :=
+  openPisAtFvarsAccDirect n e i [] 0
+
+def instPisAtDirect {md : Mode} : List (Expr md) → Expr md → Option (List (Expr md) × Expr md)
+  | [], e => some ([], e)
+  | a :: as, e =>
+    match e with
+    | .forallE dom body _ =>
+      match instPisAtDirect as (exprInst1Direct a 0 body) with
+      | some p => some (dom :: p.1, p.2)
+      | none => none
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+    | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none
+    | .lit _ => none | .proj _ _ _ => none
+
+def instLamsAtDirect {md : Mode} : List (Expr md) → Expr md → Option (List (Expr md) × Expr md)
+  | [], e => some ([], e)
+  | a :: as, e =>
+    match e with
+    | .lam dom body _ =>
+      match instLamsAtDirect as (exprInst1Direct a 0 body) with
+      | some p => some (dom :: p.1, p.2)
+      | none => none
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+    | .app _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none
+    | .lit _ => none | .proj _ _ _ => none
+
+def instPisAtLiftDirect {md : Mode} : List (Expr md) → Expr md → Option (Expr md)
+  | [], e => some e
+  | a :: as, e =>
+    match e with
+    | .forallE _ body _ => instPisAtLiftDirect as (exprInst1LiftDirect a 0 body)
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+    | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none
+    | .lit _ => none | .proj _ _ _ => none
+
+def structProjBodiesGoDirect {md : Mode} (T : Key md) : Nat → Nat → Expr md → Option (List (Expr md))
+  | 0, _, _ => some []
+  | k + 1, i, e =>
+    match e with
+    | .forallE fdom body _ =>
+      match structProjBodiesGoDirect T k (i + 1) (exprInst1LiftDirect (structProjArgP T i) 0 body) with
+      | some rest => some (fdom :: rest)
+      | none => none
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+    | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none
+    | .lit _ => none | .proj _ _ _ => none
+
+def structProjBodiesDirect {md : Mode} (T : Key md) (nP nF : Nat) (cty : Expr md) :
+    Option (Array (Expr md)) :=
+  match instPisAtLiftDirect (mkBVarDescAcc (nP + 1) nP []) cty with
+  | some r =>
+    match structProjBodiesGoDirect T nF 0 r with
+    | some bs => some bs.toArray
+    | none => none
+  | none => none
+
+@[inline] def structUsedLaterDirect {md : Mode} (cty : Expr md) (nP j : Nat) : Bool :=
+  match stripPisFO (nP + j + 1) cty with
+  | some p => exprHasLooseBVarDirect 0 p.2
+  | none => false
+
+def structProjGuardFoldDirect {md : Mode} (cty : Expr md) (nP : Nat) (sorts : List Level)
+    (base : Level) : Nat → Level
+  | 0 => base
+  | j + 1 =>
+    let acc := structProjGuardFoldDirect cty nP sorts base j
+    if structUsedLaterDirect cty nP j then .max acc (sorts.getD j .zero) else acc
+
+def structProjGuardsAccDirect {md : Mode} (cty : Expr md) (nP : Nat) (sorts : List Level) :
+    Nat → List Level → List Level
+  | 0, acc => acc
+  | i + 1, acc =>
+    structProjGuardsAccDirect cty nP sorts i
+      (structProjGuardFoldDirect cty nP sorts (sorts.getD i .zero) i :: acc)
+
+def structProjGuardsDirect {md : Mode} (cty : Expr md) (nP nF : Nat) (sorts : List Level) :
+    List Level :=
+  structProjGuardsAccDirect cty nP sorts nF []
+
+def recCtorKindsAccDirect {md : Mode} (T : Key md) (lps : List LevelParam) (nP nIdx : Nat)
+    (cty : Expr md) (cbs : List (Expr md × BinderMeta)) :
+    Nat → List RecFieldKind → List RecFieldKind
+  | 0, acc => acc
+  | i + 1, acc =>
+    let k := match recFieldKindFO T lps nP nIdx i (cbs.getD (nP + i) default).1 with
+      | .recursive => if structUsedLaterDirect cty nP i then .unsupported else .recursive
+      | .reflexive => if structUsedLaterDirect cty nP i then .unsupported else .reflexive
+      | .ordinary => .ordinary
+      | .negative => .negative
+      | .unsupported => .unsupported
+    recCtorKindsAccDirect T lps nP nIdx cty cbs i (k :: acc)
+
+def recCtorKindsDirect {md : Mode} (T : Key md) (lps : List LevelParam) (nP nIdx : Nat)
+    (c : ConstantVal md × Nat) : Option (List RecFieldKind) :=
+  match stripPisFO (nP + c.2) c.1.type with
+  | some p =>
+    let ks := recCtorKindsAccDirect T lps nP nIdx c.1.type p.1 c.2 []
+    if allNoMentionsConst T (p.2.getAppArgsFast.drop nP) then some ks
+    else some (negateKindList ks)
+  | none => none
+
+def mapRecCtorKindsDirect {md : Mode} (T : Key md) (lps : List LevelParam) (nP nIdx : Nat) :
+    List (ConstantVal md × Nat) → Option (List (List RecFieldKind))
+  | [] => some []
+  | c :: rest =>
+    match recCtorKindsDirect T lps nP nIdx c with
+    | none => none
+    | some ks =>
+      match mapRecCtorKindsDirect T lps nP nIdx rest with
+      | none => none
+      | some kss => some (ks :: kss)
+
+def classifyFixKindsDirect {md : Mode} (T : Key md) (lps : List LevelParam) (nP nIdx : Nat)
+    (ctorsA : List (ConstantVal md × Nat)) : SilentM md (List (List RecFieldKind)) :=
+  match mapRecCtorKindsDirect T lps nP nIdx ctorsA with
+  | none => .error ()
+  | some kinds =>
+    if kindsAnyNeg kinds then .error ()
+    else if kindsAnyUnsup kinds then .error ()
+    else .ok kinds
+
+def structMinorTyRDirect {md : Mode} (C : Key md) (lps : List LevelParam) (nP nF o : Nat)
+    (pw : PropWhen) (cty : Expr md) (recIdx : List Nat) : Option (Expr md) :=
+  match stripPisFO nP cty with
+  | none => none
+  | some q =>
+    match stripPisFO nF q.2 with
+    | none => none
+    | some r =>
+      replacePisPwFO pw nF (exprLiftDirect o 0 q.2)
+        (structIhPisFast nF o pw cty nP recIdx 0
+          (exprLiftDirect recIdx.length 0 (Expr.mkAppN (.bvar (nF + o - 1))
+            (mapLiftLooseBVarsDirect o nF (r.2.getAppArgsFast.drop nP) ++
+              [structCtorSpineAtFO C lps o nP nF]))))
+
+def structMinorsPisRDirect {md : Mode} (lps : List LevelParam) (nP : Nat) (pw : PropWhen) :
+    List (Key md × Nat × Expr md × List Nat) → Nat → Expr md → Option (Expr md)
+  | [], _, body => some body
+  | (C, nF, cty, recIdx) :: cs, o, body =>
+    match structMinorTyRDirect C lps nP nF o pw cty recIdx with
+    | none => none
+    | some mty =>
+      match structMinorsPisRDirect lps nP pw cs (o + 1) body with
+      | none => none
+      | some rest => some (.forallE mty rest { pw })
+
+def structMinorsLamsRDirect {md : Mode} (lps : List LevelParam) (nP : Nat) (pw : PropWhen) :
+    List (Key md × Nat × Expr md × List Nat) → Nat → Expr md → Option (Expr md)
+  | [], _, body => some body
+  | (C, nF, cty, recIdx) :: cs, o, body =>
+    match structMinorTyRDirect C lps nP nF o pw cty recIdx with
+    | none => none
+    | some mty =>
+      match structMinorsLamsRDirect lps nP pw cs (o + 1) body with
+      | none => none
+      | some rest => some (.lam mty rest { pw })
+
+def structRecTyRDirect {md : Mode} (T : Key md) (lps : List LevelParam) (elim : LevelParam)
+    (large : Bool) (nP nIdx : Nat) (tty : Expr md)
+    (ctors : List (Key md × Nat × Expr md × List Nat)) : Option (Expr md) :=
+  let ℓ := structElimLevel elim large
+  let pw := Level.zeronessOf ℓ
+  let n := ctors.length
+  match stripPisFO nP tty with
+  | none => none
+  | some q =>
+    match structMotiveTyIFO T lps nP nIdx ℓ q.2 with
+    | none => none
+    | some motiveTy =>
+      match replacePisPwFO pw nIdx (exprLiftDirect (n + 1) 0 q.2)
+          (.forallE (structFamIFO T lps nP nIdx (n + 1) 0)
+            (Expr.mkAppN (.bvar (nIdx + n + 1)) (structPsAtFO 1 nIdx ++ [.bvar 0]))
+            { pw }) with
+      | none => none
+      | some major =>
+        match structMinorsPisRDirect lps nP pw ctors 1 major with
+        | none => none
+        | some minors =>
+          replacePisPwFO pw nP tty (.forallE motiveTy minors { pw })
+
+def structRecRhsRDirect {md : Mode} (T : Key md) (lps : List LevelParam) (elim : LevelParam)
+    (large : Bool) (nP nIdx : Nat) (tty : Expr md)
+    (ctors : List (Key md × Nat × Expr md × List Nat))
+    (recC : Key md) (rlvls : List Level) (j : Nat) : Option (Expr md) :=
+  let ℓ := structElimLevel elim large
+  let pw := Level.zeronessOf ℓ
+  let n := ctors.length
+  match ctors[j]? with
+  | none => none
+  | some (_, nF, cty, recIdx) =>
+    match stripPisFO nP tty with
+    | none => none
+    | some tq =>
+      match structMotiveTyIFO T lps nP nIdx ℓ tq.2 with
+      | none => none
+      | some motiveTy =>
+        match stripPisFO nP cty with
+        | none => none
+        | some q =>
+          match pisToLamsPwFO pw nF (exprLiftDirect (n + 1) 0 q.2)
+              (structRuleBodyRFast recC rlvls pw nP n nF j recIdx cty) with
+          | none => none
+          | some inner =>
+            match structMinorsLamsRDirect lps nP pw ctors 1 inner with
+            | none => none
+            | some minors =>
+              pisToLamsPwFO pw nP tty (.lam motiveTy minors { pw })
+
+def nativeRulePrefixOkDirect {md : Mode} (recTy : Expr md) (nP n j nF : Nat) (rhs : Expr md) :
+    Bool :=
+  match stripLamsFO (nP + 1 + n + nF) rhs with
+  | none => false
+  | some rp =>
+    match stripPisFO (nP + 1 + n) recTy with
+    | none => false
+    | some tp =>
+      binderDomsResetEqAt rp.1 tp.1 0 (nP + 1 + n) &&
+      match tp.1[nP + 1 + j]? with
+      | some mty =>
+        match stripPisFO nF (exprLiftDirect (n - j) 0 mty.1) with
+        | some fp => binderDomsResetEqAt rp.1 fp.1 (nP + 1 + n) nF
+        | none => false
+      | none => false
+
+def nativeRulesOkAtDirect {md : Mode} (recC : Key md) (rlvls : List Level) (pw : PropWhen)
+    (nP n : Nat) (cs : List (ConstantVal md × Nat)) (kinds : List (List RecFieldKind))
+    (rhss : List (Expr md)) (recTy : Expr md) : Nat → Bool
+  | 0 => true
+  | j + 1 =>
+    nativeRulesOkAtDirect recC rlvls pw nP n cs kinds rhss recTy j &&
+    match rhss[j]? with
+    | none => false
+    | some rhs =>
+      match cs[j]? with
+      | none => false
+      | some cA =>
+        match kinds[j]? with
+        | none => false
+        | some ks =>
+          Nat.beq ks.length cA.2 &&
+          (match stripLamsFO (nP + 1 + n + cA.2) rhs with
+           | some rp =>
+             exprEqFO rp.2
+               (Expr.resetMeta (structRuleBodyRFast recC rlvls pw nP n cA.2 j (recIdxOfFO ks) cA.1.type))
+           | none => false) &&
+          nativeRulePrefixOkDirect recTy nP n j cA.2 rhs
+
+def nativeRulesOkDirect {md : Mode} (recC : Key md) (rlvls : List Level) (pw : PropWhen)
+    (nP n : Nat) (cs : List (ConstantVal md × Nat)) (kinds : List (List RecFieldKind))
+    (rhss : List (Expr md)) (recTy : Expr md) : Bool :=
+  Nat.beq rhss.length n && Nat.beq kinds.length n &&
+  nativeRulesOkAtDirect recC rlvls pw nP n cs kinds rhss recTy n
+
+def instSpineDirect {md : Mode} : List (Expr md) → Nat → Expr md → Expr md
+  | [], _, e => e
+  | a :: as, t, e => instSpineDirect as (t - 1) (exprInst1Direct a t e)
+
+def mapInstSpineBlockDirect {md : Mode} (blockNames : List (Key md)) (vals : List (Expr md))
+    (top : Nat) : List (Expr md) → List (Expr md)
+  | [] => []
+  | p :: rest =>
+    instSpineDirect vals top (renameConstsBlock blockNames p) ::
+      mapInstSpineBlockDirect blockNames vals top rest
+
+def mapInstSpinePlainDirect {md : Mode} (vals : List (Expr md)) (top : Nat) :
+    List (Expr md) → List (Expr md)
+  | [] => []
+  | p :: rest => instSpineDirect vals top p :: mapInstSpinePlainDirect vals top rest
+
 /-! ## Cached native inductive checker (`checkNativeCached`) over `FinalHEnv` + `CheckCache` -/
 
 /-- Fast shallow `hConstsResolve` (ignoring `.fvar` type annotations, matching `Expr.constsResolveShallow`). -/
@@ -5278,11 +5733,11 @@ def normPosDomCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit : Nat)
               if exprMentionsConstFO T dom then .error ()
               else
                 match normPosDomCached fuel ctx limit T (d + 1) n
-                    (instantiate1FO body (.fvar d dom) 0) c2 lc1 uc1 with
+                    (exprInst1Direct (.fvar d dom) 0 body) c2 lc1 uc1 with
                 | .error _ => .error ()
                 | .ok r =>
                   if !r.changed then .ok ⟨wE, chW, r.cache, r.lc, r.uc⟩
-                  else .ok ⟨.forallE dom (abstract1FO r.expr d 0) bm, true, r.cache, r.lc, r.uc⟩
+                  else .ok ⟨.forallE dom (exprAbstract1Direct d 0 r.expr) bm, true, r.cache, r.lc, r.uc⟩
             | .bvar _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
             | .fvar _ _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
             | .sort _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
@@ -5304,7 +5759,7 @@ def normFieldDomsCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit : N
       | .error _ => .error ()
       | .ok rd =>
         match normFieldDomsCached fuel ctx limit T (i + 1) n
-            (instantiate1FO body (.fvar i dom) 0) rd.cache rd.lc rd.uc with
+            (exprInst1Direct (.fvar i dom) 0 body) rd.cache rd.lc rd.uc with
         | .error _ => .error ()
         | .ok rr => .ok ⟨(rd.expr, bm) :: rr.bs, rr.rest, rd.changed || rr.changed, rr.cache, rr.lc, rr.uc⟩
     | .bvar _ => .error () | .fvar _ _ => .error () | .sort _ => .error ()
@@ -5318,7 +5773,7 @@ def normCtorValCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx : FinalHEnv md)
   match stripPisFO nP cvCa.type with
   | none => .error ()
   | some p =>
-    match openPisAtFvarsFO nP cvCa.type 0 with
+    match openPisAtFvarsDirect nP cvCa.type 0 with
     | none => .error ()
     | some q =>
       match normFieldDomsCached fuel ctx limit T nP nF q.2 cache lc uc with
@@ -5382,13 +5837,13 @@ def checkSumCtorCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx₁ : FinalHEnv
       | some (_, cbody) =>
         if !structCtorResidOkFO T lps nP nF nIdx cbody then .error ()
         else
-          match openPisAtFvarsFO nP cvCa.type 0 with
+          match openPisAtFvarsDirect nP cvCa.type 0 with
           | none => .error ()
           | some cq =>
             match checkStructDomsAtCached fuel ctx₁ limit₁ 0 cq.1 tDoms nP r1.cache r1.lc with
             | .error _ => .error ()
             | .ok r2 =>
-              match openPisAtFvarsFO nF cq.2 nP with
+              match openPisAtFvarsDirect nF cq.2 nP with
               | none => .error ()
               | some xq =>
                 let rArgs := xq.2.getAppArgsFast
@@ -5449,7 +5904,7 @@ def nativeOpenedFieldsOkH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Ke
             hAllExprsResolveShallowC ctx limit (xArgs.drop nP) c1 lc1
           else ⟨false, c1, lc1⟩
         | .reflexive =>
-          match openPisAtFvarsFO (x.fvarTypeD.piBinders).1.length x.fvarTypeD (nP + i) with
+          match openPisAtFvarsDirect (x.fvarTypeD.piBinders).1.length x.fvarTypeD (nP + i) with
           | none => ⟨false, c1, lc1⟩
           | some p =>
             let afvs := p.1
@@ -5471,10 +5926,10 @@ def nativeOpenedFieldsOkH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Ke
 def nativeOpenedOkH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Key md)
     (lps : List LevelParam) (nP nIdx : Nat) (cty : Expr md) (nF : Nat) (ks : List RecFieldKind)
     (cache : CheckCache md) (lc : LiftCache md) : BoolCacheLcRes md :=
-  match openPisAtFvarsFO nP cty 0 with
+  match openPisAtFvarsDirect nP cty 0 with
   | none => ⟨false, cache, lc⟩
   | some p =>
-    match openPisAtFvarsFO nF p.2 nP with
+    match openPisAtFvarsDirect nF p.2 nP with
     | none => ⟨false, cache, lc⟩
     | some q =>
       match hAllExprsResolveShallowC ctx limit (q.2.getAppArgsFast.drop nP) cache lc with
@@ -5528,7 +5983,7 @@ def checkNativeRulesCached {md : Mode} (ctx₂ : FinalHEnv md) (limit₂ : Nat)
     Nat → Nat → CheckCache md → LiftCache md → SilentM md (NativeRulesRes md)
   | 0, _, cache, lc => .ok ⟨[], cache, lc⟩
   | k + 1, j, cache, lc =>
-    match structRecRhsRFast T lps elim large nP nIdx tty ctors recC rlvls j with
+    match structRecRhsRDirect T lps elim large nP nIdx tty ctors recC rlvls j with
     | none => .error ()
     | some rhs =>
       let (rhsH, lc1, c1) := hLiftExprIC rhs lc cache
@@ -5557,7 +6012,7 @@ def checkNativeRecCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx₂ : FinalHE
       let T := p.cvT.name
       let lps := p.cvT.levelParams
       let ctors := nativeCtors4FO ctorsA p.kinds
-      match structRecTyRFast T lps p.elim p.large p.nP p.nIdx cvTa.type ctors with
+      match structRecTyRDirect T lps p.elim p.large p.nP p.nIdx cvTa.type ctors with
       | none => .error ()
       | some recTy =>
         let (recTyH, lc1, c1) := hLiftExprIC recTy r0.lc r0.cache
@@ -5601,7 +6056,7 @@ def checkStructProjTableCached {md : Mode} (T C : Key md) (lps : List LevelParam
     (ctx₃ : FinalHEnv md) (limit₃ : Nat) (env₃ : Env md) (indTrie₃ : FinalTrie md)
     (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
     SilentM md (CachedCheckState md) :=
-  match structProjBodiesFO T nP nF cvCa.type with
+  match structProjBodiesDirect T nP nF cvCa.type with
   | none => .error ()
   | some bodies =>
     if !Nat.beq bodies.size nF then .error ()
@@ -5639,7 +6094,7 @@ def checkNativeTableCached {md : Mode} (p : NativeParts md)
         | [] =>
           if Nat.beq p.nIdx 0 then
             checkStructProjTableCached p.cvT.name cA.1.name p.cvT.levelParams p.nP cA.2 p.resSort
-              (structProjGuardsFO cA.1.type p.nP cA.2 sorts) 1 cA.1
+              (structProjGuardsDirect cA.1.type p.nP cA.2 sorts) 1 cA.1
               ctx₃ limit₃ env₃ indTrie₃ cache lc uc
           else .ok ⟨ctx₃, limit₃, env₃, indTrie₃, cache, lc, uc⟩
 
@@ -5651,7 +6106,7 @@ def checkNativeTailCached {md : Mode} (fuel : Nat) (pre : Bool) (limit₀ : Nat)
     SilentM md (CachedCheckState md) :=
   if p.large && !p.resSort.isNeverZero && decide (2 ≤ p.ctors.length) then .error ()
   else
-    match openPisAtFvarsFO (p.nP + p.nIdx) cvTa.type 0 with
+    match openPisAtFvarsDirect (p.nP + p.nIdx) cvTa.type 0 with
     | none => .error ()
     | some tq =>
       match checkStructFieldSortsICached fuel ctx₁ limit₁ true false p.resSort p.nP
@@ -5661,7 +6116,7 @@ def checkNativeTailCached {md : Mode} (fuel : Nat) (pre : Bool) (limit₀ : Nat)
         let rNF := nativeFieldsOkH ctx₁ limit₀ p.cvT.name p.cvT.levelParams p.nP p.nIdx
           ctorsA p.kinds rIdx.cache rIdx.lc
         if !rNF.ok then .error ()
-        else if !nativeRulesOkFast p.cvR.name (levelParamsToLevels p.cvR.levelParams) .never
+        else if !nativeRulesOkDirect p.cvR.name (levelParamsToLevels p.cvR.levelParams) .never
             p.nP p.ctors.length ctorsA p.kinds p.rhss p.cvR.type then .error ()
         else
           match installSumCtorsH p.nP ctorsH ctx₁ limit₁ env₁ indTrie₁ with
@@ -5712,7 +6167,7 @@ def checkNativeCached {md : Mode} (fuel : Nat) (pre : Bool)
           .indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩ caps0
         let limit₁ := limit + 1
         let ctx₁ := (ctx.insertSlot (UInt32.ofNat limit₁) indHci0).refreshCaps limit₁
-        match openPisAtFvarsFO pC.nP rInd.cvTa.type 0 with
+        match openPisAtFvarsDirect pC.nP rInd.cvTa.type 0 with
         | none => .error ()
         | some tq =>
           let tDoms := mapFvarTypeD tq.1
@@ -5722,7 +6177,7 @@ def checkNativeCached {md : Mode} (fuel : Nat) (pre : Bool)
           | .error _ => .error ()
           | .ok rCt =>
             let ctorsA := mapCtorCheckedToVal rCt.ctorsH
-            match classifyFixKindsFast pC.cvT.name pC.cvT.levelParams pC.nP pC.nIdx ctorsA with
+            match classifyFixKindsDirect pC.cvT.name pC.cvT.levelParams pC.nP pC.nIdx ctorsA with
             | .error _ => .error ()
             | .ok kinds =>
               let p := pC.withKinds kinds
@@ -5744,7 +6199,7 @@ def checkNativeCached {md : Mode} (fuel : Nat) (pre : Bool)
                 | .error _ => .error ()
                 | .ok rCt' =>
                   let ctorsA' := mapCtorCheckedToVal rCt'.ctorsH
-                  match classifyFixKindsFast pC.cvT.name pC.cvT.levelParams pC.nP pC.nIdx ctorsA' with
+                  match classifyFixKindsDirect pC.cvT.name pC.cvT.levelParams pC.nP pC.nIdx ctorsA' with
                   | .error _ => .error ()
                   | .ok kinds' =>
                     let p' := pC.withKinds kinds'
@@ -5941,7 +6396,7 @@ def nestedRuleShapeH {md : Mode} (ctx₂ : FinalHEnv md) (limit₂ : Nat)
           let k := mI - rP
           let pins := mapLowerBVars k 0 (args.take cnP)
           if Nat.beq args.length (cnP + k) &&
-              exprListEqFO (args.take cnP) (mapLiftLooseBVars k 0 pins) &&
+              exprListEqFO (args.take cnP) (mapLiftLooseBVarsDirect k 0 pins) &&
               exprListEqFO (args.drop cnP) (mkBVarDesc k) &&
               allLevelsParamsDefined lps lvls then
             let rp := allNestedPinsOkH ctxSelf limitSelf rP lps pins cache lc
@@ -5974,7 +6429,7 @@ def checkIotaThmCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
     else
       let (cvtTy, uc1) := hToExprMemo cvtH.type uc
       let depth := rP + cnF
-      match openPisAtFvarsFO depth cvtTy 0 with
+      match openPisAtFvarsDirect depth cvtTy 0 with
       | none => .error ()
       | some p0 =>
         let fvs := p0.1
@@ -5996,7 +6451,7 @@ def checkIotaThmCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
                   (fvs.take cnP ++ xFvs)) &&
               ctorTeleOkFO cvj.type (cnP + cnF)) then .error ()
           else
-            match instPisAtFO (fvs.take cnP ++ xFvs) (renameConstsBlock blockNames cvj.type) with
+            match instPisAtDirect (fvs.take cnP ++ xFvs) (renameConstsBlock blockNames cvj.type) with
             | none => .error ()
             | some p1 =>
               let cdoms := p1.1
@@ -6011,29 +6466,29 @@ def checkIotaThmCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
                       (mapFvarTypeD xFvs) (cdoms.drop cnP) r1.cache r1.lc with
                   | .error _ => .error ()
                   | .ok r2 =>
-                    match instPisAtFO (fvs.take rP) (renameConstsBlock blockNames tyA) with
+                    match instPisAtDirect (fvs.take rP) (renameConstsBlock blockNames tyA) with
                     | none => .error ()
                     | some p2 =>
                       match checkDefEqListCached fuel ctxSelf limitSelf depth
                           (mapFvarTypeD (fvs.take rP)) p2.1 r2.cache r2.lc with
                       | .error _ => .error ()
                       | .ok r3 =>
-                        match openPisAtFvarsFO rP tyA 0 with
+                        match openPisAtFvarsDirect rP tyA 0 with
                         | none => .error ()
                         | some p3 =>
                           let fvsP := p3.1
-                          match instPisAtFO (fvsP.take cnP) cvj.type with
+                          match instPisAtDirect (fvsP.take cnP) cvj.type with
                           | none => .error ()
                           | some p4 =>
                             match checkDefEqListCached fuel ctxSelf limitSelf depth
                                 (mapFvarTypeD (fvsP.take cnP)) p4.1 r3.cache r3.lc with
                             | .error _ => .error ()
                             | .ok r4 =>
-                              match openPisAtFvarsFO cnF p4.2 rP with
+                              match openPisAtFvarsDirect cnF p4.2 rP with
                               | none => .error ()
                               | some p5 =>
                                 let xFvsP := p5.1
-                                match instLamsAtFO (fvsP ++ xFvsP) rhsA with
+                                match instLamsAtDirect (fvsP ++ xFvsP) rhsA with
                                 | none => .error ()
                                 | some p6 =>
                                   match checkDefEqListCached fuel ctxSelf limitSelf depth
@@ -6078,7 +6533,7 @@ def checkIotaThmNCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
       else
         let (cvtTy, uc1) := hToExprMemo cvtH.type uc
         let depth := rP + cnF
-        match openPisAtFvarsFO depth cvtTy 0 with
+        match openPisAtFvarsDirect depth cvtTy 0 with
         | none => .error ()
         | some p0 =>
           let fvs := p0.1
@@ -6089,7 +6544,7 @@ def checkIotaThmNCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
             let lhsS := targs.getD 1 (.bvar 0)
             let rhsS := targs.getD 2 (.bvar 0)
             let xFvs := fvs.drop rP
-            let pinsF := mapInstSpineBlock blockNames (fvs.take rP) (rP - 1) pins
+            let pinsF := mapInstSpineBlockDirect blockNames (fvs.take rP) (rP - 1) pins
             let largs := lhsS.getAppArgsFast
             if !(exprEqFO lhsS.getAppFn
                   (Expr.const (renameKeyBlock blockNames cvName) (levelParamsToLevels lps)) &&
@@ -6099,7 +6554,7 @@ def checkIotaThmNCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
                   (Expr.mkAppN (.const (renameKeyBlock blockNames r.ctor) lvls) (pinsF ++ xFvs)) &&
                 ctorTeleOkFO cvj.type (cnP + cnF)) then .error ()
             else
-              match instPisAtFO (pinsF ++ xFvs)
+              match instPisAtDirect (pinsF ++ xFvs)
                   (renameConstsBlock blockNames
                     (exprInstLevelParamsFO cvj.levelParams lvls cvj.type)) with
               | none => .error ()
@@ -6117,23 +6572,23 @@ def checkIotaThmNCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
                         (mapFvarTypeD xFvs) (cdoms.drop cnP) r1.cache r1.lc with
                     | .error _ => .error ()
                     | .ok r2 =>
-                      match instPisAtFO (fvs.take rP) (renameConstsBlock blockNames tyA) with
+                      match instPisAtDirect (fvs.take rP) (renameConstsBlock blockNames tyA) with
                       | none => .error ()
                       | some p3 =>
                         match checkDefEqListCached fuel ctxSelf limitSelf depth
                             (mapFvarTypeD (fvs.take rP)) p3.1 r2.cache r2.lc with
                         | .error _ => .error ()
                         | .ok r3 =>
-                          match openPisAtFvarsFO rP tyA 0 with
+                          match openPisAtFvarsDirect rP tyA 0 with
                           | none => .error ()
                           | some p4 =>
                             let fvsP := p4.1
-                            let pinsP := mapInstSpinePlain (fvsP.take rP) (rP - 1) pins
+                            let pinsP := mapInstSpinePlainDirect (fvsP.take rP) (rP - 1) pins
                             match checkAnnotListCached fuel ctxSelf limitSelf depth
                                 pinsP r3.cache r3.lc with
                             | .error _ => .error ()
                             | .ok r3a =>
-                              match instPisAtFO pinsP
+                              match instPisAtDirect pinsP
                                   (exprInstLevelParamsFO cvj.levelParams lvls cvj.type) with
                               | none => .error ()
                               | some p5 =>
@@ -6141,7 +6596,7 @@ def checkIotaThmNCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
                                     pinsP p5.1 r3a.cache r3a.lc with
                                 | .error _ => .error ()
                                 | .ok r4 =>
-                                  match openPisAtFvarsFO cnF p5.2 rP with
+                                  match openPisAtFvarsDirect cnF p5.2 rP with
                                   | none => .error ()
                                   | some p6 =>
                                     let xFvsP := p6.1
@@ -6149,7 +6604,7 @@ def checkIotaThmNCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit�
                                     if !Nat.beq crest2P.getAppArgsFast.length (cnP + (mI - rP)) then
                                       .error ()
                                     else
-                                      match instLamsAtFO (fvsP ++ xFvsP) rhsA with
+                                      match instLamsAtDirect (fvsP ++ xFvsP) rhsA with
                                       | none => .error ()
                                       | some p7 =>
                                         match checkDefEqListCached fuel ctxSelf limitSelf depth

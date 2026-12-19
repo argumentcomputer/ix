@@ -2,7 +2,7 @@
  * Production Option-A C11 + pthread `mprotect(PROT_READ)` host runner for
  * IxCC-x86 (`--nat-cells`) compiled `CachedFinal` (`ixck-x86`).
  *
- * 4-root placed ABI (`-DIXCC_NAT_CELLS`):
+ * 6-root placed ABI (`-DIXCC_NAT_CELLS`):
  *   - `cx_cached_final_env_empty.placed(region, cap_tagged) -> PhaseAEnv`
  *   - `cx_cached_final_env_add_batch.placed(region, env, words_arr, byte_len_tagged) -> PhaseAEnv`
  *   - `cx_cached_final_check_batch.placed(region, env, lo_tagged, hi_tagged, fuel_tagged) -> Nat`
@@ -10,6 +10,8 @@
  *   - `cx_cached_final_selftest.placed(region, case_tagged) -> Nat`
  *       `case 0`: valid polyId -> `1`; `case 1`: adversarial reject -> `0`;
  *       `case 2`: corrupt CFK1 magic -> `1`
+ *   - `cx_cached_final_worker_cache_empty.placed(region, small_tagged) -> CheckCache`
+ *   - `cx_cached_final_check_batch_cached.placed(region, env, cache, lo, hi, fuel) -> WorkerBatchRes`
  *
  * Exit codes (single-file mode):
  *   0          ACCEPT (all tasks verified)
@@ -29,6 +31,9 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -61,6 +66,12 @@ extern cx_result cx_cf_check_batch_placed(void *region, uint64_t env_word,
     __asm__("cx_cached_final_check_batch.placed");
 extern cx_result cx_cf_selftest_placed(void *region, uint64_t case_tagged)
     __asm__("cx_cached_final_selftest.placed");
+extern cx_result cx_cf_worker_cache_empty_placed(void *region, uint64_t small_tagged)
+    __asm__("cx_cached_final_worker_cache_empty.placed");
+extern cx_result cx_cf_check_batch_cached_placed(void *region, uint64_t env_word,
+                                                 uint64_t cache_word, uint64_t lo_tagged,
+                                                 uint64_t hi_tagged, uint64_t fuel_tagged)
+    __asm__("cx_cached_final_check_batch_cached.placed");
 #else
 extern cx_result cx_cf_env_empty_placed(void *region, uint64_t cap_tagged)
     __asm__("cx_cached_final_env_empty");
@@ -73,6 +84,12 @@ extern cx_result cx_cf_check_batch_placed(void *region, uint64_t env_word,
     __asm__("cx_cached_final_check_batch");
 extern cx_result cx_cf_selftest_placed(void *region, uint64_t case_tagged)
     __asm__("cx_cached_final_selftest");
+extern cx_result cx_cf_worker_cache_empty_placed(void *region, uint64_t small_tagged)
+    __asm__("cx_cached_final_worker_cache_empty");
+extern cx_result cx_cf_check_batch_cached_placed(void *region, uint64_t env_word,
+                                                 uint64_t cache_word, uint64_t lo_tagged,
+                                                 uint64_t hi_tagged, uint64_t fuel_tagged)
+    __asm__("cx_cached_final_check_batch_cached");
 #endif
 
 /* Context block offsets matching `IxCC/Rt/Layout.lean` (`ctx = region + 64`). */
@@ -305,10 +322,12 @@ typedef struct {
   uint64_t          total_jobs;
   uint64_t          fuel;
   uint64_t          worker_region_bytes;
+  uint64_t          worker_reset_bytes;
   uint64_t          stack_budget;
   uint64_t          next_job;
   uint64_t          done_jobs;
   double            phase_b_t0;
+  int               small_cache;
   int               quiet;
   int               any_error;
   uint64_t          first_trap_status;
@@ -320,6 +339,7 @@ typedef struct {
   pool_shared *shared;
   uint64_t     checked_tasks;
   uint64_t     jobs_done;
+  uint64_t     arena_resets;
   double       cpu_sec;
   uint64_t     bump_bytes;
 } worker_arg;
@@ -336,14 +356,52 @@ static void record_trap_status(pool_shared *sh, uint64_t status) {
                               __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }
 
+/* Fail-closed unpack of `WorkerBatchRes := ⟨result : Nat, cache : CheckCache⟩`
+ * (2-field ctor: `scan == 2`, `tag == 0`, `cell[1] == result`, `cell[2] == cache'`). */
+static int unpack_worker_batch_res(uint64_t word, uint64_t *out_ret, uint64_t *out_cache,
+                                   const char *ctx) {
+  if ((word & 1ULL) != 0ULL || word == 0ULL) {
+    fprintf(stderr, "%s: expected WorkerBatchRes ptr, got %#" PRIx64 "\n", ctx, word);
+    return 0;
+  }
+  const uint64_t *cell = (const uint64_t *)(uintptr_t)word;
+  uint64_t scan = cell[0] & 0xFFULL;
+  uint64_t tag = (cell[0] >> 16) & 0xFFFFULL;
+  if (scan != 2ULL || tag != 0ULL) {
+    fprintf(stderr, "%s: unexpected WorkerBatchRes header (scan=%" PRIu64 ", tag=%#" PRIx64 ")\n",
+            ctx, scan, tag);
+    return 0;
+  }
+  *out_ret = untag_nat_or_die(cell[1], ctx);
+  *out_cache = cell[2];
+  return 1;
+}
+
 static void *phase_b_worker(void *raw_arg) {
   worker_arg *wa = (worker_arg *)raw_arg;
   pool_shared *sh = wa->shared;
   uint8_t *region = alloc_and_init_region(sh->worker_region_bytes, sh->stack_budget);
   uint64_t bump0 = read_region_bump(region);
+  uint64_t peak_bump = 0;
   uint64_t fuel_t = ARG_NAT(sh->fuel);
+  uint64_t small_t = ARG_NAT((uint64_t)(sh->small_cache ? 1u : 0u));
 
   double c0 = now_thread_cpu_sec();
+  cx_result cr0 = cx_cf_worker_cache_empty_placed(region, small_t);
+  if (cr0.status != 0) {
+    if (!sh->quiet) {
+      fprintf(stderr, "[worker %d] cx_cached_final_worker_cache_empty failed: status=%" PRIu64
+                      " (%s)\n",
+              wa->tid, cr0.status, status_name(cr0.status));
+    }
+    record_trap_status(sh, cr0.status);
+    __atomic_store_n(&sh->any_error, 1, __ATOMIC_RELAXED);
+    wa->cpu_sec = now_thread_cpu_sec() - c0;
+    munmap(region, (size_t)sh->worker_region_bytes);
+    return NULL;
+  }
+  uint64_t cache_word = cr0.value;
+
   while (1) {
     uint64_t job = __atomic_fetch_add(&sh->next_job, 1ULL, __ATOMIC_RELAXED);
     if (job >= sh->total_jobs) break;
@@ -352,14 +410,14 @@ static void *phase_b_worker(void *raw_arg) {
     uint64_t expected = sl.hi - sl.lo;
 
     double tc0 = sh->slice_cpu_sec ? now_thread_cpu_sec() : 0.0;
-    cx_result r = cx_cf_check_batch_placed(region, sh->env_word,
-                                           ARG_NAT(sl.lo), ARG_NAT(sl.hi), fuel_t);
+    cx_result r = cx_cf_check_batch_cached_placed(region, sh->env_word, cache_word,
+                                                  ARG_NAT(sl.lo), ARG_NAT(sl.hi), fuel_t);
     if (sh->slice_cpu_sec && job < (uint64_t)sh->num_slices) {
       sh->slice_cpu_sec[sidx] = now_thread_cpu_sec() - tc0;
     }
     if (r.status != 0) {
       if (!sh->quiet) {
-        fprintf(stderr, "[worker %d] cx_cached_final_check_batch [%" PRIu64 ", %" PRIu64
+        fprintf(stderr, "[worker %d] cx_cached_final_check_batch_cached [%" PRIu64 ", %" PRIu64
                         ") failed: status=%" PRIu64 " (%s)\n",
                 wa->tid, sl.lo, sl.hi, r.status, status_name(r.status));
       }
@@ -367,7 +425,13 @@ static void *phase_b_worker(void *raw_arg) {
       __atomic_store_n(&sh->any_error, 1, __ATOMIC_RELAXED);
       break;
     }
-    uint64_t ret = untag_nat_or_die(r.value, "cx_cached_final_check_batch");
+    uint64_t ret = 0;
+    if (!unpack_worker_batch_res(r.value, &ret, &cache_word,
+                                 "cx_cached_final_check_batch_cached")) {
+      record_trap_status(sh, 4u);
+      __atomic_store_n(&sh->any_error, 1, __ATOMIC_RELAXED);
+      break;
+    }
     if ((ret & CF_CHECK_ERR_BIT) != 0ULL) {
       uint64_t failed_idx = ret & CF_CHECK_ERR_MASK;
       if (!sh->quiet) {
@@ -391,6 +455,46 @@ static void *phase_b_worker(void *raw_arg) {
     }
     wa->checked_tasks += ret;
     wa->jobs_done++;
+
+    uint64_t cur_bump = read_region_bump(region) - bump0;
+    if (cur_bump > peak_bump) peak_bump = cur_bump;
+
+    /* Bounded worker memory: if arena bump exceeds `worker_reset_bytes`, trim any
+     * spike above the cap via `madvise(MADV_DONTNEED)` and O(1)-reset the private
+     * heap via `cx_init` (zero `rt_dec(CheckCache)` pointer-chasing!). */
+    if (sh->worker_reset_bytes > 0u && cur_bump >= sh->worker_reset_bytes) {
+      uint64_t used_end = (bump0 + cur_bump + 4095u) & ~4095ULL;
+      uint64_t keep_end = (bump0 + sh->worker_reset_bytes + 4095u) & ~4095ULL;
+      if (used_end > sh->worker_region_bytes) used_end = sh->worker_region_bytes;
+      if (used_end > keep_end) {
+        (void)madvise(region + keep_end, (size_t)(used_end - keep_end), MADV_DONTNEED);
+      }
+      memcpy(region + CX_BUDGET_OFFSET, &sh->stack_budget, 8);
+      cx_result ir = cx_init(region, sh->worker_region_bytes, sh->stack_budget);
+      if (ir.status != 0) {
+        if (!sh->quiet) {
+          fprintf(stderr, "[worker %d] arena reset cx_init failed: status=%" PRIu64 " (%s)\n",
+                  wa->tid, ir.status, status_name(ir.status));
+        }
+        record_trap_status(sh, ir.status);
+        __atomic_store_n(&sh->any_error, 1, __ATOMIC_RELAXED);
+        break;
+      }
+      bump0 = read_region_bump(region);
+      cx_result cr = cx_cf_worker_cache_empty_placed(region, small_t);
+      if (cr.status != 0) {
+        if (!sh->quiet) {
+          fprintf(stderr, "[worker %d] arena reset cache_empty failed: status=%" PRIu64 " (%s)\n",
+                  wa->tid, cr.status, status_name(cr.status));
+        }
+        record_trap_status(sh, cr.status);
+        __atomic_store_n(&sh->any_error, 1, __ATOMIC_RELAXED);
+        break;
+      }
+      cache_word = cr.value;
+      wa->arena_resets++;
+    }
+
     uint64_t done = __atomic_add_fetch(&sh->done_jobs, 1ULL, __ATOMIC_RELAXED);
     if (!sh->quiet && sh->total_jobs >= 200u &&
         (done % 200u == 0u || done == sh->total_jobs)) {
@@ -400,7 +504,9 @@ static void *phase_b_worker(void *raw_arg) {
   }
   double c1 = now_thread_cpu_sec();
   wa->cpu_sec = c1 - c0;
-  wa->bump_bytes = read_region_bump(region) - bump0;
+  uint64_t final_bump = read_region_bump(region) - bump0;
+  if (final_bump > peak_bump) peak_bump = final_bump;
+  wa->bump_bytes = peak_bump;
   munmap(region, (size_t)sh->worker_region_bytes);
   return NULL;
 }
@@ -416,6 +522,7 @@ typedef struct {
   uint64_t max_chunk_mib;
   uint64_t env_region_bytes;
   uint64_t worker_region_bytes;
+  uint64_t worker_reset_bytes;
   uint64_t stack_budget;
   int      packed_w32;
   int      quiet;
@@ -537,6 +644,15 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
       return;
     }
     env_word = r_add.value;
+    /* Release each consumed Phase-A input chunk immediately so raw input buffers
+     * do not overlap with peak `env_region` RSS at the end of Phase A. */
+    free(env_chunks.items[i].cell);
+    env_chunks.items[i].cell = NULL;
+#if defined(__GLIBC__)
+    if (((i + 1u) & 127u) == 0u) {
+      (void)malloc_trim(0);
+    }
+#endif
     if (!opts->quiet && env_chunks.count >= 200u &&
         ((i + 1u) % 250u == 0u || i + 1u == env_chunks.count)) {
       fprintf(stderr, "  [phase_a] chunk %zu/%zu s=%.2f bump_mib=%.1f\n",
@@ -548,8 +664,11 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   out->env_add_s = t_add1 - t_add0;
   out->env_bump_bytes = read_region_bump(env_region) - env_bump0;
 
-  /* Release raw Phase-A chunk cells before sealing and launching Phase B. */
+  /* Release Phase-A chunk metadata array before sealing and launching Phase B. */
   cf_free_chunk_list(&env_chunks);
+#if defined(__GLIBC__)
+  (void)malloc_trim(0);
+#endif
 
   double t_imm0 = now_mono_sec();
   out->immortal_cells = ixcc_mark_immortal(env_word, env_region,
@@ -618,10 +737,23 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
     }
     cx_result r_bad = cx_cf_check_batch_placed(neg_region, r_be1.value,
                                                ARG_NAT(0u), ARG_NAT(1u), ARG_NAT(opts->fuel));
+    cx_result r_neg_c0 = cx_cf_worker_cache_empty_placed(neg_region, ARG_NAT(1u));
+    cx_result r_bad_cached =
+        (r_neg_c0.status == 0)
+            ? cx_cf_check_batch_cached_placed(neg_region, r_be1.value, r_neg_c0.value,
+                                              ARG_NAT(0u), ARG_NAT(1u), ARG_NAT(opts->fuel))
+            : r_neg_c0;
+    uint64_t bad_cached_ret = 0;
+    uint64_t bad_cached_next = 0;
+    int bad_cached_ok = (r_bad_cached.status == 0) &&
+                        unpack_worker_batch_res(r_bad_cached.value, &bad_cached_ret,
+                                                &bad_cached_next, "neg_ctrl_batch_cached") &&
+                        ((bad_cached_ret & CF_CHECK_ERR_BIT) != 0ULL);
     munmap(bad_env_reg, (size_t)opts->worker_region_bytes);
     munmap(neg_region, (size_t)opts->worker_region_bytes);
     if (r_bad.status != 0 ||
-        (untag_nat_or_die(r_bad.value, "neg_ctrl_batch") & CF_CHECK_ERR_BIT) == 0ULL) {
+        (untag_nat_or_die(r_bad.value, "neg_ctrl_batch") & CF_CHECK_ERR_BIT) == 0ULL ||
+        !bad_cached_ok) {
       fprintf(stderr, "verify-mprotect FAILED: invalid chunk was not rejected under PROT_READ\n");
       munmap(env_region, (size_t)opts->env_region_bytes);
       out->exit_code = 1;
@@ -676,7 +808,9 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   shared.total_jobs = (uint64_t)num_slices * opts->reps;
   shared.fuel = opts->fuel;
   shared.worker_region_bytes = opts->worker_region_bytes;
+  shared.worker_reset_bytes = opts->worker_reset_bytes;
   shared.stack_budget = opts->stack_budget;
+  shared.small_cache = (out->total_tasks <= 8u) ? 1 : 0;
   shared.quiet = opts->quiet;
   shared.first_failed_idx = -1;
 
@@ -761,9 +895,10 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
            (double)out->max_worker_bump / (1024.0 * 1024.0),
            (double)ru.ru_maxrss / 1024.0);
     for (int t = 0; t < opts->workers; t++) {
-      printf("  [worker %02d] jobs=%" PRIu64 " tasks=%" PRIu64 " cpu_s=%.6f bump_mib=%.2f\n",
-             t, wargs[t].jobs_done, wargs[t].checked_tasks, wargs[t].cpu_sec,
-             (double)wargs[t].bump_bytes / (1024.0 * 1024.0));
+      printf("  [worker %02d] jobs=%" PRIu64 " tasks=%" PRIu64 " resets=%" PRIu64
+             " cpu_s=%.6f bump_mib=%.2f\n",
+             t, wargs[t].jobs_done, wargs[t].checked_tasks, wargs[t].arena_resets,
+             wargs[t].cpu_sec, (double)wargs[t].bump_bytes / (1024.0 * 1024.0));
     }
   }
 
@@ -951,8 +1086,8 @@ static void print_usage(const char *prog) {
           "  %s --verify-mprotect [-t <workers>] [--reps <R>] [--fuel <F>] [--boxed-w32|--packed-w32]\n"
           "  %s [--env] <file.cfk1|.cfkc|.ixk1|.ixkc|.ixe> [-t|--workers <N>] [--reps <R>]\n"
           "     [--batch-size <M>] [--fuel <F>] [--max-chunks <C>] [--max-chunk-mib <M>]\n"
-          "     [--env-region-gib <G>] [--worker-region-gib <G>] [--boxed-w32|--packed-w32]\n"
-          "     [--stats] [-q|--quiet]\n"
+          "     [--env-region-gib <G>] [--worker-region-gib <G>] [--worker-reset-mib <M>]\n"
+          "     [--boxed-w32|--packed-w32] [--stats] [-q|--quiet]\n"
           "  %s --batch-manifest <manifest.txt|-> [-t|--workers <N>] [--batch-size <M>] [--fuel <F>]\n"
           "     [--env-region-gib <G>] [--worker-region-gib <G>] [--require-all-accept] [-q|--quiet]\n",
           prog, prog, prog, prog, prog, prog);
@@ -984,6 +1119,7 @@ int main(int argc, char **argv) {
   uint64_t max_chunk_mib = 16;
   uint64_t env_region_gib = 32;
   uint64_t worker_region_gib = 8;
+  uint64_t worker_reset_mib = 384;
 
   const char *env_gib = getenv("IXCK_CF_REGION_GIB");
   if (env_gib && *env_gib) {
@@ -1047,6 +1183,8 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--worker-region-gib") == 0 && i + 1 < argc) {
       worker_region_gib = strtoull(argv[++i], NULL, 10);
       if (worker_region_gib < 1u) worker_region_gib = 1u;
+    } else if (strcmp(argv[i], "--worker-reset-mib") == 0 && i + 1 < argc) {
+      worker_reset_mib = strtoull(argv[++i], NULL, 10);
     } else if (argv[i][0] != '-' && !env_path) {
       env_path = argv[i];
     } else {
@@ -1171,6 +1309,7 @@ int main(int argc, char **argv) {
   opts.max_chunk_mib = max_chunk_mib;
   opts.env_region_bytes = env_region_bytes;
   opts.worker_region_bytes = worker_region_bytes;
+  opts.worker_reset_bytes = worker_reset_mib << 20;
   opts.stack_budget = stack_budget;
   opts.packed_w32 = packed_w32;
   opts.quiet = quiet;

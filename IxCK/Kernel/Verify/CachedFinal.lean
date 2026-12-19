@@ -1683,8 +1683,8 @@ theorem LiftCache.empty_sound {md : Mode} (cap : Nat) : (LiftCache.empty (md := 
 
 theorem LiftCache.get?_sound {md : Mode} {lc : LiftCache md} (hlc : lc.Sound)
     {e : Expr md} {h : HExpr md} (hget : lc.get? e = some h) : h.Wf ∧ h.toExpr = e := by
-  have hnz := hNonZeroHash32_ne_zero e.hashW
-  have hway : ∀ idx, (lc.hashes.getD idx 0 == hNonZeroHash32 e.hashW &&
+  have hnz := hNonZeroHash32_ne_zero (exprShallowHashW e)
+  have hway : ∀ idx, (lc.hashes.getD idx 0 == hNonZeroHash32 (exprShallowHashW e) &&
       exprEqFO (lc.keys.getD idx (.bvar 0)) e) = true →
       some (lc.vals.getD idx HExpr.dummy) = some h → h.Wf ∧ h.toExpr = e := by
     intro idx hcond heq
@@ -7257,6 +7257,542 @@ private theorem checkStructDomsAtCached_sound {md : Mode} {J : Judgements md} (h
                     subst hje
                     exact ⟨a, b, ha, hb, hJ.defeq env (off + i) a.fvarTypeD b (haE ▸ hbE ▸ hDef rfl)⟩
 
+/-! ### Direct zero-`exprMetaFO` Phase-A helper equivalence lemmas -/
+
+private theorem natBlt_eq_decide_local (a b : Nat) : Nat.blt a b = decide (a < b) := by
+  unfold Nat.blt
+  cases h : Nat.ble (a + 1) b with
+  | true => exact (decide_eq_true (Nat.le_of_ble_eq_true h)).symm
+  | false =>
+    exact (decide_eq_false (fun hlt => by
+      have : Nat.ble (a + 1) b = true := Nat.ble_eq_true_of_le hlt
+      rw [this] at h; exact nomatch h)).symm
+
+private theorem natBle_eq_decide_local (a b : Nat) : Nat.ble a b = decide (a ≤ b) := by
+  cases h : Nat.ble a b with
+  | true => exact (decide_eq_true (Nat.le_of_ble_eq_true h)).symm
+  | false =>
+    exact (decide_eq_false (fun hle => by
+      have : Nat.ble a b = true := Nat.ble_eq_true_of_le hle
+      rw [this] at h; exact nomatch h)).symm
+
+private theorem exprInst1Direct_eq {md : Mode} (v : Expr md) :
+    ∀ (e : Expr md) (d : Nat), exprInst1Direct v d e = e.instantiate1 v d
+  | .bvar i, d => by
+    unfold exprInst1Direct Expr.instantiate1
+    simp only [natBeq_eq_beq, natBlt_eq_decide_local]
+    by_cases h1 : i = d
+    · subst h1; simp
+    · by_cases h2 : d < i
+      · simp [h1, h2]
+      · simp [h1, h2, show ¬ i > d from h2]
+  | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .app f a, d => by
+    simp only [exprInst1Direct, Expr.instantiate1, exprInst1Direct_eq v f d, exprInst1Direct_eq v a d]
+  | .lam ty body bm, d => by
+    simp only [exprInst1Direct, Expr.instantiate1, exprInst1Direct_eq v ty d,
+      exprInst1Direct_eq v body (d + 1)]
+  | .forallE ty body bm, d => by
+    simp only [exprInst1Direct, Expr.instantiate1, exprInst1Direct_eq v ty d,
+      exprInst1Direct_eq v body (d + 1)]
+  | .letE ty val body lm, d => by
+    simp only [exprInst1Direct, Expr.instantiate1, exprInst1Direct_eq v ty d,
+      exprInst1Direct_eq v val d, exprInst1Direct_eq v body (d + 1)]
+  | .proj s i sub, d => by
+    simp only [exprInst1Direct, Expr.instantiate1, exprInst1Direct_eq v sub d]
+
+private theorem exprInstListClosedDirect_eq {md : Mode} {vs : List (Expr md)} {nVs : Nat}
+    (hsz : nVs = vs.length) (hcl : ∀ u ∈ vs, u.looseBVarsBounded 0 = true) :
+    ∀ (e : Expr md) (d : Nat), exprInstListClosedDirect vs nVs d e = e.instantiateList vs d
+  | .bvar i, d => by
+    unfold exprInstListClosedDirect Expr.instantiateList
+    rw [natBlt_eq_decide_local, listNthExpr?_eq_getElem?]
+    by_cases hlt : i < d
+    · simp [hlt]
+    · simp only [hlt, decide_false, Bool.false_eq_true, ↓reduceIte]
+      by_cases hin : i - d < vs.length
+      · simp only [List.getElem?_eq_getElem hin, dif_pos hin]
+        exact (Expr.instantiateList_eq_self
+          (Expr.looseBVarsBounded_mono (Nat.zero_le d) (hcl _ (List.getElem_mem hin)))).symm
+      · simp only [List.getElem?_eq_none (Nat.le_of_not_lt hin), dif_neg hin, hsz]
+  | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => by
+    unfold exprInstListClosedDirect Expr.instantiateList; rfl
+  | .app f a, d => by
+    simp only [exprInstListClosedDirect, Expr.instantiateList,
+      exprInstListClosedDirect_eq hsz hcl f d, exprInstListClosedDirect_eq hsz hcl a d]
+  | .lam ty body bm, d => by
+    simp only [exprInstListClosedDirect, Expr.instantiateList,
+      exprInstListClosedDirect_eq hsz hcl ty d, exprInstListClosedDirect_eq hsz hcl body (d + 1)]
+  | .forallE ty body bm, d => by
+    simp only [exprInstListClosedDirect, Expr.instantiateList,
+      exprInstListClosedDirect_eq hsz hcl ty d, exprInstListClosedDirect_eq hsz hcl body (d + 1)]
+  | .letE ty val body lm, d => by
+    simp only [exprInstListClosedDirect, Expr.instantiateList,
+      exprInstListClosedDirect_eq hsz hcl ty d, exprInstListClosedDirect_eq hsz hcl val d,
+      exprInstListClosedDirect_eq hsz hcl body (d + 1)]
+  | .proj s i sub, d => by
+    simp only [exprInstListClosedDirect, Expr.instantiateList,
+      exprInstListClosedDirect_eq hsz hcl sub d]
+
+private theorem exprLiftGoDirect_eq {md : Mode} (amount : Nat) :
+    ∀ (e : Expr md) (c : Nat), exprLiftGoDirect amount c e = e.liftLooseBVars amount c
+  | .bvar i, c => by
+    unfold exprLiftGoDirect Expr.liftLooseBVars
+    rw [natBle_eq_decide_local]
+    by_cases hle : c ≤ i <;> simp [hle]
+  | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .app f a, c => by
+    simp only [exprLiftGoDirect, Expr.liftLooseBVars, exprLiftGoDirect_eq amount f c,
+      exprLiftGoDirect_eq amount a c]
+  | .lam ty body bm, c => by
+    simp only [exprLiftGoDirect, Expr.liftLooseBVars, exprLiftGoDirect_eq amount ty c,
+      exprLiftGoDirect_eq amount body (c + 1)]
+  | .forallE ty body bm, c => by
+    simp only [exprLiftGoDirect, Expr.liftLooseBVars, exprLiftGoDirect_eq amount ty c,
+      exprLiftGoDirect_eq amount body (c + 1)]
+  | .letE ty val body lm, c => by
+    simp only [exprLiftGoDirect, Expr.liftLooseBVars, exprLiftGoDirect_eq amount ty c,
+      exprLiftGoDirect_eq amount val c, exprLiftGoDirect_eq amount body (c + 1)]
+  | .proj s i sub, c => by
+    simp only [exprLiftGoDirect, Expr.liftLooseBVars, exprLiftGoDirect_eq amount sub c]
+
+private theorem exprLiftLooseBVars_zero_local {md : Mode} :
+    ∀ (e : Expr md) (c : Nat), e.liftLooseBVars 0 c = e
+  | .bvar i, c => by unfold Expr.liftLooseBVars; split <;> simp
+  | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .app f a, c => by
+    simp only [Expr.liftLooseBVars, exprLiftLooseBVars_zero_local f c, exprLiftLooseBVars_zero_local a c]
+  | .lam ty b m, c => by
+    simp only [Expr.liftLooseBVars, exprLiftLooseBVars_zero_local ty c, exprLiftLooseBVars_zero_local b (c + 1)]
+  | .forallE ty b m, c => by
+    simp only [Expr.liftLooseBVars, exprLiftLooseBVars_zero_local ty c, exprLiftLooseBVars_zero_local b (c + 1)]
+  | .letE ty v b m, c => by
+    simp only [Expr.liftLooseBVars, exprLiftLooseBVars_zero_local ty c,
+      exprLiftLooseBVars_zero_local v c, exprLiftLooseBVars_zero_local b (c + 1)]
+  | .proj _ _ s, c => by
+    simp only [Expr.liftLooseBVars, exprLiftLooseBVars_zero_local s c]
+
+private theorem exprLiftDirect_eq {md : Mode} (amount c : Nat) (e : Expr md) :
+    exprLiftDirect amount c e = e.liftLooseBVars amount c := by
+  unfold exprLiftDirect
+  by_cases h0 : amount = 0
+  · subst h0; simp [exprLiftLooseBVars_zero_local]
+  · simp [natBeq_eq_beq, h0, exprLiftGoDirect_eq]
+
+private theorem mapLiftLooseBVarsDirect_eq {md : Mode} (amount cutoff : Nat) :
+    ∀ (es : List (Expr md)),
+      mapLiftLooseBVarsDirect amount cutoff es = es.map (Expr.liftLooseBVars amount cutoff)
+  | [] => rfl
+  | e :: rest => by
+    simp only [mapLiftLooseBVarsDirect, List.map_cons, exprLiftDirect_eq,
+      mapLiftLooseBVarsDirect_eq amount cutoff rest]
+
+private theorem exprInst1LiftDirect_eq {md : Mode} (v : Expr md) :
+    ∀ (e : Expr md) (d : Nat), exprInst1LiftDirect v d e = e.instantiate1Lift v d
+  | .bvar i, d => by
+    unfold exprInst1LiftDirect Expr.instantiate1Lift
+    simp only [natBeq_eq_beq, natBlt_eq_decide_local, exprLiftDirect_eq]
+    by_cases h1 : i = d
+    · subst h1; simp
+    · by_cases h2 : d < i
+      · simp [h1, h2]
+      · simp [h1, h2, show ¬ i > d from h2]
+  | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .app f a, d => by
+    simp only [exprInst1LiftDirect, Expr.instantiate1Lift, exprInst1LiftDirect_eq v f d,
+      exprInst1LiftDirect_eq v a d]
+  | .lam ty body bm, d => by
+    simp only [exprInst1LiftDirect, Expr.instantiate1Lift, exprInst1LiftDirect_eq v ty d,
+      exprInst1LiftDirect_eq v body (d + 1)]
+  | .forallE ty body bm, d => by
+    simp only [exprInst1LiftDirect, Expr.instantiate1Lift, exprInst1LiftDirect_eq v ty d,
+      exprInst1LiftDirect_eq v body (d + 1)]
+  | .letE ty val body lm, d => by
+    simp only [exprInst1LiftDirect, Expr.instantiate1Lift, exprInst1LiftDirect_eq v ty d,
+      exprInst1LiftDirect_eq v val d, exprInst1LiftDirect_eq v body (d + 1)]
+  | .proj s i sub, d => by
+    simp only [exprInst1LiftDirect, Expr.instantiate1Lift, exprInst1LiftDirect_eq v sub d]
+
+private theorem exprAbstract1Direct_eq {md : Mode} (d : Nat) :
+    ∀ (e : Expr md) (k : Nat), exprAbstract1Direct d k e = e.abstract1 d k
+  | .bvar _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .fvar idx _, k => by
+    unfold exprAbstract1Direct Expr.abstract1
+    simp only [natBeq_eq_beq]; by_cases h : idx = d <;> simp [h]
+  | .app f a, k => by
+    simp only [exprAbstract1Direct, Expr.abstract1, exprAbstract1Direct_eq d f k,
+      exprAbstract1Direct_eq d a k]
+  | .lam ty body bm, k => by
+    simp only [exprAbstract1Direct, Expr.abstract1, exprAbstract1Direct_eq d ty k,
+      exprAbstract1Direct_eq d body (k + 1)]
+  | .forallE ty body bm, k => by
+    simp only [exprAbstract1Direct, Expr.abstract1, exprAbstract1Direct_eq d ty k,
+      exprAbstract1Direct_eq d body (k + 1)]
+  | .letE ty val body lm, k => by
+    simp only [exprAbstract1Direct, Expr.abstract1, exprAbstract1Direct_eq d ty k,
+      exprAbstract1Direct_eq d val k, exprAbstract1Direct_eq d body (k + 1)]
+  | .proj s i sub, k => by
+    simp only [exprAbstract1Direct, Expr.abstract1, exprAbstract1Direct_eq d sub k]
+
+private theorem exprHasLooseBVarDirect_eq {md : Mode} :
+    ∀ (e : Expr md) (i : Nat), exprHasLooseBVarDirect i e = e.hasLooseBVar i
+  | .bvar j, i => by
+    unfold exprHasLooseBVarDirect Expr.hasLooseBVar
+    rw [natBeq_eq_beq]
+    by_cases h : j = i
+    · subst h; rfl
+    · rw [beq_eq_false_iff_ne.mpr h, beq_eq_false_iff_ne.mpr (Ne.symm h)]
+  | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .app f a, i => by
+    simp only [exprHasLooseBVarDirect, Expr.hasLooseBVar, exprHasLooseBVarDirect_eq f i,
+      exprHasLooseBVarDirect_eq a i]
+  | .lam ty b _, i => by
+    simp only [exprHasLooseBVarDirect, Expr.hasLooseBVar, exprHasLooseBVarDirect_eq ty i,
+      exprHasLooseBVarDirect_eq b (i + 1)]
+  | .forallE ty b _, i => by
+    simp only [exprHasLooseBVarDirect, Expr.hasLooseBVar, exprHasLooseBVarDirect_eq ty i,
+      exprHasLooseBVarDirect_eq b (i + 1)]
+  | .letE ty v b _, i => by
+    simp only [exprHasLooseBVarDirect, Expr.hasLooseBVar, exprHasLooseBVarDirect_eq ty i,
+      exprHasLooseBVarDirect_eq v i, exprHasLooseBVarDirect_eq b (i + 1)]
+  | .proj _ _ sub, i => by
+    simp only [exprHasLooseBVarDirect, Expr.hasLooseBVar, exprHasLooseBVarDirect_eq sub i]
+
+private theorem openPisAtFvarsAccDirect_eq {md : Mode} :
+    ∀ (n : Nat) (e : Expr md) (i : Nat) (fvsRev : List (Expr md)) (nVs : Nat),
+      nVs = fvsRev.length →
+      (∀ u ∈ fvsRev, ∃ idx ty, u = .fvar idx ty) →
+      openPisAtFvarsAccDirect n e i fvsRev nVs = openPisAtFvars n (e.instantiateList fvsRev 0) i
+  | 0, e, i, fvsRev, nVs, hsz, hfvs => by
+    have hcl : ∀ u ∈ fvsRev, u.looseBVarsBounded 0 = true := fun u hu => by
+      obtain ⟨_, _, rfl⟩ := hfvs u hu; rfl
+    unfold openPisAtFvarsAccDirect openPisAtFvars
+    by_cases h0 : nVs = 0
+    · have hnil : fvsRev = [] := List.eq_nil_of_length_eq_zero (by omega)
+      subst h0; subst hnil
+      simp [Expr.instantiateList_nil]
+    · simp only [natBeq_eq_beq, h0, beq_iff_eq, ↓reduceIte, exprInstListClosedDirect_eq hsz hcl]
+  | n + 1, e, i, fvsRev, nVs, hsz, hfvs => by
+    have hcl : ∀ u ∈ fvsRev, u.looseBVarsBounded 0 = true := fun u hu => by
+      obtain ⟨_, _, rfl⟩ := hfvs u hu; rfl
+    cases e with
+    | forallE dom body bm =>
+      unfold openPisAtFvarsAccDirect
+      dsimp only
+      have hdom : (if Nat.beq nVs 0 then dom else exprInstListClosedDirect fvsRev nVs 0 dom) =
+          dom.instantiateList fvsRev 0 := by
+        by_cases h0 : nVs = 0
+        · have hnil : fvsRev = [] := List.eq_nil_of_length_eq_zero (by omega)
+          subst h0; subst hnil; simp [Expr.instantiateList_nil]
+        · simp only [natBeq_eq_beq, h0, beq_iff_eq, ↓reduceIte, exprInstListClosedDirect_eq hsz hcl]
+      rw [hdom]
+      let dom' := dom.instantiateList fvsRev 0
+      let fv := Expr.fvar i dom'
+      have hsz' : nVs + 1 = (fv :: fvsRev).length := by simp [hsz]
+      have hfvs' : ∀ u ∈ fv :: fvsRev, ∃ idx ty, u = .fvar idx ty := by
+        intro u hu
+        rcases List.mem_cons.mp hu with rfl | hmem
+        · exact ⟨i, dom', rfl⟩
+        · exact hfvs u hmem
+      have ih := openPisAtFvarsAccDirect_eq n body (i + 1) (fv :: fvsRev) (nVs + 1) hsz' hfvs'
+      rw [Expr.instantiateList_cons] at ih
+      rw [ih]
+      simp only [Expr.instantiateList, openPisAtFvars, dom', fv]
+      cases openPisAtFvars n ((body.instantiateList fvsRev 1).instantiate1 (Expr.fvar i (dom.instantiateList fvsRev 0)) 0) (i + 1) <;> rfl
+    | bvar j =>
+      unfold openPisAtFvarsAccDirect Expr.instantiateList
+      simp only [Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero]
+      by_cases hin : j < fvsRev.length
+      · rw [dif_pos hin]
+        obtain ⟨idx, ty, hfv⟩ := hfvs fvsRev[j] (List.getElem_mem hin)
+        rw [hfv, Expr.instantiateList_eq_self rfl]; rfl
+      · rw [dif_neg hin]; rfl
+    | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      unfold openPisAtFvarsAccDirect Expr.instantiateList openPisAtFvars; rfl
+
+private theorem openPisAtFvarsDirect_eq {md : Mode} (n : Nat) (e : Expr md) (i : Nat) :
+    openPisAtFvarsDirect n e i = openPisAtFvars n e i := by
+  unfold openPisAtFvarsDirect
+  rw [openPisAtFvarsAccDirect_eq n e i [] 0 rfl (fun _ h => nomatch h), Expr.instantiateList_nil]
+
+private theorem instPisAtDirect_eq {md : Mode} :
+    ∀ (as : List (Expr md)) (e : Expr md), instPisAtDirect as e = e.instPisAt as
+  | [], e => rfl
+  | a :: as, e => by
+    cases e with
+    | forallE dom body bm =>
+      unfold instPisAtDirect Expr.instPisAt; dsimp only
+      rw [exprInst1Direct_eq, instPisAtDirect_eq as (body.instantiate1 a 0)]
+      cases (body.instantiate1 a 0).instPisAt as <;> rfl
+    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      rfl
+
+private theorem instLamsAtDirect_eq {md : Mode} :
+    ∀ (as : List (Expr md)) (e : Expr md), instLamsAtDirect as e = e.instLamsAt as
+  | [], e => rfl
+  | a :: as, e => by
+    cases e with
+    | lam dom body bm =>
+      unfold instLamsAtDirect Expr.instLamsAt; dsimp only
+      rw [exprInst1Direct_eq, instLamsAtDirect_eq as (body.instantiate1 a 0)]
+      cases (body.instantiate1 a 0).instLamsAt as <;> rfl
+    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      rfl
+
+private theorem instPisAtLiftDirect_eq_fo {md : Mode} :
+    ∀ (as : List (Expr md)) (e : Expr md), instPisAtLiftDirect as e = instPisAtLiftFO as e
+  | [], _ => rfl
+  | a :: as, e => by
+    cases e with
+    | forallE dom body bm =>
+      unfold instPisAtLiftDirect instPisAtLiftFO; dsimp only
+      rw [exprInst1LiftDirect_eq, instantiate1LiftFO_eq, instPisAtLiftDirect_eq_fo as]
+    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      rfl
+
+private theorem structProjBodiesGoDirect_eq_fo {md : Mode} (T : Key md) :
+    ∀ (k i : Nat) (e : Expr md), structProjBodiesGoDirect T k i e = structProjBodiesGoFO T k i e
+  | 0, _, _ => rfl
+  | k + 1, i, e => by
+    cases e with
+    | forallE fdom body bm =>
+      unfold structProjBodiesGoDirect structProjBodiesGoFO; dsimp only
+      rw [exprInst1LiftDirect_eq, instantiate1LiftFO_eq, structProjBodiesGoDirect_eq_fo T k (i + 1)]
+      rfl
+    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      rfl
+
+private theorem structProjBodiesDirect_eq {md : Mode} (T : Key md) (nP nF : Nat) (cty : Expr md) :
+    structProjBodiesDirect T nP nF cty = structProjBodies T nP nF cty := by
+  have h : structProjBodiesDirect T nP nF cty = structProjBodiesFO T nP nF cty := by
+    unfold structProjBodiesDirect structProjBodiesFO
+    rw [instPisAtLiftDirect_eq_fo]
+    cases instPisAtLiftFO (mkBVarDescAcc (nP + 1) nP []) cty with
+    | none => rfl
+    | some r => dsimp only; rw [structProjBodiesGoDirect_eq_fo]; rfl
+  exact h.trans (structProjBodiesFO_eq T nP nF cty)
+
+private theorem hasLooseBVarFO_eq_spec {md : Mode} :
+    ∀ (e : Expr md) (i : Nat), hasLooseBVarFO i e = e.hasLooseBVar i
+  | e, i => by
+    have hb : ∀ (e : Expr md) (i : Nat), hasLooseBVarFO i e = e.hasLooseBVarB i := by
+      intro e
+      induction e with
+      | bvar j =>
+        intro i; unfold hasLooseBVarFO Expr.hasLooseBVarB
+        rw [bvarBoundFO_eq, Expr.bvarB_eq]
+        by_cases hle : (Expr.bvar (md := md) j).bvarBound ≤ i
+        · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
+        · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]; dsimp only; exact natBeq_eq_beq i j
+      | fvar _ _ | sort _ | const _ _ | lit _ =>
+        intro i; unfold hasLooseBVarFO Expr.hasLooseBVarB
+        rw [bvarBoundFO_eq, Expr.bvarB_eq]
+        have h0 : (0 : Nat) ≤ i := Nat.zero_le i
+        simp [Nat.ble_eq_true_of_le h0, Expr.bvarBound]
+      | app f a ihf iha =>
+        intro i; unfold hasLooseBVarFO Expr.hasLooseBVarB
+        rw [bvarBoundFO_eq, Expr.bvarB_eq]
+        by_cases hle : (Expr.app f a).bvarBound ≤ i
+        · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
+        · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]; dsimp only; rw [ihf i, iha i]
+      | lam ty b m iht ihb =>
+        intro i; unfold hasLooseBVarFO Expr.hasLooseBVarB
+        rw [bvarBoundFO_eq, Expr.bvarB_eq]
+        by_cases hle : (Expr.lam ty b m).bvarBound ≤ i
+        · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
+        · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]; dsimp only; rw [iht i, ihb (i + 1)]
+      | forallE ty b m iht ihb =>
+        intro i; unfold hasLooseBVarFO Expr.hasLooseBVarB
+        rw [bvarBoundFO_eq, Expr.bvarB_eq]
+        by_cases hle : (Expr.forallE ty b m).bvarBound ≤ i
+        · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
+        · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]; dsimp only; rw [iht i, ihb (i + 1)]
+      | letE ty v b m iht ihv ihb =>
+        intro i; unfold hasLooseBVarFO Expr.hasLooseBVarB
+        rw [bvarBoundFO_eq, Expr.bvarB_eq]
+        by_cases hle : (Expr.letE ty v b m).bvarBound ≤ i
+        · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
+        · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]; dsimp only; rw [iht i, ihv i, ihb (i + 1)]
+      | proj s k sub ihs =>
+        intro i; unfold hasLooseBVarFO Expr.hasLooseBVarB
+        rw [bvarBoundFO_eq, Expr.bvarB_eq]
+        by_cases hle : (Expr.proj s k sub).bvarBound ≤ i
+        · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
+        · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]; dsimp only; rw [ihs i]
+    exact (hb e i).trans (Expr.hasLooseBVarB_eq i e)
+
+private theorem structUsedLaterDirect_eq_fo {md : Mode} (cty : Expr md) (nP j : Nat) :
+    structUsedLaterDirect cty nP j = structUsedLaterFO cty nP j := by
+  unfold structUsedLaterDirect structUsedLaterFO
+  cases stripPisFO (nP + j + 1) cty with
+  | none => rfl
+  | some p => dsimp only; rw [exprHasLooseBVarDirect_eq, hasLooseBVarFO_eq_spec]
+
+private theorem structProjGuardFoldDirect_eq_fo {md : Mode} (cty : Expr md) (nP : Nat)
+    (sorts : List Level) (base : Level) :
+    ∀ j, structProjGuardFoldDirect cty nP sorts base j = structProjGuardFold cty nP sorts base j
+  | 0 => rfl
+  | j + 1 => by
+    unfold structProjGuardFoldDirect structProjGuardFold
+    rw [structProjGuardFoldDirect_eq_fo cty nP sorts base j, structUsedLaterDirect_eq_fo]
+
+private theorem structProjGuardsAccDirect_eq_fo {md : Mode} (cty : Expr md) (nP : Nat)
+    (sorts : List Level) :
+    ∀ i acc, structProjGuardsAccDirect cty nP sorts i acc = structProjGuardsAcc cty nP sorts i acc
+  | 0, _ => rfl
+  | i + 1, acc => by
+    unfold structProjGuardsAccDirect structProjGuardsAcc
+    rw [structProjGuardFoldDirect_eq_fo, structProjGuardsAccDirect_eq_fo cty nP sorts i]
+
+private theorem structProjGuardsDirect_eq {md : Mode} (cty : Expr md) (nP nF : Nat)
+    (sorts : List Level) :
+    structProjGuardsDirect cty nP nF sorts = structProjGuards cty nP nF sorts :=
+  (structProjGuardsAccDirect_eq_fo cty nP sorts nF []).trans (structProjGuardsFO_eq cty nP nF sorts)
+
+private theorem recCtorKindsAccDirect_eq_fo {md : Mode} (T : Key md) (lps : List LevelParam)
+    (nP nIdx : Nat) (cty : Expr md) (cbs : List (Expr md × BinderMeta)) :
+    ∀ i acc, recCtorKindsAccDirect T lps nP nIdx cty cbs i acc = recCtorKindsAcc T lps nP nIdx cty cbs i acc
+  | 0, _ => rfl
+  | i + 1, acc => by
+    unfold recCtorKindsAccDirect recCtorKindsAcc
+    simp only [structUsedLaterDirect_eq_fo]
+    exact recCtorKindsAccDirect_eq_fo T lps nP nIdx cty cbs i _
+
+private theorem mapRecCtorKindsDirect_eq_fo {md : Mode} (T : Key md) (lps : List LevelParam)
+    (nP nIdx : Nat) :
+    ∀ cs, mapRecCtorKindsDirect T lps nP nIdx cs = mapRecCtorKinds T lps nP nIdx cs
+  | [] => rfl
+  | c :: rest => by
+    unfold mapRecCtorKindsDirect mapRecCtorKinds recCtorKindsDirect recCtorKindsFO
+    cases stripPisFO (nP + c.2) c.1.type with
+    | none => rfl
+    | some p =>
+      dsimp only
+      rw [recCtorKindsAccDirect_eq_fo, mapRecCtorKindsDirect_eq_fo T lps nP nIdx rest]
+      rfl
+
+private theorem classifyFixKindsDirect_eq {md : Mode} (T : Key md) (lps : List LevelParam)
+    (nP nIdx : Nat) (ctorsA : List (ConstantVal md × Nat)) :
+    classifyFixKindsDirect T lps nP nIdx ctorsA =
+      (classifyFixKinds T lps nP nIdx ctorsA : SilentM md (List (List RecFieldKind))) := by
+  have h : classifyFixKindsDirect T lps nP nIdx ctorsA = classifyFixKindsFast T lps nP nIdx ctorsA := by
+    unfold classifyFixKindsDirect classifyFixKindsFast
+    rw [mapRecCtorKindsDirect_eq_fo]
+    rfl
+  exact h.trans (classifyFixKindsFast_eq T lps nP nIdx ctorsA)
+
+private theorem structMinorTyRDirect_eq_fo {md : Mode} (C : Key md) (lps : List LevelParam)
+    (nP nF o : Nat) (pw : PropWhen) (cty : Expr md) (recIdx : List Nat) :
+    structMinorTyRDirect C lps nP nF o pw cty recIdx = structMinorTyRFast C lps nP nF o pw cty recIdx := by
+  unfold structMinorTyRDirect structMinorTyRFast
+  simp only [exprLiftDirect_eq, liftLooseBVarsFO_eq, mapLiftLooseBVarsDirect_eq, mapLiftLooseBVars_eq]
+  rfl
+
+private theorem structMinorsPisRDirect_eq_fo {md : Mode} (lps : List LevelParam) (nP : Nat)
+    (pw : PropWhen) :
+    ∀ (cs : List (Key md × Nat × Expr md × List Nat)) (o : Nat) (body : Expr md),
+      structMinorsPisRDirect lps nP pw cs o body = structMinorsPisRFast lps nP pw cs o body
+  | [], _, _ => rfl
+  | (C, nF, cty, recIdx) :: cs, o, body => by
+    unfold structMinorsPisRDirect structMinorsPisRFast
+    rw [structMinorTyRDirect_eq_fo]
+    cases structMinorTyRFast C lps nP nF o pw cty recIdx with
+    | none => rfl
+    | some mty => dsimp only; rw [structMinorsPisRDirect_eq_fo lps nP pw cs (o + 1) body]; rfl
+
+private theorem structMinorsLamsRDirect_eq_fo {md : Mode} (lps : List LevelParam) (nP : Nat)
+    (pw : PropWhen) :
+    ∀ (cs : List (Key md × Nat × Expr md × List Nat)) (o : Nat) (body : Expr md),
+      structMinorsLamsRDirect lps nP pw cs o body = structMinorsLamsRFast lps nP pw cs o body
+  | [], _, _ => rfl
+  | (C, nF, cty, recIdx) :: cs, o, body => by
+    unfold structMinorsLamsRDirect structMinorsLamsRFast
+    rw [structMinorTyRDirect_eq_fo]
+    cases structMinorTyRFast C lps nP nF o pw cty recIdx with
+    | none => rfl
+    | some mty => dsimp only; rw [structMinorsLamsRDirect_eq_fo lps nP pw cs (o + 1) body]; rfl
+
+private theorem structRecTyRDirect_eq {md : Mode} (T : Key md) (lps : List LevelParam)
+    (elim : LevelParam) (large : Bool) (nP nIdx : Nat) (tty : Expr md)
+    (ctors : List (Key md × Nat × Expr md × List Nat)) :
+    structRecTyRDirect T lps elim large nP nIdx tty ctors =
+      structRecTyR T lps elim large nP nIdx tty ctors := by
+  have h : structRecTyRDirect T lps elim large nP nIdx tty ctors =
+      structRecTyRFast T lps elim large nP nIdx tty ctors := by
+    unfold structRecTyRDirect structRecTyRFast
+    simp only [exprLiftDirect_eq, liftLooseBVarsFO_eq, structMinorsPisRDirect_eq_fo]
+    rfl
+  exact h.trans (structRecTyRFast_eq T lps elim large nP nIdx tty ctors)
+
+private theorem structRecRhsRDirect_eq {md : Mode} (T : Key md) (lps : List LevelParam)
+    (elim : LevelParam) (large : Bool) (nP nIdx : Nat) (tty : Expr md)
+    (ctors : List (Key md × Nat × Expr md × List Nat))
+    (recC : Key md) (rlvls : List Level) (j : Nat) :
+    structRecRhsRDirect T lps elim large nP nIdx tty ctors recC rlvls j =
+      structRecRhsR T lps elim large nP nIdx tty ctors recC rlvls j := by
+  have h : structRecRhsRDirect T lps elim large nP nIdx tty ctors recC rlvls j =
+      structRecRhsRFast T lps elim large nP nIdx tty ctors recC rlvls j := by
+    unfold structRecRhsRDirect structRecRhsRFast
+    simp only [exprLiftDirect_eq, liftLooseBVarsFO_eq, structMinorsLamsRDirect_eq_fo]
+    rfl
+  exact h.trans (structRecRhsRFast_eq T lps elim large nP nIdx tty ctors recC rlvls j)
+
+private theorem nativeRulePrefixOkDirect_eq_fo {md : Mode} (recTy : Expr md) (nP n j nF : Nat)
+    (rhs : Expr md) :
+    nativeRulePrefixOkDirect recTy nP n j nF rhs = nativeRulePrefixOkFast recTy nP n j nF rhs := by
+  unfold nativeRulePrefixOkDirect nativeRulePrefixOkFast
+  simp only [exprLiftDirect_eq, liftLooseBVarsFO_eq]
+  rfl
+
+private theorem nativeRulesOkAtDirect_eq_fo {md : Mode} (recC : Key md) (rlvls : List Level)
+    (pw : PropWhen) (nP n : Nat) (cs : List (ConstantVal md × Nat))
+    (kinds : List (List RecFieldKind)) (rhss : List (Expr md)) (recTy : Expr md) :
+    ∀ j, nativeRulesOkAtDirect recC rlvls pw nP n cs kinds rhss recTy j =
+      nativeRulesOkAtFast recC rlvls pw nP n cs kinds rhss recTy j
+  | 0 => rfl
+  | j + 1 => by
+    unfold nativeRulesOkAtDirect nativeRulesOkAtFast
+    rw [nativeRulesOkAtDirect_eq_fo recC rlvls pw nP n cs kinds rhss recTy j]
+    simp only [nativeRulePrefixOkDirect_eq_fo]
+    rfl
+
+private theorem nativeRulesOkDirect_eq {md : Mode} (recC : Key md) (rlvls : List Level)
+    (pw : PropWhen) (nP n : Nat) (cs : List (ConstantVal md × Nat))
+    (kinds : List (List RecFieldKind)) (rhss : List (Expr md)) (recTy : Expr md) :
+    nativeRulesOkDirect recC rlvls pw nP n cs kinds rhss recTy =
+      nativeRulesOk recC rlvls pw nP n cs kinds rhss recTy := by
+  have h : nativeRulesOkDirect recC rlvls pw nP n cs kinds rhss recTy =
+      nativeRulesOkFast recC rlvls pw nP n cs kinds rhss recTy := by
+    unfold nativeRulesOkDirect nativeRulesOkFast
+    rw [nativeRulesOkAtDirect_eq_fo]
+  exact h.trans (nativeRulesOkFast_eq recC rlvls pw nP n cs kinds rhss recTy)
+
+private theorem instSpineDirect_eq {md : Mode} :
+    ∀ (vs : List (Expr md)) (t : Nat) (e : Expr md),
+      instSpineDirect vs t e = Expr.instSpine vs t e
+  | [], _, _ => rfl
+  | a :: as, t, e => by
+    unfold instSpineDirect Expr.instSpine
+    rw [exprInst1Direct_eq, instSpineDirect_eq as (t - 1)]
+
+private theorem mapInstSpineBlockDirect_eq {md : Mode} (blockNames : List (Key md))
+    (vals : List (Expr md)) (top : Nat) :
+    ∀ ps, mapInstSpineBlockDirect blockNames vals top ps =
+      ps.map (fun p => Expr.instSpine vals top (p.renameConsts (fun n => if blockNames.contains n then auxKey n .model else n)))
+  | [] => rfl
+  | p :: rest => by
+    unfold mapInstSpineBlockDirect
+    rw [instSpineDirect_eq, renameConstsBlock_eq, mapInstSpineBlockDirect_eq blockNames vals top rest]
+    rfl
+
+private theorem mapInstSpinePlainDirect_eq {md : Mode} (vals : List (Expr md)) (top : Nat) :
+    ∀ ps, mapInstSpinePlainDirect vals top ps = ps.map (fun p => Expr.instSpine vals top p)
+  | [] => rfl
+  | p :: rest => by
+    unfold mapInstSpinePlainDirect
+    rw [instSpineDirect_eq, mapInstSpinePlainDirect_eq vals top rest]
+    rfl
+
 private theorem normPosDomCached_ok {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalHEnvAgree env ctx) (hag : HEnvAgree ctx limit env)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
@@ -7299,7 +7835,7 @@ private theorem normPosDomCached_ok {md : Mode} {ctx : FinalHEnv md} {limit : Na
               · rw [ite_eq_left hmd] at h; exact nomatch h
               · rw [ite_eq_right hmd] at h
                 cases hrec : normPosDomCached fuel ctx limit T (d + 1) n
-                    (instantiate1FO body (.fvar d dom) 0) c2 lc1 uc1 with
+                    (exprInst1Direct (.fvar d dom) 0 body) c2 lc1 uc1 with
                 | error _ => simp only [hrec] at h; exact nomatch h
                 | ok r1 =>
                   simp only [hrec] at h
@@ -7332,7 +7868,7 @@ private theorem normFieldDomsCached_ok {md : Mode} {ctx : FinalHEnv md} {limit :
         simp only [hd] at h
         obtain ⟨hc1, hlc1, huc1⟩ := normPosDomCached_ok hfa hag hwf hrc hnop i 1024 hc hlc huc hd
         cases hr : normFieldDomsCached fuel ctx limit T (i + 1) n
-            (instantiate1FO body (.fvar i dom) 0) rd.cache rd.lc rd.uc with
+            (exprInst1Direct (.fvar i dom) 0 body) rd.cache rd.lc rd.uc with
         | error _ => simp only [hr] at h; exact nomatch h
         | ok rr =>
           simp only [hr] at h; obtain rfl := SilentM.ok.inj h
@@ -7359,7 +7895,7 @@ private theorem normCtorValCached_sound {md : Mode} {J : Judgements md} (hJ : Ru
   | none => simp only [hst] at h; exact nomatch h
   | some p =>
     simp only [hst] at h
-    cases hop : openPisAtFvarsFO nP cvCa.type 0 with
+    cases hop : openPisAtFvarsDirect nP cvCa.type 0 with
     | none => simp only [hop] at h; exact nomatch h
     | some q =>
       simp only [hop] at h
@@ -7644,7 +8180,7 @@ private theorem checkSumCtorCached_sound {md : Mode} {J : Judgements md} (hJ : R
         simp only [structCtorResidOk, Bool.and_eq_true, beq_iff_eq] at hres
         obtain ⟨⟨hfn, hlen⟩, htake⟩ := hres
         obtain ⟨es, hes, hesLen⟩ := residual_shape hfn htake hlen
-        rw [openPisAtFvarsFO_eq] at h
+        rw [openPisAtFvarsDirect_eq] at h
         cases hcq : openPisAtFvars nP r1.cv.type 0 with
         | none => simp only [hcq] at h; exact nomatch h
         | some cq =>
@@ -7655,7 +8191,7 @@ private theorem checkSumCtorCached_sound {md : Mode} {J : Judgements md} (hJ : R
             simp only [hdom] at h
             obtain ⟨hdomJ, hc2, hlc2⟩ := checkStructDomsAtCached_sound hJ hfa hag hwf hrc hnop nP hc1 hlc1 hdom
             rw [mapFvarTypeD_eq] at hdomJ
-            rw [openPisAtFvarsFO_eq] at h
+            rw [openPisAtFvarsDirect_eq] at h
             cases hxq : openPisAtFvars nF cq.2 nP with
             | none => simp only [hxq] at h; exact nomatch h
             | some xq =>
@@ -7830,7 +8366,7 @@ private theorem nativeOpenedFieldsOkH_sound {md : Mode} {ctx : FinalHEnv md} {li
           · rw [ite_eq_right hcond]; exact ⟨(fun h => nomatch h), hc1, hlc1⟩
         | reflexive =>
           dsimp only
-          cases hop : openPisAtFvarsFO (x.fvarTypeD.piBinders).1.length x.fvarTypeD (nP + i) with
+          cases hop : openPisAtFvarsDirect (x.fvarTypeD.piBinders).1.length x.fvarTypeD (nP + i) with
           | none => dsimp only; exact ⟨(fun h => nomatch h), hc1, hlc1⟩
           | some p =>
             dsimp only
@@ -7851,7 +8387,7 @@ private theorem nativeOpenedFieldsOkH_sound {md : Mode} {ctx : FinalHEnv md} {li
                 obtain ⟨ha2, hc3, hlc3⟩ := hAllExprsResolveShallowC_sound hag (p.2.getAppArgsFast.drop nP) c2 lc2 hc2 hlc2
                 refine ⟨fun h => ?_, hc3, hlc3⟩
                 rw [List.range_succ, List.all_append, List.all_cons, List.all_nil, Bool.and_true, hprev rfl, Bool.true_and]
-                rw [openPisAtFvarsFO_eq] at hop
+                rw [openPisAtFvarsDirect_eq] at hop
                 simp only [hx, hk, hop]
                 simp only [Expr.getAppArgsFast_eq, exprEqFO_eq, levelParamsToLevels_eq,
                   exprListEqFO_eq, natBeq_eq_beq, anyFvarTypeDMentionsFvar_eq, mentionsFvarFO_eq,
@@ -7870,11 +8406,11 @@ private theorem nativeOpenedOkH_sound {md : Mode} {ctx : FinalHEnv md} {limit : 
     (r.ok = true → nativeOpenedOk env T lps nP nIdx cty nF ks = true) ∧
     r.cache.Ok envC ∧ r.lc.Sound := by
   unfold nativeOpenedOkH
-  cases hp : openPisAtFvarsFO nP cty 0 with
+  cases hp : openPisAtFvarsDirect nP cty 0 with
   | none => dsimp only; exact ⟨(fun h => nomatch h), hc, hlc⟩
   | some p =>
     dsimp only
-    cases hq : openPisAtFvarsFO nF p.2 nP with
+    cases hq : openPisAtFvarsDirect nF p.2 nP with
     | none => dsimp only; exact ⟨(fun h => nomatch h), hc, hlc⟩
     | some q =>
       dsimp only
@@ -7889,7 +8425,7 @@ private theorem nativeOpenedOkH_sound {md : Mode} {ctx : FinalHEnv md} {limit : 
           (nP := nP) (nIdx := nIdx) (fvsP := p.1) (xFvs := q.1) (xrest := q.2) (ks := ks) nF c1 lc1 hc1 hlc1
         refine ⟨fun h => ?_, hc2, hlc2⟩
         unfold nativeOpenedOk
-        rw [openPisAtFvarsFO_eq] at hp hq
+        rw [openPisAtFvarsDirect_eq] at hp hq
         rw [Expr.getAppArgsFast_eq] at hsh
         simp only [hp, hq, hsh rfl, Bool.true_and]
         exact hf h
@@ -8083,7 +8619,7 @@ private theorem checkNativeRulesCached_sound {md : Mode} {ctx₂ : FinalHEnv md}
     exact ⟨rfl, hc, hlc⟩
   | k + 1, j, c, lc, r, hc, hlc, h => by
     unfold checkNativeRulesCached at h
-    rw [structRecRhsRFast_eq, levelParamsToLevels_eq] at h
+    rw [structRecRhsRDirect_eq, levelParamsToLevels_eq] at h
     cases hrhs : structRecRhsR T lps elim large nP nIdx tty ctors recC (rlps.map .param) j with
     | none => simp only [hrhs] at h; exact nomatch h
     | some rhs =>
@@ -8149,7 +8685,7 @@ private theorem checkNativeRecCached_sound {md : Mode} {J : Judgements md} (hJ :
     have hnoneR : (env₂.find? p.cvR.name).isNone = true := hcvJ0.1
     have hpshR : p.cvR.name.isProjFnShape = false := hcvJ0.2.2.1
     have hty0Res : r0.typeH.toExpr.constsResolve env₂ = true := hty0E ▸ hcvJ0.2.2.2.2.2.2.2.2.1
-    rw [nativeCtors4FO_eq, structRecTyRFast_eq] at h
+    rw [nativeCtors4FO_eq, structRecTyRDirect_eq] at h
     cases hrt : structRecTyR p.cvT.name p.cvT.levelParams p.elim p.large p.nP p.nIdx cvTa.type
         (nativeCtors4 ctorsA p.kinds) with
     | none => simp only [hrt] at h; exact nomatch h
@@ -8338,7 +8874,7 @@ private theorem checkStructProjTableCached_sound {md : Mode}
     st'.cache.Ok st'.env ∧ st'.lc.Sound ∧ st'.uc.Sound ∧
     checkStructProjTable (m := CheckM md) T C lps nP nF resSort guards off cvCa env₃ = .ok st'.env := by
   unfold checkStructProjTableCached at h
-  rw [structProjBodiesFO_eq] at h
+  rw [structProjBodiesDirect_eq] at h
   cases hbd : structProjBodies T nP nF cvCa.type with
   | none => simp only [hbd] at h; exact nomatch h
   | some bodies =>
@@ -8493,7 +9029,7 @@ private theorem checkNativeTableCached_sound {md : Mode}
           by_cases hidx : Nat.beq p.nIdx 0 = true
           · rw [ite_eq_left hidx] at h
             have hidx0 : p.nIdx = 0 := Nat.eq_of_beq_eq_true hidx
-            rw [structProjGuardsFO_eq] at h
+            rw [structProjGuardsDirect_eq] at h
             simp only [hidx0, beq_self_eq_true, ↓reduceIte]
             exact checkStructProjTableCached_sound hinv₃ hbd₃ hlen₃ hlim₃ hag₃ htr₃ hcaps₃ hrc₃
               hext₂₃ hnoRec₂ (hetaNF rfl hidx0) hc hlc huc h
@@ -8560,7 +9096,7 @@ private theorem checkNativeTailCached_sound {md : Mode} {J : Judgements md} (hJ 
     cases hz : p.resSort.isNeverZero with
     | true => exact Or.inl fun φ => Level.isNeverZero_sound φ _ hz
     | false => exact Or.inr (Nat.lt_of_not_ge fun hge => hg (by rw [hl, hz, decide_eq_true hge]; rfl))
-  rw [openPisAtFvarsFO_eq] at h
+  rw [openPisAtFvarsDirect_eq] at h
   cases htq : openPisAtFvars (p.nP + p.nIdx) cvTa.type 0 with
   | none => simp only [htq] at h; exact nomatch h
   | some tq =>
@@ -8583,7 +9119,7 @@ private theorem checkNativeTailCached_sound {md : Mode} {J : Judgements md} (hJ 
       | true =>
         have hNFOk : nativeFieldsOk env p.cvT.name p.cvT.levelParams p.nP p.nIdx
             (mapCtorCheckedToVal ctorsH) p.kinds = true := hNFImp rfl
-        rw [nativeRulesOkFast_eq, levelParamsToLevels_eq] at h
+        rw [nativeRulesOkDirect_eq, levelParamsToLevels_eq] at h
         by_cases hrok : nativeRulesOk p.cvR.name (p.cvR.levelParams.map .param) .never p.nP
             p.ctors.length (mapCtorCheckedToVal ctorsH) p.kinds p.rhss p.cvR.type = true
         case neg => simp [hrok] at h
@@ -8861,7 +9397,7 @@ theorem checkNativeCached_sound {md : Mode} {J : Judgements md} (hJ : RulesPack 
       fun hn => NatOpGuardInv.cons_nonDefn (hnop (hno₁ ▸ hn)) hext01 (fun _ _ _ h0 => nomatch h0)
     have hfa₁ : FinalHEnvAgree ⟨indCi0 :: env.consts⟩ ctx₁ :=
       FinalHEnvAgree.of_caps hag₁ (HNoLateAux.of_bound hbd₁) hcaps₁
-    rw [openPisAtFvarsFO_eq] at h
+    rw [openPisAtFvarsDirect_eq] at h
     cases htq : openPisAtFvars (p₀.complete rInd.p₁).nP rInd.cvTa.type 0 with
     | none => simp only [htq] at h; exact nomatch h
     | some tq =>
@@ -8886,7 +9422,7 @@ theorem checkNativeCached_sound {md : Mode} {J : Judgements md} (hJ : RulesPack 
         rw [hCt] at h; dsimp only at h
         obtain ⟨hctLen, hallWfC, hCtorsJ, hc2, hlc2, huc2⟩ :=
           checkSumCtorsCached_sound hJ hfa₁ hag₁ hwf₁ hrc₁ hnop₁ htq (hc1.weaken hext01) hlc1 huc1 hCt
-        rw [classifyFixKindsFast_eq] at h
+        rw [classifyFixKindsDirect_eq] at h
         cases hK : classifyFixKinds (m := SilentM md) (p₀.complete rInd.p₁).cvT.name
             (p₀.complete rInd.p₁).cvT.levelParams (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx
             (mapCtorCheckedToVal rCt.ctorsH) with
@@ -9060,7 +9596,7 @@ theorem checkNativeCached_sound {md : Mode} {J : Judgements md} (hJ : RulesPack 
               obtain ⟨hctLen', hallWfC', hCtorsJ', hc2', hlc2', huc2'⟩ :=
                 checkSumCtorsCached_sound hJ hfa₁' hag₁' hwf₁' hrc₁' hnop₁' htq
                   (CheckCache.Ok.empty _) hlc2 huc2 hCt'
-              rw [classifyFixKindsFast_eq] at h
+              rw [classifyFixKindsDirect_eq] at h
               cases hK2 : classifyFixKinds (m := SilentM md) (p₀.complete rInd.p₁).cvT.name
                   (p₀.complete rInd.p₁).cvT.levelParams (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx
                   (mapCtorCheckedToVal rCt'.ctorsH) with
@@ -9376,7 +9912,7 @@ private theorem nestedRuleShapeH_sound {md : Mode}
         let k := mI - rP
         let pins := mapLowerBVars k 0 (dom.getAppArgsFast.take cnP)
         by_cases hcond : (Nat.beq dom.getAppArgsFast.length (cnP + k) &&
-            exprListEqFO (dom.getAppArgsFast.take cnP) (mapLiftLooseBVars k 0 pins) &&
+            exprListEqFO (dom.getAppArgsFast.take cnP) (mapLiftLooseBVarsDirect k 0 pins) &&
             exprListEqFO (dom.getAppArgsFast.drop cnP) (mkBVarDesc k) &&
             allLevelsParamsDefined lps lvls) = true
         case neg => rw [ite_eq_right hcond]; exact ⟨(fun h => nomatch h), hc, hlc⟩
@@ -9396,7 +9932,7 @@ private theorem nestedRuleShapeH_sound {md : Mode}
             | none => rw [hf] at hiota; exact nomatch hiota
             | some _ => rfl
           simp only [Expr.getAppArgsFast_eq, natBeq_eq_beq, exprListEqFO_eq,
-            mapLiftLooseBVars_eq, mkBVarDesc_eq, allLevelsParamsDefined_eq, Bool.and_eq_true] at hcond
+            mapLiftLooseBVarsDirect_eq, mkBVarDesc_eq, allLevelsParamsDefined_eq, Bool.and_eq_true] at hcond
           have hpinsEq : pins = (dom.getAppArgs.take cnP).map (Expr.lowerBVars k 0) := by
             simp only [pins, mapLowerBVars_eq, Expr.getAppArgsFast_eq]
           rw [if_pos ⟨hhiota, hleN⟩, hst]
@@ -9442,7 +9978,7 @@ private theorem checkIotaThmCached_sound {md : Mode} {J : Judgements md} (hJ : R
     obtain ⟨hcvtE, huc1⟩ := hToExprMemo_spec uc hcvtW huc
     rcases hto : hToExprMemo cvtH.type uc with ⟨cvtTy, uc1⟩
     simp only [hto] at hcvtE huc1 h
-    rw [openPisAtFvarsFO_eq] at h
+    rw [openPisAtFvarsDirect_eq] at h
     cases hop : openPisAtFvars (rP + cnF) cvtTy 0 with
     | none => simp only [hop] at h; exact nomatch h
     | some p0 =>
@@ -9482,7 +10018,7 @@ private theorem checkIotaThmCached_sound {md : Mode} {J : Judgements md} (hJ : R
           if blockNames.contains k then auxKey k .model else k := by
         intro k; unfold renameKeyBlock; rw [keyListContainsFO_eq]
       rw [hrenK cvName] at hfn; rw [hrenK r.ctor] at hmaj
-      rw [instPisAtFO_eq, renameConstsBlock_eq] at h
+      rw [instPisAtDirect_eq, renameConstsBlock_eq] at h
       cases hp1 : Expr.instPisAt (p0.1.take cnP ++ p0.1.drop rP)
           (cvj.type.renameConsts fun n => if blockNames.contains n then auxKey n .model else n) with
       | none => simp only [hp1] at h; exact nomatch h
@@ -9505,7 +10041,7 @@ private theorem checkIotaThmCached_sound {md : Mode} {J : Judgements md} (hJ : R
           | ok r2 =>
             simp only [hr2] at h
             obtain ⟨hd2, hc2, hlc2⟩ := checkDefEqListCached_sound hJ hfaS hagS hwfS hrcS hnopS hc1 hlc1 hr2
-            rw [instPisAtFO_eq, renameConstsBlock_eq] at h
+            rw [instPisAtDirect_eq, renameConstsBlock_eq] at h
             cases hp2 : Expr.instPisAt (p0.1.take rP)
                 (tyA.renameConsts fun n => if blockNames.contains n then auxKey n .model else n) with
             | none => simp only [hp2] at h; exact nomatch h
@@ -9518,12 +10054,12 @@ private theorem checkIotaThmCached_sound {md : Mode} {J : Judgements md} (hJ : R
               | ok r3 =>
                 simp only [hr3] at h
                 obtain ⟨hd3, hc3, hlc3⟩ := checkDefEqListCached_sound hJ hfaS hagS hwfS hrcS hnopS hc2 hlc2 hr3
-                rw [openPisAtFvarsFO_eq] at h
+                rw [openPisAtFvarsDirect_eq] at h
                 cases hp3 : openPisAtFvars rP tyA 0 with
                 | none => simp only [hp3] at h; exact nomatch h
                 | some p3 =>
                   simp only [hp3] at h
-                  rw [instPisAtFO_eq] at h
+                  rw [instPisAtDirect_eq] at h
                   cases hp4 : Expr.instPisAt (p3.1.take cnP) cvj.type with
                   | none => simp only [hp4] at h; exact nomatch h
                   | some p4 =>
@@ -9535,12 +10071,12 @@ private theorem checkIotaThmCached_sound {md : Mode} {J : Judgements md} (hJ : R
                     | ok r4 =>
                       simp only [hr4] at h
                       obtain ⟨hd4, hc4, hlc4⟩ := checkDefEqListCached_sound hJ hfaS hagS hwfS hrcS hnopS hc3 hlc3 hr4
-                      rw [openPisAtFvarsFO_eq] at h
+                      rw [openPisAtFvarsDirect_eq] at h
                       cases hp5 : openPisAtFvars cnF p4.2 rP with
                       | none => simp only [hp5] at h; exact nomatch h
                       | some p5 =>
                         simp only [hp5] at h
-                        rw [instLamsAtFO_eq] at h
+                        rw [instLamsAtDirect_eq] at h
                         cases hp6 : Expr.instLamsAt (p3.1 ++ p5.1) rhsA with
                         | none => simp only [hp6] at h; exact nomatch h
                         | some p6 =>
@@ -9644,7 +10180,7 @@ private theorem checkIotaThmNCached_sound {md : Mode} {J : Judgements md} (hJ : 
       obtain ⟨hcvtE, huc1⟩ := hToExprMemo_spec uc hcvtW huc
       rcases hto : hToExprMemo cvtH.type uc with ⟨cvtTy, uc1⟩
       simp only [hto] at hcvtE huc1 h
-      rw [openPisAtFvarsFO_eq] at h
+      rw [openPisAtFvarsDirect_eq] at h
       cases hop : openPisAtFvars (rP + cnF) cvtTy 0 with
       | none => simp only [hop] at h; exact nomatch h
       | some p0 =>
@@ -9656,7 +10192,7 @@ private theorem checkIotaThmNCached_sound {md : Mode} {J : Judgements md} (hJ : 
         obtain ⟨heqHead, hlen3⟩ := (Bool.and_eq_true _ _).mp heqH
         have hlen3Eq : p0.2.getAppArgs.length = 3 := beq_iff_eq.mp hlen3
         simp only [exprEqFO_eq, levelParamsToLevels_eq, natBeq_eq_beq, exprListEqFO_eq,
-          ctorTeleOkFO_eq, mapInstSpineBlock_eq] at h
+          ctorTeleOkFO_eq, mapInstSpineBlockDirect_eq] at h
         let pinsF := pins.map fun p => Expr.instSpine (p0.1.take rP) (rP - 1)
           (p.renameConsts fun n => if blockNames.contains n then auxKey n .model else n)
         by_cases hshape : ((((p0.2.getAppArgs.getD 1 (.bvar 0)).getAppFn ==
@@ -9693,7 +10229,7 @@ private theorem checkIotaThmNCached_sound {md : Mode} {J : Judgements md} (hJ : 
           cases hs : cvj.type.stripPis (cnP + cnF) with
           | none => rw [hs] at hct; exact nomatch hct
           | some pr => rw [hs] at hct; exact ⟨pr.1, pr.2, rfl, hct⟩
-        rw [instPisAtFO_eq, renameConstsBlock_eq, exprInstLevelParamsFO_eq] at h
+        rw [instPisAtDirect_eq, renameConstsBlock_eq, exprInstLevelParamsFO_eq] at h
         cases hp2 : Expr.instPisAt (pinsF ++ p0.1.drop rP)
             ((cvj.type.instantiateLevelParams cvj.levelParams lvls).renameConsts
               fun n => if blockNames.contains n then auxKey n .model else n) with
@@ -9717,7 +10253,7 @@ private theorem checkIotaThmNCached_sound {md : Mode} {J : Judgements md} (hJ : 
             | ok r2 =>
               simp only [hr2] at h
               obtain ⟨hd2, hc2, hlc2⟩ := checkDefEqListCached_sound hJ hfaS hagS hwfS hrcS hnopS hc1 hlc1 hr2
-              rw [instPisAtFO_eq, renameConstsBlock_eq] at h
+              rw [instPisAtDirect_eq, renameConstsBlock_eq] at h
               cases hp3 : Expr.instPisAt (p0.1.take rP)
                   (tyA.renameConsts fun n => if blockNames.contains n then auxKey n .model else n) with
               | none => simp only [hp3] at h; exact nomatch h
@@ -9730,19 +10266,19 @@ private theorem checkIotaThmNCached_sound {md : Mode} {J : Judgements md} (hJ : 
                 | ok r3 =>
                   simp only [hr3] at h
                   obtain ⟨hd3, hc3, hlc3⟩ := checkDefEqListCached_sound hJ hfaS hagS hwfS hrcS hnopS hc2 hlc2 hr3
-                  rw [openPisAtFvarsFO_eq] at h
+                  rw [openPisAtFvarsDirect_eq] at h
                   cases hp4 : openPisAtFvars rP tyA 0 with
                   | none => simp only [hp4] at h; exact nomatch h
                   | some p4 =>
                     simp only [hp4] at h
-                    rw [mapInstSpinePlain_eq] at h
+                    rw [mapInstSpinePlainDirect_eq] at h
                     let pinsP := pins.map fun p => Expr.instSpine (p4.1.take rP) (rP - 1) p
                     cases hr3a : checkAnnotListCached fuel ctxSelf limitSelf (rP + cnF) pinsP r3.cache r3.lc with
                     | error _ => have h' := hr3a; dsimp only [pinsP] at h'; simp only [h'] at h; exact nomatch h
                     | ok r3a =>
                       have h' := hr3a; dsimp only [pinsP] at h'; simp only [h'] at h
                       obtain ⟨hc3a, hlc3a⟩ := checkAnnotListCached_ok hfaS hagS hwfS hrcS hnopS hc3 hlc3 hr3a
-                      rw [instPisAtFO_eq] at h
+                      rw [instPisAtDirect_eq] at h
                       cases hp5 : Expr.instPisAt pinsP (cvj.type.instantiateLevelParams cvj.levelParams lvls) with
                       | none => have h' := hp5; dsimp only [pinsP] at h'; simp only [h'] at h; exact nomatch h
                       | some p5 =>
@@ -9752,7 +10288,7 @@ private theorem checkIotaThmNCached_sound {md : Mode} {J : Judgements md} (hJ : 
                         | ok r4 =>
                           have h' := hr4; dsimp only [pinsP] at h'; simp only [h'] at h
                           obtain ⟨htyP, hc4, hlc4⟩ := checkTypedListCached_sound hJ hfaS hagS hwfS hrcS hnopS hc3a hlc3a hr4
-                          rw [openPisAtFvarsFO_eq] at h
+                          rw [openPisAtFvarsDirect_eq] at h
                           cases hp6 : openPisAtFvars cnF p5.2 rP with
                           | none => simp only [hp6] at h; exact nomatch h
                           | some p6 =>
@@ -9760,7 +10296,7 @@ private theorem checkIotaThmNCached_sound {md : Mode} {J : Judgements md} (hJ : 
                             by_cases hldlen : (p6.2.getAppArgs.length == cnP + (mI - rP)) = true
                             case neg => simp [hldlen] at h
                             simp only [hldlen, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                            rw [instLamsAtFO_eq] at h
+                            rw [instLamsAtDirect_eq] at h
                             cases hp7 : Expr.instLamsAt (p4.1 ++ p6.1) rhsA with
                             | none => simp only [hp7] at h; exact nomatch h
                             | some p7 =>

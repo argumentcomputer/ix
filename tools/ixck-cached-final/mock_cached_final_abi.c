@@ -27,7 +27,8 @@ typedef struct {
 #define CX_BUMP_OFFSET   (64u - 40u)
 #define CX_LIMIT_OFFSET  (64u - 32u)
 
-#define MOCK_HDR_CTOR_3  0x0000000100010003ULL /* rc=1, tag=1, cls=0, scan=3 */
+#define MOCK_HDR_CTOR_2_T0 0x0000000100000002ULL /* rc=1, tag=0, cls=0, scan=2 */
+#define MOCK_HDR_CTOR_3    0x0000000100010003ULL /* rc=1, tag=1, cls=0, scan=3 */
 #define MOCK_HDR_CTOR_2  0x0000000100020002ULL /* rc=1, tag=2, cls=0, scan=2 */
 #define MOCK_HDR_BOXED   0x000000017F0100FFULL /* rc=1, tag=0x7F01, cls=0, scan=0xFF */
 #define MOCK_HDR_PACKED  0x000000017F030000ULL /* rc=1, tag=0x7F03, cls=0, scan=0 */
@@ -275,7 +276,44 @@ cx_result cx_mock_check_batch(void *region, uint64_t env_word,
   return r;
 }
 
-/* Matches `IxCK/Kernel/Checker/CachedFinalABI.lean:700-716`:
+cx_result cx_mock_worker_cache_empty(void *region, uint64_t small_tagged)
+    __asm__("cx_cached_final_worker_cache_empty.placed");
+cx_result cx_mock_worker_cache_empty(void *region, uint64_t small_tagged) {
+  (void)small_tagged;
+  uint64_t *cache = mock_bump_alloc(region, 4);
+  if (!cache) {
+    cx_result err = {1, 0};
+    return err;
+  }
+  cache[0] = MOCK_HDR_CTOR_2_T0;
+  cache[1] = 1ULL;
+  cache[2] = 1ULL;
+  cx_result r = {0, (uint64_t)(uintptr_t)cache};
+  return r;
+}
+
+cx_result cx_mock_check_batch_cached(void *region, uint64_t env_word, uint64_t cache_word,
+                                     uint64_t lo_tagged, uint64_t hi_tagged, uint64_t fuel_tagged)
+    __asm__("cx_cached_final_check_batch_cached.placed");
+cx_result cx_mock_check_batch_cached(void *region, uint64_t env_word, uint64_t cache_word,
+                                     uint64_t lo_tagged, uint64_t hi_tagged, uint64_t fuel_tagged) {
+  cx_result r = cx_mock_check_batch(region, env_word, lo_tagged, hi_tagged, fuel_tagged);
+  if (r.status != 0) {
+    return r;
+  }
+  uint64_t *res = mock_bump_alloc(region, 3);
+  if (!res) {
+    cx_result err = {1, 0};
+    return err;
+  }
+  res[0] = MOCK_HDR_CTOR_2_T0;
+  res[1] = r.value;
+  res[2] = cache_word;
+  cx_result out = {0, (uint64_t)(uintptr_t)res};
+  return out;
+}
+
+/* Matches `IxCK/Kernel/Checker/CachedFinalABI.lean`:
  *   caseId = 0 -> 1 (valid polyId)
  *   caseId = 1 -> 0 (adversarial ill-typed reject)
  *   caseId = 2 -> 1 (corrupt CFK1 magic flagged in env.failed) */

@@ -1040,6 +1040,13 @@ def cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : N
                             ⟨ctx1.refreshCaps limit1, limit1, indTrie1, rEv.val, tasks1,
                              cache1, lc1, uc1, false⟩
 
+/-- Result returned by `cachedFinalCheckBatchCached`, threading the worker's
+persistent `CheckCache` back to the host across Phase-B slices so IxCC does not
+run `rt_dec(cache)` at every slice boundary. -/
+structure WorkerBatchRes where
+  result : Nat
+  cache  : CheckCache .anon
+
 def checkBatchLoop (ctx : FinalHEnv .anon) (tasks : Array (HDeclTask .anon))
     (fuel : Nat) (hi : Nat) : Nat → Nat → Nat → CheckCache .anon → Nat
   | 0, _, checked, _ => checked
@@ -1052,6 +1059,19 @@ def checkBatchLoop (ctx : FinalHEnv .anon) (tasks : Array (HDeclTask .anon))
       | .ok true c1 => checkBatchLoop ctx tasks fuel hi rem (i + 1) (checked + 1) c1
       | .ok false _ => cfCheckErrBit + i
       | .err => cfCheckErrBit + i
+
+def checkBatchLoopKeep (ctx : FinalHEnv .anon) (tasks : Array (HDeclTask .anon))
+    (fuel : Nat) (hi : Nat) : Nat → Nat → Nat → CheckCache .anon → WorkerBatchRes
+  | 0, _, checked, cache => ⟨checked, cache⟩
+  | rem + 1, i, checked, cache =>
+    if Nat.ble hi i then ⟨checked, cache⟩
+    else
+      let t := tasks.getD i default
+      match checkHDeclPairCachedExpected fuel t.preAnnotated t.valPreAnnotated t.isThm t.checkValEq
+          ctx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cache with
+      | .ok true c1 => checkBatchLoopKeep ctx tasks fuel hi rem (i + 1) (checked + 1) c1
+      | .ok false c1 => ⟨cfCheckErrBit + i, c1⟩
+      | .err => ⟨cfCheckErrBit + i, CheckCache.empty 8 8 8 8⟩
 
 /-- Root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env` using one
 warm thread-local `CheckCache`. Returns `hi - lo` on 100% accept, or
@@ -1071,6 +1091,26 @@ def cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) :
         else
           CheckCache.empty 32768 65536 65536 16384
       checkBatchLoop env.ctx env.tasks fuel hiClamped count lo 0 cache
+
+/-- Root 5: allocate a persistent per-worker Phase-B `CheckCache` (`small = 0` for
+full Mathlib/InitStd slices, non-zero for tiny `--verify-mprotect` batches). -/
+def cachedFinalWorkerCacheEmpty (small : Nat) : CheckCache .anon :=
+  if Nat.beq small 0 then
+    CheckCache.empty 32768 65536 65536 16384
+  else
+    CheckCache.empty 256 512 512 128
+
+/-- Root 6: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env`,
+threading a persistent worker-local `CheckCache` across slices and returning
+`⟨result, cache'⟩` without per-slice `rt_dec(cache)` teardown. -/
+def cachedFinalCheckBatchCached (env : PhaseAEnv) (cache : CheckCache .anon)
+    (lo : Nat) (hi : Nat) (fuel : Nat) : WorkerBatchRes :=
+  if env.failed then ⟨cfCheckErrBit, cache⟩
+  else
+    let hiClamped := if Nat.ble env.tasks.size hi then env.tasks.size else hi
+    if Nat.ble hiClamped lo then ⟨0, cache⟩
+    else
+      checkBatchLoopKeep env.ctx env.tasks fuel hiClamped (hiClamped - lo) lo 0 cache
 
 /-- Built-in 16-byte `CFK1` control chunk for `cachedFinalSelfTest` (`valid = 1` or `0`). -/
 def cfSelfTestChunk (valid : UInt32) : Array UInt32 :=

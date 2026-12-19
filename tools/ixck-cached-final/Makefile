@@ -34,7 +34,9 @@ ROOT_FLAGS := \
 	--root cached_final_env_empty \
 	--root cached_final_env_add_batch \
 	--root cached_final_check_batch \
-	--root cached_final_selftest
+	--root cached_final_selftest \
+	--root cached_final_worker_cache_empty \
+	--root cached_final_check_batch_cached
 
 SRCS := ixck_cached_final_harness.c ixe_loader.c
 HDRS := ixe_loader.h
@@ -46,7 +48,7 @@ all: mock-driver
 $(OUT_DIR):
 	mkdir -p "$(OUT_DIR)"
 
-# Step 1: Compile the 4-root CachedFinal closure with `--nat-cells --replay-only --emit-cert`.
+# Step 1: Compile the 6-root CachedFinal closure with `--nat-cells --replay-only --emit-cert`.
 $(OUT_DIR)/ixck_cached_final.o: $(OUT_DIR)
 	@test -n "$(CLOSURE_IXE)" || { echo "error: set CLOSURE_IXE=/path/to/cached_final_4roots.ixe" >&2; exit 2; }
 	@test -x "$(IXCC)" || { echo "error: ixcc binary not executable at $(IXCC)" >&2; exit 2; }
