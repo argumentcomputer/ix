@@ -20,6 +20,8 @@ required-features = ["generated"]
 [dependencies]
 aiur = { path = "../aiur", features = ["native", "parallel"] }
 formal-generated = { path = "../formal-generated" }
+ix-common = { workspace = true }
+ixon = { workspace = true }
 ixvm = { path = "../ixvm" }
 multi-stark = { workspace = true }
 serde = { version = "1", features = ["derive"] }

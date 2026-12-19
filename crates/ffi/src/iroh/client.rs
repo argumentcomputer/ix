@@ -9,10 +9,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
-use crate::iroh::common::{READ_SIZE_LIMIT, Request, Response};
-
-// An example ALPN that we are using to communicate over the `Endpoint`
-const EXAMPLE_ALPN: &[u8] = b"n0/iroh/examples/magic/0";
+use crate::iroh::common::{IX_STORE_ALPN, READ_SIZE_LIMIT, Request, Response};
 
 // Largely taken from https://github.com/n0-computer/iroh/blob/main/iroh/examples/connect.rs
 pub async fn connect(
@@ -21,10 +18,12 @@ pub async fn connect(
   relay_url: &str,
   request: Request,
 ) -> Result<Response> {
-  // Initialize the subscriber with `RUST_LOG=warn` to remove INFO noise for the client
+  // Honor `RUST_LOG` if set, otherwise default to `warn` to keep client output clean.
+  let filter = EnvFilter::try_from_default_env()
+    .unwrap_or_else(|_| EnvFilter::new("warn"));
   let _ = tracing_subscriber::registry()
-    .with(fmt::layer())
-    .with(EnvFilter::new("warn"))
+    .with(fmt::layer().with_writer(std::io::stderr))
+    .with(filter)
     .try_init();
   let secret_key = {
     let mut bytes = [0u8; 32];
@@ -32,14 +31,14 @@ pub async fn connect(
       .map_err(|e| n0_error::anyerr!("failed to generate random bytes: {e}"))?;
     SecretKey::from(bytes)
   };
-  println!("public key: {}", secret_key.public());
+  eprintln!("public key: {}", secret_key.public());
 
   // Build a `Endpoint`, which uses PublicKeys as node identifiers, uses QUIC for directly connecting to other nodes, and uses the relay protocol and relay servers to holepunch direct connections between nodes when there are NATs or firewalls preventing direct connections. If no direct connection can be made, packets are relayed over the relay servers.
   let endpoint = Endpoint::builder(presets::N0)
         // The secret key is used to authenticate with other nodes. The PublicKey portion of this secret key is how we identify nodes, often referred to as the `node_id` in our codebase.
         .secret_key(secret_key)
         // Set the ALPN protocols this endpoint will accept on incoming connections
-        .alpns(vec![EXAMPLE_ALPN.to_vec()])
+        .alpns(vec![IX_STORE_ALPN.to_vec()])
         // `RelayMode::Default` means that we will use the default relay servers to holepunch and relay.
         // Use `RelayMode::Custom` to pass in a `RelayMap` with custom relay urls.
         // Use `RelayMode::Disable` to disable holepunching and relaying over HTTPS
@@ -54,10 +53,10 @@ pub async fn connect(
 
   let endpoint_addr = endpoint.addr();
   let me = endpoint.id();
-  println!("endpoint id: {me}");
-  println!("endpoint listening addresses:");
+  eprintln!("endpoint id: {me}");
+  eprintln!("endpoint listening addresses:");
   for addr in endpoint_addr.ip_addrs() {
-    println!("\t{addr}")
+    eprintln!("\t{addr}")
   }
 
   // Build a `EndpointAddr` from the endpoint_id, relay url, and UDP addresses.
@@ -77,7 +76,7 @@ pub async fn connect(
 
   // Attempt to connect, over the given ALPN.
   // Returns a Quinn connection.
-  let conn = endpoint.connect(addr, EXAMPLE_ALPN).await?;
+  let conn = endpoint.connect(addr, IX_STORE_ALPN).await?;
   info!("connected");
 
   // Use the Quinn API to send and recv content.

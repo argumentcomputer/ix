@@ -33,21 +33,17 @@ pub struct EnvHandle {
 }
 
 impl EnvHandle {
-  /// Load via [`IxonEnv::get_anon_mmap`] (zero-copy mmap of the `.ixe`
-  /// file), with the encoded model advice `models` (empty for none).
-  pub fn from_ixe_path(
-    path: &std::path::Path,
-    models: &[u8],
-  ) -> Result<Self, String> {
-    Self::with_models(IxonEnv::get_anon_mmap(path)?, models)
-  }
-
-  /// Decode a serialized env blob (`Ixon.serEnv` output) via
-  /// [`IxonEnv::get`], with the encoded model advice `models` (empty for
-  /// none).
+  /// Decode a serialized env blob (`.ixe` file bytes or `Ixon.serEnv` output)
+  /// via [`IxonEnv::get_anon`], with the encoded model advice `models` (empty
+  /// for none).
+  ///
+  /// The prover consumes only the anonymous constant graph, blobs, hints, and
+  /// role binding (§1–§3); skipping §4–§6 named metadata avoids materializing
+  /// tens of gigabytes of unused metadata ASTs on large environments while
+  /// reading from the same in-memory buffer Lean already loaded.
   pub fn from_bytes(bytes: &[u8], models: &[u8]) -> Result<Self, String> {
     let mut cursor: &[u8] = bytes;
-    Self::with_models(IxonEnv::get(&mut cursor)?, models)
+    Self::with_models(IxonEnv::get_anon(&mut cursor)?, models)
   }
 
   fn with_models(mut env: IxonEnv, models: &[u8]) -> Result<Self, String> {
@@ -60,28 +56,7 @@ impl EnvHandle {
 }
 
 static IX_ENV_HANDLE_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<EnvHandle>);
-
-/// `Aiur.EnvHandle.fromIxe`: open and parse a `.ixe` file once, returning an
-/// opaque Rust-owned handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_aiur_env_handle_from_ixe(
-  path_bytes: LeanByteArray<LeanBorrowed<'_>>,
-  models: LeanByteArray<LeanBorrowed<'_>>,
-) -> LeanExcept<LeanOwned> {
-  let path_str = String::from_utf8_lossy(path_bytes.as_bytes()).into_owned();
-  match EnvHandle::from_ixe_path(
-    std::path::Path::new(&path_str),
-    models.as_bytes(),
-  ) {
-    Ok(h) => {
-      let lean_handle: LeanOwned =
-        LeanExternal::alloc(&IX_ENV_HANDLE_CLASS, h).into();
-      LeanExcept::ok(lean_handle)
-    },
-    Err(e) => LeanExcept::error_string(&format!("env handle from_ixe: {e}")),
-  }
-}
+  LazyLock::new(crate::register_external::<EnvHandle>);
 
 /// `Aiur.EnvHandle.fromBytes`: decode a serialized env blob (`Ixon.serEnv`
 /// output) into an opaque Rust-owned handle.
@@ -245,7 +220,7 @@ pub extern "C" fn rs_env_extract(
 /// loaded ([`ixon::shard::static_seed_shards`]). Builds the static block
 /// profile ([`static_block_profile`]), then the byte-balanced min-cut over
 /// the walk-edge nets with the predicted-cost rebalance post-pass
-/// (`ixon::shard::shard_static`). Writes a `.ixes` manifest.
+/// (`ixon::shard::shard_static_with_config`). Writes a `.ixes` manifest.
 #[allow(clippy::cast_precision_loss)] // balance_pct is a small percentage
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_shard_env_static(
@@ -255,12 +230,49 @@ pub extern "C" fn rs_shard_env_static(
   balance_pct: u64,
   out_path: LeanString<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
+  rs_shard_env_static_for_backend(
+    env_path,
+    requested_shards,
+    ram_gib,
+    balance_pct,
+    out_path,
+    0,
+  )
+}
+
+/// FFI: like [`rs_shard_env_static`], selecting the execution-record storage
+/// factor for `IxVM-A` (`ixvm_a != 0`) vs compiled `IxVM-C` (`ixvm_a == 0`).
+#[allow(clippy::cast_precision_loss)] // balance_pct is a small percentage
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_shard_env_static_for_backend(
+  env_path: LeanString<LeanBorrowed<'_>>,
+  requested_shards: usize,
+  ram_gib: u64,
+  balance_pct: u64,
+  out_path: LeanString<LeanBorrowed<'_>>,
+  ixvm_a: u8,
+) -> LeanIOResult<LeanOwned> {
+  let ixvm_a = ixvm_a != 0;
+  let storage_factor = ixon::shard::record_storage_factor(ixvm_a);
+  let backend_label = if ixvm_a { "ixvm-a" } else { "ixvm-c" };
+  let order = match ixon::shard::shard_order_from_env() {
+    Ok(order) => order,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!("rs_shard_env_static: {e}"));
+    },
+  };
+  let env_target_shards = match ixon::shard::target_shards_from_env() {
+    Ok(n) => n,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!("rs_shard_env_static: {e}"));
+    },
+  };
   let path = env_path.to_string();
   // The process budget `ix prove` would run under: `--max-ram`, otherwise
   // `MemTotal` less the host reservation. Unused when the count is fixed.
   let budget = if ram_gib > 0 {
-    usize::try_from(ram_gib << 30).unwrap_or(usize::MAX)
-  } else if requested_shards > 0 {
+    usize::try_from(ram_gib.saturating_mul(1u64 << 30)).unwrap_or(usize::MAX)
+  } else if requested_shards > 0 || env_target_shards.is_some() {
     0
   } else {
     match aiur::trace::stark::planning::default_budget() {
@@ -297,6 +309,12 @@ pub extern "C" fn rs_shard_env_static(
   );
   let num_shards = if requested_shards > 0 {
     requested_shards
+  } else if let Some(target) = env_target_shards {
+    eprintln!(
+      "[shard] using {}={target} (order={order:?})",
+      ixon::shard::TARGET_SHARDS_ENV
+    );
+    target
   } else if cfg!(feature = "cuda") {
     // The trace-shard prover: seed against one execution's record share,
     // derived from the machine as `ix prove` derives its lanes and budget.
@@ -317,11 +335,11 @@ pub extern "C" fn rs_shard_env_static(
       u32::try_from(share.saturating_mul(10) >> 30).unwrap_or(u32::MAX);
     let share_gib = f64::from(tenths) / 10.0;
     let bytes = ixon::shard::static_env_bytes(&profile);
-    let n = ixon::shard::gpu_seed_shards(&profile, share);
+    let n =
+      ixon::shard::gpu_seed_shards_with_factor(&profile, share, storage_factor);
     eprintln!(
-      "[shard] trace-shard seed (cuda build): bytes={bytes:.4e}; round({:.0} record B/B x bytes / {share_gib:.1} GiB record share: {budget_gib} GiB budget, {cells} cells, {gpus} GPU(s), {records} records held) -> {n} shard(s) (heuristic; the record cap names any shard over its share)",
-      ixon::shard::RECORD_BYTES_PER_OWNED_BYTE
-        * ixon::shard::RECORD_STORAGE_FACTOR,
+      "[shard] trace-shard seed (cuda build, {backend_label}, factor={storage_factor:.2}): bytes={bytes:.4e}; round({:.0} record B/B x bytes / {share_gib:.1} GiB record share: {budget_gib} GiB budget, {cells} cells, {gpus} GPU(s), {records} records held) -> {n} shard(s) (heuristic; the record cap names any shard over its share)",
+      ixon::shard::RECORD_BYTES_PER_OWNED_BYTE * storage_factor,
     );
     n
   } else {
@@ -337,8 +355,12 @@ pub extern "C" fn rs_shard_env_static(
     );
     n
   };
-  match ixon::shard::shard_static(&profile, num_shards, balance, out_opt) {
-    Ok(report) => {
+  let config = ixon::shard::ShardPlanConfig::with_target_shards(num_shards)
+    .with_balance(balance)
+    .with_order(order)
+    .with_ixvm_a(ixvm_a);
+  match ixon::shard::shard_static_with_config(&profile, &config, out_opt) {
+    Ok((_, report)) => {
       eprintln!("[rs_shard_static]\n{report}");
       LeanIOResult::ok(LeanOwned::box_usize(0))
     },
@@ -544,4 +566,51 @@ pub extern "C" fn rs_shard_static_graph(
     out
   );
   LeanIOResult::ok(LeanOwned::box_usize(0))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use ix_common::env::{DefinitionSafety, Name};
+  use ixon::constant::{Constant, ConstantInfo, DefKind, Definition};
+  use ixon::env::Named;
+  use ixon::expr::Expr;
+
+  #[test]
+  fn env_handle_from_bytes_loads_anon_and_skips_named_metadata() {
+    let env = IxonEnv::new();
+    let const_val = Constant::with_tables(
+      ConstantInfo::Defn(Definition {
+        kind: DefKind::Definition,
+        safety: DefinitionSafety::Safe,
+        asserts: Default::default(),
+        lvls: 0,
+        typ: Expr::sort(0),
+        value: Expr::var(0),
+      }),
+      Vec::new(),
+      Vec::new(),
+      Vec::new(),
+    );
+    let (addr, _) = const_val.commit();
+    env.store_const(addr.clone(), const_val);
+    env.store_blob(b"blob".to_vec());
+    let name = Name::str(Name::anon(), "Demo".to_string());
+    env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+    env.register_name(name, Named::with_addr(addr.clone()));
+
+    let mut bytes = Vec::new();
+    env.put(&mut bytes).expect("serialize env");
+
+    let handle = EnvHandle::from_bytes(&bytes, &[]).expect("from_bytes");
+    assert_eq!(handle.env.consts.len(), 1);
+    assert!(handle.env.consts.contains_key(&addr));
+    assert_eq!(handle.env.blobs.len(), 1);
+    assert!(
+      handle.env.named.is_empty(),
+      "EnvHandle::from_bytes must skip §4-§6 named metadata"
+    );
+    assert!(handle.env.names.is_empty());
+    assert!(handle.env.comms.is_empty());
+  }
 }

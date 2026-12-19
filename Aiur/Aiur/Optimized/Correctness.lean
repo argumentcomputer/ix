@@ -17,6 +17,13 @@ theorem Artifact.dedup_derives_iff (compiled : Artifact F) {rom : WireROM F} {ro
   simpa only [compiled.deduplication.entry_fixed entry] using
     compiled.deduplication.derives_iff (rom := rom) (root := root)
 
+theorem Artifact.dedup_derives_bounded_backward (compiled : Artifact F) {rom : WireROM F}
+    {bound : Nat} {root : Circuit.Message F} (entry : root.channel ∈ compiled.entries)
+    (derived : Circuit.DerivesBounded compiled.system rom bound root) :
+    Circuit.DerivesBounded compiled.unmerged rom bound root := by
+  apply compiled.deduplication.derives_bounded_backward
+  simpa only [compiled.deduplication.entry_fixed entry] using derived
+
 theorem Artifact.dedup_memoDerives_iff (compiled : Artifact F) {rom : WireROM F} {root : Circuit.Message F}
     (entry : root.channel ∈ compiled.entries) :
     Circuit.MemoDerives compiled.unmerged rom root ↔ Circuit.MemoDerives compiled.system rom root := by

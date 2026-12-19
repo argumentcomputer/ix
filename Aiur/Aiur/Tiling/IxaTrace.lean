@@ -104,14 +104,17 @@ def putIGroup (g : IGroup F) : PoolM Unit := do
 `Trace.exportPreparedPlanWithEncoding` lays it out. -/
 def ITrace.write (t : ITrace F) : Except String ByteArray :=
   let encoding : FieldEncoding := if t.wide then .wide else .narrow
+  let ver := if t.vectorized.isEmpty then planVersion else planVersionVectorized
   Ixon.run do
-    nat planVersion
+    nat ver
     encoding.putModulus t.modulus
     nats t.limbs
     withNodesWithEncoding encoding (modulus := some t.modulus) do
       listP t.plans (putIPlan encode)
       listP t.chips fun (x, d) => do putIChip encode x; putIDepth d
       listP t.groups (putIGroup encode)
+    unless t.vectorized.isEmpty do
+      list t.vectorized fun (name, lanes) => putVectorizedEntry name lanes
 
 end Put
 

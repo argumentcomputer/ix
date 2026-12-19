@@ -9,13 +9,16 @@ private def naturals (rows : List (List String)) : IO (List (List Nat)) :=
     | some n => pure n
     | none => throw (IO.userError "invalid final configuration integer")
 
-/-! Exports the narrow-stage terminal accumulator relation:
-`compress_final_narrow_export CONFIGURATION_JSON KEY ARTIFACT`. `KEY` is the
-narrow stage's packed key, embedded in the artifact; the configuration
-(`aiur_packed_final_config --narrow`) carries the claim chunk headers. -/
+/-! Exports the narrow-stage terminal relation:
+`compress_final_narrow_export CONFIGURATION_JSON KEY ARTIFACT [--accumulator]`.
+`KEY` is the narrow stage's packed key, embedded in the artifact; the
+configuration (`aiur_packed_final_config --narrow`) carries the claim chunk
+headers. The default entry checks the pairing; `--accumulator` exports the
+deferred-output entry instead. -/
 def main (args : List String) : IO Unit := do
-  let [configurationPath, keyPath, out] := args
-    | throw (IO.userError "usage: compress_final_narrow_export CONFIGURATION_JSON KEY ARTIFACT")
+  let accumulatorOnly := args.contains "--accumulator"
+  let [configurationPath, keyPath, out] := args.filter (· != "--accumulator")
+    | throw (IO.userError "usage: compress_final_narrow_export CONFIGURATION_JSON KEY ARTIFACT [--accumulator]")
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile configurationPath))
   let format ← IO.ofExcept (json.getObjValAs? String "format")
   unless format == "ix-aiur-final-configuration-v1" do
@@ -30,6 +33,6 @@ def main (args : List String) : IO Unit := do
   let headers ← (← naturals (← IO.ofExcept (json.getObjValAs? (List (List String)) "claim_headers"))).mapM
     fun | [tag, key, values] => pure ({ tag, key, values } : FinalNarrow.Header)
         | _ => throw (IO.userError "claim headers are [tag, key, values]")
-  let bytes ← FinalNarrow.compilePackage configuration lines headers (← IO.FS.readBinFile keyPath)
+  let bytes ← FinalNarrow.compilePackage configuration lines headers (← IO.FS.readBinFile keyPath) accumulatorOnly
   Artifact.write out bytes
-  IO.println s!"Aiur narrow final accumulator package: {bytes.size} bytes"
+  IO.println s!"Aiur narrow final package: {bytes.size} bytes"

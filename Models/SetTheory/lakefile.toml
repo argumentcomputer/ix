@@ -1,4 +1,5 @@
 name = "ix-set-theory-model"
+packagesDir = "../../.lake/packages"
 defaultTargets = ["IxSetTheoryModel"]
 
 # Keep Mathlib confined to this package. Its release matches Ix's toolchain.
@@ -9,8 +10,8 @@ git = "https://github.com/leanprover-community/mathlib4"
 rev = "v4.34.1"
 
 [[require]]
-name = "ix-kernel"
-path = "../../IxC"
+name = "ix-ck"
+path = "../../IxCK"
 
 [[lean_lib]]
 name = "IxSetTheoryModel"

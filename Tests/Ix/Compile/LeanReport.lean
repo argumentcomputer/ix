@@ -18,39 +18,47 @@ def Row.toJson (r : Row) : Lean.Json :=
 
 def success (outcome : String) : Bool := outcome == "accept" || outcome == "typed"
 
-/-- Read the actual verbose IxC CLI protocol. Every requested label has one
+/-- Read the actual verbose IxCK CLI protocol. Every requested label has one
 outcome; machine counts, fail-out labels/reasons and exit status must agree.
 Invocation/protocol failures cannot become known logical refusals. -/
 def parse (expected : Array String) (stdout stderr failOut : String) (exitCode : UInt32) :
     Except String (Array Row) := do
   unless !expected.isEmpty && expected.toList.eraseDups.length == expected.size do
     throw "check-lean: expected labels must be nonempty and unique"
-  unless exitCode == 0 || exitCode == 3 do
+  unless exitCode == 0 || exitCode == 3 || exitCode == 8 do
     throw s!"check-lean: invocation exited {exitCode}"
-  let [line] := (stdout.splitOn "\n").filter (·.startsWith "##check-lean## ")
-    | throw "check-lean: missing or duplicate machine summary"
-  let ["##check-lean##", elapsed, passed, failed, covered] := line.splitOn " "
-    | throw "check-lean: malformed machine summary"
+  let [line] := (stdout.splitOn "\n").filter (·.startsWith "##check## ")
+    | throw "check: missing or duplicate machine summary"
+  let ["##check##", elapsed, passed, failed, covered] := line.splitOn " "
+    | throw "check: malformed machine summary"
   let some [_, passed, failed, covered] := [elapsed, passed, failed, covered].mapM String.toNat?
-    | throw "check-lean: non-numeric machine summary"
+    | throw "check: non-numeric machine summary"
   unless covered == expected.size && passed + failed == covered do
-    throw "check-lean: machine summary does not cover the exact requested labels"
+    throw "check: machine summary does not cover the exact requested labels"
   let mut outcomes : Std.HashMap String String := {}
+  let mut supportRejected := false
   for line in stderr.splitOn "\n" do
-    if let some label := expected.find? (fun n => line.startsWith s!"[check-lean] {n}: ") then
-      if outcomes.contains label then throw s!"check-lean: duplicate subject {label}"
-      let rest := (line.drop (s!"[check-lean] {label}: ").length).toString
+    if let some label := expected.find? (fun n => line.startsWith s!"[check] {n}: ") then
+      if outcomes.contains label then throw s!"check: duplicate subject {label}"
+      let rest := (line.drop (s!"[check] {label}: ").length).toString
       let outcome := (rest.splitOn " ").headD ""
       unless #["accept", "typed", "reject", "decline", "blocked"].contains outcome do
-        throw s!"check-lean: unknown outcome for {label}: {outcome}"
+        throw s!"check: unknown outcome for {label}: {outcome}"
       outcomes := outcomes.insert label outcome
-    else if line.startsWith "[check-lean] " && line.contains ": " &&
-        !line.startsWith "[check-lean] support #" then
-      throw s!"check-lean: unexpected subject row: {line}"
+    else if line.startsWith "[check] support #" then
+      let some head := (line.splitOn ": ")[1]? | throw "check: malformed support row"
+      match (head.splitOn " ").headD "" with
+      | "reject" => supportRejected := true
+      | "decline" | "blocked" => pure ()
+      | _ => throw "check: unknown support outcome"
+    else if line.startsWith "[check] " && line.contains ": " then
+      throw s!"check: unexpected subject row: {line}"
   unless outcomes.size == expected.size && expected.all outcomes.contains do
     throw "check-lean: missing requested subject outcomes"
   let successes := expected.filter fun n => success (outcomes.getD n "")
-  unless successes.size == passed && exitCode == (if failed == 0 then 0 else 3) do
+  let rejected := supportRejected || expected.any (fun n => outcomes.getD n "" == "reject")
+  let expectedExit : UInt32 := if rejected then 3 else if failed == 0 then 0 else 8
+  unless successes.size == passed && exitCode == expectedExit do
     throw "check-lean: outcome counts or exit disagree with summary"
   let mut reasons : Std.HashMap String String := {}
   for (label, reason) in KernelReport.failOutRows failOut do

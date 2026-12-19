@@ -1,0 +1,57 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `nqueens`, rung K2.
+
+   Ports NQueens.safe, NQueens.appendSafe, NQueens.extend,
+   NQueens.findSolutions, NQueens.queens and `entry` from
+   IxCC/benchmarks/fixtures/nqueens/NQueens.lean (the Lean port of Koka's
+   nqueens.kk): solutions are `int list list`, built by the same
+   accumulator recursions (appendSafe and extend tail-recursive,
+   findSolutions not).
+
+   Numbers: Lean `Nat` is CakeML `int` (exact). Lean's `q - diag`
+   truncates at zero; the twin subtracts on `int` (as Koka's int32 and the
+   C++ twin do). The two agree on `queen <> q - diag`, because queen >= 1
+   while a truncated difference is 0 and an untruncated one is negative.
+   Lean's `&&` is `andalso` (both short-circuit). `List.length` is a
+   tail-recursive count, as Lean's compiled `List.length` (lengthTR) is.
+
+   Deviations: none.
+
+   I/O: ./nqueens N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/nqueens/nqueens.cml > nqueens.S
+     $BENCH_GCC -O2 -o nqueens nqueens.S $BENCH_CAKE_FFI -lm *)
+
+fun safe queen diag xs =
+  case xs of
+    q :: qs =>
+      queen <> q andalso queen <> q + diag andalso queen <> q - diag andalso
+      safe queen (diag + 1) qs
+  | [] => True;
+
+fun append_safe k xs xss =
+  if k = 0 then xss
+  else if safe k 1 xs then append_safe (k - 1) xs ((k :: xs) :: xss)
+  else append_safe (k - 1) xs xss;
+
+fun extend queen acc xss =
+  case xss of
+    xs :: rest => extend queen (append_safe queen xs acc) rest
+  | [] => acc;
+
+fun find_solutions n k =
+  if k = 0 then [[]]
+  else extend n [] (find_solutions n (k - 1));
+
+fun length_tr xs acc = case xs of [] => acc | _ :: t => length_tr t (acc + 1);
+
+fun queens n = length_tr (find_solutions n n) 0;
+
+fun entry n = queens n;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: nqueens N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: nqueens N\n"; Runtime.exit 1);

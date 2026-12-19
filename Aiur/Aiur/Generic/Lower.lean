@@ -97,6 +97,8 @@ def expression (op : Builtin) (operands : List (Aiur.Expr α)) : Aiur.Expr α :=
       (.assertEq message (.var "$assertLeft") (.var "$assertRight"))
   | .ascribe _ => .letValue (.tuple [.bind "$annotation"]) (.tuple operands) (.var "$annotation")
   | .debug _ => .letValue .wildcard (.tuple operands) (.tuple [])
+  | .ptrEq => .letValue (.tuple [.bind "$ptrEqLeft", .bind "$ptrEqRight"]) (.tuple operands)
+      (.ptrEq (.var "$ptrEqLeft") (.var "$ptrEqRight"))
 
 end BuiltinLowering
 
@@ -289,71 +291,109 @@ theorem UpdateLowering.expression_ptrEqFree {α : Type} (types : List (String ×
     and_true]
   exact ho
 
-theorem BuiltinLowering.expression_ptrEqFree {α : Type} (op : Builtin) {operands : List (Aiur.Expr α)}
-    (ho : ∀ x ∈ operands, x.ptrEqFree = true) :
+theorem BuiltinLowering.expression_ptrEqFree {α : Type} (op : Builtin) (hne : op ≠ .ptrEq)
+    {operands : List (Aiur.Expr α)} (ho : ∀ x ∈ operands, x.ptrEqFree = true) :
     (BuiltinLowering.expression op operands).ptrEqFree = true := by
-  cases op <;> simpa [BuiltinLowering.expression, Aiur.Expr.ptrEqFree, List.all_map, List.all_eq_true] using ho
+  cases op with
+  | ptrEq => exact False.elim (hne rfl)
+  | ascribe _ | debug _ | assertEq _ =>
+    simpa [BuiltinLowering.expression, Aiur.Expr.ptrEqFree, List.all_map, List.all_eq_true] using ho
 
-theorem Expr.lower_ptrEqFree {α : Type} (env : List (String × Ty)) (e : Expr α) :
+/-- Whether a generic expression contains no `Builtin.ptrEq` operations. -/
+def Expr.ptrEqFree {α : Type} : Expr α → Bool
+  | .literal _ | .var _ | .global _ _ | .control _ _ | .slice _ _ none => true
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs | .call _ _ xs
+  | .update _ xs | .record _ xs => (xs.map Expr.ptrEqFree).all id
+  | .builtin op xs =>
+      (match op with | .ptrEq => false | _ => true) && (xs.map Expr.ptrEqFree).all id
+  | .repeat x _ | .index x _ | .slice x _ (some _) | .member x _
+  | .project x _ | .store x | .load x | .hint _ x _ | .neg x => x.ptrEqFree
+  | .binary _ x y | .letValue _ x y => x.ptrEqFree && y.ptrEqFree
+  | .matchValue x arms => x.ptrEqFree && (arms.map fun arm => arm.2.ptrEqFree).all id
+termination_by e => sizeOf e
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | have h := List.sizeOf_lt_of_mem ‹_ ∈ _›; try simp_all only [Prod.mk.sizeOf_spec]
+  all_goals first | omega | cases ‹_ × _›; simp_all only [Prod.mk.sizeOf_spec]; omega
+
+theorem Expr.lower_ptrEqFree {α : Type} (env : List (String × Ty)) (e : Expr α)
+    (hfree : e.ptrEqFree = true) :
     (e.lower env).ptrEqFree = true := by
   match e with
   | .literal _ | .var _ | .global _ _ | .control _ _ | .slice _ _ none =>
       simp [Expr.lower, Aiur.Expr.ptrEqFree]
   | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs | .call _ _ xs =>
+      simp only [Expr.ptrEqFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq] at hfree
       simp only [Expr.lower, Aiur.Expr.ptrEqFree, List.map_map, List.all_map, List.all_eq_true,
         Function.comp_def, id_eq]
       intro x hx
       have _ := List.sizeOf_lt_of_mem hx
-      exact Expr.lower_ptrEqFree env x
+      exact Expr.lower_ptrEqFree env x (hfree x hx)
   | .repeat x n =>
+      simp only [Expr.ptrEqFree] at hfree
       simp only [Expr.lower, ArrayLowering.repeatValue, Aiur.Expr.ptrEqFree,
-        Expr.lower_ptrEqFree env x, Bool.true_and, List.all_map, List.all_eq_true,
+        Expr.lower_ptrEqFree env x hfree, Bool.true_and, List.all_map, List.all_eq_true,
         Function.comp_def, id_eq]
       intro y hy
       rw [(List.mem_replicate.mp hy).2]
       simp [Aiur.Expr.ptrEqFree]
   | .index x i =>
-      simpa [Expr.lower, Aiur.Expr.ptrEqFree] using Expr.lower_ptrEqFree env x
+      simp only [Expr.ptrEqFree] at hfree
+      simpa [Expr.lower, Aiur.Expr.ptrEqFree] using Expr.lower_ptrEqFree env x hfree
   | .slice x start (some stop) =>
+      simp only [Expr.ptrEqFree] at hfree
       simp only [Expr.lower, ArrayLowering.sliceValue, Aiur.Expr.ptrEqFree,
-        Expr.lower_ptrEqFree env x, Bool.true_and, List.map_map, List.all_map, List.all_eq_true,
+        Expr.lower_ptrEqFree env x hfree, Bool.true_and, List.map_map, List.all_map, List.all_eq_true,
         Function.comp_def, id_eq]
       intro _ _; trivial
   | .builtin op xs =>
-      simp only [Expr.lower]
-      exact BuiltinLowering.expression_ptrEqFree op fun y hy => by
-        obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
-        have _ := List.sizeOf_lt_of_mem hx
-        exact Expr.lower_ptrEqFree env x
+      cases op with
+      | ptrEq => simp [Expr.ptrEqFree] at hfree
+      | ascribe _ | debug _ | assertEq _ =>
+        simp only [Expr.ptrEqFree, Bool.true_and, List.all_map, List.all_eq_true,
+          Function.comp_def, id_eq] at hfree
+        simp only [Expr.lower]
+        exact BuiltinLowering.expression_ptrEqFree _ (by intro h; cases h) fun y hy => by
+          obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
+          have _ := List.sizeOf_lt_of_mem hx
+          exact Expr.lower_ptrEqFree env x (hfree x hx)
   | .update paths xs =>
+      simp only [Expr.ptrEqFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq] at hfree
       simp only [Expr.lower]
       exact UpdateLowering.expression_ptrEqFree env paths fun y hy => by
         obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
         have _ := List.sizeOf_lt_of_mem hx
-        exact Expr.lower_ptrEqFree env x
+        exact Expr.lower_ptrEqFree env x (hfree x hx)
   | .record head xs =>
+      simp only [Expr.ptrEqFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq] at hfree
       simp only [Expr.lower]
       exact StructLowering.record_ptrEqFree env head fun y hy => by
         obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
         have _ := List.sizeOf_lt_of_mem hx
-        exact Expr.lower_ptrEqFree env x
+        exact Expr.lower_ptrEqFree env x (hfree x hx)
   | .member x field =>
+      simp only [Expr.ptrEqFree] at hfree
       simp only [Expr.lower]
-      exact StructLowering.member_ptrEqFree env (Expr.lower_ptrEqFree env x) field
+      exact StructLowering.member_ptrEqFree env (Expr.lower_ptrEqFree env x hfree) field
   | .project x _ | .store x | .load x | .hint _ x _ | .neg x =>
-      simpa [Expr.lower, Aiur.Expr.ptrEqFree] using Expr.lower_ptrEqFree env x
+      simp only [Expr.ptrEqFree] at hfree
+      simpa [Expr.lower, Aiur.Expr.ptrEqFree] using Expr.lower_ptrEqFree env x hfree
   | .binary _ x y =>
-      simp [Expr.lower, Aiur.Expr.ptrEqFree, Expr.lower_ptrEqFree env x, Expr.lower_ptrEqFree env y]
+      simp only [Expr.ptrEqFree, Bool.and_eq_true] at hfree
+      simp [Expr.lower, Aiur.Expr.ptrEqFree, Expr.lower_ptrEqFree env x hfree.1, Expr.lower_ptrEqFree env y hfree.2]
   | .letValue p x b =>
+      simp only [Expr.ptrEqFree, Bool.and_eq_true] at hfree
       simp only [Expr.lower]
       exact PatternLowering.lowerLet_ptrEqFree env p
-        (Expr.lower_ptrEqFree env x) (Expr.lower_ptrEqFree env b)
+        (Expr.lower_ptrEqFree env x hfree.1) (Expr.lower_ptrEqFree env b hfree.2)
   | .matchValue x arms =>
+      simp only [Expr.ptrEqFree, Bool.and_eq_true, List.all_map, List.all_eq_true,
+        Function.comp_def, id_eq] at hfree
       simp only [Expr.lower]
-      exact PatternLowering.lowerMatch_ptrEqFree env (Expr.lower_ptrEqFree env x) fun arm ha => by
+      exact PatternLowering.lowerMatch_ptrEqFree env (Expr.lower_ptrEqFree env x hfree.1) fun arm ha => by
         obtain ⟨⟨pat, body⟩, hmem, rfl⟩ := List.mem_map.mp ha
         have _ : sizeOf (pat, body) < sizeOf arms := List.sizeOf_lt_of_mem hmem
-        exact Expr.lower_ptrEqFree env body
+        exact Expr.lower_ptrEqFree env body (hfree.2 (pat, body) hmem)
 termination_by sizeOf e
 decreasing_by
   all_goals simp_wf

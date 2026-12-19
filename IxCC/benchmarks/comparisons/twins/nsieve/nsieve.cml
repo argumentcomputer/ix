@@ -1,0 +1,54 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `nsieve`, rung K4.
+
+   Ports NsieveBench from IxCC/benchmarks/fixtures/nsieve/Nsieve.lean
+   (CLBG Sieve of Eratosthenes over a byte flag array).
+
+   Data: Lean `Array UInt8` is CakeML `Word8Array.array` (1 byte per flag).
+   Numbers: Lean `Nat` is CakeML `int` (exact).
+   Test n = 4 (14690837130495), bench n = 10 (679817250012093).
+
+   I/O: ./nsieve N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/nsieve/nsieve.cml > nsieve.S
+     $BENCH_GCC -O2 -o nsieve nsieve.S $BENCH_CAKE_FFI -lm *)
+
+val b0 = Word8.fromInt 0;
+val b1 = Word8.fromInt 1;
+
+fun mark_multiples flags m step j =
+  if j < m then
+    (Word8Array.update flags j b0; mark_multiples flags m step (j + step))
+  else ();
+
+fun sieve_loop flags m i count =
+  if i < m then
+    if Word8Array.sub flags i <> b0 then
+      (mark_multiples flags m i (i + i); sieve_loop flags m (i + 1) (count + 1))
+    else
+      sieve_loop flags m (i + 1) count
+  else count;
+
+fun nsieve m =
+  if m <= 2 then 0
+  else sieve_loop (Word8Array.array m b1) m 2 0;
+
+fun pow2 n =
+  if n = 0 then 1 else 2 * pow2 (n - 1);
+
+fun entry n =
+  let
+    val n0 = if n < 2 then 2 else n
+    val c0 = nsieve (10000 * pow2 n0)
+    val c1 = nsieve (10000 * pow2 (n0 - 1))
+    val c2 = nsieve (10000 * pow2 (n0 - 2))
+  in
+    c0 * 1000000007 + c1 * 1000003 + c2
+  end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => TextIO.print (Int.toString (entry n) ^ "\n")
+       | None => (TextIO.print_err "usage: nsieve N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: nsieve N\n"; Runtime.exit 1);

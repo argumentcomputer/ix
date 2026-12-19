@@ -1,4 +1,4 @@
-import IxVM.Source
+import IxVM_A.Source
 import MultiStark.Program
 
 /-! Instance symbols are unchanged by the structural encoding.
@@ -56,8 +56,8 @@ def synthetic : List Generic.Instance := [
 
 def run : IO UInt32 := do
   let programs : List (String × Except String (List String)) := [
-    ("IxVM verify_claim", symbolsOfSource IxVM.source ["IxVM::verify_claim"]),
-    ("IxVM export entries", symbolsOfSource IxVM.source ["IxVM::verify_transitive",
+    ("IxVM verify_claim", symbolsOfSource IxVM_A.source ["IxVM::verify_claim"]),
+    ("IxVM export entries", symbolsOfSource IxVM_A.source ["IxVM::verify_transitive",
       "IxVM::verify_constant", "IxVM::verify_serde", "IxVM::check_primitives",
       "IxVM::check_port_cases"]),
     ("MultiStark recursion", symbolsOf MultiStark.recursionProgram

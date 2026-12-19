@@ -1,0 +1,143 @@
+import Ix.Cli.FormalAiur
+import CertiFriProofs.P3.WireRoundTrip
+import CertiFriProofs.P3.Goldilocks
+import Ix.Cert.IxVMBridge.Digest
+import Ix.Cert.MultiStark.FieldModel
+
+set_option autoImplicit false
+
+/-! # The claims bytes `ix verify` passes for an IxVM claim proof
+
+`ix verify` checks an IxVM proof of `claim` against the claims bytes
+`Ix.Cli.FormalAiur.ixvmClaimsBytes index claim`: the Aiur claim of `verify_claim` (entry index
+`index`) on the packed BLAKE3 digest of the claim's bytes, serialized by
+`MultiStark.serializeClaims`. The verifier decodes claims bytes with CertiFRI's
+`Wire.decodeClaims`. This file proves that these bytes decode to exactly one claim, whose words
+read in `Fp` are the function channel `1`, the index and the eight words of
+`IxVM.Refinement.packDigest` of the digest (`claimsFor_ixvmClaimsBytes`).
+
+* `serializeClaims_data`: `serializeClaims` writes the bincode encoding `Wire.encClaims` of the
+  same words.
+* `claimFp`, `ClaimsFor`: the claim of `verify_claim(d)` and the statement that claims bytes
+  decode to it.
+-/
+
+namespace Ix.Cert.IxVMBridge
+
+open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Ix.Cert.MultiStark (Fp)
+
+/-- The digest argument of `verify_claim`: eight field elements. -/
+abbrev Digest8 := IxVM.Refinement.Digest
+
+/-- The public claim of `verify_claim` (entry index `idx`) on the digest `d`, as a base-field
+message: the function channel `1`, the index, the eight words of `d`, no output words. -/
+def claimFp (idx : ℕ) (d : Digest8) : List Fp :=
+  (1 : Fp) :: (idx : Fp) :: List.ofFn d
+
+/-- The claims bytes `claimsBytes` decode to the single claim of `verify_claim` on `d`. -/
+def ClaimsFor (idx : ℕ) (d : Digest8) (claimsBytes : ByteArray) : Prop :=
+  ∃ c : Array Goldilocks, Wire.decodeClaims claimsBytes = some #[c] ∧
+    c.toList.map Ix.Cert.MultiStark.baseToFp = claimFp idx d
+
+/-- An Aiur field element as a CertiFRI Goldilocks element (both are the canonical
+representative below `p`). -/
+def gToGoldilocks (g : Aiur.G) : Goldilocks := ⟨g.val, g.property⟩
+
+theorem encLE_eq (k n : ℕ) :
+    encLE k n = (List.range k).map fun i => UInt8.ofNat (n >>> (8 * i) % 256) := by
+  induction k generalizing n with
+  | zero => rfl
+  | succ k ih =>
+    rw [encLE, ih, List.range_succ_eq_map, List.map_cons, List.map_map]
+    congr 1
+    · apply UInt8.toNat_inj.mp; simp
+    · apply List.map_congr_left
+      intro i _
+      simp only [Function.comp, Nat.shiftRight_eq_div_pow]
+      congr 2
+      rw [Nat.div_div_eq_div_mul, show (2:ℕ) ^ (8 * i.succ) = 256 * 2 ^ (8 * i) by
+        rw [Nat.mul_succ, Nat.pow_add]; ring]
+
+/-- **`serializeClaims` writes the bincode claims encoding** of the same words. -/
+theorem serializeClaims_data (cs : Array (Array Aiur.G)) :
+    (MultiStark.serializeClaims cs).data.toList = encClaims (cs.map fun c => c.map gToGoldilocks) := by
+  simp [MultiStark.serializeClaims, encClaims, encVec, encMany, encU64, encFelt, encLE_eq,
+    MultiStark.u64le, List.flatMap, Array.toList_flatten, Function.comp_def, List.map_map,
+    Array.toList_map, gToGoldilocks]
+
+theorem decodeClaims_serializeClaims (cs : Array (Array Aiur.G))
+    (h : ClaimsWireOk (cs.map fun c => c.map gToGoldilocks)) :
+    decodeClaims (MultiStark.serializeClaims cs) = some (cs.map fun c => c.map gToGoldilocks) := by
+  have h1 : (MultiStark.serializeClaims cs).data.toList =
+      (encodeClaims (cs.map fun c => c.map gToGoldilocks)).data.toList := by
+    rw [serializeClaims_data]
+    simp [encodeClaims]
+  have h2 : decodeClaims (MultiStark.serializeClaims cs) =
+      decodeClaims (encodeClaims (cs.map fun c => c.map gToGoldilocks)) := by
+    simp only [decodeClaims, Decoder.run, h1]
+  rw [h2, decodeClaims_encodeClaims _ h]
+
+/-- `Aiur.G.ofNat n` is `n mod p`. -/
+theorem G_ofNat_val (n : ℕ) : (Aiur.G.ofNat n).val.toNat = n % Goldilocks.order := by
+  have hp : Aiur.gSize.toNat = Goldilocks.order := by decide
+  have hlt : n % Aiur.gSize.toNat < 2 ^ 64 :=
+    lt_trans (Nat.mod_lt _ (by decide)) (by decide)
+  unfold Aiur.G.ofNat
+  have hv : (n % Aiur.gSize.toNat).toUInt64.toNat = n % Aiur.gSize.toNat := by
+    rw [Nat.toUInt64_eq]
+    exact UInt64.toNat_ofNat_of_lt' hlt
+  have hin : (n % Aiur.gSize.toNat).toUInt64 < Aiur.gSize := by
+    rw [UInt64.lt_iff_toNat_lt, hv]; exact Nat.mod_lt _ (by decide)
+  dsimp only
+  simp only [hin, ↓reduceDIte]
+  rw [hv, hp]
+
+theorem toZMod_gToGoldilocks_ofNat (n : ℕ) :
+    Ix.Cert.MultiStark.baseToFp (gToGoldilocks (Aiur.G.ofNat n)) = (n : Fp) := by
+  simp only [Ix.Cert.MultiStark.baseToFp, Goldilocks.toZMod, gToGoldilocks]
+  rw [G_ofNat_val, ZMod.natCast_mod]
+  rfl
+
+/-- **The claims bytes of `ix verify` for an IxVM claim proof** decode to the single claim of
+`verify_claim` on `packDigest` of the claim's digest. -/
+theorem claimsFor_ixvmClaimsBytes (idx : ℕ) (claim : Ix.Claim) :
+    ClaimsFor idx (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim)))
+      (Ix.Cli.FormalAiur.ixvmClaimsBytes idx claim) := by
+  unfold Ix.Cli.FormalAiur.ixvmClaimsBytes
+  refine ⟨(Aiur.buildClaim idx (IxVM.ClaimHarness.packedDigestKey
+    (Address.blake3 (Ix.Claim.ser claim))) #[]).map gToGoldilocks, ?_, ?_⟩
+  · rw [decodeClaims_serializeClaims]
+    · simp
+    · refine ⟨by simp, fun c hc => ?_⟩
+      simp only [Array.map_singleton, Array.mem_singleton] at hc
+      subst hc
+      simp [Aiur.buildClaim, IxVM.ClaimHarness.packedDigestKey]
+  · have hb : ∀ (a : Array UInt8) (k : ℕ), a[k]! = a.getD k 0 := by
+      intro a k
+      simp only [getElem!_def, Array.getD_eq_getD_getElem?]
+      cases a[k]? <;> rfl
+    have hkey : ((IxVM.ClaimHarness.packedDigestKey (Address.blake3 (Ix.Claim.ser claim))).toList.map
+        gToGoldilocks).map Ix.Cert.MultiStark.baseToFp =
+        List.ofFn (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim))) := by
+      apply List.ext_getElem
+      · rw [List.length_ofFn]; simp [IxVM.ClaimHarness.packedDigestKey]
+      · intro i h1 h2
+        rw [List.getElem_ofFn]
+        simp only [IxVM.ClaimHarness.packedDigestKey, Array.toList_map, List.map_map,
+          List.getElem_map, Array.toList_range, List.getElem_range, Function.comp_apply,
+          toZMod_gToGoldilocks_ofNat, IxVM.Refinement.packDigest, hb]
+    simp only [Aiur.buildClaim, Array.append_empty, Array.toList_map, Array.toList_append,
+      claimFp, Aiur.functionChannel, List.map_append]
+    simp only [List.map_map] at hkey
+    simp [toZMod_gToGoldilocks_ofNat, hkey, List.cons_append]
+    try rfl
+
+-- The serialized claim of `verify_claim` (index `3`) on the digest words `0, 1, …, 7` decodes
+-- to the same words.
+#guard (decodeClaims (MultiStark.serializeClaims
+    #[Aiur.buildClaim 3 ((Array.range 8).map Aiur.G.ofNat) #[]])).map
+      (fun cs => cs.map fun c => c.map fun g => g.val.toNat) ==
+    some #[#[1, 3, 0, 1, 2, 3, 4, 5, 6, 7]]
+
+end Ix.Cert.IxVMBridge

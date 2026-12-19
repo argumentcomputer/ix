@@ -10,7 +10,7 @@ import Tests.Ix.Kernel.SourceIngressCompare
   `kernel-source-ingress` (`Tests.Ix.Kernel.SourceIngress`).
 * `kernel-source-ingress [--workers n] [--rows path] [--ixe path] [--no-certs] [--fiber-hints] [--collapse]
   [--bundle-evidence] Module…`: the modules' environment (default `Init`), with
-  `IxC.Kernel.PinGen.Certs` (the certificate theorems Source mode's evidence
+  `IxCK.Kernel.PinGen.Certs` (the certificate theorems Source mode's evidence
   is made of, `Ix.LeanIngress.sourceEvidence`; not with `--no-certs`), loaded
   from this toolchain's `.olean` files, canonicalized (`Ix.CanonM`) and
   condensed (`Ix.GraphM`, `Ix.CondenseM`) on `n` workers (default 8), and
@@ -44,7 +44,7 @@ namespace Tests.Ix.Kernel.SourceIngressMain
 open Tests.Ix.Kernel.SourceIngressStep
 
 /-- The module whose certificate theorems Source mode's evidence is. -/
-def certsModule : Lean.Name := `IxC.Kernel.PinGen.Certs
+def certsModule : Lean.Name := `IxCK.Kernel.PinGen.Certs
 
 structure Args where
   workers : Nat := 8
@@ -75,7 +75,7 @@ partial def parse (a : Args) : List String → Except String Args
 
 def main (args : List String) : IO UInt32 := do
   if args == ["--fixture"] then
-    return ← LSpec.lspecIO (.ofList [("kernel-source-ingress", Tests.Ix.Kernel.SourceIngress.suite)]) []
+    return ← LSpec.lspecMain (LSpec.describe "kernel-source-ingress" Tests.Ix.Kernel.SourceIngress.suite) []
   let a ← IO.ofExcept (parse {} args)
   let modules := if a.modules.isEmpty then #[`Init] else a.modules
   let t0 ← IO.monoMsNow
@@ -126,7 +126,7 @@ def main (args : List String) : IO UInt32 := do
     | some ρ => bundled.map (Ix.LeanIngress.evidenceSubst ρ)
     | none => bundled
   let r ← run pre env blocks a.workers (progress := true) (evidence := evidence) (hints := hints)
-    (collapse := collapse)
+    (collapse := collapse) (persist := true)
   if a.collapse then
     IO.println s!"collapse: {r.aliases} groups were an earlier group's alias"
   -- quotient Source's checks at the artifact (`Ix.LeanIngress.collapsedChecksUsing`, as

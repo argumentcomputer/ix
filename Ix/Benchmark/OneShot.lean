@@ -4,6 +4,8 @@ public import Ix.Benchmark.Common
 
 public section
 
+namespace Ix.Benchmark
+
 structure OneShot where
   benchTime : Nat
   throughput : Option Throughput := none
@@ -15,5 +17,7 @@ structure OneShot where
 structure E2ETotal where
   totalNs : Float
   deriving Lean.ToJson, Lean.FromJson, Repr
+
+end Ix.Benchmark
 
 end

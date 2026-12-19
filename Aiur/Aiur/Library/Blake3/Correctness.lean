@@ -327,7 +327,10 @@ theorem g_spec (state : Block) (j : Fin 8) (mx my : UInt32) :
          (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14)]
     let (a, b, c, d) := cols[j]
     g state a b c d mx my := by
-  fin_cases j <;> rfl
+  rcases j with ⟨j, hj⟩
+  match j, hj with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+  | _ + 8, hj => omega
 
 /-! ### 4. `round`, `permute`, and `compress` Specifications -/
 
@@ -352,7 +355,15 @@ theorem round_spec (state m : Block) :
 `schedules[r]`. -/
 theorem permute_spec (m : Block) (r : Fin 7) (k : Fin 16) :
     ((permute^[r.val]) m)[k.val] = m[(schedules[r])[k.val]] := by
-  fin_cases r <;> fin_cases k <;> rfl
+  rcases r with ⟨r, hr⟩
+  rcases k with ⟨k, hk⟩
+  match r, hr with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ =>
+    match k, hk with
+    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _
+    | 8, _ | 9, _ | 10, _ | 11, _ | 12, _ | 13, _ | 14, _ | 15, _ => rfl
+    | _ + 16, hk => omega
+  | _ + 7, hr => omega
 
 theorem round_permute_spec (state m : Block) (r : Fin 7) :
     compressInnerJ state ((permute^[r.val]) m) = round state m schedules[r] := by

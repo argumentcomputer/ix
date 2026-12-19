@@ -86,7 +86,7 @@ fn fixture<C: KzgCurve>(
     main_width: 2,
     preprocessed_height: fixed.values.len() / fixed.width,
     preprocessed_width: fixed.width,
-    preprocessed: Some(fixed),
+    preprocessed: Some(Arc::new(fixed)),
     num_lookups: spec.lookups.len(),
     stage_2_width: groups,
     num_publics: 4,

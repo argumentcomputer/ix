@@ -10,7 +10,13 @@
 //! Binding is by fingerprint: the bundle's [`compiled_fingerprint`] must
 //! equal that of the backend's own population description, which covers the
 //! trace artifact, the certified placements, the seed schema, the hint
-//! contract and the ABI version. A stale bundle is rejected, never ignored.
+//! contract and the ABI version. Under explicit `AIUR_GPU_TRACE=compiled`, a
+//! stale or unmatched bundle is rejected as a hard error. Under the default
+//! (unset `AIUR_GPU_TRACE`, or explicit `AIUR_GPU_TRACE=compiled-or-cpu`), an
+//! unmatched or stale bundle warns and falls back to CPU trace population
+//! rather than the serialized GPU interpreter; under
+//! `AIUR_GPU_TRACE=compiled+generated`, it warns and falls back to the GPU
+//! interpreter.
 //! Circuits a bundle does not cover keep the CPU provider, or with
 //! `AIUR_GPU_TRACE=compiled+generated` the interpreter.
 use super::*;
@@ -31,6 +37,8 @@ use std::{
 pub type Launch = unsafe extern "C" fn(
   device: i32,
   circuit: *const c_void,
+  arenas: *const c_void,
+  arena_count: u64,
   callees: *const u32,
   callee_count: u32,
   output: *mut u64,
@@ -108,52 +116,285 @@ impl Selection {
   }
 }
 
-/// Binds the registered bundle matching `backend` and restricts the device
-/// circuits to those it covers, unless `interpreter` keeps the others. Only
-/// circuits the interpreter's record upload supports (`circuits[ci]`) can be
-/// compiled; `callees` is the upload's list of lookup tables.
-pub(super) fn select<B: WitnessField>(
-  backend: &Backend<'_, '_, B>,
-  circuits: &mut [bool],
-  callees: &mut Vec<Source>,
-  interpreter: bool,
-) -> Result<Selection, String> {
-  let bundles = BUNDLES.lock().unwrap_or_else(PoisonError::into_inner).clone();
+/// Fallback behavior when no compiled trace bundle matches a program, the
+/// matching bundle's fingerprint/ABI is stale, or a circuit is uncovered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Fallback {
+  /// Hard error on unmatched or stale bundles (`AIUR_GPU_TRACE=compiled`);
+  /// uncovered circuits fall back to CPU host population.
+  Strict,
+  /// Warn and fall back to CPU host population on unmatched, stale, or
+  /// zero-bound bundles (default unset `AIUR_GPU_TRACE`, or
+  /// `AIUR_GPU_TRACE=compiled-or-cpu`); uncovered circuits run on CPU.
+  Cpu,
+  /// Warn and fall back to the GPU interpreter on unmatched, stale, or
+  /// uncovered circuits (`AIUR_GPU_TRACE=compiled+generated`).
+  Interpreter,
+}
+
+/// Selects the registered bundles whose `program` matches `identity`.
+/// Under [`Fallback::Strict`] (`AIUR_GPU_TRACE=compiled`), having no matching
+/// bundle is a hard error; under [`Fallback::Cpu`] (default unset /
+/// `compiled-or-cpu`), it warns and returns `Ok(None)` for CPU trace
+/// population; under [`Fallback::Interpreter`] (`compiled+generated`), it warns
+/// and returns `Ok(None)` so the GPU interpreter fills the program's circuits.
+fn match_program<'a>(
+  bundles: &[&'a Bundle],
+  identity: &str,
+  fallback: Fallback,
+) -> Result<Option<Vec<&'a Bundle>>, String> {
   if bundles.is_empty() {
+    if fallback == Fallback::Cpu {
+      return Ok(None);
+    }
     return Err(
       "AIUR_GPU_TRACE=compiled, but no compiled trace bundle is registered"
         .into(),
     );
   }
-  let identity = program_identity(backend.plan.program().program());
   let candidates: Vec<_> =
-    bundles.iter().filter(|b| b.program == identity).collect();
-  let Some(&&first) = candidates.first() else {
-    // No bundle is for this program (for instance the recursive verifier
-    // in a session that links only the IxVM bundle): every function
-    // circuit reports `not_compiled` and stays on the host, or on the
-    // interpreter when it is also selected.
-    if !interpreter {
-      callees.clear();
-      circuits.fill(false);
-    }
-    return Ok(Selection {
-      tag: "none",
-      circuits: (0..circuits.len()).map(|_| None).collect(),
-    });
-  };
-  let expected = compiled_fingerprint(&backend.plan.describe()?);
-  let bundle = *candidates
+    bundles.iter().copied().filter(|b| b.program == identity).collect();
+  if !candidates.is_empty() {
+    return Ok(Some(candidates));
+  }
+  let registered = bundles
     .iter()
-    .find(|b| b.fingerprint == expected && b.abi == COMPILED_ABI_VERSION)
+    .map(|b| format!("{} ({})", b.tag, b.program))
+    .collect::<Vec<_>>()
+    .join(", ");
+  match fallback {
+    Fallback::Strict => Err(format!(
+      "AIUR_GPU_TRACE=compiled: no registered compiled trace bundle matches \
+       program {identity} (registered: {registered}); rebuild with the \
+       current artifact or use AIUR_GPU_TRACE=compiled-or-cpu / \
+       AIUR_GPU_TRACE=compiled+generated"
+    )),
+    Fallback::Cpu => {
+      eprintln!(
+        "[aiur/gpu] no registered compiled trace bundle matches program \
+         {identity} (registered: {registered}); falling back to CPU trace \
+         population"
+      );
+      Ok(None)
+    },
+    Fallback::Interpreter => {
+      eprintln!(
+        "[aiur/gpu] no registered compiled trace bundle matches program \
+         {identity} (registered: {registered}); falling back to GPU interpreter"
+      );
+      Ok(None)
+    },
+  }
+}
+
+/// Environment variable overriding the per-thread CUDA local-memory stack cap
+/// (in bytes) for compiled trace writers. Set to `"0"`, `"off"`, `"none"`, or
+/// `"unlimited"` to disable stack filtering, or to a positive byte count to
+/// override the automatic device-derived cap.
+pub const MAX_STACK_BYTES_ENV: &str = "AIUR_GPU_COMPILED_MAX_STACK_BYTES";
+
+/// Fraction denominator of total GPU VRAM budgeted for CUDA's per-context
+/// local-memory backing store (`total_vram / 64`, ~1.56% of VRAM).
+///
+/// CUDA grows a context's per-thread local-memory backing store permanently to
+/// `max_stack_bytes_launched * multiProcessorCount * maxThreadsPerMultiProcessor`
+/// and never shrinks it until context teardown. Skipping compiled writers above
+/// this threshold prevents a single rare high-spill circuit from permanently
+/// consuming tens of gigabytes of VRAM on wide GPUs.
+const LOCAL_MEM_BUDGET_DIVISOR: u64 = 64;
+
+/// Parsed [`MAX_STACK_BYTES_ENV`] override.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StackCapSetting {
+  /// Derive the cap automatically from device VRAM and thread capacity.
+  Auto,
+  /// Explicitly disable stack-size filtering.
+  Unlimited,
+  /// Enforce an explicit per-thread byte ceiling.
+  Bytes(u64),
+}
+
+/// Parses `AIUR_GPU_COMPILED_MAX_STACK_BYTES`.
+fn parse_max_stack_env(raw: Option<&str>) -> Result<StackCapSetting, String> {
+  let Some(value) = raw.map(str::trim) else {
+    return Ok(StackCapSetting::Auto);
+  };
+  if value.is_empty()
+    || value == "0"
+    || value.eq_ignore_ascii_case("off")
+    || value.eq_ignore_ascii_case("none")
+    || value.eq_ignore_ascii_case("unlimited")
+  {
+    return Ok(StackCapSetting::Unlimited);
+  }
+  let bytes = value.parse::<u64>().map_err(|err| {
+    format!("{MAX_STACK_BYTES_ENV}: invalid byte cap {value:?}: {err}")
+  })?;
+  Ok(StackCapSetting::Bytes(bytes))
+}
+
+/// Computes the default per-thread stack ceiling in bytes for a GPU with
+/// `total_device_bytes` of VRAM and `max_resident_threads` hardware thread
+/// slots (`multiProcessorCount * maxThreadsPerMultiProcessor`).
+fn default_stack_cap_bytes(
+  total_device_bytes: u64,
+  max_resident_threads: u64,
+) -> Option<u64> {
+  if total_device_bytes == 0 || max_resident_threads == 0 {
+    return None;
+  }
+  let budget = total_device_bytes / LOCAL_MEM_BUDGET_DIVISOR;
+  Some((budget / max_resident_threads).max(1))
+}
+
+/// Extracts the leading decimal byte count before `marker` (e.g. `"416 bytes
+/// cumulative stack size"` or `"416 bytes stack frame"`).
+fn extract_bytes_before(line: &str, marker: &str) -> Option<u64> {
+  let idx = line.find(marker)?;
+  let prefix = line[..idx].trim_end();
+  let digits = prefix.rsplit(|c: char| !c.is_ascii_digit()).next()?;
+  if digits.is_empty() {
+    return None;
+  }
+  digits.parse::<u64>().ok()
+}
+
+/// Parses a bundle's `ptxas -v` report into a map from circuit index `ci`
+/// (from `== aiur_tracegen_<tag>_<ci>.cu` headers) to the maximum per-thread
+/// stack size (in bytes) reported for that unit.
+fn parse_ptxas_stack_bytes(
+  ptxas: &str,
+  tag: &str,
+) -> std::collections::HashMap<usize, u64> {
+  let prefix = format!("aiur_tracegen_{tag}_");
+  let mut out = std::collections::HashMap::new();
+  let mut current: Option<usize> = None;
+  for line in ptxas.lines() {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("==") {
+      let unit = rest.trim();
+      let stem = unit.strip_suffix(".cu").unwrap_or(unit);
+      current = stem
+        .strip_prefix(&prefix)
+        .and_then(|digits| digits.parse::<usize>().ok());
+      continue;
+    }
+    let Some(ci) = current else {
+      continue;
+    };
+    let stack = extract_bytes_before(trimmed, " bytes cumulative stack size")
+      .or_else(|| extract_bytes_before(trimmed, " bytes stack frame"));
+    if let Some(bytes) = stack {
+      let entry = out.entry(ci).or_insert(0);
+      *entry = (*entry).max(bytes);
+    }
+  }
+  out
+}
+
+/// Resolves `(max_stack_bytes, max_resident_threads)` for `device`.
+fn resolve_stack_cap(device: i32) -> Result<(Option<u64>, u64), String> {
+  let mut hw_threads = 0u64;
+  // SAFETY: plain CUDA device attribute query into a valid out-pointer.
+  let hw_ok =
+    unsafe { aiur_gpu_device_thread_capacity(device, &raw mut hw_threads) }
+      == 0;
+  let hw_threads = if hw_ok { hw_threads } else { 0 };
+  let env_raw = match std::env::var(MAX_STACK_BYTES_ENV) {
+    Ok(v) => Some(v),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(err) => return Err(format!("{MAX_STACK_BYTES_ENV}: {err}")),
+  };
+  match parse_max_stack_env(env_raw.as_deref())? {
+    StackCapSetting::Unlimited => return Ok((None, hw_threads)),
+    StackCapSetting::Bytes(bytes) => return Ok((Some(bytes), hw_threads)),
+    StackCapSetting::Auto => {},
+  }
+  let mut free = 0usize;
+  let mut total = 0usize;
+  // SAFETY: plain CUDA memory query into valid out-pointers.
+  let mem_ok =
+    unsafe { aiur_gpu_memory_info(device, &raw mut free, &raw mut total) } == 0;
+  if !mem_ok || hw_threads == 0 {
+    return Ok((None, hw_threads));
+  }
+  Ok((default_stack_cap_bytes(total as u64, hw_threads), hw_threads))
+}
+
+/// Binds the registered bundle matching `backend` and restricts the device
+/// circuits to those it covers, unless `fallback == Fallback::Interpreter`
+/// keeps the others. Returns `Ok(None)` under [`Fallback::Cpu`] when no
+/// matching bundle applies (or zero circuits bind) so callers skip device
+/// trace population and use parallel CPU population instead. Only circuits
+/// the interpreter's record upload supports (`circuits[ci]`) can be compiled;
+/// `callees` is the upload's list of lookup tables.
+pub(super) fn select<B: WitnessField>(
+  backend: &Backend<'_, '_, B>,
+  circuits: &mut [bool],
+  callees: &mut Vec<Source>,
+  fallback: Fallback,
+) -> Result<Option<Selection>, String> {
+  let bundles = BUNDLES.lock().unwrap_or_else(PoisonError::into_inner).clone();
+  let identity = program_identity(backend.plan.program().program());
+  let Some(candidates) = match_program(&bundles, &identity, fallback)? else {
+    return match fallback {
+      Fallback::Cpu => Ok(None),
+      Fallback::Interpreter => Ok(Some(Selection {
+        tag: "none",
+        circuits: (0..circuits.len()).map(|_| None).collect(),
+      })),
+      Fallback::Strict => {
+        unreachable!("strict match_program never returns Ok(None)")
+      },
+    };
+  };
+  let first = candidates[0];
+  let expected = compiled_fingerprint(&backend.plan.describe()?);
+  let Some(bundle) = candidates
+    .iter()
     .copied()
-    .ok_or_else(|| {
-      format!(
-        "stale compiled trace bundle {}: built for {} (ABI {}), this trace \
-         plan is {expected} (ABI {COMPILED_ABI_VERSION})",
-        first.tag, first.fingerprint, first.abi
-      )
-    })?;
+    .find(|b| b.fingerprint == expected && b.abi == COMPILED_ABI_VERSION)
+  else {
+    match fallback {
+      Fallback::Cpu => {
+        eprintln!(
+          "[aiur/gpu] compiled trace bundle {} (built for {} ABI {}) does not \
+           match loaded {} trace plan ({} ABI {}); falling back to CPU trace \
+           population",
+          first.tag,
+          first.fingerprint,
+          first.abi,
+          identity,
+          expected,
+          COMPILED_ABI_VERSION
+        );
+        return Ok(None);
+      },
+      Fallback::Interpreter => {
+        eprintln!(
+          "[aiur/gpu] compiled trace bundle {} (built for {} ABI {}) does not \
+           match loaded {} trace plan ({} ABI {}); falling back to GPU interpreter",
+          first.tag,
+          first.fingerprint,
+          first.abi,
+          identity,
+          expected,
+          COMPILED_ABI_VERSION
+        );
+        return Ok(Some(Selection {
+          tag: "none",
+          circuits: (0..circuits.len()).map(|_| None).collect(),
+        }));
+      },
+      Fallback::Strict => {
+        return Err(format!(
+          "stale compiled trace bundle {}: built for {} (ABI {}), this trace \
+           plan is {expected} (ABI {COMPILED_ABI_VERSION})",
+          first.tag, first.fingerprint, first.abi
+        ));
+      },
+    }
+  };
   let function = |name: &str| {
     backend
       .plan
@@ -163,6 +404,14 @@ pub(super) fn select<B: WitnessField>(
       .position(|f| f.name == name)
       .ok_or_else(|| format!("compiled bundle names unknown function {name:?}"))
   };
+  let (stack_cap, hw_threads) = resolve_stack_cap(backend.device)?;
+  let stack_by_circuit = if stack_cap.is_some() && !bundle.ptxas.is_empty() {
+    parse_ptxas_stack_bytes(bundle.ptxas, bundle.tag)
+  } else {
+    std::collections::HashMap::new()
+  };
+  let mut skipped_stack = 0usize;
+  let mut max_skipped_stack = 0u64;
   let mut chosen: Vec<Option<&CompiledCircuit>> = vec![None; circuits.len()];
   for compiled in bundle.circuits {
     let ci = backend.names[..backend.members.len()]
@@ -182,12 +431,34 @@ pub(super) fn select<B: WitnessField>(
         compiled.name
       ));
     }
+    if let Some(cap) = stack_cap
+      && let Some(&stack) = stack_by_circuit.get(&ci)
+      && stack > cap
+    {
+      skipped_stack += 1;
+      max_skipped_stack = max_skipped_stack.max(stack);
+      continue;
+    }
     if circuits[ci] {
       chosen[ci] = Some(compiled);
     }
   }
-  if !interpreter {
-    callees.clear();
+  if skipped_stack > 0 && std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
+    let cap = stack_cap.unwrap_or(0);
+    let est_mib = u128::from(max_skipped_stack)
+      .saturating_mul(u128::from(hw_threads))
+      >> 20;
+    eprintln!(
+      "[aiur/gpu] compiled bundle {}: skipped {skipped_stack} high-stack \
+       circuit(s) above {cap} B/thread cap (max {max_skipped_stack} B/thread, \
+       ~{est_mib} MiB local-memory backing store)",
+      bundle.tag,
+    );
+  }
+  if fallback != Fallback::Interpreter {
+    // Keep existing `callees` slots intact: `aiur_gpu_count_ranges` still runs
+    // `plans.programs[f].code` with slot indices baked during `DevicePlans::select`,
+    // while `Image::new` leaves unused slots empty (`count = 0`, zero allocation).
     for (on, compiled) in circuits.iter_mut().zip(&chosen) {
       *on = compiled.is_some();
     }
@@ -211,14 +482,29 @@ pub(super) fn select<B: WitnessField>(
           callees.push(source);
           callees.len() - 1
         });
-      slots.push(u32::try_from(slot).map_err(|_| "too many callees")?);
+      slots.push(
+        u32::try_from(slot).map_err(|e| format!("too many callees: {e}"))?,
+      );
     }
     bound.push(Some(Bound { launch: compiled.launch, callees: slots }));
   }
-  Ok(Selection { tag: bundle.tag, circuits: bound })
+  let selection = Selection { tag: bundle.tag, circuits: bound };
+  if fallback == Fallback::Cpu && selection.bound() == 0 {
+    return Ok(None);
+  }
+  Ok(Some(selection))
 }
 
 unsafe extern "C" {
+  fn aiur_gpu_memory_info(
+    device: i32,
+    free_bytes: *mut usize,
+    total_bytes: *mut usize,
+  ) -> i32;
+  fn aiur_gpu_device_thread_capacity(
+    device: i32,
+    max_resident_threads: *mut u64,
+  ) -> i32;
   fn aiur_gpu_malloc(
     device: i32,
     bytes: usize,
@@ -264,6 +550,8 @@ impl Selection {
     ci: usize,
     device: i32,
     circuit: *const c_void,
+    arenas: *const c_void,
+    arena_count: u64,
     output: *mut u64,
     base: usize,
     first: usize,
@@ -273,16 +561,20 @@ impl Selection {
     status: *mut c_void,
   ) -> Result<(), String> {
     let bound = self.circuits[ci].as_ref().ok_or("not a compiled circuit")?;
-    // SAFETY: the descriptor and its device pointers belong to a live
-    // device record; the caller owns `rows * width` words at `output`, the
-    // device error word and the page-locked status.
+    let callee_count = u32::try_from(bound.callees.len())
+      .map_err(|e| format!("too many callees: {e}"))?;
+    // SAFETY: the descriptor, advice arenas and device pointers belong to a
+    // live device record; the caller owns `rows * width` words at `output`,
+    // the device error word and the page-locked status.
     check(
       unsafe {
         (bound.launch)(
           device,
           circuit,
+          arenas,
+          arena_count,
           bound.callees.as_ptr(),
-          bound.callees.len() as u32,
+          callee_count,
           output,
           base as u64,
           first as u64,
@@ -350,15 +642,18 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     rows: usize,
   ) -> Result<Vec<u64>, String> {
     let width = self.system.circuits[ci].main_width;
+    let lanes = self.circuit_lanes[ci];
     let mut starts = vec![];
     let mut first = 0usize;
     for &f in &self.members[ci] {
       starts.push((first, f));
       first += record.queries.tables[f].len();
     }
+    let total_logical = first;
     let mut values = vec![Val::ZERO; rows * width];
-    let fill = |(offset, row): (usize, &mut [Val])| -> Result<(), String> {
-      let index = base + offset;
+    let fill_one = |index: usize,
+                    lane_row: &mut [Val]|
+     -> Result<(&grouping::Placement, u64), String> {
       let (start, function) =
         starts[starts.partition_point(|&(s, _)| s <= index) - 1];
       let query = index - start;
@@ -372,7 +667,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           (table, query),
           &mut Vec::new(),
           &mut Vec::new(),
-          |column, value| row[placement.columns[column]] = B::into_stark(value),
+          |column, value| {
+            lane_row[placement.columns[column]] = B::into_stark(value)
+          },
         )
       } else {
         let mut source = Vec::new();
@@ -383,11 +680,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             query,
             (&mut Vec::new(), &mut Vec::new()),
             &mut source,
-            &mut RangeCounts::default(),
+            None,
           )
           .map(|()| {
             for (&column, &value) in placement.columns.iter().zip(&source) {
-              row[column] = B::into_stark(value);
+              lane_row[column] = B::into_stark(value);
             }
           })
       };
@@ -397,7 +694,26 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           self.plan.artifact.functions[function].name
         )
       })?;
-      placement.finish(row, multiplicity);
+      Ok((placement, multiplicity))
+    };
+    let fill = |(offset, row): (usize, &mut [Val])| -> Result<(), String> {
+      let phys_index = base + offset;
+      if lanes == 1 {
+        let (placement, multiplicity) = fill_one(phys_index, row)?;
+        placement.finish(row, multiplicity);
+      } else {
+        let lane_width = width / lanes - 1;
+        let logical_base = phys_index * lanes;
+        let logical_end = (logical_base + lanes).min(total_logical);
+        for lane in 0..(logical_end.saturating_sub(logical_base)) {
+          let lane_offset = lane * lane_width;
+          let (placement, multiplicity) = fill_one(
+            logical_base + lane,
+            &mut row[lane_offset..lane_offset + lane_width],
+          )?;
+          placement.finish_lane(row, lane, lane_width, multiplicity);
+        }
+      }
       Ok(())
     };
     #[cfg(feature = "parallel")]
@@ -452,8 +768,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       // (base, height, real rows, first, rows)
       let tiles = [
         (0, padded, total, 0, padded),
-        (shard_base, shard, shard_real, shard - 5, 65_537),
-        (shard_base, shard, shard_real, 7.min(shard - 1), 1000.min(shard)),
+        (shard_base, shard, shard_real, shard.saturating_sub(5), 65_537),
+        (
+          shard_base,
+          shard,
+          shard_real,
+          7.min(shard.saturating_sub(1)),
+          1000.min(shard),
+        ),
       ];
       const TILE: usize = 1 << 16;
       let tile = TILE.min(padded);
@@ -518,14 +840,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           if device.height(ci).is_none() {
             continue;
           }
-          let trace = gpu::DeviceTrace {
-            record: Arc::clone(device),
-            circuit: ci,
+          let trace = gpu::DeviceTrace::new(
+            Arc::clone(device),
+            ci,
             base,
             height,
             real_rows,
-            rows: None,
-          };
+            None,
+          );
           let mut output = vec![Val::ZERO; tile_rows * width];
           let start = std::time::Instant::now();
           multi_stark::witness::TraceGenerator::write_rows(
@@ -565,5 +887,135 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       }
     }
     Ok((hosts, checks, timings))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const SAMPLE_BUNDLE: Bundle = Bundle {
+    tag: "ixvm",
+    abi: COMPILED_ABI_VERSION,
+    program: "prog-aaaa",
+    fingerprint: "fp-1111",
+    circuits: &[],
+    skipped: &[],
+    ptxas: "",
+  };
+
+  #[test]
+  fn match_program_errors_when_no_bundle_is_registered() {
+    let Err(err) = match_program(&[], "prog-aaaa", Fallback::Strict) else {
+      panic!("expected error when no bundle is registered");
+    };
+    assert!(err.contains("no compiled trace bundle is registered"), "{err}");
+  }
+
+  #[test]
+  fn match_program_strict_rejects_mismatched_program_identity() {
+    let Err(err) =
+      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", Fallback::Strict)
+    else {
+      panic!("expected error when program identity does not match");
+    };
+    assert!(err.contains("AIUR_GPU_TRACE=compiled"), "{err}");
+    assert!(err.contains("prog-bbbb"), "{err}");
+    assert!(err.contains("ixvm (prog-aaaa)"), "{err}");
+  }
+
+  #[test]
+  fn match_program_cpu_mode_falls_back_on_mismatch_or_empty() {
+    assert!(match_program(&[], "prog-aaaa", Fallback::Cpu).unwrap().is_none());
+    assert!(
+      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", Fallback::Cpu)
+        .unwrap()
+        .is_none()
+    );
+  }
+
+  #[test]
+  fn match_program_interpreter_mode_falls_back_on_mismatch() {
+    assert!(
+      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", Fallback::Interpreter)
+        .unwrap()
+        .is_none()
+    );
+  }
+
+  #[test]
+  fn match_program_selects_matching_bundle() {
+    let matched =
+      match_program(&[&SAMPLE_BUNDLE], "prog-aaaa", Fallback::Strict)
+        .unwrap()
+        .unwrap();
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].tag, "ixvm");
+  }
+
+  #[test]
+  fn parse_ptxas_stack_bytes_extracts_max_per_unit() {
+    let report = "\
+== aiur_tracegen_ixvm_0.cu
+ptxas info    : 0 bytes gmem
+0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers
+== aiur_tracegen_ixvm_450.cu
+ptxas info    : Function properties for circuit_kernel
+92960 bytes stack frame, 96 bytes spill stores, 96 bytes spill loads
+ptxas info    : Used 96 registers, used 0 barriers, 92960 bytes cumulative stack size
+ptxas info    : Function properties for fill_2
+0 bytes stack frame, 47640 bytes spill stores, 47872 bytes spill loads
+== aiur_tracegen_ixvm_12.cu
+512 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 0 barriers, 1280 bytes cumulative stack size
+== aiur_tracegen_aggregation_99.cu
+ptxas info    : Used 120 registers, used 0 barriers, 65536 bytes cumulative stack size
+";
+    let parsed = parse_ptxas_stack_bytes(report, "ixvm");
+    assert_eq!(parsed.get(&0), Some(&0));
+    assert_eq!(parsed.get(&450), Some(&92_960));
+    assert_eq!(parsed.get(&12), Some(&1_280));
+    assert_eq!(parsed.get(&99), None);
+  }
+
+  #[test]
+  fn parse_max_stack_env_handles_defaults_disable_and_overrides() {
+    assert_eq!(parse_max_stack_env(None).unwrap(), StackCapSetting::Auto);
+    assert_eq!(
+      parse_max_stack_env(Some("")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("0")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("off")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("unlimited")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("4096")).unwrap(),
+      StackCapSetting::Bytes(4096)
+    );
+    assert!(parse_max_stack_env(Some("not-a-number")).is_err());
+  }
+
+  #[test]
+  fn default_stack_cap_scales_with_vram_and_thread_capacity() {
+    assert_eq!(default_stack_cap_bytes(0, 288_768), None);
+    assert_eq!(default_stack_cap_bytes(100 << 30, 0), None);
+    // 96 GiB GPU with 188 SMs * 1536 threads/SM = 288,768 hardware threads:
+    // 96 GiB / 64 / 288,768 ~= 5,578 B/thread (<= 1.56% of VRAM).
+    let cap_96g = default_stack_cap_bytes(96u64 << 30, 188 * 1536).unwrap();
+    assert!((5_000..=6_000).contains(&cap_96g), "cap_96g={cap_96g}");
+    // 24 GiB GPU with 128 SMs * 1536 threads/SM = 196,608 hardware threads:
+    // 24 GiB / 64 / 196,608 = 2,048 B/thread.
+    let cap_24g = default_stack_cap_bytes(24u64 << 30, 128 * 1536).unwrap();
+    assert_eq!(cap_24g, 2_048);
   }
 }

@@ -13,7 +13,7 @@ use crate::lean::LeanOptionField;
 use aggregate_controller::catalog;
 use ix_common::address::Address;
 use ix_prover::{
-  aggregate::{AggregateConfig, CatalogConfig, LaneConfig, NormalizeConfig},
+  aggregate::{AggregateConfig, CatalogConfig, LaneConfig},
   protocol::{Options, RetentionPolicy},
   system::ProtocolParameters,
   tools::{Outcome, Planned},
@@ -36,23 +36,21 @@ lean_ffi::lean_inductive! {
   LeanPlanSummary [ { num_obj: 3, num_8: 2 } ];
   /// `plan`, `report`; `status`.
   LeanOutcome [ { num_obj: 2, num_32: 1 } ];
-  /// `manifest` … `options` (ten objects); `useCache`, `useIndex`,
+  /// `manifest` … `storeDir` (eleven objects); `useCache`, `useIndex`,
   /// `claimsOnly`, `assumeBinding`, `fresh`.
-  LeanLaneConfig [ { num_obj: 10, num_8: 5 } ];
+  LeanLaneConfig [ { num_obj: 11, num_8: 5 } ];
   LeanLaneResult [
     { num_obj: 2 },  // root: `address`, `claimTraceShards`
     { num_obj: 1 },  // claims
   ];
-  /// `manifest` … `options` (ten objects); `planOnly`, `useCache`,
+  /// `manifest` … `storeDir` (eleven objects); `planOnly`, `useCache`,
   /// `writeOutputs`, `wrapRoot`, `assumeBinding`.
-  LeanAggregateConfig [ { num_obj: 10, num_8: 5 } ];
+  LeanAggregateConfig [ { num_obj: 11, num_8: 5 } ];
   /// `label`, `claim`, `bindingSection`, `literalClass`, `axiomLeaves`.
   LeanCatalogMember [ { num_obj: 5 } ];
-  /// `members`, `proofs`, `expectedRoot`, `device`, `options`; `useCache`,
-  /// `writeOutputs`.
-  LeanCatalogConfig [ { num_obj: 5, num_8: 2 } ];
-  /// `device`, `options`.
-  LeanNormalizeConfig [ { num_obj: 2 } ];
+  /// `members`, `proofs`, `expectedRoot`, `device`, `options`, `storeDir`;
+  /// `useCache`, `writeOutputs`.
+  LeanCatalogConfig [ { num_obj: 6, num_8: 2 } ];
 }
 
 /// `object` as the Lean type `T`, checked against its layouts first: a
@@ -198,6 +196,7 @@ pub(super) fn lane_config(
     })?,
     binding_proof: option(c.get_obj(8), address)?,
     options: options(c.get_obj(9))?,
+    store_dir: option(c.get_obj(10), |p| Ok(PathBuf::from(string(p))))?,
     use_cache: flag(c.get_num_8(0))?,
     use_index: flag(c.get_num_8(1))?,
     claims_only: flag(c.get_num_8(2))?,
@@ -221,6 +220,7 @@ pub(super) fn aggregate_config(
     subtree: option(c.get_obj(7), nat)?,
     binding_proof: option(c.get_obj(8), address)?,
     options: options(c.get_obj(9))?,
+    store_dir: option(c.get_obj(10), |p| Ok(PathBuf::from(string(p))))?,
     plan_only: flag(c.get_num_8(0))?,
     use_cache: flag(c.get_num_8(1))?,
     write_outputs: flag(c.get_num_8(2))?,
@@ -260,18 +260,9 @@ pub(super) fn catalog_config(
     expected_root: bytes(c.get_obj(2)),
     device: device(c.get_obj(3))?,
     options: options(c.get_obj(4))?,
+    store_dir: option(c.get_obj(5), |p| Ok(PathBuf::from(string(p))))?,
     use_cache: flag(c.get_num_8(0))?,
     write_outputs: flag(c.get_num_8(1))?,
-  })
-}
-
-pub(super) fn normalize_config(
-  object: LeanNormalizeConfig<LeanBorrowed<'_>>,
-) -> Result<NormalizeConfig, String> {
-  let c = record(*object.inner(), LeanNormalizeConfig, "NormalizeConfig")?;
-  Ok(NormalizeConfig {
-    device: device(c.get_obj(0))?,
-    options: options(c.get_obj(1))?,
   })
 }
 

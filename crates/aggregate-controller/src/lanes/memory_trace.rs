@@ -83,6 +83,14 @@ fn field(text: &str, name: &str) -> usize {
     .map_or(0, |kb| kb << 10)
 }
 
+/// Current process resident set size (`VmRSS`) in bytes from
+/// `/proc/self/status`, or `None` when unavailable (e.g. non-Linux hosts).
+pub(super) fn current_rss_bytes() -> Option<usize> {
+  let status = std::fs::read_to_string("/proc/self/status").ok()?;
+  let rss = field(&status, "VmRSS");
+  (rss > 0).then_some(rss)
+}
+
 fn kernel() -> Kernel {
   let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
   let rollup =

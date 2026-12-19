@@ -1,0 +1,94 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `fannkuch`, rung K4.
+
+   Ports FannkuchBench from IxCC/benchmarks/fixtures/fannkuch/Fannkuch.lean
+   (CLBG Fannkuch-Redux over mutable int arrays).
+
+   Numbers: Lean `Nat` / `UInt32` are CakeML `int` (exact).
+   Test n = 7 (16000000340), bench n = 10 (38000073462).
+
+   I/O: ./fannkuch N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/fannkuch/fannkuch.cml > fannkuch.S
+     $BENCH_GCC -O2 -o fannkuch fannkuch.S $BENCH_CAKE_FFI -lm *)
+
+fun init_arr_loop a n i =
+  if i < n then (Array.update a i i; init_arr_loop a n (i + 1)) else a;
+
+fun init_arr n = init_arr_loop (Array.array n 0) n 0;
+
+fun copy_arr src dst n i =
+  if i < n then (Array.update dst i (Array.sub src i); copy_arr src dst n (i + 1)) else ();
+
+fun rev_prefix perm lo hi =
+  if lo < hi then
+    let val t = Array.sub perm lo in
+      Array.update perm lo (Array.sub perm hi);
+      Array.update perm hi t;
+      rev_prefix perm (lo + 1) (hi - 1)
+    end
+  else ();
+
+fun count_flips perm flips =
+  let val k = Array.sub perm 0 in
+    if k = 0 then flips
+    else (rev_prefix perm 0 k; count_flips perm (flips + 1))
+  end;
+
+fun rot_loop perm1 r i =
+  if i < r then (Array.update perm1 i (Array.sub perm1 (i + 1)); rot_loop perm1 r (i + 1)) else ();
+
+fun rotate_left perm1 r =
+  let val p0 = Array.sub perm1 0 in
+    rot_loop perm1 r 0;
+    Array.update perm1 r p0
+  end;
+
+fun reset_counts count r =
+  if r > 1 then (Array.update count (r - 1) r; reset_counts count (r - 1)) else r;
+
+fun advance n perm1 count r =
+  if r = n then (False, r)
+  else
+    (rotate_left perm1 r;
+     let val cr = Array.sub count r - 1 in
+       Array.update count r cr;
+       if cr > 0 then (True, r) else advance n perm1 count (r + 1)
+     end);
+
+fun run_loop n perm perm1 count r max_flips pos_sum neg_sum is_even =
+  let
+    val r' = reset_counts count r
+    val flips =
+      if Array.sub perm1 0 = 0 then 0
+      else (copy_arr perm1 perm n 0; count_flips perm 0)
+    val max_flips' = if flips > max_flips then flips else max_flips
+    val pos_sum' = if is_even then pos_sum + flips else pos_sum
+    val neg_sum' = if is_even then neg_sum else neg_sum + flips
+    val (cont, r'') = advance n perm1 count r'
+  in
+    if cont then
+      run_loop n perm perm1 count r'' max_flips' pos_sum' neg_sum' (not is_even)
+    else
+      (max_flips', pos_sum', neg_sum')
+  end;
+
+fun entry n =
+  if n <= 1 then 0
+  else
+    let
+      val perm = init_arr n
+      val perm1 = init_arr n
+      val count = init_arr n
+      val (max_flips, pos_sum, neg_sum) = run_loop n perm perm1 count n 0 0 0 True
+      val checksum = if pos_sum >= neg_sum then pos_sum - neg_sum else 0
+    in
+      max_flips * 1000000007 + checksum
+    end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => TextIO.print (Int.toString (entry n) ^ "\n")
+       | None => (TextIO.print_err "usage: fannkuch N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: fannkuch N\n"; Runtime.exit 1);

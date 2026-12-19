@@ -1,33 +1,29 @@
-/-
-  `ix diff <old.ixe> <new.ixe>`: structured diff of two serialized Ixon
-  environments.
-
-  The diff itself is computed in Rust (`rs_diff_env_files` →
-  `ixon::diff`): both files are memory-mapped and lazily parsed
-  (constant windows stay zero-copy mmap slices; `ConstantMeta` is never
-  bulk-materialized) and compared on anonymous structure — names serve
-  as join/display keys, constants compare by content address with
-  per-field classification (type/value/lvls/…, `block.*` for projection
-  targets, `"encoding"` when only the representation moved). `--meta`
-  additionally compares named metadata (`ConstantMeta`/`original`) via
-  a streaming merge-join over both files' §5 named sections.
-
-  Every changed row carries a root-vs-rippled verdict: one edited
-  constant re-addresses its whole reverse-dependency cone, so most
-  changed rows are *rippled* (fully explained by dependency
-  re-addressing) and only the *roots* are intrinsic edits. The default
-  display lists roots and summarizes the rippled count; `--verbose`
-  lists rippled rows too, and in `--meta` mode rippled rows carrying
-  metadata edits stay visible.
-
-  Exit codes (GNU diff convention): 0 = no difference found in the
-  selected mode, 1 = differences found, 2 = error.
--/
 module
 public import Cli
+public import Lean.Data.Json
 public import Ix.Address
 public import Ix.Common
 public import Ix.Ixon
+public import Ix.Cli.Options
+
+/-! # `ix diff <old.ixe> <new.ixe>`: Structured Diff of Serialized `.ixe` Environments
+
+Computes a structured diff in Rust (`rs_diff_env_files` → `ixon::diff`): both files are
+memory-mapped and lazily parsed (constant windows stay zero-copy mmap slices; `ConstantMeta`
+is never bulk-materialized) and compared on anonymous structure — names serve as join/display
+keys, constants compare by content address with per-field classification (`type`/`value`/
+`lvls`/…, `block.*` for projection targets, `"encoding"` when only the representation moved).
+`--meta` additionally compares named metadata (`ConstantMeta`/`original`) via a streaming
+merge-join over both files' §5 named sections.
+
+Every changed row carries a root-vs-rippled verdict: one edited constant re-addresses its
+whole reverse-dependency cone, so most changed rows are *rippled* and only *roots* are
+intrinsic edits. The default display lists roots and summarizes the rippled count;
+`--verbose` lists rippled rows too, and in `--meta` mode rippled rows carrying metadata edits
+stay visible.
+
+Exit codes (GNU diff convention): `0` = no difference found in the selected mode,
+`1` = differences found, `2` = error. -/
 
 public section
 
@@ -130,16 +126,58 @@ def runDiffCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln "error: --anon and --meta are mutually exclusive"
     return 2
   let verbose := p.hasFlag "verbose"
+  let jsonOut := p.hasFlag "json"
   -- Byte-equal fast path and the diff itself both run over mmapped
   -- files — nothing is read into Lean ByteArrays.
   let d ← try
     if ← Ixon.rsIxeFilesEqual oldPath newPath then
-      IO.println "identical"
+      if jsonOut then
+        IO.println (Lean.Json.mkObj [
+          ("old", .str oldPath),
+          ("new", .str newPath),
+          ("identical", .bool true),
+          ("equal", .bool true)
+        ]).compress
+      else
+        IO.println "identical"
       return (0 : UInt32)
     Ixon.rsDiffEnvFiles oldPath newPath wantMeta
   catch e =>
     IO.eprintln s!"error: {e.toString}"
     return (2 : UInt32)
+  if jsonOut then
+    let statsJson (s : Ixon.EnvStats) : Lean.Json := Lean.Json.mkObj [
+      ("consts", Lean.toJson s.consts),
+      ("named", Lean.toJson s.named),
+      ("blobs", Lean.toJson s.blobs),
+      ("comms", Lean.toJson s.comms)
+    ]
+    let roots := d.namedChanged.filter (!·.rippled)
+    IO.println (Lean.Json.mkObj [
+      ("old", .str oldPath),
+      ("new", .str newPath),
+      ("identical", .bool false),
+      ("equal", .bool d.isEmpty),
+      ("meta", .bool wantMeta),
+      ("statsA", statsJson d.statsA),
+      ("statsB", statsJson d.statsB),
+      ("namedAdded", Lean.toJson d.namedAdded.size),
+      ("namedRemoved", Lean.toJson d.namedRemoved.size),
+      ("namedChanged", Lean.toJson d.namedChanged.size),
+      ("namedChangedRoots", Lean.toJson roots.size),
+      ("namedMetaOnly", Lean.toJson d.namedMetaOnly.size),
+      ("assumptionsAdded", Lean.toJson d.assumptionsAdded.size),
+      ("assumptionsRemoved", Lean.toJson d.assumptionsRemoved.size),
+      ("commsAdded", Lean.toJson d.commsAdded.size),
+      ("commsRemoved", Lean.toJson d.commsRemoved.size),
+      ("commsChanged", Lean.toJson d.commsChanged.size),
+      ("constsOnlyA", Lean.toJson d.constsOnlyA.size),
+      ("constsOnlyB", Lean.toJson d.constsOnlyB.size),
+      ("blobsOnlyA", Lean.toJson d.blobsOnlyA.size),
+      ("blobsOnlyB", Lean.toJson d.blobsOnlyB.size),
+      ("hintsChanged", Lean.toJson d.hintsChanged.size)
+    ]).compress
+    return if d.isEmpty then 0 else 1
   printStats oldPath d.statsA
   printStats newPath d.statsB
   if d.isEmpty then
@@ -208,7 +246,8 @@ def diffCmd : Cli.Cmd := `[Cli|
   FLAGS:
     anon; "Compare only anonymous structure (the default; accepted for explicitness)."
     «meta»; "Additionally compare named metadata."
-    verbose; "Print full addresses, uncapped lists, synthetic mutual-block names, and rippled changed rows."
+    v, verbose; "Print full addresses, uncapped lists, synthetic mutual-block names, and rippled changed rows."
+    json; "Emit a machine-readable JSON summary to stdout."
 
   ARGS:
     old : String; "Path to the first (old) serialized env (`.ixe`)."

@@ -68,9 +68,10 @@ def prepareCertified (source : Lean.Environment)
     (constants : List (Lean.Name × Lean.ConstantInfo)) :
     Except String (List (Lean.Name × Lean.ConstantInfo) × Bool) := do
   let registry := Ix.Compile.sourceContractExtension.getState source
+  let assertsReg := Ix.Compile.sourceDefAssertsExtension.getState source
   let hints := Ix.Compile.sourceMeasureExtension.getState source
   if ← Ix.Compile.checkOrdinaryConstants constants
-      (fun name => registry.contains name || hints.contains name) then
+      (fun name => registry.contains name || assertsReg.contains name || hints.contains name) then
     return (constants, false)
   let input ← (Ix.Compile.compileInputFromEnv source constants).mapError toString
   let prepared ← input.prepare
@@ -165,7 +166,7 @@ generated from the export, and `checkFinalized` checks every published role
 name against that table (`Ix.Cert.PublishedRolesBound` at the artifact's own
 binding).
 
-With `binderData`, IxC installs the canonical environment in Source mode on a
+With `binderData`, IxCK installs the canonical environment in Source mode on a
 task beside the compile (`Ix.Compile.KernelAnnotate.installTask`) and the
 canonical environment carries the annotator over its input and that task
 (`Ix.Compile.KernelAnnotate.annotator`): the compile writes every record's binder
@@ -203,7 +204,7 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
   let mut install? : Option (Task (Except String Ix.Compile.KernelAnnotate.Installed)) := none
   if binderData then
     match Ix.Compile.KernelAnnotate.prelude? with
-    | .error e => return .error s!"binder data: IxC's prelude is not installed: {e}"
+    | .error e => return .error s!"binder data: IxCK's prelude is not installed: {e}"
     | .ok pre =>
       -- the install's environment: the input, with `installExtra` beside it (never compiled)
       let installEnv ← if installExtra.isEmpty then pure env else
@@ -235,7 +236,7 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
         {installed.endMs - installed.startMs}ms, ready {installed.endMs - t1}ms into the compile"
       for (name, why) in installed.failures.extract 0 20 do
         log s!"binder data: the kernel refused {name}: {(why.replace "\n" " ").take 200}"
-    | .error e => return .error s!"binder data: IxC's environment is not installed: {e}"
+    | .error e => return .error s!"binder data: IxCK's environment is not installed: {e}"
   let (ixe, failures) ← match report.val with
     | .ok out => pure out
     | .error e => return .error e
@@ -269,7 +270,7 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
 of the inductives of `constants` that `constants` do not hold, with their closure in
 `source` (`Ix.EnvScope.collectDeps`, recursors on), less `constants`.
 
-IxC installs an inductive block only with its recursors (the ingress declines a
+IxCK installs an inductive block only with its recursors (the ingress declines a
 block without them, `Ix.LeanIngress.inductiveGroupUsing`; the executable checker has
 no route for one), so an input that reaches a family without its recursor (a closure
 of single constants: `And`, `Eq`, `Nat`, `PProd`, …) cannot be installed for its binder
@@ -292,7 +293,7 @@ def installRecursors (source : Lean.Environment) (constants : List (Lean.Name ×
 
 /-- **The certified compile** of the constants `constants` of `source`:
 `prepareCertified`, then `compileCertifiedPrepared` (with `defaultRoles`), with
-the binder data from IxC's pass over the input (`Ix.Compile.KernelAnnotate`), unless
+the binder data from IxCK's pass over the input (`Ix.Compile.KernelAnnotate`), unless
 `binderData` is off: then every record with a binder carries the undecided
 section (preserving any source modes). The install the binder data are read from
 holds, beside the input, the recursors the input lacks (`installRecursors`). -/
@@ -311,13 +312,102 @@ def compileCertified (source : Lean.Environment) (constants : List (Lean.Name ×
   compileCertifiedPrepared prepared annotated workers log defaultRoles binderData keepAnnotator
     modeCheck deferModeCheck installExtra
 
+/-- Check that `addr` is a 32-byte address present in `artifact.consts`. -/
+@[expose] def checkCircuitMetaAddr (artifact : Ixon.Env) (ctx : String) (addr : Address) :
+    Except String Unit := do
+  if addr.hash.size != 32 then
+    throw s!"circuit_meta: {ctx} address must be 32 bytes, got {addr.hash.size}"
+  unless artifact.consts.contains addr do
+    throw s!"circuit_meta: {ctx} address {addr} is not present in artifact constants"
+
+/-- Validate an Ixon §7 `CircuitMeta` payload against `artifact`: every address
+referenced by `byAddress` and `guesses` (`subject`, `checker`, `theoremAddr`,
+and optional `compAddr`) is 32 bytes and present in `artifact.consts`, and
+`Ixon.CircuitMeta.serSection` round-trips canonically through
+`Ixon.CircuitMeta.getSection` with exact EOF. -/
+@[expose] def validateCircuitMeta (artifact : Ixon.Env) (cm : Ixon.CircuitMeta) :
+    Except String Unit := do
+  for (addr, _) in cm.byAddress do
+    checkCircuitMetaAddr artifact "byAddress" addr
+  for g in cm.guesses do
+    checkCircuitMetaAddr artifact "guess.subject" g.subject
+    checkCircuitMetaAddr artifact "guess.checker" g.checker
+    checkCircuitMetaAddr artifact "guess.theorem" g.theoremAddr
+    if let some ca := g.compAddr then
+      checkCircuitMetaAddr artifact "guess.comp" ca
+  let sec ← Ixon.CircuitMeta.serSection cm
+  let cm' ← Ixon.runGetExact Ixon.CircuitMeta.getSection sec
+  unless cm' == cm do
+    throw "circuit_meta: §7 round-trip changed payload (non-canonical encoding)"
+  let sec' ← Ixon.CircuitMeta.serSection cm'
+  unless sec' == sec do
+    throw "circuit_meta: §7 re-serialization is not canonical"
+
+/-- Check anonymity consistency of optional §7 circuit metadata against a
+post-`strip` artifact: an artifact with no named entries may not carry
+diagnostic guess names. -/
+@[expose] def checkCircuitMetaAnon (artifact : Ixon.Env) (cm? : Option Ixon.CircuitMeta) :
+    Except String Unit :=
+  match cm? with
+  | none => .ok ()
+  | some cm =>
+    if artifact.named.isEmpty && cm.guesses.any (·.name.isSome) then
+      .error "circuit_meta: anonymous artifact cannot carry diagnostic guess names"
+    else
+      .ok ()
+
 /-- An input with semantic contracts is emitted only if its finalized artifact
 validates too: `compileCertifiedPrepared` validates the compiled artifact, this
-the finalized one. -/
-def validateFinalized (annotated : Bool) (modeCheck : ModeChecker) (artifact : Ixon.Env) :
+the finalized one. Whenever `circuitMeta? = some cm`, `validateCircuitMeta` runs
+regardless of `annotated`. -/
+@[expose] def validateFinalized (annotated : Bool) (modeCheck : ModeChecker) (artifact : Ixon.Env)
+    (circuitMeta? : Option Ixon.CircuitMeta := none) :
     Except String Unit := do
   if annotated then
     let _ ← modeCheck artifact
+  if let some cm := circuitMeta? then
+    validateCircuitMeta artifact cm
+
+/-- Whether `lc'` preserves the serialized bytes and decoded record of `lc`.
+Identical uncached windows compare backing buffers directly without re-parsing;
+all other representations compare both `rawBytes` and `get?`. -/
+@[expose] def lazyConstantPreserved (lc lc' : Ixon.LazyConstant) : Bool :=
+  if lc.off == lc'.off && lc.len == lc'.len &&
+     lc.cache.isNone && lc'.cache.isNone &&
+     lc.buf == lc'.buf then
+    true
+  else
+    lc.rawBytes == lc'.rawBytes && lc.get? == lc'.get?
+
+/-- Whether `artifact` preserves every constant (address, raw bytes, and decoded
+record), blob, reducibility hint, root (`main`), assumption set, and existing
+role binding of `ixe`. Applies to both finalized and `--anon`-stripped
+artifacts. -/
+@[expose] def finalizedExtendsAnon (ixe artifact : Ixon.Env) : Bool :=
+  (ixe.consts.toList.all fun (a, lc) =>
+    match artifact.consts.get? a with
+    | some lc' => lazyConstantPreserved lc lc'
+    | none => false) &&
+  (ixe.blobs.toList.all fun (a, b) => artifact.blobs.get? a == some b) &&
+  (ixe.anonHints.toList.all fun (a, h) => artifact.anonHints.get? a == some h) &&
+  (artifact.main == ixe.main) &&
+  (ixe.assumptions.toList.all fun a => artifact.assumptions.contains a) &&
+  (artifact.assumptions.toList.all fun a => ixe.assumptions.contains a) &&
+  (match ixe.roleBinding with
+   | none => true
+   | some b => artifact.roleBinding == some b)
+
+/-- Whether `artifact` extends `ixe` while preserving every constant, blob,
+reducibility hint, root (`main`), assumption set, existing role binding, and
+every published entry's exact name and address in `named` (without altering
+published addresses). For `--anon`-stripped artifacts, use
+`finalizedExtendsAnon`. -/
+@[expose] def finalizedExtends (ixe artifact : Ixon.Env) : Bool :=
+  finalizedExtendsAnon ixe artifact &&
+  (ixe.named.toList.all fun (n, d) =>
+    match artifact.named.getKey? n, artifact.named.get? n with
+    | some k, some d' => Ix.Name.beqRaw k n && d'.addr == d.addr
+    | _, _ => false)
 
 /-- Up to three recorded failures, root causes first (`Ix.Cli.rootCausesFirst`). -/
 def recordedFailures (failures : Std.HashMap Ix.Name String) : String :=
@@ -345,7 +435,7 @@ namespace Ix.RoleBinding.Compile
 /-- The certified compiler as `finalize`'s backend: the role support and the
 certificates are compiled with `Ix.Cert.compileReport`, and must compile
 completely. `defaultRoles` as in `Ix.CompileM.compileCertifiedPrepared`; the binder
-data come from IxC's pass over the backend's prepared input, unless `binderData` is off. -/
+data come from IxCK's pass over the backend's prepared input, unless `binderData` is off. -/
 def certifiedBackend (workers : Nat) (defaultRoles : Bool := true) (binderData : Bool := true)
     (modeCheck : Ix.CompileM.ModeChecker := Ix.CompileM.noModeChecker) : Backend := fun _source input => do
   let prepared ← IO.ofExcept input.prepare
@@ -362,10 +452,10 @@ end Ix.RoleBinding.Compile
 namespace Ix.CompileM
 
 /-- How `compileAndFinalize` gives records their binder data: while building each
-record, from IxC's pass over the input (`inline`, the default and what the compile
+record, from IxCK's pass over the input (`inline`, the default and what the compile
 commands run: `Ix.CompileM.withBinderSection` with
 `Ix.Compile.KernelAnnotate.annotator`); with every binder undecided (`off`, for
-measurement); or as `off`, then by IxC's pass over the finalized artifact, which is
+measurement); or as `off`, then by IxCK's pass over the finalized artifact, which is
 then re-addressed (`post`, for comparison: `Ix.Compile.BinderData.apply`). -/
 inductive BinderDataMode where
   | off | inline | post
@@ -376,16 +466,19 @@ inductive Finalization where
   /-- Not finalized: a constant failed to compile, and a partial artifact was
   not allowed. -/
   | refused
-  /-- `finalize`, `validateFinalized` or `Ixon.serEnv` failed. -/
+  /-- `finalize`, `validateFinalized`, `checkCircuitMetaAnon`, or
+  `Ixon.serEnvWithCircuitMeta` failed. -/
   | failed (error : String)
-  /-- The finalized artifact, after `strip`, and its serialization. -/
+  /-- The finalized artifact, after `strip`, and its serialization (including
+  any validated §7 circuit-metadata section). -/
   | done (artifact : Ixon.Env) (bytes : ByteArray)
 
 /-- **The certified compile, finalized**, as the compile commands run it:
 `compileCertified`; then, unless a constant failed and `allowPartial` is false,
 the role support, certificates and binding (`Ix.RoleBinding.Compile.finalize`
-with `certifiedBackend`, the certificate theorems from `certSource`),
-`validateFinalized`, `strip` and `Ixon.serEnv`. The outer error is the
+with `certifiedBackend`, the certificate theorems from `certSource`), optional
+§7 circuit-metadata production (`circuitMeta`), `validateFinalized`, `strip`,
+`checkCircuitMetaAnon`, and `Ixon.serEnvWithCircuitMeta`. The outer error is the
 compile's refusal. `log` receives each phase's time and the resident set size.
 `defaultRoles` is off for another toolchain's export, as in
 `compileCertifiedPrepared`; the finalized artifact's published role names are
@@ -401,7 +494,7 @@ shutdown no longer runs.
 
 Binder data (`binderData`): `inline` writes every record's section while the
 record is built, and `finalize`'s generated theorem records get theirs from
-IxC's pass over the records before they are addressed. `post` finalizes
+IxCK's pass over the records before they are addressed. `post` finalizes
 without data, then gives every record its section
 (`Ix.Compile.BinderData.apply`, the artifact re-addressed) before
 `validateFinalized`; `onBinders` receives the report and the artifact. A safe
@@ -419,7 +512,10 @@ def compileAndFinalize (source : Lean.Environment)
     (strip : Ixon.Env → Ixon.Env := id) (defaultRoles : Bool := true)
     (prefetch : Bool := false) (binderData : BinderDataMode := .inline)
     (onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit := fun _ _ => pure ())
-    (modeCheck : ModeChecker := noModeChecker) :
+    (modeCheck : ModeChecker := noModeChecker)
+    (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits)
+    (circuitMeta : CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta) :=
+      fun _ _ => .ok none) :
     IO (Except String (CertifiedOut × Finalization)) := do
   let inline := binderData == .inline
   let backend := Ix.RoleBinding.Compile.certifiedBackend workers defaultRoles inline modeCheck
@@ -436,7 +532,7 @@ def compileAndFinalize (source : Lean.Environment)
     try
       let t0 ← IO.monoMsNow
       let artifact ← Ix.RoleBinding.Compile.finalize backend source certSource
-        (.plain constants) out.env Ix.Typing.typingLimits (existing? := out.existing?)
+        (.plain constants) out.env limits (existing? := out.existing?)
         (prefetched? := certificates?) (binderData := inline)
       let tb ← IO.monoMsNow
       log s!"finalize: {tb - t0}ms, rss {← Ix.Cli.residentSetSize}"
@@ -477,10 +573,12 @@ def compileAndFinalize (source : Lean.Environment)
               binder")
           pure artifact
         | .off => pure artifact
-      IO.ofExcept (validateFinalized out.annotated modeCheck artifact)
+      let cm? ← IO.ofExcept (circuitMeta out artifact)
+      IO.ofExcept (validateFinalized out.annotated modeCheck artifact cm?)
       let t1 ← IO.monoMsNow
       let artifact := strip artifact
-      let bytes ← IO.ofExcept (Ixon.serEnv artifact)
+      IO.ofExcept (checkCircuitMetaAnon artifact cm?)
+      let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
       log s!"serialize ({bytes.size} bytes): {(← IO.monoMsNow) - t1}ms"
       return .ok (out, .done artifact bytes)
     catch e => return .ok (out, .failed e.toString)

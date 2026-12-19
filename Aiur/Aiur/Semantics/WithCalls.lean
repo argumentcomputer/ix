@@ -109,4 +109,67 @@ theorem ROMEvalExpr.toEvalExprWith [Field F] [DecidableEq F] {program : Program 
   | cons _ _ headIH tailIH => exact .cons headIH tailIH
   | intro => trivial
 
+theorem ROMEvalExprWith.mapCalls [Field F] [DecidableEq F] {decls : Declarations}
+    {calls other : CallRelation F} {locals : Environment F} {expr : Expr F} {result : Value F}
+    (evaluates : ROMEvalExprWith decls rom calls locals expr result)
+    (transfer : ∀ name args value, calls name args value → other name args value) :
+    ROMEvalExprWith decls rom other locals expr result := by
+  induction evaluates using ROMEvalExprWith.rec
+    (motive_2 := fun locals exprs values _ => ROMEvalArgsWith decls rom other locals exprs values) with
+  | literal => exact .literal
+  | var lookup => exact .var lookup
+  | tuple _ ih => exact .tuple ih
+  | construct _ ih => exact .construct ih
+  | project _ projected ih => exact .project ih projected
+  | letValue _ matched _ valueIH bodyIH => exact .letValue valueIH matched bodyIH
+  | store _ cell ih => exact .store ih cell
+  | load _ cell typed ih => exact .load ih cell typed
+  | hint _ typed ih => exact .hint ih typed
+  | neg _ operation ih => exact .neg ih operation
+  | assertEq _ _ operation leftIH rightIH => exact .assertEq leftIH rightIH operation
+  | ptrEq _ _ leftIH rightIH => exact .ptrEq leftIH rightIH
+  | binary _ _ operation leftIH rightIH => exact .binary leftIH rightIH operation
+  | call _ callee ih => exact .call ih (transfer _ _ _ callee)
+  | matchValue _ selected _ valueIH bodyIH => exact .matchValue valueIH selected bodyIH
+  | nil => exact .nil
+  | cons _ _ headIH tailIH => exact .cons headIH tailIH
+
+/-- Call-depth-bounded ROM evaluation: at depth `0` no nested function calls occur;
+at depth `d + 1` every call inside the body evaluates within depth `d`. -/
+def ROMEvalCallN [Field F] [DecidableEq F] (rom : ROM F) (program : Program F) :
+    Nat → CallRelation F
+  | 0, name, args, result =>
+      ∃ locals body, prepareCall program name args = .ok (locals, body) ∧
+        ROMEvalExprWith program.enums rom (fun _ _ _ => False) locals body result
+  | d + 1, name, args, result =>
+      ∃ locals body, prepareCall program name args = .ok (locals, body) ∧
+        ROMEvalExprWith program.enums rom (ROMEvalCallN rom program d) locals body result
+
+theorem ROMEvalCallN.mono [Field F] [DecidableEq F] {program : Program F}
+    {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
+    ∀ {name args result}, ROMEvalCallN rom program d₁ name args result →
+      ROMEvalCallN rom program d₂ name args result := by
+  induction d₁ generalizing d₂ with
+  | zero =>
+      cases d₂ with
+      | zero => intro _ _ _ h; exact h
+      | succ d₂ =>
+          intro _ _ _ ⟨locals, body, prepared, evaluated⟩
+          exact ⟨locals, body, prepared, evaluated.mapCalls fun _ _ _ h => False.elim h⟩
+  | succ d₁ ih =>
+      cases d₂ with
+      | zero => omega
+      | succ d₂ =>
+          intro _ _ _ ⟨locals, body, prepared, evaluated⟩
+          exact ⟨locals, body, prepared,
+            evaluated.mapCalls fun _ _ _ h => ih (Nat.le_of_succ_le_succ hle) h⟩
+
+theorem ROMEvalCallN.toROMEvalCall [Field F] [DecidableEq F] {program : Program F} :
+    ∀ {d name args result}, ROMEvalCallN rom program d name args result →
+      ROMEvalCall rom program name args result
+  | 0, _, _, _, ⟨_, _, prepared, evaluated⟩ =>
+      .intro prepared (evaluated.mapCalls fun _ _ _ h => False.elim h).toEvalExpr
+  | _ + 1, _, _, _, ⟨_, _, prepared, evaluated⟩ =>
+      .intro prepared (evaluated.mapCalls fun _ _ _ h => ROMEvalCallN.toROMEvalCall h).toEvalExpr
+
 end Aiur

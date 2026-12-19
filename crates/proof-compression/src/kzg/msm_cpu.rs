@@ -376,50 +376,64 @@ fn accumulate_small_window(
   num_windows: usize,
   num_buckets: usize,
 ) -> G1Projective {
-  let n = bases.len();
   let wp = WindowParams::new(w, c, num_windows);
-  let chunk = n.div_ceil(current_num_threads().max(1) * 4).max(1 << 12);
-  let buckets = glv
-    .par_chunks(chunk)
-    .zip(bases.par_chunks(chunk))
-    .fold(
-      || vec![G1Projective::zero(); num_buckets],
-      |mut local, (g_chunk, b_chunk)| {
-        for (g, base) in g_chunk.iter().zip(b_chunk) {
-          let mag1 = g.k1 & MAG_MASK;
-          if mag1 != 0 {
-            let d = wp.digit(mag1);
-            if d != 0 {
-              let neg = ((g.k1 & SIGN_BIT) != 0) ^ (d < 0);
-              let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
-              let pt = if neg { -*base } else { *base };
-              local[bucket] += pt;
-            }
-          }
-          let mag2 = g.k2 & MAG_MASK;
-          if mag2 != 0 {
-            let d = wp.digit(mag2);
-            if d != 0 {
-              let neg = ((g.k2 & SIGN_BIT) != 0) ^ (d < 0);
-              let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
-              let qx = base.x * BETA;
-              let qy = if neg { -base.y } else { base.y };
-              local[bucket] += G1Affine::new_unchecked(qx, qy);
-            }
-          }
+  let accumulate_chunk = |local: &mut [G1Projective],
+                          g_chunk: &[GlvScalar],
+                          b_chunk: &[G1Affine]| {
+    for (g, base) in g_chunk.iter().zip(b_chunk) {
+      let mag1 = g.k1 & MAG_MASK;
+      if mag1 != 0 {
+        let d = wp.digit(mag1);
+        if d != 0 {
+          let neg = ((g.k1 & SIGN_BIT) != 0) ^ (d < 0);
+          let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
+          let pt = if neg { -*base } else { *base };
+          local[bucket] += pt;
         }
-        local
-      },
-    )
-    .reduce(
-      || vec![G1Projective::zero(); num_buckets],
-      |mut a, b| {
-        for (x, y) in a.iter_mut().zip(b) {
-          *x += y;
+      }
+      let mag2 = g.k2 & MAG_MASK;
+      if mag2 != 0 {
+        let d = wp.digit(mag2);
+        if d != 0 {
+          let neg = ((g.k2 & SIGN_BIT) != 0) ^ (d < 0);
+          let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
+          let qx = base.x * BETA;
+          let qy = if neg { -base.y } else { base.y };
+          local[bucket] += G1Affine::new_unchecked(qx, qy);
         }
-        a
-      },
-    );
+      }
+    }
+  };
+  #[cfg(feature = "parallel")]
+  let buckets = {
+    let n = bases.len();
+    let chunk = n.div_ceil(current_num_threads().max(1) * 4).max(1 << 12);
+    glv
+      .par_chunks(chunk)
+      .zip(bases.par_chunks(chunk))
+      .fold(
+        || vec![G1Projective::zero(); num_buckets],
+        |mut local, (g_chunk, b_chunk)| {
+          accumulate_chunk(&mut local, g_chunk, b_chunk);
+          local
+        },
+      )
+      .reduce(
+        || vec![G1Projective::zero(); num_buckets],
+        |mut a, b| {
+          for (x, y) in a.iter_mut().zip(b) {
+            *x += y;
+          }
+          a
+        },
+      )
+  };
+  #[cfg(not(feature = "parallel"))]
+  let buckets = {
+    let mut local = vec![G1Projective::zero(); num_buckets];
+    accumulate_chunk(&mut local, glv, bases);
+    local
+  };
   let mut running = G1Projective::zero();
   let mut triangle = G1Projective::zero();
   for b in buckets.into_iter().rev() {
@@ -583,41 +597,64 @@ fn accumulate_sharded_window(
   // affine buckets.
   let pts_slice: &[u32] = shard_points;
   let bkts_slice: &[u16] = shard_buckets;
-  let overload_threshold = (total_entries / 2).max(65_536);
 
-  let shard_results: Vec<(G1Projective, G1Projective)> = (0..num_shards)
-    .into_par_iter()
-    .map_init(
-      || ShardScratch::new(stride),
-      |scratch, shard| {
+  #[cfg(feature = "parallel")]
+  let shard_results: Vec<(G1Projective, G1Projective)> = {
+    let overload_threshold = (total_entries / 2).max(65_536);
+    (0..num_shards)
+      .into_par_iter()
+      .map_init(
+        || ShardScratch::new(stride),
+        |scratch, shard| {
+          let lo = shard_starts[shard];
+          let hi = shard_starts[shard + 1];
+          if lo == hi {
+            return (G1Projective::zero(), G1Projective::zero());
+          }
+          let b_len = (num_buckets - shard * stride).min(stride);
+          let pts = &pts_slice[lo..hi];
+          let bkts = &bkts_slice[lo..hi];
+          if num_shards > 1 && pts.len() > overload_threshold {
+            // Heavily skewed scalars (e.g. all-ones columns) can funnel most
+            // entries into a single shard; split that shard across cores.
+            let sub_chunk = pts.len().div_ceil(threads * 2).max(1 << 14);
+            return pts
+              .par_chunks(sub_chunk)
+              .zip(bkts.par_chunks(sub_chunk))
+              .map_init(
+                || ShardScratch::new(b_len),
+                |sub, (p, b)| sub.accumulate_and_reduce(bases, p, b, b_len),
+              )
+              .reduce(
+                || (G1Projective::zero(), G1Projective::zero()),
+                |(r0, t0), (r1, t1)| (r0 + r1, t0 + t1),
+              );
+          }
+          scratch.accumulate_and_reduce(bases, pts, bkts, b_len)
+        },
+      )
+      .collect()
+  };
+  #[cfg(not(feature = "parallel"))]
+  let shard_results: Vec<(G1Projective, G1Projective)> = {
+    let mut scratch = ShardScratch::new(stride);
+    (0..num_shards)
+      .map(|shard| {
         let lo = shard_starts[shard];
         let hi = shard_starts[shard + 1];
         if lo == hi {
           return (G1Projective::zero(), G1Projective::zero());
         }
         let b_len = (num_buckets - shard * stride).min(stride);
-        let pts = &pts_slice[lo..hi];
-        let bkts = &bkts_slice[lo..hi];
-        if num_shards > 1 && pts.len() > overload_threshold {
-          // Heavily skewed scalars (e.g. all-ones columns) can funnel most
-          // entries into a single shard; split that shard across cores.
-          let sub_chunk = pts.len().div_ceil(threads * 2).max(1 << 14);
-          return pts
-            .par_chunks(sub_chunk)
-            .zip(bkts.par_chunks(sub_chunk))
-            .map_init(
-              || ShardScratch::new(b_len),
-              |sub, (p, b)| sub.accumulate_and_reduce(bases, p, b, b_len),
-            )
-            .reduce(
-              || (G1Projective::zero(), G1Projective::zero()),
-              |(r0, t0), (r1, t1)| (r0 + r1, t0 + t1),
-            );
-        }
-        scratch.accumulate_and_reduce(bases, pts, bkts, b_len)
-      },
-    )
-    .collect();
+        scratch.accumulate_and_reduce(
+          bases,
+          &pts_slice[lo..hi],
+          &bkts_slice[lo..hi],
+          b_len,
+        )
+      })
+      .collect()
+  };
 
   // Fold shard `(running, triangle)` pairs into the window sum:
   //   Σ_{s=0}^{S-1} triangle_s + stride · Σ_{s=1}^{S-1} s · running_s.

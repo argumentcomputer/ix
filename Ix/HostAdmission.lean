@@ -5,9 +5,40 @@ public import Ix.HostAdmission.Merkle
 public import Ix.RoleBinding.ArtifactTiered
 public import Ix.SpecDigest
 
-/-! Host commitments to actual target-artifact admission. A parsed statement
-is not evidence. Verification replays the actual entry and matches every
-commitment. There is no Source-value/CompileCorrect constructor here. -/
+/-! # Host Artifact Admission Statements (`Ix.HostAdmission`)
+
+Host commitments (`IXHC` v1 and v2) to actual whole-artifact admission by `ixck check` /
+`ixck verify-host` (deprecated aliases `ix check-lean` / `ix verify-host`). A parsed statement
+is never trusted evidence: verification replays fresh admission on the complete artifact and
+checks exact byte/commitment equality. There is no Source-value or `CompileCorrect` constructor.
+
+### Role Pinning & Admission Policy
+* Only complete bound whole-artifact checks issue host statements (selected, capped,
+  `--allow-declined`, unresolved thin bundles, and external artifact assumptions are refused).
+* The host verifies the artifact prelude against committed addresses/records
+  (`Ix.RoleBinding.Artifact.checkPreludePinned`).
+* Moving `True` or `True.intro` off the default role table is always refused (exit 3). Moving
+  literal-support roles (e.g. `String.ofList`) is refused unless `--allow-custom-literal-support`
+  (`RolePins.trustAnchors`) is explicitly passed, which warns and requires pinning the binding.
+* Logical admission yields a standard-three set-theoretic model; tiered admission additionally
+  certifies opaque-tier typing (unsafe tier axioms carry no logical model; tier axioms or a
+  tiered `main` exit 9 while still allowing receipt issuance/replay).
+
+### Canonical `IXHC` Wire Format
+* **v1 (`IXHC`, `0x01`, object format `0x04`):** `kind` (`00` logical, `01` tiered), `policy`
+  (`00` no external assumptions), three 32-byte digests (`hostSpecDigest`, `bindingHash`,
+  `contentRoot`), optional `main` (`00` / `01 || addr32`), and for tiered kind optional
+  `logicalRoot` and `tierRoot`. Roots use canonical Merkle trees (byte-lexical sort/dedup,
+  BLAKE3 leaf `0x00`, node `0x01`, 32 zero bytes odd pad).
+* **v2 (`IXHC`, `0x02`):** prepends `pinMode` (`00` committed pins, `01` trust anchors),
+  32-byte checker executable BLAKE3 (`IO.appPath`) and default role table digest, seven u64 LE
+  limits (records, blobs, total bytes, record bytes, univ nodes, depth, level budget), optional
+  worker count, `main` partition (`00` absent, `01` logical, `02` tier), followed by the full v1
+  statement. V2 additionally checks complete canonical binder/mode bytes and recomputes sharing
+  under the frozen K16 rule (`sharing-k16-greedy-v1`), refusing altered layouts (exit 3).
+* Replay (`ixck verify-host <addr> <env.ixe> [--v2] [--statement-file ...]`) never adopts limits
+  or custom literal support from a receipt; mismatched build/policy/version exits 3.
+* Audited in `Ix/HostAdmission/Audit.lean` alongside `Ix.SpecDigest.Audit`. -/
 
 @[expose] public section
 
@@ -108,9 +139,11 @@ def componentsOf (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     match specEq : Ix.SpecDigest.specDigest with
     | .error e => throw (.encoding e)
     | .ok spec =>
-      match decoded : Ix.Kernel.Admission.decodeRecords limits p.records with
+      match decodedPar : Artifact.decodeRecordsPar limits p.records with
       | .error e => throw (.preparation (.bytes e))
       | .ok constants =>
+        have decoded : Ix.Kernel.Admission.decodeRecords limits p.records = .ok constants := by
+          rw [← Artifact.decodeRecordsPar_eq]; exact decodedPar
         let ⟨keys⟩ ← require (constants.map (·.1) = addresses)
           "host statement: decoded records changed input coverage"
         let hasTier := constants.any fun (_, c) => Ix.Kernel.Admission.isTierInfo c.info
@@ -145,37 +178,47 @@ structure Checked (statement : Statement) (artifact : Ixon.Env)
   run : Run artifact limits
   derived : statementOf artifact limits run = .ok statement
 
-def certify (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) :
+def certify (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
     Except Error (Σ statement, Checked statement artifact limits) := do
   unless artifact.assumptions.isEmpty do
     throw (.identity "host statement: external artifact assumptions are unsupported")
-  let input ← (Artifact.prepareRecords artifact limits).mapError .preparation
-  let run ← if input.hasTier then
-      (Artifact.checkTiered artifact limits).map Run.tiered |>.mapError .tiered
-    else (Artifact.check artifact limits).map Run.logical |>.mapError .preparation
-  match made : statementOf artifact limits run with
-  | .error e => throw e
-  | .ok statement => return ⟨statement, ⟨run, made⟩⟩
+  match hpar : Artifact.prepareRecordsPar artifact limits with
+  | .error e => throw (.preparation e)
+  | .ok input =>
+    have hinput : Artifact.prepareRecords artifact limits = .ok input := by
+      rw [← Artifact.prepareRecordsPar_eq]; exact hpar
+    let run ← if input.hasTier then
+        (Artifact.checkTieredFromInput artifact limits input hinput pins).map Run.tiered
+          |>.mapError .tiered
+      else
+        (Artifact.checkFromInput artifact limits input hinput pins).map Run.logical
+          |>.mapError .preparation
+    match made : statementOf artifact limits run with
+    | .error e => throw e
+    | .ok statement => return ⟨statement, ⟨run, made⟩⟩
 
-def verify (expected : Statement) (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) :
+def verify (expected : Statement) (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
     Except Error (Checked expected artifact limits) := do
   expected.check.mapError .encoding
-  let ⟨actual, checked⟩ ← certify artifact limits
+  let ⟨actual, checked⟩ ← certify artifact limits pins
   if same : actual = expected then return same ▸ checked
   else throw (.identity "host statement: commitments differ from actual admitted artifact")
 
-def verifyBytes (bytes : ByteArray) (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) :
+def verifyBytes (bytes : ByteArray) (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
     Except Error (Σ statement, Checked statement artifact limits) := do
   let statement ← Statement.decode bytes |>.mapError .encoding
-  return ⟨statement, ← verify statement artifact limits⟩
+  return ⟨statement, ← verify statement artifact limits pins⟩
 
 /-- Store.read does not authenticate its key. Every addressed verification
 must check the bytes at that address before parsing or replaying admission. -/
 def verifyAddressed (address : Address) (bytes : ByteArray) (artifact : Ixon.Env)
-    (limits : Ix.Kernel.Admission.Limits) :
+    (limits : Ix.Kernel.Admission.Limits) (pins : Ix.Kernel.Admission.RolePins := .committed) :
     Except Error (Σ statement, Checked statement artifact limits) := do
   unless Address.admissionHash bytes == address do
     throw (.identity "host statement: stored bytes do not match their address")
-  verifyBytes bytes artifact limits
+  verifyBytes bytes artifact limits pins
 
 end Ix.HostAdmission

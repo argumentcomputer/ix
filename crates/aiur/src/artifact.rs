@@ -11,10 +11,11 @@
 //! identity is the BLAKE3 digest of its complete file ([`Digest`]).
 //!
 //! ```text
-//! package   = "IXAIURP\0" nat(2) program option(trace)
-//! execution = "IXAIURX\0" nat(2) package nats(args) nats(invalid_args)
-//!             list(hint)
-//! groups    = "IXAIURG\0" nat(2) nodes list(group)
+//! package       = "IXAIURP\0" nat(2) program option(trace)
+//! execution     = "IXAIURX\0" nat(2) package nats(args) nats(invalid_args)
+//!                 list(hint)
+//! groups        = "IXAIURG\0" nat(2) nodes list(group)
+//! vectorization = "IXAIURV\0" nat(2) list(string(chip) nat(lanes))
 //!
 //! invocation = "IXAIURI\0" nat(2) string(entry) nats(args)
 //!              list(nat(channel) nats(key) nats(values))
@@ -47,7 +48,7 @@
 //! hint      = string(channel) type type(key) nats(key) nats(output)
 //!
 //! trace     = nat(version) nat(modulus) nats(limbs) nodes list(plan)
-//!             list(chip) list(group)
+//!             list(chip) list(group) [list(string(chip) nat(lanes)) if v>=4]
 //! nodes     = list(node)                    distinct polynomial nodes
 //! node      = 0 nat | 1 nat | 2 back back | 3 back back | 4 back back
 //!             const   var     add           sub           mul
@@ -109,7 +110,7 @@ use crate::{
   trace::{
     Action, Chip, ChipDepth, ColumnWrite, DepthSlot, FunctionGroup,
     FunctionPlan, GroupLookup, GroupMember, GroupWrite, MemoryLookup,
-    Polynomial, PopulationStep, Send, TraceArtifact,
+    Polynomial, PopulationStep, Send, TraceArtifact, VectorizedChip,
   },
   value::IoType,
 };
@@ -126,6 +127,8 @@ pub const PACKAGE_MAGIC: &[u8; 8] = b"IXAIURP\0";
 pub const EXECUTION_MAGIC: &[u8; 8] = b"IXAIURX\0";
 /// Checked function groups alone, replacing a package's grouping.
 pub const GROUPS_MAGIC: &[u8; 8] = b"IXAIURG\0";
+/// Certified horizontal vectorization overlay (`(chip, lanes)` pairs).
+pub const VECTORIZATION_MAGIC: &[u8; 8] = b"IXAIURV\0";
 /// An entry point with its arguments and input streams (a host's input).
 pub const INVOCATION_MAGIC: &[u8; 8] = b"IXAIURI\0";
 /// Labelled invocations with their expected verdicts (`test`, `cases`).
@@ -313,6 +316,26 @@ pub fn encode_groups(groups: &[FunctionGroup]) -> Vec<u8> {
   put_with_nodes(&mut w, |w, nodes| {
     w.list(groups, |w, g| put_group(w, nodes, g));
   });
+  w.into_bytes()
+}
+
+/// Certified horizontal vectorization overlay (`IXAIURV\0`) replacing a trace
+/// plan's vectorization list.
+pub fn decode_vectorization(
+  bytes: &[u8],
+) -> Result<Vec<VectorizedChip>, String> {
+  let mut r = Reader::new(bytes);
+  header(&mut r, VECTORIZATION_MAGIC)?;
+  let entries = r.list(vectorized_chip)?;
+  r.finish()?;
+  Ok(entries)
+}
+
+pub fn encode_vectorization(entries: &[VectorizedChip]) -> Vec<u8> {
+  let mut w = Writer::new();
+  w.raw(VECTORIZATION_MAGIC);
+  w.nat(FORMAT_VERSION);
+  w.list(entries, put_vectorized_chip);
   w.into_bytes()
 }
 
@@ -531,6 +554,8 @@ fn header(r: &mut Reader<'_>, magic: &[u8; 8]) -> Result<Version, String> {
         "an execution package"
       } else if m == GROUPS_MAGIC {
         "a function grouping"
+      } else if m == VECTORIZATION_MAGIC {
+        "a vectorization overlay"
       } else if m == INVOCATION_MAGIC {
         "an invocation"
       } else if m == CASES_MAGIC {
@@ -1190,8 +1215,19 @@ fn action<F: WireField>(
   })
 }
 
+fn put_vectorized_chip(w: &mut Writer, v: &VectorizedChip) {
+  w.str(&v.chip);
+  w.usize(v.lanes);
+}
+
+fn vectorized_chip(r: &mut Reader<'_>) -> Result<VectorizedChip, String> {
+  Ok(VectorizedChip { chip: r.string()?, lanes: r.usize()? })
+}
+
 fn put_trace<F: WireField>(w: &mut Writer, t: &TraceArtifact<F>) {
-  w.nat(u64::from(t.version));
+  let version =
+    if t.vectorized.is_empty() { t.version } else { t.version.max(4) };
+  w.nat(u64::from(version));
   t.modulus.put(w);
   w.usizes(&t.limbs);
   put_with_nodes(w, |w, nodes| {
@@ -1214,6 +1250,9 @@ fn put_trace<F: WireField>(w: &mut Writer, t: &TraceArtifact<F>) {
     w.list(&t.chips, |w, c| put_chip(w, nodes, c));
     w.list(&t.groups, |w, g| put_group(w, nodes, g));
   });
+  if version >= 4 {
+    w.list(&t.vectorized, put_vectorized_chip);
+  }
 }
 
 fn put_chip<F: WireField>(
@@ -1309,7 +1348,16 @@ fn trace<F: WireField>(
   })?;
   let chips = r.list(|r| chip(r, &mut p))?;
   let groups = r.list(|r| group(r, &mut p))?;
-  Ok(TraceArtifact { version, modulus, limbs, functions, chips, groups })
+  let vectorized = if version >= 4 { r.list(vectorized_chip)? } else { vec![] };
+  Ok(TraceArtifact {
+    version,
+    modulus,
+    limbs,
+    functions,
+    chips,
+    groups,
+    vectorized,
+  })
 }
 
 fn chip<F: WireField>(

@@ -1,4 +1,5 @@
 import Aiur.AST
+import Std.Data.HashMap
 
 namespace Aiur
 
@@ -111,5 +112,85 @@ private theorem tableRowsNodupParallel_eq [DecidableEq α] (rows : List (Constan
     @tableRowsNodup = @tableRowsNodupParallel := by
   funext α inst rows
   rw [tableRowsNodup_eq, tableRowsNodupParallel_eq]
+
+/-- Hash key extracted from a table row via a field-to-`Nat` encoder.
+Collisions are harmless because exact equality is checked within each bucket. -/
+def tableRowHashKey (key : α → Nat) : Constant α → Nat
+  | .field v => key v
+  | .tuple [] => 0
+  | .tuple [a] => tableRowHashKey key a
+  | .tuple (a :: b :: _) => tableRowHashKey key a * 65537 + tableRowHashKey key b
+  | .construct _ ctor _ => ctor.length
+  | .ptr _ addr => nomatch addr
+
+private def nodupByHashAux [DecidableEq β] (key : β → Nat)
+    (seen : Std.HashMap Nat (List β)) : List β → Bool
+  | [] => true
+  | x :: xs =>
+      let h := key x
+      let bucket := (seen[h]?).getD []
+      if decide (x ∈ bucket) then false
+      else nodupByHashAux key (seen.insert h (x :: bucket)) xs
+
+private def nodupFrom [DecidableEq β] (seen : List β) : List β → Bool
+  | [] => true
+  | x :: xs => decide (x ∉ seen) && nodupFrom (x :: seen) xs
+
+private theorem nodupFrom_eq [DecidableEq β] (seen xs : List β) :
+    nodupFrom seen xs = decide (xs.Nodup ∧ ∀ x ∈ xs, x ∉ seen) := by
+  induction xs generalizing seen with
+  | nil => simp [nodupFrom]
+  | cons x xs ih =>
+      unfold nodupFrom
+      rw [ih (x :: seen)]
+      by_cases hx : x ∈ seen
+      · simp [hx]
+      · simp only [hx, not_false_eq_true, decide_true, Bool.true_and, List.nodup_cons,
+          List.mem_cons, forall_eq_or_imp, not_or]
+        congr 1
+        exact propext
+          ⟨fun ⟨hnd, h⟩ => ⟨⟨fun hxm => (h x hxm).1 rfl, hnd⟩, trivial, fun y hy => (h y hy).2⟩,
+           fun ⟨⟨hxns, hnd⟩, _, h⟩ => ⟨hnd, fun y hy => ⟨fun hxy => hxns (hxy ▸ hy), h y hy⟩⟩⟩
+
+private theorem nodupByHashAux_eq [DecidableEq β] (key : β → Nat)
+    (seen : Std.HashMap Nat (List β)) (seenList : List β) (xs : List β)
+    (hinv : ∀ y, y ∈ (seen[key y]?).getD [] ↔ y ∈ seenList) :
+    nodupByHashAux key seen xs = nodupFrom seenList xs := by
+  induction xs generalizing seen seenList with
+  | nil => rfl
+  | cons x xs ih =>
+      unfold nodupByHashAux nodupFrom
+      dsimp only
+      have hx : decide (x ∈ (seen[key x]?).getD []) = decide (x ∈ seenList) :=
+        decide_eq_decide.mpr (hinv x)
+      rw [hx]
+      by_cases hmem : x ∈ seenList
+      · simp [hmem]
+      · simp only [hmem, decide_false, Bool.false_eq_true, ↓reduceIte, not_false_eq_true,
+          decide_true, Bool.true_and]
+        apply ih (seen.insert (key x) (x :: (seen[key x]?).getD [])) (x :: seenList)
+        intro y
+        rw [Std.HashMap.getElem?_insert]
+        by_cases hk : key x = key y
+        · have hkbeq : (key x == key y) = true := beq_iff_eq.mpr hk
+          simp only [hkbeq, ↓reduceIte, Option.getD_some, List.mem_cons]
+          rw [hk, hinv y]
+        · have hkbeq : (key x == key y) = false := beq_false_of_ne hk
+          have hne : y ≠ x := fun hxy => hk (congrArg key hxy.symm)
+          simp only [hkbeq, Bool.false_eq_true, ↓reduceIte, List.mem_cons, hne, false_or]
+          exact hinv y
+
+/-- `O(N)` table-row duplicate check using a `Std.HashMap` keyed by `tableRowHashKey key`.
+Exact full equality is checked inside each hash bucket, so `key` need not be injective. -/
+def tableRowsNodupByKey [DecidableEq α] (key : α → Nat) (rows : List (Constant α)) : Bool :=
+  nodupByHashAux (tableRowHashKey key) (Std.HashMap.emptyWithCapacity rows.length) rows
+
+@[simp] theorem tableRowsNodupByKey_eq [DecidableEq α] (key : α → Nat) (rows : List (Constant α)) :
+    tableRowsNodupByKey key rows = decide rows.Nodup := by
+  unfold tableRowsNodupByKey
+  rw [nodupByHashAux_eq (tableRowHashKey key) _ [] rows (by
+    intro y; simp [Std.HashMap.getElem?_emptyWithCapacity])]
+  rw [nodupFrom_eq]
+  simp
 
 end Aiur

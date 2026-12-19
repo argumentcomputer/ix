@@ -10,7 +10,7 @@ Each fixture toolchain compiles this file with its own `lean`, and its
 theorems (`Regenerate.lean`). Each fact holds by `rfl` on literals, so checking
 it reduces that toolchain's bound operations, among them the bitwise ones that
 4.33.1 and 4.34.1 define differently, and the literal support. The file
-imports only `Init` and elaborates unchanged from 4.29.0 to 4.35.0.
+imports only `Init` and elaborates unchanged from 4.29.0 to 4.36.0.
 -/
 
 namespace ToolchainFixture

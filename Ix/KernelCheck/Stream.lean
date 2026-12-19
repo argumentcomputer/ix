@@ -1,7 +1,7 @@
 module
 
 public import Ix.KernelCheck.Step
-import all IxC.Ixon.Types.Kinds
+import all IxCK.Ixon.Types.Kinds
 
 @[expose] public section
 
@@ -150,17 +150,103 @@ inductive PreRead where
   | defn (cv : CVal .anon) (value : CExpr .anon)
       (kind : Ix.DefKind) (safety : Ix.DefinitionSafety)
 
-/-- Pre-read a record against an empty `State .anon` when its `Expr .anon`
-construction is independent of prior records' state. A single definition
-whose lowering reads the state (`needsState`) is pre-read up to its header and
-value, lowered at its turn. Returns `none` only for records whose expression
-construction depends on `st` otherwise (inductive blocks needing the
-in-process model, or mutual definition blocks with a member whose lowering
-reads the state). -/
-def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Option PreRead :=
+/-- Conservatively check whether an Ixon expression (after peeling leading
+lambdas and sharing indirections) could lower to a projection body
+`.proj _ _ (.bvar 0)` that triggers `projRewrite`. -/
+def ixonMayBeProjBody (sharing : Array Ixon.Expr) : Nat → Ixon.Expr → Bool
+  | 0, _ => true
+  | fuel + 1, .lam _ b => ixonMayBeProjBody sharing fuel b
+  | fuel + 1, .share i =>
+    match sharing[i.toNat]? with
+    | some e => ixonMayBeProjBody sharing fuel e
+    | none => true
+  | _, .prj _ _ (.var 0) => true
+  | _, .prj _ _ (.share _) => true
+  | _, _ => false
+
+/-- Whether a decoded Ixon constant is a single safe theorem whose proof body
+can be deferred from Phase A to Phase B (never read by reduction or
+`projRewrite`, freeing ~20 GiB of Mathlib proof ASTs from `fe`/`pend`). -/
+def canDeferThmRecord (c : Ixon.Constant) : Option Ixon.Definition :=
   match c.info with
   | .defn d =>
-    match readRecord cx {} address c with
+    if d.kind == .thm && d.safety == .safe && !ixonMayBeProjBody c.sharing 256 d.value then
+      some d
+    else none
+  | _ => none
+
+def markExprSharing (e : Ixon.Expr) (used : Array Bool) : Array Bool :=
+  match e with
+  | .share i =>
+    let idx := i.toNat
+    if idx < used.size then used.set! idx true else used
+  | .prj _ _ v => markExprSharing v used
+  | .app f a => markExprSharing a (markExprSharing f used)
+  | .lam t b | .all t b => markExprSharing b (markExprSharing t used)
+  | .letE _ _ t v b => markExprSharing b (markExprSharing v (markExprSharing t used))
+  | _ => used
+
+def reachableSharing (sharing : Array Ixon.Expr) (root : Ixon.Expr) : Array Bool := Id.run do
+  let n := sharing.size
+  if n == 0 then return #[]
+  let mut used := markExprSharing root (Array.replicate n false)
+  let mut i := n
+  while i > 0 do
+    i := i - 1
+    if h : i < used.size then
+      if used[i] then
+        if h2 : i < sharing.size then
+          used := markExprSharing sharing[i] used
+  return used
+
+/-- Convert only the header/type of a deferred safe theorem record (and only the
+`c.sharing` entries reachable from `d.typ`), installing a placeholder `.sort .zero`
+value that Phase B replaces via `readThmValueOnly`. -/
+def readThmTypeOnly (cx : Ctx .anon) (ic : InternCache .anon) (owner : Address)
+    (c : Ixon.Constant) (d : Ixon.Definition) : ReadM (Read .anon) := do
+  let self : Nat → Option (ReadM (CName .anon)) :=
+    fun i => if i == 0 then some (cx.memberKey (.member owner 0)) else none
+  let ecx : ECx .anon := ⟨cx, c, c.univs.map (convUniv id), self⟩
+  let fcx := FastECx.mk' ecx ic
+  let lits : LitCache cx.blob := {}
+  let used := reachableSharing c.sharing d.typ
+  let mut tbl : Array (ReadM (CExpr .anon)) := Array.mkEmpty c.sharing.size
+  for h : i in [0:c.sharing.size] do
+    if used.getD i false then
+      tbl := tbl.push (convExprFastWith fcx lits tbl c.sharing[i])
+    else
+      tbl := tbl.push (.error (.malformed "unused sharing entry"))
+  let name ← cx.memberKey (.member owner 0)
+  let typ ← convExprFastWith fcx lits tbl d.typ
+  let cv : CVal .anon := ⟨name, List.range d.lvls.toNat, typ⟩
+  pure { decls := #[Ix.Kernel.Declaration.thmDecl cv (.sort .zero)] }
+
+/-- Convert only the proof value of a deferred safe theorem record (and only the
+`c.sharing` entries reachable from `d.value`) on the fly during Phase B. -/
+def readThmValueOnly (cx : Ctx .anon) (ic : InternCache .anon) (owner : Address)
+    (c : Ixon.Constant) (d : Ixon.Definition) : ReadM (CExpr .anon) := do
+  let self : Nat → Option (ReadM (CName .anon)) :=
+    fun i => if i == 0 then some (cx.memberKey (.member owner 0)) else none
+  let ecx : ECx .anon := ⟨cx, c, c.univs.map (convUniv id), self⟩
+  let fcx := FastECx.mk' ecx ic
+  let lits : LitCache cx.blob := {}
+  let used := reachableSharing c.sharing d.value
+  let mut tbl : Array (ReadM (CExpr .anon)) := Array.mkEmpty c.sharing.size
+  for h : i in [0:c.sharing.size] do
+    if used.getD i false then
+      tbl := tbl.push (convExprFastWith fcx lits tbl c.sharing[i])
+    else
+      tbl := tbl.push (.error (.malformed "unused sharing entry"))
+  convExprFastWith fcx lits tbl d.value
+
+/-- Pre-read a record against an empty `State .anon` and a shared cross-declaration
+`InternCache .anon` when its `Expr .anon` construction is independent of prior
+records' state. -/
+def preReadRecordWith (cx : Ctx .anon) (ic : InternCache .anon) (address : Address)
+    (c : Ixon.Constant) : Option PreRead :=
+  match c.info with
+  | .defn d =>
+    match readRecordWithIntern cx ic {} address c with
     | .error e => some (.ready (.error e))
     | .ok rd =>
       match rd.decls[0]? with
@@ -173,7 +259,7 @@ def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Opt
       | _ => some (.ready (.ok rd))
   | .muts ms =>
     if ms.any (fun | .indc _ => true | _ => false) then
-      match readRecord cx {} address c with
+      match readRecordWithIntern cx ic {} address c with
       | .ok rd =>
         if rd.blocks.all fun (_, b) => !Ix.Kernel.Frontend.InModel.wants b then
           some (.ready (.ok rd))
@@ -181,7 +267,7 @@ def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Opt
           none
       | .error _ => none
     else if ms.all (fun | .defn _ => true | _ => false) then
-      match readRecord cx {} address c with
+      match readRecordWithIntern cx ic {} address c with
       | .error e => some (.ready (.error e))
       | .ok rd =>
         -- `needsState` member by member: the heights by the member's index
@@ -198,20 +284,35 @@ def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Opt
             | _ => false
         if needsSt then none else some (.ready (.ok rd))
     else
-      some (.ready (readRecord cx {} address c))
+      some (.ready (readRecordWithIntern cx ic {} address c))
   | _ =>
-    some (.ready (readRecord cx {} address c))
+    some (.ready (readRecordWithIntern cx ic {} address c))
 
-/-- Pre-read a chunk of decoded records in a worker task, keeping a decoded
-record only where the check loop still reads it: when its pre-read gave up,
-and for a tier record (the tier reader reads it). Every other decoded record
-is freed with its chunk. -/
-def preReadChunk (cx : Ctx .anon)
+/-- Pre-read a record against an empty `State .anon` when its `Expr .anon`
+construction is independent of prior records' state. A single definition
+whose lowering reads the state (`needsState`) is pre-read up to its header and
+value, lowered at its turn. Returns `none` only for records whose expression
+construction depends on `st` otherwise (inductive blocks needing the
+in-process model, or mutual definition blocks with a member whose lowering
+reads the state). -/
+def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Option PreRead :=
+  preReadRecordWith cx (InternCache.seedRoles .anon) address c
+
+/-- Pre-read a chunk of decoded records in a worker task against a shared
+`InternCache`, keeping a decoded record only where the check loop still reads
+it: when its pre-read gave up, and for a tier record (the tier reader reads
+it). Every other decoded record is freed with its chunk. -/
+def preReadChunkWith (cx : Ctx .anon) (ic : InternCache .anon)
     (chunk : Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool))) :
     Array (Address × Option PreRead × Option Ixon.Constant) :=
   chunk.map fun (address, c, _, _) =>
-    let pr := preReadRecord cx address c
+    let pr := preReadRecordWith cx ic address c
     (address, pr, if pr.isNone || Ix.Kernel.Admission.isTierInfo c.info then some c else none)
+
+def preReadChunk (cx : Ctx .anon)
+    (chunk : Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool))) :
+    Array (Address × Option PreRead × Option Ixon.Constant) :=
+  preReadChunkWith cx (InternCache.seedRoles .anon) chunk
 
 /-- A streaming load: the environment without its records, the setup over
 the skeletons, the decoded records the pre-read could not read ahead (the
@@ -233,20 +334,25 @@ file buffer, and the decoder's state holds the buffer it reads: decoded in
 place by the parallel workers, every step of every worker updates that one
 buffer's thread-shared reference count, and the chunks spend about 50 times
 the work of decoding the same records one at a time from copies. -/
-def decodeOwn (lazy : Ixon.LazyConstant) : Except String Ixon.Constant :=
+def decodeOwn (maxDepth : Nat) (address : Address) (lazy : Ixon.LazyConstant) :
+    Except String Ixon.Constant :=
   match lazy.cache with
   | some c => .ok c
-  | none => Ixon.deConstantAt lazy.rawBytes 0 lazy.len
+  | none =>
+    let raw := lazy.rawBytes
+    -- the depth scan first (`Ixon.depthLimitError`): the decoder recurses once per level
+    if Ix.Kernel.Admission.Depth.within maxDepth raw then Ixon.deConstantAt raw 0 lazy.len
+    else .error (Ixon.depthLimitError maxDepth address)
 
 /-- Decode a slice `[lo, hi)` of lazy constants together with their skeletons
 and literal-kind flags. -/
-def decodeChunk (entries : Array (Address × Ixon.LazyConstant))
+def decodeChunk (maxDepth : Nat) (entries : Array (Address × Ixon.LazyConstant))
     (lo hi : Nat) : Except String (Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool))) := Id.run do
   let mut out := Array.mkEmpty (hi - lo)
   for idx in [lo:hi] do
     if h : idx < entries.size then
       let (address, lazy) := entries[idx]
-      match decodeOwn lazy with
+      match decodeOwn maxDepth address lazy with
       | .ok c => out := out.push (address, c, skeleton c, literalKinds c)
       | .error e => return .error e
   return .ok out
@@ -263,7 +369,8 @@ end of its process sets it (`kernel-check-ixe`); without it, the setup is
 freed as usual once its last reference is dropped. `log` is told when each
 step ends. -/
 def loadEnv (env : Ixon.Env) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
-    (persistent : Bool := false) (log : String → IO Unit := fun _ => pure ()) : IO Loaded := do
+    (persistent : Bool := false) (log : String → IO Unit := fun _ => pure ())
+    (maxDepth : Nat := Ixon.loadMaxDepth) : IO Loaded := do
   -- Input theorem records shadow fallback evidence at the same address.
   -- Preserve their real values, including a projected theorem's owner.
   let mut proofRecords : Std.HashSet Address := {}
@@ -272,7 +379,7 @@ def loadEnv (env : Ixon.Env) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
       if let .proof address := entry then
         proofRecords := proofRecords.insert address
         if let some lazy := env.consts[address]? then
-          let record ← IO.ofExcept lazy.get
+          let record ← IO.ofExcept (lazy.getWithin maxDepth address)
           proofRecords := proofRecords.insert (Ixon.CheckOrder.owner address record)
   let entries := env.consts.toArray
   let env := { env with consts := {} }
@@ -281,7 +388,7 @@ def loadEnv (env : Ixon.Env) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   let tasks := (Array.range numChunks).map fun i =>
     let lo := i * chunkSize
     let hi := Nat.min entries.size (lo + chunkSize)
-    Task.spawn fun () => decodeChunk entries lo hi
+    Task.spawn fun () => decodeChunk maxDepth entries lo hi
   let mut chunks : Array (Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool))) :=
     Array.mkEmpty numChunks
   let mut store : RecordStore := Std.HashMap.emptyWithCapacity entries.size
@@ -305,9 +412,11 @@ def loadEnv (env : Ixon.Env) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   let s := setup store (blobs[·]?) table pre hints.lookup (literalFlags := some litFlags)
   log s!"setup: {s.ordered.size} primary records, {s.cx.index.recs.size} recursors indexed"
   -- `markPersistent` is `unsafe`: a persistent object is never freed.
+  let ic := InternCache.ofStore s.cx s.store
   let s ← if persistent then unsafe Runtime.markPersistent s else pure s
+  let ic ← if persistent then unsafe Runtime.markPersistent ic else pure ic
   if persistent then log "setup marked persistent"
-  let preTasks := chunks.map fun chunk => Task.spawn fun () => preReadChunk s.cx chunk
+  let preTasks := chunks.map fun chunk => Task.spawn fun () => preReadChunkWith s.cx ic chunk
   let mut preReads : Std.HashMap Address PreRead := Std.HashMap.emptyWithCapacity entries.size
   let mut decoded : Std.HashMap Address Ixon.Constant := {}
   for pt in preTasks do
@@ -329,9 +438,9 @@ def loadEnv (env : Ixon.Env) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
 for its skeleton, literal kinds, and streaming read state, and build the setup
 over the skeletons (`loadEnv`, with `persistent`). -/
 def load (bytes : ByteArray) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
-    (persistent : Bool := false) : IO Loaded := do
+    (persistent : Bool := false) (maxDepth : Nat := Ixon.loadMaxDepth) : IO Loaded := do
   let env ← IO.ofExcept (Ixon.deEnvAnon bytes)
-  loadEnv env table pre persistent
+  loadEnv env table pre persistent (maxDepth := maxDepth)
 
 /-! ## Reading -/
 

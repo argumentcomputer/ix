@@ -8,6 +8,7 @@ public import Ix.CompileCertified
 public import Ix.RoleBinding.Compile
 public import Ix.LeanExport
 public import Ix.LeanExport.Compare
+public import Ix.Cli.Options
 
 /-!
   `ix compile-export <export.ndjson> [--out out.ixe]`: compile a Lean
@@ -21,7 +22,7 @@ public import Ix.LeanExport.Compare
   (`Ix.CompileM.compileAndFinalize`): the certified compile, then the role
   binding (`finalize`), whose support and certificate theorems come from the
   export itself, so from that toolchain's `Init` and its
-  `IxC.Kernel.PinGen.Certs`. With `--certificates` the certificate theorems
+  `IxCK.Kernel.PinGen.Certs`. With `--certificates` the certificate theorems
   come from a second export of the same toolchain instead, for an export that
   does not carry them.
 
@@ -90,7 +91,7 @@ def runCompileExportCmd (p : Cli.Parsed) : IO UInt32 := do
       (allowPartial := false) (certSource := certSource) (defaultRoles := false)
       (modeCheck := Ix.ModeCheck.checkArtifact) with
     | .error e =>
-      IO.println s!"[compile-export] FAILED: {e}"
+      IO.eprintln s!"[compile-export] FAILED: {e}"
       return 1
     | .ok (out, .refused) =>
       let failures := out.failures.toMap
@@ -117,19 +118,19 @@ def runCompileExportCmd (p : Cli.Parsed) : IO UInt32 := do
 
 end Ix.Cli.CompileExportCmd
 
-open Ix.Cli.CompileExportCmd in
-def compileExportCmd : Cli.Cmd := `[Cli|
-  "compile-export" VIA runCompileExportCmd;
-  "Compile a Lean environment exported by lean4export (NDJSON 3.1.0), possibly from another Lean toolchain, to a bound Ixon .ixe"
+open Ix.Cli.CompileExportCmd Ix.Cli.Options in
+def compileExportCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    "compile-export" VIA runCompileExportCmd;
+    "Compile a Lean environment exported by lean4export (NDJSON 3.1.0) to a bound Ixon .ixe"
 
-  FLAGS:
-    out          : String; "Output path; defaults to the lowercased input file stem with `.ixe`"
-    workers      : Nat;    "Worker count for the parallel phases (default 32)"
-    certificates : String; "An export of the same toolchain carrying the certificate theorems (`IxC.Kernel.PinGen.Certs`), when the main export does not"
-    compare      : String; "A native compile of the same declarations: check that the content is equal (exit 1 if not) and report the metadata differences"
+    FLAGS:
+      workers      : Nat;    "Worker count for the parallel phases (default 32)."
+      certificates : String; "Secondary export of the same toolchain carrying certificate theorems (`IxCK.Kernel.PinGen.Certs`)."
+      compare      : String; "Native `.ixe` compile to check content equality against (exit 1 if different)."
 
-  ARGS:
-    ...path : String; "The export (NDJSON, one record per line)."
-]
+    ARGS:
+      ...path : String; "The export (NDJSON, one record per line)."
+  ] #[outFlag "Output `.ixe` path (default: lowercased input stem + `.ixe`)."]
 
 end

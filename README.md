@@ -1,322 +1,362 @@
-# Ix: a zero-knowledge proof-carrying code platform
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ix-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/ix-logo-light.svg">
+    <img src="docs/assets/ix-logo-light.svg" alt="Ix" width="168">
+  </picture>
 
-> We have just folded space from Ix. Many machines on Ix. New machines.
+  <h1>Ix — A certified compiler and proof system for Lean</h1>
 
-![Planet IX](https://upload.wikimedia.org/wikipedia/commons/5/5a/Planet_nine_artistic_plain.png)
+  <p>
+    <strong>Release 0.5.0</strong> &middot; Lean <code>4.34.1</code> (<code>ix --version</code> = <code>4.34.1|0.5.0</code>) &middot;
+    <a href="https://argument.xyz/blog/ix-0-5">Release 0.5 Announcement</a> &middot;
+    <a href="docs/README.md">Docs</a> &middot;
+    <a href="docs/quickstart.md">Quickstart</a> &middot;
+    <a href="docs/security.md">Security</a> &middot;
+    <a href="docs/cli.md">CLI</a>
+  </p>
+</div>
 
------------
+**Ix** compiles [Lean 4](https://github.com/leanprover/lean4) environments into
+**Ixon** — an alpha-invariant, content-addressed binary wire format — typechecks
+them under the formally verified rules of **IxCK**, and compiles programs to
+x86-64 binaries (**IxCC**) or **Aiur** arithmetic circuits (**IxCCAiur**).
+**IxVM** produces transparent **CertiFRI** multi-STARK proofs for these circuits.
+The [post-quantum bounds](#cryptographic-endpoints--security-claims) apply to
+verifier calls in the typed ideal-sponge model. For the default compiled circuit
+(`ixvm-c`), all 31 substituted functions carry kernel-checked backward contracts
+with bodies pinned by digest, while the native link gate (`ShippedLinkGate.ok` /
+`Scripts/CheckIxvmFir.lean`) validates the Aiur wrapper bodies, package pins, and
+driver hypotheses.
 
-The Ix platform enables the compilation of [Lean
-4](https://github.com/leanprover/lean4) programs into zero-knowledge succinct
-non-interactive arguments of knowledge (zk-SNARKs). This allows the execution
-and typechecking of any Lean program to be verified by performing a
-sub-100-millisecond operation against an approximately 1 kilobyte certificate,
-regardless of the size of the original Lean program. In fact, the correctness of
-the entire [mathlib](https://github.com/leanprover-community/mathlib4) library
-of formal mathematics, containing around 2 million lines of code, may be
-compiled in this way into a single kilobyte sized cryptographic certificate.
+For the release walkthrough and interactive browser verifier, see the
+[Release 0.5 announcement](https://argument.xyz/blog/ix-0-5). For the full
+system paper and amortized margin-proof framing, see *"Ix: But It Does Fit in
+the Margin!"* (preprint).
 
-We call this technique zero-knowledge proof-carrying code or **zkPCC**, as an
-extension of the well-known [proof-carrying
-code](https://en.wikipedia.org/wiki/Proof-carrying_code) paradigm. Instead
-of a host system verifying formal proofs carried by an application as in
-proof-carrying code, in **zkPCC** the host or user verifies a cryptographic
-zero-knowledge proof generated from the typechecking of that formal proof. This
-greatly improves the runtime cost of this verification operation (potentially
-even up to O(1) depending on the specific zk-SNARK protocol used) and minimizes
-the complexity of locally dependent tooling (e.g. build systems for the formal
-proof language).
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <a href="crates/ixon/src/lib.rs">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ixon-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="docs/assets/ixon-light.svg">
+          <img src="docs/assets/ixon-light.svg" alt="IXON" width="124">
+        </picture>
+      </a><br/>
+      <sub><strong>Wire IR</strong><br/>Content-Addressed Ixon v5</sub>
+    </td>
+    <td align="center" width="25%">
+      <a href="IxCK/Kernel.lean">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ixck-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="docs/assets/ixck-light.svg">
+          <img src="docs/assets/ixck-light.svg" alt="IXCK" width="124">
+        </picture>
+      </a><br/>
+      <sub><strong>Certified Kernel</strong><br/>Set-Theoretic Soundness</sub>
+    </td>
+    <td align="center" width="25%">
+      <a href="Aiur/Aiur/Modules.lean">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ixvm-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="docs/assets/ixvm-light.svg">
+          <img src="docs/assets/ixvm-light.svg" alt="IXVM" width="124">
+        </picture>
+      </a><br/>
+      <sub><strong>Post-Quantum zkVM</strong><br/>CertiFRI Multi-STARKs</sub>
+    </td>
+    <td align="center" width="25%">
+      <a href="IxCC/README.md">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ixcc-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="docs/assets/ixcc-light.svg">
+          <img src="docs/assets/ixcc-light.svg" alt="IXCC" width="124">
+        </picture>
+      </a><br/>
+      <sub><strong>Certified Compiler</strong><br/>Zero-C x86-64 ELF</sub>
+    </td>
+  </tr>
+</table>
 
-Additionally, while in proof-carrying code an application must reveal the proof
-artifact that demonstrates some formal property to the user, in **zkPCC** this
-proof artifact may be kept private, which opens up new possibilities for economic
-transactions over proofs.
+## Release 0.5.0 Overview
 
-> :warning: **This repository is a pre-alpha work in progress and should not be used for any purpose.**
+| Component | Path | What it does |
+| --- | --- | --- |
+| **Ixon & Certified Compiler** | `Ix/CompileM.lean`, `Ix/Cert/`, [crates/ixon/src/lib.rs](crates/ixon/src/lib.rs) | Alpha-invariant content-addressed wire format (v5) and certified Lean-to-Ixon compiler (`Ix.Cert.compileReport`, proved by `Ix.Cert.CompileCorrect`). |
+| **IxCK** | `IxCK/Kernel/`, [IxCK/Kernel.lean](IxCK/Kernel.lean) | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
+| **IxVM & Formal Aiur** | `Aiur/`, `IxVM_A/`, `IxCCAiur/`, `MultiStark/`, `crates/aiur/`, `crates/ixvm/`, `crates/ix-prover/` | First-order zkDSL and Aiur circuit implementations of Ixon typechecking with recursive multi-STARK aggregation (`ix shard`, `ix prove`, `ix verify`) and optional CUDA acceleration. The default backend is IxVM-C, compiled from IxCK by IxCCAiur; the hand-written IxVM-A is selected with `--backend ixvm-a`. |
+| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`784c2b89`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress` with `--mode stark` / `--mode stark-zk`, `IXSTARK6` v3, zero trusted setup; one `compiled-trace-v1` hop by default, and a 4-hop `lean-tiling2-v1` ladder is also pinned), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
+| **IxCC (Certified x86-64)** | `IxCC/`, [docs/ixcc-x86.md](docs/ixcc-x86.md), [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler with `0` native externs (`ixcc compile`, `ixcc verify-exe`, `ixcc check-cert`) targeting `x86_64-base`, `x86_64-modern`, and `x86_64-avx512`, with grounded plain-RC, `--opt`, `--stdin`, and Mode `0x03` counted-cells (`--nat-cells`) routes plus certified pure-Lean `IxMP` arithmetic, and a `RootUse` instantiation of every root of the compiled-IxVM closure manifest (466 at this commit), including a [Route D checker](IxCC/docs/ep1-bridge.md) for grounded standard-input binaries. Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`). |
+| **IxCCAiur & Certified Frontend** | `IxCCAiur/`, [IxCCAiur/README.md](IxCCAiur/README.md) | Certified Lean-to-Formal-Aiur circuit compiler (`open scoped Ix.Circuit`) targeting Goldilocks, BN254 `Fr`, and BLS12-381 `Fr`, with a 466-root `CompiledIxVMClosureManifest` (60,000 constants, standard Lean axioms only; see [closure manifests](docs/claims.md#closure-manifests)) and theorems for four `IxCCAiur.Frontend.*` circuits (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`). Those theorems take `CertifiedFrontendLinked` as a hypothesis, which nothing in the tree constructs, and no shipped verifier uses a frontend circuit. `ix elab --verify-claim` replays native elaboration and gives no typing judgment. |
+| **P2P Artifact Sharing** | `Ix/Cli/NetCmd.lean`, `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix dev net serve|put|get`). A demonstration: the server has no per-peer quota and no tests. |
 
-The formal Aiur compiler and runtime live in separate Lean and Rust packages
-(`Aiur/`, `IxVM/`, `MultiStark/` and `crates/`). See
-[the migration guide](docs/formal-aiur-migration.md) for their build commands,
-what the Aiur proofs cover and what they trust, and
-[the controller design](docs/formal-aiur-unified-controller.md) for how claims
-and their aggregation are proven.
+**Documentation guides:** [docs/README.md](docs/README.md) (index),
+[AGENTS.md](AGENTS.md) (repo & contributor map),
+[docs/install.md](docs/install.md), [docs/quickstart.md](docs/quickstart.md),
+[docs/claims.md](docs/claims.md), [docs/security.md](docs/security.md),
+[docs/stark-parameters.md](docs/stark-parameters.md),
+[docs/hardware.md](docs/hardware.md), [docs/cli.md](docs/cli.md),
+[Aiur/Aiur/Modules.lean](Aiur/Aiur/Modules.lean),
+[crates/aggregate-controller/src/lib.rs](crates/aggregate-controller/src/lib.rs),
+[IxCC/README.md](IxCC/README.md), and
+[IxCCAiur/IxCCAiur.lean](IxCCAiur/IxCCAiur.lean).
 
-## Use Cases
+## Cryptographic Endpoints & Security Claims
 
-Our expectation is that Ix, and **zkPCC** in general, will allow applications to frictionlessly ship
-security guarantees to their users. Some possible use cases could be:
+The following are verifier bounds. On the default compiled `IxVM-C` path, all 31
+hand-bound chips are covered by the executable linked-program check
+`StreamBindings.checkLinked` (`Refine.EndToEnd.StreamDriverFixedE2E`, zero open
+`hBound` / `CertifiedBindings23Cert` premises) and evaluated in CI via
+`CheckIxvmFirDriver.lean` alongside `VerifyIxvmTranslateClosure.sh` and `verify-ixvm-pin`.
+Standalone `ix verify` checks the pinned verifying key and relies on those CI pin
+checks rather than re-running compilation and translation at verify time, so a
+successful `ix verify` alone does not itself replay the end-to-end typing theorem.
+See [claims and assumptions](docs/claims.md).
 
-- Software written in compiled languages like Rust can attach to their binaries
-  proofs of type signatures or other formal properties verified by tools such as
-  [Aeneas](https://github.com/AeneasVerif/aeneas). Given mature
-  certified compilation infrastructure (e.g. a future
-  [CompCert](https://en.wikipedia.org/wiki/CompCert) equivalent in Lean4),
-  proofs that the compilation occurred correctly can also be attached, which
-  would mitigate supply-chain attacks, such as those famously described by Ken
-  Thompson in [Reflections on Trusting
-  Trust](https://www.cs.cmu.edu/~rdriley/487/papers/Thompson_1984_ReflectionsonTrustingTrust.pdf).
-  This would also enable secure decentralized binary caching, saving on the need
-  for duplicative local recompilation or expensive continuous integration
-  software.
-- In operating systems, hardware based process isolation costs [25%-33% overhead
-  in terms of processor
-  cycles](https://research.cs.wisc.edu/areas/os/Seminar/schedules/papers/Deconstructing_Process_Isolation_final.pdf).
-  This means everytime you buy a laptop, cell phone, web server, you have to pay
-  for a third more computing power, because we don't know how to safely run
-  applications in protection ring 0. By reducing verification overhead and
-  improving portability over proof-carrying code, **zkPCC** potentially enables more
-  sophisticated software-based process isolation.
-- Decentralized platforms like the [Ethereum blockchain](https://ethereum.org/)
-  could publish [formal specifications of their protocol](https://github.com/ConsenSys/eth2.0-dafny)
-  and then require clients, layer-2s, zkVMs, etc. to publish **zkPCC** proofs
-  that their current specific version satisfies such specifications. Such proofs
-  could be verified on-chain, and even programmatically gate certain protocol updates
-  (e.g. version X validates that version X+1 is a correct update).
-- Individual smart contracts can publish on-chain proofs of their [formal
-  models](https://ethereum.org/en/developers/docs/smart-contracts/formal-verification/)
-  or proofs showing that their bytecode was generated from particular sources
-  (currently a trusted block explorer feature).
-- Cryptographic projects like the [risc0 zkVM](https://risczero.com/)
-  could include a proof of the correctness of their [Lean 4 formal
-  model](https://github.com/risc0/risc0-lean4) alongside (or aggregated within)
-  every proof produced by their zkVM.
+- **Inner batch proofs** use Protocol `v6`, Goldilocks cubic extension arithmetic,
+  BLAKE3-256 and mandatory Stage-1 pinning. The byte-ROM results give 124 bits
+  for one proof and 123 bits for two runs with the required binding evidence.
+  Pass `--ixvm-vk` or `--aggr-vk` for pure Lean batch verification.
+- **Fixed-key aggregation (`--aggr-mode fixed`)** is covered across all 19 shapes
+  by `Refine.Aggr.FixedTraversal` (`CompiledIxVMFixedAggrE2E` /
+  `StreamDriverFixedE2E`), with its executable `StaticPolicy` predicate
+  live-verified on the shipped `ixvm-c` and `aggregation-c` keys; deriving the
+  root claim still requires an observed `TreeClosed` witness tree and the
+  recursive-composition hypotheses (`ChildKnowledgeAfter`, `WellFounded Dep`).
+  `ChildKnowledgeAfter` is an assumption: no theorem proves it for the shipped
+  aggregation verifier.
+- **Endpoint 1** uses the strict Lean verifier `OuterCompact.outerAcceptsStrict`.
+  The outer byte-ROM levels are 124 bits for `--mode stark` and 123.7 bits for
+  `--mode stark-zk`. These bound the one outer verifier: an accepted compact proof
+  implies the statement of its outer circuit. The 123-bit composition results
+  that continue to the aggregated claim assume `ChildKnowledgeAfter`, matching
+  keys and a chain of linked hops, and none of them has an instance at the
+  pinned keys ([security.md](docs/security.md), section 3). `ix compress` and
+  `ix prove env --compress` default to a single compiled-trace hop
+  (`compiled-trace-v1`, about 5 MiB), whose outer key check runs at verify time.
+  `tools/ep1-tiling2/` and `tools/formal-aiur.keys` also pin a 4-hop
+  `lean-tiling2-v1` ladder (`tools/ep1-tiling2/manifest.json`, `"hops": 4`) for
+  `--hops 4` / `--tiling2-bundle <DIR>` (or `IX_TILING2_BUNDLE_DIR`), verified
+  by zero-flag `ix verify --aggregate`. Its prover bundle is not shipped
+  (`Scripts/BuildEp1Tiling2Bundle.sh` builds one), and its proofs are checked
+  against pinned key digests only.
 
------------
+Classical byte-ROM levels count bits of hashing work, including transcript payload words.
+Counting oracle queries instead gives about 111.5 bits for one inner proof at
+2^16 shards and 122.4–123.8 bits for Endpoint 1, depending on the preset.
+Post-quantum levels count quantum queries to the typed ideal sponge.
+A single verifier call for an aggregate or compact proof covers its circuit
+statement. Deriving the root claim requires separate recursion hypotheses.
+The explicit-chain bounds (about 60.0 bits at the full cap and 62.5 bits
+under the tighter caps, for a model chain of eight hops) require every hop's
+proof to be output and checked. A compact proof contains only the last one,
+and the shipped ladders have one and four hops, so these figures describe no
+shipped proof. Extraction from a single narrow outer proof assumes local
+`ChildKnowledge` and incurs the additional extractor error.
 
-### Example: Embedding Fermat's Last Theorem in Fermat's Margin Note
+The default full-cap bound is 61.5 bits per verifier call
+(`innerV6_keyOk_stdQro61_5`; the 61.7 sometimes quoted is the leading term
+alone).
+`ix verify --qrom64` accepts only direct, nonrecursive batches meeting the
+key shape, 4,096-shard limit, weighted row budget and 2^23 active and
+preprocessed height caps. The pinned compiled key has 560 circuits, under the
+910-circuit cap of that shape. The tighter theorem still requires the other
+checks on each proof. The flag refuses aggregate and compact proofs.
 
-In or around 1637, the mathematician Pierre Fermat conjectured the following:
+The honest-verifier zero-knowledge result uses fixed challenges and the
+Lean-model prover. The Rust prover derives salts with keyed BLAKE3 from
+a 32-byte seed and has no proved hiding guarantee.
 
-> 1. It is impossible to separate a cube into two cubes, or a fourth power into two
-> fourth powers, or in general, any power higher than the second, into two like
-> powers.
-> 2. I have discovered a truly marvelous proof of this
-> 3. which this margin is too narrow to contain.
+- **Legacy pairing demonstrations (not supported in production):** BN254
+  (~100b classical exTNFS, 0b PQ) and BLS12-381 (~113.4b classical Cheon on
+  Filecoin `challenge_19`, 0b PQ) KZG/PLONK compression (`ix legacy`,
+  `--aiur-stages`, `--aiur-gl`, `--aiur-chain`) and Solidity verifiers
+  (`contracts/`) are retained as legacy demonstrations only, confined strictly
+  to `ix legacy`, and refused by production `ix verify`. No release verifying
+  key or stage manifest is bundled for them.
 
-The first part of this statement famously evaded proof for over 350 years before
-finally being demonstrated by Andrew Wiles in 1994. Mathematicians and
-historians of mathematics have also long debated the second part, whether
-Fermat's claim that he possessed a proof of the first part is credible, which
-seems unlikely given the complexity and modern mathematical infrastructure used
-by the Wiles proof of the first part. Rarely discussed, however, is the third
-part, which is in fact a statement of proof theory, specifically one which
-proposes an information theoretic lower bound to the size of the proof of a
-particular proposition.
+## Performance
 
-The specific margin in question is [page 85 in the 1621 edition of Diophantus'
-Arithmetica](https://en.wikipedia.org/wiki/Fermat's_Last_Theorem#/media/File:Diophantus-II-8.jpg),
-which is a folio volume with dimensions [353mm tall by 225mm wide by 40mm deep](https://www.sophiararebooks.com/pages/books/6237/diophantus-of-alexandria/arithmeticorum-libri-sex-et-de-numeris-multangulis-liber-unus-nunc-primum-graece-latine-editi). Leaving the precise dimensions of the margins as an exercise to the reader,
-it is trivial to show the proposition is false regardless of margin size, or
-the size of the proof (up to very large bounds) if one permits the proof to
-printed in the margin using arbitrarily small text, using microfilm,
-photolithography, etc. It is more interesting to assume that what Fermat meant
-was that the margin is too narrow to contain a proof written in Fermat's own
-handwriting.
+[Benchmark records](Benchmarks/v05_manifest.json) distinguish historical
+handwritten-circuit runs from compiled IxVM-C. The [Init + Std reference
+artifact](Tests/Fixtures/initstd-reference.txt) contains 100,402 Ixon records,
+of which 99,465 are [claimable](IxCK/Kernel.lean). The builder
+excludes 931 outside Lean's logic, 4 inert roots and 2 records that depend
+on those roots.
 
-Happily, we have an example of text we know would satisfy this constraint,
-Fermat's margin note itself! In Latin, the note reads:
+## Certified Ixon Kernel (`IxCK`)
 
-> Cubum autem in duos cubos, aut quadratoquadratum in duos quadratoquadratos & generaliter nullam in infinitum ultra quadratum potestatem in duos eiusdem nominis fas est dividere cuius rei demonstrationem mirabilem sane detexi. Hanc marginis exiguitas non caperet.
-
-At 262 characters, and 8-bits per character, this is 2096 bits, or 262 bytes.
-This is quite small, but fortunately not quite as small as a [Groth16 proof over
-BN254](https://2π.com/23/bn254-compression/):
-
-> A Groth16 proof has two G1 points and one G2. In the BN254 pairing curve these take 64 and 128 bytes respectively uncompressed totaling 256 bytes for a proof.
-
-So if we can show that a Groth16 proof of *a* proof of the first part of
-Fermat's Last Theorem is constructible, we will have clearly - though
-non-constructively- disproven the third part.
-
-[A Lean 4 formalization of Fermat's Last
-Theorem](https://github.com/ImperialCollegeLondon/FLT) is in progress, and gives
-the statement as:
-
-```lean4
-theorem PNat.pow_add_pow_ne_pow
-    (x y z : ℕ+)
-    (n : ℕ) (hn : n > 2) :
-    x^n + y^n ≠ z^n :=
-  PNat.pow_add_pow_ne_pow_of_FermatLastTheorem FLT.Wiles_Taylor_Wiles x y z n hn
-```
-
-Currently, as the dependencies of this theorem contain `sorry` holes, we cannot
-feed it through `ix` (which only works over complete program graphs). Once the
-formalization is complete, however, you will be able to do
-
-```
-> ix store FLT.lean PNat.pow_add_pow_ne_pow
-e53c3d4bad8538e152a89d8bf75be178a3876252744961b9a087fe3973545c20
-> ix prove --check e53c3d4bad8538e152a89d8bf75be178a3876252744961b9a087fe3973545c20
-b44236ba17ad7445ae3eac48a8ba86ba00f08c069237b08451e311b688146e7e
-```
-
-to generate a [multi-STARK](https://github.com/argumentcomputer/multi-stark)
-proof that the theorem typechecks. With a Groth16 circuit that recursively proves
-verification of such proofs, i.e. a Groth16 final SNARK, the construction is complete,
-and we can embed a proof of Fermat's Last Theorem in Fermat's Margin Note.
-
-![Fits in the Margin](docs/fitsinthemargin.png "alternatively, we could use a QR code")
-
------------
-
-## Architecture
-
-Ix consists of the following core components:
-
-- [The Ix compiler](https://github.com/argumentcomputer/ix/blob/main/Ix/CompileM.lean),
-  which transforms Lean 4 programs into a format called `ixon`, [the ix object
-  notation](https://github.com/argumentcomputer/ix/blob/main/docs/Ixon.md),
-  which is an alpha-invariant content-addressable serialization or wire format.
-  The compiler also includes a decompiler to convert `ixon` objects back into
-  Lean programs (by preserving the alpha-relevant metadata in a separate ixon
-  object and re-merging the computationally relevant and irrelevant parts).
-- The [Aiur zkDSL](https://github.com/argumentcomputer/ix/tree/main/Aiur)
-  which is a first-order functional programming language that generates
-  multi-STARK circuits.
-- The IxVM (not yet released), which implements reduction and typechecking
-  of `ixon` (including ingress and egress from and to binary data).
-- Integration with the [iroh p2p network](https://www.iroh.computer/) so that
-  different ix users can easily share `ixon` data between themselves.
-
-### Certified Ixon checker
-
-`IxC/Kernel` is a type checker for `ixon` whose acceptance is proved to imply
-consistency. It is Ix's own kernel, derived from the verified checker of
-[con-leche](https://github.com/leanprover/con-leche). Its entry,
-`Ix.Kernel.Admission.checkBytes`, takes canonical `ixon` bytes, and for every
-environment it accepts the theorems give a set-theoretic model and no proof of
-`False`, on the standard axioms only. This theorem does not by itself certify
-the compiler or IxVM: the compiler has its own theorem,
-`Ix.Cert.CompileCorrect` (see [Compiling Lean to Ixon](#compiling-lean-to-ixon)),
-and IxVM is outside both. [docs/kernel.md](docs/kernel.md) states what is
-proved, what is trusted and what the gate checks; `--with-model` also builds
-the Mathlib-based model package `Models/SetTheory`:
+`IxCK/Kernel` checks Ixon bytes. The `ixck` host uses the artifact prelude
+after checking its addresses and records against the committed prelude.
+`Ix.HostAdmission.Checked.no_empty_type` gives a model in which each logical
+constant's stored type has nonempty denotation whenever it denotes.
+Typing-tier declarations lie outside that model. The standalone API
+`Ix.Kernel.Admission.checkBytes` is proved sound by
+`Ix.Kernel.Admission.checkBytes_has_model` (any accepted environment has a model
+in every set theory with an $\omega$-chain of Grothendieck universes,
+`Ix.Kernel.SetTheory`), yielding `checkBytes_no_proof_of_False`. The proofs use
+only Lean's standard three axioms (`propext`, `Classical.choice`, `Quot.sound`);
+`Models/SetTheory` constructs a set theory from $\omega$ inaccessible cardinals.
+An IxCK accept is a statement about these rules. Their conversion differs from
+that of Lean's kernel, and no theorem relates the two verdicts
+([scope limits](docs/claims.md#scope-limits)).
+See [IxCK/Kernel.lean](IxCK/Kernel.lean) for what is proved, what is trusted, and
+what the audit gate checks:
 
 ```sh
 lake run check-kernel --with-model
 ```
 
-## Benchmarks
-
-Benchmarks (compiler, kernel, and zk-prover backends) are tracked at
-https://bencher.dev/console/projects/ix/plots. `ix bench` runs the same
-cells locally, and `!benchmark` runs them on a PR — see
-[docs/benchmarking.md](docs/benchmarking.md).
-
-### CUDA-accelerated Aiur proving
-
-Aiur can use multi-stark's first-party CUDA backend. CUDA is opt-in: ordinary
-Cargo and Lake builds remain CPU-only and do not require a CUDA toolkit or
-runtime. Build `ix` with `IX_CUDA=1` (also accepts `true` or `yes`), then
-select a device for the proving command:
-
-```sh
-IX_CUDA=1 lake build ix
-lake exe ix compile Benchmarks/Compile/CompileInitStd.lean --out InitStd.ixe
-lake exe ix prove --gpu-device 0 --ixe InitStd.ixe Vector.extract_append
-```
-
-CUDA is a build-time selection. At run time `--gpu-device N`, `--lanes` or
-`IX_CUDA=1` requests it (without `--gpu-device`, the device comes from
-`MULTI_STARK_CUDA_DEVICE`, otherwise zero). Rust consumers can instead
-enable the `cuda` feature on `aiur` or `ix-ffi`. The backend requires an NVIDIA
-GPU and a CUDA toolkit with `nvcc`; build and architecture controls are
-documented in the multi-stark repository. It keeps the Goldilocks/BLAKE3
-protocol and proof format unchanged, and GPU proofs remain verifiable by the CPU
-implementation. Proving and aggregating a whole environment across several
-GPUs (`ix prove --lanes N --gpu-device 0 --ixe E --ixes M`) is covered in
-[the orchestration guide](docs/formal-aiur-orchestration.md). Dated hardware
-measurements belong in [BENCHMARKS.md](BENCHMARKS.md) and
-[docs/benchmarking.md](docs/benchmarking.md), not this stable overview.
-
 ## Usage
 
 ### Prerequisites
 
-- Linux (x86-64 or aarch64). macOS is not currently supported.
-- Install Clang to enable Bindgen, then set `LIBCLANG_PATH` per https://rust-lang.github.io/rust-bindgen/requirements.html
+- Linux (`x86_64-linux` or `aarch64-linux`). macOS is not currently supported.
+- Clang / `libclang` for `rust-bindgen` (`LIBCLANG_PATH` set per
+  https://rust-lang.github.io/rust-bindgen/requirements.html), or enter
+  `nix develop`.
+- See [docs/install.md](docs/install.md) and
+  [docs/hardware.md](docs/hardware.md) for full build prerequisites, memory
+  sizing (~56 GiB peak RSS for cold source builds vs. 8–16 GiB for verification),
+  and GPU tiers.
 
 ### Build
 
-- Build and test the Ix library with `lake build` and `lake test`
-- Install the `ix` binary with `lake run install`, or run with `lake exe ix`.
-  The prover runs inside `ix`; the proving commands export Aiur artifacts in
-  the checkout `ix` was built in. An installed copy finds that checkout through
-  `IX_ROOT` (or by running inside it), or takes prebuilt artifacts:
-  `--aiur-artifact`/`IX_AIUR_ARTIFACT`, `--aggr-artifact`/`IX_AGGR_ARTIFACT` and
-  `--verifier-artifact`/`IX_VERIFIER_ARTIFACT`.
+```sh
+# Build the Ix library and CLI
+lake build
+lake build ix
 
-### Compiling Lean to Ixon
+# Optionally install the `ix` binary on PATH
+lake run install
+```
 
-`ix compile <file>.lean --out <file>.ixe` (and `ix compile-lean`) runs the
-certified compiler, `Ix.Cert.compileReport`, which is proved correct
-(`Ix.Cert.CompileCorrect`), at the default sharing limits. `ix prove`, `ix check`
-and `ix addr-of` given a name and no `--ixe` compile its closure through the
-same certified compiler (`Ix.CompileM.compileCertified`). The uncertified
-streamed and Rust compilers have been retired. See
-[docs/kernel.md](docs/kernel.md) for what the theorem covers on these paths.
+The prover runs inside `ix`; proving commands compile and cache formal Aiur
+artifacts in the checkout `ix` was built in (an installed copy locates the
+checkout via `IX_ROOT`, or accepts prebuilt artifacts via `--aiur-artifact` /
+`IX_AIUR_ARTIFACT`, `--aggr-artifact` / `IX_AGGR_ARTIFACT`, and
+`--verifier-artifact` / `IX_VERIFIER_ARTIFACT`).
+
+### Common Commands
+
+```sh
+# Compile a Lean file to a content-addressed Ixon environment (.ixe).
+# The argument is a path to a .lean file inside a Lake project, not a module name.
+# --local selects the file's own declarations and their dependencies and also
+# writes <file>.ixe.equations.json, which ixcc reads.
+lake exe ix compile <file>.lean --out <file>.ixe
+lake exe ix compile --local <file>.lean --out <file>.ixe
+
+# Parse and elaborate .ix source and emit a native replay commitment. `ixck check` does not
+# accept an .ixe that `ix elab` wrote over its default prelude (docs/quickstart.md, section 1).
+lake exe ix elab <source>.ix --out <file>.ixe --claim-out <file>.claim
+
+# Check an .ixe from `ix compile` with the standalone certified IxCK kernel (`ixck`)
+lake exe ixck check <file>.ixe
+
+# Compute the content address of a constant
+lake exe ix env addr --ixe <file>.ixe <Constant.Name>
+
+# Shard an environment and generate an aggregated multi-STARK proof
+lake exe ix shard split <file>.ixe --out <file>.ixes
+lake exe ix prove env <file>.ixe --aggregate --ixes <file>.ixes
+
+# Verify an aggregate proof anchored to your self-compiled environment and shard manifest
+# (pass --root-only only when intentionally verifying a root hash without an --ixe environment)
+lake exe ix verify --aggregate --ixe <file>.ixe --ixes <file>.ixes <proof-addr-or-file>
+
+# Shrink an aggregate proof into a compact transparent Endpoint 1 STARK
+lake exe ix compress <proof-addr-or-file>
+lake exe ix verify --aggregate --ixe <file>.ixe --ixes <file>.ixes <shrunk-proof-addr-or-file>
+
+# Compile an Ixon closure to a certified native x86-64 ELF executable (IxCC).
+# The default certification level is grounded; it refuses --opt on plain
+# executables (add --shape-only to use --opt at the weaker level).
+lake -d IxCC exe ixcc compile <file>.ixe --equations <file>.ixe.equations.json \
+  --root <Constant.Name> --rc on --exe <out-bin> --embed-cert
+# Emit a certificate with an object file, then recheck it (replay diagnostic)
+lake -d IxCC exe ixcc compile <file>.ixe --equations <file>.ixe.equations.json \
+  --root <Constant.Name> --emit-cert <out>.cert -o <out>.o
+lake -d IxCC exe ixcc check-cert <file>.ixe --equations <file>.ixe.equations.json \
+  --root <Constant.Name> --cert <out>.cert [--stdin]
+lake -d IxCC exe ixcc verify-exe <out-bin>
+```
+
+### CUDA-Accelerated Aiur Proving
+
+CUDA is opt-in: ordinary Cargo and Lake builds remain CPU-only and require no
+CUDA toolkit or runtime. Build `ix` with `IX_CUDA=1` (also accepts `true` or
+`yes`) on a machine with an NVIDIA GPU and `nvcc`, then pass `--gpu-device N`:
+
+```sh
+IX_CUDA=1 lake build ix
+lake exe ix compile Benchmarks/Compile/CompileInitStd.lean --out InitStd.ixe
+lake exe ix prove claim --gpu-device 0 --ixe InitStd.ixe Vector.extract_append
+```
+
+GPU proofs use the same Goldilocks/BLAKE3 protocol and wire format as CPU proofs
+and remain verifiable on CPU. Multi-GPU sharded aggregation
+(`ix prove env E --aggregate --lanes N --gpu-device 0 --ixes M`) is documented
+in [crates/ix-prover/src/lib.rs](crates/ix-prover/src/lib.rs).
+Benchmarks are tracked at https://bencher.dev/console/projects/ix/plots
+(`ix dev bench`, [docs/benchmarking.md](docs/benchmarking.md)).
 
 ### Testing
 
-**Lean tests:** `lake test`
+**Lean host & proof tests:**
 
-Every test entry is registered once, with its tier, in `Tests/Main.lean`
-(the typed registry, `Tests/Registry.lean`). The tiers: `primary` (run by a
-bare `lake test`), `ci:<job>` (a CI partition: `cli` in the CI job, and
-`compiler-closures`, `misc` and `landing-initstd-cli` in the merge queue) and
-`manual` (with a reason, e.g. a Mathlib-sized input). The landing partition
-holds the end-to-end checks on Init+Std; `--tier landing` selects it.
-- `lake test` runs every primary entry. Every selected entry runs, even after
-  a failure, with a result line each; the exit code is the first non-zero one.
-- `lake test -- <name>...` runs exactly the named entries, whatever their tier
-  (names match exactly; an unknown name is an error)
-- `lake test -- --tier <tier>` runs every entry of a tier (`primary`,
-  `manual`, `ci:<job>`, or `landing`); CI's partitions run this way
-- `lake test -- --list` prints every entry with its tier; `lake test --
-  --list-gate <tier>` prints the names of one tier
-- `lake test -- --ignored` runs every entry that is not primary; `--ignored
-  <name>...` is the same as naming them
-- `lake test -- --include-ignored [<name>...]` runs the primary entries, then
-  the named ones (or every other entry)
-- `--exclude=<name,...>` drops entries from a selection
-- `lake run check-modules` builds every module under `Ix/`, `Tests/`,
-  `Benchmarks/`, `Apps/` and `MultiStark/` except a typed exclusion list
-  (`lakefile.lean`, `moduleExclusions`); `lake lint` runs it too
-- Most expensive entries require at least 32 GB RAM; `compile` and
-  `decompile` require 128 GB. `ixvm` checks typing and
-  [evaluation claims](docs/eval-claims.md) through Aiur execution and
-  generated-backend parity, without proving
-- `lake exe ixon-tests` runs the Ixon format suite (golden bytes, FFI, text grammar, resource contracts, claims, and the fixtures in `Tests/Fixtures/ixon/`); `lake exe ixon-primitives` regenerates the primitive closure and checks `primitives.tsv` against it; both keep their scratch files in `$IX_IXON_TEST_DIR` (default `/tmp`)
-- `lake build --wfail IxSharingVerify` builds the proofs of the canonical sharing construction (`IxSharingVerify`) and their audits; `lake lint` builds it too. The Ixon codec proofs, including TagN's, build with `lake -d IxC build --wfail`
+```sh
+# Primary host test suite (registered in Tests/Main.lean)
+lake test
 
-**Rust tests:** `cargo test` or `cargo nextest run`
+# Run specific suites or tiers (primary, manual, ci:<job>, landing)
+lake test -- --list
+lake test -- <name>...
+lake test -- --tier <tier>
+
+# Module coverage, kernel audit, Ixon tests, and IxCK proofs
+lake run check-modules
+lake run check-kernel --with-model
+lake exe ixon-tests
+lake -d IxCK build --wfail
+lake build --wfail IxSharingVerify
+```
+
+**Rust tests:**
+
+```sh
+cargo test --workspace
+# or: cargo nextest run --workspace
+```
+
+**IxCC compiler tests:**
+
+```sh
+lake -d IxCC build
+```
+
+See [IxCC/README.md](IxCC/README.md) for the full list of IxCC verification and
+native execution suites.
 
 ### Nix
 
-#### Prerequisites
+The flake supports `x86_64-linux` and `aarch64-linux` (macOS is not supported).
+Enable flakes (`experimental-features = nix-command flakes` in `nix.conf`), then:
 
-- The flake builds for `x86_64-linux` and `aarch64-linux` only; macOS is not
-  currently supported.
-- Install [Nix](https://nixos.org/download/)
+```sh
+# Build the Mathlib-free Ix CLI, standalone kernel checker, and IxCC compiler CLI
+nix build .#ix
+nix build .#ixck
+nix build .#ixcc-cli
 
-- Enable [Flakes](https://zero-to-nix.com/concepts/flakes/)
-  - Add `experimental-features = nix-command flakes` to `~/.config/nix/nix.conf`
-    or `/etc/nix/nix.conf`
-  - Add `trusted-users = root MYUSER` to `/etc/nix/nix.conf`
-  - Then restart the Nix daemon with `sudo pkill nix-daemon`
+# Enter the Lean + Rust development shell
+nix develop
+```
 
-#### Build
-
-Build and run the Ix CLI with `nix build .#ix` and `nix run .#ix`.
-
-This will prompt you to optionally enable the Cachix binary cache, which can also be done by passing `--accept-flake-config` to the Nix command. Then when building, you should see `copying path '/nix/store/<...>' from https://argumentcomputer.cachix.org`
-
-The tests are not part of the Nix build; run them with `lake test` inside
-`nix develop`.
-
-Nix builds are portable rather than tuned to your machine: their Rust code
-is compiled for `x86-64-v3` (AVX2) on x86-64, so the cached binaries run on
-any recent x86-64 machine. For native performance, build with `cargo` and
-`lake` inside `nix develop`, where `.cargo/config.toml` selects
-`-Ctarget-cpu=native`.
+Pass `--accept-flake-config` to use the Cachix binary cache
+(`https://argumentcomputer.cachix.org`). Nix builds compile Rust with portable
+`x86-64-v3` codegen on x86-64 for cacheability. Cargo and Lake builds, inside
+or outside `nix develop`, use the Rust target baseline: `.cargo/config.toml`
+sets no `target-cpu`. For a local benchmark build, set
+`RUSTFLAGS="-Ctarget-cpu=native"` yourself, as the benchmark jobs do.

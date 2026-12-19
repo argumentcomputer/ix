@@ -1,8 +1,8 @@
 import Ix.Cert.Compile
 import Ix.Cert.CompileCorrect
 import Ix.CompileCertified
-import IxC.Kernel.Audit.Runtime
-import IxC.Kernel.Audit.Roots
+import IxCK.Kernel.Audit.Runtime
+import IxCK.Kernel.Audit.Roots
 
 /-! # The compiler's runtime closure, frozen
 
@@ -42,16 +42,20 @@ symbol that no library defines, so a binary that links them fails. -/
 -- Both `Ix.Cert.compile` (which drives `Ix.Compile.compileEnv` / `compileEnvFold`) and
 -- `Ix.Compile.ReadyCompile.reportIO` (the parallel ready-queue driver used by
 -- `Ix.CompileM.compileCertifiedPrepared`) are audited here.
--- Binder-data annotation runs inside compilation through `IxC.Kernel` expressions,
--- keys, levels, and names, adding their computed-field constructors/overrides and
--- `Ix.Kernel.Expr.{instantiate1Lift,liftLooseBVars}` csimp replacements to the
--- unruled list (all admitted by `Ix.Kernel.Audit.runtimeRulings` in the checks below).
+-- Binder-data annotation runs inside compilation through `IxCK.Kernel` expressions,
+-- keys, levels, and names, adding their computed-field constructors/overrides
+-- (including `Level.hasParamData`) and `Ix.Kernel.{levelHasParam,Expr.instantiate1Lift,
+-- Expr.liftLooseBVars,Name.beq,instDecidableEqKey.decEq}` plus `instBEqAddress.beq`
+-- proved `@[csimp]` replacements to the unruled list (all admitted by
+-- `Ix.Kernel.Audit.runtimeRulings` in the checks below).
 /-- error: project-level execution replacements reached from [Ix.Cert.compile]:
 [Address.admissionHash,
  Ix.groundExpr,
  Ix.groundLevel,
  Ixon.getTagN,
+ Ixon.getTagN0Values,
  Ixon.putTagN,
+ instBEqAddress.beq,
  Blake3.Rust.hasherFinalize,
  Blake3.Rust.hasherInit,
  Blake3.Rust.hasherInitDeriveKey,
@@ -62,6 +66,7 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.IndFlags.replaceCtorResultHeadWithAux,
  Ix.IndFlags.replaceFVarsMap,
  Ix.IndFlags.substLevel,
+ Ix.Kernel.levelHasParam,
  Ix.Kernel.withExclusive,
  Ix.Kernel.withExclusiveUnsafe,
  Ix.Name.pretty,
@@ -77,6 +82,7 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.Kernel.Expr.data,
  Ix.Kernel.Expr.forallE,
  Ix.Kernel.Expr.fvar,
+ Ix.Kernel.Expr.hashW,
  Ix.Kernel.Expr.instantiate1Lift,
  Ix.Kernel.Expr.lam,
  Ix.Kernel.Expr.letE,
@@ -92,6 +98,7 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.Kernel.Key.role,
  Ix.Kernel.Level.beq,
  Ix.Kernel.Level.casesOn,
+ Ix.Kernel.Level.hasParamData,
  Ix.Kernel.Level.hashData,
  Ix.Kernel.Level.imax,
  Ix.Kernel.Level.max,
@@ -99,10 +106,12 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.Kernel.Level.succ,
  Ix.Kernel.Level.zero,
  Ix.Kernel.Name.anonymous,
+ Ix.Kernel.Name.beq,
  Ix.Kernel.Name.casesOn,
  Ix.Kernel.Name.hashData,
  Ix.Kernel.Name.num,
  Ix.Kernel.Name.str,
+ Ix.Kernel.instDecidableEqKey.decEq,
  Ix.Kernel.Expr.app._override,
  Ix.Kernel.Expr.bvar._override,
  Ix.Kernel.Expr.casesOn._override,
@@ -110,6 +119,7 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.Kernel.Expr.data._override,
  Ix.Kernel.Expr.forallE._override,
  Ix.Kernel.Expr.fvar._override,
+ Ix.Kernel.Expr.hashW._override,
  Ix.Kernel.Expr.lam._override,
  Ix.Kernel.Expr.letE._override,
  Ix.Kernel.Expr.lit._override,
@@ -121,6 +131,7 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.Kernel.Key.id._override,
  Ix.Kernel.Key.role._override,
  Ix.Kernel.Level.casesOn._override,
+ Ix.Kernel.Level.hasParamData._override,
  Ix.Kernel.Level.hashData._override,
  Ix.Kernel.Level.imax._override,
  Ix.Kernel.Level.max._override,
@@ -142,7 +153,9 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.groundExpr,
  Ix.groundLevel,
  Ixon.getTagN,
+ Ixon.getTagN0Values,
  Ixon.putTagN,
+ instBEqAddress.beq,
  Blake3.Rust.hasherFinalize,
  Blake3.Rust.hasherInit,
  Blake3.Rust.hasherInitDeriveKey,
@@ -153,6 +166,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.IndFlags.replaceCtorResultHeadWithAux,
  Ix.IndFlags.replaceFVarsMap,
  Ix.IndFlags.substLevel,
+ Ix.Kernel.levelHasParam,
  Ix.Kernel.withExclusive,
  Ix.Kernel.withExclusiveUnsafe,
  Ix.Name.pretty,
@@ -168,6 +182,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.Kernel.Expr.data,
  Ix.Kernel.Expr.forallE,
  Ix.Kernel.Expr.fvar,
+ Ix.Kernel.Expr.hashW,
  Ix.Kernel.Expr.instantiate1Lift,
  Ix.Kernel.Expr.lam,
  Ix.Kernel.Expr.letE,
@@ -183,6 +198,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.Kernel.Key.role,
  Ix.Kernel.Level.beq,
  Ix.Kernel.Level.casesOn,
+ Ix.Kernel.Level.hasParamData,
  Ix.Kernel.Level.hashData,
  Ix.Kernel.Level.imax,
  Ix.Kernel.Level.max,
@@ -190,10 +206,12 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.Kernel.Level.succ,
  Ix.Kernel.Level.zero,
  Ix.Kernel.Name.anonymous,
+ Ix.Kernel.Name.beq,
  Ix.Kernel.Name.casesOn,
  Ix.Kernel.Name.hashData,
  Ix.Kernel.Name.num,
  Ix.Kernel.Name.str,
+ Ix.Kernel.instDecidableEqKey.decEq,
  Ix.Kernel.Expr.app._override,
  Ix.Kernel.Expr.bvar._override,
  Ix.Kernel.Expr.casesOn._override,
@@ -201,6 +219,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.Kernel.Expr.data._override,
  Ix.Kernel.Expr.forallE._override,
  Ix.Kernel.Expr.fvar._override,
+ Ix.Kernel.Expr.hashW._override,
  Ix.Kernel.Expr.lam._override,
  Ix.Kernel.Expr.letE._override,
  Ix.Kernel.Expr.lit._override,
@@ -212,6 +231,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.Kernel.Key.id._override,
  Ix.Kernel.Key.role._override,
  Ix.Kernel.Level.casesOn._override,
+ Ix.Kernel.Level.hasParamData._override,
  Ix.Kernel.Level.hashData._override,
  Ix.Kernel.Level.imax._override,
  Ix.Kernel.Level.max._override,
@@ -299,10 +319,10 @@ run_cmd do
 invoke `Ix.CompileM.compileAndFinalize`: `Ix.CompileM.compileCertified` (over
 `Ix.Compile.ReadyCompile.reportIO`, the parallel ready-queue driver audited
 above), `Ix.RoleBinding.Compile.finalize` with the certified backend,
-`Ix.CompileM.validateFinalized` and `Ixon.serEnv`. Beyond `Init`, `Std`,
+`Ix.CompileM.validateFinalized` and `Ixon.serEnvWithCircuitMeta`. Beyond `Init`, `Std`,
 `Lean`, and the `compileChecked` list above, their runtime closure reaches the
 source-contract environment extensions, the syntax equality helper, the
-Merkle tree builder, the name topological sort, and the `partial` helpers of
+name topological sort, and the `partial` helpers of
 role-evidence and role-binding synthesis, frozen here. -/
 
 /-- error: project-level execution replacements reached from [Ix.CompileM.compileAndFinalize]:
@@ -310,6 +330,7 @@ role-evidence and role-binding synthesis, frozen here. -/
  Ix.groundLevel,
  instBEqSyntax_ix.beq,
  Ix.Compile.sourceContractExtension,
+ Ix.Compile.sourceDefAssertsExtension,
  Ix.Compile.sourceMeasureExtension,
  Ix.IndFlags.hasIndOcc,
  Ix.IndFlags.replaceAllNested,
@@ -325,7 +346,6 @@ role-evidence and role-binding synthesis, frozen here. -/
  Ixon.RawEnv.addNameComponentsWithBlobs,
  _private.Ix.Environment.0.Address.mutsName.go,
  _private.Ix.Environment.0.Ix.Expr.hashSyntax,
- _private.Ix.Merkle.0.Ix.Merkle.buildTree,
  Ix.RoleBinding.Evidence.countUses,
  Ix.RoleBinding.Evidence.egress,
  _private.Ix.CanonM.0.Ix.CanonM.leanExprPtr.unsafe_1,

@@ -431,7 +431,13 @@ theorem EvalExpr.hint_inv {t : Ty} {key : Expr F} {channel : String}
 
 theorem EvalExpr.builtin_inv {op : Builtin} {es : List (Expr F)}
     (h : EvalExpr world types locals (.builtin op es) before result after) :
-    ∃ values, EvalArgs world types locals es before values after ∧ op.apply values = .ok result := by
+    ∃ values, EvalArgs world types locals es before values after ∧
+      Builtin.rec (motive := fun _ => Prop)
+        (fun t => (Builtin.ascribe t).apply values = .ok result)
+        (fun l => (Builtin.debug l).apply values = .ok result)
+        (fun a => (Builtin.assertEq a).apply values = .ok result)
+        (Builtin.ptrEqEval after values result)
+        op := by
   cases h with | builtin items applied => exact ⟨_, items, applied⟩
 
 theorem EvalExpr.repeat_inv {e : Expr F} {n : Nat}

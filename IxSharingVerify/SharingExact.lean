@@ -1,7 +1,7 @@
-import IxC.Ixon.Verify.ExprSpine
-import IxC.Ixon.Verify.TagN
-import IxC.Ixon.Wire
-import IxC.Ixon.Verify.MutualConstant
+import IxCK.Ixon.Verify.ExprSpine
+import IxCK.Ixon.Verify.TagN
+import IxCK.Ixon.Wire
+import IxCK.Ixon.Verify.MutualConstant
 import Ix.Sharing.Exact
 import Batteries.Data.List.Basic
 
@@ -402,13 +402,13 @@ def indFixed (i : Ixon.Inductive) : Nat :=
     tag0Size i.ctors.size.toUInt64.toNat + (i.ctors.toList.map ctorFixed).sum
 
 def memberFixed : Ixon.MutConst → Nat
-  | .defn d => 1 + (1 + tag0Size d.lvls.toNat)
+  | .defn d => 1 + (1 + (defAssertsExtBytes d.asserts).size + tag0Size d.lvls.toNat)
   | .indc i => 1 + indFixed i
   | .recr r => 1 + recFixed r
 
 /-- Bytes of a `ConstantInfo` encoding that are not expression roots. -/
 def infoFixed : Ixon.ConstantInfo → Nat
-  | .defn d => tag4Size 0 + (1 + tag0Size d.lvls.toNat)
+  | .defn d => tag4Size 0 + (1 + (defAssertsExtBytes d.asserts).size + tag0Size d.lvls.toNat)
   | .recr r => tag4Size 1 + recFixed r
   | .axio a => tag4Size 2 + (1 + tag0Size a.lvls.toNat)
   | .quot q => tag4Size 3 + (1 + tag0Size q.lvls.toNat)

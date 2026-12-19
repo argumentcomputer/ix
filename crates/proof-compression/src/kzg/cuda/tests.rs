@@ -208,6 +208,7 @@ fn lease_devices() -> Devices {
     chunk_points: 1,
     resident_bytes: Mutex::new(vec![0; 2]),
     resident_limits: vec![0; 2],
+    deferred_destroys: Mutex::new(Vec::new()),
   }
 }
 

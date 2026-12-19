@@ -1,0 +1,96 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `binarytrees`, rung K3.
+
+   Ports Tree, make', make, check, minN, sumT, depth and `entry` from
+   IxCC/benchmarks/fixtures/binarytrees/BinaryTrees.lean (the total,
+   single-threaded variant of Lean tests/compile_bench/binarytrees.lean),
+   and its `main`/`out` output format. make' keeps the extra argument that
+   defeats common-subexpression elimination; sumT is tail-recursive, make'
+   check and depth are not, as in Lean. `entry` builds and checks the
+   stretch tree, then builds the long-lived tree, then the per-depth rows
+   (in order d = 4, 6, ...), and checks the long-lived tree last.
+
+   Numbers: Lean `Nat` is CakeML `int`. Lean's check and sumT values are
+   `UInt32`; they are computed on exact `int` and reduced mod 2^32 where a
+   UInt32 value is produced (check32 at each `check` call site, and the
+   sumT accumulator). Addition commutes with reduction mod 2^32, so this
+   equals Lean's wrapping UInt32 sums bit for bit, and the exact
+   intermediate sums (at most the tree's node count) stay small ints. The
+   UInt32 `n` of make' is only passed along (never observed), so `int` is
+   exact for it too.
+
+   Deviations: none beyond the reduction placement above.
+
+   I/O: ./binarytrees N prints the stretch-tree line, one line per depth,
+   and the long-lived-tree line, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/binarytrees/binarytrees.cml > binarytrees.S
+     $BENCH_GCC -O2 -o binarytrees binarytrees.S $BENCH_CAKE_FFI -lm *)
+
+datatype tree = Nil | Node tree tree;
+
+(* This function has an extra argument to suppress the
+   common sub-expression elimination optimization *)
+fun make' n d =
+  if d = 0 then Node Nil Nil
+  else Node (make' n (d - 1)) (make' (n + 1) (d - 1));
+
+fun make d = make' d d;
+
+fun check t =
+  case t of
+    Nil => 0
+  | Node l r => 1 + check l + check r;
+
+fun check32 t = check t mod 4294967296;
+
+val min_n = 4;
+
+fun pow2 k = if k = 0 then 1 else 2 * pow2 (k - 1);
+
+fun sum_t d i t =
+  if i = 0 then t
+  else
+    let val a = check32 (make d)
+    in sum_t d (i - 1) ((t + a) mod 4294967296) end;
+
+fun depth d m =
+  if d <= m then
+    let
+      val n = pow2 (m - d + min_n)
+      val row = (n, d, sum_t d n 0)
+    in row :: depth (d + 2) m end
+  else [];
+
+fun entry n =
+  let
+    val max_n = if min_n + 2 > n then min_n + 2 else n
+    val stretch_n = max_n + 1
+    val c = check32 (make stretch_n)
+    val long = make max_n
+    val vs = depth min_n max_n
+  in (c, vs, check32 long) end;
+
+fun out s n t =
+  TextIO.print (s ^ " of depth " ^ Int.toString n ^ "\t check: " ^ Int.toString t ^ "\n");
+
+fun print_rows vs =
+  case vs of
+    [] => ()
+  | (m, d, i) :: rest => (out (Int.toString m ^ "\t trees") d i; print_rows rest);
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n =>
+           let
+             val max_n = if min_n + 2 > n then min_n + 2 else n
+             val stretch_n = max_n + 1
+             val (c, vs, long) = entry n
+           in
+             out "stretch tree" stretch_n c;
+             print_rows vs;
+             out "long lived tree" max_n long
+           end
+       | None => Runtime.exit 1)
+  | _ => Runtime.exit 1;

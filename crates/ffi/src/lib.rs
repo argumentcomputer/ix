@@ -1,3 +1,21 @@
+//! Lean 4 FFI bridge (`ix-ffi`) linking the `ix` CLI to Ix's Rust crates:
+//! Ixon serialization/diffing/catalogs (`ixon`), formal IxVM/aggregation
+//! proving (`ix-prover`), Endpoint 1 transparent/hiding STARK shrinking
+//! (`stark-shrinker`), optional `iroh` P2P transport (`net` feature), and
+//! legacy pairing-based KZG/PLONK compression (`ix-proof-compression`, gated
+//! behind `ix legacy` / `--allow-legacy`).
+//!
+//! ### Conventions & Boundaries
+//! - Uses `lean-ffi` bindgen bindings to `lean.h` so Lean retains ownership and
+//!   RC control over Lean objects; exported Rust symbols use the `rs_` prefix.
+//! - Certified kernel (`IxCK`) and codec paths run pure Lean and reject project
+//!   FFI in runtime audits (`Ix.Kernel.Audit.Roots`).
+//! - `c/linear.h` holds an unused legacy mutable-object API; current FFI clones
+//!   on mutation. No Go/gnark CGo backend exists (0 `.go` files).
+//! - Configures `mimalloc` for immediate page purging (`rs_configure_allocator`)
+//!   so released execution records return RSS to the OS promptly under the
+//!   controller's host budget.
+
 // `_iroh` provides dummy fallbacks when the `net` feature is disabled or on
 // `aarch64-darwin` (where iroh doesn't work). Lean and C don't support feature
 // flags, so we always expose iroh symbols — they just panic with an error
@@ -35,6 +53,13 @@ mod shrinker;
 
 pub mod lean;
 mod sha256;
+
+/// Lean may share an external value and finalize it on another thread.
+/// Require this of every payload even when lean-ffi omits these bounds.
+fn register_external<T: Send + Sync + 'static>()
+-> lean_ffi::object::ExternalClass {
+  lean_ffi::object::ExternalClass::register_with_drop::<T>()
+}
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

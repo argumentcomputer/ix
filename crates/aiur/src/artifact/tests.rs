@@ -434,9 +434,8 @@ fn content_addressed_names_are_checked() {
   std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Version 1 copies of Lean's fixtures still decode, and re-encoding them
-/// writes exactly the version 2 bytes Lean's writer produced for the same
-/// programs.
+/// Version 1 copies of Lean's fixtures still decode and re-encode cleanly to
+/// version 2, and the current Lean `grouping.ixa` fixture round-trips canonically.
 #[test]
 fn version_1_fixtures_still_decode() {
   let grouping = include_bytes!(concat!(
@@ -451,22 +450,20 @@ fn version_1_fixtures_still_decode() {
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/grouping.ixa"
   ))[..];
-  for (bytes, expected_v2) in
-    [(&grouping[..], Some(lean_grouping)), (&depth[..], None)]
-  {
+  for bytes in [&grouping[..], &depth[..]] {
     assert_eq!(bytes[8], 1);
     let package = Package::decode(bytes).unwrap();
     let encoded = package.encode();
     assert_eq!(encoded[8], 2);
-    if let Some(lean) = expected_v2 {
-      assert_eq!(encoded, lean);
-    }
     let decoded = Package::decode(&encoded).unwrap();
     assert_eq!(decoded, package);
     assert_eq!(decoded.encode(), encoded);
   }
   let package = Package::decode(grouping).unwrap();
   assert!(package.trace.as_ref().is_some_and(|t| t.groups.len() == 1));
+  let current_grouping = Package::decode(lean_grouping).unwrap();
+  assert!(current_grouping.trace.as_ref().is_some_and(|t| t.groups.len() == 1));
+  assert_eq!(current_grouping.encode(), lean_grouping);
   // A version 1 grouping, with its activation x0 + 5 as a tree.
   let mut v1 = GROUPS_MAGIC.to_vec();
   v1.extend([1, 1, 1, b'g', 2, 2, 1, 0, 0, 5, 0, 0, 0, 0]);
@@ -557,4 +554,51 @@ fn case_files_round_trip_strictly() {
   verdict[label_end] = 2;
   let error = decode_cases(&verdict).unwrap_err();
   assert!(error.contains("bool tag 2"), "{error}");
+}
+
+#[test]
+fn vectorization_sidecar_and_v4_trace_round_trip() {
+  let entries = vec![
+    VectorizedChip { chip: "Depth::fib".into(), lanes: 4 },
+    VectorizedChip { chip: "Depth::even".into(), lanes: 2 },
+  ];
+  let sidecar = encode_vectorization(&entries);
+  assert_eq!(&sidecar[..8], VECTORIZATION_MAGIC);
+  assert_eq!(decode_vectorization(&sidecar).unwrap(), entries);
+  assert_eq!(decode_vectorization(&encode_vectorization(&[])).unwrap(), vec![]);
+  for end in 0..sidecar.len() {
+    assert!(decode_vectorization(&sidecar[..end]).is_err(), "prefix {end}");
+  }
+  let mut trailing = sidecar.clone();
+  trailing.push(0);
+  assert!(decode_vectorization(&trailing).unwrap_err().contains("trailing"));
+  let wrong = Package::decode(&sidecar).unwrap_err();
+  assert!(wrong.contains("a vectorization overlay"), "{wrong}");
+
+  // Empty `vectorized` preserves exact `planVersion = 3` bytes.
+  let v3 = sample();
+  let v3_bytes = v3.encode();
+  assert_eq!(Package::decode(&v3_bytes).unwrap(), v3);
+
+  // Non-empty `vectorized` promotes to `planVersion = 4` and round-trips strictly.
+  let mut v4_from_v3 = v3.clone();
+  v4_from_v3.trace.as_mut().unwrap().vectorized = entries.clone();
+  let v4_bytes = v4_from_v3.encode();
+  assert_ne!(v4_bytes, v3_bytes);
+  let decoded = Package::decode(&v4_bytes).unwrap();
+  assert_eq!(decoded.trace.as_ref().unwrap().version, 4);
+  assert_eq!(decoded.trace.as_ref().unwrap().vectorized, entries);
+  assert_eq!(decoded.encode(), v4_bytes);
+  for end in 0..v4_bytes.len() {
+    assert!(Package::decode(&v4_bytes[..end]).is_err(), "v4 prefix {end}");
+  }
+  let mut v4_trailing = v4_bytes;
+  v4_trailing.push(0);
+  assert!(Package::decode(&v4_trailing).unwrap_err().contains("trailing"));
+
+  // Explicit `planVersion = 4` with empty `vectorized` also round-trips cleanly.
+  let mut v4_empty = v3;
+  v4_empty.trace.as_mut().unwrap().version = 4;
+  let v4_empty_bytes = v4_empty.encode();
+  assert_eq!(Package::decode(&v4_empty_bytes).unwrap(), v4_empty);
 }

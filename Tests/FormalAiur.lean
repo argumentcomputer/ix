@@ -1,11 +1,12 @@
 import Ix.Cli.FormalAiur
 import Ix.IxVM.ClaimHarness
-import Ix.AiurInvocation
+import Ix.Aiur.Invocation
 import Tests.FormalPins
 import Tests.Ix.IxVMFixtures
 import Batteries.Data.Char.Basic
 import Ix.IxVM.RecordSections
 import Ix.Meta
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-! `formal-aiur-tests [PATH]` writes the real claim fixtures, plus
 independently specified evaluation inputs, which run through the Rust host.
@@ -23,7 +24,7 @@ private def evalCases : Except String (Array Ix.AiurInvocation.Case) := do
   let value : Ixon.Expr := .leanLam (.sort 0) (.leanLam (.var 0) (.var 0))
   let beta : Ixon.Expr := .app (.leanLam ty (.var 0)) value
   let constant v : Ixon.Constant := ⟨.defn ⟨.defn, .safe, {}, 0, ty, v⟩, #[], #[], #[.zero], #[]⟩
-  -- hand-built records carry the binder data a compile would write (IxC's pass)
+  -- hand-built records carry the binder data a compile would write (IxCK's pass)
   let input ← IxVM.RecordSections.withSection {} (constant beta)
   let output ← IxVM.RecordSections.withSection {} (constant value)
   let ia := Address.blake3 (Ixon.ser input)
@@ -173,7 +174,7 @@ private def revealModeCommitmentCases : Except String (Array Ix.AiurInvocation.C
     ⟨false, 0, 0, #[.zero ⟨.unique, .unique⟩]⟩,
     ⟨false, 1, 0, #[.zero ⟨.once, .shared⟩]⟩]
   let defConst : Ixon.Constant :=
-    ⟨.defn ⟨.defn, .safe, ⟨.noAlloc, true⟩, 0, .all (.sort 0) (.var 0), .lam (.sort 0) (.var 0)⟩,
+    ⟨.defn ⟨.defn, .safe, { alloc := .noAlloc, boundedStack := true }, 0, .all (.sort 0) (.var 0), .lam (.sort 0) (.var 0)⟩,
      #[], #[], #[.zero], binders⟩
   let defAddr := Address.blake3 (Ixon.ser defConst)
   let secAddr := Address.blake3 (Ixon.runPut (Ixon.putBinders binders))
@@ -189,24 +190,24 @@ private def revealModeCommitmentCases : Except String (Array Ix.AiurInvocation.C
     { isUnsafe := false, lvls := 0, params := 0, indices := 0
       typ := .sort 0, ctors := #[ctor0, ctor1] }
   let mutConst : Ixon.Constant :=
-    ⟨.muts #[.indc indInfo, .defn ⟨.defn, .safe, ⟨.noRc, true⟩, 0, .sort 0, .sort 0⟩],
+    ⟨.muts #[.indc indInfo, .defn ⟨.defn, .safe, { alloc := .noRc, boundedStack := true }, 0, .sort 0, .sort 0⟩],
      #[], #[], #[.zero], #[]⟩
   let mutAddr := Address.blake3 (Ixon.ser mutConst)
   let env := ({} : Ixon.Env).storeConst defAddr defConst |>.storeConst mutAddr mutConst
 
   let okDef ← buildClaimWitness env
-    (.reveal defAddr (.defn none none none none none (some ⟨.noAlloc, true⟩)) (some secAddr))
+    (.reveal defAddr (.defn none none none none none (some { alloc := .noAlloc, boundedStack := true })) (some secAddr))
   let okDefNoBinders ← buildClaimWitness env
-    (.reveal defAddr (.defn none none none none none (some ⟨.noAlloc, true⟩)) none)
+    (.reveal defAddr (.defn none none none none none (some { alloc := .noAlloc, boundedStack := true })) none)
   let badDefAsserts ← buildClaimWitness env
-    (.reveal defAddr (.defn none none none none none (some ⟨.noRc, true⟩)) none)
+    (.reveal defAddr (.defn none none none none none (some { alloc := .noRc, boundedStack := true })) none)
   let badBinders ← buildClaimWitness env
     (.reveal defAddr (.defn none none none none none none) (some wrongSecAddr))
   let okMutModes ← buildClaimWitness env (.reveal mutAddr
     (.muts #[(0, .indc none none none none none
       (some #[(0, { fieldModes := some #[] }),
               (1, { fieldModes := some #[.inherited, .shared] })])),
-      (1, .defn none none none none none (some ⟨.noRc, true⟩))])
+      (1, .defn none none none none none (some { alloc := .noRc, boundedStack := true }))])
     (some (Address.blake3 (Ixon.runPut (Ixon.putBinders #[])))))
   let badCtorInherited ← buildClaimWitness env (.reveal mutAddr
     (.muts #[(0, .indc none none none none none
@@ -253,7 +254,14 @@ private def checkCase (leanEnv : Lean.Environment) (name : Lean.Name) : IO Ix.Ai
   return claimCase s!"Check {name}" witness
 
 def main (args : List String) : IO Unit := do
+  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
+    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+  if let ["pins-fixed-a", root] := args then return ← FormalPins.run root true true
+  if let ["pins-fixed", root] := args then return ← FormalPins.run root true
   if let ["pins", root] := args then return ← FormalPins.run root
+  if let ["pins"] := args then
+    let _ ← FormalPins.checkAcceptance
+    return
   -- Without an argument, write into a fresh temporary directory, not a fixed
   -- /tmp path that concurrent runs would share.
   let path ← match args.head? with

@@ -85,6 +85,8 @@ struct Entry {
   grant: usize,
   /// The bytes the entry was admitted for.
   charge: usize,
+  /// High-water mark of used bytes observed before releases or execution end.
+  peak_bytes: usize,
   executing: bool,
   waiting: bool,
   needed: usize,
@@ -238,6 +240,7 @@ impl Ledger {
       Entry {
         grant,
         charge,
+        peak_bytes: 0,
         executing: true,
         waiting: false,
         needed: 0,
@@ -428,13 +431,19 @@ impl Ledger {
     self.entries[&id].grant - credit
   }
 
+  /// High-water mark of counted bytes observed for `id`, given its unused
+  /// credit.
+  pub fn peak_bytes(&self, id: u64, credit: usize) -> usize {
+    let entry = &self.entries[&id];
+    entry.peak_bytes.max(entry.grant - credit)
+  }
+
   /// Return `bytes` of freed storage, keeping the rest of the record.
   pub fn release(&mut self, id: u64, credit: usize, bytes: usize) {
     let entry = self.entries.get_mut(&id).unwrap();
-    assert!(
-      bytes <= entry.grant - credit,
-      "released more storage than reserved"
-    );
+    let used = entry.grant - credit;
+    assert!(bytes <= used, "released more storage than reserved");
+    entry.peak_bytes = entry.peak_bytes.max(used);
     entry.grant -= bytes;
     self.stats.reserved -= bytes;
   }
@@ -443,6 +452,7 @@ impl Ledger {
   /// for proving. Unfreezes admission.
   pub fn finish_execution(&mut self, id: u64, unused: usize) {
     let entry = self.entries.get_mut(&id).unwrap();
+    entry.peak_bytes = entry.peak_bytes.max(entry.grant - unused);
     entry.grant -= unused;
     let was_executing = std::mem::replace(&mut entry.executing, false);
     entry.waiting = false;
@@ -658,6 +668,30 @@ impl RecordPool {
     }
   }
 
+  /// Sum of un-materialized predicted bytes across all currently executing
+  /// reservations (`sum(charge.saturating_sub(used))`).
+  ///
+  /// Captures bytes already admitted into the pool whose backing storage has
+  /// not yet shown up in OS `VmRSS`, preventing burst admission races when
+  /// multiple executors are dispatched back-to-back against stale `VmRSS`.
+  pub fn pending_predicted_bytes(&self) -> usize {
+    let state = self.0.state.lock().unwrap();
+    state
+      .ledger
+      .entries
+      .iter()
+      .filter(|(_, entry)| entry.executing)
+      .map(|(id, entry)| {
+        let unused = state
+          .credits
+          .get(id)
+          .map_or(0, |credit| credit.available.load(Ordering::Relaxed));
+        let used = entry.grant.saturating_sub(unused);
+        entry.charge.saturating_sub(used)
+      })
+      .fold(0usize, usize::saturating_add)
+  }
+
   pub fn shutdown(&self) {
     let _state = self.0.state.lock().unwrap();
     self.0.shutdown.store(true, Ordering::Relaxed);
@@ -745,6 +779,15 @@ impl RecordReservation {
     state
       .ledger
       .bytes(self.0.id, self.0.credit.available.load(Ordering::Relaxed))
+  }
+
+  /// High-water mark of reserved bytes observed on this reservation before
+  /// post-execution compaction or [`Self::release`] calls.
+  pub fn peak_bytes(&self) -> usize {
+    let state = self.0.pool.0.state.lock().unwrap();
+    state
+      .ledger
+      .peak_bytes(self.0.id, self.0.credit.available.load(Ordering::Relaxed))
   }
 
   /// Return the charge for storage that has been freed, without releasing
@@ -1125,6 +1168,54 @@ mod tests {
     assert_eq!(pool.stats().waits, 0);
     assert_eq!(pool.stats().retries, 0);
     drop((first, second));
+    assert_eq!(pool.stats().reserved, 0);
+  }
+
+  #[test]
+  fn pending_predicted_bytes_tracks_unmaterialized_executions() {
+    let pool = RecordPool::with_chunk(200, 40, 8).with_buffer(20);
+    assert_eq!(pool.pending_predicted_bytes(), 0);
+
+    let first = pool.admit(60, false).unwrap().unwrap();
+    // Newly admitted with 0 materialized storage -> full 60 pending.
+    assert_eq!(pool.pending_predicted_bytes(), 60);
+
+    let second = pool.admit(50, false).unwrap().unwrap();
+    assert_eq!(pool.pending_predicted_bytes(), 110);
+
+    // Materializing 25 bytes on `first` reduces pending by 25.
+    first.reserve(25).unwrap();
+    assert_eq!(pool.pending_predicted_bytes(), 85);
+
+    // Materializing past its prediction saturates `first`'s pending at 0.
+    first.reserve(45).unwrap();
+    assert_eq!(pool.pending_predicted_bytes(), 50);
+
+    // Finishing execution drops `second` from pending even while its record
+    // stays retained for proving.
+    second.reserve(20).unwrap();
+    assert_eq!(pool.pending_predicted_bytes(), 30);
+    second.finish_execution();
+    assert_eq!(pool.pending_predicted_bytes(), 0);
+
+    drop((first, second));
+    assert_eq!(pool.pending_predicted_bytes(), 0);
+  }
+
+  #[test]
+  fn peak_bytes_preserves_high_water_mark_after_release_and_finish() {
+    let pool = RecordPool::with_chunk(200, 40, 8);
+    let record = pool.try_admit().unwrap().unwrap();
+    record.reserve(60).unwrap();
+    assert_eq!(record.bytes(), 60);
+    assert_eq!(record.peak_bytes(), 60);
+    record.release(25);
+    assert_eq!(record.bytes(), 35);
+    assert_eq!(record.peak_bytes(), 60);
+    record.finish_execution();
+    assert_eq!(record.bytes(), 35);
+    assert_eq!(record.peak_bytes(), 60);
+    drop(record);
     assert_eq!(pool.stats().reserved, 0);
   }
 }

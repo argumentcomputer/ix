@@ -4,6 +4,8 @@ public import Ix.Benchmark.Ansi
 
 public section
 
+namespace Ix.Benchmark
+
 /-- Outliers are classified per https://bheisler.github.io/criterion.rs/book/analysis.html#outlier-classification -/
 structure Outliers where
   outliers : List Float
@@ -56,5 +58,7 @@ def Outliers.note (out : Outliers) (totalSamples : Nat) : IO Unit := do
     if out.highSevere > 0 then
       let pct := Float.ofNat out.highSevere / (Float.ofNat totalSamples) * 100
       IO.println s!"  {out.highSevere} ({pct.floatPretty 2}%) high severe"
+
+end Ix.Benchmark
 
 end

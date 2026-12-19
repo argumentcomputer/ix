@@ -91,7 +91,12 @@ theorem ObsExpr.binary_inv {op : BinOp} {lhs rhs : Expr F}
 theorem ObsExpr.builtin_inv {op : Builtin} {es : List (Expr F)}
     (h : ObsExpr world types locals (.builtin op es) before result after calls) :
     ∃ values, ObsArgs world types locals es before values after calls ∧
-      op.apply values = .ok result := by
+      Builtin.rec (motive := fun _ => Prop)
+        (fun t => (Builtin.ascribe t).apply values = .ok result)
+        (fun l => (Builtin.debug l).apply values = .ok result)
+        (fun a => (Builtin.assertEq a).apply values = .ok result)
+        (Builtin.ptrEqEval after values result)
+        op := by
   cases h with | builtin items applied => exact ⟨_, items, applied⟩
 
 theorem ObsArgs.nil_inv {values : List (SourceValue F)}

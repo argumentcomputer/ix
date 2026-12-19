@@ -51,7 +51,10 @@
 name: Benchmark pull requests
 
 on:
-  issue_comment:
+  # Only the `dispatch` relay job runs on this event: it checks out nothing,
+  # requires an org MEMBER/OWNER commenter and passes the comment to
+  # `gh workflow run` through the environment (see the header above).
+  issue_comment: # zizmor: ignore[dangerous-triggers]
     types: [created]
   workflow_dispatch:
     inputs:
@@ -188,49 +191,52 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - id: bins
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/bin
           key: ${{ env.BENCH_CACHE }}-bench-bins-${{ steps.target.outputs.revision }}
-      # A cache miss builds `ix` here, before the command can be parsed.
-      - if: steps.bins.outputs.cache-hit != 'true'
-        uses: $/.github/actions/setup-rust-toolchain
+      - uses: $/.github/actions/setup-rust-toolchain
         with:
           use-github-cache: "false"
       # A persistent hit still needs the matching toolchain for libleanshared.
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
           auto-config: false
-          build: ${{ steps.bins.outputs.cache-hit != 'true' }}
-          build-args: ix bench-ixvm
+          build: false
           use-github-cache: false
-          use-mathlib-cache: false
-      - if: steps.bins.outputs.cache-hit != 'true'
+          use-mathlib-cache: true
+      - name: Ensure certified IxVM-C artifact
+        uses: $/.github/actions/ensure-ixvm-c
+        with:
+          stage-dir: ${{ env.IX_AIUR_CACHE }}
+          save-cache: "false"
+      # A cache miss builds `ix` here, before the command can be parsed.
+      - name: Build benchmark binaries (cache miss)
+        if: steps.bins.outputs.cache-hit != 'true'
         run: |
+          lake build ix bench-ixvm
           mkdir -p ~/.local/bin
           cp .lake/build/bin/ix .lake/build/bin/bench-ixvm ~/.local/bin/
           chmod +x ~/.local/bin/ix ~/.local/bin/bench-ixvm
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Measure CLI startup
+        run: /usr/bin/time -f 'ix --version wall time %e s, peak RSS %M KiB' ix --version
       # Parse the !benchmark command from an env var (never
       # inline-interpolated); unknown tokens fall off the allowlist.
       - name: Parse command
         id: parse
         env:
           COMMENT_BODY: ${{ inputs.comment-body }}
-        run: ix bench ci parse
-      # A fresh run can use cached `ix` for parsing only; measured jobs
-      # receive the binaries built from this checkout below.
-      - if: steps.parse.outputs.fresh == '1' && steps.bins.outputs.cache-hit == 'true'
-        uses: $/.github/actions/setup-rust-toolchain
-        with:
-          use-github-cache: "false"
+        run: ix dev bench ci parse
       - name: Log build CPU
         uses: $/.github/actions/log-cpu
         with:
           label: Benchmark binary build CPU
+      # A fresh run can use cached `ix` for parsing only; measured jobs
+      # receive the binaries built from this checkout below.
       - name: Build fresh benchmark binaries
         if: steps.parse.outputs.fresh == '1'
         run: |
@@ -437,14 +443,14 @@ jobs:
         working-directory: Benchmarks/Compile
         env:
           COMPILE_ENV: ${{ matrix.env }}
-        run: lake build "Compile$COMPILE_ENV" IxC.Kernel.PinGen.Certs
+        run: lake build "Compile$COMPILE_ENV" IxCK.Kernel.PinGen.Certs
       - name: Compile ${{ matrix.env }}.ixe
         if: steps.compile-source.outputs.rebuild == 'true'
         env:
           COMPILE_ENV: ${{ matrix.env }}
         run: >-
           "$GITHUB_WORKSPACE/.github/scripts/memory-cap"
-          ix bench run --backend compile --env "$COMPILE_ENV" --out compile.json
+          ix dev bench run --backend compile --env "$COMPILE_ENV" --out compile.json
       # The compile row is measured here, not in the benchmark job that
       # renders it, so its host travels with the row: same cache entry and
       # run artifact below.
@@ -596,7 +602,7 @@ jobs:
           rows=(--constants "$CONSTANTS")
           [ "$ENV_ROW" = 1 ] || rows+=(--no-env-row)
           "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
-            ix bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${rows[@]}" \
+            ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${rows[@]}" \
             --ixe "$BENV.ixe" --out "$GITHUB_WORKSPACE/pr.json"
 
       # ---------- base side ----------
@@ -628,7 +634,7 @@ jobs:
           fi
           # A PR can carry a registry for different hardware or codegen.
           # Only the native r8i testbed has timings comparable to this host.
-          if ! ix bench ci matrix | jq -e \
+          if ! ix dev bench ci matrix | jq -e \
             --arg suffix "-runs-on-${IX_BENCH_MACHINE//./-}-native" \
             'length > 0 and all(.[]; .testbed | endswith($suffix))' >/dev/null; then
             echo "source=base run @ ${BASE_SHA::7} (no matching machine testbed)" >> "$GITHUB_OUTPUT"
@@ -640,7 +646,7 @@ jobs:
           # covers everything.
           NAMES=$(jq -r 'keys | join(",")' "$GITHUB_WORKSPACE/pr.json" 2>/dev/null || true)
           set +e
-          ix bench fetch-main \
+          ix dev bench fetch-main \
             --sha "$BASE_SHA" --backend "$BACKEND" \
             --rows "$NAMES" \
             --missing-out "$GITHUB_WORKSPACE/missing.txt" \
@@ -763,6 +769,7 @@ jobs:
         if: steps.decide.outputs.run-base == 'true' && steps.base-src.outputs.cached != 'true'
         uses: $/.github/actions/setup-rust-toolchain
         with:
+          use-github-cache: "false"
           cache-key: ${{ env.BENCH_CACHE }}
           cache-workspaces: base
       - name: Install the base tree's Rust toolchain
@@ -846,7 +853,7 @@ jobs:
           # compiles it fresh (no flag).
           [ -f "base/$BENV.ixe" ] && args+=(--ixe "base/$BENV.ixe")
           "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
-            ix bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${args[@]}" \
+            ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${args[@]}" \
             --repo base \
             --out "$GITHUB_WORKSPACE/base.json"
           echo "base-side ix bench run exit $?"
@@ -899,7 +906,7 @@ jobs:
             --arg source "$BASE_SOURCE" --arg base_hw "$base_hw" --arg pr_hw "$pr_hw" \
             '{backend: $backend, env: $env, "base-source": $source,
               "base-hardware": $base_hw, "pr-hardware": $pr_hw}' > "$cell/meta.json"
-          ix bench compare --backend "$BACKEND" --env "$BENV" \
+          ix dev bench compare --backend "$BACKEND" --env "$BENV" \
             --base "$cell/base.json" --pr "$cell/pr.json" \
             --base-source "$BASE_SOURCE" --base-label "${BASE_REF:-${BASE_SHA::7}}"
 
@@ -979,7 +986,7 @@ jobs:
           BASE_REF: ${{ inputs.base-ref }}
         run: |
           mkdir -p cells   # absent when no run uploaded results
-          ix bench report \
+          ix dev bench report \
             --cells cells --summary "$SUMMARY" \
             --head "$HEAD_SHA" --base-sha "$BASE_SHA" \
             --base-label "${BASE_REF:-${BASE_SHA::7}}" \

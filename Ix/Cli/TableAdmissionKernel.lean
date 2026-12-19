@@ -1,4 +1,4 @@
-import Ix.Cert.TableAdmission
+import Ix.Cert.TableAdmissionCore
 import Ix.Cli.TableAdmission
 
 /-! # The kernel's admission of a role table, for the command line
@@ -30,11 +30,17 @@ def explain (b : Admission.Binding) (E : Ixon.Env) : String :=
       "the table binds String without the rest of a string literal's support \
         (String.ofList, List and its constructors, Char, Char.ofNat)"
     else
+    match Admission.admitPinnedRoles .committed t with
+    | .error e => s!"a pinned role is not bound to the committed default role table: {e}"
+    | .ok () =>
+    if !depthsOk E then
+      s!"a record in the environment nests past the depth limit ({admissionLimits.maxDepth} levels)"
+    else
     match seeds.find? (!E.consts.contains ·) with
     | some a =>
       s!"the environment lacks {a}, which the table binds or its evidence names"
     | none =>
-      let idx := Ix.Cert.artifactRecIndex E
+      let idx := artifactRecIndexCore E
       let (wit, order) := candidate t E idx
       if !(orderedCheck E order && closedCheck t E idx seeds order &&
           reachCheck t E idx seeds wit order) then
@@ -44,9 +50,12 @@ def explain (b : Admission.Binding) (E : Ixon.Env) : String :=
         match (Reader.preludeFor t : Except String (Reader.Prelude .anon)) with
         | .error e => s!"the committed prelude does not read under the table: {e}"
         | .ok pre =>
+          if !levelsOk E order then
+            s!"a record in the closure fails byte preflight/decoding or exceeds the universe-parameter limit ({Admission.maxRecordLevelParams})"
+          else
           -- the hints read through a map built once, as `check` reads them (`hintsAt`)
           match Admission.prepareWith Address.admissionHash b pre admissionLimits
-              (Ix.Cert.recordsOf E order) (Ix.Cert.blobsOf E order)
+              (recordsOfCore E order) (blobsOfCore E order)
               (hintsAt (hintsProjAt E) E) with
           | .error e =>
             let why := toString e
@@ -60,7 +69,7 @@ def explain (b : Admission.Binding) (E : Ixon.Env) : String :=
                 records of every inductive block in the closure, which are not drawn in"
             else s!"the reading declines: {why}{record}"
           | .ok (ev, ds) =>
-            match Cached.checkDecls .verified ev (ds.map IxVM.Refinement.thmToOpaqueDefn) with
+            match Cached.checkDecls .verified ev (ds.map thmToOpaqueDefnCore) with
             | .error (e, p) => s!"the kernel refuses declaration {p}: {e}"
             | .ok envA =>
               if !ds.toList.all (thmInProp envA) then

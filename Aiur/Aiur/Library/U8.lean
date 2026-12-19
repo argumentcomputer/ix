@@ -72,6 +72,9 @@ module UInt8 {
     inline fn mul(a: U8, b: U8) -> (U8, U8) { raw_mul(a, b) }
     inline fn xor_split4(a: U8, b: U8) -> Parts4 { raw_xor_split4(a, b) }
     inline fn xor_split7(a: U8, b: U8) -> Parts7 { raw_xor_split7(a, b) }
+    inline fn xor_check_right(a: U8, b: Field) -> (U8, U8) { (raw_xor(a, b), b) }
+    inline fn xor_split4_check_right(a: U8, b: Field) -> (Parts4, U8) { (raw_xor_split4(a, b), b) }
+    inline fn xor_split7_check_right(a: U8, b: Field) -> (Parts7, U8) { (raw_xor_split7(a, b), b) }
     inline fn join4(high: Parts4, low: Parts4) -> U8 { high.0 + low.1 }
     inline fn join7(high: Parts7, low: Parts7) -> U8 { high.0 + low.1 }
 

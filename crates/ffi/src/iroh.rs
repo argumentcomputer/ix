@@ -5,6 +5,9 @@ pub mod common {
   use bincode::{Decode, Encode};
   use serde::{Deserialize, Serialize};
 
+  /// Application-Layer Protocol Negotiation identifier for the Ix store protocol (`IX-34`).
+  pub const IX_STORE_ALPN: &[u8] = b"ix/store/0";
+
   /// Maximum serialized frame size (in bytes) accepted from the network.
   pub const READ_SIZE_LIMIT: usize = 100_000_000;
 

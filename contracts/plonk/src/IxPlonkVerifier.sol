@@ -5,7 +5,10 @@ interface IPlonkVerifier {
     function Verify(bytes calldata proof, uint256[] calldata publicInputs) external view returns (bool);
 }
 
-/// The verifier address and code hash fix the wrapper circuit and its aggregation-program prefix.
+/// @notice Legacy demonstration only. Do not deploy in production.
+/// Classical security is capped at about 100 bits for BN254 and 113 bits for BLS12-381.
+/// These pairing proofs offer zero bits of post-quantum security.
+/// @dev The verifier address and code hash fix the wrapper circuit and its aggregation-program prefix.
 contract IxPlonkVerifier {
     // Malformed pairing inputs can consume all gas forwarded to a precompile.
     uint256 public constant VERIFICATION_GAS = 1_000_000;

@@ -2,6 +2,7 @@ import Ix.IxVM.ClaimHarness
 import Ix.ClaimContext
 import Ix.AssumptionTree
 import Tests.Ix.IxVM.Harness
+import Tests.Ix.Kernel.SourceIngressCompare
 
 /-!
 # Must-reject gate
@@ -27,8 +28,8 @@ Each case has a required verdict and the reason for it:
   or safety differ (one `inductDecl` has one level list and one safety flag),
   or a closure that contains such a record.
 
-Known divergences (`knownDivergences`) are cases the program decides against the
-requirement by design: every one is a refusal of something Lean accepts. The gate:
+Known divergences (`knownDivergences`) include conservative refusals and,
+on IxVM-C, the `eta/iPos` equality accepted after projection rewriting. The gate
 - reports every case on the list, and does not fail for it;
 - fails when a listed case stops diverging;
 - fails when any case not on the list diverges.
@@ -147,29 +148,41 @@ structure MRCase where
   /-- For a required rejection: text the error must contain, once pinned. -/
   rejectsWith : Option String := none
 
-/-- Cases the program decides against the requirement, by design. Each is a refusal of
+/-- Cases the program decides against the requirement, by design. On IxVM-A each is a refusal of
 something Lean's kernel accepts:
 * `peer-negative/inductive-BadH-honest`: the hand-built block carries no recursor records,
   and the modeled route checks a nested block only with its recursor family
   ("no model advice"; a compiled block always carries them);
 * `eta/control-{eLone,iLone,uLU,loneEta}`: `Lone` and `LU` are members of mutual blocks,
-  where the program grants no structure eta, eta-iota, unit-like conversion or projection,
+  where IxVM-A grants no structure eta, eta-iota, unit-like conversion or projection,
   and refuses the recursors their statements name;
 * `shapes/control-zero-ctor-safety-flip`: an unsafe inductive as the seed, which a typing
-  claim refuses. -/
-def knownDivergences : List (String × String) := [
-  ("peer-negative/inductive-BadH-honest", "a nested block without recursor records has no model"),
-  ("eta/control-eLone", "no structure eta at a mutual block"),
-  ("eta/control-iLone", "no structure eta at a mutual block"),
-  ("eta/control-uLU", "no unit-like conversion at a mutual block"),
-  ("eta/control-loneEta", "no structure eta at a mutual block"),
-  ("shapes/control-zero-ctor-safety-flip", "an unsafe seed")]
+  claim refuses.
+
+On IxVM-C (`useIxvmC = true`), the verified `ProjRec` frontend rewrite (`IxCK/Kernel/Frontend/ProjRec.lean`)
+elaborates projection definitions of modeled 1-constructor structures (`Lone.a`, `Pos.line`) as
+kernel-checked recursor applications:
+* `eta/control-iLone` is no longer a divergence (IxVM-C accepts it, matching Lean's kernel);
+* `eta/iPos` is accepted by delta-unfolding `Pos.line` to the exact same `Pos.rec` application as
+  `match p with | ⟨a, _⟩ => a` (sound in the set-theoretic model; Lean proves the same theorem via
+  `cases p; rfl` rather than `rfl`, while `eta/{ePos,uTag,eAttr}` remain rejected). -/
+def knownDivergences (ixvmC : Bool := false) : List (String × String) :=
+  let base := [
+    ("peer-negative/inductive-BadH-honest", "a nested block without recursor records has no model"),
+    ("eta/control-eLone", "no structure eta at a mutual block"),
+    ("eta/control-uLU", "no unit-like conversion at a mutual block"),
+    ("eta/control-loneEta", "no structure eta at a mutual block"),
+    ("shapes/control-zero-ctor-safety-flip", "an unsafe seed")]
+  if ixvmC then
+    base ++ [("eta/iPos", "ProjRec rewrites Pos.line to Pos.rec (sound; matches IxCK)")]
+  else
+    base ++ [("eta/control-iLone", "no structure eta at a mutual block")]
 
 private def noModel : String := "no model advice for a mutual or nested block"
 private def twoMotives : String := "a recursor of a native block with more than one motive"
 private def levelLink : String :=
   "universe-parameter count is not its block's plus the elimination parameter"
-private def lamZeroDatum : String := "a lambda's datum is not the zero-ness of its body type's sort"
+private def lamZeroDatum : String := "a lambda's datum does not match its body"
 
 /-- The rejection message each case not on the list is pinned to: the first assertion the
 program is expected to meet on the case's walk. A required rejection without one accepts
@@ -616,6 +629,10 @@ def shapes (b : Base) (ctx : Ix.ClaimContext) (twoRecA twoA twoAA : Address) :
   let some (.indc ind) := ms[p.idx.toNat]? | throw "Two's member is not an inductive"
   let ctors := ind.ctors.mapIdx fun i k => { k with cidx := (ind.ctors.size - 1 - i).toUInt64 }
   let (env, fb) := st b.env { blk with info := .muts (ms.set! p.idx.toNat (.indc { ind with ctors })) }
+  -- Give the synthetic record a name for IxCK's per-record verdicts. This
+  -- leaves its address and the two circuit claims unchanged.
+  let env := env.registerName (Ix.Name.fromLeanName `MustRejectFx.swappedBlock)
+    { addr := fb, constMeta := .empty, hints := none }
   let (env, fi) := st env (prj (.iPrj ⟨p.idx, fb⟩))
   let (env, fc0) := st env (prj (.cPrj ⟨p.idx, 0, fb⟩))
   let (env, _) := st env (prj (.cPrj ⟨p.idx, 1, fb⟩))
@@ -719,8 +736,8 @@ def leanVerdict (leanEnv : Lean.Environment) (decls : List Lean.Declaration) :
     | .error e => return some (← (e.toMessageData {}).toString)
   return none
 
-def MRCase.toCase (c : MRCase) : Except String Tests.Ix.IxVM.Case :=
-  match knownDivergences.lookup c.name with
+def MRCase.toCase (c : MRCase) (ixvmC : Bool := false) : Except String Tests.Ix.IxVM.Case :=
+  match (knownDivergences ixvmC).lookup c.name with
   | some finding =>
     -- Submitted with the program's verdict: the host fails it once that changes.
     Tests.Ix.IxVM.Case.ofClaim
@@ -754,12 +771,32 @@ def cases (leanEnv : Lean.Environment) : IO (Array MRCase) := do
   out := out ++ (← eta leanEnv)
   return out
 
+/-- Pin the certified checker's verdict on both constructor-index cases and
+the projection equality. Testing the individual record matters because the
+eta environment also contains declarations the checker must reject. -/
+private def checkIxck (cases : Array MRCase) : IO Unit := do
+  let malformed := ("reject", "reader: constructor index differs from its position")
+  for (label, name, expected) in [
+      ("shapes/ctor-index-assumed-block", `MustRejectFx.swappedBlock, malformed),
+      ("shapes/ctor-index-walked-block", `MustRejectFx.swappedBlock, malformed),
+      ("eta/iPos", `MustRejectFx.Eta.iPos, ("accept", ""))] do
+    let some c := cases.find? (·.name == label)
+      | throw (IO.userError s!"missing IxCK regression {label}")
+    let verdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts c.env 4
+    let row := verdicts[Ix.LeanIngress.ingressKey (Ix.Name.fromLeanName name)]?
+    unless row == some expected do
+      throw (IO.userError s!"IxCK on {label}: expected {repr expected}, got {repr row}")
+    IO.println s!"[ixvm-must-reject] IxCK on {label}: {repr expected}"
+
 /-- The gate. -/
 def run (leanEnv : Lean.Environment) : IO UInt32 := do
+  let ixvmC ← Tests.Ix.IxVM.useIxvmC
+  let divs := knownDivergences ixvmC
   let cases ← cases leanEnv
+  if ixvmC then checkIxck cases
   let mut problems := 0
   -- Every listed name must be a case; every case name must be unique.
-  for (n, _) in knownDivergences do
+  for (n, _) in divs do
     unless cases.any (·.name == n) do
       IO.eprintln s!"[ixvm-must-reject] known divergence {n} is not a case"
       problems := problems + 1
@@ -777,12 +814,12 @@ def run (leanEnv : Lean.Environment) : IO UInt32 := do
           {if c.mustAccept then "acceptance" else "rejection"}, but Lean's kernel disagrees"
         problems := problems + 1
   let code ← Tests.Ix.IxVM.runCases "ixvm-must-reject" (circuit := some true)
-    (cases.map fun c _ => c.toCase)
-  let known := cases.filter fun c => knownDivergences.lookup c.name |>.isSome
+    (cases.map fun c _ => c.toCase ixvmC)
+  let known := cases.filter fun c => divs.lookup c.name |>.isSome
   IO.println s!"[ixvm-must-reject] {cases.size} cases; {known.size} known divergences \
     (reported, not failing):"
   for c in known do
-    IO.println s!"  - {c.name} [{(knownDivergences.lookup c.name).getD ""}]: required \
+    IO.println s!"  - {c.name} [{(divs.lookup c.name).getD ""}]: required \
       {if c.mustAccept then "accept" else "reject"} ({c.oracle})"
   return if code == 0 && problems == 0 then 0 else 1
 

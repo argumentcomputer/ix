@@ -1,0 +1,66 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `reverse`, rung K2.
+
+   Upstream: CakeML compiler/benchmarks/cakeml_benchmarks/cakeml/reverse.cml
+   (CakeML/cakeml 530c7deec135ad421cce7ca768eed2f5801261b2; BSD-3-Clause,
+   see IxCC/benchmarks/fixtures/LICENSES/cakeml-LICENSE), vendored in
+   IxCC/benchmarks/fixtures/reverse/upstream/reverse.cml. Modified for IxCC
+   as listed below. Its Lean port is fixtures/reverse/Reverse.lean
+   (Reverse.reverse with the local append and rev, Reverse.mkList,
+   Reverse.checksum, `entry`).
+
+   Numbers: `int` throughout (Lean `Nat`), exact.
+
+   Changes from upstream (`reverse` and `mk_list` are verbatim):
+   1. `val test = reverse (mk_list 50000)` is replaced by `entry`, with the
+      size from the command line (bench argument 50000, the upstream
+      value).
+   2. Upstream discards the list (its commented-out I/O would print every
+      element). As the Lean port, `entry` returns the length and the
+      order-sensitive checksum `fold (h * 31 + x) mod 1000000007` from 0
+      (Reverse.checksum, not part of the CakeML program), and the program
+      prints "LEN SUM" and a newline. Both are tail-recursive, as Lean's
+      checksum and compiled `List.length` (lengthTR) are; they are linear,
+      so the quadratic reverse dominates.
+
+   I/O: ./reverse N prints "LEN SUM". Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/reverse/reverse.cml > reverse.S
+     $BENCH_GCC -O2 -o reverse reverse.S $BENCH_CAKE_FFI -lm *)
+
+(*
+  A naive functional implementation of reverse for benchmarking
+*)
+fun reverse xs =
+  let
+    fun append xs ys =
+      case xs of [] => ys
+      | (x::xs) => x :: append xs ys;
+    fun rev xs =
+      case xs of [] => xs
+      | (x::xs) => append (rev xs) [x]
+  in
+    rev xs
+  end;
+fun mk_list n =
+  if (n = 0)
+  then []
+  else (n::(mk_list (n - 1)));
+
+(* IxCC: the checksum, the benchmark entry and main (changes 1 and 2). *)
+fun checksum h xs =
+  case xs of [] => h | x :: rest => checksum ((h * 31 + x) mod 1000000007) rest;
+
+fun length_tr xs acc = case xs of [] => acc | _ :: t => length_tr t (acc + 1);
+
+fun entry n =
+  let val r = reverse (mk_list n) in (length_tr r 0, checksum 0 r) end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n =>
+           let val (len, sum) = entry n
+           in TextIO.print (Int.toString len ^ " " ^ Int.toString sum ^ "\n") end
+       | None => (TextIO.print_err "usage: reverse N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: reverse N\n"; Runtime.exit 1);

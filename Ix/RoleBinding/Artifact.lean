@@ -3,7 +3,8 @@ module
 public import Ix.RoleBinding.Publication
 public import Ix.Ixon.Authenticated
 public import Ix.KernelCheck.Step
-public import IxC.Kernel.Admission.UserAxioms
+public import IxCK.Kernel.Admission.UserAxioms
+public import Ix.RoleBinding.RecordDecoding
 
 /-! # Certified checking of an artifact's own binding and records
 
@@ -197,16 +198,111 @@ theorem joinDecodes_spawnDecodes (limits : Limits) (size : Nat) :
 termination_by _ records => records.length
 decreasing_by simp; omega
 
-/-- `decodeRecords` on chunks of at least 256 records, decoded in parallel. -/
+/-- `decodeRecords` on chunks bounded by `limits.workers` (default 32), decoded in parallel. -/
 def decodeRecordsPar (limits : Limits) (records : Records) :
     Except ByteError Ix.Kernel.Ingress.Constants :=
-  joinDecodes (spawnDecodes limits (Nat.max 255 (records.length / 64)) 0 records)
+  let tasks := Nat.max 1 (limits.workers.getD 32)
+  joinDecodes (spawnDecodes limits (Nat.max 255 (records.length / (tasks * 2))) 0 records)
 
 theorem decodeRecordsPar_eq (limits : Limits) (records : Records) :
     decodeRecordsPar limits records = decodeRecords limits records := by
   simp only [decodeRecordsPar, decodeRecords, joinDecodes_spawnDecodes]
 
+/-- `Ix.Kernel.Admission.decodeWithin` with the decoding in parallel
+(`decodeRecordsPar`), the depth scan and the expanded check in parallel too
+(`RecordDecoding.scanDepthsParallel`, `expandedDepthsParallel`): the same result. -/
+def decodeWithinPar (limits : Limits) (records : Records) :
+    Except ByteError Ix.Kernel.Ingress.Constants := do
+  let tasks := Nat.max 1 (limits.workers.getD 32)
+  Ix.RoleBinding.RecordDecoding.scanDepthsParallel tasks limits records
+  let constants ← (decodeRecordsPar limits records).mapError Ix.Kernel.Admission.ByteError.asLimit
+  Ix.RoleBinding.RecordDecoding.expandedDepthsParallel tasks limits constants
+  pure constants
+
+theorem decodeWithinPar_eq (limits : Limits) (records : Records) :
+    decodeWithinPar limits records = Ix.Kernel.Admission.decodeWithin limits records := by
+  simp only [decodeWithinPar, Ix.Kernel.Admission.decodeWithin, decodeRecordsPar_eq,
+    Ix.RoleBinding.RecordDecoding.scanDepthsParallel_eq,
+    Ix.RoleBinding.RecordDecoding.expandedDepthsParallel_eq]
+
 end DecodePar
+
+/-- Every prelude role (`Ix.Kernel.preludeShape.flatten`) is pinned to the
+committed default table's address and every selected prelude record matches a
+committed prelude record (`Ix.Kernel.Reader.preludeRecords`), not merely typed
+by shape (`IX-12`). -/
+def checkPreludePinned (table : Ix.Kernel.RoleTable)
+    (preRecords : Array (Address × Ixon.Constant)) : Except Error Unit := do
+  let committedTable ← Ix.Kernel.Reader.defaultTable.mapError .prelude
+  let committedRecords ← Ix.Kernel.Reader.preludeRecords.mapError .prelude
+  if let some role := Ix.Kernel.preludeShape.flatten.find?
+      (fun r => table.addressOf? r != committedTable.addressOf? r) then
+    throw (.prelude s!"prelude role {repr role} is not pinned to the committed default table")
+  let committedMap : RecordStore :=
+    committedRecords.foldl (fun m (a, c) => m.insert a c) {}
+  if let some (address, _) := preRecords.find?
+      (fun (a, c) => committedMap[a]? != some c) then
+    throw (.prelude s!"prelude record {address} does not match the committed prelude records")
+
+/-- Soundness of `checkPreludePinned`: every prelude role binds to the exact
+committed default table address (hence `table.PinnedRoles Ix.Kernel.preludeShape.flatten
+committedTable`), and every selected prelude record matches the committed
+prelude records (`IX-12`). -/
+theorem checkPreludePinned_sound {table : Ix.Kernel.RoleTable}
+    {preRecords : Array (Address × Ixon.Constant)}
+    (h : checkPreludePinned table preRecords = .ok ()) :
+    ∃ committedTable committedRecords,
+      Ix.Kernel.Reader.defaultTable = .ok committedTable ∧
+      Ix.Kernel.Reader.preludeRecords = .ok committedRecords ∧
+      (∀ r ∈ Ix.Kernel.preludeShape.flatten,
+        table.addressOf? r = committedTable.addressOf? r) ∧
+      (∀ p ∈ preRecords.toList,
+        ∃ expected,
+          (committedRecords.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[p.1]? = some expected ∧
+          (expected == p.2) = true) := by
+  unfold checkPreludePinned at h
+  cases hd : (Ix.Kernel.Reader.defaultTable : Except String Ix.Kernel.RoleTable) with
+  | error e =>
+    rw [hd] at h
+    simp [Except.mapError, bind, Except.bind] at h
+  | ok committedTable =>
+    rw [hd] at h
+    simp only [Except.mapError, bind, Except.bind] at h
+    cases hp : (Ix.Kernel.Reader.preludeRecords : Except String (Array (Address × Ixon.Constant))) with
+    | error e =>
+      rw [hp] at h
+      simp at h
+    | ok committedRecords =>
+      rw [hp] at h
+      cases hfr : Ix.Kernel.preludeShape.flatten.find?
+          (fun r => table.addressOf? r != committedTable.addressOf? r) with
+      | some role =>
+        rw [hfr] at h
+        simp [throw, throwThe, MonadExceptOf.throw] at h
+      | none =>
+        rw [hfr] at h
+        dsimp only at h
+        let committedMap : RecordStore :=
+          committedRecords.foldl (fun m (a, c) => m.insert a c) {}
+        cases hfp : preRecords.find? (fun (a, c) => committedMap[a]? != some c) with
+        | some entry =>
+          rw [hfp] at h
+          simp [throw, throwThe, MonadExceptOf.throw] at h
+        | none =>
+          refine ⟨committedTable, committedRecords, rfl, rfl, ?_, ?_⟩
+          · intro r hr
+            have hfalse := List.find?_eq_none.mp hfr r hr
+            simpa [bne_iff_ne] using hfalse
+          · intro p hpMem
+            have hfalse := Array.find?_eq_none.mp hfp p (Array.mem_toList_iff.mp hpMem)
+            rcases p with ⟨a, c⟩
+            dsimp only at hfalse
+            cases hm : committedMap[a]? with
+            | none => simp [hm, bne] at hfalse
+            | some expected =>
+              refine ⟨expected, rfl, ?_⟩
+              simp [hm, bne] at hfalse
+              exact hfalse
 
 /-- The order is selected before reading/checking, then subjected to the same
 complete artifact coverage, ownership and uniqueness guards. -/
@@ -222,13 +318,16 @@ def prepareRecordsFor (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits
   (Ix.Kernel.Admission.uniqueKeys rawRecords.toList blobs).mapError .bytes
   (Ix.Kernel.Admission.authenticate Address.admissionHash rawRecords.toList blobs).mapError .bytes
   let table ← (Ix.Kernel.Admission.admitBinding Address.admissionHash binding).mapError .binding
-  let constants ← (Ix.Kernel.Admission.decodeRecords limits rawRecords.toList).mapError .bytes
+  let constants ← (Ix.Kernel.Admission.decodeWithin limits rawRecords.toList).mapError .bytes
+  -- the strict admission's universe-parameter bound, before anything reads a record
+  (Ix.Kernel.Admission.admitLevels constants).mapError .admission
   let store : RecordStore := constants.foldl (fun m (a, c) => m.insert a c) {}
   checkBindings table store
   let preRecords ← (Ix.RoleBinding.preludeRecords table (store[·]?) Ix.Kernel.preludeShape).mapError .prelude
   let pre : Prelude .anon ← (readPrelude table preRecords #[] blobs).mapError .prelude
   (checkPreludeShape pre).mapError .prelude
   (checkFallbackRecursors pre).mapError .prelude
+  checkPreludePinned table preRecords
   let order := match requested with
     | none => Ixon.CheckOrder.wholeEnv table pre constants.toArray
     | some order => order
@@ -260,15 +359,18 @@ def prepareRecordsForPar (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Lim
   let blobs := (artifact.blobs.toArray.qsort fun x y => x.1.cmpBytes y.1 == .lt).toList
   (Ix.Kernel.Admission.preflight limits rawRecords.toList blobs).mapError .bytes
   (Ix.Kernel.Admission.uniqueKeys rawRecords.toList blobs).mapError .bytes
-  (Ix.Kernel.Admission.authenticate Address.admissionHash rawRecords.toList blobs).mapError .bytes
+  let tasks := Nat.max 1 (limits.workers.getD 32)
+  (Ix.RoleBinding.RecordDecoding.authenticateParallel tasks Address.admissionHash rawRecords.toList blobs).mapError .bytes
   let table ← (Ix.Kernel.Admission.admitBinding Address.admissionHash binding).mapError .binding
-  let constants ← (decodeRecordsPar limits rawRecords.toList).mapError .bytes
+  let constants ← (decodeWithinPar limits rawRecords.toList).mapError .bytes
+  (Ix.Kernel.Admission.admitLevels constants).mapError .admission
   let store : RecordStore := constants.foldl (fun m (a, c) => m.insert a c) {}
   checkBindings table store
   let preRecords ← (Ix.RoleBinding.preludeRecords table (store[·]?) Ix.Kernel.preludeShape).mapError .prelude
   let pre : Prelude .anon ← (readPrelude table preRecords #[] blobs).mapError .prelude
   (checkPreludeShape pre).mapError .prelude
   (checkFallbackRecursors pre).mapError .prelude
+  checkPreludePinned table preRecords
   let order := match requested with
     | none => Ixon.CheckOrder.wholeEnv table pre constants.toArray
     | some order => order
@@ -282,7 +384,7 @@ theorem prepareRecordsForPar_eq (artifact : Ixon.Env) (limits : Ix.Kernel.Admiss
     (requested : Option (Array Address)) :
     prepareRecordsForPar artifact limits requested = prepareRecordsFor artifact limits requested := by
   unfold prepareRecordsForPar prepareRecordsFor
-  simp only [decodeRecordsPar_eq]
+  simp only [decodeWithinPar_eq, Ix.RoleBinding.RecordDecoding.authenticateParallel_eq]
 
 /-- `prepareRecords` with the records decoded in parallel
 (`prepareRecordsPar_eq`). -/
@@ -310,6 +412,17 @@ def prepareAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     (order : Array Address) : Except Error Prepared :=
   prepareFor artifact limits (some order)
 
+/-- **The strict admission's pinned roles** on the prepared table
+(`Ix.Kernel.Admission.admitPinnedRoles`): under
+`committed`, the default, the artifact's table binds the string-literal support
+and `True`, `True.intro` where the committed default table does, or not at all;
+under `trustAnchors`, `True` and `True.intro` remain pinned while custom
+literal-support bindings are allowed; `asBound` takes the artifact's own
+bindings, which the fold validates by type only. Every entry below runs it
+before the kernel. -/
+def Prepared.admitPins (p : Prepared) (pins : Ix.Kernel.Admission.RolePins) : Except Error Unit :=
+  (Ix.Kernel.Admission.admitPinnedRoles pins p.table).mapError .admission
+
 /-- This is a receipt of these two actual runs, not an arbitrary stored
 verdict. It does not certify a host claim or a relation to a source program. -/
 structure Receipt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) where
@@ -319,15 +432,118 @@ structure Receipt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) wh
   checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash prepared.binding prepared.pre
     limits prepared.records prepared.blobs prepared.hints.lookup = .ok target
 
-def check (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) :
+/-- `Ix.Kernel.Admission.prepareWith` with parallel authentication and decoding
+(`prepareWithPar_eq`). -/
+def prepareWithPar (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
+    (pre : Prelude .anon) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) (blobs : Ix.Kernel.Ingress.Blobs)
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
+    Except Ix.Kernel.Admission.Error (Ix.Kernel.Evidences .anon × Array (Ix.Kernel.Declaration .anon)) := do
+  let tasks := Nat.max 1 (limits.workers.getD 32)
+  (Ix.Kernel.Admission.preflight limits records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
+  (Ix.Kernel.Admission.uniqueKeys records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
+  (Ix.RoleBinding.RecordDecoding.authenticateParallel tasks hash records blobs).mapError
+    Ix.Kernel.Admission.Error.ofBytes
+  let t ← (Ix.Kernel.Admission.admitBinding hash binding).mapError .binding
+  let constants ← (decodeWithinPar limits records).mapError Ix.Kernel.Admission.Error.ofBytes
+  let (ev, decls) ← Ix.Kernel.Admission.readStream hash t pre constants blobs hint
+  pure (ev, Ix.Kernel.Frontend.preparePrelude pre.ix decls)
+
+theorem prepareWithPar_eq (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
+    (pre : Prelude .anon) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) (blobs : Ix.Kernel.Ingress.Blobs)
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint) :
+    prepareWithPar hash binding pre limits records blobs hint =
+      Ix.Kernel.Admission.prepareWith hash binding pre limits records blobs hint := by
+  unfold prepareWithPar Ix.Kernel.Admission.prepareWith
+  simp only [Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
+
+/-- `Ix.Kernel.Admission.checkBytesUnder` with parallel authentication and decoding
+(`checkBytesUnderPar_eq`). -/
+def checkBytesUnderPar (policy : Ix.Kernel.Cached.AxiomPolicy) (hash : ByteArray → Address)
+    (binding : Ix.Kernel.Admission.Binding) (pre : Prelude .anon)
+    (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
+    (blobs : Ix.Kernel.Ingress.Blobs)
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
+    Except Ix.Kernel.Admission.Error (Ix.Kernel.Env .anon × List (Ix.Kernel.ConstantVal .anon)) := do
+  let tasks := Nat.max 1 (limits.workers.getD 32)
+  (Ix.Kernel.Admission.preflight limits records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
+  (Ix.Kernel.Admission.uniqueKeys records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
+  (Ix.RoleBinding.RecordDecoding.authenticateParallel tasks hash records blobs).mapError
+    Ix.Kernel.Admission.Error.ofBytes
+  let t ← (Ix.Kernel.Admission.admitBinding hash binding).mapError .binding
+  let constants ← (decodeWithinPar limits records).mapError Ix.Kernel.Admission.Error.ofBytes
+  Ix.Kernel.Admission.checkConstantsUnder policy hash t pre constants blobs hint limits.fold
+
+theorem checkBytesUnderPar_eq (policy : Ix.Kernel.Cached.AxiomPolicy) (hash : ByteArray → Address)
+    (binding : Ix.Kernel.Admission.Binding) (pre : Prelude .anon)
+    (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
+    (blobs : Ix.Kernel.Ingress.Blobs)
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint) :
+    checkBytesUnderPar policy hash binding pre limits records blobs hint =
+      Ix.Kernel.Admission.checkBytesUnder policy hash binding pre limits records blobs hint := by
+  unfold checkBytesUnderPar Ix.Kernel.Admission.checkBytesUnder
+  simp only [Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
+
+/-- Output of `prepareFor` paired with the already-computed `prepareWith` result so
+`check` / `checkAt` run `prepareWith` once rather than twice. -/
+structure PreparedWithEvidence (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (requested : Option (Array Address)) where
+  prepared : Prepared
+  evidence : Ix.Kernel.Evidences .anon
+  declarations : Array (Ix.Kernel.Declaration .anon)
+  preparedFrom : prepareFor artifact limits requested = .ok prepared
+  preparedWith : Ix.Kernel.Admission.prepareWith Address.admissionHash prepared.binding
+    prepared.pre limits prepared.records prepared.blobs prepared.hints.lookup =
+    .ok (evidence, declarations)
+
+def prepareForWithEvidence (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (requested : Option (Array Address)) (input : PreparedRecords)
+    (hinput : prepareRecordsFor artifact limits requested = .ok input) :
+    Except Error (PreparedWithEvidence artifact limits requested) :=
+  let p := input.prepared
+  match hpw : prepareWithPar Address.admissionHash p.binding p.pre limits
+      p.records p.blobs p.hints.lookup with
+  | .error e => .error (.admission e)
+  | .ok (ev, ds) =>
+    have hpw' : Ix.Kernel.Admission.prepareWith Address.admissionHash p.binding p.pre limits
+        p.records p.blobs p.hints.lookup = .ok (ev, ds) := by
+      rw [← prepareWithPar_eq]; exact hpw
+    match hev : checkEvidence p.table ev ds with
+    | .error e => .error e
+    | .ok () =>
+      have hprep : prepareFor artifact limits requested = .ok p := by
+        unfold prepareFor
+        dsimp only [p] at hpw' hev ⊢
+        simp only [bind, Except.bind, Except.mapError, hinput, hpw', hev, pure, Except.pure]
+      .ok ⟨p, ev, ds, hprep, hpw'⟩
+
+def checkFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (input : PreparedRecords) (hinput : prepareRecords artifact limits = .ok input)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
     Except Error (Receipt artifact limits) :=
-  match fromArtifact : prepare artifact limits with
+  match prepareForWithEvidence artifact limits none input hinput with
   | .error e => .error e
-  | .ok prepared =>
-    match checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash prepared.binding prepared.pre
-        limits prepared.records prepared.blobs prepared.hints.lookup with
-    | .error e => .error (.admission e)
-    | .ok target => .ok ⟨prepared, target, fromArtifact, checked⟩
+  | .ok w =>
+    match w.prepared.admitPins pins with
+    | .error e => .error e
+    | .ok () =>
+      match hcheck : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold with
+      | .error (e, i) => .error (.admission (.kernel e i))
+      | .ok target =>
+        have checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash w.prepared.binding
+            w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup = .ok target := by
+          unfold Ix.Kernel.Admission.checkBytesWith
+          simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck]
+        .ok ⟨w.prepared, target, w.preparedFrom, checked⟩
+
+def check (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
+    Except Error (Receipt artifact limits) :=
+  match hpar : prepareRecordsPar artifact limits with
+  | .error e => .error e
+  | .ok input =>
+    checkFromInput artifact limits input (by rw [← prepareRecordsPar_eq]; exact hpar) pins
 
 /-- The order is part of this receipt's type. Its target is the result of the
 actual chosen-order entry, fixed before any supplied model is quantified. -/
@@ -339,15 +555,34 @@ structure OrderedReceipt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Lim
   checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash prepared.binding prepared.pre
     limits prepared.records prepared.blobs prepared.hints.lookup = .ok target
 
-def checkAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) (order : Array Address) :
+def checkAtFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (order : Array Address) (input : PreparedRecords)
+    (hinput : prepareRecordsAt artifact limits order = .ok input)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
     Except Error (OrderedReceipt artifact limits order) :=
-  match fromArtifact : prepareAt artifact limits order with
+  match prepareForWithEvidence artifact limits (some order) input hinput with
   | .error e => .error e
-  | .ok prepared =>
-    match checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash prepared.binding prepared.pre
-        limits prepared.records prepared.blobs prepared.hints.lookup with
-    | .error e => .error (.admission e)
-    | .ok target => .ok ⟨prepared,target,fromArtifact,checked⟩
+  | .ok w =>
+    match w.prepared.admitPins pins with
+    | .error e => .error e
+    | .ok () =>
+      match hcheck : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold with
+      | .error (e, i) => .error (.admission (.kernel e i))
+      | .ok target =>
+        have checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash w.prepared.binding
+            w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup = .ok target := by
+          unfold Ix.Kernel.Admission.checkBytesWith
+          simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck]
+        .ok ⟨w.prepared, target, w.preparedFrom, checked⟩
+
+def checkAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) (order : Array Address)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
+    Except Error (OrderedReceipt artifact limits order) :=
+  match hpar : prepareRecordsForPar artifact limits (some order) with
+  | .error e => .error e
+  | .ok input =>
+    checkAtFromInput artifact limits order input
+      (by unfold prepareRecordsAt; rw [← prepareRecordsForPar_eq]; exact hpar) pins
 
 /-- A receipt of preparation and of the check that admits user axioms
 (`Admission.checkBytesUnder .allowUser`), with the kernel's list of the user
@@ -363,15 +598,28 @@ structure ReceiptConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission
   checked : Ix.Kernel.Admission.checkBytesUnder .allowUser Address.admissionHash prepared.binding
     prepared.pre limits prepared.records prepared.blobs prepared.hints.lookup = .ok (target, axioms)
 
-def checkConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) :
+def checkConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
     Except Error (ReceiptConditional artifact limits) :=
-  match fromArtifact : prepare artifact limits with
+  match hpar : prepareRecordsPar artifact limits with
   | .error e => .error e
-  | .ok prepared =>
-    match checked : Ix.Kernel.Admission.checkBytesUnder .allowUser Address.admissionHash prepared.binding
-        prepared.pre limits prepared.records prepared.blobs prepared.hints.lookup with
-    | .error e => .error (.admission e)
-    | .ok (target, axioms) => .ok ⟨prepared, target, axioms, fromArtifact, checked⟩
+  | .ok input =>
+    match prepareForWithEvidence artifact limits none input
+        (by change prepareRecords artifact limits = .ok input; rw [← prepareRecordsPar_eq]; exact hpar) with
+    | .error e => .error e
+    | .ok w =>
+      match w.prepared.admitPins pins with
+      | .error e => .error e
+      | .ok () =>
+        match checkedPar : checkBytesUnderPar .allowUser Address.admissionHash w.prepared.binding
+            w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup with
+        | .error e => .error (.admission e)
+        | .ok (target, axioms) =>
+          have checked : Ix.Kernel.Admission.checkBytesUnder .allowUser Address.admissionHash
+              w.prepared.binding w.prepared.pre limits w.prepared.records w.prepared.blobs
+              w.prepared.hints.lookup = .ok (target, axioms) := by
+            rw [← checkBytesUnderPar_eq]; exact checkedPar
+          .ok ⟨w.prepared, target, axioms, w.preparedFrom, checked⟩
 
 /-- **A conditional receipt that lists no user axiom is a receipt of the
 certified entry**, with the same preparation and environment (T1,

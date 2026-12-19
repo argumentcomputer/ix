@@ -1,6 +1,7 @@
 import Aiur.Optimized.ControlCertificate
 import Aiur.Optimized.LayoutWitness
 import Aiur.Optimized.Index
+import Std.Data.HashSet.Lemmas
 
 namespace Aiur.Optimized.Allocation
 
@@ -127,15 +128,68 @@ theorem sharing_iff_indexed (chip : ScopedChip F) (layout : ColumnLayout)
   · intro checked i hi j hj same
     exact checked i hi j ⟨hj, same.symm⟩
 
+private def fastUsedIds (sites : List Site) : List Witness :=
+  (sites.foldl (fun (seen, acc) site =>
+    if seen.contains site.1 then (seen, acc)
+    else (seen.insert site.1, site.1 :: acc)) (({} : Std.HashSet Witness), [])).2
+
+private theorem mem_fastUsedIds_foldl (sites : List Site) (seen : Std.HashSet Witness)
+    (acc : List Witness) (hinv : ∀ x, x ∈ acc ↔ seen.contains x = true) (y : Witness) :
+    y ∈ (sites.foldl (fun (seen, acc) site =>
+      if seen.contains site.1 then (seen, acc)
+      else (seen.insert site.1, site.1 :: acc)) (seen, acc)).2 ↔
+      y ∈ acc ∨ y ∈ sites.map Prod.fst := by
+  induction sites generalizing seen acc with
+  | nil => simp
+  | cons s rest ih =>
+      simp only [List.foldl_cons, List.map_cons, List.mem_cons]
+      by_cases hcont : seen.contains s.1 = true
+      · rw [if_pos hcont]
+        rw [ih seen acc hinv]
+        have hs : s.1 ∈ acc := (hinv s.1).mpr hcont
+        constructor
+        · rintro (ha | hr)
+          · exact Or.inl ha
+          · exact Or.inr (Or.inr hr)
+        · rintro (ha | rfl | hr)
+          · exact Or.inl ha
+          · exact Or.inl hs
+          · exact Or.inr hr
+      · rw [if_neg hcont]
+        have hinv' : ∀ x, x ∈ s.1 :: acc ↔ (seen.insert s.1).contains x = true := by
+          intro x
+          simp only [List.mem_cons, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq,
+            hinv x]
+          tauto
+        rw [ih (seen.insert s.1) (s.1 :: acc) hinv']
+        simp only [List.mem_cons]
+        tauto
+
+private theorem mem_fastUsedIds_iff (sites : List Site) (y : Witness) :
+    y ∈ fastUsedIds sites ↔ y ∈ sites.map Prod.fst := by
+  unfold fastUsedIds
+  have h := mem_fastUsedIds_foldl sites {} [] (by intro x; simp) y
+  simpa using h
+
+omit [Field F] [DecidableEq F] in
+private theorem sharing_iff_fastIndexed (chip : ScopedChip F) (layout : ColumnLayout) :
+    (∀ i ∈ usedIds chip, ∀ j ∈ usedIds chip,
+      layout.column i = layout.column j → i = j ∨ chip.canShare i j = true) ↔
+    (∀ i ∈ fastUsedIds (occurrences chip),
+      ∀ j ∈ (Index.build layout.column (fastUsedIds (occurrences chip))).getD (layout.column i) [],
+      i = j ∨ chip.canShare i j = true) := by
+  rw [← sharing_iff_indexed]
+  simp only [usedIds, List.mem_eraseDups, mem_fastUsedIds_iff]
+
 instance (chip : ScopedChip F) (layout : ColumnLayout) : Decidable (Certificate chip layout) :=
   let sites := occurrences chip
-  let ids := usedIds chip
+  let ids := fastUsedIds sites
   let buckets := Index.build layout.column ids
   decidable_of_iff
     (Control.Certificate chip ∧
       (∀ site ∈ sites, layout.column site.1 < layout.occupants.size ∧ Owned chip site) ∧
       ∀ i ∈ ids, ∀ j ∈ buckets.getD (layout.column i) [], i = j ∨ chip.canShare i j = true)
-    (by unfold Certificate; rw [sharing_iff_indexed])
+    (by unfold Certificate; rw [sharing_iff_fastIndexed])
 
 namespace Certificate
 

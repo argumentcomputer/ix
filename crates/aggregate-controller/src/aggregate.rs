@@ -22,7 +22,8 @@ use crate::{
   scheduler::{Prepared, SlotWorker, run_scheduler_with},
   statement::Statement,
   store::{
-    InputProofs, load_cached, load_input_proofs, persist_wrapper, wrapper_bytes,
+    InputProofs, load_cached, load_input_proofs, persist_wrapper,
+    resolve_aggregate_cache_dir, resolve_store_dir, wrapper_bytes,
   },
 };
 
@@ -46,17 +47,12 @@ pub struct Config {
   /// their binding (as with `assume_binding`), and the root discharges
   /// that assumption before any wrap.
   pub binding_proof: Option<BindingSource>,
-  /// The content-addressed store; `None` is `~/.ix/store`.
+  /// The content-addressed store; `None` is `IX_STORE_DIR` or `~/.ix/store`.
   pub store_dir: Option<PathBuf>,
-  /// The aggregate cache; `None` is `AIUR_LANES_CACHE_DIR/aggregate`, or
-  /// `~/.ix/cache/aggregate`.
+  /// The aggregate cache; `None` is `AIUR_LANES_CACHE_DIR/aggregate`,
+  /// `IX_CACHE_DIR/aggregate`, `<store>/.cache/aggregate` when a custom
+  /// store is active, or `~/.ix/cache/aggregate`.
   pub cache_dir: Option<PathBuf>,
-}
-
-fn home() -> Result<PathBuf, String> {
-  std::env::var_os("HOME")
-    .map(PathBuf::from)
-    .ok_or_else(|| "no HOME environment variable".into())
 }
 
 /// A reservation outside any shared budget: slots here are gated by the
@@ -165,9 +161,11 @@ impl<B: Backend> Worker<'_, B> {
     index: usize,
     staged: B::Staged,
   ) -> Result<Arc<BackendSlot<B>>, String> {
-    self
+    let result = self
       .lanes
-      .with(|lane| self.backend.prove_aggregate(lane, self.run, index, staged))
+      .with(|lane| self.backend.prove_aggregate(lane, self.run, index, staged));
+    ix_common::release_host_memory();
+    result
   }
 }
 
@@ -454,17 +452,11 @@ where
     return Ok(None);
   }
 
-  let store_dir = match &cfg.store_dir {
-    Some(dir) => dir.clone(),
-    None => home()?.join(".ix").join("store"),
-  };
-  let cache_path = match &cfg.cache_dir {
-    Some(dir) => dir.clone(),
-    None => match std::env::var_os("AIUR_LANES_CACHE_DIR") {
-      Some(dir) => PathBuf::from(dir).join("aggregate"),
-      None => home()?.join(".ix").join("cache").join("aggregate"),
-    },
-  };
+  let store_dir = resolve_store_dir(cfg.store_dir.as_deref())?;
+  let cache_path = resolve_aggregate_cache_dir(
+    cfg.cache_dir.as_deref(),
+    cfg.store_dir.as_deref(),
+  )?;
   let cache_dir = cfg.use_cache.then_some(cache_path.as_path());
   if let Some(dir) = cache_dir
     && cfg.write_outputs
@@ -614,6 +606,7 @@ where
         discharge(backend, lane, run, root, binding, &reservation)
       })?;
       drop(bound);
+      ix_common::release_host_memory();
       &discharged
     },
     None => root,
@@ -623,20 +616,39 @@ where
     loop {
       let current = wrapped.as_ref().unwrap_or(&root.proof);
       let shards = backend.trace_shards(current);
-      if shards <= 1 {
+      if shards == 1 {
         break;
+      }
+      if shards == 0 {
+        return Err("--wrap-root: aggregate proof has no trace shards".into());
       }
       let (_pool, reservation) = reservation()?;
       let binding = backend.bind(&reservation);
-      let next = lanes.with(|lane| {
-        backend.wrap_root(lane, run, root, current, &reservation)
+      let next = lanes.with(|lane| -> Result<B::Proof, String> {
+        let single =
+          || backend.wrap_root_single(lane, run, root, current, &reservation);
+        if shards <= 3 {
+          match single() {
+            Ok(Some(proof)) => return Ok(proof),
+            Err(error) if shards < 3 => return Err(error),
+            Ok(None) | Err(_) => {},
+          }
+        }
+        let next = backend.wrap_root(lane, run, root, current, &reservation)?;
+        if backend.trace_shards(&next) >= shards
+          && shards > 3
+          && let Some(proof) = single()?
+        {
+          return Ok(proof);
+        }
+        Ok(next)
       })?;
       drop(binding);
+      ix_common::release_host_memory();
       if backend.trace_shards(&next) >= shards {
-        eprintln!(
-          "[aggregate] root wrap did not shrink the proof ({shards} shards); keeping the previous one"
-        );
-        break;
+        return Err(format!(
+          "--wrap-root: could not reduce the aggregate below {shards} trace shards"
+        ));
       }
       wrapped = Some(next);
     }

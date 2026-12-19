@@ -38,6 +38,9 @@ signature U8Signature {
     fn mul(a: U8, b: U8) -> (U8, U8);
     fn xor_split4(a: U8, b: U8) -> Parts4;
     fn xor_split7(a: U8, b: U8) -> Parts7;
+    fn xor_check_right(a: U8, b: Field) -> (U8, U8);
+    fn xor_split4_check_right(a: U8, b: Field) -> (Parts4, U8);
+    fn xor_split7_check_right(a: U8, b: Field) -> (Parts7, U8);
     fn join4(high: Parts4, low: Parts4) -> U8;
     fn join7(high: Parts7, low: Parts7) -> U8;
     fn split_sum(sum: Field) -> (U8, U8);

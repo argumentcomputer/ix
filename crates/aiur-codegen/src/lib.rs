@@ -12,6 +12,7 @@
 use aiur::{bytecode::CheckedProgram, field::FieldBackend};
 
 mod native;
+mod opt;
 
 /// Rust source for the native executor of `program`, as the public unit
 /// type `name`. The first line records the executor's fingerprint

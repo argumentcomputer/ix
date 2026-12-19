@@ -120,9 +120,14 @@ def loadBoundIxe (path : String) : IO (Ixon.Env × Aiur.EnvHandle) := do
     | .ok env => pure env
   if env.roleBinding.isSome then
     let env ← IO.ofExcept (IxVM.Model.attach env)
-    match Aiur.EnvHandle.fromIxe path (IxVM.ClaimHarness.modelAdviceBytes env) with
-    | .error e => throw <| IO.userError s!"EnvHandle.fromIxe {path}: {e}"
+    match Aiur.EnvHandle.fromBytes bytes (IxVM.ClaimHarness.modelAdviceBytes env) with
+    | .error e => throw <| IO.userError s!"EnvHandle.fromBytes {path}: {e}"
     | .ok h => return (env, h)
+  -- `deEnvAnon` intentionally omits `env.names` for fast bound loads; reload the
+  -- full env before `serEnv` when attaching the default role binding to an unbound `.ixe`.
+  let env ← match Ixon.deEnv bytes with
+    | .error e => throw <| IO.userError s!"Failed to deserialize {path}: {e}"
+    | .ok env => pure env
   let env ← IO.ofExcept (withDefaultRoleBinding env)
   let envBytes ← match Ixon.serEnv env with
     | .error e => throw <| IO.userError s!"serEnv {path}: {e}"
@@ -205,7 +210,7 @@ def forEachClaim
         (fun a b => toString a.1 < toString b.1)
       for (ixName, named) in sorted do
         let leanName := ixNameToLeanName ixName
-        let label := toString leanName
+        let label := s!"{leanName} ({named.addr}, name from {path} is unauthenticated)"
         if ixonEnv.outsideLogicAt named.addr || users.contains named.addr then
           skipped := skipped + 1
           continue
@@ -226,7 +231,7 @@ def forEachClaim
           failures := failures.push arg
           if !keepGoing then break
         | some addr =>
-          let label := arg
+          let label := s!"{arg} ({addr}, name from {path} is unauthenticated)"
           if let some e := seedErrorWith? ixonEnv (reachesInert ixonEnv) label addr then
             IO.eprintln s!"error: {e}"
             failures := failures.push label

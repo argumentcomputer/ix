@@ -218,9 +218,9 @@ theorem expression_preparation_open_iff [Field F] [DecidableEq F]
       have ih := args_congr rel
       constructor
       · intro h; cases h with
-        | builtin ev op => exact .builtin ((ih _ _ _ _).mp ev) (by simpa only [Builtin.apply_subst] using op)
+        | builtin ev op => exact .builtin ((ih _ _ _ _).mp ev) (by cases paths <;> exact op)
       · intro h; cases h with
-        | builtin ev op => exact .builtin ((ih _ _ _ _).mpr ev) (by simpa only [Builtin.apply_subst] using op)
+        | builtin ev op => exact .builtin ((ih _ _ _ _).mpr ev) (by cases paths <;> exact op)
   | update paths es =>
       simp only [expression, except_bind_ok, except_pure_ok] at expanded
       obtain ⟨qs, hqs, rfl⟩ := expanded

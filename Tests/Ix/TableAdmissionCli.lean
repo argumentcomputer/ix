@@ -46,6 +46,27 @@ def storeUnder (home : System.FilePath) (bytes : ByteArray) : IO Address := do
 /-- Whether `text` occurs in `s`. -/
 def mentions (s text : String) : Bool := (s.splitOn text).length > 1
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 /-- `bound` without the roles `drop`, and, until none is left, without every role whose
 block or dependencies hold a role it dropped: a table `RoleTable.check` still closes. -/
 def dropClosed (bound : List (Role × Address)) (drop : List Role) : Nat → List (Role × Address)
@@ -111,30 +132,47 @@ def cli : IO UInt32 := do
     IO.FS.writeBinFile loneEnv (← IO.ofExcept (Ixon.serEnv
       { artifact with roleBinding := some ⟨loneAddr, loneBytes⟩ }))
     let loneClaim ← claimUnder loneAddr
-    let verifyAt (proof : Address) (extra : Array String) : IO String := do
+    let verifyAt (proof : Address) (extra : Array String)
+        (extraEnv : Array (String × Option String) := #[]) : IO String := do
       let out ← IO.Process.output {
         cmd := ix.toString
         args := #["verify", toString proof, "--aiur-artifact", (dir / "absent.ixa").toString] ++ extra
-        env := #[("HOME", some home.toString)] }
+        env := #[("HOME", some home.toString), ("IX_TABLE_ADMISSION_CACHE", none)] ++
+          verifyEnvScrub ++ extraEnv }
       return out.stdout ++ out.stderr
-    let verify := verifyAt addr
+    let verify (extra : Array String) (extraEnv : Array (String × Option String) := #[]) : IO String :=
+      verifyAt addr extra extraEnv
     let check (label : String) (ok : Bool) (out : String) : IO Unit := do
       IO.println s!"[table-admission-cli] {if ok then "ok" else "FAILED"}: {label}"
       unless ok do
         IO.eprintln out
         failures.modify (·.push label)
     let o1 ← verify #[]
-    check "no environment supplied: refused, naming --binding-env"
-      (mentions o1 "refused:" && mentions o1 "--binding-env") o1
+    check "no environment supplied: refused, naming --allow-custom-binding and --binding-env"
+      (mentions o1 "refused:" && mentions o1 "--allow-custom-binding" && mentions o1 "--binding-env") o1
     let o2 ← verify #["--binding-env", lacking.toString]
     check "an environment lacking an evidence theorem: refused, naming it"
       (mentions o2 "refused:" && mentions o2 (toString thm)) o2
     let o3 ← verify #["--binding-env", full.toString]
-    check "the artifact's own records: admitted by the kernel"
-      (!mentions o3 "refused:" && mentions o3 "admitted by the kernel") o3
-    let o4 ← verify #[]
-    check "then with no environment: admitted from the record"
-      (!mentions o4 "refused:" && mentions o4 "recorded by an earlier run") o4
+    check "kernel table admission alone still refuses custom binding without --allow-custom-binding"
+      (mentions o3 "refused:" && mentions o3 "--allow-custom-binding" &&
+        mentions o3 "admitted by the kernel") o3
+    let o3Allow ← verify #["--binding-env", full.toString, "--allow-custom-binding"]
+    check "with --allow-custom-binding, the claim passes policy"
+      (!mentions o3Allow "refused:") o3Allow
+    -- With cache off by default, nothing was written to ~/.ix/cache/table-admission
+    let o4Off ← verify #[]
+    check "with cache off by default, no disk cache entry is read"
+      (mentions o4Off "refused:" && !mentions o4Off "recorded by an earlier run") o4Off
+    -- Disk caching (`IX_TABLE_ADMISSION_CACHE`) was removed: setting it never writes or reads
+    -- `~/.ix/cache/table-admission`, so a subsequent run without `--binding-env` still fails to
+    -- establish table admission.
+    let o3WithEnv ← verify #["--binding-env", full.toString] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
+    check "with IX_TABLE_ADMISSION_CACHE=1 set, admission still runs live"
+      (mentions o3WithEnv "admitted by the kernel") o3WithEnv
+    let o4WithEnv ← verify #[] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
+    check "with IX_TABLE_ADMISSION_CACHE=1 set, no disk cache entry is read on a subsequent run"
+      (!mentions o4WithEnv "recorded by an earlier run" && mentions o4WithEnv "refused:") o4WithEnv
     let o5 ← verifyAt loneClaim #["--binding-env", loneEnv.toString]
     check "a table binding String without a literal's support: refused, saying so"
       (mentions o5 "refused:" && mentions o5 "binds String without") o5

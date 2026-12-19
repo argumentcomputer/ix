@@ -253,7 +253,7 @@ theorem exec_constructAs : Exec world calls types locals (.constructAs params ty
 
 theorem exec_builtin : Exec world calls types locals (.builtin paths exprs) normal abrupt heap ↔
     ExecArgs world calls types locals exprs
-      (fun values h => ∃ result, paths.apply values = .ok result ∧ normal result h) abrupt heap := by
+      (fun values h => ∃ result, paths.eval h values result ∧ normal result h) abrupt heap := by
   constructor
   · rintro (⟨v, h, ev, post⟩ | ⟨t, v, h, ev, post⟩)
     · cases ev with | builtin args op => exact .inl ⟨_, _, args, _, op, post⟩

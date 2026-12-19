@@ -1,4 +1,5 @@
-import Mathlib.Tactic
+import Mathlib.Algebra.Field.Basic
+import Mathlib.Data.Nat.Cast.Basic
 
 /-! Arithmetic identities used by the ordinary Aiur byte library to reuse
 XOR's fixed lookup for AND/OR. Proved by binary recursion on `Nat.bitwise`,
@@ -9,10 +10,10 @@ theorem nat_xor_and_sum (n m : Nat) :
     n + m = Nat.xor n m + 2 * Nat.land n m := by
   induction n using Nat.strongRecOn generalizing m with
   | ind n ih =>
-    rcases eq_or_ne n 0 with rfl | hn
-    · simp
-    rcases eq_or_ne m 0 with rfl | hm
-    · simp
+    by_cases hn : n = 0
+    · subst hn; simp
+    by_cases hm : m = 0
+    · subst hm; simp
     have hrec := ih (n / 2) (Nat.div_lt_self (by omega) (by omega)) (m / 2)
     unfold Nat.xor Nat.land at hrec ⊢
     rw [Nat.bitwise, Nat.bitwise]
@@ -37,10 +38,10 @@ theorem nat_xor_or_sum (n m : Nat) :
     2 * Nat.lor n m = n + m + Nat.xor n m := by
   induction n using Nat.strongRecOn generalizing m with
   | ind n ih =>
-    rcases eq_or_ne n 0 with rfl | hn
-    · simp; omega
-    rcases eq_or_ne m 0 with rfl | hm
-    · simp; omega
+    by_cases hn : n = 0
+    · subst hn; simp; omega
+    by_cases hm : m = 0
+    · subst hm; simp; omega
     have hrec := ih (n / 2) (Nat.div_lt_self (by omega) (by omega)) (m / 2)
     unfold Nat.lor Nat.xor at hrec ⊢
     rw [Nat.bitwise, Nat.bitwise]
@@ -74,16 +75,16 @@ theorem xor_or_sum (a b : BitVec 8) :
 theorem and_field {F : Type*} [Field F] (two : (2 : F) ≠ 0) (a b : BitVec 8) :
     ((a.toNat : F) + b.toNat - (a ^^^ b).toNat) / 2 = ((a &&& b).toNat : F) := by
   have h := congrArg (fun n : Nat => (n : F)) (xor_and_sum a b)
-  push_cast at h
+  simp only [Nat.cast_add, Nat.cast_mul, Nat.cast_ofNat] at h
   apply (div_eq_iff two).mpr
-  linear_combination h
+  rw [h, add_sub_cancel_left, mul_comm]
 
 theorem or_field {F : Type*} [Field F] (two : (2 : F) ≠ 0) (a b : BitVec 8) :
     ((a.toNat : F) + b.toNat + (a ^^^ b).toNat) / 2 = ((a ||| b).toNat : F) := by
   have h := congrArg (fun n : Nat => (n : F)) (xor_or_sum a b)
-  push_cast at h
+  simp only [Nat.cast_add, Nat.cast_mul, Nat.cast_ofNat] at h
   apply (div_eq_iff two).mpr
-  linear_combination -h
+  rw [← h, mul_comm]
 
 end Aiur.Library.U8
 

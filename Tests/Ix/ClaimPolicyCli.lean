@@ -3,7 +3,7 @@ import Ix.ClaimContext
 import Ix.CompileM
 import Ix.CompileCertified
 import Ix.Cli.CatalogCmd
-import IxC.Kernel.Ixon.Prelude
+import IxCK.Kernel.Ixon.Prelude
 
 /-! # The claims `ix verify` and `ix compress` refuse, through the `ix` binary
 
@@ -14,7 +14,9 @@ refused (`refused:`, and the flag or option the refusal names); an accepted clai
 then fails at verification only.
 
 * `ix verify`: an unconditional `check` claim under the default role table is
-  accepted. Each kind of claim that states no typing is refused, naming its flag,
+  accepted; an `eval` claim is refused unless `--allow-eval-claim`;
+  `--binding-proof` is refused where it is unused (`--aggregate`) and when its
+  claim is not a binding claim. Each kind of claim that states no typing is refused, naming its flag,
   accepted under that flag and refused under another kind's. A catalog is refused
   under every flag, naming `--ixc`, and so is `ix verify --aggregate` of one. A
   claim naming another specification set than this build's is refused under every
@@ -32,6 +34,27 @@ namespace Tests.ClaimPolicyCli
 private def addr (s : String) : Address := Address.blake3 s.toUTF8
 
 private def mentions (s text : String) : Bool := (s.splitOn text).length > 1
+
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
 
 /-- Store `bytes` where `ix` reads its store under `home`. -/
 private def storeUnder (home : System.FilePath) (bytes : ByteArray) : IO Address := do
@@ -131,11 +154,16 @@ def run : IO UInt32 := do
     let artifacts := #["--aiur-artifact", absent, "--aggr-artifact", absent]
     let invoke (args : Array String) : IO String := do
       -- the setup `ix compress` checks before it reads its input, as `compression-cli` runs it
+      let isVerify := args[0]? == some "verify" ||
+        (args[0]? == some "legacy" && args[1]? == some "verify") ||
+        (args[0]? == some "dev" && args[1]? == some "verify")
+      let baseEnv : Array (String × Option String) := #[("HOME", some home.toString),
+        ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
+        ("IX_PARAMS_DIR", some (home / "params").toString), ("IX_GROTH16_ARTIFACTS", none)]
       let out ← IO.Process.output {
         cmd := ix.toString
         args := args
-        env := #[("HOME", some home.toString), ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
-          ("IX_PARAMS_DIR", some (home / "params").toString), ("IX_GROTH16_ARTIFACTS", none)] }
+        env := if isVerify then baseEnv ++ verifyEnvScrub else baseEnv }
       return out.stdout ++ out.stderr
     let check (label : String) (ok : Bool) (out : String) : IO Unit := do
       IO.println s!"[claim-policy-cli] {if ok then "ok" else "FAILED"}: {label}"
@@ -164,10 +192,24 @@ def run : IO UInt32 := do
       check s!"  and accepted under {flag}" (!mentions o "refused:") o
       let o ← verify w #[other]
       check s!"  and refused under {other}" (mentions o "refused:") o
+    -- An eval claim, which no theorem states
+    let evalClaim ← wrapperOf home (.eval ctx (addr "input") (addr "output") none)
+    let o ← verify evalClaim #[]
+    check "an eval claim is refused, naming --allow-eval-claim"
+      (mentions o "refused:" && mentions o "--allow-eval-claim") o
+    let o ← verify evalClaim #["--allow-eval-claim"]
+    check "  and accepted under --allow-eval-claim" (!mentions o "refused:") o
+    -- --binding-proof is never silently ignored, and must be a binding claim
+    let o ← invoke (#["verify", "--aggregate", toString unconditional, "--binding-proof",
+      toString unconditional] ++ artifacts)
+    check "ix verify --aggregate refuses --binding-proof" (mentions o "--binding-proof is not used") o
+    let o ← verify unconditional #["--binding-proof", toString unconditional]
+    check "a --binding-proof whose claim is not a binding claim is refused"
+      (mentions o "not a binding claim") o
     -- a catalog
     let catalogRoot ← wrapperOf home (.catalog (addr "members"))
     let everyFlag := #["--allow-custom-binding", "--allow-axioms", "--allow-assumed-binding",
-      "--allow-assumptions", "--allow-reveal-claim", "--allow-contains-claim",
+      "--allow-assumptions", "--allow-eval-claim", "--allow-reveal-claim", "--allow-contains-claim",
       "--allow-binding-claim"]
     let o ← verify catalogRoot #[]
     check "a catalog claim is refused, naming --ixc" (mentions o "refused:" && mentions o "--ixc") o
@@ -175,6 +217,14 @@ def run : IO UInt32 := do
     check "  under every flag" (mentions o "refused:") o
     let o ← invoke (#["verify", "--aggregate", toString catalogRoot] ++ artifacts ++ everyFlag)
     check "  and as an aggregate root without --ixc" (mentions o "refused:" && mentions o "--ixc") o
+    -- Track B strictest default: `ix verify --aggregate <checkEnv>` without `--ixe` fails closed
+    -- unless `--root-only` is passed.
+    let oNoIxe ← invoke (#["verify", "--aggregate", toString unconditional] ++ artifacts)
+    check "ix verify --aggregate without --ixe refuses, naming --ixe and --root-only"
+      (mentions oNoIxe "refused:" && mentions oNoIxe "--ixe" && mentions oNoIxe "--root-only") oNoIxe
+    let oRootOnly ← invoke (#["verify", "--aggregate", "--root-only", toString unconditional] ++ artifacts)
+    check "  and clears the --ixe guard when --root-only is supplied"
+      (!mentions oRootOnly "has no --ixe environment binding") oRootOnly
     -- another specification set
     let stale ← wrapperOf home (.checkEnv { ctx with spec := otherSpec } (addr "root") none)
     let o ← verify stale everyFlag
@@ -184,16 +234,45 @@ def run : IO UInt32 := do
     let o ← verify staleBinding #["--allow-binding-claim"]
     check "  and a binding claim under it, under --allow-binding-claim"
       (mentions o "refused:" && mentions o "specification set") o
+    -- Bare `ix verify <addr>` re-hashes local store bytes against `<addr>`
+    let tamperedAddr := addr "tampered store slot"
+    let tamperedHex := toString tamperedAddr
+    let tamperedDir := home / ".ix" / "store" / (tamperedHex.take 2).toString /
+      ((tamperedHex.drop 2).take 2).toString / ((tamperedHex.drop 4).take 2).toString
+    IO.FS.createDirAll tamperedDir
+    IO.FS.writeBinFile (tamperedDir / (tamperedHex.drop 6).toString)
+      (Ixon.Proof.ser { claim := .check ctx (addr "constant") none, proof := "no proof".toUTF8 })
+    let o ← verify tamperedAddr #[]
+    check "bare ix verify refuses a store object whose bytes do not hash to its address"
+      (mentions o "hashes to") o
     -- `ix compress`
     let contains ← wrapperOf home (.contains (addr "tree") (addr "constant"))
     let compress (proof : Address) : IO String :=
-      invoke (#["compress", toString proof, "--dev-kzg-srs", "--out", (dir / "run").toString]
+      invoke (#["compress", toString proof, "--mode", "stark"]
         ++ artifacts)
     let o ← compress contains
     check "ix compress refuses an input other than a CheckEnv proof before the policy"
       (mentions o "aggregate CheckEnv proof" && !mentions o "refused:") o
     let o ← compress stale
     check "ix compress refuses a CheckEnv claim under another specification set"
+      (mentions o "refused:" && mentions o "specification set") o
+    -- `ix legacy compress --aiur-chain` without `--backend ixvm-a` fails closed on default IxVM-C,
+    -- and with `--backend ixvm-a` enforces checkInput + ClaimPolicy.admit before preflight/proving.
+    let zeroPin := String.ofList (List.replicate 64 '0')
+    let o ← invoke (#["legacy", "compress", toString contains, "--aiur-chain",
+      (dir / "absent-chain.json").toString, "--aiur-chain-digest", zeroPin,
+      "--dev-srs", "--out", (dir / "aiur-run").toString] ++ artifacts)
+    check "ix legacy compress --aiur-chain without --backend ixvm-a is refused on default IxVM-C"
+      (mentions o "ixvm-a") o
+    let compressAiur (proof : Address) : IO String :=
+      invoke (#["legacy", "compress", toString proof, "--backend", "ixvm-a", "--aiur-chain",
+        (dir / "absent-chain.json").toString, "--aiur-chain-digest", zeroPin,
+        "--dev-srs", "--out", (dir / "aiur-run").toString] ++ artifacts)
+    let o ← compressAiur contains
+    check "ix legacy compress --backend ixvm-a --aiur-chain refuses an input other than a CheckEnv proof before the policy"
+      (mentions o "aggregate CheckEnv proof" && !mentions o "refused:") o
+    let o ← compressAiur stale
+    check "ix legacy compress --backend ixvm-a --aiur-chain refuses a CheckEnv claim under another specification set"
       (mentions o "refused:" && mentions o "specification set") o
     -- `ix verify --aggregate --ixc`: each member under the policy
     let (bad, badAxioms) ← catalog dir "axiom" true

@@ -438,6 +438,7 @@ fn ixon_v5_cross_language_parity_vectors() {
           asserts: Some(DefAsserts {
             alloc: AllocAssert::NoAlloc,
             bounded_stack: true,
+            ..Default::default()
           }),
         },
         binders: Some(addr("defn-binders")),
@@ -615,6 +616,7 @@ fn ixon_v5_cross_language_parity_vectors() {
                 asserts: Some(DefAsserts {
                   alloc: AllocAssert::NoRc,
                   bounded_stack: false,
+                  ..Default::default()
                 }),
               },
             ),
@@ -928,7 +930,11 @@ fn ixon_v5_cross_language_parity_vectors() {
     ConstantInfo::Defn(Definition {
       kind: DefKind::Definition,
       safety: DefinitionSafety::Safe,
-      asserts: DefAsserts { alloc: AllocAssert::NoAlloc, bounded_stack: true },
+      asserts: DefAsserts {
+        alloc: AllocAssert::NoAlloc,
+        bounded_stack: true,
+        ..Default::default()
+      },
       lvls: 2,
       // Root 0: All(Sort(0), All(Var(0), Var(1))) -> 2 All binders
       typ: Expr::all(Expr::sort(0), Expr::all(Expr::var(0), Expr::var(1))),
@@ -976,7 +982,11 @@ fn ixon_v5_cross_language_parity_vectors() {
     ConstantInfo::Defn(Definition {
       kind: DefKind::Opaque,
       safety: DefinitionSafety::Partial,
-      asserts: DefAsserts { alloc: AllocAssert::NoRc, bounded_stack: false },
+      asserts: DefAsserts {
+        alloc: AllocAssert::NoRc,
+        bounded_stack: false,
+        ..Default::default()
+      },
       lvls: 0,
       typ: Expr::all(Expr::sort(0), Expr::sort(0)),
       value: Expr::lam(Expr::sort(0), Expr::var(0)),

@@ -43,6 +43,7 @@ impl RomLayout {
   }
 }
 
+#[derive(Clone)]
 pub(super) struct Rom {
   pub(super) widths: Vec<usize>,
   pub(super) layout: RomLayout,
@@ -111,9 +112,10 @@ impl Rom {
       .sum()
   }
 
-  pub(super) fn access(
+  pub(super) fn access_shifted(
     &self,
     cell: &MemoryLookup,
+    offset: usize,
   ) -> Result<Lookup<Expr<Val>>, String> {
     // TracePlan already checks the static type's layout. After physical
     // type erasure this view need not occur in the bytecode's type map.
@@ -123,10 +125,13 @@ impl Rom {
     }
     // Width explicitly separates messages whose payloads differ only by
     // trailing zeros. Nominal types are static views of these same raw words.
-    let mut args =
-      vec![constant(ROM), constant(width as u64), lower(&cell.address)];
-    args.extend(cell.values.iter().map(lower));
-    Ok(Lookup::push(lower(&cell.enable), args))
+    let mut args = vec![
+      constant(ROM),
+      constant(width as u64),
+      lower_shifted(&cell.address, offset),
+    ];
+    args.extend(cell.values.iter().map(|v| lower_shifted(v, offset)));
+    Ok(Lookup::push(lower_shifted(&cell.enable, offset), args))
   }
 
   pub(super) fn append_circuits(
@@ -318,12 +323,22 @@ impl Rom {
       let width = payload_width + 3;
       let active_values = &mut values[..rows * width];
       let write_row = |(offset, row): (usize, &mut [Val])| {
-        let cell = cells.get(first_row + offset).expect("ROM cell");
-        row[0] = Val::from_u64(cell.multiplicity);
+        let addr = first_row + offset;
+        let mult = cells.multiplicity(addr).expect("ROM cell");
+        row[0] = Val::from_u64(mult);
         row[1] = Val::ONE;
-        row[2] = Val::from_usize(cell.address);
-        for (dest, &value) in row[3..].iter_mut().zip(cell.cell.value) {
-          *dest = B::into_stark(value);
+        row[2] = Val::from_usize(addr);
+        match cells.row_words(addr).expect("ROM cell") {
+          crate::memory::RomRow::Wide(words) => {
+            for (dest, &value) in row[3..].iter_mut().zip(words) {
+              *dest = B::into_stark(value);
+            }
+          },
+          crate::memory::RomRow::Narrow(words) => {
+            for (dest, &value) in row[3..].iter_mut().zip(words) {
+              *dest = Val::from_u64(u64::from(value));
+            }
+          },
         }
       };
       #[cfg(feature = "parallel")]
@@ -342,19 +357,29 @@ impl Rom {
     let active_values = &mut values[..rows * width];
     let write_row = |(offset, row): (usize, &mut [Val])| {
       let base_idx = (first_row + offset) * lanes;
-      let first_addr = cells.get(base_idx).expect("ROM cell").address;
-      row[0] = Val::from_usize(first_addr);
+      row[0] = Val::from_usize(base_idx);
       let active_in_row = (len - base_idx).min(lanes);
       for lane in 0..active_in_row {
-        let cell = cells.get(base_idx + lane).expect("ROM cell");
-        debug_assert_eq!(cell.address, first_addr + lane);
+        let addr = base_idx + lane;
+        let mult = cells.multiplicity(addr).expect("ROM cell");
         let off = 1 + lane * stride;
-        row[off] = Val::from_u64(cell.multiplicity);
+        row[off] = Val::from_u64(mult);
         row[off + 1] = Val::ONE;
-        for (dest, &value) in
-          row[off + 2..off + 2 + payload_width].iter_mut().zip(cell.cell.value)
-        {
-          *dest = B::into_stark(value);
+        match cells.row_words(addr).expect("ROM cell") {
+          crate::memory::RomRow::Wide(words) => {
+            for (dest, &value) in
+              row[off + 2..off + 2 + payload_width].iter_mut().zip(words)
+            {
+              *dest = B::into_stark(value);
+            }
+          },
+          crate::memory::RomRow::Narrow(words) => {
+            for (dest, &value) in
+              row[off + 2..off + 2 + payload_width].iter_mut().zip(words)
+            {
+              *dest = Val::from_u64(u64::from(value));
+            }
+          },
         }
       }
     };

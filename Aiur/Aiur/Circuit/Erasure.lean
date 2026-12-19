@@ -1,5 +1,7 @@
 import Aiur.Optimized.DedupCertificate
 import Aiur.Memory.Partition
+import Aiur.LayoutComposition
+import Std.Data.HashMap.Lemmas
 
 /-!
 The physical calling convention contains words, not nominal types or argument
@@ -97,14 +99,446 @@ def Compatible (source : System F) : Prop :=
   (∀ c ∈ source.chips, ∀ lookup ∈ c.memory,
     (source.enums.layout lookup.value.type).toOption.map Layout.width = some lookup.value.words.length)
 
+def buildChipMap (chips : List (Chip F)) : Std.HashMap String (Chip F) :=
+  chips.foldr (fun c acc => acc.insert c.name c) {}
+
+theorem buildChipMap_getElem? (chips : List (Chip F)) (name : String) :
+    (buildChipMap chips)[name]? = chips.find? (fun c => c.name == name) := by
+  induction chips with
+  | nil => simp [buildChipMap]
+  | cons c cs ih =>
+      simp only [buildChipMap, List.foldr_cons, List.find?_cons] at ih ⊢
+      rw [Std.HashMap.getElem?_insert]
+      by_cases h : c.name = name
+      · subst h; simp
+      · have hne : (c.name == name) = false := beq_false_of_ne h
+        simp [hne, ih]
+
+private def buildSigMap (chips : List (Chip F)) :
+    Std.HashMap String (List (Ty × Nat) × (Ty × Nat)) :=
+  chips.foldr (fun c acc => acc.insert c.name (signature c)) {}
+
+private theorem buildSigMap_getElem? (chips : List (Chip F)) (name : String) :
+    (buildSigMap chips)[name]? = (chips.find? (fun c => c.name == name)).map signature := by
+  induction chips with
+  | nil => simp [buildSigMap]
+  | cons c cs ih =>
+      simp only [buildSigMap, List.foldr_cons, List.find?_cons] at ih ⊢
+      rw [Std.HashMap.getElem?_insert]
+      by_cases h : c.name = name
+      · subst h; simp
+      · have hne : (c.name == name) = false := beq_false_of_ne h
+        simp [hne, ih]
+
+private def buildEnumMap (decls : Declarations) : Std.HashMap String EnumDecl :=
+  decls.foldr (fun d acc => acc.insert d.name d) {}
+
+private theorem buildEnumMap_getElem? (decls : Declarations) (name : String) :
+    (buildEnumMap decls)[name]? = decls.findEnum? name := by
+  induction decls with
+  | nil => simp [buildEnumMap, Declarations.findEnum?]
+  | cons d ds ih =>
+      simp only [buildEnumMap, List.foldr_cons, Declarations.findEnum?, List.find?_cons] at ih ⊢
+      rw [Std.HashMap.getElem?_insert]
+      by_cases h : d.name = name
+      · subst h; simp
+      · have hne : (d.name == name) = false := beq_false_of_ne h
+        simp [hne, ih]
+
+mutual
+  private def checkNamesFast (enumMap : Std.HashMap String EnumDecl) : Ty → Bool
+    | .field => true
+    | .ptr target => checkNamesFast enumMap target
+    | .tuple items => checkNamesListFast enumMap items
+    | .enum name => (enumMap[name]?).isSome
+  termination_by ty => sizeOf ty
+
+  private def checkNamesListFast (enumMap : Std.HashMap String EnumDecl) : List Ty → Bool
+    | [] => true
+    | t :: ts => checkNamesFast enumMap t && checkNamesListFast enumMap ts
+  termination_by ts => sizeOf ts
+end
+
+mutual
+  private theorem checkNamesFast_iff (decls : Declarations) (ty : Ty) :
+      checkNamesFast (buildEnumMap decls) ty = true ↔ ty.checkNames decls = .ok () := by
+    cases ty with
+    | field => simp [checkNamesFast, Ty.checkNames]
+    | ptr target =>
+        simp only [checkNamesFast, Ty.checkNames]
+        exact checkNamesFast_iff decls target
+    | tuple items =>
+        simp only [checkNamesFast, Ty.checkNames]
+        exact checkNamesListFast_iff decls items
+    | enum name =>
+        simp only [checkNamesFast, Ty.checkNames, buildEnumMap_getElem?]
+        cases decls.findEnum? name <;> simp
+  termination_by sizeOf ty
+
+  private theorem checkNamesListFast_iff (decls : Declarations) (ts : List Ty) :
+      checkNamesListFast (buildEnumMap decls) ts = true ↔
+        (do for item in ts do item.checkNames decls : Except DeclError Unit) = .ok () := by
+    cases ts with
+    | nil => simp [checkNamesListFast, List.forIn_nil, bind, Except.bind, pure, Except.pure]
+    | cons t ts =>
+        simp only [checkNamesListFast, Bool.and_eq_true, List.forIn_cons]
+        rw [checkNamesFast_iff decls t]
+        constructor
+        · rintro ⟨ht, hts⟩
+          simp only [ht, bind, Except.bind, pure, Except.pure]
+          exact (checkNamesListFast_iff decls ts).mp hts
+        · intro h
+          cases ht : t.checkNames decls with
+          | error _ => simp [ht, bind, Except.bind] at h
+          | ok u =>
+              cases u
+              simp only [ht, bind, Except.bind, pure, Except.pure] at h
+              exact ⟨rfl, (checkNamesListFast_iff decls ts).mpr h⟩
+  termination_by sizeOf ts
+end
+
+private theorem mapM_ok_mono {α β ε : Type} {f g : α → Except ε β} {xs : List α} {ys : List β}
+    (hf : ∀ x ∈ xs, ∀ {y}, f x = .ok y → g x = .ok y)
+    (h : xs.mapM f = .ok ys) : xs.mapM g = .ok ys := by
+  induction xs generalizing ys with
+  | nil => exact h
+  | cons x xs ih =>
+      simp only [List.mapM_cons] at h ⊢
+      obtain ⟨y, hy, hrest⟩ := except_bind_ok.mp h
+      obtain ⟨ys', hys', hret⟩ := except_bind_ok.mp hrest
+      obtain rfl := except_pure_ok.mp hret
+      simp [hf x List.mem_cons_self hy, ih (fun z hz => hf z (List.mem_cons_of_mem _ hz)) hys',
+        bind, Except.bind, pure, Except.pure]
+
+private theorem layoutWith_ok_mono {r₁ r₂ : String → Except DeclError Layout}
+    (hmono : ∀ name layout, r₁ name = .ok layout → r₂ name = .ok layout) :
+    ∀ (ty : Ty) {layout : Layout}, ty.layoutWith r₁ = .ok layout → ty.layoutWith r₂ = .ok layout
+  | .field, _, h => by simp only [Ty.layoutWith] at h ⊢; exact h
+  | .ptr _, _, h => by simp only [Ty.layoutWith] at h ⊢; exact h
+  | .enum name, _, h => by simp only [Ty.layoutWith] at h ⊢; exact hmono name _ h
+  | .tuple items, _, h => by
+      unfold Ty.layoutWith at h ⊢
+      obtain ⟨ls, hls, hret⟩ := except_bind_ok.mp h
+      obtain rfl := except_pure_ok.mp hret
+      have hls' : items.mapM (Ty.layoutWith r₂) = .ok ls :=
+        mapM_ok_mono (fun t ht _ hl => layoutWith_ok_mono hmono t hl) hls
+      simp [hls', bind, Except.bind, pure, Except.pure]
+termination_by ty => sizeOf ty
+decreasing_by
+  simp_wf
+  have h := List.sizeOf_lt_of_mem ht
+  omega
+
+private theorem expand_mono {decls : Declarations} :
+    ∀ {d₁ d₂ : Nat}, d₁ ≤ d₂ → ∀ {ty : Ty} {layout : Layout},
+      decls.expand d₁ ty = .ok layout → decls.expand d₂ ty = .ok layout
+  | 0, 0, _, _, _, h => h
+  | 0, _ + 1, _, ty, _, h =>
+      layoutWith_ok_mono (fun _ _ he => by cases he) ty h
+  | _ + 1, 0, hle, _, _, _ => by omega
+  | d₁ + 1, d₂ + 1, hle, ty, _, h => by
+      refine layoutWith_ok_mono (fun name _ he => ?_) ty h
+      cases hfind : decls.findEnum? name with
+      | none => simp [hfind] at he
+      | some decl =>
+          simp only [hfind] at he ⊢
+          obtain ⟨cs, hcs, hret⟩ := except_bind_ok.mp he
+          obtain rfl := except_pure_ok.mp hret
+          have hcs' : decl.constructors.mapM (fun ctor => do
+              return (ctor.name, Layout.tuple (← ctor.fields.mapM (decls.expand d₂)))) = .ok cs :=
+            mapM_ok_mono (fun c _ _ hp => by
+              obtain ⟨fs, hfs, hpr⟩ := except_bind_ok.mp hp
+              obtain rfl := except_pure_ok.mp hpr
+              have hfs' := mapM_ok_mono
+                (fun _ _ _ hx => expand_mono (Nat.le_of_succ_le_succ hle) hx) hfs
+              rw [hfs']; rfl) hcs
+          rw [hcs']; rfl
+
+private theorem expand_tuple (decls : Declarations) (depth : Nat) (items : List Ty)
+    {ls : List Layout} (h : items.mapM (decls.expand depth) = .ok ls) :
+    decls.expand depth (.tuple items) = .ok (.tuple ls) := by
+  cases depth with
+  | zero =>
+      have h' : items.mapM (Ty.layoutWith fun name => .error (.inlineRecursion name)) = .ok ls := h
+      simp only [Declarations.expand, Ty.layoutWith]
+      rw [h']; rfl
+  | succ d =>
+      simp only [Declarations.expand, Ty.layoutWith]
+      change (items.mapM (decls.expand (d + 1)) >>= fun x => pure (Layout.tuple x)) = .ok (.tuple ls)
+      rw [h]; rfl
+
+mutual
+  private def tyWidthWith (enumWidths : Std.HashMap String Nat) : Ty → Option Nat
+    | .field | .ptr _ => some 1
+    | .tuple items => tyListWidthWith enumWidths items 0
+    | .enum name => enumWidths[name]?
+  termination_by ty => sizeOf ty
+
+  private def tyListWidthWith (enumWidths : Std.HashMap String Nat) : List Ty → Nat → Option Nat
+    | [], w => some w
+    | t :: ts, w => do
+        let tw ← tyWidthWith enumWidths t
+        tyListWidthWith enumWidths ts (w + tw)
+  termination_by ts _ => sizeOf ts
+end
+
+private def ctorsWidthWith (enumWidths : Std.HashMap String Nat) :
+    List ConstructorDecl → Nat → Option Nat
+  | [], mx => some mx
+  | c :: cs, mx => do
+      let cw ← tyListWidthWith enumWidths c.fields 0
+      ctorsWidthWith enumWidths cs (max mx cw)
+
+private def computeEnumWidthsStep (enumMap : Std.HashMap String EnumDecl)
+    (decls : Declarations) (m : Std.HashMap String Nat) :
+    Std.HashMap String Nat × Bool :=
+  decls.foldl (init := (m, false)) fun (w, ch) decl =>
+    if w.contains decl.name then (w, ch)
+    else match enumMap[decl.name]? with
+    | some found =>
+        match ctorsWidthWith m found.constructors 0 with
+        | some maxPayload =>
+            (w.insert decl.name (Layout.tagWidth found.constructors.length + maxPayload), true)
+        | none => (w, ch)
+    | none => (w, ch)
+
+private def computeEnumWidthsPass (enumMap : Std.HashMap String EnumDecl)
+    (decls : Declarations) : Nat → Std.HashMap String Nat → Std.HashMap String Nat
+  | 0, m => m
+  | fuel' + 1, m =>
+      let (next, changed) := computeEnumWidthsStep enumMap decls m
+      if changed then computeEnumWidthsPass enumMap decls fuel' next else next
+
+private def computeEnumWidths (enumMap : Std.HashMap String EnumDecl)
+    (decls : Declarations) : Std.HashMap String Nat :=
+  computeEnumWidthsPass enumMap decls (decls.length + 1) {}
+
+private def EnumWidthsValid (decls : Declarations) (depth : Nat)
+    (m : Std.HashMap String Nat) : Prop :=
+  ∀ name w, m[name]? = some w →
+    ∃ layout : Layout, decls.expand depth (.enum name) = .ok layout ∧ layout.width = w
+
+mutual
+  private theorem tyWidthWith_sound {decls : Declarations} {depth : Nat}
+      {m : Std.HashMap String Nat} (hm : EnumWidthsValid decls depth m)
+      {ty : Ty} {w : Nat} (h : tyWidthWith m ty = some w) :
+      ∃ layout : Layout, decls.expand depth ty = .ok layout ∧ layout.width = w := by
+    cases ty with
+    | field =>
+        simp only [tyWidthWith, Option.some.injEq] at h
+        subst h
+        refine ⟨.field, ?_, by simp [Layout.width]⟩
+        cases depth <;> simp [Declarations.expand, Ty.layoutWith]
+    | ptr target =>
+        simp only [tyWidthWith, Option.some.injEq] at h
+        subst h
+        refine ⟨.ptr target, ?_, by simp [Layout.width]⟩
+        cases depth <;> simp [Declarations.expand, Ty.layoutWith]
+    | tuple items =>
+        simp only [tyWidthWith] at h
+        obtain ⟨ls, hls, hw⟩ := tyListWidthWith_sound hm h
+        exact ⟨.tuple ls, expand_tuple decls depth items hls, by simpa [Layout.width] using hw.symm⟩
+    | enum name =>
+        simp only [tyWidthWith] at h
+        exact hm name w h
+  termination_by sizeOf ty
+
+  private theorem tyListWidthWith_sound {decls : Declarations} {depth : Nat}
+      {m : Std.HashMap String Nat} (hm : EnumWidthsValid decls depth m)
+      {ts : List Ty} {w0 w : Nat} (h : tyListWidthWith m ts w0 = some w) :
+      ∃ ls : List Layout, ts.mapM (decls.expand depth) = .ok ls ∧
+        w = w0 + (ls.map Layout.width).sum := by
+    cases ts with
+    | nil =>
+        simp only [tyListWidthWith, Option.some.injEq] at h
+        subst h
+        exact ⟨[], rfl, by simp⟩
+    | cons t ts =>
+        simp only [tyListWidthWith, bind, Option.bind] at h
+        cases ht : tyWidthWith m t with
+        | none => simp [ht] at h
+        | some tw =>
+            simp only [ht] at h
+            obtain ⟨l, hl, hlw⟩ := tyWidthWith_sound hm ht
+            obtain ⟨ls, hls, hw⟩ := tyListWidthWith_sound hm h
+            refine ⟨l :: ls, ?_, by simp [hw, hlw]; omega⟩
+            simp [List.mapM_cons, hl, hls, bind, Except.bind, pure, Except.pure]
+  termination_by sizeOf ts
+end
+
+private theorem ctorsWidthWith_sound {decls : Declarations} {depth : Nat}
+    {m : Std.HashMap String Nat} (hm : EnumWidthsValid decls depth m)
+    {ctors : List ConstructorDecl} {mx0 mx : Nat}
+    (h : ctorsWidthWith m ctors mx0 = some mx) :
+    ∃ cs : List (String × Layout),
+      ctors.mapM (fun ctor => do
+        return (ctor.name, Layout.tuple (← ctor.fields.mapM (decls.expand depth)))) = .ok cs ∧
+      cs.length = ctors.length ∧
+      mx = max mx0 ((cs.map fun c => c.2.width).foldr max 0) := by
+  induction ctors generalizing mx0 with
+  | nil =>
+      simp only [ctorsWidthWith, Option.some.injEq] at h
+      subst h
+      exact ⟨[], rfl, rfl, by simp⟩
+  | cons c cs ih =>
+      simp only [ctorsWidthWith, bind, Option.bind] at h
+      cases hf : tyListWidthWith m c.fields 0 with
+      | none => simp [hf] at h
+      | some cw =>
+          simp only [hf] at h
+          obtain ⟨fls, hfls, hcw⟩ := tyListWidthWith_sound hm hf
+          obtain ⟨rest, hrest, hlen, hmx⟩ := ih h
+          refine ⟨(c.name, .tuple fls) :: rest, ?_, by simp [hlen], ?_⟩
+          · rw [List.mapM_cons, hfls, hrest]; rfl
+          · simp only [List.map_cons, List.foldr_cons, Layout.width]
+            simp only [Nat.zero_add] at hcw
+            rw [hmx, hcw, Nat.max_assoc]
+
+private theorem computeEnumWidthsStep_valid {decls : Declarations} {depth : Nat}
+    {m : Std.HashMap String Nat} (hm : EnumWidthsValid decls depth m)
+    (xs : List EnumDecl) {w : Std.HashMap String Nat} (ch0 : Bool)
+    (hw : EnumWidthsValid decls (depth + 1) w) :
+    EnumWidthsValid decls (depth + 1)
+      (xs.foldl (init := (w, ch0)) fun (w, ch) decl =>
+        if w.contains decl.name then (w, ch)
+        else match (buildEnumMap decls)[decl.name]? with
+        | some found =>
+            match ctorsWidthWith m found.constructors 0 with
+            | some maxPayload =>
+                (w.insert decl.name (Layout.tagWidth found.constructors.length + maxPayload), true)
+            | none => (w, ch)
+        | none => (w, ch)).1 := by
+  induction xs generalizing w ch0 with
+  | nil => exact hw
+  | cons decl rest ih =>
+      simp only [List.foldl_cons]
+      apply ih
+      cases w.contains decl.name with
+      | true =>
+          dsimp only
+          exact hw
+      | false =>
+          dsimp only
+          cases hfind : (buildEnumMap decls)[decl.name]? with
+          | none => exact hw
+          | some found =>
+              dsimp only
+              cases hctors : ctorsWidthWith m found.constructors 0 with
+              | none => exact hw
+              | some maxPayload =>
+                  dsimp only
+                  intro name w' hget
+                  change (w.insert decl.name
+                    (Layout.tagWidth found.constructors.length + maxPayload))[name]? =
+                    some w' at hget
+                  rw [Std.HashMap.getElem?_insert] at hget
+                  by_cases hnm : decl.name = name
+                  · subst hnm
+                    simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hget
+                    subst hget
+                    rw [buildEnumMap_getElem?] at hfind
+                    obtain ⟨cs, hcs, hlen, hmx⟩ := ctorsWidthWith_sound hm hctors
+                    refine ⟨.enum decl.name cs, ?_, ?_⟩
+                    · simp only [Declarations.expand, Ty.layoutWith, hfind]
+                      rw [hcs]; rfl
+                    · simp only [Layout.width, hlen]
+                      simp only [Nat.zero_max] at hmx
+                      rw [hmx]
+                  · have hne : (decl.name == name) = false := beq_false_of_ne hnm
+                    simp only [hne, Bool.false_eq_true, ↓reduceIte] at hget
+                    exact hw name w' hget
+
+private theorem computeEnumWidths_valid (decls : Declarations) :
+    EnumWidthsValid decls (decls.length + 1) (computeEnumWidths (buildEnumMap decls) decls) := by
+  unfold computeEnumWidths
+  suffices h : ∀ (fuel depth : Nat) (m : Std.HashMap String Nat),
+      EnumWidthsValid decls depth m →
+      EnumWidthsValid decls (depth + fuel) (computeEnumWidthsPass (buildEnumMap decls) decls fuel m) by
+    have h0 := h (decls.length + 1) 0 {} (fun _ _ hget => by simp at hget)
+    simpa only [Nat.zero_add] using h0
+  intro fuel
+  induction fuel with
+  | zero => intro depth m hm; exact hm
+  | succ fuel' ih =>
+      intro depth m hm
+      simp only [computeEnumWidthsPass]
+      have hm1 : EnumWidthsValid decls (depth + 1) m := fun name w hget => by
+        obtain ⟨l, hl, hw⟩ := hm name w hget
+        exact ⟨l, expand_mono (Nat.le_succ depth) hl, hw⟩
+      have hstep : EnumWidthsValid decls (depth + 1)
+          (computeEnumWidthsStep (buildEnumMap decls) decls m).1 :=
+        computeEnumWidthsStep_valid hm decls false hm1
+      split
+      · have hnext := ih (depth + 1) _ hstep
+        simpa only [Nat.add_assoc, Nat.add_comm 1 fuel'] using hnext
+      · intro name w hget
+        obtain ⟨l, hl, hw⟩ := hstep name w hget
+        exact ⟨l, expand_mono (by omega) hl, hw⟩
+
+private def widthFast (decls : Declarations) (enumMap : Std.HashMap String EnumDecl)
+    (enumWidths : Std.HashMap String Nat) (ty : Ty) : Option Nat :=
+  if checkNamesFast enumMap ty then
+    match tyWidthWith enumWidths ty with
+    | some w => some w
+    | none => (decls.layout ty).toOption.map Layout.width
+  else
+    none
+
+private theorem widthFast_eq (decls : Declarations) (ty : Ty) :
+    widthFast decls (buildEnumMap decls)
+      (computeEnumWidths (buildEnumMap decls) decls) ty =
+      (decls.layout ty).toOption.map Layout.width := by
+  unfold widthFast
+  by_cases hcn : checkNamesFast (buildEnumMap decls) ty = true
+  · rw [if_pos hcn]
+    have hnames : ty.checkNames decls = .ok () := (checkNamesFast_iff decls ty).mp hcn
+    cases hinfo : tyWidthWith (computeEnumWidths (buildEnumMap decls) decls) ty with
+    | none => rfl
+    | some w =>
+        obtain ⟨layout, hexp, hw⟩ := tyWidthWith_sound (computeEnumWidths_valid decls) hinfo
+        have hlay : decls.layout ty = .ok layout := by
+          simp [Declarations.layout, hnames, hexp, bind, Except.bind]
+        simp [hlay, hw, Except.toOption]
+  · rw [if_neg hcn]
+    cases hchk : ty.checkNames decls with
+    | ok u =>
+        cases u
+        exact absurd ((checkNamesFast_iff decls ty).mpr hchk) hcn
+    | error _ =>
+        simp [Declarations.layout, hchk, bind, Except.bind, Except.toOption]
+
 instance (source : System F) : Decidable (Compatible source) := by
-  unfold Compatible
+  let sigMap := buildSigMap source.chips
+  let enumMap := buildEnumMap source.enums
+  let enumWidths := computeEnumWidths enumMap source.enums
   letI (call : Send F) : Decidable (∀ target, source.findChip? call.channel = some target →
-      (call.args.map shape, shape call.result) = signature target) := by
-    cases found : source.findChip? call.channel with
-    | none => exact isTrue (by simp)
-    | some target =>
-      exact decidable_of_iff ((call.args.map shape, shape call.result) = signature target) (by simp)
+      (call.args.map shape, shape call.result) = signature target) :=
+    match hsig : sigMap[call.channel]? with
+    | none =>
+        isTrue (by
+          intro target hfind
+          have hnone : (source.chips.find? (fun c => c.name == call.channel)).map signature = none := by
+            simpa only [sigMap, buildSigMap_getElem?] using hsig
+          change source.chips.find? (fun c => c.name == call.channel) = some target at hfind
+          simp [hfind] at hnone)
+    | some sig =>
+        decidable_of_iff ((call.args.map shape, shape call.result) = sig) (by
+          have hsome : (source.chips.find? (fun c => c.name == call.channel)).map signature = some sig := by
+            simpa only [sigMap, buildSigMap_getElem?] using hsig
+          cases hfind : source.chips.find? (fun c => c.name == call.channel) with
+          | none => simp [hfind] at hsome
+          | some target =>
+              simp only [hfind, Option.map_some, Option.some.injEq] at hsome
+              subst hsome
+              simp [System.findChip?, hfind])
+  letI (lookup : MemoryLookup F) : Decidable
+      ((source.enums.layout lookup.value.type).toOption.map Layout.width =
+        some lookup.value.words.length) :=
+    decidable_of_iff
+      (widthFast source.enums enumMap enumWidths lookup.value.type =
+        some lookup.value.words.length)
+      (by rw [widthFast_eq])
+  unfold Compatible
   infer_instance
 
 def memoryTypes (source : System F) : List Ty :=
@@ -315,5 +749,58 @@ theorem derives_iff (source : System F) (compatible : Compatible source)
     {rom : WidthROM F} {root : Message F} (signed : Signed source root) :
     Derives source (typedROM source rom) root ↔ Derives (system source) (rawROM rom) (message source root) :=
   ⟨derives_forward source compatible separated, derives_backward source compatible separated signed⟩
+
+/-- Height-preserving backward transport of a physical derivation through type erasure. -/
+theorem derives_bounded_backward (source : System F) (compatible : Compatible source)
+    (separated : ∀ claim, source.MapClaim claim → source.findChip? claim.channel = none)
+    {rom : WidthROM F} {bound : Nat} {root : Message F} (signed : Signed source root)
+    (derived : DerivesBounded (system source) (rawROM rom) bound (message source root)) :
+    DerivesBounded source (typedROM source rom) bound root := by
+  obtain ⟨tree, hbound⟩ := derived
+  have lift {m : Message F} (tree : Derivation (system source) (rawROM rom) m) :
+      ∀ claim, Signed source claim → message source claim = m →
+        DerivesBounded source (typedROM source rom) tree.height claim := by
+    refine Derivation.rec
+      (motive_1 := fun m t => ∀ claim, Signed source claim → message source claim = m →
+        DerivesBounded source (typedROM source rom) t.height claim)
+      (motive_2 := fun messages ts => ∀ m ∈ messages, ∀ claim, Signed source claim →
+        message source claim = m → DerivesBounded source (typedROM source rom) ts.height claim)
+      ?_ ?_ ?_ ?_ tree
+    · intro next row found valid children ih claim signed same
+      rw [system_findChip] at found
+      obtain ⟨original, originalFound, rfl⟩ := Option.map_eq_some_iff.mp found
+      have names : claim.channel = original.name := by
+        simpa [Chip.receive, chip] using congrArg Message.channel same
+      have foundClaim : source.findChip? claim.channel = some original := by
+        rw [names, System.findChip_name originalFound]; exact originalFound
+      have sameFlat : flatten claim = flatten (original.receive row) := by
+        simpa only [message, dynamic, foundClaim, Option.isSome_some, ↓reduceIte, chip_receive] using same
+      have equal : claim = original.receive row :=
+        flatten_injective ((signed original foundClaim).trans (receive_shape original row).symm) sameFlat
+      rw [equal]
+      have premBounded : ∀ required ∈ original.premises row,
+          DerivesBounded source (typedROM source rom) children.height required := by
+        intro required member
+        apply ih (message source required) ?_ required
+          (premise_signed source compatible (List.mem_of_find?_eq_some originalFound) row member) rfl
+        rw [chip_premises]
+        exact List.mem_map.mpr ⟨required, member, rfl⟩
+      obtain ⟨forest, hforest⟩ := derivations_bounded_iff.mpr premBounded
+      exact ⟨.node original row originalFound
+        ((chip_validRow source compatible (List.mem_of_find?_eq_some originalFound) rom row).mp valid)
+        forest, Nat.add_le_add_right hforest 1⟩
+    · intro m member claim _ same
+      have names : claim.channel = m.channel := by simpa using congrArg Message.channel same
+      have fixed : message source claim = claim := by
+        simp [message, dynamic, names, separated m member]
+      rw [fixed] at same
+      cases same
+      exact ⟨.table member, Nat.zero_le _⟩
+    · simp
+    · intro _ _ _ _ headIH tailIH m member claim signed same
+      rcases List.mem_cons.mp member with rfl | member
+      · exact (headIH claim signed same).mono (Nat.le_max_left _ _)
+      · exact (tailIH m member claim signed same).mono (Nat.le_max_right _ _)
+  exact (lift tree root signed rfl).mono hbound
 
 end Aiur.Circuit.Erasure

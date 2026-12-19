@@ -96,7 +96,7 @@ private def check : IO Nat := do
     let label := if eager then "eager" else "lazy"
     let path := dir / s!"{label}.json"
     let out ← IO.Process.output {
-      cmd := ix.toString, args := #["validate-lean", file.toString, "--ns", toString defsModule,
+      cmd := ix.toString, args := #["dev", "validate-lean", file.toString, "--ns", toString defsModule,
         "--workers", "4", "--report", path.toString],
       env := neutral ++ (if eager then #[("IX_META_EAGER", some "1")] else #[]) }
     return (label, path, out)
@@ -135,9 +135,8 @@ private def check : IO Nat := do
     {report.constants} direct source comparisons and visible expected declines"
   return 12
 
-def suite : List TestSeq := [
-  .individualIO "validate-lean source fidelity keeps coverage, declines, failures and lazy/eager reports" none (do
-    let n ← check
-    return (true, n, 0, none)) .done]
+def suite : LSpec.Spec := do
+  it "validate-lean source fidelity keeps coverage, declines, failures and lazy/eager reports" do
+    let _ ← check
 
 end Tests.Ix.Kernel.ValidateReaderCli

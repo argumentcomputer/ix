@@ -1,0 +1,91 @@
+{
+  "benchmark": "ixck check, Init + Std, complete bound artifact, default meta display",
+  "dateUTC": "2026-12-12",
+  "source": {
+    "base": "14aa9f8d868f44f1d2b01f9216261aecfbe7664c",
+    "worktree": "Uncommitted changes, before adding opt-in IXHC v2. Selected source hashes include the CLI changes and documentation edits in IxCK.",
+    "sourceSha256": {
+      "Benchmarks/Compile/CompileInitStd.lean": "e4ea16edc971aa3b40e0d9fefb3f238ba7e057055c0397d85bc6d6871b32bf55",
+      "Ix/Cli/CheckLeanCmd.lean": "209e3d1c4249ee20ab6b0388eb084284a7c1171a775a1af2b8c008a8e8cf12ee",
+      "Ix/Cli/VerifyHostCmd.lean": "b18d3e25c5527013c953b80303e3f09a41404a4d2447ddf1351ae492aae575a4",
+      "Ix/Cli/CompileCmd.lean": "db29493007bbaa6c091af64e47e188e6b46b1ee39478d691fdd13c4bb8630c1b",
+      "IxCK/Kernel/Denotes.lean": "18b3227315b99563fe675785b03c3bb4f80c00083250302fe3d6988622e86242",
+      "IxCK/Kernel/SetTheory/FiniteChain.lean": "cd433d864e794782284055d511f55a470f890f23671e344a2bc1c354bf5b6f07",
+      "IxCK/Kernel/Rules/Rel.lean": "e737137d9e2d13cdad623bf1cef33b281654a594cddcbb7c9f20eafbf530fb0f",
+      "IxCK/Resource.lean": "db38a4a01345060775a8bcfa47c47cbb16c2962ce6dfe67fd1e0222c4b5a43a7",
+      "IxCK/Resource/Check.lean": "fe88bd622dc58f1f8e3dad04ff634f1e1729a26b9c9d9dd317011aeb6afcb04f"
+    },
+    "binarySha256": {
+      "ixck": "e2911180aecbfeabf9cf1a1f6f19fb392c9400e54358930f3af6caa30f1c1c00",
+      "ix-compile": "2167a5e18a2652bdf7c832efebe8325f1dea7b8114eac574eaca1fb6fc815ee8"
+    },
+    "lean": "4.34.1",
+    "ix": "0.5.0"
+  },
+  "hardware": {
+    "os": "Linux 7.0.0-1018-aws x86_64",
+    "cpu": "Intel Xeon 6975P-C",
+    "physicalCores": 32,
+    "logicalCPUs": 64,
+    "memTotalKiB": 519850092,
+    "shared": true
+  },
+  "environment": {
+    "IX_KERNEL_*": "unset",
+    "LEAN_NUM_THREADS": "unset",
+    "workerLimit": 8,
+    "kernelLimits": "default except workers",
+    "runs": 1
+  },
+  "commands": [
+    "lake build ixck ix-compile",
+    ".lake/build/bin/ix-compile --no-build Benchmarks/Compile/CompileInitStd.lean --out InitStd.ixe",
+    "/usr/bin/time -v .lake/build/bin/ixck check InitStd.ixe --workers 8 --json timings.json"
+  ],
+  "input": {
+    "bytes": 260567743,
+    "sha256": "20a3ba15a424921a4f297729f90e8724b0acf0b2f12f7c5108b9e7c4e52536c7",
+    "blake3Reference": "Tests/Fixtures/initstd-reference.txt",
+    "binding": "c60dd3126e86fe6d5221f514a229569a30d1c1075f88f3b23243df82da8194b7"
+  },
+  "verdict": {
+    "exit": 9,
+    "hostAdmissionV1": "3b11276eaca848171517313c643dcf55f5a25243b03f47460ef448129499d84e",
+    "rolesAdmitted": 108,
+    "recordsAcceptedByWholeCheck": 100402,
+    "tierConstantsTypedOnly": 922,
+    "tierAxioms": 6,
+    "subjectsPassed": 117694,
+    "subjectsTypedOnly": 926,
+    "subjectsInert": 6,
+    "checkedOrReadRecords": 97054
+  },
+  "timingsJson": {
+    "env": {
+      "check-time": 195.314,
+      "constants": 97054,
+      "input-time": 41.463,
+      "peak-rss": 4924493824,
+      "prepare-time": 16.406,
+      "run-time": 50.445,
+      "status": "tier-warning",
+      "throughput": 496.91
+    }
+  },
+  "wholeAdmissionSeconds": 80.632,
+  "process": {
+    "wallSeconds": 196.39,
+    "userSeconds": 753.58,
+    "systemSeconds": 24.35,
+    "maxRssKiB": 4809076
+  },
+  "scope": "check-time spans command entry to verdict in seconds. run-time includes prepare-time. Whole artifact admission and per-record reporting are separate passes. The constants metric counts checked or read records in the latter pass. Throughput is that count divided by check-time. peak-rss uses bytes. The compiler ran separately.",
+  "claimableRecords": {
+    "total": 100402,
+    "outsideLogicIncludingProjections": 931,
+    "logicalInertRoots": 4,
+    "logicalOtherInertUsers": 2,
+    "eligible": 99465,
+    "method": "docs/kernel.md#claimable-records"
+  }
+}

@@ -1,0 +1,30 @@
+# Ix Documentation
+
+Cross-cutting user, release, security, and CI guides live here. For repository
+layout, invariants, and verification commands, see [AGENTS.md](../AGENTS.md).
+Subsystem architecture and wire/proof contracts live directly in source module
+and declaration docstrings (`.lean` `/-! ... -/` and `.rs` `//! ...`).
+
+## User & Release Guides
+
+- [install.md](install.md) — Building and installing `ix`, `ixck`, and `ixcc`
+- [quickstart.md](quickstart.md) — End-to-end compile, prove, verify, and compress walkthrough
+- [cli.md](cli.md) — Command-line reference for `ix` and `ixck`
+- [hardware.md](hardware.md) — CPU, RAM, and GPU sizing guidance
+- [claims.md](claims.md) — Formal claim coverage, theorem inventory, and open assumptions
+- [claim-binders.md](claim-binders.md) — Generated theorem binder inventory (`Scripts/CheckClaimTheorems.lean`)
+- [security.md](security.md) — Cryptographic endpoints, pinned keys, and security posture
+- [stark-parameters.md](stark-parameters.md) — Protocol `v6` / `v6-zk` STARK parameters and bounds
+- [legacy-pairing.md](legacy-pairing.md) — Legacy BN254 / BLS12-381 pairing demonstration endpoints
+- [ci.md](ci.md) — CI workflows, runners, and merge-queue gates
+- [benchmarking.md](benchmarking.md) — Benchmarking methodology and runner setup
+- [ixcc-x86.md](ixcc-x86.md) — IxCC x86-64 features, formal soundness, architecture profiles, and performance
+- [ixcc-bench-results.md](ixcc-bench-results.md) — Per-fixture IxCC x86-64 benchmark tables
+
+## Subsystem Entry Modules (In-Source Docstrings)
+
+- **Ixon & IxCK:** [IxCK/Kernel.lean](../IxCK/Kernel.lean), [IxCK/Kernel/Admission.lean](../IxCK/Kernel/Admission.lean), [IxCK/Resource.lean](../IxCK/Resource.lean), [crates/ixon/src/lib.rs](../crates/ixon/src/lib.rs)
+- **Host, Compiler & Sharing:** [Ix/HostAdmission.lean](../Ix/HostAdmission.lean), [Ix/Compile/SourceContract.lean](../Ix/Compile/SourceContract.lean), [Ix/Sharing/Exact.lean](../Ix/Sharing/Exact.lean), [Ix/Cert/Canon.lean](../Ix/Cert/Canon.lean)
+- **Formal Soundness & Keys:** [Ix/Cert/Security/SecurityAudit.lean](../Ix/Cert/Security/SecurityAudit.lean), [Ix/Cert/Aggr/Recursion.lean](../Ix/Cert/Aggr/Recursion.lean), [Ix/Cert/MultiStark/FormalKey.lean](../Ix/Cert/MultiStark/FormalKey.lean), [Ix/Cert/IxVMBridge/EndToEnd.lean](../Ix/Cert/IxVMBridge/EndToEnd.lean), [Ix/IxEval.lean](../Ix/IxEval.lean)
+- **Aiur & Rust Prover:** [Aiur/Aiur/Modules.lean](../Aiur/Aiur/Modules.lean), [crates/ix-prover/src/lib.rs](../crates/ix-prover/src/lib.rs), [crates/aggregate-controller/src/lib.rs](../crates/aggregate-controller/src/lib.rs), [crates/aiur/src/trace.rs](../crates/aiur/src/trace.rs), [crates/aiur/src/trace/stark/gpu.rs](../crates/aiur/src/trace/stark/gpu.rs), [crates/ffi/src/lib.rs](../crates/ffi/src/lib.rs)
+- **IxCC & IxCCAiur:** [IxCC/README.md](../IxCC/README.md), [IxCCAiur/README.md](../IxCCAiur/README.md), [IxCCAiur/IxCCAiur.lean](../IxCCAiur/IxCCAiur.lean)
