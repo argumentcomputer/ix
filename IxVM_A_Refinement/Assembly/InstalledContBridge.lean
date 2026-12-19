@@ -83,17 +83,6 @@ private def quotRowNotIPrjB : Bool :=
 private theorem quotRowNotIPrj_ok : quotRowNotIPrjB = true := by
   decide +kernel
 
-private def ctorRoleAtB (b : _root_.Address) (j : Nat) (indRole : Ix.Kernel.Role) : Bool :=
-  let addr := Core.cprjAddr b 0 j
-  preludeRoles.any fun rc =>
-    RoleVal.committedDefaultRoleTable.addressOf? rc == some addr &&
-    match IxVM.Refinement.TableInhabit.basisEnv.find? (.role rc) with
-    | some (.ctorInfo cvC nPc _) =>
-      match cvC.type.stripPis nPc with
-      | some (_, body) => constsAtLevelsB [.role indRole] (cvC.levelParams.map .param) body
-      | none => false
-    | _ => false
-
 private def basisIndEntryOk : Key .anon → Bool
   | .role r =>
     decide (r ∈ preludeRoles) &&
@@ -111,10 +100,25 @@ private def basisIndEntryOk : Key .anon → Bool
               ms.size == 1 &&
               match ms[0]? with
               | some (Ixon.MutConst.indc ind) =>
-                (match IxVM.Refinement.TableInhabit.basisEnv.find? (.role r) with
-                 | some (.indInfo _ _) => true
-                 | _ => false) &&
-                (List.range ind.ctors.size).all (fun j => ctorRoleAtB ip.block j r)
+                match IxVM.Refinement.TableInhabit.basisEnv.find? (.role r) with
+                | some (.indInfo _ capsM) =>
+                  capsM.all == [.role r] &&
+                  capsM.nparams == ind.params.toNat &&
+                  capsM.ctors.length == ind.ctors.size &&
+                  (List.range ind.ctors.size).all (fun j =>
+                    let addr := Core.cprjAddr ip.block 0 j
+                    match capsM.ctors[j]? with
+                    | some (.role rc) =>
+                      decide (rc ∈ preludeRoles) &&
+                      RoleVal.committedDefaultRoleTable.addressOf? rc == some addr &&
+                      match IxVM.Refinement.TableInhabit.basisEnv.find? (.role rc) with
+                      | some (.ctorInfo cvC nPc _) =>
+                        match cvC.type.stripPis nPc with
+                        | some (_, body) => constsAtLevelsB [.role r] (cvC.levelParams.map .param) body
+                        | none => false
+                      | _ => false
+                    | _ => false)
+                | _ => false
               | _ => false
             | _ => false
           | none => false
@@ -194,13 +198,13 @@ theorem installedContFacts_of_foldClause {L : Env .anon → NativeFam .anon → 
     rw [hk₀] at hfind₀
     cases hres : Ix.Kernel.reservedBasisNames.contains (Core.keyOf t (Core.iprjAddr cblk i₀)) with
     | false =>
-      obtain ⟨cb', ms, ak, hcb', hms, h1, h2, h3, hpref, hmems⟩ :=
+      obtain ⟨cb', ms, ak, hcb', hms, h1, h2, h3, hpref, hmems, _⟩ :=
         hC.indBlocks.nonBasisBlocks hfind₀ hres hcm₀ hip₀
       rw [hblk₀] at hcb' hmems
       have hcb_eq : cb = cb' := record_eq_of_good hE.1 hcb' hgood hhash haddr hde
       subst hcb_eq
       refine ⟨ms, ak, hcb', hms, h1, h2, h3, hpref, fun i hi ind hind => ?_⟩
-      obtain ⟨⟨cvM, capsM, hfindM⟩, hctors⟩ := hmems i hi ind hind
+      obtain ⟨⟨cvM, capsM, hfindM, hallM, hnpM, hctM⟩, hctors⟩ := hmems i hi ind hind
       have hκM : (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.iprjAddr cblk i) =
           Core.keyOf t (Core.iprjAddr cblk i) :=
         Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) hfindM
@@ -209,13 +213,20 @@ theorem installedContFacts_of_foldClause {L : Env .anon → NativeFam .anon → 
             Core.keyOf t (Core.iprjAddr cblk m) := by
         intro m hm
         obtain ⟨indM, hindM⟩ := (hpref m (by omega)).mpr hm
-        obtain ⟨⟨_, _, hfm⟩, -⟩ := hmems m hm indM hindM
+        obtain ⟨⟨_, _, hfm, _, _, _⟩, -⟩ := hmems m hm indM hindM
         exact Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) hfm
       have hlist_eq :
           ((List.range ak).map fun m => (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.iprjAddr cblk m)) =
             ((List.range ak).map fun m => Core.keyOf t (Core.iprjAddr cblk m)) :=
         List.map_congr_left fun m hm => hκ_all m (List.mem_range.mp hm)
-      refine ⟨by rw [hκM]; exact Core.Resolved.ne, ⟨cvM, capsM, by rw [hκM]; exact hfindM⟩,
+      have hctors_list_eq :
+          ((List.range ind.ctors.size).map fun j => (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.cprjAddr cblk i j)) =
+            ((List.range ind.ctors.size).map fun j => Core.keyOf t (Core.cprjAddr cblk i j)) := by
+        refine List.map_congr_left fun j hj => ?_
+        obtain ⟨_, _, _, hfc, -⟩ := hctors j (List.mem_range.mp hj)
+        exact Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) hfc
+      refine ⟨by rw [hκM]; exact Core.Resolved.ne,
+        ⟨cvM, capsM, by rw [hκM]; exact hfindM, hallM.trans hlist_eq.symm, hnpM, hctM.trans hctors_list_eq.symm⟩,
         fun j hj => ?_⟩
       obtain ⟨cvC, nPc, nFj, hfindC, hcal⟩ := hctors j hj
       have hκC : (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.cprjAddr cblk i j) =
@@ -280,27 +291,27 @@ theorem installedContFacts_of_foldClause {L : Env .anon → NativeFam .anon → 
                 rw [hm0] at hms0
                 cases mc0 with
                 | indc ind =>
-                  simp only [Bool.and_eq_true] at hms0
-                  obtain ⟨hfind_b, hctors_ok⟩ := hms0
-                  refine ⟨ms, 1, hcb_rec, rfl, by omega, by omega, by decide, ?_, ?_⟩
-                  · intro i hi
-                    have hi0 : i = 0 := by omega
-                    subst hi0
-                    exact ⟨fun _ => by omega, fun _ => ⟨ind, hm0⟩⟩
-                  · intro i hi ind' hind'
-                    have hi0 : i = 0 := by omega
-                    subst hi0
-                    rw [hm0] at hind'
-                    have hind_eq : ind' = ind := Ixon.MutConst.indc.inj (Option.some.inj hind'.symm)
-                    subst hind_eq
-                    have hk_iprj0 : Core.keyOf t (Core.iprjAddr cblk 0) = .role r := by
-                      rw [hiprj0]; exact hk
-                    cases hfb : IxVM.Refinement.TableInhabit.basisEnv.find? (.role r) with
-                    | none => rw [hfb] at hfind_b; cases hfind_b
-                    | some ciM =>
-                      rw [hfb] at hfind_b
-                      cases ciM with
-                      | indInfo cvM capsM =>
+                  cases hfb : IxVM.Refinement.TableInhabit.basisEnv.find? (.role r) with
+                  | none => rw [hfb] at hms0; cases hms0
+                  | some ciM =>
+                    rw [hfb] at hms0
+                    cases ciM with
+                    | indInfo cvM capsM =>
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hms0
+                      obtain ⟨⟨⟨hcaps_all, hcaps_np⟩, hcaps_clen⟩, hctors_ok⟩ := hms0
+                      refine ⟨ms, 1, hcb_rec, rfl, by omega, by omega, by decide, ?_, ?_⟩
+                      · intro i hi
+                        have hi0 : i = 0 := by omega
+                        subst hi0
+                        exact ⟨fun _ => by omega, fun _ => ⟨ind, hm0⟩⟩
+                      · intro i hi ind' hind'
+                        have hi0 : i = 0 := by omega
+                        subst hi0
+                        rw [hm0] at hind'
+                        have hind_eq : ind' = ind := Ixon.MutConst.indc.inj (Option.some.inj hind'.symm)
+                        subst hind_eq
+                        have hk_iprj0 : Core.keyOf t (Core.iprjAddr cblk 0) = .role r := by
+                          rw [hiprj0]; exact hk
                         have hfindM : env.find? (Core.keyOf t (Core.iprjAddr cblk 0)) =
                             some (.indInfo cvM capsM) := by
                           rw [hk_iprj0]
@@ -308,43 +319,76 @@ theorem installedContFacts_of_foldClause {L : Env .anon → NativeFam .anon → 
                         have hκ0 : (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.iprjAddr cblk 0) =
                             Core.keyOf t (Core.iprjAddr cblk 0) :=
                           Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) hfindM
+                        have hlist :
+                            ((List.range 1).map fun m =>
+                              (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.iprjAddr cblk m)) =
+                              [.role r] := by
+                          simp [hκ0, hk_iprj0]
+                        have hctor_at : ∀ j < ind'.ctors.size,
+                            ∃ rc cvC nPc nFj,
+                              capsM.ctors[j]? = some (.role rc) ∧
+                              (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.cprjAddr cblk 0 j) = .role rc ∧
+                              env.find? ((Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.cprjAddr cblk 0 j)) =
+                                some (.ctorInfo cvC nPc nFj) ∧
+                              ∀ pbs body, cvC.type.stripPis nPc = some (pbs, body) →
+                                ConstsAtLevels ((List.range 1).map fun m =>
+                                    (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.iprjAddr cblk m))
+                                  (cvC.levelParams.map .param) body := by
+                          intro j hj
+                          have hcj := List.all_eq_true.mp hctors_ok j (List.mem_range.mpr hj)
+                          cases hckj : capsM.ctors[j]? with
+                          | none => rw [hckj] at hcj; cases hcj
+                          | some ck =>
+                            rw [hckj] at hcj
+                            cases ck with
+                            | id _ | aux _ _ => cases hcj
+                            | role rc =>
+                              simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcj
+                              obtain ⟨⟨hrc_pre, hrc_addr_def⟩, hrc_find⟩ := hcj
+                              have hrc_addr_t : t.addressOf? rc = some (Core.cprjAddr cblk 0 j) :=
+                                (preludePinned_default_eq hpin hrc_pre).trans hrc_addr_def
+                              have hk_cprj : Core.keyOf t (Core.cprjAddr cblk 0 j) = .role rc :=
+                                Core.keyOf_of_addressOf hC.tableWf hrc_addr_t
+                              cases hfc : IxVM.Refinement.TableInhabit.basisEnv.find? (.role rc) with
+                              | none => rw [hfc] at hrc_find; cases hrc_find
+                              | some ciC =>
+                                rw [hfc] at hrc_find
+                                cases ciC with
+                                | ctorInfo cvC nPc nFj =>
+                                  have hfindC : env.find? (Core.keyOf t (Core.cprjAddr cblk 0 j)) =
+                                      some (.ctorInfo cvC nPc nFj) := by
+                                    rw [hk_cprj]
+                                    exact env_find_of_basisEnv hpins hnd hfc
+                                  have hκC : (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.cprjAddr cblk 0 j) =
+                                      Core.keyOf t (Core.cprjAddr cblk 0 j) :=
+                                    Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) hfindC
+                                  refine ⟨rc, cvC, nPc, nFj, rfl, by rw [hκC, hk_cprj],
+                                    by rw [hκC]; exact hfindC, fun pbs body hst => ?_⟩
+                                  dsimp only at hrc_find
+                                  rw [hst] at hrc_find
+                                  dsimp only at hrc_find
+                                  rw [hlist]
+                                  exact constsAtLevels_of_bool hrc_find
+                                | _ => cases hrc_find
+                        have hcaps_ctors_eq : capsM.ctors =
+                            ((List.range ind'.ctors.size).map fun j =>
+                              (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.cprjAddr cblk 0 j)) := by
+                          apply List.ext_getElem
+                          · simp [hcaps_clen]
+                          · intro j hj1 hj2
+                            have hj : j < ind'.ctors.size := by simpa using hj2
+                            obtain ⟨rc, _, _, _, hck, hκ, -, -⟩ := hctor_at j hj
+                            simp only [List.getElem_map, List.getElem_range]
+                            rw [hκ]
+                            rw [List.getElem?_eq_getElem hj1] at hck
+                            exact Option.some.inj hck
                         refine ⟨by rw [hκ0]; exact Core.Resolved.ne,
-                          ⟨cvM, capsM, by rw [hκ0]; exact hfindM⟩, fun j hj => ?_⟩
-                        have hcj := List.all_eq_true.mp hctors_ok j (List.mem_range.mpr hj)
-                        unfold ctorRoleAtB at hcj
-                        obtain ⟨rc, hrc_pre, hrc_ok⟩ := List.any_eq_true.mp hcj
-                        simp only [Bool.and_eq_true, beq_iff_eq] at hrc_ok
-                        obtain ⟨hrc_addr_def, hrc_find⟩ := hrc_ok
-                        have hrc_addr_t : t.addressOf? rc = some (Core.cprjAddr cblk 0 j) :=
-                          (preludePinned_default_eq hpin hrc_pre).trans hrc_addr_def
-                        have hk_cprj : Core.keyOf t (Core.cprjAddr cblk 0 j) = .role rc :=
-                          Core.keyOf_of_addressOf hC.tableWf hrc_addr_t
-                        cases hfc : IxVM.Refinement.TableInhabit.basisEnv.find? (.role rc) with
-                        | none => rw [hfc] at hrc_find; cases hrc_find
-                        | some ciC =>
-                          rw [hfc] at hrc_find
-                          cases ciC with
-                          | ctorInfo cvC nPc nFj =>
-                            have hfindC : env.find? (Core.keyOf t (Core.cprjAddr cblk 0 j)) =
-                                some (.ctorInfo cvC nPc nFj) := by
-                              rw [hk_cprj]
-                              exact env_find_of_basisEnv hpins hnd hfc
-                            have hκC : (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.cprjAddr cblk 0 j) =
-                                Core.keyOf t (Core.cprjAddr cblk 0 j) :=
-                              Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) hfindC
-                            refine ⟨cvC, nPc, nFj, by rw [hκC]; exact hfindC, fun pbs body hst => ?_⟩
-                            dsimp only at hrc_find
-                            rw [hst] at hrc_find
-                            dsimp only at hrc_find
-                            have hlist :
-                                ((List.range 1).map fun m =>
-                                  (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.iprjAddr cblk m)) =
-                                  [.role r] := by
-                              simp [hκ0, hk_iprj0]
-                            rw [hlist]
-                            exact constsAtLevels_of_bool hrc_find
-                          | _ => cases hrc_find
-                      | _ => cases hfind_b
+                          ⟨cvM, capsM, by rw [hκ0]; exact hfindM,
+                            hcaps_all.trans hlist.symm, hcaps_np, hcaps_ctors_eq⟩,
+                          fun j hj => ?_⟩
+                        obtain ⟨_, cvC, nPc, nFj, _, _, hfc, hcal⟩ := hctor_at j hj
+                        exact ⟨cvC, nPc, nFj, hfc, hcal⟩
+                    | _ => cases hms0
                 | defn _ | recr _ => cases hms0
             | defn _ | recr _ | axio _ | quot _ | cPrj _ | rPrj _ | iPrj _ | dPrj _ =>
               rw [hinfo_b] at hcb_check; cases hcb_check

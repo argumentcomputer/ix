@@ -13,16 +13,14 @@ fails the build.
 
 How to read it. Zero explicit arguments remain: both `circuitComposed_residual` and its
 zero-argument alias `circuitComposed` prove `IxVM.Consistency.CircuitComposed` unconditionally on
-`[propext, Classical.choice, Quot.sound]`. Every binding and typing obligation is discharged:
-the binding claim export (`Binding.FamilyRecon.groupStoresOfRun_closed` through
-`Binding.groupStoresOfRun_of_remainingNC`), the basis groups' family form, the role-free group
-shapes (`Binding.groupWithoutRoleUnit_bindingRun`), the operation and standard-axiom role units
-(`Binding.operationRoleUnitW_of_projFree`, `Binding.standardAxiomRoleUnitW_closed`), all three
-steps of every group's closure (`Binding.closureUnitSteps_bindingRun`,
-`FamilyAlias.closureFamilyCheck_of_run`, `TwinFamily.closureTwinSteps_closed`), the family graph,
-inner checks, canonical twin selection (`Typing.familyGraphRowInnerFamT_closed`), the family-block
-step (`FamilyAlias.familyBlockCheckRow_of_run`), and the twin step
-(`TwinFamily.familyTwinWF_closed`).
+`[propext, Classical.choice, Quot.sound]`. Every binding and typing obligation is discharged on the
+checked inductive route: the binding claim export (`Binding.groupStoresOfRun_closed`), the basis
+groups (`Binding.basisOverW_bindingRun`), the role-free group shapes
+(`Binding.groupWithoutRoleUnit_bindingRun`), the operation and standard-axiom role units
+(`Binding.operationRoleUnitW_of_projFree`, `Binding.standardAxiomRoleUnitW_closed`), the plain
+group closure (`Binding.plainClosureStepOverW_of_modeled` with `Binding.modeledBlockOverStep_of_run`
+and `Binding.modeledRecsOverStep_of_run`), and every walked unit kind (`Typing.unitSteps_of_checkedKinds`
+with `Typing.walkedUnitStep_modeledBlock` and `Typing.walkedUnitStep_modeledRecs`).
 
 The public statement and what it reads are printed in `Ix.IxVM.ConsistencyAudit` and
 `Ix.IxVM.ConsistencyModelAudit`. The module is outside any namespace, so every name prints in full. -/

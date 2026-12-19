@@ -1,4 +1,5 @@
 import IxVM_A_Refinement.Assembly.NativeAliasFormer
+import IxCK.Kernel.Model.Inductives.Uniform.NativeBridge
 
 /-! # The install of a native block at a given index count, in IxCK's terms
 
@@ -91,6 +92,19 @@ theorem NativeAtFacts.register (h : NativeAtFacts env env₂ blk nP nIdx p₀ fa
   subst hfam
   exact Ix.Kernel.Model.EnvModelN.nativeAt V hR hdp hnd hInd hp hCtors hK hcaps hop hsorts hFOk
     hFR hTbl
+
+/-- **The unified native+uniform model step with the family registered**, at every registry `R`. -/
+theorem NativeAtFacts.registerNU (h : NativeAtFacts env env₂ blk nP nIdx p₀ fam)
+    (V : Type w) [Ix.Kernel.SetTheory V] {μ : Ix.Kernel.CheckMode}
+    {R : NativeFam .anon → Prop} (hR : Ix.Kernel.Model.Uniform.EnvModelNU V μ env R)
+    (halias : Ix.Kernel.Model.Uniform.AliasFormerGuard fam.p.nP fam.p.nIdx fam.p.resSort
+      fam.cvS fam.cvTa) :
+    Ix.Kernel.Model.Uniform.EnvModelNU V μ env₂ (fun f => R f ∨ f = fam) := by
+  obtain ⟨hdp, hnd, isRec, cvS, cvTa, caps, p₁, p, ctorsA, sortss, kinds, tfvs, trest, isorts,
+    hfam, hInd, hp, hCtors, hK, hcaps, hop, hsorts, hFOk, hFR, hTbl⟩ := h
+  subst hfam
+  exact Ix.Kernel.Model.Uniform.EnvModelNU.nativeAt V hR hdp hnd hInd hp hCtors hK hcaps hop
+    hsorts hFOk hFR hTbl halias
 
 end
 

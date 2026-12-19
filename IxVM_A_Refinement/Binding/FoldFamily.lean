@@ -1,6 +1,7 @@
 import IxVM_A_Refinement.Binding.WalkedStored
 import IxVM_A_Refinement.Binding.ClauseFold
 import IxVM_A_Refinement.Binding.BitVecEqns
+import IxVM_A_Refinement.Binding.StoreLevelsDef
 import IxVM_A_Refinement.Assembly.PointTable
 
 /-! # The binding fold with walked/stored record coverage
@@ -41,13 +42,20 @@ def RecordsStored (t : Ix.Kernel.RoleTable) (R : Ixon.Env) (env : Ix.Kernel.Env 
   ∀ (x : _root_.Address) (c : Ixon.Constant), recordOf R x = some c →
     (∀ ms, c.info ≠ .muts ms) → (env.find? (keyOf t x)).isSome = true
 
-/-- **The binding fold's invariant with walked and stored record coverage** (module docstring). -/
+/-- **The binding fold's invariant with walked, stored, and level/parameter coverage**
+(module docstring). -/
 structure BndOverW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) (ρ : BRun)
     (t : Ix.Kernel.RoleTable) (G : Nat → Prop) (R : Ixon.Env) (env : Ix.Kernel.Env .anon) :
     Prop where
   bnd : BndOver.{u} L t G R env
   walked : WalkedStored ρ t G R env
   stored : RecordsStored t R env
+  levelsParams : StoreLevelsParams t R
+
+/-- **The binding witness clause carrying `OverW L` and `StoreLevelsParams t R`**. -/
+abbrev OverWLP (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
+    (t : Ix.Kernel.RoleTable) (G : Nat → Prop) (R : Ixon.Env) (env : Ix.Kernel.Env .anon) : Prop :=
+  OverW.{u} L t G R env ∧ StoreLevelsParams t R
 
 /-- **The closure's store** `R₁` of group `g`: between `R` and `R'`, with every blob of `R'`,
 lacking only records of the group's role units. -/
@@ -103,6 +111,7 @@ def ClosureStepOverW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) (ρ 
     (t : Ix.Kernel.RoleTable) (g : Nat) : Prop :=
   ∀ (R R' : Ixon.Env) (env : Ix.Kernel.Env .anon),
     BndOver.{u} L t (· < g) R env → WalkedStored ρ t (· < g) R env → RecordsStored t R env →
+    StoreLevelsParams t R →
     Admits ρ t g R R' → AdmitsReads ρ t R R' → PlainClosureFacts ρ t g R R' →
     ∃ (R₁ : Ixon.Env) (env₁ : Ix.Kernel.Env .anon),
       StoreLe R R₁ ∧ StoreLe R₁ R' ∧
@@ -112,7 +121,8 @@ def ClosureStepOverW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) (ρ 
           (r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms)) ∧
       (∀ ci ∈ env.consts, ci ∈ env₁.consts) ∧
       BndOver.{u} L t (· < g) R₁ env₁ ∧ GroupKept t g R₁ env₁ ∧
-      WalkedStored ρ t (· < g) R₁ env₁ ∧ RecordsStored t R₁ env₁
+      WalkedStored ρ t (· < g) R₁ env₁ ∧ RecordsStored t R₁ env₁ ∧
+      StoreLevelsParams t R₁
 
 /-- **The step of a group whose one role is a role unit** (module docstring); `P` is membership
 in the operations or in the standard axioms. -/
@@ -122,9 +132,10 @@ def RoleUnitStepOverW (P : Ix.Kernel.Role → Prop)
   ∀ (r : Ix.Kernel.Role) (a : _root_.Address) (R R₁ R' : Ixon.Env) (env₁ : Ix.Kernel.Env .anon),
     roleGroup g = [r] → P r → t.addressOf? r = some a → Admits ρ t g R R' →
     AdmitsReads ρ t R R' → BndOver.{u} L t (· < g) R₁ env₁ → AddsAt R₁ R' a → StoreLe R R₁ →
-    WalkedStored ρ t (· < g) R₁ env₁ →
+    WalkedStored ρ t (· < g) R₁ env₁ → StoreLevelsParams t R₁ →
     ∃ env' : Ix.Kernel.Env .anon, (∀ ci ∈ env₁.consts, ci ∈ env'.consts) ∧
-      BeforeRaise.{u} L t g R' env' ∧ WalkedStored ρ t (· < g + 1) R' env'
+      BeforeRaise.{u} L t g R' env' ∧ WalkedStored ρ t (· < g + 1) R' env' ∧
+      StoreLevelsParams t R'
 
 /-- **The step of group `g`** (module docstring). -/
 def GroupStepOverW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
@@ -288,9 +299,9 @@ theorem groupStepOverW_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon →
     (hax : RoleUnitStepOverW.{u} (· ∈ standardAxioms) L ρ t g) :
     GroupStepOverW.{u} L ρ t g := by
   intro R R' env hW hadm hrd hcf
-  obtain ⟨hb, hws, hrs⟩ := hW
-  obtain ⟨R₁, env₁, hRR₁, hR₁R', hblobs, hunit, hext, hb₁, hkept, hws₁, hrs₁⟩ :=
-    hcl R R' env hb hws hrs hadm hrd hcf
+  obtain ⟨hb, hws, hrs, hlp⟩ := hW
+  obtain ⟨R₁, env₁, hRR₁, hR₁R', hblobs, hunit, hext, hb₁, hkept, hws₁, hrs₁, hlp₁⟩ :=
+    hcl R R' env hb hws hrs hlp hadm hrd hcf
   by_cases hu : ∃ r ∈ roleGroup g, r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms
   · obtain ⟨r, hr, hk⟩ := hu
     have hsingle : roleGroup g = [r] := roleGroup_unit hr hk
@@ -308,16 +319,16 @@ theorem groupStepOverW_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon →
         rw [er, ha] at ha'
         exact Or.inr (Option.some.inj ha').symm
     rcases hk with hk' | hk'
-    · obtain ⟨env', hext', hB', hws'⟩ :=
-        hop r a R R₁ R' env₁ hsingle hk' ha hadm hrd hb₁ hadds hRR₁ hws₁
+    · obtain ⟨env', hext', hB', hws', hlp'⟩ :=
+        hop r a R R₁ R' env₁ hsingle hk' ha hadm hrd hb₁ hadds hRR₁ hws₁ hlp₁
       exact ⟨env', fun ci h => hext' ci (hext ci h),
         ⟨bndOver_of_beforeRaise hall hg hB', hws',
-          recordsStored_roleUnit htwf hr (Or.inl hk') ha hadds hext' hB' hrs₁⟩⟩
-    · obtain ⟨env', hext', hB', hws'⟩ :=
-        hax r a R R₁ R' env₁ hsingle hk' ha hadm hrd hb₁ hadds hRR₁ hws₁
+          recordsStored_roleUnit htwf hr (Or.inl hk') ha hadds hext' hB' hrs₁, hlp'⟩⟩
+    · obtain ⟨env', hext', hB', hws', hlp'⟩ :=
+        hax r a R R₁ R' env₁ hsingle hk' ha hadm hrd hb₁ hadds hRR₁ hws₁ hlp₁
       exact ⟨env', fun ci h => hext' ci (hext ci h),
         ⟨bndOver_of_beforeRaise hall hg hB', hws',
-          recordsStored_roleUnit htwf hr (Or.inr hk') ha hadds hext' hB' hrs₁⟩⟩
+          recordsStored_roleUnit htwf hr (Or.inr hk') ha hadds hext' hB' hrs₁, hlp'⟩⟩
   · have hnu : ∀ r ∈ roleGroup g, ¬ (r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms) :=
       fun r hr hk => hu ⟨r, hr, hk⟩
     have hsame : ∀ x, R₁.consts.get? x = R'.consts.get? x := by
@@ -354,7 +365,7 @@ theorem groupStepOverW_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon →
           rw [h₁] at this
           cases this
     exact ⟨env₁, hext, ⟨bndOver_storeCongr hsame hsameB hb₂, walkedStored_storeCongr hsame hws₂,
-      recordsStored_storeCongr hsame hrs₁⟩⟩
+      recordsStored_storeCongr hsame hrs₁, hlp₁.of_storeCongr hsame⟩⟩
 
 /-! ## The fold and the witness -/
 
@@ -378,6 +389,14 @@ theorem fold_groups_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
       (hadm g hg (by omega)) (hrd g hg (by omega)) (hcf g hg (by omega))
     exact ⟨env', fun ci h => hext' ci (hext ci h), hb'⟩
 
+/-- **The invariant on the 77 groups gives a table witness on every group**, for `OverWLP L`. -/
+theorem overWLP_of_bndOverW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {ρ : BRun}
+    {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
+    (h : BndOverW.{u} L ρ t (· < 77) R env) :
+    TableWitness.{u} (OverWLP.{u} L) t (fun _ => True) R env :=
+  have hw := overW_of_bndOver h.bnd
+  { shape := hw.shape, facts := ⟨hw.facts, h.levelsParams⟩ }
+
 /-- **The invariant on the 77 groups gives a table witness on every group**, for `OverW L`. -/
 theorem overW_of_bndOverW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {ρ : BRun}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
@@ -393,9 +412,9 @@ def BasisOverW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
 
 /-! ## The binding half -/
 
-/-- **The binding half for `OverW L`**, carrying `WalkedStored` and `RecordsStored` through the
-77 validation groups. -/
-theorem binding_skeleton_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
+/-- **The binding half for `OverWLP L`**, carrying `WalkedStored`, `RecordsStored`, and
+`StoreLevelsParams` through the 77 validation groups. -/
+theorem binding_skeleton_overWLP {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop}
     {calls : List (Call F)} {d : Digest}
     (bindingClaimExport : BindingClaimExportObs Run calls d)
@@ -406,7 +425,7 @@ theorem binding_skeleton_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → 
     (groupWithoutRoleUnit : AtGroups Run (RoleFreeShapes.{u} L))
     (operationRoleUnit : AtGroups Run (RoleUnitStepOverW.{u} (· ∈ RoleOps.opRoles) L))
     (standardAxiomRoleUnit : AtGroups Run (RoleUnitStepOverW.{u} (· ∈ standardAxioms) L)) :
-    BindingSpecOn.{u} (OverW.{u} L) calls d := by
+    BindingSpecOn.{u} (OverWLP.{u} L) calls d := by
   intro bytes spec a hde hdig V
   rcases bindingClaimExport bytes spec a hde hdig V with
     hcol | ⟨tb, t, htb, hadmt, hall, E₀, rank, Rs, hload, hrun⟩
@@ -426,6 +445,28 @@ theorem binding_skeleton_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → 
         (standardAxiomRoleUnit t _ Rs hrun hall ht g hg6 hg)) 77 (by omega) (Nat.le_refl 77)
     have hlast := groupAdmissions t _ Rs hrun 76 (by omega) (by omega)
     exact Or.inr ⟨tb, t, Rs 77, env, htb, hadmt, hall,
-      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, overW_of_bndOverW hb⟩
+      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, overWLP_of_bndOverW hb⟩
+
+/-- **The binding half for `OverW L`**, carrying `WalkedStored` and `RecordsStored` through the
+77 validation groups. -/
+theorem binding_skeleton_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
+    {Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop}
+    {calls : List (Call F)} {d : Digest}
+    (bindingClaimExport : BindingClaimExportObs Run calls d)
+    (basisGroups : BasisOverW.{u} L Run)
+    (groupAdmissions : AdmitsChain Run) (groupAdmissionReads : AdmitsReadsChain Run)
+    (groupClosureFacts : PlainClosureFactsChain Run)
+    (groupClosure : AtGroups Run (ClosureStepOverW.{u} L))
+    (groupWithoutRoleUnit : AtGroups Run (RoleFreeShapes.{u} L))
+    (operationRoleUnit : AtGroups Run (RoleUnitStepOverW.{u} (· ∈ RoleOps.opRoles) L))
+    (standardAxiomRoleUnit : AtGroups Run (RoleUnitStepOverW.{u} (· ∈ standardAxioms) L)) :
+    BindingSpecOn.{u} (OverW.{u} L) calls d := by
+  intro bytes spec a hde hdig V
+  rcases binding_skeleton_overWLP bindingClaimExport basisGroups groupAdmissions
+    groupAdmissionReads groupClosureFacts groupClosure groupWithoutRoleUnit
+    operationRoleUnit standardAxiomRoleUnit bytes spec a hde hdig V with
+    hcol | ⟨tb, t, R, env, htb, hadmt, hall, hload, hw⟩
+  · exact Or.inl hcol
+  · exact Or.inr ⟨tb, t, R, env, htb, hadmt, hall, hload, ⟨hw.shape, hw.facts.1⟩⟩
 
 end IxVM.Refinement.Binding

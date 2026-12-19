@@ -169,11 +169,13 @@ theorem isInductiveProp_one_of_table {c : ScopedCtx} (hc : ScopedCoreBase c)
   obtain ⟨k, Γ', u, -, hpeel, h01, -, h0⟩ :=
     ihc.get (.infer .is_inductive_prop) lt l2 x_rc ity n rfl (good.sub s2) hrc₁ _ hn _ hI
   -- the declared sort, at positional levels, is what the call peeled to
-  have hsP := Decl.ilp_stripPis cvT.levelParams (posLevels cvT.levelParams) _ hsT
+  obtain ⟨sT, hsT', hsTeq⟩ := hsT
+  change ∀ φ, Ix.Kernel.Level.eval φ sT = Ix.Kernel.Level.eval φ tbl.structSort at hsTeq
+  have hsP := Decl.ilp_stripPis cvT.levelParams (posLevels cvT.levelParams) _ hsT'
   have hu : u = Ix.Kernel.Level.subst cvT.levelParams (posLevels cvT.levelParams)
-      tbl.structSort :=
+      sT :=
     peelRed_stripPis_sort_any (T := posOf cvT.levelParams cvT.type)
-      (σ := Ix.Kernel.Level.subst cvT.levelParams (posLevels cvT.levelParams) tbl.structSort)
+      (σ := Ix.Kernel.Level.subst cvT.levelParams (posLevels cvT.levelParams) sT)
       _ hsP hpeel
   have hz0 : ∀ ψ, Ix.Kernel.Level.eval ψ tbl.structSort = 0 :=
     fun ψ => (Ix.Kernel.Level.isEquiv_sound hprop ψ).trans rfl
@@ -181,7 +183,7 @@ theorem isInductiveProp_one_of_table {c : ScopedCtx} (hc : ScopedCoreBase c)
   · exact h1
   · exfalso
     refine h0 h0' (fun φ => ?_)
-    rw [hu, Ix.Kernel.Level.eval_subst]
+    rw [hu, Ix.Kernel.Level.eval_subst, hsTeq]
     exact hz0 _
 
 /-- **The use, read inside the registry's induction** (module docstring): from the facts stated

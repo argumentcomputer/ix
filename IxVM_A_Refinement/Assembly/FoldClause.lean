@@ -48,6 +48,7 @@ open IxVM.Consistency
 open Ix.Kernel (ConstantInfo ConstantVal IndCaps Key RecRule)
 open Ix.Kernel.Semantics (NativeFam NativeFamStored DeclRunJ IndRoutesJ SumIndRunJ)
 open Ix.Kernel.Model (rulesJ EnvModelN EnvModelT ArRes StoreArR)
+open Ix.Kernel.Model.Uniform (EnvModelNU)
 
 /-! ## The telescope constant -/
 
@@ -275,7 +276,7 @@ structure FamRegistryWith (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
       fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
       fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j
   indBlocks : IndBlockFacts t E env
-  model : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelN V .verified env Reg
+  model : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelNU V .verified env Reg
 
 /-- **The registry**: some registry, chosen before the set theory. -/
 def FamRegistry (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) (t : Ix.Kernel.RoleTable)
@@ -302,8 +303,8 @@ theorem FamRegistryWith.at_parent (h : FamRegistryWith.{u} L t E env Reg)
 /-- **A step that extends the model it is given and stores no new family the circuit treats as
 native keeps the registry.** -/
 theorem FamRegistryWith.step (hL : LinkLaws L) (h : FamRegistryWith.{u} L t E env Reg)
-    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelN V .verified env Reg →
-      EnvModelN V .verified env₂ Reg)
+    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelNU V .verified env Reg →
+      EnvModelNU V .verified env₂ Reg)
     (hext : Ix.Kernel.EnvExt env env₂)
     (hnew : ∀ (P : _root_.Address) (cm : Ixon.Constant) (ip : Ixon.InductiveProj)
       (cv : ConstantVal .anon) (caps : IndCaps .anon),
@@ -350,8 +351,8 @@ the family in every set theory, the family is read off the store at the new envi
 the only inductive type and constructors the step stores new are the family's. -/
 theorem FamRegistryWith.install (hL : LinkLaws L) {fam : NativeFam .anon}
     (h : FamRegistryWith.{u} L t E env Reg)
-    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelN V .verified env Reg →
-      EnvModelN V .verified env₂ (fun f => Reg f ∨ f = fam))
+    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelNU V .verified env Reg →
+      EnvModelNU V .verified env₂ (fun f => Reg f ∨ f = fam))
     (hext : Ix.Kernel.EnvExt env env₂) (hread : FamRead L t E env₂ fam)
     (hnewInd : ∃ new : List (ConstantInfo .anon), env₂ = ⟨new ++ env.consts⟩ ∧
       ∀ ci ∈ new, ∀ cv caps, ci = .indInfo cv caps → cv = fam.cvS)
@@ -461,26 +462,23 @@ theorem newCtor_of_blockInstall {fam : NativeFam .anon} {B : _root_.Address}
   · rw [hold] at ho
     cases ho
 
-/-- **The empty registry**, where the environment has a model in every set theory and every
+/-- **The empty registry**, where the environment has a unified model in every set theory and every
 stored family and constructor has a basis name. -/
 theorem famRegistryWith_of_noFamily
-    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelT V .verified env)
+    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelNU V .verified env (fun _ => False))
     (hres : ∀ (k : Key .anon) (cv : ConstantVal .anon) (caps : IndCaps .anon),
       env.find? k = some (.indInfo cv caps) → Ix.Kernel.reservedBasisNames.contains k = true)
     (hresCtor : ∀ (k : Key .anon) (cv : ConstantVal .anon) (nP nF : Nat),
       env.find? k = some (.ctorInfo cv nP nF) → Ix.Kernel.reservedBasisNames.contains k = true)
     (hind : IndBlockFacts t E env) :
     FamRegistryWith.{u} L t E env (fun _ => False) := by
-  refine ⟨fun _ h => h.elim, ?_, ?_, hind, ?_⟩
+  refine ⟨fun _ h => h.elim, ?_, ?_, hind, hmodel⟩
   · intro P cm ip cv caps hf hr _ _ _
     rw [hres _ _ _ hf] at hr
     cases hr
   · intro C cm cp cv nP nF hf hr _ _ _
     rw [hresCtor _ _ _ _ hf] at hr
     cases hr
-  · intro V _
-    obtain ⟨⟨mp, hT⟩, hE⟩ := hmodel V
-    exact ⟨⟨mp, hT, fun _ h => h.elim⟩, hE⟩
 
 end Registry
 
@@ -505,7 +503,7 @@ theorem basisEnv_find_ctor_reserved {k : Key .anon} {cv : ConstantVal .anon} {nP
 theorem famRegistryWith_basis (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     (t : Ix.Kernel.RoleTable) (E : Ixon.Env) :
     FamRegistryWith.{u} L t E IxVM.Refinement.TableInhabit.basisEnv (fun _ => False) :=
-  famRegistryWith_of_noFamily (fun V _ => ((basisEnv_decl V).toFoldInv).model)
+  famRegistryWith_of_noFamily basisEnv_modelNU
     (fun _ _ _ hf => basisEnv_find_ind_reserved hf)
     (fun _ _ _ _ hf => basisEnv_find_ctor_reserved hf)
     (indBlockFacts_basis t E)
@@ -528,8 +526,8 @@ steps run against, `lim` the limit of the role context. -/
 structure FoldClauseWith (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     (t : Ix.Kernel.RoleTable) (E : Ixon.Env) (lim : Option Nat) (env : Ix.Kernel.Env .anon)
     (Reg : NativeFam .anon → Prop) : Prop where
-  /-- IxCK: in every set theory, one model keeps every registered family's data. -/
-  model : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelN V .verified env Reg
+  /-- IxCK: in every set theory, one unified model keeps every registered family's and uniform block's data. -/
+  model : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelNU V .verified env Reg
   /-- IxCK: the store invariant. -/
   store : Ix.Kernel.Open.StoreInv env
   /-- IxCK: the stored recursors' shape facts. -/
@@ -627,7 +625,7 @@ theorem FoldClauseWith.foldStore (h : FoldClauseWith.{u} L t E lim env Reg) :
 theorem FoldClauseWith.prefixInv (h : FoldClauseWith.{u} L t E lim env Reg) :
     Decl.PrefixInv.{u} E t lim env :=
   { decl := fun V _ =>
-      Decl.FullDeclInv.ofFoldInv ⟨Ix.Kernel.Model.EnvModelN.toT V (h.model V), h.foldStore⟩
+      Decl.FullDeclInv.ofFoldInv ⟨EnvModelNU.toT V (h.model V), h.foldStore⟩
         h.auxRoot
     store := h.foldStore
     unresolved := h.unresolved
@@ -732,7 +730,8 @@ theorem nativeBlockXR_of_foldCore_tele {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     {env : Ix.Kernel.Env .anon} (h : FoldCore.{u} TeleLink t E env) :
     NativeBlockXR.{u} t E env := by
   obtain ⟨⟨⟨⟨Reg, hR⟩, hkeys⟩, haux⟩, hlv⟩ := h
-  exact ⟨⟨⟨⟨Reg, ⟨fun fam hf => (hR.fams fam hf).toLate, hR.complete, hR.model⟩,
+  exact ⟨⟨⟨⟨Reg, ⟨fun fam hf => (hR.fams fam hf).toLate, hR.complete,
+    fun V _ => EnvModelNU.toN V (hR.model V)⟩,
     fun fam hf => ⟨(hR.fams fam hf).retHead, (hR.fams fam hf).noProj⟩⟩, hkeys⟩, haux⟩, hlv⟩
 
 /-- **A unit step for one extra clause is a unit step for any clause equivalent to it under the

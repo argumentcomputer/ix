@@ -1,5 +1,6 @@
 import IxVM_A_Refinement.Binding.RoleUnitW
 import IxVM_A_Refinement.Binding.OpEquationObs
+import IxVM_A_Refinement.Binding.FamilyReconLevels
 
 /-! # The operations' role unit with walked record coverage
 
@@ -32,12 +33,41 @@ theorem operationRoleUnitW_of_validation
     {calls : List (Call F)} (hv : OpValidationFactsW.{u} L calls) :
     AtGroups (BindingRun calls) (RoleUnitStepOverW.{u} (· ∈ RoleOps.opRoles) L) := by
   intro t ρ Rs hrun hall ht g h6 h77 r a R R₁ R' env₁ hgrp hop ha hadm hreads hb hadds
-    hle hW
+    hle hW hLP
   have htwf : t.wf = true := wf_of_check ht
   have hkeya : keyOf t a = Ix.Kernel.Key.role r := Core.keyOf_of_addressOf htwf ha
   obtain ⟨ty₀, val₀, ty, val, tyD, valD, hint, hc, hty, hval, hrd, hsolo, hsize, hreload⟩ :=
     hv t ρ Rs hrun hrun.stepStores hall ht g r a R R₁ R' env₁ h6 h77 hgrp hop ha hadm hreads hb
       hadds hle hW
+  have hLP' : StoreLevelsParams t R' := by
+    refine hLP.extend hb.shape.usedClosed hadm.usedClosed
+      (fun y c hy => OpInstall.recordOf_up hadds hy) (fun E_b x cx hx' hx1 _ => ?_)
+    have hxa : x = a := by
+      by_contra hne
+      rw [OpInstall.recordOf_ne hadds hne] at hx'
+      rw [hx1] at hx'; cases hx'
+    rcases hxa.symm with rfl
+    obtain ⟨bAddr, _, -, -, hρ⟩ := hrun.observed
+    have hrg : r ∈ roleGroup g := by rw [hgrp]; exact List.mem_cons_self
+    have hvalR : RoleVal.ValidateRoleIn calls bAddr t g r := by
+      have e : ρ.validated = (observedRun calls bAddr t ρ.E₀ ρ.rank).validated :=
+        congrArg BRun.validated hρ
+      have h1 := hadm.validated r hrg
+      rw [e] at h1; exact h1
+    obtain ⟨a', c, d, ha', hcE, hinfo, hkind, hsafety, -, -⟩ :=
+      validate_role_op_obs ht hrun.runStore hrun.hashedStored hvalR hop
+    have ea : a' = a := Option.some.inj (ha'.symm.trans ha)
+    rw [ea] at hcE
+    have hlogic : InLogic c := by
+      unfold InLogic; rw [hinfo]; show Ix.Kernel.Reader.safetyDecline d = none
+      unfold Ix.Kernel.Reader.safetyDecline; rw [hkind, hsafety]; rfl
+    have hcx_eq : cx = c := by
+      have h1 := recordOf_sub hadm.loaded a cx hx'
+      exact Option.some.inj (h1.symm.trans hcE)
+    subst hcx_eq
+    obtain ⟨hchk, -⟩ := op_walk_facts hrun hρ hvalR hop ha hadm hcE hinfo hlogic hx'
+    exact FamilyRecon.unitCheckedAt_unitLevelsAndParamsOk_blob hrun.runStore hrun.bounded
+      hcE hlogic (Or.inl hchk)
   have hB := OpInstall.roleOp_step hL hall hgrp hop ha hadm hb hadds hc hty hval hrd hsolo hsize
     hreload
   have hext : ∀ ci ∈ env₁.consts, ci ∈ (RoleOps.installed env₁ (.role r) ty val hint).consts :=
@@ -47,7 +77,7 @@ theorem operationRoleUnitW_of_validation
   have hself : (RoleOps.installed env₁ (.role r) ty val hint).find? (Ix.Kernel.Key.role r) =
       some (.defnInfo ⟨.role r, [], ty⟩ val hint) :=
     RoleOps.installed_find_self env₁ (.role r) ty val hint
-  refine ⟨RoleOps.installed env₁ (.role r) ty val hint, hext, hB, ?_⟩
+  refine ⟨RoleOps.installed env₁ (.role r) ty val hint, hext, hB, ?_, hLP'⟩
   refine walkedStored_roleUnit hgrp ha hadds hW (fun k hk => ?_) ?_
   · obtain ⟨ci, hci⟩ := Option.isSome_iff_exists.mp hk
     exact Option.isSome_iff_exists.mpr ⟨ci, find_of_ext hext hnd hci⟩

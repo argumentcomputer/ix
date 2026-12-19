@@ -2,6 +2,7 @@ import IxVM_A_Refinement.Decl.ModeledBlockObs
 import IxVM_A_Refinement.Decl.ConstsAtLevels
 import IxVM_A_Refinement.Subst.Steps
 import IxVM_A_Refinement.Ingress.Records
+import IxVM_A_Refinement.Binding.FamilyReconWhnf
 import IxVM_A.Obs.KernelCheck
 
 /-! # Pass-3 and Pass-4 Positivity Observation Inversions for Modeled Blocks
@@ -27,7 +28,10 @@ open Ix.Kernel.Rules (Red DefEq Infer)
 open Ix.Kernel.Semantics (Judgements)
 open Ix.Kernel.Model (rulesJ)
 open Ix.Kernel.Model.Uniform (JudgementsW rulesJW JudgementsWHom exprMemberFree exprNoFvarIn
-  exprNoFvarIn_instantiate1 exprNoFvarIn_abstract1 exprNoFvarIn_mono)
+  exprNoFvarIn_instantiate1 exprNoFvarIn_abstract1 exprNoFvarIn_mono ExprEqPW)
+open IxVM.Refinement.Binding.FamilyRecon (TmOExact ghost0 tmOExact_heapMono₂ tmOExactList_mono
+  tmExact_depth_le expr_lift_tmOExact AddrIn KeyIn addrIn_liftLooseBVars addrIn_instantiate1Lift
+  addrIn_mkAppN)
 
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
@@ -118,67 +122,653 @@ theorem holeAr_pushCont_add (ctx : ModeledPosCtx md) (cIdxs : List Nat) {c : Nat
 
 end ModeledPosCtx
 
+/-- Descending bound-variable list `[.bvar (top - 1), …, .bvar (top - n)]`, mirroring
+`KernelModeled::bvars_desc`. -/
+def bvarsDesc {md : Mode} : Nat → Nat → List (Expr md)
+  | _, 0 => []
+  | top, n + 1 => .bvar (top - 1) :: bvarsDesc (top - 1) n
+
+theorem bvarsDesc_length {md : Mode} : ∀ (top n : Nat), (bvarsDesc (md := md) top n).length = n
+  | _, 0 => rfl
+  | top, n + 1 => by simp [bvarsDesc, bvarsDesc_length (top - 1) n]
+
+theorem bvarsDesc_liftLooseBVars {md : Mode} (m : Nat) :
+    ∀ (top n : Nat), n ≤ top →
+      (bvarsDesc (md := md) top n).map (Expr.liftLooseBVars m 0) = bvarsDesc (top + m) n
+  | _, 0, _ => rfl
+  | top, n + 1, hle => by
+    simp only [bvarsDesc, List.map_cons, Expr.liftLooseBVars, Nat.zero_le, ↓reduceIte]
+    have h1 : top - 1 + m = top + m - 1 := by omega
+    have h2 : top + m - 1 = (top - 1) + m := by omega
+    rw [h1, bvarsDesc_liftLooseBVars m (top - 1) n (by omega), h2]
+
+/-- Pure counterpart of `KernelModeled::subst_holes_concrete`: maps parameter fvars `0 ..< nP`
+to `.bvar (k + loc + (nP - 1 - idx))`, hole fvars `nP ..< hi` to `(targets[idx - nP]).liftLooseBVars
+(k + loc) 0`, and local field/binder fvars `hi ..< hi + loc` to `.bvar (k + (hi + loc - 1 - idx))`. -/
+def substHolesConcrete {md : Mode} (nP hi : Nat) (targets : List (Expr md)) (loc : Nat) :
+    Nat → Expr md → Expr md
+  | _, .bvar i => .bvar i
+  | k, .fvar idx ty =>
+    if idx < nP then .bvar (k + loc + (nP - 1 - idx))
+    else if idx < hi then (targets.getD (idx - nP) (.sort .zero)).liftLooseBVars (k + loc) 0
+    else if idx < hi + loc then .bvar (k + (hi + loc - 1 - idx))
+    else .fvar idx ty
+  | _, .sort u => .sort u
+  | _, .const n us => .const n us
+  | _, .lit l => .lit l
+  | k, .app f a =>
+    .app (substHolesConcrete nP hi targets loc k f) (substHolesConcrete nP hi targets loc k a)
+  | k, .lam t b m =>
+    .lam (substHolesConcrete nP hi targets loc k t) (substHolesConcrete nP hi targets loc (k + 1) b) m
+  | k, .forallE t b m =>
+    .forallE (substHolesConcrete nP hi targets loc k t) (substHolesConcrete nP hi targets loc (k + 1) b) m
+  | k, .letE t v b l =>
+    .letE (substHolesConcrete nP hi targets loc k t) (substHolesConcrete nP hi targets loc k v)
+      (substHolesConcrete nP hi targets loc (k + 1) b) l
+  | k, .proj s i e => .proj s i (substHolesConcrete nP hi targets loc k e)
+
+/-- Concrete targets for root block holes `m < memberNames.length`:
+`Const memberNames[m] us` applied to `[.bvar (nP - 1), …, .bvar 0]`. -/
+def rootHoleTargets {md : Mode} (memberNames : List (Key md)) (us : List Level) (nP : Nat) :
+    List (Expr md) :=
+  (List.range memberNames.length).map fun m =>
+    Expr.mkAppN (.const (memberNames.getD m default) us) (bvarsDesc nP nP)
+
+/-- Concrete targets pushed when entering a nested container group `grpNames` at `(us, pArgs)` from
+a base hole context `(nP, baseHi, baseTargets)`. -/
+def contHoleTargets {md : Mode} (nP baseHi : Nat) (baseTargets : List (Expr md))
+    (grpNames : List (Key md)) (us : List Level) (pArgs : List (Expr md)) :
+    List (Expr md) :=
+  let concArgs := pArgs.map (substHolesConcrete nP baseHi baseTargets 0 0)
+  (List.range grpNames.length).map fun c =>
+    Expr.mkAppN (.const (grpNames.getD c default) us) concArgs
+
+private theorem exprMkAppN_append {md : Mode} :
+    ∀ (f : Expr md) (as bs : List (Expr md)),
+      Expr.mkAppN f (as ++ bs) = Expr.mkAppN (Expr.mkAppN f as) bs
+  | _, [], _ => rfl
+  | f, a :: as, bs => exprMkAppN_append (.app f a) as bs
+
+private theorem liftLooseBVars_mkAppN {md : Mode} (n c : Nat) :
+    ∀ (f : Expr md) (as : List (Expr md)),
+      (Expr.mkAppN f as).liftLooseBVars n c =
+        Expr.mkAppN (f.liftLooseBVars n c) (as.map (·.liftLooseBVars n c))
+  | _, [] => rfl
+  | f, a :: as => liftLooseBVars_mkAppN n c (.app f a) as
+
+theorem substHolesConcrete_mkAppN {md : Mode} (nP hi : Nat) (targets : List (Expr md))
+    (loc k : Nat) :
+    ∀ (f : Expr md) (as : List (Expr md)),
+      substHolesConcrete nP hi targets loc k (Expr.mkAppN f as) =
+        Expr.mkAppN (substHolesConcrete nP hi targets loc k f)
+          (as.map (substHolesConcrete nP hi targets loc k))
+  | _, [] => rfl
+  | f, a :: as => by
+    simp only [Expr.mkAppN, List.map_cons, substHolesConcrete_mkAppN nP hi targets loc k (.app f a) as,
+      substHolesConcrete]
+
+private theorem liftLooseBVars_add_ge {md : Mode} :
+    ∀ (e : Expr md) (a b c : Nat), c ≤ a →
+      (e.liftLooseBVars a 0).liftLooseBVars b c = e.liftLooseBVars (a + b) 0
+  | .bvar i, a, b, c, hca => by
+    simp only [Expr.liftLooseBVars, Nat.zero_le, ↓reduceIte]
+    have hge : c ≤ i + a := by omega
+    simp only [hge, ↓reduceIte, Nat.add_assoc]
+  | .fvar _ _, _, _, _, _ | .sort _, _, _, _, _ | .const _ _, _, _, _, _ | .lit _, _, _, _, _ => rfl
+  | .app f x, a, b, c, hca => by
+    simp [Expr.liftLooseBVars, liftLooseBVars_add_ge f a b c hca, liftLooseBVars_add_ge x a b c hca]
+  | .lam t body _, a, b, c, hca | .forallE t body _, a, b, c, hca => by
+    simp only [Expr.liftLooseBVars]
+    congr 1
+    · exact liftLooseBVars_add_ge t a b c hca
+    · have go : ∀ (e : Expr md) (d : Nat),
+          (e.liftLooseBVars a d).liftLooseBVars b (c + d) = e.liftLooseBVars (a + b) d := by
+        intro e
+        induction e with
+        | bvar i =>
+          intro d
+          simp only [Expr.liftLooseBVars]
+          by_cases hid : d ≤ i
+          · have hge : c + d ≤ i + a := by omega
+            simp only [hid, ↓reduceIte, Expr.liftLooseBVars, hge, Nat.add_assoc]
+          · have hlt : ¬ (c + d ≤ i) := by omega
+            simp only [hid, ↓reduceIte, Expr.liftLooseBVars, hlt]
+        | fvar _ _ | sort _ | const _ _ | lit _ => intro _; rfl
+        | app f x ihf ihx => intro d; simp [Expr.liftLooseBVars, ihf d, ihx d]
+        | lam t x _ iht ihx | forallE t x _ iht ihx =>
+          intro d
+          have h1 := ihx (d + 1)
+          rw [show c + (d + 1) = c + d + 1 by omega] at h1
+          simp [Expr.liftLooseBVars, iht d, h1]
+        | letE t v x _ iht ihv ihx =>
+          intro d
+          have h1 := ihx (d + 1)
+          rw [show c + (d + 1) = c + d + 1 by omega] at h1
+          simp [Expr.liftLooseBVars, iht d, ihv d, h1]
+        | proj _ _ x ihx => intro d; simp [Expr.liftLooseBVars, ihx d]
+      exact go body 1
+  | .letE t v body _, a, b, c, hca => by
+    have go : ∀ (e : Expr md) (d : Nat),
+        (e.liftLooseBVars a d).liftLooseBVars b (c + d) = e.liftLooseBVars (a + b) d := by
+      intro e
+      induction e with
+      | bvar i =>
+        intro d
+        simp only [Expr.liftLooseBVars]
+        by_cases hid : d ≤ i
+        · have hge : c + d ≤ i + a := by omega
+          simp only [hid, ↓reduceIte, Expr.liftLooseBVars, hge, Nat.add_assoc]
+        · have hlt : ¬ (c + d ≤ i) := by omega
+          simp only [hid, ↓reduceIte, Expr.liftLooseBVars, hlt]
+      | fvar _ _ | sort _ | const _ _ | lit _ => intro _; rfl
+      | app f x ihf ihx => intro d; simp [Expr.liftLooseBVars, ihf d, ihx d]
+      | lam t x _ iht ihx | forallE t x _ iht ihx =>
+        intro d
+        have h1 := ihx (d + 1)
+        rw [show c + (d + 1) = c + d + 1 by omega] at h1
+        simp [Expr.liftLooseBVars, iht d, h1]
+      | letE t v x _ iht ihv ihx =>
+        intro d
+        have h1 := ihx (d + 1)
+        rw [show c + (d + 1) = c + d + 1 by omega] at h1
+        simp [Expr.liftLooseBVars, iht d, ihv d, h1]
+      | proj _ _ x ihx => intro d; simp [Expr.liftLooseBVars, ihx d]
+    simp only [Expr.liftLooseBVars, liftLooseBVars_add_ge t a b c hca,
+      liftLooseBVars_add_ge v a b c hca, go body 1]
+  | .proj _ _ e, a, b, c, hca => by
+    simp [Expr.liftLooseBVars, liftLooseBVars_add_ge e a b c hca]
+
+private theorem instantiate1Lift_liftLooseBVars_succ {md : Mode} (v : Expr md) :
+    ∀ (e : Expr md) (a j d : Nat), j < a →
+      (e.liftLooseBVars a d).instantiate1Lift v (j + d) = e.liftLooseBVars (a - 1) d
+  | .bvar i, a, j, d, hja => by
+    simp only [Expr.liftLooseBVars]
+    by_cases hid : d ≤ i
+    · simp only [hid, ↓reduceIte, Expr.instantiate1Lift]
+      have hne : i + a ≠ j + d := by omega
+      have hgt : j + d < i + a := by omega
+      simp only [hne, hgt, ↓reduceIte]
+      congr 1; omega
+    · simp only [hid, ↓reduceIte, Expr.instantiate1Lift]
+      have hne : i ≠ j + d := by omega
+      have hng : ¬ (j + d < i) := by omega
+      simp only [hne, hng, ↓reduceIte]
+  | .fvar _ _, _, _, _, _ | .sort _, _, _, _, _ | .const _ _, _, _, _, _ | .lit _, _, _, _, _ => rfl
+  | .app f x, a, j, d, hja => by
+    simp [Expr.liftLooseBVars, Expr.instantiate1Lift,
+      instantiate1Lift_liftLooseBVars_succ v f a j d hja,
+      instantiate1Lift_liftLooseBVars_succ v x a j d hja]
+  | .lam t b _, a, j, d, hja | .forallE t b _, a, j, d, hja => by
+    have hb := instantiate1Lift_liftLooseBVars_succ v b a j (d + 1) hja
+    rw [show j + (d + 1) = j + d + 1 by omega] at hb
+    simp [Expr.liftLooseBVars, Expr.instantiate1Lift,
+      instantiate1Lift_liftLooseBVars_succ v t a j d hja, hb]
+  | .letE t val b _, a, j, d, hja => by
+    have hb := instantiate1Lift_liftLooseBVars_succ v b a j (d + 1) hja
+    rw [show j + (d + 1) = j + d + 1 by omega] at hb
+    simp [Expr.liftLooseBVars, Expr.instantiate1Lift,
+      instantiate1Lift_liftLooseBVars_succ v t a j d hja,
+      instantiate1Lift_liftLooseBVars_succ v val a j d hja, hb]
+  | .proj _ _ e, a, j, d, hja => by
+    simp [Expr.liftLooseBVars, Expr.instantiate1Lift,
+      instantiate1Lift_liftLooseBVars_succ v e a j d hja]
+
+theorem substHolesConcrete_liftLooseBVars {md : Mode} (nP hi : Nat) (targets : List (Expr md))
+    (loc m : Nat) :
+    ∀ (e : Expr md) (k c : Nat), c ≤ k →
+      substHolesConcrete nP hi targets loc (k + m) (e.liftLooseBVars m c) =
+        (substHolesConcrete nP hi targets loc k e).liftLooseBVars m c
+  | .bvar i, k, c, _ => by
+    simp only [Expr.liftLooseBVars, substHolesConcrete]
+    split <;> rfl
+  | .fvar idx ty, k, c, hck => by
+    simp only [Expr.liftLooseBVars, substHolesConcrete]
+    split
+    · simp only [Expr.liftLooseBVars]
+      have hge : c ≤ k + loc + (nP - 1 - idx) := by omega
+      simp only [hge, ↓reduceIte]; congr 1; omega
+    · split
+      · rw [liftLooseBVars_add_ge _ (k + loc) m c (by omega)]
+        congr 1; omega
+      · split
+        · simp only [Expr.liftLooseBVars]
+          have hge : c ≤ k + (hi + loc - 1 - idx) := by omega
+          simp only [hge, ↓reduceIte]; congr 1; omega
+        · rfl
+  | .sort _, _, _, _ | .const _ _, _, _, _ | .lit _, _, _, _ => rfl
+  | .app f a, k, c, hck => by
+    simp [Expr.liftLooseBVars, substHolesConcrete,
+      substHolesConcrete_liftLooseBVars nP hi targets loc m f k c hck,
+      substHolesConcrete_liftLooseBVars nP hi targets loc m a k c hck]
+  | .lam t b _, k, c, hck | .forallE t b _, k, c, hck => by
+    have hb := substHolesConcrete_liftLooseBVars nP hi targets loc m b (k + 1) (c + 1) (by omega)
+    rw [show (k + 1) + m = (k + m) + 1 by omega] at hb
+    simp [Expr.liftLooseBVars, substHolesConcrete,
+      substHolesConcrete_liftLooseBVars nP hi targets loc m t k c hck, hb]
+  | .letE t v b _, k, c, hck => by
+    have hb := substHolesConcrete_liftLooseBVars nP hi targets loc m b (k + 1) (c + 1) (by omega)
+    rw [show (k + 1) + m = (k + m) + 1 by omega] at hb
+    simp [Expr.liftLooseBVars, substHolesConcrete,
+      substHolesConcrete_liftLooseBVars nP hi targets loc m t k c hck,
+      substHolesConcrete_liftLooseBVars nP hi targets loc m v k c hck, hb]
+  | .proj _ _ e, k, c, hck => by
+    simp [Expr.liftLooseBVars, substHolesConcrete,
+      substHolesConcrete_liftLooseBVars nP hi targets loc m e k c hck]
+
+theorem substHolesConcrete_instantiate1Lift {md : Mode} (nP hi : Nat) (targets : List (Expr md))
+    (loc : Nat) (v : Expr md) :
+    ∀ (b : Expr md) (k j : Nat),
+      substHolesConcrete nP hi targets loc (k + j) (b.instantiate1Lift v j) =
+        (substHolesConcrete nP hi targets loc (k + j + 1) b).instantiate1Lift
+          (substHolesConcrete nP hi targets loc k v) j
+  | .bvar i, k, j => by
+    simp only [Expr.instantiate1Lift, substHolesConcrete]
+    split
+    · exact substHolesConcrete_liftLooseBVars nP hi targets loc j v k 0 (Nat.zero_le k)
+    · split <;> rfl
+  | .fvar idx ty, k, j => by
+    simp only [Expr.instantiate1Lift, substHolesConcrete]
+    split
+    · simp only [Expr.instantiate1Lift]
+      have hne : k + j + 1 + loc + (nP - 1 - idx) ≠ j := by omega
+      have hgt : j < k + j + 1 + loc + (nP - 1 - idx) := by omega
+      simp only [hne, hgt, ↓reduceIte]; congr 1; omega
+    · split
+      · have h1 := instantiate1Lift_liftLooseBVars_succ
+          (substHolesConcrete nP hi targets loc k v)
+          (targets.getD (idx - nP) (.sort .zero)) (k + j + 1 + loc) j 0 (by omega)
+        simp only [Nat.add_zero] at h1
+        rw [h1]; congr 1; omega
+      · split
+        · simp only [Expr.instantiate1Lift]
+          have hne : k + j + 1 + (hi + loc - 1 - idx) ≠ j := by omega
+          have hgt : j < k + j + 1 + (hi + loc - 1 - idx) := by omega
+          simp only [hne, hgt, ↓reduceIte]; congr 1; omega
+        · rfl
+  | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => rfl
+  | .app f a, k, j => by
+    simp [Expr.instantiate1Lift, substHolesConcrete,
+      substHolesConcrete_instantiate1Lift nP hi targets loc v f k j,
+      substHolesConcrete_instantiate1Lift nP hi targets loc v a k j]
+  | .lam t b _, k, j | .forallE t b _, k, j => by
+    have hb := substHolesConcrete_instantiate1Lift nP hi targets loc v b k (j + 1)
+    rw [show k + (j + 1) = (k + j) + 1 by omega,
+        show (k + j) + 1 + 1 = (k + j + 1) + 1 by omega] at hb
+    simp [Expr.instantiate1Lift, substHolesConcrete,
+      substHolesConcrete_instantiate1Lift nP hi targets loc v t k j, hb]
+  | .letE t val b _, k, j => by
+    have hb := substHolesConcrete_instantiate1Lift nP hi targets loc v b k (j + 1)
+    rw [show k + (j + 1) = (k + j) + 1 by omega,
+        show (k + j) + 1 + 1 = (k + j + 1) + 1 by omega] at hb
+    simp [Expr.instantiate1Lift, substHolesConcrete,
+      substHolesConcrete_instantiate1Lift nP hi targets loc v t k j,
+      substHolesConcrete_instantiate1Lift nP hi targets loc v val k j, hb]
+  | .proj _ _ e, k, j => by
+    simp [Expr.instantiate1Lift, substHolesConcrete,
+      substHolesConcrete_instantiate1Lift nP hi targets loc v e k j]
+
+theorem substHolesConcrete_abstract1 {md : Mode} {nP hi : Nat} (hnP_le : nP ≤ hi)
+    (targets : List (Expr md)) (loc : Nat) :
+    ∀ (e : Expr md) (k : Nat),
+      substHolesConcrete nP hi targets loc (k + 1) (e.abstract1 (hi + loc) k) =
+        substHolesConcrete nP hi targets (loc + 1) k e
+  | .bvar _, _ => rfl
+  | .fvar idx ty, k => by
+    simp only [Expr.abstract1]
+    by_cases heq : idx = hi + loc
+    · subst heq
+      simp only [↓reduceIte, substHolesConcrete]
+      have h1 : ¬ (hi + loc < nP) := by omega
+      have h2 : ¬ (hi + loc < hi) := by omega
+      have h3 : hi + loc < hi + (loc + 1) := by omega
+      simp only [h1, h2, h3, ↓reduceIte]
+      congr 1; omega
+    · simp only [heq, ↓reduceIte, substHolesConcrete]
+      by_cases h1 : idx < nP
+      · simp only [h1, ↓reduceIte]; congr 1; omega
+      · by_cases h2 : idx < hi
+        · simp only [h1, h2, ↓reduceIte]; congr 1; omega
+        · by_cases hlt : idx < hi + loc
+          · have hlt' : idx < hi + (loc + 1) := by omega
+            simp only [h1, h2, hlt, hlt', ↓reduceIte]; congr 1; omega
+          · have hlt' : ¬ (idx < hi + (loc + 1)) := by omega
+            simp only [h1, h2, hlt, hlt', ↓reduceIte]
+  | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .app f a, k => by
+    simp [Expr.abstract1, substHolesConcrete,
+      substHolesConcrete_abstract1 hnP_le targets loc f k,
+      substHolesConcrete_abstract1 hnP_le targets loc a k]
+  | .lam t b _, k | .forallE t b _, k => by
+    simp [Expr.abstract1, substHolesConcrete,
+      substHolesConcrete_abstract1 hnP_le targets loc t k,
+      substHolesConcrete_abstract1 hnP_le targets loc b (k + 1)]
+  | .letE t v b _, k => by
+    simp [Expr.abstract1, substHolesConcrete,
+      substHolesConcrete_abstract1 hnP_le targets loc t k,
+      substHolesConcrete_abstract1 hnP_le targets loc v k,
+      substHolesConcrete_abstract1 hnP_le targets loc b (k + 1)]
+  | .proj _ _ e, k => by
+    simp [Expr.abstract1, substHolesConcrete,
+      substHolesConcrete_abstract1 hnP_le targets loc e k]
+
+private theorem exprEqPW_liftLooseBVars {md : Mode} (n : Nat) :
+    ∀ {e₁ e₂ : Expr md} (c : Nat), ExprEqPW e₁ e₂ →
+      ExprEqPW (e₁.liftLooseBVars n c) (e₂.liftLooseBVars n c)
+  | .bvar _, .bvar _, _, rfl => by unfold Expr.liftLooseBVars; split <;> rfl
+  | .fvar _ _, .fvar _ _, _, h => h
+  | .sort _, .sort _, _, h => h
+  | .const _ _, .const _ _, _, h => h
+  | .lit _, .lit _, _, h => h
+  | .app _ _, .app _ _, c, ⟨hf, ha⟩ =>
+    ⟨exprEqPW_liftLooseBVars n c hf, exprEqPW_liftLooseBVars n c ha⟩
+  | .lam _ _ _, .lam _ _ _, c, ⟨ht, hb, hpw⟩ =>
+    ⟨exprEqPW_liftLooseBVars n c ht, exprEqPW_liftLooseBVars n (c + 1) hb, hpw⟩
+  | .forallE _ _ _, .forallE _ _ _, c, ⟨ht, hb, hpw⟩ =>
+    ⟨exprEqPW_liftLooseBVars n c ht, exprEqPW_liftLooseBVars n (c + 1) hb, hpw⟩
+  | .letE _ _ _ _, .letE _ _ _ _, c, ⟨ht, hv, hb⟩ =>
+    ⟨exprEqPW_liftLooseBVars n c ht, exprEqPW_liftLooseBVars n c hv,
+      exprEqPW_liftLooseBVars n (c + 1) hb⟩
+  | .proj _ _ _, .proj _ _ _, c, ⟨hs, hi, he⟩ =>
+    ⟨hs, hi, exprEqPW_liftLooseBVars n c he⟩
+
+theorem exprEqPW_mkAppN {md : Mode} :
+    ∀ {f₁ f₂ : Expr md} {as₁ as₂ : List (Expr md)},
+      ExprEqPW f₁ f₂ → as₁.length = as₂.length →
+      (∀ i < as₁.length, ExprEqPW (as₁.getD i (.sort .zero)) (as₂.getD i (.sort .zero))) →
+      ExprEqPW (Expr.mkAppN f₁ as₁) (Expr.mkAppN f₂ as₂)
+  | _, _, [], [], hf, _, _ => hf
+  | _, _, _ :: _, [], _, hlen, _ => nomatch hlen
+  | _, _, [], _ :: _, _, hlen, _ => nomatch hlen
+  | f₁, f₂, a₁ :: as₁, a₂ :: as₂, hf, hlen, has => by
+    simp only [List.length_cons, Nat.succ.injEq] at hlen
+    exact exprEqPW_mkAppN (f₁ := .app f₁ a₁) (f₂ := .app f₂ a₂) (as₁ := as₁) (as₂ := as₂)
+      ⟨hf, has 0 (Nat.zero_lt_succ _)⟩ hlen fun i hi => has (i + 1) (Nat.succ_lt_succ hi)
+
+private theorem exprEqPW_trans {md : Mode} :
+    ∀ {e₁ e₂ e₃ : Expr md}, ExprEqPW e₁ e₂ → ExprEqPW e₂ e₃ → ExprEqPW e₁ e₃
+  | .bvar _, .bvar _, .bvar _, h1, h2 => h1.trans h2
+  | .fvar _ _, .fvar _ _, .fvar _ _, h1, h2 => h1.trans h2
+  | .sort _, .sort _, .sort _, h1, h2 => fun φ => (h1 φ).trans (h2 φ)
+  | .const _ _, .const _ _, .const _ _, ⟨hn1, hl1, hm1⟩, ⟨hn2, hl2, hm2⟩ =>
+    ⟨hn1.trans hn2, hl1.trans hl2, fun φ => (hm1 φ).trans (hm2 φ)⟩
+  | .lit _, .lit _, .lit _, h1, h2 => h1.trans h2
+  | .app _ _, .app _ _, .app _ _, ⟨hf1, ha1⟩, ⟨hf2, ha2⟩ =>
+    ⟨exprEqPW_trans hf1 hf2, exprEqPW_trans ha1 ha2⟩
+  | .lam _ _ _, .lam _ _ _, .lam _ _ _, ⟨ht1, hb1, hp1⟩, ⟨ht2, hb2, hp2⟩ =>
+    ⟨exprEqPW_trans ht1 ht2, exprEqPW_trans hb1 hb2, fun φ => (hp1 φ).trans (hp2 φ)⟩
+  | .forallE _ _ _, .forallE _ _ _, .forallE _ _ _, ⟨ht1, hb1, hp1⟩, ⟨ht2, hb2, hp2⟩ =>
+    ⟨exprEqPW_trans ht1 ht2, exprEqPW_trans hb1 hb2, fun φ => (hp1 φ).trans (hp2 φ)⟩
+  | .letE _ _ _ _, .letE _ _ _ _, .letE _ _ _ _, ⟨ht1, hv1, hb1⟩, ⟨ht2, hv2, hb2⟩ =>
+    ⟨exprEqPW_trans ht1 ht2, exprEqPW_trans hv1 hv2, exprEqPW_trans hb1 hb2⟩
+  | .proj _ _ _, .proj _ _ _, .proj _ _ _, ⟨hs1, hi1, he1⟩, ⟨hs2, hi2, he2⟩ =>
+    ⟨hs1.trans hs2, hi1.trans hi2, exprEqPW_trans he1 he2⟩
+
+theorem exprEqPW_substHolesConcrete {md : Mode} {nP hi loc : Nat}
+    {ts₁ ts₂ : List (Expr md)}
+    (hts : ∀ i < hi - nP, ExprEqPW (ts₁.getD i (.sort .zero)) (ts₂.getD i (.sort .zero))) :
+    ∀ (k : Nat) {e₁ e₂ : Expr md}, ExprEqPW e₁ e₂ →
+      ExprEqPW (substHolesConcrete nP hi ts₁ loc k e₁) (substHolesConcrete nP hi ts₂ loc k e₂)
+  | _, .bvar _, .bvar _, rfl => rfl
+  | k, .fvar idx _, .fvar idx' _, h => by
+    have hidx : idx = idx' := h
+    subst hidx
+    simp only [substHolesConcrete]
+    split
+    · rfl
+    · split
+      · exact exprEqPW_liftLooseBVars (k + loc) 0 (hts (idx - nP) (by omega))
+      · split <;> rfl
+  | _, .sort _, .sort _, h => h
+  | _, .const _ _, .const _ _, h => h
+  | _, .lit _, .lit _, h => h
+  | k, .app _ _, .app _ _, ⟨hf, ha⟩ =>
+    ⟨exprEqPW_substHolesConcrete hts k hf, exprEqPW_substHolesConcrete hts k ha⟩
+  | k, .lam _ _ _, .lam _ _ _, ⟨ht, hb, hpw⟩ =>
+    ⟨exprEqPW_substHolesConcrete hts k ht, exprEqPW_substHolesConcrete hts (k + 1) hb, hpw⟩
+  | k, .forallE _ _ _, .forallE _ _ _, ⟨ht, hb, hpw⟩ =>
+    ⟨exprEqPW_substHolesConcrete hts k ht, exprEqPW_substHolesConcrete hts (k + 1) hb, hpw⟩
+  | k, .letE _ _ _ _, .letE _ _ _ _, ⟨ht, hv, hb⟩ =>
+    ⟨exprEqPW_substHolesConcrete hts k ht, exprEqPW_substHolesConcrete hts k hv,
+      exprEqPW_substHolesConcrete hts (k + 1) hb⟩
+  | k, .proj _ _ _, .proj _ _ _, ⟨hs, hi', he⟩ =>
+    ⟨hs, hi', exprEqPW_substHolesConcrete hts k he⟩
+
+private theorem substHolesConcrete_uPhApp?_eq {md : Mode} {nP k : Nat} :
+    ∀ (n : Nat) {e : Expr md} {c : Key md} {vs : List Level},
+      n ≤ nP → uPhApp? 0 e n = some (c, vs) →
+      substHolesConcrete nP nP [] 0 k e =
+        Expr.mkAppN (.const c vs) (bvarsDesc (k + nP) n)
+  | 0, .const c vs, c', vs', _, h => by
+    simp only [uPhApp?, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩
+    rfl
+  | 0, .bvar _, _, _, _, h | 0, .fvar _ _, _, _, _, h | 0, .sort _, _, _, _, h
+  | 0, .app _ _, _, _, _, h | 0, .lam _ _ _, _, _, _, h | 0, .forallE _ _ _, _, _, _, h
+  | 0, .letE _ _ _ _, _, _, _, h | 0, .lit _, _, _, _, h | 0, .proj _ _ _, _, _, _, h => by
+    simp [uPhApp?] at h
+  | n + 1, .app f (.fvar j ty), c', vs', hle, h => by
+    simp only [uPhApp?] at h
+    split at h
+    · rename_i hj
+      have hj_eq : j = n := by omega
+      subst j
+      have ih := substHolesConcrete_uPhApp?_eq (nP := nP) (k := k) n (by omega) h
+      have hbd : bvarsDesc (md := md) (k + nP) (n + 1) =
+          bvarsDesc (k + nP) n ++ [.bvar (k + nP - 1 - n)] := by
+        have go : ∀ (top m : Nat), m < top →
+            bvarsDesc (md := md) top (m + 1) = bvarsDesc top m ++ [.bvar (top - 1 - m)] := by
+          intro top m
+          induction m generalizing top with
+          | zero => intro _; simp [bvarsDesc]
+          | succ m ih' =>
+            intro hlt
+            change .bvar (top - 1) :: bvarsDesc (top - 1) (m + 1) =
+              (.bvar (top - 1) :: bvarsDesc (top - 1) m) ++ [.bvar (top - 1 - (m + 1))]
+            rw [List.cons_append, ih' (top - 1) (by omega)]
+            congr 1; congr 1; congr 1; congr 1; omega
+        exact go (k + nP) n (by omega)
+      rw [hbd, exprMkAppN_append]
+      simp only [Expr.mkAppN, substHolesConcrete, Nat.zero_add, show n < nP by omega, ↓reduceIte, ih]
+      congr 1; congr 1; omega
+    · simp at h
+  | _ + 1, .bvar _, _, _, _, h | _ + 1, .fvar _ _, _, _, _, h | _ + 1, .sort _, _, _, _, h
+  | _ + 1, .const _ _, _, _, _, h | _ + 1, .lam _ _ _, _, _, _, h | _ + 1, .forallE _ _ _, _, _, _, h
+  | _ + 1, .letE _ _ _ _, _, _, _, h | _ + 1, .lit _, _, _, _, h | _ + 1, .proj _ _ _, _, _, _, h
+  | _ + 1, .app _ (.bvar _), _, _, _, h | _ + 1, .app _ (.sort _), _, _, _, h
+  | _ + 1, .app _ (.const _ _), _, _, _, h | _ + 1, .app _ (.app _ _), _, _, _, h
+  | _ + 1, .app _ (.lam _ _ _), _, _, _, h | _ + 1, .app _ (.forallE _ _ _), _, _, _, h
+  | _ + 1, .app _ (.letE _ _ _ _), _, _, _, h | _ + 1, .app _ (.lit _), _, _, _, h
+  | _ + 1, .app _ (.proj _ _ _), _, _, _, h => by
+    simp [uPhApp?] at h
+
+private theorem findIdx?_go_spec {α : Type _} (p : α → Bool) :
+    ∀ (l : List α) (i m : Nat), List.findIdx?.go p l i = some m →
+      i ≤ m ∧ ∃ hm : m - i < l.length, p l[m - i] = true
+  | [], _, _, h => by simp [List.findIdx?.go] at h
+  | x :: xs, i, m, h => by
+    simp only [List.findIdx?.go] at h
+    cases hp : p x with
+    | true =>
+      simp only [hp, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      exact ⟨Nat.le_refl _, by simp, by simpa using hp⟩
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨hle, hlt, hpx⟩ := findIdx?_go_spec p xs (i + 1) m h
+      have hsub : m - i = (m - (i + 1)) + 1 := by omega
+      exact ⟨by omega, by simp; omega, by simp [hsub, hpx]⟩
+
+/-- Substituting `rootHoleTargets` back into a root-hole-abstracted term (`uNestCanonSub` +
+`uNestKeyMap fvsP holes0`) recovers the exact parameter-closing `substHolesConcrete nP nP []`. -/
+theorem substHolesConcrete_uNestAbs_eq {md : Mode} {memberNames : List (Key md)}
+    {us : List Level} {nP : Nat} {fvsP holes0 : List (Expr md)}
+    (hmem_len : holes0.length = memberNames.length)
+    (hfvs_len : fvsP.length = nP)
+    (hfvs : ∀ p < nP, ∃ ty, fvsP[p]? = some (.fvar p ty))
+    (hholes : ∀ m < memberNames.length, ∃ ty, holes0[m]? = some (.fvar (nP + m) ty)) :
+    ∀ (k : Nat) (e : Expr md), e.fvarsBelow nP →
+      substHolesConcrete nP (nP + memberNames.length) (rootHoleTargets memberNames us nP) 0 k
+        (uReplaceFVars (uNestKeyMap fvsP holes0)
+          (uReplaceApps (uNestCanonSub memberNames us nP) 0 nP e)) =
+      substHolesConcrete nP nP [] 0 k e := by
+  have hhole_app : ∀ (e : Expr md) (k : Nat) (r : Expr md),
+      uAppHole? (uNestCanonSub memberNames us nP) 0 nP e = some r →
+      substHolesConcrete nP (nP + memberNames.length) (rootHoleTargets memberNames us nP) 0 k
+        (uReplaceFVars (uNestKeyMap fvsP holes0) r) =
+      substHolesConcrete nP nP [] 0 k e := by
+    intro e k r hh
+    unfold uAppHole? at hh
+    cases hp : uPhApp? 0 e nP with
+    | none => rw [hp] at hh; cases hh
+    | some p =>
+      rcases p with ⟨c, vs⟩
+      rw [hp, Option.bind_some] at hh
+      unfold uNestCanonSub at hh
+      split at hh
+      · rename_i hvs_eq
+        have hvs : vs = us := beq_iff_eq.mp hvs_eq
+        subst vs
+        cases hidx : memberNames.findIdx? (· == c) with
+        | none => rw [hidx] at hh; cases hh
+        | some m =>
+          rw [hidx, Option.map_some, Option.some.injEq] at hh
+          subst hh
+          obtain ⟨_, hm_lt, hm_p⟩ := findIdx?_go_spec (· == c) memberNames 0 m hidx
+          simp only [Nat.sub_zero] at hm_lt hm_p
+          have hm_eq : memberNames[m] = c := beq_iff_eq.mp hm_p
+          obtain ⟨ty_m, hhole_m⟩ := hholes m hm_lt
+          have hkm : uNestKeyMap fvsP holes0 (nP + m) = some (.fvar (nP + m) ty_m) := by
+            unfold uNestKeyMap
+            rw [hfvs_len]
+            have h1 : ¬ (nP + m < nP) := by omega
+            simp only [h1, ↓reduceIte, Nat.add_sub_cancel_left]
+            exact hhole_m
+          simp only [uReplaceFVars, hkm, Option.getD_some, substHolesConcrete]
+          have h1 : ¬ (nP + m < nP) := by omega
+          have h2 : nP + m < nP + memberNames.length := by omega
+          simp only [h1, h2, ↓reduceIte, Nat.add_sub_cancel_left, Nat.add_zero]
+          have hrt_get : (rootHoleTargets memberNames us nP).getD m (.sort .zero) =
+              Expr.mkAppN (.const c us) (bvarsDesc nP nP) := by
+            simp only [rootHoleTargets, List.getD_eq_getElem?_getD, List.getElem?_map,
+              List.getElem?_range hm_lt, Option.map_some, Option.getD_some,
+              List.getElem?_eq_getElem hm_lt, hm_eq]
+          rw [hrt_get, liftLooseBVars_mkAppN, Expr.liftLooseBVars,
+            bvarsDesc_liftLooseBVars k nP nP (Nat.le_refl _), Nat.add_comm nP k]
+          exact (substHolesConcrete_uPhApp?_eq (nP := nP) (k := k) nP (Nat.le_refl _) hp).symm
+      · cases hh
+  intro k e
+  induction e generalizing k with
+  | bvar _ | sort _ | lit _ => intro _; rfl
+  | fvar idx ty =>
+    intro hfv
+    have hlt : idx < nP := hfv
+    obtain ⟨ty_p, hfv_p⟩ := hfvs idx hlt
+    have hkm : uNestKeyMap fvsP holes0 idx = some (.fvar idx ty_p) := by
+      unfold uNestKeyMap
+      simp only [hfvs_len, hlt, ↓reduceIte]
+      exact hfv_p
+    simp only [uReplaceApps, uReplaceFVars, hkm, Option.getD_some, substHolesConcrete, hlt, ↓reduceIte]
+  | const c vs =>
+    intro _
+    unfold uReplaceApps
+    cases hh : uAppHole? (uNestCanonSub memberNames us nP) 0 nP (.const c vs) with
+    | some r => rw [Option.getD_some]; exact hhole_app (.const c vs) k r hh
+    | none => rfl
+  | app f a ihf iha =>
+    intro ⟨hf, ha⟩
+    unfold uReplaceApps
+    cases hh : uAppHole? (uNestCanonSub memberNames us nP) 0 nP (.app f a) with
+    | some r => rw [Option.getD_some]; exact hhole_app (.app f a) k r hh
+    | none =>
+      simp only [Option.getD_none, uReplaceFVars, substHolesConcrete, ihf k hf, iha k ha]
+  | lam t b _ iht ihb =>
+    intro ⟨ht, hb⟩
+    simp only [uReplaceApps, uReplaceFVars, substHolesConcrete, iht k ht, ihb (k + 1) hb]
+  | forallE t b _ iht ihb =>
+    intro ⟨ht, hb⟩
+    simp only [uReplaceApps, uReplaceFVars, substHolesConcrete, iht k ht, ihb (k + 1) hb]
+  | letE t v b _ iht ihv ihb =>
+    intro ⟨ht, hv, hb⟩
+    simp only [uReplaceApps, uReplaceFVars, substHolesConcrete, iht k ht, ihv k hv, ihb (k + 1) hb]
+  | proj _ _ e ihe =>
+    intro he
+    simp only [uReplaceApps, uReplaceFVars, substHolesConcrete, ihe k he]
+
 mutual
 
 /-- Rules-tier positivity derivation for a single field over any `J : JudgementsW md`,
-mirroring nested-container `PosFieldD` field-for-field. -/
-inductive ModeledPosFieldD (J : JudgementsW md) (env : Env md) :
-    ModeledPosCtx md → Nat → Expr md → Expr md → Prop where
-  | constSelf {ctx : ModeledPosCtx md} {dep : Nat} {e : Expr md} :
+mirroring nested-container `PosFieldD` field-for-field and carrying `WsGoal` concrete-target
+alignment for recursor field normalization. -/
+inductive ModeledPosFieldD (J : JudgementsW md) (WsGoal : Expr md → Expr md → Prop)
+    (env : Env md) (rootTargets : List (Expr md)) :
+    ModeledPosCtx md → List (Expr md) → Nat → Expr md → Expr md → Prop where
+  | constSelf {ctx : ModeledPosCtx md} {targets : List (Expr md)} {dep : Nat} {e : Expr md} :
       exprMemberFree ctx.names e = true →
       exprNoFvarIn ctx.nP ctx.hi e = true →
-      ModeledPosFieldD J env ctx dep e e
-  | const {ctx : ModeledPosCtx md} {dep : Nat} {e w : Expr md} :
+      ModeledPosFieldD J WsGoal env rootTargets ctx targets dep e e
+  | const {ctx : ModeledPosCtx md} {targets : List (Expr md)} {dep : Nat} {e w : Expr md} :
       J.whnf env dep e w →
       exprMemberFree ctx.names w = true →
       exprNoFvarIn ctx.nP ctx.hi w = true →
-      ModeledPosFieldD J env ctx dep e w
-  | pi {ctx : ModeledPosCtx md} {dep : Nat} {e dom body bodyNf : Expr md} {mb : BinderMeta} :
+      ModeledPosFieldD J WsGoal env rootTargets ctx targets dep e w
+  | pi {ctx : ModeledPosCtx md} {targets : List (Expr md)} {dep : Nat}
+      {e dom body bodyNf : Expr md} {mb : BinderMeta} :
       J.whnf env dep e (.forallE dom body mb) →
       exprMemberFree ctx.names dom = true →
       exprNoFvarIn ctx.nP ctx.hi dom = true →
-      ModeledPosFieldD J env ctx (dep + 1) (body.instantiate1 (.fvar dep dom)) bodyNf →
-      ModeledPosFieldD J env ctx dep e (.forallE dom (bodyNf.abstract1 dep) mb)
-  | hole {ctx : ModeledPosCtx md} {dep m : Nat} {e hty : Expr md} {args : List (Expr md)} :
+      ModeledPosFieldD J WsGoal env rootTargets ctx targets (dep + 1)
+        (body.instantiate1 (.fvar dep dom)) bodyNf →
+      ModeledPosFieldD J WsGoal env rootTargets ctx targets dep e (.forallE dom (bodyNf.abstract1 dep) mb)
+  | hole {ctx : ModeledPosCtx md} {targets : List (Expr md)} {dep m : Nat}
+      {e hty : Expr md} {args : List (Expr md)} :
       J.whnf env dep e (Expr.mkAppN (.fvar (ctx.nP + m) hty) args) →
       m < ctx.totalHoles →
       args.length = ctx.holeAr m →
       (∀ a ∈ args, exprMemberFree ctx.names a = true ∧ exprNoFvarIn ctx.nP ctx.hi a = true) →
-      ModeledPosFieldD J env ctx dep e (Expr.mkAppN (.fvar (ctx.nP + m) hty) args)
-  | cont {ctx ctxBase : ModeledPosCtx md} {dep : Nat} {e : Expr md} {C : Key md}
-      {cvC : ConstantVal md} {capsC : IndCaps md} {nPc : Nat}
+      ModeledPosFieldD J WsGoal env rootTargets ctx targets dep e
+        (Expr.mkAppN (.fvar (ctx.nP + m) hty) args)
+  | cont {ctx ctxBase : ModeledPosCtx md} {targets baseTargets : List (Expr md)}
+      {dep : Nat} {e : Expr md} {C : Key md}
+      {cvC : ConstantVal md} {capsC : IndCaps md}
       {us : List Level} {pArgs iArgs : List (Expr md)}
       {bs : Level} {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)} :
-      (ctxBase = ctx ∨ ctxBase = ctx.resetCont) →
+      ((ctxBase = ctx ∧ baseTargets = targets) ∨
+        (ctxBase = ctx.resetCont ∧ baseTargets = rootTargets)) →
       J.whnf env dep e (Expr.mkAppN (.const C us) (pArgs ++ iArgs)) →
       env.find? C = some (.indInfo cvC capsC) →
       C ≠ Ix.Kernel.quotName →
       ctx.names.contains C = false →
-      grpNames ≠ [] →
+      capsC.all ≠ [] →
       us.length = cvC.levelParams.length →
-      pArgs.length = nPc →
+      pArgs.length = capsC.nparams →
       (∀ d ∈ pArgs, d.looseBVarsBounded 0 = true ∧ d.fvarsBelow ctxBase.hi ∧
         exprMemberFree ctx.names d = true) →
       (∀ a ∈ iArgs, exprMemberFree ctx.names a = true ∧ exprNoFvarIn ctx.nP ctx.hi a = true) →
       ctx.sort = some bs →
       grpNames.Nodup →
+      (∀ x, x ∈ grpNames ↔ x ∈ capsC.all) →
       cIdxs.length = grpNames.length →
       instTys.length = grpNames.length →
       (∃ cC, cC < grpNames.length ∧ grpNames.getD cC default = C ∧ iArgs.length = cIdxs.getD cC 0) →
       (∃ tyF, J.infer env ctxBase.hi (Expr.mkAppN (.const (grpNames.getD 0 default) us) pArgs) tyF) →
       (∀ c, c < grpNames.length →
-        ModeledPosContMem J env ctx ctxBase cvC.levelParams nPc us pArgs bs grpNames cIdxs instTys c) →
-      ModeledPosFieldD J env ctx dep e (Expr.mkAppN (.const C us) (pArgs ++ iArgs))
+        ModeledPosContMem J WsGoal env rootTargets ctx ctxBase baseTargets
+          cvC.levelParams capsC.nparams us pArgs bs grpNames cIdxs instTys c) →
+      ModeledPosFieldD J WsGoal env rootTargets ctx targets dep e
+        (Expr.mkAppN (.const C us) (pArgs ++ iArgs))
 
 /-- Per-member container witness inside `ModeledPosFieldD.cont`. -/
-inductive ModeledPosContMem (J : JudgementsW md) (env : Env md) :
-    ModeledPosCtx md → ModeledPosCtx md → List LevelParam → Nat → List Level → List (Expr md) →
+inductive ModeledPosContMem (J : JudgementsW md) (WsGoal : Expr md → Expr md → Prop)
+    (env : Env md) (rootTargets : List (Expr md)) :
+    ModeledPosCtx md → ModeledPosCtx md → List (Expr md) →
+    List LevelParam → Nat → List Level → List (Expr md) →
     Level → List (Key md) → List Nat → List (Expr md) → Nat → Prop where
-  | mk {ctx ctxBase : ModeledPosCtx md} {lpsC : List LevelParam} {nPc : Nat}
+  | mk {ctx ctxBase : ModeledPosCtx md} {baseTargets : List (Expr md)}
+      {lpsC : List LevelParam} {nPc : Nat}
       {us : List Level} {pArgs : List (Expr md)} {bs sM : Level}
       {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)}
       {c : Nat} {cvCm : ConstantVal md} {capsCm : IndCaps md}
-      {ibs : List (Expr md × BinderMeta)} {ctorKeys : List (Key md)}
+      {ibs : List (Expr md × BinderMeta)}
       {ctors : List (ConstantVal md × Nat)} :
       env.find? (grpNames.getD c default) = some (.indInfo cvCm capsCm) →
       cvCm.levelParams = lpsC →
@@ -186,18 +776,21 @@ inductive ModeledPosContMem (J : JudgementsW md) (env : Env md) :
       (instTys.getD c default).stripPis (cIdxs.getD c 0) = some (ibs, .sort sM) →
       (∀ φ : LevelParam → Nat, Level.eval φ sM = Level.eval φ bs) →
       (∀ b ∈ ibs, exprNoFvarIn ctx.nP ctxBase.hi b.1 = true) →
-      ctors.length = ctorKeys.length →
+      ctors.length = capsCm.ctors.length →
       (∀ j (hj : j < ctors.length),
-        ModeledPosContCtor J env ctxBase nPc us pArgs grpNames cIdxs instTys c
-          (ctorKeys.getD j default) ctors[j].1 ctors[j].2) →
-      ModeledPosContMem J env ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c
+        ModeledPosContCtor J WsGoal env rootTargets ctxBase baseTargets nPc us pArgs
+          grpNames cIdxs instTys c (capsCm.ctors.getD j default) ctors[j].1 ctors[j].2) →
+      ModeledPosContMem J WsGoal env rootTargets ctx ctxBase baseTargets
+        lpsC nPc us pArgs bs grpNames cIdxs instTys c
 
 /-- Per-constructor container witness inside `ModeledPosContMem`. -/
-inductive ModeledPosContCtor (J : JudgementsW md) (env : Env md) :
-    ModeledPosCtx md → Nat → List Level → List (Expr md) →
+inductive ModeledPosContCtor (J : JudgementsW md) (WsGoal : Expr md → Expr md → Prop)
+    (env : Env md) (rootTargets : List (Expr md)) :
+    ModeledPosCtx md → List (Expr md) → Nat → List Level → List (Expr md) →
     List (Key md) → List Nat → List (Expr md) →
     Nat → Key md → ConstantVal md → Nat → Prop where
-  | mk {ctxBase : ModeledPosCtx md} {nPc : Nat} {us : List Level} {pArgs : List (Expr md)}
+  | mk {ctxBase : ModeledPosCtx md} {baseTargets : List (Expr md)}
+      {nPc : Nat} {us : List Level} {pArgs : List (Expr md)}
       {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)}
       {c : Nat} {ctorKey : Key md} {cvCj : ConstantVal md} {nFj : Nat}
       {instCur ty_cj : Expr md} {s_cj : Level}
@@ -209,27 +802,41 @@ inductive ModeledPosContCtor (J : JudgementsW md) (env : Env md) :
         (cvCj.type.instantiateLevelParams cvCj.levelParams us) = some instCur →
       J.infer env (ctxBase.hi + grpNames.length) instCur ty_cj →
       J.sort env (ctxBase.hi + grpNames.length) ty_cj s_cj →
-      ModeledPosTeleD J env (ctxBase.pushCont cIdxs) (ctxBase.hi + grpNames.length) nFj 0
-        instCur ords nfs (ctxBase.totalHoles + c) resArgs →
-      ModeledPosContCtor J env ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj
+      ModeledPosTeleD J WsGoal env rootTargets (ctxBase.pushCont cIdxs)
+        (baseTargets ++ contHoleTargets ctxBase.nP ctxBase.hi baseTargets grpNames us pArgs)
+        (ctxBase.hi + grpNames.length) nFj 0 instCur ords nfs (ctxBase.totalHoles + c) resArgs →
+      ModeledPosContCtor J WsGoal env rootTargets ctxBase baseTargets nPc us pArgs
+        grpNames cIdxs instTys c ctorKey cvCj nFj
 
-/-- Rules-tier positivity derivation for a constructor's field telescope. -/
-inductive ModeledPosTeleD (J : JudgementsW md) (env : Env md) :
-    ModeledPosCtx md → Nat → Nat → Nat → Expr md → List Bool → List (Expr md) → Nat → List (Expr md) → Prop where
-  | nil {ctx : ModeledPosCtx md} {base j m : Nat} {hty : Expr md} {resArgs : List (Expr md)} :
+/-- Rules-tier positivity derivation for a constructor's field telescope, carrying `WsGoal`
+concrete-target agreement for every field domain. -/
+inductive ModeledPosTeleD (J : JudgementsW md) (WsGoal : Expr md → Expr md → Prop)
+    (env : Env md) (rootTargets : List (Expr md)) :
+    ModeledPosCtx md → List (Expr md) → Nat → Nat → Nat → Expr md →
+    List Bool → List (Expr md) → Nat → List (Expr md) → Prop where
+  | nil {ctx : ModeledPosCtx md} {targets : List (Expr md)} {base j m : Nat}
+      {hty : Expr md} {resArgs : List (Expr md)} :
       m < ctx.totalHoles →
       resArgs.length = ctx.holeAr m →
       (∀ a ∈ resArgs, exprMemberFree ctx.names a = true ∧ exprNoFvarIn ctx.nP ctx.hi a = true) →
-      ModeledPosTeleD J env ctx base 0 j (Expr.mkAppN (.fvar (ctx.nP + m) hty) resArgs) [] [] m resArgs
-  | cons {ctx : ModeledPosCtx md} {base nF j m : Nat} {dom body domNf : Expr md} {mb : BinderMeta}
+      ModeledPosTeleD J WsGoal env rootTargets ctx targets base 0 j
+        (Expr.mkAppN (.fvar (ctx.nP + m) hty) resArgs) [] [] m resArgs
+  | cons {ctx : ModeledPosCtx md} {targets : List (Expr md)} {base nF j m : Nat}
+      {dom body domNf : Expr md} {mb : BinderMeta}
       {ord : Bool} {ords : List Bool} {restNfs resArgs : List (Expr md)} :
-      ModeledPosFieldD J env ctx (base + j) dom domNf →
+      ModeledPosFieldD J WsGoal env rootTargets ctx targets (base + j) dom domNf →
       (ord = true → exprNoFvarIn ctx.nP ctx.hi domNf = true) →
       (ord = false → body.looseBVarsBounded 0 = true ∧
         ∀ nf ∈ restNfs, exprNoFvarIn (base + j) (base + j + 1) nf = true) →
-      ModeledPosTeleD J env ctx base nF (j + 1) (body.instantiate1 (.fvar (base + j) dom))
-        ords restNfs m resArgs →
-      ModeledPosTeleD J env ctx base (nF + 1) j (.forallE dom body mb) (ord :: ords) (domNf :: restNfs) m resArgs
+      ((ord = true ∧ exprMemberFree ctx.names dom = true ∧ exprNoFvarIn ctx.nP ctx.hi dom = true) ∨
+        ∃ dom_conc ws : Expr md,
+          ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (base + j - ctx.hi) 0 dom) dom_conc ∧
+          WsGoal dom_conc ws ∧
+          ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (base + j - ctx.hi) 0 domNf) ws) →
+      ModeledPosTeleD J WsGoal env rootTargets ctx targets base nF (j + 1)
+        (body.instantiate1 (.fvar (base + j) dom)) ords restNfs m resArgs →
+      ModeledPosTeleD J WsGoal env rootTargets ctx targets base (nF + 1) j
+        (.forallE dom body mb) (ord :: ords) (domNf :: restNfs) m resArgs
 
 end
 
@@ -237,46 +844,57 @@ mutual
 
 /-- Covariant transport of `ModeledPosFieldD` along any `JudgementsWHom`. -/
 theorem ModeledPosFieldD.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
-    {env : Env md} {ctx : ModeledPosCtx md} {dep : Nat} {e nf : Expr md}
-    (h : ModeledPosFieldD J₁ env ctx dep e nf) : ModeledPosFieldD J₂ env ctx dep e nf :=
+    {WsGoal : Expr md → Expr md → Prop} {env : Env md} {rootTargets : List (Expr md)}
+    {ctx : ModeledPosCtx md} {targets : List (Expr md)} {dep : Nat} {e nf : Expr md}
+    (h : ModeledPosFieldD J₁ WsGoal env rootTargets ctx targets dep e nf) :
+    ModeledPosFieldD J₂ WsGoal env rootTargets ctx targets dep e nf :=
   match h with
   | .constSelf hmf hnf => .constSelf hmf hnf
   | .const hw hmf hnf => .const (hH.whnf hw) hmf hnf
   | .pi hw hmf hnf hb => .pi (hH.whnf hw) hmf hnf (hb.mapJ hH)
   | .hole hw hm hlen hargs => .hole (hH.whnf hw) hm hlen hargs
-  | .cont hbase hw hf hnq hnm hne hlu hlp hp hi hsort hnd hcl hil hiAr hinfF hrec =>
-    .cont hbase (hH.whnf hw) hf hnq hnm hne hlu hlp hp hi hsort hnd hcl hil hiAr
+  | .cont hbase hw hf hnq hnm hne hlu hlp hp hi hsort hnd hiff hcl hil hiAr hinfF hrec =>
+    .cont hbase (hH.whnf hw) hf hnq hnm hne hlu hlp hp hi hsort hnd hiff hcl hil hiAr
       (let ⟨tyF, h⟩ := hinfF; ⟨tyF, hH.infer h⟩)
       fun c hc => (hrec c hc).mapJ hH
 
 theorem ModeledPosContMem.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
-    {env : Env md} {ctx ctxBase : ModeledPosCtx md} {lpsC : List LevelParam} {nPc : Nat}
+    {WsGoal : Expr md → Expr md → Prop} {env : Env md} {rootTargets : List (Expr md)}
+    {ctx ctxBase : ModeledPosCtx md} {baseTargets : List (Expr md)}
+    {lpsC : List LevelParam} {nPc : Nat}
     {us : List Level} {pArgs : List (Expr md)} {bs : Level}
     {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)} {c : Nat}
-    (h : ModeledPosContMem J₁ env ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c) :
-    ModeledPosContMem J₂ env ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c :=
+    (h : ModeledPosContMem J₁ WsGoal env rootTargets ctx ctxBase baseTargets
+      lpsC nPc us pArgs bs grpNames cIdxs instTys c) :
+    ModeledPosContMem J₂ WsGoal env rootTargets ctx ctxBase baseTargets
+      lpsC nPc us pArgs bs grpNames cIdxs instTys c :=
   match h with
   | .mk hf hlps hinst hst hev hno hclen hctors =>
     .mk hf hlps hinst hst hev hno hclen fun j hj => (hctors j hj).mapJ hH
 
 theorem ModeledPosContCtor.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
-    {env : Env md} {ctxBase : ModeledPosCtx md} {nPc : Nat} {us : List Level}
+    {WsGoal : Expr md → Expr md → Prop} {env : Env md} {rootTargets : List (Expr md)}
+    {ctxBase : ModeledPosCtx md} {baseTargets : List (Expr md)}
+    {nPc : Nat} {us : List Level}
     {pArgs : List (Expr md)} {grpNames : List (Key md)} {cIdxs : List Nat}
     {instTys : List (Expr md)} {c : Nat} {ctorKey : Key md} {cvCj : ConstantVal md} {nFj : Nat}
-    (h : ModeledPosContCtor J₁ env ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj) :
-    ModeledPosContCtor J₂ env ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj :=
+    (h : ModeledPosContCtor J₁ WsGoal env rootTargets ctxBase baseTargets
+      nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj) :
+    ModeledPosContCtor J₂ WsGoal env rootTargets ctxBase baseTargets
+      nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj :=
   match h with
   | .mk hf hcr hinf hsort htele =>
     .mk hf hcr (hH.infer hinf) (hH.sort hsort) (htele.mapJ hH)
 
 theorem ModeledPosTeleD.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
-    {env : Env md} {ctx : ModeledPosCtx md} {base nF j m : Nat}
+    {WsGoal : Expr md → Expr md → Prop} {env : Env md} {rootTargets : List (Expr md)}
+    {ctx : ModeledPosCtx md} {targets : List (Expr md)} {base nF j m : Nat}
     {e : Expr md} {ords : List Bool} {nfs resArgs : List (Expr md)}
-    (h : ModeledPosTeleD J₁ env ctx base nF j e ords nfs m resArgs) :
-    ModeledPosTeleD J₂ env ctx base nF j e ords nfs m resArgs :=
+    (h : ModeledPosTeleD J₁ WsGoal env rootTargets ctx targets base nF j e ords nfs m resArgs) :
+    ModeledPosTeleD J₂ WsGoal env rootTargets ctx targets base nF j e ords nfs m resArgs :=
   match h with
   | .nil hm hlen hargs => .nil hm hlen hargs
-  | .cons hf hord hu4 hrest => .cons (hf.mapJ hH) hord hu4 (hrest.mapJ hH)
+  | .cons hf hord hu4 hws hrest => .cons (hf.mapJ hH) hord hu4 hws (hrest.mapJ hH)
 
 end
 
@@ -309,11 +927,15 @@ structure InstalledContFacts (c : ScopedCtx) : Prop where
     ∃ (ms : Array Ixon.MutConst) (ak : Nat),
       Ix.Cert.recordAt c.E cblk = some cb ∧
       cb.info = .muts ms ∧
-      0 < ak ∧ ak ≤ ms.size ∧ ak < 4294967296 ∧
+      0 < ak ∧ ak ≤ ms.size ∧ ak < 72057594037927936 ∧
       (∀ i < ms.size, (∃ ind, ms[i]? = some (.indc ind)) ↔ i < ak) ∧
       (∀ i < ak, ∀ ind, ms[i]? = some (.indc ind) →
         c.κ (iprjAddr cblk i) ≠ unresolvedKey ∧
-        (∃ cv caps, c.env.find? (c.κ (iprjAddr cblk i)) = some (.indInfo cv caps)) ∧
+        (∃ cv caps,
+          c.env.find? (c.κ (iprjAddr cblk i)) = some (.indInfo cv caps) ∧
+          caps.all = ((List.range ak).map fun m => c.κ (iprjAddr cblk m)) ∧
+          caps.nparams = ind.params.toNat ∧
+          caps.ctors = ((List.range ind.ctors.size).map fun j => c.κ (cprjAddr cblk i j))) ∧
         ∀ j < ind.ctors.size,
           ∃ cvC nPc nFj,
             c.env.find? (c.κ (cprjAddr cblk i j)) = some (.ctorInfo cvC nPc nFj) ∧
@@ -1814,7 +2436,7 @@ theorem match_ph_app_one_spec {κ_src : _root_.Address → KKey} {bBlk : Bytes.A
         iidx = .field i ∧
         (ixAddr b = ixAddr bBlk →
           ixAddr a = iprjAddr (ixAddr bBlk) (ZMod.val i) ∧
-          ZMod.val i < n_holes ∧ ZMod.val i < 4294967296)) :
+          ZMod.val i < n_holes ∧ ZMod.val i < 72057594037927936)) :
     ∀ (rem loc : Nat) {E_ph : KExpr} {xe x_iidx : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)},
       rem ≤ n_params → loc + n_params < 4611686018427387904 →
@@ -1826,7 +2448,7 @@ theorem match_ph_app_one_spec {κ_src : _root_.Address → KKey} {bBlk : Bytes.A
         [xe, xblk, xus, .field (n_params : F), .field (loc : F), .field (rem : F)]
         h (.tuple [.field 1, x_iidx]) h' cs →
       ∃ (idx : Nat) (vs : List KLevel),
-        x_iidx = .field (idx : F) ∧ idx < n_holes ∧ idx < 4294967296 ∧
+        x_iidx = .field (idx : F) ∧ idx < n_holes ∧ idx < 72057594037927936 ∧
         uPhApp? 0 E_ph rem = some (κ_src (iprjAddr (ixAddr bBlk) idx), vs) ∧
         LvEqList vs us_rep := by
   intro rem
@@ -2075,7 +2697,7 @@ private theorem abstract_ctor_holes_tm_any
     (hΓ_ph : ∀ i, Γ_ph i = .sort .zero)
     (hds_len : ds.length = n_params)
     (hroot_or_cont : (is_root = 1 ∧ base_hi = n_params) ∨ is_root ≠ 1)
-    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 4294967296)
+    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 72057594037927936)
     (hbh_lt : base_hi + n_holes < 144115188075855872)
     (hget_ind : ∀ (ca ptr : SourceValue F) (m1 m2 : Heap F) (cs1 : List (Call F))
         (a : Bytes.Address) (nl ty np ni nc u blk iidx : SourceValue F),
@@ -2089,7 +2711,7 @@ private theorem abstract_ctor_holes_tm_any
         iidx = .field i ∧
         (ixAddr b = ixAddr bBlk →
           ixAddr a = iprjAddr (ixAddr bBlk) (ZMod.val i) ∧
-          ZMod.val i < n_holes ∧ ZMod.val i < 4294967296))
+          ZMod.val i < n_holes ∧ ZMod.val i < 72057594037927936))
     (hconst_transfer : ∀ (a : Bytes.Address) (ca xlvls xnode : SourceValue F) (m1 m2 : Heap F)
         (cs1 : List (Call F)),
       Heap.Extends h m1 →
@@ -2518,7 +3140,7 @@ private theorem abstract_ctor_holes_spec_aux
       (is_root = 1 ∧ base_hi = n_params ∧
         ∀ p < n_params, ds[p]? = some (.fvar p (Γ_dst p))) ∨
       is_root ≠ 1)
-    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 4294967296)
+    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 72057594037927936)
     (hbh_lt : base_hi + n_holes < 144115188075855872)
     (hget_ind : ∀ (ca ptr : SourceValue F) (m1 m2 : Heap F) (cs1 : List (Call F))
         (a : Bytes.Address) (nl ty np ni nc u blk iidx : SourceValue F),
@@ -2532,7 +3154,7 @@ private theorem abstract_ctor_holes_spec_aux
         iidx = .field i ∧
         (ixAddr b = ixAddr bBlk →
           ixAddr a = iprjAddr (ixAddr bBlk) (ZMod.val i) ∧
-          ZMod.val i < n_holes ∧ ZMod.val i < 4294967296))
+          ZMod.val i < n_holes ∧ ZMod.val i < 72057594037927936))
     (hconst_transfer : ∀ (a : Bytes.Address) (ca xlvls xnode : SourceValue F) (m1 m2 : Heap F)
         (cs1 : List (Call F)),
       Heap.Extends h m1 →
@@ -3184,7 +3806,7 @@ theorem abstract_ctor_holes_spec
       (is_root = 1 ∧ base_hi = n_params ∧
         ∀ p < n_params, ds[p]? = some (.fvar p (Γ_dst p))) ∨
       is_root ≠ 1)
-    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 4294967296)
+    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 72057594037927936)
     (hbh_lt : base_hi + n_holes < 144115188075855872)
     (hget_ind : ∀ (ca ptr : SourceValue F) (m1 m2 : Heap F) (cs1 : List (Call F))
         (a : Bytes.Address) (nl ty np ni nc u blk iidx : SourceValue F),
@@ -3198,7 +3820,7 @@ theorem abstract_ctor_holes_spec
         iidx = .field i ∧
         (ixAddr b = ixAddr bBlk →
           ixAddr a = iprjAddr (ixAddr bBlk) (ZMod.val i) ∧
-          ZMod.val i < n_holes ∧ ZMod.val i < 4294967296))
+          ZMod.val i < n_holes ∧ ZMod.val i < 72057594037927936))
     (hconst_transfer : ∀ (a : Bytes.Address) (ca xlvls xnode : SourceValue F) (m1 m2 : Heap F)
         (cs1 : List (Call F)),
       Heap.Extends h m1 →
@@ -3253,7 +3875,7 @@ theorem abstract_sp_list_spec
     (hholes_len : holes.length = n_holes)
     (hds_root : ∀ p < n_params, ds[p]? = some (.fvar p (Γ_dst p)))
     (hholes_eq : ∀ m < n_holes, holes[m]? = some (.fvar (n_params + m) (Γ_dst (n_params + m))))
-    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 4294967296)
+    (hnp_lt : n_params < 72057594037927936) (hnh_lt : n_holes < 72057594037927936)
     (hsum_lt : n_params + n_holes < 144115188075855872)
     (hget_ind : ∀ (ca ptr : SourceValue F) (m1 m2 : Heap F) (cs1 : List (Call F))
         (a : Bytes.Address) (nl ty np ni nc u blk iidx : SourceValue F),
@@ -3267,7 +3889,7 @@ theorem abstract_sp_list_spec
         iidx = .field i ∧
         (ixAddr b = ixAddr bBlk →
           ixAddr a = iprjAddr (ixAddr bBlk) (ZMod.val i) ∧
-          ZMod.val i < n_holes ∧ ZMod.val i < 4294967296))
+          ZMod.val i < n_holes ∧ ZMod.val i < 72057594037927936))
     (hconst_transfer : ∀ (a : Bytes.Address) (ca xlvls xnode : SourceValue F) (m1 m2 : Heap F)
         (cs1 : List (Call F)),
       Heap.Extends h₀ m1 →
@@ -3346,7 +3968,7 @@ theorem abstract_sp_list_spec
 
 private theorem flat_originals_walk_prefix_spec {bBlk : Bytes.Address} {ms : List Ixon.MutConst}
     {ak : Nat} {x_all x_blk x_uo : SourceValue F} {cs_root : List (Call F)}
-    (hak_le : ak ≤ ms.length) (hak_lt : ak < 4294967296)
+    (hak_le : ak ≤ ms.length) (hak_lt : ak < 72057594037927936)
     (hprefix : ∀ i < ms.length, (∃ ind, ms[i]? = some (.indc ind)) ↔ i < ak) :
     ∀ (cur : List Ixon.MutConst) (pos : Nat) {x_cur r : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)},
@@ -3413,7 +4035,7 @@ private theorem flat_originals_walk_prefix_spec {bBlk : Bytes.Address} {ms : Lis
         obtain ⟨e_pa, _, _, mc2, a_pos, hget2, ha_pos, hix_pos, hhash_pos⟩ :=
           Ingress.projection_addr_hashed_spec hall hbBlk ev_pa
         have hval_pos : ZMod.val (pos : F) = pos :=
-          ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : pos < 4294967296) (by decide))
+          ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : pos < 72057594037927936) (by decide))
         rw [hval_pos] at hget2 hix_pos hhash_pos
         rw [hget_pos] at hget2; injection hget2 with hmc2; subst hmc2
         simp only [Core.Specs.Callees.memberProjInfo] at hix_pos hhash_pos
@@ -3489,7 +4111,7 @@ theorem build_flat_originals_muts_spec {c : ScopedCtx} {bBlk : Bytes.Address}
       Ixon.deConstantExact blkBytes = .ok cb ∧
       Ix.Cert.recordAt c.E (ixAddr bBlk) = some cb ∧
       cb.info = .muts ms ∧
-      0 < ak ∧ ak ≤ ms.size ∧ ak < 4294967296 ∧
+      0 < ak ∧ ak ≤ ms.size ∧ ak < 72057594037927936 ∧
       (∀ i < ms.size, (∃ ind, ms[i]? = some (.indc ind)) ↔ i < ak) ∧
       ((List.range ak).map fun m => c.κ (iprjAddr (ixAddr bBlk) m)).Nodup ∧
       RepList derivedEntryListEnum
@@ -3501,6 +4123,10 @@ theorem build_flat_originals_muts_spec {c : ScopedCtx} {bBlk : Bytes.Address}
         c.κ (iprjAddr (ixAddr bBlk) i) ≠ unresolvedKey ∧
         (∃ cv caps, c.env.find? (c.κ (iprjAddr (ixAddr bBlk) i)) = some (.indInfo cv caps)) ∧
         (∃ ind, ms[i]? = some (.indc ind) ∧
+          (∀ cv caps, c.env.find? (c.κ (iprjAddr (ixAddr bBlk) i)) = some (.indInfo cv caps) →
+            caps.all = ((List.range ak).map fun m => c.κ (iprjAddr (ixAddr bBlk) m)) ∧
+            caps.nparams = ind.params.toNat ∧
+            caps.ctors = ((List.range ind.ctors.size).map fun j => c.κ (cprjAddr (ixAddr bBlk) i j))) ∧
           ∀ j < ind.ctors.size,
             ∃ cvC nPc nFj,
               c.env.find? (c.κ (cprjAddr (ixAddr bBlk) i j)) = some (.ctorInfo cvC nPc nFj) ∧
@@ -3542,6 +4168,10 @@ theorem build_flat_originals_muts_spec {c : ScopedCtx} {bBlk : Bytes.Address}
         c.κ (iprjAddr (ixAddr bBlk) i) ≠ unresolvedKey ∧
         (∃ cv caps, c.env.find? (c.κ (iprjAddr (ixAddr bBlk) i)) = some (.indInfo cv caps)) ∧
         (∃ ind, ms[i]? = some (.indc ind) ∧
+          (∀ cv caps, c.env.find? (c.κ (iprjAddr (ixAddr bBlk) i)) = some (.indInfo cv caps) →
+            caps.all = ((List.range ak).map fun m => c.κ (iprjAddr (ixAddr bBlk) m)) ∧
+            caps.nparams = ind.params.toNat ∧
+            caps.ctors = ((List.range ind.ctors.size).map fun j => c.κ (cprjAddr (ixAddr bBlk) i j))) ∧
           ∀ j < ind.ctors.size,
             ∃ cvC nPc nFj,
               c.env.find? (c.κ (cprjAddr (ixAddr bBlk) i j)) = some (.ctorInfo cvC nPc nFj) ∧
@@ -3550,8 +4180,12 @@ theorem build_flat_originals_muts_spec {c : ScopedCtx} {bBlk : Bytes.Address}
                   (cvC.levelParams.map .param) body) := by
       intro i hi
       obtain ⟨ind, hind⟩ := (hprefix i (by omega)).mpr hi
-      obtain ⟨h1, h2, h3⟩ := hmem_facts i hi ind hind
-      exact ⟨h1, h2, ⟨ind, hind, h3⟩⟩
+      obtain ⟨h1, ⟨cvM, capsM, hfindM, hallM, hnpM, hctM⟩, h3⟩ := hmem_facts i hi ind hind
+      refine ⟨h1, ⟨cvM, capsM, hfindM⟩, ⟨ind, hind, ?_, h3⟩⟩
+      intro cv' caps' hf'
+      rw [hfindM] at hf'
+      obtain ⟨rfl, rfl⟩ := ConstantInfo.indInfo.inj (Option.some.inj hf')
+      exact ⟨hallM, hnpM, hctM⟩
     have hnodup : ((List.range ak).map fun m => c.κ (iprjAddr (ixAddr bBlk) m)).Nodup := by
       rw [List.nodup_map_iff_inj_on List.nodup_range]
       intro i hi j hj heq
@@ -3656,18 +4290,772 @@ theorem peel_n_foralls_tm_uInst_spec {κ : _root_.Address → KKey} {Γ : Nat �
         exact hu
       · rwa [show d + (n + 1) = d + 1 + n by omega]
 
+private theorem lvEqList_eval_eq :
+    ∀ {us vs : List KLevel}, LvEqList us vs →
+      us.length = vs.length ∧ ∀ φ : LevelParam → Nat, us.map (Level.eval φ) = vs.map (Level.eval φ)
+  | [], [], _ => ⟨rfl, fun _ => rfl⟩
+  | [], _ :: _, h => absurd (h fun _ => 0) (by simp [Ix.Kernel.Level.EvalEqList])
+  | _ :: _, [], h => absurd (h fun _ => 0) (by simp [Ix.Kernel.Level.EvalEqList])
+  | _ :: _, _ :: _, h => by
+    obtain ⟨hl, hm⟩ := lvEqList_eval_eq (fun φ => (h φ).2)
+    exact ⟨congrArg Nat.succ hl, fun φ => by simp [(h φ).1, hm φ]⟩
+
+theorem exprSemEq_to_exprEqPW {e₁ e₂ : KExpr} (h : ExprSemEq e₁ e₂) : ExprEqPW e₁ e₂ := by
+  induction h with
+  | bvar => rfl
+  | fvar => rfl
+  | sort hu => exact hu
+  | const hus =>
+    obtain ⟨hl, hm⟩ := lvEqList_eval_eq hus
+    exact ⟨rfl, hl, hm⟩
+  | lit => rfl
+  | app _ _ ihf iha => exact ⟨ihf, iha⟩
+  | lam hpw _ _ iht ihb => exact ⟨iht, ihb, fun _ => by rw [hpw]⟩
+  | forallE hpw _ _ iht ihb => exact ⟨iht, ihb, fun _ => by rw [hpw]⟩
+  | letE _ _ _ iht ihv ihb => exact ⟨iht, ihv, ihb⟩
+  | proj _ ihe => exact ⟨rfl, rfl, ihe⟩
+
+private theorem exprEqPW_instantiate1Lift {v₁ v₂ : KExpr} (hv : ExprEqPW v₁ v₂) :
+    ∀ {b₁ b₂ : KExpr} (j : Nat), ExprEqPW b₁ b₂ →
+      ExprEqPW (b₁.instantiate1Lift v₁ j) (b₂.instantiate1Lift v₂ j)
+  | .bvar i, .bvar i', j, h => by
+    have hi : i = i' := h; subst hi
+    simp only [Expr.instantiate1Lift]
+    split
+    · exact exprEqPW_liftLooseBVars j 0 hv
+    · split <;> rfl
+  | .fvar _ _, .fvar _ _, _, h => h
+  | .sort _, .sort _, _, h => h
+  | .const _ _, .const _ _, _, h => h
+  | .lit _, .lit _, _, h => h
+  | .app _ _, .app _ _, j, ⟨hf, ha⟩ =>
+    ⟨exprEqPW_instantiate1Lift hv j hf, exprEqPW_instantiate1Lift hv j ha⟩
+  | .lam _ _ _, .lam _ _ _, j, ⟨ht, hb, hpw⟩ =>
+    ⟨exprEqPW_instantiate1Lift hv j ht, exprEqPW_instantiate1Lift hv (j + 1) hb, hpw⟩
+  | .forallE _ _ _, .forallE _ _ _, j, ⟨ht, hb, hpw⟩ =>
+    ⟨exprEqPW_instantiate1Lift hv j ht, exprEqPW_instantiate1Lift hv (j + 1) hb, hpw⟩
+  | .letE _ _ _ _, .letE _ _ _ _, j, ⟨ht, hval, hb⟩ =>
+    ⟨exprEqPW_instantiate1Lift hv j ht, exprEqPW_instantiate1Lift hv j hval,
+      exprEqPW_instantiate1Lift hv (j + 1) hb⟩
+  | .proj _ _ _, .proj _ _ _, j, ⟨hs, hi, he⟩ =>
+    ⟨hs, hi, exprEqPW_instantiate1Lift hv j he⟩
+
+/-- Every `Tm` heap term has a `TmExact` twin agreeing up to `ExprEqPW`. -/
+private theorem tm_to_tmExact_eqPW {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
+    {h : Heap F} {k : Nat} {E : KExpr} {p : SourceValue F}
+    (rep : Tm κ d Γ h k E p) :
+    ∃ E_ex, ExprEqPW E E_ex ∧ TmExact κ d Γ h k E_ex p := by
+  induction rep with
+  | bvarLocal cell hs hi => exact ⟨.bvar _, rfl, .bvarLocal cell hs hi⟩
+  | bvarFree cell hs hk hd => exact ⟨.fvar _ _, rfl, .bvarFree cell hs hk hd⟩
+  | sort cell rl hu => exact ⟨.sort _, hu, .sort cell rl⟩
+  | const cell ra rls hus =>
+    obtain ⟨hl, hm⟩ := lvEqList_eval_eq hus
+    exact ⟨.const _ _, ⟨rfl, hl, hm⟩, .const cell ra rls⟩
+  | app cell _ _ ihf iha =>
+    obtain ⟨Ef, hEf, rf⟩ := ihf
+    obtain ⟨Ea, hEa, ra⟩ := iha
+    exact ⟨.app Ef Ea, ⟨hEf, hEa⟩, .app cell rf ra⟩
+  | lam cell _ _ rl iht ihb =>
+    obtain ⟨Et, hEt, rt⟩ := iht
+    obtain ⟨Eb, hEb, rb⟩ := ihb
+    exact ⟨.lam Et Eb _, ⟨hEt, hEb, fun _ => rfl⟩, .lam cell rt rb rl⟩
+  | forallE cell _ _ rl iht ihb =>
+    obtain ⟨Et, hEt, rt⟩ := iht
+    obtain ⟨Eb, hEb, rb⟩ := ihb
+    exact ⟨.forallE Et Eb _, ⟨hEt, hEb, fun _ => rfl⟩, .forallE cell rt rb rl⟩
+  | letE cell _ _ _ iht ihv ihb =>
+    obtain ⟨Et, _, rt⟩ := iht
+    obtain ⟨Ev, hEv, rv⟩ := ihv
+    obtain ⟨Eb, hEb, rb⟩ := ihb
+    exact ⟨instShift Ev 0 Eb, exprEqPW_instantiate1Lift hEv 0 hEb, .letE cell rt rv rb⟩
+  | litNat cell rl hc => exact ⟨.lit _, rfl, .litNat cell rl hc⟩
+  | litStr cell rb hs => exact ⟨.lit _, rfl, .litStr cell rb hs⟩
+  | proj cell ra _ ihe =>
+    obtain ⟨Ee, hEe, re⟩ := ihe
+    exact ⟨.proj _ _ Ee, ⟨rfl, rfl, hEe⟩, .proj cell ra re⟩
+
+/-- Every constant or projection head in `E` satisfies `KeyIn S κ` (ignoring `.fvar` types). -/
+private def ExprConstAddrIn (S : _root_.Address → Prop) (κ : _root_.Address → KKey) : KExpr → Prop
+  | .bvar _ | .fvar _ _ | .sort _ | .lit _ => True
+  | .const k _ => KeyIn S κ k
+  | .app f a => ExprConstAddrIn S κ f ∧ ExprConstAddrIn S κ a
+  | .lam t b _ | .forallE t b _ => ExprConstAddrIn S κ t ∧ ExprConstAddrIn S κ b
+  | .letE t v b _ => ExprConstAddrIn S κ t ∧ ExprConstAddrIn S κ v ∧ ExprConstAddrIn S κ b
+  | .proj k _ e => KeyIn S κ k ∧ ExprConstAddrIn S κ e
+
+private theorem exprConstAddrIn_liftLooseBVars {S : _root_.Address → Prop} {κ : _root_.Address → KKey} :
+    ∀ {e : KExpr} {s c : Nat}, ExprConstAddrIn S κ e → ExprConstAddrIn S κ (e.liftLooseBVars s c)
+  | .bvar _, _, _, _ => by unfold Expr.liftLooseBVars; split <;> trivial
+  | .fvar _ _, _, _, _ | .sort _, _, _, _ | .lit _, _, _, _ => trivial
+  | .const _ _, _, _, h => h
+  | .app _ _, _, _, ⟨hf, ha⟩ => ⟨exprConstAddrIn_liftLooseBVars hf, exprConstAddrIn_liftLooseBVars ha⟩
+  | .lam _ _ _, _, _, ⟨ht, hb⟩ | .forallE _ _ _, _, _, ⟨ht, hb⟩ =>
+    ⟨exprConstAddrIn_liftLooseBVars ht, exprConstAddrIn_liftLooseBVars hb⟩
+  | .letE _ _ _ _, _, _, ⟨ht, hv, hb⟩ =>
+    ⟨exprConstAddrIn_liftLooseBVars ht, exprConstAddrIn_liftLooseBVars hv, exprConstAddrIn_liftLooseBVars hb⟩
+  | .proj _ _ _, _, _, ⟨hk, he⟩ => ⟨hk, exprConstAddrIn_liftLooseBVars he⟩
+
+private theorem exprConstAddrIn_instantiate1Lift {S : _root_.Address → Prop} {κ : _root_.Address → KKey}
+    {v : KExpr} (hv : ExprConstAddrIn S κ v) :
+    ∀ {b : KExpr} {j : Nat}, ExprConstAddrIn S κ b → ExprConstAddrIn S κ (b.instantiate1Lift v j)
+  | .bvar _, _, _ => by
+    unfold Expr.instantiate1Lift; split
+    · exact exprConstAddrIn_liftLooseBVars hv
+    · split <;> trivial
+  | .fvar _ _, _, _ | .sort _, _, _ | .lit _, _, _ => trivial
+  | .const _ _, _, h => h
+  | .app _ _, _, ⟨hf, ha⟩ =>
+    ⟨exprConstAddrIn_instantiate1Lift hv hf, exprConstAddrIn_instantiate1Lift hv ha⟩
+  | .lam _ _ _, _, ⟨ht, hb⟩ | .forallE _ _ _, _, ⟨ht, hb⟩ =>
+    ⟨exprConstAddrIn_instantiate1Lift hv ht, exprConstAddrIn_instantiate1Lift hv hb⟩
+  | .letE _ _ _ _, _, ⟨ht, hval, hb⟩ =>
+    ⟨exprConstAddrIn_instantiate1Lift hv ht, exprConstAddrIn_instantiate1Lift hv hval,
+      exprConstAddrIn_instantiate1Lift hv hb⟩
+  | .proj _ _ _, _, ⟨hk, he⟩ => ⟨hk, exprConstAddrIn_instantiate1Lift hv he⟩
+
+private theorem tmExact_exprConstAddrIn {S : _root_.Address → Prop}
+    {κ_src κ_full : _root_.Address → KKey}
+    (hk_ok : ∀ a : Bytes.Address, κ_src (ixAddr a) ≠ unresolvedKey →
+      KeyIn S κ_full (κ_src (ixAddr a)))
+    {d : Nat} {Γ : Nat → KExpr} {h : Heap F} {k : Nat} {E : KExpr} {p : SourceValue F}
+    (rep : TmExact κ_src d Γ h k E p) : ExprConstAddrIn S κ_full E := by
+  induction rep with
+  | bvarLocal _ _ _ | bvarFree _ _ _ _ | sort _ _ | litNat _ _ _ | litStr _ _ _ => trivial
+  | @const _ _ _ _ a _ res _ _ _ => exact hk_ok a res.ne
+  | app _ _ _ ihf iha => exact ⟨ihf, iha⟩
+  | lam _ _ _ _ iht ihb | forallE _ _ _ _ iht ihb => exact ⟨iht, ihb⟩
+  | letE _ _ _ _ _ ihv ihb => exact exprConstAddrIn_instantiate1Lift ihv ihb
+  | @proj _ _ _ _ a _ _ res _ _ _ _ ihe => exact ⟨hk_ok a res.ne, ihe⟩
+
+private theorem addrIn_substHolesConcrete {S : _root_.Address → Prop} {κ : _root_.Address → KKey}
+    {nP hi loc : Nat} {targets : List KExpr}
+    (hts : ∀ t ∈ targets, AddrIn S κ t) :
+    ∀ (k : Nat) {e : KExpr}, ExprConstAddrIn S κ e → e.fvarsBelow (hi + loc) →
+      AddrIn S κ (substHolesConcrete nP hi targets loc k e)
+  | _, .bvar _, _, _ | _, .sort _, _, _ | _, .lit _, _, _ => trivial
+  | k, .fvar idx _, _, hfv => by
+    have hlt : idx < hi + loc := hfv
+    simp only [substHolesConcrete]
+    split
+    · trivial
+    · split
+      · refine addrIn_liftLooseBVars (k + loc) ?_
+        rw [List.getD_eq_getElem?_getD]
+        cases hg : targets[idx - nP]? with
+        | none => trivial
+        | some t => exact hts t (List.mem_of_getElem? hg)
+      · trivial
+  | _, .const _ _, h, _ => h
+  | k, .app _ _, ⟨hf, ha⟩, ⟨hff, hfa⟩ =>
+    ⟨addrIn_substHolesConcrete hts k hf hff, addrIn_substHolesConcrete hts k ha hfa⟩
+  | k, .lam _ _ _, ⟨ht, hb⟩, ⟨hft, hfb⟩ | k, .forallE _ _ _, ⟨ht, hb⟩, ⟨hft, hfb⟩ =>
+    ⟨addrIn_substHolesConcrete hts k ht hft, addrIn_substHolesConcrete hts (k + 1) hb hfb⟩
+  | k, .letE _ _ _ _, ⟨ht, hv, hb⟩, ⟨hft, hfv, hfb⟩ =>
+    ⟨addrIn_substHolesConcrete hts k ht hft, addrIn_substHolesConcrete hts k hv hfv,
+      addrIn_substHolesConcrete hts (k + 1) hb hfb⟩
+  | k, .proj _ _ _, ⟨hk, he⟩, hfe => ⟨hk, addrIn_substHolesConcrete hts k he hfe⟩
+
+/-- Reinterpret `TmExact κ_src nP Γ h k E p` as an open exact term at opening depth `0` under
+`Core.keyOf t`, closing its `nP` parameter fvars to local bvars (`substHolesConcrete nP nP [] 0 k E`). -/
+private theorem tmExact_close_to_open {κ_src : _root_.Address → KKey} {t : Ix.Kernel.RoleTable}
+    (hkey : ∀ a, κ_src a ≠ unresolvedKey → κ_src a = Core.keyOf t a)
+    {nP : Nat} {Γ : Nat → KExpr} {h : Heap F} {k : Nat} {E : KExpr} {p : SourceValue F}
+    (rep : TmExact κ_src nP Γ h k E p) :
+    TmExact (Core.keyOf t) 0 ghost0 h (k + nP) (substHolesConcrete nP nP [] 0 k E) p := by
+  induction rep with
+  | bvarLocal cell hs hi =>
+    exact .bvarLocal cell hs (by omega)
+  | @bvarFree k₀ addr iv cell hs hk hd =>
+    have hfv_lt : fvIdx nP k₀ (ZMod.val iv) < nP := by unfold fvIdx; omega
+    have hidx : k₀ + 0 + (nP - 1 - fvIdx nP k₀ (ZMod.val iv)) = ZMod.val iv := by unfold fvIdx; omega
+    simp only [substHolesConcrete, hfv_lt, ↓reduceIte, hidx]
+    exact .bvarLocal cell hs (by omega)
+  | sort cell rl => exact .sort cell rl
+  | @const k₀ addr ap lsp a ls res cell ra rls =>
+    have hkeq : κ_src (ixAddr a) = Core.keyOf t (ixAddr a) := hkey _ res.ne
+    simp only [substHolesConcrete, hkeq]
+    exact .const cell ra rls
+  | app cell _ _ ihf iha => exact .app cell ihf iha
+  | lam cell _ _ rl iht ihb =>
+    exact .lam cell iht (by simpa [Nat.add_assoc, Nat.add_comm 1 nP] using ihb) rl
+  | forallE cell _ _ rl iht ihb =>
+    exact .forallE cell iht (by simpa [Nat.add_assoc, Nat.add_comm 1 nP] using ihb) rl
+  | @letE k₀ addr tp vp bp T V B cell _ _ _ iht ihv ihb =>
+    have h1 := substHolesConcrete_instantiate1Lift (md := .anon) nP nP [] 0 V B k₀ 0
+    simp only [Nat.add_zero] at h1
+    rw [h1]
+    exact .letE cell iht ihv (by simpa [Nat.add_assoc, Nat.add_comm 1 nP] using ihb)
+  | litNat cell rl hc => exact .litNat cell rl hc
+  | litStr cell rb hs => exact .litStr cell rb hs
+  | @proj k₀ addr ap ep a iv E' res _ cell ra _ ihe =>
+    have hkeq : κ_src (ixAddr a) = Core.keyOf t (ixAddr a) := hkey _ res.ne
+    simp only [substHolesConcrete, hkeq]
+    exact .proj cell ra ihe
+
+/-- `KernelModeled::bvars_desc(top, n)` builds `[.bvar (top - 1), …, .bvar (top - n)]` as `TmOExact`. -/
+private theorem bvars_desc_tmOExact_spec {κ : _root_.Address → KKey} :
+    ∀ (n top : Nat) {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)},
+      n ≤ top → top < 4611686018427387904 →
+      ObsFn W "KernelModeled::bvars_desc" [.field (top : F), .field (n : F)] h r h' cs →
+      RepList kexprListEnum (TmOExact κ) h' (bvarsDesc top n) r
+  | 0, top, h, h', r, cs, _, _, ev => by
+    match Obs.«KernelModeled::bvars_desc».obs ev with
+    | .n0 _ hr hh' _ => subst hr hh'; exact .nil (by simp [kexprListEnum])
+    | .other _ _ _ _ _ _ _ hne .. => exact absurd rfl hne
+  | n + 1, top, h, h', r, cs, hle, htop, ev => by
+    match Obs.«KernelModeled::bvars_desc».obs ev with
+    | .n0 h0 .. =>
+      exfalso
+      have := nat_eq_of_field_eq_bounded (a := n + 1) (b := 0) (by omega) (by decide) (by simpa using h0)
+      omega
+    | .other v_tl m1 v_b m2 cs1 v_t1 v_n1 _ hr hh' hm1 op_b op_t op_n ev_rec hc =>
+      subst hr hh' hm1 hc
+      have hvb : v_b = .field ((top - 1 : Nat) : F) := evalBinOp_sub_nat (by omega) op_b
+      have hvt : v_t1 = .field ((top - 1 : Nat) : F) := evalBinOp_sub_nat (by omega) op_t
+      have hvn : v_n1 = .field (n : F) := evalBinOp_sub_succ n op_n
+      subst hvb hvt hvn
+      have htl := bvars_desc_tmOExact_spec (κ := κ) n (top - 1) (by omega) (by omega) ev_rec
+      have e_rec : Heap.Extends (h ++ [.construct kexprEnum "BVar" [.field ((top - 1 : Nat) : F)]])
+          (m2 ++ [.construct kexprListEnum "Cons" [.ptr (.enum kexprEnum) h.length, v_tl]]) :=
+        ev_rec.heap_extends.trans (Heap.Extends.snoc _ _)
+      have hval_b : ZMod.val ((top - 1 : Nat) : F) = top - 1 :=
+        ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : top - 1 < 4611686018427387904) (by decide))
+      have hb_tm : TmOExact κ (m2 ++ [.construct kexprListEnum "Cons" [.ptr (.enum kexprEnum) h.length, v_tl]])
+          (.bvar (top - 1)) (.ptr (.enum kexprEnum) h.length) := by
+        refine ⟨top, ?_⟩
+        have hcell : (m2 ++ [.construct kexprListEnum "Cons" [.ptr (.enum kexprEnum) h.length, v_tl]])[h.length]? =
+            some (.construct kexprEnum "BVar" [.field ((top - 1 : Nat) : F)]) :=
+          e_rec.getElem?_eq (by simp [kexprEnum])
+        have h0 : TmExact κ 0 ghost0 _ top (.bvar (ZMod.val ((top - 1 : Nat) : F))) (.ptr (.enum kexprEnum) h.length) :=
+          .bvarLocal hcell (by rw [hval_b]; omega) (by rw [hval_b]; omega)
+        rwa [hval_b] at h0
+      exact .cons (by simp [kexprListEnum]) hb_tm
+        (tmOExactList_mono (Heap.Extends.snoc _ _) htl)
+
+/-- `KernelWhnf::apply_spine` on `TmOExact` (without requiring `NotLet` on the head). -/
+private theorem apply_spine_tmOExact {κ : _root_.Address → KKey} :
+    ∀ {Sp : List KExpr} {H : KExpr} {xh xsp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      TmOExact κ h H xh →
+      RepList kexprListEnum (TmOExact κ) h Sp xsp →
+      ObsFn W "KernelWhnf::apply_spine" [xh, xsp] h r h' cs →
+      TmOExact κ h' (Expr.mkAppN H Sp) r := by
+  intro Sp
+  induction Sp with
+  | nil =>
+    intro H xh xsp r h h' cs hH hSp ev
+    rcases Obs.«KernelWhnf::apply_spine».obs ev with ⟨_, rfl, rfl, _⟩ | ⟨_, _, _, _, ld, _, _, _⟩
+    · exact hH
+    · exact absurd (RepList.cons_of_load hSp ld).choose_spec.choose_spec.1 (by simp)
+  | cons A As ih =>
+    intro H xh xsp r h h' cs hH hSp ev
+    rcases Obs.«KernelWhnf::apply_spine».obs ev with ⟨ld, _, _, _⟩ | ⟨xa, xrest, _, _, ld, hm, ev', _⟩
+    · exact absurd (RepList.nil_of_load hSp ld) (by simp)
+    · obtain ⟨A', As', hcons, hA, hAs⟩ := RepList.cons_of_load hSp ld
+      injection hcons with h1 h2; subst h1 h2; subst hm
+      have ext : Heap.Extends h (h ++ [.construct kexprEnum "App" [xh, xa]]) := Heap.Extends.snoc _ _
+      obtain ⟨k1, r1⟩ := hH
+      obtain ⟨k2, r2⟩ := hA
+      have happ : TmOExact κ (h ++ [.construct kexprEnum "App" [xh, xa]]) (.app H A)
+          (.ptr (.enum kexprEnum) h.length) :=
+        ⟨max k1 k2, .app (by simp [kexprEnum])
+          (tmExact_depth_le (r1.mono ext) _ (Nat.le_max_left _ _))
+          (tmExact_depth_le (r2.mono ext) _ (Nat.le_max_right _ _))⟩
+      exact ih happ (tmOExactList_mono ext hAs) ev'
+
+private theorem subst_holes_concrete_tmExact_aux
+    {κ_src : _root_.Address → KKey} {t : Ix.Kernel.RoleTable}
+    {nP hi loc : Nat} {Γ : Nat → KExpr} {targets_ex : List KExpr}
+    {x_hole_vals : SourceValue F} {h₀ : Heap F}
+    (hkey : ∀ a, κ_src a ≠ unresolvedKey → κ_src a = Core.keyOf t a)
+    (hnP_le : nP ≤ hi) (hhi_loc_lt : hi + loc < 144115188075855872)
+    (ht_len : targets_ex.length = hi - nP)
+    (hvals₀ : RepList kexprListEnum (TmOExact (Core.keyOf t)) h₀ targets_ex.reverse x_hole_vals)
+    {k : Nat} {E_ex : KExpr} {p : SourceValue F}
+    (hE : TmExact κ_src (hi + loc) Γ h₀ k E_ex p) :
+    ∀ {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)},
+      Heap.Extends h₀ h →
+      (∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) p d → k + d < 2 ^ 39) →
+      IxVM.Consistency.Bounded cs →
+      ObsFn W "KernelModeled::subst_holes_concrete"
+        [p, .field ((hi - nP : Nat) : F), x_hole_vals, .field ((k + loc : Nat) : F)] h r h' cs →
+      TmOExact (Core.keyOf t) h' (substHolesConcrete nP hi targets_ex loc k E_ex) r := by
+  induction hE with
+  | @bvarLocal k₀ addr iv cell hsm hi_lt =>
+    intro h h' r cs hext hdesc _ ev
+    have hk_lt : k₀ < 2 ^ 39 := by simpa using hdesc 0 (.here cell (by simp [Value.type, kexprEnum]))
+    have hloc_lt : k₀ + loc < 4611686018427387904 := by omega
+    have hval_loc : ZMod.val ((k₀ + loc : Nat) : F) = k₀ + loc :=
+      ZMod.val_natCast_of_lt (Nat.lt_trans hloc_lt (by decide))
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .BVar_n1 x_j m1 cs1 ld ev_lt hr hh' hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1; injection h1 with hxj _; subst hxj
+      exact ⟨k₀, .bvarLocal (ev_lt.heap_extends.getElem?_eq (hext.getElem?_eq cell)) hsm hi_lt⟩
+    | .BVar_other_n1 x_j v1 _ _ _ _ _ _ _ _ _ _ ld ev_lt hne ..
+    | .BVar_other_other x_j v1 _ _ _ _ _ _ _ ld ev_lt hne .. =>
+      exfalso
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1; injection h1 with hxj _; subst hxj
+      obtain ⟨a1, b1, ha1, hb1, _, _, hres, _⟩ := Lib.less_than_fields_spec ev_lt
+      rcases Value.field.inj ha1 with rfl; rcases Value.field.inj hb1 with rfl
+      rw [hval_loc] at hres
+      have hlt : ZMod.val iv < k₀ + loc := by omega
+      simp only [hlt, ↓reduceIte] at hres
+      exact hne hres
+    | .Srt _ ld .. | .Lit _ ld .. | .Const _ _ ld .. | .App _ _ _ _ _ _ _ _ ld ..
+    | .Lam _ _ _ _ _ _ _ _ _ _ ld .. | .Forall _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | @bvarFree k₀ addr iv cell hsm hk hd =>
+    intro h h' r cs hext hdesc hbd ev
+    have hk_lt : k₀ < 2 ^ 39 := by simpa using hdesc 0 (.here cell (by simp [Value.type, kexprEnum]))
+    have hloc_lt : k₀ + loc < 4611686018427387904 := by omega
+    have hsum_lt : k₀ + loc + (hi - nP) < 4611686018427387904 := by omega
+    have hval_loc : ZMod.val ((k₀ + loc : Nat) : F) = k₀ + loc :=
+      ZMod.val_natCast_of_lt (Nat.lt_trans hloc_lt (by decide))
+    have hval_sum : ZMod.val ((k₀ + loc + (hi - nP) : Nat) : F) = k₀ + loc + (hi - nP) :=
+      ZMod.val_natCast_of_lt (Nat.lt_trans hsum_lt (by decide))
+    let idx := fvIdx (hi + loc) k₀ (ZMod.val iv)
+    have hidx_def : idx = hi + loc - 1 - (ZMod.val iv - k₀) := rfl
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .BVar_n1 x_j m1 cs1 ld ev_lt hr hh' hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1; injection h1 with hxj _; subst hxj
+      obtain ⟨a1, b1, ha1, hb1, _, _, hres, _⟩ := Lib.less_than_fields_spec ev_lt
+      rcases Value.field.inj ha1 with rfl; rcases Value.field.inj hb1 with rfl
+      rw [hval_loc] at hres
+      have hlt_loc : ZMod.val iv < k₀ + loc := by
+        by_contra hge
+        simp only [hge, ↓reduceIte] at hres
+        exact absurd (Value.field.inj hres) one_ne_zero
+      have h1 : ¬ (idx < nP) := by omega
+      have h2 : ¬ (idx < hi) := by omega
+      have h3 : idx < hi + loc := by omega
+      have hbv : k₀ + (hi + loc - 1 - idx) = ZMod.val iv := by omega
+      dsimp only [idx] at h1 h2 h3 hbv
+      simp only [substHolesConcrete, h1, h2, h3, ↓reduceIte, hbv]
+      exact ⟨k₀ + loc, .bvarLocal (ev_lt.heap_extends.getElem?_eq (hext.getElem?_eq cell)) hsm hlt_loc⟩
+    | .BVar_other_n1 x_j v1 m1 cs1 m2 cs2 v_sum cs_lift v_lk m_lk cs_lk v_sub
+        ld ev_lt1 hne1 op_sum ev_lt2 op_sub ev_lk ev_lift hc =>
+      subst hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1; injection h1 with hxj _; subst hxj
+      obtain ⟨a1, b1, ha1, hb1, _, _, hres1, _⟩ := Lib.less_than_fields_spec ev_lt1
+      rcases Value.field.inj ha1 with rfl; rcases Value.field.inj hb1 with rfl
+      rw [hval_loc] at hres1
+      have hge_loc : k₀ + loc ≤ ZMod.val iv := by
+        by_contra hlt; push Not at hlt
+        simp only [hlt, ↓reduceIte] at hres1
+        exact hne1 hres1
+      have hvsum : v_sum = .field ((k₀ + loc + (hi - nP) : Nat) : F) :=
+        evalBinOp_add_nat (k₀ + loc) (hi - nP) op_sum
+      subst hvsum
+      obtain ⟨a2, b2, ha2, hb2, _, _, hres2, _⟩ := Lib.less_than_fields_spec ev_lt2
+      rcases Value.field.inj ha2 with rfl; rcases Value.field.inj hb2 with rfl
+      rw [hval_sum] at hres2
+      have hlt_sum : ZMod.val iv < k₀ + loc + (hi - nP) := by
+        by_contra hge
+        simp only [hge, ↓reduceIte] at hres2
+        exact absurd (Value.field.inj hres2) one_ne_zero
+      have hiv_cast : (.field iv : SourceValue F) = .field ((ZMod.val iv : Nat) : F) := by
+        simp [ZMod.natCast_zmod_val]
+      rw [hiv_cast] at op_sub
+      have hvsub : v_sub = .field ((ZMod.val iv - (k₀ + loc) : Nat) : F) :=
+        evalBinOp_sub_nat hge_loc op_sub
+      subst hvsub
+      have e_lk_in : Heap.Extends h₀ m2 :=
+        hext.trans (ev_lt1.heap_extends.trans ev_lt2.heap_extends)
+      have hvals_m2 := tmOExactList_mono e_lk_in hvals₀
+      obtain ⟨⟨tgt, htgt_get, htgt_rep⟩, hm_lk⟩ :=
+        Lib.Lists.lookup_spec (t := .ptr (.named "KernelTypes::KExprNode" []))
+          (R := TmOExact (Core.keyOf t))
+          (by rw [Obs.Names.«Lists::lookup<&KernelTypes::KExprNode>».symbol]; exact ev_lk)
+          (by rw [Obs.Names.«Lists::Node<&KernelTypes::KExprNode>».symbol]; exact hvals_m2)
+      subst hm_lk
+      have hval_sub : ZMod.val ((ZMod.val iv - (k₀ + loc) : Nat) : F) = ZMod.val iv - (k₀ + loc) :=
+        ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : ZMod.val iv - (k₀ + loc) < 4611686018427387904) (by decide))
+      rw [hval_sub] at htgt_get
+      have h1 : ¬ (idx < nP) := by omega
+      have h2 : idx < hi := by omega
+      have hrev : targets_ex.reverse[ZMod.val iv - (k₀ + loc)]? = targets_ex[idx - nP]? := by
+        rw [List.getElem?_reverse (by omega)]
+        congr 1; omega
+      rw [hrev] at htgt_get
+      have htgt_getD : targets_ex.getD (idx - nP) (.sort .zero) = tgt := by
+        rw [List.getD_eq_getElem?_getD, htgt_get]; rfl
+      have hbd_lift : IxVM.Consistency.Bounded cs_lift :=
+        bounded_sub hbd (fun cl hcl => by simp [hcl])
+      have hlift := expr_lift_tmOExact hloc_lt (by decide : (0 : Nat) < 4611686018427387904)
+        hbd_lift htgt_rep (by simpa using ev_lift)
+      dsimp only [idx] at h1 h2 htgt_getD
+      simp only [substHolesConcrete, h1, h2, ↓reduceIte, htgt_getD]
+      exact hlift
+    | .BVar_other_other x_j v1 m1 cs1 v2 m2 cs2 v_sum v_sub ld ev_lt1 hne1 op_sum ev_lt2 hne2
+        hr hh' op_sub hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1; injection h1 with hxj _; subst hxj
+      obtain ⟨a1, b1, ha1, hb1, _, _, hres1, _⟩ := Lib.less_than_fields_spec ev_lt1
+      rcases Value.field.inj ha1 with rfl; rcases Value.field.inj hb1 with rfl
+      rw [hval_loc] at hres1
+      have hge_loc : k₀ + loc ≤ ZMod.val iv := by
+        by_contra hlt; push Not at hlt
+        simp only [hlt, ↓reduceIte] at hres1
+        exact hne1 hres1
+      have hvsum : v_sum = .field ((k₀ + loc + (hi - nP) : Nat) : F) :=
+        evalBinOp_add_nat (k₀ + loc) (hi - nP) op_sum
+      subst hvsum
+      obtain ⟨a2, b2, ha2, hb2, _, _, hres2, _⟩ := Lib.less_than_fields_spec ev_lt2
+      rcases Value.field.inj ha2 with rfl; rcases Value.field.inj hb2 with rfl
+      rw [hval_sum] at hres2
+      have hge_sum : k₀ + loc + (hi - nP) ≤ ZMod.val iv := by
+        by_contra hlt; push Not at hlt
+        simp only [hlt, ↓reduceIte] at hres2
+        exact hne2 hres2
+      have hiv_cast : (.field iv : SourceValue F) = .field ((ZMod.val iv : Nat) : F) := by
+        simp [ZMod.natCast_zmod_val]
+      rw [hiv_cast] at op_sub
+      have hvsub : v_sub = .field ((ZMod.val iv - (hi - nP) : Nat) : F) :=
+        evalBinOp_sub_nat (by omega) op_sub
+      subst hvsub
+      have h1 : idx < nP := by omega
+      have hbv : k₀ + loc + (nP - 1 - idx) = ZMod.val iv - (hi - nP) := by omega
+      dsimp only [idx] at h1 hbv
+      simp only [substHolesConcrete, h1, ↓reduceIte, hbv]
+      have hval_b : ZMod.val ((ZMod.val iv - (hi - nP) : Nat) : F) = ZMod.val iv - (hi - nP) :=
+        ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : ZMod.val iv - (hi - nP) < 4611686018427387904) (by decide))
+      let m_out := m2 ++ [.construct kexprEnum "BVar" [.field ((ZMod.val iv - (hi - nP) : Nat) : F)]]
+      have h0 : TmExact (Core.keyOf t) 0 ghost0 m_out (ZMod.val iv - (hi - nP) + 1)
+          (.bvar (ZMod.val ((ZMod.val iv - (hi - nP) : Nat) : F)))
+          (.ptr (.enum kexprEnum) m2.length) :=
+        .bvarLocal (by simp [m_out, kexprEnum]) (by rw [hval_b]; omega) (by rw [hval_b]; omega)
+      rw [hval_b] at h0
+      exact ⟨ZMod.val iv - (hi - nP) + 1, by simpa [m_out, kexprEnum] using h0⟩
+    | .Srt _ ld .. | .Lit _ ld .. | .Const _ _ ld .. | .App _ _ _ _ _ _ _ _ ld ..
+    | .Lam _ _ _ _ _ _ _ _ _ _ ld .. | .Forall _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | sort cell rl =>
+    intro h h' r cs hext _ _ ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Srt _ _ hr hh' _ =>
+      subst hr hh'
+      exact ⟨0, .sort (hext.getElem?_eq cell) (repKLevel_heapMono₂ hext rl)⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Lit _ ld .. | .Const _ _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Lam _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Forall _ _ _ _ _ _ _ _ _ _ ld .. | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | @const k₀ addr ap lsp a ls res cell ra rls =>
+    intro h h' r cs hext _ _ ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Const _ _ _ hr hh' _ =>
+      subst hr hh'
+      have hkeq : κ_src (ixAddr a) = Core.keyOf t (ixAddr a) := hkey _ res.ne
+      simp only [substHolesConcrete, hkeq]
+      exact ⟨0, .const (hext.getElem?_eq cell)
+        (Bytes.repAddressRef_heapMono₂ addrTy hext ra)
+        (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ hext rls)⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Lit _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Lam _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Forall _ _ _ _ _ _ _ _ _ _ ld .. | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | litNat cell rl hc =>
+    intro h h' r cs hext _ _ ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Lit _ _ hr hh' _ =>
+      subst hr hh'
+      exact ⟨0, .litNat (hext.getElem?_eq cell)
+        (repList_heapMono₂ limbListEnum (fun _ _ _ _ _ h => h) hext rl) hc⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Const _ _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Lam _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Forall _ _ _ _ _ _ _ _ _ _ ld .. | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | litStr cell rb hs =>
+    intro h h' r cs hext _ _ ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Lit _ _ hr hh' _ =>
+      subst hr hh'
+      exact ⟨0, .litStr (hext.getElem?_eq cell)
+        (repList_heapMono₂ byteListEnum (fun _ _ _ _ _ h => h) hext rb) hs⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Const _ _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Lam _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Forall _ _ _ _ _ _ _ _ _ _ ld .. | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | @app k₀ addr fp ap Ef Ea cell _ _ ihf iha =>
+    intro h h' r cs hext hdesc hbd ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .App x_f x_a vf va m1 cs1 m2 cs2 ld hr hh' ev1 ev2 hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1
+      injection h1 with hxf h1; injection h1 with hxa _; subst hxf hxa
+      have hdesc_f : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) fp d → k₀ + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      have hdesc_a : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) ap d → k₀ + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      obtain ⟨k1, rf⟩ := ihf hext hdesc_f (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev1
+      obtain ⟨k2, ra⟩ := iha (hext.trans ev1.heap_extends) hdesc_a
+        (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev2
+      have esnoc : Heap.Extends m2 (m2 ++ [.construct kexprEnum "App" [vf, va]]) := Heap.Extends.snoc _ _
+      exact ⟨max k1 k2, .app (by simp [kexprEnum])
+        (tmExact_depth_le (rf.mono (ev2.heap_extends.trans esnoc)) _ (Nat.le_max_left _ _))
+        (tmExact_depth_le (ra.mono esnoc) _ (Nat.le_max_right _ _))⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Lit _ ld .. | .Const _ _ ld ..
+    | .Lam _ _ _ _ _ _ _ _ _ _ ld .. | .Forall _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | @lam k₀ addr tp bp lp T B ℓ cell _ _ rl iht ihb =>
+    intro h h' r cs hext hdesc hbd ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Lam x_t x_b x_bl vt vb m1 cs1 m2 cs2 v_l1 ld hr hh' ev1 op_l1 ev2 hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1
+      injection h1 with hxt h1; injection h1 with hxb h1; injection h1 with hxl _; subst hxt hxb hxl
+      have hvl1 : v_l1 = .field (((k₀ + 1) + loc : Nat) : F) := by
+        simpa [Nat.add_assoc, Nat.add_comm 1 loc] using evalBinOp_add_nat (k₀ + loc) 1 op_l1
+      subst hvl1
+      have hdesc_t : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) tp d → k₀ + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      have hdesc_b : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) bp d → (k₀ + 1) + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      obtain ⟨k1, rt⟩ := iht hext hdesc_t (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev1
+      obtain ⟨k2, rb⟩ := ihb (hext.trans ev1.heap_extends) hdesc_b
+        (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev2
+      have esnoc : Heap.Extends m2 (m2 ++ [.construct kexprEnum "Lam" [vt, vb, lp]]) := Heap.Extends.snoc _ _
+      exact ⟨max k1 k2, .lam (by simp [kexprEnum])
+        (tmExact_depth_le (rt.mono (ev2.heap_extends.trans esnoc)) _ (Nat.le_max_left _ _))
+        (tmExact_depth_le (rb.mono esnoc) _ (by omega))
+        (repKLevel_heapMono₂ (hext.trans (ev1.heap_extends.trans (ev2.heap_extends.trans esnoc))) rl)⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Lit _ ld .. | .Const _ _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Forall _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | @forallE k₀ addr tp bp lp T B ℓ cell _ _ rl iht ihb =>
+    intro h h' r cs hext hdesc hbd ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Forall x_t x_b x_bl vt vb m1 cs1 m2 cs2 v_l1 ld hr hh' ev1 op_l1 ev2 hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1
+      injection h1 with hxt h1; injection h1 with hxb h1; injection h1 with hxl _; subst hxt hxb hxl
+      have hvl1 : v_l1 = .field (((k₀ + 1) + loc : Nat) : F) := by
+        simpa [Nat.add_assoc, Nat.add_comm 1 loc] using evalBinOp_add_nat (k₀ + loc) 1 op_l1
+      subst hvl1
+      have hdesc_t : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) tp d → k₀ + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      have hdesc_b : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) bp d → (k₀ + 1) + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      obtain ⟨k1, rt⟩ := iht hext hdesc_t (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev1
+      obtain ⟨k2, rb⟩ := ihb (hext.trans ev1.heap_extends) hdesc_b
+        (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev2
+      have esnoc : Heap.Extends m2 (m2 ++ [.construct kexprEnum "Forall" [vt, vb, lp]]) := Heap.Extends.snoc _ _
+      exact ⟨max k1 k2, .forallE (by simp [kexprEnum])
+        (tmExact_depth_le (rt.mono (ev2.heap_extends.trans esnoc)) _ (Nat.le_max_left _ _))
+        (tmExact_depth_le (rb.mono esnoc) _ (by omega))
+        (repKLevel_heapMono₂ (hext.trans (ev1.heap_extends.trans (ev2.heap_extends.trans esnoc))) rl)⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Lit _ ld .. | .Const _ _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Lam _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | @letE k₀ addr tp vp bp T V B cell _ _ _ iht ihv ihb =>
+    intro h h' r cs hext hdesc hbd ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Let x_t x_v x_b vt vv vb m1 cs1 m2 cs2 m3 cs3 v_l1 ld hr hh' ev1 ev2 op_l1 ev3 hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1
+      injection h1 with hxt h1; injection h1 with hxv h1; injection h1 with hxb _; subst hxt hxv hxb
+      have hvl1 : v_l1 = .field (((k₀ + 1) + loc : Nat) : F) := by
+        simpa [Nat.add_assoc, Nat.add_comm 1 loc] using evalBinOp_add_nat (k₀ + loc) 1 op_l1
+      subst hvl1
+      have hdesc_t : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) tp d → k₀ + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      have hdesc_v : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) vp d → k₀ + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      have hdesc_b : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) bp d → (k₀ + 1) + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      obtain ⟨k1, rt⟩ := iht hext hdesc_t (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev1
+      obtain ⟨k2, rv⟩ := ihv (hext.trans ev1.heap_extends) hdesc_v
+        (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev2
+      obtain ⟨k3, rb⟩ := ihb (hext.trans (ev1.heap_extends.trans ev2.heap_extends)) hdesc_b
+        (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev3
+      have esnoc : Heap.Extends m3 (m3 ++ [.construct kexprEnum "Let" [vt, vv, vb]]) := Heap.Extends.snoc _ _
+      have h1 := substHolesConcrete_instantiate1Lift (md := .anon) nP hi targets_ex loc V B k₀ 0
+      simp only [Nat.add_zero] at h1
+      rw [h1]
+      exact ⟨max (max k1 k2) k3, .letE (by simp [kexprEnum])
+        (tmExact_depth_le (rt.mono (ev2.heap_extends.trans (ev3.heap_extends.trans esnoc))) _ (by omega))
+        (tmExact_depth_le (rv.mono (ev3.heap_extends.trans esnoc)) _ (by omega))
+        (tmExact_depth_le (rb.mono esnoc) _ (by omega))⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Lit _ ld .. | .Const _ _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Lam _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Forall _ _ _ _ _ _ _ _ _ _ ld .. | .Proj _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+  | @proj k₀ addr ap ep a iv E' res _ cell ra _ ihe =>
+    intro h h' r cs hext hdesc hbd ev
+    match Obs.«KernelModeled::subst_holes_concrete».obs ev with
+    | .Proj x_s x_i x_e1 ve1 m1 cs1 ld hr hh' ev1 hc =>
+      subst hr hh' hc
+      have hld := loadValue_enum_cell (hext.getElem?_eq cell)
+      rw [hld] at ld; injection ld with h1; injection h1 with _ _ h1
+      injection h1 with hxs h1; injection h1 with hxi h1; injection h1 with hxe _; subst hxs hxi hxe
+      have hdesc_e : ∀ d, RomBound.HeapDescent h₀ (.enum kexprEnum) ep d → k₀ + d < 2 ^ 39 :=
+        fun d hd => by have := hdesc (d + 1) (.down cell (by simp [Value.type]) (by simp [RomBound.cellArgs]) hd); omega
+      obtain ⟨k1, re⟩ := ihe hext hdesc_e (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev1
+      have esnoc : Heap.Extends m1 (m1 ++ [.construct kexprEnum "Proj" [ap, .field iv, ve1]]) := Heap.Extends.snoc _ _
+      have hkeq : κ_src (ixAddr a) = Core.keyOf t (ixAddr a) := hkey _ res.ne
+      simp only [substHolesConcrete, hkeq]
+      exact ⟨k1, .proj (by simp [kexprEnum])
+        (Bytes.repAddressRef_heapMono₂ addrTy (hext.trans (ev1.heap_extends.trans esnoc)) ra)
+        (re.mono esnoc)⟩
+    | .BVar_n1 _ _ _ ld .. | .BVar_other_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld ..
+    | .BVar_other_other _ _ _ _ _ _ _ _ _ ld .. | .Srt _ ld .. | .Lit _ ld .. | .Const _ _ ld ..
+    | .App _ _ _ _ _ _ _ _ ld .. | .Lam _ _ _ _ _ _ _ _ _ _ ld ..
+    | .Forall _ _ _ _ _ _ _ _ _ _ ld .. | .Let _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. =>
+      rw [loadValue_enum_cell (hext.getElem?_eq cell)] at ld; simp at ld
+
+/-- `KernelModeled::subst_holes_concrete` on a `Tm cS₀.κ (hi + loc) Γ h 0 E p` term: produces
+an open exact term `E_conc` (`TmOExact (Core.keyOf cS₀.t)`) `ExprEqPW`-aligned with
+`substHolesConcrete nP hi targets loc 0 E` and preserving `AddrIn`. -/
+private theorem subst_holes_concrete_tm_spec
+    {cS₀ : ScopedCtx} {S : _root_.Address → Prop}
+    {nP hi loc : Nat} {Γ : Nat → KExpr} {targets targets_ex : List KExpr}
+    {E : KExpr} {p x_hole_vals r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hnP_le : nP ≤ hi) (hhi_loc_lt : hi + loc < 144115188075855872)
+    (ht_len : targets_ex.length = hi - nP)
+    (hts_eq : ∀ i < hi - nP, ExprEqPW (targets.getD i (.sort .zero)) (targets_ex.getD i (.sort .zero)))
+    (haddr_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn S (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (hts_addr : ∀ t ∈ targets_ex, AddrIn S (Core.keyOf cS₀.t) t)
+    (hvals : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h targets_ex.reverse x_hole_vals)
+    (hE : Tm cS₀.κ (hi + loc) Γ h 0 E p)
+    (hdesc : ∀ d, RomBound.HeapDescent h (.enum kexprEnum) p d → d < 2 ^ 39)
+    (hbd : IxVM.Consistency.Bounded cs)
+    (ev : ObsFn W "KernelModeled::subst_holes_concrete"
+      [p, .field ((hi - nP : Nat) : F), x_hole_vals, .field (loc : F)] h r h' cs) :
+    ∃ E_conc : KExpr,
+      ExprEqPW (substHolesConcrete nP hi targets loc 0 E) E_conc ∧
+      TmOExact (Core.keyOf cS₀.t) h' E_conc r ∧
+      AddrIn S (Core.keyOf cS₀.t) E_conc := by
+  obtain ⟨E_ex, hE_eq, hE_ex⟩ := tm_to_tmExact_eqPW hE
+  have htm_conc := subst_holes_concrete_tmExact_aux (t := cS₀.t)
+    (fun a ha => cS₀.key_eq ha) hnP_le hhi_loc_lt ht_len hvals hE_ex
+    (Heap.Extends.refl h) (fun d hd => by simpa using hdesc d hd) hbd (by simpa using ev)
+  refine ⟨substHolesConcrete nP hi targets_ex loc 0 E_ex,
+    exprEqPW_substHolesConcrete hts_eq 0 hE_eq, htm_conc, ?_⟩
+  refine addrIn_substHolesConcrete hts_addr 0 ?_ (tm_fvarsBelow hE_ex.toTm)
+  exact tmExact_exprConstAddrIn (fun a ha => by rw [cS₀.key_eq ha]; exact haddr_κ₀ a ha) hE_ex
+
+/-- `KernelModeled::subst_holes_list` on a `Tm cS₀.κ hi Γ h 0` list of parameter arguments. -/
+private theorem subst_holes_list_tm_spec
+    {cS₀ : ScopedCtx} {S : _root_.Address → Prop}
+    {nP hi : Nat} {Γ : Nat → KExpr} {targets targets_ex : List KExpr}
+    {x_hole_vals : SourceValue F}
+    (hnP_le : nP ≤ hi) (hhi_lt : hi < 144115188075855872)
+    (ht_len : targets_ex.length = hi - nP)
+    (hts_eq : ∀ i < hi - nP, ExprEqPW (targets.getD i (.sort .zero)) (targets_ex.getD i (.sort .zero)))
+    (haddr_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn S (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (hts_addr : ∀ t ∈ targets_ex, AddrIn S (Core.keyOf cS₀.t) t) :
+    ∀ {es : List KExpr} {x_es r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h targets_ex.reverse x_hole_vals →
+      RepList kexprListEnum (fun hp A p => Tm cS₀.κ hi Γ hp 0 A p) h es x_es →
+      IxVM.Consistency.Bounded cs →
+      ObsFn W "KernelModeled::subst_holes_list"
+        [x_es, .field ((hi - nP : Nat) : F), x_hole_vals] h r h' cs →
+      ∃ es_conc : List KExpr,
+        es_conc.length = es.length ∧
+        (∀ i < es.length, ExprEqPW
+          (substHolesConcrete nP hi targets 0 0 (es.getD i (.sort .zero)))
+          (es_conc.getD i (.sort .zero))) ∧
+        (∀ e ∈ es_conc, AddrIn S (Core.keyOf cS₀.t) e) ∧
+        RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h' es_conc r := by
+  intro es
+  induction es with
+  | nil =>
+    intro x_es r h h' cs _ hes _ ev
+    match Obs.«KernelModeled::subst_holes_list».obs ev with
+    | .Nil _ hr hh' _ =>
+      subst hr hh'
+      exact ⟨[], rfl, (fun _ h => nomatch h), (fun _ h => nomatch h), .nil (by simp [kexprListEnum])⟩
+    | .Cons _ _ _ _ _ _ _ _ ld .. =>
+      exact absurd (RepList.cons_of_load hes ld).choose_spec.choose_spec.1 (by simp)
+  | cons e rest ih =>
+    intro x_es r h h' cs hvals hes hbd ev
+    match Obs.«KernelModeled::subst_holes_list».obs ev with
+    | .Nil ld .. => exact absurd (RepList.nil_of_load hes ld) (by simp)
+    | .Cons xe xrest ve vrest m1 cs1 m2 cs2 ld hr hh' ev1 ev2 hc =>
+      subst hr hh' hc
+      obtain ⟨e', rest', hcons, he_rep, hrest_rep⟩ := RepList.cons_of_load hes ld
+      injection hcons with he' hrest'; subst he' hrest'
+      have hdesc : ∀ d, RomBound.HeapDescent h (.enum kexprEnum) xe d → d < 2 ^ 39 := fun d hd =>
+        RomBound.bounded_descent_lt hbd (List.mem_cons_self ..) (List.mem_cons_self ..) hd
+      have hbd1 : IxVM.Consistency.Bounded cs1 := bounded_sub hbd (fun cl hcl => by simp [hcl])
+      obtain ⟨e_conc, he_eq, he_tm, he_addr⟩ := subst_holes_concrete_tm_spec (loc := 0)
+        hnP_le (by omega) ht_len hts_eq haddr_κ₀ hts_addr hvals (by simpa using he_rep)
+        hdesc hbd1 (by simpa using ev1)
+      have e1 := ev1.heap_extends
+      obtain ⟨rest_conc, hlen_r, hrest_eq, hrest_addr, hrest_tm⟩ := ih
+        (tmOExactList_mono e1 hvals)
+        (repList_heapMono₂ kexprListEnum (fun _ _ _ _ ext r => r.mono ext) e1 hrest_rep)
+        (bounded_sub hbd (fun cl hcl => by simp [hcl])) ev2
+      have esnoc : Heap.Extends m2 (m2 ++ [.construct kexprListEnum "Cons" [ve, vrest]]) := Heap.Extends.snoc _ _
+      refine ⟨e_conc :: rest_conc, by simp [hlen_r], ?_, ?_,
+        .cons (by simp [kexprListEnum]) (he_tm.mono (ev2.heap_extends.trans esnoc))
+          (tmOExactList_mono esnoc hrest_tm)⟩
+      · intro i hi'
+        cases i with
+        | zero => exact he_eq
+        | succ i' => exact hrest_eq i' (by simpa using hi')
+      · intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact he_addr
+        · exact hrest_addr x hx
+
+/-- `KernelCheck::kexpr_struct_eq` returning `1` on two `TmOExact` heap terms certifies `ExprEqPW`. -/
+private theorem kexpr_struct_eq_tmOExact_one {κ : _root_.Address → KKey}
+    {Ea Eb : KExpr} {pa pb : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ha : TmOExact κ h Ea pa) (hb : TmOExact κ h Eb pb)
+    (ev : ObsFn W "KernelCheck::kexpr_struct_eq" [pa, pb] h (.field 1) h' cs) :
+    ExprEqPW Ea Eb := by
+  obtain ⟨ka, hka⟩ := ha
+  obtain ⟨kb, hkb⟩ := hb
+  exact exprSemEq_to_exprEqPW (kexpr_struct_eq_tm_one
+    (tmExact_depth_le hka (max ka kb) (Nat.le_max_left _ _)).toTm
+    (tmExact_depth_le hkb (max ka kb) (Nat.le_max_right _ _)).toTm ev)
+
 /-- `KernelModeled::build_root_holes` constructs the root hole typing context `Γ_root` (extending
-`ΓP` with the peeled member formers `nP ..< nP + k`) and the reversed index-arity list
-`(members.map ModeledMemberData.nIdx).reverse` in `cS₀`. -/
+`ΓP` with the peeled member formers `nP ..< nP + k`), the reversed index-arity list
+`(members.map ModeledMemberData.nIdx).reverse`, and the reversed concrete root hole target list
+`(rootHoleTargets memberNames (lps.map .param) nP).reverse`. -/
 theorem build_root_holes_spec {cS₀ cS₁ : ScopedCtx} {b₀ : Bytes.Address}
-    {lps : List LevelParam} {nP : Nat} {ΓP : Nat → KExpr}
+    {memberNames : List KKey} {lps : List LevelParam} {nP : Nat} {ΓP : Nat → KExpr}
     {members : List ModeledMemberData} {x_pl : SourceValue F} {cs_root : List (Call F)}
+    (hmem_len : members.length = memberNames.length)
+    (hmem_keyOf : ∀ i < memberNames.length, memberNames[i]? = some (Core.keyOf cS₀.t (iprjAddr (ixAddr b₀) i)))
     (hlps : lps = List.range lps.length)
     (hlps_mems : ∀ M ∈ members, M.cv.levelParams = lps)
     (hnP_lt : nP < 72057594037927936)
     (hsum_lt : nP + members.length < 144115188075855872)
     (hmload : ModeledMemberLoadAt cS₀.κ cS₁.κ cS₀.t b₀ nP cs_root members) :
-    ∀ (as_suf : List Bytes.Address) (pos : Nat) (acc_ars : List Nat) (Γ_acc : Nat → KExpr)
+    ∀ (as_suf : List Bytes.Address) (pos : Nat) (acc_ars : List Nat) (acc_vals : List KExpr)
+      (Γ_acc : Nat → KExpr)
       {x_ta x_acc_types x_acc_ars x_acc_vals r : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)},
       pos + as_suf.length = members.length →
@@ -3675,10 +5063,12 @@ theorem build_root_holes_spec {cS₀ cS₁ : ScopedCtx} {b₀ : Bytes.Address}
       (∀ i < nP, Γ_acc i = ΓP i) →
       IxVM.Consistency.Bounded cs →
       (∀ cl ∈ cs, cl ∈ cs_root) →
+      RepKLevelList h (lps.map .param) x_pl →
       RepList addrListEnum (Bytes.RepAddressRef addrTy) h as_suf x_ta →
       TypesRep cS₀.κ Γ_acc h (nP + pos) x_acc_types →
       GhostScoped Γ_acc (nP + pos) →
       RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h acc_ars x_acc_ars →
+      RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h acc_vals x_acc_vals →
       ObsFn W "KernelModeled::build_root_holes"
         [x_ta, .field (nP : F), x_pl, .field (pos : F), x_acc_types, x_acc_ars, x_acc_vals]
         h r h' cs →
@@ -3692,29 +5082,34 @@ theorem build_root_holes_spec {cS₀ cS₁ : ScopedCtx} {b₀ : Bytes.Address}
         TypesRep cS₀.κ Γ_root h' (nP + members.length) x_rt ∧
         GhostScoped Γ_root (nP + members.length) ∧
         RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h'
-          (((members.drop pos).map ModeledMemberData.nIdx).reverse ++ acc_ars) x_ra := by
+          (((members.drop pos).map ModeledMemberData.nIdx).reverse ++ acc_ars) x_ra ∧
+        RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h'
+          (((rootHoleTargets memberNames (lps.map .param) nP).drop pos).reverse ++ acc_vals) x_rv := by
   intro as_suf
   induction as_suf with
   | nil =>
-    intro pos acc_ars Γ_acc x_ta x_acc_types x_acc_ars x_acc_vals r h h' cs
-      hpos _ _ _ _ hta hty hsc hars ev
+    intro pos acc_ars acc_vals Γ_acc x_ta x_acc_types x_acc_ars x_acc_vals r h h' cs
+      hpos _ _ _ _ _ hta hty hsc hars hvals ev
     match Obs.«KernelModeled::build_root_holes».obs ev with
     | .Nil _ hr hh' _ =>
       subst hr hh'
       have hpos_eq : pos = members.length := by simpa using hpos
-      rw [hpos_eq, List.drop_length]
+      have hrt_len : (rootHoleTargets memberNames (lps.map .param) nP).length = members.length := by
+        simp [rootHoleTargets, hmem_len]
+      rw [hpos_eq, List.drop_length, show (rootHoleTargets memberNames (lps.map .param) nP).drop members.length = []
+        from List.drop_of_length_le (by omega)]
       exact ⟨Γ_acc, x_acc_types, x_acc_ars, x_acc_vals, rfl, fun _ _ => rfl,
         fun _ h => absurd h (Nat.not_lt_zero _), by simpa [hpos_eq] using hty, by simpa [hpos_eq] using hsc,
-        by simpa using hars⟩
+        by simpa using hars, by simpa using hvals⟩
     | .Cons _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. =>
       exact absurd (RepList.cons_of_load hta ld).choose_spec.choose_spec.1 (by simp)
   | cons a_pos rest ih =>
-    intro pos acc_ars Γ_acc x_ta x_acc_types x_acc_ars x_acc_vals r h h' cs
-      hpos hiprj hΓ_eq hbd hsub hta hty hsc hars ev
+    intro pos acc_ars acc_vals Γ_acc x_ta x_acc_types x_acc_ars x_acc_vals r h h' cs
+      hpos hiprj hΓ_eq hbd hsub hpl hta hty hsc hars hvals ev
     match Obs.«KernelModeled::build_root_holes».obs ev with
     | .Nil ld .. => exact absurd (RepList.nil_of_load hta ld) (by simp)
     | .Cons x_t x_rest m1 p1 cs1 _ x_ty _ x_ni _ _ _ _ v_peel m2 cs2 v_lift m3 cs3
-        v_val m4 cs4 _ m_c m_bv cs_bv cs_rec vpos' m_ty m_ar m_vl
+        v_val m4 cs4 v_bv m_c m_bv cs_bv cs_rec vpos' m_ty m_ar m_vl
         ld ev_ci ld_ci ev_peel ev_lift hm_c ev_bv ev_app op_add hm_ty hm_ar hm_vl ev_rec hc =>
       subst hc
       obtain ⟨a', rest', hcons, ha_pos, hrest_rep⟩ := RepList.cons_of_load hta ld
@@ -3754,11 +5149,26 @@ theorem build_root_holes_spec {cS₀ cS₁ : ScopedCtx} {b₀ : Bytes.Address}
       have e_app := ev_app.heap_extends
       have e34 : Heap.Extends m3 m4 := e_c.trans (e_bv.trans e_app)
       have e02 : Heap.Extends h m2 := hm2 ▸ e1
-      have e04 : Heap.Extends h m4 := e02.trans (e2.trans e34)
+      have e03 : Heap.Extends h m3 := e02.trans e2
+      have e04 : Heap.Extends h m4 := e03.trans e34
       have e_ty : Heap.Extends m4 m_ty := by rw [hm_ty]; exact Heap.Extends.snoc _ _
       have e_ar : Heap.Extends m_ty m_ar := by rw [hm_ar]; exact Heap.Extends.snoc _ _
       have e_vl : Heap.Extends m_ar m_vl := by rw [hm_vl]; exact Heap.Extends.snoc _ _
       have e0_vl : Heap.Extends h m_vl := e04.trans (e_ty.trans (e_ar.trans e_vl))
+      have hmem_pos : memberNames.getD pos default = Core.keyOf cS₀.t (ixAddr a_pos) := by
+        rw [ha_ix, List.getD_eq_getElem?_getD, hmem_keyOf pos (by omega), Option.getD_some]
+      have hconst_tm : TmOExact (Core.keyOf cS₀.t) m_bv
+          (.const (memberNames.getD pos default) (lps.map .param))
+          (.ptr (.enum kexprEnum) m3.length) := by
+        rw [hmem_pos]
+        refine ⟨0, .const (e_bv.getElem?_eq (by rw [hm_c]; simp [kexprEnum]))
+          (Bytes.repAddressRef_heapMono₂ addrTy (e03.trans (e_c.trans e_bv)) ha_pos)
+          (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ (e03.trans (e_c.trans e_bv)) hpl)⟩
+      have hbv_tm : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) m_bv (bvarsDesc nP nP) v_bv :=
+        bvars_desc_tmOExact_spec nP nP (Nat.le_refl _) (by omega) ev_bv
+      have hval_tm : TmOExact (Core.keyOf cS₀.t) m4
+          (Expr.mkAppN (.const (memberNames.getD pos default) (lps.map .param)) (bvarsDesc nP nP)) v_val :=
+        apply_spine_tmOExact hconst_tm hbv_tm ev_app
       obtain ⟨_, hty_next, hsc_next⟩ := push_binder_types (hlifted.mono e34) (hty.mono e04) hsc
       rw [← hm_ty] at hty_next
       have hty_vl : TypesRep cS₀.κ (Ghost.extend Γ_acc (nP + pos) body_m) m_vl (nP + (pos + 1))
@@ -3772,10 +5182,19 @@ theorem build_root_holes_spec {cS₀ cS₁ : ScopedCtx} {b₀ : Bytes.Address}
         exact .cons (by simp [fieldListEnum]) hni'
           (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) (e04.trans (e_ty.trans (Heap.Extends.snoc _ _))) hars)
       have hars_vl := repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e_vl hars_ar
+      have hvals_vl : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) m_vl
+          (Expr.mkAppN (.const (memberNames.getD pos default) (lps.map .param)) (bvarsDesc nP nP) :: acc_vals)
+          (.ptr (.enum kexprListEnum) m_ar.length) := by
+        rw [hm_vl]
+        exact .cons (by simp [kexprListEnum])
+          (hval_tm.mono (e_ty.trans (e_ar.trans (Heap.Extends.snoc _ _))))
+          (tmOExactList_mono (e04.trans (e_ty.trans (e_ar.trans (Heap.Extends.snoc _ _)))) hvals)
       have hvpos : vpos' = .field ((pos + 1 : Nat) : F) := evalBinOp_add_nat pos 1 op_add
       subst hvpos
-      obtain ⟨Γ_root, x_rt, x_ra, x_rv, hr_eq, hΓ_root_below, hΓ_root_rest, hty_rt, hsc_rt, hars_rt⟩ :=
-        ih (pos + 1) (M.nIdx :: acc_ars) (Ghost.extend Γ_acc (nP + pos) body_m)
+      obtain ⟨Γ_root, x_rt, x_ra, x_rv, hr_eq, hΓ_root_below, hΓ_root_rest, hty_rt, hsc_rt, hars_rt, hvals_rt⟩ :=
+        ih (pos + 1) (M.nIdx :: acc_ars)
+          (Expr.mkAppN (.const (memberNames.getD pos default) (lps.map .param)) (bvarsDesc nP nP) :: acc_vals)
+          (Ghost.extend Γ_acc (nP + pos) body_m)
           (by simp at hpos; omega)
           (fun t_idx a ha => by
             have h0 := hiprj (t_idx + 1) a ha
@@ -3783,15 +5202,23 @@ theorem build_root_holes_spec {cS₀ cS₁ : ScopedCtx} {b₀ : Bytes.Address}
           (fun i hi => by rw [Ghost.extend_below Γ_acc (nP + pos) body_m i (by omega)]; exact hΓ_eq i hi)
           (bounded_sub hbd (fun cl hcl => by simp [hcl]))
           (fun cl hcl => hsub cl (by simp [hcl]))
+          (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e0_vl hpl)
           (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e0_vl hrest_rep)
-          hty_vl hsc_vl hars_vl ev_rec
+          hty_vl hsc_vl hars_vl hvals_vl ev_rec
       have hdrop_eq : ((members.drop pos).map ModeledMemberData.nIdx).reverse ++ acc_ars =
           ((members.drop (pos + 1)).map ModeledMemberData.nIdx).reverse ++ (M.nIdx :: acc_ars) := by
         rw [List.drop_eq_getElem_cons hpos_lt]
         have hM_el : members[pos] = M := by
           rw [List.getElem?_eq_getElem hpos_lt] at hM_get; exact Option.some.inj hM_get
         simp [hM_el, List.append_assoc]
-      refine ⟨Γ_root, x_rt, x_ra, x_rv, hr_eq, ?_, ?_, hty_rt, hsc_rt, ?_⟩
+      have hdrop_vals : ((rootHoleTargets memberNames (lps.map .param) nP).drop pos).reverse ++ acc_vals =
+          ((rootHoleTargets memberNames (lps.map .param) nP).drop (pos + 1)).reverse ++
+            (Expr.mkAppN (.const (memberNames.getD pos default) (lps.map .param)) (bvarsDesc nP nP) :: acc_vals) := by
+        have hlt_rt : pos < (rootHoleTargets memberNames (lps.map .param) nP).length := by
+          simp [rootHoleTargets, ← hmem_len, hpos_lt]
+        rw [List.drop_eq_getElem_cons hlt_rt]
+        simp [rootHoleTargets, List.append_assoc]
+      refine ⟨Γ_root, x_rt, x_ra, x_rv, hr_eq, ?_, ?_, hty_rt, hsc_rt, ?_, ?_⟩
       · intro i hi
         exact (hΓ_root_below i (by omega)).trans (Ghost.extend_below Γ_acc (nP + pos) body_m i hi)
       · intro t_idx ht_idx
@@ -3807,6 +5234,7 @@ theorem build_root_holes_spec {cS₀ cS₁ : ScopedCtx} {b₀ : Bytes.Address}
           · simpa [Nat.add_assoc, Nat.add_comm 1 t'] using hM'
           · simpa [Nat.add_assoc, Nat.add_comm 1 t'] using hinst'
       · rwa [hdrop_eq]
+      · rwa [hdrop_vals]
 
 /-- `KernelModeled::check_aux_field_universes` verifies that the `nf` leading field domains of `E`
 have sorts bounded by `resSort`, yielding `openPisAtFvars nf E d` and `BlockFieldSortsJ` for
@@ -3816,7 +5244,7 @@ theorem check_aux_field_universes_spec {c : ScopedCtx} {resSort : KLevel}
     (hef : CoreEnvFacts c.toCtx) (hlf : ScopedLoadFacts c) :
     ∀ (nf d : Nat) {Γ : Nat → KExpr} {E : KExpr} {x_ty x_types r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
-      nf < 4294967296 →
+      nf < 72057594037927936 →
       RCRep c.t c.lim h x_rc →
       TypesRep c.κ Γ h d x_types →
       GhostScoped Γ d →
@@ -3907,17 +5335,19 @@ theorem blockFieldSortsJ_prop_of_infer {env : Env .anon} {resSort : KLevel}
 
 /-- `KernelModeled::prepare_cont_holes` validates every member of a container inductive block `bCblk`
 at level instantiation `us` and parameter arguments `pArgs`, building the extended context `Γ_cont`,
-index-arity list `cIdxs`, and instantiated-former list `instTys`. -/
+index-arity list `cIdxs`, instantiated-former list `instTys`, and concrete target list `newVals`. -/
 theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
-    {us : List KLevel} {pArgs : List KExpr} {nP base_hi : Nat} {resSort : KLevel}
+    {us us_heap : List KLevel} {pArgs c_sp_ex : List KExpr} {nP base_hi : Nat} {resSort : KLevel}
     {Γ_base : Nat → KExpr}
     {x_block x_blocks x_cblk x_pArgs x_c_sp x_us x_lvl0 : SourceValue F}
     (hnP_le : nP ≤ base_hi) (hbh_lt : base_hi < 144115188075855872)
+    (hus_eq : LvEqList us us_heap)
     (hcont : InstalledContFacts c) (hlf : ScopedLoadFacts c) :
-    ∀ (as_suf : List Bytes.Address) (pos : Nat) (acc_ars : List Nat) (Γ_acc : Nat → KExpr)
+    ∀ (as_suf : List Bytes.Address) (pos : Nat) (acc_ars : List Nat) (acc_vals : List KExpr)
+      (Γ_acc : Nat → KExpr)
       {x_members x_acc_types x_acc_ars x_acc_vals r : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)},
-      pos + as_suf.length < 4294967296 →
+      pos + as_suf.length < 72057594037927936 →
       (∀ a ∈ as_suf, c.κ (ixAddr a) ≠ unresolvedKey) →
       (∀ i < base_hi, Γ_acc i = Γ_base i) →
       CoreGood c cs →
@@ -3926,11 +5356,13 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
         (fun hp a v => ∃ x_a x_f x_s x_u, v = .tuple [x_a, x_f, x_s, x_u] ∧
           Bytes.RepAddressRef addrTy hp a x_a) h as_suf x_members →
       RepList kexprListEnum (fun hp A p => Tm c.κ base_hi Γ_base hp 0 A p) h pArgs x_pArgs →
-      LvListRep h us x_us →
+      RepList kexprListEnum (TmOExact (Core.keyOf c.t)) h c_sp_ex x_c_sp →
+      RepKLevelList h us_heap x_us →
       RepKLevel h resSort x_lvl0 →
       TypesRep c.κ Γ_acc h (base_hi + pos) x_acc_types →
       GhostScoped Γ_acc (base_hi + pos) →
       RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h acc_ars x_acc_ars →
+      RepList kexprListEnum (TmOExact (Core.keyOf c.t)) h acc_vals x_acc_vals →
       ObsFn W "KernelModeled::prepare_cont_holes"
         [x_block, x_blocks, x_cblk, x_members, x_pArgs, x_c_sp, x_us,
           .field (nP : F), .field (base_hi : F), x_lvl0, .field (pos : F),
@@ -3945,6 +5377,8 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
         TypesRep c.κ Γ_cont h' (base_hi + pos + as_suf.length) x_ct ∧
         GhostScoped Γ_cont (base_hi + pos + as_suf.length) ∧
         RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h' (cIdxs.reverse ++ acc_ars) x_ca ∧
+        RepList kexprListEnum (TmOExact (Core.keyOf c.t)) h'
+          ((as_suf.map fun a => Expr.mkAppN (.const (Core.keyOf c.t (ixAddr a)) us_heap) c_sp_ex).reverse ++ acc_vals) x_cv ∧
         ∀ (t_idx : Nat) (ht : t_idx < as_suf.length),
           ∃ cv caps ibs sM,
             c.env.find? (c.κ (ixAddr (as_suf[t_idx]'ht))) = some (.indInfo cv caps) ∧
@@ -3967,19 +5401,20 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
   intro as_suf
   induction as_suf with
   | nil =>
-    intro pos acc_ars Γ_acc x_members x_acc_types x_acc_ars x_acc_vals r h h' cs
-      _ _ _ _ _ hmem _ _ _ hty hsc hars ev
+    intro pos acc_ars acc_vals Γ_acc x_members x_acc_types x_acc_ars x_acc_vals r h h' cs
+      _ _ _ _ _ hmem _ _ _ _ hty hsc hars hvals ev
     match Obs.«KernelModeled::prepare_cont_holes».obs ev with
     | .Nil _ hr hh' _ =>
       subst hr hh'
       exact ⟨Γ_acc, [], [], x_acc_types, x_acc_ars, x_acc_vals, rfl, rfl, rfl,
         fun _ _ => rfl, fun _ h => absurd h (Nat.not_lt_zero _), by simpa using hty,
-        by simpa using hsc, by simpa using hars, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+        by simpa using hsc, by simpa using hars, by simpa using hvals,
+        fun _ h => absurd h (Nat.not_lt_zero _)⟩
     | .Cons _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld .. =>
       exact absurd (RepList.cons_of_load hmem ld).choose_spec.choose_spec.1 (by simp)
   | cons a_pos rest ih =>
-    intro pos acc_ars Γ_acc x_members x_acc_types x_acc_ars x_acc_vals r h h' cs
-      hpos_lt hres_all hΓ_eq hgood hbCblk hmem hpArgs hus hres hty hsc hars ev
+    intro pos acc_ars acc_vals Γ_acc x_members x_acc_types x_acc_ars x_acc_vals r h h' cs
+      hpos_lt hres_all hΓ_eq hgood hbCblk hmem hpArgs hc_sp hus_heap hres hty hsc hars hvals ev
     match Obs.«KernelModeled::prepare_cont_holes».obs ev with
     | .Nil ld .. => exact absurd (RepList.nil_of_load hmem ld) (by simp)
     | .Cons x_rest x_aux _ _ _ m1 p1 cs1 x_anl x_aty x_anp x_ani _ _ x_ablk _
@@ -4034,7 +5469,6 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
         have e910 := e_c.trans e10
         have e010 := e19.trans e910
         have e0vl := e010.trans (e_ty.trans (e_ar.trans e_vl))
-        rcases hus with ⟨us_heap, hus_heap, hus_eq⟩
         have hus_m2 : RepKLevelList m2 us_heap x_us :=
           repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e12 hus_heap
         obtain ⟨hus_len_f, _⟩ := Lib.Lists.length_spec
@@ -4076,12 +5510,20 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
           (hinst_tm.mono (e7.trans e8)).congr_ghost hΓ_eq
         have hbd_lift : IxVM.Consistency.Bounded cs9 := bounded_sub hgood.bounded (fun cl hcl => by simp [hcl])
         have hv_pos : ZMod.val (pos : F) = pos :=
-          ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : pos < 4294967296) (by decide))
+          ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : pos < 72057594037927936) (by decide))
         have hlifted : Tm c.κ (base_hi + pos) Γ_acc m9 0 instTy v_lift := by
           have h0 := SubstAux.gall c.κ .expr_lift _ _ _ _ _ ev_lift v_ifp (pos : F) (0 : F)
             rfl hbd_lift (by rw [hv_pos]; omega) 0 pos (by rw [hv_pos]; omega) base_hi Γ_acc instTy
             (by simpa [ZMod.val_zero] using hinst_acc)
           simpa [ZMod.val_zero] using h0
+        have hconst_tm : TmOExact (Core.keyOf c.t) m_c
+            (.const (Core.keyOf c.t (ixAddr a_pos)) us_heap) (.ptr (.enum kexprEnum) m9.length) :=
+          ⟨0, .const (by rw [hm_c]; simp [kexprEnum])
+            (Bytes.repAddressRef_heapMono₂ addrTy (e19.trans e_c) ha_pos)
+            (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ (e19.trans e_c) hus_heap)⟩
+        have hval_tm : TmOExact (Core.keyOf c.t) m10
+            (Expr.mkAppN (.const (Core.keyOf c.t (ixAddr a_pos)) us_heap) c_sp_ex) v_app :=
+          apply_spine_tmOExact hconst_tm (tmOExactList_mono (e19.trans e_c) hc_sp) ev_app
         obtain ⟨_, hty_next, hsc_next⟩ := push_binder_types (hlifted.mono e910) (hty.mono e010) hsc
         rw [← hm_ty] at hty_next
         have hty_vl : TypesRep c.κ (Ghost.extend Γ_acc (base_hi + pos) instTy) m_vl
@@ -4096,11 +5538,20 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
           exact .cons (by simp [fieldListEnum]) rfl
             (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) (e010.trans (e_ty.trans (Heap.Extends.snoc _ _))) hars)
         have hars_vl := repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e_vl hars_ar
+        have hvals_vl : RepList kexprListEnum (TmOExact (Core.keyOf c.t)) m_vl
+            (Expr.mkAppN (.const (Core.keyOf c.t (ixAddr a_pos)) us_heap) c_sp_ex :: acc_vals)
+            (.ptr (.enum kexprListEnum) m_ar.length) := by
+          rw [hm_vl]
+          exact .cons (by simp [kexprListEnum])
+            (hval_tm.mono (e_ty.trans (e_ar.trans (Heap.Extends.snoc _ _))))
+            (tmOExactList_mono (e010.trans (e_ty.trans (e_ar.trans (Heap.Extends.snoc _ _)))) hvals)
         have hvpos : vpos' = .field ((pos + 1 : Nat) : F) := evalBinOp_add_nat pos 1 op_add
         subst hvpos
         obtain ⟨Γ_cont, cIdxs', instTys', x_ct, x_ca, x_cv, hlen_i', hlen_t', hr_eq,
-            hΓ_below, hΓ_rest, hty_ct, hsc_ct, hars_ct, hmem_rest⟩ :=
-          ih (pos + 1) (nIc :: acc_ars) (Ghost.extend Γ_acc (base_hi + pos) instTy)
+            hΓ_below, hΓ_rest, hty_ct, hsc_ct, hars_ct, hvals_ct, hmem_rest⟩ :=
+          ih (pos + 1) (nIc :: acc_ars)
+            (Expr.mkAppN (.const (Core.keyOf c.t (ixAddr a_pos)) us_heap) c_sp_ex :: acc_vals)
+            (Ghost.extend Γ_acc (base_hi + pos) instTy)
             (by simp at hpos_lt; omega)
             (fun a ha => hres_all a (.tail _ ha))
             (fun i hi => by rw [Ghost.extend_below Γ_acc (base_hi + pos) instTy i (by omega)]; exact hΓ_eq i hi)
@@ -4110,11 +5561,12 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
               (fun _ _ _ _ ext ⟨xa, xf, xs, xu, hv, hra⟩ =>
                 ⟨xa, xf, xs, xu, hv, Bytes.repAddressRef_heapMono₂ addrTy ext hra⟩) e0vl hrest_rep)
             (repList_heapMono₂ kexprListEnum (fun _ _ _ _ ext r => r.mono ext) e0vl hpArgs)
-            ⟨us_heap, repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e0vl hus_heap, hus_eq⟩
+            (tmOExactList_mono e0vl hc_sp)
+            (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e0vl hus_heap)
             (repKLevel_heapMono₂ e0vl hres)
-            hty_vl hsc_vl hars_vl ev_rec
+            hty_vl hsc_vl hars_vl hvals_vl ev_rec
         refine ⟨Γ_cont, nIc :: cIdxs', instTy :: instTys', x_ct, x_ca, x_cv,
-          by simp [hlen_i'], by simp [hlen_t'], hr_eq, ?_, ?_, ?_, ?_, ?_, ?_⟩
+          by simp [hlen_i'], by simp [hlen_t'], hr_eq, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
         · intro i hi
           exact (hΓ_below i (by omega)).trans (Ghost.extend_below Γ_acc (base_hi + pos) instTy i hi)
         · intro t_idx ht_idx
@@ -4129,6 +5581,7 @@ theorem prepare_cont_holes_spec {c : ScopedCtx} {bCblk : Bytes.Address}
         · simpa [List.length_cons, Nat.add_assoc, Nat.add_comm 1 rest.length] using hty_ct
         · simpa [List.length_cons, Nat.add_assoc, Nat.add_comm 1 rest.length] using hsc_ct
         · simpa [List.reverse_cons, List.append_assoc] using hars_ct
+        · simpa [List.map_cons, List.reverse_cons, List.append_assoc] using hvals_ct
         · intro t_idx ht_idx
           cases t_idx with
           | zero =>
@@ -4368,7 +5821,7 @@ private theorem container_hget_ind {c : ScopedCtx} {bCblk : Bytes.Address}
     (haddr_blk : Address.blake3Pure blkBytes = ixAddr bCblk)
     (hde_blk : Ixon.deConstantExact blkBytes = .ok cb)
     (hcb_info : cb.info = .muts ms)
-    (hak_lt : ak < 4294967296)
+    (hak_lt : ak < 72057594037927936)
     (hprefix : ∀ i < ms.size, (∃ ind, ms[i]? = some (.indc ind)) ↔ i < ak) :
     ∀ (ca ptr : SourceValue F) (m1 m2 : Heap F) (cs1 : List (Call F))
       (a : Bytes.Address) (nl ty np ni nc u blk iidx : SourceValue F),
@@ -4382,7 +5835,7 @@ private theorem container_hget_ind {c : ScopedCtx} {bCblk : Bytes.Address}
         iidx = .field i ∧
         (ixAddr b = ixAddr bCblk →
           ixAddr a = iprjAddr (ixAddr bCblk) (ZMod.val i) ∧
-          ZMod.val i < ak ∧ ZMod.val i < 4294967296) := by
+          ZMod.val i < ak ∧ ZMod.val i < 72057594037927936) := by
   intro ca ptr m1 m2 cs1 a nl ty np ni nc u blk iidx hsub ha hres ev_ci ld_ci
   have hcg1 : CoreGood c cs1 := hgood_root.sub (fun cl hcl => hsub cl (List.mem_cons_of_mem _ hcl))
   have hall_ci : c.allowedTop "Ingress::get_ci" [ca] m1 :=
@@ -4709,6 +6162,9 @@ private structure PosShared where
   nP : Nat
   nIdxs : List Nat
   resSort : KLevel
+  rootTargets : List KExpr
+  wsGoal : KExpr → KExpr → Prop
+  addrOk : _root_.Address → Prop
   Γ_root : Nat → KExpr
   d₀ : Nat
   x_rc : SourceValue F
@@ -4729,6 +6185,18 @@ private structure PosShared where
   hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none
   hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
     memberNames.contains (cS₀.κ (ixAddr a)) = false
+  haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+    KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a))
+  haddrOk_mems : ∀ T ∈ memberNames, KeyIn addrOk (Core.keyOf cS₀.t) T
+  hwt : ∀ {xty xtys r : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {E : KExpr},
+    Heap.Extends h_root h →
+    (∀ cl ∈ cs, cl ∈ cs_root) →
+    TmOExact (Core.keyOf cS₀.t) h E xty →
+    AddrIn addrOk (Core.keyOf cS₀.t) E →
+    ObsFn W "KernelCheck::whnf_tele" [x_rc, xty, xtys] h r h' cs →
+    ∃ ws : KExpr, wsGoal E ws ∧ TmOExact (Core.keyOf cS₀.t) h' ws r
+  hroot_targets_len : rootTargets.length = memberNames.length
+  hroot_targets_addrIn : ∀ t ∈ rootTargets, AddrIn addrOk (Core.keyOf cS₀.t) t
   hef₀ : CoreEnvFacts cS₀.toCtx
   hlf₀ : ScopedLoadFacts cS₀
   hcont₀ : InstalledContFacts cS₀
@@ -4742,13 +6210,16 @@ private structure PosShared where
   hsc_root : GhostScoped Γ_root (nP + memberNames.length)
   hars_root : RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h_root
     nIdxs.reverse x_root_ars
+  hvals_root : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h_root
+    rootTargets.reverse x_root_vals
 
 private def PosShared.rootCtx (S : PosShared) : ModeledPosCtx .anon :=
   ⟨S.memberNames, S.nP, S.nIdxs, [], some S.resSort⟩
 
-/-- Per-frame state relating a `ModeledPosCtx` to its heap `x_types_base` and `x_holes_ar`. -/
-private structure CtxState (S : PosShared) (ctx : ModeledPosCtx .anon) (Γ_base : Nat → KExpr)
-    (h : Heap F) (x_types_base x_holes_ar : SourceValue F) : Prop where
+/-- Per-frame state relating a `ModeledPosCtx` and its concrete hole `targets` to its heap
+`x_types_base`, `x_holes_ar`, and `x_hole_vals`. -/
+private structure CtxState (S : PosShared) (ctx : ModeledPosCtx .anon) (targets : List KExpr)
+    (Γ_base : Nat → KExpr) (h : Heap F) (x_types_base x_holes_ar x_hole_vals : SourceValue F) : Prop where
   names_eq : ctx.names = S.memberNames
   nP_eq : ctx.nP = S.nP
   nIdxs_eq : ctx.nIdxs = S.nIdxs
@@ -4763,11 +6234,17 @@ private structure CtxState (S : PosShared) (ctx : ModeledPosCtx .anon) (Γ_base 
     holes_ar.length = ctx.totalHoles ∧
     (∀ m < ctx.totalHoles, holes_ar[ctx.totalHoles - 1 - m]? = some (ctx.holeAr m)) ∧
     RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h holes_ar x_holes_ar
+  targets_len : targets.length = ctx.totalHoles
+  vals_rep : ∃ targets_ex : List KExpr,
+    targets_ex.length = ctx.totalHoles ∧
+    (∀ m < ctx.totalHoles, ExprEqPW (targets.getD m (.sort .zero)) (targets_ex.getD m (.sort .zero))) ∧
+    (∀ t ∈ targets_ex, AddrIn S.addrOk (Core.keyOf S.cS₀.t) t) ∧
+    RepList kexprListEnum (TmOExact (Core.keyOf S.cS₀.t)) h targets_ex.reverse x_hole_vals
 
-private theorem CtxState.mono {S : PosShared} {ctx : ModeledPosCtx .anon} {Γ_base : Nat → KExpr}
-    {h₁ h₂ : Heap F} {x_tb x_ha : SourceValue F}
-    (ext : Heap.Extends h₁ h₂) (st : CtxState S ctx Γ_base h₁ x_tb x_ha) :
-    CtxState S ctx Γ_base h₂ x_tb x_ha where
+private theorem CtxState.mono {S : PosShared} {ctx : ModeledPosCtx .anon} {targets : List KExpr}
+    {Γ_base : Nat → KExpr} {h₁ h₂ : Heap F} {x_tb x_ha x_hv : SourceValue F}
+    (ext : Heap.Extends h₁ h₂) (st : CtxState S ctx targets Γ_base h₁ x_tb x_ha x_hv) :
+    CtxState S ctx targets Γ_base h₂ x_tb x_ha x_hv where
   names_eq := st.names_eq
   nP_eq := st.nP_eq
   nIdxs_eq := st.nIdxs_eq
@@ -4781,9 +6258,13 @@ private theorem CtxState.mono {S : PosShared} {ctx : ModeledPosCtx .anon} {Γ_ba
   ars_rep :=
     let ⟨ha, hl, hg, hr⟩ := st.ars_rep
     ⟨ha, hl, hg, repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) ext hr⟩
+  targets_len := st.targets_len
+  vals_rep :=
+    let ⟨tex, hl, heq, haddr, hr⟩ := st.vals_rep
+    ⟨tex, hl, heq, haddr, tmOExactList_mono ext hr⟩
 
 private theorem CtxState.root (S : PosShared) {h : Heap F} (ext : Heap.Extends S.h_root h) :
-    CtxState S S.rootCtx S.Γ_root h S.x_types_root S.x_root_ars where
+    CtxState S S.rootCtx S.rootTargets S.Γ_root h S.x_types_root S.x_root_ars S.x_root_vals where
   names_eq := rfl
   nP_eq := rfl
   nIdxs_eq := rfl
@@ -4816,9 +6297,14 @@ private theorem CtxState.root (S : PosShared) {h : Heap F} (ext : Heap.Extends S
     have h1 : S.rootCtx.holeAr m = S.nIdxs.getD m 0 :=
       ModeledPosCtx.holeAr_lt_k (by simpa [PosShared.rootCtx, ModeledPosCtx.k, S.hnIdx_len] using hmk)
     rw [h1, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hmk, Option.getD_some]
+  targets_len := by simp [PosShared.rootCtx, ModeledPosCtx.totalHoles, ModeledPosCtx.k, S.hroot_targets_len]
+  vals_rep :=
+    ⟨S.rootTargets, by simp [PosShared.rootCtx, ModeledPosCtx.totalHoles, ModeledPosCtx.k, S.hroot_targets_len],
+      fun _ _ => ExprEqPW.refl _, S.hroot_targets_addrIn, tmOExactList_mono ext S.hvals_root⟩
 
-private theorem CtxState.resetCont_eq {S : PosShared} {ctx : ModeledPosCtx .anon} {Γ_base : Nat → KExpr}
-    {h : Heap F} {x_tb x_ha : SourceValue F} (st : CtxState S ctx Γ_base h x_tb x_ha) :
+private theorem CtxState.resetCont_eq {S : PosShared} {ctx : ModeledPosCtx .anon} {targets : List KExpr}
+    {Γ_base : Nat → KExpr} {h : Heap F} {x_tb x_ha x_hv : SourceValue F}
+    (st : CtxState S ctx targets Γ_base h x_tb x_ha x_hv) :
     ctx.resetCont = S.rootCtx := by
   cases ctx with
   | mk names nP nIdxs extraArs sort =>
@@ -4828,9 +6314,10 @@ private theorem CtxState.resetCont_eq {S : PosShared} {ctx : ModeledPosCtx .anon
     subst h1 h2 h3 h4; rfl
 
 private theorem CtxState.pushCont {S : PosShared} {ctxBase : ModeledPosCtx .anon}
+    {baseTargets baseTargets_ex newTargets newTargets_ex : List KExpr}
     {Γ_base Γ_cont : Nat → KExpr} {cIdxs base_ars : List Nat} {h : Heap F}
-    {x_tb x_ha x_ct x_ca : SourceValue F}
-    (st : CtxState S ctxBase Γ_base h x_tb x_ha)
+    {x_tb x_ha x_hv x_ct x_ca x_cv : SourceValue F}
+    (st : CtxState S ctxBase baseTargets Γ_base h x_tb x_ha x_hv)
     (hlen_ba : base_ars.length = ctxBase.totalHoles)
     (hget_ba : ∀ m < ctxBase.totalHoles, base_ars[ctxBase.totalHoles - 1 - m]? = some (ctxBase.holeAr m))
     (hhi_lt : ctxBase.hi + cIdxs.length < 144115188075855872)
@@ -4839,8 +6326,19 @@ private theorem CtxState.pushCont {S : PosShared} {ctxBase : ModeledPosCtx .anon
     (hty : TypesRep S.cS₀.κ Γ_cont h (ctxBase.hi + cIdxs.length) x_ct)
     (hlen : RepList kexprListEnum (fun _ _ _ => True) h (List.replicate (ctxBase.hi + cIdxs.length - S.d₀) ()) x_ct)
     (hsc : GhostScoped Γ_cont (ctxBase.hi + cIdxs.length))
-    (hars : RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h (cIdxs.reverse ++ base_ars) x_ca) :
-    CtxState S (ctxBase.pushCont cIdxs) Γ_cont h x_ct x_ca where
+    (hars : RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h (cIdxs.reverse ++ base_ars) x_ca)
+    (hlen_bex : baseTargets_ex.length = ctxBase.totalHoles)
+    (heq_base : ∀ m < ctxBase.totalHoles,
+      ExprEqPW (baseTargets.getD m (.sort .zero)) (baseTargets_ex.getD m (.sort .zero)))
+    (haddr_base : ∀ t ∈ baseTargets_ex, AddrIn S.addrOk (Core.keyOf S.cS₀.t) t)
+    (hlen_nt : newTargets.length = cIdxs.length)
+    (hlen_nex : newTargets_ex.length = cIdxs.length)
+    (heq_new : ∀ c < cIdxs.length,
+      ExprEqPW (newTargets.getD c (.sort .zero)) (newTargets_ex.getD c (.sort .zero)))
+    (haddr_new : ∀ t ∈ newTargets_ex, AddrIn S.addrOk (Core.keyOf S.cS₀.t) t)
+    (hvals : RepList kexprListEnum (TmOExact (Core.keyOf S.cS₀.t)) h
+      (newTargets_ex.reverse ++ baseTargets_ex.reverse) x_cv) :
+    CtxState S (ctxBase.pushCont cIdxs) (baseTargets ++ newTargets) Γ_cont h x_ct x_ca x_cv where
   names_eq := st.names_eq
   nP_eq := st.nP_eq
   nIdxs_eq := st.nIdxs_eq
@@ -4884,17 +6382,49 @@ private theorem CtxState.pushCont {S : PosShared} {ctxBase : ModeledPosCtx .anon
         have hm_eq : ctxBase.totalHoles + (m - ctxBase.totalHoles) = m := by omega
         rw [hm_eq] at h1
         rw [h1, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some]
+  targets_len := by
+    rw [List.length_append, st.targets_len, hlen_nt, ModeledPosCtx.totalHoles_pushCont]
+  vals_rep := by
+    refine ⟨baseTargets_ex ++ newTargets_ex,
+      by rw [List.length_append, hlen_bex, hlen_nex, ModeledPosCtx.totalHoles_pushCont], ?_, ?_,
+      by rwa [List.reverse_append]⟩
+    · intro m hm
+      rw [ModeledPosCtx.totalHoles_pushCont] at hm
+      by_cases hlt : m < ctxBase.totalHoles
+      · have h1 : (baseTargets ++ newTargets).getD m (.sort .zero) = baseTargets.getD m (.sort .zero) := by
+          simp only [List.getD_eq_getElem?_getD, List.getElem?_append_left (by rw [st.targets_len]; exact hlt)]
+        have h2 : (baseTargets_ex ++ newTargets_ex).getD m (.sort .zero) = baseTargets_ex.getD m (.sort .zero) := by
+          simp only [List.getD_eq_getElem?_getD, List.getElem?_append_left (by rw [hlen_bex]; exact hlt)]
+        rw [h1, h2]
+        exact heq_base m hlt
+      · have hge1 : baseTargets.length ≤ m := by rw [st.targets_len]; omega
+        have h1 : (baseTargets ++ newTargets).getD m (.sort .zero) =
+            newTargets.getD (m - ctxBase.totalHoles) (.sort .zero) := by
+          rw [List.getD_eq_getElem?_getD, List.getElem?_append_right hge1, st.targets_len,
+            List.getD_eq_getElem?_getD]
+        have hge2 : baseTargets_ex.length ≤ m := by rw [hlen_bex]; omega
+        have h2 : (baseTargets_ex ++ newTargets_ex).getD m (.sort .zero) =
+            newTargets_ex.getD (m - ctxBase.totalHoles) (.sort .zero) := by
+          rw [List.getD_eq_getElem?_getD, List.getElem?_append_right hge2, hlen_bex,
+            List.getD_eq_getElem?_getD]
+        rw [h1, h2]
+        exact heq_new (m - ctxBase.totalHoles) (by omega)
+    · intro t ht
+      rcases List.mem_append.mp ht with h1 | h2
+      · exact haddr_base t h1
+      · exact haddr_new t h2
 
 /-! ### Mutual strong-induction predicates (`P_aug`, `P_fields`, `P_group`, `P_group_go`, `P_aux_ctors`) -/
 
 private def P_aug (S : PosShared) (n : Nat) : Prop :=
-  ∀ {ctx : ModeledPosCtx .anon} {Γ_base Γ : Nat → KExpr} {depth : Nat} {forb : List Nat}
-    {dom : KExpr} {x_dom x_ws x_holes_ar x_types x_forb x_types_base x_hole_vals r : SourceValue F}
+  ∀ {ctx : ModeledPosCtx .anon} {targets : List KExpr} {Γ_base Γ : Nat → KExpr} {depth : Nat}
+    {forb : List Nat} {dom ws : KExpr}
+    {x_dom x_ws x_holes_ar x_types x_forb x_types_base x_hole_vals r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)},
     cs.length ≤ n →
     Heap.Extends S.h_root h →
     (∀ cl ∈ cs, cl ∈ S.cs_root) →
-    CtxState S ctx Γ_base h x_types_base x_holes_ar →
+    CtxState S ctx targets Γ_base h x_types_base x_holes_ar x_hole_vals →
     ctx.hi ≤ depth →
     depth < 144115188075855872 →
     (∀ i < ctx.hi, Γ i = Γ_base i) →
@@ -4904,6 +6434,7 @@ private def P_aug (S : PosShared) (n : Nat) : Prop :=
     (∀ f ∈ forb, ctx.hi ≤ f ∧ f < depth) →
     RepList fieldListEnum (fun _ (x : Nat) v => v = .field (x : F)) h forb x_forb →
     Tm S.cS₀.κ depth Γ h 0 dom x_dom →
+    TmOExact (Core.keyOf S.cS₀.t) h ws x_ws →
     ObsFn W "KernelModeled::check_modeled_pos_aug"
       [S.x_rc, x_dom, x_ws, S.x_block, S.x_blocks, S.x_derived,
         .field (S.nP : F), .field ((S.nP + S.memberNames.length : Nat) : F),
@@ -4912,19 +6443,20 @@ private def P_aug (S : PosShared) (n : Nat) : Prop :=
       h r h' cs →
     ∃ domNf : KExpr,
       (r = .field 0 ∨ r = .field 1) ∧
-      ModeledPosFieldD rulesJW S.cS₀.env ctx depth dom domNf ∧
+      ModeledPosFieldD rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctx targets depth dom domNf ∧
       (r = .field 0 → exprNoFvarIn S.nP ctx.hi domNf = true) ∧
-      (∀ f ∈ forb, exprNoFvarIn f (f + 1) domNf = true)
+      (∀ f ∈ forb, exprNoFvarIn f (f + 1) domNf = true) ∧
+      ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (depth - ctx.hi) 0 domNf) ws
 
 private def P_fields (S : PosShared) (n : Nat) : Prop :=
-  ∀ {ctx : ModeledPosCtx .anon} {Γ_base Γ : Nat → KExpr} {base nf j target_m : Nat}
-    {forb : List Nat} {cur : KExpr}
+  ∀ {ctx : ModeledPosCtx .anon} {targets : List KExpr} {Γ_base Γ : Nat → KExpr}
+    {base nf j target_m : Nat} {forb : List Nat} {cur : KExpr}
     {x_ty x_holes_ar x_types x_forb x_types_base x_hole_vals r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)},
     cs.length ≤ n →
     Heap.Extends S.h_root h →
     (∀ cl ∈ cs, cl ∈ S.cs_root) →
-    CtxState S ctx Γ_base h x_types_base x_holes_ar →
+    CtxState S ctx targets Γ_base h x_types_base x_holes_ar x_hole_vals →
     ctx.hi ≤ base →
     base + j < 144115188075855872 →
     nf < 72057594037927936 →
@@ -4945,25 +6477,32 @@ private def P_fields (S : PosShared) (n : Nat) : Prop :=
       h r h' cs →
     ∃ (ords : List Bool) (domNfs resArgs : List KExpr),
       ords.length = nf ∧ domNfs.length = nf ∧
-      ModeledPosTeleD rulesJW S.cS₀.env ctx base nf j cur ords domNfs target_m resArgs ∧
+      ModeledPosTeleD rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctx targets
+        base nf j cur ords domNfs target_m resArgs ∧
       (∀ nf' ∈ domNfs, ∀ f ∈ forb, exprNoFvarIn f (f + 1) nf' = true) ∧
       (∀ a ∈ resArgs, ∀ f ∈ forb, exprNoFvarIn f (f + 1) a = true)
 
 private def P_group (S : PosShared) (n : Nat) : Prop :=
-  ∀ {ctxBase : ModeledPosCtx .anon} {Γ_base : Nat → KExpr} {bCblk : Bytes.Address}
-    {us : List KLevel} {pArgs : List KExpr}
+  ∀ {ctxBase : ModeledPosCtx .anon} {baseTargets : List KExpr} {Γ_base : Nat → KExpr}
+    {bCblk : Bytes.Address} {us : List KLevel} {pArgs c_sp_ex : List KExpr}
     {x_cblk x_pArgs x_c_sp x_us x_base_ars x_base_types x_base_vals r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)},
     cs.length ≤ n →
     Heap.Extends S.h_root h →
     (∀ cl ∈ cs, cl ∈ S.cs_root) →
-    CtxState S ctxBase Γ_base h x_base_types x_base_ars →
+    CtxState S ctxBase baseTargets Γ_base h x_base_types x_base_ars x_base_vals →
     (∃ i cm ip cv caps,
       S.cS₀.env.find? (S.cS₀.κ (iprjAddr (ixAddr bCblk) i)) = some (.indInfo cv caps) ∧
       Ix.Cert.recordAt S.cS₀.E (iprjAddr (ixAddr bCblk) i) = some cm ∧
       cm.info = .iPrj ip ∧ ip.block = ixAddr bCblk) →
     Bytes.RepAddressRef addrTy h bCblk x_cblk →
     RepList kexprListEnum (fun hp A p => Tm S.cS₀.κ ctxBase.hi Γ_base hp 0 A p) h pArgs x_pArgs →
+    c_sp_ex.length = pArgs.length →
+    (∀ i < pArgs.length, ExprEqPW
+      (substHolesConcrete ctxBase.nP ctxBase.hi baseTargets 0 0 (pArgs.getD i (.sort .zero)))
+      (c_sp_ex.getD i (.sort .zero))) →
+    (∀ e ∈ c_sp_ex, AddrIn S.addrOk (Core.keyOf S.cS₀.t) e) →
+    RepList kexprListEnum (TmOExact (Core.keyOf S.cS₀.t)) h c_sp_ex x_c_sp →
     LvListRep h us x_us →
     ObsFn W "KernelModeled::check_cont_group"
       [S.x_rc, S.x_block, S.x_blocks, x_cblk, x_pArgs, x_c_sp, x_us, S.x_derived,
@@ -4975,7 +6514,7 @@ private def P_group (S : PosShared) (n : Nat) : Prop :=
       (blkBytes : ByteArray) (cIdxs : List Nat) (instTys : List KExpr)
       (hlen_a : addrs.length = ak),
       let grpNames := (List.range ak).map fun m => S.cS₀.κ (iprjAddr (ixAddr bCblk) m)
-      0 < ak ∧ ak ≤ ms.size ∧ ak < 4294967296 ∧
+      0 < ak ∧ ak ≤ ms.size ∧ ak < 72057594037927936 ∧
       Hashed S.cs_root blkBytes ∧
       Address.blake3Pure blkBytes = ixAddr bCblk ∧
       Ixon.deConstantExact blkBytes = .ok cb ∧
@@ -4988,6 +6527,10 @@ private def P_group (S : PosShared) (n : Nat) : Prop :=
       (∀ i (hi : i < ak), ixAddr (addrs[i]'(hlen_a ▸ hi)) = iprjAddr (ixAddr bCblk) i) ∧
       (∀ i (hi : i < ak),
         cIdxs.getD i 0 < 72057594037927936 ∧
+        (∀ ind cv caps, ms[i]? = some (.indc ind) →
+          S.cS₀.env.find? (S.cS₀.κ (iprjAddr (ixAddr bCblk) i)) = some (.indInfo cv caps) →
+          caps.all = grpNames ∧ caps.nparams = ind.params.toNat ∧
+          caps.ctors = ((List.range ind.ctors.size).map fun j => S.cS₀.κ (cprjAddr (ixAddr bCblk) i j))) ∧
         ∀ cm ind p,
           Ix.Cert.recordAt S.cS₀.E (iprjAddr (ixAddr bCblk) i) = some cm →
           cm.info = .iPrj p →
@@ -4997,13 +6540,13 @@ private def P_group (S : PosShared) (n : Nat) : Prop :=
       (∃ tyF, rulesJW.infer S.cS₀.env ctxBase.hi
         (Expr.mkAppN (.const (grpNames.getD 0 default) us) pArgs) tyF) ∧
       (∀ (ctx : ModeledPosCtx .anon), ctx.nP = S.nP →
-        ∀ c < ak, ModeledPosContMem rulesJW S.cS₀.env ctx ctxBase
+        ∀ c < ak, ModeledPosContMem rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctx ctxBase baseTargets
           (List.range us.length) pArgs.length us pArgs S.resSort grpNames cIdxs instTys c)
 
 private def P_group_go (S : PosShared) (n : Nat) : Prop :=
-  ∀ {ctxBase : ModeledPosCtx .anon} {Γ_base Γ_cont : Nat → KExpr} {bCblk : Bytes.Address}
-    {ak pos : Nat} {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {blkBytes : ByteArray}
-    {addrs_suf : List Bytes.Address} {cIdxs : List Nat} {instTys : List KExpr}
+  ∀ {ctxBase : ModeledPosCtx .anon} {baseTargets : List KExpr} {Γ_base Γ_cont : Nat → KExpr}
+    {bCblk : Bytes.Address} {ak pos : Nat} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
+    {blkBytes : ByteArray} {addrs_suf : List Bytes.Address} {cIdxs : List Nat} {instTys : List KExpr}
     {us : List KLevel} {pArgs : List KExpr}
     {x_cblk x_cblocks x_members x_pArgs x_us x_cont_ars x_cont_types x_cont_vals r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)},
@@ -5012,7 +6555,7 @@ private def P_group_go (S : PosShared) (n : Nat) : Prop :=
     Heap.Extends S.h_root h →
     (∀ cl ∈ cs, cl ∈ S.cs_root) →
     pos + addrs_suf.length = ak →
-    0 < ak → ak ≤ ms.size → ak < 4294967296 →
+    0 < ak → ak ≤ ms.size → ak < 72057594037927936 →
     Hashed S.cs_root blkBytes →
     Address.blake3Pure blkBytes = ixAddr bCblk →
     Ixon.deConstantExact blkBytes = .ok cb →
@@ -5029,6 +6572,9 @@ private def P_group_go (S : PosShared) (n : Nat) : Prop :=
       S.cS₀.κ (iprjAddr (ixAddr bCblk) i) ≠ unresolvedKey ∧
       (∃ cv caps, S.cS₀.env.find? (S.cS₀.κ (iprjAddr (ixAddr bCblk) i)) = some (.indInfo cv caps)) ∧
       (∃ ind, ms[i]? = some (.indc ind) ∧
+        (∀ cv caps, S.cS₀.env.find? (S.cS₀.κ (iprjAddr (ixAddr bCblk) i)) = some (.indInfo cv caps) →
+          caps.all = grpNames ∧ caps.nparams = ind.params.toNat ∧
+          caps.ctors = ((List.range ind.ctors.size).map fun j => S.cS₀.κ (cprjAddr (ixAddr bCblk) i j))) ∧
         ∀ j < ind.ctors.size,
           ∃ cvC nPc nFj,
             S.cS₀.env.find? (S.cS₀.κ (cprjAddr (ixAddr bCblk) i j)) = some (.ctorInfo cvC nPc nFj) ∧
@@ -5048,7 +6594,9 @@ private def P_group_go (S : PosShared) (n : Nat) : Prop :=
         ((cIdxs.getD i 0 : Nat) : F) = (ind.indices.toNat : F))) →
     (∀ t_idx a, addrs_suf[t_idx]? = some a → ixAddr a = iprjAddr (ixAddr bCblk) (pos + t_idx)) →
     (∀ i < ak, Γ_cont (ctxBase.hi + i) = instTys.getD i default) →
-    CtxState S (ctxBase.pushCont cIdxs) Γ_cont h x_cont_types x_cont_ars →
+    CtxState S (ctxBase.pushCont cIdxs)
+      (baseTargets ++ contHoleTargets ctxBase.nP ctxBase.hi baseTargets grpNames us pArgs)
+      Γ_cont h x_cont_types x_cont_ars x_cont_vals →
     Bytes.RepAddressRef addrTy h bCblk x_cblk →
     RepList addrListEnum (Bytes.RepAddressRef addrTy) h [bCblk] x_cblocks →
     RepList derivedEntryListEnum
@@ -5066,13 +6614,13 @@ private def P_group_go (S : PosShared) (n : Nat) : Prop :=
       h r h' cs →
     ∀ (ctx : ModeledPosCtx .anon), ctx.nP = S.nP →
       ∀ c, pos ≤ c → c < ak →
-        ModeledPosContMem rulesJW S.cS₀.env ctx ctxBase
+        ModeledPosContMem rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctx ctxBase baseTargets
           (List.range us.length) pArgs.length us pArgs S.resSort grpNames cIdxs instTys c
 
 private def P_aux_ctors (S : PosShared) (n : Nat) : Prop :=
-  ∀ {ctxBase : ModeledPosCtx .anon} {Γ_base Γ_cont : Nat → KExpr} {bCblk : Bytes.Address}
-    {ak aidx c_idx : Nat} {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {blkBytes : ByteArray}
-    {ind : Ixon.Inductive} {cIdxs : List Nat} {instTys : List KExpr}
+  ∀ {ctxBase : ModeledPosCtx .anon} {baseTargets : List KExpr} {Γ_base Γ_cont : Nat → KExpr}
+    {bCblk : Bytes.Address} {ak aidx c_idx : Nat} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
+    {blkBytes : ByteArray} {ind : Ixon.Inductive} {cIdxs : List Nat} {instTys : List KExpr}
     {us : List KLevel} {pArgs : List KExpr}
     {x_cblk x_cblocks x_pArgs x_us x_cont_ars x_cont_types x_cont_vals r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)},
@@ -5080,7 +6628,7 @@ private def P_aux_ctors (S : PosShared) (n : Nat) : Prop :=
     cs.length ≤ n →
     Heap.Extends S.h_root h →
     (∀ cl ∈ cs, cl ∈ S.cs_root) →
-    aidx < ak → 0 < ak → ak ≤ ms.size → ak < 4294967296 →
+    aidx < ak → 0 < ak → ak ≤ ms.size → ak < 72057594037927936 →
     c_idx ≤ ind.ctors.size → ind.ctors.size < 72057594037927936 →
     Hashed S.cs_root blkBytes →
     Address.blake3Pure blkBytes = ixAddr bCblk →
@@ -5104,7 +6652,9 @@ private def P_aux_ctors (S : PosShared) (n : Nat) : Prop :=
         ∀ pbs body, cvC.type.stripPis nPc = some (pbs, body) →
           ConstsAtLevels grpNames (cvC.levelParams.map .param) body) →
     (∀ i < ak, Γ_cont (ctxBase.hi + i) = instTys.getD i default) →
-    CtxState S (ctxBase.pushCont cIdxs) Γ_cont h x_cont_types x_cont_ars →
+    CtxState S (ctxBase.pushCont cIdxs)
+      (baseTargets ++ contHoleTargets ctxBase.nP ctxBase.hi baseTargets grpNames us pArgs)
+      Γ_cont h x_cont_types x_cont_ars x_cont_vals →
     Bytes.RepAddressRef addrTy h bCblk x_cblk →
     RepList addrListEnum (Bytes.RepAddressRef addrTy) h [bCblk] x_cblocks →
     RepList kexprListEnum (fun hp A p => Tm S.cS₀.κ ctxBase.hi Γ_base hp 0 A p) h pArgs x_pArgs →
@@ -5121,7 +6671,8 @@ private def P_aux_ctors (S : PosShared) (n : Nat) : Prop :=
       h r h' cs →
     ∀ j, c_idx ≤ j → j < ind.ctors.size →
       ∃ (cvCj : ConstantVal .anon) (nFj : Nat),
-        ModeledPosContCtor rulesJW S.cS₀.env ctxBase pArgs.length us pArgs grpNames cIdxs instTys
+        ModeledPosContCtor rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctxBase baseTargets
+          pArgs.length us pArgs grpNames cIdxs instTys
           aidx (S.cS₀.κ (cprjAddr (ixAddr bCblk) aidx j)) cvCj nFj
 
 /-! ### The 5 inductive step theorems -/
@@ -5129,7 +6680,7 @@ private def P_aux_ctors (S : PosShared) (n : Nat) : Prop :=
 private theorem pos_fields_step (S : PosShared) (n : Nat)
     (ih : ∀ m < n, P_aug S m ∧ P_fields S m ∧ P_group S m ∧ P_group_go S m ∧ P_aux_ctors S m) :
     P_fields S n := by
-  intro ctx Γ_base Γ base nf j target_m forb cur x_ty x_holes_ar x_types x_forb
+  intro ctx targets Γ_base Γ base nf j target_m forb cur x_ty x_holes_ar x_types x_forb
     x_types_base x_hole_vals r h h' cs hlen hext hsub hctx hhi_le hbj_lt hnf_lt htm_lt
     hΓ_agree hty hty_len hsc hforb_range hforb_rep hcur ev
   match Obs.«KernelModeled::check_modeled_pos_fields».obs ev with
@@ -5195,9 +6746,15 @@ private theorem pos_fields_step (S : PosShared) (n : Nat)
       obtain ⟨dom, body, ℓ, rfl, hdom, hbody, _⟩ := hcur.forallE_of_load ld_ty
       have hdom_field : ∃ domNf : KExpr,
           (v_isrec = .field 0 ∨ v_isrec = .field 1) ∧
-          ModeledPosFieldD rulesJW S.cS₀.env ctx (base + j) dom domNf ∧
+          ModeledPosFieldD rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctx targets (base + j) dom domNf ∧
           (v_isrec = .field 0 → exprNoFvarIn S.nP ctx.hi domNf = true) ∧
-          (∀ f ∈ forb, exprNoFvarIn f (f + 1) domNf = true) := by
+          (∀ f ∈ forb, exprNoFvarIn f (f + 1) domNf = true) ∧
+          ((v_isrec = .field 0 ∧ exprMemberFree ctx.names dom = true ∧
+            exprNoFvarIn ctx.nP ctx.hi dom = true) ∨
+            ∃ dom_conc ws : KExpr,
+              ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (base + j - ctx.hi) 0 dom) dom_conc ∧
+              S.wsGoal dom_conc ws ∧
+              ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (base + j - ctx.hi) 0 domNf) ws) := by
         cases hseg1 with
         | n0 m_hb cs_hb v_hab m_hab cs_hab ev_hb ev_hab hhab0 hr1 _ hc1 =>
           subst hr1 hhab0 hc1
@@ -5211,23 +6768,53 @@ private theorem pos_fields_step (S : PosShared) (n : Nat)
           obtain ⟨_, hno_forb⟩ := has_any_bvar_zero_spec hbj_lt (fun f hf => (hforb_range f hf).2)
             hbd_hab (hdom.mono e_hb)
             (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e_hb hforb_rep) ev_hab
-          refine ⟨dom, .inl rfl, .constSelf ?_ (by rwa [hctx.nP_eq]), fun _ => hno_holes, hno_forb⟩
-          rw [hctx.names_eq]
-          exact tm_exprMemberFree S.hfresh_κ₀ hdom
+          have hdom_mf : exprMemberFree ctx.names dom = true := by
+            rw [hctx.names_eq]; exact tm_exprMemberFree S.hfresh_κ₀ hdom
+          refine ⟨dom, .inl rfl, .constSelf hdom_mf (by rwa [hctx.nP_eq]), fun _ => hno_holes,
+            hno_forb, .inl ⟨rfl, hdom_mf, by rwa [hctx.nP_eq]⟩⟩
         | other v_hb m_hb cs_hb v_sc m_sc cs_sc v_hi_np v_dep_hi v_ws m_ws cs_ws m_nil cs_aug
-            ev_hb _ _ _ ev_sc hm_nil ev_wt ev_aug hc1 =>
+            ev_hb _ op_hi_np op_dep_hi ev_sc hm_nil ev_wt ev_aug hc1 =>
           subst hc1 hm_nil
-          have e0ws : Heap.Extends h m_ws :=
-            ev_hb.heap_extends.trans (ev_sc.heap_extends.trans
-              ((Heap.Extends.snoc m_sc _).trans ev_wt.heap_extends))
+          have hv_hn : v_hi_np = .field ((ctx.hi - ctx.nP : Nat) : F) := by
+            rw [← hctx.nP_eq] at op_hi_np
+            exact evalBinOp_sub_nat (by simp [ModeledPosCtx.hi]) op_hi_np
+          have hv_dh : v_dep_hi = .field ((base + j - ctx.hi : Nat) : F) :=
+            evalBinOp_sub_nat (by omega) op_dep_hi
+          subst hv_hn hv_dh
+          obtain ⟨targets_ex, htex_len, hts_eq, hts_addr, hvals_rep⟩ := hctx.vals_rep
+          have hhi_sub : ctx.hi - ctx.nP = ctx.totalHoles := by simp [ModeledPosCtx.hi]
+          have hhi_add : ctx.hi + (base + j - ctx.hi) = base + j := by omega
+          have hdesc_dom : ∀ d, RomBound.HeapDescent m_hb (.enum kexprEnum) x_dom d → d < 2 ^ 39 := fun d hd =>
+            RomBound.bounded_descent_lt S.hgood_root.bounded
+              (c := Call.mk "KernelModeled::subst_holes_concrete"
+                [x_dom, .field ((ctx.hi - ctx.nP : Nat) : F), x_hole_vals,
+                  .field ((base + j - ctx.hi : Nat) : F)] m_hb)
+              (hsub _ (by simp)) (List.mem_cons_self ..) hd
+          have hbd_sc : IxVM.Consistency.Bounded cs_sc :=
+            bounded_sub S.hgood_root.bounded (fun cl hcl => hsub cl (by simp [hcl]))
+          obtain ⟨dom_conc, hdom_conc_eq, hdom_conc_tm, hdom_conc_addr⟩ :=
+            subst_holes_concrete_tm_spec (nP := ctx.nP) (hi := ctx.hi) (loc := base + j - ctx.hi)
+              (by simp [ModeledPosCtx.hi]) (by omega) (by omega)
+              (fun i hi' => hts_eq i (by omega)) S.haddrOk_κ₀ hts_addr
+              (tmOExactList_mono ev_hb.heap_extends hvals_rep)
+              (by rw [hhi_add]; exact hdom.mono ev_hb.heap_extends)
+              hdesc_dom hbd_sc ev_sc
+          have e0nil : Heap.Extends h (m_sc ++ [.construct kexprListEnum "Nil" []]) :=
+            ev_hb.heap_extends.trans (ev_sc.heap_extends.trans (Heap.Extends.snoc m_sc _))
+          obtain ⟨ws, hws_goal, hws_tm⟩ := S.hwt (hext.trans e0nil)
+            (fun cl hcl => hsub cl (by simp [hcl]))
+            (hdom_conc_tm.mono (Heap.Extends.snoc m_sc _)) hdom_conc_addr ev_wt
+          have e0ws : Heap.Extends h m_ws := e0nil.trans ev_wt.heap_extends
           have hlen_aug : cs_aug.length < n := by
             simp only [List.length_append, List.length_cons] at hlen; omega
-          exact (ih cs_aug.length hlen_aug).1 (Nat.le_refl _) (hext.trans e0ws)
-            (fun cl hcl => hsub cl (by simp [hcl])) (hctx.mono e0ws) (by omega) hbj_lt
-            hΓ_agree (hty.mono e0ws) (typesLen_mono e0ws hty_len) hsc hforb_range
-            (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e0ws hforb_rep)
-            (hdom.mono e0ws) ev_aug
-      obtain ⟨domNf, hvis_bit, hfield, hord_no, hdom_forb⟩ := hdom_field
+          obtain ⟨domNf, hbit, hfld, hno0, hfb, hdomNf_ws⟩ :=
+            (ih cs_aug.length hlen_aug).1 (Nat.le_refl _) (hext.trans e0ws)
+              (fun cl hcl => hsub cl (by simp [hcl])) (hctx.mono e0ws) (by omega) hbj_lt
+              hΓ_agree (hty.mono e0ws) (typesLen_mono e0ws hty_len) hsc hforb_range
+              (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e0ws hforb_rep)
+              (hdom.mono e0ws) hws_tm ev_aug
+          exact ⟨domNf, hbit, hfld, hno0, hfb, .inr ⟨dom_conc, ws, hdom_conc_eq, hws_goal, hdomNf_ws⟩⟩
+      obtain ⟨domNf, hvis_bit, hfield, hord_no, hdom_forb, hws_seg1⟩ := hdom_field
       have e_seg1 : Heap.Extends h m1 := by
         cases hseg1 with
         | n0 _ _ _ _ _ ev_hb ev_hab _ _ hh1 _ => subst hh1; exact ev_hb.heap_extends.trans ev_hab.heap_extends
@@ -5237,6 +6824,7 @@ private theorem pos_fields_step (S : PosShared) (n : Nat)
             ((Heap.Extends.snoc _ _).trans (ev_wt.heap_extends.trans ev_aug.heap_extends)))
       have hseg2_res : ∃ (ord : Bool) (next_forb : List Nat),
           Heap.Extends m1 m2 ∧
+          (v_isrec = .field 0 → ord = true) ∧
           (ord = true → exprNoFvarIn ctx.nP ctx.hi domNf = true) ∧
           (ord = false → body.looseBVarsBounded 0 = true) ∧
           (ord = false → next_forb = (base + j) :: forb) ∧
@@ -5246,11 +6834,12 @@ private theorem pos_fields_step (S : PosShared) (n : Nat)
         cases hseg2 with
         | n0 his0 hr2 hh2 _ =>
           subst hr2 hh2
-          exact ⟨true, forb, Heap.Extends.refl _, fun _ => by rw [hctx.nP_eq]; exact hord_no his0,
+          exact ⟨true, forb, Heap.Extends.refl _, fun _ => rfl,
+            fun _ => by rw [hctx.nP_eq]; exact hord_no his0,
             fun hf => Bool.noConfusion hf, fun hf => Bool.noConfusion hf, fun _ => rfl,
             fun f hf => ⟨(hforb_range f hf).1, by have := (hforb_range f hf).2; omega⟩,
             repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e_seg1 hforb_rep⟩
-        | other _ m_hb cs_hb _ ev_hb hhb0 hr2 hh2 hc2 =>
+        | other _ m_hb cs_hb hne0 ev_hb hhb0 hr2 hh2 hc2 =>
           subst hhb0 hr2 hh2 hc2
           have hbd_hb : IxVM.Consistency.Bounded cs_hb :=
             bounded_sub S.hgood_root.bounded (fun cl hcl => hsub cl (by simp [hcl]))
@@ -5261,15 +6850,22 @@ private theorem pos_fields_step (S : PosShared) (n : Nat)
               (by simpa using hno rfl (base + j) Γ 1 body (hbody.mono e_seg1))
           have e12 : Heap.Extends m1 (m_hb ++ [.construct fieldListEnum "Cons" [.field ((base + j : Nat) : F), x_forb]]) :=
             ev_hb.heap_extends.trans (Heap.Extends.snoc _ _)
-          refine ⟨false, (base + j) :: forb, e12, fun hf => Bool.noConfusion hf,
-            fun _ => hbody_lbb, fun _ => rfl, fun hf => Bool.noConfusion hf, ?_, ?_⟩
+          refine ⟨false, (base + j) :: forb, e12, fun h0 => absurd h0 hne0,
+            fun hf => Bool.noConfusion hf, fun _ => hbody_lbb, fun _ => rfl,
+            fun hf => Bool.noConfusion hf, ?_, ?_⟩
           · intro f hf
             rcases List.mem_cons.mp hf with rfl | hf
             · exact ⟨by omega, by omega⟩
             · exact ⟨(hforb_range f hf).1, by have := (hforb_range f hf).2; omega⟩
           · exact .cons (by simp [fieldListEnum]) rfl
               (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) (e_seg1.trans e12) hforb_rep)
-      obtain ⟨ord, next_forb, e_seg2, hord_true, hord_lbb, hord_false, hord_nf_eq, hnf_range, hnf_rep⟩ := hseg2_res
+      obtain ⟨ord, next_forb, e_seg2, hord_of_0, hord_true, hord_lbb, hord_false, hord_nf_eq, hnf_range, hnf_rep⟩ := hseg2_res
+      have hws_ok : (ord = true ∧ exprMemberFree ctx.names dom = true ∧ exprNoFvarIn ctx.nP ctx.hi dom = true) ∨
+          ∃ dom_conc ws : KExpr,
+            ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (base + j - ctx.hi) 0 dom) dom_conc ∧
+            S.wsGoal dom_conc ws ∧
+            ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (base + j - ctx.hi) 0 domNf) ws :=
+        hws_seg1.imp (fun ⟨h0, hmf, hno⟩ => ⟨hord_of_0 h0, hmf, hno⟩) id
       have e02 : Heap.Extends h m2 := e_seg1.trans e_seg2
       have e_ty : Heap.Extends m2 m_ty := by rw [hm_ty]; exact Heap.Extends.snoc _ _
       have e0ty : Heap.Extends h m_ty := e02.trans e_ty
@@ -5324,7 +6920,7 @@ private theorem pos_fields_step (S : PosShared) (n : Nat)
         | false => rw [hord_false rfl]; exact fun _ hf => .tail _ hf
       refine ⟨ord :: ords, domNf :: restNfs, resArgs, by simp [hords_len], by simp [hnfs_len],
         .cons hfield hord_true (fun hf => ⟨hord_lbb hf, fun nf' hnf' => hrest_forb nf' hnf' (base + j) (by rw [hord_false hf]; exact .head _)⟩)
-          htele_rest, ?_, fun a ha f hf => hres_forb a ha f (hforb_sub f hf)⟩
+          hws_ok htele_rest, ?_, fun a ha f hf => hres_forb a ha f (hforb_sub f hf)⟩
       intro nf' hnf' f hf
       rcases List.mem_cons.mp hnf' with rfl | hnf'
       · exact hdom_forb f hf
@@ -5333,7 +6929,7 @@ private theorem pos_fields_step (S : PosShared) (n : Nat)
 private theorem pos_aux_ctors_step (S : PosShared) (n : Nat)
     (ih : ∀ m < n, P_aug S m ∧ P_fields S m ∧ P_group S m ∧ P_group_go S m ∧ P_aux_ctors S m) :
     P_aux_ctors S n := by
-  intro ctxBase Γ_base Γ_cont bCblk ak aidx c_idx cb ms blkBytes ind cIdxs instTys us pArgs
+  intro ctxBase baseTargets Γ_base Γ_cont bCblk ak aidx c_idx cb ms blkBytes ind cIdxs instTys us pArgs
     x_cblk x_cblocks x_pArgs x_us x_cont_ars x_cont_types x_cont_vals r h h' cs grpNames
     hlen hext hsub haidx hak_pos hak_le hak_lt hc_le hctors_lt
     hhash_blk haddr_blk hde_blk hcb_rec hcb_info hind_get hprefix hnodup hc_len ht_len
@@ -5358,7 +6954,7 @@ private theorem pos_aux_ctors_step (S : PosShared) (n : Nat)
       exact hsub_ne h0
     obtain ⟨cvC, nPc, nFj, hfind_c, hcal_c⟩ := hctors c_idx hc_lt
     have hv_aidx : ZMod.val (aidx : F) = aidx :=
-      ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : aidx < 4294967296) (by decide))
+      ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : aidx < 72057594037927936) (by decide))
     have hv_cidx : ZMod.val (c_idx : F) = c_idx :=
       ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : c_idx < 72057594037927936) (by decide))
     have hfam : S.cS₀.FamAt (ixAddr bCblk) (ZMod.val (aidx : F)) := by
@@ -5542,10 +7138,10 @@ private theorem pos_aux_ctors_step (S : PosShared) (n : Nat)
           (fun _ hf => nomatch hf)
           (.nil (by simp [fieldListEnum]))
           (by simpa using htm_abs.mono (e5.trans (e6.trans e_nil))) ev_flds'
-      have hctor_here : ModeledPosContCtor rulesJW S.cS₀.env ctxBase pArgs.length us pArgs grpNames
-          cIdxs instTys aidx (S.cS₀.κ (cprjAddr (ixAddr bCblk) aidx c_idx)) cvC nFj := by
+      have hctor_here : ModeledPosContCtor rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctxBase baseTargets
+          pArgs.length us pArgs grpNames cIdxs instTys aidx (S.cS₀.κ (cprjAddr (ixAddr bCblk) aidx c_idx)) cvC nFj := by
         have hgl : grpNames.length = ak := by simp [grpNames]
-        refine .mk hfind_c hcrest (by rw [hgl]; simpa [rulesJW, rulesJ, instCur] using hinf_cj)
+        refine .mk hfind_c hcrest (by rw [hgl]; simpa [rulesJWFramed, rulesJW, rulesJ, instCur] using hinf_cj)
           (by rw [hgl]; exact hred_cj)
           (by rw [hgl]; exact htele_cj)
       have hvc1 : v_c1 = .field ((c_idx + 1 : Nat) : F) := evalBinOp_add_nat c_idx 1 op_c1
@@ -5570,7 +7166,7 @@ private theorem pos_aux_ctors_step (S : PosShared) (n : Nat)
 private theorem pos_group_go_step (S : PosShared) (n : Nat)
     (ih : ∀ m < n, P_aug S m ∧ P_fields S m ∧ P_group S m ∧ P_group_go S m ∧ P_aux_ctors S m) :
     P_group_go S n := by
-  intro ctxBase Γ_base Γ_cont bCblk ak pos cb ms blkBytes addrs_suf cIdxs instTys us pArgs
+  intro ctxBase baseTargets Γ_base Γ_cont bCblk ak pos cb ms blkBytes addrs_suf cIdxs instTys us pArgs
     x_cblk x_cblocks x_members x_pArgs x_us x_cont_ars x_cont_types x_cont_vals r h h' cs grpNames
     hlen hext hsub hpos_len hak_pos hak_le hak_lt hhash_blk haddr_blk hde_blk hcb_rec hcb_info
     hprefix hnodup hc_len ht_len hpArgs_lt hpArgs_lbb hmem_all haddrs_ix hΓ_cont hctx_cont
@@ -5592,7 +7188,7 @@ private theorem pos_group_go_step (S : PosShared) (n : Nat)
       have hpos_lt : pos < ak := by simp only [List.length_cons] at hpos_len; omega
       have ha_ix : ixAddr a_pos = iprjAddr (ixAddr bCblk) pos := by
         simpa using haddrs_ix 0 a_pos rfl
-      obtain ⟨hhash_pos, hres_pos, hfind_ex, ⟨ind, hind_get, hctors_find⟩,
+      obtain ⟨hhash_pos, hres_pos, hfind_ex, ⟨ind, hind_get, hcaps_pos, hctors_find⟩,
         ⟨cvM, capsM, ibsM, sM, hfindM, hlpsM, huM, hstripM, hsM_res, hibsM_no⟩, hrec_counts⟩ :=
         hmem_all pos hpos_lt
       have hcg1 : CoreGood S.cS₀ cs1 := S.hgood_root.sub (fun cl hcl => hsub cl (by simp [hcl]))
@@ -5629,7 +7225,7 @@ private theorem pos_group_go_step (S : PosShared) (n : Nat)
           ev_ci hall_ci (by rwa [ha_ix]) hcg1.raw ha_pos ld_ci
       have hir_val : ZMod.val i_ir = pos := by
         have h1 : i_ir = (pos : F) := Value.field.inj hir_eq.symm
-        rw [h1]; exact ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : pos < 4294967296) (by decide))
+        rw [h1]; exact ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : pos < 72057594037927936) (by decide))
       have hbir_eq : ixAddr b_ir = ixAddr bCblk := (repAddressRef_ixAddr_unique hb_ir hb_ci).trans hb_ci_eq
       have hcm_p_idx : (ZMod.val i_ir).toUInt64.toNat = pos := by
         rw [hir_val]; have : pos < 18446744073709551616 := by omega
@@ -5675,7 +7271,7 @@ private theorem pos_group_go_step (S : PosShared) (n : Nat)
         (repList_heapMono₂ kexprListEnum (fun _ _ _ _ ext r => r.mono ext) e1 hpArgs)
         hΓ_agree (hus.mono e1) ev_ac
       have hmem_here : ∀ (ctx : ModeledPosCtx .anon), ctx.nP = S.nP →
-          ModeledPosContMem rulesJW S.cS₀.env ctx ctxBase
+          ModeledPosContMem rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctx ctxBase baseTargets
             (List.range us.length) pArgs.length us pArgs S.resSort grpNames cIdxs instTys pos := by
         intro ctx hctx_nP
         let ctorKeys : List KKey := (List.range ind.ctors.size).map fun j => S.cS₀.κ (cprjAddr (ixAddr b_ci) pos j)
@@ -5687,13 +7283,14 @@ private theorem pos_group_go_step (S : PosShared) (n : Nat)
           have hget : grpNames[pos]? = some (S.cS₀.κ (iprjAddr (ixAddr b_ci) pos)) := by
             simp [grpNames, hpos_lt]
           rw [List.getD_eq_getElem?_getD, hget, Option.getD_some]; exact hfindM
-        refine .mk (ctorKeys := ctorKeys) (ctors := ctors) hfind_grp hlpsM (by rwa [← hlpsM]) hstripM hsM_res
+        have hcapsM_ctors : capsM.ctors = ctorKeys := (hcaps_pos cvM capsM hfindM).2.2
+        refine .mk (ctors := ctors) hfind_grp hlpsM (by rwa [← hlpsM]) hstripM hsM_res
           (fun b hb => by rw [hctx_nP]; exact hibsM_no b hb)
-          (by simp [ctors, ctorKeys]) ?_
+          (by rw [hcapsM_ctors]; simp [ctors, ctorKeys]) ?_
         intro j hj
         have hj_lt : j < ind.ctors.size := by simpa [ctors] using hj
-        have hck : ctorKeys.getD j default = S.cS₀.κ (cprjAddr (ixAddr b_ci) pos j) := by
-          rw [List.getD_eq_getElem?_getD]; simp [ctorKeys, hj_lt]
+        have hck : capsM.ctors.getD j default = S.cS₀.κ (cprjAddr (ixAddr b_ci) pos j) := by
+          rw [hcapsM_ctors, List.getD_eq_getElem?_getD]; simp [ctorKeys, hj_lt]
         have hct_j : ctors[j] = ((hac j (Nat.zero_le _) hj_lt).choose,
             (hac j (Nat.zero_le _) hj_lt).choose_spec.choose) := by
           simp [ctors]
@@ -5725,8 +7322,9 @@ private theorem pos_group_go_step (S : PosShared) (n : Nat)
 private theorem pos_group_step (S : PosShared) (n : Nat)
     (ih : ∀ m < n, P_aug S m ∧ P_fields S m ∧ P_group S m ∧ P_group_go S m ∧ P_aux_ctors S m) :
     P_group S n := by
-  intro ctxBase Γ_base bCblk us pArgs x_cblk x_pArgs x_c_sp x_us x_base_ars x_base_types
-    x_base_vals r h h' cs hlen hext hsub hctx hhas_mem hbCblk hpArgs hus ev
+  intro ctxBase baseTargets Γ_base bCblk us pArgs c_sp_ex x_cblk x_pArgs x_c_sp x_us
+    x_base_ars x_base_types x_base_vals r h h' cs hlen hext hsub hctx hhas_mem hbCblk
+    hpArgs hc_sp_len hc_sp_eq hc_sp_addr hc_sp_rep hus ev
   match Obs.«KernelModeled::check_cont_group».obs ev with
   | .run v_mems m1 cs1 w_rest x_c0 w1 w2 w3 v_tyF m3 cs3 v_app m2 cs2 m_c0
       v_ak m4 cs4 m5 cs5 x_ct x_ca x_cv m_up m_nil cs_go v_chi
@@ -5787,6 +7385,7 @@ private theorem pos_group_step (S : PosShared) (n : Nat)
     have hvchi : v_chi = .field ((ctxBase.hi + ak : Nat) : F) := evalBinOp_add_nat ctxBase.hi ak op_chi
     subst hvchi
     obtain ⟨base_ars, hlen_ba, hget_ba, hbase_ars_rep⟩ := hctx.ars_rep
+    obtain ⟨baseTargets_ex, hlen_bex, heq_base, haddr_base, hvals_base⟩ := hctx.vals_rep
     have hres_all : ∀ a ∈ addrs, S.cS₀.κ (ixAddr a) ≠ unresolvedKey := by
       intro a ha
       obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp ha
@@ -5798,15 +7397,17 @@ private theorem pos_group_step (S : PosShared) (n : Nat)
         ⟨xa, xf, xs, xu, hv, Bytes.repAddressRef_heapMono₂ addrTy ext hra⟩)
       (e_c0.trans (e2.trans e3)) haddrs_rep
     obtain ⟨Γ_cont, cIdxs, instTys, x_ct', x_ca', x_cv', hc_len, ht_len, htup_pch,
-        hΓ_agree, hΓ_cont, hty_cont, hsc_cont, hars_cont, hpch_mems⟩ :=
+        hΓ_agree, hΓ_cont, hty_cont, hsc_cont, hars_cont, hvals_cont, hpch_mems⟩ :=
       prepare_cont_holes_spec (by simp [ModeledPosCtx.hi, hctx.nP_eq]) hctx.hi_lt
-        S.hcont₀ S.hlf₀ addrs 0 base_ars Γ_base (by omega) hres_all (fun _ _ => rfl)
+        hus_eq S.hcont₀ S.hlf₀ addrs 0 base_ars baseTargets_ex.reverse Γ_base (by omega) hres_all (fun _ _ => rfl)
         hcg5 (Bytes.repAddressRef_heapMono₂ addrTy e03 hbCblk) haddrs_m3
         (repList_heapMono₂ kexprListEnum (fun _ _ _ _ ext r => r.mono ext) e03 hpArgs)
-        ⟨us_heap, repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e03 hus_heap, hus_eq⟩
+        (tmOExactList_mono e03 hc_sp_rep)
+        (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e03 hus_heap)
         (repKLevel_heapMono₂ (hext.trans e03) S.hlvl0)
         (by simpa using (hctx.mono e03).ty_base) (by simpa using hctx.sc_base)
-        (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e03 hbase_ars_rep) ev_pch
+        (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e03 hbase_ars_rep)
+        (tmOExactList_mono e03 hvals_base) ev_pch
     injection htup_pch with hlp; injection hlp with hxct hlp; injection hlp with hxca hlp
     injection hlp with hxcv _; subst hxct hxca hxcv
     rw [haddrs_len] at hc_len ht_len
@@ -5831,7 +7432,40 @@ private theorem pos_group_step (S : PosShared) (n : Nat)
         (by have := S.hd₀_le; simp [ModeledPosCtx.hi, hctx.nP_eq]; omega)
         (by have := S.hd₀_le; have := S.hnP_lt; omega)
         (e_nil.trans e_up) (hsub _ (by simp [addrListEnum])) (by simp) rfl hlen_cont
-    have hctx_cont : CtxState S (ctxBase.pushCont cIdxs) Γ_cont m5 x_ct x_ca :=
+    let newTargets := contHoleTargets ctxBase.nP ctxBase.hi baseTargets grpNames us pArgs
+    let newTargets_ex := addrs.map fun a => Expr.mkAppN (.const (Core.keyOf S.cS₀.t (ixAddr a)) us_heap) c_sp_ex
+    have heq_new : ∀ c < cIdxs.length,
+        ExprEqPW (newTargets.getD c (.sort .zero)) (newTargets_ex.getD c (.sort .zero)) := by
+      intro c hc_lt
+      have hc_ak : c < ak := by omega
+      have hget_nt : newTargets.getD c (.sort .zero) =
+          Expr.mkAppN (.const (S.cS₀.κ (iprjAddr (ixAddr bCblk) c)) us)
+            (pArgs.map (substHolesConcrete ctxBase.nP ctxBase.hi baseTargets 0 0)) := by
+        simp [newTargets, contHoleTargets, grpNames, List.getD_eq_getElem?_getD, hc_ak]
+      have hget_nex : newTargets_ex.getD c (.sort .zero) =
+          Expr.mkAppN (.const (Core.keyOf S.cS₀.t (ixAddr (addrs[c]'(by omega)))) us_heap) c_sp_ex := by
+        simp [newTargets_ex, List.getD_eq_getElem?_getD, show c < addrs.length by omega]
+      rw [hget_nt, hget_nex]
+      have hix_c : ixAddr (addrs[c]'(by omega)) = iprjAddr (ixAddr bCblk) c := (haddrs_spec c hc_ak).1
+      have hres_c : S.cS₀.κ (iprjAddr (ixAddr bCblk) c) ≠ unresolvedKey := (haddrs_spec c hc_ak).2.2.1
+      have hkey_c : S.cS₀.κ (iprjAddr (ixAddr bCblk) c) = Core.keyOf S.cS₀.t (ixAddr (addrs[c]'(by omega))) := by
+        rw [hix_c]; exact S.cS₀.key_eq hres_c
+      obtain ⟨hus_l, hus_m⟩ := lvEqList_eval_eq hus_eq
+      refine exprEqPW_mkAppN (show ExprEqPW (.const _ _) (.const _ _) from ⟨hkey_c, hus_l, hus_m⟩)
+        (by rw [List.length_map, hc_sp_len]) fun i hi => ?_
+      rw [List.length_map] at hi
+      have hget_m : (pArgs.map (substHolesConcrete ctxBase.nP ctxBase.hi baseTargets 0 0)).getD i (.sort .zero) =
+          substHolesConcrete ctxBase.nP ctxBase.hi baseTargets 0 0 (pArgs.getD i (.sort .zero)) := by
+        simp [List.getD_eq_getElem?_getD, hi]
+      rw [hget_m]
+      exact hc_sp_eq i hi
+    have haddr_new : ∀ t ∈ newTargets_ex, AddrIn S.addrOk (Core.keyOf S.cS₀.t) t := by
+      intro t ht
+      obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ht
+      exact addrIn_mkAppN (S.haddrOk_κ₀ a (hres_all a ha)) hc_sp_addr
+    have hctx_cont : CtxState S (ctxBase.pushCont cIdxs)
+        (baseTargets ++ contHoleTargets ctxBase.nP ctxBase.hi baseTargets grpNames us pArgs)
+        Γ_cont m5 x_ct x_ca x_cv :=
       (hctx.mono e05).pushCont hlen_ba hget_ba (by rw [hc_len]; exact hchi_lt)
         (fun c hc => by
           have hc' : c < addrs.length := by omega
@@ -5841,6 +7475,10 @@ private theorem pos_group_step (S : PosShared) (n : Nat)
         (by simpa [hc_len, haddrs_len] using hty_cont)
         (by simpa [hc_len] using hlen_cont)
         (by simpa [hc_len, haddrs_len] using hsc_cont) hars_cont
+        hlen_bex heq_base haddr_base
+        (by simp [newTargets, contHoleTargets, grpNames, hc_len])
+        (by simp [newTargets_ex, haddrs_len, hc_len])
+        heq_new haddr_new hvals_cont
     have hpArgs_lt39 : pArgs.length < 2 ^ 39 :=
       RomBound.bounded_length_lt S.hgood_root.bounded
         (c := {
@@ -5915,44 +7553,52 @@ private theorem pos_group_step (S : PosShared) (n : Nat)
       hnodup, hc_len, ht_len, fun i hi => (haddrs_spec i hi).1, ?_, ⟨tyF, hinf_tyF⟩,
       fun ctx hctx_nP c hc => hgo_res ctx hctx_nP c (Nat.zero_le _) hc⟩
     intro i hi
+    obtain ⟨_, _, _, _, ⟨ind_i, hind_i, hcaps_i, _⟩⟩ := haddrs_spec i hi
     obtain ⟨_, _, _, _, _, _, _, _, _, _, hni_lt, hrec_p⟩ := hpch_mems i (by omega)
     have hget_ci : cIdxs.getD i 0 = cIdxs[i]'(by omega) := by
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some]
-    refine ⟨by rw [hget_ci]; exact hni_lt, ?_⟩
-    intro cm ind p hcm hpi hpb hind_m
-    have hcm' : Ix.Cert.recordAt S.cS₀.E (ixAddr (addrs[i]'(by omega))) = some cm := by
-      rw [(haddrs_spec i hi).1]; exact hcm
-    have hcb' : Ix.Cert.recordAt S.cS₀.E p.block = some cb := by
-      rw [hpb]; exact hcb_rec
-    rw [hget_ci]
-    exact (hrec_p cm cb ms ind p hcm' hpi hcb' hcb_info hind_m).2
+    refine ⟨by rw [hget_ci]; exact hni_lt, fun ind' cv' caps' hind' hfind' => ?_, ?_⟩
+    · rw [hind_i] at hind'
+      have heq_ind : ind_i = ind' := Ixon.MutConst.indc.inj (Option.some.inj hind')
+      subst heq_ind
+      exact hcaps_i cv' caps' hfind'
+    · intro cm ind p hcm hpi hpb hind_m
+      have hcm' : Ix.Cert.recordAt S.cS₀.E (ixAddr (addrs[i]'(by omega))) = some cm := by
+        rw [(haddrs_spec i hi).1]; exact hcm
+      have hcb' : Ix.Cert.recordAt S.cS₀.E p.block = some cb := by
+        rw [hpb]; exact hcb_rec
+      rw [hget_ci]
+      exact (hrec_p cm cb ms ind p hcm' hpi hcb' hcb_info hind_m).2
 
 /-- Shared container-arm proof for both `other_other_other_Const_Induct_n0` (`ctxBase = ctx.resetCont`)
 and `other_other_other_Const_Induct_other` (`ctxBase = ctx`) in `pos_aug_step`. -/
 private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
     (ih_group : ∀ m < n, P_group S m)
-    {ctx ctxBase : ModeledPosCtx .anon} {Γ_base Γ_base' Γ : Nat → KExpr}
+    {ctx ctxBase : ModeledPosCtx .anon} {targets baseTargets : List KExpr}
+    {Γ_base Γ_base' Γ : Nat → KExpr}
     {depth : Nat} {forb : List Nat} {dom w : KExpr}
     {x_w x_head x_args x_caddr x_us x_cnl w_cty x_cnp x_cni w_cnc x_cuns x_cblk w_cidx
-      v_aeq v_lus v_largs v_sum v_take v_drop v_cl v_low v_shl v_cg
-      x_forb x_holes_ar x_types_base x_base_ars x_base_types x_base_vals : SourceValue F}
-    {m_eq m_cs m_ci m_aeq m_lus m_largs m_take m_drop m_cl m_low_in m_low m_cg_in m_cg : Heap F}
+      v_aeq v_lus v_largs v_sum v_take v_drop v_cl v_low v_shl_nh v_shl v_cg
+      x_forb x_holes_ar x_types_base x_hole_vals x_base_ars x_base_types x_base_vals : SourceValue F}
+    {m_eq m_cs m_ci m_aeq m_lus m_largs m_take m_drop m_cl m_low_in m_low m_shl m_cg_in m_cg : Heap F}
     {p_ci : SourceValue F}
-    {cs_cs cs_ci cs_aeq cs_lus cs_largs cs_take cs_drop cs_cl cs_low cs_cg : List (Call F)}
-    (hbase_or : ctxBase = ctx ∨ ctxBase = ctx.resetCont)
+    {cs_cs cs_ci cs_aeq cs_lus cs_largs cs_take cs_drop cs_cl cs_low cs_shl cs_cg : List (Call F)}
+    (hbase_or : (ctxBase = ctx ∧ baseTargets = targets) ∨
+      (ctxBase = ctx.resetCont ∧ baseTargets = S.rootTargets))
     (hcg_lt : cs_cg.length < n)
     (hext_cs : Heap.Extends S.h_root m_cs)
     (hext_cl_low : Heap.Extends m_cl m_low_in)
-    (hext_low_cg : Heap.Extends m_low m_cg_in)
+    (hext_shl_cg : Heap.Extends m_shl m_cg_in)
     (hsub_cs : ∀ cl ∈ cs_cs, cl ∈ S.cs_root)
     (hsub_ci : ∀ cl ∈ ({ name := "Ingress::get_ci", args := [x_caddr], heap := m_cs } : Call F) :: cs_ci, cl ∈ S.cs_root)
     (hsub_lus : ({ name := Obs.Names.«Lists::length<&KernelTypes::KLevelNode>», args := [x_us], heap := m_aeq } : Call F) ∈ S.cs_root)
     (hsub_largs : ({ name := Obs.Names.«Lists::length<&KernelTypes::KExprNode>», args := [x_args], heap := m_lus } : Call F) ∈ S.cs_root)
     (hsub_cl : ∀ cl ∈ cs_cl, cl ∈ S.cs_root)
     (hsub_low : ∀ cl ∈ cs_low, cl ∈ S.cs_root)
+    (hsub_shl : ∀ cl ∈ cs_shl, cl ∈ S.cs_root)
     (hsub_cg : ∀ cl ∈ cs_cg, cl ∈ S.cs_root)
-    (hctx : CtxState S ctx Γ_base m_cs x_types_base x_holes_ar)
-    (hctxBase : CtxState S ctxBase Γ_base' m_cg_in x_base_types x_base_ars)
+    (hctx : CtxState S ctx targets Γ_base m_cs x_types_base x_holes_ar x_hole_vals)
+    (hctxBase : CtxState S ctxBase baseTargets Γ_base' m_low x_base_types x_base_ars x_base_vals)
     (hhi_le : ctx.hi ≤ depth)
     (hdep_lt : depth < 144115188075855872)
     (hΓ_agree : ∀ i < ctx.hi, Γ i = Γ_base i)
@@ -5980,6 +7626,9 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
     (hv_cl : v_cl = .field 1)
     (ev_low : ObsFn W "KernelModeled::occ_params_lower"
       [v_take, .field ((depth - ctxBase.hi : Nat) : F)] m_low_in v_low m_low cs_low)
+    (op_shl_nh : evalBinOp .sub (.field (ctxBase.hi : F)) (.field (S.nP : F)) = .ok v_shl_nh)
+    (ev_shl : ObsFn W "KernelModeled::subst_holes_list"
+      [v_low, v_shl_nh, x_base_vals] m_low v_shl m_shl cs_shl)
     (ev_cg : ObsFn W "KernelModeled::check_cont_group"
       [S.x_rc, S.x_block, S.x_blocks, x_cblk, v_low, v_shl, x_us, S.x_derived,
         .field (S.nP : F), .field ((S.nP + S.memberNames.length : Nat) : F),
@@ -5987,7 +7636,8 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
         S.x_lvl0, S.x_types_root, S.x_root_ars, S.x_root_vals]
       m_cg_in v_cg m_cg cs_cg) :
     ∃ domNf : KExpr,
-      ModeledPosFieldD rulesJW S.cS₀.env ctx depth dom domNf ∧
+      domNf = w ∧
+      ModeledPosFieldD rulesJWFramed S.wsGoal S.cS₀.env S.rootTargets ctx targets depth dom domNf ∧
       (∀ f ∈ forb, exprNoFvarIn f (f + 1) domNf = true) := by
   subst hv_lus hv_largs hv_cl
   have hbd_cs : IxVM.Consistency.Bounded cs_cs := bounded_sub S.hgood_root.bounded hsub_cs
@@ -6044,6 +7694,8 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
     have e_drop := ev_drop.heap_extends
     have e_cl := ev_cl.heap_extends
     have e_low := ev_low.heap_extends
+    have e_shl := ev_shl.heap_extends
+    have hext_low_cg : Heap.Extends m_low m_cg_in := e_shl.trans hext_shl_cg
     have e_cs_aeq := e_ci.trans e_aeq
     have e_cs_largs := e_cs_aeq.trans (e_lus.trans e_largs)
     have e_cs_low_in := e_cs_largs.trans (e_take.trans (e_drop.trans (e_cl.trans hext_cl_low)))
@@ -6081,7 +7733,7 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
       (by simp [ModeledPosCtx.hi, hctx.nP_eq]) hhi_le hdep_lt
       (fun f hf => (hforb_range f hf).2) hbd_cl hdrop_rep hforb_m_drop ev_cl
     have hbase_hi_le : ctxBase.hi ≤ ctx.hi := by
-      rcases hbase_or with rfl | rfl
+      rcases hbase_or with ⟨rfl, _⟩ | ⟨rfl, _⟩
       · exact Nat.le_refl _
       · simp [ModeledPosCtx.hi, ModeledPosCtx.totalHoles, ModeledPosCtx.resetCont, ModeledPosCtx.k]
     have hbd_low : IxVM.Consistency.Bounded cs_low := bounded_sub S.hgood_root.bounded hsub_low
@@ -6091,18 +7743,31 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
       have h0 := occ_params_lower_tm_spec (shift := depth - ctxBase.hi) (by omega) hdep_lt hbd_low htake_low_in ev_low
       have hsub_eq : depth - (depth - ctxBase.hi) = ctxBase.hi := by omega
       rwa [hsub_eq] at h0
+    have hpArgs_base_low : RepList kexprListEnum (fun hp A p => Tm S.cS₀.κ ctxBase.hi Γ_base' hp 0 A p) m_low pArgs v_low :=
+      repList_imp (fun A p r => r.congr_ghost (fun i hi => (hΓ_agree_base i hi).symm)) hpArgs_low
+    have hv_shl_nh : v_shl_nh = .field ((ctxBase.hi - ctxBase.nP : Nat) : F) := by
+      rw [← hctxBase.nP_eq] at op_shl_nh
+      exact evalBinOp_sub_nat (by simp [ModeledPosCtx.hi]) op_shl_nh
+    subst hv_shl_nh
+    obtain ⟨baseTargets_ex, hlen_bex, heq_base, haddr_base, hvals_base⟩ := hctxBase.vals_rep
+    have hhi_sub_base : ctxBase.hi - ctxBase.nP = ctxBase.totalHoles := by simp [ModeledPosCtx.hi]
+    obtain ⟨c_sp_ex, hc_sp_len, hc_sp_eq, hc_sp_addr, hc_sp_rep⟩ :=
+      subst_holes_list_tm_spec (by simp [ModeledPosCtx.hi]) hctxBase.hi_lt
+        (by omega) (fun i hi' => heq_base i (by omega)) S.haddrOk_κ₀ haddr_base
+        hvals_base hpArgs_base_low (bounded_sub S.hgood_root.bounded hsub_shl) ev_shl
     have hpArgs_base : RepList kexprListEnum (fun hp A p => Tm S.cS₀.κ ctxBase.hi Γ_base' hp 0 A p) m_cg_in pArgs v_low :=
-      repList_heapMono₂ kexprListEnum (fun _ _ _ _ ext r => r.mono ext) hext_low_cg
-        (repList_imp (fun A p r => r.congr_ghost (fun i hi => (hΓ_agree_base i hi).symm)) hpArgs_low)
+      repList_heapMono₂ kexprListEnum (fun _ _ _ _ ext r => r.mono ext) hext_low_cg hpArgs_base_low
     obtain ⟨ak, cb, ms, addrs, blkBytes, cIdxs, instTys, haddrs_len,
         hak_pos, hak_le, hak_lt, hhash_blk, haddr_blk, hde_blk, hcb_rec, hcb_info, hprefix,
         hnodup, hc_len, ht_len, haddrs_ix, hcIdxs_rec, hinf_grp, hcont_mems⟩ :=
       ih_group cs_cg.length hcg_lt (Nat.le_refl _) (hext_cs.trans e_cs_cg_in) hsub_cg
-        hctxBase hhas_mem (Bytes.repAddressRef_heapMono₂ addrTy (e_aeq.trans (e_lus.trans (e_largs.trans (e_take.trans (e_drop.trans (e_cl.trans (hext_cl_low.trans (e_low.trans hext_low_cg)))))))) hbCblk)
-        hpArgs_base ⟨us_heap, repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e_cs_cg_in hus_heap, hus_eq⟩
+        (hctxBase.mono hext_low_cg) hhas_mem
+        (Bytes.repAddressRef_heapMono₂ addrTy (e_aeq.trans (e_lus.trans (e_largs.trans (e_take.trans (e_drop.trans (e_cl.trans (hext_cl_low.trans (e_low.trans hext_low_cg)))))))) hbCblk)
+        hpArgs_base hc_sp_len hc_sp_eq hc_sp_addr (tmOExactList_mono hext_shl_cg hc_sp_rep)
+        ⟨us_heap, repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e_cs_cg_in hus_heap, hus_eq⟩
         ev_cg
-    obtain ⟨_, blkBytes', _, cb', xs', ind', b_r, iv_r, _, _, _, _,
-        hhash_blk', haddr_blk', hde_blk', _, hb_r, hiv_r_eq, _, _, hcb'_info, hind'⟩ :=
+    obtain ⟨rawBytes', blkBytes', cm', cb', xs', ind', b_r, iv_r, hh_cm', ha_cm', hde_cm', _,
+        hhash_blk', haddr_blk', hde_blk', _, hb_r, hiv_r_eq, _, hcm'_info, hcb'_info, hind'⟩ :=
       Ingress.inductRecord_raw_of_get_ci ev_ci hcg_ci.bounded ha_rep ld_ci
     have hb_r_eq : ixAddr b_r = ixAddr bCblk := repAddressRef_ixAddr_unique hb_r hbCblk
     rcases Value.field.inj hiv_r_eq with rfl
@@ -6126,7 +7791,7 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
     rw [ld_ci] at hld_ind
     injection hld_ind with h1; injection h1 with _ _ h1
     injection h1 with _ h1; injection h1 with _ h1; injection h1 with _ h1; injection h1 with hni_ind_f _
-    obtain ⟨hc_lt_56, hc_eq_ind⟩ := hcIdxs_rec (ZMod.val iv_c) hcC_lt_ak
+    obtain ⟨hc_lt_56, hcaps_cC, hc_eq_ind⟩ := hcIdxs_rec (ZMod.val iv_c) hcC_lt_ak
     have hni_c_f : ((cIdxs.getD (ZMod.val iv_c) 0 : Nat) : F) = (ind'.indices.toNat : F) :=
       hc_eq_ind cm_ir ind' ⟨(ZMod.val iv_c).toUInt64, ixAddr b_ir⟩
         (by rwa [← ha_iprj]) hcm_ir_info hbir_eq (by rwa [hidx_nat])
@@ -6137,6 +7802,46 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
     let grpNames := (List.range ak).map fun m => S.cS₀.κ (iprjAddr (ixAddr bCblk) m)
     have hgrp_len : grpNames.length = ak := by simp [grpNames]
     have hgrp_ne : grpNames ≠ [] := by intro h0; have := congrArg List.length h0; simp [grpNames] at this; omega
+    have hcapsC_meta := hcaps_cC ind' cvC capsC hind' (by rwa [← ha_iprj])
+    have hcapsC_all : capsC.all = grpNames := hcapsC_meta.1
+    have hcapsC_ne : capsC.all ≠ [] := by rw [hcapsC_all]; exact hgrp_ne
+    have hcapsC_iff : ∀ x, x ∈ grpNames ↔ x ∈ capsC.all := by rw [hcapsC_all]; intro _; exact Iff.rfl
+    have hcapsC_np : pArgs.length = capsC.nparams := by
+      rw [hpArgs_len, hcapsC_meta.2.1]
+      obtain ⟨_, rawB, c_raw, _, hh_r, ha_r, hde_r, _, _, _, hraw_res⟩ :=
+        Ingress.get_ci_spec hcg_ci.bounded ha_rep ev_ci
+      have hcm_eq : c_raw = cm' := by
+        have hbr : rawB = rawBytes' := by
+          by_contra hne
+          exact hcg_ci.noCollision (.inl ⟨ixAddr a, rawBytes', rawB,
+            .inr (.inr ⟨hh_cm', ha_cm'⟩), hh_r, hne, ha_r⟩)
+        rw [hbr, hde_cm'] at hde_r
+        exact (Except.ok.inj hde_r).symm
+      subst hcm_eq
+      rw [Ingress.GetCIRawResult, hcm'_info] at hraw_res
+      obtain ⟨_, blkB, cb_r, ms_r, ind_r, v_r, hh_b, ha_b, hde_b, _, hcb_r_info, hind_r, hld_r, hraw_i⟩ :=
+        hraw_res
+      have hcb_r_eq : cb_r = cb := by
+        have hbb : blkB = blkBytes' := by
+          by_contra hne
+          exact hcg_ci.noCollision (.inl ⟨ixAddr b_r, blkBytes', blkB,
+            .inr (.inr ⟨hhash_blk', haddr_blk'⟩), hh_b, hne, ha_b⟩)
+        rw [hbb, hblk_eq, hde_blk] at hde_b
+        exact (Except.ok.inj hde_b).symm
+      subst hcb_r_eq
+      have hms_r_eq : ms_r = ms := Ixon.ConstantInfo.muts.inj (hcb_r_info.symm.trans hcb_info)
+      subst hms_r_eq
+      rw [hidx_nat, Array.getElem?_toList] at hind_r
+      have hind_r_eq : ind_r = ind' := Ixon.MutConst.indc.inj (Option.some.inj (hind_r.symm.trans hind'))
+      subst hind_r_eq
+      obtain ⟨_, hnp_ind_lt, _, _, _, _, _, _, _, _, hv_r_eq, _⟩ := hraw_i
+      rw [ld_ci] at hld_r
+      injection hld_r with hv_eq
+      rw [hv_r_eq] at hv_eq
+      injection hv_eq with _ _ hargs_eq
+      injection hargs_eq with _ hargs_eq; injection hargs_eq with _ hargs_eq
+      injection hargs_eq with hnp_eq_f _
+      exact nat_eq_of_field_eq_bounded (by omega) (by omega) hnp_eq_f
     have hgrp_cC : grpNames.getD (ZMod.val iv_c) default = S.cS₀.κ (ixAddr a) := by
       rw [List.getD_eq_getElem?_getD]; simp [grpNames, hcC_lt_ak, ha_iprj]
     have hpArgs_ok : ∀ d ∈ pArgs,
@@ -6154,13 +7859,14 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
       rw [hctx.nP_eq]; exact (hiArgs_clean x hx).1
     have hhlps_pos : cvC.levelParams = List.range us_k.length := by
       rw [S.hcont₀.ind_pos_lps hfind_ci, hus_len]
-    refine ⟨Expr.mkAppN (.const (S.cS₀.κ (ixAddr a)) us_k) (pArgs ++ iArgs), ?_, ?_⟩
-    · refine .cont hbase_or (by rw [← hAs_split, ← hw_eq]; exact hred) hfind_ci hne_quot
-        hnot_mem hgrp_ne hus_len hpArgs_len hpArgs_ok hiArgs_ok hctx.sort_eq hnodup
+    refine ⟨Expr.mkAppN (.const (S.cS₀.κ (ixAddr a)) us_k) (pArgs ++ iArgs),
+      by rw [← hAs_split, ← hw_eq], ?_, ?_⟩
+    · refine .cont hbase_or (by rw [← hAs_split, ← hw_eq]; exact ⟨hred, tm_looseBVarsBounded hw_tm, tm_fvarsBelow hw_tm⟩) hfind_ci hne_quot
+        hnot_mem hcapsC_ne hus_len hcapsC_np hpArgs_ok hiArgs_ok hctx.sort_eq hnodup hcapsC_iff
         (by rw [hc_len, hgrp_len]) (by rw [ht_len, hgrp_len])
         ⟨ZMod.val iv_c, by rw [hgrp_len]; exact hcC_lt_ak, hgrp_cC, hiArgs_eq_cIdx⟩
         hinf_grp (fun c hc => by
-          rw [hhlps_pos, ← hpArgs_len]
+          rw [hhlps_pos, ← hcapsC_np]
           exact hcont_mems ctx hctx.nP_eq c (by rwa [hgrp_len] at hc))
     · intro f hf
       apply exprNoFvarIn_mkAppN (by simp [exprNoFvarIn])
@@ -6171,15 +7877,52 @@ private theorem pos_aug_cont_common {S : PosShared} {n : Nat}
   | .axio _ | .opaq _ | .defn _ _ | .thm _ _ | .quot _ _ | .ctor _ _ _ _ _
   | .recr _ _ _ _ _ _ _ _ _ _ _ => simp [kciEnum] at hveq
 
+private theorem subst_eq_ws_spec {S : PosShared} {ctx : ModeledPosCtx .anon} {targets : List KExpr}
+    {Γ_base Γ : Nat → KExpr} {depth : Nat} {E ws_t : KExpr}
+    {x_E x_ws_t x_holes_ar x_types_base x_hole_vals v_hn v_dh v_sc : SourceValue F}
+    {h m_in m_sc m_eq : Heap F} {cs_sc cs_eq : List (Call F)}
+    (hctx : CtxState S ctx targets Γ_base h x_types_base x_holes_ar x_hole_vals)
+    (hhi_le : ctx.hi ≤ depth) (hdep_lt : depth < 144115188075855872)
+    (e_in : Heap.Extends h m_in)
+    (hsub_sc : ∀ cl ∈ ({ name := "KernelModeled::subst_holes_concrete", args := [x_E, v_hn, x_hole_vals, v_dh], heap := m_in } : Call F) :: cs_sc, cl ∈ S.cs_root)
+    (hE : Tm S.cS₀.κ depth Γ m_in 0 E x_E)
+    (hws_in : TmOExact (Core.keyOf S.cS₀.t) m_sc ws_t x_ws_t)
+    (op_hn : evalBinOp .sub (.field (ctx.hi : F)) (.field (S.nP : F)) = .ok v_hn)
+    (op_dh : evalBinOp .sub (.field (depth : F)) (.field (ctx.hi : F)) = .ok v_dh)
+    (ev_sc : ObsFn W "KernelModeled::subst_holes_concrete"
+      [x_E, v_hn, x_hole_vals, v_dh] m_in v_sc m_sc cs_sc)
+    (ev_eq : ObsFn W "KernelCheck::kexpr_struct_eq" [v_sc, x_ws_t] m_sc (.field 1) m_eq cs_eq) :
+    ExprEqPW (substHolesConcrete ctx.nP ctx.hi targets (depth - ctx.hi) 0 E) ws_t := by
+  have hv_hn : v_hn = .field ((ctx.hi - ctx.nP : Nat) : F) := by
+    rw [← hctx.nP_eq] at op_hn; exact evalBinOp_sub_nat (by simp [ModeledPosCtx.hi]) op_hn
+  have hv_dh : v_dh = .field ((depth - ctx.hi : Nat) : F) := evalBinOp_sub_nat hhi_le op_dh
+  subst hv_hn hv_dh
+  obtain ⟨targets_ex, htex_len, hts_eq, hts_addr, hvals_rep⟩ := hctx.vals_rep
+  have hhi_sub : ctx.hi - ctx.nP = ctx.totalHoles := by simp [ModeledPosCtx.hi]
+  have hhi_add : ctx.hi + (depth - ctx.hi) = depth := by omega
+  have hdesc : ∀ d, RomBound.HeapDescent m_in (.enum kexprEnum) x_E d → d < 2 ^ 39 := fun d hd =>
+    RomBound.bounded_descent_lt S.hgood_root.bounded
+      (hsub_sc _ (List.mem_cons_self ..)) (List.mem_cons_self ..) hd
+  have hbd_sc : IxVM.Consistency.Bounded cs_sc :=
+    bounded_sub S.hgood_root.bounded (fun cl hcl => hsub_sc cl (List.mem_cons_of_mem _ hcl))
+  obtain ⟨E_conc, hE_eq, hE_tm, _⟩ :=
+    subst_holes_concrete_tm_spec (nP := ctx.nP) (hi := ctx.hi) (loc := depth - ctx.hi)
+      (by simp [ModeledPosCtx.hi]) (by omega) (by omega)
+      (fun i hi' => hts_eq i (by omega)) S.haddrOk_κ₀ hts_addr
+      (tmOExactList_mono e_in hvals_rep) (by rw [hhi_add]; exact hE)
+      hdesc hbd_sc ev_sc
+  exact exprEqPW_trans hE_eq (kexpr_struct_eq_tmOExact_one hE_tm hws_in ev_eq)
+
 private theorem pos_aug_step (S : PosShared) (n : Nat)
     (ih : ∀ m < n, P_aug S m ∧ P_fields S m ∧ P_group S m ∧ P_group_go S m ∧ P_aux_ctors S m) :
     P_aug S n := by
-  intro ctx Γ_base Γ depth forb dom x_dom x_ws x_holes_ar x_types x_forb x_types_base
+  intro ctx targets Γ_base Γ depth forb dom ws x_dom x_ws x_holes_ar x_types x_forb x_types_base
     x_hole_vals r h h' cs hlen hext hsub hctx hhi_le hdep_lt hΓ_agree hty hty_len hsc
-    hforb_range hforb_rep hdom ev
+    hforb_range hforb_rep hdom hws_rep ev
   match Obs.«KernelModeled::check_modeled_pos_aug».obs ev with
-  | .n0 m_hb cs_hb _ _ cs_hab _ _ _ _ _ _ _ _ ev_hb ev_hab hhab0 _ _ _ _ _ hr _ hc =>
-    subst hr hhab0 hc
+  | .n0 m_hb cs_hb _ m_hab cs_hab _ m_eq cs_eq v_sc m_sc cs_sc v_hn v_dh
+      ev_hb ev_hab hhab0 op_hn op_dh ev_sc ev_eq heq1 hr _ hc =>
+    subst hr hhab0 heq1 hc
     have hbd_hb : IxVM.Consistency.Bounded cs_hb :=
       bounded_sub S.hgood_root.bounded (fun cl hcl => hsub cl (by simp [hcl]))
     have hbd_hab : IxVM.Consistency.Bounded cs_hab :=
@@ -6187,15 +7930,20 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
     have hno_holes := expr_has_hole_or_block_zero_spec
       (by simp [ModeledPosCtx.hi, hctx.nP_eq]) hhi_le hdep_lt hbd_hb hdom ev_hb
     have e_hb := ev_hb.heap_extends
+    have e_hab := ev_hab.heap_extends
     obtain ⟨_, hno_forb⟩ := has_any_bvar_zero_spec hdep_lt (fun f hf => (hforb_range f hf).2)
       hbd_hab (hdom.mono e_hb)
       (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e_hb hforb_rep) ev_hab
-    refine ⟨dom, .inl rfl, .constSelf ?_ (by rwa [hctx.nP_eq]), fun _ => hno_holes, hno_forb⟩
+    have hws_eq := subst_eq_ws_spec hctx hhi_le hdep_lt (e_hb.trans e_hab)
+      (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
+      (hdom.mono (e_hb.trans e_hab)) (hws_rep.mono ((e_hb.trans e_hab).trans ev_sc.heap_extends))
+      op_hn op_dh ev_sc ev_eq
+    refine ⟨dom, .inl rfl, .constSelf ?_ (by rwa [hctx.nP_eq]), fun _ => hno_holes, hno_forb, hws_eq⟩
     rw [hctx.names_eq]
     exact tm_exprMemberFree S.hfresh_κ₀ hdom
-  | .other_n0 _ m_hb1 _ v_w m_w cs_w m_hb2 cs_hb2 _ _ cs_hab _ _ _ _ _ _ _ _
-      ev_hb1 _ ev_w ev_hb2 ev_hab hhab0 _ _ _ _ _ hr _ hc =>
-    subst hr hhab0 hc
+  | .other_n0 _ m_hb1 _ v_w m_w cs_w m_hb2 cs_hb2 _ m_hab cs_hab _ m_eq cs_eq v_sc m_sc cs_sc v_hn v_dh
+      ev_hb1 _ ev_w ev_hb2 ev_hab hhab0 op_hn op_dh ev_sc ev_eq heq1 hr _ hc =>
+    subst hr hhab0 heq1 hc
     have e1 := ev_hb1.heap_extends
     have hcg_w : CoreGood S.cS₀ cs_w := S.hgood_root.sub (fun cl hcl => hsub cl (by simp [hcl]))
     obtain ⟨w, hw_tm, hred⟩ :=
@@ -6209,16 +7957,22 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
       (by simp [ModeledPosCtx.hi, hctx.nP_eq]) hhi_le hdep_lt hbd_hb2 hw_tm ev_hb2
     have e_w := ev_w.heap_extends
     have e_hb2 := ev_hb2.heap_extends
+    have e_hab := ev_hab.heap_extends
     obtain ⟨_, hno_forb⟩ := has_any_bvar_zero_spec hdep_lt (fun f hf => (hforb_range f hf).2)
       hbd_hab (hw_tm.mono e_hb2)
       (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) (e1.trans (e_w.trans e_hb2)) hforb_rep) ev_hab
-    refine ⟨w, .inl rfl, .const hred ?_ (by rwa [hctx.nP_eq]), fun _ => hno_holes, hno_forb⟩
+    have e0hab := e1.trans (e_w.trans (e_hb2.trans e_hab))
+    have hws_eq := subst_eq_ws_spec hctx hhi_le hdep_lt e0hab
+      (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
+      (hw_tm.mono (e_hb2.trans e_hab)) (hws_rep.mono (e0hab.trans ev_sc.heap_extends))
+      op_hn op_dh ev_sc ev_eq
+    refine ⟨w, .inl rfl, .const ⟨hred, tm_looseBVarsBounded hw_tm, tm_fvarsBelow hw_tm⟩ ?_ (by rwa [hctx.nP_eq]), fun _ => hno_holes, hno_forb, hws_eq⟩
     rw [hctx.names_eq]
     exact tm_exprMemberFree S.hfresh_κ₀ hw_tm
   | .other_other_Forall _ m_hb1 _ v_w m_w cs_w _ m_hb2 _ x_idom x_ibody x_w_bl v_cl m_cl cs_cl
-      _ x_ws_body _ _ m_pw _ _ m_eq _ _ m_sc _ _ _ cs_rec v_dep' m_ty
-      ev_hb1 _ ev_w ev_hb2 _ ld_w ev_cl hcl1 _ ev_pw _ _ _ ev_sc ev_eq _ op_dep hm_ty ev_rec hc =>
-    subst hc hcl1 hm_ty
+      x_ws_dom x_ws_body x_ws_bl _ m_pw cs_pw _ m_eq cs_eq v_sc m_sc cs_sc v_hn v_dh cs_rec v_dep' m_ty
+      ev_hb1 _ ev_w ev_hb2 _ ld_w ev_cl hcl1 ld_ws ev_pw hpw1 op_hn op_dh ev_sc ev_eq heq1 op_dep hm_ty ev_rec hc =>
+    subst hc hcl1 hpw1 heq1 hm_ty
     have e1 := ev_hb1.heap_extends
     have hcg_w : CoreGood S.cS₀ cs_w := S.hgood_root.sub (fun cl hcl => hsub cl (by simp [hcl]))
     obtain ⟨w, hw_tm, hred⟩ :=
@@ -6231,11 +7985,20 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
     have e_sc := ev_sc.heap_extends
     have e_eq := ev_eq.heap_extends
     have e0hb2 := e1.trans (e_w.trans e_hb2)
-    have e0eq := e0hb2.trans (e_cl.trans (e_pw.trans (e_sc.trans e_eq)))
+    have e0pw := e0hb2.trans (e_cl.trans e_pw)
+    have e0eq := e0pw.trans (e_sc.trans e_eq)
     have e_ty : Heap.Extends m_eq (m_eq ++ [.construct kexprListEnum "Cons" [x_idom, x_types]]) := Heap.Extends.snoc _ _
     have e0ty := e0eq.trans e_ty
-    obtain ⟨idom, ibody, ℓ, hw_eq, hidom_tm, hibody_tm, _⟩ := (hw_tm.mono e_hb2).forallE_of_load ld_w
+    obtain ⟨idom, ibody, ℓ, hw_eq, hidom_tm, hibody_tm, hℓ_w⟩ := (hw_tm.mono e_hb2).forallE_of_load ld_w
     subst hw_eq
+    obtain ⟨ws_dom, ws_body, ℓ_ws, rfl, hws_dom, hws_body, hℓ_ws⟩ :=
+      TmOExact.forallE_of_load (hws_rep.mono (e0hb2.trans e_cl)) ld_ws
+    have hpw_eq : ℓ.zeronessOf = ℓ_ws.zeronessOf :=
+      pw_eq_one (repKLevel_heapMono₂ e_cl hℓ_w) hℓ_ws ev_pw
+    have hidom_ws := subst_eq_ws_spec hctx hhi_le hdep_lt e0pw
+      (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
+      (hidom_tm.mono (e_cl.trans e_pw)) (hws_dom.mono (e_pw.trans e_sc))
+      op_hn op_dh ev_sc ev_eq
     have hbd_cl : IxVM.Consistency.Bounded cs_cl :=
       bounded_sub S.hgood_root.bounded (fun cl hcl => hsub cl (by simp [hcl]))
     obtain ⟨hidom_nh, hidom_forb⟩ := expr_clean_for_pos_one_spec
@@ -6276,29 +8039,37 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
         (fun i hi => by rw [Ghost.extend_below _ _ _ i hi])
     have hlen_rec : cs_rec.length < n := by
       simp only [List.length_append, List.length_cons] at hlen; omega
-    obtain ⟨bodyNf, hr_bit, hbody_field, hbody_no0, hbody_forb⟩ :=
+    obtain ⟨bodyNf, hr_bit, hbody_field, hbody_no0, hbody_forb, hbody_ws⟩ :=
       (ih cs_rec.length hlen_rec).1 (Nat.le_refl _) (hext.trans e0ty)
         (fun cl hcl => hsub cl (by simp [hcl])) (hctx.mono e0ty) (by omega) hdep1_lt
         (fun i hi => by rw [Ghost.extend_below _ _ _ i (by omega)]; exact hΓ_agree i hi)
         hty_next hty_len_next hsc_next
         (fun f hf => ⟨(hforb_range f hf).1, by have := (hforb_range f hf).2; omega⟩)
         (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e0ty hforb_rep)
-        hibody_open ev_rec
+        hibody_open (hws_body.mono (e_pw.trans (e_sc.trans (e_eq.trans e_ty)))) ev_rec
     refine ⟨.forallE idom (bodyNf.abstract1 depth) (bmeta ℓ), hr_bit,
-      .pi hred (by rw [hctx.names_eq]; exact tm_exprMemberFree S.hfresh_κ₀ hidom_tm)
-        (by rwa [hctx.nP_eq]) hbody_field, ?_, ?_⟩
+      .pi ⟨hred, tm_looseBVarsBounded hw_tm, tm_fvarsBelow hw_tm⟩ (by rw [hctx.names_eq]; exact tm_exprMemberFree S.hfresh_κ₀ hidom_tm)
+        (by rwa [hctx.nP_eq]) hbody_field, ?_, ?_, ?_⟩
     · intro hr0
       simp only [exprNoFvarIn, hidom_nh, Bool.true_and]
       exact exprNoFvarIn_abstract1 depth bodyNf 0 (hbody_no0 hr0)
     · intro f hf
       simp only [exprNoFvarIn, hidom_forb f hf, Bool.true_and]
       exact exprNoFvarIn_abstract1 depth bodyNf 0 (hbody_forb f hf)
-  | .other_other_other_BVar _ m_hb1 _ v_w m_w cs_w _ m_hb2 _ _ _ m_eq _ _ m_sc _ _ _ m_cs cs_cs
+    · refine ⟨hidom_ws, ?_, fun _ => by simp [bmeta, hpw_eq]⟩
+      have hdepth_eq : ctx.hi + (depth - ctx.hi) = depth := by omega
+      have hloc1 : (depth - ctx.hi) + 1 = (depth + 1) - ctx.hi := by omega
+      have hsub_abs := substHolesConcrete_abstract1 (nP := ctx.nP) (hi := ctx.hi)
+        (by unfold ModeledPosCtx.hi; omega) targets (depth - ctx.hi) bodyNf 0
+      rw [hdepth_eq, hloc1] at hsub_abs
+      rw [hsub_abs]
+      exact hbody_ws
+  | .other_other_other_BVar _ m_hb1 _ v_w m_w cs_w _ m_hb2 _ _ _ m_eq cs_eq v_sc m_sc cs_sc v_hn v_dh m_cs cs_cs
       x_head x_args x_idx v_lt1 m_lt1 _ v_sub1 v_lt2 m_lt2 _ v_sub2 v_ar m_lk _ v_sub3 y_sub3
       v_len m_len _ v_cl _ cs_cl
-      ev_hb1 _ ev_w ev_hb2 _ _ _ _ _ ev_sc ev_eq _ ev_cs ld_h op_sub1 ev_lt1 hlt1_0
+      ev_hb1 _ ev_w ev_hb2 _ _ _ op_hn op_dh ev_sc ev_eq heq1 ev_cs ld_h op_sub1 ev_lt1 hlt1_0
       op_sub2 ev_lt2 hlt2_1 op_sub3 op_sub4 ev_lk ev_len hlen_eq ev_cl hcl1 hr _ hc =>
-    subst hc hr hlt1_0 hlt2_1 hlen_eq hcl1
+    subst hc hr heq1 hlt1_0 hlt2_1 hlen_eq hcl1
     have e1 := ev_hb1.heap_extends
     have hcg_w : CoreGood S.cS₀ cs_w := S.hgood_root.sub (fun cl hcl => hsub cl (by simp [hcl]))
     obtain ⟨w, hw_tm, hred⟩ :=
@@ -6311,7 +8082,11 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
     have e_cs := ev_cs.heap_extends
     have e_lt1 := ev_lt1.heap_extends
     have e_lt2 := ev_lt2.heap_extends
-    have e0eq := e1.trans (e_w.trans (e_hb2.trans (e_sc.trans e_eq)))
+    have e0hb2 := e1.trans (e_w.trans e_hb2)
+    have e0eq := e0hb2.trans (e_sc.trans e_eq)
+    have hw_ws := subst_eq_ws_spec hctx hhi_le hdep_lt e0hb2
+      (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
+      (hw_tm.mono e_hb2) (hws_rep.mono (e0hb2.trans e_sc)) op_hn op_dh ev_sc ev_eq
     have hbd_cs : IxVM.Consistency.Bounded cs_cs :=
       bounded_sub S.hgood_root.bounded (fun cl hcl => hsub cl (by simp [hcl]))
     obtain ⟨H, As, hH, hAs, hw_eq⟩ := collect_spine_tm hbd_cs (hw_tm.mono (e_hb2.trans (e_sc.trans e_eq))) ev_cs
@@ -6380,8 +8155,8 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
       (fun f hf => (hforb_range f hf).2) hbd_cl hAs_lt2
       (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e0lt2 hforb_rep) ev_cl
     refine ⟨Expr.mkAppN (.fvar (ctx.nP + m) (Γ (ctx.nP + m))) As, .inr rfl, ?_,
-      fun h10 => absurd (Value.field.inj h10) one_ne_zero, ?_⟩
-    · refine .hole (by rw [← hH_fvar, ← hw_eq]; exact hred) hm_lt hAs_len ?_
+      fun h10 => absurd (Value.field.inj h10) one_ne_zero, ?_, by rw [← hH_fvar, ← hw_eq]; exact hw_ws⟩
+    · refine .hole (by rw [← hH_fvar, ← hw_eq]; exact ⟨hred, tm_looseBVarsBounded hw_tm, tm_fvarsBelow hw_tm⟩) hm_lt hAs_len ?_
       intro a ha
       obtain ⟨_, htm_a⟩ := repList_mem hAs_lt2 ha
       refine ⟨by rw [hctx.names_eq]; exact tm_exprMemberFree S.hfresh_κ₀ htm_a, ?_⟩
@@ -6391,28 +8166,29 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
       · have hflt : ctx.nP + m < f := by have := (hforb_range f hf).1; rw [hctx.nP_eq]; omega
         simp [exprNoFvarIn, hflt]
       · exact fun a ha => (hAs_clean a ha).2 f hf
-  | .other_other_other_Const_Induct_n0 _ m_hb1 _ v_w m_w cs_w _ m_hb2 _ _ _ m_eq _ _ m_sc _ _ _
+  | .other_other_other_Const_Induct_n0 _ m_hb1 _ v_w m_w cs_w _ m_hb2 _ _ _ m_eq cs_eq v_sc m_sc cs_sc v_hn v_dh
       m_cs cs_cs x_head x_args x_caddr x_us m_ci p_ci cs_ci x_cnl w_cty x_cnp x_cni w_cnc x_cuns
       x_cblk w_cidx v_aeq m_aeq cs_aeq v_lus m_lus cs_lus v_largs v_sum m_largs cs_largs
       v_take m_take cs_take v_drop m_drop cs_drop v_cl m_cl cs_cl _ m_pok _ m_hbr _ _ _
-      v_low m_low cs_low v_s3 v_shl m_shl _ _ _ m_aei _ v_cg m_cg cs_cg
-      ev_hb1 _ ev_w ev_hb2 _ _ _ _ _ ev_sc ev_eq _ ev_cs ld_h ev_ci ld_ci ev_aeq _ _
+      v_low m_low cs_low v_s3 v_shl m_shl cs_shl v_shl_nh _ m_aei _ v_cg m_cg cs_cg
+      ev_hb1 _ ev_w ev_hb2 _ _ _ op_hn op_dh ev_sc ev_eq heq1 ev_cs ld_h ev_ci ld_ci ev_aeq _ _
       ev_lus hv_lus ev_largs op_sum hv_largs ev_take ev_drop ev_cl hv_cl ev_pok _ _ _ ev_hbr
-      op_low ev_low _ ev_shl ev_aei _ ev_cg hr _ hc =>
-    subst hc hr
+      op_low ev_low op_shl_nh ev_shl ev_aei _ ev_cg hr _ hc =>
+    subst hc hr heq1
     have e1 := ev_hb1.heap_extends
     have hcg_w : CoreGood S.cS₀ cs_w := S.hgood_root.sub (fun cl hcl => hsub cl (by simp [hcl]))
     obtain ⟨w, hw_tm, hred⟩ :=
       scoped_core_whnf (S.hrc.mono (hext.trans e1)) (hty.mono e1) hsc
         S.hef₀ S.hlf₀ hcg_w ev_w (hdom.mono e1)
-    have e0eq := e1.trans (ev_w.heap_extends.trans (ev_hb2.heap_extends.trans (ev_sc.heap_extends.trans ev_eq.heap_extends)))
-    have hbd_cs : IxVM.Consistency.Bounded cs_cs :=
-      bounded_sub S.hgood_root.bounded (fun cl hcl => hsub cl (by simp [hcl]))
+    have e0hb2 := e1.trans (ev_w.heap_extends.trans ev_hb2.heap_extends)
+    have e0eq := e0hb2.trans (ev_sc.heap_extends.trans ev_eq.heap_extends)
+    have hw_ws := subst_eq_ws_spec hctx hhi_le hdep_lt e0hb2
+      (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
+      (hw_tm.mono ev_hb2.heap_extends) (hws_rep.mono (e0hb2.trans ev_sc.heap_extends)) op_hn op_dh ev_sc ev_eq
     have e_cl_low := ev_pok.heap_extends.trans ev_hbr.heap_extends
-    have e_low_cg := ev_shl.heap_extends.trans ev_aei.heap_extends
     have e_eq_drop := ev_cs.heap_extends.trans (ev_ci.heap_extends.trans (ev_aeq.heap_extends.trans
       (ev_lus.heap_extends.trans (ev_largs.heap_extends.trans (ev_take.heap_extends.trans ev_drop.heap_extends)))))
-    have e_eq_cg := e_eq_drop.trans (ev_cl.heap_extends.trans (e_cl_low.trans (ev_low.heap_extends.trans e_low_cg)))
+    have e_eq_low := e_eq_drop.trans (ev_cl.heap_extends.trans (e_cl_low.trans ev_low.heap_extends))
     have hroot_hi : ctx.resetCont.hi = S.nP + S.memberNames.length := by
       rw [hctx.resetCont_eq]; simp [PosShared.rootCtx, ModeledPosCtx.hi, ModeledPosCtx.totalHoles, ModeledPosCtx.k]
     have hroot_le_depth : S.nP + S.memberNames.length ≤ depth := by
@@ -6425,21 +8201,22 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
     have hcg_lt : cs_cg.length < n := by
       simp only [List.length_append, List.length_cons] at hlen; omega
     have e0cs := e0eq.trans ev_cs.heap_extends
-    have hctxBase_rc : CtxState S ctx.resetCont S.Γ_root m_aei S.x_types_root S.x_root_ars := by
+    have hctxBase_rc : CtxState S ctx.resetCont S.rootTargets S.Γ_root m_low S.x_types_root S.x_root_ars S.x_root_vals := by
       rw [hctx.resetCont_eq]
-      exact CtxState.root S (hext.trans (e0eq.trans e_eq_cg))
+      exact CtxState.root S (hext.trans (e0eq.trans e_eq_low))
     have ev_cg' : ObsFn W "KernelModeled::check_cont_group"
         [S.x_rc, S.x_block, S.x_blocks, x_cblk, v_low, v_shl, x_us, S.x_derived,
           .field (S.nP : F), .field ((S.nP + S.memberNames.length : Nat) : F),
           .field (ctx.resetCont.hi : F), S.x_root_ars, S.x_types_root, S.x_root_vals,
           S.x_lvl0, S.x_types_root, S.x_root_ars, S.x_root_vals] m_aei v_cg m_cg cs_cg := by
       rwa [hroot_hi]
-    obtain ⟨domNf, hfield, hdom_forb⟩ :=
-      pos_aug_cont_common (fun m hm => (ih m hm).2.2.1) (.inr rfl) hcg_lt
-        (hext.trans e0cs) e_cl_low e_low_cg
+    obtain ⟨domNf, hdomNf_eq, hfield, hdom_forb⟩ :=
+      pos_aug_cont_common (fun m hm => (ih m hm).2.2.1) (.inr ⟨rfl, rfl⟩) hcg_lt
+        (hext.trans e0cs) e_cl_low ev_aei.heap_extends
         (fun cl hcl => hsub cl (by simp [hcl]))
         (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
         (hsub _ (by simp)) (hsub _ (by simp))
+        (fun cl hcl => hsub cl (by simp [hcl]))
         (fun cl hcl => hsub cl (by simp [hcl]))
         (fun cl hcl => hsub cl (by simp [hcl]))
         (fun cl hcl => hsub cl (by simp [hcl]))
@@ -6454,48 +8231,54 @@ private theorem pos_aug_step (S : PosShared) (n : Nat)
         hforb_range (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) (e0eq.trans e_eq_drop) hforb_rep)
         hred (hw_tm.mono (ev_hb2.heap_extends.trans (ev_sc.heap_extends.trans ev_eq.heap_extends)))
         ev_cs ld_h ev_ci ld_ci ev_aeq ev_lus hv_lus ev_largs op_sum hv_largs ev_take ev_drop
-        ev_cl hv_cl ev_low ev_cg'
-    exact ⟨domNf, .inr rfl, hfield, fun h10 => absurd (Value.field.inj h10) one_ne_zero, hdom_forb⟩
-  | .other_other_other_Const_Induct_other _ m_hb1 _ v_w m_w cs_w _ m_hb2 _ _ _ m_eq _ _ m_sc _ _ _
+        ev_cl hv_cl ev_low (by rwa [hroot_hi]) ev_shl ev_cg'
+    exact ⟨domNf, .inr rfl, hfield, fun h10 => absurd (Value.field.inj h10) one_ne_zero, hdom_forb,
+      hdomNf_eq ▸ hw_ws⟩
+  | .other_other_other_Const_Induct_other _ m_hb1 _ v_w m_w cs_w _ m_hb2 _ _ _ m_eq cs_eq v_sc m_sc cs_sc v_hn v_dh
       m_cs cs_cs x_head x_args x_caddr x_us m_ci p_ci cs_ci x_cnl w_cty x_cnp x_cni w_cnc x_cuns
       x_cblk w_cidx v_aeq m_aeq cs_aeq v_lus m_lus cs_lus v_largs v_sum m_largs cs_largs
       v_take m_take cs_take v_drop m_drop cs_drop v_cl m_cl cs_cl _ m_pok _ _ m_hbr _ _ _
-      v_low m_low cs_low v_s3 v_shl m_shl _ _ _ m_aei _ v_cg m_cg cs_cg
-      ev_hb1 _ ev_w ev_hb2 _ _ _ _ _ ev_sc ev_eq _ ev_cs ld_h ev_ci ld_ci ev_aeq _ _
+      v_low m_low cs_low v_s3 v_shl m_shl cs_shl v_shl_nh _ m_aei _ v_cg m_cg cs_cg
+      ev_hb1 _ ev_w ev_hb2 _ _ _ op_hn op_dh ev_sc ev_eq heq1 ev_cs ld_h ev_ci ld_ci ev_aeq _ _
       ev_lus hv_lus ev_largs op_sum hv_largs ev_take ev_drop ev_cl hv_cl ev_pok _ _ _ ev_hbr _
-      op_low ev_low _ ev_shl ev_aei _ ev_cg hr _ hc =>
-    subst hc hr
+      op_low ev_low op_shl_nh ev_shl ev_aei _ ev_cg hr _ hc =>
+    subst hc hr heq1
     have e1 := ev_hb1.heap_extends
     have hcg_w : CoreGood S.cS₀ cs_w := S.hgood_root.sub (fun cl hcl => hsub cl (by simp [hcl]))
     obtain ⟨w, hw_tm, hred⟩ :=
       scoped_core_whnf (S.hrc.mono (hext.trans e1)) (hty.mono e1) hsc
         S.hef₀ S.hlf₀ hcg_w ev_w (hdom.mono e1)
-    have e0eq := e1.trans (ev_w.heap_extends.trans (ev_hb2.heap_extends.trans (ev_sc.heap_extends.trans ev_eq.heap_extends)))
+    have e0hb2 := e1.trans (ev_w.heap_extends.trans ev_hb2.heap_extends)
+    have e0eq := e0hb2.trans (ev_sc.heap_extends.trans ev_eq.heap_extends)
+    have hw_ws := subst_eq_ws_spec hctx hhi_le hdep_lt e0hb2
+      (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
+      (hw_tm.mono ev_hb2.heap_extends) (hws_rep.mono (e0hb2.trans ev_sc.heap_extends)) op_hn op_dh ev_sc ev_eq
     have e_cl_low := ev_pok.heap_extends.trans ev_hbr.heap_extends
-    have e_low_cg := ev_shl.heap_extends.trans ev_aei.heap_extends
     have e_eq_drop := ev_cs.heap_extends.trans (ev_ci.heap_extends.trans (ev_aeq.heap_extends.trans
       (ev_lus.heap_extends.trans (ev_largs.heap_extends.trans (ev_take.heap_extends.trans ev_drop.heap_extends)))))
-    have e_eq_cg := e_eq_drop.trans (ev_cl.heap_extends.trans (e_cl_low.trans (ev_low.heap_extends.trans e_low_cg)))
+    have e_eq_low := e_eq_drop.trans (ev_cl.heap_extends.trans (e_cl_low.trans ev_low.heap_extends))
     have hvs3 : v_s3 = .field ((depth - ctx.hi : Nat) : F) := evalBinOp_sub_nat hhi_le op_low
     subst hvs3
     have hcg_lt : cs_cg.length < n := by
       simp only [List.length_append, List.length_cons] at hlen; omega
     have e0cs := e0eq.trans ev_cs.heap_extends
-    obtain ⟨domNf, hfield, hdom_forb⟩ :=
-      pos_aug_cont_common (fun m hm => (ih m hm).2.2.1) (.inl rfl) hcg_lt
-        (hext.trans e0cs) e_cl_low e_low_cg
+    obtain ⟨domNf, hdomNf_eq, hfield, hdom_forb⟩ :=
+      pos_aug_cont_common (fun m hm => (ih m hm).2.2.1) (.inl ⟨rfl, rfl⟩) hcg_lt
+        (hext.trans e0cs) e_cl_low ev_aei.heap_extends
         (fun cl hcl => hsub cl (by simp [hcl]))
         (fun cl hcl => hsub cl (by rcases List.mem_cons.mp hcl with rfl | hcl <;> simp [hcl]))
         (hsub _ (by simp)) (hsub _ (by simp))
         (fun cl hcl => hsub cl (by simp [hcl]))
         (fun cl hcl => hsub cl (by simp [hcl]))
         (fun cl hcl => hsub cl (by simp [hcl]))
-        (hctx.mono e0cs) (hctx.mono (e0eq.trans e_eq_cg)) hhi_le hdep_lt hΓ_agree hΓ_agree
+        (fun cl hcl => hsub cl (by simp [hcl]))
+        (hctx.mono e0cs) (hctx.mono (e0eq.trans e_eq_low)) hhi_le hdep_lt hΓ_agree hΓ_agree
         hforb_range (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) (e0eq.trans e_eq_drop) hforb_rep)
         hred (hw_tm.mono (ev_hb2.heap_extends.trans (ev_sc.heap_extends.trans ev_eq.heap_extends)))
         ev_cs ld_h ev_ci ld_ci ev_aeq ev_lus hv_lus ev_largs op_sum hv_largs ev_take ev_drop
-        ev_cl hv_cl ev_low ev_cg
-    exact ⟨domNf, .inr rfl, hfield, fun h10 => absurd (Value.field.inj h10) one_ne_zero, hdom_forb⟩
+        ev_cl hv_cl ev_low op_shl_nh ev_shl ev_cg
+    exact ⟨domNf, .inr rfl, hfield, fun h10 => absurd (Value.field.inj h10) one_ne_zero, hdom_forb,
+      hdomNf_eq ▸ hw_ws⟩
   | .other_other_other_Const_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h01 _ _ _ =>
     exact absurd (Value.field.inj h01) zero_ne_one
@@ -6577,14 +8360,16 @@ private theorem openPisAtFvars_fvar_shape :
       simp [openPisAtFvars] at hop
 
 /-- Every `ModeledPosTeleD` telescope opens cleanly via `openPisAtFvars nF` at `base + j`. -/
-theorem ModeledPosTeleD.openPisAtFvars_exists {md : Mode} {J : JudgementsW md} {env : Env md}
+theorem ModeledPosTeleD.openPisAtFvars_exists {md : Mode} {J : JudgementsW md}
+    {WsGoal : Expr md → Expr md → Prop} {env : Env md}
+    {rootTargets targets : List (Expr md)}
     {ctx : ModeledPosCtx md} {base nF j m : Nat} {e : Expr md}
     {ords : List Bool} {nfs resArgs : List (Expr md)}
-    (h : ModeledPosTeleD J env ctx base nF j e ords nfs m resArgs) :
+    (h : ModeledPosTeleD J WsGoal env rootTargets ctx targets base nF j e ords nfs m resArgs) :
     ∃ fvs rest, openPisAtFvars nF e (base + j) = some (fvs, rest) ∧ fvs.length = nF :=
   match h with
   | .nil _ _ _ => ⟨[], _, rfl, rfl⟩
-  | @ModeledPosTeleD.cons _ _ _ _ base _ j _ dom _ _ _ _ _ _ _ _ _ _ hrest => by
+  | @ModeledPosTeleD.cons _ _ _ _ _ _ _ base _ j _ dom _ _ _ _ _ _ _ _ _ _ _ hrest => by
     obtain ⟨fvs, rest, hop, hlen⟩ := hrest.openPisAtFvars_exists
     have hadd : base + j + 1 = base + (j + 1) := by omega
     refine ⟨.fvar (base + j) dom :: fvs, rest, ?_, by simp [hlen]⟩
@@ -6595,7 +8380,7 @@ private theorem root_hget_ind {cS₁ cR : ScopedCtx} [cR.TableKeyed]
     {nl nP : Nat} {memberNIdxs memberNCtors : List Nat} {cs_root : List (Call F)}
     (htR_wf : cR.t.wf = true)
     (hb₀ : ixAddr b₀ = B)
-    (hnh_lt : memberNames.length < 4294967296)
+    (hnh_lt : memberNames.length < 72057594037927936)
     (hraw : RawRecordFacts cR)
     (hpeer : BlockPeerReads cR B memberNames nl nP memberNIdxs memberNCtors)
     (hgoodR : Good cR.toCtx cs_root)
@@ -6612,7 +8397,7 @@ private theorem root_hget_ind {cS₁ cR : ScopedCtx} [cR.TableKeyed]
         iidx = .field i ∧
         (ixAddr b = ixAddr b₀ →
           ixAddr a = iprjAddr (ixAddr b₀) (ZMod.val i) ∧
-          ZMod.val i < memberNames.length ∧ ZMod.val i < 4294967296) := by
+          ZMod.val i < memberNames.length ∧ ZMod.val i < 72057594037927936) := by
   intro ca ptr m1 m2 cs1 a nl' ty np ni nc u blk iidx hsub ha _ ev_ci ld
   have hall : cR.allowedTop "Ingress::get_ci" [ca] m1 := hscopeR _ _ (hsub _ (List.mem_cons_self ..))
   have hgood1 : Good cR.toCtx cs1 := hgoodR.sub (fun cl hcl => hsub cl (List.mem_cons_of_mem _ hcl))
@@ -6624,7 +8409,7 @@ private theorem root_hget_ind {cS₁ cR : ScopedCtx} [cR.TableKeyed]
   have hi_eq : i = (mIdx : F) := Value.field.inj hidx_eq
   have hi_val : ZMod.val i = mIdx := by
     rw [hi_eq]
-    exact ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : mIdx < 4294967296) (by decide))
+    exact ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : mIdx < 72057594037927936) (by decide))
   have hT_eq : T = cR.κ (iprjAddr B mIdx) := by
     have h0 := hpeer.member_key mIdx hm_lt
     rw [hm_get] at h0; exact Option.some.inj h0
@@ -6684,8 +8469,83 @@ private theorem root_hconst_transfer {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed
   | .Proj _ _ _ _ ld' .. | .Lit _ ld' .. =>
     rw [ld] at ld'; simp [kexprEnum] at ld'
 
+private theorem rootHoleTargets_addrIn {S : _root_.Address → Prop} {κ : _root_.Address → KKey}
+    {memberNames : List KKey} {us : List KLevel} {nP : Nat}
+    (hmem : ∀ T ∈ memberNames, KeyIn S κ T) :
+    ∀ t ∈ rootHoleTargets memberNames us nP, AddrIn S κ t := by
+  intro t ht
+  obtain ⟨m, hm, rfl⟩ := List.mem_map.mp ht
+  have hm_lt : m < memberNames.length := List.mem_range.mp hm
+  refine addrIn_mkAppN ?_ ?_
+  · have hget : memberNames.getD m default = memberNames[m] := by
+      simp [List.getD_eq_getElem?_getD, hm_lt]
+    rw [hget]
+    exact hmem _ (List.getElem_mem hm_lt)
+  · have go : ∀ (top k : Nat) (x : KExpr), x ∈ bvarsDesc (md := .anon) top k → AddrIn S κ x := by
+      intro top k
+      induction k generalizing top with
+      | zero => intro _ h; cases h
+      | succ k ih =>
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx'
+        · trivial
+        · exact ih (top - 1) x hx'
+    exact go nP nP
+
+private theorem aux_sp_to_tmOExact {cS₀ cS₁ : ScopedCtx} {addrOk : _root_.Address → Prop}
+    {memberNames : List KKey} {nP : Nat} {Γ_ph : Nat → KExpr}
+    (ht₁ : cS₁.t = cS₀.t)
+    (hκ_off_mems : ∀ a : _root_.Address, ¬ IsProjMarker a → cS₁.κ a ≠ unresolvedKey →
+      memberNames.contains (cS₁.κ a) = false → cS₀.κ a = cS₁.κ a)
+    (haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (haddrOk_mems : ∀ T ∈ memberNames, KeyIn addrOk (Core.keyOf cS₀.t) T) :
+    ∀ {sp : List KExpr} {x_sp : SourceValue F} {h : Heap F},
+      RepList kexprListEnum (fun hp A p => Tm cS₁.κ nP Γ_ph hp 0 A p) h sp x_sp →
+      ∃ c_sp_ex : List KExpr,
+        c_sp_ex.length = sp.length ∧
+        (∀ i < sp.length, ExprEqPW (substHolesConcrete nP nP [] 0 0 (sp.getD i (.sort .zero)))
+          (c_sp_ex.getD i (.sort .zero))) ∧
+        (∀ e ∈ c_sp_ex, AddrIn addrOk (Core.keyOf cS₀.t) e) ∧
+        RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h c_sp_ex x_sp := by
+  have hkey₁ : ∀ a, cS₁.κ a ≠ unresolvedKey → cS₁.κ a = Core.keyOf cS₀.t a := fun a ha => by
+    rw [← ht₁]; exact cS₁.key_eq ha
+  have haddr₁ : ∀ a : Bytes.Address, cS₁.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn addrOk (Core.keyOf cS₀.t) (cS₁.κ (ixAddr a)) := by
+    intro a ha
+    cases hcnt : memberNames.contains (cS₁.κ (ixAddr a)) with
+    | true => exact haddrOk_mems _ (List.contains_iff_mem.mp hcnt)
+    | false =>
+      have h0 := hκ_off_mems (ixAddr a) (not_isProjMarker_of_size (ixAddr_size a)) ha hcnt
+      rw [← h0, cS₀.key_eq (by rwa [h0])]
+      exact haddrOk_κ₀ a (by rwa [h0])
+  intro sp x_sp h hsp
+  induction hsp with
+  | nil cell =>
+    exact ⟨[], rfl, (fun _ h => nomatch h), (fun _ h => nomatch h), .nil cell⟩
+  | cons cell hs _ ih =>
+    obtain ⟨s_ex, hs_eq, hs_ex⟩ := tm_to_tmExact_eqPW hs
+    obtain ⟨rest_ex, hlen_r, hrest_eq, hrest_addr, hrest_tm⟩ := ih
+    let c_s := substHolesConcrete nP nP [] 0 0 s_ex
+    have hc_tm : TmOExact (Core.keyOf cS₀.t) h c_s _ := ⟨0 + nP, tmExact_close_to_open hkey₁ hs_ex⟩
+    have hc_eq : ExprEqPW (substHolesConcrete nP nP [] 0 0 _) c_s :=
+      exprEqPW_substHolesConcrete (fun _ h => absurd h (by omega)) 0 hs_eq
+    have hc_addr : AddrIn addrOk (Core.keyOf cS₀.t) c_s :=
+      addrIn_substHolesConcrete (targets := []) (fun _ h => nomatch h) 0
+        (tmExact_exprConstAddrIn haddr₁ hs_ex) (tm_fvarsBelow hs_ex.toTm)
+    refine ⟨c_s :: rest_ex, by simp [hlen_r], ?_, ?_, .cons cell hc_tm hrest_tm⟩
+    · intro i hi
+      cases i with
+      | zero => exact hc_eq
+      | succ i' => exact hrest_eq i' (by simpa using hi)
+    · intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · exact hc_addr
+      · exact hrest_addr x hx'
+
 /-- Pass-3 positivity & abstracted-typing witness for constructor `cIdx` (`cA`) of member `mIdx`. -/
-def ModeledCtorPosOut (env₀ : Env .anon) (memberNames : List KKey) (lps : List LevelParam)
+def ModeledCtorPosOut (WsGoal : KExpr → KExpr → Prop) (env₀ : Env .anon)
+    (memberNames : List KKey) (lps : List LevelParam)
     (nP : Nat) (nIdxs : List Nat) (resSort : KLevel) (fvsP holes0 : List KExpr)
     (mIdx : Nat) (c cA : KConstantVal × Nat) : Prop :=
   ∃ (openedCur tyC : KExpr) (sC : KLevel) (ords : List Bool) (domNfs resArgs : List KExpr)
@@ -6704,15 +8564,16 @@ def ModeledCtorPosOut (env₀ : Env .anon) (memberNames : List KKey) (lps : List
         ∀ φ : LevelParam → Nat, Level.eval φ u ≤ Level.eval φ resSort)) ∧
     ords.length = c.2 ∧
     domNfs.length = c.2 ∧
-    ModeledPosTeleD rulesJW env₀ ⟨memberNames, nP, nIdxs, [], some resSort⟩
+    ModeledPosTeleD rulesJWFramed WsGoal env₀ (rootHoleTargets memberNames (lps.map .param) nP)
+      ⟨memberNames, nP, nIdxs, [], some resSort⟩ (rootHoleTargets memberNames (lps.map .param) nP)
       (nP + memberNames.length) c.2 0 openedCur ords domNfs mIdx resArgs
 
 /-- Convert `ModeledCtorPosOut`'s abstracted field sorts directly to `BlockFieldSortsJ` for any
 boolean `isProp` satisfying `isProp = false → ∃ φ, Level.eval φ resSort ≠ 0`. -/
-theorem ModeledCtorPosOut.blockFieldSortsJ {env₀ : Env .anon} {memberNames : List KKey}
-    {lps : List LevelParam} {nP : Nat} {nIdxs : List Nat} {resSort : KLevel}
-    {fvsP holes0 : List KExpr} {mIdx : Nat} {c cA : KConstantVal × Nat}
-    (h : ModeledCtorPosOut env₀ memberNames lps nP nIdxs resSort fvsP holes0 mIdx c cA)
+theorem ModeledCtorPosOut.blockFieldSortsJ {WsGoal : KExpr → KExpr → Prop} {env₀ : Env .anon}
+    {memberNames : List KKey} {lps : List LevelParam} {nP : Nat} {nIdxs : List Nat}
+    {resSort : KLevel} {fvsP holes0 : List KExpr} {mIdx : Nat} {c cA : KConstantVal × Nat}
+    (h : ModeledCtorPosOut WsGoal env₀ memberNames lps nP nIdxs resSort fvsP holes0 mIdx c cA)
     {isProp : Bool} (hisProp : isProp = false → ∃ φ : LevelParam → Nat, Level.eval φ resSort ≠ 0) :
     ∃ (openedCur : KExpr) (fvsAbs : List KExpr) (restAbs : KExpr) (absSorts : List KLevel),
       uNestCrest memberNames (lps.map .param) fvsP holes0
@@ -6728,6 +8589,7 @@ theorem ModeledCtorPosOut.blockFieldSortsJ {env₀ : Env .anon} {memberNames : L
 /-- Pass-3 constructor loop (`KernelModeled::check_modeled_ctor_pos`): checks every remaining
 constructor `cIdx ..< M.ctors.length` of member `mIdx`, producing `ModeledCtorPosOut` for each. -/
 theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
+    {WsGoal : KExpr → KExpr → Prop} {addrOk : _root_.Address → Prop}
     (ht₁ : cS₁.t = cS₀.t) (htR : cR.t = cS₀.t)
     {B : _root_.Address} {b₀ : Bytes.Address} {memberNames : List KKey}
     {lps : List LevelParam} {nP d₀ : Nat} {resSort : KLevel}
@@ -6743,16 +8605,26 @@ theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hM_get : members[mIdx]? = some M)
     (hlps : lps = List.range lps.length)
     (hd₀_le : d₀ ≤ nP) (hnP_lt : nP < 72057594037927936)
-    (hnh_lt : memberNames.length < 4294967296)
+    (hnh_lt : memberNames.length < 72057594037927936)
     (hroot_hi_lt : nP + memberNames.length < 144115188075855872)
     (hnIdx_lt : ∀ M' ∈ members, M'.nIdx < 72057594037927936)
     (hnCtors_lt : M.ctors.length < 72057594037927936)
-    (hnF_lt : ∀ c ∈ M.ctors, c.2 < 4294967296)
+    (hnF_lt : ∀ c ∈ M.ctors, c.2 < 72057594037927936)
     (hfvsP_len : fvsP.length = nP)
     (hfvsP_eq : ∀ p < nP, fvsP[p]? = some (.fvar p (Γ_root p)))
     (hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none)
     (hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
       memberNames.contains (cS₀.κ (ixAddr a)) = false)
+    (haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (haddrOk_mems : ∀ T ∈ memberNames, KeyIn addrOk (Core.keyOf cS₀.t) T)
+    (hwt : ∀ {xty xtys r : SourceValue F} {h_w h_w' : Heap F} {cs_w : List (Call F)} {E : KExpr},
+      RCRep cS₀.t cS₀.lim h_w x_rc →
+      (∀ cl ∈ cs_w, cl ∈ cs_root) →
+      TmOExact (Core.keyOf cS₀.t) h_w E xty →
+      AddrIn addrOk (Core.keyOf cS₀.t) E →
+      ObsFn W "KernelCheck::whnf_tele" [x_rc, xty, xtys] h_w r h_w' cs_w →
+      ∃ ws : KExpr, WsGoal E ws ∧ TmOExact (Core.keyOf cS₀.t) h_w' ws r)
     (hκ₁_mems : ∀ i < memberNames.length, memberNames[i]? = some (cS₁.κ (iprjAddr B i)))
     (hκ_off_mems : ∀ a : _root_.Address, ¬ IsProjMarker a → cS₁.κ a ≠ unresolvedKey →
       memberNames.contains (cS₁.κ a) = false → cS₀.κ a = cS₁.κ a)
@@ -6779,7 +8651,9 @@ theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       (List.replicate (nP + memberNames.length - d₀) ()) x_types_root)
     (hsc_root : GhostScoped Γ_root (nP + memberNames.length))
     (hars_root : RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h_root
-      (members.map ModeledMemberData.nIdx).reverse x_root_ars) :
+      (members.map ModeledMemberData.nIdx).reverse x_root_ars)
+    (hvals_root : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h_root
+      (rootHoleTargets memberNames (lps.map .param) nP).reverse x_root_vals) :
     ∀ (rem cIdx : Nat) {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       cIdx + rem = M.ctors.length →
       Heap.Extends h_root h →
@@ -6792,11 +8666,13 @@ theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       let holes0 := (List.range memberNames.length).map fun m => .fvar (nP + m) (Γ_root (nP + m))
       ∀ j, cIdx ≤ j → j < M.ctors.length →
         ∃ c cA, M.ctors[j]? = some c ∧ M.ctorsA[j]? = some cA ∧
-          ModeledCtorPosOut cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
+          ModeledCtorPosOut WsGoal cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
             resSort fvsP holes0 mIdx c cA := by
   let S : PosShared := {
     cS₀ := cS₀, b₀ := b₀, memberNames := memberNames, nP := nP,
-    nIdxs := members.map ModeledMemberData.nIdx, resSort := resSort, Γ_root := Γ_root,
+    nIdxs := members.map ModeledMemberData.nIdx, resSort := resSort,
+    rootTargets := rootHoleTargets memberNames (lps.map .param) nP,
+    wsGoal := WsGoal, addrOk := addrOk, Γ_root := Γ_root,
     d₀ := d₀, x_rc := x_rc, x_block := x_block, x_blocks := x_blocks, x_derived := x_derived,
     x_lvl0 := x_lvl0, x_types_root := x_types_root, x_root_ars := x_root_ars,
     x_root_vals := x_root_vals, h_root := h_root, cs_root := cs_root,
@@ -6805,9 +8681,14 @@ theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       rcases List.mem_map.mp hni with ⟨M', hM', rfl⟩; exact hnIdx_lt M' hM',
     hd₀_le := hd₀_le, hnP_lt := hnP_lt, hroot_hi_lt := hroot_hi_lt,
     hfresh_mems := hfresh_mems, hfresh_κ₀ := hfresh_κ₀,
+    haddrOk_κ₀ := haddrOk_κ₀, haddrOk_mems := haddrOk_mems,
+    hwt := fun hext' => hwt (hrc.mono hext'),
+    hroot_targets_len := by simp [rootHoleTargets],
+    hroot_targets_addrIn := rootHoleTargets_addrIn haddrOk_mems,
     hef₀ := hef₀, hlf₀ := hlf₀, hcont₀ := hcont₀, hgood_root := hgood_root,
     hrc := hrc, hb₀ := hb₀_rep, hlvl0 := hlvl0, hty_root := hty_root,
-    hlen_root := hlen_root, hsc_root := hsc_root, hars_root := hars_root }
+    hlen_root := hlen_root, hsc_root := hsc_root, hars_root := hars_root,
+    hvals_root := hvals_root }
   have hroot_gi := root_hget_ind (cS₁ := cS₁) (by rw [htR]; exact hef₀.tableWf) hb₀ hnh_lt
     hraw hpeer hgoodR hscopeR
   have hroot_ct := root_hconst_transfer ht₁ htR hb₀ hpeer hraw hgoodR hscopeR hκ_off_mems hblocks_rep
@@ -6966,8 +8847,8 @@ theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
             S.x_types_root, S.x_root_ars, S.x_root_vals, S.x_root_vals]
           (m6 ++ [.construct fieldListEnum "Nil" []]) v_flds m7 cs_flds := by
         simpa [S, hroot_hi_eq, hni_holeAr] using ev_flds
-      have hctx_root_fnil : CtxState S S.rootCtx Γ_root (m6 ++ [.construct fieldListEnum "Nil" []])
-          S.x_types_root S.x_root_ars :=
+      have hctx_root_fnil : CtxState S S.rootCtx S.rootTargets Γ_root (m6 ++ [.construct fieldListEnum "Nil" []])
+          S.x_types_root S.x_root_ars S.x_root_vals :=
         CtxState.root S (hext.trans e0fnil)
       obtain ⟨ords, domNfs, resArgs, hords_len, hnfs_len, htele, _, _⟩ :=
         (pos_mutual_all S cs_flds.length).2.1 (forb := []) (Nat.le_refl _) (hext.trans e0fnil)
@@ -7026,7 +8907,7 @@ theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
           obtain ⟨fv, ty, u, hfv, hu, hinf_i, hsort_i, hle_i, _⟩ := habs_bfs.2 i hi
           exact ⟨fv, ty, u, hfv, hu, hinf_i, hsort_i, fun _ => hle_i rfl⟩
       obtain ⟨fvsAbs, restAbs, absSorts, hop_abs, habs_len, habs_i⟩ := habs_sorts
-      have hhere : ModeledCtorPosOut cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
+      have hhere : ModeledCtorPosOut WsGoal cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
           resSort fvsP holes0 mIdx c (cvCa₀, c.2) :=
         ⟨openedCur, tyC, sC, ords, domNfs, resArgs, fvsAbs, restAbs, absSorts,
           hcrest, hinf_cur, hred_cur, hop_abs, habs_len, habs_i, hords_len, hnfs_len, htele⟩
@@ -7043,6 +8924,7 @@ theorem check_modeled_ctor_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
 /-- Pass-3 peer loop (`KernelModeled::peers_check_pos`): checks every member `pos ..< members.length`
 and every constructor of each member, producing `ModeledCtorPosOut`. -/
 theorem peers_check_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
+    {WsGoal : KExpr → KExpr → Prop} {addrOk : _root_.Address → Prop}
     (ht₁ : cS₁.t = cS₀.t) (htR : cR.t = cS₀.t)
     {B : _root_.Address} {b₀ : Bytes.Address} {memberNames : List KKey}
     {lps : List LevelParam} {nP d₀ : Nat} {resSort : KLevel}
@@ -7056,16 +8938,26 @@ theorem peers_check_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hmem_nodup : memberNames.Nodup)
     (hlps : lps = List.range lps.length)
     (hd₀_le : d₀ ≤ nP) (hnP_lt : nP < 72057594037927936)
-    (hnh_lt : memberNames.length < 4294967296)
+    (hnh_lt : memberNames.length < 72057594037927936)
     (hroot_hi_lt : nP + memberNames.length < 144115188075855872)
     (hnIdx_lt : ∀ M ∈ members, M.nIdx < 72057594037927936)
     (hnCtors_lt : ∀ M ∈ members, M.ctors.length < 72057594037927936)
-    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 4294967296)
+    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 72057594037927936)
     (hfvsP_len : fvsP.length = nP)
     (hfvsP_eq : ∀ p < nP, fvsP[p]? = some (.fvar p (Γ_root p)))
     (hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none)
     (hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
       memberNames.contains (cS₀.κ (ixAddr a)) = false)
+    (haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (haddrOk_mems : ∀ T ∈ memberNames, KeyIn addrOk (Core.keyOf cS₀.t) T)
+    (hwt : ∀ {xty xtys r : SourceValue F} {h_w h_w' : Heap F} {cs_w : List (Call F)} {E : KExpr},
+      RCRep cS₀.t cS₀.lim h_w x_rc →
+      (∀ cl ∈ cs_w, cl ∈ cs_root) →
+      TmOExact (Core.keyOf cS₀.t) h_w E xty →
+      AddrIn addrOk (Core.keyOf cS₀.t) E →
+      ObsFn W "KernelCheck::whnf_tele" [x_rc, xty, xtys] h_w r h_w' cs_w →
+      ∃ ws : KExpr, WsGoal E ws ∧ TmOExact (Core.keyOf cS₀.t) h_w' ws r)
     (hκ₁_mems : ∀ i < memberNames.length, memberNames[i]? = some (cS₁.κ (iprjAddr B i)))
     (hκ_off_mems : ∀ a : _root_.Address, ¬ IsProjMarker a → cS₁.κ a ≠ unresolvedKey →
       memberNames.contains (cS₁.κ a) = false → cS₀.κ a = cS₁.κ a)
@@ -7092,7 +8984,9 @@ theorem peers_check_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       (List.replicate (nP + memberNames.length - d₀) ()) x_types_root)
     (hsc_root : GhostScoped Γ_root (nP + memberNames.length))
     (hars_root : RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h_root
-      (members.map ModeledMemberData.nIdx).reverse x_root_ars) :
+      (members.map ModeledMemberData.nIdx).reverse x_root_ars)
+    (hvals_root : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h_root
+      (rootHoleTargets memberNames (lps.map .param) nP).reverse x_root_vals) :
     ∀ (as_suf : List Bytes.Address) (pos : Nat) {x_ta r : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)},
       pos + as_suf.length = members.length →
@@ -7107,7 +9001,7 @@ theorem peers_check_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       ∀ mIdx, pos ≤ mIdx → mIdx < members.length →
         ∃ M, members[mIdx]? = some M ∧
           ∀ j < M.ctors.length, ∃ c cA, M.ctors[j]? = some c ∧ M.ctorsA[j]? = some cA ∧
-            ModeledCtorPosOut cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
+            ModeledCtorPosOut WsGoal cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
               resSort fvsP holes0 mIdx c cA := by
   intro as_suf
   induction as_suf with
@@ -7167,7 +9061,7 @@ theorem peers_check_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       have hctors_pos := check_modeled_ctor_pos_spec ht₁ htR hb₀ hmem_len hmem_nodup
         hpos_lt hM_get hlps hd₀_le hnP_lt hnh_lt hroot_hi_lt hnIdx_lt
         (hnCtors_lt M hM_mem) (hnF_lt M hM_mem) hfvsP_len hfvsP_eq
-        hfresh_mems hfresh_κ₀ hκ₁_mems hκ_off_mems hproj_transfer
+        hfresh_mems hfresh_κ₀ haddrOk_κ₀ haddrOk_mems hwt hκ₁_mems hκ_off_mems hproj_transfer
         hef₀ hlf₀ hcont₀ hraw hpeer hgood_root hgoodR hscopeR hcload
         (hlps_ctors M hM_mem) (hg2_all pos hpos_lt M hM_get)
         (hrc.mono e0cons) (Bytes.repAddressRef_heapMono₂ addrTy (e_nil.trans e_cons) hb_m)
@@ -7175,6 +9069,7 @@ theorem peers_check_pos_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
         (repKLevel_heapMono₂ e0cons hlvl0) (hty_root.mono e0cons)
         (typesLen_mono e0cons hlen_root) hsc_root
         (repList_heapMono₂ fieldListEnum (fun _ _ _ _ _ r => r) e0cons hars_root)
+        (tmOExactList_mono e0cons hvals_root)
         M.ctors.length 0 (Nat.zero_add _) (Heap.Extends.refl _) hsub_ctors
         (by simpa [hmem_len] using ev_ctors)
       have e_to_rec : Heap.Extends h m2 := e1.trans (e_nil.trans (e_cons.trans ev_ctors.heap_extends))
@@ -7224,24 +9119,31 @@ private theorem auxDerivedEntryRep_heapMono₂ {κ : _root_.Address → KKey} {n
 `e` (`e.isAux = true`): safety, outside-block membership, level/parameter arity match, and
 when `aidx = 0` (the group head), full depth-1 container seed (`ModeledPosContMem` for every
 member `c < ak` plus `rulesJW.infer` on the abstracted seed). -/
-def ModeledAuxEntryOut (cS₀ : ScopedCtx) (B : _root_.Address)
+def ModeledAuxEntryOut (WsGoal : KExpr → KExpr → Prop) (cS₀ : ScopedCtx) (B : _root_.Address)
     (memberNames : List KKey) (lps : List LevelParam) (nP : Nat) (nIdxs : List Nat)
     (resSort : KLevel) (fvsP holes0 : List KExpr) (e : AuxDerivedEntry) : Prop :=
   ∃ (bCblk : Bytes.Address) (aidx : Nat) (cvC : KConstantVal) (capsC : IndCaps .anon) (nPc nIc : Nat),
     cS₀.env.find? (cS₀.κ (ixAddr e.addr)) = some (.indInfo cvC capsC) ∧
+    cS₀.κ (ixAddr e.addr) ≠ Ix.Kernel.quotName ∧
     ixAddr e.addr = iprjAddr (ixAddr bCblk) aidx ∧
+    (∃ cmC, Ix.Cert.recordAt cS₀.E (ixAddr e.addr) = some cmC ∧
+      cmC.info = .iPrj ⟨aidx.toUInt64, ixAddr bCblk⟩ ∧ aidx < UInt64.size) ∧
     ixAddr bCblk ≠ B ∧
     e.us.length = cvC.levelParams.length ∧
     e.sp.length = nPc ∧
+    (∀ s ∈ e.sp, s.fvarsBelow nP) ∧
     (aidx = 0 →
       let pArgs_abs := e.sp.map fun s =>
         uReplaceFVars (uNestKeyMap fvsP holes0)
           (uReplaceApps (uNestCanonSub memberNames (lps.map .param) nP) 0 nP s)
       let rootCtx : ModeledPosCtx .anon := ⟨memberNames, nP, nIdxs, [], some resSort⟩
+      let rootTgts := rootHoleTargets memberNames (lps.map .param) nP
       ∃ (ak : Nat) (cIdxs : List Nat) (instTys : List KExpr),
         let grpNames := (List.range ak).map fun m => cS₀.κ (iprjAddr (ixAddr bCblk) m)
         0 < ak ∧
         grpNames.Nodup ∧
+        capsC.all = grpNames ∧
+        capsC.nparams = e.sp.length ∧
         cIdxs.length = ak ∧
         instTys.length = ak ∧
         grpNames.getD 0 default = cS₀.κ (ixAddr e.addr) ∧
@@ -7249,12 +9151,13 @@ def ModeledAuxEntryOut (cS₀ : ScopedCtx) (B : _root_.Address)
           exprMemberFree memberNames d = true) ∧
         (∃ tyF, rulesJW.infer cS₀.env (nP + memberNames.length)
           (Expr.mkAppN (.const (grpNames.getD 0 default) e.us) pArgs_abs) tyF) ∧
-        ∀ c < ak, ModeledPosContMem rulesJW cS₀.env rootCtx rootCtx
+        ∀ c < ak, ModeledPosContMem rulesJWFramed WsGoal cS₀.env rootTgts rootCtx rootCtx rootTgts
           (List.range e.us.length) pArgs_abs.length e.us pArgs_abs resSort grpNames cIdxs instTys c)
 
 /-- Pass-4 auxiliary-member loop (`KernelModeled::check_aux_members`): certifies every auxiliary
 entry `e ∈ entries` (`e.isAux = true`) with `ModeledAuxEntryOut`. -/
 theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
+    {WsGoal : KExpr → KExpr → Prop} {addrOk : _root_.Address → Prop}
     (ht₁ : cS₁.t = cS₀.t) (htR : cR.t = cS₀.t)
     {B : _root_.Address} {b₀ : Bytes.Address} {memberNames : List KKey}
     {lps : List LevelParam} {nP d₀ : Nat} {resSort : KLevel}
@@ -7267,7 +9170,7 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hmem_len : members.length = memberNames.length)
     (hmem_nodup : memberNames.Nodup)
     (hd₀_le : d₀ ≤ nP) (hnP_lt : nP < 72057594037927936)
-    (hnh_lt : memberNames.length < 4294967296)
+    (hnh_lt : memberNames.length < 72057594037927936)
     (hroot_hi_lt : nP + memberNames.length < 144115188075855872)
     (hnIdx_lt : ∀ M ∈ members, M.nIdx < 72057594037927936)
     (hfvsP_len : fvsP.length = nP)
@@ -7275,6 +9178,16 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none)
     (hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
       memberNames.contains (cS₀.κ (ixAddr a)) = false)
+    (haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (haddrOk_mems : ∀ T ∈ memberNames, KeyIn addrOk (Core.keyOf cS₀.t) T)
+    (hwt : ∀ {xty xtys r : SourceValue F} {h_w h_w' : Heap F} {cs_w : List (Call F)} {E : KExpr},
+      RCRep cS₀.t cS₀.lim h_w x_rc →
+      (∀ cl ∈ cs_w, cl ∈ cs_root) →
+      TmOExact (Core.keyOf cS₀.t) h_w E xty →
+      AddrIn addrOk (Core.keyOf cS₀.t) E →
+      ObsFn W "KernelCheck::whnf_tele" [x_rc, xty, xtys] h_w r h_w' cs_w →
+      ∃ ws : KExpr, WsGoal E ws ∧ TmOExact (Core.keyOf cS₀.t) h_w' ws r)
     (hκ₁_mems : ∀ i < memberNames.length, memberNames[i]? = some (cS₁.κ (iprjAddr B i)))
     (hκ_off_mems : ∀ a : _root_.Address, ¬ IsProjMarker a → cS₁.κ a ≠ unresolvedKey →
       memberNames.contains (cS₁.κ a) = false → cS₀.κ a = cS₁.κ a)
@@ -7294,7 +9207,9 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       (List.replicate (nP + memberNames.length - d₀) ()) x_types_root)
     (hsc_root : GhostScoped Γ_root (nP + memberNames.length))
     (hars_root : RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) h_root
-      (members.map ModeledMemberData.nIdx).reverse x_root_ars) :
+      (members.map ModeledMemberData.nIdx).reverse x_root_ars)
+    (hvals_root : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) h_root
+      (rootHoleTargets memberNames (lps.map .param) nP).reverse x_root_vals) :
     let Γ_ph : Nat → KExpr := fun _ => .sort .zero
     ∀ (entries : List AuxDerivedEntry) {x_cur r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       Heap.Extends h_root h →
@@ -7308,7 +9223,7 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
           x_param_lvls, x_derived, x_lvl0, x_types_root, x_root_ars, x_root_vals] h r h' cs →
       let holes0 := (List.range memberNames.length).map fun m => .fvar (nP + m) (Γ_root (nP + m))
       ∀ e ∈ entries, e.isAux = true →
-        ModeledAuxEntryOut cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
+        ModeledAuxEntryOut WsGoal cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
           resSort fvsP holes0 e := by
   intro Γ_ph
   have hroot_gi := root_hget_ind (cS₁ := cS₁) (by rw [htR]; exact hef₀.tableWf) hb₀ hnh_lt
@@ -7381,7 +9296,7 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       have e04 := e03.trans e4
       have e0cons := e04.trans (e_nil.trans e_cons)
       have e05 := e0cons.trans e_seg
-      have hhere : ModeledAuxEntryOut cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
+      have hhere : ModeledAuxEntryOut WsGoal cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
           resSort fvsP ((List.range memberNames.length).map fun m => .fvar (nP + m) (Γ_root (nP + m))) e := by
         match hci_v with
         | .induct (cv := cvC) (caps := capsC) hv_ci hcounts_ci hkey_ci =>
@@ -7422,8 +9337,25 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
               (hsub _ (by simp)) (List.mem_cons_self ..) hsp_m3
           have hsp_len : e.sp.length = nPc :=
             nat_eq_of_field_eq_bounded (by omega) (by omega) hsp_len_f.symm
-          refine ⟨bCblk, ZMod.val iv_a, cvC, capsC, nPc, nIc, hfind_ci, ha_iprj, hblk_ne,
-            hus_len, hsp_len, fun haidx0 => ?_⟩
+          have hsp_fv : ∀ s ∈ e.sp, s.fvarsBelow nP := fun s hs => by
+            obtain ⟨_, htm_s⟩ := repList_mem hsp_rep hs
+            exact tm_fvarsBelow htm_s
+          obtain ⟨cm_ir0, b_ir0, i_ir0, hcm_ir0, hb_ir0, hir0_eq, hcm_ir0_info⟩ :=
+            hlf₀.inductRecord x_aux p1 h m1 cs1 e.addr _ _ _ _ _ _ _ _
+              ev_ci hall_ci hres_e hcg1.raw ha_rep ld_ci
+          have hne_quot_e : cS₀.κ (ixAddr e.addr) ≠ Ix.Kernel.quotName :=
+            hcont₀.ind_ne_quot hcm_ir0 hcm_ir0_info
+          have hb_ir_eq : b_ir0 = bCblk :=
+            Bytes.repAddressRef_inj U32.Goldilocks.compatible hb_ir0 hbCblk
+          have hi_ir_eq : i_ir0 = iv_a := (Value.field.inj hir0_eq).symm
+          have ha_rec_e : ∃ cmC, Ix.Cert.recordAt cS₀.E (ixAddr e.addr) = some cmC ∧
+              cmC.info = .iPrj ⟨(ZMod.val iv_a).toUInt64, ixAddr bCblk⟩ ∧
+              ZMod.val iv_a < UInt64.size :=
+            ⟨cm_ir0, hcm_ir0, by rw [← hb_ir_eq, ← hi_ir_eq]; exact hcm_ir0_info,
+              Nat.lt_trans (ZMod.val_lt iv_a) (by decide)⟩
+          refine ⟨bCblk, ZMod.val iv_a, cvC, capsC, nPc, nIc, hfind_ci, hne_quot_e, ha_iprj,
+            ha_rec_e, hblk_ne,
+            hus_len, hsp_len, hsp_fv, fun haidx0 => ?_⟩
           cases hseg with
           | other hne _ _ _ =>
             exfalso
@@ -7466,7 +9398,9 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
               (by simpa [hmem_len] using ev_asl)
             let S : PosShared := {
               cS₀ := cS₀, b₀ := b₀, memberNames := memberNames, nP := nP,
-              nIdxs := members.map ModeledMemberData.nIdx, resSort := resSort, Γ_root := Γ_root,
+              nIdxs := members.map ModeledMemberData.nIdx, resSort := resSort,
+              rootTargets := rootHoleTargets memberNames (lps.map .param) nP,
+              wsGoal := WsGoal, addrOk := addrOk, Γ_root := Γ_root,
               d₀ := d₀, x_rc := x_rc, x_block := x_block,
               x_blocks := .ptr (.enum addrListEnum) (m4 ++ [Value.construct addrListEnum "Nil" []]).length,
               x_derived := x_derived, x_lvl0 := x_lvl0, x_types_root := x_types_root,
@@ -7477,9 +9411,14 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
                 rcases List.mem_map.mp hni with ⟨M', hM', rfl⟩; exact hnIdx_lt M' hM',
               hd₀_le := hd₀_le, hnP_lt := hnP_lt, hroot_hi_lt := hroot_hi_lt,
               hfresh_mems := hfresh_mems, hfresh_κ₀ := hfresh_κ₀,
+              haddrOk_κ₀ := haddrOk_κ₀, haddrOk_mems := haddrOk_mems,
+              hwt := fun hext' => hwt (hrc.mono hext'),
+              hroot_targets_len := by simp [rootHoleTargets],
+              hroot_targets_addrIn := rootHoleTargets_addrIn haddrOk_mems,
               hef₀ := hef₀, hlf₀ := hlf₀, hcont₀ := hcont₀, hgood_root := hgood_root,
               hrc := hrc, hb₀ := hb₀_rep, hlvl0 := hlvl0, hty_root := hty_root,
-              hlen_root := hlen_root, hsc_root := hsc_root, hars_root := hars_root }
+              hlen_root := hlen_root, hsc_root := hsc_root, hars_root := hars_root,
+              hvals_root := hvals_root }
             have hvhi : v_hi = .field ((nP + memberNames.length : Nat) : F) := by
               rw [hmem_len] at op_hi; exact evalBinOp_add_nat nP memberNames.length op_hi
             subst hvhi
@@ -7498,16 +9437,95 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
                 cm.info = .iPrj ip ∧ ip.block = ixAddr bCblk :=
               ⟨ZMod.val iv_a, cm_ir, ⟨(ZMod.val i_ir).toUInt64, ixAddr b_ir⟩, cvC, capsC,
                 by rwa [← ha_iprj], by rwa [← ha_iprj], hcm_ir_info, hbir_eq⟩
-            obtain ⟨ak, _, _, _, _, cIdxs, instTys, _, hak_pos, _, _, _, _, _, _, _, _,
-                hnodup_g, hc_len, ht_len, _, _, hinf_grp, hcont_mems⟩ :=
+            obtain ⟨c_sp_ex, hc_sp_len, hc_sp_eq_raw, hc_sp_addr, hc_sp_rep⟩ :=
+              aux_sp_to_tmOExact ht₁ hκ_off_mems haddrOk_κ₀ haddrOk_mems hsp_rep
+            let pArgs_abs := e.sp.map fun s => uReplaceFVars (uNestKeyMap fvsP holes0)
+              (uReplaceApps (uNestCanonSub memberNames (lps.map .param) nP) 0 nP s)
+            have hc_sp_eq : ∀ i < pArgs_abs.length, ExprEqPW
+                (substHolesConcrete S.rootCtx.nP S.rootCtx.hi S.rootTargets 0 0 (pArgs_abs.getD i (.sort .zero)))
+                (c_sp_ex.getD i (.sort .zero)) := by
+              intro i hi
+              have hi_sp : i < e.sp.length := by simpa [pArgs_abs] using hi
+              have hget_pa : pArgs_abs.getD i (.sort .zero) =
+                  uReplaceFVars (uNestKeyMap fvsP holes0)
+                    (uReplaceApps (uNestCanonSub memberNames (lps.map .param) nP) 0 nP (e.sp.getD i (.sort .zero))) := by
+                simp [pArgs_abs, List.getD_eq_getElem?_getD, hi_sp]
+              rw [hget_pa]
+              have hs_fv : (e.sp.getD i (.sort .zero)).fvarsBelow nP := by
+                have hget_s : e.sp.getD i (.sort .zero) = e.sp[i] := by simp [List.getD_eq_getElem?_getD, hi_sp]
+                rw [hget_s]; exact hsp_fv _ (List.getElem_mem hi_sp)
+              have hsub_eq := substHolesConcrete_uNestAbs_eq (memberNames := memberNames)
+                (us := lps.map .param) (holes0 := holes0)
+                (by simp [holes0]) hfvsP_len
+                (fun p hp => ⟨Γ_root p, hfvsP_eq p hp⟩)
+                (fun m hm => ⟨Γ_root (nP + m), by simp [holes0, hm]⟩) 0 _ hs_fv
+              have hhi_eq : S.rootCtx.hi = nP + memberNames.length := hroot_hi_eq
+              rw [hhi_eq]
+              dsimp only [S, PosShared.rootCtx]
+              rw [hsub_eq]
+              exact hc_sp_eq_raw i hi_sp
+            obtain ⟨ak, cb_g, ms_g, _, blkBytes_g, cIdxs, instTys, _, hak_pos, hak_le_g, _,
+                hhash_g, haddr_g, hde_g, hcb_g_rec, hcb_g_info, hprefix_g,
+                hnodup_g, hc_len, ht_len, _, hrec_g, hinf_grp, hcont_mems⟩ :=
               (pos_mutual_all S cs_cg.length).2.2.1 (Nat.le_refl _) e_to_cg
                 (fun cl hcl => hsub cl (by simp [hcl]))
                 (CtxState.root S e_to_cg) hhas_mem
                 (Bytes.repAddressRef_heapMono₂ addrTy e_ci_cg hbCblk)
                 (by rw [hroot_hi_eq]; exact hpArgs_rep)
+                (by simpa [pArgs_abs] using hc_sp_len) hc_sp_eq hc_sp_addr
+                (tmOExactList_mono (e0cons.trans ev_asl.heap_extends) hc_sp_rep)
                 ⟨us_heap, repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂
                   (e0cons.trans ev_asl.heap_extends) hus_heap, hus_eq⟩
                 (by rw [hroot_hi_eq]; simpa [S, List.length_append] using ev_cg)
+            obtain ⟨ind0_g, hind0_g⟩ := (hprefix_g 0 (by omega)).mpr hak_pos
+            have hcaps0 := (hrec_g 0 hak_pos).2.1 ind0_g cvC capsC hind0_g (by rwa [← haidx0, ← ha_iprj])
+            have hcaps0_all : capsC.all = ((List.range ak).map fun m => cS₀.κ (iprjAddr (ixAddr bCblk) m)) :=
+              hcaps0.1
+            have hcaps0_np : capsC.nparams = e.sp.length := by
+              rw [hcaps0.2.1, hsp_len]
+              obtain ⟨rawB', _, cm', _, _, _, b_r', iv_r', hh_cm', ha_cm', hde_cm', _,
+                  _, _, _, _, hb_r', hiv_r_eq', _, hcm'_info, _, _⟩ :=
+                Ingress.inductRecord_raw_of_get_ci ev_ci hcg1.bounded ha_rep ld_ci
+              have hbr'_eq : ixAddr b_r' = ixAddr bCblk := repAddressRef_ixAddr_unique hb_r' hbCblk
+              have hiv'_val : (ZMod.val iv_r').toUInt64.toNat = 0 := by
+                have heq : iv_r' = iv_a := Value.field.inj hiv_r_eq'.symm
+                rw [heq, haidx0]; decide
+              obtain ⟨_, rawB, c_raw, _, hh_r, ha_r, hde_r, _, _, _, hraw_res⟩ :=
+                Ingress.get_ci_spec hcg1.bounded ha_rep ev_ci
+              have hcm_eq : c_raw = cm' := by
+                have hbr : rawB = rawB' := by
+                  by_contra hne
+                  exact hcg1.noCollision (.inl ⟨ixAddr e.addr, rawB', rawB,
+                    .inr (.inr ⟨hh_cm', ha_cm'⟩), hh_r, hne, ha_r⟩)
+                rw [hbr, hde_cm'] at hde_r
+                exact (Except.ok.inj hde_r).symm
+              subst hcm_eq
+              rw [Ingress.GetCIRawResult, hcm'_info] at hraw_res
+              obtain ⟨_, blkB, cb_r, ms_r, ind_r, v_r, hh_b, ha_b, hde_b, _, hcb_r_info, hind_r, hld_r, hraw_i⟩ :=
+                hraw_res
+              have hcb_r_eq : cb_r = cb_g := by
+                have hbb : blkB = blkBytes_g := by
+                  by_contra hne
+                  exact hgood_root.noCollision (.inl ⟨ixAddr bCblk, blkBytes_g, blkB,
+                    .inr (.inr ⟨hhash_g, haddr_g⟩),
+                    hashed_mono (fun cl hcl => hsub cl (by simp [hcl])) hh_b, hne,
+                    ha_b.trans hbr'_eq⟩)
+                rw [hbb, hde_g] at hde_b
+                exact (Except.ok.inj hde_b).symm
+              subst hcb_r_eq
+              have hms_r_eq : ms_r = ms_g := Ixon.ConstantInfo.muts.inj (hcb_r_info.symm.trans hcb_g_info)
+              subst hms_r_eq
+              rw [hiv'_val, Array.getElem?_toList] at hind_r
+              have hind_r_eq : ind_r = ind0_g := Ixon.MutConst.indc.inj (Option.some.inj (hind_r.symm.trans hind0_g))
+              subst hind_r_eq
+              obtain ⟨_, hnp_ind_lt, _, _, _, _, _, _, _, _, hv_r_eq, _⟩ := hraw_i
+              rw [ld_ci] at hld_r
+              injection hld_r with hv_eq
+              rw [hv_r_eq] at hv_eq
+              injection hv_eq with _ _ hargs_eq
+              injection hargs_eq with _ hargs_eq; injection hargs_eq with _ hargs_eq
+              injection hargs_eq with hnp_eq_f _
+              exact (nat_eq_of_field_eq_bounded (by omega) (by omega) hnp_eq_f).symm
             have hgrp0 : ((List.range ak).map fun m => cS₀.κ (iprjAddr (ixAddr bCblk) m)).getD 0 default =
                 cS₀.κ (ixAddr e.addr) := by
               rw [List.getD_eq_getElem?_getD]; simp [hak_pos, ha_iprj, haidx0]
@@ -7518,7 +9536,7 @@ theorem check_aux_members_spec {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
               intro d hd
               obtain ⟨_, htm_d⟩ := repList_mem hpArgs_rep hd
               exact ⟨tm_looseBVarsBounded htm_d, tm_fvarsBelow htm_d, tm_exprMemberFree hfresh_κ₀ htm_d⟩
-            exact ⟨ak, cIdxs, instTys, hak_pos, hnodup_g, hc_len, ht_len, hgrp0, hpArgs_ok,
+            exact ⟨ak, cIdxs, instTys, hak_pos, hnodup_g, hcaps0_all, hcaps0_np, hc_len, ht_len, hgrp0, hpArgs_ok,
               by simpa [hroot_hi_eq] using hinf_grp,
               fun c hc => hcont_mems S.rootCtx rfl c hc⟩
         | .axio _ | .opaq _ | .defn _ _ | .thm _ _ | .quot _ _ | .ctor _ _ _ _ _
@@ -7539,6 +9557,7 @@ builds the root hole context `(fvsP, holes0, Γ_root)` via `build_root_holes_spe
 `check_aux_members` state (`m_brh`, `m_pc`, `x_derived`, `Γ_root`, `holes0`) ready for
 `check_aux_members_spec`. -/
 theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
+    {WsGoal : KExpr → KExpr → Prop} {addrOk : _root_.Address → Prop}
     (ht₁ : cS₁.t = cS₀.t) (htR : cR.t = cS₀.t)
     {B : _root_.Address} {b₀ : Bytes.Address} {memberNames : List KKey}
     {lps : List LevelParam} {nP : Nat} {memberNIdxs memberNCtors : List Nat}
@@ -7549,17 +9568,28 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
     {isortss : List (List KLevel)} {sortsss : List (List (List KLevel))}
     (hb₀ : ixAddr b₀ = B)
     (hmem_len : members.length = memberNames.length)
+    (hmem_keyOf : ∀ i < memberNames.length, memberNames[i]? = some (Core.keyOf cS₀.t (iprjAddr B i)))
     (hmem_nodup : memberNames.Nodup)
     (hlps : lps = List.range lps.length)
     (hnP_lt : nP < 72057594037927936)
-    (hnh_lt : memberNames.length < 4294967296)
+    (hnh_lt : memberNames.length < 72057594037927936)
     (hroot_hi_lt : nP + memberNames.length < 144115188075855872)
     (hnIdx_lt : ∀ M ∈ members, M.nIdx < 72057594037927936)
     (hnCtors_lt : ∀ M ∈ members, M.ctors.length < 72057594037927936)
-    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 4294967296)
+    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 72057594037927936)
     (hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none)
     (hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
       memberNames.contains (cS₀.κ (ixAddr a)) = false)
+    (haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (haddrOk_mems : ∀ T ∈ memberNames, KeyIn addrOk (Core.keyOf cS₀.t) T)
+    (hwt : ∀ {xty xtys r : SourceValue F} {h_w h_w' : Heap F} {cs_w : List (Call F)} {E : KExpr},
+      RCRep cS₀.t cS₀.lim h_w xrc →
+      (∀ cl ∈ cs_w, cl ∈ cs) →
+      TmOExact (Core.keyOf cS₀.t) h_w E xty →
+      AddrIn addrOk (Core.keyOf cS₀.t) E →
+      ObsFn W "KernelCheck::whnf_tele" [xrc, xty, xtys] h_w r h_w' cs_w →
+      ∃ ws : KExpr, WsGoal E ws ∧ TmOExact (Core.keyOf cS₀.t) h_w' ws r)
     (hκ₁_mems : ∀ i < memberNames.length, memberNames[i]? = some (cS₁.κ (iprjAddr B i)))
     (hκ_off_mems : ∀ a : _root_.Address, ¬ IsProjMarker a → cS₁.κ a ≠ unresolvedKey →
       memberNames.contains (cS₁.κ a) = false → cS₀.κ a = cS₁.κ a)
@@ -7588,7 +9618,7 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
         uInstPisWith fvsP M.cvA.type = some (Γ_root (nP + m))) ∧
       (∀ mIdx < members.length, ∃ M, members[mIdx]? = some M ∧
         ∀ j < M.ctors.length, ∃ c cA, M.ctors[j]? = some c ∧ M.ctorsA[j]? = some cA ∧
-          ModeledCtorPosOut cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
+          ModeledCtorPosOut WsGoal cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
             resSort fvsP holes0 mIdx c cA) ∧
       d₀ ≤ nP ∧
       Heap.Extends m_brh m_pc ∧
@@ -7603,6 +9633,8 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
       GhostScoped Γ_root (nP + memberNames.length) ∧
       RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) m_brh
         (members.map ModeledMemberData.nIdx).reverse x_root_ars ∧
+      RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) m_brh
+        (rootHoleTargets memberNames (lps.map .param) nP).reverse x_root_vals ∧
       ObsFn W "KernelModeled::check_aux_members"
         [xrc, xb, x_derived, .field (nP : F), .field (members.length : F),
           x_param_lvls, x_derived, x_lvl0, x_types_root, x_root_ars, x_root_vals]
@@ -7627,13 +9659,18 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
     have hcell : m_n1[m_pl.length]? = some (.construct fieldListEnum "Nil" []) := by
       rw [hm_n1]; simp [fieldListEnum]
     exact .nil (e_n1_n2.getElem?_eq hcell)
+  have hnil_vals : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) m_n2 []
+      (.ptr (.enum kexprListEnum) m_n1.length) := by
+    rw [hm_n2]; exact .nil (by simp [kexprListEnum])
   obtain ⟨Γ_root, x_rt', x_ra', x_rv', htup_brh, hΓ_root_below, hΓ_root_mems,
-      hty_root_m, hsc_root_m, hars_root_m⟩ :=
-    build_root_holes_spec hlps hlps_mems hnP_lt (by rwa [hmem_len]) hmload as_t 0 [] ΓP
+      hty_root_m, hsc_root_m, hars_root_m, hvals_root_m⟩ :=
+    build_root_holes_spec hmem_len (by simpa [hb₀] using hmem_keyOf) hlps hlps_mems hnP_lt (by rwa [hmem_len])
+      hmload as_t 0 [] [] ΓP
       (by omega) (fun t_idx a ha => by rw [Nat.zero_add, hb₀]; exact hinfo.as_t_iprj t_idx a ha)
       (fun _ _ => rfl) (bounded_sub hgood.bounded hsub_brh) hsub_brh
+      (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ (e_pl_n1.trans e_n1_n2) hpl_pl)
       (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e_nw_n2 hta_nw)
-      (by simpa using htyP_nw.mono e_nw_n2) (by simpa using hscP) hnil_ars ev_brh
+      (by simpa using htyP_nw.mono e_nw_n2) (by simpa using hscP) hnil_ars hnil_vals ev_brh
   injection htup_brh with hl; injection hl with hxrt hl; injection hl with hxra hl
   injection hl with hxrv _; subst hxrt hxra hxrv
   obtain ⟨d₀, hd₀_le, hlenP_nw⟩ := typesRep_to_len htyP_nw
@@ -7668,6 +9705,9 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
   have hars_root : RepList fieldListEnum (fun _ (n : Nat) v => v = .field (n : F)) m_brh
       (members.map ModeledMemberData.nIdx).reverse x_root_ars := by
     simpa using hars_root_m
+  have hvals_root : RepList kexprListEnum (TmOExact (Core.keyOf cS₀.t)) m_brh
+      (rootHoleTargets memberNames (lps.map .param) nP).reverse x_root_vals := by
+    simpa using hvals_root_m
   have hg2_all : ∀ mIdx < members.length, ∀ M, members[mIdx]? = some M →
       ∀ j < M.ctors.length, ∃ cA canon,
         M.ctorsA[j]? = some cA ∧
@@ -7680,12 +9720,13 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
     obtain ⟨canon, hcanon, hocc⟩ := hcs.canon_g2
     exact ⟨cA, canon, hcA, hcanon, hocc⟩
   have hpass3 := peers_check_pos_spec ht₁ htR hb₀ hmem_len hmem_nodup hlps hd₀_le hnP_lt hnh_lt
-    hroot_hi_lt hnIdx_lt hnCtors_lt hnF_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀ hκ₁_mems
+    hroot_hi_lt hnIdx_lt hnCtors_lt hnF_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀
+    haddrOk_κ₀ haddrOk_mems hwt hκ₁_mems
     hκ_off_mems hproj_transfer hef₀ hlf₀ hcont₀ hraw hpeer hgood hgoodR hscopeR hmload
     hlps_ctors hg2_all (hrc_nw.mono e_nw_brh)
     (Bytes.repAddressRef_heapMono₂ addrTy (e_pa_nw.trans e_nw_brh) hb_pa_rep)
     (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e_pl_brh hpl_pl)
-    (repKLevel_heapMono₂ e_nw_brh hlvl0_nw) hty_root hlen_root_m hsc_root hars_root
+    (repKLevel_heapMono₂ e_nw_brh hlvl0_nw) hty_root hlen_root_m hsc_root hars_root hvals_root
     as_t 0 (by omega) (fun t_idx a ha => by rw [Nat.zero_add]; exact hinfo.as_t_iprj t_idx a ha)
     (Heap.Extends.refl m_brh) hsub_pc
     (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e_nw_brh hta_nw) ev_pc
@@ -7696,7 +9737,7 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
     hd₀_le, e_brh_pc, hsub_au, hrc_nw.mono e_nw_brh,
     Bytes.repAddressRef_heapMono₂ addrTy (e_pa_nw.trans e_nw_brh) hb_pa_rep,
     repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e_pl_brh hpl_pl,
-    repKLevel_heapMono₂ e_nw_brh hlvl0_nw, hty_root, hlen_root_m, hsc_root, hars_root, ev_au⟩
+    repKLevel_heapMono₂ e_nw_brh hlvl0_nw, hty_root, hlen_root_m, hsc_root, hars_root, hvals_root, ev_au⟩
   intro m hm
   obtain ⟨M, hM, hinst⟩ := hΓ_root_mems m (by omega)
   rw [Nat.zero_add] at hM
@@ -7706,6 +9747,7 @@ theorem modeled_block_pass3_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKe
 /-- Headline combined Pass-3 + Pass-4 positivity & aux-seed inversion from `ModeledBlockInfoOut`
 plus a representation of Pass-2's `x_derived` entries. -/
 theorem modeled_block_pos_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
+    {WsGoal : KExpr → KExpr → Prop} {addrOk : _root_.Address → Prop}
     (ht₁ : cS₁.t = cS₀.t) (htR : cR.t = cS₀.t)
     {B : _root_.Address} {b₀ : Bytes.Address} {memberNames : List KKey}
     {lps : List LevelParam} {nP : Nat} {memberNIdxs memberNCtors : List Nat}
@@ -7716,17 +9758,28 @@ theorem modeled_block_pos_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeye
     {isortss : List (List KLevel)} {sortsss : List (List (List KLevel))}
     (hb₀ : ixAddr b₀ = B)
     (hmem_len : members.length = memberNames.length)
+    (hmem_keyOf : ∀ i < memberNames.length, memberNames[i]? = some (Core.keyOf cS₀.t (iprjAddr B i)))
     (hmem_nodup : memberNames.Nodup)
     (hlps : lps = List.range lps.length)
     (hnP_lt : nP < 72057594037927936)
-    (hnh_lt : memberNames.length < 4294967296)
+    (hnh_lt : memberNames.length < 72057594037927936)
     (hroot_hi_lt : nP + memberNames.length < 144115188075855872)
     (hnIdx_lt : ∀ M ∈ members, M.nIdx < 72057594037927936)
     (hnCtors_lt : ∀ M ∈ members, M.ctors.length < 72057594037927936)
-    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 4294967296)
+    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 72057594037927936)
     (hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none)
     (hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
       memberNames.contains (cS₀.κ (ixAddr a)) = false)
+    (haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (haddrOk_mems : ∀ T ∈ memberNames, KeyIn addrOk (Core.keyOf cS₀.t) T)
+    (hwt : ∀ {xty xtys r : SourceValue F} {h_w h_w' : Heap F} {cs_w : List (Call F)} {E : KExpr},
+      RCRep cS₀.t cS₀.lim h_w xrc →
+      (∀ cl ∈ cs_w, cl ∈ cs) →
+      TmOExact (Core.keyOf cS₀.t) h_w E xty →
+      AddrIn addrOk (Core.keyOf cS₀.t) E →
+      ObsFn W "KernelCheck::whnf_tele" [xrc, xty, xtys] h_w r h_w' cs_w →
+      ∃ ws : KExpr, WsGoal E ws ∧ TmOExact (Core.keyOf cS₀.t) h_w' ws r)
     (hκ₁_mems : ∀ i < memberNames.length, memberNames[i]? = some (cS₁.κ (iprjAddr B i)))
     (hκ_off_mems : ∀ a : _root_.Address, ¬ IsProjMarker a → cS₁.κ a ≠ unresolvedKey →
       memberNames.contains (cS₁.κ a) = false → cS₀.κ a = cS₁.κ a)
@@ -7766,27 +9819,29 @@ theorem modeled_block_pos_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeye
         uInstPisWith fvsP M.cvA.type = some (Γ_root (nP + m))) ∧
       (∀ mIdx < members.length, ∃ M, members[mIdx]? = some M ∧
         ∀ j < M.ctors.length, ∃ c cA, M.ctors[j]? = some c ∧ M.ctorsA[j]? = some cA ∧
-          ModeledCtorPosOut cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
+          ModeledCtorPosOut WsGoal cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
             resSort fvsP holes0 mIdx c cA) ∧
       ∀ e ∈ entries, e.isAux = true →
-        ModeledAuxEntryOut cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
+        ModeledAuxEntryOut WsGoal cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
           resSort fvsP holes0 e := by
   obtain ⟨M₀, fvsP, rest₀, Γ_root, holes0, d₀, x_lvl0, x_derived, x_param_lvls,
       x_types_root, x_root_ars, x_root_vals, r_au, m_brh, m_pc, cs_au,
       hM0, hopP, hfvsP_len, hfvsP_eq, hholes0, hmems_inst, hpass3,
       hd₀_le, e_brh_pc, hsub_au, hrc_brh, hb₀_brh, hpl_brh, hlvl0_brh,
-      hty_brh, hlen_brh, hsc_brh, hars_brh, ev_au⟩ :=
-    modeled_block_pass3_of_info_obs ht₁ htR hb₀ hmem_len hmem_nodup hlps hnP_lt hnh_lt
-      hroot_hi_lt hnIdx_lt hnCtors_lt hnF_lt hfresh_mems hfresh_κ₀ hκ₁_mems hκ_off_mems
+      hty_brh, hlen_brh, hsc_brh, hars_brh, hvals_brh, ev_au⟩ :=
+    modeled_block_pass3_of_info_obs ht₁ htR hb₀ hmem_len hmem_keyOf hmem_nodup hlps hnP_lt hnh_lt
+      hroot_hi_lt hnIdx_lt hnCtors_lt hnF_lt hfresh_mems hfresh_κ₀ haddrOk_κ₀ haddrOk_mems hwt
+      hκ₁_mems hκ_off_mems
       hproj_transfer hef₀ hlf₀ hcont₀ hraw hpeer hgood hgoodR hscopeR hmload hlps_mems
       hlps_ctors hinfo
   obtain ⟨entries, hent_pre, hent_rep⟩ :=
     hderived_spec x_derived m_brh m_pc e_brh_pc
       ⟨x_lvl0, x_param_lvls, x_types_root, x_root_ars, x_root_vals, r_au, cs_au, ev_au⟩
   have hpass4 := check_aux_members_spec ht₁ htR hb₀ hmem_len hmem_nodup hd₀_le hnP_lt hnh_lt
-    hroot_hi_lt hnIdx_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀ hκ₁_mems hκ_off_mems
+    hroot_hi_lt hnIdx_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀ haddrOk_κ₀ haddrOk_mems hwt
+    hκ₁_mems hκ_off_mems
     hproj_transfer hef₀ hlf₀ hcont₀ hraw hpeer hgood hgoodR hscopeR
-    hrc_brh hb₀_brh hpl_brh hlvl0_brh hty_brh hlen_brh hsc_brh hars_brh
+    hrc_brh hb₀_brh hpl_brh hlvl0_brh hty_brh hlen_brh hsc_brh hars_brh hvals_brh
     entries e_brh_pc hsub_au hent_pre hent_rep ev_au
   exact ⟨M₀, fvsP, rest₀, Γ_root, holes0, entries,
     hM0, hopP, hfvsP_len, hfvsP_eq, hholes0, hmems_inst, hpass3,

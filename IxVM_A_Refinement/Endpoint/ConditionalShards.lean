@@ -21,26 +21,23 @@ verified `binding spec a` run).
    `IxVM_A.F` via `Aiur.Value.mapAddress`, preserving `Aiur.ROM.Valid`, `Aiur.Value.type`, and
    `Aiur.Represents`, yielding a single valid combined ROM of at most `2 ^ 39` addresses carrying
    `shardCalls.flatten` (`IxVM.Consistency.Bounded shardCalls.flatten`).
-2. **`FamCallsModeled` Closure (`famCallsModeled_flatten`):**
-   Each shard's `IxVM::verify_claim` derivation satisfies `Typing.FamCallsModeled`; flattening
-   preserves `Typing.FamCallsModeled` across `shardCalls.flatten`.
-3. **Conditional Reference Safety & Walk Export (`RecordRefsUnderIn`, `CondTopRec`, `CondTopRecsClosed`):**
+2. **Conditional Reference Safety & Walk Export (`RecordRefsUnderIn`, `CondTopRec`, `CondTopRecsClosed`):**
    Refines `KernelClaim::assert_safe_record_refs_under` (using `Claim.assert_safe_used_refs_set_spec`),
    `KernelClaim::assert_leaves_claimable`, `KernelClaim::env_walk`, `KernelClaim::env_walk_refs`,
    `KernelClaim::env_walk_leaves`, `KernelClaim::run_check_env` (`asm = Some r` and `asm = None`),
    and `KernelClaim::run_claim` under `Claim.RCLimRep` at either top-level limit (`some 77` for
    validator `3`, `none` for validator `4`).
-4. **Closed-Partition Merge into `Claim.TopWalkCore` (`topWalkCore_of_closedPartition`):**
+3. **Closed-Partition Merge into `Claim.TopWalkCore` (`topWalkCore_of_closedPartition`):**
    Merges the closed conditional walk records across shards `0 .. n-1` into a single
    `Claim.TopWalkCore shardCalls.flatten a t allSeeds E_all lim Top_all rank_all` using
    lexicographic global rank `k * (allCalls.length + 1) + r.depth`. Any assumed dependency
    `x ∈ entries[k].asms` is discharged by an earlier shard `j < k` (`x ∈ entries[j].seeds`),
    yielding strictly smaller rank (`j * M + d_j < k * M + d_k`) for both `closed` and `owner`,
    `SourceSafe` via shard `j`'s `ClaimableSeed`, and non-block via `NoBlockAssumedRef`.
-5. **Unconditional Set-Theoretic Model (`sourceShardedComposed`, `circuitShardedComposed`):**
+4. **Unconditional Set-Theoretic Model (`sourceShardedComposed`, `circuitShardedComposed`):**
    Restricts to seed-reachable records (`TopWalkCore.restrictReach`, `TopWalkCore.reach_graph`),
-   instantiates `Binding.binding_skeleton_overW` and `Typing.familySteps_closedWF` at
-   `FormerOpenTraceAt` (zero residual obligations), and applies `Typing.typing_skeleton_core_family_modeled`
+   instantiates `bindingSpecOn_overWLP` and `unitSteps_checked` at `FormerOpenTraceAt`
+   (zero residual obligations), and applies `Typing.typing_skeleton_core_lim` over `FoldExtraUse`
    to conclude `ConsistentReadOver` (i.e., `Nonempty (Ix.Kernel.Model W (claimedEnv env))` for every
    `Ix.Kernel.SetTheory W`), `SeedsNotFalse`, `SeedsInhabited`, and
    `aggregated_root_sharded_checkEnv_model_unconditional`.
@@ -325,19 +322,7 @@ private theorem bounded_of_roms_sum_le
     simp only [Nat.zero_add] at hlt
     exact List.mem_map.mpr ⟨m, List.mem_range.mpr hlt, hm.symm⟩
 
-/-! ## 2. `FamCallsModeled` Closure Under Flattening -/
-
-private theorem famCallsModeled_flatten {csList : List (List (Call F))}
-    (h : ∀ cs ∈ csList, Typing.FamCallsModeled cs) :
-    Typing.FamCallsModeled csList.flatten := by
-  intro rc xb xrb h_cf b hmem hb
-  obtain ⟨cs, hcs_in, hcl_in⟩ := List.mem_flatten.mp hmem
-  obtain ⟨r_mod, m_mod, m_mod', cs_mod, ev, hne, hrep, hsub⟩ :=
-    h cs hcs_in rc xb xrb h_cf b hcl_in hb
-  exact ⟨r_mod, m_mod, m_mod', cs_mod, ev, hne, hrep,
-    fun cl hcl => List.mem_flatten.mpr ⟨cs, hcs_in, hsub cl hcl⟩⟩
-
-/-! ## 3. Conditional Reference Safety (`RecordRefsUnderIn`) & `CondTopRec` -/
+/-! ## 2. Conditional Reference Safety (`RecordRefsUnderIn`) & `CondTopRec` -/
 
 private theorem rep_nil_of_load_any {α : Type} {en en' : String}
     {R : Heap F → α → SourceValue F → Prop}
@@ -3314,48 +3299,7 @@ private theorem topWalkCore_of_closedPartition
     subst hc_eq
     exact hrefsOk i hi y hy
 
-/-! ## 6. Unconditional Binding Half & Family Steps -/
-
-private theorem bindingSpecOn_unconditional
-    {dB : Digest} {valueB : SourceValue F} {heapB : Heap F} {callsB : List (Call F)}
-    (evB : ObsFn Obs.W verifyClaim [digestValue dB] [] valueB heapB callsB)
-    (hbB : Bounded callsB) :
-    BindingSpecOn.{u} (OverWFam.{u} FormerOpenTraceAt) callsB dB :=
-  binding_skeleton_overW (Run := BindingRun callsB) (Fam := ClosureFam callsB)
-    (bindingClaimExport_of_table_and_stores Binding.loadedTableAdmits
-      Binding.loadedTablePinsPrelude FamilyRecon.groupStoresOfRun_closed
-      dB valueB heapB callsB evB hbB)
-    (basisOverW_bindingRun FormerOpenTraceAt callsB)
-    (admitsChain_bindingRun callsB)
-    (admitsReadsChain_bindingRun callsB)
-    (fun _ _ _ h => h.families)
-    (groupClosureFamily_of_steps Binding.closureUnitSteps_bindingRun
-      (FamilyAlias.closureFamilySteps_of_checkRow FamilyAlias.closureFamilyCheck_of_run)
-      TwinFamily.closureTwinSteps_closed callsB)
-    (Binding.groupWithoutRoleUnit_bindingRun.{u} callsB)
-    (Binding.operationRoleUnitW_of_projFree.{u} Binding.certProjFree_bindingRun callsB)
-    (Binding.standardAxiomRoleUnitW_closed callsB)
-
-private theorem familySteps_unconditional
-    (allCalls : List (Call F)) (hfamMod : Typing.FamCallsModeled allCalls) :
-    Typing.FamilyStepsFamFull.{u} FormerOpenTraceAt allCalls (Claim.TopWalk allCalls) :=
-  Typing.familySteps_closedWF
-    storedFormAt_recon
-    (innerStepsChecked_of_kinds
-      (nativeBlockTelescope_checked linkLaws_formerOpenTrace Core.projGuardRunReading))
-    (FamilyAlias.familyBlockRow_of_check linkLaws_formerOpenTrace
-      FamilyAlias.familyBlockCheckRow_of_run)
-    TwinFamily.familyTwinWF_closed
-    (standaloneDefinition_foldExtra linkLaws_formerOpenTrace)
-    (standaloneTheoremOrOpaque_foldExtra linkLaws_formerOpenTrace)
-    (standaloneRecursor_of_freshNotBasis freshRecursorMajorNotBasis_walked)
-    (definitionBlock_of_nonempty (definitionBlock_foldExtra linkLaws_formerOpenTrace))
-    (nativeBlockTelescope_walked linkLaws_formerOpenTrace Core.projGuardRunReading)
-    nativeBlockAlias_walked
-    nativeBlockOtherTelescope_step
-    allCalls hfamMod
-
-/-! ## 7. Source-Level & Circuit-Level Sharded Composition + Corollaries -/
+/-! ## 6. Source-Level & Circuit-Level Sharded Composition + Corollaries -/
 
 private theorem collisionWith_to_combined_hashedCollision
     {V : View} {shardBytes : List ByteArray} {bytesB tb : ByteArray}
@@ -3413,8 +3357,8 @@ theorem sourceShardedComposed
   let allCalls := shardCalls.flatten
   have hcB : ∀ cl ∈ callsB, cl ∈ allCalls ++ callsB :=
     fun cl h => List.mem_append.mpr (Or.inr h)
-  -- 1. Discharge the binding claim run into a full 77-group TableWitness (OverWFam FormerOpenTraceAt)
-  rcases bindingSpecOn_unconditional.{u} evB hbB bytesB spec a hdeB hdB V with
+  -- 1. Discharge the binding claim run into a full 77-group TableWitness (OverWLP FormerOpenTraceAt)
+  rcases bindingSpecOn_overWLP.{u} evB hbB bytesB spec a hdeB hdB V with
     hcolB | ⟨tb, t, R, envT, htb, ht, hall, hloadB, hW⟩
   · refine Or.inl (IxVM.Consistency.hashedCollision_mono (fun x hx => ?_) hcB hcolB)
     exact Or.inl (List.mem_append_right _ hx)
@@ -3466,41 +3410,26 @@ theorem sourceShardedComposed
     let allSeeds := ShardClaimEntry.allSeeds entries
     have hWalk : Claim.TopWalk allCalls t allSeeds E₀ lim (Claim.TopReach t E₀ allSeeds) rank :=
       ⟨a, hCore.restrictReach, hCore.reach_graph hCore.safeRefs⟩
-    -- 5. FamCallsModeled holds on allCalls via flattening
-    have hfamMod : Typing.FamCallsModeled allCalls := by
-      refine famCallsModeled_flatten fun cs hcs => ?_
-      obtain ⟨k, hks, rfl⟩ := List.getElem_of_mem hcs
-      have hkd : k < ds.length := hObsLen ▸ hks
-      obtain ⟨vk, hk_heap, ev_k⟩ := (List.forall₂_iff_get.mp hShardObs).2 k hkd hks
-      exact Typing.FamCallsModeled.of_verifyClaim ev_k
-    -- 6. Apply the zero-residual family typing skeleton to reach ConsistentReadOver
+    -- 5. Apply the checked-route typing skeleton over `FoldExtraUse` to reach `ConsistentReadOver`
     have ht_ok : t.check = .ok () :=
       ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp ht).wellFormed
     have hextra : ∀ x ∈ committedFootprint, x ∈ extraAll :=
       fun x hx => List.mem_append_right _ (List.mem_cons_of_mem _ hx)
     have hF : BoundaryFacts t (fun _ => True) R envT := hW.facts.1.1
-    obtain ⟨Reg, hR⟩ := hW.facts.1.2
-    obtain ⟨famOf, hSF⟩ := hW.facts.2
+    have hO : FoldClauseOver.{u} FormerOpenTraceAt t (fun _ => True) R envT := hW.facts.1.2
+    have hLP : StoreLevelsParams t R := hW.facts.2
     have hc : Carried lim := carried_of_typingLim hlim
-    obtain ⟨E_m, hM⟩ := merged_exists E₀ R
-    have hctx_m : StepCtx.{u} allCalls t R envT E₀ E_m :=
-      ⟨hW.shape,
-        hM.recordsFor hCore.runStore.loaded hCore.runStore.decoded hW.shape.committed hextra hnc,
-        fun x c h => hM.run_record hCore.runStore.loaded hCore.runStore.decoded hextra hnc h,
-        fun x bl h => hM.run_blob hCore.runStore.loaded hnc h,
-        fun env lim' => hM.good hCore.runStore.loaded hW.shape.zeroFree hextra hnc hbAll env t lim'⟩
-    have hEnvWF : Ix.Kernel.EnvWF envT :=
-      (hR E_m hctx_m.recordsFor lim hc (limWithin_all t lim)).prefixInv.store.store.wf
-    have hsteps := familySteps_unconditional.{u} allCalls hfamMod
-    obtain ⟨rank', fam, twin, adv, Inner, hWalk', hFG, hTop, hInner, hFam, hTwin, hTwinStored⟩ :=
-      hsteps t allSeeds E₀ lim (Claim.TopReach t E₀ allSeeds) rank hWalk R envT hW.shape famOf hSF
-        (records_agree hCore.runStore.loaded hnc) ⟨E_m, hctx_m⟩ hEnvWF hF.whole
-    exact typing_skeleton_core_family_modeled (X := fun E => FoldExtra.{u} FormerOpenTraceAt t E)
-      hW.shape
-      (fun E hE => (hR E hE lim hc (limWithin_all t lim)).prefixInv) hF.whole
-      (fun E hE => (hR E hE lim hc (limWithin_all t lim)).extra)
-      ht_ok hbAll hextra hnc hCore.runStore (Claim.TopWalk.graph hWalk')
-      hFG hTop hInner hFam hTwin hTwinStored
+    have hInv : ∀ E, RecordsFor R E → Decl.PrefixInv.{u} E t lim envT := by
+      intro E hE
+      obtain ⟨Reg, h⟩ := hO.clauseAt hE hc (limWithin_all t lim)
+      exact h.prefixInv
+    exact typing_skeleton_core_lim
+      (X := fun E => FoldExtraUse.{u} FormerOpenTraceAt t R E₀ (Claim.TopReach t E₀ allSeeds) E)
+      hW.shape hInv hF.whole
+      (fun E hE => foldExtraUse_of_overWLP ht_ok hW hc hE)
+      ht_ok hbAll hextra hnc hCore.runStore (Claim.TopWalk.graph hWalk)
+      (fun E hE => unitSteps_checked.{u} allCalls t allSeeds E₀ lim
+        (Claim.TopReach t E₀ allSeeds) rank hWalk R envT E hE hLP)
 
 /-- Extract observed source derivation and ROM address cover for one `AcceptedCircuitRun`. -/
 private theorem acceptedCircuitRun_to_source {d : Digest} (run : AcceptedCircuitRun d) :

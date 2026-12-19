@@ -381,6 +381,14 @@ private theorem basisRow_constIndParamsOk {a : _root_.Address} {c : Ixon.Constan
     constIndParamsOkBool c = true :=
   List.all_eq_true.mp basisRows_indParamsOk_bool (a, c) (StoreInhabit.store_record_inv h)
 
+private theorem basisRows_no_defn :
+    StoreInhabit.basisRows.all (fun e =>
+      match e.2.info with
+      | .defn _ => false
+      | .muts ms => ms.toList.all (fun m => match m with | .defn _ => false | _ => true)
+      | _ => true) = true := by
+  decide +kernel
+
 /-- Every record of `StoreInhabit.basisStore` satisfies `UnitLevelsAndParamsOk` at any blob env. -/
 theorem unitLevelsAndParamsOk_of_basis {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     {a : _root_.Address} {c : Ixon.Constant}
@@ -388,7 +396,8 @@ theorem unitLevelsAndParamsOk_of_basis {t : Ix.Kernel.RoleTable} {E₀ : Ixon.En
     UnitLevelsAndParamsOk t E₀ a c := by
   have hlv := basisRow_constLevelsOk hb
   have hpr := basisRow_constIndParamsOk hb
-  refine ⟨?_, ?_, ?_, ?_⟩
+  have hnd := List.all_eq_true.mp basisRows_no_defn (a, c) (StoreInhabit.store_record_inv hb)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro d hci hdk
     simp only [constLevelsOkBool, hci, hdk] at hlv
     change (decide (d.lvls.toNat < 4294967296) && exprUnivsOk c d.lvls.toNat d.value) = true at hlv
@@ -423,6 +432,12 @@ theorem unitLevelsAndParamsOk_of_basis {t : Ix.Kernel.RoleTable} {E₀ : Ixon.En
     intro j ru E_rd hj hr
     have hru := hm.2 ru (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hj))
     exact exprUnivsOk_sound hru hr
+  · intro d hci _ _ _
+    simp [hci] at hnd
+  · intro ms i d hci hi _ _ _
+    simp only [hci, List.all_eq_true] at hnd
+    have h := hnd (.defn d) (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hi))
+    cases h
 
 end IxVM.Refinement.Binding.FamilyRecon
 

@@ -1,5 +1,6 @@
 import IxVM_A_Refinement.Binding.FoldFamily
 import IxVM_A_Refinement.Binding.RunPredicate
+import IxVM_A_Refinement.Binding.StoreLevelsBasis
 
 /-! # Walked and stored record coverage at the six basis groups
 
@@ -99,7 +100,8 @@ theorem basisOverW_of_run (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
   have hc' : ∀ a, basisStore.consts.get? a = (Rs 6).consts.get? a := fun a => (hc a).symm
   have hb' : ∀ a, basisStore.blobs.get? a = (Rs 6).blobs.get? a := fun a => (hb a).symm
   exact ⟨basisEnv, bndOver_storeCongr hc' hb' (bndOver_basis_at L ht hpre hall),
-    walkedStored_basis ht hpre hc', recordsStored_basis ht hpre hc'⟩
+    walkedStored_basis ht hpre hc', recordsStored_basis ht hpre hc',
+    (storeLevelsParams_basis t).of_storeCongr hc'⟩
 
 /-- **The basis hypothesis for a binding run.** -/
 theorem basisOverW_bindingRun (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)

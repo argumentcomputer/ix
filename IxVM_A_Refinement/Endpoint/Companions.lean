@@ -1,5 +1,6 @@
 import IxVM_A_Refinement.Endpoint.ConsistencyCorollary
 import IxVM_A_Refinement.Core.Steps.Whnf
+import IxVM_A_Refinement.Ingress.ByteStream
 import IxVM_A_Refinement.Lib.Bytes
 import IxVM_A.Obs.KernelRoles
 import IxVM_A.Obs.KernelWhnf
@@ -427,6 +428,187 @@ theorem get_u64_le_stream :
         rw [hbytes, htail_eq]
         rfl
 
+private def gaNames : List String :=
+  ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7",
+   "b8", "b9", "b10", "b11", "b12", "b13", "b14", "b15",
+   "b16", "b17", "b18", "b19", "b20", "b21", "b22", "b23",
+   "b24", "b25", "b26", "b27", "b28", "b29", "b30", "b31"]
+
+private def gaEnd : Aiur.Generic.Expr F :=
+  .tuple [.store (.array (gaNames.map .var)), .var "s"]
+
+private def gaFrom : List String → String → Aiur.Generic.Expr F
+  | [], _ => gaEnd
+  | b :: bs, scr => .letValue (Ingress.consPat b "s") (.load (.var scr)) (gaFrom bs "s")
+
+private theorem get_address_body :
+    IxVM_A.IxonDeserialize.get_address.body = gaFrom gaNames "stream" := rfl
+
+private theorem s_notMem_gaNames : "s" ∉ gaNames := by
+  decide
+
+private theorem gaNames_nodup : gaNames.Nodup := by
+  decide
+
+private theorem gaVars_inv {locals : Environment F Nat} :
+    ∀ (names : List String) (xs : List UInt8),
+      Ingress.Bound locals names xs →
+      ∀ {before after : Heap F} {vs : List (SourceValue F)} {cs : List (Call F)},
+        ObsArgs W [] locals (names.map .var) before vs after cs →
+        vs = xs.map (fun b => .field (b.toNat : F)) ∧ after = before ∧ cs = []
+  | [], xs, hb, before, after, vs, cs, ev => by
+    cases hb
+    obtain ⟨rfl, rfl, rfl⟩ := ev.nil_inv
+    exact ⟨rfl, rfl, rfl⟩
+  | n :: ns, xs, hb, before, after, vs, cs, ev => by
+    cases hb with
+    | @cons _ x _ xs' hn hrest =>
+      obtain ⟨v, vs', m₁, c₁, c₂, rfl, dv, av, rfl⟩ := ev.cons_inv
+      obtain ⟨l₁, rfl, rfl⟩ := dv.var_inv
+      rw [hn] at l₁
+      injection l₁ with l₁; injection l₁ with _ hv
+      subst hv
+      obtain ⟨hvs, rfl, rfl⟩ := gaVars_inv ns xs' hrest av
+      have hbv : Ingress.bv x = .field (x.toNat : F) := rfl
+      rw [hbv, hvs]
+      exact ⟨rfl, rfl, rfl⟩
+
+private theorem gaEnd_inv {locals : Environment F Nat} {xs : List UInt8}
+    (hxlen : xs.length = 32)
+    (hb : Ingress.Bound locals gaNames xs)
+    {s_ptr : SourceValue F}
+    (hs : locals.find? (·.1 == "s") = some ("s", s_ptr))
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ev : ObsExpr W [] locals gaEnd h r h' cs) :
+    ∃ (a : Bytes.Address) (x_t : SourceValue F),
+      a.toList = xs ∧
+      r = .tuple [x_t, s_ptr] ∧
+      Bytes.RepAddressRef addrTy h' a x_t ∧
+      Heap.Extends h h' ∧ cs = [] := by
+  dsimp only [gaEnd] at ev
+  obtain ⟨tvals, atup, rfl⟩ := ev.tuple_inv
+  obtain ⟨x_t, vs₁, m₁, c₁, c₂, rfl, dt, atail, hc_top⟩ := atup.cons_inv
+  obtain ⟨arr_v, m_arr, darr, rfl, hm₁⟩ := dt.store_inv
+  obtain ⟨bvals, dvars, rfl⟩ := darr.array_inv
+  obtain ⟨hbvals, hm_arr, hcs_vars⟩ := gaVars_inv gaNames xs hb dvars
+  obtain ⟨x_s, vs₂, m₂, c₃, c₄, rfl, ds, anil, hc_tail⟩ := atail.cons_inv
+  obtain ⟨ls, hm₂, hc₃⟩ := ds.var_inv
+  rw [hs] at ls
+  injection ls with ls; injection ls with _ hxs
+  subst hxs
+  obtain ⟨rfl, hh', hc₄⟩ := anil.nil_inv
+  let bfn : UInt8 → SourceValue F := fun b => .field (b.toNat : F)
+  have hbvals' : bvals = xs.map bfn := hbvals
+  have hh'_eq : h' = h ++ [.tuple (xs.map bfn)] := by
+    rw [hh', hm₂, hm₁, hm_arr, hbvals']
+  have hcs_eq : cs = [] := by
+    rw [hc_top, hc_tail, hcs_vars, hc₃, hc₄]; rfl
+  let a : Bytes.Address := ⟨xs.toArray, by simp [hxlen]⟩
+  have halist : a.toList = xs := by simp [a, Vector.toList]
+  have hty : (Value.tuple (xs.map bfn) : SourceValue F).type = addrTy := by
+    have hrep : ((xs.map bfn).map (fun v : SourceValue F => v.type)) =
+        List.replicate 32 .field := by
+      apply List.ext_getElem (by simp [hxlen])
+      intro k hk₁ hk₂
+      rw [List.getElem_map, List.getElem_map, List.getElem_replicate]
+      simp [bfn, Value.type]
+    simp only [Value.type, addrTy]
+    exact congrArg Aiur.Ty.tuple hrep
+  rw [hh'_eq, hm_arr, hbvals']
+  refine ⟨a, .ptr (Value.tuple (xs.map bfn) : SourceValue F).type h.length,
+    halist, rfl, ?_, Heap.Extends.snoc h _, hcs_eq⟩
+  rw [hty]
+  exact ⟨h.length, Value.tuple (xs.map bfn), rfl, by simp,
+    Ingress.repAddress_iff.mpr (by simp [Ingress.digestV, bfn, halist])⟩
+
+private theorem gaFrom_inv :
+    ∀ (bs pre : List String) (ys : List UInt8)
+      {locals : Environment F Nat} {scr : String} {ptr : SourceValue F}
+      {bytes : List UInt8} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)},
+      pre.reverse ++ bs = gaNames →
+      Ingress.Bound locals pre ys →
+      (bs = [] → locals.find? (·.1 == "s") = some ("s", ptr)) →
+      (bs ≠ [] → locals.find? (·.1 == scr) = some (scr, ptr)) →
+      Ingress.Stream h bytes ptr →
+      ObsExpr W [] locals (gaFrom bs scr) h r h' cs →
+      ∃ (a : Bytes.Address) (xs rem : List UInt8) (x_t x_s2 : SourceValue F),
+        xs.length = bs.length ∧
+        bytes = xs ++ rem ∧
+        a.toList = ys.reverse ++ xs ∧
+        r = .tuple [x_t, x_s2] ∧
+        Bytes.RepAddressRef addrTy h' a x_t ∧
+        Ingress.Stream h' rem x_s2 ∧
+        Heap.Extends h h' ∧ cs = []
+  | [], pre, ys, locals, _, ptr, bytes, h, h', r, cs, hga, hb, hs0, _, hstr, ev => by
+    rw [List.append_nil] at hga
+    have hb_rev : Ingress.Bound locals gaNames ys.reverse :=
+      hga ▸ List.forall₂_reverse_iff.mpr hb
+    have hylen : ys.reverse.length = 32 := hb_rev.length_eq.symm
+    obtain ⟨a, x_t, halist, hr, hrep, ext, hcs⟩ := gaEnd_inv hylen hb_rev (hs0 rfl) ev
+    exact ⟨a, [], bytes, x_t, ptr, rfl, rfl, by simpa using halist, hr, hrep, hstr.mono ext, ext, hcs⟩
+  | b :: bs, pre, ys, locals, scr, ptr, bytes, h, h', r, cs, hga, hb, _, hscr, hstr, ev => by
+    simp only [gaFrom] at ev
+    obtain ⟨v, m₁, bnd, c₁, c₂, dx, mt, db, rfl⟩ := ev.letValue_inv
+    obtain ⟨p, dp, ld⟩ := dx.load_inv
+    obtain ⟨lp, rfl, rfl⟩ := dp.var_inv
+    rw [hscr (by simp)] at lp
+    injection lp with lp; injection lp with _ hp
+    subst hp
+    rcases Ingress.stream_inv hstr ld with ⟨rfl, rfl⟩ | ⟨x, rem0, tail, rfl, rfl, htail⟩
+    · rw [Ingress.consPat, Ingress.match_cons_nil] at mt; cases mt
+    · rw [Ingress.consPat, Ingress.match_cons_cons] at mt
+      injection mt with mt; injection mt with hbnd
+      subst hbnd
+      have hnd : (pre.reverse ++ b :: bs).Nodup := hga ▸ gaNames_nodup
+      have hb_not_pre : b ∉ pre := by
+        intro hm
+        exact (List.nodup_append.mp hnd).2.2 b (List.mem_reverse.mpr hm) b
+          (List.mem_cons_self ..) rfl
+      have hb_in_ga : b ∈ gaNames := by rw [← hga]; simp
+      have hs_ne_b : "s" ≠ b := fun heq => s_notMem_gaNames (heq ▸ hb_in_ga)
+      have hs_not_pre : "s" ∉ pre := by
+        intro hm
+        apply s_notMem_gaNames
+        rw [← hga]
+        exact List.mem_append_left _ (List.mem_reverse.mpr hm)
+      have hb_next : Ingress.Bound ([(b, Ingress.bv x), ("s", tail)] ++ locals) (b :: pre) (x :: ys) := by
+        refine .cons (by simp) (Ingress.bound_skip _ ?_ hb)
+        intro n hn e he
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+        rcases he with rfl | rfl
+        · intro heq; simp only at heq; exact hb_not_pre (heq ▸ hn)
+        · intro heq; simp only at heq; exact hs_not_pre (heq ▸ hn)
+      have hs_find : ([(b, Ingress.bv x), ("s", tail)] ++ locals).find? (·.1 == "s") = some ("s", tail) := by
+        have hbn : (b == "s") = false := beq_false_of_ne hs_ne_b.symm
+        simp [hbn]
+      have hga' : (b :: pre).reverse ++ bs = gaNames := by
+        rw [List.reverse_cons, List.append_assoc, List.singleton_append]
+        exact hga
+      obtain ⟨a, xs', rem, x_t, x_s2, hxslen, hrem_eq, halist, hr, hrep, hstr', ext, hcs⟩ :=
+        gaFrom_inv bs (b :: pre) (x :: ys) hga' hb_next (fun _ => hs_find) (fun _ => hs_find) htail db
+      exact ⟨a, x :: xs', rem, x_t, x_s2, by simp [hxslen], by simp [hrem_eq],
+        by simpa using halist, hr, hrep, hstr', ext, by simp [hcs]⟩
+
+private theorem get_address_spec_ep {s_ptr r : SourceValue F} {bytes : List UInt8}
+    {h h' : Heap F} {cs : List (Call F)}
+    (hs : Ingress.Stream h bytes s_ptr)
+    (ev : ObsFn W "IxonDeserialize::get_address" [s_ptr] h r h' cs) :
+    ∃ (a : Bytes.Address) (rem : List UInt8) (x_t x_s2 : SourceValue F),
+      bytes = a.toList ++ rem ∧
+      r = .tuple [x_t, x_s2] ∧
+      Bytes.RepAddressRef addrTy h' a x_t ∧
+      Ingress.Stream h' rem x_s2 ∧
+      Heap.Extends h h' ∧
+      cs = [] := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.IxonDeserialize.get_address.lookup
+    (by first | rfl | decide | simp [IxVM_A.IxonDeserialize.get_address, ControlLower.hasControl]) ev
+  rw [get_address_body] at d0
+  obtain ⟨a, xs, rem, x_t, x_s2, _, hbytes, halist, hr, hrep, hstr', ext, hcs⟩ :=
+    gaFrom_inv gaNames [] [] rfl .nil (fun h => nomatch h)
+      (fun _ => rfl) hs d0
+  simp only [List.reverse_nil, List.nil_append] at halist
+  exact ⟨a, rem, x_t, x_s2, by rw [halist]; exact hbytes, hr, hrep, hstr', ext, hcs⟩
+
 /-- `KernelRoles::skip_opt_circuit_ref` consumes either `0x00` (no circuit ref) or
 `0x01 || vk (32 bytes) || entry (8 bytes)` off the stream, matching `Ix.DynamicLink.deEvalAssumption`'s
 optional `CircuitRef` trailer byte-for-byte. -/
@@ -453,7 +635,7 @@ theorem skip_opt_circuit_ref_stream {s r : SourceValue F} {bytes : List UInt8}
     subst hb hm1
     obtain ⟨hb1, hm2⟩ := bv_eq_of_u8_to_field 1 ev_tf rfl
     subst hb1 hm2
-    obtain ⟨vk, rem2, _, _, hrem1_eq, htup, _, hrem2, ext_ga, _⟩ := Decl.get_address_spec hrem1 ev_ga
+    obtain ⟨vk, rem2, _, _, hrem1_eq, htup, _, hrem2, ext_ga, _⟩ := get_address_spec_ep hrem1 ev_ga
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     obtain ⟨_, hs3⟩ := htup
     rw [← hs3] at hrem2
@@ -592,17 +774,17 @@ theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
     subst hb1 hm_rb1
     obtain ⟨hb1_eq, hm_tf1⟩ := bv_eq_of_u8_to_field (0x0E : UInt8) ev_tf1 heq14
     subst hb1_eq hm_tf1
-    obtain ⟨lhs, rem2, _, _, hrem1_eq, ht1, hlhs, hrem2, ext_ga1, _⟩ := Decl.get_address_spec hrem1 ev_ga1
+    obtain ⟨lhs, rem2, _, _, hrem1_eq, ht1, hlhs, hrem2, ext_ga1, _⟩ := get_address_spec_ep hrem1 ev_ga1
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht1
     obtain ⟨hxl, hs2⟩ := ht1
     rw [← hxl] at hlhs
     rw [← hs2] at hrem2
-    obtain ⟨rhs, rem3, _, _, hrem2_eq, ht2, hrhs, hrem3, ext_ga2, _⟩ := Decl.get_address_spec hrem2 ev_ga2
+    obtain ⟨rhs, rem3, _, _, hrem2_eq, ht2, hrhs, hrem3, ext_ga2, _⟩ := get_address_spec_ep hrem2 ev_ga2
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht2
     obtain ⟨hxr, hs3⟩ := ht2
     rw [← hxr] at hrhs
     rw [← hs3] at hrem3
-    obtain ⟨typ, rem4, _, _, hrem3_eq, ht3, htyp, hrem4, ext_ga3, _⟩ := Decl.get_address_spec hrem3 ev_ga3
+    obtain ⟨typ, rem4, _, _, hrem3_eq, ht3, htyp, hrem4, ext_ga3, _⟩ := get_address_spec_ep hrem3 ev_ga3
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht3
     obtain ⟨hxt, hs4⟩ := ht3
     rw [← hxt] at htyp

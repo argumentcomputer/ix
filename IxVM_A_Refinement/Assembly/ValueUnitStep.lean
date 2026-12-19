@@ -243,7 +243,8 @@ theorem FoldClauseWith.consValue {L : Ix.Kernel.Env .anon → NativeFam .anon �
   have hnc : ∀ cv' nP' nF', cn ≠ .ctorInfo cv' nP' nF' := fun _ _ _ he => by
     rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he
   have hreg : FamRegistryWith.{u} L t E ⟨cn :: env.consts⟩ Reg :=
-    h.registry.step hL (fun V _ hm => Ix.Kernel.Model.EnvModelN.declRunJ V hm hd₀) hextE
+    h.registry.step hL (fun V _ hm => Ix.Kernel.Model.Uniform.EnvModelNU.declRunJ_ofCons V hm hd₀
+        hfresh (fun tbl he => hnt tbl.structName (by rw [he]; rfl)) hval.not_ind hnc) hextE
       (fun P cm ip cv caps hf hold _ _ _ => by
         rw [find_ind_cons_old hval.not_ind hf] at hold
         cases hold)

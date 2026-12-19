@@ -154,12 +154,14 @@ theorem FoldClauseWith.nativeNoRec {L : Ix.Kernel.Env .anon → NativeFam .anon 
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
         fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
-    (hind₂ : IndBlockFacts t E env₂) :
+    (hind₂ : IndBlockFacts t E env₂)
+    (halias : Ix.Kernel.Model.Uniform.AliasFormerGuard fam.p.nP fam.p.nIdx fam.p.resSort
+      fam.cvS fam.cvTa) :
     FoldClauseWith.{u} L t E lim env₂ (fun f => Reg f ∨ f = fam) := by
   have hinv₂ : Decl.PrefixInv.{u} E t lim env₂ :=
     PrefixInv.nativeNoRec_eta h.prefixInv hfacts hpin hna hres hloads
   exact FoldClauseWith.of_prefix hinv₂
-    (h.registry.install hL (fun V _ hm => hfacts.register V hm) hfacts.envExt hread
+    (h.registry.install hL (fun V _ hm => hfacts.registerNU V hm halias) hfacts.envExt hread
       hfacts.newInd hnewCtor hind₂)
     hkeys₂ (NativeNoRecFacts.auxRootSynced hpin hna hfacts h.auxRoot)
     (NativeNoRecFacts.lvClauses hpin hfacts ⟨h.thmLevels, h.storeArR⟩)
@@ -417,9 +419,11 @@ theorem NativeInstallOut.keeps {L : Ix.Kernel.Env .anon → NativeFam .anon → 
     rw [hO.cvT]; exact hO.cvT₀.2
   have hind₂ : IndBlockFacts t E ⟨new ++ env.consts⟩ :=
     IndBlockFacts.of_nativeNoRec hC.indBlocks htwf hO.facts.envExt hO.facts
-      (by rw [hfamT]; exact hfreshT) hrecB hrec.muts hrecF hfamT hfamLps hreadF.lps hreadF.stored
-      hO.lenA (fun j cA hcA => (hctorsA j cA hcA).1) hO.facts.newInd hO.facts.newCtor
-  exact hC.nativeNoRec hL hO.facts hpin hna hres hloads hkeys₂ hreadF hnewCtor hind₂
+      (by rw [hfamT]; exact hfreshT) hrecB hrec.muts hrecF hfamT hO.nP hO.nIdx hfamLps hreadF.lps
+      hreadF.sort (hinv₂.store.store.wf _ (Ix.Kernel.Semantics.Env.find?_mem hreadF.stored.former)).1
+      (Or.inl rfl) hreadF.stored hO.lenA (fun j cA hcA => (hctorsA j cA hcA).1)
+      hO.facts.newInd hO.facts.newCtor
+  exact hC.nativeNoRec hL hO.facts hpin hna hres hloads hkeys₂ hreadF hnewCtor hind₂ (Or.inl rfl)
 
 /-! ## The install's output from the walk's member check -/
 

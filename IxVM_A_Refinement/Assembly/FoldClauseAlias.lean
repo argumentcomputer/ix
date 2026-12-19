@@ -118,9 +118,14 @@ theorem FoldClauseWith.aliasInstall {blk : List (ConstantInfo .anon)} {nP nIdx :
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
         fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
     (hind₂ : IndBlockFacts t E env₂) :
-    FoldClauseWith.{u} FormerOpenTraceAt t E lim env₂ (fun f => Reg f ∨ f = fam) :=
-  h.nativeAt linkLaws_formerOpenTrace hfacts hpin hna hres hloads heta hkeys₂
-    (hread.withLink hfollow) hnewCtor hind₂
+    FoldClauseWith.{u} FormerOpenTraceAt t E lim env₂ (fun f => Reg f ∨ f = fam) := by
+  have hinv₂ : Decl.PrefixInv.{u} E t lim env₂ :=
+    PrefixInv.nativeAt h.prefixInv hfacts hpin hna hres hloads heta
+  have hc := hinv₂.store.store.wf _ (Ix.Kernel.Semantics.Env.find?_mem hread.stored.former)
+  obtain ⟨bs, hsortTa⟩ := hread.sort
+  have halias := hfollow.aliasFormerGuard (fvarIdxLt_of_closed 0 hc.1) hc.2.2.2.1 hsortTa
+  exact h.nativeAt linkLaws_formerOpenTrace hfacts hpin hna hres hloads heta hkeys₂
+    (hread.withLink hfollow) hnewCtor hind₂ halias
 
 end
 

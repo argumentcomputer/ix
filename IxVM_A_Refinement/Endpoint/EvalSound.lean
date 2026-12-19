@@ -3289,18 +3289,16 @@ private theorem checkedLimAt_not_muts {calls : List (Call F)} {bAddr a : _root_.
     obtain ⟨_, hv_bad, _⟩ := hinfo_r
     simp at hv_bad
 
-/-- **Family-graph fold exposing `Decl.PrefixInv` and `UsedRefsStored`**: runs `Typing.familyFold`
-with `FamilyRecsModeled` (identical to `Typing.typing_skeleton_core_family_modeled`), returning the
-merged store `E`, final environment `env`, `FoldInv` (which includes `hFI.inv : Decl.PrefixInv`),
-seed coverage, and `UsedRefsStored` for every top-walked `SourceSafe` record. -/
-private theorem familyFold_with_prefixInv
+/-- **Plain typing fold exposing `Decl.PrefixInv` and `UsedRefsStored`**: runs `Typing.typingFold`
+(mirroring `Binding.typing_skeleton_core_lim`) and retains the merged store `E`, final environment
+`env`, `FoldInv` (which includes `hFI.inv : Decl.PrefixInv`), seed coverage, and `UsedRefsStored`
+for every top-walked `SourceSafe` record. -/
+private theorem plainFold_with_prefixInv
     {t : Ix.Kernel.RoleTable} {R E₀ : Ixon.Env} {envT : Ix.Kernel.Env .anon}
     {seeds : List _root_.Address} {calls : List (Call F)} {bAddr : _root_.Address}
     {Top : _root_.Address → Prop} {rank : _root_.Address → Nat}
     {V : View} {extra : List ByteArray}
     {X : Ixon.Env → Ix.Kernel.Env .anon → Prop} {lim : Option Nat}
-    {fam twin : _root_.Address → Option _root_.Address}
-    {adv : _root_.Address → _root_.Address → Prop} {Inner : _root_.Address → Prop}
     (hshape : TableShape.{u} t (fun _ => True) R envT)
     (hinvL : ∀ E, Typing.RecordsFor R E → Decl.PrefixInv.{u} E t lim envT)
     (hwholeL : ∀ E, Typing.RecordsFor R E →
@@ -3314,35 +3312,15 @@ private theorem familyFold_with_prefixInv
     (hnc : ¬ CollisionWith V extra R calls) (hS : LoadedReads.RunStore calls E₀)
     (hW : Claim.TopWalkCore calls bAddr t seeds E₀ lim Top rank)
     (hG : Typing.TopGraph t E₀ seeds Top rank)
-    (hF : Typing.FamilyGraph t envT E₀ Top rank fam twin adv Inner)
-    (hstepTop : ∀ E, Typing.StepCtx.{u} calls t R envT E₀ E → ∀ A c, Top A →
-      Typing.Unclaimed fam A → recordOf E₀ A = some c → InLogic c → Typing.UnitKind c →
-      fam A = none → twin A = none → Typing.UnitStep.{u} (X E) t envT E₀ E lim A c)
-    (hstepInner : ∀ E, Typing.StepCtx.{u} calls t R envT E₀ E → ∀ A c, Inner A →
-      Typing.Unclaimed fam A → recordOf E₀ A = some c → InLogic c → Typing.UnitKind c →
-      fam A = none → twin A = none → Typing.UnitStep.{u} (X E) t envT E₀ E lim A c)
-    (hstepFam : ∀ E, Typing.StepCtx.{u} calls t R envT E₀ E → ∀ A c rb crb rs, Top A →
-      recordOf E₀ A = some c → InLogic c → Typing.UnitKind c → fam A = some rb →
-      Typing.FamRecRecord E₀ rb crb rs →
-      Typing.UnitStepFamily.{u} (fun env => X E env ∧ Typing.TwinFamily.FamilyRecsModeled t E₀ fam env)
-        t envT E₀ E lim A c rb crb (adv A))
-    (hstepTwin : ∀ E, Typing.StepCtx.{u} calls t R envT E₀ E → ∀ A c B rb crb,
-      Typing.Walked Top Inner A → recordOf E₀ A = some c → InLogic c → twin A = some B →
-      fam B = some rb → recordOf E₀ rb = some crb →
-      Typing.UnitStepTwin.{u} (fun env => X E env ∧ Typing.TwinFamily.FamilyRecsModeled t E₀ fam env)
-        t envT E₀ E lim A c rb crb)
-    (hstepTwinStored : ∀ E, Typing.StepCtx.{u} calls t R envT E₀ E → ∀ A c B,
-      Typing.Walked Top Inner A → recordOf E₀ A = some c → InLogic c → twin A = some B →
-      fam B = none →
-      Typing.UnitStep.{u} (fun env => X E env ∧ Typing.TwinFamily.FamilyRecsModeled t E₀ fam env)
-        t envT E₀ E lim A c) :
+    (hstep : ∀ E, Typing.StepCtx.{u} calls t R envT E₀ E → ∀ A c, Top A →
+      recordOf E₀ A = some c → InLogic c → Typing.UnitKind c →
+      Typing.UnitStep.{u} (X E) t envT E₀ E lim A c) :
     ∃ (E : Ixon.Env) (env : Ix.Kernel.Env .anon),
       Typing.Merged E₀ R E ∧
       (∀ a c, recordOf E₀ a = some c → recordOf E a = some c) ∧
       (∀ a bs, E₀.blobs.get? a = some bs → E.blobs.get? a = some bs) ∧
       Good ⟨E, env, t, lim⟩ calls ∧
-      Typing.FoldInv.{u} (fun env => X E env ∧ Typing.TwinFamily.FamilyRecsModeled t E₀ fam env)
-        t E₀ R E lim env ∧
+      Typing.FoldInv.{u} (X E) t E₀ R E lim env ∧
       (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
       (∀ a ∈ seeds, ∀ a', SeedConstant E₀ a a' →
         ∃ ci, env.find? (Core.keyOf t a') = some ci ∧
@@ -3383,32 +3361,41 @@ private theorem familyFold_with_prefixInv
   have hblob := Typing.blobs_agree hload hnc
   have hinvT : Decl.PrefixInv.{u} E t lim envT := hinvL E hrf
   have hwhole := hwholeL E hrf
-  obtain ⟨us, hus⟩ := Typing.exists_list_of_records E₀ (Typing.IsUnit t envT E₀ Top Inner fam)
-    (fun A hA => by obtain ⟨-, -, c, hc, -⟩ := hA; exact ⟨c, hc⟩)
-  let X' : Ix.Kernel.Env .anon → Prop := fun env => X E env ∧ Typing.TwinFamily.FamilyRecsModeled t E₀ fam env
-  have h₀ : Typing.FoldInv.{u} X' t E₀ R E lim envT :=
-    ⟨hshape.reading.nodup, hinvT, ⟨hX E hrf, Typing.TwinFamily.familyRecsModeled_start hF⟩,
+  obtain ⟨us, hus⟩ := Typing.exists_list_of_records E₀ (Typing.IsAnchor t envT E₀ Top)
+    (fun A hA => hG.record A hA.1)
+  have h₀ : Typing.FoldInv.{u} (X E) t E₀ R E lim envT :=
+    ⟨hshape.reading.nodup, hinvT, hX E hrf,
       Typing.provenance_over_witness hrec hblob hshape.reading.provenance⟩
-  have hstep : ∀ A c, Typing.Walked Top Inner A → Typing.Unclaimed fam A →
-      recordOf E₀ A = some c → InLogic c → Typing.UnitKind c → fam A = none → twin A = none →
-      Typing.UnitStep.{u} X' t envT E₀ E lim A c := by
-    intro A c hW' hU hc hlog hkind hfa htw
-    rcases hW' with hT | hI
-    · exact Typing.TwinFamily.unitStep_keepsFamilyRecsModeled hG hF hroles (Or.inl hT) hU hc
-        (hstepTop E hctx A c hT hU hc hlog hkind hfa htw)
-    · exact Typing.TwinFamily.unitStep_keepsFamilyRecsModeled hG hF hroles (Or.inr hI) hU hc
-        (hstepInner E hctx A c hI hU hc hlog hkind hfa htw)
+  have hown : (Typing.typingFold.{u} (X E) t E₀ R E lim rank).OwnsApart us := by
+    intro A hA A' hA' x hx hx'
+    obtain ⟨c, hc, hca⟩ := hx
+    obtain ⟨c', hc', hca'⟩ := hx'
+    exact hG.owns_apart ((hus A).mp hA).1 ((hus A').mp hA').1 hc hc' hca hca'
+  have hfreshT : (Typing.typingFold.{u} (X E) t E₀ R E lim rank).FreshAt envT us := by
+    intro A hA x hx hst
+    obtain ⟨c, hc, hca⟩ := hx
+    exact Typing.anchor_fresh hG hwhole hrun ((hus A).mp hA) hc hca hst
   obtain ⟨env, hinv, hext, hdone, -⟩ :=
-    (Typing.familyFold.{u} X' t E₀ R E lim rank fam twin adv).run h₀
-      (Typing.owns_apart_family hG hF hus) (Typing.fresh_at_family hG hF hwhole hrun hus)
-      (Typing.needs_earlier_family hG hF hshape htwf hus)
-      (Typing.fold_steps_family hG hF hshape htwf hroles hwhole hrun hus hstep
-        (hstepFam E hctx) (hstepTwin E hctx) (hstepTwinStored E hctx))
-  have hFI : Typing.FoldInv.{u} X' t E₀ R E lim env := hinv
+    (Typing.typingFold.{u} (X E) t E₀ R E lim rank).run h₀ hown hfreshT
+      (Typing.needs_earlier hG hshape htwf hus)
+      (Typing.fold_steps hG hshape htwf hroles hwhole hrun hus (hstep E hctx))
+  have hFI : Typing.FoldInv.{u} (X E) t E₀ R E lim env := hinv
   have hextT : ∀ ci ∈ envT.consts, ci ∈ env.consts := hext
+  have hpost : ∀ (A : _root_.Address) (cA : Ixon.Constant) (y : _root_.Address), A ∈ us →
+      recordOf E₀ A = some cA → Typing.ConstAddrOf A cA y →
+      ∃ ci, env.find? (Core.keyOf t y) = some ci ∧
+        (PinnedBasis ci ∨ KeptIn t (storeOver E₀ R) (blobOver E₀ R) y ci) := by
+    intro A cA y hA hcA hca
+    have hP : ∀ c, recordOf E₀ A = some c → ∀ x, Typing.ConstAddrOf A c x →
+        ∃ ci ∈ env.consts, ci.name = IxVM.Consistency.keyOf t x ∧
+          KeptIn t (storeOver E₀ R) (blobOver E₀ R) x ci := (hdone A hA).2
+    obtain ⟨ci, hci, hname, hk⟩ := hP cA hcA y hca
+    have hf := Typing.find_of_mem_nodup hFI.nodup hci
+    rw [hname] at hf
+    exact ⟨ci, hf, Or.inr hk⟩
   refine ⟨E, env, hM, hrun_recOf, hrun_blob,
     hM.good hload hshape.zeroFree hextra hnc hb env t lim, hFI, hextT, ?_, ?_⟩
-  · -- Seed coverage (identical to `typing_skeleton_core_family`)
+  · -- Seed coverage (identical to `Binding.typing_skeleton_core_lim`)
     intro a ha a' hsc
     have hTa := hG.seedsTop a ha
     obtain ⟨c, hc⟩ := hG.record a hTa
@@ -3420,26 +3407,21 @@ private theorem familyFold_with_prefixInv
       have hf := Typing.find_of_mem_nodup hFI.nodup (hextT ci hci)
       rw [hname] at hf
       exact ⟨ci, hf, Typing.stored_provenance hroles hrec hblob hshape.reading.provenance hfT⟩
-    · have hown : ∃ b ∈ us, Typing.FamOwns E₀ fam b a' := by
-        rcases hsc with ⟨haa, hnm⟩ | ⟨c', ms, i, m, hc', hms, hm, hx⟩
-        · rw [haa] at hst; rw [haa]
-          rcases Typing.kind_cases c with hsa | hpr | hbl
-          · exact Typing.owner_of_top_const hG hF hus hTa hc hlogc (Or.inl ⟨rfl, hsa⟩) hst
-          · obtain ⟨hTB, -⟩ := hG.owner a c hTa hc hpr
-            obtain ⟨cb, hcb, hconst⟩ := hG.projMember a c hTa hc hpr
-            exact Typing.owner_of_top_const hG hF hus hTB hcb (hlogB cb hcb) hconst hst
-          · obtain ⟨ms, hms⟩ := hbl
-            exact absurd hms (hnm c ms hc)
-        · rw [hc] at hc'
-          have hcc : c = c' := Option.some.inj hc'
-          rw [← hcc] at hms
-          exact Typing.owner_of_top_const hG hF hus hTa hc hlogc
-            (Or.inr ⟨ms, i, m, hms, hm, hx⟩) hst
-      obtain ⟨b, hb', hbo⟩ := hown
-      obtain ⟨ci, hci, hname, hk⟩ := (hdone b hb').2 a' hbo
-      have hf := Typing.find_of_mem_nodup hFI.nodup hci
-      rw [hname] at hf
-      exact ⟨ci, hf, Or.inr hk⟩
+    · rcases hsc with ⟨haa, hnm⟩ | ⟨c', ms, i, m, hc', hms, hm, hx⟩
+      · rw [haa] at hst; rw [haa]
+        rcases Typing.kind_cases c with hsa | hpr | hbl
+        · exact hpost a c a ((hus a).mpr ⟨hTa, c, hc, hlogc, a, Or.inl ⟨rfl, hsa⟩, hst⟩) hc
+            (Or.inl ⟨rfl, hsa⟩)
+        · obtain ⟨hTB, -⟩ := hG.owner a c hTa hc hpr
+          obtain ⟨cb, hcb, hconst⟩ := hG.projMember a c hTa hc hpr
+          exact hpost _ cb a ((hus _).mpr ⟨hTB, cb, hcb, hlogB cb hcb, a, hconst, hst⟩) hcb hconst
+        · obtain ⟨ms, hms⟩ := hbl
+          exact absurd hms (hnm c ms hc)
+      · rw [hc] at hc'
+        have hcc : c = c' := Option.some.inj hc'
+        rw [← hcc] at hms
+        have hca : Typing.ConstAddrOf a c a' := Or.inr ⟨ms, i, m, hms, hm, hx⟩
+        exact hpost a c a' ((hus a).mpr ⟨hTa, c, hc, hlogc, a', hca, hst⟩) hc hca
   · -- `UsedRefsStored t env c` for every top-walked `SourceSafe` record
     intro a c hTa hsafeA hc i hi x hx
     have hused : Typing.UsedRef E₀ a x := ⟨c, i, hc, hi, by simpa using hx⟩
@@ -3454,16 +3436,17 @@ private theorem familyFold_with_prefixInv
           · obtain ⟨cx, hcx⟩ := hG.record x hTx
             have hnb := hW.refsNotBlock a x hTa hused hcov' cx hcx
             have hsafeX := hW.safeRefs a x hTa hsafeA hused hcov' cx hcx
-            have hown_x : ∃ b ∈ us, Typing.FamOwns E₀ fam b x := by
-              rcases Typing.kind_cases cx with hsa | hpr | hbl
-              · exact Typing.owner_of_top_const hG hF hus hTx hcx hsafeX.1 (Or.inl ⟨rfl, hsa⟩) hstT
-              · obtain ⟨hTB, -⟩ := hG.owner x cx hTx hcx hpr
-                obtain ⟨cb, hcb, hconst⟩ := hG.projMember x cx hTx hcx hpr
-                exact Typing.owner_of_top_const hG hF hus hTB hcb (hsafeX.2 cb hcb) hconst hstT
-              · exact absurd hbl hnb
-            obtain ⟨b, hb', hbo⟩ := hown_x
-            obtain ⟨ci, hci, hname, _⟩ := (hdone b hb').2 x hbo
-            exact ⟨ci, hci, hname⟩
+            rcases Typing.kind_cases cx with hsa | hpr | hbl
+            · have hA : x ∈ us := (hus x).mpr ⟨hTx, cx, hcx, hsafeX.1, x, Or.inl ⟨rfl, hsa⟩, hstT⟩
+              obtain ⟨ci, hci, hname, _⟩ := (hdone x hA).2 cx hcx x (Or.inl ⟨rfl, hsa⟩)
+              exact ⟨ci, hci, hname⟩
+            · obtain ⟨hTB, -⟩ := hG.owner x cx hTx hcx hpr
+              obtain ⟨cb, hcb, hconst⟩ := hG.projMember x cx hTx hcx hpr
+              have hA : Ix.Cert.ownerOf x cx ∈ us :=
+                (hus _).mpr ⟨hTB, cb, hcb, hsafeX.2 cb hcb, x, hconst, hstT⟩
+              obtain ⟨ci, hci, hname, _⟩ := (hdone _ hA).2 cb hcb x hconst
+              exact ⟨ci, hci, hname⟩
+            · exact absurd hbl hnb
       · obtain ⟨ci, hci, hname⟩ := Typing.covered_stored hshape htwf hcov
         exact ⟨ci, hextT ci hci, hname⟩
     obtain ⟨ci, hci, hname⟩ := hstored_x
@@ -3504,22 +3487,9 @@ theorem verify_claim_eval_sound :
   obtain ⟨_, _, hax_none, _⟩ := hscope
   have hcA : ∀ cl ∈ callsA, cl ∈ callsA ++ callsB := fun cl h => List.mem_append.mpr (Or.inl h)
   have hcB : ∀ cl ∈ callsB, cl ∈ callsA ++ callsB := fun cl h => List.mem_append.mpr (Or.inr h)
-  -- 1. Discharge the binding run via the exact unconditional binding skeleton of `ComposedResidual`
-  have hB : BindingSpecOn.{u} (Binding.OverWFam.{u} Typing.FormerOpenTraceAt) callsB dB :=
-    Binding.binding_skeleton_overW
-      (Binding.bindingClaimExport_of_table_and_stores Binding.loadedTableAdmits
-        Binding.loadedTablePinsPrelude Binding.FamilyRecon.groupStoresOfRun_closed
-        dB valueB heapB callsB evB hbB)
-      (Binding.basisOverW_bindingRun Typing.FormerOpenTraceAt callsB)
-      (Binding.admitsChain_bindingRun callsB)
-      (Binding.admitsReadsChain_bindingRun callsB)
-      (fun _ _ _ h => h.families)
-      (Binding.groupClosureFamily_of_steps Binding.closureUnitSteps_bindingRun
-        (Typing.FamilyAlias.closureFamilySteps_of_checkRow Typing.FamilyAlias.closureFamilyCheck_of_run)
-        Typing.TwinFamily.closureTwinSteps_closed callsB)
-      (Binding.groupWithoutRoleUnit_bindingRun.{u} callsB)
-      (Binding.operationRoleUnitW_of_projFree.{u} Binding.certProjFree_bindingRun callsB)
-      (Binding.standardAxiomRoleUnitW_closed callsB)
+  -- 1. Discharge the binding run via the checked-route binding skeleton of `ComposedResidual`
+  have hB : BindingSpecOn.{u} (Binding.OverWLP.{u} Typing.FormerOpenTraceAt) callsB dB :=
+    bindingSpecOn_overWLP.{u} evB hbB
   rcases hB bytesB spec a deB dgB V with hcolB | ⟨tb, t, R, envT, htb, hadm, hall, hloadB, hW_tbl⟩
   · exact Or.inl (hashedCollision_mono (fun x hx => Or.inl (List.mem_cons_of_mem _ hx)) hcB hcolB)
   -- Also extract `RoleVal.ValidateBindingIn callsB a` for inert-role exclusion on `input`/`output`
@@ -3585,54 +3555,28 @@ theorem verify_claim_eval_sound :
     ⟨ctx.binding, hW_reach, hG_reach⟩
   have hS : LoadedReads.RunStore callsA E₀ := hW_reach.runStore
   have hH : LoadedReads.HashedRecordsStored callsA E₀ := hW_reach.hashedStored
-  -- 4. Instantiate `Typing.familySteps_closedWF` with the exact unconditional steps of `ComposedResidual`
+  -- 4. Run `plainFold_with_prefixInv` with the checked-route unit steps of `ComposedResidual`
   have ht : t.check = .ok () :=
     ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
   have hextra : ∀ x ∈ committedFootprint, x ∈ bytesA :: tb :: committedFootprint :=
     fun x hx => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx)
   have hF_bd : Binding.BoundaryFacts t (fun _ => True) R envT := hW_tbl.facts.1.1
-  obtain ⟨Reg, hR_reg⟩ := hW_tbl.facts.1.2
-  obtain ⟨famOf, hSF⟩ := hW_tbl.facts.2
+  have hO_bd : Binding.FoldClauseOver.{u} Typing.FormerOpenTraceAt t (fun _ => True) R envT :=
+    hW_tbl.facts.1.2
+  have hLP_bd : Binding.StoreLevelsParams t R := hW_tbl.facts.2
   have hc_lim : Binding.Carried (some 77) := Binding.carried_of_typingLim (Or.inl rfl)
-  obtain ⟨E_m, hM_m⟩ := Typing.merged_exists E₀ R
-  have hctx_m : Typing.StepCtx.{u} callsA t R envT E₀ E_m :=
-    ⟨hW_tbl.shape,
-      hM_m.recordsFor hS.loaded hS.decoded hW_tbl.shape.committed hextra hncA,
-      fun a c h => hM_m.run_record hS.loaded hS.decoded hextra hncA h,
-      fun a b h => hM_m.run_blob hS.loaded hncA h,
-      fun env lim => hM_m.good hS.loaded hW_tbl.shape.zeroFree hextra hncA hbA env t lim⟩
-  have hEnvWF : Ix.Kernel.EnvWF envT :=
-    (hR_reg E_m hctx_m.recordsFor (some 77) hc_lim (Typing.limWithin_all t (some 77))).prefixInv.store.store.wf
-  have hstepsA : Typing.FamilyStepsFamFull.{u} Typing.FormerOpenTraceAt callsA (Claim.TopWalk callsA) :=
-    Typing.familySteps_closedWF
-      Typing.storedFormAt_recon
-      (Typing.innerStepsChecked_of_kinds
-        (Typing.nativeBlockTelescope_checked Typing.linkLaws_formerOpenTrace Core.projGuardRunReading))
-      (Typing.FamilyAlias.familyBlockRow_of_check Typing.linkLaws_formerOpenTrace
-        Typing.FamilyAlias.familyBlockCheckRow_of_run)
-      Typing.TwinFamily.familyTwinWF_closed
-      (standaloneDefinition_foldExtra Typing.linkLaws_formerOpenTrace)
-      (standaloneTheoremOrOpaque_foldExtra Typing.linkLaws_formerOpenTrace)
-      (standaloneRecursor_of_freshNotBasis freshRecursorMajorNotBasis_walked)
-      (definitionBlock_of_nonempty (definitionBlock_foldExtra Typing.linkLaws_formerOpenTrace))
-      (Typing.nativeBlockTelescope_walked Typing.linkLaws_formerOpenTrace Core.projGuardRunReading)
-      Typing.nativeBlockAlias_walked
-      nativeBlockOtherTelescope_step
-      callsA
-      (Typing.FamCallsModeled.of_verifyClaim evA)
-  obtain ⟨rank', fam, twin, adv, Inner, hWalk', hFG, hTopStep, hInnerStep, hFamStep, hTwinStep,
-    hTwinStoredStep⟩ :=
-    hstepsA t [input, output] E₀ (some 77) Top rank₀ hWalk₀ R envT hW_tbl.shape famOf hSF
-      (Typing.records_agree hS.loaded hncA) ⟨E_m, hctx_m⟩ hEnvWF hF_bd.whole
-  obtain ⟨bAddr', hW', hG'⟩ := hWalk'
-  -- 5. Run `familyFold_with_prefixInv` to obtain `E`, `env`, `hFI.inv : PrefixInv`, and `UsedRefsStored`
+  have hInv_bd : ∀ E, Typing.RecordsFor R E → Decl.PrefixInv.{u} E t (some 77) envT := by
+    intro E hE
+    obtain ⟨Reg, h⟩ := hO_bd.clauseAt hE hc_lim (Typing.limWithin_all t (some 77))
+    exact h.prefixInv
   obtain ⟨E, env, hM, hrun_rec, hrun_blob, hgood, hFI, hextT, hseeds, hused⟩ :=
-    familyFold_with_prefixInv (X := fun E => Typing.FoldExtra.{u} Typing.FormerOpenTraceAt t E)
-      hW_tbl.shape
-      (fun E hE => (hR_reg E hE (some 77) hc_lim (Typing.limWithin_all t (some 77))).prefixInv)
-      hF_bd.whole
-      (fun E hE => (hR_reg E hE (some 77) hc_lim (Typing.limWithin_all t (some 77))).extra)
-      ht hbA hextra hncA hS hW' hG' hFG hTopStep hInnerStep hFamStep hTwinStep hTwinStoredStep
+    plainFold_with_prefixInv
+      (X := fun E => Typing.FoldExtraUse.{u} Typing.FormerOpenTraceAt t R E₀ Top E)
+      hW_tbl.shape hInv_bd hF_bd.whole
+      (fun E hE => foldExtraUse_of_overWLP ht hW_tbl hc_lim hE)
+      ht hbA hextra hncA hS hW_reach hG_reach
+      (fun E hctx => unitSteps_checked.{u} callsA t [input, output] E₀ (some 77) Top rank₀
+        hWalk₀ R envT E hctx hLP_bd)
   -- 6. Discharge the `run_eval_sound` side conditions (`hchk_in`, `hchk_out`, `hused_in`, `hused_out`, `hnot_pin_in`)
   have hT_in : Top input := hW_reach.seedsTop input (by simp)
   have hT_out : Top output := hW_reach.seedsTop output (by simp)

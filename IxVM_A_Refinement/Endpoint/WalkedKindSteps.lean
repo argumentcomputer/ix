@@ -24,7 +24,7 @@ import IxVM_A_Refinement.Endpoint.WalkedUnit
 The steps of the kinds of top-walked unit that are proved at the fold's clause, stated as
 `WalkedUnitStep`, and the case split of a top-walked unit by the form of its record. The
 composed statement (`IxVMRefinement.Endpoint.ComposedResidual`) takes them through the typing
-half over the family graph (`IxVMRefinement.FamilyGraph.Composition`), which imports this module
+half (`IxVM_A_Refinement.Endpoint.ComposedResidual`), which imports this module
 and is imported by the composed statement.
 
 * `unitSteps_of_kinds`: what every unit's step reads of the walk (the table's check, the run

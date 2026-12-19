@@ -1,4 +1,5 @@
 import IxCK.Kernel.CheckerBase
+import IxCK.Kernel.Model.Inductives.Uniform.BlockChecked
 
 /-! # `ConstsAtLevels` and Pi-Peeling Invariance
 
@@ -216,5 +217,33 @@ theorem stripPis_instantiateLevelParams {md : Mode} {lps : List LevelParam} {us 
   | _ + 1, .const _ _, _, _, h | _ + 1, .lit _, _, _, h | _ + 1, .app _ _, _, _, h
   | _ + 1, .lam _ _ _, _, _, h | _ + 1, .letE _ _ _ _, _, _, h | _ + 1, .proj _ _ _, _, _, h => by
     simp [Expr.stripPis] at h
+
+/-- `rulesJW` refined so every `whnf` derivation carries the scoping invariant
+(`looseBVarsBounded 0 = true ∧ fvarsBelow d`) proved from `Tm` at every
+`KernelModeled::check_modeled_pos_aug` reduction site. -/
+def rulesJWFramed {md : Mode} : Ix.Kernel.Model.Uniform.JudgementsW md :=
+  { Ix.Kernel.Model.Uniform.rulesJW with
+    whnf := fun env d e w =>
+      Ix.Kernel.Model.Uniform.rulesJW.whnf env d e w ∧
+      w.looseBVarsBounded 0 = true ∧ w.fvarsBelow d }
+
+/-- Forgetful homomorphism from `rulesJWFramed` to `rulesJW`. -/
+theorem rulesJWFramed_to_rulesJW {md : Mode} :
+    Ix.Kernel.Model.Uniform.JudgementsWHom (@rulesJWFramed md) Ix.Kernel.Model.Uniform.rulesJW where
+  infer h := h
+  sort h := h
+  defeq h := h
+  annot h := h
+  isZero h := h
+  whnf h := h.1
+
+/-- Environment weakening for `rulesJWFramed`. -/
+theorem judgementsWWeaken_rulesJWFramed {md : Mode} :
+    Ix.Kernel.Model.Uniform.JudgementsWWeaken (@rulesJWFramed md) where
+  infer hext h := Ix.Kernel.Model.Uniform.judgementsWWeaken_rulesJW.infer hext h
+  sort hext h := Ix.Kernel.Model.Uniform.judgementsWWeaken_rulesJW.sort hext h
+  defeq hext h := Ix.Kernel.Model.Uniform.judgementsWWeaken_rulesJW.defeq hext h
+  annot hext h := Ix.Kernel.Model.Uniform.judgementsWWeaken_rulesJW.annot hext h
+  whnf hext h := ⟨Ix.Kernel.Model.Uniform.judgementsWWeaken_rulesJW.whnf hext h.1, h.2⟩
 
 end IxVM.Refinement.Decl

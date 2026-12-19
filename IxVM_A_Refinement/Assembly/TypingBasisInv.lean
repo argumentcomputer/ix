@@ -1,6 +1,7 @@
 import IxVM_A_Refinement.Assembly.TypingFacts
 import IxVM_A_Refinement.Decl.DeclWalkedConst
 import IxVM_A_Refinement.StatementRel.BasisRowStore
+import IxCK.Kernel.Model.Inductives.Uniform.NativeBridge
 
 /-! # The invariant's environment fields at the environment of the pins
 
@@ -169,6 +170,29 @@ theorem basisEnv_decl : ∀ (V : Type u) [Ix.Kernel.SetTheory V], Decl.FullDeclI
   have h5 : Decl.FullDeclInv V TableInhabit.basisEnv5 :=
     (basis_step_inv .falseK (fun h => nomatch h) fresh_false).1 V h4
   exact (basis_step_inv .quotK (fun _ => TableInhabit.basisEnv5_eq) fresh_quot).1 V h5
+
+/-- **The unified native+uniform model invariant `EnvModelNU` holds at the environment of the
+pins**, in every set theory: the six pinned basis steps from `Env.empty`. -/
+theorem basisEnv_modelNU :
+    ∀ (V : Type u) [Ix.Kernel.SetTheory V],
+      Ix.Kernel.Model.Uniform.EnvModelNU V .verified basisEnv (fun _ => False) := by
+  intro V _
+  have h0 : Ix.Kernel.Model.Uniform.EnvModelNU (md := .anon) V .verified Ix.Kernel.Env.empty
+      (fun _ => False) :=
+    Ix.Kernel.Model.Uniform.EnvModelNU.empty (md := .anon) V .verified
+  have h1 := Ix.Kernel.Model.Uniform.EnvModelNU.basisStep V h0
+    (Decl.basis_step_of_fresh (d := .basisDecl .eqK) .eqK rfl (fun h => nomatch h) fresh_eq).1
+  have h2 := Ix.Kernel.Model.Uniform.EnvModelNU.basisStep V h1
+    (Decl.basis_step_of_fresh (d := .basisDecl .natK) .natK rfl (fun h => nomatch h) fresh_nat).1
+  have h3 := Ix.Kernel.Model.Uniform.EnvModelNU.basisStep V h2
+    (Decl.basis_step_of_fresh (d := .basisDecl .punitK) .punitK rfl (fun h => nomatch h) fresh_punit).1
+  have h4 := Ix.Kernel.Model.Uniform.EnvModelNU.basisStep V h3
+    (Decl.basis_step_of_fresh (d := .basisDecl .emptyK) .emptyK rfl (fun h => nomatch h) fresh_empty).1
+  have h5 := Ix.Kernel.Model.Uniform.EnvModelNU.basisStep V h4
+    (Decl.basis_step_of_fresh (d := .basisDecl .falseK) .falseK rfl (fun h => nomatch h) fresh_false).1
+  exact Ix.Kernel.Model.Uniform.EnvModelNU.basisStep V h5
+    (Decl.basis_step_of_fresh (d := .basisDecl .quotK) .quotK rfl
+      (fun _ => TableInhabit.basisEnv5_eq) fresh_quot).1
 
 /-- **The store part of the declaration layer's invariant holds at the environment of the
 pins.** -/

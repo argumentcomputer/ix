@@ -895,6 +895,64 @@ theorem modeledAnswers_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTa
   refine ⟨b, hbE₀, hr_eq.trans ?_⟩
   cases b <;> rfl
 
+/-- `ModeledAnswers` is antitone in the address predicate `S`. -/
+theorem modeledAnswers_mono {rootCalls : List (Call F)} {S S' : _root_.Address → Prop}
+    {V : ReconView} (himpl : ∀ a, S' a → S a) (hM : ModeledAnswers rootCalls S V) :
+    ModeledAnswers rootCalls S' V :=
+  fun hsub hSa rba ev => hM hsub (himpl _ hSa) rba ev
+
+/-- **`ModeledAnswers` over `E₀` for every address**, directly from a `StepStore`. -/
+theorem modeledAnswers_stepStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ Ec : Ixon.Env}
+    (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
+    (hst : StepStore rootCalls t E₀ Ec) :
+    ModeledAnswers rootCalls (fun _ => True) (ReconView.ofStore t E₀) := by
+  let E₀' : Ixon.Env := { E₀ with roleBinding := none }
+  have hpre : ∀ x bs, View.Preimage { env := E₀' } x bs →
+      Hashed rootCalls bs ∧ Address.blake3Pure bs = x := by
+    intro x bs hp
+    rcases hp with ⟨lc, hget, rfl⟩ | hbl | ⟨_, hrb, -⟩ | ⟨_, ht, -⟩
+    · exact hS.loaded.1 x lc hget
+    · exact hS.loaded.2 x bs hbl
+    · cases hrb
+    · cases ht
+  have hnc_root : ¬ View.HashedCollision { env := E₀' } [] rootCalls := by
+    intro hcol
+    apply (hst.good Ix.Kernel.Env.empty none).1
+    rcases hcol with ⟨x, held, bytes, hp, hh, hne, hx⟩ |
+      ⟨x, held, image, blk, cb, ms, hp, hb, hex, hms, himg, hne, hx⟩ | ⟨bytes, hp, hx⟩
+    · refine .inl ⟨x, held, bytes, ?_, hh, hne, hx⟩
+      rcases hp with h | h | h
+      · exact .inr (.inr (hpre x held h))
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+    · refine .inr (.inl ⟨x, held, image, blk, cb, ms, ?_, hb, hex, hms, himg, hne, hx⟩)
+      rcases hp with h | h | h
+      · exact .inr (.inr (hpre x held h))
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+    · refine .inr (.inr ⟨bytes, ?_, hx⟩)
+      rcases hp with h | h
+      · exact .inr (hpre _ bytes h).1
+      · exact .inr h
+  have hbd_root : Bounded rootCalls := (hst.good Ix.Kernel.Env.empty none).2
+  intro xblk r h m cs ba hsub _ rba ev
+  have hnc_cs : ¬ View.HashedCollision { env := E₀' } [] cs :=
+    fun hc => hnc_root (Core.collision_mono hsub hc)
+  have hbd_cs : Bounded cs := RomBound.bounded_mono hbd_root hsub
+  have hag := Route.block_is_modeled_agrees (E := E₀') hnc_cs hbd_cs rba ev
+  have hcov : Ingress.CanonicalHashCoverage E₀' cs := by
+    intro bytes val hh hsz hex
+    obtain ⟨entry, stored, bytesEq, cached⟩ := hH bytes val (Core.hashed_mono hsub hh) hsz
+      (Ingress.deConstant_of_deConstantExact hex) hex
+    refine ⟨⟨entry, val, stored, cached, ?_⟩, rfl⟩
+    rw [bytesEq]; exact hex
+  obtain ⟨b, hbE₀'⟩ := hag.known hcov
+  have hr_eq := hag.value b hbE₀'
+  have hbE₀ : Route.blockRoute E₀ (ixAddr ba) = some b := hbE₀'
+  refine ⟨b, hbE₀, hr_eq.trans ?_⟩
+  cases b <;> rfl
+
 /-! ## `IndInfo` loads, constructor loads (`get_ci_cprj`), recursor loads, and `build_recur_addrs` -/
 
 /-- **`Ingress::get_ci` matches `indInfoAt E₀`** (`FlatView.ofStore t E₀ |>.ci`), with `Held R`

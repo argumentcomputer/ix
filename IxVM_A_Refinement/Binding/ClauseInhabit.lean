@@ -189,7 +189,9 @@ theorem overUnitStep_defn {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
       rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he
     have hreg : FamRegistryWith.{u} L t E ⟨LoadedReads.defnConst d.kind
         ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val' (.regular 0) :: env.consts⟩ Reg :=
-      hC.registry.step hL (fun V _ hm => Ix.Kernel.Model.EnvModelN.declRunJ V hm hd₀) hextE
+      hC.registry.step hL (fun V _ hm =>
+          Ix.Kernel.Model.Uniform.EnvModelNU.declRunJ_ofCons V hm hd₀ hfreshC
+            (fun tbl he => hnt tbl.structName (by rw [he]; rfl)) hval.not_ind hnc) hextE
         (fun P cm ip cv caps hf hold _ _ _ => by
           rw [find_ind_cons_old hval.not_ind hf] at hold
           cases hold)

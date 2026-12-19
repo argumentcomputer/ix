@@ -41,6 +41,7 @@ open Ix.Kernel (ConstantInfo ConstantVal IndCaps Key RecRule)
 open Ix.Kernel.Semantics (NativeFam NativeFamStored DeclRunJ IndRoutesJ DeclNativeRecLateRunJ
   SumIndRunJ Judgements)
 open Ix.Kernel.Model (rulesJ EnvModelN EnvModelT ArRes StoreArR)
+open Ix.Kernel.Model.Uniform (EnvModelNU)
 
 /-! ## Value steps -/
 
@@ -59,7 +60,9 @@ theorem FamRegistry.cons_declRunJ {L : Ix.Kernel.Env .anon → NativeFam .anon �
   obtain ⟨Reg, hR⟩ := h
   have hext : Ix.Kernel.EnvExt env ⟨ci :: env.consts⟩ :=
     Ix.Kernel.EnvExt.cons hfresh (fun _ => hnt _)
-  refine ⟨Reg, hR.step hL (fun V _ hm => Ix.Kernel.Model.EnvModelN.declRunJ V hm hd)
+  refine ⟨Reg, hR.step hL (fun V _ hm =>
+      EnvModelNU.declRunJ_ofCons V hm hd hfresh
+        (fun tbl he => hnt tbl.structName (by rw [he]; rfl)) hind hctor)
     hext ?_ ?_ (hR.indBlocks.step_noIndCtor hext
       (fun k cv caps hf hold => by rw [find_ind_cons_old hind hf] at hold; cases hold)
       (fun k cv nP nF hf hold => by rw [find_ctor_cons_old hctor hf] at hold; cases hold))⟩
@@ -145,7 +148,7 @@ circuit does not treat as native at the store; and the keys, the roots and the l
 hold at the new environment. This is what the step of a mutual or nested family hands over. -/
 theorem foldCore_step (hL : LinkLaws L) (h : FoldCore.{u} L t E env)
     (hmodel : ∀ (Reg : NativeFam .anon → Prop) (V : Type u) [Ix.Kernel.SetTheory V],
-      EnvModelN V .verified env Reg → EnvModelN V .verified env₂ Reg)
+      EnvModelNU V .verified env Reg → EnvModelNU V .verified env₂ Reg)
     (hext : Ix.Kernel.EnvExt env env₂)
     (hnew : ∀ (P : _root_.Address) (cm : Ixon.Constant) (ip : Ixon.InductiveProj)
       (cv : ConstantVal .anon) (caps : IndCaps .anon),
@@ -173,7 +176,7 @@ roots and level clauses at the new environment. -/
 theorem foldCore_install (hL : LinkLaws L) {fam : NativeFam .anon}
     (h : FoldCore.{u} L t E env)
     (hmodel : ∀ (Reg : NativeFam .anon → Prop) (V : Type u) [Ix.Kernel.SetTheory V],
-      EnvModelN V .verified env Reg → EnvModelN V .verified env₂ (fun f => Reg f ∨ f = fam))
+      EnvModelNU V .verified env Reg → EnvModelNU V .verified env₂ (fun f => Reg f ∨ f = fam))
     (hext : Ix.Kernel.EnvExt env env₂) (hread : FamRead L t E env₂ fam)
     (hnewInd : ∃ new : List (ConstantInfo .anon), env₂ = ⟨new ++ env.consts⟩ ∧
       ∀ ci ∈ new, ∀ cv caps, ci = .indInfo cv caps → cv = fam.cvS)
@@ -274,7 +277,8 @@ theorem foldCore_nativeNoRec (hL : LinkLaws L) {blk : List (ConstantInfo .anon)}
     (hkeys₂ : HashKeyed t env₂) : FoldCore.{u} L t E env₂ := by
   have hlv₂ : LvClauses env₂ := NativeNoRecFacts.lvClauses hpin hfacts h.2
   have haux₂ : Decl.AuxRootSynced env₂ := NativeNoRecFacts.auxRootSynced hpin hna hfacts h.1.2
-  exact foldCore_install hL h (fun Reg V _ hm => hfacts.register V hm) hfacts.envExt
+  exact foldCore_install hL h (fun Reg V _ hm => hfacts.registerNU V hm (Or.inl hat.tele.symm))
+    hfacts.envExt
     (FamRead.of_late hL hat hwf hlv₂.2 hrh hnp) hfacts.newInd hnewCtor
     hind₂ hkeys₂ haux₂ hlv₂
 
@@ -465,13 +469,15 @@ theorem FoldClauseWith.nativeAt (hL : LinkLaws L) {blk : List (ConstantInfo .ano
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
         fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
-    (hind₂ : IndBlockFacts t E env₂) :
+    (hind₂ : IndBlockFacts t E env₂)
+    (halias : Ix.Kernel.Model.Uniform.AliasFormerGuard fam.p.nP fam.p.nIdx fam.p.resSort
+      fam.cvS fam.cvTa) :
     FoldClauseWith.{u} L t E lim env₂ (fun f => Reg f ∨ f = fam) := by
   have hinv₂ : Decl.PrefixInv.{u} E t lim env₂ :=
     PrefixInv.nativeAt h.prefixInv hfacts hpin hna hres hloads heta
   have hd := hfacts.declRunJ hpin
   exact FoldClauseWith.of_prefix hinv₂
-    (h.registry.install hL (fun V _ hm => hfacts.register V hm) hfacts.envExt hread
+    (h.registry.install hL (fun V _ hm => hfacts.registerNU V hm halias) hfacts.envExt hread
       hfacts.newInd hnewCtor hind₂)
     hkeys₂ (Decl.auxRootSynced_step_declRunJA h.auxRoot hna hd)
     ⟨Ix.Kernel.Model.thmLevels_declRunJA h.thmLevels hd,
@@ -676,7 +682,7 @@ theorem FoldClauseWith.lateRec (hL : LinkLaws L) {fam : NativeFam .anon}
     rw [Ix.Kernel.Env.find?_cons, ite_eq_right hne]
     exact h.unresolved
   exact
-    { model := fun V _ => Ix.Kernel.Model.EnvModelN.late V (h.model V) hfam hrun
+    { model := fun V _ => EnvModelNU.late V (h.model V) hfam hrun
       store := hSI
       recShape := hRS
       thmTyped := hTT

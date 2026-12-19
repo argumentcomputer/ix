@@ -1,5 +1,6 @@
 import IxVM_A_Refinement.Decl.DeclSpecs
 import IxCK.Kernel.Model.FoldLate
+import IxCK.Kernel.Model.Inductives.Uniform.NativeBridge
 
 /-! # The no-recursor install of a native block, in IxCK's terms
 
@@ -99,6 +100,27 @@ theorem NativeNoRecFacts.register (h : NativeNoRecFacts env env₂ blk nP p₀ f
     · exact nomatch hdp
   exact Ix.Kernel.Model.EnvModelN.nativeCore V hR hdp' hnd hInd hp hCtors hK hcaps hop hsorts
     hFOk hFR (Or.inr hTbl)
+
+/-- **The unified native+uniform model step with the family registered**: the conclusion of
+`Ix.Kernel.Model.Uniform.EnvModelNU.nativeCore` for this block, at every registry `R`. -/
+theorem NativeNoRecFacts.registerNU (h : NativeNoRecFacts env env₂ blk nP p₀ fam)
+    (V : Type w) [Ix.Kernel.SetTheory V] {μ : Ix.Kernel.CheckMode}
+    {R : NativeFam .anon → Prop} (hR : Ix.Kernel.Model.Uniform.EnvModelNU V μ env R)
+    (halias : Ix.Kernel.Model.Uniform.AliasFormerGuard fam.p.nP fam.p.nIdx fam.p.resSort
+      fam.cvS fam.cvTa) :
+    Ix.Kernel.Model.Uniform.EnvModelNU V μ env₂ (fun f => R f ∨ f = fam) := by
+  obtain ⟨hdp, hnd, isRec, cvS, cvTa, caps, p₁, p, ctorsA, sortss, kinds, tfvs, trest, isorts,
+    hfam, hInd, hp, hCtors, hK, hcaps, hop, hsorts, hFOk, hFR, hTbl⟩ := h
+  subst hfam
+  obtain ⟨blk', hdp'⟩ : ∃ blk', Ix.Kernel.nativeParts? nP blk' = some p₀ := by
+    unfold nativePartsNoRec? at hdp
+    split at hdp
+    · split at hdp
+      · exact ⟨_, hdp⟩
+      · exact nomatch hdp
+    · exact nomatch hdp
+  exact Ix.Kernel.Model.Uniform.EnvModelNU.nativeCore V hR hdp' hnd hInd hp hCtors hK hcaps hop
+    hsorts hFOk hFR (Or.inr hTbl) halias
 
 /-- **The declaration layer's fold invariant at the new environment.** -/
 theorem NativeNoRecFacts.foldInv (hpin : Ix.Kernel.basisPinHit blk = none)

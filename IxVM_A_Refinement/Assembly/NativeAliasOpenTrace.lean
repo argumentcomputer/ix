@@ -1,6 +1,7 @@
 import IxVM_A_Refinement.Decl.NativeRec
 import IxVM_A_Refinement.Assembly.NativeAliasRecPrefix
 import IxCK.Kernel.Model.HeadDeltaBetaLevels
+import IxCK.Kernel.Model.Inductives.Uniform.NativeBridge
 
 /-! # Head traces of a former's telescope, stepping under opened binders
 
@@ -569,5 +570,76 @@ theorem FormerOpenTraceAt.alias_piBinders_guard {env : Env .anon} {fam : NativeF
   refine ⟨(openSortTrace_piBinders_snd_ne_var htr).1, fun s₀ hs₀ => ?_⟩
   obtain ⟨hlen, rfl⟩ := openSortTrace_piBinders_snd_sort htr s₀ hs₀
   exact ⟨hlen, heq⟩
+
+private theorem piBinders_eq_stripPis_at :
+    ∀ (e : Expr .anon), e.stripPis e.piBinders.1.length = some e.piBinders
+  | .forallE t b m => by
+    simp only [Expr.piBinders, List.length_cons, Expr.stripPis]
+    rw [piBinders_eq_stripPis_at b]; rfl
+  | .bvar _ | .fvar _ _ | .sort _ | .const _ _ | .app _ _ | .lam _ _ _
+  | .letE _ _ _ _ | .lit _ | .proj _ _ _ => rfl
+
+private theorem prefixEq_instantiate1 (v : Expr .anon) :
+    ∀ {n : Nat} {A B : Expr .anon} (k : Nat),
+      Decl.PrefixEq n A B → Decl.PrefixEq n (A.instantiate1 v k) (B.instantiate1 v k)
+  | 0, _, _, _, _ => trivial
+  | n + 1, A, B, k, h => by
+    obtain ⟨T, B₁, B₂, bm, rfl, rfl, hr⟩ := h.succ_view
+    exact ⟨rfl, rfl, prefixEq_instantiate1 v (k + 1) hr⟩
+
+private theorem denoteMeta_eq_of_prefixEq_sort
+    (acval : Key .anon → (LevelParam → Nat) → Ix.Kernel.Semantics.AnnotTerm)
+    (env : Env .anon) (ψ : LevelParam → Nat) :
+    ∀ {n : Nat} {d : Nat} {A B : Expr .anon} {bsA bsB : List (Expr .anon × BinderMeta)}
+      {sA sB : Level},
+      Decl.PrefixEq n A B →
+      A.stripPis n = some (bsA, .sort sA) →
+      B.stripPis n = some (bsB, .sort sB) →
+      (∀ φ : LevelParam → Nat, Level.eval φ sA = Level.eval φ sB) →
+      Ix.Kernel.Model.denoteMeta acval env ψ d A = Ix.Kernel.Model.denoteMeta acval env ψ d B
+  | 0, _, A, B, _, _, sA, sB, _, hA, hB, hlev => by
+    simp only [Expr.stripPis, Option.some.injEq, Prod.mk.injEq] at hA hB
+    rw [hA.2, hB.2]
+    simp [Ix.Kernel.Model.denoteMeta, hlev ψ]
+  | n + 1, d, A, B, _, _, sA, sB, hpre, hA, hB, hlev => by
+    obtain ⟨T, B₁, B₂, bm, rfl, rfl, hr⟩ := hpre.succ_view
+    simp only [Expr.stripPis, Option.map_eq_some_iff] at hA hB
+    obtain ⟨⟨bs₁, r₁⟩, hr₁, hp₁⟩ := hA
+    obtain ⟨⟨bs₂, r₂⟩, hr₂, hp₂⟩ := hB
+    injection hp₁ with _ hr₁_eq; subst hr₁_eq
+    injection hp₂ with _ hr₂_eq; subst hr₂_eq
+    obtain ⟨bs₁', hst₁'⟩ := Decl.stripPis_sort_instantiate1 (.fvar d T) sA n B₁ 0 ⟨bs₁, hr₁⟩
+    obtain ⟨bs₂', hst₂'⟩ := Decl.stripPis_sort_instantiate1 (.fvar d T) sB n B₂ 0 ⟨bs₂, hr₂⟩
+    have ih := denoteMeta_eq_of_prefixEq_sort acval env ψ (d := d + 1)
+      (prefixEq_instantiate1 (.fvar d T) 0 hr) hst₁' hst₂' hlev
+    simp only [Ix.Kernel.Model.denoteMeta, ih]
+
+/-- Full `AliasFormerGuard` for `EnvModelNU.nativeCore`/`EnvModelNU.nativeAt`, discharged from
+`FormerOpenTraceAt` plus closedness of `fam.cvS.type` and the syntactic sort telescope of
+`fam.cvTa.type`. -/
+theorem FormerOpenTraceAt.aliasFormerGuard {env : Env .anon} {fam : NativeFam .anon}
+    {bs : List (Expr .anon × BinderMeta)}
+    (h : FormerOpenTraceAt env fam)
+    (hfv : Decl.fvarIdxLt 0 fam.cvS.type = true)
+    (hbv : fam.cvS.type.looseBVarsBounded 0 = true)
+    (hsortTa : fam.cvTa.type.stripPis (fam.p.nP + fam.p.nIdx) = some (bs, .sort fam.p.resSort)) :
+    Ix.Kernel.Model.Uniform.AliasFormerGuard fam.p.nP fam.p.nIdx fam.p.resSort fam.cvS fam.cvTa := by
+  obtain ⟨hne, hsort⟩ := h.alias_piBinders_guard
+  refine Or.inr ⟨hne, fun s₀ hs₀ => ?_⟩
+  obtain ⟨hlen, hlev⟩ := hsort s₀ hs₀
+  have hstripS : fam.cvS.type.stripPis (fam.p.nP + fam.p.nIdx) =
+      some (fam.cvS.type.piBinders.1, .sort s₀) := by
+    have hpb := piBinders_eq_stripPis_at fam.cvS.type
+    rw [hlen] at hpb
+    rw [← Prod.mk.eta (p := fam.cvS.type.piBinders), hs₀] at hpb
+    exact hpb
+  have hisS : (fam.cvS.type.stripPis (fam.p.nP + fam.p.nIdx)).isSome = true := by
+    rw [hstripS]; rfl
+  have htrS : Decl.TracedBinders env (fam.p.nP + fam.p.nIdx) fam.cvS.type fam.cvS.type :=
+    Decl.TracedBinders.of_strip env hisS hfv hbv
+  have hpre : Decl.PrefixEq (fam.p.nP + fam.p.nIdx) fam.cvS.type fam.cvTa.type :=
+    htrS.prefixEq (fun _ _ hf => hf) h.binders
+  exact ⟨hlen, hlev, fun acval env' ψ =>
+    denoteMeta_eq_of_prefixEq_sort acval env' ψ hpre hstripS hsortTa hlev⟩
 
 end IxVM.Refinement.Typing

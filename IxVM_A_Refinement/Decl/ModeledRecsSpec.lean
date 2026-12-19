@@ -1,5 +1,5 @@
 import IxVM_A_Refinement.Decl.ModeledRecsObs
-import IxCK.Kernel.Model.Inductives.Uniform.BlockRecord
+import IxCK.Kernel.Model.Inductives.Uniform.BlockChecked
 import IxCK.Kernel.Inductives.SumInstall
 import IxVM_A_Refinement.Assembly.FoldClause
 import IxVM_A_Refinement.Assembly.FoldClauseSteps
@@ -19,11 +19,8 @@ to the declarative uniform recursor specification (`ClassGen`, `classGenRecTy`, 
 `RecCtorCheckedJ`), and proves non-model store, companion, and fold-invariant preservation across
 `env₂ = consRecs spec.recs env`:
 
-1. **Section 1**: Verbatim local mirror of the `GenRec` / `ClassRead` / `RecCheck` / `BlockChecked`
-   definitions (`recInfoBare`, `consRecsBare`, `consRecs`, `instPisWith`, `ClassKey`, `ClassSlot`,
-   `ClassRead`, `TargetMajor`, `ClassField`, `ClassCtor`, `closeLams`, `ClassGen`, `classGenRecTy`,
-   `classGenRule`, `targetCtorAt`, `targetPiDomsWith`, `targetAbs`, `targetHoles`, `ExprEqPW`,
-   `FvarLeavesMatch`, `RecClassMatchJ`, `RecFieldK53J`, `RecCtorFieldsCheckedJ`).
+1. **Section 1**: `RecCtorFieldsCheckedJ` (parameterized by the `dfvs`/`ws` link predicate) and
+   `uInstPisWith_eq_instPisWith`.
 2. **Section 2**: Exact de-Bruijn ↔ fvar correspondence algebra (`substBVars`, `abstractRange`,
    `closeTelescope`, `closeLams`, `openPisAtFvars`, `instPisWith`, `targetPiDomsWith`, `invPosOf`).
 3. **Section 3**: `ClassGen` witness construction from `obs.flat` (`motive_slots`, `motive_count`,
@@ -45,357 +42,39 @@ open IxVM.Refinement.Binding.FamilyFlat
 open IxVM.Refinement.Binding.FamilyRecon
 open Ix.Kernel (Mode Env Expr Key Level LevelParam BinderMeta PropWhen
   ConstantInfo ConstantVal IndCaps RecRule RecRuleFire ProjTable EnvExt
-  openPisAtFvars closeTelescope)
+  openPisAtFvars closeTelescope instPisWith ClassKey ClassSlot ClassRead
+  targetAbs targetHoles TargetMajor targetCtorAt targetPiDomsWith
+  ClassField ClassCtor closeLams ClassGen classBinder classGenRecTy classGenRule)
 open Ix.Kernel.Semantics (Judgements WrapRel WrapDom letFree)
 open Ix.Kernel.Model (rulesJ ArRes ConstArR StoreArR BoolLvPinned RecShape RecAt HasModel
   ThmTyped EtaTowers pwBit)
 open Ix.Kernel.Model.Uniform (UniformCtorSpec UniformMemberSpec UniformRecSpec UniformBlockSpec
   consInfos consInfos_nil consInfos_cons consInfos_append consInfos_eq_append consInfos_envExt
-  consInfos_find?_mem consInfos_find?_fresh JudgementsW JudgementsWHom exprMemberFree
-  exprNoFvarIn)
+  consInfos_find?_mem consInfos_find?_fresh consRecsBare consRecs uInstPisWith
+  JudgementsW JudgementsWHom exprMemberFree exprNoFvarIn
+  ExprEqPW FvarLeavesMatch RecClassMatchJ RecFieldK53J RecCtorCheckedJ RecRootCtorWalkJ)
 
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
 set_option linter.unnecessarySimpa false
 
-/-! ## Section 1: Verbatim Mirror of Uniform Recursor Specification Definitions -/
+/-! ## Section 1: `uInstPisWith` Equivalence and Parameterized `RecCtorFieldsCheckedJ` -/
 
-section UniformRecMirror
+section UniformRecBridge
 
 variable {md : Mode}
 
-/-- Convert a recursor spec to its bare (rule-less) `.recInfo` `ConstantInfo`
-(for bare-recursor sibling resolution and rule checking). -/
-def recInfoBare (r : UniformRecSpec md) : ConstantInfo md :=
-  .recInfo r.cv r.majorIdx r.numRecParams []
+theorem uInstPisWith_eq_instPisWith : ∀ (args : List (Expr md)) (e : Expr md),
+    uInstPisWith args e = instPisWith args e
+  | [], _ => rfl
+  | a :: as, .forallE _ b _ => uInstPisWith_eq_instPisWith as (b.instantiate1 a)
+  | _ :: _, .bvar _ | _ :: _, .fvar _ _ | _ :: _, .sort _ | _ :: _, .const _ _
+  | _ :: _, .app _ _ | _ :: _, .lam _ _ _ | _ :: _, .letE _ _ _ _ | _ :: _, .lit _
+  | _ :: _, .proj _ _ _ => rfl
 
-/-- Cons bare (rule-less) recursors onto an arbitrary `env`. -/
-def consRecsBare (recs : List (UniformRecSpec md)) (env : Env md) : Env md :=
-  consInfos env (recs.map recInfoBare)
-
-/-- Cons full recursors (with rules) onto an arbitrary `env`. -/
-def consRecs (recs : List (UniformRecSpec md)) (env : Env md) : Env md :=
-  consInfos env (recs.map UniformBlockSpec.recInfo)
-
-/-- Instantiate the leading `∀`-binders of `e` at `args`, in order. -/
-def instPisWith : List (Expr md) → Expr md → Option (Expr md)
-  | [], e => some e
-  | a :: as, .forallE _ body _ => instPisWith as (body.instantiate1 a)
-  | _ :: _, _ => none
-
-/-- A class key read from a recursor motive: `ind.{lvls} ds` over parameter fvars. -/
-structure ClassKey (md : Mode) where
-  ind : Key md
-  lvls : List Level
-  ds : List (Expr md)
-  deriving Inhabited
-
-/-- One binder of the recursors' shared prefix after the parameters. -/
-inductive ClassSlot (md : Mode) where
-  | motive (key : ClassKey md)
-  | minor (cls : Nat) (ctor : Key md) (ihs : List (Nat × Nat))
-  deriving Inhabited
-
-def ClassSlot.isMinor : ClassSlot md → Bool
-  | .minor .. => true
-  | .motive _ => false
-
-/-- Output of the recursor pre-pass. -/
-structure ClassRead (md : Mode) where
-  slots : List (ClassSlot md)
-  recCls : List Nat
-  deriving Inhabited
-
-namespace ClassRead
-
-def classes (r : ClassRead md) : List (ClassKey md) :=
-  r.slots.filterMap fun | .motive k => some k | _ => none
-
-def motiveSlot (r : ClassRead md) (c : Nat) : Option Nat :=
-  let ms := (List.range r.slots.length).filter fun s =>
-    match r.slots[s]? with | some (.motive _) => true | _ => false
-  ms[c]?
-
-end ClassRead
-
-/-- Member abstraction: replaces `const n lvls` for `n = names[t]` by `holes[t]`. -/
-def targetAbs (names : List (Key md)) (lvls : List Level) (holes : List (Expr md)) :
-    Expr md → Expr md
-  | .bvar i => .bvar i
-  | .fvar i ty => .fvar i ty
-  | .sort u => .sort u
-  | .lit l => .lit l
-  | e@(.const n us) =>
-    if us == lvls then
-      match names.findIdx? (· == n) with
-      | some t => holes.getD t e
-      | none => e
-    else e
-  | .app a b => .app (targetAbs names lvls holes a) (targetAbs names lvls holes b)
-  | .lam ty body bm => .lam (targetAbs names lvls holes ty) (targetAbs names lvls holes body) bm
-  | .forallE ty body bm =>
-    .forallE (targetAbs names lvls holes ty) (targetAbs names lvls holes body) bm
-  | .letE ty v body lm =>
-    .letE (targetAbs names lvls holes ty) (targetAbs names lvls holes v)
-      (targetAbs names lvls holes body) lm
-  | .proj s i sub => .proj s i (targetAbs names lvls holes sub)
-
-/-- Holes of a rule frame of width `base`: member `t` is `.fvar (base + t)` at its former type. -/
-def targetHoles (formerTys : List (Expr md)) (base : Nat) : List (Expr md) :=
-  (List.range formerTys.length).map fun t => .fvar (base + t) (formerTys.getD t default)
-
-/-- A resolved recursor class (either a block member `some t` or an outside container `none`). -/
-structure TargetMajor (md : Mode) where
-  ind : Key md
-  lvls : List Level
-  ds : List (Expr md)
-  nPc : Nat
-  nIdx : Nat
-  ctors : List (ConstantVal md × Nat)
-  member : Option Nat
-  pfvs : List (Expr md) := []
-  deriving Inhabited
-
-/-- A constructor's type at its major's levels. -/
-def targetCtorAt (M : TargetMajor md) (c : ConstantVal md) : Expr md :=
-  match M.member with
-  | some _ => c.type
-  | none => c.type.instantiateLevelParams c.levelParams M.lvls
-
-/-- Domains of the first `|xs|` `∀` binders instantiated at earlier `xs`. -/
-def targetPiDomsWith : List (Expr md) → Expr md → Option (List (Expr md))
-  | [], _ => some []
-  | x :: xs, .forallE d b _ => (d :: ·) <$> targetPiDomsWith xs (b.instantiate1 x)
-  | _ :: _, _ => none
-
-/-- One constructor field as the recursor generator reads it. -/
-inductive ClassField where
-  | ordinary
-  | recursive (cls : Nat) (tele : Nat)
-  deriving DecidableEq, Repr, Inhabited
-
-/-- One constructor of a class as the recursor generator reads it. -/
-structure ClassCtor (md : Mode) where
-  cv : ConstantVal md
-  nF : Nat
-  kinds : List ClassField
-  tyD : Expr md
-  tyN : Expr md
-  deriving Inhabited
-
-/-- Close a telescope of `λ` binders (`closeTelescope`'s twin). -/
-def closeLams : List (Expr md × BinderMeta) → Nat → Expr md → Expr md
-  | [], _, body => body
-  | (dom, bm) :: bs, i, body => .lam dom ((closeLams bs (i + 1) body).abstract1 i 0) bm
-
-/-- Recursor generation data for a block. -/
-structure ClassGen (md : Mode) where
-  nP : Nat
-  params : List (Expr md)
-  cls : List (TargetMajor md)
-  formerTys : List (Expr md)
-  slots : List (ClassSlot md)
-  ctors : List (List (ClassCtor md))
-  elim : Level
-  pre : List (Expr md × BinderMeta) := []
-
-def classBinder (x : Expr md) : Expr md × BinderMeta := (x.fvarTypeD, default)
-
-def ClassGen.bm (g : ClassGen md) : BinderMeta := { pw := Level.zeronessOf g.elim }
-def ClassGen.binder (g : ClassGen md) (x : Expr md) : Expr md × BinderMeta := (x.fvarTypeD, g.bm)
-def ClassGen.slotVar (g : ClassGen md) (s : Nat) : Expr md := .fvar (g.nP + s) (.sort .zero)
-def ClassGen.motVar (g : ClassGen md) (c : Nat) : Expr md :=
-  g.slotVar ((ClassRead.motiveSlot ⟨g.slots, []⟩ c).getD 0)
-
-/-- Class `c`'s index telescope opened at `d`, and its major domain. -/
-def ClassGen.major (g : ClassGen md) (c : Nat) (d : Nat) : Option (List (Expr md) × Expr md) := do
-  let ci := g.cls.getD c default
-  let ty ← instPisWith ci.ds (g.formerTys.getD c default)
-  let (ifs, _) ← openPisAtFvars ci.nIdx ty d
-  pure (ifs, Expr.mkAppN (.const ci.ind ci.lvls) (ci.ds ++ ifs))
-
-/-- Class `c`'s motive type at depth `d`: `∀ ı⃗ (t : I D⃗ ı⃗), Sort ℓ`. -/
-def ClassGen.motiveTy (g : ClassGen md) (c d : Nat) : Option (Expr md) := do
-  let (ifs, maj) ← g.major c d
-  pure (closeTelescope (ifs.map classBinder) d (.forallE maj (.sort g.elim) default))
-
-/-- Inductive hypothesis telescope and index arguments for a recursive field. -/
-def ClassGen.ihParts (g : ClassGen md) (t : Nat) (tele : Nat) (w : Expr md) (d : Nat) :
-    Option (List (Expr md) × List (Expr md)) := do
-  let (xs, leaf) ← openPisAtFvars tele w d
-  pure (xs, leaf.getAppArgs.drop (g.cls.getD t default).nPc)
-
-/-- Minor premise type for constructor `x` of class `c` at depth `d`. -/
-def ClassGen.minorTy (g : ClassGen md) (c : Nat) (x : ClassCtor md) (d : Nat) :
-    Option (Expr md) := do
-  let ci := g.cls.getD c default
-  let (fvs, res) ← openPisAtFvars x.nF x.tyD d
-  let ws ← targetPiDomsWith fvs x.tyN
-  let recs := (List.range x.nF).filterMap fun i =>
-    match x.kinds.getD i .ordinary with
-    | .recursive t tele => some (i, t, tele)
-    | .ordinary => none
-  let ihs ← (List.range recs.length).mapM fun l => do
-    let (i, t, tele) := recs.getD l default
-    let e := d + x.nF + l
-    let (xs, idx) ← g.ihParts t tele (ws.getD i default) e
-    pure (closeTelescope (xs.map g.binder) e
-      (Expr.mkAppN (g.motVar t) (idx ++ [Expr.mkAppN (fvs.getD i default) xs])), g.bm)
-  let concl := Expr.mkAppN (g.motVar c)
-    (res.getAppArgs.drop ci.nPc ++ [Expr.mkAppN (.const x.cv.name ci.lvls) (ci.ds ++ fvs)])
-  pure (closeTelescope (fvs.map g.binder ++ ihs) d concl)
-
-/-- Shared prefix binders (parameters, motives, minor premises in slot order). -/
-def ClassGen.prefixBinders (g : ClassGen md) : Option (List (Expr md × BinderMeta)) := do
-  let slotBs ← (List.range g.slots.length).mapM fun s => do
-    let d := g.nP + s
-    match g.slots.getD s default with
-    | .motive _ =>
-      let c := ((List.range s).filter fun s' =>
-        match g.slots.getD s' default with | .motive _ => true | _ => false).length
-      pure ((← g.motiveTy c d), g.bm)
-    | .minor c C _ =>
-      let x ← (g.ctors.getD c []).find? (·.cv.name == C)
-      pure ((← g.minorTy c x d), g.bm)
-  pure (g.params.map g.binder ++ slotBs)
-
-/-- Generated recursor type for class `c`. -/
-def classGenRecTy (g : ClassGen md) (c : Nat) : Option (Expr md) := do
-  let pre := g.pre
-  let rP := pre.length
-  let (ifs, maj) ← g.major c rP
-  let t : Expr md := .fvar (rP + ifs.length) maj
-  pure (closeTelescope (pre ++ ifs.map g.binder ++ [(maj, g.bm)]) 0
-    (Expr.mkAppN (g.motVar c) (ifs ++ [t])))
-
-/-- Generated ι-rule RHS for recursor of class `c` and constructor `x`. -/
-def classGenRule (g : ClassGen md) (recOf : Nat → Option (Key md)) (rlvls : List Level)
-    (c : Nat) (x : ClassCtor md) : Option (Expr md) := do
-  let pre := g.pre
-  let rP := pre.length
-  let (s, _) ← (List.range g.slots.length).zip g.slots |>.find? fun (_, sl) =>
-    match sl with | .minor c' C _ => c' == c && C == x.cv.name | _ => false
-  let (fvs, _) ← openPisAtFvars x.nF x.tyD rP
-  let ws ← targetPiDomsWith fvs x.tyN
-  let pvars := (List.range rP).map fun i =>
-    if i < g.nP then g.params.getD i default else g.slotVar (i - g.nP)
-  let ihs ← (List.range x.nF).filterMapM fun i =>
-    match x.kinds.getD i .ordinary with
-    | .ordinary => some none
-    | .recursive t tele => do
-      let f := fvs.getD i default
-      let (xs, idx) ← g.ihParts t tele (ws.getD i default) (rP + x.nF)
-      let r ← recOf t
-      pure (some (closeLams (xs.map g.binder) (rP + x.nF)
-        (Expr.mkAppN (.const r rlvls) (pvars ++ idx ++ [Expr.mkAppN f xs]))))
-  pure (closeLams (pre ++ fvs.map g.binder) 0 (Expr.mkAppN (g.slotVar s) (fvs ++ ihs)))
-
-/-- Structural expression equality modulo `BinderMeta.display`, `LetMeta`, `fvar` type
-annotations, and `Level.eval` / `pwBit` equivalence. -/
-def ExprEqPW : Expr md → Expr md → Prop
-  | .bvar i, .bvar j => i = j
-  | .fvar i _, .fvar j _ => i = j
-  | .sort u, .sort v => ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v
-  | .const n₁ us₁, .const n₂ us₂ =>
-      n₁ = n₂ ∧ us₁.length = us₂.length ∧
-      ∀ φ : LevelParam → Nat, us₁.map (Level.eval φ) = us₂.map (Level.eval φ)
-  | .app f₁ a₁, .app f₂ a₂ => ExprEqPW f₁ f₂ ∧ ExprEqPW a₁ a₂
-  | .lam t₁ b₁ m₁, .lam t₂ b₂ m₂ =>
-      ExprEqPW t₁ t₂ ∧ ExprEqPW b₁ b₂ ∧
-      ∀ φ : LevelParam → Nat, pwBit φ m₁.pw = pwBit φ m₂.pw
-  | .forallE t₁ b₁ m₁, .forallE t₂ b₂ m₂ =>
-      ExprEqPW t₁ t₂ ∧ ExprEqPW b₁ b₂ ∧
-      ∀ φ : LevelParam → Nat, pwBit φ m₁.pw = pwBit φ m₂.pw
-  | .letE t₁ v₁ b₁ _, .letE t₂ v₂ b₂ _ =>
-      ExprEqPW t₁ t₂ ∧ ExprEqPW v₁ v₂ ∧ ExprEqPW b₁ b₂
-  | .lit l₁, .lit l₂ => l₁ = l₂
-  | .proj s₁ i₁ e₁, .proj s₂ i₂ e₂ => s₁ = s₂ ∧ i₁ = i₂ ∧ ExprEqPW e₁ e₂
-  | _, _ => False
-
-theorem ExprEqPW.refl : ∀ e : Expr md, ExprEqPW e e
-  | .bvar _ => rfl
-  | .fvar _ _ => rfl
-  | .sort _ => fun _ => rfl
-  | .const _ _ => ⟨rfl, rfl, fun _ => rfl⟩
-  | .app f a => ⟨ExprEqPW.refl f, ExprEqPW.refl a⟩
-  | .lam t b _ => ⟨ExprEqPW.refl t, ExprEqPW.refl b, fun _ => rfl⟩
-  | .forallE t b _ => ⟨ExprEqPW.refl t, ExprEqPW.refl b, fun _ => rfl⟩
-  | .letE t v b _ => ⟨ExprEqPW.refl t, ExprEqPW.refl v, ExprEqPW.refl b⟩
-  | .lit _ => rfl
-  | .proj _ _ e => ⟨rfl, rfl, ExprEqPW.refl e⟩
-
-theorem ExprEqPW.of_eq {e₁ e₂ : Expr md} (h : e₁ = e₂) : ExprEqPW e₁ e₂ :=
-  h ▸ ExprEqPW.refl e₁
-
-theorem ExprEqPW.symm {e₁ e₂ : Expr md} (h : ExprEqPW e₁ e₂) : ExprEqPW e₂ e₁ := by
-  induction e₁ generalizing e₂ with
-  | bvar _ => cases e₂ <;> first | exact False.elim h | exact Eq.symm h
-  | fvar _ _ => cases e₂ <;> first | exact False.elim h | exact Eq.symm h
-  | sort _ => cases e₂ <;> first | exact False.elim h | exact fun φ => Eq.symm (h φ)
-  | const _ _ =>
-    cases e₂ <;> first | exact False.elim h |
-      exact ⟨Eq.symm h.1, Eq.symm h.2.1, fun φ => Eq.symm (h.2.2 φ)⟩
-  | app _ _ ihf iha => cases e₂ <;> first | exact False.elim h | exact ⟨ihf h.1, iha h.2⟩
-  | lam _ _ _ iht ihb =>
-    cases e₂ <;> first | exact False.elim h | exact ⟨iht h.1, ihb h.2.1, fun φ => Eq.symm (h.2.2 φ)⟩
-  | forallE _ _ _ iht ihb =>
-    cases e₂ <;> first | exact False.elim h | exact ⟨iht h.1, ihb h.2.1, fun φ => Eq.symm (h.2.2 φ)⟩
-  | letE _ _ _ _ iht ihv ihb =>
-    cases e₂ <;> first | exact False.elim h | exact ⟨iht h.1, ihv h.2.1, ihb h.2.2⟩
-  | lit _ => cases e₂ <;> first | exact False.elim h | exact Eq.symm h
-  | proj _ _ _ ihe =>
-    cases e₂ <;> first | exact False.elim h | exact ⟨Eq.symm h.1, Eq.symm h.2.1, ihe h.2.2⟩
-
-/-- Every free-variable leaf `(i, ty)` of `e` indexes into `fvs` with matching type annotation. -/
-def FvarLeavesMatch (fvs : List (Expr md)) (e : Expr md) : Prop :=
-  ∀ l ∈ e.fvarLeaves, ∃ fv, fvs[l.1]? = some fv ∧ l.2 = fv.fvarTypeD
-
-/-- Class-parameter agreement (verbatim mirror of `BlockChecked.RecClassMatchJ`). -/
-def RecClassMatchJ (J : JudgementsW md) (env : Env md) (spec : UniformBlockSpec md)
-    (memberSynTys params : List (Expr md)) (lvls₁ : List Level) (ds₁ : List (Expr md))
-    (lvls₂ : List Level) (ds₂ : List (Expr md)) : Prop :=
-  lvls₁.length = lvls₂.length ∧
-  (∀ φ : LevelParam → Nat, lvls₁.map (Level.eval φ) = lvls₂.map (Level.eval φ)) ∧
-  ds₁.length = ds₂.length ∧
-  ∀ p, p < ds₁.length → ∃ d₁ d₂,
-    ds₁[p]? = some d₁ ∧ ds₂[p]? = some d₂ ∧
-    (ExprEqPW d₁ d₂ ∨
-     (∃ d₂', ExprEqPW d₂ d₂' ∧
-       d₁.looseBVarsBounded 0 = true ∧ FvarLeavesMatch params d₁ ∧
-       d₂'.looseBVarsBounded 0 = true ∧ FvarLeavesMatch params d₂' ∧
-       J.defeq env (spec.nP + spec.members.length)
-         (targetAbs spec.memberNames (spec.lps.map .param)
-           (targetHoles memberSynTys spec.nP) d₁)
-         (targetAbs spec.memberNames (spec.lps.map .param)
-           (targetHoles memberSynTys spec.nP) d₂')))
-
-/-- K.53′ recursive-field agreement (verbatim mirror of `BlockChecked.RecFieldK53J`). -/
-def RecFieldK53J (J : JudgementsW md) (env : Env md) (spec : UniformBlockSpec md)
-    (memberSynTys params : List (Expr md)) (ct : TargetMajor md) (tele : Nat)
-    (wRef nfBack : Expr md) : Prop :=
-  exprMemberFree spec.memberNames nfBack = false ∧
-  ∃ (teleRef : List (Expr md × BinderMeta)) (leafRef : Expr md)
-    (teleW : List (Expr md × BinderMeta)) (leafW : Expr md)
-    (I' : Key md) (us' : List Level),
-    wRef.stripPis tele = some (teleRef, leafRef) ∧
-    nfBack.stripPis tele = some (teleW, leafW) ∧
-    teleW.length = teleRef.length ∧
-    (∀ q, q < teleRef.length →
-      ExprEqPW (teleW.getD q default).1 (teleRef.getD q default).1 ∧
-      ∀ φ : LevelParam → Nat,
-        pwBit φ (teleW.getD q default).2.pw = pwBit φ (teleRef.getD q default).2.pw) ∧
-    leafW.getAppFn = .const I' us' ∧
-    I' = ct.ind ∧
-    leafW.getAppArgs.length = ct.nPc + ct.nIdx ∧
-    leafRef.getAppArgs.length = ct.nPc + ct.nIdx ∧
-    (∀ q, q < ct.nIdx →
-      ExprEqPW (leafW.getAppArgs.getD (ct.nPc + q) default)
-        (leafRef.getAppArgs.getD (ct.nPc + q) default)) ∧
-    RecClassMatchJ J env spec memberSynTys params ct.lvls ct.ds us' (leafW.getAppArgs.take ct.nPc)
-
-/-- Per-constructor field classification and K.53′ check (verbatim mirror of
-`BlockChecked.RecCtorCheckedJ`, parameterized by the `dfvs`/`ws` link predicate so both flat
-blocks, outside container classes, and Pass-3 root positivity walks instantiate it directly). -/
+/-- Per-constructor field classification and K.53′ check (parameterized version of
+`BlockChecked.RecCtorCheckedJ` over the `dfvs`/`ws` link predicate so both flat blocks,
+outside container classes, and Pass-3 root positivity walks instantiate it directly). -/
 def RecCtorFieldsCheckedJ (J : JudgementsW md) (env : Env md) (spec : UniformBlockSpec md)
     (g : ClassGen md) (memberSynTys : List (Expr md))
     (link : List (Expr md) → List (Expr md) → Prop)
@@ -410,7 +89,7 @@ def RecCtorFieldsCheckedJ (J : JudgementsW md) (env : Env md) (spec : UniformBlo
     openPisAtFvars x.nF x.tyD spec.nP = some (dfvs, dres) ∧
     targetPiDomsWith dfvs x.tyN = some ws ∧
     ws.length = x.nF ∧
-    dres.getAppFn = .const ci.ind ci.lvls ∧
+    (∃ us_r, dres.getAppFn = .const ci.ind us_r) ∧
     dres.getAppArgs.length = ci.nPc + ci.nIdx ∧
     (∀ a ∈ dres.getAppArgs.drop ci.nPc, exprMemberFree spec.memberNames a = true) ∧
     (c < spec.members.length → dres.getAppArgs.take spec.nP = g.params) ∧
@@ -418,7 +97,7 @@ def RecCtorFieldsCheckedJ (J : JudgementsW md) (env : Env md) (spec : UniformBlo
     ∀ i, i < x.nF →
       let w_i := ws.getD i default
       match x.kinds.getD i .ordinary with
-      | .ordinary => exprMemberFree spec.memberNames w_i = true
+      | .ordinary => True
       | .recursive t tele =>
         t < g.cls.length ∧
         let ct := g.cls.getD t default
@@ -447,7 +126,24 @@ def RecCtorFieldsCheckedJ (J : JudgementsW md) (env : Env md) (spec : UniformBlo
                   (targetAbs spec.memberNames (spec.lps.map .param)
                     (targetHoles memberSynTys spec.nP) d₂')))
 
-end UniformRecMirror
+theorem RecCtorFieldsCheckedJ.toRecCtorCheckedJ {J : JudgementsW md} {env : Env md}
+    {spec : UniformBlockSpec md} {g : ClassGen md} {memberSynTys : List (Expr md)}
+    {c : Nat} {ci : TargetMajor md} {x : ClassCtor md}
+    (hfn : ∀ dfvs dres, openPisAtFvars x.nF x.tyD spec.nP = some (dfvs, dres) →
+      dres.getAppFn = .const ci.ind ci.lvls)
+    (h : RecCtorFieldsCheckedJ J env spec g memberSynTys
+      (fun dfvs ws =>
+        (g.cls.length = spec.members.length ∧
+          ∀ i, i < x.nF → ExprEqPW (dfvs.getD i default).fvarTypeD (ws.getD i default)) ∨
+        (c < spec.members.length ∧ RecRootCtorWalkJ J env spec g memberSynTys c x dfvs ws) ∨
+        spec.members.length ≤ c)
+      c ci x) :
+    RecCtorCheckedJ J env spec g memberSynTys c ci x := by
+  obtain ⟨h1, h2, h3, dfvs, dres, ws, h4, h5, h6, _, h8, h9, h10, h11, h12⟩ := h
+  exact ⟨h1, by rw [uInstPisWith_eq_instPisWith]; exact h2, h3,
+    dfvs, dres, ws, h4, h5, h6, hfn dfvs dres h4, h8, h9, h10, h11, h12⟩
+
+end UniformRecBridge
 
 /-! ## Section 2: Exact De-Bruijn ↔ Fvar Correspondence Algebra -/
 
@@ -2818,19 +2514,41 @@ theorem buildFlatSlots_motiveSlot (cls : List (TargetMajor md)) (ctors : List (L
     {c : Nat} (hc : c < cls.length) :
     ClassRead.motiveSlot ⟨buildFlatSlots cls ctors, []⟩ c = some c := by
   unfold ClassRead.motiveSlot
-  rw [buildFlatSlots_motiveIndices]
-  simp [hc]
+  dsimp only
+  have hgen : ∀ (p : Nat → Bool),
+      (∀ s, p s = match (buildFlatSlots cls ctors)[s]? with | some (.motive _) => true | _ => false) →
+      ((List.range (buildFlatSlots cls ctors).length).filter p)[c]? = some c := by
+    intro p hp
+    have hpeq : p = fun s => match (buildFlatSlots cls ctors)[s]? with | some (.motive _) => true | _ => false :=
+      funext hp
+    rw [hpeq, buildFlatSlots_motiveIndices, List.getElem?_range hc]
+  exact hgen _ fun s => by
+    cases (buildFlatSlots cls ctors)[s]? with
+    | none => rfl
+    | some sl => cases sl <;> rfl
 
 theorem buildFlatSlots_motiveSlot_eq_some {cls : List (TargetMajor md)}
     {ctors : List (List (ClassCtor md))} {c s : Nat}
     (h : ClassRead.motiveSlot ⟨buildFlatSlots cls ctors, []⟩ c = some s) :
     c < cls.length ∧ s = c := by
   unfold ClassRead.motiveSlot at h
-  rw [buildFlatSlots_motiveIndices] at h
-  have hc : c < cls.length := by
-    have := (List.getElem?_eq_some_iff.mp h).1; simpa using this
-  rw [List.getElem?_range hc, Option.some.injEq] at h
-  exact ⟨hc, h.symm⟩
+  dsimp only at h
+  have hgen : ∀ (p : Nat → Bool),
+      (∀ i, p i = match (buildFlatSlots cls ctors)[i]? with | some (.motive _) => true | _ => false) →
+      ((List.range (buildFlatSlots cls ctors).length).filter p)[c]? = some s →
+      c < cls.length ∧ s = c := by
+    intro p hp h'
+    have hpeq : p = fun i => match (buildFlatSlots cls ctors)[i]? with | some (.motive _) => true | _ => false :=
+      funext hp
+    rw [hpeq, buildFlatSlots_motiveIndices] at h'
+    have hc : c < cls.length := by
+      have := (List.getElem?_eq_some_iff.mp h').1; simpa using this
+    rw [List.getElem?_range hc, Option.some.injEq] at h'
+    exact ⟨hc, h'.symm⟩
+  exact hgen _ (fun i => by
+    cases (buildFlatSlots cls ctors)[i]? with
+    | none => rfl
+    | some sl => cases sl <;> rfl) h
 
 theorem buildFlatSlots_motive_slots (cls : List (TargetMajor md))
     (ctors : List (List (ClassCtor md))) :
@@ -3428,7 +3146,7 @@ structure FlatClassEntryAligned (V : ReconView) (f : Nat) (flat : List FlatEntry
   ctors_len : cs.length = indD.nctors
   ctors_nodup : (cs.map (·.cv.name)).Nodup
   ctor_aligned : ∀ (j : Nat) (x : ClassCtor .anon), cs[j]? = some x →
-    ∃ cty np raw after pfDoms ri rm pfRet pfNorm,
+    ∃ cty np raw after pfDoms ri rm pfRet pfNorm, ∃ effNorm : List KExpr,
       V.ctor indD.blk indD.idx j = some (cty, np) ∧
       np = indD.np ∧
       x.cv.name = V.key (V.ctorAddr indD.blk indD.idx j) ∧
@@ -3442,8 +3160,12 @@ structure FlatClassEntryAligned (V : ReconView) (f : Nat) (flat : List FlatEntry
       x.nF = pfDoms.length ∧
       x.kinds = kindsOfFields V flat 0 pfNorm ∧
       instPisWith ci.ds (targetCtorAt ci x.cv) = some x.tyD ∧
+      effNorm.length = pfNorm.length ∧
+      (∀ (i : Nat) (nd ed : KExpr), pfNorm[i]? = some nd → effNorm[i]? = some ed →
+        ed.hasFvar = false ∧ ed.looseBVarsBounded (nP + i) = true ∧
+        ((isRecField V flat i nd).isSome = true → ed = nd)) ∧
       x.tyN = wrapForalls (substBVars g.params x.nF (invPosOf lpsR pfRet))
-        (pfNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) g.elim ∧
+        (effNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) g.elim ∧
       (∀ (i : Nat) (nd : KExpr), pfNorm[i]? = some nd →
         nd.hasFvar = false ∧ nd.looseBVarsBounded (nP + i) = true)
 
@@ -4147,9 +3869,9 @@ theorem FlatClassGenAligned.minorTy_eq {V f flat fop off nP lpsR g}
         mnty.abstractRange 0 (nP + flat.length + prev) 0 = invPosOf lpsR m := by
   intro hE cty m np hctor hmin
   have hcs_eq : cs = hE.cs := Option.some.inj (hcs.symm.trans hE.ctors_at); subst hcs_eq
-  obtain ⟨cty', np', raw, after, pfDoms, ri, rm, pfRet, pfNorm,
+  obtain ⟨cty', np', raw, after, pfDoms, ri, rm, pfRet, pfNorm, effNorm,
     hctor', hnp', hx_name, htarget, hcty_fv, hcty_lb, hpeel_raw, hpeel_m, hfc,
-    hpfd_len, hxnF, hxkinds, hinst_tyD, htyN_eq, hpfNorm_ok⟩ := hE.ctor_aligned j x hj
+    hpfd_len, hxnF, hxkinds, hinst_tyD, heff_len, heffNorm_ok, htyN_eq, hpfNorm_ok⟩ := hE.ctor_aligned j x hj
   have hcp_eq : (cty, np) = (cty', np') := Option.some.inj (hctor.symm.trans hctor')
   injection hcp_eq with hcty_eq hnp_eq; rcases hcty_eq with rfl; rcases hnp_eq with rfl
   -- Match `minorAt` steps
@@ -4252,10 +3974,10 @@ theorem FlatClassGenAligned.minorTy_eq {V f flat fop off nP lpsR g}
       obtain ⟨dom, hi', _, _⟩ := hfvs_all i hi_lt
       rw [Option.some.inj (hi.symm.trans hi')]; rfl
     have hws_eq : targetPiDomsWith fvs x.tyN =
-        some ((pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1) := by
+        some ((effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1) := by
       rw [htyN_eq, hxnF]
-      have hmap_norm : (pfNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
-          ((pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars g.params p.2 p.1) := by
+      have hmap_norm : (effNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
+          ((effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars g.params p.2 p.1) := by
         have hgo : ∀ (k : Nat) (l : List KExpr),
             (l.zipIdx k).map (fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
             ((l.map (invPosOf lpsR)).zipIdx k).map (fun p => substBVars g.params p.2 p.1) := by
@@ -4263,25 +3985,26 @@ theorem FlatClassGenAligned.minorTy_eq {V f flat fop off nP lpsR g}
           induction l generalizing k with
           | nil => rfl
           | cons hd tl ih => simp only [List.zipIdx_cons, List.map_cons, ih (k + 1)]
-        exact hgo 0 pfNorm
-      rw [hmap_norm, ← hnorm_len]
-      have hret_len : pfNorm.length = (pfNorm.map (invPosOf lpsR)).length := by simp
+        exact hgo 0 effNorm
+      rw [hmap_norm, ← hnorm_len, ← heff_len]
+      have hret_len : effNorm.length = (effNorm.map (invPosOf lpsR)).length := by simp
       rw [hret_len]
       exact targetPiDomsWith_wrapForalls_substBVars_aux (invPosOf lpsR pfRet) g.elim
-        (pfNorm.map (invPosOf lpsR)) fvs g.params
-        (by simp [hfvs_len, hnorm_len]) hA.params_lb hfvs_lb
+        (effNorm.map (invPosOf lpsR)) fvs g.params
+        (by simp [hfvs_len, hnorm_len, heff_len]) hA.params_lb hfvs_lb
         (fun i di hdi => by
           rw [List.getElem?_map] at hdi
-          cases hnd : pfNorm[i]? with
-          | none => rw [hnd] at hdi; cases hdi
-          | some nd =>
-            rw [hnd] at hdi; simp only [Option.map_some, Option.some.injEq] at hdi; subst hdi
+          cases hed : effNorm[i]? with
+          | none => rw [hed] at hdi; cases hdi
+          | some ed =>
+            rw [hed] at hdi; simp only [Option.map_some, Option.some.injEq] at hdi; subst hdi
+            have hi_pf : i < pfNorm.length := by have := (List.getElem?_eq_some_iff.mp hed).1; omega
             rw [hA.g_params_len, invPosOf_looseBVarsBounded]
-            exact (hpfNorm_ok i nd hnd).2)
+            exact (heffNorm_ok i (pfNorm[i]'hi_pf) ed (List.getElem?_eq_getElem hi_pf) hed).2.1)
         (by
-          rw [hA.g_params_len, List.length_map, hnorm_len, invPosOf_looseBVarsBounded]
+          rw [hA.g_params_len, List.length_map, heff_len, hnorm_len, invPosOf_looseBVarsBounded]
           exact hpfRet_lb)
-    set ws := (pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1
+    set ws := (effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1
     -- Step 4: Match `recs` and `ihs`
     set recs := (List.range x.nF).filterMap fun i =>
       match x.kinds.getD i .ordinary with
@@ -4330,8 +4053,7 @@ theorem FlatClassGenAligned.minorTy_eq {V f flat fop off nP lpsR g}
         rw [hrecs_eq, List.getD_eq_getElem?_getD, List.getElem?_zipWith,
           List.getElem?_eq_getElem hl, List.getElem?_eq_getElem hl_rm]
         simp [List.getD_eq_getElem?_getD, Nat.sub_zero, hnd_at, fieldIdx, memIdx]
-      have hmem_lt : memIdx < flat.length := by
-        -- `isRecField V flat fieldIdx nd = some memIdx` from `hrecs_eq` / `fieldsClassify`
+      have hmem_rec_info : memIdx < flat.length ∧ isRecField V flat fieldIdx nd = some memIdx := by
         have hmem_rec : (fieldIdx, memIdx, (peelAll nd).1.length) ∈ recs := by
           have hl_r : l < recs.length := by omega
           rw [← hrecs_l, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hl_r]
@@ -4343,9 +4065,19 @@ theorem FlatClassGenAligned.minorTy_eq {V f flat fop off nP lpsR g}
         | none => rw [hir] at hmatch; cases hmatch
         | some t' =>
           rw [hir] at hmatch; simp only [Option.some.injEq, Prod.mk.injEq] at hmatch
-          obtain ⟨_, rfl, _⟩ := hmatch
+          obtain ⟨hi'_eq, rfl, _⟩ := hmatch
+          simp only [Nat.zero_add] at hi'_eq hir
+          subst hi'_eq
+          have hnd'_eq : nd' = nd := by
+            obtain ⟨k, hk, hget⟩ := List.mem_iff_getElem.mp hmem_zi
+            simp only [List.length_zipIdx] at hk
+            simp only [List.getElem_zipIdx, Nat.zero_add, Prod.mk.injEq] at hget
+            obtain ⟨rfl, rfl⟩ := hget
+            exact Option.some.inj ((List.getElem?_eq_getElem hk).symm.trans hnd_at)
+          subst hnd'_eq
+          refine ⟨?_, hir⟩
           unfold isRecField at hir
-          cases hfn : (peelAll nd').2.getAppFn with
+          cases hfn : (peelAll nd).2.getAppFn with
           | const k_fn us_fn =>
             rw [hfn] at hir; dsimp only at hir
             cases ha_fn : V.addr k_fn with
@@ -4355,12 +4087,17 @@ theorem FlatClassGenAligned.minorTy_eq {V f flat fop off nP lpsR g}
               exact (List.findIdx?_eq_some_iff_getElem.mp hir).1
           | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
           | lit _ | proj _ _ _ => rw [hfn] at hir; cases hir
+      have hmem_lt : memIdx < flat.length := hmem_rec_info.1
       have hEt := hA.entry memIdx hmem_lt
+      have hfi_eff : fieldIdx < effNorm.length := by omega
+      have hed_eq_nd : effNorm[fieldIdx]'hfi_eff = nd :=
+        (heffNorm_ok fieldIdx nd (effNorm[fieldIdx]'hfi_eff) hnd_at (List.getElem?_eq_getElem hfi_eff)).2.2
+          (by rw [hmem_rec_info.2]; rfl)
       have hws_i : ws.getD fieldIdx default =
           substBVars (g.params ++ fvs.take fieldIdx) 0 (invPosOf lpsR nd) := by
-        have hfi_ws : fieldIdx < ws.length := by simp [ws, hfi_norm]
+        have hfi_ws : fieldIdx < ws.length := by simp [ws, hfi_eff]
         rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hfi_ws]
-        simp [ws, hfi_norm, nd]
+        simp [ws, hfi_eff, hed_eq_nd]
       -- Open `(peelAll nd).1.length` binders of `ws[fieldIdx]` at `e := d + x.nF + l`
       set e := d + x.nF + l
       have hvs_lb : ∀ v ∈ g.params ++ fvs.take fieldIdx, v.looseBVarsBounded 0 = true := fun v hv => by
@@ -4763,20 +4500,30 @@ theorem FlatClassGenAligned.minorTy_eq {V f flat fop off nP lpsR g}
       have hci_d : g.cls.getD c default = hE.ci := by
         rw [List.getD_eq_getElem?_getD, hE.ci_at]; exact Option.getD_some
       rw [hci_d, hxnF, hopen_fvs]
-      simp only [Bind.bind, Option.bind, Pure.pure, hws_eq]
-      rw [show (List.range pfDoms.length).filterMap (fun i =>
-        match x.kinds.getD i ClassField.ordinary with
-        | ClassField.recursive t tele => some (i, t, tele)
-        | ClassField.ordinary => none) = recs by simp [recs, hxnF]]
-      have hih_map' : ((List.range recs.length).mapM fun l => do
-          let (i, t, tele) := recs.getD l default
-          let e := d + pfDoms.length + l
-          let (xs, idx) ← g.ihParts t tele (ws.getD i default) e
-          pure (closeTelescope (xs.map g.binder) e
-            (Expr.mkAppN (g.motVar t) (idx ++ [Expr.mkAppN (fvs.getD i default) xs])), g.bm)) = some ihs := by
-        simpa [hxnF] using hih_map
-      simp only [Bind.bind, Option.bind, Pure.pure] at hih_map'
-      rw [hih_map']
+      change (Option.bind (targetPiDomsWith fvs x.tyN) fun ws' => _) = some mnty
+      rw [hws_eq]
+      dsimp only [Option.bind]
+      have hrec_eq : ∀ (r' : List (Nat × Nat × Nat)), r' = recs →
+          (do
+            let ihs' ← (List.range r'.length).mapM fun l => do
+              let (i, t, tele) := r'.getD l default
+              let e := d + pfDoms.length + l
+              let (xs, idx) ← g.ihParts t tele (ws.getD i default) e
+              pure (closeTelescope (xs.map g.binder) e
+                (Expr.mkAppN (g.motVar t) (idx ++ [Expr.mkAppN (fvs.getD i default) xs])), g.bm)
+            pure (closeTelescope (fvs.map g.binder ++ ihs') d concl)) = some mnty := by
+        intro r' hr'; subst hr'
+        have h' : ((List.range recs.length).mapM fun l => do
+            let (i, t, tele) := recs.getD l default
+            let e := d + pfDoms.length + l
+            let (xs, idx) ← g.ihParts t tele (ws.getD i default) e
+            pure (closeTelescope (xs.map g.binder) e
+              (Expr.mkAppN (g.motVar t) (idx ++ [Expr.mkAppN (fvs.getD i default) xs])), g.bm)) = some ihs := by
+          rw [← hxnF]; exact hih_map
+        change Option.bind _ _ = some mnty
+        rw [h']; rfl
+      refine hrec_eq _ ?_
+      dsimp only [recs]; rw [hxnF]; congr 1
     have hbind_ok : ∀ (k : Nat) (b : KExpr × BinderMeta), (fvs.map g.binder ++ ihs)[k]? = some b →
         b.1.fvarsBelow (d + k) ∧ b.1.looseBVarsBounded 0 = true := by
       intro k b hb
@@ -5289,12 +5036,119 @@ theorem FlatClassGenAligned.prefixBinders_eq {V f flat fop off nP lpsR g}
 /-- **Headline exact recursor-type correspondence**: when `g` is aligned to `flat` with
 `g.prefixBinders = some g.pre`, `recTypeAt V f flat off nP k = some Rty` implies
 `classGenRecTy g k = some (invPosOf lpsR Rty)` (literal syntactic equality `=`). -/
+private theorem abstract1_fvarsBelow (d c : Nat) (e : Expr md)
+    (hfv : e.fvarsBelow (d + 1)) : (e.abstract1 d c).fvarsBelow d := by
+  induction e generalizing c with
+  | bvar _ | sort _ | const _ _ | lit _ => trivial
+  | fvar idx ty _ =>
+    simp only [Expr.fvarsBelow] at hfv
+    simp only [Expr.abstract1]
+    by_cases heq : idx = d
+    · simp [heq, Expr.fvarsBelow]
+    · simp only [heq, ↓reduceIte, Expr.fvarsBelow]; omega
+  | app f0 a0 ihf iha => exact ⟨ihf c hfv.1, iha c hfv.2⟩
+  | lam t0 b0 _ iht ihb | forallE t0 b0 _ iht ihb => exact ⟨iht c hfv.1, ihb (c + 1) hfv.2⟩
+  | letE t0 v0 b0 _ iht ihv ihb => exact ⟨iht c hfv.1, ihv c hfv.2.1, ihb (c + 1) hfv.2.2⟩
+  | proj _ _ e0 ihe => exact ihe c hfv
+
+private theorem closeLams_fvarsBelow_at :
+    ∀ (d : Nat) (bs : List (Expr md × BinderMeta)) (body : Expr md),
+      (∀ i (p : Expr md × BinderMeta), bs[i]? = some p → p.1.fvarsBelow (d + i)) →
+      body.fvarsBelow (d + bs.length) →
+      (closeLams bs d body).fvarsBelow d
+  | d, [], body, _, hb => by simpa [closeLams] using hb
+  | d, b :: rest, body, hbs, hb => by
+    simp only [closeLams, Expr.fvarsBelow]
+    refine ⟨by simpa using hbs 0 b rfl, ?_⟩
+    have ih := closeLams_fvarsBelow_at (d + 1) rest body
+      (fun i p hp => by simpa [Nat.add_assoc, Nat.add_comm 1 i] using hbs (i + 1) p hp)
+      (by simpa [List.length_cons, Nat.add_assoc, Nat.add_comm 1 rest.length] using hb)
+    exact abstract1_fvarsBelow d 0 _ ih
+
+private theorem abstract1_looseBVarsBounded (d c : Nat) (e : Expr md)
+    (hlb : e.looseBVarsBounded c = true) :
+    (e.abstract1 d c).looseBVarsBounded (c + 1) = true := by
+  induction e generalizing c with
+  | bvar j =>
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, decide_eq_true_eq] at hlb ⊢; omega
+  | fvar idx ty _ =>
+    simp only [Expr.abstract1]
+    by_cases heq : idx = d
+    · simp [heq, Expr.looseBVarsBounded]
+    · simp [heq, Expr.looseBVarsBounded]
+  | sort _ | const _ _ | lit _ => rfl
+  | app f0 a0 ihf iha =>
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, Bool.and_eq_true] at hlb ⊢
+    exact ⟨ihf c hlb.1, iha c hlb.2⟩
+  | lam t0 b0 _ iht ihb | forallE t0 b0 _ iht ihb =>
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, Bool.and_eq_true] at hlb ⊢
+    exact ⟨iht c hlb.1, ihb (c + 1) hlb.2⟩
+  | letE t0 v0 b0 _ iht ihv ihb =>
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, Bool.and_eq_true] at hlb ⊢
+    exact ⟨⟨iht c hlb.1.1, ihv c hlb.1.2⟩, ihb (c + 1) hlb.2⟩
+  | proj _ _ e0 ihe => exact ihe c hlb
+
+private theorem closeLams_looseBVarsBounded_at :
+    ∀ (d : Nat) (bs : List (Expr md × BinderMeta)) (body : Expr md),
+      (∀ p ∈ bs, p.1.looseBVarsBounded 0 = true) →
+      body.looseBVarsBounded 0 = true →
+      (closeLams bs d body).looseBVarsBounded 0 = true
+  | _, [], body, _, hb => hb
+  | d, b :: rest, body, hbs, hb => by
+    simp only [closeLams, Expr.looseBVarsBounded, Bool.and_eq_true]
+    refine ⟨hbs b (List.mem_cons_self ..), ?_⟩
+    have ih := closeLams_looseBVarsBounded_at (d + 1) rest body (fun p hp => hbs p (List.mem_cons_of_mem _ hp)) hb
+    have h1 := abstract1_looseBVarsBounded d 0 (closeLams rest (d + 1) body) ih
+    simpa using h1
+
+private theorem fvarsBelow_mkAppN_mrs {d : Nat} {f : Expr md} {args : List (Expr md)}
+    (hf : f.fvarsBelow d) (ha : ∀ a ∈ args, a.fvarsBelow d) :
+    (Expr.mkAppN f args).fvarsBelow d := by
+  induction args generalizing f with
+  | nil => exact hf
+  | cons a rest ih =>
+    exact ih ⟨hf, ha a (List.mem_cons_self ..)⟩ (fun x hx => ha x (List.mem_cons_of_mem _ hx))
+
+private theorem looseBVarsBounded_mkAppN_mrs {k : Nat} {f : Expr md} {args : List (Expr md)}
+    (hf : f.looseBVarsBounded k = true) (ha : ∀ a ∈ args, a.looseBVarsBounded k = true) :
+    (Expr.mkAppN f args).looseBVarsBounded k = true := by
+  induction args generalizing f with
+  | nil => exact hf
+  | cons a rest ih =>
+    exact ih (by simp [Expr.looseBVarsBounded, hf, ha a (List.mem_cons_self ..)])
+      (fun x hx => ha x (List.mem_cons_of_mem _ hx))
+
+private theorem fvarsBelow_getAppArgs_mrs {d : Nat} :
+    ∀ {e : Expr md}, e.fvarsBelow d → ∀ a ∈ e.getAppArgs, a.fvarsBelow d
+  | .app f a, h, x, hx => by
+    simp only [Expr.getAppArgs, List.mem_append, List.mem_singleton] at hx
+    rcases hx with hx | rfl
+    · exact fvarsBelow_getAppArgs_mrs h.1 x hx
+    · exact h.2
+  | .bvar _, _, _, hx | .fvar _ _, _, _, hx | .sort _, _, _, hx | .const _ _, _, _, hx
+  | .lam _ _ _, _, _, hx | .forallE _ _ _, _, _, hx | .letE _ _ _ _, _, _, hx
+  | .lit _, _, _, hx | .proj _ _ _, _, _, hx => by simp [Expr.getAppArgs] at hx
+
+private theorem looseBVarsBounded_getAppArgs_mrs {k : Nat} :
+    ∀ {e : Expr md}, e.looseBVarsBounded k = true → ∀ a ∈ e.getAppArgs, a.looseBVarsBounded k = true
+  | .app f a, h, x, hx => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.getAppArgs, List.mem_append, List.mem_singleton] at hx
+    rcases hx with hx | rfl
+    · exact looseBVarsBounded_getAppArgs_mrs h.1 x hx
+    · exact h.2
+  | .bvar _, _, _, hx | .fvar _ _, _, _, hx | .sort _, _, _, hx | .const _ _, _, _, hx
+  | .lam _ _ _, _, _, hx | .forallE _ _ _, _, _, hx | .letE _ _ _ _, _, _, hx
+  | .lit _, _, _, hx | .proj _ _ _, _, _, hx => by simp [Expr.getAppArgs] at hx
+
 theorem recTypeAt_eq_classGenRecTy {V f flat fop off nP lpsR g}
     (hA : FlatClassGenAligned V f flat fop off nP lpsR g)
     (hg_pre : g.prefixBinders = some g.pre)
     {k : Nat} {Rty : KExpr} (hk : k < flat.length)
     (hRty : recTypeAt V f flat off nP k = some Rty) :
-    classGenRecTy g k = some (invPosOf lpsR Rty) := by
+    classGenRecTy g k = some (invPosOf lpsR Rty) ∧
+    (invPosOf lpsR Rty).hasFvar = false ∧
+    (invPosOf lpsR Rty).looseBVarsBounded 0 = true := by
   unfold recTypeAt at hRty
   cases he0 : flat[0]? with
   | none => rw [he0] at hRty; cases hRty
@@ -5332,109 +5186,144 @@ theorem recTypeAt_eq_classGenRecTy {V f flat fop off nP lpsR g}
                 | some pI =>
                   rcases pI with ⟨idxRaw, restI⟩
                   rw [hcolI] at hRty; simp only [Option.some.injEq] at hRty
-                  obtain ⟨pre, hpre_eq, hpre_len, hpre_bm, _, hpre_ab⟩ :=
+                  obtain ⟨pre, hpre_eq, hpre_len, hpre_bm, hpre_ok, hpre_ab⟩ :=
                     hA.prefixBinders_eq he0 hprim hcolP hmot hmin
                   have hpre_is : g.pre = pre := Option.some.inj (hg_pre.symm.trans hpre_eq)
                   set rP := pre.length
-                  obtain ⟨ifs, maj, hmaj, hifs_len, hifs_all, hifs_doms, _, _, hmaj_ab⟩ :=
+                  obtain ⟨ifs, maj, hmaj, hifs_len, hifs_all, hifs_doms, hmaj_fv, hmaj_lb, hmaj_ab⟩ :=
                     hA.major_eq hk (d := rP) (by omega) hpSelf hcolI
                   change ifs.length = hE.indD.ni at hifs_len
                   change ∀ q < hE.indD.ni, ∃ dom, ifs[q]? = some (.fvar (rP + q) dom) ∧
                     dom.fvarsBelow (rP + q) ∧ dom.looseBVarsBounded 0 = true at hifs_all
+                  change maj.fvarsBelow (rP + hE.indD.ni) at hmaj_fv
+                  change maj.looseBVarsBounded 0 = true at hmaj_lb
                   change maj.abstractRange 0 (rP + hE.indD.ni) 0 = _ at hmaj_ab
-                  unfold classGenRecTy
-                  rw [hpre_is]; dsimp only
-                  rw [hmaj]
-                  simp only [Bind.bind, Option.bind, Pure.pure, Option.some.injEq]
-                  -- Both sides are `wrapForalls` with `bmeta (invPosLevel lpsR (elimLevel off))`
                   set t : KExpr := .fvar (rP + ifs.length) maj
                   set allBs := pre ++ ifs.map g.binder ++ [(maj, g.bm)]
-                  have hbm_eq : g.bm = bmeta (invPosLevel lpsR (elimLevel off)) := by
-                    rw [← hA.g_elim]; rfl
-                  have hall_bm : ∀ b ∈ allBs, b.2 = bmeta (invPosLevel lpsR (elimLevel off)) := by
-                    intro b hb
-                    rcases List.mem_append.mp hb with h12 | h3
-                    · rcases List.mem_append.mp h12 with h1 | h2
-                      · exact (hpre_bm b h1).trans hbm_eq
-                      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h2; exact hbm_eq
-                    · rw [List.mem_singleton.mp h3]; exact hbm_eq
-                  have hct_ab := closeTelescope_uniform_abstractRange_bs 0 (invPosLevel lpsR (elimLevel off))
-                    allBs (Expr.mkAppN (g.motVar k) (ifs ++ [t])) hall_bm
-                  rw [abstractRange_zero] at hct_ab
-                  change closeTelescope allBs 0 (Expr.mkAppN (g.motVar k) (ifs ++ [t])) = _
-                  rw [hct_ab, ← hRty]
-                  simp only [invPosOf_wrapForalls, ← wrapForalls_append]
-                  -- Rewrite RHS as single `wrapForalls`
-                  change wrapForalls _ _ _ =
-                    wrapForalls (Expr.forallE (invPosOf lpsR (appBVarsDown _ hE.indD.ni))
-                      (invPosOf lpsR (.app (conclIndices (.bvar _) hE.indD.ni) (.bvar 0)))
-                      { pw := _ }) _ _
-                  rw [invPosOf_bmeta]
-                  -- Fold the final `.forallE` into `wrapForalls ... (_ ++ [maj_db])`
-                  have hwrap_snoc : ∀ (d0 bo0 : KExpr) (ds0 : List KExpr) (l0 : KLevel),
-                      wrapForalls (.forallE d0 bo0 (bmeta l0)) ds0 l0 =
-                        wrapForalls bo0 (ds0 ++ [d0]) l0 := by
-                    intro d0 bo0 ds0 l0
-                    rw [wrapForalls_append]; rfl
-                  rw [hwrap_snoc]
-                  congr 1
-                  · -- Conclusion: `(Expr.mkAppN (g.motVar k) (ifs ++ [t])).abstractRange 0 allBs.length 0`
-                    have hall_len : allBs.length = rP + hE.indD.ni + 1 := by
-                      simp [allBs, hifs_len, rP]; omega
-                    rw [Nat.zero_add, hall_len, abstractRange_mkAppN, List.map_append,
-                      List.map_singleton, Ix.Kernel.mkAppN_append_eq, Expr.mkAppN]
-                    simp only [conclIndices, appSpine_eq_mkAppN]
-                    change Expr.app (Expr.mkAppN _ _) _ =
-                      Expr.app (invPosOf lpsR (Expr.mkAppN _ _)) (invPosOf lpsR (.bvar 0))
-                    rw [invPosOf_mkAppN]
+                  have hall_len : allBs.length = rP + hE.indD.ni + 1 := by
+                    simp [allBs, hifs_len, rP]; omega
+                  have hct_eq : closeTelescope allBs 0 (Expr.mkAppN (g.motVar k) (ifs ++ [t])) =
+                      invPosOf lpsR Rty := by
+                    have hbm_eq : g.bm = bmeta (invPosLevel lpsR (elimLevel off)) := by
+                      rw [← hA.g_elim]; rfl
+                    have hall_bm : ∀ b ∈ allBs, b.2 = bmeta (invPosLevel lpsR (elimLevel off)) := by
+                      intro b hb
+                      rcases List.mem_append.mp hb with h12 | h3
+                      · rcases List.mem_append.mp h12 with h1 | h2
+                        · exact (hpre_bm b h1).trans hbm_eq
+                        · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h2; exact hbm_eq
+                      · rw [List.mem_singleton.mp h3]; exact hbm_eq
+                    have hct_ab := closeTelescope_uniform_abstractRange_bs 0 (invPosLevel lpsR (elimLevel off))
+                      allBs (Expr.mkAppN (g.motVar k) (ifs ++ [t])) hall_bm
+                    rw [abstractRange_zero] at hct_ab
+                    rw [hct_ab, ← hRty]
+                    simp only [invPosOf_wrapForalls, ← wrapForalls_append]
+                    change wrapForalls _ _ _ =
+                      wrapForalls (Expr.forallE (invPosOf lpsR (appBVarsDown _ hE.indD.ni))
+                        (invPosOf lpsR (.app (conclIndices (.bvar _) hE.indD.ni) (.bvar 0)))
+                        { pw := _ }) _ _
+                    rw [invPosOf_bmeta]
+                    have hwrap_snoc : ∀ (d0 bo0 : KExpr) (ds0 : List KExpr) (l0 : KLevel),
+                        wrapForalls (.forallE d0 bo0 (bmeta l0)) ds0 l0 =
+                          wrapForalls bo0 (ds0 ++ [d0]) l0 := by
+                      intro d0 bo0 ds0 l0; rw [wrapForalls_append]; rfl
+                    rw [hwrap_snoc]
                     congr 1
-                    · congr 1
-                      · rw [hA.motVar_eq hk, Expr.abstractRange]
-                        have hin : 0 ≤ nP + k ∧ nP + k < 0 + (rP + hE.indD.ni + 1) := by omega
+                    · rw [Nat.zero_add, hall_len, abstractRange_mkAppN, List.map_append,
+                        List.map_singleton, Ix.Kernel.mkAppN_append_eq, Expr.mkAppN]
+                      simp only [conclIndices, appSpine_eq_mkAppN]
+                      change Expr.app (Expr.mkAppN _ _) _ =
+                        Expr.app (invPosOf lpsR (Expr.mkAppN _ _)) (invPosOf lpsR (.bvar 0))
+                      rw [invPosOf_mkAppN]
+                      congr 1
+                      · congr 1
+                        · rw [hA.motVar_eq hk, Expr.abstractRange]
+                          have hin : 0 ≤ nP + k ∧ nP + k < 0 + (rP + hE.indD.ni + 1) := by omega
+                          simp only [hin, and_self, ↓reduceIte, invPosOf, Expr.instantiateLevelParams]
+                          exact congrArg Expr.bvar (by omega)
+                        · apply List.ext_getElem
+                          · simp [hifs_len]
+                          · intro q h1 h2
+                            simp only [List.length_map, hifs_len] at h1
+                            obtain ⟨dom, hq, _, _⟩ := hifs_all q h1
+                            have hq_eq : ifs[q]'(by omega) = .fvar (rP + q) dom :=
+                              Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans hq)
+                            simp only [List.getElem_map, List.getElem_range, hq_eq, Expr.abstractRange,
+                              invPosOf, Expr.instantiateLevelParams]
+                            have hin : 0 ≤ rP + q ∧ rP + q < 0 + (rP + hE.indD.ni + 1) := by omega
+                            simp only [hin, and_self, ↓reduceIte]
+                            exact congrArg Expr.bvar (by omega)
+                      · simp only [t, hifs_len, Expr.abstractRange]
+                        have hin : 0 ≤ rP + hE.indD.ni ∧ rP + hE.indD.ni < 0 + (rP + hE.indD.ni + 1) := by omega
                         simp only [hin, and_self, ↓reduceIte, invPosOf, Expr.instantiateLevelParams]
                         exact congrArg Expr.bvar (by omega)
-                      · apply List.ext_getElem
-                        · simp [hifs_len]
-                        · intro q h1 h2
-                          simp only [List.length_map, hifs_len] at h1
-                          obtain ⟨dom, hq, _, _⟩ := hifs_all q h1
-                          have hq_eq : ifs[q]'(by omega) = .fvar (rP + q) dom :=
-                            Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans hq)
-                          simp only [List.getElem_map, List.getElem_range, hq_eq, Expr.abstractRange,
-                            invPosOf, Expr.instantiateLevelParams]
-                          have hin : 0 ≤ rP + q ∧ rP + q < 0 + (rP + hE.indD.ni + 1) := by omega
-                          simp only [hin, and_self, ↓reduceIte]
-                          exact congrArg Expr.bvar (by omega)
-                    · simp only [t, hifs_len, Expr.abstractRange]
-                      have hin : 0 ≤ rP + hE.indD.ni ∧ rP + hE.indD.ni < 0 + (rP + hE.indD.ni + 1) := by omega
-                      simp only [hin, and_self, ↓reduceIte, invPosOf, Expr.instantiateLevelParams]
-                      exact congrArg Expr.bvar (by omega)
-                  · -- All binder domains: `pre ++ ifs.map g.binder ++ [(maj, g.bm)]`
-                    have hifs_shift : ((ifs.map g.binder).zipIdx rP).map (fun p => p.1.1.abstractRange 0 p.2 0) =
-                        (ifs.zipIdx 0).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
-                      have hgo : ∀ (m : Nat) (l : List KExpr),
-                          ((l.map g.binder).zipIdx (rP + m)).map (fun p => p.1.1.abstractRange 0 p.2 0) =
-                          (l.zipIdx m).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
-                        intro m l
-                        induction l generalizing m with
-                        | nil => rfl
-                        | cons hd tl ih =>
-                          simp only [List.map_cons, List.zipIdx_cons, ClassGen.binder]
-                          congr 1
-                          have hrec := ih (m + 1)
-                          rwa [show rP + (m + 1) = rP + m + 1 by omega] at hrec
-                      simpa using hgo 0 ifs
-                    simp only [allBs, List.zipIdx_append, List.map_append, List.zipIdx_singleton,
-                      List.map_singleton, Nat.zero_add, List.length_append, List.length_map, hifs_len]
-                    rw [List.map_append, List.map_append] at hpre_ab
-                    rw [hpre_ab]
-                    simp only [List.append_assoc]
-                    congr 3
-                    rw [hifs_shift, hifs_doms, show rP - nP = flat.length + minDoms.length by omega]
-                    congr 1
-                    simp only [List.cons.injEq, and_true]
-                    rw [hmaj_ab, show rP - nP + hE.indD.ni = flat.length + minDoms.length + hE.indD.ni by omega,
-                      show rP + hE.indD.ni - 1 = nP + flat.length + minDoms.length + hE.indD.ni - 1 by omega]
+                    · have hifs_shift : ((ifs.map g.binder).zipIdx rP).map (fun p => p.1.1.abstractRange 0 p.2 0) =
+                          (ifs.zipIdx 0).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
+                        have hgo : ∀ (m : Nat) (l : List KExpr),
+                            ((l.map g.binder).zipIdx (rP + m)).map (fun p => p.1.1.abstractRange 0 p.2 0) =
+                            (l.zipIdx m).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
+                          intro m l
+                          induction l generalizing m with
+                          | nil => rfl
+                          | cons hd tl ih =>
+                            simp only [List.map_cons, List.zipIdx_cons, ClassGen.binder]
+                            congr 1
+                            have hrec := ih (m + 1)
+                            rwa [show rP + (m + 1) = rP + m + 1 by omega] at hrec
+                        simpa using hgo 0 ifs
+                      simp only [allBs, List.zipIdx_append, List.map_append, List.zipIdx_singleton,
+                        List.map_singleton, Nat.zero_add, List.length_append, List.length_map, hifs_len]
+                      rw [List.map_append, List.map_append] at hpre_ab
+                      rw [hpre_ab]
+                      simp only [List.append_assoc]
+                      congr 3
+                      rw [hifs_shift, hifs_doms, show rP - nP = flat.length + minDoms.length by omega]
+                      congr 1
+                      simp only [List.cons.injEq, and_true]
+                      rw [hmaj_ab, show rP - nP + hE.indD.ni = flat.length + minDoms.length + hE.indD.ni by omega,
+                        show rP + hE.indD.ni - 1 = nP + flat.length + minDoms.length + hE.indD.ni - 1 by omega]
+                  have hall_ok : ∀ i (p : KExpr × BinderMeta), allBs[i]? = some p → p.1.fvarsBelow i ∧ p.1.looseBVarsBounded 0 = true := by
+                    intro i p hp
+                    by_cases h1 : i < rP
+                    · rw [List.getElem?_append_left (by simp [rP]; omega), List.getElem?_append_left h1] at hp
+                      exact hpre_ok i p hp
+                    · by_cases h2 : i < rP + hE.indD.ni
+                      · rw [List.getElem?_append_left (by simp [rP, hifs_len]; omega),
+                          List.getElem?_append_right (by omega), List.getElem?_map] at hp
+                        obtain ⟨dom, hq, hfv, hlb⟩ := hifs_all (i - rP) (by omega)
+                        rw [hq] at hp; simp only [Option.map_some, Option.some.injEq] at hp; subst hp
+                        exact ⟨by simpa [ClassGen.binder, Expr.fvarTypeD, show rP + (i - rP) = i by omega] using hfv,
+                          by simpa [ClassGen.binder, Expr.fvarTypeD] using hlb⟩
+                      · have hi_eq : i = rP + hE.indD.ni := by
+                          have := (List.getElem?_eq_some_iff.mp hp).1; omega
+                        subst hi_eq
+                        rw [List.getElem?_append_right (by simp [rP, hifs_len])] at hp
+                        simp only [List.length_append, List.length_map, hifs_len, rP, Nat.sub_self,
+                          List.getElem?_cons_zero, Option.some.injEq] at hp; subst hp
+                        exact ⟨hmaj_fv, hmaj_lb⟩
+                  have hbody_fv : (Expr.mkAppN (g.motVar k) (ifs ++ [t])).fvarsBelow allBs.length := by
+                    refine fvarsBelow_mkAppN_mrs (by rw [hA.motVar_eq hk, hall_len]; show nP + k < rP + hE.indD.ni + 1; omega)
+                      fun a ha => ?_
+                    rcases List.mem_append.mp ha with h1 | h2
+                    · obtain ⟨q, hq⟩ := List.getElem?_of_mem h1
+                      have hq_lt : q < hE.indD.ni := hifs_len ▸ (List.getElem?_eq_some_iff.mp hq).1
+                      obtain ⟨dom, hq', _, _⟩ := hifs_all q hq_lt
+                      rw [Option.some.inj (hq.symm.trans hq'), hall_len]; show rP + q < rP + hE.indD.ni + 1; omega
+                    · rw [List.mem_singleton.mp h2, hall_len]; simp only [t, hifs_len]; show rP + hE.indD.ni < rP + hE.indD.ni + 1; omega
+                  have hbody_lb : (Expr.mkAppN (g.motVar k) (ifs ++ [t])).looseBVarsBounded 0 = true := by
+                    refine looseBVarsBounded_mkAppN_mrs (by rw [hA.motVar_eq hk]; rfl) fun a ha => ?_
+                    rcases List.mem_append.mp ha with h1 | h2
+                    · obtain ⟨q, hq⟩ := List.getElem?_of_mem h1
+                      have hq_lt : q < hE.indD.ni := hifs_len ▸ (List.getElem?_eq_some_iff.mp hq).1
+                      obtain ⟨dom, hq', _, _⟩ := hifs_all q hq_lt
+                      rw [Option.some.inj (hq.symm.trans hq')]; rfl
+                    · rw [List.mem_singleton.mp h2]; rfl
+                  refine ⟨?_, hct_eq ▸ closeTelescope_hasFvar_false (fun i p hp => (hall_ok i p hp).1) hbody_fv,
+                    hct_eq ▸ closeTelescope_looseBVarsBounded (fun p hp => by obtain ⟨i, hi⟩ := List.getElem?_of_mem hp; exact (hall_ok i p hi).2) hbody_lb⟩
+                  unfold classGenRecTy
+                  rw [hpre_is]; dsimp only; rw [hmaj]
+                  simp only [Bind.bind, Option.bind, Pure.pure, Option.some.injEq]
+                  exact hct_eq
 
 /-- Exact `applyIhs` fold correspondence (for `classGenRule`). -/
 theorem applyIhs_spec {V : ReconView} {rm : List Nat} {norm : List KExpr}
@@ -5504,12 +5393,14 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
       (hA.entry k hk).ek.aux (hA.entry k hk).ek.params (elimLevel off) = some cb_r)
     (hgen : ruleGenPos Rty nP flat.length nMin (((g.ctors.take k).map List.length).sum + j)
       x.nF (elimLevel off) cb_r = some gen_pos) :
-    classGenRule g recOf (lpsR.map .param) k x = some (invPosOf lpsR gen_pos) := by
+    classGenRule g recOf (lpsR.map .param) k x = some (invPosOf lpsR gen_pos) ∧
+    (invPosOf lpsR gen_pos).hasFvar = false ∧
+    (invPosOf lpsR gen_pos).looseBVarsBounded 0 = true := by
   set hE := hA.entry k hk
   have hcs_eq : cs = hE.cs := Option.some.inj (hcs.symm.trans hE.ctors_at); subst hcs_eq
-  obtain ⟨cty', np', raw, after, pfDoms, ri, rm, pfRet, pfNorm,
+  obtain ⟨cty', np', raw, after, pfDoms, ri, rm, pfRet, pfNorm, effNorm,
     hctor', hnp', hx_name, htarget, hcty_fv, hcty_lb, hpeel_raw, hpeel_m, hfc,
-    hpfd_len, hxnF, hxkinds, hinst_tyD, htyN_eq, hpfNorm_ok⟩ := hE.ctor_aligned j x hj
+    hpfd_len, hxnF, hxkinds, hinst_tyD, heff_len, heffNorm_ok, htyN_eq, hpfNorm_ok⟩ := hE.ctor_aligned j x hj
   have hcp_eq : (cty, np) = (cty', np') := Option.some.inj (hctor.symm.trans hctor')
   injection hcp_eq with hcty_eq hnp_eq; rcases hcty_eq with rfl; rcases hnp_eq with rfl
   -- Unpack `recTypeAt` to get `paramDoms`, `motDoms`, `minDoms` and `pre`
@@ -5549,7 +5440,7 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                 | some pI =>
                   rcases pI with ⟨idxRaw, restI⟩
                   rw [hcolI] at hRty; simp only [Option.some.injEq] at hRty
-                  obtain ⟨pre, hpre_eq, hpre_len, hpre_bm, _, hpre_ab⟩ :=
+                  obtain ⟨pre, hpre_eq, hpre_len, hpre_bm, hpre_ok, hpre_ab⟩ :=
                     hA.prefixBinders_eq he0 hprim hcolP hmot hmin
                   have hpre_is : g.pre = pre := Option.some.inj (hg_pre.symm.trans hpre_eq)
                   obtain ⟨hpd_len, _⟩ := hA.prim_paramDoms e0 prim _ paramDoms rest0 he0 hprim rfl hcolP
@@ -5761,10 +5652,10 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                       have h1 := (peelAll_looseBVarsBounded nP after hafter_lb).2
                       rwa [← hpfd_peel, ← hpfr_peel] at h1
                     have hws_eq : targetPiDomsWith fvs x.tyN =
-                        some ((pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1) := by
+                        some ((effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1) := by
                       rw [htyN_eq, hxnF]
-                      have hmap_norm : (pfNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
-                          ((pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars g.params p.2 p.1) := by
+                      have hmap_norm : (effNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
+                          ((effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars g.params p.2 p.1) := by
                         have hgo : ∀ (m0 : Nat) (l : List KExpr),
                             (l.zipIdx m0).map (fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
                             ((l.map (invPosOf lpsR)).zipIdx m0).map (fun p => substBVars g.params p.2 p.1) := by
@@ -5772,25 +5663,26 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                           induction l generalizing m0 with
                           | nil => rfl
                           | cons hd tl ih => simp only [List.zipIdx_cons, List.map_cons, ih (m0 + 1)]
-                        exact hgo 0 pfNorm
-                      rw [hmap_norm, ← hnorm_len]
-                      have hret_len : pfNorm.length = (pfNorm.map (invPosOf lpsR)).length := by simp
+                        exact hgo 0 effNorm
+                      rw [hmap_norm, ← hnorm_len, ← heff_len]
+                      have hret_len : effNorm.length = (effNorm.map (invPosOf lpsR)).length := by simp
                       rw [hret_len]
                       exact targetPiDomsWith_wrapForalls_substBVars_aux (invPosOf lpsR pfRet) g.elim
-                        (pfNorm.map (invPosOf lpsR)) fvs g.params
-                        (by simp [hfvs_len, hnorm_len]) hA.params_lb hfvs_lb
+                        (effNorm.map (invPosOf lpsR)) fvs g.params
+                        (by simp [hfvs_len, hnorm_len, heff_len]) hA.params_lb hfvs_lb
                         (fun i di hdi => by
                           rw [List.getElem?_map] at hdi
-                          cases hnd : pfNorm[i]? with
-                          | none => rw [hnd] at hdi; cases hdi
-                          | some nd =>
-                            rw [hnd] at hdi; simp only [Option.map_some, Option.some.injEq] at hdi; subst hdi
+                          cases hed : effNorm[i]? with
+                          | none => rw [hed] at hdi; cases hdi
+                          | some ed =>
+                            rw [hed] at hdi; simp only [Option.map_some, Option.some.injEq] at hdi; subst hdi
+                            have hi_pf : i < pfNorm.length := by have := (List.getElem?_eq_some_iff.mp hed).1; omega
                             rw [hA.g_params_len, invPosOf_looseBVarsBounded]
-                            exact (hpfNorm_ok i nd hnd).2)
+                            exact (heffNorm_ok i (pfNorm[i]'hi_pf) ed (List.getElem?_eq_getElem hi_pf) hed).2.1)
                         (by
-                          rw [hA.g_params_len, List.length_map, hnorm_len, invPosOf_looseBVarsBounded]
+                          rw [hA.g_params_len, List.length_map, heff_len, hnorm_len, invPosOf_looseBVarsBounded]
                           exact hpfRet_lb)
-                    set ws := (pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1
+                    set ws := (effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ fvs.take p.2) 0 p.1
                     -- Slot lookup in `classGenRule`
                     have hnd_all : ∀ c < g.cls.length, ((g.ctors.getD c []).map (·.cv.name)).Nodup := by
                       intro c hc'
@@ -5860,6 +5752,8 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                           (match isRecField V flat i (pfNorm[i]'(by omega)) with
                            | none => opt = none
                            | some t => ∃ ih_t, opt = some ih_t ∧
+                             ih_t.fvarsBelow (rP + pfDoms.length) ∧
+                             ih_t.looseBVarsBounded 0 = true ∧
                              ∃ target, peers[t]? = some target ∧
                                let dom := pfNorm[i]'(by omega)
                                let tnp := (fop[t]?).getD 0
@@ -5905,11 +5799,15 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                         have hEt := hA.entry t ht_lt
                         obtain ⟨target, hpeer_t, hrec_t⟩ := hpeers t ht_lt
                         have ⟨hnd_fv, hnd_lb⟩ := hpfNorm_ok i nd hnd_at
+                        have hi_eff : i < effNorm.length := by omega
+                        have hed_eq_nd : effNorm[i]'hi_eff = nd :=
+                          (heffNorm_ok i nd (effNorm[i]'hi_eff) hnd_at (List.getElem?_eq_getElem hi_eff)).2.2
+                            (by rw [hir]; rfl)
                         have hws_i : ws.getD i default =
                             substBVars (g.params ++ fvs.take i) 0 (invPosOf lpsR nd) := by
-                          have hi_ws : i < ws.length := by simp [ws, hi_norm]
+                          have hi_ws : i < ws.length := by simp [ws, hi_eff]
                           rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi_ws]
-                          simp [ws, hi_norm, nd]
+                          simp [ws, hi_eff, hed_eq_nd]
                         set e := rP + pfDoms.length
                         have hvs_lb : ∀ v ∈ g.params ++ fvs.take i, v.looseBVarsBounded 0 = true := fun v hv => by
                           rcases List.mem_append.mp hv with h1 | h2
@@ -5933,7 +5831,130 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                         set ih_body := Expr.mkAppN (.const (V.key target) (lpsR.map .param))
                           (pvars ++ leaf.getAppArgs.drop ((fop[t]?).getD 0) ++ [Expr.mkAppN (fvs.getD i default) xs])
                         set ih_t := closeLams (xs.map g.binder) e ih_body
-                        refine ⟨some ih_t, ?_, ih_t, rfl, target, hpeer_t, ?_⟩
+                        have hxs_fvar_only : ∀ (q : Nat) (v : KExpr), xs[q]? = some v → ∃ ty, v = .fvar (e + q) ty := by
+                          intro q v hv
+                          have hq : q < (peelAll (invPosOf lpsR nd)).1.length := by
+                            have := (List.getElem?_eq_some_iff.mp hv).1; omega
+                          exact ⟨_, Option.some.inj (hv.symm.trans (hxs_all q _ (List.getElem?_eq_getElem hq)))⟩
+                        have hfvs_take_fvar : ∀ (i' : Nat) (v : KExpr), (fvs.take i)[i']? = some v → ∃ ty, v = .fvar (rP + i') ty := by
+                          intro i' v hv
+                          have hi' : i' < i := by have := (List.getElem?_eq_some_iff.mp hv).1; simp at this; omega
+                          rw [List.getElem?_take_of_lt hi'] at hv
+                          exact hfvs_fvar_only i' v hv
+                        have hih_t_closed : ih_t.fvarsBelow e ∧ ih_t.looseBVarsBounded 0 = true := by
+                          have hxs_ok : ∀ q (p : KExpr × BinderMeta), (xs.map g.binder)[q]? = some p →
+                              p.1.fvarsBelow (e + q) ∧ p.1.looseBVarsBounded 0 = true := by
+                            intro q p hp
+                            rw [List.getElem?_map] at hp
+                            have hq_xs : q < xs.length := by
+                              cases hx : xs[q]? with
+                              | none => rw [hx] at hp; cases hp
+                              | some _ => exact (List.getElem?_eq_some_iff.mp hx).1
+                            have hq_peel : q < (peelAll (invPosOf lpsR nd)).1.length := by omega
+                            have hq_nd : q < (peelAll nd).1.length := by omega
+                            have hxq := hxs_all q _ (List.getElem?_eq_getElem hq_peel)
+                            rw [hxq] at hp; simp only [Option.map_some, Option.some.injEq] at hp; subst hp
+                            have hvs_fv : ∀ v ∈ g.params ++ fvs.take i ++ xs.take q, v.fvarsBelow (e + q) := by
+                              intro v hv
+                              rcases List.mem_append.mp hv with h12 | h3
+                              · rcases List.mem_append.mp h12 with h1 | h2
+                                · obtain ⟨p', hp'⟩ := List.getElem?_of_mem h1
+                                  have hp'_lt : p' < nP := hA.g_params_len ▸ (List.getElem?_eq_some_iff.mp hp').1
+                                  obtain ⟨_, rfl⟩ := hA.params_fvar_only p' v hp'; show p' < e + q; omega
+                                · obtain ⟨i', hi'⟩ := List.getElem?_of_mem h2
+                                  have hi'_lt : i' < i := by have := (List.getElem?_eq_some_iff.mp hi').1; simp at this; omega
+                                  obtain ⟨_, rfl⟩ := hfvs_take_fvar i' v hi'; show rP + i' < e + q; omega
+                              · obtain ⟨q', hq'⟩ := List.getElem?_of_mem h3
+                                have hq'_lt : q' < q := by have := (List.getElem?_eq_some_iff.mp hq').1; simp at this; omega
+                                rw [List.getElem?_take_of_lt hq'_lt] at hq'
+                                obtain ⟨_, rfl⟩ := hxs_fvar_only q' v hq'; show e + q' < e + q; omega
+                            have hvs_lb2 : ∀ v ∈ g.params ++ fvs.take i ++ xs.take q, v.looseBVarsBounded 0 = true := by
+                              intro v hv
+                              rcases List.mem_append.mp hv with h12 | h3
+                              · exact hvs_lb v h12
+                              · obtain ⟨q', hq'⟩ := List.getElem?_of_mem h3
+                                have hq'_lt : q' < q := by have := (List.getElem?_eq_some_iff.mp hq').1; simp at this; omega
+                                rw [List.getElem?_take_of_lt hq'_lt] at hq'
+                                obtain ⟨_, rfl⟩ := hxs_fvar_only q' v hq'; rfl
+                            have hdq_eq : (peelAll (invPosOf lpsR nd)).1[q]'hq_peel = invPosOf lpsR ((peelAll nd).1[q]'hq_nd) := by
+                              have := congrArg (fun l => l.getD q default) (invPosOf_peelAll lpsR nd).1
+                              simpa [List.getD_eq_getElem?_getD, hq_peel, hq_nd] using this
+                            rw [ClassGen.binder, Expr.fvarTypeD, hdq_eq]
+                            refine ⟨substBVars_fvarsBelow hvs_fv 0 _ (fvarsBelow_of_hasFvar_false _ (by
+                                rw [invPosOf_hasFvar]; exact (peelAll_hasFvar_false nd hnd_fv).1 _ (List.getElem_mem hq_nd))),
+                              substBVars_looseBVarsBounded hvs_lb2 0 _ (by
+                                rw [Nat.zero_add, List.length_append, hvs_len, List.length_take,
+                                  Nat.min_eq_left (Nat.le_of_lt hq_xs), invPosOf_looseBVarsBounded]
+                                exact (peelAll_looseBVarsBounded (nP + i) nd hnd_lb).1 q _ (List.getElem?_eq_getElem hq_nd))⟩
+                          have hvs_all_fv : ∀ v ∈ g.params ++ fvs.take i ++ xs, v.fvarsBelow (e + xs.length) := by
+                            intro v hv
+                            rcases List.mem_append.mp hv with h12 | h3
+                            · rcases List.mem_append.mp h12 with h1 | h2
+                              · obtain ⟨p', hp'⟩ := List.getElem?_of_mem h1
+                                have hp'_lt : p' < nP := hA.g_params_len ▸ (List.getElem?_eq_some_iff.mp hp').1
+                                obtain ⟨_, rfl⟩ := hA.params_fvar_only p' v hp'; show p' < e + xs.length; omega
+                              · obtain ⟨i', hi'⟩ := List.getElem?_of_mem h2
+                                have hi'_lt : i' < i := by have := (List.getElem?_eq_some_iff.mp hi').1; simp at this; omega
+                                obtain ⟨_, rfl⟩ := hfvs_take_fvar i' v hi'; show rP + i' < e + xs.length; omega
+                            · obtain ⟨q', hq'⟩ := List.getElem?_of_mem h3
+                              have hq'_lt : q' < xs.length := (List.getElem?_eq_some_iff.mp hq').1
+                              obtain ⟨_, rfl⟩ := hxs_fvar_only q' v hq'; show e + q' < e + xs.length; omega
+                          have hvs_all_lb : ∀ v ∈ g.params ++ fvs.take i ++ xs, v.looseBVarsBounded 0 = true := by
+                            intro v hv
+                            rcases List.mem_append.mp hv with h12 | h3
+                            · exact hvs_lb v h12
+                            · obtain ⟨q', hq'⟩ := List.getElem?_of_mem h3
+                              obtain ⟨_, rfl⟩ := hxs_fvar_only q' v hq'; rfl
+                          have hleaf_fv : leaf.fvarsBelow (e + xs.length) :=
+                            substBVars_fvarsBelow hvs_all_fv 0 _ (fvarsBelow_of_hasFvar_false _ (by
+                              rw [(invPosOf_peelAll lpsR nd).2, invPosOf_hasFvar]; exact (peelAll_hasFvar_false nd hnd_fv).2))
+                          have hleaf_lb : leaf.looseBVarsBounded 0 = true :=
+                            substBVars_looseBVarsBounded hvs_all_lb 0 _ (by
+                              rw [Nat.zero_add, List.length_append, hvs_len, hxs_len, (invPosOf_peelAll lpsR nd).2, invPosOf_looseBVarsBounded]
+                              exact (peelAll_looseBVarsBounded (nP + i) nd hnd_lb).2)
+                          have hfvi_fv : (fvs.getD i default).fvarsBelow (e + xs.length) := by
+                            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : i < fvs.length)]
+                            obtain ⟨_, hq⟩ := hfvs_fvar_only i _ (List.getElem?_eq_getElem (by omega : i < fvs.length))
+                            simp only [hq, Option.getD_some]; show rP + i < e + xs.length; omega
+                          have hfvi_lb : (fvs.getD i default).looseBVarsBounded 0 = true := by
+                            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : i < fvs.length)]
+                            obtain ⟨_, hq⟩ := hfvs_fvar_only i _ (List.getElem?_eq_getElem (by omega : i < fvs.length))
+                            simp only [hq, Option.getD_some]; rfl
+                          have hbody_fv : ih_body.fvarsBelow (e + (xs.map g.binder).length) := by
+                            rw [List.length_map]
+                            refine fvarsBelow_mkAppN_mrs trivial fun a ha => ?_
+                            rcases List.mem_append.mp ha with h12 | h3
+                            · rcases List.mem_append.mp h12 with h1 | h2
+                              · obtain ⟨p', hp', rfl⟩ := List.mem_map.mp h1
+                                have hp'_lt : p' < rP := List.mem_range.mp hp'
+                                by_cases hlt : p' < g.nP
+                                · simp only [hlt, ↓reduceIte, List.getD_eq_getElem?_getD,
+                                    List.getElem?_eq_getElem (by rw [hA.g_params_len, ← hA.g_nP]; exact hlt), Option.getD_some]
+                                  obtain ⟨_, hq⟩ := hA.params_fvar_only p' _ (List.getElem?_eq_getElem (by rw [hA.g_params_len, ← hA.g_nP]; exact hlt))
+                                  rw [hq]; show p' < e + xs.length; omega
+                                · simp only [hlt, ↓reduceIte, ClassGen.slotVar, Expr.fvarsBelow]
+                                  have := hA.g_nP; omega
+                              · exact fvarsBelow_getAppArgs_mrs hleaf_fv a (List.mem_of_mem_drop h2)
+                            · rw [List.mem_singleton.mp h3]
+                              exact fvarsBelow_mkAppN_mrs hfvi_fv fun x hx => hvs_all_fv x (List.mem_append_right _ hx)
+                          have hbody_lb : ih_body.looseBVarsBounded 0 = true := by
+                            refine looseBVarsBounded_mkAppN_mrs rfl fun a ha => ?_
+                            rcases List.mem_append.mp ha with h12 | h3
+                            · rcases List.mem_append.mp h12 with h1 | h2
+                              · obtain ⟨p', hp', rfl⟩ := List.mem_map.mp h1
+                                by_cases hlt : p' < g.nP
+                                · simp only [hlt, ↓reduceIte, List.getD_eq_getElem?_getD,
+                                    List.getElem?_eq_getElem (by rw [hA.g_params_len, ← hA.g_nP]; exact hlt), Option.getD_some]
+                                  obtain ⟨_, hq⟩ := hA.params_fvar_only p' _ (List.getElem?_eq_getElem (by rw [hA.g_params_len, ← hA.g_nP]; exact hlt))
+                                  rw [hq]; rfl
+                                · simp only [hlt, ↓reduceIte, ClassGen.slotVar]; rfl
+                              · exact looseBVarsBounded_getAppArgs_mrs hleaf_lb a (List.mem_of_mem_drop h2)
+                            · rw [List.mem_singleton.mp h3]
+                              exact looseBVarsBounded_mkAppN_mrs hfvi_lb fun x hx => hvs_all_lb x (List.mem_append_right _ hx)
+                          exact ⟨closeLams_fvarsBelow_at e (xs.map g.binder) ih_body (fun q p hp => (hxs_ok q p hp).1) hbody_fv,
+                            closeLams_looseBVarsBounded_at e (xs.map g.binder) ih_body
+                              (fun p hp => by obtain ⟨q, hq⟩ := List.getElem?_of_mem hp; exact (hxs_ok q p hq).2) hbody_lb⟩
+                        refine ⟨some ih_t, ?_, ih_t, rfl, hih_t_closed.1, hih_t_closed.2, target, hpeer_t, ?_⟩
                         · dsimp only
                           rw [hihP]
                           simp only [Bind.bind, Option.bind, Pure.pure, hrec_t, hxnF, ih_t, ih_body, e]
@@ -5946,16 +5967,6 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                             (fun b hb => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp hb; exact hbm_eq)
                           rw [hcl_ab, List.length_map]
                           rw [invPosOf_wrapLams]
-                          have hxs_fvar_only : ∀ (q : Nat) (v : KExpr), xs[q]? = some v → ∃ ty, v = .fvar (e + q) ty := by
-                            intro q v hv
-                            have hq : q < (peelAll (invPosOf lpsR nd)).1.length := by
-                              have := (List.getElem?_eq_some_iff.mp hv).1; omega
-                            exact ⟨_, Option.some.inj (hv.symm.trans (hxs_all q _ (List.getElem?_eq_getElem hq)))⟩
-                          have hfvs_take_fvar : ∀ (i' : Nat) (v : KExpr), (fvs.take i)[i']? = some v → ∃ ty, v = .fvar (rP + i') ty := by
-                            intro i' v hv
-                            have hi' : i' < i := by have := (List.getElem?_eq_some_iff.mp hv).1; simp at this; omega
-                            rw [List.getElem?_take_of_lt hi'] at hv
-                            exact hfvs_fvar_only i' v hv
                           have htwo_gap : ∀ (q : Nat) (term : KExpr),
                               q ≤ xs.length → term.hasFvar = false →
                               term.looseBVarsBounded (nP + i + q) = true →
@@ -6095,6 +6106,7 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                             let r ← recOf t
                             pure (some (closeLams (xs.map g.binder) (rP + x.nF)
                               (Expr.mkAppN (.const r (lpsR.map .param)) (pvars ++ idx ++ [Expr.mkAppN fv xs]))))) = some ihs ∧
+                        (∀ ih_t ∈ ihs, ih_t.fvarsBelow (rP + pfDoms.length) ∧ ih_t.looseBVarsBounded 0 = true) ∧
                         ihs.map (·.abstractRange 0 (rP + pfDoms.length) 0) = ihTerms_db.map (invPosOf lpsR) := by
                       -- Build by prefix induction on `k0 ≤ pfDoms.length` tracking `recs` prefix
                       set stepF : Nat → Option (Option KExpr) := fun i =>
@@ -6115,7 +6127,20 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                         simp only [stepG, hilt, ↓reduceDIte]
                         exact (hfm_step i hilt).choose_spec.1
                       have hfm_ok := option_filterMapM_eq_some stepF stepG (List.range pfDoms.length) hstep_eq
-                      refine ⟨(List.range pfDoms.length).filterMap stepG, by rwa [hxnF], ?_⟩
+                      refine ⟨(List.range pfDoms.length).filterMap stepG, by rwa [hxnF], ?_, ?_⟩
+                      · intro ih_t hmem
+                        obtain ⟨m', hm'_r, hm'_eq⟩ := List.mem_filterMap.mp hmem
+                        have hm'_lt : m' < pfDoms.length := List.mem_range.mp hm'_r
+                        have hm'_n : m' < pfNorm.length := by omega
+                        simp only [stepG, hm'_lt, ↓reduceDIte] at hm'_eq
+                        have hspec_m := (hfm_step m' hm'_lt).choose_spec.2
+                        rw [hm'_eq] at hspec_m
+                        cases hrf : isRecField V flat m' (pfNorm[m']'hm'_n) with
+                        | none => rw [hrf] at hspec_m; cases hspec_m
+                        | some t =>
+                          rw [hrf] at hspec_m
+                          obtain ⟨ih', hopt', hfv', hlb', -⟩ := hspec_m
+                          injection hopt' with hEq; subst hEq; exact ⟨hfv', hlb'⟩
                       -- Relate `(List.range pfDoms.length).filterMap stepG` to `recs = zipWith ... ri rm`
                       have hpair_eq : ((List.range pfDoms.length).filterMap stepG).map
                             (·.abstractRange 0 (rP + pfDoms.length) 0) =
@@ -6182,7 +6207,7 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                               simp [hspec_m]
                             | some t =>
                               rw [hrf] at hspec_m
-                              obtain ⟨ih_t, hopt_eq, target, hpeer_t, hab_t⟩ := hspec_m
+                              obtain ⟨ih_t, hopt_eq, _, _, target, hpeer_t, hab_t⟩ := hspec_m
                               have hnd_getD : pfNorm.getD m' default = pfNorm[m']'hm_norm := by
                                 rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hm_norm]
                                 exact Option.getD_some
@@ -6246,88 +6271,115 @@ theorem ruleBody_eq_classGenRule {V f flat fop off nP lpsR g}
                         have hdb_eq : ihTerms_db[l]'(by omega) = _ :=
                           Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans hdb_l)
                         simp only [List.getElem_map, List.getElem_zip, hdom_getD, hpeer_getD, hdb_eq]
-                    obtain ⟨ihs, hihs_fm, hihs_ab⟩ := hihs_build
+                    obtain ⟨ihs, hihs_fm, hihs_closed, hihs_ab⟩ := hihs_build
                     -- Step 4: Final assembly of `classGenRule` = `some (invPosOf lpsR gen_pos)`
-                    unfold classGenRule
-                    rw [hpre_is]
-                    simp only [Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq]
-                    refine ⟨(flat.length + minorIdx, .minor k x.cv.name (ctorIhs x)), hfind_slot,
-                      (fvs, res), hxnF ▸ hopen_fvs, ws, hws_eq, ihs, ?_, ?_⟩
-                    · simp only [Bind.bind, Pure.pure] at hihs_fm
-                      exact hihs_fm
-                    -- Both sides are `wrapLams` with `bmeta (invPosLevel lpsR (elimLevel off))`
                     set allBs := pre ++ fvs.map g.binder
-                    have hbm_eq : g.bm = bmeta (invPosLevel lpsR (elimLevel off)) := by
-                      rw [← hA.g_elim]; rfl
-                    have hall_bm : ∀ b ∈ allBs, b.2 = bmeta (invPosLevel lpsR (elimLevel off)) := by
-                      intro b hb
-                      rcases List.mem_append.mp hb with h1 | h2
-                      · exact (hpre_bm b h1).trans hbm_eq
-                      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h2; exact hbm_eq
-                    have hcl_ab := closeLams_uniform_abstractRange_bs 0 (invPosLevel lpsR (elimLevel off))
-                      allBs (Expr.mkAppN (g.slotVar (flat.length + minorIdx)) (fvs ++ ihs)) hall_bm
-                    rw [abstractRange_zero] at hcl_ab
-                    rw [hcl_ab, hgen_eq, invPosOf_wrapLams, invPosOf_wrapLams, ← wrapLams_append]
-                    congr 1
-                    · -- Body: `(Expr.mkAppN (g.slotVar (flat.length + minorIdx)) (fvs ++ ihs)).abstractRange 0 (rP + pfDoms.length) 0`
-                      have hall_len : allBs.length = rP + pfDoms.length := by
-                        simp [allBs, hfvs_len, rP]
-                      rw [Nat.zero_add, hall_len, abstractRange_mkAppN, List.map_append,
-                        Ix.Kernel.mkAppN_append_eq, hcb_eq, invPosOf_mkAppN, hihs_ab]
+                    have hall_len : allBs.length = rP + pfDoms.length := by
+                      simp [allBs, hfvs_len, rP]
+                    have hcl_eq : closeLams allBs 0 (Expr.mkAppN (g.slotVar (flat.length + minorIdx)) (fvs ++ ihs)) =
+                        invPosOf lpsR gen_pos := by
+                      have hbm_eq : g.bm = bmeta (invPosLevel lpsR (elimLevel off)) := by
+                        rw [← hA.g_elim]; rfl
+                      have hall_bm : ∀ b ∈ allBs, b.2 = bmeta (invPosLevel lpsR (elimLevel off)) := by
+                        intro b hb
+                        rcases List.mem_append.mp hb with h1 | h2
+                        · exact (hpre_bm b h1).trans hbm_eq
+                        · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h2; exact hbm_eq
+                      have hcl_ab := closeLams_uniform_abstractRange_bs 0 (invPosLevel lpsR (elimLevel off))
+                        allBs (Expr.mkAppN (g.slotVar (flat.length + minorIdx)) (fvs ++ ihs)) hall_bm
+                      rw [abstractRange_zero] at hcl_ab
+                      rw [hcl_ab, hgen_eq, invPosOf_wrapLams, invPosOf_wrapLams, ← wrapLams_append]
                       congr 1
-                      simp only [fieldBVars, appSpine_eq_mkAppN, invPosOf_mkAppN]
-                      congr 1
-                      · simp only [ClassGen.slotVar, hA.g_nP, Expr.abstractRange]
-                        have hin : 0 ≤ nP + (flat.length + minorIdx) ∧
-                            nP + (flat.length + minorIdx) < 0 + (rP + pfDoms.length) := by omega
-                        simp only [hin, and_self, ↓reduceIte, invPosOf, Expr.instantiateLevelParams]
-                        exact congrArg Expr.bvar (by omega)
-                      · apply List.ext_getElem
-                        · simp [hfvs_len]
-                        · intro i h1 h2
-                          simp only [List.length_map, hfvs_len] at h1
-                          obtain ⟨ty, hty⟩ := hfvs_fvar_only i (fvs[i]'(by omega)) (List.getElem?_eq_getElem (by omega))
-                          simp only [List.getElem_map, List.getElem_range, hty, Expr.abstractRange,
-                            invPosOf, Expr.instantiateLevelParams]
-                          have hin : 0 ≤ rP + i ∧ rP + i < 0 + (rP + pfDoms.length) := by omega
-                          simp only [hin, and_self, ↓reduceIte]
+                      · rw [Nat.zero_add, hall_len, abstractRange_mkAppN, List.map_append,
+                          Ix.Kernel.mkAppN_append_eq, hcb_eq, invPosOf_mkAppN, hihs_ab]
+                        congr 1
+                        simp only [fieldBVars, appSpine_eq_mkAppN, invPosOf_mkAppN]
+                        congr 1
+                        · simp only [ClassGen.slotVar, hA.g_nP, Expr.abstractRange]
+                          have hin : 0 ≤ nP + (flat.length + minorIdx) ∧
+                              nP + (flat.length + minorIdx) < 0 + (rP + pfDoms.length) := by omega
+                          simp only [hin, and_self, ↓reduceIte, invPosOf, Expr.instantiateLevelParams]
                           exact congrArg Expr.bvar (by omega)
-                    · -- Binder domains: `pre ++ fvs.map g.binder`
-                      simp only [allBs, List.zipIdx_append, List.map_append, Nat.zero_add]
-                      rw [List.map_append, List.map_append] at hpre_ab
-                      rw [hpre_ab]
-                      congr 1
-                      -- `fvs` domains = `(liftIndices pfDoms (flat.length + nMin)).map (invPosOf lpsR)`
-                      have hfvs_shift : ((fvs.map g.binder).zipIdx rP).map (fun p => p.1.1.abstractRange 0 p.2 0) =
-                          (fvs.zipIdx 0).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
-                        have hgo : ∀ (m0 : Nat) (l : List KExpr),
-                            ((l.map g.binder).zipIdx (rP + m0)).map (fun p => p.1.1.abstractRange 0 p.2 0) =
-                            (l.zipIdx m0).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
+                        · apply List.ext_getElem
+                          · simp [hfvs_len]
+                          · intro i h1 h2
+                            simp only [List.length_map, hfvs_len] at h1
+                            obtain ⟨ty, hty⟩ := hfvs_fvar_only i (fvs[i]'(by omega)) (List.getElem?_eq_getElem (by omega))
+                            simp only [List.getElem_map, List.getElem_range, hty, Expr.abstractRange,
+                              invPosOf, Expr.instantiateLevelParams]
+                            have hin : 0 ≤ rP + i ∧ rP + i < 0 + (rP + pfDoms.length) := by omega
+                            simp only [hin, and_self, ↓reduceIte]
+                            exact congrArg Expr.bvar (by omega)
+                      · simp only [allBs, List.zipIdx_append, List.map_append, Nat.zero_add]
+                        rw [List.map_append, List.map_append] at hpre_ab
+                        rw [hpre_ab]
+                        congr 1
+                        have hfvs_shift : ((fvs.map g.binder).zipIdx rP).map (fun p => p.1.1.abstractRange 0 p.2 0) =
+                            (fvs.zipIdx 0).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
+                          have hgo : ∀ (m0 : Nat) (l : List KExpr),
+                              ((l.map g.binder).zipIdx (rP + m0)).map (fun p => p.1.1.abstractRange 0 p.2 0) =
+                              (l.zipIdx m0).map (fun p => p.1.fvarTypeD.abstractRange 0 (rP + p.2) 0) := by
+                            intro m0 l
+                            induction l generalizing m0 with
+                            | nil => rfl
+                            | cons hd tl ih =>
+                              simp only [List.map_cons, List.zipIdx_cons, ClassGen.binder]
+                              congr 1
+                              have hrec := ih (m0 + 1)
+                              rwa [show rP + (m0 + 1) = rP + m0 + 1 by omega] at hrec
+                          simpa using hgo 0 fvs
+                        rw [hfvs_shift, ← hdoms_op, ← hbs_op_eq, invPosOf_liftIndices, liftIndices, ← hdoms_a]
+                        have hgo : ∀ (m0 : Nat) (l : List (KExpr × BinderMeta)),
+                            ((l.map (fun p => (invPosOf lpsR p.1,
+                              { p.2 with pw := Level.substPW (List.range lpsR.length) (lpsR.map .param) p.2.pw }))).zipIdx m0).map
+                              (fun p => p.1.1.liftLooseBVars (flat.length + nMin) (0 + p.2)) =
+                            (((l.map Prod.fst).map (invPosOf lpsR)).zipIdx m0).map
+                              (fun p => p.1.liftLooseBVars (flat.length + nMin) p.2) := by
                           intro m0 l
                           induction l generalizing m0 with
                           | nil => rfl
                           | cons hd tl ih =>
-                            simp only [List.map_cons, List.zipIdx_cons, ClassGen.binder]
+                            simp only [List.map_cons, List.zipIdx_cons]
                             congr 1
-                            have hrec := ih (m0 + 1)
-                            rwa [show rP + (m0 + 1) = rP + m0 + 1 by omega] at hrec
-                        simpa using hgo 0 fvs
-                      rw [hfvs_shift, ← hdoms_op, ← hbs_op_eq, invPosOf_liftIndices, liftIndices, ← hdoms_a]
-                      have hgo : ∀ (m0 : Nat) (l : List (KExpr × BinderMeta)),
-                          ((l.map (fun p => (invPosOf lpsR p.1,
-                            { p.2 with pw := Level.substPW (List.range lpsR.length) (lpsR.map .param) p.2.pw }))).zipIdx m0).map
-                            (fun p => p.1.1.liftLooseBVars (flat.length + nMin) (0 + p.2)) =
-                          (((l.map Prod.fst).map (invPosOf lpsR)).zipIdx m0).map
-                            (fun p => p.1.liftLooseBVars (flat.length + nMin) p.2) := by
-                        intro m0 l
-                        induction l generalizing m0 with
-                        | nil => rfl
-                        | cons hd tl ih =>
-                          simp only [List.map_cons, List.zipIdx_cons]
-                          congr 1
-                          · rw [Nat.zero_add]
-                          · exact ih (m0 + 1)
-                      simpa [List.map_map, Function.comp_def] using hgo 0 bs_a
+                            · rw [Nat.zero_add]
+                            · exact ih (m0 + 1)
+                        simpa [List.map_map, Function.comp_def] using hgo 0 bs_a
+                    have hall_ok : ∀ i (p : KExpr × BinderMeta), allBs[i]? = some p → p.1.fvarsBelow i ∧ p.1.looseBVarsBounded 0 = true := by
+                      intro i p hp
+                      by_cases h1 : i < rP
+                      · rw [List.getElem?_append_left h1] at hp; exact hpre_ok i p hp
+                      · rw [List.getElem?_append_right (by omega), List.getElem?_map] at hp
+                        have hlt : i - rP < pfDoms.length := by
+                          cases hq0 : fvs[i - rP]? with
+                          | none => rw [hq0] at hp; cases hp
+                          | some _ => exact hfvs_len ▸ (List.getElem?_eq_some_iff.mp hq0).1
+                        obtain ⟨dom, hq, hfv, hlb⟩ := hfvs_all (i - rP) hlt
+                        rw [hq] at hp; simp only [Option.map_some, Option.some.injEq] at hp; subst hp
+                        exact ⟨by simpa [ClassGen.binder, Expr.fvarTypeD, show rP + (i - rP) = i by omega] using hfv,
+                          by simpa [ClassGen.binder, Expr.fvarTypeD] using hlb⟩
+                    have hbody_fv : (Expr.mkAppN (g.slotVar (flat.length + minorIdx)) (fvs ++ ihs)).fvarsBelow allBs.length := by
+                      refine fvarsBelow_mkAppN_mrs (by simp only [ClassGen.slotVar, hA.g_nP, hall_len]; show nP + (flat.length + minorIdx) < rP + pfDoms.length; omega)
+                        fun a ha => ?_
+                      rcases List.mem_append.mp ha with h1 | h2
+                      · obtain ⟨q, hq⟩ := List.getElem?_of_mem h1
+                        have hq_lt : q < pfDoms.length := hfvs_len ▸ (List.getElem?_eq_some_iff.mp hq).1
+                        obtain ⟨_, hq'⟩ := hfvs_fvar_only q a hq
+                        rw [hq', hall_len]; show rP + q < rP + pfDoms.length; omega
+                      · exact hall_len ▸ (hihs_closed a h2).1
+                    have hbody_lb : (Expr.mkAppN (g.slotVar (flat.length + minorIdx)) (fvs ++ ihs)).looseBVarsBounded 0 = true := by
+                      refine looseBVarsBounded_mkAppN_mrs (by simp only [ClassGen.slotVar]; rfl) fun a ha => ?_
+                      rcases List.mem_append.mp ha with h1 | h2
+                      · exact hfvs_lb a h1
+                      · exact (hihs_closed a h2).2
+                    refine ⟨?_, hcl_eq ▸ closeLams_hasFvar_false (fun i p hp => (hall_ok i p hp).1) hbody_fv,
+                      hcl_eq ▸ closeLams_looseBVarsBounded (fun p hp => by obtain ⟨i, hi⟩ := List.getElem?_of_mem hp; exact (hall_ok i p hi).2) hbody_lb⟩
+                    unfold classGenRule
+                    rw [hpre_is]
+                    simp only [Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq]
+                    refine ⟨(flat.length + minorIdx, .minor k x.cv.name (ctorIhs x)), hfind_slot,
+                      (fvs, res), hxnF ▸ hopen_fvs, ws, hws_eq, ihs, ?_, hcl_eq⟩
+                    simp only [Bind.bind, Pure.pure] at hihs_fm
+                    exact hihs_fm
 
 /-- Syntactic binder-`PropWhen` alignment of `classGenRecTy`: all `g.pre.length + ci.nIdx` leading
 `∀`-binders and the major-premise binder carry `g.bm.pw = Level.zeronessOf g.elim`. -/
@@ -6572,22 +6624,25 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
     (hA : FlatClassGenAligned V f flat fop off spec.nP lpsR g)
     (hparams_flm : ∀ p ∈ g.params, FvarLeavesMatch g.params p)
     (hc : c < flat.length) (hci : g.cls[c]? = some ci) (hj : (hA.entry c hc).cs[j]? = some x)
-    (haddr_key : ∀ k a, V.addr k = some a → k = V.key a)
+    (haddr_key : ∀ k a, (env.find? k).isSome = true → V.addr k = some a → k = V.key a)
     -- Result head/indices and link predicate on opened constructor `(dfvs, dres, ws)`
-    (hdres_ok : ∀ cty np after pfDoms ri rm pfRet pfNorm,
+    (hdres_ok : ∀ cty np after pfDoms ri rm pfRet pfNorm, ∀ effNorm : List KExpr,
       V.ctor (hA.entry c hc).indD.blk (hA.entry c hc).indD.idx j = some (cty, np) →
       peelMotiveParams spec.nP (hA.entry c hc).ek.aux (hA.entry c hc).ek.params np 0
         (exprInstLevels (hA.entry c hc).ek.levels cty) = some after →
       fieldsClassify V f flat 0 0 after = some (pfDoms, ri, rm, pfRet, pfNorm) →
-      pfRet.getAppFn = .const (V.key (hA.entry c hc).ek.addr) (hA.entry c hc).ek.levels ∧
+      x.tyN = wrapForalls (substBVars g.params x.nF (invPosOf lpsR pfRet))
+        (effNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) g.elim →
+      (∃ us_r, pfRet.getAppFn = .const (V.key (hA.entry c hc).ek.addr) us_r) ∧
       pfRet.getAppArgs.length = ci.nPc + ci.nIdx ∧
       (∀ a ∈ pfRet.getAppArgs.drop ci.nPc, exprMemberFree spec.memberNames (invPosOf lpsR a) = true) ∧
       (c < spec.members.length → pfRet.getAppArgs.take spec.nP =
         (List.range spec.nP).map fun p => .bvar (spec.nP + pfDoms.length - 1 - p)) ∧
       (∀ i nd, pfNorm[i]? = some nd →
         match isRecField V flat i nd with
-        | none => exprMemberFree spec.memberNames (invPosOf lpsR nd) = true
+        | none => True
         | some t =>
+          nd.constsResolve env = true ∧
           ∃ hlt : t < flat.length,
             let et := (hA.entry t hlt).ek
             let ct := (hA.entry t hlt).ci
@@ -6611,13 +6666,13 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
     RecCtorFieldsCheckedJ J env spec g memberSynTys link c ci x := by
   set hE := hA.entry c hc
   have hci_eq : ci = hE.ci := Option.some.inj (hci.symm.trans hE.ci_at); subst hci_eq
-  obtain ⟨cty, np, raw, after, pfDoms, ri, rm, pfRet, pfNorm,
+  obtain ⟨cty, np, raw, after, pfDoms, ri, rm, pfRet, pfNorm, effNorm,
     hctor, hnp, hx_name, htarget, hcty_fv, hcty_lb, hpeel_raw, hpeel_m, hfc,
-    hpfd_len, hxnF, hxkinds, hinst_tyD, htyN_eq, hpfNorm_ok⟩ := hE.ctor_aligned j x hj
+    hpfd_len, hxnF, hxkinds, hinst_tyD, heff_len, heffNorm_ok, htyN_eq, hpfNorm_ok⟩ := hE.ctor_aligned j x hj
   obtain ⟨hpfd_peel, hpfr_peel, hnorm_len, hrm_len, _, _, _⟩ := fieldsClassify_spec 0 hfc
   obtain ⟨hds_ok, hds_ab⟩ := hA.entry_ds_abstractRange hc
   obtain ⟨hret_fn, hret_alen, hret_idxmf, hret_par, hfields_spec⟩ :=
-    hdres_ok cty np after pfDoms ri rm pfRet pfNorm hctor hpeel_m hfc
+    hdres_ok cty np after pfDoms ri rm pfRet pfNorm effNorm hctor hpeel_m hfc htyN_eq
   -- `x.tyD` fvarsBelow / looseBVarsBounded / abstractRange
   have hfv_tc : (targetCtorAt hE.ci x.cv).fvarsBelow spec.nP :=
     fvarsBelow_of_hasFvar_false _ (by rw [htarget, invPosOf_hasFvar]; exact hcty_fv)
@@ -6851,10 +6906,10 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
     rw [hdres_eq, (invPosOf_peelAll lpsR after).2, ← hpfr_peel]
   -- `targetPiDomsWith dfvs x.tyN = some ws`
   have hws_eq : targetPiDomsWith dfvs x.tyN =
-      some ((pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ dfvs.take p.2) 0 p.1) := by
+      some ((effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ dfvs.take p.2) 0 p.1) := by
     rw [htyN_eq, hxnF]
-    have hmap_norm : (pfNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
-        ((pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars g.params p.2 p.1) := by
+    have hmap_norm : (effNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
+        ((effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars g.params p.2 p.1) := by
       have hgo : ∀ (m0 : Nat) (l : List KExpr),
           (l.zipIdx m0).map (fun p => substBVars g.params p.2 (invPosOf lpsR p.1)) =
           ((l.map (invPosOf lpsR)).zipIdx m0).map (fun p => substBVars g.params p.2 p.1) := by
@@ -6862,52 +6917,56 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
         induction l generalizing m0 with
         | nil => rfl
         | cons hd tl ih => simp only [List.zipIdx_cons, List.map_cons, ih (m0 + 1)]
-      exact hgo 0 pfNorm
-    rw [hmap_norm, ← hnorm_len]
-    have hret_len : pfNorm.length = (pfNorm.map (invPosOf lpsR)).length := by simp
+      exact hgo 0 effNorm
+    rw [hmap_norm, ← hnorm_len, ← heff_len]
+    have hret_len : effNorm.length = (effNorm.map (invPosOf lpsR)).length := by simp
     rw [hret_len]
     exact targetPiDomsWith_wrapForalls_substBVars_aux (invPosOf lpsR pfRet) g.elim
-      (pfNorm.map (invPosOf lpsR)) dfvs g.params
-      (by simp [hdfvs_len, hnorm_len]) hA.params_lb hdfvs_lb
+      (effNorm.map (invPosOf lpsR)) dfvs g.params
+      (by simp [hdfvs_len, hnorm_len, heff_len]) hA.params_lb hdfvs_lb
       (fun i di hdi => by
         rw [List.getElem?_map] at hdi
-        cases hnd : pfNorm[i]? with
-        | none => rw [hnd] at hdi; cases hdi
-        | some nd =>
-          rw [hnd] at hdi; simp only [Option.map_some, Option.some.injEq] at hdi; subst hdi
+        cases hed : effNorm[i]? with
+        | none => rw [hed] at hdi; cases hdi
+        | some ed =>
+          rw [hed] at hdi; simp only [Option.map_some, Option.some.injEq] at hdi; subst hdi
+          have hi_pf : i < pfNorm.length := by have := (List.getElem?_eq_some_iff.mp hed).1; omega
           rw [hA.g_params_len, invPosOf_looseBVarsBounded]
-          exact (hpfNorm_ok i nd hnd).2)
+          exact (heffNorm_ok i (pfNorm[i]'hi_pf) ed (List.getElem?_eq_getElem hi_pf) hed).2.1)
       (by
-        rw [hA.g_params_len, List.length_map, hnorm_len, invPosOf_looseBVarsBounded]
+        rw [hA.g_params_len, List.length_map, heff_len, hnorm_len, invPosOf_looseBVarsBounded]
         exact hpfRet_lb)
-  set ws := (pfNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ dfvs.take p.2) 0 p.1
+  set ws := (effNorm.map (invPosOf lpsR)).zipIdx.map fun p => substBVars (g.params ++ dfvs.take p.2) 0 p.1
   have hpfRet_nb : ∀ a, (invPosOf lpsR pfRet).getAppFn ≠ .bvar a := by
-    rw [invPosOf_getAppFn, hret_fn]; intro _ h; cases h
+    obtain ⟨us_r, hret_fn'⟩ := hret_fn
+    rw [invPosOf_getAppFn, hret_fn']; intro _ h; cases h
   -- Assemble all conjuncts of `RecCtorFieldsCheckedJ`
   refine ⟨by rw [hxkinds, kindsOfFields_length, hnorm_len, hxnF], hinst_tyD, ?_,
-    dfvs, dres, ws, hxnF ▸ hopen, hws_eq, by simp [ws, hnorm_len, hxnF], ?_, ?_, ?_, ?_,
+    dfvs, dres, ws, hxnF ▸ hopen, hws_eq, by simp [ws, heff_len, hnorm_len, hxnF], ?_, ?_, ?_, ?_,
     hlink dfvs dres ws (hxnF ▸ hopen) hws_eq, ?_⟩
   · -- `x.tyN.stripPis x.nF` scoping
     rw [htyN_eq, hxnF]
-    have hdoms_len : (pfNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)).length = pfDoms.length := by
-      simp [hnorm_len]
+    have hdoms_len : (effNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)).length = pfDoms.length := by
+      simp [heff_len, hnorm_len]
     refine ⟨_, _, hdoms_len ▸ stripPis_wrapForalls _ g.elim _, fun i t tl hki => ?_⟩
     have hi_lt : i < pfNorm.length := by
       have := (List.getElem?_eq_some_iff.mp hki).1; rw [hxkinds, kindsOfFields_length] at this; exact this
-    have ⟨hnd_fv, hnd_lb⟩ := hpfNorm_ok i (pfNorm[i]'hi_lt) (List.getElem?_eq_getElem hi_lt)
-    have hget_bs : ((pfNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)).map (·, bmeta g.elim)).getD i default =
-        (substBVars g.params i (invPosOf lpsR (pfNorm[i]'hi_lt)), bmeta g.elim) := by
+    have hi_eff : i < effNorm.length := by omega
+    have ⟨hed_fv, hed_lb, _⟩ := heffNorm_ok i (pfNorm[i]'hi_lt) (effNorm[i]'hi_eff)
+      (List.getElem?_eq_getElem hi_lt) (List.getElem?_eq_getElem hi_eff)
+    have hget_bs : ((effNorm.zipIdx.map fun p => substBVars g.params p.2 (invPosOf lpsR p.1)).map (·, bmeta g.elim)).getD i default =
+        (substBVars g.params i (invPosOf lpsR (effNorm[i]'hi_eff)), bmeta g.elim) := by
       rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_map, List.getElem?_zipIdx]
-      simp [hi_lt]
+      simp [hi_eff]
     rw [hget_bs]
     exact ⟨substBVars_fvarsBelow hA.params_fvarsBelow i _
-        (fvarsBelow_of_hasFvar_false _ (by rw [invPosOf_hasFvar]; exact hnd_fv)),
+        (fvarsBelow_of_hasFvar_false _ (by rw [invPosOf_hasFvar]; exact hed_fv)),
       substBVars_looseBVarsBounded hA.params_lb i _ (by
-        rw [hA.g_params_len, invPosOf_looseBVarsBounded, Nat.add_comm]; exact hnd_lb)⟩
-  · -- `dres.getAppFn = .const ci.ind ci.lvls`
-    rw [hdres_eq_subst, substBVars_getAppFn _ _ _ hpfRet_nb, invPosOf_getAppFn, hret_fn]
-    simp only [invPosOf, Expr.instantiateLevelParams, substBVars, hE.ind_key, hE.lvls_eq]
-    rfl
+        rw [hA.g_params_len, invPosOf_looseBVarsBounded, Nat.add_comm]; exact hed_lb)⟩
+  · -- `∃ us_r, dres.getAppFn = .const ci.ind us_r`
+    obtain ⟨us_r, hret_fn'⟩ := hret_fn
+    rw [hdres_eq_subst, substBVars_getAppFn _ _ _ hpfRet_nb, invPosOf_getAppFn, hret_fn']
+    exact ⟨us_r.map (invPosLevel lpsR), by simp only [invPosOf, Expr.instantiateLevelParams, substBVars, hE.ind_key]; rfl⟩
   · -- `dres.getAppArgs.length = ci.nPc + ci.nIdx`
     rw [hdres_eq_subst, substBVars_getAppArgs _ _ _ hpfRet_nb, invPosOf_getAppArgs]
     simp [hret_alen]
@@ -6941,12 +7000,15 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
   · -- Per-field classification and K.53′ parameter agreement
     intro i hi
     have hi_norm : i < pfNorm.length := by omega
+    have hi_eff : i < effNorm.length := by omega
     set nd := pfNorm[i]'hi_norm
+    set ed := effNorm[i]'hi_eff
     have hnd_at : pfNorm[i]? = some nd := List.getElem?_eq_getElem hi_norm
+    have hed_at : effNorm[i]? = some ed := List.getElem?_eq_getElem hi_eff
     have ⟨hnd_fv, hnd_lb⟩ := hpfNorm_ok i nd hnd_at
-    have hwi_eq : ws.getD i default = substBVars (g.params ++ dfvs.take i) 0 (invPosOf lpsR nd) := by
-      have hi_ws : i < ws.length := by simp [ws, hi_norm]
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi_ws]; simp [ws, hi_norm, nd]
+    have hwi_eq : ws.getD i default = substBVars (g.params ++ dfvs.take i) 0 (invPosOf lpsR ed) := by
+      have hi_ws : i < ws.length := by simp [ws, hi_eff]
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi_ws]; simp [ws, hi_eff, ed]
     have hkind_i : x.kinds.getD i .ordinary =
         match isRecField V flat i nd with
         | some t => .recursive t (peelAll nd).1.length
@@ -6956,17 +7018,12 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
     dsimp only
     rw [hkind_i, hwi_eq]
     cases hir : isRecField V flat i nd with
-    | none =>
-      rw [hir] at hfspec
-      exact substBVars_exprMemberFree (fun v hv => by
-        rcases List.mem_append.mp hv with h1 | h2
-        · obtain ⟨p, hp⟩ := List.getElem?_of_mem h1
-          obtain ⟨ty, rfl⟩ := hA.params_fvar_only p v hp; rfl
-        · obtain ⟨q, hq⟩ := List.getElem?_of_mem (List.mem_of_mem_take h2)
-          obtain ⟨ty, rfl⟩ := hdfvs_fvar_only q v hq; rfl) 0 _ hfspec
+    | none => exact trivial
     | some t =>
       rw [hir] at hfspec
-      obtain ⟨ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok⟩ := hfspec
+      have hed_eq_nd : ed = nd := (heffNorm_ok i nd ed hnd_at hed_at).2.2 (by rw [hir]; rfl)
+      rw [hed_eq_nd]
+      obtain ⟨hnd_cr, ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok⟩ := hfspec
       set hEt := hA.entry t ht_lt
       have hct_eq : g.cls.getD t default = hEt.ci := by
         rw [List.getD_eq_getElem?_getD, hEt.ci_at]; exact Option.getD_some
@@ -6986,8 +7043,23 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
           rw [het_eq] at hmatch
           simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at hmatch
           obtain ⟨haddr_eq, haux_match⟩ := hmatch
+          have hk_fn_stored : (env.find? k_fn).isSome = true := by
+            have hpeel_cr : ∀ {e : KExpr}, e.constsResolve env = true → (peelAll e).2.constsResolve env = true := by
+              intro e
+              induction e with
+              | forallE _ b _ _ ihb =>
+                intro h; simp only [Expr.constsResolve, Bool.and_eq_true] at h; exact ihb h.2
+              | _ => intro h; exact h
+            have hfn_cr : ∀ {e : KExpr}, e.constsResolve env = true → e.getAppFn.constsResolve env = true := by
+              intro e
+              induction e with
+              | app f _ ihf _ =>
+                intro h; simp only [Expr.constsResolve, Bool.and_eq_true] at h; exact ihf h.1
+              | _ => intro h; exact h
+            have h := hfn_cr (hpeel_cr hnd_cr)
+            rw [hfn] at h; simpa [Expr.constsResolve] using h
           have hk_fn_eq : k_fn = hEt.ci.ind := by
-            rw [hEt.ind_key, haddr_eq]; exact haddr_key k_fn a_fn ha_fn
+            rw [hEt.ind_key, haddr_eq]; exact haddr_key k_fn a_fn hk_fn_stored ha_fn
           -- Open `tele = (peelAll nd).1.length` binders of `w_i` at `spec.nP + i`
           have hvs_lb : ∀ v ∈ g.params ++ dfvs.take i, v.looseBVarsBounded 0 = true := fun v hv => by
             rcases List.mem_append.mp hv with h1 | h2

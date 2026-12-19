@@ -51,6 +51,7 @@ open IxVM.Consistency
 open Ix.Kernel (ConstantInfo ConstantVal IndCaps Key RecRule ProjTable Env EnvExt)
 open Ix.Kernel.Semantics (NativeFam)
 open Ix.Kernel.Model (EnvModelN StoreArR)
+open Ix.Kernel.Model.Uniform (EnvModelNU)
 
 /-! ## Section 1: Shared list, environment, and companion helpers -/
 
@@ -1063,7 +1064,7 @@ theorem FoldClauseWith.modeledBlockStep {L : Env .anon → NativeFam .anon → P
     {A : _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     (hC : FoldClauseWith.{u} L t E lim env Reg)
     (hext : EnvExt env ⟨new ++ env.consts⟩)
-    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelN V .verified ⟨new ++ env.consts⟩ Reg)
+    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelNU V .verified ⟨new ++ env.consts⟩ Reg)
     (hstore : Ix.Kernel.Open.StoreInv ⟨new ++ env.consts⟩)
     (hstrong : Decl.StrongEnvProps ⟨new ++ env.consts⟩)
     (hlv : LvClauses ⟨new ++ env.consts⟩)
@@ -1444,7 +1445,7 @@ theorem FoldClauseWith.modeledRecsStep {L : Env .anon → NativeFam .anon → Pr
     {rb : _root_.Address} {crb : Ixon.Constant}
     (hC : FoldClauseWith.{u} L t E lim env Reg)
     (hext : EnvExt env ⟨new ++ env.consts⟩)
-    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelN V .verified ⟨new ++ env.consts⟩ Reg)
+    (hmodel : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelNU V .verified ⟨new ++ env.consts⟩ Reg)
     (hstore : Ix.Kernel.Open.StoreInv ⟨new ++ env.consts⟩)
     (hrecShape : Ix.Kernel.Model.RecShape ⟨new ++ env.consts⟩)
     (hlv : LvClauses ⟨new ++ env.consts⟩)

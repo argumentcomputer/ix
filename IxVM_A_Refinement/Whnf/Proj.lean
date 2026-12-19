@@ -305,17 +305,20 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
       (Tm.mono ext552 (hsty d Γ)) rfl ⟨ls, hls.mono (e2_145.trans ext552), hEq⟩ field_one_ne_zero
     rw [NatAux.val_natCast (n := nP) (by omega)] at hl
     have hlpS : cvS.levelParams = cvC.levelParams := hlT.trans hlpt
-    have hsT' : cvS.type.stripPis nP = some (bsT, .sort tbl.structSort) := by
-      have := hsT
-      rw [show (tbl.entry (ZMod.val fi)).numParams = nP from hnPt] at this
-      exact this
+    obtain ⟨sT, hsT', hsTeq⟩ := hsT
+    change ∀ φ, Ix.Kernel.Level.eval φ sT = Ix.Kernel.Level.eval φ tbl.structSort at hsTeq
+    rw [show (tbl.entry (ZMod.val fi)).numParams = nP from hnPt] at hsT'
     have hl' := WhnfAux.piSortAt_ilp_of_strip cvS.levelParams (posLevels cvS.levelParams) nP
-      cvS.type bsT tbl.structSort hsT'
+      cvS.type bsT sT hsT'
     rw [show cvS.type.instantiateLevelParams cvS.levelParams (posLevels cvS.levelParams) =
       posOf cvS.levelParams cvS.type from rfl] at hl'
     obtain rfl := Option.some.inj (hl.symm.trans hl')
     have hcusS : cus.length = cvS.levelParams.length := by rw [hlpS]; exact hcusLen
     rw [WhnfAux.subst_posOf_level hsperm hcusS] at hlnz
+    have hlnz_tbl : (Ix.Kernel.Level.subst cvS.levelParams cus tbl.structSort).isNeverZero = true :=
+      WhnfAux.isNeverZero_of_eval fun ψ => by
+        rw [Ix.Kernel.Level.eval_subst, ← hsTeq, ← Ix.Kernel.Level.eval_subst]
+        exact IxVM.Refinement.KernelLevels.isNeverZero_eval_ne_zero hlnz ψ
     -- the reduct
     have ext579 := ext552.trans (ObsFn.heap_extends ev592)
     obtain rfl := NatAux.add_ok op666
@@ -347,7 +350,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
       · intro hEq0 φ
         exfalso
         have hz := Ix.Kernel.Level.isEquiv_sound hEq0
-        have hne := IxVM.Refinement.KernelLevels.isNeverZero_eval_ne_zero hlnz φ
+        have hne := IxVM.Refinement.KernelLevels.isNeverZero_eval_ne_zero hlnz_tbl φ
         rw [Ix.Kernel.Level.eval_subst] at hne
         exact hne ((hz _).trans rfl)
       · show c.env.find? tbl.ctor = _
@@ -361,7 +364,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
         intro bm hm
         rw [hbm bm hm, ← Ix.Kernel.Level.zeronessOf_subst,
           ← Ix.Kernel.Level.isNeverZero_eq_isNever, ← hlpS]
-        exact hlnz
+        exact hlnz_tbl
     have hget : (Specs.Whnf.mkAppN (.const (c.κ (ixAddr ca)) cus) Args).getAppArgs.getD
         ((tbl.entry (ZMod.val fi)).numParams + ZMod.val fi) (.bvar 0) = A := by
       rw [getAppArgs_mkAppN]
@@ -526,12 +529,11 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
       ⟨ls, hls.mono (e2_145.trans extNever), hEq⟩ field_one_ne_zero
     rw [NatAux.val_natCast (n := nP) (by omega)] at hl
     have hlpS : cvS.levelParams = cvC.levelParams := hlT.trans hlpt
-    have hsT' : cvS.type.stripPis nP = some (bsT, .sort tbl.structSort) := by
-      have := hsT
-      rw [show (tbl.entry (ZMod.val fi)).numParams = nP from hnPt] at this
-      exact this
+    obtain ⟨sT, hsT', hsTeq⟩ := hsT
+    change ∀ φ, Ix.Kernel.Level.eval φ sT = Ix.Kernel.Level.eval φ tbl.structSort at hsTeq
+    rw [show (tbl.entry (ZMod.val fi)).numParams = nP from hnPt] at hsT'
     have hl' := WhnfAux.piSortAt_ilp_of_strip cvS.levelParams (posLevels cvS.levelParams) nP
-      cvS.type bsT tbl.structSort hsT'
+      cvS.type bsT sT hsT'
     rw [show cvS.type.instantiateLevelParams cvS.levelParams (posLevels cvS.levelParams) =
       posOf cvS.levelParams cvS.type from rfl] at hl'
     obtain rfl := Option.some.inj (hl.symm.trans hl')
@@ -587,7 +589,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
         have hz := Ix.Kernel.Level.isEquiv_sound hEq0
         apply hlnz
         intro ψ
-        rw [Ix.Kernel.Level.eval_subst]
+        rw [Ix.Kernel.Level.eval_subst, hsTeq]
         exact (hz _).trans rfl
       · show c.env.find? tbl.ctor = _
         rw [hctor, ← hkC]; exact hfindC

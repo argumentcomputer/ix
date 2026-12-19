@@ -513,8 +513,11 @@ theorem AliasInstallOut.keeps {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     hH.ctors hI.bounds.2.2 hO.lenA hO.famName hO.ctorNames hO.facts.newCtor
   have hind₂ : IndBlockFacts t E ⟨new ++ env.consts⟩ :=
     IndBlockFacts.of_nativeAt hC.indBlocks htwf hO.facts (by rw [hO.famName]; exact hfreshT)
-      hrecB hrec.muts hrecA hO.famName hO.famLevels hlps hO.stored hO.lenA hO.ctorNames
-      hO.facts.newInd hO.facts.newCtor
+      hrecB hrec.muts hrecA hO.famName hO.nP hO.nIdx hO.famLevels hlps hsort
+      ((hO.facts.foldStoreInv hO.pin hnaKeys hC.foldStore).store.wf _
+        (Ix.Kernel.Semantics.Env.find?_mem hO.stored.former)).1
+      (Or.inr ⟨hO.trace.alias_piBinders_guard.1, fun s₀ hs₀ => (hO.trace.alias_piBinders_guard.2 s₀ hs₀).1⟩)
+      hO.stored hO.lenA hO.ctorNames hO.facts.newInd hO.facts.newCtor
   exact hC.aliasInstall hO.facts hO.pin hO.nonAux hres hloads heta hkeys₂ hread hO.trace hnewCtor
     hind₂
 

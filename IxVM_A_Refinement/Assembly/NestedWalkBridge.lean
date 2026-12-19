@@ -1759,7 +1759,7 @@ private theorem occ_scan_bridge {cS₀ cS₁ : ScopedCtx} {rom : ROM F}
       have hblk_muts : ∃ (cbC : Ixon.Constant) (msC : Array Ixon.MutConst) (ak : Nat),
           Ix.Cert.recordAt cS₀.E (ixAddr bCblk) = some cbC ∧
           cbC.info = .muts msC ∧
-          0 < ak ∧ ak ≤ msC.size ∧ ak < 4294967296 ∧
+          0 < ak ∧ ak ≤ msC.size ∧ ak < 72057594037927936 ∧
           (∀ i < msC.size, (∃ ind, msC[i]? = some (.indc ind)) ↔ i < ak) ∧
           (∀ i < ak, ∀ ind, msC[i]? = some (.indc ind) →
             cS₀.κ (iprjAddr (ixAddr bCblk) i) ≠ unresolvedKey) := by
@@ -2110,7 +2110,7 @@ private theorem ctors_scan_bridge {cS₀ cS₁ : ScopedCtx}
       ixAddr mba = B ∧ midx < members.length ∧ np_info = nP ∧
       ∃ M, members[midx]? = some M ∧ nctors = M.ctors.length)
     (haux_case : isAux = true →
-      midx < 4294967296 ∧
+      midx < 72057594037927936 ∧
       (∃ cvM capsM, cS₀.env.find? (cS₀.κ (iprjAddr (ixAddr mba) midx)) = some (.indInfo cvM capsM)) ∧
       (∀ c < nctors, ∃ cvC nPc nFj,
         cS₀.env.find? (cS₀.κ (cprjAddr (ixAddr mba) midx c)) = some (.ctorInfo cvC nPc nFj)) ∧
@@ -2370,7 +2370,7 @@ private theorem nested_walk_bridge_go {cS₀ cS₁ : ScopedCtx}
           ixAddr mba = B ∧ midx < members.length ∧ np_info = nP ∧
           ∃ M, members[midx]? = some M ∧ nctors = M.ctors.length) ∧
         (e.isAux = true →
-          midx < 4294967296 ∧
+          midx < 72057594037927936 ∧
           (∃ cvM capsM, cS₀.env.find? (cS₀.κ (iprjAddr (ixAddr mba) midx)) = some (.indInfo cvM capsM)) ∧
           (∀ c < nctors, ∃ cvC nPc nFj,
             cS₀.env.find? (cS₀.κ (cprjAddr (ixAddr mba) midx c)) = some (.ctorInfo cvC nPc nFj)) ∧
@@ -2442,10 +2442,11 @@ private theorem nested_walk_bridge_go {cS₀ cS₁ : ScopedCtx}
           have hidx_lt_sz : ZMod.val iv_a < msC.size := (Array.getElem?_eq_some_iff.mp hmsC_at).1
           have hidx_ak : ZMod.val iv_a < ak := (hpref _ hidx_lt_sz).mp ⟨indC, hmsC_at⟩
           obtain ⟨-, hfind_m, hctors_m⟩ := hmemsC (ZMod.val iv_a) hidx_ak indC hmsC_at
+          obtain ⟨cvM, capsM, hfm, -⟩ := hfind_m
           have hpow56 : (72057594037927936 : Nat) = 2 ^ 56 := by decide
           refine ⟨bCblk, ZMod.val iv_a, indC.ctors.size, nPc, rfl, hbCblk,
             by rw [ZMod.natCast_zmod_val], hncC_eq, rfl, by omega,
-            (fun hf => nomatch hf), fun _ => ⟨by omega, hfind_m, fun c hc_lt => ?_, hcal_sp⟩⟩
+            (fun hf => nomatch hf), fun _ => ⟨by omega, ⟨cvM, capsM, hfm⟩, fun c hc_lt => ?_, hcal_sp⟩⟩
           obtain ⟨cvC, nPc', nFj', hfc, -⟩ := hctors_m c hc_lt
           exact ⟨cvC, nPc', nFj', hfc⟩
         | .axio _ | .opaq _ | .defn _ _ | .thm _ _ | .quot _ _ | .ctor _ _ _ _ _
@@ -2537,6 +2538,7 @@ discharges `check_aux_members_spec` directly from `ModeledBlockInfoOut.sub_obs`'
 Pass-2 `x_derived` heap representation (`AuxDerivedEntryRep`) so callers can align `entries`
 position-by-position with `FamilyFlat.derivedFlatAt`. -/
 theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
+    {WsGoal : KExpr → KExpr → Prop} {addrOk : _root_.Address → Prop}
     (ht₁ : cS₁.t = cS₀.t) (htR : cR.t = cS₀.t)
     {B : _root_.Address} {b₀ : Bytes.Address} {memberNames : List KKey}
     {lps : List LevelParam} {nP : Nat} {memberNIdxs memberNCtors : List Nat}
@@ -2547,14 +2549,15 @@ theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.Tabl
     {isortss : List (List KLevel)} {sortsss : List (List (List KLevel))}
     (hb₀ : ixAddr b₀ = B)
     (hmem_len : members.length = memberNames.length)
+    (hmem_keyOf : ∀ i < memberNames.length, memberNames[i]? = some (Core.keyOf cS₀.t (iprjAddr B i)))
     (hmem_nodup : memberNames.Nodup)
     (hlps : lps = List.range lps.length)
     (hnP_lt : nP < 72057594037927936)
-    (hnh_lt : memberNames.length < 4294967296)
+    (hnh_lt : memberNames.length < 72057594037927936)
     (hroot_hi_lt : nP + memberNames.length < 144115188075855872)
     (hnIdx_lt : ∀ M ∈ members, M.nIdx < 72057594037927936)
     (hnCtors_lt : ∀ M ∈ members, M.ctors.length < 72057594037927936)
-    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 4294967296)
+    (hnF_lt : ∀ M ∈ members, ∀ c ∈ M.ctors, c.2 < 72057594037927936)
     (hcb_muts : cb.info = .muts msB)
     (hcb_dec_eq : ∀ {bytes : ByteArray} {cb' : Ixon.Constant} {cs' : List (Call F)},
       (∀ cl ∈ cs', cl ∈ cs) →
@@ -2564,6 +2567,16 @@ theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.Tabl
     (hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none)
     (hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
       memberNames.contains (cS₀.κ (ixAddr a)) = false)
+    (haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →
+      Binding.FamilyRecon.KeyIn addrOk (Core.keyOf cS₀.t) (Core.keyOf cS₀.t (ixAddr a)))
+    (haddrOk_mems : ∀ T ∈ memberNames, Binding.FamilyRecon.KeyIn addrOk (Core.keyOf cS₀.t) T)
+    (hwt : ∀ {xty xtys r : SourceValue F} {h_w h_w' : Heap F} {cs_w : List (Call F)} {E : KExpr},
+      RCRep cS₀.t cS₀.lim h_w xrc →
+      (∀ cl ∈ cs_w, cl ∈ cs) →
+      Binding.FamilyRecon.TmOExact (Core.keyOf cS₀.t) h_w E xty →
+      Binding.FamilyRecon.AddrIn addrOk (Core.keyOf cS₀.t) E →
+      ObsFn W "KernelCheck::whnf_tele" [xrc, xty, xtys] h_w r h_w' cs_w →
+      ∃ ws : KExpr, WsGoal E ws ∧ Binding.FamilyRecon.TmOExact (Core.keyOf cS₀.t) h_w' ws r)
     (hκ₁_mems : ∀ i < memberNames.length, memberNames[i]? = some (cS₁.κ (iprjAddr B i)))
     (hκ_off_mems : ∀ a : _root_.Address, ¬ IsProjMarker a → cS₁.κ a ≠ unresolvedKey →
       memberNames.contains (cS₁.κ a) = false → cS₀.κ a = cS₁.κ a)
@@ -2594,7 +2607,7 @@ theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.Tabl
         uInstPisWith fvsP M.cvA.type = some (Γ_root (nP + m))) ∧
       (∀ mIdx < members.length, ∃ M, members[mIdx]? = some M ∧
         ∀ j < M.ctors.length, ∃ c cA, M.ctors[j]? = some c ∧ M.ctorsA[j]? = some cA ∧
-          ModeledCtorPosOut cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
+          ModeledCtorPosOut WsGoal cS₀.env memberNames lps nP (members.map ModeledMemberData.nIdx)
             resSort fvsP holes0 mIdx c cA) ∧
       Heap.Extends m_pa m_bo ∧
       Heap.Extends m_bo m_nw ∧
@@ -2605,7 +2618,7 @@ theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.Tabl
       ObsFn W "KernelModeled::nested_walk" [xb, x_orig, .field 0] m_bo x_derived m_nw cs_nw ∧
       RepList nwDerivedEnum (AuxBridgeRep cS₁.κ nP) m_nw entries x_derived ∧
       ∀ e ∈ entries, e.isAux = true →
-        ModeledAuxEntryOut cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
+        ModeledAuxEntryOut WsGoal cS₀ B memberNames lps nP (members.map ModeledMemberData.nIdx)
           resSort fvsP holes0 e := by
   obtain ⟨x_ta, x_lvl0, x_ptypes, x_orig, x_derived, x_param_lvls,
       x_types_root, x_root_ars, x_root_vals,
@@ -2657,13 +2670,18 @@ theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.Tabl
     have hcell : m_n1[m_pl.length]? = some (.construct Obs.Names.«Lists::Node<Field>» "Nil" []) := by
       rw [hm_n1]; simp
     exact .nil (e_n1_n2.getElem?_eq hcell)
+  have hnil_vals : RepList kexprListEnum (Binding.FamilyRecon.TmOExact (Core.keyOf cS₀.t)) m_n2 []
+      (.ptr (.enum kexprListEnum) m_n1.length) := by
+    rw [hm_n2]; exact .nil (by simp [kexprListEnum])
   obtain ⟨Γ_root, x_rt', x_ra', x_rv', htup_brh, hΓ_root_below, hΓ_root_mems,
-      hty_root_m, hsc_root_m, hars_root_m⟩ :=
-    build_root_holes_spec hlps hlps_mems hnP_lt (by rwa [hmem_len]) hmload as_t 0 [] ΓP
+      hty_root_m, hsc_root_m, hars_root_m, hvals_root_m⟩ :=
+    build_root_holes_spec hmem_len (by simpa [hb₀] using hmem_keyOf) hlps hlps_mems hnP_lt (by rwa [hmem_len])
+      hmload as_t 0 [] [] ΓP
       (by omega) (fun t_idx a ha => by rw [Nat.zero_add, hb₀]; exact hinfo.as_t_iprj t_idx a ha)
       (fun _ _ => rfl) (RomBound.bounded_mono hgood.bounded hsub_brh) hsub_brh
+      (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ (e_pl_n1.trans e_n1_n2) hpl_pl)
       (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e_nw_n2 hta_nw)
-      (by simpa using htyP_nw.mono e_nw_n2) (by simpa using hscP) hnil_ars ev_brh
+      (by simpa using htyP_nw.mono e_nw_n2) (by simpa using hscP) hnil_ars hnil_vals ev_brh
   injection htup_brh with hl; injection hl with hxrt hl; injection hl with hxra hl
   injection hl with hxrv _; subst hxrt hxra hxrv
   have htypesRep_to_len : ∀ {d : Nat} {x_types : SourceValue F},
@@ -2716,25 +2734,30 @@ theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.Tabl
   have hars_root : RepList (Obs.Names.«Lists::Node<Field>») (fun _ (n : Nat) v => v = .field (n : F)) m_brh
       (members.map ModeledMemberData.nIdx).reverse x_root_ars := by
     simpa using hars_root_m
+  have hvals_root : RepList kexprListEnum (Binding.FamilyRecon.TmOExact (Core.keyOf cS₀.t)) m_brh
+      (rootHoleTargets memberNames (lps.map .param) nP).reverse x_root_vals := by
+    simpa using hvals_root_m
   have hpass3 := peers_check_pos_spec ht₁ htR hb₀ hmem_len hmem_nodup hlps hd₀_le hnP_lt hnh_lt
-    hroot_hi_lt hnIdx_lt hnCtors_lt hnF_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀ hκ₁_mems
+    hroot_hi_lt hnIdx_lt hnCtors_lt hnF_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀
+    haddrOk_κ₀ haddrOk_mems hwt hκ₁_mems
     hκ_off_mems hproj_transfer hef₀ hlf₀ hcont₀ hraw hpeer hgood hgoodR hscopeR hmload
     hlps_ctors hg2_all (hrc_nw.mono e_nw_brh)
     (Bytes.repAddressRef_heapMono₂ addrTy (e_pa_nw.trans e_nw_brh) hb_pa_rep)
     (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e_pl_brh hpl_pl)
-    (repKLevel_heapMono₂ e_nw_brh hlvl0_nw) hty_root hlen_root_m hsc_root hars_root
+    (repKLevel_heapMono₂ e_nw_brh hlvl0_nw) hty_root hlen_root_m hsc_root hars_root hvals_root
     as_t 0 (by omega) (fun t_idx a ha => by rw [Nat.zero_add]; exact hinfo.as_t_iprj t_idx a ha)
     (Heap.Extends.refl m_brh) hsub_pc
     (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e_nw_brh hta_nw) ev_pc
   -- 3. Pass 4 (`check_aux_members_spec`) discharged directly via `hrep_entries` + `hentries_inv`!
   have hrep_derived_nw := auxBridgeList_toDerived hrep_entries
   have hpass4 := check_aux_members_spec ht₁ htR hb₀ hmem_len hmem_nodup hd₀_le hnP_lt hnh_lt
-    hroot_hi_lt hnIdx_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀ hκ₁_mems hκ_off_mems
+    hroot_hi_lt hnIdx_lt hfvsP_len hfvsP_eq hfresh_mems hfresh_κ₀ haddrOk_κ₀ haddrOk_mems hwt
+    hκ₁_mems hκ_off_mems
     hproj_transfer hef₀ hlf₀ hcont₀ hraw hpeer hgood hgoodR hscopeR
     (hrc_nw.mono e_nw_brh)
     (Bytes.repAddressRef_heapMono₂ addrTy (e_pa_nw.trans e_nw_brh) hb_pa_rep)
     (repList_heapMono₂ KernelLevels.klevelListEnum repKLevel_heapMono₂ e_pl_brh hpl_pl)
-    (repKLevel_heapMono₂ e_nw_brh hlvl0_nw) hty_root hlen_root_m hsc_root hars_root
+    (repKLevel_heapMono₂ e_nw_brh hlvl0_nw) hty_root hlen_root_m hsc_root hars_root hvals_root
     entries e_brh_pc hsub_au
     (fun e he haux => (hentries_inv e he).2 haux)
     (auxBridgeList_toDerived (auxBridgeList_mono e_nw_pc hrep_entries)) ev_au

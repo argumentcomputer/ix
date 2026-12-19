@@ -1,5 +1,6 @@
 import IxVM_A_Refinement.Binding.FoldFamily
 import IxVM_A_Refinement.Binding.AxiomValidation
+import IxVM_A_Refinement.Binding.FamilyReconLevels
 
 /-! # The role units with walked record coverage
 
@@ -59,12 +60,26 @@ theorem standardAxiomRoleUnitW_of_validation
     {calls : List (Call F)} (hv : AxiomInstall.AxiomValidationFacts.{u} L calls) :
     AtGroups (BindingRun calls) (RoleUnitStepOverW.{u} (· ∈ standardAxioms) L) := by
   intro t ρ Rs hrun hall ht g h6 h77 r a R R₁ R' env₁ hgrp hstd ha hadm hreads hb hadds
-    hle hW
+    hle hW hLP
   have htwf : t.wf = true := wf_of_check ht
   have hkeya : keyOf t a = Ix.Kernel.Key.role r := Core.keyOf_of_addressOf htwf ha
   obtain ⟨hsolo, hfresh⟩ :=
     hv t ρ Rs hrun hrun.stepStores hall ht g r a R R₁ R' env₁ h6 h77 hgrp hstd ha hadm hreads
       hb hadds
+  have hLP' : StoreLevelsParams t R' := by
+    refine hLP.extend hb.shape.usedClosed hadm.usedClosed
+      (fun y c hy => OpInstall.recordOf_up hadds hy) (fun E_b x cx hx' hx1 _ => ?_)
+    have hxa : x = a := by
+      by_contra hne
+      rw [OpInstall.recordOf_ne hadds hne] at hx'
+      rw [hx1] at hx'; cases hx'
+    subst hxa
+    obtain ⟨c₀, ax₀, hc₀, hinfo₀⟩ := hsolo
+    have heq : cx = c₀ := Option.some.inj (hx'.symm.trans hc₀)
+    subst heq
+    exact FamilyRecon.unitLevelsAndParamsOk_of_nonUnit
+      (fun d h => by rw [hinfo₀] at h; cases h)
+      (fun ms h => by rw [hinfo₀] at h; cases h)
   cases hf : env₁.find? (Ix.Kernel.Key.role r) with
   | none =>
     obtain ⟨lps, tyD, ty, hcv, hpin, hnaux, hty, hrd, hsize, hreload⟩ := hfresh hf
@@ -80,14 +95,14 @@ theorem standardAxiomRoleUnitW_of_validation
         Ix.Kernel.Env .anon).find? _ = _
       rw [Ix.Kernel.Env.find?_cons]
       exact ite_eq_left rfl
-    refine ⟨AxiomInstall.axInstalled env₁ r lps ty, hext, hB, ?_⟩
+    refine ⟨AxiomInstall.axInstalled env₁ r lps ty, hext, hB, ?_, hLP'⟩
     refine walkedStored_roleUnit hgrp ha hadds hW (fun k hk => ?_) ?_
     · obtain ⟨ci, hci⟩ := Option.isSome_iff_exists.mp hk
       exact Option.isSome_iff_exists.mpr ⟨ci, find_of_ext hext hnd hci⟩
     · exact Option.isSome_iff_exists.mpr ⟨_, by rw [hkeya]; exact hself⟩
   | some ci =>
     have hB := AxiomInstall.roleAxiom_stored hall hgrp hstd ha hadm hb hadds hsolo hf
-    refine ⟨env₁, fun _ h => h, hB, ?_⟩
+    refine ⟨env₁, fun _ h => h, hB, ?_, hLP'⟩
     exact walkedStored_roleUnit hgrp ha hadds hW (fun _ hk => hk)
       (Option.isSome_iff_exists.mpr ⟨ci, by rw [hkeya]; exact hf⟩)
 

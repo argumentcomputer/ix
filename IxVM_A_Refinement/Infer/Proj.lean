@@ -1244,8 +1244,10 @@ theorem infer_proj_common (c : ScopedCtx) (hc : ScopedCoreBase c) (hfire : ProjG
   · intro heqv φ
     have hz0 : ∀ ψ, Ix.Kernel.Level.eval ψ tbl.structSort = 0 :=
       fun ψ => (Ix.Kernel.Level.isEquiv_sound heqv ψ).trans rfl
-    have hsT' : cvS.type.stripPis nP = some (bsT, .sort tbl.structSort) := by
-      simpa [Ix.Kernel.ProjTable.entry, hnPt] using hsT
+    obtain ⟨sT, hsT', hsTeq⟩ := hsT
+    have hsT' : cvS.type.stripPis nP = some (bsT, .sort sT) := by
+      simpa [Ix.Kernel.ProjTable.entry, hnPt] using hsT'
+    change ∀ φ, Ix.Kernel.Level.eval φ sT = Ix.Kernel.Level.eval φ tbl.structSort at hsTeq
     obtain ⟨⟨bsT', resT'⟩, hsT_pos⟩ := Option.isSome_iff_exists.mp
       (Ix.Kernel.Expr.stripPis_instantiateLevelParams_isSome cvS.levelParams
         (posLevels cvS.levelParams) nP (by rw [hsT']; rfl))
@@ -1253,12 +1255,12 @@ theorem infer_proj_common (c : ScopedCtx) (hc : ScopedCoreBase c) (hfire : ProjG
       (posLevels cvS.levelParams) nP hsT' hsT_pos
     rw [hres_eq] at hsT_pos
     have hu_eq : u_ind = Ix.Kernel.Level.subst cvS.levelParams (posLevels cvS.levelParams)
-        tbl.structSort :=
+        sT :=
       ProjBody.peelRed_stripPis_sort nP hsT_pos hpeel_p hk_p
     have hv_nz : v616 ≠ .field 0 := by
       intro hv0
       refine hnz_p hv0 (fun ψ => ?_)
-      rw [hu_eq, Ix.Kernel.Level.eval_subst]
+      rw [hu_eq, Ix.Kernel.Level.eval_subst, hsTeq]
       exact hz0 _
     have g611 : CoreGood c cs611 := good.sub fun x hx => by simp [hx]
     have hg669 : RepKLevel m669 g_lvl v614 := hg_lvl.mono e679

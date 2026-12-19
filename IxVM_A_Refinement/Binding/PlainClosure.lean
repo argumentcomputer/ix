@@ -420,7 +420,38 @@ structure PlainClosureCtx (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
   facts : PlainClosureFacts ρ t g R R'
   store : ClosureStore t g R R' R₁
   closed : UsedClosed R₁
+  levelsParams : StoreLevelsParams t R₁
   noUnit : ∀ a, RoleUnitAt t g a → New R R' a → R₁.consts.get? a = none
+
+/-- **`OverUnitStep` instantiated at the single environment `env`**, for checked-route modeled
+steps whose positivity pass uses provenance of the keys already stored in `env`. -/
+def OverUnitStepAt (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) (t : Ix.Kernel.RoleTable)
+    (G : Nat → Prop) (R : Ixon.Env) (env : Ix.Kernel.Env .anon) (E₀ : Ixon.Env)
+    (A : _root_.Address) (c : Ixon.Constant) : Prop :=
+  ∀ (Reg : NativeFam .anon → Prop),
+    (env.consts.map (·.name)).Nodup →
+    (∀ E, RecordsFor R E → ∀ lim, Carried lim → LimWithin G t lim →
+      FoldClauseWith.{u} L t E lim env Reg) →
+    (∀ x, UsedRef E₀ A x →
+      (env.find? (keyOf t x)).isSome = true ∨ ConstAddrOf A c x ∨ ¬ NeedOk E₀ x) →
+    (∀ x, ConstAddrOf A c x → env.find? (keyOf t x) = none) →
+    ∃ (new : List (Ix.Kernel.ConstantInfo .anon)) (Reg' : NativeFam .anon → Prop),
+      (new.map (·.name)).Nodup ∧ (∀ ci ∈ new, env.find? ci.name = none) ∧
+      (∀ E, RecordsFor R E → ∀ lim, Carried lim → LimWithin G t lim →
+        FoldClauseWith.{u} L t E lim ⟨new ++ env.consts⟩ Reg') ∧
+      (∀ ci ∈ new, ci.name ∉ RoleOps.opNames) ∧
+      (∀ x, ConstAddrOf A c x →
+        ∃ ci ∈ new, ∃ ci₀, ci.name = keyOf t x ∧ Reads t E₀ x ci₀ ∧ StoredAs ci ci₀) ∧
+      (∀ ci ∈ new, (∃ x, ConstAddrOf A c x ∧ ci.name = keyOf t x) ∨ ∃ k s, ci.name = .aux k s) ∧
+      Ix.Kernel.EnvExt env ⟨new ++ env.consts⟩
+
+/-- Any `OverUnitStep` specializes directly to `OverUnitStepAt` at `env`. -/
+theorem OverUnitStep.at {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
+    {t : Ix.Kernel.RoleTable} {G : Nat → Prop} {R : Ixon.Env}
+    {env : Ix.Kernel.Env .anon} {E₀ : Ixon.Env} {A : _root_.Address} {c : Ixon.Constant}
+    (h : OverUnitStep.{u} L t G R env E₀ A c) :
+    OverUnitStepAt.{u} L t G R env E₀ A c :=
+  fun Reg hnd hcl href hfr => h env Reg (fun _ hci => hci) hnd hcl href hfr
 
 /-- **The step of every new unit of group `g`'s closure** (uniformly covering definitions,
 theorems/opaques, definition blocks, standalone recursors, native inductive blocks, modeled
@@ -431,9 +462,11 @@ def PlainClosureUnitSteps (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     (c : Ixon.Constant),
     PlainClosureCtx.{u} L ρ t g R R' R₁ env →
     (∀ ci ∈ env.consts, ci ∈ envT.consts) → (envT.consts.map (·.name)).Nodup →
+    (∀ ci ∈ (claimedEnv envT).consts, (∃ tbl, ci = .projInfo tbl) ∨ PinnedBasis ci ∨
+      ∃ a, KeptIn t (recordOf R₁) (fun y => R₁.blobs.get? y) a ci) →
     New R R₁ A → recordOf R₁ A = some c → UnitKind c → (∃ x, ConstAddrOf A c x) →
     (∀ x, ConstAddrOf A c x → ¬ StoredAt t envT x) →
-    OverUnitStep.{u} L t (· < g) R₁ envT ρ.E₀ A c
+    OverUnitStepAt.{u} L t (· < g) R₁ envT ρ.E₀ A c
 
 /-! ## Extensions keeping successful lookups (for `OpsPinned` and `Shapes`) -/
 
@@ -799,7 +832,7 @@ private theorem plain_steps
   have hfrT : ∀ x, ConstAddrOf A cA x → ¬ StoredAt t s x :=
     fun x hx => hfresh x ⟨cA, hcA, hx⟩
   obtain ⟨Reg, hReg⟩ := hI.clause
-  have hstep := hunit R R' R₁ env s A cA hC hext.1 hI.nodup hA.1 hcA hkA ⟨x₀, hx₀⟩ hfrT
+  have hstep := hunit R R' R₁ env s A cA hC hext.1 hI.nodup hI.prov hA.1 hcA hkA ⟨x₀, hx₀⟩ hfrT
   have hrefs : ∀ x, UsedRef ρ.E₀ A x →
       (s.find? (keyOf t x)).isSome = true ∨ ConstAddrOf A cA x ∨ ¬ NeedOk ρ.E₀ x := by
     intro x hused
@@ -816,7 +849,7 @@ private theorem plain_steps
     | none => rfl
     | some ci => exact (hfrT x hx (storedAt_of_find hf)).elim
   obtain ⟨new, Reg', hnd, hfrNew, hcl, hops, hreads, hnames, hextE⟩ :=
-    hstep s Reg (fun _ h => h) hI.nodup hReg hrefs hfrFind
+    hstep Reg hI.nodup hReg hrefs hfrFind
   have hgrow : Ix.Kernel.Grows (fun _ => True) s ⟨new ++ s.consts⟩ :=
     ⟨new, rfl, fun ci hci => ⟨trivial, hfrNew ci hci⟩, hnd⟩
   have hnd' := hgrow.nodup hI.nodup
@@ -922,18 +955,37 @@ private theorem prelude_not_unit :
     ∀ r ∈ preludeRoles, ¬ (r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms) := by
   decide
 
-/-- **The plain closure of group `g`** (`ClosureStepOverW`), from `PlainClosureUnitSteps`. -/
+/-- **The plain closure of group `g`** (`ClosureStepOverW`), from `PlainClosureUnitSteps` and
+unit-level level/parameter coherence for newly checked units. -/
 theorem closureStepOverW_of_plain
     (ht : t.check = .ok ()) (hg6 : 6 ≤ g) (hg : g < 77)
+    (hnewLP : ∀ (E_b : Ixon.Env) (A : _root_.Address) (c : Ixon.Constant),
+      recordOf ρ.E₀ A = some c → InLogic c → ρ.checked A (valLimit g) →
+      FamilyRecon.UnitLevelsAndParamsOk t E_b A c)
     (hunit : PlainClosureUnitSteps.{u} L ρ t g) :
     ClosureStepOverW.{u} L ρ t g := by
-  intro R R' env hb hW hRS hadm hrd hRF
+  intro R R' env hb hW hRS hLP hadm hrd hRF
   have htwf : t.wf = true := wf_of_check ht
   have hspec := closureStore_spec (t := t) (g := g) hadm
+  have hclosed₁ : UsedClosed (closureStore t g R R') :=
+    closureStore_usedClosed hadm hb.shape.usedClosed hRF.roleUnitForm
+  have hLP₁ : StoreLevelsParams t (closureStore t g R R') := by
+    refine hLP.extend hb.shape.usedClosed hclosed₁
+      (fun y c hy => recordOf_of_loaded hspec.le₁.1 hy) (fun E_b a c hc₁ hRa hdm => ?_)
+    have hc' : recordOf R' a = some c := recordOf_of_loaded hspec.le₂.1 hc₁
+    have hnew : New R R' a := ⟨by rw [hc']; rfl, hRa⟩
+    have hc₀ : recordOf ρ.E₀ a = some c := recordOf_of_loaded hadm.loaded hc'
+    have hlog : InLogic c := hadm.logic a c hnew hc'
+    have huk : UnitKind c := by
+      rcases hdm with ⟨d, hd⟩ | ⟨ms, hms⟩
+      · exact Or.inl ⟨d, hd⟩
+      · exact Or.inr (Or.inr ⟨ms, hms⟩)
+    exact hnewLP E_b a c hc₀ hlog (hRF.checked a c hnew hc' huk)
   have hC : PlainClosureCtx.{u} L ρ t g R R' (closureStore t g R R') env :=
     { bnd := hb, walked := hW, stored := hRS, admits := hadm, reads := hrd, facts := hRF,
       store := hspec,
-      closed := closureStore_usedClosed hadm hb.shape.usedClosed hRF.roleUnitForm,
+      closed := hclosed₁,
+      levelsParams := hLP₁,
       noUnit := fun a hu hn => closureStore_none ⟨hu, hn⟩ }
   obtain ⟨env₁, hI, hext, hextE, hdone, hframe⟩ := plainClosureFold_run hC htwf hunit
   have hfind : ∀ {k : Ix.Kernel.Key .anon} {c : ConstantInfo .anon},
@@ -954,7 +1006,7 @@ theorem closureStepOverW_of_plain
     rw [← hname]
     exact find_of_mem_nodup hI.nodup hci
   refine ⟨closureStore t g R R', env₁, hspec.le₁, hspec.le₂, hspec.blobs, hspec.units, hext,
-    ?bnd, ?kept, ?walked, ?stored⟩
+    ?bnd, ?kept, ?walked, ?stored, hLP₁⟩
   case bnd =>
     refine ⟨?shape, hI.clause, ?facts⟩
     case shape =>

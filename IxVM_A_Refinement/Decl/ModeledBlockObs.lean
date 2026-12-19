@@ -3285,14 +3285,15 @@ theorem towerO5_of_never_zero {entry : ProjEntry .anon}
 succeeds with well-formed bodies), and the resulting `ProjTable` at `off = 1` satisfies
 `Ix.Kernel.TowerHead` and `TowerO5` on every field `i < nF`. -/
 theorem modeled_proj_table_ok {env : Env .anon} {T C : KKey}
-    {lps : List LevelParam} {nP nF : Nat} {resSort : KLevel}
+    {lps : List LevelParam} {nP nF : Nat} {sT resSort : KLevel}
     {sorts : List KLevel} {cvT cvC : KConstantVal} {caps : IndCaps .anon}
     {bsT cbs : List (KExpr × BinderMeta)}
     (hresT : Ix.Kernel.reservedBasisNames.contains T = false)
     (hresC : Ix.Kernel.reservedBasisNames.contains C = false)
     (hfindT : env.find? T = some (.indInfo cvT caps))
     (hlpsT : cvT.levelParams = lps)
-    (hstripT : cvT.type.stripPis nP = some (bsT, .sort resSort))
+    (hstripT : cvT.type.stripPis nP = some (bsT, .sort sT))
+    (hsT_eq : ∀ φ : LevelParam → Nat, Level.eval φ sT = Level.eval φ resSort)
     (hnever : ∀ φ : LevelParam → Nat, Level.eval φ resSort ≠ 0)
     (hfindC : env.find? C = some (.ctorInfo cvC nP nF))
     (hlpsC : cvC.levelParams = lps)
@@ -3323,7 +3324,7 @@ theorem modeled_proj_table_ok {env : Env .anon} {T C : KKey}
     ⟨T, lps, nP, C, nF, resSort, bodies, Ix.Kernel.structProjGuards cvC.type nP nF sorts, 1⟩
   refine ⟨bodies, tbl, env₂, hbodies, rfl, hchk, htb_eq, fun i hi => ⟨?_, ?_⟩⟩
   · refine ⟨hresT, hresC, hi,
-      ⟨cvT, caps, hfindT, hlpsT, bsT, hstripT⟩,
+      ⟨cvT, caps, hfindT, hlpsT, bsT, sT, hstripT, hsT_eq⟩,
       ⟨cvC, hfindC, hlpsC, cbs, by simpa [Ix.Kernel.structPsAt, Nat.add_comm] using hstripC⟩,
       Or.inl (Nat.le_refl 1)⟩
   · exact towerO5_of_never_zero hnever

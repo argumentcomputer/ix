@@ -1,30 +1,18 @@
 import IxVM_A_Refinement.Binding.FamilyReconCanon
 import IxVM_A_Refinement.Binding.StoreLevelsBasis
+import IxVM_A_Refinement.Binding.ObservedRun
 import IxVM_A_Refinement.Assembly.ProjSafe
-import IxVM_A_Refinement.Binding.PayloadClosed
-import IxVM_A_Refinement.Binding.StoreLogic
-import IxVM_A_Refinement.FamilyAlias.CallLists
 import IxVM_A.Obs.KernelCheck
 import IxVM_A.Obs.KernelModeled
 
-/-! # Level-parameter well-scopedness and inductive parameter coherence over run stores
+/-! # Level-parameter well-scopedness and inductive parameter coherence over checked units
 
-This module discharges `StoreLevelsOk t E₀ (Held R)` (`IxVMRefinement.Binding.FamilyRecon`) and
-`StoreIndParamsOk E₀ (Held R)` (constructors match their inductive's parameter count, and mutual
-inductive peers share their parameter count) for every store `groupStore t E₀ (runPayload ...) g`
-(`6 ≤ g ≤ 77`) of a collision-free bounded binding run, as well as for any `UsedClosed` store
-whose units are basis rows, checked by `UnitCheckedAt`, or checked by `FamilyCallAtLim`.
-
-* Part 1: decidable level-parameter and inductive-parameter checks over `StoreInhabit.basisRows`
-  (`basisRow_constLevelsOk`, `basisRow_constIndParamsOk`), proved sound directly against
-  `Ix.Kernel.Reader.MemberReader`.
-* Part 2: `Assembly.validate_expr_well_scoped_spec` applied to `CheckedLimAt`,
-  `MemberCheckedLimAt`, and `KernelModeled::check_family` (`check_recs` / `check_rules` /
-  `check_iota_rule`), together with inductive parameter coherence from
-  `check_inductive_shape_ctors`, `check_modeled_ctors`, `check_block_peer_param_agreement`, and
-  `block_nparams`.
-* Part 3: strong induction over `6 ≤ g ≤ 77` for `groupStore t E₀ (runPayload calls bAddr t) g`
-  via `payReach_payClass_of_run` and `groupStore_usedClosed_all`. -/
+This module discharges `UnitLevelsAndParamsOk` (and hence `StoreLevelsOk` and `StoreIndParamsOk`)
+for every safe record checked by `CheckedLimAt`, `MemberCheckedLimAt`, `UnitCheckedAt`, or
+`KernelModeled::check_family` (`check_recs` / `check_rules` / `check_iota_rule`), via
+`Assembly.validate_expr_well_scoped_spec` and inductive parameter coherence from
+`check_inductive_shape_ctors`, `check_modeled_ctors`, `check_block_peer_param_agreement`, and
+`block_nparams`. -/
 
 namespace IxVM.Refinement.Binding.FamilyRecon
 
@@ -35,7 +23,6 @@ open IxVM.Refinement.Core (W KExpr KLevel KKey kciEnum krrEnum krrListEnum addrT
   ixAddr)
 open IxVM.Refinement.Binding
 open IxVM.Refinement.Binding.FamilyFlat
-open IxVM.Refinement.Typing.FamilyAlias (FamilyCallAtLim)
 open IxVM_A (F)
 
 set_option maxHeartbeats 2400000
@@ -879,29 +866,23 @@ theorem memberCheckedLimAt_ind_levelsOk_blob {calls : List (Call F)} {bAddr : _r
     have hpeers_ok : ∀ (i₂ : Nat) (ind₂ : Ixon.Inductive),
         ms[i₂]? = some (.indc ind₂) → ind.params = ind₂.params := by
       have ext0_12 := ext0_11.trans evct.heap_extends
-      match Obs.«KernelModeled::check_modeled_block».obs evcmb with
-      | .run (m2 := mb_m2) (cs53 := cs_cf) (ev27 := evrp) (ev14 := evga) (ev55 := evcf)
-          (hc80 := hc_mb) .. =>
-        match Obs.«KernelModeled::check_family».obs evcf with
-        | .run (m_vcemfqfp := mf1) (m114 := mf2) (m136 := mf3) (m184 := mf4) (m_judpcwze := mf5)
-            (m219 := mf6) (m254 := mf7) (m297 := mf8) (m332 := mf9) (m391 := mf10)
-            (m423 := mf11) (m453 := mf12) (m501 := mf13) (cs511 := cs_lvc) (x_members := xmems)
-            (m589 := mf14) (m624 := mf15)
-            (ev_wsivmatu := sg1) (ev126 := evf1) (ev148 := evf2) (ev194 := evf3)
-            (ev_yqjbwijz := evf4) (ev231 := evf5) (ev266 := evf6) (ev309 := evf7)
-            (ev344 := evf8) (ev403 := evf9) (ev435 := evf10) (ev465 := evf11)
-            (ev513 := evlvc) (ev601 := evlen) (ev634 := evmic) (ev664 := evbnp)
-            (hc1474 := hc_cf) .. =>
-          have ext_sg1 : Heap.Extends mb_m2 mf1 := sg1.heap_extends
-          have ext_to_lvc : Heap.Extends m_chk mf12 :=
-            ext0_12.trans (evrp.heap_extends.trans (evga.heap_extends.trans (ext_sg1.trans
-              (evf1.heap_extends.trans (evf2.heap_extends.trans (evf3.heap_extends.trans
-                (evf4.heap_extends.trans (evf5.heap_extends.trans (evf6.heap_extends.trans
-                  (evf7.heap_extends.trans (evf8.heap_extends.trans (evf9.heap_extends.trans
-                    (evf10.heap_extends.trans evf11.heap_extends)))))))))))))
+      cases Obs.«KernelModeled::check_modeled_block».obs evcmb with
+      | run _ cs_info _ _ _ _ ev_info _ _ hc_mb =>
+        cases Obs.«KernelModeled::check_modeled_block_info».obs ev_info with
+        | run _ _ _ _ cs_lvc _ _ _ _ xmems _ _ _ _ _ _
+            _ _ _ _ _ _ _ _ _ _ _ _ _ _
+            _ _ _ _ _ _ _ _ _ _ _ _ _ _
+            _ _ _ _ _ _ _ _ _ _ _ _ _
+            _ _ _ _ _ _ _ _ _ _ _ _ _
+            _ _ _ _ _ _ _ _ _
+            _ _ _
+            ev_rc evlvc evlen evmic _ evsf _ evbnp _ _ _
+            _ _ _ _ _ _ _ _ _ _
+            _ _ _ _ _ _ _ _ _ _ _ hc_info =>
+          have ext_to_lvc : Heap.Extends m_chk _ := ext0_12.trans ev_rc.heap_extends
           have sub_lvc : ∀ cl ∈ cs_lvc, cl ∈ calls :=
             fun cl hcl => by
-              have h1 : cl ∈ cs_cf := mem_of_eq hc_cf (by call_mem)
+              have h1 : cl ∈ cs_info := mem_of_eq hc_info (by call_mem)
               have h2 : cl ∈ cs_mb := mem_of_eq hc_mb (by call_mem)
               exact hsub_chk cl (mem_of_eq hc (by call_mem))
           obtain ⟨cb'', ms'', hbl, hrepM⟩ := Claim.load_block_head
@@ -910,7 +891,7 @@ theorem memberCheckedLimAt_ind_levelsOk_blob {calls : List (Call F)} {bAddr : _r
           obtain ⟨-, -, -, -, -, hbl_muts⟩ := hbl
           have hms_eq2 : ms'' = ms := Ixon.ConstantInfo.muts.inj (hbl_muts.symm.trans hms)
           subst ms''
-          have ext_m := evlen.heap_extends.trans evmic.heap_extends
+          have ext_m := evlen.heap_extends.trans (evmic.heap_extends.trans evsf.heap_extends)
           obtain ⟨np, -, -, hall_np⟩ := block_nparams_spec
             (hrepM.mono Ingress.repMutConst_heapMono₂ ext_m) evbnp
           intro i₂ ind₂ hi₂
@@ -939,130 +920,34 @@ theorem memberCheckedLimAt_ind_levelsOk {calls : List (Call F)} {bAddr : _root_.
     (∀ (i₂ : Nat) (ind₂ : Ixon.Inductive), ms[i₂]? = some (.indc ind₂) → ind.params = ind₂.params) :=
   memberCheckedLimAt_ind_levelsOk_blob hS hbd hcb hms hlogic hk hmc
 
-/-! ### Prefix inversion of `KernelModeled::check_iota_rule` (steps 1–4) -/
-
-private theorem inv_var_find {locals : Environment F Nat} {name : String} {v : SourceValue F}
-    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
-    (hlkp : locals.find? (·.1 == name) = some (name, v))
-    (ev : ObsExpr W [] locals (.var name) h r h' cs) :
-    r = v ∧ h' = h ∧ cs = [] := by
-  obtain ⟨hl, hr, hc⟩ := ev.var_inv
-  rw [hlkp] at hl; injection hl with hp; injection hp with _ hv; exact ⟨hv.symm, hr, hc⟩
-
-private theorem inv_lit {locals : Environment F Nat} {n : F}
-    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
-    (ev : ObsExpr W [] locals (.literal n) h r h' cs) :
-    r = .field n ∧ h' = h ∧ cs = [] := ev.literal_inv
-
-private theorem inv_args1 {locals : Environment F Nat} {e₁ : Aiur.Generic.Expr F}
-    {h h' : Heap F} {vs : List (SourceValue F)} {cs : List (Call F)}
-    (ev : ObsArgs W [] locals [e₁] h vs h' cs) :
-    ∃ v₁, vs = [v₁] ∧ ObsExpr W [] locals e₁ h v₁ h' cs := by
-  obtain ⟨v₁, _, _, c₁, c₂, rfl, d₁, a₂, rfl⟩ := ev.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := a₂.nil_inv
-  exact ⟨v₁, rfl, by simpa using d₁⟩
-
-private theorem inv_args2 {locals : Environment F Nat} {e₁ e₂ : Aiur.Generic.Expr F}
-    {h h' : Heap F} {vs : List (SourceValue F)} {cs : List (Call F)}
-    (ev : ObsArgs W [] locals [e₁, e₂] h vs h' cs) :
-    ∃ v₁ v₂ m₁ c₁ c₂, vs = [v₁, v₂] ∧ cs = c₁ ++ c₂ ∧
-      ObsExpr W [] locals e₁ h v₁ m₁ c₁ ∧ ObsExpr W [] locals e₂ m₁ v₂ h' c₂ := by
-  obtain ⟨v₁, _, m₁, c₁, c₂, rfl, d₁, a₂, rfl⟩ := ev.cons_inv
-  obtain ⟨v₂, rfl, d₂⟩ := inv_args1 a₂
-  exact ⟨v₁, v₂, m₁, c₁, c₂, rfl, rfl, d₁, d₂⟩
-
-private theorem inv_args3 {locals : Environment F Nat} {e₁ e₂ e₃ : Aiur.Generic.Expr F}
-    {h h' : Heap F} {vs : List (SourceValue F)} {cs : List (Call F)}
-    (ev : ObsArgs W [] locals [e₁, e₂, e₃] h vs h' cs) :
-    ∃ v₁ v₂ v₃ m₁ m₂ c₁ c₂ c₃, vs = [v₁, v₂, v₃] ∧ cs = c₁ ++ c₂ ++ c₃ ∧
-      ObsExpr W [] locals e₁ h v₁ m₁ c₁ ∧ ObsExpr W [] locals e₂ m₁ v₂ m₂ c₂ ∧
-      ObsExpr W [] locals e₃ m₂ v₃ h' c₃ := by
-  obtain ⟨v₁, _, m₁, c₁, cr, rfl, d₁, a₂, rfl⟩ := ev.cons_inv
-  obtain ⟨v₂, v₃, m₂, c₂, c₃, rfl, rfl, d₂, d₃⟩ := inv_args2 a₂
-  exact ⟨v₁, v₂, v₃, m₁, m₂, c₁, c₂, c₃, rfl, by simp [List.append_assoc], d₁, d₂, d₃⟩
-
-/-- Extracts the `KernelCheck::validate_expr_well_scoped [rhs, 0, nl]` call (step 4 of
-`KernelModeled::check_iota_rule`), its heap extension, and its membership in `calls`. -/
-private theorem check_iota_rule_validate_rhs
-    {rc rm nl ty_r rp ni rhs cprj cty cnp cnf ilvls pins t_addr src dst aset r : SourceValue F}
-    {h h' : Heap F} {calls : List (Call F)}
-    (ev : ObsFn W "KernelModeled::check_iota_rule"
-      [rc, rm, nl, ty_r, rp, ni, rhs, cprj, cty, cnp, cnf, ilvls, pins, t_addr, src, dst, aset]
-      h r h' calls) :
-    ∃ (h_plen h_sc : Heap F) (v_sc : SourceValue F) (cs_sc : List (Call F)),
-      Heap.Extends h h_plen ∧
-      ObsFn W "KernelCheck::validate_expr_well_scoped" [rhs, .field 0, nl] h_plen v_sc h_sc cs_sc ∧
-      (⟨"KernelCheck::validate_expr_well_scoped", [rhs, .field 0, nl], h_plen⟩ : Call F) ∈ calls := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelModeled.check_iota_rule.lookup
-    (by simp [IxVM_A.KernelModeled.check_iota_rule, ControlLower.hasControl]) ev
-  simp only [IxVM_A.KernelModeled.check_iota_rule] at d0
-  -- 1. `let mi = rp + ni`
-  obtain ⟨mi, _, _, c1a, c1b, d1, mt1, rest1, hc1⟩ := d0.letValue_inv
-  obtain ⟨_, _, _, _, _, dl1, dr1, _, _⟩ := d1.binary_inv
-  obtain ⟨rfl, rfl, _⟩ := inv_var_find (by rfl) dl1
-  obtain ⟨rfl, rfl, _⟩ := inv_var_find (by rfl) dr1
-  obtain rfl := matchPattern_bind_inv mt1
-  -- 2. `let d = rp + cnf`
-  obtain ⟨d, _, _, c2a, c2b, d2, mt2, rest2, hc2⟩ := rest1.letValue_inv
-  obtain ⟨_, _, _, _, _, dl2, dr2, _, _⟩ := d2.binary_inv
-  obtain ⟨rfl, rfl, _⟩ := inv_var_find (by rfl) dl2
-  obtain ⟨rfl, rfl, _⟩ := inv_var_find (by rfl) dr2
-  obtain rfl := matchPattern_bind_inv mt2
-  -- 3. `assert_eq!(Lists::length(pins), cnp)`
-  obtain ⟨_, m3, _, c3a, c3b, d3, mt3, rest3, hc3⟩ := rest2.letValue_inv
-  obtain ⟨_, a3, ap3⟩ := d3.builtin_inv
-  obtain ⟨v3_l, v3_r, h_plen, c3_l, c3_r, rfl, hc3_args, d3_l, d3_r⟩ := inv_args2 a3
-  obtain ⟨_, _, _, cs_plen, a3_la, ev_plen, hc_plen⟩ := d3_l.call_inv
-  rw [Obs.Names.n6682477127133607924] at ev_plen hc_plen
-  obtain ⟨_, rfl, d3_lv⟩ := inv_args1 a3_la
-  obtain ⟨rfl, rfl, rfl⟩ := inv_var_find (by rfl) d3_lv
-  obtain ⟨rfl, hm3, rfl⟩ := inv_var_find (by rfl) d3_r; subst m3
-  obtain ⟨_, rfl⟩ := Builtin.assertEq_inv ap3
-  obtain rfl := matchPattern_wildcard_inv mt3
-  -- 4. `KernelCheck::validate_expr_well_scoped(rhs, 0, nl)`
-  obtain ⟨v_sc, h_sc, _, c4a, c4b, d4, mt4, _, hc4⟩ := rest3.letValue_inv
-  obtain ⟨_, m4_3, _, cs_sc, a4, ev_sc, hc_sc⟩ := d4.call_inv
-  rw [instanceName_plain_some] at ev_sc hc_sc
-  obtain ⟨_, _, _, m4_1, m4_2, _, _, _, rfl, hc4_args, d4_1, d4_2, d4_3⟩ := inv_args3 a4
-  obtain ⟨rfl, hm4_1, rfl⟩ := inv_var_find (by rfl) d4_1; subst m4_1
-  obtain ⟨rfl, hm4_2, rfl⟩ := inv_lit d4_2; subst m4_2
-  obtain ⟨rfl, hm4_3, rfl⟩ := inv_var_find (by rfl) d4_3; subst m4_3
-  refine ⟨h_plen, h_sc, v_sc, cs_sc, ev_plen.heap_extends, ev_sc, ?_⟩
-  rw [hc1, hc2, hc3, hc4, hc_sc, hc4_args]
-  simp
-
 /-! ### Recursor blocks (`check_family` → `check_recs`, and `MemberCheckedLimAt` → `Rec_n0` / `Rec_other`) -/
 
-private theorem check_rules_go_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
-    {E_b : Ixon.Env} {rb : _root_.Address} {crb : Ixon.Constant} {rs : Array Ixon.MutConst}
-    {nl : Nat} {blobs : List (_root_.Address × ByteArray)}
-    {xrc xrm xty xrp xni xib xiidx xinp xilvls xpins xsrc xdst xaset : SourceValue F}
+private theorem check_rec_rules_wellscoped_levelsOk {calls : List (Call F)}
+    {t : Ix.Kernel.RoleTable} {E_b : Ixon.Env} {rb : _root_.Address} {crb : Ixon.Constant}
+    {rs : Array Ixon.MutConst} {nl : Nat} {blobs : List (_root_.Address × ByteArray)}
+    {xod : SourceValue F}
     (hbd : Bounded calls) (hnl32 : nl < 4294967296) :
-    ∀ (rus : List Ixon.RecursorRule) (j : Nat) {xrules xs xj r : SourceValue F}
+    ∀ (rus : List Ixon.RecursorRule) (j : Nat) {xrules r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
       (∀ cl ∈ cs, cl ∈ calls) →
       Ingress.RawRulesRep crb.refs.toList (Ingress.blockRecurAddrs rb rs.toList) crb.univs.toList
         crb.sharing.toList blobs h j rus xrules →
-      ObsFn W "KernelModeled::check_rules_go"
-        [xrc, xrm, .field (nl : F), xty, xrp, xni, xrules, xib, xiidx, xinp, xilvls, xpins,
-          xsrc, xdst, xaset, xs, xj] h r h' cs →
+      ObsFn W "KernelCheck::check_rec_rules_wellscoped" [xrules, xod, .field (nl : F)] h r h' cs →
       ∀ ru ∈ rus, ∀ E_rd,
         (exprReader t (fun x => E_b.blobs.get? x) crb id (blockSelf t rb rs)).read ru.rhs = .ok E_rd →
         E_rd.allLevelParamsDefined (List.range nl) = true := by
   intro rus
   induction rus with
-  | nil => intro _ _ _ _ _ _ _ _ _ _ _ _ hm; cases hm
+  | nil => intro _ _ _ _ _ _ _ _ _ _ hm; cases hm
   | cons ru rest ih =>
-    intro j xrules xs xj r h h' cs hsub hraw ev
+    intro j xrules r h h' cs hsub hraw ev
     rcases hraw with _ | ⟨cell, hru, hrest⟩
-    match Obs.«KernelModeled::check_rules_go».obs ev with
+    match Obs.«KernelCheck::check_rec_rules_wellscoped».obs ev with
     | .Nil (ld12 := ld) .. =>
       rw [Core.loadValue_enum_cell cell] at ld
       injection ld with hv; injection hv with _ hc _; simp at hc
-    | .Cons (x_rest := xrest) (m42 := m1) (m117 := m2) (m155 := m3) (m77 := m4)
-        (x_rhs := xrhs) (cs290 := cs_io) (cs432 := cs_rec)
-        (ld12 := ld) (ev54 := evga) (ev129 := evprj) (ev171 := evci) (ev292 := evio)
-        (ev434 := evrec) (hc579 := hc) .. =>
+    | .Cons (x_rest := xrest) (x_rhs := xrhs) (ld12 := ld) (ev87 := evval) (ev116 := evrec)
+        (hc141 := hc) .. =>
       rw [Core.loadValue_enum_cell cell] at ld
       injection ld with hv; injection hv with _ _ hl
       injection hl with h1 hl; injection hl with h2 _; subst h2
@@ -1070,19 +955,13 @@ private theorem check_rules_go_levelsOk {calls : List (Call F)} {t : Ix.Kernel.R
       rw [hv_ru] at h1
       injection h1 with _ _ hrl; injection hrl with _ hrl
       injection hrl with _ hrl; injection hrl with hrhs _; subst hrhs
-      have ext03 : Heap.Extends h m3 :=
-        evga.heap_extends.trans (evprj.heap_extends.trans evci.heap_extends)
-      obtain ⟨h_plen, h_sc, v_sc, cs_sc, ext_io, ev_sc, hcall_io⟩ :=
-        check_iota_rule_validate_rhs evio
-      have hcall_sc : (⟨"KernelCheck::validate_expr_well_scoped",
-          [rhsPtr, .field 0, .field (nl : F)], h_plen⟩ : Call F) ∈ calls :=
-        hsub _ (mem_of_eq hc (by call_mem))
       have hru_ok : ∀ E_rd, (exprReader t (fun x => E_b.blobs.get? x) crb id
           (blockSelf t rb rs)).read ru.rhs = .ok E_rd →
           E_rd.allLevelParamsDefined (List.range nl) = true :=
-        validate_reader_levels hbd hnl32 raw_rhs (ext03.trans ext_io) ev_sc hcall_sc
+        validate_reader_levels hbd hnl32 raw_rhs (Heap.Extends.refl _) evval
+          (hsub _ (mem_of_eq hc (by call_mem)))
       have htail := ih (j + 1) (fun cl hcl => hsub cl (mem_of_eq hc (by call_mem)))
-        (hrest.mono (ext03.trans evio.heap_extends) (fun _ hm => hm)) evrec
+        (hrest.mono evval.heap_extends (fun _ hm => hm)) evrec
       intro ru' hmem
       rcases List.mem_cons.mp hmem with rfl | hmem
       · exact hru_ok
@@ -1245,7 +1124,7 @@ theorem family_recs_muts_list {calls : List (Call F)} {E₀ : Ixon.Env}
 
 private theorem check_recs_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ E_b : Ixon.Env} {rb_b : Bytes.Address} {crb : Ixon.Constant} {rs : Array Ixon.MutConst}
-    {xrc xta xsrc xdst xaset xnrecs xnp xuo xbnl xfam : SourceValue F}
+    {xrc xta xblk xnrecs xnp xuo xbnl xfam : SourceValue F}
     (hS : LoadedReads.RunStore calls E₀) (hbd : Bounded calls)
     (hcrb : recordOf E₀ (ixAddr rb_b) = some crb) (hrs : crb.info = .muts rs) :
     ∀ (as : List Bytes.Address) (pos : Nat),
@@ -1256,11 +1135,11 @@ private theorem check_recs_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleT
           ixAddr a = Core.projAddr (Core.Specs.Callees.memberProjInfo (ixAddr rb_b) (pos + i) m) ∧
           Hashed calls (Ixon.serConstant
             ⟨Core.Specs.Callees.memberProjInfo (ixAddr rb_b) (pos + i) m, #[], #[], #[], #[]⟩)) →
-      ∀ {xrecs xmods xs xk xform r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      ∀ {xrecs xk xform r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
         (∀ cl ∈ cs, cl ∈ calls) →
         RepList addrListEnum (Bytes.RepAddressRef addrTy) h as xrecs →
         ObsFn W "KernelModeled::check_recs"
-          [xrc, xta, xrecs, xmods, xsrc, xdst, xaset, xs, xnrecs, xk, xnp, xuo, xbnl, xfam, xform]
+          [xrc, xta, xblk, xrecs, xnrecs, xk, xnp, xuo, xbnl, xfam, xform]
           h r h' cs →
         ∀ (i : Nat) (rc : Ixon.Recursor), rs[pos + i]? = some (.recr rc) → i < as.length →
           rc.lvls.toNat < 4294967296 ∧
@@ -1273,27 +1152,25 @@ private theorem check_recs_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleT
             E_rd.allLevelParamsDefined (List.range rc.lvls.toNat) = true) := by
   intro as
   induction as with
-  | nil => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hlt; cases hlt
+  | nil => intro pos hlen hat xrecs xk xform r h h' cs hsub hrep ev i rc hrec hlt; exact absurd hlt (Nat.not_lt_zero _)
   | cons a rest ih =>
-    intro pos hlen hat xrecs xmods xs xk xform r h h' cs hsub hrep ev
+    intro pos hlen hat xrecs xk xform r h h' cs hsub hrep ev
     match Obs.«KernelModeled::check_recs».obs ev with
     | .Nil (ld12 := ld) .. => cases Core.RepList.nil_of_load hrep ld
-    | .Cons (x_r := xr) (x_rest := xrest) (m67 := m1) (p74 := p1) (cs80 := cs1)
+    | .Cons (x_r := xr) (x_rest := xrest) (m67 := m_ci) (p74 := p1) (cs80 := cs1)
         (x_nl := xnl) (x_ty := xty) (x_rules := xrules)
-        (m288 := m2) (m349 := m3) (m335 := m4) (m391 := m5) (m473 := m6)
-        (m511 := m7) (m561 := m8) (m_oajaqiwd := m8a) (m_obmhbjvc := m9)
-        (m_shkxqcak := m10) (m_raxeqbbt := m10a) (m_yfwcpmwj := m11) (m_cjjqtxxk := m12)
-        (m_tsdchhaz := m13) (m_akkqvxxx := m14) (m627 := m14a) (m596 := m15)
-        (m640 := m16) (m669 := m17) (m698 := m18) (m_pipdqnib := m19) (m_pzqbkmwo := m20)
-        (m838 := m21) (m892 := m22) (cs902 := cs_ru) (cs1014 := cs_rec)
+        (m288 := m288) (m335 := m335) (m349 := m349) (m391 := m391) (m473 := m473)
+        (m511 := m511) (m561 := m561) (m_oajaqiwd := m_oa) (m_obmhbjvc := m_ob)
+        (m_mikvzltr := m_mk) (m_hpdecwvj := m_hp) (m_johtagmj := m_jt) (m627 := m627)
         (ld12 := ld) (ev82 := evci) (ld76 := ldci)
-        (ev298 := e2) (ev359 := e3) (ev345 := e4) (ev403 := e5) (ev485 := e6)
-        (ev523 := evval) (ev571 := e8) (hm_odcsfbbr := hm8a) (ev_uprevpxl := e9)
-        (ev_svgicqcr := e10) (hm_owdmgqhw := hm10a) (ev_oqkxxxxs := e11)
-        (ev_eejlfykm := e12) (ev_uoyvrvop := e13) (ev_akrqpecc := e14)
-        (hm635 := hm14a) (ev608 := e15) (ev652 := e16) (ev681 := e17) (ev710 := e18)
-        (ev_uoummlhs := e19) (ev_tjosvhyt := e20) (ev850 := e21)
-        (ev904 := evrules) (ev1016 := evrec) (hc1137 := hcs) .. =>
+        (ev298 := ev298) (ev359 := ev359) (ev345 := ev345) (ev403 := ev_mot)
+        (ev485 := ev_car) (ev523 := ev_ws) (ev_zqwtniwv := ev_rws)
+        (ev571 := ev571) (hm_odcsfbbr := hm_oa) (ev_uprevpxl := ev_pc)
+        (hm_exrhfszm := hm_exrhfszm) (hm_wdtsgliw := hm_wdtsgliw) (ev_sfakrgkh := ev_mb)
+        (ev_xvmydjee := ev_mp) (ev_akrqpecc := ev_lp) (ev_bgsurhuf := ev_pci)
+        (ev_ajwnqivv := ev_rlen) (hm635 := hm635) (ev608 := ev_sort)
+        (ev652 := ev_sf) (ev681 := ev_sfr) (ev_tjosvhyt := ev_can)
+        (ev850 := ev_hl) (ev1016 := evrec) (hc1137 := hcs) .. =>
       obtain ⟨a', rest', hcons, ra, hrest⟩ := Core.RepList.cons_of_load hrep ld
       injection hcons with h1 h2; subst h1 h2
       have sub1 : ∀ cl ∈ cs1, cl ∈ calls := fun cl hcl => hsub cl (mem_of_eq hcs (by call_mem))
@@ -1301,19 +1178,22 @@ private theorem check_recs_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleT
         Ingress.get_ci_spec (RomBound.bounded_mono hbd sub1) ra evci
       obtain ⟨m0, hm0, hpos56, ha0, hh0⟩ := hat 0 a rfl
       simp only [Nat.add_zero] at hm0 hpos56 ha0 hh0
-      have ext1_6 : Heap.Extends m1 m6 :=
-        e2.heap_extends.trans <| e3.heap_extends.trans <| e4.heap_extends.trans <|
-          e5.heap_extends.trans e6.heap_extends
-      have ext1_21 : Heap.Extends m1 m21 := by
-        have e8a : Heap.Extends m8 m8a := by rw [hm8a]; exact Heap.Extends.snoc _ _
-        have e10a : Heap.Extends m10 m10a := by rw [hm10a]; exact Heap.Extends.snoc _ _
-        have e14a : Heap.Extends m14 m14a := by rw [hm14a]; exact Heap.Extends.snoc _ _
-        exact ext1_6.trans <| evval.heap_extends.trans <| e8.heap_extends.trans <| e8a.trans <|
-          e9.heap_extends.trans <| e10.heap_extends.trans <| e10a.trans <| e11.heap_extends.trans <|
-          e12.heap_extends.trans <| e13.heap_extends.trans <| e14.heap_extends.trans <| e14a.trans <|
-          e15.heap_extends.trans <| e16.heap_extends.trans <| e17.heap_extends.trans <|
-          e18.heap_extends.trans <| e19.heap_extends.trans <| e20.heap_extends.trans e21.heap_extends
-      have hsub_all : Heap.Extends h m22 := ext1.trans (ext1_21.trans evrules.heap_extends)
+      have ext_ci_ws : Heap.Extends m_ci m473 :=
+        ev298.heap_extends.trans <| ev359.heap_extends.trans <| ev345.heap_extends.trans <|
+          ev_mot.heap_extends.trans ev_car.heap_extends
+      have ext_ci_rws : Heap.Extends m_ci m511 := ext_ci_ws.trans ev_ws.heap_extends
+      have ext_oa : Heap.Extends m561 m_oa := by rw [hm_oa]; exact Heap.Extends.snoc _ _
+      have ext_mk : Heap.Extends m_ob m_mk := by rw [hm_wdtsgliw]; exact Heap.Extends.snoc _ _
+      have ext_hp : Heap.Extends m_mk m_hp := by rw [hm_exrhfszm]; exact Heap.Extends.snoc _ _
+      have ext_627 : Heap.Extends m_jt m627 := by rw [hm635]; exact Heap.Extends.snoc _ _
+      have hsub_all : Heap.Extends h _ :=
+        ext1.trans <| ext_ci_rws.trans <| ev_rws.heap_extends.trans <|
+        ev571.heap_extends.trans <| ext_oa.trans <| ev_pc.heap_extends.trans <|
+        ext_mk.trans <| ext_hp.trans <| ev_mb.heap_extends.trans <|
+        ev_mp.heap_extends.trans <| ev_lp.heap_extends.trans <| ev_pci.heap_extends.trans <|
+        ev_rlen.heap_extends.trans <| ext_627.trans <| ev_sort.heap_extends.trans <|
+        ev_sf.heap_extends.trans <| ev_sfr.heap_extends.trans <|
+        ev_can.heap_extends.trans ev_hl.heap_extends
       have hhat' : ∀ i a', rest[i]? = some a' →
           ∃ m, rs[(pos + 1) + i]? = some m ∧
             (pos + 1) + i < 72057594037927936 ∧
@@ -1362,26 +1242,18 @@ private theorem check_recs_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleT
         have hty_ok : ∀ E_rd, (exprReader t (fun x => E_b.blobs.get? x) crb id
             (blockSelf t (ixAddr rb_b) rs)).read rc.typ = .ok E_rd →
             E_rd.allLevelParamsDefined (List.range rc.lvls.toNat) = true :=
-          validate_reader_levels hbd hnl32 raw_ty ext1_6 evval
+          validate_reader_levels hbd hnl32 raw_ty ext_ci_ws ev_ws
             (hsub _ (mem_of_eq hcs (by call_mem)))
         have hrules_ok : ∀ (j : Nat) (ru : Ixon.RecursorRule) (E_rd : KExpr),
             rc.rules[j]? = some ru →
             (exprReader t (fun x => E_b.blobs.get? x) crb id
                 (blockSelf t (ixAddr rb_b) rs)).read ru.rhs = .ok E_rd →
             E_rd.allLevelParamsDefined (List.range rc.lvls.toNat) = true := by
-          match Obs.«KernelModeled::check_rules».obs evrules with
-          | .run (ev14 := evrmp) (ev74 := evgci) (ev157 := evrlen) (ev_bcyyrzqq := evren) (ev179 := evgo)
-              (hc315 := hc_ru) .. =>
-            have ext_go : Heap.Extends m1 _ :=
-              ext1_21.trans (evrmp.heap_extends.trans (evgci.heap_extends.trans
-                (evrlen.heap_extends.trans evren.heap_extends)))
-            have hgo := check_rules_go_levelsOk (t := t) (E_b := E_b) hbd hnl32 rc.rules.toList 0
-              (fun cl hcl => by
-                have h1 : cl ∈ cs_ru := mem_of_eq hc_ru (by call_mem)
-                exact hsub cl (mem_of_eq hcs (by call_mem)))
-              (raw_rules.mono ext_go (fun _ hm => hm)) evgo
-            intro j ru E_rd hj hread
-            exact hgo ru (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hj)) E_rd hread
+          have hws := check_rec_rules_wellscoped_levelsOk (t := t) (E_b := E_b) hbd hnl32
+            rc.rules.toList 0 (fun cl hcl => hsub cl (mem_of_eq hcs (by call_mem)))
+            (raw_rules.mono ext_ci_rws (fun _ hm => hm)) ev_rws
+          intro j ru E_rd hj hread
+          exact hws ru (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hj)) E_rd hread
         exact ⟨hnl32, hty_ok, hrules_ok⟩
 
 /-- **`KernelModeled::check_family` validates every recursor member of its recursor block**
@@ -1404,36 +1276,17 @@ theorem check_family_recr_levelsOk_blob {calls : List (Call F)} {t : Ix.Kernel.R
             (blockSelf t (ixAddr rb_b) rs)).read ru.rhs = .ok E_rd →
         E_rd.allLevelParamsDefined (List.range rc.lvls.toNat) = true) := by
   match Obs.«KernelModeled::check_family».obs ev with
-  | .run (m_vcemfqfp := mf1) (m784 := m_pre_fr) (m840 := m_post_fr) (m1293 := m_pre_cr)
-      (cs850 := cs_fr) (cs1341 := cs_cr)
-      (ev_wsivmatu := sg1) (ev126 := e1) (ev148 := e2) (ev194 := e3) (ev_yqjbwijz := e4)
-      (ev231 := e5) (ev266 := e6) (ev309 := e7) (ev344 := e8) (ev403 := e9)
-      (ev435 := e10) (ev465 := e11) (ev513 := e12) (ev601 := e13) (ev634 := e14)
-      (ev664 := e15) (ev686 := e16) (ev716 := e17) (ev759 := e18) (ev817 := e19)
-      (ev796 := e20) (ev852 := evfr)
-      (ev_ursqbimm := f1) (ev_srfmazjk := f2) (ev874 := f3) (ev896 := f4)
-      (ev960 := f5) (ev939 := f6) (ev1011 := f7) (ev990 := f8)
-      (ev_edyzsqzv := f9) (ev_gkddqxhv := f10) (ev_ittpynob := f11) (ev_biaifgpd := f12)
-      (ev1203 := f13) (ev_cwwgzxtj := f14) (ev1246 := f15) (ev_mitevvsv := f16)
-      (ev_rqpeovbn := f17) (ev_xrhmaojz := f18) (ev_whimdwjd := f19) (ev1305 := f20)
-      (ev1343 := evcr) (hc1474 := hc) .. =>
-    have ext_sg1 : Heap.Extends h mf1 := sg1.heap_extends
-    have ext_to_fr : Heap.Extends h m_pre_fr :=
-      ext_sg1.trans <| e1.heap_extends.trans <| e2.heap_extends.trans <| e3.heap_extends.trans <|
-        e4.heap_extends.trans <| e5.heap_extends.trans <| e6.heap_extends.trans <|
-        e7.heap_extends.trans <| e8.heap_extends.trans <| e9.heap_extends.trans <|
-        e10.heap_extends.trans <| e11.heap_extends.trans <| e12.heap_extends.trans <|
-        e13.heap_extends.trans <| e14.heap_extends.trans <| e15.heap_extends.trans <|
-        e16.heap_extends.trans <| e17.heap_extends.trans <| e18.heap_extends.trans <|
-        e19.heap_extends.trans e20.heap_extends
-    have ext_fr_to_cr : Heap.Extends m_post_fr m_pre_cr :=
-      f1.heap_extends.trans <| f2.heap_extends.trans <| f3.heap_extends.trans <|
-        f4.heap_extends.trans <| f5.heap_extends.trans <| f6.heap_extends.trans <|
-        f7.heap_extends.trans <| f8.heap_extends.trans <| f9.heap_extends.trans <|
-        f10.heap_extends.trans <| f11.heap_extends.trans <| f12.heap_extends.trans <|
-        f13.heap_extends.trans <| f14.heap_extends.trans <| f15.heap_extends.trans <|
-        f16.heap_extends.trans <| f17.heap_extends.trans <| f18.heap_extends.trans <|
-        f19.heap_extends.trans f20.heap_extends
+  | .run (m_vcemfqfp := m_rc) (m_judpcwze := m_ord) (m_rqxrpcko := m_cbi)
+      (m840 := m_recs) (m_abyiehlh := m_flen)
+      (ev_wsivmatu := ev_rc) (ev_yqjbwijz := ev_ord) (ev_jslsehjn := ev_cbi)
+      (ev852 := evfr) (ev_ursqbimm := ev_nr) (ev874 := ev_rlen)
+      (ev_cwwgzxtj := ev_bfb) (ev1246 := ev_cna) (ev_hxcntopo := ev_flen)
+      (ev_fstnpxip := evcr) (hc1474 := hc) .. =>
+    have ext_to_fr : Heap.Extends h m_cbi :=
+      ev_rc.heap_extends.trans (ev_ord.heap_extends.trans ev_cbi.heap_extends)
+    have ext_fr_to_cr : Heap.Extends m_recs m_flen :=
+      ev_nr.heap_extends.trans <| ev_rlen.heap_extends.trans <|
+        ev_bfb.heap_extends.trans <| ev_cna.heap_extends.trans ev_flen.heap_extends
     obtain ⟨as, has, hlen, hmem⟩ := family_recs_muts_list hS
       (Bytes.repAddressRef_heapMono₂ addrTy ext_to_fr hrb) evfr
       (fun cl hcl => hsub cl (mem_of_eq hc (by call_mem))) hcrb hrs
@@ -1466,51 +1319,6 @@ theorem check_family_recr_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleTa
             (blockSelf t (ixAddr rb_b) rs)).read ru.rhs = .ok E_rd →
         E_rd.allLevelParamsDefined (List.range rc.lvls.toNat) = true) :=
   check_family_recr_levelsOk_blob hS hbd hcrb hrs hrb ev hsub
-
-private theorem check_rec_rules_wellscoped_levelsOk {calls : List (Call F)}
-    {t : Ix.Kernel.RoleTable} {E_b : Ixon.Env} {rb : _root_.Address} {crb : Ixon.Constant}
-    {rs : Array Ixon.MutConst} {nl : Nat} {blobs : List (_root_.Address × ByteArray)}
-    {xod : SourceValue F}
-    (hbd : Bounded calls) (hnl32 : nl < 4294967296) :
-    ∀ (rus : List Ixon.RecursorRule) (j : Nat) {xrules r : SourceValue F}
-      {h h' : Heap F} {cs : List (Call F)},
-      (∀ cl ∈ cs, cl ∈ calls) →
-      Ingress.RawRulesRep crb.refs.toList (Ingress.blockRecurAddrs rb rs.toList) crb.univs.toList
-        crb.sharing.toList blobs h j rus xrules →
-      ObsFn W "KernelCheck::check_rec_rules_wellscoped" [xrules, xod, .field (nl : F)] h r h' cs →
-      ∀ ru ∈ rus, ∀ E_rd,
-        (exprReader t (fun x => E_b.blobs.get? x) crb id (blockSelf t rb rs)).read ru.rhs = .ok E_rd →
-        E_rd.allLevelParamsDefined (List.range nl) = true := by
-  intro rus
-  induction rus with
-  | nil => intro _ _ _ _ _ _ _ _ _ _ hm; cases hm
-  | cons ru rest ih =>
-    intro j xrules r h h' cs hsub hraw ev
-    rcases hraw with _ | ⟨cell, hru, hrest⟩
-    match Obs.«KernelCheck::check_rec_rules_wellscoped».obs ev with
-    | .Nil (ld12 := ld) .. =>
-      rw [Core.loadValue_enum_cell cell] at ld
-      injection ld with hv; injection hv with _ hc _; simp at hc
-    | .Cons (x_rest := xrest) (x_rhs := xrhs) (ld12 := ld) (ev87 := evval) (ev116 := evrec)
-        (hc141 := hc) .. =>
-      rw [Core.loadValue_enum_cell cell] at ld
-      injection ld with hv; injection hv with _ _ hl
-      injection hl with h1 hl; injection hl with h2 _; subst h2
-      obtain ⟨-, rhsPtr, hv_ru, raw_rhs⟩ := hru
-      rw [hv_ru] at h1
-      injection h1 with _ _ hrl; injection hrl with _ hrl
-      injection hrl with _ hrl; injection hrl with hrhs _; subst hrhs
-      have hru_ok : ∀ E_rd, (exprReader t (fun x => E_b.blobs.get? x) crb id
-          (blockSelf t rb rs)).read ru.rhs = .ok E_rd →
-          E_rd.allLevelParamsDefined (List.range nl) = true :=
-        validate_reader_levels hbd hnl32 raw_rhs (Heap.Extends.refl _) evval
-          (hsub _ (mem_of_eq hc (by call_mem)))
-      have htail := ih (j + 1) (fun cl hcl => hsub cl (mem_of_eq hc (by call_mem)))
-        (hrest.mono evval.heap_extends (fun _ hm => hm)) evrec
-      intro ru' hmem
-      rcases List.mem_cons.mp hmem with rfl | hmem
-      · exact hru_ok
-      · exact htail ru' hmem
 
 /-- **`MemberCheckedLimAt` on a recursor member `ms[k] = .recr rc`** validates `rc.typ` and
 every `ru.rhs` (both non-modeled via `check_recursor_member` and modeled via `check_family`, at
@@ -1630,6 +1438,410 @@ theorem memberCheckedLimAt_recr_levelsOk {calls : List (Call F)} {bAddr : _root_
       E_rd.allLevelParamsDefined (List.range rc_m.lvls.toNat) = true) :=
   memberCheckedLimAt_recr_levelsOk_blob hS hbd hcb hms hk hmc
 
+private theorem repKLevel_to_rawKLevel {h : Heap F} {l : Core.KLevel} {p : SourceValue F}
+    (rep : KernelLevels.RepKLevel h l p) : Ingress.RawKLevel h l p := by
+  induction rep with
+  | zero cell => exact .zero cell
+  | succ cell _ ih => exact .succ cell ih
+  | max cell _ _ ihl ihr => exact .max cell ihl ihr
+  | imax cell _ _ ihl ihr => exact .imax cell ihl ihr
+  | param hn cell => exact .param (by omega) cell
+
+private theorem validate_plan_levels {nl : Nat} (hnl : nl < 4294967296) :
+    ∀ {h₀ : Heap F} {kp : SourceValue F} {plan : List KLevel},
+      Ingress.HeapBinderLevels h₀ kp plan →
+      ∀ {h h' : Heap F} {pdepth r : SourceValue F} {cs : List (Call F)},
+        Heap.Extends h₀ h →
+        ObsFn W "KernelCheck::validate_expr_well_scoped" [kp, pdepth, .field (nl : F)] h r h' cs →
+        ∀ ℓ ∈ plan, ℓ.allParamsDefined (List.range nl) = true := by
+  intro h₀ kp plan hbl
+  induction hbl with
+  | bvar _ | sort _ | const _ | lit _ =>
+    intro _ _ _ _ _ _ _ _ hmem; cases hmem
+  | app cell hf ha ihf iha =>
+    intro h h' pdepth r cs ext ev
+    have cell' := ext.getElem?_eq cell
+    rcases Obs.«KernelCheck::validate_expr_well_scoped».obs ev with
+      ⟨_, _, _, _, ld, _, _, _, _, _⟩ | ⟨_, _, ld, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _, _, _⟩ |
+      ⟨xf, xa, _, _, _, _, ld, evf, eva, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, ld, _, _, _⟩ | ⟨_, _, _, _, ld, _, _⟩
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · have hxs := (Core.load_cell cell' ld).2
+      simp only [List.cons.injEq, and_true] at hxs
+      obtain ⟨rfl, rfl⟩ := hxs
+      intro ℓ hmem
+      rcases List.mem_append.mp hmem with h1 | h2
+      · exact ihf ext evf ℓ h1
+      · exact iha (ext.trans evf.heap_extends) eva ℓ h2
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+  | lam cell hl hd hb ihd ihb =>
+    intro h h' pdepth r cs ext ev
+    have cell' := ext.getElem?_eq cell
+    rcases Obs.«KernelCheck::validate_expr_well_scoped».obs ev with
+      ⟨_, _, _, _, ld, _, _, _, _, _⟩ | ⟨_, _, ld, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, ld, _, _, _⟩ |
+      ⟨xt, xb, xl, _, _, _, _, _, _, _, _, ld, evl, evt, _, evb, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, ld, _, _, _⟩ | ⟨_, _, _, _, ld, _, _⟩
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · have hxs := (Core.load_cell cell' ld).2
+      simp only [List.cons.injEq, and_true] at hxs
+      obtain ⟨rfl, rfl, rfl⟩ := hxs
+      obtain ⟨hh1, hu_def⟩ := Assembly.validate_univ_params_seen_spec hnl
+        (repKLevel_to_rawKLevel (hl.mono ext)) evl
+      subst hh1
+      intro ℓ hmem
+      rcases List.mem_cons.mp hmem with rfl | hrest
+      · exact hu_def
+      · rcases List.mem_append.mp hrest with h1 | h2
+        · exact ihd ext evt ℓ h1
+        · exact ihb (ext.trans evt.heap_extends) evb ℓ h2
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+  | forallE cell hl hd hb ihd ihb =>
+    intro h h' pdepth r cs ext ev
+    have cell' := ext.getElem?_eq cell
+    rcases Obs.«KernelCheck::validate_expr_well_scoped».obs ev with
+      ⟨_, _, _, _, ld, _, _, _, _, _⟩ | ⟨_, _, ld, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, ld, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨xt, xb, xl, _, _, _, _, _, _, _, _, ld, evl, evt, _, evb, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, ld, _, _, _⟩ | ⟨_, _, _, _, ld, _, _⟩
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · have hxs := (Core.load_cell cell' ld).2
+      simp only [List.cons.injEq, and_true] at hxs
+      obtain ⟨rfl, rfl, rfl⟩ := hxs
+      obtain ⟨hh1, hu_def⟩ := Assembly.validate_univ_params_seen_spec hnl
+        (repKLevel_to_rawKLevel (hl.mono ext)) evl
+      subst hh1
+      intro ℓ hmem
+      rcases List.mem_cons.mp hmem with rfl | hrest
+      · exact hu_def
+      · rcases List.mem_append.mp hrest with h1 | h2
+        · exact ihd ext evt ℓ h1
+        · exact ihb (ext.trans evt.heap_extends) evb ℓ h2
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+  | letE cell ht hv hb iht ihv ihb =>
+    intro h h' pdepth r cs ext ev
+    have cell' := ext.getElem?_eq cell
+    rcases Obs.«KernelCheck::validate_expr_well_scoped».obs ev with
+      ⟨_, _, _, _, ld, _, _, _, _, _⟩ | ⟨_, _, ld, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, ld, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨xt, xv, xb, _, _, _, _, _, _, _, _, ld, evt, evv, _, evb, _⟩ |
+      ⟨_, ld, _, _, _⟩ | ⟨_, _, _, _, ld, _, _⟩
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · have hxs := (Core.load_cell cell' ld).2
+      simp only [List.cons.injEq, and_true] at hxs
+      obtain ⟨rfl, rfl, rfl⟩ := hxs
+      intro ℓ hmem
+      rcases List.mem_append.mp hmem with h12 | h3
+      · rcases List.mem_append.mp h12 with h1 | h2
+        · exact iht ext evt ℓ h1
+        · exact ihv (ext.trans evt.heap_extends) evv ℓ h2
+      · exact ihb (ext.trans (evt.heap_extends.trans evv.heap_extends)) evb ℓ h3
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+  | proj cell hi ihi =>
+    intro h h' pdepth r cs ext ev
+    have cell' := ext.getElem?_eq cell
+    rcases Obs.«KernelCheck::validate_expr_well_scoped».obs ev with
+      ⟨_, _, _, _, ld, _, _, _, _, _⟩ | ⟨_, _, ld, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, ld, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩ |
+      ⟨_, ld, _, _, _⟩ | ⟨_, _, xe, _, ld, eve, _⟩
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · exact (Core.load_cell_ne cell' ld (by decide)).elim
+    · have hxs := (Core.load_cell cell' ld).2
+      simp only [List.cons.injEq, and_true] at hxs
+      obtain ⟨-, -, rfl⟩ := hxs
+      exact ihi ext eve
+
+private theorem applyBinderTrace_allLevelParamsDefined {nl : Nat} :
+    ∀ (E_rd : KExpr) (plan : List KLevel) {w : KExpr} {rem : List KLevel},
+      E_rd.allLevelParamsDefined (List.range nl) = true →
+      (∀ ℓ ∈ plan, ℓ.allParamsDefined (List.range nl) = true) →
+      Ingress.applyBinderTrace (fun l => Core.bmeta (Ingress.invPosLevel (List.range nl) l))
+        E_rd plan = some (w, rem) →
+      w.allLevelParamsDefined (List.range nl) = true ∧
+        ∀ ℓ ∈ rem, ℓ.allParamsDefined (List.range nl) = true := by
+  intro E_rd
+  induction E_rd with
+  | bvar _ | sort _ | const _ _ | lit _ =>
+    intro plan w rem hE hplan htr
+    simp only [Ingress.applyBinderTrace, Option.some.injEq, Prod.mk.injEq] at htr
+    obtain ⟨rfl, rfl⟩ := htr
+    exact ⟨hE, hplan⟩
+  | fvar _ _ ih =>
+    intro plan w rem hE hplan htr
+    simp only [Ingress.applyBinderTrace, bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq, Prod.mk.injEq] at htr
+    obtain ⟨⟨t', r1⟩, h1, rfl, rfl⟩ := htr
+    simpa [Ix.Kernel.Expr.allLevelParamsDefined] using ih plan hE hplan h1
+  | app f a ihf iha =>
+    intro plan w rem hE hplan htr
+    simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at hE
+    simp only [Ingress.applyBinderTrace, bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq, Prod.mk.injEq] at htr
+    obtain ⟨⟨f', r1⟩, h1, ⟨a', r2⟩, h2, rfl, rfl⟩ := htr
+    obtain ⟨hf', hr1⟩ := ihf plan hE.1 hplan h1
+    obtain ⟨ha', hr2⟩ := iha r1 hE.2 hr1 h2
+    exact ⟨by simp [Ix.Kernel.Expr.allLevelParamsDefined, hf', ha'], hr2⟩
+  | lam t b _ iht ihb | forallE t b _ iht ihb =>
+    intro plan w rem hE hplan htr
+    simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at hE
+    cases plan with
+    | nil => cases htr
+    | cons u rest =>
+      simp only [Ingress.applyBinderTrace, bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq, Prod.mk.injEq] at htr
+      obtain ⟨⟨t', r1⟩, h1, ⟨b', r2⟩, h2, rfl, rfl⟩ := htr
+      have hu : u.allParamsDefined (List.range nl) = true := hplan u (List.mem_cons_self ..)
+      have hrest : ∀ ℓ ∈ rest, ℓ.allParamsDefined (List.range nl) = true :=
+        fun ℓ hℓ => hplan ℓ (List.mem_cons_of_mem _ hℓ)
+      obtain ⟨ht', hr1⟩ := iht rest hE.1.1 hrest h1
+      obtain ⟨hb', hr2⟩ := ihb r1 hE.1.2 hr1 h2
+      have hpw : (Core.bmeta (Ingress.invPosLevel (List.range nl) u)).pw.paramsDefined
+          (List.range nl) = true := by
+        rw [invPosLevel_range nl u]
+        exact Ix.Kernel.Level.zeronessOf_paramsDefined hu
+      exact ⟨by simp [Ix.Kernel.Expr.allLevelParamsDefined, ht', hb', hpw], hr2⟩
+  | letE t v b _ iht ihv ihb =>
+    intro plan w rem hE hplan htr
+    simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at hE
+    simp only [Ingress.applyBinderTrace, bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq, Prod.mk.injEq] at htr
+    obtain ⟨⟨t', r1⟩, h1, ⟨v', r2⟩, h2, ⟨b', r3⟩, h3, rfl, rfl⟩ := htr
+    obtain ⟨ht', hr1⟩ := iht plan hE.1.1 hplan h1
+    obtain ⟨hv', hr2⟩ := ihv r1 hE.1.2 hr1 h2
+    obtain ⟨hb', hr3⟩ := ihb r2 hE.2 hr2 h3
+    exact ⟨by
+      have h1' : (b'.instantiate1Lift v' 0).allLevelParamsDefined (List.range nl) = true := by
+        have hlift : ∀ (s : Nat) (e : KExpr) (c : Nat),
+            e.allLevelParamsDefined (List.range nl) = true →
+            (e.liftLooseBVars s c).allLevelParamsDefined (List.range nl) = true := by
+          intro s e
+          induction e with
+          | bvar _ => intro c _; simp only [Ix.Kernel.Expr.liftLooseBVars]; split <;> rfl
+          | fvar _ _ _ => intro _ h; exact h
+          | sort _ | const _ _ | lit _ => intro _ h; exact h
+          | app _ _ ihf iha =>
+            intro c h; simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at h
+            simp [Ix.Kernel.Expr.liftLooseBVars, Ix.Kernel.Expr.allLevelParamsDefined, ihf c h.1, iha c h.2]
+          | lam _ _ _ iht' ihb' | forallE _ _ _ iht' ihb' =>
+            intro c h; simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at h
+            simp [Ix.Kernel.Expr.liftLooseBVars, Ix.Kernel.Expr.allLevelParamsDefined,
+              iht' c h.1.1, ihb' (c + 1) h.1.2, h.2]
+          | letE _ _ _ _ iht' ihv' ihb' =>
+            intro c h; simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at h
+            simp [Ix.Kernel.Expr.liftLooseBVars, Ix.Kernel.Expr.allLevelParamsDefined,
+              iht' c h.1.1, ihv' c h.1.2, ihb' (c + 1) h.2]
+          | proj _ _ _ ihe => intro c h; exact ihe c h
+        have hinst : ∀ (e : KExpr) (c : Nat),
+            e.allLevelParamsDefined (List.range nl) = true →
+            (e.instantiate1Lift v' c).allLevelParamsDefined (List.range nl) = true := by
+          intro e
+          induction e with
+          | bvar _ =>
+            intro c _; simp only [Ix.Kernel.Expr.instantiate1Lift]; split
+            · exact hlift c v' 0 hv'
+            · split <;> rfl
+          | fvar _ _ _ => intro _ h; exact h
+          | sort _ | const _ _ | lit _ => intro _ h; exact h
+          | app _ _ ihf iha =>
+            intro c h; simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at h
+            simp [Ix.Kernel.Expr.instantiate1Lift, Ix.Kernel.Expr.allLevelParamsDefined, ihf c h.1, iha c h.2]
+          | lam _ _ _ iht' ihb' | forallE _ _ _ iht' ihb' =>
+            intro c h; simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at h
+            simp [Ix.Kernel.Expr.instantiate1Lift, Ix.Kernel.Expr.allLevelParamsDefined,
+              iht' c h.1.1, ihb' (c + 1) h.1.2, h.2]
+          | letE _ _ _ _ iht' ihv' ihb' =>
+            intro c h; simp only [Ix.Kernel.Expr.allLevelParamsDefined, Bool.and_eq_true] at h
+            simp [Ix.Kernel.Expr.instantiate1Lift, Ix.Kernel.Expr.allLevelParamsDefined,
+              iht' c h.1.1, ihv' c h.1.2, ihb' (c + 1) h.2]
+          | proj _ _ _ ihe => intro c h; exact ihe c h
+        exact hinst b' 0 hb'
+      exact h1', hr3⟩
+  | proj _ _ e ihe =>
+    intro plan w rem hE hplan htr
+    simp only [Ingress.applyBinderTrace, bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq, Prod.mk.injEq] at htr
+    obtain ⟨⟨e', r1⟩, h1, rfl, rfl⟩ := htr
+    simpa [Ix.Kernel.Expr.allLevelParamsDefined] using ihe plan hE hplan h1
+
+/-- **`CheckedLimAt` on a standalone `.defn` with `d.kind = .defn`** validates `loadedAt`
+(including binder metadata) for `d.value` at any blob store `E_b`. -/
+theorem checkedLimAt_defnVal_loaded_levelsOk_blob {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {E₀ E_b : Ixon.Env} {a : _root_.Address} {lim : Option Nat}
+    {c : Ixon.Constant} {d : Ixon.Definition}
+    (hS : LoadedReads.RunStore calls E₀) (hbd : Bounded calls)
+    (hrec : recordOf E₀ a = some c) (hci : c.info = .defn d) (hdk : d.kind = .defn)
+    (hchk : Claim.CheckedLimAt calls bAddr t a lim) :
+    ∀ w, loadedAt t (fun x => E_b.blobs.get? x) c (soloSelf t a) d.lvls.toNat 1 d.value = some w →
+      w.allLevelParamsDefined (List.range d.lvls.toNat) = true := by
+  have ⟨hnl, hrd⟩ := checkedLimAt_defnVal_levelsOk_blob (E_b := E_b) hS hbd hrec hci hdk hchk
+  obtain ⟨h_pre, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_load, cs_chk,
+    -, -, ⟨ab, rab, hab⟩, -, ev_ld, -, hsub_ld, hld, ev_chk, -, hsub_chk⟩ := hchk
+  subst hab
+  obtain ⟨rawBytes, c', hh, ha, hde, htrRes⟩ := Ingress.get_ci_trace_spec rab ev_ld
+  have hc_eq : c' = c := record_eq_of_hashed_l hS hsub_ld hrec hh ha hde
+  subst hc_eq
+  simp only [Ingress.GetCITraceResult, hci] at htrRes
+  obtain ⟨blobs, tree, v', -, hbuilt, hld', -, tyPtr, valPtr, hint, planT, planV, hv',
+    -, -, -, hpV, -, hlV⟩ := htrRes
+  rw [hld'] at hld; injection hld with hv; subst hv; subst hv'
+  simp only [Ingress.defnValShape, hdk] at ev_chk
+  have hplan_ok : ∀ ℓ ∈ planV, ℓ.allParamsDefined (List.range d.lvls.toNat) = true := by
+    match Obs.«KernelCheck::check_const».obs ev_chk with
+    | .Defn (ev14 := ev14) (ev311 := ev311) (ev348 := ev348) (hv269 := hv) .. =>
+      injection hv with _ _ hl
+      injection hl with h1 hl; injection hl with _ hl; injection hl with h3 _
+      subst h1 h3
+      exact validate_plan_levels hnl hlV (ev14.heap_extends.trans ev311.heap_extends) ev348
+    | .Axiom_n1 (hv37 := hv) .. | .Axiom_other_n0 (hv37 := hv) .. | .Axiom_other_other (hv37 := hv) .. =>
+      simp [kciEnum] at hv
+    | .Thm (hne521 := hne) .. | .Opaque (hne521 := hne) .. | .Quot (hne521 := hne) ..
+    | .Induct_n0 (hne521 := hne) .. | .Induct_other_n0 (hne521 := hne) ..
+    | .Induct_other_other (hne521 := hne) ..
+    | .Ctor_n0_n0 (hne521 := hne) .. | .Ctor_n0_other (hne521 := hne) ..
+    | .Ctor_other_n0 (hne521 := hne) .. | .Ctor_other_other (hne521 := hne) ..
+    | .Rec_n0 (hne521 := hne) .. | .Rec_other (hne521 := hne) .. =>
+      exact (hne _ rfl rfl).elim
+  intro w hload
+  unfold loadedAt LoadedReads.canonAnn at hload
+  cases hr0 : (exprReader t (fun x => E_b.blobs.get? x) c' id (soloSelf t (ixAddr ab))).read d.value with
+  | error _ => rw [hr0] at hload; simp [Except.toOption] at hload
+  | ok E_rd =>
+    rw [hr0] at hload
+    rw [LoadedReads.canonTree_eq hbuilt] at hload
+    have h01 : (0 : F) + 1 = 1 := zero_add 1
+    rw [h01] at hpV
+    simp only [Except.toOption, Option.bind_some, hpV, Option.map_eq_some_iff] at hload
+    obtain ⟨⟨w', rem⟩, hap, rfl⟩ := hload
+    exact (applyBinderTrace_allLevelParamsDefined E_rd planV (hrd E_rd hr0) hplan_ok hap).1
+
+/-- **`MemberCheckedLimAt` on a definition member `ms[k] = .defn d` with `d.kind = .defn`**
+validates `loadedAt` (including binder metadata) for `d.value` at any blob store `E_b`. -/
+theorem memberCheckedLimAt_defnVal_loaded_levelsOk_blob {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {E₀ E_b : Ixon.Env} {b : _root_.Address} {cb : Ixon.Constant}
+    {ms : Array Ixon.MutConst} {k : Nat} {d : Ixon.Definition} {lim : Option Nat}
+    (hS : LoadedReads.RunStore calls E₀) (hbd : Bounded calls)
+    (hcb : recordOf E₀ b = some cb) (hms : cb.info = .muts ms)
+    (hk : ms[k]? = some (.defn d)) (hdk : d.kind = .defn)
+    (hmc : Claim.MemberCheckedLimAt calls bAddr t b ms k lim) :
+    ∀ w, loadedAt t (fun x => E_b.blobs.get? x) cb (blockSelf t b ms) d.lvls.toNat
+      (mutsRoot ms k + 1) d.value = some w →
+      w.allLevelParamsDefined (List.range d.lvls.toNat) = true := by
+  have ⟨hnl, hrd⟩ := memberCheckedLimAt_defnVal_levelsOk_blob (E_b := E_b) hS hbd hcb hms hk hdk hmc
+  have hk56 : k < 72057594037927936 := (memberChecked_unpack hS hbd hcb hms hk hmc).1
+  obtain ⟨h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
+    cs_pa, cs_load, cs_chk, hmem_rep, ⟨bb, rbb, hbb⟩, ev_pa, -, hsub_pa,
+    -, -, ev_ld, -, hsub_ld, hld, ev_chk, -, hsub_chk⟩ := hmc
+  subst hbb
+  obtain ⟨-, -, -, mc', ba, hget', rba, hba_eq, hh_proj⟩ :=
+    Ingress.projection_addr_hashed_spec hmem_rep rbb ev_pa
+  obtain ⟨iv, hiv⟩ : ∃ iv, ((k : F)).val = iv := ⟨_, rfl⟩
+  rw [hiv] at hget' hba_eq hh_proj
+  have hiv' : iv = k := hiv.symm.trans (Ingress.val_cast_u56_ing hk56)
+  rw [hiv'] at hget' hba_eq hh_proj
+  have hmc_eq : mc' = .defn d := by
+    rw [Array.getElem?_toList] at hget'
+    exact Option.some.inj (hget'.symm.trans hk)
+  subst hmc_eq
+  obtain ⟨rawBytes, c_ld, hh_ld, ha_ld, hde_ld, htrRes⟩ := Ingress.get_ci_trace_spec rba ev_ld
+  have hX : Address.blake3Pure (Ixon.serConstant
+      ⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) k (.defn d), #[], #[], #[], #[]⟩) =
+      ixAddr ba := hba_eq.symm
+  have hbytes_eq : rawBytes = Ixon.serConstant
+      ⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) k (.defn d), #[], #[], #[], #[]⟩ :=
+    hS.hashed_inj (Core.hashed_mono hsub_ld hh_ld) (Core.hashed_mono hsub_pa hh_proj)
+      (ha_ld.trans hX.symm)
+  have hwf : (⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) k (.defn d), #[], #[], #[], #[]⟩ :
+      Ixon.Constant).wireWF := Ingress.projConstant_wireWF_dPrj k.toUInt64 bb
+  rw [hbytes_eq, Ixon.Verify.deConstantExact_serConstant _ hwf] at hde_ld
+  injection hde_ld with hc_ld; subst hc_ld
+  simp only [Ingress.GetCITraceResult, Core.Specs.Callees.memberProjInfo] at htrRes
+  obtain ⟨-, blkBytes, cb', ms', d', blobs, tree, v', hhB, haB, hdeB, hms', hd', -, hbuilt,
+    hld', -, tyPtr, valPtr, hint, planT, planV, hv', -, -, -, hpV, -, hlV⟩ := htrRes
+  have hcb_eq : cb' = cb := record_eq_of_hashed_l hS hsub_ld hcb hhB haB hdeB
+  subst hcb_eq
+  have hms_eq : ms' = ms := Ixon.ConstantInfo.muts.inj (hms'.symm.trans hms)
+  subst hms_eq
+  have hidx_eq : (k.toUInt64).toNat = k := by
+    rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
+  rw [hidx_eq] at hd' hpV
+  rw [Array.getElem?_toList, hk] at hd'
+  injection hd' with hd_mc; injection hd_mc with hd_eq; subst hd_eq
+  rw [hld'] at hld; injection hld with hv_eq; subst hv_eq; subst hv'
+  simp only [Ingress.defnValShape, hdk] at ev_chk
+  have hplan_ok : ∀ ℓ ∈ planV, ℓ.allParamsDefined (List.range d.lvls.toNat) = true := by
+    match Obs.«KernelCheck::check_const».obs ev_chk with
+    | .Defn (ev14 := ev14) (ev311 := ev311) (ev348 := ev348) (hv269 := hv) .. =>
+      injection hv with _ _ hl
+      injection hl with h1 hl; injection hl with _ hl; injection hl with h3 _
+      subst h1 h3
+      exact validate_plan_levels hnl hlV (ev14.heap_extends.trans ev311.heap_extends) ev348
+    | .Axiom_n1 (hv37 := hv) .. | .Axiom_other_n0 (hv37 := hv) .. | .Axiom_other_other (hv37 := hv) .. =>
+      simp [kciEnum] at hv
+    | .Thm (hne521 := hne) .. | .Opaque (hne521 := hne) .. | .Quot (hne521 := hne) ..
+    | .Induct_n0 (hne521 := hne) .. | .Induct_other_n0 (hne521 := hne) ..
+    | .Induct_other_other (hne521 := hne) ..
+    | .Ctor_n0_n0 (hne521 := hne) .. | .Ctor_n0_other (hne521 := hne) ..
+    | .Ctor_other_n0 (hne521 := hne) .. | .Ctor_other_other (hne521 := hne) ..
+    | .Rec_n0 (hne521 := hne) .. | .Rec_other (hne521 := hne) .. =>
+      exact (hne _ rfl rfl).elim
+  intro w hload
+  unfold loadedAt LoadedReads.canonAnn at hload
+  cases hr0 : (exprReader t (fun x => E_b.blobs.get? x) cb' id (blockSelf t (ixAddr bb) ms')).read d.value with
+  | error _ => rw [hr0] at hload; simp [Except.toOption] at hload
+  | ok E_rd =>
+    rw [hr0] at hload
+    rw [LoadedReads.canonTree_eq hbuilt] at hload
+    simp only [Except.toOption, Option.bind_some, mutsRoot, hpV, Option.map_eq_some_iff] at hload
+    obtain ⟨⟨w', rem⟩, hap, rfl⟩ := hload
+    exact (applyBinderTrace_allLevelParamsDefined E_rd planV (hrd E_rd hr0) hplan_ok hap).1
+
 /-- **Any safe record checked by `UnitCheckedAt`** satisfies `UnitLevelsAndParamsOk` at any blob
 store `E_b`. -/
 theorem unitCheckedAt_unitLevelsAndParamsOk_blob {calls : List (Call F)} {bAddr : _root_.Address}
@@ -1640,7 +1852,7 @@ theorem unitCheckedAt_unitLevelsAndParamsOk_blob {calls : List (Call F)} {bAddr 
     (hU : UnitCheckedAt calls bAddr t E₀ a lim) :
     UnitLevelsAndParamsOk t E_b a c := by
   rcases hU with hchk | ⟨c', ms', hc', hms', hmem⟩
-  · refine ⟨?_, ?_, ?_, ?_⟩
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro d hci hdk
       exact checkedLimAt_defnVal_levelsOk_blob hS hbd hrec hci hdk hchk
     · intro ms i d hms _ _
@@ -1649,9 +1861,13 @@ theorem unitCheckedAt_unitLevelsAndParamsOk_blob {calls : List (Call F)} {bAddr 
       exact (Claim.checked_not_block hS hrec hms hchk).elim
     · intro ms k r hms _
       exact (Claim.checked_not_block hS hrec hms hchk).elim
+    · intro d hci hdk
+      exact checkedLimAt_defnVal_loaded_levelsOk_blob hS hbd hrec hci hdk hchk
+    · intro ms i d hms _ _
+      exact (Claim.checked_not_block hS hrec hms hchk).elim
   · have hc_eq : c' = c := Option.some.inj (hc'.symm.trans hrec)
     subst hc_eq
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro d hci _; rw [hms'] at hci; cases hci
     · intro ms i d hms hi hdk
       have heq : ms = ms' := Ixon.ConstantInfo.muts.inj (hms.symm.trans hms')
@@ -1668,6 +1884,12 @@ theorem unitCheckedAt_unitLevelsAndParamsOk_blob {calls : List (Call F)} {bAddr 
       subst heq
       have hk_lt := (Array.getElem?_eq_some_iff.mp hk).1
       exact memberCheckedLimAt_recr_levelsOk_blob hS hbd hrec hms hk (hmem k hk_lt)
+    · intro d hci _; rw [hms'] at hci; cases hci
+    · intro ms i d hms hi hdk
+      have heq : ms = ms' := Ixon.ConstantInfo.muts.inj (hms.symm.trans hms')
+      subst heq
+      have hi_lt := (Array.getElem?_eq_some_iff.mp hi).1
+      exact memberCheckedLimAt_defnVal_loaded_levelsOk_blob hS hbd hrec hms hi hdk (hmem i hi_lt)
 
 /-- **Any safe record checked by `UnitCheckedAt`** satisfies `UnitLevelsAndParamsOk`. -/
 theorem unitCheckedAt_unitLevelsAndParamsOk {calls : List (Call F)} {bAddr : _root_.Address}
@@ -1679,211 +1901,17 @@ theorem unitCheckedAt_unitLevelsAndParamsOk {calls : List (Call F)} {bAddr : _ro
     UnitLevelsAndParamsOk t E₀ a c :=
   unitCheckedAt_unitLevelsAndParamsOk_blob hS hbd hrec hlogic hU
 
-/-! ## Part 3: `StoreLevelsOk` and `StoreIndParamsOk` over every `groupStore` (`6 ≤ g ≤ 77`) -/
-
-private theorem unitLevelsAndParamsOk_of_nonUnit {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
+/-- **Any non-definition, non-block record trivially satisfies `UnitLevelsAndParamsOk`.** -/
+theorem unitLevelsAndParamsOk_of_nonUnit {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     {a : _root_.Address} {c : Ixon.Constant}
     (hnd : ∀ d, c.info ≠ .defn d) (hnm : ∀ ms, c.info ≠ .muts ms) :
     UnitLevelsAndParamsOk t E₀ a c :=
   ⟨fun d h _ => (hnd d h).elim,
    fun ms _ _ h _ _ => (hnm ms h).elim,
    fun ms _ _ h _ => (hnm ms h).elim,
-   fun ms _ _ h _ => (hnm ms h).elim⟩
-
-private theorem groupStore_units_levelsAndParamsOk {calls : List (Call F)} {bAddr : _root_.Address}
-    {t : Ix.Kernel.RoleTable} {E₀ E_b : Ixon.Env}
-    (hC : CollisionFreeRun calls E₀)
-    (hbd : Bounded calls) (hb : BasisRowsLoaded E₀)
-    (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
-    (hpin : PreludePinned t) (hcheck : t.check = .ok ())
-    (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
-    (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
-    (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g ≤ 77 → ∀ a c,
-      recordOf (groupStore t E₀ (runPayload calls bAddr t) g) a = some c →
-      UnitLevelsAndParamsOk t E_b a c := by
-  have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  have hbase : ∀ a c, recordOf (groupStore t E₀ (runPayload calls bAddr t) 6) a = some c →
-      UnitLevelsAndParamsOk t E_b a c := by
-    intro a c hc
-    rw [groupStore_six] at hc
-    exact unitLevelsAndParamsOk_of_basis hc
-  intro g hg6 hg77
-  obtain ⟨d, rfl⟩ : ∃ d, g = 6 + d := ⟨g - 6, by omega⟩
-  induction d with
-  | zero => exact hbase
-  | succ d ih =>
-    have hg6' : 6 ≤ 6 + d := by omega
-    have hg77' : 6 + d < 77 := by omega
-    have hih := ih (by omega) (by omega)
-    intro a c hc
-    have hstep_eq : 6 + (d + 1) = (6 + d) + 1 := by omega
-    rw [hstep_eq] at hc
-    cases hprev : recordOf (groupStore t E₀ (runPayload calls bAddr t) (6 + d)) a with
-    | some c' =>
-      have h1 := ((groupStore_recordOf hb hg6').mp hprev).2
-      have h2 := ((groupStore_recordOf hb (Nat.le_succ_of_le hg6')).mp hc).2
-      have hce : c' = c := Option.some.inj (h1.symm.trans h2)
-      subst hce
-      exact hih a c' hprev
-    | none =>
-      have hnew : New (groupStore t E₀ (runPayload calls bAddr t) (6 + d))
-          (groupStore t E₀ (runPayload calls bAddr t) ((6 + d) + 1)) a :=
-        ⟨by rw [hc]; rfl, hprev⟩
-      have hE : recordOf E₀ a = some c :=
-        ((groupStore_recordOf hb (Nat.le_succ_of_le hg6')).mp hc).2
-      have hlogic : InLogic c :=
-        logic_of_rootsSafe hC hb hP hval hroots (6 + d) hg6' hg77' a c hnew hc
-      by_cases hdm : (∃ d, c.info = .defn d) ∨ (∃ ms, c.info = .muts ms)
-      · have hnp : ¬ Typing.IsProj c := by
-          rcases hdm with ⟨d, hd⟩ | ⟨ms, hms⟩
-          · intro hp; unfold Typing.IsProj at hp; rw [hd] at hp
-            rcases hp with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
-          · exact fun hp => Typing.proj_not_block hp ⟨ms, hms⟩
-        have hna : ∀ ax, c.info ≠ .axio ax := by
-          intro ax hax'
-          rcases hdm with ⟨d, hd⟩ | ⟨ms, hms⟩
-          · rw [hd] at hax'; cases hax'
-          · rw [hms] at hax'; cases hax'
-        obtain ⟨recs, hw⟩ := hws (6 + d)
-        have hfromWalk : GroupReach t E₀ (6 + d) a → UnitLevelsAndParamsOk t E_b a c := by
-          intro hgr
-          obtain ⟨y, -, hya⟩ := hgr.listed hC.hashedStored hw
-          have hU := unitCheckedAt_of_topRec hC.hashedStored y
-          rw [hya] at hU
-          exact unitCheckedAt_unitLevelsAndParamsOk_blob hC.runStore hbd hE hlogic hU
-        rcases new_reach_cases hC hb hax hP hg6' hw hnew hE hnp hna with hgr | hpr
-        · exact hfromWalk hgr
-        · cases payReach_payClass_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-            hg6' hg77' hpr with
-          | stored hst => rw [hprev] at hst; cases hst
-          | walked hgr => exact hfromWalk hgr
-          | famRec _ _ hex =>
-            have hvl : valLimit (6 + d) < 77 := Nat.lt_of_le_of_lt (valLimit_le (6 + d)) hg77'
-            have hfc := FamilyCallExact.toCall hex
-            obtain ⟨c', rs, hc', -, hrs, -, hall, -⟩ :=
-              familyCall_isTwinShape hC.runStore hC.hashedStored hvl hfc
-            have hce : c' = c := Option.some.inj (hc'.symm.trans hE)
-            subst hce
-            obtain ⟨h_cf, h'_cf, xrc_cf, xb_cf, xrb_cf, r_cf, -, -, ⟨rb_b, hrb_b, hrb_eq⟩,
-              ev_cf, -, hsub_cf⟩ := hfc
-            subst hrb_eq
-            have hrecs := check_family_recr_levelsOk_blob (t := t) (E_b := E_b) hC.runStore hbd
-              hE hrs hrb_b ev_cf hsub_cf
-            refine ⟨?_, ?_, ?_, ?_⟩
-            · intro d' hd'; rw [hrs] at hd'; cases hd'
-            · intro ms i d' hms hi _
-              have heq : ms = rs := Ixon.ConstantInfo.muts.inj (hms.symm.trans hrs)
-              subst heq
-              obtain ⟨r', hr'⟩ := hall (.defn d') (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hi))
-              cases hr'
-            · intro ms i ind hms hi
-              have heq : ms = rs := Ixon.ConstantInfo.muts.inj (hms.symm.trans hrs)
-              subst heq
-              obtain ⟨r', hr'⟩ := hall (.indc ind) (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hi))
-              cases hr'
-            · intro ms k r' hms hk
-              have heq : ms = rs := Ixon.ConstantInfo.muts.inj (hms.symm.trans hrs)
-              subst heq
-              exact hrecs k r' hk
-          | directAdv _ _ hex hadv =>
-            obtain ⟨outs, hU⟩ := hex.unpack hC hbd
-            obtain ⟨ab, habMem, habEq⟩ := hadv
-            obtain ⟨k, hk, hgetk⟩ := List.mem_iff_getElem.mp habMem
-            have hfacts := hU.adviceFacts k hk
-            rw [hgetk, habEq] at hfacts
-            obtain ⟨-, ca, hca, -, hkind, -⟩ := hfacts
-            have hce : ca = c := Option.some.inj (hca.symm.trans hE)
-            subst hce
-            have hUnit : UnitCheckedAt calls bAddr t E₀ a (some (valLimit (6 + d))) := by
-              rcases hkind with ⟨_, _, hchk⟩ | ⟨_, _, hchk⟩ | ⟨ms, hms, -, hmem, -⟩ | ⟨hp, -⟩
-              · exact Or.inl hchk
-              · exact Or.inl hchk
-              · exact Or.inr ⟨ca, ms, hE, hms, hmem⟩
-              · exact (hnp hp).elim
-            exact unitCheckedAt_unitLevelsAndParamsOk_blob hC.runStore hbd hE hlogic hUnit
-          | directCont _ _ hex hdc =>
-            obtain ⟨-, -, -, -, ⟨ib, -, h₁, h₂, rc₁, xx₁, xib₁, r₁, cs₁, hrc₁, hxx₁, -, evCr,
-                hsubCr, -⟩, -, -, -⟩ := hdc.unpack hC hbd
-            have hchk := (Decl.containerRec_checked hC.runStore hrc₁ hxx₁ evCr hsubCr).1
-            exact unitCheckedAt_unitLevelsAndParamsOk_blob hC.runStore hbd hE hlogic (Or.inl hchk)
-          | checkedProj hc' hp _ _ _ _ =>
-            have hce : _ = c := Option.some.inj (hc'.symm.trans hE)
-            rw [hce] at hp
-            exact (hnp hp).elim
-      · push Not at hdm
-        exact unitLevelsAndParamsOk_of_nonUnit hdm.1 hdm.2
-
-/-- **Blob-independent `StoreLevelsParams` holds over every `groupStore ... g` (`6 ≤ g ≤ 77`)
-of a collision-free bounded binding run.** -/
-theorem storeLevelsParams_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
-    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
-    (hC : CollisionFreeRun calls E₀)
-    (hbd : Bounded calls) (hb : BasisRowsLoaded E₀)
-    (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
-    (hpin : PreludePinned t) (hcheck : t.check = .ok ())
-    (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
-    (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
-    (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
-    Binding.StoreLevelsParams t (groupStore t E₀ (runPayload calls bAddr t) g) := by
-  have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  exact Binding.storeLevelsParams_of_units
-    (groupStore_usedClosed_all hC hb hbr hax hP hws g hg6)
-    (fun E_b a c hc => groupStore_units_levelsAndParamsOk hC hbd hb hbr hax hpin hcheck hroots
-      hstep hval hvalAll hws g hg6 hg77 a c hc)
-
-/-- **Both `StoreLevelsOk` and `StoreIndParamsOk` hold over every `groupStore ... g`
-(`6 ≤ g ≤ 77`) of a collision-free bounded binding run.** -/
-theorem storeLevelsOk_and_indParamsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
-    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
-    (hC : CollisionFreeRun calls E₀)
-    (hbd : Bounded calls) (hb : BasisRowsLoaded E₀)
-    (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
-    (hpin : PreludePinned t) (hcheck : t.check = .ok ())
-    (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
-    (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
-    (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
-    StoreLevelsOk t E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) ∧
-    StoreIndParamsOk E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) :=
-  storeLevelsParams_of_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep hval hvalAll hws
-    hg6 hg77 E₀ (fun y cy hy => ((groupStore_recordOf hb hg6).mp hy).2)
-
-/-- **`StoreLevelsOk` over every `groupStore ... g` (`6 ≤ g ≤ 77`).** -/
-theorem storeLevelsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
-    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
-    (hC : CollisionFreeRun calls E₀)
-    (hbd : Bounded calls) (hb : BasisRowsLoaded E₀)
-    (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
-    (hpin : PreludePinned t) (hcheck : t.check = .ok ())
-    (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
-    (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
-    (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
-    StoreLevelsOk t E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) :=
-  (storeLevelsOk_and_indParamsOk_of_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep
-    hval hvalAll hws hg6 hg77).1
-
-/-- **`StoreIndParamsOk` over every `groupStore ... g` (`6 ≤ g ≤ 77`).** -/
-theorem storeIndParamsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
-    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
-    (hC : CollisionFreeRun calls E₀)
-    (hbd : Bounded calls) (hb : BasisRowsLoaded E₀)
-    (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
-    (hpin : PreludePinned t) (hcheck : t.check = .ok ())
-    (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
-    (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
-    (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
-    StoreIndParamsOk E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) :=
-  (storeLevelsOk_and_indParamsOk_of_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep
-    hval hvalAll hws hg6 hg77).2
+   fun ms _ _ h _ => (hnm ms h).elim,
+   fun d h _ => (hnd d h).elim,
+   fun ms _ _ h _ _ => (hnm ms h).elim⟩
 
 end IxVM.Refinement.Binding.FamilyRecon
 
