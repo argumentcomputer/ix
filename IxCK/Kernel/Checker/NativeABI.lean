@@ -532,7 +532,7 @@ def cfkReadIndCaps (ws : Array UInt32) (nWords : Nat) (pos : Nat) :
       if !rEP.ok || !rEF.ok || !rUP.ok then ⟨false, {}, rUP.pos⟩
       else
         let rSZ := cfkReadPropWhen ws nWords rUP.pos
-        ⟨rSZ.ok, ⟨etaB, rEC.val, rEP.val, rEF.val, unitB, rUP.val, rkB, rSZ.val⟩, rSZ.pos⟩
+        ⟨rSZ.ok, ⟨etaB, rEC.val, rEP.val, rEF.val, unitB, rUP.val, rkB, rSZ.val, [], 0, []⟩, rSZ.pos⟩
 
 def cfkReadRawRecRulesGo (ws : Array UInt32) (nWords : Nat)
     (lvls : Array Level) (raws : Array (Expr .anon)) :

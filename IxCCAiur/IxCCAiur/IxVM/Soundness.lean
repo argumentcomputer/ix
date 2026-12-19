@@ -1512,8 +1512,14 @@ private structure CoreFinalCE {md : Mode} (ctx₁ ctx₂ : FinalEnv md) (fuel : 
     majorToCtorFinal fuel ctx₁ d rules major = majorToCtorFinal fuel ctx₂ d rules major
   structEtaCertWith : ∀ d a b wtb,
     structEtaCertWithFinal fuel ctx₁ d a b wtb = structEtaCertWithFinal fuel ctx₂ d a b wtb
+  reduceProjCore : ∀ d sn i c,
+    reduceProjCoreFinal fuel ctx₁ d sn i c = reduceProjCoreFinal fuel ctx₂ d sn i c
+  tryUnfoldProjApp : ∀ d e,
+    tryUnfoldProjAppFinal fuel ctx₁ d e = tryUnfoldProjAppFinal fuel ctx₂ d e
+  lazyDeltaProj : ∀ d sn i a b,
+    lazyDeltaProjFinal fuel ctx₁ d sn i a b = lazyDeltaProjFinal fuel ctx₂ d sn i a b
   defeqCore : ∀ d r a b, defeqCoreFinal fuel ctx₁ d r a b = defeqCoreFinal fuel ctx₂ d r a b
-  whnfCore : ∀ d e, whnfCoreFinal fuel ctx₁ d e = whnfCoreFinal fuel ctx₂ d e
+  whnfCore : ∀ d cheap e, whnfCoreFinal fuel ctx₁ d cheap e = whnfCoreFinal fuel ctx₂ d cheap e
   inferIO : ∀ d e, inferIOFinal fuel ctx₁ d e = inferIOFinal fuel ctx₂ d e
   structUnitCert : ∀ d a b, structUnitCertFinal fuel ctx₁ d a b = structUnitCertFinal fuel ctx₂ d a b
   proofIrrel : ∀ d a b, proofIrrelFinal fuel ctx₁ d a b = proofIrrelFinal fuel ctx₂ d a b
@@ -1531,8 +1537,9 @@ private structure CoreFinalCE {md : Mode} (ctx₁ ctx₂ : FinalEnv md) (fuel : 
     etaCertFinal fuel ctx₁ d ty₁ body₁ m₁ b = etaCertFinal fuel ctx₂ d ty₁ body₁ m₁ b
   defEqList : ∀ d as bs, defEqListFinal fuel ctx₁ d as bs = defEqListFinal fuel ctx₂ d as bs
   defeq : ∀ d r a b, defeqFinal fuel ctx₁ d r a b = defeqFinal fuel ctx₂ d r a b
-  whnfBetaSpine : ∀ d f subsRev args,
-    whnfBetaSpineFinal fuel ctx₁ d f subsRev args = whnfBetaSpineFinal fuel ctx₂ d f subsRev args
+  whnfBetaSpine : ∀ d cheap f subsRev args,
+    whnfBetaSpineFinal fuel ctx₁ d cheap f subsRev args =
+      whnfBetaSpineFinal fuel ctx₂ d cheap f subsRev args
   inferIOAppSpine : ∀ d fnTy subsRev args,
     inferIOAppSpineFinal fuel ctx₁ d fnTy subsRev args =
       inferIOAppSpineFinal fuel ctx₂ d fnTy subsRev args
@@ -1561,8 +1568,11 @@ private theorem coreFinal_capsEquiv {md : Mode} {ctx₁ ctx₂ : FinalEnv md}
       iotaRec := fun _ _ => rfl
       majorToCtor := fun _ _ _ => rfl
       structEtaCertWith := fun _ _ _ _ => rfl
+      reduceProjCore := fun _ _ _ _ => rfl
+      tryUnfoldProjApp := fun _ _ => rfl
+      lazyDeltaProj := fun _ _ _ _ _ => rfl
       defeqCore := fun _ _ _ _ => rfl
-      whnfCore := fun _ _ => rfl
+      whnfCore := fun _ _ _ => rfl
       inferIO := fun _ _ => rfl
       structUnitCert := fun _ _ _ => rfl
       proofIrrel := fun _ _ _ => rfl
@@ -1575,7 +1585,7 @@ private theorem coreFinal_capsEquiv {md : Mode} {ctx₁ ctx₂ : FinalEnv md}
       etaCert := fun _ _ _ _ _ => rfl
       defEqList := fun _ _ _ => rfl
       defeq := fun _ _ _ _ => rfl
-      whnfBetaSpine := fun _ _ _ _ => rfl
+      whnfBetaSpine := fun _ _ _ _ _ => rfl
       inferIOAppSpine := fun _ _ _ _ => rfl
       inferIOForallTele := fun _ _ _ => rfl
       inferIOLamTele := fun _ _ _ _ => rfl
@@ -1625,16 +1635,26 @@ private theorem coreFinal_capsEquiv {md : Mode} {ctx₁ ctx₂ : FinalEnv md}
         unfold structEtaCertWithFinal
         simp only [structEtaHeadFinal_ce h, towerSlotsAllFinal_ce h, etaProjsFinal_ce h,
           ih.iotaCertsSpine, ih.structEtaProjCerts, ih.defEqList]
+      reduceProjCore := fun d sn i c => by
+        unfold reduceProjCoreFinal
+        simp only [h.trie, strLitWhnfStepFinal_ce h, ih.whnf, ih.iotaCertsSpine]
+      tryUnfoldProjApp := fun d e => by
+        unfold tryUnfoldProjAppFinal
+        simp only [ih.whnfCore]
+      lazyDeltaProj := fun d sn i a b => by
+        unfold lazyDeltaProjFinal
+        simp only [unfoldInfoFinal_ce h, ih.lazyDeltaProj, ih.tryUnfoldProjApp,
+          ih.whnfCore, ih.defEqList, ih.reduceProjCore, ih.defeq]
       defeqCore := fun d r a b => by
         unfold defeqCoreFinal
         simp only [h.hasNat, natAddTyOkFinal_ce h, proofFastPairFinal_ce h, unfoldInfoFinal_ce h,
           ih.reduceNat, ih.whnfCore, ih.defeqCore, ih.defeq, ih.defEqList, ih.propIrrel,
-          ih.defeqStuck]
-      whnfCore := fun d e => by
+          ih.defeqStuck, ih.tryUnfoldProjApp, ih.lazyDeltaProj]
+      whnfCore := fun d cheap e => by
         unfold whnfCoreFinal
         cases e with
         | proj sn i pe =>
-          simp only [h.trie, strLitWhnfStepFinal_ce h, ih.whnfCore, ih.whnf, ih.iotaCertsSpine]
+          simp only [ih.whnfCore, ih.whnf, ih.reduceProjCore]
         | app _ _ =>
           simp only [recHeadFinal_ce h, ih.whnfCore, ih.whnfBetaSpine, ih.iotaRec]
         | _ => rfl
@@ -1685,7 +1705,7 @@ private theorem coreFinal_capsEquiv {md : Mode} {ctx₁ ctx₂ : FinalEnv md}
         unfold defeqFinal
         simp only [proofFastPairFinal_ce h, classifyCtorPairFinal_ce h,
           closedCtorHeadFinal_ce h, ih.whnf, ih.whnfCore, ih.defeq, ih.defeqCore]
-      whnfBetaSpine := fun d f subsRev args => by
+      whnfBetaSpine := fun d cheap f subsRev args => by
         unfold whnfBetaSpineFinal
         simp only [ih.inferIO, ih.defeq, ih.whnfCore, ih.whnfBetaSpine]
       inferIOAppSpine := fun d fnTy subsRev args => by

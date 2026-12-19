@@ -463,6 +463,238 @@ theorem checkBasisDeclC_keeps {fe : FEnv md} (hfe : fe = mkFEnv fe.env) (h : Res
     | exact basisFold_keeps h kind (hq ‹_›)
     | exact basisFold_keeps h kind (hnq ‹_›)
 
+private theorem pushAll_canon : ∀ (L : List (ConstantInfo md)) {fe : FEnv md},
+    fe = mkFEnv fe.env → FEnv.pushAll L fe = mkFEnv (FEnv.pushAll L fe).env
+  | [], _, h => h
+  | c :: rest, fe, h => pushAll_canon rest (by rw [h]; exact push_mkFEnv fe.env c)
+
+private theorem exprWFC_constsResolve {fe : FEnv md} (hfe : fe = mkFEnv fe.env)
+    {lps : List LevelParam} {k : Nat} {e : Expr md} (h : exprWFC fe lps k e = true) :
+    e.constsResolve fe.env = true := by
+  unfold exprWFC at h
+  simp only [Bool.and_eq_true] at h
+  exact (constsResolveFC_canon hfe e).symm.trans h.1.2
+
+private theorem constResolves_of_constWFC {fe : FEnv md} (hfe : fe = mkFEnv fe.env)
+    {c : ConstantInfo md} (h : constWFC fe c = true)
+    (hproj : ∀ tbl, c = .projInfo tbl → (fe.env.find? tbl.ctor).isSome = true) :
+    ConstResolves fe.env c := by
+  unfold constWFC at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨htype, hbody⟩ := h
+  refine ⟨exprWFC_constsResolve hfe htype, ?_, ?_, ?_⟩
+  · intro cv v hint hc; subst hc; exact exprWFC_constsResolve hfe hbody
+  · intro cv mI rP rules hc r hr
+    subst hc
+    have h1 := List.all_eq_true.mp hbody r hr
+    simp only [Bool.and_eq_true] at h1
+    exact exprWFC_constsResolve hfe h1.1
+  · intro tbl hc
+    subst hc
+    simp only [Bool.and_eq_true] at hbody
+    refine ⟨hproj tbl rfl, fun b hb =>
+      exprWFC_constsResolve hfe (Array.all_eq_true_iff_forall_mem.mp hbody.2 b hb)⟩
+
+private theorem resolves_pushAll_wfc {fe : FEnv md} (hfe : fe = mkFEnv fe.env)
+    (h : Resolves fe.env) (L : List (ConstantInfo md))
+    (hwf : newConstsWFC fe (FEnv.pushAll L fe) = true)
+    (hproj : ∀ c ∈ L, ∀ tbl, c = .projInfo tbl →
+      ((FEnv.pushAll L fe).env.find? tbl.ctor).isSome = true) :
+    FEnv.pushAll L fe = mkFEnv (FEnv.pushAll L fe).env ∧ Resolves (FEnv.pushAll L fe).env := by
+  have hfe' : FEnv.pushAll L fe = mkFEnv (FEnv.pushAll L fe).env := pushAll_canon L hfe
+  refine ⟨hfe', h.extend ⟨L.reverse, PushBlock.pushAllF_consts L fe, fun c hc => ?_⟩⟩
+  unfold newConstsWFC at hwf
+  rw [PushBlock.newConstsC_pushAll] at hwf
+  exact constResolves_of_constWFC hfe' (List.all_eq_true.mp hwf c hc)
+    (hproj c (List.mem_reverse.mp hc))
+
+private theorem consBlockIndsF_nonProj (p₁ : BlockShape md) (isRec : Bool) :
+    ∀ (cvs : List (ConstantVal md)) (i : Nat) (fe : FEnv md),
+      ∃ L, consBlockIndsF p₁ isRec cvs i fe = FEnv.pushAll L fe ∧
+        ∀ c ∈ L, ∀ tbl, c ≠ .projInfo tbl
+  | [], _, _ => ⟨[], rfl, fun _ h => nomatch h⟩
+  | cv :: rest, i, fe => by
+    obtain ⟨L, hL, hnp⟩ := consBlockIndsF_nonProj p₁ isRec rest (i + 1)
+      (fe.push (.indInfo cv (blockCapsAt p₁ i isRec)))
+    refine ⟨.indInfo cv (blockCapsAt p₁ i isRec) :: L, ?_, fun c hc tbl heq => ?_⟩
+    · simp only [consBlockIndsF]; rw [hL]; rfl
+    · rcases List.mem_cons.mp hc with rfl | hc'
+      · cases heq
+      · exact hnp c hc' tbl heq
+
+private theorem checkBlockIndsF_nonProj (ops : (CheckerOps md) (CheckCM md)) (fe : FEnv md)
+    (p : BlockParts md) (isRec : Bool) :
+    Yields (checkBlockIndsF ops fe p isRec)
+      (fun r => ∃ L, r.1 = FEnv.pushAll L fe ∧ ∀ c ∈ L, ∀ tbl, c ≠ .projInfo tbl) := by
+  unfold checkBlockIndsF
+  yields
+  all_goals exact Yields.pure (consBlockIndsF_nonProj _ _ _ _ _)
+
+private theorem consBlockCtorsF_nonProj (nP : Nat) :
+    ∀ (css : List (List (ConstantVal md × Nat))) (fe : FEnv md),
+      ∃ L, consBlockCtorsF nP css fe = FEnv.pushAll L fe ∧
+        (∀ c ∈ L, ∀ tbl, c ≠ .projInfo tbl) ∧
+        ∀ cs ∈ css, ∀ c ∈ cs, ((consBlockCtorsF nP css fe).env.find? c.1.name).isSome = true
+  | [], _ => ⟨[], rfl, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  | cs :: rest, fe => by
+    obtain ⟨L, hL, hnp, hfind⟩ := consBlockCtorsF_nonProj nP rest (consSumCtorsF nP cs fe)
+    have hmap := PushBlock.consSumCtorsF_eq_pushAll nP cs fe
+    refine ⟨cs.map (fun c => ConstantInfo.ctorInfo c.1 nP c.2) ++ L, ?_, ?_, ?_⟩
+    · simp only [consBlockCtorsF]; rw [hL, hmap, PushBlock.pushAllF_append]
+    · intro c hc tbl heq
+      rcases List.mem_append.mp hc with hc1 | hc2
+      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp hc1; cases heq
+      · exact hnp c hc2 tbl heq
+    · intro cs' hcs' c hc
+      simp only [consBlockCtorsF]
+      rcases List.mem_cons.mp hcs' with rfl | hcs'
+      · rw [hL, hmap, ← PushBlock.pushAllF_append]
+        refine find_of_heldIn ⟨ConstantInfo.ctorInfo c.1 nP c.2, ?_, rfl⟩
+        rw [PushBlock.pushAllF_consts]
+        refine List.mem_append_left _ (List.mem_reverse.mpr (List.mem_append_left _ ?_))
+        exact List.mem_map.mpr ⟨c, hc, rfl⟩
+      · exact hfind cs' hcs' c hc
+
+private theorem blockRecInfosT_nonProj (find? : Key md → Option (ConstantInfo md))
+    (resolves : Expr md → Bool) (p : BlockShape md) :
+    ∀ (m : Nat) (out : List (ConstantVal md × TargetMajor md × List (Expr md))),
+      ∀ c ∈ blockRecInfosT find? resolves p m out, ∀ tbl, c ≠ .projInfo tbl
+  | _, [], _, h => nomatch h
+  | m, (_, _, _) :: rest, c, hc => by
+    simp only [blockRecInfosT] at hc
+    rcases List.mem_cons.mp hc with rfl | hc'
+    · intro _ heq; cases heq
+    · exact blockRecInfosT_nonProj find? resolves p (m + 1) rest c hc'
+
+private theorem checkStructProjTableF_push_ctor {w : StructWalkers md}
+    (T C : Key md) (lps : List LevelParam) (nP nF : Nat) (resSort : Level)
+    (guards : List Level) (off : Nat) (cvCa : ConstantVal md) (fe : FEnv md) :
+    Yields (checkStructProjTableF (m := CheckCM md) w T C lps nP nF resSort guards off cvCa fe)
+      (fun fe' => ∃ tbl, fe' = fe.push (.projInfo tbl) ∧ tbl.ctor = C) := by
+  unfold checkStructProjTableF
+  yields
+  all_goals exact Yields.pure ⟨_, rfl, rfl⟩
+
+private theorem checkBlockTablesF_push_ctors {w : StructWalkers md} (p : BlockShape md) :
+    ∀ (l : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level)))
+      (fe : FEnv md),
+      Yields (checkBlockTablesF (m := CheckCM md) w p l fe)
+        (fun fe' => ∃ L, fe' = FEnv.pushAll L fe ∧
+          ∀ c ∈ L, ∀ tbl, c = .projInfo tbl →
+            ∃ x ∈ l, ∃ cA ∈ x.2.1, tbl.ctor = cA.1.name)
+  | [], fe => by
+    simp only [checkBlockTablesF]
+    exact Yields.pure ⟨[], rfl, fun _ h => nomatch h⟩
+  | (ms, ctorsA, sortss) :: rest, fe => by
+    simp only [checkBlockTablesF]
+    have hstep : Yields
+        (match ctorsA, sortss with
+         | [cA], [sorts] =>
+           if ms.nIdx == 0 then
+             checkStructProjTableF (m := CheckCM md) w ms.cvT.name cA.1.name p.lps p.nP cA.2
+               p.resSort (structProjGuards cA.1.type p.nP cA.2 sorts) 1 cA.1 fe
+           else pure fe
+         | _, _ => pure fe)
+        (fun fe₁ => ∃ L₁, fe₁ = FEnv.pushAll L₁ fe ∧
+          ∀ c ∈ L₁, ∀ tbl, c = .projInfo tbl → ∃ cA ∈ ctorsA, tbl.ctor = cA.1.name) := by
+      cases ctorsA with
+      | nil => exact Yields.pure ⟨[], rfl, fun _ h => nomatch h⟩
+      | cons cA cs =>
+        cases cs with
+        | cons _ _ => exact Yields.pure ⟨[], rfl, fun _ h => nomatch h⟩
+        | nil =>
+          cases sortss with
+          | nil => exact Yields.pure ⟨[], rfl, fun _ h => nomatch h⟩
+          | cons sorts ss =>
+            cases ss with
+            | cons _ _ => exact Yields.pure ⟨[], rfl, fun _ h => nomatch h⟩
+            | nil =>
+              dsimp only
+              split
+              · refine Yields.mono (checkStructProjTableF_push_ctor _ _ _ _ _ _ _ _ _ fe) ?_
+                rintro fe₁ ⟨tbl, rfl, hct⟩
+                refine ⟨[.projInfo tbl], rfl, fun c hc tbl' heq => ?_⟩
+                rcases List.mem_singleton.mp hc with rfl
+                cases heq
+                exact ⟨cA, List.mem_singleton_self _, hct⟩
+              · exact Yields.pure ⟨[], rfl, fun _ h => nomatch h⟩
+    refine Yields.bind' hstep fun fe₁ ⟨L₁, hL₁, hc₁⟩ => ?_
+    refine Yields.mono (checkBlockTablesF_push_ctors p rest fe₁) ?_
+    rintro fe' ⟨L₂, hL₂, hc₂⟩
+    refine ⟨L₁ ++ L₂, by rw [hL₂, hL₁, PushBlock.pushAllF_append], fun c hc tbl heq => ?_⟩
+    rcases List.mem_append.mp hc with h1 | h2
+    · obtain ⟨cA, hcA, hct⟩ := hc₁ c h1 tbl heq
+      exact ⟨(ms, ctorsA, sortss), List.mem_cons_self, cA, hcA, hct⟩
+    · obtain ⟨x, hx, cA, hcA, hct⟩ := hc₂ c h2 tbl heq
+      exact ⟨x, List.mem_cons_of_mem _ hx, cA, hcA, hct⟩
+
+private theorem checkBlockPassS_keeps (mode : CheckMode) {fe : FEnv md}
+    (hfe : fe = mkFEnv fe.env) (h : Resolves fe.env) (p₀ : BlockParts md) (isRec : Bool) :
+    Yields (checkBlockPassS mode fe p₀ isRec)
+      (fun q => q.env₁ = mkFEnv q.env₁.env ∧ Resolves q.env₁.env) := by
+  unfold checkBlockPassS
+  refine Yields.bind' (checkBlockIndsF_nonProj _ fe p₀ isRec) fun r hr => ?_
+  obtain ⟨fe₁, cvTas, p₁⟩ := r
+  obtain ⟨L₁, hL₁, hnp₁⟩ := hr
+  simp only [] at hL₁ ⊢
+  split
+  · next hwf =>
+    have h₁ : fe₁ = mkFEnv fe₁.env ∧ Resolves fe₁.env := by
+      subst hL₁
+      exact resolves_pushAll_wfc hfe h L₁ hwf (fun c hc tbl heq => absurd heq (hnp₁ c hc tbl))
+    yields
+    all_goals exact Yields.pure h₁
+  · exact Yields.ofThrowBind
+
+private theorem checkBlockTailC_keeps (mode : CheckMode) (block : List (ConstantInfo md))
+    (fe : FEnv md) (q : BlockPass md (FEnv md))
+    (hfe₁ : q.env₁ = mkFEnv q.env₁.env) (h₁ : Resolves q.env₁.env) :
+    Yields (checkBlockTailC mode block fe q) (fun fe' => Resolves fe'.env) := by
+  obtain ⟨L₂, hL₂, hnp₂, hfind₂⟩ := consBlockCtorsF_nonProj q.p.nP q.ctorsAs q.env₁
+  unfold checkBlockTailC
+  repeat (first
+    | (with_reducible
+        refine Yields.bind' (checkBlockTablesF_push_ctors _ _ _) fun fe' ⟨Ltbl, hLtbl, hct⟩ => ?_)
+    | yields_step
+    | dsimp only)
+  · have hwf₂ : newConstsWFC q.env₁ (consBlockCtorsF q.p.nP q.ctorsAs q.env₁) = true := ‹_›
+    have hwf' : newConstsWFC (consBlockCtorsF q.p.nP q.ctorsAs q.env₁) _ = true := ‹_›
+    have ⟨hfe₂, h₂⟩ :
+        consBlockCtorsF q.p.nP q.ctorsAs q.env₁ = mkFEnv (consBlockCtorsF q.p.nP q.ctorsAs q.env₁).env ∧
+        Resolves (consBlockCtorsF q.p.nP q.ctorsAs q.env₁).env := by
+      rw [hL₂] at hwf₂ ⊢
+      exact resolves_pushAll_wfc hfe₁ h₁ L₂ hwf₂ (fun c hc tbl heq => absurd heq (hnp₂ c hc tbl))
+    have hfe'Eq := hLtbl.trans (PushBlock.pushAllF_append _ Ltbl _).symm
+    rw [hfe'Eq] at hwf' ⊢
+    refine Yields.pure (resolves_pushAll_wfc hfe₂ h₂ _ hwf' fun c hc tbl heq => ?_).2
+    rcases List.mem_append.mp hc with hr | ht
+    · exact absurd heq (blockRecInfosT_nonProj _ _ _ _ _ c hr tbl)
+    · obtain ⟨x, hx, cA, hcA, hctor⟩ := hct c ht tbl heq
+      have hzip2 := (List.of_mem_zip hx).2
+      have hcs : x.2.1 ∈ q.ctorsAs := (List.of_mem_zip hzip2).1
+      have hf2 : ((consBlockCtorsF q.p.nP q.ctorsAs q.env₁).env.find? tbl.ctor).isSome = true :=
+        hctor ▸ hfind₂ x.2.1 hcs cA hcA
+      exact find_isSome_of_suffix ⟨_, PushBlock.pushAllF_consts _ _⟩ hf2
+  all_goals exact Yields.ofThrowBind
+
+private theorem checkBlockS_keeps (mode : CheckMode) {fe : FEnv md}
+    (hfe : fe = mkFEnv fe.env) (h : Resolves fe.env) (block : List (ConstantInfo md))
+    (p₀ : BlockParts md) :
+    Yields (checkBlockS mode fe block p₀) (fun fe' => Resolves fe'.env) := by
+  unfold checkBlockS
+  repeat (first
+    | (with_reducible
+        refine Yields.bind' (checkBlockPassS_keeps mode hfe h p₀ _) fun q ⟨hfe₁, h₁⟩ => ?_)
+    | exact checkBlockTailC_keeps mode block fe q hfe₁ h₁
+    | yields_step
+    | dsimp only)
+
+private theorem checkShapelessS_keeps (mode : CheckMode) (fe : FEnv md)
+    (block : List (ConstantInfo md)) :
+    Yields (checkShapelessS mode fe block) (fun fe' => Resolves fe'.env) := by
+  unfold checkShapelessS
+  yields
+
 /-- **A block the modeled route installs**: `checkDeclC`'s dispatch, neither a pinned block nor
 one the native recogniser takes. -/
 def OnModeledRoute (pd : Declaration md) : Prop :=
@@ -571,6 +803,7 @@ theorem checkDeclC_keeps (mode : CheckMode) (ev : Evidences md) {fe : FEnv md}
          | exact Yields.pure h
        · exact Yields.ofThrow)
   | indDecl block nP =>
+    clear hnat hmod
     simp only []
     refine Yields.bind' (checkIndShape_yields _ block) fun _ _ => ?_
     cases hpin : basisPinHit block with
@@ -580,10 +813,9 @@ theorem checkDeclC_keeps (mode : CheckMode) (ev : Evidences md) {fe : FEnv md}
     | none =>
       try simp only []
       split
-      · next hok =>
-        cases hnp : nativeParts? nP block with
-        | none => exact hmod ⟨block, nP, rfl, hpin, hok, hnp⟩ block nP rfl
-        | some p => exact hnat block nP p rfl
+      · cases blockParts? nP block with
+        | none => exact checkShapelessS_keeps mode fe block
+        | some p => exact checkBlockS_keeps mode hfe h block p
       · exact Yields.ofThrow
 
 /-- **The ordinary step keeps the invariant**, given the two inductive routes keep it. -/

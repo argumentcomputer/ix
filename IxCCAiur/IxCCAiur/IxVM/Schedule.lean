@@ -1649,10 +1649,12 @@ attribute [circuit_group "ixvm_k_whnf_cold"]
 
 attribute [circuit_group "ixvm_k_defeq_cold"]
   Ix.Kernel.defeqBody
-  Ix.Kernel.defeqLoop
   Ix.Kernel.inferBody
   Ix.Kernel.annotateBody
   Ix.Kernel.annotateBodySilent
+  Ix.Kernel.reduceProjCoreFinal
+  Ix.Kernel.tryUnfoldProjAppFinal
+  Ix.Kernel.lazyDeltaProjFinal
   Ix.Kernel.proofIrrelFinal
   Ix.Kernel.propIrrelFinal
   Ix.Kernel.structEtaProjCertsFinal
@@ -1699,6 +1701,8 @@ attribute [circuit_group "ixvm_k_core"]
   Ix.Kernel.structUnitHeadFinal
   Ix.Kernel.sameHeadMatchFO
   Ix.Kernel.classifyStuckFO
+  Ix.Kernel.headIsProjFO
+  Ix.Kernel.classifyLazyDeltaFO
 
 attribute [circuit_group "ixvm_k_str_cold"]
   Ix.Kernel.matchStringOfListFO

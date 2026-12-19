@@ -78,7 +78,7 @@ theorem EnvWF.append {env : Env md} {new : List (ConstantInfo md)}
   · exact hnew c hmem
   · exact ConstWF.of_find (Env.find?_append_isSome new env) (henv c hmem)
 
-@[simp] theorem pushAll_nil (fe : FEnv md) : FEnv.pushAll [] fe = fe := rfl
+@[simp] theorem FEnv.pushAll_nil (fe : FEnv md) : FEnv.pushAll [] fe = fe := rfl
 
 @[simp] theorem pushAll_single (ci : ConstantInfo md) (fe : FEnv md) :
     FEnv.pushAll [ci] fe = fe.push ci := rfl

@@ -102,12 +102,8 @@ theorem isDefEqCore_refl_ne_false (μ : CheckMode) (env : Env md) (F d : Nat) (e
     unfold isDefEqCore pureFns coreKnot
     dsimp only [id]
     unfold defeqBody
-    cases hfl : defeqLoopFuel with
-    | zero => intro h; exact nomatch h
-    | succ fl =>
-      unfold defeqLoop defeqStep
-      simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure]
-      intro h; exact nomatch h
+    simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure]
+    intro h; exact nomatch h
 
 /-- `fueledOps μ F` satisfies `OpsPackW` over `(runJ μ F, whnfRun μ F)` at any mode `μ`. -/
 theorem opsPackW_fueled_runJ (μ : CheckMode) (F : Nat) :
