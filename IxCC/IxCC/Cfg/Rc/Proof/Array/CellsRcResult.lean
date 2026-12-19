@@ -162,23 +162,31 @@ theorem cells_prefix_marker {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
   exact ⟨emitted, _, by simpa [encodePrefix] using head, after, markerBound,
     fun dummy bound => words.reserved_absent (Nat.le_trans markerBound bound)⟩
 
-/-- The consumed form of an `inc` marker: the marker itself on a tagged register, the elided
-binding of the dummy on a raw one. -/
+/-- The consumed form of an `inc` marker: the marker itself on a tagged non-immediate register, or
+the elided binding of the dummy on a raw or guaranteed-immediate one. -/
 theorem cellsConsume_inc {P : Program} {l : Layout} {L : Raw.ArrLayout} {f dummy x : Nat}
     {uniqSets : ArrayUniq.ProgramUniqSets} {out : Cfg.Instr}
     (hc : ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets true true =
       .ok out) :
-    (L.varWidth f x = none ∧ out = marker P.base.size dummy (.inc x 1)) ∨
-    ((L.varWidth f x).isSome = true ∧ out = .bind dummy (.fir (.arg (.lit (.nat 0))))) := by
+    (L.varWidth f x = none ∧ ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = false ∧
+      out = marker P.base.size dummy (.inc x 1)) ∨
+    (((L.varWidth f x).isSome = true ∨ ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = true) ∧
+      out = .bind dummy (.fir (.arg (.lit (.nat 0))))) := by
   cases hw : L.varWidth f x with
   | none =>
-    simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, Option.isSome_none,
-      Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
-    exact .inl ⟨rfl, hc.symm⟩
+    cases hi : ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) with
+    | false =>
+      simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, hi, Option.isSome_none,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
+      exact .inl ⟨rfl, rfl, hc.symm⟩
+    | true =>
+      simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, hi, Option.isSome_none,
+        Bool.false_or, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
+      exact .inr ⟨.inr rfl, hc.symm⟩
   | some w =>
     simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, Option.isSome_some,
-      ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
-    exact .inr ⟨rfl, hc.symm⟩
+      Bool.true_or, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
+    exact .inr ⟨.inl rfl, hc.symm⟩
 
 /-! ## The shape and heap states across a marker -/
 
@@ -318,12 +326,12 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
   have nf : tail = [] → ∀ block, function.blocks[source.blk]? = some block →
       fusable (cellsTablesOf F P pairs slow).base (useCounts function) block = none := by
     intro ht
-    rcases cellsConsume_inc hout with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    rcases cellsConsume_inc hout with ⟨_, _, rfl⟩ | ⟨_, rfl⟩
     · exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
         (by rw [head, ht]) hout (fun _ _ h => by cases h)
     · exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
         (by rw [head, ht]) hout (fun _ _ h => by cases h)
-  rcases cellsConsume_inc hout with ⟨hw, rfl⟩ | ⟨hw, rfl⟩
+  rcases cellsConsume_inc hout with ⟨hw, _, rfl⟩ | ⟨hw, rfl⟩
   · -- a tagged register: the increment wrapper's call
     have tagged : (cellsTablesOf F P pairs slow).varWidth source.fn x = none := by
       rw [cellsTablesOf_varWidth]; exact hw
@@ -403,16 +411,39 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
           function { source with rest := tail } afterF mem' context base bump limit regionBytes
           slots lists callers sourceLookup activation heap')
     · exact CellsResultAt.of_failsHeap failed
-  · -- a raw register: the elided binding of the dummy
-    obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
-    have hraw : (cellsTablesOf F P pairs slow).varWidth source.fn x = some sw := by
-      rw [cellsTablesOf_varWidth]; exact hsw
-    obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
-    obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
+  · -- a raw or guaranteed-immediate register: the elided binding of the dummy
+    have hnoLoc : ∀ l, value ≠ .loc l := by
+      rcases hw with hw | himm
+      · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
+        have hraw : (cellsTablesOf F P pairs slow).varWidth source.fn x = some sw := by
+          rw [cellsTablesOf_varWidth]; exact hsw
+        obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
+        obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
+        intro l h; cases h
+      · have hav : Γ.avail x = true := by
+          unfold Own.Plain.Ctx.inc at hinc
+          split at hinc
+          · cases hinc
+          · split at hinc
+            · rename_i hi; simp [Own.Plain.Ctx.avail_eq, hi]
+            · split at hinc
+              · rename_i hp; simp [Own.Plain.Ctx.avail_eq, hp]
+              · split at hinc
+                · rename_i hp; simp [Own.Plain.Ctx.avail_eq, hp]
+                · split at hinc
+                  · rename_i hb; simp [Own.Plain.Ctx.avail_eq, hb]
+                  · split at hinc <;> cases hinc
+        obtain ⟨v', w', hv', hfw', hden'⟩ := before.owned.den x hav
+        have hveq : v' = value := Option.some.inj (hv'.symm.trans ownLookup)
+        subst hveq
+        exact isImmShape_no_loc himm hden' (before.shape.envOk x w' hfw') heap.arr.compatible
     have hH : H' = H := by
-      simp only [Own.Plain.evalAction, ownLookup, Own.Rc.inc, Own.Rc.changeCount,
-        Sem.Result.ofOption, Sem.Result.ok.injEq] at ownAction
-      exact ownAction.symm
+      cases hv : value with
+      | loc l => exact absurd hv (hnoLoc l)
+      | lit _ | ctor0 _ | erased =>
+        simp only [Own.Plain.evalAction, ownLookup, hv, Own.Rc.inc, Own.Rc.changeCount,
+          Sem.Result.ofOption, Sem.Result.ok.injEq] at ownAction
+        exact ownAction.symm
     subst H'
     have hlt : source.fn < P.base.size :=
       by rw [generate_size (checkScopedProgramN_generate adm.scopedProgram)]
@@ -445,7 +476,11 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
       have hsame : Own.Rc.holdRoots external (roots ++ slotVals) =
           Own.Rc.holdRoots external (owned' ++ slotVals) := funext fun l => by
         have h1 := refsAll l
-        simp only [holdRoots, refsIn, refsIn_append, reduceCtorEq, ↓reduceIte] at h1 ⊢; omega
+        have hrv0 : refsIn l [value] = 0 := by
+          cases hv : value with
+          | loc l' => exact absurd hv (hnoLoc l')
+          | lit _ | ctor0 _ | erased => simp [refsIn]
+        simp only [holdRoots, refsIn, refsIn_append] at h1 hrv0 ⊢; omega
       have heap' : CellsHeapState P pairs H addresses mem' external (owned' ++ slotVals) context
           base bump' limit regionBytes slots' lists' :=
         (CellsHeapState.of_slowHeap slowStep.inv).1.congr_roots hsame
@@ -514,31 +549,42 @@ end RcResults
 /-! ## Releases -/
 
 /-- The consumed form of a `dec` marker: the marker itself (a counted release), the static drop's
-call of `freeLeaf`, or, on a raw register, the elided binding of the dummy. -/
+call of `freeLeaf`, or, on a raw or guaranteed-immediate register, the elided binding of the dummy. -/
 theorem cellsConsume_dec {P : Program} {l : Layout} {L : Raw.ArrLayout} {f dummy x : Nat}
     {uniqSets : ArrayUniq.ProgramUniqSets} {out : Cfg.Instr}
     (hc : ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets true true =
       .ok out) :
-    (L.varWidth f x = none ∧ ArrayNative.staticDrop L uniqSets f x = false ∧
+    (L.varWidth f x = none ∧ ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = false ∧
+      ArrayNative.staticDrop L uniqSets f x = false ∧
       out = marker P.base.size dummy (.dec x)) ∨
-    (L.varWidth f x = none ∧ ArrayNative.staticDrop L uniqSets f x = true ∧
+    (L.varWidth f x = none ∧ ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = false ∧
+      ArrayNative.staticDrop L uniqSets f x = true ∧
       out = .bind dummy (.fir (.call (ArrayNative.freeLeafId l) [.var x]))) ∨
-    ((L.varWidth f x).isSome = true ∧ out = .bind dummy (.fir (.arg (.lit (.nat 0))))) := by
+    (((L.varWidth f x).isSome = true ∨ ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = true) ∧
+      out = .bind dummy (.fir (.arg (.lit (.nat 0))))) := by
   cases hw : L.varWidth f x with
   | none =>
-    cases hs : ArrayNative.staticDrop L uniqSets f x with
+    cases hi : ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) with
     | false =>
-      simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, hs, Option.isSome_none,
-        Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
-      exact .inl ⟨rfl, rfl, hc.symm⟩
+      cases hs : ArrayNative.staticDrop L uniqSets f x with
+      | false =>
+        simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, hi, hs,
+          Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte, pure, Except.pure,
+          Except.ok.injEq] at hc
+        exact .inl ⟨rfl, rfl, rfl, hc.symm⟩
+      | true =>
+        simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, hi, hs,
+          Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte, pure, Except.pure,
+          Except.ok.injEq] at hc
+        exact .inr (.inl ⟨rfl, rfl, rfl, hc.symm⟩)
     | true =>
-      simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, hs, Option.isSome_none,
-        Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
-      exact .inr (.inl ⟨rfl, rfl, hc.symm⟩)
+      simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, hi, Option.isSome_none,
+        Bool.false_or, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
+      exact .inr (.inr ⟨.inr rfl, hc.symm⟩)
   | some w =>
     simp only [ArrayNative.consume, reserved_marker, decode_marker, hw, Option.isSome_some,
-      ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
-    exact .inr (.inr ⟨rfl, hc.symm⟩)
+      Bool.true_or, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
+    exact .inr (.inr ⟨.inl rfl, hc.symm⟩)
 
 theorem rcCtx_release_avail_sub {Γ : Ctx}
     (hepoch : ∀ y e, Γ.brw.get? y = some e → e ≤ Γ.epoch)
@@ -590,9 +636,11 @@ theorem cells_release_step
     (cursor : CellsCursor (cellsTablesOf F P pairs slow) (consumed P pairs) lp source target)
     {d x : Nat} {out : Cfg.Instr} {tail : List Cfg.Instr} (head : source.rest = out :: tail)
     (hform : ((cellsL F P).varWidth source.fn x = none ∧
+        ArrayNative.isImmShape P (cellsL F P).cert (((cellsL F P).cert.fn source.fn).var x) = false ∧
         ArrayNative.staticDrop (cellsL F P) U source.fn x = false ∧
         out = marker P.base.size d (.dec x)) ∨
       ((cellsL F P).varWidth source.fn x = none ∧
+        ArrayNative.isImmShape P (cellsL F P).cert (((cellsL F P).cert.fn source.fn).var x) = false ∧
         ArrayNative.staticDrop (cellsL F P) U source.fn x = true ∧
         out = .bind d (.fir (.call (ArrayNative.freeLeafId (layoutOf P)) [.var x]))))
     (dummy : (cellsTablesOf F P pairs slow).varWidth source.fn d = none)
@@ -636,7 +684,7 @@ theorem cells_release_step
           rw [← cellsTablesOf_eq] at hc
           rwa [← hc]) frameLookup)
       hbelow63
-  rcases hform with ⟨_, _, rfl⟩ | ⟨_, hsd, rfl⟩
+  rcases hform with ⟨_, _, _, rfl⟩ | ⟨_, _, hsd, rfl⟩
   · exact cells_dec_step (d := d) (x := x) (g := P.base.size + 1)
       (tail := tail) lookup cursor head (cellsTablesOf_dec_abi F P pairs slow).1
       (cellsTablesOf_dec_abi F P pairs slow).2 tagged dummy prog.runtime.decWrap
@@ -689,7 +737,7 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
   have nf : tail = [] → ∀ block, function.blocks[source.blk]? = some block →
       fusable (cellsTablesOf F P pairs slow).base (useCounts function) block = none := by
     intro ht
-    rcases cellsConsume_dec hout with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩
+    rcases cellsConsume_dec hout with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩
     · exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
         (by rw [head, ht]) hout (fun _ _ h => by cases h)
     · exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
@@ -795,14 +843,24 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
         (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
         function { source with rest := tail } afterF mem' context base bump limit regionBytes
         slots' lists' callers sourceLookup activation heap')
-  · -- a raw register: the elided binding of the dummy
-    obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
-    have hraw : (cellsTablesOf F P pairs slow).varWidth source.fn x = some sw := by
-      rw [cellsTablesOf_varWidth]; exact hsw
-    obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
-    obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
-    have hd0 : Own.Rc.dropAll H [.lit (.nat nv)] = some H := by
-      simp [Own.Rc.dropAll, Own.Rc.releaseOne]
+  · -- a raw or guaranteed-immediate register: the elided binding of the dummy
+    have hnoLoc : ∀ l, value ≠ .loc l := by
+      rcases hw with hw | himm
+      · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
+        have hraw : (cellsTablesOf F P pairs slow).varWidth source.fn x = some sw := by
+          rw [cellsTablesOf_varWidth]; exact hsw
+        obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
+        obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
+        intro l h; cases h
+      · obtain ⟨Γ₁, ht, _⟩ := Own.Plain.Ctx.dec_ok hdec
+        obtain ⟨v', w', hv', hfw', hden'⟩ := before.owned.den x (rcCtx_take_avail ht)
+        have hveq : v' = value := Option.some.inj (hv'.symm.trans ownLookup)
+        subst hveq
+        exact isImmShape_no_loc himm hden' (before.shape.envOk x w' hfw') heap.arr.compatible
+    have hd0 : Own.Rc.dropAll H [value] = some H := by
+      cases hv : value with
+      | loc l => exact absurd hv (hnoLoc l)
+      | lit _ | ctor0 _ | erased => simp [Own.Rc.dropAll, Own.Rc.releaseOne]
     have hH : H' = H := by
       simp only [Own.Plain.evalAction, ownLookup, hd0, Sem.Result.ofOption,
         Sem.Result.ok.injEq] at ownAction
@@ -839,7 +897,11 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
       have hsame : Own.Rc.holdRoots external (roots ++ slotVals) =
           Own.Rc.holdRoots external (owned' ++ slotVals) := funext fun l => by
         have h1 := refs l
-        simp only [holdRoots, refsIn, refsIn_append, reduceCtorEq, ↓reduceIte] at h1 ⊢; omega
+        have hrv0 : refsIn l [value] = 0 := by
+          cases hv : value with
+          | loc l' => exact absurd hv (hnoLoc l')
+          | lit _ | ctor0 _ | erased => simp [refsIn]
+        simp only [holdRoots, refsIn, refsIn_append] at h1 hrv0 ⊢; omega
       have heap' : CellsHeapState P pairs H addresses mem' external (owned' ++ slotVals) context
           base bump' limit regionBytes slots' lists' :=
         (CellsHeapState.of_slowHeap slowStep.inv).1.congr_roots hsame

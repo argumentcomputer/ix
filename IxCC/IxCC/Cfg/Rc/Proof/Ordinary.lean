@@ -64,7 +64,7 @@ theorem At.bind {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Prog
     env := fr.env.insert x v }
   have afterAt : At F P after (ρ.insert x v) saved k slots := by
     refine ⟨fd, scope, params, .bind x (Own.immRhs rhs) :: acc, next, first, x + 1, slotBase,
-      lookup, range, layout, rfl, Cfg.Proof.Sub.insert env x v, ?_, vb.1,
+      lookup, range, layout, rfl, Cfg.Proof.Sub.insert env x v, ?_, ⟨vb.1, loSlot.2⟩,
       slotSub.insert_var vb.1 v, scopedNames.2, vb.2, rc, ?_⟩
     · intro y value hy
       by_cases eq : y = x

@@ -183,6 +183,7 @@ theorem cellsPtrEqStage_user {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
         ∃ orig base,
           orig.blocks.isEmpty = false ∧
           (∀ p ∈ orig.params, p < base) ∧
+          (e.hasSelfTail = true → PtrEq.isLoopEntry orig = true) ∧
           function = PtrEq.instrumentFuncAtBase (layoutOf P) e base orig) := by
   obtain ⟨fd, Fsplit, hfd, hfunction, -⟩ :=
     (functionsCells_spec adm.lowered.1).2 (i := f) (f := f) (by simp [hf])
@@ -226,7 +227,7 @@ theorem cellsPtrEqStage_user {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
         PtrEq.instrumentFuncAtBase (layoutOf P) e (cellsPtrEqBase F P pairs slow f) rawFn := by
       simp [cellsPtrEqSource, PtrEq.instrumentAtBase, he, hrawSrc]
     obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
-    obtain ⟨hfid', hpfx', _, _, _, _, _, fdF, _, _, _, _, _, _, hfdFLkp, hlenFdF, _⟩ :=
+    obtain ⟨hfid', hpfx', _, _, _, _, _, fdF, _, _, _, _, _, _, hfdFLkp, hlenFdF, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hhasSelf⟩ :=
       PtrEq.buildEntry?_spec hbuild
     have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
     have hfdF' : F.fun? f = some fdF := hcfEq ▸ hfdFLkp
@@ -234,7 +235,7 @@ theorem cellsPtrEqStage_user {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
       simpa using congrArg List.length (consumed_params adm hfdF' hfd)
     have hrawParamsLen : rawFn.params.length = fd.params.length := by
       obtain ⟨b0, hhead, hb0⟩ := functionCells'_head hrawR
-      obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry hb0
+      obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩ | hlg⟩ := layout.entry hb0
       · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
         exact congrArg List.length h1.2.2
       · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
@@ -243,15 +244,37 @@ theorem cellsPtrEqStage_user {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
         exact congrArg List.length h3.2.2
       · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
         exact h4.2.2.2.2.2
+      · simp only [Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
+        exact hlg.2.2.2.2.2.1
     have hlenE : rawFn.params.length = e.prefixLen + 2 := by rw [hrawParamsLen, hparamsEqF, hlenFdF, hpfx']
     obtain ⟨pa, pb, hdrop, _, _⟩ := PtrEq.drop_eq_pair_getElem? hlenE
-    refine ⟨fd, PtrEq.instrumentFuncAtBase (layoutOf P) e (cellsPtrEqBase F P pairs slow f) rawFn,
-      starts.map (· + 2), hfd, hEq ▸ hlookup,
-      loweredCells_instrumentFuncAtBase layout hung hrawNe hdrop, ?_, ?_⟩
-    · intro h; cases h
-    · intro e' he'
-      cases he'
-      exact ⟨rawFn, cellsPtrEqBase F P pairs slow f, hrawNe, hbaseGt, rfl⟩
+    have hselfLoop : e.hasSelfTail = true → Rt.Proof.mergedOf fd = false ∧ PtrEq.isLoopEntry rawFn = true := by
+      intro hst
+      have hcodeSelf : PtrEq.codeHasSelfTail f fdF.body = true := by
+        rw [← hcfEq, ← hhasSelf]; exact hst
+      have ⟨hm, hle⟩ := cellsAdmission_codeHasSelfTail_isLoopEntry adm hf hfdF' hfd hcodeSelf
+      exact ⟨hm, hrawSrc ▸ hle⟩
+    cases hst : e.hasSelfTail with
+    | false =>
+      have hnoLoop : PtrEq.isLoopGuard e rawFn = false := by simp [PtrEq.isLoopGuard, hst]
+      refine ⟨fd, PtrEq.instrumentFuncAtBase (layoutOf P) e (cellsPtrEqBase F P pairs slow f) rawFn,
+        starts.map (· + 2), hfd, hEq ▸ hlookup,
+        loweredCells_instrumentFuncAtBase layout hung hrawNe hdrop hnoLoop, ?_, ?_⟩
+      · intro h; cases h
+      · intro e' he'
+        cases he'
+        exact ⟨rawFn, cellsPtrEqBase F P pairs slow f, hrawNe, hbaseGt,
+          (fun h => by rw [hst] at h; cases h), rfl⟩
+    | true =>
+      obtain ⟨hmerged, hleRaw⟩ := hselfLoop hst
+      have hloop : PtrEq.isLoopGuard e rawFn = true := by simp [PtrEq.isLoopGuard, hst, hleRaw]
+      refine ⟨fd, PtrEq.instrumentFuncAtBase (layoutOf P) e (cellsPtrEqBase F P pairs slow f) rawFn,
+        starts.map PtrEq.shiftLoopTarget, hfd, hEq ▸ hlookup,
+        loweredCells_instrumentFuncAtBase_loop layout hung hmerged hloop hlenE hdrop hbaseGt, ?_, ?_⟩
+      · intro h; cases h
+      · intro e' he'
+        cases he'
+        exact ⟨rawFn, cellsPtrEqBase F P pairs slow f, hrawNe, hbaseGt, fun _ => hleRaw, rfl⟩
 
 /-- The `PtrEq`-instrumented stage of an admitted cells compile satisfies `CellsPtrEqOk`. -/
 theorem CellsAdmission.ptrEqOk {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}

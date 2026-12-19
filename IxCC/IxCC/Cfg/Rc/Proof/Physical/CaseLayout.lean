@@ -99,7 +99,7 @@ theorem case_layout {F : Fir.Program} {P : Program} {source : Cfg.Frame} {ρ : O
         Option.map_none, Option.map_some] using layout.1
   · simpa only [Cfg.Fun.block?, List.reverse_nil, List.nil_append] using targetLookup
   · exact ⟨fd, scope, [], [], label+1, supply, lo, slotBase, lookup, range, bodyLayout, rfl,
-      env, below, loSlot, slotSub, bodyNames, bodyVb, bodyRc, joins⟩
+      env, below, ⟨loSlot.1, loSlot.2.1, Nat.zero_lt_succ _⟩, slotSub, bodyNames, bodyVb, bodyRc, joins⟩
 
 
 

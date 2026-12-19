@@ -324,6 +324,8 @@ private theorem cellsSource_ptrEq_pruned_plan {R : Rt.NatCells.CellTables} {P : 
     {pairs : List (Nat × Cfg.Fun)} {rs : List (Fir.FunId × String)} {functions : List Lir.Func}
     {ll : ListLayout} (plan : List PtrEq.PtrEqEntry) (baseFn : Nat → Nat)
     (hfn : Rt.NatCells.functions R (consumed P pairs) (List.range P.base.size) = .ok functions)
+    (hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry plan f = some e → e.hasSelfTail = true →
+      PtrEq.isLoopEntry (cellsRawSource R (consumed P pairs) f) = true)
     (main : Nat) :
     Lir.ProgSim
       (cellsSourceStage P pairs rs (fun f =>
@@ -380,7 +382,12 @@ private theorem cellsSource_ptrEq_pruned_plan {R : Rt.NatCells.CellTables} {P : 
             (Rt.Proof.Kept (funBlocks R f raw) (reachable (funBlocks R f raw))) := by
         simp [cellsPtrEqPruneLabelsPlan, cellsPruneLabels, hf, hfd, hraw]
       rw [hlab]
-      exact PtrEq.instrumentAtBase_funcSim (layoutOf P) plan (baseFn f) f hsim hne1 hne2
+      refine PtrEq.instrumentAtBase_funcSim (layoutOf P) plan (baseFn f) f hsim hne1 hne2 ?_
+      intro e he hst
+      have hle1 := hloop f e hf he hst
+      obtain ⟨hle2, hK11, h01⟩ :=
+        PtrEq.prune_isLoopEntry_and_kept blocks closed (Rt.Proof.reachable_zero _) hle1
+      exact ⟨hle1, equal ▸ hle2, hK11, h01⟩
     · next hf =>
       refine ⟨source, by rw [cellsSourceStage_get, ite_eq_right hf]; exact lookup, ?_⟩
       rw [cellsPtrEqPruneLabelsPlan, ite_eq_right hf]
@@ -390,6 +397,8 @@ private theorem cellsSource_ptrEq_split_plan {R : Rt.NatCells.CellTables} {P : P
     {pairs : List (Nat × Cfg.Fun)} {rs : List (Fir.FunId × String)} {functions : List Lir.Func}
     {ll : ListLayout} (plan : List PtrEq.PtrEqEntry)
     (hfn : Rt.NatCells.functions R (consumed P pairs) (List.range P.base.size) = .ok functions)
+    (hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry plan f = some e → e.hasSelfTail = true →
+      PtrEq.isLoopEntry (cellsRawSource R (consumed P pairs) f) = true)
     (main : Nat) :
     Lir.ProgSim
       (cellsSourceStage P pairs rs (fun f =>
@@ -466,44 +475,82 @@ private theorem cellsSource_ptrEq_split_plan {R : Rt.NatCells.CellTables} {P : P
               (Inline.freshBase ((cellsPrunedSource R (consumed P pairs) f).splitCriticalEdges)) f target := by
           simp only [PtrEq.instrumentAt, PtrEq.instrumentFunc, PtrEq.instrumentAtBase, ← result]
         rw [hinstEq, cellsPtrEqSplitLabelsPlan, ite_eq_left hf]
-        exact PtrEq.instrumentAtBase_funcSim (layoutOf P) plan
+        refine PtrEq.instrumentAtBase_funcSim (layoutOf P) plan
           (Inline.freshBase ((cellsPrunedSource R (consumed P pairs) f).splitCriticalEdges)) f
-          hsimSplit hne1 hne2
+          hsimSplit hne1 hne2 ?_
+        intro e he hst
+        have hleRaw := hloop f e hf he hst
+        have blocks : (cellsRawSource R (consumed P pairs) f).blocks = (funBlocks R f raw).toArray := by
+          simp [cellsRawSource, hfd, hraw]
+        have eqP : cellsPrunedSource R (consumed P pairs) f =
+            { cellsRawSource R (consumed P pairs) f with
+              blocks := (pruneWith (reachable (funBlocks R f raw)) (funBlocks R f raw)).toArray } := by
+          simp [cellsRawSource, cellsPrunedSource, hfd, hraw]
+        have hlePruned : PtrEq.isLoopEntry (cellsPrunedSource R (consumed P pairs) f) = true :=
+          eqP ▸ (PtrEq.prune_isLoopEntry_and_kept blocks closed (Rt.Proof.reachable_zero _) hleRaw).1
+        obtain ⟨hleSplit, hS11, hS01⟩ := PtrEq.split_isLoopEntry_and_rel hlePruned
+        exact ⟨hlePruned, result ▸ hleSplit, hS11, hS01⟩
     · next hf =>
       refine ⟨source, ?_, ?_⟩
       · rw [cellsRawProgram_get, hinstLen, ite_eq_right hf]; exact lookup
       · rw [cellsPtrEqSplitLabelsPlan, ite_eq_right hf]
         exact Lir.funcSim_refl source
 
+/-- Helper: every self-tail `PtrEq` entry in an admitted cells compile has `isLoopEntry = true`
+on its raw source function. -/
+theorem cellsAdmission_ptrEq_isLoopEntry {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func}
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    {f : Nat} {e : PtrEq.PtrEqEntry} (hf : f < P.base.size)
+    (he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e)
+    (hst : e.hasSelfTail = true) :
+    PtrEq.isLoopEntry (cellsRawSource (cellsTablesOf F P pairs slow) (consumed P pairs) f) = true := by
+  obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+  obtain ⟨hfid', _, _, _, _, _, _, fdF, _, _, _, _, _, _, hfdFLkp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hhasSelf⟩ :=
+    PtrEq.buildEntry?_spec hbuild
+  have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+  have hfdF' : F.fun? f = some fdF := hcfEq ▸ hfdFLkp
+  obtain ⟨consumedFd, _, hcons, _, _⟩ := (functionsCells_spec adm.lowered.1).2 (i := f) (f := f) (by simp [hf])
+  have hcodeSelf : PtrEq.codeHasSelfTail f fdF.body = true := by
+    rw [← hcfEq, ← hhasSelf]; exact hst
+  exact (cellsAdmission_codeHasSelfTail_isLoopEntry adm hf hfdF' hcons hcodeSelf).2
+
 /-- Same-clock non-stuck preservation from `cellsPtrEqStage` to `cellsRawProgram` over the
 `PtrEq`-instrumented lowered source functions. -/
-theorem cells_ptrEq_raw_eval_transfer {F : Fir.Program} {P : Program}
-    {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
-    {rs : List (Fir.FunId × String)} {functions : List Lir.Func} {ll : ListLayout}
-    (hfn : Rt.NatCells.functions (cellsTablesOf F P pairs slow) (consumed P pairs)
-      (List.range P.base.size) = .ok functions)
+theorem cells_ptrEq_raw_eval_transfer {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} {slow : Rt.NatCells.NatSlow}
+    {rs : List (Fir.FunId × String)} {main : Nat} {functions : List Lir.Func} {ll : ListLayout}
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (root : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word) (clock : Nat)
     (regular : Lir.eval (cellsPtrEqStage F P pairs borrows slow rs root ll) clock words memory context ≠ .stuck) :
     Lir.eval (cellsRawProgram (layoutOf P) (consumed P pairs) rs
         (cellsInstFuncs F P borrows slow functions) root ll) clock words memory context =
       Lir.eval (cellsPtrEqStage F P pairs borrows slow rs root ll) clock words memory context := by
+  have hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e →
+      e.hasSelfTail = true →
+      PtrEq.isLoopEntry (cellsRawSource (cellsTablesOf F P pairs slow) (consumed P pairs) f) = true :=
+    fun _ _ hf he hst => cellsAdmission_ptrEq_isLoopEntry adm hf he hst
   have h1 := program_eval_transfer
     (cellsSource_ptrEq_pruned_plan (rs := rs) (ll := ll) (cellsPtrEqPlan F P borrows slow)
-      (cellsPtrEqBase F P pairs slow) hfn root)
+      (cellsPtrEqBase F P pairs slow) adm.lowered.1 hloop root)
     clock words memory context regular
   have h2 := program_eval_transfer
-    (cellsSource_ptrEq_split_plan (rs := rs) (ll := ll) (cellsPtrEqPlan F P borrows slow) hfn root)
+    (cellsSource_ptrEq_split_plan (rs := rs) (ll := ll) (cellsPtrEqPlan F P borrows slow)
+      adm.lowered.1 hloop root)
     clock words memory context (by dsimp only [cellsPtrEqBase] at h1; rw [h1]; exact regular)
   dsimp only [cellsPtrEqBase] at h1
   exact h2.trans h1
 
 /-- **The lowered `PtrEq`-instrumented cells program simulates `cellsPtrEqStage`**, entered at any `root`. -/
-theorem cells_ptrEq_inlined_eval_sim {F : Fir.Program} {P : Program}
-    {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
+theorem cells_ptrEq_inlined_eval_sim {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} {slow : Rt.NatCells.NatSlow}
     {rs : List (Fir.FunId × String)} {functions : List Lir.Func} {ll : ListLayout}
     {prog : Lir.Program} {main : Nat}
-    (hfn : Rt.NatCells.functions (cellsTablesOf F P pairs slow) (consumed P pairs)
-      (List.range P.base.size) = .ok functions)
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (hprog : prog.funcs = (cellsBase P (cellsInstFuncs F P borrows slow functions) main ll).funcs ++
       (cellsRootFuncs (layoutOf P) (consumed P pairs) rs ++
         [Public.dropWrapper (layoutOf P).decProc]).toArray)
@@ -513,7 +560,7 @@ theorem cells_ptrEq_inlined_eval_sim {F : Fir.Program} {P : Program}
       (fun clock => Lir.eval { prog with main := root } clock words memory context) := by
   have hlen : (cellsInstFuncs F P borrows slow functions).length = (layoutOf P).sourceCount := by
     rw [cellsInstFuncs_length]
-    simpa [layoutOf] using (functionsCells_spec hfn).1
+    simpa [layoutOf] using (functionsCells_spec adm.lowered.1).1
   have hsim1 : Sem.Sim Eq id
       (fun clock => Lir.eval (cellsPtrEqStage F P pairs borrows slow rs root ll) clock words memory context)
       (fun clock => Lir.eval (cellsRawProgram (layoutOf P) (consumed P pairs) rs
@@ -522,12 +569,12 @@ theorem cells_ptrEq_inlined_eval_sim {F : Fir.Program} {P : Program}
       by_cases hst : Lir.eval (cellsPtrEqStage F P pairs borrows slow rs root ll) k words memory context = .stuck
       · exact ⟨k, by rw [hst]; exact .stuck⟩
       · exact ⟨k, by
-          rw [cells_ptrEq_raw_eval_transfer hfn root words memory context k hst]
+          rw [cells_ptrEq_raw_eval_transfer adm root words memory context k hst]
           exact refines_refl_cells _⟩
     timeout := fun k hto => by
       have hst : Lir.eval (cellsPtrEqStage F P pairs borrows slow rs root ll) k words memory context ≠ .stuck := by
         intro h; cases h.symm.trans hto
-      exact .inl ((cells_ptrEq_raw_eval_transfer hfn root words memory context k hst).trans hto) }
+      exact .inl ((cells_ptrEq_raw_eval_transfer adm root words memory context k hst).trans hto) }
   generalize cellsInstFuncs F P borrows slow functions = instFuncs at hlen hprog hsim1
   let l := layoutOf P
   have hlen' : instFuncs.length = l.sourceCount := hlen
@@ -682,6 +729,6 @@ theorem cells_accepted_eval_sim {config : Rt.Config} {F : Fir.Program}
     cells_lowerPublic_stage accepted
   exact ⟨main, pairs, functions, rs, adm, sub, hprog, hroots,
     fun root words memory context =>
-      cells_ptrEq_inlined_eval_sim adm.lowered.1 hprog root words memory context⟩
+      cells_ptrEq_inlined_eval_sim adm hprog root words memory context⟩
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

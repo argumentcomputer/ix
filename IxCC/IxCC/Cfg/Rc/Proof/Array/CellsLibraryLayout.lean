@@ -60,26 +60,29 @@ theorem LoweredCells.libraryStops {R : Rt.NatCells.CellTables} {f : Fir.FunId} {
     LoweredLibCells R f fd { G with blocks := (Rt.NatCells.libraryStops raw).toArray } starts where
   edges := hL.edges
   chunk hb := by
-    obtain ⟨off, C, fr, stF, hoff, hH, hfr, hrun, hext, hno⟩ := hL.chunk hb
-    exact ⟨off, C, fr, stF, hoff, holds_libraryStops hH, hfr, hrun, hext, hno⟩
+    obtain ⟨off, C, fr, stF, ⟨eoff, hoff, _, rfl | ⟨rfl, _, _, hlg⟩⟩, hH, hfr, hrun, hext, hno, _⟩ := hL.chunk hb
+    · exact ⟨off, C, fr, stF, hoff, holds_libraryStops hH, hfr, hrun, hext, hno⟩
+    · exact False.elim (hung.2 fd _ hb hlg)
   mono := hL.mono
   head hb hoi := by
-    obtain ⟨tb, htb, hp⟩ := hL.head hb hoi
-    refine ⟨libStopBlock tb, ?_, (libStopBlock_params tb).trans hp⟩
-    simp only [List.getElem?_toArray] at htb ⊢
-    rw [libraryStops_getElem?, htb]
-    rfl
+    rcases hL.head hb hoi with ⟨tb, htb, hp⟩ | ⟨rfl, _, hlg, _⟩
+    · refine ⟨libStopBlock tb, ?_, (libStopBlock_params tb).trans hp⟩
+      simp only [List.getElem?_toArray] at htb ⊢
+      rw [libraryStops_getElem?, htb]
+      rfl
+    · exact False.elim (hung.2 fd _ hb hlg)
   entry hb0 := by
     obtain ⟨o0, ho0, h⟩ := hL.entry hb0
     refine ⟨o0, ho0, ?_⟩
-    rcases h with h | ⟨h1, h2, h3⟩ | ⟨pa, pb, hbr, h3 | h4⟩
+    rcases h with h | ⟨h1, h2, h3⟩ | ⟨pa, pb, hbr, h3 | h4⟩ | hlg
     · exact .inl h
     · refine .inr ⟨h1, ?_, h3⟩
       simp only [List.getElem?_toArray] at h2 ⊢
       rw [libraryStops_getElem?, h2]
       rfl
-    · exact False.elim (hung pa pb (by rw [ho0, h3.2.1]; decide) hbr)
-    · exact False.elim (hung pa pb (by rw [ho0]; intro h; cases h; have := h4.2.2.1; omega) hbr)
+    · exact False.elim (hung.1 pa pb (by rw [ho0, h3.2.1]; decide) hbr)
+    · exact False.elim (hung.1 pa pb (by rw [ho0]; intro h; cases h; have := h4.2.2.1; omega) hbr)
+    · exact False.elim (hung.2 fd _ hb0 hlg)
 
 /-- **`functionRaw'` followed by `libraryStops` lays its function out as `LoweredLibCells`
 says.** -/

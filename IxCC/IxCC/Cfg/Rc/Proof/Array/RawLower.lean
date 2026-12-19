@@ -34,7 +34,7 @@ variable {nc : Bool}
 
 open IxCC IxCC.Rt IxCC.Rt.Lower IxCC.Rt.Proof IxCC.Rt.Rc.Procs IxCC.Rt.Rc.Array
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW
-open IxCC.Lir (Word)
+open IxCC.Lir (Word VReg)
 open IxCC.Src (NatMap)
 
 /-! ## Section 1: `Rt.LowerRaw` Monotonicity & `restActRaw` -/
@@ -1097,18 +1097,73 @@ theorem mono_blockCodeRaw {f : Fir.FunId} {R : LowerRaw.RawTables} {uses : NatMa
 
 /-! ## Section 2: `LoweredRaw` & Function/Program Layout Lemmas -/
 
+private theorem foldl_max_ge_init : ∀ (xs : List Nat) (acc : Nat), acc ≤ xs.foldl max acc
+  | [], _ => Nat.le_refl _
+  | x :: xs, acc => Nat.le_trans (Nat.le_max_left acc x) (foldl_max_ge_init xs (max acc x))
+
+private theorem foldl_max_ge_mem : ∀ {xs : List Nat} {a : Nat}, a ∈ xs → ∀ acc, a ≤ xs.foldl max acc
+  | [], _, h, _ => nomatch h
+  | x :: xs, a, h, acc => by
+    rcases List.mem_cons.mp h with rfl | hrest
+    · exact Nat.le_trans (Nat.le_max_right acc a) (foldl_max_ge_init xs (max acc a))
+    · exact foldl_max_ge_mem hrest (max acc x)
+
+/-- Every block parameter register of `fd` is strictly below `supOf fd`. -/
+theorem param_lt_supOf_raw {fd : Cfg.Fun} {i : Nat} {b : Cfg.Block} {p : Nat}
+    (hb : fd.blocks[i]? = some b) (hp : p ∈ b.params.map Prod.fst) : p < supOf fd := by
+  have hmem : p ∈ fd.blocks.flatMap Cfg.Check.blockDefs :=
+    List.mem_flatMap.mpr ⟨b, List.mem_of_getElem? hb, List.mem_append_left _ hp⟩
+  have hle : p ≤ maxVar fd := foldl_max_ge_mem hmem 0
+  unfold supOf
+  omega
+
+/-- A loop-header `PtrEq` guard at Block `1` on the plain-RC `LowerRaw` route. -/
+def LoopGuardAtRaw (fd : Cfg.Fun) (F : Lir.Func) (b0 : Cfg.Block) (starts : NatMap Nat) : Prop :=
+  mergedOf fd = false ∧ starts.get? 0 = some 1 ∧
+  F.blocks[0]? = some { term := .jump { target := 1, args := F.params.map .v } } ∧
+  F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧ F.params.length = b0.params.length ∧
+  ∃ (prefixLen : Nat) (gp : List VReg) (ga gb : VReg),
+    gp.Nodup ∧ (∀ p ∈ gp, supOf fd ≤ p) ∧ (∀ q ∈ gp, ∀ p ∈ F.params, p < q) ∧
+    gp.length = b0.params.length ∧
+    gp.length = prefixLen + 2 ∧ gp[prefixLen]? = some ga ∧ gp[prefixLen + 1]? = some gb ∧
+    F.blocks[1]? = some
+      { params := gp, body := #[],
+        term := .br .eq .w64 (.v ga) (.v gb) ⟨2, []⟩ ⟨3, gp.map .v⟩,
+        cold := false }
+
+/-- `LoopGuardAtRaw` is incompatible with Block `1` carrying `b0`'s source parameters. -/
+theorem not_loopGuardAtRaw_of_head1 {fd : Cfg.Fun} {F : Lir.Func} {b0 : Cfg.Block}
+    {starts : NatMap Nat} {tb : Lir.Block}
+    (hb0 : fd.blocks[0]? = some b0)
+    (h1 : F.blocks[1]? = some tb) (hp : tb.params = headParams fd 0 b0) :
+    ¬ LoopGuardAtRaw fd F b0 starts := by
+  intro ⟨hm, _, _, _, _, _, pfx, gp, ga, gb, _, hgpSup, _, _, _, hga, _, hbr1⟩
+  rw [h1, Option.some.injEq] at hbr1
+  have hgpEq : gp = b0.params.map Prod.fst := by
+    have := congrArg Lir.Block.params hbr1
+    simpa [hp, headParams, hm] using this.symm
+  have hgaMem : ga ∈ gp := List.mem_of_getElem? hga
+  have hge := hgpSup ga hgaMem
+  have hlt := param_lt_supOf_raw hb0 (hgpEq ▸ hgaMem)
+  omega
+
 /-- **What a function's `LowerRaw` lowering lays out** (mirror of `Rt.Proof.Lowered`). -/
 structure LoweredRaw (R : LowerRaw.RawTables) (f : Fir.FunId) (fd : Cfg.Fun) (F : Lir.Func)
     (starts : NatMap Nat) : Prop where
   edges : ∀ {i : Nat} {b : Cfg.Block} {e : Cfg.Edge}, fd.blocks[i]? = some b → e ∈ b.term.edges →
     e.back = decide (e.target ≤ i)
   chunk : ∀ {i : Nat} {b : Cfg.Block}, fd.blocks[i]? = some b → ∃ off C fr stF,
-    starts.get? i = some off ∧ Holds f F off starts C ∧ supOf fd ≤ fr ∧
+    (∃ eoff, starts.get? i = some eoff ∧
+      (mergedOf fd = false → 0 < i → 2 ≤ eoff) ∧
+      (off = eoff ∨ (i = 0 ∧ eoff = 1 ∧ off = 3 ∧ LoopGuardAtRaw fd F b starts))) ∧
+    Holds f F off starts C ∧ supOf fd ≤ fr ∧
     (LowerRaw.blockCodeRaw f R (useCounts fd) i b).run (openSt fr (headParams fd i b)) = .ok ((), stF) ∧
-    Ext C stF ∧ ¬ Open stF
+    Ext C stF ∧ ¬ Open stF ∧ (mergedOf fd = false → off = 1 → ∀ pb ∈ C, pb.term.noLoc0 = true)
   mono : ∀ {i j oi oj : Nat}, starts.get? i = some oi → starts.get? j = some oj → i ≤ j → oi ≤ oj
   head : ∀ {i : Nat} {b : Cfg.Block} {oi : Nat}, fd.blocks[i]? = some b → starts.get? i = some oi →
-    ∃ tb, F.blocks[oi]? = some tb ∧ tb.params = headParams fd i b
+    (∃ tb, F.blocks[oi]? = some tb ∧ tb.params = headParams fd i b) ∨
+    (i = 0 ∧ oi = 1 ∧ LoopGuardAtRaw fd F b starts ∧
+      ∃ tb, F.blocks[3]? = some tb ∧ tb.params = headParams fd 0 b)
   entry : ∀ {b0 : Cfg.Block}, fd.blocks[0]? = some b0 → ∃ o0, starts.get? 0 = some o0 ∧
     ((mergedOf fd = true ∧ o0 = 0 ∧ F.params = b0.params.map (·.1)) ∨
      (mergedOf fd = false ∧ F.blocks[0]? = some { term := .jump { target := o0, args := F.params.map .v } } ∧
@@ -1117,7 +1172,8 @@ structure LoweredRaw (R : LowerRaw.RawTables) (f : Fir.FunId) (fd : Cfg.Fun) (F 
        F.blocks[0]? = some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ } ∧
        ((mergedOf fd = true ∧ o0 = 2 ∧ F.params = b0.params.map (·.1)) ∨
         (mergedOf fd = false ∧ F.blocks[2]? = some { term := .jump { target := o0, args := F.params.map .v } } ∧
-         2 < o0 ∧ F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧ F.params.length = b0.params.length))))
+         2 < o0 ∧ F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧ F.params.length = b0.params.length))) ∨
+     LoopGuardAtRaw fd F b0 starts)
 
 private theorem blockRaw_run (f : Fir.FunId) (R : LowerRaw.RawTables) (uses : NatMap Nat)
     (i : Nat) (e : Bool) (b : Cfg.Block) (fr : Nat) :
@@ -1176,6 +1232,7 @@ private theorem loweredRaw_of {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} 
     {cs : List (List PBlock)} {sup' fr' first : Nat} {entry body : List Lir.Block}
     (hm : misordered fd = none)
     (hc : LowerRaw.chunksRaw f R (useCounts fd) (mergedOf fd) fd.blocks.zipIdx sup' = .ok (cs, fr'))
+    (hno0 : (cs.headD []).all (fun b => b.term.noLoc0) = true)
     (hr : resolveChunks f (chunkStarts first cs).1 cs.zipIdx = .ok body) (hsup : supOf fd ≤ sup')
     (hF : F.blocks = (entry ++ body).toArray) (hfirst : entry.length = first)
     (hentry : ∀ {b0 : Cfg.Block}, fd.blocks[0]? = some b0 →
@@ -1188,24 +1245,67 @@ private theorem loweredRaw_of {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} 
   have hst : ∀ i < cs.length, (chunkStarts first cs).1.get? i = some (chunkOff first cs i) := by
     intro i hi
     rw [chunkStarts_get, ite_eq_left hi]
+  have hfirstGe : ∀ {i : Nat}, mergedOf fd = false → 0 < i → i < cs.length →
+      2 ≤ chunkOff first cs i := by
+    intro i hmf hiPos hiLt
+    have h0Lt : 0 < fd.blocks.length := by omega
+    obtain ⟨b0, hb0⟩ : ∃ b0, fd.blocks[0]? = some b0 := ⟨_, List.getElem?_eq_getElem h0Lt⟩
+    have hfirstPos : 0 < first := by
+      rcases hentry hb0 with ⟨hmt, _, _⟩ | ⟨_, _, hpos, _, _, _⟩
+      · rw [hmf] at hmt; cases hmt
+      · exact hpos
+    obtain ⟨C0, fr0, stF0, hC0, _, hrun0, hcb0⟩ := hcs hb0
+    obtain ⟨hext0, hnoOpen0, -⟩ := chunkBlocks_ok hcb0
+    have hg0 := mono_blockCodeRaw hrun0 (labels_openSt _ _) (open_openSt _ _)
+    have hC0Pos : 0 < C0.length := by
+      rcases hg0.cur (open_openSt _ _) with ⟨_, hopen, _, _⟩ | ⟨pb0, hq, _, _⟩
+      · exact absurd hopen hnoOpen0
+      · exact (List.getElem?_eq_some_iff.mp (hext0.done hq)).1
+    cases hcsL : cs with
+    | nil => simp [hcsL] at hiLt
+    | cons hd tl =>
+      rw [hcsL] at hC0
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hC0
+      subst hd
+      cases i with
+      | zero => omega
+      | succ i' =>
+        simp only [chunkOff, List.take_succ_cons, List.map_cons, List.sum_cons]
+        omega
   have hchunk : ∀ {i : Nat} {b : Cfg.Block}, fd.blocks[i]? = some b → ∃ off C fr stF,
-      (chunkStarts first cs).1.get? i = some off ∧ Holds f F off (chunkStarts first cs).1 C ∧
-      supOf fd ≤ fr ∧
+      (∃ eoff, (chunkStarts first cs).1.get? i = some eoff ∧
+        (mergedOf fd = false → 0 < i → 2 ≤ eoff) ∧
+        (off = eoff ∨ (i = 0 ∧ eoff = 1 ∧ off = 3 ∧ LoopGuardAtRaw fd F b (chunkStarts first cs).1))) ∧
+      Holds f F off (chunkStarts first cs).1 C ∧ supOf fd ≤ fr ∧
       (LowerRaw.blockCodeRaw f R (useCounts fd) i b).run (openSt fr (headParams fd i b)) = .ok ((), stF) ∧
-      Ext C stF ∧ ¬ Open stF := by
+      Ext C stF ∧ ¬ Open stF ∧ (mergedOf fd = false → off = 1 → ∀ pb ∈ C, pb.term.noLoc0 = true) := by
     intro i b hb
     obtain ⟨C, fr, stF, hC, hfr, hrun, hcb⟩ := hcs hb
     have hi : i < cs.length := (List.getElem?_eq_some_iff.1 hC).1
     obtain ⟨hext, hno, -⟩ := chunkBlocks_ok hcb
-    refine ⟨chunkOff first cs i, C, fr, stF, hst i hi, fun {j b'} hj => ?_, Nat.le_trans hsup hfr,
-      by simpa [headParams] using hrun, hext, hno⟩
-    obtain ⟨lb, hres, hbody⟩ := resolveChunks_spec (k := 0) hr hC hj
-    refine ⟨lb, ?_, ?_⟩
-    · rw [Nat.zero_add] at hres
-      simpa [NatMap.getD, hst i hi] using hres
-    · rw [hF, List.getElem?_toArray, chunkOff, ← hfirst, Nat.add_assoc,
-        List.getElem?_append_right (by omega)]
-      simpa using hbody
+    refine ⟨chunkOff first cs i, C, fr, stF,
+      ⟨chunkOff first cs i, hst i hi, fun hmf hiPos => hfirstGe hmf hiPos hi, .inl rfl⟩,
+      fun {j b'} hj => ?_, Nat.le_trans hsup hfr, by simpa [headParams] using hrun, hext, hno, ?_⟩
+    · obtain ⟨lb, hres, hbody⟩ := resolveChunks_spec (k := 0) hr hC hj
+      refine ⟨lb, ?_, ?_⟩
+      · rw [Nat.zero_add] at hres
+        simpa [NatMap.getD, hst i hi] using hres
+      · rw [hF, List.getElem?_toArray, chunkOff, ← hfirst, Nat.add_assoc,
+          List.getElem?_append_right (by omega)]
+        simpa using hbody
+    · intro hmf hoff1 pb hpb
+      cases i with
+      | zero =>
+        cases hcsL : cs with
+        | nil => simp [hcsL] at hC
+        | cons hd tl =>
+          rw [hcsL] at hC hno0
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hC
+          subst hd
+          exact (List.all_eq_true.mp hno0) pb hpb
+      | succ i' =>
+        have hge2 : 2 ≤ chunkOff first cs (i' + 1) := hfirstGe hmf (Nat.zero_lt_succ i') hi
+        omega
   refine ⟨⟨fun hb he => misordered_none hm hb he, hchunk, ?_, ?_, ?_⟩, by simpa using hlen, hst⟩
   · intro i j oi oj hi hj hij
     rw [chunkStarts_get] at hi hj
@@ -1215,10 +1315,14 @@ private theorem loweredRaw_of {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} 
       · cases hj
     · cases hi
   · intro i b oi hb hoi
-    obtain ⟨off, C, fr, stF, hoff, hH, -, hrun, hext, hno⟩ := hchunk hb
-    rw [hoi] at hoff
-    cases hoff
-    exact chunk_head hH (mono_blockCodeRaw hrun (labels_openSt _ _) (open_openSt _ _)) hext hno
+    obtain ⟨off, C, fr, stF, ⟨eoff, hoff, _, rfl | ⟨rfl, rfl, rfl, hlg⟩⟩, hH, -, hrun, hext, hno, _⟩ :=
+      hchunk hb
+    · rw [hoi] at hoff
+      cases hoff
+      exact .inl (chunk_head hH (mono_blockCodeRaw hrun (labels_openSt _ _) (open_openSt _ _)) hext hno)
+    · rw [hoi] at hoff
+      cases hoff
+      exact .inr ⟨rfl, rfl, hlg, chunk_head hH (mono_blockCodeRaw hrun (labels_openSt _ _) (open_openSt _ _)) hext hno⟩
   · intro b0 hb0
     have h0 : 0 < cs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.1 hb0).1
     refine ⟨first, by simpa [chunkOff] using hst 0 h0, ?_⟩
@@ -1226,10 +1330,30 @@ private theorem loweredRaw_of {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} 
     · exact .inl ⟨h1, h2, h3⟩
     · exact .inr (.inl h)
 
-/-- A lowered function has no prepended `ptrEq` guard at Block `0`. -/
+/-- A lowered function has no `PtrEq` entry guard or loop-header guard. -/
 def LoweredRaw.Unguarded (F : Lir.Func) (starts : NatMap Nat) : Prop :=
-  ∀ pa pb, starts.get? 0 ≠ some 0 →
-    F.blocks[0]? ≠ some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ }
+  (∀ pa pb, starts.get? 0 ≠ some 0 →
+    F.blocks[0]? ≠ some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ }) ∧
+  (∀ fd b0, fd.blocks[0]? = some b0 → ¬ LoopGuardAtRaw fd F b0 starts)
+
+/-- `LoopGuardAtRaw` transfers between any two `starts` maps witnessing `LoweredRaw` for the same
+function. -/
+theorem loopGuardAtRaw_of_lowered {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
+    {b0 : Cfg.Block} {F : Lir.Func} {starts starts0 : NatMap Nat}
+    (hb0 : fd.blocks[0]? = some b0) (layout0 : LoweredRaw R f fd F starts0)
+    (hlg : LoopGuardAtRaw fd F b0 starts) :
+    LoopGuardAtRaw fd F b0 starts0 := by
+  have hstart0 : starts0.get? 0 = some 1 := by
+    obtain ⟨o0, ho0, h1 | h2 | ⟨_, _, hbr, _⟩ | h5⟩ := layout0.entry hb0
+    · rw [hlg.1] at h1; cases h1.1
+    · have hj := h2.2.1
+      rw [hlg.2.2.1, Option.some.injEq] at hj
+      have ht := congrArg Lir.Block.term hj
+      simp only [Lir.Term.jump.injEq, Lir.Edge.mk.injEq] at ht
+      rw [ht.1]; exact ho0
+    · rw [hlg.2.2.1] at hbr; cases hbr
+    · exact h5.2.1
+  exact ⟨hlg.1, hstart0, hlg.2.2⟩
 
 /-- **`LowerRaw.functionRaw'` lays its function out as `LoweredRaw` says, without a `ptrEq` guard.** -/
 theorem functionRaw'_lowered_unguarded {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
@@ -1262,19 +1386,30 @@ theorem functionRaw'_lowered_unguarded {R : LowerRaw.RawTables} {f : Nat} {fd : 
         | ok v =>
           obtain ⟨cs, fr'⟩ := v
           simp only [hc] at h
-          cases hr : resolveChunks f (chunkStarts 0 cs).1 cs.zipIdx with
-          | error e => simp [hr] at h
-          | ok body =>
-            simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-            obtain ⟨rfl, rfl⟩ := h
-            have hres := loweredRaw_of
-              (F := { name, params := b0.params.map (·.1), results := 1, blocks := body.toArray, conv })
-              (entry := []) (first := 0) hm (by rw [hmerged]; exact hc) hr
-              (Nat.le_of_eq hsupOf) rfl rfl (fun {b0'} hb0' => by
-                rw [hb0] at hb0'; cases hb0'; exact .inl ⟨hmerged, rfl, rfl⟩)
-            refine ⟨_, hres.1, fun pa pb hne _ => ?_⟩
-            have h0 : 0 < cs.length := by rw [hres.2.1]; exact (List.getElem?_eq_some_iff.1 hb0).1
-            exact hne (by simpa [chunkOff] using hres.2.2 0 h0)
+          cases hno0 : (cs.headD []).all (fun b => b.term.noLoc0) with
+          | false =>
+            rw [hno0] at h
+            simp [throw, throwThe, MonadExceptOf.throw] at h
+          | true =>
+            rw [hno0] at h
+            simp only [↓reduceIte, pure, Except.pure] at h
+            cases hr : resolveChunks f (chunkStarts 0 cs).1 cs.zipIdx with
+            | error e => simp [hr] at h
+            | ok body =>
+              simp only [hr, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              have hres := loweredRaw_of
+                (F := { name, params := b0.params.map (·.1), results := 1, blocks := body.toArray, conv })
+                (entry := []) (first := 0) hm (by rw [hmerged]; exact hc) hno0 hr
+                (Nat.le_of_eq hsupOf) rfl rfl (fun {b0'} hb0' => by
+                  rw [hb0] at hb0'; cases hb0'; exact .inl ⟨hmerged, rfl, rfl⟩)
+              refine ⟨_, hres.1, ⟨fun pa pb hne _ => ?_, fun fd' b0' _ hlg => ?_⟩⟩
+              · have h0 : 0 < cs.length := by rw [hres.2.1]; exact (List.getElem?_eq_some_iff.1 hb0).1
+                exact hne (by simpa [chunkOff] using hres.2.2 0 h0)
+              · have h0 : 0 < cs.length := by rw [hres.2.1]; exact (List.getElem?_eq_some_iff.1 hb0).1
+                have hs0 : (chunkStarts 0 cs).1.get? 0 = some 0 := by simpa [chunkOff] using hres.2.2 0 h0
+                have h1 := hlg.2.1
+                rw [hs0] at h1; cases h1
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         cases hc : LowerRaw.chunksRaw f R (useCounts fd) false fd.blocks.zipIdx (sup + b0.params.length) with
@@ -1282,31 +1417,66 @@ theorem functionRaw'_lowered_unguarded {R : LowerRaw.RawTables} {f : Nat} {fd : 
         | ok v =>
           obtain ⟨cs, fr'⟩ := v
           simp only [hc] at h
-          cases hr : resolveChunks f (chunkStarts 1 cs).1 cs.zipIdx with
-          | error e => simp [hr] at h
-          | ok body =>
-            simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-            obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨hlen, -⟩ := chunksRaw_spec (k := 0) hc
-            have h0 : 0 < cs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.1 hb0).1
-            have hs0 : (chunkStarts 1 cs).1.getD 0 1 = 1 := by
-              simp [NatMap.getD, chunkStarts_get, h0, chunkOff]
-            let params' := (List.range b0.params.length).map (sup + ·)
-            let entryBlk : Lir.Block := { term := .jump { target := (chunkStarts 1 cs).1.getD 0 1, args := params'.map .v } }
-            have hres := loweredRaw_of
-              (F := { name, params := params', results := 1, blocks := (entryBlk :: body).toArray, conv })
-              (entry := [entryBlk]) (first := 1) hm (by rw [hmerged]; exact hc) hr
-              (by rw [hsupOf]; omega) rfl rfl (fun {b0'} hb0' => by
-                rw [hb0] at hb0'; cases hb0'
-                refine .inr ⟨hmerged, by simp [entryBlk, hs0], by omega, ?_, ?_, by simp [params']⟩
-                · exact List.Pairwise.map _ (fun a b h e => h (by simp at e; omega)) List.nodup_range
-                · intro p hp
-                  simp only [params', List.mem_map, List.mem_range] at hp
-                  obtain ⟨a, -, rfl⟩ := hp
-                  rw [hsupOf]
-                  omega)
-            refine ⟨_, hres.1, fun pa pb _ hbr => ?_⟩
-            simp at hbr
+          cases hno0 : (cs.headD []).all (fun b => b.term.noLoc0) with
+          | false =>
+            rw [hno0] at h
+            simp [throw, throwThe, MonadExceptOf.throw] at h
+          | true =>
+            rw [hno0] at h
+            simp only [↓reduceIte, pure, Except.pure] at h
+            cases hr : resolveChunks f (chunkStarts 1 cs).1 cs.zipIdx with
+            | error e => simp [hr] at h
+            | ok body =>
+              simp only [hr, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨hlen, hcs⟩ := chunksRaw_spec (k := 0) hc
+              have h0 : 0 < cs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.1 hb0).1
+              have hs01 : (chunkStarts 1 cs).1.get? 0 = some 1 := by
+                simp [chunkStarts_get, h0, chunkOff]
+              have hs0 : (chunkStarts 1 cs).1.getD 0 1 = 1 := by
+                simp [NatMap.getD, hs01]
+              let params' := (List.range b0.params.length).map (sup + ·)
+              let entryBlk : Lir.Block := { term := .jump { target := (chunkStarts 1 cs).1.getD 0 1, args := params'.map .v } }
+              have hres := loweredRaw_of
+                (F := { name, params := params', results := 1, blocks := (entryBlk :: body).toArray, conv })
+                (entry := [entryBlk]) (first := 1) hm (by rw [hmerged]; exact hc) hno0 hr
+                (by rw [hsupOf]; omega) rfl rfl (fun {b0'} hb0' => by
+                  rw [hb0] at hb0'; cases hb0'
+                  refine .inr ⟨hmerged, by simp [entryBlk, hs0], by omega, ?_, ?_, by simp [params']⟩
+                  · exact List.Pairwise.map _ (fun a b h e => h (by simp at e; omega)) List.nodup_range
+                  · intro p hp
+                    simp only [params', List.mem_map, List.mem_range] at hp
+                    obtain ⟨a, -, rfl⟩ := hp
+                    rw [hsupOf]
+                    omega)
+              refine ⟨_, hres.1, ⟨fun pa pb _ hbr => by simp at hbr, fun fd' b0' _ hlg => ?_⟩⟩
+              obtain ⟨_, _, _, _, _, _, pfx, gp, ga, gb, _, _, hgtP, _, _, hga, _, hbr1⟩ := hlg
+              obtain ⟨C0, fr0, stF0, hC0, _, hrun0, hcb0⟩ := hcs hb0
+              obtain ⟨hext0, hnoOpen0, -⟩ := chunkBlocks_ok hcb0
+              have h0H : Holds f { name, params := params', results := 1, blocks := (entryBlk :: body).toArray, conv }
+                  1 (chunkStarts 1 cs).1 C0 := by
+                intro j b' hj
+                obtain ⟨lb, hresR, hbodyR⟩ := resolveChunks_spec (k := 0) hr hC0 hj
+                refine ⟨lb, ?_, ?_⟩
+                · rw [Nat.zero_add] at hresR
+                  simpa [NatMap.getD, hs01] using hresR
+                · simpa [List.getElem?_toArray, List.getElem?_cons_succ, Nat.add_comm] using hbodyR
+              obtain ⟨tb, htb1, htbP⟩ := chunk_head h0H
+                (mono_blockCodeRaw hrun0 (labels_openSt _ _) (open_openSt _ _)) hext0 hnoOpen0
+              have htbEq := Option.some.inj (htb1.symm.trans hbr1)
+              have hgpEq : gp = b0.params.map Prod.fst := by
+                have := congrArg Lir.Block.params htbEq
+                simpa [htbP, headParams, hmerged] using this.symm
+              have hgaMem : ga ∈ gp := List.mem_of_getElem? hga
+              have hgaLt : ga < sup := hsupOf ▸ param_lt_supOf_raw hb0 (hgpEq ▸ hgaMem)
+              have hp0Pos : 0 < b0.params.length := by
+                have := (List.getElem?_eq_some_iff.mp hga).1
+                have := congrArg List.length hgpEq
+                simp at this; omega
+              have hsupMem : sup ∈ params' := by
+                simp only [params', List.mem_map, List.mem_range]
+                exact ⟨0, hp0Pos, by omega⟩
+              exact Nat.lt_asymm hgaLt (hgtP ga hgaMem sup hsupMem)
 
 /-- **`LowerRaw.functionRaw'` lays its function out as `LoweredRaw` says.** -/
 theorem functionRaw'_lowered {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
@@ -1397,7 +1567,7 @@ theorem functionRaw_params {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} {co
     unfold Lir.Func.splitCriticalEdges; dsimp only; split <;> rfl
   refine ⟨?_, hspC⟩
   rw [hspP]
-  obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩ | ⟨_, _, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩⟩ := hL.entry h0
+  obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩ | ⟨_, _, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩ | hlg⟩ := hL.entry h0
   · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
     exact congrArg List.length hp
   · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
@@ -1406,6 +1576,8 @@ theorem functionRaw_params {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} {co
     exact congrArg List.length hp
   · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
     exact hp
+  · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
+    exact hlg.2.2.2.2.2.1
 
 /-- A function lowered by `LowerRaw.functionRaw'` has at least one block. -/
 theorem functionRaw'_ne_nil {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
@@ -1423,10 +1595,9 @@ theorem functionRaw'_ne_nil {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
       | cons c l => simp only [hbl, List.head?_cons, Option.some.injEq] at hb; simp [hb]
   obtain ⟨b0, hb0⟩ := hb0
   obtain ⟨o0, ho0, _⟩ := hL.entry hb0
-  obtain ⟨tb, htb, _⟩ := hL.head hb0 ho0
-  intro hnil
-  subst hnil
-  simp at htb
+  rcases hL.head hb0 ho0 with ⟨tb, htb, _⟩ | ⟨_, _, _, tb, htb, _⟩
+  · intro hnil; subst hnil; simp at htb
+  · intro hnil; subst hnil; simp at htb
 
 /-- **Single-function pruning simulation for `LowerRaw`**: from unpruned `raw` to pruned
 `pruneWith (reachable raw) raw`. -/
@@ -1481,7 +1652,8 @@ def CursorRaw (R : LowerRaw.RawTables) (P : Cfg.Program) (lp : Lir.Program)
     (starts : NatMap Nat) (off : Nat) (chunk : List PBlock) (state final : St),
     P.fun? source.fn = some fd ∧ fd.blocks[source.blk]? = some block ∧
     lp.funcs[source.fn]? = some function ∧ LoweredRaw R source.fn fd function starts ∧
-    starts.get? source.blk = some off ∧ Holds source.fn function off starts chunk ∧
+    (∃ eoff, starts.get? source.blk = some eoff ∧ eoff ≤ off) ∧
+    Holds source.fn function off starts chunk ∧
     (restActRaw source.fn R (useCounts fd) source.blk block source.rest).run state = .ok ((), final) ∧
     Ext chunk final ∧ Labels state ∧ Open state ∧ supOf fd ≤ state.fresh ∧
     (∃ pre, pre ++ source.rest = block.body) ∧
@@ -1499,19 +1671,47 @@ theorem CursorRaw.head {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Prog
     (sourceLookup : P.fun? f = some fd) (targetLookup : lp.funcs[f]? = some function)
     (layout : LoweredRaw R f fd function starts)
     (blockLookup : fd.blocks[i]? = some block) (start : starts.get? i = some offset)
+    (hnoLoop : i = 0 → ¬ LoopGuardAtRaw fd function block starts)
     (sourceEnv : Own.Env) (targetEnv : Lir.Env) :
     CursorRaw R P lp { fn := f, blk := i, rest := block.body, env := sourceEnv }
       { fn := f, label := offset, pos := 0, env := targetEnv } := by
-  obtain ⟨off, chunk, fresh, final, hoff, held, supply, lowering, extension, _⟩ := layout.chunk blockLookup
-  rw [start] at hoff
-  cases hoff
-  refine ⟨fd, block, function, starts, offset, chunk, openSt fresh (headParams fd i block), final,
-    sourceLookup, blockLookup, targetLookup, layout, start, held, ?_, extension,
-    labels_openSt _ _, open_openSt _ _, supply, ⟨[], rfl⟩, rfl, ?_, ?_⟩
-  · rw [restRaw_body]
-    exact lowering
-  · simp [openSt]
-  · simp [openSt]
+  obtain ⟨off, chunk, fresh, final, ⟨eoff, hoff, _, rfl | ⟨rfl, _, _, hlg⟩⟩, held, supply, lowering, extension, _⟩ :=
+    layout.chunk blockLookup
+  · rw [start] at hoff
+    cases hoff
+    refine ⟨fd, block, function, starts, offset, chunk, openSt fresh (headParams fd i block), final,
+      sourceLookup, blockLookup, targetLookup, layout, ⟨offset, start, Nat.le_refl _⟩, held, ?_, extension,
+      labels_openSt _ _, open_openSt _ _, supply, ⟨[], rfl⟩, rfl, ?_, ?_⟩
+    · rw [restRaw_body]
+      exact lowering
+    · simp [openSt]
+    · simp [openSt]
+  · exact absurd hlg (hnoLoop rfl)
+
+theorem CursorRaw.head_loop {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Program}
+    {f : Nat} {fd : Cfg.Fun} {block : Cfg.Block}
+    {function : Lir.Func} {starts : NatMap Nat}
+    (sourceLookup : P.fun? f = some fd) (targetLookup : lp.funcs[f]? = some function)
+    (layout : LoweredRaw R f fd function starts)
+    (blockLookup : fd.blocks[0]? = some block)
+    (hlg : LoopGuardAtRaw fd function block starts)
+    (sourceEnv : Own.Env) (targetEnv : Lir.Env) :
+    CursorRaw R P lp { fn := f, blk := 0, rest := block.body, env := sourceEnv }
+      { fn := f, label := 3, pos := 0, env := targetEnv } := by
+  obtain ⟨off, chunk, fresh, final, ⟨eoff, hoff, _, rfl | ⟨_, heoff, rfl, _⟩⟩, held, supply, lowering, extension, hnoOpen, _⟩ :=
+    layout.chunk blockLookup
+  · exfalso
+    rw [hlg.2.1] at hoff; cases hoff
+    obtain ⟨tb, htb, htp⟩ :=
+      chunk_head held (mono_blockCodeRaw lowering (labels_openSt _ _) (open_openSt _ _)) extension hnoOpen
+    exact not_loopGuardAtRaw_of_head1 blockLookup htb htp hlg
+  · refine ⟨fd, block, function, starts, 3, chunk, openSt fresh (headParams fd 0 block), final,
+      sourceLookup, blockLookup, targetLookup, layout, ⟨1, hlg.2.1, by decide⟩, held, ?_, extension,
+      labels_openSt _ _, open_openSt _ _, supply, ⟨[], rfl⟩, rfl, ?_, ?_⟩
+    · rw [restRaw_body]
+      exact lowering
+    · simp [openSt]
+    · simp [openSt]
 
 /-- **Helper: `natWord` is injective on `Nat`.** -/
 private theorem natWord_inj {p q : Nat} {w : Word}
@@ -5089,6 +5289,8 @@ structure ArrLayoutOkParts (F : Fir.Program) (L : Cfg.Rc.Raw.ArrLayout) : Prop w
   retOk : ∀ {f : Fir.FunId} {fd : Fir.Fun} {w : Src.Width},
     F.fun? f = some fd → L.retWidth f = some w →
     (!F.exports.contains f) = true ∧ Cfg.Rc.Raw.natFitOk (L.cert.fn f).ret w = true
+  shapeVarsOk : ∀ {f : Fir.FunId} {fd : Fir.Fun} {x : Fir.Var},
+    F.fun? f = some fd → fd.vars ≤ x → (L.cert.fn f).var x = .any
   arrCodeOk : ∀ {f : Fir.FunId} {fd : Fir.Fun}, F.fun? f = some fd →
     Cfg.Rc.Raw.arrCodeConsistent F L.cert (L.cert.fn f) fd.body = true
   exportsOk : ∀ {f : Fir.FunId} {fd : Fir.Fun}, f ∈ F.exports → F.fun? f = some fd →
@@ -5096,8 +5298,8 @@ structure ArrLayoutOkParts (F : Fir.Program) (L : Cfg.Rc.Raw.ArrLayout) : Prop w
       ∀ p ∈ fd.params, L.varWidth f p.1 = none ∧ (L.cert.fn f).var p.1 = .any
 
 /-- **`arrLayoutOk_parts`**: unpacks `Cfg.Rc.Raw.arrLayoutOk F L = true` into `Fir.Shape.Checked`,
-`allBoxedTableOk`, per-function `codeFlowsData`, `varsOk`, `retOk`, `arrCodeConsistent`, and
-`exportsOk`. -/
+`allBoxedTableOk`, per-function `codeFlowsData`, `varsOk`, `retOk`, `shapeVarsOk`,
+`arrCodeConsistent`, and `exportsOk`. -/
 theorem arrLayoutOk_parts {F : Fir.Program} {L : Cfg.Rc.Raw.ArrLayout}
     (h : Cfg.Rc.Raw.arrLayoutOk F L = true) : ArrLayoutOkParts F L := by
   unfold Cfg.Rc.Raw.arrLayoutOk at h
@@ -5106,19 +5308,27 @@ theorem arrLayoutOk_parts {F : Fir.Program} {L : Cfg.Rc.Raw.ArrLayout}
   unfold Fir.ShapeInfer.flowsOkArr at hflows
   simp only [Bool.and_eq_true, List.all_eq_true] at hflows
   obtain ⟨hallBox, hflowsFuns⟩ := hflows
-  refine ⟨Fir.Proof.Shape.check_checked hchk, hallBox, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨Fir.Proof.Shape.check_checked hchk, hallBox, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro f fd hfd
     exact hflowsFuns (f, fd) (NatMap.mem_toList hfd)
   · intro f fd x w hfd hvw
     have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
     have hvm : (L.vars.getD f .leaf).get? x = some w := hvw
     have hmem : (x, w) ∈ (L.vars.getD f .leaf).toList := NatMap.mem_toList hvm
-    exact hfun.1.1 (x, w) hmem
+    exact hfun.1.1.1 (x, w) hmem
   · intro f fd w hfd hrw
     have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
-    have hret := hfun.1.2
+    have hret := hfun.1.1.2
     simp only [hrw, Bool.and_eq_true] at hret
     exact hret
+  · intro f fd x hfd hge
+    have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
+    unfold Fir.Shape.FunShapes.var Src.NatMap.getD
+    cases hx : ((L.cert.fn f).vars).get? x with
+    | none => rfl
+    | some σ =>
+      have hlt : x < fd.vars := of_decide_eq_true (hfun.1.2 (x, σ) (NatMap.mem_toList hx))
+      exact absurd hlt (Nat.not_lt_of_ge hge)
   · intro f fd hfd
     have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
     exact hfun.2

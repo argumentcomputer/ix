@@ -24,7 +24,7 @@ theorem bind_layout {F : Fir.Program} {P : Program} {source : Cfg.Frame} {ρ : O
     (skeleton P.base.size first code F.ctors slotBase) at layout
   change source.rest = .bind x (Own.immRhs rhs) :: spine (skeleton P.base.size first code F.ctors slotBase) at cursor
   refine ⟨_, cursor, fd, scope, params, .bind x (Own.immRhs rhs) :: acc, next, first, x+1, slotBase,
-    lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x value, ?_, vb.1,
+    lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x value, ?_, ⟨vb.1, loSlot.2⟩,
     slotSub.insert_var vb.1 value, scopedNames.2, vb.2, rc, ?_⟩
   · intro y actual found
     by_cases equal : y = x

@@ -179,9 +179,11 @@ theorem lib_release_step
     (cursor : CellsCursor (libTablesOf F P pairs slow) (consumed P pairs) lp' source target)
     {d x : Nat} {out : Cfg.Instr} {tail : List Cfg.Instr} (head : source.rest = out :: tail)
     (hform : ((cellsL F P).varWidth source.fn x = none ∧
+        ArrayNative.isImmShape P (cellsL F P).cert (((cellsL F P).cert.fn source.fn).var x) = false ∧
         ArrayNative.staticDrop (cellsL F P) U source.fn x = false ∧
         out = marker P.base.size d (.dec x)) ∨
       ((cellsL F P).varWidth source.fn x = none ∧
+        ArrayNative.isImmShape P (cellsL F P).cert (((cellsL F P).cert.fn source.fn).var x) = false ∧
         ArrayNative.staticDrop (cellsL F P) U source.fn x = true ∧
         out = .bind d (.fir (.call (ArrayNative.freeLeafId (layoutOf P)) [.var x]))))
     (dummy : (libTablesOf F P pairs slow).varWidth source.fn d = none)
@@ -211,7 +213,7 @@ theorem lib_release_step
         { source with rest := tail } afterF.env := by
   have tagged : (libTablesOf F P pairs slow).varWidth source.fn x = none := by
     rw [libTablesOf_varWidth]; rcases hform with ⟨hw, _⟩ | ⟨hw, _⟩ <;> exact hw
-  rcases hform with ⟨_, _, rfl⟩ | ⟨_, hsd, rfl⟩
+  rcases hform with ⟨_, _, _, rfl⟩ | ⟨_, _, hsd, rfl⟩
   · exact cells_dec_step (d := d) (x := x) (g := P.base.size + 1)
       (tail := tail) lookup cursor head (cellsTablesOf_dec_abi F P pairs slow).1
       (cellsTablesOf_dec_abi F P pairs slow).2 tagged dummy prog.runtime.decWrap
@@ -263,12 +265,12 @@ theorem lib_inc_result (facts : CellsFunFacts F bodies P pairs slow)
   have nf : tail = [] → ∀ block, function.blocks[source.blk]? = some block →
       fusable (libTablesOf F P pairs slow).base (useCounts function) block = none := by
     intro ht
-    rcases cellsConsume_inc hout with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    rcases cellsConsume_inc hout with ⟨_, _, rfl⟩ | ⟨_, rfl⟩
     · exact LibConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
         (by rw [head, ht]) hout (fun _ _ h => by cases h)
     · exact LibConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
         (by rw [head, ht]) hout (fun _ _ h => by cases h)
-  rcases cellsConsume_inc hout with ⟨hw, rfl⟩ | ⟨hw, rfl⟩
+  rcases cellsConsume_inc hout with ⟨hw, _, rfl⟩ | ⟨hw, rfl⟩
   · have tagged : (libTablesOf F P pairs slow).varWidth source.fn x = none := by
       rw [libTablesOf_varWidth]; exact hw
     rcases cells_inc_step (W := cellsW F P)
@@ -345,15 +347,38 @@ theorem lib_inc_result (facts : CellsFunFacts F bodies P pairs slow)
           function { source with rest := tail } afterF mem' context base bump limit regionBytes
           slots lists callers sourceLookup activation heap')
     · exact CellsResultAt.of_failsHeap (FailsHeap.libStopped prog.libStopped failed)
-  · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
-    have hraw : (libTablesOf F P pairs slow).varWidth source.fn x = some sw := by
-      rw [libTablesOf_varWidth]; exact hsw
-    obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
-    obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
+  · have hnoLoc : ∀ l, value ≠ .loc l := by
+      rcases hw with hw | himm
+      · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
+        have hraw : (libTablesOf F P pairs slow).varWidth source.fn x = some sw := by
+          rw [libTablesOf_varWidth]; exact hsw
+        obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
+        obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
+        intro l h; cases h
+      · have hav : Γ.avail x = true := by
+          unfold Own.Plain.Ctx.inc at hinc
+          split at hinc
+          · cases hinc
+          · split at hinc
+            · rename_i hi; simp [Own.Plain.Ctx.avail_eq, hi]
+            · split at hinc
+              · rename_i hp; simp [Own.Plain.Ctx.avail_eq, hp]
+              · split at hinc
+                · rename_i hp; simp [Own.Plain.Ctx.avail_eq, hp]
+                · split at hinc
+                  · rename_i hb; simp [Own.Plain.Ctx.avail_eq, hb]
+                  · split at hinc <;> cases hinc
+        obtain ⟨v', w', hv', hfw', hden'⟩ := before.owned.den x hav
+        have hveq : v' = value := Option.some.inj (hv'.symm.trans ownLookup)
+        subst hveq
+        exact isImmShape_no_loc himm hden' (before.shape.envOk x w' hfw') heap.arr.compatible
     have hH : H' = H := by
-      simp only [Own.Plain.evalAction, ownLookup, Own.Rc.inc, Own.Rc.changeCount,
-        Sem.Result.ofOption, Sem.Result.ok.injEq] at ownAction
-      exact ownAction.symm
+      cases hv : value with
+      | loc l => exact absurd hv (hnoLoc l)
+      | lit _ | ctor0 _ | erased =>
+        simp only [Own.Plain.evalAction, ownLookup, hv, Own.Rc.inc, Own.Rc.changeCount,
+          Sem.Result.ofOption, Sem.Result.ok.injEq] at ownAction
+        exact ownAction.symm
     subst H'
     have hlt : source.fn < P.base.size := by
       rw [generate_size (checkScopedProgramN_generate adm.scopedProgram)]
@@ -386,7 +411,11 @@ theorem lib_inc_result (facts : CellsFunFacts F bodies P pairs slow)
       have hsame : Own.Rc.holdRoots external (roots ++ slotVals) =
           Own.Rc.holdRoots external (owned' ++ slotVals) := funext fun l => by
         have h1 := refsAll l
-        simp only [holdRoots, refsIn, refsIn_append, reduceCtorEq, ↓reduceIte] at h1 ⊢; omega
+        have hrv0 : refsIn l [value] = 0 := by
+          cases hv : value with
+          | loc l' => exact absurd hv (hnoLoc l')
+          | lit _ | ctor0 _ | erased => simp [refsIn]
+        simp only [holdRoots, refsIn, refsIn_append] at h1 hrv0 ⊢; omega
       have heap' : CellsHeapState P pairs H addresses mem' external (owned' ++ slotVals) context
           base bump' limit regionBytes slots' lists' :=
         (CellsHeapState.of_slowHeap slowStep.inv).1.congr_roots hsame
@@ -498,7 +527,7 @@ theorem lib_dec_result (facts : CellsFunFacts F bodies P pairs slow)
   have nf : tail = [] → ∀ block, function.blocks[source.blk]? = some block →
       fusable (libTablesOf F P pairs slow).base (useCounts function) block = none := by
     intro ht
-    rcases cellsConsume_dec hout with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩
+    rcases cellsConsume_dec hout with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩
     · exact LibConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
         (by rw [head, ht]) hout (fun _ _ h => by cases h)
     · exact LibConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
@@ -604,13 +633,23 @@ theorem lib_dec_result (facts : CellsFunFacts F bodies P pairs slow)
         (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
         function { source with rest := tail } afterF mem' context base bump limit regionBytes
         slots' lists' callers sourceLookup activation heap')
-  · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
-    have hraw : (libTablesOf F P pairs slow).varWidth source.fn x = some sw := by
-      rw [libTablesOf_varWidth]; exact hsw
-    obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
-    obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
-    have hd0 : Own.Rc.dropAll H [.lit (.nat nv)] = some H := by
-      simp [Own.Rc.dropAll, Own.Rc.releaseOne]
+  · have hnoLoc : ∀ l, value ≠ .loc l := by
+      rcases hw with hw | himm
+      · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
+        have hraw : (libTablesOf F P pairs slow).varWidth source.fn x = some sw := by
+          rw [libTablesOf_varWidth]; exact hsw
+        obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
+        obtain ⟨nv, rfl, _, _⟩ := RawW.RawValW.lit hrv
+        intro l h; cases h
+      · obtain ⟨Γ₁, ht, _⟩ := Own.Plain.Ctx.dec_ok hdec
+        obtain ⟨v', w', hv', hfw', hden'⟩ := before.owned.den x (rcCtx_take_avail ht)
+        have hveq : v' = value := Option.some.inj (hv'.symm.trans ownLookup)
+        subst hveq
+        exact isImmShape_no_loc himm hden' (before.shape.envOk x w' hfw') heap.arr.compatible
+    have hd0 : Own.Rc.dropAll H [value] = some H := by
+      cases hv : value with
+      | loc l => exact absurd hv (hnoLoc l)
+      | lit _ | ctor0 _ | erased => simp [Own.Rc.dropAll, Own.Rc.releaseOne]
     have hH : H' = H := by
       simp only [Own.Plain.evalAction, ownLookup, hd0, Sem.Result.ofOption,
         Sem.Result.ok.injEq] at ownAction
@@ -647,7 +686,11 @@ theorem lib_dec_result (facts : CellsFunFacts F bodies P pairs slow)
       have hsame : Own.Rc.holdRoots external (roots ++ slotVals) =
           Own.Rc.holdRoots external (owned' ++ slotVals) := funext fun l => by
         have h1 := refs l
-        simp only [holdRoots, refsIn, refsIn_append, reduceCtorEq, ↓reduceIte] at h1 ⊢; omega
+        have hrv0 : refsIn l [value] = 0 := by
+          cases hv : value with
+          | loc l' => exact absurd hv (hnoLoc l')
+          | lit _ | ctor0 _ | erased => simp [refsIn]
+        simp only [holdRoots, refsIn, refsIn_append] at h1 hrv0 ⊢; omega
       have heap' : CellsHeapState P pairs H addresses mem' external (owned' ++ slotVals) context
           base bump' limit regionBytes slots' lists' :=
         (CellsHeapState.of_slowHeap slowStep.inv).1.congr_roots hsame
@@ -746,7 +789,7 @@ theorem lib_dropSlot_result (s : Nat)
   have words0 : FusedWords addresses (fun _ => True) (funcFirst bodies source.fn sourceFunction)
       source.env target.env :=
     { dom := before.frame.env.words.dom, word := fun _ hD => (hD trivial).elim }
-  obtain ⟨first, slotBase, tail, head, after, slotSub, hfirst, absent⟩ :=
+  obtain ⟨first, slotBase, tail, head, after, slotSub, hslotGe, hfirst, absent⟩ :=
     cells_dropSlot_marker adm.scopedProgram before.layout sourceLookup words0
   have frameLookup : source.env.get? (slotBase + s) = some sv := slotSub sv hsv
   have hdropH : Own.Rc.dropAll H [sv] = some H' := by
@@ -793,7 +836,7 @@ theorem lib_dropSlot_result (s : Nat)
   · have nf : tail = [] → ∀ block, function.blocks[source.blk]? = some block →
         fusable (libTablesOf F P pairs slow).base (useCounts function) block = none := by
       intro ht
-      rcases hcounted with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+      rcases hcounted with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩
       · exact LibConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
           (by rw [head, ht]) hout (fun _ _ h => by cases h)
       · exact LibConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
@@ -866,12 +909,18 @@ theorem lib_dropSlot_result (s : Nat)
         uniqVars live Γ' Δ sourceEnv ownedEnv roots lex ownedJoins sourceFunction function
         { source with rest := tail } afterF mem' context base bump limit regionBytes slots' lists'
         callers sourceLookup activation heap')
-  · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
-    have hraw : (libTablesOf F P pairs slow).varWidth source.fn (slotBase + s) = some sw := by
-      rw [libTablesOf_varWidth]; exact hsw
-    obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
-    obtain ⟨nv, hnv, _, _⟩ := RawW.RawValW.lit hrv
-    exact absurd hnv (notLit _)
+  · rcases hw with hw | himm
+    · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
+      have hraw : (libTablesOf F P pairs slow).varWidth source.fn (slotBase + s) = some sw := by
+        rw [libTablesOf_varWidth]; exact hsw
+      obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
+      obtain ⟨nv, hnv, _, _⟩ := RawW.RawValW.lit hrv
+      exact absurd hnv (notLit _)
+    · have hany : (((cellsL F P).cert.fn source.fn).var (slotBase + s)) = .any := by
+        rw [cellsL_cert]
+        exact (arrLayoutOk_parts adm.arrLayoutOk).shapeVarsOk sourceLookup (by omega)
+      rw [hany] at himm
+      cases himm
 
 /-- **`reset s x ctor fields uniq; k`** inside a library function. -/
 theorem lib_reset_result (facts : CellsFunFacts F bodies P pairs slow)
@@ -1749,7 +1798,7 @@ theorem lib_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : X8
     cursor, sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before.layout
   obtain ⟨bj, scope', ps, loEntry, loBody, bodyFirst, label, idEq, previous, lower,
     paramsEq, chargeRec, bodyLayout, savedSub, savedBelow, psLower, bodyLower, bodySlot, psUpper,
-    bodyNames, bodyVb, bodyRc⟩ := joins.lookup found
+    bodyNames, bodyVb, bodyRc, hbj⟩ := joins.lookup found
   let edge : Cfg.Edge := { target := bj, args, back := eo.charged }
   let block : Cfg.Block := { params, body := acc.reverse, term := .jump edge }
   have blockLookup : fd.blocks[source.blk]? = some block := by
@@ -1829,7 +1878,8 @@ theorem lib_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : X8
   rcases CellsCursor.jump_step before.frame.lookup consumedBlock position finished rfl
       consumedTarget before.frame.env (facts.immT source.fn function before.frame.lookup)
       (facts.supply source.fn sourceFunction function sourceLookup before.frame.lookup)
-      frameArgs hfit' hpw hlen hps imm' wl' inv before.running callers with
+      frameArgs hfit' hpw hlen hps imm' wl'
+      (fun _ _ _ _ h0 => absurd h0 (Nat.ne_of_gt hbj)) inv before.running callers with
     ⟨cost, offset, env', mem', bump', slots', lists', costBound, trace, nextCursor, nextEnv,
       step⟩ | failure
   · let after : Cfg.Frame := { source with
@@ -1840,7 +1890,8 @@ theorem lib_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : X8
     have restored : At F P after (Own.bindAll eo.env eo.params vs) (eo.after resto) eo.body
         .leaf := by
       refine ⟨fd, _, ps, [], bj + 1, bodyFirst, loBody, slotBase, lookup, sourceRange, bodyLayout,
-        rfl, ?_, ?_, bodySlot, SlotSub.leaf slotBase _, bodyNames, bodyVb, bodyRc, ?_⟩
+        rfl, ?_, ?_, ⟨bodySlot, loSlot.2.1, Nat.zero_lt_succ _⟩, SlotSub.leaf slotBase _, bodyNames,
+        bodyVb, bodyRc, ?_⟩
       · rw [paramsEq]; exact Cfg.Proof.Sub.bindAll savedSub _ _
       · apply Cfg.Proof.below_bindAll
           (fun y value hy => Nat.lt_of_lt_of_le (savedBelow y value hy) bodyLower) ?_ vs
@@ -1863,7 +1914,7 @@ theorem lib_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : X8
             (previous.agree agree) bodyLower paramsEq (fun _ => recCase)
             (by simpa [recCase] using bodyLayout)
             (fun y value hy => by rw [agree y (savedBelow y value hy)]; exact savedSub y value hy)
-            savedBelow psLower bodyLower bodySlot psUpper bodyNames bodyVb bodyRc
+            savedBelow psLower bodyLower bodySlot psUpper bodyNames bodyVb bodyRc hbj
           simpa [recCase] using self
     have compatible := before.frame.compatible.args (edge_live consumedBlock member) frameArgs
     have bounded := before.frame.bounded.args args frameArgs
@@ -2773,6 +2824,7 @@ theorem lib_self_entry {H : Own.Heap true} {addresses : AddressMap} {memory : X8
     {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq} {uniqVars : Src.NatSet}
     {retDun : Bool} {jDuns : Own.Plain.JDun}
     (admission : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (prog : LibProgramOk F P pairs slow lp' lp)
     (facts : CellsFunFacts F bodies P pairs slow)
     (sourceLookup : F.fun? source.fn = some sourceFunction)
     (before : LibActivation F P pairs slow lp' H addresses memory external live Γ Δ sourceEnv
@@ -2929,10 +2981,31 @@ theorem lib_self_entry {H : Own.Heap true} {addresses : AddressMap} {memory : X8
         env := Own.bindAll source.env
           (({ entryBlock with body := entryBody } : Cfg.Block).params.map Prod.fst) fields } :=
     FrameWL.bindAll before.frame.env.wl hwordT rfl rfl
+  have hloopGuard : ∀ fnLir starts,
+      lp'.funcs[source.fn]? = some fnLir →
+      LoweredCells (libTablesOf F P pairs slow) source.fn function fnLir starts →
+      edge.target = 0 → LoopGuardAt function fnLir { entryBlock with body := entryBody } starts →
+      ∀ (pfx : Nat) (wds : List Lir.Word),
+        CellSlots addresses
+          ((({ entryBlock with body := entryBody } : Cfg.Block).params.map Prod.fst).map
+            ((libTablesOf F P pairs slow).varWidth source.fn))
+          fields wds →
+        wds.length = pfx + 2 →
+        ∃ wa wb, wds[pfx]? = some wa ∧ wds[pfx + 1]? = some wb ∧ wa ≠ wb := by
+    intro fnLir starts hfnLkp _ _ hlg
+    obtain ⟨cfd, fn0, starts0, hcfd, hfn0, hlay0, hung0⟩ :=
+      prog.libFun source.fn nativeRange (library_true_of_lib before.inLib)
+    have hcfdEq : cfd = function := Option.some.inj (hcfd.symm.trans before.frame.lookup)
+    subst cfd
+    have hfnEq : fn0 = fnLir := Option.some.inj (hfn0.symm.trans hfnLkp)
+    subst fn0
+    exact False.elim (hung0.2 function _ consumedEntry
+      (loopGuardAt_of_lowered consumedEntry hlay0 hlg))
   rcases CellsCursor.jump_step before.frame.lookup consumedBlock position finished rfl
       consumedEntry before.frame.env (facts.immT source.fn function before.frame.lookup)
       (facts.supply source.fn sourceFunction function sourceLookup before.frame.lookup)
-      frameArgs hfit hpw hlen hps imm' wl' (heap.slowHeap balance) before.running callers with
+      frameArgs hfit hpw hlen hps imm' wl' hloopGuard (heap.slowHeap balance)
+      before.running callers with
     ⟨cost, offset, env', mem', bump', slots', lists', costBound, trace, nextCursor, nextEnv,
       step⟩ | failure
   · rw [psEq] at nextCursor nextEnv
@@ -3079,7 +3152,7 @@ theorem lib_self_tail {clock : Nat}
       F.ctors retUniq priv ((cellsL F P).retWidth source.fn) ((cellsW F P).ret source.fn)
       ((cellsL F P).cert, ((cellsL F P).cert.fn source.fn).ret)
       (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
-  rcases lib_self_entry admission facts sourceLookup before arguments sourceArgs den balance
+  rcases lib_self_entry admission prog facts sourceLookup before arguments sourceArgs den balance
       hbrw huniq hdun hprivArgs hvalsOk hrepsOk arity heap callers with
     ⟨⟨afn, ablk, arest, aenv⟩, final, cost, body, mem', bump', slots', lists', erased,
       activation, sameFn, trace, cost1, step⟩ | failure

@@ -165,7 +165,7 @@ theorem cells_ensureUnique_continuation {F : Fir.Program} {P : Program} {fr : Cf
     Cfg.Proof.spine (skeleton P.base.size first k F.ctors slotBase) at cursor
   refine ⟨_, cursor, fun v => ?_⟩
   refine ⟨fd, scope, params, ensureUniqMarker P.base.size dst src :: acc, next, first, dst + 1,
-    slotBase, lookup, range, layout, rfl, Cfg.Proof.Sub.insert env dst v, ?_, vb.1,
+    slotBase, lookup, range, layout, rfl, Cfg.Proof.Sub.insert env dst v, ?_, ⟨vb.1, loSlot.2⟩,
     slotSub.insert_var vb.1 v, scopedNames.2, vb.2, rc, ?_⟩
   · intro y value hy
     by_cases eq : y = dst

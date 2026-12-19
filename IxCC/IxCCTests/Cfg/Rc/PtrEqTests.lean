@@ -3,6 +3,9 @@ import IxCC.Cfg.Rc.ArrayInline
 import IxCC.Cfg.Rc.Auto
 import IxCC.Own.Plain.Live
 import IxCC.Own.Plain.Certificate
+import IxCC.Own.Plain.FirOpt
+import IxCC.Own.Plain.UntailBorrow
+import IxCC.Own.Plain.WordToNatFuse
 
 /-! # Certified `ptrEq` Reflexivity Discovery & LIR Entry-Guard Tests (`IxCCTests.Cfg.Rc.PtrEqTests`)
 
@@ -361,10 +364,58 @@ private def isPtrEqBranch (fn : Lir.Func) (idxA idxB : Nat) : Bool :=
     b0.body.isEmpty && b0.term == .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩
   | _, _, _ => false
 
-private def isZeroDecFastRet (fn : Lir.Func) (trueTag : Nat) : Bool :=
-  match fn.blocks[1]? with
-  | some b1 =>
-    b1.cold && b1.body.isEmpty && b1.term == .ret [.imm (Rt.ctor0Word trueTag)]
+private def termTargets (t : Lir.Term) (lbl : Nat) : Bool :=
+  match t with
+  | .jump e => e.target == lbl
+  | .br _ _ _ _ t1 t2 => t1.target == lbl || t2.target == lbl
+  | .brOvf _ _ _ _ t1 t2 => t1.target == lbl || t2.target == lbl
+  | .ret _ | .tail _ _ | .fail _ | .trap => false
+
+mutual
+private def hasWordToNatCode : Fir.Code → Bool
+  | .bind _ (.prim (.word _ .toNat) _) _ => true
+  | .bind _ _ k => hasWordToNatCode k
+  | .jp _ _ _ b k => hasWordToNatCode b || hasWordToNatCode k
+  | .case _ alts d => hasWordToNatAlts alts || hasWordToNatOpt d
+  | .jmp _ _ | .ret _ | .tcall _ _ | .trap => false
+
+private def hasWordToNatAlts : List Fir.Alt → Bool
+  | [] => false
+  | .mk _ c :: rest => hasWordToNatCode c || hasWordToNatAlts rest
+
+private def hasWordToNatOpt : Option Fir.Code → Bool
+  | none => false
+  | some c => hasWordToNatCode c
+end
+
+private def isLoopPtrEqGuard (fn : Lir.Func) (idxA idxB : Nat) (exactBody3 : Bool := true) : Bool :=
+  let entryOk :=
+    match fn.blocks[0]? with
+    | some b0 => b0.body.isEmpty && b0.term == .jump ⟨1, fn.params.map .v⟩
+    | none => false
+  let (headerOk, bodyLbl) :=
+    match fn.blocks[1]? with
+    | some b1 =>
+      match b1.params[idxA]?, b1.params[idxB]? with
+      | some ga, some gb =>
+        if b1.params.length == fn.params.length && b1.body.isEmpty then
+          match b1.term with
+          | .br .eq .w64 (.v x) (.v y) fastE bodyE =>
+            let ok := x == ga && y == gb && fastE == ⟨2, []⟩ &&
+              bodyE.args == b1.params.map .v &&
+              (if exactBody3 then bodyE.target == 3 else bodyE.target ≥ 3)
+            (ok, bodyE.target)
+          | _ => (false, 3)
+        else (false, 3)
+      | _, _ => (false, 3)
+    | none => (false, 3)
+  let backedgeHits1 := (fn.blocks.toList.drop bodyLbl).any (fun b => termTargets b.term 1)
+  entryOk && headerOk && backedgeHits1
+
+private def isZeroDecFastRet (fn : Lir.Func) (blkIdx trueTag : Nat) : Bool :=
+  match fn.blocks[blkIdx]? with
+  | some b =>
+    b.cold && b.body.isEmpty && b.term == .ret [.imm (Rt.ctor0Word trueTag)]
   | none => false
 
 def tests : IO Unit := do
@@ -381,26 +432,26 @@ def tests : IO Unit := do
   -- 2. Plain-RC borrowed (`liveMapFull`): `ownedTaggedIdx = []`, 0-stmt fast-path return.
   let (borrows, loweredPlain) ← certLower exprProg false (forceOwned := false)
   let planPlain := PtrEq.buildPlan exprProg arrL borrows
-  expect "plain-RC borrowed: plan contains 2-arg exprEq (ownedTaggedIdx=[])"
+  expect "plain-RC borrowed: plan contains 2-arg exprEq (hasSelfTail=true, ownedTaggedIdx=[])"
     (match PtrEq.lookupEntry planPlain 2 with
-     | some e => e.prefixLen == 0 && e.trueTag == 1 && e.ownedTaggedIdx.isEmpty
+     | some e => e.prefixLen == 0 && e.trueTag == 1 && e.hasSelfTail && e.ownedTaggedIdx.isEmpty
      | none => false)
-  expect "plain-RC borrowed: plan contains 3-arg exprEqFO (ownedTaggedIdx=[])"
+  expect "plain-RC borrowed: plan contains 3-arg exprEqFO (hasSelfTail=true, ownedTaggedIdx=[])"
     (match PtrEq.lookupEntry planPlain 3 with
-     | some e => e.prefixLen == 1 && e.trueTag == 1 && e.ownedTaggedIdx.isEmpty
+     | some e => e.prefixLen == 1 && e.trueTag == 1 && e.hasSelfTail && e.ownedTaggedIdx.isEmpty
      | none => false)
   let some fn2 := loweredPlain.program.funcs[2]?
     | throw (IO.userError "FAIL PtrEqTests: missing func 2 (plain-RC)")
   let some fn3 := loweredPlain.program.funcs[3]?
     | throw (IO.userError "FAIL PtrEqTests: missing func 3 (plain-RC)")
-  expect "plain-RC borrowed: exprEq block 0 is `br .eq .w64 pa pb 1 2`"
-    (isPtrEqBranch fn2 0 1)
-  expect "plain-RC borrowed: exprEq block 1 is cold 0-stmt `ret [ctor0Word 1]`"
-    (isZeroDecFastRet fn2 1)
-  expect "plain-RC borrowed: exprEqFO block 0 is `br .eq .w64 p1 p2 1 2`"
-    (isPtrEqBranch fn3 1 2)
-  expect "plain-RC borrowed: exprEqFO block 1 is cold 0-stmt `ret [ctor0Word 1]`"
-    (isZeroDecFastRet fn3 1)
+  expect "plain-RC borrowed: self-tail exprEq guards loop header Block 1 (backedges hit Block 1)"
+    (isLoopPtrEqGuard fn2 0 1)
+  expect "plain-RC borrowed: exprEq Block 2 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isZeroDecFastRet fn2 2 1)
+  expect "plain-RC borrowed: self-tail exprEqFO guards loop header Block 1 on p1 == p2"
+    (isLoopPtrEqGuard fn3 1 2)
+  expect "plain-RC borrowed: exprEqFO Block 2 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isZeroDecFastRet fn3 2 1)
 
   -- 3. Owned-param reflexive eq (`borrows := .leaf`) on plain-RC (`exprProg`) and counted-cells
   -- (`treeProg`, matching the `CellsProduce` path): `ownedTaggedIdx = [0, 1]` and inlined decs.
@@ -435,27 +486,15 @@ def tests : IO Unit := do
       | throw (IO.userError s!"FAIL PtrEqTests: missing owned func {eq2Id} ({mode})")
     let some ownedFn3 := ownedLowered.program.funcs[eq3Id]?
       | throw (IO.userError s!"FAIL PtrEqTests: missing owned func {eq3Id} ({mode})")
-    expect s!"{mode}: 2-arg eq block 0 guards on pa == pb"
-      (match ownedFn2.blocks[0]?, ownedFn2.params[0]?, ownedFn2.params[1]? with
-       | some b0, some pa, some pb =>
-         b0.body.isEmpty &&
-         match b0.term with
-         | .br .eq .w64 (.v x) (.v y) _ _ => x == pa && y == pb
-         | _ => false
-       | _, _, _ => false)
-    expect s!"{mode}: 3-arg eqFO block 0 guards on p1 == p2"
-      (match ownedFn3.blocks[0]?, ownedFn3.params[1]?, ownedFn3.params[2]? with
-       | some b0, some pa, some pb =>
-         b0.body.isEmpty &&
-         match b0.term with
-         | .br .eq .w64 (.v x) (.v y) _ _ => x == pa && y == pb
-         | _ => false
-       | _, _, _ => false)
-    expect s!"{mode}: fast path expands dec wrappers inline (block 1 tests tag bit 1)"
-      (match ownedFn2.blocks[1]? with
-       | some b1 =>
-         b1.cold &&
-         match b1.term with
+    expect s!"{mode}: 2-arg self-tail eq guards loop header Block 1 on pa == pb"
+      (isLoopPtrEqGuard ownedFn2 0 1 (exactBody3 := false))
+    expect s!"{mode}: 3-arg self-tail eqFO guards loop header Block 1 on p1 == p2"
+      (isLoopPtrEqGuard ownedFn3 1 2 (exactBody3 := false))
+    expect s!"{mode}: loop fast path expands dec wrappers inline (Block 2 tests tag bit 1)"
+      (match ownedFn2.blocks[2]? with
+       | some b2 =>
+         b2.cold &&
+         match b2.term with
          | .br .tnz .w64 _ (.imm 1) _ _ => true
          | _ => false
        | none => false)
@@ -507,8 +546,8 @@ def tests : IO Unit := do
     (PtrEq.lookupEntry anyPlan 1).isSome
   let some anyFn1 := anyLowered.program.funcs[1]?
     | throw (IO.userError "FAIL PtrEqTests: missing func 1 (v2 .any-params)")
-  expect "v2 .any-params: lowered block 0 is `br .eq .w64 p0 p1 1 2`"
-    (isPtrEqBranch anyFn1 0 1)
+  expect "v2 .any-params: self-tail lowered exprEq guards loop header Block 1"
+    (isLoopPtrEqGuard anyFn1 0 1)
 
   -- 6. PtrEq-v2: `.prim (.arr .toList)` + `UInt8.toNat` array equality (`arrToListEq`).
   let kNil : Key.CtorKey := .src 30
@@ -705,10 +744,10 @@ def tests : IO Unit := do
     | throw (IO.userError "FAIL PtrEqTests: missing func 1 (nat-cells borrowed)")
   let some cellsFn2 := cellsLowered.program.funcs[2]?
     | throw (IO.userError "FAIL PtrEqTests: missing func 2 (nat-cells borrowed)")
-  expect "nat-cells borrowed: treeEq block 1 is cold 0-stmt `ret [ctor0Word 1]`"
-    (isPtrEqBranch cellsFn1 0 1 && isZeroDecFastRet cellsFn1 1)
-  expect "nat-cells borrowed: treeEqFO block 1 is cold 0-stmt `ret [ctor0Word 1]`"
-    (isPtrEqBranch cellsFn2 1 2 && isZeroDecFastRet cellsFn2 1)
+  expect "nat-cells borrowed: self-tail treeEq guards Block 1 & Block 2 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isLoopPtrEqGuard cellsFn1 0 1 && isZeroDecFastRet cellsFn1 2 1)
+  expect "nat-cells borrowed: self-tail treeEqFO guards Block 1 & Block 2 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isLoopPtrEqGuard cellsFn2 1 2 && isZeroDecFastRet cellsFn2 2 1)
 
   -- `liveMapCellsFull` on `exprProg` (with `Nat` prims `natBeq`/`natSub`) passes `admitNatCells`
   -- and marks `exprEq` / `exprEqFO` borrowed.
@@ -801,5 +840,162 @@ def tests : IO Unit := do
     | throw (IO.userError "FAIL PtrEqTests: missing func 0 (nat-cells)")
   expect "ArrayInline.stepSingle: inline RC uses hot `slt .w32 rc 0 → non-cold joinLbl` immortal skip"
     (hasInlineImmortalSkip mainFnCells)
+
+  -- 9. Regression tests for Gems #2 (`UntailBorrow`), #3 (immediate RC elision), #4 (`WordToNatFuse`).
+  -- 9a. Gem #3: scalar/immediate shapes (`Bool` return of recursive `treeEq`, `Mode` param of `treeEqFO`)
+  --     produce zero `decWrapper` calls in `cellsFn1` / `cellsFn2` (borrowed `treeEq` / `treeEqFO`).
+  let decWrapId :=
+    (Native.Layout.mk cellsCfg.base.size (cellsCfg.base.ctors.filter (·.arity > 0))).decWrapper
+  let callsDec (fn : Lir.Func) : Bool :=
+    fn.blocks.any fun blk =>
+      blk.body.any fun stmt =>
+        match stmt with
+        | .call _ callee _ => callee == decWrapId
+        | _ => false
+  expect "Gem #3 (immediate RC elision): borrowed treeEq has 0 decWrapper calls on Bool return"
+    (!callsDec cellsFn1 && !callsDec cellsFn2)
+  -- Also verify Gem #3 elides an owned `.enum`-shaped prefix parameter (`Bool`) from `PtrEq` fast-path decs:
+  let boolPrefixMain : Fir.Fun :=
+    let depth := 4
+    let body : Fir.Code :=
+      .bind 1 (.ctor leaf0Info []) (
+      .bind 2 (.ctor wrapInfo [.var 1]) (
+        chainDag 2 depth fun t =>
+          .bind (t + 1) (.ctor trueInfo []) (
+            .bind (t + 2) (.call 1 [.var (t + 1), .var t, .var t]) (.ret (.var (t + 2))))))
+    { key := .const 0 [], params := [(0, .tobj)], body, vars := 2 + depth + 5, joins := 0 }
+  let boolPrefixProg : Fir.Program :=
+    { funs := Src.NatMap.ofList [(0, boolPrefixMain), (1, treeEqFOFun 1)]
+      size := 2, exports := [0], ctors := treeCtors, known := baseKnown }
+  let bpArrL := ArrayNative.verifiedArrLayoutCells boolPrefixProg
+  let bpPlan := PtrEq.buildPlan boolPrefixProg bpArrL .leaf
+  expect "Gem #3 (immediate RC elision): owned Bool prefix param elided from PtrEq ownedTaggedIdx ([1, 2])"
+    (match PtrEq.lookupEntry bpPlan 1 with
+     | some e => e.ownedTaggedIdx == [1, 2]
+     | none => false)
+
+  -- 9b. Gem #2 (`UntailBorrow`): a non-self acyclic tail call from `wrapper` passing a newly
+  --     allocated local `Tree` into `treeEq` would poison `treeEq`'s borrow signature without
+  --     `UntailBorrow`; after `Own.Plain.UntailBorrow.run`, the tail call is untailed and
+  --     `liveMapCellsFull` marks BOTH params of `treeEq` borrowed (`[true, true]`).
+  let untailWrapper : Fir.Fun :=
+    let a := 0; let l0 := 1; let b := 2
+    { key := .const 1 [], params := [(a, .tobj)], vars := 3, joins := 0
+      body :=
+        .bind l0 (.ctor leaf0Info []) (
+          .bind b (.ctor wrapInfo [.var l0]) (
+            .tcall 2 [.var a, .var b])) }
+  let untailMain : Fir.Fun :=
+    let a := 0; let r := 1
+    { key := .const 0 [], params := [(a, .tobj)], vars := 2, joins := 0
+      body := .bind r (.call 1 [.var a]) (.ret (.var r)) }
+  let untailProg : Fir.Program :=
+    { funs := Src.NatMap.ofList [(0, untailMain), (1, untailWrapper), (2, treeEqFun 2)]
+      size := 3, exports := [0], ctors := treeCtors, known := baseKnown }
+  let (_, brwBefore, _) := Own.Plain.Live.liveMapCellsFull untailProg
+  let untailOpt := Own.Plain.UntailBorrow.run untailProg
+  let (_, brwAfter, _) := Own.Plain.Live.liveMapCellsFull untailOpt
+  expect "Gem #2 (UntailBorrow): raw non-self tcall with local alloc poisons treeEq param 1"
+    (brwBefore.getD 2 [] == [true, false])
+  expect "Gem #2 (UntailBorrow): UntailBorrow untails acyclic tcall and restores [true, true] borrow"
+    (brwAfter.getD 2 [] == [true, true])
+
+  -- 9b-ii. Gem #2 (`UntailBorrow` canBorrows/mustBorrows): mirrors `hexprEqFO` where the callee
+  --        allocates a temporary constructor from param 0 (safe when callers keep param 0 live),
+  --        while a moved-param caller passes a `jmp`-used parameter via acyclic `tcall`.
+  let keptCtorEq : Fir.Fun :=
+    let a := 0; let b := 1; let tmp := 2; let r := 3
+    { key := .const 2 [], params := [(a, .tobj), (b, .tobj)], vars := 4, joins := 0
+      body :=
+        .bind tmp (.ctor wrapInfo [.var a]) (
+          .case tmp [
+            .mk kWrap (.bind r (.call 3 [.var a, .var b]) (.ret (.var r)))
+          ] none) }
+  let movedTcaller : Fir.Fun :=
+    let x := 0; let y := 1; let p := 2
+    { key := .const 1 [], params := [(x, .tobj), (y, .tobj)], vars := 3, joins := 1
+      body :=
+        .jp 0 [p] false (.tcall 2 [.var p, .var y]) (
+          .jmp 0 [.var x]) }
+  let keptMain : Fir.Fun :=
+    let a := 0; let b := 1; let l0 := 2; let m := 3; let r1 := 4; let r2 := 5; let pair := 6
+    { key := .const 0 [], params := [(a, .tobj), (b, .tobj)], vars := 7, joins := 0
+      body :=
+        .bind l0 (.ctor leaf0Info []) (
+          .bind m (.ctor wrapInfo [.var l0]) (
+            .bind r1 (.call 1 [.var m, .var b]) (
+              .bind r2 (.call 2 [.var a, .var b]) (
+                .bind pair (.ctor nodeInfo [.var a, .var b]) (.ret (.var pair)))))) }
+  let keptProg : Fir.Program :=
+    { funs := Src.NatMap.ofList
+        [(0, keptMain), (1, movedTcaller), (2, keptCtorEq), (3, treeEqFun 3)]
+      size := 4, exports := [0], ctors := treeCtors, known := baseKnown }
+  let (_, keptBrwBefore, _) := Own.Plain.Live.liveMapCellsFull keptProg
+  let keptOpt := Own.Plain.UntailBorrow.run keptProg
+  let (_, keptBrwAfter, _) := Own.Plain.Live.liveMapCellsFull keptOpt
+  expect "Gem #2 (UntailBorrow can/must): moved-caller tcall poisons kept-live ctor-allocating callee"
+    (keptBrwBefore.getD 2 [] == [false, true])
+  expect "Gem #2 (UntailBorrow can/must): UntailBorrow untails and restores [true, true] borrow"
+    (keptBrwAfter.getD 2 [] == [true, true])
+
+  -- 9c. Gem #4 (`WordToNatFuse`): `word .w64 .toNat` feeding `natBeq` is fused directly to
+  --     `natBeq h1 h2` with 0 `.toNat` prims remaining, and `PtrEq` still certifies reflexivity.
+  let kHashLeaf : Key.CtorKey := .src 50
+  let kHashNode : Key.CtorKey := .src 51
+  let hashCtors : List Lam.CtorInfo :=
+    [{ key := kFalse, tag := 0, arity := 0 },
+     { key := kTrue,  tag := 1, arity := 0 },
+     { key := kHashLeaf, tag := 2, arity := 0 },
+     { key := kHashNode, tag := 3, arity := 3 }]
+  let hashEqFun (fid : Nat) : Fir.Fun :=
+    let a := 0; let b := 1
+    let ha := 2; let hb := 3; let hna := 4; let hnb := 5; let eqh := 6
+    let al := 7; let ar := 8; let bl := 9; let br := 10; let eql := 11
+    let rt := 12; let rf1 := 13; let rf2 := 14; let rf3 := 15; let rf4 := 16
+    { key := .const fid [], params := [(a, .tobj), (b, .tobj)], vars := 17, joins := 0
+      body :=
+        .case a [
+          .mk kHashLeaf (.case b [.mk kHashLeaf (mkTrueRet rt), .mk kHashNode (mkFalseRet rf1)] none),
+          .mk kHashNode (.case b [
+            .mk kHashLeaf (mkFalseRet rf2),
+            .mk kHashNode (
+              .bind ha (.proj a kHashNode 2) (
+                .bind hb (.proj b kHashNode 2) (
+                  .bind hna (.prim (.word .w64 .toNat) [.var ha]) (
+                    .bind hnb (.prim (.word .w64 .toNat) [.var hb]) (
+                      .bind eqh (.prim .natBeq [.var hna, .var hnb]) (
+                        .case eqh [
+                          .mk kFalse (mkFalseRet rf3),
+                          .mk kTrue (
+                            .bind al (.proj a kHashNode 0) (
+                              .bind ar (.proj a kHashNode 1) (
+                                .bind bl (.proj b kHashNode 0) (
+                                  .bind br (.proj b kHashNode 1) (
+                                    .bind eql (.call fid [.var al, .var bl]) (
+                                      .case eql [
+                                        .mk kTrue (.tcall fid [.var ar, .var br]),
+                                        .mk kFalse (mkFalseRet rf4)
+                                      ] none))))))
+                        ] none))))))
+          ] none)
+        ] none }
+  let hashMain : Fir.Fun :=
+    let a := 0; let b := 1; let r := 2
+    { key := .const 0 [], params := [(a, .tobj), (b, .tobj)], vars := 3, joins := 0
+      body := .bind r (.call 1 [.var a, .var b]) (.ret (.var r)) }
+  let hashProg : Fir.Program :=
+    { funs := Src.NatMap.ofList [(0, hashMain), (1, hashEqFun 1)]
+      size := 2, exports := [0], ctors := hashCtors, known := baseKnown }
+  let hashOpt := Own.Plain.WordToNatFuse.run hashProg
+  let fusedBodyNoToNat : Bool :=
+    match hashOpt.fun? 1 with
+    | some fd => !hasWordToNatCode fd.body
+    | none => false
+  let hashArrL := ArrayNative.verifiedArrLayout hashOpt
+  let hashCands := PtrEq.discoverPtrEqCandsCtorBounded hashOpt hashArrL.cert
+  expect "Gem #4 (WordToNatFuse): fuses UInt64.toNat + natBeq with 0 .toNat prims remaining"
+    fusedBodyNoToNat
+  expect "Gem #4 (WordToNatFuse): fused hashEq still certified reflexive by PtrEq discover"
+    (hashCands.any fun c => c.fid == 1 && c.prefixLen == 0 && c.trueCtor == kTrue)
 
 end IxCCTests.Cfg.Rc.PtrEqTests

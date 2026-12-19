@@ -64,7 +64,7 @@ def At (F : Fir.Program) (P : Program) (fr : Frame) (ρ : Own.Env)
     P.base.fun? fr.fn = some fd ∧ fr.fn < F.size ∧
     Impl fd.block? fr.fn scope fr.blk params acc next (skeleton P.base.size first code F.ctors slotBase) ∧
     fr.rest = spine (skeleton P.base.size first code F.ctors slotBase) ∧
-    EnvSub ρ fr.env ∧ Below lo ρ ∧ lo ≤ slotBase ∧
+    EnvSub ρ fr.env ∧ Below lo ρ ∧ (lo ≤ slotBase ∧ (∀ sfd, F.fun? fr.fn = some sfd → sfd.vars ≤ slotBase) ∧ 0 < next) ∧
     SlotSub slotBase slots fr.env ∧
     names lo code = true ∧ varsBelow slotBase code = true ∧ reuseCtorsOk F.ctors code = true ∧
     Joins P.base.size F.ctors slotBase fd.block? fr.fn fr.env lo scope saved
@@ -131,10 +131,12 @@ theorem At.reset {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Pro
     scopedNames, vb, rc.2, ?_⟩
   · intro y v hy
     have hlt := below y v hy
+    have hlo : lo ≤ slotBase := loSlot.1
     rw [Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)]
     exact env y v hy
   · apply joins.agree
     intro y hy
+    have hlo : lo ≤ slotBase := loSlot.1
     exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)
 
 theorem At.reuse {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
@@ -168,7 +170,7 @@ theorem At.reuse {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Pro
     env := fr.env.insert x v }
   refine ⟨after, step_reuse cursor hctor (slotSub s sv hslot) (evalReuseVal_sub env effect), ?_⟩
   refine ⟨fd, scope, params, ins :: acc, next, first, x + 1, slotBase,
-    lookup, range, layout, rfl, Cfg.Proof.Sub.insert env x v, ?_, vb.1,
+    lookup, range, layout, rfl, Cfg.Proof.Sub.insert env x v, ?_, ⟨vb.1, loSlot.2⟩,
     (slotSub.erase s).insert_var vb.1 v, scopedNames.2, vb.2, rc.2, ?_⟩
   · intro y value hy
     by_cases eq : y = x
@@ -232,7 +234,7 @@ theorem At.ensureUnique {F : Fir.Program} {P : Program}
     env := fr.env.insert dst v }
   refine ⟨after, step_ensureUnique cursor (evalEnsureUnique_sub env effect), ?_⟩
   refine ⟨fd, scope, params, ins :: acc, next, first, dst + 1, slotBase,
-    lookup, range, layout, rfl, Cfg.Proof.Sub.insert env dst v, ?_, vb.1,
+    lookup, range, layout, rfl, Cfg.Proof.Sub.insert env dst v, ?_, ⟨vb.1, loSlot.2⟩,
     slotSub.insert_var vb.1 v, scopedNames.2, vb.2, rc, ?_⟩
   · intro y value hy
     by_cases eq : y = dst

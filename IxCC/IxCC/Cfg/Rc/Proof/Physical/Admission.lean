@@ -138,7 +138,9 @@ theorem checked_entry_stepN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
     · change Cfg.step .rc P.base (.call f vs stk H) = _
       simpa only [paramsEq] using actual
   · refine ⟨_, [], ownFd.params.zip ownFd.sig.params, [], 1, first, lo, source.vars,
-      targetLookup, range, ?_, ?_, ?_, ?_, loSlot, SlotSub.leaf source.vars _,
+      targetLookup, range, ?_, ?_, ?_, ?_,
+      ⟨loSlot, (fun sfd hs => by rw [sourceLookup] at hs; cases hs; exact Nat.le_refl _), Nat.zero_lt_one⟩,
+      SlotSub.leaf source.vars _,
       scopedNames, vb, rc, .nil⟩
     · rw [size]
       exact Cfg.Proof.function_impl f ownFd

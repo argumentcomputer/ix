@@ -803,7 +803,7 @@ theorem arr_physical_reuse
         have afterLayout : At F P { source with rest := tail, env := source.env.insert x (.loc H.size) }
             (ownedEnv.insert x (.loc H.size)) ownedJoins k (rslots.erase s) := by
           refine ⟨fd, scope, params, ins :: acc, nextB, first, x + 1, slotBase,
-            lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x _, ?_, vb.1,
+            lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x _, ?_, ⟨vb.1, loSlot.2⟩,
             (slotSub.erase s).insert_var vb.1 _, scopedNames.2, vb.2, rc.2, ?_⟩
           · intro y u hy
             by_cases eq : y = x
@@ -1178,10 +1178,11 @@ theorem arr_physical_reset
       scopedNames, vb, rc.2, ?_⟩
     · intro y u hy
       have hlt := below y u hy
+      have hlo := loSlot.1
       rw [Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)]
       exact sub y u hy
     · apply joins.agree
-      intro y hy; exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)
+      intro y hy; have hlo := loSlot.1; exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)
   let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
   have hlenSpan := arr_source_stage_len P (arrPtrEqSource config F P borrows pairs)
   have hisULookup : lp.funcs[ArrayNative.arrIsUniqueProc (layoutOf P)]? = some Gen.isUnique := by

@@ -606,7 +606,7 @@ private theorem complete_nil_switch_cells
     {bound : Nat}
     (lookup : P.fun? source.fn = some fd) (targetLookup : lp.funcs[source.fn]? = some function)
     (layout : LoweredCells R source.fn fd function starts)
-    (start : starts.get? source.blk = some off)
+    (start : ∃ eoff, starts.get? source.blk = some eoff ∧ eoff ≤ off)
     (targetBlockLookup : fd.blocks[e.target]? = some targetBlock)
     (hargs : e.args = []) (htpNil : targetBlock.params = [])
     (hok : EdgeOk C source.fn R.base e pe) (hback : e.back = decide (e.target ≤ source.blk))
@@ -623,37 +623,45 @@ private theorem complete_nil_switch_cells
       CellsEnvRel R W fd addresses bound
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         targetEnv := by
-  obtain ⟨ot, _, _, _, hot, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
-  obtain ⟨tb, htb, htp⟩ := layout.head targetBlockLookup hot
-  have htbParams : tb.params = [] := by
-    rw [htp]; unfold headParams; simp [htpNil]
-  have hpe : pe = ⟨.blk e.target, []⟩ := by
-    rcases hok with ⟨las, hop, hpe⟩ | ⟨l, hop, _, _⟩
-    · rw [hargs] at hop
-      simp only [Lower.operandsAt, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hop
-      subst hop; exact hpe
-    · rw [hargs] at hop
-      simp [Lower.operandsAt, pure, Except.pure] at hop
-  subst hpe
-  simp only [resolveEdge, resolveTgt, hot, bind, Except.bind, pure, Except.pure,
-    Except.ok.injEq] at hres
-  subst hres
-  obtain ⟨c0, L, pos, hlow, hstar, hstep⟩ := hreach
-  have h1 := hstep [] tb ρl' rfl htb (by simp [htbParams, Lir.bindParams])
-  have env' : CellsEnvRel R W fd addresses bound
-      { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env } ρl' :=
-    ⟨env.words.agree hkeep, env.raws.agree fun hl _ => hkeep _ (env.words.dom hl), env.imm,
-      env.wl⟩
-  refine ⟨c0 + (decide (ot ≤ L)).toNat, ρl', ot, ?_, hstar.trans (Lir.star_of_step h1),
-    CellsCursor.head lookup targetLookup layout targetBlockLookup hot source.env ρl', env'⟩
-  cases hb : e.back with
-  | false => simp
-  | true =>
-    rw [hb] at hback
-    have hle : e.target ≤ source.blk := of_decide_eq_true hback.symm
-    have hotLe : ot ≤ off := layout.mono hot start hle
-    simp only [Bool.toNat_true]
-    rw [decide_eq_true (by omega)]; simp
+  have hnoLoop : ¬ LoopGuardAt fd function targetBlock starts := by
+    intro ⟨_, _, _, _, _, _, _, gp, _, _, _, _, _, hgpLen, hgpPfx, _, _, _⟩
+    rw [htpNil] at hgpLen
+    simp only [List.length_nil] at hgpLen
+    omega
+  obtain ⟨_, _, _, _, ⟨ot, hot, _, _⟩, _, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
+  rcases layout.head targetBlockLookup hot with ⟨tb, htb, htp⟩ | hloop
+  · have htbParams : tb.params = [] := by
+      rw [htp]; unfold headParams; simp [htpNil]
+    have hpe : pe = ⟨.blk e.target, []⟩ := by
+      rcases hok with ⟨las, hop, hpe⟩ | ⟨l, hop, _, _⟩
+      · rw [hargs] at hop
+        simp only [Lower.operandsAt, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hop
+        subst hop; exact hpe
+      · rw [hargs] at hop
+        simp [Lower.operandsAt, pure, Except.pure] at hop
+    subst hpe
+    simp only [resolveEdge, resolveTgt, hot, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hres
+    subst hres
+    obtain ⟨c0, L, pos, hlow, hstar, hstep⟩ := hreach
+    have h1 := hstep [] tb ρl' rfl htb (by simp [htbParams, Lir.bindParams])
+    have env' : CellsEnvRel R W fd addresses bound
+        { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env } ρl' :=
+      ⟨env.words.agree hkeep, env.raws.agree fun hl _ => hkeep _ (env.words.dom hl), env.imm,
+        env.wl⟩
+    refine ⟨c0 + (decide (ot ≤ L)).toNat, ρl', ot, ?_, hstar.trans (Lir.star_of_step h1),
+      CellsCursor.head lookup targetLookup layout targetBlockLookup hot (fun _ => hnoLoop)
+        source.env ρl', env'⟩
+    cases hb : e.back with
+    | false => simp
+    | true =>
+      rw [hb] at hback
+      have hle : e.target ≤ source.blk := of_decide_eq_true hback.symm
+      obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+      have hotLe : ot ≤ eoff := layout.mono hot hsrcStart hle
+      simp only [Bool.toNat_true]
+      rw [decide_eq_true (by omega)]; simp
+  · exact absurd hloop.2.2.1 hnoLoop
 
 private theorem selectEdge_mem {key : Key.CtorKey} {d : Option Cfg.Edge} {e : Cfg.Edge} :
     ∀ {l : List (Key.CtorKey × Cfg.Edge)}, Cfg.selectEdge key l d = some e →

@@ -22,7 +22,7 @@ inductive Joins (limit : Nat) (ctors : List Lam.CtorInfo) (slotBase : Nat)
       EnvSub e.env ρc → Below loEntry e.env → (∀ p ∈ ps, loEntry ≤ p.1) →
       loEntry ≤ loBody → loBody ≤ slotBase → (∀ p ∈ ps, p.1 < loBody) →
       names loBody e.body = true → varsBelow slotBase e.body = true →
-      reuseCtorsOk ctors e.body = true →
+      reuseCtorsOk ctors e.body = true → 0 < bj →
       Joins limit ctors slotBase B self ρc lo ((e.id, bj, e.charged) :: Jc) (e :: rest)
 
 namespace Joins
@@ -33,8 +33,8 @@ theorem mono {ρ : Own.Env} {lo next : Nat} {Jc : JScope} {J : List Own.Plain.JE
     Joins limit ctors slotBase B self ρ next Jc J := by
   cases h with
   | nil => exact .nil
-  | cons tail bound params charge impl sub below ps lower bodySlot upper scopedNames vb rc =>
-    exact .cons tail (Nat.le_trans bound hle) params charge impl sub below ps lower bodySlot upper scopedNames vb rc
+  | cons tail bound params charge impl sub below ps lower bodySlot upper scopedNames vb rc hbj =>
+    exact .cons tail (Nat.le_trans bound hle) params charge impl sub below ps lower bodySlot upper scopedNames vb rc hbj
 
 theorem agree {ρ target : Own.Env} {lo : Nat} {Jc : JScope} {J : List Own.Plain.JEntry}
     (h : Joins limit ctors slotBase B self ρ lo Jc J)
@@ -42,9 +42,9 @@ theorem agree {ρ target : Own.Env} {lo : Nat} {Jc : JScope} {J : List Own.Plain
     Joins limit ctors slotBase B self target lo Jc J := by
   induction h with
   | nil => exact .nil
-  | @cons lo loEntry loBody first bj Jc e rest ps tail bound params charge impl sub below psLower lower bodySlot upper scopedNames vb rc ih =>
+  | @cons lo loEntry loBody first bj Jc e rest ps tail bound params charge impl sub below psLower lower bodySlot upper scopedNames vb rc hbj ih =>
     refine .cons (ih fun x hx => eq x (Nat.lt_of_lt_of_le hx bound)) bound params charge impl
-      (fun x v hx => ?_) below psLower lower bodySlot upper scopedNames vb rc
+      (fun x v hx => ?_) below psLower lower bodySlot upper scopedNames vb rc hbj
     rw [eq x (Nat.lt_of_lt_of_le (below x v hx) bound)]
     exact sub x v hx
 
@@ -59,23 +59,23 @@ theorem lookup {ρ : Own.Env} {lo : Nat} {Jc : JScope} {J : List Own.Plain.JEntr
       EnvSub e.env ρ ∧ Below loEntry e.env ∧ (∀ p ∈ ps, loEntry ≤ p.1) ∧
       loEntry ≤ loBody ∧ loBody ≤ slotBase ∧ (∀ p ∈ ps, p.1 < loBody) ∧
       names loBody e.body = true ∧ varsBelow slotBase e.body = true ∧
-      reuseCtorsOk ctors e.body = true := by
+      reuseCtorsOk ctors e.body = true ∧ 0 < bj := by
   induction h generalizing e rest with
   | nil => simp [Own.Plain.lookupJ] at found
-  | @cons lo loEntry loBody first bj Jc saved tail ps previous bound params charge impl sub below psLower lower bodySlot upper scopedNames vb rc ih =>
+  | @cons lo loEntry loBody first bj Jc saved tail ps previous bound params charge impl sub below psLower lower bodySlot upper scopedNames vb rc hbj ih =>
     simp only [Own.Plain.lookupJ] at found
     split at found
     · next idEq =>
       simp only [Option.some.injEq, Prod.mk.injEq] at found
       rcases found with ⟨rfl, rfl⟩
       refine ⟨bj, Jc, ps, loEntry, loBody, first, ?_, idEq, previous, bound, params,
-        charge, impl, sub, below, psLower, lower, bodySlot, upper, scopedNames, vb, rc⟩
+        charge, impl, sub, below, psLower, lower, bodySlot, upper, scopedNames, vb, rc, hbj⟩
       simp [List.lookup, idEq]
     · next idNe =>
       obtain ⟨b, js, qs, low, high, start, lookup, idEq, previous', bound', params',
-        charge', impl', sub', below', psLower', lower', bodySlot', upper', scopedNames', vb', rc'⟩ := ih found
+        charge', impl', sub', below', psLower', lower', bodySlot', upper', scopedNames', vb', rc', hbj'⟩ := ih found
       refine ⟨b, js, qs, low, high, start, ?_, idEq, previous', Nat.le_trans bound' bound,
-        params', charge', impl', sub', below', psLower', lower', bodySlot', upper', scopedNames', vb', rc'⟩
+        params', charge', impl', sub', below', psLower', lower', bodySlot', upper', scopedNames', vb', rc', hbj'⟩
       have different : (j == saved.id) = false := by simpa using fun h => idNe h.symm
       simp [List.lookup, different, lookup]
 end Joins

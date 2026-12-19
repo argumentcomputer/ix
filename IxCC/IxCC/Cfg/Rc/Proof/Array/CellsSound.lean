@@ -1090,7 +1090,7 @@ theorem cells_public_entry_eval_sim_boxed
   exact (Sem.Sim.comp (Lir.eval_mono _ words memory context)
     (cells_entry_eval_sim_boxed adm (ArrayInline.cellsUserRoots slow (rootsOf config P)) entries
       entry sourceLookup den balance hbrw huniq represented compatible allBoxed arity heap)
-    (cells_ptrEq_inlined_eval_sim adm.lowered.1 hprog root words memory context)).mono
+    (cells_ptrEq_inlined_eval_sim adm hprog root words memory context)).mono
     (by rintro _ _ ⟨_, hret, rfl⟩; exact hret)
 
 /-- **End-to-end FIR → `ArrayInline.lowerPublic … true slow` LIR simulation** at any exported user
@@ -1783,7 +1783,7 @@ theorem cells_placedExport_public_sim
   exact (Sem.Sim.comp (Lir.eval_mono _ ws mem' context)
     (cells_placedExport_stage_sim adm (ArrayInline.cellsUserRoots slow (rootsOf config P)) hi
       entries exported huser sourceLookup arity heap0 hplace)
-    (cells_ptrEq_inlined_eval_sim adm.lowered.1 hprog _ ws mem' context)).mono
+    (cells_ptrEq_inlined_eval_sim adm hprog _ ws mem' context)).mono
     (by rintro _ _ ⟨_, h, rfl⟩; exact h)
 
 /-- **`Rt.NatCells.rootWrapper` stage simulation**: calling the root wrapper of root `i`
@@ -1848,12 +1848,13 @@ theorem cells_rootWrapper_stage_sim
     have h := congrArg List.length hparamOrig
     simpa only [List.length_map] using h
   have hrootParams : rootF.params.length = sourceFunction.params.length := by
-    obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩ | ⟨_, _, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩⟩ :=
+    obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩ | ⟨_, _, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩ | hlg⟩ :=
       hlow.entry hblk0
     · rw [hp]; simpa only [List.length_map] using hlenOrig
     · exact hp.trans hlenOrig
     · rw [hp]; simpa only [List.length_map] using hlenOrig
     · exact hp.trans hlenOrig
+    · exact hlg.2.2.2.2.2.1.trans hlenOrig
   obtain ⟨env0, henv0⟩ := bindParams_length {} (List.range sourceFunction.params.length) ws
     (by simp [hlen])
   have hinit : Lir.State.initial lp ws memory context =
@@ -2037,7 +2038,7 @@ theorem cells_rootWrapper_public_sim
   exact (Sem.Sim.comp (Lir.eval_mono _ ws memory context)
     (cells_rootWrapper_stage_sim adm (ArrayInline.cellsUserRoots slow (rootsOf config P)) hi
       entries exported huser sourceLookup hlen heap0)
-    (cells_ptrEq_inlined_eval_sim adm.lowered.1 hprog _ ws memory context)).mono
+    (cells_ptrEq_inlined_eval_sim adm hprog _ ws memory context)).mono
     (by rintro _ _ ⟨_, h, rfl⟩; exact h)
 
 /-- **Full end-to-end FIR → x86-64 object soundness through `rootWrapper`**: composes

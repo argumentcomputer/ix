@@ -128,11 +128,13 @@ theorem cellsStageRaw_cursor
       some { name := s!"f{f}", params, results := 1, blocks := raw.toArray, conv := .internal } := by
     rw [cellsStageRaw, cellsSourceStage_get, ite_eq_left hf]
     simp [cellsRawSourceRaw, hfd, hraw]
-  obtain ⟨starts, layout⟩ := functionCells'_lowered hraw s!"f{f}" .internal
+  obtain ⟨starts, layout, hung⟩ := functionCells'_lowered_unguarded hraw s!"f{f}" .internal
   refine ⟨fd, _, starts, hfd, lookup, layout, fun {i block} hblock => ?_⟩
-  obtain ⟨offset, -, -, -, start, -⟩ := layout.chunk hblock
-  exact ⟨offset, start, fun sourceEnv targetEnv =>
-    CellsCursor.head hfd lookup layout hblock start sourceEnv targetEnv⟩
+  obtain ⟨offset, -, -, -, ⟨eoff, start, _, rfl | ⟨rfl, _, _, hlg⟩⟩, -⟩ := layout.chunk hblock
+  · exact ⟨offset, start, fun sourceEnv targetEnv =>
+      CellsCursor.head hfd lookup layout hblock start (fun hi => by subst hi; exact hung.2 fd block hblock)
+        sourceEnv targetEnv⟩
+  · exact False.elim (hung.2 fd block hblock hlg)
 
 theorem cellsStageRaw_unguarded
     (hfn : Rt.NatCells.functions R (consumed P pairs) (List.range P.base.size) = .ok functions)

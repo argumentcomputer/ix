@@ -16,7 +16,7 @@ open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native IxCC.Cfg.Rc.Native.Spec
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW
 open IxCC.Rt IxCC.Rt.Proof
 open IxCC.Rt.Rc.Procs (AddressMap Slot valueWord)
-open IxCC.Rt.Rc.Array (ListLayout UnifiedAllocatorReady)
+open IxCC.Rt.Rc.Array (ListLayout UnifiedAllocatorReady ArrKindsPreserved)
 open IxCC.Own.Rc (refsIn holdRoots)
 open IxCC.Lir (Word)
 open IxCC.Own.Plain (Ctx)
@@ -71,7 +71,7 @@ theorem cells_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
       ∃ wa wb, env0[pa]? = some wa ∧ env0[pb]? = some wb ∧ wa ≠ wb := by
     intro pa pb env0 hne0 hbr0 hbind
     cases he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f with
-    | none => exact False.elim (hung he pa pb hne0 hbr0)
+    | none => exact False.elim ((hung he).1 pa pb hne0 hbr0)
     | some e =>
       obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
       obtain ⟨hfid', hpfx', _, _, _, _, _, fd', _, _, _, _, _, _, hfdLkp, hlenFd, _⟩ :=
@@ -80,23 +80,35 @@ theorem cells_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
       have hfdSame : fd' = source := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans sourceLookup)
       subst fd'
       have hparamsLen : function.params.length = e.prefixLen + 2 := by
-        obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
+        obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩ | h5⟩ := layout.entry entryBlock
         · rw [h1.2.2, List.length_map, length, hlenFd, hpfx']
         · rw [h2.2.2.2.2.2, length, hlenFd, hpfx']
         · rw [h3.2.2, List.length_map, length, hlenFd, hpfx']
         · rw [h4.2.2.2.2.2, length, hlenFd, hpfx']
+        · rw [h5.2.2.2.2.2.1, length, hlenFd, hpfx']
       have hparamsNd : function.params.Nodup := by
-        obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
+        obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩ | h5⟩ := layout.entry entryBlock
         · rw [h1.2.2, params]; exact Own.Plain.fresh_nodup_append List.nodup_nil fresh
         · exact h2.2.2.2.1
         · rw [h3.2.2, params]; exact Own.Plain.fresh_nodup_append List.nodup_nil fresh
         · exact h4.2.2.2.1
-      obtain ⟨orig, base, horigNe, _, hfnEq⟩ := hguarded e he
+        · exact h5.2.2.2.1
+      obtain ⟨orig, base, horigNe, _, _, hfnEq⟩ := hguarded e he
       have horigParams : orig.params = function.params := by
         rw [hfnEq, PtrEq.instrumentFuncAtBase_params]
       have horigLen : orig.params.length = e.prefixLen + 2 := by rw [horigParams, hparamsLen]
       obtain ⟨pa', pb', hdrop', hpa', hpb'⟩ := PtrEq.drop_eq_pair_getElem? horigLen
-      obtain ⟨hbr', _, _⟩ := PtrEq.instrumentFuncAtBase_blocks_getElem? (layoutOf P) e base orig horigNe hdrop'
+      have hnoLoop : PtrEq.isLoopGuard e orig = false := by
+        cases hl : PtrEq.isLoopGuard e orig with
+        | false => rfl
+        | true =>
+          obtain ⟨h0L, _, _, _⟩ :=
+            PtrEq.instrumentFuncAtBase_blocks_getElem?_loop (layoutOf P) e base orig hl hdrop'
+          rw [← hfnEq] at h0L
+          rw [h0L] at hbr0
+          cases hbr0
+      obtain ⟨hbr', _, _⟩ :=
+        PtrEq.instrumentFuncAtBase_blocks_getElem? (layoutOf P) e base orig horigNe hdrop' hnoLoop
       rw [← hfnEq] at hbr'
       rw [hbr'] at hbr0
       cases hbr0
@@ -106,9 +118,28 @@ theorem cells_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
         PtrEq.bindParams_getElem?_of_nodup hparamsNd hbind (horigParams ▸ hpa') hwa,
         PtrEq.bindParams_getElem?_of_nodup hparamsNd hbind (horigParams ▸ hpb') hwb,
         fun hEq => hguardWords e he (by rw [hwa, hwb, hEq])⟩
+  have hloopGuard : LoopGuardAt consumedFd function { block with body := entryBody } starts →
+      ∀ pfx, words.length = pfx + 2 →
+        ∃ wa wb, words[pfx]? = some wa ∧ words[pfx + 1]? = some wb ∧ wa ≠ wb := by
+    intro hlg pfx hlenW
+    cases he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f with
+    | none => exact False.elim ((hung he).2 consumedFd _ entryBlock hlg)
+    | some e =>
+      obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+      obtain ⟨hfid', hpfx', _, _, _, _, _, fd', _, _, _, _, _, _, hfdLkp, hlenFd, _⟩ :=
+        PtrEq.buildEntry?_spec hbuild
+      have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+      have hfdSame : fd' = source := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans sourceLookup)
+      subst fd'
+      have hpfxEq : pfx = e.prefixLen := by
+        have h1 : words.length = source.params.length := wordArity.trans length
+        omega
+      subst hpfxEq
+      obtain ⟨wa, wb, _, hwa, hwb⟩ := PtrEq.drop_eq_pair_getElem? hlenW
+      exact ⟨wa, wb, hwa, hwb, fun hEq => hguardWords e he (by rw [hwa, hwb, hEq])⟩
   obtain ⟨callee, prior, targetEnv, offset, entered, binding, trace, cursor⟩ :=
     CellsCursor.enter consumedLookup targetLookup layout entryBlock env words wordArity mem context
-      callers hguard
+      callers hguard hloopGuard
   have psEq : ({ block with body := entryBody } : Cfg.Block).params.map Prod.fst = ps := params
   rw [psEq] at binding
   -- the register relation of the entered frame
@@ -280,20 +311,13 @@ private theorem cells_valsOk_length {cert : Fir.Shape.ShapeCert} :
   | _, _, .nil => rfl
   | _, _, .cons _ hrest => congrArg Nat.succ (cells_valsOk_length hrest)
 
-/-- Fast-path execution of a certified `PtrEq`-guarded user function on identical words (`w_a = w_b`)
-on the counted-cells route: proves `Fir.evalCall` either returns `.ok (.ctor trueInfo [])` or times
-out below `ptrClockScale`, and runs Block `0 → 1 → decStmts → ret` to build a complete
-`CellsReturned` witness directly. -/
-theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+private theorem cells_ptrEq_fastPath_prep {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
-    (prog : CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)))
-    (hptr : CellsPtrEqOk F P pairs borrows slow lp)
     {f : Nat} {calleeSource : Fir.Fun} {e : PtrEq.PtrEqEntry}
     (calleeLookup : F.fun? f = some calleeSource)
-    (huser : (NatCells.userSet F slow).contains f = true)
     (he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e)
     {H : Own.Heap true} {addresses : AddressMap} {memory : X86.Memory} {ext : Nat → Nat}
     {priv : Nat → Prop} {retU retD : Bool}
@@ -301,8 +325,6 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
     {context base bump limit : Word} {regionBytes : Nat}
     {slots : List Slot} {lists : Nat → List Word}
     (den : Sem.Forall2 (Own.Proof.Den H) fields logical)
-    (hprivClosed : Own.Plain.IsoClosed H priv)
-    (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
     (represented : CellSlots addresses ((cellsTablesOf F P pairs slow).paramWidths f 0)
       fields argumentWords)
     (compatible : ∀ value ∈ fields, ArrValueCtorOk (arrTablesOf P pairs) value)
@@ -313,22 +335,33 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
       (Own.Plain.selectOwnedVals (borrows.getD f []) fields ++ [])
       context base bump limit regionBytes slots lists)
     (hwa : argumentWords[e.prefixLen]? = some w)
-    (hwb : argumentWords[e.prefixLen + 1]? = some w)
-    (callers' : List Lir.Frame) :
-    ∃ callee trueInfo,
-      Lir.enter lp f argumentWords = some callee ∧
+    (hwb : argumentWords[e.prefixLen + 1]? = some w) :
+    ∃ trueInfo,
+      calleeSource.params.length = e.prefixLen + 2 ∧
       (Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
         (Fir.evalCall F clock f logical = .timeout ∧
           clock < PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes) ∨
         Fir.evalCall F clock f logical = .stuck) ∧
-      ∃ (returned : CellsReturned P pairs lp H addresses memory ext context base limit regionBytes
-          (.ctor trueInfo []) F.ctors retU priv ((cellsL F P).retWidth f) ((cellsW F P).ret f)
-          ((cellsL F P).cert, ((cellsL F P).cert.fn f).ret)
-          (!Own.Plain.mapHasEnsureUnique bodies) retD)
-        (cost : Nat),
-        Sem.Star (Lir.semStep lp)
-          { mem := memory, ctx := context, stack := callee :: callers' } cost
-          { mem := returned.memory, ctx := context, stack := returned.frame :: callers' } := by
+      (∀ idx ∈ e.ownedTaggedIdx, idx < calleeSource.params.length) ∧
+      (∀ idx ∈ e.ownedTaggedIdx, ∀ v u,
+        fields[idx]? = some v → argumentWords[idx]? = some u → valueWord addresses v = some u) ∧
+      (∀ loc, refsIn loc (Own.Plain.selectOwnedVals (borrows.getD f []) fields) =
+        refsIn loc (e.ownedTaggedIdx.filterMap fun idx => fields[idx]?)) ∧
+      (∀ {H' mem' slots' lists' retFrame},
+        H'.size = H.size →
+        UnifiedAllocatorReady H' addresses mem' ext context base bump limit slots' lists' →
+        Own.Rc.HeapOk H' →
+        Own.Plain.ReachablePreserved H H' ext →
+        Own.Plain.PrivPreserved H H' priv →
+        ArrKindsPreserved H H' addresses addresses memory mem' →
+        (∀ loc rc m b, H'.cell? loc = some (.live rc m b) →
+          ∃ rc0, H.cell? loc = some (.live rc0 m b)) →
+        Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag) →
+        ∃ (returned : CellsReturned P pairs lp H addresses memory ext context base limit regionBytes
+            (.ctor trueInfo []) F.ctors retU priv ((cellsL F P).retWidth f) ((cellsW F P).ret f)
+            ((cellsL F P).cert, ((cellsL F P).cert.fn f).ret)
+            (!Own.Plain.mapHasEnsureUnique bodies) retD),
+          returned.memory = mem' ∧ returned.frame = retFrame) := by
   have facts := adm.funFacts
   have hparts := arrLayoutOk_parts adm.arrLayoutOk
   have hcertEq : (cellsL F P).cert = (cellsArrL F).cert := cellsL_cert F P
@@ -337,55 +370,15 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
   have hctorsEq : P.base.ctors = F.ctors := congrArg Own.Tables.ctors htables
   have hknownEq : P.base.known = F.known := congrArg Own.Tables.known htables
   obtain ⟨_, hctorsOk, hfidEq, cand, hcandMem, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
-  obtain ⟨hfid', hpfx', _, hfidLt, _, hretWordFalse, _, fd', pa, pb, σaVar, retInd, retKs, trueInfo,
+  obtain ⟨hfid', hpfx', _, _, _, hretWordFalse, _, fd', pa, pb, σaVar, retInd, retKs, trueInfo,
       hfdLkp, hlenFd, hdropFd, hwaNone, hwbNone, hwrNone, hvaEq, hwordInj, hretEnum, hnoMeas,
-      henumSome, hmemKs, htagSome, hciSome, hneArr, hnz, hns, hkeyEq, harity0, hfieldless,
-      htagEq, htagLe, hownedIdx⟩ := PtrEq.buildEntry?_spec hbuild
+      henumSome, hmemKs, _, hciSome, hneArr, hnz, hns, hkeyEq, harity0, hfieldless,
+      htagEq, htagLe, hownedIdx, _⟩ := PtrEq.buildEntry?_spec hbuild
   have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
   have hfdSame : fd' = calleeSource := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans calleeLookup)
   subst fd'
-  have hrangeP : f < P.base.size := by rw [generate_size hgen]; exact hcfEq ▸ hfidLt
-  obtain ⟨bodyCallee, rangeF, bodyCalleeLkp, _, freshCallee, _⟩ :=
-    checked_body_shape adm.scopedProgram calleeLookup
-  obtain ⟨fdC, blkC, lkpC, blkCLkp, paramsEqC, lenEqC, _, _⟩ :=
-    checked_entry_blockN adm.scopedProgram rangeF calleeLookup bodyCalleeLkp
-  obtain ⟨consumedFd, function, starts, consumedLkp, targetLkp, layout, _, hguarded⟩ :=
-    hptr.userLayout f hrangeP (library_false_of_user adm.libraryOk.1 huser)
-  obtain ⟨origC, origCLkp, rcptC⟩ := consumeAll_fun adm.consuming consumedLkp
-  have horigSame : origC = fdC := Option.some.inj (origCLkp.symm.trans lkpC)
-  subst horigSame
-  obtain ⟨_, _, entryBlock⟩ := consumeFunction_blockAt rcptC blkCLkp
-  obtain ⟨origFunc, baseReg, hrawNe, hbaseGt, hfnEq⟩ := hguarded e he
-  have hfnLkp : lp.funcs[f]? = some (PtrEq.instrumentFuncAtBase (layoutOf P) e baseReg origFunc) := by
-    rw [← hfnEq]; exact targetLkp
-  have horigParamsLen : origFunc.params.length = e.prefixLen + 2 := by
-    have hpe : function.params = origFunc.params := by
-      rw [hfnEq, PtrEq.instrumentFuncAtBase_params]
-    rw [← hpe]
-    obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
-    · rw [h1.2.2, List.length_map, lenEqC, hlenFd, hpfx']
-    · rw [h2.2.2.2.2.2, lenEqC, hlenFd, hpfx']
-    · rw [h3.2.2, List.length_map, lenEqC, hlenFd, hpfx']
-    · rw [h4.2.2.2.2.2, lenEqC, hlenFd, hpfx']
-  have horigParamsNd : origFunc.params.Nodup := by
-    have hpe : function.params = origFunc.params := by
-      rw [hfnEq, PtrEq.instrumentFuncAtBase_params]
-    rw [← hpe]
-    obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
-    · rw [h1.2.2, paramsEqC]; exact Own.Plain.fresh_nodup_append List.nodup_nil freshCallee
-    · exact h2.2.2.2.1
-    · rw [h3.2.2, paramsEqC]; exact Own.Plain.fresh_nodup_append List.nodup_nil freshCallee
-    · exact h4.2.2.2.1
-  have hlenFields : fields.length = origFunc.params.length := by
-    rw [fieldsArity, hlenFd, ← hpfx', horigParamsLen]
-  have hlenWords : argumentWords.length = origFunc.params.length :=
-    represented.length_eq.symm.trans hlenFields
   have hlenLog : logical.length = calleeSource.params.length :=
     den.length.symm.trans fieldsArity
-  obtain ⟨initEnv, hbindInit⟩ := Rt.Proof.bindParams_some ({} : Lir.Env)
-    (ps := origFunc.params) (ws := argumentWords) hlenWords.symm
-  have henter : Lir.enter lp f argumentWords = some { fn := f, label := 0, pos := 0, env := initEnv } := by
-    simp [Lir.enter, hfnLkp, PtrEq.instrumentFuncAtBase_params, hbindInit]
   have hvw : (cellsTablesOf F P pairs slow).varWidth f = (cellsL F P).varWidth f :=
     funext (cellsTablesOf_varWidth F P pairs slow f)
   have hpw : (cellsTablesOf F P pairs slow).paramWidths f 0 =
@@ -394,7 +387,6 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
   have hrepMapped : CellSlots addresses
       ((calleeSource.params.map Prod.fst).map ((cellsL F P).varWidth f)) fields argumentWords := by
     rw [← hpw]; exact represented
-  -- Parameter shapes, values, and logical values at `e.prefixLen` and `e.prefixLen + 1`
   have hpsOk : Fir.Shape.ParamsOk ((cellsL F P).cert.fn f)
       (calleeSource.params.map Prod.fst) ((cellsL F P).cert.fn f).params :=
     (congrArg (fun c : Fir.Shape.ShapeCert => Fir.Shape.ParamsOk (c.fn f)
@@ -503,8 +495,7 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
       (hctorCompat (compatible va (List.mem_of_getElem? hvaF)))
       (hctorCompat (compatible vb (List.mem_of_getElem? hvbF)))
       hslotA hslotB hwordInjVal hdepth
-  -- Prepare `ptrEq_fastPath_star` premises
-  have hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < origFunc.params.length := by
+  have hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < calleeSource.params.length := by
     intro idx hidx
     rw [hownedIdx] at hidx
     obtain ⟨⟨pv, idx'⟩, hmz, hsome⟩ := List.mem_filterMap.mp hidx
@@ -523,8 +514,8 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
           · cases hsome
           · exact Option.some.inj hsome
     rw [← hidxEq]
-    rw [List.length_map, hlenFd, ← hpfx'] at hlt
-    omega
+    rw [List.length_map] at hlt
+    exact hlt
   have htagged : ∀ idx ∈ e.ownedTaggedIdx, ∀ v u,
       fields[idx]? = some v → argumentWords[idx]? = some u → valueWord addresses v = some u := by
     intro idx hidx v u hv hu
@@ -586,7 +577,9 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
       | none => simp [hw] at hraw
       | some sw =>
         have hltW : idx < argumentWords.length := by
-          have := (List.getElem?_eq_some_iff.mp hv).1; omega
+          have := (List.getElem?_eq_some_iff.mp hv).1
+          have := represented.length_eq
+          omega
         have hslot := cells_cellSlots_getElem? hrepMapped hv (List.getElem?_eq_getElem hltW)
         have hgetW : ((calleeSource.params.map Prod.fst).map ((cellsL F P).varWidth f)).getD idx none = some sw := by
           rw [List.getD_eq_getElem?_getD, List.getElem?_map, hpv]; simp [hw]
@@ -602,18 +595,8 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
       have hvalI := cells_valsOk_getElem? hvalsOk (List.getElem?_eq_getElem hltS) (List.getElem?_eq_getElem hltL)
       rw [← hσEq] at hvalI
       exact PtrEq.isGuaranteedImmShape_no_loc himm hdenI hvalI hheapShape loc
-  have hready0 : UnifiedAllocatorReady H addresses memory
-      (fun loc => ext loc + refsIn loc (Own.Plain.selectOwnedVals (borrows.getD f []) fields))
-      context base bump limit slots lists := by
-    have hr := calleeHeap.arr.ready
-    simp only [List.append_nil] at hr
-    exact hr
-  obtain ⟨H', mem', slots', lists', cost, retFrame, _, hsz', ready', hok', hreach', hpriv',
-      hak', hback', hstar, hretAt⟩ :=
-    PtrEq.ptrEq_fastPath_star (callers := callers') hfnLkp prog.runtime.decWrap prog.runtime.decProc
-      hrawNe horigParamsLen horigParamsNd hbaseGt hlenFields hlenWords hidxBound henter hwa hwb
-      htagged hrefs (fun v hv loc hpl => hprivArgs loc hpl v hv) hready0 calleeHeap.arr.ordered
-      hprivClosed
+  refine ⟨trueInfo, by rw [hlenFd, hpfx'], houtcome, hidxBound, htagged, hrefs, ?_⟩
+  intro H' mem' slots' lists' retFrame hsz' ready' hok' hreach' hpriv' hak' hback' hretAt
   have hbalRet : Own.Rc.Balance H' ext [.ctor0 trueInfo] := by
     have hb := ready'.idle.balance
     simp only [Rt.Rc.Array.unifiedCursorTokens, Option.toList_none, List.map_nil,
@@ -672,10 +655,7 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
       (by simp only [arrRepModel, hbeq, Bool.false_eq_true, ↓reduceIte])
       (by simp only [arrRepModel, hbeq, Bool.false_eq_true, ↓reduceIte])
       (fun _ h => by cases h))
-  let returned : CellsReturned P pairs lp H addresses memory ext context base limit regionBytes
-      (.ctor trueInfo []) F.ctors retU priv ((cellsL F P).retWidth f) ((cellsW F P).ret f)
-      ((cellsL F P).cert, ((cellsL F P).cert.fn f).ret)
-      (!Own.Plain.mapHasEnsureUnique bodies) retD := {
+  exact ⟨{
     heap := H', addresses := addresses, memory := mem', bump := bump
     slots := slots', lists := lists', frame := retFrame
     value := .ctor0 trueInfo, word := Rt.ctor0Word e.trueTag
@@ -702,8 +682,195 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
     liveBack := ⟨Nat.le_of_eq hsz'.symm, fun loc r m b _ hc => hback' loc r m b hc⟩
     arrKinds := hak'
     retValOk := by dsimp only; exact hretValOk
-    retRepOk := by dsimp only; exact hretRepOk }
+    retRepOk := by dsimp only; exact hretRepOk }, rfl, rfl⟩
+
+/-- Fast-path execution of a certified `PtrEq`-guarded user function on identical words (`w_a = w_b`)
+on the counted-cells route: proves `Fir.evalCall` either returns `.ok (.ctor trueInfo [])` or times
+out below `ptrClockScale`, and runs the entry fast path (`0 → 1` or `0 → 1 → 2`) to build a
+complete `CellsReturned` witness directly. -/
+theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (prog : CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)))
+    (hptr : CellsPtrEqOk F P pairs borrows slow lp)
+    {f : Nat} {calleeSource : Fir.Fun} {e : PtrEq.PtrEqEntry}
+    (calleeLookup : F.fun? f = some calleeSource)
+    (huser : (NatCells.userSet F slow).contains f = true)
+    (he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e)
+    {H : Own.Heap true} {addresses : AddressMap} {memory : X86.Memory} {ext : Nat → Nat}
+    {priv : Nat → Prop} {retU retD : Bool}
+    {fields : List Own.RVal} {logical : List Fir.Val} {argumentWords : List Word} {w : Word}
+    {context base bump limit : Word} {regionBytes : Nat}
+    {slots : List Slot} {lists : Nat → List Word}
+    (den : Sem.Forall2 (Own.Proof.Den H) fields logical)
+    (hprivClosed : Own.Plain.IsoClosed H priv)
+    (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
+    (represented : CellSlots addresses ((cellsTablesOf F P pairs slow).paramWidths f 0)
+      fields argumentWords)
+    (compatible : ∀ value ∈ fields, ArrValueCtorOk (arrTablesOf P pairs) value)
+    (hvalsOk : Fir.Shape.ValsOk (cellsL F P).cert Fir.Shape.arrEnc
+      ((cellsL F P).cert.fn f).params logical)
+    (fieldsArity : fields.length = calleeSource.params.length)
+    (calleeHeap : CellsHeapState P pairs H addresses memory ext
+      (Own.Plain.selectOwnedVals (borrows.getD f []) fields ++ [])
+      context base bump limit regionBytes slots lists)
+    (hwa : argumentWords[e.prefixLen]? = some w)
+    (hwb : argumentWords[e.prefixLen + 1]? = some w)
+    (callers' : List Lir.Frame) :
+    ∃ callee trueInfo,
+      Lir.enter lp f argumentWords = some callee ∧
+      (Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
+        (Fir.evalCall F clock f logical = .timeout ∧
+          clock < PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes) ∨
+        Fir.evalCall F clock f logical = .stuck) ∧
+      ∃ (returned : CellsReturned P pairs lp H addresses memory ext context base limit regionBytes
+          (.ctor trueInfo []) F.ctors retU priv ((cellsL F P).retWidth f) ((cellsW F P).ret f)
+          ((cellsL F P).cert, ((cellsL F P).cert.fn f).ret)
+          (!Own.Plain.mapHasEnsureUnique bodies) retD)
+        (cost : Nat),
+        Sem.Star (Lir.semStep lp)
+          { mem := memory, ctx := context, stack := callee :: callers' } cost
+          { mem := returned.memory, ctx := context, stack := returned.frame :: callers' } := by
+  obtain ⟨trueInfo, hsrcLen, houtcome, hidxBound0, htagged, hrefs, mkRet⟩ :=
+    cells_ptrEq_fastPath_prep (lp := lp) (clock := clock) (retU := retU) (retD := retD)
+      adm calleeLookup he den represented compatible hvalsOk fieldsArity calleeHeap hwa hwb
+  obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+  obtain ⟨hfid', _, _, hfidLt, _⟩ := PtrEq.buildEntry?_spec hbuild
+  have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+  have hgen := checkScopedProgramN_generate adm.scopedProgram
+  have hrangeP : f < P.base.size := by rw [generate_size hgen]; exact hcfEq ▸ hfidLt
+  obtain ⟨bodyCallee, rangeF, bodyCalleeLkp, _, freshCallee, _⟩ :=
+    checked_body_shape adm.scopedProgram calleeLookup
+  obtain ⟨fdC, blkC, lkpC, blkCLkp, paramsEqC, lenEqC, _, _⟩ :=
+    checked_entry_blockN adm.scopedProgram rangeF calleeLookup bodyCalleeLkp
+  obtain ⟨consumedFd, function, starts, consumedLkp, targetLkp, layout, _, hguarded⟩ :=
+    hptr.userLayout f hrangeP (library_false_of_user adm.libraryOk.1 huser)
+  obtain ⟨origC, origCLkp, rcptC⟩ := consumeAll_fun adm.consuming consumedLkp
+  have horigSame : origC = fdC := Option.some.inj (origCLkp.symm.trans lkpC)
+  subst horigSame
+  obtain ⟨_, _, entryBlock⟩ := consumeFunction_blockAt rcptC blkCLkp
+  obtain ⟨origFunc, baseReg, hrawNe, hbaseGt, _, hfnEq⟩ := hguarded e he
+  have hfnLkp : lp.funcs[f]? = some (PtrEq.instrumentFuncAtBase (layoutOf P) e baseReg origFunc) := by
+    rw [← hfnEq]; exact targetLkp
+  have horigParamsLen : origFunc.params.length = e.prefixLen + 2 := by
+    have hpe : function.params = origFunc.params := by
+      rw [hfnEq, PtrEq.instrumentFuncAtBase_params]
+    rw [← hpe]
+    obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩ | h5⟩ := layout.entry entryBlock
+    · rw [h1.2.2, List.length_map, lenEqC, hsrcLen]
+    · rw [h2.2.2.2.2.2, lenEqC, hsrcLen]
+    · rw [h3.2.2, List.length_map, lenEqC, hsrcLen]
+    · rw [h4.2.2.2.2.2, lenEqC, hsrcLen]
+    · rw [h5.2.2.2.2.2.1, lenEqC, hsrcLen]
+  have horigParamsNd : origFunc.params.Nodup := by
+    have hpe : function.params = origFunc.params := by
+      rw [hfnEq, PtrEq.instrumentFuncAtBase_params]
+    rw [← hpe]
+    obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩ | h5⟩ := layout.entry entryBlock
+    · rw [h1.2.2, paramsEqC]; exact Own.Plain.fresh_nodup_append List.nodup_nil freshCallee
+    · exact h2.2.2.2.1
+    · rw [h3.2.2, paramsEqC]; exact Own.Plain.fresh_nodup_append List.nodup_nil freshCallee
+    · exact h4.2.2.2.1
+    · exact h5.2.2.2.1
+  have hlenFields : fields.length = origFunc.params.length := by
+    rw [fieldsArity, hsrcLen, horigParamsLen]
+  have hlenWords : argumentWords.length = origFunc.params.length :=
+    represented.length_eq.symm.trans hlenFields
+  obtain ⟨initEnv, hbindInit⟩ := Rt.Proof.bindParams_some ({} : Lir.Env)
+    (ps := origFunc.params) (ws := argumentWords) hlenWords.symm
+  have henter : Lir.enter lp f argumentWords = some { fn := f, label := 0, pos := 0, env := initEnv } := by
+    simp [Lir.enter, hfnLkp, PtrEq.instrumentFuncAtBase_params, hbindInit]
+  have hready0 : UnifiedAllocatorReady H addresses memory
+      (fun loc => ext loc + refsIn loc (Own.Plain.selectOwnedVals (borrows.getD f []) fields))
+      context base bump limit slots lists := by
+    have hr := calleeHeap.arr.ready
+    simp only [List.append_nil] at hr
+    exact hr
+  obtain ⟨H', mem', slots', lists', cost, retFrame, _, hsz', ready', hok', hreach', hpriv',
+      hak', hback', hstar, hretAt⟩ :=
+    PtrEq.ptrEq_fastPath_star (callers := callers') hfnLkp prog.runtime.decWrap prog.runtime.decProc
+      hrawNe horigParamsLen horigParamsNd hbaseGt hlenFields hlenWords
+      (fun idx hi => by rw [horigParamsLen, ← hsrcLen]; exact hidxBound0 idx hi)
+      henter hwa hwb htagged hrefs (fun v hv loc hpl => hprivArgs loc hpl v hv) hready0
+      calleeHeap.arr.ordered hprivClosed
+  obtain ⟨returned, hmemEq, hfrEq⟩ := mkRet hsz' ready' hok' hreach' hpriv' hak' hback' hretAt
   exact ⟨{ fn := f, label := 0, pos := 0, env := initEnv }, trueInfo, henter, houtcome,
-    returned, cost, hstar⟩
+    returned, cost, by rw [hmemEq, hfrEq]; exact hstar⟩
+
+/-- Fast-path execution from Block `1` (the loop-header guard) of a certified self-tail-recursive
+`PtrEq`-guarded user function on identical words (`w_a = w_b`) on the counted-cells route. -/
+theorem cells_ptrEq_loopFastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (prog : CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)))
+    {f : Nat} {calleeSource : Fir.Fun} {e : PtrEq.PtrEqEntry}
+    {origFunc : Lir.Func} {baseReg : Lir.VReg} {prior env1 : Lir.Env}
+    (calleeLookup : F.fun? f = some calleeSource)
+    (he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e)
+    (hfnLkp : lp.funcs[f]? = some (PtrEq.instrumentFuncAtBase (layoutOf P) e baseReg origFunc))
+    (hloop : PtrEq.isLoopGuard e origFunc = true)
+    (horigParamsLen : origFunc.params.length = e.prefixLen + 2)
+    {H : Own.Heap true} {addresses : AddressMap} {memory : X86.Memory} {ext : Nat → Nat}
+    {priv : Nat → Prop} {retU retD : Bool}
+    {fields : List Own.RVal} {logical : List Fir.Val} {argumentWords : List Word} {w : Word}
+    {context base bump limit : Word} {regionBytes : Nat}
+    {slots : List Slot} {lists : Nat → List Word}
+    (den : Sem.Forall2 (Own.Proof.Den H) fields logical)
+    (hprivClosed : Own.Plain.IsoClosed H priv)
+    (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
+    (represented : CellSlots addresses ((cellsTablesOf F P pairs slow).paramWidths f 0)
+      fields argumentWords)
+    (compatible : ∀ value ∈ fields, ArrValueCtorOk (arrTablesOf P pairs) value)
+    (hvalsOk : Fir.Shape.ValsOk (cellsL F P).cert Fir.Shape.arrEnc
+      ((cellsL F P).cert.fn f).params logical)
+    (fieldsArity : fields.length = calleeSource.params.length)
+    (calleeHeap : CellsHeapState P pairs H addresses memory ext
+      (Own.Plain.selectOwnedVals (borrows.getD f []) fields ++ [])
+      context base bump limit regionBytes slots lists)
+    (hbind1 : Lir.bindParams prior ((List.range origFunc.params.length).map (baseReg + ·))
+      argumentWords = some env1)
+    (hwa : argumentWords[e.prefixLen]? = some w)
+    (hwb : argumentWords[e.prefixLen + 1]? = some w)
+    (callers' : List Lir.Frame) :
+    ∃ trueInfo,
+      (Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
+        (Fir.evalCall F clock f logical = .timeout ∧
+          clock < PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes) ∨
+        Fir.evalCall F clock f logical = .stuck) ∧
+      ∃ (returned : CellsReturned P pairs lp H addresses memory ext context base limit regionBytes
+          (.ctor trueInfo []) F.ctors retU priv ((cellsL F P).retWidth f) ((cellsW F P).ret f)
+          ((cellsL F P).cert, ((cellsL F P).cert.fn f).ret)
+          (!Own.Plain.mapHasEnsureUnique bodies) retD)
+        (cost : Nat),
+        Sem.Star (Lir.semStep lp)
+          { mem := memory, ctx := context,
+            stack := { fn := f, label := 1, pos := 0, env := env1 } :: callers' } cost
+          { mem := returned.memory, ctx := context, stack := returned.frame :: callers' } := by
+  obtain ⟨trueInfo, hsrcLen, houtcome, hidxBound0, htagged, hrefs, mkRet⟩ :=
+    cells_ptrEq_fastPath_prep (lp := lp) (clock := clock) (retU := retU) (retD := retD)
+      adm calleeLookup he den represented compatible hvalsOk fieldsArity calleeHeap hwa hwb
+  have hlenFields : fields.length = origFunc.params.length := by
+    rw [fieldsArity, hsrcLen, horigParamsLen]
+  have hlenWords : argumentWords.length = origFunc.params.length :=
+    represented.length_eq.symm.trans hlenFields
+  have hready0 : UnifiedAllocatorReady H addresses memory
+      (fun loc => ext loc + refsIn loc (Own.Plain.selectOwnedVals (borrows.getD f []) fields))
+      context base bump limit slots lists := by
+    have hr := calleeHeap.arr.ready
+    simp only [List.append_nil] at hr
+    exact hr
+  obtain ⟨H', mem', slots', lists', cost, retFrame, _, hsz', ready', hok', hreach', hpriv',
+      hak', hback', hstar, hretAt⟩ :=
+    PtrEq.ptrEq_loopFastPath_star (callers := callers') hfnLkp prog.runtime.decWrap
+      prog.runtime.decProc hloop horigParamsLen hlenFields hlenWords
+      (fun idx hi => by rw [horigParamsLen, ← hsrcLen]; exact hidxBound0 idx hi)
+      hbind1 hwa hwb htagged hrefs (fun v hv loc hpl => hprivArgs loc hpl v hv) hready0
+      calleeHeap.arr.ordered hprivClosed
+  obtain ⟨returned, hmemEq, hfrEq⟩ := mkRet hsz' ready' hok' hreach' hpriv' hak' hback' hretAt
+  exact ⟨trueInfo, houtcome, returned, cost, by rw [hmemEq, hfrEq]; exact hstar⟩
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

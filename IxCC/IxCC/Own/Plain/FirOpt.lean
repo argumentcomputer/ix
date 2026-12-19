@@ -11,6 +11,8 @@ import IxCC.Own.Plain.LoopUnroll
 import IxCC.Own.Plain.ArrLitFuse
 import IxCC.Own.Plain.NatDemand
 import IxCC.Own.Plain.PreLoopAlias
+import IxCC.Own.Plain.WordToNatFuse
+import IxCC.Own.Plain.UntailBorrow
 import IxCC.Own.Plain.AlphaRename
 import IxCC.Own.Plain.Check
 
@@ -36,7 +38,9 @@ Composes the formally proved `Fir.Program → Fir.Program` passes before ownersh
 12. `Own.Plain.ArrLitFuse`: fuses single-use literal `List.nil`/`List.cons` → `arrOfList` chains (`≤ 32`) into direct `arrEmpty`/`arrReplicate` + `arrSet` builders and drops dead cons spines;
 13. `Own.Plain.NatDemand`: static Nat-demand immediate narrowing for borrowed loads (`arrGet`/`proj`);
 14. `Own.Plain.PreLoopAlias`: introduces fresh SSA aliases before mutating loop/self-recursive calls for `ensureUnique`;
-15. `Own.Plain.AlphaRename`: restores monotone binder IDs and tight `fd.vars` bounds for `Cfg.Rc`.
+15. `Own.Plain.WordToNatFuse`: folds `UInt*.toNat` directly into raw comparisons (`natBeq`/`natBle`/`natBlt`) and word `ofNat` narrowing;
+16. `Own.Plain.UntailBorrow`: untails non-self acyclic borrow-poisoning tail calls so read-only callees retain `@borrowed` parameters;
+17. `Own.Plain.AlphaRename`: restores monotone binder IDs and tight `fd.vars` bounds for `Cfg.Rc`.
 
 `Own.Plain.Sink.run` and `Own.Plain.Sink.run_sim` remain untouched for existing callers and
 fence tests. -/
@@ -51,9 +55,9 @@ open IxCC.Fir (Program)
 (`contracts`, `result`, `letContracts`) for contract-aware ownership analysis and
 written-contract enforcement (`writtenHonoured`). -/
 def runRaw (A : CopyGate.Gate) (P : Fir.Program) : Fir.Program :=
-  AlphaRename.run (PreLoopAlias.run (NatDemand.run (ArrLitFuse.run (LoopUnroll.run (Sink.run
+  AlphaRename.run (UntailBorrow.run (WordToNatFuse.run (PreLoopAlias.run (NatDemand.run (ArrLitFuse.run (LoopUnroll.run (Sink.run
     (ProjHoist.run (SpecInline.run (UnboxReturn.run A (SmallInline.run A (ArityRaise.run
-      (UnboxProd.run (TailAssoc.run (CafHoist.run (Sink.run P))))))))))))))
+      (UnboxProd.run (TailAssoc.run (CafHoist.run (Sink.run P))))))))))))))))
 
 /-- Run the certified FIR optimization pipeline and normalize surface contract metadata
 via `plainLowerFir` (identity whenever `programDomain = true`) so contract-annotated

@@ -35,13 +35,14 @@ theorem At.join {F : Fir.Program} {P : Program} {fr : Frame} {ρ : Own.Env}
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hp
     exact of_decide_eq_true ((List.all_eq_true.mp scopedNames.1.1) x hx)
   · exact paramBound_base lo ps
-  · exact paramBound_le loSlot (fun x hx => of_decide_eq_true ((List.all_eq_true.mp vb.1.1) x hx))
+  · exact paramBound_le loSlot.1 (fun x hx => of_decide_eq_true ((List.all_eq_true.mp vb.1.1) x hx))
   · intro p hp
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hp
     exact paramBound_mem lo hx
   · exact scopedNames.1.2
   · exact vb.1.2
   · exact rc.1
+  · exact Nat.lt_of_lt_of_le loSlot.2.2 (Nat.le_add_right _ _)
 
 
 end IxCC.Cfg.Rc

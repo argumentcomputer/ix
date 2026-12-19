@@ -260,6 +260,7 @@ structure CellsPtrEqOk (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg
         ∃ orig base,
           orig.blocks.isEmpty = false ∧
           (∀ p ∈ orig.params, p < base) ∧
+          (e.hasSelfTail = true → PtrEq.isLoopEntry orig = true) ∧
           function = PtrEq.instrumentFuncAtBase (layoutOf P) e base orig)
 
 /-! ## The shape state -/

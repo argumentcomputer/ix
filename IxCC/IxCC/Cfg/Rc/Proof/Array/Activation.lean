@@ -6,6 +6,7 @@ import IxCC.Cfg.Rc.Proof.Array.RawLower
 import IxCC.Cfg.Rc.Proof.Native.Activation
 import IxCC.Cfg.Rc.Proof.Native.Outcome
 import IxCC.Cfg.Rc.Proof.Native.Split
+import IxCC.Cfg.Rc.Proof.Physical.EntryActivation
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
 import IxCC.Rt.Rc.Array.Proof.UnifiedOps
 import IxCC.Rt.Rc.Array.Proof.UnifiedRelease
@@ -1445,43 +1446,124 @@ theorem arrConsumeAll_lookup_lt {P : Program} {L : Raw.ArrLayout} {pairs : List 
   rw [arrConsumeAll_keys h] at hfk
   exact List.mem_range.mp hfk
 
+/-- Any value whose certified shape satisfies `ArrayNative.isImmShape P cert` is non-`.loc`
+in both plain-RC (`nc = false`) and counted-cells (`nc = true`) heaps. -/
+theorem isImmShape_no_loc {nc : Bool} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc} {σ : Shape.Shape} {rv : RVal} {lv : Fir.Val}
+    (himm : ArrayNative.isImmShape P cert σ = true)
+    (hden : Own.Proof.Den H rv lv)
+    (hval : Fir.Shape.ValOk cert Fir.Shape.arrEnc σ lv)
+    (hcomp : ArrHeapCtorOk (arrTablesOf P pairs) H) :
+    ∀ l, rv ≠ .loc l := by
+  intro l hrv
+  subst hrv
+  obtain ⟨r, m, b, hc, hcase⟩ := Own.Proof.den_locN hden
+  have hbody := hcomp l r m b hc
+  have hnullBad : ∀ (c : Fir.CtorInfo) (fs : List Fir.Val),
+      lv = .ctor c fs → ArrayNative.isNullaryCtorKey P c.key = true → False := by
+    intro c fs hlv hk
+    simp only [ArrayNative.isNullaryCtorKey, Bool.and_eq_true, bne_iff_ne] at hk
+    obtain ⟨⟨⟨hneArr, _⟩, _⟩, hciMatch⟩ := hk
+    cases hci : Fir.CtorInfo.ofKey P.base.ctors c.key with
+    | none => simp [hci] at hciMatch
+    | some ci =>
+      simp only [hci, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hciMatch
+      rcases hcase with ⟨_, _, hEq⟩ | ⟨_, _, hEq, _⟩
+      · rw [hlv] at hEq; cases hEq
+      · rw [hlv] at hEq
+        cases hEq
+        obtain ⟨hcok, hnf⟩ := hbody.nonArr_ctorOk hneArr
+        have htab : Fir.CtorInfo.ofKey P.base.ctors b.ctor.key = some b.ctor := hcok.table
+        rw [hci, Option.some.injEq] at htab
+        subst htab
+        exact absurd hciMatch.1.2 (by rw [hnf]; decide)
+  cases σ with
+  | irr =>
+    cases hval
+    rcases hcase with ⟨_, _, hEq⟩ | ⟨_, _, hEq, _⟩ <;> cases hEq
+  | «enum» ind =>
+    simp only [ArrayNative.isImmShape] at himm
+    cases he : cert.enum? ind with
+    | none => simp [he] at himm
+    | some ks =>
+      simp only [he, List.all_eq_true] at himm
+      cases hval with
+      | «enum» he' hmem =>
+        rw [he, Option.some.injEq] at he'; subst he'
+        exact hnullBad _ [] rfl (himm _ hmem)
+  | data d =>
+    simp only [ArrayNative.isImmShape] at himm
+    cases hd : cert.data? d with
+    | none => simp [hd] at himm
+    | some D =>
+      simp only [hd, List.all_eq_true] at himm
+      cases hval with
+      | data hd' hmem _ =>
+        rw [hd, Option.some.injEq] at hd'; subst hd'
+        have hrow := himm _ hmem
+        simp only [Bool.and_eq_true] at hrow
+        exact hnullBad _ _ rfl hrow.2
+  | any | nat | natLt _ | word _ | fn _ _ | inter _ _ | arr _ _ =>
+    simp [ArrayNative.isImmShape] at himm
+
 theorem arrConsume_inc_tagged (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
-    (hnone : L.varWidth f x = none) :
+    (hnone : L.varWidth f x = none)
+    (hnotImm : ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = false) :
     ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets allowReuse =
       .ok (marker P.base.size dummy (.inc x 1)) := by
-  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, pure, Except.pure]
+  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hnotImm, pure, Except.pure]
+
+theorem arrConsume_inc_elided (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (helide : (L.varWidth f x).isSome = true ∨
+      ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = true) :
+    ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets allowReuse =
+      .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) := by
+  rcases helide with h | h <;>
+    simp [ArrayNative.consume, reserved_marker, decode_marker, h, pure, Except.pure]
 
 theorem arrConsume_inc_raw (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hsome : (L.varWidth f x).isSome = true) :
     ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets allowReuse =
-      .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) := by
-  simp [ArrayNative.consume, reserved_marker, decode_marker, hsome, pure, Except.pure]
+      .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
+  arrConsume_inc_elided P l L f dummy x uniqSets allowReuse (.inl hsome)
 
 theorem arrConsume_dec_tagged (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hnone : L.varWidth f x = none)
+    (hnotImm : ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = false)
     (hkeep : ArrayNative.staticDrop L uniqSets f x = false) :
     ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets allowReuse =
       .ok (marker P.base.size dummy (.dec x)) := by
-  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hkeep, pure, Except.pure]
+  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hnotImm, hkeep, pure, Except.pure]
 
 /-- A release that is a static drop is lowered to a call of the free (lane D). -/
 theorem arrConsume_dec_free (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hnone : L.varWidth f x = none)
+    (hnotImm : ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = false)
     (hdrop : ArrayNative.staticDrop L uniqSets f x = true) :
     ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets allowReuse =
       .ok (.bind dummy (.fir (.call (ArrayNative.freeLeafId l) [.var x]))) := by
-  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hdrop, pure, Except.pure]
+  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hnotImm, hdrop, pure, Except.pure]
+
+theorem arrConsume_dec_elided (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (helide : (L.varWidth f x).isSome = true ∨
+      ArrayNative.isImmShape P L.cert ((L.cert.fn f).var x) = true) :
+    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets allowReuse =
+      .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) := by
+  rcases helide with h | h <;>
+    simp [ArrayNative.consume, reserved_marker, decode_marker, h, pure, Except.pure]
 
 theorem arrConsume_dec_raw (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hsome : (L.varWidth f x).isSome = true) :
     ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets allowReuse =
-      .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) := by
-  simp [ArrayNative.consume, reserved_marker, decode_marker, hsome, pure, Except.pure]
+      .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
+  arrConsume_dec_elided P l L f dummy x uniqSets allowReuse (.inl hsome)
 
 theorem arrConsume_not_reuse {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat} {i j : Cfg.Instr}
     {uniqSets : ArrayUniq.ProgramUniqSets}
@@ -1961,20 +2043,232 @@ theorem arrFunction_receipt {config : Rt.Config} {F : Fir.Program} {P : Program}
   exact ⟨original, fd, params, raw, target, starts, hsource, hconsume, hlookup, hraw, hclosed,
     hindex, heq, hlayout, hung⟩
 
+private theorem impl_codeHasSelfTail_edge0_arr {limit slotBase : Nat} {ctors : List Lam.CtorInfo}
+    {fd : Cfg.Fun} {self : Fir.FunId} :
+    ∀ {J : Cfg.Lower.JScope} {bid next first : Nat} {ps : List (Fir.Var × Own.PSig)}
+      {acc : List Cfg.Instr} {body : Own.Plain.Code},
+      Cfg.Proof.Impl fd.block? self J bid ps acc next (skeleton limit first body ctors slotBase) →
+      PtrEq.codeHasSelfTail self (Own.Plain.eraseCode body) = true →
+      ∃ b ∈ fd.blocks, ∃ e ∈ b.term.edges, e.target = 0
+  | _, _, _, _, _, _, .ret _, _, h => by simp [Own.Plain.eraseCode, PtrEq.codeHasSelfTail] at h
+  | _, _, _, _, _, _, .jmp _ _, _, h => by simp [Own.Plain.eraseCode, PtrEq.codeHasSelfTail] at h
+  | _, _, _, _, _, _, .trap, _, h => by simp [Own.Plain.eraseCode, PtrEq.codeHasSelfTail] at h
+  | _, _, _, _, _, _, .tcall f as, himpl, h => by
+    simp only [Own.Plain.eraseCode, PtrEq.codeHasSelfTail, beq_iff_eq] at h
+    subst h
+    simp only [skeleton, Cfg.Proof.Impl, Cfg.Proof.tcallTerm, ↓reduceIte, Cfg.Fun.block?] at himpl
+    exact ⟨_, List.mem_of_getElem? himpl, { target := 0, args := as, back := true },
+      by simp [Cfg.Term.edges], rfl⟩
+  | _, _, _, _, _, _, .bind _ _ k, himpl, h =>
+    impl_codeHasSelfTail_edge0_arr (body := k) himpl h
+  | _, _, _, _, _, _, .act _ k, himpl, h =>
+    impl_codeHasSelfTail_edge0_arr (body := k) himpl h
+  | _, _, _, _, _, _, .reset _ _ _ _ _ k, himpl, h =>
+    impl_codeHasSelfTail_edge0_arr (body := k) himpl h
+  | _, _, _, _, _, _, .reuse _ _ _ _ _ k, himpl, h =>
+    impl_codeHasSelfTail_edge0_arr (body := k) himpl h
+  | _, _, _, _, _, _, .dropSlot _ k, himpl, h =>
+    impl_codeHasSelfTail_edge0_arr (body := k) himpl h
+  | _, _, _, _, _, _, .ensureUnique _ _ k, himpl, h =>
+    impl_codeHasSelfTail_edge0_arr (body := k) himpl h
+  | _, _, _, _, _, _, .jp _ _ _ _ b k, himpl, h => by
+    simp only [skeleton, Cfg.Proof.Impl] at himpl
+    simp only [Own.Plain.eraseCode, PtrEq.codeHasSelfTail, Bool.or_eq_true] at h
+    rcases h with hb | hk
+    · exact impl_codeHasSelfTail_edge0_arr (body := b) himpl.2 hb
+    · exact impl_codeHasSelfTail_edge0_arr (body := k) himpl.1 hk
+  | _, _, _, _, _, _, .case _ alts d, himpl, h => by
+    simp only [skeleton, Cfg.Proof.Impl] at himpl
+    simp only [Own.Plain.eraseCode, PtrEq.codeHasSelfTail, Bool.or_eq_true] at h
+    rcases h with halts | hd
+    · exact implArms_altsHasSelfTail_edge0_arr himpl.2.1 halts
+    · cases d with
+      | none => simp [Own.Plain.eraseOpt, PtrEq.optHasSelfTail] at hd
+      | some c => exact impl_codeHasSelfTail_edge0_arr (body := c) himpl.2.2 hd
+where
+  implArms_altsHasSelfTail_edge0_arr {J : Cfg.Lower.JScope} :
+      ∀ {alts : List Own.Plain.Alt} {next first : Nat},
+        Cfg.Proof.ImplArms fd.block? self J next (skeletonAlts limit first alts ctors slotBase) →
+        PtrEq.altsHasSelfTail self (Own.Plain.eraseAlts alts) = true →
+        ∃ b ∈ fd.blocks, ∃ e ∈ b.term.edges, e.target = 0
+    | [], _, _, _, h => by simp [Own.Plain.eraseAlts, PtrEq.altsHasSelfTail] at h
+    | .mk _ b :: rest, _, _, himpl, h => by
+      simp only [skeletonAlts, Cfg.Proof.ImplArms] at himpl
+      simp only [Own.Plain.eraseAlts, PtrEq.altsHasSelfTail, Bool.or_eq_true] at h
+      rcases h with hb | hr
+      · exact impl_codeHasSelfTail_edge0_arr (body := b) himpl.1 hb
+      · exact implArms_altsHasSelfTail_edge0_arr himpl.2 hr
+
+/-- Any function whose FIR body has `codeHasSelfTail = true` lowers to an unmerged Cfg function
+(`mergedOf consumedFd = false`) whose raw LIR function satisfies `PtrEq.isLoopEntry = true`. -/
+theorem arr_codeHasSelfTail_isLoopEntry {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
+    {uniqSets : ArrayUniq.ProgramUniqSets}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (consuming : ArrayNative.consumeAll P (arrLayoutOf F) uniqSets = .ok pairs)
+    (lowered : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
+      (List.range P.base.size) = .ok funcs)
+    {f : Nat} {fdF : Fir.Fun} {consumedFd : Cfg.Fun}
+    (hf : f < P.base.size)
+    (hfdF : F.fun? f = some fdF)
+    (hcons : (consumed P pairs).fun? f = some consumedFd)
+    (hself : PtrEq.codeHasSelfTail f fdF.body = true) :
+    Rt.Proof.mergedOf consumedFd = false ∧
+    PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true := by
+  have hgen := (checkProgram_parts (checkScopedProgram_parts checked).1).2
+  have hfF : f < F.size := by rw [← generate_size hgen]; exact hf
+  obtain ⟨body, _, bodyLookup, erased, _, _⟩ := checked_body_shape checked hfdF
+  obtain ⟨origFd, _, origLookup, _, _, _, _, _⟩ :=
+    checked_entry_block checked hfF hfdF bodyLookup
+  obtain ⟨origFd', actualFd, origLookup', receipt, hcons'⟩ := arrConsumeAll_entry consuming hf
+  have hsame : origFd' = origFd := Option.some.inj (origLookup'.symm.trans origLookup)
+  subst origFd'
+  have hsameA : actualFd = consumedFd := Option.some.inj (hcons'.symm.trans hcons)
+  subst actualFd
+  obtain ⟨fdEntry, _, lkpEntry, _, srcEntry, bodyEntry, srcLkpE, bodyLkpE, hlowering, _, _⟩ :=
+    checked_entry (checkScopedProgram_parts checked).1 hfF
+  have hfdEq : fdEntry = origFd := Option.some.inj (lkpEntry.symm.trans origLookup)
+  have hsrcEq : srcEntry = fdF := Option.some.inj (srcLkpE.symm.trans hfdF)
+  have hbodyEq : bodyEntry = body := Option.some.inj (bodyLkpE.symm.trans bodyLookup)
+  rw [hfdEq, hsrcEq, hbodyEq] at hlowering
+  have himpl : Cfg.Proof.Impl origFd.block? f [] 0
+      ((Own.immFun fdF).params.zip (Own.immFun fdF).sig.params) [] 1
+      (skeleton F.size (fdF.vars + Own.Plain.slotBound body) body F.ctors fdF.vars) := by
+    rw [hlowering]
+    exact Cfg.Proof.function_impl f { Own.immFun fdF with
+      body := skeleton F.size (fdF.vars + Own.Plain.slotBound body) body F.ctors fdF.vars
+      vars := fdF.vars + Own.Plain.slotBound body + actionCount body }
+  obtain ⟨b, hbMem, e0, he0Mem, he0Tgt⟩ :=
+    impl_codeHasSelfTail_edge0_arr himpl (erased.symm ▸ hself)
+  obtain ⟨i, hiLt, rfl⟩ := List.mem_iff_getElem.mp hbMem
+  obtain ⟨cBody, _, hconsBlk⟩ :=
+    (arrConsume_function_parts receipt).2.2.2.2.2 (List.getElem?_eq_getElem hiLt)
+  have hmerged : Rt.Proof.mergedOf consumedFd = false := by
+    unfold Rt.Proof.mergedOf
+    have hany : (consumedFd.blocks.any fun blk => blk.term.edges.any fun x => x.target == 0) = true :=
+      List.any_eq_true.mpr ⟨{ origFd.blocks[i] with body := cBody }, List.mem_of_getElem? hconsBlk,
+        List.any_eq_true.mpr ⟨e0, he0Mem, by simp [he0Tgt]⟩⟩
+    simp [hany]
+  refine ⟨hmerged, ?_⟩
+  obtain ⟨fd', target, hfd', hfunction, -⟩ :=
+    (functionsRaw_spec lowered).2 (i := f) (f := f) (by simp [hf])
+  have hfdSame : fd' = consumedFd := Option.some.inj (hfd'.symm.trans hcons)
+  subst fd'
+  obtain ⟨params, raw, hraw, -, -⟩ := functionRaw_spec hfunction
+  have hb0 : ∃ b0, consumedFd.blocks[0]? = some b0 := by
+    unfold Rt.LowerRaw.functionRaw' at hraw
+    cases hb : consumedFd.blocks.head? with
+    | none => simp [hb, throw, throwThe, MonadExceptOf.throw] at hraw
+    | some b0 =>
+      refine ⟨b0, ?_⟩
+      cases hbl : consumedFd.blocks with
+      | nil => simp [hbl] at hb
+      | cons c l => simp only [hbl, List.head?_cons, Option.some.injEq] at hb; simp [hb]
+  obtain ⟨b0, hb0⟩ := hb0
+  have hrawSrc : arrRawSource config F P pairs f =
+      { name := s!"f{f}", params, results := 1, blocks := raw.toArray,
+        conv := Rt.Proof.convOf (rootsOf config P) f } := by
+    simp [arrRawSource, hcons, hraw]
+  rw [hrawSrc]
+  obtain ⟨starts, hL, hung⟩ :=
+    functionRaw'_lowered_unguarded hraw s!"f{f}" (Rt.Proof.convOf (rootsOf config P) f)
+  obtain ⟨o0, ho0, hent⟩ := hL.entry hb0
+  rcases hent with ⟨hmT, _, _⟩ | ⟨_, hblk0, _, _, _, hlenP⟩ | ⟨pa', pb', hbr, h3 | h4⟩ | hlg
+  · rw [hmerged] at hmT; cases hmT
+  · have ho0Eq : o0 = 1 := by
+      unfold Rt.LowerRaw.functionRaw' at hraw
+      cases hb' : consumedFd.blocks.head? with
+      | none => simp [hb', throw, throwThe, MonadExceptOf.throw] at hraw
+      | some b0' =>
+        simp only [hb', bind, Except.bind] at hraw
+        cases hm' : Rt.Lower.misordered consumedFd with
+        | some _ => simp [hm', throw, throwThe, MonadExceptOf.throw] at hraw
+        | none =>
+          simp only [hm'] at hraw
+          have hmg' : (!consumedFd.blocks.any fun b => b.term.edges.any fun x => x.target == 0) = false := hmerged
+          simp only [hmg', Bool.false_eq_true, ↓reduceIte] at hraw
+          cases hc' : Rt.LowerRaw.chunksRaw f (arrRawTablesOf F P pairs)
+              (Rt.Lower.useCounts consumedFd) false consumedFd.blocks.zipIdx
+              (max consumedFd.vars (Rt.Lower.maxVar consumedFd + 1) + b0'.params.length) with
+          | error _ => simp [hc'] at hraw
+          | ok p =>
+            obtain ⟨cs, _⟩ := p
+            simp only [hc'] at hraw
+            cases hno0' : (cs.headD []).all (fun b => b.term.noLoc0) with
+            | false =>
+              rw [hno0'] at hraw
+              simp [throw, throwThe, MonadExceptOf.throw] at hraw
+            | true =>
+              rw [hno0'] at hraw
+              simp only [↓reduceIte, pure, Except.pure] at hraw
+              cases hr' : Rt.Lower.resolveChunks f (Rt.Lower.chunkStarts 1 cs).1 cs.zipIdx with
+              | error _ => simp [hr'] at hraw
+              | ok bodyL =>
+                simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hraw
+                obtain ⟨rfl, rfl⟩ := hraw
+                obtain ⟨hlenCs, _⟩ := chunksRaw_spec (k := 0) hc'
+                have h0Cs : 0 < cs.length := by rw [hlenCs]; exact (List.getElem?_eq_some_iff.mp hb0).1
+                have hgd : (Rt.Lower.chunkStarts 1 cs).1.getD 0 1 = 1 := by
+                  simp [Src.NatMap.getD, Rt.Proof.chunkStarts_get, h0Cs, Rt.Proof.chunkOff]
+                simp only [List.getElem?_toArray, List.cons_append, List.nil_append,
+                  List.getElem?_cons_zero, Option.some.injEq, hgd] at hblk0
+                have ht := congrArg Lir.Block.term hblk0
+                simp only [Lir.Term.jump.injEq, Lir.Edge.mk.injEq] at ht
+                exact ht.1.symm
+    subst ho0Eq
+    rcases hL.head hb0 ho0 with ⟨tb, htb1, htbP⟩ | ⟨_, _, hlg, _⟩
+    · have htbLen : tb.params.length = params.length := by
+        rw [htbP]; simp [Rt.Proof.headParams, hmerged, hlenP]
+      exact PtrEq.isLoopEntry_of hblk0 htb1 htbLen
+    · exact False.elim (hung.2 consumedFd b0 hb0 hlg)
+  · exact False.elim (hung.1 pa' pb' (by rw [ho0, h3.2.1]; decide) hbr)
+  · exact False.elim (hung.1 pa' pb' (by rw [ho0]; intro h; cases h; have := h4.2.2.1; omega) hbr)
+  · exact False.elim (hung.2 consumedFd b0 hb0 hlg)
+
+theorem arr_ptrEq_isLoopEntry {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
+    {uniqSets : ArrayUniq.ProgramUniqSets}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (consuming : ArrayNative.consumeAll P (arrLayoutOf F) uniqSets = .ok pairs)
+    (lowered : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
+      (List.range P.base.size) = .ok funcs)
+    {f : Nat} {e : PtrEq.PtrEqEntry} (hf : f < P.base.size)
+    (he : PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e)
+    (hst : e.hasSelfTail = true) :
+    PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true := by
+  obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+  obtain ⟨hfid', _, _, _, _, _, _, fdF, _, _, _, _, _, _, hfdFLkp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hhasSelf⟩ :=
+    PtrEq.buildEntry?_spec hbuild
+  have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+  have hfdF' : F.fun? f = some fdF := hcfEq ▸ hfdFLkp
+  obtain ⟨consumedFd, _, hcons, _, _⟩ := (functionsRaw_spec lowered).2 (i := f) (f := f) (by simp [hf])
+  have hcodeSelf : PtrEq.codeHasSelfTail f fdF.body = true := by
+    rw [← hcfEq, ← hhasSelf]; exact hst
+  exact (arr_codeHasSelfTail_isLoopEntry checked consuming lowered hf hfdF' hcons hcodeSelf).2
+
 theorem loweredRaw_instrumentFuncAtBase {R : Rt.LowerRaw.RawTables} {f : Fir.FunId} {fd : Cfg.Fun}
     {orig : Lir.Func} {starts : Src.NatMap Nat} {l : Layout} {e : PtrEq.PtrEqEntry}
     {baseReg : Lir.VReg} {pa pb : Lir.VReg}
     (hL : LoweredRaw R f fd orig starts)
     (hung : LoweredRaw.Unguarded orig starts)
     (hne : orig.blocks.isEmpty = false)
-    (hdrop : orig.params.drop e.prefixLen = [pa, pb]) :
+    (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hnoLoop : PtrEq.isLoopGuard e orig = false) :
     LoweredRaw R f fd (PtrEq.instrumentFuncAtBase l e baseReg orig) (starts.map (· + 2)) := by
-  obtain ⟨h0, _, hk⟩ := PtrEq.instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  obtain ⟨h0, _, hk⟩ := PtrEq.instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop hnoLoop
   refine ⟨hL.edges, ?_, ?_, ?_, ?_⟩
   · intro i b hb
-    obtain ⟨off, C, fr, stF, hoff, hH, hfr, hrun, hext, hno⟩ := hL.chunk hb
-    refine ⟨off + 2, C, fr, stF, ?_, PtrEq.holds_instrumentFuncAtBase hne hdrop hH, hfr, hrun, hext, hno⟩
-    rw [PtrEq.natMap_get?_map, hoff]; rfl
+    obtain ⟨off, C, fr, stF, ⟨eoff, hoff, hge2, rfl | ⟨rfl, _, _, hlg⟩⟩, hH, hfr, hrun, hext, hno, _⟩ :=
+      hL.chunk hb
+    · refine ⟨off + 2, C, fr, stF,
+        ⟨off + 2, by rw [PtrEq.natMap_get?_map, hoff]; rfl, fun _ _ => by omega, .inl rfl⟩,
+        PtrEq.holds_instrumentFuncAtBase hne hdrop hnoLoop hH, hfr, hrun, hext, hno,
+        fun _ h1 => by omega⟩
+    · exact False.elim (hung.2 fd b hb hlg)
   · intro i j oi oj hi hj hij
     rw [PtrEq.natMap_get?_map] at hi hj
     cases h1 : starts.get? i with
@@ -1994,13 +2288,14 @@ theorem loweredRaw_instrumentFuncAtBase {R : Rt.LowerRaw.RawTables} {f : Fir.Fun
     | some vi =>
       simp only [hs, Option.map_some, Option.some.injEq] at hoi
       subst hoi
-      obtain ⟨tb, htb, htp⟩ := hL.head hb hs
-      refine ⟨PtrEq.shiftBlock tb, ?_, htp⟩
-      rw [hk vi, htb]; rfl
+      rcases hL.head hb hs with ⟨tb, htb, htp⟩ | ⟨rfl, _, hlg, _⟩
+      · refine .inl ⟨PtrEq.shiftBlock tb, ?_, htp⟩
+        rw [hk vi, htb]; rfl
+      · exact False.elim (hung.2 fd b hb hlg)
   · intro b0 hb0
     obtain ⟨o0, ho0, hent⟩ := hL.entry hb0
-    refine ⟨o0 + 2, by rw [PtrEq.natMap_get?_map, ho0]; rfl, .inr (.inr ⟨pa, pb, h0, ?_⟩)⟩
-    rcases hent with ⟨hm, rfl, hp⟩ | ⟨hm, hjb, hpos, hnd, hsup, hlen⟩ | ⟨pa', pb', hbr', h3⟩
+    refine ⟨o0 + 2, by rw [PtrEq.natMap_get?_map, ho0]; rfl, .inr (.inr (.inl ⟨pa, pb, h0, ?_⟩))⟩
+    rcases hent with ⟨hm, rfl, hp⟩ | ⟨hm, hjb, hpos, hnd, hsup, hlen⟩ | ⟨pa', pb', hbr', h3⟩ | hlg
     · exact .inl ⟨hm, rfl, by simpa [PtrEq.instrumentFuncAtBase_params] using hp⟩
     · refine .inr ⟨hm, ?_, by omega, by simpa [PtrEq.instrumentFuncAtBase_params] using hnd,
         by simpa [PtrEq.instrumentFuncAtBase_params] using hsup,
@@ -2011,7 +2306,140 @@ theorem loweredRaw_instrumentFuncAtBase {R : Rt.LowerRaw.RawTables} {f : Fir.Fun
       have hne0 : starts.get? 0 ≠ some 0 := by
         rw [ho0]; intro h; cases h
         rcases h3 with ⟨_, h2, _⟩ | ⟨_, _, h2, _, _, _⟩ <;> omega
-      exact hung pa' pb' hne0 hbr'
+      exact hung.1 pa' pb' hne0 hbr'
+    · exact False.elim (hung.2 fd b0 hb0 hlg)
+
+theorem loweredRaw_instrumentFuncAtBase_loop {R : Rt.LowerRaw.RawTables} {f : Fir.FunId}
+    {fd : Cfg.Fun} {orig : Lir.Func} {starts : Src.NatMap Nat} {l : Layout} {e : PtrEq.PtrEqEntry}
+    {baseReg pa pb : Lir.VReg}
+    (hL : LoweredRaw R f fd orig starts)
+    (hung : LoweredRaw.Unguarded orig starts)
+    (hmerged : Rt.Proof.mergedOf fd = false)
+    (hloop : PtrEq.isLoopGuard e orig = true)
+    (hlenP : orig.params.length = e.prefixLen + 2)
+    (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hbase : ∀ p ∈ orig.params, p < baseReg) :
+    LoweredRaw R f fd (PtrEq.instrumentFuncAtBase l e baseReg orig)
+      (starts.map PtrEq.shiftLoopTarget) := by
+  obtain ⟨h0, h1, _, hk⟩ := PtrEq.instrumentFuncAtBase_blocks_getElem?_loop l e baseReg orig hloop hdrop
+  obtain ⟨horig0, _, _, _⟩ := PtrEq.isLoopEntry_spec (Bool.and_eq_true _ _ |>.mp hloop).2
+  have hlgAt : ∀ {b0 : Cfg.Block}, fd.blocks[0]? = some b0 →
+      starts.get? 0 = some 1 ∧
+      LoopGuardAtRaw fd (PtrEq.instrumentFuncAtBase l e baseReg orig) b0
+        (starts.map PtrEq.shiftLoopTarget) := by
+    intro b0 hb0
+    obtain ⟨o0, ho0, hent⟩ := hL.entry hb0
+    rcases hent with ⟨hmT, _, _⟩ | ⟨_, hjb, _, hnd, hsup, hlen⟩ | ⟨pa', pb', hbr', h3⟩ | hlg
+    · rw [hmerged] at hmT; cases hmT
+    · rw [horig0, Option.some.injEq] at hjb
+      have ht := congrArg Lir.Block.term hjb
+      simp only [Lir.Term.jump.injEq, Lir.Edge.mk.injEq] at ht
+      have ho0Eq : o0 = 1 := ht.1.symm
+      subst ho0Eq
+      have hstarts0 : (starts.map PtrEq.shiftLoopTarget).get? 0 = some 1 := by
+        rw [PtrEq.natMap_get?_map, ho0]; rfl
+      have hsupBase : Rt.Proof.supOf fd ≤ baseReg := by
+        have hpos : 0 < orig.params.length := by omega
+        have hp0Mem : orig.params[0] ∈ orig.params := List.getElem_mem hpos
+        exact Nat.le_of_lt (Nat.lt_of_le_of_lt (hsup _ hp0Mem) (hbase _ hp0Mem))
+      let gparams := (List.range orig.params.length).map (baseReg + ·)
+      refine ⟨ho0, hmerged, hstarts0, by simpa [PtrEq.instrumentFuncAtBase_params] using h0,
+        by simpa [PtrEq.instrumentFuncAtBase_params] using hnd,
+        by simpa [PtrEq.instrumentFuncAtBase_params] using hsup,
+        by simpa [PtrEq.instrumentFuncAtBase_params] using hlen,
+        e.prefixLen, gparams, baseReg + e.prefixLen, baseReg + e.prefixLen + 1,
+        ?_, ?_, ?_, ?_, ?_, ?_, ?_, h1⟩
+      · exact List.Pairwise.map _ (fun a b h heq => h (by simp at heq; omega)) List.nodup_range
+      · intro p hp
+        simp only [gparams, List.mem_map, List.mem_range] at hp
+        obtain ⟨k, _, rfl⟩ := hp; omega
+      · intro q hq p hp
+        simp only [PtrEq.instrumentFuncAtBase_params] at hp
+        simp only [gparams, List.mem_map, List.mem_range] at hq
+        obtain ⟨k, _, rfl⟩ := hq
+        exact Nat.lt_of_lt_of_le (hbase p hp) (Nat.le_add_right _ _)
+      · simp [gparams, hlen]
+      · simp [gparams, hlenP]
+      · simp [gparams, show e.prefixLen < orig.params.length by omega]
+      · simp [gparams, show e.prefixLen + 1 < orig.params.length by omega, Nat.add_assoc]
+    · exfalso
+      have hne0 : starts.get? 0 ≠ some 0 := by
+        rw [ho0]; intro h; cases h
+        rcases h3 with ⟨_, h2, _⟩ | ⟨_, _, h2, _, _, _⟩ <;> omega
+      exact hung.1 pa' pb' hne0 hbr'
+    · exact False.elim (hung.2 fd b0 hb0 hlg)
+  have hshiftMono : ∀ {a b : Nat}, a ≤ b → PtrEq.shiftLoopTarget a ≤ PtrEq.shiftLoopTarget b := by
+    intro a b hab
+    unfold PtrEq.shiftLoopTarget
+    by_cases ha : a ≤ 1
+    · simp only [ha, ↓reduceIte]
+      by_cases hb : b ≤ 1
+      · simp only [hb, ↓reduceIte]; exact hab
+      · simp only [hb, ↓reduceIte]; exact Nat.le_trans hab (Nat.le_add_right b 2)
+    · have hb : ¬ b ≤ 1 := fun h => ha (Nat.le_trans hab h)
+      simp only [ha, hb, ↓reduceIte]; exact Nat.add_le_add_right hab 2
+  refine ⟨hL.edges, ?_, ?_, ?_, ?_⟩
+  · intro i b hb
+    obtain ⟨off, C, fr, stF, ⟨eoff, hoff, hge2, rfl | ⟨rfl, _, _, hlg⟩⟩, hH, hfr, hrun, hext, hno, hno0⟩ :=
+      hL.chunk hb
+    · cases i with
+      | zero =>
+        obtain ⟨hs0, hlg⟩ := hlgAt hb
+        rw [hs0] at hoff; cases hoff
+        refine ⟨3, C, fr, stF,
+          ⟨1, by rw [PtrEq.natMap_get?_map, hs0]; rfl, fun _ h => absurd h (Nat.lt_irrefl 0),
+            .inr ⟨rfl, rfl, rfl, hlg⟩⟩,
+          PtrEq.holds_instrumentFuncAtBase_loop hloop hdrop hH (Nat.le_refl 1) (fun _ => hno0 hmerged rfl),
+          hfr, hrun, hext, hno, fun _ h1 => by omega⟩
+      | succ i' =>
+        have hge2' : 2 ≤ off := hge2 hmerged (Nat.zero_lt_succ i')
+        have hsh : PtrEq.shiftLoopTarget off = off + 2 := by
+          simp only [PtrEq.shiftLoopTarget, show ¬ (off ≤ 1) by omega, ↓reduceIte]
+        refine ⟨off + 2, C, fr, stF,
+          ⟨off + 2, by rw [PtrEq.natMap_get?_map, hoff, Option.map_some, hsh],
+            fun _ _ => by omega, .inl rfl⟩,
+          PtrEq.holds_instrumentFuncAtBase_loop hloop hdrop hH (by omega) (fun h1 => by omega),
+          hfr, hrun, hext, hno, fun _ h1 => by omega⟩
+    · exact False.elim (hung.2 fd b hb hlg)
+  · intro i j oi oj hi hj hij
+    rw [PtrEq.natMap_get?_map] at hi hj
+    cases h1' : starts.get? i with
+    | none => simp [h1'] at hi
+    | some vi =>
+      cases h2' : starts.get? j with
+      | none => simp [h2'] at hj
+      | some vj =>
+        simp only [h1', Option.map_some, Option.some.injEq] at hi
+        simp only [h2', Option.map_some, Option.some.injEq] at hj
+        subst hi hj
+        exact hshiftMono (hL.mono h1' h2' hij)
+  · intro i b oi hb hoi
+    rw [PtrEq.natMap_get?_map] at hoi
+    cases hs : starts.get? i with
+    | none => simp [hs] at hoi
+    | some vi =>
+      simp only [hs, Option.map_some, Option.some.injEq] at hoi
+      subst hoi
+      rcases hL.head hb hs with ⟨tb, htb, htp⟩ | ⟨rfl, _, hlg, _⟩
+      · cases i with
+        | zero =>
+          obtain ⟨hs0, hlg⟩ := hlgAt hb
+          rw [hs0] at hs; cases hs
+          refine .inr ⟨rfl, rfl, hlg, PtrEq.shiftLoopBlock tb, ?_, htp⟩
+          rw [hk 1 (Nat.le_refl 1), htb]; rfl
+        | succ i' =>
+          obtain ⟨off, _, _, _, ⟨eoff, hoff, hge2, rfl | ⟨hc0, _, _, _⟩⟩, _⟩ := hL.chunk hb
+          · rw [hs] at hoff; cases hoff
+            have hge2' : 2 ≤ vi := hge2 hmerged (Nat.zero_lt_succ i')
+            have hsh : PtrEq.shiftLoopTarget vi = vi + 2 := by
+              simp only [PtrEq.shiftLoopTarget, show ¬ (vi ≤ 1) by omega, ↓reduceIte]
+            refine .inl ⟨PtrEq.shiftLoopBlock tb, ?_, htp⟩
+            rw [hsh, hk vi (by omega), htb]; rfl
+          · cases hc0
+      · exact False.elim (hung.2 fd b hb hlg)
+  · intro b0 hb0
+    obtain ⟨hs0, hlg⟩ := hlgAt hb0
+    exact ⟨1, by rw [PtrEq.natMap_get?_map, hs0]; rfl, .inr (.inr (.inr hlg))⟩
 
 theorem arrSource_raw_layout {config : Rt.Config} {F : Fir.Program} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
@@ -2041,9 +2469,12 @@ private theorem toArray_isEmpty_false {α : Type} {xs : List α} (h : xs ≠ [])
   | nil => exact absurd rfl h
   | cons _ _ => rfl
 
-theorem arrSource_ptrEq_layout {config : Rt.Config} {F : Fir.Program} {P : Program}
-    {borrows : Own.Plain.BorrowSigs} {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
+theorem arrSource_ptrEq_layout {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     {uniqSets : ArrayUniq.ProgramUniqSets}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
     (consuming : ArrayNative.consumeAll P (arrLayoutOf F) uniqSets = .ok pairs)
     (lowered : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs) (main : Nat) {f : Nat} (range : f < P.base.size)
@@ -2058,7 +2489,9 @@ theorem arrSource_ptrEq_layout {config : Rt.Config} {F : Fir.Program} {P : Progr
       (PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = none →
         LoweredRaw.Unguarded (arrPtrEqSource config F P borrows pairs f) starts) ∧
       (arrRawSource config F P pairs f).blocks.isEmpty = false ∧
-      (∀ p ∈ (arrRawSource config F P pairs f).params, p < arrPtrEqBase config F P pairs f) := by
+      (∀ p ∈ (arrRawSource config F P pairs f).params, p < arrPtrEqBase config F P pairs f) ∧
+      (∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+        e.hasSelfTail = true → PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true) := by
   obtain ⟨original, fd, params, raw, target, starts, horiginal, hc, hfd, hraw, _, _, htarget, layout, hung⟩ :=
     arrFunction_receipt consuming lowered range
   have hrawNe : (arrRawSource config F P pairs f).blocks.isEmpty = false := by
@@ -2076,46 +2509,68 @@ theorem arrSource_ptrEq_layout {config : Rt.Config} {F : Fir.Program} {P : Progr
     simpa [arrRawSource, hfd, hraw] using layout
   have hrawUng : LoweredRaw.Unguarded (arrRawSource config F P pairs f) starts := by
     simpa [arrRawSource, hfd, hraw] using hung
+  have hselfLoop : ∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+      e.hasSelfTail = true → PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true :=
+    fun _ he hst => arr_ptrEq_isLoopEntry checked consuming lowered range he hst
   have hfGet : (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll).funcs[f]? =
       some (arrPtrEqSource config F P borrows pairs f) := by
     rw [arrSourceStage_get, ite_eq_left range]
-  unfold arrPtrEqSource PtrEq.instrumentAtBase at hfGet ⊢
   cases he : PtrEq.lookupEntry (arrPtrEqPlan F borrows) f with
   | none =>
-    simp only [he] at hfGet ⊢
-    exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hrawLayout, (fun _ => hrawUng), hrawNe, hbaseGt⟩
+    have hsrc : arrPtrEqSource config F P borrows pairs f = arrRawSource config F P pairs f := by
+      simp [arrPtrEqSource, PtrEq.instrumentAtBase, he]
+    exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hsrc ▸ hrawLayout,
+      (fun _ => hsrc ▸ hrawUng), hrawNe, hbaseGt, (fun _ h => by cases h)⟩
   | some e =>
-    simp only [he] at hfGet ⊢
+    have hsrcEq : arrPtrEqSource config F P borrows pairs f =
+        PtrEq.instrumentFuncAtBase (layoutOf P) e (arrPtrEqBase config F P pairs f)
+          (arrRawSource config F P pairs f) := by
+      simp [arrPtrEqSource, PtrEq.instrumentAtBase, he]
+    have hselfSome : ∀ e', some e = some e' → e'.hasSelfTail = true →
+        PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true :=
+      fun e' he' hst => hselfLoop e' (he.trans he') hst
     cases hdrop : (arrRawSource config F P pairs f).params.drop e.prefixLen with
     | nil =>
-      have hnoop : PtrEq.instrumentFuncAtBase (layoutOf P) e (arrPtrEqBase config F P pairs f)
-          (arrRawSource config F P pairs f) = arrRawSource config F P pairs f := by
-        simp [PtrEq.instrumentFuncAtBase, hrawNe, hdrop]
-      rw [hnoop] at hfGet ⊢
-      exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hrawLayout,
-        (fun h => by cases h), hrawNe, hbaseGt⟩
+      have hsrc : arrPtrEqSource config F P borrows pairs f = arrRawSource config F P pairs f := by
+        rw [hsrcEq]; simp [PtrEq.instrumentFuncAtBase, hrawNe, hdrop]
+      exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hsrc ▸ hrawLayout,
+        (fun h => by cases h), hrawNe, hbaseGt, hselfSome⟩
     | cons pa r1 =>
       cases r1 with
       | nil =>
-        have hnoop : PtrEq.instrumentFuncAtBase (layoutOf P) e (arrPtrEqBase config F P pairs f)
-            (arrRawSource config F P pairs f) = arrRawSource config F P pairs f := by
-          simp [PtrEq.instrumentFuncAtBase, hrawNe, hdrop]
-        rw [hnoop] at hfGet ⊢
-        exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hrawLayout,
-          (fun h => by cases h), hrawNe, hbaseGt⟩
+        have hsrc : arrPtrEqSource config F P borrows pairs f = arrRawSource config F P pairs f := by
+          rw [hsrcEq]; simp [PtrEq.instrumentFuncAtBase, hrawNe, hdrop]
+        exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hsrc ▸ hrawLayout,
+          (fun h => by cases h), hrawNe, hbaseGt, hselfSome⟩
       | cons pb r2 =>
         cases r2 with
         | nil =>
-          exact ⟨original, fd, starts.map (· + 2), horiginal, hc, hfd, hfGet,
-            loweredRaw_instrumentFuncAtBase hrawLayout hrawUng hrawNe hdrop,
-            (fun h => by cases h), hrawNe, hbaseGt⟩
+          cases hloop : PtrEq.isLoopGuard e (arrRawSource config F P pairs f) with
+          | false =>
+            exact ⟨original, fd, starts.map (· + 2), horiginal, hc, hfd, hfGet,
+              hsrcEq ▸ loweredRaw_instrumentFuncAtBase hrawLayout hrawUng hrawNe hdrop hloop,
+              (fun h => by cases h), hrawNe, hbaseGt, hselfSome⟩
+          | true =>
+            have hst : e.hasSelfTail = true := (Bool.and_eq_true _ _ |>.mp hloop).1
+            obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+            obtain ⟨hfid', _, _, _, _, _, _, fdF, _, _, _, _, _, _, hfdFLkp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hhasSelf⟩ :=
+              PtrEq.buildEntry?_spec hbuild
+            have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+            have hmerged : Rt.Proof.mergedOf fd = false :=
+              (arr_codeHasSelfTail_isLoopEntry checked consuming lowered range (hcfEq ▸ hfdFLkp) hfd
+                (by rw [← hcfEq, ← hhasSelf]; exact hst)).1
+            have hlenP : (arrRawSource config F P pairs f).params.length = e.prefixLen + 2 := by
+              have hlenDrop := congrArg List.length hdrop
+              simp only [List.length_drop, List.length_cons, List.length_nil] at hlenDrop
+              omega
+            exact ⟨original, fd, starts.map PtrEq.shiftLoopTarget, horiginal, hc, hfd, hfGet,
+              hsrcEq ▸ loweredRaw_instrumentFuncAtBase_loop hrawLayout hrawUng hmerged hloop hlenP hdrop hbaseGt,
+              (fun h => by cases h), hrawNe, hbaseGt, hselfSome⟩
         | cons pc r3 =>
-          have hnoop : PtrEq.instrumentFuncAtBase (layoutOf P) e (arrPtrEqBase config F P pairs f)
-              (arrRawSource config F P pairs f) = arrRawSource config F P pairs f := by
-            simp [PtrEq.instrumentFuncAtBase, hrawNe, hdrop]
-          rw [hnoop] at hfGet ⊢
-          exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hrawLayout,
-            (fun h => by cases h), hrawNe, hbaseGt⟩
+          have hsrc : arrPtrEqSource config F P borrows pairs f = arrRawSource config F P pairs f := by
+            rw [hsrcEq]; simp [PtrEq.instrumentFuncAtBase, hrawNe, hdrop]
+          exact ⟨original, fd, starts, horiginal, hc, hfd, hfGet, hsrc ▸ hrawLayout,
+            (fun h => by cases h), hrawNe, hbaseGt, hselfSome⟩
 
 def arrSourcePruneLabels (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun)) (f : Nat) :
     Lir.Label → Lir.Label → Prop :=
@@ -2213,7 +2668,10 @@ def arrSourcePtrEqSplitLabels (config : Rt.Config) (F : Fir.Program) (P : Progra
 private theorem arrSource_ptrEq_pruned_plan {config : Rt.Config} {F : Fir.Program} {P : Program}
     (plan : List PtrEq.PtrEqEntry) {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (lowered : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
-      (List.range P.base.size) = .ok funcs) (main : Nat) (ll : ListLayout := {}) :
+      (List.range P.base.size) = .ok funcs)
+    (hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry plan f = some e → e.hasSelfTail = true →
+      PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true)
+    (main : Nat) (ll : ListLayout := {}) :
     Lir.ProgSim
       (arrSourceStage P (fun f => PtrEq.instrumentAtBase (layoutOf P) plan
         (arrPtrEqBase config F P pairs f) f (arrRawSource config F P pairs f)) main ll)
@@ -2236,16 +2694,17 @@ private theorem arrSource_ptrEq_pruned_plan {config : Rt.Config} {F : Fir.Progra
       have hneRaw : (arrRawSource config F P pairs f).blocks.isEmpty = false := by
         simp only [arrRawSource, hfd, hraw]
         exact toArray_isEmpty_false (functionRaw'_ne_nil hraw)
+      have blocks : (arrRawSource config F P pairs f).blocks = raw.toArray := by
+        simp [arrRawSource, hfd, hraw]
+      have equal : arrPrunedSource config F P pairs f =
+          { arrRawSource config F P pairs f with
+            blocks := (Rt.Lower.pruneWith (Rt.Lower.reachable raw) raw).toArray } := by
+        simp [arrRawSource, arrPrunedSource, hfd, hraw]
+      have hlab : arrSourcePruneLabels F P pairs f = Rt.Proof.Kept raw (Rt.Lower.reachable raw) := by
+        simp [arrSourcePruneLabels, hf, hfd, hraw]
       have hsimRaw : Lir.FuncSim (arrRawSource config F P pairs f)
           (arrPrunedSource config F P pairs f) (arrSourcePruneLabels F P pairs f) := by
-        have blocks : (arrRawSource config F P pairs f).blocks = raw.toArray := by
-          simp [arrRawSource, hfd, hraw]
-        have equal : arrPrunedSource config F P pairs f =
-            { arrRawSource config F P pairs f with
-              blocks := (Rt.Lower.pruneWith (Rt.Lower.reachable raw) raw).toArray } := by
-          simp [arrRawSource, arrPrunedSource, hfd, hraw]
-        rw [equal, show arrSourcePruneLabels F P pairs f =
-          Rt.Proof.Kept raw (Rt.Lower.reachable raw) by simp [arrSourcePruneLabels, hf, hfd, hraw]]
+        rw [equal, hlab]
         exact Rt.Proof.prune_sim blocks closed (Rt.Proof.reachable_zero raw)
           (functionRaw'_ne_nil hraw)
       have hnePruned : (arrPrunedSource config F P pairs f).blocks.isEmpty = false := by
@@ -2263,8 +2722,13 @@ private theorem arrSource_ptrEq_pruned_plan {config : Rt.Config} {F : Fir.Progra
         (arrPrunedSource config F P pairs f), ?_, ?_⟩
       · rw [arrSourceStage_get, ite_eq_left hf]
       · rw [ite_eq_left hf]
-        exact PtrEq.instrumentAtBase_funcSim (layoutOf P) plan
-          (arrPtrEqBase config F P pairs f) f hsimRaw hneRaw hnePruned
+        refine PtrEq.instrumentAtBase_funcSim (layoutOf P) plan
+          (arrPtrEqBase config F P pairs f) f hsimRaw hneRaw hnePruned ?_
+        intro e he hst
+        have hle1 := hloop f e hf he hst
+        obtain ⟨hle2, hK11, h01⟩ :=
+          PtrEq.prune_isLoopEntry_and_kept blocks closed (Rt.Proof.reachable_zero raw) hle1
+        exact ⟨hle1, equal ▸ hle2, hlab ▸ hK11, fun a b => hlab ▸ h01 a b⟩
     · next hf =>
       refine ⟨source, ?_, ?_⟩
       · rw [arrSourceStage_get, ite_eq_right hf]; exact lookup
@@ -2274,16 +2738,22 @@ private theorem arrSource_ptrEq_pruned_plan {config : Rt.Config} {F : Fir.Progra
 theorem arrSource_ptrEq_pruned {config : Rt.Config} {F : Fir.Program} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (lowered : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
-      (List.range P.base.size) = .ok funcs) (main : Nat) (ll : ListLayout := {}) :
+      (List.range P.base.size) = .ok funcs)
+    (hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+      e.hasSelfTail = true → PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true)
+    (main : Nat) (ll : ListLayout := {}) :
     Lir.ProgSim (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
       (arrSourceStage P (arrPtrEqPrunedSource config F P borrows pairs) main ll)
       (arrSourcePtrEqPruneLabels config F P borrows pairs) :=
-  arrSource_ptrEq_pruned_plan (arrPtrEqPlan F borrows) lowered main ll
+  arrSource_ptrEq_pruned_plan (arrPtrEqPlan F borrows) lowered hloop main ll
 
 theorem arrSource_ptrEq_split {config : Rt.Config} {F : Fir.Program} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (lowered : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
-      (List.range P.base.size) = .ok funcs) (main : Nat) (ll : ListLayout := {}) :
+      (List.range P.base.size) = .ok funcs)
+    (hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+      e.hasSelfTail = true → PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true)
+    (main : Nat) (ll : ListLayout := {}) :
     Lir.ProgSim (arrSourceStage P (arrPtrEqPrunedSource config F P borrows pairs) main ll)
       (rawPublicArrProgram (layoutOf P)
         (PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs) main ll)
@@ -2303,18 +2773,21 @@ theorem arrSource_ptrEq_split {config : Rt.Config} {F : Fir.Program} {P : Progra
       obtain ⟨params, raw, hraw, closed, equal⟩ := functionRaw_spec hfunction
       have result : target = (arrPrunedSource config F P pairs f).splitCriticalEdges := by
         simpa [arrPrunedSource, hfd, hraw] using equal
+      have hlabS : arrSourceSplitLabels config F P pairs f =
+          Lir.splitRel (arrPrunedSource config F P pairs f) := by
+        simp [arrSourceSplitLabels, hf]
       have hsimSplit : Lir.FuncSim (arrPrunedSource config F P pairs f) target
           (arrSourceSplitLabels config F P pairs f) := by
-        rw [result]
-        simpa [arrSourceSplitLabels, hf] using Lir.split_sim (arrPrunedSource config F P pairs f)
+        rw [result, hlabS]
+        exact Lir.split_sim (arrPrunedSource config F P pairs f)
+      have blocks : (arrRawSource config F P pairs f).blocks = raw.toArray := by
+        simp [arrRawSource, hfd, hraw]
+      have eqP : arrPrunedSource config F P pairs f =
+          { arrRawSource config F P pairs f with
+            blocks := (Rt.Lower.pruneWith (Rt.Lower.reachable raw) raw).toArray } := by
+        simp [arrRawSource, arrPrunedSource, hfd, hraw]
       have hsimRaw : Lir.FuncSim (arrRawSource config F P pairs f)
           (arrPrunedSource config F P pairs f) (arrSourcePruneLabels F P pairs f) := by
-        have blocks : (arrRawSource config F P pairs f).blocks = raw.toArray := by
-          simp [arrRawSource, hfd, hraw]
-        have eqP : arrPrunedSource config F P pairs f =
-            { arrRawSource config F P pairs f with
-              blocks := (Rt.Lower.pruneWith (Rt.Lower.reachable raw) raw).toArray } := by
-          simp [arrRawSource, arrPrunedSource, hfd, hraw]
         rw [eqP, show arrSourcePruneLabels F P pairs f =
           Rt.Proof.Kept raw (Rt.Lower.reachable raw) by simp [arrSourcePruneLabels, hf, hfd, hraw]]
         exact Rt.Proof.prune_sim blocks closed (Rt.Proof.reachable_zero raw)
@@ -2352,8 +2825,14 @@ theorem arrSource_ptrEq_split {config : Rt.Config} {F : Fir.Program} {P : Progra
           simp only [PtrEq.instrumentAt, PtrEq.instrumentFunc, PtrEq.instrumentAtBase, arrPtrEqBase, ← result]
         rw [hinstEq]
         simp only [arrSourcePtrEqSplitLabels, hf, ↓reduceIte, arrPtrEqPrunedSource]
-        exact PtrEq.instrumentAtBase_funcSim (layoutOf P) (arrPtrEqPlan F borrows)
-          (arrPtrEqBase config F P pairs f) f hsimSplit hnePruned hneTarget
+        refine PtrEq.instrumentAtBase_funcSim (layoutOf P) (arrPtrEqPlan F borrows)
+          (arrPtrEqBase config F P pairs f) f hsimSplit hnePruned hneTarget ?_
+        intro e he hst
+        have hleRaw := hloop f e hf he hst
+        have hlePruned : PtrEq.isLoopEntry (arrPrunedSource config F P pairs f) = true :=
+          eqP ▸ (PtrEq.prune_isLoopEntry_and_kept blocks closed (Rt.Proof.reachable_zero raw) hleRaw).1
+        obtain ⟨hleSplit, hS11, hS01⟩ := PtrEq.split_isLoopEntry_and_rel hlePruned
+        exact ⟨hlePruned, result ▸ hleSplit, hlabS ▸ hS11, fun a b => hlabS ▸ hS01 a b⟩
     · next hf =>
       refine ⟨source, ?_, ?_⟩
       · rw [rawPublicArrProgram_get, instLen, ite_eq_right hf]; exact lookup
@@ -2367,6 +2846,8 @@ theorem arr_raw_eval_transfer {config : Rt.Config} {F : Fir.Program} {P : Progra
     {ll : ListLayout}
     (hfn : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs)
+    (hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+      e.hasSelfTail = true → PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true)
     (root : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word)
     (clock : Nat)
     (regular : Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
@@ -2376,9 +2857,9 @@ theorem arr_raw_eval_transfer {config : Rt.Config} {F : Fir.Program} {P : Progra
         clock words memory context =
       Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
         clock words memory context := by
-  have h1 := program_eval_transfer (arrSource_ptrEq_pruned (borrows := borrows) hfn root ll)
+  have h1 := program_eval_transfer (arrSource_ptrEq_pruned (borrows := borrows) hfn hloop root ll)
     clock words memory context regular
-  have h2 := program_eval_transfer (arrSource_ptrEq_split (borrows := borrows) hfn root ll)
+  have h2 := program_eval_transfer (arrSource_ptrEq_split (borrows := borrows) hfn hloop root ll)
     clock words memory context (by rw [h1]; exact regular)
   exact h2.trans h1
 
@@ -2516,6 +2997,11 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
       have := hleInst k
       change k + 3 * Lir.fuelFor inst k ≤ k + 3 * Lir.fuelFor lowered.runtime.program k
       omega)
+  obtain ⟨origNative, native, _, _⟩ := arrayPublic_lower_parts accepted
+  obtain ⟨_, _, _, hchecked, _⟩ := arrayInline_lowerNative_parts native
+  have hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+      e.hasSelfTail = true → PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true :=
+    fun _ _ hf he hst => arr_ptrEq_isLoopEntry hchecked hca hfn hf he hst
   have hsim1 : Sem.Sim Eq id
       (fun clock => Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
         clock words memory context)
@@ -2523,11 +3009,11 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
     forward := fun k _ => by
       by_cases hst : Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll) k words memory context = .stuck
       · exact ⟨k, by rw [hst]; exact .stuck⟩
-      · exact ⟨k, by rw [arr_raw_eval_transfer (borrows := borrows) hfn root words memory context k hst]; exact result_refines_refl _⟩
+      · exact ⟨k, by rw [arr_raw_eval_transfer (borrows := borrows) hfn hloop root words memory context k hst]; exact result_refines_refl _⟩
     timeout := fun k hto => by
       have hst : Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll) k words memory context ≠ .stuck := by
         intro h; cases h.symm.trans hto
-      exact .inl ((arr_raw_eval_transfer (borrows := borrows) hfn root words memory context k hst).trans hto) }
+      exact .inl ((arr_raw_eval_transfer (borrows := borrows) hfn hloop root words memory context k hst).trans hto) }
   have hsim2 : Sem.Sim Eq id
       (fun clock => Lir.eval inst clock words memory context)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) := {
@@ -3054,13 +3540,15 @@ theorem ArrConsumedCursor.head {config : Rt.Config} {F : Fir.Program} {P : Progr
       (arrSourceStage P (arrRawSource config F P pairs) main ll)
       { fn := f, blk := i, rest := block.body, env := sourceEnv }
       { fn := f, label := offset, pos := 0, env := targetEnv } uniqSets := by
-  obtain ⟨original, consumedFd, starts, originalLookup, receipt, consumedLookup, targetLookup, layout, _⟩ :=
+  obtain ⟨original, consumedFd, starts, originalLookup, receipt, consumedLookup, targetLookup, layout, hung⟩ :=
     arrSource_raw_layout consuming lowered main range ll
   rw [lookup] at originalLookup; cases originalLookup
   obtain ⟨body, consumedBody, targetBlock⟩ := (arrConsume_function_parts receipt).2.2.2.2.2 blockLookup
-  obtain ⟨offset, _, _, _, start, _⟩ := layout.chunk targetBlock
-  exact ⟨offset, body, consumedBody,
-    CursorRaw.head consumedLookup targetLookup layout targetBlock start sourceEnv targetEnv⟩
+  obtain ⟨offset, _, _, _, ⟨eoff, start, _, rfl | ⟨rfl, _, _, hlg⟩⟩, _⟩ := layout.chunk targetBlock
+  · exact ⟨offset, body, consumedBody,
+      CursorRaw.head consumedLookup targetLookup layout targetBlock start
+        (fun hi => by subst hi; exact hung.2 consumedFd _ targetBlock) sourceEnv targetEnv⟩
+  · exact False.elim (hung.2 consumedFd _ targetBlock hlg)
 
 /-- Concrete frame invariant on the certified RC array route (with width-indexed raw scalars). -/
 structure ArrFrameState (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))

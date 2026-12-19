@@ -87,6 +87,7 @@ theorem cells_dropSlot_marker {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
     ∃ first slotBase tail, source.rest = marker P.base.size first (.dec (slotBase + s)) :: tail ∧
       At F P { source with rest := tail } ρ saved code (rslots.erase s) ∧
       (∀ sv, rslots.get? s = some sv → source.env.get? (slotBase + s) = some sv) ∧
+      sourceFunction.vars ≤ slotBase ∧
       funcFirst bodies source.fn sourceFunction ≤ first ∧
       (∀ dummy, first ≤ dummy → source.env.get? dummy = none) := by
   obtain ⟨fd, scope, params, acc, nextB, first, lo, slotBase, lookup, range, codeLayout, cursor,
@@ -106,7 +107,7 @@ theorem cells_dropSlot_marker {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
     ⟨fd, scope, params, marker P.base.size first (.dec (slotBase + s)) :: acc, nextB, first + 1,
       lo, slotBase, lookup, range, impl_after_dropSlot codeLayout, rfl, sub, below, loSlot,
       slotSub.erase s, scopedNames, vb, rc, joins⟩,
-    fun sv h => slotSub s sv h, markerBound,
+    fun sv h => slotSub s sv h, loSlot.2.1 sourceFunction sourceLookup, markerBound,
     fun dummy bound => words.reserved_absent (Nat.le_trans markerBound bound)⟩
 
 section RcDropSlot
@@ -147,7 +148,7 @@ theorem cells_dropSlot_result (dummyTagged : ∀ (f : Nat) (sfd : Fir.Fun) (d : 
   have words0 : FusedWords addresses (fun _ => True) (funcFirst bodies source.fn sourceFunction)
       source.env target.env :=
     { dom := before.frame.env.words.dom, word := fun _ hD => (hD trivial).elim }
-  obtain ⟨first, slotBase, tail, head, after, slotSub, hfirst, absent⟩ :=
+  obtain ⟨first, slotBase, tail, head, after, slotSub, hslotGe, hfirst, absent⟩ :=
     cells_dropSlot_marker adm.scopedProgram before.layout sourceLookup words0
   have frameLookup : source.env.get? (slotBase + s) = some sv := slotSub sv hsv
   have hdropH : Own.Rc.dropAll H [sv] = some H' := by
@@ -194,7 +195,7 @@ theorem cells_dropSlot_result (dummyTagged : ∀ (f : Nat) (sfd : Fir.Fun) (d : 
   · have nf : tail = [] → ∀ block, function.blocks[source.blk]? = some block →
         fusable (cellsTablesOf F P pairs slow).base (useCounts function) block = none := by
       intro ht
-      rcases hcounted with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+      rcases hcounted with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩
       · exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
           (by rw [head, ht]) hout (fun _ _ h => by cases h)
       · exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
@@ -267,13 +268,19 @@ theorem cells_dropSlot_result (dummyTagged : ∀ (f : Nat) (sfd : Fir.Fun) (d : 
         uniqVars live Γ' Δ sourceEnv ownedEnv roots lex ownedJoins sourceFunction function
         { source with rest := tail } afterF mem' context base bump limit regionBytes slots' lists'
         callers sourceLookup activation heap')
-  · -- the slot's register is never raw: a raw register holds a literal
-    obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
-    have hraw : (cellsTablesOf F P pairs slow).varWidth source.fn (slotBase + s) = some sw := by
-      rw [cellsTablesOf_varWidth]; exact hsw
-    obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
-    obtain ⟨nv, hnv, _, _⟩ := RawW.RawValW.lit hrv
-    exact absurd hnv (notLit _)
+  · -- the slot's register is never raw or imm-shaped
+    rcases hw with hw | himm
+    · obtain ⟨sw, hsw⟩ := Option.isSome_iff_exists.mp hw
+      have hraw : (cellsTablesOf F P pairs slow).varWidth source.fn (slotBase + s) = some sw := by
+        rw [cellsTablesOf_varWidth]; exact hsw
+      obtain ⟨_, _, hrv⟩ := before.frame.env.raws.word frameLookup hraw
+      obtain ⟨nv, hnv, _, _⟩ := RawW.RawValW.lit hrv
+      exact absurd hnv (notLit _)
+    · have hany : (((cellsL F P).cert.fn source.fn).var (slotBase + s)) = .any := by
+        rw [cellsL_cert]
+        exact (arrLayoutOk_parts adm.arrLayoutOk).shapeVarsOk sourceLookup (by omega)
+      rw [hany] at himm
+      cases himm
 
 end RcDropSlot
 

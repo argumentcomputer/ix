@@ -190,7 +190,7 @@ theorem cells_reuse_continuation {F : Fir.Program} {bodies : Src.NatMap Own.Plai
       Bool.and_eq_true, decide_eq_true_eq] at hbd
     exact hbd.1.1
   · refine ⟨fd, scope, params, _ :: acc, nextB, first, x + 1, slotBase,
-      lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x _, ?_, vb.1,
+      lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x _, ?_, ⟨vb.1, loSlot.2⟩,
       (slotSub.erase s).insert_var vb.1 _, scopedNames.2, vb.2, rc.2, ?_⟩
     · intro y u hy
       by_cases eq : y = x

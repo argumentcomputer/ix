@@ -194,17 +194,51 @@ private def treeCmp3Fun (fid mkTreeId eq3Id : Nat) : Fir.Fun :=
               .bind m0 (.ctor mode0Info []) (
                 .bind r (.call eq3Id [.var m0, .var t1, .var t2]) (boolToNat r)))))) }
 
+/-- Root 4: `backedgeDag2 n`: wraps a depth-`n` shared DAG inside TWO DISTINCT outer `node`
+cells (`node (leaf 7) dag` vs `node (leaf 7) dag`). Entry `a == b` is FALSE (different root
+addresses), left leaf matches structurally, and the self-tail backedge `exprEq dag dag` MUST hit
+the Block `1` loop-header `PtrEq` guard in O(1)! -/
+private def backedgeDag2Fun (fid mkDagId eq2Id : Nat) : Fir.Fun :=
+  let n := 0; let l0 := 1; let dag := 2; let lf1 := 3; let lf2 := 4
+  let t1 := 5; let t2 := 6; let r := 7
+  { key := .const fid [], params := [(n, .tobj)], vars := 8, joins := 0
+    body :=
+      .bind l0 (.ctor leafInfo [.lit (.nat 42)]) (
+        .bind dag (.call mkDagId [.var n, .var l0]) (
+          .bind lf1 (.ctor leafInfo [.lit (.nat 7)]) (
+            .bind lf2 (.ctor leafInfo [.lit (.nat 7)]) (
+              .bind t1 (.ctor nodeInfo [.var lf1, .var dag]) (
+                .bind t2 (.ctor nodeInfo [.var lf2, .var dag]) (
+                  .bind r (.call eq2Id [.var t1, .var t2]) (boolToNat r))))))) }
+
+/-- Root 5: `backedgeDag3 n`: same backedge-only shared DAG test for 3-arg `exprEqFO`. -/
+private def backedgeDag3Fun (fid mkDagId eq3Id : Nat) : Fir.Fun :=
+  let n := 0; let l0 := 1; let dag := 2; let lf1 := 3; let lf2 := 4
+  let t1 := 5; let t2 := 6; let m0 := 7; let r := 8
+  { key := .const fid [], params := [(n, .tobj)], vars := 9, joins := 0
+    body :=
+      .bind l0 (.ctor leafInfo [.lit (.nat 42)]) (
+        .bind dag (.call mkDagId [.var n, .var l0]) (
+          .bind lf1 (.ctor leafInfo [.lit (.nat 7)]) (
+            .bind lf2 (.ctor leafInfo [.lit (.nat 7)]) (
+              .bind t1 (.ctor nodeInfo [.var lf1, .var dag]) (
+                .bind t2 (.ctor nodeInfo [.var lf2, .var dag]) (
+                  .bind m0 (.ctor mode0Info []) (
+                    .bind r (.call eq3Id [.var m0, .var t1, .var t2]) (boolToNat r)))))))) }
+
 private def ptreqProg : Fir.Program :=
   let funs :=
-    [dagEq2Fun 0 4 6, dagEq3Fun 1 4 7, treeCmp2Fun 2 5 6, treeCmp3Fun 3 5 7,
-     mkDagFun 4, mkTreeFun 5, exprEqFun 6, exprEqFOFun 7]
+    [dagEq2Fun 0 6 8, dagEq3Fun 1 6 9, treeCmp2Fun 2 7 8, treeCmp3Fun 3 7 9,
+     backedgeDag2Fun 4 6 8, backedgeDag3Fun 5 6 9,
+     mkDagFun 6, mkTreeFun 7, exprEqFun 8, exprEqFOFun 9]
   { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
     size := funs.length
-    exports := [0, 1, 2, 3]
+    exports := [0, 1, 2, 3, 4, 5]
     ctors
     known }
 
-private def rootNames : List String := ["dagEq2", "dagEq3", "treeCmp2", "treeCmp3"]
+private def rootNames : List String :=
+  ["dagEq2", "dagEq3", "treeCmp2", "treeCmp3", "backedgeDag2", "backedgeDag3"]
 
 private def mem : TestShell.Mem := { stack := 65536, region := 262144 }
 private def regionSize : Nat := 262144
@@ -254,6 +288,8 @@ private def runNativeSuite (exePath : System.FilePath) (label : String)
     expectFir 2 [5, 42, 99] 0
     expectFir 3 [5, 42, 42] 1
     expectFir 3 [5, 42, 99] 0
+    expectFir 4 [6] 1
+    expectFir 5 [6] 1
 
     -- Slow-path structural equal & unequal trees (distinct heap cells).
     callNat s cnt 4 [5, 42, 42] 1 s!"{label}: treeCmp2(5, 42, 42) == 1"
@@ -261,24 +297,30 @@ private def runNativeSuite (exePath : System.FilePath) (label : String)
     callNat s cnt 5 [5, 42, 42] 1 s!"{label}: treeCmp3(5, 42, 42) == 1"
     callNat s cnt 5 [5, 42, 99] 0 s!"{label}: treeCmp3(5, 42, 99) == 0"
 
-    -- O(1) ptrEq short-circuit on depth-45 shared DAGs (2^45 ≈ 3.5e13 unfolded nodes!).
+    -- O(1) ptrEq short-circuit on depth-45 shared DAGs (2^45 ≈ 3.5e13 unfolded nodes!),
+    -- covering BOTH direct entry (`dagEq2`/`dagEq3`) AND self-tail backedge (`backedgeDag2`/`backedgeDag3`)!
     let t0 ← IO.monoMsNow
-    callNat s cnt 2 [45] 1 s!"{label}: dagEq2(45) == 1 (2^45 shared DAG)"
-    callNat s cnt 3 [45] 1 s!"{label}: dagEq3(45) == 1 (2^45 shared DAG)"
+    callNat s cnt 2 [45] 1 s!"{label}: dagEq2(45) == 1 (2^45 shared DAG entry)"
+    callNat s cnt 3 [45] 1 s!"{label}: dagEq3(45) == 1 (2^45 shared DAG entry)"
+    callNat s cnt 6 [45] 1 s!"{label}: backedgeDag2(45) == 1 (2^45 shared DAG self-tail backedge)"
+    callNat s cnt 7 [45] 1 s!"{label}: backedgeDag3(45) == 1 (2^45 shared DAG self-tail backedge)"
     let elapsedMs := (← IO.monoMsNow) - t0
-    require cnt (elapsedMs < 2000) s!"{label}: depth-45 shared DAG O(1) elapsed={elapsedMs}ms"
+    require cnt (elapsedMs < 2000) s!"{label}: depth-45 shared DAG (entry + backedge) O(1) elapsed={elapsedMs}ms"
 
     if checkRecycle then
-      -- Tight 8 KiB arena: 40 repeated depth-45 calls must recycle all cells with zero bump growth.
+      -- Tight 8 KiB arena: 40 repeated depth-45 calls (entry + backedge) must recycle all cells with zero bump growth.
       let _ ← initArena s cnt 8192
       callNat s cnt 2 [45] 1 s!"{label}: recycle warmup dagEq2(45)"
+      callNat s cnt 6 [45] 1 s!"{label}: recycle warmup backedgeDag2(45)"
       let bumpAfterWarmup ← curBump s
       for _ in List.range 40 do
         callNat s cnt 2 [45] 1 s!"{label}: recycle iter dagEq2(45)"
         callNat s cnt 3 [45] 1 s!"{label}: recycle iter dagEq3(45)"
+        callNat s cnt 6 [45] 1 s!"{label}: recycle iter backedgeDag2(45)"
+        callNat s cnt 7 [45] 1 s!"{label}: recycle iter backedgeDag3(45)"
       let bumpFinal ← curBump s
       require cnt (bumpFinal == bumpAfterWarmup)
-        s!"{label}: zero bump growth across 80 owned depth-45 calls ({bumpAfterWarmup} -> {bumpFinal})"
+        s!"{label}: zero bump growth across 160 depth-45 calls ({bumpAfterWarmup} -> {bumpFinal})"
 
     cnt.get
 
@@ -413,14 +455,14 @@ private def treeCellsProg : Fir.Program :=
       body := .bind 0 (.ctor leaf0Info []) (
         .bind 1 (.ctor wrapInfo [.var 0]) (
           chainDag 1 depth fun t =>
-            .bind (t + 1) (.call 4 [.var t, .var t]) (boolToNat (t + 1)))) }
+            .bind (t + 1) (.call 6 [.var t, .var t]) (boolToNat (t + 1)))) }
   let dag3 : Fir.Fun :=
     { key := .const 1 [], params := [], vars := depth + 6, joins := 0
       body := .bind 0 (.ctor leaf0Info []) (
         .bind 1 (.ctor wrapInfo [.var 0]) (
           chainDag 1 depth fun t =>
             .bind (t + 1) (.ctor treeMode0Info []) (
-              .bind (t + 2) (.call 5 [.var (t + 1), .var t, .var t]) (boolToNat (t + 2))))) }
+              .bind (t + 2) (.call 7 [.var (t + 1), .var t, .var t]) (boolToNat (t + 2))))) }
   -- Non-aliased equal trees of depth 3 (distinct heap allocations).
   let eqDiffAddr : Fir.Fun :=
     { key := .const 2 [], params := [], vars := 20, joins := 0
@@ -433,7 +475,7 @@ private def treeCellsProg : Fir.Program :=
         .bind 5 (.ctor leaf1Info []) (
         .bind 6 (.ctor treeNodeInfo [.var 4, .var 5]) (
         .bind 7 (.ctor treeNodeInfo [.var 6, .var 6]) (
-        .bind 8 (.call 4 [.var 3, .var 7]) (boolToNat 8))))))))) }
+        .bind 8 (.call 6 [.var 3, .var 7]) (boolToNat 8))))))))) }
   -- Unequal trees (differing leaf).
   let neqTrees : Fir.Fun :=
     { key := .const 3 [], params := [], vars := 20, joins := 0
@@ -447,15 +489,42 @@ private def treeCellsProg : Fir.Program :=
         .bind 6 (.ctor treeNodeInfo [.var 4, .var 5]) (
         .bind 7 (.ctor treeNodeInfo [.var 6, .var 6]) (
         .bind 8 (.ctor treeMode0Info []) (
-        .bind 9 (.call 5 [.var 8, .var 3, .var 7]) (boolToNat 9)))))))))) }
-  let funs := [dag2, dag3, eqDiffAddr, neqTrees, treeEqFun 4, treeEqFOFun 5]
+        .bind 9 (.call 7 [.var 8, .var 3, .var 7]) (boolToNat 9)))))))))) }
+  -- Backedge-only depth-45 shared DAG: distinct outer nodes so entry a == b is FALSE,
+  -- left child matches structurally, and self-tail backedge hits Block 1 O(1) guard!
+  let backedgeDag2 : Fir.Fun :=
+    { key := .const 4 [], params := [], vars := depth + 10, joins := 0
+      body := .bind 0 (.ctor leaf0Info []) (
+        .bind 1 (.ctor wrapInfo [.var 0]) (
+          chainDag 1 depth fun dag =>
+            .bind (dag + 1) (.ctor leaf1Info []) (
+            .bind (dag + 2) (.ctor wrapInfo [.var (dag + 1)]) (
+            .bind (dag + 3) (.ctor wrapInfo [.var (dag + 1)]) (
+            .bind (dag + 4) (.ctor treeNodeInfo [.var (dag + 2), .var dag]) (
+            .bind (dag + 5) (.ctor treeNodeInfo [.var (dag + 3), .var dag]) (
+            .bind (dag + 6) (.call 6 [.var (dag + 4), .var (dag + 5)]) (boolToNat (dag + 6))))))))) }
+  let backedgeDag3 : Fir.Fun :=
+    { key := .const 5 [], params := [], vars := depth + 12, joins := 0
+      body := .bind 0 (.ctor leaf0Info []) (
+        .bind 1 (.ctor wrapInfo [.var 0]) (
+          chainDag 1 depth fun dag =>
+            .bind (dag + 1) (.ctor leaf1Info []) (
+            .bind (dag + 2) (.ctor wrapInfo [.var (dag + 1)]) (
+            .bind (dag + 3) (.ctor wrapInfo [.var (dag + 1)]) (
+            .bind (dag + 4) (.ctor treeNodeInfo [.var (dag + 2), .var dag]) (
+            .bind (dag + 5) (.ctor treeNodeInfo [.var (dag + 3), .var dag]) (
+            .bind (dag + 6) (.ctor treeMode0Info []) (
+            .bind (dag + 7) (.call 7 [.var (dag + 6), .var (dag + 4), .var (dag + 5)])
+              (boolToNat (dag + 7)))))))))) }
+  let funs := [dag2, dag3, eqDiffAddr, neqTrees, backedgeDag2, backedgeDag3, treeEqFun 6, treeEqFOFun 7]
   { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
     size := funs.length
-    exports := [0, 1, 2, 3]
+    exports := [0, 1, 2, 3, 4, 5]
     ctors := treeCtors
     known }
 
-private def treeRootNames : List String := ["dag2", "dag3", "eqDiffAddr", "neqTrees"]
+private def treeRootNames : List String :=
+  ["dag2", "dag3", "eqDiffAddr", "neqTrees", "backedgeDag2", "backedgeDag3"]
 
 private def runCellsTreeSuite (exePath : System.FilePath) (label : String) : IO Nat := do
   Session.withSession exePath (seconds := some 15) fun s => do
@@ -465,22 +534,27 @@ private def runCellsTreeSuite (exePath : System.FilePath) (label : String) : IO 
     -- Distinct-address slow-path equal & unequal trees.
     callNat s cnt 4 [] 1 s!"{label}: eqDiffAddr() == 1"
     callNat s cnt 5 [] 0 s!"{label}: neqTrees() == 0"
-    -- Depth-45 shared DAG O(1) fast path (2^45 logical nodes!).
+    -- Depth-45 shared DAG O(1) fast path (2^45 logical nodes!) — BOTH entry AND self-tail backedge!
     let t0 ← IO.monoMsNow
-    callNat s cnt 2 [] 1 s!"{label}: dag2() [depth=45] == 1"
-    callNat s cnt 3 [] 1 s!"{label}: dag3() [depth=45] == 1"
+    callNat s cnt 2 [] 1 s!"{label}: dag2() [depth=45 entry] == 1"
+    callNat s cnt 3 [] 1 s!"{label}: dag3() [depth=45 entry] == 1"
+    callNat s cnt 6 [] 1 s!"{label}: backedgeDag2() [depth=45 self-tail backedge] == 1"
+    callNat s cnt 7 [] 1 s!"{label}: backedgeDag3() [depth=45 self-tail backedge] == 1"
     let elapsedMs := (← IO.monoMsNow) - t0
-    require cnt (elapsedMs < 2000) s!"{label}: depth-45 shared DAG O(1) elapsed={elapsedMs}ms"
+    require cnt (elapsedMs < 2000) s!"{label}: depth-45 shared DAG (entry + backedge) O(1) elapsed={elapsedMs}ms"
     -- Tight 8 KiB arena: 40 repeated depth-45 calls must recycle all cells with zero bump growth.
     let _ ← initArena s cnt 8192
     callNat s cnt 2 [] 1 s!"{label}: recycle warmup dag2()"
+    callNat s cnt 6 [] 1 s!"{label}: recycle warmup backedgeDag2()"
     let bumpAfterWarmup ← curBump s
     for _ in List.range 40 do
       callNat s cnt 2 [] 1 s!"{label}: recycle iter dag2()"
       callNat s cnt 3 [] 1 s!"{label}: recycle iter dag3()"
+      callNat s cnt 6 [] 1 s!"{label}: recycle iter backedgeDag2()"
+      callNat s cnt 7 [] 1 s!"{label}: recycle iter backedgeDag3()"
     let bumpFinal ← curBump s
     require cnt (bumpFinal == bumpAfterWarmup)
-      s!"{label}: zero bump growth across 80 owned depth-45 calls ({bumpAfterWarmup} -> {bumpFinal})"
+      s!"{label}: zero bump growth across 160 owned depth-45 calls ({bumpAfterWarmup} -> {bumpFinal})"
     cnt.get
 
 def run (logs : System.FilePath) : IO Nat := do
@@ -523,16 +597,16 @@ def run (logs : System.FilePath) : IO Nat := do
 
   -- 4. PtrEq-v2 `.any`-shaped `exprEq` via `entryCaseWordInj` (certified `produceArrFir`, depth-45 DAG).
   let anyWrapFun : Fir.Fun :=
-    { key := .const 8 [], params := [(0, .tobj), (1, .tobj)], vars := 3, joins := 0
-      body := .bind 2 (.call 6 [.var 0, .var 1]) (boolToNat 2) }
+    { key := .const 10 [], params := [(0, .tobj), (1, .tobj)], vars := 3, joins := 0
+      body := .bind 2 (.call 8 [.var 0, .var 1]) (boolToNat 2) }
   let anyPtreqProg : Fir.Program :=
     { ptreqProg with
-      funs := ptreqProg.funs.insert 8 anyWrapFun
-      size := 9
-      exports := [0, 1, 2, 3, 8] }
+      funs := ptreqProg.funs.insert 10 anyWrapFun
+      size := 11
+      exports := [0, 1, 2, 3, 4, 5, 10] }
   let anyCert := (ArrayNative.verifiedArrLayout anyPtreqProg).cert
-  unless (anyCert.fn 6).var 0 == .any && (anyCert.fn 6).var 1 == .any do
-    throw (IO.userError "FAIL PtrEqNativeTest: expected .any params on fid 6 in anyPtreqProg")
+  unless (anyCert.fn 8).var 0 == .any && (anyCert.fn 8).var 1 == .any do
+    throw (IO.userError "FAIL PtrEqNativeTest: expected .any params on fid 8 in anyPtreqProg")
   let (_, anyArt) ← match Recheck.RcReplay.produceArrFir
       { names := rootNames ++ ["anyWrap"] } anyPtreqProg with
     | .ok r => pure r

@@ -8,7 +8,10 @@ import IxCC.Own.Plain.Proof.Owned.Takes
 import IxCC.Rt.Proof.Heap
 import IxCC.Rt.Proof.Chunk
 import IxCC.Rt.Proof.Rel
+import IxCC.Rt.Proof.Prune
+import IxCC.Rt.Proof.StepFrame
 import IxCC.Rt.Proof.SwitchLink
+import IxCC.Lir.Proof.Split
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawWords
 import IxCC.X86.Width
 
@@ -174,11 +177,12 @@ theorem buildEntry?_spec {F : Fir.Program} {effL : Raw.ArrLayout} {borrows : Own
       trueInfo.fieldless = true ∧
       trueInfo.tag = e.trueTag ∧
       trueInfo.tag ≤ Rt.maxTag ∧
-      e.ownedTaggedIdx = ((fd.params.map Prod.fst).zipIdx).filterMap fun (pv, idx) =>
+      (e.ownedTaggedIdx = ((fd.params.map Prod.fst).zipIdx).filterMap fun (pv, idx) =>
         if (borrows.getD cand.fid []).getD idx false then none
         else if (effL.varWidth cand.fid pv).isSome then none
         else if isGuaranteedImmShape F effL.cert ((effL.cert.fn cand.fid).var pv) then none
-        else some idx := by
+        else some idx) ∧
+      e.hasSelfTail = codeHasSelfTail cand.fid fd.body := by
   unfold buildEntry? at h
   by_cases hfidLt : cand.fid < F.size
   · simp only [hfidLt, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
@@ -280,7 +284,7 @@ theorem buildEntry?_spec {F : Fir.Program} {effL : Raw.ArrLayout} {borrows : Own
                                       fd, pa, pb, (effL.cert.fn cand.fid).var pa, retInd, retKs, trueInfo,
                                       rfl, hlen, hdrop, hwa, hwb, rfl, rfl, hwordInj, rfl, rfl,
                                       henum, hmemKs, rfl, hci, hneArr, hnz, hns, hkey, har, hfl,
-                                      htg, hle, rfl⟩
+                                      htg, hle, rfl, rfl⟩
                             | any | irr | nat | natLt _ | word _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
                               simp [hret] at h
               · have hneB : (fd.params.length != cand.prefixLen + 2) = true := bne_iff_ne.mpr hlen
@@ -423,16 +427,59 @@ theorem freshBase_gt_param (fn : Lir.Func) {p : Lir.VReg} (hp : p ∈ fn.params)
     hfold fn.blocks.toList (Inline.maxList fn.params 0)
   exact Nat.lt_of_le_of_lt (Nat.le_trans h1 h2) (Nat.lt_succ_self _)
 
+/-- Unpack `isLoopEntry fn = true` into the exact Block `0` entry jump and Block `1` arity. -/
+theorem isLoopEntry_spec {fn : Lir.Func} (h : isLoopEntry fn = true) :
+    fn.blocks[0]? = some { term := .jump ⟨1, fn.params.map .v⟩ } ∧
+    ∃ b1, fn.blocks[1]? = some b1 ∧ b1.params.length = fn.params.length := by
+  unfold isLoopEntry at h
+  cases h0 : fn.blocks[0]? with
+  | none => simp [h0] at h
+  | some b0 =>
+    cases h1 : fn.blocks[1]? with
+    | none => simp [h0, h1] at h
+    | some b1 =>
+      simp only [h0, h1, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+      obtain ⟨⟨⟨⟨hp, hb⟩, hcold⟩, hlen⟩, hterm⟩ := h
+      cases b0 with | mk params body term cold =>
+      simp only at hp hb hcold hterm
+      have hp' : params = [] := List.isEmpty_iff.mp hp
+      have hb' : body = #[] := by
+        have := Array.isEmpty_iff.mp hb
+        exact this
+      subst hp' hb' hcold
+      cases term with
+      | jump ed =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hterm
+        cases ed with | mk tgt args =>
+        simp only at hterm
+        obtain ⟨rfl, rfl⟩ := hterm
+        exact ⟨rfl, b1, rfl, hlen⟩
+      | br _ _ _ _ _ _ | brOvf _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap =>
+        simp at hterm
+
+/-- Construct `isLoopEntry fn = true` from the Block `0` entry jump and Block `1` arity. -/
+theorem isLoopEntry_of {fn : Lir.Func} {b1 : Lir.Block}
+    (h0 : fn.blocks[0]? = some { term := .jump ⟨1, fn.params.map .v⟩ })
+    (h1 : fn.blocks[1]? = some b1) (hlen : b1.params.length = fn.params.length) :
+    isLoopEntry fn = true := by
+  simp [isLoopEntry, h0, h1, hlen]
+
 /-- Label relation shifted by `+2`, fixing the prepended guard block `0` and fast-path block `1`. -/
 def shiftRel (L : Lir.Label → Lir.Label → Prop) (a b : Lir.Label) : Prop :=
   (a = 0 ∧ b = 0) ∨ (a = 1 ∧ b = 1) ∨ (∃ a' b', a = a' + 2 ∧ b = b' + 2 ∧ L a' b')
+
+/-- Label relation for the loop-header guard layout, fixing entry stub `0`, loop-header guard `1`,
+and fast-path block `2`, while shifting original blocks `≥ 1` by `+2`. -/
+def shiftLoopRel (L : Lir.Label → Lir.Label → Prop) (a b : Lir.Label) : Prop :=
+  (a = 0 ∧ b = 0) ∨ (a = 1 ∧ b = 1) ∨ (a = 2 ∧ b = 2) ∨
+  (∃ a' b', 1 ≤ a' ∧ 1 ≤ b' ∧ a = a' + 2 ∧ b = b' + 2 ∧ L a' b')
 
 /-- Label relation for `instrumentFuncAtBase l e baseReg F` when simulating `F → G` via `L`. -/
 def instrumentRel (e : PtrEqEntry) (F : Lir.Func) (L : Lir.Label → Lir.Label → Prop) :
     Lir.Label → Lir.Label → Prop :=
   if F.blocks.isEmpty then L
   else match F.params.drop e.prefixLen with
-    | [_, _] => shiftRel L
+    | [_, _] => if isLoopGuard e F then shiftLoopRel L else shiftRel L
     | _ => L
 
 /-- Label relation for `instrumentAtBase l plan baseReg f F` when simulating `F → G` via `L`. -/
@@ -444,7 +491,8 @@ def instrumentAtRel (plan : List PtrEqEntry) (f : FunId) (F : Lir.Func)
 
 theorem instrumentFuncAtBase_blocks_getElem? (l : Layout) (e : PtrEqEntry)
     (baseReg : Lir.VReg) (fn : Lir.Func) {pa pb : Lir.VReg}
-    (hne : fn.blocks.isEmpty = false) (hdrop : fn.params.drop e.prefixLen = [pa, pb]) :
+    (hne : fn.blocks.isEmpty = false) (hdrop : fn.params.drop e.prefixLen = [pa, pb])
+    (hnoLoop : isLoopGuard e fn = false) :
     (instrumentFuncAtBase l e baseReg fn).blocks[0]? =
       some { params := [], body := #[], term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩, cold := false } ∧
     (instrumentFuncAtBase l e baseReg fn).blocks[1]? =
@@ -454,9 +502,51 @@ theorem instrumentFuncAtBase_blocks_getElem? (l : Layout) (e : PtrEqEntry)
              cold := true } ∧
     ∀ k, (instrumentFuncAtBase l e baseReg fn).blocks[k + 2]? =
       (fn.blocks[k]?).map shiftBlock := by
-  simp only [instrumentFuncAtBase, hne, Bool.false_eq_true, ↓reduceIte, hdrop]
+  simp only [instrumentFuncAtBase, hne, Bool.false_eq_true, ↓reduceIte, hdrop, hnoLoop]
   refine ⟨rfl, rfl, fun k => ?_⟩
   simp only [List.getElem?_toArray, List.getElem?_cons_succ, List.getElem?_map, Array.getElem?_toList]
+
+theorem instrumentFuncAtBase_blocks_getElem?_loop (l : Layout) (e : PtrEqEntry)
+    (baseReg : Lir.VReg) (fn : Lir.Func) {pa pb : Lir.VReg}
+    (hloop : isLoopGuard e fn = true) (hdrop : fn.params.drop e.prefixLen = [pa, pb]) :
+    let n := fn.params.length
+    let gparams := (List.range n).map (baseReg + ·)
+    (instrumentFuncAtBase l e baseReg fn).blocks[0]? =
+      some { term := .jump ⟨1, fn.params.map .v⟩ } ∧
+    (instrumentFuncAtBase l e baseReg fn).blocks[1]? =
+      some { params := gparams, body := #[],
+             term := .br .eq .w64 (.v (baseReg + e.prefixLen)) (.v (baseReg + e.prefixLen + 1))
+               ⟨2, []⟩ ⟨3, gparams.map .v⟩,
+             cold := false } ∧
+    (instrumentFuncAtBase l e baseReg fn).blocks[2]? =
+      some { params := [],
+             body := (decStmts l.decWrapper (baseReg + n) gparams e.ownedTaggedIdx).toArray,
+             term := .ret [.imm (Rt.ctor0Word e.trueTag)],
+             cold := true } ∧
+    ∀ k, 1 ≤ k → (instrumentFuncAtBase l e baseReg fn).blocks[k + 2]? =
+      (fn.blocks[k]?).map shiftLoopBlock := by
+  have hle : isLoopEntry fn = true := (Bool.and_eq_true _ _ |>.mp hloop).2
+  obtain ⟨h0, b1, h1, _⟩ := isLoopEntry_spec hle
+  have hne : fn.blocks.isEmpty = false := by
+    have hlt : 0 < fn.blocks.size := (Array.getElem?_eq_some_iff.mp h0).1
+    simp only [Array.isEmpty, decide_eq_false_iff_not]; omega
+  cases hbl : fn.blocks.toList with
+  | nil =>
+    have : fn.blocks[0]? = none := by rw [← Array.getElem?_toList, hbl]; rfl
+    rw [this] at h0; cases h0
+  | cons b0 rest =>
+    have hb0Eq : b0 = { term := .jump ⟨1, fn.params.map .v⟩ } := by
+      rw [← Array.getElem?_toList, hbl] at h0
+      exact Option.some.inj h0
+    subst hb0Eq
+    simp only [instrumentFuncAtBase, hne, Bool.false_eq_true, ↓reduceIte, hdrop, hloop, hbl]
+    refine ⟨rfl, rfl, rfl, fun k hk => ?_⟩
+    cases k with
+    | zero => omega
+    | succ k' =>
+      simp only [List.getElem?_toArray, List.getElem?_cons_succ, List.getElem?_map]
+      rw [← Array.getElem?_toList, hbl]
+      rfl
 
 theorem instrumentFuncAtBase_blocks_ne_empty (l : Layout) (e : PtrEqEntry) (baseReg : Lir.VReg)
     (fn : Lir.Func) (hne : fn.blocks.isEmpty = false) :
@@ -464,7 +554,11 @@ theorem instrumentFuncAtBase_blocks_ne_empty (l : Layout) (e : PtrEqEntry) (base
   unfold instrumentFuncAtBase
   simp only [hne, Bool.false_eq_true, ↓reduceIte]
   split
-  · rfl
+  · split
+    · cases hbl : fn.blocks.toList with
+      | nil => exact hne
+      | cons _ _ => rfl
+    · rfl
   · exact hne
 
 private theorem edgeSim_shift {F G : Lir.Func} {L : Lir.Label → Lir.Label → Prop}
@@ -472,13 +566,14 @@ private theorem edgeSim_shift {F G : Lir.Func} {L : Lir.Label → Lir.Label → 
     (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false)
     (hFdrop : F.params.drop e.prefixLen = [pa, pb])
     (hGdrop : G.params.drop e.prefixLen = [pa, pb])
+    (hFnoLoop : isLoopGuard e F = false) (hGnoLoop : isLoopGuard e G = false)
     {a b : Lir.Label} {ed ed' : Lir.Edge}
     (he : Lir.EdgeSim F G L a b ed ed') :
     Lir.EdgeSim (instrumentFuncAtBase l e baseReg F) (instrumentFuncAtBase l e baseReg G)
       (shiftRel L) (a + 2) (b + 2)
       (Inline.relabelEdge (· + 2) ed) (Inline.relabelEdge (· + 2) ed') := by
-  have ⟨_, _, hFk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg F hFne hFdrop
-  have ⟨_, _, hGk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg G hGne hGdrop
+  have ⟨_, _, hFk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg F hFne hFdrop hFnoLoop
+  have ⟨_, _, hGk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg G hGne hGdrop hGnoLoop
   intro TB hTB
   simp only [Inline.relabelEdge] at hTB ⊢
   rw [hFk ed.target] at hTB
@@ -494,12 +589,105 @@ private theorem edgeSim_shift {F G : Lir.Func} {L : Lir.Label → Lir.Label → 
         rfl
       · simpa [Inline.relabelEdge, Nat.add_le_add_iff_right] using hdec2
 
+private theorem edgeSim_shiftLoop {F G : Lir.Func} {L : Lir.Label → Lir.Label → Prop}
+    {l : Layout} {e : PtrEqEntry} {baseReg : Lir.VReg} {pa pb : Lir.VReg}
+    (hFloop : isLoopGuard e F = true) (hGloop : isLoopGuard e G = true)
+    (hFdrop : F.params.drop e.prefixLen = [pa, pb])
+    (hGdrop : G.params.drop e.prefixLen = [pa, pb])
+    (hL01 : ∀ x y, L x y → (x = 0 ↔ y = 0) ∧ (x = 1 ↔ y = 1))
+    {a b : Lir.Label} (ha1 : 1 ≤ a) (hb1 : 1 ≤ b) {ed ed' : Lir.Edge}
+    (he : Lir.EdgeSim F G L a b ed ed') :
+    Lir.EdgeSim (instrumentFuncAtBase l e baseReg F) (instrumentFuncAtBase l e baseReg G)
+      (shiftLoopRel L) (a + 2) (b + 2)
+      (Inline.relabelEdge shiftLoopTarget ed) (Inline.relabelEdge shiftLoopTarget ed') := by
+  have ⟨_, _, _, hFk⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg F hFloop hFdrop
+  have ⟨_, _, _, hGk⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg G hGloop hGdrop
+  obtain ⟨hF0, bF1, hF1, _⟩ := isLoopEntry_spec (Bool.and_eq_true _ _ |>.mp hFloop).2
+  have hshiftRel : ∀ (x y : Nat), L x y → shiftLoopRel L (shiftLoopTarget x) (shiftLoopTarget y) := by
+    intro x y hLxy
+    have ⟨h0, h1⟩ := hL01 x y hLxy
+    by_cases hx0 : x = 0
+    · have hy0 : y = 0 := h0.mp hx0
+      subst hx0 hy0; exact .inl ⟨rfl, rfl⟩
+    · by_cases hx1 : x = 1
+      · have hy1 : y = 1 := h1.mp hx1
+        subst hx1 hy1; exact .inr (.inl ⟨rfl, rfl⟩)
+      · have hy0 : y ≠ 0 := fun h => hx0 (h0.mpr h)
+        have hy1 : y ≠ 1 := fun h => hx1 (h1.mpr h)
+        have hxgt : ¬ (x ≤ 1) := by omega
+        have hygt : ¬ (y ≤ 1) := by omega
+        have hx1' : (1 : Nat) ≤ x := by omega
+        have hy1' : (1 : Nat) ≤ y := by omega
+        simp only [shiftLoopTarget, hxgt, hygt, ↓reduceIte]
+        exact .inr (.inr (.inr ⟨x, y, hx1', hy1', rfl, rfl, hLxy⟩))
+  have hshiftDec : ∀ {x y s t : Nat}, L x y → 1 ≤ s → 1 ≤ t →
+      decide (y ≤ t) = decide (x ≤ s) →
+      decide (shiftLoopTarget y ≤ t + 2) = decide (shiftLoopTarget x ≤ s + 2) := by
+    intro x y s t hLxy hs ht hdec
+    have ⟨h0, h1⟩ := hL01 x y hLxy
+    by_cases hx0 : x = 0
+    · have hy0 : y = 0 := h0.mp hx0
+      subst hx0 hy0; simp [shiftLoopTarget]
+    · by_cases hx1 : x = 1
+      · have hy1 : y = 1 := h1.mp hx1
+        subst hx1 hy1
+        have h1t : (1 : Nat) ≤ t + 2 := by omega
+        have h1s : (1 : Nat) ≤ s + 2 := by omega
+        simp only [shiftLoopTarget, Nat.le_refl, ↓reduceIte]
+        rw [decide_eq_true h1t, decide_eq_true h1s]
+      · have hy0 : y ≠ 0 := fun h => hx0 (h0.mpr h)
+        have hy1 : y ≠ 1 := fun h => hx1 (h1.mpr h)
+        have hxgt : ¬ (x ≤ 1) := by omega
+        have hygt : ¬ (y ≤ 1) := by omega
+        simp only [shiftLoopTarget, hxgt, hygt, ↓reduceIte]
+        simpa [Nat.add_le_add_iff_right] using hdec
+  intro TB hTB
+  simp only [Inline.relabelEdge] at hTB ⊢
+  have hFBex : ∃ TB0, F.blocks[ed.target]? = some TB0 := by
+    by_cases ht0 : ed.target = 0
+    · rw [ht0]; exact ⟨_, hF0⟩
+    · by_cases ht1 : ed.target = 1
+      · rw [ht1]; exact ⟨_, hF1⟩
+      · have hne0 : (ed.target : Nat) ≠ 0 := ht0
+        have hne1 : (ed.target : Nat) ≠ 1 := ht1
+        have htgt : ¬ (ed.target ≤ 1) := by
+          intro hle
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hle with h | h
+          · exact hne0 h
+          · exact hne1 h
+        have hsh : shiftLoopTarget ed.target = ed.target + 2 := by
+          simp only [shiftLoopTarget, htgt, ↓reduceIte]
+        have ht1' : 1 ≤ ed.target := Nat.succ_le_of_lt (Nat.pos_of_ne_zero hne0)
+        rw [hsh, hFk ed.target ht1'] at hTB
+        cases hFB : F.blocks[ed.target]? with
+        | none => simp [hFB] at hTB
+        | some TB0 => exact ⟨TB0, rfl⟩
+  obtain ⟨TB0, hFB⟩ := hFBex
+  rcases he hFB with ⟨hargs, hL, hdec⟩ | ⟨hargs, hlt, ed'', c, hGb, hargs2, hL2, hdec2⟩
+  · exact .inl ⟨hargs, hshiftRel _ _ hL, hshiftDec hL ha1 hb1 hdec⟩
+  · have hed'Ge2 : 2 ≤ ed'.target := Nat.succ_le_of_lt (Nat.lt_of_le_of_lt hb1 hlt)
+    have hed'Gt : ¬ (ed'.target ≤ 1) := Nat.not_le_of_gt hed'Ge2
+    have hed'Ge1 : 1 ≤ ed'.target := Nat.le_trans (by decide : 1 ≤ 2) hed'Ge2
+    have hsh' : shiftLoopTarget ed'.target = ed'.target + 2 := by
+      simp only [shiftLoopTarget, hed'Gt, ↓reduceIte]
+    have hlt2 : b + 2 < ed'.target + 2 := Nat.add_lt_add_right hlt 2
+    refine .inr ⟨hargs, by rw [hsh']; exact hlt2, Inline.relabelEdge shiftLoopTarget ed'', c, ?_,
+      hargs2, hshiftRel _ _ hL2, ?_⟩
+    · rw [hsh', hGk ed'.target hed'Ge1, hGb]
+      rfl
+    · have hres := hshiftDec hL2 ha1 hed'Ge1 hdec2
+      simp only [Inline.relabelEdge, hsh']
+      exact hres
+
 /-- `instrumentFuncAtBase` preserves `Lir.FuncSim` under `instrumentRel e F L` (covering both
-`prune` and `splitCriticalEdges`). -/
+`prune` and `splitCriticalEdges`, for both entry-guarded and loop-guarded functions). -/
 theorem instrumentFuncAtBase_funcSim (l : Layout) (e : PtrEqEntry) (baseReg : Lir.VReg)
     {F G : Lir.Func} {L : Lir.Label → Lir.Label → Prop}
     (hsim : Lir.FuncSim F G L)
-    (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false) :
+    (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false)
+    (hloop : e.hasSelfTail = true →
+      isLoopEntry F = true ∧ isLoopEntry G = true ∧
+      L 1 1 ∧ ∀ a b, L a b → (a = 0 ↔ b = 0) ∧ (a = 1 ↔ b = 1)) :
     Lir.FuncSim (instrumentFuncAtBase l e baseReg F) (instrumentFuncAtBase l e baseReg G)
       (instrumentRel e F L) := by
   unfold instrumentRel
@@ -523,66 +711,305 @@ theorem instrumentFuncAtBase_funcSim (l : Layout) (e : PtrEqEntry) (baseReg : Li
         exact hsim
       | nil =>
         have hGdrop : G.params.drop e.prefixLen = [pa, pb] := by rw [hsim.params, hdrop]
-        obtain ⟨hF0, hF1, hFk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg F hFne hdrop
-        obtain ⟨hG0, hG1, hGk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg G hGne hGdrop
-        refine ⟨by simp [hsim.params], .inl ⟨rfl, rfl⟩, ?_⟩
-        intro a b B hrel hFB
-        rcases hrel with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨a', b', rfl, rfl, hLab⟩
-        · rw [hF0] at hFB; cases hFB
-          refine ⟨_, false, hG0, ⟨1, []⟩, ⟨2, []⟩, rfl, ?_, ?_⟩
-          · intro TB _
-            exact .inl ⟨rfl, .inr (.inl ⟨rfl, rfl⟩), rfl⟩
-          · intro TB _
-            exact .inl ⟨rfl, .inr (.inr ⟨0, 0, rfl, rfl, hsim.entry⟩), rfl⟩
-        · rw [hF1] at hFB; cases hFB
-          refine ⟨_, true, ?_, rfl⟩
-          rw [hG1, hsim.params]
-        · rw [hFk a'] at hFB
-          cases hFa : F.blocks[a']? with
-          | none => simp [hFa] at hFB
-          | some B0 =>
-            simp only [hFa, Option.map_some, Option.some.injEq] at hFB
-            subst hFB
-            obtain ⟨t', c, hGb, htsim⟩ := hsim.block hLab hFa
-            refine ⟨Inline.relabelTerm (· + 2) t', c, ?_, ?_⟩
-            · rw [hGk b', hGb]
-              rfl
-            · change Lir.TermSim (instrumentFuncAtBase l e baseReg F)
-                (instrumentFuncAtBase l e baseReg G) (shiftRel L) (a' + 2) (b' + 2)
-                (Inline.relabelTerm (· + 2) B0.term) (Inline.relabelTerm (· + 2) t')
-              cases ht : B0.term with
-              | jump ed =>
-                rw [ht] at htsim
-                obtain ⟨ed', rfl, hed⟩ := htsim
-                exact ⟨Inline.relabelEdge (· + 2) ed', rfl,
-                  edgeSim_shift hFne hGne hdrop hGdrop hed⟩
-              | br cc w x y ed1 ed2 =>
-                rw [ht] at htsim
-                obtain ⟨t1, f1, rfl, he1, he2⟩ := htsim
-                exact ⟨Inline.relabelEdge (· + 2) t1, Inline.relabelEdge (· + 2) f1, rfl,
-                  edgeSim_shift hFne hGne hdrop hGdrop he1,
-                  edgeSim_shift hFne hGne hdrop hGdrop he2⟩
-              | brOvf op r x y ed1 ed2 =>
-                rw [ht] at htsim
-                obtain ⟨ok1, ovf1, rfl, he1, he2⟩ := htsim
-                exact ⟨Inline.relabelEdge (· + 2) ok1, Inline.relabelEdge (· + 2) ovf1, rfl,
-                  edgeSim_shift hFne hGne hdrop hGdrop he1,
-                  edgeSim_shift hFne hGne hdrop hGdrop he2⟩
-              | ret as => rw [ht] at htsim; subst htsim; rfl
-              | tail g as => rw [ht] at htsim; subst htsim; rfl
-              | fail err => rw [ht] at htsim; subst htsim; rfl
-              | trap => rw [ht] at htsim; subst htsim; rfl
+        cases hst : e.hasSelfTail with
+        | false =>
+          have hFnoLoop : isLoopGuard e F = false := by simp [isLoopGuard, hst]
+          have hGnoLoop : isLoopGuard e G = false := by simp [isLoopGuard, hst]
+          simp only [hFnoLoop, Bool.false_eq_true, ↓reduceIte]
+          obtain ⟨hF0, hF1, hFk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg F hFne hdrop hFnoLoop
+          obtain ⟨hG0, hG1, hGk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg G hGne hGdrop hGnoLoop
+          refine ⟨by simp [hsim.params], .inl ⟨rfl, rfl⟩, ?_⟩
+          intro a b B hrel hFB
+          rcases hrel with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨a', b', rfl, rfl, hLab⟩
+          · rw [hF0] at hFB; cases hFB
+            refine ⟨_, false, hG0, ⟨1, []⟩, ⟨2, []⟩, rfl, ?_, ?_⟩
+            · intro TB _
+              exact .inl ⟨rfl, .inr (.inl ⟨rfl, rfl⟩), rfl⟩
+            · intro TB _
+              exact .inl ⟨rfl, .inr (.inr ⟨0, 0, rfl, rfl, hsim.entry⟩), rfl⟩
+          · rw [hF1] at hFB; cases hFB
+            refine ⟨_, true, ?_, rfl⟩
+            rw [hG1, hsim.params]
+          · rw [hFk a'] at hFB
+            cases hFa : F.blocks[a']? with
+            | none => simp [hFa] at hFB
+            | some B0 =>
+              simp only [hFa, Option.map_some, Option.some.injEq] at hFB
+              subst hFB
+              obtain ⟨t', c, hGb, htsim⟩ := hsim.block hLab hFa
+              refine ⟨Inline.relabelTerm (· + 2) t', c, ?_, ?_⟩
+              · rw [hGk b', hGb]
+                rfl
+              · change Lir.TermSim (instrumentFuncAtBase l e baseReg F)
+                  (instrumentFuncAtBase l e baseReg G) (shiftRel L) (a' + 2) (b' + 2)
+                  (Inline.relabelTerm (· + 2) B0.term) (Inline.relabelTerm (· + 2) t')
+                cases ht : B0.term with
+                | jump ed =>
+                  rw [ht] at htsim
+                  obtain ⟨ed', rfl, hed⟩ := htsim
+                  exact ⟨Inline.relabelEdge (· + 2) ed', rfl,
+                    edgeSim_shift hFne hGne hdrop hGdrop hFnoLoop hGnoLoop hed⟩
+                | br cc w x y ed1 ed2 =>
+                  rw [ht] at htsim
+                  obtain ⟨t1, f1, rfl, he1, he2⟩ := htsim
+                  exact ⟨Inline.relabelEdge (· + 2) t1, Inline.relabelEdge (· + 2) f1, rfl,
+                    edgeSim_shift hFne hGne hdrop hGdrop hFnoLoop hGnoLoop he1,
+                    edgeSim_shift hFne hGne hdrop hGdrop hFnoLoop hGnoLoop he2⟩
+                | brOvf op r x y ed1 ed2 =>
+                  rw [ht] at htsim
+                  obtain ⟨ok1, ovf1, rfl, he1, he2⟩ := htsim
+                  exact ⟨Inline.relabelEdge (· + 2) ok1, Inline.relabelEdge (· + 2) ovf1, rfl,
+                    edgeSim_shift hFne hGne hdrop hGdrop hFnoLoop hGnoLoop he1,
+                    edgeSim_shift hFne hGne hdrop hGdrop hFnoLoop hGnoLoop he2⟩
+                | ret as => rw [ht] at htsim; subst htsim; rfl
+                | tail g as => rw [ht] at htsim; subst htsim; rfl
+                | fail err => rw [ht] at htsim; subst htsim; rfl
+                | trap => rw [ht] at htsim; subst htsim; rfl
+        | true =>
+          obtain ⟨hFle, hGle, hL11, hL01⟩ := hloop hst
+          have hFloop : isLoopGuard e F = true := by simp [isLoopGuard, hst, hFle]
+          have hGloop : isLoopGuard e G = true := by simp [isLoopGuard, hst, hGle]
+          simp only [hFloop, ↓reduceIte]
+          obtain ⟨hF0, hF1, hF2, hFk⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg F hFloop hdrop
+          obtain ⟨hG0, hG1, hG2, hGk⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg G hGloop hGdrop
+          refine ⟨by simp [hsim.params], .inl ⟨rfl, rfl⟩, ?_⟩
+          intro a b B hrel hFB
+          rcases hrel with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨a', b', ha1, hb1, rfl, rfl, hLab⟩
+          · rw [hF0] at hFB; cases hFB
+            refine ⟨_, false, hG0, ⟨1, G.params.map .v⟩, rfl, ?_⟩
+            intro TB _
+            exact .inl ⟨by rw [hsim.params], .inr (.inl ⟨rfl, rfl⟩), rfl⟩
+          · rw [hF1] at hFB; cases hFB
+            refine ⟨_, false, ?_, ⟨2, []⟩, ⟨3, ((List.range G.params.length).map (baseReg + ·)).map .v⟩,
+              rfl, ?_, ?_⟩
+            · rw [hG1, hsim.params]
+            · intro TB _
+              exact .inl ⟨rfl, .inr (.inr (.inl ⟨rfl, rfl⟩)), rfl⟩
+            · intro TB _
+              exact .inl ⟨by rw [hsim.params],
+                .inr (.inr (.inr ⟨1, 1, Nat.le_refl _, Nat.le_refl _, rfl, rfl, hL11⟩)), rfl⟩
+          · rw [hF2] at hFB; cases hFB
+            refine ⟨_, true, ?_, rfl⟩
+            rw [hG2, hsim.params]
+          · rw [hFk a' ha1] at hFB
+            cases hFa : F.blocks[a']? with
+            | none => simp [hFa] at hFB
+            | some B0 =>
+              simp only [hFa, Option.map_some, Option.some.injEq] at hFB
+              subst hFB
+              obtain ⟨t', c, hGb, htsim⟩ := hsim.block hLab hFa
+              refine ⟨Inline.relabelTerm shiftLoopTarget t', c, ?_, ?_⟩
+              · rw [hGk b' hb1, hGb]
+                rfl
+              · change Lir.TermSim (instrumentFuncAtBase l e baseReg F)
+                  (instrumentFuncAtBase l e baseReg G) (shiftLoopRel L) (a' + 2) (b' + 2)
+                  (Inline.relabelTerm shiftLoopTarget B0.term) (Inline.relabelTerm shiftLoopTarget t')
+                cases ht : B0.term with
+                | jump ed =>
+                  rw [ht] at htsim
+                  obtain ⟨ed', rfl, hed⟩ := htsim
+                  exact ⟨Inline.relabelEdge shiftLoopTarget ed', rfl,
+                    edgeSim_shiftLoop hFloop hGloop hdrop hGdrop hL01 ha1 hb1 hed⟩
+                | br cc w x y ed1 ed2 =>
+                  rw [ht] at htsim
+                  obtain ⟨t1, f1, rfl, he1, he2⟩ := htsim
+                  exact ⟨Inline.relabelEdge shiftLoopTarget t1, Inline.relabelEdge shiftLoopTarget f1, rfl,
+                    edgeSim_shiftLoop hFloop hGloop hdrop hGdrop hL01 ha1 hb1 he1,
+                    edgeSim_shiftLoop hFloop hGloop hdrop hGdrop hL01 ha1 hb1 he2⟩
+                | brOvf op r x y ed1 ed2 =>
+                  rw [ht] at htsim
+                  obtain ⟨ok1, ovf1, rfl, he1, he2⟩ := htsim
+                  exact ⟨Inline.relabelEdge shiftLoopTarget ok1, Inline.relabelEdge shiftLoopTarget ovf1, rfl,
+                    edgeSim_shiftLoop hFloop hGloop hdrop hGdrop hL01 ha1 hb1 he1,
+                    edgeSim_shiftLoop hFloop hGloop hdrop hGdrop hL01 ha1 hb1 he2⟩
+                | ret as => rw [ht] at htsim; subst htsim; rfl
+                | tail g as => rw [ht] at htsim; subst htsim; rfl
+                | fail err => rw [ht] at htsim; subst htsim; rfl
+                | trap => rw [ht] at htsim; subst htsim; rfl
 
 theorem instrumentAtBase_funcSim (l : Layout) (plan : List PtrEqEntry) (baseReg : Lir.VReg)
     (f : FunId) {F G : Lir.Func} {L : Lir.Label → Lir.Label → Prop}
     (hsim : Lir.FuncSim F G L)
-    (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false) :
+    (hFne : F.blocks.isEmpty = false) (hGne : G.blocks.isEmpty = false)
+    (hloop : ∀ e, lookupEntry plan f = some e → e.hasSelfTail = true →
+      isLoopEntry F = true ∧ isLoopEntry G = true ∧
+      L 1 1 ∧ ∀ a b, L a b → (a = 0 ↔ b = 0) ∧ (a = 1 ↔ b = 1)) :
     Lir.FuncSim (instrumentAtBase l plan baseReg f F) (instrumentAtBase l plan baseReg f G)
       (instrumentAtRel plan f F L) := by
   unfold instrumentAtBase instrumentAtRel
-  cases lookupEntry plan f with
+  cases he : lookupEntry plan f with
   | none => exact hsim
-  | some e => exact instrumentFuncAtBase_funcSim l e baseReg hsim hFne hGne
+  | some e => exact instrumentFuncAtBase_funcSim l e baseReg hsim hFne hGne (hloop e he)
+
+/-- Pruning preserves `isLoopEntry` and fixes labels `0` and `1` in `Rt.Proof.Kept`. -/
+theorem prune_isLoopEntry_and_kept {F : Lir.Func} {raw : List Lir.Block} {seen : Src.NatSet}
+    (hF : F.blocks = raw.toArray) (hc : Rt.Lower.reachClosed raw seen = true)
+    (h0 : seen.contains 0 = true) (hloop : isLoopEntry F = true) :
+    isLoopEntry { F with blocks := (Rt.Lower.pruneWith seen raw).toArray } = true ∧
+    Rt.Proof.Kept raw seen 1 1 ∧
+    ∀ a b, Rt.Proof.Kept raw seen a b → (a = 0 ↔ b = 0) ∧ (a = 1 ↔ b = 1) := by
+  obtain ⟨hF0, b1, hF1, hb1Len⟩ := isLoopEntry_spec hloop
+  rw [hF, List.getElem?_toArray] at hF0 hF1
+  cases raw with
+  | nil => simp at hF0
+  | cons r0 rest =>
+    cases rest with
+    | nil => simp at hF1
+    | cons r1 tail =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hF0
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hF1
+      subst r0 r1
+      have h1 : seen.contains 1 = true := by
+        unfold Rt.Lower.reachClosed at hc
+        rw [List.all_eq_true] at hc
+        have hmem0 : (({ term := .jump ⟨1, F.params.map .v⟩ } : Lir.Block), 0) ∈
+            (({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail).zipIdx 0) := by
+          simp [List.zipIdx_cons]
+        have hstep := hc _ hmem0
+        simp only [h0, Bool.not_true, Bool.false_or, List.all_eq_true] at hstep
+        exact hstep 1 (by simp [Lir.Term.succs, Lir.Term.edges])
+      have hkept : Rt.Proof.keptOf ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen =
+          ({ term := .jump ⟨1, F.params.map .v⟩ }, 0) :: (b1, 1) ::
+            ((tail.zipIdx 2).filter fun p => seen.contains p.2) := by
+        simp [Rt.Proof.keptOf, List.zipIdx_cons, h0, h1]
+      have hK00 : Rt.Proof.Kept ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen 0 0 :=
+        ⟨_, by rw [hkept]; rfl⟩
+      have hK11 : Rt.Proof.Kept ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen 1 1 :=
+        ⟨_, by rw [hkept]; rfl⟩
+      have h01 : ∀ a b, Rt.Proof.Kept ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen a b →
+          (a = 0 ↔ b = 0) ∧ (a = 1 ↔ b = 1) := by
+        intro a b hKab
+        have hle0 := Rt.Proof.kept_le_iff hK00 hKab
+        have hge0 := Rt.Proof.kept_le_iff hKab hK00
+        have hle1 := Rt.Proof.kept_le_iff hK11 hKab
+        have hge1 := Rt.Proof.kept_le_iff hKab hK11
+        constructor
+        · constructor
+          · intro h; subst h; exact Nat.le_zero.mp (hle0.mpr (Nat.le_refl 0))
+          · intro h; subst h; exact Nat.le_zero.mp (hle0.mp (Nat.le_refl 0))
+        · constructor
+          · intro h; subst h
+            exact Nat.le_antisymm (hle1.mpr (Nat.le_refl 1)) (hge1.mpr (Nat.le_refl 1))
+          · intro h; subst h
+            exact Nat.le_antisymm (hle1.mp (Nat.le_refl 1)) (hge1.mp (Nat.le_refl 1))
+      have hrank1 : (Rt.Proof.rankOf ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen).get? 1 = some 1 :=
+        Rt.Proof.rank_get hK11
+      have hpr0 : (Rt.Lower.pruneWith seen ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail))[0]? =
+          some { term := .jump ⟨1, F.params.map .v⟩ } := by
+        unfold Rt.Lower.pruneWith
+        dsimp only
+        change ((Rt.Proof.keptOf ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen).map fun (p : Lir.Block × Nat) =>
+          { p.1 with term := p.1.term.setEdges (p.1.term.edges.map fun (e : Lir.Edge) =>
+            { e with target := (Rt.Proof.rankOf ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen).getD e.target 0 }) })[0]? = _
+        rw [List.getElem?_map, hkept]
+        simp [Lir.Term.edges, Lir.Term.setEdges, Src.NatMap.getD, hrank1]
+      have hpr1 : ∃ b1',
+          (Rt.Lower.pruneWith seen ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail))[1]? = some b1' ∧
+          b1'.params = b1.params := by
+        unfold Rt.Lower.pruneWith
+        dsimp only
+        change ∃ b1', ((Rt.Proof.keptOf ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen).map fun (p : Lir.Block × Nat) =>
+          { p.1 with term := p.1.term.setEdges (p.1.term.edges.map fun (e : Lir.Edge) =>
+            { e with target := (Rt.Proof.rankOf ({ term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail) seen).getD e.target 0 }) })[1]? = some b1' ∧ _
+        rw [List.getElem?_map, hkept]
+        exact ⟨_, rfl, rfl⟩
+      obtain ⟨b1', hpr1', hb1'p⟩ := hpr1
+      refine ⟨isLoopEntry_of (b1 := b1') (by simpa using hpr0) (by simpa using hpr1') (by simpa [hb1'p] using hb1Len),
+        hK11, h01⟩
+
+/-- Critical-edge splitting preserves `isLoopEntry` and fixes labels `0` and `1` in `Lir.splitRel`. -/
+theorem split_isLoopEntry_and_rel {F : Lir.Func} (hloop : isLoopEntry F = true) :
+    isLoopEntry F.splitCriticalEdges = true ∧
+    Lir.splitRel F 1 1 ∧
+    ∀ a b, Lir.splitRel F a b → (a = 0 ↔ b = 0) ∧ (a = 1 ↔ b = 1) := by
+  obtain ⟨hF0, b1, hF1, hb1Len⟩ := isLoopEntry_spec hloop
+  have hlt1 : 1 < F.blocks.size := (Array.getElem?_eq_some_iff.mp hF1).1
+  have hlt0 : 0 < F.blocks.size := by omega
+  have hcrit0 : ∀ e, Lir.critOf F { term := .jump ⟨1, F.params.map .v⟩ } e = false := by
+    intro e; simp [Lir.critOf, Lir.Term.edges]
+  have hsp0 : Lir.splitsOf (Lir.critOf F) { term := .jump ⟨1, F.params.map .v⟩ } = 0 := by
+    simp [Lir.splitsOf, Lir.Term.edges, hcrit0]
+  have hblCons : ∃ tail, F.blocks.toList = { term := .jump ⟨1, F.params.map .v⟩ } :: b1 :: tail := by
+    cases hbl : F.blocks.toList with
+    | nil =>
+      have : F.blocks[0]? = none := by rw [← Array.getElem?_toList, hbl]; rfl
+      rw [this] at hF0; cases hF0
+    | cons x rest =>
+      cases rest with
+      | nil =>
+        have : F.blocks[1]? = none := by rw [← Array.getElem?_toList, hbl]; rfl
+        rw [this] at hF1; cases hF1
+      | cons y tail =>
+        rw [← Array.getElem?_toList, hbl] at hF0 hF1
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hF0
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hF1
+        subst hF0 hF1
+        exact ⟨tail, rfl⟩
+  obtain ⟨tail, hbl⟩ := hblCons
+  let ss := F.blocks.toList.map (Lir.splitsOf (Lir.critOf F))
+  have hssHead : ss = 0 :: Lir.splitsOf (Lir.critOf F) b1 :: tail.map (Lir.splitsOf (Lir.critOf F)) := by
+    simp [ss, hbl, hsp0]
+  have hnl0 : Lir.newLabel ss 0 = 0 := by simp [Lir.newLabel]
+  have hnl1 : Lir.newLabel ss 1 = 1 := by simp [Lir.newLabel, hssHead]
+  have hnl01 : ∀ a, (Lir.newLabel ss a = 0 ↔ a = 0) ∧ (Lir.newLabel ss a = 1 ↔ a = 1) := by
+    intro a
+    constructor
+    · constructor
+      · intro h; have := (Lir.newLabel_le_iff ss (i := a) (j := 0)).mp (by rw [h, hnl0]; exact Nat.le_refl _); omega
+      · intro h; subst h; exact hnl0
+    · constructor
+      · intro h
+        have hle := (Lir.newLabel_le_iff ss (i := a) (j := 1)).mp (by rw [h, hnl1]; exact Nat.le_refl _)
+        have hge := (Lir.newLabel_le_iff ss (i := 1) (j := a)).mp (by rw [h, hnl1]; exact Nat.le_refl _)
+        omega
+      · intro h; subst h; exact hnl1
+  unfold Lir.Func.splitCriticalEdges Lir.splitRel
+  dsimp only
+  split
+  · rename_i hall
+    have hall' : ((F.blocks.toList.map (Lir.splitsOf (Lir.critOf F))).all fun x => x == 0) = true := hall
+    rw [ite_eq_left hall']
+    exact ⟨hloop, rfl, fun a b h => by subst h; exact ⟨Iff.rfl, Iff.rfl⟩⟩
+  · rename_i hall
+    have hall' : ¬ ((F.blocks.toList.map (Lir.splitsOf (Lir.critOf F))).all fun x => x == 0) = true := hall
+    rw [ite_eq_right hall']
+    have hM11 : Lir.Moved F (Lir.critOf F) 1 1 := ⟨hlt1, hnl1.symm⟩
+    have hM01 : ∀ a b, Lir.Moved F (Lir.critOf F) a b → (a = 0 ↔ b = 0) ∧ (a = 1 ↔ b = 1) := by
+      intro a b ⟨_, hEq⟩
+      rw [hEq]
+      exact ⟨(hnl01 a).1.symm, (hnl01 a).2.symm⟩
+    let rel : Lir.Label → Lir.Label := fun l =>
+      if l < F.blocks.toList.length then (Lir.Func.newLabels ss 0 0)[l]?.getD l else l + ss.sum
+    have hrel1 : rel 1 = 1 := by
+      simp only [rel, Array.length_toList, hlt1, ↓reduceIte]
+      rw [Lir.newLabels_get ss 0 0 1 (by simp [ss, hlt1])]
+      simp [hssHead]
+    have hblLen : 1 < F.blocks.toList.length := by simpa using hlt1
+    have hblLen0 : 0 < F.blocks.toList.length := by omega
+    obtain ⟨hem0, _⟩ := Lir.emit_spec F.blocks.toList (Lir.critOf F) rel F.blocks.toList 0 0 0 hblLen0
+    obtain ⟨hem1, _⟩ := Lir.emit_spec F.blocks.toList (Lir.critOf F) rel F.blocks.toList 0 0 1 hblLen
+    have hfb0 : F.blocks.toList[0] = { term := .jump ⟨1, F.params.map .v⟩ } := by
+      have := List.getElem?_eq_getElem hblLen0
+      rw [Array.getElem?_toList, hF0] at this; exact Option.some.inj this.symm
+    have hfb1 : F.blocks.toList[1] = b1 := by
+      have := List.getElem?_eq_getElem hblLen
+      rw [Array.getElem?_toList, hF1] at this; exact Option.some.inj this.symm
+    have he0 : (Lir.Func.splitCriticalEdges.emit F.blocks.toList (Lir.critOf F) rel F.blocks.toList
+        (Lir.Func.newLabels ss 0 0))[0]? = some { term := .jump ⟨1, F.params.map .v⟩ } := by
+      simpa [ss, hfb0, Lir.Term.edges, Lir.Func.splitEdges, hcrit0, Lir.Term.setEdges, hrel1] using hem0
+    have he1 : ∃ b1',
+        (Lir.Func.splitCriticalEdges.emit F.blocks.toList (Lir.critOf F) rel F.blocks.toList
+          (Lir.Func.newLabels ss 0 0))[1]? = some b1' ∧ b1'.params = b1.params := by
+      have hidx : 1 + (ss.take 1).sum = 1 := by simp [hssHead]
+      rw [show (1 : Nat) = 1 + (ss.take 1).sum from hidx.symm]
+      refine ⟨_, hem1, ?_⟩
+      simp [hfb1]
+    obtain ⟨b1', he1', hb1'p⟩ := he1
+    have hisLoop : isLoopEntry { F with
+        blocks := (Lir.Func.splitCriticalEdges.emit F.blocks.toList (Lir.critOf F) rel F.blocks.toList
+          (Lir.Func.newLabels ss 0 0)).toArray } = true :=
+      isLoopEntry_of (b1 := b1') (by simpa using he0) (by simpa using he1') (by simpa [hb1'p] using hb1Len)
+    exact ⟨hisLoop, hM11, hM01⟩
 
 /-! ## Section 3: Live Heap & Word Injectivity (`fir_eq_of_word_eq`) -/
 
@@ -1508,12 +1935,13 @@ theorem ptrEq_guard_branch_ne {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
     (hfn : lp.funcs[f]? = some (instrumentFuncAtBase l e baseReg orig))
     (hne : orig.blocks.isEmpty = false)
     (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hnoLoop : isLoopGuard e orig = false)
     (hpa : env[pa]? = some w_a) (hpb : env[pb]? = some w_b) (hneq : w_a ≠ w_b)
     {b0 : Lir.Block} (hb0 : orig.blocks[0]? = some b0) (hb0p : b0.params = []) :
     Sem.Star (Lir.semStep lp)
       { mem, ctx, stack := { fn := f, label := 0, pos := 0, env } :: callers } 0
       { mem, ctx, stack := { fn := f, label := 2, pos := 0, env } :: callers } := by
-  obtain ⟨h0, _, hk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  obtain ⟨h0, _, hk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop hnoLoop
   have h2 : (instrumentFuncAtBase l e baseReg orig).blocks[2]? = some (shiftBlock b0) := by
     rw [hk 0, hb0]; rfl
   have hcond : Lir.Cond.holds .eq .w64 w_a w_b = false := by
@@ -1542,11 +1970,12 @@ theorem ptrEq_guard_branch_eq {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
     (hfn : lp.funcs[f]? = some (instrumentFuncAtBase l e baseReg orig))
     (hne : orig.blocks.isEmpty = false)
     (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hnoLoop : isLoopGuard e orig = false)
     (hpa : env[pa]? = some w) (hpb : env[pb]? = some w) :
     Sem.Star (Lir.semStep lp)
       { mem, ctx, stack := { fn := f, label := 0, pos := 0, env } :: callers } 0
       { mem, ctx, stack := { fn := f, label := 1, pos := 0, env } :: callers } := by
-  obtain ⟨h0, h1, _⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  obtain ⟨h0, h1, _⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop hnoLoop
   have hcond : Lir.Cond.holds .eq .w64 w w = true := by
     simp [Lir.Cond.holds]
   have hstep : Lir.step lp { mem, ctx, stack := { fn := f, label := 0, pos := 0, env } :: callers } =
@@ -1559,6 +1988,38 @@ theorem ptrEq_guard_branch_eq {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
       (by simp [hcond])
       (by simp [Lir.evalArgs])
       h1
+      (by simp [Lir.bindParams])
+    simpa [Lir.atState] using hbr
+  exact Lir.star_of_step hstep
+
+/-- Execute Block `1` of a loop-guarded `PtrEq`-instrumented function when `w_a = w_b`: takes the
+true branch at cost `0` to Block `2` with the same environment. -/
+theorem ptrEq_loop_guard_branch_eq {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
+    {baseReg : Lir.VReg} {f : FunId} {orig : Lir.Func} {pa pb : Lir.VReg}
+    {env : Lir.Env} {w : Lir.Word} {mem : X86.Memory} {ctx : Lir.Word}
+    {callers : List Lir.Frame}
+    (hfn : lp.funcs[f]? = some (instrumentFuncAtBase l e baseReg orig))
+    (hloop : isLoopGuard e orig = true)
+    (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hga : env[baseReg + e.prefixLen]? = some w)
+    (hgb : env[baseReg + e.prefixLen + 1]? = some w) :
+    Sem.Star (Lir.semStep lp)
+      { mem, ctx, stack := { fn := f, label := 1, pos := 0, env } :: callers } 0
+      { mem, ctx, stack := { fn := f, label := 2, pos := 0, env } :: callers } := by
+  obtain ⟨_, h1, h2, _⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg orig hloop hdrop
+  have hcond : Lir.Cond.holds .eq .w64 w w = true := by simp [Lir.Cond.holds]
+  let gparams := (List.range orig.params.length).map (baseReg + ·)
+  have hstep : Lir.step lp { mem, ctx, stack := { fn := f, label := 1, pos := 0, env } :: callers } =
+      .next { mem, ctx, stack := { fn := f, label := 2, pos := 0, env } :: callers } false := by
+    have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := callers)
+      (fn := f) (L := 1) (pos := 0) (ρ := env) (c := .eq) (w := .w64)
+      (a := .v (baseReg + e.prefixLen)) (b := .v (baseReg + e.prefixLen + 1))
+      (t := ⟨2, []⟩) (f := ⟨3, gparams.map .v⟩) (e := ⟨2, []⟩)
+      (va := w) (vb := w) (vals := []) (ρ' := env)
+      hfn h1 rfl rfl (by simp [Lir.Arg.eval, hga]) (by simp [Lir.Arg.eval, hgb])
+      (by simp [hcond])
+      (by simp [Lir.evalArgs])
+      h2
       (by simp [Lir.bindParams])
     simpa [Lir.atState] using hbr
   exact Lir.star_of_step hstep
@@ -1735,9 +2196,9 @@ private theorem dropAll_size_local {nc : Bool} :
 /-- Execute a sequence of `l.decWrapper` calls starting at position `pos` of a block, releasing
 each corresponding value in `dropped` and keeping all heap/memory/uniqueness/isolation invariants. -/
 theorem ptrEq_decLoop_run {nc : Bool} {lp : Lir.Program} {l : Layout}
-    {f : FunId} {fn : Lir.Func} {blk : Lir.Block}
+    {f : FunId} {fn : Lir.Func} {lbl : Lir.Label} {blk : Lir.Block}
     (hfn : lp.funcs[f]? = some fn)
-    (hblk : fn.blocks[1]? = some blk)
+    (hblk : fn.blocks[lbl]? = some blk)
     (hwrap : lp.funcs[l.decWrapper]? = some (decrementWrapper l.decProc))
     (hproc : lp.funcs[l.decProc]? = some Rt.Rc.Gen.decArr)
     {baseReg : Lir.VReg} {priv : Nat → Prop}
@@ -1768,16 +2229,16 @@ theorem ptrEq_decLoop_run {nc : Bool} {lp : Lir.Program} {l : Layout}
         (∀ loc rc m b, H'.cell? loc = some (.live rc m b) →
           ∃ rc0, H.cell? loc = some (.live rc0 m b)) ∧
         Sem.Star (Lir.semStep lp)
-          { mem, ctx := context, stack := { fn := f, label := 1, pos, env } :: callers } cost
+          { mem, ctx := context, stack := { fn := f, label := lbl, pos, env } :: callers } cost
           { mem := mem', ctx := context,
-            stack := { fn := f, label := 1, pos := pos + items.length, env := env' } :: callers }
+            stack := { fn := f, label := lbl, pos := pos + items.length, env := env' } :: callers }
   | [], pos, _, H, mem, ext, slots, lists, env, callers, _, _, _, ready, hok, _ => by
     refine ⟨H, mem, slots, lists, 0, env, by simp [Own.Rc.dropAll], rfl,
       ready.congr_external (funext fun loc => by simp [refsIn]), hok,
       Own.Plain.ReachablePreserved.refl H ext, Own.Plain.PrivPreserved.refl,
       ArrKindsPreserved.refl H addresses mem, fun _ rc _ _ hc => ⟨rc, hc⟩, ?_⟩
     simpa using Sem.Star.refl (step := Lir.semStep lp)
-      { mem, ctx := context, stack := { fn := f, label := 1, pos, env } :: callers }
+      { mem, ctx := context, stack := { fn := f, label := lbl, pos, env } :: callers }
   | (p, v, w) :: rest, pos, k0, H, mem, ext, slots, lists, env, callers,
       hstmts, hitems, hpriv, ready, hok, hiso => by
     have hst0 : blk.body[pos]? = some (.call [baseReg + k0] l.decWrapper [.v p]) := by
@@ -1825,10 +2286,10 @@ theorem ptrEq_decLoop_run {nc : Bool} {lp : Lir.Program} {l : Layout}
         some (({} : Lir.Env).insert 0 w) := by
       simp [decrementWrapper, Lir.bindParams]
     have hstep1 : Sem.Star (Lir.semStep lp)
-        { mem, ctx := context, stack := { fn := f, label := 1, pos, env } :: callers }
+        { mem, ctx := context, stack := { fn := f, label := lbl, pos, env } :: callers }
         ((charges + 0 + 1) + 0 + 1)
         { mem := mem₁, ctx := context,
-          stack := { fn := f, label := 1, pos := pos + 1, env := env.insert (baseReg + k0) 1 } :: callers } :=
+          stack := { fn := f, label := lbl, pos := pos + 1, env := env.insert (baseReg + k0) 1 } :: callers } :=
       Rt.Rc.Array.star_call1 (c := charges + 0 + 1) (c' := 0)
         hfn hblk hposLt hst0' ha1 hwrap hb1 (decWrapper_returns_local hwrap hproc hret0) (.refl _)
     have hstmts' : ∀ i (hi : i < rest.length),
@@ -2115,18 +2576,145 @@ private theorem resolveBlock_shift {f off : Nat} {starts : Src.NatMap Nat} {b : 
     rw [resolveTerm_shift ht]
     rfl
 
-/-- `Rt.Proof.Holds` lifts directly across `instrumentFuncAtBase` by shifting `off` and `starts` by `+2`. -/
+/-- `Rt.Proof.Holds` lifts directly across entry-guarded `instrumentFuncAtBase` by shifting `off`
+and `starts` by `+2`. -/
 theorem holds_instrumentFuncAtBase {l : Layout} {e : PtrEqEntry} {baseReg : Lir.VReg}
     {f : FunId} {orig : Lir.Func} {off : Nat} {starts : Src.NatMap Nat} {C : List Rt.Lower.PBlock}
     {pa pb : Lir.VReg}
     (hne : orig.blocks.isEmpty = false) (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hnoLoop : isLoopGuard e orig = false)
     (hH : Rt.Proof.Holds f orig off starts C) :
     Rt.Proof.Holds f (instrumentFuncAtBase l e baseReg orig) (off + 2) (starts.map (· + 2)) C := by
-  obtain ⟨_, _, hk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  obtain ⟨_, _, hk⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop hnoLoop
   intro j b hj
   obtain ⟨lb, hres, hblk⟩ := hH hj
   refine ⟨shiftBlock lb, resolveBlock_shift hres, ?_⟩
   rw [show off + 2 + j = (off + j) + 2 by omega, hk (off + j), hblk]
+  rfl
+
+private theorem resolveTgt_shiftLoop {f off : Nat} {starts : Src.NatMap Nat} {t : Rt.Lower.Tgt} {l : Nat}
+    (h : Rt.Lower.resolveTgt f off starts t = .ok l)
+    (hoff : 1 ≤ off) (hno0 : off = 1 → t.noLoc0 = true) :
+    Rt.Lower.resolveTgt f (off + 2) (starts.map shiftLoopTarget) t = .ok (shiftLoopTarget l) := by
+  cases t with
+  | loc j =>
+    simp only [Rt.Lower.resolveTgt, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h
+    have hge2 : 2 ≤ off + j := by
+      by_cases h1 : off = 1
+      · have hj := hno0 h1
+        cases j with
+        | zero => simp [Rt.Lower.Tgt.noLoc0] at hj
+        | succ _ => omega
+      · omega
+    simp only [shiftLoopTarget, show ¬ (off + j ≤ 1) by omega, ↓reduceIte]
+    exact Nat.add_right_comm off 2 j
+  | blk b =>
+    simp only [Rt.Lower.resolveTgt] at h ⊢
+    rw [natMap_get?_map]
+    cases hs : starts.get? b with
+    | none => simp [hs, throw, throwThe, MonadExceptOf.throw] at h
+    | some v =>
+      simp only [hs, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      rfl
+
+private theorem resolveEdge_shiftLoop {f off : Nat} {starts : Src.NatMap Nat} {ed : Rt.Lower.PEdge}
+    {led : Lir.Edge} (h : Rt.Lower.resolveEdge f off starts ed = .ok led)
+    (hoff : 1 ≤ off) (hno0 : off = 1 → ed.tgt.noLoc0 = true) :
+    Rt.Lower.resolveEdge f (off + 2) (starts.map shiftLoopTarget) ed =
+      .ok (Inline.relabelEdge shiftLoopTarget led) := by
+  unfold Rt.Lower.resolveEdge at h ⊢
+  cases ht : Rt.Lower.resolveTgt f off starts ed.tgt with
+  | error e => simp [ht, bind, Except.bind] at h
+  | ok l =>
+    simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    rw [resolveTgt_shiftLoop ht hoff hno0]
+    rfl
+
+private theorem resolveTerm_shiftLoop {f off : Nat} {starts : Src.NatMap Nat} {tm : Rt.Lower.PTerm}
+    {ltm : Lir.Term} (h : Rt.Lower.resolveTerm f off starts tm = .ok ltm)
+    (hoff : 1 ≤ off) (hno0 : off = 1 → tm.noLoc0 = true) :
+    Rt.Lower.resolveTerm f (off + 2) (starts.map shiftLoopTarget) tm =
+      .ok (Inline.relabelTerm shiftLoopTarget ltm) := by
+  cases tm with
+  | jump e =>
+    simp only [Rt.Lower.resolveTerm, bind, Except.bind] at h ⊢
+    cases he : Rt.Lower.resolveEdge f off starts e with
+    | error err => simp [he] at h
+    | ok le =>
+      simp only [he, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      rw [resolveEdge_shiftLoop he hoff (fun h1 => hno0 h1)]; rfl
+  | br c a b t e =>
+    simp only [Rt.Lower.resolveTerm, bind, Except.bind] at h ⊢
+    cases ht : Rt.Lower.resolveEdge f off starts t with
+    | error err => simp [ht] at h
+    | ok lt =>
+      simp only [ht] at h
+      cases he : Rt.Lower.resolveEdge f off starts e with
+      | error err => simp [he] at h
+      | ok le =>
+        simp only [he, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rw [resolveEdge_shiftLoop ht hoff (fun h1 => (Bool.and_eq_true _ _ |>.mp (hno0 h1)).1),
+          resolveEdge_shiftLoop he hoff (fun h1 => (Bool.and_eq_true _ _ |>.mp (hno0 h1)).2)]; rfl
+  | brOvf o x a b ok ovf =>
+    simp only [Rt.Lower.resolveTerm, bind, Except.bind] at h ⊢
+    cases hok : Rt.Lower.resolveEdge f off starts ok with
+    | error err => simp [hok] at h
+    | ok lok =>
+      simp only [hok] at h
+      cases hov : Rt.Lower.resolveEdge f off starts ovf with
+      | error err => simp [hov] at h
+      | ok lov =>
+        simp only [hov, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rw [resolveEdge_shiftLoop hok hoff (fun h1 => (Bool.and_eq_true _ _ |>.mp (hno0 h1)).1),
+          resolveEdge_shiftLoop hov hoff (fun h1 => (Bool.and_eq_true _ _ |>.mp (hno0 h1)).2)]; rfl
+  | ret a =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+  | tail g as =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+  | fail r =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+  | trap =>
+    simp only [Rt.Lower.resolveTerm, pure, Except.pure, Except.ok.injEq] at h ⊢
+    subst h; rfl
+
+private theorem resolveBlock_shiftLoop {f off : Nat} {starts : Src.NatMap Nat} {b : Rt.Lower.PBlock}
+    {lb : Lir.Block} (h : Rt.Lower.resolveBlock f off starts b = .ok lb)
+    (hoff : 1 ≤ off) (hno0 : off = 1 → b.term.noLoc0 = true) :
+    Rt.Lower.resolveBlock f (off + 2) (starts.map shiftLoopTarget) b = .ok (shiftLoopBlock lb) := by
+  unfold Rt.Lower.resolveBlock at h ⊢
+  cases ht : Rt.Lower.resolveTerm f off starts b.term with
+  | error e => simp [ht, bind, Except.bind] at h
+  | ok lt =>
+    simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    rw [resolveTerm_shiftLoop ht hoff hno0]
+    rfl
+
+/-- `Rt.Proof.Holds` lifts across loop-guarded `instrumentFuncAtBase` by shifting chunk start `off`
+by `+2` and mapping `starts` via `shiftLoopTarget` (preserving `.blk 0 ↦ 1`!). -/
+theorem holds_instrumentFuncAtBase_loop {l : Layout} {e : PtrEqEntry} {baseReg : Lir.VReg}
+    {f : FunId} {orig : Lir.Func} {off : Nat} {starts : Src.NatMap Nat} {C : List Rt.Lower.PBlock}
+    {pa pb : Lir.VReg}
+    (hloop : isLoopGuard e orig = true) (hdrop : orig.params.drop e.prefixLen = [pa, pb])
+    (hH : Rt.Proof.Holds f orig off starts C)
+    (hoff : 1 ≤ off) (hno0 : off = 1 → ∀ pb ∈ C, pb.term.noLoc0 = true) :
+    Rt.Proof.Holds f (instrumentFuncAtBase l e baseReg orig) (off + 2)
+      (starts.map shiftLoopTarget) C := by
+  obtain ⟨_, _, _, hk⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg orig hloop hdrop
+  intro j b hj
+  obtain ⟨lb, hres, hblk⟩ := hH hj
+  refine ⟨shiftLoopBlock lb,
+    resolveBlock_shiftLoop hres hoff (fun h1 => hno0 h1 b (List.mem_of_getElem? hj)), ?_⟩
+  rw [show off + 2 + j = (off + j) + 2 by omega, hk (off + j) (by omega), hblk]
   rfl
 
 /-! ## Section 7: Combined Entry Fast-Path & Reflexive Call Outcome Lemmas -/
@@ -2322,9 +2910,226 @@ theorem evalCall_refl_or_timeout_of_wordInj {nc : Bool} {F : Fir.Program} {cert 
           hvalsOk hvalsCtors hv1 hv2 hveq hdepth
       · exact .inr (.inr hst)
 
-/-- Execute the entire Block `0 → 1 → decStmts → ret` fast path of a `PtrEq`-instrumented
-function when `words[e.prefixLen]? = some w` and `words[e.prefixLen + 1]? = some w`, landing at a
-returning frame `retFrame` satisfying `Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag)`. -/
+/-- Shared release-and-return fast-path execution starting at fast block `lbl` holding `decStmts`
+over register list `ps` with dummy destination base `decBase`. -/
+private theorem ptrEq_decBlock_star {nc : Bool} {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
+    {decBase : Lir.VReg} {f : FunId} {fn : Lir.Func} {lbl : Lir.Label}
+    {ps : List Lir.VReg} {values : List RVal} {words : List Lir.Word}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
+    {ext : Nat → Nat} {priv : Nat → Prop} {ownedVals : List RVal}
+    {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    {prior env : Lir.Env} {callers : List Lir.Frame}
+    (hfn : lp.funcs[f]? = some fn)
+    (hblk : fn.blocks[lbl]? = some
+      { params := []
+        body := (decStmts l.decWrapper decBase ps e.ownedTaggedIdx).toArray
+        term := .ret [.imm (Rt.ctor0Word e.trueTag)]
+        cold := true })
+    (hwrap : lp.funcs[l.decWrapper]? = some (decrementWrapper l.decProc))
+    (hproc : lp.funcs[l.decProc]? = some Rt.Rc.Gen.decArr)
+    (hnodup : ps.Nodup)
+    (hbase : ∀ p ∈ ps, p < decBase)
+    (hlenV : values.length = ps.length)
+    (hlenW : words.length = ps.length)
+    (hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < ps.length)
+    (hbind : Lir.bindParams prior ps words = some env)
+    (htagged : ∀ idx ∈ e.ownedTaggedIdx, ∀ v u,
+      values[idx]? = some v → words[idx]? = some u → valueWord addresses v = some u)
+    (hrefs : ∀ loc, refsIn loc ownedVals = refsIn loc (e.ownedTaggedIdx.filterMap fun idx => values[idx]?))
+    (hpriv : ∀ v ∈ values, ∀ loc, priv loc → v ≠ .loc loc)
+    (ready : UnifiedAllocatorReady H addresses mem
+      (fun loc => ext loc + refsIn loc ownedVals) context base bump limit slots lists)
+    (hok : HeapOk H)
+    (hiso : Own.Plain.IsoClosed H priv) :
+    ∃ H' mem' slots' lists' cost retFrame,
+      dropAll H (e.ownedTaggedIdx.filterMap fun idx => values[idx]?) = some H' ∧
+      H'.size = H.size ∧
+      UnifiedAllocatorReady H' addresses mem' ext context base bump limit slots' lists' ∧
+      HeapOk H' ∧
+      Own.Plain.ReachablePreserved H H' ext ∧
+      Own.Plain.PrivPreserved H H' priv ∧
+      ArrKindsPreserved H H' addresses addresses mem mem' ∧
+      (∀ loc rc m b, H'.cell? loc = some (.live rc m b) →
+        ∃ rc0, H.cell? loc = some (.live rc0 m b)) ∧
+      Sem.Star (Lir.semStep lp)
+        { mem, ctx := context, stack := { fn := f, label := lbl, pos := 0, env } :: callers } cost
+        { mem := mem', ctx := context, stack := retFrame :: callers } ∧
+      Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag) := by
+  let items : List (Lir.VReg × RVal × Lir.Word) :=
+    e.ownedTaggedIdx.filterMap fun idx =>
+      match ps[idx]?, values[idx]?, words[idx]? with
+      | some p, some v, some u => some (p, v, u)
+      | _, _, _ => none
+  have hvalsEq : (e.ownedTaggedIdx.filterMap fun idx => values[idx]?) =
+      items.map (fun it => it.2.1) := by
+    have aux : ∀ (idxs : List Nat), (∀ idx ∈ idxs, idx < ps.length) →
+        (idxs.filterMap fun idx => values[idx]?) =
+        (idxs.filterMap fun idx =>
+          match ps[idx]?, values[idx]?, words[idx]? with
+          | some p, some v, some u => some (p, v, u)
+          | _, _, _ => none).map (fun it => it.2.1) := by
+      intro idxs
+      induction idxs with
+      | nil => intro _; rfl
+      | cons idx rest ih =>
+        intro hbd
+        have hlt := hbd idx List.mem_cons_self
+        have hp := List.getElem?_eq_getElem hlt
+        have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+        have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+        simp only [List.filterMap_cons, hp, hv, hw, List.map_cons]
+        exact congrArg (values[idx] :: ·) (ih fun x hx => hbd x (List.mem_cons_of_mem _ hx))
+    exact aux e.ownedTaggedIdx hidxBound
+  let blkF : Lir.Block :=
+    { body := (decStmts l.decWrapper decBase ps e.ownedTaggedIdx).toArray
+      term := .ret [.imm (Rt.ctor0Word e.trueTag)]
+      cold := true }
+  have hdecStmtsEq : decStmts l.decWrapper decBase ps e.ownedTaggedIdx =
+      items.zipIdx.map fun (it, k) => Lir.Stmt.call [decBase + k] l.decWrapper [.v it.1] := by
+    have aux : ∀ (idxs : List Nat) (k0 : Nat), (∀ idx ∈ idxs, idx < ps.length) →
+        ((idxs.zipIdx k0).filterMap fun (idx, k) =>
+          (ps[idx]?).map fun p => Lir.Stmt.call [decBase + k] l.decWrapper [.v p]) =
+        ((idxs.filterMap fun idx =>
+          match ps[idx]?, values[idx]?, words[idx]? with
+          | some p, some v, some u => some (p, v, u)
+          | _, _, _ => none).zipIdx k0).map fun (it, k) =>
+          Lir.Stmt.call [decBase + k] l.decWrapper [.v it.1] := by
+      intro idxs
+      induction idxs with
+      | nil => intro _ _; rfl
+      | cons idx rest ih =>
+        intro k0 hbd
+        have hlt := hbd idx List.mem_cons_self
+        have hp := List.getElem?_eq_getElem hlt
+        have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+        have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+        simp only [List.zipIdx_cons, List.filterMap_cons, hp, hv, hw, Option.map_some, List.map_cons]
+        exact congrArg (_ :: ·) (ih (k0 + 1) fun x hx => hbd x (List.mem_cons_of_mem _ hx))
+    exact aux e.ownedTaggedIdx 0 hidxBound
+  have hstmts : ∀ i (hi : i < items.length),
+      let p := (items[i]'hi).1
+      blkF.body[0 + i]? = some (.call [decBase + (0 + i)] l.decWrapper [.v p]) := by
+    intro i hi
+    simp only [blkF, hdecStmtsEq, Nat.zero_add, List.getElem?_toArray, List.getElem?_map,
+      List.getElem?_zipIdx, List.getElem?_eq_getElem hi]
+    rfl
+  have hitems : ∀ item ∈ items, item.1 < decBase ∧ env[item.1]? = some item.2.2 ∧
+      valueWord addresses item.2.1 = some item.2.2 := by
+    intro item hm
+    obtain ⟨idx, hidxM, hmatch⟩ := List.mem_filterMap.mp hm
+    have hlt := hidxBound idx hidxM
+    have hp := List.getElem?_eq_getElem hlt
+    have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+    have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+    simp only [hp, hv, hw, Option.some.injEq] at hmatch
+    subst hmatch
+    exact ⟨hbase _ (List.getElem_mem hlt),
+      bindParams_getElem?_of_nodup hnodup hbind hp hw,
+      htagged idx hidxM _ _ hv hw⟩
+  have hprivItems : ∀ item ∈ items, ∀ loc, priv loc → item.2.1 ≠ .loc loc := by
+    intro item hm loc hpl
+    obtain ⟨idx, hidxM, hmatch⟩ := List.mem_filterMap.mp hm
+    have hlt := hidxBound idx hidxM
+    have hp := List.getElem?_eq_getElem hlt
+    have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
+    have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
+    simp only [hp, hv, hw, Option.some.injEq] at hmatch
+    subst hmatch
+    exact hpriv _ (List.getElem_mem (by omega : idx < values.length)) loc hpl
+  have hreadyItems : UnifiedAllocatorReady H addresses mem
+      (fun loc => ext loc + refsIn loc (items.map fun it => it.2.1))
+      context base bump limit slots lists :=
+    ready.congr_external (funext fun loc => by rw [hrefs loc, hvalsEq])
+  obtain ⟨H', mem', slots', lists', cost, env', hdropAll, hsz, ready', hok', hreach',
+      hpriv', hak', hback', hloop⟩ :=
+    ptrEq_decLoop_run (pos := 0) (k0 := 0) hfn hblk hwrap hproc callers
+      hstmts hitems hprivItems hreadyItems hok hiso
+  have hposEq : 0 + items.length = blkF.body.size := by
+    simp [blkF, hdecStmtsEq]
+  refine ⟨H', mem', slots', lists', cost,
+    { fn := f, label := lbl, pos := 0 + items.length, env := env' },
+    by rw [hvalsEq]; exact hdropAll, hsz, ready', hok', hreach', hpriv', hak', hback', hloop, ?_⟩
+  exact ⟨rfl, fn, blkF, .imm (Rt.ctor0Word e.trueTag), hfn, hblk, hposEq, rfl, rfl⟩
+
+/-- Execute the loop-header Block `1 → 2 → decStmts → ret` fast path of a loop-guarded
+`PtrEq`-instrumented function when `words[e.prefixLen]? = some w` and
+`words[e.prefixLen + 1]? = some w` (used by BOTH function entry and self-tail-call backedges!). -/
+theorem ptrEq_loopFastPath_star {nc : Bool} {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
+    {baseReg : Lir.VReg} {f : FunId} {orig : Lir.Func}
+    {values : List RVal} {words : List Lir.Word} {w : Lir.Word}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
+    {ext : Nat → Nat} {priv : Nat → Prop} {ownedVals : List RVal}
+    {context base bump limit : Lir.Word}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    {prior env1 : Lir.Env} {callers : List Lir.Frame}
+    (hfn : lp.funcs[f]? = some (instrumentFuncAtBase l e baseReg orig))
+    (hwrap : lp.funcs[l.decWrapper]? = some (decrementWrapper l.decProc))
+    (hproc : lp.funcs[l.decProc]? = some Rt.Rc.Gen.decArr)
+    (hloop : isLoopGuard e orig = true)
+    (hlenP : orig.params.length = e.prefixLen + 2)
+    (hlenV : values.length = orig.params.length)
+    (hlenW : words.length = orig.params.length)
+    (hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < orig.params.length)
+    (hbind : Lir.bindParams prior ((List.range orig.params.length).map (baseReg + ·)) words = some env1)
+    (hwa : words[e.prefixLen]? = some w)
+    (hwb : words[e.prefixLen + 1]? = some w)
+    (htagged : ∀ idx ∈ e.ownedTaggedIdx, ∀ v u,
+      values[idx]? = some v → words[idx]? = some u → valueWord addresses v = some u)
+    (hrefs : ∀ loc, refsIn loc ownedVals = refsIn loc (e.ownedTaggedIdx.filterMap fun idx => values[idx]?))
+    (hpriv : ∀ v ∈ values, ∀ loc, priv loc → v ≠ .loc loc)
+    (ready : UnifiedAllocatorReady H addresses mem
+      (fun loc => ext loc + refsIn loc ownedVals) context base bump limit slots lists)
+    (hok : HeapOk H)
+    (hiso : Own.Plain.IsoClosed H priv) :
+    ∃ H' mem' slots' lists' cost retFrame,
+      dropAll H (e.ownedTaggedIdx.filterMap fun idx => values[idx]?) = some H' ∧
+      H'.size = H.size ∧
+      UnifiedAllocatorReady H' addresses mem' ext context base bump limit slots' lists' ∧
+      HeapOk H' ∧
+      Own.Plain.ReachablePreserved H H' ext ∧
+      Own.Plain.PrivPreserved H H' priv ∧
+      ArrKindsPreserved H H' addresses addresses mem mem' ∧
+      (∀ loc rc m b, H'.cell? loc = some (.live rc m b) →
+        ∃ rc0, H.cell? loc = some (.live rc0 m b)) ∧
+      Sem.Star (Lir.semStep lp)
+        { mem, ctx := context, stack := { fn := f, label := 1, pos := 0, env := env1 } :: callers } cost
+        { mem := mem', ctx := context, stack := retFrame :: callers } ∧
+      Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag) := by
+  obtain ⟨pa, pb, hdrop, _, _⟩ := drop_eq_pair_getElem? hlenP
+  obtain ⟨_, _, h2, _⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg orig hloop hdrop
+  let gparams := (List.range orig.params.length).map (baseReg + ·)
+  have hgpLen : gparams.length = orig.params.length := by simp [gparams]
+  have hgpNd : gparams.Nodup :=
+    List.Pairwise.map _ (fun a b h heq => h (by simp at heq; omega)) List.nodup_range
+  have hgpBound : ∀ p ∈ gparams, p < baseReg + orig.params.length := by
+    intro p hp
+    simp only [gparams, List.mem_map, List.mem_range] at hp
+    obtain ⟨k, hk, rfl⟩ := hp
+    exact Nat.add_lt_add_left hk baseReg
+  have hgaGp : gparams[e.prefixLen]? = some (baseReg + e.prefixLen) := by
+    simp [gparams, show e.prefixLen < orig.params.length by omega]
+  have hgbGp : gparams[e.prefixLen + 1]? = some (baseReg + e.prefixLen + 1) := by
+    simp [gparams, show e.prefixLen + 1 < orig.params.length by omega, Nat.add_assoc]
+  have hgaEnv : env1[baseReg + e.prefixLen]? = some w :=
+    bindParams_getElem?_of_nodup hgpNd hbind hgaGp hwa
+  have hgbEnv : env1[baseReg + e.prefixLen + 1]? = some w :=
+    bindParams_getElem?_of_nodup hgpNd hbind hgbGp hwb
+  have hbr := ptrEq_loop_guard_branch_eq hfn hloop hdrop hgaEnv hgbEnv
+    (mem := mem) (ctx := context) (callers := callers)
+  obtain ⟨H', mem', slots', lists', cost, retFrame, hdropAll, hsz, ready', hok', hreach',
+      hpriv', hak', hback', hdec, hret⟩ :=
+    ptrEq_decBlock_star (lbl := 2) (decBase := baseReg + orig.params.length) (ps := gparams)
+      hfn h2 hwrap hproc hgpNd hgpBound (by rw [hgpLen]; exact hlenV)
+      (by rw [hgpLen]; exact hlenW) (fun idx hi => by rw [hgpLen]; exact hidxBound idx hi)
+      hbind htagged hrefs hpriv ready hok hiso
+  exact ⟨H', mem', slots', lists', cost, retFrame, hdropAll, hsz, ready', hok', hreach',
+    hpriv', hak', hback', by simpa using hbr.trans hdec, hret⟩
+
+/-- Execute the entire entry fast path of a `PtrEq`-instrumented function (either Block `0 → 1`
+entry guard or Block `0 → 1 → 2` loop-header guard) when `words[e.prefixLen]? = some w` and
+`words[e.prefixLen + 1]? = some w`, landing at a returning frame `retFrame` satisfying
+`Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag)`. -/
 theorem ptrEq_fastPath_star {nc : Bool} {lp : Lir.Program} {l : Layout} {e : PtrEqEntry}
     {baseReg : Lir.VReg} {f : FunId} {orig : Lir.Func}
     {values : List RVal} {words : List Lir.Word} {w : Lir.Word}
@@ -2369,152 +3174,46 @@ theorem ptrEq_fastPath_star {nc : Bool} {lp : Lir.Program} {l : Layout} {e : Ptr
         { mem := mem', ctx := context, stack := retFrame :: callers } ∧
       Rt.Proof.RetAt lp retFrame (Rt.ctor0Word e.trueTag) := by
   obtain ⟨pa, pb, hdrop, hpaP, hpbP⟩ := drop_eq_pair_getElem? hlenP
-  obtain ⟨h0, h1, _⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
-  -- Invert `Lir.enter` to get `env`
   simp only [Lir.enter, hfn, bind, Option.bind, instrumentFuncAtBase_params] at henter
   cases hbind : Lir.bindParams {} orig.params words with
   | none => simp [hbind] at henter
   | some env =>
     simp only [hbind, Option.some.injEq] at henter
     subst callee
-    have hpaEnv : env[pa]? = some w := bindParams_getElem?_of_nodup hnodup hbind hpaP hwa
-    have hpbEnv : env[pb]? = some w := bindParams_getElem?_of_nodup hnodup hbind hpbP hwb
-    have hbr := ptrEq_guard_branch_eq hfn hne hdrop hpaEnv hpbEnv
-      (mem := mem) (ctx := context) (callers := callers)
-    let items : List (Lir.VReg × RVal × Lir.Word) :=
-      e.ownedTaggedIdx.filterMap fun idx =>
-        match orig.params[idx]?, values[idx]?, words[idx]? with
-        | some p, some v, some u => some (p, v, u)
-        | _, _, _ => none
-    let decVars : List Lir.VReg := e.ownedTaggedIdx.filterMap fun idx => orig.params[idx]?
-    have hitemsLen : items.length = e.ownedTaggedIdx.length := by
-      have aux : ∀ (idxs : List Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
-          (idxs.filterMap fun idx =>
-            match orig.params[idx]?, values[idx]?, words[idx]? with
-            | some p, some v, some u => some (p, v, u)
-            | _, _, _ => none).length = idxs.length := by
-        intro idxs
-        induction idxs with
-        | nil => intro _; rfl
-        | cons idx rest ih =>
-          intro hbd
-          have hlt := hbd idx List.mem_cons_self
-          have hp := List.getElem?_eq_getElem hlt
-          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
-          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
-          simp only [List.filterMap_cons, hp, hv, hw, List.length_cons]
-          exact congrArg Nat.succ (ih fun x hx => hbd x (List.mem_cons_of_mem _ hx))
-      exact aux e.ownedTaggedIdx hidxBound
-    have hdecVarsEq : decVars = items.map Prod.fst := by
-      have aux : ∀ (idxs : List Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
-          (idxs.filterMap fun idx => orig.params[idx]?) =
-          (idxs.filterMap fun idx =>
-            match orig.params[idx]?, values[idx]?, words[idx]? with
-            | some p, some v, some u => some (p, v, u)
-            | _, _, _ => none).map Prod.fst := by
-        intro idxs
-        induction idxs with
-        | nil => intro _; rfl
-        | cons idx rest ih =>
-          intro hbd
-          have hlt := hbd idx List.mem_cons_self
-          have hp := List.getElem?_eq_getElem hlt
-          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
-          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
-          simp only [List.filterMap_cons, hp, hv, hw, List.map_cons]
-          exact congrArg (orig.params[idx] :: ·) (ih fun x hx => hbd x (List.mem_cons_of_mem _ hx))
-      exact aux e.ownedTaggedIdx hidxBound
-    have hvalsEq : (e.ownedTaggedIdx.filterMap fun idx => values[idx]?) =
-        items.map (fun it => it.2.1) := by
-      have aux : ∀ (idxs : List Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
-          (idxs.filterMap fun idx => values[idx]?) =
-          (idxs.filterMap fun idx =>
-            match orig.params[idx]?, values[idx]?, words[idx]? with
-            | some p, some v, some u => some (p, v, u)
-            | _, _, _ => none).map (fun it => it.2.1) := by
-        intro idxs
-        induction idxs with
-        | nil => intro _; rfl
-        | cons idx rest ih =>
-          intro hbd
-          have hlt := hbd idx List.mem_cons_self
-          have hp := List.getElem?_eq_getElem hlt
-          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
-          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
-          simp only [List.filterMap_cons, hp, hv, hw, List.map_cons]
-          exact congrArg (values[idx] :: ·) (ih fun x hx => hbd x (List.mem_cons_of_mem _ hx))
-      exact aux e.ownedTaggedIdx hidxBound
-    let blk1 : Lir.Block :=
-      { body := (decStmts l.decWrapper baseReg orig.params e.ownedTaggedIdx).toArray
-        term := .ret [.imm (Rt.ctor0Word e.trueTag)]
-        cold := true }
-    have hdecStmtsEq : decStmts l.decWrapper baseReg orig.params e.ownedTaggedIdx =
-        items.zipIdx.map fun (it, k) => Lir.Stmt.call [baseReg + k] l.decWrapper [.v it.1] := by
-      have aux : ∀ (idxs : List Nat) (k0 : Nat), (∀ idx ∈ idxs, idx < orig.params.length) →
-          ((idxs.zipIdx k0).filterMap fun (idx, k) =>
-            (orig.params[idx]?).map fun p => Lir.Stmt.call [baseReg + k] l.decWrapper [.v p]) =
-          ((idxs.filterMap fun idx =>
-            match orig.params[idx]?, values[idx]?, words[idx]? with
-            | some p, some v, some u => some (p, v, u)
-            | _, _, _ => none).zipIdx k0).map fun (it, k) =>
-            Lir.Stmt.call [baseReg + k] l.decWrapper [.v it.1] := by
-        intro idxs
-        induction idxs with
-        | nil => intro _ _; rfl
-        | cons idx rest ih =>
-          intro k0 hbd
-          have hlt := hbd idx List.mem_cons_self
-          have hp := List.getElem?_eq_getElem hlt
-          have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
-          have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
-          simp only [List.zipIdx_cons, List.filterMap_cons, hp, hv, hw, Option.map_some, List.map_cons]
-          exact congrArg (_ :: ·) (ih (k0 + 1) fun x hx => hbd x (List.mem_cons_of_mem _ hx))
-      exact aux e.ownedTaggedIdx 0 hidxBound
-    have hstmts : ∀ i (hi : i < items.length),
-        let p := (items[i]'hi).1
-        blk1.body[0 + i]? = some (.call [baseReg + (0 + i)] l.decWrapper [.v p]) := by
-      intro i hi
-      simp only [blk1, hdecStmtsEq, Nat.zero_add, List.getElem?_toArray, List.getElem?_map,
-        List.getElem?_zipIdx, List.getElem?_eq_getElem hi]
-      rfl
-    have hitems : ∀ item ∈ items, item.1 < baseReg ∧ env[item.1]? = some item.2.2 ∧
-        valueWord addresses item.2.1 = some item.2.2 := by
-      intro item hm
-      obtain ⟨idx, hidxM, hmatch⟩ := List.mem_filterMap.mp hm
-      have hlt := hidxBound idx hidxM
-      have hp := List.getElem?_eq_getElem hlt
-      have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
-      have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
-      simp only [hp, hv, hw, Option.some.injEq] at hmatch
-      subst hmatch
-      exact ⟨hbase _ (List.getElem_mem hlt),
-        bindParams_getElem?_of_nodup hnodup hbind hp hw,
-        htagged idx hidxM _ _ hv hw⟩
-    have hprivItems : ∀ item ∈ items, ∀ loc, priv loc → item.2.1 ≠ .loc loc := by
-      intro item hm loc hpl
-      obtain ⟨idx, hidxM, hmatch⟩ := List.mem_filterMap.mp hm
-      have hlt := hidxBound idx hidxM
-      have hp := List.getElem?_eq_getElem hlt
-      have hv := List.getElem?_eq_getElem (by omega : idx < values.length)
-      have hw := List.getElem?_eq_getElem (by omega : idx < words.length)
-      simp only [hp, hv, hw, Option.some.injEq] at hmatch
-      subst hmatch
-      exact hpriv _ (List.getElem_mem (by omega : idx < values.length)) loc hpl
-    have hreadyItems : UnifiedAllocatorReady H addresses mem
-        (fun loc => ext loc + refsIn loc (items.map fun it => it.2.1))
-        context base bump limit slots lists :=
-      ready.congr_external (funext fun loc => by rw [hrefs loc, hvalsEq])
-    obtain ⟨H', mem', slots', lists', cost, env', hdropAll, hsz, ready', hok', hreach',
-        hpriv', hak', hback', hloop⟩ :=
-      ptrEq_decLoop_run (pos := 0) (k0 := 0) hfn h1 hwrap hproc callers
-        hstmts hitems hprivItems hreadyItems hok hiso
-    have hposEq : 0 + items.length = blk1.body.size := by
-      simp [blk1, hdecStmtsEq]
-    refine ⟨H', mem', slots', lists', cost,
-      { fn := f, label := 1, pos := 0 + items.length, env := env' },
-      by rw [hvalsEq]; exact hdropAll, hsz, ready', hok', hreach', hpriv', hak', hback',
-      by simpa using hbr.trans hloop, ?_⟩
-    exact ⟨rfl, instrumentFuncAtBase l e baseReg orig, blk1, .imm (Rt.ctor0Word e.trueTag),
-      hfn, h1, hposEq, rfl, rfl⟩
+    cases hloop : isLoopGuard e orig with
+    | false =>
+      obtain ⟨_, h1, _⟩ := instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop hloop
+      have hpaEnv : env[pa]? = some w := bindParams_getElem?_of_nodup hnodup hbind hpaP hwa
+      have hpbEnv : env[pb]? = some w := bindParams_getElem?_of_nodup hnodup hbind hpbP hwb
+      have hbr := ptrEq_guard_branch_eq hfn hne hdrop hloop hpaEnv hpbEnv
+        (mem := mem) (ctx := context) (callers := callers)
+      obtain ⟨H', mem', slots', lists', cost, retFrame, hdropAll, hsz, ready', hok', hreach',
+          hpriv', hak', hback', hdec, hret⟩ :=
+        ptrEq_decBlock_star (lbl := 1) (decBase := baseReg) (ps := orig.params)
+          hfn h1 hwrap hproc hnodup hbase hlenV hlenW hidxBound hbind htagged hrefs hpriv
+          ready hok hiso
+      exact ⟨H', mem', slots', lists', cost, retFrame, hdropAll, hsz, ready', hok', hreach',
+        hpriv', hak', hback', by simpa using hbr.trans hdec, hret⟩
+    | true =>
+      obtain ⟨h0, h1, _, _⟩ := instrumentFuncAtBase_blocks_getElem?_loop l e baseReg orig hloop hdrop
+      let gparams := (List.range orig.params.length).map (baseReg + ·)
+      obtain ⟨env1, hbind1⟩ := Rt.Proof.bindParams_some env (ps := gparams) (ws := words)
+        (by simp [gparams, hlenW])
+      have hjmp : Sem.Star (Lir.semStep lp)
+          { mem, ctx := context, stack := { fn := f, label := 0, pos := 0, env } :: callers } 0
+          { mem, ctx := context, stack := { fn := f, label := 1, pos := 0, env := env1 } :: callers } := by
+        have hstep := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+          (fn := f) (L := 0) (pos := 0) (ρ := env)
+          (e := ⟨1, orig.params.map .v⟩) (vals := words) (ρ' := env1)
+          hfn h0 rfl rfl (Rt.Proof.evalArgs_bindParams hnodup hbind) h1 hbind1
+        have hfwd : decide (1 ≤ 0) = false := rfl
+        rw [hfwd] at hstep
+        exact Lir.star_of_step (by simpa [Lir.atState] using hstep)
+      obtain ⟨H', mem', slots', lists', cost, retFrame, hdropAll, hsz, ready', hok', hreach',
+          hpriv', hak', hback', hfast, hret⟩ :=
+        ptrEq_loopFastPath_star hfn hwrap hproc hloop hlenP hlenV hlenW hidxBound hbind1
+          hwa hwb htagged hrefs hpriv ready hok hiso
+      exact ⟨H', mem', slots', lists', cost, retFrame, hdropAll, hsz, ready', hok', hreach',
+        hpriv', hak', hback', by simpa using hjmp.trans hfast, hret⟩
 
 end IxCC.Cfg.Rc.PtrEq

@@ -771,8 +771,39 @@ theorem CursorRaw.trap {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Prog
   rw [hstEq]
   exact Lir.trap_at targetLookup hlb hsize.symm htermL
 
+private theorem bindParams_get_notin_raw :
+    ∀ {ρ ρ' : Lir.Env} {ps : List Lir.VReg} {ws : List Word} {y : Lir.VReg},
+      y ∉ ps → Lir.bindParams ρ ps ws = some ρ' → ρ'[y]? = ρ[y]?
+  | _, _, [], [], _, _, h => by simp only [Lir.bindParams, Option.some.injEq] at h; subst h; rfl
+  | _, _, _ :: _, [], _, _, h => by simp [Lir.bindParams] at h
+  | _, _, [], _ :: _, _, _, h => by simp [Lir.bindParams] at h
+  | _, _, p :: ps, _ :: _, y, hnm, h => by
+    simp only [Lir.bindParams] at h
+    have hne : y ≠ p := fun heq => hnm (by simp [heq])
+    have hnm' : y ∉ ps := fun hm => hnm (by simp [hm])
+    rw [bindParams_get_notin_raw hnm' h, Lir.env_insert_ne _ _ (Ne.symm hne)]
+
+private theorem bindParams_get_of_nodup_raw :
+    ∀ {ρ ρ' : Lir.Env} {ps : List Lir.VReg} {ws : List Word},
+      ps.Nodup → Lir.bindParams ρ ps ws = some ρ' →
+      ∀ {i : Nat} {p : Lir.VReg} {w : Word},
+        ps[i]? = some p → ws[i]? = some w → ρ'[p]? = some w
+  | _, _, [], [], _, _, _, _, _, hp, _ => by simp at hp
+  | _, _, _ :: _, [], _, hb, _, _, _, _, _ => by simp [Lir.bindParams] at hb
+  | _, _, [], _ :: _, _, hb, _, _, _, _, _ => by simp [Lir.bindParams] at hb
+  | _, _, p0 :: ps, w0 :: ws, hnd, hb, i, p, w, hp, hw => by
+    simp only [Lir.bindParams] at hb
+    obtain ⟨hnm, hnd'⟩ := List.nodup_cons.mp hnd
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hp hw
+      subst hp hw
+      rw [bindParams_get_notin_raw hnm hb, Lir.env_insert_self]
+    | succ i => exact bindParams_get_of_nodup_raw hnd' hb hp hw
+
 /-- **`CursorRaw.enter`**: enters a function lowered by `LowerRaw` (including the optional `ptrEq`
-entry guard when `w_a ≠ w_b` and the optional forward entry jump when block 0 has predecessors). -/
+entry guard or loop-header guard when `w_a ≠ w_b` and the optional forward entry jump when block 0
+has predecessors). -/
 theorem CursorRaw.enter {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Program}
     {f : Nat} {fd : Cfg.Fun} {block : Cfg.Block} {function : Lir.Func}
     {starts : NatMap Nat}
@@ -784,7 +815,10 @@ theorem CursorRaw.enter {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Pro
       starts.get? 0 ≠ some 0 →
       function.blocks[0]? = some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ } →
       Lir.bindParams {} function.params words = some env →
-      ∃ wa wb, env[pa]? = some wa ∧ env[pb]? = some wb ∧ wa ≠ wb) :
+      ∃ wa wb, env[pa]? = some wa ∧ env[pb]? = some wb ∧ wa ≠ wb)
+    (hloopGuard : LoopGuardAtRaw fd function block starts →
+      ∀ prefixLen, words.length = prefixLen + 2 →
+        ∃ wa wb, words[prefixLen]? = some wa ∧ words[prefixLen + 1]? = some wb ∧ wa ≠ wb) :
     ∃ callee prior targetEnv offset,
       Lir.enter lp f words = some callee ∧
       Lir.bindParams prior (block.params.map Prod.fst) words = some targetEnv ∧
@@ -792,93 +826,150 @@ theorem CursorRaw.enter {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Pro
         (Lir.atState mem context f offset 0 targetEnv callers) ∧
       CursorRaw R P lp { fn := f, blk := 0, rest := block.body, env := sourceEnv }
         { fn := f, label := offset, pos := 0, env := targetEnv } := by
-  obtain ⟨offset, start, entry⟩ := layout.entry blockLookup
-  rcases entry with ⟨merged, rfl, params⟩ |
-    ⟨merged, firstBlock, positive, distinct, _, paramsLength⟩ |
-    ⟨pa, pb, brBlock, ⟨merged, rfl, params⟩ | ⟨merged, blk2, gt2, distinct, _, paramsLength⟩⟩
-  · obtain ⟨targetEnv, binding⟩ := bindParams_some ({} : Lir.Env)
-      (ps := function.params) (ws := words) (by rw [params]; simpa using arity.symm)
-    have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := targetEnv } := by
-      simp [Lir.enter, targetLookup, binding]
-    refine ⟨_, {}, targetEnv, 0, entered, ?_, .refl _, ?_⟩
-    · rw [params] at binding; exact binding
-    · exact CursorRaw.head sourceLookup targetLookup layout blockLookup start sourceEnv targetEnv
-  · obtain ⟨initialEnv, binding⟩ := bindParams_some ({} : Lir.Env)
-      (ps := function.params) (ws := words) (by rw [paramsLength, arity])
-    have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := initialEnv } := by
-      simp [Lir.enter, targetLookup, binding]
-    obtain ⟨targetBlock, targetBlockLookup, targetParams⟩ := layout.head blockLookup start
-    have parameters : targetBlock.params = block.params.map Prod.fst := by
-      rw [targetParams]; simp [headParams, merged]
-    obtain ⟨targetEnv, targetBinding⟩ := bindParams_some initialEnv
-      (ps := block.params.map Prod.fst) (ws := words) (by simpa using arity.symm)
-    have step := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
-      (pos := 0) (ρ := initialEnv) (e := { target := offset, args := function.params.map .v })
-      (vals := words) (ρ' := targetEnv) targetLookup firstBlock rfl rfl
-      (evalArgs_bindParams distinct binding) targetBlockLookup (by rw [parameters]; exact targetBinding)
-    have forward : decide (offset ≤ 0) = false := by simp; omega
-    rw [forward] at step
-    exact ⟨_, initialEnv, targetEnv, offset, entered, targetBinding, Lir.star_of_step step,
-      CursorRaw.head sourceLookup targetLookup layout blockLookup start sourceEnv targetEnv⟩
-  · obtain ⟨targetEnv, binding⟩ := bindParams_some ({} : Lir.Env)
-      (ps := function.params) (ws := words) (by rw [params]; simpa using arity.symm)
-    have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := targetEnv } := by
-      simp [Lir.enter, targetLookup, binding]
-    obtain ⟨wa, wb, hpa, hpb, hneq⟩ := hguard pa pb targetEnv (by rw [start]; simp) brBlock binding
-    obtain ⟨targetBlock, targetBlockLookup, targetParams⟩ := layout.head blockLookup start
-    have hb2p : targetBlock.params = [] := by rw [targetParams]; simp [headParams, merged]
-    have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
-      simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hneq
-    have step := Lir.br_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
-      (fn := f) (L := 0) (pos := 0) (ρ := targetEnv) (c := .eq) (w := .w64)
-      (a := .v pa) (b := .v pb) (t := ⟨1, []⟩) (f := ⟨2, []⟩) (e := ⟨2, []⟩)
-      (va := wa) (vb := wb) (vals := []) (ρ' := targetEnv)
-      targetLookup brBlock rfl rfl (by simp [Lir.Arg.eval, hpa]) (by simp [Lir.Arg.eval, hpb])
-      (by simp [hcond]) (by simp [Lir.evalArgs]) targetBlockLookup
-      (by simp [hb2p, Lir.bindParams])
-    have forward : decide (2 ≤ 0) = false := rfl
-    rw [forward] at step
-    refine ⟨_, {}, targetEnv, 2, entered, ?_, Lir.star_of_step (by simpa [Lir.atState] using step), ?_⟩
-    · rw [params] at binding; exact binding
-    · exact CursorRaw.head sourceLookup targetLookup layout blockLookup start sourceEnv targetEnv
-  · obtain ⟨initialEnv, binding⟩ := bindParams_some ({} : Lir.Env)
-      (ps := function.params) (ws := words) (by rw [paramsLength, arity])
-    have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := initialEnv } := by
-      simp [Lir.enter, targetLookup, binding]
-    obtain ⟨wa, wb, hpa, hpb, hneq⟩ :=
-      hguard pa pb initialEnv (by rw [start]; intro h; cases h; omega) brBlock binding
-    have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
-      simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hneq
-    have step1 := Lir.br_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
-      (fn := f) (L := 0) (pos := 0) (ρ := initialEnv) (c := .eq) (w := .w64)
-      (a := .v pa) (b := .v pb) (t := ⟨1, []⟩) (f := ⟨2, []⟩) (e := ⟨2, []⟩)
-      (va := wa) (vb := wb) (vals := []) (ρ' := initialEnv)
-      targetLookup brBlock rfl rfl (by simp [Lir.Arg.eval, hpa]) (by simp [Lir.Arg.eval, hpb])
-      (by simp [hcond]) (by simp [Lir.evalArgs]) blk2 (by simp [Lir.bindParams])
-    have fwd1 : decide (2 ≤ 0) = false := rfl
+  by_cases hlg : LoopGuardAtRaw fd function block starts
+  · have ⟨merged, hstart0, hblk0, hfpNd, _, hfpLen, pfx, gp, ga, gb, hgpNd, _, _,
+        hgpLen, hgpPfx, hga, hgb, hblk1⟩ := hlg
+    obtain ⟨initialEnv, binding0⟩ := bindParams_some ({} : Lir.Env)
+      (ps := function.params) (ws := words) (by rw [hfpLen, arity])
+    have entered : Lir.enter lp f words =
+        some { fn := f, label := 0, pos := 0, env := initialEnv } := by
+      simp [Lir.enter, targetLookup, binding0]
+    obtain ⟨guardEnv, binding1⟩ := bindParams_some initialEnv
+      (ps := gp) (ws := words) (by rw [hgpLen, arity])
+    have step1 := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+      (L := 0) (pos := 0) (ρ := initialEnv) (e := { target := 1, args := function.params.map .v })
+      (vals := words) (ρ' := guardEnv) targetLookup hblk0 rfl rfl
+      (evalArgs_bindParams hfpNd binding0) hblk1 binding1
+    have fwd1 : decide (1 ≤ 0) = false := rfl
     rw [fwd1] at step1
-    obtain ⟨targetBlock, targetBlockLookup, targetParams⟩ := layout.head blockLookup start
-    have parameters : targetBlock.params = block.params.map Prod.fst := by
-      rw [targetParams]; simp [headParams, merged]
-    obtain ⟨targetEnv, targetBinding⟩ := bindParams_some initialEnv
-      (ps := block.params.map Prod.fst) (ws := words) (by simpa using arity.symm)
-    have step2 := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
-      (fn := f) (L := 2) (pos := 0) (ρ := initialEnv)
-      (e := { target := offset, args := function.params.map .v })
-      (vals := words) (ρ' := targetEnv) targetLookup blk2 rfl rfl
-      (evalArgs_bindParams distinct binding) targetBlockLookup (by rw [parameters]; exact targetBinding)
-    have fwd2 : decide (offset ≤ 2) = false := by simp; omega
-    rw [fwd2] at step2
-    have h1 : Sem.Star (Lir.semStep lp)
-        { mem, ctx := context, stack := { fn := f, label := 0, pos := 0, env := initialEnv } :: callers } 0
-        (Lir.atState mem context f 2 0 initialEnv callers) :=
+    have hstep1 : Sem.Star (Lir.semStep lp)
+        { mem, ctx := context, stack := { fn := f, label := 0, pos := 0, env := initialEnv } :: callers }
+        0 (Lir.atState mem context f 1 0 guardEnv callers) :=
       Lir.star_of_step (by simpa [Lir.atState] using step1)
-    have h2 : Sem.Star (Lir.semStep lp)
-        (Lir.atState mem context f 2 0 initialEnv callers) 0
-        (Lir.atState mem context f offset 0 targetEnv callers) :=
-      Lir.star_of_step step2
-    exact ⟨_, initialEnv, targetEnv, offset, entered, targetBinding, h1.trans h2,
-      CursorRaw.head sourceLookup targetLookup layout blockLookup start sourceEnv targetEnv⟩
+    obtain ⟨wa, wb, hwa, hwb, hne⟩ := hloopGuard hlg pfx (by omega)
+    have hgaEnv : guardEnv[ga]? = some wa :=
+      bindParams_get_of_nodup_raw hgpNd binding1 hga hwa
+    have hgbEnv : guardEnv[gb]? = some wb :=
+      bindParams_get_of_nodup_raw hgpNd binding1 hgb hwb
+    have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
+      simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hne
+    rcases layout.head blockLookup hstart0 with ⟨tb1, htb1, htp1⟩ | ⟨_, _, _, tb3, htb3, htp3⟩
+    · exact absurd hlg (not_loopGuardAtRaw_of_head1 blockLookup htb1 htp1)
+    · have parameters : tb3.params = block.params.map Prod.fst := by
+        rw [htp3]; simp [headParams, merged]
+      obtain ⟨targetEnv, targetBinding⟩ := bindParams_some guardEnv
+        (ps := block.params.map Prod.fst) (ws := words) (by simpa using arity.symm)
+      have step2 := Lir.br_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+        (fn := f) (L := 1) (pos := 0) (ρ := guardEnv) (c := .eq) (w := .w64)
+        (a := .v ga) (b := .v gb) (t := ⟨2, []⟩) (f := ⟨3, gp.map .v⟩) (e := ⟨3, gp.map .v⟩)
+        (va := wa) (vb := wb) (vals := words) (ρ' := targetEnv)
+        targetLookup hblk1 rfl rfl (by simp [Lir.Arg.eval, hgaEnv]) (by simp [Lir.Arg.eval, hgbEnv])
+        (by simp [hcond]) (evalArgs_bindParams hgpNd binding1) htb3
+        (by rw [parameters]; exact targetBinding)
+      have fwd2 : decide (3 ≤ 1) = false := rfl
+      rw [fwd2] at step2
+      have hstep2 : Sem.Star (Lir.semStep lp)
+          (Lir.atState mem context f 1 0 guardEnv callers) 0
+          (Lir.atState mem context f 3 0 targetEnv callers) := by
+        simpa using Lir.star_of_step step2
+      exact ⟨_, guardEnv, targetEnv, 3, entered, targetBinding, hstep1.trans hstep2,
+        CursorRaw.head_loop sourceLookup targetLookup layout blockLookup hlg sourceEnv targetEnv⟩
+  · obtain ⟨offset, start, entry⟩ := layout.entry blockLookup
+    rcases entry with ⟨merged, rfl, params⟩ |
+      ⟨merged, firstBlock, positive, distinct, _, paramsLength⟩ |
+      ⟨pa, pb, brBlock, ⟨merged, rfl, params⟩ | ⟨merged, blk2, gt2, distinct, _, paramsLength⟩⟩ |
+      hloop
+    · obtain ⟨targetEnv, binding⟩ := bindParams_some ({} : Lir.Env)
+        (ps := function.params) (ws := words) (by rw [params]; simpa using arity.symm)
+      have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := targetEnv } := by
+        simp [Lir.enter, targetLookup, binding]
+      refine ⟨_, {}, targetEnv, 0, entered, ?_, .refl _, ?_⟩
+      · rw [params] at binding; exact binding
+      · exact CursorRaw.head sourceLookup targetLookup layout blockLookup start (fun _ => hlg)
+          sourceEnv targetEnv
+    · obtain ⟨initialEnv, binding⟩ := bindParams_some ({} : Lir.Env)
+        (ps := function.params) (ws := words) (by rw [paramsLength, arity])
+      have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := initialEnv } := by
+        simp [Lir.enter, targetLookup, binding]
+      rcases layout.head blockLookup start with ⟨targetBlock, targetBlockLookup, targetParams⟩ | hloop
+      · have parameters : targetBlock.params = block.params.map Prod.fst := by
+          rw [targetParams]; simp [headParams, merged]
+        obtain ⟨targetEnv, targetBinding⟩ := bindParams_some initialEnv
+          (ps := block.params.map Prod.fst) (ws := words) (by simpa using arity.symm)
+        have step := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+          (pos := 0) (ρ := initialEnv) (e := { target := offset, args := function.params.map .v })
+          (vals := words) (ρ' := targetEnv) targetLookup firstBlock rfl rfl
+          (evalArgs_bindParams distinct binding) targetBlockLookup (by rw [parameters]; exact targetBinding)
+        have forward : decide (offset ≤ 0) = false := by simp; omega
+        rw [forward] at step
+        exact ⟨_, initialEnv, targetEnv, offset, entered, targetBinding, Lir.star_of_step step,
+          CursorRaw.head sourceLookup targetLookup layout blockLookup start (fun _ => hlg)
+            sourceEnv targetEnv⟩
+      · exact absurd hloop.2.2.1 hlg
+    · obtain ⟨targetEnv, binding⟩ := bindParams_some ({} : Lir.Env)
+        (ps := function.params) (ws := words) (by rw [params]; simpa using arity.symm)
+      have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := targetEnv } := by
+        simp [Lir.enter, targetLookup, binding]
+      obtain ⟨wa, wb, hpa, hpb, hneq⟩ := hguard pa pb targetEnv (by rw [start]; simp) brBlock binding
+      rcases layout.head blockLookup start with ⟨targetBlock, targetBlockLookup, targetParams⟩ | hloop
+      · have hb2p : targetBlock.params = [] := by rw [targetParams]; simp [headParams, merged]
+        have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
+          simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hneq
+        have step := Lir.br_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+          (fn := f) (L := 0) (pos := 0) (ρ := targetEnv) (c := .eq) (w := .w64)
+          (a := .v pa) (b := .v pb) (t := ⟨1, []⟩) (f := ⟨2, []⟩) (e := ⟨2, []⟩)
+          (va := wa) (vb := wb) (vals := []) (ρ' := targetEnv)
+          targetLookup brBlock rfl rfl (by simp [Lir.Arg.eval, hpa]) (by simp [Lir.Arg.eval, hpb])
+          (by simp [hcond]) (by simp [Lir.evalArgs]) targetBlockLookup
+          (by simp [hb2p, Lir.bindParams])
+        have forward : decide (2 ≤ 0) = false := rfl
+        rw [forward] at step
+        refine ⟨_, {}, targetEnv, 2, entered, ?_, Lir.star_of_step (by simpa [Lir.atState] using step), ?_⟩
+        · rw [params] at binding; exact binding
+        · exact CursorRaw.head sourceLookup targetLookup layout blockLookup start (fun _ => hlg)
+            sourceEnv targetEnv
+      · exact absurd hloop.2.2.1 hlg
+    · obtain ⟨initialEnv, binding⟩ := bindParams_some ({} : Lir.Env)
+        (ps := function.params) (ws := words) (by rw [paramsLength, arity])
+      have entered : Lir.enter lp f words = some { fn := f, label := 0, pos := 0, env := initialEnv } := by
+        simp [Lir.enter, targetLookup, binding]
+      obtain ⟨wa, wb, hpa, hpb, hneq⟩ :=
+        hguard pa pb initialEnv (by rw [start]; intro h; cases h; omega) brBlock binding
+      have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
+        simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hneq
+      have step1 := Lir.br_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+        (fn := f) (L := 0) (pos := 0) (ρ := initialEnv) (c := .eq) (w := .w64)
+        (a := .v pa) (b := .v pb) (t := ⟨1, []⟩) (f := ⟨2, []⟩) (e := ⟨2, []⟩)
+        (va := wa) (vb := wb) (vals := []) (ρ' := initialEnv)
+        targetLookup brBlock rfl rfl (by simp [Lir.Arg.eval, hpa]) (by simp [Lir.Arg.eval, hpb])
+        (by simp [hcond]) (by simp [Lir.evalArgs]) blk2 (by simp [Lir.bindParams])
+      have fwd1 : decide (2 ≤ 0) = false := rfl
+      rw [fwd1] at step1
+      rcases layout.head blockLookup start with ⟨targetBlock, targetBlockLookup, targetParams⟩ | hloop
+      · have parameters : targetBlock.params = block.params.map Prod.fst := by
+          rw [targetParams]; simp [headParams, merged]
+        obtain ⟨targetEnv, targetBinding⟩ := bindParams_some initialEnv
+          (ps := block.params.map Prod.fst) (ws := words) (by simpa using arity.symm)
+        have step2 := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+          (fn := f) (L := 2) (pos := 0) (ρ := initialEnv)
+          (e := { target := offset, args := function.params.map .v })
+          (vals := words) (ρ' := targetEnv) targetLookup blk2 rfl rfl
+          (evalArgs_bindParams distinct binding) targetBlockLookup (by rw [parameters]; exact targetBinding)
+        have fwd2 : decide (offset ≤ 2) = false := by simp; omega
+        rw [fwd2] at step2
+        have h1 : Sem.Star (Lir.semStep lp)
+            { mem, ctx := context, stack := { fn := f, label := 0, pos := 0, env := initialEnv } :: callers } 0
+            (Lir.atState mem context f 2 0 initialEnv callers) :=
+          Lir.star_of_step (by simpa [Lir.atState] using step1)
+        have h2 : Sem.Star (Lir.semStep lp)
+            (Lir.atState mem context f 2 0 initialEnv callers) 0
+            (Lir.atState mem context f offset 0 targetEnv callers) :=
+          Lir.star_of_step step2
+        exact ⟨_, initialEnv, targetEnv, offset, entered, targetBinding, h1.trans h2,
+          CursorRaw.head sourceLookup targetLookup layout blockLookup start (fun _ => hlg)
+            sourceEnv targetEnv⟩
+      · exact absurd hloop.2.2.1 hlg
+    · exact absurd hloop hlg
 
 /-- **`CursorRaw.jump_step`**: simulates `.jump e` under `LowerRaw`, coercing `e.args` into
 `R.paramWidths source.fn e.target`, binding `targetBlock.params`, and preserving `FusedWords` +
@@ -899,6 +990,14 @@ theorem CursorRaw.jump_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir
     (hfit : WantsFit (R.paramWidths source.fn e.target) vs)
     (hlen : targetBlock.params.length = vs.length)
     (hps : ∀ p ∈ targetBlock.params, p.1 < bound)
+    (hloopGuard : ∀ function starts,
+      lp.funcs[source.fn]? = some function →
+      LoweredRaw R source.fn fd function starts →
+      e.target = 0 → LoopGuardAtRaw fd function targetBlock starts →
+      ∀ (pfx : Nat) (wds : List Word),
+        SlotsRelW addresses ((targetBlock.params.map Prod.fst).map (R.varWidth source.fn)) vs wds →
+        wds.length = pfx + 2 →
+        ∃ wa wb, wds[pfx]? = some wa ∧ wds[pfx + 1]? = some wb ∧ wa ≠ wb)
     (running : target.dsts = []) (mem : X86.Memory) (context : Word) (callers : List Lir.Frame) :
     (∃ cost targetEnv offset,
       e.back.toNat ≤ cost ∧
@@ -938,22 +1037,7 @@ theorem CursorRaw.jump_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir
       Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env callers := by
     cases target; simp_all [Lir.atState]
   rw [hstEq]
-  obtain ⟨ot, _, _, _, hot, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
-  obtain ⟨tb, htb, htp⟩ := layout.head targetBlockLookup hot
-  -- Note: `headParams fd e.target targetBlock = targetBlock.params.map Prod.fst` because `e.target`
-  -- has an incoming edge (`e.target = 0 → mergedOf fd = false`)!
-  have hparamsEq : tb.params = targetBlock.params.map Prod.fst := by
-    rw [htp]
-    unfold headParams
-    by_cases h0 : e.target = 0
-    · have hnm : mergedOf fd = false := by
-        unfold mergedOf
-        have hany : (fd.blocks.any fun b => b.term.edges.any fun x => x.target == 0) = true := by
-          refine List.any_eq_true.mpr ⟨block, List.mem_of_getElem? blockLookup, ?_⟩
-          refine List.any_eq_true.mpr ⟨e, by rw [hterm]; simp [Cfg.Term.edges], by simp [h0]⟩
-        simp [hany]
-      simp [hnm]
-    · simp [h0]
+  obtain ⟨_, _, _, _, ⟨ot, hot, _, _⟩, _, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
   rcases withCoercedArgs_run hwca with ⟨las, st₁, hco, rfl, hk⟩ | ⟨st₁, hco, rfl, rfl⟩
   · rw [close_run] at hk
     simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at hk
@@ -969,30 +1053,207 @@ theorem CursorRaw.jump_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir
       have raws1 : RawWordsW (R.varWidth source.fn) source.env ρl₁ :=
         raws.agree fun hlkp _ => hkeepCo _ (Nat.lt_of_lt_of_le (words.dom hlkp) hsup)
       rw [hpw] at hslots
-      obtain ⟨ρt, hbind, wordsT, rawsT⟩ :=
-        slotsW_bindParams words1 raws1 hslots (by simpa using hlen)
-          (fun y hy => by
-            obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
-            exact hps p hp)
       have hclosed : ClosedAt function off st₁ (.jump ⟨ot, las⟩) :=
         closedAt_of held (Grows.refl _) extension
           (by simp [resolveTerm, resolveEdge, resolveTgt, hot, bind, Except.bind, pure, Except.pure])
       obtain ⟨lb, hlb, hsize, htermL⟩ := hclosed
-      have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
-        targetLookup hlb hsize.symm htermL hlas htb (hparamsEq ▸ hbind)
-      refine .inl ⟨0 + (decide (ot ≤ off + st₁.cur)).toNat, ρt, ot, ?_,
-        hstarCo.trans (Lir.star_of_step hjmp),
-        CursorRaw.head lookup targetLookup layout targetBlockLookup hot _ ρt, wordsT, rawsT⟩
-      cases hb : e.back with
-      | false => simp
-      | true =>
-        rw [hb] at hback
-        have hle : e.target ≤ source.blk := of_decide_eq_true hback.symm
-        have hotLe : ot ≤ off := layout.mono hot start hle
-        simp only [Bool.toNat_true, Nat.zero_add]
-        rw [decide_eq_true (by omega)]; simp
+      rcases layout.head targetBlockLookup hot with ⟨tb, htb, htp⟩ | ⟨h0, hot1, hlg, tb3, htb3, htp3⟩
+      · have hnoLoop : e.target = 0 → ¬ LoopGuardAtRaw fd function targetBlock starts := by
+          intro h0 hlg
+          have h01 : ot = 1 := by
+            have h1 := hlg.2.1
+            rw [h0] at hot
+            rw [hot] at h1
+            exact Option.some.inj h1
+          subst h01
+          exact not_loopGuardAtRaw_of_head1 (h0 ▸ targetBlockLookup) htb (h0 ▸ htp) hlg
+        have hparamsEq : tb.params = targetBlock.params.map Prod.fst := by
+          rw [htp]
+          unfold headParams
+          by_cases h0 : e.target = 0
+          · have hnm : mergedOf fd = false := by
+              unfold mergedOf
+              have hany : (fd.blocks.any fun b => b.term.edges.any fun x => x.target == 0) = true := by
+                refine List.any_eq_true.mpr ⟨block, List.mem_of_getElem? blockLookup, ?_⟩
+                refine List.any_eq_true.mpr ⟨e, by rw [hterm]; simp [Cfg.Term.edges], by simp [h0]⟩
+              simp [hany]
+            simp [hnm]
+          · simp [h0]
+        obtain ⟨ρt, hbind, wordsT, rawsT⟩ :=
+          slotsW_bindParams words1 raws1 hslots (by simpa using hlen)
+            (fun y hy => by
+              obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+              exact hps p hp)
+        have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+          targetLookup hlb hsize.symm htermL hlas htb (hparamsEq ▸ hbind)
+        refine .inl ⟨0 + (decide (ot ≤ off + st₁.cur)).toNat, ρt, ot, ?_,
+          hstarCo.trans (Lir.star_of_step hjmp),
+          CursorRaw.head lookup targetLookup layout targetBlockLookup hot hnoLoop _ ρt, wordsT, rawsT⟩
+        cases hb : e.back with
+        | false => simp
+        | true =>
+          rw [hb] at hback
+          have hle : e.target ≤ source.blk := of_decide_eq_true hback.symm
+          obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+          have hotLe : ot ≤ eoff := layout.mono hot hsrcStart hle
+          simp only [Bool.toNat_true, Nat.zero_add]
+          rw [decide_eq_true (by omega)]; simp
+      · have ⟨hmerged, _, _, _, _, _, pfx, gp, ga, gb, hgpNd, hgpSup, _, hgpLen, hgpPfx,
+            hga, hgb, hblk1⟩ := hlg
+        subst hot1
+        have hlenW : ws'.length = pfx + 2 := by
+          have := hslots.length_eq
+          omega
+        obtain ⟨wa, wb, hwa, hwb, hne⟩ :=
+          hloopGuard function starts targetLookup layout h0 hlg pfx ws' hslots hlenW
+        obtain ⟨ρg, hbindG⟩ := bindParams_some ρl₁ (ps := gp) (ws := ws') (by omega)
+        have hkeepG : ∀ y < bound, ρg[y]? = ρl₁[y]? := fun y hy =>
+          bindParams_get_notin_raw (fun hmem => by
+            have := hgpSup y hmem
+            omega) hbindG
+        have wordsG := words1.agree fun hlkp _ => hkeepG _ (words1.dom hlkp)
+        have rawsG := raws1.agree fun hlkp _ => hkeepG _ (words1.dom hlkp)
+        obtain ⟨ρt, hbindT, wordsT, rawsT⟩ :=
+          slotsW_bindParams wordsG rawsG hslots (by simpa using hlen)
+            (fun y hy => by
+              obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+              exact hps p hp)
+        have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+          targetLookup hlb hsize.symm htermL hlas hblk1 hbindG
+        have hgaEnv : ρg[ga]? = some wa := bindParams_get_of_nodup_raw hgpNd hbindG hga hwa
+        have hgbEnv : ρg[gb]? = some wb := bindParams_get_of_nodup_raw hgpNd hbindG hgb hwb
+        have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
+          simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hne
+        have hparams3 : tb3.params = targetBlock.params.map Prod.fst := by
+          rw [htp3]; simp [headParams, hmerged]
+        have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+          (fn := source.fn) (L := 1) (pos := 0) (ρ := ρg) (c := .eq) (w := .w64)
+          (a := .v ga) (b := .v gb) (t := ⟨2, []⟩) (f := ⟨3, gp.map .v⟩) (e := ⟨3, gp.map .v⟩)
+          (va := wa) (vb := wb) (vals := ws') (ρ' := ρt)
+          targetLookup hblk1 rfl rfl (by simp [Lir.Arg.eval, hgaEnv]) (by simp [Lir.Arg.eval, hgbEnv])
+          (by simp [hcond]) (evalArgs_bindParams hgpNd hbindG) htb3 (hparams3 ▸ hbindT)
+        have hfwd : decide (3 ≤ 1) = false := rfl
+        rw [hfwd] at hbr
+        have hstar13 : Sem.Star (Lir.semStep lp) (Lir.atState mem context source.fn 1 0 ρg callers) 0
+            (Lir.atState mem context source.fn 3 0 ρt callers) := by
+          simpa using Lir.star_of_step hbr
+        have htot := hstarCo.trans ((Lir.star_of_step hjmp).trans hstar13)
+        refine .inl ⟨0 + ((decide (1 ≤ off + st₁.cur)).toNat + 0), ρt, 3, ?_, htot, ?_,
+          wordsT, rawsT⟩
+        · cases hb : e.back with
+          | false => simp
+          | true =>
+            rw [hb] at hback
+            have hle : e.target ≤ source.blk := of_decide_eq_true hback.symm
+            obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+            have hotLe : 1 ≤ eoff := layout.mono hot hsrcStart hle
+            simp only [Bool.toNat_true, Nat.zero_add, Nat.add_zero]
+            rw [decide_eq_true (by omega)]; simp
+        · rw [h0]
+          exact CursorRaw.head_loop lookup targetLookup layout (h0 ▸ targetBlockLookup) hlg _ ρt
     · exact .inr hfailCo
   · exact .inr (withCoercedArgs_fails targetLookup held hwca extension labeled opened hsup
+      words raws hlive hvs hfit)
+
+/-- **Coercing and jumping into the loop-header guard (Block `1`)** on a self-tail backedge
+(`e.target = 0`) of a loop-guarded `PtrEq` function on the plain-RC `LowerRaw` route. -/
+theorem CursorRaw.jump_to_loop_guard {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Program}
+    {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun} {block targetBlock : Cfg.Block}
+    {fnLir : Lir.Func} {b1 : Lir.Block}
+    (lookup : P.fun? source.fn = some fd) (blockLookup : fd.blocks[source.blk]? = some block)
+    (targetBlockLookup : fd.blocks[0]? = some targetBlock)
+    (fnLookup : lp.funcs[source.fn]? = some fnLir)
+    (hblk0 : fnLir.blocks[0]? = some { term := .jump ⟨1, fnLir.params.map .v⟩ })
+    (hblk1 : fnLir.blocks[1]? = some b1)
+    (cursor : CursorRaw R P lp source target)
+    (empty : source.rest = []) {e : Cfg.Edge} (hterm : block.term = .jump e)
+    (he0 : e.target = 0) (hb1len : b1.params.length = targetBlock.params.length)
+    {addresses : AddressMap} {bound : Nat}
+    (words : FusedWords addresses (OmitW (R.varWidth source.fn) (Fused R.base fd)) bound
+      source.env target.env)
+    (raws : RawWordsW (R.varWidth source.fn) source.env target.env)
+    (supply : bound ≤ supOf fd)
+    {vs : List Own.RVal} (hvs : Own.evalArgs source.env e.args = some vs)
+    (hfit : WantsFit (R.paramWidths source.fn 0) vs)
+    (hlen : targetBlock.params.length = vs.length)
+    (running : target.dsts = []) (mem : X86.Memory) (context : Word) (callers : List Lir.Frame) :
+    (∃ cost wds ρ1 ρg,
+      1 ≤ cost ∧
+      SlotsRelW addresses (R.paramWidths source.fn 0) vs wds ∧
+      Lir.bindParams ρ1 b1.params wds = some ρg ∧
+      Sem.Star (Lir.semStep lp) { mem, ctx := context, stack := target :: callers } cost
+        { mem, ctx := context,
+          stack := { fn := source.fn, label := 1, pos := 0, env := ρg } :: callers }) ∨
+    Sem.Fails (Lir.semStep lp) { mem, ctx := context, stack := target :: callers } := by
+  obtain ⟨otherFd, otherBlock, function, starts, off, chunk, state, final, sourceLookup,
+    otherBlockLookup, targetLookup, layout, start, held, lowering, extension, labeled, opened, fresh,
+    _, fn, label, pos⟩ := cursor
+  rw [lookup] at sourceLookup; cases sourceLookup
+  rw [blockLookup] at otherBlockLookup; cases otherBlockLookup
+  rw [fnLookup] at targetLookup; cases targetLookup
+  rw [empty] at lowering
+  have htermRun := restRaw_nil_nonSwitch lowering (by rw [hterm]; intro _ _ _ h; cases h)
+  rw [hterm] at htermRun
+  simp only [LowerRaw.termRaw] at htermRun
+  have hedge : e ∈ block.term.edges := by rw [hterm]; simp [Cfg.Term.edges]
+  have hback : e.back = decide (e.target ≤ source.blk) := layout.edges blockLookup hedge
+  have hbeq : (e.back == decide (e.target ≤ source.blk)) = true := by simp [hback]
+  simp only [hbeq, ↓reduceIte] at htermRun
+  obtain ⟨_, stMid, hwca, hpure⟩ := run_bind htermRun
+  simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hpure
+  obtain ⟨-, rfl⟩ := hpure
+  have hmf : mergedOf fd = false := by
+    unfold mergedOf
+    have hany : (fd.blocks.any fun b => b.term.edges.any fun x => x.target == 0) = true :=
+      List.any_eq_true.mpr ⟨block, List.mem_of_getElem? blockLookup,
+        List.any_eq_true.mpr ⟨e, hedge, by simp [he0]⟩⟩
+    simp [hany]
+  have hstart0 : starts.get? 0 = some 1 := by
+    obtain ⟨o0, ho0, h1 | h2 | ⟨_, _, hbr, _⟩ | h5⟩ := layout.entry targetBlockLookup
+    · rw [hmf] at h1; cases h1.1
+    · have hj0 := h2.2.1
+      rw [hblk0, Option.some.injEq] at hj0
+      have ht := congrArg Lir.Block.term hj0
+      simp only [Lir.Term.jump.injEq, Lir.Edge.mk.injEq] at ht
+      rw [ht.1]; exact ho0
+    · rw [hblk0] at hbr; cases hbr
+    · exact h5.2.1
+  have hsup : bound ≤ state.fresh := Nat.le_trans supply fresh
+  have hlive : ∀ a ∈ e.args, LiveArg (Fused R.base fd) a := fun a ha =>
+    fused_term_live blockLookup (args := e.args) (fun y hy => by
+      simp only [otherUses, List.mem_append]; right
+      rw [hterm]; simpa [Cfg.Check.termVars] using argVars_of_mem hy) a ha
+  have hstEq : ({ mem, ctx := context, stack := target :: callers } : Lir.State) =
+      Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env callers := by
+    cases target; simp_all [Lir.atState]
+  rw [hstEq]
+  rw [he0] at hwca
+  rcases withCoercedArgs_run hwca with ⟨las, st₁, hco, rfl, hk⟩ | ⟨st₁, hco, rfl, rfl⟩
+  · rw [close_run] at hk
+    simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at hk
+    subst hk
+    obtain ⟨_, _, ho1⟩ := mono_coerceArgs source.fn R (R.paramWidths source.fn 0) e.args hco labeled opened
+    have hC1 : Ext chunk st₁ := (grows_close ho1 _).ext extension
+    rcases coerceArgs_run (mem := mem) (ctx := context) (rest := callers)
+        fnLookup held hco hC1 labeled opened hsup words raws hlive hvs hfit with
+      ⟨ρl₁, ws', hstarCo, _, hlas, hslots, _⟩ | hfailCo
+    · obtain ⟨ρg, hbindG⟩ := bindParams_some ρl₁ (ps := b1.params) (ws := ws')
+        (by rw [hb1len, hlen, hslots.length_eq])
+      have hclosed : ClosedAt fnLir off st₁ (.jump ⟨1, las⟩) :=
+        closedAt_of held (Grows.refl _) extension
+          (by simp [resolveTerm, resolveEdge, resolveTgt, hstart0, bind, Except.bind, pure,
+            Except.pure])
+      obtain ⟨lb, hlb, hsize, htermL⟩ := hclosed
+      have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+        fnLookup hlb hsize.symm htermL hlas hblk1 hbindG
+      obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+      have h1le : 1 ≤ eoff := layout.mono hstart0 hsrcStart (Nat.zero_le _)
+      have hback1 : decide (1 ≤ off + st₁.cur) = true := decide_eq_true (by omega)
+      rw [hback1] at hjmp
+      refine .inl ⟨0 + 1, ws', ρl₁, ρg, by omega, hslots, hbindG, ?_⟩
+      simpa [Lir.atState] using hstarCo.trans (Lir.star_of_step hjmp)
+    · exact .inr hfailCo
+  · exact .inr (withCoercedArgs_fails fnLookup held hwca extension labeled opened hsup
       words raws hlive hvs hfit)
 
 /-! ## Section 3: `CursorRaw.tail_step` (All 4 `(R.retWidth f, R.retWidth g)` Cases!) -/
@@ -1724,7 +1985,7 @@ private theorem complete_nil_switch_edge
     {ρl ρl' : Lir.Env} {s : Lir.State} {addresses : AddressMap} {bound : Nat}
     (lookup : P.fun? source.fn = some fd) (targetLookup : lp.funcs[source.fn]? = some function)
     (layout : LoweredRaw R source.fn fd function starts)
-    (start : starts.get? source.blk = some off)
+    (start : ∃ eoff, starts.get? source.blk = some eoff ∧ eoff ≤ off)
     (targetBlockLookup : fd.blocks[e.target]? = some targetBlock)
     (hargs : e.args = []) (htpNil : targetBlock.params = [])
     (hok : EdgeOk C source.fn R.base e pe) (hback : e.back = decide (e.target ≤ source.blk))
@@ -1740,37 +2001,45 @@ private theorem complete_nil_switch_edge
         { fn := source.fn, label := offset, pos := 0, env := targetEnv } ∧
       FusedWords addresses (OmitW (R.varWidth source.fn) (Fused R.base fd)) bound source.env targetEnv ∧
       RawWordsW (R.varWidth source.fn) source.env targetEnv := by
-  obtain ⟨ot, _, _, _, hot, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
-  obtain ⟨tb, htb, htp⟩ := layout.head targetBlockLookup hot
-  have htbParams : tb.params = [] := by
-    rw [htp]; unfold headParams; simp [htpNil]
-  have hpe : pe = ⟨.blk e.target, []⟩ := by
-    rcases hok with ⟨las, hop, hpe⟩ | ⟨l, hop, _, _⟩
-    · rw [hargs] at hop
-      simp only [Lower.operandsAt, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hop
-      subst hop; exact hpe
-    · rw [hargs] at hop
-      simp [Lower.operandsAt, pure, Except.pure] at hop
-  subst hpe
-  simp only [resolveEdge, resolveTgt, hot, bind, Except.bind, pure, Except.pure,
-    Except.ok.injEq] at hres
-  subst hres
-  obtain ⟨c0, L, pos, hlow, hstar, hstep⟩ := hreach
-  have h1 := hstep [] tb ρl' rfl htb (by simp [htbParams, Lir.bindParams])
-  have words' : FusedWords addresses (OmitW (R.varWidth source.fn) (Fused R.base fd)) bound source.env ρl' :=
-    words.agree fun hlkp _ => hkeep _ (words.dom hlkp)
-  have raws' : RawWordsW (R.varWidth source.fn) source.env ρl' :=
-    raws.agree fun hlkp _ => hkeep _ (words.dom hlkp)
-  refine ⟨c0 + (decide (ot ≤ L)).toNat, ρl', ot, ?_, hstar.trans (Lir.star_of_step h1),
-    CursorRaw.head lookup targetLookup layout targetBlockLookup hot source.env ρl', words', raws'⟩
-  cases hb : e.back with
-  | false => simp
-  | true =>
-    rw [hb] at hback
-    have hle : e.target ≤ source.blk := of_decide_eq_true hback.symm
-    have hotLe : ot ≤ off := layout.mono hot start hle
-    simp only [Bool.toNat_true]
-    rw [decide_eq_true (by omega)]; simp
+  have hnoLoop : ¬ LoopGuardAtRaw fd function targetBlock starts := by
+    intro ⟨_, _, _, _, _, _, _, gp, _, _, _, _, _, hgpLen, hgpPfx, _, _, _⟩
+    rw [htpNil] at hgpLen
+    simp only [List.length_nil] at hgpLen
+    omega
+  obtain ⟨_, _, _, _, ⟨ot, hot, _, _⟩, _, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
+  rcases layout.head targetBlockLookup hot with ⟨tb, htb, htp⟩ | hloop
+  · have htbParams : tb.params = [] := by
+      rw [htp]; unfold headParams; simp [htpNil]
+    have hpe : pe = ⟨.blk e.target, []⟩ := by
+      rcases hok with ⟨las, hop, hpe⟩ | ⟨l, hop, _, _⟩
+      · rw [hargs] at hop
+        simp only [Lower.operandsAt, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hop
+        subst hop; exact hpe
+      · rw [hargs] at hop
+        simp [Lower.operandsAt, pure, Except.pure] at hop
+    subst hpe
+    simp only [resolveEdge, resolveTgt, hot, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hres
+    subst hres
+    obtain ⟨c0, L, pos, hlow, hstar, hstep⟩ := hreach
+    have h1 := hstep [] tb ρl' rfl htb (by simp [htbParams, Lir.bindParams])
+    have words' : FusedWords addresses (OmitW (R.varWidth source.fn) (Fused R.base fd)) bound source.env ρl' :=
+      words.agree fun hlkp _ => hkeep _ (words.dom hlkp)
+    have raws' : RawWordsW (R.varWidth source.fn) source.env ρl' :=
+      raws.agree fun hlkp _ => hkeep _ (words.dom hlkp)
+    refine ⟨c0 + (decide (ot ≤ L)).toNat, ρl', ot, ?_, hstar.trans (Lir.star_of_step h1),
+      CursorRaw.head lookup targetLookup layout targetBlockLookup hot (fun _ => hnoLoop)
+        source.env ρl', words', raws'⟩
+    cases hb : e.back with
+    | false => simp
+    | true =>
+      rw [hb] at hback
+      have hle : e.target ≤ source.blk := of_decide_eq_true hback.symm
+      obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+      have hotLe : ot ≤ eoff := layout.mono hot hsrcStart hle
+      simp only [Bool.toNat_true]
+      rw [decide_eq_true (by omega)]; simp
+  · exact absurd hloop.2.2.1 hnoLoop
 
 private theorem useCounts_ge_two_rc {fd : Cfg.Fun} {i j : Nat} {bi bj : Cfg.Block} {x : Nat}
     (hi : fd.blocks[i]? = some bi) (hj : fd.blocks[j]? = some bj) (hne : i ≠ j)

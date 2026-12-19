@@ -389,8 +389,32 @@ def arrResetUWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 
 def arrReuseWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 2 * l.ctors.length + i
 def arrReuseUWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 3 * l.ctors.length + i
 
+/-- Whether constructor key `k` is a non-reserved, non-`Nat`, fieldless nullary constructor
+registered in `P.base.ctors` with physical tag `≤ Rt.maxTag`. -/
+def isNullaryCtorKey (P : Program) (k : Key.CtorKey) : Bool :=
+  k != .arr && P.base.known.natZero != some k && P.base.known.natSucc != some k &&
+  match Fir.CtorInfo.ofKey P.base.ctors k with
+  | some ci => ci.arity == 0 && ci.fieldless && decide (ci.tag ≤ Rt.maxTag)
+  | none => false
+
+/-- Whether shape `σ` is guaranteed to hold an immediate (non-`.loc`) value at runtime:
+`.irr` (erased), `.enum ind` with all valid nullary constructors, or `.data d` where every
+constructor is valid nullary. -/
+def isImmShape (P : Program) (cert : Fir.Shape.ShapeCert) : Shape.Shape → Bool
+  | .irr => true
+  | .enum ind =>
+    match cert.enum? ind with
+    | some ks => ks.all (isNullaryCtorKey P)
+    | none => false
+  | .data d =>
+    match cert.data? d with
+    | some D => D.ctors.all fun (k, fl) => fl.isEmpty && isNullaryCtorKey P k
+    | none => false
+  | _ => false
+
 /-- Consume one `Cfg.Rc` instruction on the certified RC array route:
-* `inc1`/`dec` on proven raw scalar registers (`L.varWidth f x |>.isSome`) are elided directly to
+* `inc1`/`dec` on proven raw scalar registers (`L.varWidth f x |>.isSome`) or guaranteed-immediate
+  shapes (`isImmShape P L.cert ((L.cert.fn f).var x)`) are elided directly to
   `.bind dummy (.fir (.arg (.lit (.nat 0))))` (zero calls, zero branches);
 * a `dec` that is a static drop (`staticDrop`) becomes a call of `freeLeafId l` (lane D);
 * a `push` that is count-free (`staticPush`) becomes a call of `pushUniqId l k` (lane D, D3);
@@ -406,12 +430,12 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
   if reserved P.base.size i then
     match decode P.base.size i with
     | some (dummy, .inc x 1) =>
-      if (L.varWidth f x).isSome then
+      if (L.varWidth f x).isSome || isImmShape P L.cert ((L.cert.fn f).var x) then
         return .bind dummy (.fir (.arg (.lit (.nat 0))))
       else
         return i
     | some (dummy, .dec x) =>
-      if (L.varWidth f x).isSome then
+      if (L.varWidth f x).isSome || isImmShape P L.cert ((L.cert.fn f).var x) then
         return .bind dummy (.fir (.arg (.lit (.nat 0))))
       else if staticDrop L uniqSets f x then
         return .bind dummy (.fir (.call (freeLeafId l) [.var x]))

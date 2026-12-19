@@ -185,6 +185,11 @@ inductive Tgt where
   | blk (b : Nat)
   deriving Inhabited
 
+/-- Whether a chunk target is not local label `0` (chunk `0`'s head block). -/
+def Tgt.noLoc0 : Tgt → Bool
+  | .loc 0 => false
+  | _ => true
+
 structure PEdge where
   tgt : Tgt
   args : List Lir.Arg := []
@@ -200,6 +205,13 @@ inductive PTerm where
   | fail (r : Sem.Resource)
   | trap
   deriving Inhabited
+
+/-- Whether a chunk terminator has no edge targeting local label `0`. -/
+def PTerm.noLoc0 : PTerm → Bool
+  | .jump e => e.tgt.noLoc0
+  | .br _ _ _ t f => t.tgt.noLoc0 && f.tgt.noLoc0
+  | .brOvf _ _ _ _ ok ovf => ok.tgt.noLoc0 && ovf.tgt.noLoc0
+  | .ret _ | .tail _ _ | .fail _ | .trap => true
 
 structure PBlock where
   params : List VReg := []
@@ -3434,6 +3446,8 @@ def functionRaw' (R : RawTables) (f : FunId) (fd : Cfg.Fun) :
     else ((List.range arity).map (supply + ·), supply + arity)
   let uses := useCounts fd
   let (cs, _) ← chunksRaw f R uses merged fd.blocks.zipIdx supply
+  unless (cs.headD []).all (fun b => b.term.noLoc0) do
+    throw (.internal f "chunk 0 targets local label 0")
   let (starts, _) := chunkStarts (if merged then 0 else 1) cs
   let body ← resolveChunks f starts cs.zipIdx
   let entry : List Lir.Block :=

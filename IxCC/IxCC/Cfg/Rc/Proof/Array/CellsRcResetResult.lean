@@ -225,10 +225,11 @@ theorem cells_reset_continuation {F : Fir.Program} {bodies : Src.NatMap Own.Plai
       scopedNames, vb, rc.2, ?_⟩
     · intro y u hy
       have hlt := below y u hy
+      have hlo := loSlot.1
       rw [Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)]
       exact sub y u hy
     · apply joins.agree
-      intro y hy; exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)
+      intro y hy; have hlo := loSlot.1; exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)
 
 /-- The cell of a `reset`'s operand holds a body of the reset constructor: the context records
 the constructor's key for the operand, the key is not a natural's, and the heap is compatible

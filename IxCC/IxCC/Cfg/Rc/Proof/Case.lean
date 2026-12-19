@@ -21,7 +21,8 @@ theorem alts_reach (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
     (armsNames : namesAlts lo alts = true) (optNames : namesOpt lo d = true)
     (armsVb : varsBelowAlts slotBase alts = true) (optVb : varsBelowOpt slotBase d = true)
     (armsRc : reuseCtorsOkAlts F.ctors alts = true) (optRc : reuseCtorsOkOpt F.ctors d = true)
-    (env : EnvSub ρ fr.env) (below : Cfg.Proof.Below lo ρ) (loSlot : lo ≤ slotBase)
+    (env : EnvSub ρ fr.env) (below : Cfg.Proof.Below lo ρ)
+    (loSlot : lo ≤ slotBase ∧ ∀ sfd, F.fun? fr.fn = some sfd → sfd.vars ≤ slotBase)
     (slotSub : SlotSub slotBase slots fr.env)
     (joins : Joins P.base.size F.ctors slotBase fd.block? fr.fn fr.env lo scope saved)
     (small : Own.Plain.Code.altsSize alts + Own.Plain.Code.optSize d < bound)
@@ -48,7 +49,7 @@ theorem alts_reach (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
       omega)
       {fr with blk := next, rest := spine (skeleton P.base.size first code F.ctors slotBase)}
       ⟨fd, scope, [], [], next + 1, first, lo, slotBase, lookup, range, opt, rfl, env, below,
-        loSlot, slotSub, codeNames, codeVb, codeRc, joins⟩)
+        ⟨loSlot.1, loSlot.2, Nat.zero_lt_succ _⟩, slotSub, codeNames, codeVb, codeRc, joins⟩)
     rw [dispatch]
     simp only [skeletonAlts, armEdges, selectEdge, Option.map_some, countAlts, Nat.add_zero]
     rw [Cfg.Proof.takeEdge_eq (vs := []) hb rfl (by simp)]
@@ -68,7 +69,7 @@ theorem alts_reach (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
       refine Reach.free ?_ (ih code codeSmall
         {fr with blk := next, rest := spine (skeleton P.base.size first code F.ctors slotBase)}
         ⟨fd, scope, [], [], next + 1, first, lo, slotBase, lookup, range, arms.1, rfl,
-          env, below, loSlot, slotSub, armsNames.1, armsVb.1, armsRc.1, joins⟩)
+          env, below, ⟨loSlot.1, loSlot.2, Nat.zero_lt_succ _⟩, slotSub, armsNames.1, armsVb.1, armsRc.1, joins⟩)
       rw [dispatch]
       simp only [skeletonAlts, armEdges, selectEdge, equal, ↓reduceIte]
       rw [Cfg.Proof.takeEdge_eq (vs := []) hb rfl (by simp)]
@@ -122,7 +123,7 @@ theorem case_reach {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : P
       obtain ⟨key, fields⟩ := pair
       refine alts_reach F bodies P clock _ fr ρ saved H stk key alts d next first fd scope lo slotBase slots
         lookup range layout.2.1 layout.2.2 scopedNames.1 scopedNames.2 vb.1 vb.2 rc.1 rc.2
-        env below loSlot slotSub joins
+        env below ⟨loSlot.1, loSlot.2.1⟩ slotSub joins
         (by simp only [Own.Plain.Code.size]; omega) ih ?_
       simp only [step, cursor]
       rw [Cfg.Proof.step_run_term cursor lookup layout.1]

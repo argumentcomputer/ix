@@ -541,7 +541,7 @@ theorem bytesArrEntry_sim_fir_cells {cfg : Recheck.Config} {ll : ListLayout}
   have hRawSim : Sem.Sim Eq (Cfg.Rc.ArrayInline.arrLoweredClock f.lowered.runtime.program)
       (fun clock => Lir.eval raw clock [w] mem1 D.ctx)
       (fun clock => Lir.eval { f.lowered.runtime.program with main := wrapFn } clock [w] mem1 D.ctx) :=
-    cells_ptrEq_inlined_eval_sim adm.lowered.1 hprogExact wrapFn [w] mem1 D.ctx
+    cells_ptrEq_inlined_eval_sim adm hprogExact wrapFn [w] mem1 D.ctx
   have hWrapXfer : ∀ k, Lir.eval { f.lowered.runtime.program with main := wrapFn } k [w] mem1 D.ctx ≠ .stuck →
       Lir.eval { prog' with main := wrapFn } k [w] mem1 D.ctx =
         Lir.eval { f.lowered.runtime.program with main := wrapFn } k [w] mem1 D.ctx :=

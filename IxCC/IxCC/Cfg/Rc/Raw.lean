@@ -414,7 +414,8 @@ def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
     let retOk := match L.retWidth f with
       | none => true
       | some w => !F.exports.contains f && natFitOk fs.ret w
-    varsOk && retOk && arrCodeConsistent F L.cert fs fd.body) &&
+    let shapeVarsOk := fs.vars.toList.all fun (x, _) => decide (x < fd.vars)
+    varsOk && retOk && shapeVarsOk && arrCodeConsistent F L.cert fs fd.body) &&
   F.exports.all fun f =>
     match F.fun? f with
     | none => true

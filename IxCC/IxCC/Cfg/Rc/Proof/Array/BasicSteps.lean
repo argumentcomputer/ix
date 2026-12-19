@@ -1310,6 +1310,8 @@ theorem arr_inc_marker_step
     {function : Cfg.Fun} (sourceLookup : (consumed P pairs).fun? source.fn = some function)
     {H : Heap} {external : Nat → Nat} {value : RVal}
     (frameLookup : source.env.get? x = some value) (permission : CanDup H value)
+    (himmNoLoc : ArrayNative.isImmShape P (arrLayoutOf F).cert
+      (((arrLayoutOf F).cert.fn source.fn).var x) = true → ∀ l, value ≠ .loc l)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -1347,12 +1349,67 @@ theorem arr_inc_marker_step
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
     | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
-  cases hwx : (arrLayoutOf F).varWidth source.fn x with
-  | none =>
+  by_cases helide : ((arrLayoutOf F).varWidth source.fn x).isSome = true ∨
+      ArrayNative.isImmShape P (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn source.fn).var x) = true
+  · -- Raw scalar or guaranteed-immediate register: `inc` marker elided to `.bind dummy (.lit 0)`!
+    have hnoLoc : ∀ l, value ≠ .loc l := by
+      rcases helide with hsome | himm
+      · obtain ⟨sw, hwx⟩ := Option.isSome_iff_exists.mp hsome
+        obtain ⟨_, _, hraw⟩ := raws.word frameLookup hwx
+        obtain ⟨n, rfl, _, _⟩ := RawValW.lit hraw
+        intro l h; cases h
+      · exact himmNoLoc himm
+    have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
+        (marker P.base.size dummy (.inc x 1)) uniqSets = .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
+      arrConsume_inc_elided P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true helide
+    obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
+    rw [hcons] at hcons'; cases hcons'
+    have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
+    have hwordsSup : FusedWords addresses
+        (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
+        (Rt.Proof.supOf function) source.env target.env :=
+      ⟨fun h => Nat.lt_of_lt_of_le (registers.dom h) supply, fun h => registers.word h⟩
+    have heff : Own.evalRhs .rc (ownTables (arrRawTablesOf F P pairs).base) source.env H
+        (.fir (.arg (.lit (.nat 0)))) = .ok (.lit (.nat 0), H) := rfl
+    rcases CursorRaw.step_arg
+        (source := { source with rest := .bind dummy (.fir (.arg (.lit (.nat 0)))) :: rest })
+        sourceLookup pos hwordsSup raws (Nat.le_refl _) rfl hdummyLt heff hfit0
+        mem context callers with
+      ⟨_, ⟨after, hafterRun, hstar, hcurAfter, hWafter, hRafter⟩ | hfail⟩
+    · have hWres : FusedWords addresses
+          (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
+          bound source.env after.env :=
+        ⟨registers.dom, fun hy hnd => hWafter.word (hsubAbs (.lit (.nat 0)) _ _ hy) hnd⟩
+      have hincEq : Own.Rc.inc H value 1 = some H := by
+        cases hv : value with
+        | loc l => exact absurd hv (hnoLoc l)
+        | lit _ | ctor0 _ | erased => rfl
+      have hextEq : (fun k => external k + refsIn k [value]) = external := by
+        funext k
+        cases hv : value with
+        | loc l => exact absurd hv (hnoLoc l)
+        | lit _ | ctor0 _ | erased => simp [refsIn]
+      refine .inl ⟨H, mem, 0, after, hafterRun, hincEq, ready.congr_external hextEq.symm,
+        ArrKindsPreserved.refl H addresses mem, LiveBack.refl H,
+        by rw [hinit, arr_state_eq (mem := mem) (context := context) (callers := callers) hafterRun]; exact hstar,
+        ⟨rest, hrem, hcurAfter.withEnvs source.env after.env []⟩,
+        hWres, hRafter.restrict (hsubAbs (.lit (.nat 0))),
+        arrConsumed_nonCmp_done sourceLookup cursor head hcons (fun _ _ h => by cases h) source.env⟩
+    · exact .inr (by rw [hinit]; exact hfail)
+  · have hwx : (arrLayoutOf F).varWidth source.fn x = none := by
+      cases h : (arrLayoutOf F).varWidth source.fn x with
+      | none => rfl
+      | some w => exact absurd (.inl (by simp [h])) helide
+    have hnotImm : ArrayNative.isImmShape P (arrLayoutOf F).cert
+        (((arrLayoutOf F).cert.fn source.fn).var x) = false := by
+      cases h : ArrayNative.isImmShape P (arrLayoutOf F).cert
+          (((arrLayoutOf F).cert.fn source.fn).var x) with
+      | false => rfl
+      | true => exact absurd (.inr h) helide
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (marker P.base.size dummy (.inc x 1)) uniqSets =
         .ok (.bind dummy (.fir (.call P.base.size [.var x, .lit (.nat 1)]))) :=
-      arrConsume_inc_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hwx
+      arrConsume_inc_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hwx hnotImm
     obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
     rw [hcons] at hcons'; cases hcons'
     have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1462,44 +1519,10 @@ theorem arr_inc_marker_step
               (Sem.Star.single (Lir.semStep_next.mpr hcall2))
             exact reaches_resource_fails (Sem.Reaches.star (hpreStar.trans h12) (hfailInc _ 0))
     · exact .inr (by rw [hinit]; exact hfail)
-  | some sw =>
-    -- Raw scalar register: `inc` marker was elided to `.bind dummy (.fir (.arg (.lit (.nat 0))))`!
-    obtain ⟨_, _, hraw⟩ := raws.word frameLookup hwx
-    obtain ⟨n, rfl, _, _⟩ := RawValW.lit hraw
-    have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
-        (marker P.base.size dummy (.inc x 1)) uniqSets = .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
-      arrConsume_inc_raw P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true (by simp [hwx])
-    obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
-    rw [hcons] at hcons'; cases hcons'
-    have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
-    have hwordsSup : FusedWords addresses
-        (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
-        (Rt.Proof.supOf function) source.env target.env :=
-      ⟨fun h => Nat.lt_of_lt_of_le (registers.dom h) supply, fun h => registers.word h⟩
-    have heff : Own.evalRhs .rc (ownTables (arrRawTablesOf F P pairs).base) source.env H
-        (.fir (.arg (.lit (.nat 0)))) = .ok (.lit (.nat 0), H) := rfl
-    rcases CursorRaw.step_arg
-        (source := { source with rest := .bind dummy (.fir (.arg (.lit (.nat 0)))) :: rest })
-        sourceLookup pos hwordsSup raws (Nat.le_refl _) rfl hdummyLt heff hfit0
-        mem context callers with
-      ⟨_, ⟨after, hafterRun, hstar, hcurAfter, hWafter, hRafter⟩ | hfail⟩
-    · have hWres : FusedWords addresses
-          (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
-          bound source.env after.env :=
-        ⟨registers.dom, fun hy hnd => hWafter.word (hsubAbs (.lit (.nat 0)) _ _ hy) hnd⟩
-      have hextEq : (fun k => external k + refsIn k [.lit (.nat n)]) = external := by
-        funext k; simp [refsIn]
-      refine .inl ⟨H, mem, 0, after, hafterRun, rfl, ready.congr_external hextEq.symm,
-        ArrKindsPreserved.refl H addresses mem, LiveBack.refl H,
-        by rw [hinit, arr_state_eq (mem := mem) (context := context) (callers := callers) hafterRun]; exact hstar,
-        ⟨rest, hrem, hcurAfter.withEnvs source.env after.env []⟩,
-        hWres, hRafter.restrict (hsubAbs (.lit (.nat 0))),
-        arrConsumed_nonCmp_done sourceLookup cursor head hcons (fun _ _ h => by cases h) source.env⟩
-    · exact .inr (by rw [hinit]; exact hfail)
 
 /-- Execute `marker _ dummy (.dec x)` under `LowerRaw`:
-* when `(arrLayoutOf F).varWidth source.fn x = none`, runs `decrementWrapper` → `Gen.decArr`;
-* when `(arrLayoutOf F).varWidth source.fn x = some sw`, runs the elided `.bind dummy (.fir (.arg (.lit (.nat 0))))`
+* when `(arrLayoutOf F).varWidth source.fn x = none` and not `isImmShape`, runs `decrementWrapper` → `Gen.decArr`;
+* otherwise, runs the elided `.bind dummy (.fir (.arg (.lit (.nat 0))))`
   in 0 clock steps with zero heap or memory change! -/
 theorem arr_dec_marker_step
     {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
@@ -1509,10 +1532,13 @@ theorem arr_dec_marker_step
     {dummy x : Nat} {tail : List Cfg.Instr}
     (head : source.rest = marker P.base.size dummy (.dec x) :: tail)
     (hkeep : (arrLayoutOf F).varWidth source.fn x = none →
+      ArrayNative.isImmShape P (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn source.fn).var x) = false →
       ArrayNative.staticDrop (arrLayoutOf F) uniqSets source.fn x = false)
     {function : Cfg.Fun} (sourceLookup : (consumed P pairs).fun? source.fn = some function)
     {H : Heap} {external : Nat → Nat} {value : RVal}
     (frameLookup : source.env.get? x = some value)
+    (himmNoLoc : ArrayNative.isImmShape P (arrLayoutOf F).cert
+      (((arrLayoutOf F).cert.fn source.fn).var x) = true → ∀ l, value ≠ .loc l)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : UnifiedAllocatorReady H addresses mem
@@ -1550,12 +1576,69 @@ theorem arr_dec_marker_step
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
     | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
-  cases hwx : (arrLayoutOf F).varWidth source.fn x with
-  | none =>
+  by_cases helide : ((arrLayoutOf F).varWidth source.fn x).isSome = true ∨
+      ArrayNative.isImmShape P (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn source.fn).var x) = true
+  · -- Raw scalar or guaranteed-immediate register: `dec` marker elided to `.bind dummy (.lit 0)`!
+    have hnoLoc : ∀ l, value ≠ .loc l := by
+      rcases helide with hsome | himm
+      · obtain ⟨sw, hwx⟩ := Option.isSome_iff_exists.mp hsome
+        obtain ⟨_, _, hraw⟩ := raws.word frameLookup hwx
+        obtain ⟨n, rfl, _, _⟩ := RawValW.lit hraw
+        intro l h; cases h
+      · exact himmNoLoc himm
+    have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
+        (marker P.base.size dummy (.dec x)) uniqSets = .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
+      arrConsume_dec_elided P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true helide
+    obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
+    rw [hcons] at hcons'; cases hcons'
+    have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
+    have hwordsSup : FusedWords addresses
+        (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
+        (Rt.Proof.supOf function) source.env target.env :=
+      ⟨fun h => Nat.lt_of_lt_of_le (registers.dom h) supply, fun h => registers.word h⟩
+    have heff : Own.evalRhs .rc (ownTables (arrRawTablesOf F P pairs).base) source.env H
+        (.fir (.arg (.lit (.nat 0)))) = .ok (.lit (.nat 0), H) := rfl
+    rcases CursorRaw.step_arg
+        (source := { source with rest := .bind dummy (.fir (.arg (.lit (.nat 0)))) :: rest })
+        sourceLookup pos hwordsSup raws (Nat.le_refl _) rfl hdummyLt heff hfit0
+        mem context callers with
+      ⟨_, ⟨after, hafterRun, hstar, hcurAfter, hWafter, hRafter⟩ | hfail⟩
+    · have hWres : FusedWords addresses
+          (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
+          bound source.env after.env :=
+        ⟨registers.dom, fun hy hnd => hWafter.word (hsubAbs (.lit (.nat 0)) _ _ hy) hnd⟩
+      have hdropEq : Own.Rc.dropAll H [value] = some H := by
+        cases hv : value with
+        | loc l => exact absurd hv (hnoLoc l)
+        | lit _ | ctor0 _ | erased => simp [Own.Rc.dropAll, Own.Rc.releaseOne]
+      have hextEq : (fun k => external k + refsIn k [value]) = external := by
+        funext k
+        cases hv : value with
+        | loc l => exact absurd hv (hnoLoc l)
+        | lit _ | ctor0 _ | erased => simp [refsIn]
+      refine .inl ⟨H, mem, slots, lists, 0, after, hafterRun,
+        hdropEq, ready.congr_external hextEq,
+        ArrKindsPreserved.refl H addresses mem, LiveBack.refl H,
+        by rw [hinit, arr_state_eq (mem := mem) (context := context) (callers := callers) hafterRun]; exact hstar,
+        ⟨rest, hrem, hcurAfter.withEnvs source.env after.env []⟩,
+        hWres, hRafter.restrict (hsubAbs (.lit (.nat 0))),
+        arrConsumed_nonCmp_done sourceLookup cursor head hcons (fun _ _ h => by cases h) source.env⟩
+    · exact .inr (by rw [hinit]; exact hfail)
+  · have hwx : (arrLayoutOf F).varWidth source.fn x = none := by
+      cases h : (arrLayoutOf F).varWidth source.fn x with
+      | none => rfl
+      | some w => exact absurd (.inl (by simp [h])) helide
+    have hnotImm : ArrayNative.isImmShape P (arrLayoutOf F).cert
+        (((arrLayoutOf F).cert.fn source.fn).var x) = false := by
+      cases h : ArrayNative.isImmShape P (arrLayoutOf F).cert
+          (((arrLayoutOf F).cert.fn source.fn).var x) with
+      | false => rfl
+      | true => exact absurd (.inr h) helide
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (marker P.base.size dummy (.dec x)) uniqSets =
         .ok (.bind dummy (.fir (.call (P.base.size + 1) [.var x]))) :=
-      arrConsume_dec_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hwx (hkeep hwx)
+      arrConsume_dec_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hwx hnotImm
+        (hkeep hwx hnotImm)
     obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
     rw [hcons] at hcons'; cases hcons'
     have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1651,41 +1734,6 @@ theorem arr_dec_marker_step
           have h34 := hprocStar.trans (Sem.Star.single (Lir.semStep_next.mpr hretWrap))
           exact fails_prefix (hpreStar.trans (h12.trans h34)) hfailPost
     · exact .inr (by rw [hinit]; exact hfail)
-  | some sw =>
-    -- Raw scalar register: `dec` marker was elided to `.bind dummy (.fir (.arg (.lit (.nat 0))))`!
-    obtain ⟨_, _, hraw⟩ := raws.word frameLookup hwx
-    obtain ⟨n, rfl, _, _⟩ := RawValW.lit hraw
-    have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
-        (marker P.base.size dummy (.dec x)) uniqSets = .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
-      arrConsume_dec_raw P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true (by simp [hwx])
-    obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
-    rw [hcons] at hcons'; cases hcons'
-    have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
-    have hwordsSup : FusedWords addresses
-        (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
-        (Rt.Proof.supOf function) source.env target.env :=
-      ⟨fun h => Nat.lt_of_lt_of_le (registers.dom h) supply, fun h => registers.word h⟩
-    have heff : Own.evalRhs .rc (ownTables (arrRawTablesOf F P pairs).base) source.env H
-        (.fir (.arg (.lit (.nat 0)))) = .ok (.lit (.nat 0), H) := rfl
-    rcases CursorRaw.step_arg
-        (source := { source with rest := .bind dummy (.fir (.arg (.lit (.nat 0)))) :: rest })
-        sourceLookup pos hwordsSup raws (Nat.le_refl _) rfl hdummyLt heff hfit0
-        mem context callers with
-      ⟨_, ⟨after, hafterRun, hstar, hcurAfter, hWafter, hRafter⟩ | hfail⟩
-    · have hWres : FusedWords addresses
-          (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
-          bound source.env after.env :=
-        ⟨registers.dom, fun hy hnd => hWafter.word (hsubAbs (.lit (.nat 0)) _ _ hy) hnd⟩
-      have hextEq : (fun k => external k + refsIn k [.lit (.nat n)]) = external := by
-        funext k; simp [refsIn]
-      refine .inl ⟨H, mem, slots, lists, 0, after, hafterRun,
-        by simp [Own.Rc.dropAll, Own.Rc.releaseOne], ready.congr_external hextEq,
-        ArrKindsPreserved.refl H addresses mem, LiveBack.refl H,
-        by rw [hinit, arr_state_eq (mem := mem) (context := context) (callers := callers) hafterRun]; exact hstar,
-        ⟨rest, hrem, hcurAfter.withEnvs source.env after.env []⟩,
-        hWres, hRafter.restrict (hsubAbs (.lit (.nat 0))),
-        arrConsumed_nonCmp_done sourceLookup cursor head hcons (fun _ _ h => by cases h) source.env⟩
-    · exact .inr (by rw [hinit]; exact hfail)
 
 /-! ### The static drop (lane D)
 
@@ -1750,6 +1798,7 @@ theorem arr_free_marker_step
     {dummy x : Nat} {tail : List Cfg.Instr}
     (head : source.rest = marker P.base.size dummy (.dec x) :: tail)
     (hnone : (arrLayoutOf F).varWidth source.fn x = none)
+    (hnotImm : ArrayNative.isImmShape P (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn source.fn).var x) = false)
     (hdrop : ArrayNative.staticDrop (arrLayoutOf F) uniqSets source.fn x = true)
     {function : Cfg.Fun} (sourceLookup : (consumed P pairs).fun? source.fn = some function)
     {H : Heap} {external : Nat → Nat} {value : RVal}
@@ -1796,7 +1845,7 @@ theorem arr_free_marker_step
   have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
       (marker P.base.size dummy (.dec x)) uniqSets =
       .ok (.bind dummy (.fir (.call (ArrayNative.freeLeafId (layoutOf P)) [.var x]))) :=
-    arrConsume_dec_free P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hnone hdrop
+    arrConsume_dec_free P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hnone hnotImm hdrop
   obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
   rw [hcons] at hcons'; cases hcons'
   have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1889,6 +1938,8 @@ theorem arr_release_marker_step
     {function : Cfg.Fun} (sourceLookup : (consumed P pairs).fun? source.fn = some function)
     {H : Heap} {external : Nat → Nat} {value : RVal}
     (frameLookup : source.env.get? x = some value)
+    (himmNoLoc : ArrayNative.isImmShape P (arrLayoutOf F).cert
+      (((arrLayoutOf F).cert.fn source.fn).var x) = true → ∀ l, value ≠ .loc l)
     (hleafIf : (arrLayoutOf F).varWidth source.fn x = none →
       ArrayNative.staticDrop (arrLayoutOf F) uniqSets source.fn x = true →
       ∀ l, value = .loc l → ∃ body, H.cell? l = some (.live 1 .dyn body) ∧
@@ -1922,14 +1973,16 @@ theorem arr_release_marker_step
     Sem.Fails (Lir.semStep (arrSourceStage P sourceFn main ll))
       { mem, ctx := context, stack := target :: callers } := by
   by_cases hdropC : (arrLayoutOf F).varWidth source.fn x = none ∧
+      ArrayNative.isImmShape P (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn source.fn).var x) = false ∧
       ArrayNative.staticDrop (arrLayoutOf F) uniqSets source.fn x = true
-  · exact arr_free_marker_step sourceFn main cursor head hdropC.1 hdropC.2 sourceLookup frameLookup
-      (hleafIf hdropC.1 hdropC.2) ready supply registers raws absent running callers
-  · refine arr_dec_marker_step sourceFn main cursor head (fun hn => ?_) sourceLookup frameLookup
-      ready supply registers raws absent running callers
+  · exact arr_free_marker_step sourceFn main cursor head hdropC.1 hdropC.2.1 hdropC.2.2
+      sourceLookup frameLookup (hleafIf hdropC.1 hdropC.2.2) ready supply registers raws absent
+      running callers
+  · refine arr_dec_marker_step sourceFn main cursor head (fun hn hni => ?_) sourceLookup frameLookup
+      himmNoLoc ready supply registers raws absent running callers
     cases h : ArrayNative.staticDrop (arrLayoutOf F) uniqSets source.fn x with
     | false => rfl
-    | true => exact absurd ⟨hn, h⟩ hdropC
+    | true => exact absurd ⟨hn, hni, h⟩ hdropC
 
 private theorem refsIn_replicate_erased (k n : Nat) : refsIn k (List.replicate n RVal.erased) = 0 := by
   induction n with
@@ -2100,8 +2153,28 @@ theorem arr_physical_inc
   obtain ⟨_, _, _, _, _, _, _, _, _, range, _⟩ := before.layout
   have supply := arrChecked_sup_of_lookup admission.scopedProgram admission.consuming range
     sourceLookup before.frame.lookup
+  have himmInc : ArrayNative.isImmShape P (arrLayoutOf F).cert
+      (((arrLayoutOf F).cert.fn source.fn).var x) = true → ∀ l, value ≠ .loc l := by
+    intro himm
+    have hav : Γ.avail x = true := by
+      unfold Own.Plain.Ctx.inc at hinc
+      split at hinc
+      · cases hinc
+      · split at hinc
+        · rename_i hi; simp [Own.Plain.Ctx.avail_eq, hi]
+        · split at hinc
+          · rename_i hp; simp [Own.Plain.Ctx.avail_eq, hp]
+          · split at hinc
+            · rename_i hp; simp [Own.Plain.Ctx.avail_eq, hp]
+            · split at hinc
+              · rename_i hb; simp [Own.Plain.Ctx.avail_eq, hb]
+              · split at hinc <;> cases hinc
+    obtain ⟨v', w', hv', hfw', hden'⟩ := before.owned.den x hav
+    have hveq : v' = value := Option.some.inj (hv'.symm.trans ownLookup)
+    subst hveq
+    exact isImmShape_no_loc himm hden' (before.shape.envOk x w' hfw') heap.compatible
   rcases arr_inc_marker_step (arrPtrEqSource config F P borrows pairs) main before.frame.cursor head'
-      before.frame.lookup frameLookup permission heap.ready heap.ordered supply
+      before.frame.lookup frameLookup permission himmInc heap.ready heap.ordered supply
       before.frame.words before.frame.raws (absent first (Nat.le_refl _)) before.running callers with
     stepped | failed
   · obtain ⟨H₂, mem', cost, afterF, hafterRun, hincH, ready', hak, hlb, trace, cursor',
@@ -2210,8 +2283,16 @@ theorem arr_physical_dec
           simpa [Raw.ArrLayout.arrKind, Raw.ArrLayout.shapeArrKind, hs] using hnb
         exact ValRepOk_packed_noRefs heap.ready heap.ordered hrep hpk l 1 b rfl hcb
       | _ => simp [ArrayUniq.isArrVar, ArrayUniq.isArrShape, hs] at harr
+  have himmDec : ArrayNative.isImmShape P (arrLayoutOf F).cert
+      (((arrLayoutOf F).cert.fn source.fn).var x) = true → ∀ l, value ≠ .loc l := by
+    intro himm
+    obtain ⟨Γ₁, ht, _⟩ := Own.Plain.Ctx.dec_ok hdec
+    obtain ⟨v', w', hv', hfw', hden'⟩ := before.owned.den x (ctx_take_avail ht)
+    have hveq : v' = value := Option.some.inj (hv'.symm.trans ownLookup)
+    subst hveq
+    exact isImmShape_no_loc himm hden' (before.shape.envOk x w' hfw') heap.compatible
   rcases arr_release_marker_step (arrPtrEqSource config F P borrows pairs) main before.frame.cursor head'
-      before.frame.lookup frameLookup hleafIf hreadySplit supply before.frame.words before.frame.raws
+      before.frame.lookup frameLookup himmDec hleafIf hreadySplit supply before.frame.words before.frame.raws
       (absent first (Nat.le_refl _)) before.running callers with stepped | failed
   · obtain ⟨H₂, mem', slots', lists', cost, afterF, hafterRun, hdrop, ready', hak, hlb, trace,
       cursor', words', raws', hfused'⟩ := stepped
@@ -2329,8 +2410,16 @@ theorem arr_physical_dropSlot
     · cases hbad
     · cases hll
       exact ⟨b, hcb, fun k => by rw [hfields]; exact refsIn_replicate_erased k _⟩
+  have himmSlot : ArrayNative.isImmShape P (arrLayoutOf F).cert
+      (((arrLayoutOf F).cert.fn source.fn).var (slotBase + s)) = true → ∀ l, sv ≠ .loc l := by
+    intro himm
+    have hslotGe : sourceFunction.vars ≤ slotBase := loSlot.2.1 sourceFunction sourceLookup
+    have hany : (((arrLayoutOf F).cert.fn source.fn).var (slotBase + s)) = .any :=
+      (arrLayoutOk_parts admission.arrLayoutOk).shapeVarsOk sourceLookup (by omega)
+    rw [hany] at himm
+    cases himm
   rcases arr_release_marker_step (arrPtrEqSource config F P borrows pairs) main before.frame.cursor head
-      before.frame.lookup frameLookup hleafIf hreadySplit supply before.frame.words before.frame.raws
+      before.frame.lookup frameLookup himmSlot hleafIf hreadySplit supply before.frame.words before.frame.raws
       (before.frame.words.reserved_absent markerBound) before.running callers with stepped | failed
   · obtain ⟨H₂, mem', slots', lists', cost, afterF, hafterRun, hdrop2, ready', hak, hlb, trace,
       cursor', words', raws', hfused'⟩ := stepped
@@ -8072,7 +8161,7 @@ theorem arr_ensureUnique_continuation {F : Fir.Program} {P : Program} {fr : Cfg.
     Cfg.Proof.spine (skeleton P.base.size first k F.ctors slotBase) at cursor
   refine ⟨_, cursor, fun v => ?_⟩
   refine ⟨fd, scope, params, ensureUniqMarker P.base.size dst src :: acc, next, first, dst + 1, slotBase,
-    lookup, range, layout, rfl, Cfg.Proof.Sub.insert env dst v, ?_, vb.1,
+    lookup, range, layout, rfl, Cfg.Proof.Sub.insert env dst v, ?_, ⟨vb.1, loSlot.2⟩,
     slotSub.insert_var vb.1 v, scopedNames.2, vb.2, rc, ?_⟩
   · intro y value hy
     by_cases eq : y = dst

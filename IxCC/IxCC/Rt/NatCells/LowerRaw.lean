@@ -917,6 +917,8 @@ def functionRaw' (R : CellTables) (f : FunId) (fd : Cfg.Fun) :
     else ((List.range arity).map (supply + ·), supply + arity)
   let uses := useCounts fd
   let (cs, _) ← chunksRaw f R uses merged fd.blocks.zipIdx supply
+  unless (cs.headD []).all (fun b => b.term.noLoc0) do
+    throw (.internal f "chunk 0 targets local label 0")
   let (starts, _) := chunkStarts (if merged then 0 else 1) cs
   let body ← resolveChunks f starts cs.zipIdx
   let entry : List Lir.Block :=

@@ -111,6 +111,36 @@ theorem cellSlots_bindParams {addresses : AddressMap}
 
 /-! ## Layout facts -/
 
+private theorem bindParams_get_notin :
+    ∀ {ρ ρ' : Lir.Env} {ps : List VReg} {ws : List Word} {y : VReg},
+      y ∉ ps → Lir.bindParams ρ ps ws = some ρ' → ρ'[y]? = ρ[y]?
+  | _, _, [], [], _, _, h => by simp only [Lir.bindParams, Option.some.injEq] at h; subst h; rfl
+  | _, _, _ :: _, [], _, _, h => by simp [Lir.bindParams] at h
+  | _, _, [], _ :: _, _, _, h => by simp [Lir.bindParams] at h
+  | _, _, p :: ps, _ :: _, y, hnm, h => by
+    simp only [Lir.bindParams] at h
+    have hne : y ≠ p := fun heq => hnm (by simp [heq])
+    have hnm' : y ∉ ps := fun hm => hnm (by simp [hm])
+    rw [bindParams_get_notin hnm' h, Lir.env_insert_ne _ _ (Ne.symm hne)]
+
+private theorem bindParams_get_of_nodup :
+    ∀ {ρ ρ' : Lir.Env} {ps : List VReg} {ws : List Word},
+      ps.Nodup → Lir.bindParams ρ ps ws = some ρ' →
+      ∀ {i : Nat} {p : VReg} {w : Word},
+        ps[i]? = some p → ws[i]? = some w → ρ'[p]? = some w
+  | _, _, [], [], _, _, _, _, _, hp, _ => by simp at hp
+  | _, _, _ :: _, [], _, hb, _, _, _, _, _ => by simp [Lir.bindParams] at hb
+  | _, _, [], _ :: _, _, hb, _, _, _, _, _ => by simp [Lir.bindParams] at hb
+  | _, _, p0 :: ps, w0 :: ws, hnd, hb, i, p, w, hp, hw => by
+    simp only [Lir.bindParams] at hb
+    obtain ⟨hnm, hnd'⟩ := List.nodup_cons.mp hnd
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hp hw
+      subst hp hw
+      rw [bindParams_get_notin hnm hb, Lir.env_insert_self]
+    | succ i => exact bindParams_get_of_nodup hnd' hb hp hw
+
 /-- A block with an incoming edge is not merged into the function's entry. -/
 theorem mergedOf_false_of_edge {fd : Cfg.Fun} {i : Nat} {b : Cfg.Block} {e : Cfg.Edge}
     (hb : fd.blocks[i]? = some b) (he : e ∈ b.term.edges) (h0 : e.target = 0) :
@@ -150,14 +180,16 @@ theorem coercedJump_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     {C : List PBlock} {src : Nat} {e : Cfg.Edge} {tb : Cfg.Block}
     (sourceLookup : P.fun? fn = some fd) (targetLookup : lp.funcs[fn]? = some function)
     (layout : LoweredCells R fn fd function starts) (held : Holds fn function off starts C)
-    (start : starts.get? src = some off) (hback : e.back = decide (e.target ≤ src))
+    (start : ∃ eoff, starts.get? src = some eoff ∧ eoff ≤ off)
+    (hback : e.back = decide (e.target ≤ src))
     (hentry : e.target = 0 → mergedOf fd = false)
     (targetBlockLookup : fd.blocks[e.target]? = some tb)
     {ok : Own.Body → Prop}
     {stT stE : St} {b : Bool}
     (hwca : (Rt.NatCells.withCoercedArgs fn R (R.paramWidths fn e.target) e.args
       fun las => close (.jump ⟨.blk e.target, las⟩)).run stT = .ok (b, stE))
-    (hC : Ext C stE) (hl : Labels stT) (ho : Open stT) {bound : Nat} (hsup : bound ≤ stT.fresh)
+    (hC : Ext C stE) (hl : Labels stT) (ho : Open stT) {bound : Nat}
+    (hboundSup : bound ≤ supOf fd) (hsup : bound ≤ stT.fresh)
     {addresses : AddressMap} {ρ : Own.Env} {ρl : Lir.Env}
     (words : CellWords addresses (OmitW (R.varWidth fn) (Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth fn) ρ ρl)
@@ -167,11 +199,16 @@ theorem coercedJump_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     (hfit : ArgsFit R fn (R.paramWidths fn e.target) e.args vs)
     (hpw : R.paramWidths fn e.target = (tb.params.map Prod.fst).map (R.varWidth fn))
     (hlen : tb.params.length = vs.length) (hps : ∀ p ∈ tb.params, p.1 < bound)
+    (hloopGuard : e.target = 0 → LoopGuardAt fd function tb starts →
+      ∀ (pfx : Nat) (wds : List Word),
+        CellSlots addresses ((tb.params.map Prod.fst).map (R.varWidth fn)) vs wds →
+        wds.length = pfx + 2 →
+        ∃ wa wb, wds[pfx]? = some wa ∧ wds[pfx + 1]? = some wb ∧ wa ≠ wb)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word} {rest : List Lir.Frame}
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
     (∃ c ot env' mem' bump' slots' lists',
-      starts.get? e.target = some ot ∧ e.back.toNat ≤ c ∧
+      e.back.toNat ≤ c ∧
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + stT.cur) stT.acc.length ρl rest) c
         (Lir.atState mem' ctx fn ot 0 env' rest) ∧
       (∀ env : Own.Env, CellsCursor R P lp { fn, blk := e.target, rest := tb.body, env }
@@ -182,14 +219,7 @@ theorem coercedJump_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
       SlowStep ok H addresses mem H addresses mem' ext ctx base bump' limit regionBytes slots'
         lists') ∨
     FailsHeap lp (Lir.atState mem ctx fn (off + stT.cur) stT.acc.length ρl rest) := by
-  obtain ⟨ot, _, _, _, hot, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
-  obtain ⟨tlb, htb, htp⟩ := layout.head targetBlockLookup hot
-  have hparamsEq : tlb.params = tb.params.map Prod.fst := by
-    rw [htp]
-    unfold headParams
-    by_cases h0 : e.target = 0
-    · simp [hentry h0]
-    · simp [h0]
+  obtain ⟨_, _, _, _, ⟨ot, hot, _, _⟩, _, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
   rcases withCoercedArgs_runCells hwca with ⟨las, st₁, hco, -, hk⟩ | ⟨st₁, hco, -, -⟩
   · rw [close_run] at hk
     simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at hk
@@ -203,30 +233,103 @@ theorem coercedJump_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
       have raws1 : RawWordsW (R.varWidth fn) ρ ρ1 :=
         raws.agree fun lookup _ => hkeep _ (Nat.lt_of_lt_of_le (words.dom lookup) hsup)
       rw [hpw] at hslots
-      obtain ⟨ρt, hbind, wordsT, rawsT⟩ :=
-        cellSlots_bindParams words1 raws1 hslots (by simpa using hlen)
-          (fun y hy => by
-            obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
-            exact hps p hp)
       have hclosed : ClosedAt function off st₁ (.jump ⟨ot, las⟩) :=
         closedAt_of held (Grows.refl _) hC
           (by simp [resolveTerm, resolveEdge, resolveTgt, hot, bind, Except.bind, pure,
             Except.pure])
       obtain ⟨lb, hlb, hsize, htermL⟩ := hclosed
-      have hjmp := Lir.jump_at (p := lp) (mem := m1) (ctx := ctx) (rest := rest)
-        targetLookup hlb hsize.symm htermL hev htb (hparamsEq ▸ hbind)
-      refine .inl ⟨c + (decide (ot ≤ off + st₁.cur)).toNat, ot, ρt, m1, b1, sl1, li1, hot,
-        ?_, hstar.trans (Lir.star_of_step hjmp),
-        fun env => CellsCursor.head sourceLookup targetLookup layout targetBlockLookup hot env ρt,
-        wordsT, rawsT, hstep⟩
-      cases hb : e.back with
-      | false => simp
-      | true =>
-        rw [hb] at hback
-        have hle : e.target ≤ src := of_decide_eq_true hback.symm
-        have hotLe : ot ≤ off := layout.mono hot start hle
-        rw [decide_eq_true (by omega)]
-        simp
+      rcases layout.head targetBlockLookup hot with ⟨tlb, htb, htp⟩ | ⟨h0, hot1, hlg, tlb3, htb3, htp3⟩
+      · have hnoLoop : e.target = 0 → ¬ LoopGuardAt fd function tb starts := by
+          intro h0 hlg
+          have h01 : ot = 1 := by
+            have h1 := hlg.2.1
+            rw [h0] at hot
+            rw [hot] at h1
+            exact Option.some.inj h1
+          subst h01
+          exact not_loopGuardAt_of_head1 (h0 ▸ targetBlockLookup) htb (h0 ▸ htp) hlg
+        have hparamsEq : tlb.params = tb.params.map Prod.fst := by
+          rw [htp]
+          unfold headParams
+          by_cases h0 : e.target = 0
+          · simp [hentry h0]
+          · simp [h0]
+        obtain ⟨ρt, hbind, wordsT, rawsT⟩ :=
+          cellSlots_bindParams words1 raws1 hslots (by simpa using hlen)
+            (fun y hy => by
+              obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+              exact hps p hp)
+        have hjmp := Lir.jump_at (p := lp) (mem := m1) (ctx := ctx) (rest := rest)
+          targetLookup hlb hsize.symm htermL hev htb (hparamsEq ▸ hbind)
+        refine .inl ⟨c + (decide (ot ≤ off + st₁.cur)).toNat, ot, ρt, m1, b1, sl1, li1,
+          ?_, hstar.trans (Lir.star_of_step hjmp),
+          fun env => CellsCursor.head sourceLookup targetLookup layout targetBlockLookup hot hnoLoop
+            env ρt,
+          wordsT, rawsT, hstep⟩
+        cases hb : e.back with
+        | false => simp
+        | true =>
+          rw [hb] at hback
+          have hle : e.target ≤ src := of_decide_eq_true hback.symm
+          obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+          have hotLe : ot ≤ eoff := layout.mono hot hsrcStart hle
+          rw [decide_eq_true (by omega)]
+          simp
+      · have ⟨hmerged, _, _, _, _, _, pfx, gp, ga, gb, hgpNd, hgpSup, _, hgpLen, hgpPfx,
+            hga, hgb, hblk1⟩ := hlg
+        subst hot1
+        have hlenW : wds.length = pfx + 2 := by
+          have := hslots.length_eq
+          omega
+        obtain ⟨wa, wb, hwa, hwb, hne⟩ := hloopGuard h0 hlg pfx wds hslots hlenW
+        obtain ⟨ρg, hbindG⟩ := bindParams_some ρ1 (ps := gp) (ws := wds) (by omega)
+        have hkeepG : ∀ y < bound, ρg[y]? = ρ1[y]? := fun y hy =>
+          bindParams_get_notin (fun hmem => by
+            have := hgpSup y hmem
+            omega) hbindG
+        have wordsG := words1.agree hkeepG
+        have rawsG : RawWordsW (R.varWidth fn) ρ ρg :=
+          raws1.agree fun lookup _ => hkeepG _ (words1.dom lookup)
+        obtain ⟨ρt, hbindT, wordsT, rawsT⟩ :=
+          cellSlots_bindParams wordsG rawsG hslots (by simpa using hlen)
+            (fun y hy => by
+              obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+              exact hps p hp)
+        have hjmp := Lir.jump_at (p := lp) (mem := m1) (ctx := ctx) (rest := rest)
+          targetLookup hlb hsize.symm htermL hev hblk1 hbindG
+        have hgaEnv : ρg[ga]? = some wa := bindParams_get_of_nodup hgpNd hbindG hga hwa
+        have hgbEnv : ρg[gb]? = some wb := bindParams_get_of_nodup hgpNd hbindG hgb hwb
+        have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
+          simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hne
+        have hparams3 : tlb3.params = tb.params.map Prod.fst := by
+          rw [htp3]; simp [headParams, hmerged]
+        have hbr := Lir.br_at (p := lp) (mem := m1) (ctx := ctx) (rest := rest)
+          (fn := fn) (L := 1) (pos := 0) (ρ := ρg) (c := .eq) (w := .w64)
+          (a := .v ga) (b := .v gb) (t := ⟨2, []⟩) (f := ⟨3, gp.map .v⟩) (e := ⟨3, gp.map .v⟩)
+          (va := wa) (vb := wb) (vals := wds) (ρ' := ρt)
+          targetLookup hblk1 rfl rfl (by simp [Lir.Arg.eval, hgaEnv]) (by simp [Lir.Arg.eval, hgbEnv])
+          (by simp [hcond]) (evalArgs_bindParams hgpNd hbindG) htb3 (hparams3 ▸ hbindT)
+        have hfwd : decide (3 ≤ 1) = false := rfl
+        rw [hfwd] at hbr
+        have hstar13 : Sem.Star (Lir.semStep lp) (Lir.atState m1 ctx fn 1 0 ρg rest) 0
+            (Lir.atState m1 ctx fn 3 0 ρt rest) := by
+          simpa using Lir.star_of_step hbr
+        have htot := hstar.trans ((Lir.star_of_step hjmp).trans hstar13)
+        refine .inl ⟨c + ((decide (1 ≤ off + st₁.cur)).toNat + 0), 3, ρt, m1, b1, sl1, li1,
+          ?_, htot,
+          fun env => by
+            rw [h0]
+            exact CellsCursor.head_loop sourceLookup targetLookup layout (h0 ▸ targetBlockLookup) hlg env ρt,
+          wordsT, rawsT, hstep⟩
+        cases hb : e.back with
+        | false => simp
+        | true =>
+          rw [hb] at hback
+          have hle : e.target ≤ src := of_decide_eq_true hback.symm
+          obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+          have hotLe : 1 ≤ eoff := layout.mono hot hsrcStart hle
+          rw [decide_eq_true (by omega)]
+          simp
     · exact .inr hfail
   · exact absurd (coerceCtl_some hco hvs hfit) (by simp)
 
@@ -286,6 +389,14 @@ theorem CellsCursor.jump_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (wl' : NatCells.WordLits.FrameWL W
       { fn := source.fn, blk := e.target, rest := targetBlock.body,
         env := Own.bindAll source.env (targetBlock.params.map Prod.fst) vs })
+    (hloopGuard : ∀ function starts,
+      lp.funcs[source.fn]? = some function →
+      LoweredCells R source.fn fd function starts →
+      e.target = 0 → LoopGuardAt fd function targetBlock starts →
+      ∀ (pfx : Nat) (wds : List Word),
+        CellSlots addresses ((targetBlock.params.map Prod.fst).map (R.varWidth source.fn)) vs wds →
+        wds.length = pfx + 2 →
+        ∃ wa wb, wds[pfx]? = some wa ∧ wds[pfx + 1]? = some wb ∧ wa ≠ wb)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
@@ -335,11 +446,117 @@ theorem CellsCursor.jump_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
   rw [hstEq]
   rcases coercedJump_star (rest := callers) lookup targetLookup layout held start hback
       (mergedOf_false_of_edge blockLookup hedge) targetBlockLookup hwca extension
-      labeled opened hsup env.words env.raws hlive himm hvs hfit hpw hlen hps inv with
-    ⟨c, ot, env', m', b', sl', li', -, hcost, hstar, hcur, hwords, hraws, hstep⟩ | hfail
+      labeled opened supply hsup env.words env.raws hlive himm hvs hfit hpw hlen hps
+      (hloopGuard function starts targetLookup layout) inv with
+    ⟨c, ot, env', m', b', sl', li', hcost, hstar, hcur, hwords, hraws, hstep⟩ | hfail
   · exact .inl ⟨c, ot, env', m', b', sl', li', hcost, hstar, hcur _,
       ⟨hwords, hraws, imm', wl'⟩, hstep⟩
   · exact .inr hfail
+
+/-- **Coercing and jumping into the loop-header guard (Block `1`)** on a self-tail backedge
+(`e.target = 0`) of a loop-guarded `PtrEq` function: runs `coerceCtl_star` and jumps into Block `1`
+binding `b1.params ↦ wds` while paying at least 1 backedge step, or stops with heap exhaustion. -/
+theorem CellsCursor.jump_to_loop_guard {R : Rt.NatCells.CellTables} {P : Cfg.Program}
+    {lp : Lir.Program} {source : Cfg.Frame} {target : Lir.Frame}
+    {fd : Cfg.Fun} {block targetBlock : Cfg.Block} {fnLir : Lir.Func} {b1 : Lir.Block}
+    (lookup : P.fun? source.fn = some fd) (blockLookup : fd.blocks[source.blk]? = some block)
+    (targetBlockLookup : fd.blocks[0]? = some targetBlock)
+    (fnLookup : lp.funcs[source.fn]? = some fnLir)
+    (hblk0 : fnLir.blocks[0]? = some { term := .jump ⟨1, fnLir.params.map .v⟩ })
+    (hblk1 : fnLir.blocks[1]? = some b1)
+    (cursor : CellsCursor R P lp source target)
+    (empty : source.rest = []) {e : Cfg.Edge} (hterm : block.term = .jump e)
+    (he0 : e.target = 0) (hb1len : b1.params.length = targetBlock.params.length)
+    {ok : Own.Body → Prop} {W : WordDefs.WordDefs} {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
+    (himmT : ∀ y, R.immVar source.fn y =
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+    (supply : bound ≤ supOf fd)
+    {vs : List Own.RVal} (hvs : Own.evalArgs source.env e.args = some vs)
+    (hfit : ArgsFit R source.fn (R.paramWidths source.fn 0) e.args vs)
+    (hlen : targetBlock.params.length = vs.length)
+    {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
+    {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
+    (running : target.dsts = []) (callers : List Lir.Frame) :
+    (∃ cost wds ρ1 ρg mem' bump' slots' lists',
+      1 ≤ cost ∧
+      CellSlots addresses (R.paramWidths source.fn 0) vs wds ∧
+      Lir.bindParams ρ1 b1.params wds = some ρg ∧
+      Sem.Star (Lir.semStep lp) { mem, ctx := context, stack := target :: callers } cost
+        { mem := mem', ctx := context,
+          stack := { fn := source.fn, label := 1, pos := 0, env := ρg } :: callers } ∧
+      SlowStep ok H addresses mem H addresses mem' ext context base bump' limit regionBytes
+        slots' lists') ∨
+    FailsHeap lp { mem, ctx := context, stack := target :: callers } := by
+  obtain ⟨otherFd, otherBlock, function, starts, off, chunk, state, final, sourceLookup,
+    otherBlockLookup, targetLookup, layout, start, held, lowering, extension, labeled, opened,
+    fresh, _, fn, label, pos⟩ := cursor
+  rw [lookup] at sourceLookup; cases sourceLookup
+  rw [blockLookup] at otherBlockLookup; cases otherBlockLookup
+  rw [fnLookup] at targetLookup; cases targetLookup
+  rw [empty] at lowering
+  have htermRun := restCells_nil_nonSwitch lowering (by rw [hterm]; intro _ _ _ h; cases h)
+  rw [hterm] at htermRun
+  simp only [Rt.NatCells.termRaw] at htermRun
+  have hedge : e ∈ block.term.edges := by rw [hterm]; simp [Cfg.Term.edges]
+  have hback : e.back = decide (e.target ≤ source.blk) := layout.edges blockLookup hedge
+  have hbeq : (e.back == decide (e.target ≤ source.blk)) = true := by simp [hback]
+  simp only [hbeq, ↓reduceIte] at htermRun
+  obtain ⟨_, stMid, hwca, hpure⟩ := run_bind htermRun
+  simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq,
+    Prod.mk.injEq] at hpure
+  obtain ⟨-, rfl⟩ := hpure
+  have hmf : mergedOf fd = false := mergedOf_false_of_edge blockLookup hedge he0
+  have hstart0 : starts.get? 0 = some 1 := by
+    obtain ⟨o0, ho0, h1 | h2 | ⟨_, _, hbr, _⟩ | h5⟩ := layout.entry targetBlockLookup
+    · rw [hmf] at h1; cases h1.1
+    · have hj0 := h2.2.1
+      rw [hblk0, Option.some.injEq] at hj0
+      have ht := congrArg Lir.Block.term hj0
+      simp only [Lir.Term.jump.injEq, Lir.Edge.mk.injEq] at ht
+      rw [ht.1]; exact ho0
+    · rw [hblk0] at hbr; cases hbr
+    · exact h5.2.1
+  have hsup : bound ≤ state.fresh := Nat.le_trans supply fresh
+  have hlive : ∀ a ∈ e.args, LiveArg (Fused R.base fd) a := fun a ha =>
+    fused_term_live blockLookup (args := e.args) (fun y hy => by
+      simp only [otherUses, List.mem_append]; right
+      rw [hterm]; simpa [Cfg.Check.termVars] using argVars_of_mem hy) a ha
+  have himm : ∀ y u, R.immVar source.fn y = true → source.env.get? y = some u → ImmVal u :=
+    fun y u h hu => env.imm y u (by rw [← himmT]; exact h) hu
+  have hstEq : ({ mem, ctx := context, stack := target :: callers } : Lir.State) =
+      Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env
+        callers := by
+    cases target; simp_all [Lir.atState]
+  rw [hstEq]
+  rw [he0] at hwca
+  rcases withCoercedArgs_runCells hwca with ⟨las, st₁, hco, -, hk⟩ | ⟨st₁, hco, -, -⟩
+  · rw [close_run] at hk
+    simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at hk
+    subst hk
+    obtain ⟨-, -, ho1⟩ := mono_coerceArgs_cells source.fn R _ e.args hco labeled opened
+    have hC1 : Ext chunk st₁ := (grows_close ho1 _).ext extension
+    rcases coerceCtl_star (rest := callers) fnLookup held himm hco hC1 labeled opened hsup
+        env.words env.raws hlive hvs hfit inv with
+      ⟨c, ρ1, m1, b1', sl1, li1, wds, hstar, _, hev, hslots, -, hstep⟩ | hfail
+    · obtain ⟨ρg, hbindG⟩ := bindParams_some ρ1 (ps := b1.params) (ws := wds)
+        (by rw [hb1len, hlen, hslots.length_eq])
+      have hclosed : ClosedAt fnLir off st₁ (.jump ⟨1, las⟩) :=
+        closedAt_of held (Grows.refl _) extension
+          (by simp [resolveTerm, resolveEdge, resolveTgt, hstart0, bind, Except.bind, pure,
+            Except.pure])
+      obtain ⟨lb, hlb, hsize, htermL⟩ := hclosed
+      have hjmp := Lir.jump_at (p := lp) (mem := m1) (ctx := context) (rest := callers)
+        fnLookup hlb hsize.symm htermL hev hblk1 hbindG
+      obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+      have h1le : 1 ≤ eoff := layout.mono hstart0 hsrcStart (Nat.zero_le _)
+      have hback1 : decide (1 ≤ off + st₁.cur) = true := decide_eq_true (by omega)
+      rw [hback1] at hjmp
+      refine .inl ⟨c + 1, wds, ρ1, ρg, m1, b1', sl1, li1, by omega, hslots, hbindG, ?_, hstep⟩
+      simpa [Lir.atState] using hstar.trans (Lir.star_of_step hjmp)
+    · exact .inr hfail
+  · exact absurd (coerceCtl_some hco hvs hfit) (by simp)
 
 /-! ## Edges -/
 
@@ -493,13 +710,14 @@ theorem edgeCells_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
     {C : List PBlock} {src : Nat} {sb tb : Cfg.Block} {e : Cfg.Edge}
     (sourceLookup : P.fun? fn = some fd) (targetLookup : lp.funcs[fn]? = some function)
     (layout : LoweredCells R fn fd function starts) (held : Holds fn function off starts C)
-    (start : starts.get? src = some off)
+    (start : ∃ eoff, starts.get? src = some eoff ∧ eoff ≤ off)
     (srcLookup : fd.blocks[src]? = some sb) (hedge : e ∈ sb.term.edges)
     (targetBlockLookup : fd.blocks[e.target]? = some tb)
     {ok : Own.Body → Prop}
     {st st1 stF : St} {pe : PEdge}
     (hrun : (Rt.NatCells.edgeRaw fn R src e).run st = .ok (pe, st1)) (hl : Labels st)
-    (hg : Grows st1 stF) (hC : Ext C stF) {bound : Nat} (hsup : bound ≤ st.fresh)
+    (hg : Grows st1 stF) (hC : Ext C stF) {bound : Nat}
+    (hboundSup : bound ≤ supOf fd) (hsup : bound ≤ st.fresh)
     {addresses : AddressMap} {ρ : Own.Env} {ρl : Lir.Env}
     (words : CellWords addresses (OmitW (R.varWidth fn) (Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth fn) ρ ρl)
@@ -509,6 +727,11 @@ theorem edgeCells_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
     (hfit : ArgsFit R fn (R.paramWidths fn e.target) e.args vs)
     (hpw : R.paramWidths fn e.target = (tb.params.map Prod.fst).map (R.varWidth fn))
     (hlen : tb.params.length = vs.length) (hps : ∀ p ∈ tb.params, p.1 < bound)
+    (hloopGuard : e.target = 0 → LoopGuardAt fd function tb starts →
+      ∀ (pfx : Nat) (wds : List Word),
+        CellSlots addresses ((tb.params.map Prod.fst).map (R.varWidth fn)) vs wds →
+        wds.length = pfx + 2 →
+        ∃ wa wb, wds[pfx]? = some wa ∧ wds[pfx + 1]? = some wb ∧ wa ≠ wb)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word} {rest : List Lir.Frame}
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
@@ -538,14 +761,7 @@ theorem edgeCells_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
       exact hrun
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdir
     obtain ⟨hnc, hbig⟩ := hdir
-    obtain ⟨ot, _, _, _, hot, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
-    obtain ⟨tlb, htb, htp⟩ := layout.head targetBlockLookup hot
-    have hparamsEq : tlb.params = tb.params.map Prod.fst := by
-      rw [htp]
-      unfold headParams
-      by_cases h0 : e.target = 0
-      · simp [hentry h0]
-      · simp [h0]
+    obtain ⟨_, _, _, _, ⟨ot, hot, _, _⟩, _, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
     unfold LowerRaw.edgeDirect at h'
     simp only [hbeq, ↓reduceIte] at h'
     cases hop : Lower.operandsAt fn ((R.paramWidths fn e.target).map Option.isSome) e.args with
@@ -560,26 +776,100 @@ theorem edgeCells_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
         Prod.mk.injEq] at h'
       obtain ⟨rfl, rfl⟩ := h'
       rw [hpw] at hslots
-      obtain ⟨ρt, hbind, wordsT, rawsT⟩ :=
-        cellSlots_bindParams words raws hslots (by simpa using hlen)
-          (fun y hy => by
-            obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
-            exact hps p hp)
-      refine ⟨⟨ot, las⟩, by simp [resolveEdge, resolveTgt, hot, bind, Except.bind, pure,
-        Except.pure], wds, tlb, ρt, hev, htb, hparamsEq ▸ hbind,
-        .inl ⟨0, ot, ρt, mem, bump, slots, lists, ?_, .refl _,
-          fun env => CellsCursor.head sourceLookup targetLookup layout targetBlockLookup hot env ρt,
-          wordsT, rawsT, SlowStep.refl inv⟩⟩
-      intro L hL
-      cases hb : e.back with
-      | false => simp
-      | true =>
-        rw [hb] at hback
-        have hle : e.target ≤ src := of_decide_eq_true hback.symm
-        have hotLe : ot ≤ off := layout.mono hot start hle
-        show 1 ≤ (decide (ot ≤ L)).toNat + 0
-        rw [decide_eq_true (by omega)]
-        simp
+      rcases layout.head targetBlockLookup hot with ⟨tlb, htb, htp⟩ | ⟨h0, hot1, hlg, tlb3, htb3, htp3⟩
+      · have hnoLoop : e.target = 0 → ¬ LoopGuardAt fd function tb starts := by
+          intro h0 hlg
+          have h01 : ot = 1 := by
+            have h1 := hlg.2.1
+            rw [h0] at hot
+            rw [hot] at h1
+            exact Option.some.inj h1
+          subst h01
+          exact not_loopGuardAt_of_head1 (h0 ▸ targetBlockLookup) htb (h0 ▸ htp) hlg
+        have hparamsEq : tlb.params = tb.params.map Prod.fst := by
+          rw [htp]
+          unfold headParams
+          by_cases h0 : e.target = 0
+          · simp [hentry h0]
+          · simp [h0]
+        obtain ⟨ρt, hbind, wordsT, rawsT⟩ :=
+          cellSlots_bindParams words raws hslots (by simpa using hlen)
+            (fun y hy => by
+              obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+              exact hps p hp)
+        refine ⟨⟨ot, las⟩, by simp [resolveEdge, resolveTgt, hot, bind, Except.bind, pure,
+          Except.pure], wds, tlb, ρt, hev, htb, hparamsEq ▸ hbind,
+          .inl ⟨0, ot, ρt, mem, bump, slots, lists, ?_, .refl _,
+            fun env => CellsCursor.head sourceLookup targetLookup layout targetBlockLookup hot
+              hnoLoop env ρt,
+            wordsT, rawsT, SlowStep.refl inv⟩⟩
+        intro L hL
+        cases hb : e.back with
+        | false => simp
+        | true =>
+          rw [hb] at hback
+          have hle : e.target ≤ src := of_decide_eq_true hback.symm
+          obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+          have hotLe : ot ≤ eoff := layout.mono hot hsrcStart hle
+          show 1 ≤ (decide (ot ≤ L)).toNat + 0
+          rw [decide_eq_true (by omega)]
+          simp
+      · have ⟨hmerged, _, _, _, _, _, pfx, gp, ga, gb, hgpNd, hgpSup, _, hgpLen, hgpPfx,
+            hga, hgb, hblk1⟩ := hlg
+        subst hot1
+        have hlenW : wds.length = pfx + 2 := by
+          have := hslots.length_eq
+          omega
+        obtain ⟨wa, wb, hwa, hwb, hne⟩ := hloopGuard h0 hlg pfx wds hslots hlenW
+        obtain ⟨ρg, hbindG⟩ := bindParams_some ρl (ps := gp) (ws := wds) (by omega)
+        have hkeepG : ∀ y < bound, ρg[y]? = ρl[y]? := fun y hy =>
+          bindParams_get_notin (fun hmem => by
+            have := hgpSup y hmem
+            omega) hbindG
+        have wordsG := words.agree hkeepG
+        have rawsG : RawWordsW (R.varWidth fn) ρ ρg :=
+          raws.agree fun lookup _ => hkeepG _ (words.dom lookup)
+        obtain ⟨ρt, hbindT, wordsT, rawsT⟩ :=
+          cellSlots_bindParams wordsG rawsG hslots (by simpa using hlen)
+            (fun y hy => by
+              obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+              exact hps p hp)
+        have hgaEnv : ρg[ga]? = some wa := bindParams_get_of_nodup hgpNd hbindG hga hwa
+        have hgbEnv : ρg[gb]? = some wb := bindParams_get_of_nodup hgpNd hbindG hgb hwb
+        have hcond : Lir.Cond.holds .eq .w64 wa wb = false := by
+          simp only [Lir.Cond.holds, X86.Encode.truncate64, beq_eq_false_iff_ne]; exact hne
+        have hparams3 : tlb3.params = tb.params.map Prod.fst := by
+          rw [htp3]; simp [headParams, hmerged]
+        have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest)
+          (fn := fn) (L := 1) (pos := 0) (ρ := ρg) (c := .eq) (w := .w64)
+          (a := .v ga) (b := .v gb) (t := ⟨2, []⟩) (f := ⟨3, gp.map .v⟩) (e := ⟨3, gp.map .v⟩)
+          (va := wa) (vb := wb) (vals := wds) (ρ' := ρt)
+          targetLookup hblk1 rfl rfl (by simp [Lir.Arg.eval, hgaEnv]) (by simp [Lir.Arg.eval, hgbEnv])
+          (by simp [hcond]) (evalArgs_bindParams hgpNd hbindG) htb3 (hparams3 ▸ hbindT)
+        have hfwd : decide (3 ≤ 1) = false := rfl
+        rw [hfwd] at hbr
+        have hstar13 : Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn 1 0 ρg rest) 0
+            (Lir.atState mem ctx fn 3 0 ρt rest) := by
+          simpa using Lir.star_of_step hbr
+        refine ⟨⟨1, las⟩, by simp [resolveEdge, resolveTgt, hot, bind, Except.bind, pure,
+          Except.pure], wds, _, ρg, hev, hblk1, hbindG,
+          .inl ⟨0, 3, ρt, mem, bump, slots, lists, ?_, hstar13,
+            fun env => by
+              rw [h0]
+              exact CellsCursor.head_loop sourceLookup targetLookup layout (h0 ▸ targetBlockLookup) hlg
+                env ρt,
+            wordsT, rawsT, SlowStep.refl inv⟩⟩
+        intro L hL
+        cases hb : e.back with
+        | false => simp
+        | true =>
+          rw [hb] at hback
+          have hle : e.target ≤ src := of_decide_eq_true hback.symm
+          obtain ⟨eoff, hsrcStart, heoffLe⟩ := start
+          have hotLe : 1 ≤ eoff := layout.mono hot hsrcStart hle
+          show 1 ≤ (decide (1 ≤ L)).toNat + 0
+          rw [decide_eq_true (by omega)]
+          simp
   · let stT : St :=
       { done := st.done, cur := st.next, params := [], acc := [],
         next := st.next + 1, fresh := st.fresh }
@@ -630,9 +920,9 @@ theorem edgeCells_star {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
     refine ⟨⟨off + st.next, []⟩, by simp [resolveEdge, resolveTgt, loc, bind, Except.bind, pure,
       Except.pure], [], tlbT, ρl, rfl, hblkT, by simp [hparT, stT, Lir.bindParams], ?_⟩
     rcases coercedJump_star (rest := rest) sourceLookup targetLookup layout held start hback
-        hentry targetBlockLookup hwca hCE hlT hoT hsup words raws hlive himm hvs
-        hfit hpw hlen hps inv with
-      ⟨c, ot, env', m', b', sl', li', -, hcost, hstar, hcur, hwords, hraws, hstep⟩ | hfail
+        hentry targetBlockLookup hwca hCE hlT hoT hboundSup hsup words raws hlive himm hvs
+        hfit hpw hlen hps hloopGuard inv with
+      ⟨c, ot, env', m', b', sl', li', hcost, hstar, hcur, hwords, hraws, hstep⟩ | hfail
     · exact .inl ⟨c, ot, env', m', b', sl', li',
         fun _ _ => Nat.le_trans hcost (Nat.le_add_left _ _), hstar, hcur, hwords, hraws, hstep⟩
     · exact .inr hfail

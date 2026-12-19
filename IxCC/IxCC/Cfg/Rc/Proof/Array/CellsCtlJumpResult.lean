@@ -274,7 +274,7 @@ theorem cells_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
     cursor, sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before.layout
   obtain ⟨bj, scope', ps, loEntry, loBody, bodyFirst, label, idEq, previous, lower,
     paramsEq, chargeRec, bodyLayout, savedSub, savedBelow, psLower, bodyLower, bodySlot, psUpper,
-    bodyNames, bodyVb, bodyRc⟩ := joins.lookup found
+    bodyNames, bodyVb, bodyRc, hbj⟩ := joins.lookup found
   let edge : Cfg.Edge := { target := bj, args, back := eo.charged }
   let block : Cfg.Block := { params, body := acc.reverse, term := .jump edge }
   have blockLookup : fd.blocks[source.blk]? = some block := by
@@ -351,7 +351,8 @@ theorem cells_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
   rcases CellsCursor.jump_step before.frame.lookup consumedBlock position finished rfl
       consumedTarget before.frame.env (facts.immT source.fn function before.frame.lookup)
       (facts.supply source.fn sourceFunction function sourceLookup before.frame.lookup)
-      frameArgs hfit' hpw hlen hps imm' wl' inv before.running callers with
+      frameArgs hfit' hpw hlen hps imm' wl'
+      (fun _ _ _ _ h0 => absurd h0 (Nat.ne_of_gt hbj)) inv before.running callers with
     ⟨cost, offset, env', mem', bump', slots', lists', costBound, trace, nextCursor, nextEnv,
       step⟩ | failure
   · let after : Cfg.Frame := { source with
@@ -362,7 +363,8 @@ theorem cells_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
     have restored : At F P after (Own.bindAll eo.env eo.params vs) (eo.after resto) eo.body
         .leaf := by
       refine ⟨fd, _, ps, [], bj + 1, bodyFirst, loBody, slotBase, lookup, sourceRange, bodyLayout,
-        rfl, ?_, ?_, bodySlot, SlotSub.leaf slotBase _, bodyNames, bodyVb, bodyRc, ?_⟩
+        rfl, ?_, ?_, ⟨bodySlot, loSlot.2.1, Nat.zero_lt_succ _⟩, SlotSub.leaf slotBase _, bodyNames,
+        bodyVb, bodyRc, ?_⟩
       · rw [paramsEq]; exact Cfg.Proof.Sub.bindAll savedSub _ _
       · apply Cfg.Proof.below_bindAll
           (fun y value hy => Nat.lt_of_lt_of_le (savedBelow y value hy) bodyLower) ?_ vs
@@ -385,7 +387,7 @@ theorem cells_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
             (previous.agree agree) bodyLower paramsEq (fun _ => recCase)
             (by simpa [recCase] using bodyLayout)
             (fun y value hy => by rw [agree y (savedBelow y value hy)]; exact savedSub y value hy)
-            savedBelow psLower bodyLower bodySlot psUpper bodyNames bodyVb bodyRc
+            savedBelow psLower bodyLower bodySlot psUpper bodyNames bodyVb bodyRc hbj
           simpa [recCase] using self
     have compatible := before.frame.compatible.args (edge_live consumedBlock member) frameArgs
     have bounded := before.frame.bounded.args args frameArgs

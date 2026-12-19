@@ -19,7 +19,7 @@ theorem At.jump {F : Fir.Program} {P : Program} {fr : Frame} {ρ : Own.Env}
     env, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := stateRel
   obtain ⟨bj, scope', ps, loEntry, loBody, bodyFirst, label, idEq, previous, lower,
     paramsEq, chargeRec, bodyLayout, savedSub, savedBelow, psLower, bound, bodySlot, psUpper,
-    bodyNames, bodyVb, bodyRc⟩ := joins.lookup found
+    bodyNames, bodyVb, bodyRc, hbj⟩ := joins.lookup found
   simp only [skeleton, Impl] at layout
   simp only [skeleton, spine] at cursor
   obtain ⟨term, targetBlock⟩ := Cfg.Proof.impl_head bodyLayout
@@ -35,7 +35,7 @@ theorem At.jump {F : Fir.Program} {P : Program} {fr : Frame} {ρ : Own.Env}
     rw [Cfg.Proof.takeEdge_eq targetBlock (Cfg.Proof.evalArgs_sub env values) length]
     simp [after]
   · refine ⟨fd, _, ps, [], bj + 1, bodyFirst, loBody, slotBase, lookup, range, bodyLayout, rfl,
-      ?_, ?_, bodySlot, SlotSub.leaf slotBase _, bodyNames, bodyVb, bodyRc, ?_⟩
+      ?_, ?_, ⟨bodySlot, loSlot.2.1, Nat.zero_lt_succ _⟩, SlotSub.leaf slotBase _, bodyNames, bodyVb, bodyRc, ?_⟩
     · rw [paramsEq]
       exact Cfg.Proof.Sub.bindAll savedSub _ _
     · apply Cfg.Proof.below_bindAll (fun y v hy => Nat.lt_of_lt_of_le (savedBelow y v hy) bound) ?_ vs
@@ -59,7 +59,7 @@ theorem At.jump {F : Fir.Program} {P : Program} {fr : Frame} {ρ : Own.Env}
           (previous.agree agree) bound paramsEq (fun _ => recCase)
           (by simpa [recCase] using bodyLayout)
           (fun y v hy => by rw [agree y (savedBelow y v hy)]; exact savedSub y v hy)
-          savedBelow psLower bound bodySlot psUpper bodyNames bodyVb bodyRc
+          savedBelow psLower bound bodySlot psUpper bodyNames bodyVb bodyRc hbj
         simpa [recCase] using self
 
 

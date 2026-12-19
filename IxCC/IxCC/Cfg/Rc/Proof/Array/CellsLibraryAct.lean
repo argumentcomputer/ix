@@ -1060,7 +1060,8 @@ theorem lib_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
   let env := Own.bindAll .leaf ps values
   obtain ⟨callee, prior, targetEnv, offset, entered, binding, trace, cursor⟩ :=
     CellsCursor.enter consumedLookup targetLookup layout entryBlock env words wordArity mem context
-      callers (fun pa pb _ hne0 hbr0 _ => False.elim (hung pa pb hne0 hbr0))
+      callers (fun pa pb _ hne0 hbr0 _ => False.elim (hung.1 pa pb hne0 hbr0))
+      (fun hlg _ _ => False.elim (hung.2 consumedFd _ entryBlock hlg))
   have psEq : ({ block with body := entryBody } : Cfg.Block).params.map Prod.fst = ps := params
   rw [psEq] at binding
   have hvw : (libTablesOf F P pairs slow).varWidth f = (cellsL F P).varWidth f :=

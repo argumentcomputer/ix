@@ -1329,7 +1329,30 @@ structure PtrEqEntry where
   /-- Parameter indices (`< prefixLen + 2`) that are owned, tagged, and not guaranteed immediate,
   so they must be released via `l.decWrapper` on the fast-path block before returning `true`. -/
   ownedTaggedIdx : List Nat
+  /-- Whether the FIR body contains a syntactic self-tail call `.tcall fid _`, enabling the
+  loop-header guard at Block `1` so both entry and self-tail-call backedges hit `ptrEq`. -/
+  hasSelfTail : Bool := false
   deriving DecidableEq, Repr, Inhabited
+
+mutual
+/-- Whether `c` contains a syntactic self-tail call `.tcall fid _`. -/
+def codeHasSelfTail (fid : FunId) : Code → Bool
+  | .tcall g _ => g == fid
+  | .bind _ _ k => codeHasSelfTail fid k
+  | .jp _ _ _ b k => codeHasSelfTail fid b || codeHasSelfTail fid k
+  | .case _ alts d => altsHasSelfTail fid alts || optHasSelfTail fid d
+  | .ret _ | .jmp _ _ | .trap => false
+
+/-- Whether any arm body in `alts` contains a syntactic self-tail call `.tcall fid _`. -/
+def altsHasSelfTail (fid : FunId) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => codeHasSelfTail fid b || altsHasSelfTail fid rest
+
+/-- Whether an optional default body contains a syntactic self-tail call `.tcall fid _`. -/
+def optHasSelfTail (fid : FunId) : Option Code → Bool
+  | none => false
+  | some c => codeHasSelfTail fid c
+end
 
 /-- Whether `k` is a non-reserved, non-`Nat` constructor registered in `F.ctorInfo?`. -/
 def ctorKeyValidNonNat (F : Fir.Program) (k : CtorKey) : Bool :=
@@ -1432,6 +1455,7 @@ def buildEntry? (F : Fir.Program) (effL : Raw.ArrLayout) (borrows : Own.Plain.Bo
                         trueCtor := cand.trueCtor
                         trueTag := tag
                         ownedTaggedIdx := ownedIdx
+                        hasSelfTail := codeHasSelfTail cand.fid fd.body
                       }
             | _ => none
         | _ => none
@@ -1474,30 +1498,86 @@ def decStmts (decWrap : Lir.FunId) (baseReg : Lir.VReg) (params : List Lir.VReg)
 def shiftBlock (b : Lir.Block) : Lir.Block :=
   { b with term := Inline.relabelTerm (· + 2) b.term }
 
-/-- Prepend the certified 2-block `ptrEq` entry guard to a LIR source function `fn` using `baseReg`
-as the starting register for any dummy release-call destinations on Block `1`:
-- Block `0`: `br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩`
-- Block `1` (`cold := true`): optional `l.decWrapper` calls on `e.ownedTaggedIdx`, then
-  `ret [.imm (Rt.ctor0Word e.trueTag)]`
-- Blocks `2 ..`: original blocks shifted by `+2`. -/
+/-- Whether `fn` has an unmerged self-loop entry stub at Block `0` jumping directly to Block `1`
+with `fn.params.map .v` and a matching-arity Block `1` loop header. -/
+def isLoopEntry (fn : Lir.Func) : Bool :=
+  match fn.blocks[0]?, fn.blocks[1]? with
+  | some b0, some b1 =>
+    b0.params.isEmpty && b0.body.isEmpty && !b0.cold &&
+    b1.params.length == fn.params.length &&
+    match b0.term with
+    | .jump e => e.target == 1 && e.args == fn.params.map Lir.Arg.v
+    | _ => false
+  | _, _ => false
+
+/-- Whether `e` uses the loop-header guard layout (Block `1` guard hit on both function entry and
+every self-tail-call backedge) on `fn`. -/
+def isLoopGuard (e : PtrEqEntry) (fn : Lir.Func) : Bool :=
+  e.hasSelfTail && isLoopEntry fn
+
+/-- Relabel target for the loop-header guard layout: fixes `0` (entry stub) and `1` (loop header),
+and shifts `k ≥ 2` to `k + 2`. -/
+def shiftLoopTarget (t : Lir.Label) : Lir.Label :=
+  if t ≤ 1 then t else t + 2
+
+/-- Shift every outgoing edge target of a block for the loop-header guard layout. -/
+def shiftLoopBlock (b : Lir.Block) : Lir.Block :=
+  { b with term := Inline.relabelTerm shiftLoopTarget b.term }
+
+/-- Instrument a LIR source function `fn` with a certified `ptrEq` guard using `baseReg`:
+- When `isLoopGuard e fn = true` (self-tail-recursive function with unmerged loop header at Block `1`):
+  - Block `0`: original entry jump `jump ⟨1, fn.params.map .v⟩`
+  - Block `1`: loop-header guard `br .eq .w64 (.v ga) (.v gb) ⟨2, []⟩ ⟨3, gparams.map .v⟩`
+    with fresh parameters `gparams = [baseReg, ..., baseReg + n - 1]` (hit on both entry and
+    every self-tail-call backedge!)
+  - Block `2` (`cold := true`): optional `l.decWrapper` calls on `e.ownedTaggedIdx`, then
+    `ret [.imm (Rt.ctor0Word e.trueTag)]`
+  - Blocks `3 ..`: original blocks `1 ..` shifted via `shiftLoopBlock` (preserving `1 ↦ 1`).
+- Otherwise (non-self-tail or merged entry):
+  - Block `0`: `br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩`
+  - Block `1` (`cold := true`): optional `l.decWrapper` calls on `e.ownedTaggedIdx`, then
+    `ret [.imm (Rt.ctor0Word e.trueTag)]`
+  - Blocks `2 ..`: original blocks shifted by `+2`. -/
 def instrumentFuncAtBase (l : Layout) (e : PtrEqEntry) (baseReg : Lir.VReg)
     (fn : Lir.Func) : Lir.Func :=
   if fn.blocks.isEmpty then fn
   else
     match fn.params.drop e.prefixLen with
     | [pa, pb] =>
-      let b0 : Lir.Block :=
-        { params := []
-          body := #[]
-          term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩
-          cold := false }
-      let b1 : Lir.Block :=
-        { params := []
-          body := (decStmts l.decWrapper baseReg fn.params e.ownedTaggedIdx).toArray
-          term := .ret [.imm (Rt.ctor0Word e.trueTag)]
-          cold := true }
-      let shifted := fn.blocks.toList.map shiftBlock
-      { fn with blocks := (b0 :: b1 :: shifted).toArray }
+      if isLoopGuard e fn then
+        match fn.blocks.toList with
+        | b0 :: rest =>
+          let n := fn.params.length
+          let gparams := (List.range n).map (baseReg + ·)
+          let ga := baseReg + e.prefixLen
+          let gb := baseReg + e.prefixLen + 1
+          let decBase := baseReg + n
+          let guardBlk : Lir.Block :=
+            { params := gparams
+              body := #[]
+              term := .br .eq .w64 (.v ga) (.v gb) ⟨2, []⟩ ⟨3, gparams.map .v⟩
+              cold := false }
+          let fastBlk : Lir.Block :=
+            { params := []
+              body := (decStmts l.decWrapper decBase gparams e.ownedTaggedIdx).toArray
+              term := .ret [.imm (Rt.ctor0Word e.trueTag)]
+              cold := true }
+          let shifted := rest.map shiftLoopBlock
+          { fn with blocks := (b0 :: guardBlk :: fastBlk :: shifted).toArray }
+        | [] => fn
+      else
+        let b0 : Lir.Block :=
+          { params := []
+            body := #[]
+            term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩
+            cold := false }
+        let b1 : Lir.Block :=
+          { params := []
+            body := (decStmts l.decWrapper baseReg fn.params e.ownedTaggedIdx).toArray
+            term := .ret [.imm (Rt.ctor0Word e.trueTag)]
+            cold := true }
+        let shifted := fn.blocks.toList.map shiftBlock
+        { fn with blocks := (b0 :: b1 :: shifted).toArray }
     | _ => fn
 
 /-- Prepend the certified 2-block `ptrEq` entry guard to `fn` using `Inline.freshBase fn`. -/
@@ -1528,7 +1608,11 @@ def instrumentFuncs (l : Layout) (plan : List PtrEqEntry) (funcs : List Lir.Func
   unfold instrumentFuncAtBase
   split
   · rfl
-  · split <;> rfl
+  · split
+    · split
+      · split <;> rfl
+      · rfl
+    · rfl
 
 @[simp] theorem instrumentFuncAtBase_conv (l : Layout) (e : PtrEqEntry) (baseReg : Lir.VReg)
     (fn : Lir.Func) :
@@ -1536,7 +1620,11 @@ def instrumentFuncs (l : Layout) (plan : List PtrEqEntry) (funcs : List Lir.Func
   unfold instrumentFuncAtBase
   split
   · rfl
-  · split <;> rfl
+  · split
+    · split
+      · split <;> rfl
+      · rfl
+    · rfl
 
 @[simp] theorem instrumentFuncAtBase_results (l : Layout) (e : PtrEqEntry) (baseReg : Lir.VReg)
     (fn : Lir.Func) :
@@ -1544,7 +1632,11 @@ def instrumentFuncs (l : Layout) (plan : List PtrEqEntry) (funcs : List Lir.Func
   unfold instrumentFuncAtBase
   split
   · rfl
-  · split <;> rfl
+  · split
+    · split
+      · split <;> rfl
+      · rfl
+    · rfl
 
 @[simp] theorem instrumentFunc_params (l : Layout) (e : PtrEqEntry) (fn : Lir.Func) :
     (instrumentFunc l e fn).params = fn.params :=

@@ -13,8 +13,8 @@ theorem Joins.extend {limit slotBase self lo : Nat} {ctors : List Lam.CtorInfo}
     Joins limit ctors slotBase B self target lo scope saved := by
   induction h with
   | nil => exact .nil
-  | cons tail bound params charge layout env below lower bodySlot boundBody upper scopedNames vb rc ih =>
-    exact .cons ih bound params charge layout (env.trans sub) below lower bodySlot boundBody upper scopedNames vb rc
+  | cons tail bound params charge layout env below lower bodySlot boundBody upper scopedNames vb rc hbj ih =>
+    exact .cons ih bound params charge layout (env.trans sub) below lower bodySlot boundBody upper scopedNames vb rc hbj
 
 theorem At.extend {F : Fir.Program} {P : Program} {fr : Frame} {ρ target : Own.Env}
     {saved : List Own.Plain.JEntry} {code : Own.Plain.Code} {slots : Src.NatMap Own.RVal}
