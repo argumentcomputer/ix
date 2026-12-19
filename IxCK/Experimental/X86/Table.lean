@@ -3,7 +3,7 @@ module
 @[expose] public section
 
 /-!
-# Pure Open-Addressed `Array`-Backed Hash Tables (`IxCK.Kernel.X86.Table`)
+# Pure Open-Addressed `Array`-Backed Hash Tables (`IxCK.Experimental.X86.Table`)
 
 Zero-`USize`, zero-`Std.HashMap`, zero-`String`-literal, zero-`panic!` open-addressed
 hash tables backed by contiguous `Array UInt32` and `Array UInt64` buffers.
@@ -20,7 +20,7 @@ Designed for `IxCC-x86 --rc on --opt --nat-cells`:
 
 set_option autoImplicit false
 
-namespace Ix.Kernel.X86
+namespace Ix.Experimental.X86
 
 /-- Primitive `Nat.beq`-backed equality helpers (avoids `instBEqOfDecidableEq` / `BitVec.decEq`
 typeclass chains during ANF inlining while lowering to identical 1-instruction x86-64 `cmp`). -/
@@ -509,4 +509,4 @@ def insert (m : ShardedMap64) (k : UInt64) (v : UInt32) : ShardedMap64 :=
 
 end ShardedMap64
 
-end Ix.Kernel.X86
+end Ix.Experimental.X86

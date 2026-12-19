@@ -1,11 +1,11 @@
 module
 
-public import IxCK.Kernel.X86.Table
+public import IxCK.Experimental.X86.Table
 
 @[expose] public section
 
 /-!
-# Arena-Indexed, Hash-Consed DAG Representation (`IxCK.Kernel.X86.Arena`)
+# Arena-Indexed, Hash-Consed DAG Representation (`IxCK.Experimental.X86.Arena`)
 
 Pure, total, `USize`-free, `String`-free, Structure-of-Arrays (SoA) DAG arena for
 universe levels, kernel expressions, and dense-indexed global environments.
@@ -30,7 +30,7 @@ Key properties for `IxCC-x86 --rc on --opt --nat-cells`:
 
 set_option autoImplicit false
 
-namespace Ix.Kernel.X86
+namespace Ix.Experimental.X86
 
 local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
 local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
@@ -1756,4 +1756,4 @@ def mkProj (env : EnvX) (structCid fieldIdx : UInt32) (sub : ExprId) : EnvX × E
 
 end EnvX
 
-end Ix.Kernel.X86
+end Ix.Experimental.X86

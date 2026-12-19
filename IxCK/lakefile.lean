@@ -166,3 +166,12 @@ lean_lib IxCK.Fixtures where
   srcDir := ".."
   roots := #[`IxCK.Fixtures]
   globs := #[.submodules `IxCK.Fixtures]
+
+/-- Experimental, unproved x86-64 arena-indexed checker prototype and unmodified
+kernel bridges (`IxCK/Experimental/X86`). Explicitly outside the certified
+`IxCK.Kernel` library tree and not a default certified target: no certified
+`IxCK.Kernel` module imports `IxCK.Experimental.*`. -/
+lean_lib IxCK.Experimental where
+  srcDir := ".."
+  roots := #[`IxCK.Experimental.X86]
+  globs := #[.andSubmodules `IxCK.Experimental.X86]

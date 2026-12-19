@@ -1,31 +1,31 @@
 module
 
-public import IxCK.Kernel.Checker.CachedFinal
+public import IxCK.Kernel.Checker.Native
 
 @[expose] public section
 
 /-!
-# Placed 7-Root ABI and Zero-Trust-Gap Full-Declaration `CFK1` Codec for `CachedFinal`
+# Placed 7-Root ABI and Zero-Trust-Gap Full-Declaration `CFK1` Codec for `Native`
 
 Designed to compile cleanly through `IxCC` x86-64 (`--nat-cells` with
 `produceAnfDictSpec` + certified `PtrEqReflect` + `.packed` arrays +
 `mprotect(PROT_READ)` immortal `PhaseAEnv`):
 
-1. `cachedFinalEnvEmpty (capHint : Nat) : PhaseAEnv`
-2. `cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv`
-3. `cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat`
-4. `cachedFinalSelfTest (caseId : Nat) : Nat`
-5. `cachedFinalWorkerCacheEmpty (small : Nat) : WorkerCache .anon`
-6. `cachedFinalCheckBatchCached (env : PhaseAEnv) (cache : WorkerCache .anon) (lo : Nat) (hi : Nat) (fuel : Nat) : WorkerBatchRes`
-7. `cachedFinalEnvTaskCount (env : PhaseAEnv) : Nat`
+1. `nativeEnvEmpty (capHint : Nat) : PhaseAEnv`
+2. `nativeEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv`
+3. `nativeCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat`
+4. `nativeSelfTest (caseId : Nat) : Nat`
+5. `nativeWorkerCacheEmpty (small : Nat) : WorkerCache .anon`
+6. `nativeCheckBatchCached (env : PhaseAEnv) (cache : WorkerCache .anon) (lo : Nat) (hi : Nat) (fuel : Nat) : WorkerBatchRes`
+7. `nativeEnvTaskCount (env : PhaseAEnv) : Nat`
 
 Security & ZFC Soundness Properties:
 - **Zero untrusted Phase-A trust gap**: every `basisDecl`, `quotDecl`, `indDecl`,
   `axiomDecl`, compiler-trust `opaqueDecl`, and `natOp`/`natDivMod` `defnDecl` is
-  checked synchronously inside certified Phase A via `checkDeclCachedFinalSeq`.
-- **No in-band test shortcut**: `cachedFinalEnvAddBatch` always runs the full
+  checked synchronously inside certified Phase A via `checkDeclNativeSeq`.
+- **No in-band test shortcut**: `nativeEnvAddBatch` always runs the full
   `CFK1` decoder; built-in self-test chunks live exclusively inside
-  `cachedFinalSelfTest` as genuine full `CFK1` payloads.
+  `nativeSelfTest` as genuine full `CFK1` payloads.
 - **Step-exact capability & cache monotonicity**: each `HDeclTask` captures the
   Phase-A `(hasNat, hasStr, hasPUnit, natOpCount)` snapshot at its insertion
   point so Phase B cannot observe future literal-support or `natOp` definitions
@@ -73,7 +73,7 @@ structure HDeclTask (md : Mode) where
   deriving Inhabited
 
 /-- Immutable Phase-A environment sealed with `mprotect(PROT_READ)` before Phase B.
-Phase B (`cachedFinalCheckBatch`) reads only `ctx`, `natOpCount`, `tasks`, and `failed`;
+Phase B (`nativeCheckBatch`) reads only `ctx`, `natOpCount`, `tasks`, and `failed`;
 `indCache`/`lc`/`uc` are kept warm across Phase-A chunks to accelerate synchronous
 inductive checking without per-chunk cache allocations. -/
 structure PhaseAEnv where
@@ -723,7 +723,7 @@ def checkHDeclPairCachedExpected {md : Mode} (fuel : Nat) (preAnnotated : Bool)
         if !hAllLevelParamsDefined lps tyA || !hexprEqFO tyA expectedTyH then .ok false c1
         else checkHDeclTyPostExpected fuel valPreAnnotated isThm checkValEq ctx limit lps tyA valH expectedValH c1
 
-/-- Transient chunk-local state for `cachedFinalEnvAddBatch` (caches are NOT kept in `PhaseAEnv`). -/
+/-- Transient chunk-local state for `nativeEnvAddBatch` (caches are NOT kept in `PhaseAEnv`). -/
 structure CfkPhaseAWork where
   ok         : Bool
   ctx        : FinalHEnv .anon
@@ -752,7 +752,7 @@ structure CfkPhaseAWork where
     keyListContainsFO natOpNames cv.name || keyListContainsFO natDivModNames cv.name
   | _ => false
 
-/-- Run one full declaration synchronously in Phase A via `checkDeclCachedFinalSeq`
+/-- Run one full declaration synchronously in Phase A via `checkDeclNativeSeq`
 (dropping the unused `Env.consts` list so Phase A retains zero redundant list nodes
 and preserving linear RC=1 ownership of `ctx`, `cache`, `lc`, and `uc`). -/
 def cfkRunSyncDecl (ev : Evidences .anon) (w : CfkPhaseAWork) (d : Declaration .anon)
@@ -760,7 +760,7 @@ def cfkRunSyncDecl (ev : Evidences .anon) (w : CfkPhaseAWork) (d : Declaration .
   match w with
   | ⟨_, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, _⟩ =>
     let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
-    match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+    match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
     | .error _ => cfkFailWork nextPos
     | .ok st1 =>
       let natOpCount' := if cfkIsNatOpDefnDecl d then natOpCount + 1 else natOpCount
@@ -972,7 +972,7 @@ def cfkProcessDeclsGo (ws : Array UInt32) (nWords : Nat)
 /-! ## The 7 Exported Placed ABI Roots -/
 
 /-- Root 1: allocate an empty `PhaseAEnv` sized for `capHint` constants. -/
-def cachedFinalEnvEmpty (capHint : Nat) : PhaseAEnv :=
+def nativeEnvEmpty (capHint : Nat) : PhaseAEnv :=
   let cap := FinalHEnv.nextPow2Loop 26 (capHint * 2 + 16) 256
   let small := Nat.ble capHint 64
   let indCache :=
@@ -984,10 +984,10 @@ def cachedFinalEnvEmpty (capHint : Nat) : PhaseAEnv :=
    indCache, lc, uc, false⟩
 
 /-- Root 2: decode one full-declaration `CFK1` `Array UInt32` chunk (`byteLen` valid bytes),
-synchronously verify all non-parallel declarations in Phase A via `checkDeclCachedFinalSeq`,
+synchronously verify all non-parallel declarations in Phase A via `checkDeclNativeSeq`,
 and queue verified-hint parallel Phase-B tasks into `env`. Always runs full `CFK1` decoding
 (zero in-band test shortcut). -/
-def cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv :=
+def nativeEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv :=
   match env with
   | ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩ =>
     if failed then cfkFailEnv
@@ -1047,7 +1047,7 @@ def cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : N
     { ctx with hasNat := t.hasNat, hasStr := t.hasStr,
                hasPUnit := t.hasPUnit, natOps := effNatOps }
 
-/-- Result returned by `cachedFinalCheckBatchCached`, threading the worker's
+/-- Result returned by `nativeCheckBatchCached`, threading the worker's
 persistent `WorkerCache` back to the host across Phase-B slices so IxCC does not
 run `rt_dec(cache)` at every slice boundary. -/
 structure WorkerBatchRes where
@@ -1091,7 +1091,7 @@ def checkBatchLoopKeep (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
 /-- Root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env` using one
 warm thread-local `WorkerCache`. Returns `hi - lo` on 100% accept, or
 `0x80000000 + failedIdx` on first rejection/error. -/
-def cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
+def nativeCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
   if env.failed then cfCheckErrBit
   else
     let hiClamped := if Nat.ble env.tasks.size hi then env.tasks.size else hi
@@ -1109,7 +1109,7 @@ def cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) :
 
 /-- Root 5: allocate a persistent per-worker Phase-B `WorkerCache` (`small = 0` for
 full Mathlib/InitStd slices, non-zero for tiny `--verify-mprotect` batches). -/
-def cachedFinalWorkerCacheEmpty (small : Nat) : WorkerCache .anon :=
+def nativeWorkerCacheEmpty (small : Nat) : WorkerCache .anon :=
   if Nat.beq small 0 then
     ⟨CheckCache.empty 16384 32768 32768 8192, 0⟩
   else
@@ -1118,7 +1118,7 @@ def cachedFinalWorkerCacheEmpty (small : Nat) : WorkerCache .anon :=
 /-- Root 6: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env`,
 threading a persistent worker-local `WorkerCache` across slices and returning
 `⟨result, wc'⟩` without per-slice `rt_dec(cache)` teardown. -/
-def cachedFinalCheckBatchCached (env : PhaseAEnv) (cache : WorkerCache .anon)
+def nativeCheckBatchCached (env : PhaseAEnv) (cache : WorkerCache .anon)
     (lo : Nat) (hi : Nat) (fuel : Nat) : WorkerBatchRes :=
   if env.failed then ⟨cfCheckErrBit, cache⟩
   else
@@ -1129,10 +1129,10 @@ def cachedFinalCheckBatchCached (env : PhaseAEnv) (cache : WorkerCache .anon)
 
 /-- Root 7: return the exact number of Phase-B tasks queued in `env`, or
 `cfCheckErrBit` if `env.failed = true`. -/
-def cachedFinalEnvTaskCount (env : PhaseAEnv) : Nat :=
+def nativeEnvTaskCount (env : PhaseAEnv) : Nat :=
   if env.failed then cfCheckErrBit else env.tasks.size
 
-/-- Genuine full `CFK1` chunk for `cachedFinalSelfTest`:
+/-- Genuine full `CFK1` chunk for `nativeSelfTest`:
 - `valid = 1`: `mode = 2` polymorphic identity `∀ (A : Prop), A → A := λ (A : Prop) (x : A), x`
 - `valid = 0`: `mode = 1` adversarial ill-typed `Prop : Prop := Prop` (must reject in Phase B!) -/
 def cfSelfTestChunk (valid : UInt32) : Array UInt32 :=
@@ -1154,26 +1154,26 @@ def cfSelfTestChunk (valid : UInt32) : Array UInt32 :=
     w
 
 /-- Root 4: standalone grounded `Nat → Nat` self-test exercising the full Phase-A `CFK1`
-decoder + Phase-B `cachedFinalCheckBatch` pipeline (zero shortcut):
+decoder + Phase-B `nativeCheckBatch` pipeline (zero shortcut):
 - `caseId = 0`: valid polymorphic identity check → `1`
 - `caseId = 1`: adversarial ill-typed check (`Prop : Prop := Prop`) → `0` (must reject!)
 - `caseId = 2`: corrupt `CFK1` magic check → `1` (must flag `env.failed = true`) -/
-def cachedFinalSelfTest (caseId : Nat) : Nat :=
+def nativeSelfTest (caseId : Nat) : Nat :=
   let fuel : Nat := 100000
   if Nat.beq caseId 0 then
-    let env0 := cachedFinalEnvEmpty 16
-    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 1) 176
-    let r := cachedFinalCheckBatch env1 0 1 fuel
+    let env0 := nativeEnvEmpty 16
+    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 1) 176
+    let r := nativeCheckBatch env1 0 1 fuel
     if Nat.beq r 1 then 1 else 0
   else if Nat.beq caseId 1 then
-    let env0 := cachedFinalEnvEmpty 16
-    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 0) 104
-    let r := cachedFinalCheckBatch env1 0 1 fuel
+    let env0 := nativeEnvEmpty 16
+    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 0) 104
+    let r := nativeCheckBatch env1 0 1 fuel
     if Nat.ble cfCheckErrBit r then 0 else 1
   else
-    let env0 := cachedFinalEnvEmpty 16
+    let env0 := nativeEnvEmpty 16
     let bad := (((Array.emptyWithCapacity 4).push (0xDEADBEEF : UInt32)).push 1).push 1 |>.push 1
-    let env1 := cachedFinalEnvAddBatch env0 bad 16
+    let env1 := nativeEnvAddBatch env0 bad 16
     if env1.failed then 1 else 0
 
 end Ix.Kernel

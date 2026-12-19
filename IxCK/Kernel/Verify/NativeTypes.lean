@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.CachedFinalTypes
+public import IxCK.Kernel.Checker.NativeTypes
 public import IxCK.Kernel.Verify.SubstFast
 public import IxCK.Kernel.Verify.EqFast
 public import IxCK.Kernel.Verify.KeyTrie
@@ -14,7 +14,7 @@ set_option linter.unusedSimpArgs false
 public section
 
 /-!
-# Soundness and exact erasure specifications for `IxCK/Kernel/Checker/CachedFinalTypes.lean`
+# Soundness and exact erasure specifications for `IxCK/Kernel/Checker/NativeTypes.lean`
 
 Establishes:
 1. Soundness and reflexivity of zero-allocation byte/key equality (`keyEqArr`, `addressEqArr`,

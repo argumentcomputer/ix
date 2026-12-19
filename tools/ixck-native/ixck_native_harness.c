@@ -1,18 +1,18 @@
 /*
  * Production Option-A C11 + pthread `mprotect(PROT_READ)` host runner for
- * IxCC-x86 (`--nat-cells`) compiled `CachedFinal` (`ixck-x86`).
+ * IxCC-x86 (`--nat-cells`) compiled `Native` (`ixck-native`).
  *
  * 7-root placed ABI (`-DIXCC_NAT_CELLS`):
- *   - `cx_cached_final_env_empty.placed(region, cap_tagged) -> PhaseAEnv`
- *   - `cx_cached_final_env_add_batch.placed(region, env, words_arr, byte_len_tagged) -> PhaseAEnv`
- *   - `cx_cached_final_check_batch.placed(region, env, lo_tagged, hi_tagged, fuel_tagged) -> Nat`
+ *   - `cx_native_env_empty.placed(region, cap_tagged) -> PhaseAEnv`
+ *   - `cx_native_env_add_batch.placed(region, env, words_arr, byte_len_tagged) -> PhaseAEnv`
+ *   - `cx_native_check_batch.placed(region, env, lo_tagged, hi_tagged, fuel_tagged) -> Nat`
  *       returns `hi - lo` on 100% accept, or `0x80000000 + failedIdx` on first rejection/error
- *   - `cx_cached_final_selftest.placed(region, case_tagged) -> Nat`
+ *   - `cx_native_self_test.placed(region, case_tagged) -> Nat`
  *       `case 0`: valid polyId -> `1`; `case 1`: adversarial reject -> `0`;
  *       `case 2`: corrupt CFK1 magic -> `1`
- *   - `cx_cached_final_worker_cache_empty.placed(region, small_tagged) -> WorkerCache`
- *   - `cx_cached_final_check_batch_cached.placed(region, env, cache, lo, hi, fuel) -> WorkerBatchRes`
- *   - `cx_cached_final_env_task_count.placed(region, env) -> Nat`
+ *   - `cx_native_worker_cache_empty.placed(region, small_tagged) -> WorkerCache`
+ *   - `cx_native_check_batch_cached.placed(region, env, cache, lo, hi, fuel) -> WorkerBatchRes`
+ *   - `cx_native_env_task_count.placed(region, env) -> Nat`
  *       returns exact queued task count, or `0x80000000` if `env.failed = true`
  *
  * Exit codes (single-file mode):
@@ -22,11 +22,11 @@
  *   4          PARTIAL (--max-chunks cap set; refuses exit 0)
  *   10 + st    IxCC runtime trap (11=heap, 12=stack, 13=natOverflow, 14=trap)
  *
- * Build (recommended via Makefile fail-closed self-certification target `ixck-x86`):
+ * Build (recommended via Makefile fail-closed self-certification target `ixck-native`):
  *   cc -O2 -std=c11 -Wall -Wextra -Werror -pthread -DIXCC_NAT_CELLS \
- *      tools/ixck-cached-final/ixck_cached_final_harness.c \
- *      tools/ixck-cached-final/ixe_loader.c \
- *      ixck_cached_final.o -o ixck-x86
+ *      tools/ixck-native/ixck_native_harness.c \
+ *      tools/ixck-native/ixe_loader.c \
+ *      ixck_native.o -o ixck-native
  */
 
 #define _GNU_SOURCE
@@ -59,44 +59,44 @@ extern cx_result cx_drop(void *region, uint64_t word);
 
 #ifdef IXCC_NAT_CELLS
 extern cx_result cx_cf_env_empty_placed(void *region, uint64_t cap_tagged)
-    __asm__("cx_cached_final_env_empty.placed");
+    __asm__("cx_native_env_empty.placed");
 extern cx_result cx_cf_env_add_batch_placed(void *region, uint64_t env_word,
                                             uint64_t words_arr, uint64_t byte_len_tagged)
-    __asm__("cx_cached_final_env_add_batch.placed");
+    __asm__("cx_native_env_add_batch.placed");
 extern cx_result cx_cf_check_batch_placed(void *region, uint64_t env_word,
                                           uint64_t lo_tagged, uint64_t hi_tagged,
                                           uint64_t fuel_tagged)
-    __asm__("cx_cached_final_check_batch.placed");
+    __asm__("cx_native_check_batch.placed");
 extern cx_result cx_cf_selftest_placed(void *region, uint64_t case_tagged)
-    __asm__("cx_cached_final_selftest.placed");
+    __asm__("cx_native_self_test.placed");
 extern cx_result cx_cf_worker_cache_empty_placed(void *region, uint64_t small_tagged)
-    __asm__("cx_cached_final_worker_cache_empty.placed");
+    __asm__("cx_native_worker_cache_empty.placed");
 extern cx_result cx_cf_check_batch_cached_placed(void *region, uint64_t env_word,
                                                  uint64_t cache_word, uint64_t lo_tagged,
                                                  uint64_t hi_tagged, uint64_t fuel_tagged)
-    __asm__("cx_cached_final_check_batch_cached.placed");
+    __asm__("cx_native_check_batch_cached.placed");
 extern cx_result cx_cf_env_task_count_placed(void *region, uint64_t env_word)
-    __asm__("cx_cached_final_env_task_count.placed");
+    __asm__("cx_native_env_task_count.placed");
 #else
 extern cx_result cx_cf_env_empty_placed(void *region, uint64_t cap_tagged)
-    __asm__("cx_cached_final_env_empty");
+    __asm__("cx_native_env_empty");
 extern cx_result cx_cf_env_add_batch_placed(void *region, uint64_t env_word,
                                             uint64_t words_arr, uint64_t byte_len_tagged)
-    __asm__("cx_cached_final_env_add_batch");
+    __asm__("cx_native_env_add_batch");
 extern cx_result cx_cf_check_batch_placed(void *region, uint64_t env_word,
                                           uint64_t lo_tagged, uint64_t hi_tagged,
                                           uint64_t fuel_tagged)
-    __asm__("cx_cached_final_check_batch");
+    __asm__("cx_native_check_batch");
 extern cx_result cx_cf_selftest_placed(void *region, uint64_t case_tagged)
-    __asm__("cx_cached_final_selftest");
+    __asm__("cx_native_self_test");
 extern cx_result cx_cf_worker_cache_empty_placed(void *region, uint64_t small_tagged)
-    __asm__("cx_cached_final_worker_cache_empty");
+    __asm__("cx_native_worker_cache_empty");
 extern cx_result cx_cf_check_batch_cached_placed(void *region, uint64_t env_word,
                                                  uint64_t cache_word, uint64_t lo_tagged,
                                                  uint64_t hi_tagged, uint64_t fuel_tagged)
-    __asm__("cx_cached_final_check_batch_cached");
+    __asm__("cx_native_check_batch_cached");
 extern cx_result cx_cf_env_task_count_placed(void *region, uint64_t env_word)
-    __asm__("cx_cached_final_env_task_count");
+    __asm__("cx_native_env_task_count");
 #endif
 
 /* Context block offsets matching `IxCC/Rt/Layout.lean` (`ctx = region + 64`). */
@@ -106,7 +106,7 @@ extern cx_result cx_cf_env_task_count_placed(void *region, uint64_t env_word)
 /* BigNat limb-array header tag (`IxCC.X86.ELFRodata.tagLimbArray`). */
 #define IXCC_TAG_BIGNAT 0x7F03ULL
 
-/* Rejection sentinel returned by `cx_cached_final_check_batch.placed`:
+/* Rejection sentinel returned by `cx_native_check_batch.placed`:
  * bit 31 set => `failedIdx = result & 0x7FFFFFFF`. */
 #define CF_CHECK_ERR_BIT  0x80000000ULL
 #define CF_CHECK_ERR_MASK 0x7FFFFFFFULL
@@ -397,7 +397,7 @@ static void *phase_b_worker(void *raw_arg) {
   cx_result cr0 = cx_cf_worker_cache_empty_placed(region, small_t);
   if (cr0.status != 0) {
     if (!sh->quiet) {
-      fprintf(stderr, "[worker %d] cx_cached_final_worker_cache_empty failed: status=%" PRIu64
+      fprintf(stderr, "[worker %d] cx_native_worker_cache_empty failed: status=%" PRIu64
                       " (%s)\n",
               wa->tid, cr0.status, status_name(cr0.status));
     }
@@ -424,7 +424,7 @@ static void *phase_b_worker(void *raw_arg) {
     }
     if (r.status != 0) {
       if (!sh->quiet) {
-        fprintf(stderr, "[worker %d] cx_cached_final_check_batch_cached [%" PRIu64 ", %" PRIu64
+        fprintf(stderr, "[worker %d] cx_native_check_batch_cached [%" PRIu64 ", %" PRIu64
                         ") failed: status=%" PRIu64 " (%s)\n",
                 wa->tid, sl.lo, sl.hi, r.status, status_name(r.status));
       }
@@ -434,7 +434,7 @@ static void *phase_b_worker(void *raw_arg) {
     }
     uint64_t ret = 0;
     if (!unpack_worker_batch_res(r.value, &ret, &cache_word,
-                                 "cx_cached_final_check_batch_cached")) {
+                                 "cx_native_check_batch_cached")) {
       record_trap_status(sh, 4u);
       __atomic_store_n(&sh->any_error, 1, __ATOMIC_RELAXED);
       break;
@@ -624,7 +624,7 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   out->env_empty_s = t_e1 - t_e0;
   if (r_empty.status != 0) {
     if (!opts->quiet) {
-      fprintf(stderr, "cx_cached_final_env_empty failed: status=%" PRIu64 " (%s)\n",
+      fprintf(stderr, "cx_native_env_empty failed: status=%" PRIu64 " (%s)\n",
               r_empty.status, status_name(r_empty.status));
     }
     munmap(env_region, (size_t)opts->env_region_bytes);
@@ -642,7 +642,7 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
                                                  ARG_NAT(ch->byte_len));
     if (r_add.status != 0) {
       if (!opts->quiet) {
-        fprintf(stderr, "cx_cached_final_env_add_batch chunk %zu failed: status=%" PRIu64 " (%s)\n",
+        fprintf(stderr, "cx_native_env_add_batch chunk %zu failed: status=%" PRIu64 " (%s)\n",
                 i, r_add.status, status_name(r_add.status));
       }
       munmap(env_region, (size_t)opts->env_region_bytes);
@@ -698,7 +698,7 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
     munmap(chk_region, (size_t)chk_region_bytes);
     if (r_tc.status != 0) {
       if (!opts->quiet) {
-        fprintf(stderr, "cx_cached_final_env_task_count failed: status=%" PRIu64 " (%s)\n",
+        fprintf(stderr, "cx_native_env_task_count failed: status=%" PRIu64 " (%s)\n",
                 r_tc.status, status_name(r_tc.status));
       }
       munmap(env_region, (size_t)opts->env_region_bytes);
@@ -1114,7 +1114,7 @@ static void *selftest_bench_worker(void *raw_arg) {
       wa->error = 1;
       break;
     }
-    ok += untag_nat_or_die(r.value, "cx_cached_final_selftest");
+    ok += untag_nat_or_die(r.value, "cx_native_self_test");
   }
   double c1 = now_thread_cpu_sec();
   wa->accepted = ok;

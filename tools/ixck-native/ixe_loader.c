@@ -967,7 +967,7 @@ void cf_free_chunk_list(cf_chunk_list *list) {
 }
 
 /* Genuine full `CFK1` fixtures for `--verify-mprotect` (matching
- * `Ix.Kernel.cfSelfTestChunk` in `CachedFinalABI.lean` word-for-word):
+ * `Ix.Kernel.cfSelfTestChunk` in `NativeABI.lean` word-for-word):
  *   valid != 0 (44 words / 176 bytes): mode=2 polyId (∀ A : Prop, A → A := λ A x, x)
  *   valid == 0 (26 words / 104 bytes): mode=1 ill-typed Prop : Prop := Prop */
 cf_chunk cf_make_builtin_verify_chunk(int valid, int packed_w32) {

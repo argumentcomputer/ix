@@ -2,10 +2,10 @@ import Ix.Address.Admission
 import Ix.RoleBinding.Artifact
 import IxCK.Kernel.Admission.Tier
 import IxCK.Kernel.Frontend.Prepare
-import IxCK.Kernel.Checker.CachedFinalABI
+import IxCK.Kernel.Native
 
 /-!
-# Pure-`IxCK` `.ixe` → Chunked `CFKC` Exporter for `CachedFinal` (`tools/cached-final-export/DumpCfkc.lean`)
+# Pure-`IxCK` `.ixe` → Chunked `CFKC` Exporter for `Native` (`tools/ixck-native-export/DumpCfkc.lean`)
 
 Reads a real Ixon `.ixe` artifact (v4 or v5, e.g. `InitStd.ixe` or `Mathlib.ixe`)
 using authenticated fail-closed ingress (`Ixon.deEnvVerifiedForVerify` BLAKE3 check,
@@ -14,22 +14,22 @@ refuses external assumptions, typing-tier records, `readRecord` failures, and
 `max_decls` prefix caps unless `--allow-unverified-partial` is explicitly passed,
 prepares the prelude via `Ix.Kernel.Frontend.preparePrelude`, and emits DAG-shared
 `CFK1` chunks wrapped in a `CFKC` container matching
-`IxCK/Kernel/Checker/CachedFinalABI.lean` and `tools/ixck-cached-final/ixe_loader.c`
+`IxCK/Kernel/Checker/NativeABI.lean` and `tools/ixck-native/ixe_loader.c`
 bit-for-bit.
 
 Usage:
-  lake env lean --run tools/cached-final-export/DumpCfkc.lean \
+  lake env lean --run tools/ixck-native-export/DumpCfkc.lean \
     <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-unverified-partial]
 
 Modes:
   mode = 1:           Zero-trust-gap planned annotations verified bit-for-bit in parallel Phase B
   mode = 2 (default): Phase-A certified `annotateCached` + Phase-B parallel `infer`/`isDefEq`
-  mode = 0:           100% synchronous Phase-A `checkDeclCachedFinalSeq`
+  mode = 0:           100% synchronous Phase-A `checkDeclNativeSeq`
 -/
 
 open Ix.Kernel Ix.Kernel.Reader
 
-namespace CachedFinalExport
+namespace NativeExport
 
 local instance : Inhabited Address := ⟨⟨ByteArray.empty⟩⟩
 
@@ -376,7 +376,7 @@ private def prepareFromIxeUnverified (path : System.FilePath) (workers : Nat := 
   let prepared := Ix.Kernel.Frontend.preparePrelude pre.ix decls
   pure (ev, prepared, skippedCnt, bound)
 
-/-! ## `CFK1` / `CFKC` binary encoder matching `CachedFinalABI.lean` -/
+/-! ## `CFK1` / `CFKC` binary encoder matching `NativeABI.lean` -/
 
 private def roleIndexMap : Std.HashMap Role UInt32 := Id.run do
   let arr := cfkRoleArray
@@ -734,7 +734,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
       if !canUseParallelMode true cv then
         let st0 : CachedCheckState .anon :=
           ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
-        match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+        match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
         | .error _ => .error "mode1 sync defn failed"
         | .ok st1 =>
           let ps' : PlanState :=
@@ -773,7 +773,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
       if !canUseParallelMode false cv then
         let st0 : CachedCheckState .anon :=
           ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
-        match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+        match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
         | .error _ => .error "mode1 sync thm failed"
         | .ok st1 =>
           let ps' : PlanState :=
@@ -805,7 +805,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
       if !canUseParallelMode false cv then
         let st0 : CachedCheckState .anon :=
           ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
-        match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+        match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
         | .error _ => .error "mode1 sync opaque failed"
         | .ok st1 =>
           let ps' : PlanState :=
@@ -836,7 +836,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
     | _ =>
       let st0 : CachedCheckState .anon :=
         ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
-      match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+      match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
       | .error _ => .error "mode1 sync decl failed"
       | .ok st1 =>
         let ps' : PlanState :=
@@ -871,9 +871,9 @@ private def pushU32LE (b : ByteArray) (w : UInt32) : ByteArray :=
   (((b.push (w &&& 0xFF).toUInt8).push ((w >>> 8) &&& 0xFF).toUInt8).push
     ((w >>> 16) &&& 0xFF).toUInt8).push ((w >>> 24) &&& 0xFF).toUInt8
 
-end CachedFinalExport
+end NativeExport
 
-open CachedFinalExport in
+open NativeExport in
 def main (args : List String) : IO UInt32 := do
   let allowUnverifiedPartial := args.contains "--allow-unverified-partial"
   let posArgs := args.filter (· != "--allow-unverified-partial")

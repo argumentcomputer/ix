@@ -7,7 +7,7 @@ public import IxCK.Kernel.Checker.CoreFinal
 /-!
 # Hash-and-Metadata-Carrying Expressions, Pure-`Array` Caches, and Immortal `FinalHEnv`
 
-Foundation for `IxCK/Kernel/Checker/CachedFinal.lean`, designed for BOTH
+Foundation for `IxCK/Kernel/Checker/Native.lean`, designed for BOTH
 native Lean (`leanc -O3`) and certified `IxCC` x86-64 (`--nat-cells`) execution:
 
 * **`HExpr md`**: pure 10-constructor inductive mirroring `Expr md` with two
@@ -3878,7 +3878,7 @@ def probeInternLoop {md : Mode} (hashes : Array UInt32) (keys : Array (Key md))
 
 end KeyTable
 
-/-- Immortal read-only Phase-A environment bundle for `CachedFinal`:
+/-- Immortal read-only Phase-A environment bundle for `Native`:
 * `roles`: O(1) 128-slot direct array for all 108 `.role` keys (zero hashing!);
 * `table`: flat open-addressed `KeyTable md` for `.id` and `.aux` keys;
 * monotone capability flags (`hasNat`, `hasStr`, `hasPUnit`, `natOps`). -/

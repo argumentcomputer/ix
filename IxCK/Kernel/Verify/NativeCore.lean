@@ -1,7 +1,7 @@
 module
 
-public import IxCK.Kernel.Checker.CachedFinal
-public import IxCK.Kernel.Verify.CachedFinalTypes
+public import IxCK.Kernel.Checker.Native
+public import IxCK.Kernel.Verify.NativeTypes
 public import IxCK.Kernel.Verify.FinalEnv
 public import IxCK.Kernel.Verify.CoreFast
 public import IxCK.Kernel.Verify.PropRead
@@ -16,9 +16,9 @@ set_option linter.unusedSimpArgs false
 public section
 
 /-!
-# Soundness of `CachedFinal` Core Engine (`whnf`, `infer`, `defeq`, `annotate`)
+# Soundness of `Native` Core Engine (`whnf`, `infer`, `defeq`, `annotate`)
 
-Proves direct soundness of all three mutual blocks of `IxCK/Kernel/Checker/CachedFinal.lean`
+Proves direct soundness of all three mutual blocks of `IxCK/Kernel/Checker/Native.lean`
 into `Ix.Kernel.Rules.{Red,Infer,DefEq,Certs,DefEqList,EtaProjCerts,Annot}`, preserving
 `HExpr.Wf`, `constsResolve env = true`, and `CheckCache.Ok env` across every cache probe,
 cache insert, telescope batch, delayed substitution, and `InternCache` hash-consing step.

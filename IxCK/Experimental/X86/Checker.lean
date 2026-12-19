@@ -1,11 +1,11 @@
 module
 
-public import IxCK.Kernel.X86.Wire
+public import IxCK.Experimental.X86.Wire
 
 @[expose] public section
 
 /-!
-# Pure Arena-Indexed, `Array`-Cached Kernel Checker (`IxCK.Kernel.X86.Checker`)
+# Pure Arena-Indexed, `Array`-Cached Kernel Checker (`IxCK.Experimental.X86.Checker`)
 
 Complete Option-A `IxCK-x86` kernel engine designed to compile through
 `ixcc compile --rc on --opt --nat-cells` into a certified x86-64 `.o` linked
@@ -29,7 +29,7 @@ into a thin C/pthread harness:
 
 set_option autoImplicit false
 
-namespace Ix.Kernel.X86
+namespace Ix.Experimental.X86
 
 local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
 local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
@@ -3278,7 +3278,7 @@ termination_by structural fuel => fuel
 
 /-- Hoisted proof-irrelevance test (`Rules.DefEq.proofFast` + `Rules.DefEq.proofIrrel`):
 O(1) `proofFast` fast-NO and fast-YES arms, O(1) `typeSortFast` early reject/accept on
-inferred types, and `isPropType tyA && isPropType tyB` (matching `CachedFinal` and ZFC
+inferred types, and `isPropType tyA && isPropType tyB` (matching `Native` and ZFC
 `Rules.DefEq.proofIrrel`: never runs a full `isDefEqCore tyA tyB` tree!). -/
 def checkProofIrrel : Nat → EnvX → CheckState → Nat → ExprId → ExprId → CheckState × Bool
   | 0, _, st, _, _, _ => (st, false)
@@ -4251,4 +4251,4 @@ def x86SelfTest (caseId : Nat) : Nat :=
     selfTestOne env 1 caseId
   else 0
 
-end Ix.Kernel.X86
+end Ix.Experimental.X86

@@ -14,12 +14,12 @@ IX_BIN="${IX_BIN:-$REPO_ROOT/.lake/build/bin/ix}"
 IXCC_BIN="${IXCC_BIN:-$REPO_ROOT/IxCC/.lake/build/bin/ixcc}"
 WORKERS="${IXCK_X86_WORKERS:-8}"
 
-echo "=== [1/6] Build IxCK.Kernel.X86 (-DwarningAsError=true) ==="
-lake -d "$REPO_ROOT/IxCK" build IxCK.Kernel.X86 -- -DwarningAsError=true
+echo "=== [1/6] Build IxCK.Experimental.X86 (-DwarningAsError=true) ==="
+lake -d "$REPO_ROOT/IxCK" build IxCK.Experimental.X86 -- -DwarningAsError=true
 
 echo "=== [2/6] Build standalone leanc -O3 Lean baseline (IxckX86LeanBench) ==="
 for mod in Table Arena Wire Checker; do
-  (cd "$REPO_ROOT/IxCK" && lake env lean -c "$OUT_DIR/${mod}.c" "$REPO_ROOT/IxCK/Kernel/X86/${mod}.lean")
+  (cd "$REPO_ROOT/IxCK" && lake env lean -c "$OUT_DIR/${mod}.c" "$REPO_ROOT/IxCK/Experimental/X86/${mod}.lean")
 done
 (cd "$REPO_ROOT/IxCK" && lake env lean -c "$OUT_DIR/IxckX86LeanBench.c" "$REPO_ROOT/tools/ixck-x86/IxckX86LeanBench.lean")
 (cd "$REPO_ROOT/IxCK" && lake env leanc -O3 \

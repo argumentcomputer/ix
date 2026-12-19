@@ -211,7 +211,7 @@ def rulesExempt : List String := ["IxCK.Kernel.Model.Rules.Recompose"]
 /-- The pure implementation the rules tier may not import. -/
 def implMod (b : String) : Bool :=
   ["IxCK.Kernel.Core", "IxCK.Kernel.TypeChecker", "IxCK.Kernel.CoreIO", "IxCK.Kernel.DeclCheck",
-   "IxCK.Kernel.Cached"].contains b ||
+   "IxCK.Kernel.Cached", "IxCK.Kernel.Native"].contains b ||
   b.startsWith "IxCK.Kernel.Checker" || b.startsWith "IxCK.Kernel.Cached."
 
 /-- The implementation modules the rules tier's elaboration closure reaches
@@ -338,6 +338,10 @@ def trustedRoots : List String := ["IxCK.Kernel", "Ix.IxVM_A.Consistency.Stateme
 /-- The mode library and its host entry. -/
 def modeModule (m : String) : Bool :=
   m == "IxCK.Resource" || m.startsWith "IxCK.Resource." || m == "Ix.ModeCheck"
+
+/-- The experimental, unproved library (`IxCK.Experimental`). -/
+def experimentalModule (m : String) : Bool :=
+  m == "IxCK.Experimental" || m.startsWith "IxCK.Experimental."
 
 /-- A module's source in this repository: at its path from the root, or under
 its package's directory; `none` for an external module. -/
@@ -471,12 +475,16 @@ def run (args : List String) : IO UInt32 := do
     s!"{answersModule} (δ and ι on tier constants) serves tier answers outside checking only; \
     no module under {", ".intercalate answersFenced} may import it, except \
     {", ".intercalate answersAllowed} (the typing of unsafe and assumption records).") || fail
-  -- the mode fence: no trusted root reaches the uncertified mode checker
+  -- the mode and experimental fences: no trusted root reaches uncertified code
   let trusted ← importClosure trustedRoots
   let modev := (trusted.toArray.filter (modeModule ·.1)).qsort pairLt
+  let expv := (trusted.toArray.filter (experimentalModule ·.1)).qsort pairLt
   fail := (← report "a trusted root reaching the uncertified mode checker" modev
     "IxCK.Resource and Ix.ModeCheck are uncertified: no module in the import closure of the kernel, \
     the consistency statement or ix verify may import them (each pair: the module, its importer).") || fail
+  fail := (← report "a trusted root reaching the experimental library" expv
+    "IxCK.Experimental is unproved and outside the certified kernel: no module in the import closure of \
+    the kernel, the consistency statement or ix verify may import it (each pair: the module, its importer).") || fail
   if fail then return 1
   let count (l : String) := (mods.filter (laneOf · == l)).size
   let doors := if rulesMods.isEmpty then " (no rules module yet)" else " as listed"
@@ -486,7 +494,8 @@ def run (args : List String) : IO UInt32 := do
     {rulesv.size} rules->impl, {boundv.size} outside the boundary; rules closure: \
     {rulesMods.size} modules, {doorsSeen.size} doors{doors}; answers fence: {fenced.size} fenced modules, \
     {answersv.size} importing {answersModule} (self-test: a planted import found); mode fence: \
-    {trusted.size} modules from the trusted roots, {modev.size} of the mode checker"
+    {trusted.size} modules from the trusted roots, {modev.size} of the mode checker, \
+    {expv.size} experimental"
   return 0
 
 end Tests.Ix.Kernel.Layering

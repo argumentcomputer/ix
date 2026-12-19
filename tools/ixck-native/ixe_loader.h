@@ -1,6 +1,6 @@
 /*
  * Streaming `.ixe` (Ixon v4/v5) and chunked `CFK1`/`CFKC`/`IXK1`/`IXKC` batch
- * loader for the IxCC-x86 (`--nat-cells`) CachedFinal C/pthread harness.
+ * loader for the IxCC-x86 (`--nat-cells`) Native C/pthread harness.
  *
  * All input chunks are marshaled into 64-byte-aligned immortal IxCC RC array
  * cells (`rc = INT32_MIN`) outside the IxCC heap region, supporting both
@@ -8,8 +8,8 @@
  * and `.packed .w32` (`0x800000007F040000`) layouts.
  */
 
-#ifndef IXCK_CACHED_FINAL_IXE_LOADER_H
-#define IXCK_CACHED_FINAL_IXE_LOADER_H
+#ifndef IXCK_NATIVE_IXE_LOADER_H
+#define IXCK_NATIVE_IXE_LOADER_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -29,8 +29,8 @@
 #define IXCC_RC_IMMORTAL_MASK        0x8000000000000000ULL
 
 /* Wire format magics (little-endian 4-byte tags). */
-#define CFK1_MAGIC 0x314B4643u /* "CFK1": CachedFinal single chunk */
-#define CFKC_MAGIC 0x434B4643u /* "CFKC": CachedFinal multi-chunk container */
+#define CFK1_MAGIC 0x314B4643u /* "CFK1": Native single chunk */
+#define CFKC_MAGIC 0x434B4643u /* "CFKC": Native multi-chunk container */
 #define IXK1_MAGIC 0x314B5849u /* "IXK1": IxCK-x86 single chunk */
 #define IXKC_MAGIC 0x434B5849u /* "IXKC": IxCK-x86 multi-chunk container */
 #define IXEB_MAGIC 0x42455849u /* "IXEB": Framed raw `.ixe` record batch */
@@ -121,4 +121,4 @@ cf_chunk cf_make_builtin_verify_chunk(int valid, int packed_w32);
 /* Format name string helper. */
 const char *cf_format_name(cf_file_format fmt);
 
-#endif /* IXCK_CACHED_FINAL_IXE_LOADER_H */
+#endif /* IXCK_NATIVE_IXE_LOADER_H */

@@ -1,7 +1,7 @@
 /*
  * Self-contained mock implementing the exact 7-root IxCC `--nat-cells` placed
- * ABI for `CachedFinal` (`cx_init`, `cx_drop`, `cx_cached_final_*`), matching
- * `IxCK/Kernel/Checker/CachedFinalABI.lean`.
+ * ABI for `Native` (`cx_init`, `cx_drop`, `cx_native_*`), matching
+ * `IxCK/Kernel/Checker/NativeABI.lean`.
  *
  * Allocates genuine IxCC-headered cells (ctor cells, boxed arrays, packed `.w64`
  * arrays, and `tag=0x7F03` BigNat leaf cells) inside `env_region` during Phase A
@@ -89,7 +89,7 @@ cx_result cx_drop(void *region, uint64_t word) {
  *   cell[3] = tagged Nat holding `failed` flag (0 = ok, 1 = failed)
  */
 cx_result cx_mock_env_empty(void *region, uint64_t cap_tagged)
-    __asm__("cx_cached_final_env_empty.placed");
+    __asm__("cx_native_env_empty.placed");
 cx_result cx_mock_env_empty(void *region, uint64_t cap_tagged) {
   (void)cap_tagged;
   uint64_t *env = mock_bump_alloc(region, 4);
@@ -113,7 +113,7 @@ cx_result cx_mock_env_empty(void *region, uint64_t cap_tagged) {
 
 cx_result cx_mock_env_add_batch(void *region, uint64_t env_word,
                                 uint64_t words_arr, uint64_t byte_len_tagged)
-    __asm__("cx_cached_final_env_add_batch.placed");
+    __asm__("cx_native_env_add_batch.placed");
 cx_result cx_mock_env_add_batch(void *region, uint64_t env_word,
                                 uint64_t words_arr, uint64_t byte_len_tagged) {
   uint64_t byte_len = byte_len_tagged >> 1;
@@ -235,7 +235,7 @@ cx_result cx_mock_env_add_batch(void *region, uint64_t env_word,
 cx_result cx_mock_check_batch(void *region, uint64_t env_word,
                               uint64_t lo_tagged, uint64_t hi_tagged,
                               uint64_t fuel_tagged)
-    __asm__("cx_cached_final_check_batch.placed");
+    __asm__("cx_native_check_batch.placed");
 cx_result cx_mock_check_batch(void *region, uint64_t env_word,
                               uint64_t lo_tagged, uint64_t hi_tagged,
                               uint64_t fuel_tagged) {
@@ -302,7 +302,7 @@ cx_result cx_mock_check_batch(void *region, uint64_t env_word,
 }
 
 cx_result cx_mock_worker_cache_empty(void *region, uint64_t small_tagged)
-    __asm__("cx_cached_final_worker_cache_empty.placed");
+    __asm__("cx_native_worker_cache_empty.placed");
 cx_result cx_mock_worker_cache_empty(void *region, uint64_t small_tagged) {
   (void)small_tagged;
   uint64_t *cache = mock_bump_alloc(region, 4);
@@ -319,7 +319,7 @@ cx_result cx_mock_worker_cache_empty(void *region, uint64_t small_tagged) {
 
 cx_result cx_mock_check_batch_cached(void *region, uint64_t env_word, uint64_t cache_word,
                                      uint64_t lo_tagged, uint64_t hi_tagged, uint64_t fuel_tagged)
-    __asm__("cx_cached_final_check_batch_cached.placed");
+    __asm__("cx_native_check_batch_cached.placed");
 cx_result cx_mock_check_batch_cached(void *region, uint64_t env_word, uint64_t cache_word,
                                      uint64_t lo_tagged, uint64_t hi_tagged, uint64_t fuel_tagged) {
   cx_result r = cx_mock_check_batch(region, env_word, lo_tagged, hi_tagged, fuel_tagged);
@@ -339,7 +339,7 @@ cx_result cx_mock_check_batch_cached(void *region, uint64_t env_word, uint64_t c
 }
 
 cx_result cx_mock_env_task_count(void *region, uint64_t env_word)
-    __asm__("cx_cached_final_env_task_count.placed");
+    __asm__("cx_native_env_task_count.placed");
 cx_result cx_mock_env_task_count(void *region, uint64_t env_word) {
   (void)region;
   const uint64_t *env = (const uint64_t *)(uintptr_t)env_word;
@@ -354,12 +354,12 @@ cx_result cx_mock_env_task_count(void *region, uint64_t env_word) {
   return r;
 }
 
-/* Matches `IxCK/Kernel/Checker/CachedFinalABI.lean`:
+/* Matches `IxCK/Kernel/Checker/NativeABI.lean`:
  *   caseId = 0 -> 1 (valid polyId)
  *   caseId = 1 -> 0 (adversarial ill-typed reject)
  *   caseId = 2 -> 1 (corrupt CFK1 magic flagged in env.failed) */
 cx_result cx_mock_selftest(void *region, uint64_t case_tagged)
-    __asm__("cx_cached_final_selftest.placed");
+    __asm__("cx_native_self_test.placed");
 cx_result cx_mock_selftest(void *region, uint64_t case_tagged) {
   (void)region;
   uint64_t cid = case_tagged >> 1;

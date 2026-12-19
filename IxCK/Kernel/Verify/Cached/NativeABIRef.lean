@@ -1,7 +1,7 @@
 module
 
-public import IxCK.Kernel.Checker.CachedFinalABI
-public import IxCK.Kernel.Verify.Cached.CachedFinalRef
+public import IxCK.Kernel.Checker.NativeABI
+public import IxCK.Kernel.Verify.Cached.NativeRef
 public import IxCK.Kernel.Model.PartitionCoherence
 public import IxCK.Kernel.Rules.ThmBlind
 import IxCK.Kernel.Model.Capstone
@@ -9,16 +9,16 @@ import IxCK.Kernel.Model.Capstone
 public section
 
 /-!
-# End-to-End Refinement & ZFC Soundness for `CachedFinalABI`
+# End-to-End Refinement & ZFC Soundness for `NativeABI`
 
-Proves that starting from `cachedFinalEnvEmpty capHint`, folding any list of
-`CFK1` chunks via `cachedFinalEnvAddBatch` (covering `mode = 0`, `1`, and `2`,
+Proves that starting from `nativeEnvEmpty capHint`, folding any list of
+`CFK1` chunks via `nativeEnvAddBatch` (covering `mode = 0`, `1`, and `2`,
 with `env.failed = false`), and verifying every task `[0, env.tasks.size)` via
 either:
-* `cachedFinalCheckBatch` (stateless per-slice cache), OR
-* `cachedFinalCheckBatchCached` (persistent worker-local `WorkerCache` threaded
+* `nativeCheckBatch` (stateless per-slice cache), OR
+* `nativeCheckBatchCached` (persistent worker-local `WorkerCache` threaded
   across arbitrarily ordered or repeated slices starting from
-  `cachedFinalWorkerCacheEmpty`)
+  `nativeWorkerCacheEmpty`)
 
 returning `hi - lo` with zero error bits (`CF_CHECK_ERR_BIT` unset) implies:
 * existence of certified `envCtx envMod : Env .anon` (with `EnvThmEquiv envCtx envMod`)
@@ -892,7 +892,7 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
         · match tVal, hge with
           | t' + 11, _ => exact nomatch h
 
-/-! ## Section 3: Environment irrelevance for `checkDeclCachedFinalSeq` -/
+/-! ## Section 3: Environment irrelevance for `checkDeclNativeSeq` -/
 
 private theorem seqInstallList_env_irrel {md : Mode} :
     ∀ (cs : List (ConstantInfo md)) (ctx : FinalHEnv md) (limit : Nat)
@@ -1269,16 +1269,16 @@ private theorem checkModeledCached_env_irrel {md : Mode}
           refine ⟨added2 ++ added1, by simp [heq2, heq1, List.append_assoc], ?_⟩
           simp only [hf2, List.append_assoc]
 
-theorem checkDeclCachedFinalSeq_env_irrel {md : Mode}
+theorem checkDeclNativeSeq_env_irrel {md : Mode}
     (fuel : Nat) (pre : Bool) (ev : Evidences md)
     (ctx : FinalHEnv md) (limit : Nat) (env₁ env₂ : Env md)
     (indTrie : FinalTrie md) (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
     (d : Declaration md) (st' : CachedCheckState md)
-    (h : checkDeclCachedFinalSeq fuel pre ev ⟨ctx, limit, env₁, indTrie, cache, lc, uc⟩ d = .ok st') :
+    (h : checkDeclNativeSeq fuel pre ev ⟨ctx, limit, env₁, indTrie, cache, lc, uc⟩ d = .ok st') :
     ∃ added, st'.env.consts = added ++ env₁.consts ∧
-      checkDeclCachedFinalSeq fuel pre ev ⟨ctx, limit, env₂, indTrie, cache, lc, uc⟩ d =
+      checkDeclNativeSeq fuel pre ev ⟨ctx, limit, env₂, indTrie, cache, lc, uc⟩ d =
         .ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
-  unfold checkDeclCachedFinalSeq at h ⊢
+  unfold checkDeclNativeSeq at h ⊢
   by_cases hlim : Nat.ble 1073741823 limit = true
   · rw [ite_eq_left hlim] at h; exact nomatch h
   rw [ite_eq_right hlim] at h ⊢
@@ -1849,11 +1849,11 @@ def TaskAccepted (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
       (cfTaskCtx ctx envNatOpCount t) t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH
       cIn = .ok true c1
 
-theorem cachedFinalWorkerCacheEmpty_prov (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
+theorem nativeWorkerCacheEmpty_prov (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     (tasks : Array (HDeclTask .anon)) (fuel : Nat) (small : Nat) :
-    let wc := cachedFinalWorkerCacheEmpty small
+    let wc := nativeWorkerCacheEmpty small
     CacheProv ctx envNatOpCount tasks fuel wc.limit wc.cache := by
-  unfold cachedFinalWorkerCacheEmpty
+  unfold nativeWorkerCacheEmpty
   split
   · exact .emptyFull 0
   · exact .emptySmall 0
@@ -1969,12 +1969,12 @@ theorem checkBatchLoopKeep_sound (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
           · exact heq ▸ hiAcc
           · exact hrest k (by omega) (by omega)
 
-theorem cachedFinalCheckBatch_sound {env : PhaseAEnv} {lo hi fuel : Nat}
+theorem nativeCheckBatch_sound {env : PhaseAEnv} {lo hi fuel : Nat}
     (hlo : lo ≤ hi) (hhi : hi ≤ env.tasks.size) (hbound : hi - lo < cfCheckErrBit)
-    (h : cachedFinalCheckBatch env lo hi fuel = hi - lo) :
+    (h : nativeCheckBatch env lo hi fuel = hi - lo) :
     env.failed = false ∧
     ∀ k, lo ≤ k → k < hi → TaskAccepted env.ctx env.natOpCount env.tasks fuel k := by
-  unfold cachedFinalCheckBatch at h
+  unfold nativeCheckBatch at h
   cases hf : env.failed with
   | true => rw [hf, ite_eq_left rfl] at h; omega
   | false =>
@@ -2001,15 +2001,15 @@ theorem cachedFinalCheckBatch_sound {env : PhaseAEnv} {lo hi fuel : Nat}
         (by rw [Nat.zero_add]; exact h)
       intro k h1 h2; exact hacc k h1 (by omega)
 
-theorem cachedFinalCheckBatchCached_sound {env : PhaseAEnv} {wc wc' : WorkerCache .anon}
+theorem nativeCheckBatchCached_sound {env : PhaseAEnv} {wc wc' : WorkerCache .anon}
     {lo hi fuel : Nat}
     (hprov : CacheProv env.ctx env.natOpCount env.tasks fuel wc.limit wc.cache)
     (hlo : lo ≤ hi) (hhi : hi ≤ env.tasks.size) (hbound : hi - lo < cfCheckErrBit)
-    (h : cachedFinalCheckBatchCached env wc lo hi fuel = ⟨hi - lo, wc'⟩) :
+    (h : nativeCheckBatchCached env wc lo hi fuel = ⟨hi - lo, wc'⟩) :
     env.failed = false ∧
     CacheProv env.ctx env.natOpCount env.tasks fuel wc'.limit wc'.cache ∧
     ∀ k, lo ≤ k → k < hi → TaskAccepted env.ctx env.natOpCount env.tasks fuel k := by
-  unfold cachedFinalCheckBatchCached at h
+  unfold nativeCheckBatchCached at h
   cases hf : env.failed with
   | true =>
     rw [hf, ite_eq_left rfl] at h
@@ -2038,7 +2038,7 @@ theorem cachedFinalCheckBatchCached_sound {env : PhaseAEnv} {wc wc' : WorkerCach
         (hi - lo) lo 0 wc wc' hprov (by omega) (by omega) (by rw [Nat.zero_add]; exact h)
       exact ⟨hprov', fun k h1 h2 => hacc k h1 (by omega)⟩
 
-/-! ## Section 6: Phase-A trace invariant & `cachedFinalEnvAddBatch` preservation -/
+/-! ## Section 6: Phase-A trace invariant & `nativeEnvAddBatch` preservation -/
 
 /-- Pure ghost snapshot of the Phase-A state (zero runtime overhead in `PhaseAEnv`). -/
 structure PhaseAGhost where
@@ -2062,7 +2062,7 @@ covering `mode = 0` (`sync`), `mode = 1`, and `mode = 2`. -/
 inductive PhaseAStep : PhaseAGhost → Declaration .anon → PhaseAGhost → Prop where
   | sync (ev : Evidences .anon) (d : Declaration .anon) (g : PhaseAGhost)
       (st' : CachedCheckState .anon)
-      (hrun : checkDeclCachedFinalSeq cfPhaseAFuel false ev
+      (hrun : checkDeclNativeSeq cfPhaseAFuel false ev
         ⟨g.ctx, g.limit, Env.empty, g.indTrie, g.cache, g.lc, g.uc⟩ d = .ok st') :
       PhaseAStep g d
         ⟨st'.ctx, st'.limit,
@@ -2210,7 +2210,7 @@ private theorem cfkRunSyncDecl_trace (ev : Evidences .anon) (w : CfkPhaseAWork)
   rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩
   unfold cfkRunSyncDecl at h
   dsimp only at h
-  cases hr : checkDeclCachedFinalSeq cfPhaseAFuel false ev ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩ d with
+  cases hr : checkDeclNativeSeq cfPhaseAFuel false ev ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩ d with
   | error _ => rw [hr] at h; subst h; exact nomatch hok
   | ok st1 => rw [hr] at h; subst h; exact .sync ev d _ st1 hr
 
@@ -2592,15 +2592,15 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
 
 /-- Single-chunk preservation of `PhaseATrace`: every accepted `CFK1` chunk decodes
 to `declCount` genuine `Declaration .anon`s forming a `PhaseATrace`. -/
-theorem cachedFinalEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {byteLen : Nat}
-    (h : cachedFinalEnvAddBatch env words byteLen = env')
+theorem nativeEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {byteLen : Nat}
+    (h : nativeEnvAddBatch env words byteLen = env')
     (hok : env'.failed = false) :
     env.failed = false ∧
     ∃ ds : List (Declaration .anon),
       ds.length = (words.getD 1 0).toNat ∧
       PhaseATrace (PhaseAGhost.ofEnv env) ds (PhaseAGhost.ofEnv env') := by
   rcases env with ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩
-  unfold cachedFinalEnvAddBatch at h
+  unfold nativeEnvAddBatch at h
   dsimp only at h
   cases failed with
   | true => subst h; exact nomatch hok
@@ -4839,7 +4839,7 @@ private theorem phaseAStep_sync_prefix {ev : Evidences .anon} {d : Declaration .
     (hinv : FinalHEnvShapeInv ctx)
     (hbd : ∀ k q, ctx.findSlot? k = some q → q.1.toNat ≤ limit)
     (hlen : ctx.table.len.toNat ≤ limit)
-    (h : checkDeclCachedFinalSeq cfPhaseAFuel false ev ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ d = .ok st') :
+    (h : checkDeclNativeSeq cfPhaseAFuel false ev ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ d = .ok st') :
     FinalHEnvShapeInv st'.ctx ∧ limit ≤ st'.limit ∧
     (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
     st'.ctx.table.len.toNat ≤ st'.limit ∧
@@ -4851,7 +4851,7 @@ private theorem phaseAStep_sync_prefix {ev : Evidences .anon} {d : Declaration .
       FinalHEnvPrefix ctx limit st'.ctx := by
     rintro ⟨hc, hl⟩; rw [hc, hl]
     exact ⟨hinv, Nat.le_refl _, hbd, hlen, FinalHEnvPrefix.refl hbd⟩
-  unfold checkDeclCachedFinalSeq at h
+  unfold checkDeclNativeSeq at h
   by_cases hlim : Nat.ble 1073741823 limit = true
   · rw [ite_eq_left hlim] at h; exact nomatch h
   rw [ite_eq_right hlim] at h
@@ -5996,10 +5996,10 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
       cases hs with
       | sync ev d _ st' hrun =>
         dsimp only at *
-        obtain ⟨added, _, hrunCtx⟩ := checkDeclCachedFinalSeq_env_irrel cfPhaseAFuel false ev
+        obtain ⟨added, _, hrunCtx⟩ := checkDeclNativeSeq_env_irrel cfPhaseAFuel false ev
           g1.ctx g1.limit Env.empty envCtx1 g1.indTrie g1.cache g1.lc g1.uc d st' hrun
         obtain ⟨hinv', _, hle', hbd', hlen', hag', htrie', hcaps', hrc', hc', hlc', huc', hstep⟩ :=
-          checkDeclCachedFinalSeq_step rulesPack_rulesJ hinv1 hbd1 hlen1 hag1 htrie1 hcaps1
+          checkDeclNativeSeq_step rulesPack_rulesJ hinv1 hbd1 hlen1 hag1 htrie1 hcaps1
             hwf1 hrc1 (fun _ => hnop1) hc1 hlc1 huc1 hrunCtx
         have hcp_sync : ∀ b c, b < st'.limit →
             CacheProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel b c → c.Ok envCtx1 := by
@@ -6484,28 +6484,28 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
       rfl
   exact ⟨envCtx, envMod, hfind_eq, hag, hcaps, htrie, hsub, hm⟩
 
-/-! ## Section 8: Headline end-to-end `StrongModel` & consistency theorems for `CachedFinalABI` -/
+/-! ## Section 8: Headline end-to-end `StrongModel` & consistency theorems for `NativeABI` -/
 
-/-- Fold a list of `(words, byteLen)` `CFK1` chunks through `cachedFinalEnvAddBatch`
+/-- Fold a list of `(words, byteLen)` `CFK1` chunks through `nativeEnvAddBatch`
 starting from `env`. -/
-def cachedFinalLoadChunks (env : PhaseAEnv) : List (Array UInt32 × Nat) → PhaseAEnv
+def nativeLoadChunks (env : PhaseAEnv) : List (Array UInt32 × Nat) → PhaseAEnv
   | [] => env
-  | (ws, len) :: rest => cachedFinalLoadChunks (cachedFinalEnvAddBatch env ws len) rest
+  | (ws, len) :: rest => nativeLoadChunks (nativeEnvAddBatch env ws len) rest
 
-theorem cachedFinalLoadChunks_trace :
+theorem nativeLoadChunks_trace :
     ∀ (chunks : List (Array UInt32 × Nat)) (env env' : PhaseAEnv),
-      cachedFinalLoadChunks env chunks = env' →
+      nativeLoadChunks env chunks = env' →
       env'.failed = false →
       env.failed = false ∧
       ∃ ds : List (Declaration .anon),
         PhaseATrace (PhaseAGhost.ofEnv env) ds (PhaseAGhost.ofEnv env')
   | [], env, env', h, hok => by subst h; exact ⟨hok, [], .nil _⟩
   | (ws, len) :: rest, env, env', h, hok => by
-    unfold cachedFinalLoadChunks at h
-    have h1ok : (cachedFinalEnvAddBatch env ws len).failed = false :=
-      (cachedFinalLoadChunks_trace rest _ env' h hok).1
-    obtain ⟨h0ok, ds1, _, htr1⟩ := cachedFinalEnvAddBatch_trace rfl h1ok
-    obtain ⟨_, ds2, htr2⟩ := cachedFinalLoadChunks_trace rest _ env' h hok
+    unfold nativeLoadChunks at h
+    have h1ok : (nativeEnvAddBatch env ws len).failed = false :=
+      (nativeLoadChunks_trace rest _ env' h hok).1
+    obtain ⟨h0ok, ds1, _, htr1⟩ := nativeEnvAddBatch_trace rfl h1ok
+    obtain ⟨_, ds2, htr2⟩ := nativeLoadChunks_trace rest _ env' h hok
     exact ⟨h0ok, ds1 ++ ds2, htr1.trans htr2⟩
 
 private theorem find?_same_cv_of_thmEquiv {md : Mode} {envCtx envMod : Env md}
@@ -6526,11 +6526,11 @@ private theorem find?_same_cv_of_thmEquiv {md : Mode} {envCtx envMod : Env md}
 /-- **End-to-end `EnvModelT` for any `CFK1` chunk load whose tasks are all accepted.**
 Links `env.ctx` directly to the modeled `envCtx`/`envMod` via `find?`, `HEnvAgree`,
 `FinalHCapsMatch`, and `EnvThmEquiv`, allowing multi-worker slice covers (via
-`cachedFinalCheckBatchCached_sound`) to connect directly. -/
-theorem cachedFinalABI_of_tasksAccepted (V : Type w) [SetTheory V]
+`nativeCheckBatchCached_sound`) to connect directly. -/
+theorem nativeABI_of_tasksAccepted (V : Type w) [SetTheory V]
     {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     (hcap : capHint ≤ 1073741816)
-    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hf : env.failed = false)
     (hacc : ∀ i, i < env.tasks.size →
       TaskAccepted env.ctx env.natOpCount env.tasks fuel i) :
@@ -6541,26 +6541,26 @@ theorem cachedFinalABI_of_tasksAccepted (V : Type w) [SetTheory V]
       FinalHCapsMatch env.ctx envCtx ∧
       EnvThmEquiv envCtx envMod ∧
       EnvModelT V .verified envMod := by
-  obtain ⟨_, ds, htr⟩ := cachedFinalLoadChunks_trace chunks _ env hload hf
+  obtain ⟨_, ds, htr⟩ := nativeLoadChunks_trace chunks _ env hload hf
   obtain ⟨m, hpow, _, hm⟩ := nextPow2Loop_le_31 (target := capHint * 2 + 16) (by omega)
   obtain ⟨hinv₀, hlen₀, hnone₀⟩ := FinalHEnv.empty_inv (md := .anon) hpow hm true
   obtain ⟨envCtx, envMod, hfind_eq, hag, hcaps, _, hsub, hmod⟩ :=
     phaseATrace_replay_envModelT (V := V) htr hinv₀
       (fun k p hp => nomatch (hnone₀ k ▸ hp))
       (Nat.le_of_eq hlen₀) rfl hnone₀ rfl ⟨rfl, rfl, rfl⟩ rfl
-      (by unfold cachedFinalEnvEmpty; dsimp only; split <;> exact CheckCache.Ok.empty _)
+      (by unfold nativeEnvEmpty; dsimp only; split <;> exact CheckCache.Ok.empty _)
       (LiftCache.empty_sound _) (UnliftCache.empty_sound _)
       hacc
   exact ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, hsub.equiv, hmod⟩
 
-/-- **End-to-end `EnvModelT` for `CachedFinalABI` (Root 3 `cachedFinalCheckBatch`).**
+/-- **End-to-end `EnvModelT` for `NativeABI` (Root 3 `nativeCheckBatch`).**
 Covers `mode = 0`, `mode = 1`, and `mode = 2` for any list of `CFK1` chunks. -/
-theorem cachedFinalABI_envModelT (V : Type w) [SetTheory V]
+theorem nativeABI_envModelT (V : Type w) [SetTheory V]
     {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     (hcap : capHint ≤ 1073741816)
-    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : cachedFinalCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
+    (hpass : nativeCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
     env.failed = false ∧
     ∃ envCtx envMod : Env .anon,
       (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
@@ -6568,56 +6568,56 @@ theorem cachedFinalABI_envModelT (V : Type w) [SetTheory V]
       FinalHCapsMatch env.ctx envCtx ∧
       EnvThmEquiv envCtx envMod ∧
       EnvModelT V .verified envMod := by
-  obtain ⟨hf, hacc⟩ := cachedFinalCheckBatch_sound (Nat.zero_le _) (Nat.le_refl _)
+  obtain ⟨hf, hacc⟩ := nativeCheckBatch_sound (Nat.zero_le _) (Nat.le_refl _)
     (by rw [Nat.sub_zero]; exact hchk) (by rw [Nat.sub_zero]; exact hpass)
-  exact cachedFinalABI_of_tasksAccepted V hcap hload hf (fun i hi => hacc i (Nat.zero_le _) hi)
+  exact nativeABI_of_tasksAccepted V hcap hload hf (fun i hi => hacc i (Nat.zero_le _) hi)
 
-/-- **End-to-end consistency (`False`) for `CachedFinalABI` (Root 3 `cachedFinalCheckBatch`).**
+/-- **End-to-end consistency (`False`) for `NativeABI` (Root 3 `nativeCheckBatch`).**
 Quantifies directly over `env.ctx`: no entry stored in `env.ctx` has type `False`. -/
-theorem cachedFinalABI_no_proof_of_False (V : Type w) [SetTheory V]
+theorem nativeABI_no_proof_of_False (V : Type w) [SetTheory V]
     {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     (hcap : capHint ≤ 1073741816)
-    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : cachedFinalCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
+    (hpass : nativeCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
     env.failed = false ∧
     ∀ (k : Key .anon) (hci : HConstInfo .anon),
       env.ctx.find? k = some hci →
       hci.toConstInfo.toConstantVal.type = .const falseName [] → False := by
   obtain ⟨hf, envCtx, _, hfind_eq, _, _, heq, ⟨⟨mp, _⟩, _⟩⟩ :=
-    cachedFinalABI_envModelT V hcap hload hchk hpass
+    nativeABI_envModelT V hcap hload hchk hpass
   refine ⟨hf, fun k hci hfk hty => ?_⟩
   have hfc : envCtx.find? k = some hci.toConstInfo := by rw [← hfind_eq k, hfk]; rfl
   obtain ⟨c', hc', hcv⟩ := find?_same_cv_of_thmEquiv heq hfc
   exact no_constant_of_False mp c' (find?_mem hc') (by rw [hcv]; exact hty)
 
-/-- **End-to-end consistency (`Empty`) for `CachedFinalABI` (Root 3 `cachedFinalCheckBatch`).**
+/-- **End-to-end consistency (`Empty`) for `NativeABI` (Root 3 `nativeCheckBatch`).**
 Quantifies directly over `env.ctx`: no entry stored in `env.ctx` has type `Empty`. -/
-theorem cachedFinalABI_no_proof_of_Empty (V : Type w) [SetTheory V]
+theorem nativeABI_no_proof_of_Empty (V : Type w) [SetTheory V]
     {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     (hcap : capHint ≤ 1073741816)
-    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : cachedFinalCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
+    (hpass : nativeCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
     env.failed = false ∧
     ∀ (k : Key .anon) (hci : HConstInfo .anon),
       env.ctx.find? k = some hci →
       hci.toConstInfo.toConstantVal.type = .const emptyName [] → False := by
   obtain ⟨hf, envCtx, _, hfind_eq, _, _, heq, ⟨⟨mp, _⟩, _⟩⟩ :=
-    cachedFinalABI_envModelT V hcap hload hchk hpass
+    nativeABI_envModelT V hcap hload hchk hpass
   refine ⟨hf, fun k hci hfk hty => ?_⟩
   have hfc : envCtx.find? k = some hci.toConstInfo := by rw [← hfind_eq k, hfk]; rfl
   obtain ⟨c', hc', hcv⟩ := find?_same_cv_of_thmEquiv heq hfc
   exact no_constant_of_Empty mp c' (find?_mem hc') (by rw [hcv]; exact hty)
 
-/-- **End-to-end `EnvModelT` for persistent-cache `CachedFinalABI` (Root 6 `cachedFinalCheckBatchCached`).** -/
-theorem cachedFinalABICached_envModelT (V : Type w) [SetTheory V]
+/-- **End-to-end `EnvModelT` for persistent-cache `NativeABI` (Root 6 `nativeCheckBatchCached`).** -/
+theorem nativeABICached_envModelT (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     {wc' : WorkerCache .anon}
     (hcap : capHint ≤ 1073741816)
-    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : cachedFinalCheckBatchCached env (cachedFinalWorkerCacheEmpty small) 0 env.tasks.size fuel =
+    (hpass : nativeCheckBatchCached env (nativeWorkerCacheEmpty small) 0 env.tasks.size fuel =
       ⟨env.tasks.size, wc'⟩) :
     env.failed = false ∧
     ∃ envCtx envMod : Env .anon,
@@ -6626,48 +6626,48 @@ theorem cachedFinalABICached_envModelT (V : Type w) [SetTheory V]
       FinalHCapsMatch env.ctx envCtx ∧
       EnvThmEquiv envCtx envMod ∧
       EnvModelT V .verified envMod := by
-  obtain ⟨hf, _, hacc⟩ := cachedFinalCheckBatchCached_sound
-    (cachedFinalWorkerCacheEmpty_prov env.ctx env.natOpCount env.tasks fuel small)
+  obtain ⟨hf, _, hacc⟩ := nativeCheckBatchCached_sound
+    (nativeWorkerCacheEmpty_prov env.ctx env.natOpCount env.tasks fuel small)
     (Nat.zero_le _) (Nat.le_refl _) (by rw [Nat.sub_zero]; exact hchk) (by rw [Nat.sub_zero]; exact hpass)
-  exact cachedFinalABI_of_tasksAccepted V hcap hload hf (fun i hi => hacc i (Nat.zero_le _) hi)
+  exact nativeABI_of_tasksAccepted V hcap hload hf (fun i hi => hacc i (Nat.zero_le _) hi)
 
-/-- **End-to-end consistency (`False`) for persistent-cache `CachedFinalABI` (Root 6).**
+/-- **End-to-end consistency (`False`) for persistent-cache `NativeABI` (Root 6).**
 Quantifies directly over `env.ctx`: no entry stored in `env.ctx` has type `False`. -/
-theorem cachedFinalABICached_no_proof_of_False (V : Type w) [SetTheory V]
+theorem nativeABICached_no_proof_of_False (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     {wc' : WorkerCache .anon}
     (hcap : capHint ≤ 1073741816)
-    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : cachedFinalCheckBatchCached env (cachedFinalWorkerCacheEmpty small) 0 env.tasks.size fuel =
+    (hpass : nativeCheckBatchCached env (nativeWorkerCacheEmpty small) 0 env.tasks.size fuel =
       ⟨env.tasks.size, wc'⟩) :
     env.failed = false ∧
     ∀ (k : Key .anon) (hci : HConstInfo .anon),
       env.ctx.find? k = some hci →
       hci.toConstInfo.toConstantVal.type = .const falseName [] → False := by
   obtain ⟨hf, envCtx, _, hfind_eq, _, _, heq, ⟨⟨mp, _⟩, _⟩⟩ :=
-    cachedFinalABICached_envModelT V hcap hload hchk hpass
+    nativeABICached_envModelT V hcap hload hchk hpass
   refine ⟨hf, fun k hci hfk hty => ?_⟩
   have hfc : envCtx.find? k = some hci.toConstInfo := by rw [← hfind_eq k, hfk]; rfl
   obtain ⟨c', hc', hcv⟩ := find?_same_cv_of_thmEquiv heq hfc
   exact no_constant_of_False mp c' (find?_mem hc') (by rw [hcv]; exact hty)
 
-/-- **End-to-end consistency (`Empty`) for persistent-cache `CachedFinalABI` (Root 6).**
+/-- **End-to-end consistency (`Empty`) for persistent-cache `NativeABI` (Root 6).**
 Quantifies directly over `env.ctx`: no entry stored in `env.ctx` has type `Empty`. -/
-theorem cachedFinalABICached_no_proof_of_Empty (V : Type w) [SetTheory V]
+theorem nativeABICached_no_proof_of_Empty (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     {wc' : WorkerCache .anon}
     (hcap : capHint ≤ 1073741816)
-    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : cachedFinalCheckBatchCached env (cachedFinalWorkerCacheEmpty small) 0 env.tasks.size fuel =
+    (hpass : nativeCheckBatchCached env (nativeWorkerCacheEmpty small) 0 env.tasks.size fuel =
       ⟨env.tasks.size, wc'⟩) :
     env.failed = false ∧
     ∀ (k : Key .anon) (hci : HConstInfo .anon),
       env.ctx.find? k = some hci →
       hci.toConstInfo.toConstantVal.type = .const emptyName [] → False := by
   obtain ⟨hf, envCtx, _, hfind_eq, _, _, heq, ⟨⟨mp, _⟩, _⟩⟩ :=
-    cachedFinalABICached_envModelT V hcap hload hchk hpass
+    nativeABICached_envModelT V hcap hload hchk hpass
   refine ⟨hf, fun k hci hfk hty => ?_⟩
   have hfc : envCtx.find? k = some hci.toConstInfo := by rw [← hfind_eq k, hfk]; rfl
   obtain ⟨c', hc', hcv⟩ := find?_same_cv_of_thmEquiv heq hfc

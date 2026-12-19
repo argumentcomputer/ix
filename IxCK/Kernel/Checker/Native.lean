@@ -1,13 +1,13 @@
 module
 
-public import IxCK.Kernel.Checker.CachedFinalTypes
+public import IxCK.Kernel.Checker.NativeTypes
 public import IxCK.Kernel.Checker.FinalCheck
 public import IxCK.Kernel.Checker.Indexed
 
 @[expose] public section
 
 /-!
-# Pure-`Array` Cached `CoreFinal` Engine & Declaration Checkers (`CachedFinal`)
+# Pure-`Array` Cached `CoreFinal` Engine & Declaration Checkers (`Native`)
 
 Additive cached twin of `IxCK/Kernel/Checker/CoreFinal.lean` and
 `IxCK/Kernel/Checker/FinalCheck.lean` operating over:
@@ -28,7 +28,7 @@ Key design properties:
   β/ι/proj steps inside `whnfCoreStepCached`.
 * **ZFC soundness**: proved directly into `Ix.Kernel.Rules.{Red,Infer,DefEq,Annot}`,
   `Model.EnvModelT`, `Cached.StrongModel`, `no_proof_of_False`, and `checkBytesFinal_has_model`
-  in `IxCK/Kernel/Verify/CachedFinal*.lean` and `IxCK/Kernel/Audit/FinalAudit.lean` using only
+  in `IxCK/Kernel/Verify/Native*.lean` and `IxCK/Kernel/Audit/FinalAudit.lean` using only
   `[propext, Classical.choice, Quot.sound]`.
 -/
 
@@ -4159,7 +4159,7 @@ structure CheckValRes (md : Mode) where
   lc    : LiftCache md
   uc    : UnliftCache md
 
-/-- Check a `ConstantVal` header against `(ctx, limit, cache, lc, uc)` using `CachedFinal`. -/
+/-- Check a `ConstantVal` header against `(ctx, limit, cache, lc, uc)` using `Native`. -/
 def checkConstantValCached {md : Mode} (fuel : Nat) (preAnnotated : Bool)
     (ctx : FinalHEnv md) (limit : Nat) (cv : ConstantVal md)
     (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
@@ -4628,7 +4628,7 @@ def overlayListChrono {md : Mode} : FinalTrie md → List (ConstantInfo md) → 
 
 /-! ## Mode 1: Immortal Phase-A `FinalHEnv` + Phase-B warm-cache batch checking -/
 
-/-- State threaded through `checkDeclCachedFinal` / `checkDeclsCachedFinalBatch`.
+/-- State threaded through `checkDeclNative` / `checkDeclsNativeBatch`.
 `ctx` is read-only after prelude capability flags settle (`mprotect(PROT_READ)` safe!).
 `indTrie` is a persistent O(1)-overlay `FinalTrie` agreeing with `env`, eliminating `mkTrieOfEnv`. -/
 structure CachedCheckState (md : Mode) where
@@ -4676,7 +4676,7 @@ def checkBasisDeclCached {md : Mode} (st : CachedCheckState md) (kind : BasisKin
 
 /-- Check one declaration against immortal read-only `st.ctx` (`FinalHEnv`) while keeping
 thread-local `st.cache` warm across declarations. -/
-def checkDeclCachedFinal {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
+def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : CachedCheckState md) (d : Declaration md) : SilentM md (CachedCheckState md) :=
   if !declAnchorOkFO d then .error ()
   else
@@ -4898,16 +4898,16 @@ def checkDeclCachedFinal {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Ev
 
 /-- Phase-B batch loop checking `ds` sequentially against immortal `st.ctx`, keeping
 `st.cache` warm across all declarations in the batch (zero cache resets!). -/
-def checkDeclsCachedFinalBatch {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md) :
+def checkDeclsNativeBatch {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md) :
     CachedCheckState md → List (Declaration md) → SilentM md (CachedCheckState md)
   | st, [] => .ok st
   | st, d :: ds =>
-    match checkDeclCachedFinal fuel preAnnotated ev st d with
+    match checkDeclNative fuel preAnnotated ev st d with
     | .error _ => .error ()
-    | .ok st' => checkDeclsCachedFinalBatch fuel preAnnotated ev st' ds
+    | .ok st' => checkDeclsNativeBatch fuel preAnnotated ev st' ds
 
 /-- Compositional frontier shard-immutable cached checker (exact twin of `checkDeclsTrieFinalFrom`). -/
-def checkDeclsCachedFinalFrom {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
+def checkDeclsNativeFrom {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (env₀ : Env md) (plannedNew : List (ConstantInfo md)) (ds : List (Declaration md)) :
     SilentM md (Env md) :=
   let lim0 := env₀.consts.length
@@ -4918,15 +4918,15 @@ def checkDeclsCachedFinalFrom {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev
   else
     let st0 : CachedCheckState md :=
       ⟨ctx0, lim0, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty⟩
-    match checkDeclsCachedFinalBatch fuel preAnnotated ev st0 ds with
+    match checkDeclsNativeBatch fuel preAnnotated ev st0 ds with
     | .error _ => .error ()
     | .ok st' =>
       if Nat.beq st'.limit (lim0 + plannedNew.length) then .ok st'.env else .error ()
 
 /-- Full-proof shard-immutable cached checker from `Env.empty` (exact twin of `checkDeclsTrieFinal`). -/
-def checkDeclsCachedFinal {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
+def checkDeclsNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (planned : List (ConstantInfo md)) (ds : List (Declaration md)) : SilentM md (Env md) :=
-  checkDeclsCachedFinalFrom fuel preAnnotated ev Env.empty planned ds
+  checkDeclsNativeFrom fuel preAnnotated ev Env.empty planned ds
 
 /-! ## Zero-`exprMetaFO` direct `Expr` helpers for Phase-A inductive checking
 
@@ -6880,10 +6880,10 @@ def seqInstallBasis {md : Mode} (st : CachedCheckState md) (kind : BasisKind) :
       | .ok (ctx', limit', env', indTrie', lc') =>
         .ok ⟨ctx', limit', env', indTrie', cache, lc', uc⟩
 
-/-- Sequential incremental declaration checker: checks `d` via `CachedFinal`, inserts the
+/-- Sequential incremental declaration checker: checks `d` via `Native`, inserts the
 newly checked `HConstInfo` directly into `st.ctx` (no upfront `planned` list required!),
 and preserves `st.cache` warm across declarations (`CacheOk` weakens monotonically by `EnvExt`!). -/
-def checkDeclCachedFinalSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
+def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : CachedCheckState md) (d : Declaration md) : SilentM md (CachedCheckState md) :=
   if Nat.ble 1073741823 st.limit then .error ()
   else if !declAnchorOkFO d then .error ()
@@ -7097,22 +7097,22 @@ def checkDeclCachedFinalSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev :
       | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
     else .error ()
 
-def checkDeclsCachedFinalSeqLoop {md : Mode} (fuel : Nat) (preAnnotated : Bool)
+def checkDeclsNativeSeqLoop {md : Mode} (fuel : Nat) (preAnnotated : Bool)
     (ev : Evidences md) :
     CachedCheckState md → List (Declaration md) → SilentM md (CachedCheckState md)
   | st, [] => .ok st
   | st, d :: ds =>
-    match checkDeclCachedFinalSeq fuel preAnnotated ev st d with
+    match checkDeclNativeSeq fuel preAnnotated ev st d with
     | .error _ => .error ()
-    | .ok st' => checkDeclsCachedFinalSeqLoop fuel preAnnotated ev st' ds
+    | .ok st' => checkDeclsNativeSeqLoop fuel preAnnotated ev st' ds
 
 /-- Full sequential incremental cached checker from `Env.empty` (no `planned` required). -/
-def checkDeclsCachedFinalSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
+def checkDeclsNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (ds : List (Declaration md)) : SilentM md (Env md) :=
   let st0 : CachedCheckState md :=
     ⟨FinalHEnv.empty 256 true, 0, Env.empty, KeyTrie.empty, CheckCache.empty,
      LiftCache.empty 65536, UnliftCache.empty 65536⟩
-  match checkDeclsCachedFinalSeqLoop fuel preAnnotated ev st0 ds with
+  match checkDeclsNativeSeqLoop fuel preAnnotated ev st0 ds with
   | .error _ => .error ()
   | .ok st' => .ok st'.env
 

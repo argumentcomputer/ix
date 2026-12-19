@@ -1,11 +1,11 @@
 module
 
-public import IxCK.Kernel.X86.Arena
+public import IxCK.Experimental.X86.Arena
 
 @[expose] public section
 
 /-!
-# Chunked Binary Wire Decoder & Encoder (`IxCK.Kernel.X86.Wire`, format `IXK1`)
+# Chunked Binary Wire Decoder & Encoder (`IxCK.Experimental.X86.Wire`, format `IXK1`)
 
 Reads and writes DAG-shared declaration batches over packed `Array UInt32` chunk
 buffers (4 little-endian bytes per `UInt32` element), designed for `IxCC-x86`:
@@ -21,7 +21,7 @@ buffers (4 little-endian bytes per `UInt32` element), designed for `IxCC-x86`:
 
 set_option autoImplicit false
 
-namespace Ix.Kernel.X86
+namespace Ix.Experimental.X86
 
 local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
 local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
@@ -999,4 +999,4 @@ def packBytesToU32 (bs : Array UInt8) : Array Nat :=
   let nWords := (bs.size + 3) / 4
   packBytesLoop bs nWords 0 (envEmptyNat (nWords + 37) nWords)
 
-end Ix.Kernel.X86
+end Ix.Experimental.X86

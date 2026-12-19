@@ -5,7 +5,7 @@ public import IxCK.Kernel.Checker.FinalCheck
 @[expose] public section
 
 /-!
-# Certified Unmodified-Kernel x86-64 Bridge (`IxCK.Kernel.X86.FinalBridge`)
+# Certified Unmodified-Kernel x86-64 Bridge (`IxCK.Experimental.X86.FinalBridge`)
 
 Minimal additive wrapper calling the **unmodified** certified kernel
 (`Ix.Kernel.CoreFinal` and `Ix.Kernel.checkDeclsTrieFinal`) through clean
@@ -27,7 +27,7 @@ Two targets are exposed for empirical budget and performance measurement:
 
 set_option autoImplicit false
 
-namespace Ix.Kernel.X86
+namespace Ix.Experimental.X86
 
 open Ix.Kernel
 
@@ -190,4 +190,4 @@ def finalCheckSlice (caseId : Nat) : Nat :=
   else
     if runFullFinalCase caseId then 1 else 0
 
-end Ix.Kernel.X86
+end Ix.Experimental.X86

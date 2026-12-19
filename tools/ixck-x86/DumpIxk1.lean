@@ -2,7 +2,7 @@ import Ix.Ixon
 import Ix.KernelCheck.Step
 import Ix.KernelCheck.Stream
 import IxCK.Kernel.Inductives.StructParts
-import IxCK.Kernel.X86.Wire
+import IxCK.Experimental.X86.Wire
 
 /-!
 # Streaming `.ixe` → Chunked `IXKC` Exporter (`tools/ixck-x86/DumpIxk1.lean`)
@@ -18,7 +18,7 @@ Usage:
 -/
 
 open Ix.Kernel Ix.Kernel.Reader Benchmarks.Kernel.CheckIxeStep Benchmarks.Kernel.CheckIxeStream
-open Ix.Kernel.X86
+open Ix.Experimental.X86
 
 private def ixkcMagic : UInt32 := 0x434B5849 -- "IXKC"
 

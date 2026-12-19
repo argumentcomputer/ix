@@ -1,83 +1,83 @@
-import IxCK.Kernel.Checker.CachedFinalABI
+import IxCK.Kernel.Native
 import IxCC.BigNat.Proof.NatLibEqns
 import IxCC.Nat.Rep
 
 /-!
-# `CachedFinal` 7-Root Closure Export Entrypoints (`tools/cached-final-export/ExportEntry.lean`)
+# `Native` 7-Root Closure Export Entrypoints (`tools/ixck-native-export/ExportEntry.lean`)
 
-Compiled via `ix compile --no-build --consts ... --out cached_final_7roots.ixe`
+Compiled via `ix compile --no-build --consts ... --out native_7roots.ixe`
 bundling the 7 placed ABI roots alongside the 16 canonical
 `IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn` theorems, then lowered
 and self-certified directly via `AutoHints` (zero `equations.json` sidecar):
 
-* Multi-root certified Option-A `.o` for `tools/ixck-cached-final`:
-    `ixcc compile cached_final_7roots.ixe \
-       --root cached_final_env_empty \
-       --root cached_final_env_add_batch \
-       --root cached_final_check_batch \
-       --root cached_final_selftest \
-       --root cached_final_worker_cache_empty \
-       --root cached_final_check_batch_cached \
-       --root cached_final_env_task_count \
+* Multi-root certified Option-A `.o` for `tools/ixck-native`:
+    `ixcc compile native_7roots.ixe \
+       --root native_env_empty \
+       --root native_env_add_batch \
+       --root native_check_batch \
+       --root native_self_test \
+       --root native_worker_cache_empty \
+       --root native_check_batch_cached \
+       --root native_env_task_count \
        --nat-cells --replay-only --opt \
-       --emit-cert ixck_cached_final.cert -o ixck_cached_final.o`
-    `ixcc check-cert cached_final_7roots.ixe \
-       --root cached_final_env_empty \
-       --root cached_final_env_add_batch \
-       --root cached_final_check_batch \
-       --root cached_final_selftest \
-       --root cached_final_worker_cache_empty \
-       --root cached_final_check_batch_cached \
-       --root cached_final_env_task_count \
-       --nat-cells --opt --cert ixck_cached_final.cert`
+       --emit-cert ixck_native.cert -o ixck_native.o`
+    `ixcc check-cert native_7roots.ixe \
+       --root native_env_empty \
+       --root native_env_add_batch \
+       --root native_check_batch \
+       --root native_self_test \
+       --root native_worker_cache_empty \
+       --root native_check_batch_cached \
+       --root native_env_task_count \
+       --nat-cells --opt --cert ixck_native.cert`
 -/
 
 set_option autoImplicit false
 
 /-- Phase-A root 1: allocate an empty `PhaseAEnv` sized for `capHint` constants.
-Placed symbol: `cx_cached_final_env_empty.placed`. -/
-def cached_final_env_empty (capHint : Nat) : Ix.Kernel.PhaseAEnv :=
-  Ix.Kernel.cachedFinalEnvEmpty capHint
+Placed symbol: `cx_native_env_empty.placed`. -/
+def native_env_empty (capHint : Nat) : Ix.Kernel.PhaseAEnv :=
+  Ix.Kernel.nativeEnvEmpty capHint
 
 /-- Phase-A root 2: decode one `CFK1` `Array UInt32` chunk (`byteLen` valid bytes)
 into `PhaseAEnv`, synchronously checking all non-parallel declarations and queueing
 verified-hint parallel Phase-B tasks.
-Placed symbol: `cx_cached_final_env_add_batch.placed`. -/
-def cached_final_env_add_batch (env : Ix.Kernel.PhaseAEnv) (words : Array UInt32) (byteLen : Nat) :
+Placed symbol: `cx_native_env_add_batch.placed`. -/
+def native_env_add_batch (env : Ix.Kernel.PhaseAEnv) (words : Array UInt32) (byteLen : Nat) :
     Ix.Kernel.PhaseAEnv :=
-  Ix.Kernel.cachedFinalEnvAddBatch env words byteLen
+  Ix.Kernel.nativeEnvAddBatch env words byteLen
 
 /-- Phase-B root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `PhaseAEnv`
 using one warm thread-local `CheckCache`. Returns `hi - lo` on 100% accept, or
 `0x80000000 + failedIdx` on first rejection/error.
-Placed symbol: `cx_cached_final_check_batch.placed`. -/
-def cached_final_check_batch (env : Ix.Kernel.PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
-  Ix.Kernel.cachedFinalCheckBatch env lo hi fuel
+Placed symbol: `cx_native_check_batch.placed`. -/
+def native_check_batch (env : Ix.Kernel.PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
+  Ix.Kernel.nativeCheckBatch env lo hi fuel
 
 /-- Root 4: standalone grounded `Nat → Nat` self-test (`0 → 1`, `1 → 0`, `2 → 1`).
-Placed symbol: `cx_cached_final_selftest.placed`. -/
-def cached_final_selftest (caseId : Nat) : Nat :=
-  Ix.Kernel.cachedFinalSelfTest caseId
+Placed symbol: `cx_native_self_test.placed`. -/
+def native_self_test (caseId : Nat) : Nat :=
+  Ix.Kernel.nativeSelfTest caseId
 
 /-- Phase-B root 5: allocate a persistent per-worker `WorkerCache` (`small = 0` for
 full slices, non-zero for tiny `--verify-mprotect` batches).
-Placed symbol: `cx_cached_final_worker_cache_empty.placed`. -/
-def cached_final_worker_cache_empty (small : Nat) : Ix.Kernel.WorkerCache .anon :=
-  Ix.Kernel.cachedFinalWorkerCacheEmpty small
+Placed symbol: `cx_native_worker_cache_empty.placed`. -/
+def native_worker_cache_empty (small : Nat) : Ix.Kernel.WorkerCache .anon :=
+  Ix.Kernel.nativeWorkerCacheEmpty small
 
 /-- Phase-B root 6: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `PhaseAEnv`,
 threading the worker's persistent `WorkerCache` across slices without per-slice `rt_dec(cache)`.
-Placed symbol: `cx_cached_final_check_batch_cached.placed`. -/
-def cached_final_check_batch_cached (env : Ix.Kernel.PhaseAEnv)
+Placed symbol: `cx_native_check_batch_cached.placed`. -/
+def native_check_batch_cached (env : Ix.Kernel.PhaseAEnv)
     (cache : Ix.Kernel.WorkerCache .anon) (lo : Nat) (hi : Nat) (fuel : Nat) :
     Ix.Kernel.WorkerBatchRes :=
-  Ix.Kernel.cachedFinalCheckBatchCached env cache lo hi fuel
+  Ix.Kernel.nativeCheckBatchCached env cache lo hi fuel
 
 /-- Phase-A root 7: return the exact number of Phase-B tasks queued in `env`, or
 `cfCheckErrBit` if `env.failed = true`.
-Placed symbol: `cx_cached_final_env_task_count.placed`. -/
-def cached_final_env_task_count (env : Ix.Kernel.PhaseAEnv) : Nat :=
-  Ix.Kernel.cachedFinalEnvTaskCount env
+Placed symbol: `cx_native_env_task_count.placed`. -/
+def native_env_task_count (env : Ix.Kernel.PhaseAEnv) : Nat :=
+  Ix.Kernel.nativeEnvTaskCount env
 
 namespace Ix.Kernel
 

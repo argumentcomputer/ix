@@ -1,15 +1,15 @@
-import IxCK.Kernel.X86.Checker
+import IxCK.Experimental.X86.Checker
 
 /-!
 # Native Lean 4 (`leanc -O3`) Baseline & Mathlib Parity Driver (`tools/ixck-x86/IxckX86LeanBench.lean`)
 
-Runs the exact same `Ix.Kernel.X86` functions (`x86SelfTest`, `x86EnvEmpty`,
+Runs the exact same `Ix.Experimental.X86` functions (`x86SelfTest`, `x86EnvEmpty`,
 `x86EnvAddBatch`, `x86CheckBatch`) through Lean 4's C compiler (`leanc -O3`)
 with streaming `.ixkc` chunk I/O, multi-thread Phase B (`--threads N`), arena
 memory telemetry, and per-decl diagnostic failure pinpointing (`--diag`).
 -/
 
-open Ix.Kernel.X86
+open Ix.Experimental.X86
 
 private def readLE32 (bs : ByteArray) (pos : Nat) : UInt32 :=
   let b0 := (bs.get! pos).toUInt32

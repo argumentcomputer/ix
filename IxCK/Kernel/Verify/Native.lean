@@ -1,7 +1,7 @@
 module
 
-public import IxCK.Kernel.Checker.CachedFinal
-public import IxCK.Kernel.Verify.CachedFinalCore
+public import IxCK.Kernel.Checker.Native
+public import IxCK.Kernel.Verify.NativeCore
 public import IxCK.Kernel.Verify.FinalCheck
 
 set_option linter.unusedSimpArgs false
@@ -9,7 +9,7 @@ set_option linter.unusedSimpArgs false
 public section
 
 /-!
-# Declaration-Level Soundness for `CachedFinal` (`IxCK/Kernel/Checker/CachedFinal.lean`)
+# Declaration-Level Soundness for `Native` (`IxCK/Kernel/Checker/Native.lean`)
 
 Proves:
 1. `KeyTable.Inv`, `FinalHEnvInv`, `FinalHEnvAgree.of_caps`, `hSlotAdvance?` / `hSlotAdvanceRev?`,
@@ -22,9 +22,9 @@ Proves:
    `checkModeledWithTrie`) with `checkNativeFast` and `checkModeledFO`.
 5. `checkConstantValCached_rulesJ`, `certifyNatEqsCached_rulesJ`, `checkDivModCertsCached_rulesJ`.
 6. Single-declaration and batch soundness into `Semantics.DeclRunJ`:
-   - Mode 1: `checkDeclCachedFinal_noLateAux`, `checkDeclsCachedFinalBatch_noLateAux`,
-     `checkDeclCachedFinal_step`
-   - Mode 2: `checkDeclCachedFinalSeq_step`
+   - Mode 1: `checkDeclNative_noLateAux`, `checkDeclsNativeBatch_noLateAux`,
+     `checkDeclNative_step`
+   - Mode 2: `checkDeclNativeSeq_step`
    - Phase B: `checkHDeclPairCached_sound`
 -/
 
@@ -5328,17 +5328,17 @@ private theorem defnTailCached_state {md : Mode} {ctx2 : FinalHEnv md} {limit2 :
       | error _ => simp only [hd] at h; exact nomatch h
       | ok c6 => simp only [hd] at h; obtain rfl := SilentM.ok.inj h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- Backward `HNoLateAux` preservation for a single Mode-1 `checkDeclCachedFinal` step. -/
-theorem checkDeclCachedFinal_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+/-- Backward `HNoLateAux` preservation for a single Mode-1 `checkDeclNative` step. -/
+theorem checkDeclNative_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {st st' : CachedCheckState md} {d : Declaration md}
     (hinv : FinalHEnvInv st.ctx)
-    (h : checkDeclCachedFinal fuel pre ev st d = .ok st') :
+    (h : checkDeclNative fuel pre ev st d = .ok st') :
     st'.ctx.roles = st.ctx.roles ∧ st'.ctx.table = st.ctx.table ∧
     st.limit ≤ st'.limit ∧
     (HNoLateAux st.ctx st'.limit → HNoLateAux st.ctx st.limit) := by
   rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
   dsimp only at hinv ⊢
-  unfold checkDeclCachedFinal at h; dsimp only at h
+  unfold checkDeclNative at h; dsimp only at h
   by_cases hanc : declAnchorOkFO d = true
   case neg => simp [hanc] at h
   simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
@@ -5615,25 +5615,25 @@ theorem checkDeclCachedFinal_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev
         obtain rfl := SilentM.ok.inj h; exact ⟨rfl, rfl, Nat.le_refl _, id⟩
     · exact nomatch h
 
-/-- Backward `HNoLateAux` preservation across Mode-1 `checkDeclsCachedFinalBatch`. -/
-theorem checkDeclsCachedFinalBatch_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Evidences md} :
+/-- Backward `HNoLateAux` preservation across Mode-1 `checkDeclsNativeBatch`. -/
+theorem checkDeclsNativeBatch_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {st st' : CachedCheckState md},
       FinalHEnvInv st.ctx →
-      checkDeclsCachedFinalBatch fuel pre ev st ds = .ok st' →
+      checkDeclsNativeBatch fuel pre ev st ds = .ok st' →
       st'.ctx.roles = st.ctx.roles ∧ st'.ctx.table = st.ctx.table ∧
       st.limit ≤ st'.limit ∧
       (HNoLateAux st.ctx st'.limit → HNoLateAux st.ctx st.limit)
   | [], _, _, _, h => by
     obtain rfl := SilentM.ok.inj h; exact ⟨rfl, rfl, Nat.le_refl _, id⟩
   | d :: ds, st, st', hinv, h => by
-    unfold checkDeclsCachedFinalBatch at h
-    cases hd : checkDeclCachedFinal fuel pre ev st d with
+    unfold checkDeclsNativeBatch at h
+    cases hd : checkDeclNative fuel pre ev st d with
     | error _ => simp only [hd] at h; exact nomatch h
     | ok st1 =>
       simp only [hd] at h
-      obtain ⟨hr1, ht1, hle1, hnla1⟩ := checkDeclCachedFinal_noLateAux hinv hd
+      obtain ⟨hr1, ht1, hle1, hnla1⟩ := checkDeclNative_noLateAux hinv hd
       have hinv1 : FinalHEnvInv st1.ctx := FinalHEnv.inv_of_eq hinv hr1 ht1
-      obtain ⟨hr2, ht2, hle2, hnla2⟩ := checkDeclsCachedFinalBatch_noLateAux hinv1 h
+      obtain ⟨hr2, ht2, hle2, hnla2⟩ := checkDeclsNativeBatch_noLateAux hinv1 h
       refine ⟨hr2.trans hr1, ht2.trans ht1, Nat.le_trans hle1 hle2, fun hn => ?_⟩
       exact hnla1 (HNoLateAux.of_eq (hnla2 (HNoLateAux.of_eq hn hr1 ht1)) hr1.symm ht1.symm)
 
@@ -5645,13 +5645,13 @@ private theorem map_pair_toExpr_hLiftExpr {md : Mode} :
     simp only [List.map_cons, (hLiftExpr_spec p.1).2, (hLiftExpr_spec p.2).2,
       map_pair_toExpr_hLiftExpr rest]
 
-/-- **Per-declaration step soundness for Mode-1 `checkDeclCachedFinal`**:
+/-- **Per-declaration step soundness for Mode-1 `checkDeclNative`**:
 every accepted declaration against immortal read-only `st.ctx` (`FinalHEnv`) preserves all
 invariants (`FinalHEnvInv`, `HEnvAgree`, `indTrie = mkTrieOfEnv env`, `FinalHCapsMatch`,
 `RecCtorsResolved`, `lc.Sound`, `uc.Sound`, and `st'.cache.Ok st.env`, weakened to `st'.env`
-in `CachedFinalRef` via `CheckCache.Ok.weaken`) and produces either an inert no-op or a
+in `NativeRef` via `CheckCache.Ok.weaken`) and produces either an inert no-op or a
 `Semantics.DeclRunJ J` step. -/
-theorem checkDeclCachedFinal_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
+theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {st st' : CachedCheckState md} {d : Declaration md}
     (hinv : FinalHEnvInv st.ctx)
@@ -5660,7 +5660,7 @@ theorem checkDeclCachedFinal_step {md : Mode} {J : Judgements md} (hJ : RulesPac
     (hwf : EnvWF st.env) (hrc : RecCtorsResolved st.env)
     (hnop : st.ctx.natOps = true → NatOpGuardInv st.env)
     (hc : st.cache.Ok st.env) (hlc : st.lc.Sound) (huc : st.uc.Sound)
-    (h : checkDeclCachedFinal fuel pre ev st d = .ok st') :
+    (h : checkDeclNative fuel pre ev st d = .ok st') :
     st'.ctx.roles = st.ctx.roles ∧ st'.ctx.table = st.ctx.table ∧ st'.ctx.natOps = st.ctx.natOps ∧
     st.limit ≤ st'.limit ∧ HEnvAgree st.ctx st'.limit st'.env ∧
     st'.indTrie = mkTrieOfEnv st'.env ∧ FinalHCapsMatch st'.ctx st'.env ∧
@@ -5676,7 +5676,7 @@ theorem checkDeclCachedFinal_step {md : Mode} {J : Judgements md} (hJ : RulesPac
   have hfa : FinalHEnvAgree env ctx := FinalHEnvAgree.of_caps hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
   have hcB : cache.bumpIntern.Ok env := hc.bumpIntern
-  unfold checkDeclCachedFinal at h; dsimp only at h
+  unfold checkDeclNative at h; dsimp only at h
   by_cases hanc : declAnchorOkFO d = true
   case neg => simp [hanc] at h
   simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
@@ -11297,9 +11297,9 @@ private theorem declBasisRun_envExt_cf {md : Mode} {env env' : Env md} {kind : B
     | false => rfl
     | true => rw [hb] at h1; exact nomatch h1)
 
-/-- **Per-declaration step soundness for Mode-2 sequential `checkDeclCachedFinalSeq`**
+/-- **Per-declaration step soundness for Mode-2 sequential `checkDeclNativeSeq`**
 (no upfront `planned` list required; inserts newly checked constants directly into `st.ctx`). -/
-theorem checkDeclCachedFinalSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
+theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {st st' : CachedCheckState md} {d : Declaration md}
     (hinv : FinalHEnvInv st.ctx)
@@ -11310,7 +11310,7 @@ theorem checkDeclCachedFinalSeq_step {md : Mode} {J : Judgements md} (hJ : Rules
     (hwf : EnvWF st.env) (hrc : RecCtorsResolved st.env)
     (hnop : st.ctx.natOps = true → NatOpGuardInv st.env)
     (hc : st.cache.Ok st.env) (hlc : st.lc.Sound) (huc : st.uc.Sound)
-    (h : checkDeclCachedFinalSeq fuel pre ev st d = .ok st') :
+    (h : checkDeclNativeSeq fuel pre ev st d = .ok st') :
     FinalHEnvInv st'.ctx ∧ st'.ctx.natOps = st.ctx.natOps ∧
     st.limit ≤ st'.limit ∧
     (∀ k p, st'.ctx.findSlot? k = some p → p.1.toNat ≤ st'.limit) ∧
@@ -11330,7 +11330,7 @@ theorem checkDeclCachedFinalSeq_step {md : Mode} {J : Judgements md} (hJ : Rules
   have hfa : FinalHEnvAgree env ctx := FinalHEnvAgree.of_caps hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
   have hcB : cache.bumpIntern.Ok env := hc.bumpIntern
-  unfold checkDeclCachedFinalSeq at h; dsimp only at h
+  unfold checkDeclNativeSeq at h; dsimp only at h
   by_cases hlim : Nat.ble 1073741823 limit = true
   · rw [ite_eq_left hlim] at h; exact nomatch h
   rw [ite_eq_right hlim] at h
