@@ -494,27 +494,36 @@
             package «ix-ck» where
               version := v!"0.5.0"
 
-            lean_lib IxCK.Kernel.Audit.AxiomsCache where
-              roots := #[`IxCK.Kernel.Audit.AxiomsCache]
-              precompileModules := true
-
-            lean_lib IxCK.Kernel.Audit.Axioms where
-              roots := #[`IxCK.Kernel.Audit.Axioms]
-              precompileModules := true
-
-            lean_lib IxCK.Kernel.Audit.Imports where
-              roots := #[`IxCK.Kernel.Audit.Imports]
-              precompileModules := true
-
-            lean_lib IxCK.Kernel.Audit.Runtime where
-              roots := #[`IxCK.Kernel.Audit.Runtime]
-              precompileModules := true
-
             @[default_target]
             lean_lib IxCK.Kernel where
               roots := #[`IxCK.Kernel]
               globs := #[.andSubmodules `IxCK.Kernel]
               leanOptions := #[⟨`linter.deprecated, false⟩]
+
+            @[default_target]
+            lean_lib IxCK.Kernel.Audit.ClosureManifest where
+              roots := #[`IxCK.Kernel.Audit.ClosureManifest]
+              precompileModules := true
+
+            @[default_target]
+            lean_lib IxCK.Kernel.Audit.AxiomsCache where
+              roots := #[`IxCK.Kernel.Audit.AxiomsCache]
+              precompileModules := true
+
+            @[default_target]
+            lean_lib IxCK.Kernel.Audit.Axioms where
+              roots := #[`IxCK.Kernel.Audit.Axioms]
+              precompileModules := true
+
+            @[default_target]
+            lean_lib IxCK.Kernel.Audit.Imports where
+              roots := #[`IxCK.Kernel.Audit.Imports]
+              precompileModules := true
+
+            @[default_target]
+            lean_lib IxCK.Kernel.Audit.Runtime where
+              roots := #[`IxCK.Kernel.Audit.Runtime]
+              precompileModules := true
 
             @[default_target]
             lean_lib IxCK.Ixon where

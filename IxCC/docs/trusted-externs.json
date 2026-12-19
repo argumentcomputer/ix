@@ -3850,7 +3850,7 @@
       "IxCC/Compile/CellsDirect.lean": "a4c2bc0dc0fdf6b3254abbe54a50b0d08c0c687710d59f7546e928f729742a85"
     },
     "repository_files": {
-      ".github/workflows/ixcc.yml": "52dd1770688bd637d9958153cb061c41e43b4ce79d26c142876d82ca53ccf526"
+      ".github/workflows/ixcc.yml": "ee1509298785655d3720ee4a2ccedada657881c2f9a56e25c8e196b4dcd35edb"
     },
     "rule": {
       "include": [
