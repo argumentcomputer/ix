@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fail-closed compile, `check-cert --nat-cells`, link, `--verify-mprotect`,
-# and Phase-A/Phase-B benchmark runner for certified `ixck-native` (`Native`).
+# Fail-closed replay-only compile, `check-cert --nat-cells` byte-replay, link, `--verify-mprotect`,
+# and Phase-A/Phase-B benchmark runner for `ixck-native` (`Native`, uncertified `--replay-only` staging).
 #
 # Zero Python dependencies; zero untracked `.json` sidecars; writes all build
 # outputs under `${IXCK_CF_OUT:-/tmp/ixck-native-out}`.
@@ -11,7 +11,7 @@
 #       --closure /path/to/native_7roots.ixe \
 #       [--input /path/to/InitStd.cfkc] [-t 16] [--batch-size 256] [--stats]
 #
-#   # Link a prebuilt certified object (enforces check-cert before linking):
+#   # Link a prebuilt replay-only staging object (enforces check-cert byte-replay before linking):
 #   ./tools/ixck-native/build_and_bench.sh \
 #       --obj /path/to/ixck_native.o \
 #       --closure /path/to/native_7roots.ixe \
@@ -54,8 +54,8 @@ mkdir -p "$OUT_DIR"
 
 if [[ -n "$OBJ" ]]; then
   if [[ -n "$CLOSURE_IXE" && -n "$CERT" ]]; then
-    echo "=== [1/3] Fail-closed check-cert --nat-cells & link ixck-native ==="
-    make -C "$SCRIPT_DIR" link-certified \
+    echo "=== [1/3] Fail-closed check-cert --nat-cells (replay-only) & link ixck-native ==="
+    make -C "$SCRIPT_DIR" link-replay \
       OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" \
       CLOSURE_IXE="$CLOSURE_IXE" OBJ="$OBJ" CERT="$CERT"
   elif [[ "$ALLOW_UNCERTIFIED" -eq 1 ]]; then
@@ -69,7 +69,7 @@ if [[ -n "$OBJ" ]]; then
     exit 2
   fi
 elif [[ -n "$CLOSURE_IXE" ]]; then
-  echo "=== [1/3] Compile -> check-cert --nat-cells -> link ixck-native ==="
+  echo "=== [1/3] Replay-only staging compile -> check-cert --nat-cells -> link ixck-native ==="
   make -C "$SCRIPT_DIR" ixck-native \
     OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" CLOSURE_IXE="$CLOSURE_IXE"
 else
@@ -86,5 +86,5 @@ if [[ -n "$INPUT" ]]; then
   "$OUT_DIR/ixck-native" --env "$INPUT" \
     --workers "$WORKERS" --batch-size "$BATCH_SIZE" --fuel "$FUEL" $STATS_FLAG
 else
-  echo "=== [3/3] Certified binary ready at $OUT_DIR/ixck-native ==="
+  echo "=== [3/3] Replay-only staging binary ready at $OUT_DIR/ixck-native ==="
 fi

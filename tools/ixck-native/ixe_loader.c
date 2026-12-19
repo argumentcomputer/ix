@@ -37,9 +37,22 @@ static void store_le32(uint8_t *p, uint32_t v) {
 /* ---- Immortal IxCC Array UInt32 allocation ---- */
 
 uint64_t *cf_alloc_immortal_u32_cell(const uint8_t *raw, size_t byte_len, int packed_w32) {
+  if (byte_len > 0u && !raw) {
+    fprintf(stderr, "cf_alloc_immortal_u32_cell: NULL raw with byte_len=%zu\n", byte_len);
+    return NULL;
+  }
+  if (byte_len > SIZE_MAX - 3u) {
+    fprintf(stderr, "cf_alloc_immortal_u32_cell: byte_len overflow (%zu)\n", byte_len);
+    return NULL;
+  }
   size_t n_words = (byte_len + 3u) / 4u;
   uint64_t *cell = NULL;
   if (packed_w32) {
+    if (n_words > (SIZE_MAX - 3u * sizeof(uint64_t) - 63u) / sizeof(uint32_t)) {
+      fprintf(stderr, "cf_alloc_immortal_u32_cell: packed cell size overflow (n_words=%zu)\n",
+              n_words);
+      return NULL;
+    }
     size_t payload_bytes = n_words * sizeof(uint32_t);
     size_t total_bytes = (3u * sizeof(uint64_t) + payload_bytes + 63u) & ~(size_t)63u;
     cell = aligned_alloc(64, total_bytes);
@@ -58,6 +71,11 @@ uint64_t *cf_alloc_immortal_u32_cell(const uint8_t *raw, size_t byte_len, int pa
       }
     }
   } else {
+    if (n_words > (SIZE_MAX - 63u) / sizeof(uint64_t) - 3u) {
+      fprintf(stderr, "cf_alloc_immortal_u32_cell: boxed cell size overflow (n_words=%zu)\n",
+              n_words);
+      return NULL;
+    }
     size_t total_bytes = ((3u + n_words) * sizeof(uint64_t) + 63u) & ~(size_t)63u;
     cell = aligned_alloc(64, total_bytes);
     if (!cell) {
@@ -554,26 +572,26 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
   return 0;
 }
 
-static int mmap_readonly_file(const char *path, const uint8_t **out_buf, size_t *out_size) {
-  int fd = open(path, O_RDONLY);
-  if (fd < 0) {
-    fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
-    return -1;
-  }
+static int mmap_readonly_fd(int fd, const char *path, const uint8_t **out_buf, size_t *out_size) {
   struct stat st;
   if (fstat(fd, &st) != 0) {
     fprintf(stderr, "fstat %s: %s\n", path, strerror(errno));
-    close(fd);
+    return -1;
+  }
+  if (!S_ISREG(st.st_mode)) {
+    fprintf(stderr, "%s: not a regular file\n", path);
     return -1;
   }
   if (st.st_size < 8) {
     fprintf(stderr, "%s: file too small (%lld bytes)\n", path, (long long)st.st_size);
-    close(fd);
+    return -1;
+  }
+  if ((uint64_t)st.st_size > (uint64_t)SIZE_MAX) {
+    fprintf(stderr, "%s: file too large (%lld bytes)\n", path, (long long)st.st_size);
     return -1;
   }
   size_t fsz = (size_t)st.st_size;
   void *p = mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
-  close(fd);
   if (p == MAP_FAILED) {
     fprintf(stderr, "mmap %s: %s\n", path, strerror(errno));
     return -1;
@@ -581,6 +599,17 @@ static int mmap_readonly_file(const char *path, const uint8_t **out_buf, size_t 
   *out_buf = (const uint8_t *)p;
   *out_size = fsz;
   return 0;
+}
+
+static int mmap_readonly_file(const char *path, const uint8_t **out_buf, size_t *out_size) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
+    return -1;
+  }
+  int rc = mmap_readonly_fd(fd, path, out_buf, out_size);
+  close(fd);
+  return rc;
 }
 
 int ixe_inspect_file(const char *path, ixe_summary *out) {
@@ -601,7 +630,15 @@ int ixe_inspect_file(const char *path, ixe_summary *out) {
 
 static int append_chunk(cf_chunk_list *list, size_t *cap, cf_chunk ch) {
   if (list->count == *cap) {
-    size_t new_cap = (*cap == 0) ? 16u : (*cap * 2u);
+    size_t new_cap = 0;
+    if (*cap == 0) {
+      new_cap = 16u;
+    } else if (*cap > SIZE_MAX / (2u * sizeof(cf_chunk))) {
+      fprintf(stderr, "chunk list capacity overflow\n");
+      return -1;
+    } else {
+      new_cap = *cap * 2u;
+    }
     cf_chunk *next = realloc(list->items, new_cap * sizeof(cf_chunk));
     if (!next) {
       perror("realloc chunk list");
@@ -609,6 +646,12 @@ static int append_chunk(cf_chunk_list *list, size_t *cap, cf_chunk ch) {
     }
     list->items = next;
     *cap = new_cap;
+  }
+  if ((uint64_t)ch.byte_len > UINT64_MAX - list->total_bytes ||
+      (uint64_t)ch.decl_count > UINT64_MAX - list->total_decls ||
+      (uint64_t)ch.task_count > UINT64_MAX - list->total_tasks) {
+    fprintf(stderr, "chunk list aggregate counter overflow\n");
+    return -1;
   }
   list->items[list->count++] = ch;
   list->total_bytes += (uint64_t)ch.byte_len;
@@ -628,12 +671,19 @@ static int make_chunk_from_raw(const uint8_t *raw, size_t byte_len, int packed_w
   uint32_t decl_count = 0;
   uint32_t task_count = 0;
   if (magic == CFK1_MAGIC) {
-    if (byte_len < 12u) {
-      fprintf(stderr, "%s: truncated CFK1 chunk (%zu bytes)\n", path, byte_len);
+    if (byte_len < 24u || (byte_len % 4u) != 0u) {
+      fprintf(stderr, "%s: truncated or unaligned CFK1 chunk (%zu bytes)\n", path, byte_len);
       return -1;
     }
     decl_count = load_le32(raw + 4);
     task_count = load_le32(raw + 8);
+    uint32_t num_levels = load_le32(raw + 12);
+    size_t n_words = byte_len / 4u;
+    if ((size_t)num_levels > n_words - 4u) {
+      fprintf(stderr, "%s: corrupt CFK1 num_levels=%u exceeds %zu words\n",
+              path, num_levels, n_words);
+      return -1;
+    }
   } else if (magic == IXK1_MAGIC) {
     decl_count = load_le32(raw + 4);
     task_count = decl_count;
@@ -742,7 +792,7 @@ static int load_ixe_as_batches(const uint8_t *buf, size_t size, const char *path
   /* Emit role-binding header batch (if v5) */
   if (parsed.summary.has_binding) {
     if (max_chunks == 0 || out->count < (size_t)max_chunks) {
-      if (parsed.summary.binding_bytes + 52u > CF_MAX_CHUNK_RAW_BYTES) {
+      if (parsed.summary.binding_bytes > CF_MAX_CHUNK_RAW_BYTES - 52u) {
         fprintf(stderr, "%s: v5 role binding too large (%" PRIu64 " bytes)\n",
                 path, parsed.summary.binding_bytes);
         ixe_parsed_free(&parsed);
@@ -807,17 +857,58 @@ static int read_exact_fp(FILE *fp, uint8_t *dst, size_t n, const char *path) {
   return 0;
 }
 
+static int pread_exact_fd(int fd, uint8_t *dst, size_t n, off_t off, const char *path) {
+  size_t done = 0;
+  while (done < n) {
+    ssize_t got = pread(fd, dst + done, n - done, off + (off_t)done);
+    if (got < 0) {
+      if (errno == EINTR) continue;
+      fprintf(stderr, "pread %s: %s\n", path, strerror(errno));
+      return -1;
+    }
+    if (got == 0) {
+      fprintf(stderr, "%s: unexpected EOF (wanted %zu, got %zu)\n", path, n, done);
+      return -1;
+    }
+    done += (size_t)got;
+  }
+  return 0;
+}
+
 int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes,
                         uint64_t max_chunks, cf_chunk_list *out) {
   memset(out, 0, sizeof(*out));
-  FILE *fp = fopen(path, "rb");
-  if (!fp) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) {
     fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
     return -1;
   }
+  struct stat st;
+  if (fstat(fd, &st) != 0) {
+    fprintf(stderr, "fstat %s: %s\n", path, strerror(errno));
+    close(fd);
+    return -1;
+  }
+  if (!S_ISREG(st.st_mode)) {
+    fprintf(stderr, "%s: not a regular file\n", path);
+    close(fd);
+    return -1;
+  }
+  if (st.st_size < 8) {
+    fprintf(stderr, "%s: file too small (%lld bytes)\n", path, (long long)st.st_size);
+    close(fd);
+    return -1;
+  }
+  if ((uint64_t)st.st_size > (uint64_t)SIZE_MAX) {
+    fprintf(stderr, "%s: file too large (%lld bytes)\n", path, (long long)st.st_size);
+    close(fd);
+    return -1;
+  }
+  size_t fsz = (size_t)st.st_size;
+
   uint8_t hdr[8];
-  if (read_exact_fp(fp, hdr, 8, path) != 0) {
-    fclose(fp);
+  if (pread_exact_fd(fd, hdr, 8, 0, path) != 0) {
+    close(fd);
     return -1;
   }
   uint32_t magic = load_le32(hdr);
@@ -826,10 +917,11 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
   if (magic != CFK1_MAGIC && magic != CFKC_MAGIC &&
       magic != IXK1_MAGIC && magic != IXKC_MAGIC &&
       (hdr[0] == 0xE4u || hdr[0] == 0xE5u)) {
-    fclose(fp);
     const uint8_t *buf = NULL;
     size_t size = 0;
-    if (mmap_readonly_file(path, &buf, &size) != 0) return -1;
+    int mrc = mmap_readonly_fd(fd, path, &buf, &size);
+    close(fd);
+    if (mrc != 0) return -1;
     int rc = load_ixe_as_batches(buf, size, path, packed_w32, max_chunk_bytes, max_chunks, out);
     munmap((void *)(uintptr_t)buf, size);
     if (rc != 0) cf_free_chunk_list(out);
@@ -838,38 +930,19 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
 
   if (magic == CFK1_MAGIC || magic == IXK1_MAGIC) {
     out->format = (magic == CFK1_MAGIC) ? CF_FMT_CFK1 : CF_FMT_IXK1;
-    if (fseek(fp, 0, SEEK_END) != 0) {
-      perror("fseek");
-      fclose(fp);
-      return -1;
-    }
-    long fsz = ftell(fp);
-    if (fsz < 8) {
-      fprintf(stderr, "%s: file too small (%ld bytes)\n", path, fsz);
-      fclose(fp);
-      return -1;
-    }
-    out->file_bytes = (uint64_t)fsz;
-    rewind(fp);
-    uint8_t *buf = malloc((size_t)fsz);
-    if (!buf) {
-      perror("malloc single chunk");
-      fclose(fp);
-      return -1;
-    }
-    if (read_exact_fp(fp, buf, (size_t)fsz, path) != 0) {
-      free(buf);
-      fclose(fp);
-      return -1;
-    }
-    fclose(fp);
+    const uint8_t *buf = NULL;
+    size_t size = 0;
+    int mrc = mmap_readonly_fd(fd, path, &buf, &size);
+    close(fd);
+    if (mrc != 0) return -1;
+    out->file_bytes = (uint64_t)size;
     size_t cap = 0;
     cf_chunk ch;
-    if (make_chunk_from_raw(buf, (size_t)fsz, packed_w32, path, &ch) != 0) {
-      free(buf);
+    if (make_chunk_from_raw(buf, size, packed_w32, path, &ch) != 0) {
+      munmap((void *)(uintptr_t)buf, size);
       return -1;
     }
-    free(buf);
+    munmap((void *)(uintptr_t)buf, size);
     if (append_chunk(out, &cap, ch) != 0) {
       free(ch.cell);
       return -1;
@@ -879,9 +952,17 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
 
   if (magic == CFKC_MAGIC || magic == IXKC_MAGIC) {
     out->format = (magic == CFKC_MAGIC) ? CF_FMT_CFKC : CF_FMT_IXKC;
-    struct stat st_cfkc;
-    if (fstat(fileno(fp), &st_cfkc) == 0 && st_cfkc.st_size >= 0) {
-      out->file_bytes = (uint64_t)st_cfkc.st_size;
+    out->file_bytes = (uint64_t)fsz;
+    if (lseek(fd, 8, SEEK_SET) != 8) {
+      fprintf(stderr, "lseek %s: %s\n", path, strerror(errno));
+      close(fd);
+      return -1;
+    }
+    FILE *fp = fdopen(fd, "rb");
+    if (!fp) {
+      fprintf(stderr, "fdopen %s: %s\n", path, strerror(errno));
+      close(fd);
+      return -1;
     }
     uint32_t n_chunks = load_le32(hdr + 4);
     uint32_t limit = n_chunks;
@@ -946,6 +1027,24 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
         return -1;
       }
     }
+    if (max_chunks == 0 || (uint64_t)n_chunks <= max_chunks) {
+      uint8_t extra = 0;
+      if (fread(&extra, 1, 1, fp) != 0) {
+        fprintf(stderr, "%s: trailing bytes after final chunk in %s container\n",
+                path, cf_format_name(out->format));
+        free(scratch);
+        fclose(fp);
+        cf_free_chunk_list(out);
+        return -1;
+      }
+      if (ferror(fp)) {
+        fprintf(stderr, "%s: read error checking EOF: %s\n", path, strerror(errno));
+        free(scratch);
+        fclose(fp);
+        cf_free_chunk_list(out);
+        return -1;
+      }
+    }
     free(scratch);
     fclose(fp);
     return 0;
@@ -953,7 +1052,7 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
 
   fprintf(stderr, "%s: unknown magic %#010x (expected CFK1, CFKC, IXK1, IXKC, or .ixe v4/v5)\n",
           path, magic);
-  fclose(fp);
+  close(fd);
   return -1;
 }
 

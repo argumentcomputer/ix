@@ -45,6 +45,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <time.h>
 
 typedef struct {
@@ -326,61 +327,78 @@ static uint64_t *alloc_immortal_u32_cell(const uint8_t *raw, size_t byte_len, in
  * compact IXKR ("IXKR", count, cid[0..count-1]) buffer so Phase B checks env.consts directly. */
 static uint64_t *build_ixkr_from_ixk1(const uint8_t *raw, size_t len, int packed_w32,
                                       size_t *out_bytes) {
-  if (len < 8 || load_le32(raw) != IXK1_MAGIC) return NULL;
+  if (len < 8u || load_le32(raw) != IXK1_MAGIC) return NULL;
   uint32_t ndecls = load_le32(raw + 4);
-  size_t ixkr_len = (2 + (size_t)ndecls) * 4;
+  if ((size_t)ndecls > (len - 8u) / 31u) return NULL;
+  /* Since `ndecls <= (len - 8) / 31`, `(2 + ndecls) * 4 <= len <= SIZE_MAX`. */
+  size_t ixkr_len = (2u + (size_t)ndecls) * 4u;
   uint8_t *buf = malloc(ixkr_len);
   if (!buf) { perror("malloc ixkr"); exit(2); }
   uint32_t hdr[2] = { IXKR_MAGIC, ndecls };
   memcpy(buf, hdr, 8);
   size_t p = 8;
   for (uint32_t d = 0; d < ndecls; d++) {
-    if (p + 31 > len) { free(buf); return NULL; }
+    if (31u > len - p) { free(buf); return NULL; }
     uint32_t cid = load_le32(raw + p + 1);
     memcpy(buf + 8 + (size_t)d * 4, &cid, 4);
     uint8_t flags = raw[p + 26];
     uint32_t lvl_cnt = load_le32(raw + p + 27);
     p += 31;
-    if (p + (size_t)lvl_cnt * 9 > len) { free(buf); return NULL; }
-    p += (size_t)lvl_cnt * 9;
-    if (p + 4 > len) { free(buf); return NULL; }
+    if ((size_t)lvl_cnt > (len - p) / 9u) { free(buf); return NULL; }
+    p += (size_t)lvl_cnt * 9u;
+    if (4u > len - p) { free(buf); return NULL; }
     uint32_t expr_cnt = load_le32(raw + p);
     p += 4;
     for (uint32_t e = 0; e < expr_cnt; e++) {
       if (p >= len) { free(buf); return NULL; }
       uint8_t tag = raw[p++];
-      if (tag == 0 || tag == 2) { p += 4; }
-      else if (tag == 3) {
-        if (p + 5 > len) { free(buf); return NULL; }
+      if (tag == 0 || tag == 2) {
+        if (4u > len - p) { free(buf); return NULL; }
+        p += 4u;
+      } else if (tag == 3) {
+        if (5u > len - p) { free(buf); return NULL; }
         uint8_t nus = raw[p + 4];
-        p += 5 + (size_t)nus * 4;
-      } else if (tag == 4) { p += 8; }
-      else if (tag == 5 || tag == 6) { p += 10; }
-      else if (tag == 7 || tag == 10) { p += 12; }
-      else if (tag == 8) {
-        if (p + 2 > len) { free(buf); return NULL; }
+        p += 5u;
+        if ((size_t)nus > (len - p) / 4u) { free(buf); return NULL; }
+        p += (size_t)nus * 4u;
+      } else if (tag == 4) {
+        if (8u > len - p) { free(buf); return NULL; }
+        p += 8u;
+      } else if (tag == 5 || tag == 6) {
+        if (10u > len - p) { free(buf); return NULL; }
+        p += 10u;
+      } else if (tag == 7 || tag == 10) {
+        if (12u > len - p) { free(buf); return NULL; }
+        p += 12u;
+      } else if (tag == 8) {
+        if (2u > len - p) { free(buf); return NULL; }
         uint16_t k = load_le16(raw + p);
-        p += 2 + (size_t)k * 4;
+        p += 2u;
+        if ((size_t)k > (len - p) / 4u) { free(buf); return NULL; }
+        p += (size_t)k * 4u;
       } else if (tag == 9) {
-        if (p + 4 > len) { free(buf); return NULL; }
+        if (4u > len - p) { free(buf); return NULL; }
         uint32_t sl = load_le32(raw + p);
-        p += 4 + (size_t)sl;
+        p += 4u;
+        if ((size_t)sl > len - p) { free(buf); return NULL; }
+        p += (size_t)sl;
       } else { free(buf); return NULL; }
-      if (p > len) { free(buf); return NULL; }
     }
-    if (p + 12 > len) { free(buf); return NULL; }
+    if (12u > len - p) { free(buf); return NULL; }
     uint32_t rule_cnt = load_le32(raw + p + 8);
-    p += 12 + (size_t)rule_cnt * 17;
-    if (p > len) { free(buf); return NULL; }
+    p += 12u;
+    if ((size_t)rule_cnt > (len - p) / 17u) { free(buf); return NULL; }
+    p += (size_t)rule_cnt * 17u;
     if (flags & 2u) {
-      if (p + 20 > len) { free(buf); return NULL; }
+      if (20u > len - p) { free(buf); return NULL; }
       uint32_t nf = load_le32(raw + p + 12);
-      p += 20 + (size_t)nf * 4;
-      if (p > len) { free(buf); return NULL; }
+      p += 20u;
+      if ((size_t)nf > (len - p) / 4u) { free(buf); return NULL; }
+      p += (size_t)nf * 4u;
     }
     if (flags & 16u) {
-      if (p + 8 > len) { free(buf); return NULL; }
-      p += 8;
+      if (8u > len - p) { free(buf); return NULL; }
+      p += 8u;
     }
   }
   uint64_t *cell = alloc_immortal_u32_cell(buf, ixkr_len, packed_w32);
@@ -453,9 +471,23 @@ static ixk_chunk_list load_ixk_file(const char *path, int packed_w32) {
     list.total_decls = list.items[0].decl_count;
     free(buf);
   } else if (magic == IXKC_MAGIC) {
+    struct stat st;
+    if (fstat(fileno(fp), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 8 ||
+        (uint64_t)st.st_size > (uint64_t)SIZE_MAX) {
+      fprintf(stderr, "%s: invalid IXKC file\n", path);
+      fclose(fp);
+      exit(2);
+    }
+    uint64_t rem = (uint64_t)st.st_size - 8u;
     uint32_t n_chunks = load_le32(hdr + 4);
-    list.count = n_chunks;
-    list.items = calloc(n_chunks ? n_chunks : 1, sizeof(ixk_chunk));
+    if ((uint64_t)n_chunks > rem / 12u) {
+      fprintf(stderr, "%s: IXKC header n_chunks=%u exceeds remaining %" PRIu64 " bytes\n",
+              path, n_chunks, rem);
+      fclose(fp);
+      exit(2);
+    }
+    list.count = (size_t)n_chunks;
+    list.items = calloc(n_chunks ? (size_t)n_chunks : 1u, sizeof(ixk_chunk));
     if (!list.items) { perror("calloc chunk items"); exit(2); }
     size_t cap = 4ULL << 20;
     uint8_t *scratch = malloc(cap);

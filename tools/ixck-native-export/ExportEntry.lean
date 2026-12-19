@@ -8,9 +8,11 @@ import IxCC.Nat.Rep
 Compiled via `ix compile --no-build --consts ... --out native_7roots.ixe`
 bundling the 7 placed ABI roots alongside the 16 canonical
 `IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn` theorems, then lowered
-and self-certified directly via `AutoHints` (zero `equations.json` sidecar):
+via `AutoHints` (zero `equations.json` sidecar):
 
-* Multi-root certified Option-A `.o` for `tools/ixck-native`:
+* Multi-root replay-only staging Option-A `.o` for `tools/ixck-native`
+  (`--nat-cells --replay-only` emits an uncertified staging object + `.cert`,
+  unlike grounded Mode `0x03` executables emitted without `--replay-only`):
     `ixcc compile native_7roots.ixe \
        --root native_env_empty \
        --root native_env_add_batch \
@@ -29,7 +31,11 @@ and self-certified directly via `AutoHints` (zero `equations.json` sidecar):
        --root native_worker_cache_empty \
        --root native_check_batch_cached \
        --root native_env_task_count \
-       --nat-cells --opt --cert ixck_native.cert`
+       --nat-cells --opt --cert ixck_native.cert -o ixck_native.verified.o`
+  Note: `check-cert --nat-cells` is replay-only (skips grounding, `checkSeedClosure`,
+  `checkCanonicalRelevance`, and NatLib gates); pass `--stdin` for stdin-mode executables
+  and use `ixcc verify-exe FILE --expect-target ADDR --expect-env ADDR` for grounded Mode `0x03`
+  verification.
 -/
 
 set_option autoImplicit false

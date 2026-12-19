@@ -993,7 +993,7 @@ def nativeEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) :
     if failed then cfkFailEnv
     else
       let nWords := byteLen / 4
-      if Nat.blt nWords 3 || !Nat.beq (byteLen % 4) 0 then cfkFailEnv
+      if Nat.blt nWords 3 || !Nat.beq (byteLen % 4) 0 || Nat.blt words.size nWords then cfkFailEnv
       else
         let magic := words.getD 0 (0 : UInt32)
         if magic != cfk1Magic then cfkFailEnv

@@ -871,22 +871,39 @@ private def pushU32LE (b : ByteArray) (w : UInt32) : ByteArray :=
   (((b.push (w &&& 0xFF).toUInt8).push ((w >>> 8) &&& 0xFF).toUInt8).push
     ((w >>> 16) &&& 0xFF).toUInt8).push ((w >>> 24) &&& 0xFF).toUInt8
 
+private def parseNatArg? (s : String) : Option Nat :=
+  if s.isEmpty then none else s.toNat?
+
 end NativeExport
 
 open NativeExport in
 def main (args : List String) : IO UInt32 := do
   let allowUnverifiedPartial := args.contains "--allow-unverified-partial"
   let posArgs := args.filter (· != "--allow-unverified-partial")
-  let (inPath, outPath, maxDecls?, valMode) ← match posArgs with
-    | [i, o] => pure (System.FilePath.mk i, System.FilePath.mk o, none, 2)
+  let parsed : Except String (System.FilePath × System.FilePath × Option Nat × Nat) :=
+    match posArgs with
+    | [i, o] => .ok (System.FilePath.mk i, System.FilePath.mk o, none, 2)
     | [i, o, n] =>
-      let lim := if n == "0" || n == "all" then none else some n.toNat!
-      pure (System.FilePath.mk i, System.FilePath.mk o, lim, 2)
+      if n == "0" || n == "all" then .ok (System.FilePath.mk i, System.FilePath.mk o, none, 2)
+      else match parseNatArg? n with
+        | some k => .ok (System.FilePath.mk i, System.FilePath.mk o, some k, 2)
+        | none => .error s!"invalid max_decls '{n}' (expected non-negative integer or 'all')"
     | [i, o, n, m] =>
-      let lim := if n == "0" || n == "all" then none else some n.toNat!
-      pure (System.FilePath.mk i, System.FilePath.mk o, lim, m.toNat!)
+      let limE : Except String (Option Nat) :=
+        if n == "0" || n == "all" then .ok none
+        else match parseNatArg? n with
+          | some k => .ok (some k)
+          | none => .error s!"invalid max_decls '{n}' (expected non-negative integer or 'all')"
+      match limE, parseNatArg? m with
+      | .ok lim, some k => .ok (System.FilePath.mk i, System.FilePath.mk o, lim, k)
+      | .error e, _ => .error e
+      | _, none => .error s!"invalid mode '{m}' (expected 0, 1, or 2)"
     | _ =>
-      IO.eprintln "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-unverified-partial]"
+      .error "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-unverified-partial]"
+  let (inPath, outPath, maxDecls?, valMode) ← match parsed with
+    | .ok v => pure v
+    | .error msg =>
+      IO.eprintln msg
       return 2
   unless valMode == 0 || valMode == 1 || valMode == 2 do
     IO.eprintln s!"unsupported mode {valMode} (expected 0, 1, or 2)"

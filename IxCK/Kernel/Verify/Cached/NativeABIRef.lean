@@ -2606,7 +2606,8 @@ theorem nativeEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {b
   | true => subst h; exact nomatch hok
   | false =>
     refine ⟨rfl, ?_⟩
-    by_cases h1 : (Nat.blt (byteLen / 4) 3 || !Nat.beq (byteLen % 4) 0) = true
+    by_cases h1 : (Nat.blt (byteLen / 4) 3 || !Nat.beq (byteLen % 4) 0 ||
+        Nat.blt words.size (byteLen / 4)) = true
     · rw [ite_eq_left h1] at h; subst h; exact nomatch hok
     rw [ite_eq_right h1] at h
     by_cases h2 : (words.getD 0 (0 : UInt32) != cfk1Magic) = true
@@ -2657,6 +2658,31 @@ theorem nativeEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {b
                   obtain ⟨ds, hlen, htr⟩ := cfkProcessDeclsGo_trace words (byteLen / 4) lvls tbl ev'
                     htblOk (words.getD 1 0).toNat _ _ rfl hProc hok1
                   exact ⟨ds, hlen, .refresh htr⟩
+
+/-- Oversized `byteLen` (beyond `words.size * 4`) fails closed in `nativeEnvAddBatch`. -/
+theorem nativeEnvAddBatch_oversized_byteLen (env : PhaseAEnv) (words : Array UInt32)
+    (byteLen : Nat) (hover : words.size * 4 < byteLen) :
+    (nativeEnvAddBatch env words byteLen).failed = true := by
+  rcases env with ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩
+  unfold nativeEnvAddBatch
+  dsimp only
+  cases failed with
+  | true => rfl
+  | false =>
+    have hcond : (Nat.blt (byteLen / 4) 3 || !Nat.beq (byteLen % 4) 0 ||
+        Nat.blt words.size (byteLen / 4)) = true := by
+      by_cases hmod : byteLen % 4 = 0
+      · have hlt : words.size < byteLen / 4 := by omega
+        have hblt : Nat.blt words.size (byteLen / 4) = true := by
+          simpa [Nat.blt_eq] using hlt
+        simp [hblt]
+      · have hneq : Nat.beq (byteLen % 4) 0 = false := by
+          cases h : Nat.beq (byteLen % 4) 0
+          · rfl
+          · exact absurd (Nat.eq_of_beq_eq_true h) hmod
+        simp [hneq]
+    rw [ite_eq_left hcond]
+    rfl
 
 /-! ## Section 7: `PhaseA` invariant & forward replay into `EnvModelT` / `StrongModel` -/
 

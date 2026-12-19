@@ -766,6 +766,24 @@ theorem nativeABI_model_values (V : Type w) [SetTheory V]
     nativeABI_strongModel V hcap hload hchk hpass
   exact ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, sm.model, sm.valueClauses⟩
 
+set_option maxRecDepth 200000 in
+set_option maxHeartbeats 4000000 in
+/-- Positive Lean-side non-vacuity witness for `nativeABI_strongModel`: the genuine
+`mode = 2` polymorphic identity chunk (`cfSelfTestChunk 1`, 176 bytes) satisfies
+`hload ∧ hchk ∧ hpass` by kernel reduction (zero `native_decide`). -/
+theorem nativeABI_strongModel_selftest_witness (V : Type w) [SetTheory V] :
+    let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 176)]
+    env.failed = false ∧
+    ∃ envCtx envMod : Env .anon,
+      (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+      HEnvAgree env.ctx env.limit envCtx ∧
+      FinalHCapsMatch env.ctx envCtx ∧
+      EnvThmEquiv envCtx envMod ∧
+      Nonempty (Ix.Kernel.Cached.StrongModel V envMod) := by
+  exact nativeABI_strongModel V (capHint := 16) (fuel := 100000)
+    (chunks := [(cfSelfTestChunk 1, 176)])
+    (by decide) rfl (by decide) (by decide)
+
 /-- **End-to-end `StrongModel` for persistent-cache `NativeABI` (Root 6 `nativeCheckBatchCached`).** -/
 theorem nativeABICached_strongModel (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
@@ -810,6 +828,7 @@ end Ix.Kernel
 
 #guard_kernel_axioms Ix.Kernel.nativeABI_of_tasksAccepted [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nativeABI_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.nativeABI_strongModel_selftest_witness [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nativeABI_model_values [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nativeABI_no_proof_of_False [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nativeABI_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
@@ -819,6 +838,7 @@ end Ix.Kernel
 #guard_kernel_axioms Ix.Kernel.nativeABICached_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.checkHDeclPairCachedExpected_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nativeEnvAddBatch_trace [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.nativeEnvAddBatch_oversized_byteLen [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nativeCheckBatch_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nativeCheckBatchCached_sound [propext, Classical.choice, Quot.sound]
 

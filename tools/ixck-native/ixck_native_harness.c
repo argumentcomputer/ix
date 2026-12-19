@@ -22,7 +22,7 @@
  *   4          PARTIAL (--max-chunks cap set; refuses exit 0)
  *   10 + st    IxCC runtime trap (11=heap, 12=stack, 13=natOverflow, 14=trap)
  *
- * Build (recommended via Makefile fail-closed self-certification target `ixck-native`):
+ * Build (recommended via Makefile replay-only staging target `ixck-native`):
  *   cc -O2 -std=c11 -Wall -Wextra -Werror -pthread -DIXCC_NAT_CELLS \
  *      tools/ixck-native/ixck_native_harness.c \
  *      tools/ixck-native/ixe_loader.c \
@@ -34,6 +34,7 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
@@ -112,7 +113,30 @@ extern cx_result cx_cf_env_task_count_placed(void *region, uint64_t env_word)
 #define CF_CHECK_ERR_MASK 0x7FFFFFFFULL
 
 static inline uint64_t tag_nat(uint64_t n) {
+  if (n >= (1ULL << 63)) {
+    fprintf(stderr, "error: Nat argument %" PRIu64 " exceeds 63-bit immediate range\n", n);
+    exit(2);
+  }
   return (n << 1) | 1ULL;
+}
+
+static int parse_u64_strict(const char *s, uint64_t *out) {
+  if (!s || s[0] < '0' || s[0] > '9') {
+    return -1;
+  }
+  errno = 0;
+  char *end = NULL;
+  unsigned long long v = strtoull(s, &end, 10);
+  if (errno != 0 || end == s || *end != '\0') {
+    return -1;
+  }
+#if ULLONG_MAX > UINT64_MAX
+  if (v > (unsigned long long)UINT64_MAX) {
+    return -1;
+  }
+#endif
+  *out = (uint64_t)v;
+  return 0;
 }
 
 #ifdef IXCC_NAT_CELLS
@@ -127,7 +151,7 @@ static uint64_t untag_nat_or_die(uint64_t w, const char *ctx) {
   }
   if (w == 0ULL) {
     fprintf(stderr, "%s: expected immediate/BigNat Nat, got NULL word\n", ctx);
-    exit(4);
+    exit(14);
   }
   /* 1-limb BigNat cell (`scan = 0`, `tag = 0x7F03`, `nlimbs = 1`): limb sits at `cell[3]`. */
   const uint64_t *cell = (const uint64_t *)(uintptr_t)w;
@@ -140,7 +164,7 @@ static uint64_t untag_nat_or_die(uint64_t w, const char *ctx) {
   fprintf(stderr, "%s: expected Nat, got word %#" PRIx64
                   " (scan=%" PRIu64 ", tag=%#" PRIx64 ", nlimbs=%" PRIu64 ")\n",
           ctx, w, scan, tag, nlimbs);
-  exit(4);
+  exit(14);
 }
 
 static const char *status_name(uint64_t st) {
@@ -224,13 +248,27 @@ static size_t ixcc_mark_immortal(uint64_t root, uint8_t *lo, uint8_t *hi) {
   stack[sp++] = root;
   size_t marked = 0u;
 
+  uintptr_t lo_addr = (uintptr_t)lo;
+  uintptr_t hi_addr = (uintptr_t)hi;
   while (sp > 0u) {
     uint64_t w = stack[--sp];
     if ((w & 1ULL) != 0ULL || w == 0ULL) continue;
-    uint8_t *p = (uint8_t *)(uintptr_t)w;
-    if (p < lo || p >= hi) continue;
+    uintptr_t wa = (uintptr_t)w;
+    if (wa < lo_addr || wa >= hi_addr) continue;
+    if ((wa & 7u) != 0u) {
+      fprintf(stderr, "immortalizer: unaligned cell pointer %#" PRIx64 "\n", w);
+      free(stack);
+      exit(2);
+    }
+    size_t avail = (size_t)(hi_addr - wa);
+    if (avail < 8u) {
+      fprintf(stderr, "immortalizer: truncated cell header at %#" PRIx64 " (avail=%zu)\n",
+              w, avail);
+      free(stack);
+      exit(2);
+    }
 
-    uint64_t *cell = (uint64_t *)(uintptr_t)w;
+    uint64_t *cell = (uint64_t *)wa;
     uint64_t h = cell[0];
     if ((h & IXCC_RC_IMMORTAL_MASK) != 0ULL) continue;
 
@@ -245,10 +283,28 @@ static size_t ixcc_mark_immortal(uint64_t root, uint8_t *lo, uint8_t *hi) {
     uint64_t count = 0u;
     const uint64_t *children = NULL;
     if (scan == 0xFFULL) {
+      if (avail < 24u) {
+        fprintf(stderr, "immortalizer: truncated array header at %#" PRIx64 " (avail=%zu)\n",
+                w, avail);
+        free(stack);
+        exit(2);
+      }
       count = cell[1];
+      if (count > (uint64_t)((avail - 24u) / 8u)) {
+        fprintf(stderr, "immortalizer: array child count %" PRIu64 " out of bounds at %#" PRIx64 "\n",
+                count, w);
+        free(stack);
+        exit(2);
+      }
       children = cell + 3;
     } else {
       count = scan;
+      if (count > (uint64_t)((avail - 8u) / 8u)) {
+        fprintf(stderr, "immortalizer: ctor child count %" PRIu64 " out of bounds at %#" PRIx64 "\n",
+                count, w);
+        free(stack);
+        exit(2);
+      }
       children = cell + 1;
     }
 
@@ -256,6 +312,11 @@ static size_t ixcc_mark_immortal(uint64_t root, uint8_t *lo, uint8_t *hi) {
       uint64_t child = children[i];
       if ((child & 1ULL) == 0ULL && child != 0ULL) {
         if (sp == cap) {
+          if (cap > SIZE_MAX / (2u * sizeof(uint64_t))) {
+            fprintf(stderr, "immortalizer worklist overflow\n");
+            free(stack);
+            exit(2);
+          }
           size_t new_cap = cap * 2u;
           uint64_t *next = realloc(stack, new_cap * sizeof(uint64_t));
           if (!next) {
@@ -470,9 +531,23 @@ static void *phase_b_worker(void *raw_arg) {
      * spike above the cap via `madvise(MADV_DONTNEED)` and O(1)-reset the private
      * heap via `cx_init` (zero `rt_dec(CheckCache)` pointer-chasing!). */
     if (sh->worker_reset_bytes > 0u && cur_bump >= sh->worker_reset_bytes) {
-      uint64_t used_end = (bump0 + cur_bump + 4095u) & ~4095ULL;
-      uint64_t keep_end = (bump0 + sh->worker_reset_bytes + 4095u) & ~4095ULL;
-      if (used_end > sh->worker_region_bytes) used_end = sh->worker_region_bytes;
+      uint64_t used_end = sh->worker_region_bytes;
+      if (bump0 <= sh->worker_region_bytes && cur_bump <= sh->worker_region_bytes - bump0) {
+        uint64_t raw_used = bump0 + cur_bump;
+        if (raw_used <= UINT64_MAX - 4095u) {
+          used_end = (raw_used + 4095u) & ~4095ULL;
+          if (used_end > sh->worker_region_bytes) used_end = sh->worker_region_bytes;
+        }
+      }
+      uint64_t keep_end = sh->worker_region_bytes;
+      if (bump0 <= sh->worker_region_bytes &&
+          sh->worker_reset_bytes <= sh->worker_region_bytes - bump0) {
+        uint64_t raw_keep = bump0 + sh->worker_reset_bytes;
+        if (raw_keep <= UINT64_MAX - 4095u) {
+          keep_end = (raw_keep + 4095u) & ~4095ULL;
+          if (keep_end > sh->worker_region_bytes) keep_end = sh->worker_region_bytes;
+        }
+      }
       if (used_end > keep_end) {
         (void)madvise(region + keep_end, (size_t)(used_end - keep_end), MADV_DONTNEED);
       }
@@ -612,6 +687,24 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   out->num_chunks = env_chunks.count;
   out->env_decls = env_chunks.total_decls;
   out->total_tasks = env_chunks.total_tasks;
+  if (out->total_tasks >= CF_CHECK_ERR_BIT) {
+    if (!opts->quiet) {
+      fprintf(stderr, "%s: total_tasks %" PRIu64 " >= %" PRIu64 " (CF_CHECK_ERR_BIT collision)\n",
+              env_path ? env_path : "<builtin>", out->total_tasks, (uint64_t)CF_CHECK_ERR_BIT);
+    }
+    cf_free_chunk_list(&env_chunks);
+    out->exit_code = 2;
+    return;
+  }
+  if (env_chunks.total_decls >= (1ULL << 63) - 128u) {
+    if (!opts->quiet) {
+      fprintf(stderr, "%s: env_decls %" PRIu64 " exceeds 63-bit Nat capacity\n",
+              env_path ? env_path : "<builtin>", env_chunks.total_decls);
+    }
+    cf_free_chunk_list(&env_chunks);
+    out->exit_code = 2;
+    return;
+  }
 
   /* ---- Phase A: serial build of shared PhaseAEnv ---- */
   double t_a0 = now_mono_sec();
@@ -807,9 +900,16 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
 
   /* ---- Build Phase-B `[lo, hi)` work-stealing slices ---- */
   /* For 0-task chunks (e.g. axiom/inductive-only), run 1 `[0, 0)` probe so `env.failed` is checked. */
-  size_t num_slices = (out->total_tasks == 0u)
-                          ? 1u
-                          : (size_t)((out->total_tasks + opts->batch_size - 1u) / opts->batch_size);
+  uint64_t num_slices_u64 = (out->total_tasks == 0u)
+                                ? 1u
+                                : ((out->total_tasks - 1u) / opts->batch_size + 1u);
+  if (num_slices_u64 > (uint64_t)SIZE_MAX) {
+    fprintf(stderr, "error: num_slices overflows size_t\n");
+    munmap(env_region, (size_t)opts->env_region_bytes);
+    out->exit_code = 2;
+    return;
+  }
+  size_t num_slices = (size_t)num_slices_u64;
   out->num_slices = num_slices;
   task_slice *slices = calloc(num_slices, sizeof(task_slice));
   if (!slices) {
@@ -824,8 +924,8 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   } else {
     for (size_t s = 0; s < num_slices; s++) {
       uint64_t lo = (uint64_t)s * opts->batch_size;
-      uint64_t hi = lo + opts->batch_size;
-      if (hi > out->total_tasks) hi = out->total_tasks;
+      uint64_t rem = out->total_tasks - lo;
+      uint64_t hi = (opts->batch_size > rem) ? out->total_tasks : (lo + opts->batch_size);
       slices[s].lo = lo;
       slices[s].hi = hi;
     }
@@ -1004,6 +1104,16 @@ static int run_batch_manifest(const char *manifest_path, const run_opts *opts,
 
   while (fgets(line, (int)sizeof(line), fp) != NULL) {
     size_t len = strlen(line);
+    int has_nl = (len > 0u && line[len - 1u] == '\n');
+    if (!has_nl && !feof(fp)) {
+      int next_ch = fgetc(fp);
+      if (next_ch != EOF && next_ch != '\n') {
+        fprintf(stderr, "manifest %s: line exceeds %zu-byte buffer\n",
+                manifest_path, sizeof(line) - 1u);
+        if (fp != stdin) fclose(fp);
+        return 2;
+      }
+    }
     while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) {
       line[--len] = '\0';
     }
@@ -1055,6 +1165,11 @@ static int run_batch_manifest(const char *manifest_path, const run_opts *opts,
     fflush(stdout);
   }
 
+  if (ferror(fp)) {
+    fprintf(stderr, "error reading manifest %s: %s\n", manifest_path, strerror(errno));
+    if (fp != stdin) fclose(fp);
+    return 2;
+  }
   if (fp != stdin) fclose(fp);
 
   double t_batch1 = now_mono_sec();
@@ -1142,7 +1257,9 @@ static void print_usage(const char *prog) {
           "     [--env-region-gib <G>] [--worker-region-gib <G>] [--worker-reset-mib <M>]\n"
           "     [--boxed-w32|--packed-w32] [--stats] [-q|--quiet]\n"
           "  %s --batch-manifest <manifest.txt|-> [-t|--workers <N>] [--batch-size <M>] [--fuel <F>]\n"
-          "     [--env-region-gib <G>] [--worker-region-gib <G>] [--require-all-accept] [-q|--quiet]\n",
+          "     [--max-chunks <C>] [--max-chunk-mib <M>] [--env-region-gib <G>]\n"
+          "     [--worker-region-gib <G>] [--worker-reset-mib <M>] [--boxed-w32|--packed-w32]\n"
+          "     [--require-all-accept] [-q|--quiet]\n",
           prog, prog, prog, prog, prog, prog);
 }
 
@@ -1174,13 +1291,19 @@ int main(int argc, char **argv) {
   uint64_t worker_region_gib = 8;
   uint64_t worker_reset_mib = 96;
 
+  const uint64_t max_region_gib = ((uint64_t)SIZE_MAX) >> 30;
+  const uint64_t max_reset_mib = ((uint64_t)SIZE_MAX) >> 20;
+
   const char *env_gib = getenv("IXCK_CF_REGION_GIB");
   if (env_gib && *env_gib) {
-    uint64_t g = strtoull(env_gib, NULL, 10);
-    if (g >= 1u) {
-      env_region_gib = g;
-      worker_region_gib = g;
+    uint64_t g = 0;
+    if (parse_u64_strict(env_gib, &g) != 0 || g < 1u || g > max_region_gib) {
+      fprintf(stderr, "error: invalid IXCK_CF_REGION_GIB='%s' (expected 1..%" PRIu64 ")\n",
+              env_gib, max_region_gib);
+      return 2;
     }
+    env_region_gib = g;
+    worker_region_gib = g;
   }
 
   for (int i = 1; i < argc; i++) {
@@ -1189,12 +1312,24 @@ int main(int argc, char **argv) {
       return 0;
     } else if (strcmp(argv[i], "--selftest") == 0 && i + 1 < argc) {
       mode_selftest = 1;
-      selftest_arg = strtoull(argv[++i], NULL, 10);
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &selftest_arg) != 0 || selftest_arg > 2u) {
+        fprintf(stderr, "error: invalid --selftest '%s' (expected 0, 1, or 2)\n", val);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--bench-selftest") == 0 && i + 1 < argc) {
       mode_bench_selftest = 1;
-      selftest_arg = strtoull(argv[++i], NULL, 10);
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &selftest_arg) != 0 || selftest_arg >= (1ULL << 63)) {
+        fprintf(stderr, "error: invalid --bench-selftest '%s'\n", val);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--case") == 0 && i + 1 < argc) {
-      bench_case_id = strtoull(argv[++i], NULL, 10);
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &bench_case_id) != 0 || bench_case_id >= (1ULL << 63)) {
+        fprintf(stderr, "error: invalid --case '%s'\n", val);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--ixe-info") == 0 && i + 1 < argc) {
       ixe_info_path = argv[++i];
     } else if (strcmp(argv[i], "--verify-mprotect") == 0) {
@@ -1214,30 +1349,70 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--batch-manifest") == 0 && i + 1 < argc) {
       manifest_path = argv[++i];
     } else if ((strcmp(argv[i], "-t") == 0 || strcmp(argv[i], "--workers") == 0) && i + 1 < argc) {
-      workers = atoi(argv[++i]);
-      if (workers < 1) workers = 1;
+      const char *val = argv[++i];
+      uint64_t w = 0;
+      if (parse_u64_strict(val, &w) != 0 || w < 1u || w > (uint64_t)INT_MAX) {
+        fprintf(stderr, "error: invalid --workers '%s' (expected 1..%d)\n", val, INT_MAX);
+        return 2;
+      }
+      workers = (int)w;
     } else if (strcmp(argv[i], "--reps") == 0 && i + 1 < argc) {
-      reps = strtoull(argv[++i], NULL, 10);
-      if (reps < 1u) reps = 1u;
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &reps) != 0 || reps < 1u) {
+        fprintf(stderr, "error: invalid --reps '%s' (expected >= 1)\n", val);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--batch-size") == 0 && i + 1 < argc) {
-      batch_size = strtoull(argv[++i], NULL, 10);
-      if (batch_size < 1u) batch_size = 1u;
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &batch_size) != 0 || batch_size < 1u ||
+          batch_size >= (1ULL << 63)) {
+        fprintf(stderr, "error: invalid --batch-size '%s' (expected 1..%" PRIu64 ")\n",
+                val, (uint64_t)((1ULL << 63) - 1u));
+        return 2;
+      }
     } else if (strcmp(argv[i], "--fuel") == 0 && i + 1 < argc) {
-      fuel = strtoull(argv[++i], NULL, 10);
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &fuel) != 0 || fuel >= (1ULL << 63)) {
+        fprintf(stderr, "error: invalid --fuel '%s' (expected 0..%" PRIu64 ")\n",
+                val, (uint64_t)((1ULL << 63) - 1u));
+        return 2;
+      }
     } else if (strcmp(argv[i], "--max-chunks") == 0 && i + 1 < argc) {
-      max_chunks = strtoull(argv[++i], NULL, 10);
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &max_chunks) != 0) {
+        fprintf(stderr, "error: invalid --max-chunks '%s'\n", val);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--max-chunk-mib") == 0 && i + 1 < argc) {
-      max_chunk_mib = strtoull(argv[++i], NULL, 10);
-      if (max_chunk_mib < 1u) max_chunk_mib = 1u;
-      if (max_chunk_mib > 64u) max_chunk_mib = 64u;
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &max_chunk_mib) != 0 || max_chunk_mib < 1u ||
+          max_chunk_mib > 64u) {
+        fprintf(stderr, "error: invalid --max-chunk-mib '%s' (expected 1..64)\n", val);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--env-region-gib") == 0 && i + 1 < argc) {
-      env_region_gib = strtoull(argv[++i], NULL, 10);
-      if (env_region_gib < 1u) env_region_gib = 1u;
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &env_region_gib) != 0 || env_region_gib < 1u ||
+          env_region_gib > max_region_gib) {
+        fprintf(stderr, "error: invalid --env-region-gib '%s' (expected 1..%" PRIu64 ")\n",
+                val, max_region_gib);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--worker-region-gib") == 0 && i + 1 < argc) {
-      worker_region_gib = strtoull(argv[++i], NULL, 10);
-      if (worker_region_gib < 1u) worker_region_gib = 1u;
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &worker_region_gib) != 0 || worker_region_gib < 1u ||
+          worker_region_gib > max_region_gib) {
+        fprintf(stderr, "error: invalid --worker-region-gib '%s' (expected 1..%" PRIu64 ")\n",
+                val, max_region_gib);
+        return 2;
+      }
     } else if (strcmp(argv[i], "--worker-reset-mib") == 0 && i + 1 < argc) {
-      worker_reset_mib = strtoull(argv[++i], NULL, 10);
+      const char *val = argv[++i];
+      if (parse_u64_strict(val, &worker_reset_mib) != 0 || worker_reset_mib > max_reset_mib) {
+        fprintf(stderr, "error: invalid --worker-reset-mib '%s' (expected 0..%" PRIu64 ")\n",
+                val, max_reset_mib);
+        return 2;
+      }
     } else if (argv[i][0] != '-' && !env_path) {
       env_path = argv[i];
     } else {
@@ -1251,7 +1426,7 @@ int main(int argc, char **argv) {
     double t0 = now_mono_sec();
     ixe_summary s;
     if (ixe_inspect_file(ixe_info_path, &s) != 0) {
-      return 1;
+      return 2;
     }
     double t1 = now_mono_sec();
     printf("ixe_ok=1 path=%s version=%" PRIu64 " file_bytes=%" PRIu64 " parse_s=%.6f "
@@ -1290,9 +1465,16 @@ int main(int argc, char **argv) {
       return 10 + (int)r.status;
     }
     uint64_t val = untag_nat_or_die(r.value, "selftest");
-    printf("selftest case=%" PRIu64 " result=%" PRIu64 " wall_ms=%.3f cpu_ms=%.3f bump_bytes=%" PRIu64 "\n",
-           selftest_arg, val, (w1 - w0) * 1e3, (c1 - c0) * 1e3, bump1 - bump0);
+    uint64_t expected = (selftest_arg == 1ULL) ? 0ULL : 1ULL;
+    printf("selftest case=%" PRIu64 " result=%" PRIu64 " expected=%" PRIu64
+           " wall_ms=%.3f cpu_ms=%.3f bump_bytes=%" PRIu64 "\n",
+           selftest_arg, val, expected, (w1 - w0) * 1e3, (c1 - c0) * 1e3, bump1 - bump0);
     munmap(region, (size_t)worker_region_bytes);
+    if (val != expected) {
+      fprintf(stderr, "selftest %" PRIu64 " MISMATCH: got %" PRIu64 ", expected %" PRIu64 "\n",
+              selftest_arg, val, expected);
+      return 1;
+    }
     return 0;
   }
 
