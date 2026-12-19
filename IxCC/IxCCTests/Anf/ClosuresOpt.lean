@@ -2,7 +2,9 @@ import IxCC.Anf.Defun
 import IxCC.Anf.Defun.Flow
 import IxCC.Anf.Defun.Narrow
 import IxCC.Anf.DeadParam
+import IxCC.Anf.DictSpec
 import IxCC.Anf.Pipeline.Closures
+import IxCC.Cfg.Rc.NatCells
 import IxCC.Recheck.Codec.Cert
 import IxCC.Fir.Lower
 import IxCCTests.Anf.Defun
@@ -283,11 +285,193 @@ def testMidCodec (a : Assert) : IO String := do
     "getMid: accepted over-budget P9 cert (maxArms=99)"
   return "post-P8 binary codec: plain has no 'post'; all 5 PostStep kinds round-trip; truncation, trailing byte and over-budget refused"
 
+/-! ## 5. Post-P8 root-group separation (`DictSpec.separateRootGroupsPost`) -/
+
+private def reachAnf (P : Program) (roots : List GlobalId) : IxCC.Src.NatMap Unit :=
+  let total := P.globalList.foldl (fun n (_, gd) => n + gd.body.refs.length) 0
+  IxCC.Anf.Prune.reach P (P.size + total + roots.length + 1) roots .leaf
+
+private def countSharedAnf (P : Program) (nUser : Nat) : Nat :=
+  let uR := reachAnf P (P.roots.take nUser)
+  let lR := reachAnf P (P.roots.drop nUser)
+  (P.globalList.filter fun (g, _) => uR.contains g && lR.contains g).length
+
+def testSeparateRootGroupsPost (a : Assert) : IO String := do
+  -- Case A: recursive library loop (`g4`) calls a shared dictionary wrapper (`g2`, `app f [a, b]`)
+  -- with a known primitive wrapper (`g1`), while user code (`g3`) partially applies `g2` so
+  -- `dispatch 2` contains a closure arm for `g2` (`g2 <-> dispatch 2` spurious cycle).
+  -- `Inline.recursive` falsely flags `g2` as recursive; `Inline.directRecursive` does not.
+  let g0UserHelper := gd 0 2 (b (mul (x 1) (x 0)) (b (add (x 0) (lit 1)) (.ret (x 0))))
+  let g1AddWrap : GDef :=
+    { key := .wrapper (.prim .add) [], ps := [.many, .many], body := b (add (x 1) (x 0)) (.ret (x 0)) }
+  let g2Apply2 := gd 2 3 (b (.app (x 2) [x 1, x 0]) (.ret (x 0)))
+  let g3UserRoot := gd 3 2
+    (b (fn 2 (b (.call 0 [x 1, x 0]) (.ret (x 0))))
+      (b (.glob 2)
+        (b (.app (x 0) [x 1])
+          (b (.app (x 0) [x 4, x 3]) (.ret (x 0))))))
+  let g4LibLoop := gd 4 2
+    (.case (x 1)
+      [.mk Defun.natZ 0 (.ret (x 0)),
+       .mk Defun.natS 1
+         (b (.glob 1)
+           (b (.call 2 [x 0, x 2, lit 1])
+             (b (.call 4 [x 2, x 0]) (.ret (x 0)))))]
+      none)
+  let g5LibRoot := gd 5 2 (b (.call 4 [x 1, x 0]) (.ret (x 0)))
+  let pA := prog [g0UserHelper, g1AddWrap, g2Apply2, g3UserRoot, g4LibLoop, g5LibRoot] [3, 5]
+  let q8A ← IO.ofExcept (IxCC.Anf.defun pA)
+  -- Pre-fix regression invariant: `g2` is in `Inline.recursive q8A` (spurious dispatcher cycle)
+  -- and NOT in `Inline.directRecursive q8A`, and `g0UserHelper` is falsely pulled into `libReach`.
+  expect a ((IxCC.Anf.Inline.recursive q8A).contains 2)
+    "separateRootGroupsPost(A): expected g2 to cycle through dispatch 2 under Inline.recursive"
+  expect a (!(IxCC.Anf.Inline.directRecursive q8A).contains 2)
+    "separateRootGroupsPost(A): g2 should not be directly recursive"
+  expect a (countSharedAnf q8A 1 > 0)
+    "separateRootGroupsPost(A): expected shared globals before separation"
+  let trA0 : IxCC.Anf.Pipeline.Trace :=
+    { cert := { post := some { baseSize := pA.size, steps := [] } }
+      stages := [("P1", pA)]
+      fires := {}
+      postOut := some q8A }
+  let trA := IxCC.Anf.DictSpec.separateRootGroupsPost {} trA0 1
+  let some pcA := trA.cert.post | do
+    expect a false "separateRootGroupsPost(A): lost post cert"; return ""
+  expect a (IxCC.Anf.Pipeline.checkPostCert pcA)
+    "separateRootGroupsPost(A): checkPostCert rejected extended post cert"
+  let qRepA ← IO.ofExcept (IxCC.Anf.Pipeline.runPost pcA q8A)
+  expect a (countSharedAnf qRepA 1 == 0)
+    s!"separateRootGroupsPost(A): expected 0 shared globals after replay, got {countSharedAnf qRepA 1}\n{qRepA.render}"
+  let libReachA := reachAnf qRepA (qRepA.roots.drop 1)
+  expect a (qRepA.globalList.all fun (g, gd) => !(libReachA.contains g && isDisp gd))
+    "separateRootGroupsPost(A): library still reaches a dispatcher after separation"
+  let firA ← IO.ofExcept ((IxCC.Fir.lower qRepA).mapError (·.render))
+  let libExpA := firA.exports.drop 1
+  expect a (IxCC.Cfg.Rc.NatCells.librarySharing firA
+      (IxCC.Cfg.Rc.NatCells.reachFrom firA libExpA) libExpA |>.isNone)
+    "separateRootGroupsPost(A): Fir librarySharing still rejects separated program"
+  for (u, v) in [(3, 4), (5, 2), (0, 9)] do
+    let rU0 ← runAnf pA 200 3 [u, v]
+    let rU1 ← runAnf qRepA 200 (qRepA.roots[0]!) [u, v]
+    expect a (anfOutcome rU0 == s!"ok lit {u * v + 1}" && anfOutcome rU1 == anfOutcome rU0)
+      s!"separateRootGroupsPost(A) user({u},{v}): {anfOutcome rU0} vs {anfOutcome rU1}"
+    let rL0 ← runAnf pA 200 5 [u, v]
+    let rL1 ← runAnf qRepA 200 (qRepA.roots[1]!) [u, v]
+    expect a (anfOutcome rL0 == s!"ok lit {u + v}" && anfOutcome rL1 == anfOutcome rL0)
+      s!"separateRootGroupsPost(A) lib({u},{v}): {anfOutcome rL0} vs {anfOutcome rL1}"
+  -- Case B: direct library dispatch call on a dynamically chosen closure (cannot be resolved by
+  -- syntactic shrink); Phase 1b narrows via 0-CFA (`PostStep.narrow`) to sever the dispatcher.
+  let b0UserHelper := gd 0 1 (b (mul (x 0) (lit 3)) (.ret (x 0)))
+  let b1UserPick := gd 1 1
+    (.case (x 0)
+      [.mk Defun.natZ 0 (b (fn 1 (b (.call 0 [x 0]) (.ret (x 0)))) (.ret (x 0))),
+       .mk Defun.natS 1 (b (fn 1 (b (add (x 0) (lit 10)) (.ret (x 0)))) (.ret (x 0)))]
+      none)
+  let b2UserRoot := gd 2 2 (b (.call 1 [x 1]) (b (.app (x 0) [x 1]) (.ret (x 0))))
+  let b3LibPick := gd 3 1
+    (.case (x 0)
+      [.mk Defun.natZ 0 (b (fn 1 (b (add (x 0) (lit 1)) (.ret (x 0)))) (.ret (x 0))),
+       .mk Defun.natS 1 (b (fn 1 (b (add (x 0) (lit 2)) (.ret (x 0)))) (.ret (x 0)))]
+      none)
+  let b4LibRoot := gd 4 2 (b (.call 3 [x 1]) (b (.app (x 0) [x 1]) (.ret (x 0))))
+  let pB := prog [b0UserHelper, b1UserPick, b2UserRoot, b3LibPick, b4LibRoot] [2, 4]
+  let q8B ← IO.ofExcept (IxCC.Anf.defun pB)
+  expect a (countSharedAnf q8B 1 > 0)
+    "separateRootGroupsPost(B): expected shared dispatcher before separation"
+  let trB0 : IxCC.Anf.Pipeline.Trace :=
+    { cert := { post := some { baseSize := pB.size, steps := [] } }
+      stages := [("P1", pB)]
+      fires := {}
+      postOut := some q8B }
+  let trB := IxCC.Anf.DictSpec.separateRootGroupsPost {} trB0 1
+  let some pcB := trB.cert.post | do
+    expect a false "separateRootGroupsPost(B): lost post cert"; return ""
+  expect a (IxCC.Anf.Pipeline.checkPostCert pcB)
+    "separateRootGroupsPost(B): checkPostCert rejected extended post cert"
+  expect a (pcB.steps.any IxCC.Anf.Pipeline.PostStep.isNarrow)
+    "separateRootGroupsPost(B): expected Phase 1b PostStep.narrow"
+  let qRepB ← IO.ofExcept (IxCC.Anf.Pipeline.runPost pcB q8B)
+  expect a (countSharedAnf qRepB 1 == 0)
+    s!"separateRootGroupsPost(B): expected 0 shared globals after replay, got {countSharedAnf qRepB 1}\n{qRepB.render}"
+  let firB ← IO.ofExcept ((IxCC.Fir.lower qRepB).mapError (·.render))
+  let libExpB := firB.exports.drop 1
+  expect a (IxCC.Cfg.Rc.NatCells.librarySharing firB
+      (IxCC.Cfg.Rc.NatCells.reachFrom firB libExpB) libExpB |>.isNone)
+    "separateRootGroupsPost(B): Fir librarySharing still rejects narrowed program"
+  for (sel, v, expU, expL) in [(0, 7, 21, 8), (1, 7, 17, 9)] do
+    let rU0 ← runAnf pB 200 2 [sel, v]
+    let rU1 ← runAnf qRepB 200 (qRepB.roots[0]!) [sel, v]
+    expect a (anfOutcome rU0 == s!"ok lit {expU}" && anfOutcome rU1 == anfOutcome rU0)
+      s!"separateRootGroupsPost(B) user({sel},{v}): {anfOutcome rU0} vs {anfOutcome rU1}"
+    let rL0 ← runAnf pB 200 4 [sel, v]
+    let rL1 ← runAnf qRepB 200 (qRepB.roots[1]!) [sel, v]
+    expect a (anfOutcome rL0 == s!"ok lit {expL}" && anfOutcome rL1 == anfOutcome rL0)
+      s!"separateRootGroupsPost(B) lib({sel},{v}): {anfOutcome rL0} vs {anfOutcome rL1}"
+  -- Case C: library-only dispatcher bridge (`c2`, not in `userReach`) called by a recursive library
+  -- loop (`c4`), pulling `dispatch 2` and `c0UserHelper` into `libReach`; Phase 0a collapses `c2`
+  -- into `c4` before Phase 1 so `dispatch 2` leaves `libReach` immediately.
+  let c0UserHelper := gd 0 2 (b (mul (x 1) (x 0)) (b (add (x 0) (lit 1)) (.ret (x 0))))
+  let c1AddWrap : GDef :=
+    { key := .wrapper (.prim .add) [], ps := [.many, .many], body := b (add (x 1) (x 0)) (.ret (x 0)) }
+  let c2LibBridge := gd 2 3 (b (.app (x 2) [x 1, x 0]) (.ret (x 0)))
+  let c3UserRoot := gd 3 2
+    (b (fn 2 (b (.call 0 [x 1, x 0]) (.ret (x 0))))
+      (b (.app (x 0) [x 2, x 1]) (.ret (x 0))))
+  let c4LibLoop := gd 4 2
+    (.case (x 1)
+      [.mk Defun.natZ 0 (.ret (x 0)),
+       .mk Defun.natS 1
+         (b (.glob 1)
+           (b (.call 2 [x 0, x 2, lit 1])
+             (b (.call 4 [x 2, x 0]) (.ret (x 0)))))]
+      none)
+  let c5LibRoot := gd 5 2 (b (.call 4 [x 1, x 0]) (.ret (x 0)))
+  let pC := prog [c0UserHelper, c1AddWrap, c2LibBridge, c3UserRoot, c4LibLoop, c5LibRoot] [3, 5]
+  let q8C ← IO.ofExcept (IxCC.Anf.defun pC)
+  let uRC0 := reachAnf q8C (q8C.roots.take 1)
+  let lRC0 := reachAnf q8C (q8C.roots.drop 1)
+  expect a (lRC0.contains 2 && !uRC0.contains 2)
+    "separateRootGroupsPost(C): expected c2LibBridge to be library-only before separation"
+  expect a (countSharedAnf q8C 1 > 0)
+    "separateRootGroupsPost(C): expected shared globals via dispatch 2 before separation"
+  let trC0 : IxCC.Anf.Pipeline.Trace :=
+    { cert := { post := some { baseSize := pC.size, steps := [] } }
+      stages := [("P1", pC)]
+      fires := {}
+      postOut := some q8C }
+  let trC := IxCC.Anf.DictSpec.separateRootGroupsPost {} trC0 1
+  let some pcC := trC.cert.post | do
+    expect a false "separateRootGroupsPost(C): lost post cert"; return ""
+  expect a (IxCC.Anf.Pipeline.checkPostCert pcC)
+    "separateRootGroupsPost(C): checkPostCert rejected extended post cert"
+  let qRepC ← IO.ofExcept (IxCC.Anf.Pipeline.runPost pcC q8C)
+  expect a (countSharedAnf qRepC 1 == 0)
+    s!"separateRootGroupsPost(C): expected 0 shared globals after replay, got {countSharedAnf qRepC 1}\n{qRepC.render}"
+  let libReachC := reachAnf qRepC (qRepC.roots.drop 1)
+  expect a (qRepC.globalList.all fun (g, gd) => !(libReachC.contains g && isDisp gd))
+    "separateRootGroupsPost(C): library still reaches a dispatcher after separation"
+  let firC ← IO.ofExcept ((IxCC.Fir.lower qRepC).mapError (·.render))
+  let libExpC := firC.exports.drop 1
+  expect a (IxCC.Cfg.Rc.NatCells.librarySharing firC
+      (IxCC.Cfg.Rc.NatCells.reachFrom firC libExpC) libExpC |>.isNone)
+    "separateRootGroupsPost(C): Fir librarySharing still rejects separated program"
+  for (u, v) in [(3, 4), (5, 2), (0, 9)] do
+    let rU0 ← runAnf pC 200 3 [u, v]
+    let rU1 ← runAnf qRepC 200 (qRepC.roots[0]!) [u, v]
+    expect a (anfOutcome rU0 == s!"ok lit {u * v + 1}" && anfOutcome rU1 == anfOutcome rU0)
+      s!"separateRootGroupsPost(C) user({u},{v}): {anfOutcome rU0} vs {anfOutcome rU1}"
+    let rL0 ← runAnf pC 200 5 [u, v]
+    let rL1 ← runAnf qRepC 200 (qRepC.roots[1]!) [u, v]
+    expect a (anfOutcome rL0 == s!"ok lit {u + v}" && anfOutcome rL1 == anfOutcome rL0)
+      s!"separateRootGroupsPost(C) lib({u},{v}): {anfOutcome rL0} vs {anfOutcome rL1}"
+  return "separateRootGroupsPost: shared cycle bridge, lib-only bridge, & Phase 1b 0-CFA narrowing all reach 0 shared globals + librarySharing=none"
+
 def run (a : Assert) : IO (Array String) := do
   let l1 ← testKnownDispatch a
   let l2 ← testNarrowing a
   let l3 ← testDeadParam a
   let l4 ← testMidCodec a
-  return #[l1, l2, l3, l4]
+  let l5 ← testSeparateRootGroupsPost a
+  return #[l1, l2, l3, l4, l5]
 
 end IxCCTests.Anf.ClosuresOpt

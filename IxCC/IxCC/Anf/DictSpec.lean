@@ -287,11 +287,12 @@ end
 private def produceLargeLitInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) :
     Anf.Inline.Round :=
   let live := liveGlobals P
-  let recs := Anf.Inline.recursive P
+  let recs := Anf.Inline.directRecursive P
   let largeInl : Src.NatMap Bool :=
     Src.NatMap.ofList (P.globalList.map fun (g, gd) =>
       let ok :=
         !Anf.Inline.isNoInlineKey B.noInline gd.key &&
+        !Anf.Walk.isDispatchKey gd.key &&
         !Anf.Inline.hasDirectWrittenContract gd &&
         !recs.contains g &&
         !callsRecStar P gd &&
@@ -300,7 +301,7 @@ private def produceLargeLitInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program
         expHasLargeNat gd.body
       (g, ok))
   P.globalList.filterMap fun (f, gd) =>
-    if !live.contains f then none
+    if !live.contains f || Anf.Walk.isDispatchKey gd.key then none
     else
       let sites : Std.HashSet Anf.GlobalId := gd.body.sites.foldl (·.insert ·) {}
       let refs := (gd.body.refs.foldl (init := (({} : Std.HashSet Anf.GlobalId), ([] : List Anf.GlobalId)))
@@ -1391,54 +1392,193 @@ def separateRootGroupsPost (B0 : Anf.Pipeline.Budgets) (tr : Anf.Pipeline.Trace)
         changed := true
       | .error _ => break
     return (cur, st, changed)
-  for _ in [0:16] do
-    if steps.size + 4 > Anf.Pipeline.maxPostSteps then break
-    let userReach := reachFrom Q (Q.roots.take nUser)
-    let libReach := reachFrom Q (Q.roots.drop nUser)
-    let recs := Anf.Inline.recursive Q
-    let sharedCands : List (Anf.GlobalId × Nat) :=
-      Q.globalList.filterMap fun (g, gd) =>
-        if userReach.contains g && libReach.contains g && !recs.contains g &&
-            !Q.roots.contains g && !Anf.Walk.isDispatchKey gd.key &&
-            !Anf.Inline.isNoInlineKey noInline gd.key &&
-            !Anf.Inline.hasDirectWrittenContract gd && gd.body.nodesLe 1024 then
-          some (g, gd.body.nodesUpTo 1025)
-        else none
-    if sharedCands.isEmpty then break
-    let ordered := (sharedCands.toArray.qsort fun a b =>
-      if a.2 != b.2 then a.2 < b.2 else a.1 < b.1).toList
-    let mkRound (pickCaller : Anf.GlobalId → Bool) (g : Anf.GlobalId) : Anf.Inline.Round :=
-      match Q.global? g with
-      | none => []
-      | some gdG =>
-        Q.globalList.filterMap fun (f, gd) =>
-          if pickCaller f && f != g && !Anf.Walk.isDispatchKey gd.key &&
-              gd.body.sites.contains g && Anf.Inline.inlineAllowedFor inlineB gd.key gdG.key then
-            some (f, [g])
+  let mkLibBatchRound (cur : Anf.Program) (pickCaller : Anf.GlobalId → Bool)
+      (cands : Src.NatSet) : Anf.Inline.Round :=
+    cur.globalList.filterMap fun (f, gd) =>
+      if !pickCaller f || Anf.Walk.isDispatchKey gd.key then none
+      else
+        let sites : Std.HashSet Anf.GlobalId := gd.body.sites.foldl (·.insert ·) {}
+        let refs := (gd.body.refs.foldl
+          (init := (({} : Std.HashSet Anf.GlobalId), ([] : List Anf.GlobalId)))
+          fun (seen, acc) g => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
+        let cs := refs.filter fun g =>
+          g != f && cands.contains g && (match cur.global? g with
+            | some gd' =>
+              Anf.Inline.inlineAllowedFor inlineB gd.key gd'.key &&
+              (gd'.ps.isEmpty || sites.contains g)
+            | none => false)
+        if cs.isEmpty then none else some (f, cs.take Anf.Inline.maxCertCallees)
+  -- Phase 0a (post-P8): collapse small non-directly-recursive library-reachable dispatcher bridges
+  -- (both shared and library-only wrappers like `instPowNat` / `instHPow` that call `.dispatch _`)
+  -- into library-only callers in batched rounds before separating shared helpers. Severing these
+  -- bridges first drops all user-side functions pulled in by mega-dispatchers out of `libReach`
+  -- without burning post-P8 step budget or bloating user code.
+  let collapseDispBridges (Q : Anf.Program) (steps : Array Anf.Pipeline.PostStep) (anyChange : Bool) :
+      Anf.Program × Array Anf.Pipeline.PostStep × Bool := Id.run do
+    let mut cur := Q
+    let mut st := steps
+    let mut changed := anyChange
+    for _ in [0:6] do
+      if st.size + 4 > Anf.Pipeline.maxPostSteps then break
+      let userReach := reachFrom cur (cur.roots.take nUser)
+      let libReach := reachFrom cur (cur.roots.drop nUser)
+      let recs := Anf.Inline.directRecursive cur
+      let mut dispSet : Src.NatSet :=
+        cur.globalList.foldl (init := .leaf) fun s (g, gd) =>
+          if libReach.contains g && Anf.Walk.isDispatchKey gd.key then s.insert g else s
+      if dispSet.size == 0 then break
+      for _ in [0:4] do
+        let prev := dispSet.size
+        dispSet := cur.globalList.foldl (init := dispSet) fun s (g, gd) =>
+          if libReach.contains g && !s.contains g && !recs.contains g && !cur.roots.contains g &&
+              !Anf.Inline.isNoInlineKey noInline gd.key && !Anf.Inline.hasDirectWrittenContract gd &&
+              gd.body.nodesLe 128 && gd.body.refs.any s.contains then
+            s.insert g
+          else s
+        if dispSet.size == prev then break
+      let bridges : Src.NatSet :=
+        cur.globalList.foldl (init := .leaf) fun s (g, gd) =>
+          if dispSet.contains g && !Anf.Walk.isDispatchKey gd.key then s.insert g else s
+      if bridges.size == 0 then break
+      let rBatch := mkLibBatchRound cur (fun f => libReach.contains f && !userReach.contains f) bridges
+      let some (rApplied, Q3) := takePostLargeLitRound p cur rBatch backCap | break
+      let touched : Src.NatSet := rApplied.foldl (init := .leaf) fun s (f, _) => s.insert f
+      changed := true
+      st := st.push (.inline rApplied)
+      cur := Q3
+      let (Q', st', _) := shrinkSubsetPost cur st touched.contains 2 4
+      cur := Q'
+      st := st'
+    return (cur, st, changed)
+  -- Phase 0b (post-P8): batch-inline small (`≤ 64` nodes) non-directly-recursive shared helpers
+  -- (e.g. `Nat.decLe`, `Bool.decEq`, `Nat.decEq`, `BitVec.decEq`, primitive wrappers) into
+  -- library-only callers so separating common helpers takes ~2 steps instead of 2 steps per helper.
+  let separateSmallSharedBatch (Q : Anf.Program) (steps : Array Anf.Pipeline.PostStep) (anyChange : Bool) :
+      Anf.Program × Array Anf.Pipeline.PostStep × Bool := Id.run do
+    let mut cur := Q
+    let mut st := steps
+    let mut changed := anyChange
+    for _ in [0:4] do
+      if st.size + 4 > Anf.Pipeline.maxPostSteps then break
+      let userReach := reachFrom cur (cur.roots.take nUser)
+      let libReach := reachFrom cur (cur.roots.drop nUser)
+      let recs := Anf.Inline.directRecursive cur
+      let smallShared : Src.NatSet :=
+        cur.globalList.foldl (init := .leaf) fun s (g, gd) =>
+          if userReach.contains g && libReach.contains g && !recs.contains g &&
+              !cur.roots.contains g && !Anf.Walk.isDispatchKey gd.key &&
+              !Anf.Inline.isNoInlineKey noInline gd.key &&
+              !Anf.Inline.hasDirectWrittenContract gd && gd.body.nodesLe 64 then
+            s.insert g
+          else s
+      if smallShared.size == 0 then break
+      let rBatch := mkLibBatchRound cur (fun f => libReach.contains f && !userReach.contains f) smallShared
+      let some (rApplied, Q3) := takePostLargeLitRound p cur rBatch backCap | break
+      let touched : Src.NatSet := rApplied.foldl (init := .leaf) fun s (f, _) => s.insert f
+      changed := true
+      st := st.push (.inline rApplied)
+      cur := Q3
+      let (Q', st', _) := shrinkSubsetPost cur st touched.contains 2 4
+      cur := Q'
+      st := st'
+    return (cur, st, changed)
+  let separateShared (Q : Anf.Program) (steps : Array Anf.Pipeline.PostStep) (anyChange : Bool) :
+      Anf.Program × Array Anf.Pipeline.PostStep × Bool := Id.run do
+    let mut cur := Q
+    let mut st := steps
+    let mut changed := anyChange
+    for _ in [0:24] do
+      if st.size + 4 > Anf.Pipeline.maxPostSteps then break
+      let userReach := reachFrom cur (cur.roots.take nUser)
+      let libReach := reachFrom cur (cur.roots.drop nUser)
+      let recs := Anf.Inline.directRecursive cur
+      let callsDisp (g : Anf.GlobalId) : Bool :=
+        (cur.global? g).any fun gd =>
+          gd.body.refs.any fun h =>
+            (cur.global? h).any fun hgd => Anf.Walk.isDispatchKey hgd.key
+      let sharedCands : List (Anf.GlobalId × Bool × Nat) :=
+        cur.globalList.filterMap fun (g, gd) =>
+          if userReach.contains g && libReach.contains g && !recs.contains g &&
+              !cur.roots.contains g && !Anf.Walk.isDispatchKey gd.key &&
+              !Anf.Inline.isNoInlineKey noInline gd.key &&
+              !Anf.Inline.hasDirectWrittenContract gd && gd.body.nodesLe 1024 then
+            some (g, callsDisp g, gd.body.nodesUpTo 1025)
           else none
-    let tryRound (r : Anf.Inline.Round) : Option Anf.Program :=
-      if r.isEmpty || !Anf.Inline.checkCert r then none
-      else (Anf.Pipeline.PostStep.run p (.inline r) Q backCap).toOption
-    let mut picked : Option (Anf.Inline.Round × Anf.Program) := none
-    for (g, _) in ordered do
-      let rLib := mkRound (fun f => libReach.contains f && !userReach.contains f) g
-      let rUser := mkRound (fun f => userReach.contains f && !libReach.contains f) g
-      let (r1, r2) := if rLib.length ≤ rUser.length then (rLib, rUser) else (rUser, rLib)
-      match tryRound r1 with
-      | some Q3 => picked := some (r1, Q3)
-      | none =>
-        match tryRound r2 with
-        | some Q3 => picked := some (r2, Q3)
-        | none => pure ()
-      if picked.isSome then break
-    let some (r, Q3) := picked | break
-    let touched : Src.NatSet := r.foldl (init := .leaf) fun s (f, _) => s.insert f
-    anyChange := true
-    steps := steps.push (.inline r)
-    Q := Q3
-    let (Q', steps', _) := shrinkSubsetPost Q steps touched.contains 1 4
-    Q := Q'
-    steps := steps'
+      if sharedCands.isEmpty then break
+      let ordered := (sharedCands.toArray.qsort fun a b =>
+        if a.2.1 != b.2.1 then a.2.1
+        else if a.2.2 != b.2.2 then a.2.2 < b.2.2
+        else a.1 < b.1).toList
+      let mkRound (pickCaller : Anf.GlobalId → Bool) (g : Anf.GlobalId) : Anf.Inline.Round :=
+        match cur.global? g with
+        | none => []
+        | some gdG =>
+          cur.globalList.filterMap fun (f, gd) =>
+            if pickCaller f && f != g && !Anf.Walk.isDispatchKey gd.key &&
+                ((gdG.ps.isEmpty && gd.body.refs.contains g) || gd.body.sites.contains g) &&
+                Anf.Inline.inlineAllowedFor inlineB gd.key gdG.key then
+              some (f, [g])
+            else none
+      let tryRound (r : Anf.Inline.Round) : Option Anf.Program :=
+        if r.isEmpty || !Anf.Inline.checkCert r then none
+        else (Anf.Pipeline.PostStep.run p (.inline r) cur backCap).toOption
+      let mut picked : Option (Anf.Inline.Round × Anf.Program) := none
+      for (g, gDisp, gNodes) in ordered do
+        let rLib := mkRound (fun f => libReach.contains f && !userReach.contains f) g
+        let rUser := mkRound (fun f => userReach.contains f && !libReach.contains f) g
+        let preferLib :=
+          !rLib.isEmpty && (rUser.isEmpty || gDisp || gNodes ≤ 64 || rLib.length ≤ rUser.length)
+        let (r1, r2) := if preferLib then (rLib, rUser) else (rUser, rLib)
+        match tryRound r1 with
+        | some Q3 => picked := some (r1, Q3)
+        | none =>
+          match tryRound r2 with
+          | some Q3 => picked := some (r2, Q3)
+          | none => pure ()
+        if picked.isSome then break
+      let some (r, Q3) := picked | break
+      let touched : Src.NatSet := r.foldl (init := .leaf) fun s (f, _) => s.insert f
+      changed := true
+      st := st.push (.inline r)
+      cur := Q3
+      let (Q', st', _) := shrinkSubsetPost cur st touched.contains 2 4
+      cur := Q'
+      st := st'
+    return (cur, st, changed)
+  (Q, steps, anyChange) := collapseDispBridges Q steps anyChange
+  (Q, steps, anyChange) := separateSmallSharedBatch Q steps anyChange
+  (Q, steps, anyChange) := separateShared Q steps anyChange
+  -- Phase 1b (post-P8): if the library still reaches a shared `.dispatch _` global (e.g. a
+  -- direct dispatch call through a local variable or join point that syntactic shrink could not
+  -- resolve), narrow dispatchers with 0-CFA flow analysis (`PostStep.narrow`) and re-run separation.
+  let libHasDisp (Q : Anf.Program) : Bool :=
+    let lR := reachFrom Q (Q.roots.drop nUser)
+    Q.globalList.any fun (g, gd) => lR.contains g && Anf.Walk.isDispatchKey gd.key
+  if libHasDisp Q &&
+      (steps.toList.filter Anf.Pipeline.PostStep.isNarrow).length < Anf.Pipeline.maxPostNarrow &&
+      steps.size + 4 ≤ Anf.Pipeline.maxPostSteps then
+    match Anf.Defun.Flow.analyse Q 4 with
+    | some cert =>
+      if Anf.Defun.Narrow.checkCert cert then
+        match Anf.Pipeline.PostStep.run p (.narrow cert) Q backCap with
+        | .ok Qn =>
+          anyChange := true
+          Q := Qn
+          steps := steps.push (.narrow cert)
+          let lR := reachFrom Q (Q.roots.drop nUser)
+          let (Q', steps', _) := shrinkSubsetPost Q steps lR.contains 2 4
+          Q := Q'
+          steps := steps'
+          if steps.size + 4 ≤ Anf.Pipeline.maxPostSteps then
+            let Qp := Anf.Prune.run Q
+            if Qp.size < Q.size then
+              Q := Qp
+              steps := steps.push .prune
+          (Q, steps, anyChange) := collapseDispBridges Q steps anyChange
+          (Q, steps, anyChange) := separateSmallSharedBatch Q steps anyChange
+          (Q, steps, anyChange) := separateShared Q steps anyChange
+        | .error _ => pure ()
+    | none => pure ()
   if anyChange && steps.size + 4 ≤ Anf.Pipeline.maxPostSteps then
     let Qp := Anf.Prune.run Q
     if Qp.size < Q.size then
@@ -1450,7 +1590,7 @@ def separateRootGroupsPost (B0 : Anf.Pipeline.Budgets) (tr : Anf.Pipeline.Trace)
   for _ in [0:5] do
     if steps.size + 4 > Anf.Pipeline.maxPostSteps then break
     let libReach := reachFrom Q (Q.roots.drop nUser)
-    let recs := Anf.Inline.recursive Q
+    let recs := Anf.Inline.directRecursive Q
     let tinyLibWraps : Src.NatSet :=
       Q.globalList.foldl (init := .leaf) fun s (g, gd) =>
         if libReach.contains g &&
