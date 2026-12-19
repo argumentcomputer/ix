@@ -2308,7 +2308,7 @@ theorem hProjEntryTypeAtClosedRevC_spec {md : Mode} {env : Env md} {ctx : FinalH
   · rw [ite_eq_left hcl] at h
     cases h
     have hcl' : ∀ x ∈ pe :: targsRev, x.toExpr.bvarBound = 0 := (hAllBVarClosed_iff hsubsW).mp hcl
-    have hbw : entry.body.Wf := hfa.findProj_wf hfp
+    have hbw : entry.body.Wf := hfa.findProj_wf hsn hfp
     obtain ⟨hb1W, hb1E, hc1⟩ := c.instLevelParamsC_spec hc entry.levelParams us hbw
     obtain ⟨hb2W, hb2E, hc2⟩ := CheckCache.instListClosedC_spec hc1 hb1W hsubsW hcl' 0
     have hfpE : env.findProj? sn i = some entry.toProjEntry := by
@@ -3882,9 +3882,9 @@ private theorem step_structEtaProjCertsCached (hfa : FinalHEnvAgree env ctx) (hw
     | none => simp only [hcf] at h; cases h; exact ⟨hc, fun hr => nomatch hr⟩
     | some hci =>
       simp only [hcf] at h
-      have hwfci := hfa.find_wf hcf
       have hfe := hfa.projFn_of_isSome i hT
       rw [hcf] at hfe
+      have hwfci := hfa.find_wf (by rw [← hfe]; rfl) hcf
       cases hci with
       | recInfo cv mI rP rules =>
         dsimp only at h

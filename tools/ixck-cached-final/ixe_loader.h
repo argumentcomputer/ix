@@ -113,9 +113,9 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
 /* Release all memory owned by a chunk list. */
 void cf_free_chunk_list(cf_chunk_list *list);
 
-/* Build a minimal self-contained built-in `CFK1` chunk for `--verify-mprotect`
- * (valid != 0 produces a valid single-task chunk; valid == 0 produces an
- * adversarial invalid single-task chunk). */
+/* Build a genuine self-contained `CFK1` chunk for `--verify-mprotect`:
+ *   valid != 0 -> 176-byte mode=2 polyId (∀ (A : Prop), A → A := λ A x, x)
+ *   valid == 0 -> 104-byte mode=1 ill-typed Prop : Prop := Prop */
 cf_chunk cf_make_builtin_verify_chunk(int valid, int packed_w32);
 
 /* Format name string helper. */

@@ -2,6 +2,7 @@ import IxCK.Kernel.Admission.Theorems
 import IxCK.Kernel.Audit.FinalAudit
 import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Verify.Cached.CachedFinalRef
+import IxCK.Kernel.Verify.Cached.CachedFinalABIRef
 import IxCK.Kernel.Checker.CachedFinalABI
 
 /-! # Raw-Ixon-bytes ZFC capstone for the shard-immutable `FinalEnv` kernel
@@ -724,6 +725,102 @@ theorem checkDeclsCachedFinalSeq_model_values (V : Type w) [SetTheory V]
   IxCK.Kernel.Verify.CachedFinalCore
   IxCK.Kernel.Verify.CachedFinal
   IxCK.Kernel.Verify.Cached.CachedFinalRef
+  IxCK.Kernel.Verify.Cached.CachedFinalABIRef
+
+namespace Ix.Kernel
+
+/-- **End-to-end `StrongModel` for `CachedFinalABI` (Root 3 `cachedFinalCheckBatch`).**
+Covers `mode = 0`, `mode = 1`, and `mode = 2` for any list of `CFK1` chunks. -/
+theorem cachedFinalABI_strongModel (V : Type w) [SetTheory V]
+    {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+    (hcap : capHint ≤ 1073741816)
+    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hchk : env.tasks.size < cfCheckErrBit)
+    (hpass : cachedFinalCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
+    env.failed = false ∧
+    ∃ envCtx envMod : Env .anon,
+      (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+      HEnvAgree env.ctx env.limit envCtx ∧
+      FinalHCapsMatch env.ctx envCtx ∧
+      EnvThmEquiv envCtx envMod ∧
+      Nonempty (Ix.Kernel.Cached.StrongModel V envMod) := by
+  obtain ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, ⟨⟨mp, _⟩, _⟩⟩ :=
+    cachedFinalABI_envModelT V hcap hload hchk hpass
+  exact ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, ⟨⟨mp⟩⟩⟩
+
+/-- **End-to-end `ValueClauses` for `CachedFinalABI` (Root 3 `cachedFinalCheckBatch`).** -/
+theorem cachedFinalABI_model_values (V : Type w) [SetTheory V]
+    {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+    (hcap : capHint ≤ 1073741816)
+    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hchk : env.tasks.size < cfCheckErrBit)
+    (hpass : cachedFinalCheckBatch env 0 env.tasks.size fuel = env.tasks.size) :
+    env.failed = false ∧
+    ∃ envCtx envMod : Env .anon,
+      (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+      HEnvAgree env.ctx env.limit envCtx ∧
+      FinalHCapsMatch env.ctx envCtx ∧
+      EnvThmEquiv envCtx envMod ∧
+      ∃ M : Ix.Kernel.Model V envMod, Ix.Kernel.Cached.ValueClauses M := by
+  obtain ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, ⟨sm⟩⟩ :=
+    cachedFinalABI_strongModel V hcap hload hchk hpass
+  exact ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, sm.model, sm.valueClauses⟩
+
+/-- **End-to-end `StrongModel` for persistent-cache `CachedFinalABI` (Root 6 `cachedFinalCheckBatchCached`).** -/
+theorem cachedFinalABICached_strongModel (V : Type w) [SetTheory V]
+    {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+    {wc' : WorkerCache .anon}
+    (hcap : capHint ≤ 1073741816)
+    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hchk : env.tasks.size < cfCheckErrBit)
+    (hpass : cachedFinalCheckBatchCached env (cachedFinalWorkerCacheEmpty small) 0 env.tasks.size fuel =
+      ⟨env.tasks.size, wc'⟩) :
+    env.failed = false ∧
+    ∃ envCtx envMod : Env .anon,
+      (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+      HEnvAgree env.ctx env.limit envCtx ∧
+      FinalHCapsMatch env.ctx envCtx ∧
+      EnvThmEquiv envCtx envMod ∧
+      Nonempty (Ix.Kernel.Cached.StrongModel V envMod) := by
+  obtain ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, ⟨⟨mp, _⟩, _⟩⟩ :=
+    cachedFinalABICached_envModelT V hcap hload hchk hpass
+  exact ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, ⟨⟨mp⟩⟩⟩
+
+/-- **End-to-end `ValueClauses` for persistent-cache `CachedFinalABI` (Root 6).** -/
+theorem cachedFinalABICached_model_values (V : Type w) [SetTheory V]
+    {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+    {wc' : WorkerCache .anon}
+    (hcap : capHint ≤ 1073741816)
+    (hload : cachedFinalLoadChunks (cachedFinalEnvEmpty capHint) chunks = env)
+    (hchk : env.tasks.size < cfCheckErrBit)
+    (hpass : cachedFinalCheckBatchCached env (cachedFinalWorkerCacheEmpty small) 0 env.tasks.size fuel =
+      ⟨env.tasks.size, wc'⟩) :
+    env.failed = false ∧
+    ∃ envCtx envMod : Env .anon,
+      (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+      HEnvAgree env.ctx env.limit envCtx ∧
+      FinalHCapsMatch env.ctx envCtx ∧
+      EnvThmEquiv envCtx envMod ∧
+      ∃ M : Ix.Kernel.Model V envMod, Ix.Kernel.Cached.ValueClauses M := by
+  obtain ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, ⟨sm⟩⟩ :=
+    cachedFinalABICached_strongModel V hcap hload hchk hpass
+  exact ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, heq, sm.model, sm.valueClauses⟩
+
+end Ix.Kernel
+
+#guard_kernel_axioms Ix.Kernel.cachedFinalABI_of_tasksAccepted [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABI_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABI_model_values [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABI_no_proof_of_False [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABI_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABICached_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABICached_model_values [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABICached_no_proof_of_False [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalABICached_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkHDeclPairCachedExpected_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalEnvAddBatch_trace [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalCheckBatch_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.cachedFinalCheckBatchCached_sound [propext, Classical.choice, Quot.sound]
 
 #guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinal_no_proof_of_False [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinal_no_proof_of_Empty [propext, Classical.choice, Quot.sound]

@@ -1,8 +1,6 @@
-import IxCK.Ixon.Codec
-import IxCK.Kernel.Admission
+import Ix.Address.Admission
+import Ix.RoleBinding.Artifact
 import IxCK.Kernel.Admission.Tier
-import IxCK.Kernel.Ixon.Prelude
-import IxCK.Kernel.Ixon.Reader
 import IxCK.Kernel.Frontend.Prepare
 import IxCK.Kernel.Checker.CachedFinalABI
 
@@ -10,14 +8,18 @@ import IxCK.Kernel.Checker.CachedFinalABI
 # Pure-`IxCK` `.ixe` → Chunked `CFKC` Exporter for `CachedFinal` (`tools/cached-final-export/DumpCfkc.lean`)
 
 Reads a real Ixon `.ixe` artifact (v4 or v5, e.g. `InitStd.ixe` or `Mathlib.ixe`)
-using pure `IxCK` (zero Rust FFI / external dynlibs), prepares the prelude via
-`Ix.Kernel.Frontend.preparePrelude`, and emits DAG-shared `CFK1` chunks wrapped in
-a `CFKC` container matching `IxCK/Kernel/Checker/CachedFinalABI.lean` and
-`tools/ixck-cached-final/ixe_loader.c` bit-for-bit.
+using authenticated fail-closed ingress (`Ixon.deEnvVerifiedForVerify` BLAKE3 check,
+`admitBinding`, `RolePins.committed`, and `checkPreludePinned` for bound `.ixe`),
+refuses external assumptions, typing-tier records, `readRecord` failures, and
+`max_decls` prefix caps unless `--allow-unverified-partial` is explicitly passed,
+prepares the prelude via `Ix.Kernel.Frontend.preparePrelude`, and emits DAG-shared
+`CFK1` chunks wrapped in a `CFKC` container matching
+`IxCK/Kernel/Checker/CachedFinalABI.lean` and `tools/ixck-cached-final/ixe_loader.c`
+bit-for-bit.
 
 Usage:
-  lake -d IxCK env lean --run tools/cached-final-export/DumpCfkc.lean \
-    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2]
+  lake env lean --run tools/cached-final-export/DumpCfkc.lean \
+    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-unverified-partial]
 
 Modes:
   mode = 1:           Zero-trust-gap planned annotations verified bit-for-bit in parallel Phase B
@@ -194,18 +196,126 @@ private def mergeEdges (a b : Std.HashMap Address (Array Address)) :
     Std.HashMap Address (Array Address) :=
   b.fold (fun m k vs => m.insert k ((m.getD k #[]) ++ vs.filter (!(m.getD k #[]).contains ·))) a
 
-private def prepareFromIxe (path : System.FilePath) (workers : Nat := 16) :
-    IO (Evidences .anon × Array (Declaration .anon) × Nat) := do
+private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16) :
+    IO (Evidences .anon × Array (Declaration .anon) × Nat × Bool) := do
+  let bytes ← IO.FS.readBinFile path
+  let env ← IO.ofExcept ((Ixon.deEnvVerifiedForVerify bytes Ixon.loadMaxDepth workers).mapError
+    fun e => IO.userError s!"ixe verification failed: {e}")
+  unless env.assumptions.isEmpty do
+    throw (IO.userError s!"refusing .ixe with {env.assumptions.size} external assumption(s)")
+  let (roleTable, bound) ← match env.roleBinding with
+    | some raw =>
+      match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨raw.address, raw.bytes⟩ with
+      | .ok t => pure (t, true)
+      | .error e =>
+        throw (IO.userError s!"role binding rejected: {Ix.RoleBinding.Artifact.Error.binding e}")
+    | none =>
+      let t ← IO.ofExcept (defaultTable.mapError fun e => IO.userError s!"default table failed: {e}")
+      pure (t, false)
+  if let .error e := Ix.Kernel.Admission.admitPinnedRoles .committed roleTable then
+    throw (IO.userError s!"role pins rejected: {Ix.RoleBinding.Artifact.Error.admission e}")
+  let rawConsts := env.consts.toArray
+  let n := rawConsts.size
+  let chunk := if workers ≤ 1 then n else (n + workers - 1) / workers
+  let mut tasks : Array (Task (Except String (Array (Address × Ixon.Constant)))) := #[]
+  if n > 0 then
+    let numChunks := if chunk == 0 then 1 else (n + chunk - 1) / chunk
+    for w in [0:numChunks] do
+      let lo := w * chunk
+      let hi := min n ((w + 1) * chunk)
+      if lo < hi then
+        tasks := tasks.push <| Task.spawn (prio := .dedicated) fun () => Id.run do
+          let mut out := Array.emptyWithCapacity (hi - lo)
+          for i in [lo:hi] do
+            let (a, lc) := rawConsts[i]!
+            match lc.get with
+            | .ok c => out := out.push (a, c)
+            | .error e => return .error s!"decode const {i} ({a}): {e}"
+          return .ok out
+  let mut consts : Array (Address × Ixon.Constant) := Array.emptyWithCapacity n
+  for t in tasks do
+    let part ← IO.ofExcept (t.get.mapError IO.userError)
+    consts := consts ++ part
+  let (logicalList, tierArr) := Ix.Kernel.Admission.partitionTier consts.toList
+  unless tierArr.isEmpty do
+    throw (IO.userError s!"refusing .ixe with {tierArr.size} typing-tier record(s) (pass --allow-unverified-partial to override)")
+  let mut fullStore : Std.HashMap Address Ixon.Constant := Std.HashMap.emptyWithCapacity (consts.size + 1024)
+  for (a, c) in consts do fullStore := fullStore.insert a c
+  let pre : Prelude .anon ←
+    if bound then
+      if let .error e := Ix.RoleBinding.Artifact.checkBindings roleTable fullStore then
+        throw (IO.userError s!"checkBindings failed: {e}")
+      let preRecords ← IO.ofExcept
+        ((Ix.RoleBinding.preludeRecords roleTable (fullStore[·]?) Ix.Kernel.preludeShape).mapError
+          fun e => IO.userError s!"preludeRecords failed: {e}")
+      let pre ← IO.ofExcept
+        ((readPrelude roleTable preRecords #[] env.blobs.toList).mapError
+          fun e => IO.userError s!"readPrelude failed: {e}")
+      if let .error e := checkPreludeShape pre then
+        throw (IO.userError s!"checkPreludeShape failed: {e}")
+      if let .error e := checkFallbackRecursors pre then
+        throw (IO.userError s!"checkFallbackRecursors failed: {e}")
+      if let .error e := Ix.RoleBinding.Artifact.checkPreludePinned roleTable preRecords then
+        throw (IO.userError s!"checkPreludePinned failed: {e}")
+      pure pre
+    else
+      IO.ofExcept ((preludeFor roleTable).mapError fun e => IO.userError s!"preludeFor failed: {e}")
+  let logical := logicalList.toArray
+  let mut store : Std.HashMap Address Ixon.Constant := Std.HashMap.emptyWithCapacity (logical.size + 1024)
+  for (a, c) in logical do store := store.insert a c
+  for (a, c) in pre.records do
+    unless store.contains a do store := store.insert a c
+  let evidence : Std.HashMap Address Ixon.Constant := pre.evidence.foldl
+    (fun m (a, c) => if store.contains a then m else m.insert a c) {}
+  let records := store.toArray
+  let look : Store := fun a => store[a]? <|> evidence[a]?
+  let roles := bindingsOf look roleTable
+  let index := buildIndex look (records.filter fun (_, c) => !(recursorMembers c).isEmpty)
+  let extra := mergeEdges (groundEdges roles.names) (literalEdges roles.names records)
+  let first := pre.records.foldl (fun acc (a, c) =>
+    let o := ownerOf a c
+    if acc.contains o then acc else acc.push o) #[]
+  let mut allKeys := Array.emptyWithCapacity store.size
+  for (a, _) in store do allKeys := allKeys.push a
+  let sortedKeys := allKeys.qsort addrLt
+  let ordered := postorder store extra (first ++ sortedKeys) store.size
+  let hints := Benchmarks.Kernel.CheckIxeStep.Hints.ofStore store env.anonHints
+  let blobsFn : Address → Option ByteArray := fun a =>
+    env.blobs[a]? <|> (pre.blobs.find? (·.1 == a)).map (·.2)
+  let keysObj := keysOf look roles records
+  let cx : Ctx .anon :=
+    { store := look, blob := blobsFn, roles, index, hint := hints.lookup,
+      reconstruct := fun _ => none, keys := keysObj }
+  let mut rState := pre.state
+  let mut decls : Array (Declaration .anon) := Array.emptyWithCapacity ordered.size
+  for a in ordered do
+    let some c := store[a]? | continue
+    match readRecord cx rState a c with
+    | .ok r =>
+      rState := rState.commit r
+      decls := decls ++ r.decls
+    | .error e =>
+      throw (IO.userError s!"readRecord failed at {a}: {e}")
+  let ev := evidenceOf cx rState roleTable
+  let prepared := Ix.Kernel.Frontend.preparePrelude pre.ix decls
+  pure (ev, prepared, 0, bound)
+
+private def prepareFromIxeUnverified (path : System.FilePath) (workers : Nat := 16) :
+    IO (Evidences .anon × Array (Declaration .anon) × Nat × Bool) := do
   let bytes ← IO.FS.readBinFile path
   let parsed ← parseIxeAnon bytes workers
-  let roleTable ← match parsed.bindingBytes with
+  let (roleTable, bound) ← match parsed.bindingBytes with
     | some bs =>
       match RoleTable.ofBytes bs with
-      | some t => pure t
+      | some t => pure (t, true)
       | none => throw (IO.userError "bad role table bytes")
-    | none => IO.ofExcept (defaultTable.mapError IO.userError)
+    | none =>
+      let t ← IO.ofExcept (defaultTable.mapError IO.userError)
+      pure (t, false)
   let pre ← IO.ofExcept ((preludeFor roleTable).mapError IO.userError)
-  let (logicalList, _) := Ix.Kernel.Admission.partitionTier parsed.consts.toList
+  let (logicalList, tierArr) := Ix.Kernel.Admission.partitionTier parsed.consts.toList
+  unless tierArr.isEmpty do
+    IO.eprintln s!"warning: --allow-unverified-partial dropping {tierArr.size} typing-tier record(s)"
   let logical := logicalList.toArray
   let mut store : Std.HashMap Address Ixon.Constant := Std.HashMap.emptyWithCapacity (logical.size + 1024)
   for (a, c) in logical do store := store.insert a c
@@ -264,7 +374,7 @@ private def prepareFromIxe (path : System.FilePath) (workers : Nat := 16) :
       skippedCnt := skippedCnt + 1
   let ev := evidenceOf cx rState roleTable
   let prepared := Ix.Kernel.Frontend.preparePrelude pre.ix decls
-  pure (ev, prepared, skippedCnt)
+  pure (ev, prepared, skippedCnt, bound)
 
 /-! ## `CFK1` / `CFKC` binary encoder matching `CachedFinalABI.lean` -/
 
@@ -765,7 +875,9 @@ end CachedFinalExport
 
 open CachedFinalExport in
 def main (args : List String) : IO UInt32 := do
-  let (inPath, outPath, maxDecls?, valMode) ← match args with
+  let allowUnverifiedPartial := args.contains "--allow-unverified-partial"
+  let posArgs := args.filter (· != "--allow-unverified-partial")
+  let (inPath, outPath, maxDecls?, valMode) ← match posArgs with
     | [i, o] => pure (System.FilePath.mk i, System.FilePath.mk o, none, 2)
     | [i, o, n] =>
       let lim := if n == "0" || n == "all" then none else some n.toNat!
@@ -774,14 +886,28 @@ def main (args : List String) : IO UInt32 := do
       let lim := if n == "0" || n == "all" then none else some n.toNat!
       pure (System.FilePath.mk i, System.FilePath.mk o, lim, m.toNat!)
     | _ =>
-      IO.eprintln "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2]"
+      IO.eprintln "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-unverified-partial]"
       return 2
   unless valMode == 0 || valMode == 1 || valMode == 2 do
     IO.eprintln s!"unsupported mode {valMode} (expected 0, 1, or 2)"
     return 2
+  if !allowUnverifiedPartial && maxDecls?.isSome then
+    IO.eprintln "refusing max_decls prefix cap without --allow-unverified-partial"
+    return 2
 
   let t0 ← IO.monoNanosNow
-  let (ev, allDecls, skippedCnt) ← prepareFromIxe inPath 16
+  let (ev, allDecls, skippedCnt, bound) ←
+    try
+      if allowUnverifiedPartial then
+        prepareFromIxeUnverified inPath 16
+      else
+        prepareFromIxeVerified inPath 16
+    catch e =>
+      IO.eprintln s!"DumpCfkc error: {e}"
+      return 1
+  if !allowUnverifiedPartial && skippedCnt > 0 then
+    IO.eprintln s!"DumpCfkc refusing partial export: skipped={skippedCnt}"
+    return 1
   let decls := match maxDecls? with
     | none => allDecls
     | some n => allDecls.extract 0 (min n allDecls.size)
@@ -833,5 +959,5 @@ def main (args : List String) : IO UInt32 := do
   IO.FS.writeBinFile outPath out
   let t1 ← IO.monoNanosNow
   let sec := Float.ofNat (t1 - t0) / 1.0e9
-  IO.println s!"dump_cfkc mode={valMode} decls={totalDecls} tasks={totalTasks} skipped={skippedCnt} chunks={chunks.size} bytes={out.size} s={sec}"
+  IO.println s!"dump_cfkc mode={valMode} verified={!allowUnverifiedPartial} bound={bound} decls={totalDecls} tasks={totalTasks} skipped={skippedCnt} chunks={chunks.size} bytes={out.size} s={sec}"
   return 0

@@ -5,7 +5,7 @@ public import IxCK.Kernel.Checker.CachedFinal
 @[expose] public section
 
 /-!
-# Placed 4-Root ABI and Zero-Trust-Gap Full-Declaration `CFK1` Codec for `CachedFinal`
+# Placed 7-Root ABI and Zero-Trust-Gap Full-Declaration `CFK1` Codec for `CachedFinal`
 
 Designed to compile cleanly through `IxCC` x86-64 (`--nat-cells` with
 `produceAnfDictSpec` + certified `PtrEqReflect` + `.packed` arrays +
@@ -15,11 +15,22 @@ Designed to compile cleanly through `IxCC` x86-64 (`--nat-cells` with
 2. `cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv`
 3. `cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat`
 4. `cachedFinalSelfTest (caseId : Nat) : Nat`
+5. `cachedFinalWorkerCacheEmpty (small : Nat) : WorkerCache .anon`
+6. `cachedFinalCheckBatchCached (env : PhaseAEnv) (cache : WorkerCache .anon) (lo : Nat) (hi : Nat) (fuel : Nat) : WorkerBatchRes`
+7. `cachedFinalEnvTaskCount (env : PhaseAEnv) : Nat`
 
 Security & ZFC Soundness Properties:
 - **Zero untrusted Phase-A trust gap**: every `basisDecl`, `quotDecl`, `indDecl`,
   `axiomDecl`, compiler-trust `opaqueDecl`, and `natOp`/`natDivMod` `defnDecl` is
   checked synchronously inside certified Phase A via `checkDeclCachedFinalSeq`.
+- **No in-band test shortcut**: `cachedFinalEnvAddBatch` always runs the full
+  `CFK1` decoder; built-in self-test chunks live exclusively inside
+  `cachedFinalSelfTest` as genuine full `CFK1` payloads.
+- **Step-exact capability & cache monotonicity**: each `HDeclTask` captures the
+  Phase-A `(hasNat, hasStr, hasPUnit, natOpCount)` snapshot at its insertion
+  point so Phase B cannot observe future literal-support or `natOp` definitions
+  added later in the stream; `WorkerCache` tracks the cached prefix limit so
+  out-of-order slice calls never reuse a cache from a later prefix.
 - Normal `defnDecl`, `thmDecl`, and `opaqueDecl` support 3 execution modes:
   - `mode = 0`: synchronous full check inside Phase A (`0` Phase-B tasks).
   - `mode = 1`: untrusted `(plannedTy, plannedVal)` hints installed in Phase A (after
@@ -37,9 +48,6 @@ Security & ZFC Soundness Properties:
 - **Zero `HExpr.toExpr` DAG blowup**: `cfkReadExprTablesGo` decodes the bottom-up
   `CFK1` expression table simultaneously into `Array (HExpr .anon)` and
   `Array (Expr .anon)` in O(DAG size), preserving full pointer sharing in both.
-- **Zero C-harness churn**: preserves the exact 12-byte `CFK1` header
-  `[0x314B4643, declCount, taskCount]`, the exact 16-byte `--verify-mprotect` fast
-  control chunk (`decl=1, task=1, valid ∈ {0, 1}`), and `selftest(0/1/2) -> (1, 0, 1)`.
 - Zero `String` literals, zero `Std.HashMap`, zero `USize`, zero `partial`/`unsafe`/`extern`.
 -/
 
@@ -53,6 +61,10 @@ structure HDeclTask (md : Mode) where
   preAnnotated    : Bool
   valPreAnnotated : Bool
   limit           : Nat
+  hasNat          : Bool
+  hasStr          : Bool
+  hasPUnit        : Bool
+  natOpCount      : Nat
   lps             : List LevelParam
   tyH             : HExpr md
   valH            : HExpr md
@@ -61,19 +73,25 @@ structure HDeclTask (md : Mode) where
   deriving Inhabited
 
 /-- Immutable Phase-A environment sealed with `mprotect(PROT_READ)` before Phase B.
-Phase B (`cachedFinalCheckBatch`) reads only `ctx`, `tasks`, and `failed`;
+Phase B (`cachedFinalCheckBatch`) reads only `ctx`, `natOpCount`, `tasks`, and `failed`;
 `indCache`/`lc`/`uc` are kept warm across Phase-A chunks to accelerate synchronous
 inductive checking without per-chunk cache allocations. -/
 structure PhaseAEnv where
-  ctx      : FinalHEnv .anon
-  limit    : Nat
-  indTrie  : FinalTrie .anon
-  ev       : Evidences .anon
-  tasks    : Array (HDeclTask .anon)
-  indCache : CheckCache .anon
-  lc       : LiftCache .anon
-  uc       : UnliftCache .anon
-  failed   : Bool
+  ctx        : FinalHEnv .anon
+  limit      : Nat
+  natOpCount : Nat
+  indTrie    : FinalTrie .anon
+  ev         : Evidences .anon
+  tasks      : Array (HDeclTask .anon)
+  indCache   : CheckCache .anon
+  lc         : LiftCache .anon
+  uc         : UnliftCache .anon
+  failed     : Bool
+
+/-- Per-worker Phase-B cache tagged with the prefix limit at which it is sound. -/
+structure WorkerCache (md : Mode) where
+  cache : CheckCache md
+  limit : Nat
 
 def cfk1Magic : UInt32 := 0x314B4643
 def cfCheckErrBit : Nat := 2147483648
@@ -707,25 +725,32 @@ def checkHDeclPairCachedExpected {md : Mode} (fuel : Nat) (preAnnotated : Bool)
 
 /-- Transient chunk-local state for `cachedFinalEnvAddBatch` (caches are NOT kept in `PhaseAEnv`). -/
 structure CfkPhaseAWork where
-  ok      : Bool
-  ctx     : FinalHEnv .anon
-  limit   : Nat
-  indTrie : FinalTrie .anon
-  tasks   : Array (HDeclTask .anon)
-  cache   : CheckCache .anon
-  lc      : LiftCache .anon
-  uc      : UnliftCache .anon
-  pos     : Nat
+  ok         : Bool
+  ctx        : FinalHEnv .anon
+  limit      : Nat
+  natOpCount : Nat
+  indTrie    : FinalTrie .anon
+  tasks      : Array (HDeclTask .anon)
+  cache      : CheckCache .anon
+  lc         : LiftCache .anon
+  uc         : UnliftCache .anon
+  pos        : Nat
 
 /-- Cold failure state avoiding RC=2 aliasing of live Phase-A arrays on error branches. -/
 @[noinline] def cfkFailWork (pos : Nat) : CfkPhaseAWork :=
-  ⟨false, FinalHEnv.empty 16 false, 0, KeyTrie.empty, #[],
+  ⟨false, FinalHEnv.empty 16 false, 0, 0, KeyTrie.empty, #[],
    CheckCache.empty 8 8 8 8, LiftCache.empty 16, UnliftCache.empty 16, pos⟩
 
 /-- Cold failed `PhaseAEnv` avoiding RC=2 aliasing of live `ctx`/`tasks` across Phase-A chunks. -/
 @[noinline] def cfkFailEnv : PhaseAEnv :=
-  ⟨FinalHEnv.empty 16 false, 0, KeyTrie.empty, [], #[],
+  ⟨FinalHEnv.empty 16 false, 0, 0, KeyTrie.empty, [], #[],
    CheckCache.empty 8 8 8 8, LiftCache.empty 16, UnliftCache.empty 16, true⟩
+
+/-- Whether `d` defines one of the kernel-accelerated `natOp`/`natDivMod` constants. -/
+@[inline] def cfkIsNatOpDefnDecl : Declaration .anon → Bool
+  | .defnDecl cv _ _ =>
+    keyListContainsFO natOpNames cv.name || keyListContainsFO natDivModNames cv.name
+  | _ => false
 
 /-- Run one full declaration synchronously in Phase A via `checkDeclCachedFinalSeq`
 (dropping the unused `Env.consts` list so Phase A retains zero redundant list nodes
@@ -733,11 +758,13 @@ and preserving linear RC=1 ownership of `ctx`, `cache`, `lc`, and `uc`). -/
 def cfkRunSyncDecl (ev : Evidences .anon) (w : CfkPhaseAWork) (d : Declaration .anon)
     (nextPos : Nat) : CfkPhaseAWork :=
   match w with
-  | ⟨_, ctx, limit, indTrie, tasks, cache, lc, uc, _⟩ =>
+  | ⟨_, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, _⟩ =>
     let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
     match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
     | .error _ => cfkFailWork nextPos
-    | .ok st1 => ⟨true, st1.ctx, st1.limit, st1.indTrie, tasks, st1.cache, st1.lc, st1.uc, nextPos⟩
+    | .ok st1 =>
+      let natOpCount' := if cfkIsNatOpDefnDecl d then natOpCount + 1 else natOpCount
+      ⟨true, st1.ctx, st1.limit, natOpCount', st1.indTrie, tasks, st1.cache, st1.lc, st1.uc, nextPos⟩
 
 /-- Phase-A fast guard common to `mode = 1` and `mode = 2` parallel `(defn/thm/opaque)` tasks. -/
 @[inline] def cfkParallelDeclPreOk (ctx : FinalHEnv .anon) (limit : Nat)
@@ -757,7 +784,7 @@ in mode `0` (sync Phase A), `1` (untrusted planned hint verified in Phase B), or
 def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
     (ev : Evidences .anon) (kind : Nat) (w : CfkPhaseAWork) : CfkPhaseAWork :=
   match w with
-  | ⟨_, ctx, limit, indTrie, tasks, cache, lc, uc, pos⟩ =>
+  | ⟨_, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩ =>
     let rMode := cfkReadNat ws nWords pos
     if !rMode.ok then cfkFailWork rMode.pos
     else
@@ -781,7 +808,7 @@ def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
               else if Nat.beq kind 1 then .thmDecl cvRaw valRaw
               else .opaqueDecl cvRaw valRaw
             if Nat.beq rMode.val 0 then
-              cfkRunSyncDecl ev ⟨true, ctx, limit, indTrie, tasks, cache, lc, uc, rHint.pos⟩ d rHint.pos
+              cfkRunSyncDecl ev ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, rHint.pos⟩ d rHint.pos
             else if Nat.beq rMode.val 1 then
               let isDefn := Nat.beq kind 0
               let isThm := Nat.beq kind 1
@@ -806,22 +833,23 @@ def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
                   cfkFailWork rPVal.pos
                 else
                   let limit' := limit + 1
+                  let task : HDeclTask .anon :=
+                    ⟨isThm, isDefn, false, false, limit,
+                     ctx.hasNat, ctx.hasStr, ctx.hasPUnit, natOpCount,
+                     cvRaw.levelParams, tyH, valH, pTyH, if isDefn then pValH else valH⟩
                   let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyH⟩
                   let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyRaw⟩
                   let hci : HConstInfo .anon :=
                     if isDefn then .defnInfo cvH pValH rHint.val
-                    else if isThm then .thmInfo cvH valH
+                    else if isThm then .thmInfo cvH (HExpr.mkBVar 0)
                     else .axiomInfo cvH
                   let ci : ConstantInfo .anon :=
                     if isDefn then .defnInfo cvInst pValRaw rHint.val
-                    else if isThm then .thmInfo cvInst valRaw
+                    else if isThm then .thmInfo cvInst (.bvar 0)
                     else .axiomInfo cvInst
                   let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
                   let indTrie' := indTrie.overlay ci
-                  let task : HDeclTask .anon :=
-                    ⟨isThm, isDefn, false, false, limit, cvRaw.levelParams,
-                     tyH, valH, pTyH, if isDefn then pValH else valH⟩
-                  ⟨true, ctx', limit', indTrie', tasks.push task, cache, lc, uc, rPVal.pos⟩
+                  ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, cache, lc, uc, rPVal.pos⟩
             else if Nat.beq rMode.val 2 then
               if !cfkParallelDeclPreOk ctx limit (Nat.beq kind 0) d cvRaw then
                 cfkFailWork rHint.pos
@@ -862,33 +890,35 @@ def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
                                 let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
                                 let (valRawA, uc2) := hUnliftIfChanged valRaw valH valA uc1
                                 let limit' := limit + 1
+                                let task : HDeclTask .anon :=
+                                  ⟨false, false, true, true, limit,
+                                   ctx.hasNat, ctx.hasStr, ctx.hasPUnit, natOpCount,
+                                   cvRaw.levelParams, tyA, valA, tyA, valA⟩
                                 let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
                                 let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
                                 let hci : HConstInfo .anon := .defnInfo cvH valA rHint.val
                                 let ci : ConstantInfo .anon := .defnInfo cvInst valRawA rHint.val
                                 let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
                                 let indTrie' := indTrie.overlay ci
-                                let task : HDeclTask .anon :=
-                                  ⟨false, false, true, true, limit, cvRaw.levelParams,
-                                   tyA, valA, tyA, valA⟩
-                                ⟨true, ctx', limit', indTrie', tasks.push task, c2, lc, uc2, rHint.pos⟩
+                                ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c2, lc, uc2, rHint.pos⟩
                       else
                         -- For `thmDecl` and `opaqueDecl`, Phase A annotates only `tyH`;
                         -- `valH` is annotated and type-checked in parallel Phase B.
                         let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
                         let limit' := limit + 1
+                        let task : HDeclTask .anon :=
+                          ⟨isThm, false, true, false, limit,
+                           ctx.hasNat, ctx.hasStr, ctx.hasPUnit, natOpCount,
+                           cvRaw.levelParams, tyA, valH, tyA, valH⟩
                         let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
                         let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
                         let hci : HConstInfo .anon :=
-                          if isThm then .thmInfo cvH valH else .axiomInfo cvH
+                          if isThm then .thmInfo cvH (HExpr.mkBVar 0) else .axiomInfo cvH
                         let ci : ConstantInfo .anon :=
-                          if isThm then .thmInfo cvInst valRaw else .axiomInfo cvInst
+                          if isThm then .thmInfo cvInst (.bvar 0) else .axiomInfo cvInst
                         let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
                         let indTrie' := indTrie.overlay ci
-                        let task : HDeclTask .anon :=
-                          ⟨isThm, false, true, false, limit, cvRaw.levelParams,
-                           tyA, valH, tyA, valH⟩
-                        ⟨true, ctx', limit', indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
+                        ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
             else
               cfkFailWork rHint.pos
 
@@ -898,13 +928,13 @@ def cfkProcessDeclsGo (ws : Array UInt32) (nWords : Nat)
   | 0, w => w
   | rem + 1, w =>
     match w with
-    | ⟨ok, ctx, limit, indTrie, tasks, cache, lc, uc, pos⟩ =>
+    | ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩ =>
       if !ok then cfkFailWork pos
       else
         let rTag := cfkReadNat ws nWords pos
         if !rTag.ok then cfkFailWork rTag.pos
         else
-          let w0 : CfkPhaseAWork := ⟨true, ctx, limit, indTrie, tasks, cache, lc, uc, rTag.pos⟩
+          let w0 : CfkPhaseAWork := ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, rTag.pos⟩
           match rTag.val with
           | 0 => cfkProcessDeclsGo ws nWords lvls tbl ev rem (cfkProcessValDecl ws nWords tbl ev 0 w0)
           | 1 => cfkProcessDeclsGo ws nWords lvls tbl ev rem (cfkProcessValDecl ws nWords tbl ev 1 w0)
@@ -939,24 +969,7 @@ def cfkProcessDeclsGo (ws : Array UInt32) (nWords : Nat)
                 (cfkRunSyncDecl ev w0 (.quotDecl rQk.val rCv.val) rCv.pos)
           | _ => cfkFailWork rTag.pos
 
-/-! ## Built-in `--verify-mprotect` valid & invalid test tasks -/
-
-/-- Valid polymorphic identity task: `(∀ (A : Prop), A → A) := (λ (A : Prop) (x : A), x)`. -/
-def cfBuiltinValidTask : HDeclTask .anon :=
-  let prop := HExpr.mkSort .zero
-  let bm : BinderMeta := { pw := .ifAllZero [] }
-  let tyH := HExpr.mkForallE prop
-    (HExpr.mkForallE (HExpr.mkBVar 0) (HExpr.mkBVar 1) bm) bm
-  let valH := HExpr.mkLam prop
-    (HExpr.mkLam (HExpr.mkBVar 0) (HExpr.mkBVar 0) bm) bm
-  ⟨false, true, false, false, 0, [], tyH, valH, tyH, valH⟩
-
-/-- Adversarial ill-typed task: `Prop : Prop := Prop` (must reject: `Type 0 ≠ Prop`). -/
-def cfBuiltinInvalidTask : HDeclTask .anon :=
-  let prop := HExpr.mkSort .zero
-  ⟨false, true, false, false, 0, [], prop, prop, prop, prop⟩
-
-/-! ## The 4 Exported Placed ABI Roots -/
+/-! ## The 7 Exported Placed ABI Roots -/
 
 /-- Root 1: allocate an empty `PhaseAEnv` sized for `capHint` constants. -/
 def cachedFinalEnvEmpty (capHint : Nat) : PhaseAEnv :=
@@ -967,16 +980,16 @@ def cachedFinalEnvEmpty (capHint : Nat) : PhaseAEnv :=
     else CheckCache.empty 4096 8192 8192 2048
   let lc := LiftCache.empty (if small then 256 else 4096)
   let uc := UnliftCache.empty (if small then 256 else 4096)
-  ⟨FinalHEnv.empty cap true, 0, KeyTrie.empty, [], Array.emptyWithCapacity capHint,
+  ⟨FinalHEnv.empty cap true, 0, 0, KeyTrie.empty, [], Array.emptyWithCapacity capHint,
    indCache, lc, uc, false⟩
 
 /-- Root 2: decode one full-declaration `CFK1` `Array UInt32` chunk (`byteLen` valid bytes),
 synchronously verify all non-parallel declarations in Phase A via `checkDeclCachedFinalSeq`,
-and queue verified-hint parallel Phase-B tasks into `env`. Handles both the 16-byte built-in
-`--verify-mprotect` control chunk and general DAG-interned full-declaration `CFK1` chunks. -/
+and queue verified-hint parallel Phase-B tasks into `env`. Always runs full `CFK1` decoding
+(zero in-band test shortcut). -/
 def cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv :=
   match env with
-  | ⟨ctx, limit, indTrie, ev, tasks, indCache, lc, uc, failed⟩ =>
+  | ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩ =>
     if failed then cfkFailEnv
     else
       let nWords := byteLen / 4
@@ -987,94 +1000,96 @@ def cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : N
         else
           let declCount := (words.getD 1 (0 : UInt32)).toNat
           let taskCount := (words.getD 2 (0 : UInt32)).toNat
-          -- Fast built-in 16-byte `--verify-mprotect` chunk (`CFK1`, `decl=1`, `task=1`, `valid∈{0,1}`)
-          if Nat.beq nWords 4 && Nat.beq declCount 1 && Nat.beq taskCount 1 then
-            let validFlag := (words.getD 3 (0 : UInt32)).toNat
-            if Nat.beq validFlag 1 then
-              let t := cfBuiltinValidTask
-              let limit' := limit + 1
-              let ciH : HConstInfo .anon :=
-                .defnInfo ⟨.aux (.role .true) (.member limit'), [], t.tyH⟩ t.valH .abbrev
-              let ctx1 := (ctx.insertSlot (UInt32.ofNat limit') ciH).refreshCaps limit'
-              ⟨ctx1, limit', indTrie, ev, tasks.push { t with limit := limit },
-               indCache, lc, uc, false⟩
-            else if Nat.beq validFlag 0 then
-              let t := cfBuiltinInvalidTask
-              ⟨ctx, limit, indTrie, ev, tasks.push { t with limit := limit },
-               indCache, lc, uc, false⟩
-            else
-              cfkFailEnv
+          -- Full-declaration `CFK1` payload:
+          -- `numLevels`, levels, `numExprs`, exprs, `numEvEntries`, evidences, `declCount` decls
+          let rNL := cfkReadNat words nWords 3
+          if !rNL.ok || !Nat.ble rNL.val (nWords - rNL.pos) then cfkFailEnv
           else
-            -- General full-declaration `CFK1` payload:
-            -- `numLevels`, levels, `numExprs`, exprs, `numEvEntries`, evidences, `declCount` decls
-            let rNL := cfkReadNat words nWords 3
-            if !rNL.ok || !Nat.ble rNL.val (nWords - rNL.pos) then cfkFailEnv
+            let rLvls := cfkReadLevelTableGo words nWords rNL.val rNL.pos
+              (Array.emptyWithCapacity rNL.val)
+            if !rLvls.ok then cfkFailEnv
             else
-              let rLvls := cfkReadLevelTableGo words nWords rNL.val rNL.pos
-                (Array.emptyWithCapacity rNL.val)
-              if !rLvls.ok then cfkFailEnv
+              let rNE := cfkReadNat words nWords rLvls.pos
+              if !rNE.ok || !Nat.ble rNE.val (nWords - rNE.pos) then cfkFailEnv
               else
-                let rNE := cfkReadNat words nWords rLvls.pos
-                if !rNE.ok || !Nat.ble rNE.val (nWords - rNE.pos) then cfkFailEnv
+                let rTbl := cfkReadExprTablesGo ctx words nWords rLvls.val rNE.val rNE.pos
+                  (Array.emptyWithCapacity rNE.val) (Array.emptyWithCapacity rNE.val)
+                if !rTbl.ok then cfkFailEnv
                 else
-                  let rTbl := cfkReadExprTablesGo ctx words nWords rLvls.val rNE.val rNE.pos
-                    (Array.emptyWithCapacity rNE.val) (Array.emptyWithCapacity rNE.val)
-                  if !rTbl.ok then cfkFailEnv
+                  let rNEv := cfkReadNat words nWords rTbl.pos
+                  if !rNEv.ok || !Nat.ble rNEv.val (nWords - rNEv.pos) then
+                    cfkFailEnv
                   else
-                    let rNEv := cfkReadNat words nWords rTbl.pos
-                    if !rNEv.ok || !Nat.ble rNEv.val (nWords - rNEv.pos) then
-                      cfkFailEnv
+                    let rEv := cfkReadEvidencesGo words nWords rTbl.val.rawExprs rNEv.val rNEv.pos ev
+                    if !rEv.ok then cfkFailEnv
                     else
-                      let rEv := cfkReadEvidencesGo words nWords rTbl.val.rawExprs rNEv.val rNEv.pos ev
-                      if !rEv.ok then cfkFailEnv
-                      else
-                        let prevTasks := tasks.size
-                        let w0 : CfkPhaseAWork :=
-                          ⟨true, ctx, limit, indTrie, tasks, indCache, lc, uc, rEv.pos⟩
-                        match cfkProcessDeclsGo words nWords rLvls.val rTbl.val rEv.val declCount w0 with
-                        | ⟨ok1, ctx1, limit1, indTrie1, tasks1, cache1, lc1, uc1, pos1⟩ =>
-                          if !ok1 || !Nat.beq pos1 nWords ||
-                              !Nat.beq (tasks1.size - prevTasks) taskCount then
-                            cfkFailEnv
-                          else
-                            ⟨ctx1.refreshCaps limit1, limit1, indTrie1, rEv.val, tasks1,
-                             cache1, lc1, uc1, false⟩
+                      let prevTasks := tasks.size
+                      let w0 : CfkPhaseAWork :=
+                        ⟨true, ctx, limit, natOpCount, indTrie, tasks, indCache, lc, uc, rEv.pos⟩
+                      match cfkProcessDeclsGo words nWords rLvls.val rTbl.val rEv.val declCount w0 with
+                      | ⟨ok1, ctx1, limit1, natOpCount1, indTrie1, tasks1, cache1, lc1, uc1, pos1⟩ =>
+                        if !ok1 || !Nat.beq pos1 nWords ||
+                            !Nat.beq (tasks1.size - prevTasks) taskCount then
+                          cfkFailEnv
+                        else
+                          ⟨ctx1.refreshCaps limit1, limit1, natOpCount1, indTrie1, rEv.val, tasks1,
+                           cache1, lc1, uc1, false⟩
+
+/-- Construct the step-exact Phase-B view of `ctx` matching the capabilities and
+`natOp` availability recorded when `t` was queued (zero allocation when equal). -/
+@[inline] def cfTaskCtx {md : Mode} (ctx : FinalHEnv md) (envNatOpCount : Nat)
+    (t : HDeclTask md) : FinalHEnv md :=
+  let effNatOps := ctx.natOps && Nat.beq t.natOpCount envNatOpCount
+  if boolEqFO ctx.hasNat t.hasNat && boolEqFO ctx.hasStr t.hasStr &&
+      boolEqFO ctx.hasPUnit t.hasPUnit && boolEqFO ctx.natOps effNatOps then
+    ctx
+  else
+    { ctx with hasNat := t.hasNat, hasStr := t.hasStr,
+               hasPUnit := t.hasPUnit, natOps := effNatOps }
 
 /-- Result returned by `cachedFinalCheckBatchCached`, threading the worker's
-persistent `CheckCache` back to the host across Phase-B slices so IxCC does not
+persistent `WorkerCache` back to the host across Phase-B slices so IxCC does not
 run `rt_dec(cache)` at every slice boundary. -/
 structure WorkerBatchRes where
   result : Nat
-  cache  : CheckCache .anon
+  cache  : WorkerCache .anon
 
-def checkBatchLoop (ctx : FinalHEnv .anon) (tasks : Array (HDeclTask .anon))
-    (fuel : Nat) (hi : Nat) : Nat → Nat → Nat → CheckCache .anon → Nat
+def checkBatchLoop (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
+    (tasks : Array (HDeclTask .anon)) (fuel : Nat) (hi : Nat) :
+    Nat → Nat → Nat → WorkerCache .anon → Nat
   | 0, _, checked, _ => checked
-  | rem + 1, i, checked, cache =>
+  | rem + 1, i, checked, wc =>
     if Nat.ble hi i then checked
     else
       let t := tasks.getD i default
+      let taskCtx := cfTaskCtx ctx envNatOpCount t
+      let cIn := if Nat.ble wc.limit t.limit then wc.cache else CheckCache.empty 256 512 512 128
       match checkHDeclPairCachedExpected fuel t.preAnnotated t.valPreAnnotated t.isThm t.checkValEq
-          ctx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cache with
-      | .ok true c1 => checkBatchLoop ctx tasks fuel hi rem (i + 1) (checked + 1) c1
+          taskCtx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cIn with
+      | .ok true c1 =>
+        checkBatchLoop ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, t.limit⟩
       | .ok false _ => cfCheckErrBit + i
       | .err => cfCheckErrBit + i
 
-def checkBatchLoopKeep (ctx : FinalHEnv .anon) (tasks : Array (HDeclTask .anon))
-    (fuel : Nat) (hi : Nat) : Nat → Nat → Nat → CheckCache .anon → WorkerBatchRes
-  | 0, _, checked, cache => ⟨checked, cache⟩
-  | rem + 1, i, checked, cache =>
-    if Nat.ble hi i then ⟨checked, cache⟩
+def checkBatchLoopKeep (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
+    (tasks : Array (HDeclTask .anon)) (fuel : Nat) (hi : Nat) :
+    Nat → Nat → Nat → WorkerCache .anon → WorkerBatchRes
+  | 0, _, checked, wc => ⟨checked, wc⟩
+  | rem + 1, i, checked, wc =>
+    if Nat.ble hi i then ⟨checked, wc⟩
     else
       let t := tasks.getD i default
+      let taskCtx := cfTaskCtx ctx envNatOpCount t
+      let cIn := if Nat.ble wc.limit t.limit then wc.cache else CheckCache.empty 256 512 512 128
       match checkHDeclPairCachedExpected fuel t.preAnnotated t.valPreAnnotated t.isThm t.checkValEq
-          ctx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cache with
-      | .ok true c1 => checkBatchLoopKeep ctx tasks fuel hi rem (i + 1) (checked + 1) c1
-      | .ok false c1 => ⟨cfCheckErrBit + i, c1⟩
-      | .err => ⟨cfCheckErrBit + i, CheckCache.empty 8 8 8 8⟩
+          taskCtx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cIn with
+      | .ok true c1 =>
+        checkBatchLoopKeep ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, t.limit⟩
+      | .ok false c1 => ⟨cfCheckErrBit + i, ⟨c1, t.limit⟩⟩
+      | .err => ⟨cfCheckErrBit + i, ⟨CheckCache.empty 8 8 8 8, 0⟩⟩
 
 /-- Root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env` using one
-warm thread-local `CheckCache`. Returns `hi - lo` on 100% accept, or
+warm thread-local `WorkerCache`. Returns `hi - lo` on 100% accept, or
 `0x80000000 + failedIdx` on first rejection/error. -/
 def cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
   if env.failed then cfCheckErrBit
@@ -1090,34 +1105,56 @@ def cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) :
           CheckCache.empty 256 512 512 128
         else
           CheckCache.empty 16384 32768 32768 8192
-      checkBatchLoop env.ctx env.tasks fuel hiClamped count lo 0 cache
+      checkBatchLoop env.ctx env.natOpCount env.tasks fuel hiClamped count lo 0 ⟨cache, 0⟩
 
-/-- Root 5: allocate a persistent per-worker Phase-B `CheckCache` (`small = 0` for
+/-- Root 5: allocate a persistent per-worker Phase-B `WorkerCache` (`small = 0` for
 full Mathlib/InitStd slices, non-zero for tiny `--verify-mprotect` batches). -/
-def cachedFinalWorkerCacheEmpty (small : Nat) : CheckCache .anon :=
+def cachedFinalWorkerCacheEmpty (small : Nat) : WorkerCache .anon :=
   if Nat.beq small 0 then
-    CheckCache.empty 16384 32768 32768 8192
+    ⟨CheckCache.empty 16384 32768 32768 8192, 0⟩
   else
-    CheckCache.empty 256 512 512 128
+    ⟨CheckCache.empty 256 512 512 128, 0⟩
 
 /-- Root 6: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env`,
-threading a persistent worker-local `CheckCache` across slices and returning
-`⟨result, cache'⟩` without per-slice `rt_dec(cache)` teardown. -/
-def cachedFinalCheckBatchCached (env : PhaseAEnv) (cache : CheckCache .anon)
+threading a persistent worker-local `WorkerCache` across slices and returning
+`⟨result, wc'⟩` without per-slice `rt_dec(cache)` teardown. -/
+def cachedFinalCheckBatchCached (env : PhaseAEnv) (cache : WorkerCache .anon)
     (lo : Nat) (hi : Nat) (fuel : Nat) : WorkerBatchRes :=
   if env.failed then ⟨cfCheckErrBit, cache⟩
   else
     let hiClamped := if Nat.ble env.tasks.size hi then env.tasks.size else hi
     if Nat.ble hiClamped lo then ⟨0, cache⟩
     else
-      checkBatchLoopKeep env.ctx env.tasks fuel hiClamped (hiClamped - lo) lo 0 cache
+      checkBatchLoopKeep env.ctx env.natOpCount env.tasks fuel hiClamped (hiClamped - lo) lo 0 cache
 
-/-- Built-in 16-byte `CFK1` control chunk for `cachedFinalSelfTest` (`valid = 1` or `0`). -/
+/-- Root 7: return the exact number of Phase-B tasks queued in `env`, or
+`cfCheckErrBit` if `env.failed = true`. -/
+def cachedFinalEnvTaskCount (env : PhaseAEnv) : Nat :=
+  if env.failed then cfCheckErrBit else env.tasks.size
+
+/-- Genuine full `CFK1` chunk for `cachedFinalSelfTest`:
+- `valid = 1`: `mode = 2` polymorphic identity `∀ (A : Prop), A → A := λ (A : Prop) (x : A), x`
+- `valid = 0`: `mode = 1` adversarial ill-typed `Prop : Prop := Prop` (must reject in Phase B!) -/
 def cfSelfTestChunk (valid : UInt32) : Array UInt32 :=
-  (((Array.emptyWithCapacity 4).push cfk1Magic).push (1 : UInt32)).push (1 : UInt32) |>.push valid
+  if valid == (1 : UInt32) then
+    let w := Array.emptyWithCapacity 44
+    let w := (((((w.push cfk1Magic).push 1).push 1).push 1).push 0).push 7
+    let w := (((((((w.push 2).push 0).push 0).push 0).push 0).push 1).push 6).push 1
+    let w := (((((((w.push 2).push 0).push 6).push 0).push 3).push 0).push 5).push 1
+    let w := (((((((w.push 1).push 0).push 5).push 0).push 5).push 0).push 0).push 0
+    let w := (((((((w.push 2).push 0).push 0).push 0).push 0).push 0).push 0).push 0
+    let w := (((((w.push 0).push 0).push 0).push 4).push 6).push 1
+    w
+  else
+    let w := Array.emptyWithCapacity 26
+    let w := (((((w.push cfk1Magic).push 1).push 1).push 1).push 0).push 1
+    let w := ((((((w.push 2).push 0).push 0).push 0).push 1).push 0).push 0
+    let w := (((((((w.push 0).push 0).push 0).push 0).push 0).push 0).push 0).push 0
+    let w := ((((w.push 0).push 0).push 1).push 0).push 0
+    w
 
 /-- Root 4: standalone grounded `Nat → Nat` self-test exercising the full Phase-A `CFK1`
-decoder + Phase-B `cachedFinalCheckBatch` pipeline:
+decoder + Phase-B `cachedFinalCheckBatch` pipeline (zero shortcut):
 - `caseId = 0`: valid polymorphic identity check → `1`
 - `caseId = 1`: adversarial ill-typed check (`Prop : Prop := Prop`) → `0` (must reject!)
 - `caseId = 2`: corrupt `CFK1` magic check → `1` (must flag `env.failed = true`) -/
@@ -1125,12 +1162,12 @@ def cachedFinalSelfTest (caseId : Nat) : Nat :=
   let fuel : Nat := 100000
   if Nat.beq caseId 0 then
     let env0 := cachedFinalEnvEmpty 16
-    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 1) 16
+    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 1) 176
     let r := cachedFinalCheckBatch env1 0 1 fuel
     if Nat.beq r 1 then 1 else 0
   else if Nat.beq caseId 1 then
     let env0 := cachedFinalEnvEmpty 16
-    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 0) 16
+    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 0) 104
     let r := cachedFinalCheckBatch env1 0 1 fuel
     if Nat.ble cfCheckErrBit r then 0 else 1
   else

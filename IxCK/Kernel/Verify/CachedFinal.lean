@@ -1442,7 +1442,7 @@ theorem FinalHEnvAgree.of_caps {md : Mode} {env : Env md} {ctx : FinalHEnv md} {
           refine ⟨p.2, hcf, hag.2 k p.2 hcf, ?_⟩
           rw [← h1]; rfl
         · rw [ite_eq_right hle] at hif; exact nomatch hif
-  find_wf := fun {k hci} h => hag.2 k hci h
+  find_wf := fun {k hci} _ h => hag.2 k hci h
   findProj_of_isSome := fun {T} i his => by
     have hisT : (ctx.indexedFind? limit T).isSome = true := by
       have h1 := hag.1 T
@@ -1485,7 +1485,7 @@ theorem FinalHEnvAgree.of_caps {md : Mode} {env : Env md} {ctx : FinalHEnv md} {
           cases tbl; simp only [HProjTable.toProjTable, ProjEntry.mk.injEq, true_and, and_true]; exact hbody
         · simp only [hlt, ↓reduceIte]
       | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ => rfl
-  findProj_wf := fun {T i e} hfp => by
+  findProj_wf := fun {T i e} _ hfp => by
     unfold FinalHEnv.findProj? at hfp
     cases hf : ctx.find? (projTableName T) with
     | none => rw [hf] at hfp; exact nomatch hfp

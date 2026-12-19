@@ -3,30 +3,32 @@ import IxCC.BigNat.Proof.NatLibEqns
 import IxCC.Nat.Rep
 
 /-!
-# `CachedFinal` 6-Root Closure Export Entrypoints (`tools/cached-final-export/ExportEntry.lean`)
+# `CachedFinal` 7-Root Closure Export Entrypoints (`tools/cached-final-export/ExportEntry.lean`)
 
-Compiled via `ix compile --no-build --consts ... --out cached_final_6roots.ixe`
-bundling the 6 placed ABI roots alongside the 16 canonical
+Compiled via `ix compile --no-build --consts ... --out cached_final_7roots.ixe`
+bundling the 7 placed ABI roots alongside the 16 canonical
 `IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn` theorems, then lowered
 and self-certified directly via `AutoHints` (zero `equations.json` sidecar):
 
 * Multi-root certified Option-A `.o` for `tools/ixck-cached-final`:
-    `ixcc compile cached_final_6roots.ixe \
+    `ixcc compile cached_final_7roots.ixe \
        --root cached_final_env_empty \
        --root cached_final_env_add_batch \
        --root cached_final_check_batch \
        --root cached_final_selftest \
        --root cached_final_worker_cache_empty \
        --root cached_final_check_batch_cached \
+       --root cached_final_env_task_count \
        --nat-cells --replay-only --opt \
        --emit-cert ixck_cached_final.cert -o ixck_cached_final.o`
-    `ixcc check-cert cached_final_6roots.ixe \
+    `ixcc check-cert cached_final_7roots.ixe \
        --root cached_final_env_empty \
        --root cached_final_env_add_batch \
        --root cached_final_check_batch \
        --root cached_final_selftest \
        --root cached_final_worker_cache_empty \
        --root cached_final_check_batch_cached \
+       --root cached_final_env_task_count \
        --nat-cells --opt --cert ixck_cached_final.cert`
 -/
 
@@ -57,19 +59,25 @@ Placed symbol: `cx_cached_final_selftest.placed`. -/
 def cached_final_selftest (caseId : Nat) : Nat :=
   Ix.Kernel.cachedFinalSelfTest caseId
 
-/-- Phase-B root 5: allocate a persistent per-worker `CheckCache` (`small = 0` for
+/-- Phase-B root 5: allocate a persistent per-worker `WorkerCache` (`small = 0` for
 full slices, non-zero for tiny `--verify-mprotect` batches).
 Placed symbol: `cx_cached_final_worker_cache_empty.placed`. -/
-def cached_final_worker_cache_empty (small : Nat) : Ix.Kernel.CheckCache .anon :=
+def cached_final_worker_cache_empty (small : Nat) : Ix.Kernel.WorkerCache .anon :=
   Ix.Kernel.cachedFinalWorkerCacheEmpty small
 
 /-- Phase-B root 6: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `PhaseAEnv`,
-threading the worker's persistent `CheckCache` across slices without per-slice `rt_dec(cache)`.
+threading the worker's persistent `WorkerCache` across slices without per-slice `rt_dec(cache)`.
 Placed symbol: `cx_cached_final_check_batch_cached.placed`. -/
 def cached_final_check_batch_cached (env : Ix.Kernel.PhaseAEnv)
-    (cache : Ix.Kernel.CheckCache .anon) (lo : Nat) (hi : Nat) (fuel : Nat) :
+    (cache : Ix.Kernel.WorkerCache .anon) (lo : Nat) (hi : Nat) (fuel : Nat) :
     Ix.Kernel.WorkerBatchRes :=
   Ix.Kernel.cachedFinalCheckBatchCached env cache lo hi fuel
+
+/-- Phase-A root 7: return the exact number of Phase-B tasks queued in `env`, or
+`cfCheckErrBit` if `env.failed = true`.
+Placed symbol: `cx_cached_final_env_task_count.placed`. -/
+def cached_final_env_task_count (env : Ix.Kernel.PhaseAEnv) : Nat :=
+  Ix.Kernel.cachedFinalEnvTaskCount env
 
 namespace Ix.Kernel
 

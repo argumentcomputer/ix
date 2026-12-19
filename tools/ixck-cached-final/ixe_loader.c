@@ -966,25 +966,38 @@ void cf_free_chunk_list(cf_chunk_list *list) {
   memset(list, 0, sizeof(*list));
 }
 
-/* Built-in 16-byte `CFK1` fixture for `--verify-mprotect`:
- *   [0..3]   "CFK1"
- *   [4..7]   decl_count = 1
- *   [8..11]  task_count = 1
- *   [12..15] flags: bit0 = 1 (valid built-in polyId control), bit0 = 0 (adversarial reject)
- */
+/* Genuine full `CFK1` fixtures for `--verify-mprotect` (matching
+ * `Ix.Kernel.cfSelfTestChunk` in `CachedFinalABI.lean` word-for-word):
+ *   valid != 0 (44 words / 176 bytes): mode=2 polyId (∀ A : Prop, A → A := λ A x, x)
+ *   valid == 0 (26 words / 104 bytes): mode=1 ill-typed Prop : Prop := Prop */
 cf_chunk cf_make_builtin_verify_chunk(int valid, int packed_w32) {
-  uint8_t buf[16];
-  store_le32(buf + 0, CFK1_MAGIC);
-  store_le32(buf + 4, 1u);
-  store_le32(buf + 8, 1u);
-  store_le32(buf + 12, valid ? 1u : 0u);
+  static const uint32_t k_valid_words[44] = {
+      CFK1_MAGIC, 1u, 1u, 1u, 0u, 7u,
+      2u, 0u, 0u, 0u, 0u, 1u, 6u, 1u,
+      2u, 0u, 6u, 0u, 3u, 0u, 5u, 1u,
+      1u, 0u, 5u, 0u, 5u, 0u, 0u, 0u,
+      2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+      0u, 0u, 0u, 4u, 6u, 1u
+  };
+  static const uint32_t k_invalid_words[26] = {
+      CFK1_MAGIC, 1u, 1u, 1u, 0u, 1u,
+      2u, 0u, 0u, 0u, 1u, 0u, 0u,
+      0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+      0u, 0u, 1u, 0u, 0u
+  };
+  const uint32_t *words = valid ? k_valid_words : k_invalid_words;
+  size_t nwords = valid ? 44u : 26u;
+  uint8_t buf[44u * 4u];
+  for (size_t i = 0; i < nwords; i++) {
+    store_le32(buf + i * 4u, words[i]);
+  }
   cf_chunk ch;
-  ch.cell = cf_alloc_immortal_u32_cell(buf, sizeof(buf), packed_w32);
+  ch.cell = cf_alloc_immortal_u32_cell(buf, nwords * 4u, packed_w32);
   if (!ch.cell) {
     fprintf(stderr, "cf_make_builtin_verify_chunk: out of memory\n");
     exit(2);
   }
-  ch.byte_len = sizeof(buf);
+  ch.byte_len = nwords * 4u;
   ch.decl_count = 1u;
   ch.task_count = 1u;
   return ch;

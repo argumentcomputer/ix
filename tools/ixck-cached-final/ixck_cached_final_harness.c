@@ -2,7 +2,7 @@
  * Production Option-A C11 + pthread `mprotect(PROT_READ)` host runner for
  * IxCC-x86 (`--nat-cells`) compiled `CachedFinal` (`ixck-x86`).
  *
- * 6-root placed ABI (`-DIXCC_NAT_CELLS`):
+ * 7-root placed ABI (`-DIXCC_NAT_CELLS`):
  *   - `cx_cached_final_env_empty.placed(region, cap_tagged) -> PhaseAEnv`
  *   - `cx_cached_final_env_add_batch.placed(region, env, words_arr, byte_len_tagged) -> PhaseAEnv`
  *   - `cx_cached_final_check_batch.placed(region, env, lo_tagged, hi_tagged, fuel_tagged) -> Nat`
@@ -10,13 +10,16 @@
  *   - `cx_cached_final_selftest.placed(region, case_tagged) -> Nat`
  *       `case 0`: valid polyId -> `1`; `case 1`: adversarial reject -> `0`;
  *       `case 2`: corrupt CFK1 magic -> `1`
- *   - `cx_cached_final_worker_cache_empty.placed(region, small_tagged) -> CheckCache`
+ *   - `cx_cached_final_worker_cache_empty.placed(region, small_tagged) -> WorkerCache`
  *   - `cx_cached_final_check_batch_cached.placed(region, env, cache, lo, hi, fuel) -> WorkerBatchRes`
+ *   - `cx_cached_final_env_task_count.placed(region, env) -> Nat`
+ *       returns exact queued task count, or `0x80000000` if `env.failed = true`
  *
  * Exit codes (single-file mode):
- *   0          ACCEPT (all tasks verified)
- *   1          REJECT (kernel rejection, env.failed, or --verify-mprotect failure)
+ *   0          ACCEPT (all tasks verified, uncapped)
+ *   1          REJECT (kernel rejection, env.failed, task-count mismatch, or --verify-mprotect failure)
  *   2          ERROR  (bad CLI usage, file I/O, or corrupt input framing)
+ *   4          PARTIAL (--max-chunks cap set; refuses exit 0)
  *   10 + st    IxCC runtime trap (11=heap, 12=stack, 13=natOverflow, 14=trap)
  *
  * Build (recommended via Makefile fail-closed self-certification target `ixck-x86`):
@@ -72,6 +75,8 @@ extern cx_result cx_cf_check_batch_cached_placed(void *region, uint64_t env_word
                                                  uint64_t cache_word, uint64_t lo_tagged,
                                                  uint64_t hi_tagged, uint64_t fuel_tagged)
     __asm__("cx_cached_final_check_batch_cached.placed");
+extern cx_result cx_cf_env_task_count_placed(void *region, uint64_t env_word)
+    __asm__("cx_cached_final_env_task_count.placed");
 #else
 extern cx_result cx_cf_env_empty_placed(void *region, uint64_t cap_tagged)
     __asm__("cx_cached_final_env_empty");
@@ -90,6 +95,8 @@ extern cx_result cx_cf_check_batch_cached_placed(void *region, uint64_t env_word
                                                  uint64_t cache_word, uint64_t lo_tagged,
                                                  uint64_t hi_tagged, uint64_t fuel_tagged)
     __asm__("cx_cached_final_check_batch_cached");
+extern cx_result cx_cf_env_task_count_placed(void *region, uint64_t env_word)
+    __asm__("cx_cached_final_env_task_count");
 #endif
 
 /* Context block offsets matching `IxCC/Rt/Layout.lean` (`ctx = region + 64`). */
@@ -683,6 +690,42 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   out->immortal_s = t_a1 - t_imm0;
   out->phase_a_s = t_a1 - t_a0;
 
+  /* ---- Fail-closed task-count check under sealed PROT_READ PhaseAEnv ---- */
+  {
+    uint64_t chk_region_bytes = 1ULL << 20;
+    uint8_t *chk_region = alloc_and_init_region(chk_region_bytes, opts->stack_budget);
+    cx_result r_tc = cx_cf_env_task_count_placed(chk_region, env_word);
+    munmap(chk_region, (size_t)chk_region_bytes);
+    if (r_tc.status != 0) {
+      if (!opts->quiet) {
+        fprintf(stderr, "cx_cached_final_env_task_count failed: status=%" PRIu64 " (%s)\n",
+                r_tc.status, status_name(r_tc.status));
+      }
+      munmap(env_region, (size_t)opts->env_region_bytes);
+      out->exit_code = 10 + (int)r_tc.status;
+      return;
+    }
+    uint64_t actual_tasks = untag_nat_or_die(r_tc.value, "env_task_count");
+    if ((actual_tasks & CF_CHECK_ERR_BIT) != 0ULL) {
+      if (!opts->quiet) {
+        fprintf(stderr, "Phase-A env.failed=true (env_task_count returned error sentinel)\n");
+      }
+      munmap(env_region, (size_t)opts->env_region_bytes);
+      out->exit_code = 1;
+      return;
+    }
+    if (actual_tasks != out->total_tasks) {
+      if (!opts->quiet) {
+        fprintf(stderr, "task count mismatch: header total_tasks=%" PRIu64
+                        " != actual env tasks=%" PRIu64 "\n",
+                out->total_tasks, actual_tasks);
+      }
+      munmap(env_region, (size_t)opts->env_region_bytes);
+      out->exit_code = 1;
+      return;
+    }
+  }
+
   /* ---- Negative controls in `--verify-mprotect` mode ---- */
   if (opts->verify_mprotect) {
     /* 1. Hardware PROT_READ enforcement via forked child write probe -> SIGSEGV */
@@ -870,6 +913,13 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   } else if (shared.any_error) {
     out->ok = 0;
     out->exit_code = 1;
+  } else if (opts->max_chunks > 0u) {
+    out->ok = 0;
+    out->exit_code = 4; /* partial/capped run: refuse exit 0 */
+    if (!opts->quiet) {
+      fprintf(stderr, "partial run (--max-chunks %" PRIu64 "): refusing exit 0\n",
+              opts->max_chunks);
+    }
   } else {
     out->ok = 1;
     out->exit_code = 0;
@@ -1019,6 +1069,9 @@ static int run_batch_manifest(const char *manifest_path, const run_opts *opts,
          total, n_accept, n_reject, n_error, n_trap,
          t_batch1 - t_batch0, user_cpu, sys_cpu, (double)ru.ru_maxrss / 1024.0);
 
+  if (opts->max_chunks > 0u) {
+    return 4;
+  }
   if (require_all_accept && n_accept != total) {
     return 1;
   }

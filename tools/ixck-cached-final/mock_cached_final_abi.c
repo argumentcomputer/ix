@@ -1,5 +1,5 @@
 /*
- * Self-contained mock implementing the exact 4-root IxCC `--nat-cells` placed
+ * Self-contained mock implementing the exact 7-root IxCC `--nat-cells` placed
  * ABI for `CachedFinal` (`cx_init`, `cx_drop`, `cx_cached_final_*`), matching
  * `IxCK/Kernel/Checker/CachedFinalABI.lean`.
  *
@@ -135,24 +135,49 @@ cx_result cx_mock_env_add_batch(void *region, uint64_t env_word,
   uint64_t failed = 0u;
 
   if (magic == CFK1_MAGIC) {
+    static const uint32_t k_valid_words[44] = {
+        CFK1_MAGIC, 1u, 1u, 1u, 0u, 7u,
+        2u, 0u, 0u, 0u, 0u, 1u, 6u, 1u,
+        2u, 0u, 6u, 0u, 3u, 0u, 5u, 1u,
+        1u, 0u, 5u, 0u, 5u, 0u, 0u, 0u,
+        2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u, 4u, 6u, 1u
+    };
+    static const uint32_t k_invalid_words[26] = {
+        CFK1_MAGIC, 1u, 1u, 1u, 0u, 1u,
+        2u, 0u, 0u, 0u, 1u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 1u, 0u, 0u
+    };
     if (byte_len < 12u || (byte_len % 4u) != 0u) {
       failed = 1u;
     } else {
       uint32_t decl_count = read_chunk_u32(in_cell, 1);
       task_count = read_chunk_u32(in_cell, 2);
-      if (byte_len == 16u && decl_count == 1u && task_count == 1u) {
-        uint32_t flags = read_chunk_u32(in_cell, 3);
-        if (flags == 1u) valid_flag = 1u;
-        else if (flags == 0u) valid_flag = 0u;
+      if (byte_len == 44u * 4u && decl_count == 1u && task_count == 1u) {
+        int eq = 1;
+        for (size_t i = 0; i < 44u; i++) {
+          if (read_chunk_u32(in_cell, i) != k_valid_words[i]) {
+            eq = 0;
+            break;
+          }
+        }
+        if (eq) valid_flag = 1u;
         else failed = 1u;
-      } else if (byte_len == 12u) {
+      } else if (byte_len == 26u * 4u && decl_count == 1u && task_count == 1u) {
+        int eq = 1;
+        for (size_t i = 0; i < 26u; i++) {
+          if (read_chunk_u32(in_cell, i) != k_invalid_words[i]) {
+            eq = 0;
+            break;
+          }
+        }
+        if (eq) valid_flag = 0u;
+        else failed = 1u;
+      } else if (byte_len == 12u && decl_count == 0u && task_count == 0u) {
         valid_flag = 1u;
       } else {
-        uint32_t flags = read_chunk_u32(in_cell, 3);
-        valid_flag = (flags & 1u) ? 1u : 0u;
-        if (task_count == 0u && !valid_flag) {
-          failed = 1u;
-        }
+        failed = 1u;
       }
     }
   } else if (magic == IXEB_MAGIC) {
@@ -311,6 +336,22 @@ cx_result cx_mock_check_batch_cached(void *region, uint64_t env_word, uint64_t c
   res[2] = cache_word;
   cx_result out = {0, (uint64_t)(uintptr_t)res};
   return out;
+}
+
+cx_result cx_mock_env_task_count(void *region, uint64_t env_word)
+    __asm__("cx_cached_final_env_task_count.placed");
+cx_result cx_mock_env_task_count(void *region, uint64_t env_word) {
+  (void)region;
+  const uint64_t *env = (const uint64_t *)(uintptr_t)env_word;
+  if ((env[0] & IXCC_RC_IMMORTAL_MASK) == 0ULL) {
+    cx_result err = {4, 0};
+    return err;
+  }
+  uint64_t total_tasks = env[2] >> 1;
+  uint64_t failed = env[3] >> 1;
+  uint64_t out = failed ? CF_CHECK_ERR_BIT : total_tasks;
+  cx_result r = {0, (out << 1) | 1ULL};
+  return r;
 }
 
 /* Matches `IxCK/Kernel/Checker/CachedFinalABI.lean`:

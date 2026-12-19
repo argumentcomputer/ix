@@ -6689,11 +6689,12 @@ powers every core function (`whnfCoreCached`, `whnfCached`, `inferCached`, `infe
 structure FinalHEnvAgree {md : Mode} (env : Env md) (ctx : FinalHEnv md) : Prop where
   find_of_isSome : ∀ {k : Key md}, (env.find? k).isSome = true →
     ∃ hci : HConstInfo md, ctx.find? k = some hci ∧ hci.Wf ∧ hci.toConstInfo = (env.find? k).get!
-  find_wf : ∀ {k : Key md} {hci : HConstInfo md}, ctx.find? k = some hci → hci.Wf
+  find_wf : ∀ {k : Key md} {hci : HConstInfo md},
+    (env.find? k).isSome = true → ctx.find? k = some hci → hci.Wf
   findProj_of_isSome : ∀ {T : Key md} (i : Nat), (env.find? T).isSome = true →
     (ctx.findProj? T i).map HProjEntry.toProjEntry = env.findProj? T i
   findProj_wf : ∀ {T : Key md} {i : Nat} {e : HProjEntry md},
-    ctx.findProj? T i = some e → e.body.Wf
+    (env.find? T).isSome = true → ctx.findProj? T i = some e → e.body.Wf
   projFn_of_isSome : ∀ {T : Key md} (j : Nat), (env.find? T).isSome = true →
     (ctx.find? (projFnName T j)).map HConstInfo.toConstInfo = env.find? (projFnName T j)
   caps : FinalHCapsMatch ctx env
