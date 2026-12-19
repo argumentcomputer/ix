@@ -1703,7 +1703,7 @@
       "IxCC/Own/Syntax.lean": "e13ecd493634f87a43ff78250f7f267d5a3dc3152a2eeaa5b5fdcb37f06a28af",
       "IxCC/Own/Plain/Proof/Owned/Roots.lean": "856d4715975aabf1faa9520bb1c862538d1a5a24a7956a8e9638163c8a8aa1ec",
       "IxCC/X86/Exe/Cert/TrailerProof.lean": "0996ae8b53c6c2996e9a622a4fac7b9eddce36d4d1694134d9630064bf1df89d",
-      "IxCCTests/Lir/Opt/Tests.lean": "44b7c923f69a1da591ddd85a40b51365677c27536a4511e4ec03129eb47c39ce",
+      "IxCCTests/Lir/Opt/Tests.lean": "e125e9cfbf37cabeab0f7a75bd2e331cf32802843fd4e10cfee55bee6ba0d582",
       "IxCC/Rt/Rc/Gen/Proof/DetachFree.lean": "8489344a59a7043b859cdba7fc6544c42f340434ec407362e2d6b61946d4b50e",
       "IxCCTests/Fences/ExeShell.lean": "8273f2951103a9a3dd5d398e00e0a131ebaf4f9a0d61d112b097d1ccc7db1113",
       "IxCCTests/Pipeline/Defun.lean": "61fb7686625c0ea3733108f4fc10b57da304fc289eefc4b1403fbf08eb3c88d0",
@@ -3612,7 +3612,7 @@
       "IxCC/Recheck/Rc/Proof/CellsObjectSound.lean": "07c4883f99e972a81a5592b9c2ef393b815bfb26228478ee1903b3b582d8a2f6",
       "IxCC/Recheck/Rc/Proof/CellsExeSound.lean": "db335280b21a0bbe5ca7eca8afef6a359361d3a35b5f544111af6c36237e509e",
       "IxCC/Recheck/Rc/CellsReplay.lean": "cabdeae46359becebf9f35f1666c7393340d0c16c61cc10eb5318f00b1cf4da0",
-      "IxCC/Recheck/Rc/CellsProduce.lean": "d72bf708df0c6eea4bb247bcfa2ef56eb2ee281635df6e6019d52a1125f2232e",
+      "IxCC/Recheck/Rc/CellsProduce.lean": "5978c873f3dede9f4c970b55434a9a2d16b417a99a66ebb656864e7f6b9c3772",
       "IxCC/Recheck/Rc/CellsAsserts.lean": "188bb7948838573ec3b3551379fb65cae4d462551b0d60f9205930cc6c9463be",
       "IxCC/Recheck/Proof/RawGate.lean": "d6a7a1d3c3053bc597eeca6e301f6a32079ab4fa32d3fc83bfb697862e9c7d95",
       "IxCC/Recheck/NatLib.lean": "06f03a3ac05ed587e0d872c6e1d6faeba8546810f5ad8610b4a6324881f1b89b",
@@ -3638,8 +3638,8 @@
       "IxCC/Lir/Opt/Trace.lean": "1e44c3f4ad7b6f7a92d808a29b8ffcbd2209f7cbbb993efc8bc83607cf43cebb",
       "IxCC/Lir/Opt/Tier.lean": "402c71dd73647e40a2ef92626eadfcbc108e967481fd366e1f56873db256aa8a",
       "IxCC/Lir/Opt/TailLoop.lean": "45f5d3ebf958aa5fa6dc2e7f42bd96e131d5d7f1ab8c40d4f44b0ef09b2803c8",
-      "IxCC/Lir/Opt/SlowExit.lean": "e80dbe644c19e145b0ab3eafb7f9148af484afea1b2be9e6a219519eb9d7e231",
-      "IxCC/Lir/Opt/Producer.lean": "22a2fd6d5945e7d002cd284eecf86a0fdeef722b796540c16d3159ddc54d89fe",
+      "IxCC/Lir/Opt/SlowExit.lean": "8eca5d44e86f5f1d0d457ebc8098a054da32a25cb1778795998064c822fc46bc",
+      "IxCC/Lir/Opt/Producer.lean": "39b8c7561bf5b34b23176e2187e46adbb2e08e0aa3195096581cfb92214e6a87",
       "IxCC/Lir/Opt/Audit.lean": "e5f09a8c04a3c38e21b15de6668a21cf3d518a831538af9314e41022c82d1c29",
       "IxCC/Lam/Erase/Proof/WordArgs.lean": "2e149158385c57d45e60874ac21badee5c3bb5da123101d36395dced91ba584d",
       "IxCC/Lam/Erase/Proof/Str.lean": "1cdb5bd99f0bc4235820a7773ce0c74911d91efc990b05fc3c2ead31f9cfab69",
@@ -3844,10 +3844,10 @@
       "IxCC/Recheck/Rc/Proof/CellsBytesSound.lean": "31139c592d3cf23dc7ce360345f92e9626070d75fad8467f8225c4a5bcd3a39d",
       "IxCC/Recheck/Rc/CellsBytesReplay.lean": "0499aee8278db82583cf8a16429bdda48f61e8873725b81d2bbe4d3b64101821",
       "IxCC/Exe/Cells/BytesExe.lean": "66bd179b42d7d3d9a6eb3f7cd97422e6727190c8ad90cae60095459773f5348a",
-      "IxCCCorrect/CellsExtDirectW.lean": "6ed2f085dc8d36749a4ddd656ce948cf8670f978ab740b54eb1c745be82d11b5",
-      "IxCCCorrect/CellsExtDirect.lean": "1a4f820c6d0fa3bd5137f20d2bbcb72c99e80d527b03215fa6aabe4fa2d27ca6",
+      "IxCCCorrect/CellsExtDirectW.lean": "76594638932bae4f99a6a5b5614e655a024a089f69da62e227de117227401a78",
+      "IxCCCorrect/CellsExtDirect.lean": "87527c2b3ed3e01ad102f38d793ecae6192ae9b7dfed19ee96eeaa8d2fdf6668",
       "IxCC/Recheck/Rc/Proof/CellsObjectDirect.lean": "277cad1d0c217dfae588e2aa6a32f4485a5b8aed5c64ca58d29117495d350b3c",
-      "IxCC/Compile/CellsDirect.lean": "a4c2bc0dc0fdf6b3254abbe54a50b0d08c0c687710d59f7546e928f729742a85"
+      "IxCC/Compile/CellsDirect.lean": "74d1aaf30fea4f3fe648a3d147303468cf0d98d861a5f75e737932bc317361a9"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "ee1509298785655d3720ee4a2ccedada657881c2f9a56e25c8e196b4dcd35edb"

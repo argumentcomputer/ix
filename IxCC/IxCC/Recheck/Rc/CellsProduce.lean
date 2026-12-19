@@ -152,20 +152,36 @@ def produceCellsLowered (cfg : Config) (front : ProducedFir)
         (slow := slow)).mapError fun message =>
       { stage := .rt, code := "rc.lower", message }
     pure { ownP, admittedOwn, cfg := candidate, slow, lowered }
+  -- Expected ownership/limit/CFG/scope refusals fall back to simpler ownership candidates.
+  -- Structural errors (`rc.lower`, unexpected codes, and unrecoverable `assert.contract.written`)
+  -- fail fast without repeating the full lowering cascade.
+  let isFallbackRefusal (e : Err) : Bool :=
+    e.code == "cert.parse" || e.code == "own.plain" ||
+    e.code == "rc.cfg" || e.code == "rc.scope"
   let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapCellsFull enriched
   match tryCellsOwn fbipBodies fbipBorrows fbipUniqs with
   | .ok pl => pure pl
-  | .error _ =>
-    let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArrCells enriched
-    match tryCellsOwn arrBodies arrBorrows arrUniqs with
-    | .ok pl => pure pl
-    | .error _ =>
-      let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArrCells enriched
-      match tryCellsOwn bBodies bBorrows .leaf with
+  | .error e =>
+    let tryArr (onWrittenOnly : Bool) : Except Err ProducedCellsLowered := do
+      let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArrCells enriched
+      if onWrittenOnly && !Own.Plain.writtenHonoured writtenFir arrBorrows arrUniqs then
+        throw e
+      match tryCellsOwn arrBodies arrBorrows arrUniqs with
       | .ok pl => pure pl
-      | .error _ =>
-        let bodies := Own.Plain.Live.liveMap enriched true
-        tryCellsOwn bodies .leaf .leaf
+      | .error e' =>
+        if !isFallbackRefusal e' then throw e'
+        else
+          let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArrCells enriched
+          match tryCellsOwn bBodies bBorrows .leaf with
+          | .ok pl => pure pl
+          | .error e'' =>
+            if !isFallbackRefusal e'' then throw e''
+            else
+              let bodies := Own.Plain.Live.liveMap enriched true
+              tryCellsOwn bodies .leaf .leaf
+    if isFallbackRefusal e then tryArr false
+    else if e.code == "assert.contract.written" then tryArr true
+    else throw e
 
 /-! ## Finish producers from `ProducedFir` -/
 

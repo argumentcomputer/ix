@@ -52,13 +52,14 @@ open IxCC.Exe.Cert
 def cellsTys (a : CellsArtifact) (r : Nat) : Option (Rt.Sig × Rt.FoTy) :=
   (a.src.roots[r]?).bind fun entry => Recheck.rootTy a.src a.cfg.base entry.2
 
-/-- Enumeration root check on a counted-cells artifact at `n` `Nat` parameters. -/
-def cellsEnumRootOk (a : CellsArtifact) (sc : SrcShape.Cert) (r n : Nat) : Bool :=
+/-- Enumeration root check on a counted-cells artifact at parameter shapes `shapes`. -/
+def cellsEnumRootOkOf (a : CellsArtifact) (sc : SrcShape.Cert) (r : Nat)
+    (shapes : List IxCC.Shape.Shape) : Bool :=
   match a.src.roots[r]? with
   | some (_, c) =>
     sc.enums.any fun e =>
       decide (SrcShape.lookupEnum sc.enums e.1 = some e.2) &&
-      decide ((c, ([] : Levels), arrows (List.replicate n .nat) (.enum e.1)) ∈ sc.insts) &&
+      decide ((c, ([] : Levels), arrows shapes (.enum e.1)) ∈ sc.insts) &&
       e.2.all fun c' =>
         decide ((Lam.Erase.Input.ofProgram a.src a.checked).lvls c' = 0) &&
         (treeViewOf a.anf.ctors (cellsTys a) r (Lang.obs (S := CheckedProgram)
@@ -67,35 +68,45 @@ def cellsEnumRootOk (a : CellsArtifact) (sc : SrcShape.Cert) (r n : Nat) : Bool 
   | none => false
 
 /-- First-order data-root check (`Nat`, enumeration, or constructor/array/string tree) on a
+counted-cells artifact at parameter shapes `shapes`. -/
+def cellsDataRootOkOf (a : CellsArtifact) (sc : SrcShape.Cert) (r : Nat)
+    (shapes : List IxCC.Shape.Shape) : Bool :=
+  (match a.src.roots[r]? with
+   | some (_, c) =>
+     decide ((c, ([] : Levels), arrows shapes .nat) ∈ sc.insts) &&
+       decide (Recheck.resultTy a.src c = some .nat)
+   | none => false) ||
+  cellsEnumRootOkOf a sc r shapes ||
+  (match a.src.roots[r]?, cellsTys a r with
+   | some (_, c), some (G, ty) =>
+     let m := SrcShape.treeMapOn a.src a.checked a.anf.ctors (cellsTys a) sc r shapes.length
+     sc.insts.any fun e =>
+       decide (e.1 = c) && decide (e.2.1 = ([] : Levels)) &&
+       decide (e.2.2 = arrows shapes (SrcShape.resAfter shapes.length e.2.2)) &&
+       SrcShape.readsOk a.src (Lam.Erase.Input.ofProgram a.src a.checked) sc.datas m
+         (SrcShape.resAfter shapes.length e.2.2) ty &&
+       SrcShape.mapReads a.src (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors G sc.datas m
+   | _, _ => false)
+
+/-- Enumeration root check on a counted-cells artifact at `n` `Nat` parameters. -/
+def cellsEnumRootOk (a : CellsArtifact) (sc : SrcShape.Cert) (r n : Nat) : Bool :=
+  cellsEnumRootOkOf a sc r (List.replicate n .nat)
+
+/-- First-order data-root check (`Nat`, enumeration, or constructor/array/string tree) on a
 counted-cells artifact at `n` `Nat` parameters. -/
 def cellsDataRootOk (a : CellsArtifact) (sc : SrcShape.Cert) (r n : Nat) : Bool :=
-  SrcShape.natRootOk a.src sc r n || cellsEnumRootOk a sc r n ||
-    SrcShape.treeRootOkOn a.src a.checked a.anf.ctors (cellsTys a) sc
-      (SrcShape.treeMapOn a.src a.checked a.anf.ctors (cellsTys a) sc r n) r n
+  cellsDataRootOkOf a sc r (List.replicate n .nat)
 
 /-- Enumeration root check on a counted-cells artifact at word-or-`Nat` parameter kinds `ts`. -/
 def cellsEnumRootOkW (a : CellsArtifact) (sc : SrcShape.Cert) (r : Nat)
     (ts : List (Option Width)) : Bool :=
-  match a.src.roots[r]? with
-  | some (_, c) =>
-    sc.enums.any fun e =>
-      decide (SrcShape.lookupEnum sc.enums e.1 = some e.2) &&
-      decide ((c, ([] : Levels), arrows (SrcShape.paramShapes ts) (.enum e.1)) ∈ sc.insts) &&
-      e.2.all fun c' =>
-        decide ((Lam.Erase.Input.ofProgram a.src a.checked).lvls c' = 0) &&
-        (treeViewOf a.anf.ctors (cellsTys a) r (Lang.obs (S := CheckedProgram)
-          ((Lam.Erase.Input.ofProgram a.src a.checked, Src.Value.con c' [] [] []) :
-            Lang.Val CheckedProgram))).isSome
-  | none => false
+  cellsEnumRootOkOf a sc r (SrcShape.paramShapes ts)
 
 /-- First-order data-root check on a counted-cells artifact at word-or-`Nat` parameter kinds `ts`
 (`none` for arbitrary-precision `Nat`, `some w` for a fixed-width word of width `w`). -/
 def cellsDataRootOkW (a : CellsArtifact) (sc : SrcShape.Cert) (r : Nat)
     (ts : List (Option Width)) : Bool :=
-  SrcShape.wordsOkB sc ts &&
-    (SrcShape.natRootOkW a.src sc r ts || cellsEnumRootOkW a sc r ts ||
-      SrcShape.treeRootOkOnW a.src a.checked a.anf.ctors (cellsTys a) sc
-        (SrcShape.treeMapOn a.src a.checked a.anf.ctors (cellsTys a) sc r ts.length) r ts)
+  SrcShape.wordsOkB sc ts && cellsDataRootOkOf a sc r (SrcShape.paramShapes ts)
 
 /-- Root 0's declared parameter kinds (`none` for `Nat`, `some w` for word width `w`) read off
 a counted-cells artifact's source declarations. -/

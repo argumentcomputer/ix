@@ -491,28 +491,29 @@ private def versionOddFuncSimplifiesFast (p : Program) (fi : FunId)
       hotCostAt (mergeJumpAtT (localAtT q fi).1 fi).1 fi <
         hotCostAt (mergeJumpAtT (localAtT p fi).1 fi).1 fi + oddParams.length + 1
 
-/-- `versionOddFuncLoop` with its steps (single linear scan over `hotFuncOrder`). -/
-def versionOddFuncLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
-    Program × Steps :=
-  let rec go : List FunId → Nat → Src.NatSet → Program → Steps → Program × Steps
-    | [], _, _, p, acc => (p, acc)
-    | fi :: rest, rem, doneFns, p, acc =>
-        match rem with
-        | 0 => (p, acc)
-        | rem' + 1 =>
-            if doneFns.contains fi then go rest (rem' + 1) doneFns p acc
-            else match p.funcs[fi]? with
-            | none => go rest (rem' + 1) doneFns p acc
-            | some F =>
-                match findVersionOddFuncSiteIn p fi F with
-                | none => go rest (rem' + 1) doneFns p acc
-                | some oddParams =>
-                    if !versionOddFuncSimplifiesFast p fi oddParams then
-                      go rest (rem' + 1) doneFns p acc
-                    else match structStepT p fi (.versionOddFunc fi oddParams) with
-                    | none => (p, acc)
-                    | some (q, s) => go rest rem' (doneFns.insert fi) q (acc ++ s)
-  go (hotFuncOrder p.funcs) fuel doneFns p acc
+private def findNextVersionOddFuncSiteT (doneFns : Src.NatSet) (p : Program) :
+    Option (FunId × List Lir.VReg) :=
+  (hotFuncOrder p.funcs).findSome? fun fi =>
+    if doneFns.contains fi then none
+    else match p.funcs[fi]? with
+    | none => none
+    | some F =>
+        match findVersionOddFuncSiteIn p fi F with
+        | none => none
+        | some oddParams =>
+            if versionOddFuncSimplifiesFast p fi oddParams then some (fi, oddParams) else none
+
+/-- `versionOddFuncLoop` with its steps, recomputing `hotFuncOrder p.funcs` after each accepted
+versioning step for strict parity with `Driver.versionOddFuncLoop`. -/
+def versionOddFuncLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
+  | 0, _, p, acc => (p, acc)
+  | fuel + 1, doneFns, p, acc =>
+      match findNextVersionOddFuncSiteT doneFns p with
+      | none => (p, acc)
+      | some (fi, oddParams) =>
+          match structStepT p fi (.versionOddFunc fi oddParams) with
+          | none => (p, acc)
+          | some (q, s) => versionOddFuncLoopT fuel (doneFns.insert fi) q (acc ++ s)
 
 /-- `inlineTailLoop deny` with its steps. -/
 def inlineTailLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps

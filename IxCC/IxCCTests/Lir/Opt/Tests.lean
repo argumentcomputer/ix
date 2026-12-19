@@ -1583,7 +1583,63 @@ def unitStructural : IO Unit := do
         match b.term with | .br .ule .w64 (.v 1) (.v 2) _ _ => true | _ => false
       unless hasGuard do
         throw s!"expected preheader `limit ≤ len` guard past fuel check, got {repr q.funcs[0]!.blocks}")
-  IO.println "  [ok] w32/w8 cross-block forwarding, preheader limit≤len BCE, const-index len≥K hoisting, Perf #1/#2/#4/#7, Fix #1/#4"
+  -- Regression test for `splitMixedDispatchFunc` target-bounds guard & cold-flag preservation.
+  let mkMixedDispFunc (m1Target : Label) : Func :=
+    mkFunc [0, 1] 1 #[
+      -- b0 (hot entry): branch to hot b1 or cold pred b6
+      { params := [], body := #[], term := .br .eq .w64 (.v 0) (.imm 0) ⟨1, []⟩ ⟨6, []⟩ },
+      -- b1 (hot): branch to hot relay b10 or helper b9 (keeps b4/b7 reachable, avoids critical edges)
+      { params := [], body := #[], term := .br .eq .w64 (.v 1) (.imm 0) ⟨10, []⟩ ⟨9, []⟩ },
+      -- b2 (dispatch d): branch to hops m1=3 and m2=5
+      { params := [2], body := #[], term := .br .eq .w64 (.v 2) (.imm 0) ⟨3, []⟩ ⟨5, []⟩ },
+      -- b3 (hop m1): jump to `m1Target`
+      { params := [], body := #[], term := .jump ⟨m1Target, []⟩ },
+      -- b4 (inside (d, m2)): distinct exit block
+      { params := [], body := #[], term := .ret [.imm 42] },
+      -- b5 (hop m2): jump to b8 (> m2)
+      { params := [], body := #[], term := .jump ⟨8, []⟩ },
+      -- b6 (cold pred, > m2): jump to dispatch b2
+      { params := [], body := #[], term := .jump ⟨2, [.v 0]⟩, cold := true },
+      -- b7 (outside, > m2): exit block
+      { params := [], body := #[], term := .ret [.imm 77] },
+      -- b8 (outside, > m2): exit block
+      { params := [], body := #[], term := .ret [.imm 88] },
+      -- b9 (outside, > m2): split edges to b4 and b7 via b11 and b12
+      { params := [], body := #[], term := .br .eq .w64 (.v 1) (.imm 1) ⟨11, []⟩ ⟨12, []⟩ },
+      -- b10 (hot pred, > m2): jump to dispatch b2
+      { params := [], body := #[], term := .jump ⟨2, [.v 0]⟩ },
+      -- b11 (outside, > m2): edge-split relay to b4
+      { params := [], body := #[], term := .jump ⟨4, []⟩ },
+      -- b12 (outside, > m2): edge-split relay to b7
+      { params := [], body := #[], term := .jump ⟨7, []⟩ }
+    ] "mixedDisp"
+  let fMixedBad := mkMixedDispFunc 4
+  match (mkProg fMixedBad).check with
+  | .error e => throw (IO.userError s!"[split-mixed-dispatch-bad] input ill-formed: {e}")
+  | .ok () => pure ()
+  if (splitMixedDispatchFunc fMixedBad).isSome then
+    throw (IO.userError
+      "[split-mixed-dispatch-bad] expected none when hop targets block inside (d, m2)")
+  let fMixedGood := mkMixedDispFunc 7
+  match (mkProg fMixedGood).check with
+  | .error e => throw (IO.userError s!"[split-mixed-dispatch-good] input ill-formed: {e}")
+  | .ok () => pure ()
+  match splitMixedDispatchFunc fMixedGood with
+  | none => throw (IO.userError "[split-mixed-dispatch-good] expected some for outside hop targets")
+  | some f' =>
+      match (mkProg f').check with
+      | .error e => throw (IO.userError s!"[split-mixed-dispatch-good] output ill-formed: {e}")
+      | .ok () => pure ()
+      unless f'.blocks.size == fMixedGood.blocks.size + 3 do
+        throw (IO.userError
+          s!"[split-mixed-dispatch-good] expected {fMixedGood.blocks.size + 3} blocks, got {f'.blocks.size}")
+      unless f'.blocks[2]!.cold && !f'.blocks[6]!.cold && !f'.blocks[7]!.cold && !f'.blocks[8]!.cold do
+        throw (IO.userError
+          "[split-mixed-dispatch-good] expected original dispatch cold and hot copy blocks non-cold")
+      match evalEqual (mkProg fMixedGood) (mkProg f') [[0, 0], [0, 1], [0, 2], [1, 0]] with
+      | .error e => throw (IO.userError s!"[split-mixed-dispatch-good] {e}")
+      | .ok () => pure ()
+  IO.println "  [ok] w32/w8 cross-block forwarding, preheader limit≤len BCE, const-index len≥K hoisting, Perf #1/#2/#4/#7, Fix #1/#4, splitMixedDispatch"
 
 /-! ## 2. Negative-control unsound mutant suite -/
 

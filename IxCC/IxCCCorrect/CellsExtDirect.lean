@@ -133,11 +133,10 @@ theorem cells_neverWrong_of_dataRoot {a : CellsArtifact} {sc : SrcShape.Cert}
     ∀ k, ¬ (Lang.run
       (⟨(⟨a.src, a.checked⟩ : CheckedProgram), treeViewOf a.anf.ctors (fun _ => a.tys 0)⟩ :
         Sem.Viewed CheckedProgram) (0, ns) k).GoesWrong := by
-  unfold Compile.cellsDataRootOk at hd
+  unfold Compile.cellsDataRootOk Compile.cellsDataRootOkOf at hd
   simp only [Bool.or_eq_true] at hd
   rcases hd with (hn | hn) | hn
-  · unfold SrcShape.natRootOk at hn
-    cases hroot : a.src.roots[0]? with
+  · cases hroot : a.src.roots[0]? with
     | none => simp [hroot] at hn
     | some e =>
       obtain ⟨addr, c⟩ := e
@@ -145,7 +144,7 @@ theorem cells_neverWrong_of_dataRoot {a : CellsArtifact} {sc : SrcShape.Cert}
       exact SrcShape.neverWrong_of_shape_view (sig := sc.sig)
         (view := treeViewOf a.anf.ctors (fun _ => a.tys 0)) (SrcShape.sigOk_of_cert hc) hroot ns
         hn.1 (fun v hv => cells_view_nat_ok hroot hn.2 v hv.nat_inv)
-  · unfold Compile.cellsEnumRootOk at hn
+  · unfold Compile.cellsEnumRootOkOf at hn
     cases hroot : a.src.roots[0]? with
     | none => simp [hroot] at hn
     | some e =>
@@ -164,7 +163,7 @@ theorem cells_neverWrong_of_dataRoot {a : CellsArtifact} {sc : SrcShape.Cert}
       change (treeViewOf a.anf.ctors (fun _ => a.tys 0) 0 _).isSome = true at h2
       rw [hnone] at h2
       exact Bool.noConfusion h2
-  · unfold SrcShape.treeRootOkOn at hn
+  · simp only [List.length_replicate] at hn
     cases hroot : a.src.roots[0]? with
     | none => simp [hroot] at hn
     | some e =>
@@ -195,18 +194,17 @@ theorem cells_neverStuck_of_dataRootT {a : CellsArtifact} {sc : SrcShape.Cert}
     ∀ k, Lang.run
       (⟨(⟨a.src, a.checked⟩ : CheckedProgram), treeViewOf a.anf.ctors (fun _ => a.tys 0)⟩ :
         Sem.Viewed CheckedProgram) (0, ns) k ≠ .stuck := by
-  unfold Compile.cellsDataRootOk at hd
+  unfold Compile.cellsDataRootOk Compile.cellsDataRootOkOf at hd
   simp only [Bool.or_eq_true] at hd
   rcases hd with (hn | hn) | hn
-  · unfold SrcShape.natRootOk at hn
-    cases hroot : a.src.roots[0]? with
+  · cases hroot : a.src.roots[0]? with
     | none => simp [hroot] at hn
     | some e =>
       obtain ⟨addr, c⟩ := e
       simp only [hroot, Bool.and_eq_true, decide_eq_true_eq] at hn
       exact SrcShape.neverStuck_of_checkT (view := treeViewOf a.anf.ctors (fun _ => a.tys 0))
         hc hroot ns hn.1 (fun v hv => cells_view_nat_ok hroot hn.2 v hv.nat_inv)
-  · unfold Compile.cellsEnumRootOk at hn
+  · unfold Compile.cellsEnumRootOkOf at hn
     cases hroot : a.src.roots[0]? with
     | none => simp [hroot] at hn
     | some e =>
@@ -224,7 +222,7 @@ theorem cells_neverStuck_of_dataRootT {a : CellsArtifact} {sc : SrcShape.Cert}
       change (treeViewOf a.anf.ctors (fun _ => a.tys 0) 0 _).isSome = true at h2
       rw [hnone] at h2
       exact Bool.noConfusion h2
-  · unfold SrcShape.treeRootOkOn at hn
+  · simp only [List.length_replicate] at hn
     cases hroot : a.src.roots[0]? with
     | none => simp [hroot] at hn
     | some e =>

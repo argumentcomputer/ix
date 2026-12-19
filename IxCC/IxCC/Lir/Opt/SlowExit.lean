@@ -222,12 +222,14 @@ def retargetTerm (tgt : Label → Label) (t : Term) : Term :=
   t.setEdges (t.edges.map fun e => { e with target := tgt e.target })
 
 /-- The copy of block `b` in a region whose defined registers move by `off` (`kept`: the
-registers the region reads but does not define), its edges retargeted by `tgt`. -/
-def exitCopyBlock (kept : Src.NatSet) (off : Nat) (tgt : Label → Label) (b : Block) : Block :=
+registers the region reads but does not define), its edges retargeted by `tgt`, with cold flag
+`cold` (defaulting to `true` for slow-exit copies). -/
+def exitCopyBlock (kept : Src.NatSet) (off : Nat) (tgt : Label → Label) (b : Block)
+    (cold : Bool := true) : Block :=
   { params := b.params.map (fastMapReg kept off)
     body := b.body.map (fastMapStmt kept off)
     term := retargetTerm tgt (fastMapTerm kept off 0 b.term)
-    cold := true }
+    cold }
 
 /-- Split mixed hot/cold dispatch clusters `(d, m1, m2)` where a hot branch block `d` with
 parameters (`d.body.size ≤ 4`, call-free) branches to two 0-stmt, 0-param sole-predecessor hop
@@ -242,14 +244,14 @@ def splitMixedDispatchFunc (F : Func) : Option Func :=
   else
     let hotReach := hotReachableBlocks F
     let preds := F.preds
-    let isHopFrom (d t : Label) (m1 m2 : Label) : Bool :=
+    let isHopFrom (d t m2 : Label) : Bool :=
       match F.blocks[t]? with
       | some tb =>
           tb.params.isEmpty && tb.body.isEmpty &&
           (let ps := preds[t]?.getD []
            !ps.isEmpty && ps.all (· == d)) &&
           match tb.term with
-          | .jump e => e.target != d && e.target != m1 && e.target != m2
+          | .jump e => e.target < d || m2 < e.target
           | _ => false
       | none => false
     let defsUnusedOutside (d m1 m2 : Label) (defs : Src.NatSet) : Bool :=
@@ -277,7 +279,7 @@ def splitMixedDispatchFunc (F : Func) : Option Func :=
                   let m1 := min t1 t2
                   let m2 := max t1 t2
                   if !(d < m1 && m1 < m2 && m2 < n) then none
-                  else if !isHopFrom d m1 m1 m2 || !isHopFrom d m2 m1 m2 then none
+                  else if !isHopFrom d m1 m2 || !isHopFrom d m2 m2 then none
                   else
                     let ps := preds[d]?.getD []
                     let allOutside := ps.all fun p => p < d || m2 < p
@@ -325,7 +327,7 @@ def splitMixedDispatchFunc (F : Func) : Option Func :=
           else hotTarget t
         [d, m1, m2].filterMap fun l =>
           (F.blocks[l]?).map fun b =>
-            { (exitCopyBlock kept off tgt b) with cold := b.cold }
+            exitCopyBlock kept off tgt b b.cold
       let blocks : List Block := (List.range n).flatMap fun l =>
         match F.blocks[l]? with
         | none => []
