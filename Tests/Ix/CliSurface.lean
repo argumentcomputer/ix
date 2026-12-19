@@ -8,6 +8,7 @@
 module
 public import Ix.Cli.ClaimPolicy
 public import Ix.Cli.AiurCompression
+public import Ix.Cli.FormalAiur
 public import IxCK.Kernel.Ixon.Prelude
 
 public section
@@ -121,18 +122,20 @@ public def run : IO UInt32 := do
 
   -- 10. Live exit-2 checks for newly forbidden env vars and dev-only ElabClaim flags on release `ix verify`
   let zeroHex := String.ofList (List.replicate 64 '0')
+  let scrubVerifyEnv : Array (String × Option String) :=
+    Ix.Cli.FormalAiur.verifyForbiddenEnvVars.map fun (k, _) => (k, none)
   for envVar in #["IX_AIUR_PIN", "IX_AIUR_PIN_DIGEST", "IX_AIUR_ALLOW_UNSIGNED_PIN",
       "IX_AIUR_ADVICE", "IX_AIUR_CIRCUIT_VERDICT", "IX_PROVER_EXECUTOR"] do
     let out ← IO.Process.output {
       cmd := ix.toString
       args := #["verify", zeroHex]
-      env := #[(envVar, some "1")]
+      env := (scrubVerifyEnv.filter fun (k, _) => k != envVar).push (envVar, some "1")
     }
     ensure (out.exitCode == 2 && has out.stderr envVar)
       s!"`{envVar}=1 ix verify` expected exit 2 mentioning {envVar}, got exit {out.exitCode}:\n{out.stdout}\n{out.stderr}"
   for elabArgs in #[#["verify", "--allow-elab-claim", zeroHex],
       #["verify", "--elab-proof", "elab.proof", zeroHex]] do
-    let out ← IO.Process.output { cmd := ix.toString, args := elabArgs }
+    let out ← IO.Process.output { cmd := ix.toString, args := elabArgs, env := scrubVerifyEnv }
     ensure (out.exitCode == 2)
       s!"`ix {" ".intercalate elabArgs.toList}` expected exit 2, got exit {out.exitCode}:\n{out.stdout}\n{out.stderr}"
 
