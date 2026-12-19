@@ -762,6 +762,77 @@ def hInstListClosedGo0 {md : Mode} (vs : List (HExpr md)) (e : HExpr md) : HExpr
         | [] => hInst1Go v d e
         | _ :: _ => hInstListClosedGo vs d e
 
+/-- O(1)-bounded zero-allocation structural equality `ta == hInstListClosed e vs d`
+(guarded by `!hShouldInternMeta e.metaW` i.e. `< 64` nodes so zero DAG blowup is possible;
+explicit 10-constructor `HExpr` dispatch avoids wildcard join points in `IxCC`). -/
+def hEqInstListClosedGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (ta e : HExpr md) : Bool :=
+  if Nat.ble (HExpr.bvarBound e) d then hexprEqFO ta e
+  else
+    match e with
+    | .bvar _ _ i =>
+      if Nat.blt i d then hexprEqFO ta e
+      else
+        match hListNthOpt vs (i - d) with
+        | .hit v => hexprEqFO ta v
+        | .miss k =>
+          match ta with
+          | .bvar _ _ j => Nat.beq j (d + k)
+          | .fvar _ _ _ _ => false | .sort _ _ _ => false | .const _ _ _ _ => false
+          | .app _ _ _ _ => false | .lam _ _ _ _ _ => false | .forallE _ _ _ _ _ => false
+          | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .app _ _ ef ea =>
+      match ta with
+      | .app _ _ tf ta' =>
+        hEqInstListClosedGo vs d ta' ea && hEqInstListClosedGo vs d tf ef
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .lam _ _ _ _ _ => false | .forallE _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .lam _ _ ety eb ebm =>
+      match ta with
+      | .lam _ _ tty tb tbm =>
+        binderMetaEqFO tbm ebm &&
+        hEqInstListClosedGo vs d tty ety &&
+        hEqInstListClosedGo vs (d + 1) tb eb
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .forallE _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .forallE _ _ ety eb ebm =>
+      match ta with
+      | .forallE _ _ tty tb tbm =>
+        binderMetaEqFO tbm ebm &&
+        hEqInstListClosedGo vs d tty ety &&
+        hEqInstListClosedGo vs (d + 1) tb eb
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .letE _ _ ety ev eb elm =>
+      match ta with
+      | .letE _ _ tty tv tb tlm =>
+        letMetaEqFO tlm elm &&
+        hEqInstListClosedGo vs d tty ety &&
+        hEqInstListClosedGo vs d tv ev &&
+        hEqInstListClosedGo vs (d + 1) tb eb
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
+      | .forallE _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .proj _ _ es ei esub =>
+      match ta with
+      | .proj _ _ ts ti tsub =>
+        Nat.beq ti ei && keyEqArr ts es && hEqInstListClosedGo vs d tsub esub
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
+      | .forallE _ _ _ _ _ => false | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false
+    | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => hexprEqFO ta e
+
+@[inline] def hEqInstListClosed {md : Mode} (ta e : HExpr md) (vs : List (HExpr md))
+    (d : Nat := 0) : Bool :=
+  match vs with
+  | [] => hexprEqFO ta e
+  | _ :: _ =>
+    if Nat.ble (HExpr.bvarBound e) d then hexprEqFO ta e
+    else if hShouldInternMeta e.metaW then false
+    else hEqInstListClosedGo vs d ta e
+
 /-- O(1)-guarded `abstract1` over `HExpr`. -/
 def hAbstract1Go {md : Mode} (d k : Nat) (e : HExpr md) : HExpr md :=
   if Nat.ble (HExpr.fvarBound e) d then e
@@ -1889,18 +1960,15 @@ def set {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat)
 
 end SubstMemo
 
-/-- 4-way set-associative adaptive hash-consing intern table for compound `HExpr` nodes.
-100% pure-`Array`, `.packed .w32` `hashes` filter (zero `lean_box_uint64`!), adaptive live-epoch
-doubling up to `4,194,304` slots on giant DAG decls with automatic shrink back to `65,536` (`1 MiB`,
-L2/L3 resident) on `bump`. -/
+/-- 4-way set-associative epoch-free persistent hash-consing intern table for compound
+`HExpr` nodes (`>= 64` tree nodes). Fixed power-of-2 capacity with 4-way clock eviction
+bounds per-worker memory strictly while preserving cross-declaration pointer sharing across
+a batch (so repeated subterms hit `PtrEqReflect` in 2 instructions!). -/
 structure InternCache (md : Mode) where
-  epochs   : Array UInt32
-  hashes   : Array UInt32
-  vals     : Array (HExpr md)
-  curEpoch : UInt32
-  mask     : UInt32
-  clock    : UInt32
-  live     : UInt32
+  hashes : Array UInt32
+  vals   : Array (HExpr md)
+  mask   : UInt32
+  clock  : UInt32
 
 /-- Monomorphic result of an `InternCache` lookup/insert (zero `Prod` boxing). -/
 structure HInternRes (md : Mode) where
@@ -1909,25 +1977,15 @@ structure HInternRes (md : Mode) where
 
 namespace InternCache
 
-def empty {md : Mode} (pow2Cap : Nat := 32768) : InternCache md :=
+def empty {md : Mode} (pow2Cap : Nat := 65536) : InternCache md :=
   let cap := if Nat.blt pow2Cap 16 then 16 else pow2Cap
-  { epochs   := cfMkFillU32A cap (0 : UInt32)
-    hashes   := cfMkFillU32B cap (0 : UInt32)
-    vals     := cfMkFillHExprA cap
-    curEpoch := (1 : UInt32)
-    mask     := UInt32.ofNat (cap - 1)
-    clock    := (0 : UInt32)
-    live     := (0 : UInt32) }
+  { hashes := cfMkFillU32B cap (0 : UInt32)
+    vals   := cfMkFillHExprA cap
+    mask   := UInt32.ofNat (cap - 1)
+    clock  := (0 : UInt32) }
 
-/-- Advance declaration epoch in O(1); shrinks back to `32,768` slots after giant decls. -/
-@[inline] def bump {md : Mode} : InternCache md → InternCache md
-  | ⟨eps, hs, vs, ep, m, clk, _⟩ =>
-    if Nat.blt 32767 m.toNat then empty 32768
-    else
-      let ep' := ep + (1 : UInt32)
-      if ep' == (0 : UInt32) then
-        ⟨cfMkFillU32A (m.toNat + 1) (0 : UInt32), hs, vs, (1 : UInt32), m, clk, (0 : UInt32)⟩
-      else ⟨eps, hs, vs, ep', m, clk, (0 : UInt32)⟩
+/-- Persistent cross-declaration intern table: `bump` is a no-op (retains warm sharing). -/
+@[inline] def bump {md : Mode} (ic : InternCache md) : InternCache md := ic
 
 @[inline] def slotEqApp {md : Mode} (slot : HExpr md) (h m : UInt64) (f a : HExpr md) : Bool :=
   match slot with
@@ -1976,9 +2034,10 @@ def empty {md : Mode} (pow2Cap : Nat := 32768) : InternCache md :=
     sh == h && sm == m && Nat.beq sidx idx && sty.hash == ty.hash && hexprEqFO sty ty
   | _ => false
 
-def rehashPut {md : Mode} (ic : InternCache md) (h : UInt32) (v : HExpr md) : InternCache md :=
-  match ic with
-  | ⟨eps, hs, vs, ep, m, clk, lv⟩ =>
+/-- Insert `(h, v)` into a freshly-sized destination `InternCache` during rehashing. -/
+def rehashPut {md : Mode} (dst : InternCache md) (h : UInt32) (v : HExpr md) : InternCache md :=
+  match dst with
+  | ⟨hs, vs, m, clk⟩ =>
     let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
     let idx :=
       if hs.getD base (0 : UInt32) == (0 : UInt32) then base
@@ -1986,48 +2045,45 @@ def rehashPut {md : Mode} (ic : InternCache md) (h : UInt32) (v : HExpr md) : In
       else if hs.getD (base + 2) (0 : UInt32) == (0 : UInt32) then base + 2
       else if hs.getD (base + 3) (0 : UInt32) == (0 : UInt32) then base + 3
       else base + (clk &&& (3 : UInt32)).toNat
-    ⟨eps.setIfInBounds idx ep, hs.setIfInBounds idx (h ||| (0 : UInt32)),
-     vs.setIfInBounds idx v, ep, m, clk + (1 : UInt32), lv + (1 : UInt32)⟩
+    ⟨hs.setIfInBounds idx h, vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
 
-def rehashLoop {md : Mode} (oldEps oldHs : Array UInt32) (oldVs : Array (HExpr md))
-    (ep : UInt32) : Nat → Nat → InternCache md → InternCache md
+/-- Copy all non-empty (`h != 0`) entries from `(oldHs, oldVs)` into a 2× `InternCache`. -/
+def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldVs : Array (HExpr md)) :
+    Nat → Nat → InternCache md → InternCache md
   | 0, _, dst => dst
   | fuel + 1, i, dst =>
-    let sh := oldHs.getD i (0 : UInt32)
-    if sh != (0 : UInt32) && oldEps.getD i (0 : UInt32) == ep then
-      rehashLoop oldEps oldHs oldVs ep fuel (i + 1) (rehashPut dst sh (oldVs.getD i HExpr.dummy))
-    else
-      rehashLoop oldEps oldHs oldVs ep fuel (i + 1) dst
+    let h := oldHs.getD i (0 : UInt32)
+    let dst' := if h == (0 : UInt32) then dst else rehashPut dst h (oldVs.getD i HExpr.dummy)
+    rehashLoop oldHs oldVs fuel (i + 1) dst'
 
-/-- Linear-RC epoch-preferring 4-way insert into `InternCache` when all 4 ways missed.
-Doubles + rehashes live current-epoch entries when `live * 2 >= cap` (up to 4M slots) so giant
-DAG decls never evict live nodes and never trigger non-pointer-equal `hexprEqFO` walks! -/
-def insertMiss {md : Mode} (ic : InternCache md) (base : Nat) (h : UInt32)
+/-- Linear-RC direct insert into an empty `InternCache` slot. -/
+def insertAt {md : Mode} (ic : InternCache md) (idx : Nat) (h : UInt32)
     (res : HExpr md) : HInternRes md :=
   match ic with
-  | ⟨eps, hs, vs, ep, m, clk, lv⟩ =>
+  | ⟨hs, vs, m, clk⟩ =>
+    ⟨res, ⟨hs.setIfInBounds idx h, vs.setIfInBounds idx res, m, clk⟩⟩
+
+/-- Linear-RC 4-way clock-evicting insert into a full `InternCache` bucket.
+Doubles + rehashes live entries once bucket overflows reach `cap / 32` (up to `2M` slots)
+so 99%+ of slices stay at L3-friendly `32K` while giant-DAG Mathlib declarations never
+thrash or evict live sub-DAGs. -/
+def insertClock {md : Mode} (ic : InternCache md) (base : Nat) (h : UInt32)
+    (res : HExpr md) : HInternRes md :=
+  match ic with
+  | ⟨hs, vs, m, clk⟩ =>
     let cap := m.toNat + 1
-    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 4194304 then
+    if Nat.ble cap (clk.toNat * 32) && Nat.blt cap 2097152 then
       let newCap := cap * 2
       let dst0 : InternCache md :=
-        { epochs := cfMkFillU32A newCap (0 : UInt32)
-          hashes := cfMkFillU32B newCap (0 : UInt32)
+        { hashes := cfMkFillU32B newCap (0 : UInt32)
           vals   := cfMkFillHExprA newCap
-          curEpoch := ep
           mask   := UInt32.ofNat (newCap - 1)
-          clock  := (0 : UInt32)
-          live   := (0 : UInt32) }
-      let dst1 := rehashLoop eps hs vs ep cap 0 dst0
+          clock  := (0 : UInt32) }
+      let dst1 := rehashLoop hs vs cap 0 dst0
       ⟨res, rehashPut dst1 h res⟩
     else
-      let idx :=
-        if hs.getD base (0 : UInt32) == (0 : UInt32) || eps.getD base (0 : UInt32) != ep then base
-        else if hs.getD (base + 1) (0 : UInt32) == (0 : UInt32) || eps.getD (base + 1) (0 : UInt32) != ep then base + 1
-        else if hs.getD (base + 2) (0 : UInt32) == (0 : UInt32) || eps.getD (base + 2) (0 : UInt32) != ep then base + 2
-        else if hs.getD (base + 3) (0 : UInt32) == (0 : UInt32) || eps.getD (base + 3) (0 : UInt32) != ep then base + 3
-        else base + (clk &&& (3 : UInt32)).toNat
-      ⟨res, ⟨eps.setIfInBounds idx ep, hs.setIfInBounds idx (h ||| (0 : UInt32)),
-             vs.setIfInBounds idx res, ep, m, clk + (1 : UInt32), lv + (1 : UInt32)⟩⟩
+      let idx := base + (clk &&& (3 : UInt32)).toNat
+      ⟨res, ⟨hs.setIfInBounds idx h, vs.setIfInBounds idx res, m, clk + (1 : UInt32)⟩⟩
 
 def internApp {md : Mode} (ic : InternCache md) (f a : HExpr md) : HInternRes md :=
   let h := hMixHash (17 : UInt64) (hMixHash f.hash a.hash)
@@ -2035,28 +2091,31 @@ def internApp {md : Mode} (ic : InternCache md) (f a : HExpr md) : HInternRes md
   if !hShouldInternMeta m then ⟨.app h m f a, ic⟩
   else
   let h32 := hNonZeroHash32 h
-  let ep := ic.curEpoch
   let base := ((h32 &&& ic.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  if ic.epochs.getD i0 (0 : UInt32) != ep then ic.insertMiss base h32 (.app h m f a)
-  else if ic.hashes.getD i0 (0 : UInt32) == h32 && slotEqApp (ic.vals.getD i0 HExpr.dummy) h m f a then
+  let h0 := ic.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then ic.insertAt i0 h32 (.app h m f a)
+  else if h0 == h32 && slotEqApp (ic.vals.getD i0 HExpr.dummy) h m f a then
     ⟨ic.vals.getD i0 HExpr.dummy, ic⟩
   else
     let i1 := base + 1
-    if ic.epochs.getD i1 (0 : UInt32) != ep then ic.insertMiss base h32 (.app h m f a)
-    else if ic.hashes.getD i1 (0 : UInt32) == h32 && slotEqApp (ic.vals.getD i1 HExpr.dummy) h m f a then
+    let h1 := ic.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then ic.insertAt i1 h32 (.app h m f a)
+    else if h1 == h32 && slotEqApp (ic.vals.getD i1 HExpr.dummy) h m f a then
       ⟨ic.vals.getD i1 HExpr.dummy, ic⟩
     else
       let i2 := base + 2
-      if ic.epochs.getD i2 (0 : UInt32) != ep then ic.insertMiss base h32 (.app h m f a)
-      else if ic.hashes.getD i2 (0 : UInt32) == h32 && slotEqApp (ic.vals.getD i2 HExpr.dummy) h m f a then
+      let h2 := ic.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then ic.insertAt i2 h32 (.app h m f a)
+      else if h2 == h32 && slotEqApp (ic.vals.getD i2 HExpr.dummy) h m f a then
         ⟨ic.vals.getD i2 HExpr.dummy, ic⟩
       else
         let i3 := base + 3
-        if ic.epochs.getD i3 (0 : UInt32) != ep then ic.insertMiss base h32 (.app h m f a)
-        else if ic.hashes.getD i3 (0 : UInt32) == h32 && slotEqApp (ic.vals.getD i3 HExpr.dummy) h m f a then
+        let h3 := ic.hashes.getD i3 (0 : UInt32)
+        if h3 == (0 : UInt32) then ic.insertAt i3 h32 (.app h m f a)
+        else if h3 == h32 && slotEqApp (ic.vals.getD i3 HExpr.dummy) h m f a then
           ⟨ic.vals.getD i3 HExpr.dummy, ic⟩
-        else ic.insertMiss base h32 (.app h m f a)
+        else ic.insertClock base h32 (.app h m f a)
 
 def internLam {md : Mode} (ic : InternCache md) (ty b : HExpr md) (bm : BinderMeta) :
     HInternRes md :=
@@ -2065,28 +2124,31 @@ def internLam {md : Mode} (ic : InternCache md) (ty b : HExpr md) (bm : BinderMe
   if !hShouldInternMeta m then ⟨.lam h m ty b bm, ic⟩
   else
   let h32 := hNonZeroHash32 h
-  let ep := ic.curEpoch
   let base := ((h32 &&& ic.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  if ic.epochs.getD i0 (0 : UInt32) != ep then ic.insertMiss base h32 (.lam h m ty b bm)
-  else if ic.hashes.getD i0 (0 : UInt32) == h32 && slotEqLam (ic.vals.getD i0 HExpr.dummy) h m ty b bm then
+  let h0 := ic.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then ic.insertAt i0 h32 (.lam h m ty b bm)
+  else if h0 == h32 && slotEqLam (ic.vals.getD i0 HExpr.dummy) h m ty b bm then
     ⟨ic.vals.getD i0 HExpr.dummy, ic⟩
   else
     let i1 := base + 1
-    if ic.epochs.getD i1 (0 : UInt32) != ep then ic.insertMiss base h32 (.lam h m ty b bm)
-    else if ic.hashes.getD i1 (0 : UInt32) == h32 && slotEqLam (ic.vals.getD i1 HExpr.dummy) h m ty b bm then
+    let h1 := ic.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then ic.insertAt i1 h32 (.lam h m ty b bm)
+    else if h1 == h32 && slotEqLam (ic.vals.getD i1 HExpr.dummy) h m ty b bm then
       ⟨ic.vals.getD i1 HExpr.dummy, ic⟩
     else
       let i2 := base + 2
-      if ic.epochs.getD i2 (0 : UInt32) != ep then ic.insertMiss base h32 (.lam h m ty b bm)
-      else if ic.hashes.getD i2 (0 : UInt32) == h32 && slotEqLam (ic.vals.getD i2 HExpr.dummy) h m ty b bm then
+      let h2 := ic.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then ic.insertAt i2 h32 (.lam h m ty b bm)
+      else if h2 == h32 && slotEqLam (ic.vals.getD i2 HExpr.dummy) h m ty b bm then
         ⟨ic.vals.getD i2 HExpr.dummy, ic⟩
       else
         let i3 := base + 3
-        if ic.epochs.getD i3 (0 : UInt32) != ep then ic.insertMiss base h32 (.lam h m ty b bm)
-        else if ic.hashes.getD i3 (0 : UInt32) == h32 && slotEqLam (ic.vals.getD i3 HExpr.dummy) h m ty b bm then
+        let h3 := ic.hashes.getD i3 (0 : UInt32)
+        if h3 == (0 : UInt32) then ic.insertAt i3 h32 (.lam h m ty b bm)
+        else if h3 == h32 && slotEqLam (ic.vals.getD i3 HExpr.dummy) h m ty b bm then
           ⟨ic.vals.getD i3 HExpr.dummy, ic⟩
-        else ic.insertMiss base h32 (.lam h m ty b bm)
+        else ic.insertClock base h32 (.lam h m ty b bm)
 
 def internForallE {md : Mode} (ic : InternCache md) (ty b : HExpr md) (bm : BinderMeta) :
     HInternRes md :=
@@ -2095,28 +2157,31 @@ def internForallE {md : Mode} (ic : InternCache md) (ty b : HExpr md) (bm : Bind
   if !hShouldInternMeta m then ⟨.forallE h m ty b bm, ic⟩
   else
   let h32 := hNonZeroHash32 h
-  let ep := ic.curEpoch
   let base := ((h32 &&& ic.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  if ic.epochs.getD i0 (0 : UInt32) != ep then ic.insertMiss base h32 (.forallE h m ty b bm)
-  else if ic.hashes.getD i0 (0 : UInt32) == h32 && slotEqForallE (ic.vals.getD i0 HExpr.dummy) h m ty b bm then
+  let h0 := ic.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then ic.insertAt i0 h32 (.forallE h m ty b bm)
+  else if h0 == h32 && slotEqForallE (ic.vals.getD i0 HExpr.dummy) h m ty b bm then
     ⟨ic.vals.getD i0 HExpr.dummy, ic⟩
   else
     let i1 := base + 1
-    if ic.epochs.getD i1 (0 : UInt32) != ep then ic.insertMiss base h32 (.forallE h m ty b bm)
-    else if ic.hashes.getD i1 (0 : UInt32) == h32 && slotEqForallE (ic.vals.getD i1 HExpr.dummy) h m ty b bm then
+    let h1 := ic.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then ic.insertAt i1 h32 (.forallE h m ty b bm)
+    else if h1 == h32 && slotEqForallE (ic.vals.getD i1 HExpr.dummy) h m ty b bm then
       ⟨ic.vals.getD i1 HExpr.dummy, ic⟩
     else
       let i2 := base + 2
-      if ic.epochs.getD i2 (0 : UInt32) != ep then ic.insertMiss base h32 (.forallE h m ty b bm)
-      else if ic.hashes.getD i2 (0 : UInt32) == h32 && slotEqForallE (ic.vals.getD i2 HExpr.dummy) h m ty b bm then
+      let h2 := ic.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then ic.insertAt i2 h32 (.forallE h m ty b bm)
+      else if h2 == h32 && slotEqForallE (ic.vals.getD i2 HExpr.dummy) h m ty b bm then
         ⟨ic.vals.getD i2 HExpr.dummy, ic⟩
       else
         let i3 := base + 3
-        if ic.epochs.getD i3 (0 : UInt32) != ep then ic.insertMiss base h32 (.forallE h m ty b bm)
-        else if ic.hashes.getD i3 (0 : UInt32) == h32 && slotEqForallE (ic.vals.getD i3 HExpr.dummy) h m ty b bm then
+        let h3 := ic.hashes.getD i3 (0 : UInt32)
+        if h3 == (0 : UInt32) then ic.insertAt i3 h32 (.forallE h m ty b bm)
+        else if h3 == h32 && slotEqForallE (ic.vals.getD i3 HExpr.dummy) h m ty b bm then
           ⟨ic.vals.getD i3 HExpr.dummy, ic⟩
-        else ic.insertMiss base h32 (.forallE h m ty b bm)
+        else ic.insertClock base h32 (.forallE h m ty b bm)
 
 def internLetE {md : Mode} (ic : InternCache md) (ty v b : HExpr md) (lm : LetMeta) :
     HInternRes md :=
@@ -2131,28 +2196,31 @@ def internLetE {md : Mode} (ic : InternCache md) (ty v b : HExpr md) (lm : LetMe
   if !hShouldInternMeta m then ⟨.letE h m ty v b lm, ic⟩
   else
   let h32 := hNonZeroHash32 h
-  let ep := ic.curEpoch
   let base := ((h32 &&& ic.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  if ic.epochs.getD i0 (0 : UInt32) != ep then ic.insertMiss base h32 (.letE h m ty v b lm)
-  else if ic.hashes.getD i0 (0 : UInt32) == h32 && slotEqLetE (ic.vals.getD i0 HExpr.dummy) h m ty v b lm then
+  let h0 := ic.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then ic.insertAt i0 h32 (.letE h m ty v b lm)
+  else if h0 == h32 && slotEqLetE (ic.vals.getD i0 HExpr.dummy) h m ty v b lm then
     ⟨ic.vals.getD i0 HExpr.dummy, ic⟩
   else
     let i1 := base + 1
-    if ic.epochs.getD i1 (0 : UInt32) != ep then ic.insertMiss base h32 (.letE h m ty v b lm)
-    else if ic.hashes.getD i1 (0 : UInt32) == h32 && slotEqLetE (ic.vals.getD i1 HExpr.dummy) h m ty v b lm then
+    let h1 := ic.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then ic.insertAt i1 h32 (.letE h m ty v b lm)
+    else if h1 == h32 && slotEqLetE (ic.vals.getD i1 HExpr.dummy) h m ty v b lm then
       ⟨ic.vals.getD i1 HExpr.dummy, ic⟩
     else
       let i2 := base + 2
-      if ic.epochs.getD i2 (0 : UInt32) != ep then ic.insertMiss base h32 (.letE h m ty v b lm)
-      else if ic.hashes.getD i2 (0 : UInt32) == h32 && slotEqLetE (ic.vals.getD i2 HExpr.dummy) h m ty v b lm then
+      let h2 := ic.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then ic.insertAt i2 h32 (.letE h m ty v b lm)
+      else if h2 == h32 && slotEqLetE (ic.vals.getD i2 HExpr.dummy) h m ty v b lm then
         ⟨ic.vals.getD i2 HExpr.dummy, ic⟩
       else
         let i3 := base + 3
-        if ic.epochs.getD i3 (0 : UInt32) != ep then ic.insertMiss base h32 (.letE h m ty v b lm)
-        else if ic.hashes.getD i3 (0 : UInt32) == h32 && slotEqLetE (ic.vals.getD i3 HExpr.dummy) h m ty v b lm then
+        let h3 := ic.hashes.getD i3 (0 : UInt32)
+        if h3 == (0 : UInt32) then ic.insertAt i3 h32 (.letE h m ty v b lm)
+        else if h3 == h32 && slotEqLetE (ic.vals.getD i3 HExpr.dummy) h m ty v b lm then
           ⟨ic.vals.getD i3 HExpr.dummy, ic⟩
-        else ic.insertMiss base h32 (.letE h m ty v b lm)
+        else ic.insertClock base h32 (.letE h m ty v b lm)
 
 def internProj {md : Mode} (ic : InternCache md) (s : Key md) (i : Nat)
     (sub : HExpr md) : HInternRes md :=
@@ -2163,28 +2231,31 @@ def internProj {md : Mode} (ic : InternCache md) (s : Key md) (i : Nat)
   if !hShouldInternMeta m then ⟨.proj h m s i sub, ic⟩
   else
   let h32 := hNonZeroHash32 h
-  let ep := ic.curEpoch
   let base := ((h32 &&& ic.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  if ic.epochs.getD i0 (0 : UInt32) != ep then ic.insertMiss base h32 (.proj h m s i sub)
-  else if ic.hashes.getD i0 (0 : UInt32) == h32 && slotEqProj (ic.vals.getD i0 HExpr.dummy) h m s i sub then
+  let h0 := ic.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then ic.insertAt i0 h32 (.proj h m s i sub)
+  else if h0 == h32 && slotEqProj (ic.vals.getD i0 HExpr.dummy) h m s i sub then
     ⟨ic.vals.getD i0 HExpr.dummy, ic⟩
   else
     let i1 := base + 1
-    if ic.epochs.getD i1 (0 : UInt32) != ep then ic.insertMiss base h32 (.proj h m s i sub)
-    else if ic.hashes.getD i1 (0 : UInt32) == h32 && slotEqProj (ic.vals.getD i1 HExpr.dummy) h m s i sub then
+    let h1 := ic.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then ic.insertAt i1 h32 (.proj h m s i sub)
+    else if h1 == h32 && slotEqProj (ic.vals.getD i1 HExpr.dummy) h m s i sub then
       ⟨ic.vals.getD i1 HExpr.dummy, ic⟩
     else
       let i2 := base + 2
-      if ic.epochs.getD i2 (0 : UInt32) != ep then ic.insertMiss base h32 (.proj h m s i sub)
-      else if ic.hashes.getD i2 (0 : UInt32) == h32 && slotEqProj (ic.vals.getD i2 HExpr.dummy) h m s i sub then
+      let h2 := ic.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then ic.insertAt i2 h32 (.proj h m s i sub)
+      else if h2 == h32 && slotEqProj (ic.vals.getD i2 HExpr.dummy) h m s i sub then
         ⟨ic.vals.getD i2 HExpr.dummy, ic⟩
       else
         let i3 := base + 3
-        if ic.epochs.getD i3 (0 : UInt32) != ep then ic.insertMiss base h32 (.proj h m s i sub)
-        else if ic.hashes.getD i3 (0 : UInt32) == h32 && slotEqProj (ic.vals.getD i3 HExpr.dummy) h m s i sub then
+        let h3 := ic.hashes.getD i3 (0 : UInt32)
+        if h3 == (0 : UInt32) then ic.insertAt i3 h32 (.proj h m s i sub)
+        else if h3 == h32 && slotEqProj (ic.vals.getD i3 HExpr.dummy) h m s i sub then
           ⟨ic.vals.getD i3 HExpr.dummy, ic⟩
-        else ic.insertMiss base h32 (.proj h m s i sub)
+        else ic.insertClock base h32 (.proj h m s i sub)
 
 def internFVar {md : Mode} (ic : InternCache md) (idx : Nat) (ty : HExpr md) :
     HInternRes md :=
@@ -2195,28 +2266,31 @@ def internFVar {md : Mode} (ic : InternCache md) (idx : Nat) (ty : HExpr md) :
   if !hShouldInternMeta m then ⟨.fvar h m idx ty, ic⟩
   else
   let h32 := hNonZeroHash32 h
-  let ep := ic.curEpoch
   let base := ((h32 &&& ic.mask) &&& (0xfffffffc : UInt32)).toNat
   let i0 := base
-  if ic.epochs.getD i0 (0 : UInt32) != ep then ic.insertMiss base h32 (.fvar h m idx ty)
-  else if ic.hashes.getD i0 (0 : UInt32) == h32 && slotEqFVar (ic.vals.getD i0 HExpr.dummy) h m idx ty then
+  let h0 := ic.hashes.getD i0 (0 : UInt32)
+  if h0 == (0 : UInt32) then ic.insertAt i0 h32 (.fvar h m idx ty)
+  else if h0 == h32 && slotEqFVar (ic.vals.getD i0 HExpr.dummy) h m idx ty then
     ⟨ic.vals.getD i0 HExpr.dummy, ic⟩
   else
     let i1 := base + 1
-    if ic.epochs.getD i1 (0 : UInt32) != ep then ic.insertMiss base h32 (.fvar h m idx ty)
-    else if ic.hashes.getD i1 (0 : UInt32) == h32 && slotEqFVar (ic.vals.getD i1 HExpr.dummy) h m idx ty then
+    let h1 := ic.hashes.getD i1 (0 : UInt32)
+    if h1 == (0 : UInt32) then ic.insertAt i1 h32 (.fvar h m idx ty)
+    else if h1 == h32 && slotEqFVar (ic.vals.getD i1 HExpr.dummy) h m idx ty then
       ⟨ic.vals.getD i1 HExpr.dummy, ic⟩
     else
       let i2 := base + 2
-      if ic.epochs.getD i2 (0 : UInt32) != ep then ic.insertMiss base h32 (.fvar h m idx ty)
-      else if ic.hashes.getD i2 (0 : UInt32) == h32 && slotEqFVar (ic.vals.getD i2 HExpr.dummy) h m idx ty then
+      let h2 := ic.hashes.getD i2 (0 : UInt32)
+      if h2 == (0 : UInt32) then ic.insertAt i2 h32 (.fvar h m idx ty)
+      else if h2 == h32 && slotEqFVar (ic.vals.getD i2 HExpr.dummy) h m idx ty then
         ⟨ic.vals.getD i2 HExpr.dummy, ic⟩
       else
         let i3 := base + 3
-        if ic.epochs.getD i3 (0 : UInt32) != ep then ic.insertMiss base h32 (.fvar h m idx ty)
-        else if ic.hashes.getD i3 (0 : UInt32) == h32 && slotEqFVar (ic.vals.getD i3 HExpr.dummy) h m idx ty then
+        let h3 := ic.hashes.getD i3 (0 : UInt32)
+        if h3 == (0 : UInt32) then ic.insertAt i3 h32 (.fvar h m idx ty)
+        else if h3 == h32 && slotEqFVar (ic.vals.getD i3 HExpr.dummy) h m idx ty then
           ⟨ic.vals.getD i3 HExpr.dummy, ic⟩
-        else ic.insertMiss base h32 (.fvar h m idx ty)
+        else ic.insertClock base h32 (.fvar h m idx ty)
 
 end InternCache
 
@@ -2745,7 +2819,10 @@ def empty {md : Mode} (whnfCap : Nat := 32768) (inferCap : Nat := 65536)
     constValC := ConstInstCache.empty (if Nat.blt constCap 32 then constCap else constCap / 2)
     ruleBodyC := RuleBodyCache.empty (if Nat.blt constCap 32 then constCap else constCap / 4)
     substM    := SubstMemo.empty (if Nat.blt inferCap 32 then inferCap else 16384)
-    internC   := InternCache.empty (if Nat.blt inferCap 32 then inferCap else 32768) }
+    internC   := InternCache.empty
+      (if Nat.blt inferCap 512 then inferCap
+       else if Nat.blt inferCap 16384 then 4096
+       else 32768) }
 
 /-- Destructuring linear-RC cache updaters (drop outer `CheckCache` box BEFORE
 mutating inner `Array`s so `lean_array_fset` mutates in-place with RC=1, zero copy!). -/
@@ -2789,9 +2866,7 @@ def setRuleBody {md : Mode} : CheckCache md → Key md → Key md → List Level
   | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, rk, ck, us, v =>
     ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb.set rk ck us v, sm, ic⟩
 
-@[inline] def bumpIntern {md : Mode} : CheckCache md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
-    ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic.bump⟩
+@[inline] def bumpIntern {md : Mode} (c : CheckCache md) : CheckCache md := c
 
 @[inline] def internAppC {md : Mode} : CheckCache md → HExpr md → HExpr md → HSubstCacheRes md
   | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, f, a =>

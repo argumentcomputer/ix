@@ -99,33 +99,33 @@ private theorem fo_leqLevel (natOps : Bool) (l r : Level) :
 
 /-! ## First-order helper equalities -/
 
-private theorem levelParamsToLevels_eq :
+theorem levelParamsToLevels_eq :
     ∀ lps : List LevelParam, levelParamsToLevels lps = lps.map Level.param
   | [] => rfl
   | p :: rest => by simp only [levelParamsToLevels, List.map_cons, levelParamsToLevels_eq rest]
 
-private theorem mapFvarTypeD_eq :
+theorem mapFvarTypeD_eq :
     ∀ es : List (Expr md), mapFvarTypeD es = es.map Expr.fvarTypeD
   | [] => rfl
   | e :: rest => by simp only [mapFvarTypeD, List.map_cons, mapFvarTypeD_eq rest]
 
-private theorem mapCtorNames_eq :
+theorem mapCtorNames_eq :
     ∀ cs : List (ConstantVal md × Nat), mapCtorNames cs = cs.map (·.1.name)
   | [] => rfl
   | c :: rest => by simp only [mapCtorNames, List.map_cons, mapCtorNames_eq rest]
 
-private theorem mapConstNames_eq :
+theorem mapConstNames_eq :
     ∀ bs : List (ConstantInfo md), mapConstNames bs = bs.map (·.name)
   | [] => rfl
   | ci :: rest => by simp only [mapConstNames, List.map_cons, mapConstNames_eq rest]
 
-private theorem filterRecs_eq :
+theorem filterRecs_eq :
     ∀ bs : List (ConstantInfo md),
       filterRecs bs = bs.filter (fun ci => match ci with | .recInfo _ _ _ _ => true | _ => false)
   | [] => rfl
   | ci :: rest => by cases ci <;> simp [filterRecs, filterRecs_eq rest]
 
-private theorem filterNonRecs_eq :
+theorem filterNonRecs_eq :
     ∀ bs : List (ConstantInfo md),
       filterNonRecs bs = bs.filter (fun ci => match ci with | .recInfo _ _ _ _ => false | _ => true)
   | [] => rfl
@@ -152,13 +152,13 @@ private theorem allIsRecInfo_eq :
   | [] => rfl
   | ci :: rest => by simp only [allIsRecInfo, List.all_cons, allIsRecInfo_eq rest]
 
-private theorem recsFormSuffixFO_eq :
+theorem recsFormSuffixFO_eq :
     ∀ bs : List (ConstantInfo md), recsFormSuffixFO bs = recsFormSuffix bs
   | [] => rfl
   | ci :: rest => by
     simp only [recsFormSuffixFO, recsFormSuffix, allIsRecInfo_eq, recsFormSuffixFO_eq rest]
 
-private theorem zipParamBinders_eq :
+theorem zipParamBinders_eq :
     ∀ (xs : List (Expr md)) (bs : List (Expr md × BinderMeta)),
       zipParamBinders xs bs = List.zipWith (fun x b => (x.fvarTypeD, b.2)) xs bs
   | [], _ => rfl
@@ -166,7 +166,7 @@ private theorem zipParamBinders_eq :
   | x :: xs, b :: bs => by
     simp only [zipParamBinders, List.zipWith_cons_cons, zipParamBinders_eq xs bs]
 
-private theorem mapLiftLooseBVars_eq (amount cutoff : Nat) :
+theorem mapLiftLooseBVars_eq (amount cutoff : Nat) :
     ∀ es : List (Expr md),
       mapLiftLooseBVars amount cutoff es = es.map (Expr.liftLooseBVars amount cutoff)
   | [] => rfl
@@ -174,7 +174,7 @@ private theorem mapLiftLooseBVars_eq (amount cutoff : Nat) :
     simp only [mapLiftLooseBVars, List.map_cons, liftLooseBVarsFO_eq,
       mapLiftLooseBVars_eq amount cutoff rest]
 
-private theorem mapLowerBVars_eq (amount cutoff : Nat) :
+theorem mapLowerBVars_eq (amount cutoff : Nat) :
     ∀ es : List (Expr md),
       mapLowerBVars amount cutoff es = es.map (Expr.lowerBVars amount cutoff)
   | [] => rfl
@@ -196,7 +196,7 @@ private theorem mkBVarDescAcc_eq (top : Nat) :
     simp only [mkBVarDescAcc, mkBVarDescAcc_eq top n, List.range_succ,
       List.map_append, List.map_cons, List.map_nil, List.append_assoc, List.singleton_append]
 
-private theorem mkBVarDesc_eq (n : Nat) :
+theorem mkBVarDesc_eq (n : Nat) :
     (mkBVarDesc (md := md) n) = (List.range n).map (fun k => Expr.bvar (n - 1 - k)) := by
   simp only [mkBVarDesc, mkBVarDescAcc_eq, List.append_nil]
 
@@ -286,7 +286,7 @@ private theorem structFieldIdxOfFO_eq (cty : Expr md) (nP nF i : Nat) :
   | none => rfl
   | some p => simp only [Expr.getAppArgsFast_eq]
 
-private theorem ctorTeleOkFO_eq (ty : Expr md) (k : Nat) :
+theorem ctorTeleOkFO_eq (ty : Expr md) (k : Nat) :
     ctorTeleOkFO ty k = Expr.ctorTeleOk ty k := by
   unfold ctorTeleOkFO Expr.ctorTeleOk
   rw [stripPisFO_eq]
@@ -305,7 +305,7 @@ private theorem instPisAtLiftFO_eq :
     | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => rfl
 
-private theorem openPisAtFvarsFO_eq :
+theorem openPisAtFvarsFO_eq :
     ∀ (n : Nat) (e : Expr md) (i : Nat), openPisAtFvarsFO n e i = openPisAtFvars n e i
   | 0, _, _ => rfl
   | n + 1, e, i => by
@@ -316,7 +316,7 @@ private theorem openPisAtFvarsFO_eq :
     | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => rfl
 
-private theorem isEqHeadFO_eq (e : Expr md) : isEqHeadFO e = isEqHead e := by
+theorem isEqHeadFO_eq (e : Expr md) : isEqHeadFO e = isEqHead e := by
   cases e with
   | const c us =>
     cases us with
@@ -345,12 +345,12 @@ private theorem nativeCounts?FO_eq (nPd : Nat) (cvT : ConstantVal md)
   | mk bs body =>
     cases body <;> simp only [natBeq_eq_beq]
 
-private theorem nativeRecLpsOkFO_eq (p : InductiveShape md) :
+theorem nativeRecLpsOkFO_eq (p : InductiveShape md) :
     nativeRecLpsOkFO p = nativeRecLpsOk p := by
   unfold nativeRecLpsOkFO nativeRecLpsOk
   cases p.large <;> simp only [natListEqFO_eq]
 
-private theorem nativeCapsAtFO_eq (p : InductiveShape md) (isRec : Bool) :
+theorem nativeCapsAtFO_eq (p : InductiveShape md) (isRec : Bool) :
     nativeCapsAtFO p isRec = nativeCapsAt p isRec := by
   unfold nativeCapsAtFO nativeCapsAt
   cases p.ctors with
@@ -399,7 +399,7 @@ private theorem allProjFnFreeIdx_eq {trie : FinalTrie md} {env : Env md}
     simp only [allProjFnFreeIdx, List.range_succ, List.all_append, List.all_cons, List.all_nil,
       Bool.and_true, allProjFnFreeIdx_eq hag T n, hag]
 
-private theorem recRulePlainFO_eq (recTy : Expr md) (mI rP cnP : Nat) (cjLps : List LevelParam) :
+theorem recRulePlainFO_eq (recTy : Expr md) (mI rP cnP : Nat) (cjLps : List LevelParam) :
     recRulePlainFO recTy mI rP cnP cjLps = Expr.recRulePlain recTy mI rP cnP cjLps := by
   unfold recRulePlainFO Expr.recRulePlain
   rw [stripPisFO_eq]
@@ -438,7 +438,7 @@ private theorem structFamIFO_eq (T : Key md) (lps : List LevelParam) (nP nIdx e 
     structFamIFO T lps nP nIdx e o = structFamI T lps nP nIdx e o := by
   simp only [structFamIFO, structFamI, levelParamsToLevels_eq, structPsAtFO_eq]
 
-private theorem structCtorResidOkFO_eq (T : Key md) (lps : List LevelParam)
+theorem structCtorResidOkFO_eq (T : Key md) (lps : List LevelParam)
     (nP o nIdx : Nat) (cbody : Expr md) :
     structCtorResidOkFO T lps nP o nIdx cbody = structCtorResidOk T lps nP o nIdx cbody := by
   simp only [structCtorResidOkFO, structCtorResidOk, Expr.getAppArgsFast_eq,
@@ -499,7 +499,7 @@ private theorem structProjGuardsAcc_eq (cty : Expr md) (nP : Nat) (sorts : List 
       structProjGuardFold_eq, List.range_succ, List.map_append, List.map_cons,
       List.map_nil, List.append_assoc, List.singleton_append]
 
-private theorem structProjGuardsFO_eq (cty : Expr md) (nP nF : Nat) (sorts : List Level) :
+theorem structProjGuardsFO_eq (cty : Expr md) (nP nF : Nat) (sorts : List Level) :
     structProjGuardsFO cty nP nF sorts = structProjGuards cty nP nF sorts := by
   simp only [structProjGuardsFO, structProjGuards, structProjGuardsAcc_eq, List.append_nil]
 
@@ -515,7 +515,7 @@ private theorem structProjBodiesGoFO_eq (T : Key md) :
   | _ + 1, _, .app _ _ | _ + 1, _, .lam _ _ _ | _ + 1, _, .letE _ _ _ _ | _ + 1, _, .lit _
   | _ + 1, _, .proj _ _ _ => rfl
 
-private theorem structProjBodiesFO_eq (T : Key md) (nP nF : Nat) (cty : Expr md) :
+theorem structProjBodiesFO_eq (T : Key md) (nP nF : Nat) (cty : Expr md) :
     structProjBodiesFO T nP nF cty = structProjBodies T nP nF cty := by
   unfold structProjBodiesFO structProjBodies structProjPs
   rw [instPisAtLiftFO_eq]
@@ -608,7 +608,7 @@ private theorem recIdxOfFO_eq (ks : List RecFieldKind) :
     recIdxOfFO ks = recIdxOf ks := by
   simp only [recIdxOfFO, recIdxOf, recIdxOfAcc_eq, List.append_nil]
 
-private theorem mentionsFvarFO_eq (q : Nat) :
+theorem mentionsFvarFO_eq (q : Nat) :
     ∀ e : Expr md, mentionsFvarFO q e = e.mentionsFvar q
   | .bvar _ | .sort _ | .const _ _ | .lit _ => by
     first
@@ -630,7 +630,7 @@ private theorem mentionsFvarFO_eq (q : Nat) :
   | .proj _ _ e => by
     simp only [mentionsFvarFO, Expr.mentionsFvar_proj, mentionsFvarFO_eq q e]
 
-private theorem anyFvarTypeDMentionsFvar_eq (q : Nat) :
+theorem anyFvarTypeDMentionsFvar_eq (q : Nat) :
     ∀ ys : List (Expr md),
       anyFvarTypeDMentionsFvar q ys = ys.any (fun y => y.fvarTypeD.mentionsFvar q)
   | [] => rfl
@@ -762,13 +762,13 @@ private theorem kindListIsRec_eq :
   | k :: rest => by
     cases k <;> simp [kindListIsRec, kindListIsRec_eq rest]
 
-private theorem nativeIsRecFO_eq :
+theorem nativeIsRecFO_eq :
     ∀ kss : List (List RecFieldKind), nativeIsRecFO kss = nativeIsRec kss
   | [] => rfl
   | ks :: rest => by
     simp only [nativeIsRecFO, nativeIsRec, List.any_cons, kindListIsRec_eq, nativeIsRecFO_eq rest]
 
-private theorem nativeCapsFO_eq (p : NativeParts md) :
+theorem nativeCapsFO_eq (p : NativeParts md) :
     nativeCapsFO p = nativeCaps p := by
   simp only [nativeCapsFO, nativeCaps, nativeCapsAtFO_eq, nativeIsRecFO_eq]
 
@@ -780,7 +780,7 @@ private theorem bindersAnyMentionsConst_eq (T : Key md) :
     simp only [bindersAnyMentionsConst, exprMentionsConstFO_eq, List.any_cons,
       bindersAnyMentionsConst_eq T rest]
 
-private theorem nativeRawRecFO_eq (p : NativeParts md) :
+theorem nativeRawRecFO_eq (p : NativeParts md) :
     nativeRawRecFO p = nativeRawRec p := by
   unfold nativeRawRecFO nativeRawRec
   cases p.ctors with
@@ -932,7 +932,7 @@ private theorem kindsAnyUnsup_eq :
   | ks :: rest => by
     simp only [kindsAnyUnsup, List.any_cons, kindListAnyUnsup_eq, kindsAnyUnsup_eq rest]
 
-private theorem allRecRulePlain_eq (recTy : Expr md) (mI rP nP : Nat) :
+theorem allRecRulePlain_eq (recTy : Expr md) (mI rP nP : Nat) :
     ∀ cs : List (ConstantVal md × Nat),
       allRecRulePlain recTy mI rP nP cs =
         cs.all (fun c => Expr.recRulePlain recTy mI rP nP c.1.levelParams)
@@ -941,7 +941,7 @@ private theorem allRecRulePlain_eq (recTy : Expr md) (mI rP nP : Nat) :
     simp only [allRecRulePlain, List.all_cons, recRulePlainFO_eq,
       allRecRulePlain_eq recTy mI rP nP rest]
 
-private theorem nativeCtors4FO_eq :
+theorem nativeCtors4FO_eq :
     ∀ (cs : List (ConstantVal md × Nat)) (kss : List (List RecFieldKind)),
       nativeCtors4FO cs kss = nativeCtors4 cs kss
   | [], _ => rfl
@@ -1019,7 +1019,7 @@ private theorem findCVIdx_eq {trie : FinalTrie md} {env : Env md}
   rw [hag n]
   cases env.find? n <;> rfl
 
-private theorem renameConstsBlock_eq (blockNames : List (Key md)) :
+theorem renameConstsBlock_eq (blockNames : List (Key md)) :
     ∀ e : Expr md,
       renameConstsBlock blockNames e =
         e.renameConsts (fun n => if blockNames.contains n then auxKey n .model else n)
@@ -1041,7 +1041,7 @@ private theorem renameConstsBlock_eq (blockNames : List (Key md)) :
       renameConstsBlock_eq blockNames b]
   | .proj _ _ e => congrArg _ (renameConstsBlock_eq blockNames e)
 
-private theorem mapInstSpineBlock_eq (blockNames : List (Key md)) (vals : List (Expr md)) (top : Nat) :
+theorem mapInstSpineBlock_eq (blockNames : List (Key md)) (vals : List (Expr md)) (top : Nat) :
     ∀ pins : List (Expr md),
       mapInstSpineBlock blockNames vals top pins =
         pins.map (fun p => Expr.instSpine vals top
@@ -1051,7 +1051,7 @@ private theorem mapInstSpineBlock_eq (blockNames : List (Key md)) (vals : List (
     simp only [mapInstSpineBlock, List.map_cons, instSpineFO_eq, renameConstsBlock_eq,
       mapInstSpineBlock_eq blockNames vals top rest]
 
-private theorem mapInstSpinePlain_eq (vals : List (Expr md)) (top : Nat) :
+theorem mapInstSpinePlain_eq (vals : List (Expr md)) (top : Nat) :
     ∀ pins : List (Expr md),
       mapInstSpinePlain vals top pins = pins.map (fun p => Expr.instSpine vals top p)
   | [] => rfl
@@ -1154,7 +1154,7 @@ private theorem structMinorsLamsRFast_eq (lps : List LevelParam) (nP : Nat) (pw 
       simp only [Option.bind, structMinorsLamsRFast_eq lps nP pw cs (o + 1) body]
       cases structMinorsLamsR lps nP pw cs (o + 1) body <;> rfl
 
-private theorem structRecTyRFast_eq (T : Key md) (lps : List LevelParam) (elim : LevelParam)
+theorem structRecTyRFast_eq (T : Key md) (lps : List LevelParam) (elim : LevelParam)
     (large : Bool) (nP nIdx : Nat) (tty : Expr md)
     (ctors : List (Key md × Nat × Expr md × List Nat)) :
     structRecTyRFast T lps elim large nP nIdx tty ctors =
@@ -1181,7 +1181,7 @@ private theorem structRecTyRFast_eq (T : Key md) (lps : List LevelParam) (elim :
         simp only [Option.bind, structMinorsPisRFast_eq]
         cases structMinorsPisR lps nP (Level.zeronessOf (structElimLevel elim large)) ctors 1 major <;> rfl
 
-private theorem structRecRhsRFast_eq (T : Key md) (lps : List LevelParam) (elim : LevelParam)
+theorem structRecRhsRFast_eq (T : Key md) (lps : List LevelParam) (elim : LevelParam)
     (large : Bool) (nP nIdx : Nat) (tty : Expr md)
     (ctors : List (Key md × Nat × Expr md × List Nat))
     (recC : Key md) (rlvls : List Level) (j : Nat) :
@@ -1299,7 +1299,7 @@ private theorem nativeRulesOkAtFast_eq (recC : Key md) (rlvls : List Level) (pw 
           | none => rfl
           | some p => rcases p with ⟨_, _⟩; rfl
 
-private theorem nativeRulesOkFast_eq (recC : Key md) (rlvls : List Level) (pw : PropWhen)
+theorem nativeRulesOkFast_eq (recC : Key md) (rlvls : List Level) (pw : PropWhen)
     (nP n : Nat) (cs : List (ConstantVal md × Nat)) (kinds : List (List RecFieldKind))
     (rhss : List (Expr md)) (recTy : Expr md) :
     nativeRulesOkFast recC rlvls pw nP n cs kinds rhss recTy =
@@ -1319,7 +1319,7 @@ private theorem allNestedPinsOkIdx_eq {trieSelf : FinalTrie md} {envSelf : Env m
       constsResolveIdx_eq hag,
       exprAllLevelParamsDefinedFO_eq, allNestedPinsOkIdx_eq hag rP lps rest, Bool.and_assoc]
 
-private theorem allLevelsParamsDefined_eq (lps : List LevelParam) :
+theorem allLevelsParamsDefined_eq (lps : List LevelParam) :
     ∀ lvls : List Level,
       allLevelsParamsDefined lps lvls = lvls.all (Level.allParamsDefined lps)
   | [] => rfl
@@ -1571,7 +1571,7 @@ private theorem checkSumTeleFast_eq (env : Env md) (cv : ConstantVal md) (n : Na
       · cases u; rfl
       rfl
 
-private theorem inductiveShapeWithSortFO_eq (p : InductiveShape md) (s : Level) :
+theorem inductiveShapeWithSortFO_eq (p : InductiveShape md) (s : Level) :
     inductiveShapeWithSortFO p s = p.withSort s := by
   simp only [inductiveShapeWithSortFO, InductiveShape.withSort, levelIsZeroFO_eq]
 
@@ -1939,7 +1939,7 @@ private theorem checkNativeTableFast_eq (p : NativeParts md) (ctorsA : List (Con
           simp only [natBeq_eq_beq, structProjGuardsFO_eq, checkStructProjTableFast_eq]
           rfl
 
-private theorem classifyFixKindsFast_eq (T : Key md) (lps : List LevelParam) (nP nIdx : Nat)
+theorem classifyFixKindsFast_eq (T : Key md) (lps : List LevelParam) (nP nIdx : Nat)
     (ctorsA : List (ConstantVal md × Nat)) :
     classifyFixKindsFast T lps nP nIdx ctorsA =
       (classifyFixKinds T lps nP nIdx ctorsA : SilentM md (List (List RecFieldKind))) := by

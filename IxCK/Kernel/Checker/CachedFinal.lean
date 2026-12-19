@@ -1391,8 +1391,7 @@ def defeqCoreCached {md : Mode} :
                                 match spA.argsRev with
                                 | [] => .ok true c5
                                 | _ :: _ =>
-                                  defEqListCached fuel ctx depth
-                                    (hListRevFast spA.argsRev) (hListRevFast spB.argsRev) c5
+                                  defEqListCached fuel ctx depth spA.argsRev spB.argsRev c5
                             else .ok false c4
                           | _, _ => .ok false c4
                         else .ok false c4
@@ -1472,7 +1471,8 @@ def whnfCoreStepCached {md : Mode} :
           match whnfCoreCached fuel ctx cheap depth sp.fn cache with
           | .err => .err
           | .ok fn' c1 =>
-            match hClassifyProjHead fn' sp.argsRev with
+            if hexprEqFO fn' sp.fn then .ok e c1
+            else match hClassifyProjHead fn' sp.argsRev with
             | .beta lamFn bArgs =>
               if Nat.beq (HExpr.bvarBound e) 0 then
                 let bp := hPeelBetaNever lamFn [] bArgs
@@ -2120,12 +2120,15 @@ def iotaCertsSpineCached {md : Mode} :
             match inferIOCached fuel ctx depth arg cache with
             | .err => .err
             | .ok ta c1 =>
-              let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
-              match defeqCached fuel ctx depth true ta pty c1a with
-              | .err => .err
-              | .ok true c2 =>
-                iotaCertsSpineCached fuel ctx depth lic p.body (arg :: subsRev) rest c2
-              | .ok false c2 => .ok false c2
+              if hEqInstListClosed ta p.ty subsRev 0 then
+                iotaCertsSpineCached fuel ctx depth lic p.body (arg :: subsRev) rest c1
+              else
+                let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
+                match defeqCached fuel ctx depth true ta pty c1a with
+                | .err => .err
+                | .ok true c2 =>
+                  iotaCertsSpineCached fuel ctx depth lic p.body (arg :: subsRev) rest c2
+                | .ok false c2 => .ok false c2
         else .ok false cache
 termination_by structural fuel => fuel
 
@@ -2289,14 +2292,17 @@ def whnfBetaSpineCached {md : Mode} :
             match inferIOCached fuel ctx depth arg cache with
             | .err => .err
             | .ok ta c1 =>
-              let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
-              match defeqCached fuel ctx depth true ta pty c1a with
-              | .err => .err
-              | .ok true c2 => whnfBetaSpineCached fuel ctx cheap depth p.body (arg :: subsRev) rest c2
-              | .ok false c2 =>
-                let ⟨e', c3⟩ := c2.instListClosedC e subsRev 0
-                let ⟨appE, c4⟩ := c3.mkAppNC e' (arg :: rest)
-                .ok appE c4
+              if hEqInstListClosed ta p.ty subsRev 0 then
+                whnfBetaSpineCached fuel ctx cheap depth p.body (arg :: subsRev) rest c1
+              else
+                let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
+                match defeqCached fuel ctx depth true ta pty c1a with
+                | .err => .err
+                | .ok true c2 => whnfBetaSpineCached fuel ctx cheap depth p.body (arg :: subsRev) rest c2
+                | .ok false c2 =>
+                  let ⟨e', c3⟩ := c2.instListClosedC e subsRev 0
+                  let ⟨appE, c4⟩ := c3.mkAppNC e' (arg :: rest)
+                  .ok appE c4
         else
           let ⟨e', c0⟩ := cache.instListClosedC e subsRev 0
           let ⟨appE, c1⟩ := c0.mkAppNC e' (arg :: rest)
@@ -2323,11 +2329,14 @@ def inferIOAppSpineCached {md : Mode} :
             match inferIOCached fuel ctx depth arg cache with
             | .err => .err
             | .ok ta c1 =>
-              let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
-              match defeqCached fuel ctx depth true ta pty c1a with
-              | .err => .err
-              | .ok true c2 => inferIOAppSpineCached fuel ctx depth p.body (arg :: subsRev) rest c2
-              | .ok false _ => .err
+              if hEqInstListClosed ta p.ty subsRev 0 then
+                inferIOAppSpineCached fuel ctx depth p.body (arg :: subsRev) rest c1
+              else
+                let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
+                match defeqCached fuel ctx depth true ta pty c1a with
+                | .err => .err
+                | .ok true c2 => inferIOAppSpineCached fuel ctx depth p.body (arg :: subsRev) rest c2
+                | .ok false _ => .err
         | none =>
           let ⟨sp', c0⟩ := cache.instListClosedC tySpine subsRev 0
           match whnfCached fuel ctx depth sp' c0 with
@@ -2641,11 +2650,14 @@ def inferAppSpineCached {md : Mode} :
           match inferCached fuel ctx depth arg cache with
           | .err => .err
           | .ok ta c1 =>
-            let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
-            match defeqCached fuel ctx depth true ta pty c1a with
-            | .err => .err
-            | .ok true c2 => inferAppSpineCached fuel ctx depth p.body (arg :: subsRev) rest c2
-            | .ok false _ => .err
+            if hEqInstListClosed ta p.ty subsRev 0 then
+              inferAppSpineCached fuel ctx depth p.body (arg :: subsRev) rest c1
+            else
+              let ⟨pty, c1a⟩ := c1.instListClosedC p.ty subsRev 0
+              match defeqCached fuel ctx depth true ta pty c1a with
+              | .err => .err
+              | .ok true c2 => inferAppSpineCached fuel ctx depth p.body (arg :: subsRev) rest c2
+              | .ok false _ => .err
         | none =>
           let ⟨sp', c0⟩ := cache.instListClosedC tySpine subsRev 0
           match whnfCached fuel ctx depth sp' c0 with
@@ -4854,6 +4866,1526 @@ def checkDeclsCachedFinal {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : E
     (planned : List (ConstantInfo md)) (ds : List (Declaration md)) : SilentM md (Env md) :=
   checkDeclsCachedFinalFrom fuel preAnnotated ev Env.empty planned ds
 
+/-! ## Cached native inductive checker (`checkNativeCached`) over `FinalHEnv` + `CheckCache` -/
+
+/-- Fast shallow `hConstsResolve` (ignoring `.fvar` type annotations, matching `Expr.constsResolveShallow`). -/
+def hConstsResolveShallowAtFlags {md : Mode} (ctx : FinalHEnv md) (limit : Nat)
+    (natOk strOk : Bool) (e : HExpr md) : Bool :=
+  match e with
+  | .bvar _ _ _ | .sort _ _ _ | .fvar _ _ _ _ => true
+  | .lit _ _ (.natVal _) => natOk
+  | .lit _ _ (.strVal _) => strOk
+  | .const _ _ n _ => ctx.hasAt limit n
+  | .app _ _ f a =>
+    hConstsResolveShallowAtFlags ctx limit natOk strOk f &&
+      hConstsResolveShallowAtFlags ctx limit natOk strOk a
+  | .lam _ _ ty b _ =>
+    hConstsResolveShallowAtFlags ctx limit natOk strOk ty &&
+      hConstsResolveShallowAtFlags ctx limit natOk strOk b
+  | .forallE _ _ ty b _ =>
+    hConstsResolveShallowAtFlags ctx limit natOk strOk ty &&
+      hConstsResolveShallowAtFlags ctx limit natOk strOk b
+  | .letE _ _ ty v b _ =>
+    hConstsResolveShallowAtFlags ctx limit natOk strOk ty &&
+      hConstsResolveShallowAtFlags ctx limit natOk strOk v &&
+      hConstsResolveShallowAtFlags ctx limit natOk strOk b
+  | .proj _ _ sn _ sub =>
+    ctx.hasAt limit sn && hConstsResolveShallowAtFlags ctx limit natOk strOk sub
+
+/-- DAG-memoized shallow `hConstsResolve` reusing `SubstMemo` (zero `Expr.eraseFvarTypes` alloc!). -/
+def hConstsResolveShallowAtMemoGo {md : Mode} (ctx : FinalHEnv md) (limit tag : Nat)
+    (natOk strOk : Bool) (e : HExpr md) (sm : SubstMemo md) : HResolveRes md :=
+  if hIsSmallMeta e.metaW then ⟨hConstsResolveShallowAtFlags ctx limit natOk strOk e, sm⟩
+  else
+    match e with
+    | .bvar _ _ _ | .sort _ _ _ | .fvar _ _ _ _ => ⟨true, sm⟩
+    | .lit _ _ (.natVal _) => ⟨natOk, sm⟩
+    | .lit _ _ (.strVal _) => ⟨strOk, sm⟩
+    | .const _ _ n _ => ⟨ctx.hasAt limit n, sm⟩
+    | .app _ _ f a =>
+      match sm.getHit e tag with
+      | .hit _ _ => ⟨true, sm⟩
+      | .miss =>
+        match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk f sm with
+        | ⟨false, sm1⟩ => ⟨false, sm1⟩
+        | ⟨true, sm1⟩ =>
+          match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk a sm1 with
+          | ⟨true, sm2⟩ => ⟨true, sm2.set e tag e⟩
+          | ⟨false, sm2⟩ => ⟨false, sm2⟩
+    | .lam _ _ ty b _ =>
+      match sm.getHit e tag with
+      | .hit _ _ => ⟨true, sm⟩
+      | .miss =>
+        match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk ty sm with
+        | ⟨false, sm1⟩ => ⟨false, sm1⟩
+        | ⟨true, sm1⟩ =>
+          match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk b sm1 with
+          | ⟨true, sm2⟩ => ⟨true, sm2.set e tag e⟩
+          | ⟨false, sm2⟩ => ⟨false, sm2⟩
+    | .forallE _ _ ty b _ =>
+      match sm.getHit e tag with
+      | .hit _ _ => ⟨true, sm⟩
+      | .miss =>
+        match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk ty sm with
+        | ⟨false, sm1⟩ => ⟨false, sm1⟩
+        | ⟨true, sm1⟩ =>
+          match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk b sm1 with
+          | ⟨true, sm2⟩ => ⟨true, sm2.set e tag e⟩
+          | ⟨false, sm2⟩ => ⟨false, sm2⟩
+    | .letE _ _ ty v b _ =>
+      match sm.getHit e tag with
+      | .hit _ _ => ⟨true, sm⟩
+      | .miss =>
+        match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk ty sm with
+        | ⟨false, sm1⟩ => ⟨false, sm1⟩
+        | ⟨true, sm1⟩ =>
+          match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk v sm1 with
+          | ⟨false, sm2⟩ => ⟨false, sm2⟩
+          | ⟨true, sm2⟩ =>
+            match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk b sm2 with
+            | ⟨true, sm3⟩ => ⟨true, sm3.set e tag e⟩
+            | ⟨false, sm3⟩ => ⟨false, sm3⟩
+    | .proj _ _ sn _ sub =>
+      match sm.getHit e tag with
+      | .hit _ _ => ⟨true, sm⟩
+      | .miss =>
+        if !ctx.hasAt limit sn then ⟨false, sm⟩
+        else
+          match hConstsResolveShallowAtMemoGo ctx limit tag natOk strOk sub sm with
+          | ⟨true, sm1⟩ => ⟨true, sm1.set e tag e⟩
+          | ⟨false, sm1⟩ => ⟨false, sm1⟩
+
+@[inline] def hConstsResolveShallowAtC {md : Mode} (ctx : FinalHEnv md) (limit : Nat)
+    (e : HExpr md) (c : CheckCache md) : HResolveCacheRes md :=
+  let natOk := ctx.natLitSupportedAt limit
+  let strOk := ctx.strLitSupportedAt limit
+  if hIsSmallMeta e.metaW then ⟨hConstsResolveShallowAtFlags ctx limit natOk strOk e, c⟩
+  else
+    match c with
+    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      match hConstsResolveShallowAtMemoGo ctx limit 0 natOk strOk e sm.bump with
+      | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
+
+@[inline] def hConstsResolveAtAllowC {md : Mode} (ctx : FinalHEnv md) (limit : Nat)
+    (allow : Key md) (e : HExpr md) (c : CheckCache md) : HResolveCacheRes md :=
+  match c with
+  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    match hConstsResolveShapeMemoGo ctx limit 0 [allow] e sm.bump with
+    | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
+
+/-- Dedicated monomorphic result types for `checkNativeCached` (zero `Prod` over `CheckCache`). -/
+structure CacheLcRes (md : Mode) where
+  cache : CheckCache md
+  lc    : LiftCache md
+
+structure BoolCacheLcRes (md : Mode) where
+  ok    : Bool
+  cache : CheckCache md
+  lc    : LiftCache md
+
+structure WhnfTeleRes (md : Mode) where
+  bs    : List (Expr md × BinderMeta)
+  sort  : Level
+  cache : CheckCache md
+  lc    : LiftCache md
+  uc    : UnliftCache md
+
+structure SumIndPreRes (md : Mode) where
+  cvTa  : ConstantVal md
+  tyH   : HExpr md
+  p₁    : InductiveShape md
+  cache : CheckCache md
+  lc    : LiftCache md
+  uc    : UnliftCache md
+
+structure NormPosDomRes (md : Mode) where
+  expr    : Expr md
+  changed : Bool
+  cache   : CheckCache md
+  lc      : LiftCache md
+  uc      : UnliftCache md
+
+structure NormFieldDomsRes (md : Mode) where
+  bs      : List (Expr md × BinderMeta)
+  rest    : Expr md
+  changed : Bool
+  cache   : CheckCache md
+  lc      : LiftCache md
+  uc      : UnliftCache md
+
+structure FieldSortsRes (md : Mode) where
+  sorts : List Level
+  cache : CheckCache md
+  lc    : LiftCache md
+
+structure CtorCheckedH (md : Mode) where
+  cv    : ConstantVal md
+  typeH : HExpr md
+  nF    : Nat
+
+structure SumCtorRes (md : Mode) where
+  ctorH : CtorCheckedH md
+  sorts : List Level
+  cache : CheckCache md
+  lc    : LiftCache md
+  uc    : UnliftCache md
+
+structure SumCtorsRes (md : Mode) where
+  ctorsH : List (CtorCheckedH md)
+  sortss : List (List Level)
+  cache  : CheckCache md
+  lc     : LiftCache md
+  uc     : UnliftCache md
+
+structure NativeRecRes (md : Mode) where
+  cvRa   : ConstantVal md
+  recTyH : HExpr md
+  rhss   : List (Expr md)
+  cache  : CheckCache md
+  lc     : LiftCache md
+  uc     : UnliftCache md
+
+structure NativeRulesRes (md : Mode) where
+  rhss  : List (Expr md)
+  cache : CheckCache md
+  lc    : LiftCache md
+
+structure ProjBodiesLiftRes (md : Mode) where
+  ok     : Bool
+  bodies : Array (HExpr md)
+  cache  : CheckCache md
+  lc     : LiftCache md
+
+structure InstallCtorsRes (md : Mode) where
+  ctx     : FinalHEnv md
+  limit   : Nat
+  env     : Env md
+  indTrie : FinalTrie md
+
+def mapCtorCheckedToVal {md : Mode} : List (CtorCheckedH md) → List (ConstantVal md × Nat)
+  | [] => []
+  | c :: rest => (c.cv, c.nF) :: mapCtorCheckedToVal rest
+
+def recRuleKOfH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (ctor : Key md) : Bool :=
+  match ctx.indexedFind? limit ctor with
+  | none => false
+  | some ci =>
+    match ci with
+    | .ctorInfo cvj _ cnF =>
+      match hGetAppFn (hPiResult cvj.type) with
+      | .const _ _ T _ =>
+        match ctx.indexedFind? limit T with
+        | none => false
+        | some ciT =>
+          match ciT with
+          | .indInfo _ caps => caps.ruleK && Nat.beq cnF 0
+          | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
+          | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .app _ _ _ _ => false | .lam _ _ _ _ _ => false | .forallE _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
+    | .indInfo _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+
+def recRuleEtaOfH {md : Mode} (ctx : FinalHEnv md) (limit : Nat)
+    (recName ctor : Key md) : Bool :=
+  match ctx.indexedFind? limit ctor with
+  | none => false
+  | some ci =>
+    match ci with
+    | .ctorInfo cvj _ _ =>
+      match hGetAppFn (hPiResult cvj.type) with
+      | .const _ _ T _ =>
+        match ctx.indexedFind? limit T with
+        | none => false
+        | some ciT =>
+          match ciT with
+          | .indInfo cvT caps =>
+            caps.eta && optKeyEqFO caps.etaCtor (some ctor) && !keyIsProjFnShapeFO recName &&
+              natListEqFO cvj.levelParams cvT.levelParams
+          | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
+          | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .app _ _ _ _ => false | .lam _ _ _ _ _ => false | .forallE _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
+    | .indInfo _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+
+def recRuleBitsH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (recName : Key md)
+    (rl : RecRule md) : RecRule md :=
+  { rl with k := recRuleKOfH ctx limit rl.ctor,
+            eta := recRuleEtaOfH ctx limit recName rl.ctor }
+
+def sumRulesH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (recName : Key md)
+    (nP mI rP : Nat) (recTy : Expr md)
+    (cs : List (ConstantVal md × Nat)) (rhss : List (Expr md)) : List (RecRule md) :=
+  match cs with
+  | [] => []
+  | c :: cs' =>
+    match rhss with
+    | [] => []
+    | rhs :: rhss' =>
+      recRuleBitsH ctx limit recName
+        { ctor := c.1.name, nfields := c.2, ctorParams := nP,
+          fire := if recRulePlainFO recTy mI rP nP c.1.levelParams then .plain else .inert,
+          rhs := rhs, paramsBlind := true }
+        :: sumRulesH ctx limit recName nP mI rP recTy cs' rhss'
+
+def allProjFnFreeH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Key md) : Nat → Bool
+  | 0 => true
+  | n + 1 => allProjFnFreeH ctx limit T n && !ctx.hasAt limit (projFnName T n)
+
+def hAllExprsResolveAtCLift {md : Mode} (ctx : FinalHEnv md) (limit : Nat) :
+    List (Expr md) → CheckCache md → LiftCache md → BoolCacheLcRes md
+  | [], cache, lc => ⟨true, cache, lc⟩
+  | e :: rest, cache, lc =>
+    let (eH, lc1, c1) := hLiftExprIC e lc cache
+    let ⟨ok, c2⟩ := hConstsResolveAtC ctx limit eH c1
+    if !ok then ⟨false, c2, lc1⟩
+    else hAllExprsResolveAtCLift ctx limit rest c2 lc1
+
+def hAllExprsResolveShallowC {md : Mode} (ctx : FinalHEnv md) (limit : Nat) :
+    List (Expr md) → CheckCache md → LiftCache md → BoolCacheLcRes md
+  | [], cache, lc => ⟨true, cache, lc⟩
+  | e :: rest, cache, lc =>
+    let (eH, lc1, c1) := hLiftExprIC e lc cache
+    let ⟨ok, c2⟩ := hConstsResolveShallowAtC ctx limit eH c1
+    if !ok then ⟨false, c2, lc1⟩
+    else hAllExprsResolveShallowC ctx limit rest c2 lc1
+
+def hAllFvarTypeDResolveShallowC {md : Mode} (ctx : FinalHEnv md) (limit : Nat) :
+    List (Expr md) → CheckCache md → LiftCache md → BoolCacheLcRes md
+  | [], cache, lc => ⟨true, cache, lc⟩
+  | a :: rest, cache, lc =>
+    let (eH, lc1, c1) := hLiftExprIC a.fvarTypeD lc cache
+    let ⟨ok, c2⟩ := hConstsResolveShallowAtC ctx limit eH c1
+    if !ok then ⟨false, c2, lc1⟩
+    else hAllFvarTypeDResolveShallowC ctx limit rest c2 lc1
+
+def whnfTelescopeCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) :
+    Nat → Nat → HExpr md → CheckCache md → LiftCache md → UnliftCache md →
+    SilentM md (WhnfTeleRes md)
+  | i, 0, eH, cache, lc, uc =>
+    match whnfCached fuel ctx i eH cache with
+    | .err => .error ()
+    | .ok w c1 =>
+      match hExprAsSort? w with
+      | some s => .ok ⟨[], s, c1, lc, uc⟩
+      | none => .error ()
+  | i, n + 1, eH, cache, lc, uc =>
+    match whnfCached fuel ctx i eH cache with
+    | .err => .error ()
+    | .ok w c1 =>
+      match hExprAsForall? w with
+      | none => .error ()
+      | some p =>
+        let (domE, uc1) := hToExprMemo p.ty uc
+        let ⟨fv, c1a⟩ := c1.internFVarC i p.ty
+        let ⟨bodyOpen, c2⟩ := c1a.inst1C p.body fv 0
+        match whnfTelescopeCached fuel ctx (i + 1) n bodyOpen c2 lc uc1 with
+        | .error _ => .error ()
+        | .ok r => .ok ⟨(domE, p.bmeta) :: r.bs, r.sort, r.cache, r.lc, r.uc⟩
+
+def checkSumIndPreFallback {md : Mode} (fuel : Nat) (pre : Bool) (ctx : FinalHEnv md)
+    (limit : Nat) (p : InductiveShape md) (tyH₀ : HExpr md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (SumIndPreRes md) :=
+  match whnfTelescopeCached fuel ctx 0 (p.nP + p.nIdx) tyH₀ cache lc uc with
+  | .error _ => .error ()
+  | .ok wt =>
+    let cvNew : ConstantVal md := { p.cvT with type := closeTelescope wt.bs 0 (.sort wt.sort) }
+    match checkConstantValCached fuel pre ctx limit cvNew wt.cache wt.lc wt.uc with
+    | .error _ => .error ()
+    | .ok r2 =>
+      match stripPisFO (p.nP + p.nIdx) r2.cv.type with
+      | none => .error ()
+      | some (_, tbody) =>
+        if exprEqFO tbody (.sort wt.sort) then
+          .ok ⟨r2.cv, r2.typeH, inductiveShapeWithSortFO p wt.sort, r2.cache, r2.lc, r2.uc⟩
+        else .error ()
+
+def checkSumIndPreCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx : FinalHEnv md)
+    (limit : Nat) (p : InductiveShape md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (SumIndPreRes md) :=
+  match checkConstantValCached fuel pre ctx limit p.cvT cache lc uc with
+  | .error _ => .error ()
+  | .ok r0 =>
+    match stripPisFO (p.nP + p.nIdx) r0.cv.type with
+    | none => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+    | some (_, tbody) =>
+      match tbody with
+      | .sort s =>
+        .ok ⟨r0.cv, r0.typeH, inductiveShapeWithSortFO p s, r0.cache, r0.lc, r0.uc⟩
+      | .bvar _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .fvar _ _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .const _ _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .app _ _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .lam _ _ _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .forallE _ _ _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .letE _ _ _ _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .lit _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+      | .proj _ _ _ => checkSumIndPreFallback fuel pre ctx limit p r0.typeH r0.cache r0.lc r0.uc
+
+def checkStructDomsAtCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit off : Nat)
+    (fvs doms : List (Expr md)) :
+    Nat → CheckCache md → LiftCache md → SilentM md (CacheLcRes md)
+  | 0, cache, lc => .ok ⟨cache, lc⟩
+  | j + 1, cache, lc =>
+    match fvs[j]? with
+    | none => .error ()
+    | some a =>
+      match doms[j]? with
+      | none => .error ()
+      | some b =>
+        let af := a.fvarTypeD
+        if exprEqFO af b then
+          checkStructDomsAtCached fuel ctx limit off fvs doms j cache lc
+        else
+          let (aH, lc1, c1) := hLiftExprIC af lc cache
+          let (bH, lc2, c2) := hLiftExprIC b lc1 c1
+          let ⟨okA, c2a⟩ := hConstsResolveAtC ctx limit aH c2
+          if !okA then .error ()
+          else
+            let ⟨okB, c2b⟩ := hConstsResolveAtC ctx limit bH c2a
+            if !okB then .error ()
+            else
+              match isDefEqCached fuel ctx (off + j) aH bH c2b with
+              | .ok true c3 => checkStructDomsAtCached fuel ctx limit off fvs doms j c3 lc2
+              | .ok false _ => .error ()
+              | .err => .error ()
+
+def normPosDomCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit : Nat) (T : Key md) :
+    Nat → Nat → Expr md → CheckCache md → LiftCache md → UnliftCache md →
+    SilentM md (NormPosDomRes md)
+  | _, 0, _, _, _, _ => .error ()
+  | d, n + 1, e, cache, lc, uc =>
+    if !exprMentionsConstFO T e then .ok ⟨e, false, cache, lc, uc⟩
+    else
+      let (eH, lc1, c1) := hLiftExprIC e lc cache
+      let ⟨okE, c1a⟩ := hConstsResolveAtC ctx limit eH c1
+      if !okE then .error ()
+      else
+        match whnfCached fuel ctx d eH c1a with
+        | .err => .error ()
+        | .ok w c2 =>
+          let (wE, uc1) := hUnliftIfChanged e eH w uc
+          let chW := !hexprEqFO w eH
+          if !exprMentionsConstFO T wE then .ok ⟨wE, chW, c2, lc1, uc1⟩
+          else
+            match wE with
+            | .forallE dom body bm =>
+              if exprMentionsConstFO T dom then .error ()
+              else
+                match normPosDomCached fuel ctx limit T (d + 1) n
+                    (instantiate1FO body (.fvar d dom) 0) c2 lc1 uc1 with
+                | .error _ => .error ()
+                | .ok r =>
+                  if !r.changed then .ok ⟨wE, chW, r.cache, r.lc, r.uc⟩
+                  else .ok ⟨.forallE dom (abstract1FO r.expr d 0) bm, true, r.cache, r.lc, r.uc⟩
+            | .bvar _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .fvar _ _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .sort _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .const _ _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .app _ _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .lam _ _ _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .letE _ _ _ _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .lit _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+            | .proj _ _ _ => .ok ⟨wE, chW, c2, lc1, uc1⟩
+
+def normFieldDomsCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit : Nat) (T : Key md) :
+    Nat → Nat → Expr md → CheckCache md → LiftCache md → UnliftCache md →
+    SilentM md (NormFieldDomsRes md)
+  | _, 0, e, cache, lc, uc => .ok ⟨[], e, false, cache, lc, uc⟩
+  | i, n + 1, e, cache, lc, uc =>
+    match e with
+    | .forallE dom body bm =>
+      match normPosDomCached fuel ctx limit T i 1024 dom cache lc uc with
+      | .error _ => .error ()
+      | .ok rd =>
+        match normFieldDomsCached fuel ctx limit T (i + 1) n
+            (instantiate1FO body (.fvar i dom) 0) rd.cache rd.lc rd.uc with
+        | .error _ => .error ()
+        | .ok rr => .ok ⟨(rd.expr, bm) :: rr.bs, rr.rest, rd.changed || rr.changed, rr.cache, rr.lc, rr.uc⟩
+    | .bvar _ => .error () | .fvar _ _ => .error () | .sort _ => .error ()
+    | .const _ _ => .error () | .app _ _ => .error () | .lam _ _ _ => .error ()
+    | .letE _ _ _ _ => .error () | .lit _ => .error () | .proj _ _ _ => .error ()
+
+def normCtorValCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx : FinalHEnv md) (limit : Nat)
+    (T : Key md) (nP nF : Nat) (cvC cvCa : ConstantVal md) (cTyH : HExpr md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (CheckValRes md) :=
+  match stripPisFO nP cvCa.type with
+  | none => .error ()
+  | some p =>
+    match openPisAtFvarsFO nP cvCa.type 0 with
+    | none => .error ()
+    | some q =>
+      match normFieldDomsCached fuel ctx limit T nP nF q.2 cache lc uc with
+      | .error _ => .error ()
+      | .ok r =>
+        if !r.changed then .ok ⟨cvCa, cTyH, r.cache, r.lc, r.uc⟩
+        else
+          let pbs := zipParamBinders q.1 p.1
+          let ty' := closeTelescope (pbs ++ r.bs) 0 r.rest
+          if exprEqFO ty' cvCa.type then .ok ⟨cvCa, cTyH, r.cache, r.lc, r.uc⟩
+          else checkConstantValCached fuel pre ctx limit { cvC with type := ty' } r.cache r.lc r.uc
+
+def checkStructFieldSortsICached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit : Nat)
+    (isProp large : Bool) (s : Level) (nP : Nat) (fvs idxArgs : List (Expr md)) :
+    Nat → CheckCache md → LiftCache md → SilentM md (FieldSortsRes md)
+  | 0, cache, lc => .ok ⟨[], cache, lc⟩
+  | j + 1, cache, lc =>
+    match fvs[j]? with
+    | none => .error ()
+    | some fv =>
+      let (tyH, lc1, c1) := hLiftExprIC fv.fvarTypeD lc cache
+      let ⟨okRes, c1a⟩ := hConstsResolveAtC ctx limit tyH c1
+      if !okRes then .error ()
+      else
+        match inferCached fuel ctx (nP + j) tyH c1a with
+        | .err => .error ()
+        | .ok sty c2 =>
+          match ensureSortCached fuel ctx (nP + j) sty c2 with
+          | .err => .error ()
+          | .ok u c3 =>
+            let lvlOk : Bool :=
+              if !isProp then
+                if levelEqFO u s then true
+                else
+                  match Level.leqPure fastCheckFuel u s with
+                  | some true => true
+                  | _ => false
+              else if large then
+                levelIsZeroFO u || exprListContainsFO idxArgs fv
+              else true
+            if !lvlOk then .error ()
+            else
+              match checkStructFieldSortsICached fuel ctx limit isProp large s nP fvs idxArgs j c3 lc1 with
+              | .error _ => .error ()
+              | .ok rr => .ok ⟨rr.sorts ++ [u], rr.cache, rr.lc⟩
+
+def checkSumCtorCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx₁ : FinalHEnv md) (limit₁ : Nat)
+    (T : Key md) (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level)
+    (isProp large : Bool) (tDoms : List (Expr md)) (cvC : ConstantVal md) (nF : Nat)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (SumCtorRes md) :=
+  match checkConstantValCached fuel pre ctx₁ limit₁ cvC cache lc uc with
+  | .error _ => .error ()
+  | .ok r0 =>
+    match normCtorValCached fuel pre ctx₁ limit₁ T nP nF cvC r0.cv r0.typeH r0.cache r0.lc r0.uc with
+    | .error _ => .error ()
+    | .ok r1 =>
+      let cvCa := r1.cv
+      match stripPisFO (nP + nF) cvCa.type with
+      | none => .error ()
+      | some (_, cbody) =>
+        if !structCtorResidOkFO T lps nP nF nIdx cbody then .error ()
+        else
+          match openPisAtFvarsFO nP cvCa.type 0 with
+          | none => .error ()
+          | some cq =>
+            match checkStructDomsAtCached fuel ctx₁ limit₁ 0 cq.1 tDoms nP r1.cache r1.lc with
+            | .error _ => .error ()
+            | .ok r2 =>
+              match openPisAtFvarsFO nF cq.2 nP with
+              | none => .error ()
+              | some xq =>
+                let rArgs := xq.2.getAppArgsFast
+                if !(exprEqFO xq.2.getAppFn (Expr.const T (levelParamsToLevels lps)) &&
+                    exprListEqFO (rArgs.take nP) cq.1 &&
+                    Nat.beq rArgs.length (nP + nIdx)) then .error ()
+                else
+                  let idxArgs := rArgs.drop nP
+                  let rIdx := hAllExprsResolveAtCLift ctx₁ limit₁ idxArgs r2.cache r2.lc
+                  if !rIdx.ok then .error ()
+                  else
+                    match checkStructFieldSortsICached fuel ctx₁ limit₁ isProp large resSort
+                        nP xq.1 idxArgs nF rIdx.cache rIdx.lc with
+                    | .error _ => .error ()
+                    | .ok r3 =>
+                      .ok ⟨⟨cvCa, r1.typeH, nF⟩, r3.sorts, r3.cache, r3.lc, r1.uc⟩
+
+def checkSumCtorsCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx₁ : FinalHEnv md) (limit₁ : Nat)
+    (T : Key md) (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level)
+    (isProp large : Bool) (tDoms : List (Expr md)) :
+    List (ConstantVal md × Nat) → CheckCache md → LiftCache md → UnliftCache md →
+    SilentM md (SumCtorsRes md)
+  | [], cache, lc, uc => .ok ⟨[], [], cache, lc, uc⟩
+  | c :: cs, cache, lc, uc =>
+    match checkSumCtorCached fuel pre ctx₁ limit₁ T lps nP nIdx resSort isProp large tDoms
+        c.1 c.2 cache lc uc with
+    | .error _ => .error ()
+    | .ok r1 =>
+      match checkSumCtorsCached fuel pre ctx₁ limit₁ T lps nP nIdx resSort isProp large tDoms
+          cs r1.cache r1.lc r1.uc with
+      | .error _ => .error ()
+      | .ok r2 => .ok ⟨r1.ctorH :: r2.ctorsH, r1.sorts :: r2.sortss, r2.cache, r2.lc, r2.uc⟩
+
+def nativeOpenedFieldsOkH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Key md)
+    (lps : List LevelParam) (nP nIdx : Nat) (fvsP xFvs : List (Expr md)) (xrest : Expr md)
+    (ks : List RecFieldKind) :
+    Nat → CheckCache md → LiftCache md → BoolCacheLcRes md
+  | 0, cache, lc => ⟨true, cache, lc⟩
+  | i + 1, cache, lc =>
+    match nativeOpenedFieldsOkH ctx limit T lps nP nIdx fvsP xFvs xrest ks i cache lc with
+    | ⟨false, c1, lc1⟩ => ⟨false, c1, lc1⟩
+    | ⟨true, c1, lc1⟩ =>
+      match xFvs[i]? with
+      | none => ⟨false, c1, lc1⟩
+      | some x =>
+        match ks.getD i .ordinary with
+        | .ordinary =>
+          let (eH, lc2, c2) := hLiftExprIC x.fvarTypeD lc1 c1
+          let ⟨ok, c3⟩ := hConstsResolveShallowAtC ctx limit eH c2
+          ⟨ok, c3, lc2⟩
+        | .recursive =>
+          let xArgs := x.fvarTypeD.getAppArgsFast
+          if exprEqFO x.fvarTypeD.getAppFn (Expr.const T (levelParamsToLevels lps)) &&
+              exprListEqFO (xArgs.take nP) fvsP &&
+              Nat.beq xArgs.length (nP + nIdx) &&
+              !anyFvarTypeDMentionsFvar (nP + i) (xFvs.drop (i + 1)) &&
+              !mentionsFvarFO (nP + i) xrest then
+            hAllExprsResolveShallowC ctx limit (xArgs.drop nP) c1 lc1
+          else ⟨false, c1, lc1⟩
+        | .reflexive =>
+          match openPisAtFvarsFO (x.fvarTypeD.piBinders).1.length x.fvarTypeD (nP + i) with
+          | none => ⟨false, c1, lc1⟩
+          | some p =>
+            let afvs := p.1
+            let body := p.2
+            let bArgs := body.getAppArgsFast
+            if !Nat.beq afvs.length 0 &&
+                exprEqFO body.getAppFn (Expr.const T (levelParamsToLevels lps)) &&
+                exprListEqFO (bArgs.take nP) fvsP &&
+                Nat.beq bArgs.length (nP + nIdx) &&
+                !anyFvarTypeDMentionsFvar (nP + i) (xFvs.drop (i + 1)) &&
+                !mentionsFvarFO (nP + i) xrest then
+              match hAllFvarTypeDResolveShallowC ctx limit afvs c1 lc1 with
+              | ⟨false, c2, lc2⟩ => ⟨false, c2, lc2⟩
+              | ⟨true, c2, lc2⟩ => hAllExprsResolveShallowC ctx limit (bArgs.drop nP) c2 lc2
+            else ⟨false, c1, lc1⟩
+        | .negative => ⟨false, c1, lc1⟩
+        | .unsupported => ⟨false, c1, lc1⟩
+
+def nativeOpenedOkH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Key md)
+    (lps : List LevelParam) (nP nIdx : Nat) (cty : Expr md) (nF : Nat) (ks : List RecFieldKind)
+    (cache : CheckCache md) (lc : LiftCache md) : BoolCacheLcRes md :=
+  match openPisAtFvarsFO nP cty 0 with
+  | none => ⟨false, cache, lc⟩
+  | some p =>
+    match openPisAtFvarsFO nF p.2 nP with
+    | none => ⟨false, cache, lc⟩
+    | some q =>
+      match hAllExprsResolveShallowC ctx limit (q.2.getAppArgsFast.drop nP) cache lc with
+      | ⟨false, c1, lc1⟩ => ⟨false, c1, lc1⟩
+      | ⟨true, c1, lc1⟩ =>
+        nativeOpenedFieldsOkH ctx limit T lps nP nIdx p.1 q.1 q.2 ks nF c1 lc1
+
+def nativeFieldsOkAtH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Key md)
+    (lps : List LevelParam) (nP nIdx : Nat) (ctorsA : List (ConstantVal md × Nat))
+    (kinds : List (List RecFieldKind)) :
+    Nat → CheckCache md → LiftCache md → BoolCacheLcRes md
+  | 0, cache, lc => ⟨true, cache, lc⟩
+  | j + 1, cache, lc =>
+    match nativeFieldsOkAtH ctx limit T lps nP nIdx ctorsA kinds j cache lc with
+    | ⟨false, c1, lc1⟩ => ⟨false, c1, lc1⟩
+    | ⟨true, c1, lc1⟩ =>
+      match ctorsA[j]? with
+      | none => ⟨false, c1, lc1⟩
+      | some cA =>
+        match kinds[j]? with
+        | none => ⟨false, c1, lc1⟩
+        | some ks =>
+          if !Nat.beq ks.length cA.2 then ⟨false, c1, lc1⟩
+          else nativeOpenedOkH ctx limit T lps nP nIdx cA.1.type cA.2 ks c1 lc1
+
+def nativeFieldsOkH {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (T : Key md)
+    (lps : List LevelParam) (nP nIdx : Nat) (ctorsA : List (ConstantVal md × Nat))
+    (kinds : List (List RecFieldKind)) (cache : CheckCache md) (lc : LiftCache md) :
+    BoolCacheLcRes md :=
+  if !Nat.beq ctorsA.length kinds.length then ⟨false, cache, lc⟩
+  else nativeFieldsOkAtH ctx limit T lps nP nIdx ctorsA kinds ctorsA.length cache lc
+
+def installSumCtorsH {md : Mode} (nP : Nat) :
+    List (CtorCheckedH md) → FinalHEnv md → Nat → Env md → FinalTrie md →
+    SilentM md (InstallCtorsRes md)
+  | [], ctx, limit, env, indTrie => .ok ⟨ctx.refreshCaps limit, limit, env, indTrie⟩
+  | c :: cs, ctx, limit, env, indTrie =>
+    if (ctx.indexedFind? limit c.cv.name).isSome then .error ()
+    else
+      let limit' := limit + 1
+      let ci : ConstantInfo md := .ctorInfo c.cv nP c.nF
+      let hci : HConstInfo md := .ctorInfo ⟨c.cv.name, c.cv.levelParams, c.typeH⟩ nP c.nF
+      let ctx' := ctx.insertSlot (UInt32.ofNat limit') hci
+      installSumCtorsH nP cs ctx' limit' ⟨ci :: env.consts⟩ (indTrie.overlay ci)
+
+def checkNativeRulesCached {md : Mode} (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (rlps : List LevelParam) (T : Key md) (lps : List LevelParam)
+    (elim : LevelParam) (large : Bool) (nP nIdx : Nat) (tty : Expr md)
+    (ctors : List (Key md × Nat × Expr md × List Nat))
+    (recC : Key md) (rlvls : List Level) :
+    Nat → Nat → CheckCache md → LiftCache md → SilentM md (NativeRulesRes md)
+  | 0, _, cache, lc => .ok ⟨[], cache, lc⟩
+  | k + 1, j, cache, lc =>
+    match structRecRhsRFast T lps elim large nP nIdx tty ctors recC rlvls j with
+    | none => .error ()
+    | some rhs =>
+      let (rhsH, lc1, c1) := hLiftExprIC rhs lc cache
+      if !(hAllLevelParamsDefined rlps rhsH && HExpr.looseBVarsBounded 0 rhsH && !HExpr.hasFvar rhsH) then
+        .error ()
+      else
+        let ⟨okRes, c2⟩ := hConstsResolveAtAllowC ctx₂ limit₂ recC rhsH c1
+        if !okRes then .error ()
+        else
+          match checkNativeRulesCached ctx₂ limit₂ rlps T lps elim large nP nIdx tty ctors
+              recC rlvls k (j + 1) c2 lc1 with
+          | .error _ => .error ()
+          | .ok rr => .ok ⟨rhs :: rr.rhss, rr.cache, rr.lc⟩
+
+/-- Cached recursor check matching `NativeRecRunJ` directly (skips redundant `infer recTy` +
+`ensureSort` over giant structure/class recursor types, and uses `hexprEqFO` O(1) fast-path!). -/
+def checkNativeRecCached {md : Mode} (fuel : Nat) (pre : Bool) (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (p : NativeParts md) (cvTa : ConstantVal md) (ctorsA : List (ConstantVal md × Nat))
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (NativeRecRes md) :=
+  if !(nativeRecLpsOkFO p.toInductiveShape && p.recPinned) then .error ()
+  else
+    match checkConstantValCached fuel pre ctx₂ limit₂ p.cvR cache lc uc with
+    | .error _ => .error ()
+    | .ok r0 =>
+      let T := p.cvT.name
+      let lps := p.cvT.levelParams
+      let ctors := nativeCtors4FO ctorsA p.kinds
+      match structRecTyRFast T lps p.elim p.large p.nP p.nIdx cvTa.type ctors with
+      | none => .error ()
+      | some recTy =>
+        let (recTyH, lc1, c1) := hLiftExprIC recTy r0.lc r0.cache
+        if !(hAllLevelParamsDefined p.cvR.levelParams recTyH &&
+            HExpr.looseBVarsBounded 0 recTyH && !HExpr.hasFvar recTyH) then
+          .error ()
+        else
+          let ⟨okRes, c1a⟩ := hConstsResolveAtC ctx₂ limit₂ recTyH c1
+          if !okRes then .error ()
+          else
+            let deqRes : CacheBoolRes md :=
+              if hexprEqFO r0.typeH recTyH then .ok true c1a
+              else isDefEqCached fuel ctx₂ 0 r0.typeH recTyH c1a
+            match deqRes with
+            | .ok true c2 =>
+              let cvRa : ConstantVal md := ⟨p.cvR.name, p.cvR.levelParams, recTy⟩
+              match checkNativeRulesCached ctx₂ limit₂ p.cvR.levelParams T lps p.elim p.large
+                  p.nP p.nIdx cvTa.type ctors p.cvR.name (levelParamsToLevels p.cvR.levelParams)
+                  ctors.length 0 c2 lc1 with
+              | .error _ => .error ()
+              | .ok rr => .ok ⟨cvRa, recTyH, rr.rhss, rr.cache, rr.lc, r0.uc⟩
+            | .ok false _ => .error ()
+            | .err => .error ()
+
+def liftCheckProjBodiesGo {md : Mode} (ctx : FinalHEnv md) (limit : Nat)
+    (lps : List LevelParam) (nP : Nat) (src : Array (Expr md)) :
+    Nat → Nat → Array (HExpr md) → CheckCache md → LiftCache md → ProjBodiesLiftRes md
+  | 0, _, acc, cache, lc => ⟨true, acc, cache, lc⟩
+  | rem + 1, i, acc, cache, lc =>
+    let b := src.getD i (.bvar 0)
+    let (bH, lc1, c1) := hLiftExprIC b lc cache
+    if !(!HExpr.hasFvar bH && hAllLevelParamsDefined lps bH && HExpr.looseBVarsBounded (nP + 1) bH) then
+      ⟨false, acc, c1, lc1⟩
+    else
+      let ⟨okRes, c2⟩ := hConstsResolveAtC ctx limit bH c1
+      if !okRes then ⟨false, acc, c2, lc1⟩
+      else liftCheckProjBodiesGo ctx limit lps nP src rem (i + 1) (acc.push bH) c2 lc1
+
+def checkStructProjTableCached {md : Mode} (T C : Key md) (lps : List LevelParam)
+    (nP nF : Nat) (resSort : Level) (guards : List Level) (off : Nat) (cvCa : ConstantVal md)
+    (ctx₃ : FinalHEnv md) (limit₃ : Nat) (env₃ : Env md) (indTrie₃ : FinalTrie md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (CachedCheckState md) :=
+  match structProjBodiesFO T nP nF cvCa.type with
+  | none => .error ()
+  | some bodies =>
+    if !Nat.beq bodies.size nF then .error ()
+    else if !allProjFnFreeH ctx₃ limit₃ T nF then .error ()
+    else if ctx₃.hasAt limit₃ (projTableName T) then .error ()
+    else
+      let init := ((Array.emptyWithCapacity nF).push HExpr.dummy).pop
+      let r := liftCheckProjBodiesGo ctx₃ limit₃ lps nP bodies nF 0 init cache lc
+      if !r.ok then .error ()
+      else
+        let tbl : ProjTable md := ⟨T, lps, nP, C, nF, resSort, bodies, guards, off⟩
+        let htbl : HProjTable md := ⟨T, lps, nP, C, nF, resSort, r.bodies, guards, off⟩
+        let ci : ConstantInfo md := .projInfo tbl
+        let hci : HConstInfo md := .projInfo htbl
+        let limit₄ := limit₃ + 1
+        let ctx₄ := (ctx₃.insertSlot (UInt32.ofNat limit₄) hci).refreshCaps limit₄
+        .ok ⟨ctx₄, limit₄, ⟨ci :: env₃.consts⟩, indTrie₃.overlay ci, r.cache, r.lc, uc⟩
+
+def checkNativeTableCached {md : Mode} (p : NativeParts md)
+    (ctorsA : List (ConstantVal md × Nat)) (sortss : List (List Level))
+    (ctx₃ : FinalHEnv md) (limit₃ : Nat) (env₃ : Env md) (indTrie₃ : FinalTrie md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (CachedCheckState md) :=
+  match ctorsA with
+  | [] => .ok ⟨ctx₃, limit₃, env₃, indTrie₃, cache, lc, uc⟩
+  | cA :: restC =>
+    match restC with
+    | _ :: _ => .ok ⟨ctx₃, limit₃, env₃, indTrie₃, cache, lc, uc⟩
+    | [] =>
+      match sortss with
+      | [] => .ok ⟨ctx₃, limit₃, env₃, indTrie₃, cache, lc, uc⟩
+      | sorts :: restS =>
+        match restS with
+        | _ :: _ => .ok ⟨ctx₃, limit₃, env₃, indTrie₃, cache, lc, uc⟩
+        | [] =>
+          if Nat.beq p.nIdx 0 then
+            checkStructProjTableCached p.cvT.name cA.1.name p.cvT.levelParams p.nP cA.2 p.resSort
+              (structProjGuardsFO cA.1.type p.nP cA.2 sorts) 1 cA.1
+              ctx₃ limit₃ env₃ indTrie₃ cache lc uc
+          else .ok ⟨ctx₃, limit₃, env₃, indTrie₃, cache, lc, uc⟩
+
+def checkNativeTailCached {md : Mode} (fuel : Nat) (pre : Bool) (limit₀ : Nat)
+    (ctx₁ : FinalHEnv md) (limit₁ : Nat) (env₁ : Env md) (indTrie₁ : FinalTrie md)
+    (cvTa : ConstantVal md) (p : NativeParts md) (ctorsH : List (CtorCheckedH md))
+    (ctorsA : List (ConstantVal md × Nat)) (sortss : List (List Level))
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (CachedCheckState md) :=
+  if p.large && !p.resSort.isNeverZero && decide (2 ≤ p.ctors.length) then .error ()
+  else
+    match openPisAtFvarsFO (p.nP + p.nIdx) cvTa.type 0 with
+    | none => .error ()
+    | some tq =>
+      match checkStructFieldSortsICached fuel ctx₁ limit₁ true false p.resSort p.nP
+          (tq.1.drop p.nP) [] p.nIdx cache lc with
+      | .error _ => .error ()
+      | .ok rIdx =>
+        let rNF := nativeFieldsOkH ctx₁ limit₀ p.cvT.name p.cvT.levelParams p.nP p.nIdx
+          ctorsA p.kinds rIdx.cache rIdx.lc
+        if !rNF.ok then .error ()
+        else if !nativeRulesOkFast p.cvR.name (levelParamsToLevels p.cvR.levelParams) .never
+            p.nP p.ctors.length ctorsA p.kinds p.rhss p.cvR.type then .error ()
+        else
+          match installSumCtorsH p.nP ctorsH ctx₁ limit₁ env₁ indTrie₁ with
+          | .error _ => .error ()
+          | .ok inst =>
+            let ctx₂ := inst.ctx
+            let limit₂ := inst.limit
+            let env₂ := inst.env
+            let indTrie₂ := inst.indTrie
+            match checkNativeRecCached fuel pre ctx₂ limit₂ p cvTa ctorsA rNF.cache rNF.lc uc with
+            | .error _ => .error ()
+            | .ok rRec =>
+              if !allRecRulePlain rRec.cvRa.type p.majorIdx p.rulePrefix p.nP ctorsA then
+                .error ()
+              else
+                let rules := sumRulesH ctx₂ limit₂ rRec.cvRa.name p.nP p.majorIdx p.rulePrefix
+                  rRec.cvRa.type ctorsA rRec.rhss
+                let recCi : ConstantInfo md := .recInfo rRec.cvRa p.majorIdx p.rulePrefix rules
+                let (hrules, lc3) := hLiftRecRulesMemo rules rRec.lc
+                let recHci : HConstInfo md :=
+                  .recInfo ⟨rRec.cvRa.name, rRec.cvRa.levelParams, rRec.recTyH⟩
+                    p.majorIdx p.rulePrefix hrules
+                let limit₃ := limit₂ + 1
+                let ctx₃ := (ctx₂.insertSlot (UInt32.ofNat limit₃) recHci).refreshCaps limit₃
+                checkNativeTableCached p ctorsA sortss ctx₃ limit₃
+                  ⟨recCi :: env₂.consts⟩ (indTrie₂.overlay recCi) rRec.cache lc3 rRec.uc
+
+/-- Cached direct-fixpoint native inductive checker operating over `(FinalHEnv, CheckCache)`:
+runs `checkSumIndPreCached`, `checkSumCtorsCached`, `checkStructDomsAtCached`,
+`checkStructFieldSortsICached`, `checkNativeRecCached`, and `checkNativeTableCached` with
+warm `CheckCache` + `LiftCache` + `UnliftCache`, proving `DeclNativeRunJ` directly! -/
+def checkNativeCached {md : Mode} (fuel : Nat) (pre : Bool)
+    (st : CachedCheckState md) (p₀ : NativeParts md) : SilentM md (CachedCheckState md) :=
+  match st with
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+    if !keysNodupFO (mapCtorNames p₀.ctors) then .error ()
+    else if Nat.ble 1073741823 (limit + p₀.ctors.length + 3) then .error ()
+    else
+      match checkSumIndPreCached fuel pre ctx limit p₀.toInductiveShape cache lc uc with
+      | .error _ => .error ()
+      | .ok rInd =>
+        let p₁ := rInd.p₁
+        let pC := p₀.complete p₁
+        let isRec0 := nativeRawRecFO p₀
+        let caps0 := nativeCapsAtFO p₁ isRec0
+        let indCi0 : ConstantInfo md := .indInfo rInd.cvTa caps0
+        let indHci0 : HConstInfo md :=
+          .indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩ caps0
+        let limit₁ := limit + 1
+        let ctx₁ := (ctx.insertSlot (UInt32.ofNat limit₁) indHci0).refreshCaps limit₁
+        match openPisAtFvarsFO pC.nP rInd.cvTa.type 0 with
+        | none => .error ()
+        | some tq =>
+          let tDoms := mapFvarTypeD tq.1
+          match checkSumCtorsCached fuel pre ctx₁ limit₁ pC.cvT.name pC.cvT.levelParams
+              pC.nP pC.nIdx pC.resSort pC.isProp pC.large tDoms pC.ctors
+              rInd.cache rInd.lc rInd.uc with
+          | .error _ => .error ()
+          | .ok rCt =>
+            let ctorsA := mapCtorCheckedToVal rCt.ctorsH
+            match classifyFixKindsFast pC.cvT.name pC.cvT.levelParams pC.nP pC.nIdx ctorsA with
+            | .error _ => .error ()
+            | .ok kinds =>
+              let p := pC.withKinds kinds
+              if indCapsEqFO (nativeCapsFO p) caps0 then
+                checkNativeTailCached fuel pre limit ctx₁ limit₁
+                  ⟨indCi0 :: env.consts⟩ (indTrie.overlay indCi0)
+                  rInd.cvTa p rCt.ctorsH ctorsA rCt.sortss rCt.cache rCt.lc rCt.uc
+              else
+                let isRec1 := nativeIsRecFO kinds
+                let caps1 := nativeCapsAtFO p₁ isRec1
+                let indCi1 : ConstantInfo md := .indInfo rInd.cvTa caps1
+                let indHci1 : HConstInfo md :=
+                  .indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩ caps1
+                let ctx₁' := (ctx₁.insertSlot (UInt32.ofNat limit₁) indHci1).refreshCaps limit₁
+                let retryCache := CheckCache.empty 512 1024 1024 256
+                match checkSumCtorsCached fuel pre ctx₁' limit₁ pC.cvT.name pC.cvT.levelParams
+                    pC.nP pC.nIdx pC.resSort pC.isProp pC.large tDoms pC.ctors
+                    retryCache rCt.lc rCt.uc with
+                | .error _ => .error ()
+                | .ok rCt' =>
+                  let ctorsA' := mapCtorCheckedToVal rCt'.ctorsH
+                  match classifyFixKindsFast pC.cvT.name pC.cvT.levelParams pC.nP pC.nIdx ctorsA' with
+                  | .error _ => .error ()
+                  | .ok kinds' =>
+                    let p' := pC.withKinds kinds'
+                    if indCapsEqFO (nativeCapsFO p') caps1 then
+                      checkNativeTailCached fuel pre limit ctx₁' limit₁
+                        ⟨indCi1 :: env.consts⟩ (indTrie.overlay indCi1)
+                        rInd.cvTa p' rCt'.ctorsH ctorsA' rCt'.sortss rCt'.cache rCt'.lc rCt'.uc
+                    else .error ()
+
+/-! ## Cached modeled inductive checker (`checkModeledCached`) over `FinalHEnv` + `CheckCache` -/
+
+structure ModeledMembersRes (md : Mode) where
+  ctx     : FinalHEnv md
+  limit   : Nat
+  env     : Env md
+  indTrie : FinalTrie md
+  cache   : CheckCache md
+  lc      : LiftCache md
+  uc      : UnliftCache md
+
+structure ProvisionedRecH (md : Mode) where
+  slot  : Nat
+  cvA   : ConstantVal md
+  typeH : HExpr md
+  mI    : Nat
+  rP    : Nat
+  rules : List (RecRule md)
+
+structure ProvisionRecsRes (md : Mode) where
+  ctxSelf   : FinalHEnv md
+  limitSelf : Nat
+  envSelf   : Env md
+  checked   : List (ProvisionedRecH md)
+  cache     : CheckCache md
+  lc        : LiftCache md
+  uc        : UnliftCache md
+
+structure IotaRuleRes (md : Mode) where
+  rule  : RecRule md
+  cache : CheckCache md
+  lc    : LiftCache md
+  uc    : UnliftCache md
+
+structure IotaRulesRes (md : Mode) where
+  rules : List (RecRule md)
+  cache : CheckCache md
+  lc    : LiftCache md
+  uc    : UnliftCache md
+
+structure IotaFireRes (md : Mode) where
+  fire  : RecRuleFire md
+  cache : CheckCache md
+  lc    : LiftCache md
+
+structure CheckedModeledRecH (md : Mode) where
+  slot  : Nat
+  cvA   : ConstantVal md
+  typeH : HExpr md
+  mI    : Nat
+  rP    : Nat
+  rules : List (RecRule md)
+
+structure CheckedModeledRecsRes (md : Mode) where
+  recs  : List (CheckedModeledRecH md)
+  lc    : LiftCache md
+  uc    : UnliftCache md
+
+structure NestedShapeRes (md : Mode) where
+  ok    : Bool
+  lvls  : List Level
+  pins  : List (Expr md)
+  cache : CheckCache md
+  lc    : LiftCache md
+
+def hFindCVAt {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (k : Key md) :
+    Option (HConstantVal md) :=
+  match ctx.indexedFind? limit k with
+  | some hci => some hci.toConstantVal
+  | none => none
+
+def checkDefEqListCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit depth : Nat) :
+    List (Expr md) → List (Expr md) → CheckCache md → LiftCache md →
+    SilentM md (CacheLcRes md)
+  | [], [], cache, lc => .ok ⟨cache, lc⟩
+  | a :: as, b :: bs, cache, lc =>
+    if exprEqFO a b then checkDefEqListCached fuel ctx limit depth as bs cache lc
+    else
+      let (aH, lc1, c1) := hLiftExprIC a lc cache
+      let (bH, lc2, c2) := hLiftExprIC b lc1 c1
+      let ⟨okA, c2a⟩ := hConstsResolveAtC ctx limit aH c2
+      if !okA then .error ()
+      else
+        let ⟨okB, c2b⟩ := hConstsResolveAtC ctx limit bH c2a
+        if !okB then .error ()
+        else
+          match isDefEqCached fuel ctx depth aH bH c2b with
+          | .ok true c3 => checkDefEqListCached fuel ctx limit depth as bs c3 lc2
+          | .ok false _ => .error ()
+          | .err => .error ()
+  | _, _, _, _ => .error ()
+
+def checkTypedListCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit depth : Nat) :
+    List (Expr md) → List (Expr md) → CheckCache md → LiftCache md →
+    SilentM md (CacheLcRes md)
+  | [], [], cache, lc => .ok ⟨cache, lc⟩
+  | a :: as, t :: ts, cache, lc =>
+    let (aH, lc1, c1) := hLiftExprIC a lc cache
+    let (tH, lc2, c2) := hLiftExprIC t lc1 c1
+    let ⟨okA, c2a⟩ := hConstsResolveAtC ctx limit aH c2
+    if !okA then .error ()
+    else
+      let ⟨okT, c2b⟩ := hConstsResolveAtC ctx limit tH c2a
+      if !okT then .error ()
+      else
+        match inferCached fuel ctx depth aH c2b with
+        | .err => .error ()
+        | .ok tyH c3 =>
+          match isDefEqCached fuel ctx depth tyH tH c3 with
+          | .ok true c4 => checkTypedListCached fuel ctx limit depth as ts c4 lc2
+          | .ok false _ => .error ()
+          | .err => .error ()
+  | _, _, _, _ => .error ()
+
+def checkAnnotListCached {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (limit depth : Nat) :
+    List (Expr md) → CheckCache md → LiftCache md → SilentM md (CacheLcRes md)
+  | [], cache, lc => .ok ⟨cache, lc⟩
+  | a :: as, cache, lc =>
+    let (aH, lc1, c1) := hLiftExprIC a lc cache
+    let ⟨okA, c1a⟩ := hConstsResolveAtC ctx limit aH c1
+    if !okA then .error ()
+    else
+      match annotateCached fuel ctx false depth aH c1a with
+      | .err => .error ()
+      | .ok aA c2 =>
+        if hexprEqFO aA aH then checkAnnotListCached fuel ctx limit depth as c2 lc1
+        else .error ()
+
+def checkIotaSidesTyCached {md : Mode} (fuel : Nat) (ctxSelf : FinalHEnv md)
+    (limitSelf depth : Nat) (alphaS lhsS rhsS : Expr md)
+    (cache : CheckCache md) (lc : LiftCache md) : SilentM md (CacheLcRes md) :=
+  let (alphaH, lc1, c1) := hLiftExprIC alphaS lc cache
+  let (lhsH, lc2, c2) := hLiftExprIC lhsS lc1 c1
+  let (rhsH, lc3, c3) := hLiftExprIC rhsS lc2 c2
+  let ⟨okA, c3a⟩ := hConstsResolveAtC ctxSelf limitSelf alphaH c3
+  if !okA then .error ()
+  else
+    let ⟨okL, c3b⟩ := hConstsResolveAtC ctxSelf limitSelf lhsH c3a
+    if !okL then .error ()
+    else
+      let ⟨okR, c3c⟩ := hConstsResolveAtC ctxSelf limitSelf rhsH c3b
+      if !okR then .error ()
+      else
+        match inferCached fuel ctxSelf depth lhsH c3c with
+        | .err => .error ()
+        | .ok tl c4 =>
+          match isDefEqCached fuel ctxSelf depth tl alphaH c4 with
+          | .ok true c5 =>
+            match inferCached fuel ctxSelf depth rhsH c5 with
+            | .err => .error ()
+            | .ok tr c6 =>
+              match isDefEqCached fuel ctxSelf depth tr alphaH c6 with
+              | .ok true c7 => .ok ⟨c7, lc3⟩
+              | .ok false _ => .error ()
+              | .err => .error ()
+          | .ok false _ => .error ()
+          | .err => .error ()
+
+def allNestedPinsOkH {md : Mode} (ctxSelf : FinalHEnv md) (limitSelf rP : Nat)
+    (lps : List LevelParam) :
+    List (Expr md) → CheckCache md → LiftCache md → BoolCacheLcRes md
+  | [], cache, lc => ⟨true, cache, lc⟩
+  | p :: rest, cache, lc =>
+    let (pH, lc1, c1) := hLiftExprIC p lc cache
+    if !(!HExpr.hasFvar pH && HExpr.looseBVarsBounded rP pH && hAllLevelParamsDefined lps pH) then
+      ⟨false, c1, lc1⟩
+    else
+      let ⟨okR, c2⟩ := hConstsResolveAtC ctxSelf limitSelf pH c1
+      if !okR then ⟨false, c2, lc1⟩
+      else allNestedPinsOkH ctxSelf limitSelf rP lps rest c2 lc1
+
+def nestedRuleShapeH {md : Mode} (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (ctxSelf : FinalHEnv md) (limitSelf : Nat) (cvName : Key md)
+    (lps : List LevelParam) (tyA : Expr md) (mI rP cnP j : Nat)
+    (cache : CheckCache md) (lc : LiftCache md) : NestedShapeRes md :=
+  if ctx₂.hasAt limit₂ (auxKey (auxKey cvName .model) (.iota j)) && decide (rP ≤ mI) then
+    match stripPisFO mI tyA with
+    | none => ⟨false, [], [], cache, lc⟩
+    | some p =>
+      match p.2 with
+      | .forallE dom _ _ =>
+        match dom.getAppFn with
+        | .const _D lvls =>
+          let args := dom.getAppArgsFast
+          let k := mI - rP
+          let pins := mapLowerBVars k 0 (args.take cnP)
+          if Nat.beq args.length (cnP + k) &&
+              exprListEqFO (args.take cnP) (mapLiftLooseBVars k 0 pins) &&
+              exprListEqFO (args.drop cnP) (mkBVarDesc k) &&
+              allLevelsParamsDefined lps lvls then
+            let rp := allNestedPinsOkH ctxSelf limitSelf rP lps pins cache lc
+            if rp.ok then ⟨true, lvls, pins, rp.cache, rp.lc⟩
+            else ⟨false, [], [], rp.cache, rp.lc⟩
+          else ⟨false, [], [], cache, lc⟩
+        | .bvar _ => ⟨false, [], [], cache, lc⟩ | .fvar _ _ => ⟨false, [], [], cache, lc⟩
+        | .sort _ => ⟨false, [], [], cache, lc⟩ | .app _ _ => ⟨false, [], [], cache, lc⟩
+        | .lam _ _ _ => ⟨false, [], [], cache, lc⟩ | .forallE _ _ _ => ⟨false, [], [], cache, lc⟩
+        | .letE _ _ _ _ => ⟨false, [], [], cache, lc⟩ | .lit _ => ⟨false, [], [], cache, lc⟩
+        | .proj _ _ _ => ⟨false, [], [], cache, lc⟩
+      | .bvar _ => ⟨false, [], [], cache, lc⟩ | .fvar _ _ => ⟨false, [], [], cache, lc⟩
+      | .sort _ => ⟨false, [], [], cache, lc⟩ | .const _ _ => ⟨false, [], [], cache, lc⟩
+      | .app _ _ => ⟨false, [], [], cache, lc⟩ | .lam _ _ _ => ⟨false, [], [], cache, lc⟩
+      | .letE _ _ _ _ => ⟨false, [], [], cache, lc⟩ | .lit _ => ⟨false, [], [], cache, lc⟩
+      | .proj _ _ _ => ⟨false, [], [], cache, lc⟩
+  else ⟨false, [], [], cache, lc⟩
+
+def checkIotaThmCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (ctxSelf : FinalHEnv md) (limitSelf : Nat) (blockNames : List (Key md))
+    (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
+    (mI rP j : Nat) (r : RecRule md) (cvj : ConstantVal md)
+    (cnP cnF : Nat) (rhsA : Expr md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (CacheLcRes md × UnliftCache md) :=
+  match hFindCVAt ctx₂ limit₂ (auxKey (auxKey cvName .model) (.iota j)) with
+  | none => .error ()
+  | some cvtH =>
+    if !natListEqFO cvtH.levelParams lps then .error ()
+    else
+      let (cvtTy, uc1) := hToExprMemo cvtH.type uc
+      let depth := rP + cnF
+      match openPisAtFvarsFO depth cvtTy 0 with
+      | none => .error ()
+      | some p0 =>
+        let fvs := p0.1
+        let tbody := p0.2
+        let targs := tbody.getAppArgsFast
+        if !(isEqHeadFO tbody.getAppFn && Nat.beq targs.length 3) then .error ()
+        else
+          let lhsS := targs.getD 1 (.bvar 0)
+          let rhsS := targs.getD 2 (.bvar 0)
+          let xFvs := fvs.drop rP
+          let largs := lhsS.getAppArgsFast
+          if !(exprEqFO lhsS.getAppFn
+                (Expr.const (renameKeyBlock blockNames cvName) (levelParamsToLevels lps)) &&
+              Nat.beq largs.length (mI + 1) &&
+              exprListEqFO (largs.take rP) (fvs.take rP) &&
+              exprEqFO (largs.getLastD (.bvar 0))
+                (Expr.mkAppN
+                  (.const (renameKeyBlock blockNames r.ctor) (levelParamsToLevels cvj.levelParams))
+                  (fvs.take cnP ++ xFvs)) &&
+              ctorTeleOkFO cvj.type (cnP + cnF)) then .error ()
+          else
+            match instPisAtFO (fvs.take cnP ++ xFvs) (renameConstsBlock blockNames cvj.type) with
+            | none => .error ()
+            | some p1 =>
+              let cdoms := p1.1
+              let cres := p1.2
+              if !Nat.beq cres.getAppArgsFast.length (cnP + (mI - rP)) then .error ()
+              else
+                match checkDefEqListCached fuel ctxSelf limitSelf depth
+                    ((largs.drop rP).take (mI - rP)) (cres.getAppArgsFast.drop cnP) cache lc with
+                | .error _ => .error ()
+                | .ok r1 =>
+                  match checkDefEqListCached fuel ctxSelf limitSelf depth
+                      (mapFvarTypeD xFvs) (cdoms.drop cnP) r1.cache r1.lc with
+                  | .error _ => .error ()
+                  | .ok r2 =>
+                    match instPisAtFO (fvs.take rP) (renameConstsBlock blockNames tyA) with
+                    | none => .error ()
+                    | some p2 =>
+                      match checkDefEqListCached fuel ctxSelf limitSelf depth
+                          (mapFvarTypeD (fvs.take rP)) p2.1 r2.cache r2.lc with
+                      | .error _ => .error ()
+                      | .ok r3 =>
+                        match openPisAtFvarsFO rP tyA 0 with
+                        | none => .error ()
+                        | some p3 =>
+                          let fvsP := p3.1
+                          match instPisAtFO (fvsP.take cnP) cvj.type with
+                          | none => .error ()
+                          | some p4 =>
+                            match checkDefEqListCached fuel ctxSelf limitSelf depth
+                                (mapFvarTypeD (fvsP.take cnP)) p4.1 r3.cache r3.lc with
+                            | .error _ => .error ()
+                            | .ok r4 =>
+                              match openPisAtFvarsFO cnF p4.2 rP with
+                              | none => .error ()
+                              | some p5 =>
+                                let xFvsP := p5.1
+                                match instLamsAtFO (fvsP ++ xFvsP) rhsA with
+                                | none => .error ()
+                                | some p6 =>
+                                  match checkDefEqListCached fuel ctxSelf limitSelf depth
+                                      (mapFvarTypeD (fvsP ++ xFvsP)) p6.1 r4.cache r4.lc with
+                                  | .error _ => .error ()
+                                  | .ok r5 =>
+                                    let rhsApplied :=
+                                      Expr.mkAppN (renameConstsBlock blockNames rhsA) fvs
+                                    let (rhsSH, lcA, cA) := hLiftExprIC rhsS r5.lc r5.cache
+                                    let (rhsAH, lcB, cB) := hLiftExprIC rhsApplied lcA cA
+                                    let ⟨ok1, cB1⟩ := hConstsResolveAtC ctxSelf limitSelf rhsSH cB
+                                    if !ok1 then .error ()
+                                    else
+                                      let ⟨ok2, cB2⟩ := hConstsResolveAtC ctxSelf limitSelf rhsAH cB1
+                                      if !ok2 then .error ()
+                                      else
+                                        match isDefEqCached fuel ctxSelf depth rhsSH rhsAH cB2 with
+                                        | .ok true c6 =>
+                                          match checkIotaSidesTyCached fuel ctxSelf limitSelf depth
+                                              (targs.getD 0 (.bvar 0)) lhsS rhsS c6 lcB with
+                                          | .error _ => .error ()
+                                          | .ok r7 => .ok (r7, uc1)
+                                        | .ok false _ => .error ()
+                                        | .err => .error ()
+
+def checkIotaThmNCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (ctxSelf : FinalHEnv md) (limitSelf : Nat) (blockNames : List (Key md))
+    (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
+    (mI rP j : Nat) (r : RecRule md) (cvj : ConstantVal md)
+    (cnP cnF : Nat) (rhsA : Expr md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (IotaFireRes md × UnliftCache md) :=
+  let ns := nestedRuleShapeH ctx₂ limit₂ ctxSelf limitSelf cvName lps tyA mI rP cnP j cache lc
+  if !ns.ok then .error ()
+  else
+    let lvls := ns.lvls
+    let pins := ns.pins
+    match hFindCVAt ctx₂ limit₂ (auxKey (auxKey cvName .model) (.iota j)) with
+    | none => .error ()
+    | some cvtH =>
+      if !natListEqFO cvtH.levelParams lps then .error ()
+      else
+        let (cvtTy, uc1) := hToExprMemo cvtH.type uc
+        let depth := rP + cnF
+        match openPisAtFvarsFO depth cvtTy 0 with
+        | none => .error ()
+        | some p0 =>
+          let fvs := p0.1
+          let tbody := p0.2
+          let targs := tbody.getAppArgsFast
+          if !(isEqHeadFO tbody.getAppFn && Nat.beq targs.length 3) then .error ()
+          else
+            let lhsS := targs.getD 1 (.bvar 0)
+            let rhsS := targs.getD 2 (.bvar 0)
+            let xFvs := fvs.drop rP
+            let pinsF := mapInstSpineBlock blockNames (fvs.take rP) (rP - 1) pins
+            let largs := lhsS.getAppArgsFast
+            if !(exprEqFO lhsS.getAppFn
+                  (Expr.const (renameKeyBlock blockNames cvName) (levelParamsToLevels lps)) &&
+                Nat.beq largs.length (mI + 1) &&
+                exprListEqFO (largs.take rP) (fvs.take rP) &&
+                exprEqFO (largs.getLastD (.bvar 0))
+                  (Expr.mkAppN (.const (renameKeyBlock blockNames r.ctor) lvls) (pinsF ++ xFvs)) &&
+                ctorTeleOkFO cvj.type (cnP + cnF)) then .error ()
+            else
+              match instPisAtFO (pinsF ++ xFvs)
+                  (renameConstsBlock blockNames
+                    (exprInstLevelParamsFO cvj.levelParams lvls cvj.type)) with
+              | none => .error ()
+              | some p2 =>
+                let cdoms := p2.1
+                let cres := p2.2
+                if !Nat.beq cres.getAppArgsFast.length (cnP + (mI - rP)) then .error ()
+                else
+                  match checkDefEqListCached fuel ctxSelf limitSelf depth
+                      ((largs.drop rP).take (mI - rP)) (cres.getAppArgsFast.drop cnP)
+                      ns.cache ns.lc with
+                  | .error _ => .error ()
+                  | .ok r1 =>
+                    match checkDefEqListCached fuel ctxSelf limitSelf depth
+                        (mapFvarTypeD xFvs) (cdoms.drop cnP) r1.cache r1.lc with
+                    | .error _ => .error ()
+                    | .ok r2 =>
+                      match instPisAtFO (fvs.take rP) (renameConstsBlock blockNames tyA) with
+                      | none => .error ()
+                      | some p3 =>
+                        match checkDefEqListCached fuel ctxSelf limitSelf depth
+                            (mapFvarTypeD (fvs.take rP)) p3.1 r2.cache r2.lc with
+                        | .error _ => .error ()
+                        | .ok r3 =>
+                          match openPisAtFvarsFO rP tyA 0 with
+                          | none => .error ()
+                          | some p4 =>
+                            let fvsP := p4.1
+                            let pinsP := mapInstSpinePlain (fvsP.take rP) (rP - 1) pins
+                            match checkAnnotListCached fuel ctxSelf limitSelf depth
+                                pinsP r3.cache r3.lc with
+                            | .error _ => .error ()
+                            | .ok r3a =>
+                              match instPisAtFO pinsP
+                                  (exprInstLevelParamsFO cvj.levelParams lvls cvj.type) with
+                              | none => .error ()
+                              | some p5 =>
+                                match checkTypedListCached fuel ctxSelf limitSelf depth
+                                    pinsP p5.1 r3a.cache r3a.lc with
+                                | .error _ => .error ()
+                                | .ok r4 =>
+                                  match openPisAtFvarsFO cnF p5.2 rP with
+                                  | none => .error ()
+                                  | some p6 =>
+                                    let xFvsP := p6.1
+                                    let crest2P := p6.2
+                                    if !Nat.beq crest2P.getAppArgsFast.length (cnP + (mI - rP)) then
+                                      .error ()
+                                    else
+                                      match instLamsAtFO (fvsP ++ xFvsP) rhsA with
+                                      | none => .error ()
+                                      | some p7 =>
+                                        match checkDefEqListCached fuel ctxSelf limitSelf depth
+                                            (mapFvarTypeD (fvsP ++ xFvsP)) p7.1 r4.cache r4.lc with
+                                        | .error _ => .error ()
+                                        | .ok r5 =>
+                                          let rhsApplied :=
+                                            Expr.mkAppN (renameConstsBlock blockNames rhsA) fvs
+                                          let (rhsSH, lcA, cA) := hLiftExprIC rhsS r5.lc r5.cache
+                                          let (rhsAH, lcB, cB) := hLiftExprIC rhsApplied lcA cA
+                                          let ⟨ok1, cB1⟩ := hConstsResolveAtC ctxSelf limitSelf rhsSH cB
+                                          if !ok1 then .error ()
+                                          else
+                                            let ⟨ok2, cB2⟩ := hConstsResolveAtC ctxSelf limitSelf rhsAH cB1
+                                            if !ok2 then .error ()
+                                            else
+                                              match isDefEqCached fuel ctxSelf depth rhsSH rhsAH cB2 with
+                                              | .ok true c6 =>
+                                                match checkIotaSidesTyCached fuel ctxSelf limitSelf depth
+                                                    (targs.getD 0 (.bvar 0)) lhsS rhsS c6 lcB with
+                                                | .error _ => .error ()
+                                                | .ok r7 => .ok (⟨.nested lvls pins, r7.cache, r7.lc⟩, uc1)
+                                              | .ok false _ => .error ()
+                                              | .err => .error ()
+
+def checkIotaRuleCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (ctxSelf : FinalHEnv md) (limitSelf : Nat) (blockNames : List (Key md))
+    (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
+    (mI rP j : Nat) (r : RecRule md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (IotaRuleRes md) :=
+  match ctx₂.indexedFind? limit₂ r.ctor with
+  | none => .error ()
+  | some hci =>
+    match hci with
+    | .ctorInfo cvjH cnP cnF =>
+      if !Nat.beq r.nfields cnF then .error ()
+      else
+        let (rhsH, lc1, c1) := hLiftExprIC r.rhs lc cache
+        if !(HExpr.looseBVarsBounded 0 rhsH && !HExpr.hasFvar rhsH) then .error ()
+        else
+          let ⟨okR0, c1a⟩ := hConstsResolveAtC ctxSelf limitSelf rhsH c1
+          if !okR0 then .error ()
+          else
+            match annotateCached fuel ctxSelf false 0 rhsH c1a with
+            | .err => .error ()
+            | .ok rhsAH c2 =>
+              if !hAllLevelParamsDefined lps rhsAH then .error ()
+              else
+                let (rhsA, uc1) := hUnliftIfChanged r.rhs rhsH rhsAH uc
+                if !(stripLamsFO (rP + cnF) rhsA).isSome then .error ()
+                else
+                  match inferCached fuel ctxSelf 0 rhsAH c2 with
+                  | .err => .error ()
+                  | .ok _ c3 =>
+                    let (cvjTy, uc2) := hToExprMemo cvjH.type uc1
+                    let cvj : ConstantVal md := ⟨cvjH.name, cvjH.levelParams, cvjTy⟩
+                    if recRulePlainFO tyA mI rP cnP cvj.levelParams then
+                      match checkIotaThmCached fuel ctx₂ limit₂ ctxSelf limitSelf blockNames
+                          cvName lps tyA mI rP j r cvj cnP cnF rhsA c3 lc1 uc2 with
+                      | .error _ => .error ()
+                      | .ok (rThm, uc3) =>
+                        .ok ⟨recRuleBitsH ctx₂ limit₂ cvName
+                          { r with rhs := rhsA, ctorParams := cnP, fire := .plain,
+                                   paramsBlind := false },
+                          rThm.cache, rThm.lc, uc3⟩
+                    else
+                      match checkIotaThmNCached fuel ctx₂ limit₂ ctxSelf limitSelf blockNames
+                          cvName lps tyA mI rP j r cvj cnP cnF rhsA c3 lc1 uc2 with
+                      | .error _ => .error ()
+                      | .ok (rThm, uc3) =>
+                        .ok ⟨recRuleBitsH ctx₂ limit₂ cvName
+                          { r with rhs := rhsA, ctorParams := cnP, fire := rThm.fire,
+                                   paramsBlind := false },
+                          rThm.cache, rThm.lc, uc3⟩
+    | .axiomInfo _ => .error () | .defnInfo _ _ _ => .error () | .thmInfo _ _ => .error ()
+    | .indInfo _ _ => .error () | .recInfo _ _ _ _ => .error () | .projInfo _ => .error ()
+
+def checkIotaRulesCached {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (ctxSelf : FinalHEnv md) (limitSelf : Nat) (blockNames : List (Key md))
+    (cvName : Key md) (lps : List LevelParam) (tyA : Expr md) (mI rP : Nat) :
+    Nat → List (RecRule md) → CheckCache md → LiftCache md → UnliftCache md →
+    SilentM md (IotaRulesRes md)
+  | _, [], cache, lc, uc => .ok ⟨[], cache, lc, uc⟩
+  | j, r :: rest, cache, lc, uc =>
+    match checkIotaRuleCached fuel ctx₂ limit₂ ctxSelf limitSelf blockNames
+        cvName lps tyA mI rP j r cache lc uc with
+    | .error _ => .error ()
+    | .ok r1 =>
+      match checkIotaRulesCached fuel ctx₂ limit₂ ctxSelf limitSelf blockNames
+          cvName lps tyA mI rP (j + 1) rest r1.cache r1.lc r1.uc with
+      | .error _ => .error ()
+      | .ok r2 => .ok ⟨r1.rule :: r2.rules, r2.cache, r2.lc, r2.uc⟩
+
+def checkMemberValCached {md : Mode} (fuel : Nat) (pre : Bool) (blockNames : List (Key md))
+    (ctx : FinalHEnv md) (limit : Nat) (cv : ConstantVal md)
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) :
+    SilentM md (CheckValRes md) :=
+  match checkConstantValCached fuel pre ctx limit cv cache lc uc with
+  | .error _ => .error ()
+  | .ok r0 =>
+    if keyIsModelSuffixFO r0.cv.name then .error ()
+    else
+      match ctx.indexedFind? limit (auxKey r0.cv.name .model) with
+      | none => .error ()
+      | some hci =>
+        match hci with
+        | .defnInfo cvmH _ _ =>
+          if !natListEqFO cvmH.levelParams r0.cv.levelParams then .error ()
+          else
+            let renamed := renameConstsBlock blockNames r0.cv.type
+            let (renH, lc1, c1) := hLiftExprIC renamed r0.lc r0.cache
+            if hexprEqFO renH cvmH.type then
+              .ok ⟨r0.cv, r0.typeH, c1, lc1, r0.uc⟩
+            else .error ()
+        | .axiomInfo _ => .error () | .thmInfo _ _ => .error () | .indInfo _ _ => .error ()
+        | .ctorInfo _ _ _ => .error () | .recInfo _ _ _ _ => .error () | .projInfo _ => .error ()
+
+def checkIndMembersCached {md : Mode} (fuel : Nat) (pre : Bool) (blockNames : List (Key md))
+    (caps : IndCaps md) :
+    FinalHEnv md → Nat → Env md → FinalTrie md → List (ConstantInfo md) →
+    CheckCache md → LiftCache md → UnliftCache md → SilentM md (ModeledMembersRes md)
+  | ctx, limit, env, indTrie, [], cache, lc, uc =>
+    .ok ⟨ctx.refreshCaps limit, limit, env, indTrie, cache, lc, uc⟩
+  | ctx, limit, env, indTrie, ci :: rest, cache, lc, uc =>
+    match checkMemberValCached fuel pre blockNames ctx limit ci.toConstantVal cache lc uc with
+    | .error _ => .error ()
+    | .ok r0 =>
+      match ci with
+      | .indInfo _ _ =>
+        let ci' : ConstantInfo md := .indInfo r0.cv caps
+        let hci' : HConstInfo md := .indInfo ⟨r0.cv.name, r0.cv.levelParams, r0.typeH⟩ caps
+        let limit' := limit + 1
+        let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci').refreshCaps limit'
+        checkIndMembersCached fuel pre blockNames caps ctx' limit'
+          ⟨ci' :: env.consts⟩ (indTrie.overlay ci') rest r0.cache r0.lc r0.uc
+      | .ctorInfo _ nP nF =>
+        let ci' : ConstantInfo md := .ctorInfo r0.cv nP nF
+        let hci' : HConstInfo md := .ctorInfo ⟨r0.cv.name, r0.cv.levelParams, r0.typeH⟩ nP nF
+        let limit' := limit + 1
+        let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci').refreshCaps limit'
+        checkIndMembersCached fuel pre blockNames caps ctx' limit'
+          ⟨ci' :: env.consts⟩ (indTrie.overlay ci') rest r0.cache r0.lc r0.uc
+      | .axiomInfo _ => .error () | .defnInfo _ _ _ => .error () | .thmInfo _ _ => .error ()
+      | .recInfo _ _ _ _ => .error () | .projInfo _ => .error ()
+
+def provisionRecsCached {md : Mode} (fuel : Nat) (pre : Bool) (blockNames : List (Key md)) :
+    FinalHEnv md → Nat → Env md → List (ConstantInfo md) →
+    CheckCache md → LiftCache md → UnliftCache md → SilentM md (ProvisionRecsRes md)
+  | ctx, limit, env, [], cache, lc, uc =>
+    .ok ⟨ctx.refreshCaps limit, limit, env, [], cache, lc, uc⟩
+  | ctx, limit, env, ci :: rest, cache, lc, uc =>
+    match ci with
+    | .recInfo _ mI rP rules =>
+      match checkMemberValCached fuel pre blockNames ctx limit ci.toConstantVal cache lc uc with
+      | .error _ => .error ()
+      | .ok r0 =>
+        let limit' := limit + 1
+        let ciEmpty : ConstantInfo md := .recInfo r0.cv mI rP []
+        let hciEmpty : HConstInfo md :=
+          .recInfo ⟨r0.cv.name, r0.cv.levelParams, r0.typeH⟩ mI rP []
+        let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hciEmpty).refreshCaps limit'
+        match provisionRecsCached fuel pre blockNames ctx' limit'
+            ⟨ciEmpty :: env.consts⟩ rest r0.cache r0.lc r0.uc with
+        | .error _ => .error ()
+        | .ok rp =>
+          .ok ⟨rp.ctxSelf, rp.limitSelf, rp.envSelf,
+               ⟨limit', r0.cv, r0.typeH, mI, rP, rules⟩ :: rp.checked,
+               rp.cache, rp.lc, rp.uc⟩
+    | .axiomInfo _ => .error () | .defnInfo _ _ _ => .error () | .thmInfo _ _ => .error ()
+    | .indInfo _ _ => .error () | .ctorInfo _ _ _ => .error () | .projInfo _ => .error ()
+
+def checkModeledRecsLoop {md : Mode} (fuel : Nat) (ctx₂ : FinalHEnv md) (limit₂ : Nat)
+    (ctxSelf : FinalHEnv md) (limitSelf : Nat) (blockNames : List (Key md)) :
+    List (ProvisionedRecH md) → CheckCache md → LiftCache md → UnliftCache md →
+    SilentM md (CheckedModeledRecsRes md)
+  | [], _, lc, uc => .ok ⟨[], lc, uc⟩
+  | p :: rest, cache, lc, uc =>
+    match checkIotaRulesCached fuel ctx₂ limit₂ ctxSelf limitSelf blockNames
+        p.cvA.name p.cvA.levelParams p.cvA.type p.mI p.rP 0 p.rules cache lc uc with
+    | .error _ => .error ()
+    | .ok r1 =>
+      match checkModeledRecsLoop fuel ctx₂ limit₂ ctxSelf limitSelf blockNames
+          rest r1.cache r1.lc r1.uc with
+      | .error _ => .error ()
+      | .ok r2 =>
+        .ok ⟨⟨p.slot, p.cvA, p.typeH, p.mI, p.rP, r1.rules⟩ :: r2.recs, r2.lc, r2.uc⟩
+
+def finalizeModeledRecsH {md : Mode} :
+    FinalHEnv md → Env md → FinalTrie md → LiftCache md → List (CheckedModeledRecH md) →
+    FinalHEnv md × Env md × FinalTrie md × LiftCache md
+  | ctx, env, indTrie, lc, [] => (ctx, env, indTrie, lc)
+  | ctx, env, indTrie, lc, r :: rest =>
+    let ci : ConstantInfo md := .recInfo r.cvA r.mI r.rP r.rules
+    let (hrules, lc1) := hLiftRecRulesMemo r.rules lc
+    let hci : HConstInfo md :=
+      .recInfo ⟨r.cvA.name, r.cvA.levelParams, r.typeH⟩ r.mI r.rP hrules
+    let ctx1 := ctx.insertSlot (UInt32.ofNat r.slot) hci
+    finalizeModeledRecsH ctx1 ⟨ci :: env.consts⟩ (indTrie.overlay ci) lc1 rest
+
+/-- Cached modeled inductive checker operating over `(FinalHEnv, CheckCache)`:
+runs `checkIndMembersCached`, `provisionRecsCached`, and `checkIotaRulesCached` directly
+in `HExpr` + `CheckCache`, proving `DeclIndRunJ` directly with zero `CoreFinal`/`exprMetaFO`! -/
+def checkModeledCached {md : Mode} (fuel : Nat) (pre : Bool)
+    (st : CachedCheckState md) (block : List (ConstantInfo md)) :
+    SilentM md (CachedCheckState md) :=
+  match st with
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+    if Nat.ble 1073741823 (limit + block.length + 1) then .error ()
+    else if !recsFormSuffixFO block then .error ()
+    else
+      let recs := filterRecs block
+      let nonrecs := filterNonRecs block
+      let blockNames := mapConstNames block
+      match checkIndMembersCached fuel pre blockNames {} ctx limit env indTrie nonrecs cache lc uc with
+      | .error _ => .error ()
+      | .ok rM =>
+        match recs with
+        | [] => .ok ⟨rM.ctx, rM.limit, rM.env, rM.indTrie, rM.cache, rM.lc, rM.uc⟩
+        | _ :: _ =>
+          if !hOptIsEqA (rM.ctx.indexedFind? rM.limit eqName) then .error ()
+          else
+            let recCache := CheckCache.empty 256 512 512 128
+            match provisionRecsCached fuel pre blockNames rM.ctx rM.limit rM.env recs
+                recCache rM.lc rM.uc with
+            | .error _ => .error ()
+            | .ok rP =>
+              match checkModeledRecsLoop fuel rP.ctxSelf rM.limit rP.ctxSelf rP.limitSelf
+                  blockNames rP.checked rP.cache rP.lc rP.uc with
+              | .error _ => .error ()
+              | .ok rC =>
+                let (ctxOut, envOut, indTrieOut, lcOut) :=
+                  finalizeModeledRecsH rP.ctxSelf rM.env rM.indTrie rC.lc rC.recs
+                .ok ⟨ctxOut.refreshCaps rP.limitSelf, rP.limitSelf, envOut, indTrieOut,
+                     rM.cache, lcOut, rC.uc⟩
+
 /-! ## Mode 2: Sequential incremental `FinalHEnv` checker (no `planned` required — powers `checkBytesFinal`!) -/
 
 /-- Insert a chronological list of checked constants into `(ctx, limit, env, indTrie, lc)` sequentially. -/
@@ -5080,24 +6612,17 @@ def checkDeclCachedFinalSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev :
       | some kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ kind
       | none =>
         if indParamsOkFO nP block then
-          let res : SilentM md (List (ConstantInfo md)) :=
-            match nativeParts?FO nP block with
-            | some p =>
-              if (ctx.indexedFind? limit (auxKey p.cvT.name .model)).isSome then
-                checkModeledWithTrie indTrie block ctx.natOps
-              else checkNativeWithTrie indTrie p ctx.natOps
-            | none => checkModeledWithTrie indTrie block ctx.natOps
-          match res with
-          | .error _ => .error ()
-          | .ok added =>
-            if !hAddedNoBackAux ctx limit added then .error ()
+          match nativeParts?FO nP block with
+          | some p =>
+            if (ctx.indexedFind? limit (auxKey p.cvT.name .model)).isSome then
+              checkModeledCached fuel preAnnotated
+                ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ block
             else
-              match seqInstallList ctx limit env indTrie lc0 added.reverse with
-              | .error _ => .error ()
-              | .ok (ctx', limit', envOut, indTrie', lc') =>
-                if hAddedRecCtorsOk ctx' limit' added then
-                  .ok ⟨ctx', limit', envOut, indTrie', cache0, lc', uc⟩
-                else .error ()
+              checkNativeCached fuel preAnnotated
+                ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ p
+          | none =>
+            checkModeledCached fuel preAnnotated
+              ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ block
         else .error ()
   | .quotDecl k cv =>
     if quotPinHitFO k cv then

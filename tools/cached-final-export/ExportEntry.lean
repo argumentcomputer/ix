@@ -365,8 +365,7 @@ theorem defeqCoreCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth
                                     match spA.argsRev with
                                     | [] => .ok true c5
                                     | _ :: _ =>
-                                      defEqListCached fuel ctx depth
-                                        (hListRevFast spA.argsRev) (hListRevFast spB.argsRev) c5
+                                      defEqListCached fuel ctx depth spA.argsRev spB.argsRev c5
                                 else .ok false c4
                               | _, _ => .ok false c4
                             else .ok false c4

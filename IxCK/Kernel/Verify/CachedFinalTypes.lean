@@ -1496,11 +1496,16 @@ private theorem expr_constsResolve_mono {md : Mode} {env env' : Env md} (hext : 
     simp only [Expr.constsResolve, Bool.and_eq_true] at h ⊢
     exact ⟨his s h.1, ihe h.2⟩
 
-theorem AnnotCache.Sound.weaken {md : Mode} {env env' : Env md} {c : AnnotCache md}
-    (hext : EnvExt env env') (hc : c.Sound env) : c.Sound env' := by
+theorem AnnotCache.Sound.mono {md : Mode} {env env' : Env md} {c : AnnotCache md}
+    (hcr : ∀ {e : Expr md}, e.constsResolve env = true → e.constsResolve env' = true)
+    (hc : c.Sound env) : c.Sound env' := by
   refine ⟨hc.1, hc.2.1, hc.2.2.1, fun i hne => ?_⟩
-  obtain ⟨hk, hv, han, hfv, hcr, hch⟩ := hc.2.2.2 i hne
-  exact ⟨hk, hv, han, hfv, expr_constsResolve_mono hext hcr, hch⟩
+  obtain ⟨hk, hv, han, hfv, hcr0, hch⟩ := hc.2.2.2 i hne
+  exact ⟨hk, hv, han, hfv, hcr hcr0, hch⟩
+
+theorem AnnotCache.Sound.weaken {md : Mode} {env env' : Env md} {c : AnnotCache md}
+    (hext : EnvExt env env') (hc : c.Sound env) : c.Sound env' :=
+  hc.mono (fun h => expr_constsResolve_mono hext h)
 
 theorem AnnotCache.getHit_sound {md : Mode} {env : Env md} {c : AnnotCache md}
     (hc : c.Sound env) {e v : HExpr md} {ch : Bool} (he : e.Wf)
@@ -1600,11 +1605,16 @@ theorem DefEqCache.empty_sound {md : Mode} (env : Env md) (cap : Nat) :
           by rw [cfMkFillHExprB_size, cfMkFillU8_size],
           fun i hne _ => absurd (cfMkFillU32B_getD _ (0 : UInt32) i) hne⟩
 
-theorem DefEqCache.Sound.weaken {md : Mode} {env env' : Env md} {c : DefEqCache md}
-    (hext : EnvExt env env') (hc : c.Sound env) : c.Sound env' := by
+theorem DefEqCache.Sound.mono {md : Mode} {env env' : Env md} {c : DefEqCache md}
+    (hde : ∀ {d : Nat} {a b : Expr md}, Rules.DefEq env d a b → Rules.DefEq env' d a b)
+    (hc : c.Sound env) : c.Sound env' := by
   refine ⟨hc.1, hc.2.1, hc.2.2.1, fun i hne hv => ?_⟩
-  obtain ⟨ha, hb, hde⟩ := hc.2.2.2 i hne hv
-  exact ⟨ha, hb, Rules.DefEq.weaken hext hde⟩
+  obtain ⟨ha, hb, hde0⟩ := hc.2.2.2 i hne hv
+  exact ⟨ha, hb, hde hde0⟩
+
+theorem DefEqCache.Sound.weaken {md : Mode} {env env' : Env md} {c : DefEqCache md}
+    (hext : EnvExt env env') (hc : c.Sound env) : c.Sound env' :=
+  hc.mono (fun h => Rules.DefEq.weaken hext h)
 
 theorem DefEqCache.getRaw_sound {md : Mode} {env : Env md} {c : DefEqCache md}
     (hc : c.Sound env) {a b : HExpr md} (ha : a.Wf) (hb : b.Wf)
@@ -1968,66 +1978,94 @@ theorem InternCache.empty_wf {md : Mode} (cap : Nat) : (InternCache.empty (md :=
   rw [cfMkFillHExprA_getD]
   exact HExpr.Wf.dummy
 
-theorem InternCache.bump_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf) : ic.bump.Wf := by
-  rcases ic with ⟨eps, hs, vs, ep, m, clk, lv⟩
-  unfold InternCache.bump
-  dsimp only
-  split
-  · exact InternCache.empty_wf 32768
-  · split <;> exact hic
+theorem InternCache.bump_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf) : ic.bump.Wf :=
+  hic
 
-private theorem InternCache.rehashPut_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf)
-    (h : UInt32) {v : HExpr md} (hv : v.Wf) : (ic.rehashPut h v).Wf := by
-  rcases ic with ⟨eps, hs, vs, ep, m, clk, lv⟩
+private theorem InternCache.rehashPut_wf {md : Mode} {dst : InternCache md} (hdst : dst.Wf)
+    (h : UInt32) {v : HExpr md} (hv : v.Wf) :
+    (InternCache.rehashPut dst h v).Wf := by
+  rcases dst with ⟨hs, vs, m, clk⟩
   unfold InternCache.rehashPut
   dsimp only
   intro i
-  generalize hidx : (if hs.getD _ 0 == 0 then _ else _) = idx
+  generalize hidx : (if hs.getD (((h &&& m) &&& 4294967292).toNat) 0 == 0 then _ else _) = idx
   by_cases hlt : idx < vs.size
   · by_cases hi : i = idx
     · subst hi; rw [array_getD_setIfInBounds_eq vs hlt]; exact hv
-    · rw [array_getD_setIfInBounds_ne vs hi]; exact hic i
-  · rw [array_getD_setIfInBounds_of_ge vs (Nat.le_of_not_lt hlt)]; exact hic i
+    · rw [array_getD_setIfInBounds_ne vs hi]; exact hdst i
+  · rw [array_getD_setIfInBounds_of_ge vs (Nat.le_of_not_lt hlt)]; exact hdst i
 
-private theorem InternCache.rehashLoop_wf {md : Mode} (oldEps oldHs : Array UInt32)
-    (oldVs : Array (HExpr md)) (hold : ∀ j, (oldVs.getD j HExpr.dummy).Wf) (ep : UInt32) :
-    ∀ fuel i {dst : InternCache md}, dst.Wf →
-      (InternCache.rehashLoop oldEps oldHs oldVs ep fuel i dst).Wf
+private theorem InternCache.rehashLoop_wf {md : Mode}
+    (oldHs : Array UInt32) {oldVs : Array (HExpr md)}
+    (hold : ∀ j, (oldVs.getD j HExpr.dummy).Wf) :
+    ∀ (fuel i : Nat) {dst : InternCache md}, dst.Wf →
+      (InternCache.rehashLoop oldHs oldVs fuel i dst).Wf
   | 0, _, _, hdst => hdst
   | fuel + 1, i, dst, hdst => by
     unfold InternCache.rehashLoop
     dsimp only
+    apply InternCache.rehashLoop_wf oldHs hold fuel (i + 1)
     split
-    · exact InternCache.rehashLoop_wf oldEps oldHs oldVs hold ep fuel (i + 1)
-        (InternCache.rehashPut_wf hdst _ (hold i))
-    · exact InternCache.rehashLoop_wf oldEps oldHs oldVs hold ep fuel (i + 1) hdst
+    · exact hdst
+    · exact InternCache.rehashPut_wf hdst _ (hold i)
 
-private theorem InternCache.insertMiss_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf)
-    (base : Nat) (h : UInt32) {res : HExpr md} (hres : res.Wf) :
-    (ic.insertMiss base h res).val = res ∧ (ic.insertMiss base h res).intern.Wf := by
-  rcases ic with ⟨eps, hs, vs, ep, m, clk, lv⟩
-  unfold InternCache.insertMiss
+private theorem InternCache.insertAt_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf)
+    (idx : Nat) (h : UInt32) {res : HExpr md} (hres : res.Wf) :
+    (ic.insertAt idx h res).val = res ∧ (ic.insertAt idx h res).intern.Wf := by
+  rcases ic with ⟨hs, vs, m, clk⟩
+  unfold InternCache.insertAt
   dsimp only
-  split
-  · refine ⟨rfl, ?_⟩
+  refine ⟨rfl, fun i => ?_⟩
+  by_cases hlt : idx < vs.size
+  · by_cases hi : i = idx
+    · subst hi; rw [array_getD_setIfInBounds_eq vs hlt]; exact hres
+    · rw [array_getD_setIfInBounds_ne vs hi]; exact hic i
+  · rw [array_getD_setIfInBounds_of_ge vs (Nat.le_of_not_lt hlt)]; exact hic i
+
+private theorem InternCache.insertClock_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf)
+    (base : Nat) (h : UInt32) {res : HExpr md} (hres : res.Wf) :
+    (ic.insertClock base h res).val = res ∧ (ic.insertClock base h res).intern.Wf := by
+  rcases ic with ⟨hs, vs, m, clk⟩
+  unfold InternCache.insertClock
+  dsimp only
+  by_cases hgr : (Nat.ble (m.toNat + 1) (clk.toNat * 32) && Nat.blt (m.toNat + 1) 2097152) = true
+  · rw [ite_eq_left hgr]
+    refine ⟨rfl, ?_⟩
     have hdst0 : InternCache.Wf (md := md) {
-        epochs := cfMkFillU32A ((m.toNat + 1) * 2) (0 : UInt32)
         hashes := cfMkFillU32B ((m.toNat + 1) * 2) (0 : UInt32)
         vals := cfMkFillHExprA ((m.toNat + 1) * 2)
-        curEpoch := ep
         mask := UInt32.ofNat ((m.toNat + 1) * 2 - 1)
-        clock := (0 : UInt32)
-        live := (0 : UInt32) } := fun i => by
+        clock := (0 : UInt32) } := fun i => by
       dsimp only; rw [cfMkFillHExprA_getD]; exact HExpr.Wf.dummy
-    have hdst1 := InternCache.rehashLoop_wf eps hs vs hic ep (m.toNat + 1) 0 hdst0
+    have hdst1 := InternCache.rehashLoop_wf hs hic (m.toNat + 1) 0 hdst0
     exact InternCache.rehashPut_wf hdst1 h hres
-  · refine ⟨rfl, fun i => ?_⟩
-    generalize hidx : (if hs.getD base 0 == 0 || _ then _ else _) = idx
+  · rw [ite_eq_right hgr]
+    refine ⟨rfl, fun i => ?_⟩
+    generalize hidx : base + (clk &&& 3).toNat = idx
     by_cases hlt : idx < vs.size
     · by_cases hi : i = idx
       · subst hi; rw [array_getD_setIfInBounds_eq vs hlt]; exact hres
       · rw [array_getD_setIfInBounds_ne vs hi]; exact hic i
     · rw [array_getD_setIfInBounds_of_ge vs (Nat.le_of_not_lt hlt)]; exact hic i
+
+private theorem InternCache.intern1Step_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf)
+    (idx : Nat) (h32 : UInt32) {res : HExpr md} (hres : res.Wf)
+    (slotOk : Bool)
+    (hslot : (ic.hashes.getD idx (0 : UInt32) == h32 && slotOk) = true →
+      ic.vals.getD idx HExpr.dummy = res)
+    {cont : HInternRes md} (hcont : cont.val = res ∧ cont.intern.Wf) :
+    let h := ic.hashes.getD idx (0 : UInt32)
+    let out :=
+      if h == (0 : UInt32) then ic.insertAt idx h32 res
+      else if h == h32 && slotOk then ⟨ic.vals.getD idx HExpr.dummy, ic⟩
+      else cont
+    out.val = res ∧ out.intern.Wf := by
+  dsimp only
+  split
+  · exact ic.insertAt_wf hic idx h32 hres
+  · split
+    · rename_i _ hm; exact ⟨hslot hm, hic⟩
+    · exact hcont
 
 private theorem InternCache.intern4Way_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
     (base : Nat) (h32 : UInt32) {res : HExpr md} (hres : res.Wf)
@@ -2035,200 +2073,193 @@ private theorem InternCache.intern4Way_spec {md : Mode} {ic : InternCache md} (h
     (hslot : ∀ idx,
       (ic.hashes.getD idx (0 : UInt32) == h32 && slotOk (ic.vals.getD idx HExpr.dummy)) = true →
       ic.vals.getD idx HExpr.dummy = res) :
-    let ep := ic.curEpoch
     let out :=
-      if ic.epochs.getD base (0 : UInt32) != ep then ic.insertMiss base h32 res
-      else if ic.hashes.getD base (0 : UInt32) == h32 && slotOk (ic.vals.getD base HExpr.dummy) then
+      let h0 := ic.hashes.getD base (0 : UInt32)
+      if h0 == (0 : UInt32) then ic.insertAt base h32 res
+      else if h0 == h32 && slotOk (ic.vals.getD base HExpr.dummy) then
         ⟨ic.vals.getD base HExpr.dummy, ic⟩
-      else if ic.epochs.getD (base + 1) (0 : UInt32) != ep then ic.insertMiss base h32 res
-      else if ic.hashes.getD (base + 1) (0 : UInt32) == h32 && slotOk (ic.vals.getD (base + 1) HExpr.dummy) then
-        ⟨ic.vals.getD (base + 1) HExpr.dummy, ic⟩
-      else if ic.epochs.getD (base + 2) (0 : UInt32) != ep then ic.insertMiss base h32 res
-      else if ic.hashes.getD (base + 2) (0 : UInt32) == h32 && slotOk (ic.vals.getD (base + 2) HExpr.dummy) then
-        ⟨ic.vals.getD (base + 2) HExpr.dummy, ic⟩
-      else if ic.epochs.getD (base + 3) (0 : UInt32) != ep then ic.insertMiss base h32 res
-      else if ic.hashes.getD (base + 3) (0 : UInt32) == h32 && slotOk (ic.vals.getD (base + 3) HExpr.dummy) then
-        ⟨ic.vals.getD (base + 3) HExpr.dummy, ic⟩
-      else ic.insertMiss base h32 res
+      else
+        let h1 := ic.hashes.getD (base + 1) (0 : UInt32)
+        if h1 == (0 : UInt32) then ic.insertAt (base + 1) h32 res
+        else if h1 == h32 && slotOk (ic.vals.getD (base + 1) HExpr.dummy) then
+          ⟨ic.vals.getD (base + 1) HExpr.dummy, ic⟩
+        else
+          let h2 := ic.hashes.getD (base + 2) (0 : UInt32)
+          if h2 == (0 : UInt32) then ic.insertAt (base + 2) h32 res
+          else if h2 == h32 && slotOk (ic.vals.getD (base + 2) HExpr.dummy) then
+            ⟨ic.vals.getD (base + 2) HExpr.dummy, ic⟩
+          else
+            let h3 := ic.hashes.getD (base + 3) (0 : UInt32)
+            if h3 == (0 : UInt32) then ic.insertAt (base + 3) h32 res
+            else if h3 == h32 && slotOk (ic.vals.getD (base + 3) HExpr.dummy) then
+              ⟨ic.vals.getD (base + 3) HExpr.dummy, ic⟩
+            else ic.insertClock base h32 res
+    out.val = res ∧ out.intern.Wf :=
+  intern1Step_wf hic base h32 hres _ (hslot base)
+    (intern1Step_wf hic (base + 1) h32 hres _ (hslot (base + 1))
+      (intern1Step_wf hic (base + 2) h32 hres _ (hslot (base + 2))
+        (intern1Step_wf hic (base + 3) h32 hres _ (hslot (base + 3))
+          (ic.insertClock_wf hic base h32 hres))))
+
+private theorem InternCache.internGuard4Way_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
+    (m : UInt64) (h : UInt64) {res : HExpr md} (hres : res.Wf)
+    (slotOk : HExpr md → Bool)
+    (hslot : ∀ idx,
+      (ic.hashes.getD idx (0 : UInt32) == hNonZeroHash32 h && slotOk (ic.vals.getD idx HExpr.dummy)) = true →
+      ic.vals.getD idx HExpr.dummy = res) :
+    let out :=
+      if !hShouldInternMeta m then ⟨res, ic⟩
+      else
+        let h32 := hNonZeroHash32 h
+        let base := ((h32 &&& ic.mask) &&& (0xfffffffc : UInt32)).toNat
+        let i0 := base
+        let h0 := ic.hashes.getD i0 (0 : UInt32)
+        if h0 == (0 : UInt32) then ic.insertAt i0 h32 res
+        else if h0 == h32 && slotOk (ic.vals.getD i0 HExpr.dummy) then
+          ⟨ic.vals.getD i0 HExpr.dummy, ic⟩
+        else
+          let i1 := base + 1
+          let h1 := ic.hashes.getD i1 (0 : UInt32)
+          if h1 == (0 : UInt32) then ic.insertAt i1 h32 res
+          else if h1 == h32 && slotOk (ic.vals.getD i1 HExpr.dummy) then
+            ⟨ic.vals.getD i1 HExpr.dummy, ic⟩
+          else
+            let i2 := base + 2
+            let h2 := ic.hashes.getD i2 (0 : UInt32)
+            if h2 == (0 : UInt32) then ic.insertAt i2 h32 res
+            else if h2 == h32 && slotOk (ic.vals.getD i2 HExpr.dummy) then
+              ⟨ic.vals.getD i2 HExpr.dummy, ic⟩
+            else
+              let i3 := base + 3
+              let h3 := ic.hashes.getD i3 (0 : UInt32)
+              if h3 == (0 : UInt32) then ic.insertAt i3 h32 res
+              else if h3 == h32 && slotOk (ic.vals.getD i3 HExpr.dummy) then
+                ⟨ic.vals.getD i3 HExpr.dummy, ic⟩
+              else ic.insertClock base h32 res
     out.val = res ∧ out.intern.Wf := by
   dsimp only
-  have hmiss := ic.insertMiss_wf hic base h32 hres
-  by_cases h0 : (ic.epochs.getD base 0 != ic.curEpoch) = true
-  · rw [ite_eq_left h0]; exact hmiss
-  · rw [ite_eq_right h0]
-    by_cases m0 : (ic.hashes.getD base 0 == h32 && slotOk (ic.vals.getD base HExpr.dummy)) = true
-    · rw [ite_eq_left m0]; exact ⟨hslot _ m0, hic⟩
-    · rw [ite_eq_right m0]
-      by_cases h1 : (ic.epochs.getD (base + 1) 0 != ic.curEpoch) = true
-      · rw [ite_eq_left h1]; exact hmiss
-      · rw [ite_eq_right h1]
-        by_cases m1 : (ic.hashes.getD (base + 1) 0 == h32 && slotOk (ic.vals.getD (base + 1) HExpr.dummy)) = true
-        · rw [ite_eq_left m1]; exact ⟨hslot _ m1, hic⟩
-        · rw [ite_eq_right m1]
-          by_cases h2 : (ic.epochs.getD (base + 2) 0 != ic.curEpoch) = true
-          · rw [ite_eq_left h2]; exact hmiss
-          · rw [ite_eq_right h2]
-            by_cases m2 : (ic.hashes.getD (base + 2) 0 == h32 && slotOk (ic.vals.getD (base + 2) HExpr.dummy)) = true
-            · rw [ite_eq_left m2]; exact ⟨hslot _ m2, hic⟩
-            · rw [ite_eq_right m2]
-              by_cases h3 : (ic.epochs.getD (base + 3) 0 != ic.curEpoch) = true
-              · rw [ite_eq_left h3]; exact hmiss
-              · rw [ite_eq_right h3]
-                by_cases m3 : (ic.hashes.getD (base + 3) 0 == h32 && slotOk (ic.vals.getD (base + 3) HExpr.dummy)) = true
-                · rw [ite_eq_left m3]; exact ⟨hslot _ m3, hic⟩
-                · rw [ite_eq_right m3]; exact hmiss
+  split
+  · exact ⟨rfl, hic⟩
+  · exact InternCache.intern4Way_spec hic _ _ hres slotOk hslot
 
 theorem InternCache.internApp_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
     {f a : HExpr md} (hf : f.Wf) (ha : a.Wf) :
-    (ic.internApp f a).val = HExpr.mkApp f a ∧ (ic.internApp f a).intern.Wf := by
-  unfold InternCache.internApp; dsimp only
-  by_cases hsh : (!hShouldInternMeta (hMergeMetaBin f.metaW a.metaW)) = true
-  · rw [ite_eq_left hsh]; exact ⟨rfl, hic⟩
-  · rw [ite_eq_right hsh]
-    exact InternCache.intern4Way_spec hic _ _ (.app hf ha)
-      (fun slot => slotEqApp slot _ _ f a) fun idx hcond => by
-        simp only [Bool.and_eq_true] at hcond
-        have hwf := hic idx
-        have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkApp f a).toExpr := by
-          cases hs : ic.vals.getD idx HExpr.dummy with
-          | app _ _ sf sa =>
-            rw [hs] at hcond
-            simp only [slotEqApp, Bool.and_eq_true] at hcond
-            simp only [HExpr.toExpr, HExpr.toExpr_mkApp,
-              hexprEqFO_toExpr hcond.2.2, hexprEqFO_toExpr hcond.2.1.2]
-          | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
-          | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
-            rw [hs] at hcond; simp [slotEqApp] at hcond
-        exact hwf.eq_of_toExpr_eq (.app hf ha) hto
+    (ic.internApp f a).val = HExpr.mkApp f a ∧ (ic.internApp f a).intern.Wf :=
+  InternCache.internGuard4Way_spec hic _ _ (.app hf ha)
+    (fun slot => slotEqApp slot _ _ f a) fun idx hcond => by
+      simp only [Bool.and_eq_true] at hcond
+      have hwf := hic idx
+      have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkApp f a).toExpr := by
+        cases hs : ic.vals.getD idx HExpr.dummy with
+        | app _ _ sf sa =>
+          rw [hs] at hcond
+          simp only [slotEqApp, Bool.and_eq_true] at hcond
+          simp only [HExpr.toExpr, HExpr.toExpr_mkApp,
+            hexprEqFO_toExpr hcond.2.2, hexprEqFO_toExpr hcond.2.1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          rw [hs] at hcond; simp [slotEqApp] at hcond
+      exact hwf.eq_of_toExpr_eq (.app hf ha) hto
 
 theorem InternCache.internLam_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
     {ty b : HExpr md} (bm : BinderMeta) (hty : ty.Wf) (hb : b.Wf) :
-    (ic.internLam ty b bm).val = HExpr.mkLam ty b bm ∧ (ic.internLam ty b bm).intern.Wf := by
-  unfold InternCache.internLam; dsimp only
-  by_cases hsh : (!hShouldInternMeta (hMergeMetaBinder ty.metaW b.metaW (hPwMaxParam bm.pw))) = true
-  · rw [ite_eq_left hsh]; exact ⟨rfl, hic⟩
-  · rw [ite_eq_right hsh]
-    exact InternCache.intern4Way_spec hic _ _ (.lam bm hty hb)
-      (fun slot => slotEqLam slot _ _ ty b bm) fun idx hcond => by
-        simp only [Bool.and_eq_true] at hcond
-        have hwf := hic idx
-        have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkLam ty b bm).toExpr := by
-          cases hs : ic.vals.getD idx HExpr.dummy with
-          | lam _ _ sty sb sbm =>
-            rw [hs] at hcond
-            simp only [slotEqLam, Bool.and_eq_true, binderMetaEqFO_eq, beq_iff_eq] at hcond
-            simp only [HExpr.toExpr, HExpr.toExpr_mkLam,
-              hexprEqFO_toExpr hcond.2.1.2, hexprEqFO_toExpr hcond.2.2, hcond.2.1.1.1.1.2]
-          | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
-          | app _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
-            rw [hs] at hcond; simp [slotEqLam] at hcond
-        exact hwf.eq_of_toExpr_eq (.lam bm hty hb) hto
+    (ic.internLam ty b bm).val = HExpr.mkLam ty b bm ∧ (ic.internLam ty b bm).intern.Wf :=
+  InternCache.internGuard4Way_spec hic _ _ (.lam bm hty hb)
+    (fun slot => slotEqLam slot _ _ ty b bm) fun idx hcond => by
+      simp only [Bool.and_eq_true] at hcond
+      have hwf := hic idx
+      have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkLam ty b bm).toExpr := by
+        cases hs : ic.vals.getD idx HExpr.dummy with
+        | lam _ _ sty sb sbm =>
+          rw [hs] at hcond
+          simp only [slotEqLam, Bool.and_eq_true, binderMetaEqFO_eq, beq_iff_eq] at hcond
+          simp only [HExpr.toExpr, HExpr.toExpr_mkLam,
+            hexprEqFO_toExpr hcond.2.1.2, hexprEqFO_toExpr hcond.2.2, hcond.2.1.1.1.1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          rw [hs] at hcond; simp [slotEqLam] at hcond
+      exact hwf.eq_of_toExpr_eq (.lam bm hty hb) hto
 
 theorem InternCache.internForallE_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
     {ty b : HExpr md} (bm : BinderMeta) (hty : ty.Wf) (hb : b.Wf) :
     (ic.internForallE ty b bm).val = HExpr.mkForallE ty b bm ∧
-    (ic.internForallE ty b bm).intern.Wf := by
-  unfold InternCache.internForallE; dsimp only
-  by_cases hsh : (!hShouldInternMeta (hMergeMetaBinder ty.metaW b.metaW (hPwMaxParam bm.pw))) = true
-  · rw [ite_eq_left hsh]; exact ⟨rfl, hic⟩
-  · rw [ite_eq_right hsh]
-    exact InternCache.intern4Way_spec hic _ _ (.forallE bm hty hb)
-      (fun slot => slotEqForallE slot _ _ ty b bm) fun idx hcond => by
-        simp only [Bool.and_eq_true] at hcond
-        have hwf := hic idx
-        have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkForallE ty b bm).toExpr := by
-          cases hs : ic.vals.getD idx HExpr.dummy with
-          | forallE _ _ sty sb sbm =>
-            rw [hs] at hcond
-            simp only [slotEqForallE, Bool.and_eq_true, binderMetaEqFO_eq, beq_iff_eq] at hcond
-            simp only [HExpr.toExpr, HExpr.toExpr_mkForallE,
-              hexprEqFO_toExpr hcond.2.1.2, hexprEqFO_toExpr hcond.2.2, hcond.2.1.1.1.1.2]
-          | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
-          | app _ _ _ _ | lam _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
-            rw [hs] at hcond; simp [slotEqForallE] at hcond
-        exact hwf.eq_of_toExpr_eq (.forallE bm hty hb) hto
+    (ic.internForallE ty b bm).intern.Wf :=
+  InternCache.internGuard4Way_spec hic _ _ (.forallE bm hty hb)
+    (fun slot => slotEqForallE slot _ _ ty b bm) fun idx hcond => by
+      simp only [Bool.and_eq_true] at hcond
+      have hwf := hic idx
+      have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkForallE ty b bm).toExpr := by
+        cases hs : ic.vals.getD idx HExpr.dummy with
+        | forallE _ _ sty sb sbm =>
+          rw [hs] at hcond
+          simp only [slotEqForallE, Bool.and_eq_true, binderMetaEqFO_eq, beq_iff_eq] at hcond
+          simp only [HExpr.toExpr, HExpr.toExpr_mkForallE,
+            hexprEqFO_toExpr hcond.2.1.2, hexprEqFO_toExpr hcond.2.2, hcond.2.1.1.1.1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          rw [hs] at hcond; simp [slotEqForallE] at hcond
+      exact hwf.eq_of_toExpr_eq (.forallE bm hty hb) hto
 
 theorem InternCache.internLetE_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
     {ty v b : HExpr md} (lm : LetMeta) (hty : ty.Wf) (hv : v.Wf) (hb : b.Wf) :
     (ic.internLetE ty v b lm).val = HExpr.mkLetE ty v b lm ∧
-    (ic.internLetE ty v b lm).intern.Wf := by
-  unfold InternCache.internLetE; dsimp only
-  by_cases hsh : (!hShouldInternMeta (hPackMeta
-      (hMaxU64 (hMaxU64 (hMetaBVarRaw ty.metaW) (hMetaBVarRaw v.metaW)) (hSatPred16 (hMetaBVarRaw b.metaW)))
-      (hMaxU64 (hMaxU64 (hMetaFVarRaw ty.metaW) (hMetaFVarRaw v.metaW)) (hMetaFVarRaw b.metaW))
-      (hMaxU64 (hMaxU64 (hMetaMaxLPRaw ty.metaW) (hMetaMaxLPRaw v.metaW)) (hMetaMaxLPRaw b.metaW))
-      true true (hSat10 ((1 : UInt64) + hMetaSizeRaw ty.metaW + hMetaSizeRaw v.metaW + hMetaSizeRaw b.metaW))
-      true (hMetaHasLit ty.metaW || hMetaHasLit v.metaW || hMetaHasLit b.metaW))) = true
-  · rw [ite_eq_left hsh]; exact ⟨rfl, hic⟩
-  · rw [ite_eq_right hsh]
-    exact InternCache.intern4Way_spec hic _ _ (.letE lm hty hv hb)
-      (fun slot => slotEqLetE slot _ _ ty v b lm) fun idx hcond => by
-        simp only [Bool.and_eq_true] at hcond
-        have hwf := hic idx
-        have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkLetE ty v b lm).toExpr := by
-          cases hs : ic.vals.getD idx HExpr.dummy with
-          | letE _ _ sty sv sb slm =>
-            rw [hs] at hcond
-            simp only [slotEqLetE, Bool.and_eq_true, letMetaEqFO_eq, beq_iff_eq] at hcond
-            simp only [HExpr.toExpr, HExpr.toExpr_mkLetE,
-              hexprEqFO_toExpr hcond.2.1.1.2, hexprEqFO_toExpr hcond.2.1.2,
-              hexprEqFO_toExpr hcond.2.2, hcond.2.1.1.1.1.1.1.2]
-          | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
-          | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
-            rw [hs] at hcond; simp [slotEqLetE] at hcond
-        exact hwf.eq_of_toExpr_eq (.letE lm hty hv hb) hto
+    (ic.internLetE ty v b lm).intern.Wf :=
+  InternCache.internGuard4Way_spec hic _ _ (.letE lm hty hv hb)
+    (fun slot => slotEqLetE slot _ _ ty v b lm) fun idx hcond => by
+      simp only [Bool.and_eq_true] at hcond
+      have hwf := hic idx
+      have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkLetE ty v b lm).toExpr := by
+        cases hs : ic.vals.getD idx HExpr.dummy with
+        | letE _ _ sty sv sb slm =>
+          rw [hs] at hcond
+          simp only [slotEqLetE, Bool.and_eq_true, letMetaEqFO_eq, beq_iff_eq] at hcond
+          simp only [HExpr.toExpr, HExpr.toExpr_mkLetE,
+            hexprEqFO_toExpr hcond.2.1.1.2, hexprEqFO_toExpr hcond.2.1.2,
+            hexprEqFO_toExpr hcond.2.2, hcond.2.1.1.1.1.1.1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          rw [hs] at hcond; simp [slotEqLetE] at hcond
+      exact hwf.eq_of_toExpr_eq (.letE lm hty hv hb) hto
 
 theorem InternCache.internProj_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
     (s : Key md) (i : Nat) {sub : HExpr md} (hsub : sub.Wf) :
     (ic.internProj s i sub).val = HExpr.mkProj s i sub ∧
-    (ic.internProj s i sub).intern.Wf := by
-  unfold InternCache.internProj; dsimp only
-  by_cases hsh : (!hShouldInternMeta (hPackMeta (hMetaBVarRaw sub.metaW) (hMetaFVarRaw sub.metaW)
-      (hMetaMaxLPRaw sub.metaW) (hMetaHasLet sub.metaW) true
-      (hSat10 ((1 : UInt64) + hMetaSizeRaw sub.metaW)) true (hMetaHasLit sub.metaW))) = true
-  · rw [ite_eq_left hsh]; exact ⟨rfl, hic⟩
-  · rw [ite_eq_right hsh]
-    exact InternCache.intern4Way_spec hic _ _ (.proj s i hsub)
-      (fun slot => slotEqProj slot _ _ s i sub) fun idx hcond => by
-        simp only [Bool.and_eq_true] at hcond
-        have hwf := hic idx
-        have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkProj s i sub).toExpr := by
-          cases hs : ic.vals.getD idx HExpr.dummy with
-          | proj _ _ ss si ssub =>
-            rw [hs] at hcond
-            simp only [slotEqProj, Bool.and_eq_true, keyEqArr_eq, beq_iff_eq] at hcond
-            simp only [HExpr.toExpr, HExpr.toExpr_mkProj,
-              hcond.2.1.2, Nat.eq_of_beq_eq_true hcond.2.1.1.1.2, hexprEqFO_toExpr hcond.2.2]
-          | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
-          | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ =>
-            rw [hs] at hcond; simp [slotEqProj] at hcond
-        exact hwf.eq_of_toExpr_eq (.proj s i hsub) hto
+    (ic.internProj s i sub).intern.Wf :=
+  InternCache.internGuard4Way_spec hic _ _ (.proj s i hsub)
+    (fun slot => slotEqProj slot _ _ s i sub) fun idx hcond => by
+      simp only [Bool.and_eq_true] at hcond
+      have hwf := hic idx
+      have hto : (ic.vals.getD idx HExpr.dummy).toExpr = (HExpr.mkProj s i sub).toExpr := by
+        cases hs : ic.vals.getD idx HExpr.dummy with
+        | proj _ _ ss si ssub =>
+          rw [hs] at hcond
+          simp only [slotEqProj, Bool.and_eq_true, keyEqArr_eq, beq_iff_eq] at hcond
+          simp only [HExpr.toExpr, HExpr.toExpr_mkProj,
+            hcond.2.1.2, Nat.eq_of_beq_eq_true hcond.2.1.1.1.2, hexprEqFO_toExpr hcond.2.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ =>
+          rw [hs] at hcond; simp [slotEqProj] at hcond
+      exact hwf.eq_of_toExpr_eq (.proj s i hsub) hto
 
 theorem InternCache.internFVar_spec {md : Mode} {ic : InternCache md} (hic : ic.Wf)
     (idx : Nat) {ty : HExpr md} (hty : ty.Wf) :
     (ic.internFVar idx ty).val = HExpr.mkFVar idx ty ∧
-    (ic.internFVar idx ty).intern.Wf := by
-  unfold InternCache.internFVar; dsimp only
-  by_cases hsh : (!hShouldInternMeta (hPackMeta 0 (hMaxU64 (hSatSucc16 idx) (hMetaFVarRaw ty.metaW))
-      (hMetaMaxLPRaw ty.metaW) false false
-      (hSat10 ((1 : UInt64) + hMetaSizeRaw ty.metaW)) false false)) = true
-  · rw [ite_eq_left hsh]; exact ⟨rfl, hic⟩
-  · rw [ite_eq_right hsh]
-    exact InternCache.intern4Way_spec hic _ _ (.fvar idx hty)
-      (fun slot => slotEqFVar slot _ _ idx ty) fun slot hcond => by
-        simp only [Bool.and_eq_true] at hcond
-        have hwf := hic slot
-        have hto : (ic.vals.getD slot HExpr.dummy).toExpr = (HExpr.mkFVar idx ty).toExpr := by
-          cases hs : ic.vals.getD slot HExpr.dummy with
-          | fvar _ _ sidx sty =>
-            rw [hs] at hcond
-            simp only [slotEqFVar, Bool.and_eq_true] at hcond
-            simp only [HExpr.toExpr, HExpr.toExpr_mkFVar,
-              Nat.eq_of_beq_eq_true hcond.2.1.1.2, hexprEqFO_toExpr hcond.2.2]
-          | bvar _ _ _ | sort _ _ _ | const _ _ _ _ | app _ _ _ _ | lam _ _ _ _ _
-          | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
-            rw [hs] at hcond; simp [slotEqFVar] at hcond
-        exact hwf.eq_of_toExpr_eq (.fvar idx hty) hto
+    (ic.internFVar idx ty).intern.Wf :=
+  InternCache.internGuard4Way_spec hic _ _ (.fvar idx hty)
+    (fun slot => slotEqFVar slot _ _ idx ty) fun slot hcond => by
+      simp only [Bool.and_eq_true] at hcond
+      have hwf := hic slot
+      have hto : (ic.vals.getD slot HExpr.dummy).toExpr = (HExpr.mkFVar idx ty).toExpr := by
+        cases hs : ic.vals.getD slot HExpr.dummy with
+        | fvar _ _ sidx sty =>
+          rw [hs] at hcond
+          simp only [slotEqFVar, Bool.and_eq_true] at hcond
+          simp only [HExpr.toExpr, HExpr.toExpr_mkFVar,
+            Nat.eq_of_beq_eq_true hcond.2.1.1.2, hexprEqFO_toExpr hcond.2.2]
+        | bvar _ _ _ | sort _ _ _ | const _ _ _ _ | app _ _ _ _ | lam _ _ _ _ _
+        | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          rw [hs] at hcond; simp [slotEqFVar] at hcond
+      exact hwf.eq_of_toExpr_eq (.fvar idx hty) hto
 
 /-! ## Section 5: `SubstMemo` soundness, DAG-memoized walks, and `CheckCache.Ok` -/
 
@@ -2730,11 +2761,8 @@ theorem CheckCache.Ok.weaken {md : Mode} {env env' : Env md} {c : CheckCache md}
   internOk   := hc.internOk
 
 theorem CheckCache.Ok.bumpIntern {md : Mode} {env : Env md} {c : CheckCache md}
-    (hc : c.Ok env) : c.bumpIntern.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
-    hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk,
-    InternCache.bump_wf hc.internOk⟩
+    (hc : c.Ok env) : c.bumpIntern.Ok env :=
+  hc
 
 theorem CheckCache.Ok.setWhnfCore {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : RedCacheRel env e v) :
@@ -4132,6 +4160,138 @@ theorem hInstListClosedGo_spec {md : Mode} {vs : List (HExpr md)}
       | proj _ _ s i sub =>
         obtain ⟨hs1, hs2⟩ := hInstListClosedGo_spec hvsWf hvsCl d he.inv_proj
         exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.instantiateList, hs2]⟩
+
+theorem hEqInstListClosedGo_sound {md : Mode} {vs : List (HExpr md)}
+    (hvsCl : ∀ v ∈ vs, v.toExpr.bvarBound = 0) :
+    ∀ (d : Nat) {ta e : HExpr md}, e.Wf →
+      hEqInstListClosedGo vs d ta e = true →
+      ta.toExpr = e.toExpr.instantiateList (vs.map HExpr.toExpr) d
+  | d, ta, e, he, h => by
+    unfold hEqInstListClosedGo at h
+    by_cases hle : Nat.ble e.bvarBound d = true
+    · rw [ite_eq_left hle] at h
+      have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
+      rw [hexprEqFO_toExpr h, Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb]
+    · rw [ite_eq_right hle] at h
+      have hgt : d < e.toExpr.bvarBound := by
+        have : ¬ (e.bvarBound ≤ d) := fun h0 => hle (Nat.ble_eq_true_of_le h0)
+        rw [he.bvarBound_eq] at this; omega
+      cases e with
+      | bvar _ _ i =>
+        dsimp only [HExpr.toExpr, Expr.bvarBound] at hgt h ⊢
+        have hltF : Nat.blt i d = false := by
+          cases hb : Nat.blt i d with
+          | false => rfl
+          | true => have := Nat.le_of_ble_eq_true (show Nat.ble (i + 1) d = true from hb); omega
+        simp only [hltF, Bool.false_eq_true, ↓reduceIte] at h
+        rw [instantiateList_bvar_closed hvsCl (by omega)]
+        cases hopt : hListNthOpt vs (i - d) with
+        | hit v =>
+          rw [hopt] at h; exact hexprEqFO_toExpr h
+        | miss k =>
+          rw [hopt] at h
+          cases ta with
+          | bvar _ _ j =>
+            dsimp only [HExpr.toExpr] at h ⊢
+            exact congrArg Expr.bvar (Nat.eq_of_beq_eq_true h)
+          | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | app _ _ _ _
+          | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+            exact nomatch h
+      | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
+        dsimp only at h
+        rw [hexprEqFO_toExpr h, Expr.instantiateList.eq_def]; rfl
+      | app _ _ ef ea =>
+        obtain ⟨hf, ha⟩ := he.inv_app
+        cases ta with
+        | app _ _ tf ta' =>
+          dsimp only at h
+          obtain ⟨haEq, hfEq⟩ := Bool.and_eq_true _ _ |>.mp h
+          simp only [HExpr.toExpr, Expr.instantiateList,
+            hEqInstListClosedGo_sound hvsCl d hf hfEq,
+            hEqInstListClosedGo_sound hvsCl d ha haEq]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | lam _ _ ety eb ebm =>
+        obtain ⟨ht, hb⟩ := he.inv_lam
+        cases ta with
+        | lam _ _ tty tb tbm =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          have hbm := h2.1
+          rw [binderMetaEqFO_eq, beq_iff_eq] at hbm
+          simp only [HExpr.toExpr, Expr.instantiateList, hbm,
+            hEqInstListClosedGo_sound hvsCl d ht h2.2,
+            hEqInstListClosedGo_sound hvsCl (d + 1) hb h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | forallE _ _ ety eb ebm =>
+        obtain ⟨ht, hb⟩ := he.inv_forallE
+        cases ta with
+        | forallE _ _ tty tb tbm =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          have hbm := h2.1
+          rw [binderMetaEqFO_eq, beq_iff_eq] at hbm
+          simp only [HExpr.toExpr, Expr.instantiateList, hbm,
+            hEqInstListClosedGo_sound hvsCl d ht h2.2,
+            hEqInstListClosedGo_sound hvsCl (d + 1) hb h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | letE _ _ ety ev eb elm =>
+        obtain ⟨ht, hv, hb⟩ := he.inv_letE
+        cases ta with
+        | letE _ _ tty tv tb tlm =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          have h3 := (Bool.and_eq_true _ _).mp h2.1
+          rw [letMetaEqFO_eq, beq_iff_eq] at h3
+          simp only [HExpr.toExpr, Expr.instantiateList, h3.1,
+            hEqInstListClosedGo_sound hvsCl d ht h3.2,
+            hEqInstListClosedGo_sound hvsCl d hv h2.2,
+            hEqInstListClosedGo_sound hvsCl (d + 1) hb h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | proj _ _ es ei esub =>
+        cases ta with
+        | proj _ _ ts ti tsub =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          have hiEq := Nat.eq_of_beq_eq_true h2.1
+          have hsEq : ts = es := eq_of_beq (keyEqArr_eq ts es ▸ h2.2)
+          simp only [HExpr.toExpr, Expr.instantiateList, hsEq, hiEq,
+            hEqInstListClosedGo_sound hvsCl d he.inv_proj h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ =>
+          exact nomatch h
+
+theorem hEqInstListClosed_sound {md : Mode} {vs : List (HExpr md)}
+    (hvsCl : ∀ v ∈ vs, v.toExpr.bvarBound = 0)
+    {ta e : HExpr md} {d : Nat} (he : e.Wf)
+    (h : hEqInstListClosed ta e vs d = true) :
+    ta.toExpr = e.toExpr.instantiateList (vs.map HExpr.toExpr) d := by
+  unfold hEqInstListClosed at h
+  cases vs with
+  | nil =>
+    rw [List.map_nil, Expr.instantiateList_nil]; exact hexprEqFO_toExpr h
+  | cons v vs' =>
+    dsimp only at h
+    by_cases hle : Nat.ble e.bvarBound d = true
+    · rw [ite_eq_left hle] at h
+      have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
+      rw [hexprEqFO_toExpr h, Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb]
+    · rw [ite_eq_right hle] at h
+      by_cases hsh : hShouldInternMeta e.metaW = true
+      · rw [ite_eq_left hsh] at h; exact nomatch h
+      · rw [ite_eq_right hsh] at h
+        exact hEqInstListClosedGo_sound hvsCl d he h
 
 private theorem expr_instantiateList_singleton {md : Mode} (v : Expr md) :
     ∀ (e : Expr md) (d : Nat), e.instantiateList [v] d = e.instantiate1 v d

@@ -238,16 +238,9 @@ theorem checkDeclCachedFinalSeq_envModelT {V : Type w} [SetTheory V]
       (fun _ => hnop) hc hlc huc h
   rcases hstep with heq | hrun
   · exact ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
-      heq ▸ hc', hlc', huc', heq ▸ ⟨⟨mp, hT⟩, hE⟩⟩
-  · have hext : EnvExt st.env st'.env :=
-      declRunJ_envExt (fun hb => basisRun_envExt hb)
-        (fun hI => by
-          rcases hI with ⟨_, _, hN⟩ | hM
-          · exact declNativeRunJ_envExt hN
-          · exact declIndRunJ_envExt hM)
-        hrun
-    refine ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
-      hc'.weaken hext, hlc', huc', ?_⟩
+      hc', hlc', huc', heq ▸ ⟨⟨mp, hT⟩, hE⟩⟩
+  · refine ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
+      hc', hlc', huc', ?_⟩
     exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
       (axiomBits_rulesJ st.env) hE
       (fun hI => by
