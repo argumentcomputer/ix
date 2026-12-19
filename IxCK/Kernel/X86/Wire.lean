@@ -58,6 +58,12 @@ inductive LvlRefRes where
   | ok (r : WordReader) (us : Array LevelId)
   | err (r : WordReader)
 
+@[inline] def getMappedId (xs : Array Nat) (idx : UInt32) : UInt32 :=
+  if Nat.blt idx.toNat xs.size then
+    let v := xs.getD idx.toNat notFound32Nat
+    if LevelArena.fitsU31Idx v then (UInt32.ofNat v) ||| (0 : UInt32) else notFound32
+  else notFound32
+
 namespace WordReader
 
 @[inline] def ofWords (words : Array Nat) (byteLen : Nat) : WordReader :=
@@ -127,7 +133,9 @@ def readNatLimbsLoop : Nat → WordReader → Nat → Nat → Option (Nat × Wor
 def readBigNat (r : WordReader) : Option (Nat × WordReader) :=
   match r.readU16 with
   | none => none
-  | some (k, r1) => readNatLimbsLoop k.toNat r1 0 0
+  | some (k, r1) =>
+    if !Nat.ble (k.toNat * 4) r1.remaining then none
+    else readNatLimbsLoop k.toNat r1 0 0
 
 def readBytesLoop : Nat → WordReader → Array UInt8 → BytesRes
   | 0, r, acc => .ok r acc
@@ -150,8 +158,9 @@ def readLvlRefListLoop (lvlMap : Array Nat) :
     match r.readU32 with
     | none => .err r
     | some (locIdx, r1) =>
-      let lid := (UInt32.ofNat (lvlMap.getD locIdx.toNat 0)) ||| (0 : UInt32)
-      readLvlRefListLoop lvlMap n r1 (acc.push lid)
+      let lid := getMappedId lvlMap locIdx
+      if lid == notFound32 then .err r1
+      else readLvlRefListLoop lvlMap n r1 (acc.push lid)
 
 end WordReader
 
@@ -233,9 +242,6 @@ structure DecodedDecl where
 
 /-! ## Phase-A Decoder (directly into `EnvX`) -/
 
-@[inline] def natArrU32 (xs : Array Nat) (idx : UInt32) : UInt32 :=
-  (UInt32.ofNat (xs.getD idx.toNat 0)) ||| (0 : UInt32)
-
 def decodeEnvLevelsLoop (numLvls : UInt32) : Nat → WordReader → EnvX → Array Nat →
     Option (WordReader × EnvX × Array Nat)
   | 0, r, env, lmap => some (r, env, lmap)
@@ -251,16 +257,37 @@ def decodeEnvLevelsLoop (numLvls : UInt32) : Nat → WordReader → EnvX → Arr
         | some (a1, r3) =>
           if tag == ltagParam && !u32Lt a0 numLvls then none
           else if Nat.blt ltagParam.toNat tag.toNat then none
+          else if tag == ltagZero then
+            let (env', lid) := env.mkLvlZero
+            if lid == notFound32 then none
+            else decodeEnvLevelsLoop numLvls n r3 env' (lmap.push lid.toNat)
+          else if tag == ltagSucc then
+            let u0 := getMappedId lmap a0
+            if u0 == notFound32 then none
+            else
+              let (env', lid) := env.mkLvlSucc u0
+              if lid == notFound32 then none
+              else decodeEnvLevelsLoop numLvls n r3 env' (lmap.push lid.toNat)
+          else if tag == ltagMax then
+            let u0 := getMappedId lmap a0
+            let u1 := getMappedId lmap a1
+            if u0 == notFound32 || u1 == notFound32 then none
+            else
+              let (env', lid) := env.mkLvlMax u0 u1
+              if lid == notFound32 then none
+              else decodeEnvLevelsLoop numLvls n r3 env' (lmap.push lid.toNat)
+          else if tag == ltagIMax then
+            let u0 := getMappedId lmap a0
+            let u1 := getMappedId lmap a1
+            if u0 == notFound32 || u1 == notFound32 then none
+            else
+              let (env', lid) := env.mkLvlIMax u0 u1
+              if lid == notFound32 then none
+              else decodeEnvLevelsLoop numLvls n r3 env' (lmap.push lid.toNat)
           else
-            let (env', lid) :=
-              if tag == ltagZero then env.mkLvlZero
-              else if tag == ltagSucc then env.mkLvlSucc (natArrU32 lmap a0)
-              else if tag == ltagMax then
-                env.mkLvlMax (natArrU32 lmap a0) (natArrU32 lmap a1)
-              else if tag == ltagIMax then
-                env.mkLvlIMax (natArrU32 lmap a0) (natArrU32 lmap a1)
-              else env.mkLvlParam a0
-            decodeEnvLevelsLoop numLvls n r3 env' (lmap.push lid.toNat)
+            let (env', lid) := env.mkLvlParam a0
+            if lid == notFound32 then none
+            else decodeEnvLevelsLoop numLvls n r3 env' (lmap.push lid.toNat)
 
 def decodeEnvExprOneTail (emap : Array Nat) (tag : UInt8) :
     Nat → WordReader → EnvX → Option (WordReader × EnvX × ExprId)
@@ -272,18 +299,20 @@ def decodeEnvExprOneTail (emap : Array Nat) (tag : UInt8) :
       | none => none
       | some (val, r2) =>
         let (env', eid) := env.mkNatLit val
-        some (r2, env', eid)
+        if eid == notFound32 then none else some (r2, env', eid)
     else if tag == etagStrLit then
       match r1.readU32 with
       | none => none
       | some (slen, r2) =>
-        match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
-        | .err _ => none
-        | .ok r3 bs =>
-          if !isValidUtf8 bs then none
-          else
-            let (env', eid) := env.mkStrLit bs
-            some (r3, env', eid)
+        if !Nat.ble slen.toNat r2.remaining then none
+        else
+          match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
+          | .err _ => none
+          | .ok r3 bs =>
+            if !isValidUtf8 bs then none
+            else
+              let (env', eid) := env.mkStrLit bs
+              if eid == notFound32 then none else some (r3, env', eid)
     else if tag == etagProj then
       match r1.readU32 with
       | none => none
@@ -294,8 +323,11 @@ def decodeEnvExprOneTail (emap : Array Nat) (tag : UInt8) :
           match r3.readU32 with
           | none => none
           | some (si, r4) =>
-            let (env', eid) := env.mkProj scid fidx (natArrU32 emap si)
-            some (r4, env', eid)
+            let s := getMappedId emap si
+            if s == notFound32 then none
+            else
+              let (env', eid) := env.mkProj scid fidx s
+              if eid == notFound32 then none else some (r4, env', eid)
     else none
 
 def decodeEnvExprOneHi (emap : Array Nat) (tag : UInt8) :
@@ -313,8 +345,12 @@ def decodeEnvExprOneHi (emap : Array Nat) (tag : UInt8) :
           match r3.readU16 with
           | none => none
           | some (pw, r4) =>
-            let (env', eid) := env.mkLam (natArrU32 emap ti) (natArrU32 emap bi) pw
-            some (r4, env', eid)
+            let t := getMappedId emap ti
+            let b := getMappedId emap bi
+            if t == notFound32 || b == notFound32 then none
+            else
+              let (env', eid) := env.mkLam t b pw
+              if eid == notFound32 then none else some (r4, env', eid)
     else if tag == etagForallE then
       match r1.readU32 with
       | none => none
@@ -325,8 +361,12 @@ def decodeEnvExprOneHi (emap : Array Nat) (tag : UInt8) :
           match r3.readU16 with
           | none => none
           | some (pw, r4) =>
-            let (env', eid) := env.mkForallE (natArrU32 emap ti) (natArrU32 emap bi) pw
-            some (r4, env', eid)
+            let t := getMappedId emap ti
+            let b := getMappedId emap bi
+            if t == notFound32 || b == notFound32 then none
+            else
+              let (env', eid) := env.mkForallE t b pw
+              if eid == notFound32 then none else some (r4, env', eid)
     else if tag == etagLetE then
       match r1.readU32 with
       | none => none
@@ -337,9 +377,13 @@ def decodeEnvExprOneHi (emap : Array Nat) (tag : UInt8) :
           match r3.readU32 with
           | none => none
           | some (bi, r4) =>
-            let (env', eid) := env.mkLetE (natArrU32 emap ti) (natArrU32 emap vi)
-              (natArrU32 emap bi)
-            some (r4, env', eid)
+            let t := getMappedId emap ti
+            let v := getMappedId emap vi
+            let b := getMappedId emap bi
+            if t == notFound32 || v == notFound32 || b == notFound32 then none
+            else
+              let (env', eid) := env.mkLetE t v b
+              if eid == notFound32 then none else some (r4, env', eid)
     else decodeEnvExprOneTail emap tag 1 r1 env
 
 def decodeEnvExprOne (lmap : Array Nat) (r : WordReader) (env : EnvX) (emap : Array Nat) :
@@ -352,13 +396,16 @@ def decodeEnvExprOne (lmap : Array Nat) (r : WordReader) (env : EnvX) (emap : Ar
       | none => none
       | some (idx, r2) =>
         let (env', eid) := env.mkBVar idx
-        some (r2, env', eid)
+        if eid == notFound32 then none else some (r2, env', eid)
     else if tag == etagSort then
       match r1.readU32 with
       | none => none
       | some (li, r2) =>
-        let (env', eid) := env.mkSort (natArrU32 lmap li)
-        some (r2, env', eid)
+        let u := getMappedId lmap li
+        if u == notFound32 then none
+        else
+          let (env', eid) := env.mkSort u
+          if eid == notFound32 then none else some (r2, env', eid)
     else if tag == etagConst then
       match r1.readU32 with
       | none => none
@@ -368,19 +415,22 @@ def decodeEnvExprOne (lmap : Array Nat) (r : WordReader) (env : EnvX) (emap : Ar
         | some (nUs, r3) =>
           if nUs == 0 then
             let (env', eid) := env.mkConst0 cid
-            some (r3, env', eid)
+            if eid == notFound32 then none else some (r3, env', eid)
           else if nUs == 1 then
             match r3.readU32 with
             | none => none
             | some (li, r4) =>
-              let (env', eid) := env.mkConst1 cid (natArrU32 lmap li)
-              some (r4, env', eid)
+              let u := getMappedId lmap li
+              if u == notFound32 then none
+              else
+                let (env', eid) := env.mkConst1 cid u
+                if eid == notFound32 then none else some (r4, env', eid)
           else
             match WordReader.readLvlRefListLoop lmap nUs.toNat r3 (emptyU32 nUs.toNat) with
             | .err _ => none
             | .ok r4 us =>
               let (env', eid) := env.mkConst cid us
-              some (r4, env', eid)
+              if eid == notFound32 then none else some (r4, env', eid)
     else if tag == etagApp then
       match r1.readU32 with
       | none => none
@@ -388,8 +438,12 @@ def decodeEnvExprOne (lmap : Array Nat) (r : WordReader) (env : EnvX) (emap : Ar
         match r2.readU32 with
         | none => none
         | some (ai, r3) =>
-          let (env', eid) := env.mkApp (natArrU32 emap fi) (natArrU32 emap ai)
-          some (r3, env', eid)
+          let f := getMappedId emap fi
+          let a := getMappedId emap ai
+          if f == notFound32 || a == notFound32 then none
+          else
+            let (env', eid) := env.mkApp f a
+            if eid == notFound32 then none else some (r3, env', eid)
     else decodeEnvExprOneHi emap tag 1 r1 env
 
 def decodeEnvExprsLoop (lmap : Array Nat) :
@@ -419,19 +473,27 @@ def decodeRulesLoop (emap : Array Nat) :
             match r4.readU8 with
             | none => none
             | some (rFlags, r5) =>
-              let rule : RecRuleX :=
-                { ctorCid, ctorParams, nfields
-                  rhs := natArrU32 emap rhsIdx
-                  isK := (rFlags &&& (1 : UInt8)) != 0
-                  isEta := (rFlags &&& (2 : UInt8)) != 0 }
-              decodeRulesLoop emap n r5 (acc.push rule)
+              let rhs := getMappedId emap rhsIdx
+              if rhs == notFound32 then none
+              else
+                let rule : RecRuleX :=
+                  { ctorCid, ctorParams, nfields, rhs
+                    isK := (rFlags &&& (1 : UInt8)) != 0
+                    isEta := (rFlags &&& (2 : UInt8)) != 0 }
+                decodeRulesLoop emap n r5 (acc.push rule)
 
 def mapExprIdxLoop (emap : Array Nat) (idxs : Array Nat) :
-    Nat → Nat → Array Nat → Array Nat
-  | 0, _, acc => acc
+    Nat → Nat → Array Nat → Option (Array Nat)
+  | 0, _, acc => some acc
   | n + 1, i, acc =>
-    if Nat.ble idxs.size i then acc
-    else mapExprIdxLoop emap idxs n (i + 1) (acc.push (emap.getD (idxs.getD i 0) 0))
+    if Nat.ble idxs.size i then some acc
+    else
+      let rawIdx := idxs.getD i notFound32Nat
+      if !Nat.blt rawIdx emap.size then none
+      else
+        let eid := emap.getD rawIdx notFound32Nat
+        if !LevelArena.fitsU31Idx eid then none
+        else mapExprIdxLoop emap idxs n (i + 1) (acc.push eid)
 
 def decodeOptProj (lmap : Array Nat) (emap : Array Nat) (hasProj : Bool) (r : WordReader) :
     Option (Option ProjEntryX × WordReader) :=
@@ -452,14 +514,20 @@ def decodeOptProj (lmap : Array Nat) (emap : Array Nat) (hasProj : Bool) (r : Wo
             match r4.readU32 with
             | none => none
             | some (structSortIdx, r5) =>
-              match WordReader.readU32AsNatArrayLoop numFields.toNat r5 (envEmptyNat (numFields.toNat + 13) numFields.toNat) with
-              | none => none
-              | some (rawIdxs, r6) =>
-                let fts := mapExprIdxLoop emap rawIdxs rawIdxs.size 0 (envEmptyNat (rawIdxs.size + 14) rawIdxs.size)
-                let sSort := if structSortIdx == notFound32 then notFound32 else natArrU32 lmap structSortIdx
-                some (some { structCid, ctorCid, numParams, numFields, structSort := sSort, fieldTypes := fts }, r6)
+              if structSortIdx == notFound32 || !Nat.ble (numFields.toNat * 4) r5.remaining then none
+              else
+                let sSort := getMappedId lmap structSortIdx
+                if sSort == notFound32 then none
+                else
+                  match WordReader.readU32AsNatArrayLoop numFields.toNat r5 (envEmptyNat (numFields.toNat + 13) numFields.toNat) with
+                  | none => none
+                  | some (rawIdxs, r6) =>
+                    match mapExprIdxLoop emap rawIdxs rawIdxs.size 0 (envEmptyNat (rawIdxs.size + 14) rawIdxs.size) with
+                    | none => none
+                    | some fts =>
+                      some (some { structCid, ctorCid, numParams, numFields, structSort := sSort, fieldTypes := fts }, r6)
 
-def decodeOptExtraMeta (lmap : Array Nat) (hasExtra : Bool) (r : WordReader) :
+def decodeOptExtraMeta (kind : UInt8) (lmap : Array Nat) (hasExtra : Bool) (r : WordReader) :
     Option (ConstId × LevelId × WordReader) :=
   if !hasExtra then some (0, 0, r)
   else
@@ -469,7 +537,11 @@ def decodeOptExtraMeta (lmap : Array Nat) (hasExtra : Bool) (r : WordReader) :
       match r1.readU32 with
       | none => none
       | some (resSortIdx, r2) =>
-        some (auxCid, natArrU32 lmap resSortIdx, r2)
+        if kind == ckindCtor && resSortIdx == 0 then
+          some (auxCid, 0, r2)
+        else
+          let rs := getMappedId lmap resSortIdx
+          if rs == notFound32 then none else some (auxCid, rs, r2)
 
 /-- Decode one declaration record directly into `EnvX` (Phase A). -/
 def decodeEnvDecl (r : WordReader) (env : EnvX) : Option (WordReader × EnvX × DecodedDecl) :=
@@ -479,73 +551,82 @@ def decodeEnvDecl (r : WordReader) (env : EnvX) : Option (WordReader × EnvX × 
     match r1.readU32 with
     | none => none
     | some (cid, r2) =>
-      match r2.readU32 with
-      | none => none
-      | some (numLvls, r3) =>
-        match r3.readU8 with
+      if !LevelArena.fitsU31Idx cid.toNat then none
+      else
+        match r2.readU32 with
         | none => none
-        | some (hintKind, r4) =>
-          match r4.readU32 with
+        | some (numLvls, r3) =>
+          match r3.readU8 with
           | none => none
-          | some (hintHeight, r5) =>
-            match r5.readU32 with
+          | some (hintKind, r4) =>
+            match r4.readU32 with
             | none => none
-            | some (numParams, r6) =>
-              match r6.readU32 with
+            | some (hintHeight, r5) =>
+              match r5.readU32 with
               | none => none
-              | some (numFields, r7) =>
-                match r7.readU32 with
+              | some (numParams, r6) =>
+                match r6.readU32 with
                 | none => none
-                | some (rulePrefix, r8) =>
-                  match r8.readU8 with
+                | some (numFields, r7) =>
+                  match r7.readU32 with
                   | none => none
-                  | some (flags, r9) =>
-                    match r9.readU32 with
+                  | some (rulePrefix, r8) =>
+                    match r8.readU8 with
                     | none => none
-                    | some (lvlCount, r10) =>
-                      match decodeEnvLevelsLoop numLvls lvlCount.toNat r10 env
-                          (envEmptyNat (lvlCount.toNat + 9) lvlCount.toNat) with
+                    | some (flags, r9) =>
+                      match r9.readU32 with
                       | none => none
-                      | some (r11, env1, lmap) =>
-                        match r11.readU32 with
-                        | none => none
-                        | some (exprCount, r12) =>
-                          match decodeEnvExprsLoop lmap exprCount.toNat r12 env1
-                              (envEmptyNat (exprCount.toNat + 10) exprCount.toNat) with
+                      | some (lvlCount, r10) =>
+                        if !Nat.ble (lvlCount.toNat * 9) r10.remaining then none
+                        else
+                          match decodeEnvLevelsLoop numLvls lvlCount.toNat r10 env
+                              (envEmptyNat (lvlCount.toNat + 9) lvlCount.toNat) with
                           | none => none
-                          | some (r13, env2, emap) =>
-                            match r13.readU32 with
+                          | some (r11, env1, lmap) =>
+                            match r11.readU32 with
                             | none => none
-                            | some (tyIdx, r14) =>
-                              match r14.readU32 with
-                              | none => none
-                              | some (valIdx, r15) =>
-                                match r15.readU32 with
+                            | some (exprCount, r12) =>
+                              if !Nat.ble exprCount.toNat r12.remaining then none
+                              else
+                                match decodeEnvExprsLoop lmap exprCount.toNat r12 env1
+                                    (envEmptyNat (exprCount.toNat + 10) exprCount.toNat) with
                                 | none => none
-                                | some (ruleCount, r16) =>
-                                  match decodeRulesLoop emap ruleCount.toNat r16
-                                      (emptyRecRules ruleCount.toNat) with
+                                | some (r13, env2, emap) =>
+                                  match r13.readU32 with
                                   | none => none
-                                  | some (rules, r17) =>
-                                    let isK := (flags &&& (1 : UInt8)) != 0
-                                    let hasProj := (flags &&& (2 : UInt8)) != 0
-                                    let isEta := (flags &&& (4 : UInt8)) != 0
-                                    let isUnitLike := (flags &&& (8 : UInt8)) != 0
-                                    let hasExtra := (flags &&& (16 : UInt8)) != 0
-                                    match decodeOptProj lmap emap hasProj r17 with
+                                  | some (tyIdx, r14) =>
+                                    match r14.readU32 with
                                     | none => none
-                                    | some (proj, r18) =>
-                                      match decodeOptExtraMeta lmap hasExtra r18 with
+                                    | some (valIdx, r15) =>
+                                      match r15.readU32 with
                                       | none => none
-                                      | some (etaCtor, resSort, r19) =>
-                                        let ce : ConstEntry :=
-                                          { kind, numLvls
-                                            typeId := natArrU32 emap tyIdx
-                                            valueId := natArrU32 emap valIdx
-                                            hintKind, hintHeight, numParams, numFields
-                                            rulePrefix, isK, isEta, isUnitLike, etaCtor, resSort
-                                            rules, proj }
-                                        some (r19, env2, { cid, entry := ce })
+                                      | some (ruleCount, r16) =>
+                                        let tyId := getMappedId emap tyIdx
+                                        let valId := getMappedId emap valIdx
+                                        if tyId == notFound32 || valId == notFound32 ||
+                                            !Nat.ble (ruleCount.toNat * 17) r16.remaining then none
+                                        else
+                                          match decodeRulesLoop emap ruleCount.toNat r16
+                                              (emptyRecRules ruleCount.toNat) with
+                                          | none => none
+                                          | some (rules, r17) =>
+                                            let isK := (flags &&& (1 : UInt8)) != 0
+                                            let hasProj := (flags &&& (2 : UInt8)) != 0
+                                            let isEta := (flags &&& (4 : UInt8)) != 0
+                                            let isUnitLike := (flags &&& (8 : UInt8)) != 0
+                                            let hasExtra := (flags &&& (16 : UInt8)) != 0
+                                            match decodeOptProj lmap emap hasProj r17 with
+                                            | none => none
+                                            | some (proj, r18) =>
+                                              match decodeOptExtraMeta kind lmap hasExtra r18 with
+                                              | none => none
+                                              | some (etaCtor, resSort, r19) =>
+                                                let ce : ConstEntry :=
+                                                  { kind, numLvls, typeId := tyId, valueId := valId
+                                                    hintKind, hintHeight, numParams, numFields
+                                                    rulePrefix, isK, isEta, isUnitLike, etaCtor, resSort
+                                                    rules, proj }
+                                                some (r19, env2, { cid, entry := ce })
 
 /-! ## Phase-B Decoder (into thread-local `DualArena` overlay; zero writes to `EnvX`!) -/
 
@@ -582,16 +663,37 @@ def decodeLocalLevelsLoop (numLvls : UInt32) : Nat → WordReader → DualArena 
         | some (a1, r3) =>
           if tag == ltagParam && !u32Lt a0 numLvls then .err r3 d
           else if Nat.blt ltagParam.toNat tag.toNat then .err r3 d
+          else if tag == ltagZero then
+            let (d', lid) := d.mkLvlZero
+            if lid == notFound32 then .err r3 d'
+            else decodeLocalLevelsLoop numLvls n r3 d' (lmap.push lid.toNat)
+          else if tag == ltagSucc then
+            let u0 := getMappedId lmap a0
+            if u0 == notFound32 then .err r3 d
+            else
+              let (d', lid) := d.mkLvlSucc u0
+              if lid == notFound32 then .err r3 d'
+              else decodeLocalLevelsLoop numLvls n r3 d' (lmap.push lid.toNat)
+          else if tag == ltagMax then
+            let u0 := getMappedId lmap a0
+            let u1 := getMappedId lmap a1
+            if u0 == notFound32 || u1 == notFound32 then .err r3 d
+            else
+              let (d', lid) := d.mkLvlMax u0 u1
+              if lid == notFound32 then .err r3 d'
+              else decodeLocalLevelsLoop numLvls n r3 d' (lmap.push lid.toNat)
+          else if tag == ltagIMax then
+            let u0 := getMappedId lmap a0
+            let u1 := getMappedId lmap a1
+            if u0 == notFound32 || u1 == notFound32 then .err r3 d
+            else
+              let (d', lid) := d.mkLvlIMax u0 u1
+              if lid == notFound32 then .err r3 d'
+              else decodeLocalLevelsLoop numLvls n r3 d' (lmap.push lid.toNat)
           else
-            let (d', lid) :=
-              if tag == ltagZero then d.mkLvlZero
-              else if tag == ltagSucc then d.mkLvlSucc (natArrU32 lmap a0)
-              else if tag == ltagMax then
-                d.mkLvlMax (natArrU32 lmap a0) (natArrU32 lmap a1)
-              else if tag == ltagIMax then
-                d.mkLvlIMax (natArrU32 lmap a0) (natArrU32 lmap a1)
-              else d.mkLvlParam (a0 ||| (0 : UInt32))
-            decodeLocalLevelsLoop numLvls n r3 d' (lmap.push lid.toNat)
+            let (d', lid) := d.mkLvlParam (a0 ||| (0 : UInt32))
+            if lid == notFound32 then .err r3 d'
+            else decodeLocalLevelsLoop numLvls n r3 d' (lmap.push lid.toNat)
 
 def decodeLocalExprOneTail (emap : Array Nat) (tag : UInt8) :
     Nat → WordReader → DualArena → LocalExprRes
@@ -603,18 +705,22 @@ def decodeLocalExprOneTail (emap : Array Nat) (tag : UInt8) :
       | none => .err r1 d
       | some (val, r2) =>
         let p := d.mkNatLit val
-        .ok r2 p.1 (p.2 ||| (0 : UInt32))
+        if p.2 == notFound32 then .err r2 p.1
+        else .ok r2 p.1 (p.2 ||| (0 : UInt32))
     else if tag == etagStrLit then
       match r1.readU32 with
       | none => .err r1 d
       | some (slen, r2) =>
-        match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
-        | .err r3 => .err r3 d
-        | .ok r3 bs =>
-          if !isValidUtf8 bs then .err r3 d
-          else
-            let p := d.mkStrLit bs
-            .ok r3 p.1 (p.2 ||| (0 : UInt32))
+        if !Nat.ble slen.toNat r2.remaining then .err r2 d
+        else
+          match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
+          | .err r3 => .err r3 d
+          | .ok r3 bs =>
+            if !isValidUtf8 bs then .err r3 d
+            else
+              let p := d.mkStrLit bs
+              if p.2 == notFound32 then .err r3 p.1
+              else .ok r3 p.1 (p.2 ||| (0 : UInt32))
     else if tag == etagProj then
       match r1.readU32 with
       | none => .err r1 d
@@ -625,8 +731,12 @@ def decodeLocalExprOneTail (emap : Array Nat) (tag : UInt8) :
           match r3.readU32 with
           | none => .err r3 d
           | some (si, r4) =>
-            let p := d.mkProj scid fidx (natArrU32 emap si)
-            .ok r4 p.1 (p.2 ||| (0 : UInt32))
+            let s := getMappedId emap si
+            if s == notFound32 then .err r4 d
+            else
+              let p := d.mkProj scid fidx s
+              if p.2 == notFound32 then .err r4 p.1
+              else .ok r4 p.1 (p.2 ||| (0 : UInt32))
     else .err r1 d
 
 def decodeLocalExprOneHi (emap : Array Nat) (tag : UInt8) :
@@ -644,8 +754,13 @@ def decodeLocalExprOneHi (emap : Array Nat) (tag : UInt8) :
           match r3.readU16 with
           | none => .err r3 d
           | some (_, r4) =>
-            let p := d.mkBinder tag (natArrU32 emap ti) (natArrU32 emap bi)
-            .ok r4 p.1 (p.2 ||| (0 : UInt32))
+            let t := getMappedId emap ti
+            let b := getMappedId emap bi
+            if t == notFound32 || b == notFound32 then .err r4 d
+            else
+              let p := d.mkBinder tag t b
+              if p.2 == notFound32 then .err r4 p.1
+              else .ok r4 p.1 (p.2 ||| (0 : UInt32))
     else if tag == etagLetE then
       match r1.readU32 with
       | none => .err r1 d
@@ -656,9 +771,14 @@ def decodeLocalExprOneHi (emap : Array Nat) (tag : UInt8) :
           match r3.readU32 with
           | none => .err r3 d
           | some (bi, r4) =>
-            let p := d.mkLetE (natArrU32 emap ti) (natArrU32 emap vi)
-              (natArrU32 emap bi)
-            .ok r4 p.1 (p.2 ||| (0 : UInt32))
+            let t := getMappedId emap ti
+            let v := getMappedId emap vi
+            let b := getMappedId emap bi
+            if t == notFound32 || v == notFound32 || b == notFound32 then .err r4 d
+            else
+              let p := d.mkLetE t v b
+              if p.2 == notFound32 then .err r4 p.1
+              else .ok r4 p.1 (p.2 ||| (0 : UInt32))
     else decodeLocalExprOneTail emap tag 1 r1 d
 
 def decodeLocalExprOne (lmap : Array Nat) (r : WordReader) (d : DualArena) (emap : Array Nat) :
@@ -671,13 +791,18 @@ def decodeLocalExprOne (lmap : Array Nat) (r : WordReader) (d : DualArena) (emap
       | none => .err r1 d
       | some (idx, r2) =>
         let (d', eid) := d.mkBVar idx
-        .ok r2 d' (eid ||| (0 : UInt32))
+        if eid == notFound32 then .err r2 d'
+        else .ok r2 d' (eid ||| (0 : UInt32))
     else if tag == etagSort then
       match r1.readU32 with
       | none => .err r1 d
       | some (li, r2) =>
-        let (d', eid) := d.mkSort (natArrU32 lmap li)
-        .ok r2 d' (eid ||| (0 : UInt32))
+        let u := getMappedId lmap li
+        if u == notFound32 then .err r2 d
+        else
+          let (d', eid) := d.mkSort u
+          if eid == notFound32 then .err r2 d'
+          else .ok r2 d' (eid ||| (0 : UInt32))
     else if tag == etagConst then
       match r1.readU32 with
       | none => .err r1 d
@@ -687,19 +812,25 @@ def decodeLocalExprOne (lmap : Array Nat) (r : WordReader) (d : DualArena) (emap
         | some (nUs, r3) =>
           if nUs == 0 then
             let (d', eid) := d.mkConst0 cid
-            .ok r3 d' (eid ||| (0 : UInt32))
+            if eid == notFound32 then .err r3 d'
+            else .ok r3 d' (eid ||| (0 : UInt32))
           else if nUs == 1 then
             match r3.readU32 with
             | none => .err r3 d
             | some (li, r4) =>
-              let (d', eid) := d.mkConst1 cid (natArrU32 lmap li)
-              .ok r4 d' (eid ||| (0 : UInt32))
+              let u := getMappedId lmap li
+              if u == notFound32 then .err r4 d
+              else
+                let (d', eid) := d.mkConst1 cid u
+                if eid == notFound32 then .err r4 d'
+                else .ok r4 d' (eid ||| (0 : UInt32))
           else
             match WordReader.readLvlRefListLoop lmap nUs.toNat r3 (emptyU32 nUs.toNat) with
             | .err r4 => .err r4 d
             | .ok r4 us =>
               let (d', eid) := d.mkConst cid us
-              .ok r4 d' (eid ||| (0 : UInt32))
+              if eid == notFound32 then .err r4 d'
+              else .ok r4 d' (eid ||| (0 : UInt32))
     else if tag == etagApp then
       match r1.readU32 with
       | none => .err r1 d
@@ -707,8 +838,13 @@ def decodeLocalExprOne (lmap : Array Nat) (r : WordReader) (d : DualArena) (emap
         match r2.readU32 with
         | none => .err r2 d
         | some (ai, r3) =>
-          let (d', eid) := d.mkApp (natArrU32 emap fi) (natArrU32 emap ai)
-          .ok r3 d' (eid ||| (0 : UInt32))
+          let f := getMappedId emap fi
+          let a := getMappedId emap ai
+          if f == notFound32 || a == notFound32 then .err r3 d
+          else
+            let (d', eid) := d.mkApp f a
+            if eid == notFound32 then .err r3 d'
+            else .ok r3 d' (eid ||| (0 : UInt32))
     else decodeLocalExprOneHi emap tag 1 r1 d
 
 def decodeLocalExprsLoop (lmap : Array Nat) :
@@ -728,73 +864,82 @@ def decodeLocalDeclFlat (r : WordReader) (d : DualArena) : LocalDeclRes :=
     match r1.readU32 with
     | none => .err d
     | some (cid, r2) =>
-      match r2.readU32 with
-      | none => .err d
-      | some (numLvls, r3) =>
-        match r3.readU8 with
+      if !LevelArena.fitsU31Idx cid.toNat then .err d
+      else
+        match r2.readU32 with
         | none => .err d
-        | some (hintKind, r4) =>
-          match r4.readU32 with
+        | some (numLvls, r3) =>
+          match r3.readU8 with
           | none => .err d
-          | some (hintHeight, r5) =>
-            match r5.readU32 with
+          | some (hintKind, r4) =>
+            match r4.readU32 with
             | none => .err d
-            | some (numParams, r6) =>
-              match r6.readU32 with
+            | some (hintHeight, r5) =>
+              match r5.readU32 with
               | none => .err d
-              | some (numFields, r7) =>
-                match r7.readU32 with
+              | some (numParams, r6) =>
+                match r6.readU32 with
                 | none => .err d
-                | some (rulePrefix, r8) =>
-                  match r8.readU8 with
+                | some (numFields, r7) =>
+                  match r7.readU32 with
                   | none => .err d
-                  | some (flags, r9) =>
-                    match r9.readU32 with
+                  | some (rulePrefix, r8) =>
+                    match r8.readU8 with
                     | none => .err d
-                    | some (lvlCount, r10) =>
-                      match decodeLocalLevelsLoop numLvls lvlCount.toNat r10 d
-                          (envEmptyNat (lvlCount.toNat + 9) lvlCount.toNat) with
-                      | .err _ d1 => .err d1
-                      | .ok r11 d1 lmap =>
-                        match r11.readU32 with
-                        | none => .err d1
-                        | some (exprCount, r12) =>
-                          match decodeLocalExprsLoop lmap exprCount.toNat r12 d1
-                              (envEmptyNat (exprCount.toNat + 10) exprCount.toNat) with
-                          | .err _ d2 => .err d2
-                          | .ok r13 d2 emap =>
-                            match r13.readU32 with
-                            | none => .err d2
-                            | some (tyIdx, r14) =>
-                              match r14.readU32 with
-                              | none => .err d2
-                              | some (valIdx, r15) =>
-                                match r15.readU32 with
-                                | none => .err d2
-                                | some (ruleCount, r16) =>
-                                  match decodeRulesLoop emap ruleCount.toNat r16
-                                      (emptyRecRules ruleCount.toNat) with
+                    | some (flags, r9) =>
+                      match r9.readU32 with
+                      | none => .err d
+                      | some (lvlCount, r10) =>
+                        if !Nat.ble (lvlCount.toNat * 9) r10.remaining then .err d
+                        else
+                          match decodeLocalLevelsLoop numLvls lvlCount.toNat r10 d
+                              (envEmptyNat (lvlCount.toNat + 9) lvlCount.toNat) with
+                          | .err _ d1 => .err d1
+                          | .ok r11 d1 lmap =>
+                            match r11.readU32 with
+                            | none => .err d1
+                            | some (exprCount, r12) =>
+                              if !Nat.ble exprCount.toNat r12.remaining then .err d1
+                              else
+                                match decodeLocalExprsLoop lmap exprCount.toNat r12 d1
+                                    (envEmptyNat (exprCount.toNat + 10) exprCount.toNat) with
+                                | .err _ d2 => .err d2
+                                | .ok r13 d2 emap =>
+                                  match r13.readU32 with
                                   | none => .err d2
-                                  | some (rules, r17) =>
-                                    let isK := (flags &&& (1 : UInt8)) != 0
-                                    let hasProj := (flags &&& (2 : UInt8)) != 0
-                                    let isEta := (flags &&& (4 : UInt8)) != 0
-                                    let isUnitLike := (flags &&& (8 : UInt8)) != 0
-                                    let hasExtra := (flags &&& (16 : UInt8)) != 0
-                                    match decodeOptProj lmap emap hasProj r17 with
+                                  | some (tyIdx, r14) =>
+                                    match r14.readU32 with
                                     | none => .err d2
-                                    | some (proj, r18) =>
-                                      match decodeOptExtraMeta lmap hasExtra r18 with
+                                    | some (valIdx, r15) =>
+                                      match r15.readU32 with
                                       | none => .err d2
-                                      | some (etaCtor, resSort, r19) =>
-                                        let ce : ConstEntry :=
-                                          { kind, numLvls
-                                            typeId := natArrU32 emap tyIdx
-                                            valueId := natArrU32 emap valIdx
-                                            hintKind, hintHeight, numParams, numFields
-                                            rulePrefix, isK, isEta, isUnitLike, etaCtor, resSort
-                                            rules, proj }
-                                        .ok r19 d2 { cid, entry := ce }
+                                      | some (ruleCount, r16) =>
+                                        let tyId := getMappedId emap tyIdx
+                                        let valId := getMappedId emap valIdx
+                                        if tyId == notFound32 || valId == notFound32 ||
+                                            !Nat.ble (ruleCount.toNat * 17) r16.remaining then .err d2
+                                        else
+                                          match decodeRulesLoop emap ruleCount.toNat r16
+                                              (emptyRecRules ruleCount.toNat) with
+                                          | none => .err d2
+                                          | some (rules, r17) =>
+                                            let isK := (flags &&& (1 : UInt8)) != 0
+                                            let hasProj := (flags &&& (2 : UInt8)) != 0
+                                            let isEta := (flags &&& (4 : UInt8)) != 0
+                                            let isUnitLike := (flags &&& (8 : UInt8)) != 0
+                                            let hasExtra := (flags &&& (16 : UInt8)) != 0
+                                            match decodeOptProj lmap emap hasProj r17 with
+                                            | none => .err d2
+                                            | some (proj, r18) =>
+                                              match decodeOptExtraMeta kind lmap hasExtra r18 with
+                                              | none => .err d2
+                                              | some (etaCtor, resSort, r19) =>
+                                                let ce : ConstEntry :=
+                                                  { kind, numLvls, typeId := tyId, valueId := valId
+                                                    hintKind, hintHeight, numParams, numFields
+                                                    rulePrefix, isK, isEta, isUnitLike, etaCtor, resSort
+                                                    rules, proj }
+                                                .ok r19 d2 { cid, entry := ce }
 
 /-- Option wrapper around `decodeLocalDeclFlat` for host Lean test/benchmark callers. -/
 def decodeLocalDecl (r : WordReader) (d : DualArena) : Option (WordReader × DualArena × DecodedDecl) :=

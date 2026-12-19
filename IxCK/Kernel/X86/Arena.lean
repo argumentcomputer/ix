@@ -153,25 +153,53 @@ def empty (cap : Nat := 32) : LevelArena :=
 @[inline] def isNeverZeroAt (a : LevelArena) (i : Nat) : Bool :=
   (a.hasParam.getD i 0 &&& lflagNeverZero) != 0
 
+@[inline] def fitsU31Idx (n : Nat) : Bool :=
+  Nat.blt n 0x80000000
+
+@[inline] def isExactTagPair (tag : UInt8) (a0 a1 : UInt32) : Bool :=
+  (((a0 ||| a1) &&& (0xE0000000 : UInt32)) == (0 : UInt32)) &&
+  ((tag &&& (0xF0 : UInt8)) == (0 : UInt8))
+
 def internRaw (a : LevelArena) (base : Nat) (tag : UInt8) (x y : UInt32) (flags : UInt8) :
     LevelArena × LevelId :=
   let tag := tag ||| (0 : UInt8)
   let x := x ||| (0 : UInt32)
   let y := y ||| (0 : UInt32)
   let flags := flags ||| (0 : UInt8)
-  let key := packTagPair32 tag x y
-  let hit := a.hc.getRaw key
-  if hit != notFound32 then (a, hit)
+  if isExactTagPair tag x y then
+    let key := packTagPair32 tag x y
+    let hit := a.hc.getRaw key
+    if hit != notFound32 && Nat.ble base hit.toNat &&
+        a.tagAt (hit.toNat - base) == tag &&
+        a.arg0At (hit.toNat - base) == x &&
+        a.arg1At (hit.toNat - base) == y then (a, hit)
+    else
+      let idNat := base + a.tags.size
+      if !fitsU31Idx idNat then (a, notFound32)
+      else
+        let ⟨tags, arg0, arg1, hasParam, hc⟩ := a
+        let id := UInt32.ofNat idNat
+        let hc' := if hit == notFound32 then hc.insert key id else hc
+        let a' : LevelArena :=
+          { tags := tags.push tag
+            arg0 := arg0.push x
+            arg1 := arg1.push y
+            hasParam := hasParam.push flags
+            hc := hc' }
+        (a', id)
   else
-    let ⟨tags, arg0, arg1, hasParam, hc⟩ := a
-    let id := UInt32.ofNat (base + tags.size)
-    let a' : LevelArena :=
-      { tags := tags.push tag
-        arg0 := arg0.push x
-        arg1 := arg1.push y
-        hasParam := hasParam.push flags
-        hc := hc.insert key id }
-    (a', id)
+    let idNat := base + a.tags.size
+    if !fitsU31Idx idNat then (a, notFound32)
+    else
+      let ⟨tags, arg0, arg1, hasParam, hc⟩ := a
+      let id := UInt32.ofNat idNat
+      let a' : LevelArena :=
+        { tags := tags.push tag
+          arg0 := arg0.push x
+          arg1 := arg1.push y
+          hasParam := hasParam.push flags
+          hc }
+      (a', id)
 
 end LevelArena
 
@@ -216,20 +244,42 @@ def empty (cap : Nat := 32) : EnvLevelArena :=
 
 def internRaw (a : EnvLevelArena) (base : Nat) (tag : UInt8) (x y : UInt32) (flags : UInt8) :
     EnvLevelArena × LevelId :=
-  let key := packTagPair32 tag x y
-  let hit := a.hc.getRaw key
-  if hit != notFound32 then (a, hit)
+  if LevelArena.isExactTagPair tag x y then
+    let key := packTagPair32 tag x y
+    let hit := a.hc.getRaw key
+    if hit != notFound32 && Nat.ble base hit.toNat &&
+        a.tagAt (hit.toNat - base) == tag &&
+        a.arg0At (hit.toNat - base) == x &&
+        a.arg1At (hit.toNat - base) == y then (a, hit)
+    else
+      let idNat := base + a.tags.size
+      if !LevelArena.fitsU31Idx idNat then (a, notFound32)
+      else
+        let ⟨tags, arg0, arg1, hasParam, hc, _⟩ := a
+        let id := UInt32.ofNat idNat
+        let hc' := if hit == notFound32 then hc.insert key id else hc
+        let a' : EnvLevelArena :=
+          { tags := tags.push tag.toNat
+            arg0 := arg0.push x.toNat
+            arg1 := arg1.push y.toNat
+            hasParam := hasParam.push flags.toNat
+            hc := hc'
+            isEnv := true }
+        (a', id)
   else
-    let ⟨tags, arg0, arg1, hasParam, hc, _⟩ := a
-    let id := UInt32.ofNat (base + tags.size)
-    let a' : EnvLevelArena :=
-      { tags := tags.push tag.toNat
-        arg0 := arg0.push x.toNat
-        arg1 := arg1.push y.toNat
-        hasParam := hasParam.push flags.toNat
-        hc := hc.insert key id
-        isEnv := true }
-    (a', id)
+    let idNat := base + a.tags.size
+    if !LevelArena.fitsU31Idx idNat then (a, notFound32)
+    else
+      let ⟨tags, arg0, arg1, hasParam, hc, _⟩ := a
+      let id := UInt32.ofNat idNat
+      let a' : EnvLevelArena :=
+        { tags := tags.push tag.toNat
+          arg0 := arg0.push x.toNat
+          arg1 := arg1.push y.toNat
+          hasParam := hasParam.push flags.toNat
+          hc
+          isEnv := true }
+      (a', id)
 
 end EnvLevelArena
 
@@ -242,8 +292,9 @@ Single-level constants (`k = 1`) use `etagConst1` directly with zero slice pool
 overhead and full hash-consing! -/
 
 @[inline] def packSlice (start len : Nat) : UInt32 :=
-  ((UInt32.ofNat len &&& (0x3F : UInt32)) <<< (26 : UInt32)) |||
-  (UInt32.ofNat start &&& (0x03FFFFFF : UInt32))
+  if Nat.blt start 0x03FFFFFF && Nat.blt len 64 then
+    ((UInt32.ofNat len) <<< (26 : UInt32)) ||| (UInt32.ofNat start)
+  else notFound32
 
 @[inline] def sliceStart (p : UInt32) : Nat := (p &&& (0x03FFFFFF : UInt32)).toNat
 @[inline] def sliceLen   (p : UInt32) : Nat := (p >>> (26 : UInt32)).toNat
@@ -263,6 +314,10 @@ def boundClamp : Nat := 0xFFFFF
 
 @[inline] def clamp20 (n : Nat) : UInt64 :=
   UInt64.ofNat (if Nat.ble boundClamp n then boundClamp else n)
+
+/-- Sticky decrement for saturated 20-bit bounds: `0xFFFFF` never decays under binders. -/
+@[inline] def decBound20 (b : Nat) : Nat :=
+  if Nat.ble boundClamp b then boundClamp else b - 1
 
 def metaFlagLP      : UInt64 := (1 : UInt64) <<< (40 : UInt64)
 def metaFlagLetProj : UInt64 := (1 : UInt64) <<< (42 : UInt64)
@@ -542,17 +597,19 @@ def empty (cap : Nat := 256) : PagedExprArena :=
 
 def pushNode (ea : PagedExprArena) (tag : UInt8) (a0 a1 mLo mHi : UInt32) :
     PagedExprArena × ExprId :=
-  let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
-  let id := totalSize
-  let lastIdx := pages.size - 1
-  let pg := pages.getD lastIdx emptyPg
-  if Nat.blt 0 pages.size && Nat.blt pg.tags.size exprPageSize then
-    let cleared := pages.setIfInBounds lastIdx emptyPg
-    let pg' := pg.pushNode tag a0 a1 mLo mHi
-    (⟨cleared.setIfInBounds lastIdx pg', emptyPg, totalSize + (1 : UInt32), lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩, id)
+  if !LevelArena.fitsU31Idx (ea.totalSize.toNat + 1) then (ea, notFound32)
   else
-    let pgNew := (ExprPage.empty 1024).pushNode tag a0 a1 mLo mHi
-    (⟨pages.push pgNew, emptyPg, totalSize + (1 : UInt32), lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩, id)
+    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
+    let id := totalSize
+    let lastIdx := pages.size - 1
+    let pg := pages.getD lastIdx emptyPg
+    if Nat.blt 0 pages.size && Nat.blt pg.tags.size exprPageSize then
+      let cleared := pages.setIfInBounds lastIdx emptyPg
+      let pg' := pg.pushNode tag a0 a1 mLo mHi
+      (⟨cleared.setIfInBounds lastIdx pg', emptyPg, totalSize + (1 : UInt32), lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩, id)
+    else
+      let pgNew := (ExprPage.empty 1024).pushNode tag a0 a1 mLo mHi
+      (⟨pages.push pgNew, emptyPg, totalSize + (1 : UInt32), lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩, id)
 
 end PagedExprArena
 
@@ -648,7 +705,7 @@ def computePropFlags (levels : EnvLevelArena) (ea : PagedExprArena) (cs : Array 
     let (body, numPis) := peelEnvForallCountLoop ea 256 ce.typeId 0
     if ea.tagAt body == etagSort then
       let u := (ea.arg0At body).toNat
-      let ar := UInt32.ofNat numPis
+      let ar := if LevelArena.fitsU31Idx numPis then UInt32.ofNat numPis else notFound32
       if levels.isAlwaysZeroAt u then
         (pflagNeverProp ||| pflagTypeAlwaysZero, ar)
       else if levels.isNeverZeroAt u then
@@ -743,8 +800,8 @@ def ofEnv (env : EnvX) : DualArena :=
                     hasParam := emptyU8 32
                     hc := Map64.empty 64 }
     locExprs   := ExprArena.empty 256
-    lvlBase32  := (UInt32.ofNat env.levels.size) ||| (0 : UInt32)
-    exprBase32 := (UInt32.ofNat env.exprs.size) ||| (0 : UInt32) }
+    lvlBase32  := if LevelArena.fitsU31Idx env.levels.size then (UInt32.ofNat env.levels.size) ||| (0 : UInt32) else notFound32
+    exprBase32 := if LevelArena.fitsU31Idx env.exprs.size then (UInt32.ofNat env.exprs.size) ||| (0 : UInt32) else notFound32 }
 
 @[inline] def lvlBase (d : DualArena) : Nat := d.lvlBase32.toNat
 @[inline] def exprBase (d : DualArena) : Nat := d.exprBase32.toNat
@@ -979,9 +1036,17 @@ def mkLevel (d : DualArena) (tag : UInt8) (x y : UInt32) (flags : UInt8) : DualA
   let x := x ||| (0 : UInt32)
   let y := y ||| (0 : UInt32)
   let flags := flags ||| (0 : UInt8)
-  let key := packTagPair32 tag x y
-  let envHit := d.envLevels.hc.getRaw key
-  if envHit != notFound32 then (d, envHit)
+  if LevelArena.isExactTagPair tag x y then
+    let key := packTagPair32 tag x y
+    let envHit := d.envLevels.hc.getRaw key
+    if envHit != notFound32 &&
+        d.envLevels.tagAt envHit.toNat == tag &&
+        d.envLevels.arg0At envHit.toNat == x &&
+        d.envLevels.arg1At envHit.toNat == y then (d, envHit)
+    else
+      let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
+      let (loc', id) := locLevels.internRaw lvlBase32.toNat tag x y flags
+      (⟨envBox, loc', locExprs, lvlBase32, exprBase32⟩, id)
   else
     let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
     let (loc', id) := locLevels.internRaw lvlBase32.toNat tag x y flags
@@ -1050,59 +1115,93 @@ def pushLvlSlice (d : DualArena) (us : Array LevelId) : DualArena × UInt32 × B
   else
     let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
     let env := envBox.get
-    let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
-    let start := env.exprs.lvlSlices.size + lvlSlices.size
-    let (sl', hp) := pushLvlSliceLoop env.levels locLevels lvlBase32 us us.size 0 lvlSlices false
-    let le' : ExprArena := ⟨tags, arg0, arg1, metaLo, metaHi, sl', extra0, extra1, natPool, strOff, strBytes, hc⟩
-    (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, packSlice start us.size, hp)
+    let start := env.exprs.lvlSlices.size + locExprs.lvlSlices.size
+    if !Nat.blt start 0x03FFFFFF || !Nat.blt us.size 64 || !Nat.blt (start + us.size) 0x04000000 then
+      (⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩, notFound32, false)
+    else
+      let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
+      let (sl', hp) := pushLvlSliceLoop env.levels locLevels lvlBase32 us us.size 0 lvlSlices false
+      let le' : ExprArena := ⟨tags, arg0, arg1, metaLo, metaHi, sl', extra0, extra1, natPool, strOff, strBytes, hc⟩
+      (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, packSlice start us.size, hp)
 
 /-- Push a new 2-arg `Expr` node into thread-local `locExprs` and insert `(key, id)` into
-`locExprs.hc` (linear in-place update; caller already checked `locExprs.hc` & `envHc`). -/
+`locExprs.hc` (linear in-place update; caller already verified exact key and missed `hc`). -/
 def pushExprHCCore (d : DualArena) (tag : UInt8) (a0 a1 : UInt32) (mw : UInt64)
     (key : UInt64) : Nat → DualArena × ExprId
   | 0 => (d, notFound32)
   | k + 1 =>
     if k != 0 then pushExprHCCore d tag a0 a1 mw key k
     else
-      let tag := tag ||| (0 : UInt8)
-      let a0 := a0 ||| (0 : UInt32)
-      let a1 := a1 ||| (0 : UInt32)
-      let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
-      let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
-      let id := exprBase32 + UInt32.ofNat tags.size
-      let le' : ExprArena :=
-        ⟨tags.push tag, arg0.push a0, arg1.push a1,
-         metaLo.push mw.toUInt32, metaHi.push (mw >>> (32 : UInt64)).toUInt32,
-         lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc.insert key id⟩
-      (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
+      let idNat := d.exprBase32.toNat + d.locExprs.tags.size
+      if !LevelArena.fitsU31Idx idNat then (d, notFound32)
+      else
+        let tag := tag ||| (0 : UInt8)
+        let a0 := a0 ||| (0 : UInt32)
+        let a1 := a1 ||| (0 : UInt32)
+        let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
+        let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
+        let id := UInt32.ofNat idNat
+        let le' : ExprArena :=
+          ⟨tags.push tag, arg0.push a0, arg1.push a1,
+           metaLo.push mw.toUInt32, metaHi.push (mw >>> (32 : UInt64)).toUInt32,
+           lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc.insert key id⟩
+        (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
 
 @[inline] def pushExprHC (d : DualArena) (tag : UInt8) (a0 a1 : UInt32) (mw : UInt64)
     (key : UInt64) : DualArena × ExprId :=
   d.pushExprHCCore tag a0 a1 mw key 1
 
+/-- Push a new 2-arg `Expr` node without inserting into `hc` (used when `a0`/`a1 >= 2^29`
+or `tag >= 16`, preserving the bijection invariant on `packTagPair32` keys in `hc`). -/
+def pushExprNoHCCore (d : DualArena) (tag : UInt8) (a0 a1 : UInt32) (mw : UInt64) :
+    Nat → DualArena × ExprId
+  | 0 => (d, notFound32)
+  | k + 1 =>
+    if k != 0 then pushExprNoHCCore d tag a0 a1 mw k
+    else
+      let idNat := d.exprBase32.toNat + d.locExprs.tags.size
+      if !LevelArena.fitsU31Idx idNat then (d, notFound32)
+      else
+        let tag := tag ||| (0 : UInt8)
+        let a0 := a0 ||| (0 : UInt32)
+        let a1 := a1 ||| (0 : UInt32)
+        let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
+        let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
+        let id := UInt32.ofNat idNat
+        let le' : ExprArena :=
+          ⟨tags.push tag, arg0.push a0, arg1.push a1,
+           metaLo.push mw.toUInt32, metaHi.push (mw >>> (32 : UInt64)).toUInt32,
+           lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩
+        (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
+
+@[inline] def pushExprNoHC (d : DualArena) (tag : UInt8) (a0 a1 : UInt32) (mw : UInt64) :
+    DualArena × ExprId :=
+  d.pushExprNoHCCore tag a0 a1 mw 1
+
 /-- Hash-cons a 2-arg `Expr` node: probes L1/L2-hot `locExprs.hc` first, then read-only `envHc`
-only when `mayInEnv`, skipping redundant `metaAt` reads when `a0, a1 < 2^29` (collision-free key). -/
+only when `mayInEnv`. Non-exact inputs (`a0`/`a1 >= 2^29` or `tag >= 16`) bypass `hc` entirely. -/
 def mkExprHC (d : DualArena) (tag : UInt8) (a0 a1 : UInt32) (mw : UInt64) :
     DualArena × ExprId :=
   let tag := tag ||| (0 : UInt8)
   let a0 := a0 ||| (0 : UInt32)
   let a1 := a1 ||| (0 : UInt32)
   let mw := mw ||| (0 : UInt64)
-  let key := packTagPair32 tag a0 a1
-  let exact := ((a0 ||| a1) &&& (0xE0000000 : UInt32)) == (0 : UInt32)
-  let locHit := d.locExprs.hc.getRaw key
-  if locHit != notFound32 && (exact || d.exprMeta locHit == mw) then (d, locHit)
-  else
-    let mayInEnv :=
-      if tag == etagFVar then false
-      else if tag == etagApp || isBinderTag tag then
-        u32Lt a0 d.exprBase32 && u32Lt a1 d.exprBase32
-      else if tag == etagSort then u32Lt a0 d.lvlBase32
-      else if tag == etagConst1 then u32Lt a1 d.lvlBase32
-      else true
-    let envHit := if mayInEnv then d.envHc.getRaw key else notFound32
-    if envHit != notFound32 && (exact || d.envExprs.metaAt envHit == mw) then (d, envHit)
-    else d.pushExprHC tag a0 a1 mw key
+  if LevelArena.isExactTagPair tag a0 a1 then
+    let key := packTagPair32 tag a0 a1
+    let locHit := d.locExprs.hc.getRaw key
+    if locHit != notFound32 then (d, locHit)
+    else
+      let mayInEnv :=
+        if tag == etagFVar then false
+        else if tag == etagApp || isBinderTag tag then
+          u32Lt a0 d.exprBase32 && u32Lt a1 d.exprBase32
+        else if tag == etagSort then u32Lt a0 d.lvlBase32
+        else if tag == etagConst1 then u32Lt a1 d.lvlBase32
+        else true
+      let envHit := if mayInEnv then d.envHc.getRaw key else notFound32
+      if envHit != notFound32 then (d, envHit)
+      else d.pushExprHC tag a0 a1 mw key
+  else d.pushExprNoHC tag a0 a1 mw
 
 def mkBVar (d : DualArena) (idx : UInt32) : DualArena × ExprId :=
   d.mkExprHC etagBVar idx 0 (packMeta (idx.toNat + 1) 0 false false false 0)
@@ -1110,16 +1209,20 @@ def mkBVar (d : DualArena) (idx : UInt32) : DualArena × ExprId :=
 def mkFVar (d : DualArena) (lvl : UInt32) (ty : ExprId) : DualArena × ExprId :=
   let lvl := lvl ||| (0 : UInt32)
   let ty := ty ||| (0 : UInt32)
-  let key := packTagPair32 etagFVar lvl ty
-  let exact := ((lvl ||| ty) &&& (0xE0000000 : UInt32)) == (0 : UInt32)
-  let locHit := d.locExprs.hc.getRaw key
-  if exact && locHit != notFound32 then (d, locHit)
+  if ((lvl ||| ty) &&& (0xE0000000 : UInt32)) == (0 : UInt32) then
+    let key := packTagPair32 etagFVar lvl ty
+    let locHit := d.locExprs.hc.getRaw key
+    if locHit != notFound32 then (d, locHit)
+    else
+      let mt := d.exprMeta ty
+      let fv := natMax (lvl.toNat + 1) (metaFVarBound mt)
+      let mw := packMeta 0 fv (metaHasLP mt) false false 0
+      d.pushExprHC etagFVar lvl ty mw key
   else
     let mt := d.exprMeta ty
     let fv := natMax (lvl.toNat + 1) (metaFVarBound mt)
     let mw := packMeta 0 fv (metaHasLP mt) false false 0
-    if locHit != notFound32 && d.exprMeta locHit == mw then (d, locHit)
-    else d.pushExprHC etagFVar lvl ty mw key
+    d.pushExprNoHC etagFVar lvl ty mw
 
 def mkSort (d : DualArena) (u : LevelId) : DualArena × ExprId :=
   d.mkExprHC etagSort u 0 (packMeta 0 0 (d.lvlHasParam u) false false 0)
@@ -1145,54 +1248,69 @@ def mkConst (d : DualArena) (cid : ConstId) (us : Array LevelId) : DualArena × 
       if isConstMultiHit d envHit cid us then (d, envHit)
       else
         let (d1, sl, hp) := d.pushLvlSlice us
-        let sl := sl ||| (0 : UInt32)
-        let mw := packMeta 0 0 hp false false 0
-        d1.pushExprHC etagConst cid sl mw key
+        if sl == notFound32 then (d1, notFound32)
+        else
+          let sl := sl ||| (0 : UInt32)
+          let mw := packMeta 0 0 hp false false 0
+          if locHit == notFound32 then d1.pushExprHC etagConst cid sl mw key
+          else d1.pushExprNoHC etagConst cid sl mw
 
 def mkApp (d : DualArena) (fn arg : ExprId) : DualArena × ExprId :=
   let fn := fn ||| (0 : UInt32)
   let arg := arg ||| (0 : UInt32)
-  let key := packTagPair32 etagApp fn arg
-  let exact := ((fn ||| arg) &&& (0xE0000000 : UInt32)) == (0 : UInt32)
-  let locHit := d.locExprs.hc.getRaw key
-  if exact && locHit != notFound32 then (d, locHit)
-  else
-    let mayInEnv := u32Lt fn d.exprBase32 && u32Lt arg d.exprBase32
-    let envHit := if mayInEnv then d.envHc.getRaw key else notFound32
-    if exact && envHit != notFound32 then (d, envHit)
+  if ((fn ||| arg) &&& (0xE0000000 : UInt32)) == (0 : UInt32) then
+    let key := packTagPair32 etagApp fn arg
+    let locHit := d.locExprs.hc.getRaw key
+    if locHit != notFound32 then (d, locHit)
     else
-      let mf := d.exprMeta fn
-      let ma := d.exprMeta arg
-      let mw := packMetaFlags
-        (natMax (metaBVarBound mf) (metaBVarBound ma))
-        (natMax (metaFVarBound mf) (metaFVarBound ma))
-        ((mf ||| ma) &&& metaFlagMask)
-      if locHit != notFound32 && d.exprMeta locHit == mw then (d, locHit)
-      else if envHit != notFound32 && d.envExprs.metaAt envHit == mw then (d, envHit)
-      else d.pushExprHC etagApp fn arg mw key
+      let mayInEnv := u32Lt fn d.exprBase32 && u32Lt arg d.exprBase32
+      let envHit := if mayInEnv then d.envHc.getRaw key else notFound32
+      if envHit != notFound32 then (d, envHit)
+      else
+        let mf := d.exprMeta fn
+        let ma := d.exprMeta arg
+        let mw := packMetaFlags
+          (natMax (metaBVarBound mf) (metaBVarBound ma))
+          (natMax (metaFVarBound mf) (metaFVarBound ma))
+          ((mf ||| ma) &&& metaFlagMask)
+        d.pushExprHC etagApp fn arg mw key
+  else
+    let mf := d.exprMeta fn
+    let ma := d.exprMeta arg
+    let mw := packMetaFlags
+      (natMax (metaBVarBound mf) (metaBVarBound ma))
+      (natMax (metaFVarBound mf) (metaFVarBound ma))
+      ((mf ||| ma) &&& metaFlagMask)
+    d.pushExprNoHC etagApp fn arg mw
 
 def mkBinder (d : DualArena) (tag : UInt8) (ty body : ExprId) : DualArena × ExprId :=
   let tag := tag ||| (0 : UInt8)
   let ty := ty ||| (0 : UInt32)
   let body := body ||| (0 : UInt32)
-  let key := packTagPair32 tag ty body
-  let exact := ((ty ||| body) &&& (0xE0000000 : UInt32)) == (0 : UInt32)
-  let locHit := d.locExprs.hc.getRaw key
-  if exact && locHit != notFound32 then (d, locHit)
-  else
-    let mayInEnv := u32Lt ty d.exprBase32 && u32Lt body d.exprBase32
-    let envHit := if mayInEnv then d.envHc.getRaw key else notFound32
-    if exact && envHit != notFound32 then (d, envHit)
+  if LevelArena.isExactTagPair tag ty body then
+    let key := packTagPair32 tag ty body
+    let locHit := d.locExprs.hc.getRaw key
+    if locHit != notFound32 then (d, locHit)
     else
-      let mt := d.exprMeta ty
-      let mb := d.exprMeta body
-      let bb := natMax (metaBVarBound mt) (metaBVarBound mb - 1)
-      let mw := packMetaFlags bb
-        (natMax (metaFVarBound mt) (metaFVarBound mb))
-        ((mt ||| mb) &&& metaFlagMask)
-      if locHit != notFound32 && d.exprMeta locHit == mw then (d, locHit)
-      else if envHit != notFound32 && d.envExprs.metaAt envHit == mw then (d, envHit)
-      else d.pushExprHC tag ty body mw key
+      let mayInEnv := u32Lt ty d.exprBase32 && u32Lt body d.exprBase32
+      let envHit := if mayInEnv then d.envHc.getRaw key else notFound32
+      if envHit != notFound32 then (d, envHit)
+      else
+        let mt := d.exprMeta ty
+        let mb := d.exprMeta body
+        let bb := natMax (metaBVarBound mt) (decBound20 (metaBVarBound mb))
+        let mw := packMetaFlags bb
+          (natMax (metaFVarBound mt) (metaFVarBound mb))
+          ((mt ||| mb) &&& metaFlagMask)
+        d.pushExprHC tag ty body mw key
+  else
+    let mt := d.exprMeta ty
+    let mb := d.exprMeta body
+    let bb := natMax (metaBVarBound mt) (decBound20 (metaBVarBound mb))
+    let mw := packMetaFlags bb
+      (natMax (metaFVarBound mt) (metaFVarBound mb))
+      ((mt ||| mb) &&& metaFlagMask)
+    d.pushExprNoHC tag ty body mw
 
 @[inline] def mkLam (d : DualArena) (ty body : ExprId) (_pwCode : UInt32 := 0) : DualArena × ExprId :=
   d.mkBinder etagLam ty body
@@ -1205,22 +1323,25 @@ def pushLetE (d : DualArena) (ty val body : ExprId) (key : UInt64) : Nat → Dua
   | k + 1 =>
     if k != 0 then pushLetE d ty val body key k
     else
-      let mt := d.exprMeta ty
-      let mv := d.exprMeta val
-      let mb := d.exprMeta body
-      let bb := natMax (natMax (metaBVarBound mt) (metaBVarBound mv)) (metaBVarBound mb - 1)
-      let fb := natMax (natMax (metaFVarBound mt) (metaFVarBound mv)) (metaFVarBound mb)
-      let mw := packMetaFlags bb fb (((mt ||| mv ||| mb) &&& metaFlagLP) ||| metaFlagLetBoth)
-      let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
-      let envExprs := envBox.get.exprs
-      let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
-      let exIdx := (UInt32.ofNat (envExprs.extra0.size + extra0.size)) ||| (0 : UInt32)
-      let id := exprBase32 + UInt32.ofNat tags.size
-      let le' : ExprArena :=
-        ⟨tags.push etagLetE, arg0.push ty, arg1.push exIdx,
-         metaLo.push mw.toUInt32, metaHi.push (mw >>> (32 : UInt64)).toUInt32,
-         lvlSlices, extra0.push val, extra1.push body, natPool, strOff, strBytes, hc.insert key id⟩
-      (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
+      let exNat := d.envExprs.extra0.size + d.locExprs.extra0.size
+      let idNat := d.exprBase32.toNat + d.locExprs.tags.size
+      if !LevelArena.fitsU31Idx exNat || !LevelArena.fitsU31Idx idNat then (d, notFound32)
+      else
+        let mt := d.exprMeta ty
+        let mv := d.exprMeta val
+        let mb := d.exprMeta body
+        let bb := natMax (natMax (metaBVarBound mt) (metaBVarBound mv)) (decBound20 (metaBVarBound mb))
+        let fb := natMax (natMax (metaFVarBound mt) (metaFVarBound mv)) (metaFVarBound mb)
+        let mw := packMetaFlags bb fb (((mt ||| mv ||| mb) &&& metaFlagLP) ||| metaFlagLetBoth)
+        let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
+        let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
+        let exIdx := (UInt32.ofNat exNat) ||| (0 : UInt32)
+        let id := UInt32.ofNat idNat
+        let le' : ExprArena :=
+          ⟨tags.push etagLetE, arg0.push ty, arg1.push exIdx,
+           metaLo.push mw.toUInt32, metaHi.push (mw >>> (32 : UInt64)).toUInt32,
+           lvlSlices, extra0.push val, extra1.push body, natPool, strOff, strBytes, hc.insert key id⟩
+        (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
 
 def mkLetECore (d : DualArena) (ty val body : ExprId) : Nat → DualArena × ExprId
   | 0 => (d, notFound32)
@@ -1247,15 +1368,18 @@ def pushNatLit (d : DualArena) (key : UInt64) (n : Nat) : Nat → DualArena × E
   | k + 1 =>
     if k != 0 then pushNatLit d key n k
     else
-      let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
-      let envExprs := envBox.get.exprs
-      let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
-      let nIdx := (UInt32.ofNat (envExprs.natPool.size + natPool.size)) ||| (0 : UInt32)
-      let id := exprBase32 + UInt32.ofNat tags.size
-      let le' : ExprArena :=
-        ⟨tags.push etagNatLit, arg0.push nIdx, arg1.push (0 : UInt32), metaLo.push (0 : UInt32), metaHi.push (0 : UInt32),
-         lvlSlices, extra0, extra1, natPool.push n, strOff, strBytes, hc.insert key id⟩
-      (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
+      let nNat := d.envExprs.natPool.size + d.locExprs.natPool.size
+      let idNat := d.exprBase32.toNat + d.locExprs.tags.size
+      if !LevelArena.fitsU31Idx nNat || !LevelArena.fitsU31Idx idNat then (d, notFound32)
+      else
+        let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
+        let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
+        let nIdx := (UInt32.ofNat nNat) ||| (0 : UInt32)
+        let id := UInt32.ofNat idNat
+        let le' : ExprArena :=
+          ⟨tags.push etagNatLit, arg0.push nIdx, arg1.push (0 : UInt32), metaLo.push (0 : UInt32), metaHi.push (0 : UInt32),
+           lvlSlices, extra0, extra1, natPool.push n, strOff, strBytes, hc.insert key id⟩
+        (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
 
 def mkNatLitCore (d : DualArena) (key : UInt64) (n : Nat) : Nat → DualArena × ExprId
   | 0 => (d, notFound32)
@@ -1277,18 +1401,24 @@ def pushStrLit (d : DualArena) (key : UInt64) (bs : Array UInt8) : Nat → DualA
   | k + 1 =>
     if k != 0 then pushStrLit d key bs k
     else
-      let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
-      let envExprs := envBox.get.exprs
-      let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
-      let sIdx := (UInt32.ofNat (envExprs.strOff.size + strOff.size)) ||| (0 : UInt32)
-      let start := (UInt32.ofNat (envExprs.strBytes.size + strBytes.size)) ||| (0 : UInt32)
-      let slen32 := (UInt32.ofNat bs.size) ||| (0 : UInt32)
-      let id := exprBase32 + UInt32.ofNat tags.size
-      let sb' := appendBytesLoop bs bs.size 0 strBytes
-      let le' : ExprArena :=
-        ⟨tags.push etagStrLit, arg0.push sIdx, arg1.push slen32, metaLo.push (0 : UInt32), metaHi.push (0 : UInt32),
-         lvlSlices, extra0, extra1, natPool, strOff.push start, sb', hc.insert key id⟩
-      (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
+      let sNat := d.envExprs.strOff.size + d.locExprs.strOff.size
+      let startNat := d.envExprs.strBytes.size + d.locExprs.strBytes.size
+      let idNat := d.exprBase32.toNat + d.locExprs.tags.size
+      if !LevelArena.fitsU31Idx sNat || !LevelArena.fitsU31Idx bs.size ||
+          !LevelArena.fitsU31Idx (startNat + bs.size) || !LevelArena.fitsU31Idx idNat then
+        (d, notFound32)
+      else
+        let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
+        let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
+        let sIdx := (UInt32.ofNat sNat) ||| (0 : UInt32)
+        let start := (UInt32.ofNat startNat) ||| (0 : UInt32)
+        let slen32 := (UInt32.ofNat bs.size) ||| (0 : UInt32)
+        let id := UInt32.ofNat idNat
+        let sb' := appendBytesLoop bs bs.size 0 strBytes
+        let le' : ExprArena :=
+          ⟨tags.push etagStrLit, arg0.push sIdx, arg1.push slen32, metaLo.push (0 : UInt32), metaHi.push (0 : UInt32),
+           lvlSlices, extra0, extra1, natPool, strOff.push start, sb', hc.insert key id⟩
+        (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
 
 def mkStrLit (d : DualArena) (bs : Array UInt8) : DualArena × ExprId :=
   let key := keyStrLit bs
@@ -1305,17 +1435,20 @@ def pushProj (d : DualArena) (structCid fieldIdx : UInt32) (sub : ExprId) (key :
   | k + 1 =>
     if k != 0 then pushProj d structCid fieldIdx sub key k
     else
-      let mw := d.exprMeta sub ||| metaFlagLetProj
-      let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
-      let envExprs := envBox.get.exprs
-      let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
-      let exIdx := (UInt32.ofNat (envExprs.extra0.size + extra0.size)) ||| (0 : UInt32)
-      let id := exprBase32 + UInt32.ofNat tags.size
-      let le' : ExprArena :=
-        ⟨tags.push etagProj, arg0.push structCid, arg1.push exIdx,
-         metaLo.push mw.toUInt32, metaHi.push (mw >>> (32 : UInt64)).toUInt32,
-         lvlSlices, extra0.push fieldIdx, extra1.push sub, natPool, strOff, strBytes, hc.insert key id⟩
-      (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
+      let exNat := d.envExprs.extra0.size + d.locExprs.extra0.size
+      let idNat := d.exprBase32.toNat + d.locExprs.tags.size
+      if !LevelArena.fitsU31Idx exNat || !LevelArena.fitsU31Idx idNat then (d, notFound32)
+      else
+        let mw := d.exprMeta sub ||| metaFlagLetProj
+        let ⟨envBox, locLevels, locExprs, lvlBase32, exprBase32⟩ := d
+        let ⟨tags, arg0, arg1, metaLo, metaHi, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := locExprs
+        let exIdx := (UInt32.ofNat exNat) ||| (0 : UInt32)
+        let id := UInt32.ofNat idNat
+        let le' : ExprArena :=
+          ⟨tags.push etagProj, arg0.push structCid, arg1.push exIdx,
+           metaLo.push mw.toUInt32, metaHi.push (mw >>> (32 : UInt64)).toUInt32,
+           lvlSlices, extra0.push fieldIdx, extra1.push sub, natPool, strOff, strBytes, hc.insert key id⟩
+        (⟨envBox, locLevels, le', lvlBase32, exprBase32⟩, id)
 
 def mkProjCore (d : DualArena) (structCid fieldIdx : UInt32) (sub : ExprId) :
     Nat → DualArena × ExprId
@@ -1413,14 +1546,15 @@ def mkLvlIMax (env : EnvX) (u v : LevelId) : EnvX × LevelId :=
 
 def mkExprDirect (env : EnvX) (tag : UInt8) (a0 a1 : UInt32) (mw : UInt64) (useHc : Bool) :
     EnvX × ExprId :=
-  if useHc then
+  if useHc && LevelArena.isExactTagPair tag a0 a1 then
     let key := packTagPair32 tag a0 a1
     let hit := env.envHc.getRaw key
-    if hit != notFound32 && env.exprs.metaAt hit == mw then (env, hit)
+    if hit != notFound32 && env.exprs.tagAt hit == tag && env.exprs.arg0At hit == a0 &&
+        env.exprs.arg1At hit == a1 && env.exprs.metaAt hit == mw then (env, hit)
     else
       let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
       let (ea', id) := ea.pushNode tag a0 a1 mw.toUInt32 (mw >>> (32 : UInt64)).toUInt32
-      let hc' := envHc.insert key id
+      let hc' := if id != notFound32 && hit == notFound32 then envHc.insert key id else envHc
       (⟨levels, ea', hc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
   else
     let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
@@ -1439,13 +1573,16 @@ def pushEnvLvlSliceLoop (ls : EnvLevelArena) (us : Array LevelId) :
 def pushLvlSlice (env : EnvX) (us : Array LevelId) : EnvX × UInt32 × Bool :=
   if us.size == 0 then (env, 0, false)
   else
-    let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
-    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
-    let start := lvlSlices.size
-    let (sl', hp) := pushEnvLvlSliceLoop levels us us.size 0 lvlSlices false
-    let ea' : PagedExprArena := ⟨pages, emptyPg, totalSize, sl', extra0, extra1, natPool, strOff, strBytes⟩
-    (⟨levels, ea', envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩,
-     packSlice start us.size, hp)
+    let start := env.exprs.lvlSlices.size
+    if !Nat.blt start 0x03FFFFFF || !Nat.blt us.size 64 || !Nat.blt (start + us.size) 0x04000000 then
+      (env, notFound32, false)
+    else
+      let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
+      let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
+      let (sl', hp) := pushEnvLvlSliceLoop levels us us.size 0 lvlSlices false
+      let ea' : PagedExprArena := ⟨pages, emptyPg, totalSize, sl', extra0, extra1, natPool, strOff, strBytes⟩
+      (⟨levels, ea', envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩,
+       packSlice start us.size, hp)
 
 def mkBVar (env : EnvX) (idx : UInt32) : EnvX × ExprId :=
   env.mkExprDirect etagBVar idx 0 (packMeta (idx.toNat + 1) 0 false false false 0) true
@@ -1495,11 +1632,13 @@ def mkConst (env : EnvX) (cid : ConstId) (us : Array LevelId) : EnvX × ExprId :
     if isEnvConstMultiHit env.exprs hit cid us then (env, hit)
     else
       let (env1, sl, hp) := env.pushLvlSlice us
-      let mw := packMeta 0 0 hp false false 0
-      let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env1
-      let (ea', id) := ea.pushNode etagConst cid sl mw.toUInt32 (mw >>> (32 : UInt64)).toUInt32
-      let envHc' := if hit == notFound32 then envHc.insert key id else envHc
-      (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
+      if sl == notFound32 then (env1, notFound32)
+      else
+        let mw := packMeta 0 0 hp false false 0
+        let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env1
+        let (ea', id) := ea.pushNode etagConst cid sl mw.toUInt32 (mw >>> (32 : UInt64)).toUInt32
+        let envHc' := if id != notFound32 && hit == notFound32 then envHc.insert key id else envHc
+        (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
 
 def mkApp (env : EnvX) (fn arg : ExprId) : EnvX × ExprId :=
   let mf := env.exprs.metaAt fn
@@ -1513,7 +1652,7 @@ def mkApp (env : EnvX) (fn arg : ExprId) : EnvX × ExprId :=
 def mkLam (env : EnvX) (ty body : ExprId) (_pwCode : UInt32 := 0) : EnvX × ExprId :=
   let mt := env.exprs.metaAt ty
   let mb := env.exprs.metaAt body
-  let bb := natMax (metaBVarBound mt) (metaBVarBound mb - 1)
+  let bb := natMax (metaBVarBound mt) (decBound20 (metaBVarBound mb))
   let mw := packMetaFlags bb
     (natMax (metaFVarBound mt) (metaFVarBound mb))
     ((mt ||| mb) &&& metaFlagMask)
@@ -1522,7 +1661,7 @@ def mkLam (env : EnvX) (ty body : ExprId) (_pwCode : UInt32 := 0) : EnvX × Expr
 def mkForallE (env : EnvX) (ty body : ExprId) (_pwCode : UInt32 := 0) : EnvX × ExprId :=
   let mt := env.exprs.metaAt ty
   let mb := env.exprs.metaAt body
-  let bb := natMax (metaBVarBound mt) (metaBVarBound mb - 1)
+  let bb := natMax (metaBVarBound mt) (decBound20 (metaBVarBound mb))
   let mw := packMetaFlags bb
     (natMax (metaFVarBound mt) (metaFVarBound mb))
     ((mt ||| mb) &&& metaFlagMask)
@@ -1542,19 +1681,21 @@ def mkLetE (env : EnvX) (ty val body : ExprId) : EnvX × ExprId :=
       Nat.beq (env.exprs.extra1.getD (env.exprs.arg1At hit).toNat 0) body.toNat then
     (env, hit)
   else
-    let mt := env.exprs.metaAt ty
-    let mv := env.exprs.metaAt val
-    let mb := env.exprs.metaAt body
-    let bb := natMax (natMax (metaBVarBound mt) (metaBVarBound mv)) (metaBVarBound mb - 1)
-    let fb := natMax (natMax (metaFVarBound mt) (metaFVarBound mv)) (metaFVarBound mb)
-    let mw := packMetaFlags bb fb (((mt ||| mv ||| mb) &&& metaFlagLP) ||| metaFlagLetBoth)
-    let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
-    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
-    let exIdx := UInt32.ofNat extra0.size
-    let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0.push val.toNat, extra1.push body.toNat, natPool, strOff, strBytes⟩
-    let (ea', id) := ea0.pushNode etagLetE ty exIdx mw.toUInt32 (mw >>> (32 : UInt64)).toUInt32
-    let envHc' := if hit == notFound32 then envHc.insert key id else envHc
-    (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
+    if !LevelArena.fitsU31Idx env.exprs.extra0.size then (env, notFound32)
+    else
+      let mt := env.exprs.metaAt ty
+      let mv := env.exprs.metaAt val
+      let mb := env.exprs.metaAt body
+      let bb := natMax (natMax (metaBVarBound mt) (metaBVarBound mv)) (decBound20 (metaBVarBound mb))
+      let fb := natMax (natMax (metaFVarBound mt) (metaFVarBound mv)) (metaFVarBound mb)
+      let mw := packMetaFlags bb fb (((mt ||| mv ||| mb) &&& metaFlagLP) ||| metaFlagLetBoth)
+      let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
+      let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
+      let exIdx := UInt32.ofNat extra0.size
+      let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0.push val.toNat, extra1.push body.toNat, natPool, strOff, strBytes⟩
+      let (ea', id) := ea0.pushNode etagLetE ty exIdx mw.toUInt32 (mw >>> (32 : UInt64)).toUInt32
+      let envHc' := if id != notFound32 && hit == notFound32 then envHc.insert key id else envHc
+      (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
 
 def mkNatLit (env : EnvX) (n : Nat) : EnvX × ExprId :=
   let key := DualArena.keyNatLit n
@@ -1563,13 +1704,15 @@ def mkNatLit (env : EnvX) (n : Nat) : EnvX × ExprId :=
       Nat.beq (env.exprs.natPool.getD (env.exprs.arg0At hit).toNat 0) n then
     (env, hit)
   else
-    let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
-    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
-    let nIdx := UInt32.ofNat natPool.size
-    let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool.push n, strOff, strBytes⟩
-    let (ea', id) := ea0.pushNode etagNatLit nIdx 0 0 0
-    let envHc' := if hit == notFound32 then envHc.insert key id else envHc
-    (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
+    if !LevelArena.fitsU31Idx env.exprs.natPool.size then (env, notFound32)
+    else
+      let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
+      let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
+      let nIdx := UInt32.ofNat natPool.size
+      let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool.push n, strOff, strBytes⟩
+      let (ea', id) := ea0.pushNode etagNatLit nIdx 0 0 0
+      let envHc' := if id != notFound32 && hit == notFound32 then envHc.insert key id else envHc
+      (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
 
 def mkStrLit (env : EnvX) (bs : Array UInt8) : EnvX × ExprId :=
   let key := DualArena.keyStrLit bs
@@ -1579,15 +1722,18 @@ def mkStrLit (env : EnvX) (bs : Array UInt8) : EnvX × ExprId :=
       strBytesMatchEnvLoop env.exprs (env.exprs.strOff.getD (env.exprs.arg0At hit).toNat 0) bs bs.size 0 then
     (env, hit)
   else
-    let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
-    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
-    let sIdx := UInt32.ofNat strOff.size
-    let start := strBytes.size
-    let sb' := appendEnvBytesLoop bs.size 0 bs strBytes
-    let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff.push start, sb'⟩
-    let (ea', id) := ea0.pushNode etagStrLit sIdx (UInt32.ofNat bs.size) 0 0
-    let envHc' := if hit == notFound32 then envHc.insert key id else envHc
-    (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
+    if !LevelArena.fitsU31Idx env.exprs.strOff.size || !LevelArena.fitsU31Idx bs.size ||
+        !LevelArena.fitsU31Idx (env.exprs.strBytes.size + bs.size) then (env, notFound32)
+    else
+      let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
+      let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
+      let sIdx := UInt32.ofNat strOff.size
+      let start := strBytes.size
+      let sb' := appendEnvBytesLoop bs.size 0 bs strBytes
+      let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff.push start, sb'⟩
+      let (ea', id) := ea0.pushNode etagStrLit sIdx (UInt32.ofNat bs.size) 0 0
+      let envHc' := if id != notFound32 && hit == notFound32 then envHc.insert key id else envHc
+      (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
 
 def mkProj (env : EnvX) (structCid fieldIdx : UInt32) (sub : ExprId) : EnvX × ExprId :=
   let key := DualArena.keyProj structCid fieldIdx sub
@@ -1597,14 +1743,16 @@ def mkProj (env : EnvX) (structCid fieldIdx : UInt32) (sub : ExprId) : EnvX × E
       Nat.beq (env.exprs.extra1.getD (env.exprs.arg1At hit).toNat 0) sub.toNat then
     (env, hit)
   else
-    let mw := env.exprs.metaAt sub ||| metaFlagLetProj
-    let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
-    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
-    let exIdx := UInt32.ofNat extra0.size
-    let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0.push fieldIdx.toNat, extra1.push sub.toNat, natPool, strOff, strBytes⟩
-    let (ea', id) := ea0.pushNode etagProj structCid exIdx mw.toUInt32 (mw >>> (32 : UInt64)).toUInt32
-    let envHc' := if hit == notFound32 then envHc.insert key id else envHc
-    (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
+    if !LevelArena.fitsU31Idx env.exprs.extra0.size then (env, notFound32)
+    else
+      let mw := env.exprs.metaAt sub ||| metaFlagLetProj
+      let ⟨levels, ea, envHc, consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩ := env
+      let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes⟩ := ea
+      let exIdx := UInt32.ofNat extra0.size
+      let ea0 : PagedExprArena := ⟨pages, emptyPg, totalSize, lvlSlices, extra0.push fieldIdx.toNat, extra1.push sub.toNat, natPool, strOff, strBytes⟩
+      let (ea', id) := ea0.pushNode etagProj structCid exIdx mw.toUInt32 (mw >>> (32 : UInt64)).toUInt32
+      let envHc' := if id != notFound32 && hit == notFound32 then envHc.insert key id else envHc
+      (⟨levels, ea', envHc', consts, hasNat, hasNatOps, hasStr, hasPUnit, hasEq, hasQuot, hasAnd⟩, id)
 
 end EnvX
 

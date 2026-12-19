@@ -708,7 +708,7 @@ def inst1ClosedGo : ExprId → Nat → DualArena → Map64 → Nat → ExprId �
   | _, 0, d, m, _, e => (d, m, e)
   | rep, fuel + 1, d, m, depth, e =>
     let bb := d.exprBVarBound e
-    if Nat.ble bb depth then (d, m, e)
+    if Nat.ble bb depth && Nat.blt bb boundClamp then (d, m, e)
     else
       let t := d.exprTag e
       if t == etagBVar then
@@ -718,13 +718,14 @@ def inst1ClosedGo : ExprId → Nat → DualArena → Map64 → Nat → ExprId �
           let p := d.mkBVar (UInt32.ofNat (idx - 1))
           (p.1, m, p.2)
         else (d, m, e)
-      else
+      else if ((e &&& (0x80000000 : UInt32)) == (0 : UInt32)) && Nat.blt depth 0x100000000 then
         let key := packPair32 e (UInt32.ofNat depth)
         let hit := m.getRaw key
         if hit != notFound32 then (d, m, hit)
         else
           let res := inst1ClosedStep rep fuel d m depth t e
           (res.1, res.2.1.insert key res.2.2, res.2.2)
+      else inst1ClosedStep rep fuel d m depth t e
 termination_by structural _ fuel _ _ _ _ => fuel
 
 end
@@ -773,7 +774,7 @@ def inst1Budget : ExprId → Nat → Nat → DualArena → Nat → ExprId → Du
     if budget == 0 then (d, 0, e)
     else
       let bb := d.exprBVarBound e
-      if Nat.ble bb depth then (d, budget, e)
+      if Nat.ble bb depth && Nat.blt bb boundClamp then (d, budget, e)
       else
         let t := d.exprTag e
         if t == etagBVar then
@@ -883,7 +884,7 @@ def instBulkClosedGo : Array ExprId → Nat → DualArena → Map64 → Nat → 
   | _, 0, d, m, _, e => (d, m, e)
   | subs, fuel + 1, d, m, depth, e =>
     let bb := d.exprBVarBound e
-    if Nat.ble bb depth then (d, m, e)
+    if Nat.ble bb depth && Nat.blt bb boundClamp then (d, m, e)
     else
       let t := d.exprTag e
       if t == etagBVar then
@@ -895,13 +896,14 @@ def instBulkClosedGo : Array ExprId → Nat → DualArena → Map64 → Nat → 
           else
             let p := d.mkBVar (UInt32.ofNat (idx - subs.size))
             (p.1, m, p.2)
-      else
+      else if ((e &&& (0x80000000 : UInt32)) == (0 : UInt32)) && Nat.blt depth 0x100000000 then
         let key := packPair32 e (UInt32.ofNat depth)
         let hit := m.getRaw key
         if hit != notFound32 then (d, m, hit)
         else
           let res := instBulkClosedStep subs fuel d m depth t e
           (res.1, res.2.1.insert key res.2.2, res.2.2)
+      else instBulkClosedStep subs fuel d m depth t e
 termination_by structural _ fuel _ _ _ _ => fuel
 
 end
@@ -951,7 +953,7 @@ def instBulkBudget : Array ExprId → Nat → Nat → DualArena → Nat → Expr
     if budget == 0 then (d, 0, e)
     else
       let bb := d.exprBVarBound e
-      if Nat.ble bb depth then (d, budget, e)
+      if Nat.ble bb depth && Nat.blt bb boundClamp then (d, budget, e)
       else
         let t := d.exprTag e
         if t == etagBVar then
@@ -1063,7 +1065,7 @@ def abstract1Go : UInt32 → Nat → DualArena → Map64 → Nat → ExprId →
   | _, 0, d, m, _, e => (d, m, e)
   | fvarLvl, fuel + 1, d, m, depth, e =>
     let fb := metaFVarBound (d.exprMeta e)
-    if Nat.ble fb fvarLvl.toNat then (d, m, e)
+    if Nat.ble fb fvarLvl.toNat && Nat.blt fb boundClamp then (d, m, e)
     else
       let t := d.exprTag e
       if t == etagFVar then
@@ -1071,19 +1073,21 @@ def abstract1Go : UInt32 → Nat → DualArena → Map64 → Nat → ExprId →
           let p := d.mkBVar (UInt32.ofNat depth)
           (p.1, m, p.2)
         else (d, m, e)
-      else
+      else if ((e &&& (0x80000000 : UInt32)) == (0 : UInt32)) && Nat.blt depth 0x100000000 then
         let key := packPair32 e (UInt32.ofNat depth)
         let hit := m.getRaw key
         if hit != notFound32 then (d, m, hit)
         else
           let res := abstract1Step fvarLvl fuel d m depth t e
           (res.1, res.2.1.insert key res.2.2, res.2.2)
+      else abstract1Step fvarLvl fuel d m depth t e
 termination_by structural _ fuel _ _ _ _ => fuel
 
 end
 
 def abstract1 (d : DualArena) (fuel : Nat) (e : ExprId) (fvarLvl : UInt32) : DualArena × ExprId :=
-  if Nat.ble (metaFVarBound (d.exprMeta e)) fvarLvl.toNat then (d, e)
+  let fb := metaFVarBound (d.exprMeta e)
+  if Nat.ble fb fvarLvl.toNat && Nat.blt fb boundClamp then (d, e)
   else if d.exprTag e == etagFVar then
     if d.exprArg0 e == fvarLvl then d.mkBVar 0 else (d, e)
   else
@@ -1144,7 +1148,7 @@ def abstractBulkGo : Nat → Nat → Nat → DualArena → Map64 → Nat → Exp
   | _, _, 0, d, m, _, e => (d, m, e)
   | baseDepth, count, fuel + 1, d, m, depth, e =>
     let fb := metaFVarBound (d.exprMeta e)
-    if Nat.ble fb baseDepth then (d, m, e)
+    if Nat.ble fb baseDepth && Nat.blt fb boundClamp then (d, m, e)
     else
       let t := d.exprTag e
       if t == etagFVar then
@@ -1154,20 +1158,22 @@ def abstractBulkGo : Nat → Nat → Nat → DualArena → Map64 → Nat → Exp
           let p := d.mkBVar (UInt32.ofNat bv)
           (p.1, m, p.2)
         else (d, m, e)
-      else
+      else if ((e &&& (0x80000000 : UInt32)) == (0 : UInt32)) && Nat.blt depth 0x100000000 then
         let key := packPair32 e (UInt32.ofNat depth)
         let hit := m.getRaw key
         if hit != notFound32 then (d, m, hit)
         else
           let res := abstractBulkStep baseDepth count fuel d m depth t e
           (res.1, res.2.1.insert key res.2.2, res.2.2)
+      else abstractBulkStep baseDepth count fuel d m depth t e
 termination_by structural _ _ fuel _ _ _ _ => fuel
 
 end
 
 def abstractBulk (d : DualArena) (fuel : Nat) (e : ExprId) (baseDepth count : Nat) :
     DualArena × ExprId :=
-  if count == 0 || Nat.ble (metaFVarBound (d.exprMeta e)) baseDepth then (d, e)
+  let fb := metaFVarBound (d.exprMeta e)
+  if count == 0 || (Nat.ble fb baseDepth && Nat.blt fb boundClamp) then (d, e)
   else if count == 1 then
     abstract1 d fuel e (UInt32.ofNat baseDepth)
   else
@@ -1599,8 +1605,10 @@ def proofFast (env : EnvX) (d : DualArena) (e : ExprId) : UInt8 :=
   else if isConstTag ft then
     match env.find? (d.exprArg0 fn) with
     | some ce =>
-      if (ce.propFlags &&& pflagAlwaysProp) != 0 then 2
-      else if (ce.propFlags &&& pflagNeverProp) != 0 then 1
+      if d.constNumLvls fn == ce.numLvls.toNat then
+        if (ce.propFlags &&& pflagAlwaysProp) != 0 then 2
+        else if (ce.propFlags &&& pflagNeverProp) != 0 then 1
+        else 0
       else 0
     | none => 0
   else if ft == etagFVar then
@@ -2432,27 +2440,28 @@ def inferProj : Nat → EnvX → Bool → CheckState → Nat → ExprId → Chec
                     match st2.instConstLevels fuel ftyRaw hfn with
                     | (st2a, ftyL) =>
                       let sSort := pe.structSort ||| (0 : UInt32)
-                      let us :=
-                        if sSort != notFound32 then st2a.arena.constLevels hfn
-                        else emptyLvlArr
-                      let (d0, st2b) := st2a.takeArena
-                      -- Outermost-first `[param_0, ..., param_{np-1}, sub]` for `instBulkClosed`
-                      let subsParams :=
-                        if hargs.size == 0 then emptyU32 1
-                        else pushRevRangeLoop hargs hargs.size (hargs.size - 1) (emptyU32 (hargs.size + 1))
-                      let subsAll := subsParams.push (sub ||| (0 : UInt32))
-                      let (d4, fty) := instBulkClosed d0 fuel ftyL subsAll
-                      let (d5, sSortInst) :=
-                        if sSort != notFound32 then levelInst us fuel d4 sSort
-                        else (d4, notFound32)
-                      let st3 := st2b.withArena d5
-                      if sSortInst != notFound32 && levelIsAlwaysZero st3.arena fuel sSortInst then
-                        let depthFidx := packPair32 (UInt32.ofNat depth) (UInt32.ofNat fidx)
-                        let scidSub := packPair32 scid sub
-                        match inferProjCheckProp fuel env st3 depthFidx scidSub pe hfn subsAll with
-                        | (st6, okGuard) =>
-                          if okGuard then (st6, fty ||| (0 : UInt32)) else (st6, notFound32)
-                      else (st3, fty ||| (0 : UInt32))
+                      if sSort == notFound32 || !Nat.blt depth 0x80000000 ||
+                          !Nat.blt fidx 0x80000000 || !u32Lt scid 0x80000000 then
+                        (st2a, notFound32)
+                      else
+                        let us := st2a.arena.constLevels hfn
+                        let (d0, st2b) := st2a.takeArena
+                        -- Outermost-first `[param_0, ..., param_{np-1}, sub]` for `instBulkClosed`
+                        let subsParams :=
+                          if hargs.size == 0 then emptyU32 1
+                          else pushRevRangeLoop hargs hargs.size (hargs.size - 1) (emptyU32 (hargs.size + 1))
+                        let subsAll := subsParams.push (sub ||| (0 : UInt32))
+                        let (d4, fty) := instBulkClosed d0 fuel ftyL subsAll
+                        let (d5, sSortInst) := levelInst us fuel d4 sSort
+                        let st3 := st2b.withArena d5
+                        if sSortInst == notFound32 then (st3, notFound32)
+                        else if levelIsAlwaysZero st3.arena fuel sSortInst then
+                          let depthFidx := packPair32 (UInt32.ofNat depth) (UInt32.ofNat fidx)
+                          let scidSub := packPair32 scid sub
+                          match inferProjCheckProp fuel env st3 depthFidx scidSub pe hfn subsAll with
+                          | (st6, okGuard) =>
+                            if okGuard then (st6, fty ||| (0 : UInt32)) else (st6, notFound32)
+                        else (st3, fty ||| (0 : UInt32))
 termination_by structural fuel => fuel
 
 /-- Definitional equality engine (cached top-level entry with `defeqC`).
@@ -2462,6 +2471,8 @@ def isDefEqCore : Nat → EnvX → CheckState → Nat → ExprId → ExprId →
   | 0, _, st, _, _, _ => (st, triErr)
   | fuel + 1, env, st, depth, a, b =>
     if a == b then (st, triTrue)
+    else if ((a ||| b) &&& (0x80000000 : UInt32)) != (0 : UInt32) then
+      isDefEqBody fuel env true st depth a b
     else
       let key := if Nat.ble a.toNat b.toNat then packPair32 a b else packPair32 b a
       let hit := st.caches.defeqC.getRaw key
@@ -2741,7 +2752,8 @@ def isDefEqAfterLazyProj : Nat → EnvX → CheckState → Nat → ExprId → Ex
       let exA := (d.exprArg1 a1).toNat
       let exB := (d.exprArg1 b1).toNat
       let fidxA := d.extra0At exA
-      if scidA == d.exprArg0 b1 && fidxA == d.extra0At exB then
+      if scidA == d.exprArg0 b1 && fidxA == d.extra0At exB &&
+          u32Lt scidA 0x80000000 && u32Lt fidxA 0x80000000 then
         match isDefEqLazyProjLoop fuel env st depth (packPair32 scidA fidxA)
             (d.extra1At exA) (d.extra1At exB) with
         | (st1, projR) =>
@@ -2756,7 +2768,8 @@ def isDefEqAfterLazyProj : Nat → EnvX → CheckState → Nat → ExprId → Ex
         let exA := (d.exprArg1 fa0).toNat
         let exB := (d.exprArg1 fb0).toNat
         let fidxA := d.extra0At exA
-        if scidA == d.exprArg0 fb0 && fidxA == d.extra0At exB then
+        if scidA == d.exprArg0 fb0 && fidxA == d.extra0At exB &&
+            u32Lt scidA 0x80000000 && u32Lt fidxA 0x80000000 then
           let (_, argsA) := collectSpineRev d a1
           let (_, argsB) := collectSpineRev d b1
           if argsA.size == argsB.size then
@@ -3714,7 +3727,7 @@ def checkDeclX (env : EnvX) (fuel : Nat) (d : DualArena) (decl : DecodedDecl) : 
 /-! ## Phase-A & Phase-B Batch Root Entrypoints (C / pthread Harness ABI) -/
 
 def addBatchLoop : Nat → WordReader → EnvX → EnvX
-  | 0, _, env => env
+  | 0, r, env => if r.remaining == 0 then env else EnvX.empty 0
   | n + 1, r, env =>
     match decodeEnvDecl r env with
     | none => EnvX.empty 0
@@ -3727,17 +3740,20 @@ def x86EnvEmpty (capHint : Nat) : EnvX :=
   EnvX.empty capHint
 
 /-- **Exported Root 2 (`cx_x86EnvAddBatch.placed`)**: decode an `IXK1` chunk buffer
-(`words : Array Nat` carrying 32-bit LE words, `byteLen : Nat`) and install all declarations into `env`. -/
+(`words : Array Nat` carrying 32-bit LE words, `byteLen : Nat`) and install all declarations into `env`.
+Fails closed (returns `EnvX.empty 0`) on bad magic, truncated header, malformed/OOB records, or trailing bytes. -/
 def x86EnvAddBatch (env : EnvX) (words : Array Nat) (byteLen : Nat) : EnvX :=
   let r0 : WordReader := WordReader.ofWords words byteLen
   match r0.readU32 with
-  | none => env
+  | none => EnvX.empty 0
   | some (magic, r1) =>
-    if magic != ixk1Magic then env
+    if magic != ixk1Magic then EnvX.empty 0
     else
       match r1.readU32 with
-      | none => env
-      | some (count, r2) => addBatchLoop count.toNat r2 env
+      | none => EnvX.empty 0
+      | some (count, r2) =>
+        if !Nat.ble (count.toNat * 47) r2.remaining then EnvX.empty 0
+        else addBatchLoop count.toNat r2 env
 
 @[inline] def CheckState.shouldReset (st : CheckState) : Bool :=
   Nat.blt 524288 st.arena.locExprs.size ||
@@ -3748,7 +3764,7 @@ def x86EnvAddBatch (env : EnvX) (words : Array Nat) (byteLen : Nat) : EnvX :=
   Nat.blt 131072 st.caches.defeqC.len.toNat
 
 def checkBatchLoop (env : EnvX) (fuel : Nat) : Nat → WordReader → CheckState → Nat → Nat
-  | 0, _, _, okCount => okCount
+  | 0, r, _, okCount => if r.remaining == 0 then okCount else 0
   | n + 1, r, st, okCount =>
     let st0 := if st.shouldReset then CheckState.ofEnv env else st
     let (d0, st0b) := st0.takeArena
@@ -3760,7 +3776,7 @@ def checkBatchLoop (env : EnvX) (fuel : Nat) : Nat → WordReader → CheckState
       else 0
 
 def checkCidBatchLoop (env : EnvX) (fuel : Nat) : Nat → WordReader → CheckState → Nat → Nat
-  | 0, _, _, okCount => okCount
+  | 0, r, _, okCount => if r.remaining == 0 then okCount else 0
   | n + 1, r, st, okCount =>
     let st0 := if st.shouldReset then CheckState.ofEnv env else st
     match r.readU32 with
@@ -3776,7 +3792,7 @@ def checkCidBatchLoop (env : EnvX) (fuel : Nat) : Nat → WordReader → CheckSt
 /-- **Exported Root 3 (`cx_x86CheckBatch.placed`)**: check every declaration in an
 `IXK1` or `IXKR` (`cid`-list) chunk buffer against read-only immortalized `env` using
 a chunk-wide thread-local `DualArena` + packed open-addressed `Array` memo caches.
-Returns the exact count of accepted declarations (`> 0`), or `0` if any fails. -/
+Returns the exact count of accepted declarations (`> 0`), or `0` if any fails or trailing bytes exist. -/
 def x86CheckBatch (env : EnvX) (words : Array Nat) (byteLen : Nat) (fuel : Nat) : Nat :=
   let env := hideEnvLoop 0 env
   let r0 : WordReader := WordReader.ofWords words byteLen
@@ -3787,12 +3803,14 @@ def x86CheckBatch (env : EnvX) (words : Array Nat) (byteLen : Nat) (fuel : Nat) 
       match r1.readU32 with
       | none => 0
       | some (count, r2) =>
-        checkCidBatchLoop env fuel count.toNat r2 (CheckState.ofEnv env) 0
+        if !Nat.ble (count.toNat * 4) r2.remaining then 0
+        else checkCidBatchLoop env fuel count.toNat r2 (CheckState.ofEnv env) 0
     else if magic == ixk1Magic then
       match r1.readU32 with
       | none => 0
       | some (count, r2) =>
-        checkBatchLoop env fuel count.toNat r2 (CheckState.ofEnv env) 0
+        if !Nat.ble (count.toNat * 47) r2.remaining then 0
+        else checkBatchLoop env fuel count.toNat r2 (CheckState.ofEnv env) 0
     else 0
 
 /-! ## Built-in Test Fixtures & Micro-Benchmarks (`x86SelfTest`) -/
@@ -4017,6 +4035,182 @@ def runWireRoundTrip (env : EnvX) : Bool :=
   x86CheckBatch env okWords okBytes.size 256 == 1 &&
   x86CheckBatch env badWords badBytes.size 256 == 0
 
+def testHcCollision : Nat → EnvX → Bool
+  | 0, _ => false
+  | k + 1, env =>
+    if k != 0 then testHcCollision k env
+    else
+      let d0 := DualArena.ofEnv env
+      let (d1, b0) := d0.mkBVar 0x000FFFFF
+      let (d2, b1) := d1.mkBVar 0x200FFFFF
+      let (d3, b2) := d2.mkBVar 0x000FFFFF
+      let (d4, l0) := d3.mkLvlParam 0x00000001
+      let (d5, l1) := d4.mkLvlParam 0x20000001
+      let (d6, natC) := d5.mkConst0 cidNat
+      let (d7, f0) := d6.mkFVar 0x00000001 natC
+      let (d8, f1) := d7.mkFVar 0x20000001 natC
+      let (e1, eb0) := env.mkBVar 0x000FFFFF
+      let (e2, eb1) := e1.mkBVar 0x200FFFFF
+      let (e3, el0) := e2.mkLvlParam 0x00000001
+      let (e4, el1) := e3.mkLvlParam 0x20000001
+      -- Synthetic pre-poisoned hc probe checks on LevelArena.internRaw and EnvX.mkExprDirect
+      let la0 := LevelArena.empty 16
+      let la1 : LevelArena := { la0 with hc := la0.hc.insert (packTagPair32 ltagParam 1 0) 0 }
+      let (la2, liHit) := la1.internRaw 0 ltagParam 1 0 lflagHasParam
+      let eP0 := e4.mkExprDirect etagSort 0 0 0 false |>.1
+      let sortId := e4.exprs.totalSize
+      let eP1 : EnvX := { eP0 with envHc := eP0.envHc.insert (packTagPair32 etagBVar 7 0) sortId }
+      let (eP2, exHit) := eP1.mkBVar 7
+      b0 != b1 && b0 == b2 &&
+      d8.exprArg0 b0 == 0x000FFFFF && d8.exprArg0 b1 == 0x200FFFFF &&
+      l0 != l1 && d8.lvlArg0 l0 == 0x00000001 && d8.lvlArg0 l1 == 0x20000001 &&
+      f0 != f1 && d8.exprArg0 f0 == 0x00000001 && d8.exprArg0 f1 == 0x20000001 &&
+      eb0 != eb1 && e4.exprs.arg0At eb0 == 0x000FFFFF && e4.exprs.arg0At eb1 == 0x200FFFFF &&
+      el0 != el1 && e4.levels.arg0At el0.toNat == 0x00000001 && e4.levels.arg0At el1.toNat == 0x20000001 &&
+      liHit != 0 && la2.tagAt liHit.toNat == ltagParam && la2.arg0At liHit.toNat == 1 &&
+      exHit != sortId && eP2.exprs.tagAt exHit == etagBVar && eP2.exprs.arg0At exHit == 7
+
+def testClampDual : Nat → EnvX → Bool
+  | 0, _ => false
+  | k + 1, env =>
+    if k != 0 then testClampDual k env
+    else
+      let d0 := DualArena.ofEnv env
+      let (d1, natC) := d0.mkConst0 cidNat
+      let (d2, bvSat) := d1.mkBVar 0x000FFFFF
+      let (d3, lam1) := d2.mkLam natC bvSat
+      let (d4, lam2) := d3.mkLam natC lam1
+      let (d5, let1) := d4.mkLetE natC natC bvSat
+      d5.exprBVarBound bvSat == boundClamp &&
+      d5.exprBVarBound lam1 == boundClamp &&
+      d5.exprBVarBound lam2 == boundClamp &&
+      d5.exprBVarBound let1 == boundClamp
+
+def testClampAbs (env : EnvX) : Bool :=
+  let d0 := DualArena.ofEnv env
+  let (d1, natC) := d0.mkConst0 cidNat
+  let (d2, fvSat) := d1.mkFVar 0x000FFFFF natC
+  let (d3, absRes) := abstract1 d2 32 fvSat 0x000FFFFF
+  absRes != fvSat && d3.exprTag absRes == etagBVar
+
+def testClampInst (env : EnvX) : Bool :=
+  let d0 := DualArena.ofEnv env
+  let (d1, natC) := d0.mkConst0 cidNat
+  let (d2, bvSat) := d1.mkBVar 0x000FFFFF
+  let (_, _, instRes) := inst1ClosedGo natC 32 d2 (Map64.empty 8) 0x000FFFFF bvSat
+  instRes == natC
+
+def testClampEnv : Nat → EnvX → Bool
+  | 0, _ => false
+  | k + 1, env =>
+    if k != 0 then testClampEnv k env
+    else
+      let (e1, ebSat) := env.mkBVar 0x000FFFFF
+      let (e2, enat) := e1.mkConst0 cidNat
+      let (e3, elam) := e2.mkLam enat ebSat
+      let (e4, efa) := e3.mkForallE enat ebSat
+      let (e5, elet) := e4.mkLetE enat enat ebSat
+      metaBVarBound (e5.exprs.metaAt elam) == boundClamp &&
+      metaBVarBound (e5.exprs.metaAt efa) == boundClamp &&
+      metaBVarBound (e5.exprs.metaAt elet) == boundClamp
+
+def testPackSliceBounds : Nat → EnvX → Bool
+  | 0, _ => false
+  | k + 1, env =>
+    if k != 0 then testPackSliceBounds k env
+    else
+      let us64 := mkFill32 64 0
+      let (_, dc64) := (DualArena.ofEnv env).mkConst cidFirstUser us64
+      let (_, ec64) := env.mkConst cidFirstUser us64
+      packSlice 0 64 == notFound32 &&
+      packSlice 0x03FFFFFF 1 == notFound32 &&
+      packSlice 0x04000000 1 == notFound32 &&
+      dc64 == notFound32 && ec64 == notFound32
+
+def mkProjBadEnv (env : EnvX) : EnvX :=
+  let cidS : ConstId := cidFirstUser + 50
+  let cidSCtor : ConstId := cidFirstUser + 51
+  let cidAx : ConstId := cidFirstUser + 52
+  let (e1, l0) := env.mkLvlZero
+  let (e2, prop) := e1.mkSort l0
+  let (e3, natC) := e2.mkConst0 cidNat
+  let (e4, sC) := e3.mkConst0 cidS
+  let (e5, ctorTy) := e4.mkForallE natC sC
+  let peBad : ProjEntryX :=
+    { structCid := cidS, ctorCid := cidSCtor, numParams := 0, numFields := 1
+      structSort := notFound32, fieldTypes := (envEmptyNat 1 1).push natC.toNat }
+  let e6 := e5.setConst cidS { emptyConstEntry with kind := ckindInd, typeId := prop, proj := some peBad }
+  let e7 := e6.setConst cidSCtor { emptyConstEntry with kind := ckindCtor, typeId := ctorTy }
+  e7.setConst cidAx { emptyConstEntry with kind := ckindAxiom, typeId := sC }
+
+def testProjNotFound (env : EnvX) : Bool :=
+  let cidS : ConstId := cidFirstUser + 50
+  let cidAx : ConstId := cidFirstUser + 52
+  let e8 := mkProjBadEnv env
+  let d0 := DualArena.ofEnv e8
+  let (d1, axE) := d0.mkConst0 cidAx
+  let (d2, prjE) := d1.mkProj cidS 0 axE
+  let (_, prjTy) := inferType 64 e8 false (CheckState.ofDual d2) 0 prjE
+  prjTy == notFound32
+
+def testDecodeOptProjBad : Bool :=
+  let pb := pushU32 (pushU32 (pushU32 (pushU32 (pushU32 (envEmptyU8 24) 1) 2) 0) 1) notFound32
+  let pb2 := pushU32 pb 0
+  let pRes := decodeOptProj ((envEmptyNat 1 1).push 0) ((envEmptyNat 1 1).push 0)
+    true (WordReader.ofWords (packBytesToU32 pb2) pb2.size)
+  match pRes with | none => true | some _ => false
+
+def testProofFastLvls : Nat → EnvX → Bool
+  | 0, _ => false
+  | k + 1, env =>
+    if k != 0 then testProofFastLvls k env
+    else
+      let cidThm1 : ConstId := cidFirstUser + 53
+      let (e1, l0) := env.mkLvlZero
+      let (e2, lp0) := e1.mkLvlParam 0
+      let (e3, prop) := e2.mkSort l0
+      let e4 := hideEnvLoop 0 (e3.setConst cidThm1 { emptyConstEntry with kind := ckindThm, numLvls := 1, typeId := prop })
+      let d0 := DualArena.ofEnv e4
+      let (d1, tGood) := d0.mkConst1 cidThm1 lp0
+      let (d2, tBad) := d1.mkConst0 cidThm1
+      proofFast e4 d2 tGood == 2 && proofFast e4 d2 tBad == 0
+
+def testWireNegative : Nat → EnvX → Bool
+  | 0, _ => false
+  | k + 1, env =>
+    if k != 0 then testWireNegative k env
+    else
+      let okBytes := encodePolyIdIxk1 true
+      let trailBytes := okBytes.push 0
+      let oobExprBytes := okBytes.setIfInBounds (okBytes.size - 12) 99
+      let oobLvlBytes := okBytes.setIfInBounds 49 99
+      let badMagic := pushU32 (pushU32 (envEmptyU8 8) 0xDEADBEEF) 0
+      let truncHdr := pushU32 (envEmptyU8 4) ixk1Magic
+      let ixkrOk := pushU32 (pushU32 (pushU32 (envEmptyU8 12) ixkRangeMagic) 1) cidNat
+      let ixkrTrail := ixkrOk.push 0
+      x86CheckBatch env (packBytesToU32 trailBytes) trailBytes.size 256 == 0 &&
+      x86CheckBatch env (packBytesToU32 ixkrOk) ixkrOk.size 256 == 1 &&
+      x86CheckBatch env (packBytesToU32 ixkrTrail) ixkrTrail.size 256 == 0 &&
+      x86CheckBatch env (packBytesToU32 oobExprBytes) oobExprBytes.size 256 == 0 &&
+      x86CheckBatch env (packBytesToU32 oobLvlBytes) oobLvlBytes.size 256 == 0 &&
+      (x86EnvAddBatch env (packBytesToU32 badMagic) badMagic.size).exprs.size == 0 &&
+      (x86EnvAddBatch env (packBytesToU32 truncHdr) truncHdr.size).exprs.size == 0 &&
+      (x86EnvAddBatch env (packBytesToU32 trailBytes) trailBytes.size).exprs.size == 0 &&
+      (x86EnvAddBatch env (packBytesToU32 oobExprBytes) oobExprBytes.size).exprs.size == 0 &&
+      (x86EnvAddBatch env (packBytesToU32 oobLvlBytes) oobLvlBytes.size).exprs.size == 0
+
+def runHardeningSelfTests (env : EnvX) : Bool :=
+  testHcCollision 1 env &&
+  testClampDual 1 env &&
+  testClampAbs env &&
+  testClampInst env &&
+  testClampEnv 1 env &&
+  testPackSliceBounds 1 env &&
+  testProjNotFound env &&
+  testDecodeOptProjBad &&
+  testProofFastLvls 1 env &&
+  testWireNegative 1 env
+
 def selfTestOne (env : EnvX) : Nat → Nat → Nat
   | 0, _ => 0
   | k + 1, caseId =>
@@ -4027,7 +4221,7 @@ def selfTestOne (env : EnvX) : Nat → Nat → Nat
     else if caseId == 3 then if runFalseCase env false then 1 else 0
     else if caseId == 4 then if runBigNatCase env then 1 else 0
     else if caseId == 5 then if runDagStressCase env 30 then 1 else 0
-    else if caseId == 6 then if runWireRoundTrip env then 1 else 0
+    else if caseId == 6 then if runWireRoundTrip env && runHardeningSelfTests env then 1 else 0
     else if caseId == 7 then if runDagStressCase env 16 then 1 else 0
     else 0
 
