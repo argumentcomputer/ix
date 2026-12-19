@@ -369,6 +369,113 @@ theorem lock_checkBytesFinal_no_proof_of_Empty :
       ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .empty) [] → False :=
   @Ix.Kernel.Admission.checkBytesFinal_no_proof_of_Empty
 
+/-! ## 3b. Pure-`Array` Cached `CachedFinal` & `CachedFinalSeq` Raw-Bytes Capstones -/
+
+theorem lock_checkBytesCachedFinal_strongModel :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {planned : List (ConstantInfo .anon)}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      Nonempty (StrongModel V env) :=
+  @Ix.Kernel.Admission.checkBytesCachedFinal_strongModel
+
+theorem lock_checkBytesCachedFinal_has_model :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {planned : List (ConstantInfo .anon)}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      Nonempty (Model V env) :=
+  @Ix.Kernel.Admission.checkBytesCachedFinal_has_model
+
+theorem lock_checkBytesCachedFinal_model_values :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {planned : List (ConstantInfo .anon)}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      ∃ M : Model V env, ValueClauses M :=
+  @Ix.Kernel.Admission.checkBytesCachedFinal_model_values
+
+theorem lock_checkBytesCachedFinal_no_proof_of_False :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {planned : List (ConstantInfo .anon)}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .false) [] → False :=
+  @Ix.Kernel.Admission.checkBytesCachedFinal_no_proof_of_False
+
+theorem lock_checkBytesCachedFinal_no_proof_of_Empty :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {planned : List (ConstantInfo .anon)}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .empty) [] → False :=
+  @Ix.Kernel.Admission.checkBytesCachedFinal_no_proof_of_Empty
+
+theorem lock_checkBytesCachedFinalSeq_strongModel :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      Nonempty (StrongModel V env) :=
+  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_strongModel
+
+theorem lock_checkBytesCachedFinalSeq_has_model :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      Nonempty (Model V env) :=
+  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_has_model
+
+theorem lock_checkBytesCachedFinalSeq_model_values :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      ∃ M : Model V env, ValueClauses M :=
+  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_model_values
+
+theorem lock_checkBytesCachedFinalSeq_no_proof_of_False :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .false) [] → False :=
+  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_no_proof_of_False
+
+theorem lock_checkBytesCachedFinalSeq_no_proof_of_Empty :
+    ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
+      {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+      {records : Records} {blobs : Ingress.Blobs}
+      {hint : ConstRef Address → Option ReducibilityHint}
+      {env : Env .anon},
+      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .empty) [] → False :=
+  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_no_proof_of_Empty
+
 /-! ## 4. Silent, Indexed, and Growing-Trie Kernel Capstones -/
 
 theorem lock_checkDeclsSilent_strongModel :
@@ -629,9 +736,9 @@ run_cmd checkPinnedSpecDigests
 
 /-! ## 9. Exact Axiom Boundaries (`[propext, Classical.choice, Quot.sound]`)
 
-Reuses a single `Ix.Kernel.Audit.Cache` across all 50 locked capstones via
+Reuses a single `Ix.Kernel.Audit.Cache` across all 60 locked capstones via
 `collectCached` so every root's exact axiom set is verified afresh against
-`[propext, Classical.choice, Quot.sound]` in a few seconds instead of 50 cold
+`[propext, Classical.choice, Quot.sound]` in a few seconds instead of 60 cold
 traversals. -/
 
 private def lockedCapstoneNames : Array Lean.Name := #[
@@ -665,6 +772,16 @@ private def lockedCapstoneNames : Array Lean.Name := #[
   ``lock_checkBytesFinal_has_model_values,
   ``lock_checkBytesFinal_no_proof_of_False,
   ``lock_checkBytesFinal_no_proof_of_Empty,
+  ``lock_checkBytesCachedFinal_strongModel,
+  ``lock_checkBytesCachedFinal_has_model,
+  ``lock_checkBytesCachedFinal_model_values,
+  ``lock_checkBytesCachedFinal_no_proof_of_False,
+  ``lock_checkBytesCachedFinal_no_proof_of_Empty,
+  ``lock_checkBytesCachedFinalSeq_strongModel,
+  ``lock_checkBytesCachedFinalSeq_has_model,
+  ``lock_checkBytesCachedFinalSeq_model_values,
+  ``lock_checkBytesCachedFinalSeq_no_proof_of_False,
+  ``lock_checkBytesCachedFinalSeq_no_proof_of_Empty,
   ``lock_checkDeclsSilent_strongModel,
   ``lock_checkDeclsSilent_model_values,
   ``lock_checkDeclsSilent_no_proof_of_False,

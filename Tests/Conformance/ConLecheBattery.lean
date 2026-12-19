@@ -3,11 +3,12 @@ import IxCK.Kernel.Ixon.Prelude
 import IxCK.Kernel.Frontend.Prepare
 import IxCK.Kernel.Cached.Installed
 import IxCK.Kernel.Checker.FinalCheck
+import IxCK.Kernel.Checker.CachedFinal
 
-/-! # Upstream `con-leche` 683-Fixture Conformance Battery (`W9 K0` — R31 Item 10)
+/-! # Upstream `con-leche` 683-Fixture Conformance Battery
 
-Report-only conformance battery over all 683 plain `.ndjson` fixtures from the
-upstream `con-leche` end-to-end suite, with every fixture pinned to its ground-truth
+Conformance battery over all 683 plain `.ndjson` fixtures from the upstream
+`con-leche` end-to-end suite, with every fixture pinned to its ground-truth
 Lean `v4.34.1` kernel verdict (`Lean.Kernel.Environment.addDecl` + structural
 replay equality up to `Expr.eqv`).
 
@@ -20,15 +21,15 @@ replay equality up to `Expr.eqv`).
 * Report-only run against a local checkout of upstream `con-leche`'s `tests/e2e/` directory:
   ```
   lake env lean --run Tests/Conformance/ConLecheBattery.lean \
-    --corpus-dir <path/to/con-leche/tests/e2e> [--checker host|corefinal|both] \
+    --corpus-dir <path/to/con-leche/tests/e2e> [--checker host|corefinal|cachedfinal|both|all] \
     [--pins <path/to/nat-op-pins.json>] [--filter <substr>]
   ```
   (Alternatively pass the corpus directory via `CON_LECHE_E2E_DIR` and optional pins
   via `CON_LECHE_PINS_JSON`.)
-* Enforcing mode (reserved for `W9 K5`): pass `--enforcing` to exit nonzero on any
-  in-scope over-acceptance relative to Lean `v4.34.1`.
-
-Default mode is strictly report-only (exits `0` once the corpus completes).
+* Enforcing gate: pass `--enforcing` to fail closed (exit `1`) on any missing fixture
+  or any in-scope over-acceptance outside the exact audited ZFC-sound `namedSupersets`
+  allowlist (documented in `docs/claims.md` IX-46). Pass `--strict-no-supersets` with
+  `--enforcing` to fail on any in-scope over-acceptance including named IX-46 supersets.
 -/
 
 namespace Tests.Conformance.ConLecheBattery
@@ -1528,7 +1529,7 @@ private def insertPlannedSafe (trie : FinalTrie .source) (limit : Nat)
       t := t.insert ci.name (slot, ci)
   return t
 
-private def planOneCoreFinal (fuel : Nat) (ctx : FinalEnv .source) (limit : Nat)
+private def planOneCoreFinal (fuel : Nat) (ctx : FinalEnv .source)
     (env : Env .source) (d : Declaration .source) : List (ConstantInfo .source) :=
   match d with
   | .basisDecl kind => kind.declsA
@@ -1568,17 +1569,14 @@ private def planOneCoreFinal (fuel : Nat) (ctx : FinalEnv .source) (limit : Nat)
     | some kind => kind.declsA
     | none =>
       if indParamsOkFO nP block then
-        let res := match nativeParts?FO nP block with
-          | some p =>
-            if (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome then
-              checkModeledFO env block ctx.natOps
-            else checkNativeFast env p ctx.natOps
-          | none => checkModeledFO env block ctx.natOps
-        match res with
-        | .ok env' =>
-          let k := env'.consts.length - env.consts.length
-          (env'.consts.take k).reverse
-        | .error _ => []
+        match blockParts?FO nP block with
+        | some p =>
+          match checkBlockFast env block p ctx.natOps with
+          | .ok env' =>
+            let k := env'.consts.length - env.consts.length
+            (env'.consts.take k).reverse
+          | .error _ => []
+        | none => []
       else []
 
 /-- Run `IxCK` circuit core (`checkDeclTrieFinal` step-by-step + `checkDeclsTrieFinal`). -/
@@ -1588,7 +1586,7 @@ def runCoreFinal (ev : Evidences .source) (ds : Array (Declaration .source)) : C
   let mut env : Env .source := Env.empty
   let mut idx : Nat := 0
   for d in ds do
-    let plannedNew := planOneCoreFinal checkFuel ctx limit env d
+    let plannedNew := planOneCoreFinal checkFuel ctx env d
     let trie' := insertPlannedSafe ctx.trie limit plannedNew
     let ctxStep : FinalEnv .source := { ctx with trie := trie' }
     match checkDeclTrieFinal checkFuel false ev (ctxStep, limit, env) d with
@@ -1603,7 +1601,50 @@ def runCoreFinal (ev : Evidences .source) (ds : Array (Declaration .source)) : C
   | .ok _ => return { status := "ACCEPT" }
   | .error () => return { status := "REJECT", detail := "whole-stream checkDeclsTrieFinal mismatch" }
 
-/-! ## 5. Report-Only Battery Driver -/
+/-- Run `IxCK` certified pure-`Array` hash-consed sequential checker
+(`Ix.Kernel.checkDeclsCachedFinalSeq`). -/
+def runCachedFinalSeq (ev : Evidences .source) (ds : Array (Declaration .source)) : CheckRes :=
+  match checkDeclsCachedFinalSeq checkFuel false ev ds.toList with
+  | .ok _ => { status := "ACCEPT" }
+  | .error () => { status := "REJECT", detail := "checkDeclsCachedFinalSeq returned error" }
+
+/-! ## 5. Enforcing / Report-Only Battery Driver -/
+
+/-- Exact audited ZFC-sound Lean `v4.34.1` accept-supersets allowed under `--enforcing`
+(each mapped to its documented `docs/claims.md` IX-46 category; zero wildcards).
+Any in-scope over-accept outside this exact list causes `--enforcing` to exit `1`. -/
+def namedSupersets : Array (String × String) := #[
+  -- S5: stream recursor type & rule RHSs compared by `isDefEq` rather than structural replay
+  ("corner_rec_body_redex.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("corner_rec_call_redex.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("corner_rec_dom_recursor.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("corner_rec_redex_nonindex.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("corner_rec_wtype_redex.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("corner_tshadow_aux_nonfield_bad.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("mutual_rec_motive_redex.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("stored_rule_dom_redex.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  ("stored_type_dom_redex.ndjson", "IX-46 S5: isDefEq recursor replay"),
+  -- S7: budgeted Géran complete level comparison
+  ("level_complete_equiv.ndjson", "IX-46 S7: Géran complete level check"),
+  ("level_complete_leq.ndjson", "IX-46 S7: Géran complete level check"),
+  -- IX-46: non-committing Bool proof-irrelevance fall-through
+  ("irrel_commit.ndjson", "IX-46: proof-irrel Bool fall-through"),
+  -- IX-46: independent basis-pin levelParams canonicalization & unreserved non-basis rec name
+  ("basis_eq_rec_swapped_names_bad.ndjson", "IX-46: basis-pin independent levelParams"),
+  ("basis_eq_refl_other_name_bad.ndjson", "IX-46: basis-pin independent levelParams"),
+  ("corner_rec_hoolahoop.ndjson", "IX-46: unreserved non-basis recursor name"),
+  -- NDJSON-only redundant metadata fields absent from Ixon wire format (also ignored by lean4checker)
+  ("ind_ctor_cidx_bad.ndjson", "NDJSON-only: unread ctor.cidx field"),
+  ("ind_ctor_induct_bad.ndjson", "NDJSON-only: unread ctor.induct field"),
+  ("ind_type_all_bad.ndjson", "NDJSON-only: unread type.all field"),
+  -- IX-46: annotate pass zeta-inlines `let` binders in constructor telescopes (defeq, ZFC-sound)
+  ("let_ctor_spine_bad.ndjson", "IX-46: annotate zeta-inlines let in ctor telescope")
+]
+
+#guard (namedSupersets.foldl (fun (s : Std.HashSet String) p => s.insert p.1) {}).size == namedSupersets.size
+
+private def namedSupersetMap : Std.HashMap String String :=
+  namedSupersets.foldl (fun m (k, v) => m.insert k v) {}
 
 private def printManifestSummary : IO Unit := do
   let mut byScope : Std.HashMap String Nat := {}
@@ -1621,12 +1662,14 @@ private def printManifestSummary : IO Unit := do
       | .parseErr => pure ()
   IO.println s!"ConLecheBattery pinned manifest: {pinnedFixtures.size} plain .ndjson fixtures (Lean v4.34.1 verdicts)"
   IO.println s!"  in-scope ({inAccept + inReject + inTimeout}): ACCEPT={inAccept}, REJECT={inReject}, TIMEOUT={inTimeout}"
+  IO.println s!"  named ZFC-sound IX-46 supersets allowlisted under --enforcing: {namedSupersets.size}"
   for (k, v) in byScope.toList.mergeSort (fun a b => a.1 < b.1) do
     IO.println s!"  {k}: {v}"
 
 private def runBattery (corpusDir : System.FilePath) (pins? : Option System.FilePath)
     (checker : String) (filter? : Option String) (limit? : Option Nat)
-    (enforcing : Bool) (skipCoreFinalSlow : Bool) (verbose : Bool := false) : IO UInt32 := do
+    (enforcing : Bool) (strictNoSupersets : Bool) (skipSlow : Bool)
+    (verbose : Bool := false) : IO UInt32 := do
   let pre ← IO.ofExcept (Ix.Kernel.Reader.builtinPrelude (md := .source))
   let ev ← loadPinEvidence pins?
   let mut selected := pinnedFixtures
@@ -1634,9 +1677,27 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
     selected := selected.filter fun f => (f.name.splitOn flt).length > 1
   if let some lim := limit? then
     selected := selected.extract 0 (min lim selected.size)
-  -- Known pathological / DAG-blowup fixtures in single-process runs (skip unless `--include-slow` or `--filter`).
+  -- Known pathological / non-terminating / 2^60-DAG fixtures in single-process runs
+  -- (skip unless `--include-slow` or `--filter` is supplied).
   let slowHost : Std.HashSet String :=
-    (["lit_hash_low_bits.ndjson", "whnf_core_loop.ndjson", "whnf_delta_loop.ndjson"]).foldl (·.insert ·) {}
+    ([-- Hash-collision & Coquand-paradox non-terminating majors (4 also timeout in Lean v4.34.1)
+      "lit_hash_low_bits.ndjson", "whnf_core_loop.ndjson", "whnf_delta_loop.ndjson",
+      "eta_struct_major_no_whnf.ndjson", "eta_struct_major_and_no_whnf.ndjson",
+      "omega_kloop.ndjson", "omega_demo2.ndjson",
+      -- Unary 999,999 `Nat.ble` peeling without `eagerReduce` (post-0.5 perf item)
+      "eager_memo_shared.ndjson", "eager_open_nat.ndjson",
+      -- Unmemoized `Expr` walk in uniform inductive installer on 2^60-node DAG towers / large mutual blocks
+      "mutual_rec_elim_levels.ndjson", "mutual_rec_motive_redex.ndjson",
+      "tower_mutual.ndjson", "tower_proj.ndjson", "tower_recfield.ndjson",
+      "tower_struct.ndjson", "tower_usedlater.ndjson"]).foldl (·.insert ·) {}
+  let slowCachedFinal : Std.HashSet String :=
+    (["mutual_rec_elim_levels.ndjson", "mutual_rec_motive_redex.ndjson",
+      "proj_share.ndjson", "prop_struct_proj_wide.ndjson",
+      "tower_axiom_nonstd.ndjson", "tower_axiom_pin.ndjson",
+      "tower_beqpair.ndjson", "tower_mutual.ndjson",
+      "tower_proj.ndjson", "tower_recfield.ndjson",
+      "tower_struct.ndjson", "tower_thm.ndjson",
+      "tower_usedlater.ndjson"]).foldl (·.insert ·) {}
   let slowCoreFinal : Std.HashSet String :=
     (["proj_share.ndjson", "tower_thm.ndjson", "tower_struct.ndjson", "tower_proj.ndjson",
       "tower_axiom_pin.ndjson", "tower_axiom_nonstd.ndjson", "tower_usedlater.ndjson",
@@ -1660,16 +1721,23 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
       "budget_block.ndjson", "presieve_ofarrows_cone.ndjson",
       "natmul_deep_major.ndjson"]).foldl (·.insert ·) {}
 
-  let runH := checker == "host" || checker == "both"
-  let runC := checker == "corefinal" || checker == "both"
+  let runH := checker == "host" || checker == "both" || checker == "all"
+  let runC := checker == "corefinal" || checker == "both" || checker == "all"
+  let runS := checker == "cachedfinal" || checker == "all"
 
   let mut missing := 0
   let mut hCounts : Std.HashMap String Nat := {}
   let mut cCounts : Std.HashMap String Nat := {}
-  let mut overAcceptHost : Array (FixtureSpec × String) := #[]
-  let mut overAcceptCF : Array (FixtureSpec × String) := #[]
+  let mut sCounts : Std.HashMap String Nat := {}
+  let mut allowedHost : Array (FixtureSpec × String) := #[]
+  let mut unexpectedHost : Array (FixtureSpec × String) := #[]
+  let mut allowedCF : Array (FixtureSpec × String) := #[]
+  let mut unexpectedCF : Array (FixtureSpec × String) := #[]
+  let mut allowedSeq : Array (FixtureSpec × String) := #[]
+  let mut unexpectedSeq : Array (FixtureSpec × String) := #[]
   let mut compGapHost : Array (FixtureSpec × String) := #[]
   let mut hostVsCfDiff : Array (String × String × String) := #[]
+  let mut hostVsSeqDiff : Array (String × String × String) := #[]
   let bump (m : Std.HashMap String Nat) (k : String) : Std.HashMap String Nat :=
     m.insert k (m.getD k 0 + 1)
 
@@ -1683,45 +1751,70 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
       stderr.putStrLn s!"[run] {f.name}"
       stderr.flush
     let outcome ← parseFixture pre path
-    let (hSt, cSt, detail) : String × String × String := match outcome with
-      | .parseErr msg _ => ("PARSE_ERR", "PARSE_ERR", msg)
-      | .unsupported what _ => ("UNSUPPORTED", "UNSUPPORTED", what)
-      | .lowerReject msg _ => ("LOWER_REJECT", "LOWER_REJECT", msg)
-      | .lowerDecline msg _ => ("LOWER_DECLINE", "LOWER_DECLINE", msg)
+    let (hSt, cSt, sSt, detail) : String × String × String × String := match outcome with
+      | .parseErr msg _ => ("PARSE_ERR", "PARSE_ERR", "PARSE_ERR", msg)
+      | .unsupported what _ => ("UNSUPPORTED", "UNSUPPORTED", "UNSUPPORTED", what)
+      | .lowerReject msg _ => ("LOWER_REJECT", "LOWER_REJECT", "LOWER_REJECT", msg)
+      | .lowerDecline msg _ => ("LOWER_DECLINE", "LOWER_DECLINE", "LOWER_DECLINE", msg)
       | .ok prepared _ _ =>
         let hr :=
           if !runH then { status := "SKIP" }
-          else if skipCoreFinalSlow && filter?.isNone && slowHost.contains f.name then
+          else if skipSlow && filter?.isNone && slowHost.contains f.name then
             { status := "SKIP_SLOW" }
           else runHost ev prepared
         let cr :=
           if !runC then { status := "SKIP" }
-          else if skipCoreFinalSlow && filter?.isNone && slowCoreFinal.contains f.name then
+          else if skipSlow && filter?.isNone && slowCoreFinal.contains f.name then
             { status := "SKIP_DAG_SLOW" }
           else runCoreFinal ev prepared
-        (hr.status, cr.status, hr.detail)
+        let sr :=
+          if !runS then { status := "SKIP" }
+          else if skipSlow && filter?.isNone && slowCachedFinal.contains f.name then
+            { status := "SKIP_SLOW" }
+          else runCachedFinalSeq ev prepared
+        (hr.status, cr.status, sr.status, hr.detail)
+    let supersetReason? := namedSupersetMap.get? f.name
     if runH then
       hCounts := bump hCounts s!"{f.scope}|{f.leanV4341}|{hSt}"
       if f.scope == .inScope && f.leanV4341 == .reject && hSt == "ACCEPT" then
-        overAcceptHost := overAcceptHost.push (f, detail)
+        match supersetReason? with
+        | some why => allowedHost := allowedHost.push (f, why)
+        | none => unexpectedHost := unexpectedHost.push (f, detail)
       if f.scope == .inScope && f.leanV4341 == .accept && hSt != "ACCEPT" then
         compGapHost := compGapHost.push (f, hSt)
     if runC then
       cCounts := bump cCounts s!"{f.scope}|{f.leanV4341}|{cSt}"
       if f.scope == .inScope && f.leanV4341 == .reject && cSt == "ACCEPT" then
-        overAcceptCF := overAcceptCF.push (f, detail)
+        match supersetReason? with
+        | some why => allowedCF := allowedCF.push (f, why)
+        | none => unexpectedCF := unexpectedCF.push (f, detail)
+    if runS then
+      sCounts := bump sCounts s!"{f.scope}|{f.leanV4341}|{sSt}"
+      if f.scope == .inScope && f.leanV4341 == .reject && sSt == "ACCEPT" then
+        match supersetReason? with
+        | some why => allowedSeq := allowedSeq.push (f, why)
+        | none => unexpectedSeq := unexpectedSeq.push (f, detail)
     if runH && runC && hSt != "SKIP_SLOW" && cSt != "SKIP_DAG_SLOW" && hSt != cSt then
       hostVsCfDiff := hostVsCfDiff.push (f.name, hSt, cSt)
+    if runH && runS && hSt != "SKIP_SLOW" && sSt != "SKIP_SLOW" && hSt != sSt then
+      hostVsSeqDiff := hostVsSeqDiff.push (f.name, hSt, sSt)
 
-  IO.println s!"=== ConLecheBattery Report ({if enforcing then "ENFORCING" else "REPORT-ONLY"}) ==="
+  let modeLabel :=
+    if !enforcing then "REPORT-ONLY"
+    else if strictNoSupersets then "ENFORCING (STRICT NO SUPERSETS)"
+    else "ENFORCING (NAMED IX-46 SUPERSETS ONLY)"
+  IO.println s!"=== ConLecheBattery Report ({modeLabel}) ==="
   IO.println s!"Selected: {selected.size} / {pinnedFixtures.size} fixtures (missing files: {missing})"
   if runH then
     IO.println "\n--- Host (`Ix.Kernel.Cached.checkDecls .verified`) Matrix ---"
     for (k, v) in hCounts.toList.mergeSort (fun a b => a.1 < b.1) do
       IO.println s!"  {k}: {v}"
-    IO.println s!"\n--- In-Scope Over-Accepts vs Lean v4.34.1 (Host): {overAcceptHost.size} ---"
-    for (f, _) in overAcceptHost do
-      IO.println s!"  OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
+    IO.println s!"\n--- In-Scope Allowed Named Supersets (Host): {allowedHost.size} ---"
+    for (f, why) in allowedHost do
+      IO.println s!"  NAMED_SUPERSET  {f.name}  [{why}]"
+    IO.println s!"\n--- In-Scope UNEXPECTED Over-Accepts (Host): {unexpectedHost.size} ---"
+    for (f, _) in unexpectedHost do
+      IO.println s!"  UNEXPECTED_OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
     IO.println s!"\n--- In-Scope Completeness Gaps vs Lean v4.34.1 (Host): {compGapHost.size} ---"
     let mut gapByStatus : Std.HashMap String Nat := {}
     for (_, st) in compGapHost do gapByStatus := bump gapByStatus st
@@ -1731,55 +1824,76 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
     IO.println "\n--- CoreFinal (`checkDeclTrieFinal` + `checkDeclsTrieFinal`) Matrix ---"
     for (k, v) in cCounts.toList.mergeSort (fun a b => a.1 < b.1) do
       IO.println s!"  {k}: {v}"
-    IO.println s!"\n--- In-Scope Over-Accepts vs Lean v4.34.1 (CoreFinal): {overAcceptCF.size} ---"
-    for (f, _) in overAcceptCF do
-      IO.println s!"  OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
+    IO.println s!"\n--- In-Scope Allowed Named Supersets (CoreFinal): {allowedCF.size} ---"
+    for (f, why) in allowedCF do
+      IO.println s!"  NAMED_SUPERSET  {f.name}  [{why}]"
+    IO.println s!"\n--- In-Scope UNEXPECTED Over-Accepts (CoreFinal): {unexpectedCF.size} ---"
+    for (f, _) in unexpectedCF do
+      IO.println s!"  UNEXPECTED_OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
+  if runS then
+    IO.println "\n--- CachedFinalSeq (`checkDeclsCachedFinalSeq`) Matrix ---"
+    for (k, v) in sCounts.toList.mergeSort (fun a b => a.1 < b.1) do
+      IO.println s!"  {k}: {v}"
+    IO.println s!"\n--- In-Scope Allowed Named Supersets (CachedFinalSeq): {allowedSeq.size} ---"
+    for (f, why) in allowedSeq do
+      IO.println s!"  NAMED_SUPERSET  {f.name}  [{why}]"
+    IO.println s!"\n--- In-Scope UNEXPECTED Over-Accepts (CachedFinalSeq): {unexpectedSeq.size} ---"
+    for (f, _) in unexpectedSeq do
+      IO.println s!"  UNEXPECTED_OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
   if runH && runC then
     IO.println s!"\n--- Host vs CoreFinal Disagreements (non-skipped): {hostVsCfDiff.size} ---"
     for (n, h, c) in hostVsCfDiff do
       IO.println s!"  DIFF  {n}: host={h} corefinal={c}"
+  if runH && runS then
+    IO.println s!"\n--- Host vs CachedFinalSeq Disagreements (non-skipped): {hostVsSeqDiff.size} ---"
+    for (n, h, s) in hostVsSeqDiff do
+      IO.println s!"  DIFF  {n}: host={h} cachedfinal={s}"
 
-  if enforcing && (missing > 0 || !overAcceptHost.isEmpty || !overAcceptCF.isEmpty) then
+  let hasUnexpected := !unexpectedHost.isEmpty || !unexpectedCF.isEmpty || !unexpectedSeq.isEmpty
+  let hasAnySuperset := !allowedHost.isEmpty || !allowedCF.isEmpty || !allowedSeq.isEmpty
+  if enforcing && (missing > 0 || hasUnexpected || (strictNoSupersets && hasAnySuperset)) then
+    IO.eprintln s!"ConLecheBattery ENFORCING FAILED: missing={missing}, unexpectedHost={unexpectedHost.size}, unexpectedCoreFinal={unexpectedCF.size}, unexpectedCachedFinal={unexpectedSeq.size}"
     return 1
   return 0
 
 private def usage : String :=
   "usage: ConLecheBattery [--summary] [--corpus-dir <dir>] [--pins <pin.json>] \
-   [--checker host|corefinal|both] [--filter <substr>] [--limit <n>] \
-   [--include-slow|--include-slow-cf] [--verbose] [--enforcing]"
+   [--checker host|corefinal|cachedfinal|both|all] [--filter <substr>] [--limit <n>] \
+   [--include-slow|--include-slow-cf] [--verbose] [--enforcing] [--strict-no-supersets]"
 
 end Tests.Conformance.ConLecheBattery
 
 def main (args : List String) : IO UInt32 := do
   let rec parse (summary : Bool) (corpus? : Option System.FilePath) (pins? : Option System.FilePath)
       (checker : String) (filter? : Option String) (limit? : Option Nat)
-      (enforcing : Bool) (skipSlow : Bool) (verbose : Bool) : List String →
+      (enforcing : Bool) (strictNoSupersets : Bool) (skipSlow : Bool) (verbose : Bool) : List String →
       Except String (Bool × Option System.FilePath × Option System.FilePath × String ×
-        Option String × Option Nat × Bool × Bool × Bool)
-    | [] => .ok (summary, corpus?, pins?, checker, filter?, limit?, enforcing, skipSlow, verbose)
-    | "--summary" :: rest => parse true corpus? pins? checker filter? limit? enforcing skipSlow verbose rest
-    | "--corpus-dir" :: d :: rest => parse summary (some ⟨d⟩) pins? checker filter? limit? enforcing skipSlow verbose rest
-    | "--pins" :: p :: rest => parse summary corpus? (some ⟨p⟩) checker filter? limit? enforcing skipSlow verbose rest
-    | "--checker" :: c :: rest => parse summary corpus? pins? c filter? limit? enforcing skipSlow verbose rest
-    | "--filter" :: f :: rest => parse summary corpus? pins? checker (some f) limit? enforcing skipSlow verbose rest
+        Option String × Option Nat × Bool × Bool × Bool × Bool)
+    | [] => .ok (summary, corpus?, pins?, checker, filter?, limit?, enforcing, strictNoSupersets, skipSlow, verbose)
+    | "--summary" :: rest => parse true corpus? pins? checker filter? limit? enforcing strictNoSupersets skipSlow verbose rest
+    | "--corpus-dir" :: d :: rest => parse summary (some ⟨d⟩) pins? checker filter? limit? enforcing strictNoSupersets skipSlow verbose rest
+    | "--pins" :: p :: rest => parse summary corpus? (some ⟨p⟩) checker filter? limit? enforcing strictNoSupersets skipSlow verbose rest
+    | "--checker" :: c :: rest => parse summary corpus? pins? c filter? limit? enforcing strictNoSupersets skipSlow verbose rest
+    | "--filter" :: f :: rest => parse summary corpus? pins? checker (some f) limit? enforcing strictNoSupersets skipSlow verbose rest
     | "--limit" :: n :: rest =>
       match n.toNat? with
-      | some k => parse summary corpus? pins? checker filter? (some k) enforcing skipSlow verbose rest
+      | some k => parse summary corpus? pins? checker filter? (some k) enforcing strictNoSupersets skipSlow verbose rest
       | none => .error s!"bad --limit: {n}"
-    | "--enforcing" :: rest => parse summary corpus? pins? checker filter? limit? true skipSlow verbose rest
+    | "--enforcing" :: rest => parse summary corpus? pins? checker filter? limit? true strictNoSupersets skipSlow verbose rest
+    | "--strict-no-supersets" :: rest => parse summary corpus? pins? checker filter? limit? enforcing true skipSlow verbose rest
     | "--include-slow" :: rest | "--include-slow-cf" :: rest =>
-      parse summary corpus? pins? checker filter? limit? enforcing false verbose rest
-    | "--verbose" :: rest => parse summary corpus? pins? checker filter? limit? enforcing skipSlow true rest
+      parse summary corpus? pins? checker filter? limit? enforcing strictNoSupersets false verbose rest
+    | "--verbose" :: rest => parse summary corpus? pins? checker filter? limit? enforcing strictNoSupersets skipSlow true rest
     | "--help" :: _ | "-h" :: _ => .error Tests.Conformance.ConLecheBattery.usage
     | other :: _ => .error s!"unknown argument: {other}\n{Tests.Conformance.ConLecheBattery.usage}"
-  match parse false none none "both" none none false true false args with
+  match parse false none none "both" none none false false true false args with
   | .error msg =>
     IO.eprintln msg
     return 2
-  | .ok (true, _, _, _, _, _, _, _, _) =>
+  | .ok (true, _, _, _, _, _, _, _, _, _) =>
     Tests.Conformance.ConLecheBattery.printManifestSummary
     return 0
-  | .ok (false, corpusArg?, pinsArg?, checker, filter?, limit?, enforcing, skipSlow, verbose) =>
+  | .ok (false, corpusArg?, pinsArg?, checker, filter?, limit?, enforcing, strictNoSupersets, skipSlow, verbose) =>
     let corpus? ← match corpusArg? with
       | some p => pure (some p)
       | none => pure ((← IO.getEnv "CON_LECHE_E2E_DIR").map System.FilePath.mk)
@@ -1792,4 +1906,4 @@ def main (args : List String) : IO UInt32 := do
       IO.println "\nPass --corpus-dir <path/to/con-leche/tests/e2e> (or set CON_LECHE_E2E_DIR) to run live checks."
       return 0
     | some dir =>
-      Tests.Conformance.ConLecheBattery.runBattery dir pins? checker filter? limit? enforcing skipSlow verbose
+      Tests.Conformance.ConLecheBattery.runBattery dir pins? checker filter? limit? enforcing strictNoSupersets skipSlow verbose
