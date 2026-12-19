@@ -1089,14 +1089,14 @@ def cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) :
         if Nat.ble count 8 then
           CheckCache.empty 256 512 512 128
         else
-          CheckCache.empty 32768 65536 65536 16384
+          CheckCache.empty 16384 32768 32768 8192
       checkBatchLoop env.ctx env.tasks fuel hiClamped count lo 0 cache
 
 /-- Root 5: allocate a persistent per-worker Phase-B `CheckCache` (`small = 0` for
 full Mathlib/InitStd slices, non-zero for tiny `--verify-mprotect` batches). -/
 def cachedFinalWorkerCacheEmpty (small : Nat) : CheckCache .anon :=
   if Nat.beq small 0 then
-    CheckCache.empty 32768 65536 65536 16384
+    CheckCache.empty 16384 32768 32768 8192
   else
     CheckCache.empty 256 512 512 128
 

@@ -1373,6 +1373,15 @@ theorem ExprCache.empty_sound {md : Mode} (P : HExpr md → HExpr md → Prop) (
           by rw [cfMkFillHExprA_size, cfMkFillHExprB_size],
           fun i hne => absurd (cfMkFillU32B_getD _ (0 : UInt32) i) hne⟩
 
+theorem ExprCache.maybeReset_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
+    (limit : UInt32) {c : ExprCache md} (hc : c.Sound P) : (c.maybeReset limit).Sound P := by
+  rcases c with ⟨hs, ks, vs, m, clk⟩
+  unfold ExprCache.maybeReset
+  dsimp only
+  split
+  · exact ExprCache.empty_sound P _
+  · exact hc
+
 theorem ExprCache.Sound.mono {md : Mode} {P Q : HExpr md → HExpr md → Prop} {c : ExprCache md}
     (himp : ∀ k v, k.Wf → v.Wf → P k v → Q k v) (hc : c.Sound P) : c.Sound Q :=
   ⟨hc.1, hc.2.1, fun i hne =>
@@ -1458,6 +1467,15 @@ theorem AnnotCache.empty_sound {md : Mode} (env : Env md) (cap : Nat) :
           by rw [cfMkFillHExprA_size, cfMkFillHExprB_size],
           by rw [cfMkFillHExprB_size, cfMkFillU8_size],
           fun i hne => absurd (cfMkFillU32B_getD _ (0 : UInt32) i) hne⟩
+
+theorem AnnotCache.maybeReset_sound {md : Mode} {env : Env md}
+    (limit : UInt32) {c : AnnotCache md} (hc : c.Sound env) : (c.maybeReset limit).Sound env := by
+  rcases c with ⟨hs, ks, vs, fs, m, clk⟩
+  unfold AnnotCache.maybeReset
+  dsimp only
+  split
+  · exact AnnotCache.empty_sound env _
+  · exact hc
 
 private theorem expr_constsResolve_mono {md : Mode} {env env' : Env md} (hext : EnvExt env env')
     {e : Expr md} (h : e.constsResolve env = true) : e.constsResolve env' = true := by
@@ -1604,6 +1622,15 @@ theorem DefEqCache.empty_sound {md : Mode} (env : Env md) (cap : Nat) :
           by rw [cfMkFillHExprA_size, cfMkFillHExprB_size],
           by rw [cfMkFillHExprB_size, cfMkFillU8_size],
           fun i hne _ => absurd (cfMkFillU32B_getD _ (0 : UInt32) i) hne⟩
+
+theorem DefEqCache.maybeReset_sound {md : Mode} {env : Env md}
+    (limit : UInt32) {c : DefEqCache md} (hc : c.Sound env) : (c.maybeReset limit).Sound env := by
+  rcases c with ⟨hs, ka, kb, vs, m, clk⟩
+  unfold DefEqCache.maybeReset
+  dsimp only
+  split
+  · exact DefEqCache.empty_sound env _
+  · exact hc
 
 theorem DefEqCache.Sound.mono {md : Mode} {env env' : Env md} {c : DefEqCache md}
     (hde : ∀ {d : Nat} {a b : Expr md}, Rules.DefEq env d a b → Rules.DefEq env' d a b)
@@ -2028,7 +2055,7 @@ private theorem InternCache.insertClock_wf {md : Mode} {ic : InternCache md} (hi
   rcases ic with ⟨hs, vs, m, clk⟩
   unfold InternCache.insertClock
   dsimp only
-  by_cases hgr : (Nat.ble (m.toNat + 1) (clk.toNat * 32) && Nat.blt (m.toNat + 1) 2097152) = true
+  by_cases hgr : (Nat.ble (m.toNat + 1) (clk.toNat * 32) && Nat.blt (m.toNat + 1) 524288) = true
   · rw [ite_eq_left hgr]
     refine ⟨rfl, ?_⟩
     have hdst0 : InternCache.Wf (md := md) {
@@ -2374,7 +2401,7 @@ theorem SubstMemo.bump_opOk {md : Mode} (P : HExpr md → Nat → HExpr md → B
   obtain ⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩ := hinv
   unfold SubstMemo.bump SubstMemo.OpOk SubstMemo.BaseInv
   dsimp only at hsz0 hsz1 hsz2 hsz3 hsz4 hle ⊢
-  by_cases hbig : Nat.blt 16383 m.toNat = true
+  by_cases hbig : Nat.blt 8191 m.toNat = true
   · rw [ite_eq_left hbig]
     dsimp only
     refine ⟨⟨by rw [cfMkFillU32A_size]; decide,
@@ -2618,10 +2645,10 @@ theorem SubstMemo.setFlag_opOk {md : Mode} {P : HExpr md → Nat → HExpr md �
       rw [u32_pack_offset_shr hdLt ch]; exact Nat.mod_eq_of_lt (by omega)
     have howFl : ((((UInt32.ofNat d <<< (1 : UInt32)) ||| (if ch then (1 : UInt32) else (0 : UInt32))) &&&
         (1 : UInt32)) != (0 : UInt32)) = ch := u32_pack_offset_flag hdLt ch
-    by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 262144) = true
+    by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 131072) = true
     · rw [ite_eq_left hgrow]
       simp only [Bool.and_eq_true] at hgrow
-      have hcapLt : m.toNat + 1 < 262144 := Nat.le_of_ble_eq_true hgrow.2
+      have hcapLt : m.toNat + 1 < 131072 := Nat.le_of_ble_eq_true hgrow.2
       have hnewMask : (UInt32.ofNat ((m.toNat + 1) * 2 - 1)).toNat + 1 = (m.toNat + 1) * 2 := by
         have : (UInt32.ofNat ((m.toNat + 1) * 2 - 1)).toNat = (m.toNat + 1) * 2 - 1 :=
           Nat.mod_eq_of_lt (by omega)
@@ -3196,23 +3223,33 @@ theorem hInst1Go0_eq {md : Mode} (v : HExpr md) :
   | app _ _ f a ihf iha =>
     conv => lhs; unfold hInst1Go0
     conv => rhs; unfold hInst1Go
-    rw [hble0]; dsimp only; split <;> simp [ihf, iha]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [ihf, iha]
   | lam _ _ ty b bm iht _ =>
     conv => lhs; unfold hInst1Go0
     conv => rhs; unfold hInst1Go
-    rw [hble0]; dsimp only; split <;> simp [iht]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [iht]
   | forallE _ _ ty b bm iht _ =>
     conv => lhs; unfold hInst1Go0
     conv => rhs; unfold hInst1Go
-    rw [hble0]; dsimp only; split <;> simp [iht]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [iht]
   | letE _ _ ty val b lm iht ihv _ =>
     conv => lhs; unfold hInst1Go0
     conv => rhs; unfold hInst1Go
-    rw [hble0]; dsimp only; split <;> simp [iht, ihv]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [iht, ihv]
   | proj _ _ s i sub ihs =>
     conv => lhs; unfold hInst1Go0
     conv => rhs; unfold hInst1Go
-    rw [hble0]; dsimp only; split <;> simp [ihs]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [ihs]
 
 theorem hInst1_spec {md : Mode} {v : HExpr md} (hv : v.Wf) (d : Nat) {e : HExpr md} (he : e.Wf) :
     (hInst1 e v d).Wf ∧ (hInst1 e v d).toExpr = e.toExpr.instantiate1 v.toExpr d := by
@@ -3532,6 +3569,113 @@ theorem CheckCache.mkAppNC_spec {md : Mode} {env : Env md} {c : CheckCache md}
     exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
       hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
+theorem hArrRevPrefixToList_spec {md : Mode} (argsRev : Array (HExpr md)) :
+    ∀ (rem i : Nat) (acc : List (HExpr md)), i + rem ≤ argsRev.size →
+      hArrRevPrefixToList argsRev rem i acc = ((argsRev.toList.drop i).take rem).reverse ++ acc
+  | 0, i, acc, _ => by simp [hArrRevPrefixToList]
+  | rem + 1, i, acc, hle => by
+    unfold hArrRevPrefixToList
+    have hi : i < argsRev.size := by omega
+    have hgd : argsRev.getD i HExpr.dummy = argsRev.toList[i]'(by rw [Array.length_toList]; exact hi) := by
+      simp [Array.getD, hi]
+    rw [hgd, hArrRevPrefixToList_spec argsRev rem (i + 1) _ (by omega)]
+    have hdrop : argsRev.toList.drop i =
+        argsRev.toList[i]'(by rw [Array.length_toList]; exact hi) :: argsRev.toList.drop (i + 1) :=
+      List.drop_eq_getElem_cons (by rw [Array.length_toList]; exact hi)
+    rw [hdrop, List.take_succ_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+
+theorem hArrRevToList_eq {md : Mode} (argsRev : Array (HExpr md)) :
+    hArrRevToList argsRev = argsRev.toList.reverse := by
+  unfold hArrRevToList
+  rw [hArrRevPrefixToList_spec argsRev argsRev.size 0 [] (by omega)]
+  simp [List.take_of_length_le]
+
+theorem hArrRevDropFwdToList_eq {md : Mode} (argsRev : Array (HExpr md)) (need : Nat) :
+    hArrRevDropFwdToList argsRev need = argsRev.toList.reverse.drop need := by
+  unfold hArrRevDropFwdToList
+  rw [hArrRevPrefixToList_spec argsRev (argsRev.size - need) 0 [] (by omega)]
+  simp only [List.drop_zero, List.append_nil]
+  rw [List.drop_reverse, Array.length_toList]
+
+theorem hArrRevTakeFwdToList_eq {md : Mode} (argsRev : Array (HExpr md)) (need : Nat)
+    (hle : need ≤ argsRev.size) :
+    hArrRevPrefixToList argsRev need (argsRev.size - need) [] = argsRev.toList.reverse.take need := by
+  rw [hArrRevPrefixToList_spec argsRev need (argsRev.size - need) [] (by omega)]
+  simp only [List.append_nil]
+  rw [List.take_reverse, Array.length_toList, List.take_of_length_le (by rw [List.length_drop, Array.length_toList]; omega)]
+
+theorem CheckCache.mkAppNArrRevGo_spec {md : Mode} (argsRev : Array (HExpr md))
+    (hargs : ∀ a ∈ argsRev.toList, a.Wf) :
+    ∀ {f : HExpr md} (rem : Nat) {ic : InternCache md},
+      rem ≤ argsRev.size → f.Wf → ic.Wf →
+      let r := CheckCache.mkAppNArrRevGo f argsRev rem ic
+      r.val.Wf ∧ r.val.toExpr = Expr.mkAppN f.toExpr ((argsRev.toList.take rem).reverse.map HExpr.toExpr) ∧
+      r.intern.Wf
+  | f, 0, ic, _, hf, hic => ⟨hf, rfl, hic⟩
+  | f, rem + 1, ic, hle, hf, hic => by
+    unfold CheckCache.mkAppNArrRevGo
+    have hrlt : rem < argsRev.size := by omega
+    have hgd : argsRev.getD rem HExpr.dummy = argsRev.toList[rem]'(by rw [Array.length_toList]; exact hrlt) := by
+      simp [Array.getD, hrlt]
+    have haWf : (argsRev.getD rem HExpr.dummy).Wf := hgd ▸ hargs _ (List.getElem_mem ..)
+    obtain ⟨hfaEq, hic1⟩ := InternCache.internApp_spec hic hf haWf
+    dsimp only
+    cases hia : ic.internApp f (argsRev.getD rem HExpr.dummy) with
+    | mk fa ic1 =>
+      simp only [hia] at hfaEq hic1
+      have hfaWf : fa.Wf := by rw [hfaEq]; exact HExpr.Wf.app hf haWf
+      obtain ⟨hwf, hto, hic'⟩ := CheckCache.mkAppNArrRevGo_spec argsRev hargs rem (by omega) hfaWf hic1
+      refine ⟨hwf, ?_, hic'⟩
+      rw [hto, hfaEq]
+      have htake : (argsRev.toList.take (rem + 1)).reverse =
+          argsRev.toList[rem]'(by rw [Array.length_toList]; exact hrlt) :: (argsRev.toList.take rem).reverse := by
+        rw [List.take_succ_eq_append_getElem (by rw [Array.length_toList]; exact hrlt), List.reverse_append,
+          List.reverse_singleton, List.singleton_append]
+      rw [htake, List.map_cons, Expr.mkAppN, ← hgd]
+      rfl
+
+theorem CheckCache.mkAppNArrRevC_spec {md : Mode} {env : Env md} {c : CheckCache md}
+    (hc : c.Ok env) {f : HExpr md} {argsRev : Array (HExpr md)}
+    (hf : f.Wf) (hargs : ∀ a ∈ argsRev.toList, a.Wf) :
+    let r := c.mkAppNArrRevC f argsRev
+    r.val.Wf ∧ r.val.toExpr = Expr.mkAppN f.toExpr (argsRev.toList.reverse.map HExpr.toExpr) ∧ r.cache.Ok env := by
+  unfold CheckCache.mkAppNArrRevC
+  by_cases h0 : Nat.beq argsRev.size 0 = true
+  · rw [ite_eq_left h0]
+    have hsz : argsRev.toList = [] := List.eq_nil_of_length_eq_zero (by rw [Array.length_toList]; exact Nat.eq_of_beq_eq_true h0)
+    rw [hsz]; exact ⟨hf, rfl, hc⟩
+  · rw [ite_eq_right h0]
+    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    obtain ⟨hwf, hto, hic'⟩ := CheckCache.mkAppNArrRevGo_spec argsRev hargs argsRev.size (Nat.le_refl _) hf hc.internOk
+    have htk : argsRev.toList.take argsRev.size = argsRev.toList :=
+      List.take_of_length_le (by rw [Array.length_toList]; exact Nat.le_refl _)
+    rw [htk] at hto
+    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+      hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
+
+theorem CheckCache.mkAppNArrRevDropC_spec {md : Mode} {env : Env md} {c : CheckCache md}
+    (hc : c.Ok env) {f : HExpr md} {argsRev : Array (HExpr md)} (need : Nat)
+    (hf : f.Wf) (hargs : ∀ a ∈ argsRev.toList, a.Wf) :
+    let r := c.mkAppNArrRevDropC f argsRev need
+    r.val.Wf ∧ r.val.toExpr = Expr.mkAppN f.toExpr ((argsRev.toList.reverse.drop need).map HExpr.toExpr) ∧
+    r.cache.Ok env := by
+  unfold CheckCache.mkAppNArrRevDropC
+  dsimp only
+  by_cases h0 : Nat.beq (argsRev.size - need) 0 = true
+  · rw [ite_eq_left h0]
+    have hsub : argsRev.toList.reverse.length ≤ need := by
+      rw [List.length_reverse, Array.length_toList]
+      have := Nat.eq_of_beq_eq_true h0; omega
+    rw [List.drop_of_length_le hsub]; exact ⟨hf, rfl, hc⟩
+  · rw [ite_eq_right h0]
+    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    obtain ⟨hwf, hto, hic'⟩ := CheckCache.mkAppNArrRevGo_spec argsRev hargs (argsRev.size - need) (Nat.sub_le _ _) hf hc.internOk
+    have htk : (argsRev.toList.take (argsRev.size - need)).reverse = argsRev.toList.reverse.drop need := by
+      rw [List.drop_reverse, Array.length_toList]
+    rw [htk] at hto
+    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+      hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
+
 /-! ### 7.3 `hAbstract1`, `hAbstractRange`, `hInstListClosed`, `hInstLevelParams` -/
 
 theorem hAbstract1Go_spec {md : Mode} (d : Nat) :
@@ -3560,26 +3704,60 @@ theorem hAbstract1Go_spec {md : Mode} (d : Nat) :
         obtain ⟨hf, ha⟩ := he.inv_app
         obtain ⟨hf1, hf2⟩ := hAbstract1Go_spec d k hf
         obtain ⟨ha1, ha2⟩ := hAbstract1Go_spec d k ha
-        exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.abstract1, hf2, ha2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstract1Go d k f) f && hexprEqFO (hAbstract1Go d k a) a) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstract1, ← hf2, ← ha2,
+            hexprEqFO_toExpr hs.1, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.abstract1, hf2, ha2]⟩
       | lam _ _ ty b bm =>
         obtain ⟨ht, hb⟩ := he.inv_lam
         obtain ⟨ht1, ht2⟩ := hAbstract1Go_spec d k ht
         obtain ⟨hb1, hb2⟩ := hAbstract1Go_spec d (k + 1) hb
-        exact ⟨.lam bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstract1, ht2, hb2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstract1Go d k ty) ty && hexprEqFO (hAbstract1Go d (k + 1) b) b) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstract1, ← ht2, ← hb2,
+            hexprEqFO_toExpr hs.1, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.lam bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstract1, ht2, hb2]⟩
       | forallE _ _ ty b bm =>
         obtain ⟨ht, hb⟩ := he.inv_forallE
         obtain ⟨ht1, ht2⟩ := hAbstract1Go_spec d k ht
         obtain ⟨hb1, hb2⟩ := hAbstract1Go_spec d (k + 1) hb
-        exact ⟨.forallE bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstract1, ht2, hb2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstract1Go d k ty) ty && hexprEqFO (hAbstract1Go d (k + 1) b) b) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstract1, ← ht2, ← hb2,
+            hexprEqFO_toExpr hs.1, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.forallE bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstract1, ht2, hb2]⟩
       | letE _ _ ty val b lm =>
         obtain ⟨ht, hval, hb⟩ := he.inv_letE
         obtain ⟨ht1, ht2⟩ := hAbstract1Go_spec d k ht
         obtain ⟨hval1, hval2⟩ := hAbstract1Go_spec d k hval
         obtain ⟨hb1, hb2⟩ := hAbstract1Go_spec d (k + 1) hb
-        exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.abstract1, ht2, hval2, hb2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstract1Go d k ty) ty && hexprEqFO (hAbstract1Go d k val) val &&
+            hexprEqFO (hAbstract1Go d (k + 1) b) b) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstract1, ← ht2, ← hval2, ← hb2,
+            hexprEqFO_toExpr hs.1.1, hexprEqFO_toExpr hs.1.2, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.abstract1, ht2, hval2, hb2]⟩
       | proj _ _ s i sub =>
         obtain ⟨hs1, hs2⟩ := hAbstract1Go_spec d k he.inv_proj
-        exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.abstract1, hs2]⟩
+        dsimp only
+        by_cases hs : hexprEqFO (hAbstract1Go d k sub) sub = true
+        · rw [ite_eq_left hs]
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstract1, ← hs2, hexprEqFO_toExpr hs]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.abstract1, hs2]⟩
 
 def Abs1Op {md : Mode} (d : Nat) (e : HExpr md) (k : Nat) (r : HExpr md)
     (ch : Bool) : Prop :=
@@ -3600,7 +3778,10 @@ theorem hAbstract1MemoGo_spec {md : Mode} (d : Nat) :
       by_cases hsmMeta : hIsSmallMeta e.metaW = true
       · rw [ite_eq_left hsmMeta]
         obtain ⟨hwf, hto⟩ := hAbstract1Go_spec d k he
-        exact ⟨⟨hwf, hto, fun h => nomatch h⟩, hsm, hic⟩
+        refine ⟨⟨hwf, hto, fun h => ?_⟩, hsm, hic⟩
+        by_cases heq : hexprEqFO (hAbstract1Go d k e) e = true
+        · exact hwf.eq_of_hexprEqFO he heq
+        · exfalso; simp [heq] at h
       rw [ite_eq_right hsmMeta]
       cases e with
       | bvar _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
@@ -3827,26 +4008,60 @@ theorem hAbstractRangeGo_spec {md : Mode} (d k : Nat) :
         obtain ⟨hf, ha⟩ := he.inv_app
         obtain ⟨hf1, hf2⟩ := hAbstractRangeGo_spec d k c hf
         obtain ⟨ha1, ha2⟩ := hAbstractRangeGo_spec d k c ha
-        exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.abstractRange, hf2, ha2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstractRangeGo d (d + k) c f) f && hexprEqFO (hAbstractRangeGo d (d + k) c a) a) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstractRange, ← hf2, ← ha2,
+            hexprEqFO_toExpr hs.1, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.abstractRange, hf2, ha2]⟩
       | lam _ _ ty b bm =>
         obtain ⟨ht, hb⟩ := he.inv_lam
         obtain ⟨ht1, ht2⟩ := hAbstractRangeGo_spec d k c ht
         obtain ⟨hb1, hb2⟩ := hAbstractRangeGo_spec d k (c + 1) hb
-        exact ⟨.lam bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstractRange, ht2, hb2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstractRangeGo d (d + k) c ty) ty && hexprEqFO (hAbstractRangeGo d (d + k) (c + 1) b) b) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstractRange, ← ht2, ← hb2,
+            hexprEqFO_toExpr hs.1, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.lam bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstractRange, ht2, hb2]⟩
       | forallE _ _ ty b bm =>
         obtain ⟨ht, hb⟩ := he.inv_forallE
         obtain ⟨ht1, ht2⟩ := hAbstractRangeGo_spec d k c ht
         obtain ⟨hb1, hb2⟩ := hAbstractRangeGo_spec d k (c + 1) hb
-        exact ⟨.forallE bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstractRange, ht2, hb2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstractRangeGo d (d + k) c ty) ty && hexprEqFO (hAbstractRangeGo d (d + k) (c + 1) b) b) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstractRange, ← ht2, ← hb2,
+            hexprEqFO_toExpr hs.1, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.forallE bm ht1 hb1, by simp [HExpr.toExpr, Expr.abstractRange, ht2, hb2]⟩
       | letE _ _ ty val b lm =>
         obtain ⟨ht, hval, hb⟩ := he.inv_letE
         obtain ⟨ht1, ht2⟩ := hAbstractRangeGo_spec d k c ht
         obtain ⟨hval1, hval2⟩ := hAbstractRangeGo_spec d k c hval
         obtain ⟨hb1, hb2⟩ := hAbstractRangeGo_spec d k (c + 1) hb
-        exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.abstractRange, ht2, hval2, hb2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hAbstractRangeGo d (d + k) c ty) ty && hexprEqFO (hAbstractRangeGo d (d + k) c val) val &&
+            hexprEqFO (hAbstractRangeGo d (d + k) (c + 1) b) b) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstractRange, ← ht2, ← hval2, ← hb2,
+            hexprEqFO_toExpr hs.1.1, hexprEqFO_toExpr hs.1.2, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.abstractRange, ht2, hval2, hb2]⟩
       | proj _ _ s i sub =>
         obtain ⟨hs1, hs2⟩ := hAbstractRangeGo_spec d k c he.inv_proj
-        exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.abstractRange, hs2]⟩
+        dsimp only
+        by_cases hs : hexprEqFO (hAbstractRangeGo d (d + k) c sub) sub = true
+        · rw [ite_eq_left hs]
+          exact ⟨he, by simp [HExpr.toExpr, Expr.abstractRange, ← hs2, hexprEqFO_toExpr hs]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.abstractRange, hs2]⟩
 
 def AbsRangeOp {md : Mode} (d k : Nat) (e : HExpr md) (c : Nat) (r : HExpr md)
     (ch : Bool) : Prop :=
@@ -3868,7 +4083,10 @@ theorem hAbstractRangeMemoGo_spec {md : Mode} (d k : Nat) :
       by_cases hsmMeta : hIsSmallMeta e.metaW = true
       · rw [ite_eq_left hsmMeta]
         obtain ⟨hwf, hto⟩ := hAbstractRangeGo_spec d k c he
-        exact ⟨⟨hwf, hto, fun h => nomatch h⟩, hsm, hic⟩
+        refine ⟨⟨hwf, hto, fun h => ?_⟩, hsm, hic⟩
+        by_cases heq : hexprEqFO (hAbstractRangeGo d (d + k) c e) e = true
+        · exact hwf.eq_of_hexprEqFO he heq
+        · exfalso; simp [heq] at h
       rw [ite_eq_right hsmMeta]
       cases e with
       | bvar _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
@@ -4349,23 +4567,33 @@ theorem hInstListClosedGo0_eq {md : Mode} (vs : List (HExpr md)) :
   | app _ _ f a ihf iha =>
     conv => lhs; unfold hInstListClosedGo0
     conv => rhs; unfold hInstListClosedGo
-    rw [hble0]; dsimp only; split <;> simp [ihf, iha]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [ihf, iha]
   | lam _ _ ty b bm iht _ =>
     conv => lhs; unfold hInstListClosedGo0
     conv => rhs; unfold hInstListClosedGo
-    rw [hble0]; dsimp only; split <;> simp [iht]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [iht]
   | forallE _ _ ty b bm iht _ =>
     conv => lhs; unfold hInstListClosedGo0
     conv => rhs; unfold hInstListClosedGo
-    rw [hble0]; dsimp only; split <;> simp [iht]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [iht]
   | letE _ _ ty val b lm iht ihv _ =>
     conv => lhs; unfold hInstListClosedGo0
     conv => rhs; unfold hInstListClosedGo
-    rw [hble0]; dsimp only; split <;> simp [iht, ihv]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [iht, ihv]
   | proj _ _ s i sub ihs =>
     conv => lhs; unfold hInstListClosedGo0
     conv => rhs; unfold hInstListClosedGo
-    rw [hble0]; dsimp only; split <;> simp [ihs]
+    rw [hble0]; dsimp only; split
+    · rfl
+    · simp only [ihs]
 
 theorem hInstListClosed_spec {md : Mode} {vs : List (HExpr md)}
     (hvsWf : ∀ v ∈ vs, v.Wf) (hvsCl : ∀ v ∈ vs, v.toExpr.bvarBound = 0)
@@ -5110,35 +5338,90 @@ theorem hInstLevelParamsGo_spec {md : Mode} (ks : List LevelParam) (us : List Le
       | bvar _ _ _ | lit _ _ _ => exact ⟨he, rfl⟩
       | fvar _ _ idx ty =>
         obtain ⟨ht1, ht2⟩ := hInstLevelParamsGo_spec ks us he.inv_fvar
-        exact ⟨.fvar idx ht1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2]⟩
+        dsimp only
+        by_cases hs : hexprEqFO (hInstLevelParamsGo ks us ty) ty = true
+        · rw [ite_eq_left hs]
+          exact ⟨he, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ← ht2, hexprEqFO_toExpr hs]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.fvar idx ht1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2]⟩
       | sort _ _ u =>
-        exact ⟨.sort _, by simp [HExpr.toExpr, Expr.instantiateLevelParams, levelSubstFO_eq]⟩
+        dsimp only
+        by_cases hs : levelEqFO (levelSubstFO ks us u) u = true
+        · rw [ite_eq_left hs]
+          rw [levelEqFO_eq, beq_iff_eq, levelSubstFO_eq] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.instantiateLevelParams, hs]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.sort _, by simp [HExpr.toExpr, Expr.instantiateLevelParams, levelSubstFO_eq]⟩
       | const _ _ n vs =>
-        exact ⟨.const _ _, by simp [HExpr.toExpr, Expr.instantiateLevelParams, levelSubstListFO_eq]⟩
+        dsimp only
+        by_cases hs : levelListEqFO (levelSubstListFO ks us vs) vs = true
+        · rw [ite_eq_left hs]
+          rw [levelListEqFO_eq, beq_iff_eq, levelSubstListFO_eq] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.instantiateLevelParams, hs]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.const _ _, by simp [HExpr.toExpr, Expr.instantiateLevelParams, levelSubstListFO_eq]⟩
       | app _ _ f a =>
         obtain ⟨hf, ha⟩ := he.inv_app
         obtain ⟨hf1, hf2⟩ := hInstLevelParamsGo_spec ks us hf
         obtain ⟨ha1, ha2⟩ := hInstLevelParamsGo_spec ks us ha
-        exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, hf2, ha2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hInstLevelParamsGo ks us f) f && hexprEqFO (hInstLevelParamsGo ks us a) a) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ← hf2, ← ha2,
+            hexprEqFO_toExpr hs.1, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, hf2, ha2]⟩
       | lam _ _ ty b bm =>
         obtain ⟨ht, hb⟩ := he.inv_lam
         obtain ⟨ht1, ht2⟩ := hInstLevelParamsGo_spec ks us ht
         obtain ⟨hb1, hb2⟩ := hInstLevelParamsGo_spec ks us hb
-        exact ⟨.lam _ ht1 hb1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2, hb2, substPWFO_eq]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hInstLevelParamsGo ks us ty) ty && hexprEqFO (hInstLevelParamsGo ks us b) b &&
+            pwEqFO (substPWFO ks us bm.pw) bm.pw) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true, pwEqFO_eq, beq_iff_eq] at hs
+          exact ⟨he, by
+            simp only [HExpr.toExpr, Expr.instantiateLevelParams, ← ht2, ← hb2,
+              hexprEqFO_toExpr hs.1.1, hexprEqFO_toExpr hs.1.2, ← substPWFO_eq, hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.lam _ ht1 hb1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2, hb2, substPWFO_eq]⟩
       | forallE _ _ ty b bm =>
         obtain ⟨ht, hb⟩ := he.inv_forallE
         obtain ⟨ht1, ht2⟩ := hInstLevelParamsGo_spec ks us ht
         obtain ⟨hb1, hb2⟩ := hInstLevelParamsGo_spec ks us hb
-        exact ⟨.forallE _ ht1 hb1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2, hb2, substPWFO_eq]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hInstLevelParamsGo ks us ty) ty && hexprEqFO (hInstLevelParamsGo ks us b) b &&
+            pwEqFO (substPWFO ks us bm.pw) bm.pw) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true, pwEqFO_eq, beq_iff_eq] at hs
+          exact ⟨he, by
+            simp only [HExpr.toExpr, Expr.instantiateLevelParams, ← ht2, ← hb2,
+              hexprEqFO_toExpr hs.1.1, hexprEqFO_toExpr hs.1.2, ← substPWFO_eq, hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.forallE _ ht1 hb1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2, hb2, substPWFO_eq]⟩
       | letE _ _ ty val b lm =>
         obtain ⟨ht, hval, hb⟩ := he.inv_letE
         obtain ⟨ht1, ht2⟩ := hInstLevelParamsGo_spec ks us ht
         obtain ⟨hval1, hval2⟩ := hInstLevelParamsGo_spec ks us hval
         obtain ⟨hb1, hb2⟩ := hInstLevelParamsGo_spec ks us hb
-        exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2, hval2, hb2]⟩
+        dsimp only
+        by_cases hs : (hexprEqFO (hInstLevelParamsGo ks us ty) ty && hexprEqFO (hInstLevelParamsGo ks us val) val &&
+            hexprEqFO (hInstLevelParamsGo ks us b) b) = true
+        · rw [ite_eq_left hs]
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨he, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ← ht2, ← hval2, ← hb2,
+            hexprEqFO_toExpr hs.1.1, hexprEqFO_toExpr hs.1.2, hexprEqFO_toExpr hs.2]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ht2, hval2, hb2]⟩
       | proj _ _ s i sub =>
         obtain ⟨hs1, hs2⟩ := hInstLevelParamsGo_spec ks us he.inv_proj
-        exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, hs2]⟩
+        dsimp only
+        by_cases hs : hexprEqFO (hInstLevelParamsGo ks us sub) sub = true
+        · rw [ite_eq_left hs]
+          exact ⟨he, by simp [HExpr.toExpr, Expr.instantiateLevelParams, ← hs2, hexprEqFO_toExpr hs]⟩
+        · rw [ite_eq_right hs]
+          exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.instantiateLevelParams, hs2]⟩
 
 def InstLPOp {md : Mode} (ks : List LevelParam) (us : List Level)
     (e : HExpr md) (_ : Nat) (r : HExpr md) (ch : Bool) : Prop :=
@@ -5159,7 +5442,10 @@ theorem hInstLevelParamsMemoGo_spec {md : Mode} (ks : List LevelParam) (us : Lis
       by_cases hsmMeta : hIsSmallMeta e.metaW = true
       · rw [ite_eq_left hsmMeta]
         obtain ⟨hwf, hto⟩ := hInstLevelParamsGo_spec ks us he
-        exact ⟨⟨hwf, hto, fun h => nomatch h⟩, hsm, hic⟩
+        refine ⟨⟨hwf, hto, fun h => ?_⟩, hsm, hic⟩
+        by_cases heq : hexprEqFO (hInstLevelParamsGo ks us e) e = true
+        · exact hwf.eq_of_hexprEqFO he heq
+        · exfalso; simp [heq] at h
       rw [ite_eq_right hsmMeta]
       cases e with
       | bvar _ _ _ | lit _ _ _ => exact ⟨⟨he, rfl, fun _ => rfl⟩, hsm, hic⟩
@@ -5875,10 +6161,10 @@ private theorem SubstMemo.setFlag_baseInv {md : Mode} {sm : SubstMemo md} (hinv 
   · rcases sm with ⟨eps, hs, offs, ks, vs, ep, m, lv⟩
     obtain ⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩ := hinv
     dsimp only at hsz0 hsz1 hsz2 hsz3 hsz4 hle ⊢
-    by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 262144) = true
+    by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 131072) = true
     · rw [ite_eq_left hgrow]
       simp only [Bool.and_eq_true] at hgrow
-      have hcapLt : m.toNat + 1 < 262144 := Nat.le_of_ble_eq_true hgrow.2
+      have hcapLt : m.toNat + 1 < 131072 := Nat.le_of_ble_eq_true hgrow.2
       have hnewMask : (UInt32.ofNat ((m.toNat + 1) * 2 - 1)).toNat + 1 = (m.toNat + 1) * 2 := by
         have : (UInt32.ofNat ((m.toNat + 1) * 2 - 1)).toNat = (m.toNat + 1) * 2 - 1 :=
           Nat.mod_eq_of_lt (by omega)

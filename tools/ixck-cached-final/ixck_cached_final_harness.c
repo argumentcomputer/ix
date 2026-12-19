@@ -1119,7 +1119,7 @@ int main(int argc, char **argv) {
   uint64_t max_chunk_mib = 16;
   uint64_t env_region_gib = 32;
   uint64_t worker_region_gib = 8;
-  uint64_t worker_reset_mib = 384;
+  uint64_t worker_reset_mib = 96;
 
   const char *env_gib = getenv("IXCK_CF_REGION_GIB");
   if (env_gib && *env_gib) {

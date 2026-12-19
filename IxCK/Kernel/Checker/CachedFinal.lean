@@ -572,6 +572,17 @@ def hUnfoldConstHead {md : Mode} (ctx : FinalHEnv md) (e : HExpr md)
     | _ => (none, cache)
   | _ => (none, cache)
 
+def hRecHeadArr {md : Mode} (ctx : FinalHEnv md) (n : Key md) (us : List Level)
+    (argsRev : Array (HExpr md)) : Option (HIotaRecHead md) :=
+  match ctx.find? n with
+  | some (.recInfo cv mI rP rules) =>
+    let need := mI + 1
+    if Nat.ble need argsRev.size && Nat.beq us.length cv.levelParams.length then
+      let recArgs := hArrRevPrefixToList argsRev need (argsRev.size - need) []
+      some ⟨n, us, cv, mI, rP, rules, recArgs⟩
+    else none
+  | _ => none
+
 def hRecHead {md : Mode} (ctx : FinalHEnv md) (n : Key md) (us : List Level)
     (argsRev : List (HExpr md)) : Option (HIotaRecHead md) :=
   match ctx.find? n with
@@ -1432,10 +1443,10 @@ def whnfCoreStepCached {md : Mode} :
         | .ok out c1 => if HExpr.fvarBoundLe k out then .ok out c1 else .err
         | .err => .err
       else
-        let sp := hCollectAppSpineRev e
+        let sp := hCollectAppSpineArr e
         match sp.fn with
         | .lam _ _ _ _ _ =>
-          let args := hListRevFast sp.argsRev
+          let args := hArrRevToList sp.argsRev
           if Nat.beq (HExpr.bvarBound e) 0 then
             let bp := hPeelBetaNever sp.fn [] args
             match bp.rest with
@@ -1454,7 +1465,7 @@ def whnfCoreStepCached {md : Mode} :
                 else .ok e' c2
           else whnfBetaSpineCached fuel ctx cheap depth sp.fn [] args cache
         | .const _ _ n us =>
-          match hRecHead ctx n us sp.argsRev with
+          match hRecHeadArr ctx n us sp.argsRev with
           | none => .ok e cache
           | some h =>
             match iotaRecCached fuel ctx depth h cache with
@@ -1462,17 +1473,17 @@ def whnfCoreStepCached {md : Mode} :
             | .ok none c1 => .ok e c1
             | .ok (some r) c1 =>
               let need := h.majorIdx + 1
-              if Nat.beq sp.argsRev.length need then
+              if Nat.beq sp.argsRev.size need then
                 if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap depth r c1 else .ok r c1
               else
-                let ⟨e', c2⟩ := c1.mkAppNC r ((hListRevFast sp.argsRev).drop need)
+                let ⟨e', c2⟩ := c1.mkAppNArrRevDropC r sp.argsRev need
                 whnfCoreStepCached fuel ctx cheap depth e' c2
         | .proj _ _ _ _ _ =>
           match whnfCoreCached fuel ctx cheap depth sp.fn cache with
           | .err => .err
           | .ok fn' c1 =>
             if hexprEqFO fn' sp.fn then .ok e c1
-            else match hClassifyProjHead fn' sp.argsRev with
+            else match hClassifyProjHead fn' sp.argsRev.toList with
             | .beta lamFn bArgs =>
               if Nat.beq (HExpr.bvarBound e) 0 then
                 let bp := hPeelBetaNever lamFn [] bArgs
@@ -1494,13 +1505,13 @@ def whnfCoreStepCached {md : Mode} :
             | .constSpine n us cArgsRev =>
               match hRecHead ctx n us cArgsRev with
               | none =>
-                let ⟨e', c2⟩ := c1.mkAppNC fn' (hListRevFast sp.argsRev)
+                let ⟨e', c2⟩ := c1.mkAppNArrRevC fn' sp.argsRev
                 .ok e' c2
               | some h =>
                 match iotaRecCached fuel ctx depth h c1 with
                 | .err => .err
                 | .ok none c2 =>
-                  let ⟨e', c3⟩ := c2.mkAppNC fn' (hListRevFast sp.argsRev)
+                  let ⟨e', c3⟩ := c2.mkAppNArrRevC fn' sp.argsRev
                   .ok e' c3
                 | .ok (some r) c2 =>
                   let need := h.majorIdx + 1
@@ -1510,7 +1521,7 @@ def whnfCoreStepCached {md : Mode} :
                     let ⟨e', c3⟩ := c2.mkAppNC r ((hListRevFast cArgsRev).drop need)
                     whnfCoreStepCached fuel ctx cheap depth e' c3
             | .stuck =>
-              let ⟨e', c2⟩ := c1.mkAppNC fn' (hListRevFast sp.argsRev)
+              let ⟨e', c2⟩ := c1.mkAppNArrRevC fn' sp.argsRev
               .ok e' c2
         | .fvar _ _ _ _ | .sort _ _ _ | .forallE _ _ _ _ _ | .lit _ _ _ | .app _ _ _ _ =>
           .ok e cache
@@ -1544,12 +1555,12 @@ def whnfCoreStepCached {md : Mode} :
             match ctx.findProj? sn i with
             | none => .ok e c2
             | some entry =>
-              let sp := hCollectAppSpineRev e'
+              let sp := hCollectAppSpineArr e'
               match hExprAsConst? sp.fn with
               | none => .ok e c2
               | some hd =>
                 if keyEqArr hd.name entry.ctor && Nat.blt i entry.numFields &&
-                    Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
+                    Nat.beq sp.argsRev.size (entry.numParams + entry.numFields) &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOk hd.levels then
                   match ctx.find? hd.name with
@@ -1561,7 +1572,7 @@ def whnfCoreStepCached {md : Mode} :
                         let (ctorTyInst, c2a) := constTyAtH cvC hd.levels c2
                         if hSlotsNever ctorTyInst ctorArity then .ok true c2a
                         else iotaCertsSpineCached fuel ctx depth true ctorTyInst []
-                          (hListRevFast sp.argsRev) c2a
+                          (hArrRevToList sp.argsRev) c2a
                     match okicStep with
                     | .err => .err
                     | .ok true c3 =>

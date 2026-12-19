@@ -143,6 +143,54 @@ theorem hCollectAppSpineRev_spec {md : Mode} :
   | .lit _ _ _, he | .proj _ _ _ _ _, he =>
     ⟨he, (fun _ h => nomatch h), rfl, rfl⟩
 
+theorem hCollectAppSpineArrGo_spec {md : Mode} :
+    ∀ {e : HExpr md} {acc : Array (HExpr md)}, e.Wf → (∀ a ∈ acc.toList, a.Wf) →
+      let sp := hCollectAppSpineArrGo e acc
+      sp.fn.Wf ∧ (∀ a ∈ sp.argsRev.toList, a.Wf) ∧
+      sp.fn.toExpr = e.toExpr.getAppFn ∧
+      sp.argsRev.toList.map HExpr.toExpr = acc.toList.map HExpr.toExpr ++ e.toExpr.getAppArgs.reverse
+  | .app _ _ f a, acc, he, hacc => by
+    obtain ⟨hf, ha⟩ := he.inv_app
+    have hacc' : ∀ x ∈ (acc.push a).toList, x.Wf := by
+      intro x hx; rw [Array.toList_push] at hx
+      rcases List.mem_append.mp hx with hm | hm
+      · exact hacc x hm
+      · rw [List.mem_singleton.mp hm]; exact ha
+    obtain ⟨hfw, haw, hft, hat⟩ := hCollectAppSpineArrGo_spec (e := f) (acc := acc.push a) hf hacc'
+    refine ⟨hfw, haw, hft, ?_⟩
+    simpa [hCollectAppSpineArrGo, Array.toList_push, List.map_append, List.append_assoc,
+      HExpr.toExpr, Expr.getAppArgs, List.reverse_append] using hat
+  | .bvar _ _ _, acc, he, hacc | .fvar _ _ _ _, acc, he, hacc | .sort _ _ _, acc, he, hacc
+  | .const _ _ _ _, acc, he, hacc | .lam _ _ _ _ _, acc, he, hacc
+  | .forallE _ _ _ _ _, acc, he, hacc | .letE _ _ _ _ _ _, acc, he, hacc
+  | .lit _ _ _, acc, he, hacc | .proj _ _ _ _ _, acc, he, hacc =>
+    ⟨he, hacc, rfl, by simp [hCollectAppSpineArrGo, HExpr.toExpr, Expr.getAppArgs]⟩
+
+theorem hCollectAppSpineArr_spec {md : Mode} {e : HExpr md} (he : e.Wf) :
+    let sp := hCollectAppSpineArr e
+    sp.fn.Wf ∧ (∀ a ∈ sp.argsRev.toList, a.Wf) ∧
+    sp.fn.toExpr = e.toExpr.getAppFn ∧
+    sp.argsRev.toList.map HExpr.toExpr = e.toExpr.getAppArgs.reverse := by
+  unfold hCollectAppSpineArr
+  cases e with
+  | app _ _ f a =>
+    obtain ⟨hf, ha⟩ := he.inv_app
+    cases f with
+    | app _ _ f1 a1 =>
+      have hacc : ∀ x ∈ ((Array.emptyWithCapacity 4).push a).toList, x.Wf := by
+        intro x hx; simp [Array.toList_push] at hx; rwa [hx]
+      obtain ⟨hfw, haw, hft, hat⟩ := hCollectAppSpineArrGo_spec (e := .app _ _ f1 a1) hf hacc
+      refine ⟨hfw, haw, hft, ?_⟩
+      simpa [Array.toList_push, HExpr.toExpr, Expr.getAppArgs, List.reverse_append] using hat
+    | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lam _ _ _ _ _
+    | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+      refine ⟨hf, ?_, rfl, ?_⟩
+      · intro x hx; simp [Array.toList_push] at hx; rwa [hx]
+      · simp [Array.toList_push, HExpr.toExpr, Expr.getAppArgs]
+  | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lam _ _ _ _ _
+  | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+    exact ⟨he, (fun _ h => by simp at h), rfl, rfl⟩
+
 theorem hMkAppN_spec {md : Mode} :
     ∀ {f : HExpr md} {args : List (HExpr md)}, f.Wf → (∀ a ∈ args, a.Wf) →
       (hMkAppN f args).Wf ∧ (hMkAppN f args).toExpr = Expr.mkAppN f.toExpr (args.map HExpr.toExpr)
@@ -306,43 +354,8 @@ theorem hInst1Go0_spec {md : Mode} {v : HExpr md} (hv : v.Wf) :
     ∀ {e : HExpr md}, e.Wf →
       (hInst1Go0 v e).Wf ∧ (hInst1Go0 v e).toExpr = e.toExpr.instantiate1 v.toExpr 0
   | e, he => by
-    unfold hInst1Go0
-    by_cases h0 : Nat.beq e.bvarBound 0 = true
-    · rw [ite_eq_left h0]
-      have hbb : e.toExpr.bvarBound ≤ 0 := by
-        rw [← he.bvarBound_eq]; exact Nat.le_of_eq (Nat.eq_of_beq_eq_true h0)
-      exact ⟨he, (expr_inst1_of_bvarBound_le hbb).symm⟩
-    · rw [ite_eq_right h0]
-      cases e with
-      | bvar _ _ i =>
-        cases i with
-        | zero => exact ⟨hv, rfl⟩
-        | succ k => exact ⟨.bvar k, by simp [HExpr.toExpr, Expr.instantiate1]⟩
-      | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ => exact ⟨he, rfl⟩
-      | app _ _ f a =>
-        obtain ⟨hf, ha⟩ := he.inv_app
-        obtain ⟨hf1, hf2⟩ := hInst1Go0_spec hv hf
-        obtain ⟨ha1, ha2⟩ := hInst1Go0_spec hv ha
-        exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.instantiate1, hf2, ha2]⟩
-      | lam _ _ ty b bm =>
-        obtain ⟨ht, hb⟩ := he.inv_lam
-        obtain ⟨ht1, ht2⟩ := hInst1Go0_spec hv ht
-        obtain ⟨hb1, hb2⟩ := hInst1Go_spec hv 1 hb
-        exact ⟨.lam bm ht1 hb1, by simp [HExpr.toExpr, Expr.instantiate1, ht2, hb2]⟩
-      | forallE _ _ ty b bm =>
-        obtain ⟨ht, hb⟩ := he.inv_forallE
-        obtain ⟨ht1, ht2⟩ := hInst1Go0_spec hv ht
-        obtain ⟨hb1, hb2⟩ := hInst1Go_spec hv 1 hb
-        exact ⟨.forallE bm ht1 hb1, by simp [HExpr.toExpr, Expr.instantiate1, ht2, hb2]⟩
-      | letE _ _ ty val b lm =>
-        obtain ⟨ht, hval, hb⟩ := he.inv_letE
-        obtain ⟨ht1, ht2⟩ := hInst1Go0_spec hv ht
-        obtain ⟨hval1, hval2⟩ := hInst1Go0_spec hv hval
-        obtain ⟨hb1, hb2⟩ := hInst1Go_spec hv 1 hb
-        exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.instantiate1, ht2, hval2, hb2]⟩
-      | proj _ _ s i sub =>
-        obtain ⟨hs1, hs2⟩ := hInst1Go0_spec hv he.inv_proj
-        exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.instantiate1, hs2]⟩
+    rw [hInst1Go0_eq]
+    exact hInst1Go_spec hv 0 he
 
 theorem hInstSpine_spec {md : Mode} :
     ∀ {args : List (HExpr md)} {top : Nat} {e : HExpr md},
@@ -1604,6 +1617,43 @@ def HIotaRecHeadOk {md : Mode} (env : Env md) (h : HIotaRecHead md) : Prop :=
   h.args.length = h.majorIdx + 1 ∧
   h.us.length = h.cv.levelParams.length ∧
   (∀ a ∈ h.args, a.Wf ∧ a.toExpr.constsResolve env = true)
+
+theorem hRecHeadArr_sound {md : Mode} {env : Env md} {ctx : FinalHEnv md}
+    (hfa : FinalHEnvAgree env ctx) {n : Key md} {us : List Level} {argsRev : Array (HExpr md)}
+    {h : HIotaRecHead md}
+    (hn : (env.find? n).isSome = true)
+    (hargs : ∀ a ∈ argsRev.toList, a.Wf ∧ a.toExpr.constsResolve env = true)
+    (hr : hRecHeadArr ctx n us argsRev = some h) :
+    HIotaRecHeadOk env h ∧
+    h.recName = n ∧ h.us = us ∧
+    h.args = argsRev.toList.reverse.take (h.majorIdx + 1) ∧
+    h.majorIdx + 1 ≤ argsRev.size := by
+  unfold hRecHeadArr at hr
+  cases hf : env.find? n with
+  | none => rw [hf] at hn; exact nomatch hn
+  | some ci =>
+    obtain ⟨hci, hcf, hwfci, hto⟩ := hfa.find_some hf
+    rw [hcf] at hr
+    cases hci with
+    | recInfo cvH mI rP rules =>
+      dsimp only at hr
+      by_cases hcond : (Nat.ble (mI + 1) argsRev.size && Nat.beq us.length cvH.levelParams.length) = true
+      · rw [ite_eq_left hcond] at hr
+        obtain rfl := Option.some.inj hr
+        simp only [Bool.and_eq_true] at hcond
+        have hle : mI + 1 ≤ argsRev.size := Nat.le_of_ble_eq_true hcond.1
+        have hlen : us.length = cvH.levelParams.length := Nat.eq_of_beq_eq_true hcond.2
+        have htakeEq : hArrRevPrefixToList argsRev (mI + 1) (argsRev.size - (mI + 1)) [] =
+            argsRev.toList.reverse.take (mI + 1) :=
+          hArrRevTakeFwdToList_eq argsRev (mI + 1) hle
+        refine ⟨⟨?_, hwfci.1, hwfci.2, ?_, hlen, ?_⟩, rfl, rfl, htakeEq, hle⟩
+        · rw [hf, ← hto]; simp [HConstInfo.toConstInfo, HRecRule.toList_eq_map]
+        · rw [htakeEq, List.length_take, List.length_reverse, Array.length_toList]; exact Nat.min_eq_left hle
+        · intro a ha; rw [htakeEq] at ha
+          exact hargs a (List.mem_reverse.mp (List.mem_of_mem_take ha))
+      · rw [ite_eq_right hcond] at hr; exact nomatch hr
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+      exact nomatch hr
 
 theorem hRecHead_sound {md : Mode} {env : Env md} {ctx : FinalHEnv md}
     (hfa : FinalHEnvAgree env ctx) {n : Key md} {us : List Level} {argsRev : List (HExpr md)}
@@ -8533,6 +8583,61 @@ private theorem step_whnfCore_iota (hfa : FinalHEnvAgree env ctx) (ih : CoreCach
     obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep cheap d e' c2 out c' he'W he'C hc2 h
     exact ⟨hoW, hoC, fun hf => hoFv (he'Fv hf), .trans hred1 hred2, hc'⟩
 
+private theorem step_whnfCore_iota_arr (hfa : FinalHEnvAgree env ctx) (ih : CoreCachedSound env ctx fuel)
+    {cheap : Bool} {d : Nat} {n : Key md} {us : List Level} {cArgsRev : Array (HExpr md)} {c0 : CheckCache md}
+    {r out : HExpr md} {c1 c' : CheckCache md} {hd : HIotaRecHead md}
+    (hn : (env.find? n).isSome = true)
+    (hargsWC : ∀ a ∈ cArgsRev.toList, a.Wf ∧ a.toExpr.constsResolve env = true)
+    (hrh : hRecHeadArr ctx n us cArgsRev = some hd)
+    (hc0 : c0.Ok env)
+    (hiota : iotaRecCached fuel ctx d hd c0 = .ok (some r) c1)
+    (h : (let need := hd.majorIdx + 1
+          if Nat.beq cArgsRev.size need then
+            if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap d r c1 else .ok r c1
+          else
+            let ⟨e', c2⟩ := c1.mkAppNArrRevDropC r cArgsRev need
+            whnfCoreStepCached fuel ctx cheap d e' c2) = .ok out c') :
+    out.Wf ∧ out.toExpr.constsResolve env = true ∧
+    ((∀ a ∈ cArgsRev.toList, fvarBoundDeep a.toExpr ≤ d) → fvarBoundDeep out.toExpr ≤ d) ∧
+    Red env d (Expr.mkAppN (.const n us) (cArgsRev.toList.reverse.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
+  obtain ⟨hok, hrn, hus, htake, hle⟩ := hRecHeadArr_sound hfa hn hargsWC hrh
+  obtain ⟨hc1, hiS⟩ := ih.iotaRec d hd c0 (some r) c1 hok hc0 hiota
+  obtain ⟨hrW, hrC, hrFv0, hred0⟩ := hiS r rfl
+  rw [hrn, hus, htake] at hred0
+  have hrFv : (∀ a ∈ cArgsRev.toList, fvarBoundDeep a.toExpr ≤ d) → fvarBoundDeep r.toExpr ≤ d := fun hfv =>
+    hrFv0 (fun a ha => by
+      rw [htake] at ha; exact hfv a (List.mem_reverse.mp (List.mem_of_mem_take ha)))
+  by_cases hlen : Nat.beq cArgsRev.size (hd.majorIdx + 1) = true
+  · rw [ite_eq_left hlen] at h
+    have heqLen : cArgsRev.toList.reverse.length = hd.majorIdx + 1 := by
+      rw [List.length_reverse, Array.length_toList]; exact Nat.eq_of_beq_eq_true hlen
+    rw [List.take_of_length_le (Nat.le_of_eq heqLen)] at hred0
+    by_cases hnw : hExprNeedsWhnfCore r = true
+    · rw [ite_eq_left hnw] at h
+      obtain ⟨hoW, hoC, hoFv, hred1, hc'⟩ := ih.whnfCoreStep cheap d r c1 out c' hrW hrC hc1 h
+      exact ⟨hoW, hoC, fun hf => hoFv (hrFv hf), .trans hred0 hred1, hc'⟩
+    · rw [ite_eq_right hnw] at h; cases h; exact ⟨hrW, hrC, hrFv, hred0, hc1⟩
+  · rw [ite_eq_right hlen] at h
+    obtain ⟨he'W, he'E, hc2⟩ := CheckCache.mkAppNArrRevDropC_spec hc1 (hd.majorIdx + 1) hrW (fun a ha => (hargsWC a ha).1)
+    split at h; rename_i e' c2 he'R
+    rw [he'R] at he'W he'E hc2
+    have he'C : e'.toExpr.constsResolve env = true := by
+      rw [he'E]
+      exact constsResolve_mkAppN _ _ hrC (fun x hx => by
+        obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
+        exact (hargsWC a (List.mem_reverse.mp (List.mem_of_mem_drop ha))).2)
+    have he'Fv : (∀ a ∈ cArgsRev.toList, fvarBoundDeep a.toExpr ≤ d) → fvarBoundDeep e'.toExpr ≤ d := fun hf => by
+      rw [he'E]
+      exact fvarBoundDeep_mkAppN_le _ _ (hrFv hf) (fun x hx => by
+        obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
+        exact hf a (List.mem_reverse.mp (List.mem_of_mem_drop ha)))
+    have hred1 : Red env d (Expr.mkAppN (.const n us) (cArgsRev.toList.reverse.map HExpr.toExpr)) e'.toExpr := by
+      have hr1 := red_mkAppN_fn hred0 ((cArgsRev.toList.reverse.drop (hd.majorIdx + 1)).map HExpr.toExpr)
+      rw [mkAppN_append_eq', ← List.map_append, List.take_append_drop] at hr1
+      rw [he'E]; exact hr1
+    obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep cheap d e' c2 out c' he'W he'C hc2 h
+    exact ⟨hoW, hoC, fun hf => hoFv (he'Fv hf), .trans hred1 hred2, hc'⟩
+
 private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : FinalHEnv md)
     (cheap : Bool) (depth : Nat) (hh mm : UInt64) (f a : HExpr md) (cache : CheckCache md) :
     whnfCoreStepCached (fuel + 1) ctx cheap depth (.app hh mm f a) cache =
@@ -8543,10 +8648,10 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
       | .ok out c1 => if HExpr.fvarBoundLe k out then .ok out c1 else .err
       | .err => .err
     else
-      let sp := hCollectAppSpineRev e
+      let sp := hCollectAppSpineArr e
       match sp.fn with
       | .lam _ _ _ _ _ =>
-        let args := hListRevFast sp.argsRev
+        let args := hArrRevToList sp.argsRev
         if Nat.beq (HExpr.bvarBound e) 0 then
           let bp := hPeelBetaNever sp.fn [] args
           match bp.rest with
@@ -8565,7 +8670,7 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
               else .ok e' c2
         else whnfBetaSpineCached fuel ctx cheap depth sp.fn [] args cache
       | .const _ _ n us =>
-        match hRecHead ctx n us sp.argsRev with
+        match hRecHeadArr ctx n us sp.argsRev with
         | none => .ok e cache
         | some h =>
           match iotaRecCached fuel ctx depth h cache with
@@ -8573,17 +8678,17 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
           | .ok none c1 => .ok e c1
           | .ok (some r) c1 =>
             let need := h.majorIdx + 1
-            if Nat.beq sp.argsRev.length need then
+            if Nat.beq sp.argsRev.size need then
               if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap depth r c1 else .ok r c1
             else
-              let ⟨e', c2⟩ := c1.mkAppNC r ((hListRevFast sp.argsRev).drop need)
+              let ⟨e', c2⟩ := c1.mkAppNArrRevDropC r sp.argsRev need
               whnfCoreStepCached fuel ctx cheap depth e' c2
       | .proj _ _ _ _ _ =>
         match whnfCoreCached fuel ctx cheap depth sp.fn cache with
         | .err => .err
         | .ok fn' c1 =>
           if hexprEqFO fn' sp.fn then .ok e c1
-          else match hClassifyProjHead fn' sp.argsRev with
+          else match hClassifyProjHead fn' sp.argsRev.toList with
           | .beta lamFn bArgs =>
             if Nat.beq (HExpr.bvarBound e) 0 then
               let bp := hPeelBetaNever lamFn [] bArgs
@@ -8605,13 +8710,13 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
           | .constSpine n us cArgsRev =>
             match hRecHead ctx n us cArgsRev with
             | none =>
-              let ⟨e', c2⟩ := c1.mkAppNC fn' (hListRevFast sp.argsRev)
+              let ⟨e', c2⟩ := c1.mkAppNArrRevC fn' sp.argsRev
               .ok e' c2
             | some h =>
               match iotaRecCached fuel ctx depth h c1 with
               | .err => .err
               | .ok none c2 =>
-                let ⟨e', c3⟩ := c2.mkAppNC fn' (hListRevFast sp.argsRev)
+                let ⟨e', c3⟩ := c2.mkAppNArrRevC fn' sp.argsRev
                 .ok e' c3
               | .ok (some r) c2 =>
                 let need := h.majorIdx + 1
@@ -8621,7 +8726,7 @@ private theorem whnfCoreStepCached_succ_app {md : Mode} (fuel : Nat) (ctx : Fina
                   let ⟨e', c3⟩ := c2.mkAppNC r ((hListRevFast cArgsRev).drop need)
                   whnfCoreStepCached fuel ctx cheap depth e' c3
           | .stuck =>
-            let ⟨e', c2⟩ := c1.mkAppNC fn' (hListRevFast sp.argsRev)
+            let ⟨e', c2⟩ := c1.mkAppNArrRevC fn' sp.argsRev
             .ok e' c2
       | .fvar _ _ _ _ | .sort _ _ _ | .forallE _ _ _ _ _ | .lit _ _ _ | .app _ _ _ _ =>
         .ok e cache
@@ -8659,12 +8764,12 @@ private theorem whnfCoreStepCached_succ_proj {md : Mode} (fuel : Nat) (ctx : Fin
           match ctx.findProj? sn i with
           | none => .ok e c2
           | some entry =>
-            let sp := hCollectAppSpineRev e'
+            let sp := hCollectAppSpineArr e'
             match hExprAsConst? sp.fn with
             | none => .ok e c2
             | some hd =>
               if keyEqArr hd.name entry.ctor && Nat.blt i entry.numFields &&
-                  Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
+                  Nat.beq sp.argsRev.size (entry.numParams + entry.numFields) &&
                   Nat.beq hd.levels.length entry.levelParams.length &&
                   entry.fireOk hd.levels then
                 match ctx.find? hd.name with
@@ -8676,7 +8781,7 @@ private theorem whnfCoreStepCached_succ_proj {md : Mode} (fuel : Nat) (ctx : Fin
                       let (ctorTyInst, c2a) := constTyAtH cvC hd.levels c2
                       if hSlotsNever ctorTyInst ctorArity then .ok true c2a
                       else iotaCertsSpineCached fuel ctx depth true ctorTyInst []
-                        (hListRevFast sp.argsRev) c2a
+                        (hArrRevToList sp.argsRev) c2a
                   match okicStep with
                   | .err => .err
                   | .ok true c3 =>
@@ -8716,21 +8821,21 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
         · rw [ite_eq_right hfv] at h; exact nomatch h
       · exact nomatch h
     · rw [ite_eq_right hlt] at h
-      obtain ⟨hspFnW, hspAW, hspFnE, hspAE⟩ := hCollectAppSpineRev_spec heW
-      have hspFnC : (hCollectAppSpineRev e0).fn.toExpr.constsResolve env = true :=
+      obtain ⟨hspFnW, hspAW, hspFnE, hspAE⟩ := hCollectAppSpineArr_spec heW
+      have hspFnC : (hCollectAppSpineArr e0).fn.toExpr.constsResolve env = true :=
         hspFnE ▸ constsResolve_getAppFn heC
-      have hspAC : ∀ x ∈ (hCollectAppSpineRev e0).argsRev, x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx =>
+      have hspAC : ∀ x ∈ (hCollectAppSpineArr e0).argsRev.toList, x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx =>
         ⟨hspAW x hx, constsResolve_getAppArgs heC x.toExpr (by
           rw [← List.reverse_reverse e0.toExpr.getAppArgs, ← hspAE]
           exact List.mem_reverse.mpr (List.mem_map_of_mem hx))⟩
-      have hspArgsE : ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr) = e0.toExpr.getAppArgs := by
+      have hspArgsE : ((hCollectAppSpineArr e0).argsRev.toList.reverse.map HExpr.toExpr) = e0.toExpr.getAppArgs := by
         rw [List.map_reverse, hspAE, List.reverse_reverse]
-      have hspEq : Expr.mkAppN (hCollectAppSpineRev e0).fn.toExpr
-          ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr) = e0.toExpr := by
+      have hspEq : Expr.mkAppN (hCollectAppSpineArr e0).fn.toExpr
+          ((hCollectAppSpineArr e0).argsRev.toList.reverse.map HExpr.toExpr) = e0.toExpr := by
         rw [hspFnE, hspArgsE]; exact Expr.mkAppN_getApp' e0.toExpr
       have hspFv : fvarBoundDeep e0.toExpr ≤ d →
-          fvarBoundDeep (hCollectAppSpineRev e0).fn.toExpr ≤ d ∧
-          ∀ x ∈ (hCollectAppSpineRev e0).argsRev, fvarBoundDeep x.toExpr ≤ d := fun hfv =>
+          fvarBoundDeep (hCollectAppSpineArr e0).fn.toExpr ≤ d ∧
+          ∀ x ∈ (hCollectAppSpineArr e0).argsRev.toList, fvarBoundDeep x.toExpr ≤ d := fun hfv =>
         ⟨hspFnE ▸ fvarBoundDeep_getAppFn_le hfv, fun x hx =>
           fvarBoundDeep_getAppArgs_le hfv x.toExpr (by
             rw [← hspArgsE]; exact List.mem_map_of_mem (List.mem_reverse.mpr hx))⟩
@@ -8738,35 +8843,35 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
           ⟨hc0, mc0, n, us, hfn, h⟩ | ⟨⟨hp, mp, snP, iP, peP, hfn⟩, h⟩ | h | h
       · have hlamW : (HExpr.lam hl ml tyL bodyL mbL).Wf := hfn ▸ hspFnW
         have hlamC : (HExpr.lam hl ml tyL bodyL mbL).toExpr.constsResolve env = true := hfn ▸ hspFnC
-        have hargsWC : ∀ x ∈ hListRevFast (hCollectAppSpineRev e0).argsRev,
+        have hargsWC : ∀ x ∈ hArrRevToList (hCollectAppSpineArr e0).argsRev,
             x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx => by
-          rw [hListRevFast_eq] at hx; exact hspAC x (List.mem_reverse.mp hx)
+          rw [hArrRevToList_eq] at hx; exact hspAC x (List.mem_reverse.mp hx)
         have hbv : Nat.beq (HExpr.bvarBound e0) 0 = true →
-            ∀ x ∈ hListRevFast (hCollectAppSpineRev e0).argsRev, x.toExpr.bvarBound = 0 := fun hbb x hx => by
-          rw [hListRevFast_eq] at hx
+            ∀ x ∈ hArrRevToList (hCollectAppSpineArr e0).argsRev, x.toExpr.bvarBound = 0 := fun hbb x hx => by
+          rw [hArrRevToList_eq] at hx
           have he0B : e0.toExpr.bvarBound = 0 := heW.bvarBound_eq ▸ Nat.eq_of_beq_eq_true hbb
           exact bvarBound_getAppArgs_zero e0.toExpr he0B x.toExpr
             (by rw [← hspArgsE]; exact List.mem_map_of_mem hx)
         rw [hfn] at h
         obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := step_whnfCore_beta ih hlamW hlamC hargsWC hc hbv h
-        rw [hListRevFast_eq, ← hfn, hspEq] at hred
+        rw [hArrRevToList_eq, ← hfn, hspEq] at hred
         refine ⟨hoW, hoC, fun hfv => ?_, hred, hc'⟩
         obtain ⟨h1, h2⟩ := hspFv hfv
         rw [hfn] at h1
-        exact hoFv ⟨h1, fun x hx => by rw [hListRevFast_eq] at hx; exact h2 x (List.mem_reverse.mp hx)⟩
+        exact hoFv ⟨h1, fun x hx => by rw [hArrRevToList_eq] at hx; exact h2 x (List.mem_reverse.mp hx)⟩
       · rcases match_optRecHead_res_eq h with ⟨_, h⟩ | ⟨hd, hrh, h⟩
         · cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc⟩
         · rcases match_optRes_ns_res_eq h with ⟨_, h⟩ | ⟨c1, hiota, h⟩ | ⟨r, c1, hiota, h⟩
           · exact nomatch h
           · have hn : (env.find? n).isSome = true := by
               rw [hfn] at hspFnC; simp [HExpr.toExpr, Expr.constsResolve] at hspFnC; exact hspFnC
-            obtain ⟨hok, _, _, _, _⟩ := hRecHead_sound hfa hn hspAC hrh
+            obtain ⟨hok, _, _, _, _⟩ := hRecHeadArr_sound hfa hn hspAC hrh
             obtain ⟨hc1, _⟩ := ih.iotaRec d hd c none c1 hok hc hiota
             cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc1⟩
           · have hn : (env.find? n).isSome = true := by
               rw [hfn] at hspFnC; simp [HExpr.toExpr, Expr.constsResolve] at hspFnC; exact hspFnC
-            obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := step_whnfCore_iota hfa ih hn hspAC hrh hc hiota h
-            have hconstEq : Expr.mkAppN (.const n us) ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr) = e0.toExpr := by
+            obtain ⟨hoW, hoC, hoFv, hred, hc'⟩ := step_whnfCore_iota_arr hfa ih hn hspAC hrh hc hiota h
+            have hconstEq : Expr.mkAppN (.const n us) ((hCollectAppSpineArr e0).argsRev.toList.reverse.map HExpr.toExpr) = e0.toExpr := by
               rw [← hspEq, hfn]; rfl
             rw [hconstEq] at hred
             exact ⟨hoW, hoC, fun hfv => hoFv (hspFv hfv).2, hred, hc'⟩
@@ -8777,17 +8882,17 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
           rw [hfn] at hwc
           obtain ⟨hfn'W, hfn'C, hfn'Fv, hredFn0, hc1⟩ := ih.whnfCore cheap d _ c fn' c1 hfnW0 hfnC0 hc hwc
           have hredFn : Red env d e0.toExpr
-              (Expr.mkAppN fn'.toExpr ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr)) := by
-            have hr := red_mkAppN_fn hredFn0 ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr)
+              (Expr.mkAppN fn'.toExpr ((hCollectAppSpineArr e0).argsRev.toList.reverse.map HExpr.toExpr)) := by
+            have hr := red_mkAppN_fn hredFn0 ((hCollectAppSpineArr e0).argsRev.toList.reverse.map HExpr.toExpr)
             have heq0 : Expr.mkAppN (HExpr.proj hp mp snP iP peP).toExpr
-                ((hCollectAppSpineRev e0).argsRev.reverse.map HExpr.toExpr) = e0.toExpr := by
+                ((hCollectAppSpineArr e0).argsRev.toList.reverse.map HExpr.toExpr) = e0.toExpr := by
               rw [← hspEq, hfn]
             rw [heq0] at hr; exact hr
-          by_cases hsame : hexprEqFO fn' (hCollectAppSpineRev e0).fn = true
+          by_cases hsame : hexprEqFO fn' (hCollectAppSpineArr e0).fn = true
           · rw [ite_eq_left hsame] at h; cases h
             exact ⟨heW, heC, id, .refl, hc1⟩
           rw [ite_eq_right hsame] at h
-          have hclSpec := hClassifyProjHead_spec hfn'W hfn'C hspAC
+          have hclSpec := hClassifyProjHead_spec hfn'W hfn'C (argsRev := (hCollectAppSpineArr e0).argsRev.toList) hspAC
           rcases match_projHead_res_eq h with ⟨lamFn, bArgs, hcl, h⟩ | ⟨n, us, cArgsRev, hcl, h⟩ | ⟨hcl, h⟩
           · rw [hcl] at hclSpec
             obtain ⟨hlamW, hlamC, hargsWC, hmkEq⟩ := hclSpec
@@ -8807,60 +8912,57 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
               obtain ⟨h1, h2⟩ := hspFv hfv; rw [hfn] at h1
               exact hClassifyProjHead_extra.2 n us cArgsRev hcl hfn'W (hfn'Fv h1) h2
             rcases match_optRecHead_res_eq h with ⟨_, h⟩ | ⟨hd, hrh, h⟩
-            · obtain ⟨he'W, he'E, hc2⟩ := CheckCache.mkAppNC_spec hc1 hfn'W
-                (args := hListRevFast (hCollectAppSpineRev e0).argsRev)
-                (fun x hx => by rw [hListRevFast_eq] at hx; exact (hspAC x (List.mem_reverse.mp hx)).1)
+            · obtain ⟨he'W, he'E, hc2⟩ := CheckCache.mkAppNArrRevC_spec hc1 hfn'W
+                (argsRev := (hCollectAppSpineArr e0).argsRev) (fun x hx => (hspAC x hx).1)
               split at h; rename_i e' c2 he'R; rw [he'R] at he'W he'E hc2; cases h
               have he'C : out.toExpr.constsResolve env = true := by
                 rw [he'E]
                 exact constsResolve_mkAppN _ _ hfn'C (fun x hx => by
-                  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx; rw [hListRevFast_eq] at ha
+                  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
                   exact (hspAC a (List.mem_reverse.mp ha)).2)
               refine ⟨he'W, he'C, fun hfv => ?_, ?_, hc2⟩
               · obtain ⟨h1, h2⟩ := hspFv hfv; rw [hfn] at h1
                 rw [he'E]
                 exact fvarBoundDeep_mkAppN_le _ _ (hfn'Fv h1) (fun x hx => by
-                  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx; rw [hListRevFast_eq] at ha
+                  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
                   exact h2 a (List.mem_reverse.mp ha))
-              · rw [he'E, hListRevFast_eq]; exact hredFn
+              · rw [he'E]; exact hredFn
             · rcases match_optRes_ns_res_eq h with ⟨_, h⟩ | ⟨c2, hiota, h⟩ | ⟨r, c2, hiota, h⟩
               · exact nomatch h
               · obtain ⟨hok, _, _, _, _⟩ := hRecHead_sound hfa hn hcArgsWC hrh
                 obtain ⟨hc2, _⟩ := ih.iotaRec d hd c1 none c2 hok hc1 hiota
-                obtain ⟨he'W, he'E, hc3⟩ := CheckCache.mkAppNC_spec hc2 hfn'W
-                  (args := hListRevFast (hCollectAppSpineRev e0).argsRev)
-                  (fun x hx => by rw [hListRevFast_eq] at hx; exact (hspAC x (List.mem_reverse.mp hx)).1)
+                obtain ⟨he'W, he'E, hc3⟩ := CheckCache.mkAppNArrRevC_spec hc2 hfn'W
+                  (argsRev := (hCollectAppSpineArr e0).argsRev) (fun x hx => (hspAC x hx).1)
                 split at h; rename_i e' c3 he'R; rw [he'R] at he'W he'E hc3; cases h
                 have he'C : out.toExpr.constsResolve env = true := by
                   rw [he'E]
                   exact constsResolve_mkAppN _ _ hfn'C (fun x hx => by
-                    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx; rw [hListRevFast_eq] at ha
+                    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
                     exact (hspAC a (List.mem_reverse.mp ha)).2)
                 refine ⟨he'W, he'C, fun hfv => ?_, ?_, hc3⟩
                 · obtain ⟨h1, h2⟩ := hspFv hfv; rw [hfn] at h1
                   rw [he'E]
                   exact fvarBoundDeep_mkAppN_le _ _ (hfn'Fv h1) (fun x hx => by
-                    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx; rw [hListRevFast_eq] at ha
+                    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
                     exact h2 a (List.mem_reverse.mp ha))
-                · rw [he'E, hListRevFast_eq]; exact hredFn
+                · rw [he'E]; exact hredFn
               · obtain ⟨hoW, hoC, hoFv, hredI, hc'⟩ := step_whnfCore_iota hfa ih hn hcArgsWC hrh hc1 hiota h
                 exact ⟨hoW, hoC, fun hfv => hoFv (hcArgsFv hfv), .trans hredFn (hmkEq ▸ hredI), hc'⟩
-          · obtain ⟨he'W, he'E, hc2⟩ := CheckCache.mkAppNC_spec hc1 hfn'W
-              (args := hListRevFast (hCollectAppSpineRev e0).argsRev)
-              (fun x hx => by rw [hListRevFast_eq] at hx; exact (hspAC x (List.mem_reverse.mp hx)).1)
+          · obtain ⟨he'W, he'E, hc2⟩ := CheckCache.mkAppNArrRevC_spec hc1 hfn'W
+              (argsRev := (hCollectAppSpineArr e0).argsRev) (fun x hx => (hspAC x hx).1)
             split at h; rename_i e' c2 he'R; rw [he'R] at he'W he'E hc2; cases h
             have he'C : out.toExpr.constsResolve env = true := by
               rw [he'E]
               exact constsResolve_mkAppN _ _ hfn'C (fun x hx => by
-                obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx; rw [hListRevFast_eq] at ha
+                obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
                 exact (hspAC a (List.mem_reverse.mp ha)).2)
             refine ⟨he'W, he'C, fun hfv => ?_, ?_, hc2⟩
             · obtain ⟨h1, h2⟩ := hspFv hfv; rw [hfn] at h1
               rw [he'E]
               exact fvarBoundDeep_mkAppN_le _ _ (hfn'Fv h1) (fun x hx => by
-                obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx; rw [hListRevFast_eq] at ha
+                obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
                 exact h2 a (List.mem_reverse.mp ha))
-            · rw [he'E, hListRevFast_eq]; exact hredFn
+            · rw [he'E]; exact hredFn
       · cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc⟩
       · exact nomatch h
   | proj hh mm sn i pe =>
@@ -8932,11 +9034,11 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
                       .trans (he0E ▸ hstS.2.2) hredW, hc2b⟩
           rcases match_optProj_res_eq h with ⟨_, h⟩ | ⟨entry, hfp, h⟩
           · cases h; exact hfbOk hc2
-          · obtain ⟨hspFnW, hspAW, hspFnE, hspAE⟩ := hCollectAppSpineRev_spec he'W
+          · obtain ⟨hspFnW, hspAW, hspFnE, hspAE⟩ := hCollectAppSpineArr_spec he'W
             rcases match_optConstHead_eq h with ⟨_, h⟩ | ⟨hd, hhd, h⟩
             · cases h; exact hfbOk hc2
             · by_cases hcond : (keyEqArr hd.name entry.ctor && Nat.blt i entry.numFields &&
-                  Nat.beq (hCollectAppSpineRev e').argsRev.length (entry.numParams + entry.numFields) &&
+                  Nat.beq (hCollectAppSpineArr e').argsRev.size (entry.numParams + entry.numFields) &&
                   Nat.beq hd.levels.length entry.levelParams.length &&
                   entry.fireOk hd.levels) = true
               · rw [ite_eq_left hcond] at h
@@ -8944,15 +9046,15 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
                 obtain ⟨⟨⟨⟨hctEq0, hilt0⟩, halen0⟩, hulen0⟩, hfire0⟩ := hcond
                 have hctEq : hd.name = entry.ctor := keyEqArr_sound hctEq0
                 have hilt : i < entry.numFields := Nat.le_of_ble_eq_true hilt0
-                have halen : (hCollectAppSpineRev e').argsRev.length = entry.numParams + entry.numFields :=
-                  Nat.eq_of_beq_eq_true halen0
+                have halen : (hCollectAppSpineArr e').argsRev.toList.length = entry.numParams + entry.numFields := by
+                  rw [Array.length_toList]; exact Nat.eq_of_beq_eq_true halen0
                 have hulen : hd.levels.length = entry.levelParams.length := Nat.eq_of_beq_eq_true hulen0
                 have hfire : FireSem entry.toProjEntry hd.levels := HProjEntry.fireOk_sound hfire0
                 have hfpE : env.findProj? sn i = some entry.toProjEntry := by
                   have h1 := hfa.findProj_of_isSome i hsnIs; rw [hfp] at h1; exact h1.symm
                 have hfnEq : e'.toExpr.getAppFn = .const entry.ctor hd.levels := by
                   rw [← hspFnE, hExprAsConst?_eq_some hhd, hctEq]
-                have hargsE : ((hCollectAppSpineRev e').argsRev.reverse.map HExpr.toExpr) = e'.toExpr.getAppArgs := by
+                have hargsE : ((hCollectAppSpineArr e').argsRev.toList.reverse.map HExpr.toExpr) = e'.toExpr.getAppArgs := by
                   rw [List.map_reverse, hspAE, List.reverse_reverse]
                 have halenE : e'.toExpr.getAppArgs.length = entry.numParams + entry.numFields := by
                   rw [← hargsE, List.length_map, List.length_reverse]; exact halen
@@ -8963,7 +9065,7 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
                   cases hci with
                   | ctorInfo cvC nP nF =>
                     dsimp only at h
-                    have hfnC : (hCollectAppSpineRev e').fn.toExpr.constsResolve env = true :=
+                    have hfnC : (hCollectAppSpineArr e').fn.toExpr.constsResolve env = true :=
                       hspFnE ▸ constsResolve_getAppFn he'C
                     have hhdIs : (env.find? hd.name).isSome = true := by
                       rw [hExprAsConst?_eq_some hhd] at hfnC; simp [Expr.constsResolve] at hfnC; exact hfnC
@@ -8976,9 +9078,9 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
                     have hcvCW : cvC.type.Wf := hwf0
                     have hfcCtor : env.find? entry.ctor = some (.ctorInfo cvC.toConstantVal nP nF) := by
                       rw [← hctEq]; exact hfeE
-                    have hspAC : ∀ x ∈ hListRevFast (hCollectAppSpineRev e').argsRev,
+                    have hspAC : ∀ x ∈ hArrRevToList (hCollectAppSpineArr e').argsRev,
                         x.Wf ∧ x.toExpr.constsResolve env = true := fun x hx => by
-                      rw [hListRevFast_eq] at hx
+                      rw [hArrRevToList_eq] at hx
                       have hmem := List.mem_reverse.mp hx
                       exact ⟨hspAW x hmem, constsResolve_getAppArgs he'C x.toExpr (hargsE ▸ List.mem_map_of_mem hx)⟩
                     rcases match_boolRes_res_eq h with ⟨_, h⟩ | ⟨c3, hokic, h⟩ | ⟨c3, hokic, h⟩
@@ -9007,27 +9109,36 @@ private theorem step_whnfCoreStepCached (hfa : FinalHEnvAgree env ctx) (hwf : En
                               obtain ⟨hc3, hcs⟩ := ih.iotaCertsSpine d true ctorTyInst [] _ c2a true c3
                                 hctW hctC (fun _ hx => False.elim (List.not_mem_nil hx)) hspAC rfl hc2a hokic
                               have hcs' := hcs rfl
-                              rw [List.map_nil, Expr.instantiateList_nil, hctE, hListRevFast_eq, hargsE] at hcs'
+                              rw [List.map_nil, Expr.instantiateList_nil, hctE, hArrRevToList_eq, hargsE] at hcs'
                               exact ⟨hc3, hcs'⟩
+                      have hgdArr : (hCollectAppSpineArr e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy =
+                          (hCollectAppSpineArr e').argsRev.toList.getD (entry.numFields - 1 - i) HExpr.dummy := by
+                        by_cases hltG : entry.numFields - 1 - i < (hCollectAppSpineArr e').argsRev.size
+                        · simp [Array.getD, hltG, List.getD, List.getElem?_eq_getElem (by rw [Array.length_toList]; exact hltG)]
+                        · have hgeG : (hCollectAppSpineArr e').argsRev.toList.length ≤ entry.numFields - 1 - i := by
+                            rw [Array.length_toList]; omega
+                          simp [Array.getD, hltG, List.getD, List.getElem?_eq_none hgeG]
                       obtain ⟨hpMem, hpToE⟩ := getD_reverse_projH halen hilt
                       rw [hargsE] at hpToE
-                      have hpW : ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).Wf :=
-                        hspAW _ hpMem
-                      have hpC : ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr.constsResolve env = true := by
-                        have hmemE : ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr ∈ e'.toExpr.getAppArgs := by
+                      have hpW : ((hCollectAppSpineArr e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).Wf :=
+                        hgdArr ▸ hspAW _ hpMem
+                      have hpC : ((hCollectAppSpineArr e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr.constsResolve env = true := by
+                        rw [hgdArr]
+                        have hmemE : ((hCollectAppSpineArr e').argsRev.toList.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr ∈ e'.toExpr.getAppArgs := by
                           rw [← hargsE]; exact List.mem_map_of_mem (List.mem_reverse.mpr hpMem)
                         exact constsResolve_getAppArgs he'C _ hmemE
                       have hpFv : fvarBoundDeep (HExpr.proj hh mm sn i pe).toExpr ≤ d →
-                          fvarBoundDeep ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr ≤ d := fun hfv => by
-                        have hmemE : ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr ∈ e'.toExpr.getAppArgs := by
+                          fvarBoundDeep ((hCollectAppSpineArr e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr ≤ d := fun hfv => by
+                        rw [hgdArr]
+                        have hmemE : ((hCollectAppSpineArr e').argsRev.toList.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr ∈ e'.toExpr.getAppArgs := by
                           rw [← hargsE]; exact List.mem_map_of_mem (List.mem_reverse.mpr hpMem)
                         exact fvarBoundDeep_getAppArgs_le (he'Fv (he0Fv hfv)) _ hmemE
                       have hredProj : Red env d (HExpr.proj hh mm sn i pe).toExpr
-                          ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr := by
-                        rw [hpToE]
+                          ((hCollectAppSpineArr e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy).toExpr := by
+                        rw [hgdArr, hpToE]
                         exact .trans (.projArg (.trans hredPe hredLit))
                           (.proj hfpE hfnEq hilt halenE hulen hfire hfcCtor hcerts)
-                      by_cases hnw : hExprNeedsWhnfCore ((hCollectAppSpineRev e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy) = true
+                      by_cases hnw : hExprNeedsWhnfCore ((hCollectAppSpineArr e').argsRev.getD (entry.numFields - 1 - i) HExpr.dummy) = true
                       · rw [ite_eq_left hnw] at h
                         obtain ⟨hoW, hoC, hoFv, hred2, hc'⟩ := ih.whnfCoreStep cheap d _ c3 out c' hpW hpC hc3 h
                         exact ⟨hoW, hoC, fun hf => hoFv (hpFv hf), .trans hredProj hred2, hc'⟩

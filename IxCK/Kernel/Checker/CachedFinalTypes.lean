@@ -668,7 +668,10 @@ def hListNthOpt {md : Mode} : List (HExpr md) → Nat → HListNthRes md
         | 0 => .hit x1
         | k2 + 1 => hListNthOpt xs1 k2
 
-/-- O(1)-guarded `instantiate1` at `d ≥ 1`. -/
+/-- O(1)-guarded `instantiate1` at `d ≥ 1`.
+Note: the `bvarBound ≤ d` guard already handles all unchanged subterms; a term with
+`bvarBound > d` contains a live loose `bvar` at or above `d`, so skipping redundant
+`hexprEqFO` checks on every rebuilt parent eliminates dead equality/RC overhead. -/
 def hInst1Go {md : Mode} (v : HExpr md) (d : Nat) (e : HExpr md) : HExpr md :=
   if Nat.ble (HExpr.bvarBound e) d then e
   else
@@ -833,7 +836,7 @@ def hEqInstListClosedGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (ta e : HEx
     else if hShouldInternMeta e.metaW then false
     else hEqInstListClosedGo vs d ta e
 
-/-- O(1)-guarded `abstract1` over `HExpr`. -/
+/-- O(1)-guarded `abstract1` over `HExpr` with unchanged-child reuse. -/
 def hAbstract1Go {md : Mode} (d k : Nat) (e : HExpr md) : HExpr md :=
   if Nat.ble (HExpr.fvarBound e) d then e
   else
@@ -843,17 +846,32 @@ def hAbstract1Go {md : Mode} (d k : Nat) (e : HExpr md) : HExpr md :=
     | .sort _ _ _ => e
     | .const _ _ _ _ => e
     | .lit _ _ _ => e
-    | .app _ _ f a => HExpr.mkApp (hAbstract1Go d k f) (hAbstract1Go d k a)
-    | .lam _ _ ty b bm => HExpr.mkLam (hAbstract1Go d k ty) (hAbstract1Go d (k + 1) b) bm
-    | .forallE _ _ ty b bm => HExpr.mkForallE (hAbstract1Go d k ty) (hAbstract1Go d (k + 1) b) bm
+    | .app _ _ f a =>
+      let f' := hAbstract1Go d k f
+      let a' := hAbstract1Go d k a
+      if hexprEqFO f' f && hexprEqFO a' a then e else HExpr.mkApp f' a'
+    | .lam _ _ ty b bm =>
+      let ty' := hAbstract1Go d k ty
+      let b' := hAbstract1Go d (k + 1) b
+      if hexprEqFO ty' ty && hexprEqFO b' b then e else HExpr.mkLam ty' b' bm
+    | .forallE _ _ ty b bm =>
+      let ty' := hAbstract1Go d k ty
+      let b' := hAbstract1Go d (k + 1) b
+      if hexprEqFO ty' ty && hexprEqFO b' b then e else HExpr.mkForallE ty' b' bm
     | .letE _ _ ty val b lm =>
-      HExpr.mkLetE (hAbstract1Go d k ty) (hAbstract1Go d k val) (hAbstract1Go d (k + 1) b) lm
-    | .proj _ _ s i sub => HExpr.mkProj s i (hAbstract1Go d k sub)
+      let ty' := hAbstract1Go d k ty
+      let val' := hAbstract1Go d k val
+      let b' := hAbstract1Go d (k + 1) b
+      if hexprEqFO ty' ty && hexprEqFO val' val && hexprEqFO b' b then e
+      else HExpr.mkLetE ty' val' b' lm
+    | .proj _ _ s i sub =>
+      let sub' := hAbstract1Go d k sub
+      if hexprEqFO sub' sub then e else HExpr.mkProj s i sub'
 
 @[inline] def hAbstract1 {md : Mode} (e : HExpr md) (d : Nat) (k : Nat := 0) : HExpr md :=
   if Nat.ble (HExpr.fvarBound e) d then e else hAbstract1Go d k e
 
-/-- O(1)-guarded `abstractRange` over `HExpr`. -/
+/-- O(1)-guarded `abstractRange` over `HExpr` with unchanged-child reuse. -/
 def hAbstractRangeGo {md : Mode} (d hi c : Nat) (e : HExpr md) : HExpr md :=
   if Nat.ble (HExpr.fvarBound e) d then e
   else
@@ -864,15 +882,27 @@ def hAbstractRangeGo {md : Mode} (d hi c : Nat) (e : HExpr md) : HExpr md :=
     | .sort _ _ _ => e
     | .const _ _ _ _ => e
     | .lit _ _ _ => e
-    | .app _ _ f a => HExpr.mkApp (hAbstractRangeGo d hi c f) (hAbstractRangeGo d hi c a)
+    | .app _ _ f a =>
+      let f' := hAbstractRangeGo d hi c f
+      let a' := hAbstractRangeGo d hi c a
+      if hexprEqFO f' f && hexprEqFO a' a then e else HExpr.mkApp f' a'
     | .lam _ _ ty b bm =>
-      HExpr.mkLam (hAbstractRangeGo d hi c ty) (hAbstractRangeGo d hi (c + 1) b) bm
+      let ty' := hAbstractRangeGo d hi c ty
+      let b' := hAbstractRangeGo d hi (c + 1) b
+      if hexprEqFO ty' ty && hexprEqFO b' b then e else HExpr.mkLam ty' b' bm
     | .forallE _ _ ty b bm =>
-      HExpr.mkForallE (hAbstractRangeGo d hi c ty) (hAbstractRangeGo d hi (c + 1) b) bm
+      let ty' := hAbstractRangeGo d hi c ty
+      let b' := hAbstractRangeGo d hi (c + 1) b
+      if hexprEqFO ty' ty && hexprEqFO b' b then e else HExpr.mkForallE ty' b' bm
     | .letE _ _ ty val b lm =>
-      HExpr.mkLetE (hAbstractRangeGo d hi c ty) (hAbstractRangeGo d hi c val)
-        (hAbstractRangeGo d hi (c + 1) b) lm
-    | .proj _ _ s i sub => HExpr.mkProj s i (hAbstractRangeGo d hi c sub)
+      let ty' := hAbstractRangeGo d hi c ty
+      let val' := hAbstractRangeGo d hi c val
+      let b' := hAbstractRangeGo d hi (c + 1) b
+      if hexprEqFO ty' ty && hexprEqFO val' val && hexprEqFO b' b then e
+      else HExpr.mkLetE ty' val' b' lm
+    | .proj _ _ s i sub =>
+      let sub' := hAbstractRangeGo d hi c sub
+      if hexprEqFO sub' sub then e else HExpr.mkProj s i sub'
 
 @[inline] def hAbstractRange {md : Mode} (e : HExpr md) (d k : Nat) (c : Nat := 0) : HExpr md :=
   if Nat.beq k 0 then e
@@ -880,7 +910,7 @@ def hAbstractRangeGo {md : Mode} (d hi c : Nat) (e : HExpr md) : HExpr md :=
   else if Nat.beq k 1 then hAbstract1Go d c e
   else hAbstractRangeGo d (d + k) c e
 
-/-- O(1)-guarded level-parameter instantiation over `HExpr`. -/
+/-- O(1)-guarded level-parameter instantiation over `HExpr` with unchanged-child reuse. -/
 def hInstLevelParamsGo {md : Mode} (ks : List LevelParam) (us : List Level)
     (e : HExpr md) : HExpr md :=
   if Nat.beq (HExpr.maxLP e) 0 then e
@@ -888,20 +918,40 @@ def hInstLevelParamsGo {md : Mode} (ks : List LevelParam) (us : List Level)
     match e with
     | .bvar _ _ _ => e
     | .lit _ _ _ => e
-    | .fvar _ _ idx ty => HExpr.mkFVar idx (hInstLevelParamsGo ks us ty)
-    | .sort _ _ u => HExpr.mkSort (levelSubstFO ks us u)
-    | .const _ _ n vs => HExpr.mkConst n (levelSubstListFO ks us vs)
-    | .app _ _ f a => HExpr.mkApp (hInstLevelParamsGo ks us f) (hInstLevelParamsGo ks us a)
+    | .fvar _ _ idx ty =>
+      let ty' := hInstLevelParamsGo ks us ty
+      if hexprEqFO ty' ty then e else HExpr.mkFVar idx ty'
+    | .sort _ _ u =>
+      let u' := levelSubstFO ks us u
+      if levelEqFO u' u then e else HExpr.mkSort u'
+    | .const _ _ n vs =>
+      let vs' := levelSubstListFO ks us vs
+      if levelListEqFO vs' vs then e else HExpr.mkConst n vs'
+    | .app _ _ f a =>
+      let f' := hInstLevelParamsGo ks us f
+      let a' := hInstLevelParamsGo ks us a
+      if hexprEqFO f' f && hexprEqFO a' a then e else HExpr.mkApp f' a'
     | .lam _ _ ty b bm =>
-      HExpr.mkLam (hInstLevelParamsGo ks us ty) (hInstLevelParamsGo ks us b)
-        { bm with pw := substPWFO ks us bm.pw }
+      let ty' := hInstLevelParamsGo ks us ty
+      let b' := hInstLevelParamsGo ks us b
+      let pw' := substPWFO ks us bm.pw
+      if hexprEqFO ty' ty && hexprEqFO b' b && pwEqFO pw' bm.pw then e
+      else HExpr.mkLam ty' b' { bm with pw := pw' }
     | .forallE _ _ ty b bm =>
-      HExpr.mkForallE (hInstLevelParamsGo ks us ty) (hInstLevelParamsGo ks us b)
-        { bm with pw := substPWFO ks us bm.pw }
+      let ty' := hInstLevelParamsGo ks us ty
+      let b' := hInstLevelParamsGo ks us b
+      let pw' := substPWFO ks us bm.pw
+      if hexprEqFO ty' ty && hexprEqFO b' b && pwEqFO pw' bm.pw then e
+      else HExpr.mkForallE ty' b' { bm with pw := pw' }
     | .letE _ _ ty val b lm =>
-      HExpr.mkLetE (hInstLevelParamsGo ks us ty) (hInstLevelParamsGo ks us val)
-        (hInstLevelParamsGo ks us b) lm
-    | .proj _ _ s i sub => HExpr.mkProj s i (hInstLevelParamsGo ks us sub)
+      let ty' := hInstLevelParamsGo ks us ty
+      let val' := hInstLevelParamsGo ks us val
+      let b' := hInstLevelParamsGo ks us b
+      if hexprEqFO ty' ty && hexprEqFO val' val && hexprEqFO b' b then e
+      else HExpr.mkLetE ty' val' b' lm
+    | .proj _ _ s i sub =>
+      let sub' := hInstLevelParamsGo ks us sub
+      if hexprEqFO sub' sub then e else HExpr.mkProj s i sub'
 
 @[inline] def hInstLevelParams {md : Mode} (ks : List LevelParam) (us : List Level)
     (e : HExpr md) : HExpr md :=
@@ -987,6 +1037,40 @@ def hCollectAppSpineRev {md : Mode} (e : HExpr md) : HAppSpineRev md :=
     match rest with
     | [] => xs
     | _ :: _ => xs.reverse
+
+/-- Tail-recursive indexed `Array` spine (arguments stored last-to-first). -/
+structure HAppSpineArr (md : Mode) where
+  fn : HExpr md
+  argsRev : Array (HExpr md)
+
+def hCollectAppSpineArrGo {md : Mode} (e : HExpr md) (acc : Array (HExpr md)) :
+    HAppSpineArr md :=
+  match e with
+  | .app _ _ f a => hCollectAppSpineArrGo f (acc.push a)
+  | _ => ⟨e, acc⟩
+
+@[inline] def hCollectAppSpineArr {md : Mode} (e : HExpr md) : HAppSpineArr md :=
+  match e with
+  | .app _ _ f a =>
+    match f with
+    | .app _ _ _ _ => hCollectAppSpineArrGo f ((Array.emptyWithCapacity 4).push a)
+    | _ => ⟨f, (Array.emptyWithCapacity 1).push a⟩
+  | _ => ⟨e, Array.emptyWithCapacity 0⟩
+
+/-- Convert the first `rem` elements of `argsRev` (`argsRev[0..rem)`) into a forward `List`. -/
+def hArrRevPrefixToList {md : Mode} (argsRev : Array (HExpr md)) :
+    Nat → Nat → List (HExpr md) → List (HExpr md)
+  | 0, _, acc => acc
+  | rem + 1, i, acc => hArrRevPrefixToList argsRev rem (i + 1) (argsRev.getD i HExpr.dummy :: acc)
+
+@[inline] def hArrRevToList {md : Mode} (argsRev : Array (HExpr md)) : List (HExpr md) :=
+  hArrRevPrefixToList argsRev argsRev.size 0 []
+
+/-- Drop the first `need` forward arguments (i.e. take the `argsRev.size - need` last-to-first entries)
+and return them in forward order without reversing the full spine. -/
+@[inline] def hArrRevDropFwdToList {md : Mode} (argsRev : Array (HExpr md)) (need : Nat) :
+    List (HExpr md) :=
+  hArrRevPrefixToList argsRev (argsRev.size - need) 0 []
 
 def hAllBVarClosed {md : Mode} : List (HExpr md) → Bool
   | [] => true
@@ -1453,6 +1537,12 @@ def empty {md : Mode} (pow2Cap : Nat := 8192) : ExprCache md :=
     ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
      vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
 
+/-- Reset `ExprCache` once `clk` exceeds `limit`, releasing dead `HExpr` references. -/
+@[inline] def maybeReset {md : Mode} (limit : UInt32) : ExprCache md → ExprCache md
+  | ⟨hs, ks, vs, m, clk⟩ =>
+    if Nat.blt limit.toNat clk.toNat then empty (m.toNat + 1)
+    else ⟨hs, ks, vs, m, clk⟩
+
 end ExprCache
 
 /-- Monomorphic hit result for `AnnotCache` and `SubstMemo` (zero `Option (Prod ...)` boxing). -/
@@ -1538,6 +1628,12 @@ def empty {md : Mode} (pow2Cap : Nat := 8192) : AnnotCache md :=
             else base + (clk &&& (3 : UInt32)).toNat
     ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
      vs.setIfInBounds idx v, fs.setIfInBounds idx fl, m, clk + (1 : UInt32)⟩
+
+/-- Reset `AnnotCache` once `clk` exceeds `limit`, releasing dead `HExpr` references. -/
+@[inline] def maybeReset {md : Mode} (limit : UInt32) : AnnotCache md → AnnotCache md
+  | ⟨hs, ks, vs, fs, m, clk⟩ =>
+    if Nat.blt limit.toNat clk.toNat then empty (m.toNat + 1)
+    else ⟨hs, ks, vs, fs, m, clk⟩
 
 end AnnotCache
 
@@ -1637,6 +1733,12 @@ def empty {md : Mode} (pow2Cap : Nat := 16384) : DefEqCache md :=
             else base + (clk &&& (3 : UInt32)).toNat
     ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx qa,
      kb.setIfInBounds idx qb, vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
+
+/-- Reset `DefEqCache` once `clk` exceeds `limit`, releasing dead `HExpr` references. -/
+@[inline] def maybeReset {md : Mode} (limit : UInt32) : DefEqCache md → DefEqCache md
+  | ⟨hs, ka, kb, vs, m, clk⟩ =>
+    if Nat.blt limit.toNat clk.toNat then empty (m.toNat + 1)
+    else ⟨hs, ka, kb, vs, m, clk⟩
 
 end DefEqCache
 
@@ -1810,7 +1912,7 @@ structure SubstMemo (md : Mode) where
 
 namespace SubstMemo
 
-def empty {md : Mode} (pow2Cap : Nat := 16384) : SubstMemo md :=
+def empty {md : Mode} (pow2Cap : Nat := 8192) : SubstMemo md :=
   let cap := if Nat.blt pow2Cap 16 then 16 else pow2Cap
   { epochs   := cfMkFillU32A cap (0 : UInt32)
     hashes   := cfMkFillU32B cap (0 : UInt32)
@@ -1821,17 +1923,17 @@ def empty {md : Mode} (pow2Cap : Nat := 16384) : SubstMemo md :=
     mask     := UInt32.ofNat (cap - 1)
     live     := (0 : UInt32) }
 
-/-- Advance epoch in O(1) (shrinks back to `32,768` after a giant walk; resets `epochs` on 32-bit wrap). -/
+/-- Advance epoch in O(1) (shrinks back to `8,192` after a giant walk; resets `epochs` on 32-bit wrap). -/
 @[inline] def bump {md : Mode} : SubstMemo md → SubstMemo md
   | ⟨eps, hs, offs, ks, vs, ep, m, _⟩ =>
-    if Nat.blt 16383 m.toNat then
-      { epochs := cfMkFillU32A 16384 (0 : UInt32)
-        hashes := cfMkFillU32B 16384 (0 : UInt32)
-        offsets := cfMkFillU32C 16384 (0 : UInt32)
-        keys := cfMkFillHExprA 16384
-        vals := cfMkFillHExprB 16384
+    if Nat.blt 8191 m.toNat then
+      { epochs := cfMkFillU32A 8192 (0 : UInt32)
+        hashes := cfMkFillU32B 8192 (0 : UInt32)
+        offsets := cfMkFillU32C 8192 (0 : UInt32)
+        keys := cfMkFillHExprA 8192
+        vals := cfMkFillHExprB 8192
         curEpoch := (1 : UInt32)
-        mask := (16383 : UInt32)
+        mask := (8191 : UInt32)
         live := (0 : UInt32) }
     else
       let ep' := ep + (1 : UInt32)
@@ -1932,7 +2034,7 @@ def setFlag {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat)
     match sm with
     | ⟨eps, hs, offs, ks, vs, ep, m, lv⟩ =>
       let cap := m.toNat + 1
-      if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 262144 then
+      if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 131072 then
         let newCap := cap * 2
         let dst0 : SubstMemo md :=
           { epochs   := cfMkFillU32A newCap (0 : UInt32)
@@ -2064,15 +2166,15 @@ def insertAt {md : Mode} (ic : InternCache md) (idx : Nat) (h : UInt32)
     ⟨res, ⟨hs.setIfInBounds idx h, vs.setIfInBounds idx res, m, clk⟩⟩
 
 /-- Linear-RC 4-way clock-evicting insert into a full `InternCache` bucket.
-Doubles + rehashes live entries once bucket overflows reach `cap / 32` (up to `2M` slots)
-so 99%+ of slices stay at L3-friendly `32K` while giant-DAG Mathlib declarations never
-thrash or evict live sub-DAGs. -/
+Doubles + rehashes live entries once bucket overflows reach `cap / 32` (capped at `524,288`
+slots) so 99%+ of slices stay L3-friendly while giant-DAG Mathlib declarations avoid
+thrashing without unbounded RSS growth. -/
 def insertClock {md : Mode} (ic : InternCache md) (base : Nat) (h : UInt32)
     (res : HExpr md) : HInternRes md :=
   match ic with
   | ⟨hs, vs, m, clk⟩ =>
     let cap := m.toNat + 1
-    if Nat.ble cap (clk.toNat * 32) && Nat.blt cap 2097152 then
+    if Nat.ble cap (clk.toNat * 32) && Nat.blt cap 524288 then
       let newCap := cap * 2
       let dst0 : InternCache md :=
         { hashes := cfMkFillU32B newCap (0 : UInt32)
@@ -2464,7 +2566,9 @@ def hInstListClosedMemoGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (e : HExp
 def hAbstract1MemoGo {md : Mode} (d k : Nat) (e : HExpr md)
     (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
   if Nat.ble (HExpr.fvarBound e) d then ⟨e, false, sm, ic⟩
-  else if hIsSmallMeta e.metaW then ⟨hAbstract1Go d k e, true, sm, ic⟩
+  else if hIsSmallMeta e.metaW then
+    let r := hAbstract1Go d k e
+    ⟨r, !hexprEqFO r e, sm, ic⟩
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨e, false, sm, ic⟩
@@ -2535,7 +2639,9 @@ def hAbstract1MemoGo {md : Mode} (d k : Nat) (e : HExpr md)
 def hAbstractRangeMemoGo {md : Mode} (d hi c : Nat) (e : HExpr md)
     (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
   if Nat.ble (HExpr.fvarBound e) d then ⟨e, false, sm, ic⟩
-  else if hIsSmallMeta e.metaW then ⟨hAbstractRangeGo d hi c e, true, sm, ic⟩
+  else if hIsSmallMeta e.metaW then
+    let r := hAbstractRangeGo d hi c e
+    ⟨r, !hexprEqFO r e, sm, ic⟩
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨e, false, sm, ic⟩
@@ -2608,7 +2714,9 @@ def hAbstractRangeMemoGo {md : Mode} (d hi c : Nat) (e : HExpr md)
 def hInstLevelParamsMemoGo {md : Mode} (ks : List LevelParam) (us : List Level)
     (e : HExpr md) (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
   if Nat.beq (HExpr.maxLP e) 0 then ⟨e, false, sm, ic⟩
-  else if hIsSmallMeta e.metaW then ⟨hInstLevelParamsGo ks us e, true, sm, ic⟩
+  else if hIsSmallMeta e.metaW then
+    let r := hInstLevelParamsGo ks us e
+    ⟨r, !hexprEqFO r e, sm, ic⟩
   else
     match e with
     | .bvar _ _ _ | .lit _ _ _ => ⟨e, false, sm, ic⟩
@@ -2806,8 +2914,8 @@ structure HSubstCacheRes (md : Mode) where
 
 namespace CheckCache
 
-def empty {md : Mode} (whnfCap : Nat := 32768) (inferCap : Nat := 65536)
-    (defeqCap : Nat := 65536) (constCap : Nat := 16384) : CheckCache md :=
+def empty {md : Mode} (whnfCap : Nat := 16384) (inferCap : Nat := 32768)
+    (defeqCap : Nat := 32768) (constCap : Nat := 8192) : CheckCache md :=
   { whnfCoreC := ExprCache.empty whnfCap
     whnfC     := ExprCache.empty whnfCap
     inferC    := ExprCache.empty inferCap
@@ -2818,11 +2926,11 @@ def empty {md : Mode} (whnfCap : Nat := 32768) (inferCap : Nat := 65536)
     constTyC  := ConstInstCache.empty constCap
     constValC := ConstInstCache.empty (if Nat.blt constCap 32 then constCap else constCap / 2)
     ruleBodyC := RuleBodyCache.empty (if Nat.blt constCap 32 then constCap else constCap / 4)
-    substM    := SubstMemo.empty (if Nat.blt inferCap 32 then inferCap else 16384)
+    substM    := SubstMemo.empty (if Nat.blt inferCap 32 then inferCap else 8192)
     internC   := InternCache.empty
       (if Nat.blt inferCap 512 then inferCap
-       else if Nat.blt inferCap 16384 then 4096
-       else 32768) }
+       else if Nat.blt inferCap 4096 then 4096
+       else 16384) }
 
 /-- Destructuring linear-RC cache updaters (drop outer `CheckCache` box BEFORE
 mutating inner `Array`s so `lean_array_fset` mutates in-place with RC=1, zero copy!). -/
@@ -2911,6 +3019,32 @@ def mkAppNGo {md : Mode} (f : HExpr md) : List (HExpr md) → InternCache md →
     match c with
     | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match mkAppNGo f args ic with
+      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+
+def mkAppNArrRevGo {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md)) :
+    Nat → InternCache md → HInternRes md
+  | 0, ic => ⟨f, ic⟩
+  | rem + 1, ic =>
+    match ic.internApp f (argsRev.getD rem HExpr.dummy) with
+    | ⟨fa, ic1⟩ => mkAppNArrRevGo fa argsRev rem ic1
+
+@[inline] def mkAppNArrRevC {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md))
+    (c : CheckCache md) : HSubstCacheRes md :=
+  if Nat.beq argsRev.size 0 then ⟨f, c⟩
+  else
+    match c with
+    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      match mkAppNArrRevGo f argsRev argsRev.size ic with
+      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+
+@[inline] def mkAppNArrRevDropC {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md))
+    (need : Nat) (c : CheckCache md) : HSubstCacheRes md :=
+  let rem := argsRev.size - need
+  if Nat.beq rem 0 then ⟨f, c⟩
+  else
+    match c with
+    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      match mkAppNArrRevGo f argsRev rem ic with
       | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 /-- Small-term O(1)-indexed array substitution (`fvs` stored outermost-first, i.e. reverse of `subsRev`). -/
