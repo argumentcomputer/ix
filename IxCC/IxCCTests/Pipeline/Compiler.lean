@@ -122,69 +122,39 @@ def closure (a : Assert) (t : Tools) (label : String) (ixe : FilePath)
       out := out.push s!"  {name} ({symbol}): {line}"
   return out
 
-/-- Exercise `--rc off`, `--rc auto`, and `--rc on` (including `check-cert` and
-`compile --cert` on rc-opt route certificates) on both a scalar K1 closure
-(`gcd` -> `.zeroRc`) and a heap RC closure (`reverseList` -> `.plainRc`). -/
-def rcCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
-  let gcdIxe := (benchIxe "gcd").toString
-  let gcdRoots ← rootArgsFor (benchIxe "gcd") ["entry"]
-  let gcdOffObj := t.work / "gcd.o"
-  let gcdAutoObj := t.work / "gcd.rc-auto.o"
-  let gcdAutoCert := t.work / "gcd.rc-auto.cert"
-  let code ← cli t (["compile", gcdIxe] ++ gcdRoots ++
-    ["--rc", "auto", "-o", gcdAutoObj.toString, "--emit-cert", gcdAutoCert.toString])
-  expectEq a code 0 "gcd --rc auto: compile exit code"
-  expect a ((← IO.FS.readBinFile gcdAutoObj) == (← IO.FS.readBinFile gcdOffObj))
-    "gcd --rc auto: object differs from default compile"
-  let gcdAutoCertBytes ← IO.FS.readBinFile gcdAutoCert
-  expect a (Recheck.Codec.routeOf? gcdAutoCertBytes == some .opt)
-    "gcd --rc auto: scalar closure should emit an opt route certificate"
-  let gcdOnObj := t.work / "gcd.rc-on.o"
-  let gcdOnCert := t.work / "gcd.rc-on.cert"
-  let code ← cli t (["compile", gcdIxe] ++ gcdRoots ++
-    ["--rc", "on", "-o", gcdOnObj.toString, "--emit-cert", gcdOnCert.toString])
-  expectEq a code 0 "gcd --rc on: compile exit code"
-  let gcdOnCertBytes ← IO.FS.readBinFile gcdOnCert
-  expect a (Recheck.Codec.routeOf? gcdOnCertBytes == some .rcOpt)
-    "gcd --rc on: should emit an rc-opt route certificate"
-  let code ← cli t (["check-cert", gcdIxe] ++ gcdRoots ++ ["--cert", gcdOnCert.toString])
-  expectEq a code 0 "gcd --rc on: check-cert exit code"
-  let gcdFromRcCertObj := t.work / "gcd.from-rc-cert.o"
-  let code ← cli t (["compile", gcdIxe] ++ gcdRoots ++
-    ["--cert", gcdOnCert.toString, "-o", gcdFromRcCertObj.toString])
-  expectEq a code 0 "gcd --rc on: compile --cert exit code"
-  expect a ((← IO.FS.readBinFile gcdFromRcCertObj) == (← IO.FS.readBinFile gcdOnObj))
-    "gcd --rc on: compile --cert wrote a different object"
-  -- Heap RC closure (`reverseList`): `--rc auto` selects `.plainRc` and matches `--rc on`
-  let rcIxe := "fixtures/rc/real-source/anonymous.ixe"
-  let rcRoot := "IxCCTests.Own.H0.reverseList"
-  let rcRoots ← rootArgsFor rcIxe [rcRoot]
-  let revAutoObj := t.work / "reverseList.rc-auto.o"
-  let revAutoCert := t.work / "reverseList.rc-auto.cert"
-  let code ← cli t (["compile", rcIxe] ++ rcRoots ++
-    ["--rc", "auto", "--uncertified", "-o", revAutoObj.toString, "--emit-cert", revAutoCert.toString])
-  expectEq a code 0 "reverseList --rc auto: compile exit code"
-  let revAutoCertBytes ← IO.FS.readBinFile revAutoCert
-  expect a (Recheck.Codec.routeOf? revAutoCertBytes == some .rcOpt)
-    "reverseList --rc auto: heap closure should emit an rc-opt route certificate"
-  let revOnObj := t.work / "reverseList.rc-on.o"
-  let revOnCert := t.work / "reverseList.rc-on.cert"
-  let code ← cli t (["compile", rcIxe] ++ rcRoots ++
-    ["--rc", "on", "--uncertified", "-o", revOnObj.toString, "--emit-cert", revOnCert.toString])
-  expectEq a code 0 "reverseList --rc on: compile exit code"
-  expect a ((← IO.FS.readBinFile revAutoObj) == (← IO.FS.readBinFile revOnObj))
-    "reverseList: --rc auto and --rc on objects differ"
-  expect a (revAutoCertBytes == (← IO.FS.readBinFile revOnCert))
-    "reverseList: --rc auto and --rc on certificates differ"
-  let code ← cli t (["check-cert", rcIxe] ++ rcRoots ++ ["--cert", revAutoCert.toString])
-  expectEq a code 0 "reverseList --rc auto: check-cert exit code"
-  let revFromCertObj := t.work / "reverseList.from-rc-cert.o"
-  let code ← cli t (["compile", rcIxe] ++ rcRoots ++
-    ["--uncertified", "--cert", revAutoCert.toString, "-o", revFromCertObj.toString])
-  expectEq a code 0 "reverseList --rc auto: compile --cert exit code"
-  expect a ((← IO.FS.readBinFile revFromCertObj) == (← IO.FS.readBinFile revAutoObj))
-    "reverseList --rc auto: compile --cert wrote a different object"
-  return #["--rc auto/on: gcd selects zeroRc (opt route), reverseList selects plainRc (rc-opt route); check-cert and compile --cert agree"]
+/-- Exercise `compile`, `check-cert`, and `compile --cert` on a `NatLib`-free closure through the
+unified counted-cells CLI (and optionally execute the Mode `0x03` executable natively). -/
+def cellsClosure (a : Assert) (t : Tools) (label : String) (ixe : FilePath)
+    (extraFlags : List String := []) (nativeCase : Option (List String × String) := none) :
+    IO (Array String) := do
+  let obj := t.work / s!"{label}.o"
+  let cert := t.work / s!"{label}.cert"
+  let (code, ms) ← timed (cli t (["compile", ixe.toString] ++ extraFlags ++
+    ["-o", obj.toString, "--emit-cert", cert.toString]))
+  expectEq a code 0 s!"{label}: compile exit code"
+  let object ← IO.FS.readBinFile obj
+  let certBytes ← IO.FS.readBinFile cert
+  let expectedRoute := if extraFlags.contains "--no-opt" then Recheck.Codec.CellsRoute.cells else .cellsOpt
+  expect a (Recheck.Codec.cellsRouteOf? certBytes == some expectedRoute)
+    s!"{label}: expected {expectedRoute.render} certificate route"
+  let code ← cli t ["check-cert", ixe.toString, "--cert", cert.toString]
+  expectEq a code 0 s!"{label}: check-cert exit code"
+  let obj2 := t.work / s!"{label}.from-cert.o"
+  let code ← cli t ["compile", ixe.toString, "--cert", cert.toString, "-o", obj2.toString]
+  expectEq a code 0 s!"{label}: compile --cert exit code"
+  expect a ((← IO.FS.readBinFile obj2) == object) s!"{label}: compile --cert wrote a different object"
+  let mut out := #[s!"{label}: compiled in {ms} ms, \
+    object {object.size} bytes, certificate {certBytes.size} bytes ({expectedRoute.render}); \
+    check-cert and compile --cert agree"]
+  if let (some _, some (args, want)) := (t.native, nativeCase) then
+    let exe := t.work / s!"{label}.exe"
+    let code ← cli t (["compile", ixe.toString] ++ extraFlags ++ ["--exe", exe.toString, "--embed-cert"])
+    expectEq a code 0 s!"{label}: compile --exe --embed-cert exit code"
+    let r ← IO.Process.output { cmd := exe.toString, args := args.toArray }
+    expectEq a r.exitCode 0 s!"{label} {args}: native exe exit code ({r.stderr})"
+    expectEq a r.stdout (want ++ "\n") s!"{label} {args}: native exe output"
+    out := out.push s!"  native Mode 0x03 {args} = {want}"
+  return out
 
 /-- Run the CLI capturing stdout/stderr and exit code (in process or via binary). -/
 private def cliCapture (t : Tools) (args : List String) : IO (UInt32 × String) := do
@@ -196,6 +166,45 @@ private def cliCapture (t : Tools) (args : List String) : IO (UInt32 × String) 
     let r ← IO.Process.output { cmd := b.toString, args := args.toArray }
     pure (r.exitCode, r.stdout ++ r.stderr)
 
+/-- Exercise `--rc auto` and `--rc on` (and confirm `--rc off` exits 2) on `IN3P.ixe` through the
+unified counted-cells CLI, verifying `cellsOpt` route certs, `check-cert`, and `compile --cert`. -/
+def rcCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
+  let in3Ixe := "fixtures/annotations/IN3P.ixe"
+  let defObj := t.work / "in3p.o"
+  let autoObj := t.work / "in3p.rc-auto.o"
+  let autoCert := t.work / "in3p.rc-auto.cert"
+  let code ← cli t ["compile", in3Ixe, "--rc", "auto",
+    "-o", autoObj.toString, "--emit-cert", autoCert.toString]
+  expectEq a code 0 "IN3P --rc auto: compile exit code"
+  expect a ((← IO.FS.readBinFile autoObj) == (← IO.FS.readBinFile defObj))
+    "IN3P --rc auto: object differs from default compile"
+  let autoCertBytes ← IO.FS.readBinFile autoCert
+  expect a (Recheck.Codec.cellsRouteOf? autoCertBytes == some .cellsOpt)
+    "IN3P --rc auto: should emit a cells-opt route certificate"
+  let onObj := t.work / "in3p.rc-on.o"
+  let onCert := t.work / "in3p.rc-on.cert"
+  let code ← cli t ["compile", in3Ixe, "--rc", "on",
+    "-o", onObj.toString, "--emit-cert", onCert.toString]
+  expectEq a code 0 "IN3P --rc on: compile exit code"
+  expect a ((← IO.FS.readBinFile onObj) == (← IO.FS.readBinFile autoObj))
+    "IN3P --rc on: object differs from --rc auto"
+  let onCertBytes ← IO.FS.readBinFile onCert
+  expect a (Recheck.Codec.cellsRouteOf? onCertBytes == some .cellsOpt)
+    "IN3P --rc on: should emit a cells-opt route certificate"
+  let code ← cli t ["check-cert", in3Ixe, "--cert", onCert.toString]
+  expectEq a code 0 "IN3P --rc on: check-cert exit code"
+  let fromCertObj := t.work / "in3p.from-rc-cert.o"
+  let code ← cli t ["compile", in3Ixe, "--cert", onCert.toString, "-o", fromCertObj.toString]
+  expectEq a code 0 "IN3P --rc on: compile --cert exit code"
+  expect a ((← IO.FS.readBinFile fromCertObj) == (← IO.FS.readBinFile onObj))
+    "IN3P --rc on: compile --cert wrote a different object"
+  let (offCode, offMsg) ← cliCapture t ["compile", in3Ixe, "--rc", "off",
+    "-o", (t.work / "in3p.rc-off.o").toString]
+  expectEq a offCode 2 "IN3P --rc off: exit code"
+  expect a ((offMsg.splitOn "--rc off has been removed").length > 1)
+    s!"IN3P --rc off: unexpected message: {offMsg}"
+  return #["--rc auto/on: IN3P emits cells-opt route certs, check-cert and compile --cert agree; --rc off exits 2"]
+
 /-- Read the `(address, name?)` root pairs recorded for a fixture `.ixe` (from `corpus.json`
 or `anonFixtureRoots`). -/
 private def fixtureRootAddrs (ixe : FilePath) : IO (Array (IxCC.Ixon.Address × Option String)) := do
@@ -205,127 +214,92 @@ private def fixtureRootAddrs (ixe : FilePath) : IO (Array (IxCC.Ixon.Address × 
     | .ok (.byAddr a n?) => pure (a, n?)
     | _ => throw (IO.userError s!"{ixe}: expected NAME=HEX root spec, got {s}")
 
-/-- End-to-end auto-hints CLI parity & edge-case tests (no `--equations` sidecar):
-byte-identical `.o` across all `bench-k1` closures, `k1.ixe`, `--rc on/auto`, `--opt`,
-named `.ixe` (`--root entry` and default root), bare `<64-hex>` (`cx_root0`), `check-cert`,
-`--exe --embed-cert` + `verify-exe`, `--stats`, and negative error cases. -/
+/-- `needle` occurs in `hay`. -/
+private def hasBytes (hay needle : ByteArray) : Bool := Id.run do
+  if needle.size == 0 then return true
+  if hay.size < needle.size then return false
+  for i in [0:hay.size - needle.size + 1] do
+    if (hay.extract i (i + needle.size)) == needle then return true
+  return false
+
+/-- End-to-end auto-hints CLI parity & edge-case tests on `NatLib`-free closures (`IN3P`, `IN3`,
+`UB3`) through the unified counted-cells CLI: bare `<64-hex>`, named `.ixe` (`--root entry` and
+default root), `--no-opt` vs `--opt`, `--rc on/auto`, `--exe --embed-cert` + `verify-exe`, and
+negative exit-2 cases. -/
 def autoHintsCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
-  let mut out := #[]
-  -- 1. All bench-k1 closures: auto-hints compile + --stats + check-cert
-  for name in benchNames do
-    let rs ← fixtureRootAddrs (benchIxe name)
-    let some (entryAddr, _) := rs[0]? | throw (IO.userError s!"{name}: missing recorded root")
-    let autoObj := t.work / s!"{name}.auto.o"
-    let autoCert := t.work / s!"{name}.auto.cert"
-    let lvlFlags := if name == "sum-loop" then ["--shape-only"] else []
-    let (code, statsOut) ← cliCapture t (["compile", (benchIxe name).toString,
-      "--root", s!"entry={entryAddr}", "-o", autoObj.toString,
-      "--emit-cert", autoCert.toString, "--stats"] ++ lvlFlags)
-    expectEq a code 0 s!"{name} auto-hints: compile exit code ({statsOut})"
-    expect a ((statsOut.splitOn "auto-hints:").length > 1)
-      s!"{name} auto-hints: --stats missing 'auto-hints:' line"
-    expect a ((← IO.FS.readBinFile autoObj) == (← IO.FS.readBinFile (t.work / s!"{name}.o")))
-      s!"{name} auto-hints: object differs from primary object"
-    -- check-cert without --equations
-    let (cc, ccOut) ← cliCapture t ["check-cert", (benchIxe name).toString,
-      "--root", s!"entry={entryAddr}", "--cert", autoCert.toString]
-    expectEq a cc 0 s!"{name} auto-hints: check-cert exit code ({ccOut})"
-  -- 2. Multi-root k1.ixe without --equations -> byte-identical to k1.o
-  let k1SideRoots ← fixtureRootAddrs k1Ixe
-  let mut k1AutoRootArgs : List String := []
-  for (rName, _) in k1Roots do
-    let some (addr, _) := k1SideRoots.find? (·.2 == some rName)
-      | throw (IO.userError s!"k1: missing root {rName}")
-    k1AutoRootArgs := k1AutoRootArgs ++ ["--root", s!"{rName}={addr}"]
-  let k1AutoObj := t.work / "k1.auto.o"
-  let (code, k1Out) ← cliCapture t (["compile", k1Ixe.toString, "--shape-only"] ++ k1AutoRootArgs ++ ["-o", k1AutoObj.toString])
-  expectEq a code 0 s!"k1 auto-hints: compile exit code ({k1Out})"
-  expect a ((← IO.FS.readBinFile k1AutoObj) == (← IO.FS.readBinFile (t.work / "k1.o")))
-    "k1 auto-hints: multi-root object differs from primary object"
-  -- 3. Bare 64-hex address exports cx_root0
-  let fibRoots ← fixtureRootAddrs (benchIxe "fib")
-  let some (fibAddr, _) := fibRoots[0]? | throw (IO.userError "fib: missing root")
-  let bareObj := t.work / "fib.bare.o"
-  let bareSig := t.work / "fib.bare.sig.json"
-  let (code, bareOut) ← cliCapture t ["compile", (benchIxe "fib").toString,
-    "--root", toString fibAddr, "-o", bareObj.toString, "--signatures", bareSig.toString]
-  expectEq a code 0 s!"fib bare-hex auto-hints: compile exit code ({bareOut})"
-  let bareSigs ← readSignatures bareSig
-  expect a (bareSigs.head?.map (fun (_, sym, _, _, _) => sym) == some "cx_root0")
-    s!"fib bare-hex: expected cx_root0, got {bareSigs}"
-  -- 4. Named .ixe: bare --root entry AND omitted --root default to entry, byte-identical to fib.o
-  let fibBytes ← IO.FS.readBinFile (benchIxe "fib")
-  let namedBytes ← IO.ofExcept (IxCCTests.Src.AutoHints.withNamedMetadata fibBytes [("entry", fibAddr)])
-  let namedIxe := t.work / "fib-named.ixe"
+  let in3pPath : FilePath := "fixtures/annotations/IN3P.ixe"
+  let in3pIxe := in3pPath.toString
+  let in3pInp ← ingressFile in3pPath []
+  let some (in3pAddr, _) := in3pInp.program.roots.head?
+    | throw (IO.userError "IN3P: missing recorded root")
+  let refObj ← IO.FS.readBinFile (t.work / "in3p.o")
+  -- 1. Bare 64-hex address exports cx_root0; explicit NAME=HEX matches primary in3p.o byte-identically
+  let bareObj := t.work / "in3p.bare.o"
+  let bareCert := t.work / "in3p.bare.cert"
+  let (code, bareOut) ← cliCapture t ["compile", in3pIxe,
+    "--root", toString in3pAddr, "-o", bareObj.toString, "--emit-cert", bareCert.toString]
+  expectEq a code 0 s!"IN3P bare-hex auto-hints: compile exit code ({bareOut})"
+  expect a (hasBytes (← IO.FS.readBinFile bareObj) "cx_root0".toUTF8)
+    "IN3P bare-hex: expected cx_root0 symbol in object"
+  let (cc, ccOut) ← cliCapture t ["check-cert", in3pIxe,
+    "--root", toString in3pAddr, "--cert", bareCert.toString]
+  expectEq a cc 0 s!"IN3P bare-hex auto-hints: check-cert exit code ({ccOut})"
+  let explicitObj := t.work / "in3p.explicit.o"
+  let (code, expOut) ← cliCapture t ["compile", in3pIxe,
+    "--root", s!"entry={in3pAddr}", "-o", explicitObj.toString]
+  expectEq a code 0 s!"IN3P NAME=HEX auto-hints: compile exit code ({expOut})"
+  expect a ((← IO.FS.readBinFile explicitObj) == refObj)
+    "IN3P NAME=HEX: object differs from primary in3p.o"
+  -- 2. Named .ixe: bare --root entry AND omitted --root default to entry, byte-identical to in3p.o
+  let in3pBytes ← IO.FS.readBinFile in3pPath
+  let namedBytes ← IO.ofExcept (IxCCTests.Src.AutoHints.withNamedMetadata in3pBytes [("entry", in3pAddr)])
+  let namedIxe := t.work / "in3p-named.ixe"
   IO.FS.writeBinFile namedIxe namedBytes
-  let namedObj1 := t.work / "fib-named-explicit.o"
-  let namedObj2 := t.work / "fib-named-default.o"
+  let namedObj1 := t.work / "in3p-named-explicit.o"
+  let namedObj2 := t.work / "in3p-named-default.o"
   let (c1, o1) ← cliCapture t ["compile", namedIxe.toString, "--root", "entry", "-o", namedObj1.toString]
-  expectEq a c1 0 s!"named fib --root entry: exit code ({o1})"
-  expect a ((← IO.FS.readBinFile namedObj1) == (← IO.FS.readBinFile (t.work / "fib.o")))
-    "named fib --root entry: object differs from primary fib.o"
+  expectEq a c1 0 s!"named IN3P --root entry: exit code ({o1})"
+  expect a ((← IO.FS.readBinFile namedObj1) == refObj)
+    "named IN3P --root entry: object differs from primary in3p.o"
   let (c2, o2) ← cliCapture t ["compile", namedIxe.toString, "-o", namedObj2.toString]
-  expectEq a c2 0 s!"named fib default root: exit code ({o2})"
-  expect a ((← IO.FS.readBinFile namedObj2) == (← IO.FS.readBinFile (t.work / "fib.o")))
-    "named fib default root: object differs from primary fib.o"
-  -- 5. certified --opt --shape-only via auto-hints -> matches OptReplay.compileOpt
-  let fibInp ← benchInput "fib"
-  let (_, fibOptExpected) ← IO.ofExcept ((OptReplay.compileOpt (Config.forInput {} fibInp) fibInp).mapError (·.render))
-  let fibOptAuto := t.work / "fib.opt.auto.o"
-  let (cOptAuto, _) ← cliCapture t ["compile", (benchIxe "fib").toString,
-    "--root", s!"entry={fibAddr}", "--opt", "--shape-only", "-o", fibOptAuto.toString]
-  expectEq a cOptAuto 0 "fib --opt --shape-only auto-hints"
-  expect a ((← IO.FS.readBinFile fibOptAuto) == fibOptExpected.object)
-    "fib --opt auto-hints: object differs from OptReplay.compileOpt"
-  -- 6. --rc on and --rc auto without --equations on reverseList
-  let rcIxe := "fixtures/rc/real-source/anonymous.ixe"
-  let rcRoot := "IxCCTests.Own.H0.reverseList"
-  let rcSideRoots ← fixtureRootAddrs ⟨rcIxe⟩
-  let some (rcAddr, _) := rcSideRoots.find? (fun p => p.2 == some rcRoot)
-    | throw (IO.userError "reverseList: missing recorded root")
-  let revAutoOn := t.work / "reverseList.auto.rc-on.o"
-  let revAutoAuto := t.work / "reverseList.auto.rc-auto.o"
-  let (cRcOn, oRcOn) ← cliCapture t ["compile", rcIxe, "--root", s!"{rcRoot}={rcAddr}",
-    "--rc", "on", "--uncertified", "-o", revAutoOn.toString]
-  expectEq a cRcOn 0 s!"reverseList auto-hints --rc on: exit code ({oRcOn})"
-  expect a ((← IO.FS.readBinFile revAutoOn) == (← IO.FS.readBinFile (t.work / "reverseList.rc-on.o")))
-    "reverseList auto-hints --rc on: object differs"
-  let (cRcAuto, oRcAuto) ← cliCapture t ["compile", rcIxe, "--root", s!"{rcRoot}={rcAddr}",
-    "--rc", "auto", "--uncertified", "-o", revAutoAuto.toString]
-  expectEq a cRcAuto 0 s!"reverseList auto-hints --rc auto: exit code ({oRcAuto})"
-  expect a ((← IO.FS.readBinFile revAutoAuto) == (← IO.FS.readBinFile (t.work / "reverseList.rc-auto.o")))
-    "reverseList auto-hints --rc auto: object differs"
-  -- 7. --exe --embed-cert + verify-exe WITHOUT --equations
-  let fibExe := t.work / "fib.auto.exe"
-  let (cExe, oExe) ← cliCapture t ["compile", (benchIxe "fib").toString,
-    "--root", s!"entry={fibAddr}", "--exe", fibExe.toString, "--embed-cert"]
-  expectEq a cExe 0 s!"fib auto-hints --exe --embed-cert: exit code ({oExe})"
-  let (cVer, oVer) ← cliCapture t ["verify-exe", fibExe.toString]
-  expectEq a cVer 0 s!"fib auto-hints verify-exe: exit code ({oVer})"
-  -- 8. Negative tests without --equations
+  expectEq a c2 0 s!"named IN3P default root: exit code ({o2})"
+  expect a ((← IO.FS.readBinFile namedObj2) == refObj)
+    "named IN3P default root: object differs from primary in3p.o"
+  -- 3. --no-opt via explicit NAME=HEX matches in3p-noopt.o
+  let noOptObj := t.work / "in3p.named-noopt.o"
+  let (cNoOpt, oNoOpt) ← cliCapture t ["compile", in3pIxe,
+    "--root", s!"entry={in3pAddr}", "--no-opt", "-o", noOptObj.toString]
+  expectEq a cNoOpt 0 s!"IN3P --no-opt NAME=HEX: exit code ({oNoOpt})"
+  expect a ((← IO.FS.readBinFile noOptObj) == (← IO.FS.readBinFile (t.work / "in3p-noopt.o")))
+    "IN3P --no-opt NAME=HEX: object differs from in3p-noopt.o"
+  -- 4. Mode 0x03 --exe --embed-cert + verify-exe
+  let in3pExe := t.work / "in3p.auto.exe"
+  let (cExe, oExe) ← cliCapture t ["compile", in3pIxe,
+    "--root", s!"entry={in3pAddr}", "--exe", in3pExe.toString, "--embed-cert"]
+  expectEq a cExe 0 s!"IN3P auto-hints --exe --embed-cert: exit code ({oExe})"
+  let (cVer, oVer) ← cliCapture t ["verify-exe", in3pExe.toString]
+  expectEq a cVer 0 s!"IN3P auto-hints verify-exe: exit code ({oVer})"
+  -- 5. Negative tests (anonymous fib.ixe + malformed/absent root specs -> exit 2)
   let absentHex := toString (IxCC.Ixon.Address.replicate 0)
   for (lbl, args) in [
     ("anon bare name", ["compile", (benchIxe "fib").toString, "--root", "entry", "-o", (t.work / "bad1.o").toString]),
-    ("invalid hex", ["compile", (benchIxe "fib").toString, "--root", "entry=not-valid-hex", "-o", (t.work / "bad2.o").toString]),
-    ("0x prefix", ["compile", (benchIxe "fib").toString, "--root", s!"0x{fibAddr}", "-o", (t.work / "bad3.o").toString]),
-    ("absent addr", ["compile", (benchIxe "fib").toString, "--root", s!"entry={absentHex}", "-o", (t.work / "bad4.o").toString]),
+    ("invalid hex", ["compile", in3pIxe, "--root", "entry=not-valid-hex", "-o", (t.work / "bad2.o").toString]),
+    ("0x prefix", ["compile", in3pIxe, "--root", s!"0x{in3pAddr}", "-o", (t.work / "bad3.o").toString]),
+    ("absent addr", ["compile", in3pIxe, "--root", s!"entry={absentHex}", "-o", (t.work / "bad4.o").toString]),
     ("anon no root", ["compile", (benchIxe "fib").toString, "-o", (t.work / "bad5.o").toString])
   ] do
     let (badCode, _) ← cliCapture t args
-    -- each `--root` names nothing in the closure (`cli.root`): a usage error
     expectEq a badCode 2 s!"auto-hints negative ({lbl}) should exit 2"
-  out := out.push "auto-hints CLI: byte-identical .o on all 5 bench-k1 + k1.ixe + --uncertified --opt + --rc on/auto + named .ixe (explicit/default) + bare hex (cx_root0) + --exe --embed-cert/verify-exe + 5 negative controls (exit 2)"
-  return out
+  return #["auto-hints CLI: byte-identical .o on IN3P (bare hex, named explicit/default, --no-opt) + --exe --embed-cert/verify-exe + 5 negative controls (exit 2)"]
 
-/-- Every bench-k1 closure, and `k1.ixe` with its five roots; each compile
-runs the certified kernel's acceptance at ingress (about a second and a half
-on the largest closures). -/
+/-- Unified counted-cells CLI on `NatLib`-free closures (`IN3P`, `IN3`, `UB3`), `--rc auto/on`,
+and auto-hints parity. -/
 def commandLine (a : Assert) (t : Tools) : IO (Array String) := do
   let mut out := #[]
-  for name in benchNames do
-    let lvlFlags := if name == "sum-loop" then ["--shape-only"] else []
-    out := out ++ (← closure a t name (benchIxe name) [("entry", name)] lvlFlags)
-  out := out ++ (← closure a t "k1" k1Ixe k1Roots ["--shape-only"])
+  out := out ++ (← cellsClosure a t "in3p" "fixtures/annotations/IN3P.ixe" [] (some (["7"], "67")))
+  out := out ++ (← cellsClosure a t "in3p-noopt" "fixtures/annotations/IN3P.ixe" ["--no-opt"])
+  out := out ++ (← cellsClosure a t "in3" "fixtures/annotations/IN3.ixe")
+  out := out ++ (← cellsClosure a t "ub3" "fixtures/annotations/UB3.ixe")
   out := out ++ (← rcCommandLine a t)
   out := out ++ (← autoHintsCommandLine a t)
   return out
@@ -708,14 +682,6 @@ def declines (a : Assert) (t : Tools) : IO (Array String) := do
 
 /-! ## Failing closed -/
 
-/-- `needle` occurs in `hay`. -/
-private def hasBytes (hay needle : ByteArray) : Bool := Id.run do
-  if needle.size == 0 then return true
-  if hay.size < needle.size then return false
-  for i in [0:hay.size - needle.size + 1] do
-    if (hay.extract i (i + needle.size)) == needle then return true
-  return false
-
 /-- An object's provenance note: its descriptor and its lowering and pass-policy words. -/
 private def notePolicy (object : ByteArray) : Option (ByteArray × Nat × Nat) := do
   let v ← IxCC.X86.ELFRead.parse object
@@ -1004,9 +970,11 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let w := t.work / "failclosed"
   IO.FS.createDirAll w
   let has := fun (s needle : String) => (s.splitOn needle).length > 1
-  let fibIxe := (benchIxe "fib").toString
-  let fibRoots ← rootArgsFor (benchIxe "fib") ["entry"]
-  let fib := [fibIxe] ++ fibRoots
+  let in3pPath : FilePath := "fixtures/annotations/IN3P.ixe"
+  let in3pIxe := in3pPath.toString
+  let in3Path : FilePath := "fixtures/annotations/IN3.ixe"
+  let in3Ixe := in3Path.toString
+  let in3p := [in3pIxe]
   let stale := fun (fs : List FilePath) => fs.forM fun f => IO.FS.writeFile f "stale"
   let noneLeft := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
     expect a (!(← f.pathExists)) s!"{label}: {f} is left behind"
@@ -1014,153 +982,135 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     let ok ← if ← f.pathExists then pure ((← IO.FS.readBinFile f) == "stale".toUTF8) else pure false
     expect a ok s!"{label}: pre-existing {f} was deleted or modified on failure"
   let mut out := #[]
-  -- A. certification levels: `--grounded` by default with and without `--opt`; `--grounded`
-  -- fails closed on `--machine`; `--bignat` is an unknown option
+  -- A. retired flags & certification levels: grounded Mode 0x03 by default with and without `--opt`
   for (flags, needle) in [
-      (["--opt", "--grounded", "--machine", "--exe", (w / "refused.exe").toString], "refuses --machine"),
+      (["--machine"], "--machine has been removed"),
       (["--bignat"], "unknown option --bignat"),
+      (["--shape-only"], "shape-only mode has been removed"),
+      (["--rc", "off"], "--rc off has been removed"),
+      (["--cert-mode", "02"], "--cert-mode has been removed"),
+      (["--check-ct"], "unknown option --check-ct"),
+      (["--split-recheck"], "unknown option --split-recheck"),
       (["--certified", "--uncertified"], "conflicting")] do
     let obj := w / "refused.o"
-    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["-o", obj.toString])
+    let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ flags ++ ["-o", obj.toString])
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
-  -- `thread-exe` is refused; `--check-ct` / `--split-recheck` need `--experimental`
+  -- `thread-exe` is refused
   for args in [["thread-exe", "--obj", (w / "worker.o").toString, "-o", (w / "t.elf").toString],
       ["thread-exe", "verify", (w / "t.elf").toString], ["threads", "--help"]] do
     let (code, msg) ← cliCapture t args
     expectEq a code 2 s!"{args}: exit code ({msg})"
     expect a (has msg "thread-exe is not available") s!"{args}: the refusal does not say why: {msg}"
     expect a (!(← (w / "t.elf").pathExists)) s!"{args}: wrote an executable"
-  for flag in ["--check-ct", "--split-recheck"] do
-    let obj := w / "experimental.o"
-    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ [flag, "-o", obj.toString])
-    expectEq a code 2 s!"{flag} without --experimental: exit code"
-    expect a (has msg "pass --experimental") s!"{flag} without --experimental: {msg}"
-    noneLeft s!"{flag}" [obj]
-    -- fib branches on its argument, so `--check-ct` rejects it (exit 3); either way the run says
-    -- the result is advisory
-    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--experimental", flag, "-o", obj.toString])
-    expectEq a code (if flag == "--check-ct" then 3 else 0) s!"{flag} --experimental: exit code ({msg})"
-    expect a (has msg "advisory and not covered") s!"{flag} --experimental must say it is advisory: {msg}"
-  for (label, flags) in [("zero-RC", ["--opt", "--grounded"]), ("plain-RC", ["--opt", "--grounded", "--rc", "on"])] do
-    let gOptExe := w / "fib.opt.grounded.exe"
-    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["--exe", gOptExe.toString, "--embed-cert"])
-    expectEq a code 0 s!"fib {flags} ({label}): exit code ({msg})"
-    expect a (has msg "certification: grounded") s!"fib {flags}: status line must state grounded: {msg}"
+  for (label, flags) in [("default", ["--opt", "--grounded"]), ("rc-on", ["--opt", "--grounded", "--rc", "on"])] do
+    let gOptExe := w / s!"in3p.opt.{label}.exe"
+    let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ flags ++ ["--exe", gOptExe.toString, "--embed-cert"])
+    expectEq a code 0 s!"IN3P {flags} ({label}): exit code ({msg})"
+    expect a (has msg "certification: grounded" && has msg "mode 0x03")
+      s!"IN3P {flags}: status line must state grounded Mode 0x03: {msg}"
     let (code, msg) ← cliCapture t ["verify-exe", gOptExe.toString, "--grounded"]
-    expectEq a code 0 s!"fib {flags} verify-exe --grounded: exit code ({msg})"
-  let certObj := w / "fib.noopt.o"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--no-opt", "-o", certObj.toString])
-  expectEq a code 0 s!"fib --no-opt (default grounded): exit code ({msg})"
-  expect a (has msg "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level")
-    s!"fib --no-opt: a scalar object states its object-level grounding: {msg}"
-  expect a (!has msg "uncertified") s!"fib --no-opt: a certified compile printed an uncertified line: {msg}"
-  let optObj := w / "fib.opt.o"
-  let optExe := w / "fib.opt.exe"
-  let optCert := w / "fib.opt.cert"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", optObj.toString,
+    expectEq a code 0 s!"IN3P {flags} verify-exe --grounded: exit code ({msg})"
+  let certObj := w / "in3p.noopt.o"
+  let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ ["--no-opt", "-o", certObj.toString])
+  expectEq a code 0 s!"IN3P --no-opt (default grounded): exit code ({msg})"
+  expect a (has msg "certification: grounded (counted-cells cells; direct object-level:" &&
+      has msg "not Tier1/Tier2")
+    s!"IN3P --no-opt: expected grounded counted-cells cells line: {msg}"
+  expect a (!has msg "uncertified") s!"IN3P --no-opt: a certified compile printed an uncertified line: {msg}"
+  let optObj := w / "in3p.opt.o"
+  let optExe := w / "in3p.opt.exe"
+  let optCert := w / "in3p.opt.cert"
+  let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ ["-o", optObj.toString,
     "--exe", optExe.toString, "--embed-cert", "--emit-cert", optCert.toString])
-  expectEq a code 0 s!"fib (default opt, default grounded) --embed-cert: exit code ({msg})"
-  expect a (!has msg "uncertified") s!"fib (default opt): certified compile printed uncertified line: {msg}"
-  expect a (has msg "certification: grounded" && !has msg "grounding not run")
-    s!"fib (default opt): status line must state grounded: {msg}"
-  let (chkCode, chkMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", optCert.toString])
-  expectEq a chkCode 0 s!"fib (default opt) check-cert: exit code ({chkMsg})"
+  expectEq a code 0 s!"IN3P (default opt, default grounded) --embed-cert: exit code ({msg})"
+  expect a (!has msg "uncertified") s!"IN3P (default opt): certified compile printed uncertified line: {msg}"
+  expect a (has msg "certification: grounded" && has msg "mode 0x03")
+    s!"IN3P (default opt): status line must state grounded Mode 0x03: {msg}"
+  let (chkCode, chkMsg) ← cliCapture t (["check-cert"] ++ in3p ++ ["--cert", optCert.toString])
+  expectEq a chkCode 0 s!"IN3P (default opt) check-cert: exit code ({chkMsg})"
   let (verCode, verMsg) ← cliCapture t ["verify-exe", optExe.toString]
-  expectEq a verCode 0 s!"fib (default opt) verify-exe: exit code ({verMsg})"
-  expect a (has verMsg "certification: grounded") s!"fib (default opt) verify-exe status: {verMsg}"
+  expectEq a verCode 0 s!"IN3P (default opt) verify-exe: exit code ({verMsg})"
+  expect a (has verMsg "certification: grounded" && has verMsg "mode 0x03")
+    s!"IN3P (default opt) verify-exe status: {verMsg}"
   let (verGCode, verGMsg) ← cliCapture t ["verify-exe", optExe.toString, "--grounded"]
-  expectEq a verGCode 0 s!"fib (default opt) verify-exe --grounded: exit code ({verGMsg})"
-  let (verShCode, verShMsg) ← cliCapture t ["verify-exe", optExe.toString, "--shape-only"]
-  expectEq a verShCode 0 s!"fib --opt verify-exe --shape-only: exit code ({verShMsg})"
-  expect a (has verShMsg "certification: grounded")
-    s!"fib --opt verify-exe --shape-only enforces the recorded grounded level: {verShMsg}"
-  let shOptExe := w / "fib.opt.shaped.exe"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--shape-only", "--exe", shOptExe.toString, "--embed-cert"])
-  expectEq a code 0 s!"fib --shape-only --embed-cert: exit code ({msg})"
-  let (verDownCode, _) ← cliCapture t ["verify-exe", shOptExe.toString, "--grounded"]
-  expectEq a verDownCode 3 "fib --shape-only verify-exe --grounded rejects .shaped exe (anti-downgrade, exit 3)"
-  let (verShDefCode, verShDefMsg) ← cliCapture t ["verify-exe", shOptExe.toString]
-  expect a (verShDefCode == 3 && has verShDefMsg "carries certification level shaped")
-    s!"fib --shape-only: default verify-exe (grounded) refuses the shaped exe: {verShDefMsg}"
-  let (verShOnlyCode, verShOnlyMsg) ← cliCapture t ["verify-exe", shOptExe.toString, "--shape-only"]
-  expect a (verShOnlyCode == 0 && has verShOnlyMsg "certification: shaped" &&
-      has verShOnlyMsg "grounding not run")
-    s!"fib --shape-only verify-exe --shape-only reports shaped: {verShOnlyMsg}"
+  expectEq a verGCode 0 s!"IN3P (default opt) verify-exe --grounded: exit code ({verGMsg})"
+  let repExe := w / "in3p.opt.replay.exe"
+  let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ ["--replay-only", "--exe", repExe.toString, "--embed-cert"])
+  expectEq a code 0 s!"IN3P --replay-only --embed-cert: exit code ({msg})"
+  let (verDownCode, verDownMsg) ← cliCapture t ["verify-exe", repExe.toString]
+  expect a (verDownCode == 3 && has verDownMsg "Mode 0x03")
+    s!"IN3P --replay-only: default verify-exe (grounded) refuses replay-only exe: {verDownCode}: {verDownMsg}"
+  let (verRepCode, verRepMsg) ← cliCapture t ["verify-exe", repExe.toString, "--replay-only", "--closure", in3pIxe]
+  expect a (verRepCode == 0 && has verRepMsg "certification: replay-only")
+    s!"IN3P --replay-only verify-exe --replay-only: {verRepCode}: {verRepMsg}"
   let certNote := notePolicy (← IO.FS.readBinFile certObj)
   let optNote := notePolicy (← IO.FS.readBinFile optObj)
-  expect a (certNote.map (·.2) == some (1, 1)) s!"fib --no-opt: the certified note's words are {certNote.map (·.2)}"
-  expect a (optNote.map (·.2) == some (1, 2))
-    s!"fib (default opt): the note's words are {optNote.map (·.2)}, not (1, 2)"
+  expect a (certNote.map (·.2) == some (3, 1)) s!"IN3P --no-opt: the certified note's words are {certNote.map (·.2)}"
+  expect a (optNote.map (·.2) == some (3, 2))
+    s!"IN3P (default opt): the note's words are {optNote.map (·.2)}, not (3, 2)"
   let exeBytes ← IO.FS.readBinFile optExe
   match certNote, optNote with
   | some (certDesc, _), some (optDesc, _) =>
     expect a (hasBytes exeBytes optDesc && !hasBytes exeBytes certDesc)
-      "fib (default opt): the executable does not carry the certified opt note alone"
+      "IN3P (default opt): the executable does not carry the certified opt note alone"
     expectEq a (certDesc.size, (certDesc.extract 0 (certDesc.size - 8)) == optDesc.extract 0 (optDesc.size - 8))
-      (optDesc.size, true) "fib: the notes differ outside their policy words"
-  | _, _ => expect a false "fib: a note could not be read"
-  out := out.push "certification levels: grounded by default (zero-RC and plain-RC --opt), --grounded \
-    refuses --machine, --bignat is an unknown option; \
-    --no-opt grounded (1,1), default opt shaped (1,2)"
-  -- a definition assertion: checked across all modes (--no-opt --shape-only, --shape-only (opt))
+      (optDesc.size, true) "IN3P: the notes differ outside their policy words"
+  | _, _ => expect a false "IN3P: a note could not be read"
+  out := out.push "certification levels: retired flags exit 2; grounded Mode 0x03 by default (--no-opt (3,1), --opt (3,2)); replay-only refused by default verify-exe (exit 3)"
+  -- a definition assertion: checked on grounded --no-opt and --opt, refused on fast uncertified route (`assert.route`)
   let (asBytes, asRoot) ← assertsCase
   let asIxe := w / "asserts.ixe"
   IO.FS.writeBinFile asIxe asBytes
   let asserted := [asIxe.toString, "--root", asRoot]
-  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--no-opt", "--shape-only", "-o", (w / "asserts.o").toString])
-  expectEq a code 0 s!"@[no_alloc] main --no-opt --shape-only: compile ({msg})"
-  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--opt", "--shape-only", "-o", (w / "asserts.opt.o").toString])
-  expectEq a code 0 s!"@[no_alloc] main --opt --shape-only: compile ({msg})"
+  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--no-opt", "-o", (w / "asserts.o").toString])
+  expectEq a code 0 s!"@[no_alloc] main --no-opt: compile ({msg})"
+  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--opt", "-o", (w / "asserts.opt.o").toString])
+  expectEq a code 0 s!"@[no_alloc] main --opt: compile ({msg})"
   let ncOut := w / "asserts.nc.o"
-  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--nat-cells", "--replay-only", "-o", ncOut.toString])
+  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--replay-only", "-o", ncOut.toString])
   expect a (code == 1 && has msg "assert.route" && !(← ncOut.pathExists))
-    s!"@[no_alloc] main --nat-cells --replay-only: refused, the route checks no assertions ({code}: {msg})"
-  out := out.push "definition assertions: @[no_alloc] main checked and accepted on --shape-only and --opt; \
-    refused on --nat-cells (assert.route)"
+    s!"@[no_alloc] main --replay-only: refused, the route checks no assertions ({code}: {msg})"
+  out := out.push "definition assertions: @[no_alloc] main checked and accepted on --no-opt and --opt; \
+    refused on --replay-only (assert.route)"
   -- B. all or nothing (pre-existing files untouched on failure), and the exit statuses
   let mOuts := [w / "m.o", w / "m.exe", w / "m.cert", w / "m.sig"]
   stale mOuts
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m.o").toString, "--exe", (w / "m.exe").toString,
-    "--shape-only", "--machine", "--emit-cert", (w / "m.cert").toString, "--signatures", (w / "m.sig").toString])
-  expectEq a code 1 s!"fib --exe --machine (one parameter): exit code ({msg})"
+  let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ ["-o", (w / "m.o").toString, "--exe", (w / "m.exe").toString,
+    "--stack", "4096", "--emit-cert", (w / "m.cert").toString, "--signatures", (w / "m.sig").toString])
+  expectEq a code 1 s!"IN3P --exe --stack 4096: exit code ({msg})"
   preserved "declined after the object was computed" mOuts
   let mFresh := [w / "m-fresh.o", w / "m-fresh.exe", w / "m-fresh.cert", w / "m-fresh.sig"]
-  let (code, _) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m-fresh.o").toString, "--exe", (w / "m-fresh.exe").toString,
-    "--shape-only", "--machine", "--emit-cert", (w / "m-fresh.cert").toString, "--signatures", (w / "m-fresh.sig").toString])
-  expectEq a code 1 "fib --exe --machine (fresh outputs): exit code"
+  let (code, _) ← cliCapture t (["compile"] ++ in3p ++ ["-o", (w / "m-fresh.o").toString, "--exe", (w / "m-fresh.exe").toString,
+    "--stack", "4096", "--emit-cert", (w / "m-fresh.cert").toString, "--signatures", (w / "m-fresh.sig").toString])
+  expectEq a code 1 "IN3P --exe --stack 4096 (fresh outputs): exit code"
   noneLeft "declined with fresh outputs" mFresh
   let uOuts := [w / "u.o", w / "u.cert"]
   stale uOuts
-  let (code, _) ← cliCapture t (["compile", (w / "missing.ixe").toString] ++ fibRoots ++
-    ["-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString])
+  let (code, _) ← cliCapture t ["compile", (w / "missing.ixe").toString,
+    "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString]
   expectEq a code 2 "a missing closure: exit code"
   preserved "a missing closure" uOuts
-  let (code, _) ← cliCapture t (["compile", fibIxe, "--root", "nosuch",
-    "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString])
+  let (code, _) ← cliCapture t ["compile", in3pIxe, "--root", "nosuch",
+    "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString]
   expectEq a code 2 "--root naming no root: exit code"
   preserved "--root naming no root" uOuts
-  let gcdCert := w / "gcd.cert"
-  let (code, _) ← cliCapture t (["compile", (benchIxe "gcd").toString] ++ (← rootArgsFor (benchIxe "gcd") []) ++
-    ["-o", (w / "gcd.o").toString, "--emit-cert", gcdCert.toString])
-  expectEq a code 0 "gcd: exit code"
-  let tak := [(benchIxe "tak").toString] ++ (← rootArgsFor (benchIxe "tak") [])
-  let (code, msg) ← cliCapture t (["check-cert"] ++ tak ++ ["--cert", gcdCert.toString])
-  expectEq a code 3 s!"check-cert of gcd's certificate on tak: exit code ({msg})"
+  let (code, msg) ← cliCapture t ["check-cert", in3Ixe, "--cert", optCert.toString]
+  expectEq a code 3 s!"check-cert of IN3P's certificate on IN3: exit code ({msg})"
   let rOuts := [w / "r.o", w / "r.sig"]
   stale rOuts
-  let (code, _) ← cliCapture t (["compile"] ++ tak ++ ["--cert", gcdCert.toString, "-o", (w / "r.o").toString,
-    "--signatures", (w / "r.sig").toString])
-  expectEq a code 3 "compile --cert with gcd's certificate on tak: exit code"
+  let (code, _) ← cliCapture t ["compile", in3Ixe, "--cert", optCert.toString, "-o", (w / "r.o").toString,
+    "--signatures", (w / "r.sig").toString]
+  expectEq a code 3 "compile --cert with IN3P's certificate on IN3: exit code"
   preserved "a rejected certificate" rOuts
   let copy := w / "in.ixe"
-  IO.FS.writeBinFile copy (← IO.FS.readBinFile (benchIxe "fib"))
-  for args in [["compile", copy.toString] ++ fibRoots ++ ["-o", copy.toString],
-      ["compile"] ++ fib ++ ["-o", (w / "c.o").toString, "--emit-cert", (w / "./c.o").toString]] do
+  IO.FS.writeBinFile copy (← IO.FS.readBinFile in3pPath)
+  for args in [["compile", copy.toString, "-o", copy.toString],
+      ["compile"] ++ in3p ++ ["-o", (w / "c.o").toString, "--emit-cert", (w / "./c.o").toString]] do
     let (code, msg) ← cliCapture t args
     expectEq a code 2 s!"{args}: exit code ({msg})"
-  expect a ((← IO.FS.readBinFile copy) == (← IO.FS.readBinFile (benchIxe "fib")))
+  expect a ((← IO.FS.readBinFile copy) == (← IO.FS.readBinFile in3pPath))
     "an output naming the input: the input changed"
   let err := fun (code : String) => ({ stage := .cli, code, message := "" } : Err)
   let cases : List (Cli.Outcome × String × Cli.Outcome) := [(.declined, "rt.internal", .internal),
@@ -1174,52 +1124,44 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expect a (has Cli.usage "1 declined" && has Cli.usage "2 usage error" && has Cli.usage "3 rejected"
     && has Cli.usage "4 internal error" && has Cli.usage "6 declined by a kernel limit")
     "the usage text does not list the exit statuses"
-  out := out.push "all or nothing: declined (exit 1), usage (exit 2: missing closure, --root naming nothing, \
+  out := out.push "all or nothing: declined (exit 1: --stack 4096), usage (exit 2: missing closure, --root naming nothing, \
     clashing outputs, an output naming the input) and rejected (exit 3: check-cert, compile --cert) runs \
     write nothing and leave pre-existing outputs untouched; classify and the exit-status table"
-  -- C. --embed-cert runs the executable verifier on its bytes. `Scalar.factorial`'s executable,
-  -- which the seed-closure check (KF-4) refused until that check submitted its closure in check
-  -- order (`CompileClaim/Closure.lean`), is verified, and every output is written over the stale one
-  let scalar : FilePath := "fixtures/corpus/phase1-scalar"
-  let scalarIxe := scalar / "scalar.ixe"
-  let fOuts := [w / "fact.exe", w / "fact.o", w / "fact.cert"]
+  -- C. --embed-cert runs the executable verifier on its bytes and writes every output atomically over stale files
+  let fOuts := [w / "in3p-emb.exe", w / "in3p-emb.o", w / "in3p-emb.cert"]
   stale fOuts
-  let (code, msg) ← cliCapture t (["compile", scalarIxe.toString] ++
-    (← rootArgsFor scalarIxe ["Scalar.factorial"]) ++ ["--exe", (w / "fact.exe").toString,
-    "--embed-cert", "-o", (w / "fact.o").toString, "--emit-cert", (w / "fact.cert").toString])
-  expectEq a code 0 s!"Scalar.factorial --exe --embed-cert: exit code ({msg})"
+  let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ ["--exe", (w / "in3p-emb.exe").toString,
+    "--embed-cert", "-o", (w / "in3p-emb.o").toString, "--emit-cert", (w / "in3p-emb.cert").toString])
+  expectEq a code 0 s!"IN3P --exe --embed-cert: exit code ({msg})"
   expect a (has msg "executable certificate verified: target ")
-    s!"Scalar.factorial --embed-cert: no claim line: {msg}"
+    s!"IN3P --embed-cert: no claim line: {msg}"
   for f in fOuts do
     let written ← if ← f.pathExists then pure ((← IO.FS.readBinFile f) != "stale".toUTF8) else pure false
-    expect a written s!"Scalar.factorial --embed-cert: {f} not written"
-  let fibExe := w / "fib.cert.exe"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--exe", fibExe.toString, "--embed-cert"])
-  expectEq a code 0 s!"fib --exe --embed-cert: exit code ({msg})"
-  expect a (has msg "executable certificate verified: target ") s!"fib --embed-cert: no claim line: {msg}"
+    expect a written s!"IN3P --embed-cert: {f} not written"
   -- D. verify-exe states what it verified, and checks what it is told to expect
-  let fibRoots ← fixtureRootAddrs (benchIxe "fib")
-  let some (fibAddr, _) := fibRoots[0]? | throw (IO.userError "fib: no recorded root")
-  let envRoot := (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile (benchIxe "fib")))).root
+  let in3pExe := w / "in3p-emb.exe"
+  let in3pInp ← ingressFile in3pPath []
+  let some (in3pAddr, _) := in3pInp.program.roots.head? | throw (IO.userError "IN3P: no recorded root")
+  let envRoot := (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile in3pPath))).root
   let other := toString (IxCC.Ixon.Address.replicate 7)
-  let fibExeBytes ← IO.FS.readBinFile fibExe
-  let fibExeHash := Ixon.Address.blake3Pure fibExeBytes
-  let (code, msg) ← cliCapture t ["verify-exe", fibExe.toString]
+  let in3pExeBytes ← IO.FS.readBinFile in3pExe
+  let in3pExeHash := Ixon.Address.blake3Pure in3pExeBytes
+  let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString]
   expectEq a code 0 s!"verify-exe: exit code ({msg})"
-  expect a (has msg s!"target {fibAddr}" && has msg s!"environment: root {envRoot}" &&
-      has msg "object-hash" && has msg s!"elf-blake3 {fibExeHash}")
+  expect a (has msg s!"target {in3pAddr}" && has msg s!"environment: root {envRoot}" &&
+      has msg "object-hash" && has msg s!"elf-blake3 {in3pExeHash}")
     s!"verify-exe does not state the target, environment, and distinct digests: {msg}"
-  let (code, msg) ← cliCapture t ["verify-exe", fibExe.toString, "--expect-target", toString fibAddr,
+  let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString, "--expect-target", toString in3pAddr,
     "--expect-env", toString envRoot]
   expectEq a code 0 s!"verify-exe with the claim's own target and environment: exit code ({msg})"
   for (flag, needle) in [("--expect-target", "not " ++ other ++ " (--expect-target)"),
       ("--expect-env", "not " ++ other ++ " (--expect-env)")] do
-    let (code, msg) ← cliCapture t ["verify-exe", fibExe.toString, flag, other]
+    let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString, flag, other]
     expectEq a code 3 s!"verify-exe {flag} another: exit code ({msg})"
     expect a (has msg needle) s!"verify-exe {flag} another: {msg}"
-  for args in [["verify-exe", fibExe.toString, "--expect-target", "xyz"],
-      ["verify-exe", fibExe.toString, "--expect-env", "0x" ++ toString fibAddr],
-      ["compile"] ++ fib ++ ["-o", (w / "e.o").toString, "--expect-target", toString fibAddr]] do
+  for args in [["verify-exe", in3pExe.toString, "--expect-target", "xyz"],
+      ["verify-exe", in3pExe.toString, "--expect-env", "0x" ++ toString in3pAddr],
+      ["compile"] ++ in3p ++ ["-o", (w / "e.o").toString, "--expect-target", toString in3pAddr]] do
     let (code, _) ← cliCapture t args
     expectEq a code 2 s!"{args}: exit code"
   out := out.push "verify-exe: target and environment root stated; --expect-target/--expect-env accept the \

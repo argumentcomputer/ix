@@ -7,7 +7,7 @@ capstones), the scalar, general plain-RC, `--opt`, and `--stdin`
 recheck pipelines (`ixcc check-cert --stdin` for object replay and
 `ixcc verify-exe` for executable bytes), closed-world
 defunctionalisation (P8), Phase B `IxMP` (`mulFast`), the Route D checker
-`IxCCCorrect.Ep1Bridge.Shipped`,
+`IxCCCorrect.Ep1Bridge.CellsShipped`,
 certified-kernel front end, and `IxCCGrounding` are implemented. Documents for
 the retired pipeline, the Ixby backend and the Stage2 fixture are on branch
 `jcb/ixby-archive` of the pre-merge `argumentcomputer/Compilatr.ix` repository.

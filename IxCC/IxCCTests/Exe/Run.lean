@@ -137,21 +137,20 @@ def writerPart (a : Assert) (work : FilePath) : IO (Array String) := do
   match IxCC.Exe.fragment trap with
   | .error e => expectEq a e.code "exe.params" "Resource.trapEmpty: refusal"
   | .ok _ => expect a false "Resource.trapEmpty (an Empty parameter) is accepted"
-  -- ixcc compile --exe's refusals
-  let fx := "fixtures/ixon-v4/bench-k1"
+  -- ixcc compile --exe's refusals (using Mode 0x03 NatLib-free fixture IN3P.ixe)
+  let in3Ixe := "fixtures/annotations/IN3P.ixe"
   let rs := "fixtures/rc/real-source"
   let rsRoots ← rootArgsFor s!"{rs}/anonymous.ixe" []
-  let fibRoots ← rootArgsFor s!"{fx}/fib.ixe" []
   let treeExe := work / "cli_tree"
   let code ← IxCC.Cli.main (["compile", s!"{rs}/anonymous.ixe"] ++ rsRoots ++
     ["--rc", "on", "--uncertified", "--exe", treeExe.toString])
   expectEq a code 1 "ixcc compile --exe of a constructor-tree root"
   expect a (!(← treeExe.pathExists)) "the refused executable was written"
-  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
-    ["--exe", (work / "cli_small").toString, "--stack", "4096"])
+  let code ← IxCC.Cli.main ["compile", in3Ixe,
+    "--exe", (work / "cli_small").toString, "--stack", "4096"]
   expectEq a code 1 "ixcc compile --exe --stack 4096"
-  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
-    ["-o", (work / "fib.o").toString, "--stack", "65536"])
+  let code ← IxCC.Cli.main ["compile", in3Ixe,
+    "-o", (work / "in3.o").toString, "--stack", "65536"]
   expectEq a code 2 "--stack without --exe"
   out := out.push "refusals: a missing export, six parameters, an empty enumeration, two layouts, \
     not an object; Resource.trapEmpty (exe.params); ixcc compile --exe of the RC fixture's \
@@ -271,20 +270,19 @@ def nativePart (a : Assert) (o : Options) (work : FilePath) : IO (Array String) 
     expect a ((← straced st work fib ["x"]) == calls) "fib x: its system calls under strace"
     expect a ((← straced st work gcd []) == calls) "gcd: its system calls under strace"
     out := out.push s!"system calls under strace: {", ".intercalate calls}, on success and on two failures"
-  -- ixcc compile --exe, in-process
-  let fx := "fixtures/ixon-v4/bench-k1"
-  let fibRoots ← rootArgsFor s!"{fx}/fib.ixe" []
-  let cliExe := work / "cli_fib"
-  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
-    ["--exe", cliExe.toString, "--stack", "65536", "--region", "4096"])
+  -- ixcc compile --exe, in-process (on Mode 0x03 NatLib-free fixture IN3P.ixe: 7 -> 67)
+  let in3Ixe := "fixtures/annotations/IN3P.ixe"
+  let cliExe := work / "cli_in3"
+  let code ← IxCC.Cli.main ["compile", in3Ixe,
+    "--exe", cliExe.toString, "--stack", "65536", "--region", "4096"]
   expectEq a code 0 "ixcc compile --exe"
-  runChecked a "ixcc compile --exe" cliExe ["10"] 0 "55\n" ""
-  let rcExe := work / "cli_fib_rc"
-  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
-    ["--rc", "on", "--exe", rcExe.toString])
+  runChecked a "ixcc compile --exe" cliExe ["7"] 0 "67\n" ""
+  let rcExe := work / "cli_in3_rc"
+  let code ← IxCC.Cli.main ["compile", in3Ixe,
+    "--rc", "on", "--exe", rcExe.toString]
   expectEq a code 0 "ixcc compile --rc on --exe"
-  runChecked a "ixcc compile --rc on --exe" rcExe ["10"] 0 "55\n" ""
-  out := out.push "ixcc compile --exe: fib, immortal and plain RC, runs"
+  runChecked a "ixcc compile --rc on --exe" rcExe ["7"] 0 "67\n" ""
+  out := out.push "ixcc compile --exe: IN3P (Mode 0x03), default and --rc on, runs"
   return out
 
 /-! ## The test shell

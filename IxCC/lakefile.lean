@@ -324,7 +324,7 @@ falsify exactly one conjunct; with the argument `pipeline`, instead the report o
 pipeline's grounding check (`IxCC.Correct.groundCheck`) on every committed root, which asserts
 nothing. Built by the shared program and proof build (`ixcc-proofs`, `nix/checks.nix`) and
 run by `.github/workflows/ixcc.yml`; `check-build-graph` allows it, alone with
-`tests-compile-certified`, to import the grounding library. -/
+`ixmp-shape`, to import the grounding library. -/
 lean_exe «tests-grounding» where
   root := `IxCCTests.Grounding.Main
 

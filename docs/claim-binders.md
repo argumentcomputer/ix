@@ -62,7 +62,7 @@ Read the Lean declaration for the conclusion, definitions, branch structure and 
 * `IxCC.AiurBackend.StreamBindings.Linked.sound` — 398, 657, 54, 628–630, 658–659, 695, 661, 638–640, 662–663, 530, 664–667, 686, 710, 643, 711–712, 690–691, 648, 713–719
 * `IxCC.AiurBackend.StreamBindings.ScalarEncoder.sound` — 611–613, 615, 510, 616, 720, 356, 525, 369, 628–629, 721–732
 * `IxCC.AiurBackend.StreamBindings.guardedLinked_of_check` — 398, 733, 696–707, 705–706, 708–709, 696–707, 705–706, 708–709
-* `IxCC.Correct.Ep1Bridge.verify_sound` — 734–738, 327, 739–749, 746, 750–753, 294–295, 742–747, 754–760, 294–295, 761, 299–300
+* `IxCC.Correct.Ep1Bridge.Cells.verify_sound` — 734–738, 327, 739–749, 746, 750–753, 294–295, 742–747, 754–760, 294–295, 761, 299–300
 * `IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124` — 762, 54, 763, 575–576, 764–765, 144, 766–768, 246, 232, 769, 193, 770–775, 190, 263, 189, 247–248, 776–781, 251–253, 6, 79, 216, 81, 223–224, 782–785
 * `IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124_withCap` — 55, 762, 54, 763, 575–576, 764–765, 144, 766–768, 246, 232, 769, 193, 770–775, 190, 263, 189, 247–248, 776–779, 786–787, 251–253, 6, 79, 216, 81, 223–224, 782–785
 * `IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_ixon_lite_ixvm_e2e_bits_123` — 370, 788–834, 53, 835–856, 6, 79, 857, 81, 223, 858–863
@@ -1303,8 +1303,8 @@ ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (IxCC.AiurBackend
 [737] open  {thm} : ByteArray
 [738] open  {eqs} : Option ByteArray
 [739] open  {theoremLimits} : Ix.Kernel.Admission.Limits
-[740] open  {out} : IxCC.Correct.Ep1Bridge.Checked
-[741] open  h : IxCC.Correct.Ep1Bridge.verify pins exe bin thm eqs limits theoremLimits = some out
+[740] open  {out} : IxCC.Correct.Ep1Bridge.Cells.Checked
+[741] open  h : IxCC.Correct.Ep1Bridge.Cells.verify pins exe bin thm eqs limits theoremLimits = some out
 [742] open (local)  args : List (List ℕ)
 [743] open (local)  a : IxCC.X86.Exe.Process.ArgsOk args
 [744] open (local)  s₀ : IxCC.X86.ByteEval.State

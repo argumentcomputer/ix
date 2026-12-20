@@ -65,16 +65,20 @@ jobs:
         with:
           name: argumentcomputer
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          useDaemon: false
       # Git-CLI fetches at evaluation time carry the job's token (see nix.yml).
       - uses: $/.github/actions/authenticate-github-fetches
 
       - name: Build IxCC Nix packages
         shell: bash
         run: |
-          nix build --print-build-logs --accept-flake-config .#ixcc -o .nix-ixcc
-          nix build --print-build-logs --accept-flake-config .#ixcc-cli -o .nix-ixcc-cli
-          nix build --print-build-logs --accept-flake-config .#ixcc-programs -o .nix-ixcc-programs
-          nix build --print-build-logs --accept-flake-config .#ix -o .nix-ix
+          nix build --print-build-logs --accept-flake-config --max-jobs 2 --cores 16 \
+            -o .nix-out .#ixcc .#ixcc-cli .#ixcc-programs
+          nix build --print-build-logs --accept-flake-config --max-jobs 2 --cores 16 \
+            -o .nix-ix .#ix
+          ln -sfn "$PWD/.nix-out" .nix-ixcc
+          ln -sfn "$PWD/.nix-out-1" .nix-ixcc-cli
+          ln -sfn "$PWD/.nix-out-2" .nix-ixcc-programs
           mkdir -p IxCC/.lake/build
           ln -sfn "$PWD/.nix-ixcc-programs/bin" IxCC/.lake/build/bin
           ln -sfn "$PWD/.nix-ixcc/.lake/build/lib" IxCC/.lake/build/lib

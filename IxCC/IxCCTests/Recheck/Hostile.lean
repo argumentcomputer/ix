@@ -349,13 +349,19 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
 
 /-! ## Stage A on the command line, and the kernel's acceptance of the whole closure -/
 
-/-- `ixcc check-cert` on files in `dir`, in process, returning the error. -/
-def checkCert (dir : System.FilePath) (rootArgs : List String) (cert : Recheck.Cert)
-    (extra : List String) : IO (Except Recheck.Err Unit) := do
+/-- `ixcc check-cert` on a counted-cells certificate file in `dir`, in process, returning the error. -/
+def checkCellsCert (dir : System.FilePath) (rootArgs : List String)
+    (cert : Recheck.RcReplay.CellsCert) (extra : List String) : IO (Except Recheck.Err Unit) := do
   IO.FS.writeBinFile (dir / "c.cert") cert.toBytes
   let o ← IO.ofExcept (IxCC.Cli.parse (["check-cert", (dir / "c.ixe").toString] ++ rootArgs ++
     ["--cert", (dir / "c.cert").toString] ++ extra))
   (IxCC.Cli.execute o).run
+
+/-- `ixcc check-cert` on files in `dir`, in process, wrapping a legacy `Recheck.Cert` in a
+`CellsCert` frame so pre-ownership stages (ingress, Stage A, ANF replay) are exercised on the CLI. -/
+def checkCert (dir : System.FilePath) (rootArgs : List String) (cert : Recheck.Cert)
+    (extra : List String) : IO (Except Recheck.Err Unit) :=
+  checkCellsCert dir rootArgs { base := cert, own := { format := .natCells, bodies := .leaf } } extra
 
 def cliStageA (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   let c ← mkCase 3
@@ -364,7 +370,9 @@ def cliStageA (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   let rootArgs := rootSpecs.flatMap (["--root", ·])
   let inpAuto ← ofErr "cliStageA: ingressAuto" (Recheck.ingressAuto c.bytes rootSpecs)
   let cfgAuto := Recheck.Config.forInput {} inpAuto
-  let honestAuto ← ofErr "cliStageA: produce" (Recheck.produce cfgAuto inpAuto)
+  let (_, honestCells, _) ← ofErr "cliStageA: produceCellsPrepared"
+    (Recheck.RcReplay.produceCellsPrepared cfgAuto inpAuto)
+  let honestAuto := honestCells.base
   let b := base (← loadBase) 3
   let some idcId := inpAuto.program.lookup b.idc
     | throw (IO.userError "cliStageA: idc not ingested")
@@ -380,23 +388,26 @@ def cliStageA (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
         else (k, tags) }
   let hostileAuto ← ofErr "cliStageA: hostile" (mkCert cfgAuto inpAuto.program honestAuto.table hostileAnn)
   IO.FS.writeBinFile (dir / "c.ixe") c.bytes
-  match ← checkCert dir rootArgs honestAuto [] with
+  match ← checkCellsCert dir rootArgs honestCells [] with
   | .ok () => expect a true ""
   | .error e => expect a false s!"check-cert refused the honest certificate: {e.render}"
-  -- The hostile certificate (also refused later, by `checkCanonical`, with
-  -- `relevance-S1`), and the honest one with its annotated terms listed in
-  -- reverse: the same annotation to every checker but Stage A's equality.
+  -- The hostile certificate is refused by `checkCanonical` (`relevance-S1`) inside replay-only
+  -- `check-cert`; Stage A (`checkCanonicalRelevance`) itself refuses both the hostile one and the
+  -- honest one with its annotated terms listed in reverse.
   let reversed := { honestAuto with relevance := { honestAuto.relevance with
     nodes := honestAuto.relevance.nodes.reverse } }
   expect a (reversed.relevance != honestAuto.relevance) "the reversed annotation equals the honest one"
-  for (label, cert) in [("hostile", hostileAuto), ("reordered", reversed)] do
-    match ← checkCert dir rootArgs cert [] with
-    | .ok () => expect a false s!"check-cert accepted the {label} certificate"
-    | .error e =>
-      expect a (e.stage == .relevance && e.code == "relevance-canonical")
-        s!"check-cert refused the {label} certificate, but not by Stage A: {e.render}"
-  return "check-cert: the honest certificate accepted; R1's hostile one and the honest one reordered refused \
-    by Stage A (relevance-canonical)"
+  expect a (!Recheck.checkCanonicalRelevance cfgAuto inpAuto hostileAuto.table hostileAuto.relevance)
+    "Stage A accepted the hostile certificate"
+  expect a (!Recheck.checkCanonicalRelevance cfgAuto inpAuto reversed.table reversed.relevance)
+    "Stage A accepted the reordered certificate"
+  match ← checkCert dir rootArgs hostileAuto [] with
+  | .ok () => expect a false "check-cert accepted the hostile certificate"
+  | .error e =>
+    expect a (e.stage == .relevance && e.code == "relevance-S1")
+      s!"check-cert refused the hostile certificate, but not by checkCanonical: {e.render}"
+  return "check-cert: the honest certificate accepted; R1's hostile one refused by relevance-S1; \
+    Stage A (checkCanonicalRelevance) refuses both the hostile and reordered annotations"
 
 /-- `ixcc` on a command line, in process, returning the error. -/
 def runCli (args : List String) : IO (Except Recheck.Err Unit) := do
@@ -584,9 +595,9 @@ def autoWritten (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: compile --rc auto refused: {e.render}"
   let file ← IO.FS.readBinFile (dir / "auto.cert")
-  let route := Recheck.Codec.routeOf? file
-  expect a (route == some .rc || route == some .rcOpt)
-    s!"auto: compile --rc auto did not emit a plain-RC certificate: route {route.map (·.render)}"
+  let route := Recheck.Codec.cellsRouteOf? file
+  expect a (route == some .cells || route == some .cellsOpt)
+    s!"auto: compile --rc auto did not emit a counted-cells certificate: route {route.map (·.render)}"
   match ← cli (["check-cert"] ++ common ++ ["--cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: check-cert refused --rc auto's certificate: {e.render}"

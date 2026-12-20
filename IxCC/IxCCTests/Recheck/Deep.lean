@@ -457,7 +457,7 @@ def traceInput (label : String) : IO Unit := do
 /-- The byte-level verifiers on one input (`verifyBytes`, `checkClaim`,
 `Ring0Sip.verifyBytes`, with a claim for the input's first root), and an in-process `check-cert`: the outcomes as a line. -/
 def bytesEntries (dir : System.FilePath) (label : String) (bs : ByteArray) (json : Lean.Json)
-    (certBytes : ByteArray) : IO String := do
+    (certBytes : ByteArray) (cellsCertBytes? : Option ByteArray := none) : IO String := do
   traceInput label
   let env ← IO.ofExcept (V3.decodeAnonymousEnv bs)
   let main := match Src.Hints.ofK1Json json with
@@ -472,8 +472,13 @@ def bytesEntries (dir : System.FilePath) (label : String) (bs : ByteArray) (json
   let outs := #[s!"verifyBytes {word (CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute certBytes)}",
     s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimFile cfg bs json claim claim.policy.stdRoute certBytes).isOk}",
     s!"Ring0Sip.verifyBytes {word (sip.verifyBytes bs json)}"]
+  let cliCertBytes := cellsCertBytes?.getD <|
+    if (Recheck.Codec.cellsRouteOf? certBytes).isSome then certBytes
+    else match Recheck.Cert.ofBytes certBytes with
+      | .ok c => Recheck.RcReplay.encodeCells { base := c, own := { format := .natCells, bodies := .leaf } }
+      | .error _ => certBytes
   IO.FS.writeBinFile (dir / "c.ixe") bs
-  IO.FS.writeBinFile (dir / "c.cert") certBytes
+  IO.FS.writeBinFile (dir / "c.cert") cliCertBytes
   let rootArgs : List String := match Src.Hints.ofK1Json json with
     | .ok h => (h.roots.foldl (init := Array.mkEmpty (h.roots.size * 2)) fun acc (a, n?) =>
         acc.push "--root" |>.push (match n? with | some n => s!"{n}={a}" | none => toString a)).toList
@@ -1165,17 +1170,71 @@ def tree9Funcs : IO (Xv.Func Lir.VReg × Xv.Func Lir.VReg) := do
   let some last := xv.funcs.toList.getLast? | throw (IO.userError "tree 9: no function")
   return (fn, last)
 
-/-- The allocation certificate's caps from bytes (`allocInput`), through every
-byte-level entry point: each component at its cap in `tree 9`'s first
-function (the frame slots in its last, whose cap is below the decoder's) and
-one past it, and the two inputs that once overflowed or outlasted the
-validator: 100,000 moves of a location to itself at one position and a fact
-of 100,000 registers. A line each. -/
+/-- `tree 9` with its counted-cells producer's certificate, as bytes, sidecar, and `CellsCert`. -/
+def honestTree9Cells : IO (ByteArray × Lean.Json × Recheck.RcReplay.CellsCert) := do
+  let (e, main) := treeEnv (← loadBase) 9
+  let bs := bytes e
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bs [s!"main={main}"]).mapError (·.render))
+  let json := Src.Hints.toK1Json inp.hints
+  let (_, cert, _) ← IO.ofExcept
+    ((Recheck.RcReplay.produceCellsPrepared (Recheck.Config.forInput {} inp) inp).mapError (·.render))
+  return (bs, json, cert)
+
+/-- Mutate an allocation list in the same way as `allocInput` (`selfmoves`, `factregs`, `slots`). -/
+private def mutateAlloc (alloc : List Xv.Alloc.Output) (kind : String) (n : Nat) :
+    IO (List Xv.Alloc.Output) := do
+  if kind == "slots" then
+    let some o := alloc.getLast? | throw (IO.userError "tree 9: no allocation")
+    return alloc.dropLast ++ [{ o with numSlots := n }]
+  let some o := alloc.head? | throw (IO.userError "tree 9: no allocation")
+  let lastWith := fun (p : Xv.Alloc.BlockOut → Bool) =>
+    ((o.blocks.zipIdx.filter fun (bo, _) => p bo).getLast?.map (·.2)).getD 0
+  let o' : Xv.Alloc.Output := match kind with
+    | "selfmoves" =>
+      let k := lastWith fun bo => !bo.locs.isEmpty
+      { o with blocks := o.blocks.zipIdx.map fun (bo, i) =>
+          if i == k then
+            let l := ((bo.locs.head?.bind List.head?)).getD (.slot 0)
+            { bo with edits := List.replicate n (0, .move l l) ++ bo.edits }
+          else bo }
+    | "factregs" =>
+      let k := lastWith fun bo => !bo.cert.isEmpty
+      { o with blocks := o.blocks.zipIdx.map fun (bo, i) =>
+          if i == k then
+            match bo.cert with
+            | (l, vs) :: rest => { bo with cert := (l, (List.range n ++ vs.map (· + n))) :: rest }
+            | [] => bo
+          else bo }
+    | _ => { o with numSlots := n }
+  return o' :: alloc.tail
+
+/-- The first and last functions of `honestTree9Cells` as Xv: what `Xv.Validate.sizeOk` derives
+its caps from on the counted-cells backend (`ixcc check-cert`). -/
+def tree9CellsFuncs : IO (Xv.Func Lir.VReg × Xv.Func Lir.VReg) := do
+  let (bs, json, cert) ← honestTree9Cells
+  let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
+  let lib ← IO.ofExcept ((Recheck.NatLib.prepare inp).mapError (·.render))
+  let cfg := (Recheck.Config.forInput {} inp).forInput lib.input
+  let f ← IO.ofExcept
+    ((Recheck.RcReplay.runCellsFront cfg lib.input.program cert lib.entries lib.nUser lib.diags).mapError
+      (·.render))
+  let xv ← IO.ofExcept ((Xv.Select.selectFor cfg.isa f.lowered.runtime.program).mapError fun _ => "select")
+  let some fn := xv.funcs.toList.head? | throw (IO.userError "tree 9: no function")
+  let some last := xv.funcs.toList.getLast? | throw (IO.userError "tree 9: no function")
+  return (fn, last)
+
+/-- The allocation certificate's caps from bytes (`allocInput` for legacy `RouteCert` verifiers
+and `mutateAlloc` on `honestTree9Cells` for `ixcc check-cert`), through every byte-level entry
+point: each component at its cap in `tree 9`'s first function (the frame slots in its last, whose
+cap is below the decoder's) and one past it, and the two inputs that once overflowed or outlasted
+the validator: 100,000 moves of a location to itself at one position and a fact of 100,000
+registers. A line each. -/
 def allocLines : IO (Array String) := IO.FS.withTempDir fun dir => do
-  let (fn, last) ← tree9Funcs
+  let (fn, last) ← tree9CellsFuncs
   let r := Xv.Validate.regMentions fn
   let (_, _, cert) ← honestTree9
-  let some o := cert.alloc.head? | throw (IO.userError "tree 9: no allocation")
+  let (_, _, cellsCert) ← honestTree9Cells
+  let some o := cellsCert.base.alloc.head? | throw (IO.userError "tree 9: no allocation")
   let lastIdx := fun (p : Xv.Alloc.BlockOut → Bool) =>
     ((o.blocks.zipIdx.filter fun (bo, _) => p bo).getLast?.map (·.2)).getD 0
   -- `allocInput`'s blocks: self-moves at position 0 of one, registers in the first fact of another
@@ -1193,8 +1252,11 @@ def allocLines : IO (Array String) := IO.FS.withTempDir fun dir => do
     ("slots", rLast + Xv.Validate.slotSlack, "at"), ("slots", rLast + Xv.Validate.slotSlack + 1, "past")]
   let mut lines : Array String := #[]
   for (kind, n, pos) in cases do
-    let (bs, json, certBytes) ← allocInput kind n
-    lines := lines.push (← bytesEntries dir s!"alloc {kind} {n} ({pos} the cap)" bs json certBytes)
+    let (bs, json, _) ← allocInput kind n
+    let legacyBytes := ({ cert with alloc := ← mutateAlloc cert.alloc kind n }).toBytes
+    let cellsBytes := Recheck.RcReplay.encodeCells
+      { cellsCert with base := { cellsCert.base with alloc := ← mutateAlloc cellsCert.base.alloc kind n } }
+    lines := lines.push (← bytesEntries dir s!"alloc {kind} {n} ({pos} the cap)" bs json legacyBytes (some cellsBytes))
   return lines
 
 /-- The front and middle certificates' caps from bytes, on `tree 9` and its
@@ -1205,33 +1267,36 @@ inline round and a shrink step listing as many globals as the program has
 line each: `bytesEntries`, then `Recheck.run`'s outcome. -/
 def capLines : IO (Array String) := IO.FS.withTempDir fun dir => do
   let (bs, json, cert) ← honestTree9
+  let (_, _, cellsCert) ← honestTree9Cells
   let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
   let cfg := Recheck.Config.forInput {} inp
   let f ← IO.ofExcept ((Recheck.runLir cfg inp.program cert).mapError (·.render))
   let size := inp.program.size
   let g := f.anf.size
-  let mid := fun (s : Anf.Pipeline.Step) =>
-    { cert with mid := { cert.mid with steps := cert.mid.steps ++ [s] } }
-  let cases : List (String × Recheck.Cert) := [
+  let mid := fun (c : Recheck.Cert) (s : Anf.Pipeline.Step) =>
+    { c with mid := { c.mid with steps := c.mid.steps ++ [s] } }
+  let cases : List (String × (Recheck.Cert → Recheck.Cert)) := [
     ("table inline column naming constant 0 twice (past the cap)",
-      { cert with table := { cert.table with inline := [0, 0] } }),
+      fun c => { c with table := { c.table with inline := [0, 0] } }),
     (s!"table recKind column naming constant {size} of {size} (past the cap)",
-      { cert with table := { cert.table with recKind := [size] } }),
+      fun c => { c with table := { c.table with recKind := [size] } }),
     ("relevance naming its first runtime term twice (past the cap)",
-      { cert with relevance := { cert.relevance with
-          nodes := cert.relevance.nodes.take 1 ++ cert.relevance.nodes } }),
-    (s!"inline round of {g} callers for {g} globals (at the cap)", mid (.inline ((List.range g).map (·, [])))),
+      fun c => { c with relevance := { c.relevance with
+          nodes := c.relevance.nodes.take 1 ++ c.relevance.nodes } }),
+    (s!"inline round of {g} callers for {g} globals (at the cap)", fun c => mid c (.inline ((List.range g).map (·, [])))),
     (s!"inline round of {g + 1} callers for {g} globals (past the cap)",
-      mid (.inline ((List.range (g + 1)).map (·, [])))),
-    (s!"shrink step of {g} round counts for {g} globals (at the cap)", mid (.shrink (List.replicate g 0))),
+      fun c => mid c (.inline ((List.range (g + 1)).map (·, [])))),
+    (s!"shrink step of {g} round counts for {g} globals (at the cap)", fun c => mid c (.shrink (List.replicate g 0))),
     (s!"shrink step of {g + 1} round counts for {g} globals (past the cap)",
-      mid (.shrink (List.replicate (g + 1) 0)))]
+      fun c => mid c (.shrink (List.replicate (g + 1) 0)))]
   let mut lines : Array String := #[]
-  for (label, c) in cases do
+  for (label, fn) in cases do
+    let c := fn cert
+    let cellsBytes := Recheck.RcReplay.encodeCells { cellsCert with base := fn cellsCert.base }
     let run := match Recheck.run cfg inp.program c with
       | .ok _ => "accepted"
       | .error e => s!"refused ({e.stage.name}: {e.code}: {e.message.take 96})"
-    lines := lines.push s!"{← bytesEntries dir s!"cap {label}" bs json c.toBytes}, Recheck.run {run}"
+    lines := lines.push s!"{← bytesEntries dir s!"cap {label}" bs json c.toBytes (some cellsBytes)}, Recheck.run {run}"
   return lines
 
 /-- `tests-recheck --write-alloc DIR KIND N`: `allocInput KIND N` as files, for

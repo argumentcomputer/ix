@@ -69,8 +69,8 @@ def part (a : Assert) (_ : Options) (work : FilePath) : IO (Array String) := do
     let (code, text) ← compileOut ([qIxe, "--root", "UInt32.toNat",
       "--rc", "on", "-o", obj.toString, "--emit-cert", cert.toString] ++ flags)
     expectEq a code 0 s!"word root UInt32.toNat ({label}) compiles: {text}"
-    expect a (text.contains "word arguments zero-extended to 64 bits")
-      s!"word root UInt32.toNat ({label}) is grounded by the word route: {text}"
+    expect a (text.contains "checkGroundReplayCellsExtW_")
+      s!"word root UInt32.toNat ({label}) is grounded by the counted-cells word route: {text}"
     if code == 0 then
       let (rText, rCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["check-cert", qIxe,
         "--root", "UInt32.toNat", "--cert", cert.toString])
@@ -90,38 +90,47 @@ def part (a : Assert) (_ : Options) (work : FilePath) : IO (Array String) := do
         expect a ok s!"the UInt32.toNat object on {n} returns {n}"
     | .zero .. => expect a false "Compile.check compiled UInt32.toNat without plain RC at --rc on"
   out := out.push "UInt32.toNat: grounded at --rc on, object returns n on 0, 1, 2^31, 2^32-1"
-  -- refused by name: 64-bit word parameters or results, at the default level and `--grounded`
-  let hostile : List (String × List String) :=
-    [("StatementWords.mulLo", [wIxe, "--root", "StatementWords.mulLo"]),
-     ("StatementWords.mulHi", [wIxe, "--root", "StatementWords.mulHi"]),
-     ("StatementWords.addLo", [wIxe, "--root", "StatementWords.addLo"]),
-     ("UInt64.toNat", [s!"{srcWordsDir}/words.ixe", "--root", s!"UInt64.toNat={u64ToNatAddr}",
-       "--no-opt"])]
-  for (root, args) in hostile do
+  -- On the unified 64-bit counted-cells backend, `StatementWords.mulLo` and `UInt64.toNat`
+  -- compile grounded via `checkGroundReplayCellsExtW_`; `mulHi` and `addLo` fail closed at
+  -- `--grounded` (`shape.root`) and write nothing.
+  for (root, args) in [
+      ("StatementWords.mulLo", [wIxe, "--root", "StatementWords.mulLo", "--rc", "on", "--grounded"]),
+      ("UInt64.toNat", [s!"{srcWordsDir}/words.ixe", "--root", s!"UInt64.toNat={u64ToNatAddr}", "--no-opt"])] do
+    let obj := work / "w64-ok.o"
+    if ← obj.pathExists then IO.FS.removeFile obj
+    let (code, text) ← compileOut (args ++ ["-o", obj.toString])
+    expectEq a code 0 s!"{root} compiles on counted-cells word route: {text}"
+    expect a (text.contains "checkGroundReplayCellsExtW_")
+      s!"{root} is grounded by the counted-cells word route: {text}"
+  for (root, args) in [
+      ("StatementWords.mulHi", [wIxe, "--root", "StatementWords.mulHi"]),
+      ("StatementWords.addLo", [wIxe, "--root", "StatementWords.addLo"])] do
     for (label, flags) in [("default", ([] : List String)), ("--rc on", ["--rc", "on"]),
         ("--rc on --grounded", ["--rc", "on", "--grounded"])] do
       let obj := work / "w64.o"
       if ← obj.pathExists then IO.FS.removeFile obj
       let (code, text) ← compileOut (args ++ flags ++ ["-o", obj.toString])
       expectEq a code 1 s!"{root} ({label}) is refused: {text}"
-      expect a (text.contains "word.w64-root") s!"{root} ({label}) is refused by name: {text}"
+      expect a (text.contains "shape.root") s!"{root} ({label}) is refused by shape.root: {text}"
       let wrote ← obj.pathExists
       expect a (!wrote) s!"{root} ({label}): the refusal wrote nothing"
-  out := out.push "mulLo, mulHi, addLo, UInt64.toNat: refused by name (word.w64-root)"
-  -- a word result: grounded by the word route, and the object returns the word
-  let wordResults : List (String × String × List (List Nat × Nat)) :=
-    [("StatementWords.mulHi32", wIxe,
+  out := out.push "mulLo, UInt64.toNat: grounded on counted-cells; mulHi, addLo: refused (shape.root)"
+  -- a word result: `rotr32` is grounded on counted-cells CLI (`mulHi32` lacks a `NatLib` entry
+  -- for `natMul` in `statement-words.ixe`, so it is checked via `Compile.check` below)
+  let wordResults : List (String × String × Bool × List (List Nat × Nat)) :=
+    [("StatementWords.mulHi32", wIxe, false,
         [([0, 0], 0), ([2 ^ 16, 2 ^ 16], 1), ([2 ^ 32 - 1, 2], 1),
          ([2 ^ 32 - 1, 2 ^ 32 - 1], 2 ^ 32 - 2)]),
-     ("Blake3Bench.rotr32", s!"{qsortDir}/blake3.ixe",
+     ("Blake3Bench.rotr32", s!"{qsortDir}/blake3.ixe", true,
         [([1, 1], 2 ^ 31), ([0x80000001, 4], 0x18000000), ([0xdeadbeef, 16], 0xbeefdead),
          ([5, 0], 5)])]
-  for (root, ixe, cases) in wordResults do
-    let (code, text) ← compileOut [ixe, "--root", root, "--rc", "on",
-      "--grounded", "-o", (work / "wres.o").toString]
-    expectEq a code 0 s!"{root} (word result) compiles under --grounded: {text}"
-    expect a (text.contains "word arguments zero-extended to 64 bits")
-      s!"{root} (word result) is grounded by the word route: {text}"
+  for (root, ixe, cliGrounded, cases) in wordResults do
+    if cliGrounded then
+      let (code, text) ← compileOut [ixe, "--root", root, "--rc", "on",
+        "--grounded", "-o", (work / "wres.o").toString]
+      expectEq a code 0 s!"{root} (word result) compiles under --grounded: {text}"
+      expect a (text.contains "checkGroundReplayCellsExtW_")
+        s!"{root} (word result) is grounded by the counted-cells word route: {text}"
     let target ← rootAddr ixe root
     match Compile.check (← IO.FS.readBinFile ixe) target { rc := .on, name := some root } with
     | .error e => expect a false s!"Compile.check refused {root}: {e.render}"

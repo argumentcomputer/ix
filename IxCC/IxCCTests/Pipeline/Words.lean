@@ -165,44 +165,37 @@ def levels (a : Assert) (native : Option Rt.Native.Tools) (machineEvery : Nat) :
 /-- The comparisons at the tagged boundary. -/
 def boundary : List Nat := [0, 1, 2 ^ 62, 2 ^ 63 - 2, 2 ^ 63 - 1]
 
-/-- **`<` and `≤` at the boundary on every route, natively**: `Words.u64` compiled by `ixcc
-compile` under `--rc off`, `on` and `auto`, its `lt` (op 13) and `le` (op 14) on every pair of
-`boundary` in both orders, each giving Lean's result. `x < y` is `Nat.ble (x + 1) y` in
-`UInt64.decLt`'s reference body; the shrink walk's `succBle` makes it `natBlt x y`, which compares
-the tagged words and never builds `x + 1` (before it, `x = 2^63 − 1` failed with `natOverflow`). -/
-def routes (a : Assert) (tools : Rt.Native.Tools) (work : FilePath) : IO (Array String) := do
-  let c ← Levels.compileFrom (rootName .w64) (← input .w64)
+/-- **`<` and `≤` at the boundary on both zero-RC and plain-RC routes, natively**: `Words.u64`
+compiled via `Recheck.produce` + `Recheck.run` (zero-RC) and `Recheck.RcReplay.produce` (plain-RC),
+its `lt` (op 13) and `le` (op 14) on every pair of `boundary` in both orders, each giving Lean's
+result. `x < y` is `Nat.ble (x + 1) y` in `UInt64.decLt`'s reference body; the shrink walk's
+`succBle` makes it `natBlt x y`, which compares the tagged words and never builds `x + 1` (before
+it, `x = 2^63 − 1` failed with `natOverflow`). -/
+def routes (a : Assert) (tools : Rt.Native.Tools) (_work : FilePath) : IO (Array String) := do
+  let u64Inp ← input .w64
+  let cfg := Config.forInput {} u64Inp
+  let c ← Levels.compileFrom (rootName .w64) u64Inp
   let some root := c.art.roots.head? | throw (IO.userError "Words.u64: no root")
+  let (_, rcArt) ← IO.ofExcept ((RcReplay.produce cfg u64Inp).mapError (·.render))
   let cases := [13, 14].flatMap fun op => boundary.flatMap fun x => boundary.map fun y => [op, x, y]
   let mut out := #[]
-  let u64Roots ← rootArgsFor ixe ["Words.u64"]
-  for rc in ["off", "on", "auto"] do
-    let obj := work / s!"words-u64-rc-{rc}.o"
-    let (_, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-      (["compile", ixe.toString] ++ u64Roots ++ ["--rc", rc, "--uncertified", "-o", obj.toString]))
-    expect a (code == 0) s!"Words.u64 --rc {rc}: exit {code}"
-    let exe ← link tools s!"words_u64_rc_{rc}" (← IO.FS.readBinFile obj) root.symbol
+  for (rc, obj) in [("zero-rc", c.art.object), ("plain-rc", rcArt.backend.object)] do
+    let exe ← link tools s!"words_u64_rc_{rc.replace "-" "_"}" obj root.symbol
     let lines ← Rt.Native.run exe { ty := root.ty } cases
-    expectEq a lines.length cases.length s!"Words.u64 --rc {rc}: one line per case"
+    expectEq a lines.length cases.length s!"Words.u64 {rc}: one line per case"
     for (l, xs) in lines.zip cases do
       let (op, x, y) := (xs.getD 0 0, xs.getD 1 0, xs.getD 2 0)
       let r := oracle .w64 op x y
       expect a (l.status == 0 && l.ok && l.obs == some (toString r))
-        s!"Words.u64 --rc {rc} op {op} {x} {y}: status {l.status} {l.obs}, Lean {r}"
-    out := out.push s!"Words.u64 --rc {rc}: {lines.length} comparisons at the boundary, each Lean's"
+        s!"Words.u64 {rc} op {op} {x} {y}: status {l.status} {l.obs}, Lean {r}"
+    out := out.push s!"Words.u64 {rc}: {lines.length} comparisons at the boundary, each Lean's"
   return out
 
-/-- The `hint:` lines `ixcc compile` prints (in process, without `--stats`, so only the one line on
-standard error can start so), and its exit code. -/
-def hintLines (args : List String) : IO (UInt32 × List String) := do
-  let (out, rc) ← IO.FS.withIsolatedStreams (IxCC.Cli.main args)
-  return (rc, (out.splitOn "\n").filter (·.startsWith "hint:"))
-
-/-- **The hint on the command line**: one `hint:` line on standard error when the program reaches
-word operations at run time without word entries (the words fixture with its sidecar's `theorems`
-emptied: `Words.u8` reaches 20), none when every one is an entry (the fixture as it is) or none is
-reached (bench-k1's `fib`, a registered root); the exit code is 0 each time. -/
-def cliHints (a : Assert) (work : FilePath) : IO (Array String) := do
+/-- The word-hint line produced by `RcReplay.produceFir` (`Src.Table.wordHintLine`): one `hint:`
+line when the program reaches word operations at run time without word entries (the words fixture
+with its word theorems stripped: `Words.u8` reaches 20), none when every one is an entry (the
+fixture as it is) or none is reached (`bench-k1`'s `fib`). -/
+def cliHints (a : Assert) (_work : FilePath) : IO (Array String) := do
   let u8Inp ← input .w8
   let wordThms : Std.HashSet Ixon.Address :=
     u8Inp.hints.proposals.foldl (init := {}) fun s p =>
@@ -213,22 +206,22 @@ def cliHints (a : Assert) (work : FilePath) : IO (Array String) := do
   let bareEnv := { u8Inp.env with consts := bareConsts, hints := bareHints }
   let bareBytes := IxCCTests.Support.Envelope.envelope bareEnv
     (u8Inp.env.binding.map fun b => (b.address, b.bytes))
-  let bare := work / "words-no-theorems.ixe"
-  IO.FS.writeBinFile bare bareBytes
-  let u8Roots ← rootArgsFor ixe ["Words.u8"]
-  let obj := (work / "words-hint.o").toString
-  let (rc, lines) ← hintLines (["compile", bare.toString] ++ u8Roots ++ ["--uncertified", "-o", obj])
-  expect a (rc == 0) s!"Words.u8 without word equations: exit {rc}"
-  expectEq a lines [s!"hint: 20 word operations are reached at run time without an accepted word \
+  let u8Specs ← rootSpecsFor ixe ["Words.u8"]
+  let bareInp ← IO.ofExcept ((Recheck.ingressAuto bareBytes u8Specs).mapError (·.render))
+  let bareFront ← IO.ofExcept ((RcReplay.produceFir (Config.forInput {} bareInp) bareInp).mapError (·.render))
+  let want := s!"hint: 20 word operations are reached at run time without an accepted word \
     equation and run their reference bodies (UInt8.toNat, UInt16.toNat, UInt8.toUInt16 and 17 more): \
-    {Src.Table.wordEquationsAdvice}"]
-    s!"Words.u8 without word equations: one hint line"
-  let (rc, full) ← hintLines (["compile", ixe.toString] ++ u8Roots ++ ["--uncertified", "-o", obj])
-  expect a (rc == 0 && full.isEmpty) s!"Words.u8 with its word equations: exit {rc}, no hint line ({full})"
-  let fibRoots ← rootArgsFor (benchIxe "fib") []
-  let (rc, fib) ← hintLines (["compile", (benchIxe "fib").toString] ++ fibRoots ++ ["-o", obj])
-  expect a (rc == 0 && fib.isEmpty) s!"bench-k1 fib: exit {rc}, no hint line ({fib})"
-  return #[s!"Words.u8 without word equations: {lines.headD ""}",
+    {Src.Table.wordEquationsAdvice}"
+  expectEq a (Src.Table.wordHintLine bareFront.wordHints) (some want)
+    "Words.u8 without word equations: one hint line"
+  let fullFront ← IO.ofExcept ((RcReplay.produceFir (Config.forInput {} u8Inp) u8Inp).mapError (·.render))
+  expectEq a (Src.Table.wordHintLine fullFront.wordHints) none
+    "Words.u8 with its word equations: no hint line"
+  let fibInp ← benchInput "fib"
+  let fibFront ← IO.ofExcept ((RcReplay.produceFir (Config.forInput {} fibInp) fibInp).mapError (·.render))
+  expectEq a (Src.Table.wordHintLine fibFront.wordHints) none
+    "bench-k1 fib: no hint line"
+  return #[s!"Words.u8 without word equations: {want}",
     "Words.u8 with them, and bench-k1 fib: no hint line"]
 
 end IxCCTests.Pipeline.Words
