@@ -1,6 +1,7 @@
 import IxCK.Kernel.Model.Inductives.Uniform.DeclBlockStep
 import IxCK.Kernel.Model.Inductives.Uniform.TransferExperiment
 import IxCK.Kernel.Model.Inductives.Uniform.BlockSound
+import IxCK.Kernel.Model.Inductives.Uniform.NativeBridge
 import IxCK.Kernel.Verify.UniformFast
 import IxCK.Kernel.Verify.Inductives.BlockRunFast
 import IxCK.Kernel.Model.FoldU
@@ -88,7 +89,8 @@ private def uniformModules : Array Lean.Name :=
     `IxCK.Kernel.Model.Inductives.Uniform.BlockFormerSound,
     `IxCK.Kernel.Model.Inductives.Uniform.BlockTableSound,
     `IxCK.Kernel.Model.Inductives.Uniform.BlockRecSound,
-    `IxCK.Kernel.Model.Inductives.Uniform.BlockSound]
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockSound,
+    `IxCK.Kernel.Model.Inductives.Uniform.NativeBridge]
 
 #guard_msgs (drop info) in
 run_cmd Ix.Kernel.Audit.checkImportsWith uniformModules uniformImportAllowlist uniformElabImports uniformImportDenylist
@@ -149,6 +151,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith uniformModules uniformImportAllowlist u
   IxCK.Kernel.Model.Inductives.Uniform.BlockTableSound
   IxCK.Kernel.Model.Inductives.Uniform.BlockRecSound
   IxCK.Kernel.Model.Inductives.Uniform.BlockSound
+  IxCK.Kernel.Model.Inductives.Uniform.NativeBridge
 
 /-! ## Exact axiom fences for headline theorems (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 

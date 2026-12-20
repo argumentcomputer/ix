@@ -221,16 +221,19 @@ def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
 def compiledIxvmFallbackRootAddressHex : String :=
   "6a4903f3f81ff5a629f181d3b686712270c75b51778d6b760564073b5f8ca25a"
 
+private def parseEmbeddedCompiledPinDigestHex? (key : String) : Option String := do
+  let j ← (Json.parse FormalKeys.compiledIxvmPinText).toOption
+  let hex ← (j.getObjValAs? String key).toOption
+  let addr ← Address.fromString hex
+  pure (toString addr)
+
+-- Fail closed at compile time if embedded `tools/ixvm-c.pin.json` cannot be parsed or lacks
+-- valid hex digests, preventing any silent fallback to legacy constants during key rotation.
+#guard (parseEmbeddedCompiledPinDigestHex? "root_address").isSome
+#guard (parseEmbeddedCompiledPinDigestHex? "certified_bindings_allowlist_blake3").isSome
+
 private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
-  match Json.parse FormalKeys.compiledIxvmPinText with
-  | .ok j =>
-    match j.getObjValAs? String key with
-    | .ok hex =>
-      match Address.fromString hex with
-      | some addr => toString addr
-      | none => fallback
-    | .error _ => fallback
-  | .error _ => fallback
+  (parseEmbeddedCompiledPinDigestHex? key).getD fallback
 
 /-- Pinned canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`, derived from
 the embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`) so key rotation

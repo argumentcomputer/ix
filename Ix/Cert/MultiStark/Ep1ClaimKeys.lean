@@ -2,6 +2,7 @@ import Lean.Data.Json
 import FormalAiurKeys
 import FormalTiling2Keys
 import Ix.Cert.MultiStark.Ep1Claim
+import Ix.Cert.MultiStark.OuterTiling2CompiledPinned
 
 /-! # Compile-Time Pin Gate for `Ep1Claim` (`Ix.Cert.MultiStark.Ep1ClaimKeys`)
 
@@ -21,6 +22,7 @@ namespace Ix.Cert.MultiStark.Ep1ClaimKeys
 open CertiFri.P3
 open Ix.Cert.MultiStark.Ep1Claim
 open Ix.Cert.MultiStark.OuterCompact
+open Ix.Cert.MultiStark.OuterTiling2CompiledPinned
 
 private def embeddedOuterMetaText : String :=
   include_str "../../../tools/ep1-tiling2/outer-meta.json"
@@ -120,22 +122,36 @@ def checkOuterMetaPins (metaText : String) : Bool :=
       h2.2.tiling2Spec?.map (·.shardWidth) == some 12
     | _ => false
 
-/-- Strictly parse `manifest.json` and check `hops`, `meta_file`, and that `meta_blake3` matches
-the plain BLAKE3 digest of `metaText.toUTF8` (`outer-meta.json`). -/
+/-- Strictly parse `manifest.json` and check `version == 1`, `hops`, `meta_file`, `meta_blake3`
+against `metaText.toUTF8` (`outer-meta.json`), and `entries.*.vk_blake3` against the pinned
+4-hop `lean-tiling2-v1` terminal outer VK digests. -/
 def checkOuterMetaManifestPin (metaText manifestText : String) : Bool :=
   match (Lean.Json.parse manifestText).toOption with
   | none => false
   | some j =>
     match j.getObj?.toOption,
+          (j.getObjValAs? Nat "version").toOption,
           (j.getObjValAs? Nat "hops").toOption,
           (j.getObjValAs? String "meta_file").toOption,
-          (j.getObjValAs? String "meta_blake3").toOption with
-    | some _, some hops, some metaFile, some metaBlake3 =>
+          (j.getObjValAs? String "meta_blake3").toOption,
+          (j.getObjVal? "entries").toOption with
+    | some _, some ver, some hops, some metaFile, some metaBlake3, some entries =>
+      let entryHex (name : String) : Option String := do
+        let e ← (entries.getObjVal? name).toOption
+        let h ← (e.getObjValAs? String "vk_blake3").toOption
+        if isLowerHex64 h then some h else none
+      ver == 1 &&
       hops == ep1Tiling2HopPins.length + 1 &&
       metaFile == "outer-meta.json" &&
       isLowerHex64 metaBlake3 &&
-      metaBlake3 == (CertiFri.P3.Blake3.hash metaText.toUTF8).toHex
-    | _, _, _, _ => false
+      metaBlake3 == (CertiFri.P3.Blake3.hash metaText.toUTF8).toHex &&
+      entryHex "stark-compact-lb5" == some pinnedTiling2CompactVkDigest.toHex &&
+      entryHex "stark-balanced-lb5" == some pinnedTiling2BalancedVkDigest.toHex &&
+      entryHex "stark-zk-compact-lb5" == some pinnedTiling2ZkCompactVkDigest.toHex &&
+      entryHex "stark-zk-balanced-lb5" == some pinnedTiling2ZkBalancedVkDigest.toHex &&
+      (entryHex "stark-fast-lb5").isSome &&
+      (entryHex "stark-zk-fast-lb5").isSome
+    | _, _, _, _, _, _ => false
 
 #guard checkInnerKeyPins Ix.FormalAiurKeys.text
 #guard checkOuterMetaPins embeddedOuterMetaText
@@ -197,12 +213,20 @@ def checkOuterMetaManifestPin (metaText manifestText : String) : Bool :=
   badW20 != embeddedOuterMetaText && !checkOuterMetaPins badW20 &&
   badEp != embeddedOuterMetaText && !checkOuterMetaPins badEp
 
--- Negative control: mismatched `meta_blake3` in `manifest.json` fails `checkOuterMetaManifestPin`.
+-- Negative control: mismatched `meta_blake3`, `version`, or `entries.*.vk_blake3` in
+-- `manifest.json` fails `checkOuterMetaManifestPin`.
 #guard
   let metaHex := (CertiFri.P3.Blake3.hash embeddedOuterMetaText.toUTF8).toHex
-  let mutated := Ix.FormalTiling2Keys.text.replace metaHex
+  let badMeta := Ix.FormalTiling2Keys.text.replace metaHex
     "0000000000000000000000000000000000000000000000000000000000000000"
-  mutated != Ix.FormalTiling2Keys.text &&
-  !checkOuterMetaManifestPin embeddedOuterMetaText mutated
+  let badVer := Ix.FormalTiling2Keys.text.replace "\"version\": 1" "\"version\": 2"
+  let badEntry := Ix.FormalTiling2Keys.text.replace pinnedTiling2CompactVkDigest.toHex
+    "0000000000000000000000000000000000000000000000000000000000000000"
+  badMeta != Ix.FormalTiling2Keys.text &&
+  !checkOuterMetaManifestPin embeddedOuterMetaText badMeta &&
+  badVer != Ix.FormalTiling2Keys.text &&
+  !checkOuterMetaManifestPin embeddedOuterMetaText badVer &&
+  badEntry != Ix.FormalTiling2Keys.text &&
+  !checkOuterMetaManifestPin embeddedOuterMetaText badEntry
 
 end Ix.Cert.MultiStark.Ep1ClaimKeys
