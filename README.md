@@ -96,6 +96,7 @@ the Margin!"* (preprint).
 [docs/install.md](docs/install.md), [docs/quickstart.md](docs/quickstart.md),
 [docs/claims.md](docs/claims.md), [docs/security.md](docs/security.md),
 [docs/stark-parameters.md](docs/stark-parameters.md),
+[docs/roadmap-0.5-to-1.0.md](docs/roadmap-0.5-to-1.0.md),
 [docs/hardware.md](docs/hardware.md), [docs/cli.md](docs/cli.md),
 [Aiur/Aiur/Modules.lean](Aiur/Aiur/Modules.lean),
 [crates/aggregate-controller/src/lib.rs](crates/aggregate-controller/src/lib.rs),
