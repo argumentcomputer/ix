@@ -9,10 +9,10 @@ without a prover bundle.
 
 ## Source
 
-The files come from a run of `Scripts/BuildEp1Tiling2Bundle.sh --gpu-device 0` at `e7f07cd1a2` on
-2026-12-14. It started from the Init+Std aggregate root
-`2d2e6c58a511c7c3e9ae159991e64b77c5f94cb756208a6c3269007f1183f4ae` and built a 9.69 GB bundle in
-737.6 s. Each file is that run's `hopN-t2/outer-optb.input.json`, written by `build_hop_input` from
+The files come from a run of `Scripts/BuildEp1Tiling2Bundle.sh --gpu-device 0` at `4a61ac38aa` on
+2026-12-20. It started from a 1-trace-shard `aggregation-c` root
+(`fcc38ef9953a55b2b11efefc68b70e0e23e4ae7e5b794f86457b35167fe9f505`) and built an 8.9 GiB bundle.
+Each file is that run's `hopN-t2/outer-optb.input.json`, written by `build_hop_input` from
 `tiling2_size`'s sizing of hop N's program on hop N−1's proof.
 
 That bundle's hop-2 and hop-3 keys have the digests of `hop_pins[1]` and `hop_pins[2]`. From
@@ -24,9 +24,9 @@ the program in the build machine's work directory; here it holds `../hopN-fixed.
 
 | file | bytes | BLAKE3 | bundle's file: bytes, BLAKE3 |
 |---|---|---|---|
-| `hop2/outer-optb.input.json` | 29,279 | `5a93c8085181fffc3b75114f5f36bcf62aaf1498ab72994e01b3d4483aea02aa` | 29,330, `a413a53b9c4e5f278d6f743917a33ab16c507bdec0144a23acc2c85994346a49` |
-| `hop3/outer-optb.input.json` | 24,720 | `68a2a0fe21febea272bec3865b534d2716ffa38b225560ea99396370b89d4c0f` | 24,771, `7812801c8a026bd18f50f8b9693d59a19b61880bd9f4d36e29de70f8da6a9b38` |
-| `hop4/outer-optb.input.json` | 24,822 | `bf82c61646e1699bdc29ff5626d6119bcddaf304969310002b6fbfb8280a4fa6` | 24,873, `9d36e7ded81fa47196279f6215acb54d43e328c2ab4ba45b0db197cff9790acb` |
+| `hop2/outer-optb.input.json` | 29,588 | `f6e427f2fa460f08da038329c5cf83c5d3abdbaa384db01814f38367e1c62a9e` | 29,616, `25c87e1825c9ff7339f7cdcd3590195feaaa53f10d7be2b2171491bc8d0f5d2a` |
+| `hop3/outer-optb.input.json` | 25,039 | `7c086ec302a3403b5193fce130c46ab86c9aa6160bcea607e742a4ed7d99d12f` | 25,067, `84730f72a1f25bd3add117cbdd5cd699a3d2fd1b4228f931d51e212a538aac4b` |
+| `hop4/outer-optb.input.json` | 25,140 | `ff880ab4933a2a8b521afac6a5777ad1d54d4340a3ab5679f35d82e7087c66a9` | 25,168, `e315919f668f3cf4211d6c84b05cf08d4f5bcb97de610086f6b42486b92b8ac9` |
 
 With a copy of the bundle's file `F`, this command prints nothing:
 `cmp <(jq -S 'del(.artifact)' F) <(jq -S 'del(.artifact)' hopN/outer-optb.input.json)`.
@@ -35,9 +35,9 @@ With a copy of the bundle's file `F`, this command prints nothing:
 
 | hop | `width` | `shards` | `circuits` | `wide` | `rom` | `artifact_blake3` (the hop program) | predecessor key | key built from it |
 |---|---|---|---|---|---|---|---|---|
-| 2 | 12 | 6 | 312 | 55 | 13 | `43b04f803b378e7934b770002e98f78d2133e72e42e06c6d0b87a81f9ba56bb1` | hop 1, `hop_pins[0]`, 562,219 B | `hop_pins[1]`, 109,863 B |
-| 3 | 12 | 5 | 304 | 7 | 13 | `d71bff2b0349a99a90986ca099c7726eebc05f37125bf6dfe036952afe4b84a4` | hop 2 | `hop_pins[2]`, 11,703 B |
-| 4 | 20 | 1 | 311 | 1 | 13 | `528545e64e0e99e160485b29f378ed7426cb6be153c8cb06f9511be8b3d7a3d5` | hop 3 | the six `tools/ep1-tiling2/outer-stark-*.vk` |
+| 2 | 12 | 7 | 317 | 55 | 13 | `292fa7f4c22d743a9ea72bc7bc3c1b9c4c52957fe72cba2ffd38e3ab0dab40bd` | hop 1, `hop_pins[0]`, 562,219 B | `hop_pins[1]`, 110,741 B |
+| 3 | 12 | 5 | 309 | 7 | 13 | `f25d63c24b436846e6d6b0103665517891c5fd8a17c726731a89b15c0c4d2f0d` | hop 2 | `hop_pins[2]`, 11,703 B |
+| 4 | 20 | 1 | 316 | 1 | 13 | `769d5e8b31d8146ce6dc30025dba374c1f3f67e5f2299316af530c01198c95c1` | hop 3 | the six `tools/ep1-tiling2/outer-stark-*.vk` |
 
 * **`artifact_blake3`.** This is the BLAKE3 of the output of
   `stark-export export-trace hopN-fixed.ixa --fixed-hop <hop N−1 key>`, the program

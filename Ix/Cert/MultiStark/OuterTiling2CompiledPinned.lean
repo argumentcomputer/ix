@@ -76,43 +76,43 @@ open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
 
 /-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-compact-lb5.vk` (3,414 bytes), the
 terminal outer key of `shrinker stark compact-lb5 4 lean-tiling2-v1`.
-Hex: `2245346c41dcf7d72ce86edafa79f85e2990f27075f7362790e23a60505f9b73`
+Hex: `4b44be68708334de802facfb0a3e8949d7ea6fc3f5767eb0cbafe48e543a5405`
 (`manifest.json` `entries.stark-compact-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`b7c49e633cbf15a53277fc6fbdb4d4e42d9d33fe39150fe95ec4098cc918acb7`. -/
+`ff15dc419cd3735a44ea4b01401c40fbd35a52b1f3b2e92029e32f2a37b6d296`. -/
 def pinnedTiling2CompactVkDigest : Digest :=
-  ⟨0x6c344522, 0xd7f7dc41, 0xda6ee82c, 0x5ef879fa,
-   0x70f29029, 0x2736f775, 0x603ae290, 0x739b5f50⟩
+  ⟨0x68be444b, 0xde348370, 0xfbac2f80, 0x49893e0a,
+   0xc36fead7, 0xb07e76f5, 0x8ee4afcb, 0x05543a54⟩
 
 /-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-balanced-lb5.vk` (3,414 bytes), the
 terminal outer key of `shrinker stark balanced-lb5 4 lean-tiling2-v1`.
-Hex: `8bf3019fe9db372188ff8fab3ede04ef48e6c29ca535dc3961ef94acb62ebcd9`
+Hex: `f75a0f2218388ce42fa7301af8253f39a65e8e407aacf42072f262b4f0ea6f4a`
 (`manifest.json` `entries.stark-balanced-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`443b9d6e72955cb2de6d4bcb2cdc891ac7816dc83cad7dcfe3700c02d639253d`. -/
+`1b9256881e057e19a7764886b488cafa1088d0c8a6578dbb927dc38c5c02fe80`. -/
 def pinnedTiling2BalancedVkDigest : Digest :=
-  ⟨0x9f01f38b, 0x2137dbe9, 0xab8fff88, 0xef04de3e,
-   0x9cc2e648, 0x39dc35a5, 0xac94ef61, 0xd9bc2eb6⟩
+  ⟨0x220f5af7, 0xe48c3818, 0x1a30a72f, 0x393f25f8,
+   0x408e5ea6, 0x20f4ac7a, 0xb462f272, 0x4a6feaf0⟩
 
 /-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-zk-compact-lb5.vk` (3,416 bytes), the
 terminal outer key of `shrinker stark-zk compact-lb5 4 lean-tiling2-v1`.
-Hex: `b65c0c1ea322c7cc38b16c543db0b12021e7dc8557b606c55396ee359e4c2dfa`
+Hex: `5925553b1fff03e5aa553645e378e3cd56e5d8c0ce5040810e489bc406851ef1`
 (`manifest.json` `entries.stark-zk-compact-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`bbba507fc91011cc5410c3766f938ea1dbb8ca6fdae61eef00db0a37f9a7eab7`. -/
+`43d97ff0bc20e791a8329ca48829bb40323dbc78d629846398358999d18be5e3`. -/
 def pinnedTiling2ZkCompactVkDigest : Digest :=
-  ⟨0x1e0c5cb6, 0xccc722a3, 0x546cb138, 0x20b1b03d,
-   0x85dce721, 0xc506b657, 0x35ee9653, 0xfa2d4c9e⟩
+  ⟨0x3b552559, 0xe503ff1f, 0x453655aa, 0xcde378e3,
+   0xc0d8e556, 0x814050ce, 0xc49b480e, 0xf11e8506⟩
 
 /-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-zk-balanced-lb5.vk` (3,416 bytes),
 the terminal outer key of `shrinker stark-zk balanced-lb5 4 lean-tiling2-v1`.
-Hex: `ccac27312d30ca30aa2d034d160aa1a3771d6729c86192f6d56e20787e7c503e`
+Hex: `f6b0c9e7dd4be17a7a62f6a51489b5257189d2079866a5556a234b5737616620`
 (`manifest.json` `entries.stark-zk-balanced-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`4697f6681956b6c9b6a3cfbdf043053053a6e559b38d523a2dc15bf2019d18c0`. -/
+`a5610a83b31badd328d8e0149ddf69d5352c90a1a2fdfcac009afbde9d9438b2`. -/
 def pinnedTiling2ZkBalancedVkDigest : Digest :=
-  ⟨0x3127accc, 0x30ca302d, 0x4d032daa, 0xa3a10a16,
-   0x29671d77, 0xf69261c8, 0x78206ed5, 0x3e507c7e⟩
+  ⟨0xe7c9b0f6, 0x7ae14bdd, 0xa5f6627a, 0x25b58914,
+   0x07d28971, 0x55a56698, 0x574b236a, 0x20666137⟩
 
 /-! ## Section 2: Transparent key-pinning entry points (IxCC style) -/
 

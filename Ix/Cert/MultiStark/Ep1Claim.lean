@@ -78,18 +78,18 @@ def pinnedTiling2Hop1VkDigest : Digest :=
    0x447a1ed4, 0x92be378a, 0xa53388ca, 0xf1d8effa⟩
 
 /-- Pinned 32-byte plain BLAKE3 digest of hop 2 (`hop_pins[1].vk_digest` in
-`tools/ep1-tiling2/outer-meta.json`: tiling2 `FixedHop::verify_root`, 109,863 bytes).
-Hex: `dc10d7b3bbd221a03d23dc63a9c31baf2d8174e038f6ce6facd6a7bc4a0da9e9`. -/
+`tools/ep1-tiling2/outer-meta.json`: tiling2 `FixedHop::verify_root`, 110,741 bytes).
+Hex: `1476274568a7c61824ea1d936dfc990783ee443283e0be9f88e53f8fd333c2be`. -/
 def pinnedTiling2Hop2VkDigest : Digest :=
-  ⟨0xb3d710dc, 0xa021d2bb, 0x63dc233d, 0xaf1bc3a9,
-   0xe074812d, 0x6fcef638, 0xbca7d6ac, 0xe9a90d4a⟩
+  ⟨0x45277614, 0x18c6a768, 0x931dea24, 0x0799fc6d,
+   0x3244ee83, 0x9fbee083, 0x8f3fe588, 0xbec233d3⟩
 
 /-- Pinned 32-byte plain BLAKE3 digest of hop 3 (`hop_pins[2].vk_digest` in
 `tools/ep1-tiling2/outer-meta.json`: tiling2 `FixedHop::verify_root`, 11,703 bytes).
-Hex: `7e092b272b9838cdccd149047859534b0b76714d570d735ee8b4b0f7e57787fe`. -/
+Hex: `a08cb2a4cbc97d564d094d0e2d4fb13b9d18ccbb1bb5fd720ad65e258ffcac76`. -/
 def pinnedTiling2Hop3VkDigest : Digest :=
-  ⟨0x272b097e, 0xcd38982b, 0x0449d1cc, 0x4b535978,
-   0x4d71760b, 0x5e730d57, 0xf7b0b4e8, 0xfe8777e5⟩
+  ⟨0xa4b28ca0, 0x567dc9cb, 0x0e4d094d, 0x3bb14f2d,
+   0xbbcc189d, 0x72fdb51b, 0x255ed60a, 0x76acfc8f⟩
 
 /-- Compatibility aliases for 4-hop `lean-tiling2-v1` hop VK digests and channel constants. -/
 abbrev ep1Tiling2Hop1VkDigest : Digest := pinnedTiling2Hop1VkDigest
@@ -101,8 +101,8 @@ def ep1Tiling2Chunk1Channel : Nat := 34359738369
 #guard pinnedIxvmCVkDigest.toHex == "4141089b0e04788441d3176bd26a6b1d265011c473ae51a6876587950e22bd80"
 #guard pinnedAggrCVkDigest.toHex == "59b85e7f437287beb783d3d5bfe7b4fefa2018274c8fba44d6bd7c6407186237"
 #guard pinnedTiling2Hop1VkDigest.toHex == "836727cfe1aed549aa927e934cc53056d41e7a448a37be92ca8833a5faefd8f1"
-#guard pinnedTiling2Hop2VkDigest.toHex == "dc10d7b3bbd221a03d23dc63a9c31baf2d8174e038f6ce6facd6a7bc4a0da9e9"
-#guard pinnedTiling2Hop3VkDigest.toHex == "7e092b272b9838cdccd149047859534b0b76714d570d735ee8b4b0f7e57787fe"
+#guard pinnedTiling2Hop2VkDigest.toHex == "1476274568a7c61824ea1d936dfc990783ee443283e0be9f88e53f8fd333c2be"
+#guard pinnedTiling2Hop3VkDigest.toHex == "a08cb2a4cbc97d564d094d0e2d4fb13b9d18ccbb1bb5fd720ad65e258ffcac76"
 
 /-! ## Section 2: Reference Specifications (1-Hop and 4-Hop) -/
 

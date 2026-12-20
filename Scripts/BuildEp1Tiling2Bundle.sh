@@ -11,7 +11,7 @@
 # at W=20 with a single wide unit `Blake3::g_function`):
 #   Hop 1 (wide):    `CompressWrap` (`compact`: lb=4, q=55, qpow=30, mla=3, lfp=8)
 #                    Accepts any aggregate root (`aggregation-c`, `aggregation`, `CheckEnv`, `Catalog`).
-#   Hop 2 (tiling2): `FixedHop(hop1_vk)`, W=12, 6 narrow shards (<= 2^24), 55 wide units, 2 compact tables, `compact` FRI (lb=4, lgs=4).
+#   Hop 2 (tiling2): `FixedHop(hop1_vk)`, W=12, 7 narrow shards (<= 2^24), 55 wide units, 2 compact tables, `compact` FRI (lb=4, lgs=4).
 #   Hop 3 (tiling2): `FixedHop(hop2_vk)`, W=12, 5 narrow shards (<= 2^24),  7 small wide units (no `Blake3::compress`), 2 compact tables, `compact` FRI (lb=4, lgs=4) -> 14 circuits / ~890 KB proof.
 #   Hop 4 (outer):   `FixedHop(hop3_vk)`, W=20, 1 narrow shard  (<= 2^24),  1 wide unit (`Blake3::g_function`), 2 compact tables, `lb=4` profiles -> 4 circuits / ~471 KiB proof.
 #
@@ -92,8 +92,9 @@ mkdir -p "$WORK_DIR" "$OUT_DIR"
 # Deterministic conflict-free wide-unit lists for Hops 2, 3, 4 (all verified against
 # `chooseCarriers` channel exclusivity and `StarkVerifierOuterHop` <= 16 pull lanes).
 # Hop 2 also promotes the collision-sized equality chips (`UInt64::eq`,
-# `StarkVerifier::assert_same_limbs`) to wide units so full `< 2^-136`
-# joint-Chernoff + deterministic MMCS query bounds stay strictly inside `2^24`.
+# `StarkVerifier::assert_same_limbs`) to wide units and uses 7 narrow shards so
+# full `< 2^-136` joint-Chernoff + deterministic MMCS query bounds and `FixedHop`
+# L9 key-digest checks stay strictly inside `2^24`.
 # Hop 3 omits `Blake3::compress` so Hop 4 stays in 4 circuits (`W=20`, 1 wide
 # `Blake3::g_function`, `<= 2^24`) producing a sub-500 KiB (`~471 KiB`) outer proof.
 HOP2_WIDE_JSON='["Blake3::compress","Blake3::g_function","Blake3::take_block","Blake3::take_u32","StarkHash::b3_w4_onto","StarkVerifier::b8_onto","SystemDeserialize::read_vk_u16","SystemDeserialize::read_vk_u8","UInt32::less_than_fields","SystemDeserialize::read_nodes_n","SystemDeserialize::read_node_ids_n","SystemDeserialize::node_deg","VkDigest::lookup_jumps","${\"name\":\"Lists::drop\",\"types\":[\"field\"]}","SystemDeserialize::node_tdeg","SystemDeserialize::plain_prefix_len","SystemDeserialize::args_max_deg","VkDigest::ids_onto","VkDigest::degree","VkDigest::node_onto","StarkHash::b3_dk_next_layer","StarkHash::b3_dk_hash_blocks","ProofDeserialize::read_u64_vec_n","ProofDeserialize::read_ext_vec_n","StarkVerifier::build_affs","StarkVerifier::aff_lookup_jumps","StarkVerifier::aff_terms_add","${\"name\":\"Lists::drop\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysNode\"}}]}","StarkVerifier::circuit_lane_pulls_loop","StarkVerifier::scan_vbool_lite","StarkVerifier::collect_mul_factors","StarkVerifier::field_in_list","StarkVerifier::partition_aff_terms","StarkVerifier::collect_ancestors","StarkVerifier::pair_in_list","StarkVerifier::aff_terms_eq","StarkVerifier::score_mbool_peel","StarkVerifier::process_pair_dir","StarkVerifier::zwo_step_inner","StarkVerifier::try_lift_triple_perm","StarkVerifier::lift_tags_inner","${\"name\":\"Lists::concat\",\"types\":[\"field\"]}","Pcs::ext_row_onto","StarkVerifier::eval_at","StarkVerifier::logup_fingerprint","StarkVerifier::triple_mul","StarkHash::b3_rows_chunks","Pcs::select_rows","Pcs::select_rows_le","Mmcs::mmcs_compress","Pcs::ro_fold_2pt","Pcs::ro_fold_3pt","Pcs::bucket_update_1pt","UInt64::eq","StarkVerifier::assert_same_limbs"]'
@@ -476,7 +477,7 @@ echo "[ep1-tiling2] Step 1/5: Export Hop 1 (CompressWrap) and prove compact witn
   --hop-count 2 --intermediate-fri compact \
   --width 16 --shards 1 --headroom 20 $CPU_FLAG
 
-echo "[ep1-tiling2] Step 2/5: Export, size, tile, and prove Hop 2 (FixedHop(hop1_vk), W=12, S=6, 55 wide, compact FRI, lgs=4)..."
+echo "[ep1-tiling2] Step 2/5: Export, size, tile, and prove Hop 2 (FixedHop(hop1_vk), W=12, S=7, 55 wide, compact FRI, lgs=4)..."
 "$STARK_EXPORT" export-trace "$WORK_DIR/hop2-fixed.ixa" \
   --fixed-hop "$WORK_DIR/stage1-compact/hop1/root-vk.bin"
 # shellcheck disable=SC2086
@@ -490,7 +491,7 @@ build_hop_input \
   "$WORK_DIR/hop2-size/outer-optc.input.json" \
   "$WORK_DIR/hop2-size/sizing-report.json" \
   "$WORK_DIR/hop2-t2/outer-optb.input.json" \
-  12 6 5 "$HOP2_WIDE_JSON" \
+  12 7 5 "$HOP2_WIDE_JSON" \
   "$WORK_DIR/stage1-compact/hop1/root-vk.bin" \
   "$WORK_DIR/stage1-compact/hop1/root-proof.bin" \
   1
@@ -556,7 +557,7 @@ build_hop_input \
   "$WORK_DIR/hop4-size/outer-optc.input.json" \
   "$WORK_DIR/hop4-size/sizing-report.json" \
   "$WORK_DIR/hop4-t2/outer-optb.input.json" \
-  20 1 3 "$HOP4_WIDE_JSON" \
+  20 1 2 "$HOP4_WIDE_JSON" \
   "$WORK_DIR/hop3-prove/root-vk.bin" \
   "$WORK_DIR/hop3-prove/root-proof.bin" \
   0

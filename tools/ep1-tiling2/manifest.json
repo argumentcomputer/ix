@@ -1,32 +1,32 @@
 {
   "entries": {
     "stark-balanced-lb5": {
-      "vk_blake3": "8bf3019fe9db372188ff8fab3ede04ef48e6c29ca535dc3961ef94acb62ebcd9",
+      "vk_blake3": "f75a0f2218388ce42fa7301af8253f39a65e8e407aacf42072f262b4f0ea6f4a",
       "vk_file": "outer-stark-balanced-lb5.vk"
     },
     "stark-compact-lb5": {
-      "vk_blake3": "2245346c41dcf7d72ce86edafa79f85e2990f27075f7362790e23a60505f9b73",
+      "vk_blake3": "4b44be68708334de802facfb0a3e8949d7ea6fc3f5767eb0cbafe48e543a5405",
       "vk_file": "outer-stark-compact-lb5.vk"
     },
     "stark-fast-lb5": {
-      "vk_blake3": "e33fa93d655af2a5a2fcc3bb41c356099fd5705cf4be89a9780cebf1952fe77c",
+      "vk_blake3": "9d896e43b5b1efe77a3b85b2ece9f791c2dd8cba6edde2b4d6322ad9957a04db",
       "vk_file": "outer-stark-fast-lb5.vk"
     },
     "stark-zk-balanced-lb5": {
-      "vk_blake3": "ccac27312d30ca30aa2d034d160aa1a3771d6729c86192f6d56e20787e7c503e",
+      "vk_blake3": "f6b0c9e7dd4be17a7a62f6a51489b5257189d2079866a5556a234b5737616620",
       "vk_file": "outer-stark-zk-balanced-lb5.vk"
     },
     "stark-zk-compact-lb5": {
-      "vk_blake3": "b65c0c1ea322c7cc38b16c543db0b12021e7dc8557b606c55396ee359e4c2dfa",
+      "vk_blake3": "5925553b1fff03e5aa553645e378e3cd56e5d8c0ce5040810e489bc406851ef1",
       "vk_file": "outer-stark-zk-compact-lb5.vk"
     },
     "stark-zk-fast-lb5": {
-      "vk_blake3": "170dd3e589ad4d3603e3965b0e3b50c08b3507d535f21145207e10f73a926001",
+      "vk_blake3": "bae32d633ab79527b7bfb042f9fed812c72a153052a5b77dbbb508c5c9b179a3",
       "vk_file": "outer-stark-zk-fast-lb5.vk"
     }
   },
   "hops": 4,
-  "meta_blake3": "90b2ccd9a998bbab5633fbc715ccdbe30ecd64e8bad93aa060df864b3ebf6d5e",
+  "meta_blake3": "ed9c8201dd591b5995d2aebfc5d66e9f92c222a41e06de3be255ace669e82a6c",
   "meta_file": "outer-meta.json",
   "version": 1
 }

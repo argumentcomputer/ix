@@ -43,7 +43,7 @@
         ],
         "shard_width": 12
       },
-      "vk_digest": "dc10d7b3bbd221a03d23dc63a9c31baf2d8174e038f6ce6facd6a7bc4a0da9e9"
+      "vk_digest": "1476274568a7c61824ea1d936dfc990783ee443283e0be9f88e53f8fd333c2be"
     },
     {
       "entry_call_channel": 17179869185,
@@ -81,7 +81,7 @@
         ],
         "shard_width": 12
       },
-      "vk_digest": "7e092b272b9838cdccd149047859534b0b76714d570d735ee8b4b0f7e57787fe"
+      "vk_digest": "a08cb2a4cbc97d564d094d0e2d4fb13b9d18ccbb1bb5fd720ad65e258ffcac76"
     }
   ],
   "request_template": [
