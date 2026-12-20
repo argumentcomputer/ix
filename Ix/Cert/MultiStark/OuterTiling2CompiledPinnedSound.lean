@@ -169,6 +169,81 @@ theorem terminalOuterSoundBits124_of_accepts {profile : String}
       outerVerify_strict_sound_pinnedVk_bits_124 h hk hdec hsys hT hRoot,
     fun _ hk => outerVerify_strict_sound_bits_124 h hk⟩
 
+/-- **Parameterized fixed-root witness for a committed transparent 4-hop terminal key:**
+bundles the committed key bytes `key₀` matching `pinnedVkDigest`, the pinned-VK structural check
+`outerKeyCheckPinnedVk profile key₀ = true`, decoding to `(k, sys)`, and the fixed-root discharge
+`KeyChecks.fixedTraceOk sys T = true` ∧ `k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]`.
+
+Constructed either:
+1. directly from a single `outerKeyCheck false profile key₀ fixed = true` evaluation via
+   `TerminalFixedRootWitness.of_outerKeyCheck` (`ep1-tiling2-pinned-keys --fixed`), or
+2. from a fast streamed root run (`tiling2FixedRootB` + `Tiling2FastColumns`) and `--also`
+   shared-root congruence transfer via `Ix.Cert.ProgramBridge.OuterTiling2PinnedRootRun`. -/
+structure TerminalFixedRootWitness (profile : String) (pinnedVkDigest : Digest) where
+  key₀ : ByteArray
+  k : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  hpin : Blake3.hash key₀ = pinnedVkDigest
+  hk : outerKeyCheckPinnedVk profile key₀ = true
+  hdec : decodeKey key₀ = some k
+  hsys : k.toSystem = some sys
+  hT : KeyChecks.fixedTraceOk sys T = true
+  hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]
+
+/-- Construct a `TerminalFixedRootWitness` directly from the two Booleans evaluated by
+`ep1-tiling2-pinned-keys --fixed` when `FIXED.bin` is supplied: `outerKeyCheckPinnedVk` (step 4)
+and `outerKeyCheck false` on `fixed` (step 6). -/
+def TerminalFixedRootWitness.of_outerKeyCheck {profile : String} {pinnedVkDigest : Digest}
+    {key₀ fixed : ByteArray} {k : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hpin : Blake3.hash key₀ = pinnedVkDigest)
+    (hkPin : outerKeyCheckPinnedVk profile key₀ = true)
+    (hkFixed : outerKeyCheck false profile key₀ fixed = true)
+    (hdec : decodeKey key₀ = some k)
+    (hsys : k.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T)
+    (hhas : k.preprocessedCommit.isSome = true) :
+    TerminalFixedRootWitness profile pinnedVkDigest := by
+  have hnotNone : k.preprocessedCommit.isNone = false := by
+    cases hc : k.preprocessedCommit with
+    | none => simp [hc] at hhas
+    | some _ => rfl
+  have hunpack :
+      KeyChecks.fixedTraceOk sys T = true ∧
+      k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] := by
+    unfold outerKeyCheck at hkFixed
+    cases hP0 : outerProfile false profile with
+    | none => simp [hP0] at hkFixed
+    | some P0 =>
+      cases hpre : outerPreset profile with
+      | none => simp [hP0, hpre] at hkFixed
+      | some pre =>
+        simp only [Bool.not_false, Bool.true_and, hP0, hpre, hdec, hnotNone, Bool.false_eq_true,
+          ↓reduceIte, hfixed] at hkFixed
+        obtain ⟨k', sys', hdec', hsys', -, -, hT', hroot', -⟩ :=
+          KeyChecked.keyChecksOneShardImported_spec hkFixed
+        rw [hdec] at hdec'; cases hdec'
+        rw [hsys] at hsys'; cases hsys'
+        exact ⟨hT', hroot'⟩
+  exact ⟨key₀, k, sys, T, hpin, hkPin, hdec, hsys, hunpack.1, hunpack.2⟩
+
+/-- Discharge the fixed-root hypotheses of `TerminalOuterSoundBits124` from a
+`TerminalFixedRootWitness`, exposing either CertiFRI's 124-bit bound on `w.key₀` or a concrete
+BLAKE3 collision `vkBytes ≠ w.key₀ ∧ Blake3.hash vkBytes = Blake3.hash w.key₀`. -/
+theorem TerminalOuterSoundBits124.discharge_of_witness {profile : String} {pinnedVkDigest : Digest}
+    {vkBytes claimsBytes compactBytes : ByteArray}
+    (hsound : TerminalOuterSoundBits124 profile vkBytes claimsBytes compactBytes)
+    (hdig : Blake3.hash vkBytes = pinnedVkDigest)
+    (w : TerminalFixedRootWitness profile pinnedVkDigest) :
+    (vkBytes = w.key₀ ∧ ∃ P, outerProfileStrict false profile = some P ∧
+        P.verifyCompactSingleBytes w.key₀ claimsBytes compactBytes = true ∧
+        OuterSoundImportedBits124 P w.key₀ w.k w.sys w.T) ∨
+      (vkBytes ≠ w.key₀ ∧ Blake3.hash vkBytes = Blake3.hash w.key₀) := by
+  by_cases heq : vkBytes = w.key₀
+  · subst heq
+    exact Or.inl ⟨rfl, hsound.1 w.hk w.k w.sys w.T w.hdec w.hsys w.hT w.hRoot⟩
+  · exact Or.inr ⟨heq, hdig.trans w.hpin.symm⟩
+
 end Transparent
 
 /-! ## Section 2: Hiding outer keys -/
@@ -337,6 +412,23 @@ theorem verifyEp1Tiling2CompactPinned_sound_bits_124_ep1
   exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc,
     terminalOuterSoundBits124_of_accepts hacc⟩
 
+/-- Parameterized fixed-root discharge for `verifyEp1Tiling2CompactPinned`: given any
+`TerminalFixedRootWitness "compact-lb5" pinnedTiling2CompactVkDigest` (discharged once per key
+rotation via `ep1-tiling2-pinned-keys --fixed` or `tiling2-fixed-root-check`), an accepted frame
+either uses `w.key₀` with CertiFRI's 124-bit bound or exhibits a concrete BLAKE3 collision. -/
+theorem verifyEp1Tiling2CompactPinned_sound_of_fixedRootWitness (bs : ByteArray)
+    (h : verifyEp1Tiling2CompactPinned bs = true)
+    (w : TerminalFixedRootWitness "compact-lb5" pinnedTiling2CompactVkDigest) :
+    ∃ vkBytes claimsBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
+      ((vkBytes = w.key₀ ∧ ∃ P, outerProfileStrict false "compact-lb5" = some P ∧
+          P.verifyCompactSingleBytes w.key₀ claimsBytes compactBytes = true ∧
+          OuterSoundImportedBits124 P w.key₀ w.k w.sys w.T) ∨
+        (vkBytes ≠ w.key₀ ∧ Blake3.hash vkBytes = Blake3.hash w.key₀)) := by
+  obtain ⟨vkBytes, claimsBytes, compactBytes, hframe, -, hdig, -, hsound⟩ :=
+    verifyEp1Tiling2CompactPinned_sound_bits_124_ep1 bs h
+  exact ⟨vkBytes, claimsBytes, compactBytes, hframe, hsound.discharge_of_witness hdig w⟩
+
 /-- Negative control (`compact`, 4-hop, `Blake3.Pure.hash` form): a frame whose `vkBytes` does not
 hash under `Blake3.Pure.hash` to `pinnedTiling2CompactVkHash` is rejected. -/
 theorem verifyEp1Tiling2CompactPinned_rejects_wrong_vk_pure
@@ -392,6 +484,22 @@ theorem verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1
     verifyEp1Tiling2BalancedPinned_frame_accepts h
   exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc,
     terminalOuterSoundBits124_of_accepts hacc⟩
+
+/-- Parameterized fixed-root discharge for `verifyEp1Tiling2BalancedPinned`: given any
+`TerminalFixedRootWitness "balanced-lb5" pinnedTiling2BalancedVkDigest`, an accepted frame either
+uses `w.key₀` with CertiFRI's 124-bit bound or exhibits a concrete BLAKE3 collision. -/
+theorem verifyEp1Tiling2BalancedPinned_sound_of_fixedRootWitness (bs : ByteArray)
+    (h : verifyEp1Tiling2BalancedPinned bs = true)
+    (w : TerminalFixedRootWitness "balanced-lb5" pinnedTiling2BalancedVkDigest) :
+    ∃ vkBytes claimsBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
+      ((vkBytes = w.key₀ ∧ ∃ P, outerProfileStrict false "balanced-lb5" = some P ∧
+          P.verifyCompactSingleBytes w.key₀ claimsBytes compactBytes = true ∧
+          OuterSoundImportedBits124 P w.key₀ w.k w.sys w.T) ∨
+        (vkBytes ≠ w.key₀ ∧ Blake3.hash vkBytes = Blake3.hash w.key₀)) := by
+  obtain ⟨vkBytes, claimsBytes, compactBytes, hframe, -, hdig, -, hsound⟩ :=
+    verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1 bs h
+  exact ⟨vkBytes, claimsBytes, compactBytes, hframe, hsound.discharge_of_witness hdig w⟩
 
 /-- Negative control (`balanced`, 4-hop, `Blake3.Pure.hash` form): a frame whose `vkBytes` does
 not hash under `Blake3.Pure.hash` to `pinnedTiling2BalancedVkHash` is rejected. -/
@@ -555,5 +663,21 @@ end Pinned
 /-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2ZkBalancedPinnedSpec_sound_bits_123_7_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1Tiling2ZkBalancedPinnedSpec_sound_bits_123_7_ep1
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.TerminalFixedRootWitness.of_outerKeyCheck' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TerminalFixedRootWitness.of_outerKeyCheck
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.TerminalOuterSoundBits124.discharge_of_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TerminalOuterSoundBits124.discharge_of_witness
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2CompactPinned_sound_of_fixedRootWitness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1Tiling2CompactPinned_sound_of_fixedRootWitness
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2BalancedPinned_sound_of_fixedRootWitness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1Tiling2BalancedPinned_sound_of_fixedRootWitness
 
 end Ix.Cert.MultiStark.OuterCompiled

@@ -1,4 +1,5 @@
 import Ix.Cert.ProgramBridge.OuterTiling2FixedRoot
+import Ix.Cert.ProgramBridge.Tiling2FastColumns
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedRoot
 import Ix.Cert.MultiStark.OuterClaimTiling2PinnedRoot
 
@@ -271,6 +272,224 @@ theorem verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun_specColumns (bs : B
   verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun bs h hpin hk hdec hsys
     (fun ci hci c _ => tilingFixedColumn_getD specs ci hci c) hrun
 
+/-! ## Fast-column (`Tiling2FastColumns`) & `--also` shared-root R2 discharge -/
+
+/-- Decidable congruence predicate matching `Scripts/CheckTiling2FixedRoot.congrB`:
+two terminal systems share `logBlowup`, circuit count, preprocessed-index presence, preprocessed
+widths, and preprocessed heights, so `FixedRootStream.fixedRootStreamed_congr` equates their
+streamed roots and allows a single `tiling2-fixed-root-check ... --also ...` run to discharge both
+`"compact-lb5"` and `"balanced-lb5"`. -/
+def tiling2FixedRootCongrB (sys sys' : System Goldilocks Digest) : Bool :=
+  sys.fri.logBlowup == sys'.fri.logBlowup && sys.circuits.size == sys'.circuits.size &&
+  (List.range sys.circuits.size).all fun ci =>
+    (sys.preprocessedIndices.getD ci none).isNone ==
+      (sys'.preprocessedIndices.getD ci none).isNone &&
+    (sys.circuits.getD ci default).preprocessedWidth ==
+      (sys'.circuits.getD ci default).preprocessedWidth &&
+    (sys.circuits.getD ci default).preprocessedHeight ==
+      (sys'.circuits.getD ci default).preprocessedHeight
+
+theorem tiling2FixedRootCongrB_spec {sys sys' : System Goldilocks Digest}
+    (h : tiling2FixedRootCongrB sys sys' = true) :
+    sys.fri.logBlowup = sys'.fri.logBlowup ∧
+    sys.circuits.size = sys'.circuits.size ∧
+    ∀ ci < sys.circuits.size,
+      (sys.preprocessedIndices.getD ci none).isNone =
+        (sys'.preprocessedIndices.getD ci none).isNone ∧
+      (sys.circuits.getD ci default).preprocessedWidth =
+        (sys'.circuits.getD ci default).preprocessedWidth ∧
+      (sys.circuits.getD ci default).preprocessedHeight =
+        (sys'.circuits.getD ci default).preprocessedHeight := by
+  simp only [tiling2FixedRootCongrB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+    List.mem_range] at h
+  exact ⟨h.1.1, h.1.2, fun ci hci =>
+    ⟨(h.2 ci hci).1.1, (h.2 ci hci).1.2, (h.2 ci hci).2⟩⟩
+
+/-- **Shared-root `--also` transfer for `tiling2FixedRootB`:** when a streamed root run succeeds on
+`sys` (`commit`), any congruent system `sys'` (`tiling2FixedRootCongrB sys sys' = true`) with the
+same commitment `commit' = commit` and passing its cheap shape/pow2 checks satisfies
+`tiling2FixedRootB` at the exact same `specs` and `col` without re-running the streamed NTT/Merkle
+computation. -/
+theorem tiling2FixedRootB_transfer_of_congrB {p : FixedRootStream.StreamPar}
+    {sys sys' : System Goldilocks Digest} {commit commit' : Option (Array Digest)}
+    {specs : List TilingFixedSpec} {col : ℕ → ℕ → Array Goldilocks}
+    (hrun : tiling2FixedRootB p sys commit specs col = true)
+    (hcongr : tiling2FixedRootCongrB sys sys' = true)
+    (hshape' : tiling2FixedShapeB sys' specs = true)
+    (hpow2' : tiling2FixedPow2B sys' sys'.fri.logBlowup = true)
+    (hcommit : commit' = commit) :
+    tiling2FixedRootB p sys' commit' specs col = true := by
+  obtain ⟨hlb, hn, hc⟩ := tiling2FixedRootCongrB_spec hcongr
+  simp only [tiling2FixedRootB, Bool.and_eq_true, decide_eq_true_eq] at hrun ⊢
+  refine ⟨⟨hshape', hpow2'⟩, ?_⟩
+  rw [hcommit, hrun.2, FixedRootStream.fixedRootStreamed_congr p
+    (fun ci => Nat.log2 (specs.getD ci default).rows) col hlb hn
+    (fun ci hci => ⟨(hc ci hci).1, (hc ci hci).2.1⟩)]
+
+/-- **Fast-column `--also` fixed-root discharge:** from a single `Tiling2FastColumns` streamed root
+run on `sys` (`tiling2FastOkB S = true`, `tiling2FixedRootB ... = true`) plus the cheap `--also`
+Booleans on `sys'`, discharges both `KeyChecks.fixedTraceOk sys'` and
+`commit' = some #[FixedKeygen.fixedRoot sys' (tiling2MixedFixedTrace S H HT wideUnits tables)]`. -/
+theorem tiling2FixedRootB_root_fast_transfer {p : FixedRootStream.StreamPar}
+    {sys sys' : System Goldilocks Digest} {commit commit' : Option (Array Digest)}
+    {S : Periodic.Sharded Fp} {H HT : ℕ → ℕ}
+    {wideUnits : List (Periodic.WideUnit Fp)} {tables : List (Periodic.Compact Fp)}
+    (hok : Tiling2FastColumns.tiling2FastOkB S = true)
+    (hrun : tiling2FixedRootB p sys commit
+      (tiling2MixedFixedSpecs S H HT wideUnits tables)
+      (Tiling2FastColumns.col (Tiling2FastColumns.mk S H HT wideUnits tables)) = true)
+    (hcongr : tiling2FixedRootCongrB sys sys' = true)
+    (hshape' : tiling2FixedShapeB sys' (tiling2MixedFixedSpecs S H HT wideUnits tables) = true)
+    (hpow2' : tiling2FixedPow2B sys' sys'.fri.logBlowup = true)
+    (hcommit : commit' = commit) :
+    KeyChecks.fixedTraceOk sys' (tiling2MixedFixedTrace S H HT wideUnits tables) = true ∧
+    commit' = some #[FixedKeygen.fixedRoot sys' (tiling2MixedFixedTrace S H HT wideUnits tables)] := by
+  have hrun' := tiling2FixedRootB_transfer_of_congrB hrun hcongr hshape' hpow2' hcommit
+  exact ⟨tiling2FixedRootB_fixedTraceOk hrun', tiling2FixedRootB_root_fast hok hrun'⟩
+
+/-- Construct a `TerminalFixedRootWitness` directly from the exact two Booleans evaluated by
+`Scripts/CheckTiling2FixedRoot.lean` (`tiling2FastOkB` + `tiling2FixedRootB` with
+`Tiling2FastColumns`). -/
+def terminalFixedRootWitness_of_fastRootRun {profile : String} {pinnedVkDigest : Digest}
+    {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar}
+    {S : Periodic.Sharded Fp} {H HT : ℕ → ℕ}
+    {wideUnits : List (Periodic.WideUnit Fp)} {tables : List (Periodic.Compact Fp)}
+    (hpin : Blake3.hash key₀ = pinnedVkDigest)
+    (hk : outerKeyCheckPinnedVk profile key₀ = true)
+    (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
+    (hok : Tiling2FastColumns.tiling2FastOkB S = true)
+    (hrun : tiling2FixedRootB p sys k.preprocessedCommit
+      (tiling2MixedFixedSpecs S H HT wideUnits tables)
+      (Tiling2FastColumns.col (Tiling2FastColumns.mk S H HT wideUnits tables)) = true) :
+    TerminalFixedRootWitness profile pinnedVkDigest where
+  key₀ := key₀
+  k := k
+  sys := sys
+  T := tiling2MixedFixedTrace S H HT wideUnits tables
+  hpin := hpin
+  hk := hk
+  hdec := hdec
+  hsys := hsys
+  hT := tiling2FixedRootB_fixedTraceOk hrun
+  hRoot := tiling2FixedRootB_root_fast hok hrun
+
+/-- Construct a `TerminalFixedRootWitness` for an `--also` key (e.g., `"balanced-lb5"`) from a
+single fast streamed root run on a congruent key (`"compact-lb5"`), avoiding a second ~3h
+streamed root computation during Wave-R2. -/
+def terminalFixedRootWitness_of_fastRootRun_also {profile : String} {pinnedVkDigest : Digest}
+    {sys : System Goldilocks Digest} {commit : Option (Array Digest)}
+    {key₀' : ByteArray} {k' : Key} {sys' : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar}
+    {S : Periodic.Sharded Fp} {H HT : ℕ → ℕ}
+    {wideUnits : List (Periodic.WideUnit Fp)} {tables : List (Periodic.Compact Fp)}
+    (hpin' : Blake3.hash key₀' = pinnedVkDigest)
+    (hk' : outerKeyCheckPinnedVk profile key₀' = true)
+    (hdec' : decodeKey key₀' = some k') (hsys' : k'.toSystem = some sys')
+    (hok : Tiling2FastColumns.tiling2FastOkB S = true)
+    (hrun : tiling2FixedRootB p sys commit
+      (tiling2MixedFixedSpecs S H HT wideUnits tables)
+      (Tiling2FastColumns.col (Tiling2FastColumns.mk S H HT wideUnits tables)) = true)
+    (hcongr : tiling2FixedRootCongrB sys sys' = true)
+    (hshape' : tiling2FixedShapeB sys' (tiling2MixedFixedSpecs S H HT wideUnits tables) = true)
+    (hpow2' : tiling2FixedPow2B sys' sys'.fri.logBlowup = true)
+    (hcommit : k'.preprocessedCommit = commit) :
+    TerminalFixedRootWitness profile pinnedVkDigest :=
+  let h := tiling2FixedRootB_root_fast_transfer hok hrun hcongr hshape' hpow2' hcommit
+  { key₀ := key₀'
+    k := k'
+    sys := sys'
+    T := tiling2MixedFixedTrace S H HT wideUnits tables
+    hpin := hpin'
+    hk := hk'
+    hdec := hdec'
+    hsys := hsys'
+    hT := h.1
+    hRoot := h.2 }
+
+/-- **`verifyEp1ClaimTiling2CompactPinned` discharged by one `CheckTiling2FixedRoot` fast run.** -/
+theorem verifyEp1ClaimTiling2CompactPinned_sound_of_fastRootRun (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2CompactPinned bs = true)
+    {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar}
+    {S : Periodic.Sharded Fp} {H HT : ℕ → ℕ}
+    {wideUnits : List (Periodic.WideUnit Fp)} {tables : List (Periodic.Compact Fp)}
+    (hpin : Blake3.hash key₀ = pinnedTiling2CompactVkDigest)
+    (hk : outerKeyCheckPinnedVk "compact-lb5" key₀ = true)
+    (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
+    (hok : Tiling2FastColumns.tiling2FastOkB S = true)
+    (hrun : tiling2FixedRootB p sys k.preprocessedCommit
+      (tiling2MixedFixedSpecs S H HT wideUnits tables)
+      (Tiling2FastColumns.col (Tiling2FastColumns.mk S H HT wideUnits tables)) = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "compact-lb5" = some P ∧
+          P.verifyCompactSingleBytes key₀ (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P key₀ k sys
+            (tiling2MixedFixedTrace S H HT wideUnits tables)) ∨
+        (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) :=
+  verifyEp1ClaimTiling2CompactPinned_sound_of_committedKey bs h hpin hk hdec hsys
+    (tiling2FixedRootB_fixedTraceOk hrun) (tiling2FixedRootB_root_fast hok hrun)
+
+/-- **`verifyEp1ClaimTiling2BalancedPinned` discharged by one `CheckTiling2FixedRoot` fast run.** -/
+theorem verifyEp1ClaimTiling2BalancedPinned_sound_of_fastRootRun (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2BalancedPinned bs = true)
+    {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar}
+    {S : Periodic.Sharded Fp} {H HT : ℕ → ℕ}
+    {wideUnits : List (Periodic.WideUnit Fp)} {tables : List (Periodic.Compact Fp)}
+    (hpin : Blake3.hash key₀ = pinnedTiling2BalancedVkDigest)
+    (hk : outerKeyCheckPinnedVk "balanced-lb5" key₀ = true)
+    (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
+    (hok : Tiling2FastColumns.tiling2FastOkB S = true)
+    (hrun : tiling2FixedRootB p sys k.preprocessedCommit
+      (tiling2MixedFixedSpecs S H HT wideUnits tables)
+      (Tiling2FastColumns.col (Tiling2FastColumns.mk S H HT wideUnits tables)) = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "balanced-lb5" = some P ∧
+          P.verifyCompactSingleBytes key₀ (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P key₀ k sys
+            (tiling2MixedFixedTrace S H HT wideUnits tables)) ∨
+        (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) :=
+  verifyEp1ClaimTiling2BalancedPinned_sound_of_committedKey bs h hpin hk hdec hsys
+    (tiling2FixedRootB_fixedTraceOk hrun) (tiling2FixedRootB_root_fast hok hrun)
+
+/-- **`verifyEp1ClaimTiling2BalancedPinned` discharged from the `"compact-lb5"` fast root run via
+`--also` congruence transfer:** proves both transparent 4-hop claim-binding verifiers are
+discharged from a single `tiling2-fixed-root-check ... --also outer-stark-balanced-lb5.vk` run. -/
+theorem verifyEp1ClaimTiling2BalancedPinned_sound_of_compactFastRootRun (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2BalancedPinned bs = true)
+    {sys : System Goldilocks Digest} {commit : Option (Array Digest)}
+    {key₀' : ByteArray} {k' : Key} {sys' : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar}
+    {S : Periodic.Sharded Fp} {H HT : ℕ → ℕ}
+    {wideUnits : List (Periodic.WideUnit Fp)} {tables : List (Periodic.Compact Fp)}
+    (hpin' : Blake3.hash key₀' = pinnedTiling2BalancedVkDigest)
+    (hk' : outerKeyCheckPinnedVk "balanced-lb5" key₀' = true)
+    (hdec' : decodeKey key₀' = some k') (hsys' : k'.toSystem = some sys')
+    (hok : Tiling2FastColumns.tiling2FastOkB S = true)
+    (hrun : tiling2FixedRootB p sys commit
+      (tiling2MixedFixedSpecs S H HT wideUnits tables)
+      (Tiling2FastColumns.col (Tiling2FastColumns.mk S H HT wideUnits tables)) = true)
+    (hcongr : tiling2FixedRootCongrB sys sys' = true)
+    (hshape' : tiling2FixedShapeB sys' (tiling2MixedFixedSpecs S H HT wideUnits tables) = true)
+    (hpow2' : tiling2FixedPow2B sys' sys'.fri.logBlowup = true)
+    (hcommit : k'.preprocessedCommit = commit) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      ((vkBytes = key₀' ∧ ∃ P, outerProfileStrict false "balanced-lb5" = some P ∧
+          P.verifyCompactSingleBytes key₀' (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P key₀' k' sys'
+            (tiling2MixedFixedTrace S H HT wideUnits tables)) ∨
+        (vkBytes ≠ key₀' ∧ Blake3.hash vkBytes = Blake3.hash key₀')) := by
+  have htr := tiling2FixedRootB_root_fast_transfer hok hrun hcongr hshape' hpow2' hcommit
+  exact verifyEp1ClaimTiling2BalancedPinned_sound_of_committedKey bs h hpin' hk' hdec' hsys'
+    htr.1 htr.2
+
 /-! ## Axiom fences -/
 
 /-- info: 'Ix.Cert.ProgramBridge.verifyEp1ClaimTiling2CompactPinned_sound_of_rootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -300,5 +519,33 @@ theorem verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun_specColumns (bs : B
 /-- info: 'Ix.Cert.ProgramBridge.verifyEp1Tiling2BalancedPinned_sound_of_rootRun_specColumns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1Tiling2BalancedPinned_sound_of_rootRun_specColumns
+
+/-- info: 'Ix.Cert.ProgramBridge.tiling2FixedRootB_transfer_of_congrB' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms tiling2FixedRootB_transfer_of_congrB
+
+/-- info: 'Ix.Cert.ProgramBridge.tiling2FixedRootB_root_fast_transfer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms tiling2FixedRootB_root_fast_transfer
+
+/-- info: 'Ix.Cert.ProgramBridge.terminalFixedRootWitness_of_fastRootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms terminalFixedRootWitness_of_fastRootRun
+
+/-- info: 'Ix.Cert.ProgramBridge.terminalFixedRootWitness_of_fastRootRun_also' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms terminalFixedRootWitness_of_fastRootRun_also
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyEp1ClaimTiling2CompactPinned_sound_of_fastRootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2CompactPinned_sound_of_fastRootRun
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyEp1ClaimTiling2BalancedPinned_sound_of_fastRootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2BalancedPinned_sound_of_fastRootRun
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyEp1ClaimTiling2BalancedPinned_sound_of_compactFastRootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2BalancedPinned_sound_of_compactFastRootRun
 
 end Ix.Cert.ProgramBridge
