@@ -49,7 +49,8 @@ theorem readInductiveBare_native_frames_with_params {cx : Ctx .anon} {owner : _r
     (read : readInductiveBare cx owner source members = .ok result) :
     ∃ (shape : BlockShape) (block : BlockRead .anon),
       blockShapeOf cx.index owner members = some shape ∧
-      lowerInductiveBare block = .ok result ∧
+      (∃ raw, lowerInductiveBare block = .ok raw ∧
+        result = { raw with records := storedRecordsList cx owner source members }) ∧
       List.Forall₂
         (NativeFormerReaderFrame cx owner (MemberReader.mk' cx source id
           (fun i => if i < members.size then some (cx.memberKey (.member owner i)) else none)))
@@ -63,12 +64,13 @@ theorem readInductiveBare_native_frames_with_params {cx : Ctx .anon} {owner : _r
           | some (.indc ind) => some (i, ind)
           | _ => none)).toList) block.ctors.toList ∧
       (∀ row ∈ block.types.toList, row.2.1 = block.numParams) := by
+  obtain ⟨raw, read, resultEq⟩ := readInductiveBare_ok read
   cases shapeRun : blockShapeOf cx.index owner members with
   | none =>
-    simp only [readInductiveBare, shapeRun] at read
+    simp only [readInductiveBareDecls, shapeRun] at read
     exact (throw_ok read).elim
   | some shape =>
-    unfold readInductiveBare at read
+    unfold readInductiveBareDecls at read
     rw [shapeRun] at read
     dsimp only at read
     let indcs := shape.order.filterMap fun i => match (members[i]? : Option Ixon.MutConst) with
@@ -141,7 +143,7 @@ theorem readInductiveBare_native_frames_with_params {cx : Ctx .anon} {owner : _r
                 · exact (fail_bind stepped).elim
               simpa [nativeCtorSlots] using innerFrames
             obtain ⟨recs, _, read⟩ := except_bind_ok.mp read
-            refine ⟨shape, _, rfl, read, frames, ctorFrames, ?_⟩
+            refine ⟨shape, _, rfl, ⟨raw, read, resultEq⟩, frames, ctorFrames, ?_⟩
             intro row inRows
             obtain ⟨entry, inEntries, frameAt⟩ := forall₂_right_member frames inRows
             have paramsEq : row.2.1 = entry.2.params.toNat := frameAt.2.2.2.1
@@ -159,7 +161,8 @@ theorem readInductiveBare_native_frames {cx : Ctx .anon} {owner : _root_.Address
     (read : readInductiveBare cx owner source members = .ok result) :
     ∃ (shape : BlockShape) (block : BlockRead .anon),
       blockShapeOf cx.index owner members = some shape ∧
-      lowerInductiveBare block = .ok result ∧
+      (∃ raw, lowerInductiveBare block = .ok raw ∧
+        result = { raw with records := storedRecordsList cx owner source members }) ∧
       List.Forall₂
         (NativeFormerReaderFrame cx owner (MemberReader.mk' cx source id
           (fun i => if i < members.size then some (cx.memberKey (.member owner i)) else none)))
@@ -181,7 +184,8 @@ theorem readInductiveBare_former_frames {cx : Ctx .anon} {owner : _root_.Address
     (read : readInductiveBare cx owner source members = .ok result) :
     ∃ (shape : BlockShape) (block : BlockRead .anon),
       blockShapeOf cx.index owner members = some shape ∧
-      lowerInductiveBare block = .ok result ∧
+      (∃ raw, lowerInductiveBare block = .ok raw ∧
+        result = { raw with records := storedRecordsList cx owner source members }) ∧
       List.Forall₂
         (NativeFormerReaderFrame cx owner (MemberReader.mk' cx source id
           (fun i => if i < members.size then some (cx.memberKey (.member owner i)) else none)))
@@ -207,8 +211,8 @@ theorem readInductive_former_frames {cx : Ctx .anon} {state : State .anon}
           | some (.indc ind) => some (i, ind)
           | _ => none)).toList) block.types.toList := by
   obtain ⟨generated, bare, bareRead, declarations, _, _, _⟩ := readInductive_full_bare read
-  obtain ⟨shape, block, shapeRead, lowered, frames⟩ := readInductiveBare_former_frames bareRead
-  exact ⟨generated, bare, shape, block, declarations, shapeRead, lowered, frames⟩
+  obtain ⟨shape, block, shapeRead, ⟨raw, lowered, rfl⟩, frames⟩ := readInductiveBare_former_frames bareRead
+  exact ⟨generated, raw, shape, block, declarations, shapeRead, lowered, frames⟩
 
 /-- For the actual singleton native family, the former row is the one at its real member
 index. Its name remains the selected reader key, without a global role-key assumption. -/
@@ -261,8 +265,8 @@ theorem readInductive_native_frames {cx : Ctx .anon} {state : State .anon}
           | some (.indc ind) => some (i, ind)
           | _ => none)).toList) block.ctors.toList := by
   obtain ⟨generated, bare, bareRead, declarations, _, _, _⟩ := readInductive_full_bare read
-  obtain ⟨shape, block, shapeRead, lowered, formers, ctors⟩ := readInductiveBare_native_frames bareRead
-  exact ⟨generated, bare, shape, block, declarations, shapeRead, lowered, formers, ctors⟩
+  obtain ⟨shape, block, shapeRead, ⟨raw, lowered, rfl⟩, formers, ctors⟩ := readInductiveBare_native_frames bareRead
+  exact ⟨generated, raw, shape, block, declarations, shapeRead, lowered, formers, ctors⟩
 
 /-- The actual singleton native family has its former row and all constructor rows in one
 reader block, with the original read and slot/safety guards retained together. -/
@@ -329,7 +333,7 @@ theorem readInductive_one_native_frames_with_params {cx : Ctx .anon} {state : St
         (nativeCtorSlots [(member, ind)]) block.ctors.toList ∧
       block.numParams = ind.params.toNat := by
   obtain ⟨generated, bare, bareRead, declarations, _, _, _⟩ := readInductive_full_bare read
-  obtain ⟨shape, block, shapeRun, lowered, formers, ctors, parameters⟩ :=
+  obtain ⟨shape, block, shapeRun, ⟨raw, lowered, rfl⟩, formers, ctors, parameters⟩ :=
     readInductiveBare_native_frames_with_params bareRead
   have order := native_reader_one_order indexBuilt stored kind one shapeRun
   have formers' : List.Forall₂
@@ -346,7 +350,7 @@ theorem readInductive_one_native_frames_with_params {cx : Ctx .anon} {state : St
     simpa only [List.filterMap_cons, List.filterMap_nil, memberAt] using ctors
   obtain ⟨row, rowsEq, frame⟩ := singleton_frame formers'
   have paramEq := parameters row (by rw [rowsEq]; exact List.mem_cons_self)
-  exact ⟨generated, bare, block, row, declarations, lowered, rowsEq, frame, ctors',
+  exact ⟨generated, raw, block, row, declarations, lowered, rowsEq, frame, ctors',
     paramEq.symm.trans frame.2.2.2.1⟩
 
 

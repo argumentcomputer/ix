@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.BlockFastBase
 public import IxCK.Kernel.Checker.BlockFastTail
+import all IxCK.Kernel.Verify.NativeFast
 
 public section
 
@@ -31,8 +32,8 @@ theorem hasLooseBVarFO_eq : ∀ (e : Expr md) (i : Nat),
     unfold hasLooseBVarFO Expr.hasLooseBVarB
     rw [bvarBoundFO_eq, Expr.bvarB_eq]
     by_cases hle : (Expr.bvar j : Expr md).bvarBound ≤ i
-    · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
-    · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]
+    · rw [ite_eq_left (Nat.ble_eq_true_of_le hle), ite_eq_left hle]
+    · rw [ite_eq_right (fun h => hle (Nat.le_of_ble_eq_true h)), ite_eq_right hle]
       dsimp only
       exact natBeq_eq_beq i j
   | fvar _ _ | sort _ | const _ _ | lit _ =>
@@ -45,8 +46,8 @@ theorem hasLooseBVarFO_eq : ∀ (e : Expr md) (i : Nat),
     unfold hasLooseBVarFO Expr.hasLooseBVarB
     rw [bvarBoundFO_eq, Expr.bvarB_eq]
     by_cases hle : (Expr.app f a).bvarBound ≤ i
-    · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
-    · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]
+    · rw [ite_eq_left (Nat.ble_eq_true_of_le hle), ite_eq_left hle]
+    · rw [ite_eq_right (fun h => hle (Nat.le_of_ble_eq_true h)), ite_eq_right hle]
       dsimp only
       rw [ihf i, iha i]
   | lam ty body m iht ihb =>
@@ -54,8 +55,8 @@ theorem hasLooseBVarFO_eq : ∀ (e : Expr md) (i : Nat),
     unfold hasLooseBVarFO Expr.hasLooseBVarB
     rw [bvarBoundFO_eq, Expr.bvarB_eq]
     by_cases hle : (Expr.lam ty body m).bvarBound ≤ i
-    · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
-    · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]
+    · rw [ite_eq_left (Nat.ble_eq_true_of_le hle), ite_eq_left hle]
+    · rw [ite_eq_right (fun h => hle (Nat.le_of_ble_eq_true h)), ite_eq_right hle]
       dsimp only
       rw [iht i, ihb (i + 1)]
   | forallE ty body m iht ihb =>
@@ -63,8 +64,8 @@ theorem hasLooseBVarFO_eq : ∀ (e : Expr md) (i : Nat),
     unfold hasLooseBVarFO Expr.hasLooseBVarB
     rw [bvarBoundFO_eq, Expr.bvarB_eq]
     by_cases hle : (Expr.forallE ty body m).bvarBound ≤ i
-    · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
-    · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]
+    · rw [ite_eq_left (Nat.ble_eq_true_of_le hle), ite_eq_left hle]
+    · rw [ite_eq_right (fun h => hle (Nat.le_of_ble_eq_true h)), ite_eq_right hle]
       dsimp only
       rw [iht i, ihb (i + 1)]
   | letE ty val body lmeta iht ihv ihb =>
@@ -72,8 +73,8 @@ theorem hasLooseBVarFO_eq : ∀ (e : Expr md) (i : Nat),
     unfold hasLooseBVarFO Expr.hasLooseBVarB
     rw [bvarBoundFO_eq, Expr.bvarB_eq]
     by_cases hle : (Expr.letE ty val body lmeta).bvarBound ≤ i
-    · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
-    · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]
+    · rw [ite_eq_left (Nat.ble_eq_true_of_le hle), ite_eq_left hle]
+    · rw [ite_eq_right (fun h => hle (Nat.le_of_ble_eq_true h)), ite_eq_right hle]
       dsimp only
       rw [iht i, ihv i, ihb (i + 1)]
   | proj s k sub ihs =>
@@ -81,8 +82,8 @@ theorem hasLooseBVarFO_eq : ∀ (e : Expr md) (i : Nat),
     unfold hasLooseBVarFO Expr.hasLooseBVarB
     rw [bvarBoundFO_eq, Expr.bvarB_eq]
     by_cases hle : (Expr.proj s k sub).bvarBound ≤ i
-    · rw [if_pos (Nat.ble_eq_true_of_le hle), if_pos hle]
-    · rw [if_neg (fun h => hle (Nat.le_of_ble_eq_true h)), if_neg hle]
+    · rw [ite_eq_left (Nat.ble_eq_true_of_le hle), ite_eq_left hle]
+    · rw [ite_eq_right (fun h => hle (Nat.le_of_ble_eq_true h)), ite_eq_right hle]
       dsimp only
       rw [ihs i]
 
@@ -200,7 +201,7 @@ theorem checkStructProjTableFast_eq (T C : Key md) (lps : List LevelParam) (nP n
           b.allLevelParamsDefined lps && b.constsResolve env &&
           b.looseBVarsBounded (nP + 1))) = true := by
         simp only [Bool.and_eq_true, beq_iff_eq]; exact h1
-      rw [if_neg (by simp [hb1]), if_pos h1]
+      rw [ite_eq_right (by simp [hb1]), ite_eq_left h1]
       simp only [silentM_pure_eq, silentM_throw_eq]
       cases (List.range nF).all (fun j => (env.find? (projFnName T j)).isNone) with
       | false => rfl
@@ -215,7 +216,7 @@ theorem checkStructProjTableFast_eq (T C : Key md) (lps : List LevelParam) (nP n
         | true =>
           simp only [Bool.and_eq_true, beq_iff_eq] at h
           exact absurd h h1
-      rw [if_pos (by simp [hb1]), if_neg h1]; rfl
+      rw [ite_eq_left (by simp [hb1]), ite_eq_right h1]; rfl
 
 
 /-! ## The block's records -/
@@ -275,9 +276,9 @@ theorem ruleCtorLenEqFO_eq :
 
 theorem ruleFieldsMatchFO_eq :
     ∀ (rs : List (RecRule md)) (cs : List (ConstantVal md × Nat)),
-      ruleFieldsMatchFO rs cs = (rs.zip cs).all (fun (r, c) => r.nfields == c.2)
+      ruleFieldsMatchFO rs cs = (rs.zip cs).all (fun (r, c) => r.ctor == c.1.name && r.nfields == c.2)
   | r :: rs, c :: cs => by
-    simp only [ruleFieldsMatchFO, ruleFieldsMatchFO_eq rs cs, List.zip_cons_cons, List.all_cons,
+    simp only [ruleFieldsMatchFO, ruleFieldsMatchFO_eq rs cs, List.zip_cons_cons, List.all_cons, keyEqFO_eq,
       natBeq_eq_beq]
   | [], _ => rfl
   | _ :: _, [] => rfl
@@ -305,6 +306,75 @@ theorem kShapeOkFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 
     (rP : Nat) (M : TargetMajor md) : kShapeOkFO trie rP M = kShapeOk env.find? rP M := by
   simp only [kShapeOkFO, kShapeOk, kShapeCtorsFO_eq hag]
 
+theorem nestedPinsShapeFO_eq (rP : Nat) (lps : List LevelParam) :
+    ∀ pins : List (Expr md), nestedPinsShapeFO rP lps pins =
+      pins.all (fun p => !p.hasFvar && p.looseBVarsBounded rP && true && p.allLevelParamsDefined lps)
+  | [] => rfl
+  | p :: rest => by
+    simp only [nestedPinsShapeFO, List.all_cons, hasFvarFO_eq, looseBVarsBoundedFO_eq,
+      exprAllLevelParamsDefinedFO_eq, nestedPinsShapeFO_eq rP lps rest, Bool.and_true]
+
+theorem nestedRuleSynFO_eq (trie : Option (FinalTrie md)) (resolves : Expr md → Bool)
+    (lps : List LevelParam) (ty : Expr md) (mI rP nPc : Nat)
+    (pins : ∀ ps : List (Expr md), nestedPinsFO trie rP lps ps =
+      ps.all (fun p => !p.hasFvar && p.looseBVarsBounded rP &&
+        resolves p && p.allLevelParamsDefined lps)) :
+    nestedRuleSynFO trie lps ty mI rP nPc = Expr.nestedRuleSyn resolves lps ty mI rP nPc := by
+  unfold nestedRuleSynFO Expr.nestedRuleSyn
+  rw [stripPisFO_eq]
+  split
+  · cases ty.stripPis mI with
+    | none => rfl
+    | some pair =>
+      obtain ⟨_, body⟩ := pair
+      cases body with
+      | forallE dom _ _ =>
+        dsimp only
+        cases dom.getAppFn with
+        | const _ lvls =>
+          simp only [Expr.getAppArgsFast_eq, Ix.Kernel.mapLowerBVars_eq,
+            Ix.Kernel.mapLiftLooseBVars_eq, Ix.Kernel.mkBVarDesc_eq, pins,
+            levelListAllParamsDefinedFO_eq, natBeq_eq_beq, exprListEqFO_eq,
+            Bool.and_eq_true, beq_iff_eq, and_assoc]
+        | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+        | lit _ | proj _ _ _ => rfl
+      | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _
+      | lit _ | proj _ _ _ => rfl
+  · rfl
+
+theorem auxMajorReadFO_eq (p : BlockShape md) (i nPc : Nat) (lps : List LevelParam)
+    (ty : Expr md) : auxMajorReadFO p i nPc lps ty = auxMajorRead p i nPc lps ty :=
+  nestedRuleSynFO_eq none (fun _ => true) lps ty _ _ _ (nestedPinsShapeFO_eq _ lps)
+
+theorem auxMajorEqFO_eq : ∀ a b : Option (List Level × List (Expr md)),
+    auxMajorEqFO a b = (a == b)
+  | none, none | none, some _ | some _, none => rfl
+  | some (xs, ps), some (ys, qs) => by
+    simp only [auxMajorEqFO, levelListEqFO_eq, exprListEqFO_eq]
+    rfl
+
+theorem auxRuleFireIdx_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
+    (cv : ConstantVal md) (mI rP nPc : Nat) :
+    auxRuleFireIdx trie cv mI rP nPc = auxRuleFireR (·.constsResolve env) cv mI rP nPc := by
+  unfold auxRuleFireIdx auxRuleFireR
+  rw [nestedRuleSynFO_eq (some trie) (·.constsResolve env) _ _ _ _ _
+    (Ix.Kernel.allNestedPinsOkIdx_eq hag _ _)]
+  rcases Expr.nestedRuleSyn _ _ _ _ _ _ with _ | ⟨_, _⟩ <;> rfl
+
+theorem markAuxRulesFO_eq (fire : RecRuleFire md) :
+    ∀ rs : List (RecRule md),
+      markAuxRulesFO fire rs = rs.map fun rl => { rl with fire, k := false }
+  | [] => rfl
+  | rl :: rs => by rw [markAuxRulesFO, List.map_cons, markAuxRulesFO_eq fire rs]
+
+theorem tgtStoredRulesIdx_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
+    (cv : ConstantVal md) (mI rP : Nat) (M : TargetMajor md) (rhss : List (Expr md)) :
+    tgtStoredRulesIdx trie cv mI rP M rhss =
+      tgtStoredRules env.find? (·.constsResolve env) cv mI rP M rhss := by
+  simp only [tgtStoredRulesIdx, tgtStoredRules, Ix.Kernel.sumRulesIdx_eq hag,
+    markAuxRulesFO_eq, auxRuleFireIdx_eq hag]
+  cases M.member <;> rfl
+
 theorem checkStoredRecFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
     (p : BlockShape md) (rd : ClassRead md) (lets : Bool) (i : Nat)
     (stored : ConstantVal md × Nat × Nat × List (RecRule md))
@@ -314,13 +384,14 @@ theorem checkStoredRecFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree
   rcases gen with ⟨cvG, M, rhssG⟩
   unfold checkStoredRecFO checkStoredRec
   simp only [keyEqFO_eq, natListEqFO_eq, ruleRhsLenEqFO_eq, ruleCtorLenEqFO_eq,
-    ruleFieldsMatchFO_eq, ruleRhssFO_eq, kShapeOkFO_eq hag, findFun_eq hag]
+    ruleFieldsMatchFO_eq, ruleRhssFO_eq, kShapeOkFO_eq hag, findFun_eq hag,
+    auxMajorEqFO_eq, auxMajorReadFO_eq]
   cases (cvS.name == cvG.name && cvS.levelParams == cvG.levelParams) with
   | false => rfl
   | true =>
     simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     cases (rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
-        (rulesS.zip M.ctors).all fun x => x.fst.nfields == x.snd.snd) with
+        (rulesS.zip M.ctors).all fun x => x.fst.ctor == x.snd.fst.name && x.fst.nfields == x.snd.snd) with
     | false => rfl
     | true =>
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
@@ -390,7 +461,7 @@ theorem checkTgtRulesFireFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAg
   | _, [] => rfl
   | i, (cv, M, rhss) :: rest => by
     unfold checkTgtRulesFireFO checkTgtRulesFire
-    rw [rulesFireFO_eq, findFun_eq hag, resolveFun_eq hag]
+    rw [rulesFireFO_eq, tgtStoredRulesIdx_eq hag]
     cases ((tgtStoredRules env.find? (·.constsResolve env) cv (p.majorIdxAt i) (p.rulePrefixAt i)
         M rhss).all (·.fire != .inert)) with
     | false => rfl
@@ -405,7 +476,7 @@ theorem consBlockRecsTFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree
   | _, [], _ => rfl
   | i, (cv, M, rhss) :: rest, e => by
     unfold consBlockRecsTFO consBlockRecsT
-    rw [findFun_eq hag, resolveFun_eq hag]
+    rw [tgtStoredRulesIdx_eq hag]
     exact consBlockRecsTFO_eq hag p (i + 1) rest _
 
 /-! ## The projection tables -/

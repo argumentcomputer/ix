@@ -248,7 +248,7 @@ else
     > "${WORKDIR}/logs/export.out" 2>&1
 fi
 T1="$(date +%s)"
-echo "      done in $((T1 - T0))s ($(du -sh "${IXE}" | cut -f1) .ixe)"
+echo "      done in $((T1 - T0))s ($(wc -c < "${IXE}") bytes of Ixon)"
 
 # ---------------------------------------------------------------------------
 # Stage 2: Build/locate ixvm-translate (in $WORKDIR/bin) and dump closure data
@@ -303,6 +303,13 @@ for l in lines:
         out.append(l)
 if not replaced:
     raise SystemExit("Main.c.o.export not found in ixcc-aiur.rsp")
+# The dump tool imports the source loader even when the compiler driver does not.
+from pathlib import Path
+loader = Path(rsp_in).resolve().parents[4] / "IxCC/.lake/build/ir/IxCC/Src/Load.c.o.export"
+if not any(l.strip().endswith('/IxCC/Src/Load.c.o.export"') for l in out):
+    if not loader.is_file():
+        raise SystemExit("Missing IxCC.Src.Load object. Build ixvm-translate before running the closure check.")
+    out.insert(0, f'"{loader}"')
 open(rsp_out, "w").write("\n".join(out) + "\n")
 PY
   "${CLANG_BIN}" -o "${WORKDIR}/bin/ixvm-translate" "@${WORKDIR}/ixvm-translate.rsp"
@@ -600,16 +607,19 @@ else
   E2E_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_soundness_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   BITS123_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_bits_123_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   BITS124_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  DISPLAYED_SINGLE_GUARD="$(grep -c '^#print axioms IxccAll\.shipped_link_gate_single_run_displayed_instantiated$' "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  DISPLAYED_TWO_GUARD="$(grep -c '^#print axioms IxccAll\.shipped_link_gate_two_run_displayed_instantiated$' "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   if [ "${RC_ALL}" = 0 ] && [ "${RC_USE}" = 0 ] && [ "${RC_CHECK}" = 0 ] \
      && [ "${KERN_REJ}" = 0 ] && [ "${GUARD_MISM}" = 0 ] \
      && [ "${ROOT_GUARD}" -ge 1 ] && [ "${CD3_GUARD}" -ge 1 ] \
      && [ "${H10_GUARD}" -ge 1 ] && [ "${H10_VSET_GUARD}" -ge 1 ] \
+     && [ "${DISPLAYED_SINGLE_GUARD}" -ge 1 ] && [ "${DISPLAYED_TWO_GUARD}" -ge 1 ] \
      && [ "${E2E_GUARD}" -ge 1 ] && [ "${BITS123_GUARD}" -ge 1 ] && [ "${BITS124_GUARD}" -ge 1 ] \
      && [ "${AGREES_OK}" -ge 1 ] && [ "${ARITY_OK}" -ge 1 ] \
      && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
     PASS=1
   fi
-  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
+  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} displayed_single=${DISPLAYED_SINGLE_GUARD} displayed_two=${DISPLAYED_TWO_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 fi
 echo "${SUMMARY}" | tee "${WORKDIR}/logs/summary.env"
 

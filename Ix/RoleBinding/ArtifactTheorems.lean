@@ -9,14 +9,13 @@ namespace Ix.RoleBinding.Artifact
 theorem Receipt.strongModel (V : Type u) [Ix.Kernel.SetTheory V]
     {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits} (receipt : Receipt artifact limits) :
     Nonempty (Ix.Kernel.Cached.StrongModel V receipt.target) := by
-  obtain ⟨_, _, _, checked⟩ := Ix.Kernel.Admission.checkBytesWith_checkDecls receipt.checked
-  exact Ix.Kernel.Cached.checkDecls_strongModel_cfg V checked
+  exact Ix.Kernel.Admission.checkUniformWith_strongModel V receipt.checked
 
 theorem Receipt.authentic {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
     (receipt : Receipt artifact limits) :
     Ix.Kernel.Admission.Authentic Address.admissionHash receipt.prepared.records receipt.prepared.blobs ∧
       Address.admissionHash receipt.prepared.binding.bytes = receipt.prepared.binding.address :=
-  Ix.Kernel.Admission.checkBytesWith_authentic receipt.checked
+  Ix.Kernel.Admission.checkUniformWith_authentic receipt.checked
 
 /-- A conditional receipt that lists no user axiom has the certified receipt's
 model: it is that receipt (`ReceiptConditional.toReceipt`, T1). One that lists
@@ -40,14 +39,14 @@ private theorem prepareFor_preludePinned {artifact : Ixon.Env}
   | error e => simp [hp, bind, Except.bind] at h
   | ok input =>
     simp only [hp, bind, Except.bind] at h
-    cases hw : (Ix.Kernel.Admission.prepareWith Address.admissionHash input.prepared.binding
+    cases hw : (Ix.Kernel.Admission.prepareUniformWith Address.admissionHash input.prepared.binding
         input.prepared.pre limits input.prepared.records input.prepared.blobs
         input.prepared.hints.lookup).mapError Error.admission with
     | error e => simp [hw] at h
     | ok pair =>
       obtain ⟨ev, ds⟩ := pair
       simp only [hw] at h
-      cases hev : checkEvidence input.prepared.table ev ds with
+      cases hev : checkEvidence input.prepared.table ev (ds.map Prod.fst) with
       | error e => simp [hev] at h
       | ok u =>
         simp only [hev, pure, Except.pure, Except.ok.injEq] at h

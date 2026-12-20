@@ -16,6 +16,7 @@ public import Ix.Benchmark.Results
 public import Ix.TracingTexray
 public import Ix.Prover.FormalProver
 public import Ix.Cli.FormalKeys
+public import Ix.Cli.RetiredKeys
 public import Ix.Cli.BatchVerifier
 public import Ix.MultiStark.Wire
 public import Ix.Cli.PureStarkVerifier
@@ -218,7 +219,7 @@ def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
 /-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Wave 18 Finding 47). -/
 def compiledIxvmFallbackRootAddressHex : String :=
-  "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
+  "5166c497e4a135a8c47a1d8b04a6de12403d17d658359d285ce45e9c45115946"
 
 private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
   match Json.parse FormalKeys.compiledIxvmPinText with
@@ -1984,8 +1985,13 @@ def shardRequest (env : FormalProver.Env) (blocks : Array Address) (claim : Ix.C
     IO FormalProver.Request :=
   FormalProver.Request.shard env (addressBytes blocks) (Ix.Claim.ser claim)
 
-/-- The request for a `forEachClaim` target. `Check` claims are prepared by
-the prover from `env`; other claim forms submit their Lean witness. -/
+/-- Lean-built advice is sent verbatim. Match the leaf witness format chosen by
+`ix_prover::request::model_form` for the admitted IxVM backend. -/
+def witnessModelForm (compiledIxvm : Bool) : ModelForm :=
+  if compiledIxvm then .recordsOnly else .locators
+
+/-- The prover prepares assumption-free `Check` claims from `env`. Other claim
+forms submit their Lean witness. -/
 def targetRequest (env : Option FormalProver.Env) (claim : Ix.Claim) :
     Ix.Check.Target → IO FormalProver.Request
   | .addr a => do
@@ -2020,24 +2026,29 @@ def ixvmProofMagic : ByteArray := "IXAIUR2\x00".toUTF8
 /-- The public claim of an IxVM proof of `claim`: the call of `IxVM::verify_claim` (entry
 function `index`) on the packed digest of the claim's bytes, serialized as one batch claim. -/
 def ixvmClaimsBytes (index : Nat) (claim : Ix.Claim) : ByteArray :=
-  MultiStark.serializeClaims
-    #[Aiur.buildClaim index (packedDigestKey (Address.blake3 (Ix.Claim.ser claim))) #[]]
+  PureStarkVerifier.ixvmClaimsBytes index claim
 
 /-- Verify an IxVM claim proof against `system`. The verifier `Ix.Cli.BatchVerifier.check`
 selects decides: the Lean verifier on the system's key, the claim's public claim and the batch
 proof, cross-checked by the prover library's verifier and by the pure-Lean production verifier
 (`Ix.Cli.PureStarkVerifier.verifyIxvmProof`), or the prover library's verifier alone. -/
-def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Unit := do
-  let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
+def verifyWrapperAt (system : FormalProver.System) (key : ByteArray) (index : Nat)
+    (wrapper : Ixon.Proof) : IO Unit := do
+  let digest := Address.blake3Pure (Ix.Claim.ser wrapper.claim)
   let rust : IO Unit := do
     let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
   unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
     throw (IO.userError "not a formal Aiur proof")
-  let (key, index, _) ← system.identity false
   BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
     (PureStarkVerifier.verifyIxvmProof key index wrapper)
   BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource
+
+/-- Verification for a prover's own loaded system. Direct CLI verification
+passes the identity already checked by its key loader to `verifyWrapperAt`. -/
+def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Unit := do
+  let (key, index, _) ← system.identity false
+  verifyWrapperAt system key index wrapper
 
 /-- **The pure-Lean production path** (`ix verify --ixvm-vk`): verify an `IXAIUR2` IxVM proof
 wrapper with no Rust FFI and no `.ixa` against the pinned key `vkBytes` (`loadPinnedVk`).
@@ -2046,7 +2057,7 @@ wrapper with no Rust FFI and no `.ixa` against the pinned key `vkBytes` (`loadPi
 Lean verifier of the default path (`BatchVerifier.checkProduction`). -/
 def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.Proof) :
     IO Unit := do
-  let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
+  let digest := Address.blake3Pure (Ix.Claim.ser wrapper.claim)
   unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
     throw (IO.userError "not a formal Aiur proof")
   BatchVerifier.checkProduction s!"IxVM proof of claim {digest}" vkBytes
@@ -2220,7 +2231,7 @@ def persistClaim (p : Cli.Parsed) (claim : Ix.Claim) (path : System.FilePath) : 
   let wrapper : Ixon.Proof := { claim, proof := ← IO.FS.readBinFile path }
   let proofAddr ← StoreIO.toIO (Store.write (Ixon.Proof.ser wrapper))
   unless p.hasFlag "no-index" do
-    ShardProofIndex.writeAddress (← shardIndex) (Address.blake3 (Ix.Claim.ser claim)) proofAddr
+    ShardProofIndex.writeAddress (← shardIndex) (Address.blake3Pure (Ix.Claim.ser claim)) proofAddr
   IO.println s!"verifying-key {keyAddr}"
   return proofAddr
 
@@ -2350,7 +2361,7 @@ def one (p : Cli.Parsed) (selected : Selected) (options : HostOptions)
     (mode : String) (claim : Ix.Claim) (request : Unit → IO FormalProver.Request) (label : String)
     (resume : Bool := false) (skipProvenOverride? : Option Bool := none) : IO JobResult := do
   try
-    let digest := Address.blake3 (Ix.Claim.ser claim)
+    let digest := Address.blake3Pure (Ix.Claim.ser claim)
     -- A verified proof of exactly this claim settles it: proving reuses it,
     -- and checking (`ix shard refine`) keeps its leaf rather than orphan it.
     let skipProven := skipProvenOverride?.getD (p.hasFlag "skip-proven")
@@ -2421,7 +2432,10 @@ def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : HostOptions
     (outIxesOverride? : Option String := none)
     (keepGoingOverride? : Option Bool := none)
     (skipProvenOverride? : Option Bool := none) : IO UInt32 := do
-  let (env, handle) ← phase "env load" fun _ => Ix.Check.loadBoundIxe ixe
+  let form := match ixvm with
+    | some selected => witnessModelForm selected.compiledPin?.isSome
+    | none => .recordsOnly
+  let (env, handle) ← phase "env load" fun _ => Ix.Check.loadBoundIxe ixe form
   let assumeBinding := p.hasFlag "assume-binding"
   let view ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile manifest))
   unless ← phase "manifest coverage" fun _ => Ix.Shard.shardsCover env view.shards do
@@ -2533,7 +2547,7 @@ private def proveManifest (p : Cli.Parsed) (ixvm : Selected) (options : HostOpti
     (ixe manifest : String) (jobs : Nat) : IO UInt32 := do
   if p.hasFlag "keep-going" then
     throw (IO.userError "--keep-going: the controller stops at its first failure; rerun to resume")
-  let (_, handle) ← Ix.Check.loadBoundIxe ixe
+  let (_, handle) ← Ix.Check.loadBoundIxe ixe (witnessModelForm ixvm.compiledPin?.isSome)
   let view ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile manifest))
   if p.hasFlag "shard" && p.hasFlag "shards" then throw (IO.userError "choose --shard or --shards")
   let selected ← match (p.flag? "shard").map (·.as! Nat), (p.flag? "shards").map (·.as! String) with
@@ -2621,6 +2635,7 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
     let shared ← IO.mkRef (none : Option FormalProver.Env)
     Ix.Check.forEachClaim ixe ((p.flag? "claim").map (·.as! String))
       (p.variableArgsAs! String).toList (p.hasFlag "keep-going") "aiur" false
+      (witnessModelForm selected.compiledPin?.isSome)
       (fun claim handle target label => do
         let env ← match ← shared.get, handle with
           | some env, _ => pure (some env)
@@ -2692,6 +2707,16 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     (shrunkRoute? : Option (Ixon.Proof → IO ClaimPolicy.Route) := none)
     (usePinnedBinding : Bool := true) :
     IO UInt32 := do
+  let loadChecked : IO (Sys × ByteArray) := do
+    let (system, key, index, channel) ← loadIxvm p
+    checkIdentity key index channel
+    let release? ← match directRoute with
+      | .compiledDirect _ =>
+        if ← devKeysForIxvm p then pure none else FormalKeys.pinned? FormalKeys.compiledIxvmProgram
+      | .direct => pure (some (← FormalKeys.pinned FormalKeys.ixvmAProgram))
+      | _ => pure none
+    IO.ofExcept (RetiredKeys.checkDirect (release?.map fun pin => (pin.key, pin.entry)) key index)
+    return (system, key)
   rejectFlags p #["aggregate", "structural-above"]
   let proofs := p.variableArgsAs! String
   let ixe := (p.flag? "ixe").map (·.as! String)
@@ -2713,7 +2738,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   match ixe, manifest with
   | some ixe, some manifest =>
     let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile ixe))
-    let env ← IO.ofExcept (withDefaultRoleBinding parts.env)
+    let env ← IO.ofExcept (withDefaultRoleBindingVerify parts.env)
     let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env assumeBinding)
     envCtx? := some ctx
     tableEnvs := [env]
@@ -2735,7 +2760,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   if proofs.isEmpty then
     if expected.isEmpty then IO.eprintln "the manifest selects no nonempty shard"; return 1
     IO.println "Partition coverage checked off circuit. No proof was verified."
-    for claim in expected do IO.println s!"CheckEnv claim digest: {Address.blake3 (Ix.Claim.ser claim)}"
+    for claim in expected do IO.println s!"CheckEnv claim digest: {Address.blake3Pure (Ix.Claim.ser claim)}"
     return 0
   -- a partition with no claim binds no proof to a shard: refuse rather than accept any proof
   if ixe.isSome && expected.isEmpty then
@@ -2773,10 +2798,9 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       let (system, key) ← match system? with
         | some pair => pure pair
         | none =>
-          let (system, key, index, channel) ← loadIxvm p
-          checkIdentity key index channel
-          system? := some (system, key)
-          pure (system, key)
+          let pair ← loadChecked
+          system? := some pair
+          pure pair
       if table == defaultTable && pinnedBinding?.isSome then
         let _ ← verifyPinnedDefaultBinding key system verifyOne pinnedBinding? (some bPath)
       else
@@ -2785,7 +2809,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       IO.eprintln s!"{bPath}: {e}"
       return 1
     IO.println s!"ok: binding proof {bPath} verifies claim \
-      {Address.blake3 (Ix.Claim.ser bWrapper.claim)}"
+      {Address.blake3Pure (Ix.Claim.ser bWrapper.claim)}"
     IO.println (← IO.ofExcept (ClaimPolicy.statement bWrapper.claim (route := directRoute)))
   let mut result : UInt32 := 0
   let mut covered : Array Ix.Claim := #[]
@@ -2818,7 +2842,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
           if ctx.literalClass then
             throw (IO.userError s!"the claim is relative to literal class {ctx.binding}, not a \
               role table, so --binding-proof for role table {table} cannot discharge it")
-          unless ctx.binding == table do
+          unless ClaimPolicy.bindingMatches table wrapper.claim do
             throw (IO.userError s!"the claim is relative to role table {ctx.binding}, but the \
               binding proof is for role table {table}")
         | _ => throw (IO.userError "--binding-proof pairs only with check and check-env claims")
@@ -2827,15 +2851,14 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       let mut effectiveBindingTable? := bindingTable?
       if effectiveBindingTable?.isNone && !packed && pinnedBinding?.isSome then
         match wrapper.claim with
-        | .check ctx .. | .checkEnv ctx .. =>
-          if !ctx.literalClass && ctx.binding == defaultTable then
+        | .check .. | .checkEnv .. =>
+          if ClaimPolicy.bindingMatches defaultTable wrapper.claim then
             let (system, key) ← match system? with
               | some pair => pure pair
               | none =>
-                let (system, key, index, channel) ← loadIxvm p
-                checkIdentity key index channel
-                system? := some (system, key)
-                pure (system, key)
+                let pair ← loadChecked
+                system? := some pair
+                pure pair
             effectiveBindingTable? ← verifyPinnedDefaultBinding key system verifyOne pinnedBinding?
         | _ => pure ()
       -- a whole partition discharges its shards' assumed leaves; the verified binding
@@ -2859,7 +2882,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
         (assumptionsDischarged := !expected.isEmpty && shard.isNone) (envs := pure tableEnvs)
         (route := effectiveRoute)
-      let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
+      let digest := Address.blake3Pure (Ix.Claim.ser wrapper.claim)
       if StarkShrinker.isShrunk wrapper.proof then
         let rc ← verifyShrunk addr wrapper statement
         if rc != 0 then result := 1
@@ -2870,10 +2893,9 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         let (system, _) ← match system? with
           | some pair => pure pair
           | none =>
-            let (system, key, index, channel) ← loadIxvm p
-            checkIdentity key index channel
-            system? := some (system, key)
-            pure (system, key)
+            let pair ← loadChecked
+            system? := some pair
+            pure pair
         verifyOne system wrapper
         covered := covered.push wrapper.claim
         if p.hasFlag "record" then ShardProofIndex.writeAddress (← shardIndex) digest addr
@@ -3137,11 +3159,11 @@ def verify (p : Cli.Parsed)
         loadedDigestRef.set (some livePkgAddr)
         let system ← selected.system
         let (key, index, channel) ← system.identity false
-        pure (system, key, index, channel))
-      (fun system wrapper => do
+        pure ((system, key, index), key, index, channel))
+      (fun (system, key, index) wrapper => do
         let rowCap? := (← pinRef.get).bind (·.rowCap?)
-        checkCompiledProofRowCap (← system.key) wrapper rowCap?
-        verifyWrapper system wrapper)
+        checkCompiledProofRowCap key wrapper rowCap?
+        verifyWrapperAt system key index wrapper)
       (checkIdentity := fun key index channel => do
         let some pin ← pinRef.get
           | throw (IO.userError "internal error: missing compiled IxVM pin after load")
@@ -3169,8 +3191,8 @@ def verify (p : Cli.Parsed)
         let system ← (← artifact p registry).system
         FormalKeys.checkSystem FormalKeys.ixvmAProgram system
         let (key, index, channel) ← system.identity false
-        pure (system, key, index, channel))
-      verifyWrapper
+        pure ((system, key, index), key, index, channel))
+      (fun (system, key, index) wrapper => verifyWrapperAt system key index wrapper)
       (shrunkRoute? := shrunkRoute?)
 
 /-! ## Certified Frontend Circuit Artifact, Key, and Direct Verification Support -/

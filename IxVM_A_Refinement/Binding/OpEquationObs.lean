@@ -694,6 +694,7 @@ theorem opEquationFacts_struct {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hk2] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hk2] at hsk_f
@@ -713,7 +714,7 @@ def OpCertFacts (calls : List (Call F)) : Prop :=
     t.check = .ok () →
     ∀ (g : Nat) (r : Role) (a : _root_.Address) (R R₁ R' Ec : Ixon.Env)
       (env₁ : Ix.Kernel.Env .anon) (c : Ixon.Constant) (d : Ixon.Definition) (val₀ val : KExpr),
-      6 ≤ g → g < 77 → IxVM.Consistency.roleGroup g = [r] → r ∈ RoleOps.opRoles →
+      6 ≤ g → g < 80 → IxVM.Consistency.roleGroup g = [r] → r ∈ RoleOps.opRoles →
       t.addressOf? r = some a →
       Admits ρ t g R R' → AdmitsReads ρ t R R' → AddsAt R₁ R' a →
       WalkedStored ρ t (· < g) R₁ env₁ →

@@ -100,8 +100,8 @@ reduct is block-free still counts (reading the verdict off the
 positivity walk's normalised kinds instead would accept more than
 Lean).  Known before any
 constructor is checked, so the formers are installed at it once.  The
-parameter domains are scanned too, as official does; they cannot hold a
-member on a stream official accepts (`check_uniform_ind_occs`). -/
+parameter domains count too. A lambda in such a domain can bind
+the arguments of a uniform occurrence (`inductive.cpp:144-160`). -/
 def blockRawRec (p : (BlockParts md)) : Bool :=
   p.members.any fun ms => ms.ctors.any fun c => c.1.type.piDomsMentionAny p.memberNames
 
@@ -288,7 +288,7 @@ STORED constructors as the walk's ROOT frame (`nestRoot`,
 `Kernel/Inductives/Positivity.lean`): the members abstracted to holes at
 the canonical parameter variables, each constructor TYPED there (the
 typing the monotonicity proof reads at every hole value — a frame types
-its constructors), walked, recorded.  Before the walk, official's
+its constructors), walked, recorded.  Before the walk, the stored
 uniform-occurrence check (`nestUniform`: every member occurrence is
 `T.{lps} p⃗`); after it, the fields' universes at the holes
 (`checkAbsCtorSorts`).  The walk's kinds are the
@@ -346,7 +346,7 @@ def blockNestCtx (p : (BlockShape md)) (cvTas : List (ConstantVal md))
   pure (ctx, holes)
 
 /-- **The block's positivity, on its stored constructors** (see the
-section docstring), at the walk's context (`blockNestCtx`): official's
+section docstring), at the walk's context (`blockNestCtx`): the stored
 uniform-occurrence check, the root frame, the fields' universes.
 Returns the walk's field kinds, its normal forms (member-abstracted, at the
 walk's context; OUTPUT only: nothing is stored from them) and its state —
@@ -358,12 +358,30 @@ def checkBlockPositivity (ops : CheckerOps md m) (env₁ : (Env md)) (find? : Ke
     (ctorsAs : List (List ((ConstantVal md) × Nat))) :
     m (List (List (List NestFieldKind)) × List (List (Expr md)) × (NestState md)) := do
   let (ctx, holes) ← blockNestCtx p.toBlockShape cvTas find?
-  -- official's `check_uniform_ind_occs`, before the walk
   nestUniform ctx ctorsAs
   -- the root frame on the STORED (declared) constructors; their normal forms are output only
   let (outs, st) ← nestRoot ops env₁ ctx holes ctorsAs {}
   checkAbsCtorSortsAll ops env₁ ctx ctorsAs outs
   pure (outs.map (·.map (·.1)), outs.map (·.map (·.2)), st)
+
+/-- Parameterized `checkBlockPositivity` using `eqLvl` and `rootFuel`. -/
+def checkBlockPositivityAt (eqLvl : Level → Level → m Bool) (rootFuel : Expr md → Nat)
+    (ops : CheckerOps md m) (env₁ : (Env md)) (find? : Key md → Option (ConstantInfo md))
+    (p : (BlockParts md)) (cvTas : List (ConstantVal md))
+    (ctorsAs : List (List ((ConstantVal md) × Nat))) :
+    m (List (List (List NestFieldKind)) × List (List (Expr md)) × (NestState md)) := do
+  let (ctx, holes) ← blockNestCtx p.toBlockShape cvTas find?
+  nestUniform ctx ctorsAs
+  let (outs, st) ← nestRootAt eqLvl rootFuel ops env₁ ctx holes ctorsAs {}
+  checkAbsCtorSortsAll ops env₁ ctx ctorsAs outs
+  pure (outs.map (·.map (·.1)), outs.map (·.map (·.2)), st)
+
+theorem checkBlockPositivity_eq_at (ops : CheckerOps md m) (env₁ : Env md)
+    (find? : Key md → Option (ConstantInfo md)) (p : BlockParts md)
+    (cvTas : List (ConstantVal md)) (ctorsAs : List (List (ConstantVal md × Nat))) :
+    checkBlockPositivity ops env₁ find? p cvTas ctorsAs =
+      checkBlockPositivityAt defaultEqLvl whnfWalkFuel ops env₁ find? p cvTas ctorsAs := by
+  simp only [checkBlockPositivity, checkBlockPositivityAt, nestRoot_eq_at]
 
 /-! ## Stage 2: the tail -/
 

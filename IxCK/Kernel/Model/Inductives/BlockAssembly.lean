@@ -9,6 +9,7 @@ import IxCK.Kernel.Model.Inductives.FixKit
 import IxCK.Kernel.Verify.Inductives.BlockInv
 import IxCK.Kernel.Verify.Inductives.BlockInvAt
 public import IxCK.Kernel.Model.Inductives.OpsRules
+public import IxCK.Kernel.Semantics.Inductives.DeclBlockJ
 import IxCK.Kernel.Model.JudgeRules
 import IxCK.Kernel.Model.Inductives.FixChainFacts
 import IxCK.Kernel.Semantics.Inductives.DeclRecTwinJ
@@ -134,16 +135,16 @@ former is `cvTas[m]`, checked at the PRE-block environment (official
 stores none before all `k` are checked); `sOf m` is the sort its own
 telescope ends in, and `sEval` is official's `Level.isEquiv`
 agreement, read through the level semantics. -/
-theorem blockFormerFactsO {O : RulesOps md} {env envI : (Env md)}
+theorem blockFormerFactsO {env envI : (Env md)}
     {p₀ : BlockParts md} {isRec : Bool} {cvTas : List (ConstantVal md)} {q : BlockShape md}
     (mp : EnvModelM V μ env)
-    (h : Ix.Kernel.checkBlockInds O.ops env p₀ isRec
-      = .ok (envI, cvTas, q))
+    (h : BlockIndsRunJ rulesJ env p₀ isRec envI cvTas q)
     (hlps : ∀ ms ∈ p₀.members, ms.cvT.levelParams = p₀.lps) :
     ∃ (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)) (sOf : Nat → Level),
       BlockFormerFacts mp q cvTas ppsOf sOf := by
-  obtain ⟨ms0, rest, cvTa0, s0, cvs, hmem0, hcvTas, rfl, -, htele0, hteles, hagree⟩ :=
-    Ix.Kernel.checkBlockInds_shapeAt h
+  have hInd := h
+  obtain ⟨ms0, rest, cvTa0, s0, cvs, hmem0, htele0, hteles, hagree, hp₁, hcvTas, -⟩ := hInd
+  subst hp₁
   have hmembers : (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members = ms0 :: rest := hmem0
   obtain ⟨cvsAll, hcvsAll⟩ : ∃ l : List ((ConstantVal md) × Level), l = (cvTa0, s0) :: cvs := ⟨_, rfl⟩
   obtain ⟨sOf, hsOfDef⟩ : ∃ f : Nat → Level, f = fun m => ((cvsAll[m]?).map (·.2)).getD s0 :=
@@ -159,12 +160,12 @@ theorem blockFormerFactsO {O : RulesOps md} {env envI : (Env md)}
     show ((cvsAll[m]?).map (·.2)).getD s0 = s0
     rw [hm]; rfl
   have hmap : cvTas = cvsAll.map (·.1) := by rw [hcvTas, hcvsAll]; rfl
-  obtain ⟨hlenCvs, hteleAt⟩ := Ix.Kernel.checkBlockTeles_invAt hteles
+  obtain ⟨hlenCvs, hteleAt⟩ := hteles
   -- every member's run, off ONE list of (former, sort) pairs
   have hrunAt : ∀ (m : Nat) (ms : MemberShape md),
       (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members[m]? = some ms →
       ∃ r : (ConstantVal md) × Level, cvsAll[m]? = some r ∧
-        Ix.Kernel.checkBlockTele O.ops env p₀.nP ms = .ok r ∧
+        BlockTeleRunJ rulesJ env p₀.nP ms r.1 r.2 ∧
         ∀ ψ : LevelParam → Nat, r.2.eval ψ = s0.eval ψ := by
     intro m ms hms
     rw [hmembers] at hms
@@ -177,8 +178,7 @@ theorem blockFormerFactsO {O : RulesOps md} {env envI : (Env md)}
       simp only [List.getElem?_cons_succ] at hms
       obtain ⟨r, hr, hrun⟩ := hteleAt j ms hms
       refine ⟨r, by rw [hcvsAll]; simpa using hr, hrun, fun ψ => ?_⟩
-      obtain ⟨hiso, -⟩ := Ix.Kernel.checkBlockAgree_invAt hagree r (List.mem_of_getElem? hr)
-      exact Level.isEquiv_sound (beq_iff_eq.mp hiso) ψ
+      exact (hagree r (List.mem_of_getElem? hr)).1 ψ
   have hsEval : ∀ (m : Nat) (ψ : LevelParam → Nat),
       (sOf m).eval ψ = (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).resSort.eval ψ := by
     intro m ψ
@@ -194,8 +194,7 @@ theorem blockFormerFactsO {O : RulesOps md} {env envI : (Env md)}
         rw [← hm]
       · rw [hcvsAll] at hm
         simp only [List.getElem?_cons_succ] at hm
-        obtain ⟨hiso, -⟩ := Ix.Kernel.checkBlockAgree_invAt hagree r (List.mem_of_getElem? hm)
-        exact Level.isEquiv_sound (beq_iff_eq.mp hiso) ψ
+        exact (hagree r (List.mem_of_getElem? hm)).1 ψ
   have hsZero : ∀ m : Nat, (Level.isEquiv (sOf m) .zero == some true)
       = (Level.isEquiv (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).resSort .zero
           == some true) := by
@@ -211,7 +210,7 @@ theorem blockFormerFactsO {O : RulesOps md} {env envI : (Env md)}
         rw [← hm]
       · rw [hcvsAll] at hm
         simp only [List.getElem?_cons_succ] at hm
-        exact Ix.Kernel.checkBlockAgree_zeroAt hagree r (List.mem_of_getElem? hm)
+        exact (hagree r (List.mem_of_getElem? hm)).2.1
   -- the members' names and index counts, read off the record
   have hnIdxAt : ∀ (m : Nat) (ms : MemberShape md),
       (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members[m]? = some ms →
@@ -228,7 +227,7 @@ theorem blockFormerFactsO {O : RulesOps md} {env envI : (Env md)}
   -- a former, with its member's record entry and its own run
   have hpair : ∀ (m : Nat) (cvTa : (ConstantVal md)), cvTas[m]? = some cvTa →
       ∃ ms : MemberShape md, (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members[m]? = some ms ∧
-        Ix.Kernel.checkBlockTele O.ops env p₀.nP ms = .ok (cvTa, sOf m) := by
+        BlockTeleRunJ rulesJ env p₀.nP ms cvTa (sOf m) := by
     intro m cvTa hm
     rw [hmap, List.getElem?_map] at hm
     obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hm
@@ -264,13 +263,11 @@ theorem blockFormerFactsO {O : RulesOps md} {env envI : (Env md)}
           FormerData mp.base2 cvTa (p₀.nP + ms.nIdx) (sOf m) pps := by
     intro m cvTa hm
     obtain ⟨ms, hms, hrun⟩ := hpair m cvTa hm
-    obtain ⟨cvT, hn, hl, hccv, bs, hst⟩ := Ix.Kernel.checkBlockTele_shapeAt hrun
+    obtain ⟨cvT, bs, hn, hl, hccv, hst⟩ := hrun
     obtain ⟨hfind, hnres, hpsh, -, hlbt, hitf, type', -, -, hann, hlpd, htr, -, -, rfl⟩ :=
-      Ix.Kernel.checkConstantVal_invAt hccv
-    obtain ⟨htf', hbt'⟩ := (judgeFrames_rulesJ env).annot_syntax (O.judged.annot _ _ _ _ hann) hitf hlbt
-    obtain ⟨pps, hFD⟩ := formerDataJ (judgeSound_rulesJ_of mp) judgeInv_rulesJ
-      (Ix.Kernel.Semantics.constantValCheckJ_of_ops O.judged.annot O.judged.infer O.judged.sort hccv)
-      hst
+      hccv.inv
+    obtain ⟨htf', hbt'⟩ := (judgeFrames_rulesJ env).annot_syntax hann hitf hlbt
+    obtain ⟨pps, hFD⟩ := formerDataJ (judgeSound_rulesJ_of mp) judgeInv_rulesJ hccv hst
     exact ⟨ms, bs, hms, hn, hl, hfind, hnres, hpsh,
       htr, htf', hlpd, hbt', hst, pps, hFD⟩
   -- the members' telescope readings, chosen positionally
@@ -369,7 +366,8 @@ theorem blockFormerFacts_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
     ∃ (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)) (sOf : Nat → Level),
       BlockFormerFacts mp q cvTas ppsOf sOf := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact blockFormerFactsO (O := runOps F) mp h hlps
+  exact blockFormerFactsO mp
+    (blockIndsRunJ_of_checkBlockInds (runOps F).judged h) hlps
 
 /-! ## One former pass -/
 
@@ -398,11 +396,12 @@ at whose carrier the constructors are read, and the REAL one at the
 fixpoint leaves those readings build.  The η invariant is threaded
 over the whole member list, because all `k` formers are stored before
 any constructor is. -/
-theorem blockFormerPass (mp : EnvModelM V μ env) {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {p₀ : BlockParts md} {isRec : Bool}
+theorem blockFormerPass (mp : EnvModelM V μ env)
+    {J : Judgements md}
+    {p₀ : BlockParts md} {isRec : Bool}
     {cvTas : List (ConstantVal md)} {q : BlockShape md} {envI : (Env md)}
     {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)} {sOf : Nat → Level}
-    (hInd : Ix.Kernel.checkBlockInds ops env p₀ isRec
-      = .ok (envI, cvTas, q))
+    (hInd : BlockIndsRunJ J env p₀ isRec envI cvTas q)
     (hF : BlockFormerFacts mp q cvTas ppsOf sOf)
     (hnd : q.memberNames.Nodup)
     (hE : Ix.Kernel.EtaFamiliesClosed env)
@@ -444,7 +443,7 @@ theorem blockFormerPass (mp : EnvModelM V μ env) {ops : Ix.Kernel.CheckerOps md
       (∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) →
         mp'.base2.acval n = mp.base2.acval n) ∧
       ModelExt mp mp' := by
-  obtain ⟨-, -, -, -, -, -, -, -, rfl, -, -, -⟩ := Ix.Kernel.checkBlockInds_shapeAt hInd
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, rfl⟩ := hInd
   have hlenNames : q.memberNames.length = cvTas.length := by
     rw [hF.lenCv]
     show (q.members.map (·.cvT.name)).length = q.members.length
@@ -677,11 +676,12 @@ theorem blockCapsAt_unitlike_nIdx {q : BlockShape md} {j : Nat} {isRec : Bool}
 chain lists.  This is the carrier at which the members' constructors' readings are taken:
 every member's leaf must exist before any real one is built, because a
 member's fixpoint leaf mentions every member's chains. -/
-theorem blockDummyPass (mp : EnvModelM V μ env) {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {p₀ : BlockParts md} {isRec : Bool}
+theorem blockDummyPass (mp : EnvModelM V μ env)
+    {J : Judgements md}
+    {p₀ : BlockParts md} {isRec : Bool}
     {cvTas : List (ConstantVal md)} {q : BlockShape md} {envI : (Env md)}
     {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)} {sOf : Nat → Level}
-    (hInd : Ix.Kernel.checkBlockInds ops env p₀ isRec
-      = .ok (envI, cvTas, q))
+    (hInd : BlockIndsRunJ J env p₀ isRec envI cvTas q)
     (hF : BlockFormerFacts mp q cvTas ppsOf sOf)
     (hnd : q.memberNames.Nodup)
     (hE : Ix.Kernel.EtaFamiliesClosed env)
@@ -926,12 +926,13 @@ at the LEAF's chains (`hIdxAll`, `hXAll`, `hXVAll`) is what
 the `blockTyG` capstones into its five currency facts.  A unit-like
 member's law comes through its leaf's FOLD alone (`hfoldZ`), which is
 a statement about the leaf TERM and therefore crosses every cons. -/
-theorem blockRealPass (mp : EnvModelM V μ env) {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {p₀ : BlockParts md} {isRec : Bool}
+theorem blockRealPass (mp : EnvModelM V μ env)
+    {J : Judgements md}
+    {p₀ : BlockParts md} {isRec : Bool}
     {cvTas : List (ConstantVal md)} {q : BlockShape md} {envI : (Env md)}
     {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)} {sOf : Nat → Level}
     {uOf : Nat → (LevelParam → Nat) → Nat} {Chs : (LevelParam → Nat) → Nat → List (List AnnotTerm)}
-    (hInd : Ix.Kernel.checkBlockInds ops env p₀ isRec
-      = .ok (envI, cvTas, q))
+    (hInd : BlockIndsRunJ J env p₀ isRec envI cvTas q)
     (hF : BlockFormerFacts mp q cvTas ppsOf sOf)
     (hnd : q.memberNames.Nodup)
     (hE : Ix.Kernel.EtaFamiliesClosed env)

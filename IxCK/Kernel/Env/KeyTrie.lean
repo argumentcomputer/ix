@@ -9,7 +9,7 @@ public import IxCK.Kernel.Key
 
 A Mathlib-free, `Std`-free, `UInt64`-hash-free persistent map keyed by `Key md`:
 * `.role r` keys live in a 4-way leaf-compressed radix trie (`RoleTrie`,
-  depth `≤ 4` for all 108 roles);
+  depth `≤ 4` for all 111 roles);
 * `.id a` keys in `.anon`/`.meta` mode (`Address`) live in a 4-way leaf-compressed
   radix trie (`AddrTrie`) with 4-word `.branch` nodes and 4-crumb-per-byte
   unrolled lookup directly over `a.hash.data.toList` (zero `ByteCursor`
@@ -25,49 +25,6 @@ Every operation is pure, total, and structurally terminating; lawfulness
 
 namespace Ix.Kernel
 
-/-! ## First-order structural equalities (zero `DecidableEq` / `List.beq` closures) -/
-
-/-- Byte-first structural equality on `List UInt8` (nested single-scrutinee `match`, zero closures). -/
-def uint8ListEq : List UInt8 → List UInt8 → Bool
-  | [], ys =>
-    match ys with
-    | [] => true
-    | _ :: _ => false
-  | x :: xs, ys =>
-    match ys with
-    | [] => false
-    | y :: ys' => Nat.beq x.toNat y.toNat && uint8ListEq xs ys'
-
-/-- Byte-first structural equality on `Address` (`addressEq_eq` proves it equals `BEq.beq`). -/
-@[inline] def addressEq (a b : Address) : Bool :=
-  uint8ListEq a.hash.data.toList b.hash.data.toList
-
-/-- First-order equality on `Role` via its bijective index (`0..107`), avoiding 108-ctor `DecidableEq`. -/
-@[inline] def roleEqFO (a b : Role) : Bool :=
-  Nat.beq a.toIdx b.toIdx
-
-/-- Constructor tag of `Derived` (`0..21`), enumerating all 22 constructors explicitly. -/
-def derivedTag : Derived → Nat
-  | .model => 0 | .impl => 1 | .tag => 2 | .auxFamily => 3
-  | .member _ => 4 | .ctor _ => 5 | .recursor => 6 | .iota _ => 7
-  | .eta => 8 | .unitlike => 9 | .projModel _ => 10 | .projIota => 11
-  | .projFn _ => 12 | .projTable => 13 | .pack _ => 14 | .unpack _ => 15
-  | .unpackPack _ => 16 | .packUnpack _ => 17 | .congrPack _ => 18
-  | .unpackAll => 19 | .packUnpackAll => 20 | .implRec => 21
-
-/-- Numeric payload of `Derived` (`0` for nullary constructors), enumerating all 22 constructors explicitly. -/
-def derivedArg : Derived → Nat
-  | .model => 0 | .impl => 0 | .tag => 0 | .auxFamily => 0
-  | .member k => k | .ctor j => j | .recursor => 0 | .iota j => j
-  | .eta => 0 | .unitlike => 0 | .projModel i => i | .projIota => 0
-  | .projFn i => i | .projTable => 0 | .pack j => j | .unpack j => j
-  | .unpackPack j => j | .packUnpack j => j | .congrPack j => j
-  | .unpackAll => 0 | .packUnpackAll => 0 | .implRec => 0
-
-/-- First-order equality on `Derived` (2 `Nat.beq`s, zero `DecidableEq` closures). -/
-@[inline] def derivedEqFO (a b : Derived) : Bool :=
-  Nat.beq (derivedTag a) (derivedTag b) && Nat.beq (derivedArg a) (derivedArg b)
-
 /-- First-order equality on `List Derived` (nested single-scrutinee `match`, zero `List.beq`). -/
 def derivedListEqFO : List Derived → List Derived → Bool
   | [], ys =>
@@ -78,55 +35,6 @@ def derivedListEqFO : List Derived → List Derived → Bool
     match ys with
     | [] => false
     | y :: ys' => derivedEqFO x y && derivedListEqFO xs ys'
-
-/-- First-order equality on `String` via its UTF-8 bytes (zero `String.decEq`,
-zero `List.hasDecEq`, zero `Char` decoding). -/
-@[inline] def stringEqFO (a b : String) : Bool :=
-  uint8ListEq a.toByteArray.data.toList b.toByteArray.data.toList
-
-/-- First-order structural equality on `Name` (nested single-scrutinee `match`,
-zero `DecidableEq Name`, zero `String.decEq`). -/
-def nameEqFO : Name → Name → Bool
-  | .anonymous, b =>
-    match b with
-    | .anonymous => true
-    | .str _ _ => false
-    | .num _ _ => false
-  | .str p₁ s₁, b =>
-    match b with
-    | .anonymous => false
-    | .str p₂ s₂ => stringEqFO s₁ s₂ && nameEqFO p₁ p₂
-    | .num _ _ => false
-  | .num p₁ n₁, b =>
-    match b with
-    | .anonymous => false
-    | .str _ _ => false
-    | .num p₂ n₂ => Nat.beq n₁ n₂ && nameEqFO p₁ p₂
-
-/-- Mode-specialized first-order equality on `md.Id` (`addressEq` in `.anon`/`.meta`,
-`nameEqFO` in `.source`; zero `DecidableEq`). -/
-def keyIdEqFO : {md : Mode} → md.Id → md.Id → Bool
-  | .anon, a, b => addressEq a b
-  | .meta, a, b => addressEq a b
-  | .source, a, b => nameEqFO a b
-
-/-- First-order structural equality on `Key md` (nested single-scrutinee `match`, zero `DecidableEq`). -/
-def keyEqFO : Key md → Key md → Bool
-  | .id a, b =>
-    match b with
-    | .id b' => keyIdEqFO a b'
-    | .role _ => false
-    | .aux _ _ => false
-  | .role r₁, b =>
-    match b with
-    | .id _ => false
-    | .role r₂ => roleEqFO r₁ r₂
-    | .aux _ _ => false
-  | .aux k₁ d₁, b =>
-    match b with
-    | .id _ => false
-    | .role _ => false
-    | .aux k₂ d₂ => derivedEqFO d₁ d₂ && keyEqFO k₁ k₂
 
 /-! ## 2-bit crumb stream over `Address` bytes -/
 
@@ -390,7 +298,7 @@ end AddrTrie
 
 /-! ## 4-way leaf-compressed radix trie for `Role` -/
 
-/-- 4-way leaf-compressed radix trie keyed by `Role` (`0..107 < 256 = 4^4`). -/
+/-- 4-way leaf-compressed radix trie keyed by `Role` (`0..110 < 256 = 4^4`). -/
 inductive RoleTrie (α : Type) where
   | empty
   | leaf (remIdx : Nat) (r : Role) (v : α)

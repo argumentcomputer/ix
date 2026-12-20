@@ -123,8 +123,8 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
   obtain ⟨rfl, rfl⟩ := ht2
   obtain ⟨rfl, rfl⟩ := Lib.u8_to_field_spec ev333
   obtain ⟨rfl, rfl, -⟩ := Obs.«KernelRoleSpec::spec_version».obs ev353
-  have hb2 : b2 = (4 : Nat).toUInt8 :=
-    byte_eq_of_toNat (byte_of_field (n := 4) (by decide) (by simpa using heq354.symm))
+  have hb2 : b2 = (5 : Nat).toUInt8 :=
+    byte_eq_of_toNat (byte_of_field (n := 5) (by decide) (by simpa using heq354.symm))
   obtain ⟨rfl, b3, r3, p3, rfl, hs3, ht3⟩ := Deserialize.readByte_refines hs2 ev368.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht3
   obtain ⟨rfl, rfl⟩ := ht3

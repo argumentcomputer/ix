@@ -223,14 +223,13 @@ fn inductive_with_recursor(
 /// nothing names. `witness_scope` carries the recursor of every safe
 /// inductive block the claim installs, then everything that recursor
 /// references, including the recursor of a block reached only through it,
-/// and names each such block's recursor in a channel-7 recursor head. An
+/// and names each such block's recursor in a typed family locator. An
 /// unsafe block gains none, and so does a block reached only through an
 /// assumption.
 #[test]
 fn witness_scope_carries_every_installed_blocks_recursor() {
-  use ixon::model_advice::{RECURSOR_HEAD_LEN, recursor_head};
   use ixon::witness::{
-    MODEL_CHANNEL, ModelForm, Payload, StreamKey, model_streams,
+    HINT_CHANNEL, ModelForm, Payload, StreamKey, scope_streams,
   };
   let env = Env::new();
   let (inner_block, inner_projection, inner_recursor) =
@@ -258,7 +257,7 @@ fn witness_scope_carries_every_installed_blocks_recursor() {
     &env,
     std::slice::from_ref(&main),
     &none,
-    ModelForm::Payloads,
+    ModelForm::Locators,
   );
   assert!(refs_only.is_subset(&scope.addrs));
   for address in
@@ -271,15 +270,18 @@ fn witness_scope_carries_every_installed_blocks_recursor() {
   assert_eq!(scope.heads.get(&inner_block), Some(&inner_recursor));
   assert_eq!(scope.heads.len(), 2);
 
-  let streams = model_streams(&env, &scope);
+  let streams: Vec<_> = scope_streams(&env, &scope)
+    .into_iter()
+    .filter(|r| matches!(r.key, StreamKey::Family(_)))
+    .collect();
   assert_eq!(streams.len(), 2);
   for stream in &streams {
-    assert_eq!(stream.channel, MODEL_CHANNEL);
-    let StreamKey::Address(key) = &stream.key else { panic!("key") };
+    assert_eq!(stream.channel, HINT_CHANNEL);
+    let StreamKey::Family(key) = &stream.key else { panic!("key") };
     let Payload::Bytes(bytes) = &stream.payload else { panic!("payload") };
     let bytes = bytes.as_slice();
-    assert_eq!(bytes.len(), RECURSOR_HEAD_LEN);
-    assert_eq!(bytes, recursor_head(&scope.heads[key]).as_slice());
+    assert_eq!(bytes.len(), 32);
+    assert_eq!(bytes, scope.heads[key].as_bytes());
   }
 
   let assumed: FxHashSet<Address> = [projection.clone()].into_iter().collect();
@@ -287,7 +289,7 @@ fn witness_scope_carries_every_installed_blocks_recursor() {
     &env,
     std::slice::from_ref(&main),
     &assumed,
-    ModelForm::Payloads,
+    ModelForm::Locators,
   );
   assert!(scope.addrs.contains(&block));
   for address in [&recursor, &rec_dep, &inner_block, &inner_recursor] {
@@ -296,15 +298,13 @@ fn witness_scope_carries_every_installed_blocks_recursor() {
   assert!(scope.heads.is_empty());
 }
 
-/// A witness for IxVM-C (`ModelForm::HeadsOnly`) carries no model advice:
-/// a modeled block's channel-7 entry is its recursor head, not its model
-/// payload, and the model's dependencies stay out of the scope. A witness for
-/// IxVM-A (`ModelForm::Payloads`) keeps both.
+/// Both backends ignore model records and receive ordinary recursors.
+/// Only the handwritten checker requires the reverse locator.
 #[test]
-fn heads_only_witness_drops_model_advice() {
+fn records_only_witness_drops_model_advice() {
   use ixon::model_advice::{ModelAdvice, recursor_head};
   use ixon::witness::{
-    ModelForm, Payload, StreamKey, model_streams, scope_streams, witness_scope,
+    ModelForm, Payload, StreamKey, scope_streams, witness_scope,
   };
   let mut env = Env::new();
   let (block, projection, recursor) =
@@ -318,8 +318,11 @@ fn heads_only_witness_drops_model_advice() {
     ..ModelAdvice::default()
   });
   let none = FxHashSet::default();
-  let channel7 = |form| {
+  let layout = |form| {
     let scope = witness_scope(&env, std::slice::from_ref(&main), &none, form);
+    if form == ModelForm::RecordsOnly {
+      assert!(scope.heads.is_empty());
+    }
     let constants: Vec<Address> = scope_streams(&env, &scope)
       .into_iter()
       .filter_map(|s| match s.key {
@@ -327,24 +330,75 @@ fn heads_only_witness_drops_model_advice() {
         _ => None,
       })
       .collect();
-    let payloads: Vec<(Address, Vec<u8>)> = model_streams(&env, &scope)
+    let payloads: Vec<(Address, Vec<u8>)> = scope_streams(&env, &scope)
       .into_iter()
+      .filter(|r| matches!(r.key, StreamKey::Family(_)))
       .map(|s| match (s.key, s.payload) {
-        (StreamKey::Address(k), Payload::Bytes(b)) => {
-          (k, b.as_slice().to_vec())
-        },
-        _ => panic!("channel-7 stream shape"),
+        (StreamKey::Family(k), Payload::Bytes(b)) => (k, b.as_slice().to_vec()),
+        _ => panic!("family locator shape"),
       })
       .collect();
     (constants, payloads)
   };
-  let (constants, payloads) = channel7(ModelForm::HeadsOnly);
-  assert_eq!(payloads, vec![(block.clone(), recursor_head(&recursor))]);
+  let (constants, payloads) = layout(ModelForm::RecordsOnly);
+  assert!(payloads.is_empty());
   assert!(constants.contains(&recursor));
   assert!(!constants.contains(&model_dep));
-  let (constants, payloads) = channel7(ModelForm::Payloads);
-  assert_eq!(payloads, vec![(block, model)]);
-  assert!(constants.contains(&recursor) && constants.contains(&model_dep));
+  let (constants, payloads) = layout(ModelForm::Locators);
+  assert_eq!(payloads, vec![(block, recursor.as_bytes().to_vec())]);
+  assert!(constants.contains(&recursor) && !constants.contains(&model_dep));
+}
+
+#[test]
+fn family_locator_authenticates_rows_and_picks_wire_minimum() {
+  use ixon::witness::{ModelForm, witness_scope};
+  let env = Env::new();
+  let (block, projection, first) =
+    inductive_with_recursor(&env, false, 0, vec![]);
+  let (_, _, second) =
+    inductive_with_recursor(&env, false, 0, vec![Address::hash(b"twin")]);
+  let expected = std::cmp::min(first.clone(), second.clone());
+  let invalid = Address::from_hex(&"00".repeat(32)).unwrap();
+  let copied = env.get_const(&first).unwrap();
+  env.store_const(invalid.clone(), (*copied).clone());
+  let make_scope = || {
+    witness_scope(
+      &env,
+      std::slice::from_ref(&block),
+      &FxHashSet::default(),
+      ModelForm::Locators,
+    )
+  };
+  let scope = make_scope();
+  assert_eq!(scope.heads.get(&block), Some(&expected));
+  assert!(scope.addrs.contains(&first) && scope.addrs.contains(&second));
+  env.consts.remove(&projection);
+  env.store_const(projection, indc_proj_constant(1, block.clone()));
+  assert!(!make_scope().heads.contains_key(&block));
+}
+
+#[test]
+fn family_locator_uses_the_first_motive_even_for_a_nested_major() {
+  use ixon::witness::{ModelForm, witness_scope};
+  let env = Env::new();
+  let (block, p, r) = inductive_with_recursor(&env, false, 0, vec![]);
+  let (_, container, _) = inductive_with_recursor(&env, false, 1, vec![]);
+  let mut rec = (*env.get_const(&r).unwrap()).clone();
+  env.consts.remove(&r);
+  let CI::Recr(ref mut inner) = rec.info else { unreachable!() };
+  inner.typ = all(
+    all(Expr::reference(0, vec![]), Expr::sort(0)),
+    all(Expr::reference(1, vec![]), Expr::var(1)),
+  );
+  rec.refs = vec![p, container];
+  let address = store(&env, rec);
+  let scope = witness_scope(
+    &env,
+    std::slice::from_ref(&block),
+    &FxHashSet::default(),
+    ModelForm::Locators,
+  );
+  assert_eq!(scope.heads.get(&block), Some(&address));
 }
 
 /// The recursor index is built once per environment and reused until the
@@ -587,4 +641,30 @@ fn unused_malformed_recursors_do_not_drive_count_sized_scans() {
   {
     assert!(!packed.consts.contains_key(&unused));
   }
+}
+
+#[test]
+fn family_locator_matches_lean_and_compiled_fixture() {
+  use ixon::witness::{ModelForm, witness_scope};
+  let env = Env::new();
+  let (block, _, first) = inductive_with_recursor(&env, false, 0, vec![]);
+  let mut twin = (*env.get_const(&first).unwrap()).clone();
+  let CI::Recr(ref mut r) = twin.info else { unreachable!() };
+  r.k = true;
+  let second = store(&env, twin);
+  let scope = witness_scope(
+    &env,
+    std::slice::from_ref(&block),
+    &FxHashSet::default(),
+    ModelForm::Locators,
+  );
+  assert_eq!(
+    block.hex(),
+    "cb78f490aec7c5790df92ee1e7f5808fd921271929022b81eefb19989890a8a1"
+  );
+  assert_eq!(
+    scope.heads[&block].hex(),
+    "272ae050cfe8ea3ea86f02c1d49fd3571d62c6644f9a4117f65d79d9fc088b74"
+  );
+  assert_eq!(scope.heads[&block], std::cmp::min(first, second));
 }

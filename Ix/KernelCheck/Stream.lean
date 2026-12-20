@@ -246,7 +246,7 @@ def preReadRecordWith (cx : Ctx .anon) (ic : InternCache .anon) (address : Addre
     (c : Ixon.Constant) : Option PreRead :=
   match c.info with
   | .defn d =>
-    match readRecordWithIntern cx ic {} address c with
+    match readRecordBareWithIntern cx ic {} address c with
     | .error e => some (.ready (.error e))
     | .ok rd =>
       match rd.decls[0]? with
@@ -258,16 +258,8 @@ def preReadRecordWith (cx : Ctx .anon) (ic : InternCache .anon) (address : Addre
           some (.ready (.ok rd))
       | _ => some (.ready (.ok rd))
   | .muts ms =>
-    if ms.any (fun | .indc _ => true | _ => false) then
-      match readRecordWithIntern cx ic {} address c with
-      | .ok rd =>
-        if rd.blocks.all fun (_, b) => !Ix.Kernel.Frontend.InModel.wants b then
-          some (.ready (.ok rd))
-        else
-          none
-      | .error _ => none
-    else if ms.all (fun | .defn _ => true | _ => false) then
-      match readRecordWithIntern cx ic {} address c with
+    if ms.all (fun | .defn _ => true | _ => false) then
+      match readRecordBareWithIntern cx ic {} address c with
       | .error e => some (.ready (.error e))
       | .ok rd =>
         -- `needsState` member by member: the heights by the member's index
@@ -284,17 +276,15 @@ def preReadRecordWith (cx : Ctx .anon) (ic : InternCache .anon) (address : Addre
             | _ => false
         if needsSt then none else some (.ready (.ok rd))
     else
-      some (.ready (readRecordWithIntern cx ic {} address c))
+      some (.ready (readRecordBareWithIntern cx ic {} address c))
   | _ =>
-    some (.ready (readRecordWithIntern cx ic {} address c))
+    some (.ready (readRecordBareWithIntern cx ic {} address c))
 
 /-- Pre-read a record against an empty `State .anon` when its `Expr .anon`
 construction is independent of prior records' state. A single definition
 whose lowering reads the state (`needsState`) is pre-read up to its header and
-value, lowered at its turn. Returns `none` only for records whose expression
-construction depends on `st` otherwise (inductive blocks needing the
-in-process model, or mutual definition blocks with a member whose lowering
-reads the state). -/
+value, lowered at its turn. Only a mutual definition block with a state-dependent
+member needs a full read at its turn. Bare inductive lowering is state-independent. -/
 def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Option PreRead :=
   preReadRecordWith cx (InternCache.seedRoles .anon) address c
 
@@ -470,7 +460,7 @@ def StreamState.read (l : Loaded) (ss : StreamState) (address : Address) : Excep
     | .error e => .error e
   | none =>
     match ss.records[address]? with
-    | some source => readRecord l.setup.cx ss.st address source
+    | some source => readRecordBare l.setup.cx ss.st address source
     | none =>
       if l.preludeOnly.contains address then l.setup.read ss.st address
       else .error (.malformed "record is missing or was read already")

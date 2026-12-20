@@ -37,14 +37,14 @@ the decider computes):
 
 ## What stays assumed
 
-The theorems do not cover the following. The notes of lane `clievent` list each item.
+The event lemmas below retain the following premises.
 
 * The model reading: the headlines bound a probability over a random oracle, and the decider uses
   BLAKE3. The theorems below hold for outcomes whose log agrees with keyed BLAKE3. They do not bound
   the probability of anything over real BLAKE3.
-* That `vk` decodes to the key the headline is about (`hvk`). The CLI checks only the BLAKE3 digest
-  of `vk` against the `ixvm-c` pin, so this rests on collision resistance and on the pin naming the
-  key of the gated package.
+* That `vk` decodes to the key the headline is about (`hvk`). The displayed-claim theorems
+  in `PinnedAcceptance` derive this fact from the direct key check, up to a byte collision,
+  when the pin names the key of the gated package.
 * That the installed verifier is `ixVerifyOnce` (an `IO.Ref` set at startup, read by
   `Ix.Cli.BatchVerifier`), and that its compiled code computes the Lean definition.
 * `--rust-verifier`, where the Rust verifier alone decides; the CLI prints `theorem: none` there. -/
@@ -151,7 +151,7 @@ theorem cli_direct_accept_headline_event (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u
       (Ix.Cli.FormalAiur.ixvmClaimsBytes 0 claim, Pinned.proofMessagesBytes proof, proof))
     (hacc : Pinned.ixVerifyOnce vk (Ix.Cli.FormalAiur.ixvmClaimsBytes 0 claim) proof = true)
     (hnot : ¬ IxVMVSetFullLeafConclusion hΩ
-      (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim)))) :
+      (IxVM.Refinement.packDigest (Address.blake3Pure (Ix.Claim.ser claim)))) :
     AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
       ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧ ¬ IxVMVSetFullLeafConclusion hΩ d := by
   rw [hout]
@@ -183,8 +183,8 @@ theorem cli_two_run_accept_headline_event (hΩ : Ix.Kernel.VSet.OmegaUniverses.{
     (haccB : Pinned.ixVerifyOnce vk (Ix.Cli.FormalAiur.ixvmClaimsBytes 0 claimB) proofB = true)
     (haccA : Pinned.ixVerifyOnce vk (Ix.Cli.FormalAiur.ixvmClaimsBytes 0 claimA) proofA = true)
     (hnot : ¬ IxVMVSetFullTwoRunConclusion hΩ
-      (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claimA)))
-      (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claimB)))) :
+      (IxVM.Refinement.packDigest (Address.blake3Pure (Ix.Claim.ser claimA)))
+      (IxVM.Refinement.packDigest (Address.blake3Pure (Ix.Claim.ser claimB)))) :
     AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (outB r.1.2.1) ∧
       AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (outA r.1.2.1) ∧
       ∃ dB dA : Digest8,

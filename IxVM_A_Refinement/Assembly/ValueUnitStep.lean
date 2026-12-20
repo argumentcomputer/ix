@@ -97,6 +97,133 @@ theorem ValueUnitStep.unitStep {L : Ix.Kernel.Env .anon → NativeFam .anon → 
 
 /-! ## The install of one value constant -/
 
+/-- **Model-free install of a checked standalone definition, theorem or opaque record**,
+taking `Core.ScopedCoreFacts` directly. Produces the stored constant, its reading, a
+route-independent `DeclRunJ` step, and `ReloadsAs` at any store holding the record and blobs. -/
+theorem valueInstall_uniform {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ Ec : Ixon.Env}
+    {lc : Option Nat} {bAddr A : _root_.Address} {c : Ixon.Constant} {d : Ixon.Definition}
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀)
+    (hst : StepStore calls t E₀ Ec)
+    (hc : recordOf E₀ A = some c) (hinfo : c.info = .defn d) (hlogic : InLogic c)
+    (hchk : Claim.CheckedLimAt calls bAddr t A lc)
+    (hkey : Decl.KeyFree (keyOf t A))
+    {env : Ix.Kernel.Env .anon}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨Ec, env, t, lc⟩))
+    (hstored : Decl.UsedRefsStored t env c)
+    (hfresh : env.find? (keyOf t A) = none) :
+    ∃ (cn ci₀ : ConstantInfo .anon) (d₀ : Ix.Kernel.Declaration .anon),
+      cn.name = keyOf t A ∧ Reads t E₀ A ci₀ ∧ StoredAs cn ci₀ ∧ IsValueConst cn ∧
+      (∀ R, DeclRunJ rulesJ R env d₀ ⟨cn :: env.consts⟩) ∧
+      ∀ (E' : Ixon.Env), recordOf E' A = some c →
+        (∀ x b, E₀.blobs.get? x = some b → E'.blobs.get? x = some b) →
+        Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
+  have hbound : Bounded calls := (hst.good env none).2
+  have hrec₀ : Ix.Cert.recordAt E₀ A = some c := (hS.recordOf_eq_recordAt A).symm.trans hc
+  obtain ⟨ty₀, val₀, ty', val', hannT, hannV, hall⟩ :=
+    checkedLimAt_value_step (order_role := []) ht hbound hS hrec₀ hinfo hlogic
+      List.not_mem_nil hchk Ec hstored
+  obtain ⟨hev, hreads, hreload⟩ := hall (.regular 0)
+  have hfreshD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
+      ⟨Core.keyOf t A, List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0)),
+      env.find? ci₀.name = none := by
+    intro ci₀ hci
+    rw [LoadedReads.installs_defnDecl] at hci
+    rw [List.mem_singleton.mp hci, LoadedReads.defnConst_name]
+    exact hfresh
+  have hkeyD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
+      ⟨Core.keyOf t A, List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0)),
+      Decl.KeyFree ci₀.name := by
+    intro ci₀ hci
+    rw [LoadedReads.installs_defnDecl] at hci
+    rw [List.mem_singleton.mp hci, LoadedReads.defnConst_name]
+    exact hkey
+  obtain ⟨⟨d₀, _, hrun⟩, -⟩ :=
+    Decl.walkedValue_declRunJ hcore hev (hst.good env none) hfreshD hkeyD
+  have hrun' : ∀ R, DeclRunJ rulesJ R env d₀
+      ⟨LoadedReads.defnConst d.kind ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val' (.regular 0) ::
+        env.consts⟩ := fun R => by
+    have h := hrun R
+    rw [LoadedReads.installs_defnDecl] at h
+    exact h
+  have hname : (LoadedReads.defnConst d.kind ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val'
+      (.regular 0)).name = keyOf t A :=
+    LoadedReads.defnConst_name _ _ _ _
+  refine ⟨LoadedReads.defnConst d.kind ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val'
+      (.regular 0),
+    LoadedReads.defnConst d.kind ⟨keyOf t A, List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0),
+    d₀, hname, hreads, storedAs_defnConst _ _ _ _ hannT hannV, isValueConst_defnConst _ _ _ _,
+    hrun', ?_⟩
+  intro E' hrecE hblobE
+  exact hreload E' hrecE hblobE _ (by rw [LoadedReads.installs_defnDecl]; exact List.mem_singleton_self _)
+
+/-- **Model-free install of one checked member of a definition block**, taking
+`Core.ScopedCoreFacts` directly. Produces the stored constant, its reading, a route-independent
+`DeclRunJ` step, and `ReloadsAs` at any store holding the projection record, block record, and
+blobs. -/
+theorem memberInstall_uniform {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ Ec : Ixon.Env}
+    {lc : Option Nat} {bAddr B : _root_.Address} {cb : Ixon.Constant}
+    {ms : Array Ixon.MutConst}
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀)
+    (hcov : LoadedReads.HashedRecordsStored calls E₀) (hst : StepStore calls t E₀ Ec)
+    (hrecB : Ix.Cert.recordAt E₀ B = some cb) (hmuts : cb.info = .muts ms)
+    (hlogic : InLogic cb) {k : Nat} {d : Ixon.Definition} (hk : ms[k]? = some (.defn d))
+    (hm : Claim.MemberCheckedLimAt calls bAddr t B ms k lc)
+    (hkey : Decl.KeyFree (keyOf t (memberAddr B k (.defn d))))
+    {env : Ix.Kernel.Env .anon}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨Ec, env, t, lc⟩))
+    (hstored : Decl.UsedRefsStored t env cb)
+    (hfresh : env.find? (keyOf t (memberAddr B k (.defn d))) = none) :
+    ∃ (cn ci₀ : ConstantInfo .anon) (d₀ : Ix.Kernel.Declaration .anon),
+      cn.name = keyOf t (memberAddr B k (.defn d)) ∧
+      Reads t E₀ (memberAddr B k (.defn d)) ci₀ ∧ StoredAs cn ci₀ ∧ IsValueConst cn ∧
+      (∀ R, DeclRunJ rulesJ R env d₀ ⟨cn :: env.consts⟩) ∧
+      ∀ (E' : Ixon.Env),
+        recordOf E' (memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
+        recordOf E' B = some cb →
+        (∀ x b, E₀.blobs.get? x = some b → E'.blobs.get? x = some b) →
+        Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
+  have hbound : Bounded calls := (hst.good env none).2
+  obtain ⟨ty₀, val₀, ty', val', hannT, hannV, hall⟩ :=
+    memberCheckedLimAt_value_step (order_role := []) ht hbound hS hcov hrecB hmuts hk hlogic
+      List.not_mem_nil hm Ec hstored
+  obtain ⟨hev, hreads, hreload⟩ := hall (.regular 0)
+  have hfreshD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
+      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
+      (.regular 0)), env.find? ci₀.name = none := by
+    intro ci₀ hci
+    rw [LoadedReads.installs_defnDecl] at hci
+    rw [List.mem_singleton.mp hci, LoadedReads.defnConst_name]
+    exact hfresh
+  have hkeyD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
+      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
+      (.regular 0)), Decl.KeyFree ci₀.name := by
+    intro ci₀ hci
+    rw [LoadedReads.installs_defnDecl] at hci
+    rw [List.mem_singleton.mp hci, LoadedReads.defnConst_name]
+    exact hkey
+  obtain ⟨⟨d₀, _, hrun⟩, -⟩ :=
+    Decl.walkedValue_declRunJ hcore hev (hst.good env none) hfreshD hkeyD
+  have hrun' : ∀ R, DeclRunJ rulesJ R env d₀
+      ⟨LoadedReads.defnConst d.kind
+          ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0) ::
+        env.consts⟩ := fun R => by
+    have h := hrun R
+    rw [LoadedReads.installs_defnDecl] at h
+    exact h
+  have hname : (LoadedReads.defnConst d.kind
+      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
+      (.regular 0)).name = keyOf t (memberAddr B k (.defn d)) :=
+    LoadedReads.defnConst_name _ _ _ _
+  refine ⟨LoadedReads.defnConst d.kind
+      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0),
+    LoadedReads.defnConst d.kind
+      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0),
+    d₀, hname, hreads, storedAs_defnConst _ _ _ _ hannT hannV, isValueConst_defnConst _ _ _ _,
+    hrun', ?_⟩
+  intro E' hprojE hblockE hblobE
+  exact hreload E' hprojE hblockE hblobE _
+    (by rw [LoadedReads.installs_defnDecl]; exact List.mem_singleton_self _)
+
 /-- **The install of a checked standalone definition, theorem or opaque record**, at the store
 `Ec` and the limit `lc` of its check (a validating role context or an assuming one). At a
 prefix with the invariant there, the record's used references stored and the record's key

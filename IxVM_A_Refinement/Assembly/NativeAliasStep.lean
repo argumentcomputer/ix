@@ -241,10 +241,13 @@ theorem blockEta_of_indexed (hI : BlockInstall c new B cb ind caps)
 /-- **The projection table's bundle at a new family with an index**: no table is stored for
 it, each stored constructor's telescope is IxCK's, and a constructor found at one of the block's
 constructor addresses is new. -/
-theorem blockTable_of_indexed {blk : List (ConstantInfo .anon)}
+theorem blockTable_of_indexed_core {blk : List (ConstantInfo .anon)}
     {p₀ : Ix.Kernel.NativeParts .anon} {fam : NativeFam .anon}
     (hI : BlockInstall c new B cb ind caps)
-    (hinv : Decl.PrefixInv.{u} c.E c.t c.lim c.env)
+    (hunres : c.env.find? Core.unresolvedKey = none)
+    (hctor_ind : ∀ {B' i j cv nP nF}, Core.HashedBlockAt c.E B' →
+      c.env.find? (Core.keyOf c.t (Core.cprjAddr B' i j)) = some (.ctorInfo cv nP nF) →
+      ∃ ci, c.env.find? (Core.keyOf c.t (Core.iprjAddr B' i)) = some ci)
     (hfacts : NativeAtFacts c.env (appCtx c new).env blk ind.params.toNat ind.indices.toNat p₀
       fam)
     (hidx : ind.indices.toNat ≠ 0)
@@ -293,12 +296,12 @@ theorem blockTable_of_indexed {blk : List (ConstantInfo .anon)}
         · exfalso
           have hne : (appCtx c new).stored.κ (Core.cprjAddr B 0 j) ≠ Core.unresolvedKey := by
             intro he
-            rw [he, hinv.unresolved] at hold
+            rw [he, hunres] at hold
             exact nomatch hold
           have hk : (appCtx c new).stored.κ (Core.cprjAddr B 0 j) =
               Core.keyOf c.t (Core.cprjAddr B 0 j) := (appCtx c new).stored.key_eq hne
           rw [hk] at hold
-          obtain ⟨ci, hci⟩ := hinv.ctor_ind_stored hbh hold
+          obtain ⟨ci, hci⟩ := hctor_ind hbh hold
           rw [hfreshT] at hci
           exact nomatch hci
       fire := by
@@ -308,6 +311,24 @@ theorem blockTable_of_indexed {blk : List (ConstantInfo .anon)}
         · exact hnoTbl tbl hm
         · rw [hfreshTbl] at hold
           exact nomatch hold }
+
+theorem blockTable_of_indexed {blk : List (ConstantInfo .anon)}
+    {p₀ : Ix.Kernel.NativeParts .anon} {fam : NativeFam .anon}
+    (hI : BlockInstall c new B cb ind caps)
+    (hinv : Decl.PrefixInv.{u} c.E c.t c.lim c.env)
+    (hfacts : NativeAtFacts c.env (appCtx c new).env blk ind.params.toNat ind.indices.toNat p₀
+      fam)
+    (hidx : ind.indices.toNat ≠ 0)
+    (hlenA : fam.ctorsA.length = ind.ctors.size)
+    (hctorsA : ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
+      cA.1.name = Core.keyOf c.t (Core.cprjAddr B 0 j))
+    (hnoTbl : ∀ tbl : Ix.Kernel.ProjTable .anon, ConstantInfo.projInfo tbl ∉ new)
+    (hfreshT : c.env.find? (Core.keyOf c.t (Core.iprjAddr B 0)) = none)
+    (hfreshTbl : c.env.find?
+      (Ix.Kernel.projTableName (Core.keyOf c.t (Core.iprjAddr B 0))) = none) :
+    BlockTable c new B ind :=
+  blockTable_of_indexed_core hI hinv.unresolved (fun hbh hf => hinv.ctor_ind_stored hbh hf)
+    hfacts hidx hlenA hctorsA hnoTbl hfreshT hfreshTbl
 
 end Indexed
 

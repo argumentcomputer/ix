@@ -49,32 +49,11 @@ theorem readInductive_bare_sides {md : Mode} {cx : Ctx md} {st : State md}
     {full : Read md} (h : readInductive cx st owner c ms = .ok full) :
     ∃ bare, readInductiveBare cx owner c ms = .ok bare ∧
       bare.owners = full.owners ∧ bare.blocks = full.blocks := by
-  unfold readInductive at h
-  unfold readInductiveBare
-  split at h
-  · dsimp only at h ⊢
-    rcases Ix.Cert.CtxAgree.ite_ok' h with ⟨hsize, h⟩ | ⟨hsize, h⟩
-    · simp only [hsize, ↓reduceIte]
-      split at h
-      · rcases Ix.Cert.CtxAgree.ite_ok' h with ⟨hsafe, h⟩ | ⟨hsafe, h⟩
-        · exact (fail_bind h).elim
-        · simp only [hsafe]
-          rcases Ix.Cert.CtxAgree.ite_ok' h with ⟨hparams, h⟩ | ⟨hparams, h⟩
-          · simp only [hparams, ↓reduceIte]
-            obtain ⟨types, htypes, h⟩ := except_bind_ok.mp h
-            rw [htypes]
-            dsimp only [bind, Except.bind] at h ⊢
-            obtain ⟨ctors, hctors, h⟩ := except_bind_ok.mp h
-            rw [hctors]
-            dsimp only [bind, Except.bind] at h ⊢
-            obtain ⟨recs, hrecs, h⟩ := except_bind_ok.mp h
-            rw [hrecs]
-            dsimp only [bind, Except.bind]
-            exact lowerInductive_bare_sides h
-          · exact (fail_bind h).elim
-      · exact (throw_ok h).elim
-    · exact (fail_bind h).elim
-  · exact (throw_ok h).elim
+  obtain ⟨full₀, hread, rfl⟩ := readInductive_ok h
+  obtain ⟨rb, hlower, hbare⟩ := readInductive_shared_block hread
+  obtain ⟨bare, hrun, howners, hblocks⟩ := lowerInductive_bare_sides hlower
+  rw [readInductiveBare_eq, hbare, hrun]
+  exact ⟨_, rfl, howners, hblocks⟩
 
 theorem readRecord_inductive_bare_sides {md : Mode} {cx : Ctx md} {source target : State md}
     {owner : _root_.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst}

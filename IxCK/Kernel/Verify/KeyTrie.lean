@@ -14,94 +14,8 @@ and `IdTrie`) using only standard Lean core (`Init`).
 
 namespace Ix.Kernel
 
-/-! ## `Nat.beq` and `addressEq` lawfulness -/
-
-theorem natBeq_eq_beq (a b : Nat) : Nat.beq a b = (a == b) := by
-  cases h : Nat.beq a b
-  · simp [Nat.ne_of_beq_eq_false h]
-  · simp [Nat.eq_of_beq_eq_true h]
-
-theorem natBeq_eq_true (a b : Nat) : (Nat.beq a b = true) ↔ a = b := by
-  rw [natBeq_eq_beq, beq_iff_eq]
-
-theorem natBeq_refl (a : Nat) : Nat.beq a a = true := by
-  rw [natBeq_eq_beq]; exact beq_self_eq_true a
-
-theorem natBeq_eq_false_of_ne {a b : Nat} (h : a ≠ b) : Nat.beq a b = false := by
-  rw [natBeq_eq_beq]; exact beq_false_of_ne h
-
-theorem uint8ListEq_eq : ∀ (xs ys : List UInt8), uint8ListEq xs ys = decide (xs = ys)
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | x :: xs, y :: ys => by
-    simp only [uint8ListEq, uint8ListEq_eq xs ys]
-    by_cases hxy : x = y
-    · subst hxy
-      simp only [natBeq_refl, Bool.true_and]
-      by_cases hxs : xs = ys <;> simp [hxs]
-    · have hne : x.toNat ≠ y.toNat := fun h => hxy (UInt8.toNat_inj.mp h)
-      simp [natBeq_eq_false_of_ne hne, hxy]
-
-theorem addressEq_eq (a b : Address) : addressEq a b = decide (a = b) := by
-  unfold addressEq
-  rw [uint8ListEq_eq]
-  cases a with | mk ha =>
-  cases b with | mk hb =>
-  cases ha with | mk da =>
-  cases hb with | mk db =>
-  cases da with | mk la =>
-  cases db with | mk lb =>
-  by_cases h : la = lb
-  · subst h; simp
-  · simp [h]
-
-theorem addressEq_iff {a b : Address} : addressEq a b = true ↔ a = b := by
-  rw [addressEq_eq, decide_eq_true_iff]
-
-@[simp] theorem roleEqFO_eq (a b : Role) : roleEqFO a b = (a == b) := by
-  unfold roleEqFO
-  by_cases h : a = b
-  · subst h; simp
-  · have hne : a.toIdx ≠ b.toIdx := fun heq => h (Role.toIdx_inj heq)
-    simp [natBeq_eq_false_of_ne hne, beq_false_of_ne h]
-
 @[simp] theorem crumbEqFO_eq (a b : Crumb) : crumbEqFO a b = (a == b) := by
   cases a <;> cases b <;> rfl
-
-private def derivedOfTagArg (t a : Nat) : Option Derived :=
-  match t with
-  | 0 => some .model | 1 => some .impl | 2 => some .tag | 3 => some .auxFamily
-  | 4 => some (.member a) | 5 => some (.ctor a) | 6 => some .recursor | 7 => some (.iota a)
-  | 8 => some .eta | 9 => some .unitlike | 10 => some (.projModel a) | 11 => some .projIota
-  | 12 => some (.projFn a) | 13 => some .projTable | 14 => some (.pack a)
-  | 15 => some (.unpack a) | 16 => some (.unpackPack a) | 17 => some (.packUnpack a)
-  | 18 => some (.congrPack a) | 19 => some .unpackAll | 20 => some .packUnpackAll
-  | 21 => some .implRec | _ => none
-
-private theorem derivedOfTagArg_self (d : Derived) :
-    derivedOfTagArg (derivedTag d) (derivedArg d) = some d := by
-  cases d <;> rfl
-
-private theorem derived_eq_of_tag_arg {a b : Derived}
-    (ht : derivedTag a = derivedTag b) (ha : derivedArg a = derivedArg b) : a = b := by
-  have h1 := derivedOfTagArg_self a
-  rw [ht, ha, derivedOfTagArg_self] at h1
-  exact (Option.some.inj h1).symm
-
-@[simp] theorem derivedEqFO_eq (a b : Derived) : derivedEqFO a b = (a == b) := by
-  unfold derivedEqFO
-  by_cases h : a = b
-  · subst h; simp
-  · rw [beq_false_of_ne h]
-    cases ht : Nat.beq (derivedTag a) (derivedTag b) with
-    | false => rfl
-    | true =>
-      cases ha : Nat.beq (derivedArg a) (derivedArg b) with
-      | false => rfl
-      | true =>
-        exact absurd (derived_eq_of_tag_arg (Nat.eq_of_beq_eq_true ht)
-          (Nat.eq_of_beq_eq_true ha)) h
 
 @[simp] theorem derivedListEqFO_eq : ∀ (xs ys : List Derived), derivedListEqFO xs ys = (xs == ys)
   | [], [] => rfl
@@ -111,51 +25,6 @@ private theorem derived_eq_of_tag_arg {a b : Derived}
     simp only [derivedListEqFO, derivedEqFO_eq, derivedListEqFO_eq xs ys]
     rw [Bool.eq_iff_iff]
     simp only [Bool.and_eq_true, beq_iff_eq, List.cons.injEq]
-
-@[simp] theorem stringEqFO_eq (a b : String) : stringEqFO a b = (a == b) := by
-  unfold stringEqFO
-  rw [uint8ListEq_eq, Bool.eq_iff_iff]
-  simp only [decide_eq_true_eq, beq_iff_eq]
-  constructor
-  · intro h
-    have hd : a.toByteArray.data = b.toByteArray.data := Array.toList_inj.mp h
-    have hba : a.toByteArray = b.toByteArray := by
-      cases h1 : a.toByteArray
-      cases h2 : b.toByteArray
-      simp_all
-    exact String.toByteArray_inj.mp hba
-  · intro h; subst h; rfl
-
-@[simp] theorem nameEqFO_eq : ∀ (a b : Name), nameEqFO a b = (a == b)
-  | .anonymous, b => by
-    cases b with
-    | anonymous => exact (beq_self_eq_true Name.anonymous).symm
-    | str _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | num _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-  | .str p₁ s₁, b => by
-    cases b with
-    | anonymous => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | str p₂ s₂ =>
-      simp only [nameEqFO, stringEqFO_eq, nameEqFO_eq p₁ p₂]
-      rw [Bool.eq_iff_iff]
-      simp only [Bool.and_eq_true, beq_iff_eq, Name.str.injEq]
-      exact ⟨fun ⟨hs, hp⟩ => ⟨hp, hs⟩, fun ⟨hp, hs⟩ => ⟨hs, hp⟩⟩
-    | num _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-  | .num p₁ n₁, b => by
-    cases b with
-    | anonymous => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | str _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | num p₂ n₂ =>
-      simp only [nameEqFO, nameEqFO_eq p₁ p₂]
-      rw [Bool.eq_iff_iff]
-      simp only [Bool.and_eq_true, natBeq_eq_true, beq_iff_eq, Name.num.injEq]
-      exact ⟨fun ⟨hn, hp⟩ => ⟨hp, hn⟩, fun ⟨hp, hn⟩ => ⟨hn, hp⟩⟩
-
-@[simp] theorem keyIdEqFO_eq {md : Mode} (a b : md.Id) : keyIdEqFO a b = (a == b) := by
-  cases md with
-  | anon => exact (addressEq_eq a b).trans (by rw [Bool.eq_iff_iff]; simp)
-  | «meta» => exact (addressEq_eq a b).trans (by rw [Bool.eq_iff_iff]; simp)
-  | source => exact nameEqFO_eq a b
 
 @[simp] theorem keyEqFO_eq : ∀ (a b : Key md), keyEqFO a b = (a == b)
   | .id a, b => by
@@ -1038,7 +907,7 @@ theorem splitLeaf_spec : ∀ (rem path idx₀ : Nat) (r₀ : Role) (v₀ : α)
     unfold splitLeaf
     dsimp only
     by_cases hdd : idx₀ % 4 = idx % 4
-    · rw [if_pos (natBeq_eq_true _ _ |>.mpr hdd)]
+    · rw [ite_eq_left (natBeq_eq_true _ _ |>.mpr hdd)]
       have hm₀'' : r₀.toIdx % 4 ^ (4 - rem) = path + (idx % 4) * 4 ^ (4 - (rem + 1)) := by
         rw [← hdd]; exact hm₀'
       have ⟨hwfS, hfindS⟩ := splitLeaf_spec rem (path + (idx % 4) * 4 ^ (4 - (rem + 1)))
@@ -1047,27 +916,27 @@ theorem splitLeaf_spec : ∀ (rem path idx₀ : Nat) (r₀ : Role) (v₀ : α)
       intro idx' r' hdiv' hmod'
       rw [findGo_mkSingle hlt]
       by_cases hdi : idx' % 4 = idx % 4
-      · rw [if_pos hdi]
+      · rw [ite_eq_left hdi]
         exact hfindS (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
           (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hdi]), hmod'])
-      · rw [if_neg hdi]
+      · rw [ite_eq_right hdi]
         have hne1 : r' ≠ r := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv]; exact hdi)
         have hne0 : r' ≠ r₀ := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv₀, hdd]; exact hdi)
         simp [hne1, hne0]
-    · rw [if_neg (by rw [natBeq_eq_true]; exact hdd)]
+    · rw [ite_eq_right (by rw [natBeq_eq_true]; exact hdd)]
       refine ⟨WF_mkPair (Nat.succ_pos _) hle hlt₀ hlt hdd ⟨hle', hd₀', hm₀'⟩ ⟨hle', hd', hm'⟩, ?_⟩
       intro idx' r' hdiv' hmod'
       rw [findGo_mkPair hlt₀ hlt hdd]
       by_cases hd'0 : idx' % 4 = idx₀ % 4
-      · rw [if_pos hd'0]
+      · rw [ite_eq_left hd'0]
         have hne1 : r' ≠ r := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv, hd'0]; exact hdd)
         simp [findGo, hne1]
-      · rw [if_neg hd'0]
+      · rw [ite_eq_right hd'0]
         by_cases hd'1 : idx' % 4 = idx % 4
-        · rw [if_pos hd'1]
+        · rw [ite_eq_left hd'1]
           have hne0 : r' ≠ r₀ := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; exact hd'0)
           simp [findGo, hne0]
-        · rw [if_neg hd'1]
+        · rw [ite_eq_right hd'1]
           have hne1 : r' ≠ r := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv]; exact hd'1)
           have hne0 : r' ≠ r₀ := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; exact hd'0)
           simp [hne1, hne0]

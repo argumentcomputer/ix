@@ -879,7 +879,7 @@ private theorem selectArm_natListArms {arms : List (Generic.Pattern F × Generic
     | _ => simp [evalNatListArms] at ht
 
 private theorem group_needs_arms_fin :
-    ∀ i : Fin 77,
+    ∀ i : Fin 80,
       evalNatListArms i.val (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_needs.body) =
         some ((RoleVal.groupNeededRoles i.val).map Ix.Kernel.Role.idx) := by
   decide +kernel
@@ -905,7 +905,7 @@ theorem op_group_needs_bounded_spec {ro : Ix.Kernel.Role} {r : SourceValue F}
   match Obs.«KernelRoles::op_group_needs».obs ev with
   | .run (ev19 := ev19) (ev6 := ev6) .. =>
     obtain ⟨rfl, rfl⟩ := RolesAux.role_group_spec ev19
-    have hg77 : Ix.SpecDigest.groupOf ro < 77 := RoleVal.groupOf_lt_77 ro
+    have hg77 : Ix.SpecDigest.groupOf ro < 80 := RoleVal.groupOf_lt_80 ro
     have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelRoleSpec.group_needs.lookup
       (by simp [IxVM_A.KernelRoleSpec.group_needs, ControlLower.hasControl]) ev6
     have hp : (IxVM_A.KernelRoleSpec.group_needs.params.map fun (n, t) =>
@@ -1147,6 +1147,7 @@ theorem validate_role_wf_op_scans {calls : List (Call F)} {bAddr : _root_.Addres
   | n0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n3 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n5 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := RoleVal.role_spec_kind_spec ev124
@@ -1258,6 +1259,7 @@ theorem roleBound_notBlock {calls : List (Call F)} {bAddr : _root_.Address}
   | .n1 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc227 := hcs) ..
   | .n2 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc279 := hcs) ..
   | .n3 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc323 := hcs) ..
+  | .n6 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc_bckspavr := hcs) ..
   | .n4 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc367 := hcs) ..
   | .n5 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc419 := hcs) .. =>
     exact bound_notMuts_of_get_ci hS htbl ev14 ev47

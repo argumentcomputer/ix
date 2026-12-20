@@ -95,6 +95,7 @@ theorem validateRole_stdMember {role : Ix.Kernel.Role} {n : Nat} (which : StdMem
   | .n3 (ev124 := kind) .. => exact absurd (Value.field.inj (std_member_kind which kind)) (by decide)
   | .n4 (ev124 := kind) .. => exact absurd (Value.field.inj (std_member_kind which kind)) (by decide)
   | .n5 (ev124 := kind) .. => exact absurd (Value.field.inj (std_member_kind which kind)) (by decide)
+  | .n6 (ev124 := kind) .. => exact absurd (Value.field.inj (std_member_kind which kind)) (by decide)
 
 open IxVM.Consistency in
 /-- A stored reading of the decoded recursor has precisely the two natural

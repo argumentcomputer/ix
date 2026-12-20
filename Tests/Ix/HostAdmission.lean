@@ -1,6 +1,7 @@
 module
 
 public import Ix.HostAdmission
+public import Ix.HostAdmission.FileFrame
 public import Tests.Ix.RoleGeneration
 
 namespace Tests.Ix.HostAdmission
@@ -73,6 +74,38 @@ private def vectors : IO Unit := do
     | _ => throw (IO.userError "invalid host fixture row")
   ensure (counts == (4, 8)) "host vector coverage changed"
 
+private def frameChecks (artifact : Ixon.Env) (root : Address) : IO Unit := do
+  let image ← IO.ofExcept (Ixon.serEnv artifact)
+  let loaded ← IO.ofExcept (Ixon.deEnvVerifiedForVerify image)
+  let check := fun bytes => FileFrame.check bytes loaded root
+  ensure (check image && FileFrame.check image artifact root)
+    "file framing rejected an honest lazy or materialized artifact"
+  ensure (!FileFrame.check image loaded other) "file framing ignored a different statement root"
+  let blobsStart := 33 + (FileFrame.fields artifact).size
+  let countStart := blobsStart + (Ixon.Env.blobsSection artifact).size
+  let firstStart := countStart + (FileFrame.countBytes artifact.consts.size).size
+  let some (a, lc) := (FileFrame.sorted artifact.consts.toList).head?
+    | throw (IO.userError "missing constant in file framing fixture")
+  let bodyStart := firstStart + (FileFrame.rowHeader a lc.rawBytes.size).size
+  ensure (lc.rawBytes.size > 0 && bodyStart + lc.rawBytes.size ≤ image.size)
+    "invalid span in the file framing fixture"
+  for (label, offset) in #[("root", 1), ("binding", blobsStart - 1),
+      ("blob count", blobsStart), ("record count", countStart), ("address", firstStart),
+      ("record length", firstStart + 32), ("record body", bodyStart)] do
+    ensure (!check (image.set! offset (image[offset]! ^^^ 1)))
+      s!"file framing accepted a changed {label}"
+  ensure (!check (image.extract 0 (bodyStart + lc.rawBytes.size - 1)))
+    "file framing accepted a truncated record"
+  ensure (!FileFrame.check image { loaded with consts := loaded.consts.erase a } root)
+    "file framing accepted a dropped record"
+  let some binding := loaded.roleBinding | throw (IO.userError "missing file role binding")
+  ensure (!FileFrame.check image { loaded with roleBinding := some { binding with address := other } } root)
+    "file framing accepted a different loaded binding"
+  for env in #[{ artifact with roleBinding := none },
+      { artifact with assumptions := ({} : Std.HashSet Address).insert other }] do
+    let bytes ← IO.ofExcept (Ixon.serEnv env)
+    ensure (FileFrame.check bytes env root) "framing changed the legacy or thin envelope grammar"
+
 private def checks : IO Nat := do
   IO.ofExcept codecChecks
   vectors
@@ -84,6 +117,7 @@ private def checks : IO Nat := do
   ensure (statement.kind == .logical && statement.main == some main) "wrong actual logical statement"
   ensure (statement.bindingHash == checked.run.prepared.binding.address &&
     statement.hostSpecDigest == (← IO.ofExcept _root_.Ix.SpecDigest.specDigest)) "statement did not use actual identities"
+  frameChecks artifact statement.contentRoot
   let raw ← IO.ofExcept statement.bytes
   let address ← IO.ofExcept statement.address
   ensure (verifyAddressed address raw artifact limits).isOk "addressed verified statement failed"

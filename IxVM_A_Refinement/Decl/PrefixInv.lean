@@ -213,7 +213,7 @@ theorem storedLoads_of_empty {c : Ctx} (hdec : Ingress.EnvDecoded c.E)
         intro bp ip ptr h h' cs b i ev _ _ _ _ fam
         exact (nofam fam).elim
       projTablesAt := by
-        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i _ _ _ _ _ _ _ _ j cvC nP nF hf
+        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i _ _ _ _ _ _ _ _ _ _ j cvC nP nF hf
         exact (nof hf).elim
       unitLike := by
         intro ap ptr h h' cs a nl ty u blk p i b cvT caps cvC nPc _ _ _ _ _ hfT
@@ -239,7 +239,7 @@ theorem storedLoads_of_empty {c : Ctx} (hdec : Ingress.EnvDecoded c.E)
       storedRes := fun a ci hf => (nof hf).elim
       findRes := fun a ci hf => (nof hf).elim
       ctorIndRes := fun b i j cv nP nF _ hf => (nof hf).elim
-      ctorIndPerm := fun a b i j cvT caps cv nP nF _ hf _ _ => (nof hf).elim
+      ctorIndPerm := fun a b i j cvT caps cv nP nF _ hf _ _ _ => (nof hf).elim
       roleRes := fun r a hf _ _ => (hnf r hf).elim }
 
 /-! ## The load contract after a value constant -/
@@ -359,14 +359,16 @@ theorem storedLoads_cons_value {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
             obtain ⟨hp, hth⟩ := ht8 f hf'
             exact ⟨hext.findProj? hp, hth.mono (fun _ _ _ hfind => hext.find hfind)⟩
       projTablesAt := by
-        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb evG hgG hs hld hblk
+        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hall hgM hb _ evG hgG hs hld hblk
           j cvC nP nF hctor' hnF
         obtain ⟨hc₁, ek⟩ := old hctor' (fun e => hctor cvC nP nF e.symm)
+        have hrI := h₁.ctorIndRes _ _ _ _ _ _
+          (Ingress.hashedBlockAt_of_get_ci_induct hgG evG hs hld hblk) hc₁
+        obtain ⟨ciI, hciI⟩ := Ctx.stored_key_ne hrI (iprjAddr_not_marker _ _)
         obtain ⟨tbl, ht1, ht2, ht3, ht4, ht5, ht6, ht7, ht8, ht9, ht10, ht11⟩ :=
-          h₁.projTablesAt bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb evG hgG
-            hs hld hblk j cvC nP nF hc₁ hnF
-        have ei := keep _ (h₁.ctorIndRes _ _ _ _ _ _
-          (Ingress.hashedBlockAt_of_get_ci_induct hgG evG hs hld hblk) hc₁)
+          h₁.projTablesAt bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hall hgM hb
+            (Ctx.stored_projPermitted_of_find hciI) evG hgG hs hld hblk j cvC nP nF hc₁ hnF
+        have ei := keep _ hrI
         refine ⟨tbl, ?_, ?_, ?_, ht4, ht5, ht6, ht7, ?_, ht9, ht10, ht11⟩
         · rw [ei]
           exact hext.find ht1
@@ -463,7 +465,7 @@ theorem storedLoads_cons_value {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
         rw [keep _ hr]
         exact hr
       ctorIndPerm := by
-        intro a b i j cvT caps cv nP nF _ hf _ _
+        intro a b i j cvT caps cv nP nF _ hf _ _ _
         obtain ⟨hf₁, -⟩ := old hf (fun e => hind cvT caps e.symm)
         have e₁ : c.stored.κ a = keyOf c.t a := c.stored.key_eq (h₁.findRes a _ hf₁)
         rw [e₁] at hf₁

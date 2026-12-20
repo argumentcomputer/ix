@@ -5,6 +5,7 @@ public import IxCK.Kernel.Inductives.BlockTail
 public import IxCK.Kernel.Verify.Inductives.RecStage
 public import IxCK.Kernel.Verify.EnvPreds
 import IxCK.Kernel.Model.Inductives.GenNodeList
+import IxCK.Kernel.Model.Inductives.TargetClass
 import IxCK.Kernel.Model.Inductives.ContSem
 import IxCK.Kernel.Model.Inductives.BlockCover
 import IxCK.Kernel.Model.Cover
@@ -118,13 +119,15 @@ parameter count**, each type a telescope of that many parameters and its
 fields before a constant-headed residual: the datum covering the
 inductive owns them (`LfpOwn.ctors`) at the container reading's count. -/
 theorem coveredCtor_ok {env : Env md} {mp : EnvModelM V μ env} (hcov : LfpCover mp [])
-    {I : Key md} (hq : I ≠ Ix.Kernel.quotName) {nPc : Nat} {L : List ((ConstantVal md) × Nat)}
+    {I : Key md} (hq : I ≠ Ix.Kernel.quotName)
+    (hsort : ∀ cv caps, env.find? I = some (.indInfo cv caps) → cv.HasInstSort)
+    {nPc : Nat} {L : List ((ConstantVal md) × Nat)}
     (hnc : Ix.Kernel.nestContainer (envCtx env) I = some (nPc, L)) :
     ∀ cA ∈ L, env.find? cA.1.name = some (.ctorInfo cA.1 nPc cA.2) ∧
       Expr.ctorTeleOk cA.1.type (nPc + cA.2) = true := by
   intro cA hcA
   obtain ⟨cv, caps, hI⟩ := nestContainer_find hnc
-  obtain ⟨D, hD, mm, hmm, hDm⟩ := hcov.cover I cv caps hI List.not_mem_nil hq
+  obtain ⟨D, hD, mm, hmm, hDm⟩ := hcov.cover I cv caps hI (hsort cv caps hI) List.not_mem_nil hq
   obtain ⟨nP', L', hL', -, hst⟩ := (hcov.own D hD).ctors mm hmm
   rw [hDm, hnc] at hL'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hL')
@@ -162,8 +165,8 @@ theorem genRuleCtorOk {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {blo
     {mpC : EnvModelM V μ envC} {dR : BlockData md V} {isRecR : Bool}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
-    {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    {posR : Ix.Kernel.NestState md} {J : Judgements md}
+    (hctx : GenRecCtx V μ ops J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     {nested : Bool} {params : List (Expr md)} {tbl : List (NestCtorNf md)} {rd : ClassRead md}
     {Ms : List (TargetMajor md)}
@@ -199,12 +202,18 @@ theorem genRuleCtorOk {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {blo
       Expr.ctorTeleOk cA.1.type (M₀.nPc + cA.2) = true := by
     cases hmb : M₀.member with
     | none =>
-      obtain ⟨-, -, hq, hct, -⟩ := C.outside_of hmb
+      obtain ⟨sI, -, hq, hct, -, -, hinst, -⟩ := C.outside_of hmb
       have hnc : Ix.Kernel.nestContainer (envCtx envC) M₀.ind = some (M₀.nPc, M₀.ctors) := by
         rw [← hct]
         unfold Ix.Kernel.targetCtorsOf
         exact nestContainer_find_congr (fun n => (Ix.Kernel.mkFEnv_find? envC n).symm) _
-      exact coveredCtor_ok hcov hq hnc
+      have hsort : ∀ cv caps, envC.find? M₀.ind = some (.indInfo cv caps) → cv.HasInstSort := by
+        intro cv caps hf
+        obtain ⟨cv', caps', hf', hs⟩ := targetOutsideInst_hasInstSort hinst
+        rw [Ix.Kernel.mkFEnv_find?, hf] at hf'
+        obtain ⟨rfl, rfl⟩ : cv = cv' ∧ caps = caps' := by simpa using hf'
+        exact hs
+      exact coveredCtor_ok hcov hq hsort hnc
     | some m =>
       obtain ⟨-, hct, -, -, hnpc, -, -⟩ := C.member_of hmb
       have hml : m < ctorsAsR.length := (List.getElem?_eq_some_iff.mp hct).1

@@ -105,12 +105,9 @@ theorem looseBVarsBounded_abstract1 {d : Nat} :
 
 /-! ## Preservation through `annotate` -/
 
-/-- Inversion for `annotate` on projections: a projection-table entry
-typed the node (which stays, with the display name normalized to the
-type's head).  There are no elimination fallbacks, so this is the only
-accepting arm; every stored table carries bodies, so the entry's
-existence is the whole test. -/
-theorem annotateCore_proj_inv {env : Env md} {fuel d : Nat} {sn : Key md}
+/-- Annotation checks the structure key in the input against the head
+of the scrutinee's type before selecting its projection table. -/
+theorem annotateCore_proj_full {env : Env md} {fuel d : Nat} {sn : Key md}
     {i : Nat} {e e' : Expr md}
     (h : annotateCore mode env (fuel + 1) d (.proj sn i e) = .ok e') :
     ∃ e₂ tt te, annotateCore mode env fuel d e = .ok e₂ ∧
@@ -118,7 +115,7 @@ theorem annotateCore_proj_inv {env : Env md} {fuel d : Nat} {sn : Key md}
       (∃ T us entry, te.getAppFn = .const T us ∧
           env.findProj? T i = some entry ∧
           te.getAppArgs.length = entry.numParams ∧
-          e' = .proj T i e₂) := by
+          T = sn ∧ e' = .proj T i e₂) := by
   rw [annotateCore_succ] at h
   simp only [annotateBody, Bind.bind, Except.bind] at h
   simp only [annotate_def, inferTypeIO_def, whnf_def] at h
@@ -158,15 +155,33 @@ theorem annotateCore_proj_inv {env : Env md} {fuel d : Nat} {sn : Key md}
   | some entry => ?_
   intro h
   dsimp only at h
-  -- the node's own structure name (task #271), then the parameter count
   split at h
   case isFalse => exact nomatch h
-  case isTrue _hsn =>
+  case isTrue hsn =>
   split at h
   case isFalse => exact nomatch h
   case isTrue hlen =>
     simp only [pure, Except.pure, Except.ok.injEq] at h
-    exact ⟨T, us, entry, rfl, hfp, hlen, h.symm⟩
+    exact ⟨T, us, entry, rfl, hfp, hlen, hsn, h.symm⟩
+
+theorem annotateCore_proj_inv {env : Env md} {fuel d : Nat} {sn : Key md}
+    {i : Nat} {e e' : Expr md}
+    (h : annotateCore mode env (fuel + 1) d (.proj sn i e) = .ok e') :
+    ∃ e₂ tt te, annotateCore mode env fuel d e = .ok e₂ ∧
+      inferTypeIO mode env fuel d e₂ = .ok tt ∧ whnf mode env fuel d tt = .ok te ∧
+      (∃ T us entry, te.getAppFn = .const T us ∧
+          env.findProj? T i = some entry ∧
+          te.getAppArgs.length = entry.numParams ∧
+          e' = .proj T i e₂) := by
+  obtain ⟨e₂, tt, te, he, ht, hw, T, us, entry, hf, hp, hl, _, heq⟩ := annotateCore_proj_full h
+  exact ⟨e₂, tt, te, he, ht, hw, T, us, entry, hf, hp, hl, heq⟩
+
+theorem annotateCore_proj_name {env : Env md} {fuel d : Nat} {sn : Key md}
+    {i : Nat} {e e' : Expr md}
+    (h : annotateCore mode env (fuel + 1) d (.proj sn i e) = .ok e') :
+    ∃ e₂, annotateCore mode env fuel d e = .ok e₂ ∧ e' = .proj sn i e₂ := by
+  obtain ⟨e₂, _, _, he, _, _, _, _, _, _, _, _, rfl, rfl⟩ := annotateCore_proj_full h
+  exact ⟨e₂, he, rfl⟩
 
 /-- Inversion for `annotate` on applications: the two annotated subterms
 are reassembled, and the application-rule check ran successfully. -/

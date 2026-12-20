@@ -3,7 +3,7 @@ import IxVM_A_Refinement.Lib.Bytes
 import IxVM_A.Obs.KernelSubst
 import IxVM_A.Obs.KernelRoles
 import IxCK.Kernel.Verify.BridgeWfImp
-import IxVM_A_Refinement.Decl.ModeledRules
+import IxVM_A_Refinement.Decl.SpineHelpers
 
 /-! # Opening an operation's equation sides and replacing the operation by its value
 

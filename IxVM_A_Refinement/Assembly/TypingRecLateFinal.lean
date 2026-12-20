@@ -90,7 +90,7 @@ theorem recLateOutAll_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {
   obtain ⟨-, -, -, hpP, hiP, -, -⟩ :=
     recArmRunBounds_of_arm ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi htie hcb hms hind
   have hsr : FormerSortReads t E lim env fam :=
-    formerSortReads_of_trace hstep.inv.scopedCoreFacts hstep.inv.store.store.wf
+    formerSortReads_of_trace hstep.scopedCoreFacts hstep.scopedCoreFacts.1.store.wf
       (by rw [hnP, hnI]; omega) hat.link
   obtain ⟨ty, rules, tyC, rlsC, recTy, hty, hlbb, hdef, hrd, hrr, hcT, hcR, hnatJ, hgen, hwrap,
     hannT, hrs, hlen⟩ :=

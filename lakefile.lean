@@ -918,6 +918,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   m == `Tests.Ix.InstanceSymbols ||
   m == `Tests.Ix.VMSource ||
   m == `Tests.Ix.IxVM.SafeReferencesWalk ||
+  m == `Tests.Ix.Kernel.ModeledAiur ||
   m == `Tests.Ix.Kernel.ModelLaws
 
 inductive ModuleScope where

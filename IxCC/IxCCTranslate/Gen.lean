@@ -412,9 +412,13 @@ def withIndParams {α : Type} : Nat → Expr → Array Expr → (Array Expr → 
 /-- Fields of class structures that no code of the closure reads. The relation asks nothing of
 such a field, so a consumer that did read it would fail to prove anything about what it got.
 `GetElem?.mk`'s third field is `getElem!`, whose list instance is `List.get!Internal`: the
-panicking accessor is in the closure only as this field of the instance that `xs[i]?` uses. -/
+panicking accessor is in the closure only as this field of the instance that `xs[i]?` uses.
+A gate verdict's diagnostic text is also unobserved. Its constructor tag distinguishes
+rejection from refusal and success. The text must still evaluate under strict application. -/
 def unreadField (ctorName : Name) (i : Nat) : Bool :=
-  ctorName == ``GetElem?.mk && i == 2
+  (ctorName == ``GetElem?.mk && i == 2) ||
+    (i == 0 && (ctorName == `Ix.Kernel.Inductives.Gate.Verdict.reject ||
+                ctorName == `Ix.Kernel.Inductives.Gate.Verdict.decline))
 
 /-- The minor of `T.rec` for one constructor: the predicate of its values. -/
 def ctorMinor (r : RecFns) (indName : Name) (us : List Level) (params : Array Expr)
@@ -550,6 +554,8 @@ def relOfStep (r : RecFns) (τ : Expr) : TM Expr := do
           let aty ← inferType a
           if (← isModeTy aty) then
             unless (← whnf a).isConstOf `Ix.Kernel.Mode.anon do
+              if (← whnf a).isFVar then
+                if let some R ← modeSplit then return R
               failC "mode" m!"the type {τ} at a mode other than .anon"
             continue
           out := out.push a
@@ -578,7 +584,12 @@ def altBody (r : RecFns) (motive : Expr) (discrs : Array Expr) :
       withLocalDecl n bi D fun x => withLocalDeclD `s slotTy fun s => do
         let Bx := B.instantiate1 x
         let hx := mkApp h x
-        let qa ← if (← isProp D) || (← isTypeLike D) then pure rAny
+        -- Mirror the constructor relation when a verdict exposes only
+        -- an unobserved diagnostic to the alternative.
+        let unobserved := !Bx.isForall && Bx.getAppArgs.any fun pat =>
+          pat.getAppNumArgs == 1 && pat.getArg! 0 == x &&
+          unreadField (pat.getAppFn.constName?.getD .anonymous) 0
+        let qa ← if unobserved || (← isProp D) || (← isTypeLike D) then pure rAny
           else pure (mkApp (← r.relOf D) x)
         let slotHyp ← mkSlotQ qa s
         if Bx.isForall then
@@ -822,6 +833,15 @@ def provePre (ty0 : Expr) : TM Expr := timed "side condition" <| do
         if (← withReducible (isDefEq a b')) then
           if (← withReducible (isDefEq b a')) then
             return ← mkExpectedTypeHint (← mkEqSymm decl.toExpr) ty0
+  -- A nested literal pattern leaves a field equation (e.g. `b = 2`),
+  -- while the matcher requires equality of the enclosing constructors.
+  if let some (_, a, b) := ty.eq? then
+    for decl in (← getLCtx) do
+      if decl.isImplementationDetail || decl.isLet then continue
+      if let some (_, x, v) := (← zetaLocals (← instantiateMVars decl.type)).eq? then
+        if x.isFVar && b.containsFVar x.fvarId! && (← withReducible (isDefEq a (b.replaceFVar x v))) then
+          let f ← mkLambdaFVars #[x] b
+          return ← mkExpectedTypeHint (← mkCongrArg f (← mkEqSymm decl.toExpr)) ty0
   -- Last resort: default-transparency reflexivity only when both sides are lightweight
   if let some (_, a, b) := ty.eq? then
     if (← isSimpleExpr 32 a) && (← isSimpleExpr 32 b) then
@@ -1207,7 +1227,56 @@ def funSApps (r : RecFns) (ρ ls : Expr) (hf0 t0 : Expr) (kinds : Array SArg)
     t := mkApp4 (mkConst ``IxCC.Src.Term.app) t a m rl
   return (← mkExpectedTypeHint hf (← mkEv ls ρ t q), q)
 
-/-- A saturated constructor. -/
+/-- Relate a constructor missing trailing arguments to a Lean function.
+Each application supplies one related slot. Only the last slot can fire
+the constructor and expose its field predicates. -/
+def ctorContinuation (r : RecFns) (hc li cE indE cidxE npE nfE : Expr) (np : Nat) :
+    Nat → Array Expr → Array Expr → Expr → TM Expr
+  | 0, _, _, e => failC "ctor" m!"missing constructor argument in {e}"
+  | rem + 1, Ss, qs, e => do
+    let P ← cP
+    let .forallE n A _ bi ← whnf (← inferType e)
+      | failC "ctor" m!"expected a constructor function at {e}"
+    let head := mkApp (mkConst ``IxCC.Src.Head.ctor) cE
+    let SsE ← mkListLit slotPredTy Ss.toList
+    let qf := mkApp3 (mkConst ``IxCC.Translate.PapR) head li SsE
+    withLocalDeclD `fv valueTy fun fv =>
+      withLocalDeclD `hfv (mkApp qf fv) fun hfv =>
+      withLocalDecl n bi A fun x => do
+        let cont (xs : Array Expr) (qa : Expr) : TM Expr :=
+          withLocalDeclD `s slotTy fun s => do
+          withLocalDeclD `hs (← mkSlotQ qa s) fun hs => do
+            let field := Ss.size ≥ np
+            let S := if field then mkApp2 (mkConst ``IxCC.Translate.SlotQ) P qa else constTrue
+            let hs' := if field then hs else mkConst ``True.intro
+            let qs' := if field then qs.push qa else qs
+            let lhs ← mkNatAdd (lengthOf slotPredTy SsE) (mkNatLit 1)
+            let total ← mkNatAdd npE nfE
+            let step ← if rem == 0 then do
+              let hlen ← mkDecideProof (← mkEq lhs total)
+              let hSs ← reflOf (← mkListLit slotPredTy (Ss.push S).toList)
+              let qE ← mkListLit predTy qs'.toList
+              pure (apC ``IxCC.Translate.PapR.fire_ctor
+                #[P, cE, indE, cidxE, npE, nfE, hc, li, SsE, fv, S, s, qE, hfv, hs', hlen, hSs])
+            else do
+              let hlen ← mkDecideProof (← mkAppM ``LT.lt #[lhs, total])
+              let hstep := apC ``IxCC.Translate.PapR.step_ctor
+                #[P, cE, indE, cidxE, npE, nfE, hc, li, SsE, fv, S, s, hfv, hs', hlen]
+              let next ← ctorContinuation r hc li cE indE cidxE npE nfE np rem (Ss.push S) qs'
+                (mkApp e x)
+              let qmid := mkApp3 (mkConst ``IxCC.Translate.PapR) head li
+                (← mkListLit slotPredTy (Ss.push S).toList)
+              let target := mkApp (← r.relOf (← inferType (mkApp e x))) (mkApp e x)
+              pure (apC ``IxCC.Translate.AppQ.mono #[P, fv, s, qmid, target, hstep, next])
+            mkLambdaFVars (#[fv, hfv, x] ++ xs ++ #[s, hs]) step
+        if ← isProp A then cont #[] rAny
+        else if ← isTypeLike A then
+          withLocalDeclD (relVarName n) (← relTyOf A x) fun R => do
+            modify fun st => { st with rels := st.rels.insert x.fvarId! R }
+            cont #[R] rAny
+        else cont #[] (mkApp (← r.relOf A) x)
+
+/-- A constructor with zero or more supplied arguments. -/
 def synthCtor (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat)
     (args : Array (Expr × Expr × Expr)) (largs : Array Expr) (e t : Expr) : TM (Expr × Expr) := do
   let P ← cP
@@ -1218,7 +1287,7 @@ def synthCtor (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat)
   let (indE, cidxE, npE, nfE) := (fa[2]!, fa[3]!, fa[4]!, fa[5]!)
   let some np := npE.nat? | failC "meta" "constructor parameters"
   let some nf := nfE.nat? | failC "meta" "constructor fields"
-  unless args.size == np + nf do failC "ctor" m!"an unsaturated constructor in {e}"
+  if args.size > np + nf then failC "ctor" m!"an oversaturated constructor in {e}"
   let li := lsInst ls (head.getArg! 1)
   let resQ := mkApp (← r.relOf (← inferType e)) e
   let headE := mkApp (mkConst ``IxCC.Src.Head.ctor) cE
@@ -1239,7 +1308,7 @@ def synthCtor (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat)
   for i in [0:args.size] do
     let (a, m, rl) := args[i]!
     let (irr, hr) ← irrAt ls rl
-    let last := i + 1 == args.size
+    let last := i + 1 == np + nf
     let isField := i ≥ np
     let SsE ← mkListLit slotPredTy Ss.toList
     let qf ← papOf Ss
@@ -1253,7 +1322,11 @@ def synthCtor (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat)
           #[P, ls, ρ, a.getArg! 0, a.getArg! 1, a.getArg! 2, rAny, mkConst ``True.intro]), rAny)
       else
         let (ha, qa) ← r.synth ρ ls a largs[i]!
-        pure (some ha, qa)
+        if isField && unreadField (e.getAppFn.constName?.getD .anonymous) (i - np) then
+          let ignore ← withLocalDeclD `v valueTy fun v => do
+            withLocalDeclD `hv (mkApp qa v) fun hv => mkLambdaFVars #[v, hv] (mkConst ``True.intro)
+          pure (some (apC ``IxCC.Translate.Ev.mono #[P, ls, ρ, a, qa, rAny, ha, ignore]), rAny)
+        else pure (some ha, qa)
     let S := if isField then mkApp2 (mkConst ``IxCC.Translate.SlotQ) P qa else constTrue
     if isField then qs := qs.push qa
     let qsE ← mkListLit predTy qs.toList
@@ -1293,6 +1366,9 @@ def synthCtor (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat)
         #[P, ls, ρ, tcur, a, rl, qf, qa, qn, hr, hf, ha, glue]
     tcur := mkApp4 (mkConst ``IxCC.Src.Term.app) tcur a m rl
     Ss := Ss.push S
+  if args.size < np + nf then
+    let conv ← ctorContinuation r hc li cE indE cidxE npE nfE np (np + nf - args.size) Ss qs e
+    return (apC ``IxCC.Translate.Ev.mono #[P, ls, ρ, t, ← papOf Ss, resQ, hf, conv], resQ)
   return (← mkExpectedTypeHint hf (← mkEv ls ρ t resQ), resQ)
 
 /-- `Quot.mk`: the constructor value of the representative. -/
@@ -2278,7 +2354,16 @@ def arrowOf (r : RecFns) (name : Name) (lvls : List Level) (c : Nat) (isEqn : Bo
       withLocalDeclD `H (mkApp (mkConst (ctx.ns ++ `Facts)) P) fun H =>
       withReader (fun cx => { cx with P := P, H := H, selfs := #[] }) do
         let fE := mkConst name lvls
-        let R := mkApp (← r.relOf ty) fE
+        -- A partially applied mode-polymorphic function still takes a source
+        -- slot for the mode. Its Lean theorem fixes that argument to `.anon`.
+        let R ← if ty.isForall && (← isModeTy ty.bindingDomain!) then
+            withLocalDeclD `fv valueTy fun fv => withLocalDeclD `s slotTy fun s => do
+              let qa := mkApp (← r.relOf ty.bindingDomain!) modeAnon
+              let q := mkApp (← r.relOf (ty.bindingBody!.instantiate1 modeAnon)) (mkApp fE modeAnon)
+              let body ← mkForallFVars #[s]
+                (mkForall `hs .default (← mkSlotQ qa s) (← mkAppQ fv s q))
+              mkLambdaFVars #[fv] body
+          else pure (mkApp (← r.relOf ty) fE)
         let g0 ← mkFreshExprSyntheticOpaqueMVar
           (← mkEv lsE (← mkListLit slotTy []) bInfo.value R)
         let mut cur := g0.mvarId!
@@ -2294,15 +2379,18 @@ def arrowOf (r : RecFns) (name : Name) (lvls : List Level) (c : Nat) (isEqn : Bo
             mkFreshExprSyntheticOpaqueMVar (← forallForm (mkApp q clo))
           cur.assign (apC ``IxCC.Translate.Ev.lam
             #[P, lsE, ρ, t.getArg! 0, t.getArg! 1, t.getArg! 2, q, g1])
-          let (x, g) ← g1.mvarId!.intro `x
-          apps := apps.push (mkFVar x)
-          let mut g := g
-          let ty1 ← instantiateMVars (← g.getType)
-          if ty1.isForall && isRelVarName ty1.bindingName! then
-            let (Rv, g') ← g.intro ty1.bindingName!
-            modify fun st => { st with rels := st.rels.insert x (mkFVar Rv) }
-            apps := apps.push (mkFVar Rv)
+          let mut g := g1.mvarId!
+          let first ← g.getType
+          unless first.bindingDomain! == slotTy do
+            let (x, g') ← g.intro `x
+            apps := apps.push (mkFVar x)
             g := g'
+            let ty1 ← instantiateMVars (← g.getType)
+            if ty1.isForall && isRelVarName ty1.bindingName! then
+              let (Rv, g') ← g.intro ty1.bindingName!
+              modify fun st => { st with rels := st.rels.insert x (mkFVar Rv) }
+              apps := apps.push (mkFVar Rv)
+              g := g'
           let (s, g2) ← g.intro `s
           let (hs, g3) ← g2.intro `hs
           slotArgs := (slotArgs.push (mkFVar s)).push (mkFVar hs)
@@ -2701,6 +2789,9 @@ def synthStep (r : RecFns) (ρ ls t e : Expr) : TM (Expr × Expr) := do
         return (← mkLambdaFVars #[s, hs] hb, q)
     return (apC ``IxCC.Translate.Ev.letE
       #[P, ls, ρ, a[0]!, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!, qa, q, hr, hv, hb], q)
+  -- The source may have substituted a nondependent local definition
+  -- that remains in the Lean unfolding equation.
+  if e.isLet then return ← r.synth ρ ls t (e.letBody!.instantiate1 e.letValue!)
   let (head, args) := srcSpine t
   let fn := e.getAppFn
   let largs := e.getAppArgs
@@ -3064,8 +3155,9 @@ def structInduction (g : MVarId) (xs : Array Expr) (i : Nat) : TM (List MVarId) 
   g.withContext do
     let x ← Lean.Elab.Term.exprToSyntax xs[i]!
     let mut others : Array (TSyntax `term) := #[]
+    -- The specialized mode is a constant, not a local the tactic can generalize.
     for j in [0:xs.size] do
-      if j != i then
+      if j != i && xs[j]!.isFVar then
         let ty ← inferType xs[j]!
         unless (← isProp ty) || (← isTypeLike ty) do
           others := others.push (← Lean.Elab.Term.exprToSyntax xs[j]!)
@@ -3136,6 +3228,7 @@ def proveSat (r : RecFns) (g : MVarId) (name : Name) (lvls : List Level) (isEqn 
     let msg ← ex.toMessageData.toString
     unless msg.startsWith "[ih]" do throw ex
     for i in [0:xs.size] do
+      unless xs[i]!.isFVar do continue
       let ty ← whnf (← inferType xs[i]!)
       let isInd ← match ty.getAppFn with
         | .const n _ => isInductiveName n
@@ -3317,31 +3410,84 @@ def genCycle (r : RecFns) (members : Array Name) (lvls : List Level) : TM Unit :
             hypPrfs := hypPrfs.push prf
           let (body, ms) ← withHyps hyps #[] fun hs => do
             let selfs := infos.map fun info => (info.name, lvls, info.stmt)
-            let mut prfs : Array Expr := #[]
-            let mut ms : Array Nat := #[]
-            for i in [0:k] do
-              let info := infos[i]!
-              let tm0 ← IO.monoMsNow
-              (progressLine s!"ixcc_progress\tcycle of {members[0]!}\tmember {i + 1}/{k}\t{info.name}" : IO Unit)
-              let sp0 := (← get).spent
-              let g ← mkFreshExprSyntheticOpaqueMVar ((mkApp conjs[i]! n).headBeta)
-              let (xs, g') ← g.mvarId!.introN
-                (if measure[i]! then info.nBinders + 1 else info.nBinders - 1)
-              g'.withContext do
-                -- relation variables follow their type variables
-                for j in [1:xs.size] do
-                  let d ← xs[j]!.getDecl
-                  if isRelVarName d.userName then
-                    modify fun st => { st with rels := st.rels.insert xs[j - 1]! (mkFVar xs[j]!) }
-                withReader (fun c => { c with P := P, H := H, selfs := selfs }) do
-                  proveCases r [g'] info.name lvls info.isEqn
-              let prf ← instantiateMVars g
-              if prf.hasExprMVar then failC "meta" m!"{info.name}: the proof has unassigned goals"
-              prfs := prfs.push prf
-              let tm1 ← IO.monoMsNow
-              ms := ms.push (tm1 - tm0 - ((← get).spent - sp0))
-              (progressLine s!"ixcc_progress\tmember {info.name}\tms={tm1 - tm0 - ((← get).spent - sp0)}\twith_callees_ms={tm1 - tm0}" : IO Unit)
-            return (← mkLambdaFVars hs (← mkConjIntro prfs.toList), ms)
+            let mut prfs : Array (Option Expr) := Array.replicate k none
+            let mut ms := Array.replicate k 0
+            -- A cycle may preserve fuel along an acyclic chain of calls
+            -- (e.g. Level.rest calls Level.leqCore). Each pass can use
+            -- the previous passes' proofs at this fuel. The first pass
+            -- still uses only the induction hypothesis for smaller fuel.
+            let mut sameHyps : List (Name × Expr) := []
+            let mut samePrfs : Array Expr := #[]
+            for _ in [0:k] do
+              if samePrfs.size == k then break
+              let available := samePrfs
+              let previous := sameHyps
+              let mut blocked := none
+              for i in [0:k] do
+                if prfs[i]!.isSome then continue
+                let info := infos[i]!
+                let tm0 ← IO.monoMsNow
+                (progressLine s!"ixcc_progress\tcycle of {members[0]!}\tmember {i + 1}/{k}\t{info.name}" : IO Unit)
+                let sp0 := (← get).spent
+                let saved ← (Lean.Elab.Term.saveState : TermElabM Lean.Elab.Term.SavedState)
+                let state ← get
+                try
+                  let pf ← withHyps previous #[] fun extra => do
+                    let g ← mkFreshExprSyntheticOpaqueMVar ((mkApp conjs[i]! n).headBeta)
+                    let (xs, g') ← g.mvarId!.introN
+                      (if measure[i]! then info.nBinders + 1 else info.nBinders - 1)
+                    g'.withContext do
+                      -- relation variables follow their type variables
+                      for j in [1:xs.size] do
+                        let d ← xs[j]!.getDecl
+                        if isRelVarName d.userName then
+                          modify fun st => { st with rels := st.rels.insert xs[j - 1]! (mkFVar xs[j]!) }
+                      withReader (fun c => { c with P := P, H := H, selfs := selfs }) do
+                        let point ← (Lean.Elab.Term.saveState : TermElabM Lean.Elab.Term.SavedState)
+                        let st ← get
+                        try
+                          proveCases r [g'] info.name lvls info.isEqn
+                        catch ex =>
+                          let msg ← ex.toMessageData.toString
+                          unless msg.startsWith s!"[ih] no induction hypothesis for the recursive call {info.name} " do
+                            throw ex
+                          -- Within one fuel layer a member can itself recurse
+                          -- on a structural argument. Keep the shared measure
+                          -- and the hypotheses on other members fixed.
+                          for j in [0:xs.size] do
+                            (point.restore : TermElabM Unit)
+                            set st
+                            let args := xs.map mkFVar
+                            let ty ← whnfR (← inferType args[j]!)
+                            unless ty.isConstOf ``Nat || ty.isAppOf ``List do continue
+                            try
+                              let cases ← structInduction g' args j
+                              proveCases r cases info.name lvls info.isEqn
+                              return
+                            catch failure =>
+                              traceLine s!"secondary induction {info.name} argument {j}: {((← failure.toMessageData.toString).take 140).toString}"
+                          throw ex
+                    let prf ← instantiateMVars g
+                    if prf.hasExprMVar then failC "meta" m!"{info.name}: the proof has unassigned goals"
+                    let used := extra.zip available |>.filter fun (x, _) => prf.containsFVar x.fvarId!
+                    return mkAppN (← mkLambdaFVars (used.map Prod.fst) prf) (used.map Prod.snd)
+                  prfs := prfs.set! i (some pf)
+                  sameHyps := sameHyps ++ [(Name.mkSimple s!"ixsame{i}", (mkApp conjs[i]! n).headBeta)]
+                  samePrfs := samePrfs.push pf
+                  let tm1 ← IO.monoMsNow
+                  ms := ms.set! i (tm1 - tm0 - ((← get).spent - sp0))
+                  (progressLine s!"ixcc_progress\tmember {info.name}\tms={ms[i]!}\twith_callees_ms={tm1 - tm0}" : IO Unit)
+                catch ex =>
+                  let msg ← ex.toMessageData.toString
+                  unless msg.startsWith "[ih]" do throw ex
+                  (saved.restore : TermElabM Unit)
+                  set state
+                  blocked := some ex
+              if samePrfs.size == available.size then
+                if let some ex := blocked then throw ex
+            let done := prfs.toList.filterMap id
+            unless done.length == k do failC "cycle" "incomplete mutual induction"
+            return (← mkLambdaFVars hs (← mkConjIntro done), ms)
           let step ← mkLambdaFVars #[n, ih] (mkAppN body hypPrfs)
           let stmt ← mkForallFVars #[P, H, n] (jointAt n)
           let proof ← mkLambdaFVars #[P, H] (apC ``IxCC.Translate.nat_strong #[J, step])

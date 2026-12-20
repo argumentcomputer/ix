@@ -1,5 +1,7 @@
 module
 
+import Ix.Compile.BinderData
+import Ix.HostAdmission.V2
 public import Ix.RoleBinding.Compile
 public import Ix.RoleBinding.ArtifactTiered
 public import Ix.Cli.CompileCmd
@@ -38,6 +40,102 @@ private def checkArtifact (artifact : Ixon.Env) (roots : Array Address) : IO Uni
     let key ← IO.ofExcept ((setup.cx.keyAt address).mapError reprStr)
     require (logical.find? key).isSome "a requested safe root was not installed in the logical environment"
 
+/-- Rehash Color and all dependent records, preserving the binder sections
+and role binding. The forged index count must reach G1 through authenticated bytes. -/
+private def forgedColor (artifact : Ixon.Env) : Except String Ixon.Env := do
+  let some color := artifact.named[Ix.Name.fromLeanName `Color]? | throw "missing Color"
+  let some projection := artifact.getConst? color.addr | throw "missing Color projection"
+  let .iPrj ip := projection.info | throw "expected an inductive projection for Color"
+  let some owner := artifact.getConst? ip.block | throw "missing Color block"
+  let .muts #[.indc ind] := owner.info | throw "expected one inductive in Color's block"
+  unless ind.indices == 0 do throw "expected Color to have no indices"
+  let changed := { owner with info := .muts #[.indc { ind with indices := 1 }] }
+  let records ← Ix.Compile.BinderData.recordsOf artifact
+  let sections := records.foldl (init := ({} : Std.HashMap Address (Array Ixon.BinderBlock)))
+    fun m (a, c) => m.insert a c.binders
+  let forged := records.map fun (a, c) => (a, if a == ip.block then changed else c)
+  let (env, _) ← Ix.Compile.BinderData.readdress artifact forged sections
+  let loaded ← Ixon.deEnvVerifiedForVerify (← Ixon.serEnv env)
+  unless loaded.roleBinding == artifact.roleBinding && loaded.consts.size == artifact.consts.size do
+    throw "forging Color changed the role binding or record count"
+  unless !loaded.consts.contains ip.block &&
+      loaded.consts.contains (Address.admissionHash (Ixon.serConstant changed)) do
+    throw "forged Color did not replace the original block"
+  return loaded
+
+private def checkForgedColor (artifact : Ixon.Env) : IO Unit := do
+  let forged ← IO.ofExcept (forgedColor artifact)
+  let expected := "G1: inductive record: index count differs from Lean's"
+  match Ix.RoleBinding.Artifact.checkTiered forged Ix.Typing.typingLimits with
+  | .error (.admission (.entry (.kernel (.invalid reason) _))) =>
+    let reason := reason.render toString
+    require (reason == expected) s!"wrong kernel refusal for forged Color: {reason}"
+  | .error e => throw (IO.userError s!"forged Color did not reach G1: {e}")
+  | .ok _ => throw (IO.userError "artifact admission accepted forged Color")
+  match Ix.Typing.typeCheck forged with
+  | .error e => require (e.endsWith s!"invalid: {expected}") s!"wrong typing refusal for forged Color: {e}"
+  | .ok _ => throw (IO.userError "typing accepted forged Color")
+
+/-- A zero-member container has a canonical wire encoding, but cannot supply a
+declaration for an authenticated main. Its read position is in the logical partition. -/
+private def checkEmptyMutual (artifact : Ixon.Env) : IO Unit := do
+  let limits := Ix.Typing.typingLimits
+  let input ← IO.ofExcept ((Ix.RoleBinding.Artifact.prepareRecords artifact limits).mapError toString)
+  let (_, tier) := Ix.Kernel.Admission.partitionTier input.constants
+  require (!tier.isEmpty) "expected a tiered artifact"
+  let omitted := tier.foldl (init := ({} : Std.HashSet Address)) fun s (_, a, _) => s.insert a
+  let logical := { artifact with
+    consts := artifact.consts.filter fun a _ => !omitted.contains a
+    anonHints := artifact.anonHints.filter fun a _ => !omitted.contains a }
+  let c : Ixon.Constant := ⟨.muts #[], #[], #[], #[], #[]⟩
+  let body := Ixon.LazyConstant.ofConstant c
+  let address := Address.admissionHash body.rawBytes
+  let checker := Address.admissionHash "empty mutual fixture".toUTF8
+  for (hasTier, base) in [(false, logical), (true, artifact)] do
+    require (Ix.HostAdmission.certify base limits).isOk "honest control failed admission"
+    let changed := { base with consts := base.consts.insert address body, main := some address }
+    let bytes ← IO.ofExcept (Ixon.serEnv changed)
+    let loaded ← IO.ofExcept (Ixon.deEnvVerifiedForVerify bytes)
+    require (loaded.roleBinding == base.roleBinding && loaded.main == some address &&
+      loaded.consts.size == base.consts.size + 1 && loaded.getConst? address == some c)
+      "empty mutual fixture lost its authenticated record, main or binding"
+    let batch ← IO.ofExcept ((Ix.RoleBinding.Artifact.prepareRecords loaded limits).mapError toString)
+    require (batch.hasTier == hasTier) "empty mutual fixture changed admission route"
+    let some index := (Ix.Kernel.Admission.partitionTier batch.constants).1.findIdx? (·.1 == address)
+      | throw (IO.userError "empty mutual block missing from logical input")
+    let refused := fun (version : String) (err : Ix.HostAdmission.Error) => do
+      match err with
+      | .preparation (.admission (.read i (.malformed msg))) =>
+        require (!hasTier && i == index && msg == "empty mutual block") s!"{version}: {err}"
+      | .tiered (.preparation (.admission (.read i (.malformed msg)))) =>
+        require (hasTier && i == index && msg == "empty mutual block") s!"{version}: {err}"
+      | _ => throw (IO.userError s!"{version}: wrong empty mutual refusal: {err}")
+    match Ix.HostAdmission.certify loaded limits with
+    | .ok _ => throw (IO.userError "v1 admitted an empty mutual block")
+    | .error e => refused "v1" e
+    match Ix.HostAdmission.V2.issue checker loaded limits with
+    | .ok _ => throw (IO.userError "v2 admitted an empty mutual block")
+    | .error e => refused "v2" e
+
+private def checkConditionalJson (ix dir : System.FilePath) (artifact : Ixon.Env) : IO Unit := do
+  let axiomRecord : Ixon.Constant := ⟨.axio ⟨false, 0, .sort 0⟩, #[], #[], #[.zero], #[]⟩
+  let body := Ixon.LazyConstant.ofConstant axiomRecord
+  let addr := Address.admissionHash body.rawBytes
+  require (!artifact.consts.contains addr) "user axiom already present"
+  let path := dir / "conditional.ixe"
+  IO.FS.writeBinFile path (← IO.ofExcept (Ixon.serEnv { artifact with
+    consts := artifact.consts.insert addr body }))
+  let result ← IO.Process.output {
+    cmd := ix.toString, args := #["check", "kernel", path.toString, "--allow-user-axioms", "--json"] }
+  require (result.exitCode == 5) s!"expected conditional admission, got {result.exitCode}"
+  let row ← IO.ofExcept (Lean.Json.parse result.stdout)
+  require ((← IO.ofExcept (row.getObjValAs? String "status")) == "conditional" &&
+    (← IO.ofExcept (row.getObjValAs? Nat "exitCode")) == result.exitCode.toNat &&
+    (← IO.ofExcept (row.getObjValAs? Bool "admitted")) == false &&
+    (← IO.ofExcept (row.getObjVal? "hostStatement")) == .null &&
+    (← IO.ofExcept (row.getObjValAs? (Array String) "conditionalOn")) == #[toString addr])
+    "conditional JSON must name the user axiom and withhold unconditional admission"
+
 private def check : IO Bool := IO.FS.withTempDir fun dir => do
   let executable ← IO.FS.realPath ".lake/build/bin/ix"
   for fixture in ["RoleCompileProof", "RoleCompileStructural"] do
@@ -53,7 +151,8 @@ private def check : IO Bool := IO.FS.withTempDir fun dir => do
     let artifact ← IO.ofExcept (Ixon.deEnv bytes)
     require (bytes[0]? == some 0xE5 && artifact.roleBinding.isSome) "production output has no v5 binding"
     require ((← Ix.Cli.publishedEnvelopeVersion true path) == some 5) "published envelope report lost v5"
-    let names := if fixture == "RoleCompileProof" then #[`artifactQuotient] else #[`artifactIncrement, `artifactLabel]
+    let names := if fixture == "RoleCompileProof" then #[`artifactQuotient]
+      else #[`artifactIncrement, `artifactLabel, `Color]
     let roots ← names.mapM fun name => do
       let some named := artifact.named[Ix.Name.fromLeanName name]?
         | throw (IO.userError s!"original requested name disappeared: {name}")
@@ -61,6 +160,10 @@ private def check : IO Bool := IO.FS.withTempDir fun dir => do
     checkArtifact artifact roots
     let anonymous ← IO.ofExcept (Ixon.deEnvAnon bytes)
     checkArtifact anonymous roots
+    if fixture == "RoleCompileStructural" then
+      checkConditionalJson executable dir artifact
+      checkForgedColor artifact
+      checkEmptyMutual (← IO.ofExcept (Ixon.deEnvVerifiedForVerify bytes))
     let some raw := artifact.roleBinding | throw (IO.userError "missing emitted binding")
     let table ← IO.ofExcept ((Ix.Kernel.Admission.admitBinding Address.admissionHash
       ⟨raw.address, raw.bytes⟩).mapError fun e => toString (Ix.Kernel.Admission.Error.binding e))

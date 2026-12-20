@@ -1,6 +1,7 @@
 import IxVM_A_Refinement.Binding.OpInstall
 import IxVM_A_Refinement.Decl.DeclWalkedConst
 import IxVM_A_Refinement.RoleOps.Producers
+import IxVM_A_Refinement.Claim.TopDefn
 
 /-! # An operation's check facts from the circuit's validation (`KernelRoles::validate_op`)
 
@@ -202,11 +203,11 @@ private theorem typesRep_nil (κ : _root_.Address → Core.KKey) (Γ : Nat → C
 the evidence of `check_const`'s definition arm at the prefix's keying (any list of role
 addresses), with no level parameter, gives `OpFront` at the prefix, the stored terms being their
 own annotations, and the stored terms annotate the declared ones. -/
-theorem opFront_of_checked {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+theorem opFront_of_checked_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {bAddr : _root_.Address} {E : Ixon.Env} {order_role : List _root_.Address} {lim : Nat}
     {env : Ix.Kernel.Env .anon} {d d' : Ix.Kernel.Declaration .anon} {k : Core.KKey}
     {ty₀ val₀ ty val : Core.KExpr} {hn : Ix.Kernel.ReducibilityHint}
-    (hinv : Decl.PrefixInv.{u} E t (some lim) env)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, some lim⟩))
     (hchk : Decl.CheckedConstOriginAt (Core.Ctx.stored ⟨E, env, t, some lim⟩).κ lim calls t
       bAddr E order_role d d')
     (hgood : Core.Good ⟨E, env, t, none⟩ calls)
@@ -235,7 +236,7 @@ theorem opFront_of_checked {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     subst hn0
     let c : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, some lim⟩
     have hgood_c : Core.Good c.toCtx calls := hgood
-    obtain ⟨hef, hlf⟩ := hinv.scopedCoreFacts
+    obtain ⟨hef, hlf⟩ := hcore
     have hty_tmc_es' : Core.TmC c.κ m_es ty' x_ty := by
       have h := hty_tmc_es
       rwa [Decl.posOf_range 0 ty'] at h
@@ -260,6 +261,18 @@ theorem opFront_of_checked {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     exact ⟨⟨hty_bvs, hty_nfv, hty_an, hty'_def, ⟨stype, u', hinf_ty, hred_ty⟩,
       hval_bvs, hval_nfv, hval_an, hval'_def, ⟨vtype, hinf_val, hde_val⟩⟩, hty_ann, hval_ann⟩
 
+theorem opFront_of_checked {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {bAddr : _root_.Address} {E : Ixon.Env} {order_role : List _root_.Address} {lim : Nat}
+    {env : Ix.Kernel.Env .anon} {d d' : Ix.Kernel.Declaration .anon} {k : Core.KKey}
+    {ty₀ val₀ ty val : Core.KExpr} {hn : Ix.Kernel.ReducibilityHint}
+    (hinv : Decl.PrefixInv.{u} E t (some lim) env)
+    (hchk : Decl.CheckedConstOriginAt (Core.Ctx.stored ⟨E, env, t, some lim⟩).κ lim calls t
+      bAddr E order_role d d')
+    (hgood : Core.Good ⟨E, env, t, none⟩ calls)
+    (hd : d = .defnDecl ⟨k, [], ty₀⟩ val₀ hn) (hd' : d' = .defnDecl ⟨k, [], ty⟩ val hn) :
+    RoleOps.OpFront env ty val ty val ∧ Annotates ty ty₀ ∧ Annotates val val₀ :=
+  opFront_of_checked_core hinv.scopedCoreFacts hchk hgood hd hd'
+
 end Front
 
 /-! ## The recurrences and the certificates, from their comparisons -/
@@ -283,16 +296,24 @@ def EqObs (E : Ixon.Env) (t : Ix.Kernel.RoleTable) (lim : Nat) (env : Ix.Kernel.
       (Ix.Kernel.Expr.substConst0 c val eq.2) rp
 
 /-- **A recurrence, from its comparison.** -/
+theorem eqs_of_obs_core {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Nat}
+    {env : Ix.Kernel.Env .anon} {c : Core.KKey} {val : Core.KExpr}
+    {eq : Core.KExpr × Core.KExpr}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, some lim⟩))
+    (h : EqObs E t lim env c val eq) :
+    DefEq env 2 (Ix.Kernel.Expr.substConst0 c val eq.1) (Ix.Kernel.Expr.substConst0 c val eq.2) := by
+  obtain ⟨Γ, rc, types, lp, rp, h₁, h₂, cs, hrc, hty, hsc, ev, hgood, hl, hr⟩ := h
+  obtain ⟨hef, hlf⟩ := hcore
+  have hgood_c : Core.Good (Core.Ctx.stored ⟨E, env, t, some lim⟩).toCtx cs := hgood
+  exact Decl.scoped_core_defeq (c := Core.Ctx.stored ⟨E, env, t, some lim⟩) hrc hty hsc hef hlf
+    (Core.CoreGood.ofRaw hgood_c (fun _ _ => trivial)) ev hl hr
+
 theorem eqs_of_obs {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Nat}
     {env : Ix.Kernel.Env .anon} {c : Core.KKey} {val : Core.KExpr}
     {eq : Core.KExpr × Core.KExpr} (hinv : Decl.PrefixInv.{u} E t (some lim) env)
     (h : EqObs E t lim env c val eq) :
-    DefEq env 2 (Ix.Kernel.Expr.substConst0 c val eq.1) (Ix.Kernel.Expr.substConst0 c val eq.2) := by
-  obtain ⟨Γ, rc, types, lp, rp, h₁, h₂, cs, hrc, hty, hsc, ev, hgood, hl, hr⟩ := h
-  obtain ⟨hef, hlf⟩ := hinv.scopedCoreFacts
-  have hgood_c : Core.Good (Core.Ctx.stored ⟨E, env, t, some lim⟩).toCtx cs := hgood
-  exact Decl.scoped_core_defeq (c := Core.Ctx.stored ⟨E, env, t, some lim⟩) hrc hty hsc hef hlf
-    (Core.CoreGood.ofRaw hgood_c (fun _ _ => trivial)) ev hl hr
+    DefEq env 2 (Ix.Kernel.Expr.substConst0 c val eq.1) (Ix.Kernel.Expr.substConst0 c val eq.2) :=
+  eqs_of_obs_core hinv.scopedCoreFacts h
 
 /-- **A check of one certificate, as `validate_op_equations` makes it**: a successful `k_check`
 under the group's role context, at depth `2 + n` (`n` hypotheses) under a scoped ghost context the
@@ -316,6 +337,21 @@ def CertObs (E : Ixon.Env) (t : Ix.Kernel.RoleTable) (lim : Nat) (env : Ix.Kerne
 /-- **One certificate, from its check**: the substituted proof closed, with no `let` and no level
 parameter (`validate_expr_well_scoped(p, 0, 0)` on the result of `subst_const`), and the check
 of the applied proof. -/
+theorem certFacts_of_obs_core {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Nat}
+    {env : Ix.Kernel.Env .anon} {c : Core.KKey} {val : Core.KExpr}
+    {st : List Core.KExpr × Core.KExpr} {P : Core.KExpr}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, some lim⟩)) (hc : c ∈ natDivModNames)
+    (hst : st ∈ divModCertStmts c) (hvf : val.hasFvar = false)
+    (hcl : P.looseBVarsBounded 0 = true) (hnf : P.hasFvar = false)
+    (hnl : Decl.noLetExpr P = true) (hlv : P.allLevelParamsDefined [] = true)
+    (h : CertObs E t lim env c val st P) : RoleOps.CertFacts env c val st P := by
+  obtain ⟨Γ, rc, types, ap, ep, r, h₁, h₂, cs, hrc, hty, hsc, ev, hgood, happ, heq⟩ := h
+  obtain ⟨hef, hlf⟩ := hcore
+  have hgood_c : Core.Good (Core.Ctx.stored ⟨E, env, t, some lim⟩).toCtx cs := hgood
+  have htyped := Decl.scoped_core_check (c := Core.Ctx.stored ⟨E, env, t, some lim⟩) hrc hty hsc
+    hef hlf (Core.CoreGood.ofRaw hgood_c (fun _ _ => trivial)) ev happ heq
+  exact RoleOps.CertFacts.of_frame hef.store hc hst hvf hcl hnf hnl hlv htyped
+
 theorem certFacts_of_obs {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Nat}
     {env : Ix.Kernel.Env .anon} {c : Core.KKey} {val : Core.KExpr}
     {st : List Core.KExpr × Core.KExpr} {P : Core.KExpr}
@@ -323,13 +359,8 @@ theorem certFacts_of_obs {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Nat}
     (hst : st ∈ divModCertStmts c) (hvf : val.hasFvar = false)
     (hcl : P.looseBVarsBounded 0 = true) (hnf : P.hasFvar = false)
     (hnl : Decl.noLetExpr P = true) (hlv : P.allLevelParamsDefined [] = true)
-    (h : CertObs E t lim env c val st P) : RoleOps.CertFacts env c val st P := by
-  obtain ⟨Γ, rc, types, ap, ep, r, h₁, h₂, cs, hrc, hty, hsc, ev, hgood, happ, heq⟩ := h
-  obtain ⟨hef, hlf⟩ := hinv.scopedCoreFacts
-  have hgood_c : Core.Good (Core.Ctx.stored ⟨E, env, t, some lim⟩).toCtx cs := hgood
-  have htyped := Decl.scoped_core_check (c := Core.Ctx.stored ⟨E, env, t, some lim⟩) hrc hty hsc
-    hef hlf (Core.CoreGood.ofRaw hgood_c (fun _ _ => trivial)) ev happ heq
-  exact RoleOps.CertFacts.of_frame hinv.store.store hc hst hvf hcl hnf hnl hlv htyped
+    (h : CertObs E t lim env c val st P) : RoleOps.CertFacts env c val st P :=
+  certFacts_of_obs_core hinv.scopedCoreFacts hc hst hvf hcl hnf hnl hlv h
 
 /-! ## The two families -/
 
@@ -380,5 +411,160 @@ theorem opChecked_wf
   refine .wf hc (wfPrefix_of_bnd hall hgrp hop hb) ⟨hfront, hsh, proofs, ?_⟩
   exact forall₂_of_mem hp fun st hst P ⟨hcl, hnf, hnl, hlv, hobs⟩ =>
     certFacts_of_obs hinv hc hst hfront.valNoFvar hcl hnf hnl hlv hobs
+
+theorem opChecked_struct_core
+    {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon}
+    {r : Ix.Kernel.Role} {E : Ixon.Env} {lim : Nat} {ty val : Core.KExpr}
+    (hc : (Ix.Kernel.Key.role r : Core.KKey) ∈ natOpNames)
+    (hpre : RoleOps.OpPrefix env (.role r))
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, some lim⟩))
+    (hfront : RoleOps.OpFront env ty val ty val) (hsh : RoleOps.OpTyShape (.role r) ty)
+    (heqs : ∀ eq ∈ natOpEquations 0 (Ix.Kernel.Key.role r : Core.KKey),
+      EqObs E t lim env (.role r) val eq) :
+    RoleOps.OpChecked env (.role r) ty val ty val :=
+  .struct hc hpre ⟨hfront, hsh, fun eq heq => eqs_of_obs_core hcore (heqs eq heq)⟩
+
+theorem opChecked_wf_core
+    {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon}
+    {r : Ix.Kernel.Role} {E : Ixon.Env} {lim : Nat} {ty val : Core.KExpr}
+    (hc : (Ix.Kernel.Key.role r : Core.KKey) ∈ natDivModNames)
+    (hpre : RoleOps.WfPrefix env (.role r))
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, some lim⟩))
+    (hfront : RoleOps.OpFront env ty val ty val) (hsh : RoleOps.OpTyShape (.role r) ty)
+    (hcerts : ∃ proofs : List Core.KExpr, List.Forall₂ (fun st P =>
+      P.looseBVarsBounded 0 = true ∧ P.hasFvar = false ∧ Decl.noLetExpr P = true ∧
+        P.allLevelParamsDefined [] = true ∧ CertObs E t lim env (.role r) val st P)
+      (divModCertStmts (Ix.Kernel.Key.role r : Core.KKey)) proofs) :
+    RoleOps.OpChecked env (.role r) ty val ty val := by
+  obtain ⟨proofs, hp⟩ := hcerts
+  refine .wf hc hpre ⟨hfront, hsh, proofs, ?_⟩
+  exact forall₂_of_mem hp fun st hst P ⟨hcl, hnf, hnl, hlv, hobs⟩ =>
+    certFacts_of_obs_core hcore hc hst hfront.valNoFvar hcl hnf hnl hlv hobs
+
+/-- Model-free operation prefix facts without `BndOver` or `Decl.PrefixInv`. -/
+theorem opPrefix_of_uniform
+    {g : Nat} {env : Ix.Kernel.Env .anon} {r : Ix.Kernel.Role}
+    (hgrp : roleGroup g = [r]) (hop : r ∈ RoleOps.opRoles)
+    (hfresh : env.find? (Ix.Kernel.Key.role r) = none)
+    (hnat : Ix.Kernel.natLitSupported env = true)
+    (hpinned : RoleOps.OpsPinned env)
+    (hkept : ∀ r' ∈ RoleOps.opRoles, Ix.SpecDigest.groupOf r' < g →
+      (env.find? (Ix.Kernel.Key.role r')).isSome = true)
+    (hbool : RoleOps.BoolPinned env ∧ RoleOps.BoolCtorsStored env ∧ RoleOps.BoolCtorsTyped env) :
+    RoleOps.OpPrefix env (.role r) := by
+  have hrg : r ∈ roleGroup g := by rw [hgrp]; exact List.mem_singleton.mpr rfl
+  have hgr : Ix.SpecDigest.groupOf r = g := groupOf_of_mem_roleGroup hrg
+  have hopN : (Ix.Kernel.Key.role r : Core.KKey) ∈ RoleOps.opNames := by
+    rw [RoleOps.opNames_eq_map]
+    exact List.mem_map.mpr ⟨r, hop, rfl⟩
+  obtain ⟨hbp, hbc, _⟩ := hbool
+  refine RoleOps.OpPrefix.of_pinned hpinned hopN hfresh hnat (fun n hn hne => ?_)
+    (fun _ => hbc) (fun _ => hbp)
+  have hnN := RoleOps.natOpDeps_sub_opNames hopN hn
+  rw [RoleOps.opNames_eq_map] at hnN
+  obtain ⟨r', hr', rfl⟩ := List.mem_map.mp hnN
+  have hne' : r' ≠ r := fun e => hne (by rw [e])
+  have hlt : Ix.SpecDigest.groupOf r' < g := hgr ▸ deps_earlier r hop r' hr' hn hne'
+  exact hkept r' hr' hlt
+
+/-- Model-free well-founded operation prefix facts without `BndOver` or `Decl.PrefixInv`. -/
+theorem wfPrefix_of_uniform
+    {g : Nat} {env : Ix.Kernel.Env .anon} {r : Ix.Kernel.Role}
+    (hgrp : roleGroup g = [r]) (hop : r ∈ RoleOps.opRoles)
+    (hfresh : env.find? (Ix.Kernel.Key.role r) = none)
+    (hnat : Ix.Kernel.natLitSupported env = true)
+    (hpinned : RoleOps.OpsPinned env)
+    (hkept : ∀ r' ∈ RoleOps.opRoles, Ix.SpecDigest.groupOf r' < g →
+      (env.find? (Ix.Kernel.Key.role r')).isSome = true)
+    (hbool : RoleOps.BoolPinned env ∧ RoleOps.BoolCtorsStored env ∧ RoleOps.BoolCtorsTyped env)
+    (heq : env.find? (Ix.Kernel.Key.role .eq) = some Ix.Kernel.eqA) :
+    RoleOps.WfPrefix env (.role r) :=
+  ⟨opPrefix_of_uniform hgrp hop hfresh hnat hpinned hkept hbool, heq, hbool.2.2⟩
+
+/-- Operation definition front check from `Decl.CheckedDefnAtLim` and `Core.ScopedCoreFacts`. -/
+theorem opFront_of_checkedLim_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {bAddr : _root_.Address} {E : Ixon.Env} {order_role : List _root_.Address} {lim : Nat}
+    {env : Ix.Kernel.Env .anon} {d d' : Ix.Kernel.Declaration .anon} {k : Core.KKey}
+    {ty₀ val₀ ty val : Core.KExpr} {hn : Ix.Kernel.ReducibilityHint}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, some lim⟩))
+    (hchk : Decl.CheckedDefnAtLim (Core.Ctx.stored ⟨E, env, t, some lim⟩).κ (some lim) calls t
+      bAddr E order_role d d')
+    (hgood : Core.Good ⟨E, env, t, none⟩ calls)
+    (hd : d = .defnDecl ⟨k, [], ty₀⟩ val₀ hn) (hd' : d' = .defnDecl ⟨k, [], ty⟩ val hn) :
+    RoleOps.OpFront env ty val ty val := by
+  cases hchk with
+  | @defnDecl a nlvls ty₀' val₀' ty' val' hn' m_pre1 m_es m_es' m_pre2 m_kc m_kc'
+      x_rc x_ty x_val v_sort r_kc cs_es cs_kc
+      hnot_role _ _ hty_def _ hval_def hty_ann hval_ann hty'_def hval'_def
+      hm_es hty_tmc_es hrc_es ev_es _ hsub_es
+      _ hm_kc hty_tmc_kc hval_tmc_kc hrc_kc ev_kc _ hsub_kc =>
+    simp only [Ix.Kernel.Declaration.defnDecl.injEq, Ix.Kernel.ConstantVal.mk.injEq] at hd hd'
+    obtain ⟨⟨-, -, e1⟩, e2, -⟩ := hd
+    obtain ⟨⟨-, hl, e3⟩, e4, -⟩ := hd'
+    subst e1; subst e2; subst e3; subst e4
+    have hn0 : nlvls = 0 := by
+      cases nlvls with
+      | zero => rfl
+      | succ n => exact absurd hl (by simp [List.range_succ])
+    subst hn0
+    let c : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, some lim⟩
+    have hgood_c : Core.Good c.toCtx calls := hgood
+    obtain ⟨hef, hlf⟩ := hcore
+    have hty_tmc_es' : Core.TmC c.κ m_es ty' x_ty := by
+      have h := hty_tmc_es; rwa [Decl.posOf_range 0 ty'] at h
+    have hty_tmc_kc' : Core.TmC c.κ m_kc ty' x_ty := by
+      have h := hty_tmc_kc; rwa [Decl.posOf_range 0 ty'] at h
+    have hval_tmc_kc' : Core.TmC c.κ m_kc val' x_val := by
+      have h := hval_tmc_kc; rwa [Decl.posOf_range 0 val'] at h
+    obtain ⟨-, hty_nfv, hty_bvs, hty_an⟩ := tmC_props hty_tmc_es'
+    obtain ⟨-, hval_nfv, hval_bvs, hval_an⟩ := tmC_props hval_tmc_kc'
+    have hnil1 : Core.TypesRep c.κ (fun _ => .sort .zero) m_es 0
+        (.ptr (.enum IxVM.Refinement.Obs.Names.«Lists::Node<&KernelTypes::KExprNode>»)
+          m_pre1.length) := by
+      rw [hm_es]; exact Decl.typesRep_alloc_nil c.κ _ m_pre1
+    have hnil2 : Core.TypesRep c.κ (fun _ => .sort .zero) m_kc 0
+        (.ptr (.enum IxVM.Refinement.Obs.Names.«Lists::Node<&KernelTypes::KExprNode>»)
+          m_pre2.length) := by
+      rw [hm_kc]; exact Decl.typesRep_alloc_nil c.κ _ m_pre2
+    obtain ⟨stype, u', _, hinf_ty, hred_ty, _, _⟩ :=
+      Decl.scoped_core_ensure_sort (c := c) hrc_es hnil1 (Decl.ghostScoped_zero _) hef hlf
+        (Core.CoreGood.ofRaw (hgood_c.sub hsub_es) (fun _ _ => trivial)) ev_es
+        (hty_tmc_es' 0 (fun _ => .sort .zero))
+    obtain ⟨vtype, hinf_val, hde_val⟩ :=
+      Decl.scoped_core_check (c := c) hrc_kc hnil2 (Decl.ghostScoped_zero _) hef hlf
+        (Core.CoreGood.ofRaw (hgood_c.sub hsub_kc) (fun _ _ => trivial)) ev_kc
+        (hval_tmc_kc' 0 (fun _ => .sort .zero)) (hty_tmc_kc' 0 (fun _ => .sort .zero))
+    exact ⟨hty_bvs, hty_nfv, hty_an, hty'_def, ⟨stype, u', hinf_ty, hred_ty⟩,
+      hval_bvs, hval_nfv, hval_an, hval'_def, ⟨vtype, hinf_val, hde_val⟩⟩
+
+/-- Direct model-free `DeclDefnRunJ` for a validated operation from `Core.ScopedCoreFacts`,
+`RoleOps.WfPrefix`, `RoleOps.OpFront`, `RoleOps.OpTyShape`, and `EqObs`/`CertObs`. -/
+theorem opChecked_declDefnRunJ_of_obs_core
+    {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon}
+    {r : Ix.Kernel.Role} {E : Ixon.Env} {lim : Nat} {ty val : Core.KExpr}
+    (hop : r ∈ RoleOps.opRoles)
+    (hpre : RoleOps.WfPrefix env (.role r))
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, some lim⟩))
+    (hfront : RoleOps.OpFront env ty val ty val) (hsh : RoleOps.OpTyShape (.role r) ty)
+    (hstruct : (Ix.Kernel.Key.role r : Core.KKey) ∈ natOpNames →
+      ∀ eq ∈ natOpEquations 0 (Ix.Kernel.Key.role r : Core.KKey),
+        EqObs E t lim env (.role r) val eq)
+    (hwf : (Ix.Kernel.Key.role r : Core.KKey) ∈ natDivModNames →
+      ∃ proofs : List Core.KExpr, List.Forall₂ (fun st P =>
+        P.looseBVarsBounded 0 = true ∧ P.hasFvar = false ∧ Decl.noLetExpr P = true ∧
+          P.allLevelParamsDefined [] = true ∧ CertObs E t lim env (.role r) val st P)
+        (divModCertStmts (Ix.Kernel.Key.role r : Core.KKey)) proofs)
+    (hint : Ix.Kernel.ReducibilityHint) :
+    Ix.Kernel.Semantics.DeclDefnRunJ Ix.Kernel.Model.rulesJ env
+      ⟨.role r, [], ty⟩ val hint
+      ⟨(.defnInfo ⟨.role r, [], ty⟩ val hint) :: env.consts⟩ := by
+  have hopN : (Ix.Kernel.Key.role r : Core.KKey) ∈ RoleOps.opNames := by
+    rw [RoleOps.opNames_eq_map]
+    exact List.mem_map.mpr ⟨r, hop, rfl⟩
+  have hchecked : RoleOps.OpChecked env (.role r) ty val ty val := by
+    rcases RoleOps.mem_opNames.mp hopN with hs | hw
+    · exact opChecked_struct_core hs hpre.op hcore hfront hsh (hstruct hs)
+    · exact opChecked_wf_core hw hpre hcore hfront hsh (hwf hw)
+  exact OpInstall.opChecked_run hint hcore.1.store hchecked
 
 end IxVM.Refinement.Binding.OpRefine

@@ -3574,31 +3574,31 @@ theorem shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok :
 
 /-- Live rotated Stage 2 shipped `ixvm-c` driver parameter witness (`tools/ixvm-c.pin.json`):
 verifies with `by decide` at the exact rotated live constants (`inlineFuse = true`, `u32D = 16`,
-`constFold = true`, `inlinedFnCount = 2436`, `maxExpandDepth = 5`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47119570808340480`,
-`romDepthPerRow = 85710`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
+`constFold = true`, `inlinedFnCount = 2659`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 57155363190865920`,
+`romDepthPerRow = 103965`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
 theorem shipped_ixvm_c_driver_opt_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-    groupedCallDepth (2 ^ 39) 2436 5 ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2436 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47119570808340480 (some 85710) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54 47119570808340480 16 true = true := by
+    groupedCallDepth (2 ^ 39) 2659 5 ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2659 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 57155363190865920 (some 103965) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2659 5 63 256 1 54 57155363190865920 16 true = true := by
   decide
 
 /-- Live rotated Stage 2 shipped fused `ixvm-c` driver parameter witness (`tools/ixvm-c.pin.json`):
 explicitly verifies the live fused `inlineFuse = true, u32D = 16, fuelEraseMin = 2^62 - 1,
-inlinedFnCount = 2436, maxExpandDepth = 5, romDepth = 47119570808340480, romDepthPerRow = 85710`
+inlinedFnCount = 2659, maxExpandDepth = 5, romDepth = 57155363190865920, romDepthPerRow = 103965`
 `8×` depth bound (`inlineFuseDepthBound 16 (groupedCallDepth ...) ≤ 2^56`), fused and unfused
 `checkStaticHfuelParametric`, and `checkRomDepthPerRow` by kernel `decide`. -/
 theorem shipped_ixvm_c_driver_fused_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
     IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
-      (groupedCallDepth (2 ^ 39) 2436 5) ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2436 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47119570808340480 (some 85710) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54 47119570808340480 16 true = true ∧
-    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54 47119570808340480 0 true = true := by
+      (groupedCallDepth (2 ^ 39) 2659 5) ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2659 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 57155363190865920 (some 103965) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2659 5 63 256 1 54 57155363190865920 16 true = true ∧
+    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 2659 5 63 256 1 54 57155363190865920 0 true = true := by
   decide
 
 /-! ## Section 3b: Certified Fused (`InlineFuse` + `DeadJpErase` + `--const-fold`) Driver Headlines -/

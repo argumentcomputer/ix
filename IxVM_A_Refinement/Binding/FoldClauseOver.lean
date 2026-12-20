@@ -11,7 +11,7 @@ limit**: the registered families are the same at every store, and only their rea
 (`FamRead`), the completeness of the registry and the load contract are taken store by store.
 
 * `FoldClauseOver.clauseAt`: at one store and limit it is the typing fold's clause.
-* `xAllGroups_foldClauseOver`: on the 77 groups it is the clause on every group.
+* `xAllGroups_foldClauseOver`: on the 80 groups it is the clause on every group.
 * `foldClauseOver_basis_at`, `foldClause_basis_at`: it holds at the environment of the pins,
   with the empty registry, for every well-formed table that pins the prelude and binds every
   role.
@@ -88,12 +88,12 @@ theorem FoldClauseOver.parent_everywhere (h : FoldClauseOver.{u} L t G R env)
 
 end Over
 
-/-- **The clause on the 77 groups is the clause on every group.** -/
+/-- **The clause on the 80 groups is the clause on every group.** -/
 theorem xAllGroups_foldClauseOver (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) :
     XAllGroups (FoldClauseOver.{u} L) := by
   intro t R env h
   obtain ⟨Reg, hR⟩ := h
-  exact ⟨Reg, fun E hE lim hc _ => hR E hE lim hc (limWithin_77 t lim)⟩
+  exact ⟨Reg, fun E hE lim hc _ => hR E hE lim hc (limWithin_80 t lim)⟩
 
 /-! ## The environment of the pins -/
 

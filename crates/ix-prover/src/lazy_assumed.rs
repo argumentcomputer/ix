@@ -20,10 +20,8 @@
 //!    `slotAdvance?`, `addedNoBackAuxOneIdx`, `addedRecCtorsOkIdx`). Any
 //!    constant exceeding its baseline was actually queried by compiled `IxCK`.
 //! 3. [`close_compiled_demanded`] is a pure, standalone structural closure over
-//!    `ixon::Env` (owned blocks, projection owners, `Prop`-struct field sorts,
-//!    recursor major inductives, and modeled-inductive dependencies), kept
-//!    isolated from `aiur` execution details so it can be mirrored directly in
-//!    pure Lean (`Ix/IxVM/DemandTrace.lean`) for future native compilation.
+//!    `ixon::Env` covering owned blocks, projection owners, field sorts,
+//!    and the recursor records that point back to each owned inductive.
 
 use aiur::{
   DemandExecution, DemandPlan, Execution,
@@ -40,9 +38,8 @@ use ixon::{
   },
   expr::Expr,
   lazy::LazyConstant,
-  model_advice::carries_model,
   role_table::{Evidence, Role, RoleTable},
-  shard_claim::check_block,
+  shard_claim::{check_block, role_implicit_roles},
   univ::Univ,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -238,7 +235,7 @@ pub fn verify_demand_parity(
   ))
 }
 
-/// Decoded role-table bidirectional maps from `env.role_binding` (at most 108
+/// Decoded role-table bidirectional maps from `env.role_binding` (at most 111
 /// roles; takes `< 0.1 ms`).
 #[derive(Clone, Debug, Default)]
 pub struct RoleMaps {
@@ -342,18 +339,15 @@ struct PureVerifyStoreHandle {
   const_trie_ty: Type,
   /// `PureVerify.collectOwnedSetEnvStoreFuel`: returns
   /// `Option (AddrNatTrie × LoadedEnv)`. Its output `st.consts` captures every
-  /// constant read by `collectOwnedSetEnvStoreFuel`, `loadOneEvConstStore`,
-  /// `loadModelAdviceStore`, and `preloadIndRefsStore`.
+  /// constant loaded during ownership traversal, including recursors and
+  /// evidence proof dependencies.
   collect_owned_fn: Option<(usize, Type)>,
-  /// `PureVerify.verifyModelWitnessesStore`: returns
-  /// `Option (AddrNatTrie × ConstTrie)`. Its output `consts` captures every
-  /// constant read by `verifyPromotedBlockStore`,
-  /// `verifyOneModelWitnessStore`, `walkModelDepPathAuxStore`,
-  /// `recMatchesBlockStore`, and `loadConstForWitStore`.
-  verify_witnesses_fn: Option<(usize, Type)>,
-  /// `PureVerify.preloadBlockRefsStore`: `(Store, LoadedEnv, List DigestWords)
-  /// -> LoadedEnv`. Every `Cons(head, _)` in its `List DigestWords` parameter
-  /// is a constant preloaded for `blockIsModeledWithPreloadStore`.
+  /// `PureVerify.preloadIndRefsStore` filters inductive dependencies through
+  /// the assumed set. Read the successful output environment to distinguish
+  /// the constants actually loaded from the unfiltered argument list.
+  preload_ind_refs_fn: Option<(usize, Type)>,
+  /// `PureVerify.preloadBlockRefsStore` requires every address at the head
+  /// of its `List DigestWords` parameter.
   preload_block_refs_fn: Option<(usize, usize, Type, usize)>,
 }
 
@@ -928,7 +922,7 @@ fn option_pair_fields_with<'a>(
 
 /// Structurally locate `PureVerify`'s `Store`, `LoadedEnv`, `ConstTrie`, and
 /// fail-closed self-recursive `Store` collector functions (`collectOwnedSetEnvStoreFuel`,
-/// `verifyModelWitnessesStore`, `preloadBlockRefsStore`) without hardcoding any
+/// `preloadIndRefsStore`, `preloadBlockRefsStore`) without hardcoding any
 /// function IDs or enum tag orderings.
 fn locate_pure_verify_store<W>(
   functions: &[aiur::bytecode::Function<W>],
@@ -947,9 +941,10 @@ fn locate_pure_verify_store<W>(
   }
 
   // Step 1: find `Store` — a 1-ctor struct with >=6 live fields containing
-  // 5 identical `BlobTrie` fields (`consts, blobs, roles, trees, advice`) and
+  // 4 identical `BlobTrie` fields (`consts, blobs, roles, trees`), a separate
+  // `AddrDigestTrie` indexing recursors by inductive family, and
   // 1 distinct `AddrNatTrie` field (`hints`) whose leaf value is scalar `Nat`.
-  let mut store_match: Option<(Type, Type, Type)> = None;
+  let mut store_match = None;
   for e in enums {
     if e.constructors.len() != 1 {
       continue;
@@ -978,7 +973,7 @@ fn locate_pure_verify_store<W>(
     }
     let blob_trie = trie_counts
       .iter()
-      .find(|(_, _, cnt)| *cnt == 5)
+      .find(|(_, _, cnt)| *cnt == 4)
       .map(|(core, _, _)| core.clone());
     let addr_nat_trie = trie_counts
       .iter()
@@ -988,12 +983,21 @@ fn locate_pure_verify_store<W>(
           && is_nat_val_ty_with(val_ty, enums, enum_index, enum_widths)
       })
       .map(|(core, _, _)| core.clone());
-    if let (Some(bt), Some(ant)) = (blob_trie, addr_nat_trie) {
-      store_match = Some((Type::Enum { name: e.name.clone() }, bt, ant));
+    let addr_digest_trie = trie_counts.iter().find(|(_, val_ty, cnt)| {
+      *cnt == 1
+        && is_digest_words_ty_with(val_ty, enums, enum_index, enum_widths)
+    });
+    if let (Some(bt), Some(ant), Some((adt, _, _))) =
+      (blob_trie, addr_nat_trie, addr_digest_trie)
+      && ant != *adt
+    {
+      store_match =
+        Some((Type::Enum { name: e.name.clone() }, bt, ant, adt.clone()));
       break;
     }
   }
-  let (store_core, blob_trie_core, addr_nat_trie_core) = store_match?;
+  let (store_core, blob_trie_core, addr_nat_trie_core, addr_digest_trie_core) =
+    store_match?;
 
   // Collect all non-helper self-recursive functions taking `Store`.
   let store_rec_fns: Vec<usize> = (0..functions.len())
@@ -1038,7 +1042,12 @@ fn locate_pure_verify_store<W>(
       env_fields.iter().filter(|t| strip_ptr(t) == &blob_trie_core).count();
     let n_addr_nat =
       env_fields.iter().filter(|t| strip_ptr(t) == &addr_nat_trie_core).count();
-    if n_blob < 1 || n_addr_nat < 3 {
+    // `orderSet` and `assumedSet` are the two address sets; `recursorBlocks`
+    // carries the same address-to-address trie type as `Store.recursors`.
+    if n_blob != 1
+      || n_addr_nat != 2
+      || !env_fields.iter().any(|t| strip_ptr(t) == &addr_digest_trie_core)
+    {
       continue;
     }
     // `consts : ConstTrie` is the unique 4-ctor radix trie field in `LoadedEnv`
@@ -1073,46 +1082,38 @@ fn locate_pure_verify_store<W>(
   }
   let (loaded_env_ty, const_trie_ty) = (loaded_env_ty?, const_trie_ty?);
   let loaded_env_core = strip_ptr(&loaded_env_ty).clone();
-  let const_trie_core = strip_ptr(&const_trie_ty).clone();
 
-  // Step 3: locate `verifyModelWitnessesStore` returning
-  // `Option (AddrNatTrie × ConstTrie)` and `preloadBlockRefsStore` taking
-  // `(Store, LoadedEnv, List DigestWords) -> LoadedEnv`.
-  let mut verify_witnesses_fn: Option<(usize, Type)> = None;
+  // Both preloaders recurse over an address list. Only `preloadIndRefsStore`
+  // takes the role table and assumed set in addition to the store and environment.
+  let mut preload_ind_refs_fn: Option<(usize, Type)> = None;
   let mut preload_block_refs_fn: Option<(usize, usize, Type, usize)> = None;
   for &f in &store_rec_fns {
     let func = &functions[f];
-    if verify_witnesses_fn.is_none()
-      && func.params.iter().any(|p| strip_ptr(p) == &const_trie_core)
-      && let Some((p0, p1)) =
-        option_pair_fields_with(&func.result, enums, enum_index, enum_widths)
-      && ((strip_ptr(p0) == &addr_nat_trie_core
-        && strip_ptr(p1) == &const_trie_core)
-        || (strip_ptr(p1) == &addr_nat_trie_core
-          && strip_ptr(p0) == &const_trie_core))
-    {
-      verify_witnesses_fn = Some((f, func.result.clone()));
-    }
-    // `preloadBlockRefsStore` takes exactly 3 live params
-    // `(Store, LoadedEnv, List DigestWords)` and returns `LoadedEnv` (pre-Wave 18)
-    // or `Option LoadedEnv` (Wave 18 Stage 1+). Requiring `live_param_count == 3`
-    // avoids confusing it with `preloadIndRefsStore` (5 params) or
-    // `promoteAssumedModeledLoopStore` (11 params), which also return `Option LoadedEnv`.
     let live_param_count = func
       .params
       .iter()
       .filter(|p| type_width_with(p, enum_index, enum_widths) > 0)
       .count();
-    let returns_loaded_env = strip_ptr(&func.result) == &loaded_env_core
-      || option_some_fields_with(&func.result, enums, enum_index, enum_widths)
+    let returns_loaded_env =
+      option_some_fields_with(&func.result, enums, enum_index, enum_widths)
         .is_some_and(|fs| {
           fs.len() == 1 && strip_ptr(fs[0]) == &loaded_env_core
         });
-    if preload_block_refs_fn.is_none()
-      && live_param_count == 3
-      && returns_loaded_env
-      && func.params.iter().any(|p| strip_ptr(p) == &loaded_env_core)
+    if !returns_loaded_env
+      || !func.params.iter().any(|p| strip_ptr(p) == &loaded_env_core)
     {
+      continue;
+    }
+    if live_param_count == 5
+      && func.params.iter().any(|p| strip_ptr(p) == &addr_nat_trie_core)
+      && func
+        .params
+        .iter()
+        .any(|p| is_digest_list_ty_with(p, enums, enum_index, enum_widths))
+    {
+      preload_ind_refs_fn = Some((f, func.result.clone()));
+    }
+    if preload_block_refs_fn.is_none() && live_param_count == 3 {
       let mut off = 0usize;
       let mut found_list: Option<(usize, Type)> = None;
       for p in &func.params {
@@ -1135,7 +1136,7 @@ fn locate_pure_verify_store<W>(
     loaded_env_ty,
     const_trie_ty,
     collect_owned_fn,
-    verify_witnesses_fn,
+    preload_ind_refs_fn,
     preload_block_refs_fn,
   })
 }
@@ -1483,16 +1484,16 @@ impl FinalTrieLocator {
     };
     let pv_count = pure_verify_store.as_ref().map_or(0, |pv| {
       usize::from(pv.collect_owned_fn.is_some())
-        + usize::from(pv.verify_witnesses_fn.is_some())
+        + usize::from(pv.preload_ind_refs_fn.is_some())
         + usize::from(pv.preload_block_refs_fn.is_some())
     });
     let pv_desc = || match &pure_verify_store {
       Some(pv) => format!(
-        "collect_owned={}, verify_witnesses={}, preload_block_refs={}",
+        "collect_owned={}, preload_ind_refs={}, preload_block_refs={}",
         pv.collect_owned_fn
           .as_ref()
           .map_or("none", |(f, _)| functions[*f].name.as_str()),
-        pv.verify_witnesses_fn
+        pv.preload_ind_refs_fn
           .as_ref()
           .map_or("none", |(f, _)| functions[*f].name.as_str()),
         pv.preload_block_refs_fn
@@ -1523,7 +1524,7 @@ impl FinalTrieLocator {
       if let Some((f, _)) = pv.collect_owned_fn {
         retain_functions.push(f);
       }
-      if let Some((f, _)) = pv.verify_witnesses_fn {
+      if let Some((f, _)) = pv.preload_ind_refs_fn {
         retain_functions.push(f);
       }
       if let Some((f, _, _, _)) = pv.preload_block_refs_fn {
@@ -1548,13 +1549,13 @@ impl FinalTrieLocator {
 
   /// Number of matched `--params-entry` (`PureVerify`) fail-closed `Store`
   /// collector handles (`0..=3`: `collectOwnedSetEnvStoreFuel`,
-  /// `verifyModelWitnessesStore`, `preloadBlockRefsStore`).
+  /// `preloadIndRefsStore`, `preloadBlockRefsStore`).
   pub fn pure_verify_store_handle_count(&self) -> usize {
     let Some(pv) = &self.pure_verify_store else {
       return 0;
     };
     usize::from(pv.collect_owned_fn.is_some())
-      + usize::from(pv.verify_witnesses_fn.is_some())
+      + usize::from(pv.preload_ind_refs_fn.is_some())
       + usize::from(pv.preload_block_refs_fn.is_some())
   }
 
@@ -2055,8 +2056,7 @@ impl FinalTrieLocator {
     }
   }
 
-  /// Extract the first live field of a 1-ctor struct/tuple whose stripped core
-  /// type matches `target_core`.
+  /// Match a live field in a struct, tuple or the active variant of an option.
   fn extract_struct_field_by_core<'a, B: FieldBackend<Word = u64>>(
     &'a self,
     field: B,
@@ -2067,14 +2067,19 @@ impl FinalTrieLocator {
   ) -> Option<(&'a Type, &'a [B::Element])> {
     let (ty, words) =
       self.deref_and_unwrap(field, mem, struct_ty, struct_words)?;
-    let fields: &[Type] = match ty {
-      Type::Tuple { items } => items.as_slice(),
+    let (fields, words) = match ty {
+      Type::Tuple { items } => (items.as_slice(), words),
       Type::Enum { name } => {
         let def = self.enum_def(name)?;
-        if def.constructors.len() != 1 {
-          return None;
+        match def.constructors.as_slice() {
+          [ctor] => (ctor.fields.as_slice(), words),
+          [_, _] => {
+            let (tag, payload) = words.split_first()?;
+            let tag = usize::try_from(field.try_to_u64(*tag).ok()?).ok()?;
+            (def.constructors.get(tag)?.fields.as_slice(), payload)
+          },
+          _ => return None,
         }
-        def.constructors[0].fields.as_slice()
       },
       _ => return None,
     };
@@ -2344,16 +2349,8 @@ impl FinalTrieLocator {
     }
   }
 
-  /// Extract all constants loaded during Pass 1 by `PureVerify`'s fail-closed
-  /// non-`collectStoreFuel` `Store` collector loops:
-  /// - `collectOwnedSetEnvStoreFuel` (`st.consts`: owned, advice, promoted,
-  ///   `loadOneEvConstStore` proofs + `.dPrj` parent blocks, `loadModelAdviceStore`
-  ///   `recBlock`, and `preloadIndRefsStore` 1-inductive assumed refs);
-  /// - `verifyModelWitnessesStore` (`consts`: `verifyPromotedBlockStore`,
-  ///   `verifyOneModelWitnessStore`, `walkModelDepPathAuxStore`,
-  ///   `recMatchesBlockStore`, and `loadConstForWitStore`);
-  /// - `preloadBlockRefsStore` (`List DigestWords` refs preloaded by
-  ///   `blockIsModeledWithPreloadStore` during `findAssumedModeledMajorsStore`).
+  /// Extract constants loaded during ownership traversal and inductive
+  /// preloading, including reads that never reach `KeyTrie.find?`.
   fn extract_pure_verify_collector_consts<B: FieldBackend<Word = u64>>(
     &self,
     field: B,
@@ -2368,7 +2365,7 @@ impl FinalTrieLocator {
     let const_trie_core = strip_ptr(&pv.const_trie_ty).clone();
     let mut visited_ptrs: FxHashSet<(usize, usize)> = FxHashSet::default();
     let mut collect_owned_calls = 0usize;
-    let mut verify_witnesses_calls = 0usize;
+    let mut preload_ind_refs_calls = 0usize;
     let mut preload_block_refs_calls = 0usize;
 
     let mut in_buf: Vec<B::Element> = Vec::new();
@@ -2416,26 +2413,29 @@ impl FinalTrieLocator {
     }
     let after_collect_owned = out.len();
 
-    if let Some((fn_idx, result_ty)) = &pv.verify_witnesses_fn {
+    if let Some((fn_idx, result_ty)) = &pv.preload_ind_refs_fn {
       queries.for_each_row_in(
         *fn_idx,
         &mut in_buf,
         &mut out_buf,
         |_, out_words, _| {
-          verify_witnesses_calls += 1;
-          let Some(((t0, w0), (t1, w1))) =
-            self.decode_option_some_pair(field, memory, result_ty, out_words)
-          else {
+          preload_ind_refs_calls += 1;
+          let Some((env_ty, env_words)) = self.extract_struct_field_by_core(
+            field,
+            memory,
+            result_ty,
+            out_words,
+            &loaded_env_core,
+          ) else {
             return;
           };
-          let ct_pair = if strip_ptr(t0) == &const_trie_core {
-            Some((t0, w0))
-          } else if strip_ptr(t1) == &const_trie_core {
-            Some((t1, w1))
-          } else {
-            None
-          };
-          if let Some((ct_ty, ct_words)) = ct_pair {
+          if let Some((ct_ty, ct_words)) = self.extract_struct_field_by_core(
+            field,
+            memory,
+            env_ty,
+            env_words,
+            &const_trie_core,
+          ) {
             self.collect_radix_trie_keys(
               field,
               memory,
@@ -2448,7 +2448,7 @@ impl FinalTrieLocator {
         },
       );
     }
-    let after_verify_witnesses = out.len();
+    let after_preload_ind_refs = out.len();
 
     if let Some((fn_idx, list_off, list_ty, total_args_w)) =
       &pv.preload_block_refs_fn
@@ -2517,13 +2517,13 @@ impl FinalTrieLocator {
     }
     if demand_stats_enabled() {
       eprintln!(
-        "[lazy-assumed] pure_verify collector demand: total={} (collect_owned={} from {} calls, +verify_witnesses={} from {} calls, +preload_block_refs={} from {} calls)",
+        "[lazy-assumed] pure_verify collector demand: total={} (collect_owned={} from {} calls, +preload_ind_refs={} from {} calls, +preload_block_refs={} from {} calls)",
         out.len(),
         after_collect_owned,
         collect_owned_calls,
-        after_verify_witnesses.saturating_sub(after_collect_owned),
-        verify_witnesses_calls,
-        out.len().saturating_sub(after_verify_witnesses),
+        after_preload_ind_refs.saturating_sub(after_collect_owned),
+        preload_ind_refs_calls,
+        out.len().saturating_sub(after_preload_ind_refs),
         preload_block_refs_calls,
       );
     }
@@ -2664,7 +2664,7 @@ impl FinalTrieLocator {
     let final_lookups: u64 =
       active_handles.iter().map(|(_, _, n)| *n).fold(0u64, u64::saturating_add);
 
-    // Pass 2: learn the exact `role_enum_word -> Role::toIdx (0..107)` map
+    // Pass 2: learn the exact `role_enum_word -> Role::toIdx (0..110)` map
     // directly from each active handle's `RoleTrie.findGo` root calls, sharing
     // mappings across handles that share the same `role_find_role_ty`.
     let mut handle_role_maps: Vec<FxHashMap<u64, u8>> =
@@ -2716,7 +2716,7 @@ impl FinalTrieLocator {
               &handle.role_find_idx_ty,
               &args[..idx_w],
             ) && let Ok(idx_u8) = u8::try_from(idx_u64)
-              && idx_u8 < 108
+              && Role::from_index(idx_u8).is_some()
               && let Some(role_word) = self.decode_scalar_u64(
                 field,
                 memory,
@@ -2755,11 +2755,8 @@ impl FinalTrieLocator {
       }
     }
 
-    // Check whether any owned declaration is an inductive block, standalone
-    // recursor, projection into an inductive/recursor block, or projection
-    // definition targeting an assumed modeled structure (which promotes its
-    // assumed major/target block to owned, so `checkNativeFast` /
-    // `checkModeledFO` runs on temporary overlay tries).
+    // An owned inductive may query temporary overlays during block checking.
+    // A projection into an assumed block does not transfer ownership.
     let has_owned_indc = owned.iter().any(|addr| {
       env.consts.get(addr).and_then(|lazy| lazy.value().get().ok()).is_some_and(
         |c| match &c.info {
@@ -2772,7 +2769,7 @@ impl FinalTrieLocator {
             .any(|m| matches!(m, MutConst::Indc(_) | MutConst::Recr(_))),
           _ => false,
         },
-      ) || !proj_defn_target_blocks(env, addr).is_empty()
+      )
     });
 
     // Pass 3: collect multiplicities on each active handle's `final_trie_words`
@@ -2852,10 +2849,10 @@ impl FinalTrieLocator {
             }
           } else {
             // Non-final trie hit: either a Phase-1 planning lookup on `acc.trie`
-            // (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
+            // (`inferStructFieldSortsAssumed`, `normAssumedIndType`,
             // `finalizeAssumedExpr`, `tryProjRewriteDefn`, `buildAssumedRecRules`)
-            // or a Phase-2 temporary overlay trie (`checkNativeFast` /
-            // `checkModeledFO`). Always record in `overlay_queried` so Phase-1
+            // or a temporary overlay trie for `checkBlockFO`. Always
+            // record in `overlay_queried` so Phase-1
             // closure can follow arbitrary-depth chains strictly within keys
             // actually queried during Pass 1.
             let root = key.root();
@@ -2904,16 +2901,6 @@ impl FinalTrieLocator {
       }
     }
     let installed_count = installed_addrs.len();
-    // An assumed projection definition targeting an assumed modeled structure
-    // block also promotes that block to owned (`findAssumedModeledMajors*`),
-    // triggering `checkModeledFO` overlay tries even when `owned` itself has
-    // no inductives, recursors, or projection definitions.
-    let has_owned_indc = has_owned_indc
-      || installed_addrs.keys().any(|raw| {
-        Address::from_slice(raw)
-          .ok()
-          .is_some_and(|a| !proj_defn_target_blocks(env, &a).is_empty())
-      });
 
     // Compute exact lower-bound `addedRecCtorsOkIdx` bumps for constructors of
     // single-inductive blocks whose recursor was installed in `FinalTrie`.
@@ -2924,35 +2911,19 @@ impl FinalTrieLocator {
     for (&raw, (root, mult)) in &installed_addrs {
       let rec_bump = rec_ctor_bumps.get(&raw).copied().unwrap_or(0);
       let base_no_aux = 2u64 + rec_bump;
-      // Only consult `env.consts` / `env.models` for `aux_bump` when the
+      // Only consult `env.consts` for `aux_bump` when the
       // multiplicity sits right on the `base_no_aux + 1` boundary and the key
       // has a single direct `.aux` entry; otherwise `aux_bump ∈ {0, 1}` cannot
       // change `*mult > baseline`.
       let aux_bump = if *mult == base_no_aux + 1
         && direct_aux_installed.get(root).copied() == Some(1)
       {
-        let is_modeled = Address::from_slice(&raw).ok().is_some_and(|addr| {
-          let addr_modeled = |a: &Address| {
-            env.models.records.contains_key(a)
-              || env.models.payloads.get(a).is_some_and(|v| carries_model(v))
-              || env.models.deps.get(a).is_some_and(|v| !v.is_empty())
-          };
-          if addr_modeled(&addr) {
-            return true;
-          }
-          env.consts.get(&addr).and_then(|l| l.value().get().ok()).is_some_and(
-            |c| match &c.info {
-              ConstantInfo::IPrj(ip) => addr_modeled(&ip.block),
-              _ => false,
-            },
-          )
-        });
-        // For a non-modeled assumed 1-ctor structure (`IPrj`), `.projTable` is
+        // For an assumed 1-ctor structure (`IPrj`), `.projTable` is
         // the only direct `.aux` key `ClaimVerify` installs, contributing +1
         // lookup via `addedNoBackAuxOneIdx`. Suppress `aux_bump` for non-`IPrj`
         // constants present in `env` while preserving it for synthetic/empty envs.
-        let may_have_proj_table = !is_modeled
-          && Address::from_slice(&raw).ok().is_none_or(|addr| {
+        let may_have_proj_table =
+          Address::from_slice(&raw).ok().is_none_or(|addr| {
             env
               .consts
               .get(&addr)
@@ -2998,21 +2969,6 @@ impl FinalTrieLocator {
 
     let collector_consts =
       self.extract_pure_verify_collector_consts(field, queries, memory);
-    if !has_owned_indc
-      && collector_consts.iter().any(|raw| {
-        Address::from_slice(raw)
-          .ok()
-          .is_some_and(|a| !proj_defn_target_blocks(env, &a).is_empty())
-      })
-    {
-      for (&raw, (root, _)) in &installed_addrs {
-        if !demanded.contains(&raw) && overlay_demanded.contains(root) {
-          demanded.insert(raw);
-          overlay_hits += 1;
-        }
-      }
-    }
-    let demanded_raw = demanded.len();
     demanded.extend(collector_consts);
     if let Some(max_pct) = eager_keep_pct
       && installed_count > 0
@@ -3160,7 +3116,7 @@ fn compute_rec_ctor_bumps(
 // ============================================================================
 
 fn const_exists(env: &ixon::Env, addr: &Address) -> bool {
-  env.consts.contains_key(addr) || env.models.records.contains_key(addr)
+  env.consts.contains_key(addr)
 }
 
 fn expr_has_lits(
@@ -3302,7 +3258,7 @@ fn unwrap_share<'a>(
 }
 
 /// True iff an assumed 1-ctor inductive requires `FinalTrie` lookups during
-/// `ClaimVerify.buildAssumedMutsIndCis` (`piResultSortAssumed` on a
+/// `ClaimVerify.buildAssumedMutsIndCis` (`normAssumedIndType` on a
 /// `def`-hidden Pi/Sort return type, or `inferStructFieldSortsAssumed` on a
 /// zero-index `Prop`-sorted structure).
 fn indc_needs_env_lookup(constant: &Constant, ind: &Inductive) -> bool {
@@ -3438,9 +3394,8 @@ fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
 }
 
 /// If `d` is a safe projection definition `fun p⃗ self => .proj T i self`
-/// targeting a modeled 1-ctor zero-index structure block, return
-/// `(iprj_addr, target_blk)` (mirroring `ClaimVerify.wProjDefnTarget?` and
-/// `checkProjTargetAssumedModeledStore`).
+/// targeting a single-constructor structure without indices, retain the
+/// addresses consulted by `ClaimVerify.tryProjRewriteDefn`.
 fn proj_defn_target_of_def(
   env: &ixon::Env,
   constant: &Constant,
@@ -3469,11 +3424,6 @@ fn proj_defn_target_of_def(
     return None;
   };
   let blk = &ip.block;
-  let is_modeled = env.models.deps.get(blk).is_some_and(|v| !v.is_empty())
-    || env.models.payloads.get(blk).is_some_and(|v| carries_model(v));
-  if !is_modeled {
-    return None;
-  }
   let blk_c = env.consts.get(blk)?.value().get().ok()?;
   let ConstantInfo::Muts(ms) = &blk_c.info else {
     return None;
@@ -3493,22 +3443,15 @@ fn proj_defn_target_of_def(
   Some((iprj_addr.clone(), blk.clone()))
 }
 
-/// Return all `(iprj_addr, blk)` pairs for assumed/modeled structure blocks
-/// targeted by projection definitions in `addr` (singleton `Defn`, `DPrj`, or
-/// `Muts` definition block), mirroring
-/// `findAssumedModeledMajorsStore`.
-fn proj_defn_target_blocks(
+/// The projection targets of a singleton definition, a `DPrj`, or a
+/// definition block. These references are independent of model advice.
+fn proj_defn_target_blocks_of_const(
   env: &ixon::Env,
-  addr: &Address,
+  constant: &Constant,
 ) -> Vec<(Address, Address)> {
-  let Some(constant) =
-    env.consts.get(addr).and_then(|lazy| lazy.value().get().ok())
-  else {
-    return Vec::new();
-  };
   match &constant.info {
     ConstantInfo::Defn(d) => {
-      proj_defn_target_of_def(env, &constant, d).into_iter().collect()
+      proj_defn_target_of_def(env, constant, d).into_iter().collect()
     },
     ConstantInfo::DPrj(dp) => {
       let Some(blk_c) =
@@ -3530,7 +3473,7 @@ fn proj_defn_target_blocks(
       let mut out = Vec::new();
       for m in ms {
         if let MutConst::Defn(d) = m
-          && let Some(pair) = proj_defn_target_of_def(env, &constant, d)
+          && let Some(pair) = proj_defn_target_of_def(env, constant, d)
           && !out.contains(&pair)
         {
           out.push(pair);
@@ -3546,19 +3489,14 @@ fn proj_defn_target_blocks(
 /// planning (`inferFinal` / `whnfFinal` / `isDefEqFinal` / `annotateFinal` /
 /// `tryProjRewriteDefn`): direct `refs`, parent block `refs` and sibling
 /// projections for projections (`DPrj`/`IPrj`/`CPrj`/`RPrj`), member
-/// projections for `Muts`, literal implicit roles, `Quot -> Eq`, and modeled
-/// projection target blocks/deps.
+/// projections for `Muts`, literal implicit roles, `Quot -> Eq`, and projection targets.
 fn overlay_edges_of(
   env: &ixon::Env,
   roles: &RoleMaps,
   addr: &Address,
 ) -> Vec<[u8; 32]> {
   let mut out: Vec<[u8; 32]> = Vec::new();
-  let Some(constant) = env
-    .consts
-    .get(addr)
-    .and_then(|l| l.value().get().ok())
-    .or_else(|| env.models.records.get(addr).and_then(|l| l.get().ok()))
+  let Some(constant) = env.consts.get(addr).and_then(|l| l.value().get().ok())
   else {
     return out;
   };
@@ -3608,19 +3546,12 @@ fn overlay_edges_of(
   } else {
     collect_const_edges(addr, &constant, &mut out);
   }
-  for (iprj, blk) in proj_defn_target_blocks(env, addr) {
+  for (iprj, blk) in proj_defn_target_blocks_of_const(env, &constant) {
     if const_exists(env, &iprj) {
       out.push(*iprj.as_bytes());
     }
     if const_exists(env, &blk) {
       out.push(*blk.as_bytes());
-    }
-    if let Some(deps) = env.models.deps.get(&blk) {
-      for dep in deps {
-        if const_exists(env, dep) {
-          out.push(*dep.as_bytes());
-        }
-      }
     }
   }
   out
@@ -3668,18 +3599,19 @@ fn rec_major_block_of_rec(
 }
 
 /// For a standalone `Recr` or pure-recursor `Muts` block, return its major
-/// inductive block address (if any), mirroring `ClaimVerify`'s `D2′`
-/// promotion of the major block so `IxCK` kernel-checks the recursor.
-fn rec_major_block(env: &ixon::Env, addr: &Address) -> Option<Address> {
-  let constant = env.consts.get(addr)?.value().get().ok()?;
+/// inductive block address so its constructor dependencies remain available.
+fn rec_major_block_of_const(
+  env: &ixon::Env,
+  constant: &Constant,
+) -> Option<Address> {
   match &constant.info {
-    ConstantInfo::Recr(r) => rec_major_block_of_rec(env, &constant, r),
+    ConstantInfo::Recr(r) => rec_major_block_of_rec(env, constant, r),
     ConstantInfo::Muts(ms)
       if !ms.is_empty()
         && ms.iter().all(|m| matches!(m, MutConst::Recr(_))) =>
     {
       ms.iter().find_map(|m| match m {
-        MutConst::Recr(r) => rec_major_block_of_rec(env, &constant, r),
+        MutConst::Recr(r) => rec_major_block_of_rec(env, constant, r),
         _ => None,
       })
     },
@@ -3693,14 +3625,13 @@ struct ClosureMeta {
   closure_edges: Vec<Address>,
   walk_edges: Vec<Address>,
   is_recr_or_has_recr: bool,
-  is_modeled_indc: bool,
+  is_safe_inductive: bool,
   has_prop_struct_indc: bool,
   has_undecided_binders: bool,
   needs_unannot_fallback: bool,
   is_unfoldable_defn: bool,
   is_dprj: bool,
   is_rprj: bool,
-  is_model_record: bool,
   has_nat_lit: bool,
   has_str_lit: bool,
 }
@@ -3708,30 +3639,32 @@ struct ClosureMeta {
 fn extract_meta(
   addr: &Address,
   lazy: &LazyConstant,
-  is_model_record: bool,
-  is_modeled_indc: bool,
   want_full_edges: bool,
-) -> ClosureMeta {
-  let owner_block = check_block(addr, lazy).ok();
+) -> (ClosureMeta, Option<std::sync::Arc<Constant>>) {
   let Ok(constant) = lazy.get() else {
-    return ClosureMeta {
-      owner_block,
-      refs: Vec::new(),
-      closure_edges: Vec::new(),
-      walk_edges: Vec::new(),
-      is_recr_or_has_recr: false,
-      is_modeled_indc,
-      has_prop_struct_indc: false,
-      has_undecided_binders: false,
-      needs_unannot_fallback: false,
-      is_unfoldable_defn: false,
-      is_dprj: false,
-      is_rprj: false,
-      is_model_record,
-      has_nat_lit: false,
-      has_str_lit: false,
-    };
+    let owner_block = check_block(addr, lazy).ok();
+    return (
+      ClosureMeta {
+        owner_block,
+        refs: Vec::new(),
+        closure_edges: Vec::new(),
+        walk_edges: Vec::new(),
+        is_recr_or_has_recr: false,
+        is_safe_inductive: false,
+        has_prop_struct_indc: false,
+        has_undecided_binders: false,
+        needs_unannot_fallback: false,
+        is_unfoldable_defn: false,
+        is_dprj: false,
+        is_rprj: false,
+        has_nat_lit: false,
+        has_str_lit: false,
+      },
+      None,
+    );
   };
+  let owner_block =
+    Some(const_owner_block(&constant).cloned().unwrap_or_else(|| addr.clone()));
   let is_recr_or_has_recr = match &constant.info {
     ConstantInfo::Recr(_) => true,
     ConstantInfo::Muts(ms) => ms.iter().any(|m| matches!(m, MutConst::Recr(_))),
@@ -3759,7 +3692,7 @@ fn extract_meta(
   let is_rprj = matches!(&constant.info, ConstantInfo::RPrj(_));
   let mut closure_edges = Vec::new();
   let mut walk_edges = Vec::new();
-  let (has_nat_lit, has_str_lit) = if want_full_edges || is_model_record {
+  let (has_nat_lit, has_str_lit) = if want_full_edges {
     ixon::Env::closure_edges(addr, &constant, &mut closure_edges);
     ixon::shard_claim::walk_edges(&constant, &mut walk_edges);
     const_has_lits(&constant)
@@ -3768,7 +3701,6 @@ fn extract_meta(
   };
   let refs = if closure_edges.is_empty()
     && (is_recr_or_has_recr
-      || is_modeled_indc
       || has_prop_struct_indc
       || has_undecided_binders
       || needs_unannot_fallback
@@ -3784,47 +3716,35 @@ fn extract_meta(
   } else {
     Vec::new()
   };
-  ClosureMeta {
+  let meta = ClosureMeta {
     owner_block,
     refs,
     closure_edges,
     walk_edges,
     is_recr_or_has_recr,
-    is_modeled_indc,
+    is_safe_inductive: want_full_edges
+      && ixon::shard::is_safe_inductive_block(&constant),
     has_prop_struct_indc,
     has_undecided_binders,
     needs_unannot_fallback,
     is_unfoldable_defn,
     is_dprj,
     is_rprj,
-    is_model_record,
     has_nat_lit,
     has_str_lit,
-  }
+  };
+  (meta, Some(constant))
 }
 
 fn lookup_meta(
   env: &ixon::Env,
   addr: &Address,
   want_full_edges: bool,
-) -> Option<ClosureMeta> {
-  let is_modeled_indc =
-    env.models.payloads.get(addr).is_some_and(|v| carries_model(v))
-      || env.models.deps.get(addr).is_some_and(|v| !v.is_empty());
-  if let Some(lazy) = env.consts.get(addr) {
-    return Some(extract_meta(
-      addr,
-      lazy.value(),
-      false,
-      is_modeled_indc,
-      want_full_edges,
-    ));
-  }
+) -> Option<(ClosureMeta, Option<std::sync::Arc<Constant>>)> {
   env
-    .models
-    .records
+    .consts
     .get(addr)
-    .map(|lazy| extract_meta(addr, lazy, true, false, want_full_edges))
+    .map(|lazy| extract_meta(addr, lazy.value(), want_full_edges))
 }
 
 /// Pure structural closure of the compiled-demanded constant set `demanded`
@@ -3859,7 +3779,7 @@ fn close_compiled_demanded_with_overlay(
   let mut full_ref_roots: HashSet<[u8; 32]> =
     HashSet::with_capacity(owned.len());
   let mut native_major_roots: HashSet<[u8; 32]> = HashSet::new();
-  let mut model_roots: HashSet<[u8; 32]> = HashSet::new();
+  let mut recursors = None;
   let mut ev_roots: HashSet<[u8; 32]> = HashSet::new();
 
   for &raw in demanded {
@@ -3943,32 +3863,16 @@ fn close_compiled_demanded_with_overlay(
       let is_full_root = full_ref_roots.contains(&raw);
       let is_native_major = native_major_roots.contains(&raw);
       let is_ev_root = ev_roots.contains(&raw);
-      let is_model_root = model_roots.contains(&raw);
-      if (is_full_root || is_model_root || is_ev_root)
-        && let Some(deps) = env.models.deps.get(&addr)
-      {
-        for dep in deps {
-          if const_exists(env, dep) {
-            promote(
-              *dep.as_bytes(),
-              &mut model_roots,
-              &mut expanded,
-              &mut needed,
-              &mut queue,
-            );
-          }
-        }
-      }
+      let is_owned_class = is_full_root || is_ev_root;
       if let Some(&role) = roles.role_by_addr.get(&raw) {
-        let is_owned_node = is_full_root || is_ev_root || is_model_root;
-        let imp_roles = if is_owned_node {
+        let imp_roles = if is_owned_class {
           role_implicit_roles(role)
         } else {
           assumed_role_implicit_roles(role)
         };
         for &imp in imp_roles {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
-            if is_owned_node && !asm_set.contains(&imp_raw) {
+            if is_owned_class && !asm_set.contains(&imp_raw) {
               promote(
                 imp_raw,
                 &mut full_ref_roots,
@@ -3982,15 +3886,26 @@ fn close_compiled_demanded_with_overlay(
           }
         }
       }
-      let Some(meta) = lookup_meta(
-        env,
-        &addr,
-        is_full_root || is_native_major || is_ev_root || is_model_root,
-      ) else {
+      let Some((meta, constant)) =
+        lookup_meta(env, &addr, is_owned_class || is_native_major)
+      else {
         continue;
       };
-      let is_model = is_model_root || meta.is_model_record;
-      let is_owned_class = is_full_root || is_ev_root || is_model;
+      // Recursors reference their family, so the ordinary forward walk cannot
+      // discover the recursor records needed by an installed block.
+      if is_full_root && meta.is_safe_inductive {
+        let index =
+          recursors.get_or_insert_with(|| ixon::shard::RecursorIndex::of(env));
+        for rec in index.recursors(&addr) {
+          promote(
+            *rec.as_bytes(),
+            &mut full_ref_roots,
+            &mut expanded,
+            &mut needed,
+            &mut queue,
+          );
+        }
+      }
       let dprj_parent_unannot = meta.is_dprj
         && meta.owner_block.as_ref().is_some_and(|blk| {
           env
@@ -3999,23 +3914,15 @@ fn close_compiled_demanded_with_overlay(
             .and_then(|l| l.value().get().ok())
             .is_some_and(|c| const_has_undecided_or_unannot(&c))
         });
-      let proj_targets = proj_defn_target_blocks(env, &addr);
+      let proj_targets = constant
+        .as_deref()
+        .map_or_else(Vec::new, |c| proj_defn_target_blocks_of_const(env, c));
       if let Some(block) = &meta.owner_block {
         let block_raw = *block.as_bytes();
         if is_ev_root && (meta.is_dprj || meta.is_rprj) {
           promote(
             block_raw,
             &mut ev_roots,
-            &mut expanded,
-            &mut needed,
-            &mut queue,
-          );
-        } else if is_model
-          || (is_full_root && env.models.deps.contains_key(block))
-        {
-          promote(
-            block_raw,
-            &mut model_roots,
             &mut expanded,
             &mut needed,
             &mut queue,
@@ -4041,7 +3948,7 @@ fn close_compiled_demanded_with_overlay(
         if const_exists(env, target_blk) {
           promote(
             *target_blk.as_bytes(),
-            &mut model_roots,
+            &mut native_major_roots,
             &mut expanded,
             &mut needed,
             &mut queue,
@@ -4049,24 +3956,20 @@ fn close_compiled_demanded_with_overlay(
         }
       }
       if is_owned_class || is_native_major {
-        if (is_full_root || is_model)
+        if is_full_root
           && meta.is_recr_or_has_recr
-          && let Some(major_blk) = rec_major_block(env, &addr)
+          && let Some(major_blk) =
+            constant.as_deref().and_then(|c| rec_major_block_of_const(env, c))
           && const_exists(env, &major_blk)
         {
           let blk_raw = *major_blk.as_bytes();
-          let is_major_modeled = env.models.deps.contains_key(&major_blk)
-            || env
-              .models
-              .payloads
-              .get(&major_blk)
-              .is_some_and(|v| carries_model(v));
-          let target_set = if is_major_modeled {
-            &mut model_roots
-          } else {
-            &mut native_major_roots
-          };
-          promote(blk_raw, target_set, &mut expanded, &mut needed, &mut queue);
+          promote(
+            blk_raw,
+            &mut native_major_roots,
+            &mut expanded,
+            &mut needed,
+            &mut queue,
+          );
         }
         for &imp in lit_implicit_roles(meta.has_nat_lit, meta.has_str_lit) {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
@@ -4085,8 +3988,6 @@ fn close_compiled_demanded_with_overlay(
         }
         let abbrev_depth = if is_ev_root {
           16
-        } else if is_model {
-          4
         } else if meta.has_prop_struct_indc {
           2
         } else {
@@ -4095,17 +3996,7 @@ fn close_compiled_demanded_with_overlay(
         for edge in &meta.closure_edges {
           if const_exists(env, edge) {
             let e_raw = *edge.as_bytes();
-            if env.models.records.contains_key(edge) {
-              promote(
-                e_raw,
-                &mut model_roots,
-                &mut expanded,
-                &mut needed,
-                &mut queue,
-              );
-            } else {
-              push_needed(e_raw, &mut needed, &mut queue);
-            }
+            push_needed(e_raw, &mut needed, &mut queue);
             if abbrev_depth > 0 {
               push_defn(
                 e_raw,
@@ -4120,9 +4011,7 @@ fn close_compiled_demanded_with_overlay(
           for edge in &meta.walk_edges {
             if const_exists(env, edge) {
               let e_raw = *edge.as_bytes();
-              if !asm_set.contains(&e_raw)
-                && !env.models.records.contains_key(edge)
-              {
+              if !asm_set.contains(&e_raw) {
                 promote(
                   e_raw,
                   &mut full_ref_roots,
@@ -4155,7 +4044,7 @@ fn close_compiled_demanded_with_overlay(
             }
           }
         }
-      } else if meta.is_recr_or_has_recr || meta.is_modeled_indc {
+      } else if meta.is_recr_or_has_recr {
         for r in &meta.refs {
           if is_iprj_const(env, r) {
             push_needed(*r.as_bytes(), &mut needed, &mut queue);
@@ -4186,7 +4075,7 @@ fn close_compiled_demanded_with_overlay(
 
       // Overlay-guided Phase-1 planning closure: when an owned or assumed
       // constant in `needed` can query `acc.trie` (`!on_final`) during Phase-1
-      // planning (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
+      // planning (`inferStructFieldSortsAssumed`, `normAssumedIndType`,
       // `finalizeAssumedExpr`, `tryProjRewriteDefn`, or owned inductive
       // checking), traverse its dependency graph to arbitrary depth strictly
       // within `overlay_queried`. Since Wave 18 Stage 1 ignores untrusted
@@ -4220,7 +4109,7 @@ fn close_compiled_demanded_with_overlay(
     let Ok(addr) = Address::from_slice(&raw) else {
       continue;
     };
-    let Some(meta) = lookup_meta(env, &addr, false) else {
+    let Some((meta, _)) = lookup_meta(env, &addr, false) else {
       continue;
     };
     if meta.is_dprj || meta.is_rprj {
@@ -4255,7 +4144,7 @@ fn close_compiled_demanded_with_overlay(
 ///
 /// `--params-entry` later runs [`expand_params_filter`] on the returned
 /// allowlist, exposing additional Channel-2 constants (such as Wave 18 Finding
-/// 39's `c.refs` on 1-inductive `.muts` blocks, model payload witnesses,
+/// 39's `c.refs` on 1-inductive `.muts` blocks,
 /// implicit roles, and recursor major `IPrj`s). Any promoted constant that was
 /// also installed in Pass 1 (`is_installed`) flips `Store.absent` to `false` in
 /// the lean pass, causing `ClaimVerify` to install it and run Phase-1 planning
@@ -4298,72 +4187,6 @@ fn close_compiled_demanded_for_params(
       &seeds,
       Some(overlay_queried),
     );
-  }
-}
-
-/// Implicit prerequisite roles for a constant bound to `role`, mirroring
-/// `IxCCAiur.IxVM.ClaimVerify.roleImplicitRoles`.
-fn role_implicit_roles(role: Role) -> &'static [Role] {
-  match role {
-    Role::Quot => &[Role::Eq],
-    Role::QuotMk | Role::QuotLift | Role::QuotInd | Role::QuotSound => {
-      &[Role::Eq, Role::Quot]
-    },
-    Role::NatDiv | Role::NatMod => &[
-      Role::Nat,
-      Role::NatPred,
-      Role::NatSub,
-      Role::NatBle,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatGcd => &[
-      Role::Nat,
-      Role::NatBle,
-      Role::NatMod,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatLand | Role::NatLor | Role::NatXor => &[
-      Role::Nat,
-      Role::NatAdd,
-      Role::NatMul,
-      Role::NatSub,
-      Role::NatBle,
-      Role::NatDiv,
-      Role::NatMod,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatShiftLeft => &[
-      Role::Nat,
-      Role::NatSub,
-      Role::NatMul,
-      Role::NatBle,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatShiftRight => &[
-      Role::Nat,
-      Role::NatSub,
-      Role::NatBle,
-      Role::NatDiv,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::Propext => &[Role::Iff, Role::IffIntro, Role::IffRec, Role::Eq],
-    Role::Choice => &[Role::Nonempty, Role::NonemptyIntro, Role::NonemptyRec],
-    _ => &[],
   }
 }
 
@@ -4454,21 +4277,6 @@ fn assumed_role_implicit_roles(role: Role) -> &'static [Role] {
   }
 }
 
-fn read_addr32(buf: &mut &[u8]) -> Option<[u8; 32]> {
-  if buf.len() < 32 {
-    return None;
-  }
-  let mut out = [0u8; 32];
-  out.copy_from_slice(&buf[..32]);
-  *buf = &buf[32..];
-  Some(out)
-}
-
-fn read_tag0_usize(buf: &mut &[u8]) -> Option<usize> {
-  let tag = ixon::tag::TagN::get(0, buf).ok()?;
-  usize::try_from(tag.value).ok()
-}
-
 fn const_owner_block(c: &Constant) -> Option<&Address> {
   match &c.info {
     ConstantInfo::IPrj(p) => Some(&p.block),
@@ -4546,148 +4354,6 @@ fn rec_motive_or_major_iprj(
   extract_head_ref(dom.as_ref())
 }
 
-/// Walk a `PureVerify.walkModelDepPathStore` step list from `start_blk` on
-/// `env`, recording every visited constant into `out` and returning the final
-/// address when every step resolves.
-fn walk_model_dep_path(
-  env: &ixon::Env,
-  start_blk: &Address,
-  steps: &[usize],
-  out: &mut Vec<[u8; 32]>,
-) -> Option<Address> {
-  if steps.is_empty() {
-    return None;
-  }
-  let mut cur = start_blk.clone();
-  for &step in steps {
-    out.push(*cur.as_bytes());
-    let constant = env
-      .consts
-      .get(&cur)
-      .and_then(|l| l.value().get().ok())
-      .or_else(|| env.models.records.get(&cur).and_then(|l| l.get().ok()))?;
-    cur = if step == 0 {
-      const_owner_block(&constant)?.clone()
-    } else {
-      constant.refs.get(step - 1)?.clone()
-    };
-  }
-  out.push(*cur.as_bytes());
-  Some(cur)
-}
-
-/// Parse the channel-7 `ModelPayload` witness header (`recBlock`, `advice`,
-/// `witnesses`) mirroring `ClaimVerify.parseModelPayloadWitnessHead` and
-/// `PureVerify.verifyOneModelWitnessStore`, collecting every constant that
-/// `loadModelAdviceStore` / `verifyPromotedBlockStore` reads fail-closed from
-/// `s.consts`.
-fn collect_model_payload_witness_consts(
-  env: &ixon::Env,
-  blk: &Address,
-  payload: &[u8],
-  out: &mut Vec<[u8; 32]>,
-) {
-  let mut buf = payload;
-  let Some(rec_block) = read_addr32(&mut buf) else {
-    return;
-  };
-  out.push(rec_block);
-  let Some(n_adv) = read_tag0_usize(&mut buf) else {
-    return;
-  };
-  for _ in 0..n_adv {
-    let Some(adv) = read_addr32(&mut buf) else {
-      return;
-    };
-    out.push(adv);
-  }
-  let Some(n_wit) = read_tag0_usize(&mut buf) else {
-    return;
-  };
-  for _ in 0..n_wit {
-    let Some(x_raw) = read_addr32(&mut buf) else {
-      return;
-    };
-    let Some((&kind, rest)) = buf.split_first() else {
-      return;
-    };
-    buf = rest;
-    out.push(x_raw);
-    match kind {
-      0 => {},
-      1 | 2 => {
-        let Some(len) = read_tag0_usize(&mut buf) else {
-          return;
-        };
-        let mut steps = Vec::with_capacity(len.min(64));
-        for _ in 0..len {
-          let Some(s) = read_tag0_usize(&mut buf) else {
-            return;
-          };
-          steps.push(s);
-        }
-        let target = walk_model_dep_path(env, blk, &steps, out);
-        if let Ok(x_addr) = Address::from_slice(&x_raw)
-          && let Some(xc) =
-            env.consts.get(&x_addr).and_then(|l| l.value().get().ok()).or_else(
-              || env.models.records.get(&x_addr).and_then(|l| l.get().ok()),
-            )
-        {
-          if let Some(owner) = const_owner_block(&xc) {
-            out.push(*owner.as_bytes());
-          }
-          if kind == 2 {
-            match &xc.info {
-              ConstantInfo::Recr(r) => {
-                if let Some(iprj) = rec_motive_or_major_iprj(&xc, r) {
-                  out.push(*iprj.as_bytes());
-                }
-              },
-              ConstantInfo::RPrj(rp) if target.as_ref() != Some(&rp.block) => {
-                if let Some(rbc) = env
-                  .consts
-                  .get(&rp.block)
-                  .and_then(|l| l.value().get().ok())
-                  .or_else(|| {
-                    env.models.records.get(&rp.block).and_then(|l| l.get().ok())
-                  })
-                  && let ConstantInfo::Muts(rms) = &rbc.info
-                  && let Some(MutConst::Recr(r)) =
-                    usize::try_from(rp.idx).ok().and_then(|i| rms.get(i))
-                  && let Some(iprj) = rec_motive_or_major_iprj(&rbc, r)
-                {
-                  out.push(*iprj.as_bytes());
-                }
-              },
-              _ => {},
-            }
-          }
-        }
-      },
-      3 => {
-        let Some(len) = read_tag0_usize(&mut buf) else {
-          return;
-        };
-        let mut steps = Vec::with_capacity(len.min(64));
-        for _ in 0..len {
-          let Some(s) = read_tag0_usize(&mut buf) else {
-            return;
-          };
-          steps.push(s);
-        }
-        // Consume `idx` and `c1` fields of `ModelWitness.memberProj`.
-        if read_tag0_usize(&mut buf).is_none()
-          || read_tag0_usize(&mut buf).is_none()
-        {
-          return;
-        }
-        walk_model_dep_path(env, blk, &steps, out);
-      },
-      _ => return,
-    }
-  }
-}
-
 /// Expand a demanded constant allowlist `needed` for `--params-entry`
 /// (`ixvm.params.*`) binding to a closed `(consts, blobs)` pair matching
 /// `PureVerify`'s `VerifyParams` reads while preserving `Store.absent`
@@ -4696,16 +4362,14 @@ fn collect_model_payload_witness_consts(
 ///    `RPrj`/`DPrj` → `p.block`) so `PureVerify.loadBlockCachedStore` finds
 ///    every kept projection's parent block in `s.consts` (without adding
 ///    un-demanded sibling `.dPrj`s).
-/// 2. Transitively closes over `env.models.deps` and channel-7
-///    `env.models.payloads` (`recBlock`, `advice`, and all `ModelWitness`
-///    paths read by `verifyOneModelWitnessStore`), plus `.iPrj` refs of
-///    modeled 1-inductive blocks (`blockIsModeled`).
+/// 2. Retains potential nested-container references on single-inductive
+///    blocks, including definition aliases inspected by the reader.
 /// 3. Transitively closes over `role_implicit_roles`, `Nat` div/mod evidence
 ///    proofs (`ev_proofs_by_role`), literal implicit roles
 ///    (`lit_implicit_roles`), and major inductive `IPrj` refs of any kept
 ///    recursor (`Recr` / pure-recursor `Muts`).
 /// 4. Collects every channel-4 blob address referenced by `c.refs` of any
-///    kept constant (from `env.consts` or `env.models.records`).
+///    kept constant in `env.consts`.
 pub fn expand_params_filter(
   env: &ixon::Env,
   needed: HashSet<[u8; 32]>,
@@ -4721,35 +4385,10 @@ pub fn expand_params_filter_with_roles(
 ) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
   let mut queue: Vec<[u8; 32]> = needed.iter().copied().collect();
   let mut blobs: HashSet<[u8; 32]> = HashSet::new();
-  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
   while let Some(raw) = queue.pop() {
     let Ok(addr) = Address::from_slice(&raw) else {
       continue;
     };
-    let mut is_modeled_blk = false;
-    if let Some(deps) = env.models.deps.get(&addr) {
-      if !deps.is_empty() {
-        is_modeled_blk = true;
-      }
-      for dep in deps {
-        let dep_raw = *dep.as_bytes();
-        if needed.insert(dep_raw) {
-          queue.push(dep_raw);
-        }
-      }
-    }
-    if let Some(payload) = env.models.payloads.get(&addr)
-      && carries_model(payload)
-    {
-      is_modeled_blk = true;
-      wit_buf.clear();
-      collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
-      for w_raw in wit_buf.drain(..) {
-        if needed.insert(w_raw) {
-          queue.push(w_raw);
-        }
-      }
-    }
     if let Some(&role) = roles.role_by_addr.get(&raw) {
       for &imp in
         role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
@@ -4770,11 +4409,7 @@ pub fn expand_params_filter_with_roles(
         }
       }
     }
-    let constant = env
-      .consts
-      .get(&addr)
-      .and_then(|l| l.value().get().ok())
-      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+    let constant = env.consts.get(&addr).and_then(|l| l.value().get().ok());
     let Some(c) = constant else {
       continue;
     };
@@ -4813,9 +4448,8 @@ pub fn expand_params_filter_with_roles(
         }
       },
       ConstantInfo::Muts(ms)
-        if is_modeled_blk
-          || ms.iter().filter(|m| matches!(m, MutConst::Indc(_))).count()
-            == 1 =>
+        if ms.iter().filter(|m| matches!(m, MutConst::Indc(_))).count()
+          == 1 =>
       {
         // Wave 18 Finding 39: every 1-inductive `.muts` block runs
         // `collectNestedContainerRefs` + fail-closed `preloadBlockRefsStore`
@@ -4832,7 +4466,7 @@ pub fn expand_params_filter_with_roles(
       },
       _ => {},
     }
-    for (iprj, blk) in proj_defn_target_blocks(env, &addr) {
+    for (iprj, blk) in proj_defn_target_blocks_of_const(env, &c) {
       if const_exists(env, &iprj) {
         let iprj_raw = *iprj.as_bytes();
         if needed.insert(iprj_raw) {
@@ -4855,7 +4489,7 @@ pub fn expand_params_filter_with_roles(
       }
     }
     for r in &c.refs {
-      if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+      if env.blobs.contains_key(r) {
         blobs.insert(*r.as_bytes());
       }
     }
@@ -4868,8 +4502,7 @@ pub fn expand_params_filter_with_roles(
 /// or unused `primitive_addresses`).
 ///
 /// Mirrors `PureVerify.collectStoreFuel`: follows `Env::closure_edges`,
-/// `env.models.deps` / `env.models.records`, literal implicit roles, role
-/// prerequisite roles (`ClaimVerify.roleImplicitRoles`), and `Nat` div/mod
+/// literal implicit roles, role prerequisites (`ClaimVerify.roleImplicitRoles`), and `Nat` div/mod
 /// evidence proofs (`ClaimVerify.evProofAddrsForDivMod`). Every safe
 /// inductive block reached also brings its recursor records
 /// ([`ixon::shard::RecursorIndex`]), which no reference leads to, walked the
@@ -4888,32 +4521,11 @@ pub fn pure_verify_static_scope(
     }
   }
   let mut edges: Vec<Address> = Vec::new();
-  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
   let mut ind_blocks: Vec<Address> = Vec::new();
   let mut recursors: Option<std::sync::Arc<ixon::shard::RecursorIndex>> = None;
   loop {
     while let Some(addr) = queue.pop() {
       let raw = *addr.as_bytes();
-      if let Some(deps) = env.models.deps.get(&addr) {
-        for dep in deps {
-          if consts.insert(*dep.as_bytes()) {
-            queue.push(dep.clone());
-          }
-        }
-      }
-      if let Some(payload) = env.models.payloads.get(&addr)
-        && carries_model(payload)
-      {
-        wit_buf.clear();
-        collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
-        for w_raw in wit_buf.drain(..) {
-          if consts.insert(w_raw)
-            && let Ok(w_addr) = Address::from_slice(&w_raw)
-          {
-            queue.push(w_addr);
-          }
-        }
-      }
       if let Some(&role) = roles.role_by_addr.get(&raw) {
         for &imp in
           role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
@@ -4937,11 +4549,7 @@ pub fn pure_verify_static_scope(
           }
         }
       }
-      let constant = env
-        .consts
-        .get(&addr)
-        .and_then(|l| l.value().get().ok())
-        .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+      let constant = env.consts.get(&addr).and_then(|l| l.value().get().ok());
       let Some(c) = constant else {
         continue;
       };
@@ -4949,7 +4557,7 @@ pub fn pure_verify_static_scope(
         ind_blocks.push(addr.clone());
       }
       for r in &c.refs {
-        if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+        if env.blobs.contains_key(r) {
           blobs.insert(*r.as_bytes());
         }
       }
@@ -5056,8 +4664,7 @@ fn collect_expr_used_refs_and_lits(
 /// types (`d.typ`) — never proof terms (`d.value`) — for assumed `Theorem` and
 /// `Opaque` constants, and only the projected member of an assumed `DPrj` block.
 ///
-/// Owned constants, `Nat` div/mod evidence proofs, modeled blocks, and all
-/// `env.models` advice/witness targets are still walked in full (`closure_edges`),
+/// Owned constants and `Nat` div/mod evidence proofs are walked in full (`closure_edges`),
 /// giving a sound upper bound on every constant/blob `PureVerify` can read while
 /// preventing assumed theorem proof-term cones from bloating `VerifyParams`,
 /// `p.index`, and `effective_scope` on deep shards. Every owned safe inductive
@@ -5113,7 +4720,6 @@ pub fn pure_verify_shard_static_scope(
   }
 
   let mut edges: Vec<Address> = Vec::new();
-  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
   let mut ref_idxs: Vec<usize> = Vec::new();
   let mut rec_idxs: Vec<u64> = Vec::new();
   let owned_set: FxHashSet<[u8; 32]> =
@@ -5123,51 +4729,9 @@ pub fn pure_verify_shard_static_scope(
   loop {
     while let Some((addr, mut is_full)) = queue.pop() {
       let raw = *addr.as_bytes();
-      if !is_full
-        && (ev_proofs.contains(&raw) || env.models.records.contains_key(&addr))
-      {
+      if !is_full && ev_proofs.contains(&raw) {
         full_walk.insert(raw);
         is_full = true;
-      }
-      if let Some(deps) = env.models.deps.get(&addr) {
-        if !deps.is_empty() && !is_full {
-          full_walk.insert(raw);
-          is_full = true;
-        }
-        for dep in deps {
-          enqueue(
-            dep.clone(),
-            true,
-            &mut consts,
-            &mut visited_assumed,
-            &mut full_walk,
-            &mut queue,
-          );
-        }
-      }
-      if let Some(payload) = env.models.payloads.get(&addr)
-        && carries_model(payload)
-      {
-        if !is_full {
-          full_walk.insert(raw);
-          is_full = true;
-        }
-        wit_buf.clear();
-        collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
-        for w_raw in wit_buf.drain(..) {
-          if let Ok(w_addr) = Address::from_slice(&w_raw) {
-            enqueue(
-              w_addr,
-              true,
-              &mut consts,
-              &mut visited_assumed,
-              &mut full_walk,
-              &mut queue,
-            );
-          } else {
-            consts.insert(w_raw);
-          }
-        }
       }
       if let Some(&role) = roles.role_by_addr.get(&raw) {
         for &imp in
@@ -5205,11 +4769,7 @@ pub fn pure_verify_shard_static_scope(
           }
         }
       }
-      let constant = env
-        .consts
-        .get(&addr)
-        .and_then(|l| l.value().get().ok())
-        .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+      let constant = env.consts.get(&addr).and_then(|l| l.value().get().ok());
       let Some(c) = constant else {
         continue;
       };
@@ -5219,7 +4779,7 @@ pub fn pure_verify_shard_static_scope(
 
       if is_full {
         for r in &c.refs {
-          if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+          if env.blobs.contains_key(r) {
             blobs.insert(*r.as_bytes());
           }
         }
@@ -5241,10 +4801,9 @@ pub fn pure_verify_shard_static_scope(
         edges.clear();
         ixon::Env::closure_edges(&addr, &c, &mut edges);
         for e in edges.drain(..) {
-          let child_full = env.models.records.contains_key(&e);
           enqueue(
             e,
-            child_full,
+            false,
             &mut consts,
             &mut visited_assumed,
             &mut full_walk,
@@ -5283,13 +4842,12 @@ pub fn pure_verify_shard_static_scope(
           }
           for idx in ref_idxs.drain(..) {
             if let Some(r) = c.refs.get(idx) {
-              if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+              if env.blobs.contains_key(r) {
                 blobs.insert(*r.as_bytes());
               } else {
-                let child_full = env.models.records.contains_key(r);
                 enqueue(
                   r.clone(),
-                  child_full,
+                  false,
                   &mut consts,
                   &mut visited_assumed,
                   &mut full_walk,
@@ -5302,24 +4860,7 @@ pub fn pure_verify_shard_static_scope(
         ConstantInfo::DPrj(dp) => {
           let block_raw = *dp.block.as_bytes();
           consts.insert(block_raw);
-          let block_modeled =
-            env.models.payloads.get(&dp.block).is_some_and(|p| carries_model(p))
-              || env.models.deps.get(&dp.block).is_some_and(|d| !d.is_empty());
-          if block_modeled {
-            enqueue(
-              dp.block.clone(),
-              true,
-              &mut consts,
-              &mut visited_assumed,
-              &mut full_walk,
-              &mut queue,
-            );
-            continue;
-          }
-          let blk_const =
-            env.consts.get(&dp.block).and_then(|l| l.value().get().ok()).or_else(
-              || env.models.records.get(&dp.block).and_then(|l| l.get().ok()),
-            );
+          let blk_const = env.consts.get(&dp.block).and_then(|l| l.value().get().ok());
           if let Some(blk) = blk_const
             && let ConstantInfo::Muts(ms) = &blk.info
             && let Ok(member_idx) = usize::try_from(dp.idx)
@@ -5354,13 +4895,12 @@ pub fn pure_verify_shard_static_scope(
             }
             for idx in ref_idxs.drain(..) {
               if let Some(r) = blk.refs.get(idx) {
-                if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+                if env.blobs.contains_key(r) {
                   blobs.insert(*r.as_bytes());
                 } else {
-                  let child_full = env.models.records.contains_key(r);
                   enqueue(
                     r.clone(),
-                    child_full,
+                    false,
                     &mut consts,
                     &mut visited_assumed,
                     &mut full_walk,
@@ -5430,13 +4970,12 @@ pub fn pure_verify_shard_static_scope(
           }
           for idx in ref_idxs.drain(..) {
             if let Some(r) = c.refs.get(idx) {
-              if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+              if env.blobs.contains_key(r) {
                 blobs.insert(*r.as_bytes());
               } else {
-                let child_full = env.models.records.contains_key(r);
                 enqueue(
                   r.clone(),
-                  child_full,
+                  false,
                   &mut consts,
                   &mut visited_assumed,
                   &mut full_walk,
@@ -5459,7 +4998,7 @@ pub fn pure_verify_shard_static_scope(
         },
         _ => {
           for r in &c.refs {
-            if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+            if env.blobs.contains_key(r) {
               blobs.insert(*r.as_bytes());
             }
           }
@@ -5481,10 +5020,9 @@ pub fn pure_verify_shard_static_scope(
           edges.clear();
           ixon::Env::closure_edges(&addr, &c, &mut edges);
           for e in edges.drain(..) {
-            let child_full = env.models.records.contains_key(&e);
             enqueue(
               e,
-              child_full,
+              false,
               &mut consts,
               &mut visited_assumed,
               &mut full_walk,
@@ -5533,11 +5071,12 @@ mod tests {
   /// - `Prog::f4` = `KeyTrie.find?(t: D_KTrie, k: &D_Key) -> D_Opt` (fn 4)
   /// - `Prog::f5` = `splitRadix6Fast(w: Field) -> Field` (fn 5, decoy caller of byte_crumbs4)
   /// - `IxVM::verify_claim` (fn 6): constructs two 32-byte addresses (`addr_used`,
-  ///   `addr_unused`), one role (shuffled enum tag `5` -> `Role::NatAdd` = idx 42),
+  ///   `addr_unused`), one role (shuffled enum tag `5`),
   ///   and one `.aux(addr_aux_base, d)` key; calls `KeyTrie.find?` 3x on `addr_used`,
-  ///   2x on `addr_unused`, 3x on `Role::NatAdd`, 2x on `addr_aux_base` + 3x on
+  ///   2x on `addr_unused`, 3x on the role, 2x on `addr_aux_base` + 3x on
   ///   `.aux(addr_aux_base, 0)`.
   fn synthetic_key_trie_program(
+    role: Role,
     addr_used: [u8; 32],
     addr_unused: [u8; 32],
     addr_aux_base: [u8; 32],
@@ -5680,7 +5219,7 @@ mod tests {
     };
 
     // fn 4: KeyTrie.find?(t: D_KTrie [r0=atrie, r1=rtrie], k: &D_Key [r2]) -> D_Opt [r10, r11]
-    // Dispatches to RoleTrie.findGo (for Role tag=0 with shuffled idx=42) or
+    // Dispatches to RoleTrie.findGo (for Role tag=0) or
     // AddrTrie.findGo (for Id/Aux), returning D_Opt::Some(1) = [1, 1].
     let f4 = Function {
       name: "Prog::f4".into(),
@@ -5696,8 +5235,8 @@ mod tests {
         },
         // PC 1: Branch on tag == 0 (Role) else PC 5
         Instruction::Branch { tests: vec![(3, 0)], otherwise: 5 },
-        // PC 2..4: Role arm: call RoleTrie.findGo(42, r4, r1)
-        Instruction::Literal { dest: 6, value: 42 },
+        // PC 2..4: Role arm: call RoleTrie.findGo at the wire index.
+        Instruction::Literal { dest: 6, value: u64::from(role.index()) },
         Instruction::Call { function: 3, args: vec![6, 4, 1], dest: vec![7] },
         Instruction::Jump { target: 8 },
         // PC 5..7: Non-role arm: build dummy cur & call AddrTrie.findGo(cur, r4, r0)
@@ -5828,7 +5367,7 @@ mod tests {
     // Perform KeyTrie.find? calls:
     // - k_used: 3x (demanded!)
     // - k_unused: 2x (baseline only -> skipped!)
-    // - k_role: 3x (demanded Role::NatAdd = idx 42!)
+    // - k_role: 3x (demanded!)
     // - k_aux_base: 2x, k_aux: 3x (aux demanded -> promotes addr_aux_base!)
     let mut call_find = |k_reg: usize, times: usize| {
       for _ in 0..times {
@@ -5910,8 +5449,12 @@ mod tests {
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(129));
     let addr_role_nat_add: [u8; 32] = [0xAA; 32];
 
-    let program =
-      synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
+    let program = synthetic_key_trie_program(
+      Role::NatAdd,
+      addr_used,
+      addr_unused,
+      addr_aux_base,
+    );
     let locator = FinalTrieLocator::locate(&program)
       .expect("locator must find KeyTrie.find? and RoleTrie.findGo");
     assert_eq!(locator.handle_count(), 1);
@@ -5947,6 +5490,27 @@ mod tests {
       extracted.needed.contains(&addr_aux_base),
       "3x Aux key must promote its base address"
     );
+  }
+
+  #[test]
+  fn locator_retains_demanded_wrapper_roles() {
+    for role in [Role::OutParam, Role::OptParam, Role::AutoParam] {
+      let program = synthetic_key_trie_program(role, [1; 32], [2; 32], [3; 32]);
+      let locator = FinalTrieLocator::locate(&program).unwrap();
+      let record = program.execute("IxVM::verify_claim", vec![]).unwrap();
+      let addr = [role.index(); 32];
+      let mut roles = RoleMaps::default();
+      roles.addr_by_role.insert(role, addr);
+      roles.role_by_addr.insert(addr, role);
+      let extracted = locator.extract_needed_assumed(
+        program.field(),
+        &ixon::Env::default(),
+        &roles,
+        &[],
+        &record,
+      );
+      assert!(extracted.needed.contains(&addr), "missing {role:?}");
+    }
   }
 
   #[test]
@@ -6675,7 +6239,7 @@ mod tests {
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(41));
     let addr_aux_base: [u8; 32] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(81));
-    let addr_empty_payload: [u8; 32] =
+    let addr_with_payload: [u8; 32] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(121));
     let addr_unit_only: [u8; 32] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(161));
@@ -6732,14 +6296,14 @@ mod tests {
     let a_unused = store_addr(addr_unused, &mut code, &mut next_reg);
     let a_aux_base = store_addr(addr_aux_base, &mut code, &mut next_reg);
     let a_empty_payload =
-      store_addr(addr_empty_payload, &mut code, &mut next_reg);
+      store_addr(addr_with_payload, &mut code, &mut next_reg);
     let a_unit_only = store_addr(addr_unit_only, &mut code, &mut next_reg);
 
     let k_split = alloc(&mut next_reg);
     let k_unused = alloc(&mut next_reg);
     let k_aux_base = alloc(&mut next_reg);
     let k_aux = alloc(&mut next_reg);
-    let k_empty_payload = alloc(&mut next_reg);
+    let k_with_payload = alloc(&mut next_reg);
     let k_aux_empty = alloc(&mut next_reg);
     let k_unit_only = alloc(&mut next_reg);
     code.push(Instruction::Store {
@@ -6765,11 +6329,11 @@ mod tests {
     code.push(Instruction::Store {
       r#type: ty_key.clone(),
       value: vec![r_zero, a_empty_payload, r_zero],
-      dest: k_empty_payload,
+      dest: k_with_payload,
     });
     code.push(Instruction::Store {
       r#type: ty_key.clone(),
-      value: vec![r_two, k_empty_payload, r_seven],
+      value: vec![r_two, k_with_payload, r_seven],
       dest: k_aux_empty,
     });
     code.push(Instruction::Store {
@@ -6830,13 +6394,13 @@ mod tests {
       2,
     );
     call_find(&mut code, &mut next_reg, 7, &[r_rtrie, r_atrie, k_aux], 2, 1);
-    // Non-modeled struct with empty `models.payloads` entry: 1 direct aux ->
-    // baseline = 2 + 1 = 3, so 3x base + 2x aux must stay pruned!
+    // One direct auxiliary entry contributes a lookup even if the shared
+    // environment carries a payload for the handwritten backend.
     call_find(
       &mut code,
       &mut next_reg,
       4,
-      &[r_zero, r_rtrie, r_atrie, k_empty_payload],
+      &[r_zero, r_rtrie, r_atrie, k_with_payload],
       2,
       3,
     );
@@ -6900,7 +6464,7 @@ mod tests {
     let mut models = ixon::model_advice::ModelAdvice::default();
     models
       .payloads
-      .insert(Address::from_slice(&addr_empty_payload).unwrap(), Vec::new());
+      .insert(Address::from_slice(&addr_with_payload).unwrap(), vec![1; 40]);
     env.models = std::sync::Arc::new(models);
 
     let extracted = locator.extract_needed_assumed(
@@ -6922,8 +6486,8 @@ mod tests {
     );
     assert!(!extracted.needed.contains(&addr_unused));
     assert!(
-      !extracted.needed.contains(&addr_empty_payload),
-      "empty models.payloads entry must not suppress aux_bump"
+      !extracted.needed.contains(&addr_with_payload),
+      "IxVM-A advice must not suppress aux_bump"
     );
     assert!(
       !extracted.needed.contains(&addr_unit_only),
@@ -6955,8 +6519,12 @@ mod tests {
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(129));
     let addr_role_nat_add: [u8; 32] = [0xAA; 32];
 
-    let program =
-      synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
+    let program = synthetic_key_trie_program(
+      Role::NatAdd,
+      addr_used,
+      addr_unused,
+      addr_aux_base,
+    );
     let locator = FinalTrieLocator::locate(&program).expect("locator");
     let hints = program.prepare_hints(&[]).unwrap();
 
@@ -7533,14 +7101,14 @@ mod tests {
   }
 
   #[test]
-  fn owned_proj_defn_promotes_assumed_modeled_structure_block() {
+  fn owned_proj_defn_keeps_structure_dependencies() {
     use ixon::{
       Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
       Definition, Expr, FieldModes, Inductive, InductiveProj, MutConst, Univ,
     };
     use std::sync::Arc;
 
-    let mut env = ixon::Env::default();
+    let env = ixon::Env::default();
     let dep_addr = Address::from_slice(&[0x61u8; 32]).unwrap();
     let blk_addr = Address::from_slice(&[0x62u8; 32]).unwrap();
     let iprj_addr = Address::from_slice(&[0x63u8; 32]).unwrap();
@@ -7617,9 +7185,6 @@ mod tests {
         vec![Arc::new(Univ::Zero)],
       ),
     );
-    let mut models = ixon::model_advice::ModelAdvice::default();
-    models.payloads.insert(blk_addr.clone(), vec![1u8]);
-    env.models = Arc::new(models);
 
     let needed = close_compiled_demanded(
       &env,
@@ -7631,12 +7196,12 @@ mod tests {
     assert!(needed.contains(blk_addr.as_bytes()));
     assert!(
       needed.contains(dep_addr.as_bytes()),
-      "assumed modeled structure block and its deps must be promoted when an owned projection defn targets it"
+      "structure dependencies must be retained when an owned projection defn targets it"
     );
   }
 
   #[test]
-  fn assumed_proj_defn_promotes_assumed_modeled_structure_block() {
+  fn assumed_proj_defn_keeps_structure_dependencies() {
     use ixon::{
       Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
       Definition, DefinitionProj, Expr, FieldModes, Inductive, InductiveProj,
@@ -7644,7 +7209,7 @@ mod tests {
     };
     use std::sync::Arc;
 
-    let mut env = ixon::Env::default();
+    let env = ixon::Env::default();
     let dep_addr = Address::from_slice(&[0x71u8; 32]).unwrap();
     let blk_addr = Address::from_slice(&[0x72u8; 32]).unwrap();
     let iprj_addr = Address::from_slice(&[0x73u8; 32]).unwrap();
@@ -7779,9 +7344,6 @@ mod tests {
         vec![Arc::new(Univ::Zero)],
       ),
     );
-    let mut models = ixon::model_advice::ModelAdvice::default();
-    models.payloads.insert(blk_addr.clone(), vec![1u8]);
-    env.models = Arc::new(models);
 
     let needed_defn = close_compiled_demanded(
       &env,
@@ -7794,7 +7356,7 @@ mod tests {
     assert!(needed_defn.contains(blk_addr.as_bytes()));
     assert!(
       needed_defn.contains(dep_addr.as_bytes()),
-      "assumed modeled structure block and its deps must be promoted when an assumed projection defn targets it"
+      "structure dependencies must be retained when an assumed projection defn targets it"
     );
 
     let needed_dprj = close_compiled_demanded(
@@ -7808,7 +7370,7 @@ mod tests {
     assert!(needed_dprj.contains(blk_addr.as_bytes()));
     assert!(
       needed_dprj.contains(dep_addr.as_bytes()),
-      "assumed modeled structure block and its deps must be promoted when an assumed DPrj projection targets it"
+      "structure dependencies must be retained when an assumed DPrj projection targets it"
     );
   }
 
@@ -8081,7 +7643,9 @@ mod tests {
     let owned =
       [root.clone(), block, projection, unsafe_block, unsafe_projection];
     let (shard, _) = pure_verify_shard_static_scope(&env, &roles, &owned);
-    for consts in [&full, &shard] {
+    let demanded =
+      close_compiled_demanded(&env, &roles, &owned, &HashSet::new());
+    for consts in [&full, &shard, &demanded] {
       assert!(consts.contains(recursor.as_bytes()));
       assert!(consts.contains(rec_dep.as_bytes()));
       assert!(!consts.contains(unsafe_recursor.as_bytes()));
@@ -8233,18 +7797,23 @@ mod tests {
     // Collector-only addresses never queried in `KeyTrie.find?`:
     let addr_preload_ind: [u8; 32] = [0xA1; 32];
     let addr_ev_parent: [u8; 32] = [0xA2; 32];
-    let addr_wit_leaf: [u8; 32] = [0xB1; 32];
-    let addr_wit_bucket: [u8; 32] = [0xB2; 32];
+    let addr_ind_leaf: [u8; 32] = [0xB1; 32];
+    let addr_ind_bucket: [u8; 32] = [0xB2; 32];
     let addr_preload_blk: [u8; 32] = [0xC1; 32];
+    let addr_filtered: [u8; 32] = [0xC2; 32];
 
     // Extend the synthetic KeyTrie program with PureVerify's `Store`,
     // `LoadedEnv`, `ConstTrie` (leaf + branch + bucket with shuffled tags),
     // and the 3 self-recursive collector loops:
     //   - collectOwnedSetEnvStoreFuel -> Option (AddrNatTrie × LoadedEnv)
-    //   - verifyModelWitnessesStore   -> Option (AddrNatTrie × ConstTrie)
-    //   - preloadBlockRefsStore       -> LoadedEnv
-    let base_checked =
-      synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
+    //   - preloadIndRefsStore          -> Option LoadedEnv
+    //   - preloadBlockRefsStore        -> Option LoadedEnv
+    let base_checked = synthetic_key_trie_program(
+      Role::NatAdd,
+      addr_used,
+      addr_unused,
+      addr_aux_base,
+    );
     let mut prog = base_checked.program().clone();
 
     let ty_dw = Type::Enum { name: "D_DigestWords".into() };
@@ -8262,6 +7831,10 @@ mod tests {
     let ty_an_bucket_ptr = Type::Ptr { target: Box::new(ty_an_bucket.clone()) };
     let ty_an_trie = Type::Enum { name: "D_ANTrie".into() };
     let ty_an_trie_ptr = Type::Ptr { target: Box::new(ty_an_trie.clone()) };
+    let ty_ad_bucket = Type::Enum { name: "D_ADBucket".into() };
+    let ty_ad_bucket_ptr = Type::Ptr { target: Box::new(ty_ad_bucket.clone()) };
+    let ty_ad_trie = Type::Enum { name: "D_ADTrie".into() };
+    let ty_ad_trie_ptr = Type::Ptr { target: Box::new(ty_ad_trie.clone()) };
     let ty_store = Type::Enum { name: "D_Store".into() };
     let ty_store_ptr = Type::Ptr { target: Box::new(ty_store.clone()) };
     let ty_lc = Type::Enum { name: "D_LoadedConst".into() };
@@ -8278,9 +7851,7 @@ mod tests {
     let ty_pair_env = Type::Enum { name: "D_PairEnv".into() };
     let ty_pair_env_ptr = Type::Ptr { target: Box::new(ty_pair_env.clone()) };
     let ty_opt_env = Type::Enum { name: "D_OptPairEnv".into() };
-    let ty_pair_ct = Type::Enum { name: "D_PairCT".into() };
-    let ty_pair_ct_ptr = Type::Ptr { target: Box::new(ty_pair_ct.clone()) };
-    let ty_opt_ct = Type::Enum { name: "D_OptPairCT".into() };
+    let ty_opt_loaded = Type::Enum { name: "D_OptLoaded".into() };
 
     prog.enums.extend([
       Enum {
@@ -8382,6 +7953,38 @@ mod tests {
         ],
       },
       Enum {
+        name: "D_ADBucket".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![
+              ty_dw_ptr.clone(),
+              ty_dw_ptr.clone(),
+              ty_ad_bucket_ptr.clone(),
+            ],
+          },
+        ],
+      },
+      Enum {
+        name: "D_ADTrie".into(),
+        constructors: vec![
+          Constructor { name: "Empty".into(), fields: vec![] },
+          Constructor {
+            name: "Leaf".into(),
+            fields: vec![ty_dw_ptr.clone(), ty_dw_ptr.clone()],
+          },
+          Constructor {
+            name: "Branch".into(),
+            fields: vec![ty_ad_trie_ptr.clone(); 4],
+          },
+          Constructor {
+            name: "Bucket".into(),
+            fields: vec![ty_ad_bucket_ptr.clone()],
+          },
+        ],
+      },
+      Enum {
         name: "D_Store".into(),
         constructors: vec![Constructor {
           name: "Mk".into(),
@@ -8391,7 +7994,7 @@ mod tests {
             ty_blob_trie_ptr.clone(),
             ty_blob_trie_ptr.clone(),
             ty_blob_trie_ptr.clone(),
-            ty_blob_trie_ptr.clone(),
+            ty_ad_trie_ptr.clone(),
             ty_an_trie_ptr.clone(),
           ],
         }],
@@ -8459,11 +8062,11 @@ mod tests {
           fields: vec![
             ty_c_trie_ptr.clone(),
             ty_blob_trie_ptr.clone(),
-            ty_an_trie_ptr.clone(),
-            ty_an_trie_ptr.clone(),
+            Type::Field,
             ty_an_trie_ptr.clone(),
             ty_dw_list_ptr.clone(),
-            Type::Field,
+            ty_an_trie_ptr.clone(),
+            ty_ad_trie_ptr.clone(),
           ],
         }],
       },
@@ -8485,26 +8088,19 @@ mod tests {
         ],
       },
       Enum {
-        name: "D_PairCT".into(),
-        constructors: vec![Constructor {
-          name: "Mk".into(),
-          fields: vec![ty_an_trie_ptr.clone(), ty_c_trie_ptr.clone()],
-        }],
-      },
-      Enum {
-        name: "D_OptPairCT".into(),
+        name: "D_OptLoaded".into(),
         constructors: vec![
-          Constructor { name: "None".into(), fields: vec![] },
           Constructor {
             name: "Some".into(),
-            fields: vec![ty_pair_ct_ptr.clone()],
+            fields: vec![ty_loaded_env_ptr.clone()],
           },
+          Constructor { name: "None".into(), fields: vec![] },
         ],
       },
     ]);
 
     let collect_owned_idx = prog.functions.len();
-    let verify_wit_idx = collect_owned_idx + 1;
+    let preload_ind_idx = collect_owned_idx + 1;
     let preload_blk_idx = collect_owned_idx + 2;
     let params_marker_idx = collect_owned_idx + 3;
 
@@ -8536,35 +8132,31 @@ mod tests {
       ],
     });
 
-    // Self-recursive `verifyModelWitnessesStore(s, an, ct) -> OptPairCT`
+    // A filtered preload only retains the resulting environment. The
+    // unfiltered input can include constants never queried by the checker.
     prog.functions.push(Function {
-      name: "Prog::pv_verify_wit".into(),
+      name: "Prog::pv_preload_ind".into(),
       params: vec![
         ty_store_ptr.clone(),
+        Type::Field,
         ty_an_trie_ptr.clone(),
-        ty_c_trie_ptr.clone(),
+        ty_dw_list_ptr.clone(),
+        ty_loaded_env_ptr.clone(),
       ],
-      result: ty_opt_ct.clone(),
+      result: ty_opt_loaded.clone(),
       registers: 8,
       code: vec![
-        Instruction::Literal { dest: 3, value: 0 },
-        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Literal { dest: 5, value: 0 },
+        Instruction::Branch { tests: vec![(5, 1)], otherwise: 3 },
         Instruction::Call {
-          function: verify_wit_idx,
-          args: vec![0, 1, 2],
-          dest: vec![4, 5],
+          function: preload_ind_idx,
+          args: vec![0, 1, 2, 3, 4],
+          dest: vec![6, 7],
         },
-        Instruction::Store {
-          r#type: ty_pair_ct.clone(),
-          value: vec![1, 2],
-          dest: 6,
-        },
-        Instruction::Literal { dest: 7, value: 1 },
-        Instruction::Ret { value: vec![7, 6] },
+        Instruction::Ret { value: vec![5, 4] },
       ],
     });
 
-    // Self-recursive `preloadBlockRefsStore(s, env, list) -> LoadedEnv`
     prog.functions.push(Function {
       name: "Prog::pv_preload_blk".into(),
       params: vec![
@@ -8572,17 +8164,17 @@ mod tests {
         ty_loaded_env_ptr.clone(),
         ty_dw_list_ptr.clone(),
       ],
-      result: ty_loaded_env_ptr.clone(),
-      registers: 5,
+      result: ty_opt_loaded.clone(),
+      registers: 6,
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
         Instruction::Call {
           function: preload_blk_idx,
           args: vec![0, 1, 2],
-          dest: vec![4],
+          dest: vec![4, 5],
         },
-        Instruction::Ret { value: vec![1] },
+        Instruction::Ret { value: vec![3, 1] },
       ],
     });
 
@@ -8649,11 +8241,17 @@ mod tests {
       value: vec![z, z, z, z, z],
       dest: r_an_empty,
     });
+    let r_ad_empty = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_ad_trie.clone(),
+      value: vec![z, z, z, z, z],
+      dest: r_ad_empty,
+    });
     let r_store = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Store {
       r#type: ty_store.clone(),
       value: vec![
-        z, r_bt_empty, r_bt_empty, r_bt_empty, r_bt_empty, r_bt_empty,
+        z, r_bt_empty, r_bt_empty, r_bt_empty, r_bt_empty, r_ad_empty,
         r_an_empty,
       ],
       dest: r_store,
@@ -8662,10 +8260,10 @@ mod tests {
       emit_dw(&mut entry_fn.code, &mut next_reg, addr_preload_ind);
     let r_dw_ev_parent =
       emit_dw(&mut entry_fn.code, &mut next_reg, addr_ev_parent);
-    let r_dw_wit_leaf =
-      emit_dw(&mut entry_fn.code, &mut next_reg, addr_wit_leaf);
-    let r_dw_wit_bucket =
-      emit_dw(&mut entry_fn.code, &mut next_reg, addr_wit_bucket);
+    let r_dw_ind_leaf =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_ind_leaf);
+    let r_dw_ind_bucket =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_ind_bucket);
     let r_dw_preload_blk =
       emit_dw(&mut entry_fn.code, &mut next_reg, addr_preload_blk);
 
@@ -8717,32 +8315,32 @@ mod tests {
     let r_cb_cons = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Store {
       r#type: ty_c_bucket.clone(),
-      value: vec![r_tag_branch, r_dw_wit_bucket, r_lc_dummy, r_cb_nil],
+      value: vec![r_tag_branch, r_dw_ind_bucket, r_lc_dummy, r_cb_nil],
       dest: r_cb_cons,
     });
-    let r_ct_wit_bucket = alloc(&mut next_reg);
+    let r_ct_ind_bucket = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Store {
       r#type: ty_c_trie.clone(),
       value: vec![z, r_cb_cons, z, z, z],
-      dest: r_ct_wit_bucket,
+      dest: r_ct_ind_bucket,
     });
-    let r_ct_wit_leaf = alloc(&mut next_reg);
+    let r_ct_ind_leaf = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Store {
       r#type: ty_c_trie.clone(),
-      value: vec![r_tag_leaf, r_dw_wit_leaf, r_lc_dummy, z, z],
-      dest: r_ct_wit_leaf,
+      value: vec![r_tag_leaf, r_dw_ind_leaf, r_lc_dummy, z, z],
+      dest: r_ct_ind_leaf,
     });
-    let r_ct_wit_branch = alloc(&mut next_reg);
+    let r_ct_ind_branch = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Store {
       r#type: ty_c_trie.clone(),
       value: vec![
         r_tag_branch,
-        r_ct_wit_leaf,
-        r_ct_wit_bucket,
+        r_ct_ind_leaf,
+        r_ct_ind_bucket,
         r_ct_empty,
         r_ct_empty,
       ],
-      dest: r_ct_wit_branch,
+      dest: r_ct_ind_branch,
     });
     // DWList (width 3: tag, head, tail; Nil=0, Cons=1)
     let r_dwl_nil = alloc(&mut next_reg);
@@ -8757,19 +8355,41 @@ mod tests {
       value: vec![r_tag_branch, r_dw_preload_blk, r_dwl_nil],
       dest: r_dwl_cons,
     });
+    let r_dw_filtered =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_filtered);
+    let r_filtered_list = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_dw_list.clone(),
+      value: vec![r_tag_branch, r_dw_filtered, r_dwl_nil],
+      dest: r_filtered_list,
+    });
     let r_loaded_env = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Store {
       r#type: ty_loaded_env.clone(),
       value: vec![
         r_ct_owned_branch,
         r_bt_empty,
-        r_an_empty,
-        r_an_empty,
+        z,
         r_an_empty,
         r_dwl_nil,
-        z,
+        r_an_empty,
+        r_ad_empty,
       ],
       dest: r_loaded_env,
+    });
+    let r_ind_env = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_loaded_env.clone(),
+      value: vec![
+        r_ct_ind_branch,
+        r_bt_empty,
+        z,
+        r_an_empty,
+        r_dwl_nil,
+        r_an_empty,
+        r_ad_empty,
+      ],
+      dest: r_ind_env,
     });
 
     let r_o0 = alloc(&mut next_reg);
@@ -8782,18 +8402,34 @@ mod tests {
     let r_w0 = alloc(&mut next_reg);
     let r_w1 = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Call {
-      function: verify_wit_idx,
-      args: vec![r_store, r_an_empty, r_ct_wit_branch],
+      function: preload_ind_idx,
+      args: vec![r_store, z, r_an_empty, r_filtered_list, r_ind_env],
       dest: vec![r_w0, r_w1],
     });
     let r_p0 = alloc(&mut next_reg);
+    let r_p1 = alloc(&mut next_reg);
     entry_fn.code.push(Instruction::Call {
       function: preload_blk_idx,
       args: vec![r_store, r_loaded_env, r_dwl_cons],
-      dest: vec![r_p0],
+      dest: vec![r_p0, r_p1],
     });
     entry_fn.code.push(ret_instr);
     entry_fn.registers = next_reg;
+
+    // A fifth blob table cannot stand in for the reverse recursor index.
+    let mut stale = prog.clone();
+    let store = stale.enums.iter_mut().find(|e| e.name == "D_Store").unwrap();
+    store.constructors[0].fields[5] = ty_blob_trie_ptr;
+    for op in &mut stale.functions[6].code {
+      if let Instruction::Store { r#type, value, .. } = op
+        && *r#type == ty_store
+      {
+        value[5] = r_bt_empty;
+      }
+    }
+    let stale = stale.check_field::<Val>().unwrap();
+    let locator = FinalTrieLocator::locate(&stale).unwrap();
+    assert_eq!(locator.pure_verify_store_handle_count(), 0);
 
     let checked = prog.check_field::<Val>().unwrap();
     let locator = FinalTrieLocator::locate(&checked)
@@ -8835,12 +8471,16 @@ mod tests {
     verify_demand_parity(&demand_ext, &eager_ext)
       .expect("fast demand and eager extraction must match bit-identically");
 
+    assert!(
+      !eager_ext.needed.contains(&addr_filtered),
+      "preloadIndRefsStore must exclude skipped input addresses"
+    );
     for (label, addr) in [
       ("IxCK used key", addr_used),
-      ("preloadIndRefsStore ConstTrie leaf", addr_preload_ind),
+      ("collectOwnedSetEnvStoreFuel leaf", addr_preload_ind),
       ("loadOneEvConstStore ConstTrie leaf", addr_ev_parent),
-      ("verifyOneModelWitnessStore leaf", addr_wit_leaf),
-      ("verifyOneModelWitnessStore bucket", addr_wit_bucket),
+      ("preloadIndRefsStore leaf", addr_ind_leaf),
+      ("preloadIndRefsStore bucket", addr_ind_bucket),
       ("preloadBlockRefsStore list head", addr_preload_blk),
     ] {
       assert!(
@@ -8855,8 +8495,7 @@ mod tests {
   }
 
   #[test]
-  fn expand_params_filter_closes_model_witnesses_recursors_and_preserves_dprj_sibling_sparsity()
-   {
+  fn compiled_filters_ignore_model_advice_and_preserve_dprj_sparsity() {
     use ixon::{
       Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
       Definition, DefinitionProj, Expr, FieldModes, Inductive, InductiveProj,
@@ -8930,7 +8569,7 @@ mod tests {
       ),
     );
 
-    // 2. Modeled inductive block with channel-7 payload witnesses:
+    // 2. An IxVM-A payload header on an otherwise shared environment:
     //    - `rec_blk` & `adv_rec`
     //    - `.basisRole(basis_ax)`
     //    - `.depPath(dep_target, [1, 1])` via `dep_mid`
@@ -9046,7 +8685,7 @@ mod tests {
       ),
     );
 
-    // Encode valid channel-7 witness head matching `parseModelPayloadWitnessHead`.
+    // Encode advice addresses and model witness paths for the handwritten backend.
     let mut payload = Vec::new();
     payload.extend_from_slice(rec_blk.as_bytes());
     TagN::put(0, 0, 1, &mut payload);
@@ -9076,7 +8715,8 @@ mod tests {
 
     let mut models = ixon::model_advice::ModelAdvice::default();
     models.payloads.insert(model_blk.clone(), payload);
-    env.models = Arc::new(models);
+    models.deps.insert(model_blk.clone(), vec![unrelated.clone()]);
+    models.blobs.insert(ext_nested_iprj.clone(), vec![1, 2, 3]);
 
     // 3. Standalone recursor keeps its major inductive `IPrj` + block.
     let solo_ind_blk = Address::hash(b"ch8-solo-ind-blk");
@@ -9182,27 +8822,45 @@ mod tests {
     let base: HashSet<[u8; 32]> = [
       *d1.as_bytes(),
       *model_blk.as_bytes(),
+      *cont_rprj.as_bytes(),
       *solo_rec.as_bytes(),
       *nat_div.as_bytes(),
     ]
     .into_iter()
     .collect();
-    let (ec, eb) = expand_params_filter(&env, base);
+    let roles = RoleMaps::extract(&env);
+    let roots = [model_blk.clone(), nat_div.clone()];
+    let filters = |env: &ixon::Env| {
+      (
+        expand_params_filter(env, base.clone()),
+        pure_verify_static_scope(env, &roles, &roots),
+        pure_verify_shard_static_scope(env, &roles, &roots),
+        close_compiled_demanded(env, &roles, &roots, &base),
+      )
+    };
+    let plain = filters(&env);
+    env.models = Arc::new(models);
+    let shared = filters(&env);
+    assert_eq!(plain, shared);
+    let ((ec, eb), (sc, sb), (shard, _), demanded) = shared;
+    for scope in [&ec, &sc, &shard, &demanded] {
+      for addr in [&rec_blk, &adv_rec, &basis_ax, &mem_proj, &unrelated] {
+        assert!(
+          !scope.contains(addr.as_bytes()),
+          "model-only dependency leaked into a compiled filter"
+        );
+      }
+    }
 
     for (label, addr) in [
       ("kept dPrj", &d1),
       ("dPrj parent block", &dprj_blk),
-      ("model recBlock", &rec_blk),
-      ("model advice record", &adv_rec),
-      ("basisRole witness", &basis_ax),
-      ("depPath intermediate", &dep_mid),
-      ("depPath target", &dep_target),
+      ("direct block reference", &dep_mid),
       ("containerRec iblock", &cont_blk),
       ("containerRec rPrj", &cont_rprj),
       ("containerRec external rec block", &ext_rec_blk),
       ("containerRec major IPrj", &cont_iprj),
-      ("memberProj target", &mem_proj),
-      ("modeled 1-inductive external IPrj", &ext_nested_iprj),
+      ("single-inductive external IPrj", &ext_nested_iprj),
       ("standalone recursor major IPrj", &solo_ind_iprj),
       ("standalone recursor major block", &solo_ind_blk),
       ("NatDiv evidence dPrj", &ev_dprj),
@@ -9234,18 +8892,9 @@ mod tests {
       "unrelated constant must stay pruned"
     );
 
-    // `pure_verify_static_scope` must also cover channel-7 witness targets
-    // (even when `env.models.deps` is empty) and `NatDiv` evidence proofs.
-    let roles = RoleMaps::extract(&env);
-    let (sc, sb) = pure_verify_static_scope(
-      &env,
-      &roles,
-      &[model_blk.clone(), nat_div.clone()],
-    );
+    // A real reference reachable by an ordinary walk remains in scope.
+    assert!(sc.contains(dep_target.as_bytes()));
     for (label, addr) in [
-      ("static scope basisRole witness", &basis_ax),
-      ("static scope containerRec rPrj", &cont_rprj),
-      ("static scope containerRec major IPrj", &cont_iprj),
       ("static scope NatDiv evidence dPrj", &ev_dprj),
       ("static scope NatDiv evidence parent block", &ev_blk),
     ] {

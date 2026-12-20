@@ -12,7 +12,7 @@ parameter readers for a pure structured-argument verifier
 `root(p : VerifyParams, d0..d7 : Nat) -> Nat`:
 
 1. **Pure parameter & digest data model (`VerifyParams`, `DigestWords` helpers)**:
-   - `VerifyParams`: the seven witness channels (`claim`, `consts`, `blobs`, `roles`,
+   - `VerifyParams`: the seven parameter fields (`claim`, `consts`, `blobs`, `roles`,
      `trees`, `hints`, `advice`) as plain first-order lists over `DigestWords`,
      `List UInt8`, and `Nat`.
    - `DigestWords.toNats`, `DigestWords.toFields`, `DigestWords.allLt32`,
@@ -30,7 +30,7 @@ parameter readers for a pure structured-argument verifier
      `List (DigestWords × ByteList)` via `IxVMIO::read_byte_stream` + `streamToDataByteList`.
    - `readKeyedTagsBody` (`_ixvm_read_keyed_tags_<D>`): counted list reader for
      `List (DigestWords × Nat)` via `IxVMIO::read_tag`.
-   - `readParamsBody` (`_ixvm_read_params_<D>`): assembles all 7 `VerifyParams` channels.
+   - `readParamsBody` (`_ixvm_read_params_<D>`): assembles six channels and an empty reserved field.
    - `paramsEntryBody`: reads `p`, checks `d0..d7 < 2^32`, invokes `Prog::f<root>`,
      asserts the result equals `1`, and returns `()`.
    - `ParamsReadersWorld` + decidable `checkParamsReadersWorld` / `paramsReadersWorld_of_check`.
@@ -100,10 +100,10 @@ def digestAllLt32 (d : DigestWords) : Prop :=
   d.w0 < 2 ^ 32 ∧ d.w1 < 2 ^ 32 ∧ d.w2 < 2 ^ 32 ∧ d.w3 < 2 ^ 32 ∧
   d.w4 < 2 ^ 32 ∧ d.w5 < 2 ^ 32 ∧ d.w6 < 2 ^ 32 ∧ d.w7 < 2 ^ 32
 
-/-- Pure structured prover parameters supplied across the 7 witness channels:
+/-- Pure structured prover parameters supplied across six witness channels:
 claim bytes (channel 0), trees (channel 1), constant records (channel 2),
 reducibility hint tags (channel 3), literal blobs (channel 4), role tables
-(channel 6), and model advice (channel 7). -/
+(channel 6). The seventh field is reserved and always built empty. -/
 structure VerifyParams where
   claim  : List UInt8
   consts : List (DigestWords × List UInt8)
@@ -752,9 +752,14 @@ def readKeyedTagsFn (desc : ParamsDesc) : Lower.Fn :=
     isInline := false
     body := readKeyedTagsBody desc }
 
-/-- Body of `Prog::_ixvm_read_params_<D>()`: reads all seven `VerifyParams` witness
-channels (0 = claim, 2 = consts, 4 = blobs, 6 = roles, 1 = trees, 3 = hints, 7 = advice)
-and constructs the program's lowered `VerifyParams` record. -/
+/-- Both parameter readers preserve the seven-field layout without requesting
+a count, a key, a span or a byte stream for the reserved field. -/
+def emptyKeyedBytes (desc : ParamsDesc) : Lower.Expr :=
+  wrapStore desc.bytesList.isPtr
+    (.construct (dataName desc.bytesList.dataId) (some []) desc.bytesList.nilCtor [])
+
+/-- The witness channels carry the claim, constants, blobs, role tables,
+assumption trees and reducibility hints. -/
 def readParamsBody (desc : ParamsDesc) : Lower.Expr :=
   letE "claimLen" (.hint .field (litE 0) "ixvm.params.claim_len") <|
   letE "claimS" (callE "IxVMIO::read_byte_stream" [litE 0, litE 0, vE "claimLen"]) <|
@@ -769,8 +774,7 @@ def readParamsBody (desc : ParamsDesc) : Lower.Expr :=
   letE "fTrees" (callE (readKeyedBytesName desc) [litE 1, litE 0, vE "nTrees"]) <|
   letE "nHints" (.hint .field (litE 3) "ixvm.params.count") <|
   letE "fHints" (callE (readKeyedTagsName desc) [litE 3, litE 0, vE "nHints"]) <|
-  letE "nAdvice" (.hint .field (litE 7) "ixvm.params.count") <|
-  letE "fAdvice" (callE (readKeyedBytesName desc) [litE 7, litE 0, vE "nAdvice"]) <|
+  letE "fAdvice" (emptyKeyedBytes desc) <|
   wrapStore desc.params.isPtr
     (.construct (dataName desc.params.dataId) (some []) desc.params.mkCtor
       [wrapStore desc.params.claimNeedsPtr (vE "fClaim"),
@@ -830,8 +834,7 @@ def readParamsStreamBody (desc : ParamsDesc) : Lower.Expr :=
   letE "fTrees" (callE (readKeyedBytesStreamName desc) [litE 1, litE 0, vE "nTrees"]) <|
   letE "nHints" (.hint .field (litE 3) "ixvm.params.count") <|
   letE "fHints" (callE (readKeyedTagsName desc) [litE 3, litE 0, vE "nHints"]) <|
-  letE "nAdvice" (.hint .field (litE 7) "ixvm.params.count") <|
-  letE "fAdvice" (callE (readKeyedBytesStreamName desc) [litE 7, litE 0, vE "nAdvice"]) <|
+  letE "fAdvice" (emptyKeyedBytes desc) <|
   wrapStore desc.params.isPtr
     (.construct (dataName desc.params.dataId) (some []) desc.params.mkCtor
       [wrapStore desc.params.claimNeedsPtr (vE "fClaim"),
@@ -1014,13 +1017,13 @@ theorem isPlainExpr_readKeyedTagsBody (desc : ParamsDesc) :
 theorem isPlainExpr_readParamsBody (desc : ParamsDesc) :
     isPlainExpr (readParamsBody desc) = true := by
   simp only [readParamsBody, letE, callE, vE, litE,
-    isPlainExpr, isPlainList, isPlainExpr_wrapStore]
+    isPlainExpr, isPlainList, isPlainExpr_wrapStore, emptyKeyedBytes]
   rfl
 
 theorem isPlainExpr_readParamsStreamBody (desc : ParamsDesc) :
     isPlainExpr (readParamsStreamBody desc) = true := by
   simp only [readParamsStreamBody, letE, callE, vE, litE,
-    isPlainExpr, isPlainList, isPlainExpr_wrapStore]
+    isPlainExpr, isPlainList, isPlainExpr_wrapStore, emptyKeyedBytes]
   rfl
 
 theorem isPlainExpr_paramsEntryBody (desc : ParamsDesc) (rootFnName : String) :
@@ -2948,15 +2951,28 @@ theorem read_keyed_tags_sound {world : World F} (hix : IxVMIOWorld world)
 
 /-! ### `readParams` Soundness -/
 
+private theorem emptyKeyedBytes_sound {world : World F} {d : Nat} {desc : ParamsDesc}
+    {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN world d [] locals (qualifyExprF F (emptyKeyedBytes desc)) h r h') :
+    Heap.Extends h h' ∧ KeyedBytesListRel desc h' [] r := by
+  unfold emptyKeyedBytes at ev
+  rw [KeyedBytesListRel]
+  refine evalExprN_wrapStore_inv (fun _ hEq => hEq) (fun v hm evC => ?_) ev
+  simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+    qualifyName_dataName] at evC
+  obtain ⟨vs, hargs, rfl⟩ := evalExprN_construct_inv evC
+  cases hargs
+  exact ⟨Heap.Extends.refl _, rfl⟩
+
 /-- **Certified soundness of `Prog::_ixvm_read_params_<D>` (depth-indexed)**:
 any finite evaluation extends the heap monotonically and yields a finite `VerifyParams`
 with `< 2^32` keys and `< 2^56` hint tags, related to `r` via `ParamsRel`. -/
-theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
+theorem read_params_sound_N_empty {world : World F} (hix : IxVMIOWorld world)
     {desc : ParamsDesc} (hrw : ParamsReadersWorld world desc)
     {d : Nat} {r : SourceValue F} {h h' : Heap F}
     (ev : EvalFnN world d (qualified (readParamsName desc)) [] h r h') :
     Heap.Extends h h' ∧
-    ∃ p : VerifyParams, p.allKeysLt32 ∧ p.allHintsLt56 ∧ ParamsRel desc h' p r := by
+    ∃ p : VerifyParams, p.advice = [] ∧ p.allKeysLt32 ∧ p.allHintsLt56 ∧ ParamsRel desc h' p r := by
   have hPlain : isPlainExpr (qualifyExprF F (readParamsBody desc)) = true := by
     rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_readParamsBody desc
   obtain ⟨_, body⟩ := evalFnN_plain_inv hrw.readParams hPlain ev
@@ -3027,19 +3043,14 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨_, hh5bb⟩ := evalExprN_literal_inv e5b; subst hm5b
   obtain ⟨_, hh5cc⟩ := evalExprN_var_inv e5c; subst hm5c
   obtain ⟨ext78, hintsXs, hHintsLt, hHintsTag, hHintsRel⟩ := read_keyed_tags_sound_N hix hrw _ fcHints
-  -- Channel 7: advice
-  obtain ⟨vN6, h9a, evN6, b9a⟩ := evalExprN_let_bind_inv b8
-  have hh9a : h9a = h8 := evalExprN_hint_lit_heap evN6; subst h9a
-  obtain ⟨vAdvice, h9, evAdvice, b9⟩ := evalExprN_let_bind_inv b9a
-  obtain ⟨_, _, _, _, hm6a, hm6b, hm6c, _, e6a, e6b, e6c, fcAdvice⟩ := evalExprN_call3_inv evAdvice
-  obtain ⟨_, hh6aa⟩ := evalExprN_literal_inv e6a; subst hm6a
-  obtain ⟨_, hh6bb⟩ := evalExprN_literal_inv e6b; subst hm6b
-  obtain ⟨_, hh6cc⟩ := evalExprN_var_inv e6c; subst hm6c
-  obtain ⟨ext89, adviceXs, hAdviceLt, hAdviceRel⟩ := read_keyed_bytes_sound_N hix hrw _ fcAdvice
+  obtain ⟨vAdvice, h9, evAdvice, b9⟩ := evalExprN_let_bind_inv b8
+  have hNil : Heap.Extends h8 h9 ∧ KeyedBytesListRel desc h9 [] vAdvice :=
+    emptyKeyedBytes_sound (desc := desc) evAdvice
+  obtain ⟨ext89, hAdviceRel⟩ := hNil
   -- Assemble `VerifyParams`
   let p : VerifyParams :=
     { claim := claimBs, consts := constsXs, blobs := blobsXs, roles := rolesXs,
-      trees := treesXs, hints := hintsXs, advice := adviceXs }
+      trees := treesXs, hints := hintsXs, advice := [] }
   have ext39 : Heap.Extends h3 h9 := ext34.trans (ext45.trans (ext56.trans (ext67.trans (ext78.trans ext89))))
   have ext49 : Heap.Extends h4 h9 := ext45.trans (ext56.trans (ext67.trans (ext78.trans ext89)))
   have ext59 : Heap.Extends h5 h9 := ext56.trans (ext67.trans (ext78.trans ext89))
@@ -3047,7 +3058,7 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   have ext79 : Heap.Extends h7 h9 := ext78.trans ext89
   have hP : Heap.Extends h9 h' ∧ ParamsRel desc h' p r := by
     have b9' : EvalExprN world d []
-        ([("fAdvice", vAdvice), ("nAdvice", vN6), ("fHints", vHints), ("nHints", vN5),
+        ([("fAdvice", vAdvice), ("fHints", vHints), ("nHints", vN5),
           ("fTrees", vTrees), ("nTrees", vN4), ("fRoles", vRoles), ("nRoles", vN3),
           ("fBlobs", vBlobs), ("nBlobs", vN2), ("fConsts", vConsts), ("nConsts", vN1),
           ("fClaim", vClaim), ("claimS", vCS), ("claimLen", vCLen)])
@@ -3112,8 +3123,17 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
       BoxedValRel.mono ex46 r4.2 (fun e h' => KeyedBytesListRel.mono e h'),
       BoxedValRel.mono ex56 r5.2 (fun e h' => KeyedTagsListRel.mono e h'),
       r6.2⟩
-  exact ⟨ext02.trans (ext23.trans (ext39.trans hP.1)), p,
-    ⟨hConstsLt, hBlobsLt, hRolesLt, hTreesLt, hHintsLt, hAdviceLt⟩, hHintsTag, hP.2⟩
+  exact ⟨ext02.trans (ext23.trans (ext39.trans hP.1)), p, rfl,
+    ⟨hConstsLt, hBlobsLt, hRolesLt, hTreesLt, hHintsLt, fun _ hm => nomatch hm⟩, hHintsTag, hP.2⟩
+
+theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
+    {desc : ParamsDesc} (hrw : ParamsReadersWorld world desc)
+    {d : Nat} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFnN world d (qualified (readParamsName desc)) [] h r h') :
+    Heap.Extends h h' ∧
+    ∃ p : VerifyParams, p.allKeysLt32 ∧ p.allHintsLt56 ∧ ParamsRel desc h' p r := by
+  obtain ⟨ext, p, _, hKeys, hHints, hRel⟩ := read_params_sound_N_empty hix hrw ev
+  exact ⟨ext, p, hKeys, hHints, hRel⟩
 
 /-- **Certified soundness of `Prog::_ixvm_read_params_<D>` (unbounded `EvalFn`)**. -/
 theorem read_params_sound {world : World F} (hix : IxVMIOWorld world)
@@ -3643,12 +3663,12 @@ theorem read_keyed_bytes_stream_sound_N {world : World F} (hix : IxVMIOWorld wor
 
 /-- **Certified soundness of `Prog::_ixvm_read_params_stream_<D>` (depth-indexed)**:
 zero-copy `Bytes::Stream` counterpart of `read_params_sound_N`. -/
-theorem read_params_stream_sound_N {world : World F} (hix : IxVMIOWorld world)
+theorem read_params_stream_sound_N_empty {world : World F} (hix : IxVMIOWorld world)
     {desc : ParamsDesc} (hrw : ParamsStreamReadersWorld world desc)
     {d : Nat} {r : SourceValue F} {h h' : Heap F}
     (ev : EvalFnN world d (qualified (readParamsStreamName desc)) [] h r h') :
     Heap.Extends h h' ∧
-    ∃ p : VerifyParams, p.allKeysLt32 ∧ p.allHintsLt56 ∧ ParamsStreamRel desc h' p r := by
+    ∃ p : VerifyParams, p.advice = [] ∧ p.allKeysLt32 ∧ p.allHintsLt56 ∧ ParamsStreamRel desc h' p r := by
   have hPlain : isPlainExpr (qualifyExprF F (readParamsStreamBody desc)) = true := by
     rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_readParamsStreamBody desc
   obtain ⟨_, body⟩ := evalFnN_plain_inv hrw.readParamsStream hPlain ev
@@ -3712,19 +3732,14 @@ theorem read_params_stream_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨_, hh5cc⟩ := evalExprN_var_inv e5c; subst hm5c
   obtain ⟨ext67, hintsXs, hHintsLt, hHintsTag, hHintsRel⟩ :=
     read_keyed_tags_sound_N_core hix hrw.checkU32 hrw.readDigest hrw.readKeyedTags _ fcHints
-  -- Channel 7: advice
-  obtain ⟨vN6, h8a, evN6, b8a⟩ := evalExprN_let_bind_inv b7
-  have hh8a : h8a = h7 := evalExprN_hint_lit_heap evN6; subst h8a
-  obtain ⟨vAdvice, h8, evAdvice, b8⟩ := evalExprN_let_bind_inv b8a
-  obtain ⟨_, _, _, _, hm6a, hm6b, hm6c, _, e6a, e6b, e6c, fcAdvice⟩ := evalExprN_call3_inv evAdvice
-  obtain ⟨_, hh6aa⟩ := evalExprN_literal_inv e6a; subst hm6a
-  obtain ⟨_, hh6bb⟩ := evalExprN_literal_inv e6b; subst hm6b
-  obtain ⟨_, hh6cc⟩ := evalExprN_var_inv e6c; subst hm6c
-  obtain ⟨ext78, adviceXs, hAdviceLt, hAdviceRel⟩ := read_keyed_bytes_stream_sound_N hix hrw _ fcAdvice
+  obtain ⟨vAdvice, h8, evAdvice, b8⟩ := evalExprN_let_bind_inv b7
+  have hNil : Heap.Extends h7 h8 ∧ KeyedBytesListStreamRel desc h8 [] vAdvice :=
+    emptyKeyedBytes_sound (desc := desc) evAdvice
+  obtain ⟨ext78, hAdviceRel⟩ := hNil
   -- Assemble `VerifyParams`
   let p : VerifyParams :=
     { claim := claimBs, consts := constsXs, blobs := blobsXs, roles := rolesXs,
-      trees := treesXs, hints := hintsXs, advice := adviceXs }
+      trees := treesXs, hints := hintsXs, advice := [] }
   have ext28 : Heap.Extends h2 h8 := ext23.trans (ext34.trans (ext45.trans (ext56.trans (ext67.trans ext78))))
   have ext38 : Heap.Extends h3 h8 := ext34.trans (ext45.trans (ext56.trans (ext67.trans ext78)))
   have ext48 : Heap.Extends h4 h8 := ext45.trans (ext56.trans (ext67.trans ext78))
@@ -3732,7 +3747,7 @@ theorem read_params_stream_sound_N {world : World F} (hix : IxVMIOWorld world)
   have ext68 : Heap.Extends h6 h8 := ext67.trans ext78
   have hP : Heap.Extends h8 h' ∧ ParamsStreamRel desc h' p r := by
     have b8' : EvalExprN world d []
-        ([("fAdvice", vAdvice), ("nAdvice", vN6), ("fHints", vHints), ("nHints", vN5),
+        ([("fAdvice", vAdvice), ("fHints", vHints), ("nHints", vN5),
           ("fTrees", vTrees), ("nTrees", vN4), ("fRoles", vRoles), ("nRoles", vN3),
           ("fBlobs", vBlobs), ("nBlobs", vN2), ("fConsts", vConsts), ("nConsts", vN1),
           ("fClaim", vClaim), ("claimLen", vCLen)])
@@ -3797,8 +3812,17 @@ theorem read_params_stream_sound_N {world : World F} (hix : IxVMIOWorld world)
       BoxedValRel.mono ex46 r4.2 (fun e h' => KeyedBytesListStreamRel.mono e h'),
       BoxedValRel.mono ex56 r5.2 (fun e h' => KeyedTagsListRel.mono e h'),
       r6.2⟩
-  exact ⟨ext02.trans (ext28.trans hP.1), p,
-    ⟨hConstsLt, hBlobsLt, hRolesLt, hTreesLt, hHintsLt, hAdviceLt⟩, hHintsTag, hP.2⟩
+  exact ⟨ext02.trans (ext28.trans hP.1), p, rfl,
+    ⟨hConstsLt, hBlobsLt, hRolesLt, hTreesLt, hHintsLt, fun _ hm => nomatch hm⟩, hHintsTag, hP.2⟩
+
+theorem read_params_stream_sound_N {world : World F} (hix : IxVMIOWorld world)
+    {desc : ParamsDesc} (hrw : ParamsStreamReadersWorld world desc)
+    {d : Nat} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFnN world d (qualified (readParamsStreamName desc)) [] h r h') :
+    Heap.Extends h h' ∧
+    ∃ p : VerifyParams, p.allKeysLt32 ∧ p.allHintsLt56 ∧ ParamsStreamRel desc h' p r := by
+  obtain ⟨ext, p, _, hKeys, hHints, hRel⟩ := read_params_stream_sound_N_empty hix hrw ev
+  exact ⟨ext, p, hKeys, hHints, hRel⟩
 
 /-- **Zero-copy `Bytes::Stream` entry inversion (`paramsEntry_stream_eval_root_N`)**:
 extracts `p : VerifyParams` (`ParamsStreamRel`), `< 2^32` digest `d`, and a strictly smaller
@@ -3946,6 +3970,14 @@ end ReaderSoundness
 /-- info: 'IxCC.AiurBackend.ParamsEntry.paramsAliasEntry_backward_firChain_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms paramsAliasEntry_backward_firChain_bounded
+
+/-- info: 'IxCC.AiurBackend.ParamsEntry.read_params_sound_N_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms read_params_sound_N_empty
+
+/-- info: 'IxCC.AiurBackend.ParamsEntry.read_params_stream_sound_N_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms read_params_stream_sound_N_empty
 
 /-- info: 'IxCC.AiurBackend.ParamsEntry.read_params_stream_sound_N' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

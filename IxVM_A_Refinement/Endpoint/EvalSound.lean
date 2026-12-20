@@ -1,4 +1,6 @@
 import IxVM_A_Refinement.Endpoint.ComposedResidual
+import IxVM_A_Refinement.Ordinary.OrdinaryComposed
+import IxVM_A_Refinement.Ordinary.OrdinaryBindingDischarge
 import IxVM_A_Refinement.Core.AllSteps
 import IxVM_A_Refinement.Core.Open
 import IxVM_A_Refinement.Core.Det
@@ -7,7 +9,6 @@ import IxVM_A_Refinement.Claim.TopDefn
 import IxVM_A_Refinement.Claim.TopProj
 import IxVM_A_Refinement.Binding.BlockSafety
 import IxVM_A_Refinement.Binding.WalkedRefs
-import IxVM_A_Refinement.Binding.ClaimExport
 import IxVM_A_Refinement.StatementRel.LoadedReadsTrace
 import IxVM_A_Refinement.StatementRel.LoadedReadsCanonChecked
 import IxVM_A.Obs.KernelEval
@@ -34,7 +35,7 @@ completely untouched):
    transfers `DefEq` directly without general transitivity).
 2. **`eval_body_sound`, `eval_output_sound`, `run_eval_sound`**: soundness of
    `KernelEval::eval_body`, `KernelEval::eval_output`, and `KernelEval::run_eval`
-   under validator `3` (`RCLimRep t bAddr (some 77)` and `asm = none`).
+   under validator `3` (`RCLimRep t bAddr (some 80)` and `asm = none`).
 3. **`verify_claim_eval_sound` & `circuitComposed_eval_sound`**: source-level and
    circuit-level companion theorems composing an accepted `Claim.binding` run and
    an accepted `Claim.eval` run sharing the role-table address `a`.
@@ -1010,6 +1011,129 @@ private theorem ctxOk_zero_of_closed {W : Type u} [Ix.Kernel.SetTheory W]
     Ix.Kernel.Model.CtxOk m φ 0 [] e :=
   ⟨rfl, fun _ hl => by rw [fvarLeaves_of_hasFvar_false hf] at hl; cases hl⟩
 
+/-- **Semantic equality in `Ix.Kernel.Model W (claimedEnv env)` from `UniformEnvInv` + `DefEq`**:
+for every set-theory universe `W`, `hinv.uniform W` and `hinv.clean.claimed : claimedEnv env = env`
+construct a direct model of `claimedEnv env` (with zero `.model` companions) assigning the exact
+same set to `kIn` and `kOut` at every level assignment `φ` (and when `kIn` is a definition, both
+`vIn` and `vOut` denote that shared set in `claimedEnv env`). -/
+theorem model_eval_eq_of_uniformInv {t : Ix.Kernel.RoleTable}
+    {env : Ix.Kernel.Env .anon}
+    (hinv : IxVM_A.Ordinary.UniformEnvInv.{u} t env)
+    {kIn kOut : KKey}
+    {cvIn cvOut : Ix.Kernel.ConstantVal .anon} {vIn vOut : KExpr}
+    {hintOut : Ix.Kernel.ReducibilityHint}
+    (hfOut : env.find? kOut = some (.defnInfo cvOut vOut hintOut))
+    (hty : ExprSemEqStrict cvOut.type cvIn.type)
+    (hdef : DefEq env 0 vIn vOut) :
+    ∀ (W : Type u) [Ix.Kernel.SetTheory W],
+      ∃ M : Ix.Kernel.Model W (claimedEnv env),
+        (∀ hintIn, env.find? kIn = some (.defnInfo cvIn vIn hintIn) →
+          ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → W),
+            M.cval kIn φ = M.cval kOut φ ∧
+            Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vIn (M.cval kIn φ) ∧
+            Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vOut (M.cval kIn φ)) ∧
+        (env.find? kIn = some (.thmInfo cvIn vIn) →
+          ∀ φ : Ix.Kernel.LevelParam → Nat, M.cval kIn φ = M.cval kOut φ) := by
+  intro W _
+  have hu := hinv.uniform W
+  obtain ⟨⟨⟨mp⟩, -⟩, -⟩ := hu.strong
+  rw [hinv.clean.claimed]
+  let M : Ix.Kernel.Model W env := Ix.Kernel.Model.Model.ofEnvModelM mp
+  have hM_cval : M.cval = Ix.Kernel.Model.cvalOf mp.base2.acval := rfl
+  have hnameOut : cvOut.name = kOut := WhnfAux.name_of_find hfOut
+  have hmemOut : Ix.Kernel.ConstantInfo.defnInfo cvOut vOut hintOut ∈ env.consts :=
+    Ix.Kernel.Semantics.Env.find?_mem hfOut
+  refine ⟨M, ?_, ?_⟩
+  · -- `Defn` input
+    intro hintIn hfIn φ ρ
+    have hnameIn : cvIn.name = kIn := WhnfAux.name_of_find hfIn
+    have hmemIn : Ix.Kernel.ConstantInfo.defnInfo cvIn vIn hintIn ∈ env.consts :=
+      Ix.Kernel.Semantics.Env.find?_mem hfIn
+    have hwfIn := mp.base2.wf _ hmemIn
+    have hwfOut := mp.base2.wf _ hmemOut
+    have hwfInV := hwfIn.2.2.2.2.1 cvIn vIn hintIn rfl
+    have hwfOutV := hwfOut.2.2.2.2.1 cvOut vOut hintOut rfl
+    have hfrIn : Ix.Kernel.Model.Rules.Frame 0 vIn := frame_zero_of_closed hwfInV.1 hwfInV.2.2.2
+    have hfrOut : Ix.Kernel.Model.Rules.Frame 0 vOut := frame_zero_of_closed hwfOutV.1 hwfOutV.2.2.2
+    have hdenIn := mp.defn_reads φ cvIn vIn ⟨hintIn, hmemIn⟩
+    have hdenOut := mp.defn_reads φ cvOut vOut ⟨hintOut, hmemOut⟩
+    have hgrIn : Ix.Kernel.Model.Rules.Graded W [] (mp.base2.acval cvIn.name φ) :=
+      fun ρ' _ => ⟨mp.base2.acval_wellDenoted cvIn.name φ ρ', mp.acval_validV cvIn.name φ ρ'⟩
+    have hgrOut : Ix.Kernel.Model.Rules.Graded W [] (mp.base2.acval cvOut.name φ) :=
+      fun ρ' _ => ⟨mp.base2.acval_wellDenoted cvOut.name φ ρ', mp.acval_validV cvOut.name φ ρ'⟩
+    have hsem := Ix.Kernel.Model.Rules.defeq_sound
+      (fun ψ => Ix.Kernel.Model.Rules.RulesInputs.ofSem mp ψ) (φ := φ) hdef
+      hfrIn hfrOut (ctxOk_zero_of_closed hwfInV.1) (ctxOk_zero_of_closed hwfOutV.1)
+      hdenIn hdenOut hgrIn hgrOut (fun _ => Ix.Kernel.SetTheory.empty)
+      (Ix.Kernel.Semantics.Sat_nil W _)
+    have hcvalEq : M.cval kIn φ = M.cval kOut φ := by
+      rw [hM_cval, ← hnameIn, ← hnameOut]
+      show Ix.Kernel.Model.cvalOf mp.base2.acval cvIn.name φ =
+        Ix.Kernel.Model.cvalOf mp.base2.acval cvOut.name φ
+      simpa only [Ix.Kernel.Model.cvalOf] using hsem
+    refine ⟨hcvalEq, ?_, ?_⟩
+    · have h1 := M.defn_value cvIn vIn hintIn hmemIn φ ρ
+      rwa [hnameIn] at h1
+    · have h2 := M.defn_value cvOut vOut hintOut hmemOut φ ρ
+      rw [hnameOut, ← hcvalEq] at h2
+      exact h2
+  · -- `Thm` input
+    open Ix.Kernel.SetTheory in
+    intro hfIn φ
+    have hnameIn : cvIn.name = kIn := WhnfAux.name_of_find hfIn
+    have hmemIn : Ix.Kernel.ConstantInfo.thmInfo cvIn vIn ∈ env.consts :=
+      Ix.Kernel.Semantics.Env.find?_mem hfIn
+    have hwfIn := mp.base2.wf _ hmemIn
+    have hwfOut := mp.base2.wf _ hmemOut
+    have hfrTyIn : Ix.Kernel.Model.Rules.Frame 0 cvIn.type :=
+      frame_zero_of_closed hwfIn.1 hwfIn.2.2.2.1
+    have hfrTyOut : Ix.Kernel.Model.Rules.Frame 0 cvOut.type :=
+      frame_zero_of_closed hwfOut.1 hwfOut.2.2.2.1
+    obtain ⟨taIn, htaIn⟩ := mp.type_reads _ hmemIn φ
+    obtain ⟨taOut, htaOut⟩ := mp.type_reads _ hmemOut φ
+    have hgrTyIn : Ix.Kernel.Model.Rules.Graded W [] taIn :=
+      fun ρ' _ => mp.type_wellDenotedV _ hmemIn φ taIn htaIn ρ'
+    have hgrTyOut : Ix.Kernel.Model.Rules.Graded W [] taOut :=
+      fun ρ' _ => mp.type_wellDenotedV _ hmemOut φ taOut htaOut ρ'
+    have htyDef : DefEq env 0 cvOut.type cvIn.type := defEq_of_exprSemEqStrict hty
+    have htyEq := Ix.Kernel.Model.Rules.defeq_sound
+      (fun ψ => Ix.Kernel.Model.Rules.RulesInputs.ofSem mp ψ) (φ := φ) htyDef
+      hfrTyOut hfrTyIn (ctxOk_zero_of_closed hwfOut.1) (ctxOk_zero_of_closed hwfIn.1)
+      htaOut htaIn hgrTyOut hgrTyIn (fun _ => Ix.Kernel.SetTheory.empty)
+      (Ix.Kernel.Semantics.Sat_nil W _)
+    obtain ⟨_, _, _, s, u, _, _, hinfT, hredT, hu0⟩ := hinv.storeInv.thmTyped kIn cvIn vIn hfIn
+    have hinfSem := Ix.Kernel.Model.Rules.infer_sound
+      (fun ψ => Ix.Kernel.Model.Rules.RulesInputs.ofSem mp ψ) (φ := φ) hinfT
+      hfrTyIn (ctxOk_zero_of_closed hwfIn.1) htaIn
+    obtain ⟨hfrS, hsubS, sa, hsa, _, hgrS, hmemS⟩ := hinfSem
+    have hctxS : Ix.Kernel.Model.CtxOk mp.base2 φ 0 [] s :=
+      ⟨rfl, fun l hl => (ctxOk_zero_of_closed hwfIn.1).2 l (hsubS l hl)⟩
+    have hredSem := Ix.Kernel.Model.Rules.red_sound
+      (fun ψ => Ix.Kernel.Model.Rules.RulesInputs.ofSem mp ψ) (φ := φ) hredT
+      hfrS hctxS hsa hgrS
+    obtain ⟨_, _, ua, hua, _, hsuEq⟩ := hredSem
+    have hua_eq : ua = Ix.Kernel.Semantics.AnnotTerm.sort (Ix.Kernel.Level.eval φ u) := by
+      simp [Ix.Kernel.Model.denoteMeta] at hua
+      exact hua.symm
+    have htaIn_prop :
+        Ix.Kernel.Semantics.interp W (fun _ => Ix.Kernel.SetTheory.empty) taIn ∈ˢ
+          Ix.Kernel.SetTheory.univ 0 := by
+      have h1 := hmemS (fun _ => Ix.Kernel.SetTheory.empty) (Ix.Kernel.Semantics.Sat_nil W _)
+      rw [hsuEq (fun _ => Ix.Kernel.SetTheory.empty) (Ix.Kernel.Semantics.Sat_nil W _), hua_eq] at h1
+      simpa [Ix.Kernel.Semantics.interp, hu0 φ] using h1
+    have hmem_in :
+        Ix.Kernel.Semantics.interp W (fun _ => Ix.Kernel.SetTheory.empty) (mp.base2.acval cvIn.name φ) ∈ˢ
+          Ix.Kernel.Semantics.interp W (fun _ => Ix.Kernel.SetTheory.empty) taIn :=
+      mp.mem_type _ hmemIn φ taIn htaIn (fun _ => Ix.Kernel.SetTheory.empty)
+    have hmem_out :
+        Ix.Kernel.Semantics.interp W (fun _ => Ix.Kernel.SetTheory.empty) (mp.base2.acval cvOut.name φ) ∈ˢ
+          Ix.Kernel.Semantics.interp W (fun _ => Ix.Kernel.SetTheory.empty) taIn := by
+      rw [← htyEq]
+      exact mp.mem_type _ hmemOut φ taOut htaOut (fun _ => Ix.Kernel.SetTheory.empty)
+    rw [hM_cval, ← hnameIn, ← hnameOut]
+    exact (Ix.Kernel.SetTheory.mem_univ_zero htaIn_prop hmem_in).trans
+      (Ix.Kernel.SetTheory.mem_univ_zero htaIn_prop hmem_out).symm
+
 /-- **Semantic equality in `Ix.Kernel.Model W (claimedEnv env)` from `PrefixInv` + `DefEq`**:
 for every set-theory universe `W`, the claimed-environment model constructed from `hinv.decl W`
 assigns the exact same set to `kIn` and `kOut` at every level assignment `φ` (and when `kIn`
@@ -1737,11 +1861,9 @@ theorem EvalSoundConclusion.toConsistentReadOver {callsA : List (Call F)} {t : I
   obtain ⟨E₀, env, hload, hnd, hext, hprov, hseeds, hmod, -⟩ := h
   exact ⟨E₀, env, hload, hnd, hext, hprov, hseeds, hmod⟩
 
-/-- **Soundness of `KernelEval::run_eval(rc, input, output, None)`** in a folded environment
-`env` carrying `Decl.PrefixInv` at `(E, t, some 77)`: produces `EvalSoundConclusion` with
-kernel `DefEq env 0 vIn vOut`, erased-type agreement, monomorphic `GroundedEval`, and
-semantic model equality in every `SetTheory W`. -/
-theorem run_eval_sound
+/-- Core soundness of `KernelEval::run_eval(rc, input, output, None)` parameterized by
+`ScopedCoreFacts` and semantic model witnesses for `claimedEnv env`. -/
+private theorem run_eval_sound_core
     {callsA cs_re : List (Call F)} {bAddr input output : _root_.Address}
     {t : Ix.Kernel.RoleTable} {R E₀ E : Ixon.Env} {envT env : Ix.Kernel.Env .anon}
     {x_rc x_in x_out r : SourceValue F} {h h' : Heap F}
@@ -1752,8 +1874,23 @@ theorem run_eval_sound
     (hsub_re : ∀ cl ∈ cs_re, cl ∈ callsA)
     (hrun_rec : ∀ a c, recordOf E₀ a = some c → recordOf E a = some c)
     (hrun_blob : ∀ a bs, E₀.blobs.get? a = some bs → E.blobs.get? a = some bs)
-    (hgood : Good ⟨E, env, t, some 77⟩ callsA)
-    (hinv : Decl.PrefixInv.{u} E t (some 77) env)
+    (hgood : Good ⟨E, env, t, some 80⟩ callsA)
+    (hc : Core.ScopedCoreFacts (Ctx.stored ⟨E, env, t, some 80⟩))
+    (hmod_all : ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W (claimedEnv env)))
+    (hmod_eq : ∀ {kIn kOut : KKey} {cvIn cvOut : Ix.Kernel.ConstantVal .anon} {vIn vOut : KExpr}
+      {hintOut : Ix.Kernel.ReducibilityHint},
+      env.find? kOut = some (.defnInfo cvOut vOut hintOut) →
+      Assembly.NonAuxKey kIn → Assembly.NonAuxKey kOut →
+      ExprSemEqStrict cvOut.type cvIn.type → DefEq env 0 vIn vOut →
+      ∀ (W : Type u) [Ix.Kernel.SetTheory W],
+        ∃ M : Ix.Kernel.Model W (claimedEnv env),
+          (∀ hintIn, env.find? kIn = some (.defnInfo cvIn vIn hintIn) →
+            ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → W),
+              M.cval kIn φ = M.cval kOut φ ∧
+              Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vIn (M.cval kIn φ) ∧
+              Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vOut (M.cval kIn φ)) ∧
+          (env.find? kIn = some (.thmInfo cvIn vIn) →
+            ∀ φ : Ix.Kernel.LevelParam → Nat, M.cval kIn φ = M.cval kOut φ))
     (hnd : (env.consts.map (·.name)).Nodup)
     (hextT : ∀ ci ∈ envT.consts, ci ∈ env.consts)
     (hprov : ∀ ci ∈ (claimedEnv env).consts,
@@ -1773,7 +1910,7 @@ theorem run_eval_sound
       (∀ p cb, c.info = .dPrj p → recordOf E₀ p.block = some cb → Decl.UsedRefsStored t env cb))
     (hused_out : ∀ c, recordOf E₀ output = some c → Decl.UsedRefsStored t env c)
     (hnot_pin_in : ∀ ci, env.find? (Core.keyOf t input) = some ci → ¬ PinnedBasis ci)
-    (hrc : Claim.RCLimRep t bAddr (some 77) h x_rc)
+    (hrc : Claim.RCLimRep t bAddr (some 80) h x_rc)
     (hin : BaseSeams.addr h x_in input)
     (hout : BaseSeams.addr h x_out output)
     (ev : ObsFn Obs.W "KernelEval::run_eval"
@@ -1865,13 +2002,12 @@ theorem run_eval_sound
         · rw [hd] at hms; cases hms
         · rw [hp] at hms; cases hms⟩
     obtain ⟨ciIn, hfIn_raw, hprov_in⟩ := hseeds input (by simp) input hsc_in
-    -- 4. Context `c := Ctx.stored ⟨E, env, t, some 77⟩`
-    let c : ScopedCtx := Ctx.stored ⟨E, env, t, some 77⟩
-    have hc : ScopedCoreFacts c := hinv.scopedCoreFacts
+    -- 4. Context `c := Ctx.stored ⟨E, env, t, some 80⟩`
+    let c : ScopedCtx := Ctx.stored ⟨E, env, t, some 80⟩
     have hk_in : c.κ input = Core.keyOf t input :=
-      Ctx.stored_key_of_find (c := ⟨E, env, t, some 77⟩) hfIn_raw
+      Ctx.stored_key_of_find (c := ⟨E, env, t, some 80⟩) hfIn_raw
     have hk_out : c.κ output = Core.keyOf t output :=
-      Ctx.stored_key_of_find (c := ⟨E, env, t, some 77⟩) hfOut_raw
+      Ctx.stored_key_of_find (c := ⟨E, env, t, some 80⟩) hfOut_raw
     have hused_c_out : Decl.UsedRefsStored t env c_out := hused_out c_out hrec_out_E0
     -- 5. Canonical readings and annotations for `output` via `checkedAtFull_defn_canon`
     have hrec_out_E0_at : Ix.Cert.recordAt E₀ output = some c_out :=
@@ -1939,11 +2075,11 @@ theorem run_eval_sound
     have heV_out : ∀ i, i ∈ exprRefIdxs d_out.value → i ∈ usedRefIdxs c_out := fun i hi => by
       unfold usedRefIdxs; rw [hc_out_info]; exact List.mem_append_right _ (List.mem_append_right _ hi)
     have htmC_ty_out : TmC c.κ m250 tyOut_c v249 := by
-      have h1 := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) hraw_ty_out heT_out
+      have h1 := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 80) hraw_ty_out heT_out
         hused_c_out htmExact_ty_o.toTmC
       rwa [Decl.posOf_range] at h1
     have htmC_val_out : TmC c.κ m274 valOut_c v273 := by
-      have h1 := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) hraw_val_out heV_out
+      have h1 := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 80) hraw_val_out heV_out
         hused_c_out htmExact_val_o.toTmC
       rwa [Decl.posOf_range] at h1
     -- 6. Connect `tyOut_c` and `valOut_c` to the stored `ciOut` in `env` via `hchk_out` + `hinv.loads.getCI`
@@ -1954,7 +2090,7 @@ theorem run_eval_sound
       have hkey_o : c.κ (ixAddr a_o') = Core.keyOf t output := by rw [hix_o']; exact hk_out
       have hres_o : c.κ (ixAddr a_o') ≠ unresolvedKey := by rw [hkey_o]; exact Resolved.ne
       have hfind_o : env.find? (c.κ (ixAddr a_o')) = some ciOut := by rw [hkey_o]; exact hfOut_raw
-      obtain ⟨ci', hfind', hptr'⟩ := hinv.loads.getCI ap_o ptr_o h_pre_o m_chk_o cs_ld_o a_o'
+      obtain ⟨ci', hfind', hptr'⟩ := hc.loads.getCI ap_o ptr_o h_pre_o m_chk_o cs_ld_o a_o'
         ev_ld_o trivial hres_o (CoreGood.ofRaw (hgood.sub hsub_ld_o) (fun _ _ => trivial)) ha_o'
       change env.find? (c.κ (ixAddr a_o')) = some ci' at hfind'
       rw [hfind_o] at hfind'
@@ -1980,7 +2116,7 @@ theorem run_eval_sound
       have ht2 : ty2 = tyOut_c := Option.some.inj (hcT2.symm.trans hcan_ty_o)
       have hv2 : val2 = valOut_c := Option.some.inj (hcV2.symm.trans hcan_val_o)
       subst ht2 hv2
-      have hres2 := hstored2 env (some 77) hused_c_out .opaque
+      have hres2 := hstored2 env (some 80) hused_c_out .opaque
       rwa [hix_o'] at hres2
     obtain ⟨v_o1, hld_o1, hci_o1⟩ := hciOut_ptr
     obtain ⟨v_o2, hld_o2, hci_o2⟩ := hciOut_canon
@@ -2037,7 +2173,7 @@ theorem run_eval_sound
       have hkey_i : c.κ (ixAddr a_in) = Core.keyOf t input := by rw [hix_in]; exact hk_in
       have hres_i : c.κ (ixAddr a_in) ≠ unresolvedKey := by rw [hkey_i]; exact Resolved.ne
       have hfind_i : env.find? (c.κ (ixAddr a_in)) = some ciIn := by rw [hkey_i]; exact hfIn_raw
-      obtain ⟨ci', hfind', hptr'⟩ := hinv.loads.getCI x_in p9 m225 m2_b cs_get a_in ev_get trivial
+      obtain ⟨ci', hfind', hptr'⟩ := hc.loads.getCI x_in p9 m225 m2_b cs_get a_in ev_get trivial
         hres_i (CoreGood.ofRaw (hgood.sub hsub_get) (fun _ _ => trivial)) ha_in
       change env.find? (c.κ (ixAddr a_in)) = some ci' at hfind'
       rw [hfind_i] at hfind'
@@ -2248,7 +2384,7 @@ theorem run_eval_sound
           refine ⟨by rw [htyOut_er, htyIn_er, hty_exact_eq], fun _ => ?_⟩
           have heV_i : ∀ i, i ∈ exprRefIdxs d_in.value → i ∈ usedRefIdxs c_in := fun i hi => by
             unfold usedRefIdxs; rw [hd_in]; exact List.mem_append_right _ (List.mem_append_right _ hi)
-          have htmC_vi := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) rval_i heV_i
+          have htmC_vi := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 80) rval_i heV_i
             hused_i htmExact_val_i.toTmC
           rw [Decl.posOf_range] at htmC_vi
           exact ⟨valIn', htmC_vi⟩
@@ -2391,7 +2527,7 @@ theorem run_eval_sound
             unfold usedRefIdxs; rw [hmuts_i]
             exact List.mem_append_right _
               (List.mem_flatMap.mpr ⟨.defn d_in, hmem_d_i, List.mem_append_right _ hi⟩)
-          have htmC_vi := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) rval_i heV_i
+          have htmC_vi := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 80) rval_i heV_i
             hused_i htmExact_val_i.toTmC
           rw [Decl.posOf_range] at htmC_vi
           exact ⟨valIn', htmC_vi⟩
@@ -2446,20 +2582,67 @@ theorem run_eval_sound
       · exact Or.inl ⟨hintIn, hfIn_raw⟩
       · exact Or.inr (Or.inl hfIn_raw)
       · exact Or.inr (Or.inr hfIn_raw)
-    have hmod_all := Typing.claimedEnv_models_of_prefixInv hinv hnd hprov
-    have hmod_eq := model_eval_eq_of_prefixInv hinv hnd hprov hfOut_raw
+    have hmod_eq' := hmod_eq hfOut_raw
       (Typing.keyOf_nonAux t input) (Typing.keyOf_nonAux t output) hty_sem_eq hdef_vIn_vOut
     refine ⟨E₀, env, hS.loaded, hnd, hextT, hprov, hseeds, hmod_all,
       ⟨c_out, d_out, hrec_out_E0, hc_out_info, hd_out_kind, hd_out_safe⟩,
       cvIn, cvOut, vIn, vOut, hintOut, hfOut_raw, hfIn_cases,
       hlvls_out_eq.trans hlps_in_eq.symm, hty_erase_eq, hty_sem_eq, hdef_vIn_vOut,
-      ?_, hmod_eq⟩
+      ?_, hmod_eq'⟩
     · intro hlps0 hkind_dt
       have hlpsOut0 : cvOut.levelParams = [] := (hlvls_out_eq.trans hlps_in_eq.symm).trans hlps0
       rcases hkind_dt with ⟨hintIn, hfIn_d⟩ | hfIn_t
       · exact groundedEval_of_eval_defn hfIn_d hfOut_raw hlps0 hlpsOut0 hty_sem_eq hdef_vIn_vOut
       · exact groundedEval_of_eval_thm hfIn_t hfOut_raw hlps0 hlpsOut0
-          (hinv.store.thmTyped (Core.keyOf t input) cvIn vIn hfIn_t) hty_sem_eq hdef_vIn_vOut
+          (hc.env.thmTyped (Core.keyOf t input) cvIn vIn hfIn_t) hty_sem_eq hdef_vIn_vOut
+
+/-- **Soundness of `KernelEval::run_eval(rc, input, output, None)`** in a folded environment
+`env` carrying `UniformEnvInv` and `ScopedCoreFacts`: produces `EvalSoundConclusion` with
+kernel `DefEq env 0 vIn vOut`, erased-type agreement, monomorphic `GroundedEval`, and
+semantic model equality in every `SetTheory W`. -/
+theorem run_eval_sound
+    {callsA cs_re : List (Call F)} {bAddr input output : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {R E₀ E : Ixon.Env} {envT env : Ix.Kernel.Env .anon}
+    {x_rc x_in x_out r : SourceValue F} {h h' : Heap F}
+    (ht : t.check = .ok ())
+    (hb : Bounded callsA)
+    (hS : LoadedReads.RunStore callsA E₀)
+    (hH : LoadedReads.HashedRecordsStored callsA E₀)
+    (hsub_re : ∀ cl ∈ cs_re, cl ∈ callsA)
+    (hrun_rec : ∀ a c, recordOf E₀ a = some c → recordOf E a = some c)
+    (hrun_blob : ∀ a bs, E₀.blobs.get? a = some bs → E.blobs.get? a = some bs)
+    (hgood : Good ⟨E, env, t, some 80⟩ callsA)
+    (hinv : IxVM_A.Ordinary.UniformEnvInv.{u} t env)
+    (hc : Core.ScopedCoreFacts (Ctx.stored ⟨E, env, t, some 80⟩))
+    (hextT : ∀ ci ∈ envT.consts, ci ∈ env.consts)
+    (hprov : ∀ ci ∈ (claimedEnv env).consts,
+      (∃ tbl, ci = .projInfo tbl) ∨ PinnedBasis ci ∨
+        ∃ a, KeptIn t (storeOver E₀ R) (blobOver E₀ R) a ci)
+    (hseeds : ∀ a ∈ [input, output], ∀ a', SeedConstant E₀ a a' →
+      ∃ ci, env.find? (Core.keyOf t a') = some ci ∧
+        (PinnedBasis ci ∨ KeptIn t (storeOver E₀ R) (blobOver E₀ R) a' ci))
+    (hchk_in : ∀ c, recordOf E₀ input = some c →
+      (∀ d, c.info = .defn d → Claim.CheckedAtFull callsA bAddr t input) ∧
+      (∀ p cb ms k d, c.info = .dPrj p → recordOf E₀ p.block = some cb → cb.info = .muts ms →
+        p.idx.toNat = k → ms[k]? = some (.defn d) →
+        Claim.MutsMemberCheckedAtFull callsA bAddr t p.block ms k))
+    (hchk_out : Claim.CheckedAtFull callsA bAddr t output)
+    (hused_in : ∀ c, recordOf E₀ input = some c →
+      (∀ d, c.info = .defn d → Decl.UsedRefsStored t env c) ∧
+      (∀ p cb, c.info = .dPrj p → recordOf E₀ p.block = some cb → Decl.UsedRefsStored t env cb))
+    (hused_out : ∀ c, recordOf E₀ output = some c → Decl.UsedRefsStored t env c)
+    (hnot_pin_in : ∀ ci, env.find? (Core.keyOf t input) = some ci → ¬ PinnedBasis ci)
+    (hrc : Claim.RCLimRep t bAddr (some 80) h x_rc)
+    (hin : BaseSeams.addr h x_in input)
+    (hout : BaseSeams.addr h x_out output)
+    (ev : ObsFn Obs.W "KernelEval::run_eval"
+      [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []]
+      h r h' cs_re) :
+    EvalSoundConclusion.{u} callsA t R envT input output :=
+  run_eval_sound_core ht hb hS hH hsub_re hrun_rec hrun_blob hgood hc hinv.model
+    (fun hfOut _ _ hty hdef => model_eval_eq_of_uniformInv hinv hfOut hty hdef)
+    hinv.nodup hextT hprov hseeds hchk_in hchk_out hused_in hused_out hnot_pin_in
+    hrc hin hout ev
 
 /-! ## Section 5: `IxVM::verify_claim` decoding, walk extraction, and family fold with `PrefixInv` -/
 
@@ -2599,7 +2782,7 @@ private theorem es_getPayload_eval_variant {variant : UInt64} {valByte : UInt8}
 set_option linter.unusedSimpArgs false in
 /-- **`IxVM::verify_claim` on an in-scope `Claim.eval` (`0xE3`, validator `3`, `axioms = none`,
 `asm = none`)**: either the run hashed a BLAKE3 collision with the claim bytes, table bytes, or
-committed footprint, or it loaded the role context at limit `some 77` and invoked
+committed footprint, or it loaded the role context at limit `some 80` and invoked
 `KernelEval::run_eval(rc, input, output, None)`. -/
 theorem verify_claim_decode_eval_spec
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
@@ -2612,7 +2795,7 @@ theorem verify_claim_decode_eval_spec
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
     ∃ (h₁ h₂ : Heap F) (x_rc x_in x_out v_re : SourceValue F) (cs_re : List (Call F)),
-      Claim.RCLimRep t ctx.binding (some 77) h₁ x_rc ∧
+      Claim.RCLimRep t ctx.binding (some 80) h₁ x_rc ∧
       BaseSeams.addr h₁ x_in input ∧
       BaseSeams.addr h₁ x_out output ∧
       ObsFn Obs.W "KernelEval::run_eval"
@@ -3019,7 +3202,7 @@ private theorem topRecsClosed_append {calls : List (Call F)} {bAddr : _root_.Add
         ⟨hnb, r', List.mem_append_right _ hr', ha', hlt'⟩) id⟩
 
 private theorem inert_role_group_spec (ro : Ix.Kernel.Role) (h : ro.inert = true) :
-    Ix.SpecDigest.groupOf ro < 77 ∧
+    Ix.SpecDigest.groupOf ro < 80 ∧
       ro ∈ roleGroup (Ix.SpecDigest.groupOf ro) ∧
       RoleVal.roleSpecKindNat ro = 4 := by
   cases ro <;> simp [Ix.Kernel.Role.inert] at h <;> decide
@@ -3043,7 +3226,8 @@ private theorem not_inert_of_validateBinding_nonAxio
   have hcB : ∀ cl ∈ callsB, cl ∈ callsA ++ callsB := fun cl h => List.mem_append.mpr (Or.inr h)
   rintro ⟨ro, hinert, hof⟩
   obtain ⟨tb', t', _, _, _, _, _, htb', hadm', _, _, _, hroles'⟩ :=
-    Binding.validated_of_validateBinding Binding.loadedTableAdmits hvalB
+    IxVM_A.Ordinary.BindingAux.validated_of_validateBinding
+      IxVM_A.Ordinary.BindingAux.loadedTableAdmits hvalB
   have htb_hash : Address.blake3Pure tb = a :=
     ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).authentic
   have htb'_hash : Address.blake3Pure tb' = a :=
@@ -3058,7 +3242,8 @@ private theorem not_inert_of_validateBinding_nonAxio
   subst t'
   obtain ⟨hg_lt, hro_mem, hk4⟩ := inert_role_group_spec ro hinert
   have hv_ro : RoleVal.ValidateRoleIn callsB a t (Ix.SpecDigest.groupOf ro) ro :=
-    hroles' (Ix.SpecDigest.groupOf ro) hg_lt ro hro_mem
+    hroles' (Ix.SpecDigest.groupOf ro) hg_lt ro
+      (by rw [IxVM_A.Ordinary.BindingAux.groupRoles_eq_roleGroup]; exact hro_mem)
   obtain ⟨x', raw_ax, c_ax, ax, hof', _, hh_ax, hba_ax, hde_ax, _, hinfo_ax, _⟩ :=
     hv_ro.inert_record hk4
   rw [hof] at hof'
@@ -3083,7 +3268,7 @@ private theorem eval_topWalkCore_of_run_eval
       Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨bAddr, tb⟩ = .ok t)
     (hsub_re : ∀ cl ∈ cs_re, cl ∈ callsA)
-    (hrc : Claim.RCLimRep t bAddr (some 77) h₁ x_rc)
+    (hrc : Claim.RCLimRep t bAddr (some 80) h₁ x_rc)
     (hin : BaseSeams.addr h₁ x_in input)
     (hout : BaseSeams.addr h₁ x_out output)
     (ev_re : ObsFn Obs.W "KernelEval::run_eval"
@@ -3095,7 +3280,7 @@ private theorem eval_topWalkCore_of_run_eval
       Ixon.deConstant raw = .ok c → (∀ ax, c.info ≠ .axio ax) → ¬ InertAt t output) :
     ∃ (Top : _root_.Address → Prop) (rank : _root_.Address → Nat),
       Claim.TopWalkCore callsA bAddr t [input, output]
-        (Claim.runEnv ⟨bAddr, tb⟩ (t := t) callsA) (some 77) Top rank := by
+        (Claim.runEnv ⟨bAddr, tb⟩ (t := t) callsA) (some 80) Top rank := by
   cases Obs.«KernelEval::run_eval».obs ev_re with
   | run v1 m2 cs12 v224 m225 cs227 m234 cs244 x_nlvls x_ty x_body v273 m274 cs284
       v311 m312 cs322 m343 v366 m369 cs377 cs406
@@ -3228,8 +3413,15 @@ private theorem not_pinnedBasis_of_eval_input
   have hkey_r : Core.keyOf t input = .role r := hname_ci.symm.trans hr_eq
   have had_t : t.addressOf? r = some input :=
     Core.addressOf_of_keyOf (by unfold Ix.Kernel.RoleTable.wf; rw [ht]; rfl) hkey_r
-  have had_c : RoleVal.committedDefaultRoleTable.addressOf? r = some input :=
-    (Binding.addressOf_basis hshape.prelude hr_mem).symm.trans had_t
+  have had_c : RoleVal.committedDefaultRoleTable.addressOf? r = some input := by
+    obtain ⟨b₀, t₀, hdef, hadm₀, hpin⟩ := hshape.prelude
+    have ht₀ : t₀ = RoleVal.committedDefaultRoleTable :=
+      RoleVal.admitBinding_committedDefault hdef hadm₀
+    have hpre_all : ∀ ro ∈ TableInhabit.basisRoleOrder, ro ∈ IxVM.Consistency.preludeRoles := by
+      decide
+    have eq := hpin r (hpre_all r hr_mem)
+    rw [ht₀] at eq
+    exact eq.symm.trans had_t
   have hall := List.all_eq_true.mp basisRoles_committed_not_defn_dPrj r hr_mem
   rw [had_c] at hall
   obtain ⟨e, he_mem, he_ok⟩ := List.any_eq_true.mp hall
@@ -3288,6 +3480,172 @@ private theorem checkedLimAt_not_muts {calls : List (Call F)} {bAddr a : _root_.
     rw [← hargs.1, hms] at hinfo_r
     obtain ⟨_, hv_bad, _⟩ := hinfo_r
     simp at hv_bad
+
+/-- **Model-free ordinary fold exposing `UniformEnvInv` and `UsedRefsStored`**: runs
+`IxVM_A.Ordinary.ordinaryFold` over `OrdinaryFamGraph`, `UniformUnitStep`, `UniformFamilyStep`,
+and `UniformTwinStep` (zero `TwinFamily.FamilyRecsModeled`, zero `FamCallsModeled`), returning
+the merged store `E`, final environment `env`, `OrdinaryFoldInv` (which carries
+`UniformEnvInv.{u} t env` and provenance), seed coverage, and `UsedRefsStored` for every
+top-walked `SourceSafe` record. -/
+theorem ordinaryFold_with_uniformInv
+    {t : Ix.Kernel.RoleTable} {R E₀ : Ixon.Env} {envT : Ix.Kernel.Env .anon}
+    {seeds : List _root_.Address} {calls : List (Call F)} {bAddr : _root_.Address}
+    {Top : _root_.Address → Prop} {rank : _root_.Address → Nat}
+    {V : View} {extra : List ByteArray} {lim : Option Nat}
+    {fam twin : _root_.Address → Option _root_.Address}
+    (hshape : TableShape.{u} t (fun _ => True) R envT)
+    (hfacts : IxVM_A.Ordinary.OrdinaryFacts.{u} t (fun _ => True) R envT)
+    (ht : t.check = .ok ())
+    (hb : Bounded calls) (hextra : ∀ x ∈ committedFootprint, x ∈ extra)
+    (hnc : ¬ CollisionWith V extra R calls) (hS : LoadedReads.RunStore calls E₀)
+    (hW : Claim.TopWalkCore calls bAddr t seeds E₀ lim Top rank)
+    (hG : Typing.TopGraph t E₀ seeds Top rank)
+    (hF : IxVM_A.Ordinary.OrdinaryFamGraph t envT E₀ Top rank fam twin)
+    (hstep : ∀ A c, Top A → IxVM_A.Ordinary.Unclaimed fam A → recordOf E₀ A = some c →
+      InLogic c → Typing.UnitKind c → fam A = none → twin A = none →
+      IxVM_A.Ordinary.UniformUnitStep.{u} t envT E₀ A c)
+    (hstepFam : ∀ A c rb crb rs, Top A → recordOf E₀ A = some c → InLogic c →
+      Typing.UnitKind c → fam A = some rb → IxVM_A.Ordinary.OrdinaryFamRecRecord E₀ rb crb rs →
+      IxVM_A.Ordinary.UniformFamilyStep.{u} t envT E₀ A c rb crb)
+    (hstepTwin : ∀ A c B rb crb, Top A → recordOf E₀ A = some c → InLogic c →
+      twin A = some B → fam B = some rb → recordOf E₀ rb = some crb →
+      IxVM_A.Ordinary.UniformTwinStep.{u} t envT E₀ A c rb crb)
+    (hstepTwinStored : ∀ A c B, Top A → recordOf E₀ A = some c → InLogic c →
+      twin A = some B → fam B = none →
+      IxVM_A.Ordinary.UniformUnitStep.{u} t envT E₀ A c) :
+    ∃ (E : Ixon.Env) (env : Ix.Kernel.Env .anon),
+      Typing.Merged E₀ R E ∧
+      (∀ a c, recordOf E₀ a = some c → recordOf E a = some c) ∧
+      (∀ a bs, E₀.blobs.get? a = some bs → E.blobs.get? a = some bs) ∧
+      Good ⟨E, env, t, lim⟩ calls ∧
+      IxVM_A.Ordinary.OrdinaryFoldInv.{u} t E₀ R env ∧
+      (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
+      (∀ a ∈ seeds, ∀ a', SeedConstant E₀ a a' →
+        ∃ ci, env.find? (Core.keyOf t a') = some ci ∧
+          (PinnedBasis ci ∨ KeptIn t (storeOver E₀ R) (blobOver E₀ R) a' ci)) ∧
+      (∀ a c, Top a → Claim.SourceSafe E₀ a → recordOf E₀ a = some c →
+        Decl.UsedRefsStored t env c) := by
+  have htwf : t.wf = true := by
+    unfold Ix.Kernel.RoleTable.wf; rw [ht]; rfl
+  have hroles : (t.bound.toList.map (·.1)).Nodup := (Ix.Kernel.RoleTable.check_nodup ht).1
+  have hload : LoadedBy calls E₀ := hS.loaded
+  have hdec : Ingress.EnvDecoded E₀ := hS.decoded
+  obtain ⟨E, hM⟩ := Typing.merged_exists E₀ R
+  have hrun : ∀ a c, recordOf E₀ a = some c → Ix.Cert.recordAt E a = some c :=
+    fun a c h => hM.run_record hload hdec hextra hnc h
+  have hrun_recOf : ∀ a c, recordOf E₀ a = some c → recordOf E a = some c := by
+    intro a c h
+    have hat := hrun a c h
+    have hdecE : Ingress.EnvDecoded E := hM.decoded hdec
+    unfold Ix.Cert.recordAt at hat
+    unfold recordOf
+    cases hget : E.consts.get? a with
+    | none => rw [hget] at hat; cases hat
+    | some lc =>
+      rw [hget] at hat
+      dsimp only [Option.bind] at hat
+      obtain ⟨c', hc', hde'⟩ := hdecE a lc hget
+      rw [hc'] at hat
+      have heq := Option.some.inj hat
+      subst heq
+      simp [hde', Except.toOption]
+  have hrun_blob : ∀ a bs, E₀.blobs.get? a = some bs → E.blobs.get? a = some bs :=
+    fun a b h => hM.run_blob hload hnc h
+  have hrec := Typing.records_agree hload hnc
+  have hblob := Typing.blobs_agree hload hnc
+  have hagree : IxVM_A.Ordinary.StoresAgree R E₀ := ⟨hrec, hblob⟩
+  have hwhole := hfacts.whole E₀ hagree
+  obtain ⟨us, hus⟩ := Typing.exists_list_of_records E₀
+    (IxVM_A.Ordinary.OrdinaryUnit t envT E₀ Top fam)
+    (fun A hA => hG.record A hA.1)
+  have hprov₀ : ∀ ci ∈ (claimedEnv envT).consts,
+      (∃ tbl, ci = .projInfo tbl) ∨ PinnedBasis ci ∨
+        ∃ a, KeptIn t (storeOver E₀ R) (blobOver E₀ R) a ci :=
+    Typing.provenance_over_witness hrec hblob hshape.reading.provenance
+  have h₀ : IxVM_A.Ordinary.OrdinaryFoldInv.{u} t E₀ R envT := ⟨hfacts.envInv, hprov₀⟩
+  obtain ⟨env, hinv, hext, hdone, -⟩ :=
+    (IxVM_A.Ordinary.ordinaryFold.{u} t E₀ R rank fam twin).run h₀
+      (IxVM_A.Ordinary.ordinary_owns_apart hG hF hus)
+      (IxVM_A.Ordinary.ordinary_fresh_at hG hF hwhole hus)
+      (IxVM_A.Ordinary.ordinary_needs_earlier hG hF hshape htwf hus)
+      (IxVM_A.Ordinary.ordinary_fold_steps hG hF hshape htwf hroles hwhole hus
+        hstep hstepFam hstepTwin hstepTwinStored)
+  have hFI : IxVM_A.Ordinary.OrdinaryFoldInv.{u} t E₀ R env := hinv
+  have hextT : ∀ ci ∈ envT.consts, ci ∈ env.consts := hext
+  have howner : ∀ {D x : _root_.Address} {cb : Ixon.Constant},
+      Top D → recordOf E₀ D = some cb → InLogic cb → Typing.ConstAddrOf D cb x →
+      ¬ IxVM_A.Ordinary.StoredAt t envT x →
+      ∃ b ∈ us, IxVM_A.Ordinary.OrdinaryOwns E₀ fam b x := by
+    intro D x cb hT hcb hlog hx hst
+    rcases Classical.em (∃ B, fam B = some D) with ⟨B, hB⟩ | hne
+    · obtain ⟨hUB, cB, hcB, hlogB, x₀, hx₀, hun⟩ := hF.famUnit B D hB
+      exact ⟨B, (hus B).mpr ⟨hF.famBlock B D hB, hUB, cB, hcB, hlogB, x₀, hx₀, hun⟩,
+        ⟨cB, hcB, Or.inr ⟨D, cb, hB, hcb, hx⟩⟩⟩
+    · exact ⟨D, (hus D).mpr ⟨hT, fun B hB => hne ⟨B, hB⟩, cb, hcb, hlog, x, hx, hst⟩,
+        ⟨cb, hcb, Or.inl hx⟩⟩
+  refine ⟨E, env, hM, hrun_recOf, hrun_blob,
+    hM.good hload hshape.zeroFree hextra hnc hb env t lim, hFI, hextT, ?_, ?_⟩
+  · -- Seed coverage
+    intro a ha a' hsc
+    have hTa := hG.seedsTop a ha
+    obtain ⟨c, hc⟩ := hG.record a hTa
+    obtain ⟨hlogc, hlogB⟩ := hG.seedLogic a ha c hc
+    by_cases hst : IxVM_A.Ordinary.StoredAt t envT a'
+    · obtain ⟨ci, hci, hname⟩ := hst
+      have hfT := Typing.find_of_mem_nodup hshape.reading.nodup hci
+      rw [hname] at hfT
+      have hf := Typing.find_of_mem_nodup hFI.inv.nodup (hextT ci hci)
+      rw [hname] at hf
+      exact ⟨ci, hf, Typing.stored_provenance hroles hrec hblob hshape.reading.provenance hfT⟩
+    · have hown : ∃ b ∈ us, IxVM_A.Ordinary.OrdinaryOwns E₀ fam b a' := by
+        rcases hsc with ⟨haa, hnm⟩ | ⟨c', ms, i, m, hc', hms, hm, hx⟩
+        · rw [haa] at hst; rw [haa]
+          rcases Typing.kind_cases c with hsa | hpr | hbl
+          · exact howner hTa hc hlogc (Or.inl ⟨rfl, hsa⟩) hst
+          · obtain ⟨hTB, -⟩ := hG.owner a c hTa hc hpr
+            obtain ⟨cb, hcb, hconst⟩ := hG.projMember a c hTa hc hpr
+            exact howner hTB hcb (hlogB cb hcb) hconst hst
+          · obtain ⟨ms, hms⟩ := hbl
+            exact absurd hms (hnm c ms hc)
+        · rw [hc] at hc'
+          have hcc : c = c' := Option.some.inj hc'
+          rw [← hcc] at hms
+          exact howner hTa hc hlogc (Or.inr ⟨ms, i, m, hms, hm, hx⟩) hst
+      obtain ⟨b, hb', hbo⟩ := hown
+      obtain ⟨ci, hci, hname, hk⟩ := (hdone b hb').2 a' hbo
+      have hf := Typing.find_of_mem_nodup hFI.inv.nodup hci
+      rw [hname] at hf
+      exact ⟨ci, hf, Or.inr hk⟩
+  · -- `UsedRefsStored t env c` for every top-walked `SourceSafe` record
+    intro a c hTa hsafeA hc i hi x hx
+    have hused : Typing.UsedRef E₀ a x := ⟨c, i, hc, hi, by simpa using hx⟩
+    have hstored_x : IxVM_A.Ordinary.StoredAt t env x := by
+      rcases hG.closed a x hTa hused with ⟨hTx, _⟩ | hcov
+      · by_cases hstT : IxVM_A.Ordinary.StoredAt t envT x
+        · obtain ⟨ci, hci, hname⟩ := hstT
+          exact ⟨ci, hextT ci hci, hname⟩
+        · by_cases hcov' : Typing.Covered t x
+          · obtain ⟨ci, hci, hname⟩ := Typing.covered_stored hshape htwf hcov'
+            exact ⟨ci, hextT ci hci, hname⟩
+          · obtain ⟨cx, hcx⟩ := hG.record x hTx
+            have hnb := hW.refsNotBlock a x hTa hused hcov' cx hcx
+            have hsafeX := hW.safeRefs a x hTa hsafeA hused hcov' cx hcx
+            have hown_x : ∃ b ∈ us, IxVM_A.Ordinary.OrdinaryOwns E₀ fam b x := by
+              rcases Typing.kind_cases cx with hsa | hpr | hbl
+              · exact howner hTx hcx hsafeX.1 (Or.inl ⟨rfl, hsa⟩) hstT
+              · obtain ⟨hTB, -⟩ := hG.owner x cx hTx hcx hpr
+                obtain ⟨cb, hcb, hconst⟩ := hG.projMember x cx hTx hcx hpr
+                exact howner hTB hcb (hsafeX.2 cb hcb) hconst hstT
+              · exact absurd hbl hnb
+            obtain ⟨b, hb', hbo⟩ := hown_x
+            obtain ⟨ci, hci, hname, _⟩ := (hdone b hb').2 x hbo
+            exact ⟨ci, hci, hname⟩
+      · obtain ⟨ci, hci, hname⟩ := Typing.covered_stored hshape htwf hcov
+        exact ⟨ci, hextT ci hci, hname⟩
+    obtain ⟨ci, hci, hname⟩ := hstored_x
+    have hf := Typing.find_of_mem_nodup hFI.inv.nodup hci
+    rw [hname] at hf
+    exact ⟨ci, hf⟩
 
 /-- **Family-graph fold exposing `Decl.PrefixInv` and `UsedRefsStored`**: runs `Typing.familyFold`
 with `FamilyRecsModeled` (identical to `Typing.typing_skeleton_core_family_modeled`), returning the
@@ -3476,7 +3834,7 @@ private theorem familyFold_with_prefixInv
 /-- **What an accepted native IxVM `Claim.eval` (`0xE3`, validator `3`, `axioms = none`,
 `asm = none`) and an accepted `Claim.binding` sharing table address `a` establish together**:
 either the two runs exhibited a BLAKE3 collision (with either claim's bytes, the committed
-footprint, or the reader's view `V`), or the binding table is valid across all 77 groups and
+footprint, or the reader's view `V`), or the binding table is valid across all 80 groups and
 `EvalSoundConclusion` holds for `(input, output)` — yielding consistent environment extension,
 exact level-parameter & erased-type agreement, kernel `DefEq env 0 vIn vOut`, monomorphic
 `Ix.DynamicLink.GroundedEval`, and semantic value equality in every `Ix.Kernel.Model W`. -/
@@ -3523,7 +3881,8 @@ theorem verify_claim_eval_sound :
   rcases hB bytesB spec a deB dgB V with hcolB | ⟨tb, t, R, envT, htb, hadm, hall, hloadB, hW_tbl⟩
   · exact Or.inl (hashedCollision_mono (fun x hx => Or.inl (List.mem_cons_of_mem _ hx)) hcB hcolB)
   -- Also extract `RoleVal.ValidateBindingIn callsB a` for inert-role exclusion on `input`/`output`
-  rcases Claim.verify_claim_decode_binding_spec evB deB dgB rfl V with hcolB2 | hvalB
+  rcases IxVM_A.Ordinary.BindingAux.bindingClaimDecodes_of_run evB bytesB spec a deB dgB V with
+    hcolB2 | hvalB
   · exact Or.inl (hashedCollision_mono (fun x hx => Or.inl (List.mem_cons_of_mem _ hx)) hcB hcolB2)
   -- Split off global collision on `callsA ++ callsB`
   by_cases hcollAll : V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB)
@@ -3577,11 +3936,11 @@ theorem verify_claim_eval_sound :
       not_inert_of_validateBinding_nonAxio hcollAll hvalB htb hadm hh hba' hde hnax)
   let E₀ : Ixon.Env := Claim.runEnv ⟨ctx.binding, tb⟩ (t := t) callsA
   let Top : _root_.Address → Prop := Claim.TopReach t E₀ [input, output]
-  have hW_reach : Claim.TopWalkCore callsA ctx.binding t [input, output] E₀ (some 77) Top rank₀ :=
+  have hW_reach : Claim.TopWalkCore callsA ctx.binding t [input, output] E₀ (some 80) Top rank₀ :=
     hW₀.restrictReach
   have hG_reach : Typing.TopGraph t E₀ [input, output] Top rank₀ :=
     hW₀.reach_graph hW₀.safeRefs
-  have hWalk₀ : Claim.TopWalk callsA t [input, output] E₀ (some 77) Top rank₀ :=
+  have hWalk₀ : Claim.TopWalk callsA t [input, output] E₀ (some 80) Top rank₀ :=
     ⟨ctx.binding, hW_reach, hG_reach⟩
   have hS : LoadedReads.RunStore callsA E₀ := hW_reach.runStore
   have hH : LoadedReads.HashedRecordsStored callsA E₀ := hW_reach.hashedStored
@@ -3593,7 +3952,7 @@ theorem verify_claim_eval_sound :
   have hF_bd : Binding.BoundaryFacts t (fun _ => True) R envT := hW_tbl.facts.1.1
   obtain ⟨Reg, hR_reg⟩ := hW_tbl.facts.1.2
   obtain ⟨famOf, hSF⟩ := hW_tbl.facts.2
-  have hc_lim : Binding.Carried (some 77) := Binding.carried_of_typingLim (Or.inl rfl)
+  have hc_lim : Binding.Carried (some 80) := Binding.carried_of_typingLim (Or.inl rfl)
   obtain ⟨E_m, hM_m⟩ := Typing.merged_exists E₀ R
   have hctx_m : Typing.StepCtx.{u} callsA t R envT E₀ E_m :=
     ⟨hW_tbl.shape,
@@ -3602,7 +3961,7 @@ theorem verify_claim_eval_sound :
       fun a b h => hM_m.run_blob hS.loaded hncA h,
       fun env lim => hM_m.good hS.loaded hW_tbl.shape.zeroFree hextra hncA hbA env t lim⟩
   have hEnvWF : Ix.Kernel.EnvWF envT :=
-    (hR_reg E_m hctx_m.recordsFor (some 77) hc_lim (Typing.limWithin_all t (some 77))).prefixInv.store.store.wf
+    (hR_reg E_m hctx_m.recordsFor (some 80) hc_lim (Typing.limWithin_all t (some 80))).prefixInv.store.store.wf
   have hstepsA : Typing.FamilyStepsFamFull.{u} Typing.FormerOpenTraceAt callsA (Claim.TopWalk callsA) :=
     Typing.familySteps_closedWF
       Typing.storedFormAt_recon
@@ -3622,16 +3981,16 @@ theorem verify_claim_eval_sound :
       (Typing.FamCallsModeled.of_verifyClaim evA)
   obtain ⟨rank', fam, twin, adv, Inner, hWalk', hFG, hTopStep, hInnerStep, hFamStep, hTwinStep,
     hTwinStoredStep⟩ :=
-    hstepsA t [input, output] E₀ (some 77) Top rank₀ hWalk₀ R envT hW_tbl.shape famOf hSF
+    hstepsA t [input, output] E₀ (some 80) Top rank₀ hWalk₀ R envT hW_tbl.shape famOf hSF
       (Typing.records_agree hS.loaded hncA) ⟨E_m, hctx_m⟩ hEnvWF hF_bd.whole
   obtain ⟨bAddr', hW', hG'⟩ := hWalk'
   -- 5. Run `familyFold_with_prefixInv` to obtain `E`, `env`, `hFI.inv : PrefixInv`, and `UsedRefsStored`
   obtain ⟨E, env, hM, hrun_rec, hrun_blob, hgood, hFI, hextT, hseeds, hused⟩ :=
     familyFold_with_prefixInv (X := fun E => Typing.FoldExtra.{u} Typing.FormerOpenTraceAt t E)
       hW_tbl.shape
-      (fun E hE => (hR_reg E hE (some 77) hc_lim (Typing.limWithin_all t (some 77))).prefixInv)
+      (fun E hE => (hR_reg E hE (some 80) hc_lim (Typing.limWithin_all t (some 80))).prefixInv)
       hF_bd.whole
-      (fun E hE => (hR_reg E hE (some 77) hc_lim (Typing.limWithin_all t (some 77))).extra)
+      (fun E hE => (hR_reg E hE (some 80) hc_lim (Typing.limWithin_all t (some 80))).extra)
       ht hbA hextra hncA hS hW' hG' hFG hTopStep hInnerStep hFamStep hTwinStep hTwinStoredStep
   -- 6. Discharge the `run_eval_sound` side conditions (`hchk_in`, `hchk_out`, `hused_in`, `hused_out`, `hnot_pin_in`)
   have hT_in : Top input := hW_reach.seedsTop input (by simp)
@@ -3650,7 +4009,7 @@ theorem verify_claim_eval_sound :
       subst hcc
       rcases hch with ⟨ms, hms, _⟩ | hcl
       · rw [hd] at hms; cases hms
-      · exact ⟨77, hcl⟩
+      · exact ⟨80, hcl⟩
     · have hT_blk : Top p.block := by
         have ho := (hW_reach.owner input c hT_in hc (Or.inl ⟨p, hp⟩)).1
         simpa [Ix.Cert.ownerOf, hp] using ho
@@ -3664,7 +4023,7 @@ theorem verify_claim_eval_sound :
           by_contra hge
           rw [Array.getElem?_eq_none (Nat.le_of_not_lt hge)] at hget
           cases hget
-        exact ⟨77, hmem k hk_lt⟩
+        exact ⟨80, hmem k hk_lt⟩
       · exact absurd hcl (checkedLimAt_not_muts hS hcb hms)
   have hchk_out : Claim.CheckedAtFull callsA ctx.binding t output := by
     obtain ⟨c', hc', hch⟩ := hW_reach.checked output hT_out
@@ -3689,7 +4048,7 @@ theorem verify_claim_eval_sound :
         rw [hrec_o] at hc'
         have heq := Option.some.inj hc'
         subst heq; rw [hc_o_info] at hms; cases hms
-    · exact ⟨77, hcl⟩
+    · exact ⟨80, hcl⟩
   have hused_in : ∀ c, recordOf E₀ input = some c →
       (∀ d, c.info = .defn d → Decl.UsedRefsStored t env c) ∧
       (∀ p cb, c.info = .dPrj p → recordOf E₀ p.block = some cb → Decl.UsedRefsStored t env cb) := by
@@ -3765,10 +4124,14 @@ theorem verify_claim_eval_sound :
         have hc_e : c_in = c' := by rw [hraw_e] at hde_in; exact Except.ok.inj (hde_in.symm.trans hde')
         rwa [hc_e]
       exact not_pinnedBasis_of_eval_input ht hW_tbl.shape hS hextra hncA hrec_in hshape_in hf
-  -- 7. Conclude via `run_eval_sound`!
+  -- 7. Conclude via `run_eval_sound_core`
   exact Or.inr ⟨tb, t, R, envT, htb, hadm, hall, hloadB, hW_tbl.shape,
-    run_eval_sound ht hbA hS hH hsub_re hrun_rec hrun_blob hgood hFI.inv hFI.nodup
-      hextT hFI.prov hseeds hchk_in hchk_out hused_in hused_out hnot_pin_in hrc hin hout ev_re⟩
+    run_eval_sound_core ht hbA hS hH hsub_re hrun_rec hrun_blob hgood hFI.inv.scopedCoreFacts
+      (Typing.claimedEnv_models_of_prefixInv hFI.inv hFI.nodup hFI.prov)
+      (fun hfOut hnaIn hnaOut hty hdef =>
+        model_eval_eq_of_prefixInv hFI.inv hFI.nodup hFI.prov hfOut hnaIn hnaOut hty hdef)
+      hFI.nodup hextT hFI.prov hseeds hchk_in hchk_out hused_in hused_out hnot_pin_in
+      hrc hin hout ev_re⟩
 
 /-- **Circuit-level companion soundness theorem for native IxVM `Claim.eval`** (`0xE3`,
 validator `3`, `axioms = none`, `asm = none`): lifted from `verify_claim_eval_sound` to
@@ -3844,7 +4207,9 @@ run_cmd do
     ``IxVM.Refinement.Endpoint.eval_nf_spine_sound,
     ``IxVM.Refinement.Endpoint.groundedEval_of_eval_defn,
     ``IxVM.Refinement.Endpoint.groundedEval_of_eval_thm,
+    ``IxVM.Refinement.Endpoint.model_eval_eq_of_uniformInv,
     ``IxVM.Refinement.Endpoint.model_eval_eq_of_prefixInv,
+    ``IxVM.Refinement.Endpoint.ordinaryFold_with_uniformInv,
     ``IxVM.Refinement.Endpoint.eval_body_seed_facts,
     ``IxVM.Refinement.Endpoint.eval_output_seed_facts,
     ``IxVM.Refinement.Endpoint.EvalSoundConclusion.toConsistentReadOver,

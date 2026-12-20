@@ -128,6 +128,31 @@ private def outcomes (key : Nat → Key md) : IO Nat := do
     ensure (row.jsonLine == row.json.compress) s!"Row.jsonLine is not Row.json: {row.jsonLine}"
   return baseline.rows.size + tiered.rows.size
 
+/-- Keep the decoded declaration fixed while corrupting only its side records.
+Both phase-A drivers must enforce the authenticated index count even when user
+axioms are allowed. The recursor rows share their owner's verdict. -/
+private def checkStoredBlock (s : Setup) (block : Address) : IO Unit := do
+  let rd ← IO.ofExcept ((s.read {} block).mapError toString)
+  let [(key, records)] := rd.records | throw (IO.userError "expected one stored family")
+  let [ind] := records.inds | throw (IO.userError "expected one former")
+  let forged := { records with inds := [{ ind with indices := ind.indices + 1 }] }
+  let recs := recursorRecords s.cx.index block
+  ensure (!recs.isEmpty) "missing recursor rows"
+  for (fields, outcome, reason) in [
+      (rd.records, "accept", ""),
+      ([], "reject", "G1: the block's stored record fields"),
+      ([(key, forged)], "reject", "G1: inductive record: index count differs"),
+      (rd.records ++ rd.records, "reject", "duplicate stored inductive records")] do
+    let source : LoopSource (State .anon) := { s.source with
+      read := fun _ _ => .ok { rd with records := fields } }
+    for allowUserAxioms in [false, true] do
+      for workers in [none, some 3] do
+        let report ← runRecords source s.evidence (fun _ => #[]) #[block] { workers, allowUserAxioms }
+        ensure (report.rows.map (·.address) == #[block] ++ recs) "wrong stored-block rows"
+        for row in report.rows do
+          ensure (row.outcome == outcome && row.reason.startsWith reason)
+            s!"expected {outcome} {reason}, got {row.outcome} {row.reason}"
+
 private def compiled : IO Nat := do
   let (_, inp) ← Tests.Ix.Kernel.ReaderRoundtrip.input
   let table ← IO.ofExcept defaultTable
@@ -135,6 +160,10 @@ private def compiled : IO Nat := do
   let preM : Prelude .meta ← IO.ofExcept (preludeFor table)
   let hints := Hints.ofStore inp.store inp.ixon.anonHints
   let s := setup inp.store (inp.ixon.blobs[·]?) table preA hints.lookup
+  let color := Tests.Ix.Kernel.ReaderRoundtrip.defs "Color"
+  let some member := inp.ixon.named[Ix.Name.fromLeanName color]? | throw (IO.userError "missing Color")
+  let some projection := s.store[member.addr]? | throw (IO.userError "missing Color projection")
+  checkStoredBlock s (owner member.addr projection)
   let wanted := Tests.Ix.Kernel.ReaderRoundtrip.defs "twice"
   let some named := inp.ixon.named[Ix.Name.fromLeanName wanted]?
     | throw (IO.userError "missing compiled target")
@@ -149,7 +178,7 @@ private def compiled : IO Nat := do
     { view := s.view, init := pure {}, commit := fun st _ rd => st.commit rd,
       read := fun st a => do
         let some source := s.store[a]? | throw (.malformed "record is missing")
-        let rd ← readRecord cxM st a source
+        let rd ← readRecordBare cxM st a source
         return (Ix.KernelDisplay.nameRead nameCx (Benchmarks.Kernel.CheckIxeMeta.withDisplay display rd)).1 }
   let anonReport ← runRecords s.source s.evidence names addresses
   let metaReport ← runRecords srcM evM names addresses

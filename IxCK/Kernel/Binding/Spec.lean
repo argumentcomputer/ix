@@ -18,7 +18,7 @@ set_option linter.unusedSimpArgs false
 Self-contained `IxCK`-only definitions shared across the certified native-op
 equation reduction modules (`EqnsKit`, `Defs`, `IntEqns`, `StrEqns`,
 `BitVecEqns`): anonymous kernel expression aliases, positional level-parameter
-renaming, the 77-group role validation schedule, role-specification lookup,
+renaming, the 80-group role validation schedule, role-specification lookup,
 `Bool` / `Nat`-operation / standard-axiom shape predicates, and the certified
 `PrimEqnEnv` contract for the 18 equation-specified `Int`, `String`/`Char`,
 and `BitVec` native operations. -/
@@ -49,9 +49,9 @@ def posOf (ps : List LevelParam) (e : KExpr) : KExpr :=
 def bmeta (ℓ : KLevel) : BinderMeta :=
   { pw := ℓ.zeronessOf }
 
-/-! ## Role validation schedule (77 groups) -/
+/-! ## Role validation schedule (80 groups) -/
 
-/-- The 77 role groups, by their representative first role, in validation order. -/
+/-- The 80 role groups, by their representative first role, in validation order. -/
 def groupOrder : List Role :=
   [.nat, .eq, .punit, .empty, .false, .quot, .bool, .natPred, .natAdd, .natSub,
    .natMul, .natPow, .natBeq, .natBle, .true, .and, .iff, .nonempty, .propext, .choice,
@@ -63,9 +63,9 @@ def groupOrder : List Role :=
    .intNegOfNat, .intSubNatNat, .intNeg, .intAdd, .intSub, .intMul, .intNatAbs, .intEdiv,
    .intEmod, .intPow, .bitVecToNat, .bitVecUlt, .stringDecEq, .stringToByteArray,
    .listAppend, .stringAppend, .ifThenElse, .intDecEq, .intDecLe, .intDecLt, .intBmod, .intBdiv,
-   .charUtf8Size, .stringUtf8ByteSize, .stringBack]
+   .charUtf8Size, .stringUtf8ByteSize, .stringBack, .outParam, .optParam, .autoParam]
 
-/-- The 77 role groups, expanded via `Role.block`, in validation order. -/
+/-- The 80 role groups, expanded via `Role.block`, in validation order. -/
 def groups : List (List Role) :=
   groupOrder.map Role.block
 
@@ -74,7 +74,7 @@ def groupOf (r : Role) (orderedGroups : List (List Role) := groups) : Nat :=
   (orderedGroups.findIdx? (·.contains r)).getD orderedGroups.length
 
 set_option maxRecDepth 100000 in
-theorem groupOf_lt_77 (ro : Role) : groupOf ro < 77 := by
+theorem groupOf_lt_80 (ro : Role) : groupOf ro < 80 := by
   cases ro <;> decide
 
 /-! ## Role specification classification and anchors -/
@@ -90,6 +90,7 @@ def specDecl (r : Role) : Option (List LevelParam × KExpr) :=
   | .axiom n (some ty) => some (List.range n, ty)
   | .axiom _ none => none
   | .eqns n ty _ => some (List.range n, ty)
+  | .wrapper _ => none
 
 /-- A role's specified type with its universe parameters instantiated positionally. -/
 def specTypeRaw (r : Role) : Option KExpr :=
@@ -107,7 +108,7 @@ def eqnsAnchorsOf : Role → List Role
   | _ => []
 
 /-- Specification dispatch tag for `Role.spec`: `0` block, `1` anchor, `2` ops,
-`3` standard axiom, `4` inert axiom, `5` equations. -/
+`3` standard axiom, `4` inert axiom, `5` equations, `6` wrapper. -/
 def roleSpecKindNat (ro : Role) : Nat :=
   match ro.spec (md := .anon) with
   | .block .. => 0
@@ -115,6 +116,7 @@ def roleSpecKindNat (ro : Role) : Nat :=
   | .ops .. => 2
   | .axiom .. => if ro.inert then 4 else 3
   | .eqns .. => 5
+  | .wrapper .. => 6
 
 /-- The sixteen anchors whose bound constants are walked during validation. -/
 def anchorWalked (ro : Role) : Bool :=

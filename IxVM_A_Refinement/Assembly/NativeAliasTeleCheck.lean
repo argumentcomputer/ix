@@ -1,5 +1,5 @@
 import IxVM_A_Refinement.Decl.NativeCommon
-import IxVM_A_Refinement.Decl.ModeledAux
+import IxVM_A_Refinement.Decl.DeclInvM
 import IxVM_A_Refinement.Assembly.NativeAliasTraceLevels
 
 /-! # IxCK's check of a telescope constant whose type is read at the term seam

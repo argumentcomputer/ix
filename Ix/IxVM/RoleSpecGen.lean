@@ -382,7 +382,8 @@ def ctorCount (src : Source) (r : Role) : Except String Nat := do
 
 /-- 0 block member, 1 anchor, 2 operation, 3 standard axiom, 4 an inert axiom
 (the row's `inert`: `sorryAx` or one of Lean's compiler-trust axioms, tolerated
-as a declaration, never usable), 5 definition specified by its equations. -/
+as a declaration, never usable), 5 definition specified by its equations,
+6 type-annotation wrapper. -/
 def specKind (src : Source) (r : Role) : Nat :=
   match (src.row r).spec with
   | .block _ => 0
@@ -390,6 +391,7 @@ def specKind (src : Source) (r : Role) : Nat :=
   | .ops .. => 2
   | .axiom .. => if (src.row r).inert then 4 else 3
   | .eqns .. => 5
+  | .wrapper _ => 6
 
 def levels (src : Source) (r : Role) : Except String Nat := do
   match (src.row r).spec with
@@ -398,6 +400,7 @@ def levels (src : Source) (r : Role) : Except String Nat := do
   | .ops .. => pure 0
   | .axiom n _ => pure n
   | .eqns n _ _ => pure n
+  | .wrapper _ => pure 1
 
 /-- The declarations role `r` contributes to the annotation environment, raw:
 its whole block for a block member (in the block's order), otherwise an axiom of
@@ -410,7 +413,7 @@ def rawDecls (src : Source) (r : Role) : Except String (List (ConstantInfo .anon
   | .anchor n t => pure [ax n t]
   | .ops t _ => pure [ax 0 t]
   | .axiom n (some t) => pure [ax n t]
-  | .axiom _ none => pure []
+  | .axiom _ none | .wrapper _ => pure []
   | .eqns n t _ => pure [ax n t]
 
 /-- The roles' declarations with annotated types, each annotated over the ones
@@ -436,7 +439,7 @@ def specType (src : Source) (env : Env .anon) (r : Role) : Except String String 
   | .anchor n _ => annotated (List.range n)
   | .ops _ _ => annotated []
   | .axiom n (some _) => annotated (List.range n)
-  | .axiom _ none => pure "(&(KernelTypes::KExprNode::Srt((&(KernelTypes::KLevelNode::Zero)))))"
+  | .axiom _ none | .wrapper _ => pure "(&(KernelTypes::KExprNode::Srt((&(KernelTypes::KLevelNode::Zero)))))"
   | .eqns n _ _ => annotated (List.range n)
 
 /-- An operation's equations (`Spec.ops`), from IxCK's specification set. -/
@@ -583,6 +586,10 @@ def renderSource (src : Source) : Except String String := do
     (← byRole (fun r => pure (toString (specKind src r))) "0"))
   fns := fns.push (formalAiurFn "fn role_levels(r: Field) -> Field"
     (← byRole (fun r => do return toString (← levels src r)) "0"))
+  fns := fns.push (formalAiurFn "fn wrapper_arity(r: Field) -> Field"
+    (← byRole (fun r => pure <| match (src.row r).spec with
+      | .wrapper n => toString n
+      | _ => "0") "0"))
   fns := fns.push (formalAiurFn "fn role_member_kind(r: Field) -> Field"
     (← byRole (fun r => do
       if specKind src r != 0 then return "0"

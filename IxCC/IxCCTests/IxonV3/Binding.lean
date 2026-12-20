@@ -65,28 +65,38 @@ def sections : IO Nat := do
   let a3 := IxCC.Ixon.Address.replicate 3
   let k := KernelFront.kaddr
   require (natIdx == 0 && boolIdx == 4 && roleIdx .natAdd == 42 && roleIdx .stringBack == 102 &&
-    roleIdx .ofReduceNat == 107 && Ix.Kernel.Role.all.length == 108) "the kernel's role indices moved"
-  let good := sectionBytes 4 [(natIdx, a1), (boolIdx, a2)] [(roleIdx .natAdd, [none, some a3])]
+    roleIdx .ofReduceNat == 107 && roleIdx .outParam == 108 && roleIdx .optParam == 109 &&
+    roleIdx .autoParam == 110 && Ix.Kernel.Role.all.length == 111) "the kernel's role indices moved"
+  let good := sectionBytes 5 [(natIdx, a1), (boolIdx, a2)] [(roleIdx .natAdd, [none, some a3])]
   let some t := Ix.Kernel.RoleTable.ofBytes good | throw (IO.userError "role binding: section refused")
-  require (t.version == 4 && t.bound.map (·.1) == #[.nat, .bool] && t.bound.map (·.2) == #[k a1, k a2])
+  require (t.version == 5 && t.bound.map (·.1) == #[.nat, .bool] && t.bound.map (·.2) == #[k a1, k a2])
     "bound roles misread"
   require (t.evidence.map (·.1) == #[.natAdd] &&
     t.evidence.map (·.2) == #[#[Ix.Kernel.Evidence.defeq, .proof (k a3)]]) "evidence misread"
   require (t.addressOf? .bool == some (k a2) && t.addressOf? .eq == none) "addressOf?"
   let refused := fun (label : String) (bytes : ByteArray) =>
     require (Ix.Kernel.RoleTable.ofBytes bytes).isNone s!"accepted {label}"
-  refused "descending roles" (sectionBytes 4 [(boolIdx, a1), (natIdx, a2)] [])
-  refused "a repeated role" (sectionBytes 4 [(natIdx, a1), (natIdx, a2)] [])
-  refused "descending evidence" (sectionBytes 4 [] [(roleIdx .natMul, []), (roleIdx .natAdd, [])])
-  refused "an unknown role" (sectionBytes 4 [(108, a1)] [])
+  refused "descending roles" (sectionBytes 5 [(boolIdx, a1), (natIdx, a2)] [])
+  refused "a repeated role" (sectionBytes 5 [(natIdx, a1), (natIdx, a2)] [])
+  refused "descending evidence" (sectionBytes 5 [] [(roleIdx .natMul, []), (roleIdx .natAdd, [])])
+  refused "an unknown role" (sectionBytes 5 [(111, a1)] [])
   refused "a trailing byte" (good.push 0)
   refused "another tag" (good.set! 1 0x02)
-  refused "an unknown evidence kind" (sectionBytes 4 [] [(roleIdx .natAdd, [none])] |>.set! 7 2)
+  refused "an unknown evidence kind" (sectionBytes 5 [] [(roleIdx .natAdd, [none])] |>.set! 7 2)
   for length in [:good.size] do refused s!"a prefix of {length} bytes" (good.extract 0 length)
-  let twice := sectionBytes 4 [(natIdx, a1), (boolIdx, a1)] []
+  let twice := sectionBytes 5 [(natIdx, a1), (boolIdx, a1)] []
   let some tt := Ix.Kernel.RoleTable.ofBytes twice | throw (IO.userError "role binding: section refused")
   require ((errorOf tt.check).endsWith "is bound to two roles") "an address bound to two roles"
-  return 14 + good.size
+  let entries := [(108, a1), (109, a2), (110, a3)]
+  let some wrappers := Ix.Kernel.RoleTable.ofBytes (sectionBytes 5 entries [])
+    | throw (IO.userError "role binding: wrapper section refused")
+  require (wrappers.bound.map (·.1) == #[.outParam, .optParam, .autoParam] &&
+    wrappers.check.isOk) "optional wrappers without evidence"
+  require ((errorOf { wrappers with evidence := #[(.autoParam, #[.defeq])] }.check).endsWith
+    "which has no equations") "wrapper accepted evidence"
+  require ((errorOf { wrappers with version := 4 }.check).startsWith "role table version 4,")
+    "old specification version passed admission"
+  return 17 + good.size
 
 /-- The role-bound envelope of a committed closure: the same anonymous
 sections and the binding; IxCC's decoder's refusals (the hash, the size, the
@@ -107,7 +117,7 @@ def envelopes (root : System.FilePath) : IO Nat := do
   let raw := envelope cenv none
   let env ← IO.ofExcept (decodeAnonymousEnv raw)
   require (!env.isBound) "an unbound fixture read as role-bound"
-  let sec := sectionBytes 4 [(natIdx, IxCC.Ixon.Address.replicate 1)] []
+  let sec := sectionBytes 5 [(natIdx, IxCC.Ixon.Address.replicate 1)] []
   let address := IxCC.Ixon.Address.blake3Pure sec
   let bound := envelope env (some (address, sec))
   require (bound[0]! == 0xE5 && raw[0]! == 0xE4) "envelope header bytes"
@@ -138,7 +148,8 @@ def envelopes (root : System.FilePath) : IO Nat := do
         s!"{label}: {r.render}"
   kernelRefusal "a noncanonical section" "" (cb.bytes.push 0)
   let some (_, first) := ct.bound[0]? | throw (IO.userError "role binding: an empty committed table")
-  let twice : Ix.Kernel.RoleTable := { ct with bound := ct.bound.modify 1 fun (r, _) => (r, first) }
+  let twice : Ix.Kernel.RoleTable :=
+    { ct with version := Ix.Kernel.specVersion, bound := ct.bound.modify 1 fun (r, _) => (r, first) }
   kernelRefusal "an address bound twice" "bound to two roles" twice.toBytes
   let header := (envelope env none).extract 0 (1 + 32 + 1 + 1)
   let oversized := header.set! 0 0xE5 ++ (IxCC.Ixon.Address.replicate 1).hash ++
@@ -165,7 +176,7 @@ def pins (root : System.FilePath) : IO Nat := do
   let at_ := fun (pin : Option Nat) =>
     KernelFront.kaddr ((pin.map Pinned.addrOfNat).getD (IxCC.Ixon.Address.replicate 0))
   -- Nat, its constructors and recursor, and Eq: not `Bool`, not the addition.
-  let t : Ix.Kernel.RoleTable := { version := 4, evidence := #[], bound :=
+  let t : Ix.Kernel.RoleTable := { version := Ix.Kernel.specVersion, evidence := #[], bound :=
     #[(.nat, at_ Pins.fixed.nat), (.natZero, at_ Pins.fixed.natZero),
       (.natSucc, at_ Pins.fixed.natSucc), (.natRec, at_ Pins.fixed.natRec), (.eq, at_ Pins.fixed.eq)] }
   let q ← IO.ofExcept (Ingress.readAll env #[])

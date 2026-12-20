@@ -101,27 +101,41 @@ theorem nestContainer_scb (hc : NestCtxOk ctx) (hb : NestCtxB ctx) {C : Key md}
   obtain ⟨n, nPc, hf⟩ := nestContainer_mem h x hx
   exact ScB.of_closed (hc _ _ hf) (hb _ _ hf) 0
 
+theorem nestInstTypeAt_scb {eqLvl : Level → Level → CheckM md Bool}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx) {hi d : Nat} {key : (NestKey md)}
+    {nI : Nat} {cty : (Expr md)} (h : nestInstTypeAt eqLvl ctx hi key = .ok (nI, cty))
+    (hds : ∀ x ∈ key.ds, ScB d x) : ScB d cty := by
+  obtain ⟨cvC, caps, hf, -, -, hcty, -⟩ := nestInstTypeAt_inv h
+  refine ScB.of_instPisWith hcty (ScB.of_closed ?_ ?_ d) hds
+  · rw [Expr.hasFvar_instantiateLevelParams]; exact hc _ _ hf
+  · rw [Expr.looseBVarsBounded_instantiateLevelParams]; exact hb _ _ hf
+
 /-- The container's type former at the key (its hole's type) is scoped
 where the key's parameters are. -/
 theorem nestInstType_scb (hc : NestCtxOk ctx) (hb : NestCtxB ctx) {hi d : Nat} {key : (NestKey md)}
     {nI : Nat} {cty : (Expr md)} (h : nestInstType (m := CheckM md) ctx hi key = .ok (nI, cty))
-    (hds : ∀ x ∈ key.ds, ScB d x) : ScB d cty := by
-  obtain ⟨cvC, caps, hf, -, hcty, -⟩ := nestInstType_inv h
-  refine ScB.of_instPisWith hcty (ScB.of_closed ?_ ?_ d) hds
-  · rw [Expr.hasFvar_instantiateLevelParams]; exact hc _ _ hf
-  · rw [Expr.looseBVarsBounded_instantiateLevelParams]; exact hb _ _ hf
+    (hds : ∀ x ∈ key.ds, ScB d x) : ScB d cty :=
+  nestInstTypeAt_scb hc hb (by rwa [← nestInstType_eq_at]) hds
+
+theorem nestGrowGroupAt_scb {eqLvl : Level → Level → CheckM md Bool}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx) {hi d : Nat}
+    {us : List Level} {ds : List (Expr md)} {cs : List (Key md)} {grp grp' : List (Key md × (Expr md))}
+    (h : nestGrowGroupAt eqLvl ctx hi us ds cs grp = .ok grp')
+    (hds : ∀ x ∈ ds, ScB d x)
+    (hg : ∀ x ∈ grp, ScB d x.2) : ∀ x ∈ grp', ScB d x.2 := by
+  obtain ⟨ext, rfl, -, hext⟩ := nestGrowGroupAt_inv' (ctx := ctx) cs grp grp' h
+  intro x hx
+  rcases List.mem_append.mp hx with hx | hx
+  · exact hg x hx
+  · obtain ⟨nI, hnI⟩ := hext x hx
+    exact nestInstTypeAt_scb hc hb hnI hds
 
 theorem nestGrowGroup_scb (hc : NestCtxOk ctx) (hb : NestCtxB ctx) {hi d : Nat}
     {us : List Level} {ds : List (Expr md)} {cs : List (Key md)} {grp grp' : List (Key md × (Expr md))}
     (h : nestGrowGroup (m := CheckM md) ctx hi us ds cs grp = .ok grp')
     (hds : ∀ x ∈ ds, ScB d x)
-    (hg : ∀ x ∈ grp, ScB d x.2) : ∀ x ∈ grp', ScB d x.2 := by
-  obtain ⟨ext, rfl, -, hext⟩ := nestGrowGroup_inv' (ctx := ctx) cs grp grp' h
-  intro x hx
-  rcases List.mem_append.mp hx with hx | hx
-  · exact hg x hx
-  · obtain ⟨nI, hnI⟩ := hext x hx
-    exact nestInstType_scb hc hb hnI hds
+    (hg : ∀ x ∈ grp, ScB d x.2) : ∀ x ∈ grp', ScB d x.2 :=
+  nestGrowGroupAt_scb hc hb (by rwa [← nestGrowGroup_eq_at]) hds hg
 
 theorem nestGroupCtors_scb (hc : NestCtxOk ctx) (hb : NestCtxB ctx) {nPc : Nat} :
     ∀ (cs : List (Key md)) (ctors : List ((ConstantVal md) × Nat)),
@@ -450,14 +464,15 @@ theorem nestFrame_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecN
     (frameHole_scb hg) (by simp) ctors st os st₂ hv' hcl hst).1
   subst hhi; simp [NestCtx.hiAt]; omega
 
-theorem nestContNew_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
+theorem nestContNewAt_nfScoped {eqLvl : Level → Level → CheckM md Bool}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
     (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
     {prog : List (NestHole md)} (hp : ProgScB ctx prog) {kb : Nat} {n : Key md} {us : List Level}
     {ds : List (Expr md)} {nPc : Nat}
     (hds : ∀ x ∈ ds, ScB (ctx.hiAt prog.length) x) {cty : (Expr md)}
     (hcty : ∀ d, (∀ x ∈ ds, ScB d x) → ScB d cty)
     {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
-    (h : nestContNew ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
+    (h : nestContNewAt eqLvl ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
     (hst : NfStScoped ctx.nP st) : NfStScoped ctx.nP st' := by
   have hdsw : ∀ x ∈ ds, ScB (ctx.hiAt (nestWalkStack ctx prog ds).length) x := by
     unfold nestWalkStack; split
@@ -466,11 +481,11 @@ theorem nestContNew_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : Re
       exact ⟨WScoped.of_fvarsBelow (hds x hx).1
         (Expr.fvarB_le (by simpa using List.all_eq_true.mp hfree x hx)), (hds x hx).2⟩
     · exact hds
-  simp only [nestContNew, bind, Except.bind] at h
+  simp only [nestContNewAt, bind, Except.bind] at h
   split at h
   · simp at h
   rename_i grp hgrow
-  have hg := nestGrowGroup_scb hc hb hgrow hdsw (fun x hx => by
+  have hg := nestGrowGroupAt_scb hc hb hgrow hdsw (fun x hx => by
     simp only [List.mem_singleton] at hx; subst hx; exact hcty _ hdsw)
   have hpw : ProgScB ctx (nestWalkStack ctx prog ds) := by
     unfold nestWalkStack; split
@@ -484,55 +499,55 @@ theorem nestContNew_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : Re
   obtain ⟨-, rfl⟩ := h
   exact hst₁
 
-theorem nestContKey_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
+theorem nestContKeyAt_nfScoped {eqLvl : Level → Level → CheckM md Bool}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
     (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
     {prog : List (NestHole md)} (hp : ProgScB ctx prog) {kb : Nat} {n : Key md} {us : List Level}
     {ds : List (Expr md)} {nPc : Nat}
     (hds : ∀ x ∈ ds, ScB (ctx.hiAt prog.length) x) {cty : (Expr md)}
     (hcty : ∀ d, (∀ x ∈ ds, ScB d x) → ScB d cty)
     {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
-    (h : nestContKey ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
+    (h : nestContKeyAt eqLvl ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
     (hst : NfStScoped ctx.nP st) : NfStScoped ctx.nP st' := by
-  unfold nestContKey at h
+  unfold nestContKeyAt at h
   split at h
   · simp [throw, throwThe, MonadExceptOf.throw] at h
   · split at h
     · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨-, rfl⟩ := h
       exact hst
-    · exact nestContNew_nfScoped hc hb hrec hpar hp hds hcty h hst
+    · exact nestContNewAt_nfScoped hc hb hrec hpar hp hds hcty h hst
 
-theorem nestCont_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
+theorem nestContAt_nfScoped {eqLvl : Level → Level → CheckM md Bool}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
     (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
     {prog : List (NestHole md)} (hp : ProgScB ctx prog) {kb : Nat} {n : Key md} {us : List Level}
     {args : List (Expr md)} {dep : Nat}
     (hargs : ∀ a ∈ args, ScB dep a) {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
-    (h : nestCont ctx ops env rec prog kb n us args st = .ok (k, st'))
+    (h : nestContAt eqLvl ctx ops env rec prog kb n us args st = .ok (k, st'))
     (hst : NfStScoped ctx.nP st) : NfStScoped ctx.nP st' := by
-  obtain ⟨nPc, L, -, -, -, -, hdsok, nI, cty, hnI, -, hkey⟩ := nestCont_inv h
+  obtain ⟨nPc, L, -, -, -, -, hdsok, nI, cty, hnI, -, hkey⟩ := nestContAt_inv h
   have hdsok' : ∀ x ∈ args.take nPc, x.bvarB = 0 ∧ x.fvarB ≤ ctx.hiAt prog.length := by
     simpa using hdsok
-  exact nestContKey_nfScoped hc hb hrec hpar hp
+  exact nestContKeyAt_nfScoped hc hb hrec hpar hp
     (fun x hx => ⟨WScoped.of_fvarsBelow (hargs x (List.mem_of_mem_take hx)).1
       (Expr.fvarB_le (hdsok' x hx).2), (hargs x (List.mem_of_mem_take hx)).2⟩)
-    (fun _ hd => nestInstType_scb hc hb hnI hd) hkey hst
+    (fun _ hd => nestInstTypeAt_scb hc hb hnI hd) hkey hst
 
-/-- **The walk keeps the state scoped** and its normal form scoped where
-its input is — at any fuel, under any `ops` whose whnf keeps terms scoped
-and bvar-closed. -/
-theorem nestPos_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
+theorem nestPosAt_nfScoped {eqLvl : Level → Level → CheckM md Bool}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
     (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
     (hwW : ∀ d e w, ops.whnf env d e = .ok w → WScoped d e → WScoped d w)
     (hwB : ∀ d e w, ops.whnf env d e = .ok w → e.looseBVarsBounded 0 = true →
       w.looseBVarsBounded 0 = true) :
-    ∀ fuel, RecNf ctx (nestPos ops env ctx fuel)
+    ∀ fuel, RecNf ctx (nestPosAt eqLvl ops env ctx fuel)
   | 0 => by
     intro prog dep kb e st k nf st' hrun
-    simp [nestPos, throw, throwThe, MonadExceptOf.throw] at hrun
+    simp [nestPosAt, throw, throwThe, MonadExceptOf.throw] at hrun
   | fuel + 1 => by
-    have ih := nestPos_nfScoped hc hb hpar hwW hwB fuel
+    have ih := nestPosAt_nfScoped (eqLvl := eqLvl) hc hb hpar hwW hwB fuel
     intro prog dep kb e st k nf st' hrun hws hp hst
-    rw [nestPos] at hrun
+    rw [nestPosAt] at hrun
     cases hw : ops.whnf env dep e with
     | error err => simp [hw, bind, Except.bind] at hrun
     | ok w =>
@@ -545,8 +560,7 @@ theorem nestPos_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
         exact ⟨hst, by split <;> assumption⟩
       rw [if_neg (by simpa using hocc)] at hrun
       split at hrun
-      · -- `pi`
-        rename_i a b bm
+      · rename_i a b bm
         by_cases ha : a.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length) = true
         · rw [if_pos ha] at hrun
           simp [throw, throwThe, MonadExceptOf.throw] at hrun
@@ -567,18 +581,15 @@ theorem nestPos_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
         · simp only [WScoped]; exact ⟨hW.1, WScoped.abstract1 0 hnb.1⟩
         · simp only [Expr.looseBVarsBounded, Bool.and_eq_true]
           exact ⟨hB.1, looseBVarsBounded_abstract1 _ 0 hnb.2⟩
-      · -- a head applied to arguments
-        split at hrun
-        · -- a variable head
-          split at hrun
+      · split at hrun
+        · split at hrun
           · split at hrun
             · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrun
               obtain ⟨rfl, rfl, rfl⟩ := hrun
               exact ⟨hst, hwsw⟩
             · simp [throw, throwThe, MonadExceptOf.throw] at hrun
           · simp [throw, throwThe, MonadExceptOf.throw] at hrun
-        · -- `contApp`
-          split at hrun
+        · split at hrun
           · simp [throw, throwThe, MonadExceptOf.throw] at hrun
           split at hrun
           · simp at hrun
@@ -586,12 +597,12 @@ theorem nestPos_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
           obtain ⟨k₁, st₁⟩ := v
           simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrun
           obtain ⟨rfl, rfl, rfl⟩ := hrun
-          exact ⟨nestCont_nfScoped hc hb ih hpar hp (fun a ha => ScB.getAppArgs hwsw a ha) hv hst,
+          exact ⟨nestContAt_nfScoped hc hb ih hpar hp (fun a ha => ScB.getAppArgs hwsw a ha) hv hst,
             hwsw⟩
         · simp [throw, throwThe, MonadExceptOf.throw] at hrun
 
-/-- **The root frame keeps the state scoped.** -/
-theorem nestRoot_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
+theorem nestRootAt_nfScoped {eqLvl : Level → Level → CheckM md Bool} {rootFuel : Expr md → Nat}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
     (hwW : ∀ d e w, ops.whnf env d e = .ok w → WScoped d e → WScoped d w)
     (hwB : ∀ d e w, ops.whnf env d e = .ok w → e.looseBVarsBounded 0 = true →
       w.looseBVarsBounded 0 = true)
@@ -599,15 +610,15 @@ theorem nestRoot_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
     (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x) :
     ∀ (css : List (List ((ConstantVal md) × Nat))) (st : (NestState md))
       (outs : List (List (List NestFieldKind × (Expr md)))) (st' : (NestState md)),
-      nestRoot ops env ctx holes css st = .ok (outs, st') →
+      nestRootAt eqLvl rootFuel ops env ctx holes css st = .ok (outs, st') →
       (∀ cs ∈ css, ∀ x ∈ cs, ScB 0 x.1.type) → NfStScoped ctx.nP st →
       NfStScoped ctx.nP st'
   | [], st, outs, st', h, _, hst => by
-    simp only [nestRoot, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    simp only [nestRootAt, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact hst
   | cs₀ :: css, st, outs, st', h, hcl, hst => by
-    simp only [nestRoot, bind, Except.bind] at h
+    simp only [nestRootAt, bind, Except.bind] at h
     split at h
     · simp at h
     rename_i r₁ hr₁
@@ -624,29 +635,29 @@ theorem nestRoot_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
       obtain ⟨hw, i, ty, rfl⟩ := nestHoles_ok hc (fun y hy => (hpar y hy).1) hh x hx
       exact ⟨hw, rfl⟩
     obtain ⟨hst₁, -⟩ := nestCtors_nfScoped
-      (fun x => nestPos_nfScoped hc hb hpar hwW hwB (whnfWalkFuel x))
+      (fun x => nestPosAt_nfScoped hc hb hpar hwW hwB (rootFuel x))
       (prog := []) hpar trivial rfl (fun x hx => (hpar x hx).mono (by simp [NestCtx.hiAt]))
       hholes (by rw [nestHoles_length hh]; exact Nat.le_refl _) cs₀ st o st₁ hr₁
       (hcl cs₀ List.mem_cons_self) hst
-    exact nestRoot_nfScoped hc hb hwW hwB hh hpar css st₁ os₂ st₂ hr₂
+    exact nestRootAt_nfScoped hc hb hwW hwB hh hpar css st₁ os₂ st₂ hr₂
       (fun cs hcs => hcl cs (List.mem_cons_of_mem _ hcs)) hst₁
 
-/-- **The seeds keep the state scoped**, at seeds whose parameters are
-scoped at the walk's root depth. -/
-theorem nestSeeds_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
+theorem nestSeedsAt_nfScoped {eqLvl : Level → Level → CheckM md Bool} {seedFuel : NestKey md → Nat}
+    (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
     (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
     (hwW : ∀ d e w, ops.whnf env d e = .ok w → WScoped d e → WScoped d w)
     (hwB : ∀ d e w, ops.whnf env d e = .ok w → e.looseBVarsBounded 0 = true →
       w.looseBVarsBounded 0 = true) :
-    ∀ (ks : List ((NestKey md) × Nat)) (st st' : (NestState md)), nestSeeds ops env ctx ks st = .ok st' →
+    ∀ (ks : List ((NestKey md) × Nat)) (st st' : (NestState md)),
+      nestSeedsAt eqLvl seedFuel ops env ctx ks st = .ok st' →
       (∀ s ∈ ks, ∀ x ∈ s.1.ds, ScB (ctx.hiAt 0) x) → NfStScoped ctx.nP st →
       NfStScoped ctx.nP st'
   | [], st, st', h, _, hst => by
-    simp only [nestSeeds, pure, Except.pure, Except.ok.injEq] at h
+    simp only [nestSeedsAt, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact hst
   | (key, nPc) :: ks, st, st', h, hks, hst => by
-    simp only [nestSeeds, bind, Except.bind] at h
+    simp only [nestSeedsAt, bind, Except.bind] at h
     split at h
     · simp at h
     rename_i ni hni
@@ -655,11 +666,82 @@ theorem nestSeeds_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
     · simp at h
     rename_i r hr
     obtain ⟨k₁, st₁⟩ := r
-    have hst₁ := nestContKey_nfScoped (prog := []) hc hb (nestPos_nfScoped hc hb hpar hwW hwB _)
+    have hst₁ := nestContKeyAt_nfScoped (prog := []) hc hb (nestPosAt_nfScoped hc hb hpar hwW hwB _)
       hpar trivial (fun x hx => hks _ List.mem_cons_self x hx)
-      (fun _ hd => nestInstType_scb hc hb hni hd) hr hst
-    exact nestSeeds_nfScoped hc hb hpar hwW hwB ks st₁ st' h
+      (fun _ hd => nestInstTypeAt_scb hc hb hni hd) hr hst
+    exact nestSeedsAt_nfScoped hc hb hpar hwW hwB ks st₁ st' h
       (fun s hs => hks s (List.mem_cons_of_mem _ hs)) hst₁
+
+theorem nestContNew_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
+    (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
+    {prog : List (NestHole md)} (hp : ProgScB ctx prog) {kb : Nat} {n : Key md} {us : List Level}
+    {ds : List (Expr md)} {nPc : Nat}
+    (hds : ∀ x ∈ ds, ScB (ctx.hiAt prog.length) x) {cty : (Expr md)}
+    (hcty : ∀ d, (∀ x ∈ ds, ScB d x) → ScB d cty)
+    {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
+    (h : nestContNew ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
+    (hst : NfStScoped ctx.nP st) : NfStScoped ctx.nP st' :=
+  nestContNewAt_nfScoped hc hb hrec hpar hp hds hcty (by rwa [← nestContNew_eq_at]) hst
+
+theorem nestContKey_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
+    (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
+    {prog : List (NestHole md)} (hp : ProgScB ctx prog) {kb : Nat} {n : Key md} {us : List Level}
+    {ds : List (Expr md)} {nPc : Nat}
+    (hds : ∀ x ∈ ds, ScB (ctx.hiAt prog.length) x) {cty : (Expr md)}
+    (hcty : ∀ d, (∀ x ∈ ds, ScB d x) → ScB d cty)
+    {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
+    (h : nestContKey ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
+    (hst : NfStScoped ctx.nP st) : NfStScoped ctx.nP st' :=
+  nestContKeyAt_nfScoped hc hb hrec hpar hp hds hcty (by rwa [← nestContKey_eq_at]) hst
+
+theorem nestCont_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx) (hrec : RecNf ctx rec)
+    (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
+    {prog : List (NestHole md)} (hp : ProgScB ctx prog) {kb : Nat} {n : Key md} {us : List Level}
+    {args : List (Expr md)} {dep : Nat}
+    (hargs : ∀ a ∈ args, ScB dep a) {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
+    (h : nestCont ctx ops env rec prog kb n us args st = .ok (k, st'))
+    (hst : NfStScoped ctx.nP st) : NfStScoped ctx.nP st' :=
+  nestContAt_nfScoped hc hb hrec hpar hp hargs (by rwa [← nestCont_eq_at]) hst
+
+/-- **The walk keeps the state scoped.** -/
+theorem nestPos_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
+    (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
+    (hwW : ∀ d e w, ops.whnf env d e = .ok w → WScoped d e → WScoped d w)
+    (hwB : ∀ d e w, ops.whnf env d e = .ok w → e.looseBVarsBounded 0 = true →
+      w.looseBVarsBounded 0 = true) :
+    ∀ fuel, RecNf ctx (nestPos ops env ctx fuel) :=
+  fun fuel prog dep kb e st k nf st' hrun => by
+    rw [nestPos_eq_at] at hrun
+    exact nestPosAt_nfScoped hc hb hpar hwW hwB fuel prog dep kb e st k nf st' hrun
+
+/-- **The root frame keeps the state scoped.** -/
+theorem nestRoot_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
+    (hwW : ∀ d e w, ops.whnf env d e = .ok w → WScoped d e → WScoped d w)
+    (hwB : ∀ d e w, ops.whnf env d e = .ok w → e.looseBVarsBounded 0 = true →
+      w.looseBVarsBounded 0 = true)
+    {holes : List (Expr md)} (hh : nestHoles ctx = some holes)
+    (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x) :
+    ∀ (css : List (List ((ConstantVal md) × Nat))) (st : (NestState md))
+      (outs : List (List (List NestFieldKind × (Expr md)))) (st' : (NestState md)),
+      nestRoot ops env ctx holes css st = .ok (outs, st') →
+      (∀ cs ∈ css, ∀ x ∈ cs, ScB 0 x.1.type) → NfStScoped ctx.nP st →
+      NfStScoped ctx.nP st' :=
+  fun css st outs st' h => by
+    rw [nestRoot_eq_at] at h
+    exact nestRootAt_nfScoped hc hb hwW hwB hh hpar css st outs st' h
+
+/-- **The seeds keep the state scoped.** -/
+theorem nestSeeds_nfScoped (hc : NestCtxOk ctx) (hb : NestCtxB ctx)
+    (hpar : ∀ x ∈ ctx.params, ScB ctx.nP x)
+    (hwW : ∀ d e w, ops.whnf env d e = .ok w → WScoped d e → WScoped d w)
+    (hwB : ∀ d e w, ops.whnf env d e = .ok w → e.looseBVarsBounded 0 = true →
+      w.looseBVarsBounded 0 = true) :
+    ∀ (ks : List ((NestKey md) × Nat)) (st st' : (NestState md)), nestSeeds ops env ctx ks st = .ok st' →
+      (∀ s ∈ ks, ∀ x ∈ s.1.ds, ScB (ctx.hiAt 0) x) → NfStScoped ctx.nP st →
+      NfStScoped ctx.nP st' :=
+  fun ks st st' h => by
+    rw [nestSeeds_eq_at] at h
+    exact nestSeedsAt_nfScoped hc hb hpar hwW hwB ks st st' h
 
 end Walk
 
@@ -690,10 +772,28 @@ theorem nestCtx_params_scb {p : (BlockShape md)} {T rest : (Expr md)} {fvsP : Li
     omega
   exact ScB.fvar (by simp [BlockShape.nestCtx]; omega) (by simpa using hty)
 
-/-- **The positivity stage's final state is scoped**: every constructor
-normal form the install's positivity check records is scoped over the
-block's parameters, under any operations whose whnf keeps terms scoped and
-free of loose bound variables. -/
+/-- **The parameterized positivity stage's final state is scoped.** -/
+theorem checkBlockPositivityAt_nfScopedO {eqLvl : Level → Level → CheckM md Bool}
+    {rootFuel : Expr md → Nat} {ops : CheckerOps md (CheckM md)} {env₁ : (Env md)}
+    (henv : EnvWF env₁)
+    (hwW : ∀ d e w, ops.whnf env₁ d e = .ok w → WScoped d e → WScoped d w)
+    (hwB : ∀ d e w, ops.whnf env₁ d e = .ok w → e.looseBVarsBounded 0 = true →
+      w.looseBVarsBounded 0 = true)
+    {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
+    (hT : ∀ cv ∈ cvTas, ScB 0 cv.type)
+    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
+    (h : checkBlockPositivityAt eqLvl rootFuel ops env₁ env₁.find? pp cvTas ctorsAs
+      = .ok (kinds, nfs, pos)) :
+    NfStScoped pp.nP pos := by
+  obtain ⟨cvTa0, fvsP, rest, holes, outs, h0, hop, hh, -, hroot, -⟩ := checkBlockPositivityAt_inv h
+  obtain ⟨hc, hb⟩ := nestCtx_ok_of_envWF henv pp.toBlockShape fvsP
+  exact nestRootAt_nfScoped hc hb hwW hwB hh
+    (nestCtx_params_scb (hT cvTa0 (List.mem_of_mem_head? h0)) hop) ctorsAs {} outs pos hroot
+    hct (nfStScoped_empty _)
+
+/-- **The positivity stage's final state is scoped.** -/
 theorem checkBlockPositivity_nfScopedO {ops : CheckerOps md (CheckM md)} {env₁ : (Env md)}
     (henv : EnvWF env₁)
     (hwW : ∀ d e w, ops.whnf env₁ d e = .ok w → WScoped d e → WScoped d w)
@@ -706,12 +806,8 @@ theorem checkBlockPositivity_nfScopedO {ops : CheckerOps md (CheckM md)} {env₁
     (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
     (h : checkBlockPositivity ops env₁ env₁.find? pp cvTas ctorsAs
       = .ok (kinds, nfs, pos)) :
-    NfStScoped pp.nP pos := by
-  obtain ⟨cvTa0, fvsP, rest, holes, outs, h0, hop, hh, -, hroot, -⟩ := checkBlockPositivity_inv h
-  obtain ⟨hc, hb⟩ := nestCtx_ok_of_envWF henv pp.toBlockShape fvsP
-  exact nestRoot_nfScoped hc hb hwW hwB hh
-    (nestCtx_params_scb (hT cvTa0 (List.mem_of_mem_head? h0)) hop) ctorsAs {} outs pos hroot
-    hct (nfStScoped_empty _)
+    NfStScoped pp.nP pos :=
+  checkBlockPositivityAt_nfScopedO henv hwW hwB hT hct (by rwa [← checkBlockPositivity_eq_at])
 
 /-- **The positivity stage's final state is scoped**, at the kernel's
 fueled runs. -/

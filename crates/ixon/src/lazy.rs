@@ -326,6 +326,38 @@ impl LazyConstant {
     }
   }
 
+  /// For a non-empty `Muts` constant, return the first `MutConst` variant tag
+  /// byte (`0 = Defn`, `1 = Indc`, `2 = Recr`) directly from the wire bytes
+  /// without deserializing the constant body. Returns `Ok(None)` for non-`Muts`
+  /// constants and for empty `Muts` blocks (`count == 0`).
+  pub fn peek_muts_first_tag(&self) -> Result<Option<u8>, String> {
+    let mut slice = self.bytes.as_slice();
+    let tag = crate::tag::TagN::get(4, &mut slice)
+      .map_err(|e| format!("LazyConstant::peek_muts_first_tag: {e}"))?;
+    match tag.flag {
+      Constant::FLAG => Ok(None),
+      Constant::FLAG_MUTS => {
+        if tag.value == 0 {
+          return Ok(None);
+        }
+        let first = *slice.first().ok_or_else(|| {
+          "LazyConstant::peek_muts_first_tag: EOF before first MutConst tag"
+            .to_string()
+        })?;
+        match first {
+          0 | 1 | 2 => Ok(Some(first)),
+          _ => Err(format!(
+            "LazyConstant::peek_muts_first_tag: invalid MutConst tag {first}"
+          )),
+        }
+      },
+      _ => Err(format!(
+        "LazyConstant::peek_muts_first_tag: unexpected constant header flag 0x{:X} (expected 0xC or 0xD)",
+        tag.flag
+      )),
+    }
+  }
+
   /// Raw serialized bytes (the TagN constant body, no length prefix).
   pub fn raw_bytes(&self) -> &[u8] {
     self.bytes.as_slice()
@@ -691,5 +723,67 @@ mod tests {
     let lazy = LazyConstant::from_bytes(Arc::from(&[0x10][..]));
     let err = lazy.peek_variant().unwrap_err();
     assert!(err.contains("flag"), "got: {err}");
+  }
+
+  #[test]
+  fn peek_muts_first_tag_matches_full_decode() {
+    use crate::constant::{Inductive, MutConst, Recursor};
+
+    let expected_from_get = |lazy: &LazyConstant| -> Option<u8> {
+      let c = lazy.get().unwrap();
+      match &c.info {
+        ConstantInfo::Muts(ms) => ms.first().map(|m| match m {
+          MutConst::Defn(_) => 0,
+          MutConst::Indc(_) => 1,
+          MutConst::Recr(_) => 2,
+        }),
+        _ => None,
+      }
+    };
+
+    let indc = MutConst::Indc(Inductive {
+      is_unsafe: false,
+      lvls: 0,
+      params: 0,
+      indices: 0,
+      typ: Expr::sort(0),
+      ctors: vec![],
+    });
+    let recr = MutConst::Recr(Recursor {
+      k: false,
+      is_unsafe: false,
+      lvls: 0,
+      params: 0,
+      indices: 0,
+      motives: 1,
+      minors: 0,
+      typ: Expr::sort(0),
+      rules: vec![],
+    });
+
+    let cases: Vec<(Constant, Option<u8>)> = vec![
+      (muts_constant(), Some(0)),
+      (Constant::new(ConstantInfo::Muts(vec![indc])), Some(1)),
+      (Constant::new(ConstantInfo::Muts(vec![recr.clone()])), Some(2)),
+      // Count >= 8 exercises multi-byte TagN(4, FLAG_MUTS, count) framing.
+      (Constant::new(ConstantInfo::Muts(vec![recr; 9])), Some(2)),
+      (Constant::new(ConstantInfo::Muts(vec![])), None),
+      (defn_constant(), None),
+      (axiom_constant(), None),
+    ];
+
+    for (constant, expected) in cases {
+      let (_addr, bytes) = constant.commit();
+      let lazy = LazyConstant::from_bytes(bytes.into());
+      assert_eq!(lazy.peek_muts_first_tag().unwrap(), expected);
+      assert_eq!(lazy.peek_muts_first_tag().unwrap(), expected_from_get(&lazy));
+    }
+
+    assert!(LazyConstant::from_bytes(Arc::from(&[][..])).peek_muts_first_tag().is_err());
+    assert!(LazyConstant::from_bytes(Arc::from(&[0x10][..])).peek_muts_first_tag().is_err());
+    // FLAG_MUTS with count = 1 (0xC1) but truncated before first MutConst tag.
+    assert!(LazyConstant::from_bytes(Arc::from(&[0xC1][..])).peek_muts_first_tag().is_err());
+    // FLAG_MUTS with count = 1 (0xC1) and invalid MutConst tag 3.
+    assert!(LazyConstant::from_bytes(Arc::from(&[0xC1, 0x03][..])).peek_muts_first_tag().is_err());
   }
 }

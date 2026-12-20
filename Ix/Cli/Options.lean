@@ -68,7 +68,7 @@ def kernelLimitFlags : Array Cli.Flag := #[
   strFlag "max-record-bytes" "Kernel limit: one record's payload bytes (else IX_KERNEL_MAX_RECORD_BYTES; default 268435456).",
   strFlag "max-record-univ-nodes" "Kernel limit: one record's expanded universe nodes (else IX_KERNEL_MAX_RECORD_UNIV_NODES; default 67108864).",
   strFlag "max-depth" "Kernel limit: term recursion depth (else IX_KERNEL_MAX_DEPTH; default 16384).",
-  strFlag "level-budget" "Kernel limit: work budget per universe-level comparison (else IX_KERNEL_LEVEL_BUDGET; default 65536)."
+  strFlag "level-budget" "Work per cached level comparison, including inductive field bounds. Pure comparisons use separate fuel. Defaults to IX_KERNEL_LEVEL_BUDGET or 65536."
 ]
 
 /-- Shared IxVM backend & compiled-artifact pin flags (`check vm`, `prove *`, `aggregate`, `compress`, `verify`, `dev codegen`). -/

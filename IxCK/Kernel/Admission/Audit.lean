@@ -3,6 +3,7 @@ import IxCK.Ixon.Verify.WorkAdmission
 import IxCK.Kernel.Admission.Theorems
 import IxCK.Ixon.Audit
 import IxCK.Kernel.Audit.Roots
+import IxCK.Kernel.Audit.UniformAdmission
 
 /-! The byte adapter has its own import and runtime boundary. The pure
 codec's allowlist is not widened.
@@ -178,7 +179,7 @@ externs, `implemented_by`, `unsafe`, csimp and their rulings are unchanged. -/
  Ix.Kernel.Admission.uniqueKeys,
  Ix.Kernel.Admission.authenticate,
  Ix.Kernel.Admission.decodeRecords,
- Ix.Kernel.Admission.checkBytes]: 10229 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.Kernel.Admission.checkBytes]: 10298 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Admission.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
@@ -578,6 +579,6 @@ theorems reduce to `checkBytes`'s, and its runtime closure is fenced here. -/
 #eval Ix.Kernel.Admission.maxRecordLevelParams
 
 -- The strict entry reaches no extern, unsafe or ruled replacement beyond `checkBytes`'s.
-/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 10270 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 10339 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Kernel.Admission.checkBytesStrict] #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings

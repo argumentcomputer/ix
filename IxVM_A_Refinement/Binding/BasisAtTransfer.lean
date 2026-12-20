@@ -240,12 +240,12 @@ theorem scopedLoadFacts_table {E : Ixon.Env} {env : Ix.Kernel.Env .anon}
       exact hrest sap sptr nl ty np u blk h1 h2 cs1 s evS gS hsS hldS hbS j cvC nP nF hctor
         hstrip
     projTablesAt := by
-      intro bp sap ptr nl ty np u blk h₀ h₁ h1 h2 cs cs1 b s i evM gM hb evG gG hs hld hblk
+      intro bp sap ptr nl ty np u blk h₀ h₁ h1 h2 cs cs1 b s i evM hall gM hb hperm evG gG hs hld hblk
         j cvC nP nF hctor hnF
       rw [hCP] at hctor
       rw [hIP, hCP]
-      exact h.projTablesAt bp sap ptr nl ty np u blk h₀ h₁ h1 h2 cs cs1 b s i evM gM hb evG gG
-        hs hld hblk j cvC nP nF hctor hnF
+      exact h.projTablesAt bp sap ptr nl ty np u blk h₀ h₁ h1 h2 cs cs1 b s i evM hall gM hb
+        (hk.permBack _ hperm) evG gG hs hld hblk j cvC nP nF hctor hnF
     unitLike := by
       intro ap ptr h₀ h₁ cs a nl ty u blk p i b cvT caps cvC nPc ev hg ha hld hb hfind hfew hfC
       rw [hI] at hfind ⊢
@@ -300,12 +300,12 @@ theorem scopedLoadFacts_table {E : Ixon.Env} {env : Ix.Kernel.Env .anon}
       rw [hCP] at hf
       rw [hIP]
       exact h.ctorIndRes b i j cv nP nF hb hf
-    ctorIndPerm := fun a b i j cvT caps cv nP nF hb hf hn hc => by
+    ctorIndPerm := fun a b i j cvT caps cv nP nF hb hf hn hc hwit => by
       have e := hk.key_find hf
       rw [e] at hf
       rw [hIP] at hn
       rw [hCP] at hc
-      exact hk.perm _ (h.ctorIndPerm a b i j cvT caps cv nP nF hb hf hn hc)
+      exact hk.perm _ (h.ctorIndPerm a b i j cvT caps cv nP nF hb hf hn hc hwit)
     roleRes := hres }
 
 end IxVM.Refinement.Binding

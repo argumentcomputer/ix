@@ -183,15 +183,21 @@ theorem grpHoles_hole {hi : Nat} {grp : List (Key md × (Expr md))} {x : (Expr m
   rw [← he]
   simp [grpHoles, List.getElem_mapIdx]
 
+/-- `NestInstTypeOk` preserves well-scopedness of the instantiated former. -/
+theorem nestInstTypeOk_wscoped (hc : NestCtxOk ctx) {hi d : Nat} {key : (NestKey md)} {nI : Nat}
+    {cty : (Expr md)} (h : NestInstTypeOk ctx hi key nI cty)
+    (hds : ∀ x ∈ key.ds, WScoped d x) : WScoped d cty := by
+  obtain ⟨cvC, caps, hf, -, -, hcty, -⟩ := h
+  refine wscoped_instPisWith hds (WScoped.of_not_hasFvar ?_) hcty
+  rw [Ix.Kernel.Expr.hasFvar_instantiateLevelParams]
+  exact hc _ _ hf
+
 /-- The container's type former at the key (its hole's type) is well
 scoped where the key's parameters are. -/
 theorem nestInstType_wscoped (hc : NestCtxOk ctx) {hi d : Nat} {key : (NestKey md)} {nI : Nat}
     {cty : (Expr md)} (h : nestInstType (m := CheckM md) ctx hi key = .ok (nI, cty))
-    (hds : ∀ x ∈ key.ds, WScoped d x) : WScoped d cty := by
-  obtain ⟨cvC, caps, hf, -, hcty, -⟩ := nestInstType_inv h
-  refine wscoped_instPisWith hds (WScoped.of_not_hasFvar ?_) hcty
-  rw [Ix.Kernel.Expr.hasFvar_instantiateLevelParams]
-  exact hc _ _ hf
+    (hds : ∀ x ∈ key.ds, WScoped d x) : WScoped d cty :=
+  nestInstTypeOk_wscoped hc (nestInstTypeAt_ok defaultEqLvl_sound (by rwa [← nestInstType_eq_at])) hds
 
 /-- The pure group listing's constructors come from its containers. -/
 theorem groupCtors_mem {nPc : Nat} :
@@ -314,27 +320,38 @@ decreasing_by
   have := List.length_filter_le (fun b => !b == a) as
   omega
 
+/-- A frame's group grown by named containers (parameterized), inverted. -/
+theorem nestGrowGroupAt_inv' {eqLvl : Level → Level → CheckM md Bool}
+    {hi : Nat} {us : List Level} {ds : List (Expr md)} :
+    ∀ (cs : List (Key md)) (grp grp' : List (Key md × (Expr md))),
+      nestGrowGroupAt eqLvl ctx hi us ds cs grp = .ok grp' →
+      ∃ ext, grp' = grp ++ ext ∧ ext.map (·.1) = cs ∧
+        ∀ p ∈ ext, ∃ nI, nestInstTypeAt eqLvl ctx hi ⟨p.1, us, ds⟩ = .ok (nI, p.2)
+  | [], grp, grp', h => by
+    simp only [nestGrowGroupAt, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact ⟨[], by simp, rfl, fun _ hp => nomatch hp⟩
+  | c :: cs, grp, grp', h => by
+    simp only [nestGrowGroupAt, bind, Except.bind] at h
+    split at h
+    · simp at h
+    rename_i q hq
+    obtain ⟨nI, cty⟩ := q
+    obtain ⟨ext, rfl, hmap, hall⟩ := nestGrowGroupAt_inv' cs _ grp' h
+    refine ⟨(c, cty) :: ext, by simp, by simp [hmap], fun p hp => ?_⟩
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact ⟨nI, hq⟩
+    · exact hall p hp
+
 /-- A frame's group grown by named containers, inverted. -/
 theorem nestGrowGroup_inv' {hi : Nat} {us : List Level} {ds : List (Expr md)} :
     ∀ (cs : List (Key md)) (grp grp' : List (Key md × (Expr md))),
       nestGrowGroup (m := CheckM md) ctx hi us ds cs grp = .ok grp' →
       ∃ ext, grp' = grp ++ ext ∧ ext.map (·.1) = cs ∧
-        ∀ p ∈ ext, ∃ nI, nestInstType (m := CheckM md) ctx hi ⟨p.1, us, ds⟩ = .ok (nI, p.2)
-  | [], grp, grp', h => by
-    simp only [nestGrowGroup, pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    exact ⟨[], by simp, rfl, fun _ hp => nomatch hp⟩
-  | c :: cs, grp, grp', h => by
-    simp only [nestGrowGroup, bind, Except.bind] at h
-    split at h
-    · simp at h
-    rename_i q hq
-    obtain ⟨nI, cty⟩ := q
-    obtain ⟨ext, rfl, hmap, hall⟩ := nestGrowGroup_inv' cs _ grp' h
-    refine ⟨(c, cty) :: ext, by simp, by simp [hmap], fun p hp => ?_⟩
-    rcases List.mem_cons.mp hp with rfl | hp
-    · exact ⟨nI, hq⟩
-    · exact hall p hp
+        ∀ p ∈ ext, ∃ nI, nestInstType (m := CheckM md) ctx hi ⟨p.1, us, ds⟩ = .ok (nI, p.2) :=
+  fun cs grp grp' h => by
+    rw [nestGrowGroup_eq_at] at h
+    exact nestGrowGroupAt_inv' cs grp grp' h
 
 /-! ## The frame -/
 
@@ -531,7 +548,7 @@ theorem nestFrame_deriv (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx rec)
     (hhd : ctx.names.contains (grp.headD default).1 = false ∧ (grp.headD default).1 ≠ quotName)
     (hhdC : ∃ L, nestContainer ctx (grp.headD default).1 = some (ds.length, L))
     (hnd : (grp.map (·.1)).Nodup)
-    (hinst : ∀ p ∈ grp, ∃ nI, nestInstType (m := CheckM md) ctx hi ⟨p.1, us, ds⟩ = .ok (nI, p.2))
+    (hinst : ∀ p ∈ grp, ∃ nI, NestInstTypeOk ctx hi ⟨p.1, us, ds⟩ nI p.2)
     (hblk : ∀ p ∈ grp.tail, (nestBlockOf ctx (grp.headD default).1).contains p.1 = true)
     (hgrp : grp.map (·.1) = (grp.headD default).1 :: nestFrameMates ctx (grp.headD default).1)
     (h : nestFrame ctx ops env rec prog hi us ds ds.length grp st = .ok st')
@@ -567,7 +584,7 @@ theorem nestFrame_deriv (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx rec)
     obtain ⟨i, hi', rfl⟩ := grpHoles_hole hx
     obtain ⟨nI, hnI⟩ := hinst _ (List.getElem_mem hi')
     simp only [WScoped]
-    exact ⟨by omega, WScoped.mono (by omega) (nestInstType_wscoped hctx hnI hds)⟩
+    exact ⟨by omega, WScoped.mono (by omega) (nestInstTypeOk_wscoped hctx hnI hds)⟩
   have hcl : ∀ x ∈ ctors, x.1.type.hasFvar = false := by
     intro x hx
     obtain ⟨c, -, nP', L, hL, hxL⟩ := groupCtors_mem hgc' x hx
@@ -599,19 +616,19 @@ theorem nestAcceptGroup_mem {us : List Level} {ds : List (Expr md)} :
 /-- **A new (or re-walked) instantiation, derived**: its frame, under the
 current frames, the container at the frame's head, the container's
 whole recorded block its group. -/
-theorem nestContNew_deriv (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx rec)
+theorem nestContNewAt_deriv {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx rec)
     {prog : List (NestHole md)} (hsc : ProgScoped ctx prog) {kb : Nat} {n : Key md} {us : List Level}
     (hnm : ctx.names.contains n = false) (hquot : n ≠ quotName)
     {ds : List (Expr md)} (hds : ∀ x ∈ ds, WScoped (ctx.hiAt prog.length) x) {nPc : Nat}
     (hnPc : ds.length = nPc) (hq : ∃ L, nestContainer ctx n = some (nPc, L)) {nI : Nat}
     {cty : (Expr md)}
-    (hnI : nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ = .ok (nI, cty))
+    (hnI : NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ nI cty)
     {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
-    (h : nestContNew ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
+    (h : nestContNewAt eqLvl ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
     (hI : DerivCache ops env ctx st) :
     DerivCache ops env ctx st' ∧ TblGrows st st' ∧ k = .nested (kb != 0) ∧ ∃ nI cty grp,
-      nestInstType (m := CheckM md) ctx (ctx.hiAt (nestWalkStack ctx prog ds).length) ⟨n, us, ds⟩
-        = .ok (nI, cty) ∧
+      NestInstTypeOk ctx (ctx.hiAt (nestWalkStack ctx prog ds).length) ⟨n, us, ds⟩ nI cty ∧
       grp.head? = some (n, cty) ∧
       ∃ ts, PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList)
         (.frame (nestWalkStack ctx prog ds) us ds grp) ts := by
@@ -631,16 +648,15 @@ theorem nestContNew_deriv (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx re
     intro hfree
     unfold nestWalkStack
     rw [if_pos (List.all_eq_true.mpr fun x hx => by simpa using hfree x hx)]
-  -- the type former's checks, at the walk's (smaller) hole range
-  have hni : nestInstType (m := CheckM md) ctx (ctx.hiAt (nestWalkStack ctx prog ds).length)
-      ⟨n, us, ds⟩ = .ok (nI, cty) := by
-    refine nestInstType_mono_hi ?_ hnI
+  have hni : NestInstTypeOk ctx (ctx.hiAt (nestWalkStack ctx prog ds).length)
+      ⟨n, us, ds⟩ nI cty := by
+    refine hnI.mono_hi ?_
     unfold nestWalkStack; split <;> simp [NestCtx.hiAt]
-  simp only [nestContNew, bind, Except.bind] at h
+  simp only [nestContNewAt, bind, Except.bind] at h
   split at h
   · simp at h
   rename_i grp' hgrow
-  obtain ⟨ext, rfl, hmap, hext⟩ := nestGrowGroup_inv' _ _ _ hgrow
+  obtain ⟨ext, rfl, hmap, hext⟩ := nestGrowGroupAt_inv' _ _ _ hgrow
   split at h
   · simp at h
   rename_i st₁ hfr
@@ -651,7 +667,8 @@ theorem nestContNew_deriv (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx re
     (fun p hp => by
       rcases List.mem_cons.mp hp with rfl | hp
       · exact ⟨nI, hni⟩
-      · exact hext p hp)
+      · obtain ⟨nI', hnI'⟩ := hext p hp
+        exact ⟨nI', nestInstTypeAt_ok heq hnI'⟩)
     (fun p hp => by
       have hp' : p.1 ∈ nestFrameMates ctx n := by
         rw [← hmap]; exact List.mem_map_of_mem (by simpa using hp)
@@ -676,13 +693,12 @@ frame hole — at the empty stack. -/
 theorem contNew_split {prog : List (NestHole md)} {n : Key md} {us : List Level} {ds : List (Expr md)}
     {st' : (NestState md)}
     (hr : ∃ nI cty grp,
-      nestInstType (m := CheckM md) ctx (ctx.hiAt (nestWalkStack ctx prog ds).length) ⟨n, us, ds⟩
-        = .ok (nI, cty) ∧
+      NestInstTypeOk ctx (ctx.hiAt (nestWalkStack ctx prog ds).length) ⟨n, us, ds⟩ nI cty ∧
       grp.head? = some (n, cty) ∧
       ∃ ts, PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList)
         (.frame (nestWalkStack ctx prog ds) us ds grp) ts) :
     (∃ nI cty grp,
-      nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ = .ok (nI, cty) ∧
+      NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ nI cty ∧
       grp.head? = some (n, cty) ∧
       ∃ ts, PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList) (.frame prog us ds grp) ts) ∨
     ((∀ x ∈ ds, x.fvarB ≤ ctx.hiAt 0) ∧ ∃ grp ts,
@@ -704,34 +720,32 @@ theorem contNew_split {prog : List (NestHole md)} {n : Key md} {us : List Level}
     rw [if_neg hfree] at hfr
     exact Or.inl ⟨nI, cty, grp, hnI, hhead, ts, hfr⟩
 
-/-- **The instantiation met, derived**: in progress it rejects;
-otherwise the frame is derived here, or the key is a hit below every
-frame hole with a derived frame elsewhere. -/
-theorem nestContKey_deriv (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx rec)
+/-- **The instantiation met, derived** (parameterized). -/
+theorem nestContKeyAt_deriv {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx rec)
     {prog : List (NestHole md)} (hsc : ProgScoped ctx prog) {kb : Nat} {n : Key md} {us : List Level}
     (hnm : ctx.names.contains n = false) (hquot : n ≠ quotName)
     {ds : List (Expr md)} (hds : ∀ x ∈ ds, WScoped (ctx.hiAt prog.length) x) {nPc : Nat}
     (hnPc : ds.length = nPc) (hq : ∃ L, nestContainer ctx n = some (nPc, L)) {nI : Nat}
     {cty : (Expr md)}
-    (hnI : nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ = .ok (nI, cty))
+    (hnI : NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ nI cty)
     {st : (NestState md)} {k : NestFieldKind} {st' : (NestState md)}
-    (h : nestContKey ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
+    (h : nestContKeyAt eqLvl ctx ops env rec prog kb n us ds nPc cty st = .ok (k, st'))
     (hI : DerivCache ops env ctx st) :
     DerivCache ops env ctx st' ∧ TblGrows st st' ∧ k = .nested (kb != 0) ∧
       ((∃ nI cty grp,
-        nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ = .ok (nI, cty) ∧
+        NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ nI cty ∧
         grp.head? = some (n, cty) ∧
         ∃ ts, PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList) (.frame prog us ds grp) ts) ∨
        ((∀ x ∈ ds, x.fvarB ≤ ctx.hiAt 0) ∧ ∃ grp ts,
           PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList) (.frame [] us ds grp) ts ∧
             n ∈ grp.map (·.1))) := by
   subst hnPc
-  unfold nestContKey at h
+  unfold nestContKeyAt at h
   split at h
   · simp [throw, throwThe, MonadExceptOf.throw] at h
   · split at h
-    · -- a hit
-      rename_i hhit
+    · rename_i hhit
       simp only [Bool.and_eq_true, Array.contains_iff_mem] at hhit
       obtain ⟨hfree, hmemK⟩ := hhit
       simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -739,29 +753,25 @@ theorem nestContKey_deriv (hctx : NestCtxOk ctx) (hrec : RunDeriv ops env ctx re
       have hfree' : ∀ x ∈ ds, x.fvarB ≤ ctx.hiAt 0 := by simpa using hfree
       obtain ⟨grp, ts, hfr, hmem⟩ := hI _ (Array.mem_toList_iff.mpr hmemK) hfree'
       exact ⟨hI, TblGrows.refl_of rfl, rfl, Or.inr ⟨hfree', grp, ts, hfr, hmem⟩⟩
-    · obtain ⟨hI', hn, hk, hr⟩ := nestContNew_deriv hctx hrec hsc hnm hquot hds rfl hq hnI h hI
+    · obtain ⟨hI', hn, hk, hr⟩ := nestContNewAt_deriv heq hctx hrec hsc hnm hquot hds rfl hq hnI h hI
       exact ⟨hI', hn, hk, contNew_split hr⟩
 
 end Frame
 
 /-! ## THE INVERSION -/
 
-/-- **THE ONE INVERSION OF THE POSITIVITY RUN.**  A successful run of
-`nestPos` — at any fuel, under any `ops` whose whnf keeps terms well
-scoped, at a context whose stored constants are closed — keeps the
-cache invariant, and when it leaves no restart pending, its input is
-derived (`PosD`), with the run's kind and
-normal form. -/
-theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
+/-- **THE ONE INVERSION OF THE PARAMETERIZED POSITIVITY RUN.** -/
+theorem nestPosAt_deriv {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
     (hwsc : ∀ dep e w, ops.whnf env dep e = .ok w → WScoped dep e → WScoped dep w) :
-    ∀ fuel, RunDeriv ops env ctx (nestPos ops env ctx fuel)
+    ∀ fuel, RunDeriv ops env ctx (nestPosAt eqLvl ops env ctx fuel)
   | 0 => by
     intro prog dep kb e st k nf st' hrun
-    simp [nestPos, throw, throwThe, MonadExceptOf.throw] at hrun
+    simp [nestPosAt, throw, throwThe, MonadExceptOf.throw] at hrun
   | fuel + 1 => by
-    have ih := nestPos_deriv hctx hroot hwsc fuel
+    have ih := nestPosAt_deriv heq hctx hroot hwsc fuel
     intro prog dep kb e st k nf st' hrun hhi hws hsc hI
-    rw [nestPos] at hrun
+    rw [nestPosAt] at hrun
     cases hw : ops.whnf env dep e with
     | error err => simp [hw, bind, Except.bind] at hrun
     | ok w =>
@@ -775,8 +785,7 @@ theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
       have hocc' : w.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length) = true := by simpa using hocc
       rw [if_neg (by simpa using hocc)] at hrun
       split at hrun
-      · -- `pi`
-        rename_i a b bm
+      · rename_i a b bm
         by_cases ha : a.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length) = true
         · rw [if_pos ha] at hrun
           simp [throw, throwThe, MonadExceptOf.throw] at hrun
@@ -791,10 +800,8 @@ theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
         obtain ⟨hI', hn, ts, hb⟩ := ih prog (dep + 1) (kb + 1) _ st k₁ nb _ hv (by omega)
           (WScoped.instantiate1 hwsw.1 0 hwsw.2) hsc hI
         exact ⟨hI', hn, ts, .pi hw hocc' (by simpa using ha) hb⟩
-      · -- a head applied to arguments
-        split at hrun
-        · -- a variable head
-          rename_i i ty hfn
+      · split at hrun
+        · rename_i i ty hfn
           split at hrun
           · rename_i hk hhk
             obtain ⟨hlo, hhi'⟩ := nestHoleAt_some hhk
@@ -809,8 +816,7 @@ theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
               obtain ⟨hfree, har⟩ := hc
               refine ⟨hI, TblGrows.refl_of rfl, [], ?_⟩
               by_cases hlt : i < ctx.hiAt 0
-              · -- a member hole: the root frame's entry
-                rw [if_pos hlt]
+              · rw [if_pos hlt]
                 obtain rfl := nestHoleAt_root hhk hlt
                 obtain ⟨hPl, -, hAr⟩ := hroot
                 dsimp only at har
@@ -823,15 +829,13 @@ theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
                 · have : (kb == 0) = false := by simpa using hkb
                   simp only [this, hkb, if_false, Bool.false_eq_true] at hd ⊢
                   exact hd
-              · -- a frame hole: its frame's entry
-                rw [if_neg hlt]
+              · rw [if_neg hlt]
                 have hge : ctx.hiAt 0 ≤ i := by omega
                 exact .frameHole hw hocc' hfn hge hhi' (nestHoleAt_frame hhk hge) hfree har
             · rw [if_neg hc] at hrun
               simp [throw, throwThe, MonadExceptOf.throw] at hrun
           · simp [throw, throwThe, MonadExceptOf.throw] at hrun
-        · -- `contApp`
-          rename_i n us hfn
+        · rename_i n us hfn
           by_cases hnm : ctx.names.contains n = true
           · rw [if_pos hnm] at hrun
             simp [throw, throwThe, MonadExceptOf.throw] at hrun
@@ -842,15 +846,16 @@ theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
           obtain ⟨k₁, st₁⟩ := v
           simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrun
           obtain ⟨rfl, rfl, rfl⟩ := hrun
-          obtain ⟨nPc, L, hq, hle, hidxfree, hnq, hdsok, nI, cty, hnI, hlen, hkey⟩ :=
-            nestCont_inv hv
+          obtain ⟨nPc, L, hq, hle, hidxfree, hnq, hdsok, nI, cty, hnI0, hlen, hkey⟩ :=
+            nestContAt_inv hv
+          have hnI := nestInstTypeAt_ok heq hnI0
           have hdsok' : ∀ x ∈ w.getAppArgs.take nPc, x.bvarB = 0 ∧ x.fvarB ≤ ctx.hiAt prog.length := by
             simpa using hdsok
           have hdsw : ∀ x ∈ w.getAppArgs.take nPc, WScoped (ctx.hiAt prog.length) x := fun x hx =>
             WScoped.of_fvarsBelow (Expr.WScoped.getAppArgs hwsw x (List.mem_of_mem_take hx))
               (Expr.fvarB_le (hdsok' x hx).2)
           have hdl : (w.getAppArgs.take nPc).length = nPc := by rw [List.length_take]; omega
-          obtain ⟨hI', hn, hk, hcase⟩ := nestContKey_deriv hctx ih hsc (by simpa using hnm) hnq
+          obtain ⟨hI', hn, hk, hcase⟩ := nestContKeyAt_deriv heq hctx ih hsc (by simpa using hnm) hnq
             hdsw hdl ⟨L, hq⟩ hnI hkey hI
           refine ⟨hI', hn, ?_⟩
           rw [hk]
@@ -858,8 +863,7 @@ theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
               x.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length) = false := by simpa using hidxfree
           rcases hcase with ⟨nI', cty', grp, hnI', hhead, ts, hfr⟩ |
             ⟨hfree, grp, ts, hfr, hmem⟩
-          · rw [hnI] at hnI'
-            obtain ⟨rfl, rfl⟩ : nI = nI' ∧ cty = cty' := by simpa using hnI'
+          · obtain ⟨rfl, rfl⟩ := hnI.unique hnI'
             exact ⟨_, .contNew hw hocc' hfn (by simpa using hnm) hq hlen hnq hidx' hdsok' hdsw
               hnI hhead hsc hfr⟩
           · exact ⟨_, .contHit hw hocc' hfn (by simpa using hnm) hq hlen hnq hidx'
@@ -868,19 +872,26 @@ theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
               hnI hmem hfr⟩
         · simp [throw, throwThe, MonadExceptOf.throw] at hrun
 
+/-- **THE ONE INVERSION OF THE POSITIVITY RUN.** -/
+theorem nestPos_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
+    (hwsc : ∀ dep e w, ops.whnf env dep e = .ok w → WScoped dep e → WScoped dep w) :
+    ∀ fuel, RunDeriv ops env ctx (nestPos ops env ctx fuel) :=
+  fun fuel prog dep kb e st k nf st' hrun => by
+    rw [nestPos_eq_at] at hrun
+    exact nestPosAt_deriv defaultEqLvl_sound hctx hroot hwsc fuel prog dep kb e st k nf st' hrun
+
 /-! ## The root frame -/
 
-/-- **The root frame, derived**: the cache invariant kept, constructors
-recorded only on top, and per member its constructor list derived at the
-root key (`.ctors []`, its record the final table), and every constructor's
-output (`CtorOut`). -/
-theorem nestRoot_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
+/-- **The parameterized root frame, derived.** -/
+theorem nestRootAt_deriv {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
     (hwsc : ∀ dep e w, ops.whnf env dep e = .ok w → WScoped dep e → WScoped dep w)
     {holes : List (Expr md)} (hh : nestHoles ctx = some holes)
     (hpar : ∀ x ∈ ctx.params, WScoped (ctx.hiAt 0) x) :
     ∀ (css : List (List ((ConstantVal md) × Nat))) (st : (NestState md))
       (outs : List (List (List NestFieldKind × (Expr md)))) (st' : (NestState md)),
-      nestRoot ops env ctx holes css st = .ok (outs, st') →
+      nestRootAt eqLvl rootFuel ops env ctx holes css st = .ok (outs, st') →
       (∀ cs ∈ css, ∀ x ∈ cs, x.1.type.hasFvar = false) → DerivCache ops env ctx st →
       DerivCache ops env ctx st' ∧ (∃ l, st'.ctorNfs.toList = st.ctorNfs.toList ++ l) ∧
       ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), css[c]? = some cs → ∃ os ts,
@@ -891,11 +902,11 @@ theorem nestRoot_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
           CtorOut ops env ctx st'.ctorNfs.toList [] (ctx.hiAt 0) (ctx.lps.map .param) ctx.params
             ctx.names holes cA o
   | [], st, outs, st', h, _, hI => by
-    simp only [nestRoot, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    simp only [nestRootAt, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨hI, ⟨[], by simp⟩, fun _ _ hc => by simp at hc⟩
   | cs₀ :: css, st, outs, st', h, hcl, hI => by
-    simp only [nestRoot, bind, Except.bind] at h
+    simp only [nestRootAt, bind, Except.bind] at h
     split at h
     · simp at h
     rename_i r₁ hr₁
@@ -919,11 +930,11 @@ theorem nestRoot_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
     have hlenH : ctx.names.length ≤ holes.length := by
       rw [nestHoles_length hh]; exact Nat.le_refl _
     obtain ⟨hI₁, ⟨l₁, hl₁⟩, ts₁, hd₁, -, hout₁⟩ :=
-      nestCtors_deriv (fun x => nestPos_deriv hctx hroot hwsc (whnfWalkFuel x)) (prog := []) rfl
+      nestCtors_deriv (fun x => nestPosAt_deriv heq hctx hroot hwsc (rootFuel x)) (prog := []) rfl
         ProgScoped.nil hpar hsub hlenH
         cs₀ st o st₁ (hcl cs₀ List.mem_cons_self) hr₁ hI
     obtain ⟨hI₂, ⟨l₂, hl₂⟩, hall₂⟩ :=
-      nestRoot_deriv hctx hroot hwsc hh hpar css st₁ os₂ st₂ hr₂
+      nestRootAt_deriv heq hctx hroot hwsc hh hpar css st₁ os₂ st₂ hr₂
         (fun cs hcs => hcl cs (List.mem_cons_of_mem _ hcs)) hI₁
     have hsub₂ : ∀ e ∈ st₁.ctorNfs.toList, e ∈ st₂.ctorNfs.toList := fun e he => by
       rw [hl₂]; exact List.mem_append_left _ he
@@ -940,6 +951,27 @@ theorem nestRoot_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
       simp only [List.getElem?_cons_succ] at hc ⊢
       exact hall₂ c cs hc
 
+/-- **The root frame, derived.** -/
+theorem nestRoot_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
+    (hwsc : ∀ dep e w, ops.whnf env dep e = .ok w → WScoped dep e → WScoped dep w)
+    {holes : List (Expr md)} (hh : nestHoles ctx = some holes)
+    (hpar : ∀ x ∈ ctx.params, WScoped (ctx.hiAt 0) x) :
+    ∀ (css : List (List ((ConstantVal md) × Nat))) (st : (NestState md))
+      (outs : List (List (List NestFieldKind × (Expr md)))) (st' : (NestState md)),
+      nestRoot ops env ctx holes css st = .ok (outs, st') →
+      (∀ cs ∈ css, ∀ x ∈ cs, x.1.type.hasFvar = false) → DerivCache ops env ctx st →
+      DerivCache ops env ctx st' ∧ (∃ l, st'.ctorNfs.toList = st.ctorNfs.toList ++ l) ∧
+      ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), css[c]? = some cs → ∃ os ts,
+        outs[c]? = some os ∧
+        PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList)
+          (.ctors [] (ctx.hiAt 0) (ctx.lps.map .param) ctx.params ctx.names holes cs) ts ∧
+        ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → ∃ o, os[j]? = some o ∧
+          CtorOut ops env ctx st'.ctorNfs.toList [] (ctx.hiAt 0) (ctx.lps.map .param) ctx.params
+            ctx.names holes cA o :=
+  fun css st outs st' h => by
+    rw [nestRoot_eq_at] at h
+    exact nestRootAt_deriv defaultEqLvl_sound hctx hroot hwsc hh hpar css st outs st' h
+
 /-! ## The seeds -/
 
 /-- **A seed's facts** (`nestSeedOf` at a class stage (b) resolved): no
@@ -952,25 +984,25 @@ scoped at the walk's depth. -/
     (∀ x ∈ s.1.ds, SeedLeaves ctx x ∧ WScoped (ctx.hiAt 0) x) ∧
     ∀ x ∈ s.1.ds, x.bvarB = 0 ∧ x.fvarB ≤ ctx.hiAt 0
 
-/-- **The seeds, derived**: the cache invariant kept, every seed's frame
-derived at the root (`PosD.seed`, its one node the seed's own key, whose
-group holds it, its record the final table), and constructors recorded
-only on top. -/
-theorem nestSeeds_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
+/-- **The parameterized seeds, derived.** -/
+theorem nestSeedsAt_deriv {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {seedFuel : NestKey md → Nat}
+    (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
     (hwsc : ∀ dep e w, ops.whnf env dep e = .ok w → WScoped dep e → WScoped dep w) :
-    ∀ (ks : List ((NestKey md) × Nat)) (st st' : (NestState md)), nestSeeds ops env ctx ks st = .ok st' →
+    ∀ (ks : List ((NestKey md) × Nat)) (st st' : (NestState md)),
+      nestSeedsAt eqLvl seedFuel ops env ctx ks st = .ok st' →
       (∀ s ∈ ks, SeedOk ctx s) → DerivCache ops env ctx st →
       DerivCache ops env ctx st' ∧
         (∀ s ∈ ks, ∃ grp ts, PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList) (.seed s.1)
           [.node [] [] s.1 grp ts] ∧ s.1.cname ∈ grp.map (·.1)) ∧
         ∃ l, st'.ctorNfs.toList = st.ctorNfs.toList ++ l
   | [], st, st', h, _, hI => by
-    simp only [nestSeeds, pure, Except.pure, Except.ok.injEq] at h
+    simp only [nestSeedsAt, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact ⟨hI, fun _ hs => by simp at hs, [], by simp⟩
   | (key, nPc) :: ks, st, st', h, hok, hI => by
     obtain ⟨n, us, ds⟩ := key
-    simp only [nestSeeds, bind, Except.bind] at h
+    simp only [nestSeedsAt, bind, Except.bind] at h
     split at h
     · simp at h
     rename_i ni hni
@@ -980,8 +1012,9 @@ theorem nestSeeds_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
     rename_i r hr
     obtain ⟨k₁, st₁⟩ := r
     obtain ⟨hnm, hquot, ⟨L, hC⟩, hlen, hds, hchk'⟩ := hok (⟨n, us, ds⟩, nPc) List.mem_cons_self
-    obtain ⟨hI₁, ⟨l₁, hl₁⟩, -, hcase⟩ := nestContKey_deriv hctx (nestPos_deriv hctx hroot hwsc _) ProgScoped.nil
-      hnm hquot (fun x hx => (hds x hx).2) hlen ⟨L, hC⟩ hni hr hI
+    obtain ⟨hI₁, ⟨l₁, hl₁⟩, -, hcase⟩ := nestContKeyAt_deriv heq hctx
+      (nestPosAt_deriv heq hctx hroot hwsc _) ProgScoped.nil
+      hnm hquot (fun x hx => (hds x hx).2) hlen ⟨L, hC⟩ (nestInstTypeAt_ok heq hni) hr hI
     have hC' : nestContainer ctx n = some (ds.length, L) := by rw [hlen]; exact hC
     have hseed : ∃ grp ts, PosD (opsJ ops) env ctx (· ∈ st₁.ctorNfs.toList) (.seed ⟨n, us, ds⟩)
         [.node [] [] ⟨n, us, ds⟩ grp ts] ∧ n ∈ grp.map (·.1) := by
@@ -999,13 +1032,27 @@ theorem nestSeeds_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
           (fun x hx => (hds x hx).1) hmem hfr, hmem⟩
     obtain ⟨grp, ts, hD, hmem⟩ := hseed
     obtain ⟨hI₂, hall₂, ⟨l₂, hl₂⟩⟩ :=
-      nestSeeds_deriv hctx hroot hwsc ks st₁ st' h (fun s hs => hok s (List.mem_cons_of_mem _ hs)) hI₁
+      nestSeedsAt_deriv heq hctx hroot hwsc ks st₁ st' h
+        (fun s hs => hok s (List.mem_cons_of_mem _ hs)) hI₁
     have hsub : ∀ e ∈ st₁.ctorNfs.toList, e ∈ st'.ctorNfs.toList := fun e he => by
       rw [hl₂]; exact List.mem_append_left _ he
     refine ⟨hI₂, fun s hs => ?_, ⟨l₁ ++ l₂, by rw [hl₂, hl₁, List.append_assoc]⟩⟩
     rcases List.mem_cons.mp hs with rfl | hs
     · exact ⟨grp, ts, hD.tblMono hsub, hmem⟩
     · exact hall₂ s hs
+
+/-- **The seeds, derived.** -/
+theorem nestSeeds_deriv (hctx : NestCtxOk ctx) (hroot : NestRootOk ctx)
+    (hwsc : ∀ dep e w, ops.whnf env dep e = .ok w → WScoped dep e → WScoped dep w) :
+    ∀ (ks : List ((NestKey md) × Nat)) (st st' : (NestState md)), nestSeeds ops env ctx ks st = .ok st' →
+      (∀ s ∈ ks, SeedOk ctx s) → DerivCache ops env ctx st →
+      DerivCache ops env ctx st' ∧
+        (∀ s ∈ ks, ∃ grp ts, PosD (opsJ ops) env ctx (· ∈ st'.ctorNfs.toList) (.seed s.1)
+          [.node [] [] s.1 grp ts] ∧ s.1.cname ∈ grp.map (·.1)) ∧
+        ∃ l, st'.ctorNfs.toList = st.ctorNfs.toList ++ l :=
+  fun ks st st' h => by
+    rw [nestSeeds_eq_at] at h
+    exact nestSeedsAt_deriv defaultEqLvl_sound hctx hroot hwsc ks st st' h
 
 /-- The canonical parameters opened off a former read as the root
 frame's key (`NestRootOk`), at stored formers of the members' arity. -/
@@ -1073,17 +1120,57 @@ theorem rootEntry_mem {holes : List (Expr md)} {tbl : List (NestCtorNf md)}
   unfold nestCtorNf at h
   rwa [params_readback hroot []] at h
 
-/-- **The install's positivity stage, derived**: the context
-`checkBlockPositivity` builds, and — at a context whose stored constants
-are closed, canonical parameters well scoped at the walk's depth, closed
-constructors of the block's own levels and member formers of the
-members' arity — every stored constructor's member-abstracted crest
-derived (`MemberCtorD`, the root frame's constructor judgment with every
-member applied in its normal form, from official's uniform check) with
-the run's kinds and its output normal form, the derivation's record the
-walk's final table `pos.ctorNfs`; `pos` keeps the cache invariant (the
-seeds continue from it), and every member's constructor list is derived
-at the root key with that record (`CtorsRecRoot`). -/
+/-- **The parameterized positivity stage, derived.** -/
+theorem checkBlockPositivityAt_deriv {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat} {env₁ : (Env md)}
+    {find? : Key md → Option (ConstantInfo md)} {p : (BlockParts md)}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
+    (hwsc : ∀ dep e w, ops.whnf env₁ dep e = .ok w → WScoped dep e → WScoped dep w)
+    (h : checkBlockPositivityAt eqLvl rootFuel ops env₁ find? p cvTas ctorsAs
+      = .ok (kinds, nfs, pos)) :
+    ∃ cvTa0 fvsP rest holes, cvTas.head? = some cvTa0 ∧
+      openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest) ∧
+      nestHoles (p.nestCtx fvsP find?) = some holes ∧
+      (NestCtxOk (p.nestCtx fvsP find?) →
+        NestArityOk (p.nestCtx fvsP find?) →
+        (∀ x ∈ fvsP, WScoped ((p.nestCtx fvsP find?).hiAt 0) x) →
+        (∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+          ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → cA.1.type.hasFvar = false) →
+        (∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+          ∀ cA ∈ cs, cA.1.levelParams = p.lps) →
+        (∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+          ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → ∃ crest ks ts,
+            nestCrest (p.nestCtx fvsP find?).names (p.lps.map .param) fvsP holes cA.1.type
+              = some crest ∧
+            MemberCtorD (opsJ ops) env₁ (p.nestCtx fvsP find?) (· ∈ pos.ctorNfs.toList) cA.2 crest
+              ks ((nfs.getD c []).getD j default) ts ∧
+            (kinds.getD c []).getD j [] = ks) ∧
+        CtorsRecRoot ops env₁ (p.nestCtx fvsP find?) holes pos.ctorNfs.toList ctorsAs ∧
+        DerivCache ops env₁ (p.nestCtx fvsP find?) pos) := by
+  obtain ⟨cvTa0, fvsP, rest, holes, outs, h1, h2, h3, hU, hr, -, rfl, rfl⟩ :=
+    checkBlockPositivityAt_inv h
+  refine ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, fun hctx hAr hpar hcl hlps => ?_⟩
+  have hroot := nestRootOk_of_open (ctx := p.nestCtx fvsP find?) h2 hAr
+  obtain ⟨hIM, -, hall⟩ := nestRootAt_deriv heq hctx hroot hwsc h3 hpar ctorsAs {} outs pos hr
+    (fun cs hcs x hx => by
+      obtain ⟨c, hc⟩ := List.getElem?_of_mem hcs
+      obtain ⟨j, hj⟩ := List.getElem?_of_mem hx
+      exact hcl c cs hc j x hj) derivCache_empty
+  have hRR : CtorsRecRoot ops env₁ (p.nestCtx fvsP find?) holes pos.ctorNfs.toList
+      ctorsAs := fun c cs hc => by
+    obtain ⟨os, ts, -, hd, -⟩ := hall c cs hc
+    exact ⟨ts, hd⟩
+  refine ⟨fun c cs hc j cA hj => ?_, hRR, hIM⟩
+  obtain ⟨os, ts, hoc, -, hout⟩ := hall c cs hc
+  obtain ⟨o, hoj, crest, nds, cur, ts', hcr, -, hd, ho2, hu4, hres, hidx, -⟩ := hout j cA hj
+  rw [rootCrest_eq _ _ (hlps c cs hc cA (List.mem_of_getElem? hj))] at hcr
+  refine ⟨crest, o.1, ts', hcr, ⟨nds, cur, hd, ?_, ?_, hres, hidx⟩, ?_⟩
+  · rw [outs_getD hoc hoj default]; exact ho2
+  · rw [outs_getD hoc hoj default, ho2]; exact hu4
+  · exact outs_getD hoc hoj []
+
+/-- **The install's positivity stage, derived.** -/
 theorem checkBlockPositivity_deriv {env₁ : (Env md)}
     {find? : Key md → Option (ConstantInfo md)} {p : (BlockParts md)}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -1108,27 +1195,7 @@ theorem checkBlockPositivity_deriv {env₁ : (Env md)}
               ks ((nfs.getD c []).getD j default) ts ∧
             (kinds.getD c []).getD j [] = ks) ∧
         CtorsRecRoot ops env₁ (p.nestCtx fvsP find?) holes pos.ctorNfs.toList ctorsAs ∧
-        DerivCache ops env₁ (p.nestCtx fvsP find?) pos) := by
-  obtain ⟨cvTa0, fvsP, rest, holes, outs, h1, h2, h3, hU, hr, -, rfl, rfl⟩ :=
-    checkBlockPositivity_inv h
-  refine ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, fun hctx hAr hpar hcl hlps => ?_⟩
-  have hroot := nestRootOk_of_open (ctx := p.nestCtx fvsP find?) h2 hAr
-  obtain ⟨hIM, -, hall⟩ := nestRoot_deriv hctx hroot hwsc h3 hpar ctorsAs {} outs pos hr
-    (fun cs hcs x hx => by
-      obtain ⟨c, hc⟩ := List.getElem?_of_mem hcs
-      obtain ⟨j, hj⟩ := List.getElem?_of_mem hx
-      exact hcl c cs hc j x hj) derivCache_empty
-  have hRR : CtorsRecRoot ops env₁ (p.nestCtx fvsP find?) holes pos.ctorNfs.toList
-      ctorsAs := fun c cs hc => by
-    obtain ⟨os, ts, -, hd, -⟩ := hall c cs hc
-    exact ⟨ts, hd⟩
-  refine ⟨fun c cs hc j cA hj => ?_, hRR, hIM⟩
-  obtain ⟨os, ts, hoc, -, hout⟩ := hall c cs hc
-  obtain ⟨o, hoj, crest, nds, cur, ts', hcr, -, hd, ho2, hu4, hres, hidx, -⟩ := hout j cA hj
-  rw [rootCrest_eq _ _ (hlps c cs hc cA (List.mem_of_getElem? hj))] at hcr
-  refine ⟨crest, o.1, ts', hcr, ⟨nds, cur, hd, ?_, ?_, hres, hidx⟩, ?_⟩
-  · rw [outs_getD hoc hoj default]; exact ho2
-  · rw [outs_getD hoc hoj default, ho2]; exact hu4
-  · exact outs_getD hoc hoj []
+        DerivCache ops env₁ (p.nestCtx fvsP find?) pos) :=
+  checkBlockPositivityAt_deriv defaultEqLvl_sound hwsc (by rwa [← checkBlockPositivity_eq_at])
 
 end Ix.Kernel

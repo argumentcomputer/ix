@@ -56,7 +56,7 @@ def StoredRecsKShape (md : Ix.Kernel.Mode) : Prop :=
   ∀ (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md) (rd : ClassRead md)
     (block : List (ConstantInfo md))
     (out out' : List (ConstantVal md × TargetMajor md × List (Expr md))),
-    Ix.Kernel.checkStoredRecs (m := CheckM md) find? p rd block out = .ok out' →
+    Ix.Kernel.StoredRecsRun find? p rd block out out' →
     ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)), out'[j]? = some t →
       t.2.1.member.isSome = true → ∀ c ∈ t.2.1.ctors, recRuleKOf find? c.1.name = true →
         p.rulePrefixAt j = t.2.1.nPc + 2
@@ -65,11 +65,11 @@ def StoredRecsKShape (md : Ix.Kernel.Mode) : Prop :=
 theorem auxRulesNoK : AuxRulesNoK md :=
   fun _ _ _ _ _ _ _ _ hM hrl => Ix.Kernel.tgtStoredRules_k_of_outside hM hrl
 
-/-- **The stored recursors' check passes only at the K shape**: it runs `kShapeOk` at every
-position (`checkStoredRecs_kShape`). -/
+/-- **The stored recursors' check passes only at the K shape**: it carries `kShapeOk` at every
+position (`StoredRecsRun.kShape`). -/
 theorem storedRecsKShape : StoredRecsKShape md := by
   intro find? p rd block out out' h j t hj hm c hc hk
-  have hs := Ix.Kernel.checkStoredRecs_kShape h j t hj
+  have hs := h.kShape j t hj
   simp only [Ix.Kernel.kShapeOk, Bool.or_eq_true, List.all_eq_true, Bool.not_eq_true',
     beq_iff_eq] at hs
   rcases hs with hn | hall
@@ -177,17 +177,17 @@ theorem blockRoute_newRecAt {J : Judgements md} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {nP : Nat} (hB : BlockRouteJ J env block nP env₂) :
     ∃ (envC : Env md) (q : BlockShape md) (rd : ClassRead md)
       (out out' : List (ConstantVal md × TargetMajor md × List (Expr md))),
-      Ix.Kernel.checkStoredRecs (m := CheckM md) envC.find? q rd block out = .ok out' ∧
+      Ix.Kernel.StoredRecsRun envC.find? q rd block out out' ∧
       ∀ n cv mI rP rules, env₂.find? n = some (.recInfo cv mI rP rules) → env.find? n = none →
         ∃ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)),
           out'[j]? = some t ∧ cv = t.1 ∧ mI = q.majorIdxAt j ∧ rP = q.rulePrefixAt j ∧
           rules = tgtStoredRules envC.find? (·.constsResolve envC) t.1 mI rP t.2.1 t.2.2 := by
-  obtain ⟨p₀, -, hnd, -, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
-    kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, hcls, -, -, -, -, hRec, hSt, -,
-    hTbl, -⟩ := hB
+  obtain ⟨p₀, -, hnd, -, ops, -, -, -, -, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx,
+    holes, rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, -, -, -, -, -,
+    hRec, hSt, -, hTbl, -⟩ := hB
   subst hp
-  simp only [BlockParts.complete_toBlockShape] at hCtors hcls hRec hSt hTbl
-  obtain ⟨henv₁, -, -, -⟩ := checkBlockInds_freshAt hInd
+  simp only [BlockParts.complete_toBlockShape] at hCtors hRec hSt hTbl
+  obtain ⟨henv₁, -, -, -⟩ := blockIndsRunJ_freshAt hInd
   have hnoRec : ∀ k cv mI rP rules, (consBlockCtors p₁.nP ctorsAs env₁).find? k
       = some (.recInfo cv mI rP rules) → env.find? k = some (.recInfo cv mI rP rules) := by
     obtain ⟨AI, hAI, hAIm⟩ := consBlockInds_added p₁ isRec cvTas 0

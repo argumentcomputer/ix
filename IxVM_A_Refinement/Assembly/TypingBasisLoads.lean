@@ -96,8 +96,11 @@ theorem basis_ctorIndPerm : ∀ (a b : _root_.Address) (i j : Nat)
     (bctx E lim).stored.env.find? ((bctx E lim).stored.κ a) = some (.indInfo cvT caps) →
     cvT.name = (bctx E lim).stored.κ (iprjAddr b i) →
     (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (cprjAddr b i j)) =
-      some (.ctorInfo cv nP nF) → ProjPermitted (bctx E lim).stored.κ a := by
-  intro a b i j cvT caps cv nP nF _ hf _ _
+      some (.ctorInfo cv nP nF) →
+    ((∃ k cvR mI rP rl, (bctx E lim).stored.env.find? k = some (.recInfo cvR mI rP [rl]) ∧
+        rl.eta = true ∧ rl.ctor = cv.name) ∨ FewInductives (bctx E lim).stored.toCtx b) →
+    ProjPermitted (bctx E lim).stored.κ a := by
+  intro a b i j cvT caps cv nP nF _ hf _ _ _
   have hr := basis_findRes E lim a _ hf
   have e : (bctx E lim).stored.κ a = keyOf ctab a := (bctx E lim).stored.key_eq hr
   rw [e] at hf

@@ -3,7 +3,7 @@ import IxVM_A_Refinement.Binding.IntEqns
 /-! # Certified `String` and `Char` primitive equations (`PrimEqnEnv`)
 
 Derives the `String` and `Char` fields of `Core.PrimEqnEnv env` from `BaseKit env`,
-`Ix.Kernel.strLitSupported env = true`, and `Shapes (· < 77) env`, turning the validated equations
+`Ix.Kernel.strLitSupported env = true`, and `Shapes (· < 80) env`, turning the validated equations
 of `Char.utf8Size`, `String.utf8ByteSize`, `String.back`, `String.toByteArray`, `String.decEq`,
 `List.append`, and `String.append` into closed kernel `Red` derivations at every depth, and
 combines them with `IntPrimEqns` to build `Core.PrimEqnEnv env`. -/
@@ -396,7 +396,7 @@ theorem applyEqn3 (bk : BaseKit env) {r : Role} {e : Ix.Kernel.Equation .anon}
           (.lam T₁w ((Ix.Kernel.Expr.lam T₂w ((fvarSubst 0 ha.witness bodyW).abstract1 2) { pw := .never }).abstract1 1) { pw := .never }) := by
         have h := Red.beta (env := env) (d := 0) (ty := T₀w)
           (body := (Ix.Kernel.Expr.lam T₁w ((Ix.Kernel.Expr.lam T₂w (bodyW.abstract1 2) { pw := .never }).abstract1 1) { pw := .never }).abstract1 0)
-          (mb := { pw := .never }) ha.wInfer.toIO .refl
+          (mb := { pw := .never }) ha.wInfer.toIOGrade .refl
         rw [abstract1_instantiate1_eq_fvarSubst (by
           simp [Ix.Kernel.Expr.looseBVarsBounded, hDom1.wClosed, hDom2.wClosed,
             looseBVarsBounded_abstract1' hbl, looseBVarsBounded_abstract1'])] at h
@@ -408,7 +408,7 @@ theorem applyEqn3 (bk : BaseKit env) {r : Role} {e : Ix.Kernel.Equation .anon}
           (.lam T₂w ((fvarSubst 1 hb.witness (fvarSubst 0 ha.witness bodyW)).abstract1 2) { pw := .never }) := by
         have h := Red.beta (env := env) (d := 0) (ty := T₁w)
           (body := (Ix.Kernel.Expr.lam T₂w ((fvarSubst 0 ha.witness bodyW).abstract1 2) { pw := .never }).abstract1 1)
-          (mb := { pw := .never }) hb.wInfer.toIO .refl
+          (mb := { pw := .never }) hb.wInfer.toIOGrade .refl
         rw [abstract1_instantiate1_eq_fvarSubst (by
           simp [Ix.Kernel.Expr.looseBVarsBounded, hDom2.wClosed,
             looseBVarsBounded_abstract1' (fvarSubst_looseBVarsBounded ha.wClosed.2 hbl)])] at h
@@ -419,7 +419,7 @@ theorem applyEqn3 (bk : BaseKit env) {r : Role} {e : Ix.Kernel.Equation .anon}
           (fvarSubst 2 hc.witness (fvarSubst 1 hb.witness (fvarSubst 0 ha.witness bodyW))) := by
         have h := Red.beta (env := env) (d := 0) (ty := T₂w)
           (body := (fvarSubst 1 hb.witness (fvarSubst 0 ha.witness bodyW)).abstract1 2)
-          (mb := { pw := .never }) hc.wInfer.toIO .refl
+          (mb := { pw := .never }) hc.wInfer.toIOGrade .refl
         rwa [abstract1_instantiate1_eq_fvarSubst
           (fvarSubst_looseBVarsBounded hb.wClosed.2 (fvarSubst_looseBVarsBounded ha.wClosed.2 hbl))] at h
       exact .trans (.appFn (.appFn h1)) (.trans (.appFn h2) h3)
@@ -1130,7 +1130,7 @@ structure StrKit (env : Ix.Kernel.Env .anon)
     (.forallE stringT (.forallE stringT stringT { pw := .never }) { pw := .never })
 
 theorem strKit_exists (bk : BaseKit env) (hsup : Ix.Kernel.strLitSupported env = true)
-    (hs : Shapes (· < 77) env) :
+    (hs : Shapes (· < 80) env) :
     ∃ wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd wBA,
       Nonempty (StrKit env wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd wBA) := by
   obtain ⟨wDec, wNot, wDecide, wInt, wIntLe, wIntOfNat, wIntAdd, ⟨ik⟩⟩ := intKit_exists bk hs
@@ -1279,7 +1279,7 @@ variable (sk : StrKit env wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd wBA)
 include sk
 
 private abbrev bk : BaseKit env := sk.sl.bk
-private abbrev hs : Shapes (· < 77) env := sk.ik.shapes
+private abbrev hs : Shapes (· < 80) env := sk.ik.shapes
 
 def baType : ClosedType env wBA (.succ .zero) :=
   ⟨sk.wBA_cl, .sort (.succ .zero), sk.baW ▸ sk.baAt.wInfer, .refl⟩
@@ -2049,7 +2049,7 @@ private theorem defEq_listAppend_nil (ys : List Char) :
       have h := Red.beta (env := env) (d := 0) (ty := .sort (.succ .zero)) (mb := { pw := .never })
         (body := (Ix.Kernel.Expr.lam L0
           ((Ix.Kernel.Expr.app (.app (.app sk.listAppend0At.witness α0) (.app (.const (.role .listNil) [.zero]) α0)) ys1).abstract1 1)
-          { pw := .never }).abstract1 0) hCharAt.wInfer.toIO .refl
+          { pw := .never }).abstract1 0) hCharAt.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by
         simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, lbb_of_lbb0 sk.listAppend0At.wClosed.2, L0, α0, ys1])] at h
       simpa [L0, α0, ys1, fvarSubst, ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) (by decide : charT.hasFvar = false),
@@ -2061,7 +2061,7 @@ private theorem defEq_listAppend_nil (ys : List Char) :
         (.app (.app (.app sk.listAppend0At.witness charT) listNilCharE) (charListExpr ys)) := by
       have h := Red.beta (env := env) (d := 0) (ty := charListT) (mb := { pw := .never })
         (body := (Ix.Kernel.Expr.app (.app (.app sk.listAppend0At.witness charT) listNilCharE) ys1).abstract1 1)
-        hysA.wInfer.toIO .refl
+        hysA.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by
         simp [Ix.Kernel.Expr.looseBVarsBounded, sk.listAppend0At.wClosed.2, ys1])] at h
       simpa [fvarSubst, fvarSubst_of_not_hasFvar sk.listAppend0At.wClosed.1, listNilCharE, ys1, hysW, charT] using h
@@ -2070,13 +2070,13 @@ private theorem defEq_listAppend_nil (ys : List Char) :
         (.lam charListT (ys1.abstract1 1) { pw := .never }) := by
       have h := Red.beta (env := env) (d := 0) (ty := .sort (.succ .zero)) (mb := { pw := .never })
         (body := (Ix.Kernel.Expr.lam L0 (ys1.abstract1 1) { pw := .never }).abstract1 0)
-        hCharAt.wInfer.toIO .refl
+        hCharAt.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, L0, α0, ys1])] at h
       simpa [L0, α0, ys1, fvarSubst, ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) (by decide : charT.hasFvar = false),
         charListT, charT, hCharAt] using h
     have hRedR2 : Red env 0 (.app (.lam charListT (ys1.abstract1 1) { pw := .never }) hysA.witness) (charListExpr ys) := by
       have h := Red.beta (env := env) (d := 0) (ty := charListT) (mb := { pw := .never })
-        (body := ys1.abstract1 1) hysA.wInfer.toIO .refl
+        (body := ys1.abstract1 1) hysA.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, ys1])] at h
       simpa [ys1, fvarSubst, hysW] using h
     exact OpenAt.defEq_chain hAppL2 hAppR2 (.app (.app hinst .refl) .refl)
@@ -2224,7 +2224,7 @@ private theorem defEq_listAppend_cons (a : Char) (as ys : List Char) :
           (.lam charT ((Ix.Kernel.Expr.lam charListT ((Ix.Kernel.Expr.lam charListT ((fvarSubst 0 charT bW).abstract1 3) { pw := .never }).abstract1 2) { pw := .never }).abstract1 1) { pw := .never }) := by
         have h := Red.beta (env := env) (d := 0) (ty := .sort (.succ .zero)) (mb := { pw := .never })
           (body := (Ix.Kernel.Expr.lam α0 ((Ix.Kernel.Expr.lam L0 ((Ix.Kernel.Expr.lam L0 (bW.abstract1 3) { pw := .never }).abstract1 2) { pw := .never }).abstract1 1) { pw := .never }).abstract1 0)
-          hCharAt.wInfer.toIO .refl
+          hCharAt.wInfer.toIOGrade .refl
         rw [abstract1_instantiate1_eq_fvarSubst (by
           simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, lbb_of_lbb0 hbl, α0, L0])] at h
         simpa [α0, L0, fvarSubst,
@@ -2239,7 +2239,7 @@ private theorem defEq_listAppend_cons (a : Char) (as ys : List Char) :
           (.lam charListT ((Ix.Kernel.Expr.lam charListT ((fvarSubst 1 haA.witness (fvarSubst 0 charT bW)).abstract1 3) { pw := .never }).abstract1 2) { pw := .never }) := by
         have h := Red.beta (env := env) (d := 0) (ty := charT) (mb := { pw := .never })
           (body := (Ix.Kernel.Expr.lam charListT ((Ix.Kernel.Expr.lam charListT ((fvarSubst 0 charT bW).abstract1 3) { pw := .never }).abstract1 2) { pw := .never }).abstract1 1)
-          haA.wInfer.toIO .refl
+          haA.wInfer.toIOGrade .refl
         rw [abstract1_instantiate1_eq_fvarSubst (by
           simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, lbb_of_lbb0 hbl0, charListT, charT])] at h
         simpa [fvarSubst,
@@ -2253,7 +2253,7 @@ private theorem defEq_listAppend_cons (a : Char) (as ys : List Char) :
           (.lam charListT ((fvarSubst 2 hasA.witness (fvarSubst 1 haA.witness (fvarSubst 0 charT bW))).abstract1 3) { pw := .never }) := by
         have h := Red.beta (env := env) (d := 0) (ty := charListT) (mb := { pw := .never })
           (body := (Ix.Kernel.Expr.lam charListT ((fvarSubst 1 haA.witness (fvarSubst 0 charT bW)).abstract1 3) { pw := .never }).abstract1 2)
-          hasA.wInfer.toIO .refl
+          hasA.wInfer.toIOGrade .refl
         rw [abstract1_instantiate1_eq_fvarSubst (by
           simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, lbb_of_lbb0 hbl1, charT])] at h
         simpa [fvarSubst,
@@ -2266,7 +2266,7 @@ private theorem defEq_listAppend_cons (a : Char) (as ys : List Char) :
           (fvarSubst 3 hysA.witness (fvarSubst 2 hasA.witness (fvarSubst 1 haA.witness (fvarSubst 0 charT bW)))) := by
         have h := Red.beta (env := env) (d := 0) (ty := charListT) (mb := { pw := .never })
           (body := (fvarSubst 2 hasA.witness (fvarSubst 1 haA.witness (fvarSubst 0 charT bW))).abstract1 3)
-          hysA.wInfer.toIO .refl
+          hysA.wInfer.toIOGrade .refl
         rwa [abstract1_instantiate1_eq_fvarSubst hbl2] at h
       exact .trans (.appFn (.appFn (.appFn h1))) (.trans (.appFn (.appFn h2)) (.trans (.appFn h3) h4))
     have hRL := mkBeta4 lhsW (by simp [lhsW, Ix.Kernel.Expr.looseBVarsBounded, sk.listAppend0At.wClosed.2, α0, a1, as2, ys3])
@@ -2445,7 +2445,7 @@ end StrKit
 
 end StrKitSec
 
-/-! ## Assembling `String`/`Char` equation reductions from `BaseKit`, `strLitSupported`, and `Shapes (· < 77)` -/
+/-! ## Assembling `String`/`Char` equation reductions from `BaseKit`, `strLitSupported`, and `Shapes (· < 80)` -/
 
 structure StrPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
   strOpStored : ∀ r : Role,
@@ -2484,7 +2484,7 @@ structure StrPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
 
 theorem strPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
     (bk : BaseKit env) (hsup : Ix.Kernel.strLitSupported env = true)
-    (hs : Shapes (· < 77) env) : StrPrimEqns env := by
+    (hs : Shapes (· < 80) env) : StrPrimEqns env := by
   obtain ⟨wDec, wNot, wDecide, wInt, wIntLe, wIntOfNat, wIntAdd, wBA, ⟨sk⟩⟩ :=
     strKit_exists bk hsup hs
   have hStrOpS : ∀ r : Role,

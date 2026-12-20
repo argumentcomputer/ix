@@ -9,7 +9,7 @@ import IxVM_A_Refinement.StatementRel.ReadsMono
 import IxVM_A_Refinement.StatementRel.LoadedReadsCanonRec
 import IxVM_A_Refinement.Decl.NativeRecRules
 import IxVM_A_Refinement.Decl.NativeRecCheck
-import IxVM_A_Refinement.Decl.Modeled
+import IxVM_A_Refinement.Decl.DeclInvM
 
 /-! # The circuit side of a late recursor's step: the pieces
 
@@ -483,7 +483,7 @@ theorem rec_front_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E 
   have hsScan' : ∀ x ∈ scanCalls, x ∈ calls := fun x hx => hsub_chk x (hsubM x (hsScan x hx))
   have hsLoad' : ∀ x ∈ loadCalls, x ∈ calls := fun x hx => hsub_chk x (hsubM x (hsLoad x hx))
   let cS : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hcS : Core.ScopedCoreFacts cS := hstep.inv.scopedCoreFacts
+  have hcS : Core.ScopedCoreFacts cS := hstep.scopedCoreFacts
   have htmM := htmS.mono hextM
   obtain ⟨a, dom, us, ha, hpi, hhead⟩ := Decl.scopedCalleesSpec cS hcS .rec_to_parent_addr _ _ _
     _ _ evScan _ _ _ _ _ rfl (Core.CoreGood.ofRaw (hgood.sub hsScan') (fun _ _ => trivial)) E' htmM
@@ -616,6 +616,37 @@ theorem front_type_canon {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
 /-- **The declared recursor checked at the step's environment**: the scope run and the sort run
 on the type pointer, where the pointer represents the canonical annotation exactly under the
 prefix's keying. -/
+theorem front_constantValCheck_core {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
+    {env : Ix.Kernel.Env .anon} {lim : Option Nat}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (hlv : LvClauses env) {A : _root_.Address} {ps : List Ix.Kernel.LevelParam}
+    {ty tyC : Ix.Kernel.Expr .anon} {nlv : Nat}
+    (hnl : ps.length = nlv) (hps : ps.length < 4294967296)
+    (hperm : ps.Perm (List.range ps.length))
+    (hann : Annotates tyC ty) (hlbb : ty.looseBVarsBounded 0 = true)
+    (hfv : ty.hasFvar = false) (hfresh : env.find? (keyOf t A) = none)
+    (hbasis : Ix.Kernel.reservedBasisNames.contains (keyOf t A) = false)
+    {h h₁ h₃ : Heap F} {tyPtr rcv r₁ r₂ : SourceValue F} {cs₁ cs₂ : List (Call F)}
+    (htm : Decl.TmCExact (Core.Ctx.stored ⟨E, env, t, lim⟩).κ h (Core.posOf ps tyC) tyPtr)
+    (ev_ws : ObsFn Obs.W "KernelCheck::validate_expr_well_scoped"
+      [tyPtr, .field 0, .field (nlv : F)] h r₁ h₁ cs₁)
+    (hrc : Core.RCRep t lim (h₁ ++ [.construct Core.kexprListEnum "Nil" []]) rcv)
+    (hgood : Core.Good ⟨E, env, t, lim⟩ cs₂)
+    (ev_sort : ObsFn Obs.W "KernelInfer::k_ensure_sort"
+      [rcv, tyPtr, .ptr (.enum Core.kexprListEnum) h₁.length]
+      (h₁ ++ [.construct Core.kexprListEnum "Nil" []]) r₂ h₃ cs₂) :
+    Ix.Kernel.Semantics.ConstantValCheckJ rulesJ env ⟨keyOf t A, ps, ty⟩ ⟨keyOf t A, ps, tyC⟩ :=
+  (constantValCheckJ_of_core_lv (c := Core.Ctx.stored ⟨E, env, t, lim⟩)
+    (Γ := fun _ => default)
+    (cv := ⟨keyOf t A, ps, ty⟩) (cv' := ⟨keyOf t A, ps, tyC⟩) hlv ⟨rfl, rfl, hann⟩
+    ⟨by
+      show (Value.field ((nlv : Nat) : F) : SourceValue F) = Value.field ((ps.length : Nat) : F)
+      rw [hnl], hps, hperm, htm⟩ hlbb hfv hfresh hbasis
+    (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) ev_ws
+    (ev_ws.heap_extends.trans (Heap.Extends.snoc _ _)) hrc
+    (Decl.typesRep_alloc_nil _ _ _) hcore.1 hcore.2
+    (Core.CoreGood.ofRaw hgood (fun _ _ => trivial)) ev_sort).1
+
 theorem front_constantValCheck {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     {env : Ix.Kernel.Env .anon} {lim : Option Nat} (hinv : Decl.PrefixInv.{u} E t lim env)
     (hlv : LvClauses env) {A : _root_.Address} {ps : List Ix.Kernel.LevelParam}
@@ -635,16 +666,8 @@ theorem front_constantValCheck {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
       [rcv, tyPtr, .ptr (.enum Core.kexprListEnum) h₁.length]
       (h₁ ++ [.construct Core.kexprListEnum "Nil" []]) r₂ h₃ cs₂) :
     Ix.Kernel.Semantics.ConstantValCheckJ rulesJ env ⟨keyOf t A, ps, ty⟩ ⟨keyOf t A, ps, tyC⟩ :=
-  (constantValCheckJ_of_prefix_lv (c := Core.Ctx.stored ⟨E, env, t, lim⟩)
-    (Γ := fun _ => default)
-    (cv := ⟨keyOf t A, ps, ty⟩) (cv' := ⟨keyOf t A, ps, tyC⟩) hinv hlv ⟨rfl, rfl, hann⟩
-    ⟨by
-      show (Value.field ((nlv : Nat) : F) : SourceValue F) = Value.field ((ps.length : Nat) : F)
-      rw [hnl], hps, hperm, htm⟩ hlbb hfv hfresh hbasis
-    (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) ev_ws
-    (ev_ws.heap_extends.trans (Heap.Extends.snoc _ _)) hrc
-    (Decl.typesRep_alloc_nil _ _ _) hinv.scopedCoreFacts.1 hinv.loads
-    (Core.CoreGood.ofRaw hgood (fun _ _ => trivial)) ev_sort).1
+  front_constantValCheck_core hinv.scopedCoreFacts hlv hnl hps hperm hann hlbb hfv hfresh hbasis
+    htm ev_ws hrc hgood ev_sort
 
 /-! ## The rules -/
 

@@ -641,6 +641,7 @@ def decideBinders (env : Ixon.Env) : Except String (Ixon.Env × Nat) := do
   return (env', redone)
 
 def run (leanEnv : Environment) : IO UInt32 := do
+  let form := Ix.Cli.FormalAiur.witnessModelForm (← Tests.Ix.IxVM.useIxvmC)
   let only? := (← IO.getEnv "IX_IV_ONLY").map (·.splitOn ",")
   let all := honest leanEnv ++ mutations leanEnv ++ (← addDeclFixtures leanEnv)
   let fixtures := match only? with
@@ -684,7 +685,7 @@ def run (leanEnv : Environment) : IO UInt32 := do
           IO.ofExcept (IxVM.ClaimHarness.withRoleTable rawEnv (← IO.ofExcept Ix.Kernel.Reader.defaultTableBytes))
         let (decidedEnv, redone) ← IO.ofExcept (decideBinders tabled)
         let data := if redone == 0 then data else s!"{data}, {redone} records' data recomputed"
-        let ixonEnv ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding decidedEnv)
+        let ixonEnv ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding decidedEnv form)
         let mut groups : Std.HashMap Address (Array Address) := {}
         for (a, lc) in ixonEnv.consts do
           if let some c := lc.get? then
@@ -698,9 +699,11 @@ def run (leanEnv : Environment) : IO UInt32 := do
         let label := s!"IV {f.id}"
         let (accept, rejectsWith) := expectedVerdict f.id leanOk f.records
         let mut ixvm := s!"submitted, expecting {if accept then "accept" else "reject"}"
-        match IxVM.ClaimHarness.buildShardCheckEnvWitness ixonEnv owned.toArray (assumeBinding := true) with
+        match IxVM.ClaimHarness.buildShardCheckEnvWitness ixonEnv owned.toArray (assumeBinding := true) (form := form) with
         | .ok (_, witness) =>
-          builders := builders.push fun _ => pure { label, accept, rejectsWith, witness }
+          builders := builders.push fun selected => do
+            unless selected == form do throw "witness backend changed during the run"
+            pure { label, accept, rejectsWith, witness }
         | .error e => ixvm := s!"claim not built: {(e.replace "\n" " ").take 160}"
         let miss := if missing.isEmpty then "" else s!"\tnot compiled: {missing}"
         IO.println s!"IV\t{f.id}\t{f.kind}\t{f.dim}\tLean={leanMsg}\tIxCK={ixc}\tIxVM={ixvm}\tbinder data: {data}\t{f.intent}{miss}"

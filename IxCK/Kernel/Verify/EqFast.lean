@@ -1997,7 +1997,7 @@ theorem recRulesRefKeysFO_eq :
   | none => rfl
   | some pin => simp only [constantValMatchesPinFO_eq]
 
-/-- Static `Role.evidenceAllowedFO` matches `(Role.spec r).evidenceAllowed` for all 108 roles
+/-- Static `Role.evidenceAllowedFO` matches `(Role.spec r).evidenceAllowed` for all 111 roles
 and all three modes. -/
 @[simp] theorem Role.evidenceAllowedFO_eq (r : Role) :
     r.evidenceAllowedFO = (Role.spec (md := md) r).evidenceAllowed := by

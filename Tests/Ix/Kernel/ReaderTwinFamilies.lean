@@ -44,7 +44,7 @@ private def separate (c : Ixon.Constant) : Ixon.Constant :=
 
 private def row (c : Ixon.Constant) : _root_.Address × Ixon.Constant := (address c, c)
 
-private def records (pureRec : Bool) (extra : Nat) (unsafeFlag : Bool := false) (badK : Bool := false) :
+def records (pureRec : Bool) (extra : Nat) (unsafeFlag : Bool := false) (badK : Bool := false) :
     Array (_root_.Address × Ixon.Constant) :=
   #[row p, row (projection p)] ++ (if extra > 0 then #[row (separate p)] else #[]) ++
   #[row q, row (projection q)] ++ (if extra > 1 then #[row (separate q)] else #[]) ++

@@ -125,7 +125,7 @@ theorem rec_nativeRecJ_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} 
   have hat : FamRead FormerOpenTraceAt t E env fam := hm.1
   have hL1 : fam.p.cvT.levelParams = List.range ind.lvls.toNat :=
     (hat.logic_lvls ht hm.2.1 hcm hcmi hcb hms hind).2
-  have henv : Ix.Kernel.EnvWF env := hstep.inv.store.store.wf
+  have henv : Ix.Kernel.EnvWF env := hstep.scopedCoreFacts.1.store.wf
   have hsub : ∀ x ∈ fam.p.cvT.levelParams, x ∈ Ix.Kernel.Reader.recLps
       (decide (rc.lvls.toNat = ind.lvls.toNat + 1)) (List.range ind.lvls.toNat) := by
     intro x hx

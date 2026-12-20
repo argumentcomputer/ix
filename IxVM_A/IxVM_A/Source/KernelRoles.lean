@@ -1128,7 +1128,29 @@ def validate_role := aiur_fn⟦
         3 => {  validate_standard_axiom(rc, tbl, r, ci) } ,
         4 => {  validate_inert_axiom(rc, tbl, r, ci) } ,
         5 => {  validate_eqns(rc, tbl, r, a, ci) } ,
+        6 => {  validate_bound_wrapper(rc, r, a, ci) } ,
       }
+    }
+⟧
+
+  -- An unused wrapper still has to be a well-typed declaration.
+  -- Its dependency walk uses the same group limit as the other role checks.
+def validate_bound_wrapper := aiur_fn⟦
+  inline fn validate_bound_wrapper(rc: RoleCtx, r: Field, a: Bytes::AddressRef,
+                                  ci: KernelTypes::KConstantInfo) -> () {
+      validate_wrapper(r, ci);
+      KernelClaim::run_check_transitive(rc, a)
+    }
+⟧
+
+def validate_wrapper := aiur_fn⟦
+  fn validate_wrapper(r: Field, ci: KernelTypes::KConstantInfo) -> () {
+      assert_safe_role(ci);
+      let KernelTypes::KConstantInfo::Defn(_, _, v, _, _) = ci;
+      let (ok, arity) = KernelCheck::lam_first_arity(v, 0);
+      assert_eq!(ok, 1, "a type-annotation wrapper must return its first argument");
+      assert_eq!(arity, KernelRoleSpec::wrapper_arity(r), "a type-annotation wrapper has the wrong arity");
+      ()
     }
 ⟧
 

@@ -74,14 +74,14 @@ def stream_equal := aiur_fn⟦
 
 def default_binding_addr := aiur_fn⟦
   fn default_binding_addr() -> Bytes::AddressRef {
-      (&([UInt8::BYTE_198, UInt8::BYTE_13, UInt8::BYTE_211, UInt8::BYTE_18,
-             UInt8::BYTE_110, UInt8::BYTE_134, UInt8::BYTE_254, UInt8::BYTE_109,
-             UInt8::BYTE_82, UInt8::BYTE_33, UInt8::BYTE_245, UInt8::BYTE_20,
-             UInt8::BYTE_162, UInt8::BYTE_41, UInt8::BYTE_86, UInt8::BYTE_154,
-             UInt8::BYTE_48, UInt8::BYTE_209, UInt8::BYTE_193, UInt8::BYTE_7,
-             UInt8::BYTE_95, UInt8::BYTE_136, UInt8::BYTE_243, UInt8::BYTE_178,
-             UInt8::BYTE_50, UInt8::BYTE_67, UInt8::BYTE_223, UInt8::BYTE_130,
-             UInt8::BYTE_218, UInt8::BYTE_129, UInt8::BYTE_148, UInt8::BYTE_183]))
+      (&([UInt8::BYTE_53, UInt8::BYTE_183, UInt8::BYTE_54, UInt8::BYTE_251,
+             UInt8::BYTE_225, UInt8::BYTE_39, UInt8::BYTE_48, UInt8::BYTE_159,
+             UInt8::BYTE_194, UInt8::BYTE_79, UInt8::BYTE_166, UInt8::BYTE_60,
+             UInt8::BYTE_57, UInt8::BYTE_226, UInt8::BYTE_22, UInt8::BYTE_183,
+             UInt8::BYTE_106, UInt8::BYTE_213, UInt8::BYTE_233, UInt8::BYTE_234,
+             UInt8::BYTE_76, UInt8::BYTE_7, UInt8::BYTE_160, UInt8::BYTE_95,
+             UInt8::BYTE_243, UInt8::BYTE_98, UInt8::BYTE_221, UInt8::BYTE_158,
+             UInt8::BYTE_202, UInt8::BYTE_66, UInt8::BYTE_124, UInt8::BYTE_241]))
   }
 ⟧
 

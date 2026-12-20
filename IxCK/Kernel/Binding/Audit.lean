@@ -27,7 +27,7 @@ Verifies that:
   IxCK.Kernel.Binding.BitVecEqns
   IxCK.Kernel.Binding.Witness
 
-#guard_kernel_axioms Ix.Kernel.Binding.binding_108_witness [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Binding.binding_111_witness [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Binding.synthEnv_has_model [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Binding.synthEnv_consistent [propext, Classical.choice, Quot.sound]
 

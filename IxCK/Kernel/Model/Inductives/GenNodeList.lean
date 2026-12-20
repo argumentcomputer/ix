@@ -111,8 +111,7 @@ theorem _root_.Ix.Kernel.ClassMajorRun.outside_of {ops : Ix.Kernel.CheckerOps md
       (∀ x ∈ M.ds, x.bvarB = 0 ∧ x.fvarB ≤ p.nP) ∧
       Ix.Kernel.targetOutsideInst (m := Ix.Kernel.CheckM md) fe M.ind M.lvls M.ds = .ok (M.nIdx, sI) ∧
       M.pfvs = pfvs := by
-  obtain ⟨major, -⟩ := C
-  cases major with
+  cases C.major with
   | member => exact nomatch hM
   | outside I us nPc nIdx ctors sI hfn ht hnq hct hl hsc _ hinst hs =>
     exact ⟨sI, ht, hnq, hct, hl, hsc, hinst, rfl⟩
@@ -121,8 +120,7 @@ theorem _root_.Ix.Kernel.ClassMajorRun.outside_of {ops : Ix.Kernel.CheckerOps md
 theorem _root_.Ix.Kernel.ClassMajorRun.pfvs_eq {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe : FEnv md} {p : (BlockShape md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)} {key : (ClassKey md)}
     {M : (TargetMajor md)} (C : ClassMajorRun ops fe p ctorsAs pfvs key M) : M.pfvs = pfvs := by
-  obtain ⟨major, -⟩ := C
-  cases major <;> rfl
+  cases C.major <;> rfl
 
 section Run
 
@@ -203,8 +201,7 @@ theorem _root_.Ix.Kernel.ClassMajorRun.member_of {ops : Ix.Kernel.CheckerOps md 
     p.memberNames.findIdx? (· == M.ind) = some m ∧ ctorsAs[m]? = some M.ctors ∧
       M.lvls = p.lps.map .param ∧ M.ds = pfvs.take p.nP ∧ M.nPc = p.nP ∧ M.pfvs = pfvs ∧
       (∃ ms, p.members[m]? = some ms ∧ M.nIdx = ms.nIdx) := by
-  obtain ⟨major, -⟩ := C
-  cases major with
+  cases C.major with
   | member I t ms ctorsA hfn ht hms hctors hpar nfs =>
     obtain rfl : t = m := Option.some.inj hM
     exact ⟨ht, hctors, rfl, rfl, rfl, rfl, ms, hms, rfl⟩
@@ -289,7 +286,9 @@ theorem genOutsideClass_reachedNode_ops {envC envI : (Env md)} (hwf : Ix.Kernel.
     {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
     {nested : Bool} {block : List (ConstantInfo md)}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    (hpos : Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) O.ops envI
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hpos : Ix.Kernel.checkBlockPositivityAt (m := Ix.Kernel.CheckM md) eqLvl rootFuel O.ops envI
       envI.find? pp cvTas ctorsAs = .ok (kinds, nfs, pos))
     (R : GenRecRun O.ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested pos cvTas
       block ctorsAs out)
@@ -326,7 +325,7 @@ theorem genOutsideClass_reachedNode_ops {envC envI : (Env md)} (hwf : Ix.Kernel.
   have hwsc : ∀ dep e w, O.ops.whnf envI dep e = .ok w → Expr.WScoped dep e →
       Expr.WScoped dep w := fun _ _ _ hw hws => O.judged.whnf_wscoped hwf hw hws
   obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, hder⟩ :=
-    Ix.Kernel.checkBlockPositivity_deriv hwsc hpos
+    Ix.Kernel.checkBlockPositivityAt_deriv heq hwsc hpos
   have hctx : NestCtxOk (pp.nestCtx fvsP envI.find?) :=
     fun n ci hf => (hwf ci (List.mem_of_find?_eq_some hf)).1
   have hparIdx : ∀ i, i < pp.nP → ∃ ty, fvsP[i]? = some (.fvar i ty) := by
@@ -423,7 +422,7 @@ theorem genOutsideClass_reachedNode_ops {envC envI : (Env md)} (hwf : Ix.Kernel.
       rw [Ix.Kernel.Expr.bvarB_eq]; omega
     · rw [Ix.Kernel.Expr.fvarB_eq]
       exact Ix.Kernel.Expr.fvarsBelow_iff.mp (Ix.Kernel.Expr.WScoped.fvarsBelow (hW x hx))
-  obtain ⟨-, hall, ⟨l, hl⟩⟩ := Ix.Kernel.nestSeeds_deriv hctx
+  obtain ⟨-, hall, ⟨l, hl⟩⟩ := Ix.Kernel.nestSeedsAt_deriv R.heqLvl hctx
     (Ix.Kernel.nestRootOk_of_open (ctx := ctx) (by rw [← hctxE]; exact h2)
       (by rw [← hctxE]; exact hAr fvsP)) hwsc _ _ _ hst hok hIpos
   refine ⟨fun e he => by rw [hl]; exact List.mem_append_left _ he, fun c hc hM => ?_⟩
@@ -492,7 +491,8 @@ theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvW
             Ix.Kernel.PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t ∧
             NodeMajor F envC pp.toBlockShape (cvTas.map (·.type))
               (pp.nestCtx fvsP envI.find?) (tgtMajor out c) t :=
-  genOutsideClass_reachedNode_ops (O := runOps F) hwf hpos R henvC hheads hT0 hcl hAr hlpsC
+  genOutsideClass_reachedNode_ops (O := runOps F) hwf Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hpos) R henvC hheads hT0 hcl hAr hlpsC
 
 /-! ## The node list -/
 
@@ -519,7 +519,9 @@ theorem genRecCtx_nodes_ops {O : RulesOps md} {block : List (ConstantInfo md)}
     {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md} {nested : Bool}
-    (hPos : Ix.Kernel.checkBlockPositivity O.ops envI envI.find? pp cvTasR ctorsAsR
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hPos : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel O.ops envI envI.find? pp cvTasR ctorsAsR
       = .ok (kindsR, nfsR, posR))
     (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI)
     (hN : BlockNamesOk (V := V) dR cvTasR)
@@ -583,9 +585,9 @@ theorem genRecCtx_nodes_ops {O : RulesOps md} {block : List (ConstantInfo md)}
     obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
     exact hcoreK.2.2.1 c j cA (hcl2 c cs hcs j cA hj).1
   obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, hctxR, hposT, hall⟩ :=
-    genOutsideClass_reachedNode_ops mk.base2.wf hPos R henvC hheads hT0 hcl hAr hlpsC
+    genOutsideClass_reachedNode_ops mk.base2.wf heq hPos R henvC hheads hT0 hcl hAr hlpsC
   obtain ⟨cvTa0', fvsP', rest', holes', h1', h2', h3', hder, hrootRec, -⟩ :=
-    checkBlockPositivity_derivM (O := O) mk.base2.wf hPos hT0 hcl hAr hlpsC
+    checkBlockPositivityAt_derivM (O := O) mk.base2.wf heq hPos hT0 hcl hAr hlpsC
   rw [h1] at h1'
   obtain rfl := Option.some.inj h1'
   rw [h2] at h2'
@@ -841,7 +843,8 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
   by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
   obtain ⟨hPos, henvC, -, -, hN, -, hcore, hctorsAs, hdR, -, -, -, -, hheads⟩ := hctx
-  exact genRecCtx_nodes_ops (O := runOps F) hPos henvC hN hcore hctorsAs hdR hheads R mk hmkC hcoreK
+  exact genRecCtx_nodes_ops (O := runOps F) Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hPos) henvC hN hcore hctorsAs hdR hheads R mk hmkC hcoreK
 
 end Nodes
 

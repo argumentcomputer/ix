@@ -15,7 +15,7 @@ import IxVM_A_Refinement.Binding.BitVecEqns
   no role unit the stored shapes (`RoleFreeShapes`; the fabricated roles' keys and the literal
   support at group 45 are derived here); and at a group whose role is a role unit, that unit's
   step.
-* `fold_groups_over`: the invariant below every group from 6 to 77.
+* `fold_groups_over`: the invariant below every group from 6 to 80.
 * `binding_skeleton_over`: **the binding half** for the internal part `OverW L`, from named
   hypotheses, each about an observed run.
 * `typing_skeleton_over`: the typing half for the same internal part.
@@ -42,7 +42,7 @@ open IxVM.Refinement.StoreInhabit (basisStore)
 
 /-- The top carried limit within the first `n` groups is a carried limit. -/
 theorem carried_topLim (n : Nat) : Carried (topLim n) := by
-  by_cases hn : n < 77
+  by_cases hn : n < 80
   · rw [topLim_valLimit hn]
     exact carried_valLimit n
   · rw [topLim_none (by omega)]
@@ -51,11 +51,11 @@ theorem carried_topLim (n : Nat) : Carried (topLim n) := by
 /-- The top carried limit within the first `n` groups is within them. -/
 theorem limWithin_topLim (t : Ix.Kernel.RoleTable) (n : Nat) :
     LimWithin (· < n) t (topLim n) := by
-  by_cases hn : n < 77
+  by_cases hn : n < 80
   · rw [topLim_valLimit hn]
     exact limWithin_below t n
   · intro r _ _
-    exact Nat.lt_of_lt_of_le (RoleVal.groupOf_lt_77 r) (by omega)
+    exact Nat.lt_of_lt_of_le (RoleVal.groupOf_lt_80 r) (by omega)
 
 /-! ## The raise past a group -/
 
@@ -66,7 +66,7 @@ variable {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {t : Ix.Kernel.R
 
 /-- **The invariant below `g + 1` from the invariant before the raise past `g`** (module
 docstring). -/
-theorem bndOver_of_beforeRaise (hall : AllBound t) (hg : g < 77)
+theorem bndOver_of_beforeRaise (hall : AllBound t) (hg : g < 80)
     (h : BeforeRaise.{u} L t g R env) :
     BndOver.{u} L t (· < g + 1) R env := by
   obtain ⟨Reg, hR⟩ := h.clause
@@ -154,7 +154,7 @@ private theorem valLimit_45 : valLimit 45 = 41 := by decide
 /-- **The step of group `g` from its parts** (module docstring). -/
 theorem groupStepOver_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {ρ : BRun}
     {t : Ix.Kernel.RoleTable} {g : Nat} (hall : AllBound t) (htwf : t.wf = true)
-    (hg6 : 6 ≤ g) (hg : g < 77)
+    (hg6 : 6 ≤ g) (hg : g < 80)
     (hcl : ClosureStepOver.{u} L ρ t g) (hnone : RoleFreeShapes.{u} L ρ t g)
     (hop : RoleUnitStepOver.{u} (· ∈ RoleOps.opRoles) L ρ t g)
     (hax : RoleUnitStepOver.{u} (· ∈ standardAxioms) L ρ t g) :
@@ -235,7 +235,7 @@ theorem groupStepOver_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon → 
             rw [← hgr]
             exact role_mem_roleGroup r
           exact hfab r hmem hf a ha
-    have htail : g = 76 → Core.PrimEqnEnv env₁ := fun h76 => by
+    have htail : g = 79 → Core.PrimEqnEnv env₁ := fun h76 => by
       subst h76
       exact primEqnEnv_of_bndOver hall hb₁ hshapes
     have hraise : RaiseAt t env₁ g :=
@@ -260,14 +260,14 @@ theorem groupStepOver_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon → 
 
 /-! ## The fold -/
 
-/-- **The invariant below every group from 6 to 77.** -/
+/-- **The invariant below every group from 6 to 80.** -/
 theorem fold_groups_over {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {ρ : BRun}
     {t : Ix.Kernel.RoleTable} {Rs : Nat → Ixon.Env} {env₆ : Ix.Kernel.Env .anon}
     (hbase : BndOver.{u} L t (· < 6) (Rs 6) env₆)
-    (hadm : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1)))
-    (hrd : ∀ g, 6 ≤ g → g < 77 → AdmitsReads ρ t (Rs g) (Rs (g + 1)))
-    (hstep : ∀ g, 6 ≤ g → g < 77 → GroupStepOver.{u} L ρ t g) :
-    ∀ g, 6 ≤ g → g ≤ 77 → ∃ env : Ix.Kernel.Env .anon,
+    (hadm : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1)))
+    (hrd : ∀ g, 6 ≤ g → g < 80 → AdmitsReads ρ t (Rs g) (Rs (g + 1)))
+    (hstep : ∀ g, 6 ≤ g → g < 80 → GroupStepOver.{u} L ρ t g) :
+    ∀ g, 6 ≤ g → g ≤ 80 → ∃ env : Ix.Kernel.Env .anon,
       (∀ ci ∈ env₆.consts, ci ∈ env.consts) ∧ BndOver.{u} L t (· < g) (Rs g) env := by
   intro g hg
   induction g, hg using Nat.le_induction with
@@ -279,27 +279,27 @@ theorem fold_groups_over {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} 
       (hadm g hg (by omega)) (hrd g hg (by omega))
     exact ⟨env', fun ci h => hext' ci (hext ci h), hb'⟩
 
-/-- **The invariant on the 77 groups gives a table witness on every group**, for the internal
+/-- **The invariant on the 80 groups gives a table witness on every group**, for the internal
 part `OverW L`. -/
 theorem overW_of_bndOver {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (h : BndOver.{u} L t (· < 77) R env) :
+    (h : BndOver.{u} L t (· < 80) R env) :
     TableWitness.{u} (OverW.{u} L) t (fun _ => True) R env := by
   have hs : TableShape.{u} t (fun g => g < Ix.SpecDigest.groups.length) R env := by
     rw [groups_length]
     exact h.shape
   exact ⟨hs.of_all_groups,
     ⟨h.facts.whole, h.facts.opsPinned, fun _ _ _ => trivial,
-      Shapes.mono (fun r _ => RoleVal.groupOf_lt_77 r) h.facts.shapes⟩,
+      Shapes.mono (fun r _ => RoleVal.groupOf_lt_80 r) h.facts.shapes⟩,
     xAllGroups_foldClauseOver L t R env h.clause⟩
 
 /-! ## The named hypotheses -/
 
-/-- **A statement about each group from 6 to 76 of a run of a well-formed table that binds every
+/-- **A statement about each group from 6 to 79 of a run of a well-formed table that binds every
 role.** -/
 def AtGroups (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop)
     (P : BRun → Ix.Kernel.RoleTable → Nat → Prop) : Prop :=
-  ∀ t ρ Rs, Run t ρ Rs → AllBound t → t.check = .ok () → ∀ g, 6 ≤ g → g < 77 → P ρ t g
+  ∀ t ρ Rs, Run t ρ Rs → AllBound t → t.check = .ok () → ∀ g, 6 ≤ g → g < 80 → P ρ t g
 
 /-- **The six basis groups**: the invariant below group 6 at the store `Rs 6`. -/
 def BasisOver (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
@@ -311,7 +311,7 @@ def BasisOver (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
 
 /-- **The binding half over the fold's clause**, for the internal part `OverW L`. Its
 hypotheses: the claim's export with the observed run record; the six basis groups; the
-admission of each group and its reading clause; and for each group from 6 to 76 of a run, the
+admission of each group and its reading clause; and for each group from 6 to 79 of a run, the
 closure, the stored shapes where the group has no role unit, the step of an operation and the
 step of a standard axiom. -/
 theorem binding_skeleton_over {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
@@ -339,9 +339,9 @@ theorem binding_skeleton_over {L : Ix.Kernel.Env .anon → NativeFam .anon → P
         (groupClosure t _ Rs hrun hall ht g hg6 hg)
         (groupWithoutRoleUnit t _ Rs hrun hall ht g hg6 hg)
         (operationRoleUnit t _ Rs hrun hall ht g hg6 hg)
-        (standardAxiomRoleUnit t _ Rs hrun hall ht g hg6 hg)) 77 (by omega) (Nat.le_refl 77)
-    have hlast := groupAdmissions t _ Rs hrun 76 (by omega) (by omega)
-    exact Or.inr ⟨tb, t, Rs 77, env, htb, hadmt, hall,
+        (standardAxiomRoleUnit t _ Rs hrun hall ht g hg6 hg)) 80 (by omega) (Nat.le_refl 80)
+    have hlast := groupAdmissions t _ Rs hrun 79 (by omega) (by omega)
+    exact Or.inr ⟨tb, t, Rs 80, env, htb, hadmt, hall,
       loadedBy_sub hload hlast.loaded hlast.loadedBlobs, overW_of_bndOver hb⟩
 
 /-! ## The typing half and the composed statement -/

@@ -48,7 +48,7 @@ def groupOrder : List Role :=
    .intNegOfNat, .intSubNatNat, .intNeg, .intAdd, .intSub, .intMul, .intNatAbs, .intEdiv,
    .intEmod, .intPow, .bitVecToNat, .bitVecUlt, .stringDecEq, .stringToByteArray,
    .listAppend, .stringAppend, .ifThenElse, .intDecEq, .intDecLe, .intDecLt, .intBmod, .intBdiv,
-   .charUtf8Size, .stringUtf8ByteSize, .stringBack]
+   .charUtf8Size, .stringUtf8ByteSize, .stringBack, .outParam, .optParam, .autoParam]
 
 /-- The groups, in validation order. -/
 def groups : List (List Role) := groupOrder.map Role.block
@@ -87,8 +87,8 @@ def literalGroup (g : List Role) : Bool := g.any literalSupport.contains
 
 /-- A group that must follow the initial structural prefix: a well-founded
 operation's, a literal support's, or a definition's specified by its
-equations. -/
-def tailOnly (g : List Role) : Bool := wellFounded g || literalGroup g || g.any isEquationDef
+equations, or a wrapper checked on use. -/
+def tailOnly (g : List Role) : Bool := wellFounded g || literalGroup g || g.any isEquationDef || g.any (·.wrapperArity?.isSome)
 
 /-- The order covers every role once, each group is a block, and every role a
 group needs is in an earlier group. A role is named by its index: `specBytes`

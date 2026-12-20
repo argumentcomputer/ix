@@ -118,6 +118,7 @@ end Components
 check's. -/
 @[expose] def GenRecCtx (V : Type w) [SetTheory V] (μ : CheckMode)
     (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md))
+    (J : Judgements md)
     (block : List (ConstantInfo md)) (envC envI : (Env md)) (pp : (BlockParts md))
     (cvTasR : List (ConstantVal md)) (ctorsAsR : List (List ((ConstantVal md) × Nat)))
     (out : List ((ConstantVal md) × (Ix.Kernel.TargetMajor md) × List (Expr md)))
@@ -125,14 +126,15 @@ check's. -/
     (A : Nat → (LevelParam → Nat) → AnnotTerm)
     (kindsR : List (List (List Ix.Kernel.NestFieldKind))) (nfsR : List (List (Expr md)))
     (posR : Ix.Kernel.NestState md) : Prop :=
-  Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) ops envI
-      envI.find? pp cvTasR ctorsAsR = .ok (kindsR, nfsR, posR) ∧
+  (∃ eqLvl rootFuel, Ix.Kernel.EqLvlSound eqLvl ∧
+    Ix.Kernel.checkBlockPositivityAt (m := Ix.Kernel.CheckM md) eqLvl rootFuel ops envI
+      envI.find? pp cvTasR ctorsAsR = .ok (kindsR, nfsR, posR)) ∧
   envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI ∧
   ctorsAsR.map (·.map (fun cA => (cA.1.name, cA.2)))
     = pp.members.map (fun ms => ms.ctors.map (fun c => (c.1.name, c.2))) ∧
   pp.toBlockShape.memberNames.Nodup ∧
   BlockNamesOk (V := V) dR cvTasR ∧
-  BlockCtorsStage (V := V) (Ix.Kernel.opsJ ops) dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt ∧
+  BlockCtorsStage (V := V) J dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt ∧
   BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k ∧
   (∀ c, c < ctorsAsR.length → ctorsAsR[c]? = some (dR.ctorsM c)) ∧
   (∃ (pk : Nat → (BlockMemberPick md)) (uOfD : Nat → (LevelParam → Nat) → Nat)

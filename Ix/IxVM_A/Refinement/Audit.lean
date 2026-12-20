@@ -58,7 +58,8 @@ run_meta do
     (``IxVM.Refinement.BindingIn, [``IxVM.Refinement.BindingSpecs]),
     (``IxVM.Refinement.BindingSeeds, [``IxVM.Refinement.compilerTrust]),
     (``IxVM.Refinement.BindingSpecs, [``Ix.Kernel.Declaration.anchorMismatch?,
-      ``IxVM.Refinement.AnchorsTyped, ``Ix.Kernel.eqnsCheck]),
+      ``IxVM.Refinement.AnchorsTyped, ``IxVM.Refinement.WrappersValid, ``Ix.Kernel.eqnsCheck]),
+    (``IxVM.Refinement.WrappersValid, [``Ix.Kernel.Spec.wrapper, ``Ix.Kernel.Semantics.wrapperArity]),
     (``IxVM.Refinement.TypingIn, [``IxVM.Refinement.AxiomScopeIn, ``IxVM.Refinement.LeavesInstalled,
       ``IxVM.Refinement.AssumedIn]),
     (``IxVM.Refinement.IxVMClaimSpecIn, [``IxVM.Refinement.packDigest, ``Address.blake3Pure,
@@ -666,14 +667,26 @@ info: def IxVM.Refinement.BindingSpecs : Ix.Kernel.RoleTable →
 fun t x envA ds =>
   (∀ d ∈ ds, d.anchorMismatch? = none) ∧
     IxVM.Refinement.AnchorsTyped ds ∧
-      ∃ ev,
-        ∀ (r : Ix.Kernel.Role),
-          t.addressOf? r ≠ none →
-            r.spec.kind = Ix.Kernel.SpecKind.eqns →
-              ∃ F, Ix.Kernel.eqnsCheck (Ix.Kernel.fueledOps Ix.Kernel.CheckMode.verified F) envA r ev = Except.ok ()
+      IxVM.Refinement.WrappersValid t envA ∧
+        ∃ ev,
+          ∀ (r : Ix.Kernel.Role),
+            t.addressOf? r ≠ none →
+              r.spec.kind = Ix.Kernel.SpecKind.eqns →
+                ∃ F, Ix.Kernel.eqnsCheck (Ix.Kernel.fueledOps Ix.Kernel.CheckMode.verified F) envA r ev = Except.ok ()
 -/
 #guard_msgs in
 #print IxVM.Refinement.BindingSpecs
+
+/--
+info: def IxVM.Refinement.WrappersValid : Ix.Kernel.RoleTable → Ix.Kernel.Env Ix.Kernel.Mode.anon → Prop :=
+fun t envA =>
+  ∀ (r : Ix.Kernel.Role),
+    t.addressOf? r ≠ none →
+      ∀ (n : ℕ),
+        r.spec = Ix.Kernel.Spec.wrapper n → Ix.Kernel.Semantics.wrapperArity envA.find? (Ix.Kernel.Key.role r) = some n
+-/
+#guard_msgs in
+#print IxVM.Refinement.WrappersValid
 
 /--
 info: def IxVM.Refinement.BindingIn : IxVM.Refinement.View → Address → Address → Prop :=

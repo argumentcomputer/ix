@@ -78,9 +78,9 @@ theorem blockRoute_newSat {J : Judgements md} {env env₂ : Env md}
     (hQi : ∀ cv caps, Q (.indInfo cv caps)) (hQc : ∀ cv a b, Q (.ctorInfo cv a b))
     (hQr : ∀ cv a b rs, Q (.recInfo cv a b rs)) (hQp : ∀ t, Q (.projInfo t))
     (h : BlockRouteJ J env block nP env₂) : StoresNew env env₂ Q := by
-  obtain ⟨p₀, -, -, -, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
+  obtain ⟨p₀, -, -, -, ops, -, -, -, -, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
     kinds, nfs, pos, st, isorts, out, out', hInd, -, -, -, -, -, -, -, -, -, -, -, hTbl, -⟩ := h
-  obtain ⟨rfl, -⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨rfl, -⟩ := blockIndsRunJ_freshAt hInd
   obtain ⟨AI, hAI, hAIm⟩ := consBlockInds_added p₁ isRec cvTas 0
   obtain ⟨AC, hAC, hACm⟩ := consBlockCtors_added p.nP ctorsAs
   obtain ⟨AR, hAR, hARm⟩ := consBlockRecsT_added

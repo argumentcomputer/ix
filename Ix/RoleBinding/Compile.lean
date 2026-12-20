@@ -29,15 +29,25 @@ abbrev Backend := Lean.Environment → Ix.Compile.CompileInput → IO Ixon.Env
 def roleName (role : Role) : Lean.Name :=
   Ix.RoleEvidence.toLeanName (Ix.Kernel.roleKey (md := .source) role)
 
+def sourceSpellings (r : Role) : List Lean.Name :=
+  (roleSpellings r).map fun n => Ix.RoleEvidence.toLeanName (md := .source) (.id n)
+
+/-- A selected closure can publish only `semiOutParam`, even when both
+spellings are available in the surrounding Lean environment. -/
+def supportName (source : Lean.Environment) (artifact : Ixon.Env) (r : Role) : Lean.Name :=
+  let candidates := (sourceSpellings r).filter source.contains
+  (candidates.find? fun n => artifact.named.contains (Ix.Name.fromLeanName n)).getD
+    (candidates.headD (roleName r))
+
 def publishedRoles (artifact : Ixon.Env) : List Role :=
   let matched := (Ix.Compile.Parallel.map 32
-    (fun (name, _) => Role.ofLeanName? (Ix.LeanIngress.ingressName name))
+    (fun (name, _) => publicationRole? (Ix.LeanIngress.ingressName name))
     artifact.named.toArray).filterMap id
   let found : Std.HashSet Role := matched.foldl (fun roles role => roles.insert role) {}
   Role.all.filter found.contains
 
 def publishedRolesFrom (existing : Std.HashMap Ix.Kernel.Name Address) : List Role :=
-  Role.all.filter fun r => existing.contains r.leanName
+  Role.all.filter fun r => (roleSpellings r).any existing.contains
 
 def closeRoles (roles : List Role) : List Role :=
   Role.all.filter (roles ++ roles.flatMap Role.block ++ roles.flatMap Role.deps).contains
@@ -69,11 +79,11 @@ def supportInput (source : Lean.Environment) (artifact : Ixon.Env)
   let published := published?.getD (publishedRoles artifact)
   let mut required := closeRoles (alwaysBoundFor source ++ published)
   for _ in [:Role.all.length + 1] do
-    let roots := required.map roleName
+    let roots := required.map (supportName source artifact)
     for name in roots do
       unless source.contains name do throw s!"artifact support: source has no {name}"
     let constants := Ix.EnvScope.collectSelectedDeps source roots
-    let found := constants.filterMap fun (name, _) => Role.ofLeanName? (Ix.Kernel.Name.ofLeanName name)
+    let found := constants.filterMap fun (name, _) => publicationRole? (Ix.Kernel.Name.ofLeanName name)
     let next := closeRoles (required ++ found)
     if next == required then
       let input ← (Ix.Compile.compileInputFromEnv source constants).mapError toString
@@ -311,13 +321,9 @@ def roleBindingError (ixe : Ixon.Env)
       match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨binding.address, binding.bytes⟩ with
       | .error e => some (toString (Ix.Kernel.Admission.Error.binding e))
       | .ok table =>
-        let hasRoleMismatch := Role.all.any fun r =>
-          match existing[r.leanName]? with
-          | some addr => table.addressOf? r != some addr
-          | none => false
-        let roleMismatch := if !hasRoleMismatch then none else
+        let roleMismatch := if !hasRoleMismatch existing table.addressOf? then none else
           (Ix.Cert.parMap (fun (n, named) =>
-            match Role.ofLeanName? (Ix.LeanIngress.ingressName n) with
+            match publicationRole? (Ix.LeanIngress.ingressName n) with
             | some r =>
               if table.addressOf? r == some named.addr then none
               else some s!"the published role {n.pretty} ({repr r}) is at {named.addr}, not its bound address"
@@ -369,13 +375,9 @@ def roleBindingErrorOfRows (ixe : Ixon.Env) (rows : Array Ixon.NamedRow)
       match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨binding.address, binding.bytes⟩ with
       | .error e => some (toString (Ix.Kernel.Admission.Error.binding e))
       | .ok table =>
-        let hasRoleMismatch := Role.all.any fun r =>
-          match existing[r.leanName]? with
-          | some addr => table.addressOf? r != some addr
-          | none => false
-        let roleMismatch := if !hasRoleMismatch then none else
+        let roleMismatch := if !hasRoleMismatch existing table.addressOf? then none else
           (Ix.Compile.Parallel.map (Nat.max 1 workers) (fun (r : Ixon.NamedRow) =>
-            match Role.ofLeanName? (Ix.LeanIngress.ingressName r.name) with
+            match publicationRole? (Ix.LeanIngress.ingressName r.name) with
             | some role =>
               if table.addressOf? role == some r.addr then none
               else some s!"the published role {r.name.pretty} ({repr role}) is at {r.addr}, not its bound address"
@@ -873,12 +875,12 @@ def sliceSupportRoles? (source : Lean.Environment) (artifact : Ixon.Env)
   let mut queued : Std.HashSet Address := {}
   let mut selectedLeanNames : List Lean.Name := []
   for r in roles do
-    let ln := roleName r
-    guard (source.contains ln)
-    let key := r.leanName
-    let addr ← existing[key]?
+    let some addr ← (publishedAddress? existing r).toOption | none
     guard (artifact.consts.contains addr)
-    selectedLeanNames := ln :: selectedLeanNames
+    for ln in sourceSpellings r do
+      if existing.contains (Ix.Kernel.Name.ofLeanName ln) then
+        guard (source.contains ln)
+        selectedLeanNames := ln :: selectedLeanNames
     unless queued.contains addr do
       queued := queued.insert addr
       todo := todo.push addr
@@ -896,19 +898,20 @@ def sliceSupportRoles? (source : Lean.Environment) (artifact : Ixon.Env)
   let mut named : Std.HashMap Ix.Name Ixon.Named := {}
   let mut foundRoles : Std.HashSet Role := {}
   for r in Role.all do
-    let ixName := Ix.Name.fromLeanName (roleName r)
-    if let some entry := artifact.named[ixName]? then
-      if let some lc := artifact.consts[entry.addr]? then
-        let keep := consts.contains entry.addr ||
-          match projectionBlock? lc with
-          | some b => visited.contains b
-          | none => false
-        if keep then
-          consts := consts.insert entry.addr lc
-          if let some hint := artifact.anonHints[entry.addr]? then
-            anonHints := anonHints.insert entry.addr hint
-          foundRoles := foundRoles.insert r
-          named := named.insert ixName entry
+    for name in sourceSpellings r do
+      let ixName := Ix.Name.fromLeanName name
+      if let some entry := artifact.named[ixName]? then
+        if let some lc := artifact.consts[entry.addr]? then
+          let keep := consts.contains entry.addr ||
+            match projectionBlock? lc with
+            | some b => visited.contains b
+            | none => false
+          if keep then
+            consts := consts.insert entry.addr lc
+            if let some hint := artifact.anonHints[entry.addr]? then
+              anonHints := anonHints.insert entry.addr hint
+            foundRoles := foundRoles.insert r
+            named := named.insert ixName entry
   for name in selectedLeanNames do
     let ixName := Ix.Name.fromLeanName name
     if let some entry := artifact.named[ixName]? then
@@ -930,7 +933,7 @@ closure `compileCertificates` compiles for `certTheoremsOf required`, read from
 records enter the artifact, so these are roles the artifact publishes. -/
 def certificateRoles (certSource : Lean.Environment) (required : List Role) : List Role :=
   let constants := Ix.EnvScope.collectSelectedDeps certSource (certTheoremsOf required)
-  let found := constants.filterMap fun (name, _) => Role.ofLeanName? (Ix.Kernel.Name.ofLeanName name)
+  let found := constants.filterMap fun (name, _) => publicationRole? (Ix.Kernel.Name.ofLeanName name)
   Role.all.filter found.contains
 
 /-- The certificate closure of `theorems`, read from `certSource` and compiled

@@ -1,6 +1,8 @@
 import Ix.HostAdmission
 import Ix.HostAdmission.V2
 import Ix.HostAdmission.Theorems
+import Ix.HostAdmission.Fidelity
+import Ix.HostAdmission.FileFrameProof
 import Ix.RoleBinding.ArtifactAudit
 import Ix.SpecDigest.Audit
 
@@ -86,7 +88,7 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- Keep v1 under its original rulings. Only v2 reaches the compiler's
 -- K16 sharing pass. Its csimp replacements must pass the same axiom check.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 12192 compiled functions; inherited externs 132, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.HostAdmission.verifyAddressed]: 17297 compiled functions; inherited externs 132, implemented_by 0, unsafe 43, csimp 18; ruled assumed 6, computed_field 31, implemented_by 1, csimp 62 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
@@ -99,7 +101,7 @@ run_cmd do
 -- so this exception cannot cover any other code under the same name.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 13581 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 22; ruled assumed 6, computed_field 31, implemented_by 2, csimp 78 -/
+ Ix.HostAdmission.V2.verifyAddressed]: 18686 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 25; ruled assumed 6, computed_field 31, implemented_by 2, csimp 86 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   let env ← getEnv
@@ -121,6 +123,12 @@ run_cmd do
 #guard_kernel_axioms Ix.HostAdmission.Merkle.tree_some_of_nonempty [propext, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.bindingAndMain [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.logicalModel [propext, Classical.choice, Quot.sound]
+#guard_module_axioms Ix.RoleBinding.ArtifactCoverage Ix.HostAdmission.FamilyRecords
+  Ix.HostAdmission.RecursorIndex Ix.HostAdmission.Fidelity
+#guard_kernel_axioms Ix.HostAdmission.Run.familyStored [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.indexedFamily [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.recursorLookup [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.Checked.fidelity [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.authentic [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.tierTyped [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.currentSpec [propext, Classical.choice, Quot.sound]
@@ -132,3 +140,14 @@ run_cmd do
 #guard_kernel_axioms Ix.HostAdmission.Checked.tierTyped_readTier [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.checkBytesWith_no_empty_type [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.checkBytesTiered_typed_readTier [propext, Classical.choice, Quot.sound]
+
+-- The file-boundary check uses the same canonical TagN and address encoders
+-- as host admission. It runs on both statement issuance and replay.
+/-- info: runtime closure of [Ix.HostAdmission.FileFrame.check]: 173 compiled functions; inherited externs 38, implemented_by 0, unsafe 3, csimp 0; ruled csimp 2 -/
+#guard_msgs (whitespace := lax) in
+run_cmd do
+  Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.FileFrame.check]
+    #[`Init, `Std] Ix.RoleBinding.Artifact.Audit.rulings
+
+#guard_module_axioms Ix.HostAdmission.FileFrame Ix.HostAdmission.FileFrameProof
+  Ix.HostAdmission.Pins Ix.HostAdmission.TheoremConsumer

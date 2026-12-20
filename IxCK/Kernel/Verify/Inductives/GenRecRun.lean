@@ -90,14 +90,45 @@ theorem classStreamRecs_run {fe : FEnv md} {ops : CheckerOps md (CheckM md)} :
 
 /-! ## The classes -/
 
-/-- **One class, checked as a major**: `targetMajorOf`'s arm at the
+/-- **One class, checked as a major**: `targetMajorOfAt`'s arm at the
 class key's application. -/
 structure ClassMajorRun (ops : CheckerOps md (CheckM md)) (fe : FEnv md) (p : (BlockShape md))
     (ctorsAs : List (List ((ConstantVal md) × Nat))) (pfvs : List (Expr md)) (key : (ClassKey md))
     (M : (TargetMajor md)) : Type where
+  eqLvl : Level → Level → CheckM md Bool
+  heqLvl : EqLvlSound eqLvl
   major : TargetMajorRun fe p ctorsAs pfvs pfvs (Expr.mkAppN (.const key.ind key.lvls) key.ds) M
-  hmaj : targetMajorOf (m := CheckM md) fe p ctorsAs pfvs pfvs
+  hmaj : targetMajorOfAt eqLvl fe p ctorsAs pfvs pfvs
     (Expr.mkAppN (.const key.ind key.lvls) key.ds) = .ok M
+
+/-- **`classMajorsAt`, inverted**: one checked major per class key. -/
+theorem classMajorsAt_run {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {fe : FEnv md} {p : (BlockShape md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)} {ops : CheckerOps md (CheckM md)} :
+    ∀ {keys : List (ClassKey md)} {Ms : List (TargetMajor md)},
+      classMajorsAt eqLvl ops fe p ctorsAs pfvs keys = .ok Ms →
+      Ms.length = keys.length ∧
+      ∀ (i : Nat) (key : (ClassKey md)), keys[i]? = some key →
+        ∃ M, Ms[i]? = some M ∧ Nonempty (ClassMajorRun ops fe p ctorsAs pfvs key M)
+  | [], Ms, h => by
+    simp only [classMajorsAt, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact ⟨rfl, fun i key hi => nomatch hi⟩
+  | key :: keys, Ms, h => by
+    unfold classMajorsAt at h
+    obtain ⟨M, hM, h⟩ := exceptBind_ok h
+    obtain ⟨u, -, h⟩ := exceptBind_ok h
+    obtain ⟨Ms', hMs, h⟩ := exceptBind_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    obtain ⟨hlen, hall⟩ := classMajorsAt_run heq hMs
+    refine ⟨by simp [hlen], fun i key' hi => ?_⟩
+    cases i with
+    | zero =>
+      obtain rfl : key = key' := by simpa using hi
+      obtain ⟨⟨R⟩, -⟩ := targetMajorOfAt_run heq hM
+      exact ⟨M, rfl, ⟨⟨eqLvl, heq, R, hM⟩⟩⟩
+    | succ i => simpa using hall i key' (by simpa using hi)
 
 /-- **`classMajors`, inverted**: one checked major per class key. -/
 theorem classMajors_run {fe : FEnv md} {p : (BlockShape md)}
@@ -106,26 +137,8 @@ theorem classMajors_run {fe : FEnv md} {p : (BlockShape md)}
       classMajors ops fe p ctorsAs pfvs keys = .ok Ms →
       Ms.length = keys.length ∧
       ∀ (i : Nat) (key : (ClassKey md)), keys[i]? = some key →
-        ∃ M, Ms[i]? = some M ∧ Nonempty (ClassMajorRun ops fe p ctorsAs pfvs key M)
-  | [], Ms, h => by
-    simp only [classMajors, pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    exact ⟨rfl, fun i key hi => nomatch hi⟩
-  | key :: keys, Ms, h => by
-    unfold classMajors at h
-    obtain ⟨M, hM, h⟩ := exceptBind_ok h
-    obtain ⟨u, -, h⟩ := exceptBind_ok h
-    obtain ⟨Ms', hMs, h⟩ := exceptBind_ok h
-    simp only [pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    obtain ⟨hlen, hall⟩ := classMajors_run hMs
-    refine ⟨by simp [hlen], fun i key' hi => ?_⟩
-    cases i with
-    | zero =>
-      obtain rfl : key = key' := by simpa using hi
-      obtain ⟨⟨R⟩, -⟩ := targetMajorOf_run hM
-      exact ⟨M, rfl, ⟨⟨R, hM⟩⟩⟩
-    | succ i => simpa using hall i key' (by simpa using hi)
+        ∃ M, Ms[i]? = some M ∧ Nonempty (ClassMajorRun ops fe p ctorsAs pfvs key M) :=
+  fun h => classMajorsAt_run defaultEqLvl_sound (by rwa [← classMajors_eq_at])
 
 /-- **The class check moves between environments** that agree on every
 stored inductive of the first: its lookup and its constructor reading
@@ -149,16 +162,17 @@ theorem targetCtorsOf_indInfo {fe : FEnv md} {I : Key md} {q : Nat × List ((Con
     exact ⟨cv, caps, hf⟩
   · exact nomatch h
 
-/-- **`targetMajorOf` moved between agreeing environments.** -/
-theorem targetMajorOf_transport {fe₁ fe : FEnv md} {p : (BlockShape md)} (hag : ClassEnvAgree p fe₁ fe)
+/-- **`targetMajorOfAt` moved between agreeing environments.** -/
+theorem targetMajorOfAt_transport {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {fe₁ fe : FEnv md} {p : (BlockShape md)} (hag : ClassEnvAgree p fe₁ fe)
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs fvs : List (Expr md)} {mty : (Expr md)}
     {M : (TargetMajor md)}
-    (h : targetMajorOf (m := CheckM md) fe₁ p ctorsAs pfvs fvs mty = .ok M) :
-    targetMajorOf (m := CheckM md) fe p ctorsAs pfvs fvs mty = .ok M := by
-  obtain ⟨⟨R⟩, hpf⟩ := targetMajorOf_run h
+    (h : targetMajorOfAt eqLvl fe₁ p ctorsAs pfvs fvs mty = .ok M) :
+    targetMajorOfAt eqLvl fe p ctorsAs pfvs fvs mty = .ok M := by
+  obtain ⟨⟨R⟩, hpf⟩ := targetMajorOfAt_run heq h
   cases R with
   | member I t ms ctorsA hfn ht hms hctors hpar nfs =>
-    unfold targetMajorOf at h ⊢
+    unfold targetMajorOfAt at h ⊢
     rw [hfn] at h ⊢
     simp only [ht] at h ⊢
     exact h
@@ -170,7 +184,7 @@ theorem targetMajorOf_transport {fe₁ fe : FEnv md} {p : (BlockShape md)} (hag 
     obtain ⟨hfind, hctors⟩ := hag I cv caps hI hf
     have hct' : targetCtorsOf fe I = some (nPc, ctors) := by rw [hctors, hct]
     have hinst' := (targetOutsideInst_congr hfind us _).trans hinst
-    unfold targetMajorOf at h ⊢
+    unfold targetMajorOfAt at h ⊢
     rw [hfn] at h ⊢
     simp only [ht] at h ⊢
     have hq : (I == quotName) = false := by simpa using hnq
@@ -187,14 +201,22 @@ theorem targetMajorOf_transport {fe₁ fe : FEnv md} {p : (BlockShape md)} (hag 
     rw [hinst']
     exact h
 
+/-- **`targetMajorOf` moved between agreeing environments.** -/
+theorem targetMajorOf_transport {fe₁ fe : FEnv md} {p : (BlockShape md)} (hag : ClassEnvAgree p fe₁ fe)
+    {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs fvs : List (Expr md)} {mty : (Expr md)}
+    {M : (TargetMajor md)}
+    (h : targetMajorOf (m := CheckM md) fe₁ p ctorsAs pfvs fvs mty = .ok M) :
+    targetMajorOf (m := CheckM md) fe p ctorsAs pfvs fvs mty = .ok M :=
+  targetMajorOfAt_transport defaultEqLvl_sound hag (by rwa [← targetMajorOf_eq_at])
+
 /-- A class checked as a major, moved between agreeing environments. -/
 theorem ClassMajorRun.transport {fe₁ fe : FEnv md} {p : (BlockShape md)} (hag : ClassEnvAgree p fe₁ fe)
     {ops : CheckerOps md (CheckM md)} {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)}
     {key : (ClassKey md)} {M : (TargetMajor md)} (C : ClassMajorRun ops fe₁ p ctorsAs pfvs key M) :
     Nonempty (ClassMajorRun ops fe p ctorsAs pfvs key M) := by
-  have h := targetMajorOf_transport hag C.hmaj
-  obtain ⟨⟨R⟩, -⟩ := targetMajorOf_run h
-  exact ⟨⟨R, h⟩⟩
+  have h := targetMajorOfAt_transport C.heqLvl hag C.hmaj
+  obtain ⟨⟨R⟩, -⟩ := targetMajorOfAt_run C.heqLvl h
+  exact ⟨⟨C.eqLvl, C.heqLvl, R, h⟩⟩
 
 /-! ## The class keys and the classes, in the pass -/
 
@@ -227,18 +249,21 @@ per member. -/
 structure ClassesRun (ops : CheckerOps md (CheckM md)) (fe₁ : FEnv md) (env₁ : (Env md)) (p : (BlockShape md))
     (params : List (Expr md)) (ctorsAs : List (List ((ConstantVal md) × Nat))) (rd : (ClassRead md))
     (Ms : List (TargetMajor md)) : Type where
+  eqLvl : Level → Level → CheckM md Bool
+  heqLvl : EqLvlSound eqLvl
   keys : List (ClassKey md)
   hrd : classRead p.nP (classNPcOf p fe₁) p.recs = some rd
   hkeys : rd.classes.mapM (classKeyOf ops env₁ p.nP params) = .ok keys
-  hMs : classMajors ops fe₁ p ctorsAs params keys = .ok Ms
+  hMs : classMajorsAt eqLvl ops fe₁ p ctorsAs params keys = .ok Ms
   hone : ∀ t, t < p.k → (Ms.filter (·.member == some t)).length = 1
 
-theorem checkBlockClasses_run {fe₁ : FEnv md} {env₁ : (Env md)} {p : (BlockShape md)} {params : List (Expr md)}
+theorem checkBlockClassesAt_run {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {fe₁ : FEnv md} {env₁ : (Env md)} {p : (BlockShape md)} {params : List (Expr md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {rd : (ClassRead md)} {Ms : List (TargetMajor md)}
     {ops : CheckerOps md (CheckM md)}
-    (h : checkBlockClasses ops fe₁ env₁ p params ctorsAs = .ok (rd, Ms)) :
+    (h : checkBlockClassesAt eqLvl ops fe₁ env₁ p params ctorsAs = .ok (rd, Ms)) :
     Nonempty (ClassesRun ops fe₁ env₁ p params ctorsAs rd Ms) := by
-  unfold checkBlockClasses at h
+  unfold checkBlockClassesAt at h
   obtain ⟨rd', hrd, h⟩ := exceptBind_ok h
   obtain ⟨keys, hkeys, h⟩ := exceptBind_ok h
   obtain ⟨Ms', hMs, h⟩ := exceptBind_ok h
@@ -249,7 +274,14 @@ theorem checkBlockClasses_run {fe₁ : FEnv md} {env₁ : (Env md)} {p : (BlockS
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
   simp only [List.all_eq_true, List.mem_range, beq_iff_eq] at hone
-  exact ⟨⟨keys, unwrapOr_ok hrd, hkeys, hMs, hone⟩⟩
+  exact ⟨⟨eqLvl, heq, keys, unwrapOr_ok hrd, hkeys, hMs, hone⟩⟩
+
+theorem checkBlockClasses_run {fe₁ : FEnv md} {env₁ : (Env md)} {p : (BlockShape md)} {params : List (Expr md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))} {rd : (ClassRead md)} {Ms : List (TargetMajor md)}
+    {ops : CheckerOps md (CheckM md)}
+    (h : checkBlockClasses ops fe₁ env₁ p params ctorsAs = .ok (rd, Ms)) :
+    Nonempty (ClassesRun ops fe₁ env₁ p params ctorsAs rd Ms) :=
+  checkBlockClassesAt_run defaultEqLvl_sound (by rwa [← checkBlockClasses_eq_at])
 
 theorem mapM_ok_length {α β ε : Type} {f : α → Except ε β} :
     ∀ {l : List α} {l' : List β}, l.mapM f = .ok l' → l'.length = l.length
@@ -879,6 +911,11 @@ structure GenRecRun (ops : CheckerOps md (CheckM md)) (fe₁ : FEnv md) (env₁ 
     (p : (BlockShape md)) (nestedBit : Bool) (pos : (NestState md)) (cvTas : List (ConstantVal md))
     (block : List (ConstantInfo md)) (ctorsAs : List (List ((ConstantVal md) × Nat)))
     (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) : Type where
+  eqLvlCls : Level → Level → CheckM md Bool
+  heqLvlCls : EqLvlSound eqLvlCls
+  eqLvl : Level → Level → CheckM md Bool
+  heqLvl : EqLvlSound eqLvl
+  seedFuel : NestKey md → Nat
   cvRis : List (ConstantVal md)
   rd : (ClassRead md)
   ctx : (NestCtx md)
@@ -902,7 +939,7 @@ structure GenRecRun (ops : CheckerOps md (CheckM md)) (fe₁ : FEnv md) (env₁ 
   /-- the class keys, moved to the canonical parameters and annotated -/
   hkeys : rd.classes.mapM (classKeyOf ops env₁ p.nP ctx.params) = .ok keys
   /-- the classes, each a checked major over the canonical parameters -/
-  hMs₀ : classMajors ops fe₁ p ctorsAs ctx.params keys = .ok Ms₀
+  hMs₀ : classMajorsAt eqLvlCls ops fe₁ p ctorsAs ctx.params keys = .ok Ms₀
   /-- each class, a checked major at the constructors' environment too -/
   majC : ∀ (i : Nat) (key : (ClassKey md)), keys[i]? = some key →
     ∃ M, Ms₀[i]? = some M ∧ Nonempty (ClassMajorRun ops fe p ctorsAs ctx.params key M)
@@ -912,7 +949,7 @@ structure GenRecRun (ops : CheckerOps md (CheckM md)) (fe₁ : FEnv md) (env₁ 
   hk : 0 < p.k
   helim : (p.large && !blockLargeElimAllowed p (nestedBit || Ms₀.any (·.member.isNone))) = false
   /-- the outside classes, walked at the formers' environment from the root frame's state -/
-  hst : nestSeeds ops env₁ ctx (classSeeds ctx holes Ms₀) pos = .ok st
+  hst : nestSeedsAt eqLvl seedFuel ops env₁ ctx (classSeeds ctx holes Ms₀) pos = .ok st
   /-- every class's table entries -/
   hMs : classesNfs ops fe.env p (cvTas.map (·.type)) st.ctorNfs.toList Ms₀ = .ok Ms
   /-- per class and constructor: datum, `ih`s, node agreement -/
@@ -939,26 +976,26 @@ structure GenRecRun (ops : CheckerOps md (CheckM md)) (fe₁ : FEnv md) (env₁ 
     (ClassGen md) :=
   genRecGen p R.ctx.params R.Ms R.formerTysC R.rd R.ctors R.pre
 
-/-- **The record from the pass and the stage**: the context, the classes
-and the walk of the outside classes are the pass's; the stage ran on the
-walk's table.  `hag`: the formers' and the constructors' environments
-agree on every stored inductive (the classes' check moves between them). -/
-theorem genRecRun_of {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+/-- **The parameterized record from the pass and the stage.** -/
+theorem genRecRun_ofAt {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {seedFuel : NestKey md → Nat}
+    {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
     (hag : ClassEnvAgree p fe₁ fe) {nestedBit : Bool} {pos : (NestState md)} {cvTas : List (ConstantVal md)}
     {block : List (ConstantInfo md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {ops : CheckerOps md (CheckM md)}
     {ctx : (NestCtx md)} {holes : List (Expr md)} {rd : (ClassRead md)} {Ms₀ : List (TargetMajor md)}
     {st : (NestState md)}
     (hctx : blockNestCtx (m := CheckM md) p cvTas fe₁.find? = .ok (ctx, holes))
-    (hcls : checkBlockClasses ops fe₁ env₁ p ctx.params ctorsAs = .ok (rd, Ms₀))
-    (hst : nestSeeds ops env₁ ctx (classSeeds ctx holes Ms₀) pos = .ok st)
+    (hcls : checkBlockClassesAt eqLvl ops fe₁ env₁ p ctx.params ctorsAs = .ok (rd, Ms₀))
+    (hst : nestSeedsAt eqLvl seedFuel ops env₁ ctx (classSeeds ctx holes Ms₀) pos = .ok st)
     (h : genRecCheck (ShadowOps.ofOps ops) fe p nestedBit ctx.params st.ctorNfs.toList rd
       Ms₀ cvTas block = .ok out) :
     Nonempty (GenRecRun ops fe₁ env₁ fe p nestedBit pos cvTas block ctorsAs out) := by
-  obtain ⟨C⟩ := checkBlockClasses_run hcls
+  obtain ⟨C⟩ := checkBlockClassesAt_run heq hcls
   obtain ⟨S⟩ := genRecCheck_run h
-  obtain ⟨-, hall⟩ := classMajors_run C.hMs
+  obtain ⟨-, hall⟩ := classMajorsAt_run C.heqLvl C.hMs
   exact ⟨{
+    eqLvlCls := C.eqLvl, heqLvlCls := C.heqLvl, eqLvl := eqLvl, heqLvl := heq, seedFuel := seedFuel,
     cvRis := S.cvRis, rd := rd, ctx := ctx, holes := holes, keys := C.keys, Ms₀ := Ms₀, st := st,
     Ms := S.Ms, ctors := S.ctors, formerTysC := S.formerTysC, pre := S.pre, cvGs := S.cvGs,
     pins := S.pins, hcvRis := S.hcvRis, hrd := C.hrd, hctx := hctx, hkeys := C.hkeys,
@@ -970,8 +1007,24 @@ theorem genRecRun_of {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (
     hctors := S.hctors, hminors := S.hminors, hformer := S.hformer, hpre := S.hpre,
     hcvGs := S.hcvGs, hrules := S.hrules }⟩
 
+/-- **The record from the pass and the stage.** -/
+theorem genRecRun_of {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+    (hag : ClassEnvAgree p fe₁ fe) {nestedBit : Bool} {pos : (NestState md)} {cvTas : List (ConstantVal md)}
+    {block : List (ConstantInfo md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {ops : CheckerOps md (CheckM md)}
+    {ctx : (NestCtx md)} {holes : List (Expr md)} {rd : (ClassRead md)} {Ms₀ : List (TargetMajor md)}
+    {st : (NestState md)}
+    (hctx : blockNestCtx (m := CheckM md) p cvTas fe₁.find? = .ok (ctx, holes))
+    (hcls : checkBlockClasses ops fe₁ env₁ p ctx.params ctorsAs = .ok (rd, Ms₀))
+    (hst : nestSeeds ops env₁ ctx (classSeeds ctx holes Ms₀) pos = .ok st)
+    (h : genRecCheck (ShadowOps.ofOps ops) fe p nestedBit ctx.params st.ctorNfs.toList rd
+      Ms₀ cvTas block = .ok out) :
+    Nonempty (GenRecRun ops fe₁ env₁ fe p nestedBit pos cvTas block ctorsAs out) :=
+  genRecRun_ofAt defaultEqLvl_sound hag hctx (by rwa [← checkBlockClasses_eq_at])
+    (by rwa [← nestSeeds_eq_at]) h
+
 /-- **Every class checked as a major at the constructors' environment**:
-`classMajors_run`'s shape, over the run's keys. -/
+`classMajorsAt_run`'s shape, over the run's keys. -/
 theorem GenRecRun.majors {ops : CheckerOps md (CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
     {nestedBit : Bool} {pos : (NestState md)} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -979,7 +1032,7 @@ theorem GenRecRun.majors {ops : CheckerOps md (CheckM md)} {fe₁ : FEnv md} {en
     R.Ms₀.length = R.keys.length ∧
       ∀ (i : Nat) (key : (ClassKey md)), R.keys[i]? = some key →
         ∃ M, R.Ms₀[i]? = some M ∧ Nonempty (ClassMajorRun ops fe p ctorsAs R.ctx.params key M) :=
-  ⟨(classMajors_run R.hMs₀).1, R.majC⟩
+  ⟨(classMajorsAt_run R.heqLvlCls R.hMs₀).1, R.majC⟩
 
 /-- The run's keys are the pre-pass's classes, one each. -/
 theorem GenRecRun.keys_length {ops : CheckerOps md (CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}

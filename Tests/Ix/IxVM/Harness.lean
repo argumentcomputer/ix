@@ -393,15 +393,16 @@ def withSafeTwinSection (env : Ixon.Env) (c : Ixon.Constant) : Except String Ixo
 
 /-- `buildClaimWitness` after `withRecordSections`. -/
 def buildSectionedWitness (env : Ixon.Env) (claim : Ix.Claim)
-    (trees : Std.HashMap Address Ix.AssumptionTree := {}) : Except String ClaimWitness := do
+    (trees : Std.HashMap Address Ix.AssumptionTree := {}) (form : ModelForm := .locators) :
+    Except String ClaimWitness := do
   let (env, claim, trees) ← withRecordSections env claim trees
-  buildClaimWitness env claim trees
+  buildClaimWitness env claim trees form
 
 /-- The case for `claim` over `env`, with the assumption trees its roots name. -/
 def Case.ofClaim (label : String) (env : Ixon.Env) (claim : Ix.Claim)
     (trees : Std.HashMap Address Ix.AssumptionTree := {}) (accept : Bool := true)
-    (rejectsWith : Option String := none) : Except String Case := do
-  let witness ← buildSectionedWitness env claim trees
+    (rejectsWith : Option String := none) (form : ModelForm := .locators) : Except String Case := do
+  let witness ← buildSectionedWitness env claim trees form
   return { label, accept, rejectsWith, witness }
 
 /-- Whether the program refuses every recursor of a mutual or nested family. It does not: the
@@ -470,6 +471,10 @@ structure Runner where
   tasks : IO.Ref (Array (System.FilePath × Array (String × Nat × Bool) × Task (Except IO.Error IO.Process.Output)))
   labels : IO.Ref (Std.HashSet String)
   broken : IO.Ref Nat
+
+/-- The artifact determines the witness format before any test mutates the streams. -/
+def Runner.modelForm (r : Runner) : ModelForm :=
+  Ix.Cli.FormalAiur.witnessModelForm r.ixvmC
 
 /-- The host's switch for circuit-verdict mode. -/
 def circuitVerdictVar : String := "IX_AIUR_CIRCUIT_VERDICT"
@@ -622,7 +627,7 @@ def withRunner (suite : String) (body : Runner → IO Unit) (jobs : Nat := 2)
   | none => IO.FS.withTempDir go
 
 /-- A case, built when it is written. -/
-abbrev Builder := Unit → Except String Case
+abbrev Builder := ModelForm → Except String Case
 
 /-- Run `cases`, building them concurrently via bounded `IO.asTask` and writing each
 in deterministic order so witnesses are dropped as they are flushed. -/
@@ -634,7 +639,7 @@ def runCases (suite : String) (cases : Array Builder) (jobs : Nat := 2)
     let buildOne (i : Nat) (build : Builder) : IO (Except String Case) := do
       if trace then IO.eprintln s!"[{suite}] building case {i}"
       let t0 ← IO.monoMsNow
-      let c ← IO.lazyPure fun _ => build ()
+      let c ← IO.lazyPure fun _ => build r.modelForm
       if trace then
         let label := match c with | .ok c => c.label | .error e => s!"(not built: {e})"
         IO.eprintln s!"[{suite}] built case {i} in {(← IO.monoMsNow) - t0} ms: {label}"

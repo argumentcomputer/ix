@@ -196,14 +196,15 @@ private theorem wrapL_lam_first_arity_go {κ : _root_.Address → KKey} {Γ : Na
 /-- Soundness of `KernelCheck::consume_wrapper` returning `(.field 1, x_a)` at the keying `κ`:
 the head constant of the spine is a stored definition whose arity the spine meets, and the
 result represents the argument the wrapper projects. -/
-theorem wrapL_consume_wrapper_one_spec {c : Ctx} {κ : _root_.Address → KKey}
+theorem wrapL_consume_wrapper_one_spec {wrapRc : SourceValue F} {c : Ctx} {κ : _root_.Address → KKey}
     {find? : KKey → Option (Ix.Kernel.ConstantInfo .anon)} {d : Nat} {Γ : Nat → KExpr}
     {T : KExpr} {xt xa : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hlf : WrapLoads c κ find?) (hgood : Good c cs)
     (hT : Tm κ d Γ h 0 T xt)
-    (ev : ObsFn W "KernelCheck::consume_wrapper" [xt] h (.tuple [.field 1, xa]) h' cs) :
+    (ev : ObsFn W "KernelCheck::consume_wrapper" [wrapRc, xt] h (.tuple [.field 1, xa]) h' cs) :
     ∃ A : KExpr, consumeWrapper find? T = some A ∧ Tm κ d Γ h' 0 A xa := by
   match Obs.«KernelCheck::consume_wrapper».obsx ev with
+  | .Const_Cons_Defn_n1_bind_n0_other (he_vegmjfzi := he) ..
   | .Const_Cons_Defn_n1_bind_other (he276 := he) .. =>
     injection he with hxs; injection hxs with h10 _
     exact absurd (Value.field.inj h10) one_ne_zero
@@ -219,14 +220,15 @@ theorem wrapL_consume_wrapper_one_spec {c : Ctx} {κ : _root_.Address → KKey}
   | .other (he371 := he) .. =>
     injection he with hxs; injection hxs with h10 _
     exact absurd (Value.field.inj h10) one_ne_zero
-  | .Const_Cons_Defn_n1_bind_n0 (m2 := m2) (cs12 := cs12) (x_h := xh) (x_args := xargs)
+  | .Const_Cons_Defn_n1_bind_n0_n0 (m2 := m2) (cs12 := cs12) (x_h := xh) (x_args := xargs)
       (x_w := xw) (w55 := w55) (x_a := xa') (x_rest := xrest) (m96 := m96) (p104 := p104)
       (cs110 := cs110) (w127 := w127) (w128 := w128) (x_v := xv) (w129 := w129) (w130 := w130)
       (m157 := m157) (cs168 := cs168) (x_k := xk) (y214 := y214) (x222 := x222)
       (m224 := m224) (cs233 := cs233)
       (ev14 := ev14) (ld47 := ld47) (ld77 := ld77) (ev112 := ev112) (ld106 := ld106)
       (ev170 := ev170) (ev235 := ev235) (op229 := op229) (op220 := op220)
-      (he252 := he252) (he266 := he266) (hc267 := hc267) =>
+      (ev_jzzqwgvx := evRole) (ev_ncovlktk := evArity)
+      (he_kvhixlpo := he252) (he_eeepqedf := he266) (hc_vonwaytg := hc267) .. =>
     subst hc267 he266
     injection he252 with hxs; injection hxs with _ hxs; injection hxs with hxa_eq _
     subst hxa_eq
@@ -293,25 +295,26 @@ theorem wrapL_consume_wrapper_one_spec {c : Ctx} {κ : _root_.Address → KKey}
     subst hk_eq
     have hwrap : wrapperArity find? (κ (ixAddr aw)) = some (rest.length + 1) := by
       simp [wrapperArity, hfind, hlam_pos]
-    exact ⟨A, Ix.Kernel.Semantics.consumeWrapper_mkAppN hwrap, hA.mono e_ci⟩
+    exact ⟨A, Ix.Kernel.Semantics.consumeWrapper_mkAppN hwrap,
+      hA.mono (e_ci.trans (evRole.heap_extends.trans evArity.heap_extends))⟩
 
-private theorem wrapL_rel_family {c : Ctx} {κ : _root_.Address → KKey}
+private theorem wrapL_rel_family {wrapRc : SourceValue F} {c : Ctx} {κ : _root_.Address → KKey}
     {find? : KKey → Option (Ix.Kernel.ConstantInfo .anon)} (hlf : WrapLoads c κ find?) :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
       (h' : Heap F) (cs : List (Call F)),
       ObsFn W fname args h r h' cs → r = .field 1 → Good c cs →
       ((fname = "KernelCheck::wrap_rel" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (G D : KExpr) (xg xd : SourceValue F),
-          args = [.field 0, xg, xd] → Tm κ d Γ h 0 G xg → Tm κ d Γ h 0 D xd →
+          args = [wrapRc, .field 0, xg, xd] → Tm κ d Γ h 0 G xg → Tm κ d Γ h 0 D xd →
           WrapTSem find? G D) ∧
        (fname = "KernelCheck::wrap_dom" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T T2 : KExpr) (xt xt2 : SourceValue F),
-          args = [.field 0, xt, xt2] → Tm κ d Γ h 0 T xt → Tm κ d Γ h 0 T2 xt2 →
+          args = [wrapRc, .field 0, xt, xt2] → Tm κ d Γ h 0 T xt → Tm κ d Γ h 0 T2 xt2 →
           ∃ A : KExpr, ConsumeStar find? T A ∧ WrapTSem find? A T2) ∧
        (fname = "KernelCheck::wrap_binder" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T B T2 B2 : KExpr) (ℓ ℓ2 : KLevel)
           (xt xb xm xt2 xb2 xm2 : SourceValue F),
-          args = [.field 0, xt, xb, xm, xt2, xb2, xm2] →
+          args = [wrapRc, .field 0, xt, xb, xm, xt2, xb2, xm2] →
           Tm κ d Γ h 0 T xt → Tm κ d Γ h 1 B xb → RepKLevel h ℓ xm →
           Tm κ d Γ h 0 T2 xt2 → Tm κ d Γ h 1 B2 xb2 → RepKLevel h ℓ2 xm2 →
           (bmeta ℓ).pw = (bmeta ℓ2).pw ∧
@@ -321,16 +324,16 @@ private theorem wrapL_rel_family {c : Ctx} {κ : _root_.Address → KKey}
     (fun fname args h r h' cs => r = .field 1 → Good c cs →
       ((fname = "KernelCheck::wrap_rel" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (G D : KExpr) (xg xd : SourceValue F),
-          args = [.field 0, xg, xd] → Tm κ d Γ h 0 G xg → Tm κ d Γ h 0 D xd →
+          args = [wrapRc, .field 0, xg, xd] → Tm κ d Γ h 0 G xg → Tm κ d Γ h 0 D xd →
           WrapTSem find? G D) ∧
        (fname = "KernelCheck::wrap_dom" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T T2 : KExpr) (xt xt2 : SourceValue F),
-          args = [.field 0, xt, xt2] → Tm κ d Γ h 0 T xt → Tm κ d Γ h 0 T2 xt2 →
+          args = [wrapRc, .field 0, xt, xt2] → Tm κ d Γ h 0 T xt → Tm κ d Γ h 0 T2 xt2 →
           ∃ A : KExpr, ConsumeStar find? T A ∧ WrapTSem find? A T2) ∧
        (fname = "KernelCheck::wrap_binder" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T B T2 B2 : KExpr) (ℓ ℓ2 : KLevel)
           (xt xb xm xt2 xb2 xm2 : SourceValue F),
-          args = [.field 0, xt, xb, xm, xt2, xb2, xm2] →
+          args = [wrapRc, .field 0, xt, xb, xm, xt2, xb2, xm2] →
           Tm κ d Γ h 0 T xt → Tm κ d Γ h 1 B xb → RepKLevel h ℓ xm →
           Tm κ d Γ h 0 T2 xt2 → Tm κ d Γ h 1 B2 xb2 → RepKLevel h ℓ2 xm2 →
           (bmeta ℓ).pw = (bmeta ℓ2).pw ∧
@@ -527,14 +530,14 @@ private theorem wrapL_rel_family {c : Ctx} {κ : _root_.Address → KKey}
 
 /-- `KernelCheck::wrap_rel` returning `.field 1` on two closed heap terms at the keying `κ`
 certifies `WrapRelSem find? G D`. -/
-theorem wrapL_rel_spec {c : Ctx} {κ : _root_.Address → KKey}
+theorem wrapL_rel_spec {wrapRc : SourceValue F} {c : Ctx} {κ : _root_.Address → KKey}
     {find? : KKey → Option (Ix.Kernel.ConstantInfo .anon)} {Γ : Nat → KExpr} {G D : KExpr}
     {xg xd : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hlf : WrapLoads c κ find?) (hgood : Good c cs)
     (hG : Tm κ 0 Γ h 0 G xg) (hD : Tm κ 0 Γ h 0 D xd)
-    (ev : ObsFn W "KernelCheck::wrap_rel" [.field 0, xg, xd] h (.field 1) h' cs) :
+    (ev : ObsFn W "KernelCheck::wrap_rel" [wrapRc, .field 0, xg, xd] h (.field 1) h' cs) :
     WrapRelSem find? G D :=
-  ((wrapL_rel_family hlf _ _ _ _ _ _ ev rfl hgood).1 rfl 0 Γ G D xg xd rfl hG hD).toWrapRelSem
+  ((wrapL_rel_family (wrapRc := wrapRc) hlf _ _ _ _ _ _ ev rfl hgood).1 rfl 0 Γ G D xg xd rfl hG hD).toWrapRelSem
     (wrapL_hasFvar_false_of_fvarIdxLt_zero (tm_fvarIdxLt hG))
 
 private theorem wrapL_getAppFn_mkAppN_eq : ∀ (As : List KExpr) (f : KExpr),
@@ -547,11 +550,11 @@ private theorem wrapL_getAppFn_mkAppN_eq : ∀ (As : List KExpr) (f : KExpr),
 
 /-- `KernelCheck::wrap_rel` returning `.field 1` on two application spines over literal constant
 heads compares the heads' level lists literally. -/
-theorem wrapL_rel_appHeadConstLvls {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel} :
+theorem wrapL_rel_appHeadConstLvls {wrapRc : SourceValue F} {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel} :
     ∀ {xg xd : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       AppHeadConstLvls h a_g ls_g xg →
       AppHeadConstLvls h a_d ls_d xd →
-      ObsFn W "KernelCheck::wrap_rel" [.field 0, xg, xd] h (.field 1) h' cs →
+      ObsFn W "KernelCheck::wrap_rel" [wrapRc, .field 0, xg, xd] h (.field 1) h' cs →
       ls_g = ls_d := by
   intro xg xd h h' cs hg hd ev
   induction hg generalizing xd h' cs with
@@ -659,7 +662,7 @@ theorem wrapL_rel_appHeadConstLvls {a_g a_d : Bytes.Address} {ls_g ls_d : List K
 domain is an application of the inductive `T`, against a right side of the same binder shape,
 compares the two domains' head level lists literally: the domain of `T` is not consumed as a
 wrapper, since `T` is stored as an inductive, not a definition. -/
-theorem wrapL_rel_forallDomHeadLvls
+theorem wrapL_rel_forallDomHeadLvls {wrapRc : SourceValue F}
     {c : Ctx} {κ : _root_.Address → KKey} {find? : KKey → Option (Ix.Kernel.ConstantInfo .anon)}
     {T : KKey} {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel}
     (hlf : WrapLoads c κ find?)
@@ -668,7 +671,7 @@ theorem wrapL_rel_forallDomHeadLvls
       Good c cs →
       ForallDomHeadLvls κ 0 (fun _ => default) h T a_g ls_g m k xg →
       ForallRightHeadLvls h a_d ls_d m xd →
-      ObsFn W "KernelCheck::wrap_rel" [.field 0, xg, xd] h (.field 1) h' cs →
+      ObsFn W "KernelCheck::wrap_rel" [wrapRc, .field 0, xg, xd] h (.field 1) h' cs →
       ls_g = ls_d
   | 0, k, xg, xd, h, h', cs, hgood, hg, hd, ev => by
     cases hg with
@@ -727,6 +730,7 @@ theorem wrapL_rel_forallDomHeadLvls
               have hgood_cw : Good c cs145 :=
                 hgood.sub (fun z hz => by subst hc539 hc93 hc196; simp [hz])
               match Obs.«KernelCheck::consume_wrapper».obsx ev147 with
+              | .Const_Cons_Defn_n1_bind_n0_other (he_vegmjfzi := he) ..
               | .Const_Cons_Defn_n1_bind_other (he276 := he) ..
               | .Const_Cons_Defn_other (he299 := he) ..
               | .Const_Cons_other (he323 := he) ..
@@ -734,10 +738,10 @@ theorem wrapL_rel_forallDomHeadLvls
               | .other (he371 := he) .. =>
                 injection he with hxs; injection hxs with h10 _
                 exact absurd (Value.field.inj h10) one_ne_zero
-              | .Const_Cons_Defn_n1_bind_n0 (m2 := mc2) (cs12 := cs12)
+              | .Const_Cons_Defn_n1_bind_n0_n0 (m2 := mc2) (cs12 := cs12)
                   (x_w := xw) (m96 := m96) (p104 := p104) (cs110 := cs110)
                   (ev14 := ev14) (ld47 := ld47) (ev112 := ev112) (ld106 := ld106)
-                  (hc267 := hc267) .. =>
+                  (hc_vonwaytg := hc267) .. =>
                 have hbnd_sp : IxVM.Consistency.Bounded cs12 :=
                   RomBound.bounded_mono hgood_cw.2 (fun z hz => by subst hc267; simp [hz])
                 have hdom_92 : Tm κ 0 (fun _ => default) m92 k dom _ :=

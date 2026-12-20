@@ -449,6 +449,21 @@ inductive Literal where
   | strVal (s : String)
   deriving DecidableEq, Repr, Inhabited, Hashable
 
+/-- First-order equality on `Literal` (nested single-scrutinee `match`, zero `DecidableEq`). -/
+def litEqFO (a b : Literal) : Bool :=
+  match a with
+  | .natVal n₁ =>
+    match b with
+    | .natVal n₂ => Nat.beq n₁ n₂
+    | .strVal _ => false
+  | .strVal s₁ =>
+    match b with
+    | .natVal _ => false
+    | .strVal s₂ => stringEqFO s₁ s₂
+
+theorem litEqFO_iff {a b : Literal} : litEqFO a b = true ↔ a = b := by
+  cases a <;> cases b <;> simp [litEqFO]
+
 /-- Does the level mention a parameter (the official kernel's
 `level.has_param`)?  The specification of the `hasLP` bit of a
 `.sort`/`.const` node.  Compiled code reads the level's cached bit
@@ -814,7 +829,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
     · have : x = 0 := by rw [← UInt64.toNat_inj]; simpa using hz
       simp [satPred, this, satRange]
     · have hz' : x ≠ 0 := by rw [Ne, ← UInt64.toNat_inj]; simpa using hz
-      simp only [satPred, beq_iff_eq, hne, hz', if_false, if_neg hs,
+      simp only [satPred, beq_iff_eq, hne, hz', ite_false, ite_eq_right hs,
         toNat_sub_one hz]
 
 @[simp] theorem bvarBRaw_bvar (i : Nat) :

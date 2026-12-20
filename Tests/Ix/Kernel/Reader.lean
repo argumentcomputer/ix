@@ -155,7 +155,7 @@ def quotLift := bound .quotLift
 #guard defaultTable.isOk && (builtinPrelude (md := .anon)).isOk && defaultBinding.isOk
 -- the default table: every role bound, well formed, its section canonical and
 -- committed under its BLAKE3 hash
-#guard builtinTable.bound.size == 108 && builtinTable.check.isOk
+#guard builtinTable.bound.size == 111 && builtinTable.check.isOk
 #guard (Ix.Kernel.RoleTable.ofBytes builtinTable.toBytes).isSome
 
 /-- **The committed prelude holds one recursor per block and motive** (as `buildIndex`

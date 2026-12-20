@@ -187,13 +187,13 @@ def arenaCases (env : Lean.Environment) (includeAllBad : Bool := true) :
       -- result: assumed, it makes the claim a vacuous conditional one, so the
       -- claim checks the closure and the axiom policy must refuse it.
       if isNative then
-        out := out.push fun _ =>
-          Tests.Ix.IxVM.Case.ofClaim s!"{label}, its closure checked" ixonEnv (.check ctx addr none)
+        out := out.push fun form =>
+          Tests.Ix.IxVM.Case.ofClaim (form := form) s!"{label}, its closure checked" ixonEnv (.check ctx addr none)
             {} false (some "an axiom that is not one of Lean's standard axioms")
       else
-        out := out.push fun _ => do
+        out := out.push fun form => do
           let (claim, trees) ← subjectClaim ixonEnv graph blockMap ctx addr
-          let result ← Tests.Ix.IxVM.Case.ofClaim label ixonEnv claim trees c.expectPass
+          let result ← Tests.Ix.IxVM.Case.ofClaim (form := form) label ixonEnv claim trees c.expectPass
           if compiled && nativeDeclines.contains c.name then result.checkConditional
           return result
   return out

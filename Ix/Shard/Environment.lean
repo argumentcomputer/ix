@@ -176,7 +176,7 @@ def coveredOwnersWithGraph (ixonEnv : Ixon.Env) (shards : Array (Array Address))
       | some _ => dup := dup + 1
       | none => blockToShard := blockToShard.insert blk k
   -- Single parallel pass over `ixonEnv.consts`: decode each record once for
-  -- unparsed detection, `outsideLogic`, `blockAddrOf`, `walkEdges`, literal-implicit
+  -- unparsed detection, `outsideLogic`, `blockAddrOf`, `walkEdges`, implicit
   -- role edges, and `closureEdgesOf`.
   let inertRoots := (IxVM.ClaimHarness.inertRoots ixonEnv).toArray
   let trackInert := !inertRoots.isEmpty
@@ -205,11 +205,11 @@ def coveredOwnersWithGraph (ixonEnv : Ixon.Env) (shards : Array (Array Address))
           let explicitWes := IxVM.ClaimHarness.walkEdges c
           if trackInert && !explicitWes.isEmpty then
             explicitWalkList := explicitWalkList.push (addr, explicitWes)
-          let litEs := IxVM.ClaimHarness.litImplicitEdges addr c litIdx
-          let wes := if litEs.isEmpty then explicitWes else explicitWes ++ litEs
+          let extras := IxVM.ClaimHarness.implicitEdges addr c litIdx
+          let wes := if extras.isEmpty then explicitWes else explicitWes ++ extras
           unless wes.isEmpty do walkList := walkList.push (addr, wes)
           let baseCes := IxVM.ClaimHarness.closureEdgesOf addr c
-          let ces := if litEs.isEmpty then baseCes else baseCes ++ litEs
+          let ces := if extras.isEmpty then baseCes else baseCes ++ extras
           unless ces.isEmpty do closureList := closureList.push (addr, ces)
         return (blockOf, aside, explicitWalkList, walkList, closureList, unparsed)
   let mut blockOf : Array (Address × Address) := Array.mkEmpty entries.size

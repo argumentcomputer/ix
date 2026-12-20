@@ -406,7 +406,7 @@ def strDecEqSupportedIdx (final : FinalTrie md) (limit : Nat) : Bool :=
 
 /-! ## Fast inline head classification for all 19 non-`Nat` native ops -/
 
-/-- Check if a role index (`0..107`) is one of the 7 arity-1 non-`Nat` native ops
+/-- Check if a role index (`0..110`) is one of the 7 arity-1 non-`Nat` native ops
 and enabled under `p`. -/
 @[inline] def isPrimArity1Role (p : PrimEnable) (r : Role) : Bool :=
   let idx := r.toIdx
@@ -415,7 +415,7 @@ and enabled under `p`. -/
   else if Nat.beq idx 90 || Nat.beq idx 100 || Nat.beq idx 101 || Nat.beq idx 102 then p.str
   else false
 
-/-- Check if a role index (`0..107`) is one of the 11 arity-2 non-`Nat` native ops
+/-- Check if a role index (`0..110`) is one of the 11 arity-2 non-`Nat` native ops
 and enabled under `p`. -/
 @[inline] def isPrimArity2Role (p : PrimEnable) (r : Role) : Bool :=
   let idx := r.toIdx
@@ -426,7 +426,7 @@ and enabled under `p`. -/
   else if Nat.beq idx 87 || Nat.beq idx 92 then p.str
   else false
 
-/-- Check if a role index (`0..107`) is the arity-3 non-`Nat` native op
+/-- Check if a role index (`0..110`) is the arity-3 non-`Nat` native op
 (`BitVec.ult`, idx 86) and enabled under `p`. -/
 @[inline] def isPrimArity3Role (p : PrimEnable) (r : Role) : Bool :=
   if Nat.beq r.toIdx 86 then p.bitVec else false

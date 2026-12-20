@@ -351,7 +351,7 @@ theorem recParent_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
       rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat := by
     rw [← Nat.cast_add, ← Nat.cast_add, ← Nat.cast_add]
     exact ZMod.val_natCast_of_lt (by unfold Aiur.Library.U32.Goldilocks.modulus; omega)
-  exact recParent_of_route hstep.inv hgood (htmS.mono hextM) evScan
+  exact recParent_of_route_core hstep.scopedCoreFacts hgood (htmS.mono hextM) evScan
     (fun x hx => hsub_chk x (hsubM x (hsScan x hx))) evLoad
     (fun x hx => hsub_chk x (hsubM x (hsLoad x hx))) hldP evRoute
     (fun x hx => hsub_chk x (hsubM x (hsRoute x hx)))

@@ -214,8 +214,8 @@ theorem posD_frame_inv {J : Judgements md} {Rc : NestCtorNf md → Prop} {ctx : 
           (ctx.names.contains (grp.headD default).1 = false ∧
             (grp.headD default).1 ≠ Ix.Kernel.quotName) ∧
           (∃ L, Ix.Kernel.nestContainer ctx (grp.headD default).1 = some (ds.length, L)) ∧
-          (∀ p ∈ grp, ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length)
-            ⟨p.1, us, ds⟩ = .ok (nI, p.2)) ∧
+          (∀ p ∈ grp, ∃ nI, Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length)
+            ⟨p.1, us, ds⟩ nI p.2) ∧
           ∀ p ∈ grp.tail, (Ix.Kernel.nestBlockOf ctx (grp.headD default).1).contains p.1 = true
       | _ => True := by
   intro j ts h
@@ -336,8 +336,7 @@ recorded block. -/
 theorem frame_grpOk {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {hi : Nat} {us : List Level} {ds : List (Expr md)}
     {grp : List (Key md × (Expr md))} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
-    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx hi
-      ⟨p.1, us, ds⟩ = .ok (nI, p.2))
+    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.NestInstTypeOk ctx hi ⟨p.1, us, ds⟩ nI p.2)
     (hgrp : grp.map (·.1) = (grp.headD default).1 :: Ix.Kernel.nestFrameMates ctx (grp.headD default).1)
     {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k)
     (hhead : D.member mm = (grp.headD default).1) {lps : List LevelParam}
@@ -389,8 +388,8 @@ theorem frame_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} {O : RulesOps md} {Rc : NestCtorNf md → Prop} {prog : List (NestHole md)}
     {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
     {ctors : List ((ConstantVal md) × Nat)} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
-    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length)
-      ⟨p.1, us, ds⟩ = .ok (nI, p.2))
+    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length)
+      ⟨p.1, us, ds⟩ nI p.2)
     (hgrp : grp.map (·.1) = (grp.headD default).1 :: Ix.Kernel.nestFrameMates ctx (grp.headD default).1)
     (hctors : groupCtors ctx ds.length (grp.map (·.1)) = some ctors)
     (hkty : ∃ ty, O.ops.inferType env (ctx.hiAt prog.length)
@@ -450,8 +449,7 @@ theorem contNew_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx :
     (hgr : Graded V Δa wa) (hR : HoleRel mp.base2 φ ctx prog dep Δa R)
     (hisC : ∀ isa, DenoteMetaSpine mp.base2.acval env φ dep is isa → ∀ v ∈ isa, ConstOn R v)
     {nI : Nat} {cty : (Expr md)}
-    (hnI : Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨D.member mm, us, ds⟩
-      = .ok (nI, cty))
+    (hnI : Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨D.member mm, us, ds⟩ nI cty)
     (hisl : is.length = nI) {grp : List (Key md × (Expr md))} (hhead : D.member mm = (grp.headD default).1)
     (ihf : FrameMono mp φ ctx prog us ds grp) : MonoOn R wa := by
   obtain ⟨cv, caps, hf, hcvl⟩ := hlps mm hmm
@@ -538,9 +536,10 @@ theorem frame_keyBlock {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx
   simp only [List.headD_cons] at hhd hblk hqh
   -- the head's recorded block
   obtain ⟨nI₀, hnI₀⟩ := hinst p₀ List.mem_cons_self
-  obtain ⟨cv₀, caps₀, hf₀c, -⟩ := Ix.Kernel.nestInstType_inv hnI₀
+  obtain ⟨cv₀, caps₀, hf₀c, -, -, hcty₀, s₀, hs₀, -⟩ := hnI₀
   have hf₀ : env.find? p₀.1 = some (.indInfo cv₀ caps₀) := by rw [← hcov.find]; exact hf₀c
-  obtain ⟨D, hD, mm₀, hmm₀, hn₀⟩ := hcov.cover p₀.1 cv₀ caps₀ hf₀ hhd.1 hhd.2
+  obtain ⟨D, hD, mm₀, hmm₀, hn₀⟩ := hcov.cover p₀.1 cv₀ caps₀ hf₀
+    ⟨key.lvls, key.ds, p₀.2, s₀, hcty₀, hs₀⟩ hhd.1 hhd.2
   have hblkD := hcov.block D hD
   -- the key's container is a member of it
   obtain ⟨mm, hmm, hn⟩ : ∃ mm, mm < D.k ∧ D.member mm = key.cname := by
@@ -633,8 +632,7 @@ theorem contHit_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx :
     (hdsw : ∀ x ∈ ds, Expr.WScoped (ctx.hiAt prog.length) x ∧ x.looseBVarsBounded 0 = true)
     (hfree : ∀ x ∈ ds, x.fvarB ≤ ctx.hiAt 0) (hLds : ∀ x ∈ ds, Expr.LeavesBounded x)
     {nI : Nat} {cty : (Expr md)}
-    (hnI : Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩
-      = .ok (nI, cty))
+    (hnI : Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ nI cty)
     (hisl : is.length = nI) {grp : List (Key md × (Expr md))}
     (hsc : ProgScoped ctx prog') (hmem : n ∈ grp.map (·.1))
     {ts : List (PosTree md)}
@@ -746,7 +744,12 @@ theorem posD_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     refine mono_of_whnf hin hw hfr hC hea hgr hR.dom fun hfrw hCw wa hwa hgw => ?_
     obtain ⟨cv, caps, hfc⟩ := nestContainer_find hq
     rw [hcov.find] at hfc
-    obtain ⟨D, hD, mm, hmm, hn⟩ := hcov.cover n cv caps hfc hnm hquot
+    have hsort : cv.HasInstSort := by
+      obtain ⟨cv', caps', hf', -, -, hcty', s', hs', -⟩ := hnI
+      rw [hcov.find, hfc] at hf'
+      obtain ⟨rfl, rfl⟩ : cv = cv' ∧ caps = caps' := by simpa using hf'
+      exact ⟨us, w.getAppArgs.take nPc, cty, s', hcty', hs'⟩
+    obtain ⟨D, hD, mm, hmm, hn⟩ := hcov.cover n cv caps hfc hsort hnm hquot
     subst hn
     obtain ⟨lps, hlps, hlenP0, hcvl, hnL0⟩ := contBlock_facts mp hcov hD hmm hfc hq
     have hspine := Expr.mkAppN_getApp w

@@ -74,7 +74,7 @@ def ruleDomsResolveFO (trie : FinalTrie md) : List (Expr md × BinderMeta) → B
 /-- First-order `rbs.all fun b => b.2.pw == pw`. -/
 def ruleDomsPwFO (pw : PropWhen) : List (Expr md × BinderMeta) → Bool
   | [] => true
-  | b :: rest => b.2.pw == pw && ruleDomsPwFO pw rest
+  | b :: rest => pwEqFO b.2.pw pw && ruleDomsPwFO pw rest
 
 /-- First-order `classRuleOk` at the plain walkers, `trieT` the constructors' environment's trie
 and `trieR` the rule-less recursors'. -/

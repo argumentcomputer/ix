@@ -73,6 +73,7 @@ theorem validate_role_axiom_refs {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addre
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [hk] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [hk] at hsk_f

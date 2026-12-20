@@ -488,6 +488,26 @@ impl<B: FieldBackend> StreamAdvice<B> for Advice<B> {
     channels.set_device_arenas(name, device)
   }
 
+  fn fixed_words<const N: usize>(
+    &self,
+    channel: u64,
+    offset: usize,
+  ) -> Result<[u64; N], String> {
+    let ch =
+      usize::try_from(channel).map_err(|_error| "IO channel overflow")?;
+    let values = self
+      .arenas
+      .get(ch)
+      .and_then(|arena| arena.read::<B, N>(self.field, offset))
+      .ok_or("fixed-size hint exceeds IO arena")?;
+    let mut words = [0; N];
+    for (out, value) in words.iter_mut().zip(values) {
+      *out =
+        self.field.try_to_u64(value).map_err(|_error| "IO word overflow")?;
+    }
+    Ok(words)
+  }
+
   fn metadata(
     &self,
     name: &str,

@@ -25,7 +25,7 @@ This file specifies the scan's reach, for the three functions that call each oth
   reference list, enters a closed list of records.
 * `unwalkedAnchorsInForce`, `unwalkedAnchorsInForce_iff`, `inForce_block_cases`: the seventeen
   anchors in force in the well-founded block whose validation does not walk their record
-  (decided over the 108 roles), and what the other roles in force there are.
+  (decided over the 111 roles), and what the other roles in force there are.
 * `ScanStopsAt`: where the scan stops, in the form the source is to take: at an operation in
   force or needed (asserted), and at a role in force that is no operation unless it is one of
   those seventeen. `OpOrderScanStep` is `ScanSeam` at that predicate: the statement the

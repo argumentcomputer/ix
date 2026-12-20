@@ -215,6 +215,11 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
   if let .error err := ClaimPolicy.ofParsedChecked p then
     IO.eprintln s!"verify: {err}"
     return exitUsage
+  if p.hasFlag "list-excluded" || p.hasFlag "require-all" then
+    unless p.hasFlag "aggregate" && p.hasFlag "ixe" &&
+        !(["ixc", "partition-only", "dynamic-claim", "l3-verifier"].any p.hasFlag) do
+      IO.eprintln "verify: --list-excluded and --require-all require --aggregate --ixe on a single environment"
+      return exitUsage
   if p.hasFlag "partition-only" then
     if !(p.variableArgsAs! String).isEmpty || !p.hasFlag "ixe" || !p.hasFlag "ixes" ||
         (["aggregate", "binding-proof", "dynamic-claim", "l3-verifier", "qrom64",
@@ -365,6 +370,8 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   strFlag "binding-proof" "Proof of the `binding` claim (`ix prove binding`) verified alongside typing proofs.",
   strFlag "elab-proof" "Proof of the `ElabClaim` (`ix prove elab`) verified alongside a `checkEnv`/`check` proof to bind source text to the verified output root.",
   natFlag "shard" "0-based shard index K (with `--ixe` and `--ixes`).",
+  boolFlag "list-excluded" "With --aggregate --ixe, list the hash of every excluded constant.",
+  boolFlag "require-all" "With --aggregate --ixe, reject if the claim excludes any constant.",
   boolFlag "aggregate" "Interpret proofs as aggregate roots (or catalog roots with `--ixc`).",
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
   natFlag "structural-above" "With `--aggregate --ixes`: structural join threshold (default 0; must match proving).",
@@ -398,7 +405,7 @@ def verifyCmd : Cli.Cmd :=
     "Verify formal STARK proof(s) against their bundled claims under fail-closed ClaimPolicy (direct IXAIUR2, aggregate IXAGGR2, catalog --aggregate --ixc, shrunk IXSTARK6 v3, --dynamic-claim, or --partition-only)."
 
     ARGS:
-      ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."
+      ...proofs : String; "Direct proofs use 64-hex store addresses. Aggregate proofs also accept files. Omit proofs only with --partition-only --ixe --ixes."
   ] (verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
      outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
 

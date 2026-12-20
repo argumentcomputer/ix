@@ -1130,9 +1130,9 @@ private theorem convertRootSlotCtx_sort_eq_sq8 (rctx : RootConvCtx) (rootIdx uId
   rw [hu]
 
 private theorem wSingleton_witness1_sq8 :
-    wSingletonToDeclPreWith default .empty witnessAddr1 witnessWConst1 .opaque .empty =
+    wSingletonToDeclPre default witnessAddr1 witnessWConst1 .opaque .empty =
       some (witnessDecl1, true) := by
-  unfold wSingletonToDeclPreWith
+  unfold wSingletonToDeclPre
   dsimp only [witnessWConst1]
   rw [convertRootSlotCtx_sort_eq_sq8 _ 0 1 (.succ .zero) rfl rfl]
   rw [convertRootSlotCtx_sort_eq_sq8 _ 1 0 .zero rfl rfl]
@@ -1164,9 +1164,8 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
         some { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } := rfl
     rw [hna, hlk]; dsimp only [hintOfTag]
     have hinfo : witnessWConst1.info = .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0)) := rfl
-    have hmk : witnessStDefn.modelKeys = .empty := rfl
     have hbl : witnessStDefn.blobs = .empty := rfl
-    rw [hinfo, hmk, hbl]; dsimp only
+    rw [hinfo, hbl]; dsimp only
     rw [wSingleton_witness1_sq8]; rfl
   have hplanSC : planDeclsFinalFrom true KeyTrie.empty Env.empty [(witnessDecl1, none)] = some [witnessCi1] := rfl
   have hUnpack : ∃ c' e',
@@ -1441,7 +1440,7 @@ theorem gluePartition_no_False_seed_of_topoOrdered (V : Type w) [SetTheory V]
             parseWConstantWithRefs raw = some pc ∧
             (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
               ∀ d0 p1,
-                wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                wSingletonToDeclPre rtB a lc.c
                   (hintOfTag lc.hintTag) (leafSts j).blobs = some (d0, p1) →
                 (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const falseName []) ∧
                 (∀ cv val, d0 = .thmDecl cv val → cv.type ≠ .const falseName []) ∧
@@ -1913,7 +1912,7 @@ theorem gluePartition_move1_VSet_canonical_headline
             parseWConstantWithRefs raw = some pc ∧
             (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
               ∀ d0 p1,
-                wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                wSingletonToDeclPre rtB a lc.c
                   (hintOfTag lc.hintTag) (leafSts j).blobs = some (d0, p1) →
                 (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const falseName []) ∧
                 (∀ cv val, d0 = .thmDecl cv val → cv.type ≠ .const falseName []) ∧

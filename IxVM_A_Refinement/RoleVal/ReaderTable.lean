@@ -1474,6 +1474,7 @@ private theorem pureReadRecursorKeyCounts_sound {blockLps : List Ix.Kernel.Level
       | false =>
         simp only [hu, Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨rkey, hkey, h⟩ := option_bind_eq_some h
+        obtain ⟨hlvls, h⟩ := ite_not_eq_some h
         obtain ⟨tsh, htyp, h⟩ := option_bind_eq_some h
         cases hmaj : entry.major with
         | ctor _ _ _ => rw [hmaj] at h; cases h
@@ -1540,7 +1541,7 @@ private theorem pureReadRecursorKeyCounts_sound {blockLps : List Ix.Kernel.Level
               refine ⟨typ, rules, ?_⟩
               unfold readRecursor
               simp only [hst_ro, hrc, hfind, hu, Bool.false_eq_true, ↓reduceIte]
-              simp only [hkey', bind, Except.bind]
+              simp only [hkey', hlvls, ↓reduceIte, bind, Except.bind]
               split
               · rename_i err heq
                 exact absurd (htyp'.symm.trans heq) (by simp)
@@ -1938,7 +1939,8 @@ private theorem pureReadInductive1Names_sound {owner : _root_.Address} {c : Ixon
                               some ⟨#[0], #[recRef]⟩ := by
                             simp only [blockShapeOf, hsh_cx]
                           dsimp only [mrInd, rself] at htypes_loop hctors_loop
-                          refine ⟨rOut, Ix.Cert.CtxAgree.indDeclOf rb, ?_, rfl, hd_names⟩
+                          refine ⟨{ rOut with records := storedRecordsList (defCx ev) owner c #[.indc ind] },
+                            Ix.Cert.CtxAgree.indDeclOf rb, ?_, rfl, hd_names⟩
                           rw [Ix.CompileCert.InductiveReading.readInductive_eq]
                           unfold Ix.CompileCert.InductiveReading.readInductiveSpec
                           rw [hshaped]
@@ -1950,7 +1952,8 @@ private theorem pureReadInductive1Names_sound {owner : _root_.Address} {c : Ixon
                             List.all_toArray', List.any_cons, List.any_nil, List.all_cons,
                             List.all_nil, hu, Bool.or_false, Bool.and_true, htypes_loop,
                             hctors_loop, hrecs_loop, bind, Except.bind, pure, Except.pure]
-                          exact hlow'
+                          dsimp only [rb, tcv] at hlow'
+                          rw [hlow']
 
 include hev_defn in
 private theorem pureReadRecordNames_sound {owner : _root_.Address} {c : Ixon.Constant}

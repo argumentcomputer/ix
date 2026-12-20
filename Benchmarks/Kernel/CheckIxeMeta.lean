@@ -273,8 +273,8 @@ unsafe def run (args : List String) : IO UInt32 := do
         diffs.modify (·.push s!"{address}: one mode reads the tier record, the other does not")
         note address v "decline" "check-ixe --meta: the tier readings differ" address
       continue
-    let readA := readRecord s.cx stA address source
-    let readM := (readRecord cxM stM address source).map (withDisplay display)
+    let readA := readRecordBare s.cx stA address source
+    let readM := (readRecordBare cxM stM address source).map (withDisplay display)
     let readM ← match readM with
       | .ok rM => do
         let (rM, cov, cache) := Ix.KernelDisplay.nameRead nameCx rM nameCache
@@ -310,8 +310,8 @@ unsafe def run (args : List String) : IO UInt32 := do
         let root := f.getD blocker blocker
         note address v "blocked" (toString root) root
       | none =>
-        let (ca', eA) := ca.steps s.evidence rA.decls
-        let (cm', eM) := cm.steps evM rM.decls
+        let (ca', eA) := ca.steps s.evidence rA
+        let (cm', eM) := cm.steps evM rM
         ca := ca'
         cm := cm'
         let same := ca'.pos == cm'.pos && match eA, eM with

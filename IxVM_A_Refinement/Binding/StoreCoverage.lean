@@ -73,17 +73,17 @@ structure WalkedCovered (ρ : BRun) (t : Ix.Kernel.RoleTable) (Rs : Nat → Ixon
     (famOf : Nat → _root_.Address → Option _root_.Address) : Prop where
   /-- The record of every kept or prelude role of a group from 6 on is in the final store. -/
   held : ∀ r, 6 ≤ Ix.SpecDigest.groupOf r → (keptRole r ∨ r ∈ preludeRoles) →
-    ∀ a, t.addressOf? r = some a → (recordOf (Rs 77) a).isSome = true
+    ∀ a, t.addressOf? r = some a → (recordOf (Rs 80) a).isSome = true
   /-- The final store is closed under what its records use. -/
-  closed : UsedClosed (Rs 77)
+  closed : UsedClosed (Rs 80)
   /-- A record of the final store is the run's record at its address. -/
-  loaded : ∀ a c, recordOf (Rs 77) a = some c → recordOf ρ.E₀ a = some c
+  loaded : ∀ a c, recordOf (Rs 80) a = some c → recordOf ρ.E₀ a = some c
   /-- A record of the final store that the basis store does not hold was admitted by a group,
   and if it is a unit of no twin's shape (no non-empty block of recursors only) the run checked
   it at that group's validation limit, or it is the family record the group selected for a block
   new in it. -/
-  checked : ∀ a c, recordOf (Rs 77) a = some c → recordOf (Rs 6) a = none →
-    ∃ g, 6 ≤ g ∧ g < 77 ∧ New (Rs g) (Rs (g + 1)) a ∧
+  checked : ∀ a c, recordOf (Rs 80) a = some c → recordOf (Rs 6) a = none →
+    ∃ g, 6 ≤ g ∧ g < 80 ∧ New (Rs g) (Rs (g + 1)) a ∧
       (UnitKind c → ¬ (∃ rs : Array Ixon.MutConst, c.info = .muts rs ∧ 0 < rs.size ∧
           ∀ m ∈ rs.toList, ∃ r, m = Ixon.MutConst.recr r) →
         ρ.checked a (valLimit g) ∨ ∃ B, famOf g B = some a ∧ New (Rs g) (Rs (g + 1)) B)
@@ -95,10 +95,10 @@ variable {ρ : BRun} {t : Ix.Kernel.RoleTable} {Rs : Nat → Ixon.Env}
 
 /-- A record of the store before a group is a record of every later store. -/
 theorem recordOf_chain_mono
-    (hadm : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1)))
+    (hadm : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1)))
     {a : _root_.Address} {c : Ixon.Constant} {m : Nat} (hm : 6 ≤ m)
     (h : recordOf (Rs m) a = some c) :
-    ∀ n, m ≤ n → n ≤ 77 → recordOf (Rs n) a = some c := by
+    ∀ n, m ≤ n → n ≤ 80 → recordOf (Rs n) a = some c := by
   intro n hmn
   induction n, hmn using Nat.le_induction with
   | base => exact fun _ => h
@@ -110,11 +110,11 @@ theorem recordOf_chain_mono
 earlier group, which checked it if it is a unit of no twin's shape or selected it as the family
 record of a block new in the group. -/
 theorem admitted_of_chain
-    (hadm : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1)))
-    (hfam : ∀ g, 6 ≤ g → g < 77 → ∃ adv cont : _root_.Address → _root_.Address → Prop,
+    (hadm : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1)))
+    (hfam : ∀ g, 6 ≤ g → g < 80 → ∃ adv cont : _root_.Address → _root_.Address → Prop,
       FamilyAdmits ρ t g (Rs g) (Rs (g + 1)) (famOf g) adv cont)
     {a : _root_.Address} {c : Ixon.Constant} (h6 : recordOf (Rs 6) a = none) :
-    ∀ n, 6 ≤ n → n ≤ 77 → recordOf (Rs n) a = some c →
+    ∀ n, 6 ≤ n → n ≤ 80 → recordOf (Rs n) a = some c →
       ∃ g, 6 ≤ g ∧ g < n ∧ New (Rs g) (Rs (g + 1)) a ∧
         (UnitKind c → ¬ (∃ rs : Array Ixon.MutConst, c.info = .muts rs ∧ 0 < rs.size ∧
             ∀ m ∈ rs.toList, ∃ r, m = Ixon.MutConst.recr r) →
@@ -142,23 +142,23 @@ theorem admitted_of_chain
 /-- **The final store of a binding run is covered**, from the admission of each group and the
 store side of its family checks. -/
 theorem walkedCovered_of_chain
-    (hadm : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1)))
-    (hfam : ∀ g, 6 ≤ g → g < 77 → ∃ adv cont : _root_.Address → _root_.Address → Prop,
+    (hadm : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1)))
+    (hfam : ∀ g, 6 ≤ g → g < 80 → ∃ adv cont : _root_.Address → _root_.Address → Prop,
       FamilyAdmits ρ t g (Rs g) (Rs (g + 1)) (famOf g) adv cont) :
     WalkedCovered ρ t Rs famOf where
   held := by
     intro r h6 hk a ha
-    have hlt : Ix.SpecDigest.groupOf r < 77 := RoleVal.groupOf_lt_77 r
+    have hlt : Ix.SpecDigest.groupOf r < 80 := RoleVal.groupOf_lt_80 r
     have hheld := (hadm _ h6 hlt).kept r (role_mem_roleGroup r) hk a ha
     obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp hheld
-    rw [recordOf_chain_mono hadm (Nat.le_succ_of_le h6) hc 77 (by omega) (Nat.le_refl 77)]
+    rw [recordOf_chain_mono hadm (Nat.le_succ_of_le h6) hc 80 (by omega) (Nat.le_refl 80)]
     rfl
-  closed := (hadm 76 (by omega) (by omega)).usedClosed
-  loaded := fun _ _ h => recordOf_of_loaded (hadm 76 (by omega) (by omega)).loaded h
+  closed := (hadm 79 (by omega) (by omega)).usedClosed
+  loaded := fun _ _ h => recordOf_of_loaded (hadm 79 (by omega) (by omega)).loaded h
   checked := by
     intro a c h h6
     obtain ⟨g, hg6, hg, hnew, hchk⟩ :=
-      admitted_of_chain hadm hfam h6 77 (by omega) (Nat.le_refl 77) h
+      admitted_of_chain hadm hfam h6 80 (by omega) (Nat.le_refl 80) h
     exact ⟨g, hg6, hg, hnew, hchk⟩
 
 end Chain

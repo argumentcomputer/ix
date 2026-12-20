@@ -1,44 +1,68 @@
 import IxCK.Kernel.Inductives.LeanRecEq
-import IxCK.Ixon.Codec
+import IxCK.Kernel.Ixon.Prelude
+import IxCK.Kernel.Admission
 import Blake3.Pure
 
 /-! # The stored-recursor comparison, unit fixtures
 
 `Ix.Kernel.Semantics.leanRecEq` on hand-built recursors, in an address mode (`.anon`: keys are
-content addresses, a wrapper is one of the pinned addresses, each layer may be kept or
+content addresses, a wrapper is identified by its binding, each layer may be kept or
 consumed) and in Source mode (`.source`: keys are Lean names, consumption by name is
 mandatory). Each fixture names the Lean declaration it stands for; Lean v4.34.1's verdict on
 that declaration, or on its block with the stated recursor, is in the fixture's comment.
 
-The wrapper pins are recomputed: `outParam`'s and `optParam`'s records, as the Lean-to-Ixon
-compiler writes them (a definition at one level parameter, its value the identity, every binder
-datum `never`), hash under BLAKE3 to `outParamPin` and `optParamPin`.
+The wrapper addresses are recomputed from the Lean-to-Ixon encoding at one
+level parameter, with the identity as value and every binder datum `never`.
+The `autoParam` record also references the export's `Lean.Syntax` record.
 -/
 
 namespace LeanRecEqTest
 
 open Ix.Kernel (Expr Key Level ConstantInfo ConstantVal BinderMeta Mode Env)
 open Ix.Kernel.Semantics
+open Ix.Kernel (Role RoleTable specVersion)
+open Ix.Kernel.Reader (defaultTable bindingsOf keyOfAddress Store)
 
-/-! ## The pins -/
+/-! ## Wrapper addresses -/
 
-def pinOf (typ value : Ixon.Expr) : Address :=
+def wrapperRecord (typ value : Ixon.Expr) (refs : Array Address := #[]) : Ixon.Constant :=
   let blk := fun (i : UInt64) (n : Nat) =>
     (⟨false, i, 0, Array.replicate n (.never {})⟩ : Ixon.BinderBlock)
-  let c : Ixon.Constant :=
-    ⟨.defn ⟨.defn, .safe, {}, 1, typ, value⟩, #[], #[], #[.var 0],
-      #[blk 0 (piDepth typ), blk 1 (piDepth typ)]⟩
-  ⟨(Blake3.Pure.hash (Ixon.serConstant c)).val⟩
+  ⟨.defn ⟨.defn, .safe, {}, 1, typ, value⟩, #[], refs, #[.var 0],
+    #[blk 0 (piDepth typ), blk 1 (piDepth typ)]⟩
 where
   piDepth : Ixon.Expr → Nat
     | .all _ b => piDepth b + 1
     | _ => 0
 
+private def wrapperAddress (c : Ixon.Constant) : Address :=
+  ⟨(Blake3.Pure.hash (Ixon.serConstant c)).val⟩
+
+private def defaultKey (r : Role) := defaultTable.toOption.bind (·.addressOf? r)
+
 -- `outParam.{u} (α : Sort u) : Sort u := α`
-#guard pinOf (.all (.sort 0) (.sort 0)) (.lam (.sort 0) (.var 0)) == outParamPin
+#guard some (wrapperAddress (wrapperRecord (.all (.sort 0) (.sort 0)) (.lam (.sort 0) (.var 0)))) ==
+  defaultKey .outParam
 -- `optParam.{u} (α : Sort u) (default : α) : Sort u := α`
-#guard pinOf (.all (.sort 0) (.all (.var 0) (.sort 0))) (.lam (.sort 0) (.lam (.var 0) (.var 1)))
-  == optParamPin
+#guard some (wrapperAddress (wrapperRecord (.all (.sort 0) (.all (.var 0) (.sort 0)))
+  (.lam (.sort 0) (.lam (.var 0) (.var 1))))) == defaultKey .optParam
+
+private def syntaxAddress (syntaxBlock : String) : Option Address := do
+  let block ← Address.fromString syntaxBlock
+  let proj : Ixon.Constant := ⟨.iPrj ⟨0, block⟩, #[], #[], #[], #[]⟩
+  return ⟨(Blake3.Pure.hash (Ixon.serConstant proj)).val⟩
+
+private def autoParamRecord (syntaxBlock : String) : Option Ixon.Constant := do
+  let ref ← syntaxAddress syntaxBlock
+  return wrapperRecord (.all (.sort 0) (.all (.ref 0 #[]) (.sort 0)))
+    (.lam (.sort 0) (.lam (.ref 0 #[]) (.var 1))) #[ref]
+
+private def syntax434 := "754809de8fcd3566154b6e8efdecafd946109e34b75b4ef9c57a848648699696"
+private def syntax435 := "25e75c8c41e77b393ff8abebb81877f1eb84873637e7637c599c5d87b515c5a7"
+
+#guard (autoParamRecord syntax434).map wrapperAddress == defaultKey .autoParam
+#guard (autoParamRecord syntax435).map wrapperAddress ==
+  Address.fromString "71ebe5448c1ddba0b67657116513824604425dadc8f5585812fc6af7e6189191"
 
 /-! ## Builders -/
 
@@ -59,8 +83,8 @@ structure Keys (md : Mode) where
 def addr (t : UInt8) : Address := ⟨⟨Array.replicate 32 t⟩⟩
 
 def anonKeys : Keys .anon :=
-  { opt := .id optParamPin, out := .id outParamPin, user := .id (addr 1),
-    myOut := .id outParamPin, nat := .id (addr 2), zero := .id (addr 3), S := .id (addr 4),
+  { opt := .role .optParam, out := .role .outParam, user := .id (addr 1),
+    myOut := .role .outParam, nat := .id (addr 2), zero := .id (addr 3), S := .id (addr 4),
     Smk := .id (addr 5), Srec := .id (addr 6) }
 
 def nm (s : String) : Key .source := .id (Ix.Kernel.Role.topName s)
@@ -162,6 +186,34 @@ abbrev A := anonKeys
 abbrev N := srcKeys
 
 /-! ## Address mode -/
+
+/-- The generated domain uses the two-argument wrapper. The stored
+recursor consumes it in both the minor premise and its corresponding rule. -/
+private def autoField (syntaxBlock : String) (bad := false)
+    (bindAs : Option Role := some .autoParam) : Option (Option LeanRecFail) := do
+  let record ← autoParamRecord syntaxBlock
+  let address := wrapperAddress record
+  let table : RoleTable := ⟨specVersion, (bindAs.toList.map (·, address)).toArray, #[]⟩
+  let bytes := table.toBytes
+  let hash := fun bs => (⟨(Blake3.Pure.hash bs).val⟩ : Address)
+  let admitted ← (Ix.Kernel.Admission.admitBinding hash ⟨hash bytes, bytes⟩).toOption
+  let store : Store := fun a => if a == address then some record else none
+  let key ← keyOfAddress (md := .anon) store (bindingsOf store admitted) address
+  let ref ← syntaxAddress syntaxBlock
+  let syn : Expr .anon := .const (.id ref) []
+  let decl : ConstantInfo .anon :=
+    .defnInfo ⟨key, [0], pi (.sort u) (pi syn (.sort u))⟩
+      (lam (.sort u) (lam syn (.bvar (if bad then 0 else 1)))) .abbrev
+  let dom := Expr.app (.app (.const key [l1]) (nat A)) (.const (.id (addr 7)) [])
+  return field A dom (nat A) (nat A) ⟨[decl]⟩
+
+#guard autoField syntax434 == some none
+#guard autoField syntax434 true == some (some .shape)
+#guard autoField syntax435 == some none
+#guard autoField syntax435 true == some (some .shape)
+#guard autoField syntax435 (bindAs := none) == some (some .differ)
+#guard autoField syntax434 (bindAs := none) == some (some .differ)
+#guard autoField syntax435 (bindAs := some .outParam) == some (some .differ)
 
 -- `wrap/field_opt` (`structure S where mk (n : optParam Nat 0)`; Lean accepts, its recursor
 -- consumes): the consumed form is accepted

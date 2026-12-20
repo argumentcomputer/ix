@@ -548,7 +548,7 @@ theorem nat_rule_rhs_spec {c : Ctx}
 
 /-- `KernelCheck::nat_check_rules` verifies each rule's field count `nF` and establishes
 `WrapRelSem` between the generated rule RHS `structRecRhsR` and the declared rule RHS `rl.rhs`. -/
-theorem nat_check_rules_spec {c : Ctx}
+theorem nat_check_rules_spec {wrapRc : SourceValue F} {c : Ctx}
     {T recC : KKey} {b₀ bT bRec : Bytes.Address} {k nP nIdx : Nat}
     {large : Bool} {tty₀ motiveTy : KExpr}
     {tbs₀ : List (KExpr × Ix.Kernel.BinderMeta)} {tsort₀ : KExpr}
@@ -589,7 +589,7 @@ theorem nat_check_rules_spec {c : Ctx}
         (posOf (if large then k :: List.range k else List.range k) tty₀) x_tty →
       Tm (keyOf c.t) 0 (fun _ => default) h nP motiveTy x_motive_ty →
       ObsFn W "KernelCheck::nat_check_rules"
-        [x_rules, x_block, .field 0, x_t, x_lps, .field (nP : F), .field (nIdx : F), x_pw,
+        [wrapRc, x_rules, x_block, .field 0, x_t, x_lps, .field (nP : F), .field (nIdx : F), x_pw,
           .field (ctors_info.length : F),
           .field ((if large then 1 else 0 : Nat) : F),
           x_tty, x_motive_ty, x_rec, x_rlvls, .field (j : F)]
@@ -627,11 +627,11 @@ theorem nat_check_rules_spec {c : Ctx}
         (w141 := w141) (w142 := w142) (w143 := w143) (w144 := w144)
         (w145 := w145) (w146 := w146) (x_c_nf := x_c_nf) (w147 := w147)
         (v227 := v227) (m230 := m230) (cs238 := cs_wrap)
-        (v_yqkrjnfn := v241) (m_dtvbfoeu := m244) (cs_fxmvzdtz := cs_rhs)
-        (cs384 := cs_rec) (v401 := v401)
+        (v_vwowyeyt := v241) (m_agzttcda := m244) (cs_fgnnyuam := cs_rhs)
+        (cs384 := cs_rec) (v_gjrbiidu := v401)
         (ld12 := ld0) (ev113 := ev_cprj) (ld107 := ld_ctor) (heq215 := heq_nf)
-        (ev_nryuxiev := ev_rhs) (ev240 := ev_wrap) (heq380 := heq_w1)
-        (op513 := op_j1) (ev386 := ev_rec) (hc515 := hc) .. =>
+        (ev_sjzvmnug := ev_rhs) (ev240 := ev_wrap) (heq380 := heq_w1)
+        (op_drznbjnj := op_j1) (ev386 := ev_rec) (hc515 := hc) .. =>
       subst hc heq_w1
       cases hrules with
       | cons cell hr hrules_rest =>
@@ -967,11 +967,11 @@ private theorem forallDomHeadLvls_nat_minors
         .succ (by simp; exact ⟨rfl, rfl⟩) (ih_out'.mono (Heap.Extends.snoc _ _))
       rwa [show (rem + 1) + m = (rem + m) + 1 by omega]
 
-private theorem wrap_rel_appHeadConstLvls {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel} :
+private theorem wrap_rel_appHeadConstLvls {wrapRc : SourceValue F} {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel} :
     ∀ {xg xd : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       AppHeadConstLvls h a_g ls_g xg →
       AppHeadConstLvls h a_d ls_d xd →
-      ObsFn W "KernelCheck::wrap_rel" [.field 0, xg, xd] h (.field 1) h' cs →
+      ObsFn W "KernelCheck::wrap_rel" [wrapRc, .field 0, xg, xd] h (.field 1) h' cs →
       ls_g = ls_d := by
   intro xg xd h h' cs hg hd ev
   induction hg generalizing xd h' cs with
@@ -1075,7 +1075,7 @@ private theorem wrap_rel_appHeadConstLvls {a_g a_d : Bytes.Address} {ls_g ls_d :
         rw [← hfg, ← hfd] at ev253
         exact ih rf_d ev253
 
-private theorem wrap_rel_forallDomHeadLvls
+private theorem wrap_rel_forallDomHeadLvls {wrapRc : SourceValue F}
     {c : Ctx} {T : KKey} {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel}
     (hlf : LoadFacts c)
     (hT_ind : ∃ cv caps, c.env.find? T = some (.indInfo cv caps)) :
@@ -1083,7 +1083,7 @@ private theorem wrap_rel_forallDomHeadLvls
       Good c cs →
       ForallDomHeadLvls (keyOf c.t) 0 (fun _ => default) h T a_g ls_g m k xg →
       ForallRightHeadLvls h a_d ls_d m xd →
-      ObsFn W "KernelCheck::wrap_rel" [.field 0, xg, xd] h (.field 1) h' cs →
+      ObsFn W "KernelCheck::wrap_rel" [wrapRc, .field 0, xg, xd] h (.field 1) h' cs →
       ls_g = ls_d
   | 0, k, xg, xd, h, h', cs, hgood, hg, hd, ev => by
     cases hg with
@@ -1142,6 +1142,7 @@ private theorem wrap_rel_forallDomHeadLvls
               have hgood_cw : Good c cs145 :=
                 hgood.sub (fun z hz => by subst hc539 hc93 hc196; simp [hz])
               match Obs.«KernelCheck::consume_wrapper».obsx ev147 with
+              | .Const_Cons_Defn_n1_bind_n0_other (he_vegmjfzi := he) ..
               | .Const_Cons_Defn_n1_bind_other (he276 := he) ..
               | .Const_Cons_Defn_other (he299 := he) ..
               | .Const_Cons_other (he323 := he) ..
@@ -1149,10 +1150,10 @@ private theorem wrap_rel_forallDomHeadLvls
               | .other (he371 := he) .. =>
                 injection he with hxs; injection hxs with h10 _
                 exact absurd (Value.field.inj h10) one_ne_zero
-              | .Const_Cons_Defn_n1_bind_n0 (m2 := mc2) (cs12 := cs12)
+              | .Const_Cons_Defn_n1_bind_n0_n0 (m2 := mc2) (cs12 := cs12)
                   (x_w := xw) (m96 := m96) (p104 := p104) (cs110 := cs110)
                   (ev14 := ev14) (ld47 := ld47) (ev112 := ev112) (ld106 := ld106)
-                  (hc267 := hc267) .. =>
+                  (hc_vonwaytg := hc267) .. =>
                 have hbnd_sp : IxVM.Consistency.Bounded cs12 :=
                   RomBound.bounded_mono hgood_cw.2 (fun z hz => by subst hc267; simp [hz])
                 have hdom_92 : Tm c.κ 0 (fun _ => default) m92 k dom _ :=
@@ -1711,7 +1712,7 @@ theorem nat_rec_check_spec {c : Ctx} (hc : CoreFacts c)
   have hbnd_rules : IxVM.Consistency.Bounded cs1345 :=
     RomBound.bounded_mono hbnd (fun x hx => by simp [hx])
   have ev1347' : ObsFn W "KernelCheck::nat_check_rules"
-      [x_rules, x_block, .field 0, x_parent_addr, v218, .field (nP : F), .field (nIdx : F),
+      [x_rc, x_rules, x_block, .field 0, x_parent_addr, v218, .field (nP : F), .field (nIdx : F),
         v298, .field (n : F), .field ((if large then 1 else 0 : Nat) : F),
         v390, v604, v1283, v1361, .field ((0 : Nat) : F)]
       m1455 r h' cs1345 := by

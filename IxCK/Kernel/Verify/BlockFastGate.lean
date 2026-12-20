@@ -348,7 +348,7 @@ theorem ctorTysTiedFO_eq : ∀ (crs : List (CtorRecord md)) (cs : List (Constant
   | [], _ => rfl
   | _ :: _, [] => rfl
   | cr :: crs, c :: cs => by
-    rw [ctorTysTiedFO, ctorTysTiedFO_eq crs cs, List.zip_cons_cons, List.all_cons]
+    rw [ctorTysTiedFO, exprEqFO_eq, ctorTysTiedFO_eq crs cs, List.zip_cons_cons, List.all_cons]
 
 theorem ctorsTiedFO_eq : ∀ (crss : List (List (CtorRecord md))) (ms : List (MemberShape md)),
     ctorsTiedFO crss ms = (crss.zip ms).all (fun (crs, ms) =>

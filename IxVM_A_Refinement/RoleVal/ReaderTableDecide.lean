@@ -429,6 +429,7 @@ def pureReadRecursorKeyCounts (blockLps : List Ix.Kernel.LevelParam)
   let (_, r) ← (recursorMembersFast rc).find? (·.1 == j)
   if r.isUnsafe then none else
   let key ← pureMemberKeyOpt ref
+  if !(r.lvls.toNat == blockLps.length || r.lvls.toNat == blockLps.length + 1) then none else
   let selfOk : Nat → Bool := fun i => match rc.info with
     | .muts rms => i < rms.toList.length && (pureMemberKeyOpt (.member rOwner i)).isSome
     | _ => i == 0

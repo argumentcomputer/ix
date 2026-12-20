@@ -98,9 +98,9 @@ def ruleCtorLenEqFO : List (RecRule md) → List (ConstantVal md × Nat) → Boo
   | [], _ :: _ => false
   | _ :: _, [] => false
 
-/-- First-order `(rulesS.zip cs).all (fun (r, c) => r.nfields == c.2)`. -/
+/-- First-order `(rulesS.zip cs).all (fun (r, c) => r.ctor == c.1.name && r.nfields == c.2)`. -/
 def ruleFieldsMatchFO : List (RecRule md) → List (ConstantVal md × Nat) → Bool
-  | r :: rs, c :: cs => Nat.beq r.nfields c.2 && ruleFieldsMatchFO rs cs
+  | r :: rs, c :: cs => (keyEqFO r.ctor c.1.name && Nat.beq r.nfields c.2) && ruleFieldsMatchFO rs cs
   | [], _ => true
   | _ :: _, [] => true
 
@@ -119,6 +119,62 @@ def kShapeCtorsFO (trie : FinalTrie md) (rP nPc : Nat) : List (ConstantVal md ×
 /-- First-order `kShapeOk` at the lookup of `trie`. -/
 def kShapeOkFO (trie : FinalTrie md) (rP : Nat) (M : TargetMajor md) : Bool :=
   M.member.isNone || kShapeCtorsFO trie rP M.nPc M.ctors
+
+/-- The shape comparison checks the pins without resolving their
+constants. The installation checks resolution in the indexed environment. -/
+def nestedPinsShapeFO (rP : Nat) (lps : List LevelParam) : List (Expr md) → Bool
+  | [] => true
+  | p :: rest =>
+    !hasFvarFO p && looseBVarsBoundedFO rP p && exprAllLevelParamsDefinedFO lps p &&
+      nestedPinsShapeFO rP lps rest
+
+def nestedPinsFO (trie : Option (FinalTrie md)) (rP : Nat) (lps : List LevelParam)
+    (pins : List (Expr md)) : Bool :=
+  match trie with
+  | none => nestedPinsShapeFO rP lps pins
+  | some t => allNestedPinsOkIdx t rP lps pins
+
+/-- The resolution mode is fixed by the caller. Both modes require
+the same lowering round trip and exact trailing index variables. -/
+def nestedRuleSynFO (trie : Option (FinalTrie md)) (lps : List LevelParam)
+    (ty : Expr md) (mI rP cnP : Nat) : Option (List Level × List (Expr md)) :=
+  if rP ≤ mI then
+    match stripPisFO mI ty with
+    | none => none
+    | some p =>
+      match p.2 with
+      | .forallE dom _ _ =>
+        match dom.getAppFn with
+        | .const _ lvls =>
+          let args := dom.getAppArgsFast
+          let k := mI - rP
+          let pins := mapLowerBVars k 0 (args.take cnP)
+          if Nat.beq args.length (cnP + k) &&
+              exprListEqFO (args.take cnP) (mapLiftLooseBVars k 0 pins) &&
+              exprListEqFO (args.drop cnP) (mkBVarDesc k) &&
+              nestedPinsFO trie rP lps pins &&
+              levelListAllParamsDefinedFO lps lvls then
+            some (lvls, pins)
+          else none
+        | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .app _ _ => none
+        | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none
+        | .lit _ => none | .proj _ _ _ => none
+      | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+      | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none
+      | .lit _ => none | .proj _ _ _ => none
+  else none
+
+def auxMajorReadFO (p : BlockShape md) (i nPc : Nat) (lps : List LevelParam) (ty : Expr md) :
+    Option (List Level × List (Expr md)) :=
+  nestedRuleSynFO none lps ty (p.majorIdxAt i) (p.rulePrefixAt i) nPc
+
+def auxMajorEqFO (a b : Option (List Level × List (Expr md))) : Bool :=
+  match a with
+  | none => b.isNone
+  | some x =>
+    match b with
+    | none => false
+    | some y => levelListEqFO x.1 y.1 && exprListEqFO x.2 y.2
 
 /-- First-order `checkStoredRec` at the lookup of `trie`. -/
 def checkStoredRecFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead md) (lets : Bool)
@@ -143,8 +199,8 @@ def checkStoredRecFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead m
           match Semantics.leanRecEq (indexedFind? trie 0) cvG.levelParams { sh with lets }
               cvG.type rhssG cvS.type dRhss with
           | .ok r =>
-            if M.member.isNone && !(auxMajorRead p i M.nPc cvG.levelParams r.1 ==
-                auxMajorRead p i M.nPc cvG.levelParams cvG.type) then .error ()
+            if M.member.isNone && !auxMajorEqFO (auxMajorReadFO p i M.nPc cvG.levelParams r.1)
+                (auxMajorReadFO p i M.nPc cvG.levelParams cvG.type) then .error ()
             else if lets then
               if M.member.isSome && checkStoredLets (indexedFind? trie 0) p rd M.ctors cvS.type
                   dRhss then .ok ({ cvG with type := r.1 }, M, r.2)
@@ -180,6 +236,24 @@ def checkStoredRecsFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead 
 
 /-! ## The generated rules -/
 
+def auxRuleFireIdx (trie : FinalTrie md) (cv : ConstantVal md) (mI rP nPc : Nat) : RecRuleFire md :=
+  match nestedRuleSynFO (some trie) cv.levelParams cv.type mI rP nPc with
+  | some p => .nested p.1 p.2
+  | none => .inert
+
+def markAuxRulesFO (fire : RecRuleFire md) : List (RecRule md) → List (RecRule md)
+  | [] => []
+  | rl :: rest => { rl with fire, k := false } :: markAuxRulesFO fire rest
+
+/-- At an outside major all rules use the same certified instantiation,
+and none can use the K shortcut. -/
+def tgtStoredRulesIdx (trie : FinalTrie md) (cv : ConstantVal md)
+    (mI rP : Nat) (M : TargetMajor md) (rhss : List (Expr md)) : List (RecRule md) :=
+  let rules := sumRulesIdx trie cv.name M.nPc mI rP cv.type M.ctors rhss
+  match M.member with
+  | none => markAuxRulesFO (auxRuleFireIdx trie cv mI rP M.nPc) rules
+  | some _ => rules
+
 /-- First-order `rules.all (·.fire != .inert)`. -/
 def rulesFireFO : List (RecRule md) → Bool
   | [] => true
@@ -190,7 +264,7 @@ def checkTgtRulesFireFO (trie : FinalTrie md) (p : BlockShape md) :
     Nat → List ((ConstantVal md) × (TargetMajor md) × List (Expr md)) → SilentM md Unit
   | _, [] => .ok ()
   | i, (cv, M, rhss) :: rest =>
-    if !rulesFireFO (tgtStoredRules (indexedFind? trie 0) (constsResolveIdx trie 0) cv
+    if !rulesFireFO (tgtStoredRulesIdx trie cv
         (p.majorIdxAt i) (p.rulePrefixAt i) M rhss) then .error ()
     else checkTgtRulesFireFO trie p (i + 1) rest
 
@@ -201,7 +275,7 @@ def consBlockRecsTFO (trie : FinalTrie md) (p : BlockShape md) :
   | m, (cv, M, rhss) :: rest, env =>
     consBlockRecsTFO trie p (m + 1) rest
       ⟨.recInfo cv (p.majorIdxAt m) (p.rulePrefixAt m)
-        (tgtStoredRules (indexedFind? trie 0) (constsResolveIdx trie 0) cv (p.majorIdxAt m)
+        (tgtStoredRulesIdx trie cv (p.majorIdxAt m)
           (p.rulePrefixAt m) M rhss) :: env.consts⟩
 
 /-! ## The projection tables -/

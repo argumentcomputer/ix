@@ -295,9 +295,9 @@ theorem groupStore_standing (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLo
 /-- **`Admits.standing` for every group of a run**, from the safety of the roots. -/
 theorem standing_of_rootsSafe (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded E₀)
     (hpin : PreludePinned t) (hP : PayloadFacts t E₀ Pay)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hroots : RootsSafe t E₀) :
-    ∀ g, 6 ≤ g → g < 77 → ∀ a c,
+    ∀ g, 6 ≤ g → g < 80 → ∀ a c,
       New (groupStore t E₀ Pay g) (groupStore t E₀ Pay (g + 1)) a →
       recordOf (groupStore t E₀ Pay (g + 1)) a = some c → IsAxiomLike c →
       ∃ r ∈ roleGroup g, r ∈ standardAxioms ∧ t.addressOf? r = some a := by

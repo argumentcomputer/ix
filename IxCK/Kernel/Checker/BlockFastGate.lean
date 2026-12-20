@@ -384,14 +384,17 @@ def indsTiedFO : List IndRecord → List (MemberShape md) → Bool
 
 /-- `gateRecordsTied`'s constructor types of one member. -/
 def ctorTysTiedFO : List (CtorRecord md) → List (ConstantVal md × Nat) → Bool
-  | cr :: crs, c :: cs => cr.type == c.1.type && ctorTysTiedFO crs cs
+  | cr :: crs, c :: cs => exprEqFO cr.type c.1.type && ctorTysTiedFO crs cs
   | _, _ => true
 
 /-- `gateRecordsTied`'s constructor records, per member. -/
 def ctorsTiedFO : List (List (CtorRecord md)) → List (MemberShape md) → Bool
-  | crs :: crss, ms :: mss =>
-    (crs.length == ms.ctors.length && ctorTysTiedFO crs ms.ctors) && ctorsTiedFO crss mss
-  | _, _ => true
+  | [], _ => true
+  | crs :: crss, members =>
+    match members with
+    | [] => true
+    | ms :: mss =>
+      (crs.length == ms.ctors.length && ctorTysTiedFO crs ms.ctors) && ctorsTiedFO crss mss
 
 /-- `gateRecordsTied`'s constructor records against the split constructors. -/
 def ctorsFlatTiedFO : List (CtorRecord md) → List (ConstantVal md × Nat × Nat) → Bool
@@ -456,8 +459,11 @@ def memberIdxFO : List (MemberShape md) → List Nat
 
 /-- First-order `(sortsss.head?.bind (·.head?)).getD []`. -/
 def headSortsFO : List (List (List Level)) → List Level
-  | (s :: _) :: _ => s
-  | _ => []
+  | [] => []
+  | sorts :: _ =>
+    match sorts with
+    | [] => []
+    | s :: _ => s
 
 /-- First-order `(List.range' i n).map (gateAuxKey n0)`. -/
 def auxKeysFO (n0 : Key md) (i : Nat) : Nat → List (Key md)

@@ -131,7 +131,7 @@ theorem toSilent_checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p
   | false => rfl
   | true =>
     cases (rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
-        (rulesS.zip M.ctors).all fun x => x.fst.nfields == x.snd.snd) with
+        (rulesS.zip M.ctors).all fun x => x.fst.ctor == x.snd.fst.name && x.fst.nfields == x.snd.snd) with
     | false => rfl
     | true =>
       cases kShapeOk find? (p.rulePrefixAt i) M with

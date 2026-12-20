@@ -42,11 +42,12 @@ def runProveBinding (p : Cli.Parsed) : IO UInt32 := do
       | .ok env => pure env
     let ctx ← IO.ofExcept (Ix.ClaimContext.ofBinding binding.address)
     let claim := Ix.Claim.binding ctx.spec ctx.binding
-    let witness ← match IxVM.ClaimHarness.buildClaimWitness env claim {} with
-      | .error e => IO.eprintln s!"binding claim witness: {e}"; return exitError
-      | .ok w => pure w
     let selected ← FormalAiur.artifact p (← FormalProver.Registry.new)
     FormalAiur.checkCompiledProvingIdentity p selected
+    let form := FormalAiur.witnessModelForm selected.compiledPin?.isSome
+    let witness ← match IxVM.ClaimHarness.buildClaimWitness env claim {} form with
+      | .error e => IO.eprintln s!"binding claim witness: {e}"; return exitError
+      | .ok w => pure w
     let options ← FormalAiur.hostOptions p
     unless p.hasFlag "json" do
       IO.println s!"Proving the binding claim for {binding.address}"

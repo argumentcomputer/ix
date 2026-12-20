@@ -65,7 +65,7 @@ theorem overUnitStep_recLate_tied {L : Ix.Kernel.Env .anon → NativeFam .anon �
   intro env Reg hext hnd hcl href hfresh
   have hC₀ := hcl Ec hRc lim₀ hc₀ hl₀
   have hstep : StepAt.{u} t envT E₀ Ec lim₀ A c env :=
-    ⟨hext, hnd, hC₀.prefixInv, href, hfresh⟩
+    StepAt.ofCore hext hnd hC₀.prefixInv.scopedCoreFacts href hfresh
   obtain ⟨P, ip, hpar, hheld, hQ⟩ := hparent env hstep
   have hpar' := hpar
   obtain ⟨⟨cvP, capsP, hfP⟩, hres, ⟨cm, hcm, hcmi⟩, hnat⟩ := hpar'

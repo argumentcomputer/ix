@@ -67,7 +67,7 @@ def subset (p q : List LevelParam) : Bool := p.all (q.contains ·)
 
 /-- `C(p, 0)` is `0` under every valuation. -/
 def Sub.isZero : Sub → Bool
-  | .const _ 0 => true
+  | .const _ n => Nat.beq n 0
   | _ => false
 
 /-- `t` dominates `s` under every valuation. -/

@@ -74,6 +74,14 @@ pub fn resolve_entry<B: FieldBackend>(
   Err(format!("artifact exposes neither {IXVM_ENTRY:?} nor {PARAMS_ENTRY:?}"))
 }
 
+/// Only a handwritten IxVM-A program consumes family locators. A compiled
+/// IxVM-C artifact can export the same public entry, but reads its witness
+/// through `ixvm.params.*` channels.
+pub fn is_ixvm_a_program<B: FieldBackend>(program: &CheckedProgram<B>) -> bool {
+  !uses_params_channels(program)
+    && resolve_entry(program).ok() == Some(IXVM_ENTRY)
+}
+
 /// Resolves `requested` against `program`: if `requested` exists on `program`,
 /// returns it unchanged; otherwise if `requested` is a recognized IxVM claim
 /// entrypoint, resolves to the program's available IxVM claim entrypoint.
@@ -168,8 +176,8 @@ pub struct AdviceConfig<'a> {
   /// When `Some(needed)`:
   /// - for Channel-8 programs (`ixvm.io.tag(8, ...)`): `(8, [0u8; 32])` returns
   ///   `1` (enabled), `(8, addr)` returns `0` if `addr` is in `needed`, else `1`;
-  /// - for `--params-entry` programs (`ixvm.params.*`): channels `2` (constants),
-  ///   `3` (hints), and `7` (model advice) expose only entries in `needed`.
+  /// - for `--params-entry` programs (`ixvm.params.*`): channels `2` (constants)
+  ///   and `3` (hints) expose only entries in `needed`.
   ///
   /// When `None`, every `(8, _)` query returns `0` and `ixvm.params.*` exposes
   /// all entries unfiltered.
@@ -539,6 +547,45 @@ fn register_guess_channels<B: FieldBackend<Word = u64>>(
   }
 }
 
+// Numeric hints use 32 byte keys. A family locator is a separate typed hint
+// transported in the same arena under a 33-word key with a non-byte prefix.
+const FAMILY_PREFIX: u64 = 256;
+
+fn family_entries<B: FieldBackend>(
+  arenas: &impl StreamAdvice<B>,
+) -> Result<Vec<HintEntry>, String> {
+  use aiur::bytecode::Type;
+  let address = Type::Tuple { items: vec![Type::Field; 32] };
+  let mut entries = arenas.metadata(
+    "ixvm.io.family",
+    &address,
+    Some(3),
+    |_, key| key.first() == Some(&FAMILY_PREFIX),
+    false,
+  )?;
+  for entry in &mut entries {
+    let [offset, 32] = entry.output.as_slice() else {
+      return Err("family locator must contain exactly 32 bytes".into());
+    };
+    let offset =
+      usize::try_from(*offset).map_err(|_error| "IO offset overflow")?;
+    let key = &entry.key[1..];
+    if key.len() != 32 || key.iter().any(|&v| u8::try_from(v).is_err()) {
+      return Err(
+        "family locator key must contain exactly 32 address bytes".into(),
+      );
+    }
+    let value = arenas.fixed_words::<32>(3, offset)?;
+    if value.iter().any(|&v| u8::try_from(v).is_err()) {
+      return Err("family locator contains a non-byte".into());
+    }
+    entry.key.remove(0);
+    entry.r#type = address.clone();
+    entry.output = value.to_vec();
+  }
+  Ok(entries)
+}
+
 fn bind_stream_metadata<B: FieldBackend>(
   program: &CheckedProgram<B>,
   arenas: &impl StreamAdvice<B>,
@@ -554,7 +601,7 @@ fn bind_stream_metadata<B: FieldBackend>(
     "ixvm.io.info",
     &address_key,
     None,
-    |channel, _| [1, 2, 4, 6, 7].contains(&channel),
+    |channel, _| [1, 2, 4, 6].contains(&channel),
     false,
   )?;
   let claim_entries = arenas.metadata(
@@ -568,7 +615,7 @@ fn bind_stream_metadata<B: FieldBackend>(
     "ixvm.io.tag",
     &address_key,
     None,
-    |channel, _| channel == 3,
+    |channel, key| channel == 3 && key.first() != Some(&FAMILY_PREFIX),
     true,
   )?;
   if params::used_by(program) {
@@ -589,6 +636,7 @@ fn bind_stream_metadata<B: FieldBackend>(
     info_entries
   };
   data.extend(claim_entries);
+  data.extend(family_entries(arenas)?);
   register_tag_channel(field, &tag_entries, needed_assumed, channels)?;
   Ok(data)
 }
@@ -912,6 +960,67 @@ mod tests {
   }
 
   #[test]
+  fn family_metadata_keeps_tags_and_checks_both_addresses() {
+    let field = NativeField::<Val>::new();
+    let key = addr_key_u64s(&addr_from_seed(0x32));
+    let mut family_key = vec![FAMILY_PREFIX];
+    family_key.extend(&key);
+    let rec = addr_key_u64s(&addr_from_seed(0x81));
+    let streams = Streams(vec![
+      Stream { channel: 3, key: key.clone(), values: vec![0xfffe] },
+      Stream { channel: 3, key: family_key, values: rec.clone() },
+    ]);
+    let compact = Advice::from_streams(field, &streams).unwrap();
+    let reference = streams.prepare(field).unwrap();
+    for entries in [family_entries(&compact), family_entries(&reference)] {
+      let entries = entries.unwrap();
+      assert_eq!(entries.len(), 1);
+      assert_eq!(entries[0].channel, "ixvm.io.family");
+      assert_eq!(entries[0].key, key);
+      assert_eq!(entries[0].output, rec);
+    }
+    let address = Type::Tuple { items: vec![Type::Field; 32] };
+    let mut b = Builder::new(0);
+    let input = key.iter().map(|&k| b.lit(k)).collect();
+    let output = b.hint("ixvm.io.family", address.clone(), address, input, 32);
+    for (r, &expected) in output.into_iter().zip(&rec) {
+      b.assert_eq_lit(r, expected, "wrong family locator byte");
+    }
+    let tag_key =
+      std::iter::once(3).chain(key.iter().copied()).map(|k| b.lit(k)).collect();
+    let tag = b.hint1("ixvm.io.tag", address_key_type(), tag_key);
+    b.assert_eq_lit(tag, 0xfffe, "tag shadowed by family locator");
+    let program = b.finish(IXVM_ENTRY, 0).check_field::<Val>().unwrap();
+    prepare_streams(&program, &streams)
+      .unwrap()
+      .execute(IXVM_ENTRY, vec![])
+      .unwrap();
+    bind_streams(&program, &compact)
+      .unwrap()
+      .execute(IXVM_ENTRY, vec![])
+      .unwrap();
+    for case in 0..5 {
+      let mut bad = streams.clone();
+      let row = &mut bad.0[1];
+      match case {
+        0 => {
+          row.key.pop();
+        },
+        1 => row.key[2] = 256,
+        2 => {
+          row.values.pop();
+        },
+        3 => row.values.push(0),
+        _ => row.values[31] = 256,
+      }
+      assert!(
+        family_entries(&Advice::from_streams(field, &bad).unwrap()).is_err()
+      );
+      assert!(family_entries(&bad.prepare(field).unwrap()).is_err());
+    }
+  }
+
+  #[test]
   fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
     let field = NativeField::<Val>::new();
     let claim_digest = [10u64, 20, 30, 40, 50, 60, 70, 80];
@@ -945,7 +1054,7 @@ mod tests {
         key: addr_key_u64s(&addr_t1),
         values: vec![0xFFFF_FFFF],
       },
-      // One channel-6 role entry; channels 1, 4, 7 intentionally omitted.
+      // One channel-6 role entry. Channels 1 and 4 are empty.
       Stream {
         channel: 6,
         key: addr_key_u64s(&addr_role),
@@ -969,8 +1078,8 @@ mod tests {
       b.assert_eq_lit(byte, expected, "claim byte mismatch");
     }
 
-    // 2. Counts across all 6 channels (empty channels return 0).
-    let counts = [(1u64, 0u64), (2, 2), (3, 2), (4, 0), (6, 1), (7, 0)];
+    // 2. Counts across all 5 channels (empty channels return 0).
+    let counts = [(1u64, 0u64), (2, 2), (3, 2), (4, 0), (6, 1)];
     for (ch, expected) in counts {
       let ch_r = b.lit(ch);
       let cnt = b.hint1(PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
@@ -1345,6 +1454,19 @@ mod tests {
     }
     .check_field::<Val>()
     .unwrap()
+  }
+
+  #[test]
+  fn backend_detection_distinguishes_aliased_compiled_entry() {
+    let hand = dummy_program(&[(IXVM_ENTRY, 8, false, None)]);
+    let compiled = dummy_program(&[(PARAMS_ENTRY, 8, false, None)]);
+    let mut builder = Builder::new(8);
+    builder.hint1(PARAMS_COUNT_CHANNEL, Type::Field, vec![0]);
+    let aliased = builder.finish(IXVM_ENTRY, 8).check_field::<Val>().unwrap();
+    assert!(is_ixvm_a_program(&hand));
+    assert!(!is_ixvm_a_program(&compiled));
+    assert_eq!(resolve_entry(&aliased).unwrap(), IXVM_ENTRY);
+    assert!(!is_ixvm_a_program(&aliased));
   }
 
   #[test]

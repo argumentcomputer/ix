@@ -278,6 +278,8 @@ def posRulesJ : Judgements .anon where
   sort env d t u :=
     ∃ ps, ps.Perm (List.range ps.length) ∧
       Red env d (posOf ps t) (.sort (Level.subst ps (posLevels ps) u))
+  whnf env d e w :=
+    ∃ ps, ps.Perm (List.range ps.length) ∧ Red env d (posOf ps e) (posOf ps w)
   isZero u := ∀ φ : LevelParam → Nat, Level.eval φ u = 0
   thmValue _ v' := v'
 

@@ -154,7 +154,7 @@ def LoadedTablePinsPrelude : Prop :=
 /-- **The stores of a binding run**: for the admitted table, its roles all bound, the prelude
 pinned and every role's validation observed, the run hashed a collision, or there are a rank and
 a sequence of stores over the run's records that starts at the committed basis rows and has, at
-each group from 6 to 76, every clause of the group's admission but the validation of its roles
+each group from 6 to 79, every clause of the group's admission but the validation of its roles
 (`checkedRun`), and the reading clause, and the family form's clauses for the observed run record
 (`ClosureFam`, `FamilyAdmits`: one family selection per group).
 
@@ -196,12 +196,12 @@ def GroupStoresOfRun (calls : List (Call F)) : Prop :=
     ∀ (a : _root_.Address) (tb : ByteArray) (t : Ix.Kernel.RoleTable), Hashed calls tb →
       Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t →
       AllBound t → PreludePinned t →
-      (∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r) →
+      (∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r) →
       V.HashedCollision extra calls ∨
         ∃ (rank : Nat → _root_.Address → Nat) (Rs : Nat → Ixon.Env),
           (∀ x, (Rs 6).consts.get? x = basisStore.consts.get? x) ∧
           (∀ x, (Rs 6).blobs.get? x = basisStore.blobs.get? x) ∧
-          ∀ g, 6 ≤ g → g < 77 →
+          ∀ g, 6 ≤ g → g < 80 →
             Admits (checkedRun calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) rank) t g
               (Rs g) (Rs (g + 1)) ∧
             AdmitsReads (checkedRun calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) rank) t
@@ -218,7 +218,7 @@ def GroupStoresOfRun (calls : List (Call F)) : Prop :=
 
 /-- **From the observed validation of a binding and the loaded table's admission**: bytes the
 run hashed admit at the binding address as a table that binds every role, whose loaded value
-is the one the run's `load_role_table` returned, and every role of each of the 77 groups has its
+is the one the run's `load_role_table` returned, and every role of each of the 80 groups has its
 observed validation under the role context at its group's validation limit. -/
 theorem validated_of_validateBinding {calls : List (Call F)} {a : _root_.Address}
     (tableAdmits : LoadedTableAdmits) (hrun : RoleVal.ValidateBindingIn calls a) :
@@ -229,7 +229,7 @@ theorem validated_of_validateBinding {calls : List (Call F)} {a : _root_.Address
       ObsFn Core.W "KernelRoles::load_role_table" [x_a] h x_tbl h₁ cs₁ ∧
       Claim.TableFullRep t a h₁ x_tbl ∧
       AllBound t ∧
-      ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r := by
+      ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r := by
   obtain ⟨h, h', x_a, res, cs, ha, ev, hsub⟩ := hrun
   obtain ⟨x_tbl, v, h₁, h₂, cs₁, cs₂, cs₃, ev_load, ev_bound, ev_admit, hsub₁, hspine⟩ :=
     RoleVal.validate_binding_spine ev

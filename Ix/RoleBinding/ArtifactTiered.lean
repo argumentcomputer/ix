@@ -1,6 +1,7 @@
 module
 
 public import Ix.RoleBinding.Artifact
+public import IxCK.Kernel.Admission.UniformTier
 
 /-! The artifact's exact binding/prelude and complete raw batch at the existing
 tiered entry. Its logical part has a model; tier declarations are typed with
@@ -42,10 +43,10 @@ def prepareTieredFor (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     throw (.preparation (.coverage "tier partition does not cover every input record"))
   if let some (address, dependency) := Ix.Kernel.Admission.fenceOf logical tier then
     throw (.admission (.fence address dependency))
-  let (evidence, declarations) ← (Ix.Kernel.Admission.readStream Address.admissionHash p.table p.pre
+  let (evidence, declarations) ← (Ix.Kernel.Admission.readUniform Address.admissionHash p.table p.pre
     logical p.blobs p.hints.lookup).mapError (.preparation ∘ .admission)
   (checkEvidence p.table evidence
-    (Ix.Kernel.Frontend.preparePrelude p.pre.ix declarations)).mapError .preparation
+    (declarations.map Prod.fst)).mapError .preparation
   return p
 
 def prepareTiered (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) : Except TierError Prepared :=
@@ -62,12 +63,12 @@ structure TierReceipt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits
   logical : Ix.Kernel.Env .anon
   tier : List (Ix.Kernel.Tier.TierConst .anon)
   preparedFrom : prepareTiered artifact limits = .ok prepared
-  checked : Ix.Kernel.Admission.checkBytesTieredUsing prepared.preludeFor Address.admissionHash
+  checked : Ix.Kernel.Admission.checkUniformTieredUsing prepared.preludeFor Address.admissionHash
     prepared.binding limits prepared.records prepared.blobs prepared.hints.lookup = .ok (logical, tier)
 
-/-- `Ix.Kernel.Admission.checkBytesTieredUsing` with parallel authentication and
-decoding (`checkBytesTieredUsingPar_eq`). -/
-def checkBytesTieredUsingPar (prelude : Ix.Kernel.RoleTable → Except String (Ix.Kernel.Reader.Prelude .anon))
+/-- `Ix.Kernel.Admission.checkUniformTieredUsing` with parallel authentication and
+decoding (`checkUniformTieredUsingPar_eq`). -/
+def checkUniformTieredUsingPar (prelude : Ix.Kernel.RoleTable → Except String (Ix.Kernel.Reader.Prelude .anon))
     (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
     (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
     (blobs : Ix.Kernel.Ingress.Blobs)
@@ -81,22 +82,22 @@ def checkBytesTieredUsingPar (prelude : Ix.Kernel.RoleTable → Except String (I
   let t ← (Ix.Kernel.Admission.admitBinding hash binding).mapError (.entry ∘ .binding)
   let pre ← (prelude t).mapError (.entry ∘ .prelude)
   let constants ← (decodeWithinPar limits records).mapError (.entry ∘ Ix.Kernel.Admission.Error.ofBytes)
-  Ix.Kernel.Admission.checkConstantsTiered hash t pre constants blobs hint limits.fold
+  Ix.Kernel.Admission.checkUniformTiered hash t pre constants blobs hint limits.fold
 
-theorem checkBytesTieredUsingPar_eq
+theorem checkUniformTieredUsingPar_eq
     (prelude : Ix.Kernel.RoleTable → Except String (Ix.Kernel.Reader.Prelude .anon))
     (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
     (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
     (blobs : Ix.Kernel.Ingress.Blobs)
     (hint : Ix.Kernel.ConstRef Address → Option Ix.Kernel.ReducibilityHint) :
-    checkBytesTieredUsingPar prelude hash binding limits records blobs hint =
-      Ix.Kernel.Admission.checkBytesTieredUsing prelude hash binding limits records blobs hint := by
-  unfold checkBytesTieredUsingPar Ix.Kernel.Admission.checkBytesTieredUsing
-  simp only [Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
+    checkUniformTieredUsingPar prelude hash binding limits records blobs hint =
+      Ix.Kernel.Admission.checkUniformTieredUsing prelude hash binding limits records blobs hint := by
+  unfold checkUniformTieredUsingPar Ix.Kernel.Admission.checkUniformTieredUsing
+  simp only [Ix.Kernel.Admission.withUniformTierBytes, Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
 
-/-- `Ix.Kernel.Admission.checkBytesTieredUsingUnder` with parallel authentication
-and decoding (`checkBytesTieredUsingUnderPar_eq`). -/
-def checkBytesTieredUsingUnderPar (policy : Ix.Kernel.Cached.AxiomPolicy)
+/-- `Ix.Kernel.Admission.checkUniformTieredUsingUnder` with parallel authentication
+and decoding (`checkUniformTieredUsingUnderPar_eq`). -/
+def checkUniformTieredUsingUnderPar (policy : Ix.Kernel.Cached.AxiomPolicy)
     (prelude : Ix.Kernel.RoleTable → Except String (Ix.Kernel.Reader.Prelude .anon))
     (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
     (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
@@ -113,18 +114,18 @@ def checkBytesTieredUsingUnderPar (policy : Ix.Kernel.Cached.AxiomPolicy)
   let t ← (Ix.Kernel.Admission.admitBinding hash binding).mapError (.entry ∘ .binding)
   let pre ← (prelude t).mapError (.entry ∘ .prelude)
   let constants ← (decodeWithinPar limits records).mapError (.entry ∘ Ix.Kernel.Admission.Error.ofBytes)
-  Ix.Kernel.Admission.checkConstantsTieredUnder policy hash t pre constants blobs hint limits.fold
+  Ix.Kernel.Admission.checkUniformTieredUnder policy hash t pre constants blobs hint limits.fold
 
-theorem checkBytesTieredUsingUnderPar_eq (policy : Ix.Kernel.Cached.AxiomPolicy)
+theorem checkUniformTieredUsingUnderPar_eq (policy : Ix.Kernel.Cached.AxiomPolicy)
     (prelude : Ix.Kernel.RoleTable → Except String (Ix.Kernel.Reader.Prelude .anon))
     (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
     (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
     (blobs : Ix.Kernel.Ingress.Blobs)
     (hint : Ix.Kernel.ConstRef Address → Option Ix.Kernel.ReducibilityHint) :
-    checkBytesTieredUsingUnderPar policy prelude hash binding limits records blobs hint =
-      Ix.Kernel.Admission.checkBytesTieredUsingUnder policy prelude hash binding limits records blobs hint := by
-  unfold checkBytesTieredUsingUnderPar Ix.Kernel.Admission.checkBytesTieredUsingUnder
-  simp only [Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
+    checkUniformTieredUsingUnderPar policy prelude hash binding limits records blobs hint =
+      Ix.Kernel.Admission.checkUniformTieredUsingUnder policy prelude hash binding limits records blobs hint := by
+  unfold checkUniformTieredUsingUnderPar Ix.Kernel.Admission.checkUniformTieredUsingUnder
+  simp only [Ix.Kernel.Admission.withUniformTierBytes, Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
 
 /-- Tiered preparation reusing an already-computed `PreparedRecords` (`hinput`). -/
 def prepareTieredFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
@@ -138,12 +139,12 @@ def prepareTieredFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.L
       match hfence : Ix.Kernel.Admission.fenceOf logical tier with
       | some (address, dependency) => .error (.admission (.fence address dependency))
       | none =>
-        match hread : Ix.Kernel.Admission.readStream Address.admissionHash p.table p.pre
+        match hread : Ix.Kernel.Admission.readUniform Address.admissionHash p.table p.pre
             logical p.blobs p.hints.lookup with
         | .error e => .error (.preparation (.admission e))
         | .ok (evidence, declarations) =>
           match hev : checkEvidence p.table evidence
-              (Ix.Kernel.Frontend.preparePrelude p.pre.ix declarations) with
+              (declarations.map Prod.fst) with
           | .error e => .error (.preparation e)
           | .ok () =>
             have hprep : prepareTieredFor artifact limits requested = .ok p := by
@@ -165,15 +166,15 @@ def checkTieredFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Lim
     match prepared.admitPins pins with
     | .error e => .error (.preparation e)
     | .ok () =>
-      match checkedPar : checkBytesTieredUsingPar prepared.preludeFor
+      match checkedPar : checkUniformTieredUsingPar prepared.preludeFor
           Address.admissionHash prepared.binding limits prepared.records prepared.blobs
           prepared.hints.lookup with
       | .error e => .error (.admission e)
       | .ok (logical, tier) =>
-        have checked : Ix.Kernel.Admission.checkBytesTieredUsing prepared.preludeFor
+        have checked : Ix.Kernel.Admission.checkUniformTieredUsing prepared.preludeFor
             Address.admissionHash prepared.binding limits prepared.records prepared.blobs
             prepared.hints.lookup = .ok (logical, tier) := by
-          rw [← checkBytesTieredUsingPar_eq]; exact checkedPar
+          rw [← checkUniformTieredUsingPar_eq]; exact checkedPar
         .ok ⟨prepared, logical, tier, fromArtifact, checked⟩
 
 def checkTiered (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
@@ -192,7 +193,7 @@ structure OrderedTierReceipt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission
   logical : Ix.Kernel.Env .anon
   tier : List (Ix.Kernel.Tier.TierConst .anon)
   preparedFrom : prepareTieredAt artifact limits order = .ok prepared
-  checked : Ix.Kernel.Admission.checkBytesTieredUsing prepared.preludeFor Address.admissionHash
+  checked : Ix.Kernel.Admission.checkUniformTieredUsing prepared.preludeFor Address.admissionHash
     prepared.binding limits prepared.records prepared.blobs prepared.hints.lookup = .ok (logical,tier)
 
 def checkTieredAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) (order : Array Address)
@@ -208,19 +209,19 @@ def checkTieredAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) (o
       match prepared.admitPins pins with
       | .error e => .error (.preparation e)
       | .ok () =>
-        match checkedPar : checkBytesTieredUsingPar prepared.preludeFor
+        match checkedPar : checkUniformTieredUsingPar prepared.preludeFor
             Address.admissionHash prepared.binding limits prepared.records prepared.blobs
             prepared.hints.lookup with
         | .error e => .error (.admission e)
         | .ok (logical,tier) =>
-          have checked : Ix.Kernel.Admission.checkBytesTieredUsing prepared.preludeFor
+          have checked : Ix.Kernel.Admission.checkUniformTieredUsing prepared.preludeFor
               Address.admissionHash prepared.binding limits prepared.records prepared.blobs
               prepared.hints.lookup = .ok (logical, tier) := by
-            rw [← checkBytesTieredUsingPar_eq]; exact checkedPar
+            rw [← checkUniformTieredUsingPar_eq]; exact checkedPar
           .ok ⟨prepared,logical,tier,fromArtifact,checked⟩
 
 /-- A receipt of preparation and of the tiered check that admits user axioms on
-the logical part (`Admission.checkBytesTieredUsingUnder .allowUser`), with the
+the logical part (`Admission.checkUniformTieredUsingUnder .allowUser`), with the
 kernel's list of the user axioms among the logical declarations (`axioms`). Its
 accept holds only under them, unless the list is empty, when it is a receipt of
 the certified tiered entry (`TierReceiptConditional.toTierReceipt`). -/
@@ -230,7 +231,7 @@ structure TierReceiptConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admis
   tier : List (Ix.Kernel.Tier.TierConst .anon)
   axioms : List (Ix.Kernel.ConstantVal .anon)
   preparedFrom : prepareTiered artifact limits = .ok prepared
-  checked : Ix.Kernel.Admission.checkBytesTieredUsingUnder .allowUser prepared.preludeFor
+  checked : Ix.Kernel.Admission.checkUniformTieredUsingUnder .allowUser prepared.preludeFor
     Address.admissionHash prepared.binding limits prepared.records prepared.blobs
     prepared.hints.lookup = .ok ((logical, tier), axioms)
 
@@ -247,20 +248,20 @@ def checkTieredConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.L
       match prepared.admitPins pins with
       | .error e => .error (.preparation e)
       | .ok () =>
-        match checkedPar : checkBytesTieredUsingUnderPar .allowUser prepared.preludeFor
+        match checkedPar : checkUniformTieredUsingUnderPar .allowUser prepared.preludeFor
             Address.admissionHash prepared.binding limits prepared.records prepared.blobs
             prepared.hints.lookup with
         | .error e => .error (.admission e)
         | .ok ((logical, tier), axioms) =>
-          have checked : Ix.Kernel.Admission.checkBytesTieredUsingUnder .allowUser
+          have checked : Ix.Kernel.Admission.checkUniformTieredUsingUnder .allowUser
               prepared.preludeFor Address.admissionHash prepared.binding limits prepared.records
               prepared.blobs prepared.hints.lookup = .ok ((logical, tier), axioms) := by
-            rw [← checkBytesTieredUsingUnderPar_eq]; exact checkedPar
+            rw [← checkUniformTieredUsingUnderPar_eq]; exact checkedPar
           .ok ⟨prepared, logical, tier, axioms, fromArtifact, checked⟩
 
 /-- **A tiered conditional receipt that lists no user axiom is a receipt of the
 certified tiered entry**, with the same preparation, logical environment and
-tier (T1, `Admission.checkBytesTieredUsingUnder_strict_of_nil`). -/
+tier (T1, `Admission.checkUniformTieredUsingUnder_strict_of_nil`). -/
 def TierReceiptConditional.toTierReceipt {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
     (receipt : TierReceiptConditional artifact limits) (noAxioms : receipt.axioms = []) :
     TierReceipt artifact limits where
@@ -268,7 +269,7 @@ def TierReceiptConditional.toTierReceipt {artifact : Ixon.Env} {limits : Ix.Kern
   logical := receipt.logical
   tier := receipt.tier
   preparedFrom := receipt.preparedFrom
-  checked := Ix.Kernel.Admission.checkBytesTieredUsingUnder_strict_of_nil (policy := .allowUser) (by
+  checked := Ix.Kernel.Admission.checkUniformTieredUsingUnder_strict_of_nil (policy := .allowUser) (by
     rw [← noAxioms]
     exact receipt.checked)
 

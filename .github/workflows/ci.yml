@@ -175,6 +175,7 @@ jobs:
               - 'Benchmarks/Kernel/**'
               - 'Tests/Ix/Kernel/**'
               - 'Tests/Ix/Cert/**'
+              - 'Tests/Fixtures/con-leche-e2e/**'
               - 'Tests/Fixtures/trust-surface/**'
               - 'Tests/Fixtures/compile-correct-closure-manifest.txt'
               - 'Tests/Fixtures/check-bytes-closure-manifest.txt'
@@ -233,6 +234,7 @@ jobs:
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
               - 'Tests/Ix/Kernel/ModelLaws.lean'
+              - 'Tests/Ix/Kernel/ModeledAiur.lean'
               - 'Tests/Fixtures/circuit-composed-closure-manifest.txt'
               - 'Tests/Fixtures/security-128-closure-manifest.txt'
               - 'Tests/Fixtures/statement-closure-manifest.txt'
@@ -243,6 +245,7 @@ jobs:
               - 'Ix/Benchmark/Results.lean'
               - 'Ix/Check.lean'
               - 'Ix/Cli/BatchVerifier.lean'
+              - 'Ix/Cli/BatchVerifierOnce.lean'
               - 'Ix/Cli/ClaimPolicy.lean'
               - 'Ix/Cli/Common.lean'
               - 'Ix/Cli/Compression.lean'
@@ -253,6 +256,7 @@ jobs:
               - 'Ix/Cli/NameResolve.lean'
               - 'Ix/Cli/Options.lean'
               - 'Ix/Cli/PureStarkVerifier.lean'
+              - 'Ix/Cli/RetiredKeys.lean'
               - 'Ix/Cli/ShardProofIndex.lean'
               - 'Ix/Cli/StarkShrinker.lean'
               - 'Ix/Cli/TableAdmission.lean'
@@ -442,6 +446,7 @@ jobs:
               - 'Ix/Benchmark/Results.lean'
               - 'Ix/Check.lean'
               - 'Ix/Cli/BatchVerifier.lean'
+              - 'Ix/Cli/BatchVerifierOnce.lean'
               - 'Ix/Cli/ClaimPolicy.lean'
               - 'Ix/Cli/Common.lean'
               - 'Ix/Cli/Compression.lean'
@@ -452,6 +457,7 @@ jobs:
               - 'Ix/Cli/NameResolve.lean'
               - 'Ix/Cli/Options.lean'
               - 'Ix/Cli/PureStarkVerifier.lean'
+              - 'Ix/Cli/RetiredKeys.lean'
               - 'Ix/Cli/ShardProofIndex.lean'
               - 'Ix/Cli/StarkShrinker.lean'
               - 'Ix/Cli/TableAdmission.lean'
@@ -1245,6 +1251,13 @@ jobs:
             IxSharingVerify.Audit.CompiledCode \
             IxSharingVerify.Audit.SorryFrontier
           lake -d Models/SetTheory env leanchecker IxSetTheoryModel.Audit
+      - name: Check uniform admission, first-order installer agreement and con-leche verdicts
+        run: |
+          lake build --wfail Ix.CompileCertified Ix.ModeCheck Ix.LeanExport \
+            Tests.Ix.Kernel.UniformFidelity Tests.Ix.Kernel.BinderFidelity Tests.Ix.Kernel.LeanRecEq \
+            Tests.Ix.Kernel.WrapperBinding
+          lake env lean -DwarningAsError=true --run Tests/Ix/Kernel/BlockFastInstall.lean
+          lake env lean -DwarningAsError=true --run Tests/Ix/Kernel/LeanConformance.lean --check-pins
       - name: Check literal arithmetic guards on both checker paths
         run: lake env lean -DwarningAsError=true Scripts/CheckLiteralGuards.lean
       - name: Run ModeRepairTests (unit suite & differential fuzzer)
@@ -1938,7 +1951,46 @@ jobs:
           lake -d IxCCAiur build IxCCAiur IxCCAiur.BigNatWord32Shift IxCCAiur.RawVerifierBody IxCCAiur.CompressionIntrinsicsStarkWireProof IxCCAiur.Frontend.Schedule IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.MutualMemberSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound IxCCAiur.Compression.PipelineClosureManifest IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest IxCCAiur.Compression.Refine.EndToEnd.NonVacuityWitnesses IxCCAiur.Compression.Refine.EndToEnd.Together
       - name: Check CLI theorem citations and the claim binder inventory
         run: |
-          lake -d IxCCAiur build IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.EvalSound Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound Ix.Cert.MultiStark.OuterCompiledPinnedSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd Ix.HostAdmission.Theorems Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts Ix.Cert.Security.GuardedArity Ix.Cert.Security.GuardedPerChannel Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+          lake -d IxCCAiur build IxVM_A_Refinement.Assembly.WalkGraph IxVM_A_Refinement.Assembly.RefChecks \
+            IxVM_A_Refinement.Assembly.WalkTypes IxCCAiur.IxVM.OwnerChecked IxCCAiur.IxVM.OwnedMember \
+            IxCCAiur.IxVM.EnvironmentTheorems IxCCAiur.Compression.Refine.EndToEnd.ShardEnvironment \
+            IxCCAiur.Compression.Refine.EndToEnd.PinnedAcceptance Ix.Cert.Aggr.EnvironmentCoverage \
+            Ix.Cli.AggregateCoverage IxCCAiur.IxVM.ShardEnvironment IxVM_A_Refinement.Endpoint.RecordGate \
+            IxVM_A_Refinement.Binding.ConstructorPins IxBackendBinders.DefinitionSource \
+            IxBackendBinders.Dependencies IxBackendBinders.Compiler IxCCAiur.IxVM.FamilyInstallation \
+            IxCCAiur.IxVM.FamilyOrigin IxCCAiur.IxVM.FamilyReading IxCCAiur.IxVM.RecursorLevels \
+            IxBackendBinders.FamilyHost IxBackendBinders.FamilyMember IxBackendBinders.Families \
+            IxBackendBinders.RecursorReading IxBackendBinders.RecursorAgreement IxBackendBinders.Unified \
+            IxBackendBinders.Transitive IxBackendBinders.Headers IxBackendBinders.AxiomHeaders \
+            IxBackendBinders.Frontier IxCCAiur.Compression.Refine.EndToEnd.SelectedSoundness \
+            IxBackendBinders.Literal IxBackendBinders.Reading IxBackendBinders.SelfKeys \
+            IxBackendBinders.DefinitionOrigin IxBackendBinders.SharingLookup IxBackendBinders \
+            IxVM_A_Refinement.Decl.UniformFold IxCK.Kernel.Verify.Rules.AnnotOf \
+            IxVM_A_Refinement.Endpoint.RecursorDispatch Ix.HostAdmission.Openings Ix.HostAdmission.Singletons \
+            IxVM_A_Refinement.Endpoint.SingleWalk IxVM_A_Refinement.Endpoint.CompilerMember \
+            IxCCAiur.Compression.Refine.EndToEnd.ShardEvent IxCCAiur.IxVM.ShardWitness \
+            IxCCAiur.Compression.Refine.EndToEnd.RootCoverage Ix.Cert.UniformTheorem Ix.Cli.HostPins \
+            Ix.Cert.Aggr.ClaimCoverage Ix.Cli.RetiredKeys IxVM_A_Refinement.Endpoint.HostProjection \
+            IxVM_A_Refinement.Endpoint.DisplayedFidelity IxCCAiur.IxVM.ShardManifest \
+            IxCCAiur.Compression.Refine.EndToEnd.DisplayedClaims IxCCAiur.IxVM.ShippedTranslation \
+            IxBackendAgreement Ix.HostAdmission.TheoremConsumer IxCCAiur.IxVM.BindingConsumer \
+            IxCCAiur.IxVM.ParamsChannels IxCCAiur.IxVM.RecursorIndex IxVM_A_Refinement.Endpoint.FamilyOrder \
+            IxVM_A_Refinement.Endpoint.NativeReplay IxVM_A_Refinement.Endpoint.RecursorConsumer \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E \
+            IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E \
+            IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.Companions \
+            IxVM_A_Refinement.Endpoint.ConsistencyCorollary IxVM_A_Refinement.Endpoint.EvalSound \
+            Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound \
+            Ix.Cert.MultiStark.OuterCompiledPinnedSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd \
+            Ix.HostAdmission.Theorems Ix.HostAdmission.Fidelity IxCK.Kernel.Admission.UniformFidelity \
+            Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts \
+            Ix.Cert.Security.GuardedArity Ix.Cert.Security.GuardedPerChannel \
+            Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped IxCCAiur.IxVM.WitnessParams \
+            IxCCAiur.IxVM.ShardCoherenceTests IxCCAiur.IxVM.ShardManifestTests IxCK.Fixtures.IndexedInstall
+          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --worker IxBackendAgreement
+          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --worker IxBackendBinders
+          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --worker IxCCAiur.Compression.Refine.EndToEnd.SelectedSoundness
           lake -d IxCCAiur env lean Scripts/CheckClaimTheorems.lean
       - name: Check fixed child proofs, the child-key diagnostic and zero-weight refusal
         run: |

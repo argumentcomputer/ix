@@ -38,6 +38,24 @@ artifact admission. For circuit claims, `ix verify` compares the context
 digest to the default or checks an explicit binding proof for a custom table
 under the selected policy.
 
+The [version 5 specification](../IxCK/Kernel/Roles.lean) has 111 roles.
+Indices 0–107 keep their meanings. Indices 108–110 designate annotation
+wrappers. A recursor can consume a wrapper only after checking its arity
+and body. Partial tables can omit unused
+roles. A full binding needs all 111. [Binding verification](../IxCCAiur/IxCCAiur/IxVM/BindingWrappers.lean)
+checks that each wrapper has one universe parameter and returns its first
+argument, even when no recursor uses the wrapper. Recompile version 4 artifacts
+to produce a current binding. Changing a table changes its binding hash
+and requires fresh proofs for claims that commit to it.
+
+**Release scope.** The version 5 binding and recursor-index results describe
+the source programs. The version 4 verifier and aggregator
+[keys](../Ix/Cli/RetiredKeys.lean) are rejected even if an older release
+manifest selects them. The [release manifest](../tools/formal-aiur.keys)
+and [compiled program pin](../tools/ixvm-c.pin.json) must match the current
+programs before the verification commands can establish a release verdict. The closure manifests below pin
+the Lean statements and definitions only.
+
 The release key list contains no `binding` or `binding-c` proof digest. Default
 digest equality alone does not establish the second run. For full two-run
 coverage, supply a matching `--binding-proof` and confirm the verifier reports
@@ -72,10 +90,60 @@ Every theorem listed below is checked by Lean 4 using **only** the standard thre
 
 | Layer | Headline Theorem(s) | Module | What it proves |
 |---|---|---|---|
-| **Certified Kernel (`IxCK`)** | `Ix.Kernel.model_exists`, `Ix.Kernel.model_exists_cfg`, `Ix.Kernel.Admission.checkBytesWith_no_empty_type`, `Ix.HostAdmission.Checked.no_empty_type`, `Ix.HostAdmission.Checked.tierTyped_readTier` | `IxCK/Kernel/MainTheorem.lean`, `IxCK/Kernel/Admission/Theorems.lean`, `Ix/HostAdmission/Theorems.lean` | For each `Ix.Kernel.SetTheory V` the logical environment has a model in which every denoted stored type is nonempty. `Consistent` alone excludes the literal `False` type. The separate tier is typed against its decoded declarations. |
-| **Lean-to-Ixon Compiler** | `Ix.Cert.ReaderStreamsTrace.compileCorrect` (`Ix.Cert.CompileCorrect`) | `Ix/Cert/CompileCorrect.lean`, `Ix/Cert/CompileCorrectProof.lean` | Partial correctness of pure `Ix.Cert.compileReport`: quotient-Source acceptance (Lean with **alias fibers** collapsed: distinct constants with identical content—such as two `opaque`s, `partial def`s, axioms, inductives, or structures—compile to the same anonymous address, so their equality holds by `Eq.refl` under IxCK and IxVM-C even though Lean treats them as distinct) and clean compile imply reference Ixon acceptance (`IxonAcceptsRef`), injective name renaming on the quotient (`RenamesSource`), and value-model preservation (`CommutesStrong`). |
-| **IxVM-A (Independent-TCB Aiur-Authored, `--backend ixvm-a`)** | `IxVM.Refinement.Endpoint.circuitComposed` | `IxVM_A_Refinement/Endpoint/ComposedResidual.lean` | Two accepted IxVM-A runs, a typing run for an axiom-free, assumption-free `Check` / `CheckEnv` claim and a `Binding` run for the same role table, give a model of the claimed records' environment or a BLAKE3 collision among the hashed inputs. A default `ix verify --backend ixvm-a` checks one run and no binding proof is pinned, so it prints `theorem: none` unless a matching `--binding-proof` is supplied. |
-| **IxVM-C (default compiled backend), with the aggregation, outer and frontend theorems stated over it** | `Refine.EndToEnd.CompiledIxVMClosureManifest` (**466 roots**; constant count and digest under "Closure manifests" below; across `Refine.EndToEnd.CompiledIxVM128`, `Refine.EndToEnd.CompiledIxVMAggrE2E`, `Refine.EndToEnd.CompiledIxVMFixedAggrE2E`, `Refine.EndToEnd.StreamDriverFixedE2E`, `Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.CompiledIxVMOuterExtract`, `Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E`, `Refine.EndToEnd.FrontendMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, `Refine.EndToEnd.CompiledIxVMDlcWitness`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom`, `Refine.EndToEnd.CompiledIxVMShippedOuterQrom`, `Refine.EndToEnd.CompiledIxVMRecursiveBounds`, `IxCCAiur.Frontend.CompiledEndToEnd`) | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean`, `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` | The roots of the compiled-IxVM manifest. They are conditional statements, and how much of each is discharged differs. **Direct IxVM-C proof:** the pinned single-run bound of `StreamDriverFixedE2E` (124 bits of hashing work at row cap `2^39`; the two-run bound is 123 bits and needs a binding proof, and none is pinned). Its Boolean hypotheses are evaluated on the pinned package by a CI gate, and `ix verify` checks that the package and key are the pinned ones; it assumes `VSet.OmegaUniverses`, and its consumer-level no-`False` corollary covers singleton constants ("Scope limits" below). **Aggregation:** 123-bit bounds for both aggregators, conditional on `ChildKnowledgeAfter`, which is assumed and not proved for the shipped verifier. **Outer and multi-hop capstones** (`MAX_AIUR_HOPS = 8` is the envelope limit): stated for chains of hops that each carry a tiling2 link structure. No declaration in the tree constructs one, so no capstone is instantiated at a pinned key; for the shipped 1-hop and 4-hop shrinkers the statement that applies is the bound on the one outer verifier in the Outer STARK row. **Post-quantum:** ideal-sponge standard-QRO bounds in quantum oracle queries, about 61.5 bits per verifier call at the full cap; the multi-circuit and multi-hop results verify explicit witnesses and proofs for every layer, and the eight-hop figures are for a model ladder that is not the shipped one. **Frontend:** the four circuit theorems of `CompiledEndToEnd` take `CertifiedFrontendLinked` or `CertifiedFrontendLinkedBelow` as a hypothesis, nothing in the tree constructs either, and no shipped verifier uses a frontend circuit. |
+| **Certified Kernel (`IxCK`)** | `Ix.Kernel.model_exists`, `Ix.Kernel.model_exists_cfg`, `Ix.Kernel.Admission.checkBytesWith_no_empty_type`, `Ix.Kernel.Admission.checkUniformWith_strongModel`, `Ix.Kernel.Admission.checkUniformWith_inductive`, `Ix.Kernel.Admission.checkUniformTieredUsing_inductive`, `Ix.Kernel.Admission.checkUniformWith_no_False_theorem`, `Ix.HostAdmission.Checked.fidelity`, `Ix.HostAdmission.Checked.no_empty_type`, `Ix.HostAdmission.Checked.tierTyped_readTier` | `IxCK/Kernel/MainTheorem.lean`, `IxCK/Kernel/Admission/Theorems.lean`, `IxCK/Kernel/Admission/UniformProof.lean`, `IxCK/Kernel/Admission/UniformFidelity.lean`, `IxCK/Kernel/Admission/BlockFidelity.lean`, `Ix/HostAdmission/Fidelity.lean`, `Ix/HostAdmission/Theorems.lean` | For each `Ix.Kernel.SetTheory V` the logical environment has a model in which every denoted stored type is nonempty. `Consistent` alone excludes the literal `False` type. Each logical inductive carries its own decoded records into the checked fold. The separate tier is typed against its decoded declarations. |
+| **Lean-to-Ixon Compiler** | `Ix.Cert.ReaderStreamsTrace.compileCorrect` (`Ix.Cert.CompileCorrect`) | `Ix/Cert/CompileCorrect.lean`, `Ix/Cert/CompileCorrectProof.lean` | Partial correctness of pure `Ix.Cert.compileReport`: quotient-Source acceptance (Lean with **alias fibers** collapsed: distinct constants with identical content—such as two `opaque`s, `partial def`s, axioms, inductives, or structures—compile to the same anonymous address, so their equality holds by `Eq.refl` under IxCK and IxVM-C even though Lean treats them as distinct) and clean compile imply reference acceptance (`IxonAcceptsRef` uses `prepareWith` and the reference fold, a different entry from the shipped uniform check), injective name renaming on the quotient (`RenamesSource`), and value-model preservation (`CommutesStrong`). |
+| **IxVM-A (Independent-TCB Aiur-Authored, `--backend ixvm-a`)** | `IxVM.Refinement.Endpoint.circuitComposed`, `IxVM.Refinement.Endpoint.circuitComposed_recursorFidelity` | `IxVM_A_Refinement/Endpoint/ComposedResidual.lean`, `IxVM_A_Refinement/Endpoint/ConsistencyCorollary.lean` | Two accepted IxVM-A runs, a typing run for an axiom-free, assumption-free `Check` / `CheckEnv` claim and a `Binding` run for the same role table, give a model of the claimed records' environment or a BLAKE3 collision among the hashed inputs. For self-hashed views, non-basis recursors retain the annotated type, universe parameters, major and rule-prefix indices, rule count, constructor keys, field counts and annotated rule bodies. The equality statement does not fix K or all firing flags. Readings at the same address under the same role table agree on these fields unless the loaded bytes collide. A default `ix verify --backend ixvm-a` checks one run and no binding proof is pinned, so it prints `theorem: none` unless a matching `--binding-proof` is supplied. |
+| **IxVM-C (default compiled backend), with the aggregation, outer and frontend theorems stated over it** | `Refine.EndToEnd.CompiledIxVMClosureManifest` (**483 roots**; constant count and digest under "Closure manifests" below; across `Refine.EndToEnd.CompiledIxVM128`, `Refine.EndToEnd.CompiledIxVMAggrE2E`, `Refine.EndToEnd.CompiledIxVMFixedAggrE2E`, `Refine.EndToEnd.StreamDriverFixedE2E`, `Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.CompiledIxVMOuterExtract`, `Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E`, `Refine.EndToEnd.FrontendMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, `Refine.EndToEnd.CompiledIxVMDlcWitness`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom`, `Refine.EndToEnd.CompiledIxVMShippedOuterQrom`, `Refine.EndToEnd.CompiledIxVMRecursiveBounds`, `IxCCAiur.Frontend.CompiledEndToEnd`) | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean`, `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` | The roots of the compiled-IxVM manifest. They are conditional statements, and how much of each is discharged differs. **Direct IxVM-C proof:** the pinned single-run bound of `StreamDriverFixedE2E` (124 bits of hashing work at row cap `2^39`; the two-run bound is 123 bits and needs a binding proof, and none is pinned). Its Boolean hypotheses must pass the CI gate on the matching package, and `ix verify` must check those pins. It assumes `VSet.OmegaUniverses`, and its consumer-level no-`False` corollary covers singleton constants ("Scope limits" below). **Aggregation:** 123-bit bounds for both aggregators, conditional on `ChildKnowledgeAfter`, root-to-leaf linkage and the agreement of assumed declarations with their owners. A root verdict alone supplies none of these hypotheses. **Outer and multi-hop capstones** (`MAX_AIUR_HOPS = 8` is the envelope limit): stated for chains of hops that each carry a tiling2 link structure. No declaration in the tree constructs one, so no capstone is instantiated at a pinned key; for the shipped 1-hop and 4-hop shrinkers the statement that applies is the bound on the one outer verifier in the Outer STARK row. **Post-quantum:** ideal-sponge standard-QRO bounds in quantum oracle queries, about 61.5 bits per verifier call at the full cap; the multi-circuit and multi-hop results verify explicit witnesses and proofs for every layer, and the eight-hop figures are for a model ladder that is not the shipped one. **Frontend:** the four circuit theorems of `CompiledEndToEnd` take `CertifiedFrontendLinked` or `CertifiedFrontendLinkedBelow` as a hypothesis, nothing in the tree constructs either, and no shipped verifier uses a frontend circuit. |
+| **Host file and pin policy** | `Ix.HostAdmission.FileFrame.check_covers`, `Ix.HostAdmission.FileFidelity.theoremAt`, `Ix.Cli.CheckLeanCmd.checkWhole_fidelity`, `Ix.Cli.CheckLeanCmd.checkWhole_rolePins`, `Ix.Cli.VerifyHostCmd.verifyFile_fidelity` | `Ix/HostAdmission/FileFrameProof.lean`, `Ix/Cli/HostPins.lean` | The whole-file verdict and file replay bind the statement to the checked file header, blob and constant sections. The caller selects the replay policy. The version 1 receipt alone does not specify it. |
+| **Host receipt replay** | `Ix.HostAdmission.certify_fidelity`, `Ix.HostAdmission.verifyAddressed_fidelity`, `Ix.HostAdmission.V2.verifyAddressed_fidelity`, `Ix.HostAdmission.Checked.omittedTheoremAt`, `Ix.HostAdmission.Checked.projRewrite_none`, `Ix.HostAdmission.Checked.rawTheoremAt` | `Ix/HostAdmission/Pins.lean`, `Ix/HostAdmission/TheoremConsumer.lean`, `IxVM_A_Refinement/Endpoint/HostProjection.lean` | The actual prelude and prefixes rule out projection rewrites on this path. Addressed replay retains the chosen role pins and the selected theorem reading. |
+| **Compiler and uniform admission** | `Ix.Cert.UniformTheorem.check_singleton` | `Ix/Cert/UniformTheorem.lean` | For a singleton theorem at the compiler’s published address and an accepted host opening, the qualified source result transfers to the uniform reading or the two inputs disagree on a role or blob. This requires successful uniform admission. |
+| **IxVM-A displayed proofs** | `Ix.Cert.IxVMBridge.ixvm_two_run_soundness_cli`, `IxVM.Refinement.Endpoint.displayed_theorem_fidelity` | `IxVM_A_Refinement/Endpoint/DisplayedEvidence.lean`, `IxVM_A_Refinement/Endpoint/DisplayedFidelity.lean` | The direct CLI frame and binding gate select the same observed runs for the theorem, dependency, wrapper and family results. The probabilistic statement retains the program and key hypotheses. |
+| **IxVM-C proof consumers** | `IxCC.AiurBackend.IxVMCertChain.fullClaimReceipt`, `IxCC.AiurBackend.IxVMCertChain.fullClaimReceipts`, `IxCC.AiurBackend.IxVMCertChain.fullClaimFrames`, `IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.bindingAt` | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledConsumer.lean`, `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/DisplayedClaims.lean`, `IxCCAiur/IxCCAiur/IxVM/ReceiptConsumers.lean` | The leaf and paired conclusions yield the actual verified inputs at the displayed digests. The field agreement includes the table, validator, subject and optional roots up to collisions involving the run. |
+| **Displayed claim bounds** | `Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_single_run_displayed`, `Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_two_run_displayed` | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/SelectedSoundness.lean` | Under the checked-link and translation hypotheses, the single-run and paired-run events quantify over the CLI serialization of each displayed claim. The bounds retain the same work terms, binding policy and collision alternatives. |
+| **Pinned direct proofs** | `Ix.Cli.RetiredKeys.checkDirect_bytes`, `Refine.EndToEnd.CliAcceptanceEvent.cli_direct_accept_displayed`, `Refine.EndToEnd.CliAcceptanceEvent.cli_two_run_accept_displayed` | [Key check](../Ix/Cli/RetiredKeys.lean), [acceptance events](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/PinnedAcceptance.lean) | On the pinned route the direct check hashes the verifier's actual key bytes in Lean and checks the entry. If the pin names the release key, different bytes witness a collision. Otherwise acceptance at the displayed bytes gives the corresponding event under the experiment's log and output premises. |
+| **Proof-level theorem comparison** | `Ix.Cert.BackendAgreement.check_singleton_of_leaf`, `Ix.Cert.BackendAgreement.check_member_of_leaf` | `IxCCAiur/IxBackendAgreement.lean` | The same comparison follows from the compiled proof-level leaf conclusion without assuming a separate deterministic execution or a preimage of its structured parameter format. |
+| **Shard replay and coverage** | `IxCCAiur.IxVM.ShardCoherence.checkAssumed_iff`, `IxCCAiur.IxVM.ShardCoherence.verifyFrames_sound`, `IxCCAiur.IxVM.ShardCoherence.verifyManifest_sound`, `Aggr.auditAggregateConstantsWith_coverage` | `IxCCAiur/IxCCAiur/IxVM/ShardCoherence.lean`, `IxCCAiur/IxCCAiur/IxVM/ShardFrames.lean`, `IxCCAiur/IxCCAiur/IxVM/ShardManifest.lean`, `Ix/Cert/Aggr/ClaimCoverage.lean` | The frame checker verifies each leaf and replays assumed copies against prior owners. The CLI coverage audit proves both inclusions and absence of duplicate subjects or residual assumptions. The frame checker requires the frames separately. |
+| **All environment addresses** | `Aggr.auditAggregateConstants_all`, `Ix.Cli.FormalAggregate.requireCoverage_all`, `Ix.Cli.FormalAggregate.excluded_from_statement` | [Environment coverage](../Ix/Cert/Aggr/EnvironmentCoverage.lean), [CLI coverage](../Ix/Cli/AggregateCoverage.lean) | After the aggregate audit, passing `--require-all` means every environment key occurs exactly once in the public subject tree. The exclusion list reports precisely the addresses absent from that tree. |
+| **Full environment replay** | `IxCCAiur.IxVM.ShardCoherence.verifyEnvironment_sound`, `IxCCAiur.IxVM.ShardCoherence.matchesRecords_read` | [Record replay](../IxCCAiur/IxCCAiur/IxVM/ShardEnvironment.lean) | With a successful replay and outside the stated collision case, every input constant has an in-bounds storage window whose bytes hash to its key and parse in the owning shard. The replay checks overlapping blob reads and requires every leaf to read the same role table as the environment under the committed pin policy. This result requires the public frames. |
+| **Theorem bodies in a partition** | `IxCCAiur.IxVM.ShardCoherence.EnvironmentResult.theorems`, `IxCCAiur.IxVM.ShardCoherence.extracted_environment`, `IxCCAiur.IxVM.ShardCoherence.prob_environmentFailure_le` | [Owner checks](../IxCCAiur/IxCCAiur/IxVM/OwnerChecked.lean), [physical slots](../IxCCAiur/IxCCAiur/IxVM/EnvironmentTheorems.lean), [root events](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/ShardEnvironment.lean) | The replay identifies the owner’s actual kernel call on the decoded type and proof. The statement has a witness in the common model. This includes theorem members at their canonical projected addresses, even if their projections have no separate record. Connecting the replay to a proof requires routes in the extracted tree at that root. |
+| **Host file entries** | `Ix.HostAdmission.FileFidelity.openings`, `Ix.HostAdmission.Checked.singletons`, `Ix.HostAdmission.Checked.hints_source`, `Ix.HostAdmission.FileFrame.check_change_hints` | `Ix/HostAdmission/Openings.lean`, `Ix/HostAdmission/Singletons.lean` | The checked file supplies each opened record. The singleton result distinguishes declarations, quotient checks and inert entries. Replacing hints preserves the frame check. This gives no guarantee that it preserves the verdict. |
+| **Host selection** | `Ix.Cli.CheckLeanCmd.wholeEntry_scope`, `Ix.Cli.CheckLeanCmd.checkWhole_no_subset`, `Ix.Cli.CheckLeanCmd.runExit_whole` | `Ix/Cli/HostPins.lean` | A whole-file result requires the complete selection. A successful diagnostic subset run supplies no such result. |
+| **Published theorem addresses** | `Ix.Cert.UniformTheorem.check_singleton_aligned`, `Ix.Cert.UniformTheorem.check_member_aligned`, `Ix.Cert.UniformTheorem.check_singleton_default`, `Ix.Cert.UniformTheorem.check_member` | `IxVM_A_Refinement/Endpoint/CompilerMember.lean` | The source transfer covers singletons and physical slots in mutual blocks. It requires compiler acceptance, host acceptance and matching keys, with the stated coverage of sibling projections for a block. Two different openings at the same hash give the collision alternative. |
+| **IxVM-A typing walk** | `Ix.Cert.IxVMBridge.ixvm_single_run_walk` | `IxVM_A_Refinement/Endpoint/SingleWalk.lean` | One typing proof under an admitted table gives the observed seed and dependency walk. Full validation of the binding table still uses the binding proof. |
+| **IxVM-A recursor checks** | `IxVM.Refinement.Endpoint.recursor_guards`, `IxVM.Refinement.Endpoint.circuit_binding_recPins` | `IxVM_A_Refinement/Endpoint/RecursorDispatch.lean`, `IxVM_A_Refinement/Endpoint/FamilyOrder.lean` | The walk supplies the observed K and safety checks. The family result relates the physical record fields to the shape list by the kernel’s recursor checks. |
+| **Statements and proofs across the three checkers** | `Ix.Cert.BackendAgreement.Agreement.singleton_binders`, `Ix.Cert.BackendAgreement.Agreement.member_binders` | `IxCCAiur/IxBackendBinders.lean` | For every expression form, the stored statements agree after inlining lets and resetting binder metadata. IxCK retains the raw proof. Both VMs store annotations of it. The comparison keeps the collision alternatives described below. |
+| **Expression conversion** | `Ix.Cert.BackendAgreement.Binders.readRoot`, `Ix.Cert.BackendAgreement.Binders.RootDecodes.exact`, `Ix.Cert.BackendAgreement.Sharing.slots`, `Ix.Cert.BackendAgreement.SelfKeys.member`, `Ix.Cert.BackendAgreement.Literal.align` | `IxCCAiur/IxBackendBinders/Reading.lean`, `IxCCAiur/IxBackendBinders/SharingLookup.lean`, `IxCCAiur/IxBackendBinders/SelfKeys.lean`, `IxCCAiur/IxBackendBinders/Literal.lean`, `IxCCAiur/IxBackendBinders.lean` | The readers agree on shared expressions, physical member keys, literal values, projection keys and universe arguments when their input tables and blobs agree. |
+| **Kernel annotation** | `Ix.Kernel.Rules.Annot.annotOf`, `Ix.Kernel.Rules.Annot.annotOf_of_reset` | `IxCK/Kernel/Verify/Rules/AnnotOf.lean` | For a scoped expression, the annotation rules preserve the result of capture-avoiding let substitution up to binder metadata. This includes both ways the kernel substitutes a let value. |
+| **Shared definition dependencies** | `Ix.Cert.BackendAgreement.Agreement.definitions`, `Ix.Cert.BackendAgreement.DefinitionOrigin.singleton`, `Ix.Cert.BackendAgreement.DefinitionOrigin.member`, `Ix.Cert.BackendAgreement.DefinitionSource.native` | `IxCCAiur/IxBackendBinders/Dependencies.lean`, `IxCCAiur/IxBackendBinders/DefinitionOrigin.lean`, `IxCCAiur/IxBackendBinders/DefinitionSource.lean` | For common singleton and mutual definitions, one pair of VM environments gives the same annotated types and values as the host, up to binder metadata or a stated collision. Each environment may use its own reducibility hints. |
+| **Theorem and opaque dependencies** | `Ix.Cert.BackendAgreement.DefinitionSource.compareHeader`, `Ix.Cert.BackendAgreement.DefinitionSource.compareMemberHeader` | `IxCCAiur/IxBackendBinders/Headers.lean` | For a common canonical record and a lookup of the expected kind in both VMs, the stored types and universe parameters agree up to the same annotation and collision conditions. Opaques expose only their headers. |
+| **Standard axiom dependencies** | `Ix.Cert.BackendAgreement.DefinitionSource.compareAxiom` | `IxCCAiur/IxBackendBinders/AxiomHeaders.lean` | Common canonical records at the `propext` and `Classical.choice` keys determine the stored type and universe parameters when both VMs install an axiom header. The same annotation and collision conditions apply. |
+| **Shared kernel basis** | `Ix.Cert.BackendAgreement.Dependencies.exactBasis` | `IxCCAiur/IxBackendBinders/Transitive.lean` | For every reserved key present in the host and compiled checker, all three lookups equal the entire pinned declaration. Native presence follows from the binding table and its inclusion in the typing environment. |
+| **Compiled family provenance** | `IxCCAiur.IxVM.FamilyInstallation.ofRun`, `IxCCAiur.IxVM.FamilyInstallation.lookup`, `IxCCAiur.IxVM.FamilyInstallation.checked` | `IxCCAiur/IxCCAiur/IxVM/FamilyInstallation.lean`, `IxCCAiur/IxCCAiur/IxVM/FamilyOrigin.lean`, `IxCCAiur/IxCCAiur/IxVM/FamilyReading.lean` | In a self-contained compiled check with byte-valued parameters, a non-reserved, non-auxiliary inductive, constructor or recursor lookup identifies the authenticated family and recursor records. Recursor rules retain constructor keys, field counts and right-hand sides up to annotation. |
+| **Recursor universe order** | `IxCCAiur.IxVM.RecursorLevels.remap`, `IxCCAiur.IxVM.RecursorLevels.undeclared`, `IxCCAiur.IxVM.RecursorLevels.binderParams`, `IxCCAiur.IxVM.RecursorLevels.parameters`, `IxCCAiur.IxVM.RecursorLevels.resolve_eq` | `IxCCAiur/IxCCAiur/IxVM/RecursorLevels.lean` | The compiled reader and IxCK use the same parameter order in recursor levels. An index outside the declared range stays outside it, including the first index after the elimination parameter and block variables. |
+| **Recursor expressions** | `Ix.Cert.BackendAgreement.Binders.readRootWith`, `Ix.Cert.BackendAgreement.RecursorReading.conversion`, `Ix.Cert.BackendAgreement.RecursorReading.checked`, `Ix.Cert.BackendAgreement.RecursorReading.uniform` | `IxCCAiur/IxBackendBinders/Reading.lean`, `IxCCAiur/IxBackendBinders/RecursorReading.lean` | A user recursor lookup in a compiled run determines its physical record. A canonical opening of that owner in an accepted host stream gives agreement up to annotation for each successful type or rule reading in the same universe and blob context, or a stated collision. |
+| **User inductive and constructor dependencies** | `Ix.Cert.BackendAgreement.Family.host`, `Ix.Cert.BackendAgreement.Family.ctorBound`, `Ix.Cert.BackendAgreement.Family.input`, `Ix.Cert.BackendAgreement.Family.compare`, `Ix.Cert.BackendAgreement.Family.common` | `IxCCAiur/IxBackendBinders/FamilyHost.lean`, `IxCCAiur/IxBackendBinders/FamilyMember.lean`, `IxCCAiur/IxBackendBinders/Families.lean` | A common family opening gives agreement on stored types and universe parameters, with explicit alternatives for a rechecked telescope or a record or blob collision. The physical constructor index bound follows from parsing the block. |
+| **Transitive dependencies** | `Ix.Cert.BackendAgreement.Agreement.transitiveValues`, `Ix.Cert.BackendAgreement.Dependencies.followFamilies`, `Ix.Cert.BackendAgreement.Dependencies.followValues`, `Ix.Cert.BackendAgreement.Agreement.transitive`, `Ix.Cert.BackendAgreement.Dependencies.follow` | `IxCCAiur/IxBackendBinders/Transitive.lean` | The stronger result follows finite paths from the selected theorem through stored types, definition bodies and recursor rules. The VMs reach the same reading or follow the same prefix to a coverage boundary or collision. |
+| **Named source statement** | `Ix.Cert.BackendAgreement.named_singleton`, `Ix.Cert.BackendAgreement.named_member`, `Ix.Cert.BackendAgreement.BinderAgreement.named` | `IxCCAiur/IxBackendBinders/Compiler.lean` | Given the compiler transfer and the three-checker comparison at the same host lookup, the renamed quotient statement agrees with all three stored statements after resetting binder metadata, subject to the same collision alternatives. |
+| **IxVM-C reference keys** | `IxCCAiur.IxVM.CollectorKeys.annot_refsIn`, `IxCCAiur.IxVM.CollectorKeys.singleton_keys`, `IxCCAiur.IxVM.CollectorKeys.singleton_type_keys`, `IxCCAiur.IxVM.CollectorKeys.singleton_theorem_keys` | `IxCCAiur/IxCCAiur/IxVM/CollectorKeys.lean` | The stored singleton statement and proof draw constant references from the record and role table. The wire decoder has no model-key override. |
+| **Root and shard witnesses** | `IxCCAiur.IxVM.ShardCoherence.verifyAudited_sound`, `IxCCAiur.IxVM.ShardCoherence.verifyWitnesses_spec`, `IxCCAiur.IxVM.ShardCoherence.checkTreeRoutes_sound`, `IxCCAiur.IxVM.ShardCoherence.extracted_root`, `IxCCAiur.IxVM.ShardCoherence.prob_manifestFailure_le` | `IxCCAiur/IxCCAiur/IxVM/ShardAudit.lean`, `IxCCAiur/IxCCAiur/IxVM/ShardWitness.lean`, `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/ShardRoot.lean`, `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/ShardEvent.lean` | With the replayed frames and checked routes in the extracted tree, the coverage and consistency conclusion uses the existing compiled leaf bound. The aggregate root alone does not give the route witnesses. |
+| **Sharded root event** | `Refine.EndToEnd.CompiledIxVMAggrE2E.topoRootFails_implies_leafFails`, `Refine.EndToEnd.CompiledIxVMAggrE2E.prob_topoRootFails_le` | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/RootCoverage.lean` | For the stated witnesses and ordering hypotheses the conditional root failure implies a leaf failure in the same experiment. |
+| **Kernel theorem lookup** | `Ix.Kernel.theoremAt_of_lookup`, `Ix.Kernel.TheoremAt.reference`, `Ix.Kernel.TheoremAt.not_false` | `IxCK/Kernel/Admission/TheoremAt.lean` | A theorem stored at the reader's key has the declared universe parameters and an annotated statement with a witness in every model. A direct reference retains its key and universe arguments. |
+| **IxCK uniform admission** | `Ix.Kernel.Admission.checkUniformWith_theoremAt`, `Ix.Kernel.Admission.checkUniformTieredUsing_theoremAt`, `Ix.Kernel.Admission.checkUniformWith_omittedTheoremAt`, `Ix.Kernel.Admission.checkUniformTieredUsing_omittedTheoremAt` | `IxCK/Kernel/Admission/TheoremConsumer.lean` | Direct kernel results cover the selected theorem, including an omitted member projection reconstructed from its owner. |
+| **IxCK and IxVM-A** | `IxVM.Refinement.Endpoint.uniform_singleton_reads`, `IxVM.Refinement.Endpoint.uniform_member_reads` | `IxVM_A_Refinement/Endpoint/HostAgreement.lean`, `IxVM_A_Refinement/Endpoint/HostMemberAgreement.lean` | Under the same binding, standard prelude and compatible blobs, the host supplies IxVM-A’s reading relation for the statement and raw proof. This result alone has no circuit-run premise. A projected member needs the sibling projections in the host input. |
+| **IxCK and IxVM-C** | `IxCCAiur.IxVM.RoleAgreement.lookup_of_bytes`, `IxCCAiur.IxVM.RoleAgreement.keyEq_of_bytes`, `IxCCAiur.IxVM.LevelReading.lookup`, `IxCCAiur.IxVM.LevelReading.resolve` | `IxCCAiur/IxCCAiur/IxVM/RoleAgreement.lean`, `IxCCAiur/IxCCAiur/IxVM/LevelReading.lean` | Successful decoding of the same binding and the compiled table check give the same role and key for every 32-byte address. The universe lookups agree with the kernel reader, including lists of universe arguments. |
+| **Three checkers on one theorem** | `Ix.Cert.BackendAgreement.check_singleton`, `Ix.Cert.BackendAgreement.check_member` | `IxCCAiur/IxBackendAgreement.lean` | The three results refer to the same canonical theorem, its statement and proof fields, and the same reference keys. For trees of applications, sorts and references, the stored statements agree exactly. |
+| **IxVM-A family order** | `IxVM.Refinement.Endpoint.circuit_binding_family_order`, `IxVM.Refinement.Endpoint.ordered_family_same_binding`, `IxVM.Refinement.Endpoint.circuit_replayed_family_order` | `IxVM_A_Refinement/Endpoint/FamilyOrder.lean` | Independent readings of a selected family at a common binding and block agree on the elimination offset and ordered entries unless their hashed bytes collide. |
+| **IxVM-C parameter readers** | `IxCC.AiurBackend.ParamsEntry.read_params_sound_N_empty`, `IxCC.AiurBackend.ParamsEntry.read_params_stream_sound_N_empty`, `IxCCAiur.IxVM.ParamsChannels.readParams_channels`, `IxCCAiur.IxVM.ParamsChannels.readParamsStream_channels` | `IxCCAiur/IxCCAiur/ParamsEntrySound.lean`, `IxCCAiur/IxCCAiur/IxVM/ParamsChannels.lean` | Both readers construct an empty reserved field. Their stream reads and count queries omit channel 7. |
+| **IxVM-C projected theorem** | `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.canonicalMemberTheorem`, `IxCC.AiurBackend.IxVMCertChain.definitionProjectionBytes_eq`, `IxCCAiur.IxVM.ProjectionIndex.serWProjConstant7_inj` | `IxCCAiur/IxCCAiur/IxVM/CanonicalMember.lean`, `IxCCAiur/IxCCAiur/IxVM/ProjectionIndex.lean` | For a Check naming a canonical member projection, the owner and index identify the statement and proof slots. The accepted run supplies the index bounds. |
+| **IxVM-A reconstruction** | `IxVM.Refinement.NativeReplay.circuit_native_reconstruction` | `IxVM_A_Refinement/Endpoint/NativeReplay.lean` | Structural reconstruction calls in accepted traces replay with the model payload reader disabled, for the same arguments and initial heap. |
+| **IxVM-C recursor selection** | `IxCCAiur.IxVM.verify_advice_irrelevant`, `IxCCAiur.IxVM.RecursorIndex.candidate_of_parse`, `IxCCAiur.IxVM.RecursorIndex.authenticated`, `IxCCAiur.IxVM.RecursorIndex.load_authenticated` | `IxCCAiur/IxCCAiur/IxVM/PureVerify.lean`, `IxCCAiur/IxCCAiur/IxVM/RecursorIndex.lean` | Updating the reserved advice field cannot change the verdict. The index derives the selected recursor from a record and an inductive projection whose bytes match their addresses. |
+| **IxCK selected theorem** | `Ix.HostAdmission.Checked.theoremAt` | `Ix/HostAdmission/TheoremConsumer.lean` | A theorem opened in a checked artifact by its own hash or a member projection belongs to the logical check. The proof retains the actual type inference, comparison and lookup. |
+| **IxVM-A selected theorem** | `IxVM.Refinement.Endpoint.displayedConsumer_theorem` | `IxVM_A_Refinement/Endpoint/TheoremConsumer.lean` | With the displayed two-run conclusion and a matching caller view, a covered theorem has the caller's reading, a stored annotated statement and proof, and a model, or the run exhibits a hash collision. |
+| **IxVM-C selected theorem** | `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.theoremAt`, `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.canonicalTheorem` | `IxCCAiur/IxCCAiur/IxVM/TheoremConsumer.lean` | A self-contained Check with a non-basis target gives the actual kernel run, proof typing and the kernel lookup for a singleton theorem or a projected theorem at any parsed member index, subject to the stated collision alternatives. |
+| **IxVM-A wrapper bindings** | `IxVM.Refinement.Endpoint.bindingClaim_wrappers` | `IxVM_A_Refinement/Endpoint/Companions.lean` | For a decoded binding claim and its observed verification run, each wrapper is tied to a hashed record and the identity check at its expected arity, or the run exposes a hash collision. |
+| **IxVM-C wrapper bindings** | `IxCCAiur.IxVM.verifyBindingStore_wrappers` | `IxCCAiur/IxCCAiur/IxVM/BindingWrappers.lean` | An accepted binding includes each wrapper role. Its installed definition takes one universe parameter and returns the first argument at the role’s arity. |
+| **IxVM-A two-run consequence** | `Ix.Cert.IxVMBridge.Consumer2.recursorFidelity` | `IxVM_A_Refinement/Endpoint/RecursorConsumer.lean` | For matching binding and typing claims in scope, the two observed runs in the STARK consumer give recursor fidelity on the claimed environment or a hash collision. |
+| **IxVM-C binding consequence** | `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.bindingWrappers` | `IxCCAiur/IxCCAiur/IxVM/BindingConsumer.lean` | For a binding claim, the compiled verifier’s conclusion gives the installed wrapper definitions from the store selected by the public digest. |
 | **Guarded compiled IxVM-C** | `Refine.EndToEnd.CompiledIxVMGuarded.compiledIxVM_guarded_withCap_133` | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMGuarded.lean` | The linked fused driver and pinned per-chip certificate yield the compiled conclusion under the fixed-trace shape, weighted cap, degree and row checks. The byte-ROM round term has denominator $2^{133}$. Collision and simulation terms remain separate. |
 | **Multi-STARK Batch (Inner `v6`)** | `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight`, `Ix.Cert.Security.guardedField_soundness_133`, `Ix.Cert.Security.guardedMemo_soundness_133`, `Ix.Cert.Security.guardedTrimmed_soundness_133`, `Ix.Cert.Security.guardedArity_soundness_133`, `Ix.Cert.Security.guardedPerChannel_soundness_133` | `Ix/Cert/MultiStark/PinnedSoundness.lean`, `Ix/Cert/Security/GuardedField.lean`, `Ix/Cert/Security/GuardedCounts.lean`, `Ix/Cert/Security/GuardedArity.lean`, `Ix/Cert/Security/GuardedPerChannel.lean` | Full-cap field balance has $\varepsilon_{\text{rbr}} \le \tfrac{3}{4}\cdot 2^{-128}$ ($\theta = 569/1024, L=5$). Under the fixed-trace inner shape, degree, shard and row gates the round term tightens to $\tfrac{3}{4}\cdot 2^{-133}$ ($\theta = 553/1024, L=7$). Ix's message and row policy yields the integer memo check. Under the guarded sender weight cap the same witness balances integer counts after trimming trailing zeroes. With checked lookup and public widths it also preserves raw counts for messages whose trimmed length exceeds the short-width cutoff, and via `GuardedPerChannel` for any tag-determined channel subset or ungrouped `keyPrefixArityOk 2` key (on both shipped grouped keys, all static 2-prefix channels have unique width, while grouped dynamic lookups retain the mixed-width obstruction). See [the key-specific limits](security.md). |
 | **Outer STARK (`IXSTARK6` v3, 1..8 hops)** | `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_sound`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict`, `Ix.Cert.MultiStark.OuterCompiled.verifyEp1CompactPinned_sound_bits_124_ep1`, `Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedPinned_sound_bits_124_ep1` | `Ix/Cert/MultiStark/OuterCompact.lean`, `Ix/Cert/MultiStark/OuterSound.lean`, `Ix/Cert/MultiStark/OuterZkSound.lean`, `Ix/Cert/MultiStark/OuterCompiledPinned.lean`, `Ix/Cert/MultiStark/OuterCompiledPinnedSound.lean`, `Ix/Cert/ProgramBridge/OuterTiling2Sound.lean` | Strict native Lean verification and classical byte-ROM soundness (bits of hashing work) for transparent `--mode stark` (124b; defaults to `--profile compact` `ULTRA_COMPACT_400KB_ZK` + 1-hop `compiled-trace-v1`; pass `--profile balanced` for `COMPACT_400KB_BALANCED`, `--profile fast` for `COMPACT_400KB_FAST`, and `--hops 4` / `--tiling2-bundle` for `lean-tiling2-v1` with `lb=5` presets), hiding `--mode stark-zk` (123.7b/123b, including pinned-VK `fixed.isEmpty`), 1..8-hop `LeanTiling2V1` (`outerClaimOkTiling2Checked`), and standalone key-pinning compiled EP1 verifier ELFs `verifyEp1CompactPinned` (CLI default `"compact"`) and `verifyEp1BalancedPinned` (`"balanced"`), both verified end-to-end by Route D (`Scripts/VerifyEp1Elf.lean`). The shipped 4-hop `lean-tiling2-v1` ladder (`tools/ep1-tiling2/manifest.json`) is not covered by a multi-hop composition theorem: these theorems bound the one outer (hop-4) verifier. The composition theorems for a ladder whose first hop has the 18-word `CompressWrap` claim (`IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/WideFirstHopMultiHopE2E.lean`, `ShippedWideFirstHopE2E.lean` and `ShippedWideFirstHopLiveClaimE2E.lean` there, not rows of this table) have no instance at the shipped ladder: their wide pinned first hop is the unsegmented one-shard lowering with no batch messages, while the shipped first hop is a segmented batch whose proofs carry memory-segment boundary messages, and the link and key hypotheses of the tiling2 hops are not discharged for the pinned keys ([security.md](security.md), shipped-ladder item). |
@@ -91,13 +159,203 @@ each theorem in this table, each CLI theorem citation, and each theorem
 in the compiled IxVM manifest. The inventory includes conditions inside
 quantified results. CI compares the index with the built Lean declarations.
 
-The host kernel's model-existence and no-`False` statements at `checkBytes`
-and `checkBytesWith` are also stated in a
+**What a host receipt establishes about decoded records.** [`Checked.fidelity`](../Ix/HostAdmission/Fidelity.lean)
+ties the checked statement's binding and content root to a permutation of all
+the original constant records with their exact bytes and to the artifact's
+blob table. It supplies the decoding in that order and the corresponding
+logical reading, checked prefixes and model. The typing tier has its own
+reading over the full stream.
+
+- [Definition values](../IxCK/Kernel/Admission/ValueFidelity.lean) cover
+  singletons and each physical position in a definition block. The reader
+  may rewrite a projection before checking. Denotation is proved for the
+  installed annotated definition body. A theorem stores the effective proof
+  before annotation. An opaque exposes its checked header, except for the
+  compiler-trust case that installs nothing.
+- [Inductive members](../IxCK/Kernel/Admission/BlockFidelity.lean) cover
+  primary inductive records, including the permutation between physical
+  positions and motive order. Basis hits install the canonical declarations.
+  Other blocks retain their actual former checks, including telescope
+  normalization, constructor order and types, and the final recursor lookups.
+  At each rule position, the installer checks the reader's constructor key
+  against the generated major and preserves the field count and the annotated
+  right-hand side. This includes rules for outside container types.
+- [Recursor coverage](../Ix/HostAdmission/Fidelity.lean) ties every physical
+  recursor in the logical stream to its own record and position in a checked
+  family, even when the records have different owners. The final lookup
+  retains both indices and the ordered constructor keys and field counts,
+  including for basis pins. The host selects its
+  [prelude from the artifact](../Ix/HostAdmission/FamilyRecords.lean).
+  For a caller-supplied prelude the generic result guarantees a primary
+  index entry. A fallback copy can refer to a family outside the input.
+  [Twin-only declarations](../IxCK/Kernel/Admission/TwinFidelity.lean) lack
+  a type former and cannot pass uniform installation, including twins
+  grouped by family or appended to an inductive block.
+- [Binder data](../IxCK/Kernel/Verify/BinderFidelity.lean) are certified on
+  the inference paths of the checked terms. For non-basis recursors,
+  the type and every installed rule body preserve the generated binders’
+  codomain zero-ness predicates under the [wrapper relation](../IxCK/Kernel/Semantics/Inductives/WrapRel.lean).
+  These results do not assert that unused wire metadata was checked or that the annotations of a
+  constant assumed by another shard agree with its owner's annotations.
+
+**What a claim covers.** A `Check` claim names one constant by its hash.
+A `CheckEnv` claim names a tree of selected addresses by its root. The file
+carrying those records can contain unrelated declarations. Neither claim
+requires a host receipt. For a selected theorem, the soundness argument must
+connect its address to the statement the checker validated. For example, a
+projection into a mutual block identifies both the block and the position
+of the member. A model of an environment alone does not identify that member.
+
+**Following one theorem hash.** The public digest in a VM proof commits to a
+claim. In a `Check` claim, the subject field is the hash of the requested
+constant. To identify a theorem, supply the bytes for that hash. For a member
+projection, also supply the referenced block. Comparing display names cannot
+identify the theorem. The reader interprets references under the claim's
+binding and the definitions in its dependencies.
+
+- [IxCK](../IxCK/Kernel/Admission/TheoremConsumer.lean) can start from a
+  successful uniform kernel call and the selected bytes. If a projection
+  record is absent, the reader reconstructs its address from the block and
+  member index. The [host receipt result](../Ix/HostAdmission/TheoremConsumer.lean)
+  and its omitted-projection corollary reuse this proof. The host resolves the member in the original block order
+  and shows how the reader formed the statement and effective proof,
+  including a possible projection rewrite. It gives the type check in the
+  actual preceding environment, even when the artifact has a separate typing tier.
+- [IxVM-A](../IxVM_A_Refinement/Endpoint/TheoremConsumer.lean) starts from
+  the [displayed two-run result](../Ix/Cert/IxVMBridge/Displayed.lean).
+  Given an in-scope claim, its matching binding, and the caller's self-hashed
+  view and theorem reading, it identifies the bytes hashed by the typing run.
+  It covers singletons, projections and theorem members of block seeds.
+  The stored statement and proof agree with that reading up to the VM's
+  annotation relation, unless there is a hash collision.
+- [IxVM-C](../IxCCAiur/IxCCAiur/IxVM/TheoremConsumer.lean) starts from the
+  [compiled kernel conclusion](../IxCCAiur/IxCCAiur/IxVMCertChain.lean)
+  and the caller's serialized claim and role table. A self-contained `Check`
+  for an ordinary key gives the exact collector and kernel calls. The
+  [typing derivation](../IxCK/Kernel/Model/StoreCompanions.lean) checks the
+  stored proof against its stored statement. The caller's theorem bytes
+  determine the type and proof slots for a singleton or a
+  [canonical member projection](../IxCCAiur/IxCCAiur/IxVM/CanonicalMember.lean).
+  Both results use IxCK's canonical decoder. For projections, the member
+  theorem derives the index bounds from the parsed block and projection.
+  The [wire refinement](../IxCCAiur/IxCCAiur/IxVM/WireLift.lean)
+  and the successful lookup identify the same Ixon declaration, including
+  its statement and proof fields. A byte mismatch at a committed address yields a
+  collision involving the run. The collector cannot override reference keys.
+  The context's axiom and binding policy still matters.
+
+IxCK and IxVM-C use the [same kernel lookup theorem](../IxCK/Kernel/Admission/TheoremAt.lean).
+It permits the host to retain the proof before annotation and the trie to
+retain it after annotation. Each path separately establishes its stronger
+storage rule. This common result concerns the statement **after decoding**.
+
+The [three-way theorems](../IxCCAiur/IxBackendAgreement.lean) compare a
+successful uniform call with IxVM-A's displayed two-run conclusion and
+IxVM-C's compiled conclusion. All three must cover the same ordinary theorem,
+with the same admitted binding, standard host prelude and compatible literal
+blobs. For a mutual block the comparison uses the selected projection and the
+host's copies of the sibling projections. A reference to another member uses
+its physical index even if the host installed the declarations in another order.
+
+The [role proof](../IxCCAiur/IxCCAiur/IxVM/RoleAgreement.lean) shows that
+the same binding bytes determine the same key for every address. The
+[statement and proof comparison](../IxCCAiur/IxBackendBinders.lean)
+covers all twelve expression forms. It preserves variable indices, binder
+domains and bodies, projection keys and field indices, constant keys and
+universe arguments. It follows each shared subterm back to the earlier
+entries available when the reader converted it.
+
+The host stores the proof it read. Both VMs store annotations of it.
+All three store annotations of the same statement. The
+[annotation theorem](../IxCK/Kernel/Verify/Rules/AnnotOf.lean) makes this
+precise. Inlining lets by capture-avoiding substitution and resetting binder
+metadata on the raw expression yields the stored expression with its binder
+metadata reset. For [application trees](../IxVM_A_Refinement/Endpoint/ApplicationReading.lean)
+whose leaves are sorts and references, the stored statements agree exactly.
+Each model interprets its own stored statement. The binder's
+`PropWhen` data affect the [interpretation of functions and dependent
+types](../IxCK/Kernel/Denotes.lean). Agreement after resetting this data
+is a syntactic result. It does not identify the denotations in different
+models or justify interpreting an unannotated binder as written.
+
+The comparison retains the claim, role-table and constant collision
+alternatives. A disagreement on a literal blob requires distinct bytes in
+the native view and the compiled run that both hash to the same address
+in the owner's reference table. The [named statement result](../IxCCAiur/IxBackendBinders/Compiler.lean)
+also requires the compiler transfer for the same theorem. It compares the
+renamed quotient statement with the checker results, leaving the reference
+reader's own proof rewrite separate.
+
+The [definition comparison](../IxCCAiur/IxBackendBinders/Dependencies.lean)
+uses one pair of VM environments for every common definition. It requires a
+canonical record in the accepted host stream, matching records in the native
+view and a definition lookup in each VM. A mutual member also requires the
+host's sibling projections. Its position is the physical index in the block.
+The two VMs may load different sets of dependencies. This result does not
+compare opaque bodies, inductive installation or reducibility hints.
+
+The [transitive result](../IxCCAiur/IxBackendBinders/Transitive.lean)
+starts at the selected theorem’s stored type. A path follows constant
+references and projection keys in stored types and definition bodies.
+It can also follow a recursor rule’s constructor key or a reference in
+its right-hand side. Proof bodies and opaque bodies are outside this walk.
+
+`Agreement.transitiveValues` uses the accepted uniform host run, the
+admitted table, the canonical theorem opening and agreement on blobs
+available to the host. It fixes one pair of VM environments for the
+entire walk. The [header comparison](../IxCCAiur/IxBackendBinders/Headers.lean)
+extends the common definition conditions to theorem and opaque records
+that pass the reader’s safety policy. Both VMs must store an entry of the
+expected kind. Mutual members require the physical slot and sibling
+projections. Compiler-trust opaques install no header. For the
+[standard axioms](../IxCCAiur/IxBackendBinders/AxiomHeaders.lean),
+the canonical singleton must have the `propext` or `Classical.choice`
+key and both VMs must store an axiom at that key.
+
+The native binding table supplies all 19 kernel basis declarations.
+For every reserved key present in both the host and compiled checker,
+the three stored declarations are exactly equal, including constructor
+data and recursor rules.
+
+For [user-defined families](../IxCCAiur/IxBackendBinders/Families.lean),
+a non-reserved, non-auxiliary key must have an inductive or constructor
+entry in both VMs. The compiled lookup supplies the physical owner.
+The accepted host stream must open that block, every member projection
+and every constructor projection. The native view must hold the same
+block in Lean’s logic and the corresponding inductive and constructor
+projections. The host proof accounts for motive reordering and the flat
+constructor array. The comparison covers types and universe parameters.
+If the initial annotation hides the former’s telescope, a separate case
+identifies the stored slot and the check after weak-head reduction.
+
+For any finite host path the VMs reach the same reading or a common
+prefix where the next key lacks coverage, requires a telescope recheck,
+or exposes a record or blob collision. User recursors still end the
+three-way walk. The [compiled checker’s result](../IxCCAiur/IxCCAiur/IxVM/FamilyReading.lean)
+separately traces them to the authenticated standalone or mutual recursor
+record and the conversion of each rule. The
+[expression result](../IxCCAiur/IxBackendBinders/RecursorReading.lean)
+uses a byte-valued compiled run, an admitted table, matching address keys,
+a self-hashed native view and authenticated compiled blobs. Opening the
+same recursor owner in an accepted host stream fixes the input record
+unless there is a record collision. Absent a blob collision, successful
+reads under the recursor’s own parameter order agree with the installed
+type and right-hand sides up to annotation. This leaves open whether
+every backend selected that owner, read each slot and installed the same
+rule metadata. Arbitrary user axioms remain outside the comparison.
+
+The VM results
+retain their respective proof-system, program and key hypotheses. A compressed
+proof also needs the link from its root to the selected claim and, for a
+partitioned check, agreement on the dependencies assumed by each shard.
+
+The host kernel's model-existence and no-`False` statements at `checkBytes`,
+`checkBytesWith` and `checkUniformWith` are also stated in a
 [specification module](../Tests/Ix/Kernel/StatementSpec.lean) that takes the
 entry as a parameter. The [statement lock](../Tests/Ix/Kernel/StatementLock.lean)
 proves each specification at the shipped entries from the shipped theorems,
 fences the specification's imports, and pins a digest of every definition
-the specification reaches, so a change to what these four statements say is a
+the specification reaches, so a change to what these six statements say is a
 change to a pinned output. The specification's imports still include the
 checker's term language (`Core`, `Env`, `Expr` and 19 more modules) and the
 level semantics of `Verify.Level`; the lock pins that list. No other theorem
@@ -117,15 +375,15 @@ here instead of repeating them.
 | Fixture (`Tests/Fixtures/…`) | Roots | Constants | Pin (`pinnedDigest`) | SHA-256 prefix | Write variable |
 |---|---:|---:|---|---|---|
 | `release-05-closure-manifest.txt` | 121 | 11,418 | `Ix/Cert/Security/ClosureManifest.lean` | `7fd737d8` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
-| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 60,519 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `2fdc48a6` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
-| `ixvm-c-closure-manifest.txt` | 55 | 43,756 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `4fcbfcf7` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
-| `pipeline-closure-manifest.txt` | 29 | 21,035 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `21f31dd3` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
-| `statement-closure-manifest.txt` | 652 | 19,419 | `Ix/Cert/StatementClosureManifest.lean` | `3a49dadb` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
-| `security-128-closure-manifest.txt` | 90 | 12,090 | `Ix/Cert/Security128ClosureManifest.lean` | `feff7933` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
+| `compiled-ixvm-e2e-closure-manifest.txt` | 483 | 62,519 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `009c14dc` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
+| `ixvm-c-closure-manifest.txt` | 90 | 45,314 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `105c14ee` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
+| `pipeline-closure-manifest.txt` | 29 | 20,992 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `21d4679b` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
+| `statement-closure-manifest.txt` | 652 | 19,376 | `Ix/Cert/StatementClosureManifest.lean` | `db06bd14` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
+| `security-128-closure-manifest.txt` | 90 | 12,096 | `Ix/Cert/Security128ClosureManifest.lean` | `d1984c32` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
 | `aiur-compression-closure-manifest.txt` | 46 | 9,493 | `Ix/Cert/AiurCompressionClosureManifest.lean` | `79c59fc2` | `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE` |
-| `compile-correct-closure-manifest.txt` | 1 | 11,388 | `Ix/Cert/ClosureManifest.lean` | `6dc154a5` | `IX_CERT_CLOSURE_MANIFEST_WRITE` |
-| `circuit-composed-closure-manifest.txt` | 1 | 9,112 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `f72ceeae` | `IXVM_CLOSURE_MANIFEST_WRITE` |
-| `check-bytes-closure-manifest.txt` | 4 | 7,148 | `IxCK/Kernel/Admission/ClosureManifest.lean` | `50df4b05` | `IXC_CLOSURE_MANIFEST_WRITE` |
+| `compile-correct-closure-manifest.txt` | 1 | 11,487 | `Ix/Cert/ClosureManifest.lean` | `e579c20b` | `IX_CERT_CLOSURE_MANIFEST_WRITE` |
+| `circuit-composed-closure-manifest.txt` | 1 | 9,069 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `53e8651a` | `IXVM_CLOSURE_MANIFEST_WRITE` |
+| `check-bytes-closure-manifest.txt` | 16 | 9,436 | `IxCK/Kernel/Admission/ClosureManifest.lean` | `ff7c32ea` | `IXC_CLOSURE_MANIFEST_WRITE` |
 
 To regenerate one, build its module with the write variable set to the
 fixture's path, for example
@@ -168,9 +426,9 @@ The following preconditions matter even for proofs that pass policy.
 
 | Route | Evidence checked or supplied | Remaining assumptions |
 |---|---|---|
-| Direct handwritten typing | Accepted check and matching binding claim with default literal support | The singleton refinement needs the specified axiom-free, assumption-free claim form. The two-run bound requires the same binding and hash agreement. Shards require a closed, ordered partition and `NoBlockAssumedRef`. |
-| Direct compiled typing | CI replays the per-chip compiler, package and key digests, fixed trace, eight-field root, depth and fuel checks. The consumer must pin those same artifacts. | The fused stream driver derives the binding simulation from `checkLinked`, the matching cutover and clock limits. The theorem still needs `hFrontDrv`, `hLinkDrv`, `hStrict`, `hBind` and `hRunTrans` for that same program. Standalone verification does not replay the compiler and translation evidence. The CLI reports `theorem: none`. |
-| Aggregate | The CLI checks the proof, public claim and pinned key. With a manifest it also checks coverage and the dependency graph. | Deterministic composition takes an `AcceptedAggrTree`. The extraction result needs a checked execution graph, local root and child knowledge, `hLeafWf`, `hBatchWf`, `hStep`, the allowed shape and batch restrictions, and the collision exclusions. The [local parent proof](../Ix/Cert/Aggr/Recursion.lean) recovers the selected controller and its checks from an observed execution with program, key and trace bounds. The CLI does not reconstruct that graph. In joint compiled bounds the witness tree `tW` and semantic context `ctxNL` occur inside the event. A bound on that event does not extract them. |
+| Direct handwritten typing | Accepted check and matching binding claim with default literal support | The singleton refinement needs the specified axiom-free, assumption-free claim form. The two-run bound uses the same binding, the pure claim digest and the program-to-key link. Shards require a closed, ordered partition and `NoBlockAssumedRef`. |
+| Direct compiled typing | The release gate must replay the per-chip compiler, package and key digests, fixed trace, eight-field root, depth and fuel checks on the same artifact. The consumer must pin those same artifacts. | The fused stream driver derives the binding simulation from `checkLinked`, the matching cutover and clock limits. The theorem still needs `hFrontDrv`, `hLinkDrv`, `hStrict`, `hBind` and `hRunTrans` for that same program. Standalone verification does not replay the compiler and translation evidence. The CLI reports `theorem: none`. |
+| Aggregate | The CLI checks the proof, public claim and pinned key. With a manifest it also checks coverage and the dependency graph. | Deterministic composition takes an `AcceptedAggrTree`. The extraction result needs a checked execution graph, local root and child knowledge, `hLeafWf`, `hBatchWf`, `hStep`, the allowed shape and batch restrictions, and the collision exclusions. The [local parent proof](../Ix/Cert/Aggr/Recursion.lean) recovers the selected controller and its checks from an observed execution with program, key and trace bounds. The CLI does not reconstruct that graph. The sharded bound needs a witness that the selected claims are leaves under the verified root and agreement between each assumed declaration and its owner. These obligations remain even under `ChildKnowledgeAfter`. |
 | Compact | Strict outer verification checks the selected public statement. For the 1-hop shrinker the outer key check runs at verify time against the fixed traces. For the 4-hop `lean-tiling2-v1` ladder the verifier compares the outer key and metadata with pinned digests. It does not evaluate the fixed-root and layout-link hypotheses of the outer theorem for those keys, and neither does CI. The six keys cannot yet be regenerated from committed inputs: the per-hop caps came from a sample root that is not recorded. | The proved statement is the bound on the one outer verifier: an accepted outer proof implies its outer circuit statement, up to the stated probability. Inner validity requires local extraction or explicit witnesses, the matching child keys, statement linkage and the applicable direct and aggregate assumptions above. Where the statement takes `LO : OuterLink`, the caller must connect the actual outer key to the modeled circuit. No multi-hop composition theorem has an instance at the pinned 4-hop keys: every hop constructor of the capstones requires a tiling2 link, the shipped first hop is a wide lowering with no tiling2 claim shape (`hop_pins[0]` of `tools/ep1-tiling2/outer-meta.json`), and no declaration constructs a tiling2 link structure for the later hops. |
 | Inner field and memo | Stage-1 pinning and key checks give field balance. The 133-bit per-round result requires the guarded shape, row, shard, fixed-trace and degree checks. | Integer memo counts use the demand-slot budget. Neither deployed compiled key passes the generic raw-message `balanceKeyOk` check. The separate unit-weight result also requires unit messages. |
 
@@ -233,9 +491,9 @@ So is a proof with no weak-head normal form that Lean never has to compare:
 the host head-normalises it before the proof-irrelevance test, as Lean's
 order does, and declines on the `whnfCore` budget (upstream's `omega_kloop`,
 the entry case `proof-irrelevance-unreduced`). IxVM-C's cores ([`CoreFast.lean`](../IxCK/Kernel/Checker/CoreFast.lean),
-[`CoreFinal.lean`](../IxCK/Kernel/Checker/CoreFinal.lean)) normalise a
-projection's structure fully, and a failed comparison of two proofs'
-propositions falls through to their later checks. Each is sound against the same rules, and no
+[`CoreFinal.lean`](../IxCK/Kernel/Checker/CoreFinal.lean)) also try
+the cheaper projection comparison first. A failed comparison of two proofs'
+propositions in these cores falls through to their later checks. Each is sound against the same rules, and no
 theorem relates their verdicts, so an input one accepts the other may decline
 on resources. The strategies differ in cost, not in the rules. Content
 addressing can also make the host decline what Lean accepts: two α-equivalent
@@ -284,34 +542,30 @@ the producer refuses a recursor that is not the one it generates, so the corresp
 (`rectype-defeq-native`, `selfref-rules-native`, `small-for-large`, `k-flag`,
 `minor-count`) never reach a verifier. The host refused each of them in the run at `71c04a35`.
 
-The [conformance battery](../Tests/Ix/Kernel/LeanConformance.lean) runs
-con-leche's end-to-end fixtures through Lean 4.34.1's kernel and, with `--ix`,
-through ix's compiler, the export's role binding and `ixck check`; the
-[pinned table](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv) records both
-verdicts and is report-only. Of the 19 fixtures the table records as accepted by
-`ixck` and rejected by Lean, 10 are cases of the Lean-divergence fixtures above. The
-other 9 are further cases, recorded as accepted by `ixck` (IxVM-C not run):
+The [conformance battery](../Tests/Ix/Kernel/LeanConformance.lean) compares
+con-leche's fixtures with Lean 4.34.1's kernel. Of 683 fixtures, 511 load.
+The `--ix` comparison enforces the [pinned results](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv)
+for those 511. It checks the fixture hashes, reference outcomes, compiler or
+checker stage, verdicts and diagnostic classes. Most successful checks cover
+the export's selected names and dependencies. A partial unbound check also
+counts as an accept in this comparison. Neither issues a whole-artifact receipt.
 
-- a constructor whose parameter's domain mentions the type being defined
-  (`uh_param_domain`);
-- a member of the block inside a container argument that the container does
-  not use, at other universe levels or unapplied
-  (`restrict_a28_m2prime_phantom`, `restrict_a29_m3_phantom_unapplied`);
-- a member under a projection in a container argument, unapplied or at
-  arguments the projection discards (`complete_m3_proj_unapplied`,
-  `complete_m3_proj_phantom`);
-- a nested occurrence applied to a non-parameter (`nested_nonuniform_param`);
-- a recursor rule of a nested auxiliary type that recurses on a β-redex
-  definitionally equal to a field (`corner_tshadow_aux_nonfield_bad`);
-- a declaration named like the auxiliary type Lean generates for a nested
-  block (`nested_aux_clash`), which Lean refuses as already declared;
-- a definitional equality where proof irrelevance fails and argument
-  congruence succeeds (`irrel_commit`). Lean's kernel stops at the failed
-  proof-irrelevance test, and so does the host. Run at `71c04a35` on the same
-  statement (`irrelCommit` in the
-  [installer-divergence fixture](../Tests/Ix/Kernel/InstallerDivergence.lean)), the host
-  refuses it and IxVM-C's first-order checker accepts it. The table records the host's
-  verdict from before its current proof-irrelevance rule.
+The `--check-pins` gate compares the two committed tables without running
+the checker. Both this gate and the live `--ix` run reject any undocumented
+acceptance of a Lean rejection, including during baseline regeneration.
+The three exceptions are tied to fixture hashes and Lean diagnostics.
+
+- `level_complete_equiv` and `level_complete_leq` exercise universe comparisons
+  that the complete comparison decides.
+- `nested_aux_clash` declares a name that collides with a generated nested
+  auxiliary in Lean. The content-addressed checker uses distinct keys.
+
+In `restrict_m2_defeq_levels` the compiler refuses a nonuniform reference
+before canonicalization. In `corner_tshadow_aux_nonfield_bad` the host rejects
+the stored recursor. The host also rejects `irrel_commit`. IxVM-C's first-order
+checker accepted the corresponding `irrelCommit` statement in the
+[installer-divergence fixture](../Tests/Ix/Kernel/InstallerDivergence.lean)
+at `71c04a35`. The conformance table does not measure either circuit.
 
 The same table records fixtures that Lean accepts and ix refuses. Some of these
 refusals are restrictions by design:
@@ -412,7 +666,30 @@ has a rule stored with K that is not under exactly one motive and one minor prem
 In the [auxiliary-K fixture](../Tests/Ix/Kernel/AuxRecK.lean), `T : Prop | mk : Foo T → T`
 nests `T` in the K-like `Foo`. With K at `T.rec_1`, a large eliminator would fire on a
 variable. Both kernels reject that equation and accept its control. The installed K bits are
-`Foo.rec` with K, `T.rec` and `T.rec_1` without. The fixture is run by hand and is not in CI.
+`Foo.rec` with K, `T.rec` and `T.rec_1` without. The fixture also checks the first-order
+checker over an installed environment and over the whole declaration chain. All four
+checks accept `auxIota` at a constructor and reject `auxK` at a variable. The fixture
+is run by hand outside CI.
+
+**A theorem as the major premise can block reduction in IxCK.** In the auxiliary-K fixture,
+Lean accepts `thmMajor` by unfolding `viaThm` to a constructor
+(`src/kernel/type_checker.cpp:555-562`, `src/kernel/declaration.h:466-468`).
+IxCK's `unfoldDefinition` keeps the theorem opaque. The installer entry and both
+first-order checks refuse the reflexivity proof.
+
+**IxVM-C rejects some constructor parameter domains that Lean accepts.**
+In the [parameter fixtures](../Tests/Ix/IxVM/ClaimSafety.lean), a constructor of
+`T : Type → Type` uses `(fun _ : Type → Type => Type) (fun x => T x)` as a
+parameter domain. Lean v4.34.1 checks the argument of `T` against the binder
+depth (`src/kernel/inductive.cpp:144–160,1248`). The inner lambda binds the
+required variable. Lean accepts both variants, with and without a field.
+The uniform installer requires the parameter domain to contain no occurrence
+of `T` (`nestUniformOk`, `nestUniformOkFO`), so both variants fail.
+
+The separate unit-like case needs two inhabitants of the family under
+declaration to be definitionally equal. Lean refuses the application while
+checking the constructor type (`src/kernel/inductive.cpp:469–476`). IxVM-C
+also rejects it. The IxVM-A fixture expects acceptance of all three cases.
 
 **The installer refuses an inductive block that arrives without its stored records.** Gate G1
 ([`BlockGateLean.lean`](../IxCK/Kernel/Inductives/BlockGateLean.lean)) ties the stored
@@ -475,9 +752,41 @@ Lean accepts:
 - *two equivalent member sorts* that `Level.isEquiv` does not decide alike for `Prop` (the
   check in `checkBlockAgree`). No fixture triggers it.
 
-On Mathlib's 6,128 inductive blocks, the installer accepted all of them, with no rejects or
-declines. This was measured at commit `cda414c1`, before the auxiliary-K check and the current
-rule check, and has not been re-measured since.
+The installer accepted all 6,128 Mathlib inductive blocks at both `cda414c1` and
+`c60eee81`. The latter includes the auxiliary-K check. This measurement
+covers block installation in a harness and predates the rule-key check. Host artifact receipts
+use `Admission.checkUniformWith` or `checkUniformTieredUsing`. The artifact layer
+checks level bounds and prelude pins. The logical fold pairs each declaration
+with its stored records, checks basis families against the basis, and runs the
+uniform installer for other inductives. The conditional entries report the
+user axioms they admit. Promotion to a strict receipt requires an empty list.
+The reader rejects a mutual block with no members, even when its wire encoding
+is canonical. Each member of a recursor-only record must resolve to a
+primary family entry. An unused reference slot by itself establishes no dependency
+on the referenced record. The receipt covers the checker’s reads and does not
+certify closure under every unused reference in a bundle.
+
+The certified part of `Ix.Typing.typeCheck` uses the tiered uniform entry.
+At compile time `checkSourceOccurrenceLevels` compares every constructor's
+references to its family with the declared universe parameters before universe
+normalization. A record alone cannot distinguish the original spelling
+`max u u` from `u`. The compiler rejects the former in a recursive occurrence
+where the declaration expects `u`, as Lean does in
+`src/kernel/inductive.cpp:124–164,1248`.
+
+The separate `Admission.checkBytes` and `checkBytesWith` APIs still use
+`Cached.checkDeclC`. IxVM-A still reads model advice. Its
+[reconstruction proof](../IxVM_A_Refinement/Endpoint/NativeReplay.lean)
+covers structural checks for fixed inputs. It does not remove the surrounding
+model-dependent checks. IxVM-C builds a [recursor index](../IxCCAiur/IxCCAiur/IxVM/RecursorIndex.lean)
+from ordinary constant records. The Lean and Rust witness builders send no
+channel 7 entries to IxVM-C. The [compiled readers](../IxCCAiur/IxCCAiur/ParamsEntrySound.lean)
+construct the reserved field as an empty list without reading channel 7.
+Any value of that field gives the same pure verifier verdict. IxVM-C decodes
+both owned and assumed projection definitions from their wire bodies.
+The role table determines the names of bound constants. The original
+addresses identify other input constants. These results
+do not establish full agreement with Lean.
 
 The host's budgets also decline what Lean accepts:
 - upstream's `omega_kloop`: `fuel exhausted: whnfCore loop`;
@@ -496,13 +805,19 @@ rule, and it does this at member and auxiliary recursors alike.
 
 - *Source mode* recognizes a wrapper by name and requires Lean's full consumption, so it
   accepts exactly Lean's recursor.
-- *The address modes* recognize a wrapper by one of three pinned content addresses (`outParam`
-  and `semiOutParam` share one). They accept each layer kept or consumed. This is wider than
-  Lean: content addressing cannot tell a wrapper from a constant with the same content.
-  `Lean.Order.FlatOrder` has `optParam`'s address, Lean keeps it, and the address modes accept
-  it kept and consumed. Either recursor has the same type up to δ-unfolding of the identity.
-- A consumption is decided only at a key stored as the identity of its arity. Otherwise the
-  installer declines.
+- *Address modes* look up the wrapper in the authenticated role table.
+  `outParam` and `semiOutParam` share role 108 because they have identical
+  content. A publication with both spellings must give them the same address.
+  `optParam` and `autoParam` use roles 109 and 110. The first role takes one
+  argument and the other two take two.
+- The checker only consumes a bound definition when its stored value returns
+  the first argument at the specified arity. An unbound identity cannot
+  authorize consumption. The type and rule bodies must agree on each
+  consumption depth.
+- Content addressing cannot distinguish constants with identical content.
+  `Lean.Order.FlatOrder` shares `optParam`'s address. Lean keeps the former,
+  while the address modes allow either keeping or consuming a bound layer.
+  In either case unfolding the identity yields the same type.
 
 Fixtures, in the installer cases and the [unit cases](../Tests/Ix/Kernel/LeanRecEq.lean):
 - refused, as Lean refuses them: `wrap/below_head`, `wrap/user_identity_consumed`,
@@ -534,36 +849,50 @@ later checks, which never equate them, so no fixture separates the two.
 `Std`, the first-order checker's kernel-call rows (one per distinct call of a counted
 function) are:
 - 339,226 with per-shape installer routes;
-- 441,572 with the single route in this tree (1.30×);
-- 390,377 with a rule check that opens every λ of each rule, which is not in this tree (1.15×).
+- 441,572 with the single route opening only the rule prefix (1.30×);
+- 390,377 with the current rule check opening every λ of each rule (1.15×).
 
 The sizes of term walks are not included.
 
-**Composing shards rests on an unproved hypothesis (open, in progress).** A shard checks its own
-constants and assumes constants that other shards own and install. The theorems that compose
-shards take as a hypothesis that every constant a shard assumes is coherent with the constant
-the owning shard installed: equal once theorem values and vacuous guards are erased
-(`CoherentAssumed`, [`PartitionCoherence.lean`](../IxCK/Kernel/Model/PartitionCoherence.lean)).
-No theorem proves it, and nothing checks it at run time.
+**What a sharded proof covers.** A shard checks its own constants and
+assumes constants installed by other shards. The composition theorem needs
+agreement with the owner after erasing theorem bodies and vacuous guards
+(`CoherentAssumed` in [PartitionCoherence](../IxCK/Kernel/Model/PartitionCoherence.lean)).
+The [frame replay](../IxCCAiur/IxCCAiur/IxVM/ShardFrames.lean) checks this
+agreement, including projection tables. The [manifest verifier](../IxCCAiur/IxCCAiur/IxVM/ShardManifest.lean)
+checks that the owned subjects cover the expected addresses.
 
-The circuit's builder for assumed inductive blocks does not produce the installer's records:
-- the capability records of mutual members;
-- projection tables;
-- recursor rule bits;
-- stored sorts.
+For a full replay, `verifyEnvironment` also checks the count against the
+entire constant map. It rejects exclusions. For each theorem it identifies
+the serialized proof that the owning shard checked. The common model may
+discard that proof body. The statement remains at the same key.
 
-Until this is closed, composition across shards is certified only under that hypothesis. The
-builder's K bit on a nested block's auxiliary recursor is being tested at circuit level; it has
-been read, not run.
+The ordinary `ix verify` command checks the public coverage when supplied
+with the environment. It does not run the frame replay. A bare aggregate
+does not supply these inputs, so coherence remains a premise on that route.
 
-**Pinned data that predates these changes and must be regenerated.**
-- The [conformance table](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv). It predates the
-  host's proof-irrelevance rule and the single installer route. Its `irrel_commit` row still
-  records an accept.
-- The same table's `block_no_rec` message ("no install route … no model"), which names
-  routes that no longer exist.
+The [builder comparison](../IxCCAiur/tests/AssumedDifferential.lean) found agreement
+under `canonCoherent` for all 269 constants built across two test closures. It also
+checked projection tables. The isolated builder refused standalone basis recursors
+when the test removed them from the trie. Seven `CheckEnv` claims with assumed
+dependencies passed. In particular, mutual and nested blocks reached through a
+projection or recursor can remain assumed, so the coherence hypothesis applies to
+them too.
 
-**IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
+The [auxiliary recursor cases](../Scripts/IxCCAiur/AssumedAuxRecK.lean) exercise both
+owned and assumed blocks through IxVM-C. Both paths reject `auxK` and accept
+`auxIota` with the constructor visible. These results cover the fixtures only.
+
+**Wrapper addresses across toolchains.** The encoding of `autoParam` refers
+to `Lean.Syntax`, which can change independently of the wrapper's behavior.
+For example, the `autoParam` address starts with `6d0b06e6` in Lean 4.34.1
+and `71ebe544` in Lean 4.35.0. The [wrapper fixtures](../Tests/Ix/Kernel/LeanRecEq.lean)
+recompute both addresses, admit a table for each, and check that the same
+wrapper can be consumed under either binding. These checks concern the
+annotation role alone. Literal support and trust anchors have separate
+binding policies.
+
+**IxVM-C has separate no-`False` statements for singletons and mutual definition members.**
 The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`
 ([compiled verifier semantics](../IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean)),
 says that the claimed constant is stored in the loaded environment and that
@@ -576,10 +905,17 @@ and value unconstrained. For members of inductive blocks,
 use, `verify_check_no_False_runHashed_anyAdvice`
 ([its statement](../IxCCAiur/IxCCAiur/IxVM/AxiomsTreeSemantics.lean)), takes
 `IsRefFalseConst`: the target is a single definition or axiom whose stored
-type is a reference to `False`. No theorem states the same for a member of a
-mutual block. The audit reports no input on which the stored and checked
-declarations of a block member differ, and it did not review the functions
-that convert stored blocks.
+type is a reference to `False`.
+
+For a mutual definition, the [member theorems](../IxCCAiur/IxCCAiur/IxVM/MutualMemberSemantics.lean)
+use `IsRefFalseMutMember`. Given the reference bytes and the other hypotheses,
+acceptance of a self-contained `Check` targeting the member projection or its
+block implies a collision in the claim, role table, projection or block bytes.
+The `CheckEnv` theorem requires the member or block address in every authenticated
+seed list for the root. The selected-theorem results in
+section 2 separately use the stronger typed origins and preserve the actual
+kernel call. The canonical member proof covers the full parsed index range. The pinned
+direct proof's singleton corollary still has its original scope.
 
 **Two bidirectional-claim results carry a hypothesis that nothing discharges (IX-62).**
 In [the bidirectional claim module](../IxCCAiur/IxCCAiur/BidirectionalClaim.lean),
@@ -601,10 +937,12 @@ count of a derivation.
 
 The handwritten two-run bound
 [`ixvm_two_run_soundness_displayed`](../Ix/Cert/IxVMBridge/Displayed.lean)
-uses `Ix.Claim.de_ser` on well-formed claims. It assumes
-`Ix.Cert.IxVMBridge.ClaimHashAgreement`, agreement between Rust and pure Lean
-BLAKE3 on those serializations, and retains the key checks, random-oracle
-model and collision alternative. `CircuitComposedLiftToConditionalAxioms`
+uses `Ix.Claim.de_ser` on well-formed claims. Both direct verifier paths
+[build the claim frame](../Ix/Cli/PureStarkVerifier.lean) with pure Lean
+BLAKE3. The bound retains the program-to-key link, key checks, random-oracle
+model and collision alternative. Host admission uses the Rust implementation
+of the separately stated admission hash. Its agreement with pure Lean
+remains a runtime assumption. `CircuitComposedLiftToConditionalAxioms`
 covers axiom-free claims only. For evaluation, see the
 [handwritten definitional equality theorem](../Ix/IxEval.lean).
 
@@ -651,7 +989,8 @@ ix verify "$PROOF"
 #      `ix verify` recomputes the expected root from your environment/manifest, refuses any mismatch,
 #      and prints how many constants are covered vs. excluded (constants that transitively use
 #      `sorryAx`, `Lean.ofReduceBool`, `trustCompiler`, or are unsafe/partial are excluded from
-#      the claimable set).
+#      the claimable set). Use --list-excluded to print their hashes or
+#      --require-all to reject an aggregate with any exclusions.
 #    (`ix check vm --ixe mymod.ixe MyModule.myTheorem` re-executes IxVM on the constant. It verifies no proof.)
 ```
 
@@ -663,7 +1002,12 @@ These notes explain selected assumptions from the [binder inventory](claim-binde
    `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`
    takes `L : IxVMLink` and conditions the probability bound on
    `ChildKnowledgeAfter` for the stated adversary class and loss `κ`.
-   The execution-specific bridge separately needs `ChildArgsDecode` and
+   For a sharded conclusion, the proof also requires evidence connecting
+   the requested root to its leaves and coherence of assumed constants
+   with their owners. The rooted fixed-key theorems require the root trace
+   and coverage of the corresponding tree up to collision. They still
+   require a closed, witnessed tree. The execution-specific bridge needs
+   `ChildArgsDecode` and
    `AggregateExecution`. The transparent and hiding `outerVerify` theorems
    bound one outer verifier. The single-final-proof crossing, for example
    `Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip`,

@@ -770,6 +770,74 @@ member-abstracted crest is derived, with the run's kinds and normal
 form, and the stage's other checks (`checkBlockPositivity_inv_gen`: the
 crest typed, the normal form's level parameters and fields' sorts,
 M2′). -/
+theorem checkBlockPositivityAt_derivM {env : (Env md)} (hwf : Ix.Kernel.EnvWF env)
+    {O : RulesOps md}
+    {eqLvl : Level → Level → CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    {p : BlockParts md} {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))}
+    {pos : Ix.Kernel.NestState md}
+    (hrun : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel O.ops env env.find? p cvTas ctorsAs = .ok (kinds, nfs, pos))
+    (hT0 : ∀ cvTa0, cvTas.head? = some cvTa0 → cvTa0.type.hasFvar = false)
+    (hcl : ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+      ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → cA.1.type.hasFvar = false)
+    (hAr : ∀ fvsP, Ix.Kernel.NestArityOk (p.nestCtx fvsP env.find?))
+    (hlpsC : ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+      ∀ cA ∈ cs, cA.1.levelParams = p.lps) :
+    ∃ cvTa0 fvsP rest holes, cvTas.head? = some cvTa0 ∧
+      openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest) ∧
+      nestHoles (p.nestCtx fvsP env.find?) = some holes ∧
+      (∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+        ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → ∃ crest ks ts,
+          Ix.Kernel.nestCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) fvsP holes
+            cA.1.type = some crest ∧
+          Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?)
+            (· ∈ pos.ctorNfs.toList) cA.2 crest ks ((nfs.getD c []).getD j default) ts ∧
+          (kinds.getD c []).getD j [] = ks ∧
+          (∃ ty, O.ops.inferType env
+            ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty) ∧
+          ((nfs.getD c []).getD j default).allLevelParamsDefined p.lps = true ∧
+          (∃ xq sorts, openPisAtFvars cA.2 ((nfs.getD c []).getD j default)
+              ((p.nestCtx fvsP env.find?).hiAt 0) = some xq ∧
+            Ix.Kernel.checkStructFieldSortsI O.ops env
+              (Level.isEquiv p.resSort .zero == some true) false p.resSort
+              ((p.nestCtx fvsP env.find?).hiAt 0) xq.1 [] cA.2 = .ok sorts) ∧
+          (∃ A, Ix.Kernel.nestCanonCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) p.nP
+              cA.1.type = some A ∧ A.nestOcc (p.nestCtx fvsP env.find?).names 0 0 = false)) ∧
+      Ix.Kernel.CtorsRecRoot O.ops env (p.nestCtx fvsP env.find?) holes
+        pos.ctorNfs.toList ctorsAs ∧
+      Ix.Kernel.DerivCache O.ops env (p.nestCtx fvsP env.find?) pos := by
+  obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, h⟩ :=
+    Ix.Kernel.checkBlockPositivityAt_deriv heq (fun _ _ _ hw hws => O.judged.whnf_wscoped hwf hw hws)
+      hrun
+  obtain ⟨cvTa0', fvsP', rest', holes', h1', h2', h3', hall⟩ :=
+    Ix.Kernel.checkBlockPositivityAt_inv_gen hrun hlpsC
+  rw [h1] at h1'
+  obtain rfl := Option.some.inj h1'
+  rw [h2] at h2'
+  obtain ⟨rfl, rfl⟩ : fvsP = fvsP' ∧ rest = rest' := by simpa using h2'
+  rw [h3] at h3'
+  obtain rfl := Option.some.inj h3'
+  have hpar : ∀ x ∈ fvsP, Expr.WScoped ((p.nestCtx fvsP env.find?).hiAt 0) x := by
+    intro x hx
+    obtain ⟨i, hi⟩ := List.getElem?_of_mem hx
+    have hw := (Ix.Kernel.openPisAtFvars_WScoped p.nP cvTa0.type 0 h2
+      (Expr.WScoped.of_not_hasFvar (hT0 _ h1))).1 x hx
+    obtain ⟨ty, rfl⟩ := Ix.Kernel.openPisAtFvars_index _ _ _ h2 i _ hi
+    have hilt : i < p.nP := by
+      rw [← Ix.Kernel.Verify.openPisAtFvars_length _ h2]; exact (List.getElem?_eq_some_iff.mp hi).1
+    simp only [Expr.WScoped] at hw ⊢
+    exact ⟨by simp only [NestCtx.hiAt, BlockParts.nestCtx]; omega, hw.2⟩
+  obtain ⟨hmem, hroot, hcache⟩ := h (fun n ci hf => (hwf ci (List.mem_of_find?_eq_some hf)).1)
+    (hAr fvsP) hpar hcl hlpsC
+  refine ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, fun c cs hc j cA hj => ?_, hroot, hcache⟩
+  obtain ⟨crest, ks, ts, hcr, hd, hks⟩ := hmem c cs hc j cA hj
+  obtain ⟨crest', tyN, hcr', hnf, hty, hlp, hsorts, hocc⟩ := hall c cs hc j cA hj
+  rw [hcr] at hcr'
+  obtain rfl := Option.some.inj hcr'
+  subst hnf
+  exact ⟨crest, ks, ts, hcr, hd, hks, hty, hlp, hsorts, hocc⟩
+
 theorem checkBlockPositivity_derivM {env : (Env md)} (hwf : Ix.Kernel.EnvWF env)
     {O : RulesOps md}
     {p : BlockParts md} {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -804,36 +872,8 @@ theorem checkBlockPositivity_derivM {env : (Env md)} (hwf : Ix.Kernel.EnvWF env)
               cA.1.type = some A ∧ A.nestOcc (p.nestCtx fvsP env.find?).names 0 0 = false)) ∧
       Ix.Kernel.CtorsRecRoot O.ops env (p.nestCtx fvsP env.find?) holes
         pos.ctorNfs.toList ctorsAs ∧
-      Ix.Kernel.DerivCache O.ops env (p.nestCtx fvsP env.find?) pos := by
-  obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, h⟩ :=
-    Ix.Kernel.checkBlockPositivity_deriv (fun _ _ _ hw hws => O.judged.whnf_wscoped hwf hw hws)
-      hrun
-  obtain ⟨cvTa0', fvsP', rest', holes', h1', h2', h3', hall⟩ :=
-    Ix.Kernel.checkBlockPositivity_inv_gen hrun hlpsC
-  rw [h1] at h1'
-  obtain rfl := Option.some.inj h1'
-  rw [h2] at h2'
-  obtain ⟨rfl, rfl⟩ : fvsP = fvsP' ∧ rest = rest' := by simpa using h2'
-  rw [h3] at h3'
-  obtain rfl := Option.some.inj h3'
-  have hpar : ∀ x ∈ fvsP, Expr.WScoped ((p.nestCtx fvsP env.find?).hiAt 0) x := by
-    intro x hx
-    obtain ⟨i, hi⟩ := List.getElem?_of_mem hx
-    have hw := (Ix.Kernel.openPisAtFvars_WScoped p.nP cvTa0.type 0 h2
-      (Expr.WScoped.of_not_hasFvar (hT0 _ h1))).1 x hx
-    obtain ⟨ty, rfl⟩ := Ix.Kernel.openPisAtFvars_index _ _ _ h2 i _ hi
-    have hilt : i < p.nP := by
-      rw [← Ix.Kernel.Verify.openPisAtFvars_length _ h2]; exact (List.getElem?_eq_some_iff.mp hi).1
-    simp only [Expr.WScoped] at hw ⊢
-    exact ⟨by simp only [NestCtx.hiAt, BlockParts.nestCtx]; omega, hw.2⟩
-  obtain ⟨hmem, hroot, hcache⟩ := h (fun n ci hf => (hwf ci (List.mem_of_find?_eq_some hf)).1)
-    (hAr fvsP) hpar hcl hlpsC
-  refine ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, fun c cs hc j cA hj => ?_, hroot, hcache⟩
-  obtain ⟨crest, ks, ts, hcr, hd, hks⟩ := hmem c cs hc j cA hj
-  obtain ⟨crest', tyN, hcr', hnf, hty, hlp, hsorts, hocc⟩ := hall c cs hc j cA hj
-  rw [hcr] at hcr'
-  obtain rfl := Option.some.inj hcr'
-  subst hnf
-  exact ⟨crest, ks, ts, hcr, hd, hks, hty, hlp, hsorts, hocc⟩
+      Ix.Kernel.DerivCache O.ops env (p.nestCtx fvsP env.find?) pos :=
+  checkBlockPositivityAt_derivM hwf Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hrun) hT0 hcl hAr hlpsC
 
 end Ix.Kernel.Model

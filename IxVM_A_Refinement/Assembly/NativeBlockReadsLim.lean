@@ -548,16 +548,12 @@ end Member
 
 /-! ## The former checked at the prefix -/
 
-/-- **The former of a native block, checked at the prefix.** From the walked check of member `0`
-of the block at `B` under the walk's role context at the limit `lim`: the canonical annotation `ty'`
-of the reading `ty₀` of the former's type is checked against the prefix environment
-(`ConstantValCheckJ`, at the prefix's keying, where the former's own address does not resolve), and
-it is typed there as a sort. The inputs about the prefix are the invariant, the references the
-block uses stored, the former's key fresh and free. -/
-theorem formerChecked_of_member_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+/-- **The former of a native block, checked at the prefix using only scoped core facts.** -/
+theorem formerChecked_of_member_lim_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (ht : t.check = .ok ()) {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant}
     {ind : Ixon.Inductive} {lim : Option Nat} {env : Ix.Kernel.Env .anon}
-    (hst : StepStore calls t E₀ E) (hinv : Decl.PrefixInv.{u} E t lim env)
+    (hst : StepStore calls t E₀ E)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     (hblock : recordOf E B = some cb) (hmuts : cb.info = .muts #[.indc ind])
     (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
@@ -694,12 +690,46 @@ theorem formerChecked_of_member_lim {calls : List (Call F)} {t : Ix.Kernel.RoleT
       (cv := ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty₀⟩)
       (cv' := ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩)
       ⟨rfl, rfl, hannT⟩ (hvP.mono prelude.initialExtended) hty_lbb hfv hfresh hfree.1
-      (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) hinv.store.store
+      (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) hcore.1.store
       (Decl.PosSortLift.of_range rfl) prelude.scopeRun prelude.scope_to_sort
       (hrc_m.toRCRep.mono (prelude.initialExtended.trans prelude.scope_to_sort))
-      (prelude.typesRep κP (fun _ => default)) hinv.scopedCoreFacts.1 hinv.loads hgS
+      (prelude.typesRep κP (fun _ => default)) hcore.1 hcore.2 hgS
       prelude.sortRun
   rw [Decl.posOf_range] at inferred
   exact ⟨ty', hcT, hannT, checked, sty, u, inferred, reduced⟩
+
+/-- **The former of a native block, checked at the prefix.** From the walked check of member `0`
+of the block at `B` under the walk's role context at the limit `lim`: the canonical annotation `ty'`
+of the reading `ty₀` of the former's type is checked against the prefix environment
+(`ConstantValCheckJ`, at the prefix's keying, where the former's own address does not resolve), and
+it is typed there as a sort. The inputs about the prefix are the invariant, the references the
+block uses stored, the former's key fresh and free. -/
+theorem formerChecked_of_member_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    (ht : t.check = .ok ()) {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant}
+    {ind : Ixon.Inductive} {lim : Option Nat} {env : Ix.Kernel.Env .anon}
+    (hst : StepStore calls t E₀ E) (hinv : Decl.PrefixInv.{u} E t lim env)
+    (hblock : recordOf E B = some cb) (hmuts : cb.info = .muts #[.indc ind])
+    (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    {ty₀ : Ix.Kernel.Expr .anon}
+    (hty : (exprReader t (fun x => E.blobs.get? x) cb id
+      (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀)
+    (hty_lbb : ty₀.looseBVarsBounded 0 = true)
+    (hty_def : ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true)
+    (hfv : ty₀.hasFvar = false)
+    (hstored : Decl.UsedRefsStored t env cb)
+    (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
+    (hfree : Decl.KeyFree (Core.keyOf t (Core.iprjAddr B 0))) :
+    ∃ ty' : Ix.Kernel.Expr .anon,
+      LoadedReads.canonAnn cb (List.range ind.lvls.toNat)
+        ((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList 0 : Nat) : F) ind.typ ty₀ =
+        some ty' ∧ Annotates ty' ty₀ ∧
+      Ix.Kernel.Semantics.ConstantValCheckJ Ix.Kernel.Model.rulesJ env
+        ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty₀⟩
+        ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ ∧
+      ∃ sty u, Ix.Kernel.Rules.Infer env .full 0 ty' sty ∧
+        Ix.Kernel.Rules.Red env 0 sty (.sort u) :=
+  formerChecked_of_member_lim_core ht hst hinv.scopedCoreFacts hblock hmuts hproj hchk hty
+    hty_lbb hty_def hfv hstored hfresh hfree
 
 end IxVM.Refinement.Typing

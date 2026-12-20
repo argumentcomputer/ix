@@ -85,13 +85,13 @@
       "protocol": "stdin",
       "closure": {
         "path": "resource.ixe",
-        "sha256": "38d954c0985f4829a4385c44d30feee8697f290f1592852203f15bd8063e006d",
-        "bytes": 2636026
+        "sha256": "2556a9d43eff199ae9dfada4c31d85d0dc995f81cc42b44a7c94e5e77407dbff",
+        "bytes": 2636125
       },
-      "named_env_sha256": "9671e891c9bf8e9ad693bb24dbefcc74eb75872dc99131ea36d99442f0c5e721",
+      "named_env_sha256": "139af8475a3df3f7538ad61208880b8df2afe55f1880d509c04d4ac167fbcf3d",
       "census": {
         "path": "resource.census.json",
-        "sha256": "666fbaea78680b5b4a88fa05f2d3ef5096bb262e3c69e65c2d1edbf1a03c940b"
+        "sha256": "a9e5d9e920cb42b05944531e8995bbc87c905c633cc8b2d0d78e53754a9032ce"
       },
       "roots": [
         {

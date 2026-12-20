@@ -57,7 +57,7 @@ def uniformArgs (offset : Nat) (i : Nat) : List (Expr md) → Bool
 /-- Is the member occurrence `T.{us} args` at depth `offset` uniform (IC:153-155)? -/
 def uniformAt (lvls : List Level) (nP offset : Nat) (us : List Level)
     (args : List (Expr md)) : Bool :=
-  args.length == nP && decide (nP ≤ offset) && decide (us = lvls) && uniformArgs offset 0 args
+  args.length == nP && decide (nP ≤ offset) && us == lvls && uniformArgs offset 0 args
 
 /-- The walk of `check_uniform_ind_occs` over one term at binder depth `offset`. -/
 def uniformGo (names : List (Key md)) (lvls : List Level) (nP : Nat) :

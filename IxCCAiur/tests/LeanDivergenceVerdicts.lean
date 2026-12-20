@@ -1,9 +1,10 @@
+import IxCK.Kernel.Cached.UniformFold
 import Ix.IxVM.ClaimHarness
 import Ix.LeanExport
 import Ix.IndFlags
 import Ix.CanonM
 import Ix.SemanticContract
-import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.WitnessParams
 import Tests.Ix.Kernel.LeanDivergence
 
 /-! # The over-acceptance fixtures through the producer, `ixck` and native IxVM-C
@@ -20,7 +21,7 @@ environment without checking, and reports, next to Lean's pinned verdict:
   its exit code (`0` accepted, `3` rejected, `6` declined, `8` unsupported; `docs/cli.md`);
 * IxVM-C: `IxCCAiur.IxVM.verify`, run natively on the channels of the `Check` claim the
   producer builds for each subject (`buildClaimWitness`, converted to `VerifyParams` as in
-  `ParamsOfEnv.lean`), with IxCK's reference fold on the declarations the verifier prepares
+  `ParamsOfEnv.lean`), with IxCK's uniform fold on the declarations and stored records the verifier prepares
   for a self-contained claim.
 
 It is report-only: it prints what it finds and never fails on a verdict. An over-acceptance
@@ -33,6 +34,7 @@ building `ixck` and the fixture module:
 
 ```
 lake build ixck Tests.Ix.Kernel.LeanDivergence
+lake -d IxCCAiur build IxCCAiur.IxVM.WitnessParams
 B=.lake/packages/Blake3/.lake/build/lib
 lake -d IxCCAiur env lean --load-dynlib=$B/libBlake3_Blake3.so \
   --load-dynlib=$B/libBlake3_Blake3Rust.so IxCCAiur/tests/LeanDivergenceVerdicts.lean
@@ -60,28 +62,9 @@ def oneLine (s : String) (n : Nat := 200) : String := ((s.replace "\n" " ").take
 
 /-! ## The claim's channels, as in `ParamsOfEnv.lean` -/
 
-def bytesOfGs (xs : Array Aiur.G) : ByteList := byteListOfNatList (xs.toList.map (·.val.toNat))
-def wordsOfKey (key : Array Aiur.G) : DigestWords := digestWordsOfByteList (bytesOfGs key)
+open IxCCAiur.IxVM.WitnessParams
 
-def channelEntries (io : Aiur.IOBuffer) (ch : Nat) : List (Array Aiur.G × Array Aiur.G) :=
-  let arena := io.data.getD (.ofNat ch) #[]
-  io.map.fold (init := []) fun acc (c, key) info =>
-    if c.val.toNat == ch then (key, arena.extract info.idx (info.idx + info.len)) :: acc else acc
-
-def paramsOfWitness (w : _root_.IxVM.ClaimHarness.ClaimWitness) : VerifyParams × List Nat :=
-  let io := w.inputIOBuffer
-  let blobCh (ch : Nat) := (channelEntries io ch).map fun (k, v) => (wordsOfKey k, bytesOfGs v)
-  ({ claim := ((channelEntries io 0).head?.map fun (_, v) => bytesOfGs v).getD .nil
-     trees := blobCh 1, consts := blobCh 2
-     hints := (channelEntries io 3).map fun (k, v) => (wordsOfKey k, (v.getD 0 (.ofNat 0)).val.toNat)
-     blobs := blobCh 4, roles := blobCh 6, advice := blobCh 7 },
-   w.input.toList.map (·.val.toNat))
-
-def runVerify (p : VerifyParams) (d : List Nat) : Nat :=
-  IxCCAiur.IxVM.verify p (d.getD 0 0) (d.getD 1 0) (d.getD 2 0) (d.getD 3 0)
-    (d.getD 4 0) (d.getD 5 0) (d.getD 6 0) (d.getD 7 0)
-
-/-- IxCK's reference fold on the declarations the verifier prepares for a self-contained
+/-- IxCK's uniform fold on the declarations and stored records the verifier prepares for a self-contained
 claim. -/
 def referenceFold (p : VerifyParams) (d : List Nat) : String := Id.run do
   let s := p.index
@@ -92,7 +75,7 @@ def referenceFold (p : VerifyParams) (d : List Nat) : String := Id.run do
   | none => return "prepare: none"
   | some (.compositional ..) => return "compositional"
   | some (.selfContained _ _ _ ds ev _) =>
-    match Ix.Kernel.Cached.checkDecls .verified ev (ds.map (·.1)).toArray with
+    match Ix.Kernel.Cached.checkDeclsStored .verified .strict ev ds.toArray with
     | .ok _ => return "fold ok"
     | .error (e, i) => return s!"fold rejects decl {i}/{ds.length}: {oneLine (toString e) 160}"
 
@@ -165,7 +148,7 @@ def hostVerdict (ixon : Ixon.Env) (id : String) : IO String := do
 def vmVerdict (ixon : Ixon.Env) (n : Lean.Name) : IO String := do
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv ixon false)
   let a ← _root_.IxVM.ClaimHarness.lookupAddr ixon n
-  match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .headsOnly) with
+  match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .recordsOnly) with
   | .error e => return s!"no witness: {oneLine e}"
   | .ok w =>
     let (p, d) := paramsOfWitness w
@@ -184,7 +167,7 @@ def runFixture (env : Lean.Environment) (fx : Fixture) : IO Unit := do
   let some cs := cs | return
   let env' ← insertConsts env cs
   let t0 ← IO.monoMsNow
-  let ixon ← try pure (Except.ok (← _root_.IxVM.ClaimHarness.loadSharedIxonEnv fx.subjects env'))
+  let ixon ← try pure (Except.ok (← _root_.IxVM.ClaimHarness.loadSharedIxonEnv fx.subjects env' .recordsOnly))
     catch e => pure (Except.error (toString e))
   let t1 ← IO.monoMsNow
   match ixon with

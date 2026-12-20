@@ -1,4 +1,5 @@
 import IxVM_A_Refinement.Decl.NativeFront
+import IxCK.Kernel.Model.Inductives.NativeCover
 
 /-! # Scoped core facts at the native former stage
 
@@ -100,6 +101,45 @@ theorem coreEnvFacts_consNativeCapsAt {c : Ctx} {cv : ConstantVal .anon}
     CoreEnvFacts { c with env := ⟨.indInfo cv (Ix.Kernel.nativeCapsAt p isRec) :: c.env.consts⟩ } :=
   coreEnvFacts_consInd facts fresh keyShape
     (storeInv_consNativeCapsAt facts.store fresh typeShape telescope)
+
+/-- `StoreInv` preservation when staging `nativeBlockCapsAt` (whose 8 capability/reduction fields
+agree definitionally with `nativeCapsAt`). -/
+theorem storeInv_consNativeBlockCapsAt {env : Ix.Kernel.Env .anon} {cv : ConstantVal .anon}
+    {p : Ix.Kernel.InductiveShape .anon} {isRec : Bool}
+    {bs : List (KExpr × Ix.Kernel.BinderMeta)} {body : KExpr}
+    (hS : Ix.Kernel.Open.StoreInv env) (hfresh : env.find? cv.name = none)
+    (hty : cv.type.hasFvar = false ∧ cv.type.allLevelParamsDefined cv.levelParams = true ∧
+      cv.type.constsResolve env = true ∧ cv.type.looseBVarsBounded 0 = true)
+    (htele : cv.type.stripPis (p.nP + p.nIdx) = some (bs, body)) :
+    Ix.Kernel.Open.StoreInv
+      ⟨.indInfo cv (Ix.Kernel.Model.nativeBlockCapsAt p isRec) :: env.consts⟩ := by
+  obtain ⟨pre, mid, _, hpre, _⟩ := stripPis_split p.nP p.nIdx htele
+  have harity : (cv.type.stripPis p.nP).isSome = true := by rw [hpre]; rfl
+  apply storeInv_consIndCaps hS hfresh hty
+  all_goals
+    cases hctors : p.ctors with
+    | nil => simp [Ix.Kernel.Model.nativeBlockCapsAt, Ix.Kernel.nativeCapsAt, hctors]
+    | cons ctor rest =>
+      cases rest with
+      | nil =>
+        simpa only [Ix.Kernel.Model.nativeBlockCapsAt, Ix.Kernel.nativeCapsAt, hctors] using
+          fun _ => harity
+      | cons next rest =>
+        simp [Ix.Kernel.Model.nativeBlockCapsAt, Ix.Kernel.nativeCapsAt, hctors]
+
+/-- Preserve base scoped-core environment facts when staging `nativeBlockCapsAt`. -/
+theorem coreEnvFacts_consNativeBlockCapsAt {c : Ctx} {cv : ConstantVal .anon}
+    {p : Ix.Kernel.InductiveShape .anon} {isRec : Bool}
+    {binders : List (KExpr × Ix.Kernel.BinderMeta)} {body : KExpr}
+    (facts : CoreEnvFacts c) (fresh : c.env.find? cv.name = none)
+    (keyShape : cv.name.isProjFnShape = false)
+    (typeShape : cv.type.hasFvar = false ∧ cv.type.allLevelParamsDefined cv.levelParams = true ∧
+      cv.type.constsResolve c.env = true ∧ cv.type.looseBVarsBounded 0 = true)
+    (telescope : cv.type.stripPis (p.nP + p.nIdx) = some (binders, body)) :
+    CoreEnvFacts
+      { c with env := ⟨.indInfo cv (Ix.Kernel.Model.nativeBlockCapsAt p isRec) :: c.env.consts⟩ } :=
+  coreEnvFacts_consInd facts fresh keyShape
+    (storeInv_consNativeBlockCapsAt facts.store fresh typeShape telescope)
 
 /-- Indexed native families have no eta or unit-like capability, so a checked declared
 former can be staged even when its type is an alias rather than a raw telescope. -/

@@ -1,5 +1,5 @@
 import Ix.IxVM.ClaimHarness
-import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.WitnessParams
 
 /-! # Assumed basis blocks through the shipped IxVM-C verifier
 
@@ -9,7 +9,7 @@ a record of its own, pinned where it is loaded.
 
 This file checks, for the compiled prelude blocks:
 - each theorem below, as a `CheckEnv` claim owning the theorem and assuming the rest
-  (`buildShardCheckEnvWitness`, recursor heads only), is accepted by `IxCCAiur.IxVM.verify`;
+  (`buildShardCheckEnvWitness`, ordinary recursor records), is accepted by `IxCCAiur.IxVM.verify`;
 - every basis block the verifier loads is recognised by `isCanonicalBasisMutsBlock`;
 - the same block with one constructor altered (its field count raised by one; its type replaced
   by the former's type) is refused, and a constructor added to a block without constructors is
@@ -18,6 +18,7 @@ This file checks, for the compiled prelude blocks:
 Run from the repository root:
 
 ```
+lake -d IxCCAiur build IxCCAiur.IxVM.WitnessParams
 B=.lake/packages/Blake3/.lake/build/lib
 lake -d IxCCAiur env lean --load-dynlib=$B/libBlake3_Blake3.so \
   --load-dynlib=$B/libBlake3_Blake3Rust.so IxCCAiur/tests/AssumedBasisBlocks.lean
@@ -40,26 +41,7 @@ theorem allBasis : ((∀ n : Nat, n = n) ∧ (PUnit.unit : PUnit.{1}) = PUnit.un
 
 open IxCCAiur.IxVM IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire IxCCAiur.IxVM.ClaimVerify Ix.Kernel
 
-def bytesOfGs (xs : Array Aiur.G) : ByteList := byteListOfNatList (xs.toList.map (·.val.toNat))
-def wordsOfKey (key : Array Aiur.G) : DigestWords := digestWordsOfByteList (bytesOfGs key)
-
-def channelEntries (io : Aiur.IOBuffer) (ch : Nat) : List (Array Aiur.G × Array Aiur.G) :=
-  let arena := io.data.getD (.ofNat ch) #[]
-  io.map.fold (init := []) fun acc (c, key) info =>
-    if c.val.toNat == ch then (key, arena.extract info.idx (info.idx + info.len)) :: acc else acc
-
-def paramsOfWitness (w : _root_.IxVM.ClaimHarness.ClaimWitness) : VerifyParams × List Nat :=
-  let io := w.inputIOBuffer
-  let blobCh (ch : Nat) := (channelEntries io ch).map fun (k, v) => (wordsOfKey k, bytesOfGs v)
-  ({ claim := ((channelEntries io 0).head?.map fun (_, v) => bytesOfGs v).getD .nil
-     trees := blobCh 1, consts := blobCh 2
-     hints := (channelEntries io 3).map fun (k, v) => (wordsOfKey k, (v.getD 0 (.ofNat 0)).val.toNat)
-     blobs := blobCh 4, roles := blobCh 6, advice := blobCh 7 },
-   w.input.toList.map (·.val.toNat))
-
-def runVerify (p : VerifyParams) (d : List Nat) : Nat :=
-  IxCCAiur.IxVM.verify p (d.getD 0 0) (d.getD 1 0) (d.getD 2 0) (d.getD 3 0)
-    (d.getD 4 0) (d.getD 5 0) (d.getD 6 0) (d.getD 7 0)
+open IxCCAiur.IxVM.WitnessParams
 
 /-- `ms` with the constructor at position `j` of its first former replaced by `f` of it. -/
 def alterCtor (ms : List WMutConst) (j : Nat) (f : WInd → WCtor → WCtor) : List WMutConst :=
@@ -82,13 +64,13 @@ def kindStr : BasisKind → String
 
 def run (leanEnv : Lean.Environment) : IO (List String) := do
   let names := #[``natRefl, ``punitRefl, ``emptyElim, ``falseElim, ``allBasis]
-  let ixon ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv names leanEnv
+  let ixon ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv names leanEnv .recordsOnly
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv ixon false)
   let mut out : List String := []
   let mut ok := true
   for n in names do
     let a ← _root_.IxVM.ClaimHarness.lookupAddr ixon n
-    let v ← match _root_.IxVM.ClaimHarness.buildShardCheckEnvWitness ixon #[a] (form := .headsOnly) with
+    let v ← match _root_.IxVM.ClaimHarness.buildShardCheckEnvWitness ixon #[a] (form := .recordsOnly) with
       | .error e => pure s!"producer error: {e}"
       | .ok (_, w) =>
         let (p, d) := paramsOfWitness w
@@ -96,7 +78,7 @@ def run (leanEnv : Lean.Environment) : IO (List String) := do
     if v != "accept" then ok := false
     out := out ++ [s!"CheckEnv {n} (theorem owned, rest assumed): {v}"]
   let a ← _root_.IxVM.ClaimHarness.lookupAddr ixon ``allBasis
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .headsOnly))
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .recordsOnly))
   let (p, d) := paramsOfWitness w
   let st := p.index
   let some cb := st.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0, d.getD 4 0,

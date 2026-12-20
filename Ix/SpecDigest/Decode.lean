@@ -184,6 +184,7 @@ def getSpec : Ixon.GetM (Spec .anon) := do
   | 4 =>
     let n ← getNat; let type ← getExpr
     return .eqns n type (← getList getEquation)
+  | 5 => return .wrapper (← getNat)
   | b => throw s!"spec bytes: specification tag {b}"
 
 /-- Role `i`'s row: its index must be `i`. -/

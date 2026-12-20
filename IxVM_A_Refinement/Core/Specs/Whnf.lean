@@ -252,7 +252,8 @@ licensed `Certs` is all `never` skips, which the proof reads off the stored type
 def red_proj : SpecFn := fun c args h r h' calls =>
   ∀ rc sa fidx scrut types, args = [rc, sa, fidx, scrut, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types → ∀ (s : Bytes.Address) (i : F) S,
-      RepAddr h s sa → fidx = .field i → c.κ (ixAddr s) ≠ unresolvedKey → c.tm d Γ h S scrut →
+      RepAddr h s sa → fidx = .field i → c.κ (ixAddr s) ≠ unresolvedKey →
+      ProjPermitted c.κ (ixAddr s) → c.tm d Γ h S scrut →
       ∀ x, r = .tuple [.field 1, x] →
         ∃ E, c.tm d Γ h' E x ∧ Red c.env d (.proj (c.κ (ixAddr s)) (ZMod.val i) S) E
 
@@ -751,6 +752,7 @@ def whnf_struct_core_proj : SpecFn := fun c args h r h' calls =>
     CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
       ∀ (s : Bytes.Address) (i : F) S As, RepAddr h s sa → fidx = .field i →
+        ProjPermitted c.κ (ixAddr s) →
         c.tm d Γ h S inner → c.tm d Γ h (.proj (c.κ (ixAddr s)) (ZMod.val i) S) orig →
         c.tml d Γ h As sp →
         ∃ E', c.tm d Γ h' E' r ∧

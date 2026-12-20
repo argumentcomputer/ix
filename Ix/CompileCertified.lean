@@ -61,6 +61,27 @@ abbrev ModeChecker := Ixon.Env → Except String String
 def noModeChecker : ModeChecker := fun _ =>
   .error "annotated source is refused: this compile runs no mode checker"
 
+/-- Lean checks every occurrence of a family member at the declared levels
+before reduction (v4.34.1 `src/kernel/inductive.cpp:124–164,1248`). The
+canonical Ixon universe table identifies e.g. `max u u` and `u`. The original
+spelling survives only in optional metadata, outside the record commitment. -/
+def checkSourceOccurrenceLevels (constants : List (Lean.Name × Lean.ConstantInfo)) :
+    Except String Unit := do
+  let mut families : Std.HashMap Lean.Name (List Lean.Name) := {}
+  let mut constructors := #[]
+  for (_, ci) in constants do
+    match ci with
+    | .inductInfo ind => families := families.insert ind.name ind.all
+    | .ctorInfo ctor => constructors := constructors.push ctor
+    | _ => pure ()
+  for ctor in constructors do
+    let members := families[ctor.induct]?.getD [ctor.induct]
+    let params := ctor.levelParams.map Lean.Level.param
+    if (ctor.type.find? fun
+        | .const name levels => members.contains name && levels != params
+        | _ => false).isSome then
+      throw s!"invalid occurrence of datatype in {ctor.name}: expected the universe levels of the mutual declaration"
+
 /-- The selected constants, prepared: unchanged when none has a contract
 registration or contract metadata, otherwise resolved, decorated and checked.
 The flag says whether the prepared list carries semantic contracts. -/
@@ -113,15 +134,12 @@ def unboundPublishedRole (ixe : Ixon.Env)
     Ix.Cert.roleTableBound.foldl (fun m (r, a) => if m.contains r then m else m.insert r a) {}
   let hasMismatch := match existing? with
     | some existing =>
-      Ix.Kernel.Role.all.any fun r =>
-        match existing[r.leanName]? with
-        | some addr => bound[r]? != some addr
-        | none => false
+      Ix.RoleBinding.hasRoleMismatch existing (bound[·]?)
     | none => true
   if !hasMismatch then none
   else
     (Ix.Compile.Parallel.map 32 (fun (n, named) =>
-      match Ix.Kernel.Role.ofLeanName? (Ix.LeanIngress.ingressName n) with
+      match Ix.RoleBinding.publicationRole? (Ix.LeanIngress.ingressName n) with
       | some r =>
         if bound[r]? == some named.addr then none else some (n, r, named.addr)
       | none => none) ixe.named.toArray).findSome? id
@@ -193,6 +211,7 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
     (installExtra : List (Lean.Name × Lean.ConstantInfo) := []) :
     IO (Except String CertifiedOut) := do
   let t0 ← IO.monoMsNow
+  if let .error e := checkSourceOccurrenceLevels prepared then return .error e
   let env ← IO.lazyPure fun _ => canonInput prepared.toArray workers
   let inputs := env.consts.size
   unless inputs == prepared.length do

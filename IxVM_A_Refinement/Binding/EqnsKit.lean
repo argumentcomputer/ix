@@ -81,7 +81,7 @@ def eqnsStmtExact (e : Ix.Kernel.Equation .anon) : KExpr :=
 when validating equation role `r`. -/
 abbrev eqnsAnchorsOf : Role → List Role := RoleVal.eqnsAnchorsOf
 
-/-! ## Validated shapes accumulated by `Shapes` across groups `46..76` -/
+/-! ## Validated shapes accumulated by `Shapes` across groups `46..79` -/
 
 /-- A role constant is stored in `env`, not a projection table, with its specified universe
 parameter count and type definitionally equal to its exact rendered specification type. -/
@@ -112,7 +112,7 @@ theorem EqnValid.weaken {env env' : Ix.Kernel.Env .anon} (hext : Ix.Kernel.EnvEx
   · exact Or.inl ⟨hu, DefEq.weaken hext hde⟩
   · exact Or.inr ⟨kThm, cv, val, hext.find hf, hlv, DefEq.weaken hext hde⟩
 
-/-- The validated equation and walked-anchor facts of a role `r` in groups `46..76`. -/
+/-- The validated equation and walked-anchor facts of a role `r` in groups `46..79`. -/
 def EqnsRoleShape (env : Ix.Kernel.Env .anon) (r : Role) : Prop :=
   (RoleVal.roleSpecKindNat r = 5 →
     RoleExactTy env r ∧
@@ -127,63 +127,6 @@ theorem EqnsRoleShape.weaken {env env' : Ix.Kernel.Env .anon} (hext : Ix.Kernel.
     ⟨hty.weaken hext, fun ar har => (hanc ar har).weaken hext,
       fun e he => (heqns e he).weaken hext⟩,
    fun h1 haw => (h.2 h1 haw).weaken hext⟩
-
-/-! ## Grade weakening (`Infer .full → Infer .io`) -/
-
-mutual
-
-private theorem red_toIO_aux {env : Ix.Kernel.Env .anon} :
-    ∀ {d : Nat} {e e' : KExpr}, Red env d e e' → True
-  | _, _, _, _ => trivial
-
-private theorem defEq_toIO_aux {env : Ix.Kernel.Env .anon} :
-    ∀ {d : Nat} {a b : KExpr}, DefEq env d a b → True
-  | _, _, _, _ => trivial
-
-private theorem infer_toIO_aux {env : Ix.Kernel.Env .anon} :
-    ∀ {g : Grade} {d : Nat} {e t : KExpr}, Infer env g d e t → Infer env .io d e t
-  | _, _, _, _, .sort => .sort
-  | _, _, _, _, .fvar hlt => .fvar hlt
-  | _, _, _, _, .const hf hnt hlen => .const hf hnt hlen
-  | _, _, _, _, .natLit hn => .natLit hn
-  | _, _, _, _, .strLit hs => .strLit hs
-  | _, _, _, _, .forallE hs hru hbs hrv hz =>
-    .forallE (infer_toIO_aux hs) hru (infer_toIO_aux hbs) hrv hz
-  | _, _, _, _, .lam _ _ hbt hpw hbtt hrt hz =>
-    .lam (s := .sort .zero) (u := .zero) (fun h => nomatch h) (fun h => nomatch h)
-      (infer_toIO_aux hbt) hpw hbtt hrt hz
-  | _, _, _, _, .lamPW _ _ hbt hnone htspw =>
-    .lamPW (s := .sort .zero) (u := .zero) (fun h => nomatch h) (fun h => nomatch h)
-      (infer_toIO_aux hbt) hnone htspw
-  | _, _, _, _, .app hf hrf ha hde => .app (infer_toIO_aux hf) hrf (infer_toIO_aux ha) hde
-  | _, _, _, _, .appSkip hf hrf hnev => .appSkip (infer_toIO_aux hf) hrf hnev
-  | _, _, _, _, .proj hpe hrp hfn hfp hlen hus hfs =>
-    .proj (infer_toIO_aux hpe) hrp hfn hfp hlen hus hfs
-
-private theorem certs_toIO_aux {env : Ix.Kernel.Env .anon} :
-    ∀ {d : Nat} {lic : Bool} {T : KExpr} {as : List KExpr}, Ix.Kernel.Rules.Certs env d lic T as → True
-  | _, _, _, _, _ => trivial
-
-private theorem defEqList_toIO_aux {env : Ix.Kernel.Env .anon} :
-    ∀ {d : Nat} {as bs : List KExpr}, Ix.Kernel.Rules.DefEqList env d as bs → True
-  | _, _, _, _ => trivial
-
-private theorem etaProjCerts_toIO_aux {env : Ix.Kernel.Env .anon} :
-    ∀ {d : Nat} {T : Core.KKey} {us : List KLevel} {targs : List KExpr} {b : KExpr}
-      {lps : List Ix.Kernel.LevelParam} {is : List Nat},
-      Ix.Kernel.Rules.EtaProjCerts env d T us targs b lps is → True
-  | _, _, _, _, _, _, _, _ => trivial
-
-private theorem piRed_toIO_aux {env : Ix.Kernel.Env .anon} :
-    ∀ {d : Nat} {e e' : KExpr}, PiRed env d e e' → True
-  | _, _, _, _ => trivial
-
-end
-
-/-- Every full-grade inference is also an io-grade inference. -/
-theorem _root_.Ix.Kernel.Rules.Infer.toIO {env : Ix.Kernel.Env .anon} {d : Nat} {e t : KExpr}
-    (h : Infer env .full d e t) : Infer env .io d e t :=
-  infer_toIO_aux h
 
 /-! ## Closed expressions -/
 
@@ -459,7 +402,7 @@ def ClosedAt.ofCast {env : Ix.Kernel.Env .anon} (hsc : Ix.Kernel.StoreClosed env
         (by simpa [Ix.Kernel.Expr.instantiate1] using (Infer.fvar (env := env) (g := .full) (d := 1) (idx := 0) (ty := B) (by omega)))
         (fun _ hp => by simp [Ix.Kernel.Expr.lamPw] at hp)
         (fun _ => by
-          have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.infer.toIO
+          have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.infer.toIOGrade
           simpa [Ix.Kernel.Expr.renFV_of_not_hasFvar hB.closed.1] using hlift)
         (fun _ => by
           have hlift := Red.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.redSort
@@ -469,7 +412,7 @@ def ClosedAt.ofCast {env : Ix.Kernel.Env .anon} (hsc : Ix.Kernel.StoreClosed env
     have h1 := Infer.app hidLamInfer .refl hInf hAB
     rwa [instantiate1_eq_self B hB.closed.2] at h1
   · obtain ⟨A, hInf, hAB⟩ := hExists
-    exact Red.beta hInf.toIO hAB
+    exact Red.beta hInf.toIOGrade hAB
 
 /-- **Identity-lambda cast**: convert `ClosedAt env a A` to `ClosedAt env a B` along
 `DefEq env 0 A B`, for any closed well-sorted type `B`. -/
@@ -483,7 +426,7 @@ def ClosedAt.cast {env : Ix.Kernel.Env .anon} (hsc : Ix.Kernel.StoreClosed env)
       (by simpa [Ix.Kernel.Expr.instantiate1] using (Infer.fvar (env := env) (g := .full) (d := 1) (idx := 0) (ty := B) (by omega)))
       (fun _ hp => by simp [Ix.Kernel.Expr.lamPw] at hp)
       (fun _ => by
-        have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.infer.toIO
+        have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.infer.toIOGrade
         simpa [Ix.Kernel.Expr.renFV_of_not_hasFvar hB.closed.1] using hlift)
       (fun _ => by
         have hlift := Red.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.redSort
@@ -495,7 +438,7 @@ def ClosedAt.cast {env : Ix.Kernel.Env .anon} (hsc : Ix.Kernel.StoreClosed env)
     rwa [instantiate1_eq_self B hB.closed.2] at h1
   have hAppRed : Red env 0 (.app idLam h.witness) a := by
     have hb : Red env 0 (.app idLam h.witness) h.witness :=
-      Red.beta h.wInfer.toIO hAB
+      Red.beta h.wInfer.toIOGrade hAB
     exact .trans hb h.wRed
   have hidClosed : TermClosed idLam := by
     exact ⟨by simp [idLam, Ix.Kernel.Expr.hasFvar, hB.closed.1],
@@ -958,7 +901,7 @@ theorem defEq_of_eqProof_de {env : Ix.Kernel.Env .anon} (hsc : Ix.Kernel.StoreCl
 
 /-! ## Base environment kit (`Nat`, `Bool`, `Eq`) -/
 
-/-- The base environment facts available at group 76 (and any later environment):
+/-- The base environment facts available at group 79 (and any later environment):
 store closure/WF, pinned `Eq` and `Nat` basis constants, `Bool` shapes, `Nat` literal support,
 and all binary `Nat` operations stored. -/
 structure BaseKit (env : Ix.Kernel.Env .anon) : Prop where
@@ -2013,7 +1956,7 @@ theorem OpenAt.lam_abs_inner {env : Ix.Kernel.Env .anon} {d : Nat} {Γ : Nat →
     .lam (fun _ => hDom.wInfer) (fun _ => hDom.wRed)
       (by rw [hround]; exact hBody.wInfer)
       (fun _ hp => by rw [hNoLam'] at hp; cases hp)
-      (fun _ => hT.toIO) (fun _ => hTred) (fun _ => hmb)
+      (fun _ => hT.toIOGrade) (fun _ => hTred) (fun _ => hmb)
   have hpi : PiRed env d (.lam domW (bodyW.abstract1 d) { pw := pw })
       (.lam dom (bodyRaw.abstract1 d) { pw := pw }) :=
     .lam hAbsWs hDom.wPiRed
@@ -2076,7 +2019,7 @@ theorem OpenAt.lam_abs_inner_id {env : Ix.Kernel.Env .anon} {d : Nat} {Γ : Nat 
     .lam (fun _ => hDom.wInfer) (fun _ => hDom.wRed)
       (by rw [hround]; exact hBody.wInfer)
       (fun _ hp => by rw [hNoLam'] at hp; cases hp)
-      (fun _ => hT.toIO) (fun _ => hTred) (fun _ => hmb)
+      (fun _ => hT.toIOGrade) (fun _ => hTred) (fun _ => hmb)
   have hpi : PiRed env d (.lam domW (bodyW.abstract1 d) { pw := pw })
       (.lam dom (bodyE.abstract1 d) { pw := pw }) :=
     .lam hAbsWs hDom.wPiRed (by rw [hround, hroundE]; exact hBody.wPiRed)

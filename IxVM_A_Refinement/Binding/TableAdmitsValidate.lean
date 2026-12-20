@@ -14,7 +14,7 @@ import IxVM_A_Refinement.Binding.TableAdmitsLoad
   `op_evidence_is_proof` answers 0; `validate_eqns_equations`: definitional only where
   `eqns_conditional` answers 0);
 * the tables of `op_equation_count`, `op_evidence_is_proof`, `eqns_equation_count`,
-  `eqns_conditional` agree with `Role.spec`'s `evidenceAllowed` (decided over the 108 roles).
+  `eqns_conditional` agree with `Role.spec`'s `evidenceAllowed` (decided over the 111 roles).
 -/
 
 set_option maxHeartbeats 8000000
@@ -87,10 +87,10 @@ theorem group_admit_raw {g : Nat} (hg : g < 4294967296) {x_tbl r : SourceValue F
     ro hro).mono (ext_m45.trans ext_gr)
 
 theorem admit_all_groups_raw :
-    ∀ (n k : Nat), k + n = 77 →
+    ∀ (n k : Nat), k + n = 80 →
       ∀ {x_tbl r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
         ObsFn W "KernelRoles::admit_all_groups" [x_tbl, .field ((k : Nat) : F)] h r h' calls →
-        ∀ g, k ≤ g → g < 77 → ∀ ro ∈ RoleVal.groupRoles g, ValidateRoleRaw h x_tbl ro := by
+        ∀ g, k ≤ g → g < 80 → ∀ ro ∈ RoleVal.groupRoles g, ValidateRoleRaw h x_tbl ro := by
   intro n
   induction n with
   | zero =>
@@ -102,7 +102,7 @@ theorem admit_all_groups_raw :
     | n0 m2 y11 cs22 ev24 op17 he31 he32 hc33 =>
       obtain ⟨rfl, -, -⟩ := Obs.«KernelRoleSpec::group_count».obs ev24
       obtain ⟨x, hx1, hx2⟩ := RolesAux.evalBinOp_sub_eq_zero_inv op17
-      have e : ((k : Nat) : F) = ((77 : Nat) : F) := by
+      have e : ((k : Nat) : F) = ((80 : Nat) : F) := by
         rw [Nat.cast_ofNat]
         exact (Value.field.inj hx1).trans (Value.field.inj hx2).symm
       have := Claim.natCast_inj_of_lt_u32 (by omega) (by omega) e
@@ -145,7 +145,7 @@ theorem op_evidence_is_proof_val {ro : Ix.Kernel.Role} {r : SourceValue F} {h h'
 def condKeys : List Nat := [4162, 4736, 4737, 5249, 5250, 6400, 6401, 6402, 6403, 6404]
 
 set_option maxRecDepth 100000 in
-theorem kind_lt (ro : Ix.Kernel.Role) : RoleVal.roleSpecKindNat ro < 6 := by
+theorem kind_lt (ro : Ix.Kernel.Role) : RoleVal.roleSpecKindNat ro < 7 := by
   cases ro <;> decide
 
 set_option maxRecDepth 100000 in
@@ -400,7 +400,7 @@ theorem validate_role_evidence {t : Ix.Kernel.RoleTable} {ro : Ix.Kernel.Role}
     EvidenceOk t ro := by
   let c₀ : Ctx := { E := default, env := default, t := t, lim := none }
   have hk25 := kind_of_equations he
-  have hkind : ∀ {c : Nat}, c < 6 →
+  have hkind : ∀ {c : Nat}, c < 7 →
       (Value.field (c : F) : SourceValue F) = .field (RoleVal.roleSpecKindNat ro : F) →
       RoleVal.roleSpecKindNat ro = c := fun hc hh =>
     (Claim.natCast_inj_of_lt_u32 (by omega) (by have := kind_lt ro; omega)
@@ -418,6 +418,10 @@ theorem validate_role_evidence {t : Ix.Kernel.RoleTable} {ro : Ix.Kernel.Role}
   | n3 v1 m2 cs12 v31 m32 p39 cs45 _ _ _ _ _ _ _ _ _ ev14 ev47 ld41 _ _ _ ev124 _ hc323 =>
     obtain ⟨hsk_f, _⟩ := RoleVal.role_spec_kind_spec ev124
     have := hkind (c := 3) (by decide) (by simpa using hsk_f)
+    omega
+  | n6 v1 m2 cs12 v31 m32 p39 cs45 _ _ _ _ _ _ _ _ _ ev14 ev47 ld41 _ _ _ ev124 _ hc_wrap =>
+    obtain ⟨hsk_f, _⟩ := RoleVal.role_spec_kind_spec ev124
+    have := hkind (c := 6) (by decide) (by simpa using hsk_f)
     omega
   | n4 v1 m2 cs12 v31 m32 p39 cs45 _ _ _ _ _ _ _ _ _ ev14 ev47 ld41 _ _ _ ev124 _ hc367 =>
     obtain ⟨hsk_f, _⟩ := RoleVal.role_spec_kind_spec ev124
@@ -550,8 +554,8 @@ theorem validate_role_evidence {t : Ix.Kernel.RoleTable} {ro : Ix.Kernel.Role}
 theorem validationsCheckEvidence : ValidationsCheckEvidence := by
   intro t x_tbl v r h₁ h₂ h' cs₂ cs₃ htrep hend hsz hallb ev_bound ev_admit
   have hraw : ∀ ro, ValidateRoleRaw h₂ x_tbl ro := fun ro =>
-    admit_all_groups_raw 77 0 rfl (by rw [Nat.cast_zero]; exact ev_admit) _ (Nat.zero_le _)
-      (RoleVal.groupOf_lt_77 ro) ro (RoleVal.mem_groupRoles_groupOf ro)
+    admit_all_groups_raw 80 0 rfl (by rw [Nat.cast_zero]; exact ev_admit) _ (Nat.zero_le _)
+      (RoleVal.groupOf_lt_80 ro) ro (RoleVal.mem_groupRoles_groupOf ro)
   have hok : ∀ ro, RoleVal.roleHasEquations ro = true → EvidenceOk t ro := by
     intro ro hro
     obtain ⟨rc, r', h, h'', cs, ext, ev⟩ := hraw ro

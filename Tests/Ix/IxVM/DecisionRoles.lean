@@ -77,8 +77,8 @@ def run (env : Lean.Environment) : IO UInt32 := do
     IO.println s!"[ixvm-decision-roles] the binding {if bound.contains r then "binds" else "does not bind"} \
       {repr r}"
   let target ← lookupAddr artifact leaf
-  let code ← Tests.Ix.IxVM.runCases "ixvm-decision-roles" #[fun _ => do
-    let (_, witness) ← buildShardCheckEnvWitness artifact #[target]
+  let code ← Tests.Ix.IxVM.runCases "ixvm-decision-roles" #[fun form => do
+    let (_, witness) ← buildShardCheckEnvWitness artifact #[target] (form := form)
     return { label := s!"shard CheckEnv of {leaf} under its compiled binding",
              accept := true, witness }]
   return if failures == 0 && code == 0 then 0 else 1

@@ -1,7 +1,6 @@
 module
 
 public import IxCK.Kernel.Verify.Inductives.PosDeriv
-public import IxCK.Kernel.Model.JudgeRules
 
 public section
 
@@ -18,8 +17,7 @@ public section
   consumer reads a constructor's entry off the derivation it already holds
   (`posD_frame_entry`), and never compares two derivations.
 * `PosD.map`: a derivation moves along maps of the three judgements it
-  reads and of the record; a run-level derivation becomes a rules-level
-  one with its record intact (`posD_to_rulesJ`).
+  reads and of the record.
 -/
 
 namespace Ix.Kernel
@@ -216,16 +214,5 @@ theorem posD_frame_entry {prog : List (NestHole md)} {us : List Level} {ds : Lis
     exact posD_ctors_entry hwalk x hx crest hcr
 
 end Rec
-
-/-- A derivation at the rules tier whose record is the run's table, from a
-derivation at any package that maps into the rules tier. -/
-theorem posD_to_rulesJ {J : Judgements md} {env : Env md} {ctx : NestCtx md}
-    {tbl : List (NestCtorNf md)}
-    (hw : ∀ {d e w}, J.whnf env d e w → Rules.Red env d e w)
-    (hi : ∀ {d e t}, J.infer env d e t → Rules.Infer env .full d e t)
-    (hs : ∀ {d t u}, J.sort env d t u → (Model.rulesJ (md := md)).sort env d t u)
-    {j : PosJ md} {ts : List (PosTree md)} (h : PosD J env ctx (· ∈ tbl) j ts) :
-    PosD (Model.rulesJ (md := md)) env ctx (· ∈ tbl) j ts :=
-  PosD.map hw hi hs (fun _ hx => hx) h
 
 end Ix.Kernel

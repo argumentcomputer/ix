@@ -1,18 +1,28 @@
 import Lean
 import IxCK.Kernel.CheckDecl
+import IxCK.Kernel.Cached.UniformBlock
+import IxCK.Kernel.Checker.BlockFast
+import IxCK.Kernel.Checker.FinalCheck
 
 /-! # K at a nested block's auxiliary recursor
 
 Lean's kernel gives a recursor K only when its block has exactly one inductive type after the
-nested-to-mutual translation (`init_K_target`), so every recursor of a nested block has
+nested-to-mutual translation (`init_K_target`, `src/kernel/inductive.cpp:594`). Every recursor of a nested block has
 `k = false`, its auxiliary recursors included. Here `Foo (α : Prop) : Prop | mk : Foo α` is
 K-like on its own, and the block `T : Prop | mk : Foo T → T` nests `T` in it: `T.rec_1` (major
 premise `Foo T`) is not K.
 
-The fixture judges one equation twice: by Lean v4.34.1's kernel (`addDecl` of the theorem),
-and by IxCK's installer entry (`checkDeclU`) on the same theorem, over an environment where
-`MyAcc`, `Foo` and `T` are installed by `checkDeclU` from Lean's own constants. With
-`h : Foo T` a variable, K at `T.rec_1` would turn the major premise
+Each verdict tuple compares four checks of the same reflexivity proof, in order.
+
+1. Lean v4.34.1's kernel checks the theorem with `addDecl`.
+2. IxCK's `checkDeclU` checks it after installing `MyAcc`, `Foo`, `T`, `L` and `U` from Lean's
+   constants.
+3. IxVM-C's first-order checker `checkDeclsTrieFinalFrom` checks the annotated theorem in
+   the same environment.
+4. The first-order checker checks the blocks and theorem together, starting from the
+   blocks' dependencies and using the constants planned by `checkBlockFO`.
+
+With `h : Foo T` a variable, K at `T.rec_1` would turn the major premise
 `T.rec_1 _ _ c1 (MyAcc.intro n k) h` into the minor premise `MyAcc.intro n k`, and the
 large-eliminating `MyAcc.rec` would then fire:
 
@@ -21,14 +31,30 @@ MyAcc.rec (motive := fun _ _ => Nat) F n (T.rec_1 (fun _ => MyAcc n) (fun _ => M
     (MyAcc.intro n k) h) = F n k (fun m hm => MyAcc.rec F m (k m hm))
 ```
 
-Both kernels reject it. The control, with the constructor application as the major premise,
-is accepted by both. The installed rules' K bits are reported too: `Foo.rec`'s rule has K,
-`T.rec`'s and `T.rec_1`'s do not.
+All four reject it. The controls are accepted by all four:
+
+* `ctorIota`: `MyAcc.rec` at a constructor application;
+* `auxIota`: ι of the auxiliary recursor `T.rec_1` at the constructor `@Foo.mk T` of its outside
+  major (a `.nested` rule with no fields and one pinned parameter);
+* `listNil`, `listCons`, `uMk`: the same through a container that is not K-like,
+  `L (α : Type) : Type | nil | cons : α → L α → L α`, with the nested block
+  `U : Type | mk : L U → U`: `U.rec_1` at `L.nil` and at `L.cons x xs` (a `.nested` rule with
+  fields), and `U.rec` at `U.mk xs`.
+
+The installed rules' K bits are reported too: `Foo.rec`'s rule has K, `T.rec`'s and `T.rec_1`'s
+do not.
+
+The fixture reads each equation from an axiom's type to preserve the original major premise.
+In a definition body, Lean's `abstractNestedProofs` can replace `T.rec_1 … Foo.mk` with a
+theorem application. Lean v4.34.1 unfolds theorems (`is_delta` in
+`src/kernel/type_checker.cpp:555-562` and `constant_info::has_value` in
+`src/kernel/declaration.h:466-468`). IxCK's `unfoldDefinition` keeps them opaque.
+The `thmMajor` case isolates this difference with a theorem as the major premise.
 
 Run from the repository root (`#guard_msgs` fails the elaboration on a different verdict):
 
 ```
-lake -d IxCK env lean Tests/Ix/Kernel/AuxRecK.lean
+lake env lean -DwarningAsError=true Tests/Ix/Kernel/AuxRecK.lean
 ```
 -/
 
@@ -43,11 +69,51 @@ inductive T : Prop
 inductive MyAcc : Nat → Prop
   | intro (n : Nat) : (∀ m, m < n → MyAcc m) → MyAcc n
 
+inductive L (α : Type) : Type
+  | nil : L α
+  | cons : α → L α → L α
+
+inductive U : Type
+  | mk : L U → U
+
 /-- The equation K at `T.rec_1` would prove by `rfl`. -/
 axiom auxK : ∀ (F : (n : Nat) → (∀ m, m < n → MyAcc m) → ((m : Nat) → m < n → Nat) → Nat)
     (n : Nat) (k : ∀ m, m < n → MyAcc m) (h : Foo T) (c1 : ∀ _ : Foo T, MyAcc n → MyAcc n),
     @MyAcc.rec (fun _ _ => Nat) F n
         (@T.rec_1 (fun _ => MyAcc n) (fun _ => MyAcc n) c1 (MyAcc.intro n k) h) =
+      F n k (fun m hm => @MyAcc.rec (fun _ _ => Nat) F m (k m hm))
+
+/-- ι at the auxiliary recursor: `T.rec_1` at the constructor of its major's container. -/
+axiom auxIota : ∀ (F : (n : Nat) → (∀ m, m < n → MyAcc m) → ((m : Nat) → m < n → Nat) → Nat)
+    (n : Nat) (k : ∀ m, m < n → MyAcc m) (c1 : ∀ _ : Foo T, MyAcc n → MyAcc n),
+    @MyAcc.rec (fun _ _ => Nat) F n
+        (@T.rec_1 (fun _ => MyAcc n) (fun _ => MyAcc n) c1 (MyAcc.intro n k) Foo.mk) =
+      F n k (fun m hm => @MyAcc.rec (fun _ _ => Nat) F m (k m hm))
+
+/-- ι at the auxiliary recursor of a container that is not K-like: the constructor without
+fields. -/
+axiom listNil : @U.rec_1 (fun _ => Nat) (fun _ => Nat) (fun _ ih => ih) Nat.zero
+    (fun _ _ _ _ => Nat.succ Nat.zero) L.nil = Nat.zero
+
+/-- The same at the constructor with fields. -/
+axiom listCons : ∀ (x : U) (xs : L U),
+  @U.rec_1 (fun _ => Nat) (fun _ => Nat) (fun _ ih => ih) Nat.zero
+    (fun _ _ _ _ => Nat.succ Nat.zero) (L.cons x xs) = Nat.succ Nat.zero
+
+/-- ι at the member's recursor, whose rule calls the auxiliary recursor. -/
+axiom uMk : ∀ (xs : L U),
+  @U.rec (fun _ => Nat) (fun _ => Nat) (fun _ ih => Nat.succ ih) Nat.zero
+      (fun _ _ _ _ => Nat.zero) (U.mk xs) =
+    Nat.succ (@U.rec_1 (fun _ => Nat) (fun _ => Nat) (fun _ ih => Nat.succ ih) Nat.zero
+      (fun _ _ _ _ => Nat.zero) xs)
+
+/-- A proof of `MyAcc n` stored as a theorem. -/
+theorem viaThm (n : Nat) (k : ∀ m, m < n → MyAcc m) : MyAcc n := (fun x : MyAcc n => x) (MyAcc.intro n k)
+
+/-- `MyAcc.rec` at a theorem application: Lean unfolds the theorem, IxCK does not. -/
+axiom thmMajor : ∀ (F : (n : Nat) → (∀ m, m < n → MyAcc m) → ((m : Nat) → m < n → Nat) → Nat)
+    (n : Nat) (k : ∀ m, m < n → MyAcc m),
+    @MyAcc.rec (fun _ _ => Nat) F n (viaThm n k) =
       F n k (fun m hm => @MyAcc.rec (fun _ _ => Nat) F m (k m hm))
 
 /-- The control: `MyAcc.rec` at a constructor application. -/
@@ -241,7 +307,7 @@ def verdict : Except (Ix.Kernel.CheckError .source) α → String
   | .error e => s!"refuse: {(Ix.Kernel.CheckError.render toString e).take 120}"
 
 /-- The blocks, in dependency order. -/
-def blocks : List Name := [``MyAcc, ``Foo, ``T]
+def blocks : List Name := [``MyAcc, ``Foo, ``T, ``L, ``U]
 
 def blockConstNames (lenv : Environment) : List Name :=
   blocks.flatMap fun n => match lenv.find? n with
@@ -250,8 +316,8 @@ def blockConstNames (lenv : Environment) : List Name :=
         (List.range 8).map fun i => (n ++ `rec).appendIndexAfter (i + 1)
     | _ => []
 
-/-- The environment the blocks reach, then the three blocks installed by `checkDeclU`. -/
-def installed (lenv : Environment) : Except String (Ix.Kernel.Env .source) := do
+/-- The environment the blocks reach, annotated: types, then definition values. -/
+def baseEnv (lenv : Environment) : Ix.Kernel.Env .source :=
   let own := blockConstNames lenv
   let seeds := own.flatMap (fun n => (lenv.find? n).map deps |>.getD []) ++
     [``Eq, ``Eq.refl, ``Nat, ``Nat.zero, ``Nat.succ]
@@ -263,14 +329,57 @@ def installed (lenv : Environment) : Except String (Ix.Kernel.Env .source) := do
     | .indInfo cv caps => .indInfo (annCV raw cv) caps
     | .ctorInfo cv nP nF => .ctorInfo (annCV raw cv) nP nF
     | ci => ci⟩
-  let base : Ix.Kernel.Env .source := ⟨typed.consts.map fun
+  ⟨typed.consts.map fun
     | .defnInfo cv v h => .defnInfo cv (ann typed v) h
     | ci => ci⟩
-  blocks.foldlM (init := base) fun env n => do
-    let some (d, recs) := kBlock lenv env n | throw s!"{n}: no block"
-    match Ix.Kernel.checkDeclU .verified (Ix.Kernel.pureOps .verified) [] env d (some recs) with
+
+/-- The theorems over the blocks, declared after them. -/
+def extras : List Name := [``viaThm]
+
+/-- An extra theorem as declared. -/
+def extraVal (lenv : Environment) (n : Name) : Except String (Ix.Kernel.ConstantVal .source × KE) :=
+  match lenv.find? n with
+  | some (.thmInfo v) => .ok (kCVOf v.toConstantVal, toK v.levelParams v.value)
+  | _ => .error s!"{n}: not a theorem"
+
+/-- The environment the blocks reach, then the blocks and the extra theorems installed by
+`checkDeclU`. -/
+def installed (lenv : Environment) : Except String (Ix.Kernel.Env .source) := do
+  let env ← blocksInstalled lenv
+  extras.foldlM (init := env) fun env n => do
+    let (cv, v) ← extraVal lenv n
+    match Ix.Kernel.checkDeclU .verified (Ix.Kernel.pureOps .verified) [] env (.thmDecl cv v) none with
     | .ok env' => pure env'
     | .error e => throw s!"{n}: {verdict (.error e : Except _ Unit)}"
+where
+  blocksInstalled (lenv : Environment) : Except String (Ix.Kernel.Env .source) :=
+    blocks.foldlM (init := baseEnv lenv) fun env n => do
+      let some (d, recs) := kBlock lenv env n | throw s!"{n}: no block"
+      match Ix.Kernel.checkDeclU .verified (Ix.Kernel.pureOps .verified) [] env d (some recs) with
+      | .ok env' => pure env'
+      | .error e => throw s!"{n}: {verdict (.error e : Except _ Unit)}"
+
+/-- The constructor fields of `L` require a nontrivial universe comparison.
+A budget refusal must carry the configured bound. -/
+def fieldBudgetVerdict (budget : Nat) : Lean.MetaM String := do
+  let env ← Lean.getEnv
+  let base := baseEnv env
+  let some (.indDecl block nP, records) := kBlock env base ``L | return "missing"
+  let fe := Ix.Kernel.mkFEnv base
+  let s : Ix.Kernel.Cached.CState .source := { core := { levelBudget := budget } }
+  return verdict (Ix.Kernel.Cached.checkIndDeclUFC .verified fe block nP (some records) s)
+
+/-- info: "refuse: internal error: level comparison exceeded budget (0)" -/
+#guard_msgs in
+#eval fieldBudgetVerdict 0
+
+/-- info: "refuse: internal error: level comparison exceeded budget (1)" -/
+#guard_msgs in
+#eval fieldBudgetVerdict 1
+
+/-- info: "accept" -/
+#guard_msgs in
+#eval fieldBudgetVerdict Ix.Kernel.Level.defaultLevelBudget
 
 /-- The installed rules' K bits of a recursor. -/
 def ruleKs (env : Ix.Kernel.Env .source) (r : Name) : Option (List Bool) :=
@@ -285,9 +394,47 @@ def rflProof (ty : Expr) : MetaM Expr :=
     let u ← getLevel α
     mkLambdaFVars xs (mkApp2 (.const ``Eq.refl [u]) α lhs)
 
-/-- Lean's kernel and IxCK's installer entry on the theorem `ax`'s statement proved by
-`rfl`. -/
-def judge (ax : Name) : MetaM (String × String) := do
+def tag : Except ε α → String
+  | .ok _ => "accept"
+  | .error _ => "refuse"
+
+def tagS : Ix.Kernel.SilentM .source α → String
+  | .ok _ => "accept"
+  | .error _ => "refuse"
+
+/-- The first-order chain from the environment the blocks reach: each block planned by
+`checkBlockFO` (the constants it adds, in order), then the blocks with their records and the
+theorem checked by `checkDeclsTrieFinalFrom` against the planned constants. -/
+def chainVerdict (lenv : Environment) (cv : Ix.Kernel.ConstantVal .source) (pf : KE) :
+    Except String String := do
+  let base := baseEnv lenv
+  let (env, planned, ds) ← blocks.foldlM
+      (init := (base, ([] : List (Ix.Kernel.ConstantInfo .source)),
+        ([] : List (Ix.Kernel.Declaration .source × Option (Ix.Kernel.BlockRecords .source)))))
+      fun (env, planned, ds) n => do
+    let some (d, recs) := kBlock lenv env n | throw s!"{n}: no block"
+    let .indDecl block nP := d | throw s!"{n}: not a block"
+    let some p₀ := Ix.Kernel.blockParts? nP block | throw s!"{n}: no parts"
+    match Ix.Kernel.checkBlockFO (some recs) true env block p₀ with
+    | .ok env' =>
+      let added := (env'.consts.take (env'.consts.length - env.consts.length)).reverse
+      pure (env', planned ++ added, ds ++ [(d, some recs)])
+    | .error _ => throw s!"{n}: checkBlockFO refuses"
+  let (env, planned, ds) ← extras.foldlM (init := (env, planned, ds)) fun (env, planned, ds) n => do
+    let (xcv, xv) ← extraVal lenv n
+    let xcv' := annCV env xcv
+    let xv' := ann env xv
+    pure (⟨.thmInfo xcv' xv' :: env.consts⟩, planned ++ [.thmInfo xcv' xv'],
+      ds ++ [(.thmDecl xcv' xv', none)])
+  let cv' := annCV env cv
+  let v := ann env pf
+  pure <| tagS (Ix.Kernel.checkDeclsTrieFinalFrom Ix.Kernel.checkFuel true [] base
+    (planned ++ [.thmInfo cv' v]) (ds ++ [(.thmDecl cv' v, none)]))
+
+/-- The theorem `ax`'s statement proved by `rfl`, judged by Lean's kernel, by IxCK's installer
+entry, by the first-order checker over the installed environment, and by the first-order
+checker on the whole chain; IxCK's messages are cut to their kind. -/
+def judge (ax : Name) : MetaM (String × String × String × String) := do
   let lenv ← getEnv
   let ty := (← getConstInfo ax).type
   let pf ← rflProof ty
@@ -295,26 +442,71 @@ def judge (ax : Name) : MetaM (String × String) := do
   let lean := match lenv.toKernelEnv.addDecl {} thm with
     | .ok _ => "accept"
     | .error _ => "reject"
-  let ix := match installed lenv with
-    | .error e => s!"install: {e}"
-    | .ok env =>
-      let d : Ix.Kernel.Declaration .source :=
-        .thmDecl (kCV (ax ++ `rfl) [] (toK [] ty)) (toK [] pf)
-      verdict (Ix.Kernel.checkDeclU .verified (Ix.Kernel.pureOps .verified) [] env d none)
-  pure (lean, ix)
+  let cv := kCV (ax ++ `rfl) [] (toK [] ty)
+  let chain := match chainVerdict lenv cv (toK [] pf) with
+    | .ok v => v
+    | .error e => s!"chain: {e}"
+  match installed lenv with
+  | .error e => pure (lean, s!"install: {e}", "", chain)
+  | .ok env =>
+    let host := tag (Ix.Kernel.checkDeclU .verified (Ix.Kernel.pureOps .verified) [] env
+      (.thmDecl cv (toK [] pf)) none)
+    let cv' := annCV env cv
+    let v := ann env (toK [] pf)
+    let fo := tagS (Ix.Kernel.checkDeclsTrieFinalFrom Ix.Kernel.checkFuel true [] env
+      [.thmInfo cv' v] [(.thmDecl cv' v, none)])
+    pure (lean, host, fo, chain)
 
-/-- The verdicts, with the IxCK message cut to its kind. -/
-def judgeShort (ax : Name) : MetaM (String × String) := do
-  let (l, i) ← judge ax
-  pure (l, if i.startsWith "refuse" then "refuse" else i)
+/-- IxCK's message for the theorem `ax`, where its installer entry refuses it. -/
+def hostMessage (ax : Name) : MetaM String := do
+  let lenv ← getEnv
+  let ty := (← getConstInfo ax).type
+  let pf ← rflProof ty
+  match installed lenv with
+  | .error e => pure s!"install: {e}"
+  | .ok env =>
+    pure <| verdict (Ix.Kernel.checkDeclU .verified (Ix.Kernel.pureOps .verified) [] env
+      (.thmDecl (kCV (ax ++ `rfl) [] (toK [] ty)) (toK [] pf)) none)
 
-/-- info: ("reject", "refuse") -/
+/-- info: ("reject", "refuse", "refuse", "refuse") -/
 #guard_msgs in
-#eval judgeShort ``auxK
+#eval judge ``auxK
 
-/-- info: ("accept", "accept") -/
+/--
+info: "refuse: invalid: type mismatch in theorem Tests.Ix.Kernel.AuxRecK.auxK.rfl"
+-/
 #guard_msgs in
-#eval judgeShort ``ctorIota
+#eval hostMessage ``auxK
+
+/--
+info: "refuse: invalid: type mismatch in theorem Tests.Ix.Kernel.AuxRecK.thmMajor.rfl"
+-/
+#guard_msgs in
+#eval hostMessage ``thmMajor
+
+/-- info: ("accept", "accept", "accept", "accept") -/
+#guard_msgs in
+#eval judge ``ctorIota
+
+/-- info: ("accept", "accept", "accept", "accept") -/
+#guard_msgs in
+#eval judge ``auxIota
+
+/-- info: ("accept", "accept", "accept", "accept") -/
+#guard_msgs in
+#eval judge ``listNil
+
+/-- info: ("accept", "accept", "accept", "accept") -/
+#guard_msgs in
+#eval judge ``listCons
+
+/-- info: ("accept", "accept", "accept", "accept") -/
+#guard_msgs in
+#eval judge ``uMk
+
+/-- info: ("accept", "refuse", "refuse", "refuse") -/
+#guard_msgs in
+#eval judge ``thmMajor
 
 /-- info: (some [true], some [false], some [false]) -/
 #guard_msgs in

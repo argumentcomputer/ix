@@ -251,6 +251,11 @@ theorem validate_role_bound_walk {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addre
     have hsk : roleSpecKindNat ro = 3 := by
       cases ro <;> first | exact absurd (Value.field.inj hsk_f) (by decide) | rfl
     rcases specKind_of_boundWalk ro hw with h0 | h1 | h2 | h5 <;> omega
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
+    obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
+    have hsk : roleSpecKindNat ro = 6 := by
+      cases ro <;> first | exact absurd (Value.field.inj hsk_f) (by decide) | rfl
+    rcases specKind_of_boundWalk ro hw with h0 | h1 | h2 | h5 <;> omega
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     have hsk : roleSpecKindNat ro = 4 := by

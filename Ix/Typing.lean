@@ -3,7 +3,7 @@ module
 public import Ix.Address.Admission
 public import Ix.Ixon.CheckOrder
 public import Ix.RoleBinding.Artifact
-public import IxCK.Kernel.Admission.Tier
+public import IxCK.Kernel.Admission.UniformTier
 public import IxCK.Kernel.Tier.Ind
 public import IxCK.Kernel.Tier.Answer
 
@@ -16,7 +16,7 @@ reducibility hints and the artifact's admitted role table and actual prelude.
 Legacy unbound inputs retain the default table/prelude. It splits the records in two.
 
 **The certified part** is checked by IxCK's tiered Ixon entry at BLAKE3,
-`Ix.Kernel.Admission.checkBytesTieredUsing`, with the same prepared binding and
+`Ix.Kernel.Admission.checkUniformTieredUsing`, with the same prepared binding and
 guarded prelude. Its accept is what the entry's theorem states: every record
 and blob of the part authenticated, the logical environment model-backed, and
 the tier's `partial` and `unsafe` definitions, unsafe opaques and unsafe axioms
@@ -159,7 +159,7 @@ def checkPublishedRolesDefault (env : Ixon.Env) (table : Ix.Kernel.RoleTable)
     table.bound.foldl (fun m (r, a) => if m.contains r then m else m.insert r a) {}
   let entries := env.named.toArray.qsort fun a b => Ix.Name.leanCmp a.1 b.1 == .lt
   for (n, entry) in entries do
-    if let some r := Ix.Kernel.Role.ofLeanName? (Ix.LeanIngress.ingressName n) then
+    if let some r := Ix.RoleBinding.publicationRole? (Ix.LeanIngress.ingressName n) then
       match bound[r]? with
       | some expected =>
         unless expected == entry.addr do
@@ -539,7 +539,7 @@ def splitOf (input : TypingInput) : Std.HashSet Address :=
 
 /-- **The certified part**: IxCK's tiered entry at BLAKE3 under the input's
 actual binding and prelude, over every record outside `unc`, exactly as the
-entry and its theorem (`Ix.Kernel.Admission.checkBytesTieredUsing_ok`) take it. Its result is
+entry and its theorem (`Ix.Kernel.Admission.checkUniformTieredUsing_ok`) take it. Its result is
 the installed logical environment; nothing here reads the answer view. A
 failure says whether it is the batch tier's (`TierError.tier`). -/
 def checkCertified (input : TypingInput) (unc : Std.HashSet Address)
@@ -551,13 +551,13 @@ def checkCertified (input : TypingInput) (unc : Std.HashSet Address)
     let constants := input.ordered.toList.filterMap fun (a, c, _) =>
       if unc.contains (Ixon.CheckOrder.owner a c) then none else some (a, c)
     let (logical, _) := Ix.Kernel.Admission.partitionTier constants
-    let (evidence, declarations) ← (Ix.Kernel.Admission.readStream Address.admissionHash
+    let (evidence, declarations) ← (Ix.Kernel.Admission.readUniform Address.admissionHash
       input.table input.pre logical input.blobs input.hint).mapError
         fun e => (s!"typing: bound evidence reading failed: {e}", false)
     (Ix.RoleBinding.Artifact.checkEvidence input.table evidence
-      (Ix.Kernel.Frontend.preparePrelude input.pre.ix declarations)).mapError
+      (declarations.map Prod.fst)).mapError
         fun e => (s!"typing: {e}", false)
-  match Ix.Kernel.Admission.checkBytesTieredUsing input.preludeFor Address.admissionHash input.binding limits records
+  match Ix.Kernel.Admission.checkUniformTieredUsing input.preludeFor Address.admissionHash input.binding limits records
       input.blobs input.hint with
   | .ok (env, _) => pure env
   | .error e =>

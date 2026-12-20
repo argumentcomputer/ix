@@ -86,6 +86,47 @@ theorem nestCtors_typed {ops : CheckerOps md (CheckM md)} {env : (Env md)} {ctx 
         exact hall j cA hj
     · simp [throw, throwThe, MonadExceptOf.throw] at h
 
+/-- **The parameterized root frame, run**: every member's constructors through `nestCtors` at the
+root key with `eqLvl` and `rootFuel`. -/
+theorem nestRootAt_inv {eqLvl : Level → Level → CheckM md Bool} {rootFuel : Expr md → Nat}
+    {ops : CheckerOps md (CheckM md)} {env : (Env md)} {ctx : (NestCtx md)}
+    {holes : List (Expr md)} :
+    ∀ {css : List (List ((ConstantVal md) × Nat))} {st : (NestState md)}
+      {outs : List (List (List NestFieldKind × (Expr md)))} {st' : (NestState md)},
+      nestRootAt eqLvl rootFuel ops env ctx holes css st = .ok (outs, st') →
+      outs.length = css.length ∧
+      ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), css[c]? = some cs → ∃ st₀ os st₁,
+        nestCtors ctx ops env (fun crest => nestPosAt eqLvl ops env ctx (rootFuel crest)) []
+          (ctx.hiAt 0) (ctx.lps.map .param) ctx.params ctx.names holes cs st₀
+          = .ok (os, st₁) ∧ outs[c]? = some os
+  | [], _, _, _, h => by
+    simp only [nestRootAt, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact ⟨rfl, fun _ _ hc => by simp at hc⟩
+  | cs₀ :: css, st, outs, st', h => by
+    simp only [nestRootAt, bind, Except.bind] at h
+    split at h
+    · simp at h
+    rename_i r₁ hr₁
+    obtain ⟨o, st₁⟩ := r₁
+    simp only at h
+    split at h
+    · simp at h
+    rename_i r₂ hr₂
+    obtain ⟨os₂, st₂⟩ := r₂
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    obtain ⟨hl, hall⟩ := nestRootAt_inv hr₂
+    refine ⟨by simp [hl], fun c cs hc => ?_⟩
+    cases c with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hc
+      subst hc
+      exact ⟨st, o, st₁, hr₁, rfl⟩
+    | succ c =>
+      simp only [List.getElem?_cons_succ] at hc ⊢
+      exact hall c cs hc
+
 /-- **The root frame, run**: every member's constructors through the one
 constructor loop at the root key, the state threaded; its output per
 member. -/
@@ -204,6 +245,46 @@ theorem blockNestCtx_inv {p : (BlockShape md)} {cvTas : List (ConstantVal md)}
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨cvTa0, pq.1, pq.2, unwrapOr_ok hcv, unwrapOr_ok hpq, rfl, unwrapOr_ok hholes⟩
 
+/-- **The parameterized positivity stage, inverted into its parts.** -/
+theorem checkBlockPositivityAt_inv {eqLvl : Level → Level → CheckM md Bool}
+    {rootFuel : Expr md → Nat}
+    {ops : CheckerOps md (CheckM md)} {env₁ : (Env md)}
+    {find? : Key md → Option (ConstantInfo md)} {p : (BlockParts md)}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
+    (h : checkBlockPositivityAt eqLvl rootFuel ops env₁ find? p cvTas ctorsAs
+      = .ok (kinds, nfs, pos)) :
+    ∃ cvTa0 fvsP rest holes outs, cvTas.head? = some cvTa0 ∧
+      openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest) ∧
+      nestHoles (p.nestCtx fvsP find?) = some holes ∧
+      nestUniform (m := CheckM md) (p.nestCtx fvsP find?) ctorsAs = .ok () ∧
+      nestRootAt eqLvl rootFuel ops env₁ (p.nestCtx fvsP find?) holes ctorsAs {} = .ok (outs, pos) ∧
+      checkAbsCtorSortsAll ops env₁ (p.nestCtx fvsP find?) ctorsAs outs = .ok () ∧
+      kinds = outs.map (·.map (·.1)) ∧ nfs = outs.map (·.map (·.2)) := by
+  simp only [checkBlockPositivityAt, bind, Except.bind] at h
+  split at h
+  · simp at h
+  rename_i r₀ hr₀
+  obtain ⟨ctx, holes⟩ := r₀
+  obtain ⟨cvTa0, fvsP, rest, hcv', hpq', rfl, hh⟩ := blockNestCtx_inv hr₀
+  simp only at h
+  split at h
+  · simp at h
+  rename_i u hL
+  cases u
+  split at h
+  · simp at h
+  rename_i r hr
+  obtain ⟨outs, st⟩ := r
+  simp only at h
+  split at h
+  · simp at h
+  rename_i u hA
+  cases u
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  exact ⟨cvTa0, fvsP, rest, holes, outs, hcv', hpq', hh, hL, hr, hA, rfl, rfl⟩
+
 /-- **The install's positivity stage, inverted into its parts**: the
 walk's context, official's uniform check, the root frame's run (from the
 empty state), the fields' universes — and the outputs are its kinds and
@@ -259,6 +340,27 @@ theorem outs_getD {α β : Type} [Inhabited β] {outs : List (List α)} {f : α 
     ((outs.map (·.map f)).getD c []).getD j d = f o := by
   simp [List.getD_eq_getElem?_getD, hc, hj]
 
+/-- **M2′ at every stored constructor** for `checkBlockPositivityAt`. -/
+theorem checkBlockPositivityAt_m2 {eqLvl : Level → Level → CheckM md Bool}
+    {rootFuel : Expr md → Nat} {ops : CheckerOps md (CheckM md)} {env₁ : (Env md)}
+    {find? : Key md → Option (ConstantInfo md)} {p : (BlockParts md)}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
+    (h : checkBlockPositivityAt eqLvl rootFuel ops env₁ find? p cvTas ctorsAs
+      = .ok (kinds, nfs, pos)) :
+    ∃ cvTa0 fvsP rest holes, cvTas.head? = some cvTa0 ∧
+      openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest) ∧
+      nestHoles (p.nestCtx fvsP find?) = some holes ∧
+      ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+        ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA →
+          ∃ A, nestRootCanon (p.nestCtx fvsP find?) cA.1 = some A ∧
+            A.nestOcc (p.nestCtx fvsP find?).names 0 0 = false := by
+  obtain ⟨cvTa0, fvsP, rest, holes, outs, hcv', hpq', hh, hU, -, -, -, -⟩ :=
+    checkBlockPositivityAt_inv h
+  exact ⟨cvTa0, fvsP, rest, holes, hcv', hpq', hh, fun c cs hc j cA hj =>
+    nestRootCanon_nestOcc_zero
+      (nestUniform_inv hU cs (List.mem_of_getElem? hc) cA (List.mem_of_getElem? hj))⟩
+
 /-- **M2′ at every stored constructor** (official's uniform check): its
 canonical crest (every whole member application `T_m.{lps} p⃗` replaced by
 its hole) mentions no member constant. -/
@@ -279,6 +381,53 @@ theorem checkBlockPositivity_m2 {ops : CheckerOps md (CheckM md)} {env₁ : (Env
   exact ⟨cvTa0, fvsP, rest, holes, hcv', hpq', hh, fun c cs hc j cA hj =>
     nestRootCanon_nestOcc_zero
       (nestUniform_inv hU cs (List.mem_of_getElem? hc) cA (List.mem_of_getElem? hj))⟩
+
+/-- **The parameterized positivity stage, constructor by constructor.** -/
+theorem checkBlockPositivityAt_inv_gen {eqLvl : Level → Level → CheckM md Bool}
+    {rootFuel : Expr md → Nat} {ops : CheckerOps md (CheckM md)} {env₁ : (Env md)}
+    {find? : Key md → Option (ConstantInfo md)} {p : (BlockParts md)}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
+    (h : checkBlockPositivityAt eqLvl rootFuel ops env₁ find? p cvTas ctorsAs
+      = .ok (kinds, nfs, pos))
+    (hlps : ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+      ∀ cA ∈ cs, cA.1.levelParams = p.lps) :
+    ∃ cvTa0 fvsP rest holes, cvTas.head? = some cvTa0 ∧
+      openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest) ∧
+      nestHoles (p.nestCtx fvsP find?) = some holes ∧
+      ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs → ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA →
+        ∃ crest tyN, nestCrest (p.nestCtx fvsP find?).names (p.lps.map .param) fvsP holes
+            cA.1.type = some crest ∧
+          (nfs.getD c []).getD j default = tyN ∧
+          (∃ ty, ops.inferType env₁ ((p.nestCtx fvsP find?).hiAt 0) crest = .ok ty) ∧
+          tyN.allLevelParamsDefined p.lps = true ∧
+          (∃ xq sorts, openPisAtFvars cA.2 tyN ((p.nestCtx fvsP find?).hiAt 0) = some xq ∧
+            checkStructFieldSortsI ops env₁ (Level.isEquiv p.resSort .zero == some true) false
+              p.resSort ((p.nestCtx fvsP find?).hiAt 0) xq.1 [] cA.2 = .ok sorts) ∧
+          ∃ A, nestCanonCrest (p.nestCtx fvsP find?).names (p.lps.map .param) p.nP
+              cA.1.type = some A ∧
+            A.nestOcc (p.nestCtx fvsP find?).names 0 0 = false := by
+  obtain ⟨cvTa0, fvsP, rest, holes, outs, hcv', hpq', hh, hU, hr, hA, rfl, rfl⟩ :=
+    checkBlockPositivityAt_inv h
+  refine ⟨cvTa0, fvsP, rest, holes, hcv', hpq', hh, fun c cs hc j cA hj => ?_⟩
+  obtain ⟨-, hall⟩ := nestRootAt_inv hr
+  obtain ⟨st₀, os, st₁, hms, hoc⟩ := hall c cs hc
+  obtain ⟨hlen, htyped⟩ := nestCtors_typed hms
+  obtain ⟨crest, ty, hcrest, hty⟩ := htyped j cA hj
+  have hl := hlps c cs hc cA (List.mem_of_getElem? hj)
+  rw [rootCrest_eq _ _ hl] at hcrest
+  obtain ⟨o, hoj⟩ : ∃ o, os[j]? = some o :=
+    ⟨_, List.getElem?_eq_getElem (by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hj).1)⟩
+  obtain ⟨A, hA', hocc⟩ := nestRootCanon_nestOcc_zero
+    (nestUniform_inv hU cs (List.mem_of_getElem? hc) cA (List.mem_of_getElem? hj))
+  rw [nestRootCanon, hl] at hA'
+  change nestCanonCrest _ (p.lps.map .param) _ (cA.1.type.instantiateLevelParams p.lps
+    (p.lps.map .param)) = some A at hA'
+  rw [Expr.instantiateLevelParams_self] at hA'
+  obtain ⟨hlp, xq, sorts, hxq, hsorts⟩ :=
+    checkAbsCtorSorts_inv (checkAbsCtorSortsAll_inv hA c cs os hc hoc) j cA o hj hoj
+  exact ⟨crest, o.2, hcrest, outs_getD hoc hoj default, ⟨ty, hty⟩, hlp, ⟨xq, sorts, hxq, hsorts⟩,
+    A, hA', hocc⟩
 
 /-- **The install's positivity stage, constructor by constructor**: the
 root frame's crest `crest` (at a constructor of the block's own levels:

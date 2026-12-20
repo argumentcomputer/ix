@@ -1,4 +1,5 @@
 import IxVM_A_Refinement.Endpoint.ComposedResidual
+import IxVM_A_Refinement.StatementRel.BoolInhabit
 import IxVM_A_Refinement.StatementRel.ReadsMono
 import IxCK.Kernel.SetTheory.FiniteChain
 import Ix.IxVM_A.Consistency.ReadsKeys
@@ -29,6 +30,10 @@ into consumer-facing corollaries and verification checks:
      `Models/SetTheory/IxSetTheoryModel/Carneiro.lean`).  Every finite prefix
      `FiniteSetTheory n` of that axiom interface is unconditionally inhabited
      in Lean's universe hierarchy (`VSet.finiteSetTheory0` .. `VSet.finiteSetTheory4`).
+   * `circuitComposed_recursorFidelity` ties non-basis recursors in the
+     claimed environment to their raw rules and major premises. At the
+     same address and role table, different rule headers imply a collision
+     between bytes hashed in the two installations.
 
 2. **Kernel-checked conditional anti-vacuity lemmas**:
    * `emptyEnv_has_model` shows that `Ix.Kernel.Model` is non-vacuously
@@ -130,7 +135,7 @@ theorem seedsInhabitedIn_of (W : Type v) [SetTheory W] {calls : List (Call IxVM_
 accepted binding proof and accepted in-scope typing proof sharing the table
 address `a`, either the runs exhibited a `GenuineCollision` against the view,
 claims, and committed footprint, or the binding table admits and validates on
-all 77 groups and `ConsistentReadOver` holds for the typing run's seeds. -/
+all 80 groups and `ConsistentReadOver` holds for the typing run's seeds. -/
 theorem circuitComposed_selfHashed :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
@@ -785,7 +790,7 @@ claim bytes, and the committed images; **or**:
    `Ix.Cert.ReaderStreamsTrace.compileCorrect`;
 2. the IxVM binding run hashed the exact default binding bytes `binding.bytes`
    and admitted the exact same role table `t` (`defaultTable`), with a valid
-   `TableShape` on all 77 groups;
+   `TableShape` on all 80 groups;
 3. `ConsistentReadOver callsA t R envT seeds` holds (so under any `SetTheory W`,
    `claimedEnv env` is consistent and `SeedsNotFalse` holds);
 4. every `ReadsIn` witness over `(storeOver E₀ R, blobOver E₀ R)` agrees up to
@@ -862,9 +867,328 @@ theorem compileCorrect_circuitComposed_bridge
         noCollision_agrees_with_view hV hCol hLoadA hloadB htb hadm' rfl rfl hAdmitBind
       exact hAgree x ci₁ ci₂ hr₁ hr₂
 
+/-! ## 4. Recursor rule order across installations -/
+
+section Rules
+
+open Ix.Kernel (ConstantVal RecRule RoleTable)
+open Ix.Kernel.Reader (Store ReadM recParam)
+
+variable {t : RoleTable} {store : Store} {blob : Address → Option ByteArray}
+  {a : Address} {cv : ConstantVal .anon} {mi rp : Nat} {rules : List (RecRule .anon)}
+
+private theorem defn_not_rec {mr : Ix.Kernel.Reader.MemberReader .anon}
+    {n : Ix.Kernel.Key .anon} {d : Ixon.Definition}
+    (h : DefnReads mr n d (.recInfo cv mi rp rules)) : False := by
+  obtain ⟨_, _, _, _, shape⟩ := h
+  unfold DefnShape at shape
+  split at shape
+  · obtain ⟨_, eq⟩ := shape
+    cases eq
+  · cases shape
+  · cases shape
+
+/-- The member reader resolves self references in the source record's own table.
+A recursor projection can name a member of a different block from the major. -/
+def RecursorSource (t : RoleTable) (store : Store) (a : Address) (src : Ixon.Constant)
+    (self : Nat → Option (ReadM (Ix.Kernel.Key .anon))) (rc : Ixon.Recursor) : Prop :=
+  (store a = some src ∧ src.info = .recr rc ∧ InLogic src ∧ self = soloSelf t a) ∨
+  ∃ c p ms, store a = some c ∧ c.info = .rPrj p ∧
+    MemberAt store a c p.block src ms p.idx.toNat (.recr rc) ∧ self = blockSelf t p.block ms
+
+private theorem recursor_source_of_reads (h : ReadsIn t store blob a (.recInfo cv mi rp rules)) :
+    PinnedBasis (.recInfo cv mi rp rules) ∨
+    ∃ src self rc, RecursorSource t store a src self rc ∧
+      RecReads t store blob src self (keyOf t a) rc (.recInfo cv mi rp rules) := by
+  obtain ⟨c, hc, read⟩ := h
+  cases hinfo : c.info <;> rw [hinfo] at read
+  case recr rc => exact .inr ⟨_, _, _, .inl ⟨hc, hinfo, read.1, rfl⟩, read.2⟩
+  case rPrj p =>
+    obtain ⟨cb, ms, rc, member, hr⟩ := read
+    exact .inr ⟨cb, _, rc, .inr ⟨c, p, ms, hc, hinfo, member, rfl⟩, hr⟩
+  case defn => exact (defn_not_rec read.2).elim
+  case dPrj =>
+    obtain ⟨_, _, _, _, hd⟩ := read
+    exact (defn_not_rec hd).elim
+  case axio =>
+    obtain ⟨_, _, _, _, he⟩ := read
+    cases he
+  case quot q =>
+    obtain ⟨_, _, _, he⟩ := read
+    exact .inl ⟨.quotK, List.mem_of_getElem? he⟩
+  case iPrj =>
+    obtain ⟨_, _, _, _, _, _, _, he⟩ := read
+    cases he
+  case cPrj =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, he⟩ := read
+    cases he
+  case muts => exact False.elim read
+
+/-- The first motive fixes the order of universe parameters, while the
+major premise fixes each constructor key by position. The two inductives
+can belong to different blocks for a nested auxiliary. -/
+def InstalledRecursor (t : RoleTable) (store : Store) (blob : Address → Option ByteArray)
+    (a : Address) (cv : ConstantVal .anon) (mi rp : Nat) (rules : List (RecRule .anon)) : Prop :=
+  cv.name = keyOf t a ∧ ∃ src self rc tyP kM Bm im indM ty,
+    RecursorSource t store a src self rc ∧
+    (exprReader t blob src id self).read rc.typ = .ok tyP ∧ majorKey rc tyP = some kM ∧
+    IndKeyAt t store kM Bm im indM ∧
+    (∃ kF B i ind, familyKey rc tyP = some kF ∧ IndKeyAt t store kF B i ind ∧
+      cv.levelParams = Ix.Kernel.Reader.recLps (decide (rc.lvls.toNat = ind.lvls.toNat + 1))
+        (List.range ind.lvls.toNat)) ∧
+    rp = rc.params.toNat + rc.motives.toNat + rc.minors.toNat ∧
+    mi = rp + rc.indices.toNat ∧
+    let mr := exprReader t blob src (recParam cv.levelParams) self
+    mr.read rc.typ = .ok ty ∧ Annotates cv.type ty ∧
+    rules.length = rc.rules.size ∧ rc.rules.size = indM.ctors.size ∧
+    ∀ (j : Nat) (raw : Ixon.RecursorRule), rc.rules[j]? = some raw →
+      ∃ ctor rule rhs, indM.ctors[j]? = some ctor ∧ rules[j]? = some rule ∧
+        rule.ctor = keyOf t (ctorAddr Bm im j) ∧ rule.nfields = raw.fields.toNat ∧
+        mr.read raw.rhs = .ok rhs ∧ Annotates rule.rhs rhs
+
+private theorem pair_at {α β : Type} {P : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ P xs ys) {j : Nat} {x : α} (hx : xs[j]? = some x) :
+    ∃ y, ys[j]? = some y ∧ P x y := by
+  obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp hx
+  have lt' : j < ys.length := h.length_eq ▸ lt
+  exact ⟨_, List.getElem?_eq_getElem lt', h.get lt lt'⟩
+
+theorem installedRecursor_of_kept
+    (pins : ∀ ci, PinnedBasis ci → ci.name = cv.name → ci = .recInfo cv mi rp rules)
+    (h : KeptIn t store blob a (.recInfo cv mi rp rules)) :
+    PinnedBasis (.recInfo cv mi rp rules) ∨ InstalledRecursor t store blob a cv mi rp rules := by
+  obtain ⟨_, ci, read, val, hs⟩ := h
+  cases ci <;> cases hs
+  rename_i cv' mi' rp' rules' hmi rest
+  obtain ⟨hrp, stored⟩ := rest
+  rcases recursor_source_of_reads read with basis | ⟨src, self, rc, hsrc, hr⟩
+  · rw [← pins _ basis val.1.symm]
+    exact .inl basis
+  right
+  obtain ⟨tyP, ty, kF, kM, B, Bm, i, im, ind, indM, ps, rows, ht, family, head, hm, hind, lps,
+    hty, count, pairs, heq⟩ := hr
+  cases heq
+  obtain ⟨hn, hl, ha⟩ := val
+  change cv.levelParams = ps at hl
+  have len : rules.length = rc.rules.size := by
+    rw [List.Forall₂.length_eq stored, ← List.Forall₂.length_eq pairs]
+    simp
+  refine ⟨hn, src, self, rc, tyP, kM, Bm, im, indM, ty, hsrc, ht, hm, hind,
+    ⟨kF, B, i, ind, family, head, hl.trans lps⟩, hrp, by rw [hrp]; exact hmi, ?_⟩
+  dsimp only
+  rw [hl]
+  refine ⟨hty, ha, len, count, ?_⟩
+  intro j raw hraw
+  have hj : j < rc.rules.size := (Array.getElem?_eq_some_iff.mp hraw).1
+  have hz : rc.rules.toList.zipIdx[j]? = some (raw, j) := by simp [hraw]
+  obtain ⟨row, atRow, rhs, hrhs, rfl⟩ := pair_at pairs hz
+  obtain ⟨rule, atRule, hk, hf, hann⟩ := pair_at stored.flip atRow
+  exact ⟨_, rule, rhs, Array.getElem?_eq_getElem (count ▸ hj), atRule, hk, hf, hrhs, hann⟩
+
+private theorem ruleHeaders_eq {rs rs' : List (RecRule .anon)} (h : List.Forall₂ RuleStored rs rs') :
+    rs.map (fun r => (r.ctor, r.nfields)) = rs'.map (fun r => (r.ctor, r.nfields)) := by
+  induction h with
+  | nil => rfl
+  | cons h _ ih => simp only [List.map_cons, h.1, h.2.1, ih]
+
+/-- The location of a record can vary between the typing and binding runs.
+The digest and exact decoding of its bytes are independent of that choice. -/
+private theorem over_image {α : Type} (get : Ixon.Env → Address → Option α)
+    (decode : ByteArray → Option α)
+    (image : ∀ {calls E x v}, LoadedBy calls E → get E x = some v →
+      ∃ bytes, Hashed calls bytes ∧ Address.blake3Pure bytes = x ∧ decode bytes = some v)
+    {callsA callsB : List (Call IxVM_A.F)} {E R : Ixon.Env} {x : Address} {v : α}
+    (ha : LoadedBy callsA E) (hb : LoadedBy callsB R)
+    (h : (get E x).orElse (fun _ => get R x) = some v) :
+    ∃ bytes, Hashed (callsA ++ callsB) bytes ∧ Address.blake3Pure bytes = x ∧ decode bytes = some v := by
+  cases hv : get E x with
+  | none =>
+    rw [hv] at h
+    obtain ⟨bs, hh, rest⟩ := image hb (x := x) h
+    exact ⟨bs, hashed_mono (fun _ hm => List.mem_append_right _ hm) hh, rest⟩
+  | some y =>
+    rw [hv] at h
+    cases h
+    obtain ⟨bs, hh, rest⟩ := image ha hv
+    exact ⟨bs, hashed_mono (fun _ hm => List.mem_append_left _ hm) hh, rest⟩
+
+private theorem record_image {calls E x c} (h : LoadedBy calls E) (hc : recordOf E x = some c) :
+    ∃ bytes, Hashed calls bytes ∧ Address.blake3Pure bytes = x ∧
+      (Ixon.deConstantExact bytes).toOption = some c := by
+  unfold recordOf at hc
+  cases he : E.consts.get? x with
+  | none => rw [he] at hc; cases hc
+  | some lc =>
+    rw [he] at hc
+    exact ⟨lc.rawBytes, (h.1 x lc he).1, (h.1 x lc he).2, hc⟩
+
+private theorem blob_image {calls E x b} (h : LoadedBy calls E) (hb : E.blobs.get? x = some b) :
+    ∃ bytes, Hashed calls bytes ∧ Address.blake3Pure bytes = x ∧ some bytes = some b :=
+  ⟨b, (h.2 x b hb).1, (h.2 x b hb).2, rfl⟩
+
+/-- Under the same role table a second reading of this address fixes the same
+headers, unless the two sets of loads contain distinct bytes with equal hashes.
+No agreement of advice, heap layout or record availability is assumed. -/
+def HeaderAgreement (calls : List (Call IxVM_A.F)) (t : RoleTable)
+    (a : Address) (cv : ConstantVal .anon) (mi rp : Nat) (rules : List (RecRule .anon)) : Prop :=
+  ∀ callsA' callsB' E' R', LoadedBy callsA' E' → LoadedBy callsB' R' →
+    ∀ cv' mi' rp' rules', KeptIn t (storeOver E' R') (blobOver E' R') a (.recInfo cv' mi' rp' rules') →
+      (∃ x y, Hashed calls x ∧ Hashed (callsA' ++ callsB') y ∧
+        x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y) ∨
+      (cv.name = cv'.name ∧ cv.levelParams = cv'.levelParams ∧ mi = mi' ∧ rp = rp' ∧
+        rules.map (fun r => (r.ctor, r.nfields)) = rules'.map (fun r => (r.ctor, r.nfields)) ∧
+        ∃ declared rows, StoredAs (.recInfo cv mi rp rules) (.recInfo declared mi rp rows) ∧
+          StoredAs (.recInfo cv' mi' rp' rules') (.recInfo declared mi rp rows))
+
+theorem recursor_headers_agree {callsA callsB : List (Call IxVM_A.F)} {E R : Ixon.Env}
+    (ha : LoadedBy callsA E) (hb : LoadedBy callsB R)
+    (hroles : (t.bound.toList.map (·.1)).Nodup)
+    (h : KeptIn t (storeOver E R) (blobOver E R) a (.recInfo cv mi rp rules)) :
+    HeaderAgreement (callsA ++ callsB) t a cv mi rp rules := by
+  intro callsA' callsB' E' R' ha' hb' cv' mi' rp' rules' h'
+  apply Classical.or_iff_not_imp_left.mpr
+  intro nc
+  have agree {α : Type} (get : Ixon.Env → Address → Option α)
+      (decode : ByteArray → Option α)
+      (image : ∀ {calls E x v}, LoadedBy calls E → get E x = some v →
+        ∃ bytes, Hashed calls bytes ∧ Address.blake3Pure bytes = x ∧ decode bytes = some v)
+      (x : Address) (v v' : α)
+      (hv : (get E x).orElse (fun _ => get R x) = some v)
+      (hv' : (get E' x).orElse (fun _ => get R' x) = some v') : v = v' := by
+    obtain ⟨bs, hh, he, hd⟩ := over_image get decode image ha hb hv
+    obtain ⟨bs', hh', he', hd'⟩ := over_image get decode image ha' hb' hv'
+    by_cases eq : bs = bs'
+    · subst bs'
+      exact Option.some.inj (hd.symm.trans hd')
+    exact (nc ⟨bs, bs', hh, hh', eq, he.trans he'.symm⟩).elim
+  have hs := agree recordOf (fun b => (Ixon.deConstantExact b).toOption) record_image
+  have hbl := agree (fun e x => e.blobs.get? x) some blob_image
+  obtain ⟨_, ci, hread, val, data⟩ := h
+  obtain ⟨_, ci', hread', val', data'⟩ := h'
+  have same := readsIn_agree_of_compat hroles hs hbl hread hread'
+  cases ci <;> cases data
+  rename_i declared i p rs hi rest
+  obtain ⟨hp, hrules⟩ := rest
+  rcases same with rfl | ⟨_, _, _, _, he, _⟩ | ⟨_, _, _, he, _⟩
+  · obtain ⟨hi', hp', hrules'⟩ := data'
+    exact ⟨val.1.trans val'.1.symm, val.2.1.trans val'.2.1.symm, hi.trans hi'.symm,
+      hp.trans hp'.symm, (ruleHeaders_eq hrules).trans (ruleHeaders_eq hrules').symm,
+      declared, rs, ⟨val, rfl, rfl, hrules⟩, val', hi'.trans hi.symm, hp'.trans hp.symm, hrules'⟩
+  · cases he
+  · cases he
+
+/-- Every covered seed and every inspected recursor use the same claimed
+environment. Basis eliminators, including the quotient eliminators, keep
+their pinned declarations. -/
+def RecursorFidelity (calls callsB : List (Call IxVM_A.F)) (t : RoleTable) (R : Ixon.Env)
+    (envT : Ix.Kernel.Env .anon) (seeds : List Address) : Prop :=
+  ∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon), LoadedBy calls E₀ ∧
+    (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
+    (∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W (claimedEnv env))) ∧
+    (∀ seed ∈ seeds, ∀ a, SeedConstant E₀ seed a →
+      ∃ ci, (claimedEnv env).find? (keyOf t a) = some ci ∧
+        (PinnedBasis ci ∨ KeptIn t (storeOver E₀ R) (blobOver E₀ R) a ci)) ∧
+    ∀ k cv mi rp rules, (claimedEnv env).find? k = some (.recInfo cv mi rp rules) →
+      PinnedBasis (.recInfo cv mi rp rules) ∨
+      ∃ a, k = keyOf t a ∧
+        KeptIn t (storeOver E₀ R) (blobOver E₀ R) a (.recInfo cv mi rp rules) ∧
+        InstalledRecursor t (storeOver E₀ R) (blobOver E₀ R) a cv mi rp rules ∧
+        HeaderAgreement (calls ++ callsB) t a cv mi rp rules
+
+theorem recursorFidelity_of_consistent {calls callsB : List (Call IxVM_A.F)}
+    {R : Ixon.Env} {envT : Ix.Kernel.Env .anon} {seeds : List Address}
+    (hroles : (t.bound.toList.map (·.1)).Nodup)
+    (bindingLoad : LoadedBy callsB R)
+    (shape : TableShape.{u} t (fun _ => True) R envT)
+    (h : ConsistentReadOver.{u} calls t R envT seeds) :
+    RecursorFidelity.{u} calls callsB t R envT seeds := by
+  obtain ⟨E₀, env, load, nodup, sub, all, covered, model⟩ := h
+  refine ⟨E₀, env, load, sub, model, ?_, ?_⟩
+  · intro seed hseed a ha
+    obtain ⟨ci, hf, kept⟩ := covered seed hseed a ha
+    have hkey : ∀ k d, keyOf t a ≠ .aux k d := by
+      intro k d hk
+      rcases keyOf_cases t a with ⟨h1, -⟩ | ⟨r, -, h1⟩ <;> rw [h1] at hk <;> cases hk
+    exact ⟨ci, (claimedEnv_find? (keptKey_of_not_aux hkey)).trans hf, kept⟩
+  intro k cv mi rp rules found
+  have member := Ix.Kernel.Semantics.Env.find?_mem found
+  rcases all _ member with ⟨_, eq⟩ | basis | ⟨a, kept⟩
+  · cases eq
+  · exact .inl basis
+  have pins : ∀ ci, PinnedBasis ci → ci.name = cv.name → ci = .recInfo cv mi rp rules := by
+    rintro ci ⟨kind, mem⟩ name
+    exact eq_of_name_eq nodup (sub _ (shape.pins kind ci mem))
+      (Ix.Kernel.Semantics.Env.find?_mem (claimedEnv_find?_some nodup found)) name
+  rcases installedRecursor_of_kept pins kept with basis | source
+  · exact .inl basis
+  refine .inr ⟨a, ?_, kept, source, recursor_headers_agree load bindingLoad hroles kept⟩
+  exact (Ix.Kernel.Semantics.Env.find?_name found).symm.trans source.1
+
+open BoolInhabit RoleVal TableInhabit in
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 100000 in
+/-- The committed Bool block exercises both rule positions of the
+non-basis case. This witness concerns the installation, independently
+of the existence of a proof for a particular circuit run. -/
+theorem boolRec_installed :
+    ∃ a cv rules, committedDefaultRoleTable.addressOf? .boolRec = some a ∧
+      (claimedEnv boolEnv).find? (.role .boolRec) = some (.recInfo cv 3 3 rules) ∧
+      rules.map (fun r => (r.ctor, r.nfields)) = [(.role .boolFalse, 0), (.role .boolTrue, 0)] ∧
+      InstalledRecursor committedDefaultRoleTable (recordOf boolStore)
+        (fun x => boolStore.blobs.get? x) a cv 3 3 rules := by
+  have shape : (match boolEnv.find? (.role .boolRec) with
+    | some (.recInfo _ mi rp rules) =>
+      mi == 3 && rp == 3 && rules.map (fun r => (r.ctor, r.nfields)) ==
+        [(.role .boolFalse, 0), (.role .boolTrue, 0)]
+    | _ => false) = true := by decide +kernel
+  obtain ⟨a, ci, ha, lookup, kept⟩ := role_keptIn (g := 6) (r := .boolRec) (.inr rfl) (by decide)
+  rw [lookup] at shape
+  cases ci <;> try cases shape
+  rename_i cv mi rp rules
+  simp only [Bool.and_eq_true, beq_iff_eq] at shape
+  obtain ⟨⟨rfl, rfl⟩, hrows⟩ := shape
+  refine ⟨a, cv, rules, ha, by rw [boolEnv_claimed]; exact lookup, hrows, ?_⟩
+  have notPin : ∀ ci, PinnedBasis ci → ci.name = cv.name → False := by
+    rintro ci ⟨k, mem⟩ name
+    have hk : cv.name = .role .boolRec := Ix.Kernel.Semantics.Env.find?_name lookup
+    have names : basisEnv.consts.map (·.name) = basisRoleOrder.map Ix.Kernel.Key.role := rfl
+    have bad : (.role .boolRec : Ix.Kernel.Key .anon) ∈ basisEnv.consts.map (·.name) :=
+      List.mem_map.mpr ⟨ci, basisEnv_pins k ci mem, name.trans hk⟩
+    rw [names] at bad
+    exact (by decide : (.role .boolRec : Ix.Kernel.Key .anon) ∉ basisRoleOrder.map Ix.Kernel.Key.role) bad
+  exact (installedRecursor_of_kept (fun ci hp hn => (notPin ci hp hn).elim) kept).resolve_left
+    (fun hp => notPin _ hp rfl)
+
+end Rules
+
+/-- For a pair of accepted binding and typing runs, the stored rule
+headers agree with any other installation at that address under the same
+table, up to collisions between the bytes loaded. Both installations annotate
+one reading. The record leaves firing metadata to the kernel. -/
+theorem circuitComposed_recursorFidelity :
+    CircuitSound fun callsB dB =>
+      CircuitSound fun callsA dA =>
+        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (Address.blake3Pure bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
+            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+            ∀ ctx, cA.context? = some ctx → ctx.binding = a →
+              ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds → SelfHashed V →
+                GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
+                  ComposedWith.{u} (fun t R envT => RecursorFidelity.{u} callsA callsB t R envT seeds)
+                    callsB a := by
+  refine circuitSound_mono (fun callsB dB hA => ?_) circuitComposed_selfHashed.{u}
+  refine circuitSound_mono (fun callsA dA hSpec => ?_) hA
+  intro bytesB spec a deB dgB bytesA cA deA dgA hsc ctx hctx hba V seeds hs hV
+  rcases hSpec bytesB spec a deB dgB bytesA cA deA dgA hsc ctx hctx hba V seeds hs hV with
+    col | ⟨tb, t, R, envT, hashed, admitted, bound, loaded, shape, consistent⟩
+  · exact .inl col
+  exact .inr ⟨tb, t, R, envT, hashed, admitted, bound, loaded, shape,
+    recursorFidelity_of_consistent (roles_nodup_of_admitBinding admitted) loaded shape consistent⟩
+
 end IxVM.Refinement.Endpoint
 
-/-! ## 4. Kernel axiom guards on all exported theorems -/
+/-! ## 5. Kernel axiom guards on all exported theorems -/
 
 #guard_module_axioms IxCK.Kernel.SetTheory.FiniteChain
 
@@ -894,5 +1218,10 @@ end IxVM.Refinement.Endpoint
 #guard_kernel_axioms IxVM.Refinement.Endpoint.circuitComposed_no_natRec_false [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.selfHashed_of_compileReport [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.readsIn_agree_of_compat [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.installedRecursor_of_kept [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.recursor_headers_agree [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.recursorFidelity_of_consistent [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.boolRec_installed [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.circuitComposed_recursorFidelity [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.noCollision_agrees_with_view [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.compileCorrect_circuitComposed_bridge [propext, Classical.choice, Quot.sound]

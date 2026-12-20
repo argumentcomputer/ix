@@ -164,20 +164,18 @@ theorem consBlockInds_constsResolve {p₁ : BlockShape md} {isRec : Bool} :
 one member): the stored constant's name, level parameters, field count
 and freshness, and the sum route's run that produced it. -/
 theorem blockCtorRuns_of {envI : (Env md)} {q : BlockShape md}
-    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {J : Judgements md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {sortsss : List (List (List Level))}
-    (hCtors : Ix.Kernel.checkBlockCtors ops envI envI q
-      (q.members.zip cvTas) = .ok (ctorsAs, sortsss))
+    (hCtors : BlockCtorsRunJ J envI envI q (q.members.zip cvTas) ctorsAs sortsss)
     (hnameOf : ∀ (j : Nat) (cvTb : (ConstantVal md)), cvTas[j]? = some cvTb →
       cvTb.name = q.memberNames.getD j default) :
     ∀ (m : Nat) (cvTa : (ConstantVal md)), m < q.k → cvTas[m]? = some cvTa →
-      Ix.Kernel.checkDeclCtors ops envI envI cvTa.name q.lps q.nP
-          (q.nIdxs.getD m 0) q.resSort q.isProp q.large cvTa
-          (q.members.getD m default).ctors
-        = .ok (ctorsAs.getD m [], sortsss.getD m []) := by
+      DeclCtorsRunJ J envI envI cvTa.name q.lps q.nP
+        (q.nIdxs.getD m 0) q.resSort q.isProp q.large cvTa
+        (q.members.getD m default).ctors (ctorsAs.getD m []) (sortsss.getD m []) := by
   intro m cvTa hm hcv
-  obtain ⟨-, -, hall⟩ := Ix.Kernel.checkBlockCtors_invAt hCtors
+  obtain ⟨-, -, hall⟩ := hCtors
   have hml : m < q.members.length := hm
   obtain ⟨ms, hms⟩ : ∃ ms, q.members[m]? = some ms := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨ctorsA, sortss, hcA, hsA, hrun⟩ := hall m (ms, cvTa) (zip_getElem? _ _ _ _ _ hms hcv)
@@ -195,11 +193,12 @@ theorem blockCtorRuns_of {envI : (Env md)} {q : BlockShape md}
 /-- **One member's constructors, as stored**: `blockCtorFuns_of`'s
 `hrunOf` at a block member. -/
 theorem blockCtorFacts_of {envI : (Env md)} {q : BlockShape md}
-    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {cvTa : (ConstantVal md)} {m : Nat}
+    {J : Judgements md}
+    {cvTa : (ConstantVal md)} {m : Nat}
     {ctorsA : List ((ConstantVal md) × Nat)} {sortss : List (List Level)}
-    (hrun : Ix.Kernel.checkDeclCtors ops envI envI cvTa.name q.lps q.nP
+    (hrun : DeclCtorsRunJ J envI envI cvTa.name q.lps q.nP
         (q.nIdxs.getD m 0) q.resSort q.isProp q.large cvTa (q.members.getD m default).ctors
-      = .ok (ctorsA, sortss))
+        ctorsA sortss)
     (hClps : ∀ c ∈ (q.members.getD m default).ctors, c.1.levelParams = q.lps ∧
       Ix.Kernel.reservedBasisNames.contains c.1.name = false) :
     (ctorsA.length = (q.members.getD m default).ctors.length ∧
@@ -214,22 +213,23 @@ theorem blockCtorFacts_of {envI : (Env md)} {q : BlockShape md}
         sortss[j]? = some sorts ∧
         (cA.1.type.stripPis (q.nP + cA.2)).isSome = true ∧
         (∃ ty₀ : (Expr md), ty₀.hasFvar = false ∧
-          ops.annotate envI 0 ty₀ = .ok cA.1.type) ∧
-        Ix.Kernel.checkDeclCtor ops envI envI cvTa.name q.lps q.nP
-          (q.nIdxs.getD m 0) q.resSort q.isProp q.large c.1 cA.2 cvTa = .ok (cA.1, sorts) := by
-  obtain ⟨hlenA, hlenS, hall⟩ := Ix.Kernel.checkDeclCtors_invAt hrun
+          J.annot envI 0 ty₀ cA.1.type) ∧
+        DeclCtorRunJ J envI envI cvTa.name q.lps q.nP
+          (q.nIdxs.getD m 0) q.resSort q.isProp q.large c.1 cA.2 cvTa cA.1 sorts := by
+  obtain ⟨hlenA, hlenS, hall⟩ := hrun
   refine ⟨⟨hlenA, hlenS⟩, fun j cA hj => ?_⟩
   have hjl : j < (q.members.getD m default).ctors.length := by
     have := (List.getElem?_eq_some_iff.mp hj).1; omega
   obtain ⟨hnF, sorts, hsj, hCtor⟩ :=
     hall j ((q.members.getD m default).ctors[j]) cA (List.getElem?_eq_getElem hjl) hj
-  obtain ⟨⟨ty₀, hccvC⟩, ⟨cbs, es, hstrip, -⟩, -⟩ := Ix.Kernel.checkDeclCtor_shapeAt hCtor
+  have hccvC := hCtor.1
+  obtain ⟨cbs, cbody, hstrip, -⟩ := hCtor.2.1
   obtain ⟨hfindC, -, hpshapeC, -, -, hfvC, _, -, -, hannC, -, htrC, -, -, htyC⟩ :=
-    Ix.Kernel.checkConstantVal_invAt hccvC
+    hccvC.inv
   have hmem : (q.members.getD m default).ctors[j] ∈ (q.members.getD m default).ctors :=
     List.getElem_mem hjl
   refine ⟨_, sorts, List.getElem?_eq_getElem hjl, by rw [htyC], hnF, ?_, ?_, ?_,
-    by rw [htyC]; exact hpshapeC, ?_, hsj, ?_, ⟨ty₀, hfvC, ?_⟩,
+    by rw [htyC]; exact hpshapeC, ?_, hsj, ?_, ⟨_, hfvC, ?_⟩,
     by rw [hnF]; exact hCtor⟩
   · rw [htyC]; exact (hClps _ hmem).1
   · show Env.find? _ cA.1.name = none
@@ -238,8 +238,7 @@ theorem blockCtorFacts_of {envI : (Env md)} {q : BlockShape md}
     rw [htyC]; exact htrC
   · rw [htyC]; exact (hClps _ hmem).2
   · rw [hnF, hstrip]; rfl
-  · show ops.annotate envI 0 ty₀ = .ok cA.1.type
-    rw [htyC]; exact hannC
+  · rw [htyC]; exact hannC
 
 /-! ## The η side conditions of the two former passes -/
 
@@ -291,15 +290,14 @@ member's η constructor is one of ITS OWN constructors, which is fresh
 there — so it is no former's name, and it was fresh before the block
 too. -/
 theorem blockEtaSide_of {env envI : (Env md)} {q : BlockShape md}
-    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {isRec : Bool}
+    {J : Judgements md} {isRec : Bool}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {sortsss : List (List (List Level))}
     (hcons : envI = Ix.Kernel.consBlockInds q isRec cvTas 0 env)
     (hlenCv : cvTas.length = q.k)
     (hnameOf : ∀ (j : Nat) (cvTb : (ConstantVal md)), cvTas[j]? = some cvTb →
       cvTb.name = q.memberNames.getD j default)
-    (hCtors : Ix.Kernel.checkBlockCtors ops envI envI q
-      (q.members.zip cvTas) = .ok (ctorsAs, sortsss))
+    (hCtors : BlockCtorsRunJ J envI envI q (q.members.zip cvTas) ctorsAs sortsss)
     (hClps : ∀ c ∈ q.allCtors, c.1.levelParams = q.lps ∧
       Ix.Kernel.reservedBasisNames.contains c.1.name = false) :
     (∀ (j j' : Nat) (cvTa cvTb : (ConstantVal md)), cvTas[j]? = some cvTa →
@@ -397,6 +395,18 @@ bounded term closed and bounded. -/
 theorem annotScopedOps_rulesOps (O : RulesOps md) : Ix.Kernel.AnnotScopedOps O.ops :=
   fun {env _ _} hann hf hb => (judgeFrames_rulesJ env).annot_syntax (O.judged.annot _ _ _ _ hann) hf hb
 
+/-- A constructor checked by a package inside the derivation rules (`DeclCtorRunJ`) carries a
+projection only where the environment has a table entry for it. -/
+theorem declCtorRunJ_noProjAtO {J : Judgements md} (hJr : JudgeInRules J) {env₀ env : Env md}
+    {T : Key md} {lps : List LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
+    {cvC cvTa cvCa : ConstantVal md} {nF : Nat} {sorts : List Level}
+    (h : DeclCtorRunJ J env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts)
+    {T' : Key md} {i : Nat} (hslot : env.findProj? T' i = none) :
+    Ix.Kernel.Expr.NoProjAt T' i cvCa.type := by
+  obtain ⟨-, -, -, -, -, hfv, type, stype, u, hann, -, -, hinf, -, rfl⟩ := h.1.inv
+  exact judgeInv_rulesJ.annot_noProjAt (hJr.annot hann)
+    ⟨stype, hJr.infer hinf⟩ hfv hslot
+
 /-- A constructor checked by operations the derivation rules judge carries a
 projection only where the environment has a table entry for it. -/
 theorem checkDeclCtor_noProjAtO {O : RulesOps md} {env₀ env : Env md} {T : Key md}
@@ -421,7 +431,7 @@ operator at the HOLE chains (`blockLeafH`), graded by the positivity
 stage's run (`hPos`, U2) at the dummy carrier; the record is
 `blockDataOf` at the REAL pick, which shares the dummy pick's fields
 with holes and normal forms. -/
-theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged O.ops J)
+theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hJr : JudgeInRules J)
     {env envI : (Env md)}
     {p₀ : BlockParts md} {isRec : Bool} {cvTas : List (ConstantVal md)} {q : BlockShape md}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {sortsss : List (List (List Level))}
@@ -432,16 +442,16 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     (hndC : (q.allCtors.map (·.1.name)).Nodup)
     (hClps : ∀ c ∈ q.allCtors, c.1.levelParams = q.lps ∧
       Ix.Kernel.reservedBasisNames.contains c.1.name = false)
-    (hInd : Ix.Kernel.checkBlockInds O.ops env p₀ isRec
-      = .ok (envI, cvTas, q))
-    (hCtors : Ix.Kernel.checkBlockCtors O.ops envI envI q
-      (q.members.zip cvTas) = .ok (ctorsAs, sortsss))
+    (hInd : BlockIndsRunJ rulesJ env p₀ isRec envI cvTas q)
+    (hCtors : BlockCtorsRunJ J envI envI q (q.members.zip cvTas) ctorsAs sortsss)
     (hsorts : Ix.Kernel.checkBlockIdxSorts O.ops envI q
       (q.members.zip cvTas) = .ok isorts)
     -- the positivity stage (`DeclBlockRun` 3): U2 grades the fields with holes
     {pP : BlockParts md}
     {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × Ix.Kernel.NestState md}
-    (hPos : Ix.Kernel.checkBlockPositivity O.ops envI
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heqLvl : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hPos : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel O.ops envI
       envI.find? pP cvTas ctorsAs = .ok posKs)
     (hpN : pP.memberNames = q.memberNames) (hpL : pP.lps = q.lps) (hpP : pP.nP = q.nP)
     (hpI : pP.nIdxs = q.nIdxs) (hpR : pP.resSort = q.resSort)
@@ -480,8 +490,8 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
   classical
   let mp : EnvModelM V μ env := mpL
   -- the run's shape: the k formers consed at once
-  obtain ⟨ms0, mrest, cvTa0, s0, cvs, hmem0, -, hq, hcons, -, -, -⟩ :=
-    Ix.Kernel.checkBlockInds_shapeAt hInd
+  have hInd' := hInd
+  obtain ⟨ms0, mrest, cvTa0, s0, cvs, hmem0, -, -, -, hq, -, hcons⟩ := hInd'
   have hqm : q.members = p₀.members := by rw [hq]; rfl
   have hne : 0 < q.members.length := by rw [hqm, hmem0]; simp
   have hlenN : q.memberNames.length = q.members.length := by
@@ -497,7 +507,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
   obtain ⟨hetaNe, hetaFresh⟩ :=
     blockEtaSide_of hcons hF.lenCv hF.nameOf hCtors hClps
   -- the constructors' lists, positionally
-  obtain ⟨hlenCA, -, -⟩ := Ix.Kernel.checkBlockCtors_invAt hCtors
+  have hlenCA := hCtors.1
   have hlenCtorsAs : ctorsAs.length = q.k := by
     rw [hlenCA, List.length_zip, hF.lenCv]
     exact Nat.min_self _
@@ -528,9 +538,9 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
           (sortsss.getD m [])[j]? = some sorts ∧
           (cA.1.type.stripPis (q.nP + cA.2)).isSome = true ∧
           (∃ ty₀ : (Expr md), ty₀.hasFvar = false ∧
-            O.ops.annotate envI 0 ty₀ = .ok cA.1.type) ∧
-          Ix.Kernel.checkDeclCtor O.ops envI envI cvTa.name q.lps q.nP
-            (q.nIdxs.getD m 0) q.resSort q.isProp q.large c.1 cA.2 cvTa = .ok (cA.1, sorts) :=
+            J.annot envI 0 ty₀ cA.1.type) ∧
+          DeclCtorRunJ J envI envI cvTa.name q.lps q.nP
+            (q.nIdxs.getD m 0) q.resSort q.isProp q.large c.1 cA.2 cvTa cA.1 sorts :=
     fun m cvTa hm hcv =>
       blockCtorFacts_of (blockCtorRuns_of hCtors hF.nameOf m cvTa hm hcv)
         (fun c hc => hClps c (hmemCtors m hm c hc))
@@ -587,7 +597,9 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
         (fun j cA hj => by
           obtain ⟨c, sorts, -, -, -, -, -, -, -, -, -, -, -, hCtor⟩ :=
             (hfacts m cvTa hm hcv).2 j cA hj
-          exact ⟨c, sorts, declCtorRunJ_of_ops O.judged hCtor⟩)
+          exact ⟨c, sorts, sumCtorRunJ_of_declCtorRunJ
+            (hCtor.mono (fun _ _ _ _ h => hJr.annot h) (fun _ _ _ _ h => hJr.infer h)
+              (fun _ _ _ _ h => hJr.defeq h) (fun _ _ _ _ h => hJr.sort h))⟩)
       exact ⟨pk, fun _ => hpk⟩
     · exact ⟨⟨fun _ => [], fun _ _ => [], fun _ _ => [], fun _ => [], fun _ => [], fun _ => [],
         fun _ => .bvar 0, fun _ _ => [], fun _ => .bvar 0⟩, fun hh => absurd hh hm⟩
@@ -735,8 +747,9 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     have hck := hctorLt c j cA hj
     obtain ⟨cvTa, hcv⟩ := hcvOf c hck
     obtain ⟨c', sorts, -, -, -, -, -, -, -, -, -, -, -, hCtor⟩ := (hfacts c cvTa hck hcv).2 j cA hj
-    obtain ⟨hf, -, -, hb⟩ := Ix.Kernel.direct_decl_ctor_typeWFAt (annotScopedOps_rulesOps O) hCtor
-    exact ⟨hf, hb⟩
+    obtain ⟨-, -, -, -, hlb, hfv, type, -, -, hann, -, -, -, -, hcvEq⟩ := hCtor.1.inv
+    rw [hcvEq]
+    exact (judgeFrames_rulesJ envI).annot_syntax (hJr.annot hann) hfv hlb
   have hlpsZ : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat), (dZ.ctorsM c)[j]? = some cA →
       cA.1.levelParams = q.lps := by
     intro c j cA hj
@@ -790,7 +803,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     intro c j cA hj
     have hck := hctorLt c j cA hj
     obtain ⟨hCf, hCb⟩ := hclosedZ c j cA hj
-    refine blockAbsReadO mpD hNZ hFZ hPos hpN hpL hpP hpI hlenN.symm hndM
+    refine blockAbsReadO mpD hNZ hFZ heqLvl hPos hpN hpL hpP hpI hlenN.symm hndM
       (fun c hc => hCA c hc) hlenCtorsAs hclosedZ hlpsZ hparsTZ hformersI hck hj
       ((hpk₀ c hck j cA hj).storedCtorFacts hCf hCb) (hnfZ c j cA hj) (fun ψ => ?_)
     show (pk₀ c).absF j ψ = _
@@ -857,21 +870,21 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     intro c j cA hj
     have hck := hctorLt c j cA hj
     obtain ⟨hCf, hCb⟩ := hclosedZ c j cA hj
-    obtain ⟨-, hlp, -⟩ := blockRunLinkO mpD hNZ hFZ hPos hpN hpL hpP hpI hlenN.symm hndM
+    obtain ⟨-, hlp, -⟩ := blockRunLinkO mpD hNZ hFZ heqLvl hPos hpN hpL hpP hpI hlenN.symm hndM
       (fun c hc => hCA c hc) hlenCtorsAs hclosedZ hlpsZ hparsTZ (fun _ => 0) (hformersI _) hck hj
       ((hpk₀ c hck j cA hj).storedCtorFacts hCf hCb)
     rw [hnfZ c j cA hj]
     refine ⟨?_, hlp⟩
     rcases hfree with hmf | ⟨F, rfl, rfl⟩
     · rw [← hpN]; exact nfs_nestOcc_of_memberFree hmf c j
-    · exact blockRunNf_nestOcc rfl mpD hNZ hFZ hPos hpN hpL hpP hpI hlenN.symm
+    · exact blockRunNf_nestOccAt rfl mpD hNZ hFZ heqLvl hPos hpN hpL hpP hpI hlenN.symm
         (fun c hc => hCA c hc) hlenCtorsAs hclosedZ hlpsZ hWI hTyI hck hj
   have hctxZ : BlockHoleCtxFacts mpD.base2 dZ q.lps cvTas q isRec :=
     ⟨fun c cvTb hc => ⟨(hfindD c cvTb hc).1, hFDD c cvTb hc, hsynOf c cvTb hc⟩,
       fun c j cA hj => ⟨hpk₀ c (hctorLt c j cA hj) j cA hj, hAbsZ c j cA hj⟩, hlpsZ, hparsTZ⟩
   have hHZ : BlockHoleFacts mpD.base2 dZ q.lps := by
     refine ⟨fun c _ j cA hj => hpk₀ c (hctorLt c j cA hj) j cA hj,
-      fun ψ c hc j hj => (blockStoredShapesO mpD hNZ hctxZ hPos hpN hpL hpP hpI
+      fun ψ c hc j hj => (blockStoredShapesO mpD hNZ hctxZ heqLvl hPos hpN hpL hpP hpI
         hlenN.symm hndM rfl (fun c hc => hCA c hc) hlenCtorsAs hclosedZ hnfZ ψ (hformersI ψ) hc
         hj),
       fun ψ => hlenP0 ψ 0 hk0, fun ψ mm hmm => hlenP0 ψ mm hmm,
@@ -887,7 +900,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
   -- U2's grading, per constructor
   have hGZ := fun (ψ : LevelParam → Nat) (c : Nat) (hc : c < dZ.N) (j : Nat)
       (hj : j < (dZ.ctorsM c).length) =>
-    blockHoleGradeO mpD hNZ hctxZ hPos hpN hpL hpP hpI hpR hlenN.symm rfl
+    blockHoleGradeO mpD hNZ hctxZ heqLvl hPos hpN hpL hpP hpI hpR hlenN.symm rfl
       (fun c hc => hCA c hc) hlenCtorsAs hclosedZ hnfZ ψ hc hj
   -- the hole chains: graded, bit-valid, closed
   have hchZ := fun (ψ : LevelParam → Nat) => blockHoleChains_facts hHZ ψ
@@ -954,7 +967,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
         FieldsOkB (dZ.w ψ) (dZ.toLfp.frame ψ ρp X) (dZ.absF ψ c j) :=
       fun c hc j hj X hX => (((hGZ ψ c hc j hj).2 ρp hs X hX)).1
     obtain ⟨mkD, hbkD, hcovk⟩ := hcovD
-    obtain ⟨A, hA, hfa⟩ := blockAccO mkD hNZ (by rw [hbkD]; exact hctxZ) hPos hpN hpL
+    obtain ⟨A, hA, hfa⟩ := blockAccO mkD hNZ (by rw [hbkD]; exact hctxZ) heqLvl hPos hpN hpL
       hpP hpI hpR hlenN.symm rfl hlenCtorsAs (fun c hc => hCA c hc) hclosedZ hnfZ
       ⟨mkD, rfl, hcovk⟩ ψ ρp hs hGw
     exact ⟨⟨A, hA, hfa.accTuple hfib⟩, A, hA, hfa⟩
@@ -1080,7 +1093,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     (envI := envI) hnamesIff hfindMI hfreshI hII
   have hprojI := blockMembers_notProjChain mp.base2.proj_ok (cvTas := cvTas) (names := q.memberNames)
     (envI := envI) hnamesIff (fun cvTb h => (hfindMI cvTb h).1) hfreshI hII
-  have hoccI := canonOcc_of_positivity hPos (d := dZ) hpN hpL hpP (fun c hc => hCA c hc) hlpsZ
+  have hoccI := canonOcc_of_positivityAt hPos (d := dZ) hpN hpL hpP (fun c hc => hCA c hc) hlpsZ
   have hAbsR : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat),
       ((blockDataOf V q ctorsAs pk uOf ppsOf).ctorsM c)[j]? = some cA →
       BlockAbsRead mpR.base2 (blockDataOf V q ctorsAs pk uOf ppsOf) q.lps c j cA := by
@@ -1089,7 +1102,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     obtain ⟨hCf, hCb⟩ := hclosedZ c j cA hj
     refine blockAbsReadO (d := blockDataOf V q ctorsAs pk uOf ppsOf) mpR hNZ
       (fun c cvTb hc => ⟨(hfindR c cvTb hc).1, hFDR c cvTb hc, hsynOf c cvTb hc⟩)
-      hPos hpN hpL hpP hpI hlenN.symm hndM
+      heqLvl hPos hpN hpL hpP hpI hlenN.symm hndM
       (fun c hc => hCA c hc) hlenCtorsAs hclosedZ (fun c j cA hj => hlpsZ c j cA hj)
       (fun t ht ψ ρ h => (hF.paramsIff 0 t hk0 ht ψ ρ).mp h) hformersI
       hck hj ((hpk c hck j cA hj).storedCtorFacts hCf hCb)
@@ -1198,7 +1211,10 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     have hTname : cvTa.name = q.memberNames.getD m default := hF.nameOf m cvTa hcv
     rw [hTname] at hCtor
     obtain ⟨h1, h2, -⟩ := ctorFramesGenJ (judgeSound_rulesJ_of mpR) (fun ψ => sortClaim_rulesJ_of mpR ψ)
-      (declCtorRunJ_of_ops O.judged hCtor) hProp' (hFDR m cvTa hcv)
+      (sumCtorRunJ_of_declCtorRunJ
+        (hCtor.mono (fun _ _ _ _ h => hJr.annot h) (fun _ _ _ _ h => hJr.infer h)
+          (fun _ _ _ _ h => hJr.defeq h) (fun _ _ _ _ h => hJr.sort h)))
+      hProp' (hFDR m cvTa hcv)
       (hpk m hm j cA hj).toCtorDataI (hleafOfR m hm)
     exact ⟨h1, h2⟩
   -- ## the block's names, member by member
@@ -1333,7 +1349,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
         (((blockDataOf V q ctorsAs pk uOf ppsOf).Fss c ψ).getD j []) :=
     fun ψ c hc j hj => (blockStoredShapesO (d := blockDataOf V q ctorsAs pk uOf ppsOf)
       mpR hNZ (hcoreR.holeCtx (fun c j cA hj => hlpsZ c j cA hj)
-        (fun t ht ψ ρ h => (hF.paramsIff 0 t hk0 ht ψ ρ).mp h) hsynOf) hPos hpN hpL hpP hpI
+        (fun t ht ψ ρ h => (hF.paramsIff 0 t hk0 ht ψ ρ).mp h) hsynOf) heqLvl hPos hpN hpL hpP hpI
       hlenN.symm hndM rfl (fun c hc => hCA c hc) hlenCtorsAs hclosedZ
       (fun c j cA hj => by show (pk c).nf j = _; rw [(habsR c).2]; exact hnfZ c j cA hj)
       ψ (hformersI ψ) hc hj)
@@ -1383,7 +1399,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
           (hShR ψ c (Nat.lt_of_lt_of_le hc (Nat.le_add_right _ _)) j hj).congr_leaf
             fun t ht => hacvR t ht ψ
         ctors := fun m cvTa hm hcv =>
-          ⟨_, _, declCtorsRunJ_of_ops hO (blockCtorRuns_of hCtors hF.nameOf m cvTa hm hcv)⟩
+          ⟨_, _, sumCtorsRunJ_of_declCtorsRunJ (blockCtorRuns_of hCtors hF.nameOf m cvTa hm hcv)⟩
         nodup := ?_
         out := ?_
         lpsT := fun m cvTa hm hcv => hF.lpsOf m cvTa hcv
@@ -1556,7 +1572,10 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
     have hTname : cvTa.name = q.memberNames.getD m default := hF.nameOf m cvTa hcv
     rw [hTname] at hCtor
     obtain ⟨-, -, hlenS, hleq, hsorts3⟩ := ctorFramesGenJ (judgeSound_rulesJ_of mpR) (fun ψ => sortClaim_rulesJ_of mpR ψ)
-      (declCtorRunJ_of_ops O.judged hCtor) hProp' (hFDR m cvTa hcv)
+      (sumCtorRunJ_of_declCtorRunJ
+        (hCtor.mono (fun _ _ _ _ h => hJr.annot h) (fun _ _ _ _ h => hJr.infer h)
+          (fun _ _ _ _ h => hJr.defeq h) (fun _ _ _ _ h => hJr.sort h)))
+      hProp' (hFDR m cvTa hcv)
       (hpk m hm j cA hj).toCtorDataI (hleafOfR m hm)
     exact ⟨sorts, hsj, hlenS, hleq, fun ψ ρ hρ i hi as hsp => hsorts3 ψ ρ hρ i hi as hsp⟩
   -- the constructors' hole facts at the REAL carrier
@@ -1703,13 +1722,15 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
       have hcA : (ctorsAs.getD m [])[0]? = some cA := by rw [hcs']; rfl
       obtain ⟨cvTa, hcv⟩ := hcvOf m hm
       obtain ⟨c, sorts, -, -, -, -, -, -, -, -, -, -, -, hCtor⟩ := (hfacts m cvTa hm hcv).2 0 cA hcA
-      obtain ⟨-, ⟨cbs, es, hst, hes⟩, -⟩ := Ix.Kernel.checkDeclCtor_shapeAt hCtor
-      have hes0 : es = [] := List.eq_nil_of_length_eq_zero (hes.trans hnI)
+      obtain ⟨-, ⟨cbs, cbody, hst, hres⟩, -⟩ := hCtor
+      simp only [Ix.Kernel.structCtorResidOk, Bool.and_eq_true, beq_iff_eq] at hres
+      obtain ⟨es, hes, hesl⟩ := Ix.Kernel.residual_shape hres.1.1 hres.2 hres.1.2
+      have hes0 : es = [] := List.eq_nil_of_length_eq_zero (hesl.trans hnI)
       subst hes0
       refine ⟨cbs, ?_⟩
       rw [show (blockDataOf V q ctorsAs pk uOf ppsOf).memberName m = cvTa.name
         from (hF.nameOf m cvTa hcv).symm]
-      rw [List.append_nil] at hst
+      rw [hes, List.append_nil] at hst
       exact hst
     · -- sortT
       intro m cvTb hm hcv ⟨cA, hcs⟩ hnI
@@ -1750,7 +1771,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
       obtain ⟨cvTa, hcv⟩ := hcvOf c hck
       obtain ⟨_, _, -, -, -, -, -, -, -, -, -, -, -, hCtor⟩ :=
         (hfacts c cvTa hck hcv).2 j cA hj
-      exact checkDeclCtor_noProjAtO hCtor
+      exact declCtorRunJ_noProjAtO hJr hCtor
         (Ix.Kernel.Env.findProj?_none_of_fresh (hprojTbl' m hm hm1 hm2) i)
     · -- noProjB: member c's table bodies carry c's OWN projections only
       intro m c cA bodies hm hm1 hm2 hck hcm hcs hbodies i j
@@ -1761,7 +1782,7 @@ theorem blockTablesStageO {O : RulesOps md} {J : Judgements md} (hO : OpsJudged 
         (hfacts c cvTa hck hcv).2 0 cA hcA
       have hnoC : Ix.Kernel.Expr.NoProjAt
           ((blockDataOf V q ctorsAs pk uOf ppsOf).memberName m) i cA.1.type :=
-        checkDeclCtor_noProjAtO hCtor
+        declCtorRunJ_noProjAtO hJr hCtor
           (Ix.Kernel.Env.findProj?_none_of_fresh (hprojTbl' m hm hm1 hm2) i)
       refine Ix.Kernel.noProjAt_structProjBodies (fun j' => ?_) hbodies hnoC j
       rintro ⟨hh, -⟩
@@ -1857,8 +1878,11 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       (∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) → mpI.base2.acval n = mpL.base2.acval n) ∧
       ModelExt mpL mpI := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact blockTablesStageO (O := runOps F) (opsJudged_fueledOps .verified F) mpL hE hlps₀ hndM hndC
-    hClps hInd hCtors hsorts hPos hpN hpL hpP hpI hpR (Or.inr ⟨F, rfl, rfl⟩) hfamFree hprojTbl
-    hcovIn
+  exact blockTablesStageO (O := runOps F) (judgeInRules_runJ rfl F)
+    mpL hE hlps₀ hndM hndC
+    hClps (blockIndsRunJ_of_checkBlockInds (runOps F).judged hInd)
+    (blockCtorsRunJ_of_checkBlockCtors (opsJudged_fueledOps .verified F) hCtors) hsorts
+    Ix.Kernel.defaultEqLvl_sound (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hPos) hpN hpL hpP
+    hpI hpR (Or.inr ⟨F, rfl, rfl⟩) hfamFree hprojTbl hcovIn
 
 end Ix.Kernel.Model

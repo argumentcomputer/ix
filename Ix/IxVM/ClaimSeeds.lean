@@ -141,20 +141,36 @@ def constHasLits (c : Ixon.Constant) : Bool × Bool :=
           | .recr r => ofRecr s r) acc
     | _ => acc
 
-/-- Precomputed literal-implicit role targets for an environment, together with
-    each role's transitive closure (over `closureEdgesOf` and literal role
-    edges) so emitting `a -> r` can never introduce a block-level cycle.
+/-- Dependencies of a role beyond the references in its record.
+    Axiom checks need the whole argument family, including its recursor. -/
+def rolePrerequisites : Ix.Kernel.Role → List Ix.Kernel.Role
+  | .quot => [.eq]
+  | .quotMk | .quotLift | .quotInd | .quotSound => [.eq, .quot]
+  | .natDiv | .natMod => [.nat, .natPred, .natSub, .natBle, .bool, .boolTrue, .boolFalse, .eq]
+  | .natGcd => [.nat, .natBle, .natMod, .bool, .boolTrue, .boolFalse, .eq]
+  | .natLand | .natLor | .natXor =>
+    [.nat, .natAdd, .natMul, .natSub, .natBle, .natDiv, .natMod, .bool, .boolTrue, .boolFalse, .eq]
+  | .natShiftLeft => [.nat, .natSub, .natMul, .natBle, .bool, .boolTrue, .boolFalse, .eq]
+  | .natShiftRight => [.nat, .natSub, .natBle, .natDiv, .bool, .boolTrue, .boolFalse, .eq]
+  | .propext => [.iff, .iffIntro, .iffRec, .eq]
+  | .choice => [.nonempty, .nonemptyIntro, .nonemptyRec]
+  | _ => []
+
+/-- Precomputed implicit role targets for an environment, together with
+    the closure of each literal support definition under explicit and
+    implicit edges. Literals in that closure must not add back-edges.
     Mirror of `ixon::shard_claim::LitRoleIndex`. -/
 structure LitRoleIndex where
+  roleEdges : Std.HashMap Address (Array Address) := {}
   natRoles : Array Address := #[]
   strRoles : Array Address := #[]
   blockedByRole : Std.HashMap Address (Std.HashSet Address) := {}
   deriving Inhabited
 
 def LitRoleIndex.isEmpty (idx : LitRoleIndex) : Bool :=
-  idx.natRoles.isEmpty && idx.strRoles.isEmpty
+  idx.natRoles.isEmpty && idx.strRoles.isEmpty && idx.roleEdges.isEmpty
 
-/-- Build the literal-implicit role index from `env`'s role binding (falling
+/-- Build the implicit role index from `env`'s role binding (falling
     back to the default table when `env.roleBinding` is `none`, matching
     `inertRoleAddrs`). -/
 def LitRoleIndex.ofEnv (env : Ixon.Env) : LitRoleIndex := Id.run do
@@ -171,7 +187,10 @@ def LitRoleIndex.ofEnv (env : Ixon.Env) : LitRoleIndex := Id.run do
     return out
   let natRoles := resolve natImplicitRoles
   let strRoles := resolve strImplicitRoles
-  if natRoles.isEmpty && strRoles.isEmpty then return {}
+  let mut roleEdges : Std.HashMap Address (Array Address) := {}
+  for (r, a) in t.bound do
+    let deps := resolve (rolePrerequisites r).toArray
+    unless deps.isEmpty do roleEdges := roleEdges.insert a deps
   let mut distinct : Array Address := #[]
   for a in natRoles do
     if !distinct.contains a then distinct := distinct.push a
@@ -187,7 +206,7 @@ def LitRoleIndex.ofEnv (env : Ixon.Env) : LitRoleIndex := Id.run do
       | some curr =>
         stack := stack.pop
         if let some c := env.getConst? curr then
-          for next in closureEdgesOf curr c do
+          for next in closureEdgesOf curr c ++ roleEdges.getD curr #[] do
             unless seen.contains next do
               seen := seen.insert next
               stack := stack.push next
@@ -198,13 +217,13 @@ def LitRoleIndex.ofEnv (env : Ixon.Env) : LitRoleIndex := Id.run do
               seen := seen.insert next
               stack := stack.push next
     blockedByRole := blockedByRole.insert roleAddr seen
-  return { natRoles, strRoles, blockedByRole }
+  return { roleEdges, natRoles, strRoles, blockedByRole }
 
 /-- Cycle-safe literal-implicit role targets for constant `(addr, c)`.
     Mirror of `LitRoleIndex::append_lit_edges`. -/
 def litImplicitEdges (addr : Address) (c : Ixon.Constant) (litIdx : LitRoleIndex) :
     Array Address := Id.run do
-  if litIdx.isEmpty then return #[]
+  if litIdx.natRoles.isEmpty && litIdx.strRoles.isEmpty then return #[]
   let (hasNat, hasStr) := constHasLits c
   let candidates := if hasStr then litIdx.strRoles else if hasNat then litIdx.natRoles else #[]
   if candidates.isEmpty then return #[]
@@ -215,6 +234,11 @@ def litImplicitEdges (addr : Address) (c : Ixon.Constant) (litIdx : LitRoleIndex
       | none => false
     if !blocked then out := out.push roleAddr
   return out
+
+/-- The direct prerequisites of an owned record. The graph planner
+    and the assumption tree must see the same additional edges. -/
+def implicitEdges (addr : Address) (c : Ixon.Constant) (idx : LitRoleIndex) : Array Address :=
+  idx.roleEdges.getD addr #[] ++ litImplicitEdges addr c idx
 
 /-- The walk edges of the record `c`: the references it uses as constants
     (`constIdxsOf`) and, for a projection, its block. These are the edges the
@@ -231,13 +255,13 @@ def walkEdges (c : Ixon.Constant) : Array Address := Id.run do
   | _ => pure ()
   return out
 
-/-- Claim walk edges of `(addr, c)` including cycle-safe implicit literal role
-    dependencies. Mirror of `ixon::shard_claim::walk_edges_with_lits`. -/
+/-- Claim walk edges of `(addr, c)` including role prerequisites and
+    cycle-safe literal dependencies. Mirror of `ixon::shard_claim::walk_edges_with_lits`. -/
 def walkEdgesWithLits (addr : Address) (c : Ixon.Constant) (litIdx : LitRoleIndex) :
     Array Address :=
   let base := walkEdges c
-  let lits := litImplicitEdges addr c litIdx
-  if lits.isEmpty then base else base ++ lits
+  let extras := implicitEdges addr c litIdx
+  if extras.isEmpty then base else base ++ extras
 
 /-- The stored inert root addresses of `env`: inert roles bound by `env`'s
     role binding (or the default table) plus Lean 4's native-evaluation

@@ -431,7 +431,7 @@ private theorem readInductive_validPreRefs {t : Ix.Kernel.RoleTable}
     {ms : Array Ixon.MutConst} {r : Read .anon}
     (hc : (owner, c) ∈ IxVM.Refinement.RoleVal.committedPreludeList)
     (hci : c.info = .muts ms)
-    (h : readInductive
+    (read : readInductive
       (contextOf (md := .anon) t recs [] evs blobs)
       st owner c ms = .ok r) :
     ∃ gens d, r.decls.toList = gens ++ [d] ∧ r.generated = gens.length ∧
@@ -439,8 +439,9 @@ private theorem readInductive_validPreRefs {t : Ix.Kernel.RoleTable}
         (contextOf (md := .anon) t recs [] evs blobs).memberKey ref =
           .ok k := by
   let cx := contextOf (md := .anon) t recs [] evs blobs
-  change readInductive cx st owner c ms = .ok r at h
-  unfold readInductive at h
+  change readInductive cx st owner c ms = .ok r at read
+  obtain ⟨r₀, h, rfl⟩ := readInductive_ok read
+  unfold readInductiveDecls at h
   split at h
   · rename_i shape hshape
     dsimp only at h

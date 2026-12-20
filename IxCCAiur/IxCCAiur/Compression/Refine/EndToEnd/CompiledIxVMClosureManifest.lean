@@ -1,3 +1,13 @@
+import IxCCAiur.Compression.Refine.EndToEnd.PinnedAcceptance
+import IxCCAiur.Compression.Refine.EndToEnd.ShardEnvironment
+import IxCCAiur.Compression.Refine.EndToEnd.SelectedSoundness
+import IxCCAiur.Compression.Refine.EndToEnd.ShardEvent
+import IxCCAiur.Compression.Refine.EndToEnd.CliAcceptanceEvent
+import IxCCAiur.Compression.Refine.EndToEnd.RootCoverage
+import IxCCAiur.Compression.Refine.EndToEnd.DisplayedClaims
+import IxCCAiur.IxVM.ShippedTranslation
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
 import IxCCAiur.Compression.Refine.Aggr.FixedDynamicBridge
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversalControls
@@ -45,7 +55,7 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (466 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (476 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
 statement type — excluding theorem proofs) of the 466 compiled-IxVM end-to-end headline roots across:
@@ -113,7 +123,7 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMClosureManifest
 
-/-- All 362 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- Compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
@@ -122,6 +132,29 @@ bounds, `PinnedWeak` 123-bit PCD, degree-guarded `BatchLogDegLE 23` 64.0b QROM, 
 standard-QRO stack with shipped 1-shard transparent `OuterCompact`, hiding `--stark-zk`
 `OuterZkCompact`, and `Ep1V6Tiling2{Single,Mixed}` / `Ep1V6OuterRec` shapes). -/
 def roots : Array Lean.Name := #[
+  ``IxCCAiur.IxVM.ShardCoherence.verifyEnvironment_sound,
+  ``IxCCAiur.IxVM.ShardCoherence.EnvironmentResult.theorems,
+  ``IxCCAiur.IxVM.ShardCoherence.extracted_environment,
+  ``IxCCAiur.IxVM.ShardCoherence.prob_environmentFailure_le,
+  ``Refine.EndToEnd.CliAcceptanceEvent.cli_direct_accept_displayed,
+  ``Refine.EndToEnd.CliAcceptanceEvent.cli_two_run_accept_displayed,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_displayed_claims_and_root_controls,
+  ``IxCC.AiurBackend.IxVMCertChain.compiledReceipt,
+  ``Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_single_run_displayed,
+  ``Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_two_run_displayed,
+  ``IxCCAiur.IxVM.ShardCoherence.checkTreeRoutes_sound,
+  ``IxCCAiur.IxVM.ShardCoherence.extracted_root,
+  ``IxCCAiur.IxVM.ShardCoherence.prob_manifestFailure_le,
+  ``IxCC.AiurBackend.IxVMCertChain.fullClaimReceipt,
+  ``IxCC.AiurBackend.IxVMCertChain.fullClaimReceipts,
+  ``IxCC.AiurBackend.IxVMCertChain.fullClaimFrames,
+  ``IxCC.AiurBackend.IxVMCertChain.fullLeafReceipt,
+  ``IxCC.AiurBackend.IxVMCertChain.fullTwoRunReceipts,
+  ``IxCC.AiurBackend.IxVMCertChain.displayedTyping,
+  ``Refine.EndToEnd.CliAcceptanceEvent.cli_direct_accept_headline_event,
+  ``Refine.EndToEnd.CliAcceptanceEvent.cli_two_run_accept_headline_event,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.prob_topoRootFails_le,
+  ``IxCC.AiurBackend.ShippedLinkGate.same_front,
   -- Clocked FIR implementations, whole-batch trees, and single-output QRO composition
   ``IxCC.AiurBackend.StreamBindings.Implementations.sound,
   ``IxCC.AiurBackend.StreamBindings.Linked.sound,
@@ -296,17 +329,17 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.adaptive_tree_sampling_miss_le,
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.adaptive_fixed_extraction_risk_le,
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.adaptive_experiment_fixed_risk_le,
-  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.observations_of_deployed_fixed,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.observations_of_deployed_fixed_rooted,
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.leaf_vset_of_fixed_leaf,
-  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed,
-  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted,
   ``Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned,
   ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_leaf_vset_of_checkLinked,
-  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_of_checkLinked,
-  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked,
-  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_deployed_of_checkLinked,
-  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_of_checkLinked,
-  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_of_checkLinked_rooted,
+  ``Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted,
+  ``Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_deployed_of_checkLinked_rooted,
+  ``Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_of_checkLinked_rooted,
+  ``Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted,
   ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_of_checkLinked,
   ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked,
   ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_of_checkLinked,
@@ -620,7 +653,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "2fdc48a687f17f10b8883d9930966bb973788d4975fc8c561df5042d3fab27a7"
+def pinnedDigest : String := "19cfcd1025096afc622f5944ab91e7d352967a76e6599734b931c129610d1c4a"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

@@ -74,7 +74,7 @@ theorem rec_k_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E :
     rec_arm_of_arm ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi htie hcb hms hind
   rw [hk] at hkEq
   let cS : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hcS : Core.ScopedCoreFacts cS := hstep.inv.scopedCoreFacts
+  have hcS : Core.ScopedCoreFacts cS := hstep.scopedCoreFacts
   -- the parent's type, as the stored former's
   have hformer : env.find? (Core.keyOf t P) =
       some (.indInfo fam.cvS (Ix.Kernel.nativeCaps fam.p)) := by

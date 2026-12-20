@@ -75,7 +75,7 @@ def eqnsStmtExact (e : Ix.Kernel.Equation .anon) : KExpr :=
       Ix.Kernel.Expr.forallE ti.1 (body.abstract1 ti.2) { pw := .ifAllZero [] })
     withHyps
 
-/-! ## Validated shapes accumulated by `Shapes` across groups `46..76` -/
+/-! ## Validated shapes accumulated by `Shapes` across groups `46..79` -/
 
 /-- A role constant is stored in `env`, not a projection table, with its specified universe
 parameter count and type definitionally equal to its exact rendered specification type. -/
@@ -115,7 +115,7 @@ theorem EqnValid.weaken {env env' : Ix.Kernel.Env .anon} (hext : Ix.Kernel.EnvEx
   · exact Or.inl ⟨hu, DefEq.weaken hext hde⟩
   · exact Or.inr ⟨kThm, ci, hext.find hf, hnt, hlv, DefEq.weaken hext hde⟩
 
-/-- The validated equation and walked-anchor facts of a role `r` in groups `46..76`. -/
+/-- The validated equation and walked-anchor facts of a role `r` in groups `46..79`. -/
 def EqnsRoleShape (env : Ix.Kernel.Env .anon) (r : Role) : Prop :=
   (roleSpecKindNat r = 5 →
     RoleExactTy env r ∧

@@ -514,11 +514,11 @@ def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes :
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedSingleJpNodes : Nat := 320
+def maxUnmarkedSingleJpNodes : Nat := 512
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive two-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedTwoCallJpNodes : Nat := 192
+def maxUnmarkedTwoCallJpNodes : Nat := 224
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive 3–4-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
@@ -539,12 +539,12 @@ def maxUnmarkedManyMultiJpNodes : Nat := 48
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call `f*` helper (excluding root `"f0"`, `*_slow`, and `*_fallback`)
 outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedSingleFunNodes : Nat := 128
+def maxUnmarkedSingleFunNodes : Nat := 256
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive two-call `f*` helper (excluding root `"f0"`, `*_slow`, and `*_fallback`)
 outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedTwoCallFunNodes : Nat := 144
+def maxUnmarkedTwoCallFunNodes : Nat := 176
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive 3–4-call `f*` helper (excluding root `"f0"`, `*_slow`, and `*_fallback`)
@@ -568,12 +568,12 @@ def maxUnmarkedManyMultiFunNodes : Nat := 32
 
 /-- Upper bound on cumulative projected caller AST size (`exprNodes caller.body + sum` of all
 inlinable callee sites in that caller) when fusing an unmarked single-call `j*` or `f*`. -/
-def maxUnmarkedJpFusedNodes : Nat := 1024
+def maxUnmarkedJpFusedNodes : Nat := 1536
 
 /-- Upper bound on cumulative projected caller AST size when fusing an unmarked multi-call
 `j*` or `f*` (`cnt ≥ 2`), preventing both fan-out accumulation and `stark-key` v6 `u16`
 wire overflow. -/
-def maxUnmarkedMultiJpFusedNodes : Nat := 896
+def maxUnmarkedMultiJpFusedNodes : Nat := 1152
 
 /-- Whether an unmarked `f*` function name is eligible for post-lowering fusion:
 excludes root `"f0"` and outlined slow/fallback paths (`*_slow`, `*_fallback`) so

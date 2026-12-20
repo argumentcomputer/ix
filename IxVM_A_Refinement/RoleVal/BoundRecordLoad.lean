@@ -98,6 +98,7 @@ theorem validate_role_bound_loaded {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
     exact bound_loaded_of_get_ci htbl ev14 ev47 (fun cl hm => by rw [hc]; simp [hm])
   | .n3 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc323 := hc) .. =>
     exact bound_loaded_of_get_ci htbl ev14 ev47 (fun cl hm => by rw [hc]; simp [hm])
+  | .n6 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc_bckspavr := hc) ..
   | .n4 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc367 := hc) .. =>
     exact bound_loaded_of_get_ci htbl ev14 ev47 (fun cl hm => by rw [hc]; simp [hm])
   | .n5 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc419 := hc) .. =>

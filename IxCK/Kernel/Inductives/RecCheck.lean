@@ -442,6 +442,53 @@ def targetMajorOf (fe : (FEnv md)) (p : (BlockShape md))
   | _ => throw (.invalid "target rec: the recursor's major premise is not an inductive's \
       application")
 
+/-- Parameterized `targetMajorOf` using `eqLvl` for the sort comparison. -/
+def targetMajorOfAt (eqLvl : Level → Level → m Bool) (fe : (FEnv md)) (p : (BlockShape md))
+    (ctorsAs : List (List ((ConstantVal md) × Nat))) (pfvs fvs : List (Expr md))
+    (mty : (Expr md)) : m (TargetMajor md) := do
+  let args := mty.getAppArgs
+  match mty.getAppFn with
+  | .const I us =>
+    match p.memberNames.findIdx? (· == I) with
+    | some t => do
+      let ms ← unwrapOr p.members[t]? (.internal "target rec: member")
+      let ctorsA ← unwrapOr ctorsAs[t]? (.internal "target rec: member constructors")
+      unless us == p.lps.map .param && args.take p.nP == fvs.take p.nP do
+        throw (.invalid "target rec: the recursor's major premise is not the member at its \
+          parameters and its index binders")
+      pure { ind := I, lvls := us, ds := fvs.take p.nP, nPc := p.nP, nIdx := ms.nIdx,
+             ctors := ctorsA, member := some t, pfvs := pfvs : (TargetMajor md) }
+    | none => do
+      if I == quotName then
+        throw (.invalid "target rec: the recursor's major is Quot, which is no inductive")
+      let some (nPc, ctors) := targetCtorsOf fe I
+        | throw (.invalid "target rec: the recursor's major is not a stored inductive")
+      unless nestCtorsResolved fe.find? I do
+        throw (.invalid "target rec: the major's stored record lists a constructor that is \
+          not stored as its constructor")
+      let ds := args.take nPc
+      unless ds.length == nPc &&
+          ds.all (fun x => x.bvarB == 0 && x.fvarB ≤ p.nP) do
+        throw (.invalid "target rec: the major's parameters mention more than the \
+          recursor's parameters")
+      unless ds.any (fun x => x.nestOcc p.memberNames 0 0) do
+        throw (.invalid "target rec: the recursor's major is an outside inductive at an \
+          instantiation that is no auxiliary type of the block (official generates no such \
+          auxiliary recursor: `elim_nested_inductive`, `is_nested`)")
+      let (nIdx, sI) ← targetOutsideInst fe I us ds
+      unless ← eqLvl sI p.resSort do
+        throw (.invalid "target rec: the recursor's major lives in another universe than \
+          the block")
+      pure { ind := I, lvls := us, ds := ds, nPc := nPc, nIdx := nIdx, ctors := ctors,
+             member := none, pfvs := pfvs }
+  | _ => throw (.invalid "target rec: the recursor's major premise is not an inductive's \
+      application")
+
+theorem targetMajorOf_eq_at (fe : FEnv md) (p : BlockShape md)
+    (ctorsAs : List (List (ConstantVal md × Nat))) (pfvs fvs : List (Expr md)) (mty : Expr md) :
+    targetMajorOf (m := m) fe p ctorsAs pfvs fvs mty =
+      targetMajorOfAt (m := m) defaultEqLvl fe p ctorsAs pfvs fvs mty := rfl
+
 /-- **An outside major's parameters, typed at the rule prefix**:
 each `D_i` of the major
 `I.{us} D⃗ ı⃗`, at the depth of the rule prefix `rP` (the `D⃗` mention only

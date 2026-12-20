@@ -2390,9 +2390,9 @@ def readRecords (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.
     | .error e => throw (e, i)
   return (st, out)
 
-/-- `readRecords`, with every inductive block's stored records (`Read.records`) in
-stream order. -/
-def readRecordsWithStored (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.Constant)) :
+/-- Collect the declarations and stored records in the same pass through the input. -/
+def readStoredBy (step : State md → Address → Ixon.Constant → ReadM (Read md))
+    (st : State md) (records : Array (Address × Ixon.Constant)) :
     Except (ReadError × Nat)
       (State md × Array (CDecl md) × List (CName md × Ix.Kernel.BlockRecords md)) := do
   let mut seen : Std.HashSet Address := {}
@@ -2402,13 +2402,27 @@ def readRecordsWithStored (cx : Ctx md) (st : State md) (records : Array (Addres
   for ((a, c), i) in records.zipIdx do
     if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
     seen := seen.insert a
-    match readRecord cx st a c with
+    match step st a c with
     | .ok r =>
       st := st.commit r
       out := out ++ r.decls
       stored := stored ++ r.records.toArray
     | .error e => throw (e, i)
   return (st, out, stored.toList)
+
+/-- `readRecords`, with every inductive block's stored records (`Read.records`) in
+stream order. -/
+def readRecordsWithStored (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.Constant)) :
+    Except (ReadError × Nat)
+      (State md × Array (CDecl md) × List (CName md × Ix.Kernel.BlockRecords md)) :=
+  readStoredBy (readRecord cx) st records
+
+/-- `readRecordsBare`, with every inductive block's stored records (`Read.records`) in
+stream order. -/
+def readRecordsBareWithStored (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.Constant)) :
+    Except (ReadError × Nat)
+      (State md × Array (CDecl md) × List (CName md × Ix.Kernel.BlockRecords md)) :=
+  readStoredBy (readRecordBare cx) st records
 
 /-- `readRecords` without running the in-process modeller on inductive blocks. -/
 def readRecordsBare (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.Constant)) :
@@ -3404,6 +3418,16 @@ private theorem readRecordBareWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
   unfold readRecordBareWith readRecordBare
   simp only [readInductiveBareWith_eq, finishInductiveReadWith_eq, readRecordWith_eq]
 
+/-- Bare pre-reading can share a prebuilt intern cache across independent records. -/
+def readRecordBareWithIntern (cx : Ctx md) (ic : InternCache md) (st : State md)
+    (owner : Address) (c : Ixon.Constant) : ReadM (Read md) :=
+  readRecordBareWith cx (LitCache.addConst cx.blob c {}) ic st owner c
+
+theorem readRecordBareWithIntern_eq (cx : Ctx md) (ic : InternCache md) (st : State md)
+    (owner : Address) (c : Ixon.Constant) :
+    readRecordBareWithIntern cx ic st owner c = readRecordBare cx st owner c :=
+  readRecordBareWith_eq cx _ ic st owner c
+
 /-- Compiled replacement for `readRecord` that pre-populates a `LitCache` once for the
 record's expressions (`readRecord_eq_fast`). -/
 @[noinline] def readRecordFast (cx : Ctx md) (st : State md) (owner : Address)
@@ -3426,11 +3450,12 @@ record's expressions (`readRecord_eq_fast`). -/
 
 /-- Tail-recursive stream-reading loop threading one `LitCache cx.blob` and one
 `InternCache md` across all records. -/
-def readRecordsFastLoop (cx : Ctx md)
+@[specialize step append] def readRecordsAccumFastLoop {α : Type} (cx : Ctx md)
+    (append : α → Read md → α)
     (step : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md)) :
     List ((Address × Ixon.Constant) × Nat) →
-    LitCache cx.blob → InternCache md → Std.HashSet Address → State md → Array (CDecl md) →
-    Except (ReadError × Nat) (State md × Array (CDecl md))
+    LitCache cx.blob → InternCache md → Std.HashSet Address → State md → α →
+    Except (ReadError × Nat) (State md × α)
   | [], _, _, _, st, out => pure (st, out)
   | ((a, c), i) :: rest, lits, ic, seen, st, out =>
     if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
@@ -3439,8 +3464,55 @@ def readRecordsFastLoop (cx : Ctx md)
       let lits := lits.addConst cx.blob c
       let ic := ic.addConst cx a c
       match step lits ic st a c with
-      | .ok r => readRecordsFastLoop cx step rest lits ic seen (st.commit r) (out ++ r.decls)
+      | .ok r => readRecordsAccumFastLoop cx append step rest lits ic seen (st.commit r) (append out r)
       | .error e => throw (e, i)
+
+private theorem readRecordsAccumFastLoop_eq {α : Type} (cx : Ctx md)
+    (append : α → Read md → α)
+    (stepFast : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md))
+    (stepSlow : State md → Address → Ixon.Constant → ReadM (Read md))
+    (hstep : ∀ lits ic st a c, stepFast lits ic st a c = stepSlow st a c)
+    (l : List ((Address × Ixon.Constant) × Nat)) :
+    ∀ (lits : LitCache cx.blob) (ic : InternCache md) (seen : Std.HashSet Address)
+      (st : State md) (out : α),
+      readRecordsAccumFastLoop cx append stepFast l lits ic seen st out =
+        (do
+          let mut seen := seen
+          let mut st := st
+          let mut out := out
+          for ((a, c), i) in l do
+            if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
+            seen := seen.insert a
+            match stepSlow st a c with
+            | .ok r =>
+              st := st.commit r
+              out := append out r
+            | .error e => throw (e, i)
+          return (st, out)) := by
+  induction l with
+  | nil =>
+    intro lits ic seen st out
+    rfl
+  | cons hd tl ih =>
+    intro lits ic seen st out
+    rcases hd with ⟨⟨a, c⟩, i⟩
+    simp only [readRecordsAccumFastLoop, List.forIn_cons]
+    by_cases hseen : seen.contains a
+    · simp only [hseen, ↓reduceIte]
+      rfl
+    · simp only [hseen]
+      rw [hstep (lits.addConst cx.blob c) (ic.addConst cx a c) st a c]
+      cases hres : stepSlow st a c with
+      | error e => rfl
+      | ok r =>
+        exact ih (lits.addConst cx.blob c) (ic.addConst cx a c) (seen.insert a) (st.commit r) (append out r)
+
+@[inline] def readRecordsFastLoop (cx : Ctx md)
+    (step : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md)) :
+    List ((Address × Ixon.Constant) × Nat) →
+    LitCache cx.blob → InternCache md → Std.HashSet Address → State md → Array (CDecl md) →
+    Except (ReadError × Nat) (State md × Array (CDecl md)) :=
+  readRecordsAccumFastLoop cx (fun out r => out ++ r.decls) step
 
 private theorem readRecordsFastLoop_eq (cx : Ctx md)
     (stepFast : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md))
@@ -3463,23 +3535,7 @@ private theorem readRecordsFastLoop_eq (cx : Ctx md)
               out := out ++ r.decls
             | .error e => throw (e, i)
           return (st, out)) := by
-  induction l with
-  | nil =>
-    intro lits ic seen st out
-    rfl
-  | cons hd tl ih =>
-    intro lits ic seen st out
-    rcases hd with ⟨⟨a, c⟩, i⟩
-    simp only [readRecordsFastLoop, List.forIn_cons]
-    by_cases hseen : seen.contains a
-    · simp only [hseen, ↓reduceIte]
-      rfl
-    · simp only [hseen]
-      rw [hstep (lits.addConst cx.blob c) (ic.addConst cx a c) st a c]
-      cases hres : stepSlow st a c with
-      | error e => rfl
-      | ok r =>
-        exact ih (lits.addConst cx.blob c) (ic.addConst cx a c) (seen.insert a) (st.commit r) (out ++ r.decls)
+  exact readRecordsAccumFastLoop_eq cx (fun out r => out ++ r.decls) stepFast stepSlow hstep l
 
 /-- Compiled replacement for `readRecords` that threads one stream-wide `LitCache cx.blob`
 and `InternCache md` across every record in `records` (`readRecords_eq_fast`). -/
@@ -3508,5 +3564,44 @@ and `InternCache md` across every record (`readRecordsBare_eq_fast`). -/
     (fun lits ic st a c => readRecordBareWith_eq cx lits ic st a c)]
   unfold readRecordsBare
   simp only [Array.forIn_toList]
+
+/-- Keep both caches across the whole stream, including records that emit no declarations. -/
+@[specialize step] def readStoredFastBy (cx : Ctx md)
+    (step : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md))
+    (st : State md) (records : Array (Address × Ixon.Constant)) :
+    Except (ReadError × Nat)
+      (State md × Array (CDecl md) × List (CName md × Ix.Kernel.BlockRecords md)) := do
+  let (st, out, stored) ← readRecordsAccumFastLoop cx
+    (fun (acc : Array (CDecl md) × Array (CName md × Ix.Kernel.BlockRecords md)) r =>
+      (acc.1 ++ r.decls, acc.2 ++ r.records.toArray))
+    step records.zipIdx.toList {} (InternCache.seedRoles md) {} st (#[], #[])
+  return (st, out, stored.toList)
+
+private theorem readStoredFastBy_eq (cx : Ctx md)
+    (stepFast : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md))
+    (stepSlow : State md → Address → Ixon.Constant → ReadM (Read md))
+    (hstep : ∀ lits ic st a c, stepFast lits ic st a c = stepSlow st a c)
+    (st : State md) (records : Array (Address × Ixon.Constant)) :
+    readStoredFastBy cx stepFast st records = readStoredBy stepSlow st records := by
+  unfold readStoredFastBy readStoredBy
+  rw [readRecordsAccumFastLoop_eq cx _ stepFast stepSlow hstep]
+  simp only [Array.forIn_toList, bind_assoc, pure_bind]
+
+@[noinline] def readRecordsWithStoredFast (cx : Ctx md) (st : State md)
+    (records : Array (Address × Ixon.Constant)) :=
+  readStoredFastBy cx (readRecordWith cx) st records
+
+@[csimp] theorem readRecordsWithStored_eq_fast : @readRecordsWithStored = @readRecordsWithStoredFast := by
+  funext md cx st records
+  exact (readStoredFastBy_eq cx _ _ (readRecordWith_eq cx) st records).symm
+
+@[noinline] def readRecordsBareWithStoredFast (cx : Ctx md) (st : State md)
+    (records : Array (Address × Ixon.Constant)) :=
+  readStoredFastBy cx (readRecordBareWith cx) st records
+
+@[csimp] theorem readRecordsBareWithStored_eq_fast :
+    @readRecordsBareWithStored = @readRecordsBareWithStoredFast := by
+  funext md cx st records
+  exact (readStoredFastBy_eq cx _ _ (readRecordBareWith_eq cx) st records).symm
 
 end Ix.Kernel.Reader

@@ -338,6 +338,7 @@ instances).  Only the seven TT-lane check sites branch on it, through
 one, at `.verified` (the default) the seven checks are skipped. -/
 variable (mode : CheckMode)
 
+with_core_view
 /-- Literal acceleration (the official kernel's `reduceNat`, run in the
 `whnf` loop *before* delta-unfolding): pack `Nat.succ` applied to a
 literal back into a literal.  Binary operations on literal arguments
@@ -391,6 +392,7 @@ def reduceNat (r : (CoreFns md) m) (env : Env md) (depth : Nat) (e : Expr md) :
     else pure none
   | _ => pure none
 
+with_core_view
 /-- Certify a spine against a recursor telescope: each argument's
 inferred type is defeq to the corresponding (instantiated) domain.
 This is what hands the soundness proof the memberships the iota
@@ -425,6 +427,7 @@ def iotaCerts (r : (CoreFns md) m) (env : Env md) (depth : Nat) (lic : Bool) :
       else pure false
   | _, _ :: _ => pure false
 
+with_core_view
 /-- Pairwise definitional equality of two spines (used to check a
 major's constructor parameters against the recursor's). -/
 def defEqList (r : (CoreFns md) m) (env : Env md) (depth : Nat) :
@@ -436,6 +439,7 @@ def defEqList (r : (CoreFns md) m) (env : Env md) (depth : Nat) :
     else pure false
   | _, _ => pure false
 
+with_core_view
 /-- The canonical-index comparison of a firing ι redex.  Where the recursor has indices (`rP < mI`) the residual of
 the constructor's telescope `tyCtor` along the major's spine `margs`
 must agree, past the `cnP` parameters, with the recursor's index
@@ -451,6 +455,7 @@ def iotaIndexOk (r : (CoreFns md) m) (env : Env md) (depth : Nat) (mI rP cnP : N
     | some residual => defEqList r env depth (residual.getAppArgs.drop cnP) idx
     | none => pure false
 
+with_core_view
 /-- Proof irrelevance certification: both sides' types whnf to the
 basis unit type (all of whose inhabitants are the proof point in the
 model), or both sides' types' *sorts* are `Prop`.  In the model
@@ -484,6 +489,7 @@ def proofIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md)
       | _ => pure false
     | _ => pure false
 
+with_core_view
 /-- **The hoisted proof-irrelevance test** (Option U): the
 `Prop` branch of `proofIrrel` alone — official's
 `is_def_eq_proof_irrel` has no unit-like branch; that test lives in
@@ -528,6 +534,7 @@ def propIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) 
     | _ => pure false
   | _ => pure false
 
+with_core_view
 /-- **Proof irrelevance as a decision** (official's
 `is_def_eq_proof_irrel` and its use in `is_def_eq_core`,
 `type_checker.cpp:1202-1203`): when both sides are proofs (`propIrrel`),
@@ -548,6 +555,7 @@ def propIrrelCommit (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Exp
     pure (some (← r.defeq depth ta tb))
   else pure none
 
+with_core_view
 /-- The per-projection telescope certificates of a structural eta
 certification at a **projection-function** slot family (the modeled
 path's): for every field index, the installed projection function's
@@ -573,6 +581,7 @@ def structEtaProjCerts (r : (CoreFns md) m) (env : Env md) (depth : Nat)
       else pure false
     | _ => pure false
 
+with_core_view
 /-- The structure-eta certificate against a *given* weak-head-normal
 type of the stuck side (callers that already reduced it — the
 stuck-major rescue — pass their own copy, so the certificate's facts
@@ -647,6 +656,7 @@ def structEtaCertWith (r : (CoreFns md) m) (env : Env md) (depth : Nat)
     | _ => pure false
   | _ => pure false
 
+with_core_view
 /-- Structural eta certification for a stored eta-capable structure:
 `a` is a fully applied constructor of a structure whose recorded
 capabilities include eta, `b` inhabits that structure type, the
@@ -671,6 +681,7 @@ def structEtaCert (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr 
     structEtaCertWith mode r env depth a b wtb
   else pure false
 
+with_core_view
 /-- Unit-likeness certification: `a` and `b` inhabit the same stored
 unit-like family (the types are definitionally equal and the type
 application is certified against the family's telescope), so their
@@ -701,6 +712,7 @@ def structUnitCert (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr
     | _ => pure false
   | _ => pure false
 
+with_core_view
 /-- Eta certification for a one-sided λ against a stuck term `b`: `b`'s
 type whnfs to a `∀` whose domain is defeq to the λ's, and the λ's body is
 pointwise the application of
@@ -728,6 +740,7 @@ def etaCert (mode : CheckMode) (r : (CoreFns md) m) (_env : Env md) (depth : Nat
     else pure false
   | _ => pure false
 
+with_core_view
 /-- The fallback for structurally distinct stuck terms: structural eta
 in either direction, unit-likeness, else proof irrelevance. -/
 def stuckIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) :
@@ -737,6 +750,7 @@ def stuckIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md)
   else if ← structUnitCert r env depth a b then pure true
   else proofIrrel r env depth a b
 
+with_core_view
 /-- Stuck-major rescue (`to_cnstr_when_K` and `to_cnstr_when_structure`
 in the official kernel): a recursor's major premise that does not whnf
 to a constructor application may still be *replaced* by one.  For a
@@ -925,6 +939,7 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
     | _ => pure major
   | _ => pure major
 
+with_core_view
 /-- Convert a literal major premise to constructor form: a `Nat`
 literal one layer (`litToCtorIfNat`); a `String` literal to its
 *reduced* constructor form — the reference kernels re-reduce after
@@ -939,6 +954,7 @@ def litMajorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat) :
     else pure (.lit (.strVal s))
   | e => pure (litToCtorIfNat env e)
 
+with_core_view
 /-- Convert a string-literal projection scrutinee to its *reduced*
 constructor form — the references' proj expansion site (official
 `reduce_proj_core`, `type_checker.cpp:383-384`; lean4lean
@@ -955,6 +971,7 @@ def projLitToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat) :
     else pure (.lit (.strVal s))
   | e => pure e
 
+with_core_view
 /-- The major premise's preparation before a rule fires, in the
 official kernel's order (`inductive_reduce_rec`,
 `src/kernel/inductive.cpp`; lean4lean `Inductive/Reduce.lean:66-72`):
@@ -994,6 +1011,7 @@ def prepareMajor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
     let major₁ ← litMajorToCtor r env depth major₀
     majorToCtor mode r env depth recName rules major₁
 
+with_core_view
 /-- One iota step: the expression is a stored recursor applied to
 exactly its telescope (params, motives, minors, indices, major), the
 major premise whnfs to a fully applied constructor with a matching
@@ -1103,6 +1121,7 @@ def iotaRec (r : (CoreFns md) m) (env : Env md) (depth : Nat) (e : Expr md) :
     | _ => pure none
   | _ => pure none
 
+with_core_view
 /-- **The structural projection's certificate** (the
 squash-regime licence): the redex `proj_i (C p⃗ x⃗)` fires only after
 its constructor spine is certified against `C`'s stored type at the
@@ -1129,6 +1148,7 @@ def projCert (r : (CoreFns md) m) (env : Env md) (depth : Nat) (lic : Bool)
       (cvC.type.instantiateLevelParams cvC.levelParams us) args
   | _ => pure false
 
+with_core_view
 /-- **The fire certificate as the mode runs it** (parity mirrors
 official, 2026-09-06).  The P core (`verified = true`) certifies the
 constructor spine (`projCert`, licensed by the mode's β gate) — the
@@ -1143,6 +1163,7 @@ def projCertAt (r : (CoreFns md) m) (env : Env md) (depth : Nat) (verified lic :
     (c : Key md) (us : List Level) (args : List (Expr md)) : m Bool :=
   if verified then projCert r env depth lic c us args else pure true
 
+with_core_view
 /-- **The projection rule on a reduced scrutinee** (the official
 kernel's `reduce_proj_core`): `proj_i (ctor p⃗ x⃗) ↦ x_i`, driven by the
 projection table (never by basis names) — the table entry for
@@ -1178,6 +1199,7 @@ def reduceProjCore (r : (CoreFns md) m) (env : Env md) (depth : Nat) (sn : Key m
     | _ => pure none
   | none => pure none
 
+with_core_view
 /-- The head-normalization body: beta (with the per-redex argument
 certificate, unconditional since the task-#100 de-gating), iota (with
 the stuck-major machinery) and the native basis pair projection — but
@@ -1286,6 +1308,7 @@ long-but-perfectly-ordinary unfolding chain exhausted `checkFuel`.
 Finite, as `whnfCoreLoopFuel` explains. -/
 @[irreducible] def whnfLoopFuel : Nat := 100000
 
+with_core_view
 /-- One iteration of the reduction loop (the official kernel's `whnf`
 body, lean4lean's `whnf'` loop body): head-normalize, try literal
 acceleration, unfold one definition — and hand the reduct to the
@@ -1303,6 +1326,7 @@ def whnfStep (r : (CoreFns md) m) (env : Env md) (depth : Nat)
     | some e₂ => k e₂
     | none => pure e₁
 
+with_core_view
 /-- The reduction loop: iterate `whnfStep` on its own step budget, so
 the whole chain costs one knot level however many steps it takes. -/
 def whnfLoop (r : (CoreFns md) m) (env : Env md) (depth : Nat) :
@@ -1310,10 +1334,12 @@ def whnfLoop (r : (CoreFns md) m) (env : Env md) (depth : Nat) :
   | 0, _ => throw (.internal "fuel exhausted: whnf loop")
   | n + 1, e => whnfStep r env depth (whnfLoop r env depth n) e
 
+with_core_view
 /-- The reduction loop's body: run `whnfLoop` at its own step budget. -/
 def whnfBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr md) :=
   fun depth e => whnfLoop r env depth whnfLoopFuel e
 
+with_core_view
 /-- Ensure `e` (the type of some expression) is a sort, returning its
 level. -/
 def ensureSort (r : (CoreFns md) m) (_env : Env md) (depth : Nat) (e : Expr md) :
@@ -1322,6 +1348,7 @@ def ensureSort (r : (CoreFns md) m) (_env : Env md) (depth : Nat) (e : Expr md) 
   | .sort u => pure u
   | _ => throw (.invalid "expected a sort")
 
+with_core_view
 /-- The inference body — **infer-only**: the application rule's
 argument check ran once, in the annotation pass, and is trusted here
 (so speculative inference inside reduction cannot reject). -/
@@ -1487,6 +1514,7 @@ def inferBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr 
     | .bvar _ =>
       throw (.notImplemented "inferType beyond the supported fragment")
 
+with_core_view
 /-- **The io inference body**: `inferBody`
 with one clause changed — the application rule's per-argument
 certificate is skipped when the ∀'s validated annotation licenses it
@@ -1630,6 +1658,7 @@ def boolTrueShortcut (r : (CoreFns md) m) (depth : Nat) (a : Expr md) : m Bool :
   let w ← r.whnf depth a
   pure w.isBoolTrue
 
+with_core_view
 /-- Levels-and-spine congruence for two applications of the same
 stored constant — the lazy delta *same-head short-circuit* (the
 official kernel's `try_eq_const_app`): before unfolding both sides of
@@ -1754,6 +1783,7 @@ def deltaQuick (r : (CoreFns md) m) (depth : Nat) (a b : Expr md) : m (DeltaStep
   | some false => pure .diff
   | none => pure (.cont a b)
 
+with_core_view
 /-- **One lazy-delta step** (the official kernel's
 `lazy_delta_reduction_step`): read the two heads' unfoldability and
 hints, unfold the side with the greater height (both at equal hints,
@@ -1829,6 +1859,7 @@ inductive LazyRes (md : Mode) where
 verdict. -/
 @[irreducible] def defeqLoopFuel : Nat := 100000
 
+with_core_view
 /-- **The lazy-delta loop** (the official kernel's
 `lazy_delta_reduction`): per iteration the offset check, the literal
 acceleration — guarded on both sides being free of free variables, as
@@ -1864,6 +1895,7 @@ def lazyDeltaReduction (r : (CoreFns md) m) (env : Env md) (depth : Nat) :
     | .diff => pure (.verdict false)
     | .unknown => pure (.unknown a b)
 
+with_core_view
 /-- **`a.i =?= b.i` by its scrutinees** (the official kernel's
 `lazy_delta_proj_reduction`): lazy-delta steps on the two scrutinees;
 when neither unfolds any more (or the step found them different), the
@@ -1884,6 +1916,7 @@ def lazyDeltaProjReduction (r : (CoreFns md) m) (env : Env md) (depth : Nat)
         | none => r.defeq depth a b
       | none => r.defeq depth a b
 
+with_core_view
 /-- The proj/proj check of `is_def_eq_core`: two projections at the
 same slot go through `lazyDeltaProjReduction` on their scrutinees. -/
 def defeqProjPair (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) :
@@ -1895,6 +1928,7 @@ def defeqProjPair (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr 
     else pure false
   | _, _ => pure false
 
+with_core_view
 /-- **The stuck comparison** (the tail of the official kernel's
 `is_def_eq_core`, after lazy delta, the proj/proj check and the full
 `whnf_core` restart): the same constant at equivalent levels, the same
@@ -1964,6 +1998,7 @@ def defeqStuck (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md)
   -- equate them; `false` is always sound.
   | e₁, e₂ => stuckIrrel mode r env depth e₁ e₂
 
+with_core_view
 /-- **The definitional-equality body** (the official kernel's
 `is_def_eq_core`, clause for clause): the syntactic fast path; the
 `Bool.true` shortcut (`boolTrueShortcut`: right side `Bool.true`,
@@ -2007,6 +2042,7 @@ def defeqBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → Expr md 
     if a₂ == a₁ && b₂ == b₁ then defeqStuck mode r env depth a₁ b₁
     else r.defeq depth a₂ b₂
 
+with_core_view
 /-- Check that a (raw) type is a `Prop` by annotating it and inferring
 its sort. -/
 def isPropType (r : (CoreFns md) m) (env : Env md) (depth : Nat) (ty : Expr md) :
@@ -2032,6 +2068,7 @@ value; the pass therefore recomputes over `.never` unconditionally
 and the *only* input annotations preserved are the `ifAllZero` ones.
 -/
 
+with_core_view
 /-- The ∀ node's datum: the zero-ness of the *codomain*'s sort, on the
 already-annotated opened body — exactly the value `inferBody`'s ∀
 clause validates against (`(forall-cod)`).
@@ -2065,6 +2102,7 @@ def annotPwPi (r : (CoreFns md) m) (env : Env md) (depth : Nat) (body' : Expr md
     let v ← ensureSort r env depth (← r.inferIO depth body')
     pure (Level.zeronessOf v)
 
+with_core_view
 /-- The λ node's datum: the zero-ness of the sort of the *body's type*.
 Mirrors `inferBody`'s λ clause exactly — a λ body reuses its inner
 neighbour's datum (the chain rule, no inference), any other body pays
@@ -2081,6 +2119,7 @@ def annotPwLam (r : (CoreFns md) m) (env : Env md) (depth : Nat) (body' : Expr m
     let vb ← ensureSort r env depth (← r.inferIO depth bt)
     pure (Level.zeronessOf vb)
 
+with_core_view
 /-- The annotation body: compute the codomain-sort annotations of every
 binder, bottom-up, by real inference on the opened (already annotated)
 body.  For a `forallE` the annotation is the body's sort (so this also
@@ -2197,6 +2236,7 @@ def annotateBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Ex
 
 end Bodies
 
+with_core_view
 /-- Tie the bodies together at a monad: the record whose entry points
 are the bodies applied to the record one fuel level down.  Fuel is
 *only* here — exhaustion is an internal error, never a verdict.  The

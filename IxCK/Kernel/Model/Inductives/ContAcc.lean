@@ -266,8 +266,7 @@ theorem contHit_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {w : Na
     (hisC : ∀ isa, DenoteMetaSpine mp.base2.acval env φ dep is isa → ∀ v ∈ isa, ConstOn R v)
     (hdsw : ∀ x ∈ ds, Expr.WScoped (ctx.hiAt prog.length) x ∧ x.looseBVarsBounded 0 = true)
     (hfree : ∀ x ∈ ds, x.fvarB ≤ ctx.hiAt 0) {nI : Nat} {cty : (Expr md)}
-    (hnI : Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩
-      = .ok (nI, cty))
+    (hnI : Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨n, us, ds⟩ nI cty)
     (hisl : is.length = nI) (hkp : KeyAcc mp φ w ctx ⟨n, us, ds⟩) :
     AccConcl w ctx prog dep (Expr.mkAppN (.const n us) (ds ++ is))
       (Expr.mkAppN (.const n us) (ds ++ is)) R wa := by

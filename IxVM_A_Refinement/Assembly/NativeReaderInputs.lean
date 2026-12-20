@@ -40,19 +40,21 @@ theorem readInductiveBare_checked_ctor_frames {cx : Ctx .anon} {owner : _root_.A
     (read : readInductiveBare cx owner source members = .ok result) :
     ∃ (shape : BlockShape) (block : BlockRead .anon),
       blockShapeOf cx.index owner members = some shape ∧
-      lowerInductiveBare block = .ok result ∧
+      (∃ raw, lowerInductiveBare block = .ok raw ∧
+        result = { raw with records := storedRecordsList cx owner source members }) ∧
       List.Forall₂
         (NativeCtorReaderCheckedFrame cx owner (MemberReader.mk' cx source id
           (fun i => if i < members.size then some (cx.memberKey (.member owner i)) else none)))
         (nativeCtorSlots (shape.order.filterMap (fun i => match (members[i]? : Option Ixon.MutConst) with
           | some (.indc ind) => some (i, ind)
           | _ => none)).toList) block.ctors.toList := by
+  obtain ⟨raw, read, resultEq⟩ := readInductiveBare_ok read
   cases shapeRun : blockShapeOf cx.index owner members with
   | none =>
-    simp only [readInductiveBare, shapeRun] at read
+    simp only [readInductiveBareDecls, shapeRun] at read
     exact (throw_ok read).elim
   | some shape =>
-    unfold readInductiveBare at read
+    unfold readInductiveBareDecls at read
     rw [shapeRun] at read
     dsimp only at read
     let indcs := shape.order.filterMap fun i => match (members[i]? : Option Ixon.MutConst) with
@@ -109,7 +111,7 @@ theorem readInductiveBare_checked_ctor_frames {cx : Ctx .anon} {owner : _root_.A
                 · exact (fail_bind stepped).elim
               simpa [nativeCtorSlots] using innerFrames
             obtain ⟨recs, _, read⟩ := except_bind_ok.mp read
-            exact ⟨shape, _, rfl, read, frames⟩
+            exact ⟨shape, _, rfl, ⟨raw, read, resultEq⟩, frames⟩
           · exact (fail_bind read).elim
       · exact (throw_ok read).elim
     · exact (fail_bind read).elim
@@ -120,7 +122,8 @@ theorem readInductiveBare_ctor_frames {cx : Ctx .anon} {owner : _root_.Address}
     (read : readInductiveBare cx owner source members = .ok result) :
     ∃ (shape : BlockShape) (block : BlockRead .anon),
       blockShapeOf cx.index owner members = some shape ∧
-      lowerInductiveBare block = .ok result ∧
+      (∃ raw, lowerInductiveBare block = .ok raw ∧
+        result = { raw with records := storedRecordsList cx owner source members }) ∧
       List.Forall₂
         (NativeCtorReaderFrame cx owner (MemberReader.mk' cx source id
           (fun i => if i < members.size then some (cx.memberKey (.member owner i)) else none)))
@@ -147,8 +150,8 @@ theorem readInductive_ctor_frames {cx : Ctx .anon} {state : State .anon}
           | some (.indc ind) => some (i, ind)
           | _ => none)).toList) block.ctors.toList := by
   obtain ⟨generated, bare, bareRead, declarations, _, _, _⟩ := readInductive_full_bare read
-  obtain ⟨shape, block, shapeRead, lowered, frames⟩ := readInductiveBare_ctor_frames bareRead
-  exact ⟨generated, bare, shape, block, declarations, shapeRead, lowered, frames⟩
+  obtain ⟨shape, block, shapeRead, ⟨raw, lowered, rfl⟩, frames⟩ := readInductiveBare_ctor_frames bareRead
+  exact ⟨generated, raw, shape, block, declarations, shapeRead, lowered, frames⟩
 
 /-- Full reading also preserves the actual constructor slot and safety guards. -/
 theorem readInductive_checked_ctor_frames {cx : Ctx .anon} {state : State .anon}
@@ -166,7 +169,7 @@ theorem readInductive_checked_ctor_frames {cx : Ctx .anon} {state : State .anon}
           | some (.indc ind) => some (i, ind)
           | _ => none)).toList) block.ctors.toList := by
   obtain ⟨generated, bare, bareRead, declarations, _, _, _⟩ := readInductive_full_bare read
-  obtain ⟨shape, block, shapeRead, lowered, frames⟩ := readInductiveBare_checked_ctor_frames bareRead
-  exact ⟨generated, bare, shape, block, declarations, shapeRead, lowered, frames⟩
+  obtain ⟨shape, block, shapeRead, ⟨raw, lowered, rfl⟩, frames⟩ := readInductiveBare_checked_ctor_frames bareRead
+  exact ⟨generated, raw, shape, block, declarations, shapeRead, lowered, frames⟩
 
 end IxVM.Refinement.Assembly

@@ -15,7 +15,7 @@ namespace IxCCTests.EvalCert.Probes
 open IxCC IxCCTests.EvalCert.FibCompile IxCCTests.Recheck.Kernel
 
 /-- The closure's bytes, read back: its size. -/
-noncomputable def pSize : Bool := envBytes.size == 72267
+noncomputable def pSize : Bool := envBytes.size == 72300
 
 /-- The sum of the first `k` bytes of the closure, read by index as the decoder reads
 them (`ByteArray` is a `List` underneath in the kernel, so each read walks the

@@ -618,6 +618,14 @@ end IxccAll
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated
 
+/-- info: 'IxccAll.shipped_link_gate_single_run_displayed_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_link_gate_single_run_displayed_instantiated
+
+/-- info: 'IxccAll.shipped_link_gate_two_run_displayed_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_link_gate_two_run_displayed_instantiated
+
 /-! ## Compile-time completeness, binder-discharge, and standard-axiom guard
 
 Verifies every root in `Refine.EndToEnd.CompiledIxVMClosureManifest.roots` has:

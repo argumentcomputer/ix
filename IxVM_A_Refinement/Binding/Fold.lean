@@ -14,12 +14,12 @@ proved elsewhere:
 * `BasisBase X Run`: the six basis groups. The invariant on the groups below 6, at the store
   `Rs 6` and some environment.
 * `AdmitsChain Run`: the group's walk export. The run's admission of each group `g` from 6 to
-  76 takes `Rs g` to `Rs (g + 1)` (`Admits`).
-* `GroupSteps X Run`: the steps by kind. `StepCore` at each group from 6 to 76, below it.
-* `XAllGroups X`: the extra clause on the 77 groups is the extra clause on every group.
+  79 takes `Rs g` to `Rs (g + 1)` (`Admits`).
+* `GroupSteps X Run`: the steps by kind. `StepCore` at each group from 6 to 79, below it.
+* `XAllGroups X`: the extra clause on the 80 groups is the extra clause on every group.
 
-What is proved here, with no further hypothesis: the iteration from group 6 to group 77
-(`fold_groups`), the transfer of the invariant on the 77 groups to a table witness on every
+What is proved here, with no further hypothesis: the iteration from group 6 to group 80
+(`fold_groups`), the transfer of the invariant on the 80 groups to a table witness on every
 group (`witness_of_bnd`: the prefix invariant at every limit is lowered from the one at no
 limit, with the guard), that the final store is records the run loaded, and the composition
 with the typing half (`composed_skeleton`, through `binding_discharge`).
@@ -43,12 +43,12 @@ section Fold
 variable {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
   {ρ : BRun} {t : Ix.Kernel.RoleTable} {Rs : Nat → Ixon.Env} {env₆ : Ix.Kernel.Env .anon}
 
-/-- **The invariant on the groups below `g`, for every `g` from 6 to 77**, from the invariant
+/-- **The invariant on the groups below `g`, for every `g` from 6 to 80**, from the invariant
 below 6, the admission of each group and the step at each group. -/
 theorem fold_groups (hall : AllBound t) (hbase : Bnd.{u} X t (· < 6) (Rs 6) env₆)
-    (hadm : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1)))
-    (hstep : ∀ g, 6 ≤ g → g < 77 → StepCore.{u} X ρ t (· < g) g) :
-    ∀ g, 6 ≤ g → g ≤ 77 → ∃ env : Ix.Kernel.Env .anon,
+    (hadm : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1)))
+    (hstep : ∀ g, 6 ≤ g → g < 80 → StepCore.{u} X ρ t (· < g) g) :
+    ∀ g, 6 ≤ g → g ≤ 80 → ∃ env : Ix.Kernel.Env .anon,
       (∀ ci ∈ env₆.consts, ci ∈ env.consts) ∧ Bnd.{u} X t (· < g) (Rs g) env := by
   intro g hg
   induction g, hg using Nat.le_induction with
@@ -72,20 +72,20 @@ theorem fold_groups (hall : AllBound t) (hbase : Bnd.{u} X t (· < 6) (Rs 6) env
 
 end Fold
 
-/-! ## From the 77 groups to a table witness -/
+/-! ## From the 80 groups to a table witness -/
 
-/-- Every role's group is below 77, so on the 77 groups no limit puts a role of a group outside
+/-- Every role's group is below 80, so on the 80 groups no limit puts a role of a group outside
 them in force. -/
-theorem limWithin_none (t : Ix.Kernel.RoleTable) : LimWithin (· < 77) t none :=
-  fun r _ _ => RoleVal.groupOf_lt_77 r
+theorem limWithin_none (t : Ix.Kernel.RoleTable) : LimWithin (· < 80) t none :=
+  fun r _ _ => RoleVal.groupOf_lt_80 r
 
-/-- **The invariant on the 77 groups gives a table witness on every group**, for the internal
+/-- **The invariant on the 80 groups gives a table witness on every group**, for the internal
 part `FactsWith X`: the prefix invariant at every limit is lowered from the one at no limit (a
-carried limit within the 77 groups). -/
+carried limit within the 80 groups). -/
 theorem witness_of_bnd
     {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (hX : X t (· < 77) R env → X t (fun _ => True) R env) (h : Bnd.{u} X t (· < 77) R env) :
+    (hX : X t (· < 80) R env → X t (fun _ => True) R env) (h : Bnd.{u} X t (· < 80) R env) :
     TableWitness.{u} (FactsWith.{u} X) t (fun _ => True) R env := by
   have hs : TableShape.{u} t (fun g => g < Ix.SpecDigest.groups.length) R env := by
     rw [groups_length]
@@ -127,20 +127,20 @@ def BasisBase (X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Ke
   ∀ t ρ Rs, Run t ρ Rs → AllBound t → ∃ env, Bnd.{u} X t (· < 6) (Rs 6) env
 
 /-- **The admission of each group** (the group's walk export): `Rs g` to `Rs (g + 1)` for
-every group from 6 to 76. -/
+every group from 6 to 79. -/
 def AdmitsChain (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop) : Prop :=
-  ∀ t ρ Rs, Run t ρ Rs → ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1))
+  ∀ t ρ Rs, Run t ρ Rs → ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1))
 
 /-- **The step at each group** (the steps by kind): `StepCore` below `g` for every group from
-6 to 76. -/
+6 to 79. -/
 def GroupSteps (X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop)
     (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop) : Prop :=
-  ∀ t ρ Rs, Run t ρ Rs → AllBound t → ∀ g, 6 ≤ g → g < 77 → StepCore.{u} X ρ t (· < g) g
+  ∀ t ρ Rs, Run t ρ Rs → AllBound t → ∀ g, 6 ≤ g → g < 80 → StepCore.{u} X ρ t (· < g) g
 
-/-- **The extra clause on the 77 groups is the extra clause on every group.** -/
+/-- **The extra clause on the 80 groups is the extra clause on every group.** -/
 def XAllGroups (X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop) :
     Prop :=
-  ∀ t R env, X t (· < 77) R env → X t (fun _ => True) R env
+  ∀ t R env, X t (· < 80) R env → X t (fun _ => True) R env
 
 theorem xAllGroups_true : XAllGroups (fun _ _ _ _ => True) :=
   fun _ _ _ _ => trivial
@@ -160,10 +160,10 @@ theorem binding_skeleton
   · exact Or.inl hcol
   · obtain ⟨env₆, hb6⟩ := hbase t ρ Rs hrun hall
     obtain ⟨env, -, hb⟩ := fold_groups hall hb6 (hadm t ρ Rs hrun)
-      (hstep t ρ Rs hrun hall) 77 (by omega) (Nat.le_refl 77)
-    have hlast := hadm t ρ Rs hrun 76 (by omega) (by omega)
-    exact Or.inr ⟨tb, t, Rs 77, env, htb, hadmt, hall,
-      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, witness_of_bnd (hX t (Rs 77) env) hb⟩
+      (hstep t ρ Rs hrun hall) 80 (by omega) (Nat.le_refl 80)
+    have hlast := hadm t ρ Rs hrun 79 (by omega) (by omega)
+    exact Or.inr ⟨tb, t, Rs 80, env, htb, hadmt, hall,
+      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, witness_of_bnd (hX t (Rs 80) env) hb⟩
 
 /-- **The composed statement over explicit interfaces**: the binding half from
 `binding_skeleton` and the typing half from `typing_skeleton`, for one extra clause `X`, give

@@ -5,7 +5,7 @@ import IxVM_A.Obs.KernelModeled
 
 /-! # Flattened-family observation refinement on `TmOExact`
 
-Refines the flattened-family derivation (`KernelModeled::check_nested_aux`, `nested_walk`,
+Refines the flattened-family derivation (`KernelModeled::check_nested_aux`, `reconstruct_flat`, `nested_walk`,
 `ctors_scan`, `occ_scan`, `occ_mentions_block`, `add_block_members`, `aux_all_in`) and the
 record-driven flattened-family builder (`KernelCheck::build_flat_block`,
 `primary_parent_block_of`, `build_flat_originals`, `detect_aux_from_recrs_ex`,
@@ -2669,51 +2669,6 @@ theorem nested_walk_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     unfold ctorsScan; rw [hct]; exact hnw
 termination_by cs.length
 
-/-- **`KernelModeled::flat_reals`** computes `es.filter (fun e => !e.aux)` on
-`FlatEntryRepExact`. -/
-theorem flat_reals_spec {κ : _root_.Address → KKey} :
-    ∀ (es : List FlatEntry) {xflat r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-      ObsFn W "KernelModeled::flat_reals" [xflat] h r h' cs →
-      RepList flatListEnum (FlatEntryRepExact κ) h es xflat →
-      RepList flatListEnum (FlatEntryRepExact κ) h' (es.filter fun e => !e.aux) r := by
-  intro es
-  induction es with
-  | nil =>
-    intro xflat r h h' cs ev hes
-    match Obs.«KernelModeled::flat_reals».obs ev with
-    | .Nil (he24 := hr0) (hm23 := hm0) .. => cases hr0; cases hm0; exact Lib.rep_store_nil h
-    | .Cons_n0 (ld12 := ld) .. | .Cons_other (ld12 := ld) .. =>
-      obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
-      cases hcons
-  | cons e rest ih =>
-    intro xflat r h h' cs ev hes
-    match Obs.«KernelModeled::flat_reals».obs ev with
-    | .Nil (ld12 := ld) .. => cases IxVM.Refinement.Core.RepList.nil_of_load hes ld
-    | .Cons_n0 (ld12 := ld) (he103 := hr0) (hm102 := hm0) (ev127 := evrec) .. =>
-      cases hr0; cases hm0
-      obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
-      injection h1 with h1e h1r; subst h1e h1r
-      have hcopy := he'
-      obtain ⟨_, _, _, _, htup, -, -, -, -⟩ := hcopy
-      simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
-      have hf : e.aux = false := auxVal_eq_zero.mp htup.2.1.symm
-      have hrec := ih evrec hrest
-      simp only [List.filter_cons, hf, Bool.not_false, ↓reduceIte]
-      exact Lib.rep_store_cons flatEntryRepExact_heapMono₂
-        (flatEntryRepExact_heapMono₂ evrec.heap_extends he') hrec
-    | .Cons_other (x_is_aux := xaux) (ld12 := ld) (hne137 := hne) (ev146 := evrec) .. =>
-      obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
-      injection h1 with h1e h1r; subst h1e h1r
-      have hcopy := he'
-      obtain ⟨_, _, _, _, htup, -, -, -, -⟩ := hcopy
-      injection htup with hl0; injection hl0 with _ hl1; injection hl1 with haux _
-      have ht' : e.aux = true := by
-        cases h : e.aux
-        · exact (hne (haux.trans (auxVal_eq_zero.mpr h))).elim
-        · rfl
-      simp only [List.filter_cons, ht', Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-      exact ih evrec hrest
-
 /-- **`KernelModeled::aux_all_in(derived, flat) = 1`** forces exact list equality `derived = flat`
 on `FlatEntryRepExact` when `κ` is injective. -/
 theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Injective κ) :
@@ -2804,52 +2759,42 @@ theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Inject
           try rw [← op1] at op2; simp [evalBinOp] at op2
           try rw [← op2] at op3; simp [evalBinOp] at op3
 
-/-- **`KernelModeled::check_nested_aux`** proves `∃ n, derivedFlatAt (FlatView.ofStore t E₀)
-(ixAddr ba) off n = some flat` whenever `flat`'s non-auxiliary entries match `originals`. -/
-theorem check_nested_aux_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+/-- The construction takes only a block address and its elimination offset.
+The store supplies all originals and the types of the constructors in the growing worklist. -/
+theorem reconstruct_flat_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ R : Ixon.Env}
     (ht : t.check = .ok ()) (hwf : t.wf = true)
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {ba : Bytes.Address} {flat os : List FlatEntry} {ms : List _root_.Address} {off : Nat}
-    {xblk xflat r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    (hmemAt : membersAt E₀ (ixAddr ba) = some ms)
-    (horig : originals (FlatView.ofStore t E₀) off ms = some os)
-    (hfilt : flat.filter (fun e => !e.aux) = os)
+    {ba : Bytes.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {off : Nat}
+    {xblk r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hoff : off ≤ 1) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
+    (hSb : Held R (ixAddr ba)) (hcbE : recordOf E₀ (ixAddr ba) = some cb)
+    (hmuts : cb.info = .muts ms)
     (rba : Bytes.RepAddressRef addrTy h ba xblk)
-    (hflat : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h flat xflat)
-    (hflatS : ∀ e ∈ flat, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p)
-    (ev : ObsFn W "KernelModeled::check_nested_aux" [xblk, xflat] h r h' cs) :
-    ∃ n, derivedFlatAt (FlatView.ofStore t E₀) (ixAddr ba) off n = some flat := by
-  have sub : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → ∀ c ∈ cs', c ∈ rootCalls :=
-    fun hs c hc => hsub c (hs c hc)
-  have hinj : Function.Injective (Core.keyOf t) := fun _ _ he => Core.keyOf_inj hwf he
-  match Obs.«KernelModeled::check_nested_aux».obs ev with
-  | .run (v1 := vder) (m2 := m2) (cs12 := cs2) (v16 := vreals) (m26 := m1) (m65 := m3)
-      (m85 := m4) (m119 := m5) (cs127 := cs5) (ev36 := evreals) (ev14 := evnw) (ev75 := evc1)
-      (ev95 := evc2) (ev129 := evall) (heq152 := heq1) (hc157 := hc) .. =>
-    have hreals := flat_reals_spec flat evreals hflat
-    rw [hfilt] at hreals
+    (ev : ObsFn W "KernelModeled::reconstruct_flat" [xblk, .field (off : F)] h r h' cs) :
+    ∃ (n : Nat) (derived : List FlatEntry),
+      derivedFlatAt (FlatView.ofStore t E₀) (ixAddr ba) off n = some derived ∧
+      RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h' derived r := by
+  match Obs.«KernelModeled::reconstruct_flat».obs ev with
+  | .run (ev_nqkjgfrd := seed) (ev_spcuvnac := walk) (hc_sgljalbe := hc) .. =>
+    obtain ⟨os, horig, hreals, -, hprops⟩ :=
+      build_flat_originals_muts_spec (t := t) hS hH hbd hRagree hcl hoff
+        (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hSb hcbE hmuts rba seed
     have hosS : ∀ e ∈ os, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p := by
-      intro e he; rw [← hfilt] at he
-      exact hflatS e (List.mem_of_mem_filter he)
-    have evnw' : ObsFn W "KernelModeled::nested_walk"
-        [xblk, vreals, .field ((0 : Nat) : F)] m1 vder m2 cs2 := by simpa using evnw
-    obtain ⟨n, derived, hnw, hrep_der⟩ := nested_walk_spec ht hwf hS hH hbd hRagree hcl hlv
-      (Nat.zero_le _) (sub fun c hc' => by rw [hc]; simp [hc'])
-      (Bytes.repAddressRef_heapMono₂ addrTy evreals.heap_extends rba) hreals hosS evnw'
-    have ext_m2_m4 := evc1.heap_extends.trans evc2.heap_extends
-    have ext_0_m4 := evreals.heap_extends.trans (evnw.heap_extends.trans ext_m2_m4)
-    have evall' : ObsFn W "KernelModeled::aux_all_in" [vder, xflat] m4 (.field 1) m5 cs5 := by
-      rwa [heq1] at evall
-    have heq := aux_all_in_eq_one hinj derived flat evall'
-      (RomBound.bounded_mono hbd (sub fun c hc' => by rw [hc]; simp [hc']))
-      (flatList_mono ext_m2_m4 hrep_der) (flatList_mono ext_0_m4 hflat)
-    subst heq
-    refine ⟨n, ?_⟩
+      intro e he
+      obtain ⟨-, empty, held, -⟩ := hprops e he
+      exact ⟨held, by simp [empty]⟩
+    rw [← Nat.cast_zero (R := F)] at walk
+    obtain ⟨n, derived, hnw, hrep⟩ := nested_walk_spec ht hwf hS hH hbd hRagree hcl hlv
+      (Nat.zero_le _) (fun c hc' => hsub c (by rw [hc]; simp [hc']))
+      (Bytes.repAddressRef_heapMono₂ addrTy seed.heap_extends rba) hreals hosS walk
+    refine ⟨n, derived, ?_, hrep⟩
+    have hmemAt : membersAt E₀ (ixAddr ba) = some (indcAddrs (ixAddr ba) 0 ms.toList) := by
+      unfold membersAt
+      simp only [hcbE, hmuts]
     unfold derivedFlatAt
     change (match membersAt E₀ (ixAddr ba) with
       | none => none
@@ -2857,6 +2802,39 @@ theorem check_nested_aux_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
         | none => none
         | some os => nestedWalk (FlatView.ofStore t E₀) (ixAddr ba) n 0 os) = some derived
     rw [hmemAt]; dsimp only; rw [horig]; dsimp only; exact hnw
+
+/-- Exact comparison against the reconstructed list pins a candidate family
+without assuming anything about how its originals were selected. -/
+theorem check_nested_aux_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ R : Ixon.Env}
+    (ht : t.check = .ok ()) (hwf : t.wf = true)
+    (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
+    (hbd : Bounded rootCalls)
+    (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
+    (hlv : StoreLevelsOk t E₀ (Held R))
+    {ba : Bytes.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {off : Nat}
+    {flat : List FlatEntry} {xblk xflat r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hoff : off ≤ 1) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
+    (hSb : Held R (ixAddr ba)) (hcbE : recordOf E₀ (ixAddr ba) = some cb)
+    (hmuts : cb.info = .muts ms)
+    (rba : Bytes.RepAddressRef addrTy h ba xblk)
+    (hflat : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h flat xflat)
+    (ev : ObsFn W "KernelModeled::check_nested_aux" [xblk, xflat, .field (off : F)] h r h' cs) :
+    (∃ n, derivedFlatAt (FlatView.ofStore t E₀) (ixAddr ba) off n = some flat) ∧
+      RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h' flat r := by
+  have hinj : Function.Injective (Core.keyOf t) := fun _ _ he => Core.keyOf_inj hwf he
+  match Obs.«KernelModeled::check_nested_aux».obs ev with
+  | .run (ev_qdpidlal := gen) (ev75 := evc1) (ev95 := evc2)
+      (ev129 := evall) (heq152 := heq1) (he_kcelgdaj := output) (he_uupfqxod := final) (hc157 := hc) .. =>
+    obtain ⟨n, derived, hgen, hrep⟩ := reconstruct_flat_spec ht hwf hS hH hbd hRagree hcl hlv
+      hoff (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hSb hcbE hmuts rba gen
+    have ext := evc1.heap_extends.trans evc2.heap_extends
+    rw [heq1] at evall
+    have heq := aux_all_in_eq_one hinj derived flat evall
+      (RomBound.bounded_mono hbd (fun c hc' => hsub c (by rw [hc]; simp [hc'])))
+      (flatList_mono ext hrep) (flatList_mono (gen.heap_extends.trans ext) hflat)
+    rw [output, final, ← heq]
+    exact ⟨⟨n, hgen⟩, flatList_mono (ext.trans evall.heap_extends) hrep⟩
 
 /-! ## `is_muts_block`, `rec_to_parent_addr`, `extract_aux_*`, `aux_already_in`, `build_flat_block` -/
 
@@ -4265,6 +4243,55 @@ theorem build_flat_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
       exact List.filter_eq_self.mpr (fun e he => by simp [(hos_props e he).1])
     exact ⟨ixAddr pba, cprim, msp, os, flat, hfrp, hSp, hcprim, hmsp, hos, hflat, hfilt,
       hos_props, hrep_flat, hflatS⟩
+
+/-- The list used to generate the canonical recursor is the result of the
+constructor walk, with the same entries as the authenticated record. -/
+theorem canonical_flat_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ R : Ixon.Env}
+    (ht : t.check = .ok ()) (hwf : t.wf = true)
+    (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
+    (hbd : Bounded rootCalls)
+    (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
+    (hlv : StoreLevelsOk t E₀ (Held R))
+    {rba fba : Bytes.Address} {crb cbF : Ixon.Constant} {rs msF : Array Ixon.MutConst}
+    {off : Nat} {xrba xfba r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hoff : off ≤ 1) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
+    (hSrb : Held R (ixAddr rba)) (hcrbE : recordOf E₀ (ixAddr rba) = some crb)
+    (hmuts : crb.info = .muts rs)
+    (hSfb : Held R (ixAddr fba)) (hfbE : recordOf E₀ (ixAddr fba) = some cbF)
+    (hfbMuts : cbF.info = .muts msF)
+    (rrba : Bytes.RepAddressRef addrTy h rba xrba)
+    (rfba : Bytes.RepAddressRef addrTy h fba xfba)
+    (ev : ObsFn W "KernelCheck::canonical_flat" [xrba, xfba, .field (off : F)] h r h' cs) :
+    ∃ (prim : _root_.Address) (cprim : Ixon.Constant) (msp : Array Ixon.MutConst)
+      (os flat : List FlatEntry),
+      firstRecrParentBlock t E₀ (ixAddr rba) crb rs (ixAddr fba) 0 rs.toList = some prim ∧
+      Held R prim ∧ recordOf E₀ prim = some cprim ∧ cprim.info = .muts msp ∧
+      originals (FlatView.ofStore t E₀) off (indcAddrs prim 0 msp.toList) = some os ∧
+      buildFlatAuxStep t E₀ (ixAddr rba) crb rs prim 0 rs.toList os = some flat ∧
+      flat.filter (fun e => !e.aux) = os ∧
+      (∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R e.addr ∧
+        ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = memberAddr prim idx (.indc ind)) ∧
+      (∃ n, derivedFlatAt (FlatView.ofStore t E₀) prim off n = some flat) ∧
+      RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h' flat r ∧
+      (∀ e ∈ flat, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p) := by
+  match Obs.«KernelCheck::canonical_flat».obs ev with
+  | .run (ev_olpxjecj := parent) (ev_sxtmabtd := read) (ev_alepkrgi := checked) (hc_sgljalbe := hc) .. =>
+    obtain ⟨pba, cprim, msp, hfrp, rpba, hSp, hcprim, hmsp⟩ :=
+      primary_parent_block_of_spec ht hwf hS hH hbd hRagree hcl hlv
+        (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hSrb hcrbE hmuts hSfb hfbE hfbMuts
+        rrba rfba parent
+    obtain ⟨p, cb, ms, os, flat, hp, -, hcB, hms, horig, haux, hfilt, hos, hflat, held⟩ :=
+      build_flat_block_spec ht hwf hS hH hbd hRagree hcl hlv hoff
+        (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hSrb hcrbE hmuts hSfb hfbE hfbMuts
+        (Bytes.repAddressRef_heapMono₂ addrTy parent.heap_extends rrba)
+        (Bytes.repAddressRef_heapMono₂ addrTy parent.heap_extends rfba) read
+    have he : p = ixAddr pba := Option.some.inj (hp.symm.trans hfrp)
+    subst p
+    obtain ⟨generated, represented⟩ := check_nested_aux_spec ht hwf hS hH hbd hRagree hcl hlv hoff
+      (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hSp hcprim hmsp
+      (Bytes.repAddressRef_heapMono₂ addrTy read.heap_extends rpba) hflat checked
+    exact ⟨_, _, _, _, _, hp, hSp, hcB, hms, horig, haux, hfilt, hos, generated, represented, held⟩
 
 end IxVM.Refinement.Binding.FamilyRecon
 

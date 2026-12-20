@@ -49,6 +49,7 @@ use aiur::{
 };
 use ix_common::address::Address;
 use ixon::witness::WitnessRequest;
+pub(crate) use ixvm::is_ixvm_a_program;
 use multi_stark::p3_field::PrimeField64;
 use record_pool::{BudgetError, RecordReservation};
 use rustc_hash::FxHashSet;
@@ -1137,20 +1138,6 @@ pub(crate) fn select_ixvm_vk_mode(
   } else {
     Ok(IxvmVkMode::Dynamic)
   }
-}
-
-/// Whether `program` is the hand-written `IxVM-A` backend rather than a
-/// compiled `IxVM-C` (`ixvm.params.*`) artifact.
-///
-/// Certified `IxVM-C` artifacts also export [`ixvm::IXVM_ENTRY`]
-/// (`"IxVM::verify_claim"`), so entry name alone cannot distinguish `IxVM-A`
-/// from `IxVM-C`; compiled `IxVM-C` is uniquely identified by querying
-/// `ixvm.params.*` hint channels (or exporting [`ixvm::PARAMS_ENTRY`]).
-pub(crate) fn is_ixvm_a_program<B: FieldBackend>(
-  program: &aiur::bytecode::CheckedProgram<B>,
-) -> bool {
-  !ixvm::uses_params_channels(program)
-    && ixvm::resolve_entry(program).ok() == Some(ixvm::IXVM_ENTRY)
 }
 
 /// Dedicated background thread for dropping large [`HostPrepared`] execution
@@ -4315,7 +4302,7 @@ mod tests {
         inert: &inert,
         assume_binding: false,
       },
-      witness::ModelForm::HeadsOnly,
+      witness::ModelForm::RecordsOnly,
     )
     .unwrap();
     let expected_claim = claim_witness.claim.clone();
@@ -5293,7 +5280,7 @@ mod tests {
         inert: &inert,
         assume_binding: true,
       },
-      ixon::witness::ModelForm::HeadsOnly,
+      ixon::witness::ModelForm::RecordsOnly,
     )
     .unwrap()
     .claim;

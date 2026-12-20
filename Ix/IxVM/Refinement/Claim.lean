@@ -1,5 +1,6 @@
 import Ix.Cert.AcceptsUnder
 import IxCK.Kernel.RoleEquations
+import IxCK.Kernel.Inductives.WrapCheck
 import IxCK.Kernel.Verify.Cached.NormalizeRef
 import Ix.Claim
 import Ix.AssumptionTree
@@ -297,17 +298,24 @@ def AnchorsTyped (ds : List (Ix.Kernel.Declaration .anon)) : Prop :=
   ∀ d ∈ ds, ∀ cv ∈ declaredVals d, ∀ pin, anchorPin? cv.name = some pin →
     cv.matchesPin pin = true
 
+/-- The installed value of every bound type annotation returns its
+first argument at the arity committed by the versioned specification. -/
+def WrappersValid (t : Ix.Kernel.RoleTable) (envA : Ix.Kernel.Env .anon) : Prop :=
+  ∀ r, t.addressOf? r ≠ none → ∀ n, r.spec (md := .anon) = .wrapper n →
+    Ix.Kernel.Semantics.wrapperArity envA.find? (.role r) = some n
+
 /-- **The role specifications the pure declaration fold does not check on its
 own**, under the role table `t` (`IxCK/Kernel/Roles.lean`,
 `IxCK/Kernel/RoleEquations.lean`): no declaration mismatches an install-checked
 anchor (`Ix.Kernel.Declaration.anchorMismatch?`), every declared anchor has its
-specification's type (`AnchorsTyped`), and every role `t` binds that is specified
+specification's type (`AnchorsTyped`), bound wrappers satisfy `WrappersValid`,
+and every role `t` binds that is specified
 by definition equations (`SpecKind.eqns`) passes `Ix.Kernel.eqnsCheck` at some
 fuel in the installed environment. A role `t` leaves unbound has no constant at
 its key, so there are no equations of it to check. -/
 def BindingSpecs (t : Ix.Kernel.RoleTable) (_ : Binding) (envA : Ix.Kernel.Env .anon)
     (ds : List (Ix.Kernel.Declaration .anon)) : Prop :=
-  (∀ d ∈ ds, d.anchorMismatch? = none) ∧ AnchorsTyped ds ∧
+  (∀ d ∈ ds, d.anchorMismatch? = none) ∧ AnchorsTyped ds ∧ WrappersValid t envA ∧
     ∃ ev, ∀ r, t.addressOf? r ≠ none → (r.spec (md := .anon)).kind = .eqns →
       ∃ F, Ix.Kernel.eqnsCheck (Ix.Kernel.fueledOps .verified F) envA r ev = .ok ()
 

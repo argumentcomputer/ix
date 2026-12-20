@@ -141,7 +141,7 @@ theorem decomposeAux_eval (l : Level) : ∀ (path : List LevelParam) (k : Nat) (
       rw [hany, hv]
       by_cases hp : active φ path = true <;> simp [hp]
     · have hany : (nzConds v).any (active φ) = true := (nzConds_spec v).2 hv
-      rw [hany, if_neg hv]
+      rw [hany, ite_eq_right hv]
       by_cases hp : active φ path = true <;> simp [hp] <;> omega
   | param x =>
     intro path k acc
@@ -220,30 +220,30 @@ theorem dominates_sound {s t : Sub} (h : dominates s t = true) : s.eval φ ≤ t
     simp only [dominates, Bool.and_eq_true, decide_eq_true_eq] at h
     simp only [Sub.eval]
     by_cases hp : active φ p = true
-    · rw [if_pos hp, if_pos (subset_active h.1 hp)]; exact h.2
-    · rw [if_neg hp]; exact Nat.zero_le _
+    · rw [ite_eq_left hp, ite_eq_left (subset_active h.1 hp)]; exact h.2
+    · rw [ite_eq_right hp]; exact Nat.zero_le _
   | .const p c, .var q y k', h =>
     simp only [dominates, Bool.and_eq_true, decide_eq_true_eq, contains_iff] at h
     obtain ⟨⟨hq, hy⟩, hc⟩ := h
     simp only [Sub.eval]
     by_cases hp : active φ p = true
     · have hq' := subset_active hq hp
-      rw [if_pos hp, if_pos hq']
+      rw [ite_eq_left hp, ite_eq_left hq']
       have := active_iff.1 hq' _ hy
       omega
-    · rw [if_neg hp]; exact Nat.zero_le _
+    · rw [ite_eq_right hp]; exact Nat.zero_le _
   | .var _ _ _, .const _ _, h => simp [dominates] at h
   | .var p x k, .var q y k', h =>
     simp only [dominates, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
     obtain ⟨⟨hq, rfl⟩, hk⟩ := h
     simp only [Sub.eval]
     by_cases hp : active φ p = true
-    · rw [if_pos hp, if_pos (subset_active hq hp)]; omega
-    · rw [if_neg hp]; exact Nat.zero_le _
+    · rw [ite_eq_left hp, ite_eq_left (subset_active hq hp)]; omega
+    · rw [ite_eq_right hp]; exact Nat.zero_le _
 
 theorem isZero_eval {s : Sub} (h : s.isZero = true) : s.eval φ = 0 := by
   unfold Sub.isZero at h; split at h
-  · simp [Sub.eval]
+  · simp [Sub.eval, Nat.eq_of_beq_eq_true h]
   · cases h
 
 theorem le_sound {s t : List Sub} (h : le s t = true) : evalList φ s ≤ evalList φ t := by
@@ -362,7 +362,7 @@ theorem dominated_of_le {s t : List Sub} (hs : ∀ a ∈ s, a.WF) (ht : ∀ b �
         by_cases hyx : y = x
         · subst y; rw [hx'] at hb'
           simp [dominates, active_subset hsub hq]; omega
-        · have : φ y ≤ 1 := by simp only [φ, if_neg hyx]; split <;> simp
+        · have : φ y ≤ 1 := by simp only [φ, ite_eq_right hyx]; split <;> simp
           omega
       · omega
 

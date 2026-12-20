@@ -297,11 +297,11 @@ def ClosureTwinSteps (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
 /-! ## The statement -/
 
 /-- **The closure fold with the family form** (module docstring): at every run record, table
-and group from 6 to 76 of a well-formed table binding every role, the three step premises give
+and group from 6 to 79 of a well-formed table binding every role, the three step premises give
 the closure of the group in the family form, with the walked records stored. -/
 def ClosureFoldStatement (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) : Prop :=
   ∀ (calls : List (Call F)) (ρ : BRun) (t : Ix.Kernel.RoleTable) (g : Nat),
-    6 ≤ g → g < 77 → AllBound t → t.check = .ok () →
+    6 ≤ g → g < 80 → AllBound t → t.check = .ok () →
     ClosureUnitSteps.{u} L calls ρ t g → ClosureFamilySteps.{u} L calls ρ t g →
     ClosureTwinSteps.{u} L calls ρ t g →
     ClosureStepOverFamilyW.{u} L ρ t g (ClosureFam calls ρ t g)

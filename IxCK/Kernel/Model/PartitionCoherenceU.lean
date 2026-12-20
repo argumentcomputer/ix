@@ -3,7 +3,7 @@ module
 public import IxCK.Kernel.Model.PartitionCoherenceBase
 public import IxCK.Kernel.Model.FoldUJND
 public import IxCK.Kernel.Semantics.DeclWeakenU
-public import IxCK.Kernel.Semantics.Inductives.DeclBlockJCongr
+public import IxCK.Kernel.Model.Inductives.DeclBlockJCongr
 public import IxCK.Kernel.Semantics.Inductives.DeclBlockJStored
 
 @[expose] public section

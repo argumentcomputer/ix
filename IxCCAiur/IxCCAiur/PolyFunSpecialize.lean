@@ -2328,16 +2328,49 @@ def isPolyFunOfSrc (src : IxCC.Src.Program) (key : IxCC.Key.GKey) : Bool :=
 
 /-! ### Interprocedural Constant-Nullary-Constructor Propagation & Dead-Arm Trapping -/
 
-/-- Flat lattice tracking whether a FIR variable/parameter/return always holds a single
-nullary source constructor (separating content-addressed enums like `Mode.anon` from
-distinct callers of the same Ixon enum `CId` such as `Ordering` / `WDefSafety`). -/
-private inductive CtorConst where
+/-- One constructor constant per captured argument. Only one layer of
+captures is tracked, so the approximation cannot grow with recursion. -/
+private inductive Captured where
   | bot
   | ctor (cid : IxCC.Src.CId)
   | top
   deriving BEq, DecidableEq, Inhabited
 
+private def Captured.join : Captured → Captured → Captured
+  | .bot, x | x, .bot => x
+  | .ctor a, .ctor b => if a == b then .ctor a else .top
+  | _, _ => .top
+
+/-- Lattice tracking whether a FIR variable/parameter/return always holds a single
+nullary source constructor (separating content-addressed enums like `Mode.anon` from
+distinct callers of the same Ixon enum `CId` such as `Ordering` / `WDefSafety`). -/
+private inductive CtorConst where
+  | bot
+  | closure (key : CtorKey) (args : List Captured)
+  | ctor (cid : IxCC.Src.CId)
+  | top
+  deriving BEq, DecidableEq, Inhabited
+
+private def CtorConst.capture : CtorConst → Captured
+  | .bot => .bot
+  | .ctor cid => .ctor cid
+  | _ => .top
+
+private def CtorConst.project (c : CtorKey) (i : Nat) : CtorConst → CtorConst
+  | .bot => .bot
+  | .closure key args =>
+    if key == c then
+      match args.getD i .top with
+      | .bot => .bot
+      | .ctor cid => .ctor cid
+      | .top => .top
+    else .top
+  | _ => .top
+
 private def CtorConst.join : CtorConst → CtorConst → CtorConst
+  | .closure k as, .closure k' bs =>
+    if k == k' && as.length == bs.length then .closure k (as.zipWith Captured.join bs)
+    else .top
   | .bot, x => x
   | x, .bot => x
   | .ctor a, .ctor b => if a == b then .ctor a else .top
@@ -2438,10 +2471,13 @@ private def stepConstCode (P : Program) (f : FunId) : Code → ConstPropSt → C
     let st1 := match r with
       | .arg a => st0.joinVar f y (st0.argOf f a)
       | .ctor c as =>
-        match trackableNullaryCtor? P c as with
+        if IxCC.Fir.Shape.isClo c.key then
+          st0.joinVar f y (.closure c.key (as.map fun a => (st0.argOf f a).capture))
+        else match trackableNullaryCtor? P c as with
         | some cid => st0.joinVar f y (.ctor cid)
         | none => st0.joinVar f y .top
-      | .proj _ _ _ | .prim _ _ => st0.joinVar f y .top
+      | .proj x c i => st0.joinVar f y ((st0.varOf f x).project c i)
+      | .prim _ _ => st0.joinVar f y .top
       | .call g as => Id.run do
         let mut st := st0.markReach g
         for (a, idx) in as.zipIdx do
@@ -2467,7 +2503,7 @@ private def stepConstCode (P : Program) (f : FunId) : Code → ConstPropSt → C
     | .ctor cid =>
       let (matched, st1) := stepConstMatchAlt P f cid alts st0
       if matched then st1 else stepConstOpt P f d st1
-    | .top => stepConstOpt P f d (stepConstAlts P f alts st0)
+    | .top | .closure .. => stepConstOpt P f d (stepConstAlts P f alts st0)
   | .ret a, st0 => st0.joinRet f (st0.argOf f a)
   | .tcall g as, st0 => Id.run do
     let mut st := st0.markReach g
@@ -4091,7 +4127,12 @@ def runPolyFunSpecialize (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config)
     return baseRes
   let P' : Program := { PBase with funs := st.funs, size := st.nextFid }
   let PPruned := pruneReachableFuns P' extraRoots
-  if checkCloneProgram P PPruned st.origOf then
+  -- Splitting callers can leave a clone with a constant argument,
+  -- for example the nil right-hand side of a list equality check.
+  let (PSimplified, removed) := trapConstCtorCaseArms PPruned protectedFuns extraRoots
+  if removed > 0 && checkCloneProgram P PSimplified st.origOf then
+    return (PSimplified, st.origOf, st.clones)
+  else if checkCloneProgram P PPruned st.origOf then
     return (PPruned, st.origOf, st.clones)
   else if checkCloneProgram P P' st.origOf then
     return (P', st.origOf, st.clones)
@@ -4149,6 +4190,33 @@ private def testProtectedCallerNotTrapped : Bool :=
   cnt == 0 && evalOk && !checkConstCtorSummary P unsoundSum
 
 #guard testProtectedCallerNotTrapped
+
+private def testCapture (mixed : Bool) : Bool :=
+  let clos : CtorInfo := { key := .clo (.const 401 []) 1, tag := 2, nobj := 1, fieldKinds := [.shared] }
+  let fMain : Fun :=
+    { (default : Fun) with
+      params := []
+      body :=
+        .bind 0 (.ctor testCtorA [])
+          (.bind 1 (.ctor clos [.var 0])
+            (.bind 2 (.call 1 [.var 1])
+              (.bind 3 (.ctor (if mixed then testCtorB else testCtorA) [])
+                (.bind 4 (.ctor clos [.var 3]) (.tcall 1 [.var 4]))))) }
+  let fUnpack : Fun :=
+    { (default : Fun) with
+      params := [(0, .obj)]
+      body := .bind 1 (.proj 0 clos.key 0) (.tcall 2 [.var 1]) }
+  let P := mkProg [(0, fMain), (1, fUnpack), (2, testHelperFun)] 3 [0]
+  let (P', count) := trapConstCtorCaseArms P {} []
+  let evalOk :=
+    match evalCall P' 30 0 [] with
+    | .ok (.lit (.nat n)) => n == (if mixed then 2 else 1)
+    | _ => false
+  count == (if mixed then 0 else 1) && evalOk && checkCloneProgram P P' (Array.range 3)
+
+#guard testCapture false
+#guard testCapture true
+
 
 -- 2a. Non-converging chain with tight budget fails closed (returns `(P, 0)`) and never traps live arm.
 private def mkDescendingChainProg (n : Nat) : Program := Id.run do

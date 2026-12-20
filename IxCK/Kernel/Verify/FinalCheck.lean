@@ -2241,8 +2241,9 @@ theorem negControl_f55_site1_reduceNat_bogusDiv :
 private theorem f55_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
     (ha : bvarBoundFO a = 0) (hb : bvarBoundFO b = 0)
     (hfb : clampDepthFO 0 (.app (.app f55ZeroBody a) b) = 0) :
-    whnfCoreFinal (fuel + 1) f55AddCtx 0 (.app (.app f55ZeroBody a) b) =
+    ∀ cheap : Bool, whnfCoreFinal (fuel + 1) f55AddCtx 0 cheap (.app (.app f55ZeroBody a) b) =
       .ok (.const natZeroName []) := by
+  intro cheap
   have hbv : bvarBoundFO (.app (.app f55ZeroBody a) b) = 0 := by
     simp [bvarBoundFO, exprMetaFO, exprMetaMergeBinFO, f55ZeroBody, f55NatTy,
       BinderMeta.leanNever] at ha hb ⊢
@@ -2351,8 +2352,8 @@ theorem negControl_f55_site1_whnf_bogusAdd_unfolds_zero :
   -- Keep the unused fuel symbolic so conversion checks only the three unfolding steps.
   suffices ∀ n : Nat, whnfFinal (n + 3) f55AddCtx 0 f55AppAdd11 = .ok (.const natZeroName []) from this 7
   intro n
-  have h1 : whnfCoreFinal (n + 2) f55AddCtx 0 f55AppAdd11 = .ok f55AppAdd11 := by
-    unfold whnfCoreFinal; rfl
+  have h1 : ∀ cheap : Bool, whnfCoreFinal (n + 2) f55AddCtx 0 cheap f55AppAdd11 = .ok f55AppAdd11 := by
+    intro cheap; unfold whnfCoreFinal; rfl
   have h2 : reduceNatFinal (n + 2) f55AddCtx 0 f55AppAdd11 = .ok none := by
     unfold reduceNatFinal; rfl
   have hb := f55_whnfCore_beta0 n (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
@@ -2370,8 +2371,8 @@ theorem negControl_f55_site1_whnf_bogusAdd_unfolds_zero :
 
 theorem negControl_f55_site1_isDefEq_bogusAdd_ne_two :
     isDefEqFinal 10 f55AddCtx 0 f55AppAdd11 (.lit (.natVal 2)) = .ok false := by
-  have hwc9 : whnfCoreFinal 9 f55AddCtx 0 f55AppAdd11 = .ok f55AppAdd11 := by
-    unfold whnfCoreFinal; rfl
+  have hwc9 : ∀ cheap : Bool, whnfCoreFinal 9 f55AddCtx 0 cheap f55AppAdd11 = .ok f55AppAdd11 := by
+    intro cheap; unfold whnfCoreFinal; rfl
   have hred8 : reduceNatFinal 8 f55AddCtx 0 f55AppAdd11 = .ok none := by
     unfold reduceNatFinal; rfl
   have hbeta8 := f55_whnfCore_beta0 7 (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
@@ -2426,8 +2427,8 @@ theorem negControl_f55_site1_isDefEq_bogusAdd_ne_two :
   have happ : applyUnfoldInfo ⟨.abbrev, [], [], f55ZeroBody⟩ f55AppAdd11 =
       .app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1)) := rfl
   unfold isDefEqFinal defeqFinal
+  simp only [whnfCoreFinal_entry (by decide : 9 ≠ 0)]
   rw [hneq, hcp]
-  dsimp only
   have hblt : Nat.blt 0 0 = false := rfl
   rw [hblt, hqp, hpf, hct]
   simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.and_true,
@@ -2437,7 +2438,8 @@ theorem negControl_f55_site1_isDefEq_bogusAdd_ne_two :
   dsimp only
   rw [hblt]
   simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, hnrA, hnrB, hred8, hmp, hna,
-    Bool.not_true, Bool.false_or, Bool.and_false, hu, huB, happ, hbeta8, hdc8]
+    Bool.not_true, Bool.false_or, Bool.and_false, hu, huB, happ, hbeta8, hdc8,
+    show projHeadFO (md := .anon) (.lit (.natVal 2)) = false from rfl]
 
 -- (c) Site 2 (`reduceNatFinal` `a + 0 = a` + `.opaq` `Role.natAdd`): blocked
 theorem negControl_f55_site2_reduceNat_addZero :
@@ -2454,8 +2456,9 @@ theorem negControl_f55_site3_natAddSuccStep :
 -- (e) Site 4 (`defeqCoreFinal` `matchNatOffsetPairFO` `.zeroL` and `.eq`): blocked
 theorem negControl_f55_site4_matchNatOffset_zeroL :
     defeqCoreFinal 10 f55AddCtx 1 false f55AppAddX0 (.fvar 0 f55NatTy) = .ok false := by
-  have hbeta9 : whnfCoreFinal 9 f55AddCtx 1 (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 0))) =
+  have hbeta9 : ∀ cheap : Bool, whnfCoreFinal 9 f55AddCtx 1 cheap (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 0))) =
       .ok (.const natZeroName []) := by
+    intro cheap
     unfold whnfCoreFinal
     simp only [clampDepthFO, Nat.blt, collectAppSpineRev, listRevFast,
       List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append, bvarBoundFO, Nat.beq,
@@ -2497,8 +2500,9 @@ theorem negControl_f55_site4_matchNatOffset_zeroL :
 theorem negControl_f55_site4_matchNatOffset_eq :
     defeqCoreFinal 10 f55AddCtx 1 false f55AppAddX1
       (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = .ok false := by
-  have hbeta9 : whnfCoreFinal 9 f55AddCtx 1 (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 1))) =
+  have hbeta9 : ∀ cheap : Bool, whnfCoreFinal 9 f55AddCtx 1 cheap (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 1))) =
       .ok (.const natZeroName []) := by
+    intro cheap
     unfold whnfCoreFinal
     simp only [clampDepthFO, Nat.blt, collectAppSpineRev, listRevFast,
       List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append, bvarBoundFO, Nat.beq,
@@ -2577,8 +2581,9 @@ private theorem f60_hpw_add (a b : Expr .anon) :
 private theorem f60_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
     (ha : bvarBoundFO a = 0) (hb : bvarBoundFO b = 0)
     (hfb : clampDepthFO 0 (.app (.app f55ZeroBody a) b) = 0) :
-    whnfCoreFinal (fuel + 1) f60AddAt0 0 (.app (.app f55ZeroBody a) b) =
+    ∀ cheap : Bool, whnfCoreFinal (fuel + 1) f60AddAt0 0 cheap (.app (.app f55ZeroBody a) b) =
       .ok (.const natZeroName []) := by
+  intro cheap
   have hbv : bvarBoundFO (.app (.app f55ZeroBody a) b) = 0 := by
     simp [bvarBoundFO, exprMetaFO, exprMetaMergeBinFO, f55ZeroBody, f55NatTy,
       BinderMeta.leanNever] at ha hb ⊢
@@ -2599,8 +2604,8 @@ private theorem f60_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
 rejects `D_ADD 1 1 =?= 2` (`= .ok false`), closing native 1A/1B and modeled 1C `.indDecl` bypasses. -/
 theorem negControl_f60_at0With_false_isDefEq_allFuel (n : Nat) :
     isDefEqFinal (n + 10) f60AddAt0 0 f55AppAdd11 (.lit (.natVal 2)) = .ok false := by
-  have hwc : whnfCoreFinal (n + 9) f60AddAt0 0 f55AppAdd11 = .ok f55AppAdd11 := by
-    unfold whnfCoreFinal; rfl
+  have hwc : ∀ cheap : Bool, whnfCoreFinal (n + 9) f60AddAt0 0 cheap f55AppAdd11 = .ok f55AppAdd11 := by
+    intro cheap; unfold whnfCoreFinal; rfl
   have hred : reduceNatFinal (n + 8) f60AddAt0 0 f55AppAdd11 = .ok none := by
     unfold reduceNatFinal; rfl
   have hbeta := f60_whnfCore_beta0 (n + 7) (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
@@ -2656,8 +2661,8 @@ theorem negControl_f60_at0With_false_isDefEq_allFuel (n : Nat) :
   have happ : applyUnfoldInfo ⟨.abbrev, [], [], f55ZeroBody⟩ f55AppAdd11 =
       .app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1)) := rfl
   unfold isDefEqFinal defeqFinal
+  simp only [whnfCoreFinal_entry (by omega : n + 9 ≠ 0)]
   rw [hneq, hcp]
-  dsimp only
   have hblt : Nat.blt 0 0 = false := rfl
   rw [hblt, hqp, hpf, hct]
   simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.and_true,
@@ -2667,7 +2672,8 @@ theorem negControl_f60_at0With_false_isDefEq_allFuel (n : Nat) :
   dsimp only
   rw [hblt]
   simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, hnrA, hnrB, hred, hmp, hna,
-    Bool.not_true, Bool.false_or, Bool.and_false, hu, huB, happ, hbeta, hdc]
+    Bool.not_true, Bool.false_or, Bool.and_false, hu, huB, happ, hbeta, hdc,
+    show projHeadFO (md := .anon) (.lit (.natVal 2)) = false from rfl]
 
 /-- Finding 60 (Vectors 1B & 1C at `fastCheckFuel = 2^62 - 1`):
 - Native `checkStructDomsAtFast` (`natOps = false`) rejects `D_ADD 1 1 =?= 2` (`= .error ()`),

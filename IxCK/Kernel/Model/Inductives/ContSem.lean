@@ -72,8 +72,9 @@ the block being checked is a member of a recorded block, and every
 recorded block is read as `ContBlockOk` says. -/
 structure ContCover {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (ctx : (NestCtx md)) : Prop where
   find : ∀ n, ctx.find? n = env.find? n
-  cover : ∀ n cv caps, env.find? n = some (.indInfo cv caps) → ctx.names.contains n = false →
-    n ≠ Ix.Kernel.quotName → ∃ D ∈ mp.lfpBlocks, ∃ mm, mm < D.k ∧ D.member mm = n
+  cover : ∀ n cv caps, env.find? n = some (.indInfo cv caps) → cv.HasInstSort →
+    ctx.names.contains n = false → n ≠ Ix.Kernel.quotName →
+    ∃ D ∈ mp.lfpBlocks, ∃ mm, mm < D.k ∧ D.member mm = n
   block : ∀ D ∈ mp.lfpBlocks, ContBlockOk env ctx D
 
 /-! ## Pieces -/

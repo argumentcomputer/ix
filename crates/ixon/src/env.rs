@@ -426,6 +426,100 @@ impl RoleBinding {
   }
 }
 
+/// Monotonic revision counter bumped by `Env` mutators so derived caches
+/// invalidate even on in-place overwrites that keep map lengths unchanged.
+#[derive(Default)]
+pub(crate) struct EnvRev(std::sync::atomic::AtomicU64);
+
+impl EnvRev {
+  #[inline]
+  pub(crate) fn load(&self) -> u64 {
+    self.0.load(std::sync::atomic::Ordering::Relaxed)
+  }
+
+  #[cfg(not(target_arch = "riscv64"))]
+  #[inline]
+  pub(crate) fn bump(&self) {
+    self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+  }
+}
+
+impl Clone for EnvRev {
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
+impl std::fmt::Debug for EnvRev {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("EnvRev")
+  }
+}
+
+pub(crate) fn same_role_binding(
+  a: &Option<RoleBinding>,
+  b: &Option<RoleBinding>,
+) -> bool {
+  match (a, b) {
+    (None, None) => true,
+    (Some(x), Some(y)) => {
+      x.address == y.address
+        && (Arc::ptr_eq(&x.bytes, &y.bytes) || x.bytes == y.bytes)
+    },
+    _ => false,
+  }
+}
+
+pub(crate) struct UserAxiomsEntry {
+  pub(crate) consts_len: usize,
+  pub(crate) consts_rev: u64,
+  pub(crate) named_len: usize,
+  pub(crate) named_rev: u64,
+  pub(crate) binding: Option<RoleBinding>,
+  pub(crate) axioms: Arc<Vec<Address>>,
+}
+
+#[derive(Default)]
+pub(crate) struct UserAxiomsCache(
+  pub(crate) std::sync::Mutex<Option<UserAxiomsEntry>>,
+);
+
+impl Clone for UserAxiomsCache {
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
+impl std::fmt::Debug for UserAxiomsCache {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("UserAxiomsCache")
+  }
+}
+
+pub(crate) struct LitRoleEntry {
+  pub(crate) consts_len: usize,
+  pub(crate) consts_rev: u64,
+  pub(crate) binding: Option<RoleBinding>,
+  pub(crate) index: Arc<crate::shard_claim::LitRoleIndex>,
+}
+
+#[derive(Default)]
+pub(crate) struct LitRoleCache(
+  pub(crate) std::sync::Mutex<Option<LitRoleEntry>>,
+);
+
+impl Clone for LitRoleCache {
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
+impl std::fmt::Debug for LitRoleCache {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("LitRoleCache")
+  }
+}
+
 /// The Ixon environment.
 ///
 /// Contains six maps plus bundle and role-binding header fields:
@@ -494,6 +588,15 @@ pub struct Env {
   /// ([`crate::shard::RecursorIndex::of`]). Never serialized.
   #[cfg(not(target_arch = "riscv64"))]
   pub recursors: crate::shard::RecursorCache,
+  /// Cached custom user axioms ([`crate::proof::ClaimContext::user_axioms`]).
+  /// Never serialized.
+  pub(crate) user_axioms_cache: UserAxiomsCache,
+  /// Cached implicit literal/role index ([`crate::shard_claim::LitRoleIndex::of`]).
+  /// Never serialized.
+  pub(crate) lit_roles_cache: LitRoleCache,
+  /// Revision counters bumped by `Env` mutators to invalidate derived caches.
+  pub(crate) consts_rev: EnvRev,
+  pub(crate) named_rev: EnvRev,
 }
 
 impl Env {
@@ -512,7 +615,21 @@ impl Env {
       models: Arc::default(),
       #[cfg(not(target_arch = "riscv64"))]
       recursors: Default::default(),
+      user_axioms_cache: Default::default(),
+      lit_roles_cache: Default::default(),
+      consts_rev: Default::default(),
+      named_rev: Default::default(),
     }
+  }
+
+  #[inline]
+  pub(crate) fn consts_rev(&self) -> u64 {
+    self.consts_rev.load()
+  }
+
+  #[inline]
+  pub(crate) fn named_rev(&self) -> u64 {
+    self.named_rev.load()
   }
 
   /// Store a blob and return its content address.
@@ -600,8 +717,10 @@ impl Env {
         return;
       }
       self.consts.insert(addr, LazyConstant::from_constant_uncached(&constant));
+      self.consts_rev.bump();
     } else {
       self.consts.insert(addr, LazyConstant::from_constant(constant));
+      self.consts_rev.bump();
     }
   }
 
@@ -611,6 +730,7 @@ impl Env {
   #[cfg(not(target_arch = "riscv64"))]
   pub fn store_const_lazy(&self, addr: Address, bytes: Arc<[u8]>) {
     self.consts.insert(addr, LazyConstant::from_bytes(bytes));
+    self.consts_rev.bump();
   }
 
   /// Store a constant as a window into a memory-mapped `.ixe` file.
@@ -627,6 +747,7 @@ impl Env {
     len: usize,
   ) {
     self.consts.insert(addr, LazyConstant::from_mmap_slice(mmap, offset, len));
+    self.consts_rev.bump();
   }
 
   /// Build a metadata-light `Env` from a parsed [`LazyIndex`] over
@@ -746,6 +867,7 @@ impl Env {
       named.demote();
     }
     self.named.insert(name, named);
+    self.named_rev.bump();
   }
 
   /// Look up a name.
@@ -915,14 +1037,15 @@ impl Env {
         queue.push_back(r.clone());
       }
     }
+    let mut edges: Vec<Address> = Vec::new();
     while let Some(addr) = queue.pop_front() {
       // Materialize just long enough to read edges; drop the map
       // guard before recursing (see `bfs_refs`).
       let constant = self.consts.get(&addr).and_then(|r| r.value().get().ok());
       let Some(c) = constant else { continue };
-      let mut edges: Vec<Address> = Vec::new();
+      edges.clear();
       Self::closure_edges(&addr, &c, &mut edges);
-      for e in edges {
+      for e in edges.drain(..) {
         if closure.insert(e.clone()) {
           queue.push_back(e);
         }

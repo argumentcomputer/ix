@@ -1564,7 +1564,7 @@ in-scope typing proof under `bindingSec.address`, either the runs exhibited a `G
 against `V`, the claim bytes, and the committed footprint, **or**:
 1. `Published ixe sub` and `IxonCommutesCovering ixe sub t envQ` hold from `compileCorrect`;
 2. the circuit binding run hashed `bindingSec.bytes` and admitted `renameTable rename t` with a
-   valid `TableShape` on all 77 groups, and `ConsistentReadOver` holds on the typing claim's seeds;
+   valid `TableShape` on all scheduled groups, and `ConsistentReadOver` holds on the typing claim's seeds;
 3. every bare reading `Reads t ixe a ciBare` transports to a sectioned reading
    `Reads (renameTable rename t) ixeSec (rename a) (ciBare.mapKeys rename)` and agrees up to
    `SameReading` with every `ReadsIn` witness over `(storeOver E₀ R, blobOver E₀ R)` loaded by

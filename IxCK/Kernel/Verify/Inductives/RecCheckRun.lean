@@ -2,6 +2,7 @@ module
 
 import IxCK.Kernel.Verify.ExceptBind
 public import IxCK.Kernel.Inductives.BlockTail
+public import IxCK.Kernel.Verify.Inductives.NestContInv
 import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.Denote.IndFrame
 
@@ -70,7 +71,7 @@ inductive TargetMajorRun (fe : FEnv md) (p : (BlockShape md))
       (hment : ∃ x ∈ mty.getAppArgs.take nPc, x.nestOcc p.memberNames 0 0 = true)
       (hinst : targetOutsideInst (m := CheckM md) fe I us (mty.getAppArgs.take nPc)
         = .ok (nIdx, sI))
-      (hsort : Level.isEquiv sI p.resSort = some true) (nfs : List (NestCtorNf md)) :
+      (hsort : ∀ φ, Level.eval φ sI = Level.eval φ p.resSort) (nfs : List (NestCtorNf md)) :
       TargetMajorRun fe p ctorsAs pfvs fvs mty
         { ind := I, lvls := us, ds := mty.getAppArgs.take nPc, nPc := nPc, nIdx := nIdx,
           ctors := ctors, member := none, nfs := nfs, pfvs := pfvs }
@@ -92,7 +93,7 @@ theorem TargetMajorRun.outside_facts {fe : FEnv md} {p : (BlockShape md)}
       M.ds = mty.getAppArgs.take M.nPc ∧ M.ds.length = M.nPc ∧
       (∀ x ∈ M.ds, x.bvarB = 0 ∧ x.fvarB ≤ p.nP) ∧
       targetOutsideInst (m := CheckM md) fe M.ind M.lvls M.ds = .ok (M.nIdx, sI) ∧
-      Level.isEquiv sI p.resSort = some true := by
+      ∀ φ, Level.eval φ sI = Level.eval φ p.resSort := by
   cases R with
   | member => exact nomatch hM
   | outside I us nPc nIdx ctors sI hfn ht hnq hct hl hsc _ hinst hs =>
@@ -153,14 +154,15 @@ theorem nestCtorsResolved_congr {ctx ctx' : NestCtx md} {C : Key md}
         simp only [List.length_cons, hlen]
     | _ => unfold nestCtorsResolved; rw [← hf, hfC]
 
-/-- **`targetMajorOf`, inverted**: the arm it took and the class's
-parameter openers. -/
-theorem targetMajorOf_run {fe : FEnv md} {p : (BlockShape md)}
+/-- **`targetMajorOfAt`, inverted**: the arm it took and the class's parameter openers,
+using `heq : EqLvlSound eqLvl` for the sort equality. -/
+theorem targetMajorOfAt_run {eqLvl : Level → Level → CheckM md Bool} (heq : EqLvlSound eqLvl)
+    {fe : FEnv md} {p : (BlockShape md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs fvs : List (Expr md)} {mty : (Expr md)}
     {M : (TargetMajor md)}
-    (h : targetMajorOf (m := CheckM md) fe p ctorsAs pfvs fvs mty = .ok M) :
+    (h : targetMajorOfAt eqLvl fe p ctorsAs pfvs fvs mty = .ok M) :
     Nonempty (TargetMajorRun fe p ctorsAs pfvs fvs mty M) ∧ M.pfvs = pfvs := by
-  unfold targetMajorOf at h
+  unfold targetMajorOfAt at h
   simp only at h
   split at h
   · next I us hfn =>
@@ -193,25 +195,28 @@ theorem targetMajorOf_run {fe : FEnv md} {p : (BlockShape md)}
             obtain ⟨bq, hbq, h⟩ := exceptBind_ok h
             split at h
             · next hs =>
-              have hs : sI.isEquiv p.resSort = some true := by
-                unfold liftFueled at hbq
-                split at hbq
-                · next a ha =>
-                  simp only [pure, Except.pure, Except.ok.injEq] at hbq
-                  subst hbq; subst hs; exact ha
-                · simp [throw, throwThe, MonadExceptOf.throw] at hbq
+              subst hs
               simp only [pure, Except.pure, Except.ok.injEq] at h
               subst h
               simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, decide_eq_true_eq]
                 at hds
               simp only [List.any_eq_true] at hment
               exact ⟨⟨.outside I us nPc nIdx ctors sI hfn ht (by simpa using hq) hct hds.1
-                (fun x hx => by simpa using hds.2 x hx) hment hinst (by simpa using hs) _⟩,
+                (fun x hx => by simpa using hds.2 x hx) hment hinst (heq sI p.resSort hbq) _⟩,
                 rfl⟩
             · close_throw h
           · close_throw h
         · close_throw h
   · close_throw h
+
+/-- **`targetMajorOf`, inverted**: the arm it took and the class's
+parameter openers. -/
+theorem targetMajorOf_run {fe : FEnv md} {p : (BlockShape md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs fvs : List (Expr md)} {mty : (Expr md)}
+    {M : (TargetMajor md)}
+    (h : targetMajorOf (m := CheckM md) fe p ctorsAs pfvs fvs mty = .ok M) :
+    Nonempty (TargetMajorRun fe p ctorsAs pfvs fvs mty M) ∧ M.pfvs = pfvs :=
+  targetMajorOfAt_run defaultEqLvl_sound (by rwa [← targetMajorOf_eq_at])
 
 /-! ## Node agreement -/
 

@@ -290,6 +290,7 @@ theorem role_spec_kind_four_inert {ro : Ix.Kernel.Role} {h h' : Heap F} {cs : Li
     | (change 4 = ZMod.val ((2 : Nat) : F) at hv; rw [ZMod.val_natCast_of_lt (by decide)] at hv; omega)
     | (change 4 = ZMod.val ((3 : Nat) : F) at hv; rw [ZMod.val_natCast_of_lt (by decide)] at hv; omega)
     | (change 4 = ZMod.val ((5 : Nat) : F) at hv; rw [ZMod.val_natCast_of_lt (by decide)] at hv; omega)
+    | (change 4 = ZMod.val ((6 : Nat) : F) at hv; rw [ZMod.val_natCast_of_lt (by decide)] at hv; omega)
 
 /-- `KernelRoles::axiom_role_standing` answers nonzero at `roleNum ro + 1` only when `ro` is
 `propext`, `choice`, `quotSound`, or an inert axiom role. -/

@@ -9,12 +9,12 @@ use std::{collections::HashSet, sync::Arc};
 
 /// Channel 0 claim byte-length hint (`Field -> Field`, key `0`).
 pub const PARAMS_CLAIM_LEN_CHANNEL: &str = "ixvm.params.claim_len";
-/// Per-channel stream count hint (`Field -> Field`, key `ch ∈ {1,2,3,4,6,7}`).
+/// Per-channel stream count hint (`Field -> Field`, key `ch ∈ {1,2,3,4,6}`).
 pub const PARAMS_COUNT_CHANNEL: &str = "ixvm.params.count";
 /// Indexed 32-byte address key packed as 8 LE `u32` words
 /// (`(Field, Field) -> (Field; 8)`).
 pub const PARAMS_KEY_CHANNEL: &str = "ixvm.params.key";
-/// Indexed byte-stream arena span `(offset, len)` for `ch ∈ {1,2,4,6,7}`
+/// Indexed byte-stream arena span `(offset, len)` for `ch ∈ {1,2,4,6}`
 /// (`(Field, Field) -> (Field, Field)`).
 pub const PARAMS_SPAN_CHANNEL: &str = "ixvm.params.span";
 /// Indexed 32-byte tag address key for `ch = 3`
@@ -107,7 +107,6 @@ fn byte_channel_slot(channel: u64) -> Option<usize> {
     2 => Some(1),
     4 => Some(2),
     6 => Some(3),
-    7 => Some(4),
     _ => None,
   }
 }
@@ -176,16 +175,17 @@ struct ByteStreamEntry<E> {
 
 struct ParamsData<E> {
   claim_len: Result<E, String>,
-  byte_channels: [Vec<ByteStreamEntry<E>>; 5],
+  byte_channels: [Vec<ByteStreamEntry<E>>; 4],
   tag_keys: Vec<[u8; 32]>,
 }
 
 /// Registers the five `ixvm.params.*` indexed witness-metadata hint channels
 /// (`claim_len`, `count`, `key`, `span`, `tagkey`) derived from the stream
-/// metadata entries for channels `0, 1, 2, 3, 4, 6, 7`.
+/// metadata entries for channels `0, 1, 2, 3, 4, 6`. The compiled parameter
+/// reader constructs its reserved field without a hint.
 ///
-/// When `needed_consts` is `Some(allowlist)`, channels `2` (constants), `3`
-/// (reducibility hints), and `7` (model advice) expose only entries whose
+/// When `needed_consts` is `Some(allowlist)`, channels `2` (constants) and
+/// `3` (reducibility hints) expose only entries whose
 /// 32-byte address is in `allowlist` (omitted constants appear absent to
 /// `Store.absent` and are never read upfront by the compiled parameter reader).
 /// When `needed_blobs` is `Some(allowlist)`, channel `4` (blobs) likewise
@@ -247,7 +247,7 @@ pub(super) fn register<'a, B: FieldBackend>(
     )),
   };
 
-  let mut byte_channels: [Vec<ByteStreamEntry<B::Element>>; 5] =
+  let mut byte_channels: [Vec<ByteStreamEntry<B::Element>>; 4] =
     std::array::from_fn(|_| Vec::new());
   let mut seen_info: FxHashMap<(u64, [u8; 32]), [u64; 2]> =
     FxHashMap::default();
@@ -274,7 +274,7 @@ pub(super) fn register<'a, B: FieldBackend>(
     }
     seen_info.insert((ch, addr), out);
     let keep = match ch {
-      2 | 7 => needed_consts.is_none_or(|allow| allow.contains(&addr)),
+      2 => needed_consts.is_none_or(|allow| allow.contains(&addr)),
       4 => needed_blobs.is_none_or(|allow| allow.contains(&addr)),
       _ => true,
     };

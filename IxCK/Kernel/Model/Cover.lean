@@ -373,9 +373,15 @@ theorem lfpOwn_former0 {env : Env md} {c₀ : ConstantInfo md}
       exact absurd hj (Nat.not_lt_zero j))
   rw [hcn]; rfl
 
+/-- A constant's type instantiates some leading `Π` binders to a telescope ending in a sort. -/
+@[expose] def _root_.Ix.Kernel.ConstantVal.HasInstSort (cv : ConstantVal md) : Prop :=
+  ∃ (us : List Level) (ds : List (Expr md)) (ty : Expr md) (s : Level),
+    Ix.Kernel.instPisWith ds (cv.type.instantiateLevelParams cv.levelParams us) = some ty ∧
+    ty.piBinders.2 = .sort s
+
 /-- **Coverage**, except at the names `ex`; with constructor ownership. -/
 structure LfpCover {env : Env md} (mp : EnvModelM V μ env) (ex : List (Key md)) : Prop where
-  cover : ∀ n cv caps, env.find? n = some (.indInfo cv caps) → n ∉ ex →
+  cover : ∀ n cv caps, env.find? n = some (.indInfo cv caps) → cv.HasInstSort → n ∉ ex →
     n ≠ Ix.Kernel.quotName → ∃ D ∈ mp.lfpBlocks, ∃ mm, mm < D.k ∧ D.member mm = n
   nodup : ∀ D ∈ mp.lfpBlocks, D.names.Nodup
   len : ∀ D ∈ mp.lfpBlocks, D.names.length = D.k
@@ -428,16 +434,16 @@ theorem LfpCover.ext {env env' : Env md} {mp : EnvModelM V μ env}
     {mp' : EnvModelM V μ env'} {ex ex' : List (Key md)} (h : LfpCover mp ex)
     (hL : mp'.lfpBlocks = mp.lfpBlocks)
     (hfwd : ∀ n ci, env.find? n = some ci → env'.find? n = some ci)
-    (hback : ∀ n cv caps, env'.find? n = some (.indInfo cv caps) → n ∉ ex' →
+    (hback : ∀ n cv caps, env'.find? n = some (.indInfo cv caps) → cv.HasInstSort → n ∉ ex' →
       n ≠ Ix.Kernel.quotName → env.find? n = some (.indInfo cv caps) ∧ n ∉ ex)
     (hex' : ∀ n ∈ ex', n ∈ ex ∨ env.find? n = none)
     (hnc : ∀ C, (env.find? C).isSome = true → C ∉ ex →
       (∀ cv caps, env.find? C = some (.indInfo cv caps) → caps.all ≠ []) →
       Ix.Kernel.nestContainer (envCtx env') C = Ix.Kernel.nestContainer (envCtx env) C) :
     LfpCover mp' ex' where
-  cover := fun n cv caps hf hn hq => by
-    obtain ⟨hf0, hn0⟩ := hback n cv caps hf hn hq
-    rw [hL]; exact h.cover n cv caps hf0 hn0 hq
+  cover := fun n cv caps hf hs hn hq => by
+    obtain ⟨hf0, hn0⟩ := hback n cv caps hf hs hn hq
+    rw [hL]; exact h.cover n cv caps hf0 hs hn0 hq
   nodup := fun D hD => h.nodup D (hL ▸ hD)
   len := fun D hD => h.len D (hL ▸ hD)
   all := fun D hD mm hmm cv caps hf => by
@@ -476,7 +482,7 @@ theorem LfpCover.cons {env : Env md} {mp : EnvModelM V μ env} {c₀ : ConstantI
       C ∈ ex ∨ ∃ cv caps, env.find? C = some (.indInfo cv caps) ∧ caps.all = []) :
     LfpCover mp' ex' := by
   refine h.ext hL (fun _ _ hf => findPreserved_cons hfresh hf) ?_ ?_ ?_
-  · intro n cv caps hf hn hq
+  · intro n cv caps hf _ hn hq
     rw [Ix.Kernel.Env.find?_cons] at hf
     split at hf
     · rename_i heq
@@ -513,13 +519,13 @@ theorem LfpCover.addLfp {env : Env md} {mp : EnvModelM V μ env} {ex : List (Key
       env.find? (D.member mm) = some (.indInfo cv caps) → caps.all = D.names)
     (hown : LfpOwn env D) (hwid : D.N = D.k := by rfl) :
     LfpCover (mp.addLfp D hL hst hrd hrdC) (ex.filter (· ∉ D.names)) where
-  cover := fun n cv caps hf hn hq => by
+  cover := fun n cv caps hf hs hn hq => by
     by_cases hD : n ∈ D.names
     · obtain ⟨mm, hmm, rfl⟩ := List.getElem_of_mem hD
       refine ⟨D, EnvModelM.mem_addLfp mp D hL hst hrd hrdC, mm, hlen ▸ hmm, ?_⟩
       simp [LfpDatum.member, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hmm]
     · have hn0 : n ∉ ex := fun h' => hn (List.mem_filter.mpr ⟨h', by simpa using hD⟩)
-      obtain ⟨D', hD', rest⟩ := h.cover n cv caps hf hn0 hq
+      obtain ⟨D', hD', rest⟩ := h.cover n cv caps hf hs hn0 hq
       exact ⟨D', List.mem_cons_of_mem _ hD', rest⟩
   nodup := fun D' hD' => by
     rcases List.mem_cons.mp hD' with rfl | h'

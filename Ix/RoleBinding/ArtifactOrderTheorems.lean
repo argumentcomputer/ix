@@ -1,7 +1,8 @@
 import Ix.RoleBinding.ArtifactTiered
 import Ix.CompileCert.Loop
 import Ix.CompileCert.Canon.QSort
-import IxCK.Kernel.Admission.TierTheorems
+import IxCK.Kernel.Admission.UniformProof
+import IxCK.Kernel.Admission.UniformTierProof
 
 namespace Ix.RoleBinding.Artifact
 open Ix.Kernel Ix.Kernel.Reader Ix.Kernel.Admission Ix.CompileCert.Loop
@@ -255,8 +256,8 @@ theorem prepareAt_obligations {artifact limits order p}
     ∃ input evidence declarations,
       prepareRecordsAt artifact limits order = .ok input ∧ input.prepared = p ∧
       decodeRecords limits p.records = .ok input.constants ∧
-      prepareWith Address.admissionHash p.binding p.pre limits p.records p.blobs p.hints.lookup =
-        .ok (evidence,declarations) ∧ checkEvidence p.table evidence declarations = .ok () := by
+      prepareUniformWith Address.admissionHash p.binding p.pre limits p.records p.blobs p.hints.lookup =
+        .ok (evidence,declarations) ∧ checkEvidence p.table evidence (declarations.map Prod.fst) = .ok () := by
   unfold prepareAt prepareFor at accepted
   obtain ⟨input,first,rest⟩ := except_bind_ok.mp accepted
   obtain ⟨⟨evidence,declarations⟩,read,rest⟩ := except_bind_ok.mp rest
@@ -273,9 +274,9 @@ theorem prepareTieredAt_obligations {artifact limits order p}
       let (logical,tier) := partitionTier input.constants
       logical.length + tier.size = input.constants.length ∧ fenceOf logical tier = none ∧
       ∃ evidence declarations,
-        readStream Address.admissionHash p.table p.pre logical p.blobs p.hints.lookup =
+        readUniform Address.admissionHash p.table p.pre logical p.blobs p.hints.lookup =
           .ok (evidence,declarations) ∧
-        checkEvidence p.table evidence (Frontend.preparePrelude p.pre.ix declarations) = .ok () := by
+        checkEvidence p.table evidence (declarations.map Prod.fst) = .ok () := by
   unfold prepareTieredAt prepareTieredFor at accepted
   obtain ⟨input,first,rest⟩ := except_bind_ok.mp accepted
   have fromInput : prepareRecordsAt artifact limits order = .ok input := mapError_ok first
@@ -328,13 +329,13 @@ theorem OrderedReceipt.authentic {artifact limits order}
     (receipt : OrderedReceipt artifact limits order) :
     Authentic Address.admissionHash receipt.prepared.records receipt.prepared.blobs ∧
       Address.admissionHash receipt.prepared.binding.bytes = receipt.prepared.binding.address :=
-  checkBytesWith_authentic receipt.checked
+  checkUniformWith_authentic receipt.checked
 
 theorem OrderedTierReceipt.authentic {artifact limits order}
     (receipt : OrderedTierReceipt artifact limits order) :
     Authentic Address.admissionHash receipt.prepared.records receipt.prepared.blobs ∧
       Address.admissionHash receipt.prepared.binding.bytes = receipt.prepared.binding.address := by
-  obtain ⟨authentic,_,_,_,admitted,_,_,_⟩ := checkBytesTieredUsing_ok receipt.checked
+  obtain ⟨authentic,_,_,_,admitted,_,_,_⟩ := checkUniformTieredUsing_ok receipt.checked
   exact ⟨authentic,((admitBinding_ok_iff ..).mp admitted).authentic⟩
 
 private theorem readPrelude_records {md : Mode} {t : RoleTable}

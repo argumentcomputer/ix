@@ -376,6 +376,7 @@ fn stream_size(stream: &AdviceStream) -> usize {
   let key = match &stream.key {
     StreamKey::ClaimDigest(_) => 8,
     StreamKey::Address(_) => 32,
+    StreamKey::Family(_) => 33,
   };
   stream.payload.len()
     + key * 8
@@ -551,17 +552,15 @@ pub(crate) struct LeafAdvice {
   pub scope_constants: usize,
 }
 
-/// The form of an IxVM witness for `program` ([`ModelForm`]): model payloads
-/// for the hand-written IxVM-A backend, recursor heads only for compiled
-/// IxVM-C. Every IxVM leaf witness the prover binds takes its form from here,
-/// so the two programs' channel 7 cannot drift apart.
+/// Only the handwritten program needs family locators. Both programs use
+/// the ordinary recursor records in their witness.
 pub(crate) fn model_form<B: FieldBackend>(
   program: &aiur::bytecode::CheckedProgram<B>,
 ) -> ModelForm {
   if crate::aggregate::is_ixvm_a_program(program) {
-    ModelForm::Payloads
+    ModelForm::Locators
   } else {
-    ModelForm::HeadsOnly
+    ModelForm::RecordsOnly
   }
 }
 
@@ -764,7 +763,7 @@ mod tests {
   }
 
   #[test]
-  fn binding_108_role_witness_serves_ixvm_params_and_dual_entries() {
+  fn binding_111_role_witness_serves_ixvm_params_and_dual_entries() {
     use aiur::{
       bytecode::{
         Entry, Function, Instruction, Program as RawProgram, Type, VERSION,
@@ -798,12 +797,12 @@ mod tests {
       env.store_const(addr.clone(), constant);
       bound_roles.push((role, addr));
     }
-    assert_eq!(bound_roles.len(), 108);
+    assert_eq!(bound_roles.len(), 111);
     let role_bytes =
-      RoleTable { version: 2, bound: bound_roles, evidence: vec![] }
+      RoleTable { version: 5, bound: bound_roles, evidence: vec![] }
         .to_bytes()
         .unwrap();
-    assert_eq!(&role_bytes[..4], &[0xe8, 0x03, 2, 108]);
+    assert_eq!(&role_bytes[..4], &[0xe8, 0x03, 5, 111]);
     let binding_addr = Address::hash(&role_bytes);
     env.role_binding = Some(RoleBinding {
       address: binding_addr.clone(),
@@ -811,7 +810,7 @@ mod tests {
     });
 
     let claim_witness =
-      witness::witness(&env, WitnessRequest::Binding, ModelForm::Payloads)
+      witness::witness(&env, WitnessRequest::Binding, ModelForm::Locators)
         .unwrap();
     assert!(matches!(claim_witness.claim, Claim::Binding { .. }));
     let advice = witness_advice(field, &claim_witness).unwrap();
@@ -828,22 +827,22 @@ mod tests {
       .iter()
       .filter(|s| s.channel == witness::CONSTANT_CHANNEL)
       .collect();
-    assert_eq!(ch2.len(), 108);
+    assert_eq!(ch2.len(), 111);
     let StreamKey::Address(const0_addr) = &ch2[0].key else {
       panic!("expected address key on channel 2[0]");
     };
-    let StreamKey::Address(const107_addr) = &ch2[107].key else {
-      panic!("expected address key on channel 2[107]");
+    let StreamKey::Address(const110_addr) = &ch2[110].key else {
+      panic!("expected address key on channel 2[110]");
     };
-    let Payload::Bytes(const107_bytes) = &ch2[107].payload else {
-      panic!("expected byte payload on channel 2[107]");
+    let Payload::Bytes(const110_bytes) = &ch2[110].payload else {
+      panic!("expected byte payload on channel 2[110]");
     };
-    let const107_off: usize = ch2[..107].iter().map(|s| s.payload.len()).sum();
-    assert!(const107_off > 107);
-    let const107_off_u64 = u64::try_from(const107_off).unwrap();
-    let const107_len_u64 =
-      u64::try_from(const107_bytes.as_slice().len()).unwrap();
-    let const107_b0 = u64::from(const107_bytes.as_slice()[0]);
+    let const110_off: usize = ch2[..110].iter().map(|s| s.payload.len()).sum();
+    assert!(const110_off > 110);
+    let const110_off_u64 = u64::try_from(const110_off).unwrap();
+    let const110_len_u64 =
+      u64::try_from(const110_bytes.as_slice().len()).unwrap();
+    let const110_b0 = u64::from(const110_bytes.as_slice()[0]);
     let role_len_u64 = u64::try_from(role_bytes.len()).unwrap();
 
     struct ProgBuilder {
@@ -909,7 +908,7 @@ mod tests {
       let cb0 = b.hint1("ixvm.io.read", pair.clone(), vec![zero, zero]);
       b.assert_lit(cb0, claim_b0, "binding claim byte 0 mismatch");
 
-      let counts = [(1u64, 0u64), (2, 108), (3, 0), (4, 0), (6, 1), (7, 0)];
+      let counts = [(1u64, 0u64), (2, 111), (3, 0), (4, 0), (6, 1)];
       for (ch, expected) in counts {
         let ch_r = b.lit(ch);
         let cnt = b.hint1(ixvm::PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
@@ -918,7 +917,7 @@ mod tests {
 
       let ch2_r = b.lit(2);
       let idx0 = b.lit(0);
-      let idx107 = b.lit(107);
+      let idx110 = b.lit(110);
       let k0 = b.hint(
         ixvm::PARAMS_KEY_CHANNEL,
         pair.clone(),
@@ -931,29 +930,29 @@ mod tests {
       {
         b.assert_lit(reg, expected, "const[0] key mismatch");
       }
-      let k107 = b.hint(
+      let k110 = b.hint(
         ixvm::PARAMS_KEY_CHANNEL,
         pair.clone(),
         words8.clone(),
-        vec![ch2_r, idx107],
+        vec![ch2_r, idx110],
         8,
       );
       for (reg, expected) in
-        k107.into_iter().zip(witness::packed_digest_words(const107_addr))
+        k110.into_iter().zip(witness::packed_digest_words(const110_addr))
       {
-        b.assert_lit(reg, expected, "const[107] key mismatch");
+        b.assert_lit(reg, expected, "const[110] key mismatch");
       }
-      let s107 = b.hint(
+      let s110 = b.hint(
         ixvm::PARAMS_SPAN_CHANNEL,
         pair.clone(),
         pair.clone(),
-        vec![ch2_r, idx107],
+        vec![ch2_r, idx110],
         2,
       );
-      b.assert_lit(s107[0], const107_off_u64, "const[107] off");
-      b.assert_lit(s107[1], const107_len_u64, "const[107] len");
-      let b107 = b.hint1("ixvm.io.read", pair.clone(), vec![ch2_r, s107[0]]);
-      b.assert_lit(b107, const107_b0, "const[107] byte 0");
+      b.assert_lit(s110[0], const110_off_u64, "const[110] off");
+      b.assert_lit(s110[1], const110_len_u64, "const[110] len");
+      let b110 = b.hint1("ixvm.io.read", pair.clone(), vec![ch2_r, s110[0]]);
+      b.assert_lit(b110, const110_b0, "const[110] byte 0");
 
       let ch6_r = b.lit(6);
       let kr = b.hint(
@@ -977,7 +976,7 @@ mod tests {
       );
       b.assert_lit(sr[0], 0, "role offset mismatch");
       b.assert_lit(sr[1], role_len_u64, "role len mismatch");
-      for (off, expected) in [0xe8u64, 0x03, 2, 108].into_iter().enumerate() {
+      for (off, expected) in [0xe8u64, 0x03, 5, 111].into_iter().enumerate() {
         let off_r = b.lit(u64::try_from(off).unwrap());
         let rb = b.hint1("ixvm.io.read", pair.clone(), vec![ch6_r, off_r]);
         b.assert_lit(rb, expected, "role header byte mismatch");

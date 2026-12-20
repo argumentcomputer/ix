@@ -110,14 +110,14 @@ theorem TgtOutCls.tailOk {envC : (Env md)} {mpC : EnvModelM V μ envC}
 check's.** -/
 theorem nestInstType_count {ctx : (NestCtx md)} {hi : Nat} {I : Key md} {us : List Level}
     {ds : List (Expr md)} {nI : Nat} {cty : (Expr md)}
-    (h1 : Ix.Kernel.nestInstType (m := Ix.Kernel.CheckM md) ctx hi ⟨I, us, ds⟩ = .ok (nI, cty))
+    (h1 : Ix.Kernel.NestInstTypeOk ctx hi ⟨I, us, ds⟩ nI cty)
     {fe : FEnv md} {us' : List Level} {ds' : List (Expr md)} {nIdx : Nat} {sI : Level}
     (h2 : Ix.Kernel.targetOutsideInst (m := Ix.Kernel.CheckM md) fe I us' ds' = .ok (nIdx, sI))
     (hfind : ∃ cv caps, ctx.find? I = some (.indInfo cv caps) ∧
       fe.find? I = some (.indInfo cv caps) ∧ TailOk cv.type)
     (hlen : ds.length = ds'.length) : nI = nIdx := by
   obtain ⟨cv, caps, hc, hf, htl⟩ := hfind
-  obtain ⟨cvC, capsC, hc', -, -, ty, s, hty, hs, -, rfl, -⟩ := Ix.Kernel.nestInstType_inv h1
+  obtain ⟨cvC, capsC, hc', -, -, hty, s, hs, -, rfl, -⟩ := h1
   obtain ⟨cvI, capsI, ty', s', hf', hty', hs', hr'⟩ := targetOutsideInst_inv h2
   simp only [hc, Option.some.injEq, Ix.Kernel.ConstantInfo.indInfo.injEq] at hc'
   obtain ⟨rfl, rfl⟩ := hc'

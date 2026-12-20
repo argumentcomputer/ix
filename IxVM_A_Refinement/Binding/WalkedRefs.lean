@@ -73,6 +73,7 @@ theorem validate_role_inert_record {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [hk] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n5 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [hk] at hsk_f
@@ -171,7 +172,7 @@ theorem new_reach_cases (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded
 
 /-- The bound record of a walked role or walked anchor is `NeedOk`. -/
 private theorem walkedRole_needOk (hC : CollisionFreeRun calls E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hroots : RootsSafe t E₀) {r : Ix.Kernel.Role}
     (hwk : RoleVal.roleWalksBound r = true ∨ RoleVal.anchorWalked r = true)
     {x : _root_.Address} (had : t.addressOf? r = some x) : NeedOk E₀ x := by
@@ -179,7 +180,7 @@ private theorem walkedRole_needOk (hC : CollisionFreeRun calls E₀)
   obtain ⟨a', had', h₀, h₁, ap, ptr, v, cs, ha, ev, hsub, -, -⟩ :=
     RoleVal.ValidateRoleIn.bound_load_safe
       (show RoleVal.ValidateRoleIn calls bAddr t (Ix.SpecDigest.groupOf r) r from
-        hval _ (RoleVal.groupOf_lt_77 r) r (role_mem_roleGroup r))
+        hval _ (RoleVal.groupOf_lt_80 r) r (role_mem_roleGroup r))
       (RoleVal.roleSpecKind_of_walked r hwk)
   have e : a' = x := Option.some.inj (had'.symm.trans had)
   rw [e] at ha
@@ -194,8 +195,8 @@ private theorem walkedRole_needOk (hC : CollisionFreeRun calls E₀)
 /-- **A reference a walk-reached record uses is one a step needs stored** (module docstring). -/
 theorem walkedRef_needOk (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded E₀)
     (hpin : PreludePinned t) (hax : AxiomRolesDeclared t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
-    (hroots : RootsSafe t E₀) {g : Nat} (hg : g < 77)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hroots : RootsSafe t E₀) {g : Nat} (hg : g < 80)
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs) {A x : _root_.Address}
     (hA : GroupReach t E₀ g A) (hu : UsedRef E₀ A x) : NeedOk E₀ x := by
@@ -277,12 +278,12 @@ theorem walkedRef_needOk (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoade
 
 /-- **No reference a walk-reached record uses is an inert axiom's** (module docstring). -/
 theorem walkedRef_not_inert (hC : CollisionFreeRun calls E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) {g : Nat}
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) {g : Nat}
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs) {A x : _root_.Address}
     (hA : GroupReach t E₀ g A) (hu : UsedRef E₀ A x) : ¬ InertAt t x := by
   rintro ⟨ro, hin, hof⟩
-  have hv := hval _ (RoleVal.groupOf_lt_77 ro) ro (role_mem_roleGroup ro)
+  have hv := hval _ (RoleVal.groupOf_lt_80 ro) ro (role_mem_roleGroup ro)
   have hwf := hv.wf
   obtain ⟨y, hy, hya⟩ := hA.listed hC.hashedStored hw
   obtain ⟨c, i, hc, hi, hx⟩ := hu

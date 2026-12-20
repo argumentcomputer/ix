@@ -19,7 +19,8 @@ Two kinds of check:
   (`Tests.Ix.IxVM.programSources`):
   - each byte-reading channel (`*.read*`) is read only by its pinned reader
     functions, and each of them passes what it reads to `UInt8::from_field` or
-    `UInt8::from_fields`;
+    `UInt8::from_fields`, or sends the entire fixed address through
+    `Blake3::address_from_fields`;
   - every other hint channel is a pinned channel, read only by its pinned
     functions: offsets and lengths, and IxVM's advisory reducibility hint,
     which only selects a reduction heuristic, def-eq being sound under any
@@ -44,6 +45,7 @@ def bundles : List System.FilePath :=
 
 /-- The byte-reading channels and the functions allowed to read each. -/
 def byteReaders : List (String × List String) := [
+  ("ixvm.io.family", ["KernelModeled::family_locator"]),
   ("ixvm.io.read", ["IxByteStream::read_byte_stream"]),
   ("stark.io.read1", ["StarkIO::read_byte_stream", "ProofDeserialize::read_u8_at"]),
   ("stark.io.read8", ["StarkIO::read_byte_stream", "ProofDeserialize::read_u64_at"])]
@@ -72,7 +74,12 @@ def violations : IO (Array String) := do
         if let some (_, readers) := byteReaders.find? (·.1 == channel) then
           unless readers.contains f.name do
             found := found.push s!"{f.name} ({f.file}) reads bytes from {channel} directly"
-          unless (f.body.splitOn "UInt8::from_field(").length > 1 ||
+          if channel == "ixvm.io.family" then
+            let compact := String.ofList (f.body.toList.filter (!·.isWhitespace))
+            unless compact.startsWith
+              "fnfamily_locator(block:Bytes::AddressRef)->Bytes::AddressRef{letcandidate=hint::<[Field;32]>(\"ixvm.io.family\",Blake3::address_to_fields((*(block))));(&(Blake3::address_from_fields(candidate)))}" do
+              found := found.push s!"{f.name} ({f.file}) must check the whole locator with Blake3::address_from_fields"
+          else unless (f.body.splitOn "UInt8::from_field(").length > 1 ||
                  (f.body.splitOn "UInt8::from_fields(").length > 1 do
             found := found.push s!"{f.name} ({f.file}) reads {channel} without UInt8::from_field(s)"
         else match otherChannels.find? (·.1 == channel) with
@@ -118,16 +125,17 @@ def shiftOutOfRange (w : IxVM.ClaimHarness.ClaimWitness) (addr : Address) :
 
 /-- A `Reveal` of `unsafe axiom _ : Sort 0` read from genuine bytes, and from
 the same bytes with a word shifted out of byte range. -/
-def cases : Except String (Array Case) := do
+def cases (form : IxVM.ClaimHarness.ModelForm) : Except String (Array Case) := do
   let (env, addr) := Exploits.storeAt {} Exploits.unsafePropAxiom
   let claim : Ix.Claim := .reveal addr (.axio (some true) (some 0) none) none
-  let genuine ← Case.ofClaim "ingress: genuine constant bytes are read" env claim
+  let genuine ← Case.ofClaim (form := form) "ingress: genuine constant bytes are read" env claim
   let shifted ← shiftOutOfRange genuine.witness addr
   return #[genuine,
     { genuine with label := "ingress: a constant byte out of range, packed word kept, is refused"
                    accept := false, witness := shifted }]
 
 def run : IO UInt32 := do
-  runCases "ixvm-io-ingress" ((← IO.ofExcept cases).map fun c _ => pure c)
+  let form := Ix.Cli.FormalAiur.witnessModelForm (← useIxvmC)
+  runCases "ixvm-io-ingress" ((← IO.ofExcept (cases form)).map fun c _ => pure c)
 
 end Tests.IOIngress

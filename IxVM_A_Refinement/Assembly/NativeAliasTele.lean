@@ -1,7 +1,7 @@
 import IxVM_A_Refinement.Assembly.NativeAliasConversion
 import IxVM_A_Refinement.Assembly.NativeAliasFormer
 import IxVM_A_Refinement.Assembly.NativeAliasTeleWalk
-import IxVM_A_Refinement.Decl.ModeledAux
+import IxVM_A_Refinement.Decl.TmExactExtra
 
 /-! # The telescope constant of a former declared at a definition, read at the prefix
 

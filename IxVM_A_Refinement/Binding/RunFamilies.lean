@@ -552,14 +552,14 @@ structure RunFactsLeft (ρ : BRun) (t : Ix.Kernel.RoleTable) (g : Nat) (R R' : I
   form (`FamilyRecon.RFormS`). -/
 structure RemainingFamilyClauses (calls : List (Call F)) (bAddr : _root_.Address)
     (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) : Prop where
-  familyFlat : ∀ g, 6 ≤ g → g < 77 → ∀ B rb, runFamOf calls bAddr t E₀ g B = some rb →
+  familyFlat : ∀ g, 6 ≤ g → g < 80 → ∀ B rb, runFamOf calls bAddr t E₀ g B = some rb →
     ∃ (cb crb : Ixon.Constant) (ms rs : Array Ixon.MutConst) (es : List FamilyFlat.FlatEntry)
       (off : Nat),
       FamilyOfBlock E₀ B cb ms rb crb rs (es.map FamilyFlat.FlatEntry.addr) ∧
       FamilyFlat.RecordFlat t E₀ rb crb rs es ∧ FamilyFlat.BlockDerivedFlat t E₀ B off es
-  familyForm : ∀ g, 6 ≤ g → g < 77 → ∀ B rb, runFamOf calls bAddr t E₀ g B = some rb →
+  familyForm : ∀ g, 6 ≤ g → g < 80 → ∀ B rb, runFamOf calls bAddr t E₀ g B = some rb →
     FamilyRecon.RFormS t E₀ B rb
-  familyRecLvls : ∀ g, 6 ≤ g → g < 77 → ∀ B rb cb crb (ms rs : Array Ixon.MutConst),
+  familyRecLvls : ∀ g, 6 ≤ g → g < 80 → ∀ B rb cb crb (ms rs : Array Ixon.MutConst),
     runFamOf calls bAddr t E₀ g B = some rb →
     recordOf E₀ B = some cb → recordOf E₀ rb = some crb →
     cb.info = .muts ms → crb.info = .muts rs →
@@ -567,7 +567,7 @@ structure RemainingFamilyClauses (calls : List (Call F)) (bAddr : _root_.Address
       ∀ (ind₀ : Ixon.Inductive) (k : Nat) (rc : Ixon.Recursor),
         ms[0]? = some (.indc ind₀) → rs[k]? = some (.recr rc) →
         rc.lvls.toNat = ind₀.lvls.toNat + off
-  levelsParams : ∀ g, 6 ≤ g → g < 77 →
+  levelsParams : ∀ g, 6 ≤ g → g < 80 →
     StoreLevelsParams t (groupStore t E₀ (runPayload calls bAddr t) (g + 1))
 
 section Families
@@ -577,7 +577,7 @@ variable {calls : List (Call F)} {bAddr : _root_.Address} {t : Ix.Kernel.RoleTab
 
 /-- **`GroupFamilyChecks.family` as a projection of `familyFlat`.** -/
 theorem RemainingFamilyClauses.family (hR : RemainingFamilyClauses calls bAddr t E₀)
-    (g : Nat) (hg6 : 6 ≤ g) (hg : g < 77) (B rb : _root_.Address)
+    (g : Nat) (hg6 : 6 ≤ g) (hg : g < 80) (B rb : _root_.Address)
     (hf : runFamOf calls bAddr t E₀ g B = some rb) :
     ∃ cb ms crb rs flat, FamilyOfBlock E₀ B cb ms rb crb rs flat := by
   obtain ⟨cb, crb, ms, rs, es, _, hF, -, -⟩ := hR.familyFlat g hg6 hg B rb hf
@@ -589,7 +589,7 @@ through its payload. -/
 theorem runPayload_reach (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded E₀)
     (hax : AxiomRolesDeclared t E₀) (hP : PayloadFacts t E₀ (runPayload calls bAddr t))
     (hR : RemainingFamilyClauses calls bAddr t E₀) {g : Nat}
-    (hg6 : 6 ≤ g) (hg : g < 77)
+    (hg6 : 6 ≤ g) (hg : g < 80)
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs) {B rb a : _root_.Address}
     (hfam : runFamOf calls bAddr t E₀ g B = some rb)
@@ -619,7 +619,7 @@ theorem runPayload_reach (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoade
 theorem runPayload_held (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded E₀)
     (hax : AxiomRolesDeclared t E₀) (hP : PayloadFacts t E₀ (runPayload calls bAddr t))
     (hR : RemainingFamilyClauses calls bAddr t E₀) {g : Nat}
-    (hg6 : 6 ≤ g) (hg : g < 77)
+    (hg6 : 6 ≤ g) (hg : g < 80)
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs) {B rb a : _root_.Address}
     (hfam : runFamOf calls bAddr t E₀ g B = some rb)
@@ -665,7 +665,7 @@ reaches: an advice record of a selected block's family check is reached through 
 theorem advNotUnit_of_run (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded E₀)
     (hax : AxiomRolesDeclared t E₀) (hP : PayloadFacts t E₀ (runPayload calls bAddr t))
     (hR : RemainingFamilyClauses calls bAddr t E₀) {g : Nat}
-    (hg6 : 6 ≤ g) (hg : g < 77)
+    (hg6 : 6 ≤ g) (hg : g < 80)
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs)
     (hpay : ∀ x, PayReach t E₀ (runPayload calls bAddr t) g x → OpEarlier t g x) :
@@ -985,7 +985,7 @@ at `memberAddr B 0 ms[0]` with `memberProjection B 0 ms[0]` through `E₀` and
 theorem famNew_of_run (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded E₀)
     (hax : AxiomRolesDeclared t E₀) (hP : PayloadFacts t E₀ (runPayload calls bAddr t))
     (hR : RemainingFamilyClauses calls bAddr t E₀) {g : Nat}
-    (hg6 : 6 ≤ g) (hg : g < 77)
+    (hg6 : 6 ≤ g) (hg : g < 80)
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs)
     (hclg : UsedClosed (groupStore t E₀ (runPayload calls bAddr t) g))
@@ -1029,7 +1029,7 @@ theorem families_of_remaining (hC : CollisionFreeRun calls E₀) (hb : BasisRows
     (hax : AxiomRolesDeclared t E₀) (hP : PayloadFacts t E₀ (runPayload calls bAddr t))
     (hR : RemainingFamilyClauses calls bAddr t E₀)
     (hcheck : t.check = .ok ()) (hroots : RootsSafe t E₀) (hpin : PreludePinned t)
-    {rk : Nat → _root_.Address → Nat} {g : Nat} (hg6 : 6 ≤ g) (hg : g < 77)
+    {rk : Nat → _root_.Address → Nat} {g : Nat} (hg6 : 6 ≤ g) (hg : g < 80)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs)
@@ -1075,7 +1075,7 @@ theorem families_of_remaining (hC : CollisionFreeRun calls E₀) (hb : BasisRows
         (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) (runFamOf calls bAddr t E₀ g)
         (runAdv calls bAddr t g) (runCont calls bAddr t g) := by
   have hval := hvalAll g
-  have hval77 : ∀ k, k < 77 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
+  have hval77 : ∀ k, k < 80 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
     fun k _ => hvalAll k
   have hplain : ∀ A c, PlainUnitAt t g (groupStore t E₀ (runPayload calls bAddr t) g)
       (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) (runFamOf calls bAddr t E₀ g) A c →

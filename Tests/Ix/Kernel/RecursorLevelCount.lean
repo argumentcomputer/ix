@@ -1,4 +1,4 @@
-import IxCK.Kernel.Admission
+import IxCK.Kernel.Admission.PrepareStored
 import IxCK.Fixtures.Authentic
 import IxCK.Kernel.CheckDecl
 
@@ -167,5 +167,36 @@ def installerAccepts (lvls : Nat) (indices : Nat := 0) : Bool :=
 #guard accepts 0 1
 #guard installerAccepts 0
 #guard !installerAccepts 0 1
+
+open Ix.Kernel.Frontend (preparePreludeWithStored)
+
+/-- Run the uniform fold over both the checked prelude and the fixture, without
+providing any records by hand. -/
+def uniformResult (lvls indices : Nat) : Except String Unit := do
+  let r := fixture lvls indices
+  let (ev, pairs) ← (Ix.Kernel.Admission.prepareStoredStream
+    standInHash builtinTable r.records r.blobs).mapError fun
+      | .inl err => toString err
+      | .inr key => s!"duplicate block records for {key}"
+  discard <| (Ix.Kernel.checkDeclsU .verified (Ix.Kernel.pureOps .verified) ev pairs.toList).mapError toString
+
+/-- The prelude supplies seven inductive families. When the stream supplies the same
+declarations with no records, it must not inherit those seven fallback records. -/
+def preludeSources : Except String (Nat × Nat × Bool) := do
+  let (pre, pinned) ← preludeForWithStored (md := .anon) builtinTable
+  let supplied ← (preparePreludeWithStored pre.ix pinned pre.ix.decls []).mapError toString
+  let synthesized ← (preparePreludeWithStored pre.ix pinned #[] []).mapError toString
+  let duplicate := preparePreludeWithStored pre.ix pinned pre.ix.decls (pinned ++ pinned)
+  return ((supplied.filter (·.2.isSome)).size, (synthesized.filter (·.2.isSome)).size,
+    duplicate.isOk)
+
+#guard (uniformResult 0 0).isOk
+#guard match uniformResult 0 1 with
+  | .error e => e == "invalid: G1: inductive record: index count differs from Lean's"
+  | .ok _ => false
+#guard match uniformResult 2 0 with
+  | .error e => e.endsWith "2 universe parameters for a block of 0"
+  | .ok _ => false
+#guard preludeSources.toOption == some (0, 7, false)
 
 end Tests.Ix.Kernel.RecursorLevelCount

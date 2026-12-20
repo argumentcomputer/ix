@@ -70,7 +70,7 @@ def OpValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     BindingRun calls t ρ Rs → RunStepStores calls t ρ.E₀ → AllBound t → t.check = .ok () →
     ∀ (g : Nat) (r : Ix.Kernel.Role) (a : _root_.Address) (R R₁ R' : Ixon.Env)
       (env₁ : Ix.Kernel.Env .anon),
-      6 ≤ g → g < 77 → roleGroup g = [r] → r ∈ RoleOps.opRoles → t.addressOf? r = some a →
+      6 ≤ g → g < 80 → roleGroup g = [r] → r ∈ RoleOps.opRoles → t.addressOf? r = some a →
       Admits ρ t g R R' → AdmitsReads ρ t R R' → BndOver.{u} L t (· < g) R₁ env₁ →
       AddsAt R₁ R' a →
       ∃ (ty₀ val₀ ty val tyD valD : Core.KExpr) (hint : Ix.Kernel.ReducibilityHint),
@@ -91,7 +91,7 @@ def OpValidationFactsW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     BindingRun calls t ρ Rs → RunStepStores calls t ρ.E₀ → AllBound t → t.check = .ok () →
     ∀ (g : Nat) (r : Ix.Kernel.Role) (a : _root_.Address) (R R₁ R' : Ixon.Env)
       (env₁ : Ix.Kernel.Env .anon),
-      6 ≤ g → g < 77 → roleGroup g = [r] → r ∈ RoleOps.opRoles → t.addressOf? r = some a →
+      6 ≤ g → g < 80 → roleGroup g = [r] → r ∈ RoleOps.opRoles → t.addressOf? r = some a →
       Admits ρ t g R R' → AdmitsReads ρ t R R' → BndOver.{u} L t (· < g) R₁ env₁ →
       AddsAt R₁ R' a → StoreLe R R₁ → WalkedStored ρ t (· < g) R₁ env₁ →
       ∃ (ty₀ val₀ ty val tyD valD : Core.KExpr) (hint : Ix.Kernel.ReducibilityHint),

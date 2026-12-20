@@ -43,10 +43,8 @@ open LoadedReads (canonAnn canonRawAnn)
 
 universe u
 
-/-- **IxCK's no-recursor install of the block, from the outputs of its two stages, with the family named and a property of the sorts handed through, at either role context**: `nativeNoRecFacts_of_outs_named_with` with the member's check read under the
-role context of the limit `lim : Option Nat` (`Claim.MemberCheckedLimAt`) and the prefix
-invariant at that limit; the same proof. -/
-theorem nativeNoRecFacts_of_outs_named_with_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+/-- **Model-free no-recursor install from the two stages' outputs**, taking `Core.ScopedCoreFacts` directly. -/
+theorem nativeNoRecFacts_of_outs_named_with_lim_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
     {lim : Option Nat} (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀)
     (hst : StepStore calls t E₀ E) (hrec : BlockUnitRecord E₀ B cb ind)
@@ -55,7 +53,8 @@ theorem nativeNoRecFacts_of_outs_named_with_lim {calls : List (Call F)} {t : Ix.
     {p₀ : Ix.Kernel.NativeParts .anon} {Q : Bool → List (List Ix.Kernel.Level) → Prop}
     (hp₀ : Ix.Kernel.Semantics.nativePartsNoRec? ind.params.toNat blk = some p₀)
     (hnd : (p₀.ctors.map (·.1.name)).Nodup)
-    {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} E t lim env)
+    {env : Ix.Kernel.Env .anon}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
     (haux : Decl.AuxRootSynced env)
     {cvS : ConstantVal .anon} {bsT : List (Ix.Kernel.Expr .anon × Ix.Kernel.BinderMeta)}
@@ -87,7 +86,7 @@ theorem nativeNoRecFacts_of_outs_named_with_lim {calls : List (Call F)} {t : Ix.
             (p₀.toInductiveShape.withSort p₀.resSort) isRec) :: env.consts⟩) = .ok env₂ ∧
         p.resSort = p₀.resSort := by
   have hbound : Bounded calls := (hst.good env none).2
-  have htwf : t.wf = true := hinv.tableWf
+  have htwf : t.wf = true := hcore.1.tableWf
   obtain ⟨ty₀, caps, cs, rfl, hty, hlen, hcs⟩ := blockReads_shape_lim ht hbound hS hrec hchk hblk
   obtain ⟨caps₀, hshape, -, -, -, -, -, -⟩ := Decl.nativePartsNoRec?_inv hp₀
   injection hshape with hhead hcs_eq
@@ -155,9 +154,53 @@ theorem nativeNoRecFacts_of_outs_named_with_lim {calls : List (Call F)} {t : Ix.
   have hshapeT : cvS.name.isProjFnShape = false := by
     rw [hnameS, hTname]
     exact Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)
-  exact Decl.nativeNoRecFacts_of_stage_named_with hp₀ hnd hinv.store.store hcheckT hstS hnameS
+  exact Decl.nativeNoRecFacts_of_stage_named_with hp₀ hnd hcore.1.store hcheckT hstS hnameS
     (by rw [hnameS]; exact hfreshT) hshapeT hlenA hout hfv_ctors hfresh_ctors hshape_ctors
     hT_ctors hfn htbl hunused
+
+/-- Legacy wrapper for `nativeNoRecFacts_of_outs_named_with_lim_core` taking `Decl.PrefixInv`. -/
+theorem nativeNoRecFacts_of_outs_named_with_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {lim : Option Nat} (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀)
+    (hst : StepStore calls t E₀ E) (hrec : BlockUnitRecord E₀ B cb ind)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    {blk : List (ConstantInfo .anon)} (hblk : BlockReadings t E₀ B ind blk)
+    {p₀ : Ix.Kernel.NativeParts .anon} {Q : Bool → List (List Ix.Kernel.Level) → Prop}
+    (hp₀ : Ix.Kernel.Semantics.nativePartsNoRec? ind.params.toNat blk = some p₀)
+    (hnd : (p₀.ctors.map (·.1.name)).Nodup)
+    {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} E t lim env)
+    (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
+    (haux : Decl.AuxRootSynced env)
+    {cvS : ConstantVal .anon} {bsT : List (Ix.Kernel.Expr .anon × Ix.Kernel.BinderMeta)}
+    {ctorsA : List (ConstantVal .anon × Nat)} {rawTypes : List (Ix.Kernel.Expr .anon)}
+    (hcheckT : Ix.Kernel.Semantics.ConstantValCheckJ Ix.Kernel.Model.rulesJ env p₀.cvT cvS)
+    (hstS : cvS.type.stripPis (p₀.nP + p₀.nIdx) = some (bsT, .sort p₀.resSort))
+    (hnameS : cvS.name = p₀.cvT.name) (hlenA : ctorsA.length = p₀.ctors.length)
+    (hout : ∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
+      sortss.length = p₀.ctors.length ∧
+      (∀ j < p₀.ctors.length, ∃ c cA sorts, p₀.ctors[j]? = some c ∧ ctorsA[j]? = some cA ∧
+        sortss[j]? = some sorts ∧
+        Decl.NativeCtorOut ⟨.indInfo cvS (Ix.Kernel.nativeCapsAt
+            (p₀.toInductiveShape.withSort p₀.resSort) isRec) :: env.consts⟩
+          p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx p₀.resSort cvS.type
+          (rawTypes.getD j default) c cA sorts) ∧ Q isRec sortss)
+    (hunused : ∀ cA ∈ ctorsA, ∀ cbs body,
+      cA.1.type.stripPis (p₀.nP + cA.2) = some (cbs, body) →
+      ∀ i < cA.2,
+        (Ix.Kernel.recFieldKind p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx i
+           (cbs.getD (p₀.nP + i) default).1 = .recursive ∨
+         Ix.Kernel.recFieldKind p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx i
+           (cbs.getD (p₀.nP + i) default).1 = .reflexive) →
+        Ix.Kernel.structUsedLater cA.1.type p₀.nP i = false) :
+    ∃ (env₂ : Ix.Kernel.Env .anon) (p : Ix.Kernel.NativeParts .anon),
+      NativeNoRecFacts env env₂ blk ind.params.toNat p₀ ⟨p, cvS, cvS, ctorsA⟩ ∧
+      ∃ (isRec : Bool) (sortss : List (List Ix.Kernel.Level)), Q isRec sortss ∧
+        Ix.Kernel.checkNativeTable (m := Ix.Kernel.CheckM .anon) p ctorsA sortss
+          (Ix.Kernel.consSumCtors p.nP ctorsA ⟨.indInfo cvS (Ix.Kernel.nativeCapsAt
+            (p₀.toInductiveShape.withSort p₀.resSort) isRec) :: env.consts⟩) = .ok env₂ ∧
+        p.resSort = p₀.resSort :=
+  nativeNoRecFacts_of_outs_named_with_lim_core ht hS hst hrec hchk hblk hp₀ hnd
+    hinv.scopedCoreFacts hfresh haux hcheckT hstS hnameS hlenA hout hunused
 
 
 /-- **The table stage of a native block's install ran at sorts the classifier checked, at either role context**: `InstallSortsChecked` with
@@ -175,10 +218,9 @@ def InstallSortsCheckedLim (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E 
     p.resSort = p₀.resSort
 
 
-/-- **The new constants of a native block's install, read off the member check, with the sorts of its table stage, at either role context**: `nativeInstallOut_of_member_checked` with the member's check read under the
-role context of the limit `lim : Option Nat` (`Claim.MemberCheckedLimAt`) and the prefix
-invariant at that limit; the same proof. -/
-theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+/-- **Model-free `nativeInstallOut_of_member_checked_lim`**, taking `Core.ScopedCoreFacts` and
+`Decl.EtaStable` directly. -/
+theorem nativeInstallOut_of_member_checked_lim_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
     {n : Nat} {lim : Option Nat} {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
     {p₀ : Ix.Kernel.NativeParts .anon}
@@ -188,7 +230,8 @@ theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.K
     (hnat : NativeRouteAt calls B) (htele : FormerAtTele t E₀ B cb ind)
     (hblk : BlockReadings t E₀ B ind blk)
     (hp₀ : Ix.Kernel.Semantics.nativePartsNoRec? ind.params.toNat blk = some p₀)
-    (hinv : Decl.PrefixInv.{u} E t lim env) (hstored : Decl.UsedRefsStored t env cb)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (heta : Decl.EtaStable env) (hstored : Decl.UsedRefsStored t env cb)
     (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
     (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
     (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
@@ -201,18 +244,19 @@ theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.K
       InstallSortsCheckedLim calls t E lim env B
         ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ p₀ new p ctorsA := by
   have hbound : Bounded calls := (hst.good env none).2
-  have htwf : t.wf = true := hinv.tableWf
+  have htwf : t.wf = true := hcore.1.tableWf
   obtain ⟨ty₀, ty', cvS, bsT, ctorsA, rawTypes, hty, hlbb, hdef, hcT, hcvT, hcvS, hnP₀, hnIdx₀,
     hlenP, hper, hT, hstT, hname, hlenA, hout, hun⟩ :=
-    ctorOuts_of_member_named_checked_lim ht hS hst hrec hchk hnat htele hblk hp₀ hinv hstored hP
-      hkeys hfresh hfree hcov haux
+    ctorOuts_of_member_named_checked_lim_core ht hS hst hrec hchk hnat htele hblk hp₀ hcore heta
+      hstored hP hkeys hfresh hfree hcov haux
   obtain ⟨p₀', hp₀', hnd₀⟩ := nativeParts_of_member_lim ht hbound hS hrec hchk htele hblk hfree
   rw [hp₀] at hp₀'
   injection hp₀' with e
   subst e
-  obtain ⟨env₂, p, hf, isRecQ, sortssQ, hQ, htabQ, hresQ⟩ := nativeNoRecFacts_of_outs_named_with_lim
-    (Q := StageSortsCheckedLim calls t E lim env B cvS p₀ ctorsA) ht hS hst hrec hchk hblk hp₀ hnd₀
-    hinv hfresh haux hT hstT hname hlenA hout hun
+  obtain ⟨env₂, p, hf, isRecQ, sortssQ, hQ, htabQ, hresQ⟩ :=
+    nativeNoRecFacts_of_outs_named_with_lim_core
+      (Q := StageSortsCheckedLim calls t E lim env B cvS p₀ ctorsA) ht hS hst hrec hchk hblk hp₀
+      hnd₀ hcore hfresh haux hT hstT hname hlenA hout hun
   subst hcvS
   obtain ⟨isRec, s, kinds, caps, tbls, hpEq, hcapsAt, hcapsP, henv₂, htbls⟩ := hf.named_env
   subst henv₂
@@ -517,6 +561,334 @@ theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.K
       · obtain ⟨j, c, cty', -, -, -, he⟩ := hrevMem _ h
         exact nomatch he
       · exact nomatch List.mem_singleton.mp h
+
+/-- Legacy wrapper for `nativeInstallOut_of_member_checked_lim_core` taking `Decl.PrefixInv`. -/
+theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {n : Nat} {lim : Option Nat} {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
+    {p₀ : Ix.Kernel.NativeParts .anon}
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
+    (hrec : BlockUnitRecord E₀ B cb ind)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    (hnat : NativeRouteAt calls B) (htele : FormerAtTele t E₀ B cb ind)
+    (hblk : BlockReadings t E₀ B ind blk)
+    (hp₀ : Ix.Kernel.Semantics.nativePartsNoRec? ind.params.toNat blk = some p₀)
+    (hinv : Decl.PrefixInv.{u} E t lim env) (hstored : Decl.UsedRefsStored t env cb)
+    (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
+    (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
+    (hcov : Ingress.CanonicalHashCoverage E calls) (haux : Decl.AuxRootSynced env)
+    (hndE : (env.consts.map (·.name)).Nodup) :
+    ∃ (new : List (ConstantInfo .anon)) (p : Ix.Kernel.NativeParts .anon)
+      (ty' : Ix.Kernel.Expr .anon) (ctorsA : List (ConstantVal .anon × Nat))
+      (caps : IndCaps .anon),
+      NativeInstallOut t E₀ E n env B cb ind blk p₀ new p ty' ctorsA caps ∧
+      InstallSortsCheckedLim calls t E lim env B
+        ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ p₀ new p ctorsA :=
+  nativeInstallOut_of_member_checked_lim_core (n := n) ht hS hst hrec hchk hnat htele hblk hp₀
+    hinv.scopedCoreFacts hinv.etaStable hstored hP hkeys hfresh hfree hcov haux hndE
+
+/-- **Model-free Route 1 (`DeclNativeBlockNoRecRunJ`) install of a 1-member telescope-former
+native inductive block**, taking `Core.ScopedCoreFacts` and `Decl.EtaStable` directly and
+discharging all obligations needed for `uniformEnvInv_of_nativeBlockNoRec`. -/
+theorem nativeBlockNoRec_of_member_uniform {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {lim : Option Nat} {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
+    {p₀ : Ix.Kernel.NativeParts .anon}
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
+    (hrec : BlockUnitRecord E₀ B cb ind)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    (hnat : NativeRouteAt calls B) (htele : FormerAtTele t E₀ B cb ind)
+    (hblk : BlockReadings t E₀ B ind blk)
+    (hp₀ : Ix.Kernel.Semantics.nativePartsNoRec? ind.params.toNat blk = some p₀)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (heta : Decl.EtaStable env) (hstored : Decl.UsedRefsStored t env cb)
+    (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
+    (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
+    (hcov : Ingress.CanonicalHashCoverage E calls) (haux : Decl.AuxRootSynced env)
+    (hndE : (env.consts.map (·.name)).Nodup) :
+    ∃ (new : List (ConstantInfo .anon)) (p₀' : Ix.Kernel.NativeParts .anon),
+      Ix.Kernel.Model.nativePartsAt? ind.params.toNat p₀.nIdx blk = some p₀' ∧
+      (∀ ci ∈ blk, Decl.NonAuxKey ci.name) ∧
+      (new.map (·.name)).Nodup ∧
+      (∀ ci ∈ new, env.find? ci.name = none) ∧
+      Ix.Kernel.Model.DeclNativeBlockNoRecRunJ Ix.Kernel.Model.rulesJ env p₀' ⟨new ++ env.consts⟩ ∧
+      (∀ x, ConstAddrOf B cb x →
+        ∃ ci ∈ new, ∃ ci₀, ci.name = keyOf t x ∧ Reads t E₀ x ci₀ ∧ StoredAs ci ci₀) ∧
+      (∀ ci ∈ new, (∃ x, ConstAddrOf B cb x ∧ ci.name = keyOf t x) ∨ ∃ k s, ci.name = .aux k s) := by
+  have hbound : Bounded calls := (hst.good env none).2
+  have htwf : t.wf = true := hcore.1.tableWf
+  obtain ⟨ty₀, ty', cvS, bsT, ctorsA, rawTypes, hty, hlbb, hdef, hcT, hcvT, hcvS, hnP₀, hnIdx₀,
+    hlenP, hper, hT, hstT, hname, hlenA, hout, hun⟩ :=
+    ctorOuts_of_member_blockCaps_core ht hS hst hrec hchk hnat htele hblk hp₀ hcore heta
+      hstored hP hkeys hfresh hfree hcov haux
+  obtain ⟨p₀_chk, hp₀_chk, hnd₀⟩ := nativeParts_of_member_lim ht hbound hS hrec hchk htele hblk hfree
+  rw [hp₀] at hp₀_chk
+  injection hp₀_chk with e
+  subst e
+  obtain ⟨ty₀B, capsB, csB, hblkB, htyB, hlenB, hcsB⟩ :=
+    blockReads_shape_lim ht hbound hS hrec hchk hblk
+  obtain ⟨caps₀, hshape, -, -, -, -, -, -⟩ := Decl.nativePartsNoRec?_inv hp₀
+  have hblk_eq : ConstantInfo.indInfo ⟨keyOf t (memberAddr B 0 (.indc ind)),
+      List.range ind.lvls.toNat, ty₀B⟩ capsB :: csB =
+      .indInfo p₀.cvT caps₀ :: p₀.ctors.map (fun c => .ctorInfo c.1 p₀.nP c.2) :=
+    hblkB.symm.trans hshape
+  injection hblk_eq with hhead hcs_eq
+  injection hhead with hcvB _
+  have hTname : p₀.cvT.name = keyOf t (memberAddr B 0 (.indc ind)) := by rw [← hcvB]
+  have hctor : ∀ c ∈ p₀.ctors, ∃ j, j < ind.ctors.size ∧
+      ∃ (ct : Ixon.Constructor) (tyj : Ix.Kernel.Expr .anon),
+        c.1 = ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩ ∧
+        (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
+          ct.typ = .ok tyj := by
+    intro c hc
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc
+    have hcsj : csB[j]? = some (.ctorInfo c.1 p₀.nP c.2) := by rw [hcs_eq]; simp [hj]
+    have hjlt : j < ind.ctors.size := by
+      rw [← hlenB]; exact (List.getElem?_eq_some_iff.mp hcsj).1
+    obtain ⟨ct, tyj, -, -, -, -, htyj, hceq, -⟩ := hcsB j _ hcsj
+    injection hceq with hc1 _ _
+    exact ⟨j, hjlt, ct, tyj, hc1, htyj⟩
+  have hfresh_ctors : ∀ c ∈ p₀.ctors, env.find? c.1.name = none := by
+    intro c hc
+    obtain ⟨j, hj, ct, tyj, hc1, -⟩ := hctor c hc
+    rw [hc1]
+    exact hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩)
+  have hfv_ctors : ∀ c ∈ p₀.ctors, c.1.type.hasFvar = false := by
+    intro c hc
+    obtain ⟨j, hj, ct, tyj, hc1, htyj⟩ := hctor c hc
+    rw [hc1]
+    exact Assembly.memberReader_read_noFvar htyj
+  have hshape_ctors : ∀ c ∈ p₀.ctors, c.1.name.isProjFnShape = false := by
+    intro c hc
+    obtain ⟨j, hj, ct, tyj, hc1, -⟩ := hctor c hc
+    rw [hc1]
+    exact Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)
+  have hT_ctors : ∀ c ∈ p₀.ctors, c.1.name ≠ p₀.cvT.name := by
+    intro c hc e
+    obtain ⟨j, hj, ct, tyj, hc1, -⟩ := hctor c hc
+    rw [hc1, hTname] at e
+    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have h1 := hrec.ctors j hj
+    rw [ha, hrec.former] at h1
+    have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)
+    simp [memberProjection, constructorProjection] at hinfo
+  have hfreshT : env.find? p₀.cvT.name = none := by
+    rw [hTname]
+    exact hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)
+  have hbaseT : p₀.cvT.name.base = p₀.cvT.name := by
+    rw [hTname]
+    exact Decl.base_of_isBaseKey (Decl.isBaseKey_keyOf t _)
+  have hfn : ∀ j, env.find? (Ix.Kernel.projFnName p₀.cvT.name j) = none := fun j =>
+    haux.fresh_of_base_none (by
+      show env.find? p₀.cvT.name.base = none; rw [hbaseT]; exact hfreshT)
+  have htbl : env.find? (Ix.Kernel.projTableName p₀.cvT.name) = none :=
+    haux.fresh_of_base_none (by
+      show env.find? p₀.cvT.name.base = none; rw [hbaseT]; exact hfreshT)
+  have hshapeT : cvS.name.isProjFnShape = false := by
+    rw [hname, hTname]
+    exact Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)
+  obtain ⟨env₂, p₀', p, isRec, sortss, hp₀', hsh', hrun, -, hpnP, hpcvT, -, htab⟩ :=
+    Decl.nativeBlockNoRec_of_stage_named_with hp₀ hnd₀ hcore.1.store hT hstT hname
+      (by rw [hname]; exact hfreshT) hshapeT hlenA hout hfv_ctors hfresh_ctors hshape_ctors
+      hT_ctors hfn htbl hun
+  subst hcvS
+  let caps₁ := Ix.Kernel.Model.nativeBlockCapsAt (p₀.toInductiveShape.withSort p₀.resSort) isRec
+  have hconsEq : (Ix.Kernel.consSumCtors p.nP ctorsA
+      ⟨.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ caps₁ ::
+        env.consts⟩).consts =
+      ((ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse ++
+        [.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ caps₁]) ++
+        env.consts := by
+    rw [Decl.consts_consSumCtors_eq]; simp
+  obtain ⟨tbls, henv₂, htbls⟩ :
+      ∃ tbls : List (ConstantInfo .anon),
+        env₂ = ⟨(tbls ++ ((ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse ++
+          [.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ caps₁])) ++
+          env.consts⟩ ∧
+        (tbls = [] ∨ ∃ tbl : Ix.Kernel.ProjTable .anon, tbls = [.projInfo tbl] ∧
+          tbl.structName = p.cvT.name) := by
+    rcases checkNativeTable_shape htab with heq | ⟨tbl, heq, hsn⟩
+    · refine ⟨[], ?_, Or.inl rfl⟩
+      rw [heq]; dsimp only [Core.Ctx.stored, Core.Ctx.stagedOver]
+      exact congrArg Ix.Kernel.Env.mk (by rw [hconsEq]; rfl)
+    · refine ⟨[.projInfo tbl], ?_, Or.inr ⟨tbl, rfl, hsn⟩⟩
+      rw [heq]; dsimp only [Core.Ctx.stored, Core.Ctx.stagedOver]
+      exact congrArg Ix.Kernel.Env.mk (by rw [hconsEq]; rfl)
+  subst henv₂
+  have hfreshT' : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none :=
+    hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)
+  have hfreshC : ∀ j < ind.ctors.size, env.find? (keyOf t (ctorAddr B 0 j)) = none :=
+    fun j hj => hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩)
+  have hTC : ∀ j < ind.ctors.size,
+      keyOf t (ctorAddr B 0 j) ≠ Core.keyOf t (Core.iprjAddr B 0) := by
+    intro j hj e
+    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have h1 := hrec.ctors j hj
+    rw [ha, hrec.former] at h1
+    have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)
+    simp [memberProjection, constructorProjection] at hinfo
+  have hcOf : ∀ j < ind.ctors.size, ∃ c, p₀.ctors[j]? = some c := fun j hj =>
+    ⟨p₀.ctors[j], List.getElem?_eq_getElem (by omega)⟩
+  have hctorMem : ∀ cA ∈ ctorsA, ∃ j c, j < ind.ctors.size ∧ p₀.ctors[j]? = some c ∧
+      ctorsA[j]? = some cA := by
+    intro cA hcA
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hcA
+    have hjlt : j < ctorsA.length := (List.getElem?_eq_some_iff.mp hj).1
+    have hjp : j < p₀.ctors.length := by omega
+    exact ⟨j, p₀.ctors[j], by omega, List.getElem?_eq_getElem hjp, hj⟩
+  have hnames : p₀.ctors.map (·.1.name) = ctorsA.map (·.1.name) := by
+    apply List.ext_getElem?
+    intro j
+    rw [List.getElem?_map, List.getElem?_map]
+    cases hc : p₀.ctors[j]? with
+    | none =>
+      have h0 : ctorsA[j]? = none := by rw [List.getElem?_eq_none_iff] at hc ⊢; omega
+      rw [h0]
+    | some c =>
+      obtain ⟨ct, cty', -, -, -, -, -, -, -, -, -, -, -, hA⟩ := hper j c hc
+      rw [hA]; rfl
+  have hrevMem : ∀ ci ∈ (ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse,
+      ∃ j c cty', j < ind.ctors.size ∧ p₀.ctors[j]? = some c ∧
+        ctorsA[j]? = some (⟨c.1.name, c.1.levelParams, cty'⟩, c.2) ∧
+        ci = .ctorInfo ⟨c.1.name, c.1.levelParams, cty'⟩ p.nP c.2 := by
+    intro ci hci
+    obtain ⟨cA, hcA, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp hci)
+    obtain ⟨j, c, hj, hc, hA⟩ := hctorMem cA hcA
+    obtain ⟨ct, cty', -, -, -, -, -, -, -, -, -, -, -, hA'⟩ := hper j c hc
+    rw [hA] at hA'; injection hA' with hA'; subst hA'
+    exact ⟨j, c, cty', hj, hc, hA, rfl⟩
+  have hrevName : ∀ ci ∈ (ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse,
+      ∃ j < ind.ctors.size, ci.name = keyOf t (ctorAddr B 0 j) := by
+    intro ci hci
+    obtain ⟨j, c, cty', hj, hc, -, rfl⟩ := hrevMem ci hci
+    obtain ⟨ct, cty'', -, -, -, -, hcn, -⟩ := hper j c hc
+    exact ⟨j, hj, hcn⟩
+  have hndRev : ((ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse.map
+      (·.name)).Nodup := by
+    rw [List.map_reverse, List.nodup_reverse, List.map_map]
+    have hf : ((·.name) ∘ fun c : ConstantVal .anon × Nat => ConstantInfo.ctorInfo c.1 p.nP c.2) =
+        fun c => c.1.name := rfl
+    rw [hf, ← hnames]; exact hnd₀
+  have hndL1 : (([ConstantInfo.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0),
+      List.range ind.lvls.toNat, ty'⟩ caps₁] ++ env.consts).map (·.name)).Nodup := by
+    refine nodup_names_append (by simp) hndE ?_
+    intro a ha b hb
+    rw [List.mem_singleton.mp ha]
+    exact (name_ne_of_find_none hfreshT' b hb).symm
+  have hndL2 : (((ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse ++
+      ([ConstantInfo.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0),
+      List.range ind.lvls.toNat, ty'⟩ caps₁] ++ env.consts)).map (·.name)).Nodup := by
+    refine nodup_names_append hndRev hndL1 ?_
+    intro a ha b hb
+    obtain ⟨j, hj, hn⟩ := hrevName a ha
+    rw [hn]
+    rcases List.mem_append.mp hb with hb | hb
+    · rw [List.mem_singleton.mp hb]; exact hTC j hj
+    · exact (name_ne_of_find_none (hfreshC j hj) b hb).symm
+  have hndAll : (((tbls ++ ((ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse ++
+      [ConstantInfo.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
+        caps₁])) ++ env.consts).map (·.name)).Nodup := by
+    rw [List.append_assoc, List.append_assoc]
+    rcases htbls with rfl | ⟨tbl, rfl, hsn⟩
+    · simpa using hndL2
+    · refine nodup_names_append (by simp) hndL2 ?_
+      intro a ha b hb
+      rw [List.mem_singleton.mp ha]
+      show Ix.Kernel.projTableName tbl.structName ≠ b.name
+      rw [hsn, hpcvT]
+      rcases List.mem_append.mp hb with hb | hb
+      · obtain ⟨j, hj, hn⟩ := hrevName b hb
+        rw [hn, hcvT]
+        exact (Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t _)).symm
+      · rcases List.mem_append.mp hb with hb | hb
+        · rw [List.mem_singleton.mp hb, hcvT]
+          exact (Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t _)).symm
+        · exact (name_ne_of_find_none htbl b hb).symm
+  have hmemF : ConstantInfo.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat,
+      ty'⟩ caps₁ ∈ tbls ++ ((ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse ++
+      [ConstantInfo.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
+        caps₁]) := by simp
+  have hmemC : ∀ (j : Nat) (c : ConstantVal .anon × Nat) (cty' : Ix.Kernel.Expr .anon),
+      p₀.ctors[j]? = some c →
+      ctorsA[j]? = some (⟨c.1.name, c.1.levelParams, cty'⟩, c.2) →
+      ConstantInfo.ctorInfo ⟨c.1.name, c.1.levelParams, cty'⟩ p.nP c.2 ∈
+        tbls ++ ((ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse ++
+        [ConstantInfo.indInfo ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
+          caps₁]) := by
+    intro j c cty' hc hA
+    have h1 : ((⟨c.1.name, c.1.levelParams, cty'⟩, c.2) : ConstantVal .anon × Nat) ∈ ctorsA :=
+      List.mem_of_getElem? hA
+    have h2 : ConstantInfo.ctorInfo ⟨c.1.name, c.1.levelParams, cty'⟩ p.nP c.2 ∈
+        ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2) :=
+      List.mem_map.mpr ⟨_, h1, rfl⟩
+    exact List.mem_append_right _ (List.mem_append_left _ (List.mem_reverse.mpr h2))
+  obtain ⟨fr, cs, hblkEq, hfrR, hlenC, hcsR⟩ := id hblk
+  rw [hshape] at hblkEq
+  injection hblkEq with hfr hcs
+  subst hfr hcs
+  have hnonAux_keyOf : ∀ a : _root_.Address, Decl.NonAuxKey (keyOf t a) := fun a => by
+    unfold keyOf
+    cases t.bound.find? (fun x => x.2 == a) <;> intro _ _ h <;> cases h
+  refine ⟨_, p₀', hp₀', ?_, ?_, ?_, hrun, ?_, ?_⟩
+  · intro ci hci
+    rw [hshape] at hci
+    rcases List.mem_cons.mp hci with rfl | hci
+    · show Decl.NonAuxKey p₀.cvT.name
+      rw [hTname]; exact hnonAux_keyOf _
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hci
+      obtain ⟨j, hj, ct, tyj, hc1, -⟩ := hctor c hc
+      show Decl.NonAuxKey c.1.name
+      rw [hc1]; exact hnonAux_keyOf _
+  · have h := hndAll; rw [List.map_append] at h; exact (List.nodup_append.mp h).1
+  · intro ci hci
+    rcases List.mem_append.mp hci with hci | hci
+    · rcases htbls with rfl | ⟨tbl, rfl, hsn⟩
+      · simp at hci
+      · rw [List.mem_singleton.mp hci]
+        show env.find? (Ix.Kernel.projTableName tbl.structName) = none
+        rw [hsn, hpcvT]; exact htbl
+    · rcases List.mem_append.mp hci with hci | hci
+      · obtain ⟨j, hj, hn⟩ := hrevName ci hci
+        rw [hn]; exact hfreshC j hj
+      · rw [List.mem_singleton.mp hci]; exact hfreshT'
+  · intro x hx
+    rcases hx with ⟨-, hs⟩ | ⟨ms', i, mi, hms', hmi, hx⟩
+    · exact (standalone_not_block hs ⟨_, hrec.muts⟩).elim
+    · rw [hrec.muts] at hms'
+      have hmsEq : ms' = #[.indc ind] := (Ixon.ConstantInfo.muts.inj hms').symm
+      subst hmsEq
+      have hi : i = 0 := by
+        have := (Array.getElem?_eq_some_iff.mp hmi).1; simp at this; omega
+      subst hi
+      have hmiEq : mi = .indc ind := by simpa using hmi.symm
+      subst hmiEq
+      rcases hx with rfl | ⟨ind', j, hind', hj, rfl⟩
+      · refine ⟨_, hmemF, _, rfl, hfrR, ?_⟩
+        unfold StoredAs; refine ⟨?_, trivial⟩
+        unfold ValStored; rw [hcvT]; exact ⟨rfl, rfl, canonAnn_annotates hcT⟩
+      · injection hind' with hind'; subst hind'
+        obtain ⟨c, hc⟩ := hcOf j hj
+        obtain ⟨ct, cty', hct, hcidx, hcp, hcl, hcn, hclp, hc2, hrd, hclbb, hcdef, hcan, hA⟩ :=
+          hper j c hc
+        have hcsj : (p₀.ctors.map (fun c => ConstantInfo.ctorInfo c.1 p₀.nP c.2))[j]? =
+            some (.ctorInfo c.1 p₀.nP c.2) := by rw [List.getElem?_map, hc]; rfl
+        refine ⟨_, hmemC j c cty' hc hA, _, hcn, hcsR j _ hcsj, ?_⟩
+        unfold StoredAs; refine ⟨?_, hpnP, rfl⟩
+        unfold ValStored; exact ⟨rfl, rfl, canonAnn_annotates hcan⟩
+  · intro ci hci
+    rcases List.mem_append.mp hci with hci | hci
+    · rcases htbls with rfl | ⟨tbl, rfl, -⟩
+      · simp at hci
+      · rw [List.mem_singleton.mp hci]; exact Or.inr ⟨tbl.structName, .projTable, rfl⟩
+    · rcases List.mem_append.mp hci with hci | hci
+      · obtain ⟨j, hj, hn⟩ := hrevName ci hci
+        exact Or.inl ⟨ctorAddr B 0 j,
+          Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩, hn⟩
+      · rw [List.mem_singleton.mp hci]
+        exact Or.inl ⟨memberAddr B 0 (.indc ind),
+          Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩, rfl⟩
 
 
 /-- **The new table's certificate over a store, from the install's output, the sorts of its table stage and the reading of the checked field loop over that store, at either role context**: `blockCert_of_reading` with the stage's facts at the context of the limit `lim : Option Nat`

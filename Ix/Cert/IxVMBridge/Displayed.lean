@@ -26,10 +26,6 @@ open IxVM.Refinement (CircuitSound digestValue verifyClaim)
 open IxVM.Consistency
 open IxVM.Refinement (packDigest Hashed View)
 
-/-- Runtime agreement is required only for well-formed serialized claims. -/
-def ClaimHashAgreement : Prop :=
-  ∀ c : Ix.Claim, c.WF → Address.blake3 c.ser = Address.blake3Pure c.ser
-
 /-- The two observed runs cover the binding and typing claims with the
 displayed bytes. The collision alternative includes both serializations. -/
 def DisplayedConsumer (spec a : Address) (c : Ix.Claim) : Prop :=
@@ -63,7 +59,7 @@ theorem displayedConsumer_of_consumer2 (spec a : Address) (c : Ix.Claim)
 The adversary may choose both displayed claims after seeing the key. -/
 theorem ixvm_two_run_soundness_displayed {vkBytes : ByteArray} {key : Key}
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    (hhash : ClaimHashAgreement) (L : IxVMLink key sys T idx)
+    (L : IxVMLink key sys T idx)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
     (hfix : noFixedOk key = false) (hks : key.toPinnedSystem = some sys)
@@ -100,8 +96,8 @@ theorem ixvm_two_run_soundness_displayed {vkBytes : ByteArray} {key : Key}
   obtain ⟨accB, accA, spec, a, c, ctx, hb, hc, hs, hctx, ha, frameB, frameA, hnot⟩ := hbad
   have cb := claimsFor_ixvmClaimsBytes idx (.binding spec a)
   have ca := claimsFor_ixvmClaimsBytes idx c
-  rw [hhash _ hb, ← frameB] at cb
-  rw [hhash _ hc, ← frameA] at ca
+  rw [← frameB] at cb
+  rw [← frameA] at ca
   exact ⟨accB, accA, _, _, cb, ca,
     fun h => hnot (displayedConsumer_of_consumer2 spec a c hb hc hs hctx ha h)⟩
 

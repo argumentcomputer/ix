@@ -112,6 +112,28 @@ fn lean_interoperability_both_directions() {
 }
 
 #[test]
+fn annotation_roles_are_optional_on_the_wire_and_not_inert() {
+  for (role, index, name) in [
+    (Role::OutParam, 108, "outParam"),
+    (Role::OptParam, 109, "optParam"),
+    (Role::AutoParam, 110, "autoParam"),
+  ] {
+    assert_eq!(role.index(), index);
+    assert_eq!(role.lean_name(), name);
+    assert!(!role.is_inert());
+    let table = RoleTable {
+      version: 5,
+      bound: vec![(role, addr(index))],
+      evidence: vec![],
+    };
+    let bytes = table.to_bytes().unwrap();
+    assert_eq!(&bytes[..5], &[0xe8, 3, 5, 1, index]);
+    assert_eq!(RoleTable::from_bytes(&bytes).unwrap(), table);
+    assert!(table.literal_class().is_err());
+  }
+}
+
+#[test]
 fn rejects_all_truncations_and_trailing_bytes() {
   for (name, table) in cases() {
     let bytes = table.to_bytes().unwrap();

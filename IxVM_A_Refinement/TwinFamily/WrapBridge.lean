@@ -199,7 +199,8 @@ theorem FullCons.toWrapRel_of_both {W : KKey → Option (Option Nat)}
 /-! ## Observed wrapper consumptions and `wrapperArity` -/
 
 /-- A wrapper key `w` was observed at arity `n` by `Ingress::get_ci` (returning a `Defn` value)
-and `KernelCheck::lam_first_arity` (returning `(1, n)`) in `calls`. -/
+and `KernelCheck::lam_first_arity` (returning `(1, n)`), with the raw role
+lookup for that address returning a role of arity `n`. -/
 def WrapperObserved (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (w : KKey) (n : Nat) : Prop :=
   ∃ (a : Bytes.Address) (addr ptr nl ty val saf hint : SourceValue F)
     (h h_ci h_la : Heap F) (cs_ci cs_la : List (Call F)),
@@ -212,17 +213,21 @@ def WrapperObserved (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (w : KKey)
     ObsFn Core.W "KernelCheck::lam_first_arity" [val, .field 0] h_ci
       (.tuple [.field 1, .field (n : F)]) h_la cs_la ∧
     (∀ cl ∈ cs_la, cl ∈ calls) ∧
-    n < 549755813888
+    n < 549755813888 ∧
+    ∃ (rc : SourceValue F) (role : Ix.Kernel.Role) (out : Heap F) (sub : List (Call F)),
+      role.wrapperArity? = some n ∧
+      (⟨"KernelRoles::role_index_of", [rc, addr], h_ci⟩ : Call F) ∈ calls ∧
+      ObsFn Core.W "KernelRoles::role_index_of" [rc, addr] h_ci (.field (Core.roleNum role + 1)) out sub
 
 /-- `WrapperObserved` is monotone in the call list. -/
 theorem WrapperObserved.mono {calls calls' : List (Call F)} {t : Ix.Kernel.RoleTable}
     {w : KKey} {n : Nat} (hsub : ∀ cl ∈ calls, cl ∈ calls')
     (h : WrapperObserved calls t w n) : WrapperObserved calls' t w n := by
   obtain ⟨a, addr, ptr, nl, ty, val, saf, hint, h0, h_ci, h_la, cs_ci, cs_la,
-    hk, ha, ev_ci, hs_ci, hld, hcl_la, ev_la, hs_la, hn⟩ := h
+    hk, ha, ev_ci, hs_ci, hld, hcl_la, ev_la, hs_la, hn, rc, role, out, sub, arity, call, lookup⟩ := h
   exact ⟨a, addr, ptr, nl, ty, val, saf, hint, h0, h_ci, h_la, cs_ci, cs_la,
     hk, ha, ev_ci, fun cl hcl => hsub cl (hs_ci cl hcl), hld, hsub _ hcl_la,
-    ev_la, fun cl hcl => hsub cl (hs_la cl hcl), hn⟩
+    ev_la, fun cl hcl => hsub cl (hs_la cl hcl), hn, rc, role, out, sub, arity, hsub _ call, lookup⟩
 
 private theorem tm_lam_descent_wb {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
     {h : Heap F} {k : Nat} {E : KExpr} {p w20 xb xm : SourceValue F} {steps : Nat}
@@ -351,7 +356,7 @@ theorem wrapperArity_of_observed {calls : List (Call F)} {t : Ix.Kernel.RoleTabl
     (hres : (env.find? w).isSome = true) (hobs : WrapperObserved calls t w n) :
     wrapperArity env.find? w = some n := by
   obtain ⟨a, addr, ptr, nl, ty, val, saf, hint, h0, h_ci, h_la, cs_ci, cs_la,
-    hk, ha, ev_ci, hs_ci, hld, hcl_la, ev_la, hs_la, hn_lt⟩ := hobs
+    hk, ha, ev_ci, hs_ci, hld, hcl_la, ev_la, hs_la, hn_lt, _⟩ := hobs
   let c : Core.Ctx := ⟨E, env, t, lim⟩
   obtain ⟨ci₀, hci₀⟩ := Option.isSome_iff_exists.mp hres
   have hκa : c.stored.κ (Core.ixAddr a) = w := by

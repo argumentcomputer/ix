@@ -269,6 +269,8 @@ theorem readRecursor_ok_inv {cx : Ix.Kernel.Reader.Ctx md} {blockLps : List Leve
       · rcases readM_ite_ok h with h | h
         · exact (readM_fail_bind h).elim
         · obtain ⟨key, hkey, h⟩ := except_bind_ok_inv h
+          rcases readM_ite_ok h with h | h
+          case inr => exact (readM_fail_bind h).elim
           obtain ⟨typ, _, h⟩ := except_bind_ok_inv h
           split at h
           · rcases readM_ite_ok h with h | h
@@ -951,6 +953,8 @@ def twinPosRulesJ : Judgements .anon where
   sort env d t u :=
     ∃ ps, ps.Perm (List.range ps.length) ∧
       Red env d (posOf ps t) (.sort (Level.subst ps (posLevels ps) u))
+  whnf env d e w :=
+    ∃ ps, ps.Perm (List.range ps.length) ∧ Red env d (posOf ps e) (posOf ps w)
   isZero u := ∀ φ : LevelParam → Nat, Level.eval φ u = 0
   thmValue _ v' := v'
 

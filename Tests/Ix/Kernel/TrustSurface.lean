@@ -11,7 +11,7 @@ script). Upstream's is a Python program in a shell wrapper.
 It scans the checker and the theory under `IxCK/Kernel/`
 (`Tests.Ix.Kernel.KernelLayout`, whose table `topLevel` must classify every
 file under `IxCK/Kernel/`) for compiler escapes, and the root library's files
-that substitute code in the certified entries' execution (`rootSources`),
+for the admission hash and the artifact receipt checks (`rootSources`),
 and its display modules (`displaySources`: the one display-only
 read).
 Ix's boundary (`Ixon`,
@@ -75,12 +75,12 @@ list fails just as loudly as one in a bare file.
       marks them inert.
 
   IxCK/Kernel/Binding/Spec.lean ofReduceBool, sorryAx, trustCompiler
-      NAMES ONLY: `groupOrder` enumerates all 77 role groups including the
+      NAMES ONLY: `groupOrder` enumerates all 80 role groups including the
       inert role constructors `.sorryAx`, `.trustCompiler`, `.ofReduceBool`,
       and `.ofReduceNat`.
 
   IxCK/Kernel/Binding/Witness.lean ofReduceBool, sorryAx, trustCompiler
-      NAMES ONLY: synthetic 108-role non-vacuity witness constructing inert
+      NAMES ONLY: synthetic 111-role non-vacuity witness constructing inert
       `Declaration.axiomDecl` entries for `.role .sorryAx`, `.role .trustCompiler`,
       `.role .ofReduceBool`, and `.role .ofReduceNat`.
 
@@ -93,10 +93,10 @@ list fails just as loudly as one in a bare file.
       compiler-trust axiom declaration branch (`checkDeclC`), installing
       nothing so any use declines.
 
-  IxCK/Kernel/Cached/Policy.lean sorryAx, trustCompiler
-      NAME ONLY: looks up `Role.sorryAx` in the user-axiom policy filter and
-      checks `cv.name = roleKey .trustCompiler` in the inert compiler-trust
-      axiom declaration branch (`checkStdAxiomDeclC`), installing nothing.
+  IxCK/Kernel/Cached/Policy.lean trustCompiler
+      NAME ONLY: checks `cv.name = roleKey .trustCompiler` in the inert
+      compiler-trust axiom declaration branch (`checkStdAxiomDeclC`),
+      installing nothing.
 
   IxCK/Kernel/Checker.lean      trustCompiler
       NAME ONLY: checks `cv.name = roleKey .trustCompiler` in the inert
@@ -125,9 +125,6 @@ list fails just as loudly as one in a bare file.
       NAMES ONLY: `Finding43Controls` kernel-checked `rfl` negative controls
       referencing `Role.sorryAx` and `Role.trustCompiler` constructors to prove
       `checkDeclTrie` rejects forged role anchor declarations.
-
-  IxCK/Kernel/Admission.lean    sorryAx
-      NAME ONLY: lists `Role.sorryAx` in `userAxiomRoles`.
 
   IxCK/Kernel/Exclusive.lean    unsafe, implemented_by
       `withExclusive`: defined as `k false` and `@[implemented_by]` the
@@ -171,12 +168,16 @@ list fails just as loudly as one in a bare file.
       `checkRuntimeWith` rejects unruled escapes (their csimps included).
 
   csimp in IxCK/Kernel/{Expr,Name,Key,Cached/CoreC,Cached/Installed,Cached/StateC,Canon,Core,
-  CoreDefs,DeclCheck,ExprOps,FEnv,Inductives/NativeInstall,Inductives/Scope,
+  CoreDefs,DeclCheck,ExprOps,FEnv,Inductives/BlockInstallF,Inductives/NativeInstall,
+  Inductives/Positivity,Inductives/RecCheck,Inductives/ReplaceConsts,Inductives/Scope,
   Inductives/StructParts,Ixon/Reader,Level,StdAxioms,Units}.lean, IxCK/Ixon/Codec.lean and
   Ix/Cert/Compile.lean
       PROVED REPLACEMENTS: each `@[csimp] theorem f_eq : @f = @g` runs a
       faster `g` for the checker's (or the certified compile's) `f`, with
-      the equation proved. The runtime audit admits a project csimp only
+      the equation proved. BlockInstallF builds the recursor batch before
+      pushing to avoid copying a shared index. Positivity, RecCheck and
+      ReplaceConsts memoize occurrence tests, substitutions and member
+      abstraction over shared terms. The runtime audit admits a project csimp only
       from the ruled modules (`csimpModules`: `IxCK.Kernel` and
       `IxCK.Ixon.Codec` for the checker, `Ix` for `Ix.Cert.compile`,
       `Ix/Cert/RuntimeAudit.lean`) and only on the standard axioms, a test a
@@ -331,7 +332,11 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/DeclCheck.lean", ["csimp"]),
   ("IxCK/Kernel/ExprOps.lean", ["csimp"]),
   ("IxCK/Kernel/FEnv.lean", ["csimp"]),
+  ("IxCK/Kernel/Inductives/BlockInstallF.lean", ["csimp"]),
   ("IxCK/Kernel/Inductives/NativeInstall.lean", ["csimp"]),
+  ("IxCK/Kernel/Inductives/Positivity.lean", ["csimp"]),
+  ("IxCK/Kernel/Inductives/RecCheck.lean", ["csimp"]),
+  ("IxCK/Kernel/Inductives/ReplaceConsts.lean", ["csimp"]),
   ("IxCK/Kernel/Inductives/Scope.lean", ["csimp"]),
   ("IxCK/Kernel/Inductives/StructParts.lean", ["csimp"]),
   ("IxCK/Kernel/Ixon/Reader.lean", ["csimp"]),
@@ -344,14 +349,13 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Binding/Witness.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
   ("IxCK/Kernel/Basis/Names.lean", ["sorryAx"]),
   ("IxCK/Kernel/Cached/ParsedC.lean", ["trustCompiler"]),
-  ("IxCK/Kernel/Cached/Policy.lean", ["sorryAx", "trustCompiler"]),
+  ("IxCK/Kernel/Cached/Policy.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Checker.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Semantics/Bridge/DeclRun.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Verify/BridgeDecl.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Verify/Cached/BridgeC.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Verify/FinalCheck.lean", ["sorryAx", "trustCompiler"]),
   ("IxCK/Kernel/Verify/TrieCheck.lean", ["sorryAx", "trustCompiler"]),
-  ("IxCK/Kernel/Admission.lean", ["sorryAx"]),
   ("IxCK/Kernel/BasisGen.lean", ["unsafe", "implemented_by", "addDecl"]),
   ("IxCK/Kernel/Exclusive.lean", ["unsafe", "implemented_by"]),
   ("IxCK/Kernel/Audit/Axioms.lean", ["sorryAx"]),
@@ -370,9 +374,13 @@ core checker/theory fence. -/
 def boundaryDirs : Array System.FilePath :=
   #["IxCK/Ixon", "Ix/Ixon/Authenticated", "Ix/HostAdmission", "Ix/Cert"]
 
-/-- Root-library files in the certified entries' execution that substitute
-code: the admission hash, which the authenticated entries run. -/
-def rootSources : Array String := #["Ix/Address/Admission.lean"]
+/-- The authenticated entries use the admission hash. The artifact checks and
+their receipt proofs connect parallel host execution to kernel admission. -/
+def rootSources : Array String :=
+  #["Ix/Address/Admission.lean",
+    "Ix/RoleBinding/Artifact.lean", "Ix/RoleBinding/ArtifactTiered.lean",
+    "Ix/RoleBinding/ArtifactTheorems.lean", "Ix/RoleBinding/ArtifactTieredTheorems.lean",
+    "Ix/RoleBinding/ArtifactOrderTheorems.lean", "Ix/RoleBinding/ArtifactAudit.lean"]
 
 /-- The root library's display modules: the renderer, the `.meta`
 name pass, the Source names and the one display-only read. -/

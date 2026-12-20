@@ -14,9 +14,9 @@ list fails both fences.
 * **The theory** (`Part.theory`): everything else of the checker's
   correctness argument and its tools: `Verify`, `Semantics`, `SetTheory`,
   `SetModel`, `Term`, `Rules`, `Model` (the model lane), `Denotes`,
-  `PinGen` and `MainTheorem`. Within it the layering fence tells apart the
-  model lane (`Model{,/*}`), the capstone assembly (`MainTheorem`,
-  `Verify/Cached{,/*}`) and the base (the rest).
+  `PinGen`, `MainTheorem` and `MainTheoremU`. The layering fence tells apart
+  the model lane (`Model{,/*}`), the capstone assembly (`MainTheorem`,
+  `MainTheoremU`, `Verify/Cached{,/*}`) and the base (the rest).
 * **Ix's boundary** (`Part.ix`): `Admission` (the certified entry), `Audit`,
   `Binding` (standalone native-op equation reductions and witness), `Egress`,
   `Ingress`, `Ixon`, `Ref`, and `Search`, Ix's modules between
@@ -45,7 +45,7 @@ inductive Part where
 def topLevel : List (String × Part) := [
   -- the checker: con-leche's `ConLeche/Kernel/*`, flattened
   ("Basis", .checker), ("BasisA", .checker), ("BasisGen", .checker), ("Canon", .checker),
-  ("Checker", .checker), ("CheckerBase", .checker), ("CheckerSplit", .checker),
+  ("CheckDecl", .checker), ("Checker", .checker), ("CheckerBase", .checker), ("CheckerSplit", .checker),
   ("Core", .checker), ("CoreDefs", .checker), ("CoreIO", .checker), ("DeclCheck", .checker),
   ("Env", .checker), ("Exclusive", .checker), ("Expr", .checker), ("ExprOps", .checker),
   ("FEnv", .checker), ("Inductives", .checker), ("Key", .checker), ("Level", .checker),
@@ -57,7 +57,8 @@ def topLevel : List (String × Part) := [
   -- tier (its data and its fold over the cached checker's functions)
   ("Cached", .checker), ("Frontend", .checker), ("Tier", .checker),
   -- the theory
-  ("Denotes", .theory), ("MainTheorem", .theory), ("Model", .theory), ("PinGen", .theory),
+  ("Denotes", .theory), ("MainTheorem", .theory), ("MainTheoremU", .theory),
+  ("Model", .theory), ("PinGen", .theory),
   ("Rules", .theory), ("Semantics", .theory), ("SetModel", .theory), ("SetTheory", .theory),
   ("Term", .theory), ("Verify", .theory),
   -- Ix's boundary
@@ -83,9 +84,10 @@ def part? (path : String) : Option Part := topLevel.lookup (topEntry path)
 def isModelLane (path : String) : Bool :=
   path == "IxCK/Kernel/Model.lean" || path.startsWith "IxCK/Kernel/Model/"
 
-/-- The capstone assembly: `MainTheorem` and `Verify/Cached{,/*}`. -/
+/-- The capstone assembly: `MainTheorem`, `MainTheoremU` and `Verify/Cached{,/*}`. -/
 def isCapstone (path : String) : Bool :=
-  path == "IxCK/Kernel/MainTheorem.lean" || path == "IxCK/Kernel/Verify/Cached.lean" ||
+  path == "IxCK/Kernel/MainTheorem.lean" || path == "IxCK/Kernel/MainTheoremU.lean" ||
+  path == "IxCK/Kernel/Verify/Cached.lean" ||
   path.startsWith "IxCK/Kernel/Verify/Cached/"
 
 /-- The rules tier: `Rules/*` and `Model/Rules/*`. -/

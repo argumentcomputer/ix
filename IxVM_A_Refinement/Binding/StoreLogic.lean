@@ -65,8 +65,8 @@ structure RootsAndTheoremsSafe (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) : Pro
     RoleVal.roleSpecKindNat r = 5 → ar ∈ RoleVal.eqnsAnchorsOf r →
     t.addressOf? ar = some a → Claim.SourceSafe E₀ a
 
-/-- **Every role's group is one of the 77.** -/
-theorem groupOf_lt_groups (r : Ix.Kernel.Role) : Ix.SpecDigest.groupOf r < 77 := by
+/-- **Every role's group is one of the 80.** -/
+theorem groupOf_lt_groups (r : Ix.Kernel.Role) : Ix.SpecDigest.groupOf r < 80 := by
   by_contra hge
   have hmem := role_mem_roleGroup r
   rw [roleGroup_eq_nil (by rw [groups_length]; omega)] at hmem
@@ -203,8 +203,8 @@ theorem groupStore_logic (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoade
 /-- **Every address a group's admission reaches is in Lean's logic with its block**, for a run
 whose roots are: the guards `groupReach_sourceSafe` reads, from the group's validations. -/
 theorem groupReach_sourceSafe_of_run (hC : CollisionFreeRun calls E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
-    (hroots : RootsSafe t E₀) {g : Nat} (hg : g < 77)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hroots : RootsSafe t E₀) {g : Nat} (hg : g < 80)
     {recs : List (Claim.TopRec calls bAddr t (some (valLimit g)))}
     (hw : GroupWalked calls bAddr t E₀ g recs) :
     ∀ a, GroupReach t E₀ g a → Claim.SourceSafe E₀ a := by
@@ -235,9 +235,9 @@ theorem groupReach_sourceSafe_of_run (hC : CollisionFreeRun calls E₀)
 /-- **`Admits.logic` for every group of a run**, from the safety of the roots. -/
 theorem logic_of_rootsSafe (hC : CollisionFreeRun calls E₀) (hb : BasisRowsLoaded E₀)
     (hP : PayloadFacts t E₀ Pay)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hroots : RootsSafe t E₀) :
-    ∀ g, 6 ≤ g → g < 77 → ∀ a c,
+    ∀ g, 6 ≤ g → g < 80 → ∀ a c,
       New (groupStore t E₀ Pay g) (groupStore t E₀ Pay (g + 1)) a →
       recordOf (groupStore t E₀ Pay (g + 1)) a = some c → InLogic c := by
   intro g hg6 hg
@@ -250,7 +250,7 @@ that validates every role: the operation's validation guards every used referenc
 certificate other than the operation's address (`KernelClaim::assert_safe_refs_except`,
 `Claim.assert_safe_refs_except_spec`), whatever the certificate's own flags. -/
 theorem certRefs_of_run (hC : CollisionFreeRun calls E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
     ∀ (r : Ix.Kernel.Role) (arr : Array (Ix.Kernel.Evidence _root_.Address))
       (thm x : _root_.Address), RoleVal.roleSpecKindNat r = 2 → (r, arr) ∈ t.evidence.toList →
       Ix.Kernel.Evidence.proof thm ∈ arr.toList → UsedRef E₀ thm x → t.addressOf? r ≠ some x →
@@ -291,7 +291,7 @@ theorem certRefs_of_run (hC : CollisionFreeRun calls E₀)
 /-- **The roots' safety of a run**, from the walked roots and the equation theorems: the
 certificates' references are a theorem of the run (`certRefs_of_run`). -/
 theorem RootsSafe.of_run (hC : CollisionFreeRun calls E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (h : RootsAndTheoremsSafe t E₀) : RootsSafe t E₀ :=
   ⟨h.bound, h.eqnsEvidence, h.eqnsAnchors, certRefs_of_run hC hval⟩
 

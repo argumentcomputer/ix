@@ -106,7 +106,7 @@ theorem readRecursor_ok (cx : Ctx md) (blockLps : List LevelParam) (ref : ConstR
   subst href hread
   unfold readRecursor
   simp only [hstore, hfind, hsafe, Bool.false_eq_true, ↓reduceIte]
-  simp only [hkey, hlvls, bind, Except.bind, ↓reduceIte, ite_true]
+  simp only [hkey, hlvls, bind, Except.bind, ↓reduceIte]
   split
   · rename_i err heq
     exact absurd (htype.symm.trans heq) (by simp)

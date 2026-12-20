@@ -102,6 +102,6 @@ def run : IO UInt32 := do
     "a genuine closed proof must still be accepted"
     (storeAt {} ⟨.defn (definition .thm identityType identityValue), #[], #[], #[.zero], #[]⟩) true
   let ixvmCases := cases.filter (fun c => !c.expectAccept) ++ ixvmSafetyCases ++ #[control]
-  Tests.Ix.IxVM.runCases "ixvm-definition-dependencies" (ixvmCases.map fun c _ => c.toCase)
+  Tests.Ix.IxVM.runCases "ixvm-definition-dependencies" (ixvmCases.map fun c form => c.toCase form)
 
 end Tests.Ix.IxVM.DefinitionDependencies

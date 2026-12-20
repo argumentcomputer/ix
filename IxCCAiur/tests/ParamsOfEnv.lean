@@ -1,12 +1,12 @@
 import Ix.IxVM.ClaimHarness
-import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.WitnessParams
 
 /-! # Producer-built `VerifyParams` through the shipped IxVM-C verifier
 
 Elaborates a set of ordinary Lean declarations (nested, mutual and structure inductives, a
 projection used by a definition and by an `rfl` proof, users of `Bool` and `Ordering`), compiles
-their shared closure with the claim producer (`IxVM.ClaimHarness.loadSharedIxonEnv`, which attaches
-the prover-side model advice of `IxVM.Model`), builds each claim's witness with
+their shared closure with the claim producer (`IxVM.ClaimHarness.loadSharedIxonEnv` in
+records-only mode), builds each claim's witness with
 `IxVM.ClaimHarness.buildClaimWitness`, and converts the witness's channels into the pure
 verifier's `IxCCAiur.IxVM.VerifyParams`:
 
@@ -18,7 +18,6 @@ verifier's `IxCCAiur.IxVM.VerifyParams`:
 | 3 | `hints` |
 | 4 | `blobs` |
 | 6 | `roles` |
-| 7 | `advice` |
 
 It then runs `IxCCAiur.IxVM.verify` on those parameters with the producer's digest words and
 prints the verdict and wall time of every claim. A rejected claim is followed by a stage
@@ -30,6 +29,7 @@ Run from the repository root (the Rust BLAKE3 backend the producer hashes with i
 shared library, since the interpreter cannot link `Blake3.Rust`'s externs otherwise):
 
 ```
+lake -d IxCCAiur build IxCCAiur.IxVM.WitnessParams
 B=.lake/packages/Blake3/.lake/build/lib
 lake -d IxCCAiur env lean --load-dynlib=$B/libBlake3_Blake3.so \
   --load-dynlib=$B/libBlake3_Blake3Rust.so IxCCAiur/tests/ParamsOfEnv.lean
@@ -150,46 +150,11 @@ def subjects : Array String := #[
 def subjectName (s : String) : Lean.Name :=
   s.splitOn "." |>.foldl Lean.Name.mkStr `E1Subjects
 
-/-- The bytes of a channel entry (each element a byte-valued field element). -/
-def bytesOfGs (xs : Array Aiur.G) : ByteList :=
-  byteListOfNatList (xs.toList.map (·.val.toNat))
-
-/-- A 32-element address key as digest words. -/
-def wordsOfKey (key : Array Aiur.G) : DigestWords :=
-  digestWordsOfByteList (bytesOfGs key)
-
-/-- The entries of channel `ch` of `io`, as `(key, value)` arrays. -/
-def channelEntries (io : Aiur.IOBuffer) (ch : Nat) : List (Array Aiur.G × Array Aiur.G) :=
-  let arena := io.data.getD (.ofNat ch) #[]
-  io.map.fold (init := []) fun acc (c, key) info =>
-    if c.val.toNat == ch then (key, arena.extract info.idx (info.idx + info.len)) :: acc else acc
-
-/-- The `VerifyParams` a witness's channels carry, and the claim digest words of its public
-input (eight packed little-endian words). -/
-def paramsOfWitness (w : _root_.IxVM.ClaimHarness.ClaimWitness) :
-    VerifyParams × List Nat :=
-  let io := w.inputIOBuffer
-  let blobCh (ch : Nat) := (channelEntries io ch).map fun (k, v) => (wordsOfKey k, bytesOfGs v)
-  let claim := match (channelEntries io 0).head? with
-    | some (_, v) => bytesOfGs v
-    | none => .nil
-  ({ claim
-     trees := blobCh 1
-     consts := blobCh 2
-     hints := (channelEntries io 3).map fun (k, v) => (wordsOfKey k, (v.getD 0 (.ofNat 0)).val.toNat)
-     blobs := blobCh 4
-     roles := blobCh 6
-     advice := blobCh 7 },
-   w.input.toList.map (·.val.toNat))
-
-/-- `IxCCAiur.IxVM.verify` on `p` at the digest words `d`. -/
-def runVerify (p : VerifyParams) (d : List Nat) : Nat :=
-  IxCCAiur.IxVM.verify p (d.getD 0 0) (d.getD 1 0) (d.getD 2 0) (d.getD 3 0)
-    (d.getD 4 0) (d.getD 5 0) (d.getD 6 0) (d.getD 7 0)
+open IxCCAiur.IxVM.WitnessParams
 
 /-- The first index `k` at which the trie-final kernel rejects `ds.take (k+1)`, if any. -/
 def firstFailingDecl (preOk : Bool) (ev : Ix.Kernel.Evidences .anon)
-    (ds : List (Ix.Kernel.Declaration .anon)) : Option Nat := Id.run do
+    (ds : List DeclRec) : Option Nat := Id.run do
   let ok (k : Nat) : Bool :=
     let pre := ds.take k
     match planDeclsFinalFrom preOk Ix.Kernel.KeyTrie.empty Ix.Kernel.Env.empty pre with
@@ -245,7 +210,7 @@ def stageReport (p : VerifyParams) (d : List Nat) : String := Id.run do
         match firstFailingDecl preOk ev ds with
         | none => return "selfContained: kernel none but every prefix passes"
         | some k =>
-          let dk := (ds[k]?).map declKind |>.getD "?"
+          let dk := (ds[k]?).map (declKind ·.1) |>.getD "?"
           return s!"selfContained: kernel rejects at decl {k}/{ds.length} ({dk}), preOk {preOk}"
 
 /-- On a self-contained claim, both kernel drivers on the one prepared input: the trie driver
@@ -355,7 +320,7 @@ def diagInterleaved (env : Ixon.Env) (allowNativePrims : Bool) (rt : WRoleTable)
       | some c => cur := c
     | .owned ds effPre =>
       match Ix.Kernel.checkDeclsTrieFinalLoop claimKernelFuel effPre evRes.1 cur ds with
-      | .error _ => return s!"exec: kernel rejects owned step {j} ({ds.map declKind}, effPre {effPre})"
+      | .error _ => return s!"exec: kernel rejects owned step {j} ({ds.map (declKind ·.1)}, effPre {effPre})"
       | .ok c => cur := c
     j := j + 1
   if cur.2.1 != planned.length then
@@ -365,7 +330,7 @@ def diagInterleaved (env : Ixon.Env) (allowNativePrims : Bool) (rt : WRoleTable)
 /-- Build, run and report one claim. -/
 def runClaim (label : String) (env : Ixon.Env) (claim : Ix.Claim)
     (trees : Std.HashMap Address Ix.AssumptionTree := {}) : IO (String × Nat × Nat) := do
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly))
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .recordsOnly))
   let (p, d) := paramsOfWitness w
   let digestOk := (blake3PureWords p.claim) == ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,
       d.getD 4 0, d.getD 5 0, d.getD 6 0, d.getD 7 0⟩
@@ -383,9 +348,8 @@ def runClaim (label : String) (env : Ixon.Env) (claim : Ix.Claim)
 
 /-! ## Advice mutations
 
-Each mutation edits the model advice of one modeled block (the payload `IxVM.Model.Payload`
-on channel 7, and the model records it names) or the witness's records, rebuilds the witness
-with the producer, and runs the same `Check` claim as the honest case. -/
+Mutations to model payloads exercise the producer boundary. IxVM-C receives only
+ordinary records. Mutations to those records reach the verifier directly. -/
 
 /-- The block of an inductive's projection record. -/
 def blockOf (env : Ixon.Env) (a : Address) : IO Address := do
@@ -468,7 +432,7 @@ def envDiff (a b : Ix.Kernel.Env .anon) : String :=
     only mutated {onlyB.length} {shw onlyB}, differ {differ.length} {shw differ}"
 
 def honestEnvOf (env : Ixon.Env) (claim : Ix.Claim) : Option (Ix.Kernel.Env .anon) :=
-  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim {} (form := .headsOnly) with
+  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim {} (form := .recordsOnly) with
   | .error _ => none
   | .ok w => let (p, d) := paramsOfWitness w; finalEnvOf p d
 
@@ -479,7 +443,7 @@ def verdictOf (env : Ixon.Env) (claim : Ix.Claim)
     (trees : Std.HashMap Address Ix.AssumptionTree := {})
     (edit : VerifyParams → VerifyParams := id)
     (honest : Option (Ix.Kernel.Env .anon) := none) : IO String := do
-  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly) with
+  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .recordsOnly) with
   | .error e => return s!"producer error: {e}"
   | .ok w =>
     let (p, d) := paramsOfWitness w
@@ -588,7 +552,7 @@ def runMutations (env0 : Ixon.Env) (assumed : Bool) : IO Unit := do
   match _root_.IxVM.ClaimHarness.shardCheckEnvClaimTrees env owned assumed with
   | .error e => say s!"shard: producer error {e}"
   | .ok (claim, trees) =>
-    let hShard := match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly) with
+    let hShard := match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .recordsOnly) with
       | .ok w => let (p, d) := paramsOfWitness w; finalEnvOf p d
       | .error _ => none
     say s!"| shard | CheckEnv | honest | {← verdictOf env claim trees (honest := hShard)} |"
@@ -596,7 +560,7 @@ def runMutations (env0 : Ixon.Env) (assumed : Bool) : IO Unit := do
       | .checkEnv _ _ (some r) => (trees[r]?.map (·.leaves)).getD #[]
       | _ => #[]
     say s!"    assumption leaves: {asmLeaves.size}"
-    let witness? := (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly)).toOption
+    let witness? := (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .recordsOnly)).toOption
     let order : List DigestWords := match witness? with
       | some w =>
         let (p, d) := paramsOfWitness w
@@ -694,7 +658,7 @@ def runBinders (env : Ixon.Env) : IO Unit := do
   let trees := match Ix.ClaimContext.userAxiomTree env with
     | some t => trees.insert t.root t
     | none => trees
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env (.checkEnv ctx ownedTree.root none) trees (form := .headsOnly))
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env (.checkEnv ctx ownedTree.root none) trees (form := .recordsOnly))
   let (p, d) := paramsOfWitness w
   let s := p.index
   let some cb := s.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,
@@ -702,9 +666,9 @@ def runBinders (env : Ixon.Env) : IO Unit := do
   let hdr := parseClaimHeader cb
   match prepareCheckEnvStore s hdr.validator hdr.rest with
   | some (.selfContained _ _ _ ds _ preOk) =>
-    let es := ds.flatMap declExprs
-    let (tot, memo) := (es.foldlM (fun acc e => do return acc.add (← binderCounts e)) ({} : BinderCounts)).run {}
-    let uniq := memo.fold (init := ({} : BinderCounts)) fun acc e _ => match e with
+    let es := ds.flatMap (declExprs ·.1)
+    let (tot, memo) := (es.foldlM (fun (acc : BinderCounts) e => do return acc.add (← binderCounts e)) ({} : BinderCounts)).run {}
+    let uniq := memo.fold (init := ({} : BinderCounts)) fun acc (e : Ix.Kernel.Expr .anon) _ => match e with
       | .lam _ _ m | .forallE _ _ m => acc.add (BinderCounts.ofPw m.pw)
       | _ => acc
     say s!"binders on the all-subjects CheckEnv input ({ds.length} decls, preOk {preOk}, {es.length} exprs):"
@@ -726,7 +690,7 @@ def timingSubjects : Array String := #["strLit", "intLit", "bvLit"]
 def runTiming (env : Ixon.Env) : IO Unit := do
   let owned ← (timingSubjects.map subjectName).mapM (_root_.IxVM.ClaimHarness.lookupAddr env)
   let (claim, trees) ← IO.ofExcept (_root_.IxVM.ClaimHarness.shardCheckEnvClaimTrees env owned true)
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly))
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .recordsOnly))
   let (p, d) := paramsOfWitness w
   let s := p.index
   let some claimBytes := s.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,
@@ -752,7 +716,7 @@ def run (leanEnv : Lean.Environment) : IO Unit := do
   let timing := (← IO.getEnv "E1_TIMING") == some "1"
   let names := if timing then timingSubjects.map subjectName else subjects.map subjectName
   let t0 ← IO.monoMsNow
-  let env ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv names leanEnv
+  let env ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv names leanEnv .recordsOnly
   if timing then
     runTiming env
     return
@@ -806,7 +770,7 @@ def run (leanEnv : Lean.Environment) : IO Unit := do
       | .ok (claim, trees) =>
         let (_, v, _) ← runClaim label env claim trees
         if v != 1 then
-          let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly))
+          let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .recordsOnly))
           let (p, d) := paramsOfWitness w
           let s := p.index
           let some claimBytes := s.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,

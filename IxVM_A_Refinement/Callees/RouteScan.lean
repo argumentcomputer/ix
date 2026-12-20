@@ -4,6 +4,7 @@ import IxVM_A_Refinement.Decl.NativeCommon
 import IxVM_A_Refinement.Ingress.Ingress
 import IxVM_A_Refinement.Ingress.TraceRecords
 import IxVM_A_Refinement.Claim.TopProj
+import IxVM_A_Refinement.StatementRel.LoadedReadsCanon
 import IxVM_A.Obs
 
 /-! # The nested-occurrence scan of the dispatch, as a function of the scanned term

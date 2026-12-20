@@ -72,8 +72,8 @@ theorem RecMajorNotBasis.fresh {t : Ix.Kernel.RoleTable} {envT : Ix.Kernel.Env .
 /-- **`recParent_of_route`, with the head it read**: the parent's key heads the domain of the
 binder the route's scan reached in the represented type. The basis exclusion is asked at the
 parent the route has read, with its facts. -/
-theorem recParent_of_route_tied {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
-    {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} E t lim env)
+theorem recParent_of_route_tied_core {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
+    {env : Ix.Kernel.Env .anon} (hc : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     {calls cs₁ cs₂ cs₃ : List (Call F)}
     (hgood : Core.Good ⟨E, env, t, lim⟩ calls)
     {ty parent ptr nl pty np ni nc pu blk idx : SourceValue F} {p m mi i : F}
@@ -99,14 +99,13 @@ theorem recParent_of_route_tied {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : 
       Core.piDomAt (ZMod.val (p + m + mi + i)) T = some dom ∧
       dom.getAppFn = .const (keyOf t P) us := by
   let c : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hc : Core.ScopedCoreFacts c := hinv.scopedCoreFacts
   have hspec := Decl.scopedCalleesSpec c hc .rec_to_parent_addr _ _ _ _ _ ev₁
   obtain ⟨a, dom, us, ha, hpi, hhead⟩ := hspec ty p m mi i rfl
     (Core.CoreGood.ofRaw (hgood.sub hs₁) (fun _ _ => trivial)) T hT
   have hkr : Core.KeysResolved T := (hT 0 (fun _ => .sort .zero)).keysResolved
   have hne : c.κ (Core.ixAddr a) ≠ Core.unresolvedKey :=
     keysResolved_getAppFn (keysResolved_piDomAt _ hkr hpi) hhead
-  obtain ⟨ci, hfci, hrep⟩ := hinv.loads.getCI parent ptr h₂ h₃ cs₂ a ev₂ trivial hne
+  obtain ⟨ci, hfci, hrep⟩ := hc.2.getCI parent ptr h₂ h₃ cs₂ a ev₂ trivial hne
     (Core.CoreGood.ofRaw (hgood.sub hs₂) (fun _ _ => trivial)) ha
   obtain ⟨v, hv, hcir⟩ := hrep
   rw [hld] at hv
@@ -115,7 +114,7 @@ theorem recParent_of_route_tied {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : 
   have hkey : c.κ (Core.ixAddr a) = Core.keyOf t (Core.ixAddr a) := c.key_eq hne
   have hhead' := hhead
   rw [hkey] at hfci hhead'
-  obtain ⟨cm, b, i', hcm, hb, -, hinfo⟩ := hinv.loads.inductRecord parent ptr h₂ h₃ cs₂ a nl pty
+  obtain ⟨cm, b, i', hcm, hb, -, hinfo⟩ := hc.2.inductRecord parent ptr h₂ h₃ cs₂ a nl pty
     np ni nc pu blk idx ev₂ trivial hne (hgood.sub hs₂) ha hld
   have hnative : NativeAt E (Core.ixAddr b) :=
     nativeAt_of_route (c := ⟨E, env, t, lim⟩) ev₃ hs₃ hgood hb
@@ -124,6 +123,34 @@ theorem recParent_of_route_tied {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : 
       ⟨cv, caps, hfci⟩ ⟨cm, hcm, hinfo⟩ hnative
   exact ⟨Core.ixAddr a, ⟨(ZMod.val i').toUInt64, Core.ixAddr b⟩,
     ⟨⟨cv, caps, hfci⟩, hr, ⟨cm, hcm, hinfo⟩, hnative⟩, dom, us, hpi, hhead'⟩
+
+theorem recParent_of_route_tied {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
+    {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} E t lim env)
+    {calls cs₁ cs₂ cs₃ : List (Call F)}
+    (hgood : Core.Good ⟨E, env, t, lim⟩ calls)
+    {ty parent ptr nl pty np ni nc pu blk idx : SourceValue F} {p m mi i : F}
+    {h₁ h₂ h₃ h₄ : Heap F} {T : Core.KExpr}
+    (hT : Core.TmC (Core.Ctx.stored ⟨E, env, t, lim⟩).κ h₁ T ty)
+    (ev₁ : ObsFn Core.W "KernelCheck::rec_to_parent_addr"
+      [ty, .field p, .field m, .field mi, .field i] h₁ parent h₂ cs₁)
+    (hs₁ : ∀ x ∈ cs₁, x ∈ calls)
+    (ev₂ : ObsFn Core.W "Ingress::get_ci" [parent] h₂ ptr h₃ cs₂)
+    (hs₂ : ∀ x ∈ cs₂, x ∈ calls)
+    (hld : loadValue h₃ ptr = .ok (.construct Core.kciEnum "Induct"
+      [nl, pty, np, ni, nc, pu, blk, idx]))
+    (ev₃ : ObsFn Core.W "KernelModeled::block_is_modeled" [blk] h₃ (.field 0) h₄ cs₃)
+    (hs₃ : ∀ x ∈ cs₃, x ∈ calls)
+    (hres : ∀ (dom : Core.KExpr) (P : _root_.Address) (ip : Ixon.InductiveProj)
+      (us : List Core.KLevel),
+      Core.piDomAt (ZMod.val (p + m + mi + i)) T = some dom →
+      dom.getAppFn = .const (keyOf t P) us →
+      (∃ cv caps, env.find? (keyOf t P) = some (.indInfo cv caps)) →
+      (∃ cm, Ix.Cert.recordAt E P = some cm ∧ cm.info = .iPrj ip) → NativeAt E ip.block →
+      Ix.Kernel.reservedBasisNames.contains (keyOf t P) = false) :
+    ∃ P ip, RecParent t E env P ip ∧ ∃ (dom : Core.KExpr) (us : List Core.KLevel),
+      Core.piDomAt (ZMod.val (p + m + mi + i)) T = some dom ∧
+      dom.getAppFn = .const (keyOf t P) us :=
+  recParent_of_route_tied_core hinv.scopedCoreFacts hgood hT ev₁ hs₁ ev₂ hs₂ hld ev₃ hs₃ hres
 
 /-- **`recParent_of_arm`, with the tie**: the parent the circuit read is the recursor's, its key
 heading the major premise's domain of the annotation of the record's type the route scanned. -/
@@ -197,7 +224,7 @@ theorem recParent_of_arm_tied {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
       rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat := by
     rw [← Nat.cast_add, ← Nat.cast_add, ← Nat.cast_add]
     exact ZMod.val_natCast_of_lt (by unfold Aiur.Library.U32.Goldilocks.modulus; omega)
-  obtain ⟨P, ip, hpar, dom, us, hpi, hhead⟩ := recParent_of_route_tied hstep.inv hgood
+  obtain ⟨P, ip, hpar, dom, us, hpi, hhead⟩ := recParent_of_route_tied_core hstep.scopedCoreFacts hgood
     (htmS.mono hextM) evScan
     (fun x hx => hsub_chk x (hsubM x (hsScan x hx))) evLoad
     (fun x hx => hsub_chk x (hsubM x (hsLoad x hx))) hldP evRoute
@@ -220,7 +247,8 @@ theorem unitStep_recLate_of_tied {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
       Q P → MatchedAt t E env P ip fam → RecLateOut t E₀ E A env fam) :
     UnitStep.{u} (LateRegistry.{u} t E) t envT E₀ E lim A c := by
   intro env hext hnd hinv hX href hfresh
-  have hstep : StepAt.{u} t envT E₀ E lim A c env := ⟨hext, hnd, hinv, href, hfresh⟩
+  have hstep : StepAt.{u} t envT E₀ E lim A c env :=
+    StepAt.ofCore hext hnd hinv.scopedCoreFacts href hfresh
   obtain ⟨Reg, hR⟩ := hX
   obtain ⟨P, ip, hpar, hQ⟩ := hparent env hstep
   obtain ⟨⟨cvP, capsP, hfP⟩, hres, ⟨cm, hcm, hcmi⟩, hnat⟩ := hpar

@@ -39,40 +39,13 @@ universe w
 
 variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
-/-- The generated stage's context holds the shared one. -/
-theorem GenRecCtx.base {F : Nat} {block : List (ConstantInfo md)} {envC envI : (Env md)}
-    {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
-    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
-    {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
-    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
-    {posR : Ix.Kernel.NestState md}
-    (h : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
-      posR) :
-    RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, -, h14⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
-
-/-- The generated stage's context holds the shared one, at any operations. -/
-theorem GenRecCtx.baseAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
-    {block : List (ConstantInfo md)} {envC envI : (Env md)}
-    {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
-    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
-    {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
-    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
-    {posR : Ix.Kernel.NestState md}
-    (h : GenRecCtx V μ ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR posR) :
-    RecCtxBaseAt V μ ops (Ix.Kernel.opsJ ops) envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR
-      posR := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, -, h14⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
-
 /-- **The class tie at the generated stage** (`nestedClassNodes`): at the
 generated stage's context, every choice of the outside classes' data and
 every prefix spine, a node presentation at the GENERATED calls over the
 positivity derivation's node list (`genRecCtx_nodes`), whose dynamic part
 is the admissible frames with the generated calls (`genNodeCalls`), and
 which covers every guarded class. -/
-theorem genClassNodes_ops {μ : CheckMode} {O : RulesOps md}
+theorem genClassNodes_ops {μ : CheckMode} {O : RulesOps md} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -80,7 +53,7 @@ theorem genClassNodes_ops {μ : CheckMode} {O : RulesOps md}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ O.ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ O.ops J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (R : GenRecRun O.ops (Ix.Kernel.mkFEnv envI) envI (Ix.Kernel.mkFEnv envC) pp.toBlockShape
       (Ix.Kernel.blockNestedBit pp.toBlockShape kindsR) posR cvTasR block ctorsAsR out)
@@ -96,7 +69,7 @@ theorem genClassNodes_ops {μ : CheckMode} {O : RulesOps md}
       (genCallT (tgtClsTup dR Dc mc cvc pp.toBlockShape out ψ) ρ
         (fun c j => genIhdAV mpC.base2.acval envC R.g R.rd (genBit pp ψ) ψ c j)),
       TgtNodeHex P := by
-  obtain ⟨hPos, henvC, -, hndM, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hfm, -, -, hheads⟩ := hctx
+  obtain ⟨⟨eqLvl, rootFuel, heqLvl, hPos⟩, henvC, -, hndM, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hfm, -, -, hheads⟩ := hctx
   have h := recStage_of_gen_ops R hg (Ix.Kernel.StoreClosed.of_envWF mpC.base2.wf)
   have hfm' := hfm
   obtain ⟨mk, hmkC, hmk, hag, hsubC, hcoreK, htr⟩ := hfm'
@@ -105,7 +78,7 @@ theorem genClassNodes_ops {μ : CheckMode} {O : RulesOps md}
   have hparG := genParams_fit_run_ops mpC R hg h hmr hS.synT
   -- the node list
   obtain ⟨fvsP, ns, hctxR, hok, hkids, hpar, hsem, hmemF, ⟨par, hPP⟩, hcovN⟩ :=
-    genRecCtx_nodes_ops hPos henvC hN hcore hctorsAs hdR hheads R mk hmkC hcoreK
+    genRecCtx_nodes_ops heqLvl hPos henvC hN hcore hctorsAs hdR hheads R mk hmkC hcoreK
   have hsp : ∀ t ∈ ns, ∀ ψ : LevelParam → Nat, ∃ dsa, DenoteMetaSpine mpC.base2.acval envC ψ
       ((pp.nestCtx fvsP envI.find?).hiAt t.occ.length) t.key.ds dsa := by
     intro t ht ψ
@@ -177,7 +150,7 @@ theorem genClassNodes_ops {μ : CheckMode} {O : RulesOps md}
     simp [tgtRs, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hco]
 
 /-- **The class tie at the generated stage**, at the kernel's fueled runs. -/
-theorem genClassNodes {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
+theorem genClassNodes {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -185,7 +158,7 @@ theorem genClassNodes {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) (Ix.Kernel.mkFEnv envI) envI (Ix.Kernel.mkFEnv envC) pp.toBlockShape
       (Ix.Kernel.blockNestedBit pp.toBlockShape kindsR) posR cvTasR block ctorsAsR out)
@@ -207,7 +180,7 @@ theorem genClassNodes {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat
 
 /-- **THE CLASS INDUCTION AT THE GENERATED CALLS**: `GenClassInd` at every level assignment and context value, from
 the generated stage's context and run, the outside classes' data. -/
-theorem genClassInd_ops {μ : CheckMode} {O : RulesOps md}
+theorem genClassInd_ops {μ : CheckMode} {O : RulesOps md} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -215,7 +188,7 @@ theorem genClassInd_ops {μ : CheckMode} {O : RulesOps md}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ O.ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ O.ops J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (R : GenRecRun O.ops (Ix.Kernel.mkFEnv envI) envI (Ix.Kernel.mkFEnv envC) pp.toBlockShape
       (Ix.Kernel.blockNestedBit pp.toBlockShape kindsR) posR cvTasR block ctorsAsR out)
@@ -233,7 +206,7 @@ theorem genClassInd_ops {μ : CheckMode} {O : RulesOps md}
     genClassNodes_ops hctx R hg hTbl hcls hsel ψ ρ xs
 
 /-- **THE CLASS INDUCTION AT THE GENERATED CALLS**, at the kernel's fueled runs. -/
-theorem genClassInd {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
+theorem genClassInd {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -241,7 +214,7 @@ theorem genClassInd {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) (Ix.Kernel.mkFEnv envI) envI (Ix.Kernel.mkFEnv envC) pp.toBlockShape
       (Ix.Kernel.blockNestedBit pp.toBlockShape kindsR) posR cvTasR block ctorsAsR out)

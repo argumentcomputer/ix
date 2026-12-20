@@ -167,3 +167,12 @@ srcDir = ".."
 root = "Scripts.CheckIxvmFir"
 moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }
+
+# Downstream only. Neither verifier imports the other's implementation or proofs.
+[[lean_lib]]
+name = "IxBackendAgreement"
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "IxBackendBinders"
+leanOptions = { warningAsError = true }

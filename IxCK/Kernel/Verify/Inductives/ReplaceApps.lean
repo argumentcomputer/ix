@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Inductives.Positivity
+public import IxCK.Kernel.Inductives.PosDefs
 import IxCK.Kernel.Verify.Shift
 public import IxCK.Kernel.Verify.Subst
 import IxCK.Kernel.Verify.Leaves
@@ -11,7 +11,7 @@ public section
 /-!
 # The whole-application replacement, syntactically
 
-`Expr.replaceApps f b n` (`Kernel/Inductives/Positivity.lean`) replaces
+`Expr.replaceApps f b n` (`Kernel/Inductives/PosDefs.lean`) replaces
 every subterm that is a constant applied to exactly the placeholder
 variables `fvar b, …, fvar (b + n - 1)` — a WHOLE application `c.{us} q⃗`
 that `f` maps — by its image, pre-order.  Everything it leaves is the

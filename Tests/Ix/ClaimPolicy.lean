@@ -141,6 +141,36 @@ private def statementSays (claim : Ix.Claim) (texts : List String)
 
 /-- The verifier's report of each kind. -/
 def statementTests : LSpec.Spec := do
+  itBool "the release digest and entry select the bytes used by the verifier" <| Id.run do
+    let key := "verification key".toUTF8
+    let digest := toString (Address.blake3Pure key)
+    let pin := some (digest, some 3)
+    let check := Ix.Cli.RetiredKeys.checkDirect
+    return (check pin key 3).isOk &&
+      !(check pin (key.push 0) 3).isOk &&
+      !(check pin key 4).isOk &&
+      !(check (some (digest, none)) key 3).isOk &&
+      !(check (some ("invalid", some 3)) key 3).isOk
+  itBool "retired direct and aggregate keys cannot be re-enabled by a container" <| Id.run do
+    let some old := Address.fromString "01c2e01701a71d4749b8f9682d47535cade7684b1428f4a49c5bb84553545370" | return false
+    let fresh := addr "fresh-identity"
+    return !(Ix.Cli.RetiredKeys.checkDigest (toString old)).isOk &&
+      !(Ix.Cli.RetiredKeys.checkAggregate (Aggr.allowedOfDigests old.hash 0 fresh.hash 0)).isOk &&
+      !(Ix.Cli.RetiredKeys.checkAggregate (Aggr.allowedOfDigests fresh.hash 0 old.hash 0)).isOk &&
+      !(Ix.Cli.RetiredKeys.checkAggregate ByteArray.empty).isOk &&
+      (Ix.Cli.RetiredKeys.checkAggregate (Aggr.allowedOfDigests fresh.hash 0 fresh.hash 0)).isOk
+  itBool "only a matching ordinary typing claim can use the binding proof" <| Id.run do
+    let ctx := mkCtx ()
+    let subject := addr "subject"
+    return bindingMatches ctx.binding (.check ctx subject none) &&
+      bindingMatches ctx.binding (.checkEnv ctx subject none) &&
+      !bindingMatches (addr "wrong") (.check ctx subject none) &&
+      !bindingMatches ctx.binding (.checkEnv {ctx with literalClass := true} subject none) &&
+      !bindingMatches ctx.binding (.eval ctx subject subject none) &&
+      !bindingMatches ctx.binding (.binding ctx.spec ctx.binding)
+  itBool "strict aggregate coverage refuses a missing constant" <|
+    (Ix.Cli.FormalAggregate.requireCoverage 3 3).isOk &&
+      !(Ix.Cli.FormalAggregate.requireCoverage 3 2).isOk
   it "an unconditional check-env names its kind, subject and conditions" do
     let ctx := mkCtx ()
     let spec := mkSpec ()
@@ -856,7 +886,7 @@ def compiledAggrTests : IO Spec := do
     ]
   let verifyAggrFlagsOk :=
     parseOk verifyCmd [
-      "--aggregate",
+      "--aggregate", "--list-excluded", "--require-all", "--ixe", "e.ixe",
       "--aggr-vk", "aggr.vk",
       "--ixvm-vk", "ixvm.vk",
       "--ixvm-compiled-pin", "c.ixa.pin.json",

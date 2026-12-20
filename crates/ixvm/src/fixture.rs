@@ -14,8 +14,8 @@ pub const VERSION: u64 = 3;
 /// `KernelRoleSpec::spec_digest` for `IxVM::verify_claim` (`Check` / `CheckEnv`
 /// / `Eval` / `Binding` claim context).
 const SPEC_DIGEST: [u8; 32] = [
-  124, 137, 75, 130, 182, 185, 131, 200, 17, 155, 228, 250, 112, 242, 86, 223,
-  44, 118, 202, 139, 203, 208, 15, 211, 39, 86, 197, 36, 97, 141, 222, 162,
+  92, 172, 217, 124, 18, 44, 3, 106, 214, 223, 146, 85, 93, 223, 200, 205, 209,
+  189, 250, 181, 29, 29, 120, 255, 27, 46, 110, 77, 95, 218, 177, 124,
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,6 +206,10 @@ mod tests {
     let fixture = Fixture::load(Path::new(path)).unwrap();
     assert_eq!(fixture.format, "ixon-v5");
     assert_eq!(fixture.name, "Nat.add_comm");
+    let [binding] = fixture.roles.as_slice() else {
+      panic!("the committed fixture must carry one binding");
+    };
+    assert_eq!(&binding.bytes[..4], &[0xe8, 0x03, 5, 111]);
     assert!(fixture.constants.iter().any(|c| c.address == fixture.address));
     for entry in fixture
       .constants

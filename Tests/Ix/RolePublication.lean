@@ -58,6 +58,23 @@ private def checks (record : Constant) : Except String Unit := do
   need "canonical role order is independent of request order"
     ((← publication both bothStore [.bool, .nat]).bound == #[(.nat, address), (.bool, otherAddress)])
 
+  let out := Ix.Name.fromLeanName `outParam
+  let semi := Ix.Name.fromLeanName `semiOutParam
+  let outOnly : Env := { named := ({} : Std.HashMap Ix.Name Named).insert out nat }
+  let semiOnly : Env := { named := ({} : Std.HashMap Ix.Name Named).insert semi nat }
+  let together := { outOnly with named := outOnly.named.insert semi nat }
+  let expected := #[(Ix.Kernel.Role.outParam, address)]
+  for wrappers in [outOnly, semiOnly, together] do
+    need "either or both output wrappers bind the same single role"
+      ((← publication wrappers store [.outParam]).bound == expected)
+  let conflict := { outOnly with named := outOnly.named.insert semi { addr := otherAddress } }
+  need "different output wrapper records cannot share a role"
+    (!(publication conflict bothStore [.outParam]).isOk)
+  let dupSemi := Ix.Name.str .mkAnon "semiOutParam" natName.getHash
+  let sameName := { together with named := together.named.insert dupSemi nat }
+  need "two copies of the same wrapper spelling remain invalid"
+    (!(publication sameName store [.outParam]).isOk)
+
   let .defn definition := record.info | throw "fixture must be a definition"
   let block := { record with info := .muts #[.defn definition] }
   let blockAddress := Address.admissionHash (serConstant block)

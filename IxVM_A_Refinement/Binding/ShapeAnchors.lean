@@ -445,6 +445,7 @@ theorem anchor_stored_matchesPin {calls : List (Call F)} {t : Ix.Kernel.RoleTabl
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hfacts.specKind] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hfacts.specKind] at hsk_f
@@ -614,14 +615,14 @@ theorem roleFreeShapes_anchorGroup {L : Ix.Kernel.Env .anon → NativeFam .anon 
       exact hs.eqns r h46 (by show Ix.SpecDigest.groupOf r < g; omega) }
 
 /-- **The composed residual's `groupWithoutRoleUnit`, from its instances at groups 16, 17 and the
-equation groups `46..76`**: the other shape groups are the anchor groups
+equation groups `46..79`**: the other shape groups are the anchor groups
 (`roleFreeShapes_anchorGroup`), and the remaining groups read no new shape
 (`groupWithoutRoleUnit_of_shapeGroups`). -/
 theorem groupWithoutRoleUnit_of_iffNonempty
     (h1617 : ∀ calls : List (Call F), AtGroups (BindingRun calls)
       (fun ρ t g => (g = 16 ∨ g = 17) → RoleFreeShapes.{u} Typing.FormerOpenTraceAt ρ t g))
     (heqns : ∀ calls : List (Call F), AtGroups (BindingRun calls)
-      (fun ρ t g => (46 ≤ g ∧ g < 77) → RoleFreeShapes.{u} Typing.FormerOpenTraceAt ρ t g)) :
+      (fun ρ t g => (46 ≤ g ∧ g < 80) → RoleFreeShapes.{u} Typing.FormerOpenTraceAt ρ t g)) :
     ∀ calls : List (Call F),
       AtGroups (BindingRun calls) (RoleFreeShapes.{u} Typing.FormerOpenTraceAt) := by
   apply groupWithoutRoleUnit_of_shapeGroups

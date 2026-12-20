@@ -151,17 +151,12 @@ theorem memberCheckedLim_checkedLim {t : Ix.Kernel.RoleTable} {calls : List (Cal
     ev_ld, hcl_ld, hsub_ld, hld, ev_chk, hcl_chk, hsub_chk⟩
 
 /-- **On the native route, a former whose reading is a syntactic telescope into a sort has the
-record's length**, at the walk's limit. From the walked check of member `0` of the block at `B`
-under the walk's role context: the heap term of the former's type represents the canonical
-annotation of the reading under the prefix's keying (the scan `expr_mentions_block` excludes the
-former's own address, every other cell is a reference the block uses, which the prefix stores);
-the dispatch answers `0`, so the shape stage runs; its result-sort walk accepts a syntactic
-telescope into a sort only at the parameter count plus the index count. The inputs about the
-prefix are the invariant, the references the block uses stored, and the former's key fresh. -/
-theorem formerTele_length {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+record's length**, at the walk's limit, taking `Core.ScopedCoreFacts` directly. -/
+theorem formerTele_length_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (ht : t.check = .ok ()) {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant}
     {ind : Ixon.Inductive} {lim : Option Nat} {env : Ix.Kernel.Env .anon}
-    (hst : StepStore calls t E₀ E) (hinv : Decl.PrefixInv.{u} E t lim env)
+    (hst : StepStore calls t E₀ E)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     (hrec : BlockUnitRecord E₀ B cb ind)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
     (hnat : NativeRouteAt calls B)
@@ -307,11 +302,44 @@ theorem formerTele_length {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (type := ty') (by omega)
     ((Claim.RCLimRep.toRCRep hrc_m).mono native.initialToShape)
     (((htmP 0 (fun _ => default)).toTm).mono native.initialToShape)
-    hinv.scopedCoreFacts.1 hgS hinv.loads
+    hcore.1 hgS hcore.2
   -- an annotation keeps the telescope
   have hst₀ := Decl.stripPis_of_piBinders_sort ty₀ hpb
   obtain ⟨bs', hst', -⟩ := Decl.stripPis_sort_of_annotates _ hannT hst₀
   exact hlen _ _ _ hst'
+
+/-- Legacy wrapper for `formerTele_length_core` taking `Decl.PrefixInv`. -/
+theorem formerTele_length {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    (ht : t.check = .ok ()) {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant}
+    {ind : Ixon.Inductive} {lim : Option Nat} {env : Ix.Kernel.Env .anon}
+    (hst : StepStore calls t E₀ E) (hinv : Decl.PrefixInv.{u} E t lim env)
+    (hrec : BlockUnitRecord E₀ B cb ind)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    (hnat : NativeRouteAt calls B)
+    (hstored : Decl.UsedRefsStored t env cb)
+    (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
+    {ty₀ : Ix.Kernel.Expr .anon}
+    (hty₀ : (exprReader t (fun x => E₀.blobs.get? x) cb id
+      (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀)
+    {bs : List (Ix.Kernel.Expr .anon × Ix.Kernel.BinderMeta)} {s : Ix.Kernel.Level}
+    (hpb : ty₀.piBinders = (bs, .sort s)) :
+    bs.length = ind.params.toNat + ind.indices.toNat :=
+  formerTele_length_core ht hst hinv.scopedCoreFacts hrec hchk hnat hstored hfresh hty₀ hpb
+
+/-- **Model-free `formerTeleOther_false`**, taking `Core.ScopedCoreFacts` directly. -/
+theorem formerTeleOther_false_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    (ht : t.check = .ok ()) {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant}
+    {ind : Ixon.Inductive} {lim : Option Nat} {env : Ix.Kernel.Env .anon}
+    (hst : StepStore calls t E₀ E)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (hrec : BlockUnitRecord E₀ B cb ind)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    (hnat : NativeRouteAt calls B)
+    (hstored : Decl.UsedRefsStored t env cb)
+    (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
+    (hother : FormerTeleOther t E₀ B cb ind) : False := by
+  obtain ⟨ty₀, bs, s, hty, hpb, hne⟩ := hother
+  exact hne (formerTele_length_core ht hst hcore hrec hchk hnat hstored hfresh hty hpb)
 
 /-- **No one-type native block has a former that reads as a telescope of another length**
 than its parameter and index counts, where the walk checked its member. -/

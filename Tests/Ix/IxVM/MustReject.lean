@@ -740,12 +740,12 @@ def MRCase.toCase (c : MRCase) (ixvmC : Bool := false) : Except String Tests.Ix.
   match (knownDivergences ixvmC).lookup c.name with
   | some finding =>
     -- Submitted with the program's verdict: the host fails it once that changes.
-    Tests.Ix.IxVM.Case.ofClaim
+    Tests.Ix.IxVM.Case.ofClaim (form := Ix.Cli.FormalAiur.witnessModelForm ixvmC)
       s!"KNOWN DIVERGENCE [{finding}] {c.name} (required: {if c.mustAccept then "accept" else "reject"}; \
         {c.oracle}): {c.intent}" c.env c.claim c.trees (accept := !c.mustAccept)
   | none =>
     let reason := if c.mustAccept then none else c.rejectsWith <|> rejectionReasons.lookup c.name
-    Tests.Ix.IxVM.Case.ofClaim
+    Tests.Ix.IxVM.Case.ofClaim (form := Ix.Cli.FormalAiur.witnessModelForm ixvmC)
       s!"{if c.mustAccept then "MUST ACCEPT" else "MUST REJECT"} {c.name} ({c.oracle}): {c.intent}"
       c.env c.claim c.trees (accept := c.mustAccept) (rejectsWith := reason)
 

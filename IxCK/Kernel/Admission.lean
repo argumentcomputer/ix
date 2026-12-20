@@ -205,6 +205,18 @@ def readStream (hash : ByteArray → Address) (t : Ix.Kernel.RoleTable) (pre : P
     if State.keepsPrelude pre.state st then pure (evidenceOf cx st t, decls) else throw .preludeCopy
   | .error (e, i) => throw (.read i e)
 
+/-- Evidence and prelude checks for a declaration stream carrying stored block records. -/
+@[inline] def finishStoredRead (cx : Ctx .anon) (t : Ix.Kernel.RoleTable) (st₀ : State .anon)
+    (result : Except (ReadError × Nat) (State .anon × Array (CDecl .anon) ×
+      List (CName .anon × Ix.Kernel.BlockRecords .anon))) :
+    Except Error (Ix.Kernel.Evidences .anon × Array (Ix.Kernel.Declaration .anon) ×
+      List (Ix.Kernel.Key .anon × Ix.Kernel.BlockRecords .anon)) :=
+  match result with
+  | .ok (st, decls, stored) =>
+    if State.keepsPrelude st₀ st then pure (evidenceOf cx st t, decls, stored)
+    else throw .preludeCopy
+  | .error (e, i) => throw (.read i e)
+
 /-- `readStream`, with every inductive block's stored records
 (`Reader.storedBlockRecords`: the decoded records' fields, keyed by the
 block's first member), in stream order. -/
@@ -213,13 +225,19 @@ def readStreamWithStored (hash : ByteArray → Address) (t : Ix.Kernel.RoleTable
     (blobs : Ix.Kernel.Ingress.Blobs)
     (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
     Except Error (Ix.Kernel.Evidences .anon × Array (Ix.Kernel.Declaration .anon) ×
-      List (Ix.Kernel.Key .anon × Ix.Kernel.BlockRecords .anon)) := do
+      List (Ix.Kernel.Key .anon × Ix.Kernel.BlockRecords .anon)) :=
   let cx := streamContext hash t pre constants blobs hint
-  match readRecordsWithStored cx pre.state constants.toArray with
-  | .ok (st, decls, stored) =>
-    if State.keepsPrelude pre.state st then pure (evidenceOf cx st t, decls, stored)
-    else throw .preludeCopy
-  | .error (e, i) => throw (.read i e)
+  finishStoredRead cx t pre.state (readRecordsWithStored cx pre.state constants.toArray)
+
+/-- `readStreamBare` with each family's stored records in the order of the input. -/
+def readStreamBareWithStored (hash : ByteArray → Address) (t : Ix.Kernel.RoleTable)
+    (pre : Prelude .anon) (constants : List (Address × Ixon.Constant))
+    (blobs : Ix.Kernel.Ingress.Blobs)
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
+    Except Error (Ix.Kernel.Evidences .anon × Array (Ix.Kernel.Declaration .anon) ×
+      List (Ix.Kernel.Key .anon × Ix.Kernel.BlockRecords .anon)) :=
+  let cx := streamContext hash t pre constants blobs hint
+  finishStoredRead cx t pre.state (readRecordsBareWithStored cx pre.state constants.toArray)
 
 /-- The evidence and the declarations the fold runs over, from the bytes. -/
 def prepareWith (hash : ByteArray → Address) (binding : Binding) (pre : Prelude .anon)

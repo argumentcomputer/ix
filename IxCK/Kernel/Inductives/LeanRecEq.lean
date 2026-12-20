@@ -23,9 +23,9 @@ right-hand sides, as stored) with the generated one and builds the terms the ins
   the two terms are compared node by node (`leanPlain`).
 * **Wrappers.** In Source mode (`Mode.source`) a wrapper is one of Lean's four names at its
   arity, and consumption is mandatory, as in Lean (`consumeLeanAll`). In the address modes a
-  wrapper is one of three pinned content addresses (`wrapperPins`) at its arity; content
-  addressing gives every constant with a wrapper's content the wrapper's address, and Lean keeps
-  those it does not know by name, so each layer may be kept or consumed. Each consumed layer must
+  wrapper must have an authenticated role binding and the role's arity. A differently named
+  constant may share that address even when Lean keeps it, so each layer may be kept or
+  consumed. Each consumed layer must
   be stored as the identity on its first argument (`wrapperArity`, through `consumeWrapper`);
   otherwise the walk declines (`LeanRecFail.shape`).
 * **One choice per position.** Each rule's consumption depths must be the type's at the same
@@ -52,41 +52,22 @@ open Ix.Kernel (Key Expr Level LevelParam ConstantInfo Mode)
 
 /-! ## The wrapper constants -/
 
-/-- The content address of `optParam` (and of every constant with its content, such as
-`Lean.Order.FlatOrder`). -/
-def optParamPin : Address := ⟨⟨#[
-  0xa5, 0xe5, 0x85, 0xb2, 0x4b, 0xe6, 0x5d, 0x08, 0x93, 0xec, 0x8e, 0x91, 0x5d, 0x2d, 0x9b, 0x95,
-  0x70, 0x88, 0x44, 0x52, 0xd8, 0xf4, 0x02, 0xf2, 0x66, 0x09, 0xcc, 0x4e, 0x64, 0xd8, 0x9c, 0xcc]⟩⟩
-
-/-- The content address of `outParam`, which is also `semiOutParam`'s. -/
-def outParamPin : Address := ⟨⟨#[
-  0xd8, 0x2c, 0x30, 0xca, 0x17, 0x70, 0xfb, 0x9f, 0x39, 0xe6, 0xd5, 0x6b, 0x73, 0xfb, 0x1c, 0x61,
-  0xbd, 0xa1, 0x1b, 0x41, 0xc0, 0x1d, 0x17, 0xd3, 0x0a, 0xf8, 0xe4, 0x78, 0x4d, 0xa4, 0x4d, 0x72]⟩⟩
-
-/-- The content address of `autoParam`. -/
-def autoParamPin : Address := ⟨⟨#[
-  0x6d, 0x0b, 0x06, 0xe6, 0xc4, 0xc5, 0xa1, 0xaa, 0x45, 0x98, 0xc0, 0x55, 0xa6, 0x13, 0xc4, 0x89,
-  0x67, 0x95, 0xbd, 0x04, 0x10, 0x6e, 0x2f, 0x4e, 0xd7, 0x97, 0xe1, 0x5d, 0xda, 0x85, 0x8c, 0xbc]⟩⟩
-
-/-- The pinned wrapper addresses: `optParam`'s, `outParam`'s (also `semiOutParam`'s) and
-`autoParam`'s. -/
-def wrapperPins : List Address := [optParamPin, outParamPin, autoParamPin]
-
-/-- **Lean's arity of a wrapper constant**: in Source mode by name (`outParam` and
-`semiOutParam` 1, `optParam` and `autoParam` 2), in the address modes by pinned address; `none`
-for every other key. -/
-def wrapperPinArity : {md : Mode} → Key md → Option Nat
-  | .source, .id n =>
+/-- Source declarations use Lean's names. In an addressed stream only a
+binding in the authenticated table can identify an annotation wrapper.
+`semiOutParam` shares the content of `outParam` but has its own source name. -/
+def wrapperIdArity : {md : Mode} → md.Id → Option Nat
+  | .anon, _ => none
+  | .meta, _ => none
+  | .source, n =>
     if n == Ix.Kernel.Role.topName "outParam" || n == Ix.Kernel.Role.topName "semiOutParam" then some 1
     else if n == Ix.Kernel.Role.topName "optParam" || n == Ix.Kernel.Role.topName "autoParam" then some 2
     else none
-  | .anon, .id a | .meta, .id a =>
-    if a == outParamPin then some 1
-    else if a == optParamPin || a == autoParamPin then some 2
-    else none
-  | _, _ => none
 
-/-- `w` is one of the wrapper constants (by name in Source mode, by pinned address otherwise). -/
+def wrapperPinArity : Key md → Option Nat
+  | .role r => r.wrapperArity?
+  | .id n => wrapperIdArity n
+  | .aux .. => none
+
 def isPinnedWrapper (w : Key md) : Bool := (wrapperPinArity w).isSome
 
 /-- Some constant of `e` is a wrapper constant, at any position and any arity. -/
@@ -187,7 +168,7 @@ def leanPlain (lps : List LevelParam) : Expr md → Expr md → Except LeanRecFa
   | .forallE t b m, .forallE t' b' m' =>
     (leanBoth (leanPlain lps t t') (leanPlain lps b b')).map fun (x, y) =>
       .forallE x y { m' with pw := m.pw }
-  | .lit l, .lit l' => if l == l' then .ok (.lit l') else .error .differ
+  | .lit l, .lit l' => if litEqFO l l' then .ok (.lit l') else .error .differ
   | .proj s i e, .proj s' i' e' =>
     if s == s' && i == i' then (leanPlain lps e e').map (.proj s' i') else .error .differ
   | _, _ => .error .differ
@@ -217,7 +198,7 @@ def leanPlainZ (lps : List LevelParam) (z : Bool) : Expr md → Expr md → Exce
   | .forallE t b m, .forallE t' b' m' =>
     (leanBoth (leanPlainZ lps z t t') (leanPlainZ lps z b b')).map fun (x, y) =>
       .forallE x y { m' with pw := m.pw }
-  | .lit l, .lit l' => if l == l' then .ok (.lit l') else .error .differ
+  | .lit l, .lit l' => if litEqFO l l' then .ok (.lit l') else .error .differ
   | .proj s i e, .proj s' i' e' =>
     if s == s' && i == i' then (leanPlainZ lps z e e').map (.proj s' i') else .error .differ
   | _, _ => .error .differ
@@ -245,20 +226,23 @@ def leanDomAddr (find? : Key md → Option (ConstantInfo md)) (lps : List LevelP
       else .error .differ
     | .error e => .error e
 
+def sourceConsumption : Mode → Bool
+  | .source => true
+  | .anon | .meta => false
+
 /-- **A consumption position**: the generated domain `g` against the stored domain `d`. Source
 mode: Lean's full consumption, mandatory, unless `z` is set and the stored domain is a `let`.
 Address modes: any number of layers. Returns the built domain and the number of layers
 consumed. -/
 def leanDom (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) (z : Bool)
     (g d : Expr md) : Except LeanRecFail (Expr md × Nat) :=
-  match md with
-  | .source =>
+  if sourceConsumption md then
     if z && isLetE d then leanDomAddr find? lps z (exprSize g + 1) 0 g d
     else
       match consumeLeanAll find? g with
       | some (a, k) => (leanPlainZ lps z a d).map fun x => (x, k)
       | none => .error .shape
-  | .anon | .meta => leanDomAddr find? lps z (exprSize g + 1) 0 g d
+  else leanDomAddr find? lps z (exprSize g + 1) 0 g d
 
 /-- What a binder's domain is, in the recursor's shape. -/
 inductive LeanPos where

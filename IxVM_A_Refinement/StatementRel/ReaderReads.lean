@@ -458,7 +458,7 @@ theorem reads_of_readInductiveBare {t : RoleTable} (checked : t.check = .ok ())
         (cx.store (ctorAddr owner i j) = some (constructorProjection owner i j) →
           ReadsIn t cx.store cx.blob (ctorAddr owner i j)
             (.ctorInfo row.1 row.2.1 row.2.2))) := by
-  obtain ⟨shape, block, -, lowered, formers, ctorFrames⟩ := readInductiveBare_native_frames read
+  obtain ⟨shape, block, -, ⟨raw, lowered, rfl⟩, formers, ctorFrames⟩ := readInductiveBare_native_frames read
   obtain ⟨-, hdecls, -⟩ := lowerInductiveBare_spec lowered
   have hself : ∀ (i : Nat) (k : CName .anon),
       (if i < members.size then some (cx.memberKey (.member owner i)) else none) =

@@ -1,7 +1,7 @@
 # Src admission diagnostics
 
 `Diag.lean` has one root per expected `Src.Admit` outcome (design note 01
-§10, part 5). `sorry.ixe` is the anonymous v4 closure of `rootSorry` alone
+§10, part 5). `sorry.ixe` is the anonymous v5 closure of `rootSorry` alone
 (the certified kernel declines a whole artifact that uses `sorryAx`, so that
 root cannot share one with roots expected to be admitted or refused for
 other reasons) and `diag.ixe` of the other five; `STEM.equations.json` names

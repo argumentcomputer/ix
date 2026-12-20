@@ -455,6 +455,7 @@ def aliasJ (h : KKey → KKey) (J : Judgements .anon) : Judgements .anon where
   sort := J.sort
   isZero := J.isZero
   thmValue := J.thmValue
+  whnf := J.whnf
 
 theorem judgeFrames_aliasJ {J : Judgements .anon} {env : Env .anon} {h : KKey → KKey}
     (hf : JudgeFrames J env) : JudgeFrames (aliasJ h J) env :=

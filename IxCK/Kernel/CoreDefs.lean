@@ -38,10 +38,25 @@ their names, docstrings, attributes and relative order.
 
 namespace Ix.Kernel
 
+/-- The pure kernel observes an environment only through its lookups. -/
+structure IndexedCore.Env (md : Mode) where
+  find? : Key md → Option (ConstantInfo md)
+  findProj? : Key md → Nat → Option (ProjEntry md)
+
+/-- Elaborate the same definition for both the list and indexed lookup
+interfaces. The two knots agree by induction on fuel. -/
+macro "with_core_view " d:command : command => do
+  let ns := Lean.mkIdent `IndexedCore
+  `($d:command
+    namespace $ns:ident
+    $d:command
+    end $ns:ident)
+
 /-- The model-side name of field `i`'s projection for `T`
 (the documented public interface of a `_model` family). -/
 def projModelName (T : Key md) (i : Nat) : Key md := auxKey (auxKey T .model) (.projModel i)
 
+with_core_view
 /-- Is the expression headed by a stored constructor? -/
 def isCtorApp (env : Env md) (e : Expr md) : Bool :=
   match e.getAppFn with
@@ -98,6 +113,7 @@ def capsNeverZero (lps : List LevelParam) (us : List Level) (caps : IndCaps md) 
     Bool :=
   (Level.substPW lps us caps.sortZ).isNever
 
+with_core_view
 /-- Is this (whnf'd) type expression a unit-like inductive type — a
 stored inductive whose recursor (under the `<ind>.rec` naming
 convention) has no indices and a single zero-field rule?  All of its
@@ -137,6 +153,7 @@ def isUnitLikeTy (env : Env md) : Expr md → Bool
       | _ => false)
   | _ => false
 
+with_core_view
 /-- Unfold the (application of a) definition at the head, one step.
 `none` when the head is not an unfoldable constant.  **Theorems are
 opaque to reduction**: a stored `thmInfo` never unfolds, so whether a
@@ -158,6 +175,7 @@ def unfoldDefinition (env : Env md) (e : Expr md) : Option (Expr md) :=
     | _ => none
   | _ => none
 
+with_core_view
 /-- May the delta step unfold `e`'s head — is it a constant whose
 stored declaration carries a value at a matching level-parameter count
 (the official kernel's `is_delta`)?  This is the *decision* the lazy
@@ -173,6 +191,7 @@ def unfoldableHead (env : Env md) (e : Expr md) : Bool :=
     | _ => false
   | _ => false
 
+with_core_view
 /-- The reducibility hint of the constant at the head of `e` (`opaque`
 when the head is not a stored definition — a theorem included, which
 never unfolds). -/
@@ -226,6 +245,7 @@ def natSuccOk : Option (ConstantInfo md) → Bool
      | _ => false)
   | _ => false
 
+with_core_view
 /-- Whether the environment supports `Nat` literals: `Nat`, `Nat.zero`
 and `Nat.succ` are stored with exactly the expected kinds, level
 parameters and (annotated) types.  Every literal code path is guarded
@@ -518,6 +538,7 @@ def indShapeOkFast (find? : Key md → Option (ConstantInfo md))
   simp only [Std.HashMap.contains_unitOfList, indShapeKeysNodup_empty]
   rfl
 
+with_core_view
 /-- Convert a `Nat`-literal major premise to constructor form, one
 layer; anything else passes through. -/
 def litToCtorIfNat (env : Env md) : Expr md → Expr md
@@ -641,6 +662,7 @@ def stringOfListTyOk : Option (ConstantInfo md) → Bool
        | _ => false)
   | none => false
 
+with_core_view
 /-- Whether the environment supports `String` literals: the `Nat`
 literal guard plus `String`, `String.ofList`, `List`, `List.nil`,
 `List.cons`, `Char` and `Char.ofNat` stored with exactly the expected
@@ -856,6 +878,7 @@ theorem natOpResultExec_sound {c : Key md} {a b : Nat} {r : Expr md}
     · exact nomatch h
     · exact h
 
+with_core_view
 /-- Stored-constant guards for op `c`: the `Nat` basis, every
 dependency stored as a definition, and (for the `Bool`-valued ops and
 the `ble`-guarded `div`/`mod`, whose semantic clauses mention the
@@ -912,6 +935,7 @@ def Expr.substConstAll (n : Key md) (r : Expr md) : Expr md → Expr md
   | .proj s i e => .proj s i (Expr.substConstAll n r e)
   | e => e
 
+with_core_view
 /-- The pinned codomain of a structural-Nat operation: `Bool` (itself
 stored level-monomorphically at type `Sort 1`) for the comparisons,
 `Nat` otherwise. -/
@@ -924,6 +948,7 @@ def natOpCod (env : Env md) (c : Key md) (e : Expr md) : Bool :=
      | none => false)
   else e == .const natName []
 
+with_core_view
 /-- The pinned type of a certified `Nat` operation:
 `Nat → Nat` for the unary `pred`, `Nat → Nat → Nat` for the arithmetic
 operations, `Nat → Nat → Bool` for the comparisons.  The model reads
@@ -941,6 +966,7 @@ def natOpTyPinned (env : Env md) (c : Key md) (ty : Expr md) : Bool :=
       natOpCod env c body
     | _ => false
 
+with_core_view
 /-- Op `n` is stored as a level-monomorphic definition with the pinned
 type. -/
 def natOpStoredOk (env : Env md) (n : Key md) : Bool :=
@@ -949,6 +975,7 @@ def natOpStoredOk (env : Env md) (n : Key md) : Bool :=
     cv.levelParams.isEmpty && natOpTyPinned env n cv.type
   | _ => false
 
+with_core_view
 /-- **The reduction-time test for a certified `Nat` operation** (task
 #161 de-gating round A+B+C, item B3; harvest site 37, list entry P7):
 is `c` stored as a definition at all?
@@ -981,12 +1008,14 @@ def piResidual : Expr md → List (Expr md) → Option (Expr md)
   | .forallE _ b _, a :: as => piResidual (b.instantiate1 a) as
   | _, _ :: _ => none
 
+with_core_view
 /-- Are all `nF` projection slots of `T` table entries — i.e. does
 `T`'s projection table exist and cover them?  Every stored table
 carries bodies, so existence of the entry is the whole test. -/
 def towerSlotsAll (env : Env md) (T : Key md) (nF : Nat) : Bool :=
   (List.range nF).all fun j => (env.findProj? T j).isSome
 
+with_core_view
 /-- Are all `nF` projection slots of `T` recursor-backed projection
 functions (the modeled path's)?  With `towerSlotsAll` the eta
 certificate's slot discipline: a family's slots are all of one kind,
@@ -997,6 +1026,7 @@ def recSlotsAll (env : Env md) (T : Key md) (nF : Nat) : Bool :=
     | some (.recInfo _ _ _ _) => true
     | _ => false
 
+with_core_view
 /-- The fabricated projections of a structure-eta spine: `.proj T j b`
 nodes when every slot has a table entry (the
 direct install's structures — the node is what the table types and
@@ -1009,6 +1039,7 @@ def etaProjs (env : Env md) (T : Key md) (us : List Level) (targs : List (Expr m
     (List.range nF).map fun j =>
       Expr.mkAppN (.const (projFnName T j) us) (targs ++ [b])
 
+with_core_view
 /-- The constructor shape official's `try_eta_struct_core` tests before
 inferring anything (`type_checker.cpp:824-829`): the candidate's head is
 a stored constructor applied to exactly its parameters and fields.
@@ -1032,6 +1063,7 @@ def etaFabArgs (T : Key md) (ust : List Level) (targs : List (Expr md))
   targs ++ (List.range nF).map fun j =>
     Expr.mkAppN (.const (projFnName T j) ust) (targs ++ [major])
 
+with_core_view
 /-- `etaFabArgs` at the entry kind: the projections
 are `etaProjs`' — `.proj` nodes at an all-tower slot family, the
 modeled spelling otherwise. -/
@@ -1081,6 +1113,7 @@ def andRescueSlotsOf (findProj? : Key md → Nat → Option (ProjEntry md))
         e.fireOk ust
     | none => false
 
+with_core_view
 /-- `andRescueSlotsOf` at the plain environment. -/
 def andRescueSlots (env : Env md) (ctor : Key md) (nP : Nat) (ust : List Level) : Bool :=
   andRescueSlotsOf env.findProj? ctor nP ust

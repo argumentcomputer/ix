@@ -1733,8 +1733,8 @@ private theorem annot_self_of_noLet_aux :
       rwa [hclose, hmb] at hr
 
 /-- Any let-free, bvar-closed expression with all fvars below `d` satisfies
-`Rules.Annot d e e` directly: `Rules.Annot.proj` leaves the structure name free, so
-projections need no annotation-time check (justifying the O(1) `annotateFast` skip). -/
+`Rules.Annot d e e` directly. Skipping annotation preserves all projection keys.
+Inference still checks each key against the scrutinee's type. -/
 theorem annot_self_of_noLet {e : Expr md} {d : Nat}
     (hlp : hasLetFO e = false) (hbb : e.bvarBound = 0) (hfv : e.fvarRange ≤ d) :
     Rules.Annot d e e :=

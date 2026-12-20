@@ -118,7 +118,8 @@ def targetParamsDefEqFO (trie : FinalTrie md) (natOps : Bool) (d : Nat) (names :
     List (Expr md) → List (Expr md) → SilentM md Bool
   | [], [] => .ok true
   | a :: as, b :: bs =>
-    if a.bvarB == 0 && b.bvarB == 0 && a.fvarB ≤ pfvs.length && b.fvarB ≤ pfvs.length then
+    if bvarBoundFO a == 0 && bvarBoundFO b == 0 &&
+        a.fvarRange ≤ pfvs.length && b.fvarRange ≤ pfvs.length then
       let a' := targetAbsFO names lvls holes (canonParamsFO pfvs a)
       let b' := targetAbsFO names lvls holes (canonParamsFO pfvs b)
       if exprEqFO a' b' then targetParamsDefEqFO trie natOps d names lvls holes pfvs as bs
@@ -205,7 +206,7 @@ def eraseListFO : List (Expr md) → List (Expr md)
 def teleErasedEqFO : List (Expr md × BinderMeta) → List (Expr md × BinderMeta) → Bool
   | [], [] => true
   | a :: as, b :: bs =>
-    exprEqFO (eraseFVarTysFO a.1) (eraseFVarTysFO b.1) && a.2 == b.2 && teleErasedEqFO as bs
+    exprEqFO (eraseFVarTysFO a.1) (eraseFVarTysFO b.1) && binderMetaEqFO a.2 b.2 && teleErasedEqFO as bs
   | [], _ :: _ => false
   | _ :: _, [] => false
 

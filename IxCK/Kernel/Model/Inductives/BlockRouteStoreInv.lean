@@ -175,6 +175,50 @@ theorem front_checkBlockTeles_inv {env : Env md} {nP : Nat} :
       simp only [List.getElem?_cons_succ] at hms' ⊢
       exact hall i ms' hms'
 
+/-- A checked constant's stored type (`ConstantValCheckJ`) is closed, fvar-free, at its level
+parameters and resolving, over a package whose annotations keep scoping. -/
+theorem front_constantValCheckJ_typeWF {J : Judgements md} {env : Env md} (hfr : JudgeFrames J env)
+    {cv cvA : ConstantVal md} (h : ConstantValCheckJ J env cv cvA) :
+    cvA.type.hasFvar = false ∧ cvA.type.allLevelParamsDefined cvA.levelParams = true ∧
+      cvA.type.constsResolve env = true ∧ cvA.type.looseBVarsBounded 0 = true := by
+  obtain ⟨-, -, -, -, hlb, hfv, type', -, -, hann, hlp, hcr, -, -, rfl⟩ := h.inv
+  obtain ⟨h1, h2⟩ := hfr.annot_syntax hann hfv hlb
+  exact ⟨h1, hlp, hcr, h2⟩
+
+/-- **The formers' stage (`BlockIndsRunJ`), positionally**: the record keeps its members,
+parameter count and level parameters; every member has its checked former and its own result sort,
+at which the former's telescope ends. -/
+theorem front_blockIndsRunJ_formers {J : Judgements md} {env env₁ : Env md}
+    {p₀ : Ix.Kernel.BlockParts md} {isRec : Bool} {cvTas : List (ConstantVal md)}
+    {p₁ : Ix.Kernel.BlockShape md}
+    (h : BlockIndsRunJ J env p₀ isRec env₁ cvTas p₁) :
+    cvTas.length = p₀.members.length ∧ p₁.members = p₀.members ∧ p₁.nP = p₀.nP ∧
+    p₁.lps = p₀.lps ∧
+    ∀ (j : Nat) (ms : Ix.Kernel.MemberShape md), p₀.members[j]? = some ms →
+      ∃ (cvT cvTa : ConstantVal md) (s : Level), cvTas[j]? = some cvTa ∧
+        p₁.memberSorts[j]? = some s ∧
+        cvT.name = ms.cvT.name ∧ cvT.levelParams = ms.cvT.levelParams ∧
+        ConstantValCheckJ J env cvT cvTa ∧
+        ∃ bs, cvTa.type.stripPis (p₀.nP + ms.nIdx) = some (bs, .sort s) := by
+  obtain ⟨ms0, rest, cvTa0, s0, cvs, hm, hq, hcvs, -, rfl, rfl, -⟩ := h
+  obtain ⟨hlen, hall⟩ := hcvs
+  refine ⟨by simp [hm, hlen], rfl, rfl, rfl, ?_⟩
+  intro j ms hms
+  rw [hm] at hms
+  cases j with
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hms
+    subst hms
+    obtain ⟨cvT, bs, h1, h2, h3, h4⟩ := hq
+    exact ⟨cvT, cvTa0, s0, rfl, rfl, h1, h2, h3, bs, h4⟩
+  | succ j =>
+    simp only [List.getElem?_cons_succ] at hms
+    obtain ⟨q, hq', hte⟩ := hall j ms hms
+    obtain ⟨cvT, bs, h1, h2, h3, h4⟩ := hte
+    refine ⟨cvT, q.1, q.2, ?_, ?_, h1, h2, h3, bs, h4⟩
+    · simp [hq']
+    · simp [Ix.Kernel.BlockShape.withSorts_memberSorts, hq']
+
 /-- **The formers' stage, positionally**: the record keeps its members, parameter count and
 level parameters; every member has its checked former and its own result sort, at which the
 former's telescope ends. -/
@@ -351,6 +395,58 @@ theorem front_checkBlockCtors_mem {env₀ env : Env md} {q : Ix.Kernel.BlockShap
     · obtain ⟨mc, hmc, h'⟩ := front_checkBlockCtors_mem hrest A hA cA hcA
       exact ⟨mc, List.mem_cons_of_mem _ hmc, h'⟩
 
+theorem front_declCtorRunJ_core {J : Judgements md} {env₀ env : Env md} {T : Key md}
+    {lps : List Ix.Kernel.LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
+    {cvC cvTa cvCa : ConstantVal md} {nF : Nat} {sorts : List Level}
+    (h : DeclCtorRunJ J env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts) :
+    ConstantValCheckJ J env cvC cvCa ∧
+    ∃ cbs cbody, cvCa.type.stripPis (nP + nF) = some (cbs, cbody) ∧
+      Ix.Kernel.structCtorResidOk T lps nP nF nIdx cbody = true :=
+  ⟨h.1, h.2.1⟩
+
+theorem front_declCtorsRunJ_mem {J : Judgements md} {env₀ env : Env md} {T : Key md}
+    {lps : List Ix.Kernel.LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
+    {cvTa : ConstantVal md} {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
+    (h : DeclCtorsRunJ J env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss) :
+    ∀ cA ∈ ctorsA, ∃ c ∈ cs, cA.2 = c.2 ∧ ∃ sorts,
+      DeclCtorRunJ J env₀ env T lps nP nIdx resSort isProp large c.1 c.2 cvTa cA.1 sorts := by
+  obtain ⟨hlen, -, hall⟩ := h
+  intro cA hcA
+  obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
+  have hjl : j < cs.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hj).1
+  obtain ⟨hnF, sorts, -, hrun⟩ := hall j cs[j] cA (List.getElem?_eq_getElem hjl) hj
+  exact ⟨cs[j], List.getElem_mem hjl, hnF, sorts, hrun⟩
+
+theorem front_blockCtorsRunJ_inv {J : Judgements md} {env₀ env : Env md} {q : Ix.Kernel.BlockShape md}
+    {l : List (Ix.Kernel.MemberShape md × ConstantVal md)}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {sortsss : List (List (List Level))}
+    (h : BlockCtorsRunJ J env₀ env q l ctorsAs sortsss) :
+    ctorsAs.length = l.length ∧
+    ∀ (i : Nat) (mc : Ix.Kernel.MemberShape md × ConstantVal md), l[i]? = some mc →
+      ∃ ctorsA sortss, ctorsAs[i]? = some ctorsA ∧
+        DeclCtorsRunJ J env₀ env mc.1.cvT.name q.lps q.nP mc.1.nIdx
+          q.resSort q.isProp q.large mc.2 mc.1.ctors ctorsA sortss := by
+  obtain ⟨hlen, -, hall⟩ := h
+  refine ⟨hlen, fun i mc hmc => ?_⟩
+  obtain ⟨ctorsA, sortss, hcA, -, hrun⟩ := hall i mc hmc
+  exact ⟨ctorsA, sortss, hcA, hrun⟩
+
+theorem front_blockCtorsRunJ_mem {J : Judgements md} {env₀ env : Env md} {q : Ix.Kernel.BlockShape md}
+    {l : List (Ix.Kernel.MemberShape md × ConstantVal md)}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {sortsss : List (List (List Level))}
+    (h : BlockCtorsRunJ J env₀ env q l ctorsAs sortsss) :
+    ∀ A ∈ ctorsAs, ∀ cA ∈ A, ∃ mc ∈ l, ∃ c ∈ mc.1.ctors, cA.2 = c.2 ∧ ∃ sorts,
+      DeclCtorRunJ J env₀ env mc.1.cvT.name q.lps q.nP mc.1.nIdx q.resSort
+        q.isProp q.large c.1 c.2 mc.2 cA.1 sorts := by
+  obtain ⟨hlen, -, hall⟩ := h
+  intro A hA cA hcA
+  obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+  have hil : i < l.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
+  obtain ⟨ctorsA, sortss, hcA', -, hcs⟩ := hall i l[i] (List.getElem?_eq_getElem hil)
+  obtain rfl : A = ctorsA := Option.some.inj (hi.symm.trans hcA')
+  obtain ⟨c, hc, h1, h2⟩ := front_declCtorsRunJ_mem hcs cA hcA
+  exact ⟨l[i], List.getElem_mem hil, c, hc, h1, h2⟩
+
 end FrontInv
 
 /-! ## The conses keep the store invariant -/
@@ -470,25 +566,23 @@ theorem front_consBlockInds_find?_mem {p₁ : Ix.Kernel.BlockShape md} {isRec : 
 
 theorem blockRoute_storeInv_ctors {J : Judgements md} (hfr : ∀ e : Env md, JudgeFrames J e)
     {env : Env md} {p₀ p : Ix.Kernel.BlockParts md}
-    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
-    (hops : OpsJudged ops J) {isRec : Bool} {env₁ : Env md} {cvTas : List (ConstantVal md)}
+    {isRec : Bool} {env₁ : Env md} {cvTas : List (ConstantVal md)}
     {p₁ : Ix.Kernel.BlockShape md} {ctorsAs : List (List (ConstantVal md × Nat))}
     {sortsss : List (List (List Level))} (h : StoreInv env)
     (hndC : (p₀.allCtors.map (·.1.name)).Nodup) (hndM : p₀.memberNames.Nodup)
-    (hInd : Ix.Kernel.checkBlockInds ops env p₀ isRec = .ok (env₁, cvTas, p₁))
+    (hInd : BlockIndsRunJ J env p₀ isRec env₁ cvTas p₁)
     (hp : p = p₀.complete p₁)
-    (hCtors : Ix.Kernel.checkBlockCtors ops env₁ env₁ p.toBlockShape (p.members.zip cvTas)
-      = .ok (ctorsAs, sortsss)) :
+    (hCtors : BlockCtorsRunJ J env₁ env₁ p.toBlockShape (p.members.zip cvTas) ctorsAs sortsss) :
     StoreInv (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁) ∧
     (∀ A ∈ ctorsAs, ∀ cA ∈ A, Ix.Kernel.Expr.ctorTeleOk cA.1.type (p.nP + cA.2) = true) ∧
     (((ctorsAs.map (·.map (·.1.name))).flatten).Nodup) ∧
     (∀ A ∈ ctorsAs, ∀ cA ∈ A, env₁.find? cA.1.name = none) := by
   subst hp
   simp only [Ix.Kernel.BlockParts.complete] at hCtors ⊢
-  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := checkBlockInds_freshAt hInd
-  obtain ⟨hlenCv, hmem₁, hnP₁, -, hform⟩ := front_checkBlockInds_formers hInd
+  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := blockIndsRunJ_freshAt hInd
+  obtain ⟨hlenCv, hmem₁, hnP₁, -, hform⟩ := front_blockIndsRunJ_formers hInd
   have hlenCv' : cvTas.length = p₁.members.length := by rw [hmem₁]; exact hlenCv
-  obtain ⟨hnames₀, hfC₀⟩ := checkBlockCtors_freshAt hCtors
+  obtain ⟨hnames₀, hfC₀⟩ := blockCtorsRunJ_freshAt hCtors
   have hfr₁ : ∀ A ∈ ctorsAs, ∀ cA ∈ A, env₁.find? cA.1.name = none :=
     fun A hA cA hcA => (hfC₀ A hA cA hcA).1
   have hnames : ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
@@ -526,20 +620,20 @@ theorem blockRoute_storeInv_ctors {J : Judgements md} (hfr : ∀ e : Env md, Jud
     obtain ⟨cvT, cvTa, s, hj', -, -, -, hcc, bs, hstrip⟩ :=
       hform j p₀.members[j] (List.getElem?_eq_getElem hjl)
     obtain rfl := Option.some.inj (hj.symm.trans hj')
-    obtain ⟨g1, g2, g3, g4⟩ := front_checkConstantVal_typeWF hops (hfr env) hcc
+    obtain ⟨g1, g2, g3, g4⟩ := front_constantValCheckJ_typeWF (hfr env) hcc
     refine ⟨g1, g2, g3, g4, ?_⟩
     rw [hnP₁]
     exact Ix.Kernel.stripPis_isSome_of_le (Nat.le_add_right _ _) (by rw [hstrip]; rfl)
   -- the constructors
-  have hcmem := front_checkBlockCtors_mem hCtors
+  have hcmem := front_blockCtorsRunJ_mem hCtors
   refine ⟨front_storeInv_consBlockCtors hS₁ hndAll hfr₁ ?_, ?_, hndAll, hfr₁⟩
   · intro A hA cA hcA
     obtain ⟨mc, -, c, -, -, sorts, hdc⟩ := hcmem A hA cA hcA
-    obtain ⟨hcc, -⟩ := front_checkDeclCtor_core hdc
-    exact front_checkConstantVal_typeWF hops (hfr env₁) hcc
+    obtain ⟨hcc, -⟩ := front_declCtorRunJ_core hdc
+    exact front_constantValCheckJ_typeWF (hfr env₁) hcc
   · intro A hA cA hcA
     obtain ⟨mc, -, c, -, hc2, sorts, hdc⟩ := hcmem A hA cA hcA
-    obtain ⟨-, cbs, cbody, hstrip, hres⟩ := front_checkDeclCtor_core hdc
+    obtain ⟨-, cbs, cbody, hstrip, hres⟩ := front_declCtorRunJ_core hdc
     simp only [Ix.Kernel.structCtorResidOk, Bool.and_eq_true, beq_iff_eq] at hres
     rw [hc2]
     exact Ix.Kernel.Expr.ctorTeleOk_of hstrip hres.1.1
@@ -602,14 +696,14 @@ theorem front_checkBlockTables_storeInv {q : Ix.Kernel.BlockShape md} :
 
 theorem blockRoute_storeInv_tables {env : Env md} {p₀ p : Ix.Kernel.BlockParts md}
     {nPd : Nat} {block : List (ConstantInfo md)} (hdp : Ix.Kernel.blockParts? nPd block = some p₀)
-    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {isRec : Bool} {env₁ : Env md}
+    {J : Judgements md}
+    {isRec : Bool} {env₁ : Env md}
     {cvTas : List (ConstantVal md)} {p₁ : Ix.Kernel.BlockShape md}
     {ctorsAs : List (List (ConstantVal md × Nat))} {sortsss : List (List (List Level))}
     (hndC : (p₀.allCtors.map (·.1.name)).Nodup) (hndM : p₀.memberNames.Nodup)
-    (hInd : Ix.Kernel.checkBlockInds ops env p₀ isRec = .ok (env₁, cvTas, p₁))
+    (hInd : BlockIndsRunJ J env p₀ isRec env₁ cvTas p₁)
     (hp : p = p₀.complete p₁)
-    (hCtors : Ix.Kernel.checkBlockCtors ops env₁ env₁ p.toBlockShape (p.members.zip cvTas)
-      = .ok (ctorsAs, sortsss))
+    (hCtors : BlockCtorsRunJ J env₁ env₁ p.toBlockShape (p.members.zip cvTas) ctorsAs sortsss)
     {envR env₂ : Env md} (hR : StoreInv envR)
     (hkeep : ∀ n c, (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁).find? n = some c →
       envR.find? n = some c)
@@ -619,10 +713,10 @@ theorem blockRoute_storeInv_tables {env : Env md} {p₀ p : Ix.Kernel.BlockParts
   subst hp
   simp only [Ix.Kernel.BlockParts.complete] at hCtors hTbl hkeep
   obtain ⟨-, -, -, hlpsM, -, hlpsC, -⟩ := Ix.Kernel.blockShape?_inv (Ix.Kernel.blockParts?_inv hdp)
-  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, -⟩ := checkBlockInds_freshAt hInd
-  obtain ⟨hlenCv, hmem₁, hnP₁, hlps₁, hform⟩ := front_checkBlockInds_formers hInd
+  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, -⟩ := blockIndsRunJ_freshAt hInd
+  obtain ⟨hlenCv, hmem₁, hnP₁, hlps₁, hform⟩ := front_blockIndsRunJ_formers hInd
   have hlenCv' : cvTas.length = p₁.members.length := by rw [hmem₁]; exact hlenCv
-  obtain ⟨hnames₀, hfC₀⟩ := checkBlockCtors_freshAt hCtors
+  obtain ⟨hnames₀, hfC₀⟩ := blockCtorsRunJ_freshAt hCtors
   have hfr₁ : ∀ A ∈ ctorsAs, ∀ cA ∈ A, env₁.find? cA.1.name = none :=
     fun A hA cA hcA => (hfC₀ A hA cA hcA).1
   have hnames : ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
@@ -649,7 +743,7 @@ theorem blockRoute_storeInv_tables {env : Env md} {p₀ p : Ix.Kernel.BlockParts
     exact hndC
   have hndT : (cvTas.map (·.name)).Nodup := by
     rw [hnT]; exact hndM
-  obtain ⟨-, hcinv⟩ := front_checkBlockCtors_inv hCtors
+  obtain ⟨-, hcinv⟩ := front_blockCtorsRunJ_inv hCtors
   refine front_checkBlockTables_storeInv hTbl hR ?_
   intro ms cA sorts s hm hI
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
@@ -661,7 +755,9 @@ theorem blockRoute_storeInv_tables {env : Env md} {p₀ p : Ix.Kernel.BlockParts
   -- the former
   obtain ⟨cvT, cvTa, s', hcvi, hs'i, hTn, hTl, hcc, bs, hstrip⟩ := hform i ms hms₀
   obtain rfl : s' = s := Option.some.inj (hs'i.symm.trans hsi)
-  obtain ⟨hTan, hTal, -⟩ := front_checkConstantVal_inv hcc
+  obtain ⟨-, -, -, -, -, -, _, _, _, -, -, -, -, -, hcvEq⟩ := hcc.inv
+  have hTan : cvTa.name = cvT.name := by rw [hcvEq]
+  have hTal : cvTa.levelParams = cvT.levelParams := by rw [hcvEq]
   obtain ⟨caps, hfT₁⟩ := front_consBlockInds_find?_mem (p₁ := p₁) (isRec := isRec) (i := 0)
     (env := env) hndT (List.mem_of_getElem? hcvi)
   rw [← henv₁, hTan, hTn] at hfT₁
@@ -671,9 +767,11 @@ theorem blockRoute_storeInv_tables {env : Env md} {p₀ p : Ix.Kernel.BlockParts
     rw [List.getElem?_zip_eq_some]; exact ⟨hmsi, hcvi⟩
   obtain ⟨A', S', hA', hdcs⟩ := hcinv i (ms, cvTa) hzi
   obtain rfl : A' = [cA] := Option.some.inj (hA'.symm.trans hAi)
-  obtain ⟨c, hc, hc2, sorts', hdc⟩ := front_checkDeclCtors_mem hdcs cA List.mem_cons_self
-  obtain ⟨hcc', cbs, cbody, hcstrip, hres⟩ := front_checkDeclCtor_core hdc
-  obtain ⟨hCan, hCal, hrC, -⟩ := front_checkConstantVal_inv hcc'
+  obtain ⟨c, hc, hc2, sorts', hdc⟩ := front_declCtorsRunJ_mem hdcs cA List.mem_cons_self
+  obtain ⟨hcc', cbs, cbody, hcstrip, hres⟩ := front_declCtorRunJ_core hdc
+  obtain ⟨-, hrC, -, -, -, -, _, _, _, -, -, -, -, -, hcvEq'⟩ := hcc'.inv
+  have hCan : cA.1.name = c.1.name := by rw [hcvEq']
+  have hCal : cA.1.levelParams = c.1.levelParams := by rw [hcvEq']
   have hcAll : c ∈ p₀.allCtors := by
     unfold Ix.Kernel.BlockShape.allCtors
     exact List.mem_flatten.mpr ⟨ms.ctors, List.mem_map_of_mem hmsM, hc⟩
@@ -828,8 +926,7 @@ theorem rec_entry {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
     {cvTas : List (ConstantVal md)}
     {out out' : List (ConstantVal md × Ix.Kernel.TargetMajor md × List (Expr md))}
     (hRec : Ix.Kernel.checkBlockRec ops envC p nested params tbl rd Ms block cvTas = .ok out)
-    (hSt : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) envC.find? p.toBlockShape rd
-      block out = .ok out') :
+    (hSt : Ix.Kernel.StoredRecsRun envC.find? p.toBlockShape rd block out out') :
     ∀ t ∈ out',
       envC.find? t.1.name = none ∧
       (∀ cA ∈ t.2.1.ctors, ∃ M ∈ Ms, cA ∈ M.ctors ∧ M.nPc = t.2.1.nPc) ∧
@@ -842,7 +939,7 @@ theorem rec_entry {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
         (∀ E : Env md, (∀ n, (n ∈ out'.map (·.1.name) ∨ (envC.find? n).isSome = true) →
           (E.find? n).isSome = true) → rhs.constsResolve E = true) ∧
         rhs.looseBVarsBounded 0 = true := by
-  obtain ⟨_, _, _, -, -, hl2, hnames, hacc⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+  obtain ⟨_, _, _, -, -, hl2, hnames, hacc⟩ := hSt.inv
   have hfr := checkBlockRec_freshAt hRec
   have hmaj := rec_majors hRec
   obtain ⟨R⟩ := Ix.Kernel.checkBlockRec_run hRec
@@ -917,8 +1014,7 @@ theorem blockRoute_storeInv_recs {J : Judgements md} (_hfr : ∀ e : Env md, Jud
       envC.find? x.1.name = some (.ctorInfo x.1 M.nPc x.2) ∧
       Ix.Kernel.Expr.ctorTeleOk x.1.type (M.nPc + x.2) = true)
     (hRec : Ix.Kernel.checkBlockRec ops envC p nested params tbl rd Ms block cvTas = .ok out)
-    (hSt : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) envC.find? p.toBlockShape rd
-      block out = .ok out')
+    (hSt : Ix.Kernel.StoredRecsRun envC.find? p.toBlockShape rd block out out')
     (hfire : ∀ (j : Nat) (t : ConstantVal md × Ix.Kernel.TargetMajor md × List (Expr md)),
       out'[j]? = some t →
       ∀ rl ∈ Ix.Kernel.tgtStoredRules envC.find? (·.constsResolve envC) t.1
@@ -1500,6 +1596,22 @@ theorem pos_nestGroupCtors_mem {ctx : NestCtx md} {nPc : Nat} :
         exact ⟨n₁, L₁, h₁, fun x hx => List.mem_append_right _ (h₂ x hx)⟩
     · simp [throw, throwThe, MonadExceptOf.throw] at h
 
+theorem pos_nestGrowGroupAt_mem {eqLvl : Level → Level → CheckM md Bool}
+    {ctx : NestCtx md} {hi : Nat} {us : List Level} {ds : List (Expr md)} :
+    ∀ (cs : List (Key md)) (grp r : List (Key md × Expr md)),
+      nestGrowGroupAt eqLvl ctx hi us ds cs grp = .ok r → ∀ p ∈ grp, p ∈ r
+  | [], grp, r, h, p, hp => by
+    simp only [nestGrowGroupAt, pure, Except.pure, Except.ok.injEq] at h
+    subst h; exact hp
+  | c :: cs, grp, r, h, p, hp => by
+    simp only [nestGrowGroupAt, bind, Except.bind] at h
+    split at h
+    · simp at h
+    rename_i q hq
+    obtain ⟨nI, cty⟩ := q
+    dsimp only at h
+    exact pos_nestGrowGroupAt_mem cs _ r h p (List.mem_append_left _ hp)
+
 theorem pos_nestGrowGroup_mem {ctx : NestCtx md} {hi : Nat} {us : List Level}
     {ds : List (Expr md)} :
     ∀ (cs : List (Key md)) (grp r : List (Key md × Expr md)),
@@ -1852,6 +1964,205 @@ theorem pos_checkBlockPositivity_ok {find? : Key md → Option (ConstantInfo md)
   subst h
   exact hs
 
+theorem pos_nestContNewAt_ok {eqLvl : Level → Level → CheckM md Bool}
+    {rec : List (NestHole md) → Nat → Nat → Expr md → NestState md →
+      CheckM md (NestFieldKind × Expr md × NestState md)}
+    (hrec : pos_WalkOk ctx rec) {prog : List (NestHole md)} {kb : Nat} {n : Key md}
+    {us : List Level} {ds : List (Expr md)} {nPc : Nat} {cty : Expr md} {st : NestState md}
+    {r : NestFieldKind × NestState md} (hs : pos_StOk ctx st)
+    (h : nestContNewAt eqLvl ctx ops env rec prog kb n us ds nPc cty st = .ok r) :
+    pos_StOk ctx r.2 ∧ pos_KeyOk ctx ⟨n, us, ds⟩ := by
+  simp only [nestContNewAt, bind, Except.bind] at h
+  split at h
+  · simp at h
+  rename_i grp hgrow
+  split at h
+  · simp at h
+  rename_i st₁ hfr
+  have hmem := pos_nestGrowGroupAt_mem _ _ _ hgrow (n, cty) (List.mem_singleton_self _)
+  obtain ⟨hs₁, hk⟩ := pos_nestFrame_ok hrec (by exact hs) hfr
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  refine ⟨?_, hk _ hmem⟩
+  intro k hk'
+  dsimp only at hk'
+  split at hk'
+  · rcases pos_nestAcceptGroup_mem grp _ k hk' with hk' | ⟨p, hp, rfl⟩
+    · exact hs₁ k hk'
+    · exact hk p hp
+  · exact hs₁ k hk'
+
+theorem pos_nestContKeyAt_ok {eqLvl : Level → Level → CheckM md Bool}
+    {rec : List (NestHole md) → Nat → Nat → Expr md → NestState md →
+      CheckM md (NestFieldKind × Expr md × NestState md)}
+    (hrec : pos_WalkOk ctx rec) {prog : List (NestHole md)} {kb : Nat} {n : Key md}
+    {us : List Level} {ds : List (Expr md)} {nPc : Nat} {cty : Expr md} {st : NestState md}
+    {r : NestFieldKind × NestState md} (hs : pos_StOk ctx st)
+    (h : nestContKeyAt eqLvl ctx ops env rec prog kb n us ds nPc cty st = .ok r) :
+    pos_StOk ctx r.2 ∧ pos_KeyOk ctx ⟨n, us, ds⟩ := by
+  unfold nestContKeyAt at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  split at h
+  · rename_i hhit
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    refine ⟨hs, ?_⟩
+    simp only [Bool.and_eq_true] at hhit
+    have hm : (⟨n, us, ds⟩ : NestKey md) ∈ st.keys := by simpa using hhit.2
+    exact hs _ (by simpa using hm)
+  · exact pos_nestContNewAt_ok hrec hs h
+
+theorem pos_nestContAt_ok {eqLvl : Level → Level → CheckM md Bool}
+    {rec : List (NestHole md) → Nat → Nat → Expr md → NestState md →
+      CheckM md (NestFieldKind × Expr md × NestState md)}
+    (hrec : pos_WalkOk ctx rec) {prog : List (NestHole md)} {kb : Nat} {n : Key md}
+    {us : List Level} {args : List (Expr md)} {st : NestState md}
+    {r : NestFieldKind × NestState md} (hs : pos_StOk ctx st)
+    (h : nestContAt eqLvl ctx ops env rec prog kb n us args st = .ok r) : pos_StOk ctx r.2 := by
+  simp only [nestContAt, bind, Except.bind] at h
+  split at h
+  · simp at h
+  rename_i q hq
+  have hres : nestCtorsResolved ctx.find? n = true := by
+    cases hc : nestCtorsResolved ctx.find? n
+    · simp [hc, throw, throwThe, MonadExceptOf.throw] at h
+    · rfl
+  simp only [hres, ↓reduceIte] at h
+  obtain ⟨nPc, L⟩ := q
+  dsimp only at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  split at h
+  · split at h
+    · simp at h
+    rename_i ni hni
+    obtain ⟨nI, cty⟩ := ni
+    dsimp only at h
+    split at h
+    · exact (pos_nestContKeyAt_ok hrec hs h).1
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+
+theorem pos_nestPosAt_ok {eqLvl : Level → Level → CheckM md Bool} :
+    ∀ fuel, pos_WalkOk ctx (nestPosAt eqLvl ops env ctx fuel)
+  | 0 => by
+    intro prog _ d kb e st r h
+    simp [nestPosAt, throw, throwThe, MonadExceptOf.throw] at h
+  | fuel + 1 => by
+    intro prog dep kb e st r hs h
+    have ih := pos_nestPosAt_ok (eqLvl := eqLvl) fuel
+    rw [nestPosAt] at h
+    simp only [bind, Except.bind] at h
+    split at h
+    · simp at h
+    rename_i w hw
+    split at h
+    · simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h; exact hs
+    cases w
+    case forallE a b bm =>
+      dsimp only at h
+      split at h
+      · simp [throw, throwThe, MonadExceptOf.throw] at h
+      split at h
+      · simp at h
+      rename_i v hv
+      obtain ⟨k, nb, st₁⟩ := v
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      exact ih _ _ _ _ _ (k, nb, st₁) hs hv
+    all_goals
+      dsimp only at h
+      split at h
+      · split at h
+        · split at h
+          · simp only [pure, Except.pure, Except.ok.injEq] at h
+            subst h; exact hs
+          · simp [throw, throwThe, MonadExceptOf.throw] at h
+        · simp [throw, throwThe, MonadExceptOf.throw] at h
+      · split at h
+        · simp [throw, throwThe, MonadExceptOf.throw] at h
+        split at h
+        · simp at h
+        rename_i v hv
+        obtain ⟨k, st₁⟩ := v
+        simp only [pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        exact pos_nestContAt_ok ih hs hv
+      · simp [throw, throwThe, MonadExceptOf.throw] at h
+
+theorem pos_nestRootAt_ok {eqLvl : Level → Level → CheckM md Bool} {rootFuel : Expr md → Nat}
+    (holes : List (Expr md)) :
+    ∀ (css : List (List (ConstantVal md × Nat))) (st : NestState md) r, pos_StOk ctx st →
+      nestRootAt eqLvl rootFuel ops env ctx holes css st = .ok r → pos_StOk ctx r.2
+  | [], st, r, hs, h => by
+    simp only [nestRootAt, pure, Except.pure, Except.ok.injEq] at h
+    subst h; exact hs
+  | cs :: css, st, r, hs, h => by
+    simp only [nestRootAt, bind, Except.bind] at h
+    split at h
+    · simp at h
+    rename_i v hv
+    obtain ⟨o, st₁⟩ := v
+    have hs₁ := pos_nestCtors_ok (fun c => pos_nestPosAt_ok (eqLvl := eqLvl) (rootFuel c)) _ _ _ hs hv
+    dsimp only at h
+    split at h
+    · simp at h
+    rename_i v₂ hv₂
+    obtain ⟨os, st₂⟩ := v₂
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact pos_nestRootAt_ok holes css _ (os, st₂) hs₁ hv₂
+
+theorem pos_nestSeedsAt_ok {eqLvl : Level → Level → CheckM md Bool} {seedFuel : NestKey md → Nat} :
+    ∀ (ks : List (NestKey md × Nat)) (st r : NestState md), pos_StOk ctx st →
+      nestSeedsAt eqLvl seedFuel ops env ctx ks st = .ok r → ∀ s ∈ ks, pos_KeyOk ctx s.1
+  | [], _, _, _, _, s, hs => nomatch hs
+  | (key, nPc) :: ks, st, r, hs, h, s, hsm => by
+    simp only [nestSeedsAt, bind, Except.bind] at h
+    split at h
+    · simp at h
+    rename_i ni hni
+    obtain ⟨nI, cty⟩ := ni
+    dsimp only at h
+    split at h
+    · simp at h
+    rename_i v hv
+    obtain ⟨k, st₁⟩ := v
+    dsimp only at h
+    obtain ⟨hs₁, hk⟩ := pos_nestContKeyAt_ok (pos_nestPosAt_ok _) hs hv
+    rcases List.mem_cons.mp hsm with rfl | hsm
+    · exact hk
+    · exact pos_nestSeedsAt_ok ks _ _ hs₁ h s hsm
+
+theorem pos_checkBlockPositivityAt_ok {eqLvl : Level → Level → CheckM md Bool}
+    {rootFuel : Expr md → Nat} {find? : Key md → Option (ConstantInfo md)}
+    {p : BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {holes : List (Expr md)}
+    {r : List (List (List NestFieldKind)) × List (List (Expr md)) × NestState md}
+    (hc : blockNestCtx (m := CheckM md) p.toBlockShape cvTas find? = .ok (ctx, holes))
+    (h : checkBlockPositivityAt eqLvl rootFuel ops env find? p cvTas ctorsAs = .ok r) :
+    pos_StOk ctx r.2.2 := by
+  simp only [checkBlockPositivityAt, bind, Except.bind] at h
+  rw [hc] at h
+  dsimp only at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  rename_i v₂ hv₂
+  obtain ⟨outs, st⟩ := v₂
+  have hs := pos_nestRootAt_ok holes ctorsAs {} _ (fun k hk => by simp at hk) hv₂
+  dsimp only at h
+  split at h
+  · simp at h
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  exact hs
+
 end Walk
 
 /-- **An outside class's constructors are stored at its parameter count**: every
@@ -1860,6 +2171,44 @@ class's parameter count, its type a telescope of that many parameters and its fi
 constant-headed residual. The class check reads the count off the container's first
 constructor; the positivity walk of the class's seed walks every constructor of the container
 at the class's parameters, which pins each one's count. -/
+theorem blockRun_outsideCtorsAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {env₁ : Env md}
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heqLvl : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat} {seedFuel : Ix.Kernel.NestKey md → Nat}
+    {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {ctx : Ix.Kernel.NestCtx md}
+    {holes : List (Expr md)} {rd : Ix.Kernel.ClassRead md} {Ms : List (Ix.Kernel.TargetMajor md)}
+    {kinds : List (List (List Ix.Kernel.NestFieldKind))} {nfs : List (List (Expr md))}
+    {pos st : Ix.Kernel.NestState md}
+    (hctx : Ix.Kernel.blockNestCtx (m := Ix.Kernel.CheckM md) p.toBlockShape cvTas env₁.find? = .ok (ctx, holes))
+    (hcls : Ix.Kernel.checkBlockClassesAt eqLvl ops (Ix.Kernel.mkFEnv env₁) env₁ p.toBlockShape ctx.params ctorsAs = .ok (rd, Ms))
+    (hpos : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel ops env₁ env₁.find? p cvTas ctorsAs = .ok (kinds, nfs, pos))
+    (hseeds : Ix.Kernel.nestSeedsAt eqLvl seedFuel ops env₁ ctx (Ix.Kernel.classSeeds ctx holes Ms) pos = .ok st) :
+    ∀ M ∈ Ms, M.member = none → ∀ x ∈ M.ctors,
+      env₁.find? x.1.name = some (.ctorInfo x.1 M.nPc x.2) ∧
+      Ix.Kernel.Expr.ctorTeleOk x.1.type (M.nPc + x.2) = true := by
+  intro M hM hnone x hx
+  obtain ⟨mty, hmty⟩ := checkBlockClassesAt_majors hcls M hM
+  obtain ⟨⟨R⟩, -⟩ := Ix.Kernel.targetMajorOfAt_run heqLvl hmty
+  obtain ⟨-, -, -, -, hct, -, hlen, -⟩ := R.outside_facts hnone
+  have hfind : ctx.find? = env₁.find? := pos_blockNestCtx_find hctx
+  have hcont : Ix.Kernel.nestContainer ctx M.ind = some (M.nPc, M.ctors) := by
+    rw [← hct]
+    unfold Ix.Kernel.targetCtorsOf
+    refine pos_nestContainer_congr ?_ _
+    rw [hfind]
+    exact (funext (Ix.Kernel.mkFEnv_find? env₁)).symm
+  have hpos0 := pos_checkBlockPositivityAt_ok hctx hpos
+  have hseed := pos_nestSeedsAt_ok _ _ _ hpos0 hseeds
+    (Ix.Kernel.nestSeedOf ctx holes M.ind M.lvls M.ds M.nPc)
+    (List.mem_filterMap.mpr ⟨M, hM, by simp [hnone]⟩)
+  unfold pos_KeyOk Ix.Kernel.nestSeedOf at hseed
+  simp only [List.length_map, hlen] at hseed
+  obtain ⟨n, hn, ht⟩ := hseed M.nPc M.ctors hcont x hx
+  rw [hfind] at hn
+  have hname : x.1.name = n := Env.find?_name hn
+  subst hname
+  exact ⟨hn, ht⟩
+
 theorem blockRun_outsideCtors {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {env₁ : Env md}
     {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List (ConstantVal md × Nat))} {ctx : Ix.Kernel.NestCtx md}
@@ -1872,29 +2221,11 @@ theorem blockRun_outsideCtors {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM m
     (hseeds : Ix.Kernel.nestSeeds ops env₁ ctx (Ix.Kernel.classSeeds ctx holes Ms) pos = .ok st) :
     ∀ M ∈ Ms, M.member = none → ∀ x ∈ M.ctors,
       env₁.find? x.1.name = some (.ctorInfo x.1 M.nPc x.2) ∧
-      Ix.Kernel.Expr.ctorTeleOk x.1.type (M.nPc + x.2) = true := by
-  intro M hM hnone x hx
-  obtain ⟨mty, hmty⟩ := checkBlockClasses_majors hcls M hM
-  obtain ⟨⟨R⟩, -⟩ := Ix.Kernel.targetMajorOf_run hmty
-  obtain ⟨-, -, -, -, hct, -, hlen, -⟩ := R.outside_facts hnone
-  have hfind : ctx.find? = env₁.find? := pos_blockNestCtx_find hctx
-  have hcont : Ix.Kernel.nestContainer ctx M.ind = some (M.nPc, M.ctors) := by
-    rw [← hct]
-    unfold Ix.Kernel.targetCtorsOf
-    refine pos_nestContainer_congr ?_ _
-    rw [hfind]
-    exact (funext (Ix.Kernel.mkFEnv_find? env₁)).symm
-  have hpos0 := pos_checkBlockPositivity_ok hctx hpos
-  have hseed := pos_nestSeeds_ok _ _ _ hpos0 hseeds
-    (Ix.Kernel.nestSeedOf ctx holes M.ind M.lvls M.ds M.nPc)
-    (List.mem_filterMap.mpr ⟨M, hM, by simp [hnone]⟩)
-  unfold pos_KeyOk Ix.Kernel.nestSeedOf at hseed
-  simp only [List.length_map, hlen] at hseed
-  obtain ⟨n, hn, ht⟩ := hseed M.nPc M.ctors hcont x hx
-  rw [hfind] at hn
-  have hname : x.1.name = n := Env.find?_name hn
-  subst hname
-  exact ⟨hn, ht⟩
+      Ix.Kernel.Expr.ctorTeleOk x.1.type (M.nPc + x.2) = true :=
+  blockRun_outsideCtorsAt Ix.Kernel.defaultEqLvl_sound hctx
+    (by rwa [Ix.Kernel.checkBlockClasses_eq_at] at hcls)
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hpos)
+    (by rwa [Ix.Kernel.nestSeeds_eq_at] at hseeds)
 
 
 open Ix.Kernel (CheckerOps CheckM BlockParts BlockShape NestCtx ClassRead TargetMajor NestFieldKind
@@ -1902,13 +2233,14 @@ open Ix.Kernel (CheckerOps CheckM BlockParts BlockShape NestCtx ClassRead Target
 
 /-- A class resolved at a member is that member's constructors at the block's parameter
 count. -/
-theorem main_targetMajorOf_member {fe : FEnv md} {p : BlockShape md}
+theorem main_targetMajorOfAt_member {eqLvl : Level → Level → CheckM md Bool}
+    {fe : FEnv md} {p : BlockShape md}
     {ctorsAs : List (List (ConstantVal md × Nat))} {pfvs fvs : List (Expr md)} {mty : Expr md}
     {M : TargetMajor md}
-    (h : Ix.Kernel.targetMajorOf (m := CheckM md) fe p ctorsAs pfvs fvs mty = .ok M)
+    (h : Ix.Kernel.targetMajorOfAt eqLvl fe p ctorsAs pfvs fvs mty = .ok M)
     {t : Nat} (ht : M.member = some t) :
     ctorsAs[t]? = some M.ctors ∧ M.nPc = p.nP := by
-  unfold Ix.Kernel.targetMajorOf at h
+  unfold Ix.Kernel.targetMajorOfAt at h
   split at h
   · split at h
     · rename_i t' _
@@ -1931,15 +2263,23 @@ theorem main_targetMajorOf_member {fe : FEnv md} {p : BlockShape md}
         | skip
   · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw])
 
+theorem main_targetMajorOf_member {fe : FEnv md} {p : BlockShape md}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {pfvs fvs : List (Expr md)} {mty : Expr md}
+    {M : TargetMajor md}
+    (h : Ix.Kernel.targetMajorOf (m := CheckM md) fe p ctorsAs pfvs fvs mty = .ok M)
+    {t : Nat} (ht : M.member = some t) :
+    ctorsAs[t]? = some M.ctors ∧ M.nPc = p.nP :=
+  main_targetMajorOfAt_member (by rwa [Ix.Kernel.targetMajorOf_eq_at] at h) ht
+
 
 /-- **The uniform inductive route keeps the store invariant.** -/
 theorem storeInv_blockRouteJ {J : Judgements md} (hfr : ∀ e : Env md, JudgeFrames J e)
     {env env₂ : Env md} {block : List (ConstantInfo md)} {nP : Nat} (h : StoreInv env)
     (hB : BlockRouteJ J env block nP env₂) : StoreInv env₂ := by
-  obtain ⟨p₀, hdp, hndC, hndM, ops, hops, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes,
-    rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, hctx, hcls, hpos, hseeds,
-    -, -, hRec, hSt, hfire, hTbl, -⟩ := hB
-  obtain ⟨hC, htele, hnd, hfr₁⟩ := blockRoute_storeInv_ctors hfr hops h hndC hndM hInd hp hCtors
+  obtain ⟨p₀, hdp, hndC, hndM, ops, hops, eqLvl, heqLvl, rootFuel, seedFuel, isRec, env₁, cvTas,
+    p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp,
+    hCtors, hctx, hcls, hpos, hseeds, -, -, hRec, hSt, hfire, hTbl, -⟩ := hB
+  obtain ⟨hC, htele, hnd, hfr₁⟩ := blockRoute_storeInv_ctors hfr h hndC hndM hInd hp hCtors
   have hMs : ∀ M ∈ Ms, ∀ x ∈ M.ctors,
       (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁).find? x.1.name
         = some (.ctorInfo x.1 M.nPc x.2) ∧
@@ -1947,11 +2287,11 @@ theorem storeInv_blockRouteJ {J : Judgements md} (hfr : ∀ e : Env md, JudgeFra
     intro M hM x hx
     cases hmem : M.member with
     | none =>
-      obtain ⟨hf, ht⟩ := blockRun_outsideCtors hctx hcls hpos hseeds M hM hmem x hx
+      obtain ⟨hf, ht⟩ := blockRun_outsideCtorsAt heqLvl hctx hcls hpos hseeds M hM hmem x hx
       exact ⟨consBlockCtors_find?_of_base hfr₁ hf, ht⟩
     | some t =>
-      obtain ⟨mty, hmty⟩ := checkBlockClasses_majors hcls M hM
-      obtain ⟨hA, hn⟩ := main_targetMajorOf_member hmty hmem
+      obtain ⟨mty, hmty⟩ := checkBlockClassesAt_majors hcls M hM
+      obtain ⟨hA, hn⟩ := main_targetMajorOfAt_member hmty hmem
       have hAm := List.mem_of_getElem? hA
       rw [hn]
       exact ⟨consBlockCtors_find?_mem hnd hAm hx, htele _ hAm x hx⟩

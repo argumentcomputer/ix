@@ -254,6 +254,37 @@ def nestInstType (ctx : NestCtx md) (hi : Nat) (key : NestKey md) : m (Nat × Ex
     throw (.invalid "nested positivity: mutually inductive types must live in the same universe")
   pure (ty.piBinders.1.length, ty)
 
+/-- Default level equivalence check via `Level.isEquiv`. -/
+def defaultEqLvl (l r : Level) : m Bool :=
+  liftFueled "level comparison" (Level.isEquiv l r)
+
+/-- Parameterized `nestInstType` taking an arbitrary level equivalence check `eqLvl`. -/
+def nestInstTypeAt (eqLvl : Level → Level → m Bool) (ctx : NestCtx md) (hi : Nat)
+    (key : NestKey md) : m (Nat × Expr md) := do
+  let cvC ← unwrapOr (match ctx.find? key.cname with
+      | some (.indInfo cv _) => some cv
+      | _ => none)
+    (.internal "nested positivity: container vanished")
+  unless key.lvls.length = cvC.levelParams.length do
+    throw (.invalid "nested positivity: incorrect number of universe levels")
+  unless (cvC.type.stripPis key.ds.length).isSome do
+    throw (.invalid "nested positivity: the container's type does not bind its parameters")
+  let ty ← unwrapOr (instPisWith key.ds
+      (cvC.type.instantiateLevelParams cvC.levelParams key.lvls))
+    (.invalid "nested positivity: the container's type does not bind its parameters")
+  let s ← unwrapOr (match ty.piBinders.2 with
+      | .sort s => some s
+      | _ => none)
+    (.invalid "nested positivity: the container's type is not a telescope ending in a sort")
+  if ty.piBinders.1.any (fun b => b.1.nestOcc ctx.names ctx.nP hi) then
+    throw (.invalid "nested positivity: a container's index telescope mentions the block")
+  unless ← eqLvl s ctx.sort do
+    throw (.invalid "nested positivity: mutually inductive types must live in the same universe")
+  pure (ty.piBinders.1.length, ty)
+
+theorem nestInstType_eq_at (ctx : NestCtx md) (hi : Nat) (key : NestKey md) :
+    nestInstType (m := m) ctx hi key = nestInstTypeAt (m := m) defaultEqLvl ctx hi key := rfl
+
 /-- A constructor's result is headed by a variable. -/
 def nestResHead (e : Expr md) : Bool :=
   match e.getAppFn with

@@ -10,8 +10,8 @@ input constant's (`Ix.Kernel.Key.isCustomAxiomEligible`). Without the flag both
 are strict, and such an axiom declines.
 
 The kernel decides what is admitted and lists it. Its entries under
-`AxiomPolicy.allowUser` (`Admission.checkBytesUnder`,
-`checkBytesTieredUsingUnder`, run by `Artifact.checkConditional` and
+`AxiomPolicy.allowUser` (`Admission.checkUniformUnder`,
+`checkUniformTieredUsingUnder`, run by `Artifact.checkConditional` and
 `checkTieredConditional`) refuse a role table that leaves an axiom role
 unbound (`Admission.admitAxiomPolicy`) and return the user axioms of the
 declarations they ran over. What is left here is the host's part:

@@ -190,7 +190,7 @@ theorem raise_axiom {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon} {g : N
   obtain ⟨h40, h45, -, -, hcomp, hbin, hfab, -⟩ := std_facts r hstd
   have hgr : Ix.SpecDigest.groupOf r = g :=
     groupOf_of_mem_roleGroup (by rw [hgrp]; exact List.mem_singleton.mpr rfl)
-  have h76 : Ix.SpecDigest.groupOf r ≠ 76 := by
+  have h76 : Ix.SpecDigest.groupOf r ≠ 79 := by
     rcases List.mem_cons.mp hstd with rfl | h1
     · decide
     · rw [List.mem_singleton.mp h1]; decide
@@ -584,7 +584,7 @@ def AxiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     BindingRun calls t ρ Rs → RunStepStores calls t ρ.E₀ → AllBound t → t.check = .ok () →
     ∀ (g : Nat) (r : Ix.Kernel.Role) (a : _root_.Address) (R R₁ R' : Ixon.Env)
       (env₁ : Ix.Kernel.Env .anon),
-      6 ≤ g → g < 77 → roleGroup g = [r] → r ∈ standardAxioms → t.addressOf? r = some a →
+      6 ≤ g → g < 80 → roleGroup g = [r] → r ∈ standardAxioms → t.addressOf? r = some a →
       Admits ρ t g R R' → AdmitsReads ρ t R R' → BndOver.{u} L t (· < g) R₁ env₁ →
       AddsAt R₁ R' a →
       (∃ c ax, recordOf R' a = some c ∧ c.info = .axio ax) ∧

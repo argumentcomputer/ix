@@ -244,6 +244,7 @@ theorem validate_role_op_obs {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hk2] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hk2] at hsk_f
@@ -487,11 +488,11 @@ private theorem typesRep_nil' (κ : _root_.Address → KKey) (Γ : Nat → KExpr
 /-- **The definition's check of an operation's record, from the walk's check at the group's
 limit** (`OpRefine.opFront_of_checked` over `Decl.CheckedDefnAtLim`, the form
 `Typing.checkedLimAt_defn_canon` gives). -/
-theorem opFront_of_checkedLim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+theorem opFront_of_checkedLim_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {bAddr : _root_.Address} {E : Ixon.Env} {order_role : List _root_.Address} {lim : Nat}
     {env : Ix.Kernel.Env .anon} {d d' : Ix.Kernel.Declaration .anon} {k : KKey}
     {ty₀ val₀ ty val : KExpr} {hn : Ix.Kernel.ReducibilityHint}
-    (hinv : Decl.PrefixInv.{u} E t (some lim) env)
+    (hcore : ScopedCoreFacts (Ctx.stored ⟨E, env, t, some lim⟩))
     (hchk : Decl.CheckedDefnAtLim (Ctx.stored ⟨E, env, t, some lim⟩).κ (some lim) calls t
       bAddr E order_role d d')
     (hgood : Good ⟨E, env, t, none⟩ calls)
@@ -517,7 +518,7 @@ theorem opFront_of_checkedLim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     subst hn0
     let c : ScopedCtx := Ctx.stored ⟨E, env, t, some lim⟩
     have hgood_c : Good c.toCtx calls := hgood
-    obtain ⟨hef, hlf⟩ := hinv.scopedCoreFacts
+    obtain ⟨hef, hlf⟩ := hcore
     have hty_tmc_es' : TmC c.κ m_es ty' x_ty := by
       have h := hty_tmc_es
       rwa [Decl.posOf_range 0 ty'] at h
@@ -542,6 +543,18 @@ theorem opFront_of_checkedLim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     exact ⟨hty_bvs, hty_nfv, hty_an, hty'_def, ⟨stype, u', hinf_ty, hred_ty⟩,
       hval_bvs, hval_nfv, hval_an, hval'_def, ⟨vtype, hinf_val, hde_val⟩⟩
 
+theorem opFront_of_checkedLim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {bAddr : _root_.Address} {E : Ixon.Env} {order_role : List _root_.Address} {lim : Nat}
+    {env : Ix.Kernel.Env .anon} {d d' : Ix.Kernel.Declaration .anon} {k : KKey}
+    {ty₀ val₀ ty val : KExpr} {hn : Ix.Kernel.ReducibilityHint}
+    (hinv : Decl.PrefixInv.{u} E t (some lim) env)
+    (hchk : Decl.CheckedDefnAtLim (Ctx.stored ⟨E, env, t, some lim⟩).κ (some lim) calls t
+      bAddr E order_role d d')
+    (hgood : Good ⟨E, env, t, none⟩ calls)
+    (hd : d = .defnDecl ⟨k, [], ty₀⟩ val₀ hn) (hd' : d' = .defnDecl ⟨k, [], ty⟩ val hn) :
+    RoleOps.OpFront env ty val ty val :=
+  opFront_of_checkedLim_core hinv.scopedCoreFacts hchk hgood hd hd'
+
 /-! ## The recurrences and the certificates -/
 
 /-- **What the run's comparison of an operation's recurrences, or check of its certificates,
@@ -559,7 +572,7 @@ def OpEquationFacts (calls : List (Call F)) : Prop :=
     t.check = .ok () →
     ∀ (g : Nat) (r : Role) (a : _root_.Address) (R R₁ R' Ec : Ixon.Env)
       (env₁ : Ix.Kernel.Env .anon) (c : Ixon.Constant) (d : Ixon.Definition) (val₀ val : KExpr),
-      6 ≤ g → g < 77 → IxVM.Consistency.roleGroup g = [r] → r ∈ RoleOps.opRoles → t.addressOf? r = some a →
+      6 ≤ g → g < 80 → IxVM.Consistency.roleGroup g = [r] → r ∈ RoleOps.opRoles → t.addressOf? r = some a →
       Admits ρ t g R R' → AdmitsReads ρ t R R' → AddsAt R₁ R' a →
       WalkedStored ρ t (· < g) R₁ env₁ →
       Typing.RecordsFor R' Ec → Typing.StepStore calls t ρ.E₀ Ec →
@@ -718,6 +731,168 @@ theorem opValidationFactsW_of_equations (L : Ix.Kernel.Env .anon → NativeFam .
   refine ⟨ty, val, ty, val, ty₀, val₀, .opaque, hchecked, hannT, hannV, hreads,
     ⟨c, d, hcR', hinfo⟩, Typing.address_size_of_record hrun.runStore hcE, ?_⟩
   -- the reload
+  intro E hE
+  have hrecE : IxVM.Consistency.recordOf E a = some c :=
+    (Typing.recordOf_eq_recordAt_of_decoded hE.1 a).trans (hE.2.1 a c hcR')
+  have hbl : ∀ x b, ρ.E₀.blobs.get? x = some b → E.blobs.get? x = some b :=
+    fun x b hx => hE.2.2.1 x b (hrd.blobs x b hx)
+  have hrl := LoadedReads.reloadsAs_defn_cons ht hrecE hinfo hlogic hbl hty hvl h1 h2 h3 h4
+    hstored (LoadedReads.canonDefn_eq (key := IxVM.Consistency.keyOf t a) (hn := .opaque) hcT hcV)
+  rw [hkind, hrange, hkeya'] at hrl
+  exact hrl
+
+/-- Direct uniform operation-role validation producing `DeclDefnRunJ`, `Annotates`, `Reads`,
+and `ReloadsAs` from `ScopedCoreFacts` and `RoleOps.WfPrefix` (zero `Decl.PrefixInv`,
+zero `BndOver`). -/
+set_option maxHeartbeats 3200000 in
+theorem opValidation_declDefnRunJ {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {ρ : BRun} {Rs : Nat → Ixon.Env} (hrun : BindingRun calls t ρ Rs) (ht : t.check = .ok ())
+    {g : Nat} {r : Role} {a : _root_.Address} {R R₁ R' Ec : Ixon.Env}
+    {env₁ : Ix.Kernel.Env .anon}
+    (h6 : 6 ≤ g) (h77 : g < 80) (hgrp : IxVM.Consistency.roleGroup g = [r])
+    (hop : r ∈ RoleOps.opRoles) (ha : t.addressOf? r = some a)
+    (hadm : Admits ρ t g R R') (hrd : AdmitsReads ρ t R R')
+    (hadds : AddsAt R₁ R' a) (hle : GroupLe R R₁) (hws : WalkedStored ρ t (· < g) R₁ env₁)
+    (hEc : Typing.RecordsFor R' Ec) (hst : Typing.StepStore calls t ρ.E₀ Ec)
+    (hcore : ScopedCoreFacts (Ctx.stored ⟨Ec, env₁, t, some (valLimit g)⟩))
+    (hpre : RoleOps.WfPrefix env₁ (.role r))
+    (heqCert : ∀ (c : Ixon.Constant) (d : Ixon.Definition) (val₀ val : KExpr),
+      IxVM.Consistency.recordOf ρ.E₀ a = some c → c.info = .defn d → d.lvls.toNat = 0 →
+      IxVM.Consistency.InLogic c →
+      (IxVM.Consistency.exprReader t (fun x => ρ.E₀.blobs.get? x) c id
+        (IxVM.Consistency.soloSelf t a)).read d.value = .ok val₀ →
+      val₀.looseBVarsBounded 0 = true → val₀.allLevelParamsDefined [] = true →
+      LoadedReads.canonAnn c [] (0 + 1) d.value val₀ = some val →
+      Decl.UsedRefsStored t env₁ c →
+      ((Ix.Kernel.Key.role r : KKey) ∈ Ix.Kernel.natOpNames →
+          ∀ eq ∈ Ix.Kernel.natOpEquations 0 (Ix.Kernel.Key.role r : KKey),
+            OpRefine.EqObs Ec t (valLimit g) env₁ (.role r) val eq) ∧
+      ((Ix.Kernel.Key.role r : KKey) ∈ Ix.Kernel.natDivModNames →
+          ∃ proofs : List KExpr, List.Forall₂ (fun st P =>
+            P.looseBVarsBounded 0 = true ∧ P.hasFvar = false ∧ Decl.noLetExpr P = true ∧
+              P.allLevelParamsDefined [] = true ∧
+              OpRefine.CertObs Ec t (valLimit g) env₁ (.role r) val st P)
+            (Ix.Kernel.divModCertStmts (Ix.Kernel.Key.role r : KKey)) proofs)) :
+    ∃ (ty val ty₀ val₀ : KExpr),
+      Ix.Kernel.Semantics.DeclDefnRunJ Ix.Kernel.Model.rulesJ env₁ ⟨.role r, [], ty⟩ val .opaque
+        ⟨(.defnInfo ⟨.role r, [], ty⟩ val .opaque) :: env₁.consts⟩ ∧
+      IxVM.Consistency.Annotates ty ty₀ ∧
+      IxVM.Consistency.Annotates val val₀ ∧
+      IxVM.Consistency.Reads t R' a (.defnInfo ⟨.role r, [], ty₀⟩ val₀ .opaque) ∧
+      (∃ c d, IxVM.Consistency.recordOf R' a = some c ∧ c.info = .defn d) ∧
+      a.hash.size = 32 ∧
+      ∀ E, Typing.RecordsFor R' E →
+        Decl.ReloadsAs E t (RoleOps.installed env₁ (.role r) ty val .opaque)
+          (.defnInfo ⟨.role r, [], ty⟩ val .opaque) := by
+  have htwf : t.wf = true := wf_of_check ht
+  have hrg : r ∈ IxVM.Consistency.roleGroup g := by rw [hgrp]; exact List.mem_singleton.mpr rfl
+  have hkeya : keyOf t a = Ix.Kernel.Key.role r := keyOf_of_addressOf htwf ha
+  have hkeya' : IxVM.Consistency.keyOf t a = Ix.Kernel.Key.role r := hkeya
+  obtain ⟨bAddr, tb, -, -, hρ⟩ := hrun.observed
+  have hval : RoleVal.ValidateRoleIn calls bAddr t g r := by
+    have e : ρ.validated = (observedRun calls bAddr t ρ.E₀ ρ.rank).validated :=
+      congrArg BRun.validated hρ
+    have h1 := hadm.validated r hrg
+    rw [e] at h1
+    exact h1
+  obtain ⟨a', c, d, ha', hcE, hinfo, hkind, hsafety, hlv0, hpin⟩ :=
+    validate_role_op_obs ht hrun.runStore hrun.hashedStored hval hop
+  have ea : a' = a := Option.some.inj (ha'.symm.trans ha)
+  rw [ea] at hcE hpin
+  have hlogic : IxVM.Consistency.InLogic c := by
+    unfold IxVM.Consistency.InLogic
+    rw [hinfo]
+    show Ix.Kernel.Reader.safetyDecline d = none
+    unfold Ix.Kernel.Reader.safetyDecline
+    rw [hkind, hsafety]
+    rfl
+  have hcR' : IxVM.Consistency.recordOf R' a = some c := by
+    obtain ⟨c₁, hc₁⟩ := Option.isSome_iff_exists.mp
+      (hadm.kept r hrg (Or.inl (OpInstall.op_kept hop).1) a ha)
+    have h1 := recordOf_sub hadm.loaded a c₁ hc₁
+    rw [hcE] at h1
+    rw [hc₁, Option.some.inj h1]
+  obtain ⟨hchk, hrefs⟩ := op_walk_facts hrun hρ hval hop ha hadm hcE hinfo hlogic hcR'
+  have ho : Ix.Cert.ownerOf a c = a := by simp [Ix.Cert.ownerOf, hinfo]
+  have hR₁ : IxVM.Consistency.recordOf R₁ a = none := by
+    cases h₁ : IxVM.Consistency.recordOf R₁ a with
+    | none => rfl
+    | some c₁ =>
+      exfalso
+      have e₁ : c₁ = c := Option.some.inj ((OpInstall.recordOf_up hadds h₁).symm.trans hcR')
+      rw [e₁] at h₁
+      have hown : ∀ cb, IxVM.Consistency.recordOf R₁ (Ix.Cert.ownerOf a c) = some cb →
+          IxVM.Consistency.InLogic cb := by
+        intro cb hcb; rw [ho, h₁] at hcb; cases hcb; exact hlogic
+      have hchkρ : ρ.checked a (valLimit g) := by
+        have e₅ : ρ.checked = (observedRun calls bAddr t ρ.E₀ ρ.rank).checked :=
+          congrArg BRun.checked hρ
+        rw [e₅]; exact Or.inl hchk
+      have hstW := hws.1 a c (valLimit g) h₁ (fun ms h => by rw [hinfo] at h; cases h) hlogic
+        hown hchkρ
+      rw [hkeya', hpre.op.fresh] at hstW
+      cases hstW
+  have hnew : New R R' a := by
+    refine ⟨by rw [hcR']; rfl, ?_⟩
+    cases h : IxVM.Consistency.recordOf R a with
+    | none => rfl
+    | some c₀ =>
+      exfalso
+      have h' := recordOf_sub hle.1 a c₀ h
+      rw [hR₁] at h'
+      cases h'
+  have hunit : RoleUnitAt t g a := ⟨r, hrg, ha, Or.inl hop⟩
+  have hstored : Decl.UsedRefsStored t env₁ c :=
+    usedRefsStored_of_walkedStored hadm hadds hws hnew hunit hcR' hrefs
+  have hrecA : Ix.Cert.recordAt ρ.E₀ a = some c := by
+    rw [← hrun.runStore.recordOf_eq_recordAt]; exact hcE
+  obtain ⟨ty₀, val₀, ty, val, hty, hvl, h1, h2, h3, h4, hcT, hcV, hannT, hannV, hcheck⟩ :=
+    Typing.checkedLimAt_defn_canon (order_role := []) ht hrun.bounded hrun.runStore hrecA hinfo
+      hlogic hkind (by simp) hchk Ec hstored
+  have hrange : List.range d.lvls.toNat = [] := by rw [hlv0]; rfl
+  have hgood : Good ⟨Ec, env₁, t, none⟩ calls := hst.good env₁ none
+  have hfront : RoleOps.OpFront env₁ ty val ty val :=
+    opFront_of_checkedLim_core (k := Ix.Kernel.Key.role r) (ty₀ := ty₀) (val₀ := val₀) (ty := ty)
+      (val := val) (hn := .opaque) hcore (hcheck .opaque) hgood
+      (by simp only [LoadedReads.defnDecl, hkind, hrange, hkeya])
+      (by simp only [LoadedReads.defnDecl, hkind, hrange, hkeya])
+  have hblobEc : ∀ x b, ρ.E₀.blobs.get? x = some b → Ec.blobs.get? x = some b :=
+    fun x b hx => hEc.2.2.1 x b (hrd.blobs x b hx)
+  have hcEc : IxVM.Consistency.recordOf Ec a = some c :=
+    (Typing.recordOf_eq_recordAt_of_decoded hEc.1 a).trans (hEc.2.1 a c hcR')
+  have h2' : ty₀.allLevelParamsDefined [] = true := by rw [hrange] at h2; exact h2
+  have h4' : val₀.allLevelParamsDefined [] = true := by rw [hrange] at h4; exact h4
+  have hsh : RoleOps.OpTyShape (.role r) ty :=
+    hpin Ec env₁ ty₀ val₀ hgood hcEc (ReaderReads.exprReader_mono hblobEc hty)
+      (ReaderReads.exprReader_mono hblobEc hvl) h1 h2' h3 h4' ty hannT
+  have hcV' : LoadedReads.canonAnn c [] (0 + 1) d.value val₀ = some val := by
+    rw [hrange] at hcV; exact hcV
+  obtain ⟨hstruct, hwf⟩ := heqCert c d val₀ val hcE hinfo hlv0 hlogic hvl h3 h4' hcV' hstored
+  have hchecked : RoleOps.OpChecked env₁ (.role r) ty val ty val := by
+    have hopN : (Ix.Kernel.Key.role r : KKey) ∈ RoleOps.opNames := by
+      rw [RoleOps.opNames_eq_map]; exact List.mem_map.mpr ⟨r, hop, rfl⟩
+    rcases RoleOps.mem_opNames.mp hopN with hs | hw
+    · exact OpRefine.opChecked_struct_core hs hpre.op hcore hfront hsh (hstruct hs)
+    · exact OpRefine.opChecked_wf_core hw hpre hcore hfront hsh (hwf hw)
+  have hdefnRun := OpInstall.opChecked_run .opaque hcore.1.store hchecked
+  have hreads : IxVM.Consistency.Reads t R' a (.defnInfo ⟨.role r, [], ty₀⟩ val₀ .opaque) := by
+    refine ⟨c, hcR', ?_⟩
+    rw [hinfo]
+    show IxVM.Consistency.InLogic c ∧ ∃ ty value,
+      (IxVM.Consistency.exprReader t (fun x => R'.blobs.get? x) c id
+        (IxVM.Consistency.soloSelf t a)).read d.typ = .ok ty ∧
+      (IxVM.Consistency.exprReader t (fun x => R'.blobs.get? x) c id
+        (IxVM.Consistency.soloSelf t a)).read d.value = .ok value ∧
+      IxVM.Consistency.DefnShape d.kind
+        ⟨IxVM.Consistency.keyOf t a, List.range d.lvls.toNat, ty⟩ value
+        (.defnInfo ⟨.role r, [], ty₀⟩ val₀ .opaque)
+    refine ⟨hlogic, ty₀, val₀, ReaderReads.exprReader_mono hrd.blobs hty,
+      ReaderReads.exprReader_mono hrd.blobs hvl, ?_⟩
+    rw [hkind, hrange, hkeya']
+    show ∃ hint, _ = _
+    exact ⟨.opaque, rfl⟩
+  refine ⟨ty, val, ty₀, val₀, hdefnRun, hannT, hannV, hreads,
+    ⟨c, d, hcR', hinfo⟩, Typing.address_size_of_record hrun.runStore hcE, ?_⟩
   intro E hE
   have hrecE : IxVM.Consistency.recordOf E a = some c :=
     (Typing.recordOf_eq_recordAt_of_decoded hE.1 a).trans (hE.2.1 a c hcR')

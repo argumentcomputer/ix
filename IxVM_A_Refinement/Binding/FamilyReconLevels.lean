@@ -12,7 +12,7 @@ import IxVM_A.Obs.KernelModeled
 This module discharges `StoreLevelsOk t E₀ (Held R)` (`IxVMRefinement.Binding.FamilyRecon`) and
 `StoreIndParamsOk E₀ (Held R)` (constructors match their inductive's parameter count, and mutual
 inductive peers share their parameter count) for every store `groupStore t E₀ (runPayload ...) g`
-(`6 ≤ g ≤ 77`) of a collision-free bounded binding run, as well as for any `UsedClosed` store
+(`6 ≤ g ≤ 80`) of a collision-free bounded binding run, as well as for any `UsedClosed` store
 whose units are basis rows, checked by `UnitCheckedAt`, or checked by `FamilyCallAtLim`.
 
 * Part 1: decidable level-parameter and inductive-parameter checks over `StoreInhabit.basisRows`
@@ -23,7 +23,7 @@ whose units are basis rows, checked by `UnitCheckedAt`, or checked by `FamilyCal
   `check_iota_rule`), together with inductive parameter coherence from
   `check_inductive_shape_ctors`, `check_modeled_ctors`, `check_block_peer_param_agreement`, and
   `block_nparams`.
-* Part 3: strong induction over `6 ≤ g ≤ 77` for `groupStore t E₀ (runPayload calls bAddr t) g`
+* Part 3: strong induction over `6 ≤ g ≤ 80` for `groupStore t E₀ (runPayload calls bAddr t) g`
   via `payReach_payClass_of_run` and `groupStore_usedClosed_all`. -/
 
 namespace IxVM.Refinement.Binding.FamilyRecon
@@ -1679,7 +1679,7 @@ theorem unitCheckedAt_unitLevelsAndParamsOk {calls : List (Call F)} {bAddr : _ro
     UnitLevelsAndParamsOk t E₀ a c :=
   unitCheckedAt_unitLevelsAndParamsOk_blob hS hbd hrec hlogic hU
 
-/-! ## Part 3: `StoreLevelsOk` and `StoreIndParamsOk` over every `groupStore` (`6 ≤ g ≤ 77`) -/
+/-! ## Part 3: `StoreLevelsOk` and `StoreIndParamsOk` over every `groupStore` (`6 ≤ g ≤ 80`) -/
 
 private theorem unitLevelsAndParamsOk_of_nonUnit {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     {a : _root_.Address} {c : Ixon.Constant}
@@ -1697,10 +1697,10 @@ private theorem groupStore_units_levelsAndParamsOk {calls : List (Call F)} {bAdd
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
     (hpin : PreludePinned t) (hcheck : t.check = .ok ())
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g ≤ 77 → ∀ a c,
+    ∀ g, 6 ≤ g → g ≤ 80 → ∀ a c,
       recordOf (groupStore t E₀ (runPayload calls bAddr t) g) a = some c →
       UnitLevelsAndParamsOk t E_b a c := by
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
@@ -1715,7 +1715,7 @@ private theorem groupStore_units_levelsAndParamsOk {calls : List (Call F)} {bAdd
   | zero => exact hbase
   | succ d ih =>
     have hg6' : 6 ≤ 6 + d := by omega
-    have hg77' : 6 + d < 77 := by omega
+    have hg77' : 6 + d < 80 := by omega
     have hih := ih (by omega) (by omega)
     intro a c hc
     have hstep_eq : 6 + (d + 1) = (6 + d) + 1 := by omega
@@ -1760,7 +1760,7 @@ private theorem groupStore_units_levelsAndParamsOk {calls : List (Call F)} {bAdd
           | stored hst => rw [hprev] at hst; cases hst
           | walked hgr => exact hfromWalk hgr
           | famRec _ _ hex =>
-            have hvl : valLimit (6 + d) < 77 := Nat.lt_of_le_of_lt (valLimit_le (6 + d)) hg77'
+            have hvl : valLimit (6 + d) < 80 := Nat.lt_of_le_of_lt (valLimit_le (6 + d)) hg77'
             have hfc := FamilyCallExact.toCall hex
             obtain ⟨c', rs, hc', -, hrs, -, hall, -⟩ :=
               familyCall_isTwinShape hC.runStore hC.hashedStored hvl hfc
@@ -1815,7 +1815,7 @@ private theorem groupStore_units_levelsAndParamsOk {calls : List (Call F)} {bAdd
       · push Not at hdm
         exact unitLevelsAndParamsOk_of_nonUnit hdm.1 hdm.2
 
-/-- **Blob-independent `StoreLevelsParams` holds over every `groupStore ... g` (`6 ≤ g ≤ 77`)
+/-- **Blob-independent `StoreLevelsParams` holds over every `groupStore ... g` (`6 ≤ g ≤ 80`)
 of a collision-free bounded binding run.** -/
 theorem storeLevelsParams_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
@@ -1824,10 +1824,10 @@ theorem storeLevelsParams_of_groupStore {calls : List (Call F)} {bAddr : _root_.
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
     (hpin : PreludePinned t) (hcheck : t.check = .ok ())
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 80) :
     Binding.StoreLevelsParams t (groupStore t E₀ (runPayload calls bAddr t) g) := by
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
   exact Binding.storeLevelsParams_of_units
@@ -1836,7 +1836,7 @@ theorem storeLevelsParams_of_groupStore {calls : List (Call F)} {bAddr : _root_.
       hstep hval hvalAll hws g hg6 hg77 a c hc)
 
 /-- **Both `StoreLevelsOk` and `StoreIndParamsOk` hold over every `groupStore ... g`
-(`6 ≤ g ≤ 77`) of a collision-free bounded binding run.** -/
+(`6 ≤ g ≤ 80`) of a collision-free bounded binding run.** -/
 theorem storeLevelsOk_and_indParamsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     (hC : CollisionFreeRun calls E₀)
@@ -1844,16 +1844,16 @@ theorem storeLevelsOk_and_indParamsOk_of_groupStore {calls : List (Call F)} {bAd
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
     (hpin : PreludePinned t) (hcheck : t.check = .ok ())
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 80) :
     StoreLevelsOk t E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) ∧
     StoreIndParamsOk E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) :=
   storeLevelsParams_of_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep hval hvalAll hws
     hg6 hg77 E₀ (fun y cy hy => ((groupStore_recordOf hb hg6).mp hy).2)
 
-/-- **`StoreLevelsOk` over every `groupStore ... g` (`6 ≤ g ≤ 77`).** -/
+/-- **`StoreLevelsOk` over every `groupStore ... g` (`6 ≤ g ≤ 80`).** -/
 theorem storeLevelsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     (hC : CollisionFreeRun calls E₀)
@@ -1861,15 +1861,15 @@ theorem storeLevelsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.Addr
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
     (hpin : PreludePinned t) (hcheck : t.check = .ok ())
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 80) :
     StoreLevelsOk t E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) :=
   (storeLevelsOk_and_indParamsOk_of_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep
     hval hvalAll hws hg6 hg77).1
 
-/-- **`StoreIndParamsOk` over every `groupStore ... g` (`6 ≤ g ≤ 77`).** -/
+/-- **`StoreIndParamsOk` over every `groupStore ... g` (`6 ≤ g ≤ 80`).** -/
 theorem storeIndParamsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     (hC : CollisionFreeRun calls E₀)
@@ -1877,10 +1877,10 @@ theorem storeIndParamsOk_of_groupStore {calls : List (Call F)} {bAddr : _root_.A
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
     (hpin : PreludePinned t) (hcheck : t.check = .ok ())
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77) :
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 80) :
     StoreIndParamsOk E₀ (Held (groupStore t E₀ (runPayload calls bAddr t) g)) :=
   (storeLevelsOk_and_indParamsOk_of_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep
     hval hvalAll hws hg6 hg77).2

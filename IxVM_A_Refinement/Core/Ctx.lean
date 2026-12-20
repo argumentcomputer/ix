@@ -473,7 +473,7 @@ def intLitExpr : Int → KExpr
   | .negSucc n => .app (.const (.role .intNegSucc) []) (.lit (.natVal n))
 
 /-- **Certified primitive reductions from validated equation groups (`g ≥ 46`)**: once any
-equation-specified role is in force (only after group 76 raises the limit past 46), the
+equation-specified role is in force (only after group 79 raises the limit past 46), the
 constructor anchors are stored and each accelerated equation-specified operation reduces
 literal arguments to its certified result at every depth. -/
 structure PrimEqnEnv (env : Ix.Kernel.Env .anon) : Prop where

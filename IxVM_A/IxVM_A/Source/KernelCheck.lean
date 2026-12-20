@@ -562,7 +562,16 @@ def check_positivity := aiur_fn⟦
                             block_addr: Bytes::AddressRef) -> () {
       let block_addrs = (&(Lists::Node::Cons(block_addr, (&(Lists::Node::Nil)))));
       let body = peel_n_foralls(ctor_ty, n_params);
-      check_positivity_fields(body, block_addrs, n_params)
+      check_positivity_fields(body, block_addrs, n_params);
+      -- Both native callers check the result's parent and level vector first.
+      -- Lean v4.34.1 src/kernel/inductive.cpp:144–160,1248 also checks
+      -- occurrences erased by conversion in the parameter domains.
+      let (_, result) = nat_pi_binders(body);
+      let (head, _) = KernelTypes::collect_spine(result);
+      let KernelTypes::KExprNode::Const(parent, us) = (*(head));
+      let members = (&(Lists::Node::Cons(parent, (&(Lists::Node::Nil)))));
+      KernelModeled::check_uniform_occs(ctor_ty, members, Lists::length(us), n_params, 0,
+        (&(Lists::Node::Nil)))
     }
 ⟧
 
@@ -795,8 +804,9 @@ def check_inductive_shape_ctors := aiur_fn⟦
 ⟧
 
   -- The declared shape of a modeled type's constructors (`checkIndShape`,
-  -- `indParamsOk`): their records, counts and return types. Their parameter
-  -- domains, field universes and positivity are the model's to justify.
+  -- `indParamsOk`): their records, counts and return types. The family check
+  -- compares parameter domains and checks field universes and positivity
+  -- in `KernelModeled::check_modeled_ctor_guards`.
 
 def check_modeled_ctors := aiur_fn⟦
   fn check_modeled_ctors(rc: KernelRoles::RoleCtx, n_params: Field, n_indices: Field, num_ctors: Field,
@@ -1480,6 +1490,20 @@ def build_flat_block := aiur_fn⟦
           detect_aux_from_recrs_ex(rec_block_addr, primary_block,
                                          univ_offset, originals) } ,
       }
+    }
+⟧
+
+  -- For a nested recursor the major premise can name an external container.
+  -- The first recursor's major premise identifies the original block. Compare the family
+  -- against the constructor closure and feed the generated list to the rules.
+
+def canonical_flat := aiur_fn⟦
+  inline fn canonical_flat(rec_block: Bytes::AddressRef, parent_block: Bytes::AddressRef,
+                           univ_offset: Field)
+        -> Lists::List<(Bytes::AddressRef, Field, Lists::List<KernelTypes::KExpr>, Lists::List<KernelTypes::KLevel>)> {
+      let primary = primary_parent_block_of(rec_block, parent_block);
+      let candidate = build_flat_block(rec_block, parent_block, univ_offset);
+      KernelModeled::check_nested_aux(primary, candidate, univ_offset)
     }
 ⟧
 
@@ -2374,7 +2398,7 @@ def nat_rule_rhs := aiur_fn⟦
 ⟧
 
 def nat_check_rules := aiur_fn⟦
-  fn nat_check_rules(rules: Lists::List<KernelTypes::KRecRule>, block: Bytes::AddressRef,
+  fn nat_check_rules(rc: KernelRoles::RoleCtx, rules: Lists::List<KernelTypes::KRecRule>, block: Bytes::AddressRef,
                      idx: Field, t: Bytes::AddressRef, lps: Lists::List<KernelTypes::KLevel>, np: Field, ni: Field,
                      pw: KernelTypes::KLevel, n: Field, univ_offset: Field, tty: KernelTypes::KExpr,
                      motive_ty: KernelTypes::KExpr, rec: Bytes::AddressRef, rlvls: Lists::List<KernelTypes::KLevel>,
@@ -2386,10 +2410,10 @@ def nat_check_rules := aiur_fn⟦
           assert_eq!(cidx, j, "recursor rule is out of ctor order");
           let KernelTypes::KConstantInfo::Ctor(_, _, _, _, _, _, c_nf, _) = (*(Ingress::get_ci_cprj(block, idx, j)));
           assert_eq!(rnf, c_nf, "recursor rule field count differs from the ctor's");
-          assert_eq!(wrap_rel(0, nat_rule_rhs(block, idx, t, lps, np, ni, pw, n, univ_offset, tty, motive_ty,
+          assert_eq!(wrap_rel(rc, 0, nat_rule_rhs(block, idx, t, lps, np, ni, pw, n, univ_offset, tty, motive_ty,
                                            rec, rlvls, j), rhs), 1,
             "native recursor: a stored rule is not the generated one up to consumed wrappers");
-          nat_check_rules(rest, block, idx, t, lps, np, ni, pw, n, univ_offset, tty, motive_ty, rec, rlvls, j + 1) } ,
+          nat_check_rules(rc, rest, block, idx, t, lps, np, ni, pw, n, univ_offset, tty, motive_ty, rec, rlvls, j + 1) } ,
       }
     }
 ⟧
@@ -2429,10 +2453,10 @@ def nat_rec_check := aiur_fn⟦
         (&(KernelTypes::KExprNode::Forall(fam1, concl, pw))), 0);
       let minors = nat_minors(block, idx, parent_addr, lps, n_p, n_i, pw, num_ctors, univ_offset, 0, major, 0);
       let gen_ty = nat_replace_pis(pw, n_p, tty, (&(KernelTypes::KExprNode::Forall(motive_ty, minors, pw))), 0);
-      assert_eq!(wrap_rel(0, gen_ty, ty), 1,
+      assert_eq!(wrap_rel(rc, 0, gen_ty, ty), 1,
         "native recursor: the stored type is not the generated one up to consumed wrappers");
       let rec_c = find_peer_recursor_with_spec(rec_block_addr, parent_addr, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0, addr);
-      nat_check_rules(rules, block, idx, parent_addr, lps, n_p, n_i, pw, num_ctors, univ_offset, tty,
+      nat_check_rules(rc, rules, block, idx, parent_addr, lps, n_p, n_i, pw, num_ctors, univ_offset, tty,
         motive_ty, rec_c, build_rec_lvls_list(nlvls, 0), 0)
     }
 ⟧
@@ -2444,20 +2468,20 @@ def nat_rec_check := aiur_fn⟦
   -- a stored `let` is related only to a generated `let`, type with type, value with value,
   -- body with body; neither side's `let` is expanded, so the stored term names no constant
   -- in a `let` that the generated term does not name at the same place.
-  -- A wrapper is a constant stored as a definition whose value is `λ x₁ … xₖ, x₁`, every λ
-  -- carrying the datum `never`, applied to exactly `k` arguments; consuming it leaves its first
-  -- argument.
+  -- The binding designates the wrapper and its arity. The definition must
+  -- return its first argument and carry `never` on every lambda. The raw
+  -- role index remains available during a group's own validation.
 
 def wrap_rel := aiur_fn⟦
-  fn wrap_rel(sm: Field, g: KernelTypes::KExpr, d: KernelTypes::KExpr) -> Field {
+  fn wrap_rel(rc: KernelRoles::RoleCtx, sm: Field, g: KernelTypes::KExpr, d: KernelTypes::KExpr) -> Field {
       match (*(g)) {
         KernelTypes::KExprNode::Let(t, v, b) => {
           match (*(d)) {
             KernelTypes::KExprNode::Let(t2, v2, b2) => {
-              match wrap_rel(sm, t, t2) {
+              match wrap_rel(rc, sm, t, t2) {
                 1 => {
-                  match wrap_rel(sm, v, v2) {
-                    1 => {  wrap_rel(sm, b, b2) } ,
+                  match wrap_rel(rc, sm, v, v2) {
+                    1 => {  wrap_rel(rc, sm, b, b2) } ,
                     _ => {  0 } ,
                   } } ,
                 _ => {  0 } ,
@@ -2472,24 +2496,24 @@ def wrap_rel := aiur_fn⟦
                 KernelTypes::KExprNode::App(f, a) => {
                   match (*(d)) {
                     KernelTypes::KExprNode::App(f2, a2) => {
-                      match wrap_rel(sm, f, f2) { 1 => {  wrap_rel(sm, a, a2) } , _ => {  0 } , } } ,
+                      match wrap_rel(rc, sm, f, f2) { 1 => {  wrap_rel(rc, sm, a, a2) } , _ => {  0 } , } } ,
                     _ => {  0 } ,
                   } } ,
                 KernelTypes::KExprNode::Lam(t, b, m) => {
                   match (*(d)) {
-                    KernelTypes::KExprNode::Lam(t2, b2, m2) => {  wrap_binder(sm, t, b, m, t2, b2, m2) } ,
+                    KernelTypes::KExprNode::Lam(t2, b2, m2) => {  wrap_binder(rc, sm, t, b, m, t2, b2, m2) } ,
                     _ => {  0 } ,
                   } } ,
                 KernelTypes::KExprNode::Forall(t, b, m) => {
                   match (*(d)) {
-                    KernelTypes::KExprNode::Forall(t2, b2, m2) => {  wrap_binder(sm, t, b, m, t2, b2, m2) } ,
+                    KernelTypes::KExprNode::Forall(t2, b2, m2) => {  wrap_binder(rc, sm, t, b, m, t2, b2, m2) } ,
                     _ => {  0 } ,
                   } } ,
                 KernelTypes::KExprNode::Proj(s, i, e) => {
                   match (*(d)) {
                     KernelTypes::KExprNode::Proj(s2, i2, e2) => {
                       match Bytes::address_eq(s, s2) * Fields::is_zero(i - i2) {
-                        1 => {  wrap_rel(sm, e, e2) } ,
+                        1 => {  wrap_rel(rc, sm, e, e2) } ,
                         _ => {  0 } ,
                       } } ,
                     _ => {  0 } ,
@@ -2502,12 +2526,12 @@ def wrap_rel := aiur_fn⟦
 ⟧
 
 def wrap_binder := aiur_fn⟦
-  fn wrap_binder(sm: Field, t: KernelTypes::KExpr, b: KernelTypes::KExpr, m: KernelTypes::KLevel,
+  fn wrap_binder(rc: KernelRoles::RoleCtx, sm: Field, t: KernelTypes::KExpr, b: KernelTypes::KExpr, m: KernelTypes::KLevel,
                  t2: KernelTypes::KExpr, b2: KernelTypes::KExpr, m2: KernelTypes::KLevel) -> Field {
       match KernelLevels::pw_eq(m, m2) {
         1 => {
-          match wrap_dom(sm, t, t2) {
-            1 => {  wrap_rel(sm, b, b2) } ,
+          match wrap_dom(rc, sm, t, t2) {
+            1 => {  wrap_rel(rc, sm, b, b2) } ,
             _ => {  0 } ,
           } } ,
         _ => {  0 } ,
@@ -2516,24 +2540,24 @@ def wrap_binder := aiur_fn⟦
 ⟧
 
 def wrap_dom := aiur_fn⟦
-  fn wrap_dom(sm: Field, t: KernelTypes::KExpr, t2: KernelTypes::KExpr) -> Field {
+  fn wrap_dom(rc: KernelRoles::RoleCtx, sm: Field, t: KernelTypes::KExpr, t2: KernelTypes::KExpr) -> Field {
       match (*(t)) {
-        KernelTypes::KExprNode::Let(_, _, _) => {  wrap_rel(sm, t, t2) } ,
+        KernelTypes::KExprNode::Let(_, _, _) => {  wrap_rel(rc, sm, t, t2) } ,
         _ => {
           match sm {
             0 => {
-              match wrap_rel(sm, t, t2) {
+              match wrap_rel(rc, sm, t, t2) {
                 1 => {  1 } ,
                 _ => {
-                  match consume_wrapper(t) {
-                    (1, a) => {  wrap_dom(sm, a, t2) } ,
+                  match consume_wrapper(rc, t) {
+                    (1, a) => {  wrap_dom(rc, sm, a, t2) } ,
                     _ => {  0 } ,
                   } } ,
               } } ,
             _ => {
-              match consume_wrapper(t) {
-                (1, a) => {  wrap_dom(sm, a, t2) } ,
-                _ => {  wrap_rel(sm, t, t2) } ,
+              match consume_wrapper(rc, t) {
+                (1, a) => {  wrap_dom(rc, sm, a, t2) } ,
+                _ => {  wrap_rel(rc, sm, t, t2) } ,
               } } ,
           } } ,
       }
@@ -2541,7 +2565,7 @@ def wrap_dom := aiur_fn⟦
 ⟧
 
 def consume_wrapper := aiur_fn⟦
-  fn consume_wrapper(t: KernelTypes::KExpr) -> (Field, KernelTypes::KExpr) {
+  fn consume_wrapper(rc: KernelRoles::RoleCtx, t: KernelTypes::KExpr) -> (Field, KernelTypes::KExpr) {
       let (h, args) = KernelTypes::collect_spine(t);
       match (*(h)) {
         KernelTypes::KExprNode::Const(w, _) => {
@@ -2552,7 +2576,12 @@ def consume_wrapper := aiur_fn⟦
                   match lam_first_arity(v, 0) {
                     (1, k) => {
                       match k - (Lists::length(rest) + 1) {
-                        0 => {  (1, a) } ,
+                        0 => {
+                          let role = KernelRoles::role_index_of(rc, w);
+                          match k - KernelRoleSpec::wrapper_arity(role - 1) {
+                            0 => {  (1, a) } ,
+                            _ => {  (0, t) } ,
+                          } } ,
                         _ => {  (0, t) } ,
                       } } ,
                     _ => {  (0, t) } ,
@@ -2759,7 +2788,7 @@ def check_recursor_canonical_at := aiur_fn⟦
                 _ => {  (&(KernelTypes::KLevelNode::Zero)) } ,
               };
               let rec_lvls_list = build_rec_lvls_list(nlvls, 0);
-              let flat = build_flat_block(rec_block_addr, parent_block_addr,
+              let flat = canonical_flat(rec_block_addr, parent_block_addr,
                                                 univ_offset);
               let peer_recs = build_peer_recs(flat, rec_block_addr, addr);
               let flat_own_params = build_flat_own_params(flat);
@@ -2825,7 +2854,7 @@ def canonical_rules_at_pos := aiur_fn⟦
               match form {
                 1 => {  1 } ,
                 _ => {
-                  match wrap_rel(1, canonical_ty, ty) {
+                  match wrap_rel(rc, 1, canonical_ty, ty) {
                     1 => {  form } ,
                     _ => {
                       assert_eq!(form, 0,
@@ -2838,7 +2867,7 @@ def canonical_rules_at_pos := aiur_fn⟦
               -- validation, whose limit is below the group count) is the reconstruction itself
               assert_eq!(KernelRoles::rc_validates_group(rc), 0,
                 "a family record checked in a group's validation is not the canonical reconstruction");
-              assert_eq!(wrap_rel(1, canonical_ty, ty), 1,
+              assert_eq!(wrap_rel(rc, 1, canonical_ty, ty), 1,
                 "recursor declared type is neither the canonical reconstruction nor its full consumption");
               assert_eq!(Fields::is_zero(form - 1), 0,
                 "a family recursor record takes the reconstruction at one member and the full consumption at another");
@@ -2935,7 +2964,9 @@ def compare_rules := aiur_fn⟦
                           block_addr: Bytes::AddressRef, ind_idx: Field, num_ctors: Field, pos: Field,
                           elim: KernelTypes::KLevel, ty: KernelTypes::KExpr, minor_off: Field) -> () {
       match (*(stored)) {
-        Lists::Node::Nil => {  () } ,
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(canonical));
+          () } ,
         Lists::Node::Cons(r, rest) => {
           match r {
             KernelTypes::KRecRule::Mk(cidx, nf, rhs) => {
@@ -2952,7 +2983,9 @@ def compare_rules := aiur_fn⟦
                   () } ,
               };
               match (*(canonical)) {
-                Lists::Node::Nil => {  () } ,
+                Lists::Node::Nil => {
+                  assert_eq!(0, 1, "extra recursor rule without a generated branch");
+                  () } ,
                 Lists::Node::Cons(cbody, crest) => {
                   let pre = (n_p + n_mot) + n_min;
                   let minor = minor_off + pos;

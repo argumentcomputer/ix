@@ -72,7 +72,7 @@ theorem annotateCore_bridge {mode : CheckMode} {env : Env md} :
       obtain ⟨ty', body', pw, hty, hbody, rfl⟩ := Ix.Kernel.annotateCore_lam_inv h
       exact .lam (annotateCore_bridge hty) (annotateCore_bridge hbody)
     | proj sn i pe =>
-      obtain ⟨e'', _, _, he, _, _, _, _, _, _, _, _, rfl⟩ := Ix.Kernel.annotateCore_proj_inv h
+      obtain ⟨e'', he, rfl⟩ := Ix.Kernel.annotateCore_proj_name h
       exact .proj (annotateCore_bridge he)
     | letE ty v b lm =>
       obtain ⟨_, _, _, _, hb, -⟩ := Ix.Kernel.annotateCore_letE_inv h

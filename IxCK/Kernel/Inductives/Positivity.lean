@@ -1063,31 +1063,19 @@ def nestRootCanon (ctx : (NestCtx md)) (cv : (ConstantVal md)) : Option (Expr md
   nestCanonCrest ctx.names (ctx.lps.map .param) ctx.nP
     (cv.type.instantiateLevelParams cv.levelParams (ctx.lps.map .param))
 
-/-! ### Uniform occurrences: Lean's `check_uniform_ind_occs`
+/-! ### Uniform occurrences
 
-Lean (`inductive.cpp` `check_uniform_ind_occs`,
-called first thing by `add_inductive`) walks every constructor type
-SYNTACTICALLY — every subterm, `let`s, projections and the parameters'
-own domains included — and rejects every occurrence of a member that is
-not literally `T.{lps} p⃗`: the declaration's level parameters, applied
-to exactly the parameter variables (over-applied, the extra arguments
-are walked too; in a parameter's domain every occurrence is rejected).
-Reduction never creates such an occurrence (the members are not yet in
-the environment), so the syntactic check covers every occurrence a
-later reduct could expose or erase.
+Lean v4.34.1 checks applications of the family against the binder depth
+(`src/kernel/inductive.cpp:144-160,1248`). A lambda in a constructor
+parameter domain can itself supply the required bound variables. For
+example, `fun x => T x` passes the one-parameter check even there.
 
-Here it reads the root frame's canonical crest (`nestRootCanon`): every WHOLE
-application `T_m.{lps} p⃗` replaced by the member's hole before the
-parameters are instantiated (`nestCanonCrest`) — an over-applied one has its
-extra arguments walked — so an occurrence at other levels, or applied to
-anything but exactly the parameters, is a member constant left over.
-The parameters' domains must be free of members altogether.
-
-The check reads the STORED constructor, i.e. the annotation of the
-declared one: that is the declared type with its `let`s inlined (the
-annotation pass returns the ζ reduct), so an occurrence only in a
-`let`'s type, or in the value of a `let` its body never uses, is not
-seen (Lean reads it; an accepted superset). -/
+The installer checks the declared constructor, including its `let`s,
+with `uniformOccs` in gate G2. The positivity walk also checks the
+annotated constructor. It requires member-free parameter domains, so
+it rejects the example even in a beta-erased argument. The canonical
+crest replaces each whole uniform application by its hole. A member
+constant left in the crest signals a nonuniform occurrence. -/
 
 /-- Does a member or a hole occur in one of the first `n` binder domains
 of `e`?  (The parameters' domains, at `n = nP`.) -/
@@ -1096,8 +1084,7 @@ def Expr.piDomsOcc (names : List (Key md)) (lo hi : Nat) : Nat → (Expr md) →
   | n + 1, .forallE d b _ => d.nestOcc names lo hi || piDomsOcc names lo hi n b
   | _ + 1, _ => false
 
-/-- **Lean's `check_uniform_ind_occs` at one constructor `cv`** (see
-the section header): the parameters' domains of its stored type name no
+/-- The positivity walk requires that the parameter domains of `cv` name no
 member, and its canonical crest (`nestRootCanon`: every whole application
 `T_m.{lps} p⃗` abstracted) has no member constant left.  A type without
 `nP` leading binders fails (the constructor stage already declined it). -/
@@ -1127,7 +1114,7 @@ instantiated at the key (the members' whole applications abstracted,
 `nestCrest`), typed
 at the holes' context, every field through `nestPos`, the field-order check, the result,
 the normal form recorded.  What only the root has is, BEFORE
-the walk, Lean's uniform-occurrence check on its constructors
+the walk, the uniform-occurrence check on its stored constructors
 (`nestUniform`), and — at the install — the fields' universes at the
 holes (`checkAbsCtorSorts`, `BlockInstall.lean`). -/
 
@@ -1203,7 +1190,7 @@ def nestSeeds (ops : CheckerOps md m) (env : (Env md)) (ctx : (NestCtx md)) :
     nestSeeds ops env ctx ks st
 
 /-- **Positivity through containers, for a whole block** (the unit
-tests' entry): Lean's uniform-occurrence check (`nestUniform`), then
+tests' entry): the stored uniform-occurrence check (`nestUniform`), then
 the root frame (`nestRoot`) from the empty state.  `ctorss` are the members'
 constructors ANNOTATED (not normalised: the function reduces itself).
 Returns the accepted instantiations, the kinds, every constructor's
@@ -1215,6 +1202,204 @@ def nestedBlockPositivity (ops : CheckerOps md m) (env : (Env md)) (ctx : (NestC
   nestUniform ctx ctorss
   let (outs, st) ← nestRoot ops env ctx holes ctorss {}
   pure ⟨st.keys, outs.map (·.map (·.1)), outs.map (·.map (·.2)), st.ctorNfs⟩
+
+/-- Default seed walk fuel derived from the key's parameter terms. -/
+def seedWalkFuel (key : NestKey md) : Nat :=
+  key.ds.foldl (fun a d => max a (whnfWalkFuel d)) fuelSlack
+
+/-- Parameterized `nestGrowGroup` using `eqLvl`. -/
+def nestGrowGroupAt (eqLvl : Level → Level → m Bool) (ctx : (NestCtx md)) (hi : Nat)
+    (us : List Level) (ds : List (Expr md)) :
+    List (Key md) → List ((Key md) × (Expr md)) → m (List ((Key md) × (Expr md)))
+  | [], grp => pure grp
+  | c :: cs, grp => do
+    let (_, cty) ← nestInstTypeAt eqLvl ctx hi ⟨c, us, ds⟩
+    nestGrowGroupAt eqLvl ctx hi us ds cs (grp ++ [(c, cty)])
+
+theorem nestGrowGroup_eq_at (ctx : NestCtx md) (hi : Nat) (us : List Level) (ds : List (Expr md)) :
+    ∀ (cs : List (Key md)) (grp : List (Key md × Expr md)),
+      nestGrowGroup (m := m) ctx hi us ds cs grp =
+        nestGrowGroupAt (m := m) defaultEqLvl ctx hi us ds cs grp
+  | [], _ => rfl
+  | c :: cs, grp => by
+    simp only [nestGrowGroup, nestGrowGroupAt, nestInstType_eq_at]
+    congr 1; funext x; exact nestGrowGroup_eq_at ctx hi us ds cs _
+
+/-- Parameterized `nestContNew` using `eqLvl`. -/
+def nestContNewAt (eqLvl : Level → Level → m Bool) (ctx : (NestCtx md)) (ops : CheckerOps md m)
+    (env : (Env md))
+    (rec : List (NestHole md) → Nat → Nat → (Expr md) → (NestState md) → m (NestFieldKind × (Expr md) × (NestState md)))
+    (prog : List (NestHole md)) (kb : Nat) (n : (Key md)) (us : List Level) (ds : List (Expr md))
+    (nPc : Nat) (cty : (Expr md)) (st : (NestState md)) : m (NestFieldKind × (NestState md)) := do
+  let wp := nestWalkStack ctx prog ds
+  let grp ← nestGrowGroupAt eqLvl ctx (ctx.hiAt wp.length) us ds (nestFrameMates ctx n) [(n, cty)]
+  let act := st.active
+  let st := { st with active := grp.map (fun p => ({ cname := p.1, lvls := us, ds := ds } : (NestKey md))) ++ act }
+  let st ← nestFrame ctx ops env rec wp (ctx.hiAt wp.length) us ds nPc grp st
+  return (.nested (kb != 0),
+    { st with active := act,
+              keys := if ds.all (fun x => x.fvarB ≤ ctx.hiAt 0) then
+                nestAcceptGroup us ds grp st.keys else st.keys })
+
+theorem nestContNew_eq_at (ctx : NestCtx md) (ops : CheckerOps md m) (env : Env md)
+    (rec : List (NestHole md) → Nat → Nat → Expr md → NestState md → m (NestFieldKind × Expr md × NestState md))
+    (prog : List (NestHole md)) (kb : Nat) (n : Key md) (us : List Level) (ds : List (Expr md))
+    (nPc : Nat) (cty : Expr md) (st : NestState md) :
+    nestContNew ctx ops env rec prog kb n us ds nPc cty st =
+      nestContNewAt defaultEqLvl ctx ops env rec prog kb n us ds nPc cty st := by
+  simp only [nestContNew, nestContNewAt, nestGrowGroup_eq_at]
+
+/-- Parameterized `nestContKey` using `eqLvl`. -/
+def nestContKeyAt (eqLvl : Level → Level → m Bool) (ctx : (NestCtx md)) (ops : CheckerOps md m)
+    (env : (Env md))
+    (rec : List (NestHole md) → Nat → Nat → (Expr md) → (NestState md) → m (NestFieldKind × (Expr md) × (NestState md)))
+    (prog : List (NestHole md)) (kb : Nat) (n : (Key md)) (us : List Level) (ds : List (Expr md))
+    (nPc : Nat) (cty : (Expr md)) (st : (NestState md)) : m (NestFieldKind × (NestState md)) :=
+  if st.active.contains ⟨n, us, ds⟩ then
+    throw (.invalid "nested positivity: non valid occurrence of the datatypes being \
+      declared (an instantiation in progress, reached through reduction)")
+  else if ds.all (fun x => x.fvarB ≤ ctx.hiAt 0) && st.keys.contains ⟨n, us, ds⟩ then
+    pure (.nested (kb != 0), st)
+  else nestContNewAt eqLvl ctx ops env rec prog kb n us ds nPc cty st
+
+theorem nestContKey_eq_at (ctx : NestCtx md) (ops : CheckerOps md m) (env : Env md)
+    (rec : List (NestHole md) → Nat → Nat → Expr md → NestState md → m (NestFieldKind × Expr md × NestState md))
+    (prog : List (NestHole md)) (kb : Nat) (n : Key md) (us : List Level) (ds : List (Expr md))
+    (nPc : Nat) (cty : Expr md) (st : NestState md) :
+    nestContKey ctx ops env rec prog kb n us ds nPc cty st =
+      nestContKeyAt defaultEqLvl ctx ops env rec prog kb n us ds nPc cty st := by
+  simp only [nestContKey, nestContKeyAt, nestContNew_eq_at]
+
+/-- Parameterized `nestCont` using `eqLvl`. -/
+def nestContAt (eqLvl : Level → Level → m Bool) (ctx : (NestCtx md)) (ops : CheckerOps md m)
+    (env : (Env md))
+    (rec : List (NestHole md) → Nat → Nat → (Expr md) → (NestState md) → m (NestFieldKind × (Expr md) × (NestState md)))
+    (prog : List (NestHole md)) (kb : Nat) (n : (Key md)) (us : List Level) (args : List (Expr md))
+    (st : (NestState md)) : m (NestFieldKind × (NestState md)) := do
+  let q ← unwrapOr (nestContainer ctx n) nestNonValid
+  unless nestCtorsResolved ctx.find? n do throw nestCtorsMissing
+  if args.length < q.1 ||
+      !(args.drop q.1).all (fun x => !x.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length)) then
+    throw nestNonValid
+  if n == quotName then throw nestNonValid
+  unless (args.take q.1).all (fun x => x.bvarB == 0 && x.fvarB ≤ ctx.hiAt prog.length) do
+    throw (.invalid "nested positivity: nested inductive datatypes parameters \
+      cannot contain local variables")
+  let ni ← nestInstTypeAt eqLvl ctx (ctx.hiAt prog.length) ⟨n, us, args.take q.1⟩
+  unless args.length == q.1 + ni.1 do
+    throw (.invalid "nested positivity: type expected (a container instance that is not \
+      fully applied)")
+  nestContKeyAt eqLvl ctx ops env rec prog kb n us (args.take q.1) q.1 ni.2 st
+
+theorem nestCont_eq_at (ctx : NestCtx md) (ops : CheckerOps md m) (env : Env md)
+    (rec : List (NestHole md) → Nat → Nat → Expr md → NestState md → m (NestFieldKind × Expr md × NestState md))
+    (prog : List (NestHole md)) (kb : Nat) (n : Key md) (us : List Level) (args : List (Expr md))
+    (st : NestState md) :
+    nestCont ctx ops env rec prog kb n us args st =
+      nestContAt defaultEqLvl ctx ops env rec prog kb n us args st := by
+  simp only [nestCont, nestContAt, nestInstType_eq_at, nestContKey_eq_at]
+
+/-- Parameterized `nestPos` using `eqLvl`. -/
+def nestPosAt (eqLvl : Level → Level → m Bool) (ops : CheckerOps md m) (env : (Env md))
+    (ctx : (NestCtx md)) :
+    Nat → List (NestHole md) → Nat → Nat → (Expr md) → (NestState md) → m (NestFieldKind × (Expr md) × (NestState md))
+  | 0, _, _, _, _, _ => throw (.notImplemented "nested positivity: fuel")
+  | fuel + 1, prog, dep, kb, e, st => do
+    let hi := ctx.hiAt prog.length
+    let w ← ops.whnf env dep e
+    if !w.nestOcc ctx.names ctx.nP hi then
+      return (.ordinary, (if e.nestOcc ctx.names ctx.nP hi then w else e), st)
+    match w with
+    | .forallE a b bm =>
+      if a.nestOcc ctx.names ctx.nP hi then
+        throw (.invalid "nested positivity: non positive occurrence of the datatypes \
+          being declared")
+      let (k, nb, st) ←
+        nestPosAt eqLvl ops env ctx fuel prog (dep + 1) (kb + 1) (b.instantiate1 (.fvar dep a)) st
+      pure (k, .forallE a (nb.abstract1 dep) bm, st)
+    | _ =>
+      let args := w.getAppArgs
+      match w.getAppFn with
+      | .fvar i _ =>
+        match nestHoleAt ctx prog i with
+        | some h =>
+          if args.all (fun x => !x.nestOcc ctx.names ctx.nP hi) &&
+              args.length + h.key.ds.length == nestArity ctx h.key.cname then
+            return (if i < ctx.hiAt 0 then
+                (if kb == 0 then .recursive (i - ctx.nP) else .reflexive (i - ctx.nP))
+              else .inProgress, w, st)
+          else throw nestNonValid
+        | none => throw nestNonValid
+      | .const n us =>
+        if ctx.names.contains n then throw nestNonValid
+        let (k, st) ← nestContAt eqLvl ctx ops env (nestPosAt eqLvl ops env ctx fuel) prog kb n us args st
+        pure (k, w, st)
+      | _ => throw nestNonValid
+
+theorem nestPos_eq_at (ops : CheckerOps md m) (env : Env md) (ctx : NestCtx md) :
+    ∀ (fuel : Nat) (prog : List (NestHole md)) (dep kb : Nat) (e : Expr md) (st : NestState md),
+      nestPos ops env ctx fuel prog dep kb e st =
+        nestPosAt defaultEqLvl ops env ctx fuel prog dep kb e st
+  | 0, _, _, _, _, _ => rfl
+  | fuel + 1, prog, dep, kb, e, st => by
+    have ih : nestPos ops env ctx fuel = nestPosAt defaultEqLvl ops env ctx fuel := by
+      funext p d k x s; exact nestPos_eq_at ops env ctx fuel p d k x s
+    simp only [nestPos, nestPosAt, ih, nestCont_eq_at]
+
+/-- Parameterized `nestRoot` using `eqLvl` and a per-crest fuel function `rootFuel`. -/
+def nestRootAt (eqLvl : Level → Level → m Bool) (rootFuel : Expr md → Nat)
+    (ops : CheckerOps md m) (env : (Env md)) (ctx : (NestCtx md)) (holes : List (Expr md)) :
+    List (List ((ConstantVal md) × Nat)) → (NestState md) →
+      m (List (List (List NestFieldKind × (Expr md))) × (NestState md))
+  | [], st => pure ([], st)
+  | cs :: css, st => do
+    let (o, st) ← nestCtors ctx ops env (fun crest => nestPosAt eqLvl ops env ctx (rootFuel crest))
+      [] (ctx.hiAt 0) (ctx.lps.map .param) ctx.params ctx.names holes cs st
+    let (os, st) ← nestRootAt eqLvl rootFuel ops env ctx holes css st
+    pure (o :: os, st)
+
+theorem nestRoot_eq_at (ops : CheckerOps md m) (env : Env md) (ctx : NestCtx md)
+    (holes : List (Expr md)) :
+    ∀ (css : List (List (ConstantVal md × Nat))) (st : NestState md),
+      nestRoot ops env ctx holes css st =
+        nestRootAt defaultEqLvl whnfWalkFuel ops env ctx holes css st
+  | [], _ => rfl
+  | cs :: css, st => by
+    have hp : (fun (crest : Expr md) => nestPos ops env ctx (whnfWalkFuel crest)) =
+        (fun (crest : Expr md) => nestPosAt defaultEqLvl ops env ctx (whnfWalkFuel crest)) := by
+      funext crest p d k x s; exact nestPos_eq_at ops env ctx _ p d k x s
+    simp only [nestRoot, nestRootAt, hp]
+    congr 1; funext x; rw [nestRoot_eq_at]
+
+/-- Parameterized `nestSeeds` using `eqLvl` and a per-seed fuel function `seedFuel`. -/
+def nestSeedsAt (eqLvl : Level → Level → m Bool) (seedFuel : NestKey md → Nat)
+    (ops : CheckerOps md m) (env : (Env md)) (ctx : (NestCtx md)) :
+    List ((NestKey md) × Nat) → (NestState md) → m (NestState md)
+  | [], st => pure st
+  | (key, nPc) :: ks, st => do
+    let F := seedFuel key
+    let (_, cty) ← nestInstTypeAt eqLvl ctx (ctx.hiAt 0) key
+    let (_, st) ← nestContKeyAt eqLvl ctx ops env (nestPosAt eqLvl ops env ctx F) [] 0
+      key.cname key.lvls key.ds nPc cty st
+    nestSeedsAt eqLvl seedFuel ops env ctx ks st
+
+theorem nestSeeds_eq_at (ops : CheckerOps md m) (env : Env md) (ctx : NestCtx md) :
+    ∀ (ks : List (NestKey md × Nat)) (st : NestState md),
+      nestSeeds ops env ctx ks st =
+        nestSeedsAt defaultEqLvl seedWalkFuel ops env ctx ks st
+  | [], _ => rfl
+  | (key, nPc) :: ks, st => by
+    have hp : nestPos ops env ctx (seedWalkFuel key) =
+        nestPosAt defaultEqLvl ops env ctx (seedWalkFuel key) := by
+      funext p d k x s; exact nestPos_eq_at ops env ctx _ p d k x s
+    simp only [nestSeeds, nestSeedsAt, seedWalkFuel, nestInstType_eq_at]
+    congr 1; funext ni
+    rw [nestContKey_eq_at, show nestPos ops env ctx
+      (key.ds.foldl (fun a d => max a (whnfWalkFuel d)) fuelSlack) =
+      nestPosAt defaultEqLvl ops env ctx
+        (key.ds.foldl (fun a d => max a (whnfWalkFuel d)) fuelSlack) from hp]
+    congr 1; funext r
+    exact nestSeeds_eq_at ops env ctx ks r.2
 
 end Nested
 

@@ -320,6 +320,28 @@ theorem checkBlockCtors_head {env₀ env : Env md} {q : BlockShape md} :
       simp only [List.getElem?_cons_succ] at hA ⊢
       exact checkBlockCtors_head hrest i A hA
 
+theorem blockCtorsRunJ_head {J : Judgements md} {env₀ env : Env md} {q : BlockShape md}
+    {l : List (MemberShape md × ConstantVal md)} {ctorsAs : List (List (ConstantVal md × Nat))}
+    {sortsss : List (List (List Level))}
+    (h : BlockCtorsRunJ J env₀ env q l ctorsAs sortsss) :
+    ∀ (i : Nat) (A : List (ConstantVal md × Nat)), ctorsAs[i]? = some A →
+      ∃ mc, l[i]? = some mc ∧ ∀ cA ∈ A, ∃ us, cA.1.type.piResult.getAppFn = .const mc.1.cvT.name us := by
+  obtain ⟨hlen, -, hall⟩ := h
+  intro i A hA
+  have hil : i < l.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hA).1
+  obtain ⟨A', sortss, hA', -, hcs⟩ := hall i l[i] (List.getElem?_eq_getElem hil)
+  obtain rfl : A = A' := Option.some.inj (hA.symm.trans hA')
+  refine ⟨l[i], List.getElem?_eq_getElem hil, fun cA hcA => ?_⟩
+  obtain ⟨hlenC, -, hallc⟩ := hcs
+  obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
+  have hjl : j < l[i].1.ctors.length := by
+    rw [← hlenC]; exact (List.getElem?_eq_some_iff.mp hj).1
+  obtain ⟨-, sorts, -, hrun⟩ := hallc j l[i].1.ctors[j] cA (List.getElem?_eq_getElem hjl) hj
+  obtain ⟨-, ⟨cbs, cbody, hstrip, hres⟩, -⟩ := hrun
+  simp only [Ix.Kernel.structCtorResidOk, Bool.and_eq_true, beq_iff_eq] at hres
+  exact ⟨q.lps.map .param, by
+    rw [piResult_of_stripPis _ hstrip, piResult_of_getAppFn_const hres.1.1, hres.1.1]⟩
+
 end Majors
 
 /-! ## Capability records -/
@@ -382,18 +404,18 @@ theorem blockRoute_newRec {J : Judgements md} {env env₂ : Env md}
           rules = tgtStoredRules envC.find? res cv mI rP M rhss ∧
           (KCapCtors env → ∀ c ∈ M.ctors, recRuleKOf envC.find? c.1.name = true →
             M.ctors.length ≤ 1) := by
-  obtain ⟨p₀, -, hnd, -, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
-    kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, hcls, -, -, -, -, hRec, hSt, -,
-    hTbl, -⟩ := hB
+  obtain ⟨p₀, -, hnd, -, ops, -, eqLvl, heqLvl, -, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss,
+    ctx, holes, rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, hcls, -, -,
+    -, -, hRec, hSt, -, hTbl, -⟩ := hB
   subst hp
   simp only [BlockParts.complete_toBlockShape] at hCtors hcls hRec hSt hTbl
-  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := blockIndsRunJ_freshAt hInd
   have hmem₁ : p₁.members = p₀.members := by rw [hp₁]; rfl
   have hlenCv : cvTas.length = p₁.members.length := by
     have := congrArg List.length hnT
     simp only [List.length_map] at this
     rw [this, hmem₁]
-  obtain ⟨hnames₀, hfC₀⟩ := checkBlockCtors_freshAt hCtors
+  obtain ⟨hnames₀, hfC₀⟩ := blockCtorsRunJ_freshAt hCtors
   have hfr : ∀ A ∈ ctorsAs, ∀ cA ∈ A, env₁.find? cA.1.name = none :=
     fun A hA cA hcA => (hfC₀ A hA cA hcA).1
   have hnames : ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
@@ -458,7 +480,7 @@ theorem blockRoute_newRec {J : Judgements md} {env env₂ : Env md}
   generalize hC : consBlockCtors p₁.nP ctorsAs env₁ = envC at hRec hSt hTbl hind hnoRec
   -- the recursors are fresh at `envC`
   have hfR := checkBlockRec_freshAt hRec
-  obtain ⟨_, _, _, -, hlr, hlen', hnamesR, hall⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+  obtain ⟨_, _, _, -, hlr, hlen', hnamesR, hall⟩ := hSt.inv
   have hfR' : ∀ o ∈ out', envC.find? o.1.name = none ∧ o.1.name.isProjFnShape = false := by
     intro o' ho'
     have hmem : o'.1.name ∈ out.map (·.1.name) := by
@@ -504,8 +526,8 @@ theorem blockRoute_newRec {J : Judgements md} {env env₂ : Env md}
     rcases checkBlockRec_majorCtors hRec out[j] (List.getElem_mem hjlt) with h0 | ⟨M, hM, hMc⟩
     · rw [h0]; simp
     rw [hMc] at hc ⊢
-    obtain ⟨mty, hmty⟩ := checkBlockClasses_majors hcls M hM
-    obtain ⟨⟨R⟩, -⟩ := Ix.Kernel.targetMajorOf_run hmty
+    obtain ⟨mty, hmty⟩ := checkBlockClassesAt_majors hcls M hM
+    obtain ⟨⟨R⟩, -⟩ := Ix.Kernel.targetMajorOfAt_run heqLvl hmty
     obtain ⟨cvj, cnP, T, us, cvT, caps, hcj, hhead, hfT', hK⟩ := Ix.Kernel.recRuleKOf_inv hk
     cases R with
     | member I t ms ctorsA hfn ht hms hctors hpar nfs =>
@@ -514,7 +536,7 @@ theorem blockRoute_newRec {J : Judgements md} {env env₂ : Env md}
         rw [← hC]; exact consBlockCtors_find?_mem hndAll (List.mem_of_getElem? hctors) hc
       rw [hfC] at hcj
       obtain ⟨rfl, -, -⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj hcj)
-      obtain ⟨mc, hmc, hheads⟩ := checkBlockCtors_head hCtors t ctorsA hctors
+      obtain ⟨mc, hmc, hheads⟩ := blockCtorsRunJ_head hCtors t ctorsA hctors
       obtain ⟨hmc1, -⟩ := List.getElem?_zip_eq_some.mp hmc
       rw [hms] at hmc1
       obtain rfl := Option.some.inj hmc1

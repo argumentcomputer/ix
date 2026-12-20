@@ -189,7 +189,7 @@ theorem rec_canon_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
   have hsLoad' : ∀ x ∈ loadCalls, x ∈ calls := fun x hx => hsub_chk x (hsubM x (hsLoad x hx))
   -- the route's parent is the tied one
   let cS : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hcS : Core.ScopedCoreFacts cS := hstep.inv.scopedCoreFacts
+  have hcS : Core.ScopedCoreFacts cS := hstep.scopedCoreFacts
   have htmM := htmS.mono hextM
   obtain ⟨a, dom, us, ha, hpi, hhead⟩ := Decl.scopedCalleesSpec cS hcS .rec_to_parent_addr _ _ _
     _ _ evScan _ _ _ _ _ rfl (Core.CoreGood.ofRaw (hgood.sub hsScan') (fun _ _ => trivial)) E' htmM
@@ -331,19 +331,19 @@ theorem nat_rec_check_rules_run
       (rulesCalls : List (Call F)),
       Heap.Extends heap rulesHeap ∧
       ObsFn Obs.W "KernelCheck::nat_check_rules"
-        [rules, parentBlock, parentIndex, parent, lps, parameters, indices, pw, constructors,
+        [rc, rules, parentBlock, parentIndex, parent, lps, parameters, indices, pw, constructors,
           univOffset, tty, motiveTy, recC, rlvls, .field 0] rulesHeap result final rulesCalls ∧
       (∀ cl ∈ rulesCalls, cl ∈ calls) := by
   match Obs.«KernelCheck::nat_rec_check».obs observed with
   | .run (m219 := m219) (m299 := m299) (m308 := m308) (m324 := m324) (m382 := m382)
-      (m1455 := m1455) (hv11 := recShape) (hv81 := parentShape) (ev231 := ev231) (sg306 := sg306)
+      (m_izwoobdr := m1455) (hv11 := recShape) (hv81 := parentShape) (ev231 := ev231) (sg306 := sg306)
       (hm318 := hm318) (hm332 := hm332) (sg389 := sg389) (hm447 := hm447) (ev403 := ev403)
       (ev464 := ev464) (hm492 := hm492) (ev560 := ev560) (ev588 := ev588) (ev546 := ev546)
       (ev525 := ev525) (hm653 := hm653) (hm676 := hm676) (ev617 := ev617) (ev749 := ev749)
       (ev794 := ev794) (ev735 := ev735) (ev714 := ev714) (hm835 := hm835) (ev889 := ev889)
       (hm914 := hm914) (ev875 := ev875) (ev823 := ev823) (ev969 := ev969) (hm1010 := hm1010)
       (ev938 := ev938) (ev1057 := ev1057) (hm1201 := hm1201) (ev1165 := ev1165)
-      (ev1259 := ev1259) (hm1325 := hm1325) (hm_euasjrux := hm_peer) (ev1296 := ev1296) (ev1465 := ev1465)
+      (ev1259 := ev1259) (hm1325 := hm1325) (hm_euasjrux := hm_peer) (ev1296 := ev1296) (ev_teeszjpu := ev1465)
       (ev1347 := ev1347) (hc1487 := children) .. =>
     injection recShape with _ _ recFields
     simp only [List.cons.injEq, and_true] at recFields
@@ -413,7 +413,7 @@ theorem ruleCell_not_nil {h : Heap F} {addr : Nat} {xs : List (SourceValue F)}
 scoped context that allows every call, rule `k`'s field count is the field count of any
 constructor the environment stores at the key of constructor projection `j + k` of the block
 and member index the check loads from. -/
-theorem nat_check_rules_fields {c : Core.ScopedCtx} (hc : Core.ScopedCoreFacts c)
+theorem nat_check_rules_fields {wrapRc : SourceValue F} {c : Core.ScopedCtx} (hc : Core.ScopedCoreFacts c)
     (hall : ∀ cl, c.allowed cl)
     {refs recurAddrs : List _root_.Address} {univs : List Ixon.Univ} {sharing : List Ixon.Expr}
     {blobs : List (_root_.Address × ByteArray)} {tree : Ingress.BinderTreeData}
@@ -424,7 +424,7 @@ theorem nat_check_rules_fields {c : Core.ScopedCtx} (hc : Core.ScopedCoreFacts c
       Ingress.RulesTraceRep refs recurAddrs univs sharing blobs tree h j root rus p →
       j + rus.length < 18446744069414584321 →
       ObsFn Obs.W "KernelCheck::nat_check_rules"
-        [p, bp, .field i, x_t, x_lps, x_np, x_ni, x_pw, x_n, x_uo, x_tty, x_mty, x_rec, x_rlvls,
+        [wrapRc, p, bp, .field i, x_t, x_lps, x_np, x_ni, x_pw, x_n, x_uo, x_tty, x_mty, x_rec, x_rlvls,
           .field (j : F)] h r h' cs →
       Core.Good c.toCtx cs → Bytes.RepAddressRef Core.addrTy h b bp →
       ∀ (k : Nat) (ru : Ixon.RecursorRule) (cv : ConstantVal .anon) (nP nF : Nat),
@@ -443,9 +443,9 @@ theorem nat_check_rules_fields {c : Core.ScopedCtx} (hc : Core.ScopedCoreFacts c
     | cons cell hf raw planned levels rs =>
       match Obs.«KernelCheck::nat_check_rules».obs ev with
       | .Nil (ld12 := ld) .. => exact (ruleCell_not_nil cell ld).elim
-      | .Cons (m98 := mC) (m230 := mR) (cs111 := csC) (cs384 := csRec) (v401 := vNext)
-          (ld12 := ld) (ev113 := evC) (ld107 := ldC) (heq215 := hnfEq) (ev_nryuxiev := evRhs)
-          (ev240 := evWrap) (op513 := hjNext) (ev386 := evRec) (hc515 := hcalls) .. =>
+      | .Cons (m98 := mC) (m230 := mR) (cs111 := csC) (cs384 := csRec) (v_gjrbiidu := vNext)
+          (ld12 := ld) (ev113 := evC) (ld107 := ldC) (heq215 := hnfEq) (ev_sjzvmnug := evRhs)
+          (ev240 := evWrap) (op_drznbjnj := hjNext) (ev386 := evRec) (hc515 := hcalls) .. =>
         obtain ⟨hrnf, hrest⟩ := ruleCell_load cell ld
         have hjlt : j < 18446744069414584321 := by
           simp only [List.length_cons] at hlen
@@ -529,13 +529,13 @@ theorem rec_rule_fields_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     nat_rec_check_rules_run evNat
   have ext : Heap.Extends loadedHeap rulesHeap := eC.trans (eN.trans eR)
   let cS : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hcS : Core.ScopedCoreFacts cS := hstep.inv.scopedCoreFacts
+  have hcS : Core.ScopedCoreFacts cS := hstep.scopedCoreFacts
   have hgood : Core.Good ⟨E, env, t, lim⟩ rulesCalls :=
     (hst.good env lim).sub (fun x hx => hsCanon x (hsNat x (hsRules x hx)))
   have hidx : ZMod.val ((ip.idx.toNat : Nat) : F) = ip.idx.toNat :=
     ZMod.val_natCast_of_lt (by unfold Aiur.Library.U32.Goldilocks.modulus; omega)
   have evRules' : ObsFn Obs.W "KernelCheck::nat_check_rules"
-      [rulesPtr, blkPtrP, .field ((ip.idx.toNat : Nat) : F), parentV, lps,
+      [rcv, rulesPtr, blkPtrP, .field ((ip.idx.toNat : Nat) : F), parentV, lps,
         .field (rc.params.toNat : F), .field (rc.indices.toNat : F), pw,
         .field (ind.ctors.size : F), univ, tty, mty, recC, rlvls, .field ((0 : Nat) : F)]
       rulesHeap result final rulesCalls := by

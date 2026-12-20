@@ -125,7 +125,8 @@ theorem targetParamsDefEqFO_eq (env : Env md) (d : Nat) (names : List (Key md))
   | _ :: _, [] => rfl
   | a :: as, b :: bs => by
     rw [targetParamsDefEqFO, targetParamsDefEq]
-    simp only [targetAbsFO_eq, canonParamsFO_eq, exprEqFO_eq, fo_inferType natOps,
+    simp only [bvarBoundFO_eq, Expr.bvarB_eq, Expr.fvarB_eq, targetAbsFO_eq,
+      canonParamsFO_eq, exprEqFO_eq, fo_inferType natOps,
       fo_isDefEq natOps, targetParamsDefEqFO_eq env d names lvls holes pfvs as bs]
     ssplit
 
@@ -195,7 +196,7 @@ theorem teleErasedEqFO_eq :
   | _ :: _, [] => rfl
   | a :: as, b :: bs => by
     rw [teleErasedEqFO, List.map_cons, List.map_cons, List.cons_beq_cons, teleErasedEqFO_eq as bs,
-      eraseFVarTysFO_eq, eraseFVarTysFO_eq, exprEqFO_eq]
+      eraseFVarTysFO_eq, eraseFVarTysFO_eq, exprEqFO_eq, binderMetaEqFO_eq]
     rfl
 
 section WithNatOps2

@@ -65,7 +65,7 @@ theorem blockRoute_formerCaps {J : Judgements md} {env env₂ : Env md}
     hTbl, -⟩ := hB
   subst hp
   simp only [BlockParts.complete_toBlockShape] at hTbl
-  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, -⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, -⟩ := blockIndsRunJ_freshAt hInd
   refine ⟨p₀, p₁, hdp, by rw [hp₁]; rfl, by rw [hp₁]; rfl, fun T cv caps hf hn => ?_⟩
   have hnew₂ := checkBlockTables_newSat (Q := fun x => ∃ t, x = .projInfo t)
     (fun t => ⟨t, rfl⟩) hTbl

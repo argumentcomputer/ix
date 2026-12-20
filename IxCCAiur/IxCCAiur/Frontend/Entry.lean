@@ -103,6 +103,12 @@ def encodeExportsPure (env : IxElabEnv) : Ix.Frontend.Circuit.Wire.ByteList :=
 
 /-! ## Section 2: Certified `VerifyParams` Circuit Entrypoints -/
 
+/-- Frontend claims authenticate only the claim and blob channels. In particular,
+indexing them must not invoke constant decoding or its kernel-specific intrinsics. -/
+def frontendStore (p : VerifyParams) : Store :=
+  { claim := p.claim, consts := .empty, blobs := blobTrieOfList .empty p.blobs
+    roles := .empty, trees := .empty, recursors := .empty, hints := .empty }
+
 /-- **Parse-only certified entrypoint (`IxCCAiur.Frontend.verifyParsePure`)**:
     1. Indexes `p : VerifyParams` and BLAKE3-authenticates `p.claim` against `[d0..d7]`.
     2. Parses `ElabClaim` and fails closed on `kind ≠ 0` or any flag
@@ -113,7 +119,7 @@ def encodeExportsPure (env : IxElabEnv) : Ix.Frontend.Circuit.Wire.ByteList :=
     Returns `1` iff valid, `0` otherwise. -/
 def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  let s := p.index
+  let s := frontendStore p
   match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
   | none => 0
   | some claimIxvm =>
@@ -147,7 +153,7 @@ def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
        - Otherwise: returns `0`. -/
 def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  let s := p.index
+  let s := frontendStore p
   match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
   | none => 0
   | some claimIxvm =>
@@ -202,7 +208,7 @@ def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
        `outputAddr` (and `exportsAddr` when `hasExports`). -/
 def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  let s := p.index
+  let s := frontendStore p
   match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
   | none => 0
   | some claimIxvm =>
@@ -252,7 +258,7 @@ def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
          content address against `outputAddr`. -/
 def verifyElabIxonLitePure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  let s := p.index
+  let s := frontendStore p
   match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
   | none => 0
   | some claimIxvm =>

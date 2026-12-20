@@ -5,7 +5,7 @@ import Ix.CompileCertified
 import Ix.ModeCheck
 
 /-!
-# Lean's own kernel on con-leche's end-to-end fixtures (report-only)
+# Lean's own kernel on con-leche's end-to-end fixtures
 
 Upstream con-leche ships its end-to-end fixtures as `lean4export` NDJSON
 streams (`tests/e2e/*.ndjson`). For each plain `.ndjson` file this runner
@@ -37,11 +37,11 @@ carries upstream's expected exit code from `tests/e2e-expected.txt`
 (0 accept, 1 reject, 2 decline, 3 error; `-` when the file has no row of its
 own, as for fixtures used only in `--compare` runs).
 
-The battery is report-only: every difference from the pinned table is
+In Lean-only mode every difference from the pinned table is
 printed and the exit code is 0. Only infrastructure failures (a child that
 cannot be spawned, an unreadable pinned table or fixture directory, a failed
-hash) exit non-zero. Without a fixture directory the runner prints that it
-was skipped and exits 0.
+hash) exit non-zero. Without a fixture directory the Lean-only runner reports a skip.
+The Ix comparison requires the directory and returns failure on any difference.
 
 ## Running
 
@@ -81,7 +81,11 @@ Lean table records as loading: the certified compiler and the role binding,
 then the shipped `ixck check` (see the section *ix's verdict* below). It
 prints the cross-tab of Lean's pinned verdict against ix's, the fixtures Lean rejects and ix
 accepts, and the fixtures Lean accepts and ix does not, and compares with
-`Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv`, report-only. It needs `ixck`,
+`Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv`. A discrepancy in fixture identity,
+Lean outcome, stage, verdict or diagnostic class exits 1. Even during regeneration,
+an acceptance of a Lean rejection must match a documented exception. To check the
+two pinned tables without running any fixtures, use `--check-pins` alone or with
+the Lean and Ix table paths in that order. A live comparison needs `ixck`,
 the compiler's modules and the Blake3 libraries built
 (`lake build ixck Ix.CompileCertified Ix.ModeCheck Ix.LeanExport
 IxCK.Kernel.PinGen.Certs Blake3`). The pinned table
@@ -795,6 +799,56 @@ def ixRowOf (pinned : Row) (blob : String) (o : Outcome) : IxRow :=
 
 def ixVerdictOrder : List String := ["accept", "reject", "limit", "decline", "timeout", "crash"]
 
+/-- The exceptions in docs/claims.md are specific to the fixture bytes and
+Lean's rejection. Changing either requires review even when regenerating the
+Ix table. A later refusal by Ix needs no exception.
+
+Lean v4.34.1's level comparison (src/kernel/level.cpp:523-544) is incomplete.
+The auxiliary name check (src/kernel/inductive.cpp:467,514) compares names
+that the content-addressed installer represents with distinct keys. -/
+def IxRow.undocumentedAcceptance (r : IxRow) : Bool :=
+  if r.leanVerdict != "reject" || r.verdict != "accept" then false
+  else if r.stage != "check" then true
+  else match r.name, r.blob, r.leanMessage with
+    | "level_complete_equiv.ndjson", "545d06be9142840690826e81a61c05bcc8f818c6",
+        "declaration type mismatch, has type" => false
+    | "level_complete_leq.ndjson", "0a188fb3ea1d6b76ecdb114a30b07ae078ce7253",
+        "universe level of type_of(arg ##) of is too big for the corresponding inductive datatype" => false
+    | "nested_aux_clash.ndjson", "ccc1fecdc1987c7a7ffaa596c9c37b495a7be3db",
+        "constant has already been declared" => false
+    | _, _, _ => true
+
+private def checkAcceptances (rows : Array IxRow) : IO Bool := do
+  for r in rows do
+    unless ixVerdictOrder.contains r.verdict do
+      throwInfra s!"{r.name}: unknown Ix verdict {r.verdict}"
+  let unknown := rows.filter IxRow.undocumentedAcceptance
+  for r in unknown do
+    IO.eprintln s!"undocumented acceptance of Lean rejection: {r.pinned}"
+  return unknown.isEmpty
+
+private def loadedPins (path : System.FilePath) : IO (Array Row) := do
+  let (_, pins) ← readPins path
+  let loaded := (pins.toArray.map (·.2)).filter (·.load == "load") |>.qsort (·.name < ·.name)
+  if loaded.isEmpty then throwInfra s!"{path}: no loaded fixtures"
+  for r in loaded do
+    unless verdictOrder.contains r.verdict do
+      throwInfra s!"{path}: {r.name}: unknown Lean verdict {r.verdict}"
+  return loaded
+
+/-- Cross-check the pinned results without the external con-leche checkout. -/
+def checkPins (leanPath ixPath : System.FilePath) : IO UInt32 := do
+  let loaded ← loadedPins leanPath
+  let pins ← readIxPins ixPath
+  for r in loaded do
+    let some p := pins[r.name]? | throwInfra s!"{ixPath}: missing {r.name}"
+    unless p.blob == r.blob && p.leanVerdict == r.verdict && p.leanMessage == r.message do
+      throwInfra s!"{ixPath}: inconsistent fixture or Lean verdict for {r.name}"
+  unless loaded.size == pins.size do throwInfra s!"{ixPath}: extra fixtures"
+  unless ← checkAcceptances (pins.toArray.map Prod.snd) do return 1
+  IO.println s!"checked {loaded.size} pinned Ix results against {leanPath}"
+  return 0
+
 def ixSummarize (rows : Array IxRow) : IO Unit := do
   IO.println s!"fixtures: {rows.size}"
   IO.println "cross-tab (rows: Lean's pinned verdict; columns: ix's):"
@@ -819,7 +873,8 @@ def ixCompare (rows : Array IxRow) (pins : Std.HashMap String IxRow) : IO Nat :=
       IO.println s!"DIFF {r.name}: not in the pinned table"
     | some p =>
       for (field, got, want) in [("blob", r.blob, p.blob), ("lean", r.leanVerdict, p.leanVerdict),
-          ("stage", r.stage, p.stage), ("verdict", r.verdict, p.verdict),
+          ("lean_message", r.leanMessage, p.leanMessage), ("stage", r.stage, p.stage),
+          ("verdict", r.verdict, p.verdict),
           ("message", r.message, p.message)] do
         if got != want then
           diffs := diffs + 1
@@ -836,14 +891,13 @@ whose `load` rows select the fixtures. -/
 def ixDriver (o : Options) (dir : System.FilePath) : IO UInt32 := do
   let ixck ← IO.FS.realPath o.ixck
   unless ← ixck.pathExists do throwInfra s!"no ixck at {o.ixck}"
-  let (_, leanPins) ← readPins o.leanPins
-  let loaded := (leanPins.toArray.map (·.2)).filter (·.load == "load") |>.qsort (·.name < ·.name)
+  let loaded ← loadedPins o.leanPins
   let files := loaded.map (dir / ·.name)
   for f in files do
     unless ← f.pathExists do throwInfra s!"{f}: in the Lean table, not in the fixture directory"
   let hashes ← blobHashes files
   for (r, h) in loaded.zip hashes do
-    if r.blob != h then IO.println s!"note: {r.name}: blob {h}, the Lean table pins {r.blob}"
+    if r.blob != h then throwInfra s!"{r.name}: blob {h}, the Lean table pins {r.blob}"
   let pins ← if o.write.isSome then pure {} else readIxPins (o.pins.getD defaultIxPins)
   let (cmd, pre) ← selfCommand
   let pre := if pre.isEmpty then pre else
@@ -876,8 +930,10 @@ def ixDriver (o : Options) (dir : System.FilePath) : IO UInt32 := do
   IO.println s!"wall time: {wall / 1000} s for {files.size} children, {o.jobs} at a time, \
     limit {o.timeoutS} s"
   ixSummarize rows
+  let allowed ← checkAcceptances rows
   match o.write with
   | some w =>
+    unless allowed do return 1
     let header := [
       "# ix's verdict on con-leche's end-to-end fixtures, beside Lean's, for the fixtures \
         the Lean table records as loading.",
@@ -897,11 +953,14 @@ def ixDriver (o : Options) (dir : System.FilePath) : IO UInt32 := do
     IO.println s!"wrote the pinned table {w}"
   | none =>
     let diffs ← ixCompare rows pins
-    IO.println s!"differences from the pinned table: {diffs} (report-only)"
+    IO.println s!"differences from the pinned table: {diffs}"
+    if diffs != 0 || !allowed then return 1
   return 0
 
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["--check-pins"] => checkPins defaultPins defaultIxPins
+  | ["--check-pins", leanPath, ixPath] => checkPins leanPath ixPath
   | ["--child", f] => child f
   | ["--ix-child", f, ixck, ms] => ixChild f ixck ms.toNat!
   | _ =>
@@ -914,6 +973,7 @@ def main (args : List String) : IO UInt32 := do
         | none => pure none
     match dir with
     | none =>
+      if o.ix then throwInfra s!"--ix needs the fixture directory or {fixtureEnvVar}"
       IO.println s!"LeanConformance: skipped: no fixture directory (give con-leche's \
         tests/e2e as the first argument or in {fixtureEnvVar})"
       return 0

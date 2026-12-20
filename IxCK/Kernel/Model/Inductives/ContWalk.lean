@@ -125,7 +125,7 @@ former instantiated at the key). -/
     (grp : List (Key md × (Expr md))) : Prop :=
   (grp.map (·.1)).Nodup ∧ (∀ c, c ∈ grp.map (·.1) ↔ c ∈ D.names) ∧
     ∀ p ∈ grp, (∃ mm, mm < D.k ∧ p.1 = D.member mm) ∧
-      ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx hi ⟨p.1, us, ds⟩ = .ok (nI, p.2)
+      ∃ nI, Ix.Kernel.NestInstTypeOk ctx hi ⟨p.1, us, ds⟩ nI p.2
 
 /-- **The frame's group is well formed**, nonempty. -/
 @[expose] def GrpOk (ctx : (NestCtx md)) (D : LfpDatum md V) (hi : Nat) (us : List Level) (ds : List (Expr md))
@@ -210,7 +210,7 @@ theorem grpMember {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpD
   rw [hpm] at hrun
   subst hcl
   obtain ⟨hcty, -, hte⟩ := n2_link mp hD hmm hfind hrun hf hnd hul hlenP hds hdsa
-  obtain ⟨cv', caps', hf', hstrip, -⟩ := Ix.Kernel.nestInstType_inv hrun
+  obtain ⟨cv', caps', hf', -, hstrip, -⟩ := hrun
   rw [hfind] at hf'
   change env.find? (D.member mm) = _ at hf'
   rw [hf] at hf'

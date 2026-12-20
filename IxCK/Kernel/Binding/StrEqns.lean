@@ -6,7 +6,7 @@ import all IxCK.Kernel.PropWhen
 /-! # Certified `String` and `Char` primitive equations (`PrimEqnEnv`)
 
 Derives the `String` and `Char` fields of `PrimEqnEnv env` from `BaseKit env`,
-`Ix.Kernel.strLitSupported env = true`, and `Shapes (· < 77) env`, turning the validated equations
+`Ix.Kernel.strLitSupported env = true`, and `Shapes (· < 80) env`, turning the validated equations
 of `Char.utf8Size`, `String.utf8ByteSize`, `String.back`, `String.toByteArray`, `String.decEq`,
 `List.append`, and `String.append` into closed kernel `Red` derivations at every depth, and
 combines them with `IntPrimEqns` to build `PrimEqnEnv env`. -/
@@ -1146,7 +1146,7 @@ structure StrKit (env : Ix.Kernel.Env .anon)
     (.forallE stringT (.forallE stringT stringT { pw := .never }) { pw := .never })
 
 theorem strKit_exists (bk : BaseKit env) (hsup : Ix.Kernel.strLitSupported env = true)
-    (hs : Shapes (· < 77) env) :
+    (hs : Shapes (· < 80) env) :
     ∃ wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd wBA,
       Nonempty (StrKit env wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd wBA) := by
   obtain ⟨wDec, wNot, wDecide, wInt, wIntLe, wIntOfNat, wIntAdd, ⟨ik⟩⟩ := intKit_exists bk hs
@@ -1295,7 +1295,7 @@ variable (sk : StrKit env wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd wBA)
 include sk
 
 private abbrev bk : BaseKit env := sk.sl.bk
-private abbrev hs : Shapes (· < 77) env := sk.ik.shapes
+private abbrev hs : Shapes (· < 80) env := sk.ik.shapes
 
 def baType : ClosedType env wBA (.succ .zero) :=
   ⟨sk.wBA_cl, .sort (.succ .zero), sk.baW ▸ sk.baAt.wInfer, .refl⟩
@@ -2461,7 +2461,7 @@ end StrKit
 
 end StrKitSec
 
-/-! ## Assembling `String`/`Char` equation reductions from `BaseKit`, `strLitSupported`, and `Shapes (· < 77)` -/
+/-! ## Assembling `String`/`Char` equation reductions from `BaseKit`, `strLitSupported`, and `Shapes (· < 80)` -/
 
 structure StrPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
   strOpStored : ∀ r : Role,
@@ -2500,7 +2500,7 @@ structure StrPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
 
 theorem strPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
     (bk : BaseKit env) (hsup : Ix.Kernel.strLitSupported env = true)
-    (hs : Shapes (· < 77) env) : StrPrimEqns env := by
+    (hs : Shapes (· < 80) env) : StrPrimEqns env := by
   obtain ⟨wDec, wNot, wDecide, wInt, wIntLe, wIntOfNat, wIntAdd, wBA, ⟨sk⟩⟩ :=
     strKit_exists bk hsup hs
   have hStrOpS : ∀ r : Role,

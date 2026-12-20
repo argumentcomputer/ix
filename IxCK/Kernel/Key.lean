@@ -85,6 +85,7 @@ inductive Role where
   | ifThenElse | intLe | intDecEq | intDecLe | intDecLt | intBmod | intBdiv
   | charUtf8Size | stringUtf8ByteSize | stringBack
   | trustCompiler | reduceBool | reduceNat | ofReduceBool | ofReduceNat
+  | outParam | optParam | autoParam
   deriving DecidableEq, Hashable, Ord, Repr, Inhabited
 
 namespace Role
@@ -206,6 +207,16 @@ role key's rendering. -/
   | .reduceNat => subName "Lean" "reduceNat"
   | .ofReduceBool => subName "Lean" "ofReduceBool"
   | .ofReduceNat => subName "Lean" "ofReduceNat"
+  | .outParam => topName "outParam"
+  | .optParam => topName "optParam"
+  | .autoParam => topName "autoParam"
+
+/-- The arity at which the kernel may consume a type annotation.
+`outParam` and `semiOutParam` have the same Ixon content. -/
+def wrapperArity? : Role → Option Nat
+  | .outParam => some 1
+  | .optParam | .autoParam => some 2
+  | _ => none
 
 /-- Every role, in declaration order. -/
 def all : List Role :=
@@ -225,7 +236,8 @@ def all : List Role :=
    .stringDecEq, .byteArray, .byteArrayEmpty, .stringToByteArray, .listAppend, .stringAppend,
    .ifThenElse, .intLe, .intDecEq, .intDecLe, .intDecLt, .intBmod, .intBdiv,
    .charUtf8Size, .stringUtf8ByteSize, .stringBack,
-   .trustCompiler, .reduceBool, .reduceNat, .ofReduceBool, .ofReduceNat]
+   .trustCompiler, .reduceBool, .reduceNat, .ofReduceBool, .ofReduceNat,
+   .outParam, .optParam, .autoParam]
 
 theorem mem_all (r : Role) : r ∈ all := by cases r <;> decide
 
@@ -444,7 +456,291 @@ with
     | _, .id i => Mode.idHash i
     | _, .role r => mixHash 1741 (hash r)
     | _, .aux k d => mixHash k.hashData (hash d)
-deriving DecidableEq
+
+/-- Pure 0-based index of each `Role` in `Role.all` (`0..110 < 128`), for
+7-bit radix trie indexing without hashing. -/
+def Role.toIdx : Role → Nat
+  | .nat => 0 | .natZero => 1 | .natSucc => 2 | .natRec => 3
+  | .bool => 4 | .boolFalse => 5 | .boolTrue => 6 | .boolRec => 7
+  | .eq => 8 | .eqRefl => 9 | .eqRec => 10
+  | .punit => 11 | .punitUnit => 12 | .punitRec => 13
+  | .empty => 14 | .emptyRec => 15 | .false => 16 | .falseRec => 17
+  | .true => 18 | .trueIntro => 19 | .and => 20 | .andIntro => 21 | .andRec => 22
+  | .iff => 23 | .iffIntro => 24 | .iffRec => 25
+  | .nonempty => 26 | .nonemptyIntro => 27 | .nonemptyRec => 28
+  | .list => 29 | .listNil => 30 | .listCons => 31
+  | .quot => 32 | .quotMk => 33 | .quotLift => 34 | .quotInd => 35 | .quotSound => 36
+  | .string => 37 | .stringOfList => 38 | .char => 39 | .charOfNat => 40
+  | .natPred => 41 | .natAdd => 42 | .natSub => 43 | .natMul => 44
+  | .natPow => 45 | .natBeq => 46 | .natBle => 47
+  | .natDiv => 48 | .natMod => 49 | .natGcd => 50
+  | .natLand => 51 | .natLor => 52 | .natXor => 53
+  | .natShiftLeft => 54 | .natShiftRight => 55
+  | .propext => 56 | .choice => 57 | .sorryAx => 58
+  | .decidable => 59 | .decidableIsTrue => 60 | .decidableIsFalse => 61
+  | .notProp => 62 | .ofDecideEqTrue => 63 | .ofDecideEqFalse => 64
+  | .decidableDecide => 65 | .natLe => 66 | .natDecEq => 67 | .natDecLe => 68 | .natDecLt => 69
+  | .int => 70 | .intOfNat => 71 | .intNegSucc => 72 | .intNegOfNat => 73
+  | .intSubNatNat => 74 | .intNeg => 75 | .intAdd => 76 | .intSub => 77 | .intMul => 78
+  | .intNatAbs => 79 | .intEdiv => 80 | .intEmod => 81 | .intPow => 82
+  | .bitVec => 83 | .bitVecOfNat => 84 | .bitVecToNat => 85 | .bitVecUlt => 86
+  | .stringDecEq => 87 | .byteArray => 88 | .byteArrayEmpty => 89
+  | .stringToByteArray => 90 | .listAppend => 91 | .stringAppend => 92
+  | .ifThenElse => 93 | .intLe => 94 | .intDecEq => 95 | .intDecLe => 96
+  | .intDecLt => 97 | .intBmod => 98 | .intBdiv => 99
+  | .charUtf8Size => 100 | .stringUtf8ByteSize => 101 | .stringBack => 102
+  | .trustCompiler => 103 | .reduceBool => 104 | .reduceNat => 105
+  | .ofReduceBool => 106 | .ofReduceNat => 107
+  | .outParam => 108 | .optParam => 109 | .autoParam => 110
+
+theorem Role.toIdx_lt (r : Role) : r.toIdx < 128 := by
+  cases r <;> decide
+
+theorem Role.all_getElem?_toIdx (r : Role) : Role.all[r.toIdx]? = some r := by
+  cases r <;> rfl
+
+theorem Role.toIdx_inj {r₁ r₂ : Role} (h : r₁.toIdx = r₂.toIdx) : r₁ = r₂ := by
+  have h1 := Role.all_getElem?_toIdx r₁
+  rw [h, Role.all_getElem?_toIdx] at h1
+  exact (Option.some.inj h1).symm
+
+/-! ## First-order structural equalities (zero `DecidableEq` / `List.beq` closures) -/
+
+/-- Byte-first structural equality on `List UInt8` (nested single-scrutinee `match`, zero closures). -/
+def uint8ListEq : List UInt8 → List UInt8 → Bool
+  | [], ys =>
+    match ys with
+    | [] => true
+    | _ :: _ => false
+  | x :: xs, ys =>
+    match ys with
+    | [] => false
+    | y :: ys' => Nat.beq x.toNat y.toNat && uint8ListEq xs ys'
+
+/-- Byte-first structural equality on `Address` (`addressEq_eq` proves it equals `BEq.beq`). -/
+@[inline] def addressEq (a b : Address) : Bool :=
+  uint8ListEq a.hash.data.toList b.hash.data.toList
+
+/-- First-order equality on `Role` via its bijective index (`0..110`), avoiding 111-ctor `DecidableEq`. -/
+@[inline] def roleEqFO (a b : Role) : Bool :=
+  Nat.beq a.toIdx b.toIdx
+
+/-- Constructor tag of `Derived` (`0..21`), enumerating all 22 constructors explicitly. -/
+def derivedTag : Derived → Nat
+  | .model => 0 | .impl => 1 | .tag => 2 | .auxFamily => 3
+  | .member _ => 4 | .ctor _ => 5 | .recursor => 6 | .iota _ => 7
+  | .eta => 8 | .unitlike => 9 | .projModel _ => 10 | .projIota => 11
+  | .projFn _ => 12 | .projTable => 13 | .pack _ => 14 | .unpack _ => 15
+  | .unpackPack _ => 16 | .packUnpack _ => 17 | .congrPack _ => 18
+  | .unpackAll => 19 | .packUnpackAll => 20 | .implRec => 21
+
+/-- Numeric payload of `Derived` (`0` for nullary constructors), enumerating all 22 constructors explicitly. -/
+def derivedArg : Derived → Nat
+  | .model => 0 | .impl => 0 | .tag => 0 | .auxFamily => 0
+  | .member k => k | .ctor j => j | .recursor => 0 | .iota j => j
+  | .eta => 0 | .unitlike => 0 | .projModel i => i | .projIota => 0
+  | .projFn i => i | .projTable => 0 | .pack j => j | .unpack j => j
+  | .unpackPack j => j | .packUnpack j => j | .congrPack j => j
+  | .unpackAll => 0 | .packUnpackAll => 0 | .implRec => 0
+
+/-- First-order equality on `Derived` (2 `Nat.beq`s, zero `DecidableEq` closures). -/
+@[inline] def derivedEqFO (a b : Derived) : Bool :=
+  Nat.beq (derivedTag a) (derivedTag b) && Nat.beq (derivedArg a) (derivedArg b)
+
+/-- First-order equality on `String` via its UTF-8 bytes (zero `String.decEq`,
+zero `List.hasDecEq`, zero `Char` decoding). -/
+@[inline] def stringEqFO (a b : String) : Bool :=
+  uint8ListEq a.toByteArray.data.toList b.toByteArray.data.toList
+
+/-- First-order structural equality on `Name` (nested single-scrutinee `match`,
+zero `DecidableEq Name`, zero `String.decEq`). -/
+def nameEqFO : Name → Name → Bool
+  | .anonymous, b =>
+    match b with
+    | .anonymous => true
+    | .str _ _ => false
+    | .num _ _ => false
+  | .str p₁ s₁, b =>
+    match b with
+    | .anonymous => false
+    | .str p₂ s₂ => stringEqFO s₁ s₂ && nameEqFO p₁ p₂
+    | .num _ _ => false
+  | .num p₁ n₁, b =>
+    match b with
+    | .anonymous => false
+    | .str _ _ => false
+    | .num p₂ n₂ => Nat.beq n₁ n₂ && nameEqFO p₁ p₂
+
+/-- Mode-specialized first-order equality on `md.Id` (`addressEq` in `.anon`/`.meta`,
+`nameEqFO` in `.source`; zero `DecidableEq`). -/
+def keyIdEqFO : {md : Mode} → md.Id → md.Id → Bool
+  | .anon, a, b => addressEq a b
+  | .meta, a, b => addressEq a b
+  | .source, a, b => nameEqFO a b
+
+/-- First-order structural equality on `Key md` (nested single-scrutinee `match`, zero `DecidableEq`). -/
+def keyEqFO : Key md → Key md → Bool
+  | .id a, b =>
+    match b with
+    | .id b' => keyIdEqFO a b'
+    | .role _ => false
+    | .aux _ _ => false
+  | .role r₁, b =>
+    match b with
+    | .id _ => false
+    | .role r₂ => roleEqFO r₁ r₂
+    | .aux _ _ => false
+  | .aux k₁ d₁, b =>
+    match b with
+    | .id _ => false
+    | .role _ => false
+    | .aux k₂ d₂ => derivedEqFO d₁ d₂ && keyEqFO k₁ k₂
+
+/-! ## `Nat.beq` and `addressEq` lawfulness -/
+
+theorem natBeq_eq_beq (a b : Nat) : Nat.beq a b = (a == b) := by
+  rw [Bool.eq_iff_iff, beq_iff_eq]
+  exact ⟨Nat.eq_of_beq_eq_true, fun h => h ▸ Nat.beq_refl _⟩
+
+theorem natBeq_eq_true (a b : Nat) : (Nat.beq a b = true) ↔ a = b := by
+  rw [natBeq_eq_beq, beq_iff_eq]
+
+theorem natBeq_refl (a : Nat) : Nat.beq a a = true := by
+  exact Nat.beq_refl a
+
+theorem natBeq_eq_false_of_ne {a b : Nat} (h : a ≠ b) : Nat.beq a b = false := by
+  rw [natBeq_eq_beq]; exact beq_false_of_ne h
+
+theorem uint8ListEq_eq : ∀ (xs ys : List UInt8), uint8ListEq xs ys = decide (xs = ys)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | x :: xs, y :: ys => by
+    simp only [uint8ListEq, uint8ListEq_eq xs ys]
+    by_cases hxy : x = y
+    · subst hxy
+      simp only [natBeq_refl, Bool.true_and]
+      by_cases hxs : xs = ys <;> simp [hxs]
+    · have hne : x.toNat ≠ y.toNat := fun h => hxy (UInt8.toNat_inj.mp h)
+      simp [natBeq_eq_false_of_ne hne, hxy]
+
+theorem addressEq_eq (a b : Address) : addressEq a b = decide (a = b) := by
+  unfold addressEq
+  rw [uint8ListEq_eq]
+  cases a with | mk ha =>
+  cases b with | mk hb =>
+  cases ha with | mk da =>
+  cases hb with | mk db =>
+  cases da with | mk la =>
+  cases db with | mk lb =>
+  by_cases h : la = lb
+  · subst h; simp
+  · simp [h]
+
+theorem addressEq_iff {a b : Address} : addressEq a b = true ↔ a = b := by
+  rw [addressEq_eq, decide_eq_true_iff]
+
+@[simp] theorem roleEqFO_eq (a b : Role) : roleEqFO a b = (a == b) := by
+  unfold roleEqFO
+  by_cases h : a = b
+  · subst h; simp
+  · have hne : a.toIdx ≠ b.toIdx := fun heq => h (Role.toIdx_inj heq)
+    simp [natBeq_eq_false_of_ne hne, beq_false_of_ne h]
+
+private def derivedOfTagArg (t a : Nat) : Option Derived :=
+  match t with
+  | 0 => some .model | 1 => some .impl | 2 => some .tag | 3 => some .auxFamily
+  | 4 => some (.member a) | 5 => some (.ctor a) | 6 => some .recursor | 7 => some (.iota a)
+  | 8 => some .eta | 9 => some .unitlike | 10 => some (.projModel a) | 11 => some .projIota
+  | 12 => some (.projFn a) | 13 => some .projTable | 14 => some (.pack a)
+  | 15 => some (.unpack a) | 16 => some (.unpackPack a) | 17 => some (.packUnpack a)
+  | 18 => some (.congrPack a) | 19 => some .unpackAll | 20 => some .packUnpackAll
+  | 21 => some .implRec | _ => none
+
+private theorem derivedOfTagArg_self (d : Derived) :
+    derivedOfTagArg (derivedTag d) (derivedArg d) = some d := by
+  cases d <;> rfl
+
+private theorem derived_eq_of_tag_arg {a b : Derived}
+    (ht : derivedTag a = derivedTag b) (ha : derivedArg a = derivedArg b) : a = b := by
+  have h1 := derivedOfTagArg_self a
+  rw [ht, ha, derivedOfTagArg_self] at h1
+  exact (Option.some.inj h1).symm
+
+@[simp] theorem derivedEqFO_eq (a b : Derived) : derivedEqFO a b = (a == b) := by
+  unfold derivedEqFO
+  by_cases h : a = b
+  · subst h; simp
+  · rw [beq_false_of_ne h]
+    cases ht : Nat.beq (derivedTag a) (derivedTag b) with
+    | false => rfl
+    | true =>
+      cases ha : Nat.beq (derivedArg a) (derivedArg b) with
+      | false => rfl
+      | true =>
+        exact absurd (derived_eq_of_tag_arg (Nat.eq_of_beq_eq_true ht)
+          (Nat.eq_of_beq_eq_true ha)) h
+
+@[simp] theorem stringEqFO_eq (a b : String) : stringEqFO a b = (a == b) := by
+  unfold stringEqFO
+  rw [uint8ListEq_eq, Bool.eq_iff_iff]
+  simp only [decide_eq_true_eq, beq_iff_eq]
+  constructor
+  · intro h
+    have hd : a.toByteArray.data = b.toByteArray.data := Array.toList_inj.mp h
+    have hba : a.toByteArray = b.toByteArray := by
+      cases h1 : a.toByteArray
+      cases h2 : b.toByteArray
+      simp_all
+    exact String.toByteArray_inj.mp hba
+  · intro h; subst h; rfl
+
+@[simp] theorem nameEqFO_eq : ∀ (a b : Name), nameEqFO a b = (a == b)
+  | .anonymous, b => by
+    cases b with
+    | anonymous => exact (BEq.rfl (a := Name.anonymous)).symm
+    | str _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
+    | num _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
+  | .str p₁ s₁, b => by
+    cases b with
+    | anonymous => exact (beq_false_of_ne (by intro h; cases h)).symm
+    | str p₂ s₂ =>
+      simp only [nameEqFO, stringEqFO_eq, nameEqFO_eq p₁ p₂]
+      rw [Bool.eq_iff_iff]
+      simp only [Bool.and_eq_true, beq_iff_eq, Name.str.injEq]
+      exact ⟨fun ⟨hs, hp⟩ => ⟨hp, hs⟩, fun ⟨hp, hs⟩ => ⟨hs, hp⟩⟩
+    | num _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
+  | .num p₁ n₁, b => by
+    cases b with
+    | anonymous => exact (beq_false_of_ne (by intro h; cases h)).symm
+    | str _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
+    | num p₂ n₂ =>
+      simp only [nameEqFO, nameEqFO_eq p₁ p₂]
+      rw [Bool.eq_iff_iff]
+      simp only [Bool.and_eq_true, natBeq_eq_true, beq_iff_eq, Name.num.injEq]
+      exact ⟨fun ⟨hn, hp⟩ => ⟨hp, hn⟩, fun ⟨hp, hn⟩ => ⟨hn, hp⟩⟩
+
+@[simp] theorem keyIdEqFO_eq {md : Mode} (a b : md.Id) : keyIdEqFO a b = (a == b) := by
+  cases md with
+  | anon => exact (addressEq_eq a b).trans (by rw [Bool.eq_iff_iff]; simp)
+  | «meta» => exact (addressEq_eq a b).trans (by rw [Bool.eq_iff_iff]; simp)
+  | source => exact nameEqFO_eq a b
+
+theorem keyEqFO_iff {a b : Key md} : keyEqFO a b = true ↔ a = b := by
+  induction a generalizing b with
+  | id i | role r => cases b <;> simp [keyEqFO]
+  | aux a d ih =>
+    cases b <;> simp [keyEqFO, ih, and_comm]
+
+/-- A derived decider would retain proof-valued continuations in the circuit
+translation. The structural comparison uses the same bytes and tags as the trie. -/
+def instDecidableEqKey.decEq {md : Mode} (a b : Key md) : Decidable (a = b) :=
+  match h : keyEqFO a b with
+  | true => isTrue (keyEqFO_iff.mp h)
+  | false => isFalse fun he => Bool.noConfusion (h.symm.trans (keyEqFO_iff.mpr he))
+
+instance instDecidableEqKey {md : Mode} : DecidableEq (Key md) :=
+  instDecidableEqKey.decEq
 
 instance : Inhabited (Key md) := ⟨.role default⟩
 
@@ -730,52 +1026,6 @@ theorem Key.isTrustCompiler_iff {k : Key md} :
   | role r => cases r <;> simp [Key.isTrustCompiler, roleKey]
   | _ => simp [Key.isTrustCompiler, roleKey]
 
-/-- Pure 0-based index of each `Role` in `Role.all` (`0..107 < 128`), for
-7-bit radix trie indexing without hashing. -/
-def Role.toIdx : Role → Nat
-  | .nat => 0 | .natZero => 1 | .natSucc => 2 | .natRec => 3
-  | .bool => 4 | .boolFalse => 5 | .boolTrue => 6 | .boolRec => 7
-  | .eq => 8 | .eqRefl => 9 | .eqRec => 10
-  | .punit => 11 | .punitUnit => 12 | .punitRec => 13
-  | .empty => 14 | .emptyRec => 15 | .false => 16 | .falseRec => 17
-  | .true => 18 | .trueIntro => 19 | .and => 20 | .andIntro => 21 | .andRec => 22
-  | .iff => 23 | .iffIntro => 24 | .iffRec => 25
-  | .nonempty => 26 | .nonemptyIntro => 27 | .nonemptyRec => 28
-  | .list => 29 | .listNil => 30 | .listCons => 31
-  | .quot => 32 | .quotMk => 33 | .quotLift => 34 | .quotInd => 35 | .quotSound => 36
-  | .string => 37 | .stringOfList => 38 | .char => 39 | .charOfNat => 40
-  | .natPred => 41 | .natAdd => 42 | .natSub => 43 | .natMul => 44
-  | .natPow => 45 | .natBeq => 46 | .natBle => 47
-  | .natDiv => 48 | .natMod => 49 | .natGcd => 50
-  | .natLand => 51 | .natLor => 52 | .natXor => 53
-  | .natShiftLeft => 54 | .natShiftRight => 55
-  | .propext => 56 | .choice => 57 | .sorryAx => 58
-  | .decidable => 59 | .decidableIsTrue => 60 | .decidableIsFalse => 61
-  | .notProp => 62 | .ofDecideEqTrue => 63 | .ofDecideEqFalse => 64
-  | .decidableDecide => 65 | .natLe => 66 | .natDecEq => 67 | .natDecLe => 68 | .natDecLt => 69
-  | .int => 70 | .intOfNat => 71 | .intNegSucc => 72 | .intNegOfNat => 73
-  | .intSubNatNat => 74 | .intNeg => 75 | .intAdd => 76 | .intSub => 77 | .intMul => 78
-  | .intNatAbs => 79 | .intEdiv => 80 | .intEmod => 81 | .intPow => 82
-  | .bitVec => 83 | .bitVecOfNat => 84 | .bitVecToNat => 85 | .bitVecUlt => 86
-  | .stringDecEq => 87 | .byteArray => 88 | .byteArrayEmpty => 89
-  | .stringToByteArray => 90 | .listAppend => 91 | .stringAppend => 92
-  | .ifThenElse => 93 | .intLe => 94 | .intDecEq => 95 | .intDecLe => 96
-  | .intDecLt => 97 | .intBmod => 98 | .intBdiv => 99
-  | .charUtf8Size => 100 | .stringUtf8ByteSize => 101 | .stringBack => 102
-  | .trustCompiler => 103 | .reduceBool => 104 | .reduceNat => 105
-  | .ofReduceBool => 106 | .ofReduceNat => 107
-
-theorem Role.toIdx_lt (r : Role) : r.toIdx < 128 := by
-  cases r <;> decide
-
-theorem Role.all_getElem?_toIdx (r : Role) : Role.all[r.toIdx]? = some r := by
-  cases r <;> rfl
-
-theorem Role.toIdx_inj {r₁ r₂ : Role} (h : r₁.toIdx = r₂.toIdx) : r₁ = r₂ := by
-  have h1 := Role.all_getElem?_toIdx r₁
-  rw [h, Role.all_getElem?_toIdx] at h1
-  exact (Option.some.inj h1).symm
-
 /-! ## Fast compiled equality (`@[csimp]` replacements)
 
 Placed after all logical `Key`/`Role` definitions so auxiliary pattern-match
@@ -1015,6 +1265,21 @@ and 4×`UInt64` address equality (`Key.beqPtr`). -/
 
 @[csimp] theorem instDecidableEqKey_decEq_eq_fast :
     @instDecidableEqKey.decEq = @Key.decEqFast := by
+  funext md a b
+  exact Subsingleton.elim _ _
+
+/-- Specializing a higher-order call like `List.find?` can unfold an instance
+directly to its Boolean body before the simplifier sees `Key.beq`. Rewriting
+the instance itself preserves pointer and cached-hash checks on that path. -/
+@[instance_reducible] def Key.fastBEq {md : Mode} : BEq (Key md) := ⟨Key.beqPtr⟩
+
+@[csimp] theorem instBEqKey_eq_fast : @instBEqKey = @Key.fastBEq := by
+  funext md
+  unfold instBEqKey Key.fastBEq
+  rw [Key.beq_eq_beqPtr]
+
+@[csimp] theorem instDecidableEqKey_eq_fast :
+    @instDecidableEqKey = @Key.decEqFast := by
   funext md a b
   exact Subsingleton.elim _ _
 

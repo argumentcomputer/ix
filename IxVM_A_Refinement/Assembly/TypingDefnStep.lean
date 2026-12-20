@@ -72,11 +72,6 @@ theorem StepStore.held {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E
 
 /-! ## The references the record uses -/
 
-/-- **No reference the record uses is an inert axiom's** (the `hinert` clause of
-`Decl.usedRefsStored_of_clauses`). -/
-def InertClause (t : Ix.Kernel.RoleTable) (c : Ixon.Constant) : Prop :=
-  ∀ i ∈ usedRefIdxs c, ∀ x, c.refs.toList[i]? = some x → inertKey (keyOf t x) = false
-
 /-- **The environment stores every reference the record uses that is no inert axiom's** (the
 `hcover` clause of `Decl.usedRefsStored_of_clauses`). -/
 def CoverAt (t : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon) (c : Ixon.Constant) : Prop :=
@@ -98,11 +93,6 @@ structure HandedRefs (t : Ix.Kernel.RoleTable) (envT : Ix.Kernel.Env .anon) (E�
   refs : ∀ x, UsedRef E₀ A x →
     (env.find? (keyOf t x)).isSome = true ∨ ConstAddrOf A c x ∨ ¬ NeedOk E₀ x
   fresh : ∀ x, ConstAddrOf A c x → env.find? (keyOf t x) = none
-
-theorem usedRef_of_idx {E₀ : Ixon.Env} {A : _root_.Address} {c : Ixon.Constant}
-    (hc : recordOf E₀ A = some c) {i : Nat} (hi : i ∈ usedRefIdxs c) {x : _root_.Address}
-    (hx : c.refs.toList[i]? = some x) : UsedRef E₀ A x :=
-  ⟨c, i, hc, hi, by rw [← Array.getElem?_toList]; exact hx⟩
 
 /-- **The cover clause, where every used reference that is no inert axiom's is one a step
 may need and none of the record's own.** The seam is the first conjunct: a used reference

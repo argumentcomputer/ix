@@ -9,10 +9,10 @@ context's key tables (`ConvCtx.refKeysTree`, `ConvCtx.recurKeysTree`) or from an
 converted sharing entry. So a property of keys that holds for every table entry holds for every
 constant key of the result (`Ix.Kernel.Expr.RefsIn`).
 
-- `wSingletonToDeclPreWith_refsIn`: if every reference key `keyOfAddrWith rt mk r` and the self
+- `wSingletonToDeclPre_refsIn`: if every reference key `keyOfAddr rt r` and the self
   key satisfy `K`, every key of the decoded declaration satisfies `K`.
-- `wSingletonToDeclPre_refsNonAux`: the plain reading (no channel-7 overrides) keys every
-  reference and itself through `keyOfAddr`, which is never auxiliary, so no key of a plainly read
+- `wSingletonToDeclPre_refsNonAux`: the reader keys every
+  reference and itself through `keyOfAddr`, which is never auxiliary, so no key of a decoded
   singleton is auxiliary.
 -/
 
@@ -146,52 +146,10 @@ theorem keyTreeAll_buildRefKeysTreeAux {K : Key .anon → Prop} (rt : WRoleTable
           (fun _ h => by cases h; exact hr a3 (by simp))))
       (fun r hr' => hr r (by simp [hr']))
 
-theorem keyTreeAll_buildRefKeysTreeWithAux {K : Key .anon → Prop} (rt : WRoleTable)
-    (mk : AddrModelTrie) :
-    ∀ (q : Nat) {acc : IdxKeyTree} (refs : List DigestWords), KeyTreeAll K acc →
-      (∀ r ∈ refs, K (keyOfAddrWith rt mk r)) →
-      KeyTreeAll K (buildRefKeysTreeWithAux rt mk q acc refs)
-  | _, _, [], hacc, _ => hacc
-  | q, _, [a0], hacc, hr => by
-    simp only [buildRefKeysTreeWithAux]
-    exact keyTreeAll_blockInsert 17 q hacc
-      (key4All_mk (fun _ h => by cases h; exact hr a0 (by simp)) (fun _ h => (nomatch h))
-        (fun _ h => (nomatch h)) (fun _ h => (nomatch h)))
-  | q, _, [a0, a1], hacc, hr => by
-    simp only [buildRefKeysTreeWithAux]
-    exact keyTreeAll_blockInsert 17 q hacc
-      (key4All_mk (fun _ h => by cases h; exact hr a0 (by simp))
-        (fun _ h => by cases h; exact hr a1 (by simp))
-        (fun _ h => (nomatch h)) (fun _ h => (nomatch h)))
-  | q, _, [a0, a1, a2], hacc, hr => by
-    simp only [buildRefKeysTreeWithAux]
-    exact keyTreeAll_blockInsert 17 q hacc
-      (key4All_mk (fun _ h => by cases h; exact hr a0 (by simp))
-        (fun _ h => by cases h; exact hr a1 (by simp))
-        (fun _ h => by cases h; exact hr a2 (by simp)) (fun _ h => (nomatch h)))
-  | q, _, a0 :: a1 :: a2 :: a3 :: rest, hacc, hr => by
-    simp only [buildRefKeysTreeWithAux]
-    exact keyTreeAll_buildRefKeysTreeWithAux rt mk (Nat.succ q) rest
-      (keyTreeAll_blockInsert 17 q hacc
-        (key4All_mk (fun _ h => by cases h; exact hr a0 (by simp))
-          (fun _ h => by cases h; exact hr a1 (by simp))
-          (fun _ h => by cases h; exact hr a2 (by simp))
-          (fun _ h => by cases h; exact hr a3 (by simp))))
-      (fun r hr' => hr r (by simp [hr']))
-
-theorem keyOfAddrWith_empty (rt : WRoleTable) (a : DigestWords) :
-    keyOfAddrWith rt .empty a = keyOfAddr rt a := rfl
-
-theorem keyTreeAll_buildRefKeysTreeWith {K : Key .anon → Prop} (rt : WRoleTable)
-    (mk : AddrModelTrie) (refs : List DigestWords)
-    (hr : ∀ r ∈ refs, K (keyOfAddrWith rt mk r)) :
-    KeyTreeAll K (buildRefKeysTreeWith rt mk refs) := by
-  cases mk with
-  | empty =>
-    exact keyTreeAll_buildRefKeysTreeAux rt 0 refs trivial
-      (fun r h => by rw [← keyOfAddrWith_empty]; exact hr r h)
-  | leaf _ _ | branch _ _ _ _ | bucket _ =>
-    exact keyTreeAll_buildRefKeysTreeWithAux rt _ 0 refs trivial hr
+theorem keyTreeAll_buildRefKeysTree {K : Key .anon → Prop} (rt : WRoleTable)
+    (refs : List DigestWords) (hr : ∀ r ∈ refs, K (keyOfAddr rt r)) :
+    KeyTreeAll K (buildRefKeysTree rt refs) :=
+  keyTreeAll_buildRefKeysTreeAux rt 0 refs trivial hr
 
 /-! ## Expression tables -/
 
@@ -707,64 +665,44 @@ def DeclRefsIn (K : Key .anon → Prop) : Declaration .anon → Prop
   | .quotDecl _ cv => K cv.name ∧ cv.type.RefsIn K
   | .basisDecl _ | .indDecl _ _ => True
 
-/-- **Keys of a decoded singleton.** If every reference key and the self key, both read through
-the channel-7 table `mk`, satisfy `K`, then so does every key of the decoded declaration. -/
-theorem wSingletonToDeclPreWith_refsIn {K : Key .anon → Prop} {rt : WRoleTable}
-    {mk : AddrModelTrie} {addr : DigestWords} {c : WConstant} {hint : ReducibilityHint}
+/-- **Keys of a decoded singleton.** If every reference key and the self key, read through the
+authenticated role table, satisfy `K`, then so does every key of the decoded declaration. -/
+theorem wSingletonToDeclPre_refsIn {K : Key .anon → Prop} {rt : WRoleTable}
+    {addr : DigestWords} {c : WConstant} {hint : ReducibilityHint}
     {blobs : BlobTrie} {d : Declaration .anon} {pre : Bool}
-    (hRefs : ∀ r ∈ c.refs, K (keyOfAddrWith rt mk r))
-    (hSelf : K (keyOfAddrWith rt mk addr))
-    (h : wSingletonToDeclPreWith rt mk addr c hint blobs = some (d, pre)) :
+    (hRefs : ∀ r ∈ c.refs, K (keyOfAddr rt r))
+    (hSelf : K (keyOfAddr rt addr))
+    (h : wSingletonToDeclPre rt addr c hint blobs = some (d, pre)) :
     DeclRefsIn K d := by
-  have hRefKeys := keyTreeAll_buildRefKeysTreeWith rt mk c.refs hRefs
+  have hRefKeys := keyTreeAll_buildRefKeysTree rt c.refs hRefs
   have hR : ∀ {conv : ConvCtx}, CtxKeysIn K conv → ∀ (rl : Bool) (il i : Nat) (we : WExpr)
       (x : Expr .anon),
       (convertRootSlotCtx (mkRootConvCtx conv c.binders rl il c.sharing) i we).toExpr? =
         some x → x.RefsIn K :=
     fun hC _ _ i we _ hx =>
       convertRootSlotCtx_refsIn hC (shareTreeAll_mkRootConvCtx hC _ _ _ _) i we hx
-  unfold wSingletonToDeclPreWith at h
-  unfold keyOfAddrWith at hSelf
-  cases hlk : addrModelLookup mk addr with
-  | none =>
-    rw [hlk] at h hSelf
-    dsimp only at h hSelf
-    have hC : ∀ ut : IdxLevelTree, CtxKeysIn K
-        { refsTree := buildIdxDigestTree c.refs
-          refKeysTree := buildRefKeysTreeWith rt mk c.refs
-          recurKeysTree := idxKeyInsert .empty 0 (keyOfAddr rt addr)
-          univsTree := ut
-          blobs } :=
-      fun _ => ⟨hRefKeys, keyTreeAll_insert (t := .empty) trivial 0 hSelf⟩
-    repeat' split at h
-    all_goals first
-      | (cases h; done)
-      | (cases h; exact ⟨hSelf, hR (hC _) _ _ _ _ _ ‹_›, hR (hC _) _ _ _ _ _ ‹_›⟩)
-      | (cases h; exact ⟨hSelf, hR (hC _) _ _ _ _ _ (RootConvRes.toExpr?_of_okPre ‹_›)⟩)
-      | (cases h; exact ⟨hSelf, hR (hC _) _ _ _ _ _ (RootConvRes.toExpr?_of_okUnannot ‹_›)⟩)
-  | some entry =>
-    rw [hlk] at h hSelf
-    dsimp only at h hSelf
-    have hC : ∀ ut : IdxLevelTree, CtxKeysIn K
-        { refsTree := buildIdxDigestTree c.refs
-          refKeysTree := buildRefKeysTreeWith rt mk c.refs
-          recurKeysTree := idxKeyInsert .empty 0 entry.key
-          univsTree := ut
-          blobs } :=
-      fun _ => ⟨hRefKeys, keyTreeAll_insert (t := .empty) trivial 0 hSelf⟩
-    repeat' split at h
-    all_goals first
-      | (cases h; done)
-      | (cases h; exact ⟨hSelf, hR (hC _) _ _ _ _ _ ‹_›, hR (hC _) _ _ _ _ _ ‹_›⟩)
+  unfold wSingletonToDeclPre at h
+  dsimp only at h
+  have hC : ∀ ut : IdxLevelTree, CtxKeysIn K
+      { refsTree := buildIdxDigestTree c.refs
+        refKeysTree := buildRefKeysTree rt c.refs
+        recurKeysTree := idxKeyInsert .empty 0 (keyOfAddr rt addr)
+        univsTree := ut
+        blobs } :=
+    fun _ => ⟨hRefKeys, keyTreeAll_insert (t := .empty) trivial 0 hSelf⟩
+  repeat' split at h
+  all_goals first
+    | (cases h; done)
+    | (cases h; exact ⟨hSelf, hR (hC _) _ _ _ _ _ ‹_›, hR (hC _) _ _ _ _ _ ‹_›⟩)
+    | (cases h; exact ⟨hSelf, hR (hC _) _ _ _ _ _ (RootConvRes.toExpr?_of_okPre ‹_›)⟩)
+    | (cases h; exact ⟨hSelf, hR (hC _) _ _ _ _ _ (RootConvRes.toExpr?_of_okUnannot ‹_›)⟩)
 
-/-- **A plainly read singleton has no auxiliary key**: with no channel-7 overrides, every
-reference and the self key are `keyOfAddr` keys, and `keyOfAddr` never returns an auxiliary
-key. -/
+/-- Every reference and self key is a role or an input address. -/
 theorem wSingletonToDeclPre_refsNonAux {rt : WRoleTable} {addr : DigestWords} {c : WConstant}
     {hint : ReducibilityHint} {blobs : BlobTrie} {d : Declaration .anon} {pre : Bool}
     (h : wSingletonToDeclPre rt addr c hint blobs = some (d, pre)) :
     DeclRefsIn (fun k => k.isAux = false) d :=
-  wSingletonToDeclPreWith_refsIn (mk := .empty)
+  wSingletonToDeclPre_refsIn
     (fun r _ => by
       show (keyOfAddr rt r).isAux = false
       unfold keyOfAddr; cases lookupRoleByAddr rt r <;> rfl)

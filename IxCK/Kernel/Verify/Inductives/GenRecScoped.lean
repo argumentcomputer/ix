@@ -564,7 +564,7 @@ theorem genRun_tbl_scoped_of
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ha
     obtain ⟨ty, hxe, -⟩ := (genRun_params R hT).2 i _ (List.getElem?_eq_getElem hi)
     exact ⟨i, ty, hxe⟩
-  have hst := nestSeeds_nfScoped hcb.1 hcb.2 hparN hwW hwB _ pos R.st R.hst hseeds
+  have hst := nestSeedsAt_nfScoped hcb.1 hcb.2 hparN hwW hwB _ pos R.st R.hst hseeds
     (by rw [hnP]; exact hpos)
   rw [hnP] at hst
   exact hst

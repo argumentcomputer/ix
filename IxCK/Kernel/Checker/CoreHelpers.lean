@@ -1024,6 +1024,18 @@ def sameHeadMatchFO (a' b' : Expr md) : SameHeadAction md :=
   | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
   | .lit _ => .none | .proj _ _ _ => .none
 
+/-- Is the head of `e`'s application spine a projection?  The spine is read only
+when `e` contains a projection node, so on any other term this is one metadata
+lookup. -/
+@[inline] def projHeadFO (e : Expr md) : Bool :=
+  if hasLetProjFO e then
+    match (collectAppSpineRev e).fn with
+    | .proj _ _ _ => true
+    | .bvar _ => false | .fvar _ _ => false | .sort _ => false | .const _ _ => false
+    | .app _ _ => false | .lam _ _ _ => false | .forallE _ _ _ => false
+    | .letE _ _ _ _ => false | .lit _ => false
+  else false
+
 /-- Non-mutual classification of a stuck `(a', b')` pair for `defeqStuckFast`,
 keeping the 10×10 `Expr` dispatch outside `reduceNatFast._mutual`. -/
 inductive StuckAction (md : Mode) where

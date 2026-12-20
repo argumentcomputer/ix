@@ -27,7 +27,7 @@ def VERSION : String := Ix.versionString
 
 private def ixCmdRaw : Cli.Cmd := `[Cli|
   ix NOOP; [VERSION]
-  "A tool for generating content-addressed ZK proofs of Lean 4 code"
+  "Generate and verify content-addressed proofs of Lean 4 code"
 
   SUBCOMMANDS:
     compileCmd;

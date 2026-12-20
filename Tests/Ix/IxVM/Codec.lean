@@ -119,7 +119,7 @@ def claimCases (r : Runner) : IO Unit := do
       ("reveal", .reveal validTarget (.defn none none none (some revealedType) none none) none),
       ("contains", .contains tree.root validTarget)] do
     let (cenv, claim, ctrees) ← IO.ofExcept (withRecordSections env original trees)
-    let witness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness cenv claim ctrees)
+    let witness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) cenv claim ctrees)
     add name witness true
     let bytes := Ix.Claim.ser claim
     -- Positive control: the unchanged bytes, through the same replacement as
@@ -152,7 +152,7 @@ def claimCases (r : Runner) : IO Unit := do
         | other => other
       let (fenv, further, ftrees) ← IO.ofExcept
         (withRecordSections env further (trees.insert axioms.root axioms))
-      let axWitness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness fenv further ftrees)
+      let axWitness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) fenv further ftrees)
       if r.ixvmC then
         -- axiomsTreeOkStore authenticates the root. The compiled program
         -- permits extra entries here. Default CLI policy rejects the claim.
@@ -208,7 +208,7 @@ def revealModeCases (r : Runner) : IO Unit := do
       ("defn-wrong-binders-addr",
        .reveal defAddr (.defn none none none none none none) (some wrongAddr),
        false, some "claimed binder section hash != hash of the real section")] do
-    let w ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness envDef claim)
+    let w ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) envDef claim)
     add label w accept reason
 
   -- 2. Empty binder-data section (`#[]`) committed via `sectionAddr #[]`.
@@ -217,10 +217,10 @@ def revealModeCases (r : Runner) : IO Unit := do
   let envAx ← IO.ofExcept (bare envAx)
   let emptySecAddr := Ix.Commit.sectionAddr #[]
   add "empty-binders-some"
-    (← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness envAx
+    (← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) envAx
       (.reveal axAddr (.axio none none none) (some emptySecAddr)))) true
   add "empty-binders-mismatch"
-    (← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness envAx
+    (← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) envAx
       (.reveal axAddr (.axio none none none) (some defSecAddr)))) false
     (some "claimed binder section hash != hash of the real section")
 
@@ -263,13 +263,13 @@ def revealModeCases (r : Runner) : IO Unit := do
       ("mut-defn-asserts-wrong",
        .muts #[(1, .defn none none none none none (some { alloc := .unrestricted, boundedStack := true }))],
        false, some "claimed definition asserts != real")] do
-    let w ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness envMut (.reveal mutAddr info none))
+    let w ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) envMut (.reveal mutAddr info none))
     add label w accept reason
 
   -- 4. Raw malformed reveal claim wire bytes must be rejected by the circuit.
-  let baseDefWitness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness envDef
+  let baseDefWitness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) envDef
     (.reveal defAddr (.defn none none none none none none) none))
-  let baseMutWitness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness envMut
+  let baseMutWitness ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness (form := r.modelForm) envMut
     (.reveal mutAddr (.muts #[]) none))
   let defHeader : ByteArray := ByteArray.mk #[0xE6, Ixon.Env.OBJECT_FORMAT, 0x00] ++ defAddr.hash
   let mutHeader : ByteArray := ByteArray.mk #[0xE6, Ixon.Env.OBJECT_FORMAT, 0x00] ++ mutAddr.hash
@@ -311,13 +311,13 @@ def run : IO UInt32 := do
         if r.ixvmC && i == 0 && ["tagn4_rung5_last", "tagn4_rung6_first",
             "tagn4_rung6_last", "tagn0_rung5_last", "tagn0_rung6_first",
             "tagn0_rung6_last"].contains c.name then
-          let positive ← IO.ofExcept (build ())
+          let positive ← IO.ofExcept (build r.modelForm)
           unless positive.accept do throw (IO.userError s!"{c.name}: expected a host acceptance")
           r.add { positive with label := "COMPILED DECLINE " ++ positive.label, accept := false }
-        else r.build (build ())
+        else r.build (build r.modelForm)
     for (name, bytes) in Tests.IxonGolden.rejectedExprCases do
-      r.build (expression s!"codec rejects {name}" bytes ())
-    for build in countCases do r.build (build ())
+      r.build (expression s!"codec rejects {name}" bytes r.modelForm)
+    for build in countCases do r.build (build r.modelForm)
     for (name, hex) in declarations do
       let some bytes := bytesOfHex hex
         | throw <| IO.userError s!"invalid declaration fixture hex: {name}"
@@ -325,7 +325,7 @@ def run : IO UInt32 := do
       | .ok _ => pure ()
       | .error e =>
         throw <| IO.userError s!"declaration fixture {name} failed host Canonical.deConstant: {e}"
-      for build in encodingCases s!"declaration {name}" bytes differential do r.build (build ())
+      for build in encodingCases s!"declaration {name}" bytes differential do r.build (build r.modelForm)
     claimCases r
     revealModeCases r
 

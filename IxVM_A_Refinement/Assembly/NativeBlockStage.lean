@@ -743,6 +743,46 @@ theorem formerLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {
 
 /-! ## The constructor stage -/
 
+/-- **The load contract of the constructor stage of a native block**, over scoped load facts
+and `EtaStable` (zero `PrefixInv`). -/
+theorem ctorStageLoads_of_block_core {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {E : Ixon.Env}
+    {env : Ix.Kernel.Env .anon} {lim : Option Nat}
+    (hlf : Core.ScopedLoadFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (htwf : t.wf = true) (heta : Decl.EtaStable env)
+    (hdec : Ingress.EnvDecoded E) (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    {B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    (hblock : recordOf E B = some cb) (hmuts : cb.info = .muts #[.indc ind])
+    (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
+    (hbounds : ind.params.toNat < 2 ^ 56 ∧ ind.indices.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56)
+    {ty₀ : Ix.Kernel.Expr .anon}
+    (hty : (exprReader t (fun x => E.blobs.get? x) cb id
+      (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀)
+    (hty_lbb : ty₀.looseBVarsBounded 0 = true)
+    (hty_def : ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true)
+    (hctys : ∀ (k : Nat) (ct : Ixon.Constructor), ind.ctors[k]? = some ct →
+      ct.cidx.toNat = k ∧ ∃ cty : Ix.Kernel.Expr .anon,
+        (exprReader t (fun x => E.blobs.get? x) cb id
+          (blockSelf t B #[.indc ind])).read ct.typ = .ok cty ∧
+        cty.looseBVarsBounded 0 = true ∧
+        cty.allLevelParamsDefined (List.range ct.lvls.toNat) = true)
+    (hstored : Decl.UsedRefsStored t env cb)
+    {ty' : Ix.Kernel.Expr .anon}
+    (hcanon : LoadedReads.canonAnn cb (List.range ind.lvls.toNat)
+      ((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList 0 : Nat) : F) ind.typ ty₀ = some ty')
+    (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
+    {caps : Ix.Kernel.IndCaps .anon}
+    (hunit : ind.indices.toNat = 0 → ind.ctors.size = 1 →
+      (∀ ct, ind.ctors[0]? = some ct → ct.fields.toNat = 0) →
+      caps.unitlike = true ∧ caps.unitParams = ind.params.toNat)
+    (hfree : Ix.Kernel.reservedBasisNames.contains (Core.keyOf t (Core.iprjAddr B 0)) = false) :
+    Core.ScopedLoadFacts (Decl.ctorStage ⟨E, env, t, lim⟩
+      ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ caps) :=
+  Decl.stagedLoads_cons_former (c := ⟨E, env, t, lim⟩) hlf htwf (f := Core.iprjAddr B 0) rfl
+    hfresh (hkeys.marker_none _)
+    (fun _ => Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t _)) heta
+    (formerLoads_of_block ht hdec hP hblock hmuts hproj hbounds hty hty_lbb hty_def hctys hstored
+      hcanon hfresh hunit hfree)
+
 /-- **The load contract of the constructor stage of a native block**, over a prefix that keeps
 the invariant: the inputs of `formerLoads_of_block`, the freshness of the former's key, and the
 store clause (`HashKeyed`, for the key of the former's marker). -/
@@ -776,10 +816,102 @@ theorem ctorStageLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()
     (hfree : Ix.Kernel.reservedBasisNames.contains (Core.keyOf t (Core.iprjAddr B 0)) = false) :
     Core.ScopedLoadFacts (Decl.ctorStage ⟨E, env, t, lim⟩
       ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ caps) :=
-  hinv.ctorStageLoads (f := Core.iprjAddr B 0) rfl hfresh (hkeys.marker_none _)
-    (fun _ => Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t _))
-    (formerLoads_of_block ht hdec hP hblock hmuts hproj hbounds hty hty_lbb hty_def hctys hstored
-      hcanon hfresh hunit hfree)
+  ctorStageLoads_of_block_core ht hinv.loads hinv.tableWf hinv.etaStable hdec hP hkeys hblock
+    hmuts hproj hbounds hty hty_lbb hty_def hctys hstored hcanon hfresh hunit hfree
+
+/-- **The scoped core facts of the constructor stage** (for `Ix.Kernel.nativeCapsAt`), taking
+`Core.ScopedCoreFacts` and `Decl.EtaStable` directly. -/
+theorem ctorStageCoreFacts_of_block_core {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
+    {E : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Option Nat}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (heta : Decl.EtaStable env)
+    (hdec : Ingress.EnvDecoded E) (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    {B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    (hblock : recordOf E B = some cb) (hmuts : cb.info = .muts #[.indc ind])
+    (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
+    (hbounds : ind.params.toNat < 2 ^ 56 ∧ ind.indices.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56)
+    {ty₀ : Ix.Kernel.Expr .anon}
+    (hty : (exprReader t (fun x => E.blobs.get? x) cb id
+      (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀)
+    (hty_lbb : ty₀.looseBVarsBounded 0 = true)
+    (hty_def : ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true)
+    (hctys : ∀ (k : Nat) (ct : Ixon.Constructor), ind.ctors[k]? = some ct →
+      ct.cidx.toNat = k ∧ ∃ cty : Ix.Kernel.Expr .anon,
+        (exprReader t (fun x => E.blobs.get? x) cb id
+          (blockSelf t B #[.indc ind])).read ct.typ = .ok cty ∧
+        cty.looseBVarsBounded 0 = true ∧
+        cty.allLevelParamsDefined (List.range ct.lvls.toNat) = true)
+    (hstored : Decl.UsedRefsStored t env cb)
+    {ty' : Ix.Kernel.Expr .anon}
+    (hcanon : LoadedReads.canonAnn cb (List.range ind.lvls.toNat)
+      ((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList 0 : Nat) : F) ind.typ ty₀ = some ty')
+    (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
+    {p : Ix.Kernel.InductiveShape .anon} {isRec : Bool}
+    (hunit : ind.indices.toNat = 0 → ind.ctors.size = 1 →
+      (∀ ct, ind.ctors[0]? = some ct → ct.fields.toNat = 0) →
+      (Ix.Kernel.nativeCapsAt p isRec).unitlike = true ∧
+        (Ix.Kernel.nativeCapsAt p isRec).unitParams = ind.params.toNat)
+    (hfree : Ix.Kernel.reservedBasisNames.contains (Core.keyOf t (Core.iprjAddr B 0)) = false)
+    (htype : ty'.hasFvar = false ∧ ty'.allLevelParamsDefined (List.range ind.lvls.toNat) = true ∧
+      ty'.constsResolve env = true ∧ ty'.looseBVarsBounded 0 = true)
+    {binders : List (Core.KExpr × Ix.Kernel.BinderMeta)} {body : Core.KExpr}
+    (htele : ty'.stripPis (p.nP + p.nIdx) = some (binders, body)) :
+    Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, lim⟩
+      ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
+      (Ix.Kernel.nativeCapsAt p isRec)) :=
+  ⟨Decl.coreEnvFacts_consNativeCapsAt (c := ⟨E, env, t, lim⟩)
+      (cv := ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩)
+      hcore.1 hfresh
+      (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) htype htele,
+    ctorStageLoads_of_block_core ht hcore.2 hcore.1.tableWf heta hdec hP hkeys hblock hmuts hproj
+      hbounds hty hty_lbb hty_def hctys hstored hcanon hfresh hunit hfree⟩
+
+/-- **The scoped core facts of the constructor stage for `nativeBlockCapsAt`**, taking
+`Core.ScopedCoreFacts` and `Decl.EtaStable` directly. -/
+theorem ctorStageCoreFacts_of_block_blockCaps_core {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
+    {E : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Option Nat}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (heta : Decl.EtaStable env)
+    (hdec : Ingress.EnvDecoded E) (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    {B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    (hblock : recordOf E B = some cb) (hmuts : cb.info = .muts #[.indc ind])
+    (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
+    (hbounds : ind.params.toNat < 2 ^ 56 ∧ ind.indices.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56)
+    {ty₀ : Ix.Kernel.Expr .anon}
+    (hty : (exprReader t (fun x => E.blobs.get? x) cb id
+      (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀)
+    (hty_lbb : ty₀.looseBVarsBounded 0 = true)
+    (hty_def : ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true)
+    (hctys : ∀ (k : Nat) (ct : Ixon.Constructor), ind.ctors[k]? = some ct →
+      ct.cidx.toNat = k ∧ ∃ cty : Ix.Kernel.Expr .anon,
+        (exprReader t (fun x => E.blobs.get? x) cb id
+          (blockSelf t B #[.indc ind])).read ct.typ = .ok cty ∧
+        cty.looseBVarsBounded 0 = true ∧
+        cty.allLevelParamsDefined (List.range ct.lvls.toNat) = true)
+    (hstored : Decl.UsedRefsStored t env cb)
+    {ty' : Ix.Kernel.Expr .anon}
+    (hcanon : LoadedReads.canonAnn cb (List.range ind.lvls.toNat)
+      ((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList 0 : Nat) : F) ind.typ ty₀ = some ty')
+    (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
+    {p : Ix.Kernel.InductiveShape .anon} {isRec : Bool}
+    (hunit : ind.indices.toNat = 0 → ind.ctors.size = 1 →
+      (∀ ct, ind.ctors[0]? = some ct → ct.fields.toNat = 0) →
+      (Ix.Kernel.Model.nativeBlockCapsAt p isRec).unitlike = true ∧
+        (Ix.Kernel.Model.nativeBlockCapsAt p isRec).unitParams = ind.params.toNat)
+    (hfree : Ix.Kernel.reservedBasisNames.contains (Core.keyOf t (Core.iprjAddr B 0)) = false)
+    (htype : ty'.hasFvar = false ∧ ty'.allLevelParamsDefined (List.range ind.lvls.toNat) = true ∧
+      ty'.constsResolve env = true ∧ ty'.looseBVarsBounded 0 = true)
+    {binders : List (Core.KExpr × Ix.Kernel.BinderMeta)} {body : Core.KExpr}
+    (htele : ty'.stripPis (p.nP + p.nIdx) = some (binders, body)) :
+    Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, lim⟩
+      ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
+      (Ix.Kernel.Model.nativeBlockCapsAt p isRec)) :=
+  ⟨Decl.coreEnvFacts_consNativeBlockCapsAt (c := ⟨E, env, t, lim⟩)
+      (cv := ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩)
+      hcore.1 hfresh
+      (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) htype htele,
+    ctorStageLoads_of_block_core ht hcore.2 hcore.1.tableWf heta hdec hP hkeys hblock hmuts hproj
+      hbounds hty hty_lbb hty_def hctys hstored hcanon hfresh hunit hfree⟩
 
 /-- **The scoped core facts of the constructor stage**: its environment facts (the prefix's, with
 the former stored at the native capability record, `Decl.coreEnvFacts_consNativeCapsAt`) and its
@@ -822,11 +954,7 @@ theorem ctorStageCoreFacts_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .o
     Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, lim⟩
       ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
       (Ix.Kernel.nativeCapsAt p isRec)) :=
-  ⟨Decl.coreEnvFacts_consNativeCapsAt (c := ⟨E, env, t, lim⟩)
-      (cv := ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩)
-      hinv.scopedCoreFacts.1 hfresh
-      (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) htype htele,
-    ctorStageLoads_of_block ht hinv hdec hP hkeys hblock hmuts hproj hbounds hty hty_lbb hty_def
-      hctys hstored hcanon hfresh hunit hfree⟩
+  ctorStageCoreFacts_of_block_core ht hinv.scopedCoreFacts hinv.etaStable hdec hP hkeys hblock
+    hmuts hproj hbounds hty hty_lbb hty_def hctys hstored hcanon hfresh hunit hfree htype htele
 
 end IxVM.Refinement.Typing

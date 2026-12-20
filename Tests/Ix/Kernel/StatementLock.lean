@@ -1,5 +1,6 @@
 import Lean
 import IxCK.Kernel.Admission.Theorems
+import IxCK.Kernel.Admission.UniformProof
 import Tests.Ix.Kernel.StatementSpec
 import Tests.Ix.Kernel.KernelLayout
 
@@ -12,7 +13,7 @@ module locks them in three ways, each checked when the module is built:
 
 1. **The statements hold at the shipped entries.** Each `lock_*` theorem states
    a specification definition at `Ix.Kernel.Admission.checkBytes` or
-   `checkBytesWith` and proves it from the shipped theorem. Weakening a shipped
+   `checkBytesWith`, or the uniform entry `checkUniformWith` and proves it from the shipped theorem. Weakening a shipped
    theorem breaks its lock; the lock statements' text is pinned below.
 2. **The fence.** The specification's import closure holds no module of the
    entry or Ix's boundary, the checker's fold, the capstone assembly, the model
@@ -72,6 +73,13 @@ theorem lock_checkBytesWith_hasModel :
       Ix.Kernel.Admission.checkBytesWith i.hash i.binding i.pre i.limits i.records i.blobs i.hint :=
   fun V _ _ _ h => Ix.Kernel.Admission.checkBytesWith_has_model V h
 
+theorem lock_checkUniformWith_hasModel :
+    Ix.Kernel.Spec.HasModel.{u} fun i : BytesWithInput =>
+      Ix.Kernel.Admission.checkUniformWith i.hash i.binding i.pre i.limits i.records i.blobs i.hint := by
+  intro V _ _ _ h
+  obtain ⟨m⟩ := Ix.Kernel.Admission.checkUniformWith_strongModel V h
+  exact ⟨m.model⟩
+
 theorem lock_checkBytes_noProofOfFalse :
     Ix.Kernel.Spec.NoProofOfFalse.{u} fun i : BytesInput =>
       Ix.Kernel.Admission.checkBytes i.hash i.binding i.limits i.records i.blobs i.hint :=
@@ -81,6 +89,11 @@ theorem lock_checkBytesWith_noProofOfFalse :
     Ix.Kernel.Spec.NoProofOfFalse.{u} fun i : BytesWithInput =>
       Ix.Kernel.Admission.checkBytesWith i.hash i.binding i.pre i.limits i.records i.blobs i.hint :=
   fun V _ _ _ h => Ix.Kernel.Admission.checkBytesWith_no_proof_of_False V h
+
+theorem lock_checkUniformWith_noProofOfFalse :
+    Ix.Kernel.Spec.NoProofOfFalse.{u} fun i : BytesWithInput =>
+      Ix.Kernel.Admission.checkUniformWith i.hash i.binding i.pre i.limits i.records i.blobs i.hint :=
+  fun V _ _ _ h => Ix.Kernel.Admission.checkUniformWith_no_proof_of_False V h
 
 /-! ## The fence -/
 
@@ -97,8 +110,8 @@ def forbiddenPrefixes : List Name := [
   `IxCK.Kernel.Ixon, `IxCK.Kernel.Ref, `IxCK.Kernel.Search, `IxCK.Kernel.Binding,
   `IxCK.Kernel.Cached, `IxCK.Kernel.Frontend, `IxCK.Kernel.Tier,
   `IxCK.Kernel.Checker, `IxCK.Kernel.CheckerBase, `IxCK.Kernel.CheckerSplit,
-  `IxCK.Kernel.DeclCheck, `IxCK.Kernel.TypeChecker,
-  `IxCK.Kernel.Verify.Cached, `IxCK.Kernel.MainTheorem, `IxCK.Kernel.Model,
+  `IxCK.Kernel.CheckDecl, `IxCK.Kernel.DeclCheck, `IxCK.Kernel.TypeChecker,
+  `IxCK.Kernel.Verify.Cached, `IxCK.Kernel.MainTheorem, `IxCK.Kernel.MainTheoremU, `IxCK.Kernel.Model,
   `IxCK.Kernel.Rules,
   `IxCK.Kernel.PinGen, `IxCK.Resource, `Ix, `IxCC, `IxCCAiur]
 
@@ -220,7 +233,7 @@ Verify modules (2):
 #guard_msgs in
 #statement_fence
 
-/-- info: specification constants: 597; digest ed50eb8338a63715 -/
+/-- info: specification constants: 600; digest ddf0a3a87608a040 -/
 #guard_msgs in
 #statement_digest
 
@@ -247,3 +260,15 @@ Verify modules (2):
   Ix.Kernel.Admission.checkBytesWith i.hash i.binding i.pre i.limits i.records i.blobs i.hint -/
 #guard_msgs (whitespace := lax) in
 #check @Tests.Ix.Kernel.StatementLock.lock_checkBytesWith_noProofOfFalse
+
+/-- info: Tests.Ix.Kernel.StatementLock.lock_checkUniformWith_hasModel :
+  Ix.Kernel.Spec.HasModel fun i =>
+  Ix.Kernel.Admission.checkUniformWith i.hash i.binding i.pre i.limits i.records i.blobs i.hint -/
+#guard_msgs (whitespace := lax) in
+#check @Tests.Ix.Kernel.StatementLock.lock_checkUniformWith_hasModel
+
+/-- info: Tests.Ix.Kernel.StatementLock.lock_checkUniformWith_noProofOfFalse :
+  Ix.Kernel.Spec.NoProofOfFalse fun i =>
+  Ix.Kernel.Admission.checkUniformWith i.hash i.binding i.pre i.limits i.records i.blobs i.hint -/
+#guard_msgs (whitespace := lax) in
+#check @Tests.Ix.Kernel.StatementLock.lock_checkUniformWith_noProofOfFalse

@@ -327,7 +327,7 @@ theorem reads_down {t : Ix.Kernel.RoleTable} {R₁ R' : Ixon.Env} {a : _root_.Ad
 
 set_option maxRecDepth 100000 in
 private theorem roleGroup_groupOf_all :
-    (List.range 77).all (fun g => (roleGroup g).all fun r => Ix.SpecDigest.groupOf r == g) =
+    (List.range 80).all (fun g => (roleGroup g).all fun r => Ix.SpecDigest.groupOf r == g) =
       true := by
   decide +kernel
 

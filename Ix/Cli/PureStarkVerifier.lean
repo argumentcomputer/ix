@@ -5,6 +5,7 @@ public import Ix.MultiStark.Wire
 public import Ix.Aiur.Protocol
 public import Ix.Aggr.Protocol
 public import Ix.Claim
+public import Ix.Address.Pure
 public import Ix.IxVM.ClaimHarness
 
 /-! # Pure-Lean Protocol `v6` STARK Verifier Bridge (`Ix.Cli.PureStarkVerifier`)
@@ -78,7 +79,7 @@ def stripIxvmMagic (proof : ByteArray) : Except String ByteArray :=
 /-- Canonical serialized batch claims (`Vec<Vec<Val>>`) for a direct `IxVM::verify_claim`
 proof of `claim` under entry function index `ixvmEntry`. -/
 def ixvmClaimsBytes (ixvmEntry : Nat) (claim : Ix.Claim) : ByteArray :=
-  let digest := Address.blake3 (Ix.Claim.ser claim)
+  let digest := Address.blake3Pure (Ix.Claim.ser claim)
   let claimVec := Aiur.buildClaim ixvmEntry (IxVM.ClaimHarness.packedDigestKey digest) #[]
   MultiStark.serializeClaims #[claimVec]
 

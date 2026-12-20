@@ -1094,7 +1094,7 @@ theorem verify_claim_decode_spec
       ((∃ (a : _root_.Address) (h₁ h₂ h₃ : Heap F) (x_rc x_a v₁ v₂ : SourceValue F)
           (cs₁ cs₂ : List (Call F)),
           seeds = [a] ∧
-          RCFullRep t b.address 77 h₁ x_rc ∧
+          RCFullRep t b.address 80 h₁ x_rc ∧
           BaseSeams.addr h₁ x_a a ∧
           ObsFn W "KernelClaim::assert_claimable" [x_rc, x_a] h₁ v₁ h₂ cs₁ ∧
           ObsFn W "KernelClaim::run_check_transitive" [x_rc, x_a] h₂ v₂ h₃ cs₂ ∧
@@ -1106,7 +1106,7 @@ theorem verify_claim_decode_spec
           (cs₁ : List (Call F)),
           seeds ≠ [] ∧
           as.map ixAddr = seeds ∧
-          RCFullRep t b.address 77 h₁ x_rc ∧
+          RCFullRep t b.address 80 h₁ x_rc ∧
           RepList addrListEnum (Bytes.RepAddressRef addrTy) h₁ as x_leaves ∧
           ObsFn W "KernelClaim::walk_leaves_owned" [x_rc, x_leaves] h₁ v₁ h₂ cs₁ ∧
           (⟨"KernelClaim::walk_leaves_owned", [x_rc, x_leaves], h₁⟩ : Call F) ∈ calls ∧

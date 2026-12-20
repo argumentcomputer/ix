@@ -37,7 +37,7 @@ attribute [circuit_intrinsic "ixvm.codec.read_addr32"]
 /-! ## `VerifyParams` / `Store` & Frontend Bridge Inlining -/
 
 attribute [circuit_inline]
-  IxCCAiur.IxVM.VerifyParams.index
+  IxCCAiur.Frontend.frontendStore
   IxCCAiur.IxVM.Store.readClaim
   IxCCAiur.IxVM.Store.readBlob
   IxCCAiur.IxVM.Wire.quadVal

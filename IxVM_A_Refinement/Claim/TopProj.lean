@@ -1,3 +1,4 @@
+import IxVM_A_Refinement.Assembly.WalkGraph
 import IxVM_A_Refinement.Claim.TopWalk
 import IxVM_A_Refinement.Assembly.ConstructorHashes
 

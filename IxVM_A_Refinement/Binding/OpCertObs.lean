@@ -21,7 +21,8 @@ reads that check at the keying of the closure's environment (`OpRefine.CertObs`)
   from the same inequality at every projection index of the record's value and sharing table.
   `certProjFree_of_subst`: it follows from every successful `subst_const` reaching no
   projection at the address it replaces.
-* `opCertFacts_of_projFree`: `OpCertFacts` from it; `operationRoleUnitW_of_projFree`.
+* `opCertFacts_of_projFree_core`, `opCertFacts_of_projFree`: `OpCertFacts` from `CertProjFree`;
+  `operationRoleUnitW_of_projFree`.
 -/
 
 universe u
@@ -773,10 +774,29 @@ closure's coverage (`WalkedStored`) and by the prefix (`Eq`, `Bool` and its cons
 references a certificate's proof uses are stored by the coverage, from the operation's walk of
 them (`RoleVal.ValidateRoleIn.op_certificate_walks`, its records no block, in Lean's logic and
 held by the group's store, `Admits.evidenceRefs`). -/
-theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree calls) :
-    OpCertFacts.{u} calls := by
-  intro t ρ Rs hrun ht g r a R R₁ R' Ec env₁ c d val₀ val h6 h77 hgrp hop ha hadm hrd hadds hws
-    hEc hst hinv hcE hinfo hlv0 hlogic hvl h3 h4 hcV hstored hpre hmem
+theorem opCertFacts_of_projFree_core {calls : List (Call F)} (hpf : CertProjFree calls)
+    {t : Ix.Kernel.RoleTable} {ρ : BRun} {Rs : Nat → Ixon.Env} (hrun : BindingRun calls t ρ Rs)
+    (ht : t.check = .ok ())
+    {g : Nat} {r : Role} {a : _root_.Address} {R R₁ R' Ec : Ixon.Env}
+    {env₁ : Ix.Kernel.Env .anon} {c : Ixon.Constant} {d : Ixon.Definition} {val₀ val : KExpr}
+    (h6 : 6 ≤ g) (h77 : g < 80) (hgrp : IxVM.Consistency.roleGroup g = [r])
+    (hop : r ∈ RoleOps.opRoles) (ha : t.addressOf? r = some a)
+    (hadm : Admits ρ t g R R') (hrd : AdmitsReads ρ t R R') (hadds : AddsAt R₁ R' a)
+    (hws : WalkedStored ρ t (· < g) R₁ env₁)
+    (hEc : Typing.RecordsFor R' Ec) (hst : Typing.StepStore calls t ρ.E₀ Ec)
+    (hcE : IxVM.Consistency.recordOf ρ.E₀ a = some c) (hinfo : c.info = .defn d)
+    (hlv0 : d.lvls.toNat = 0) (hlogic : IxVM.Consistency.InLogic c)
+    (hvl : (IxVM.Consistency.exprReader t (fun x => ρ.E₀.blobs.get? x) c id
+      (IxVM.Consistency.soloSelf t a)).read d.value = .ok val₀)
+    (h3 : val₀.looseBVarsBounded 0 = true) (h4 : val₀.allLevelParamsDefined [] = true)
+    (hcV : LoadedReads.canonAnn c [] (0 + 1) d.value val₀ = some val)
+    (hstored : Decl.UsedRefsStored t env₁ c) (hpre : RoleOps.WfPrefix env₁ (.role r))
+    (hmem : (Ix.Kernel.Key.role r : KKey) ∈ Ix.Kernel.natDivModNames) :
+    ∃ proofs : List KExpr, List.Forall₂ (fun st P =>
+      P.looseBVarsBounded 0 = true ∧ P.hasFvar = false ∧ Decl.noLetExpr P = true ∧
+        P.allLevelParamsDefined [] = true ∧
+        OpRefine.CertObs Ec t (valLimit g) env₁ (.role r) val st P)
+      (Ix.Kernel.divModCertStmts (Ix.Kernel.Key.role r : KKey)) proofs := by
   have htwf : t.wf = true := wf_of_check ht
   have hrg : r ∈ IxVM.Consistency.roleGroup g := by rw [hgrp]; exact List.mem_singleton.mpr rfl
   have hgr : Ix.SpecDigest.groupOf r = g := OpInstall.groupOf_of_mem_roleGroup hrg
@@ -1035,6 +1055,7 @@ theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree call
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hk2] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hk2] at hsk_f
@@ -1043,6 +1064,13 @@ theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree call
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hk2] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+
+theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree calls) :
+    OpCertFacts.{u} calls :=
+  fun _ _ _ hrun ht _ _ _ _ _ _ _ _ _ _ _ _ h6 h77 hgrp hop ha hadm hrd hadds hws hEc hst _
+    hcE hinfo hlv0 hlogic hvl h3 h4 hcV hstored hpre hmem =>
+    opCertFacts_of_projFree_core hpf hrun ht h6 h77 hgrp hop ha hadm hrd hadds hws hEc hst hcE
+      hinfo hlv0 hlogic hvl h3 h4 hcV hstored hpre hmem
 
 /-- **The operations' role unit in the family form, from `CertProjFree`.** -/
 theorem operationRoleUnitW_of_projFree

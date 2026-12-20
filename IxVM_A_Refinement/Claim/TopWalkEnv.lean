@@ -13,7 +13,7 @@ projection's block by `check_owned`, and walks the record's used references
 (`assert_not_block_ref`) and walks `x` by `check_owned` when `walk_ctx(rc, x)` has the context's
 limit, by `run_check_transitive` under a validation context of its own otherwise.
 
-At a top-level limit (`some 77`, validator `3`; `none`, validator `4`) the reloaded context is at
+At a top-level limit (`some 80`, validator `3`; `none`, validator `4`) the reloaded context is at
 the walk's own limit. For a run at an admitted binding this module proves, unless the run hashed
 a collision with `extra`:
 
@@ -143,9 +143,9 @@ private theorem assert_not_block_ref_env {a : _root_.Address} {x_a r : SourceVal
 top-level limit (`role_ctx_validator_lim_spec`) selects that limit again
 (`role_ctx_for_validator_lim_spec`). -/
 private theorem rcLim_of_validator {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
-    {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none) {x_v rc : SourceValue F} {h : Heap F}
+    {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none) {x_v rc : SourceValue F} {h : Heap F}
     (hv : ((∃ n, lim = some n) ∧ x_v = .field 3) ∨ (lim = none ∧ x_v = .field 4))
-    (hrc : (x_v = .field 3 ∧ RCLimRep t bAddr (some 77) h rc) ∨
+    (hrc : (x_v = .field 3 ∧ RCLimRep t bAddr (some 80) h rc) ∨
       (x_v = .field 4 ∧ RCLimRep t bAddr none h rc)) :
     RCLimRep t bAddr lim h rc := by
   rcases hv with ⟨⟨n, rfl⟩, rfl⟩ | ⟨rfl, rfl⟩
@@ -164,7 +164,7 @@ private theorem rcLim_of_validator {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
 private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none) :
+    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none) :
     ∀ (fuel : Nat),
       (∀ {d_b d_a : Bytes.Address} {x_v r : SourceValue F} {addr : _root_.Address}
          {h h' : Heap F} {calls : List (Call F)},
@@ -706,7 +706,7 @@ walked at the limit. The validator is the one `role_ctx_validator` gives a conte
 theorem check_owned_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
+    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
     {d_b d_a : Bytes.Address} {x_v r : SourceValue F} {addr : _root_.Address}
     {h h' : Heap F} {calls : List (Call F)}
     (hix_b : ixAddr d_b = b.address) (hix_a : ixAddr d_a = addr)
@@ -724,7 +724,7 @@ collision with `extra`, `a` is a record of a closed list of records walked at th
 theorem env_walk_all_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
+    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
     {x_rc x_addr r : SourceValue F} {addr : _root_.Address}
     {h h' : Heap F} {calls : List (Call F)}
     (hrc : RCLimRep t b.address lim h x_rc) (ha : BaseSeams.addr h x_addr addr)
@@ -743,7 +743,7 @@ are closed. -/
 theorem env_walk_refs_all_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
+    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
     {i : Nat} {refs : List _root_.Address} {idxs : List Nat}
     {x_rc x_refs x_consts r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hbound : i + refs.length < 8589934592)
@@ -769,7 +769,7 @@ theorem env_walk_refs_all_lim_spec {V : View} {extra : List ByteArray}
 private theorem walk_leaves_owned_lim_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
+    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
     (as : List Bytes.Address) :
     ∀ {x_rc x_leaves r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
       RCLimRep t b.address lim h x_rc →
@@ -840,7 +840,7 @@ of a closed list of records walked at the limit. -/
 theorem walk_leaves_owned_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
+    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
     (as : List Bytes.Address) {x_rc x_leaves r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)}
     (hrc : RCLimRep t b.address lim h x_rc)

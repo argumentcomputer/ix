@@ -205,7 +205,7 @@ fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
   }
 
   // 2. Counts across all 6 channels (empty channels return 0).
-  let counts = [(1u64, 0u64), (2, 2), (3, 2), (4, 0), (6, 1), (7, 0)];
+  let counts = [(1u64, 0u64), (2, 2), (3, 2), (4, 0), (6, 1)];
   for (ch, expected) in counts {
     let ch_r = b.lit(ch);
     let cnt = b.hint1(PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
@@ -522,6 +522,33 @@ fn params_channels_fail_closed_on_missing_and_out_of_bounds() {
 }
 
 #[test]
+fn params_channel_seven_is_unknown_even_with_metadata() {
+  let streams = Streams(vec![Stream {
+    channel: 7,
+    key: addr_key_u64s(&[0x22; 32]),
+    values: vec![0x99],
+  }]);
+  let pair = Type::Tuple { items: vec![Type::Field; 2] };
+  let words = Type::Tuple { items: vec![Type::Field; 8] };
+  for (channel, input, output, key, width) in [
+    (PARAMS_COUNT_CHANNEL, Type::Field, Type::Field, vec![7], 1),
+    (PARAMS_KEY_CHANNEL, pair.clone(), words, vec![7, 0], 8),
+    (PARAMS_SPAN_CHANNEL, pair.clone(), pair, vec![7, 0], 2),
+  ] {
+    let prog = probe_single_hint(channel, input, output, &key, width);
+    let err = prepare_streams(&prog, &streams)
+      .unwrap()
+      .execute(IXVM_ENTRY, vec![])
+      .unwrap_err()
+      .to_string();
+    assert!(
+      err.contains(&format!("unknown {channel} channel 7")),
+      "unexpected error: {err}"
+    );
+  }
+}
+
+#[test]
 fn params_metadata_rejects_nonbyte_keys_and_conflicting_spans() {
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
   let program =
@@ -577,7 +604,7 @@ fn params_explicit_rows_and_legacy_programs_preserve_data_binding() {
 }
 
 #[test]
-fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
+fn params_allowlists_preserve_spans_and_ignore_unlisted_channels() {
   use std::collections::HashSet;
   let field = NativeField::<Val>::new();
   let claim_digest = [1u64, 2, 3, 4, 5, 6, 7, 8];
@@ -634,9 +661,9 @@ fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
   let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
 
   let mut b = Builder::new(0);
-  // Only c1 (at ch2 offset 3, len 2), its hint tag, its ch7 model (offset 1, len 2),
-  // and b1 (at ch4 offset 2, len 3) are kept; trees (ch1) and roles (ch6) are unfiltered.
-  for (ch, expected) in [(1u64, 1u64), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
+  // Ignored channels cannot add entries even when they name an allowed constant.
+  // The surviving constant and blob retain their original arena offsets.
+  for (ch, expected) in [(1u64, 1u64), (2, 1), (3, 1), (4, 1), (6, 1)] {
     let ch_r = b.lit(ch);
     let cnt = b.hint1(PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
     b.assert_eq_lit(cnt, expected, "filtered count mismatch");
@@ -668,10 +695,6 @@ fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
   for (reg, &expected) in tk.iter().zip(&addr_c1) {
     b.assert_eq_lit(*reg, u64::from(expected), "kept ch3 tagkey mismatch");
   }
-  let ch7 = b.lit(7);
-  let s7 = b.hint(PARAMS_SPAN_CHANNEL, pair.clone(), pair, vec![ch7, i0], 2);
-  b.assert_eq_lit(s7[0], 1, "kept ch7 arena offset must stay 1");
-  b.assert_eq_lit(s7[1], 2, "kept ch7 length mismatch");
 
   let program = b.finish(IXVM_ENTRY, 0).check_field::<Val>().unwrap();
   let advice = Advice::from_streams(field, &streams).unwrap();

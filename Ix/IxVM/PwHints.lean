@@ -696,7 +696,7 @@ def install (s : Setup) (addresses : Array Address) (lenient : Bool := true) :
       | none => ok := ok + 1
     | some (.error e) => failure := some (Benchmarks.Kernel.CheckIxeStep.readOutcome e).2
     | none =>
-      match s.read st a with
+      match s.readModeled st a with
       | .error e => failure := some (Benchmarks.Kernel.CheckIxeStep.readOutcome e).2
       | .ok rd =>
         st := st.commit rd

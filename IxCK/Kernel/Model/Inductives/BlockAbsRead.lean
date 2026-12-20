@@ -167,6 +167,32 @@ theorem canonCrest_of_walk {ctx : (NestCtx md)} {holes : List (Expr md)} {cty cr
 omit [SetTheory V] in
 /-- **The canonical crest names no member constant, from the positivity
 stage's run** (official's uniform check `nestUniform`). -/
+theorem canonOcc_of_positivityAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {env₁ : (Env md)}
+    {find? : Key md → Option (ConstantInfo md)} {p : BlockParts md}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × Ix.Kernel.NestState md}
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} {rootFuel : Expr md → Nat}
+    (hrun : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel ops env₁ find? p cvTas ctorsAs = .ok posKs)
+    {d : BlockData md V} {lps : List LevelParam}
+    (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps) (hnP : p.nP = d.nP)
+    (hctorsAs : ∀ c, c < d.k → ctorsAs[c]? = some (d.ctorsM c))
+    (hlpsA : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
+      cA.1.levelParams = lps) :
+    ∀ c, c < d.k → ∀ (j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
+      ∃ A, Ix.Kernel.nestCanonCrest d.memberNames (lps.map .param) d.nP cA.1.type = some A ∧
+        A.nestOcc d.memberNames 0 0 = false := by
+  obtain ⟨cvTa0, fvsP, rest, holes, -, -, -, hall⟩ := Ix.Kernel.checkBlockPositivityAt_m2 hrun
+  intro c hc j cA hcj
+  obtain ⟨A, hA, hocc⟩ := hall c (d.ctorsM c) (hctorsAs c hc) j cA hcj
+  unfold Ix.Kernel.nestRootCanon at hA
+  have hn : (p.nestCtx fvsP find?).names = d.memberNames := hnames
+  have hl : (p.nestCtx fvsP find?).lps = lps := hlps
+  have hP : (p.nestCtx fvsP find?).nP = d.nP := hnP
+  rw [hn, hl, hP, ← hlpsA c j cA hcj, Expr.instantiateLevelParams_self] at hA
+  rw [hn] at hocc
+  exact ⟨A, by rw [hlpsA c j cA hcj] at hA; exact hA, hocc⟩
+
+omit [SetTheory V] in
 theorem canonOcc_of_positivity {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {env₁ : (Env md)}
     {find? : Key md → Option (ConstantInfo md)} {p : BlockParts md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -179,17 +205,9 @@ theorem canonOcc_of_positivity {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM 
       cA.1.levelParams = lps) :
     ∀ c, c < d.k → ∀ (j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
       ∃ A, Ix.Kernel.nestCanonCrest d.memberNames (lps.map .param) d.nP cA.1.type = some A ∧
-        A.nestOcc d.memberNames 0 0 = false := by
-  obtain ⟨cvTa0, fvsP, rest, holes, -, -, -, hall⟩ := Ix.Kernel.checkBlockPositivity_m2 hrun
-  intro c hc j cA hcj
-  obtain ⟨A, hA, hocc⟩ := hall c (d.ctorsM c) (hctorsAs c hc) j cA hcj
-  unfold Ix.Kernel.nestRootCanon at hA
-  have hn : (p.nestCtx fvsP find?).names = d.memberNames := hnames
-  have hl : (p.nestCtx fvsP find?).lps = lps := hlps
-  have hP : (p.nestCtx fvsP find?).nP = d.nP := hnP
-  rw [hn, hl, hP, ← hlpsA c j cA hcj, Expr.instantiateLevelParams_self] at hA
-  rw [hn] at hocc
-  exact ⟨A, by rw [hlpsA c j cA hcj] at hA; exact hA, hocc⟩
+        A.nestOcc d.memberNames 0 0 = false :=
+  canonOcc_of_positivityAt (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hrun)
+    hnames hlps hnP hctorsAs hlpsA
 
 /-! ## The reading fact at a model -/
 

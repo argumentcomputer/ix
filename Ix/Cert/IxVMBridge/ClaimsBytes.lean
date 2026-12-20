@@ -102,11 +102,11 @@ theorem toZMod_gToGoldilocks_ofNat (n : ℕ) :
 /-- **The claims bytes of `ix verify` for an IxVM claim proof** decode to the single claim of
 `verify_claim` on `packDigest` of the claim's digest. -/
 theorem claimsFor_ixvmClaimsBytes (idx : ℕ) (claim : Ix.Claim) :
-    ClaimsFor idx (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim)))
+    ClaimsFor idx (IxVM.Refinement.packDigest (Address.blake3Pure (Ix.Claim.ser claim)))
       (Ix.Cli.FormalAiur.ixvmClaimsBytes idx claim) := by
-  unfold Ix.Cli.FormalAiur.ixvmClaimsBytes
+  unfold Ix.Cli.FormalAiur.ixvmClaimsBytes Ix.Cli.PureStarkVerifier.ixvmClaimsBytes
   refine ⟨(Aiur.buildClaim idx (IxVM.ClaimHarness.packedDigestKey
-    (Address.blake3 (Ix.Claim.ser claim))) #[]).map gToGoldilocks, ?_, ?_⟩
+    (Address.blake3Pure (Ix.Claim.ser claim))) #[]).map gToGoldilocks, ?_, ?_⟩
   · rw [decodeClaims_serializeClaims]
     · simp
     · refine ⟨by simp, fun c hc => ?_⟩
@@ -117,9 +117,9 @@ theorem claimsFor_ixvmClaimsBytes (idx : ℕ) (claim : Ix.Claim) :
       intro a k
       simp only [getElem!_def, Array.getD_eq_getD_getElem?]
       cases a[k]? <;> rfl
-    have hkey : ((IxVM.ClaimHarness.packedDigestKey (Address.blake3 (Ix.Claim.ser claim))).toList.map
+    have hkey : ((IxVM.ClaimHarness.packedDigestKey (Address.blake3Pure (Ix.Claim.ser claim))).toList.map
         gToGoldilocks).map Ix.Cert.MultiStark.baseToFp =
-        List.ofFn (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim))) := by
+        List.ofFn (IxVM.Refinement.packDigest (Address.blake3Pure (Ix.Claim.ser claim))) := by
       apply List.ext_getElem
       · rw [List.length_ofFn]; simp [IxVM.ClaimHarness.packedDigestKey]
       · intro i h1 h2

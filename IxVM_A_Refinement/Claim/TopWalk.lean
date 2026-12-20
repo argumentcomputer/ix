@@ -3,8 +3,7 @@ import IxVM_A_Refinement.Claim.TopRefs
 import IxVM_A_Refinement.Claim.TopDecode
 import IxVM_A_Refinement.Claim.TopWalkCheck
 import IxVM_A_Refinement.Claim.RefSafety
-import IxVM_A_Refinement.Assembly.TypingSkeleton
-import IxVM_A_Refinement.Assembly.TypingDefnStep
+import IxVM_A_Refinement.Assembly.WalkTypes
 import IxVM_A_Refinement.StatementRel.LoadedReadsWalked
 import IxVM_A.Obs.KernelRoles
 import IxVM_A.Obs.KernelRoleSpec
@@ -13,7 +12,7 @@ import IxVM_A.Obs.KernelClaim
 /-! # The claim layer's walk export for the typing half
 
 `TopWalkCore` is what a typing run's walk gives the assembly, read off the walk at the run's
-top-level limit (`some 77` when the run validates its table, `none` when it assumes it):
+top-level limit (`some 80` when the run validates its table, `none` when it assumes it):
 
 * the run's store `E₀` (every canonical record and blob the run hashed) is a run store;
 * the top-walked addresses `Top` hold the seeds and records; a reference a top-walked record
@@ -49,7 +48,7 @@ set_option linter.unnecessarySimpa false
 structure TopWalkCore (calls : List (Call F)) (bAddr : _root_.Address)
     (t : Ix.Kernel.RoleTable) (seeds : List _root_.Address) (E₀ : Ixon.Env)
     (lim : Option Nat) (Top : _root_.Address → Prop) (rank : _root_.Address → Nat) : Prop where
-  topLim : lim = some 77 ∨ lim = none
+  topLim : lim = some 80 ∨ lim = none
   table : ∃ tb, Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨bAddr, tb⟩ = .ok t
   runStore : LoadedReads.RunStore calls E₀
   hashedStored : LoadedReads.HashedRecordsStored calls E₀
@@ -338,7 +337,7 @@ theorem topWalkCore_of_recs
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
       Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hlim : lim = some 77 ∨ lim = none)
+    (hlim : lim = some 80 ∨ lim = none)
     (recs : List (TopRec calls b.address t lim)) (hcl : TopRecsClosed recs)
     {seeds : List _root_.Address} (hseeds : ∀ a ∈ seeds, a ∈ recs.map (·.addr))
     (hseedOk : ∀ a ∈ seeds, ClaimableSeed calls t a) :
@@ -461,7 +460,7 @@ closure without the covered branch, which an assumed run does not have). -/
 theorem topWalkCore_walkedClaim_data {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {seeds : List _root_.Address} {E₀ : Ixon.Env}
     {Top : _root_.Address → Prop} {rank : _root_.Address → Nat}
-    (hW : TopWalkCore calls bAddr t seeds E₀ (some 77) Top rank) :
+    (hW : TopWalkCore calls bAddr t seeds E₀ (some 80) Top rank) :
     (∀ a ∈ seeds, Top a) ∧
     (∀ a, Top a → ∃ c, Ix.Cert.recordAt E₀ a = some c ∧
       ((∃ ms, c.info = .muts ms ∧
@@ -472,8 +471,8 @@ theorem topWalkCore_walkedClaim_data {calls : List (Call F)} {bAddr : _root_.Add
   · obtain ⟨c, hc, hchk⟩ := hW.checked a hTa
     refine ⟨c, (hW.runStore.recordOf_eq_recordAt a).symm.trans hc, ?_⟩
     rcases hchk with ⟨ms, hms, hk⟩ | hcl
-    · exact .inl ⟨ms, hms, fun k hlt => ⟨77, hk k hlt⟩⟩
-    · exact .inr ⟨77, hcl⟩
+    · exact .inl ⟨ms, hms, fun k hlt => ⟨80, hk k hlt⟩⟩
+    · exact .inr ⟨80, hcl⟩
   · rcases hW.closed a x hTa hu with h | h
     · exact h
     · exact absurd h hnc
@@ -522,7 +521,7 @@ def EnvWalkRun (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (bAddr : _root_
 
 /-- **The claim layer for a typing run** (A0, A1 for `check`, A2, A3): an accepted claim in
 scope under a table that admits at its context's address hashed a collision, or at its
-top-level limit (`some 77` validating, `none` assumed) its walk exports `TopWalkCore` (a
+top-level limit (`some 80` validating, `none` assumed) its walk exports `TopWalkCore` (a
 `check` claim) or is a `checkEnv` claim's walk (`EnvWalkRun`). -/
 theorem claimPhase_typing_check
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
@@ -535,7 +534,7 @@ theorem claimPhase_typing_check
     {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
-    ∃ lim : Option Nat, (lim = some 77 ∨ lim = none) ∧
+    ∃ lim : Option Nat, (lim = some 80 ∨ lim = none) ∧
       ((∃ (E₀ : Ixon.Env) (Top : _root_.Address → Prop) (rank : _root_.Address → Nat),
           TopWalkCore calls ctx.binding t seeds E₀ lim Top rank) ∨
         EnvWalkRun calls t ctx.binding seeds lim) := by

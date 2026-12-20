@@ -727,7 +727,8 @@ theorem unitStep_recLate_foldExtra {L : Ix.Kernel.Env .anon → NativeFam .anon 
     UnitStep.{u} (FoldExtra.{u} L t E) t envT E₀ E lim A c := by
   intro env hext hnd hinv hX href hfresh
   obtain ⟨⟨⟨⟨Reg, hR⟩, hkeys⟩, haux⟩, hlv⟩ := hX
-  have hstep : StepAt.{u} t envT E₀ E lim A c env := ⟨hext, hnd, hinv, href, hfresh⟩
+  have hstep : StepAt.{u} t envT E₀ E lim A c env :=
+    StepAt.ofCore hext hnd hinv.scopedCoreFacts href hfresh
   have hC : FoldClauseWith.{u} L t E lim env Reg :=
     FoldClauseWith.of_prefix hinv hR hkeys haux hlv
   obtain ⟨P, ip, hpar, hQ⟩ := hparent env hstep

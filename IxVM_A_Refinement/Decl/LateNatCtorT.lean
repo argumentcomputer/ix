@@ -1317,7 +1317,7 @@ establishes `WrapRelSem find?` between the generated rule right-hand side `struc
 declared one, under `WrapLoads` at the keying `κ`, on the stored constructor types, when every
 loaded type's return position is a literal application spine over a constant
 (`NatCtorRetHeadT`). -/
-theorem natT_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
+theorem natT_check_rules_spec {wrapRc : SourceValue F} {c : Ctx} {κ : _root_.Address → KKey}
     {find? : KKey → Option (ConstantInfo .anon)}
     {T recC : KKey} {b₀ bT bRec : Bytes.Address} {idx k nP nIdx : Nat}
     {large : Bool} {tty₀ motiveTy : KExpr}
@@ -1363,7 +1363,7 @@ theorem natT_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
         (posOf (if large then k :: List.range k else List.range k) tty₀) x_tty →
       Tm κ 0 (fun _ => default) h nP motiveTy x_motive_ty →
       ObsFn W "KernelCheck::nat_check_rules"
-        [x_rules, x_block, .field (idx : F), x_t, x_lps, .field (nP : F), .field (nIdx : F), x_pw,
+        [wrapRc, x_rules, x_block, .field (idx : F), x_t, x_lps, .field (nP : F), .field (nIdx : F), x_pw,
           .field (ctors_info.length : F),
           .field ((if large then 1 else 0 : Nat) : F),
           x_tty, x_motive_ty, x_rec, x_rlvls, .field (j : F)]
@@ -1401,11 +1401,11 @@ theorem natT_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
         (w141 := w141) (w142 := w142) (w143 := w143) (w144 := w144)
         (w145 := w145) (w146 := w146) (x_c_nf := x_c_nf) (w147 := w147)
         (v227 := v227) (m230 := m230) (cs238 := cs_wrap)
-        (v_yqkrjnfn := v241) (m_dtvbfoeu := m244) (cs_fxmvzdtz := cs_rhs)
-        (cs384 := cs_rec) (v401 := v401)
+        (v_vwowyeyt := v241) (m_agzttcda := m244) (cs_fgnnyuam := cs_rhs)
+        (cs384 := cs_rec) (v_gjrbiidu := v401)
         (ld12 := ld0) (ev113 := ev_cprj) (ld107 := ld_ctor) (heq215 := heq_nf)
-        (ev_nryuxiev := ev_rhs) (ev240 := ev_wrap) (heq380 := heq_w1)
-        (op513 := op_j1) (ev386 := ev_rec) (hc515 := hc) .. =>
+        (ev_sjzvmnug := ev_rhs) (ev240 := ev_wrap) (heq380 := heq_w1)
+        (op_drznbjnj := op_j1) (ev386 := ev_rec) (hc515 := hc) .. =>
       subst hc heq_w1
       cases hrules with
       | cons cell hr hrules_rest =>

@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Assembly.TypingRecLateRules
 import IxVM_A_Refinement.Decl.NativeFront
-import IxVM_A_Refinement.Decl.ModeledTele
+import IxVM_A_Refinement.Decl.ModeledLevels
 
 /-! # The elimination restriction of the late recursor
 
@@ -279,7 +279,7 @@ theorem rec_arm_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E
   have hsScan' : ∀ x ∈ scanCalls, x ∈ calls := fun x hx => hsub_chk x (hsubM x (hsScan x hx))
   have hsLoad' : ∀ x ∈ loadCalls, x ∈ calls := fun x hx => hsub_chk x (hsubM x (hsLoad x hx))
   let cS : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hcS : Core.ScopedCoreFacts cS := hstep.inv.scopedCoreFacts
+  have hcS : Core.ScopedCoreFacts cS := hstep.scopedCoreFacts
   have htmM := htmS.mono hextM
   obtain ⟨a, dom, us, ha, hpi, hhead⟩ := Decl.scopedCalleesSpec cS hcS .rec_to_parent_addr _ _ _
     _ _ evScan _ _ _ _ _ rfl (Core.CoreGood.ofRaw (hgood.sub hsScan') (fun _ _ => trivial)) E' htmM
@@ -564,7 +564,7 @@ theorem rec_elim_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ 
     hsK, hkEq, eC, evCanon, hsCanon⟩ :=
     rec_arm_of_arm ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi htie hcb hms hind
   let cS : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hcS : Core.ScopedCoreFacts cS := hstep.inv.scopedCoreFacts
+  have hcS : Core.ScopedCoreFacts cS := hstep.scopedCoreFacts
   -- the former the parent's key stores
   have hformer : env.find? (Core.keyOf t P) = some (.indInfo fam.cvS (Ix.Kernel.nativeCaps fam.p)) := by
     rw [LoadedReads.keyOf_eq, ← hname]

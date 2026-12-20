@@ -92,7 +92,7 @@ def RoleNoneFacts (X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → I
       (∀ r ∈ roleGroup g, Core.fabricatedRole r = true → ∀ a, t.addressOf? r = some a →
         ∃ ci, env.find? (Core.keyOf t a) = some ci) ∧
       (g = 45 → Ix.Kernel.strLitSupported env = true) ∧
-      (g = 76 → Core.PrimEqnEnv env) ∧
+      (g = 79 → Core.PrimEqnEnv env) ∧
       (X t (· < g) R env → X t (· < g + 1) R env)
 
 /-- **(T3b, T3c) The step of a group whose one role is a role unit** (module docstring); `P` is
@@ -118,7 +118,7 @@ def StepCoreR (X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Ke
 /-! ## The step from its parts -/
 
 set_option maxRecDepth 100000 in
-private theorem unit_single_all : (List.range 77).all (fun g =>
+private theorem unit_single_all : (List.range 80).all (fun g =>
     (roleGroup g).all (fun r =>
       decide ((r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms) → roleGroup g = [r]))) = true := by
   decide +kernel
@@ -126,7 +126,7 @@ private theorem unit_single_all : (List.range 77).all (fun g =>
 /-- **A group holding a role unit holds that role alone** (decided). -/
 theorem roleGroup_unit {g : Nat} {r : Ix.Kernel.Role} (hr : r ∈ roleGroup g)
     (hk : r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms) : roleGroup g = [r] := by
-  have hg : g < 77 := by
+  have hg : g < 80 := by
     by_contra hn
     rw [roleGroup_eq_nil (by rw [groups_length]; omega)] at hr
     cases hr
@@ -145,7 +145,7 @@ theorem stepCoreR_of_parts
     {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
     {ρ : BRun} {t : Ix.Kernel.RoleTable} {g : Nat} (hall : AllBound t) (htwf : t.wf = true)
     (hg6 : 6 ≤ g)
-    (hg : g < 77) (hcongr : BndCongr.{u} X) (hcl : ClosureStep.{u} X ρ t g)
+    (hg : g < 80) (hcongr : BndCongr.{u} X) (hcl : ClosureStep.{u} X ρ t g)
     (hnone : RoleNoneFacts.{u} X t g)
     (hop : RoleUnitStep.{u} (· ∈ RoleOps.opRoles) X ρ t g)
     (hax : RoleUnitStep.{u} (· ∈ standardAxioms) X ρ t g) :
@@ -223,19 +223,19 @@ theorem stepCoreR_of_parts
 
 /-- **The reading clause of each group's admission** (the group's walk export). -/
 def AdmitsReadsChain (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop) : Prop :=
-  ∀ t ρ Rs, Run t ρ Rs → ∀ g, 6 ≤ g → g < 77 → AdmitsReads ρ t (Rs g) (Rs (g + 1))
+  ∀ t ρ Rs, Run t ρ Rs → ∀ g, 6 ≤ g → g < 80 → AdmitsReads ρ t (Rs g) (Rs (g + 1))
 
 /-- **The step at each group, with the reading clause.** -/
 def GroupStepsR (X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop)
     (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop) : Prop :=
-  ∀ t ρ Rs, Run t ρ Rs → AllBound t → ∀ g, 6 ≤ g → g < 77 → StepCoreR.{u} X ρ t g
+  ∀ t ρ Rs, Run t ρ Rs → AllBound t → ∀ g, 6 ≤ g → g < 80 → StepCoreR.{u} X ρ t g
 
 /-- **The step at each group from its parts** (T6 for the steps). -/
 theorem groupStepsR_of_parts
     {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
     {Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop} (hcongr : BndCongr.{u} X)
     (hwf : ∀ t ρ Rs, Run t ρ Rs → t.wf = true)
-    (hparts : ∀ t ρ Rs, Run t ρ Rs → AllBound t → ∀ g, 6 ≤ g → g < 77 →
+    (hparts : ∀ t ρ Rs, Run t ρ Rs → AllBound t → ∀ g, 6 ≤ g → g < 80 →
       ClosureStep.{u} X ρ t g ∧ RoleNoneFacts.{u} X t g ∧
         RoleUnitStep.{u} (· ∈ RoleOps.opRoles) X ρ t g ∧
         RoleUnitStep.{u} (· ∈ standardAxioms) X ρ t g) :
@@ -244,15 +244,15 @@ theorem groupStepsR_of_parts
   obtain ⟨hcl, hnone, hop, hax⟩ := hparts t ρ Rs hrun hall g hg6 hg
   exact stepCoreR_of_parts hall (hwf t ρ Rs hrun) hg6 hg hcongr hcl hnone hop hax
 
-/-- **The invariant below every group from 6 to 77**, over `StepCoreR`. -/
+/-- **The invariant below every group from 6 to 80**, over `StepCoreR`. -/
 theorem fold_groups_r
     {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
     {ρ : BRun} {t : Ix.Kernel.RoleTable} {Rs : Nat → Ixon.Env} {env₆ : Ix.Kernel.Env .anon}
     (hbase : Bnd.{u} X t (· < 6) (Rs 6) env₆)
-    (hadm : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1)))
-    (hrd : ∀ g, 6 ≤ g → g < 77 → AdmitsReads ρ t (Rs g) (Rs (g + 1)))
-    (hstep : ∀ g, 6 ≤ g → g < 77 → StepCoreR.{u} X ρ t g) :
-    ∀ g, 6 ≤ g → g ≤ 77 → ∃ env : Ix.Kernel.Env .anon,
+    (hadm : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1)))
+    (hrd : ∀ g, 6 ≤ g → g < 80 → AdmitsReads ρ t (Rs g) (Rs (g + 1)))
+    (hstep : ∀ g, 6 ≤ g → g < 80 → StepCoreR.{u} X ρ t g) :
+    ∀ g, 6 ≤ g → g ≤ 80 → ∃ env : Ix.Kernel.Env .anon,
       (∀ ci ∈ env₆.consts, ci ∈ env.consts) ∧ Bnd.{u} X t (· < g) (Rs g) env := by
   intro g hg
   induction g, hg using Nat.le_induction with
@@ -278,10 +278,10 @@ theorem binding_skeleton_r
   · exact Or.inl hcol
   · obtain ⟨env₆, hb6⟩ := hbase t ρ Rs hrun hall
     obtain ⟨env, -, hb⟩ := fold_groups_r hb6 (hadm t ρ Rs hrun) (hrd t ρ Rs hrun)
-      (hstep t ρ Rs hrun hall) 77 (by omega) (Nat.le_refl 77)
-    have hlast := hadm t ρ Rs hrun 76 (by omega) (by omega)
-    exact Or.inr ⟨tb, t, Rs 77, env, htb, hadmt, hall,
-      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, bw_of_bnd (hX t (Rs 77) env) hb⟩
+      (hstep t ρ Rs hrun hall) 80 (by omega) (Nat.le_refl 80)
+    have hlast := hadm t ρ Rs hrun 79 (by omega) (by omega)
+    exact Or.inr ⟨tb, t, Rs 80, env, htb, hadmt, hall,
+      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, bw_of_bnd (hX t (Rs 80) env) hb⟩
 
 /-- **The composed statement over `StepCoreR`**: `composed_skeleton_carried` with the steps
 taken with the reading clause. -/

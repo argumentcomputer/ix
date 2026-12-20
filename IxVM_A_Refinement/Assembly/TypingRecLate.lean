@@ -497,6 +497,11 @@ theorem nativeAt_of_route {c : Core.Ctx} {bq : SourceValue F} {h h' : Heap F}
   let g := hg.sub hsub
   ⟨bq, h, h', cs, b, ev, g.1, g.2, hb, rfl⟩
 
+/-- Universe-polymorphic wrapper around `ScopedCoreFacts` for `StepAt`. -/
+def StepCore (E : Ixon.Env) (t : Ix.Kernel.RoleTable) (lim : Option Nat)
+    (env : Ix.Kernel.Env .anon) : Prop :=
+  Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩) ∧ Nonempty (ULift.{u} Unit)
+
 /-- **What the skeleton hands a step at an environment** (`UnitStep`'s premises, without the
 extra clause). -/
 structure StepAt (t : Ix.Kernel.RoleTable) (envT : Ix.Kernel.Env .anon) (E₀ E : Ixon.Env)
@@ -504,10 +509,28 @@ structure StepAt (t : Ix.Kernel.RoleTable) (envT : Ix.Kernel.Env .anon) (E₀ E 
     Prop where
   ext : ∀ ci ∈ envT.consts, ci ∈ env.consts
   nodup : (env.consts.map (·.name)).Nodup
-  inv : Decl.PrefixInv.{u} E t lim env
+  core : StepCore.{u} E t lim env
   refs : ∀ x, UsedRef E₀ A x →
     (env.find? (keyOf t x)).isSome = true ∨ ConstAddrOf A c x ∨ ¬ NeedOk E₀ x
   fresh : ∀ x, ConstAddrOf A c x → env.find? (keyOf t x) = none
+
+theorem StepAt.scopedCoreFacts {t : Ix.Kernel.RoleTable} {envT : Ix.Kernel.Env .anon}
+    {E₀ E : Ixon.Env} {lim : Option Nat} {A : _root_.Address} {c : Ixon.Constant}
+    {env : Ix.Kernel.Env .anon} (h : StepAt.{u} t envT E₀ E lim A c env) :
+    Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩) :=
+  h.core.1
+
+theorem StepAt.ofCore {t : Ix.Kernel.RoleTable} {envT : Ix.Kernel.Env .anon}
+    {E₀ E : Ixon.Env} {lim : Option Nat} {A : _root_.Address} {c : Ixon.Constant}
+    {env : Ix.Kernel.Env .anon}
+    (hext : ∀ ci ∈ envT.consts, ci ∈ env.consts)
+    (hnd : (env.consts.map (·.name)).Nodup)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (href : ∀ x, UsedRef E₀ A x →
+      (env.find? (keyOf t x)).isSome = true ∨ ConstAddrOf A c x ∨ ¬ NeedOk E₀ x)
+    (hfresh : ∀ x, ConstAddrOf A c x → env.find? (keyOf t x) = none) :
+    StepAt.{u} t envT E₀ E lim A c env :=
+  ⟨hext, hnd, ⟨hcore, ⟨ULift.up ()⟩⟩, href, hfresh⟩
 
 /-- **The parent family the circuit read at the recursor record**, at a step's environment: a
 stored former under no basis name, whose record in the store is an inductive projection of a
@@ -543,7 +566,8 @@ theorem unitStep_recLate_of {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
       MatchedAt t E env P ip fam → RecLateOut t E₀ E A env fam) :
     UnitStep.{u} (LateRegistry.{u} t E) t envT E₀ E lim A c := by
   intro env hext hnd hinv hX href hfresh
-  have hstep : StepAt.{u} t envT E₀ E lim A c env := ⟨hext, hnd, hinv, href, hfresh⟩
+  have hstep : StepAt.{u} t envT E₀ E lim A c env :=
+    StepAt.ofCore hext hnd hinv.scopedCoreFacts href hfresh
   obtain ⟨Reg, hR⟩ := hX
   obtain ⟨P, ip, hpar⟩ := hparent env hstep
   obtain ⟨⟨cvP, capsP, hfP⟩, hres, ⟨cm, hcm, hcmi⟩, hnat⟩ := hpar

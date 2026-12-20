@@ -5,7 +5,7 @@ import IxCCAiur.IxVMCert
 Closes **Gap P1-5 Part A** and **Wave 18 Finding 56** (live rotated Stage 2 concrete compiled-artifact
 certificate pinning & automatic discharge of decidable per-artifact arithmetic checks into
 `IxVMCert`, supporting both `ptrSlope = 0` and live `ptrSlope = 1, ptrSlack = 54,
-romDepth = 47119570808340480, romDepthPerRow = 85710, inlineFuse = true, u32D = 16,
+romDepth = 57155363190865920, romDepthPerRow = 103965, inlineFuse = true, u32D = 16,
 constFold = true, deadJpEraseEnabled = true`):
 
 1. **Section 1 — `ConcreteIxvmArtifactPin` & Fail-Closed Checker (`checkConcreteIxvmArtifactPin`):**
@@ -542,7 +542,7 @@ theorem checkConcreteIxvmArtifactPin_implies_bounds
 takes `hPin : checkConcreteIxvmArtifactPin pin = true` (discharged by a single `by decide`!)
 and automatically discharges `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel` into
 `IxVMCert.h10_ixvmC_sound_of_driverCertified_parametric_below`, supporting BOTH `ptrSlope = 0`
-and live `ptrSlope = 1, ptrSlack = 54, romDepth = 47119570808340480, constFold = true` and
+and live `ptrSlope = 1, ptrSlack = 54, romDepth = 57155363190865920, constFold = true` and
 shipped builds (via subset `hBindFids`). -/
 theorem h10_ixvmC_sound_of_concretePin (V : Type w) [Ix.Kernel.SetTheory V]
     (pin : ConcreteIxvmArtifactPin)
@@ -967,17 +967,17 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
 /-- Live rotated Stage 2 `ixvm-c` verifying-key BLAKE3 digest recorded in `tools/formal-aiur.keys`
 (strictly the compiled `ixvm-c` VK, NOT handwritten `ixvm`). -/
 def s6ReferenceVkDigest : String :=
-  "01c2e01701a71d4749b8f9682d47535cade7684b1428f4a49c5bb84553545370"
+  "18b36aa66b494fa11b624ac7e68000f01f988fe3a80fe943570d1285d80d0cce"
 
 /-- Live rotated Stage 2 `ixvm-c-pin` (`blake3(tools/ixvm-c.pin.json)`) digest recorded in
 `tools/formal-aiur.keys`. -/
 def s6ReferencePinJsonDigest : String :=
-  "8f3c29a3289b30c32e2bd06d889221970f50eaee2172f3b13e91def376caca44"
+  "1f1e74ea49b5fef0ee49e1c9608f2507f254ee8ce4b2a2e3cbd3796192976945"
 
 /-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest`
-(`inlinedFnCount = 2436`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
+(`inlinedFnCount = 2659`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
 `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`,
-`romDepth = 47119570808340480`, `romDepthPerRow? = some 85710`, `constFold = true`,
+`romDepth = 57155363190865920`, `romDepthPerRow? = some 103965`, `constFold = true`,
 `inlineFuse = true`, `u32D = 16`, `allowlistCount? = some 31`). -/
 def s6ConcretePin_blake3Slope63 : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
@@ -986,8 +986,8 @@ def s6ConcretePin_blake3Slope63 : ConcreteIxvmArtifactPin :=
 
 /-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest` at
 Wave 14 `Blake3Linear`'s tighter linear clock bound (`bindSlope = 0`, `bindSlack = 137`,
-`effectiveBindSlope = 63`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47119570808340480`,
-`romDepthPerRow? = some 85710`, `inlineFuse = true`, `u32D = 16`, `constFold = true`,
+`effectiveBindSlope = 63`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 57155363190865920`,
+`romDepthPerRow? = some 103965`, `inlineFuse = true`, `u32D = 16`, `constFold = true`,
 `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
 def s6ConcretePin_blake3Linear : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
@@ -1007,15 +1007,15 @@ theorem s6ConcretePin_blake3Slope63_strictFuelCap_ok :
 
 /-- Kernel `by decide` certificate for live rotated `s6ConcretePin_blake3Linear`
 (`bindSlope = 0, bindSlack = 137, effectiveBindSlope = 63, ptrSlope = 1, ptrSlack = 54,
-romDepth = 47119570808340480, inlineFuse = true, u32D = 16, constFold = true`). -/
+romDepth = 57155363190865920, inlineFuse = true, u32D = 16, constFold = true`). -/
 theorem s6ConcretePin_blake3Linear_ok :
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Linear = true := by
   decide
 
 /-- Combined live rotated Stage 2 non-vacuity and fail-closed rejection certificate:
 verifies positive acceptance on live `s6ConcretePin_blake3Slope63` and `s6ConcretePin_blake3Linear`
-(with `inlineFuse = true, u32D = 16, ptrSlope = 1, ptrSlack = 54, romDepth = 47119570808340480,
-romDepthPerRow? = some 85710, constFold = true, inlinedFnCount = 2436, allowlistCount? = some 31`)
+(with `inlineFuse = true, u32D = 16, ptrSlope = 1, ptrSlack = 54, romDepth = 57155363190865920,
+romDepthPerRow? = some 103965, constFold = true, inlinedFnCount = 2659, allowlistCount? = some 31`)
 AND `ptrSlope = 0` compatibility, plus fail-closed rejection on malformed `rowCap`, `fuelEraseMin`,
 `inlinedFnCount`, `u32D < 16`, mismatched `romDepth` vs `rowCap * romDepthPerRow`, omitted
 `romDepthPerRow?` with `ptrSlope > 0`, excessive slope, and malformed digests. -/
@@ -1028,14 +1028,14 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
       ptrSlope := 0, ptrSlack := 0, romDepth := 0, romDepthPerRow? := some 0 } = true ∧
     s6ConcretePin_blake3Slope63.fuelEraseMin = 2 ^ 62 - 1 ∧
     s6ConcretePin_blake3Slope63.rowCap = 2 ^ 39 ∧
-    s6ConcretePin_blake3Slope63.inlinedFnCount = 2436 ∧
+    s6ConcretePin_blake3Slope63.inlinedFnCount = 2659 ∧
     s6ConcretePin_blake3Slope63.inlineFuse = true ∧
     s6ConcretePin_blake3Slope63.u32D = 16 ∧
     s6ConcretePin_blake3Slope63.constFold = true ∧
     s6ConcretePin_blake3Slope63.ptrSlope = 1 ∧
     s6ConcretePin_blake3Slope63.ptrSlack = 54 ∧
-    s6ConcretePin_blake3Slope63.romDepth = 47119570808340480 ∧
-    s6ConcretePin_blake3Slope63.romDepthPerRow? = some 85710 ∧
+    s6ConcretePin_blake3Slope63.romDepth = 57155363190865920 ∧
+    s6ConcretePin_blake3Slope63.romDepthPerRow? = some 103965 ∧
     s6ConcretePin_blake3Slope63.allowlistCount? = some 31 ∧
     s6ConcretePin_blake3Slope63.effectiveBindSlope = 63 ∧
     s6ConcretePin_blake3Linear.effectiveBindSlope = 63 ∧
@@ -1043,13 +1043,13 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
     s6ConcretePin_blake3Linear.toRowCapPin.isValid = true ∧
     -- External formal-aiur.keys binding (accepts live ixvm-c VK, rejects handwritten ixvm VK)
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "26fee7492e4ee5b4732cbddaba77719b453b8405908eafa9a49bf915cd853060"
-      "01c2e01701a71d4749b8f9682d47535cade7684b1428f4a49c5bb84553545370"
-      "8f3c29a3289b30c32e2bd06d889221970f50eaee2172f3b13e91def376caca44" = true ∧
+      "b3ff66ea56fb2d819fb5d19349a7013c84a06291308ab0c85e9e8c08b13eaffb"
+      "18b36aa66b494fa11b624ac7e68000f01f988fe3a80fe943570d1285d80d0cce"
+      "1f1e74ea49b5fef0ee49e1c9608f2507f254ee8ce4b2a2e3cbd3796192976945" = true ∧
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "26fee7492e4ee5b4732cbddaba77719b453b8405908eafa9a49bf915cd853060"
-      "177a9e6a73ae43f6e48b5ef18670d882fe7ef3e3159539b86b6bd500a1d5cb7e"
-      "8f3c29a3289b30c32e2bd06d889221970f50eaee2172f3b13e91def376caca44" = false ∧
+      "b3ff66ea56fb2d819fb5d19349a7013c84a06291308ab0c85e9e8c08b13eaffb"
+      "87ce5a93151258308de1fea0ed90770f4d3fa245624bcd838b1ed6e50d5377a7"
+      "1f1e74ea49b5fef0ee49e1c9608f2507f254ee8ce4b2a2e3cbd3796192976945" = false ∧
     -- Fail-closed negative controls
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 0 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 2 ^ 39 + 1 } = false ∧
@@ -1129,16 +1129,16 @@ private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) (rawNullVk : Bool :=
 #guard s6ConcretePin_blake3Slope63.matchesPinJson (Lean.Json.mkObj []) == false
 
 /-- Concrete fused `--preset ixvm` artifact witness matching all live rotated `tools/ixvm-c.pin.json`
-fields (`inlineFuse = true`, `constFold = true`, `inlinedFnCount = 2436`, `rowCap = 2^39`,
+fields (`inlineFuse = true`, `constFold = true`, `inlinedFnCount = 2659`, `rowCap = 2^39`,
 `fuelEraseMin = 2^62 - 1`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`,
-`ptrSlack = 54`, `romDepth = 47119570808340480`, `romDepthPerRow? = some 85710`,
+`ptrSlack = 54`, `romDepth = 57155363190865920`, `romDepthPerRow? = some 103965`,
 `allowlistCount? = some 31`). -/
 def s6ConcretePin_fusedPreset : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
     s6ReferenceVkDigest s6ReferencePinJsonDigest
     (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 39)
-    (ptrSlope := 1) (ptrSlack := 54) (romDepth := 47119570808340480)
-    (u32D := 16) (inlineFuse := true) (constFold := true) (romDepthPerRow? := some 85710)
+    (ptrSlope := 1) (ptrSlack := 54) (romDepth := 57155363190865920)
+    (u32D := 16) (inlineFuse := true) (constFold := true) (romDepthPerRow? := some 103965)
 
 /-- Kernel `by decide` certificate for `s6ConcretePin_fusedPreset`. -/
 theorem s6ConcretePin_fusedPreset_ok :
@@ -1147,8 +1147,8 @@ theorem s6ConcretePin_fusedPreset_ok :
 
 /-- Concrete fused `--preset ixvm` non-vacuity and fail-closed rejection certificate:
 verifies positive acceptance at live `rowCap = 2^39, ptrSlope = 1, ptrSlack = 54,
-romDepth = 47119570808340480, romDepthPerRow? = some 85710` (`inlineFuse = true, constFold = true,
-inlinedFnCount = 2436, fuelEraseMin = 2^62 - 1, u32D = 16`), PLUS `ptrSlope = 0` and
+romDepth = 57155363190865920, romDepthPerRow? = some 103965` (`inlineFuse = true, constFold = true,
+inlinedFnCount = 2659, fuelEraseMin = 2^62 - 1, u32D = 16`), PLUS `ptrSlope = 0` and
 `rowCap = 2^37` compatibility, and fail-closed rejection on `u32D < 16`, `rowCap > 2^39`,
 oversized `inlinedFnCount = 3394` at `rowCap = 2^39` (8x depth cap), and mismatched
 `romDepthPerRow?`. -/
@@ -1158,16 +1158,16 @@ theorem s6ConcretePin_fusedPreset_nonvacuous_and_failClosed :
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
       ptrSlope := 0, ptrSlack := 0, romDepth := 0, romDepthPerRow? := some 0 } = true ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
-      rowCap := 2 ^ 37, romDepth := (2 ^ 37) * 85710 } = true ∧
+      rowCap := 2 ^ 37, romDepth := (2 ^ 37) * 103965 } = true ∧
     s6ConcretePin_fusedPreset.toRowCapPin.isValid = true ∧
     s6ConcretePin_fusedPreset.inlineFuse = true ∧
     s6ConcretePin_fusedPreset.constFold = true ∧
     s6ConcretePin_fusedPreset.rowCap = 2 ^ 39 ∧
     s6ConcretePin_fusedPreset.fuelEraseMin = 2 ^ 62 - 1 ∧
-    s6ConcretePin_fusedPreset.inlinedFnCount = 2436 ∧
+    s6ConcretePin_fusedPreset.inlinedFnCount = 2659 ∧
     s6ConcretePin_fusedPreset.u32D = 16 ∧
-    s6ConcretePin_fusedPreset.romDepth = 47119570808340480 ∧
-    s6ConcretePin_fusedPreset.romDepthPerRow? = some 85710 ∧
+    s6ConcretePin_fusedPreset.romDepth = 57155363190865920 ∧
+    s6ConcretePin_fusedPreset.romDepthPerRow? = some 103965 ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with u32D := 0 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with u32D := 15 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with rowCap := 2 ^ 39 + 1 } = false ∧
@@ -1206,9 +1206,9 @@ private def s6ConcretePin_fusedPresetVectorized : ConcreteIxvmArtifactPin :=
   ((samplePinJsonOf s6ConcretePin_fusedPresetVectorized).setObjVal! "vectorized_count" (0 : Nat)) == false
 
 /-- Live rotated Stage 2 concrete instantiation of the flagship collision-only `no-False` theorem
-on `s6ConcretePin_blake3Slope63` (`inlinedFnCount = 2436, maxExpandDepth = 5, inlineFuse = true,
+on `s6ConcretePin_blake3Slope63` (`inlinedFnCount = 2659, maxExpandDepth = 5, inlineFuse = true,
 u32D = 16, constFold = true, bindSlope = 63, bindSlack = 256, ptrSlope = 1, ptrSlack = 54,
-romDepth = 47119570808340480, fuelEraseMin = 2^62 - 1, rowCap = 2^39`), completely eliminating
+romDepth = 57155363190865920, fuelEraseMin = 2^62 - 1, rowCap = 2^39`), completely eliminating
 `hPin`, `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel`! -/
 theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1243,7 +1243,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
     (hFnCount : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
-      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 2436)
+      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 2659)
     (hExpand : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth = 5)
     {finalGroups : List (String × List String)}
@@ -1263,7 +1263,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     (hRom : 1 * romValDepthBound (decodedTraceROM
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp) rom) ≤
-      1 * 47119570808340480)
+      1 * 57155363190865920)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -1324,8 +1324,8 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
 
 /-- Live rotated Stage 2 concrete instantiation of the flagship collision-only `no-False` theorem
 on `s6ConcretePin_blake3Linear` (Wave 14 `Blake3Linear`: `bindSlope = 0, bindSlack = 137,
-ptrSlope = 1, ptrSlack = 54, romDepth = 47119570808340480, inlineFuse = true, u32D = 16,
-constFold = true, inlinedFnCount = 2436, fuelEraseMin = 2^62 - 1, rowCap = 2^39`), completely
+ptrSlope = 1, ptrSlack = 54, romDepth = 57155363190865920, inlineFuse = true, u32D = 16,
+constFold = true, inlinedFnCount = 2659, fuelEraseMin = 2^62 - 1, rowCap = 2^39`), completely
 eliminating `hPin`, `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel`! -/
 theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1360,7 +1360,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
     (hFnCount : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
-      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 2436)
+      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 2659)
     (hExpand : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth = 5)
     {finalGroups : List (String × List String)}
@@ -1380,7 +1380,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     (hRom : 1 * romValDepthBound (decodedTraceROM
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp) rom) ≤
-      1 * 47119570808340480)
+      1 * 57155363190865920)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed

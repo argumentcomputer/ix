@@ -26,7 +26,7 @@ Composes `FamilyFlatObs`, `FamilyReconBuilders`, `FamilyReconLevels`, and `Famil
   `FamilyOfBlock`, `RecordFlat`, `BlockDerivedFlat`, recursor level-count agreement
   `rc.lvls.toNat = ind₀.lvls.toNat + off`, and minor-count agreement
   `ctorsBefore (ReconView.ofStore t E₀) es es.length = some rc.minors.toNat`.
-* `familyForm_of_call`: at any group-validating limit (`lim = some n`, `n < 77`), extracts
+* `familyForm_of_call`: at any group-validating limit (`lim = some n`, `n < 80`), extracts
   unconditional `RFormS t E₀ B r`; at an arbitrary limit, extracts
   `RFormS t E₀ B r ∨ RecordWrapConsObs calls t E₀ B r`.
 * `remainingFamilyClauses_of_run` and `groupStoresOfRun_closed : ∀ calls, GroupStoresOfRun calls`:
@@ -1649,7 +1649,7 @@ private theorem heapAppBVar_eq_of_heapEqOrWrap {rootCalls : List (Call F)} {idx�
       | .Proj_Proj_other (ld12 := l1) .. | .Proj_other (ld12 := l1) .. =>
         rw [ld_g1] at l1; simp [kexprEnum] at l1
     have ld_d : loadValue h1 xd = .ok (.construct kexprEnum "BVar" [.field idx₁]) := by
-      rcases hrel with ⟨_, _, _, evk⟩ | ⟨_, _, _, _, evw⟩
+      rcases hrel with ⟨_, _, _, evk⟩ | ⟨_, _, _, _, _, evw⟩
       · exact from_kseq evk
       · match Obs.«KernelCheck::wrap_rel».obs evw with
         | .other_other_other (ev765 := evk) .. => exact from_kseq evk
@@ -1673,7 +1673,7 @@ private theorem heapAppBVar_eq_of_heapEqOrWrap {rootCalls : List (Call F)} {idx�
     have ld_g1 := loadValue_mono ext ld_g
     have hstep : ∃ fd ad, loadValue h1 xd = .ok (.construct kexprEnum "App" [fd, ad]) ∧
         HeapEqOrWrap rootCalls h1 fp fd := by
-      rcases hrel with ⟨_, _, hsubk, evk⟩ | ⟨_, _, _, hsubw, evw⟩
+      rcases hrel with ⟨_, _, hsubk, evk⟩ | ⟨_, _, _, _, hsubw, evw⟩
       · match Obs.«KernelCheck::kexpr_struct_eq».obs evk with
         | .App_App_n1 (x_fa := xfa) (x_fb := xfb) (ld12 := l1) (ld301 := l2)
             (ev333 := evf) (hc376 := hc) .. =>
@@ -1696,7 +1696,7 @@ private theorem heapAppBVar_eq_of_heapEqOrWrap {rootCalls : List (Call F)} {idx�
         | .other_other_App_App_n1 (x_f := xf) (x_f2 := xf2) (ld242 := l1) (ld271 := l2)
             (ev303 := evf) (hc346 := hc) .. =>
           rw [ld_g1] at l1; injection l1 with hv; injection hv with _ _ hl; injection hl with h1 _; subst h1
-          exact ⟨xf2, _, l2, Or.inr ⟨_, _, _, fun cl hcl => hsubw cl (mem_of_eq hc (by call_mem)), evf⟩⟩
+          exact ⟨xf2, _, l2, Or.inr ⟨_, _, _, _, fun cl hcl => hsubw cl (mem_of_eq hc (by call_mem)), evf⟩⟩
         | .other_other_App_App_other (he351 := he) ..
         | .other_other_App_other (he358 := he) ..
         | .other_Let (he224 := he) .. =>
@@ -1990,67 +1990,104 @@ private theorem check_rec_motive_spec {nP nMot nMin rni k : Nat} {xty r : Source
     exact ⟨v1, hf, collect_spine_heapAppBVar _ _ _ _ _ _ evsp rfl v1 xh _
       (((nMot + nMin + rni - k : Nat) : F)) rfl rfl ldb⟩
 
-/-- **`KernelCheck::compare_rules` implies `pos + rus.length ≤ numCtors`** directly from
-`x_cidx = x_pos`, `UInt32::less_than_fields [x_cidx, x_num_ctors] = 1`, and `pos + cbs.length = numCtors`. -/
-private theorem compare_rules_len_le {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
+/-- A candidate must end exactly with the generated list. Each field count
+is read again at the authenticated constructor's position. -/
+private theorem compare_rules_fields {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     {S : _root_.Address → Prop} {rb : _root_.Address} {crb : Ixon.Constant}
     {rs : Array Ixon.MutConst} {nl : Nat} {base : F}
-    {xnp xnmot xnmin xblk xidx xelim xty xmoff : SourceValue F} {numCtors : Nat}
-    (hnc : numCtors < 72057594037927936) :
+    {xnp xnmot xnmin xblk xelim xty xmoff : SourceValue F} {numCtors : Nat}
+    {calls : List (Call F)} {ba : Bytes.Address} {cb : Ixon.Constant}
+    {ms : Array Ixon.MutConst} {idx : Nat} {ind : Ixon.Inductive}
+    (hS : LoadedReads.RunStore calls E₀) (hbd : Bounded calls)
+    (hcb : recordOf E₀ (ixAddr ba) = some cb) (hms : cb.info = .muts ms)
+    (hind : ms[idx]? = some (.indc ind)) (hidx : idx < 72057594037927936)
+    (hnc : numCtors < 72057594037927936) (hnct : numCtors = ind.ctors.size) :
     ∀ (rus : List Ixon.RecursorRule) (cbs : List KExpr) (pos : Nat)
       {xst xcan r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       pos + cbs.length = numCtors →
       RecRulesRep t E₀ S rb crb rs nl base h pos rus xst →
       RepList kexprListEnum (TmOExact (Core.keyOf t)) h cbs xcan →
+      Bytes.RepAddressRef addrTy h ba xblk →
+      (∀ cl ∈ cs, cl ∈ calls) →
       ObsFn W "KernelCheck::compare_rules"
-        [xst, xcan, xnp, xnmot, xnmin, xblk, xidx, .field (numCtors : F), .field (pos : F),
-          xelim, xty, xmoff] h r h' cs →
-      pos + rus.length ≤ numCtors := by
+        [xst, xcan, xnp, xnmot, xnmin, xblk, .field (idx : F), .field (numCtors : F),
+          .field (pos : F), xelim, xty, xmoff] h r h' cs →
+      rus.map (·.fields.toNat) = (ind.ctors.toList.drop pos).map (·.fields.toNat) := by
   intro rus
   induction rus with
   | nil =>
-    intro cbs pos _ _ _ _ _ _ hsum _ _ _; simp; omega
-  | cons ru rest ih =>
-    intro cbs pos xst xcan r h h' cs hsum hrrep hcbs ev
-    have step_lt : ∀ {xcidx v112 m115 cs123},
-        xcidx = .field (pos : F) →
-        ObsFn W "UInt32::less_than_fields" [xcidx, .field (numCtors : F)] h v112 m115 cs123 →
-        v112 = .field 1 → pos < numCtors := by
-      intro xcidx v112 m115 cs123 hxc evlt hv1
-      subst hxc hv1
-      obtain ⟨-, -, hiff, -, -⟩ := Lib.less_than_fields_field evlt
-      have h1 := hiff.mp rfl
-      rw [fval_natCast (by omega), fval_natCast (by omega)] at h1
-      exact h1
+    intro cbs pos xst xcan r h h' cs hsum hrrep hcbs rba hsub ev
     match Obs.«KernelCheck::compare_rules».obs ev with
-    | .Nil (ld12 := ld12) .. =>
+    | .Nil (ld_ztrqxjii := canonical) .. =>
+      have eq := Core.RepList.nil_of_load hcbs canonical
+      subst cbs
+      rw [List.drop_eq_nil_of_le (by simp at hsum; simp; omega)]
+      rfl
+    | .Cons_Nil (heq_ztrdtals := impossible) .. =>
+      exact absurd (Value.field.inj impossible) zero_ne_one
+    | .Cons_Cons (ld12 := ld) .. =>
       cases hrrep with
-      | cons cell _ _ => exact absurd (Core.load_cell cell ld12).1 (by decide)
-    | .Cons_Nil (heq100 := heq100) (ev125 := evlt) (heq148 := hv1) (ev165 := evci)
-        (ld302 := ld302) .. =>
-      have hlt := step_lt heq100 evlt hv1
-      have hnil := IxVM.Refinement.Core.RepList.nil_of_load
-        (tmOExactList_mono (evlt.heap_extends.trans evci.heap_extends) hcbs) ld302
-      subst hnil; simp at hsum; omega
-    | .Cons_Cons (ld12 := ld12) (heq100 := heq100) (ev125 := evlt) (heq148 := hv1)
-        (ev165 := evci) (ld302 := ld302) (ev390 := ev390) (ev439 := ev439) (ev507 := ev507)
-        (ev553 := ev553) (ev610 := ev610) (op721 := op1) (ev639 := evrec) .. =>
-      have hlt := step_lt heq100 evlt hv1
+      | nil cell => exact absurd (Core.load_cell cell ld).1 (by decide)
+  | cons ru rest ih =>
+    intro cbs pos xst xcan r h h' cs hsum hrrep hcbs rba hsub ev
+    match Obs.«KernelCheck::compare_rules».obs ev with
+    | .Nil (ld12 := ld) .. =>
       cases hrrep with
-      | cons cell _ htail =>
-        obtain ⟨_, hxs⟩ := Core.load_cell cell ld12
-        injection hxs with _ hxs; injection hxs with hrest_eq _; subst hrest_eq
+      | cons cell _ _ => exact absurd (Core.load_cell cell ld).1 (by decide)
+    | .Cons_Nil (heq_ztrdtals := impossible) .. =>
+      exact absurd (Value.field.inj impossible) zero_ne_one
+    | .Cons_Cons (ld12 := ld) (heq100 := hpos) (ev125 := evlt)
+        (cs163 := csci) (ev165 := evci) (ld159 := ldci) (heq288 := hnf)
+        (ld302 := ld302) (ev390 := ev390) (ev439 := ev439) (ev507 := ev507)
+        (ev553 := ev553) (ev610 := ev610) (op721 := op1) (ev639 := evrec) (hc744 := hc) .. =>
+      cases hrrep with
+      | cons cell head htail =>
+        obtain ⟨_, hxs⟩ := Core.load_cell cell ld
+        injection hxs with hval hxs; injection hxs with hrest_eq _; subst hrest_eq
+        obtain ⟨_, _, hmk, hnf_lt, -⟩ := head
+        rw [hmk] at hval
+        injection hval with _ _ hargs
+        injection hargs with _ hargs
+        injection hargs with nf_eq _
+        rw [hpos] at evci
+        have inside : ∀ cl ∈ csci, cl ∈ calls := fun cl hm => hsub cl (by rw [hc]; simp [hm])
+        obtain ⟨-, -, -, _, cb', ms', ind', ct, _, _, hash, addr, decode, -, hcb', hms', hct,
+          -, load, raw, -⟩ := Ingress.get_ci_cprj_origin_spec (RomBound.bounded_mono hbd inside)
+            (Bytes.repAddressRef_heapMono₂ addrTy evlt.heap_extends rba) evci
+        rw [load] at ldci
+        have eq : cb' = cb := by
+          rw [hS.recordOf_eq_recordAt] at hcb
+          exact hS.record_eq hcb (Core.hashed_mono inside hash) addr decode
+        subst cb'
+        have same := Ixon.ConstantInfo.muts.inj (hcb'.symm.trans hms)
+        subst ms'
+        rw [fval_natCast (by omega), Array.getElem?_toList] at hms'
+        have sameInd := Ixon.MutConst.indc.inj (Option.some.inj (hms'.symm.trans hind))
+        subst ind'
+        rw [fval_natCast (by omega)] at hct
+        obtain ⟨-, -, -, fields_lt, -, _, _, _, -, -, rfl, -⟩ := raw
+        simp only [kciEnum, Except.ok.injEq, Value.construct.injEq, List.cons.injEq, and_true,
+          true_and] at ldci
+        have eqFields : ru.fields.toNat = ct.fields.toNat := by
+          have body := nf_eq.trans (hnf.trans ldci.2.2.2.2.2.2.1.symm)
+          have val := congrArg ZMod.val (Value.field.inj body)
+          rw [fval_natCast (by omega), fval_natCast (by omega)] at val
+          exact val
         have ext_ci := evlt.heap_extends.trans evci.heap_extends
         obtain ⟨cb, crest, rfl, -, hcrest⟩ :=
-          IxVM.Refinement.Core.RepList.cons_of_load (tmOExactList_mono ext_ci hcbs) ld302
+          Core.RepList.cons_of_load (tmOExactList_mono ext_ci hcbs) ld302
         obtain rfl := binop_add_one_nat op1
         have ext_rest : Heap.Extends _ _ :=
           ev390.heap_extends.trans <| ev439.heap_extends.trans <|
             ev507.heap_extends.trans <| ev553.heap_extends.trans ev610.heap_extends
-        have hrec := ih crest (pos + 1) (by simp at hsum; omega)
+        have tailEq := ih crest (pos + 1) (by simp at hsum; omega)
           (RecRulesRep.mono (ext_ci.trans ext_rest) htail)
-          (tmOExactList_mono ext_rest hcrest) evrec
-        simp only [List.length_cons]; omega
+          (tmOExactList_mono ext_rest hcrest)
+          (Bytes.repAddressRef_heapMono₂ addrTy (ext_ci.trans ext_rest) rba)
+          (fun cl hm => hsub cl (by rw [hc]; simp [hm])) evrec
+        rw [List.drop_eq_getElem_cons (List.getElem?_eq_some_iff.mp hct).1]
+        obtain ⟨i, rfl⟩ := List.getElem?_eq_some_iff.mp hct
+        simp only [List.map_cons, eqFields, tailEq]
 
 private theorem motiveCarrierAt_mono {c : Ixon.Constant} {r : Ixon.Recursor} {j n m : Nat}
     {a : _root_.Address} (h : FamilyOf.motiveCarrierAt c r j n = some a) (hle : n ≤ m) :
@@ -3128,6 +3165,8 @@ private structure CheckRecsStep (calls : List (Call F)) (t : Ix.Kernel.RoleTable
   ek : FlatEntry
   fop : List Nat
   -- Core recursor equalities and bounds
+  noK : rc.k = false
+  safe : rc.isUnsafe = false
   rnp_eq : rc.params.toNat = np
   nmot_eq : rc.motives.toNat = rs.size
   nmin_eq : rc.minors.toNat = tot
@@ -3353,7 +3392,7 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
       (m838 := m838) (cs848 := cs848) (v891 := xs_next) (m892 := m_next) (cs902 := cs902)
       (cs1014 := cs_next)
       (ld12 := ld_recs) (ev82 := ev_ci) (ld76 := ld_ci)
-      (heq245 := heq_rnp) (heq273 := heq_nmot)
+      (heq190 := rawK) (heq217 := rawUnsafe) (heq245 := heq_rnp) (heq273 := heq_nmot)
       (ev298 := ev298) (ev359 := ev359) (ev345 := ev345)
       (op451 := op451) (op443 := op443) (op435 := op435) (op427 := op427) (op469 := op469)
       (ev403 := ev_mot) (ev485 := ev_car) (ev523 := ev523) (ev571 := ev571)
@@ -3397,7 +3436,9 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
       recrLoad_rawConvExpr hS hH hbd hRagree hcl hsub_ci hSrb hRec.record hRec.muts hk
         ha_k ra_k ev_ci ld_ci hci_shape
     simp only [kciEnum, Value.construct.injEq, List.cons.injEq, and_true, true_and] at hci_shape
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -, hblk_eq, rfl⟩ := hci_shape
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hk_eq, hu_eq, hblk_eq, rfl⟩ := hci_shape
+    have hK := Assembly.repBoolField_zero_false (b := rc.k) (hk_eq.symm.trans rawK)
+    have hSafe := Assembly.repBoolField_zero_false (b := rc.isUnsafe) (hu_eq.symm.trans rawUnsafe)
     subst w107
     have hrnp_eq : rc.params.toNat = np := by
       have h1 := congrArg ZMod.val (Value.field.inj heq_rnp)
@@ -3468,7 +3509,7 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
         ObsFn W "KernelCheck::build_rec_lvls_list" [.field (rc.lvls.toNat : F), .field 0]
           m_elim v_rlvls m_rlvls cs_rlvls ∧
         (∀ cl ∈ cs_bfb, cl ∈ calls) ∧
-        ObsFn W "KernelCheck::build_flat_block" [blkPtr, x_pba, .field (off : F)]
+        ObsFn W "KernelCheck::canonical_flat" [blkPtr, x_pba, .field (off : F)]
           m_rlvls v_flat m_bfb cs_bfb ∧
         (∀ cl ∈ cs_peers, cl ∈ calls) ∧
         ObsFn W "KernelCheck::build_peer_recs" [v_flat, blkPtr, xr] m_bfb v_peers m_peers cs_peers ∧
@@ -3548,7 +3589,7 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
       match Obs.«KernelCheck::check_recursor_canonical_at».obs ev_can with
       | .other (hne944 := hne) .. => exact (hne _ rfl hvp_ind).elim
       | .Induct_n1_bind (hv15 := hv15) (hv86 := hv86) (op162 := op162) (heq165 := heq165)
-          (sg217 := sg1) (ev231 := ev_rl) (ev260 := ev_bfb) (ev298 := ev_pr)
+          (sg217 := sg1) (ev231 := ev_rl) (ev_ssubtinb := ev_bfb) (ev298 := ev_pr)
           (ev336 := ev_fop) (ev374 := ev_m1) (ev388 := ev_m2) (ev410 := ev_aeq)
           (sg485 := sg2) (sg_berdancy := sg3) (ev499 := ev_fpk) (ev572 := ev_cap)
           (hc725 := hc_can) .. =>
@@ -3583,7 +3624,7 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
           (by simpa using ev_fpk)
         exact ⟨sp, e_s, hsp, ha_s, by simpa using hxsp⟩
       | .Induct_other (hv15 := hv15) (hv86 := hv86) (op162 := op162) (heq165 := heq165)
-          (sg217 := sg1) (ev231 := ev_rl) (ev260 := ev_bfb) (ev298 := ev_pr)
+          (sg217 := sg1) (ev231 := ev_rl) (ev_ssubtinb := ev_bfb) (ev298 := ev_pr)
           (ev336 := ev_fop) (ev374 := ev_m1) (ev388 := ev_m2) (ev410 := ev_aeq)
           (sg485 := sg2) (sg_berdancy := sg3) (ev499 := ev_fpk) (ev743 := ev_fp)
           (ev790 := ev_cap) (hc943 := hc_can) .. =>
@@ -3625,14 +3666,14 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
       v_peers, m_peers, cs_peers, v_fop, m_fop, cs_fop, x_self_pos, m_c_in, cs_c_in,
       hlvls_eq, ext_pci_elim, helim, hsub_rlvls, ev_rlvls, hsub_bfb, ev_bfb,
       hsub_peers, ev_peers, hsub_fop, ev_fop, ext_fop_cin, hfind_sp, hsub_cap, ev_cap⟩ := hcan_unify
-    -- Run build_flat_block_spec
+    -- The generated constructor closure agrees with the candidate record.
     have ext_ci_rlvls : Heap.Extends m_ci m_rlvls :=
       ext_ci_669.trans <| ev_pa.heap_extends.trans <| ev_pci.heap_extends.trans <|
         ext_pci_elim.trans ev_rlvls.heap_extends
     have ext_pci_rlvls : Heap.Extends m_pci m_rlvls := ext_pci_elim.trans ev_rlvls.heap_extends
     obtain ⟨prim, cprim, msp, os, flat, hfrp, hSprim, hcprim, hmsp, horig, haux, hfilt,
-      hos_props, hflat_bfb, hflat_held⟩ :=
-      build_flat_block_spec ht hwf hS hH hbd hRagree hcl hlv hoff hsub_bfb
+      hos_props, -, hflat_bfb, hflat_held⟩ :=
+      canonical_flat_spec ht hwf hS hH hbd hRagree hcl hlv hoff hsub_bfb
         (hrba_addr.symm ▸ hSrb) (hrba_addr.symm ▸ hRec.record) hRec.muts
         (hpba_addr.symm ▸ hpInfo_blk_held) (hpba_addr.symm ▸ hcbP) hmsP
         (Bytes.repAddressRef_heapMono₂ addrTy ext_ci_rlvls rrba)
@@ -3755,7 +3796,7 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
         | other _ _ _ _ _ _ _ _ cs_w _ _ _ _ evk _ evrg _ evw heqw _ _ _ _ _ hcs =>
           subst heqw
           exact ⟨_, evk.heap_extends.trans evrg.heap_extends,
-            Or.inr ⟨_, _, cs_w, hsub_cap' (fun cl (hcl' : cl ∈ cs_w) => mem_of_eq hc_cap (by
+            Or.inr ⟨_, _, _, cs_w, hsub_cap' (fun cl (hcl' : cl ∈ cs_w) => mem_of_eq hc_cap (by
               have : cl ∈ cs_f := mem_of_eq hcs (by call_mem); call_mem)), evw⟩⟩
       obtain ⟨m_eq, ext_brt_eq, hrel_eq⟩ := hrel_cty
       -- check_rec_motive_spec + heapForalls_eq_count + heapAppBVar_eq_of_heapEqOrWrap => lenP = np, lenI = pni, sp = k!
@@ -3827,6 +3868,7 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
         ty := ty, d := d, us := us, pa := pa_b, pInfo := pInfo,
         prim := prim, cprim := cprim, msp := msp, os := os, flat := flat,
         tot := tot, ek := e_s, fop := fop,
+        noK := hK, safe := hSafe,
         rnp_eq := hrnp_eq, nmot_eq := hnmot_eq, nmin_eq := hnmin_eq, lvls_eq := hlvls_eq,
         flat_len := hflat_len, tot_lt := htot_lt, lvls_lt := hnl_lt,
         ni_eq := hni_eq, ni_lt := hni_lt, pnp_le := hpnp_le,
@@ -3891,7 +3933,7 @@ private theorem check_recs_step_unpack {calls : List (Call F)} {t : Ix.Kernel.Ro
       }⟩⟩
 
 /-- **Step A (`k = 0`)**: comparing motive 0 from `build_rec_type_heap_shape` against
-`check_carriers_motive0` pins `prim = B`, so every `build_flat_block` call in `check_recs`
+`check_carriers_motive0` pins `prim = B`, so every `canonical_flat` call in `check_recs`
 deterministically produces `B`'s flattened family. -/
 private theorem check_recs_head_prim_eq {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ R : Ixon.Env} {B rb : _root_.Address} {cb crb : Ixon.Constant}
@@ -4107,7 +4149,7 @@ private def FormInv (lim : Option Nat) (xform : SourceValue F) (P1 P2 : Prop) : 
   (xform = .field 0 ∨ xform = .field 1 ∨ xform = .field 2) ∧
   (xform = .field 0 → P1 ∧ P2) ∧
   (xform = .field 1 → P1) ∧
-  (xform = .field 2 → P2 ∧ ∀ n, lim = some n → n < 77 → False)
+  (xform = .field 2 → P2 ∧ ∀ n, lim = some n → n < 80 → False)
 
 /-- **Step C1 (Pass 2)**: with `FlatEntryParamsOk` known, runs `build_rec_type_spec` and tracks
 the 3-state `form` discipline across `check_recs`, yielding exact major-premise level lists
@@ -4173,7 +4215,7 @@ private theorem check_recs_pass2 {calls : List (Call F)} {bAddr : _root_.Address
               (mutsRoot rs k) rc.typ = some ty ∧
               Eventually (fun f => recTypeAt (ReconView.ofStore t E₀) f flat off rc.params.toNat k = some Rty) ∧
               WrapConsObs (wrapAt t E₀) (WrapperObserved calls t) Rty ty) ∧
-          ∀ n, lim = some n → n < 77 → False)) := by
+          ∀ n, lim = some n → n < 80 → False)) := by
   intro as
   induction as with
   | nil =>
@@ -4312,7 +4354,7 @@ private theorem check_recs_pass2 {calls : List (Call F)} {bAddr : _root_.Address
           · exact (hfinv.2.1 rfl).2
           · exact (hne1 rfl).elim
           · exact (hfinv.2.2.2 rfl).1
-        have hnot_grp : ∀ n, lim = some n → n < 77 → False := by
+        have hnot_grp : ∀ n, lim = some n → n < 80 → False := by
           intro n hlim hn
           subst hlim
           have hrc_k := hrc.mono (st.ext_h_brt_out.trans evk.heap_extends)
@@ -4357,6 +4399,131 @@ private theorem check_recs_pass2 {calls : List (Call F)} {bAddr : _root_.Address
       exact ⟨st.ty, st.d, _, st.loaded_ty, st.major_dom, hfn_exact, hinfo_ek⟩
     · exact hrest_rf k rc e (by omega) hk he
 
+/-- The index and constructor-field counts at a projected inductive,
+including external containers instantiated as nested auxiliaries. -/
+def classShapeAt (E : Ixon.Env) (a : _root_.Address) : Option (Nat × List Nat) := do
+  let c ← recordOf E a
+  let .iPrj p := c.info | none
+  let b ← recordOf E p.block
+  let .muts ms := b.info | none
+  let .indc ind ← ms[p.idx.toNat]? | none
+  pure (ind.indices.toNat, ind.ctors.toList.map (·.fields.toNat))
+
+/-- Wire metadata of the recursor at each generated position. -/
+def FamilyPins (t : Ix.Kernel.RoleTable) (E : Ixon.Env)
+    (ms rs : Array Ixon.MutConst) (es : List FlatEntry) (off : Nat) : Prop :=
+  ∃ first : Ixon.Inductive, ms[0]? = some (.indc first) ∧ off ≤ 1 ∧
+    ∀ (k : Nat) (r : Ixon.Recursor), rs[k]? = some (.recr r) →
+      r.isUnsafe = false ∧ r.k = false ∧
+      r.params = first.params ∧ r.lvls.toNat = first.lvls.toNat + off ∧
+      r.motives.toNat = es.length ∧
+      flatTotalCtors (ReconView.ofStore t E) es = some r.minors.toNat ∧
+      ∃ e, es[k]? = some e ∧ classShapeAt E e.addr =
+        some (r.indices.toNat, r.rules.toList.map (·.fields.toNat))
+
+open Ix.Kernel.Inductives.Gate (BlockFacts RecRecord recPins totalCtors)
+open Ix.Kernel.Reader (recRecordOf)
+
+/-- G1 reads each recursor's wire flags and counts in physical order. -/
+def recRecords (rs : List Ixon.MutConst) : List RecRecord :=
+  rs.filterMap fun
+    | .recr r => some (recRecordOf r)
+    | _ => none
+
+private theorem classShapes_total {t : Ix.Kernel.RoleTable} {E : Ixon.Env} :
+    ∀ {es : List FlatEntry} {n : Nat},
+      flatTotalCtors (ReconView.ofStore t E) es = some n →
+      ∃ sh, es.mapM (fun e => classShapeAt E e.addr) = some sh ∧
+        sh.length = es.length ∧ totalCtors sh = n
+  | [], _, h => by cases h; exact ⟨[], rfl, rfl, rfl⟩
+  | e :: es, _, h => by
+    rw [flatTotalCtors] at h
+    change (match indDataAt t E e.addr, flatTotalCtors (ReconView.ofStore t E) es with
+      | some (some i), some k => some (i.nctors + k)
+      | _, _ => none) = _ at h
+    split at h
+    · rename_i i k hi hk
+      obtain ⟨rest, seen, len, total⟩ := classShapes_total hk
+      obtain ⟨-, ca, pr, cb, ms, ind, ha, hpr, hcb, hms, hind, -, -, _, hn, _, _⟩ :=
+        indInfoAt_of_indDataAt hi
+      have head : classShapeAt E e.addr =
+          some (ind.indices.toNat, ind.ctors.toList.map (·.fields.toNat)) := by
+        simp [classShapeAt, ha, hpr, hcb, hms, hind]
+      cases h
+      exact ⟨(ind.indices.toNat, ind.ctors.toList.map (·.fields.toNat)) :: rest,
+        by simp [List.mapM_cons, head, seen], by simp [len],
+        by simp [totalCtors, hn, total]⟩
+    · cases h
+
+private theorem recPins_of_slots {facts : BlockFacts} {E : Ixon.Env} {nm nn : Nat} :
+    ∀ (rs : List Ixon.MutConst) (es : List FlatEntry) (sh : List (Nat × List Nat)),
+      (∀ m ∈ rs, ∃ r, m = .recr r) → rs.length = es.length →
+      es.mapM (fun e => classShapeAt E e.addr) = some sh →
+      (∀ (k : Nat) (r : Ixon.Recursor), rs[k]? = some (.recr r) →
+        r.isUnsafe = false ∧ r.k = facts.k ∧
+        r.params.toNat = facts.nP ∧ r.lvls.toNat = facts.nLvls + (if facts.large then 1 else 0) ∧
+        r.motives.toNat = nm ∧ r.minors.toNat = nn ∧
+        ∃ e, es[k]? = some e ∧ classShapeAt E e.addr =
+          some (r.indices.toNat, r.rules.toList.map (·.fields.toNat))) →
+      recPins facts nm nn (recRecords rs) sh = .ok := by
+  intro rs
+  induction rs with
+  | nil =>
+    intro es sh _ len read _
+    have : es = [] := List.eq_nil_of_length_eq_zero len.symm
+    subst es
+    cases read
+    rfl
+  | cons m rest ih =>
+    intro es sh records len read pins
+    obtain ⟨r, rfl⟩ := records m List.mem_cons_self
+    obtain ⟨safe, noK, np, nl, heads, minors, e, atE, shape⟩ := pins 0 r rfl
+    cases es with
+    | nil => cases atE
+    | cons entry tail =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at atE
+      subst entry
+      cases more : tail.mapM (fun x => classShapeAt E x.addr) with
+      | none => simp [List.mapM_cons, shape, more] at read
+      | some shapes =>
+        simp [List.mapM_cons, shape, more] at read
+        subst sh
+        have ok := ih tail shapes (fun x h => records x (List.mem_cons_of_mem _ h))
+          (by simpa using len) more (fun k r' hr => by
+            obtain ⟨a,b,c,d,f,g,x,hx,cx⟩ := pins (k + 1) r' (by simpa using hr)
+            exact ⟨a,b,c,d,f,g,x,by simpa using hx,cx⟩)
+        change recPins facts nm nn (recRecordOf r :: recRecords rest) _ = .ok
+        rw [recPins]
+        simpa only [recRecordOf, safe, noK, np, nl, heads, minors, bne_self_eq_false, Bool.false_eq_true,
+          ↓reduceIte] using ok
+
+/-- The actual first-order recursor gate succeeds on the original wire
+records against the authenticated shapes of the generated family. The
+shape of a nested auxiliary is read at its own container. -/
+theorem FamilyPins.recPins_ok {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
+    {B rb : _root_.Address} {cb crb : Ixon.Constant} {ms rs : Array Ixon.MutConst}
+    {es : List FlatEntry} {off : Nat}
+    (h : FamilyPins t E ms rs es off)
+    (family : FamilyOfBlock E B cb ms rb crb rs (es.map FlatEntry.addr)) :
+    ∃ (first : Ixon.Inductive) (sh : List (Nat × List Nat)),
+      ms[0]? = some (.indc first) ∧
+      es.mapM (fun e => classShapeAt E e.addr) = some sh ∧
+      ∀ facts : BlockFacts, facts.nP = first.params.toNat → facts.nLvls = first.lvls.toNat →
+        (if facts.large then 1 else 0) = off → facts.k = false →
+        recPins facts sh.length (totalCtors sh) (recRecords rs.toList) sh = .ok := by
+  obtain ⟨first, head, _, pins⟩ := h
+  obtain ⟨r₀, slot, -⟩ := family.recursor_at (family.originals 0 _ head)
+  obtain ⟨-, -, -, -, -, total, -⟩ := pins 0 r₀ slot
+  obtain ⟨sh, read, count, sum⟩ := classShapes_total total
+  refine ⟨first, sh, head, read, fun facts np nl offEq kEq => ?_⟩
+  refine recPins_of_slots rs.toList es sh family.record.recrs
+    (by simpa using family.covers.symm) read ?_
+  intro k r atR
+  rw [Array.getElem?_toList] at atR
+  obtain ⟨safe, noK, params, lvls, motives, minors, shape⟩ := pins k r atR
+  exact ⟨safe, noK.trans kEq.symm, by rw [params, np], by rw [lvls, nl, offEq],
+    motives.trans count.symm, (Option.some.inj (minors.symm.trans total)).trans sum.symm, shape⟩
+
 /-- **Step C2 (Pass 3)**: with `RecordFlatAux` and `FlatPeerDistinct` known, resolves peer
 recursors, `ctorsBefore`, `populate_rules` (`ruleBodiesAt`), and `compare_rules` (`RuleFollows`)
 for every member `k < rs.size`. -/
@@ -4390,6 +4557,9 @@ private theorem check_recs_pass3 {calls : List (Call F)} {t : Ix.Kernel.RoleTabl
           [xrc, xta, xrecs, xmodels, xsrc, xdst, xaset, xs, .field (rs.size : F), .field (pos : F),
             .field (np : F), .field (off : F), .field (bnl : F), xfam, xform] h r_out h' cs →
         ∀ (k : Nat) (rc : Ixon.Recursor), pos ≤ k → rs[k]? = some (.recr rc) →
+          rc.isUnsafe = false ∧ rc.k = false ∧
+          (∃ e, flat[k]? = some e ∧ classShapeAt E₀ e.addr =
+            some (rc.indices.toNat, rc.rules.toList.map (·.fields.toNat))) ∧
           ∃ (ty : KExpr) (bodies : List KExpr) (cbk : Nat),
             loadedAt t (fun x => E₀.blobs.get? x) crb (blockSelf t rb rs) rc.lvls.toNat
               (mutsRoot rs k) rc.typ = some ty ∧
@@ -4480,16 +4650,32 @@ private theorem check_recs_pass3 {calls : List (Call F)} {t : Ix.Kernel.RoleTabl
         simpa using h1
       obtain ⟨r_cmp, cs_cmp, hsub_cmp, ev_cmp⟩ := st.ev_cmp
       rw [hxcb_eq] at ev_cmp
-      have hrus_le : rc.rules.toList.length ≤ st.pInfo.nctors := by
-        have h1 := compare_rules_len_le st.pInfo_nctors_lt rc.rules.toList bodies 0 (by omega)
-          st.hrules_pop hbodies_rep (by simpa using ev_cmp)
-        simpa using h1
+      obtain ⟨-, ca, pr, cb, ms, ind, ha, hpr, hcb, hms, hind, -, -, hi, hn, hb, hx⟩ :=
+        indInfoAt_of_indDataAt st.pInfo_at
+      have hcb' : recordOf E₀ (ixAddr st.pba_b) = some cb := by
+        rw [st.pba_addr, hb]; exact hcb
+      have hind' : ms[st.pInfo.idx]? = some (.indc ind) := hx.symm ▸ hind
+      have fields := compare_rules_fields hS hbd hcb' hms hind' st.pInfo_idx_lt
+        st.pInfo_nctors_lt hn rc.rules.toList bodies 0 (by omega)
+        st.hrules_pop hbodies_rep
+        (Bytes.repAddressRef_heapMono₂ addrTy ev_pop.heap_extends st.rpba_cbp_out)
+        hsub_cmp (by simpa using ev_cmp)
+      rw [List.drop_zero] at fields
+      have count := congrArg List.length fields
+      simp only [List.length_map, Array.length_toList] at count
+      have hrus_eq : rc.rules.toList.length = st.pInfo.nctors := by
+        rw [Array.length_toList, count, hn]
+      have shape : classShapeAt E₀ st.ek.addr =
+          some (rc.indices.toNat, rc.rules.toList.map (·.fields.toNat)) := by
+        rw [st.ek_addr, fields, ← st.ni_eq, hi]
+        simp [classShapeAt, ha, hpr, hcb, hms, hind]
       have hcmp := compare_rules_spec
         (nP := np) (nMot := rc.motives.toNat) (nMin := rc.minors.toNat) (minorOff := cbk)
         hbd (by omega) rc.rules.toList bodies 0
         (by omega) (by omega) hsub_cmp st.hrules_pop hbodies_rep st.hty_pop st.helim_pop
         (by simpa using ev_cmp)
-      refine ⟨st.ty, bodies, cbk, st.loaded_ty, ?_, hcbk_eq, ?_⟩
+      refine ⟨st.safe, st.noK, ⟨st.ek, hflat_eq ▸ st.flat_k, shape⟩, st.ty, bodies, cbk,
+        st.loaded_ty, ?_, hcbk_eq, ?_⟩
       · refine hev_bodies.mono fun f hf => ?_
         unfold ruleBodiesAt
         have hind_k : (ReconView.ofStore t E₀).ind st.ek.addr = some (some st.pInfo) :=
@@ -4552,7 +4738,7 @@ private structure CheckFamilyUnpack (calls : List (Call F)) (bAddr : _root_.Addr
   hflat_len : flat.length = rs.size
   hbnl_lt : bnl < 4294967296
   hoff : off ≤ 1
-  hBlockElim : BlockElim t E₀ B off
+  hBDF : BlockDerivedFlat t E₀ B off flat
   hbnl_d0 : ∀ a0 rest, as_t = a0 :: rest →
     ∃ d0, indDataAt t E₀ (ixAddr a0) = some (some d0) ∧ bnl = d0.nl
   has_t_len : as_t.length = msB.toList.length
@@ -4570,17 +4756,6 @@ private structure CheckFamilyUnpack (calls : List (Call F)) (bAddr : _root_.Addr
   hfilt_cf : flat.filter (fun e => !e.aux) = os
   hos_props : ∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R' e.addr ∧
     ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = memberAddr prim idx (.indc ind)
-  hflat_held : ∀ e ∈ flat, Held R' e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R') (Core.keyOf t) p
-  m_flat : Heap F
-  m_cna_out : Heap F
-  xb_flat : SourceValue F
-  v_flat : SourceValue F
-  r_cna : SourceValue F
-  cs_cna : List (Call F)
-  hsub_cna : ∀ cl ∈ cs_cna, cl ∈ calls
-  hbB_flat : Bytes.RepAddressRef addrTy m_flat bB xb_flat
-  hflat_rep : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) m_flat flat v_flat
-  ev_cna : ObsFn W "KernelModeled::check_nested_aux" [xb_flat, v_flat] m_flat r_cna m_cna_out cs_cna
   m_cr : Heap F
   m_cr_out : Heap F
   xrc_cr : SourceValue F
@@ -4863,12 +5038,16 @@ private theorem check_family_unpack {calls : List (Call F)} {bAddr : _root_.Addr
     have hoff : off ≤ 1 := by rcases hoff_01 with rfl | rfl <;> omega
     -- build_flat_block_spec in check_family
     obtain ⟨prim, cprim, msp, os, flat, hfrp_cf, hSprim, hcprim, hmsp, horig_cf, haux_cf, hfilt_cf,
-      hos_props, hflat_rep, hflat_held⟩ :=
+      hos_props, hflat_rep, -⟩ :=
       build_flat_block_spec ht hwf hS hH hbd hR'agree hcl' hlv' hoff
         hsub_flat hR'rb hRec.record hRec.muts
         hR'B hcbE hmsB
         (Bytes.repAddressRef_heapMono₂ addrTy ext_h_1191 hbR)
         (Bytes.repAddressRef_heapMono₂ addrTy ext_h_1191 hbB) ev_bfb
+    obtain ⟨⟨n_der, hder⟩, -⟩ := check_nested_aux_spec ht hwf hS hH hbd hR'agree hcl' hlv'
+      hoff hsub1244 hR'B hcbE hmsB
+      (Bytes.repAddressRef_heapMono₂ addrTy (ext_h_1191.trans ev_bfb.heap_extends) hbB)
+      hflat_rep ev_cna
     -- flat.length = rs.size (from complete + empty_ok - complete*empty_ok = 1 and rs.size ≠ 0)
     obtain ⟨hv_flen, -⟩ := flat_length_spec ev_flen (flatList_mono ev_cna.heap_extends hflat_rep)
     subst hv_flen
@@ -4917,18 +5096,14 @@ private theorem check_family_unpack {calls : List (Call F)} {bAddr : _root_.Addr
       hBlock := hBlock, hms0 := hms0, hmsB_lt := hmsB_lt, hnp_lt := hnp_lt,
       hnp_all := fun m hm ind hmi => hnp_all ind (hmi ▸ hm),
       hrs_lt := hrs_lt, hflat_lt := hflat_lt, hflat_len := hflat_len,
-      hbnl_lt := hbnl_lt, hoff := hoff, hBlockElim := hBlockElim, hbnl_d0 := hbnl_d0,
+      hbnl_lt := hbnl_lt, hoff := hoff, hBDF := ⟨hBlockElim, n_der, hder⟩, hbnl_d0 := hbnl_d0,
       has_t_len := has_t_len,
       has_t_mem := fun i a hi => by
         obtain ⟨m, hm, -, ha, -⟩ := has_t_mem i a hi; exact ⟨m, hm, ha⟩,
       has_r_len := has_r_len, has_r_recr := has_r_recr,
       hfrp_cf := hfrp_cf, hSprim := hSprim, hcprim := hcprim, hmsp := hmsp,
       horig_cf := horig_cf, haux_cf := haux_cf, hfilt_cf := hfilt_cf,
-      hos_props := hos_props, hflat_held := hflat_held,
-      m_flat := m_flat, m_cna_out := m1234, xb_flat := xb, v_flat := v_flat,
-      r_cna := r_cna, cs_cna := cs1244, hsub_cna := hsub1244,
-      hbB_flat := Bytes.repAddressRef_heapMono₂ addrTy (ext_h_1191.trans ev_bfb.heap_extends) hbB,
-      hflat_rep := hflat_rep, ev_cna := ev_cna,
+      hos_props := hos_props,
       m_cr := m1293, m_cr_out := m_cr_out, xrc_cr := xrc,
       x_ta := x_ta, x_recs := x_recs, x_rm := x_rm, x_v1 := x_v1, x_v2 := x_v2, x_v3 := x_v3,
       x_s8 := x_s8, r_cr := r_cr, cs_cr := cs1341,
@@ -4987,8 +5162,9 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
         rc.lvls.toNat = ind₀.lvls.toNat + off) ∧
       (∀ (k : Nat) (rc : Ixon.Recursor), rs[k]? = some (.recr rc) →
         ctorsBefore (ReconView.ofStore t E₀) es es.length = some rc.minors.toNat) ∧
+      FamilyPins t E₀ ms rs es off ∧
       (RFormS t E₀ B rb ∨
-        (RecordWrapConsObs calls t E₀ B rb ∧ ∀ n, lim = some n → n < 77 → False)) := by
+        (RecordWrapConsObs calls t E₀ B rb ∧ ∀ n, lim = some n → n < 80 → False)) := by
   obtain ⟨h, h', xrc, xb, xrb, r_cf, hrc, ⟨bB, hbB, hBb⟩, ⟨bR, hbR, hRb⟩, ev_cf, -, hsub_cf⟩ := hfc
   -- 1. Extend R with rb + its projections
   have hrec_lv := check_family_recr_levelsOk (t := t) hS hbd (hRb ▸ hRec.record) hRec.muts hbR ev_cf hsub_cf
@@ -5005,9 +5181,8 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
   clear hrec_lv h h' xrc xb xrb r_cf hrc bB hbB hBb bR hbR hRb ev_cf hsub_cf
   obtain ⟨bB, bR, rfl, rfl, cb, msB, ind₀, np, bnl, off, prim, cprim, msp, os, flat, as_t, as_r,
     hBlock, hms0, hmsB_lt, hnp_lt, hnp_all, hrs_lt, hflat_lt, hflat_len, hbnl_lt, hoff,
-    hBlockElim, hbnl_d0, has_t_len, has_t_mem, has_r_len, has_r_recr,
-    hfrp_cf, hSprim, hcprim, hmsp, horig_cf, haux_cf, hfilt_cf, hos_props, hflat_held,
-    m_flat, m_cna_out, xb_flat, v_flat, r_cna, cs_cna, hsub_cna, hbB_flat, hflat_rep, ev_cna,
+    hBDF, hbnl_d0, has_t_len, has_t_mem, has_r_len, has_r_recr,
+    hfrp_cf, hSprim, hcprim, hmsp, horig_cf, haux_cf, hfilt_cf, hos_props,
     m_cr, m_cr_out, xrc_cr, x_ta, x_recs, x_rm, x_v1, x_v2, x_v3, x_s8, r_cr, cs_cr,
     hsub_cr, hrc_cr, has_t_cr, has_r_cr, ev_cr⟩ := u
   have hcbE := hBlock.record
@@ -5018,7 +5193,7 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
         .field (rs.size : F), .field ((0 : Nat) : F), .field (np : F), .field (off : F),
         .field (bnl : F), x_recs, .field 0] m_cr r_cr m_cr_out cs_cr := by
     rw [Nat.cast_zero]; exact ev_cr
-  -- Step A: k = 0 => prim = B, BlockDerivedFlat
+  -- Step A: k = 0 => prim = B
   obtain ⟨t0, trest, has_t_cons⟩ := List.exists_cons_of_ne_nil (show as_t ≠ [] by
     intro h0; rw [h0] at has_t_len; simp at has_t_len
     have := (Array.getElem?_eq_some_iff.mp hms0).1; omega)
@@ -5037,11 +5212,6 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
   subst prim
   have hcprim_eq : cprim = cb := Option.some.inj (hcprim.symm.trans hcbE); subst cprim
   have hmsp_eq : msp = msB := Ixon.ConstantInfo.muts.inj (hmsp.symm.trans hmsB); subst msp
-  -- BlockDerivedFlat from check_nested_aux_spec
-  obtain ⟨n_der, hder⟩ := check_nested_aux_spec ht hwf hS hH hbd hR'agree hcl' hlv'
-    hsub_cna (by unfold membersAt; simp only [hcbE, hmsB])
-    horig_cf hfilt_cf hbB_flat hflat_rep hflat_held ev_cna
-  have hBDF : BlockDerivedFlat t E₀ (ixAddr bB) off flat := ⟨hBlockElim, n_der, hder⟩
   -- bnl = ind₀.lvls.toNat
   have hbnl_ind0 : bnl = ind₀.lvls.toNat := by
     obtain ⟨d0, hd0, hbnl_d⟩ := hbnl_d0 t0 trest has_t_cons
@@ -5279,7 +5449,7 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
     has_r_cr hsub_cr ev_cr0
   -- Merge common fuel over k < rs.size
   have hForm_out : RFormS t E₀ (ixAddr bB) (ixAddr bR) ∨
-      (RecordWrapConsObs calls t E₀ (ixAddr bB) (ixAddr bR) ∧ ∀ n, lim = some n → n < 77 → False) := by
+      (RecordWrapConsObs calls t E₀ (ixAddr bB) (ixAddr bR) ∧ ∀ n, lim = some n → n < 80 → False) := by
     have build_recon : ∀ (TyRel : KExpr → KExpr → Prop),
         (∀ k < rs.size, ∀ rc, rs[k]? = some (.recr rc) →
           ∃ ty Rty, loadedAt t (fun x => E₀.blobs.get? x) cr (blockSelf t (ixAddr bR) rs) rc.lvls.toNat
@@ -5295,7 +5465,7 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
         obtain ⟨rc, hrc_m⟩ := hRec.recrs rs[k] (Array.mem_toList_iff.mpr (Array.getElem_mem hk_lt))
         rw [hrc_m] at h1
         obtain ⟨ty1, Rty, hty1, hev1, hrel1⟩ := hTy k hk_lt rc h1
-        obtain ⟨ty2, bodies, cbk, hty2, hev2, hcbk, hrules⟩ := hP3 k rc (Nat.zero_le _) h1
+        obtain ⟨-, -, -, ty2, bodies, cbk, hty2, hev2, hcbk, hrules⟩ := hP3 k rc (Nat.zero_le _) h1
         have hty_eq : ty1 = ty2 := Option.some.inj (hty1.symm.trans hty2); subst hty_eq
         refine (hev1.and hev2).mono fun f ⟨hf1, hf2⟩ rc' hrc' => ?_
         have hrc_eq := Ixon.MutConst.recr.inj (Option.some.inj (hrc'.symm.trans h1)); subst hrc_eq
@@ -5306,7 +5476,7 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
     rcases hForm_disj with h1 | ⟨h2, hnot⟩
     · exact Or.inl (build_recon ExprLvEq h1)
     · exact Or.inr ⟨build_recon (fun ty R => WrapConsObs (wrapAt t E₀) (WrapperObserved calls t) R ty) h2, hnot⟩
-  refine ⟨cb, msB, flat, off, hFOB, hRFAux.toRecordFlat, hBDF, ?_, ?_, hForm_out⟩
+  refine ⟨cb, msB, flat, off, hFOB, hRFAux.toRecordFlat, hBDF, ?_, ?_, ?_, hForm_out⟩
   · intro ind₀' k rc hm0 hk
     have hind_eq := Ixon.MutConst.indc.inj (Option.some.inj (hm0.symm.trans hms0)); subst hind_eq
     rw [← hbnl_ind0]
@@ -5314,6 +5484,13 @@ private theorem check_family_core {calls : List (Call F)} {bAddr : _root_.Addres
   · intro k rc hk
     rw [← flatTotalCtors_eq_ctorsBefore_length]
     exact (hP1 k rc (Nat.zero_le _) hk).2.2.2.1
+
+  · refine ⟨ind₀, hms0, hoff, fun k rc hk => ?_⟩
+    obtain ⟨safe, noK, shape, -⟩ := hP3 k rc (Nat.zero_le _) hk
+    obtain ⟨params, motives, levels, minors, -⟩ := hP1 k rc (Nat.zero_le _) hk
+    refine ⟨safe, noK, ?_, by rw [← hbnl_ind0]; exact levels, motives, minors, shape⟩
+    apply UInt64.toNat_inj.mp
+    exact params.trans (hnp_all _ (List.mem_of_getElem? (show msB.toList[0]? = some (.indc ind₀) by rwa [Array.getElem?_toList])) ind₀ rfl).symm
 
 /-! ## Section 6: Public exports (`familyFlat_of_call`, `familyForm_of_call`, `groupStoresOfRun_closed`) -/
 
@@ -5343,11 +5520,36 @@ theorem familyFlat_of_call {calls : List (Call F)} {bAddr : _root_.Address}
         rc.lvls.toNat = ind₀.lvls.toNat + off) ∧
       (∀ (k : Nat) (rc : Ixon.Recursor), rs[k]? = some (.recr rc) →
         ctorsBefore (ReconView.ofStore t E₀) es es.length = some rc.minors.toNat) := by
-  obtain ⟨cb, ms, es, off, hFOB, hRF, hBDF, hlv_eq, hct_eq, -⟩ :=
+  obtain ⟨cb, ms, es, off, hFOB, hRF, hBDF, hlv_eq, hct_eq, -, -⟩ :=
     check_family_core ht hwf hS hH hbd hRagree hcl hRB hrecRefs hlv hpar hM hRec hrs_ne hBLogic hfc
   exact ⟨cb, ms, es, off, hFOB, hRF, hBDF, hlv_eq, hct_eq⟩
 
-/-- **Canonical record form at a group-validating limit** (`lim = some n`, `n < 77`): unconditional
+/-- The declared counts and flags, read against each generated class. -/
+theorem familyPins_of_call {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {E₀ R : Ixon.Env} {B r : _root_.Address}
+    {cr : Ixon.Constant} {rs : Array Ixon.MutConst} {lim : Option Nat} {cs : List (Call F)}
+    (ht : t.check = .ok ()) (hwf : t.wf = true)
+    (hS : LoadedReads.RunStore calls E₀) (hH : LoadedReads.HashedRecordsStored calls E₀)
+    (hbd : Bounded calls)
+    (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
+    (hcl : UsedClosed R) (hRB : Held R B)
+    (hrecRefs : ∀ i ∈ usedRefIdxs cr, ∀ a, cr.refs[i]? = some a →
+      Held R a ∨ a = r ∨ ∃ k m, rs[k]? = some m ∧ a = memberAddr r k m)
+    (hlv : StoreLevelsOk t E₀ (Held R)) (hpar : StoreIndParamsOk E₀ (Held R))
+    (hM : ModeledAnswers calls (Held R) (ReconView.ofStore t E₀))
+    (hRec : FamRecRecord E₀ r cr rs) (hrs_ne : rs.size ≠ 0)
+    (hBLogic : ∀ cb, recordOf E₀ B = some cb → InLogic cb)
+    (hfc : FamilyCallAtLim calls bAddr t B r lim cs) :
+    ∃ (cb : Ixon.Constant) (ms : Array Ixon.MutConst) (es : List FlatEntry) (off : Nat),
+      FamilyOfBlock E₀ B cb ms r cr rs (es.map FlatEntry.addr) ∧
+      RecordFlat t E₀ r cr rs es ∧
+      BlockDerivedFlat t E₀ B off es ∧
+      FamilyPins t E₀ ms rs es off := by
+  obtain ⟨cb, ms, es, off, hFOB, hRF, hBDF, -, -, pins, -⟩ :=
+    check_family_core ht hwf hS hH hbd hRagree hcl hRB hrecRefs hlv hpar hM hRec hrs_ne hBLogic hfc
+  exact ⟨cb, ms, es, off, hFOB, hRF, hBDF, pins⟩
+
+/-- **Canonical record form at a group-validating limit** (`lim = some n`, `n < 80`): unconditional
 `RFormS t E₀ B r`. -/
 theorem familyForm_of_call_group {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ R : Ixon.Env} {B r : _root_.Address}
@@ -5363,10 +5565,10 @@ theorem familyForm_of_call_group {calls : List (Call F)} {bAddr : _root_.Address
     (hM : ModeledAnswers calls (Held R) (ReconView.ofStore t E₀))
     (hRec : FamRecRecord E₀ r cr rs) (hrs_ne : rs.size ≠ 0)
     (hBLogic : ∀ cb, recordOf E₀ B = some cb → InLogic cb)
-    (hn : n < 77)
+    (hn : n < 80)
     (hfc : FamilyCallAtLim calls bAddr t B r (some n) cs) :
     RFormS t E₀ B r := by
-  obtain ⟨_, _, _, _, -, -, -, -, -, hform⟩ :=
+  obtain ⟨_, _, _, _, -, -, -, -, -, -, hform⟩ :=
     check_family_core ht hwf hS hH hbd hRagree hcl hRB hrecRefs hlv hpar hM hRec hrs_ne hBLogic hfc
   rcases hform with h1 | ⟨-, hbot⟩
   · exact h1
@@ -5390,7 +5592,7 @@ theorem familyForm_of_call {calls : List (Call F)} {bAddr : _root_.Address}
     (hBLogic : ∀ cb, recordOf E₀ B = some cb → InLogic cb)
     (hfc : FamilyCallAtLim calls bAddr t B r lim cs) :
     RFormS t E₀ B r ∨ RecordWrapConsObs calls t E₀ B r := by
-  obtain ⟨_, _, _, _, -, -, -, -, -, hform⟩ :=
+  obtain ⟨_, _, _, _, -, -, -, -, -, -, hform⟩ :=
     check_family_core ht hwf hS hH hbd hRagree hcl hRB hrecRefs hlv hpar hM hRec hrs_ne hBLogic hfc
   rcases hform with h1 | ⟨h2, -⟩
   · exact Or.inl h1
@@ -5398,35 +5600,45 @@ theorem familyForm_of_call {calls : List (Call F)} {bAddr : _root_.Address}
 
 /-- **Discharges `RemainingFamilyClauses`** for any collision-free, bounded binding run with
 `RunStepStores`. -/
-theorem remainingFamilyClauses_of_run {calls : List (Call F)} {bAddr : _root_.Address}
+theorem remainingFamilyClauses_and_pins {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     (hC : CollisionFreeRun calls E₀) (hbd : Bounded calls)
     (hb : BasisRowsLoaded E₀) (hbr : BasisRolesStored t)
     (hax : AxiomRolesDeclared t E₀) (hpin : PreludePinned t)
     (hcheck : t.check = .ok ()) (hroots : RootsSafe t E₀)
     (hstep : RunStepStores calls t E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
-    RemainingFamilyClauses calls bAddr t E₀ := by
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
+    RemainingFamilyClauses calls bAddr t E₀ ∧
+    ∀ g, 6 ≤ g → g < 80 → ∀ B rb, runFamOf calls bAddr t E₀ g B = some rb →
+      ∃ (cb crb : Ixon.Constant) (ms rs : Array Ixon.MutConst) (es : List FlatEntry)
+          (off : Nat) (first : Ixon.Inductive) (sh : List (Nat × List Nat)),
+        FamilyOfBlock E₀ B cb ms rb crb rs (es.map FlatEntry.addr) ∧
+        RecordFlat t E₀ rb crb rs es ∧ BlockDerivedFlat t E₀ B off es ∧
+        FamilyPins t E₀ ms rs es off ∧ ms[0]? = some (.indc first) ∧
+        es.mapM (fun e => classShapeAt E₀ e.addr) = some sh ∧
+        ∀ facts : BlockFacts, facts.nP = first.params.toNat → facts.nLvls = first.lvls.toNat →
+          (if facts.large then 1 else 0) = off → facts.k = false →
+          recPins facts sh.length (totalCtors sh) (recRecords rs.toList) sh = .ok := by
   have hwf : t.wf = true := wf_of_check hcheck
   have hvalAll : ∀ g, ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r := by
     intro g r hr
-    by_cases hg : g < 77
+    by_cases hg : g < 80
     · exact hval g hg r hr
     · rw [roleGroup_eq_nil (by rw [groups_length]; omega)] at hr; cases hr
   have hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs :=
     fun k => groupWalked_exists hC.hashedStored (hvalAll k)
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  have hcore : ∀ g, 6 ≤ g → g < 77 → ∀ B rb, runFamOf calls bAddr t E₀ g B = some rb →
+  have hcore : ∀ g, 6 ≤ g → g < 80 → ∀ B rb, runFamOf calls bAddr t E₀ g B = some rb →
       ∃ (cb crb : Ixon.Constant) (ms rs : Array Ixon.MutConst) (es : List FlatEntry) (off : Nat),
         FamilyOfBlock E₀ B cb ms rb crb rs (es.map FlatEntry.addr) ∧
         RecordFlat t E₀ rb crb rs es ∧ BlockDerivedFlat t E₀ B off es ∧
         (∀ (ind₀ : Ixon.Inductive) (k : Nat) (rc : Ixon.Recursor),
           ms[0]? = some (.indc ind₀) → rs[k]? = some (.recr rc) →
           rc.lvls.toNat = ind₀.lvls.toNat + off) ∧
-        RFormS t E₀ B rb := by
+        FamilyPins t E₀ ms rs es off ∧ RFormS t E₀ B rb := by
     intro g hg6 hg77 B rb hfam
     obtain ⟨hnew, hmod, cs, hfc⟩ := runFamOf_spec hfam
-    have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+    have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
     obtain ⟨cr, rs, hcrE, hcrLog, hcrMuts, hrs_pos, hcrRecrs, hcrMems⟩ :=
       familyCall_isTwinShape hC.runStore hC.hashedStored hvl hfc
     have hRec : FamRecRecord E₀ rb cr rs := ⟨hcrE, hcrMuts, hcrRecrs, hcrLog, hcrMems⟩
@@ -5483,21 +5695,27 @@ theorem remainingFamilyClauses_of_run {calls : List (Call F)} {bAddr : _root_.Ad
         obtain ⟨c', hc'⟩ := Option.isSome_iff_exists.mp hRB
         have := hRagree _ _ _ hc' hcb; subst this; exact hc'
       exact logic_of_rootsSafe hC hb hP hval hroots g hg6 hg77 B cb hnew hcbR
-    obtain ⟨cb, ms, es, off, hFOB, hRF, hBDF, hlv_eq, -, hform⟩ :=
+    obtain ⟨cb, ms, es, off, hFOB, hRF, hBDF, hlv_eq, -, pins, hform⟩ :=
       check_family_core hcheck hwf hC.runStore hC.hashedStored hbd hRagree hcl_g hRB hrecRefs
         hlv_g hpar_g hM_g hRec (by omega) hBLogic hfc
     rcases hform with hformS | ⟨-, hbot⟩
-    · exact ⟨cb, cr, ms, rs, es, off, hFOB, hRF, hBDF, hlv_eq, hformS⟩
+    · exact ⟨cb, cr, ms, rs, es, off, hFOB, hRF, hBDF, hlv_eq, pins, hformS⟩
     · exact (hbot (valLimit g) rfl hvl).elim
+  refine ⟨?_, fun g lower upper B rb chosen => ?_⟩
+  swap
+  · obtain ⟨cb, crb, ms, rs, es, off, family, flat, derived, -, pins, -⟩ :=
+      hcore g lower upper B rb chosen
+    obtain ⟨first, sh, head, classes, checked⟩ := pins.recPins_ok family
+    exact ⟨cb, crb, ms, rs, es, off, first, sh, family, flat, derived, pins, head, classes, checked⟩
   exact {
     familyFlat := fun g hg6 hg77 B rb hfam => by
-      obtain ⟨cb, crb, ms, rs, es, off, hF, hR, hB, -, -⟩ := hcore g hg6 hg77 B rb hfam
+      obtain ⟨cb, crb, ms, rs, es, off, hF, hR, hB, -, -, -⟩ := hcore g hg6 hg77 B rb hfam
       exact ⟨cb, crb, ms, rs, es, off, hF, hR, hB⟩
     familyForm := fun g hg6 hg77 B rb hfam => by
-      obtain ⟨_, _, _, _, _, _, -, -, -, -, hformS⟩ := hcore g hg6 hg77 B rb hfam
+      obtain ⟨_, _, _, _, _, _, -, -, -, -, -, hformS⟩ := hcore g hg6 hg77 B rb hfam
       exact hformS
     familyRecLvls := fun g hg6 hg77 B rb cb crb ms rs hfam hcb hcrb hms hrs => by
-      obtain ⟨cb', crb', ms', rs', es, off, hF, -, hB, hlv, -⟩ := hcore g hg6 hg77 B rb hfam
+      obtain ⟨cb', crb', ms', rs', es, off, hF, -, hB, hlv, -, -⟩ := hcore g hg6 hg77 B rb hfam
       have ecb : cb' = cb := Option.some.inj (hF.block.record.symm.trans hcb)
       have ecrb : crb' = crb := Option.some.inj (hF.record.record.symm.trans hcrb)
       subst cb' crb'
@@ -5509,6 +5727,17 @@ theorem remainingFamilyClauses_of_run {calls : List (Call F)} {bAddr : _root_.Ad
       storeLevelsParams_of_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep hval hvalAll hws
         (Nat.le_succ_of_le hg6) (Nat.succ_le_of_lt hg77)
   }
+
+theorem remainingFamilyClauses_of_run {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
+    (hC : CollisionFreeRun calls E₀) (hbd : Bounded calls)
+    (hb : BasisRowsLoaded E₀) (hbr : BasisRolesStored t)
+    (hax : AxiomRolesDeclared t E₀) (hpin : PreludePinned t)
+    (hcheck : t.check = .ok ()) (hroots : RootsSafe t E₀)
+    (hstep : RunStepStores calls t E₀)
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
+    RemainingFamilyClauses calls bAddr t E₀ :=
+  (remainingFamilyClauses_and_pins hC hbd hb hbr hax hpin hcheck hroots hstep hval).1
 
 /-- **Closed `RemainingStoreClausesOfRunNC`**: discharges the remaining family clauses for any
 bounded, collision-free binding run with `RunStepStores`. -/

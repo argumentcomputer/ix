@@ -31,12 +31,11 @@ open LoadedReads (canonAnn canonRawAnn)
 
 universe u
 
-/-- **The constructor stage of a native block, from its walked check, with the raw constructor types named, at either role context**: `ctorOuts_of_member_raw` with the member's check read under the
-role context of the limit `lim : Option Nat` (`Claim.MemberCheckedLimAt`) and the prefix
-invariant at that limit; the same proof. -/
-theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
-    {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive} {lim : Option Nat}
-    {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
+/-- **Model-free constructor stage with raw constructor types named**, taking
+`Core.ScopedCoreFacts` and `Decl.EtaStable` directly. -/
+theorem ctorOuts_of_member_raw_lim_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {lim : Option Nat} {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
     {p₀ : Ix.Kernel.NativeParts .anon}
     (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
     (hrec : BlockUnitRecord E₀ B cb ind)
@@ -44,7 +43,9 @@ theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     (hnat : NativeRouteAt calls B) (htele : FormerAtTele t E₀ B cb ind)
     (hblk : BlockReadings t E₀ B ind blk)
     (hp₀ : Ix.Kernel.Semantics.nativePartsNoRec? ind.params.toNat blk = some p₀)
-    (hinv : Decl.PrefixInv.{u} E t lim env) (hstored : Decl.UsedRefsStored t env cb)
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (heta : Decl.EtaStable env)
+    (hstored : Decl.UsedRefsStored t env cb)
     (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
     (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
     (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
@@ -106,7 +107,7 @@ theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTa
         ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field 0, .field (j : F)] h ptr h' cs ∧
         (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧ Core.ixAddr b = B) := by
   have hbound : Bounded calls := (hst.good env none).2
-  have htwf : t.wf = true := hinv.tableWf
+  have htwf : t.wf = true := hcore.1.tableWf
   have hgood : Core.Good ⟨E, env, t, lim⟩ calls := hst.good env lim
   obtain ⟨ty₀, caps, cs, rfl, hty, hlen, hcs⟩ := blockReads_shape_lim ht hbound hS hrec hchk hblk
   obtain ⟨hlbb, hdef, hfv⟩ := former_scope_lim hbound hS hrec hchk hty
@@ -208,8 +209,8 @@ theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     LoadedReads.annotation_canon_exact ht hlvls (LoadedReads.blockSelf_key t B #[.indc ind])
       hagree rty built planned trace htyE hlbb hdef
   -- the former, checked at the prefix
-  obtain ⟨ty', hcT, hann, hcheck, -⟩ := formerChecked_of_member_lim ht hst hinv hblockE hrec.muts
-    hprojE hchk htyE hlbb hdef hfv hstored hfreshT hfreeT
+  obtain ⟨ty', hcT, hann, hcheck, -⟩ := formerChecked_of_member_lim_core ht hst hcore hblockE
+    hrec.muts hprojE hchk htyE hlbb hdef hfv hstored hfreshT hfreeT
   have hty'₁ : ty'₁ = ty' := Option.some.inj (hcT₁.symm.trans hcT)
   rw [hty'₁] at htmT
   have hst₀' : ty₀.stripPis (p₀.nP + p₀.nIdx) = some (bs₀, .sort p₀.resSort) := by
@@ -454,8 +455,8 @@ theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTa
             (p₀.toInductiveShape.withSort p₀.resSort).nP := by
         simp [Ix.Kernel.nativeCapsAt, hcP, hc, hnP0, hnF0, hnIdx, h0]
       exact ⟨hu.1, hu.2.trans hnP⟩
-    have hcore := ctorStageCoreFacts_of_block (p := p₀.toInductiveShape.withSort p₀.resSort)
-      (isRec := isRec) ht hinv hst.decoded hP hkeys hblockE hrec.muts hprojE
+    have hcoreStage := ctorStageCoreFacts_of_block_core (p := p₀.toInductiveShape.withSort p₀.resSort)
+      (isRec := isRec) ht hcore heta hst.decoded hP hkeys hblockE hrec.muts hprojE
       ⟨by rw [h256]; exact hp56, by rw [h256]; exact hi56, by rw [h256]; exact hc56⟩
       htyE hlbb hdef hctysE hstored hcT hfreshT hunit hfreeT.1 htype hstT
     let caps₁ := Ix.Kernel.nativeCapsAt (p₀.toInductiveShape.withSort p₀.resSort) isRec
@@ -489,8 +490,8 @@ theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTa
       rwa [Decl.posOf_range] at h
     -- the result sort
     obtain ⟨ind_lvl, hlvRep, hsame⟩ := shape.resultSort_staged (c := cS) (type := ty')
-      (by omega) (hrc_m.toRCRep.mono e_sort) (hformer.mono e_sort) hcore.1
-      (Core.CoreGood.ofRaw (hg_chk.sub shape.sortSubset) (fun _ _ => trivial)) hcore.2
+      (by omega) (hrc_m.toRCRep.mono e_sort) (hformer.mono e_sort) hcoreStage.1
+      (Core.CoreGood.ofRaw (hg_chk.sub shape.sortSubset) (fun _ _ => trivial)) hcoreStage.2
     have hlveq : Core.LvEq p₀.resSort ind_lvl :=
       hsame bsT p₀.resSort (by rw [← hnP, ← hnIdx]; exact hstT)
     -- the loop at the stage
@@ -549,7 +550,7 @@ theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTa
           (Ix.Kernel.projTableName p₀.cvT.name) = none
         rw [Decl.find?_cons_ne (by rw [hcvT]; exact hnt _)]
         exact hfnTbl) i)
-      hcore.1.store hcore.1 hcore.2
+      hcoreStage.1.store hcoreStage.1 hcoreStage.2
       (hraw_at ⟨ConstantInfo.indInfo cvS caps₁ :: env.consts⟩).1
       (hraw_at ⟨ConstantInfo.indInfo cvS caps₁ :: env.consts⟩).2 shape.ctorSubset
       (hg_chk.sub shape.ctorSubset) (hrc_m.toRCRep.mono e_ctor) (hformer.mono e_ctor)
@@ -646,6 +647,81 @@ theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
     (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
+
+/-- Legacy wrapper for `ctorOuts_of_member_raw_lim_core` taking `Decl.PrefixInv`. -/
+theorem ctorOuts_of_member_raw_lim {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
+    {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive} {lim : Option Nat}
+    {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
+    {p₀ : Ix.Kernel.NativeParts .anon}
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
+    (hrec : BlockUnitRecord E₀ B cb ind)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    (hnat : NativeRouteAt calls B) (htele : FormerAtTele t E₀ B cb ind)
+    (hblk : BlockReadings t E₀ B ind blk)
+    (hp₀ : Ix.Kernel.Semantics.nativePartsNoRec? ind.params.toNat blk = some p₀)
+    (hinv : Decl.PrefixInv.{u} E t lim env) (hstored : Decl.UsedRefsStored t env cb)
+    (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
+    (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
+    (hcov : Ingress.CanonicalHashCoverage E calls) (haux : Decl.AuxRootSynced env) :
+    ∃ (ty₀ ty' : Ix.Kernel.Expr .anon) (cvS : ConstantVal .anon)
+      (bsT : List (Ix.Kernel.Expr .anon × Ix.Kernel.BinderMeta))
+      (ctorsA : List (ConstantVal .anon × Nat)) (rawTypes : List (Ix.Kernel.Expr .anon)),
+      (exprReader t (fun x => E.blobs.get? x) cb id
+        (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀ ∧
+      ty₀.looseBVarsBounded 0 = true ∧
+      ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true ∧
+      LoadedReads.canonAnn cb (List.range ind.lvls.toNat)
+        ((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList 0 : Nat) : F) ind.typ ty₀ =
+        some ty' ∧
+      p₀.cvT = ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty₀⟩ ∧
+      cvS = ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ ∧
+      p₀.nP = ind.params.toNat ∧ p₀.nIdx = ind.indices.toNat ∧
+      p₀.ctors.length = ind.ctors.size ∧
+      (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
+        ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
+        ct.lvls.toNat = ind.lvls.toNat ∧
+        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.2 = ct.fields.toNat ∧
+        (exprReader t (fun x => E.blobs.get? x) cb id
+          (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
+        c.1.type.looseBVarsBounded 0 = true ∧
+        c.1.type.allLevelParamsDefined (List.range ct.lvls.toNat) = true ∧
+        LoadedReads.canonAnn cb (List.range ct.lvls.toNat)
+          (((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList (ZMod.val (0 : F)) :
+            Nat) : F) + 1 + ((j : Nat) : F)) ct.typ c.1.type = some cty' ∧
+        ctorsA[j]? = some (⟨c.1.name, c.1.levelParams, cty'⟩, c.2)) ∧
+      Ix.Kernel.Semantics.ConstantValCheckJ Ix.Kernel.Model.rulesJ env p₀.cvT cvS ∧
+      cvS.type.stripPis (p₀.nP + p₀.nIdx) = some (bsT, .sort p₀.resSort) ∧
+      cvS.name = p₀.cvT.name ∧ ctorsA.length = p₀.ctors.length ∧
+      (∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
+        sortss.length = p₀.ctors.length ∧
+        ∀ j < p₀.ctors.length, ∃ c cA sorts, p₀.ctors[j]? = some c ∧ ctorsA[j]? = some cA ∧
+          sortss[j]? = some sorts ∧
+          Decl.NativeCtorOut ⟨.indInfo cvS (Ix.Kernel.nativeCapsAt
+              (p₀.toInductiveShape.withSort p₀.resSort) isRec) :: env.consts⟩
+            p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx p₀.resSort cvS.type
+            (rawTypes.getD j default) c cA sorts) ∧
+      (∀ cA ∈ ctorsA, ∀ cbs body, cA.1.type.stripPis (p₀.nP + cA.2) = some (cbs, body) →
+        ∀ i < cA.2,
+          (Ix.Kernel.recFieldKind p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx i
+             (cbs.getD (p₀.nP + i) default).1 = .recursive ∨
+           Ix.Kernel.recFieldKind p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx i
+             (cbs.getD (p₀.nP + i) default).1 = .reflexive) →
+          Ix.Kernel.structUsedLater cA.1.type p₀.nP i = false) ∧
+      ind.ctors.size < 72057594037927936 ∧
+      (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (R' : Ix.Kernel.Expr .anon),
+        ind.ctors[j]? = some ct ∧
+        canonRawAnn cb (List.range ct.lvls.toNat)
+          (((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList (ZMod.val (0 : F)) :
+            Nat) : F) + 1 + ((j : Nat) : F)) ct.typ c.1.type = some R' ∧
+        rawTypes[j]? = some (Core.posOf (List.range ct.lvls.toNat) R')) ∧
+      (∀ j < ind.ctors.size, ∃ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
+        (b : Bytes.Address),
+        ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field 0, .field (j : F)] h ptr h' cs ∧
+        (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧ Core.ixAddr b = B) :=
+  ctorOuts_of_member_raw_lim_core ht hS hst hrec hchk hnat htele hblk hp₀
+    hinv.scopedCoreFacts hinv.etaStable hstored hP hkeys hfresh hfree hcov haux
 
 
 end IxVM.Refinement.Typing

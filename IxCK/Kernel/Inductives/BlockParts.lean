@@ -376,14 +376,26 @@ def blockRecNameSetOk (p : BlockShape md) : Bool :=
   let got := p.recs.map fun rc => rc.cvR.name
   got.length == p.members.length && decide got.Nodup
 
+def leanRecId? : {md : Mode} → md.Id → Option Nat → Option md.Id
+  | .anon, _, _ => none
+  | .meta, _, _ => none
+  | .source, n, idx =>
+    match idx with
+    | none => some (n.str "rec")
+    | some i => some (n.str s!"rec_{i}")
+
 /-- **Lean's name for a recursor of the block constant `T`**: `T` followed by
-the string component `s` (`mk_rec_name`, IC:23-24, `s = "rec"`; the
-auxiliary recursors' `rec_i`, IC:1191-1216).  It exists only where a key is
+the component `rec` or `rec_i` for the one-based auxiliary index `i`
+(`mk_rec_name`, IC:23–24 and IC:1191–1216).  It exists only where a key is
 a Lean name (Source mode); an Ixon key is an address, from which no other
 key can be formed (`none`). -/
-def leanRecKey? : (md : Mode) → Key md → String → Option (Key md)
-  | .source, .id n, s => some (.id (n.str s))
-  | _, _, _ => none
+def leanRecKey? (md : Mode) (key : Key md) (idx : Option Nat) : Option (Key md) :=
+  match key with
+  | .id n =>
+    match leanRecId? n idx with
+    | some r => some (.id r)
+    | none => none
+  | _ => none
 
 /-- **The recursor names Lean declares, where keys are names**: the recursor
 whose major is member `m` is `T_m.rec`, and the auxiliary recursors, in
@@ -398,14 +410,14 @@ def blockRecLeanKeysOk (p : BlockShape md) : Bool :=
   (own.all fun rc =>
     match names[rc.tgt]? with
     | some n =>
-      match leanRecKey? md n "rec" with
+      match leanRecKey? md n none with
       | some want => rc.cvR.name == want
       | none => true
     | none => false) &&
   (aux.zipIdx.all fun (rc, i) =>
     match names.head? with
     | some n0 =>
-      match leanRecKey? md n0 s!"rec_{i + 1}" with
+      match leanRecKey? md n0 (some (i + 1)) with
       | some want => rc.cvR.name == want
       | none => true
     | none => false)

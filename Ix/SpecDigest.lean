@@ -70,6 +70,7 @@ closedness it relies on. Level parameters are positions; a binder's data is its
                | 02 expr N0(#eqs) (N0(#hyps) expr* expr expr)*   ops
                | 03 N0(levels) (00 | 01 expr)                axiom (any type | typed)
                | 04 N0(levels) expr N0(#eqs) eqn*              eqns
+               | 05 N0(arity)                                 wrapper
     eqn       := N0(#vars) expr* N0(#hyps) expr* level expr expr expr
     info      := 00 val | 01 val expr hint | 02 val expr | 03 val caps
                | 04 val N0 N0 | 05 val N0 N0 N0(#rules) rule* | 06 table
@@ -94,8 +95,8 @@ encoded the specifications alone. Version 2 adds this field, each role's
 name, inertness, quotient kind and native rule, and the validation schedule.
 Version 3 drops the binder and let contracts: kernel terms carry no modes.
 Version 4 moves the literal support after the well-founded operations and adds
-the schedule's third boundary, the first literal-support group. -/
-def encodingVersion : Nat := 4
+the schedule's third boundary, the first literal-support group. Version 5 encodes wrapper arities. -/
+def encodingVersion : Nat := 5
 
 /-! ## What the circuit reads off a role's identity -/
 
@@ -292,6 +293,7 @@ def spec : Spec md → EncM Unit
     match type with
     | none => byte 0
     | some t => do byte 1; expr t
+  | .wrapper arity => do byte 5; nat arity
   | .eqns levels type eqs => do
     byte 4
     nat levels

@@ -111,15 +111,15 @@ def revealAll : Ixon.ConstantInfo → Ix.RevealConstantInfo
 /-- The `Reveal` case for constant bytes: the host's reading of every field
 when the host's canonical decoder accepts them (`revealAll`), a rejection when
 it does not. -/
-def differential (label : String) (bytes : ByteArray) : Builder := fun _ => do
+def differential (label : String) (bytes : ByteArray) : Builder := fun form => do
   let (env, addr) := Exploits.storeRawAt {} bytes
   let env ← bare env
   match Ixon.Canonical.deConstant bytes.size Ixon.loadMaxUnivNodes bytes with
   | .ok c =>
-    Case.ofClaim s!"{label} (the host reads it)" env
+    Case.ofClaim (form := form) s!"{label} (the host reads it)" env
       (.reveal addr (revealAll c.info) none)
   | .error e =>
-    Case.ofClaim s!"{label} (the host refuses it: {e})" env
+    Case.ofClaim (form := form) s!"{label} (the host refuses it: {e})" env
       (.reveal addr (.axio none none none) none) (accept := false)
 
 /-- `differential` with an assertion on whether the host's canonical decoder
@@ -311,7 +311,7 @@ refuses it at `max_lvls`' range check (`u32 comparison`). -/
 def universeVariableCases (_ : Unit) : Array Builder :=
   let values := (boundaries 2).filter (· < 2 ^ 64 - 1)
   values.toArray.flatMap fun v =>
-    #[(v + 1, true), (v, false)].map fun (lvls, wellFormed) _ => do
+    #[(v + 1, true), (v, false)].map fun (lvls, wellFormed) form => do
       let ctx ← Ix.ClaimContext.ofDefaultTable
       let c : Ixon.Constant :=
         ⟨.axio ⟨false, lvls.toUInt64, .sort 0⟩, #[], #[], #[.var v.toUInt64], #[]⟩
@@ -320,7 +320,7 @@ def universeVariableCases (_ : Unit) : Array Builder :=
         | throw "the axiom has no tree"
       let trees := ({} : Std.HashMap Address Ix.AssumptionTree).insert axioms.root axioms
       let admitted := lvls < Ixon.maxLevelCount
-      Case.ofClaim s!"TagN f=2 universe variable {v} under {lvls} parameters" (← bare env)
+      Case.ofClaim (form := form) s!"TagN f=2 universe variable {v} under {lvls} parameters" (← bare env)
         (.check { ctx with axioms := some axioms.root } addr none) trees
         (accept := wellFormed && admitted)
         (rejectsWith := if admitted then none else some "u32 comparison")
@@ -346,7 +346,7 @@ def levelCountParityCases (_ : Unit) : Array Builder := Id.run do
       ("a block member",
         ⟨.muts #[.defn ⟨.defn, .safe, {}, lvls.toUInt64, .sort 0, .sort 0⟩], #[], #[], #[.zero], #[]⟩)]
     for (what, c) in records do
-      out := out.push fun _ => do
+      out := out.push fun form => do
         let bytes := Ixon.ser c
         let expected := decide (lvls < Ixon.maxLevelCount)
         let codec := (Ixon.runGetExact Ixon.getConstant bytes).toOption.isSome
@@ -358,18 +358,18 @@ def levelCountParityCases (_ : Unit) : Array Builder := Id.run do
           throw s!"level count {lvls} in {what}: the codec reads it: {codec}; Lean's canonical \
             decoder: {lean}, the kernel's admission: {kernel}, Rust: {rust}; expected {expected}"
         let (env, addr) := Exploits.storeRawAt {} bytes
-        Case.ofClaim s!"TagN level count {lvls} in {what}: every reader \
+        Case.ofClaim (form := form) s!"TagN level count {lvls} in {what}: every reader \
           {if expected then "reads" else "refuses"} it" (← bare env)
           (.reveal addr (revealAll c.info) none) (accept := expected)
   return out
 
 /-- The level count by value: a `Reveal` of another count is refused. -/
 def levelCountCases (_ : Unit) : Array Builder :=
-  (boundaries 0).toArray.map fun v _ => do
+  (boundaries 0).toArray.map fun v form => do
     let c : Ixon.Constant := ⟨.axio ⟨true, v.toUInt64, .sort 0⟩, #[], #[], #[.zero], #[]⟩
     let (env, addr) := Exploits.storeAt {} c
     let other := if v == 0 then 1 else v - 1
-    Case.ofClaim s!"TagN f=0 level count {v} is not revealed as {other}" (← bare env)
+    Case.ofClaim (form := form) s!"TagN f=0 level count {v} is not revealed as {other}" (← bare env)
       (.reveal addr (.axio none (some other.toUInt64) none) none) (accept := false)
 
 /-- Boundary sample of invalid codes (first and last invalid code per `(f, width)`):

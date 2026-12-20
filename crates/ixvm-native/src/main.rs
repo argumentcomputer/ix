@@ -5,7 +5,7 @@
 //! (an Ixon `.ixi` invocation, as the prover host receives it) with the interpreter and with
 //! the generated kernel, require identical records, and report both times.
 //!
-//! `ixvm-native bench PACKAGE (--ixe ENV.ixe (--addr HEX64 | --check-env) [--models MODELS.ixm] | --ixi INPUT.ixi) [OPTS]`:
+//! `ixvm-native bench PACKAGE (--ixe ENV.ixe (--addr HEX64 | --check-env) | --ixi INPUT.ixi) [OPTS]`:
 //! execution-only benchmark of the generated native IxVM kernel (no trace
 //! generation, no proving), with `track_depth`, optional `--record-refs`
 //! (matching GPU proving), optional `--verify` parity check against the
@@ -31,7 +31,7 @@ fn median(mut samples: Vec<f64>) -> f64 {
 fn main() -> Result<(), Box<dyn Error>> {
   let cli: Vec<String> = std::env::args().collect();
   let usage = "usage: ixvm-native bind PACKAGE | compare|prove|advice PACKAGE INPUT [RUNS] | \
-     bench PACKAGE (--ixe ENV.ixe (--addr HEX64 | --check-env) [--models MODELS.ixm] | --ixi INPUT.ixi) \
+     bench PACKAGE (--ixe ENV.ixe (--addr HEX64 | --check-env) | --ixi INPUT.ixi) \
      [--assume-binding] [--record-refs] [--warmups W] [--runs N] [--verify] [--no-digest] [--top K]";
   let mode = cli.get(1).ok_or(usage)?.as_str();
   let (package, _) =
@@ -268,11 +268,10 @@ fn bench(
 ) -> Result<(), Box<dyn Error>> {
   use aiur::library::advice::{Advice, AdviceBuilder};
   use ix_common::address::Address;
-  use ixon::witness::{Payload, WitnessRequest};
+  use ixon::witness::{ModelForm, Payload, WitnessRequest};
   use serde_json::json;
 
   let mut ixe: Option<String> = None;
-  let mut models_path: Option<String> = None;
   let mut addr_hex: Option<String> = None;
   let mut check_env = false;
   let mut ixi: Option<String> = None;
@@ -290,11 +289,6 @@ fn bench(
       "--ixe" => {
         i += 1;
         ixe = Some(args.get(i).ok_or("--ixe requires PATH")?.clone());
-      },
-      "--models" => {
-        i += 1;
-        models_path =
-          Some(args.get(i).ok_or("--models requires PATH")?.clone());
       },
       "--addr" => {
         i += 1;
@@ -360,12 +354,12 @@ fn bench(
     let ixe_path = ixe.ok_or(
       "bench requires --ixe PATH (--addr HEX64 | --check-env) or --ixi PATH",
     )?;
-    let mut env = ixon::Env::get_anon_mmap(Path::new(&ixe_path))?;
-    if let Some(mpath) = models_path {
-      let bytes = std::fs::read(&mpath)?;
-      let models = ixon::model_advice::ModelAdvice::decode(&bytes)?;
-      env.models = std::sync::Arc::new(models);
-    }
+    let env = ixon::Env::get_anon_mmap(Path::new(&ixe_path))?;
+    let form = if ixvm::is_ixvm_a_program(&program) {
+      ModelForm::Locators
+    } else {
+      ModelForm::RecordsOnly
+    };
     let witness = if check_env {
       if addr_hex.is_some() {
         return Err("--check-env and --addr are mutually exclusive".into());
@@ -382,6 +376,7 @@ fn bench(
           inert: &inert,
           assume_binding,
         },
+        form,
       )?
     } else {
       let hex = addr_hex
@@ -391,6 +386,7 @@ fn bench(
       ixon::witness::witness(
         &env,
         WitnessRequest::Check { target: &target, assume_binding },
+        form,
       )?
     };
     let scope_constants = witness

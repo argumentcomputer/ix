@@ -107,6 +107,50 @@ theorem native_shape_calls_tele {rc typePtr blockArg index safety result : Sourc
 `ctorStageCoreFacts_of_block` with the former's telescope replaced by a nonzero index count
 (`Decl.coreEnvFacts_consNativeCapsAt_indexed`: an indexed family has no eta or unit-like
 capability, so its declared former need not be a syntactic telescope). -/
+theorem ctorStageCoreFacts_of_block_indexed_core {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
+    {E : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Option Nat}
+    (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (heta : Decl.EtaStable env)
+    (hdec : Ingress.EnvDecoded E) (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    {B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    (hblock : recordOf E B = some cb) (hmuts : cb.info = .muts #[.indc ind])
+    (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
+    (hbounds : ind.params.toNat < 2 ^ 56 ∧ ind.indices.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56)
+    {ty₀ : Ix.Kernel.Expr .anon}
+    (hty : (exprReader t (fun x => E.blobs.get? x) cb id
+      (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀)
+    (hty_lbb : ty₀.looseBVarsBounded 0 = true)
+    (hty_def : ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true)
+    (hctys : ∀ (k : Nat) (ct : Ixon.Constructor), ind.ctors[k]? = some ct →
+      ct.cidx.toNat = k ∧ ∃ cty : Ix.Kernel.Expr .anon,
+        (exprReader t (fun x => E.blobs.get? x) cb id
+          (blockSelf t B #[.indc ind])).read ct.typ = .ok cty ∧
+        cty.looseBVarsBounded 0 = true ∧
+        cty.allLevelParamsDefined (List.range ct.lvls.toNat) = true)
+    (hstored : Decl.UsedRefsStored t env cb)
+    {ty' : Ix.Kernel.Expr .anon}
+    (hcanon : LoadedReads.canonAnn cb (List.range ind.lvls.toNat)
+      ((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList 0 : Nat) : F) ind.typ ty₀ = some ty')
+    (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
+    {p : Ix.Kernel.InductiveShape .anon} {isRec : Bool}
+    (hunit : ind.indices.toNat = 0 → ind.ctors.size = 1 →
+      (∀ ct, ind.ctors[0]? = some ct → ct.fields.toNat = 0) →
+      (Ix.Kernel.nativeCapsAt p isRec).unitlike = true ∧
+        (Ix.Kernel.nativeCapsAt p isRec).unitParams = ind.params.toNat)
+    (hfree : Ix.Kernel.reservedBasisNames.contains (Core.keyOf t (Core.iprjAddr B 0)) = false)
+    (htype : ty'.hasFvar = false ∧ ty'.allLevelParamsDefined (List.range ind.lvls.toNat) = true ∧
+      ty'.constsResolve env = true ∧ ty'.looseBVarsBounded 0 = true)
+    (hidx : p.nIdx ≠ 0) :
+    Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, lim⟩
+      ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
+      (Ix.Kernel.nativeCapsAt p isRec)) :=
+  ⟨Decl.coreEnvFacts_consNativeCapsAt_indexed (c := ⟨E, env, t, lim⟩)
+      (cv := ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩)
+      hcore.1 hfresh
+      (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) htype hidx,
+    ctorStageLoads_of_block_core ht hcore.2 hcore.1.tableWf heta hdec hP hkeys hblock hmuts hproj
+      hbounds hty hty_lbb hty_def hctys hstored hcanon hfresh hunit hfree⟩
+
 theorem ctorStageCoreFacts_of_block_indexed {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     {E : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Option Nat}
     (hinv : Decl.PrefixInv E t lim env)
@@ -143,12 +187,8 @@ theorem ctorStageCoreFacts_of_block_indexed {t : Ix.Kernel.RoleTable} (ht : t.ch
     Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, lim⟩
       ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩
       (Ix.Kernel.nativeCapsAt p isRec)) :=
-  ⟨Decl.coreEnvFacts_consNativeCapsAt_indexed (c := ⟨E, env, t, lim⟩)
-      (cv := ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩)
-      hinv.scopedCoreFacts.1 hfresh
-      (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) htype hidx,
-    ctorStageLoads_of_block ht hinv hdec hP hkeys hblock hmuts hproj hbounds hty hty_lbb hty_def
-      hctys hstored hcanon hfresh hunit hfree⟩
+  ctorStageCoreFacts_of_block_indexed_core ht hinv.scopedCoreFacts hinv.etaStable hdec hP hkeys
+    hblock hmuts hproj hbounds hty hty_lbb hty_def hctys hstored hcanon hfresh hunit hfree htype hidx
 
 /-! ## Both stages on one reading -/
 
@@ -187,9 +227,9 @@ stage, so `s` is the sort at which the constructor loop compares the fields. The
 constant has the traced binders of the stored former's type and `s` is its traced sort; the
 stored former and the stored constructors are the canonical annotations of the record's
 readings (module docstring). -/
-theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
-    {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive} {lim : Option Nat}
-    {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
+theorem aliasOuts_of_member_traced_core {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ E : Ixon.Env} {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {lim : Option Nat} {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
     {p₀ : Ix.Kernel.NativeParts .anon}
     (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
     (hrec : BlockUnitRecord E₀ B cb ind)
@@ -198,7 +238,9 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     (hp₀ : Ix.Kernel.Model.nativePartsAt? ind.params.toNat ind.indices.toNat blk = some p₀)
     (hnIdx : p₀.nIdx = ind.indices.toNat)
     (hindex : ind.indices.toNat ≠ 0 ∨ FormerAtAlias t E₀ B cb ind)
-    (hinv : Decl.PrefixInv.{u} E t lim env) (hstored : Decl.UsedRefsStored t env cb)
+    (hcoreP : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
+    (heta : Decl.EtaStable env)
+    (hstored : Decl.UsedRefsStored t env cb)
     (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
     (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
     (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
@@ -257,10 +299,19 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
           (((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList (ZMod.val (0 : F)) :
             Nat) : F) + 1 + ((j : Nat) : F)) ct.typ c.1.type = some cty' ∧
         ctorsA[j]? = some (⟨c.1.name, c.1.levelParams, cty'⟩, c.2)) ∧
-      BlockRawRetHead t E B ind cb := by
+      BlockRawRetHead t E B ind cb ∧
+      ((∃ bs, cvS.type.stripPis (p₀.nP + p₀.nIdx) = some (bs, .sort s)) →
+        ∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
+          sortss.length = p₀.ctors.length ∧
+          ∀ j < p₀.ctors.length, ∃ c cA sorts, p₀.ctors[j]? = some c ∧ ctorsA[j]? = some cA ∧
+            sortss[j]? = some sorts ∧
+            Decl.NativeCtorOut ⟨.indInfo cvS (Ix.Kernel.Model.nativeBlockCapsAt
+                (p₀.toInductiveShape.withSort s) isRec) :: env.consts⟩
+              p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx s cvS.type
+              (rawTypes.getD j default) c cA sorts) := by
   have hconv : FormerTeleConv := formerTeleConv_of_program
   have hbound : Bounded calls := (hst.good env none).2
-  have htwf : t.wf = true := hinv.tableWf
+  have htwf : t.wf = true := hcoreP.1.tableWf
   have hgood : Core.Good ⟨E, env, t, lim⟩ calls := hst.good env lim
   obtain ⟨ty₀, caps, cs, rfl, hty, hlen, hcs⟩ := blockReads_shape_lim ht hbound hS hrec hchk hblk
   obtain ⟨hlbb, hdef, hfv⟩ := former_scope_lim hbound hS hrec hchk hty
@@ -360,8 +411,8 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     LoadedReads.annotation_canon_exact ht hlvls (LoadedReads.blockSelf_key t B #[.indc ind])
       hagree rty built planned trace htyE hlbb hdef
   -- the former, checked at the prefix
-  obtain ⟨ty', hcT, hann, hcheck, -⟩ := formerChecked_of_member_lim ht hst hinv hblockE hrec.muts
-    hprojE hchk htyE hlbb hdef hfv hstored hfreshT hfreeT
+  obtain ⟨ty', hcT, hann, hcheck, -⟩ := formerChecked_of_member_lim_core ht hst hcoreP hblockE
+    hrec.muts hprojE hchk htyE hlbb hdef hfv hstored hfreshT hfreeT
   have hty'₁ : ty'₁ = ty' := Option.some.inj (hcT₁.symm.trans hcT)
   rw [hty'₁] at htmT
   have hcheckT : Ix.Kernel.Semantics.ConstantValCheckJ Ix.Kernel.Model.rulesJ env p₀.cvT
@@ -461,8 +512,8 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
   have hgS : ∀ cs', (∀ x ∈ cs', x ∈ cs_chk) → Core.CoreGood cP cs' := fun cs' hs =>
     Core.CoreGood.ofRaw (hg_chk.sub hs) (fun _ _ => trivial)
   have hrcP : Core.RCRep t lim m_chk rc := hrc_m.toRCRep
-  have hef := hinv.scopedCoreFacts.1
-  have hlf := hinv.loads
+  have hef := hcoreP.1
+  have hlf := hcoreP.2
   have hPI : ind.params.toNat + ind.indices.toNat < 18446744069414584321 := by omega
   have hn : ind.indices.toNat ≠ 0 := by
     rcases hindex with nonzero | halias
@@ -524,9 +575,9 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
       -- level the result-sort walk reaches
       have e_m2 : Heap.Extends m_chk (m2 ++ [.construct Core.kexprListEnum "Nil" []]) :=
         e_ga.trans (evIs.heap_extends.trans (Heap.Extends.snoc _ _))
-      have hcP : Core.ScopedCoreFacts cP := hinv.scopedCoreFacts
+      have hcP : Core.ScopedCoreFacts cP := hcoreP
       have hdefs : Ix.Kernel.HeadDeltaBeta.DefnLevelsClosed env :=
-        Ix.Kernel.HeadDeltaBeta.DefnLevelsClosed.of_envWF hinv.store.store.wf
+        Ix.Kernel.HeadDeltaBeta.DefnLevelsClosed.of_envWF hcoreP.1.store.wf
       -- the two walks, on the kernel term the stored former's type pointer represents
       obtain ⟨s, ℓ', hsortTr, hℓ', hsℓ'⟩ := Decl.get_result_sort_level_traced hcP
         (ind.params.toNat + ind.indices.toNat) hPI (hrcP.mono e_sb)
@@ -553,7 +604,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
         Decl.tracedTele_allLevelParamsDefined hdefs htype.2.1 htraced hsortTr hstZ
       have checkedT := Decl.constantValCheckJ_of_tm (c := cP)
         (name := Core.keyOf t (Core.iprjAddr B 0)) hlpdZ hfreshT hfreeT.1
-        (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) hinv.store.store
+        (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) hcoreP.1.store
         (hrcP.mono (e_m46.trans e_ws))
         (Decl.typesRep_alloc_nil κP (fun _ => default) m106) hef hlf
         (hgS cs153 (fun x hx => hteleSub x (by rw [hcsT]; simp [hx]))) (hZ.mono e_ws) evSort
@@ -734,26 +785,20 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     show p₀.nIdx ≠ 0
     rw [hnIdx]
     exact hn
-  have houts : ∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
+  have houts_of_caps : ∀ (capsOf : Ix.Kernel.InductiveShape .anon → Bool → Ix.Kernel.IndCaps .anon),
+      (∀ isRec : Bool, Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, lim⟩ cvS
+        (capsOf (p₀.toInductiveShape.withSort s) isRec))) →
+      ∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
       sortss.length = p₀.ctors.length ∧
       ∀ j < p₀.ctors.length, ∃ c cA sorts, p₀.ctors[j]? = some c ∧ ctorsA[j]? = some cA ∧
         sortss[j]? = some sorts ∧
-        Decl.NativeCtorOut ⟨.indInfo cvS (Ix.Kernel.nativeCapsAt
+        Decl.NativeCtorOut ⟨.indInfo cvS (capsOf
             (p₀.toInductiveShape.withSort s) isRec) :: env.consts⟩
           p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx s cvS.type
           (rawTypes.getD j default) c cA sorts := by
-    intro isRec
-    have hunit : ind.indices.toNat = 0 → ind.ctors.size = 1 →
-        (∀ ct, ind.ctors[0]? = some ct → ct.fields.toNat = 0) →
-        (Ix.Kernel.nativeCapsAt (p₀.toInductiveShape.withSort s) isRec).unitlike =
-          true ∧
-        (Ix.Kernel.nativeCapsAt (p₀.toInductiveShape.withSort s) isRec).unitParams =
-          ind.params.toNat := fun h0 => absurd h0 hn
-    have hcore := ctorStageCoreFacts_of_block_indexed (p := p₀.toInductiveShape.withSort s)
-      (isRec := isRec) ht hinv hst.decoded hP hkeys hblockE hrec.muts hprojE
-      ⟨by rw [h256]; exact hp56, by rw [h256]; exact hi56, by rw [h256]; exact hc56⟩
-      htyE hlbb hdef hctysE hstored hcT hfreshT hunit hfreeT.1 htype (hidxS s)
-    let caps₁ := Ix.Kernel.nativeCapsAt (p₀.toInductiveShape.withSort s) isRec
+    intro capsOf hcore_of isRec
+    have hcore := hcore_of isRec
+    let caps₁ := capsOf (p₀.toInductiveShape.withSort s) isRec
     let cS := Decl.ctorStage ⟨E, env, t, lim⟩ cvS caps₁
     have hcload := hcload_gen cS.κ (hused caps₁) (by rw [hb_eq]; exact hrecur caps₁)
     -- the former's type at the stage
@@ -854,6 +899,37 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
       (hg_chk.sub shape.ctorSubset) (hrc_m.toRCRep.mono e_ctor) (hformer.mono e_ctor)
       hbRepCtor hlvRep ctorRun
     exact ⟨sortss, hlen_s, hout⟩
+  have houts : ∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
+      sortss.length = p₀.ctors.length ∧
+      ∀ j < p₀.ctors.length, ∃ c cA sorts, p₀.ctors[j]? = some c ∧ ctorsA[j]? = some cA ∧
+        sortss[j]? = some sorts ∧
+        Decl.NativeCtorOut ⟨.indInfo cvS (Ix.Kernel.nativeCapsAt
+            (p₀.toInductiveShape.withSort s) isRec) :: env.consts⟩
+          p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx s cvS.type
+          (rawTypes.getD j default) c cA sorts :=
+    houts_of_caps Ix.Kernel.nativeCapsAt fun isRec =>
+      ctorStageCoreFacts_of_block_indexed_core (p := p₀.toInductiveShape.withSort s)
+        (isRec := isRec) ht hcoreP heta hst.decoded hP hkeys hblockE hrec.muts hprojE
+        ⟨by rw [h256]; exact hp56, by rw [h256]; exact hi56, by rw [h256]; exact hc56⟩
+        htyE hlbb hdef hctysE hstored hcT hfreshT (fun h0 => absurd h0 hn) hfreeT.1 htype (hidxS s)
+  have houts_block : (∃ bs, cvS.type.stripPis (p₀.nP + p₀.nIdx) = some (bs, .sort s)) →
+      ∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
+        sortss.length = p₀.ctors.length ∧
+        ∀ j < p₀.ctors.length, ∃ c cA sorts, p₀.ctors[j]? = some c ∧ ctorsA[j]? = some cA ∧
+          sortss[j]? = some sorts ∧
+          Decl.NativeCtorOut ⟨.indInfo cvS (Ix.Kernel.Model.nativeBlockCapsAt
+              (p₀.toInductiveShape.withSort s) isRec) :: env.consts⟩
+            p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx s cvS.type
+            (rawTypes.getD j default) c cA sorts := by
+    rintro ⟨bs, hstS⟩
+    refine houts_of_caps Ix.Kernel.Model.nativeBlockCapsAt fun isRec => ?_
+    refine ⟨Decl.coreEnvFacts_consNativeBlockCapsAt (c := ⟨E, env, t, lim⟩) (cv := cvS)
+        (p := p₀.toInductiveShape.withSort s) (isRec := isRec) hcoreP.1 hfreshT
+        (Decl.isProjFnShape_of_isBaseKey (Decl.isBaseKey_keyOf t _)) htype hstS,
+      ctorStageLoads_of_block_core ht hcoreP.2 hcoreP.1.tableWf heta hst.decoded hP hkeys hblockE
+        hrec.muts hprojE
+        ⟨by rw [h256]; exact hp56, by rw [h256]; exact hi56, by rw [h256]; exact hc56⟩
+        htyE hlbb hdef hctysE hstored hcT hfreshT (fun h0 => absurd h0 hn) hfreeT.1⟩
   -- the former stage's outputs, at the recogniser's counts
   have hparam' : p₀.ctors ≠ [] → ∀ tfvs r₁,
       Ix.Kernel.openPisAtFvars p₀.nP cvS.type 0 = some (tfvs, r₁) →
@@ -1005,7 +1081,8 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
   refine ⟨cvS, cvTa, s, ctorsA, rawTypes, hcheckT, hAT', hTname.symm, htyT.name_eq,
     htyT.levelParams_eq, hcloadT.1, hparam', houts, hguardAt, hzeroChoice, hn, ?_, htracedB',
     htracedS', ⟨ty₀, ty', hty, hlbb, hdef, hcT, hcvT, rfl, hnP, hlenP,
-      by rw [h256]; exact hp56, by rw [h256]; exact hi56, by rw [h256]; exact hc56⟩, hperN, hRawRet⟩
+      by rw [h256]; exact hp56, by rw [h256]; exact hi56, by rw [h256]; exact hc56⟩, hperN, hRawRet,
+    houts_block⟩
   -- the later-use condition, from the loop's positivity scans
   intro cA hcA cbs body hstrip i hi hkind
   obtain ⟨j, hjA⟩ := List.mem_iff_getElem?.mp hcA
@@ -1066,6 +1143,84 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
     (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
+
+theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
+    {bAddr B : _root_.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive} {lim : Option Nat}
+    {env : Ix.Kernel.Env .anon} {blk : List (ConstantInfo .anon)}
+    {p₀ : Ix.Kernel.NativeParts .anon}
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
+    (hrec : BlockUnitRecord E₀ B cb ind)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
+    (hnat : NativeRouteAt calls B) (hblk : BlockReadings t E₀ B ind blk)
+    (hp₀ : Ix.Kernel.Model.nativePartsAt? ind.params.toNat ind.indices.toNat blk = some p₀)
+    (hnIdx : p₀.nIdx = ind.indices.toNat)
+    (hindex : ind.indices.toNat ≠ 0 ∨ FormerAtAlias t E₀ B cb ind)
+    (hinv : Decl.PrefixInv.{u} E t lim env) (hstored : Decl.UsedRefsStored t env cb)
+    (hP : HashedBlockProjectionsHeld E) (hkeys : HashKeyed t env)
+    (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
+    (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
+    (hcov : Ingress.CanonicalHashCoverage E calls) (haux : Decl.AuxRootSynced env) :
+    ∃ (cvS cvTa : ConstantVal .anon) (s : Ix.Kernel.Level)
+      (ctorsA : List (ConstantVal .anon × Nat)) (rawTypes : List (Ix.Kernel.Expr .anon)),
+      Ix.Kernel.Semantics.ConstantValCheckJ Ix.Kernel.Model.rulesJ env p₀.cvT cvS ∧
+      AliasTele env p₀.cvT cvS cvTa (p₀.nP + p₀.nIdx) s ∧
+      cvS.name = p₀.cvT.name ∧ cvTa.name = cvS.name ∧ cvTa.levelParams = cvS.levelParams ∧
+      ctorsA.length = p₀.ctors.length ∧
+      (p₀.ctors ≠ [] → ∀ tfvs r₁, Ix.Kernel.openPisAtFvars p₀.nP cvS.type 0 = some (tfvs, r₁) →
+        ∃ r₂, Ix.Kernel.openPisAtFvars p₀.nP cvTa.type 0 = some (tfvs, r₂)) ∧
+      (∀ isRec : Bool, ∃ sortss : List (List Ix.Kernel.Level),
+        sortss.length = p₀.ctors.length ∧
+        ∀ j < p₀.ctors.length, ∃ c cA sorts, p₀.ctors[j]? = some c ∧ ctorsA[j]? = some cA ∧
+          sortss[j]? = some sorts ∧
+          Decl.NativeCtorOut ⟨.indInfo cvS (Ix.Kernel.nativeCapsAt
+              (p₀.toInductiveShape.withSort s) isRec) :: env.consts⟩
+            p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx s cvS.type
+            (rawTypes.getD j default) c cA sorts) ∧
+      AliasGuardAt calls t E env lim B p₀ cvS ctorsA rawTypes s ∧
+      (cvTa = cvS ∨ ∀ cA ∈ ctorsA,
+        Ix.Kernel.Semantics.ctorZeroOk p₀.cvT.name (Ix.Kernel.Level.zeronessOf s) cA.1.type = true) ∧
+      ind.indices.toNat ≠ 0 ∧
+      (∀ cA ∈ ctorsA, ∀ cbs body, cA.1.type.stripPis (p₀.nP + cA.2) = some (cbs, body) →
+        ∀ i < cA.2,
+          (Ix.Kernel.recFieldKind p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx i
+             (cbs.getD (p₀.nP + i) default).1 = .recursive ∨
+           Ix.Kernel.recFieldKind p₀.cvT.name p₀.cvT.levelParams p₀.nP p₀.nIdx i
+             (cbs.getD (p₀.nP + i) default).1 = .reflexive) →
+          Ix.Kernel.structUsedLater cA.1.type p₀.nP i = false) ∧
+      Decl.TracedBinders env (p₀.nP + p₀.nIdx) cvS.type cvTa.type ∧
+      Decl.OpenSortTrace env 0 (p₀.nP + p₀.nIdx) cvS.type s ∧
+      (∃ ty₀ ty' : Ix.Kernel.Expr .anon,
+        (exprReader t (fun x => E₀.blobs.get? x) cb id
+          (blockSelf t B #[.indc ind])).read ind.typ = .ok ty₀ ∧
+        ty₀.looseBVarsBounded 0 = true ∧
+        ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true ∧
+        LoadedReads.canonAnn cb (List.range ind.lvls.toNat)
+          ((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList 0 : Nat) : F) ind.typ
+          ty₀ = some ty' ∧
+        p₀.cvT = ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty₀⟩ ∧
+        cvS = ⟨Core.keyOf t (Core.iprjAddr B 0), List.range ind.lvls.toNat, ty'⟩ ∧
+        p₀.nP = ind.params.toNat ∧ p₀.ctors.length = ind.ctors.size ∧
+        ind.params.toNat < 2 ^ 56 ∧ ind.indices.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56) ∧
+      (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
+        ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
+        ct.lvls.toNat = ind.lvls.toNat ∧
+        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.2 = ct.fields.toNat ∧
+        (exprReader t (fun x => E₀.blobs.get? x) cb id
+          (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
+        c.1.type.looseBVarsBounded 0 = true ∧
+        c.1.type.allLevelParamsDefined (List.range ct.lvls.toNat) = true ∧
+        LoadedReads.canonAnn cb (List.range ct.lvls.toNat)
+          (((Ingress.mutsRootOffset (#[.indc ind] : Array Ixon.MutConst).toList (ZMod.val (0 : F)) :
+            Nat) : F) + 1 + ((j : Nat) : F)) ct.typ c.1.type = some cty' ∧
+        ctorsA[j]? = some (⟨c.1.name, c.1.levelParams, cty'⟩, c.2)) ∧
+      BlockRawRetHead t E B ind cb := by
+  obtain ⟨cvS, cvTa, s, ctorsA, rawTypes, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13,
+    h14, h15, h16, h17, -⟩ :=
+    aliasOuts_of_member_traced_core ht hS hst hrec hchk hnat hblk hp₀ hnIdx hindex
+      hinv.scopedCoreFacts hinv.etaStable hstored hP hkeys hfresh hfree hcov haux
+  exact ⟨cvS, cvTa, s, ctorsA, rawTypes, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13,
+    h14, h15, h16, h17⟩
 
 
 /-- **The former stage and the constructor stage of a native block at a former declared at a

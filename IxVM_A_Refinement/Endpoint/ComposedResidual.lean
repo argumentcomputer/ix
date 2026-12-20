@@ -39,7 +39,7 @@ of two observed derivations. For every pair of bounded source derivations `Compo
 `composed_skeleton_over_familyW`: the binding half and the typing half at one internal part
 `OverWFam L` (the boundary facts and the fold's clause `FoldClauseWith L` at every record store,
 with one registry, and one stored family map, `StoredFamilies`), joined by `binding_discharge`.
-The binding half is the fold over the 77 groups in its family form (`binding_skeleton_overW`):
+The binding half is the fold over the 80 groups in its family form (`binding_skeleton_overW`):
 its invariant carries, beside the boundary invariant, the records the run checked stored
 (`WalkedStored`) and the family map; a group's closure installs its modeled blocks with their
 family records. The typing half is the fold over the family graph
@@ -83,7 +83,7 @@ Proved inside, with no hypothesis left:
   (`innerStepsChecked_of_kinds`, at the graph producer's choices): each proved kind is
   stated once for every checked unit;
 * on the binding side, everything `binding_skeleton_overW` proves from its named hypotheses: the
-  fold over the 77 groups with the walked records stored and the stored family map, the step of
+  fold over the 80 groups with the walked records stored and the stored family map, the step of
   a group from its parts (at a group with no role unit the map and the walked records pass by
   store congruence), the raise past a group, the table's well-formedness from the claim's
   admission, and the witness with its stored families on every group;
@@ -176,7 +176,7 @@ theorem innerUnitSteps_of_innerChecked (innerChecked : InnerCheckedRow)
 of the fold's clause and `Run` the binding claim layer's run predicate, by the run's calls. The
 first eight hypotheses are the binding half's, those of `binding_skeleton_over` for every
 bounded run: the claim export with the observed run record; the invariant at the six basis
-groups; the admission of each group and its reading clause; and at each group from 6 to 76 of
+groups; the admission of each group and its reading clause; and at each group from 6 to 79 of
 a run the closure, the stored shapes where the group has no role unit, the role unit of an
 operation and the role unit of a standard axiom. The other eleven are the typing half's, those
 of `familySteps_of_parts`: the run's family graph; the step of every record a family check

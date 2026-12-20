@@ -33,7 +33,7 @@ private def runPlan (s : Setup) (cx : Ctx md) (ev : Evidences md)
   let src : LoopSource (State md) md := {
     view := s.view, init := pure {}, commit := fun st _ rd => st.commit rd,
     read := fun st a => match s.store[a]? with
-      | some c => readRecord cx st a c
+      | some c => readRecordBare cx st a c
       | none => .error (.malformed "record is missing"),
     tier := some fun _ a => tiers[a]? }
   let seen ← IO.mkRef produced

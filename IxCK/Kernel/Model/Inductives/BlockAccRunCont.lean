@@ -257,7 +257,9 @@ theorem blockAccTuple_of_run {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : E
     {p : BlockParts md} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))}
     {nodes : (Ix.Kernel.NestState md)}
-    (hrun : Ix.Kernel.checkBlockPositivity (m := CheckM md) O.ops env env.find? p cvTas ctorsAs
+    {eqLvl : Level → Level → CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hrun : Ix.Kernel.checkBlockPositivityAt (m := CheckM md) eqLvl rootFuel O.ops env env.find? p cvTas ctorsAs
       = .ok (kinds, nfs, nodes))
     (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
     (hnP : p.nP = d.nP) (hnIdxs : p.nIdxs = d.nIdxs) (hk : d.k = d.memberNames.length)
@@ -274,7 +276,7 @@ theorem blockAccTuple_of_run {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : E
       FieldsOkB (d.w ψ) (d.toLfp.frame ψ ρp X) (d.absF ψ c j)) :
     ∃ A, (d.toLfp.w ψ ≠ 0 → A ∈ˢ (univ (d.toLfp.w ψ) : V)) ∧ d.toLfp.FitAcc ψ ρp A := by
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM (O := O) mp.base2.wf hrun
+    checkBlockPositivityAt_derivM (O := O) mp.base2.wf heq hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hcore.1 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by
@@ -333,7 +335,9 @@ theorem blockAccO {μ : Ix.Kernel.CheckMode} {O : RulesOps md}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × (Ix.Kernel.NestState md)}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mp.base2 d lps cvTas p₁ isRec)
-    (hrun : Ix.Kernel.checkBlockPositivity (m := CheckM md) O.ops env env.find?
+    {eqLvl : Level → Level → CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hrun : Ix.Kernel.checkBlockPositivityAt (m := CheckM md) eqLvl rootFuel O.ops env env.find?
       p cvTas ctorsAs = .ok posKs)
     (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps) (hnP : p.nP = d.nP)
     (hnIdxs : p.nIdxs = d.nIdxs) (hresS : p.resSort = d.resSort)
@@ -352,7 +356,7 @@ theorem blockAccO {μ : Ix.Kernel.CheckMode} {O : RulesOps md}
     ∃ A, (d.toLfp.w ψ ≠ 0 → A ∈ˢ (univ (d.toLfp.w ψ) : V)) ∧ d.toLfp.FitAcc ψ ρp A := by
   obtain ⟨mk, hbk, hcovk⟩ := hcov
   have hcore' : BlockHoleCtxFacts mk.base2 d lps cvTas p₁ isRec := by rw [hbk]; exact hcore
-  exact blockAccTuple_of_run (O := O) mk hN hcore' hrun hnames hlps hnP hnIdxs hk hinst hlenCA hctorsAs
+  exact blockAccTuple_of_run (O := O) mk hN hcore' heq hrun hnames hlps hnP hnIdxs hk hinst hlenCA hctorsAs
     hclosed hnfs ψ ρp hs (fun fvsP => ⟨contCover_of hcovk (fun _ => rfl),
       nestCtx_sort_eval hresS fvsP env.find? ψ⟩) hG
 
@@ -381,7 +385,8 @@ theorem blockAcc_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedChecks = tr
       FieldsOkB (d.w ψ) (d.toLfp.frame ψ ρp X) (d.absF ψ c j)) :
     ∃ A, (d.toLfp.w ψ ≠ 0 → A ∈ˢ (univ (d.toLfp.w ψ) : V)) ∧ d.toLfp.FitAcc ψ ρp A := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact blockAccO (O := runOps F) mp hN hcore hrun hnames hlps hnP hnIdxs hresS hk hinst hlenCA
+  exact blockAccO (O := runOps F) mp hN hcore Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hrun) hnames hlps hnP hnIdxs hresS hk hinst hlenCA
     hctorsAs hclosed hnfs hcov ψ ρp hs hG
 
 end Ix.Kernel.Model

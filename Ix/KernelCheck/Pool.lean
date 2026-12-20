@@ -7,12 +7,12 @@ public import Ix.KernelCheck.Step
 /-! # The environment check on a pool of workers (untrusted harness)
 
 `kernel-check-ixe --jobs <n>`: the per-record check split into the fold's two
-phases (`Ix.Kernel.Cached.checkDecls`), with the second on `n` workers, as
+phases (`Ix.Kernel.Cached.checkDeclsStored`), with the second on `n` workers, as
 upstream con-leche's driver runs it (`Main.lean`, `checkPool`).
 
 1. **Phase A** is the check loop (`CheckIxeStep.checkLoopWith`) with an
    install-only step (`Installer.stepRecord`): every record is read and its
-   declarations installed in order (`Cached.annotDeclStep`), recording their
+   declarations installed in order (`Cached.annotDeclStepU`), recording their
    value checks (`Cached.PendingCheck`) with the record they belong to. A
    record whose reading or install fails, or that depends on one, is left
    out, and an install failure is rolled back as `Checker.step` rolls back.
@@ -34,7 +34,7 @@ A row's `readMicros` is phase A's reading; its `micros` is the record's
 install in phase A plus its recorded checks in phase B, summed over the
 workers that ran them (0 for a blocked, skipped or unread record, as in the
 per-record check). A recursor record read with its inductive block shares
-the block's. Not a certified verdict: `Ix.Kernel.Admission.checkBytes`
+the block's. Not a certified verdict: `Ix.Kernel.Admission.checkUniformWith`
 is. -/
 
 namespace Benchmarks.Kernel.CheckIxePool
@@ -77,40 +77,31 @@ cannot collapse the `match md` back into a mode-polymorphic call before
 specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
 @[noinline] def runAnnotStepAnon (allowUserAxioms : Bool) (ev : Ix.Kernel.Evidences .anon)
     (p : Nat × Ix.Kernel.FEnv .anon × Array (Ix.Kernel.Cached.PendingCheck .anon))
-    (d : Ix.Kernel.Declaration .anon) (cs : Ix.Kernel.Cached.CState .anon) :
+    (d : Ix.Kernel.Frontend.WithStored .anon) (cs : Ix.Kernel.Cached.CState .anon) :
     Except (Ix.Kernel.CheckError .anon × Nat)
       ((Nat × Ix.Kernel.FEnv .anon × Array (Ix.Kernel.Cached.PendingCheck .anon)) ×
         Ix.Kernel.Cached.CState .anon) :=
-  if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .anon) ev p d cs
-  else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .anon) ev p d cs
+  Ix.Kernel.Cached.annotDeclStepU .verified (md := .anon) (axiomPolicy allowUserAxioms) ev p d cs
 
 @[noinline] def runAnnotStepMeta (allowUserAxioms : Bool) (ev : Ix.Kernel.Evidences .meta)
     (p : Nat × Ix.Kernel.FEnv .meta × Array (Ix.Kernel.Cached.PendingCheck .meta))
-    (d : Ix.Kernel.Declaration .meta) (cs : Ix.Kernel.Cached.CState .meta) :
+    (d : Ix.Kernel.Frontend.WithStored .meta) (cs : Ix.Kernel.Cached.CState .meta) :
     Except (Ix.Kernel.CheckError .meta × Nat)
       ((Nat × Ix.Kernel.FEnv .meta × Array (Ix.Kernel.Cached.PendingCheck .meta)) ×
         Ix.Kernel.Cached.CState .meta) :=
-  if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .meta) ev p d cs
-  else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .meta) ev p d cs
+  Ix.Kernel.Cached.annotDeclStepU .verified (md := .meta) (axiomPolicy allowUserAxioms) ev p d cs
 
 @[noinline] def runAnnotStepSource (allowUserAxioms : Bool) (ev : Ix.Kernel.Evidences .source)
     (p : Nat × Ix.Kernel.FEnv .source × Array (Ix.Kernel.Cached.PendingCheck .source))
-    (d : Ix.Kernel.Declaration .source) (cs : Ix.Kernel.Cached.CState .source) :
+    (d : Ix.Kernel.Frontend.WithStored .source) (cs : Ix.Kernel.Cached.CState .source) :
     Except (Ix.Kernel.CheckError .source × Nat)
       ((Nat × Ix.Kernel.FEnv .source × Array (Ix.Kernel.Cached.PendingCheck .source)) ×
         Ix.Kernel.Cached.CState .source) :=
-  if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .source) ev p d cs
-  else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .source) ev p d cs
+  Ix.Kernel.Cached.annotDeclStepU .verified (md := .source) (axiomPolicy allowUserAxioms) ev p d cs
 
 @[inline] def runAnnotStep : {md : Ix.Kernel.Mode} → Bool → Ix.Kernel.Evidences md →
     (Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md)) →
-    Ix.Kernel.Declaration md → Ix.Kernel.Cached.CState md →
+    Ix.Kernel.Frontend.WithStored md → Ix.Kernel.Cached.CState md →
     Except (Ix.Kernel.CheckError md × Nat)
       ((Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md)) ×
         Ix.Kernel.Cached.CState md)
@@ -128,7 +119,7 @@ def installDecls (ev : Ix.Kernel.Evidences md) (pendOffset : Nat) (recordDecls :
     (allowUserAxioms : Bool := false) :
     Nat → Ix.Kernel.FEnv md → Array (Ix.Kernel.Cached.PendingCheck md) →
       Array (InstalledDecl md) → Ix.Kernel.Cached.CState md →
-      List (Ix.Kernel.Declaration md) →
+      List (Ix.Kernel.Frontend.WithStored md) →
       Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md) ×
         Array (InstalledDecl md) × Ix.Kernel.Cached.CState md ×
         Option (Ix.Kernel.CheckError md)
@@ -160,7 +151,9 @@ def Installer.stepRecord (ev : Ix.Kernel.Evidences md) (recordDecls : Bool := tr
   -- across its step (its rollback), so a step pushing onto the global
   -- accumulator would copy all of it once per declaration
   let (pos, fe, recorded, decls, cs, err) :=
-    installDecls ev pend.size recordDecls allowUserAxioms pos fe #[] #[] cs rd.decls.toList
+    match recordEntries rd with
+    | .ok entries => installDecls ev pend.size recordDecls allowUserAxioms pos fe #[] #[] cs entries
+    | .error e => (pos + 1, fe, #[], #[], cs.reset, some e)
   let owners := Id.run do
     let mut o := owners
     for _ in [0:recorded.size] do o := o.push address

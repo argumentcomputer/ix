@@ -154,7 +154,7 @@ theorem read_role_evidence_parse :
     ∀ (n : Nat), n < 256 →
     ∀ (nxt : Nat) {bs : List UInt8} {x_s r : SourceValue F} {h h' : Heap F}
       {calls : List (Call F)},
-      nxt ≤ 108 → Ingress.Stream h bs x_s →
+      nxt ≤ 111 → Ingress.Stream h bs x_s →
       ObsFn W "KernelRoles::read_role_evidence" [x_s, .field (n : F), .field (nxt : F)] h r h'
         calls →
       Heap.Extends h h' ∧
@@ -165,7 +165,7 @@ theorem read_role_evidence_parse :
         bs = le.flatMap (fun p => Ix.Kernel.RoleTable.encEntry (p.1, p.2.toArray)) ++ rest ∧
         Ingress.Stream h' rest restPtr ∧
         le.Pairwise (fun p q => p.1.idx < q.1.idx) ∧
-        nxt ≤ nxt' ∧ nxt' ≤ 108 ∧ (∀ p ∈ le, nxt ≤ p.1.idx ∧ p.1.idx < nxt') ∧
+        nxt ≤ nxt' ∧ nxt' ≤ 111 ∧ (∀ p ∈ le, nxt ≤ p.1.idx ∧ p.1.idx < nxt') ∧
         (∀ p ∈ le, p.2.length < 256 ∧ ∀ e ∈ p.2, Ix.Kernel.RoleTable.Evidence.wide e = true) ∧
         RoleMapEntries roleEvMapEnum h' ents evMap ∧ EvidenceEntriesOf h' le ents := by
   intro n
@@ -209,9 +209,9 @@ theorem read_role_evidence_parse :
         obtain ⟨rfl, rfl⟩ := Lib.u8_to_field_spec ev255
         obtain ⟨rfl, rfl, -⟩ := Obs.«KernelRoleSpec::role_count».obs ev309
         have hrb256 : rb.toNat < 256 := UInt8.toNat_lt rb
-        obtain ⟨h108, -, rfl⟩ := lt_fields_nat (a := rb.toNat) (b := 108) (by omega) (by decide)
+        obtain ⟨h108, -, rfl⟩ := lt_fields_nat (a := rb.toNat) (b := 111) (by omega) (by decide)
           (by rw [Nat.cast_ofNat]; exact ev288)
-        have hrb108 : rb.toNat < 108 := h108 heqA
+        have hrb108 : rb.toNat < 111 := h108 heqA
         obtain ⟨-, hgeN, rfl⟩ := lt_fields_nat (a := rb.toNat) (b := nxtL) (by omega) (by omega)
           ev341
         have hge : nxtL ≤ rb.toNat := Nat.le_of_not_lt (hgeN heqB)

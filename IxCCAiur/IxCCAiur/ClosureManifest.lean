@@ -1,5 +1,13 @@
+import IxCCAiur.IxVM.ReceiptConsumers
+import IxCCAiur.IxVM.RecursorIndex
+import IxCCAiur.IxVM.RoleAgreement
+import IxCCAiur.IxVM.ParamsChannels
+import IxCCAiur.IxVM.ShardManifest
+import IxCCAiur.IxVM.LevelReading
+import IxCCAiur.IxVM.ApplicationReading
 import IxCK.Kernel.Audit.ClosureManifest
 import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.CollectorKeys
 import IxCCAiur.IxVM.ConsistencyCorollary
 import IxCCAiur.IxVMCertChain
 import IxCCAiur.CertifiedBuild
@@ -8,11 +16,13 @@ import IxCCAiur.Translate.PureVerifyBridge
 import IxCCAiur.GeneralDriverSound
 import IxCCAiur.IxVM.CompiledDriverBridge
 
-/-! # The definitional closure of compiled IxVM-C, pinned (55 roots)
+/-! # The definitional closure of compiled IxVM-C, pinned (91 roots)
 
-Pins the kernel-level definitional closure of all 55 public compiled IxVM-C subjects, headline
+Pins the kernel-level definitional closure of all 60 public compiled IxVM-C subjects, headline
 soundness variants, sharded/partition-glued theorems, run-hashed `no-False` corollaries, certified
 build gates, driver-certified probabilistic theorems, and `CD3RootAgreement` front bridges:
+* installed annotation wrappers in an accepted binding (`verifyBindingStore_wrappers`),
+* the collector and the three prepared claims preserve the empty key override table,
 * `IxCCAiur.IxVM.verify` (the single-source pure Lean IxVM verifier),
 * `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion` (the public kernel-admissibility conclusion),
 * `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound`, `_of_rowCap`, `_of_minFuel55`,
@@ -50,11 +60,42 @@ update `pinnedDigest` below with the reported SHA-256 digest and commit both. -/
 
 namespace IxCC.AiurBackend.ClosureManifest
 
-/-- All 55 public IxVM-C subjects, headline soundness variants, sharded/partition-glued theorems,
+/-- Public IxVM-C subjects, headline soundness variants, sharded/partition-glued theorems,
 driver-certified probabilistic capstones, and `CD3RootAgreement` bridges whose definitional closure
 is pinned. -/
 def roots : Array Lean.Name := #[
+  ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.receipt,
+  ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.canonicalTheorem,
+  ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.canonicalMemberTheorem,
+  ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.theoremAt,
+  ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.bindingWrappers,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.theoremAt,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.canonicalTheorem,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.canonicalMemberTheorem,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.bindingWrappers,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.bindingAt,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.noFalse,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.noFalseEnv,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.noFalseMember,
+  ``IxCC.AiurBackend.IxVMCertChain.CompiledReceipt.noFalseMemberEnv,
+  ``IxCCAiur.IxVM.verify_advice_irrelevant,
+  ``IxCCAiur.IxVM.ParamsChannels.readParams_channels,
+  ``IxCCAiur.IxVM.ParamsChannels.readParamsStream_channels,
+  ``IxCCAiur.IxVM.RecursorIndex.authenticated,
+  ``IxCCAiur.IxVM.RecursorIndex.load_authenticated,
+  ``IxCCAiur.IxVM.RoleAgreement.keyEq_of_bytes,
+  ``IxCCAiur.IxVM.LevelReading.resolve,
+  ``IxCCAiur.IxVM.ApplicationReading.Reads.exact,
+  ``IxCCAiur.IxVM.ProjectionIndex.referenceIndex_lt,
+  ``IxCCAiur.IxVM.ProjectionIndex.serWProjConstant7_inj,
+  ``IxCCAiur.IxVM.ShardCoherence.checkAssumed_iff,
+  ``IxCCAiur.IxVM.ShardCoherence.check_sound,
+  ``IxCCAiur.IxVM.ShardCoherence.verifyFrames_sound,
+  ``IxCCAiur.IxVM.ShardCoherence.verifyManifest_sound,
+  ``IxCC.AiurBackend.ParamsEntry.read_params_sound_N_empty,
+  ``IxCC.AiurBackend.ParamsEntry.read_params_stream_sound_N_empty,
   ``IxCCAiur.IxVM.verify,
+  ``IxCCAiur.IxVM.verifyBindingStore_wrappers,
   ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion,
   ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound,
   ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_rowCap,
@@ -108,14 +149,18 @@ def roots : Array Lean.Name := #[
   ``IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p30_hfuel_2p55_ok,
   ``IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok,
   ``IxCC.AiurBackend.BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below,
-  ``IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet]
+  ``IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet,
+  ``IxCCAiur.IxVM.CollectorKeys.annot_refsIn,
+  ``IxCCAiur.IxVM.CollectorKeys.singleton_keys,
+  ``IxCCAiur.IxVM.CollectorKeys.singleton_type_keys,
+  ``IxCCAiur.IxVM.CollectorKeys.singleton_theorem_keys]
 
 /-- The committed text of the manifest, relative to the repository root. -/
 def manifestPath : System.FilePath := "Tests/Fixtures/ixvm-c-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IXVM_C_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/ixvm-c-closure-manifest.txt`. -/
-def pinnedDigest : String := "4fcbfcf731dbd732137ac0b6d6f7ce989408ebec815424ce8e0f1f3b0fbe9038"
+def pinnedDigest : String := "ec99830ec62f3278b1820bfa618c81bb264013474bbbfc225fcce7a8f7492ddd"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

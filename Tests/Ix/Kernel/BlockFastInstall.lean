@@ -17,8 +17,8 @@ repository root, with the kernel's modules on `LEAN_PATH`:
 
     lake -d IxCK env lean --run Tests/Ix/Kernel/BlockFastInstall.lean
 
-The exit code is `0` exactly when the fixture run passes and the first-order copy agrees with
-`checkDeclU` on every block.
+The exit code is `0` exactly when the fixture run passes, exercises acceptance and
+refusal, and the first-order copy agrees with `checkDeclU` on every uniform block.
 -/
 
 open Lean
@@ -140,6 +140,9 @@ def main : IO UInt32 := do
   let accepted := blocks.filter fun l => (l.splitOn " fo=accept ").length > 1
   IO.println s!"first-order copy: {blocks.length} uniform blocks compared ({accepted.length} \
     accepted), {differ.length} differing; fixture main: {rc?.getD "did not finish"}"
+  if accepted.isEmpty || !blocks.any (·.contains " fo=refuse ") then
+    IO.eprintln "The first-order comparison requires both accepted and refused blocks."
+    return 1
   let ok := env?.isSome && differ.isEmpty && rc? == some "0"
   return if ok then 0 else 1
 

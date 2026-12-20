@@ -7,7 +7,7 @@ and Lean's compiler-trust axioms) when `role_of(rc, b)` answers the role: always
 `Assumed`, and under `Mk(tbl, n, Nil)` exactly when the role's group is below `n`. So a walk at
 a limit that asked about `b` (`RefAllowedIn`) leaves `b` an inert axiom only at a limit `n`
 no greater than its role's group (`refAllowed_inert`), and never at the top level of a typing
-run (`refAllowed_not_inert_top`: limit `77` or assumed). -/
+run (`refAllowed_not_inert_top`: limit `80` or assumed). -/
 
 set_option maxHeartbeats 8000000
 set_option maxRecDepth 100000
@@ -190,15 +190,15 @@ theorem refAllowed_inert {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
         exact absurd (he.trans h2) hne67
 
 /-- **At the top level of a typing run no used reference is an inert axiom** (A2): the walk
-at limit `77` or assumed asked about `b`, so `t` binds no inert role to `b`. -/
+at limit `80` or assumed asked about `b`, so `t` binds no inert role to `b`. -/
 theorem refAllowed_not_inert_top {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {bAddr b : _root_.Address} {lim : Option Nat} (hal : RefAllowedIn calls t bAddr lim b)
-    (hlim : lim = some 77 ∨ lim = none) : ¬ IxVM.Consistency.InertAt t b := by
+    (hlim : lim = some 80 ∨ lim = none) : ¬ IxVM.Consistency.InertAt t b := by
   rintro ⟨ro, hin, hof⟩
   obtain ⟨n, rfl, hle⟩ := refAllowed_inert hal hin hof
   rcases hlim with h77 | hnone
   · cases h77
-    have := RoleVal.groupOf_lt_77 ro
+    have := RoleVal.groupOf_lt_80 ro
     omega
   · cases hnone
 

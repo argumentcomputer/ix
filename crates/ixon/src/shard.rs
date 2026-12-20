@@ -889,11 +889,16 @@ fn collect_recursors_by_block(
     FxHashMap::default();
   for entry in source.consts.iter() {
     let Ok(tag) = entry.value().peek_variant() else { continue };
-    if tag != ConstVariantTag::Recr && tag != ConstVariantTag::Muts {
+    if tag == ConstVariantTag::Muts {
+      if entry.value().peek_muts_first_tag().ok() != Some(Some(2)) {
+        continue;
+      }
+    } else if tag != ConstVariantTag::Recr {
       continue;
     }
     let addr = entry.key().clone();
     let Ok(c) = entry.value().get() else { continue };
+    drop(entry);
     match &c.info {
       IxonCI::Recr(r) if !r.is_unsafe => {
         if let Some(block) = recursor_target_block(source, &c, r) {
@@ -932,11 +937,11 @@ pub fn is_safe_inductive_block(c: &crate::constant::Constant) -> bool {
 }
 
 /// Whether `addr` holds a safe inductive block ([`is_safe_inductive_block`])
-/// in `source`'s constants. Only `Muts` records are decoded.
+/// in `source`'s constants. Only inductive `Muts` records are decoded.
 #[cfg(not(target_arch = "riscv64"))]
 pub fn is_safe_inductive_block_at(source: &IxonEnv, addr: &Address) -> bool {
   source.consts.get(addr).is_some_and(|lc| {
-    lc.value().peek_variant() == Ok(ConstVariantTag::Muts)
+    lc.value().peek_muts_first_tag() == Ok(Some(1))
       && lc.value().get().is_ok_and(|c| is_safe_inductive_block(&c))
   })
 }
@@ -954,23 +959,33 @@ impl RecursorIndex {
   /// The index of `source`, built on first use and kept in
   /// `source.recursors` ([`RecursorCache`]) for every later scope
   /// computation on the same environment. A cached index is rebuilt when
-  /// the number of constants has changed since it was built.
+  /// the constant table has changed since it was built.
   pub fn of(source: &IxonEnv) -> std::sync::Arc<Self> {
-    let n = source.consts.len();
+    let key = (source.consts.len(), source.consts_rev());
+    {
+      let slot =
+        source.recursors.0.lock().unwrap_or_else(|poison| poison.into_inner());
+      if let Some((len, rev, index)) = slot.as_ref()
+        && (*len, *rev) == key
+      {
+        return index.clone();
+      }
+    }
+    // Build outside the mutex so concurrent lookups do not block on the scan.
+    let built = std::sync::Arc::new(Self::new(source));
     let mut slot =
       source.recursors.0.lock().unwrap_or_else(|poison| poison.into_inner());
-    if let Some((len, index)) = slot.as_ref()
-      && *len == n
+    if let Some((len, rev, index)) = slot.as_ref()
+      && (*len, *rev) == key
     {
       return index.clone();
     }
-    let index = std::sync::Arc::new(Self::new(source));
-    *slot = Some((n, index.clone()));
-    index
+    *slot = Some((key.0, key.1, built.clone()));
+    built
   }
 
-  /// Index every safe recursor record of `source`. Decodes each `Recr` and
-  /// `Muts` record once.
+  /// Index every safe recursor record of `source`. Decodes each standalone
+  /// `Recr` and recursor `Muts` record once.
   pub fn new(source: &IxonEnv) -> Self {
     let mut by_block = FxHashMap::default();
     for (block, rs) in collect_recursors_by_block(source) {
@@ -993,12 +1008,13 @@ impl RecursorIndex {
 }
 
 /// An environment's [`RecursorIndex`], built once on demand
-/// ([`RecursorIndex::of`]) with the constant count it was built at. A clone
-/// starts empty, so a cloned environment never shares a stale index.
+/// ([`RecursorIndex::of`]) with the constant count and revision it was built
+/// at. A clone starts empty, so a cloned environment never shares a stale
+/// index.
 #[cfg(not(target_arch = "riscv64"))]
 #[derive(Default)]
 pub struct RecursorCache(
-  std::sync::Mutex<Option<(usize, std::sync::Arc<RecursorIndex>)>>,
+  std::sync::Mutex<Option<(usize, u64, std::sync::Arc<RecursorIndex>)>>,
 );
 
 #[cfg(not(target_arch = "riscv64"))]
@@ -1030,35 +1046,32 @@ fn expand_modeled_closure(
   source: &IxonEnv,
   closure: &mut std::collections::HashSet<Address>,
 ) {
-  let has_safe_ind_block = closure.iter().any(|addr| {
-    source.consts.get(addr).is_some_and(|lc| {
-      lc.value().peek_variant() == Ok(ConstVariantTag::Muts)
-        && lc
-          .value()
-          .get()
-          .ok()
-          .and_then(|c| inductive_block_arity(&c))
-          .is_some_and(|(_, is_unsafe)| !is_unsafe)
-    })
-  });
+  let has_safe_ind_block =
+    closure.iter().any(|addr| is_safe_inductive_block_at(source, addr));
   if !has_safe_ind_block {
     return;
   }
 
-  let recs_by_block = collect_recursors_by_block(source);
+  let recs_by_block = RecursorIndex::of(source);
   let mut queue: std::collections::VecDeque<Address> =
     std::collections::VecDeque::new();
   let mut visited_support: FxHashSet<Address> = FxHashSet::default();
   for addr in closure.iter() {
     let Some(lc) = source.consts.get(addr) else { continue };
-    if lc.value().peek_variant() != Ok(ConstVariantTag::Muts) {
+    if lc.value().peek_muts_first_tag() != Ok(Some(1)) {
       continue;
     }
     let Ok(c) = lc.value().get() else { continue };
+    drop(lc);
     let Some((ind_count, false)) = inductive_block_arity(&c) else { continue };
+    let rs = recs_by_block.recursors(addr);
     let is_modeled = ind_count > 1
-      || recs_by_block.get(addr).is_some_and(|rs| {
-        rs.iter().any(|(_, is_fam)| *is_fam) || rs.len() > ind_count
+      || rs.len() > ind_count
+      || rs.iter().any(|rec_addr| {
+        source
+          .consts
+          .get(rec_addr)
+          .is_some_and(|r| r.value().peek_variant() == Ok(ConstVariantTag::Muts))
       });
     if is_modeled && visited_support.insert(addr.clone()) {
       queue.push_back(addr.clone());
@@ -1068,19 +1081,16 @@ fn expand_modeled_closure(
     return;
   }
 
+  let mut edges: Vec<Address> = Vec::new();
   while let Some(addr) = queue.pop_front() {
     closure.insert(addr.clone());
     let Some(c) = source.get_const(&addr) else { continue };
-    let mut edges: Vec<Address> = Vec::new();
+    edges.clear();
     IxonEnv::closure_edges(&addr, &c, &mut edges);
-    if let Some((_, false)) = inductive_block_arity(&c)
-      && let Some(rs) = recs_by_block.get(&addr)
-    {
-      for (rec_addr, _) in rs {
-        edges.push(rec_addr.clone());
-      }
+    if let Some((_, false)) = inductive_block_arity(&c) {
+      edges.extend(recs_by_block.recursors(&addr).iter().cloned());
     }
-    for e in edges {
+    for e in edges.drain(..) {
       if visited_support.insert(e.clone()) {
         queue.push_back(e);
       }
@@ -1233,7 +1243,7 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
     home: Address,
     targets: Vec<Address>,
   }
-  let lit_index = crate::shard_claim::LitRoleIndex::of_env(env);
+  let lit_index = crate::shard_claim::LitRoleIndex::of(env);
   let rows: Vec<ConstRow> = addrs
     .par_iter()
     .filter_map(|addr| {

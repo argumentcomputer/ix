@@ -704,16 +704,15 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
   · intro T i hslot hnpC
     exact noProjEnv_of_swapPos hcs mpg.base2.wf (hnp T i hslot hnpC)
 
-/-- **The stored family's stage, off the check**: `recSwapStage` at the family `checkStoredRecs`
-returns, its positions read off `checkStoredRecs_inv` and `leanRecEq_built`, and at an outside
-major the built type's reading (`auxMajorRead`, `auxRuleFireR_congr`). -/
+/-- **The stored family's stage, off `StoredRecsRun`**: `recSwapStage` at the family
+`StoredRecsRun` accepts, its positions read off `StoredRecsRun.inv` and `leanRecEq_built`, and
+at an outside major the built type's reading (`auxMajorRead`, `auxRuleFireR_congr`). -/
 theorem recSwapStage_of_check {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     {rd : Ix.Kernel.ClassRead md} {block : List (ConstantInfo md)}
     {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
     {mpC : EnvModelM V μ envC}
     (hst : BlockRecStagedT μ envC p out mpC)
-    (hchk : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) envC.find? p rd block out
-      = .ok out')
+    (hchk : Ix.Kernel.StoredRecsRun envC.find? p rd block out out')
     (hfreshR : ∀ x ∈ out, envC.find? x.1.name = none)
     (hres : ∀ x ∈ out, Ix.Kernel.reservedRecName x.1.name = false)
     (hfireG : ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)),
@@ -726,7 +725,7 @@ theorem recSwapStage_of_check {μ : CheckMode} {envC : Env md} {p : BlockShape m
           (p.rulePrefixAt j) t.2.1 t.2.2, rl.fire ≠ .inert) :
     BlockRecStagedAt μ envC
       (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out' envC) mpC := by
-  obtain ⟨_, _, _, -, -, hlen, -, hall⟩ := Ix.Kernel.checkStoredRecs_inv hchk
+  obtain ⟨_, _, _, -, -, hlen, -, hall⟩ := hchk.inv
   refine recSwapStage hst hlen hfreshR hres hfireG hfireD (fun j t ht => ?_)
   obtain ⟨_, x, -, hx, hacc, hn, hl, hM, -, -⟩ := hall j t ht
   refine ⟨x, hx, hM, hn, hl, ?_⟩
@@ -748,8 +747,7 @@ theorem recSwapStage_of_rec {μ : CheckMode} {ops : Ix.Kernel.CheckerOps md (Ix.
     {mpC : EnvModelM V μ envC}
     (hst : BlockRecStagedT μ envC p.toBlockShape out mpC)
     (hRec : Ix.Kernel.checkBlockRec ops envC p nested params tbl rd Ms block cvTas = .ok out)
-    (hchk : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) envC.find? p.toBlockShape rd block
-      out = .ok out')
+    (hchk : Ix.Kernel.StoredRecsRun envC.find? p.toBlockShape rd block out out')
     (hfireD : ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)),
       out'[j]? = some t →
       ∀ rl ∈ Ix.Kernel.tgtStoredRules envC.find? (·.constsResolve envC) t.1

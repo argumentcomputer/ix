@@ -170,24 +170,24 @@ theorem group_validation_limit_of_nat {g : Nat} (hg : g < 4294967296)
   subst hval
   exact ⟨rfl, hr⟩
 
-/-- Roles belonging to group `g` (`[]` for `g ≥ 77`, matching `KernelRoleSpec::group_roles`). -/
+/-- Roles belonging to group `g` (`[]` for `g ≥ 80`, matching `KernelRoleSpec::group_roles`). -/
 def groupRoles (g : Nat) : List Ix.Kernel.Role :=
   Ix.SpecDigest.groups.getD g []
 
-/-- Roles directly needed by group `g` (`[]` for `g ≥ 77`, matching `KernelRoleSpec::group_needs`). -/
+/-- Roles directly needed by group `g` (`[]` for `g ≥ 80`, matching `KernelRoleSpec::group_needs`). -/
 def groupNeededRoles (g : Nat) : List Ix.Kernel.Role :=
-  if g < 77 then Ix.SpecDigest.groupNeeds (groupRoles g) else []
+  if g < 80 then Ix.SpecDigest.groupNeeds (groupRoles g) else []
 
-theorem groups_length : Ix.SpecDigest.groups.length = 77 := by decide
+theorem groups_length : Ix.SpecDigest.groups.length = 80 := by decide
 
-theorem groupRoles_eq_getElem {g : Nat} (hg : g < 77) :
+theorem groupRoles_eq_getElem {g : Nat} (hg : g < 80) :
     groupRoles g = Ix.SpecDigest.groups[g]'(by rw [groups_length]; exact hg) := by
   unfold groupRoles
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by rw [groups_length]; exact hg)]
   rfl
 
 set_option maxRecDepth 100000 in
-theorem groupOf_lt_77 (ro : Ix.Kernel.Role) : Ix.SpecDigest.groupOf ro < 77 := by
+theorem groupOf_lt_80 (ro : Ix.Kernel.Role) : Ix.SpecDigest.groupOf ro < 80 := by
   cases ro <;> decide
 
 set_option maxRecDepth 100000 in
@@ -197,14 +197,14 @@ theorem mem_groupRoles_groupOf (ro : Ix.Kernel.Role) :
 
 set_option maxRecDepth 100000 in
 private theorem groupNeededRoles_lt_fin :
-    ∀ i : Fin 77,
+    ∀ i : Fin 80,
       ((groupNeededRoles i.val).all fun ro => decide (Ix.SpecDigest.groupOf ro < i.val)) = true := by
   decide +kernel
 
 theorem groupNeeds_groupOf_lt {g : Nat} {ro : Ix.Kernel.Role}
     (hm : ro ∈ groupNeededRoles g) : Ix.SpecDigest.groupOf ro < g := by
   unfold groupNeededRoles at hm
-  by_cases hg : g < 77
+  by_cases hg : g < 80
   · have hfin := groupNeededRoles_lt_fin ⟨g, hg⟩
     simp only [groupNeededRoles, hg, ↓reduceIte] at hfin
     simp only [hg, ↓reduceIte] at hm
@@ -243,6 +243,7 @@ def roleSpecKindNat (ro : Ix.Kernel.Role) : Nat :=
   | .ops .. => 2
   | .axiom .. => if ro.inert then 4 else 3
   | .eqns .. => 5
+  | .wrapper _ => 6
 
 /-- Whether `ro` is one of the five `Quot` roles (`member_kind ∈ 3..7`). -/
 def isQuotRole : Ix.Kernel.Role → Bool
@@ -749,23 +750,23 @@ private def evalNatListMatchNat (k : Nat) :
   | (.wildcard, body) :: _ => decodeNatListExpr 32 body
   | _ => none
 
-private def wildcardBodyAbove77 :
+private def wildcardBodyAbove80 :
     List (Generic.Pattern F × Generic.Expr F) → Option (List Nat)
-  | (.literal c, _) :: rest => if ZMod.val c < 77 then wildcardBodyAbove77 rest else none
+  | (.literal c, _) :: rest => if ZMod.val c < 80 then wildcardBodyAbove80 rest else none
   | [(.wildcard, body)] => decodeNatListExpr 32 body
   | _ => none
 
-private theorem evalNatListMatchNat_of_above77 {k : Nat} (hk : 77 ≤ k)
+private theorem evalNatListMatchNat_of_above80 {k : Nat} (hk : 80 ≤ k)
     {arms : List (Generic.Pattern F × Generic.Expr F)} {ns : List Nat}
-    (hw : wildcardBodyAbove77 arms = some ns) :
+    (hw : wildcardBodyAbove80 arms = some ns) :
     evalNatListMatchNat k arms = some ns := by
   induction arms with
-  | nil => simp [wildcardBodyAbove77] at hw
+  | nil => simp [wildcardBodyAbove80] at hw
   | cons arm rest ih =>
     rcases arm with ⟨pat, body⟩
     cases pat with
     | literal c =>
-      simp only [wildcardBodyAbove77] at hw
+      simp only [wildcardBodyAbove80] at hw
       split at hw
       case isTrue hlt =>
         have hne : (k == ZMod.val c) = false := beq_false_of_ne (by omega)
@@ -775,10 +776,10 @@ private theorem evalNatListMatchNat_of_above77 {k : Nat} (hk : 77 ≤ k)
     | wildcard =>
       cases rest with
       | nil =>
-        simp only [wildcardBodyAbove77] at hw
+        simp only [wildcardBodyAbove80] at hw
         exact hw
-      | cons _ _ => simp [wildcardBodyAbove77] at hw
-    | _ => simp [wildcardBodyAbove77] at hw
+      | cons _ _ => simp [wildcardBodyAbove80] at hw
+    | _ => simp [wildcardBodyAbove80] at hw
 
 private theorem selectArm_natListMatch {arms : List (Generic.Pattern F × Generic.Expr F)}
     {x : F} {ns : List Nat}
@@ -815,26 +816,26 @@ private theorem selectArm_natListMatch {arms : List (Generic.Pattern F × Generi
 
 set_option maxRecDepth 100000 in
 private theorem group_roles_table_fin :
-    ∀ i : Fin 77,
+    ∀ i : Fin 80,
       evalNatListMatchNat i.val (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_roles.body) =
         some ((groupRoles i.val).map Ix.Kernel.Role.idx) := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-private theorem group_roles_above77 :
-    wildcardBodyAbove77 (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_roles.body) = some [] := by
+private theorem group_roles_above80 :
+    wildcardBodyAbove80 (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_roles.body) = some [] := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
 private theorem group_needs_table_fin :
-    ∀ i : Fin 77,
+    ∀ i : Fin 80,
       evalNatListMatchNat i.val (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_needs.body) =
         some ((groupNeededRoles i.val).map Ix.Kernel.Role.idx) := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-private theorem group_needs_above77 :
-    wildcardBodyAbove77 (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_needs.body) = some [] := by
+private theorem group_needs_above80 :
+    wildcardBodyAbove80 (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_needs.body) = some [] := by
   decide +kernel
 
 theorem group_roles_spec {g : Nat} (hg : g < 4294967296)
@@ -858,16 +859,16 @@ theorem group_roles_spec {g : Nat} (hg : g < 4294967296)
       (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_roles.body) =
       some ((groupRoles g).map Ix.Kernel.Role.idx) := by
     rw [hval]
-    by_cases hg77 : g < 77
+    by_cases hg77 : g < 80
     · exact group_roles_table_fin ⟨g, hg77⟩
-    · have hge : 77 ≤ g := Nat.le_of_not_lt hg77
+    · have hge : 80 ≤ g := Nat.le_of_not_lt hg77
       have hemp : groupRoles g = [] := by
         unfold groupRoles
         rw [List.getD_eq_getElem?_getD,
           List.getElem?_eq_none (by rw [groups_length]; exact hge)]
         rfl
       rw [hemp, List.map_nil]
-      exact evalNatListMatchNat_of_above77 hge group_roles_above77
+      exact evalNatListMatchNat_of_above80 hge group_roles_above80
   have hdec := selectArm_natListMatch ht sel8
   obtain ⟨ext, hrep⟩ := decodeNatListExpr_sound 32 hdec d9
   exact ⟨ext, repList_map_idx_to_role hrep⟩
@@ -893,14 +894,14 @@ theorem group_needs_spec {g : Nat} (hg : g < 4294967296)
       (RolesAux.matchArms IxVM_A.KernelRoleSpec.group_needs.body) =
       some ((groupNeededRoles g).map Ix.Kernel.Role.idx) := by
     rw [hval]
-    by_cases hg77 : g < 77
+    by_cases hg77 : g < 80
     · exact group_needs_table_fin ⟨g, hg77⟩
-    · have hge : 77 ≤ g := Nat.le_of_not_lt hg77
+    · have hge : 80 ≤ g := Nat.le_of_not_lt hg77
       have hemp : groupNeededRoles g = [] := by
         unfold groupNeededRoles
         simp only [hg77, ↓reduceIte]
       rw [hemp, List.map_nil]
-      exact evalNatListMatchNat_of_above77 hge group_needs_above77
+      exact evalNatListMatchNat_of_above80 hge group_needs_above80
   have hdec := selectArm_natListMatch ht sel8
   obtain ⟨ext, hrep⟩ := decodeNatListExpr_sound 32 hdec d9
   exact ⟨ext, repList_map_idx_to_role hrep⟩
@@ -1969,6 +1970,17 @@ theorem validate_role_walks {t : Ix.Kernel.RoleTable} {g : Nat} {ro : Ix.Kernel.
       fun hw => ?_, fun he => ?_⟩
     · rcases roleSpecKind_of_roleWalksBound hw with h0 | h2 | h5 <;> omega
     · rcases roleSpecKind_of_roleHasEquations he with h2 | h5 <;> omega
+  | n6 v1 m2 cs12 v31 m32 p39 cs45 _ _ _ _ _ _ _ _ _
+      ev14 ev47 ld41 _ _ _ ev124 _ hc_wrap =>
+    obtain ⟨_, a, ha_m2, had⟩ := role_bound_addr_uncond htbl ev14
+    obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
+    have hsk : roleSpecKindNat ro = 6 := by
+      cases ro <;> first | exact absurd (Value.field.inj hsk_f) (by decide) | rfl
+    refine ⟨a, had, ⟨m2, m32, v1, p39, v31, cs45, ha_m2, ev47,
+      by rw [hc_wrap]; simp, fun cl hm => by rw [hc_wrap]; simp [hm], ld41⟩,
+      fun hw => ?_, fun he => ?_⟩
+    · rcases roleSpecKind_of_roleWalksBound hw with h0 | h2 | h5 <;> omega
+    · rcases roleSpecKind_of_roleHasEquations he with h2 | h5 <;> omega
   | n4 v1 m2 cs12 v31 m32 p39 cs45 _ _ _ _ _ _ _ _ _
       ev14 ev47 ld41 _ _ _ ev124 _ hc367 =>
     obtain ⟨_, a, ha_m2, had⟩ := role_bound_addr_uncond htbl ev14
@@ -2197,6 +2209,11 @@ theorem validate_role_full_walks {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addre
     | n3 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
       obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
       have hsk : roleSpecKindNat ro = 3 := by
+        cases ro <;> first | exact absurd (Value.field.inj hsk_f) (by decide) | rfl
+      rcases roleSpecKind_of_roleWalksBound hw with h0 | h2 | h5 <;> omega
+    | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
+      obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
+      have hsk : roleSpecKindNat ro = 6 := by
         cases ro <;> first | exact absurd (Value.field.inj hsk_f) (by decide) | rfl
       rcases roleSpecKind_of_roleWalksBound hw with h0 | h2 | h5 <;> omega
     | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
@@ -2638,7 +2655,7 @@ theorem role_addr_admit_spec {t : Ix.Kernel.RoleTable} {lim : Option Nat} {ro : 
       obtain ⟨ext_ba, a, ha_m98, had⟩ := role_bound_addr_uncond htbl ev110
       obtain ⟨rfl, rfl⟩ := RolesAux.role_group_spec ev161
       have hg_lt : Ix.SpecDigest.groupOf ro < 4294967296 :=
-        Nat.lt_trans (groupOf_lt_77 ro) (by decide)
+        Nat.lt_trans (groupOf_lt_80 ro) (by decide)
       obtain ⟨ext_ga, hval_ga⟩ := group_admit_nat_spec _ hg_lt (htbl.mono ext_ba) ev140
       have hsub_ga : ∀ cl ∈ cs138, cl ∈ calls := fun cl hm => by rw [hc173]; simp [hm]
       subst he171 he172
@@ -2699,7 +2716,7 @@ theorem role_addr_full_admit_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
     obtain ⟨rfl, rfl⟩ := RolesAux.role_group_spec ev161
     have ext_m151 := ev74.heap_extends.trans (ev60.heap_extends.trans ev110.heap_extends)
     have hg_lt : Ix.SpecDigest.groupOf ro < 4294967296 :=
-      Nat.lt_trans (groupOf_lt_77 ro) (by decide)
+      Nat.lt_trans (groupOf_lt_80 ro) (by decide)
     obtain ⟨_, _, recs_ga, hcl_ga, ha_ga, hev_ga⟩ :=
       group_admit_full_nat_spec _ hg_lt (htbl.mono ext_m151) ev140
     have hsub_ga : ∀ cl ∈ cs138, cl ∈ calls := fun cl hm => by rw [hc173]; simp [hm]
@@ -2845,7 +2862,7 @@ theorem role_of_admit_spec {t : Ix.Kernel.RoleTable} {lim : Option Nat} {addr : 
         obtain ⟨rfl, rfl⟩ := RolesAux.role_group_spec ev197
         have ext_m := ev71.heap_extends.trans ev49.heap_extends
         have hg_lt : Ix.SpecDigest.groupOf ro < 4294967296 :=
-          Nat.lt_trans (groupOf_lt_77 ro) (by decide)
+          Nat.lt_trans (groupOf_lt_80 ro) (by decide)
         obtain ⟨_, hval_ga⟩ := group_admit_nat_spec _ hg_lt (htbl.mono ext_m) ev176
         have hsub_ga : ∀ cl ∈ cs174, cl ∈ calls := fun cl hm => by rw [hc217]; simp [hm]
         refine .inr ⟨ro, he215, had, fun n' hn' => ?_⟩
@@ -2936,7 +2953,7 @@ theorem role_of_full_admit_spec {t : Ix.Kernel.RoleTable} {bAddr addr : _root_.A
         ev71.heap_extends.trans (ev49.heap_extends.trans
           (ev135.heap_extends.trans ev121.heap_extends))
       have hg_lt : Ix.SpecDigest.groupOf ro < 4294967296 :=
-        Nat.lt_trans (groupOf_lt_77 ro) (by decide)
+        Nat.lt_trans (groupOf_lt_80 ro) (by decide)
       obtain ⟨_, _, recs_ga, hcl_ga, ha_ga, hev_ga⟩ :=
         group_admit_full_nat_spec _ hg_lt (htbl.mono ext_m187) ev176
       have hsub_ga : ∀ cl ∈ cs174, cl ∈ calls := fun cl hm => by rw [hc217]; simp [hm]
@@ -3146,6 +3163,10 @@ theorem validate_role_eqns_evidence_observed {t : Ix.Kernel.RoleTable}
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [h5] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
+    obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
+    rw [h5] at hsk_f
+    exact absurd (Value.field.inj hsk_f) (by decide)
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [h5] at hsk_f
@@ -3325,6 +3346,9 @@ theorem validate_role_eqns_anchors_observed {t : Ix.Kernel.RoleTable} {bAddr : _
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [h5] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
   | n3 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
+    obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
+    rw [h5] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [h5] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
@@ -3659,6 +3683,10 @@ theorem validate_role_op_certificates_observed {t : Ix.Kernel.RoleTable}
     rw [h2] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
   | n3 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
+    obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
+    rw [h2] at hsk_f
+    exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
     rw [h2] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)

@@ -37,8 +37,8 @@ use ixon::{
   shard_claim::{outside_logic_at, shard_check_env_claim},
   witness::{
     AdviceStream, CLAIM_CHANNEL, ClaimWitness, ModelForm, Payload,
-    ROLE_CHANNEL, StreamKey, WitnessError, claim_context, model_streams,
-    scope_streams, tree_stream, witness_scope,
+    ROLE_CHANNEL, StreamKey, WitnessError, claim_context, scope_streams,
+    tree_stream, witness_scope,
   },
 };
 use ixvm::fft::{
@@ -1149,7 +1149,6 @@ fn build_shard_witness(
     key: StreamKey::Address(binding_addr.clone()),
     payload: Payload::Bytes(BytesSource::Heap(Arc::clone(binding_bytes))),
   });
-  streams.extend(model_streams(env, &scope));
   Ok(ClaimWitness { claim, claim_bytes, digest, streams })
 }
 
@@ -1229,6 +1228,20 @@ fn execute_demand_with_budget(
   }
 }
 
+/// Execution also records lookup queries beyond the program's function range.
+fn function_rows(
+  record: &aiur::Execution<NativeField<Val>>,
+  functions: usize,
+) -> Vec<usize> {
+  let mut counts = vec![0; functions];
+  for key in record.queries.keys() {
+    if let Some(slot) = counts.get_mut(key.function) {
+      *slot += 1;
+    }
+  }
+  counts
+}
+
 fn run_compiled_exec(
   ctx: &CompiledCtx<'_, '_, '_>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
@@ -1259,13 +1272,7 @@ fn run_compiled_exec(
       let queries = rec.queries.len();
       let instructions = rec.instructions;
       let fn_rows = if collect_fn_rows {
-        let mut counts = vec![0usize; ctx.program.program().functions.len()];
-        for key in rec.queries.keys() {
-          if let Some(slot) = counts.get_mut(key.function) {
-            *slot += 1;
-          }
-        }
-        counts
+        function_rows(&rec, ctx.program.program().functions.len())
       } else {
         Vec::new()
       };
@@ -3694,6 +3701,134 @@ fn write_grouping_profile(
   Ok(())
 }
 
+/// Measure a binding and each nonempty ownership shard on the compiled
+/// verifier. Profiling must also work while the two backends have different
+/// witness formats. Only successful executions contribute to the output.
+pub fn profile_compiled(
+  args: impl Iterator<Item = String>,
+) -> Result<(), String> {
+  let args = args.collect::<Vec<_>>();
+  let [artifact, image, shards, output] = args.as_slice() else {
+    return Err("usage: ix-prover profile-compiled COMPILED.ixa ENV.ixe SHARDS.ixes PROFILE.json".into());
+  };
+  let (compiled, _) = load_artifact(artifact, None)?;
+  let env = Environment::open(Path::new(image))?;
+  let manifest = ShardManifest::from_bytes(
+    &fs::read(shards).map_err(|err| err.to_string())?,
+  )?;
+  let mut ids = BTreeSet::from([999]);
+  let mut tasks = Vec::new();
+  for shard in manifest.shards {
+    if !ids.insert(shard.id) {
+      return Err(format!("duplicate or reserved shard id {}", shard.id));
+    }
+    let owned = env.owned(&shard.blocks)?;
+    if !owned.is_empty() {
+      tasks.push((shard.id, Some(owned)));
+    }
+  }
+  if tasks.is_empty() {
+    return Err("no nonempty shards to profile".into());
+  }
+  tasks.push((999, None));
+  let pre = PrecomputedEnv::build(env.env(), true)?;
+  let field = compiled.program.field();
+  let counts = tasks
+    .par_iter()
+    .map(|(id, owned)| {
+      use ixon::witness::{WitnessRequest, witness};
+      let witness = match owned {
+        Some(owned) => build_shard_witness(
+          &pre,
+          env.env(),
+          env.inert(),
+          owned,
+          ModelForm::RecordsOnly,
+        ),
+        None => {
+          witness(env.env(), WitnessRequest::Binding, ModelForm::RecordsOnly)
+        },
+      }
+      .map_err(|e| format!("shard {id}: {e}"))?;
+      let advice = witness_advice(field, &witness)?;
+      let input = field.decode(&witness.digest_words())?;
+      let hints = ixvm::prepare_advice_with_shared_and_params(
+        &compiled.program,
+        &advice,
+        None,
+        None,
+        None,
+        None,
+      )
+      .map_err(|e| format!("shard {id}: {e}"))?;
+      let record = execute_hints_with_budget(&hints, input, None)
+        .map_err(|e| format!("shard {id}: {e}"))?;
+      if !record.output.is_empty() {
+        return Err(format!("shard {id}: unexpected output"));
+      }
+      let counts =
+        function_rows(&record, compiled.program.program().functions.len());
+      eprintln!(
+        "shard {id}: {} queries, {} instructions",
+        record.queries.len(),
+        record.instructions
+      );
+      Ok((*id, counts))
+    })
+    .collect::<Result<Vec<_>, String>>()?;
+
+  let chip_names =
+    compiled.trace.chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
+  let chip_index = chip_names
+    .iter()
+    .copied()
+    .enumerate()
+    .map(|(i, n)| (n, i))
+    .collect::<BTreeMap<_, _>>();
+  let fn_chips = compiled
+    .trace
+    .functions
+    .iter()
+    .map(|f| (f.name.as_str(), f.chip.as_str()))
+    .collect::<BTreeMap<_, _>>();
+  let functions = &compiled.program.program().functions;
+  let mut totals = BTreeMap::<&str, usize>::new();
+  let mut measured = Vec::new();
+  for (id, rows) in counts {
+    let mut chips = vec![0_usize; chip_names.len()];
+    for (f, n) in functions.iter().zip(rows) {
+      if n == 0 {
+        continue;
+      }
+      let name = f.name.as_str();
+      let chip = fn_chips.get(name).copied().unwrap_or(name);
+      if let Some(&i) = chip_index.get(chip) {
+        chips[i] += n;
+        *totals.entry(name).or_default() += n;
+      }
+    }
+    let sparse = chips
+      .into_iter()
+      .enumerate()
+      .filter(|&(_, cnt)| cnt > 0)
+      .collect::<Vec<_>>();
+    if sparse.is_empty() {
+      return Err(format!("shard {id}: no traced rows"));
+    }
+    measured.push(json!({"shard_id":id,"chip_rows":sparse}));
+  }
+  let function_rows = totals
+    .into_iter()
+    .map(|(name, rows)| json!({"name":name,"rows":rows}))
+    .collect::<Vec<_>>();
+  crate::protocol::atomic_json(
+    Path::new(output),
+    &json!({
+      "schema":"ixvm-grouping-profile/1", "chip_names":chip_names, "shards":measured, "function_rows":function_rows,
+    }),
+  )
+}
+
 /// CLI entrypoint for `ix-prover fft-compare` (and `ixvm-proof fft-compare`).
 pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
   let cfg = parse_config(args)?;
@@ -4889,7 +5024,7 @@ mod tests {
     let owned = vec![iprj_addr.clone()];
     let pre_full = PrecomputedEnv::build(&env, true).unwrap();
     let inert = ixon::shard_claim::inert_users(&env);
-    for form in [ModelForm::Payloads, ModelForm::HeadsOnly] {
+    for form in [ModelForm::Locators, ModelForm::RecordsOnly] {
       let fast_w =
         build_shard_witness(&pre_full, &env, &inert, &owned, form).unwrap();
       let ref_w = ixon::witness::witness(

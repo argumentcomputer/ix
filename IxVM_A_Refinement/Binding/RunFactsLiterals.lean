@@ -81,7 +81,7 @@ theorem validateRole_literal_not_iPrj {calls : List (Call F)} {bAddr : _root_.Ad
   obtain ⟨h, h', x_rc, x_tbl, res, cs, -, htbl, ev, hsub⟩ := hv
   match Obs.«KernelRoles::validate_role».obs ev with
   | .n0 (ev124 := ev124) .. | .n2 (ev124 := ev124) .. | .n3 (ev124 := ev124) ..
-  | .n4 (ev124 := ev124) .. | .n5 (ev124 := ev124) .. =>
+  | .n4 (ev124 := ev124) .. | .n5 (ev124 := ev124) .. | .n6 (ev124 := ev124) .. =>
     obtain ⟨hsk, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [hsk1] at hsk
     exact absurd (Value.field.inj hsk) (by decide)

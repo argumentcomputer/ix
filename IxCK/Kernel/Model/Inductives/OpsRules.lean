@@ -18,6 +18,25 @@ derivation of the rules. A record over any package inside the rules
 (`JudgeInRules`) gives it, and the kernel's verified runs are one such package.
 -/
 
+namespace Ix.Kernel
+
+open Ix.Kernel.Semantics (Judgements)
+
+variable {md : Mode}
+
+/-- A derivation at the rules tier whose record is the run's table, from a
+derivation at any package that maps into the rules tier. -/
+theorem posD_to_rulesJ {J : Judgements md} {env : Env md} {ctx : NestCtx md}
+    {tbl : List (NestCtorNf md)}
+    (hw : ∀ {d e w}, J.whnf env d e w → Rules.Red env d e w)
+    (hi : ∀ {d e t}, J.infer env d e t → Rules.Infer env .full d e t)
+    (hs : ∀ {d t u}, J.sort env d t u → (Model.rulesJ (md := md)).sort env d t u)
+    {j : PosJ md} {ts : List (PosTree md)} (h : PosD J env ctx (· ∈ tbl) j ts) :
+    PosD (Model.rulesJ (md := md)) env ctx (· ∈ tbl) j ts :=
+  PosD.map hw hi hs (fun _ hx => hx) h
+
+end Ix.Kernel
+
 namespace Ix.Kernel.Model
 
 open Ix.Kernel (CheckMode CheckerOps CheckM Env Expr NestCtx NestCtorNf NestFieldKind PosTree

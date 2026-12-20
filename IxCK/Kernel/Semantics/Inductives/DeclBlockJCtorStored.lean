@@ -142,6 +142,28 @@ theorem checkDeclCtors_resolvesAt {env₀ env : Env md} {T : Key md}
     · exact checkDeclCtor_resolvesAt hc
     · exact checkDeclCtors_resolvesAt hrest x hx
 
+/-- **The constructors' stage (`BlockCtorsRunJ`)**: every stored constructor's type resolves at
+the checking environment. -/
+theorem blockCtorsRunJ_resolvesAt {J : Judgements md} {env₀ env : Env md} {q : BlockShape md}
+    {l : List (MemberShape md × ConstantVal md)} {ctorsAs : List (List (ConstantVal md × Nat))}
+    {sortsss : List (List (List Level))}
+    (h : BlockCtorsRunJ J env₀ env q l ctorsAs sortsss) :
+    ∀ ctorsA ∈ ctorsAs, ∀ cA ∈ ctorsA, cA.1.type.constsResolve env = true := by
+  obtain ⟨hlen, -, hall⟩ := h
+  intro A hA cA hcA
+  obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+  have hil : i < l.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
+  obtain ⟨ctorsA, sortss, hcA', -, hcs⟩ := hall i l[i] (List.getElem?_eq_getElem hil)
+  obtain rfl : A = ctorsA := Option.some.inj (hi.symm.trans hcA')
+  obtain ⟨hlenC, -, hallc⟩ := hcs
+  obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
+  have hjl : j < l[i].1.ctors.length := by
+    rw [← hlenC]; exact (List.getElem?_eq_some_iff.mp hj).1
+  obtain ⟨-, sorts, -, hrun⟩ := hallc j l[i].1.ctors[j] cA (List.getElem?_eq_getElem hjl) hj
+  obtain ⟨-, -, -, -, -, -, _, _, _, -, -, hres, -, -, hcvEq⟩ := hrun.1.inv
+  rw [hcvEq]
+  exact hres
+
 /-- **The constructors' stage**: every stored constructor's type resolves at the checking
 environment. -/
 theorem checkBlockCtors_resolvesAt {env₀ env : Env md} {q : BlockShape md} :
@@ -431,9 +453,62 @@ theorem checkBlockClasses_majors {fe₁ : FEnv md} {env₁ : Env md} {p : BlockS
     exact classMajors_of_mem hMs
   · exact nomatch h
 
+theorem classMajorsAt_of_mem {eqLvl : Level → Level → CheckM md Bool}
+    {fe : FEnv md} {p : BlockShape md}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {pfvs : List (Expr md)} :
+    ∀ {keys : List (ClassKey md)} {Ms : List (TargetMajor md)},
+      classMajorsAt eqLvl ops fe p ctorsAs pfvs keys = .ok Ms →
+      ∀ M ∈ Ms, ∃ mty, targetMajorOfAt eqLvl fe p ctorsAs pfvs pfvs mty = .ok M
+  | [], Ms, h, M, hM => by
+    simp only [classMajorsAt, pure, Except.pure, Except.ok.injEq] at h
+    subst h; exact nomatch hM
+  | key :: keys, Ms, h, M, hM => by
+    unfold classMajorsAt at h
+    obtain ⟨M₀, hM₀, h⟩ := exceptBind_ok h
+    obtain ⟨u, -, h⟩ := exceptBind_ok h
+    obtain ⟨Ms', hMs, h⟩ := exceptBind_ok h
+    obtain rfl := Except.ok.inj h
+    rcases List.mem_cons.mp hM with rfl | hM
+    · exact ⟨_, hM₀⟩
+    · exact classMajorsAt_of_mem hMs M hM
+
+theorem checkBlockClassesAt_majors {eqLvl : Level → Level → CheckM md Bool}
+    {fe₁ : FEnv md} {env₁ : Env md} {p : BlockShape md}
+    {params : List (Expr md)} {ctorsAs : List (List (ConstantVal md × Nat))} {rd : ClassRead md}
+    {Ms : List (TargetMajor md)}
+    (h : Ix.Kernel.checkBlockClassesAt eqLvl ops fe₁ env₁ p params ctorsAs = .ok (rd, Ms)) :
+    ∀ M ∈ Ms, ∃ mty, targetMajorOfAt eqLvl fe₁ p ctorsAs params params mty = .ok M := by
+  unfold Ix.Kernel.checkBlockClassesAt at h
+  obtain ⟨rd₀, -, h⟩ := exceptBind_ok h
+  obtain ⟨keys, -, h⟩ := exceptBind_ok h
+  obtain ⟨Ms₀, hMs, h⟩ := exceptBind_ok h
+  dsimp only at h
+  split at h
+  · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    exact classMajorsAt_of_mem hMs
+  · exact nomatch h
+
 end Majors
 
 /-! ## The stored family's rule constructors -/
+
+theorem ctorStoredAt_of_targetMajorOfAt {eqLvl : Level → Level → CheckM md Bool}
+    (heq : EqLvlSound eqLvl) {p : BlockShape md}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {env : Env md} {nP : Nat}
+    (hnd : ((ctorsAs.map (·.map (·.1.name))).flatten).Nodup)
+    (hfr : ∀ A ∈ ctorsAs, ∀ cA ∈ A, env.find? cA.1.name = none)
+    (hres : ∀ A ∈ ctorsAs, ∀ cA ∈ A, cA.1.type.constsResolve env = true)
+    {pfvs fvs : List (Expr md)} {mty : Expr md} {M : TargetMajor md}
+    (h : targetMajorOfAt eqLvl (mkFEnv env) p ctorsAs pfvs fvs mty = .ok M) :
+    ∀ c ∈ M.ctors, CtorStoredAt (consBlockCtors nP ctorsAs env).find? c.1.name := by
+  obtain ⟨⟨R⟩, -⟩ := Ix.Kernel.targetMajorOfAt_run heq h
+  intro c hc
+  cases R with
+  | member I t ms ctorsA hfn ht hms hctors hpar nfs =>
+    exact ctorStoredAt_member hnd hfr hres (List.mem_of_getElem? hctors) hc
+  | outside I us nPc nIdx ctors sI hfn ht hnq hct hl hsc hment hinst hs nfs =>
+    exact ctorStoredAt_container hfr hct hc
 
 /-- A class major's constructor is read the same at the constructors' environment: a member's
 constructors are consed there, an outside container's are stored below the conses. -/
@@ -456,34 +531,34 @@ theorem ctorStoredAt_of_targetMajorOf {p : BlockShape md}
 /-- **The stored family's rule constructors are stored**: every constructor a major of the
 checked recursor family lists is read the same at any lookup simulating the constructors'
 environment, at any operations. -/
-theorem declBlockJ_ctorStored {ops : CheckerOps md (CheckM md)} {env env₁ : Env md}
+theorem declBlockJ_ctorStored {ops : CheckerOps md (CheckM md)} {J : Judgements md}
+    {env env₁ : Env md}
     {p₀ p : BlockParts md} {isRec : Bool} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
     {ctorsAs : List (List (ConstantVal md × Nat))} {sortsss : List (List (List Level))}
     {params params' : List (Expr md)} {nested : Bool} {tbl : List (Ix.Kernel.NestCtorNf md)}
     {rd : ClassRead md} {Ms : List (TargetMajor md)} {block : List (ConstantInfo md)}
     {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
     (hnd : (p₀.allCtors.map (·.1.name)).Nodup)
-    (hInd : Ix.Kernel.checkBlockInds ops env p₀ isRec = .ok (env₁, cvTas, p₁))
+    (hInd : BlockIndsRunJ J env p₀ isRec env₁ cvTas p₁)
     (hp : p = p₀.complete p₁)
-    (hCtors : Ix.Kernel.checkBlockCtors ops env₁ env₁ p.toBlockShape (p.members.zip cvTas)
-      = .ok (ctorsAs, sortsss))
+    (hCtors : BlockCtorsRunJ J env₁ env₁ p.toBlockShape (p.members.zip cvTas) ctorsAs sortsss)
     (hcls : Ix.Kernel.checkBlockClasses ops (mkFEnv env₁) env₁ p.toBlockShape params ctorsAs
       = .ok (rd, Ms))
     (hRec : Ix.Kernel.checkBlockRec ops (consBlockCtors p.nP ctorsAs env₁) p nested params' tbl
       rd Ms block cvTas = .ok out)
-    (hSt : Ix.Kernel.checkStoredRecs (m := CheckM md) (consBlockCtors p.nP ctorsAs env₁).find?
-      p.toBlockShape rd block out = .ok out') :
+    (hSt : Ix.Kernel.StoredRecsRun (consBlockCtors p.nP ctorsAs env₁).find?
+      p.toBlockShape rd block out out') :
     ∀ t ∈ out', ∀ c ∈ t.2.1.ctors, CtorStoredAt (consBlockCtors p.nP ctorsAs env₁).find? c.1.name := by
   subst hp
-  obtain ⟨-, ⟨s0, ss, hp₁⟩, hnT, -⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨-, ⟨s0, ss, hp₁⟩, hnT, -⟩ := blockIndsRunJ_freshAt hInd
   have hlenCv : cvTas.length = p₁.members.length := by
     have := congrArg List.length hnT
     simp only [List.length_map] at this
     rw [this, hp₁]; rfl
-  obtain ⟨hnames₀, hfC₀⟩ := checkBlockCtors_freshAt hCtors
+  obtain ⟨hnames₀, hfC₀⟩ := blockCtorsRunJ_freshAt hCtors
   have hfr : ∀ A ∈ ctorsAs, ∀ cA ∈ A, env₁.find? cA.1.name = none :=
     fun A hA cA hcA => (hfC₀ A hA cA hcA).1
-  have hres := checkBlockCtors_resolvesAt hCtors
+  have hres := blockCtorsRunJ_resolvesAt hCtors
   have hnames : ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
       = p₁.members.map (fun ms => ms.ctors.map (fun c => (c.1.name, c.2))) := by
     have hz : (p₁.members.zip cvTas).map Prod.fst = p₁.members :=
@@ -507,7 +582,7 @@ theorem declBlockJ_ctorStored {ops : CheckerOps md (CheckM md)} {env env₁ : En
     rw [← this, hall]
     exact hnd
   intro t ht c hc
-  obtain ⟨cvTs, cs, rs, -, -, hlen', -, hall⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+  obtain ⟨cvTs, cs, rs, -, -, hlen', -, hall⟩ := hSt.inv
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ht
   have hilt : i < out.length := by
     rw [← hlen']; exact (List.getElem?_eq_some_iff.mp hi).1

@@ -151,11 +151,15 @@ inductive Spec (md : Mode) where
   definition or by a proof, a conditional one by a proof. Its self-reference is
   `.const (roleKey r) us`. -/
   | eqns (levels : Nat) (type : Expr md) (eqs : List (Equation md))
+  /-- An annotation can be consumed only when its installed value returns
+  its first argument at this exact arity. The other domain can depend on
+  the toolchain's syntax type. -/
+  | wrapper (arity : Nat)
   deriving Repr, Inhabited
 
 /-- The specification kinds, for summaries and the table's checks. -/
 inductive SpecKind where
-  | block | anchor | ops | axiom | eqns
+  | block | anchor | ops | axiom | eqns | wrapper
   deriving DecidableEq, Repr, Inhabited
 
 def Spec.kind : Spec md → SpecKind
@@ -164,6 +168,7 @@ def Spec.kind : Spec md → SpecKind
   | .ops .. => .ops
   | .axiom .. => .axiom
   | .eqns .. => .eqns
+  | .wrapper .. => .wrapper
 
 /-- The evidence an operation's equations take, in order: `true` for an
 unconditional equation (definitional equality), `false` for a conditional one
@@ -965,6 +970,14 @@ def Role.spec : Role → Spec md
   | .reduceNat => .anchor 0 reduceNatSpecTy
   | .ofReduceBool => .axiom 0 (some ofReduceBoolSpecTy)
   | .ofReduceNat => .axiom 0 (some ofReduceNatSpecTy)
+  | .outParam => .wrapper 1
+  | .optParam | .autoParam => .wrapper 2
+
+theorem Role.wrapperArity?_spec (r : Role) :
+    r.wrapperArity? = match r.spec (md := .anon) with
+      | .wrapper n => some n
+      | _ => none := by
+  cases r <;> rfl
 
 /-- **The roles bound together with `r`**: the members of its block (itself
 included), in the block's order. A role table binds all of them or none. -/
@@ -1084,8 +1097,9 @@ it implicitly (`Role.usedImplicitly`). Version 4 adds Lean's compiler-trust axio
 exact types, like `sorryAx`, and the opaques their types mention (`Lean.reduceBool`,
 `Lean.reduceNat`) as type-only anchors. Native evaluation stays outside the certified theory;
 the roles let a binding name the three axioms, so that a claim over Lean's `Init` need not
-list them as user axioms. -/
-def specVersion : Nat := 4
+list them as user axioms. Version 5 binds annotation wrappers by role.
+The stored definition is checked when an annotation is consumed. -/
+def specVersion : Nat := 5
 
 /-- **The roles the checker uses implicitly**: those it introduces into a term
 with no referenced constant that determines them. They are the literals' types

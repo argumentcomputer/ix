@@ -238,9 +238,11 @@ theorem ScopedCoreFacts.perm_of_ctor {c : ScopedCtx} (hc : ScopedCoreFacts c)
     (hfindI : c.env.find? (c.κ a) = some (.indInfo cvT caps))
     (hnameI : cvT.name = c.κ (iprjAddr b i))
     (hfindC : c.env.find? (c.κ ac) = some (.ctorInfo cv nP nF))
-    (hnameC : cv.name = c.κ (cprjAddr b i j)) (hb : HashedBlockAt c.E b) :
+    (hnameC : cv.name = c.κ (cprjAddr b i j)) (hb : HashedBlockAt c.E b)
+    (hwit : (∃ k cvR mI rP rl, c.env.find? k = some (.recInfo cvR mI rP [rl]) ∧
+      rl.eta = true ∧ rl.ctor = cv.name) ∨ FewInductives c.toCtx b) :
     ProjPermitted c.κ a :=
-  hc.base.perm_of_ctor hfindI hnameI hfindC hnameC hb
+  hc.base.perm_of_ctor hfindI hnameI hfindC hnameC hb hwit
 
 /-- The address a role in force is bound to resolves. -/
 theorem ScopedCoreFacts.res_of_role {c : ScopedCtx} (hc : ScopedCoreFacts c)

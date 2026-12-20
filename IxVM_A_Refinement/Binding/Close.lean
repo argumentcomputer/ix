@@ -13,7 +13,7 @@ below `g`) to the top carried limit below `g + 1`.
   well-founded block, every role of `g` with its companion fact and, if fabricated, its key
   stored; at the end of the well-founded block (group 40), the eight operations stored as pinned;
   at the end of the literal block (group 45), the string literal support and the literal roles'
-  keys. Elsewhere the top limit does not change, or (group 76) nothing is needed.
+  keys. Elsewhere the top limit does not change, or (group 79) nothing is needed.
 * `prefixInv_top_succ`: the raise, by block (`Raise.lean`).
 * `bnd_close`: the invariant below `g + 1` from the invariant below `g` and the group's facts.
 * `raiseAt_of_noOps`: `RaiseAt` at a group from 6 on with no operation, from its fabricated
@@ -44,7 +44,7 @@ theorem topLim_litBlock {n : Nat} (h1 : 41 ≤ n) (h2 : n ≤ 45) : topLim n = s
   unfold topLim
   split_ifs <;> first | rfl | omega | (congr 1; omega)
 
-theorem topLim_tailBlock {n : Nat} (h1 : 46 ≤ n) (h2 : n ≤ 76) : topLim n = some 46 := by
+theorem topLim_tailBlock {n : Nat} (h1 : 46 ≤ n) (h2 : n ≤ 79) : topLim n = some 46 := by
   unfold topLim
   split_ifs <;> first | rfl | omega | (congr 1; omega)
 
@@ -60,12 +60,12 @@ structure RaiseAt (t : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon) (g : Nat
   literal : g = 45 → Ix.Kernel.strLitSupported env = true ∧
     ∀ r ∈ literalRoles, Core.fabricatedRole r = true → ∀ a, t.addressOf? r = some a →
       ∃ ci, env.find? (Core.keyOf t a) = some ci
-  tail : g = 76 → Core.PrimEqnEnv env
+  tail : g = 79 → Core.PrimEqnEnv env
 
 /-- **The prefix invariant from the top limit below `g` to the top limit below `g + 1`**, by
 block. -/
 theorem prefixInv_top_succ {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon}
-    {g : Nat} (hg : g < 77) (h : Decl.PrefixInv.{u} E t (topLim g) env) (hr : RaiseAt t env g) :
+    {g : Nat} (hg : g < 80) (h : Decl.PrefixInv.{u} E t (topLim g) env) (hr : RaiseAt t env g) :
     Decl.PrefixInv.{u} E t (topLim (g + 1)) env := by
   by_cases h1 : g < 33
   · rw [topLim_le33 (Nat.le_of_lt h1)] at h
@@ -87,16 +87,16 @@ theorem prefixInv_top_succ {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {env : Ix.Ke
   by_cases h5 : g = 45
   · subst h5
     rw [topLim_litBlock (show 41 ≤ 45 by omega) (show 45 ≤ 45 by omega)] at h
-    rw [topLim_tailBlock (show 46 ≤ 45 + 1 by omega) (show 45 + 1 ≤ 76 by omega)]
+    rw [topLim_tailBlock (show 46 ≤ 45 + 1 by omega) (show 45 + 1 ≤ 79 by omega)]
     exact prefixInv_raise_literal h (hr.literal rfl).1 (hr.literal rfl).2
-  by_cases h6 : g < 76
-  · rw [topLim_tailBlock (show 46 ≤ g by omega) (show g ≤ 76 by omega)] at h
-    rw [topLim_tailBlock (show 46 ≤ g + 1 by omega) (show g + 1 ≤ 76 by omega)]
+  by_cases h6 : g < 79
+  · rw [topLim_tailBlock (show 46 ≤ g by omega) (show g ≤ 79 by omega)] at h
+    rw [topLim_tailBlock (show 46 ≤ g + 1 by omega) (show g + 1 ≤ 79 by omega)]
     exact h
-  · have h7 : g = 76 := by omega
+  · have h7 : g = 79 := by omega
     subst h7
-    rw [topLim_tailBlock (show 46 ≤ 76 by omega) (show 76 ≤ 76 by omega)] at h
-    rw [topLim_none (show 77 ≤ 76 + 1 by omega)]
+    rw [topLim_tailBlock (show 46 ≤ 79 by omega) (show 79 ≤ 79 by omega)] at h
+    rw [topLim_none (show 80 ≤ 79 + 1 by omega)]
     exact prefixInv_raise_tail h none (hr.tail rfl)
 
 /-! ## Closing a group -/
@@ -107,7 +107,7 @@ shapes below `g + 1`, what the raise past `g` needs, and the extra clause carrie
 theorem bnd_close
     {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
     {t : Ix.Kernel.RoleTable} {g : Nat} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (hall : AllBound t) (hg : g < 77) (hb : Bnd.{u} X t (· < g) R env)
+    (hall : AllBound t) (hg : g < 80) (hb : Bnd.{u} X t (· < g) R env)
     (hkept : ∀ r ∈ roleGroup g, keptRole r → ∀ a, t.addressOf? r = some a →
       ∃ ci, env.find? (Ix.Kernel.Key.role r) = some ci ∧
         (PinnedBasis ci ∨ KeptIn t (recordOf R) (fun x => R.blobs.get? x) a ci))
@@ -186,14 +186,14 @@ private theorem group40_op : ∃ r ∈ roleGroup 40, r ∈ RoleOps.opRoles := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-private theorem groups_own_all : (List.range 77).all (fun g =>
+private theorem groups_own_all : (List.range 80).all (fun g =>
     (roleGroup g).all (fun r => Ix.SpecDigest.groupOf r == g)) = true := by
   decide +kernel
 
-/-- **A role of group `g` is of group `g`** (decided over the 77 groups). -/
+/-- **A role of group `g` is of group `g`** (decided over the 80 groups). -/
 theorem groupOf_of_mem_roleGroup {g : Nat} {r : Ix.Kernel.Role} (h : r ∈ roleGroup g) :
     Ix.SpecDigest.groupOf r = g := by
-  by_cases hg : g < 77
+  by_cases hg : g < 80
   · have h1 := List.all_eq_true.mp groups_own_all g (List.mem_range.mpr hg)
     exact beq_iff_eq.mp (List.all_eq_true.mp h1 r h)
   · rw [roleGroup_eq_nil (by rw [groups_length]; omega)] at h
@@ -207,7 +207,7 @@ theorem raiseAt_of_noOps {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon} {
     (hlit : g = 45 → Ix.Kernel.strLitSupported env = true ∧
       ∀ r ∈ literalRoles, Core.fabricatedRole r = true → ∀ a, t.addressOf? r = some a →
         ∃ ci, env.find? (Core.keyOf t a) = some ci)
-    (htail : g = 76 → Core.PrimEqnEnv env) :
+    (htail : g = 79 → Core.PrimEqnEnv env) :
     RaiseAt t env g where
   succ := fun hg r hr _ => by
     have hgr : Ix.SpecDigest.groupOf r = g := groupOf_of_mem_roleGroup hr

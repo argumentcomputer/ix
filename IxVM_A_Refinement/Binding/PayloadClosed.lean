@@ -3,7 +3,7 @@ import IxVM_A_Refinement.Binding.OpOrderBlock
 
 /-! # Payload closure, operation order, and run-fact discharge
 
-Proves by strong induction on the group index `g` (`6 ≤ g < 77`) that every address reached
+Proves by strong induction on the group index `g` (`6 ≤ g < 80`) that every address reached
 through the run's family-check payload (`PayReach t E₀ (runPayload calls bAddr t) g`) belongs to
 one of six closed classes (`PayClass`):
 1. `stored`: already held in `groupStore ... g`;
@@ -393,8 +393,8 @@ theorem payloadFacts_truncPay {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {Pay :
           truncPay_groupStore_eq (Nat.succ_le_of_lt hlt)] at hnew
         exact (hih k h6 hlt).notAxiomLike a c ((truncPay_payReach_iff hlt).mp h) hnew hc }
 
-/-- No group at or above 77 has any walk-reached address. -/
-theorem groupReach_empty_of_ge {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {g : Nat} (hg : 77 ≤ g)
+/-- No group at or above 80 has any walk-reached address. -/
+theorem groupReach_empty_of_ge {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {g : Nat} (hg : 80 ≤ g)
     {a : _root_.Address} (h : GroupReach t E₀ g a) : False := by
   have hnil : roleGroup g = [] := roleGroup_eq_nil (by rw [groups_length]; omega)
   induction h with
@@ -406,9 +406,9 @@ theorem groupReach_empty_of_ge {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {g : 
   | eqnsProof hr _ _ _ => rw [hnil] at hr; cases hr
   | eqnsAnchor hr _ _ _ => rw [hnil] at hr; cases hr
 
-/-- No group at or above 77 has any payload-reached address. -/
+/-- No group at or above 80 has any payload-reached address. -/
 theorem payReach_empty_of_ge {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {Pay : PayloadRel}
-    {g : Nat} (hg : 77 ≤ g) {a : _root_.Address} (h : PayReach t E₀ Pay g a) : False := by
+    {g : Nat} (hg : 80 ≤ g) {a : _root_.Address} (h : PayReach t E₀ Pay g a) : False := by
   induction h with
   | payload hB _ => exact groupReach_empty_of_ge hg hB
   | payloadOf _ _ ih => exact ih
@@ -539,14 +539,14 @@ theorem stored_logic_and_projMember (hC : CollisionFreeRun calls E₀) (hb : Bas
     (hax : AxiomRolesDeclared t E₀) (hroots : RootsSafe t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {Pay : PayloadRel} {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 77)
+    {Pay : PayloadRel} {g : Nat} (hg6 : 6 ≤ g) (hg77 : g ≤ 80)
     (hP_lt : PayloadFacts t E₀ (truncPay Pay g))
     {x : _root_.Address} {c : Ixon.Constant}
     (hheld : recordOf (groupStore t E₀ Pay g) x = some c) :
     InLogic c ∧
       (IsProj c → ∃ cb, recordOf E₀ (Ix.Cert.ownerOf x c) = some cb ∧
         ConstAddrOf (Ix.Cert.ownerOf x c) cb x) := by
-  have hval77 : ∀ k, k < 77 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
+  have hval77 : ∀ k, k < 80 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
     fun k _ => hvalAll k
   rw [← truncPay_groupStore_eq (n := g) (Nat.le_refl g)] at hheld
   obtain ⟨hsb, hE⟩ := (groupStore_recordOf hb hg6).mp hheld
@@ -568,7 +568,7 @@ theorem stored_logic_and_projMember (hC : CollisionFreeRun calls E₀) (hb : Bas
       exact ((groupStore_recordOf hb (Nat.le_refl 6)).mp h6).2
     exact ⟨cb, hcbE, hca⟩
   · obtain ⟨recs, hw⟩ := hws k
-    have hk77 : k < 77 := by omega
+    have hk77 : k < 80 := by omega
     rcases groupAdds_cases hC hax hw hadd with ⟨hr, r, -, hra⟩ |
         ⟨r, -, -, -, p, hp, hproj, hown, -, hca⟩ |
         ⟨ro, -, -, -, c₂, ax, hc₂, hi, hsafe⟩ | hpay
@@ -772,13 +772,13 @@ private theorem witness_in_payClass (hC : CollisionFreeRun calls E₀)
 and `AlreadyStoredRole` completeness on `groupStore ... g`. -/
 theorem payReach_in_payClass (hC : CollisionFreeRun calls E₀)
     (hbd : IxVM.Consistency.Bounded calls) (hb : BasisRowsLoaded E₀)
-    (hstep : RunStepStores calls t E₀) {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 77)
+    (hstep : RunStepStores calls t E₀) {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 80)
     (hcl_g : UsedClosed (groupStore t E₀ (runPayload calls bAddr t) g))
     (halr_g : ∀ x, AlreadyStoredRole t g x →
       (recordOf (groupStore t E₀ (runPayload calls bAddr t) g) x).isSome = true)
     {x : _root_.Address} (h : PayReach t E₀ (runPayload calls bAddr t) g x) :
     PayClass calls bAddr t E₀ g x := by
-  have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+  have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
   have hrec_g : ∀ y c, recordOf (groupStore t E₀ (runPayload calls bAddr t) g) y = some c →
       recordOf E₀ y = some c :=
     fun y c hy => ((groupStore_recordOf hb hg6).mp hy).2
@@ -994,7 +994,7 @@ theorem payReach_in_payClass (hC : CollisionFreeRun calls E₀)
 
 /-! ## Deriving `PayloadFactsAt` and `OpEarlier` at step `g` -/
 
-/-- The step invariant proved by strong induction on `g` (`6 ≤ g < 77`). -/
+/-- The step invariant proved by strong induction on `g` (`6 ≤ g < 80`). -/
 def StoreStepInv (calls : List (Call F)) (bAddr : _root_.Address)
     (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (g : Nat) : Prop :=
   PayloadFactsAt t E₀ (runPayload calls bAddr t) g ∧
@@ -1067,7 +1067,7 @@ private theorem storedOpEarlier (hC : CollisionFreeRun calls E₀) (hb : BasisRo
         rw [ep] at hproj
         exact standalone_not_proj (Or.inl ⟨d, hcd⟩) hproj
 
-/-- **Strong induction establishing `StoreStepInv` for every group `6 ≤ g < 77`.** -/
+/-- **Strong induction establishing `StoreStepInv` for every group `6 ≤ g < 80`.** -/
 theorem storeStepInv_all (hC : CollisionFreeRun calls E₀)
     (hbd : IxVM.Consistency.Bounded calls) (hb : BasisRowsLoaded E₀)
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
@@ -1075,8 +1075,8 @@ theorem storeStepInv_all (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g < 77 → StoreStepInv calls bAddr t E₀ g := by
-  have hval77 : ∀ k, k < 77 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
+    ∀ g, 6 ≤ g → g < 80 → StoreStepInv calls bAddr t E₀ g := by
+  have hval77 : ∀ k, k < 80 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
     fun k _ => hvalAll k
   intro g
   induction g using Nat.strong_induction_on with
@@ -1096,7 +1096,7 @@ theorem storeStepInv_all (hC : CollisionFreeRun calls E₀)
       obtain ⟨cx, hcx⟩ := storedBelow_record hC hb hax hP_lt hws hsb
       rw [(groupStore_recordOf hb hg6).mpr ⟨hsb, hcx⟩]
       rfl
-    have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+    have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
     have hcls : ∀ x, PayReach t E₀ (runPayload calls bAddr t) g x →
         PayClass calls bAddr t E₀ g x :=
       fun x hx => payReach_in_payClass hC hbd hb hstep hg6 hg77 hcl_g halr_g hx
@@ -1339,7 +1339,7 @@ theorem payloadFacts_of_run (hC : CollisionFreeRun calls E₀)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
     PayloadFacts t E₀ (runPayload calls bAddr t) := by
   have hinv := storeStepInv_all hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  have hbounds : ∀ g a, PayReach t E₀ (runPayload calls bAddr t) g a → 6 ≤ g ∧ g < 77 := by
+  have hbounds : ∀ g a, PayReach t E₀ (runPayload calls bAddr t) g a → 6 ≤ g ∧ g < 80 := by
     intro g a h
     have h6 : 6 ≤ g := by
       induction h with
@@ -1347,7 +1347,7 @@ theorem payloadFacts_of_run (hC : CollisionFreeRun calls E₀)
       | payloadOf _ hp _ => exact hp.1
       | ref _ _ _ ih => exact ih
       | owner _ _ _ ih => exact ih
-    have h77 : g < 77 := by
+    have h77 : g < 80 := by
       by_contra hge
       exact payReach_empty_of_ge (Nat.le_of_not_lt hge) h
     exact ⟨h6, h77⟩
@@ -1404,7 +1404,7 @@ theorem payReach_payClass_of_run (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 77) {x : _root_.Address}
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 80) {x : _root_.Address}
     (hx : PayReach t E₀ (runPayload calls bAddr t) g x) :
     PayClass calls bAddr t E₀ g x := by
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
@@ -1427,7 +1427,7 @@ theorem claimed_of_run (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g < 77 → ∀ (A : _root_.Address) (c : Ixon.Constant)
+    ∀ g, 6 ≤ g → g < 80 → ∀ (A : _root_.Address) (c : Ixon.Constant)
       (rs' : Array Ixon.MutConst),
       New (groupStore t E₀ (runPayload calls bAddr t) g)
         (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) A →
@@ -1500,7 +1500,7 @@ theorem payloadChecked_of_run (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g < 77 → ∀ a c,
+    ∀ g, 6 ≤ g → g < 80 → ∀ a c,
       PayReach t E₀ (runPayload calls bAddr t) g a →
       New (groupStore t E₀ (runPayload calls bAddr t) g)
         (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) a →
@@ -1511,7 +1511,7 @@ theorem payloadChecked_of_run (hC : CollisionFreeRun calls E₀)
           New (groupStore t E₀ (runPayload calls bAddr t) g)
             (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) B := by
   intro g hg6 hg77 a c hpr hnew hcR' hunit hntw
-  have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+  have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
   obtain ⟨recs, hw⟩ := hws g
   have hE : recordOf E₀ a = some c := ((groupStore_recordOf hb (Nat.le_succ_of_le hg6)).mp hcR').2
   cases payReach_payClass_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws hg6 hg77 hpr with
@@ -1553,7 +1553,7 @@ theorem payloadChecked_of_run (hC : CollisionFreeRun calls E₀)
     rw [ec] at hpr
     exact (unitKind_not_proj hunit hpr).elim
 
-/-- **No inert axiom record is ever stored in `groupStore ... g` (`6 ≤ g ≤ 77`).** -/
+/-- **No inert axiom record is ever stored in `groupStore ... g` (`6 ≤ g ≤ 80`).** -/
 theorem inert_not_in_groupStore (hC : CollisionFreeRun calls E₀)
     (hbd : IxVM.Consistency.Bounded calls) (hb : BasisRowsLoaded E₀)
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
@@ -1561,10 +1561,10 @@ theorem inert_not_in_groupStore (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g ≤ 77 → ∀ x, InertAt t x →
+    ∀ g, 6 ≤ g → g ≤ 80 → ∀ x, InertAt t x →
       recordOf (groupStore t E₀ (runPayload calls bAddr t) g) x = none := by
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  have hval77 : ∀ k, k < 77 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
+  have hval77 : ∀ k, k < 80 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
     fun k _ => hvalAll k
   have hwf : t.wf = true := wf_of_check hcheck
   have hinertAx : ∀ x, InertAt t x → ∀ c, recordOf E₀ x = some c →
@@ -1606,7 +1606,7 @@ theorem inert_not_in_groupStore (hC : CollisionFreeRun calls E₀)
         rw [er, basisRoles_not_inert r' hr'] at hroIn
         cases hroIn
     · have hn6 : 6 ≤ n := by omega
-      have hn77 : n < 77 := by omega
+      have hn77 : n < 80 := by omega
       have hprev := ih hn6 (by omega) x hin
       cases hrec : recordOf (groupStore t E₀ (runPayload calls bAddr t) (n + 1)) x with
       | none => rfl
@@ -1624,7 +1624,7 @@ theorem inert_not_in_groupStore (hC : CollisionFreeRun calls E₀)
         rw [er, stdAxiom_not_inert r hs] at hroIn
         cases hroIn
 
-/-- **Discharges `RunFactsLeft`** at every group `6 ≤ g < 77`. -/
+/-- **Discharges `RunFactsLeft`** at every group `6 ≤ g < 80`. -/
 theorem runFactsLeft_of_run (hC : CollisionFreeRun calls E₀)
     (hbd : IxVM.Consistency.Bounded calls) (hb : BasisRowsLoaded E₀)
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
@@ -1632,13 +1632,13 @@ theorem runFactsLeft_of_run (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g < 77 → ∀ rk : Nat → _root_.Address → Nat,
+    ∀ g, 6 ≤ g → g < 80 → ∀ rk : Nat → _root_.Address → Nat,
       RunFactsLeft (observedRun calls bAddr t E₀ rk) t g
         (groupStore t E₀ (runPayload calls bAddr t) g)
         (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) (runFamOf calls bAddr t E₀ g)
         (runAdv calls bAddr t g) (PayReach t E₀ (runPayload calls bAddr t) g) := by
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  have hval77 : ∀ k, k < 77 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
+  have hval77 : ∀ k, k < 80 → ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r :=
     fun k _ => hvalAll k
   have hinert := inert_not_in_groupStore hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
   intro g hg6 hg77 rk
@@ -1668,7 +1668,7 @@ theorem runFactsLeft_of_run (hC : CollisionFreeRun calls E₀)
       famNotInert := fun B _ x _ hnew _ hu => hnotInert_of_held B x hnew.1 hu
       famNeedOk := fun B rb x hfam hnew hpay hu => ?_ }
   · obtain ⟨hnew, hcR', hunit, -, -, -, hntw⟩ := hA
-    have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+    have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
     have hE : recordOf E₀ A = some c :=
       ((groupStore_recordOf hb (Nat.le_succ_of_le hg6)).mp hcR').2
     have hxE : ∃ cx, recordOf E₀ x = some cx := by
@@ -1709,7 +1709,7 @@ theorem runFactsLeft_of_run (hC : CollisionFreeRun calls E₀)
       rw [ec] at hpr
       exact (unitKind_not_proj hunit hpr).elim
   · obtain ⟨-, hmod, cs, hfc⟩ := runFamOf_spec hfam
-    have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+    have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
     obtain ⟨cb, ms, hcb, hms, hpos, hallIndc⟩ :=
       familyCall_block_indc_nonempty hC.runStore hC.hashedStored hfc
     cases payReach_payClass_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws hg6 hg77 hpay with

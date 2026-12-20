@@ -141,6 +141,47 @@ theorem checkBlockTeles_freshAt {env : Env md} {nP : Nat} :
     · rw [hn]; exact ⟨hf, hs⟩
     · exact hall x hx
 
+/-- **The formers' stage (`BlockIndsRunJ`)**: the formers consed onto the store, the record
+completed with the result sorts, every former named for its member and fresh, with no
+projection-table shape. -/
+theorem blockIndsRunJ_freshAt {J : Judgements md} {env env₁ : Env md} {p : BlockParts md}
+    {isRec : Bool} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
+    (h : BlockIndsRunJ J env p isRec env₁ cvTas p₁) :
+    env₁ = Ix.Kernel.consBlockInds p₁ isRec cvTas 0 env ∧
+    (∃ s0 ss, p₁ = p.toBlockShape.withSorts s0 ss) ∧
+    cvTas.map (·.name) = p.members.map (·.cvT.name) ∧
+    ∀ cv ∈ cvTas, env.find? cv.name = none ∧ cv.name.isProjFnShape = false := by
+  obtain ⟨ms0, rest, cvTa0, s0, cvs, hm, hq, hcvs, -, rfl, rfl, rfl⟩ := h
+  have htele : ∀ {ms : MemberShape md} {cvTa : ConstantVal md} {s : Level},
+      BlockTeleRunJ J env p.nP ms cvTa s →
+      cvTa.name = ms.cvT.name ∧ env.find? ms.cvT.name = none ∧
+        ms.cvT.name.isProjFnShape = false := by
+    intro ms cvTa s ht
+    obtain ⟨cvT, -, hn, -, hccv, -⟩ := ht
+    obtain ⟨hfr, -, hpsh, -, -, -, _, _, _, -, -, -, -, -, rfl⟩ := hccv.inv
+    exact ⟨hn, by rwa [← hn], by rwa [← hn]⟩
+  obtain ⟨hn0, hf0, hs0⟩ := htele hq
+  obtain ⟨hlen, hall⟩ := hcvs
+  refine ⟨rfl, ⟨_, _, rfl⟩, ?_, ?_⟩
+  · rw [hm]
+    simp only [List.map_cons, List.map_map, hn0, List.cons.injEq, true_and]
+    refine List.ext_getElem (by simp [hlen]) fun i h₁ h₂ => ?_
+    simp only [List.length_map] at h₁ h₂
+    obtain ⟨q, hq', hrun⟩ := hall i rest[i] (List.getElem?_eq_getElem h₂)
+    obtain rfl : cvs[i] = q := Option.some.inj ((List.getElem?_eq_getElem h₁).symm.trans hq')
+    simp only [List.getElem_map, Function.comp_apply]
+    exact (htele hrun).1
+  · intro cv hcv
+    rcases List.mem_cons.mp hcv with rfl | hcv
+    · rw [hn0]; exact ⟨hf0, hs0⟩
+    · obtain ⟨q, hq', rfl⟩ := List.mem_map.mp hcv
+      obtain ⟨i, hi⟩ := List.getElem?_of_mem hq'
+      have hil : i < rest.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
+      obtain ⟨q', hq'', hrun⟩ := hall i rest[i] (List.getElem?_eq_getElem hil)
+      obtain rfl : q = q' := Option.some.inj (hi.symm.trans hq'')
+      obtain ⟨hn, hf, hs⟩ := htele hrun
+      rw [hn]; exact ⟨hf, hs⟩
+
 /-- **The formers' stage**: the formers consed onto the store, the record completed with the
 result sorts, every former named for its member and fresh, with no projection-table shape. -/
 theorem checkBlockInds_freshAt {env env₁ : Env md} {p : BlockParts md} {isRec : Bool}
@@ -237,6 +278,62 @@ theorem checkDeclCtors_freshAt {env₀ env : Env md} {T : Key md} {lps : List Ix
     rcases List.mem_cons.mp hx with rfl | hx
     · simp only; rw [hn]; exact ⟨hf, hs⟩
     · exact hall x hx
+
+theorem declCtorRunJ_freshAt {J : Judgements md} {env₀ env : Env md} {T : Key md}
+    {lps : List Ix.Kernel.LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
+    {cvC cvTa cvCa : ConstantVal md} {nF : Nat} {sorts : List Level}
+    (h : DeclCtorRunJ J env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts) :
+    cvCa.name = cvC.name ∧ env.find? cvC.name = none ∧ cvC.name.isProjFnShape = false := by
+  obtain ⟨hfr, -, hpsh, -, -, -, _, _, _, -, -, -, -, -, rfl⟩ := h.1.inv
+  exact ⟨rfl, hfr, hpsh⟩
+
+theorem declCtorsRunJ_freshAt {J : Judgements md} {env₀ env : Env md} {T : Key md}
+    {lps : List Ix.Kernel.LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
+    {cvTa : ConstantVal md} {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
+    (h : DeclCtorsRunJ J env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss) :
+    ctorsA.map (fun cA => (cA.1.name, cA.2)) = cs.map (fun c => (c.1.name, c.2)) ∧
+    ∀ cA ∈ ctorsA, env.find? cA.1.name = none ∧ cA.1.name.isProjFnShape = false := by
+  obtain ⟨hlen, -, hall⟩ := h
+  constructor
+  · refine List.ext_getElem (by simp [hlen]) fun j h₁ h₂ => ?_
+    simp only [List.length_map] at h₁ h₂
+    obtain ⟨hnF, sorts, -, hrun⟩ := hall j cs[j] ctorsA[j]
+      (List.getElem?_eq_getElem h₂) (List.getElem?_eq_getElem h₁)
+    obtain ⟨hn, -, -⟩ := declCtorRunJ_freshAt hrun
+    simp only [List.getElem_map, hn, hnF]
+  · intro cA hcA
+    obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
+    have hjl : j < cs.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hj).1
+    obtain ⟨-, sorts, -, hrun⟩ := hall j cs[j] cA (List.getElem?_eq_getElem hjl) hj
+    obtain ⟨hn, hf, hs⟩ := declCtorRunJ_freshAt hrun
+    rw [hn]; exact ⟨hf, hs⟩
+
+/-- **The constructors' stage (`BlockCtorsRunJ`)**: every member's constructors stored under
+the declared names and field counts, each fresh at the formers' environment, with no
+projection-table shape. -/
+theorem blockCtorsRunJ_freshAt {J : Judgements md} {env₀ env : Env md} {q : BlockShape md}
+    {l : List (MemberShape md × ConstantVal md)} {ctorsAs : List (List (ConstantVal md × Nat))}
+    {sortsss : List (List (List Level))}
+    (h : BlockCtorsRunJ J env₀ env q l ctorsAs sortsss) :
+    ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
+      = l.map (fun mc => mc.1.ctors.map (fun c => (c.1.name, c.2))) ∧
+    ∀ ctorsA ∈ ctorsAs, ∀ cA ∈ ctorsA,
+      env.find? cA.1.name = none ∧ cA.1.name.isProjFnShape = false := by
+  obtain ⟨hlen, -, hall⟩ := h
+  constructor
+  · refine List.ext_getElem (by simp [hlen]) fun i h₁ h₂ => ?_
+    simp only [List.length_map] at h₁ h₂
+    obtain ⟨ctorsA, sortss, hcA, -, hrun⟩ := hall i l[i] (List.getElem?_eq_getElem h₂)
+    obtain rfl : ctorsAs[i] = ctorsA :=
+      Option.some.inj ((List.getElem?_eq_getElem h₁).symm.trans hcA)
+    simp only [List.getElem_map]
+    exact (declCtorsRunJ_freshAt hrun).1
+  · intro A hA
+    obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+    have hil : i < l.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
+    obtain ⟨ctorsA, sortss, hcA, -, hrun⟩ := hall i l[i] (List.getElem?_eq_getElem hil)
+    obtain rfl : A = ctorsA := Option.some.inj (hi.symm.trans hcA)
+    exact (declCtorsRunJ_freshAt hrun).2
 
 /-- **The constructors' stage**: every member's constructors stored under the declared names
 and field counts, each fresh at the formers' environment, with no projection-table shape. -/
@@ -548,18 +645,18 @@ theorem checkBlockTables_envExt_base {env : Env md} {q : BlockShape md} :
 theorem declBlockRunJ_envExt {J : Judgements md} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {p₀ : BlockParts md}
     (h : DeclBlockRunJ J env block p₀ env₂) : EnvExt env env₂ := by
-  obtain ⟨-, -, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds,
+  obtain ⟨-, -, ops, -, _, -, _, _, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds,
     nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, -, -, -, -, -, hRec, hSt, -, hTbl,
     -⟩ := h
   subst hp
-  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := blockIndsRunJ_freshAt hInd
   have hX₁ : EnvExt env (Ix.Kernel.consBlockInds p₁ isRec cvTas 0 env) :=
     EnvExt.consBlockInds_base (EnvExt.refl env) hfT
-  obtain ⟨-, hfC⟩ := checkBlockCtors_freshAt hCtors
+  obtain ⟨-, hfC⟩ := blockCtorsRunJ_freshAt hCtors
   have hX₂ := EnvExt.consBlockCtors_base (nP := p₁.nP) hX₁
     (fun cs hcs c hc => ⟨find?_none_consBlockIndsAt (hfC cs hcs c hc).1, (hfC cs hcs c hc).2⟩)
   have hfR := checkBlockRec_freshAt hRec
-  obtain ⟨-, -, -, -, -, -, hnames, -⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+  obtain ⟨-, -, -, -, -, -, hnames, -⟩ := hSt.inv
   have hX₃ := EnvExt.consBlockRecsT_base (find? := (Ix.Kernel.consBlockCtors p₁.nP ctorsAs
       (Ix.Kernel.consBlockInds p₁ isRec cvTas 0 env)).find?)
     (res := (·.constsResolve (Ix.Kernel.consBlockCtors p₁.nP ctorsAs
@@ -590,17 +687,17 @@ open Ix.Kernel (consBlockInds consBlockCtors blockCapsAt)
 theorem declBlockRunJ_etaClosed {J : Judgements md} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {p₀ : BlockParts md} (hE : EtaFamiliesClosed env)
     (h : DeclBlockRunJ J env block p₀ env₂) : EtaFamiliesClosed env₂ := by
-  obtain ⟨hndC, -, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
+  obtain ⟨hndC, -, ops, -, _, -, _, _, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
     kinds, nfs, pos, st, isorts, rs, rs', hInd, hp, hCtors, -, -, -, -, -, -, hRec, hSt, -,
     hTbl, -⟩ := h
   subst hp
-  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, hfT₀⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, hfT₀⟩ := blockIndsRunJ_freshAt hInd
   have hlenCv : cvTas.length = p₁.members.length := by
     have := congrArg List.length hnT
     simp only [List.length_map] at this
     rw [this, hp₁]; rfl
   have hfT : ∀ cv ∈ cvTas, env.find? cv.name = none := fun cv hcv => (hfT₀ cv hcv).1
-  obtain ⟨hnames₀, hfC₀⟩ := checkBlockCtors_freshAt hCtors
+  obtain ⟨hnames₀, hfC₀⟩ := blockCtorsRunJ_freshAt hCtors
   have hfC : ∀ A ∈ ctorsAs, ∀ cA ∈ A,
       (consBlockInds p₁ isRec cvTas 0 env).find? cA.1.name = none :=
     fun A hA cA hcA => (hfC₀ A hA cA hcA).1
@@ -679,7 +776,7 @@ theorem declBlockRunJ_etaClosed {J : Judgements md} {env env₂ : Env md}
   have hfresh : ∀ o ∈ rs,
       (consBlockCtors p₁.nP ctorsAs (consBlockInds p₁ isRec cvTas 0 env)).find? o.1.name
         = none := fun o ho => (checkBlockRec_freshAt hRec o ho).1
-  obtain ⟨-, -, -, -, -, -, hnames', -⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+  obtain ⟨-, -, -, -, -, -, hnames', -⟩ := hSt.inv
   refine checkBlockTables_etaClosed ?_ hTbl
   refine EtaFamiliesClosed.keep hEC (consBlockRecsT_extEta (ExtEta.refl _) fun r hr => ?_)
   obtain ⟨o', ho', rfl⟩ := List.mem_map.mp hr
@@ -716,8 +813,12 @@ theorem DeclBlockRunJ.mono {J₁ J₂ : Judgements md} {env env₂ : Env md}
     (hsort : ∀ env d t u, J₁.sort env d t u → J₂.sort env d t u)
     (hwhnf : ∀ env d e w, J₁.whnf env d e w → J₂.whnf env d e w)
     (h : DeclBlockRunJ J₁ env block p₀ env₂) : DeclBlockRunJ J₂ env block p₀ env₂ := by
-  obtain ⟨hnd₁, hnd₂, ops, hJ, rest⟩ := h
-  exact ⟨hnd₁, hnd₂, ops, hJ.mono hannot hinfer hdefeq hsort hwhnf, rest⟩
+  obtain ⟨hnd₁, hnd₂, ops, hJ, eqLvl, heqLvl, rootFuel, seedFuel, isRec, env₁, cvTas, p₁, p, ctorsAs,
+    sortsss, ctx, holes, rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, rest⟩ := h
+  exact ⟨hnd₁, hnd₂, ops, hJ.mono hannot hinfer hdefeq hsort hwhnf, eqLvl, heqLvl, rootFuel,
+    seedFuel, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds, nfs, pos, st,
+    isorts, out, out', hInd.mono hannot hinfer hdefeq hsort, hp,
+    hCtors.mono hannot hinfer hdefeq hsort, rest⟩
 
 /-- **The route over a package whose relations include the first's.** -/
 theorem BlockRouteJ.mono {J₁ J₂ : Judgements md} {env env₂ : Env md}

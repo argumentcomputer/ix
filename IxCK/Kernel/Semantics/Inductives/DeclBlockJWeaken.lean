@@ -101,9 +101,10 @@ theorem declBlockRunJ_replay {J : Judgements md} {R : Env md → Env md → Prop
       OpsEq ops (transOps R ops env X) ⟨added ++ env.consts⟩ ⟨added ++ X.consts⟩ :=
     fun added ha => opsEq_transOps (hR added ha)
   -- the formers
-  obtain ⟨-, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := checkBlockInds_freshAt hInd
-  obtain ⟨rfl, hInd'⟩ := checkBlockInds_replay
+  obtain ⟨-, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := blockIndsRunJ_freshAt hInd
+  obtain ⟨rfl, hInd'⟩ := blockIndsRunJ_replay
     (show OpsEq ops (transOps R ops env X) env X from hOps [] trivial) hF
+    (hmove (show R env X from hR [] trivial))
     (fun ms hms hn => by
       obtain ⟨caps, hm⟩ := blockParts?_member_mem hp ms hms
       exact hfrB _ hm hn) hInd
@@ -128,8 +129,11 @@ theorem declBlockRunJ_replay {J : Judgements md} {R : Env md → Env md → Prop
     rw [hAI env, hAI X]; exact hOps AI hAIok
   have hF1 := FindSim.consBlockInds hF p₁ isRec cvTas 0
   -- the constructors
-  obtain ⟨hnC, hfC⟩ := checkBlockCtors_freshAt hCtors
-  have hCtors' := checkBlockCtors_replay hA1 hF1 hF1 (fun mc hmc c hc hn => by
+  obtain ⟨hnC, hfC⟩ := blockCtorsRunJ_freshAt hCtors
+  have hM1 : JudgementsMove J (consBlockInds p₁ isRec cvTas 0 env)
+      (consBlockInds p₁ isRec cvTas 0 X) := by
+    rw [hAI env, hAI X]; exact hmove (hR AI hAIok)
+  have hCtors' := blockCtorsRunJ_replay hA1 hF1 hF1 hM1 (fun mc hmc c hc hn => by
       have hms : mc.1 ∈ p₀.members := by
         have := (List.of_mem_zip hmc).1; rwa [hmembers] at this
       obtain ⟨ci, hci, hcin⟩ := blockParts?_ctor_mem hp mc.1 hms c hc

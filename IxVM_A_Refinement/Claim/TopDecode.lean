@@ -8,7 +8,7 @@ typing claim in scope (`InScopeTyping`: a `check` or `checkEnv` claim that names
 assumes no leaves and is not a literal class), whether it validates its role table (validator
 `3`) or assumes it (validator `4`), for a table `t` admitted at the address its context names.
 The run hashed a collision with the claim's bytes, the table's bytes or the committed footprint,
-or it loaded the context at the limit `some 77` or `none` (`load_role_ctx_lim_spec`) and called
+or it loaded the context at the limit `some 80` or `none` (`load_role_ctx_lim_spec`) and called
 the seed's check (`assert_claimable`, `run_check_transitive`) or the walk of the leaves
 (`walk_leaves_owned`) under it. The proof is that of `verify_claim_decode_spec` with the table
 taken from its admission and the context represented at its limit (`RCLimRep`). -/
@@ -240,12 +240,12 @@ private theorem td_run_check_env_none_lim_spec {V : View} {extra : List ByteArra
       simp at hax
   · exact absurd rfl (hne266 [] rfl)
 
-/-- The context `load_role_ctx_lim_spec` loads is at the limit `some 77` or `none`. -/
+/-- The context `load_role_ctx_lim_spec` loads is at the limit `some 80` or `none`. -/
 private theorem td_lim_of {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
     {x_v r : SourceValue F} {h : Heap F}
-    (hok : (x_v = .field 3 ∧ RCLimRep t bAddr (some 77) h r) ∨
+    (hok : (x_v = .field 3 ∧ RCLimRep t bAddr (some 80) h r) ∨
       (x_v = .field 4 ∧ RCLimRep t bAddr none h r)) :
-    ∃ lim : Option Nat, (lim = some 77 ∨ lim = none) ∧ RCLimRep t bAddr lim h r := by
+    ∃ lim : Option Nat, (lim = some 80 ∨ lim = none) ∧ RCLimRep t bAddr lim h r := by
   rcases hok with ⟨-, hr⟩ | ⟨-, hr⟩
   · exact ⟨_, .inl rfl, hr⟩
   · exact ⟨_, .inr rfl, hr⟩
@@ -255,7 +255,7 @@ private theorem td_lim_of {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
 /-- **`IxVM::verify_claim` on a typing claim in scope** (`InScopeTyping`), for a table `t`
 admitted at the address the claim's context names from the bytes `tb`: the run hashed a
 collision with the claim's bytes, `tb` or the committed footprint, or it loaded the context at
-the limit `some 77` (validator `3`) or `none` (validator `4`) and called, for `check`, the
+the limit `some 80` (validator `3`) or `none` (validator `4`) and called, for `check`, the
 seed's `assert_claimable` and `run_check_transitive`, and for `checkEnv`, `walk_leaves_owned`
 on the tree's leaves. -/
 theorem verify_claim_decode_typing_spec
@@ -269,7 +269,7 @@ theorem verify_claim_decode_typing_spec
     {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: IxVM.Consistency.committedFootprint) calls ∨
-    ∃ lim : Option Nat, (lim = some 77 ∨ lim = none) ∧
+    ∃ lim : Option Nat, (lim = some 80 ∨ lim = none) ∧
       ((∃ (a : _root_.Address) (h₁ h₂ h₃ : Heap F) (x_rc x_a v₁ v₂ : SourceValue F)
           (cs₁ cs₂ : List (Call F)),
           seeds = [a] ∧ RCLimRep t ctx.binding lim h₁ x_rc ∧ BaseSeams.addr h₁ x_a a ∧

@@ -4,8 +4,8 @@ import IxVM_A_Refinement.Decl.NativeCommon
 /-! # The spine of `KernelRoles::validate_binding`
 
 A `binding` claim runs `KernelRoles::validate_binding(binding)`: it loads the role table, asserts
-that every role is bound (`assert_all_roles_bound`, a loop over the 108 roles), and admits every
-validation group in order (`admit_all_groups`, a loop over the 77 groups, each a call of
+that every role is bound (`assert_all_roles_bound`, a loop over the 111 roles), and admits every
+validation group in order (`admit_all_groups`, a loop over the 80 groups, each a call of
 `group_admit`).
 
 * `assert_all_roles_bound_spec`: from a role index on, every role is bound.
@@ -14,7 +14,7 @@ validation group in order (`admit_all_groups`, a loop over the 77 groups, each a
   (`ValidateRoleIn`).
 * `validate_binding_spine`: the observed `validate_binding` call holds the observed
   `load_role_table` call, and for every table that the loaded value represents, the table binds
-  every role and every role of each of the 77 groups has its observed validation.
+  every role and every role of each of the 80 groups has its observed validation.
 
 What is not here: that the loaded value represents an admitted table. `Claim.load_role_table_spec`
 has that for a table given in advance (the typing direction); the binding direction has to produce
@@ -43,8 +43,8 @@ private theorem natCast_field_inj {a b : Nat} (ha : a < 4294967296) (hb : b < 42
   rw [RolesAux.val_natCast (by omega), RolesAux.val_natCast (by omega)] at hv
   exact hv
 
-/-- Every index below 108 is a role's. -/
-theorem exists_role_idx {k : Nat} (hk : k < 108) : ∃ ro : Ix.Kernel.Role, ro.idx = k := by
+/-- Every index below 111 is a role's. -/
+theorem exists_role_idx {k : Nat} (hk : k < 111) : ∃ ro : Ix.Kernel.Role, ro.idx = k := by
   have hc := Ix.Kernel.Role.ofIdx?_idx_below k hk
   cases hro : Ix.Kernel.Role.ofIdx? k with
   | none =>
@@ -53,7 +53,7 @@ theorem exists_role_idx {k : Nat} (hk : k < 108) : ∃ ro : Ix.Kernel.Role, ro.i
 
 /-- **`KernelRoles::assert_all_roles_bound(tbl, k)`**: every role from index `k` on is bound. -/
 theorem assert_all_roles_bound_spec {t : Ix.Kernel.RoleTable} :
-    ∀ (n k : Nat), k + n = 108 →
+    ∀ (n k : Nat), k + n = 111 →
       ∀ {x_tbl r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
         TableRep t h x_tbl →
         ObsFn W "KernelRoles::assert_all_roles_bound" [x_tbl, .field ((k : Nat) : F)] h r h'
@@ -71,7 +71,7 @@ theorem assert_all_roles_bound_spec {t : Ix.Kernel.RoleTable} :
     | n0 m2 y11 cs22 ev24 op17 he31 he32 hc33 =>
       obtain ⟨rfl, -, -⟩ := Obs.«KernelRoleSpec::role_count».obs ev24
       obtain ⟨x, hx1, hx2⟩ := RolesAux.evalBinOp_sub_eq_zero_inv op17
-      have e : ((k : Nat) : F) = ((108 : Nat) : F) := by
+      have e : ((k : Nat) : F) = ((111 : Nat) : F) := by
         rw [Nat.cast_ofNat]
         exact (Value.field.inj hx1).trans (Value.field.inj hx2).symm
       have := natCast_field_inj (by omega) (by omega) e
@@ -103,13 +103,13 @@ theorem assert_all_roles_bound_spec {t : Ix.Kernel.RoleTable} :
           (Nat.succ_le_of_lt hlt)
 
 /-- **`KernelRoles::admit_all_groups(tbl, k)`, as observed**: every role of every group from `k`
-to 76 has its observed validation under the role context at its group's validation limit. -/
+to 79 has its observed validation under the role context at its group's validation limit. -/
 theorem admit_all_groups_observed {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address} :
-    ∀ (n k : Nat), k + n = 77 →
+    ∀ (n k : Nat), k + n = 80 →
       ∀ {x_tbl r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
         Claim.TableFullRep t bAddr h x_tbl →
         ObsFn W "KernelRoles::admit_all_groups" [x_tbl, .field ((k : Nat) : F)] h r h' calls →
-        ∀ g, k ≤ g → g < 77 → ∀ ro ∈ groupRoles g, ValidateRoleIn calls bAddr t g ro := by
+        ∀ g, k ≤ g → g < 80 → ∀ ro ∈ groupRoles g, ValidateRoleIn calls bAddr t g ro := by
   intro n
   induction n with
   | zero =>
@@ -121,7 +121,7 @@ theorem admit_all_groups_observed {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
     | n0 m2 y11 cs22 ev24 op17 he31 he32 hc33 =>
       obtain ⟨rfl, -, -⟩ := Obs.«KernelRoleSpec::group_count».obs ev24
       obtain ⟨x, hx1, hx2⟩ := RolesAux.evalBinOp_sub_eq_zero_inv op17
-      have e : ((k : Nat) : F) = ((77 : Nat) : F) := by
+      have e : ((k : Nat) : F) = ((80 : Nat) : F) := by
         rw [Nat.cast_ofNat]
         exact (Value.field.inj hx1).trans (Value.field.inj hx2).symm
       have := natCast_field_inj (by omega) (by omega) e
@@ -154,7 +154,7 @@ theorem ValidateBindingIn.mono {cs₁ cs₂ : List (Call F)} {a : _root_.Address
 /-- **The spine of `KernelRoles::validate_binding`** (module docstring): the observed call is the
 observed calls of `load_role_table`, `assert_all_roles_bound` and `admit_all_groups` in turn, and
 for every table the loaded value represents at an address, the table binds every role and every
-role of each of the 77 groups has its observed validation. -/
+role of each of the 80 groups has its observed validation. -/
 theorem validate_binding_spine {x_a res : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)}
     (ev : ObsFn W "KernelRoles::validate_binding" [x_a] h res h' calls) :
@@ -166,7 +166,7 @@ theorem validate_binding_spine {x_a res : SourceValue F} {h h' : Heap F}
       ∀ (t : Ix.Kernel.RoleTable) (bAddr : _root_.Address),
         Claim.TableFullRep t bAddr h₁ x_tbl →
         (∀ ro : Ix.Kernel.Role, (t.addressOf? ro).isSome = true) ∧
-        ∀ g, g < 77 → ∀ ro ∈ groupRoles g, ValidateRoleIn calls bAddr t g ro := by
+        ∀ g, g < 80 → ∀ ro ∈ groupRoles g, ValidateRoleIn calls bAddr t g ro := by
   obtain ⟨v1, m2, cs12, v23, m24, cs34, cs55, ev14, ev36, ev57, hc73⟩ :=
     Obs.«KernelRoles::validate_binding».obs ev
   have hsub1 : ∀ cl ∈ cs12, cl ∈ calls := fun cl hm => by rw [hc73]; simp [hm]
@@ -178,13 +178,13 @@ theorem validate_binding_spine {x_a res : SourceValue F} {h h' : Heap F}
         m2 v23 m24 cs34 := by
       rw [Nat.cast_zero]
       exact ev36
-    exact assert_all_roles_bound_spec 108 0 (by omega) htbl.toTableRep ev36' ro (Nat.zero_le _)
+    exact assert_all_roles_bound_spec 111 0 (by omega) htbl.toTableRep ev36' ro (Nat.zero_le _)
   · intro g hg ro hro
     have ev57' : ObsFn W "KernelRoles::admit_all_groups" [v1, .field ((0 : Nat) : F)]
         m24 res h' cs55 := by
       rw [Nat.cast_zero]
       exact ev57
-    exact (admit_all_groups_observed 77 0 (by omega) (htbl.mono ev36.heap_extends) ev57' g
+    exact (admit_all_groups_observed 80 0 (by omega) (htbl.mono ev36.heap_extends) ev57' g
       (Nat.zero_le _) hg ro hro).mono hsub3
 
 end IxVM.Refinement.RoleVal

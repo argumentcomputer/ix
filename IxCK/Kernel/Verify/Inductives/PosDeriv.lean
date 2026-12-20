@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Inductives.PosDefs
+public import IxCK.Kernel.Verify.Inductives.NestContInv
 public import IxCK.Kernel.Verify.Shift
 public import IxCK.Kernel.Semantics.DeclJ
 
@@ -284,8 +285,8 @@ inductive PosD (J : Judgements md) (env : (Env md)) (ctx : (NestCtx md))
       (hds : ∀ x ∈ w.getAppArgs.take nPc,
         x.bvarB = 0 ∧ x.fvarB ≤ ctx.hiAt prog.length)
       (hdsw : ∀ x ∈ w.getAppArgs.take nPc, Expr.WScoped (ctx.hiAt prog.length) x)
-      (hnI : nestInstType (m := (CheckM md)) ctx (ctx.hiAt prog.length)
-        ⟨n, us, w.getAppArgs.take nPc⟩ = .ok (nI, cty))
+      (hnI : NestInstTypeOk ctx (ctx.hiAt prog.length)
+        ⟨n, us, w.getAppArgs.take nPc⟩ nI cty)
       (hhead : grp.head? = some (n, cty)) (hsc : ProgScoped ctx prog)
       (hfr : PosD J env ctx R (.frame prog us (w.getAppArgs.take nPc) grp) ts) :
       PosD J env ctx R (.field prog dep kb e (.nested (kb != 0)) w)
@@ -305,8 +306,8 @@ inductive PosD (J : Judgements md) (env : (Env md)) (ctx : (NestCtx md))
       (hds : ∀ x ∈ w.getAppArgs.take nPc,
         x.bvarB = 0 ∧ x.fvarB ≤ ctx.hiAt 0)
       (hdsw : ∀ x ∈ w.getAppArgs.take nPc, Expr.WScoped (ctx.hiAt 0) x)
-      (hnI : nestInstType (m := (CheckM md)) ctx (ctx.hiAt prog.length)
-        ⟨n, us, w.getAppArgs.take nPc⟩ = .ok (nI, cty))
+      (hnI : NestInstTypeOk ctx (ctx.hiAt prog.length)
+        ⟨n, us, w.getAppArgs.take nPc⟩ nI cty)
       (hmem : n ∈ grp.map (·.1))
       (hfr : PosD J env ctx R (.frame [] us (w.getAppArgs.take nPc) grp) ts) :
       PosD J env ctx R (.field prog dep kb e (.nested (kb != 0)) w)
@@ -319,8 +320,8 @@ inductive PosD (J : Judgements md) (env : (Env md)) (ctx : (NestCtx md))
       (hhd : ctx.names.contains (grp.headD default).1 = false ∧ (grp.headD default).1 ≠ quotName)
       (hhdC : ∃ L, nestContainer ctx (grp.headD default).1 = some (ds.length, L))
       (hnd : (grp.map (·.1)).Nodup)
-      (hinst : ∀ p ∈ grp, ∃ nI, nestInstType (m := (CheckM md)) ctx (ctx.hiAt prog.length)
-        ⟨p.1, us, ds⟩ = .ok (nI, p.2))
+      (hinst : ∀ p ∈ grp, ∃ nI, NestInstTypeOk ctx (ctx.hiAt prog.length)
+        ⟨p.1, us, ds⟩ nI p.2)
       (hblk : ∀ p ∈ grp.tail, (nestBlockOf ctx (grp.headD default).1).contains p.1 = true)
       (hgrp : grp.map (·.1) = (grp.headD default).1 :: nestFrameMates ctx (grp.headD default).1)
       (hctors : groupCtors ctx ds.length (grp.map (·.1)) = some ctors)

@@ -26,8 +26,7 @@ two-key depth-`d` 123-bit PCD machinery (`twoKeyRecSystem`, `twoKeySetup`, `twoK
        and consistency (`Nonempty (Ix.Kernel.Model VSet.{u} env) ∧ Ix.Kernel.Consistent env`) for
        self-contained `Check`, `CheckEnv`, and `Binding` claims, plus pure 3-way run-hashed BLAKE3
        collisions for `False`-typed `Check` (`IxVMNoFalseRunCollision`) AND `CheckEnv`
-       (`AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice`, ZERO
-       `ModelAdviceRemapsAddr` escape).
+       (`AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice`).
 
 2. **Grand Unified Compiled-IxVM-in-Aggregation 123-Bit Depth-`d` PCD Headlines:**
    - **Track 1 (`CertifiedIxVMLinkedBelow`, ZERO handwritten `IxVMLink`, ZERO `hDepth`):**
@@ -623,13 +622,12 @@ Under `hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}`:
      a strictly non-empty verified environment `env` with
      `Nonempty (Ix.Kernel.Model VSet.{u} env) ∧ Ix.Kernel.Consistent env`;
    - For any self-contained `False`-typed `Check` claim (`IsFalseCheckClaimFor`):
-     a pure 3-way run-hashed BLAKE3 collision (zero `ModelAdviceRemapsAddr` escape) and
+     a pure 3-way run-hashed BLAKE3 collision and
      `IxVMNoFalseRunCollision`;
    - For any self-contained `False`-typed `CheckEnv` claim (`IsFalseCheckEnvClaimFor` with
      `refConstBytes` authenticated in the seed tree):
      a pure 3-way run-hashed BLAKE3 collision directly via
-     `AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice` (zero
-     `ModelAdviceRemapsAddr` escape) and `IxVMNoFalseRunCollision`. -/
+     `AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice` and `IxVMNoFalseRunCollision`. -/
 def IxVMVSetLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d8 : Digest8) : Prop :=
   letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   let d := digestWordsOfDigest8 d8
@@ -2978,7 +2976,8 @@ def ShardedPartitionGluedOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
      IxCCAiur.IxVM.PartitionGlue.ActuallyHashedCollision pBind bindRef b
        (shards.map fun s => (s.params, s.claimBytes)) ∨
      ∃ (rtB : WRoleTable) (stB : IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
-       (dsB : List (Ix.Kernel.Declaration .anon)) (evB : Ix.Kernel.Evidences .anon)
+       (dsB : List (Ix.Kernel.Declaration .anon × Option (Ix.Kernel.BlockRecords .anon)))
+       (evB : Ix.Kernel.Evidences .anon)
        (preB : Bool) (resB : Ix.Kernel.FinalEnv .anon × Ix.Kernel.Env .anon)
        (X_final : Ix.Kernel.Env .anon)
        (leafSts : Fin shards.length → IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
@@ -3003,8 +3002,8 @@ def ShardedPartitionGluedOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
          ∃ (fuel : Nat) (pre : Bool) (ev : Ix.Kernel.Evidences .anon)
            (ctx ctx' : Ix.Kernel.FinalEnv .anon) (limit limit' : Nat)
            (envLeaf envLeaf' : Ix.Kernel.Env .anon) (d : Ix.Kernel.Declaration .anon)
-           (added : List (Ix.Kernel.ConstantInfo .anon)),
-           Ix.Kernel.checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d =
+           (recs? : Option (Ix.Kernel.BlockRecords .anon)) (added : List (Ix.Kernel.ConstantInfo .anon)),
+           Ix.Kernel.checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? =
              .ok (ctx', limit', envLeaf') ∧
            envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧
            c ∈ added) ∧
@@ -3029,7 +3028,7 @@ def ShardedPartitionGluedOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
              IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs raw = some pc →
              ((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
              ∀ d0 p1,
-               IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+               IxCCAiur.IxVM.IxonWire.wSingletonToDeclPre rtB a lc.c
                  (IxCCAiur.IxVM.ClaimVerify.hintOfTag lc.hintTag) (leafSts j).blobs =
                  some (d0, p1) →
                (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const Ix.Kernel.falseName []) ∧
@@ -3217,7 +3216,8 @@ def ShardedPartitionMove1CanonicalOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{
      (∃ s ∈ shards, ClaimBytesCollision s.params s.claimBytes) ∨
      IxCCAiur.IxVM.PartitionGlue.PartitionLoadedCollision pBind bindRef b shards ∨
      ∃ (rtB : WRoleTable) (stB : IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
-       (dsB : List (Ix.Kernel.Declaration .anon)) (evB : Ix.Kernel.Evidences .anon)
+       (dsB : List (Ix.Kernel.Declaration .anon × Option (Ix.Kernel.BlockRecords .anon)))
+       (evB : Ix.Kernel.Evidences .anon)
        (preB : Bool) (resB : Ix.Kernel.FinalEnv .anon × Ix.Kernel.Env .anon)
        (X_final : Ix.Kernel.Env .anon)
        (leafSts : Fin shards.length → IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
@@ -3244,7 +3244,7 @@ def ShardedPartitionMove1CanonicalOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{
              IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs raw = some pc ∧
              (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
                ∀ d0 p1,
-                 IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                 IxCCAiur.IxVM.IxonWire.wSingletonToDeclPre rtB a lc.c
                    (IxCCAiur.IxVM.ClaimVerify.hintOfTag lc.hintTag) (leafSts j).blobs =
                    some (d0, p1) →
                  (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const Ix.Kernel.falseName []) ∧
@@ -5465,8 +5465,7 @@ Under `hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}`:
   `AggrNodeHolds`;
 - Every valid kind-0 compiled-IxVM leaf establishes `IxVMVSetLeafConclusion hΩ dd` (model existence
   and consistency in `VSet.{u}` for self-contained `Check`/`CheckEnv`/`Binding`, AND pure 3-way
-  run-hashed BLAKE3 collisions for any self-contained `False`-typed `Check` OR `CheckEnv` claim,
-  with ZERO `ModelAdviceRemapsAddr` escape);
+  run-hashed BLAKE3 collisions for any self-contained `False`-typed `Check` OR `CheckEnv` claim);
 - `Pr[root accepted ∧ CompiledIxVMVSetConsumerFails hΩ kA kV idxV ch (root r.1) d l]
    ≤ work / 2^123 + ∑ k : Fin d, κ k Q`. -/
 theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_withCap :

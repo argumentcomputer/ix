@@ -34,7 +34,7 @@ Here:
   where the group has no role unit, and the two role units. At a group with no role unit the
   walked records of the group are kept roles, which the closure stores (`GroupKept`), and the
   closure's store has the group's store's entries, so the families pass by store congruence;
-* `fold_groups_overW`, `overWFam_of_bndOverW`: the fold over the groups from 6 to 77 and the
+* `fold_groups_overW`, `overWFam_of_bndOverW`: the fold over the groups from 6 to 80 and the
   witness of the internal part with its stored families (`OverWFam`);
 * `FamiliesChain Run Fam`: the run gives, at each group, a family selection with the run's family
   checks and their store side. At the binding run predicate and `ClosureFam` it is the type of the
@@ -278,7 +278,7 @@ raise past `g` (the fabricated roles' keys and, at group 45, the literal support
 here). The store is the closure's. -/
 theorem bndOver_succ_of_noUnit {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {t : Ix.Kernel.RoleTable} {g : Nat} {R₁ : Ixon.Env} {env₁ : Ix.Kernel.Env .anon}
-    (hall : AllBound t) (htwf : t.wf = true) (hg6 : 6 ≤ g) (hg : g < 77)
+    (hall : AllBound t) (htwf : t.wf = true) (hg6 : 6 ≤ g) (hg : g < 80)
     (hnu : ∀ r ∈ roleGroup g, ¬ (r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms))
     (hb₁ : BndOver.{u} L t (· < g) R₁ env₁) (hkept : GroupKept t g R₁ env₁)
     (hshapes : Shapes (· < g + 1) env₁) :
@@ -316,7 +316,7 @@ theorem bndOver_succ_of_noUnit {L : Ix.Kernel.Env .anon → NativeFam .anon → 
           rw [← hgr]
           exact role_mem_roleGroup r
         exact hfab r hmem hf a ha
-  have htail : g = 76 → Core.PrimEqnEnv env₁ := fun h76 => by
+  have htail : g = 79 → Core.PrimEqnEnv env₁ := fun h76 => by
     subst h76
     exact primEqnEnv_of_bndOver hall hb₁ hshapes
   have hraise : RaiseAt t env₁ g :=
@@ -332,7 +332,7 @@ theorem groupStepOverW_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon →
     {Fam : Ixon.Env → Ixon.Env → (_root_.Address → Option _root_.Address) →
       (_root_.Address → _root_.Address → Prop) → (_root_.Address → _root_.Address → Prop) →
       Prop}
-    (hall : AllBound t) (htwf : t.wf = true) (hg6 : 6 ≤ g) (hg : g < 77)
+    (hall : AllBound t) (htwf : t.wf = true) (hg6 : 6 ≤ g) (hg : g < 80)
     (hcl : ClosureStepOverFamilyW.{u} L ρ t g Fam) (hnone : RoleFreeShapes.{u} L ρ t g)
     (hop : RoleUnitStepOverW.{u} (· ∈ RoleOps.opRoles) L ρ t g)
     (hax : RoleUnitStepOverW.{u} (· ∈ standardAxioms) L ρ t g) :
@@ -409,7 +409,7 @@ theorem groupStepOverW_of_parts {L : Ix.Kernel.Env .anon → NativeFam .anon →
 
 /-! ## The fold and the witness -/
 
-/-- **The invariant with its family form below every group from 6 to 77**, from the invariant at
+/-- **The invariant with its family form below every group from 6 to 80**, from the invariant at
 the basis groups, the admission of each group, its reading clause, a family selection with the
 run's family checks and their store side at each group, and the step of each group. -/
 theorem fold_groups_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {ρ : BRun}
@@ -418,14 +418,14 @@ theorem fold_groups_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
       (_root_.Address → _root_.Address → Prop) → (_root_.Address → _root_.Address → Prop) →
       Prop}
     (hbase : BndOverW.{u} L ρ t (· < 6) (Rs 6) env₆)
-    (hadm : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1)))
-    (hrd : ∀ g, 6 ≤ g → g < 77 → AdmitsReads ρ t (Rs g) (Rs (g + 1)))
-    (hfam : ∀ g, 6 ≤ g → g < 77 → ∃ (famOf : _root_.Address → Option _root_.Address)
+    (hadm : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1)))
+    (hrd : ∀ g, 6 ≤ g → g < 80 → AdmitsReads ρ t (Rs g) (Rs (g + 1)))
+    (hfam : ∀ g, 6 ≤ g → g < 80 → ∃ (famOf : _root_.Address → Option _root_.Address)
       (adv cont : _root_.Address → _root_.Address → Prop),
       Fam g (Rs g) (Rs (g + 1)) famOf adv cont ∧
         FamilyAdmits ρ t g (Rs g) (Rs (g + 1)) famOf adv cont)
-    (hstep : ∀ g, 6 ≤ g → g < 77 → GroupStepOverW.{u} L (Fam g) ρ t g) :
-    ∀ g, 6 ≤ g → g ≤ 77 → ∃ env : Ix.Kernel.Env .anon,
+    (hstep : ∀ g, 6 ≤ g → g < 80 → GroupStepOverW.{u} L (Fam g) ρ t g) :
+    ∀ g, 6 ≤ g → g ≤ 80 → ∃ env : Ix.Kernel.Env .anon,
       (∀ ci ∈ env₆.consts, ci ∈ env.consts) ∧ BndOverW.{u} L ρ t (· < g) (Rs g) env := by
   intro g hg
   induction g, hg using Nat.le_induction with
@@ -438,11 +438,11 @@ theorem fold_groups_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
       (hadm g hg (by omega)) (hrd g hg (by omega)) hF hFA
     exact ⟨env', fun ci h => hext' ci (hext ci h), hb'⟩
 
-/-- **The invariant on the 77 groups gives a table witness on every group**, for the internal
+/-- **The invariant on the 80 groups gives a table witness on every group**, for the internal
 part with its stored families `OverWFam L`. -/
 theorem overWFam_of_bndOverW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {ρ : BRun}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (h : BndOverW.{u} L ρ t (· < 77) R env) :
+    (h : BndOverW.{u} L ρ t (· < 80) R env) :
     TableWitness.{u} (OverWFam.{u} L) t (fun _ => True) R env :=
   let hw := overW_of_bndOver h.bnd
   ⟨hw.shape, hw.facts, h.fams⟩
@@ -450,7 +450,7 @@ theorem overWFam_of_bndOverW {L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
 /-! ## The named hypotheses -/
 
 /-- **A family selection at each group, with the run's family checks and their store side**:
-for every run, at each group from 6 to 76, a selection `famOf` with advice `adv` and container
+for every run, at each group from 6 to 79, a selection `famOf` with advice `adv` and container
 recursors `cont` such that `Fam` (the run's family checks at the group, `ClosureFam` at a binding
 run) and `FamilyAdmits` hold from the store before the group to the store after it. At
 `BindingRun calls` and `ClosureFam calls` it is the type of the run predicate's field of the
@@ -459,7 +459,7 @@ def FamiliesChain (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) →
     (Fam : BRun → Ix.Kernel.RoleTable → Nat → Ixon.Env → Ixon.Env →
       (_root_.Address → Option _root_.Address) → (_root_.Address → _root_.Address → Prop) →
       (_root_.Address → _root_.Address → Prop) → Prop) : Prop :=
-  ∀ t ρ Rs, Run t ρ Rs → ∀ g, 6 ≤ g → g < 77 →
+  ∀ t ρ Rs, Run t ρ Rs → ∀ g, 6 ≤ g → g < 80 →
     ∃ (famOf : _root_.Address → Option _root_.Address)
       (adv cont : _root_.Address → _root_.Address → Prop),
       Fam ρ t g (Rs g) (Rs (g + 1)) famOf adv cont ∧
@@ -477,7 +477,7 @@ def BasisOverW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
 /-- **The binding half for the internal part with its stored families** (module docstring). Its
 hypotheses: the claim's export with the observed run record; the six basis groups with the family
 form; the admission of each group, its reading clause and the group's families; and for each group
-from 6 to 76 of a run, the closure in the family form with the walked records stored, the stored
+from 6 to 79 of a run, the closure in the family form with the walked records stored, the stored
 shapes where the group has no role unit, and the steps of an operation and of a standard axiom
 with the family form. -/
 theorem binding_skeleton_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
@@ -511,9 +511,9 @@ theorem binding_skeleton_overW {L : Ix.Kernel.Env .anon → NativeFam .anon → 
         (groupClosure t _ Rs hrun hall ht g hg6 hg)
         (groupWithoutRoleUnit t _ Rs hrun hall ht g hg6 hg)
         (operationRoleUnit t _ Rs hrun hall ht g hg6 hg)
-        (standardAxiomRoleUnit t _ Rs hrun hall ht g hg6 hg)) 77 (by omega) (Nat.le_refl 77)
-    have hlast := groupAdmissions t _ Rs hrun 76 (by omega) (by omega)
-    exact Or.inr ⟨tb, t, Rs 77, env, htb, hadmt, hall,
+        (standardAxiomRoleUnit t _ Rs hrun hall ht g hg6 hg)) 80 (by omega) (Nat.le_refl 80)
+    have hlast := groupAdmissions t _ Rs hrun 79 (by omega) (by omega)
+    exact Or.inr ⟨tb, t, Rs 80, env, htb, hadmt, hall,
       loadedBy_sub hload hlast.loaded hlast.loadedBlobs, overWFam_of_bndOverW hb⟩
 
 end IxVM.Refinement.Binding

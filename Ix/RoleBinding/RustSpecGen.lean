@@ -104,18 +104,7 @@ def render : Except String String := do
   out := out ++ "    _ => return Ok(None),\n  }))\n}\n"
   return out
 
-/-- An independent wire-shape fixture for Rust's candidate checks. -/
-def shape : String := Id.run do
-  let indices (roles : List Role) :=
-    ",".intercalate (roles.map fun r => toString (IxVM.RoleSpecGen.roleIdx r))
-  let kind : Option Bool → String
-    | some true => "defeq"
-    | some false => "proof"
-    | none => "either"
-  let mut out := s!"# Role.block/deps and Spec.evidenceAllowed, version{specVersion}\n"
-  for r in Role.all do
-    let kinds := ",".intercalate ((r.spec (md := .anon)).evidenceAllowed.map kind)
-    out := out ++ s!"{IxVM.RoleSpecGen.roleIdx r}\t{indices r.block}\t{indices r.deps}\t{kinds}\n"
-  return out
+/-- Keep the Rust fixture and the CLI's byte-for-byte codegen check in sync. -/
+def shape : String := IxVM.RoleSpecGen.renderSpecShapeTsv
 
 end Ix.RoleBinding.RustSpecGen

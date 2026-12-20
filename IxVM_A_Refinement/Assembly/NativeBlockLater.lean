@@ -141,8 +141,8 @@ theorem check_positivity_later_spec {c : ScopedCtx} [c.TableKeyed] {indIndex : F
     ∀ i < nF, (cbs.getD (nP + i) default).1.mentionsConst T = true →
       Ix.Kernel.structUsedLater E nP i = false := by
   match Obs.«KernelCheck::check_positivity».obs ev with
-  | .run (m2 := m2) (m26 := m26) (m39 := m39) (cs71 := cs_fields) (hm12 := hm2) (hm34 := hm26)
-      (ev51 := ev_peel) (ev73 := ev_fields) (hc98 := hc) .. =>
+  | .run (m2 := m2) (m26 := m26) (m39 := m39) (cs_zzaomnzc := cs_fields) (hm12 := hm2) (hm34 := hm26)
+      (ev51 := ev_peel) (ev_hpfplcyn := ev_fields) (hc98 := hc) .. =>
     have e26 : Heap.Extends h m26 := by rw [hm26]; exact Heap.Extends.snoc h _
     have e2 : Heap.Extends m26 m2 := by rw [hm2]; exact Heap.Extends.snoc m26 _
     have ext_m2 : Heap.Extends h m2 := e26.trans e2

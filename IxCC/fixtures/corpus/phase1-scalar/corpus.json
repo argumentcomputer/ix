@@ -167,13 +167,13 @@
       "protocol": "stdin",
       "closure": {
         "path": "scalar.ixe",
-        "sha256": "24320ee8286313f93bd0d3310edec32354abc6026231980053935c13ab3f964c",
-        "bytes": 2719241
+        "sha256": "e6f5ee2e355b42335f0adf8e30e8c117dfe42b0f59b528d9b88cf12a7c69497b",
+        "bytes": 2719340
       },
-      "named_env_sha256": "1f96dfc4119f1706808494ef8814b3c37ea9475008056283d55674dfb6dd8617",
+      "named_env_sha256": "ca0556810611405ded623b8a25668d212c0eae485a3dff5ece4011f2ecf7acf2",
       "census": {
         "path": "scalar.census.json",
-        "sha256": "d05c482ff94457b7c43141ba106c9d528916e81bb8bf782dcd807820f5e77ba4"
+        "sha256": "45bc27aec7aee30e311eb0dfea8d430d1d8f387aa407745620bffc8edd0d6c87"
       },
       "roots": [
         {
@@ -1834,13 +1834,13 @@
       "protocol": "stdin",
       "closure": {
         "path": "strictAndOr.ixe",
-        "sha256": "e9793f4aca3ffb31c08a6d96cd73c9e6428beeae5bb432a606f37bc488fcb2e2",
-        "bytes": 98879
+        "sha256": "b6457a31e40f4999affe5fac83ac85db610b200af08be10b83321f94fa985858",
+        "bytes": 98912
       },
-      "named_env_sha256": "913d224c4de19fa6b054b3065d6bcfd409af672d35b2f8e73c6013a5cd5210e4",
+      "named_env_sha256": "1773e618c9861ff921e0c2a7d62ed47525be10baef7ff04d8c083dd007d84fbe",
       "census": {
         "path": "strictAndOr.census.json",
-        "sha256": "5a998c7890ccb1edfde1323774fe87eed8f5391a1303458ecdc7bc216fb50b73"
+        "sha256": "5765f871aa077aab8bde0918d53f39435de1f5d6924fa82459d233b1fd7dfc9c"
       },
       "roots": [
         {
@@ -1970,13 +1970,13 @@
       "protocol": "stdin",
       "closure": {
         "path": "tuple.ixe",
-        "sha256": "1f80a7dfaf6bea567db25facc67cb0c2eb4efdc060f174817931bb1f79de532a",
-        "bytes": 71973
+        "sha256": "80df23593a54644a2ab0f2436fc9cac0c872d66ecb76403f0d0c87f58cb2a6ce",
+        "bytes": 72006
       },
-      "named_env_sha256": "5e0e8b8ec387b28f2004bbafe73c556f0889ff1e6a03853344d6fd791b2611fc",
+      "named_env_sha256": "bea4bcf3e98149ffba1e89416bc899c4467aba1d8e34d2aa774c166184c3e580",
       "census": {
         "path": "tuple.census.json",
-        "sha256": "78e3ce8d5d67630c1e9e9c5ee153aecaa3ce8098d6c3077f171ab05d8e6098a6"
+        "sha256": "c0961a34ab058825f05a5aae0ff2693676f8abab59c95504b727c67ab62a6eb4"
       },
       "roots": [
         {
@@ -2092,13 +2092,13 @@
       "protocol": "stdin",
       "closure": {
         "path": "bigctor.ixe",
-        "sha256": "9bb375bcefd7c6e819bc941d51dd1a49e3fb9a82754965b9ec55cf55fef23be6",
-        "bytes": 84913
+        "sha256": "e0aa59025a5c3181a2583878bef5761cf6e35908a9b3e41fc7795be82f7fa5c7",
+        "bytes": 84946
       },
-      "named_env_sha256": "2b1723d900eceec36b5fdbfdc1e4c42bf3142e6dd2ffb78aa4d63aca19acfb8e",
+      "named_env_sha256": "ccb7ab7c9de27f0f8bbe1e63a4584521cfeedd0d376f87bef7a28400adce0193",
       "census": {
         "path": "bigctor.census.json",
-        "sha256": "d93fe2606dd698122c0ef482d82565f01673da08eb77172b5a11f4fecf0a9b36"
+        "sha256": "326cba94fbdccf2cc2207d73dca6ca27a6082c69d4b016f832eeb17101c6385c"
       },
       "roots": [
         {
@@ -2157,13 +2157,13 @@
       "protocol": "stdin",
       "closure": {
         "path": "typeFormerPolymorphism.ixe",
-        "sha256": "e134c1c2d61d3b238e119c415c7531724137e00c16dc6b5e4c0d191520856ac2",
-        "bytes": 71952
+        "sha256": "bc66635ba0c96fc7da691fdbac4676d0476fc2d6a2f4ca0d1d819c35df97c475",
+        "bytes": 71985
       },
-      "named_env_sha256": "718f03279ab23d2b385f72c225477541def4626f2a43b5a490c12d756192aac0",
+      "named_env_sha256": "e3c5d89e84286ab2bdf721613ade07bf4fc18360aafb3db167c2c868aa9eb310",
       "census": {
         "path": "typeFormerPolymorphism.census.json",
-        "sha256": "28cd1c8b157a65a97f486ecbe8d22f1aa3376f8637eab91c7397c8228bc3ff0d"
+        "sha256": "ae50aaecd5ad47cfb048a4ba90f7e69147636434880679b411b4bd3e71179664"
       },
       "roots": [
         {
@@ -2225,13 +2225,13 @@
       "protocol": "stdin",
       "closure": {
         "path": "natShiftr.ixe",
-        "sha256": "819578d550eb482244a28ba82af5a3ff375488a3fd50a7db567045ef682022a5",
-        "bytes": 183523
+        "sha256": "6c9e1bf2828de5899e23cc6b3da1346e39764f2b150d7f8568f8750e6cb08d08",
+        "bytes": 183556
       },
-      "named_env_sha256": "71d6545ccdbdcdfe47386049db09f85e6e555dc99bb87fd55abb224f68ce92de",
+      "named_env_sha256": "28b139133299d74afcd8e6aedd4e14cfffbb9f89bdd168c9e9d001b432327c75",
       "census": {
         "path": "natShiftr.census.json",
-        "sha256": "972ef90ea80e3918ba60b5683abf9503b9db5025751e9e73a86e21f5a5b2af04"
+        "sha256": "86394fb5f6c0d2cdd6eaa0be89beccb28ed1799e7e07ca7d5423780349d4ab2e"
       },
       "roots": [
         {

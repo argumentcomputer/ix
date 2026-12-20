@@ -5,13 +5,13 @@ import Ix.IxVM_A.Consistency.TableValid
 
 /-! # The claim walk at a role-context limit: representation and small specifications
 
-A typing claim runs its walk under the top-level role context of its table: `Mk(tbl, 77, Nil)`
+A typing claim runs its walk under the top-level role context of its table: `Mk(tbl, 80, Nil)`
 when it validates the table, `Assumed(tbl, Nil)` when it assumes it. A validation of a role
 group runs its walk under `Mk(tbl, groupValLimit g, Nil)`. This module represents a context by
 its limit (`RCLimRep t bAddr lim`: `some n` for `Mk(tbl, n, Nil)`, `none` for `Assumed`) and
 proves the specifications of the context operations the walks use at every limit:
 
-* `load_role_ctx_lim_spec`: `load_role_ctx(binding, v, None)` gives the context at `some 77`
+* `load_role_ctx_lim_spec`: `load_role_ctx(binding, v, None)` gives the context at `some 80`
   for `v = 3` and at `none` for `v = 4` (the table loaded by `load_role_table`, with its
   evidence check and basis pin);
 * `walk_covered_lim_spec`, `walk_ctx_lim_spec`: a reference the walk skips, or walks under a
@@ -562,7 +562,7 @@ theorem role_ctx_limit_lim_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addres
 /-! ## Loading the context (A0) -/
 
 /-- **`KernelRoles::load_role_ctx(binding, v, None)`** for an admitted table: the run hashed a
-collision with `extra`, or the context is the table's at limit `77` (`v = 3`, validating) or
+collision with `extra`, or the context is the table's at limit `80` (`v = 3`, validating) or
 assumed (`v = 4`). The table is loaded by `load_role_table`, with its evidence check and its
 basis pin (`load_role_table_spec`). -/
 theorem load_role_ctx_lim_spec {V : View} {extra : List ByteArray}
@@ -576,7 +576,7 @@ theorem load_role_ctx_lim_spec {V : View} {extra : List ByteArray}
        .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧
-      ((x_v = .field 3 ∧ RCLimRep t b.address (some 77) h' r) ∨
+      ((x_v = .field 3 ∧ RCLimRep t b.address (some 80) h' r) ∨
         (x_v = .field 4 ∧ RCLimRep t b.address none h' r))) := by
   match Obs.«KernelRoles::load_role_ctx».obs ev with
   | .n3 v1 m2 cs12 v126 m127 cs129 v158 m168 cs176 ev14 sg134 hv148 he153 hm152 ev178 hc186 =>
@@ -587,11 +587,11 @@ theorem load_role_ctx_lim_spec {V : View} {extra : List ByteArray}
         rw [← hm_sg, ← hm_gc] at ext1 htbl
         subst he153 hm152
         let rcNode := Value.construct rcEnum "Mk"
-          [v1, .field (77 : F), .construct addrMapEnum "Nil" []]
+          [v1, .field (80 : F), .construct addrMapEnum "Nil" []]
         have extSnoc := Heap.Extends.snoc m168 rcNode
         exact .inr ⟨ext1.trans extSnoc, .inl ⟨hv148, by decide, v1,
           loadValue_snoc_construct m168 rcEnum "Mk"
-            [v1, .field (77 : F), .construct addrMapEnum "Nil" []],
+            [v1, .field (80 : F), .construct addrMapEnum "Nil" []],
           htbl.mono extSnoc⟩⟩
       · exact absurd rfl (hne45 [] rfl)
   | .n4 v1 m2 cs12 v126 m127 cs129 ev14 sg134 hne187 hv191 he196 hm195 hc =>
@@ -619,7 +619,7 @@ theorem role_ctx_for_validator_lim_spec {V : View} {extra : List ByteArray}
     (ev : ObsFn W "KernelRoles::role_ctx_for_validator" [x_binding, x_v] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧
-      ((x_v = .field 3 ∧ RCLimRep t b.address (some 77) h' r) ∨
+      ((x_v = .field 3 ∧ RCLimRep t b.address (some 80) h' r) ∨
         (x_v = .field 4 ∧ RCLimRep t b.address none h' r))) := by
   obtain ⟨cs4, ev6, hc33⟩ := Obs.«KernelRoles::role_ctx_for_validator».obs ev
   rcases load_role_ctx_lim_spec (V := V) hadm hb_extra hb ev6 with hcoll | hok

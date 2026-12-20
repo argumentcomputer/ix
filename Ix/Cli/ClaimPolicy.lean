@@ -463,27 +463,27 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         partition and the linked program and clock checks"
     else if bindingDischarged then
       s!"theorem: none; standalone ix verify does not replay the offline linked program and \
-        translation checks (checked in CI on the pinned artifact via verify-ixvm-pin, \
-        CheckIxvmFirDriver.lean, and VerifyIxvmTranslateClosure.sh). Related results: \
+        translation checks. The theorem also assumes that the translated program implements the verifier. \
+        Related results: \
         IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_checkLinked \
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + ModulesArtifact + \
         CertiFRI ~123b classical byte-ROM, per-chip shipped IxVM-C build), with the compiled-IxVM \
         binding proof for role table {ctx.binding} verified in this run, state for the pinned \
         Protocol v6 key (ixvmClaimLength=10): a BLAKE3 collision, or the role table is valid and \
-        the claimed constants' non-empty environment has a model in every set theory. They state \
+        the claimed environment has a VSet model assuming OmegaUniverses. They state \
         no typing by Lean's kernel"
     else
       s!"theorem: none; standalone ix verify does not replay the offline linked program and \
-        translation checks (checked in CI on the pinned artifact via verify-ixvm-pin, \
-        CheckIxvmFirDriver.lean, and VerifyIxvmTranslateClosure.sh). Related results: \
+        translation checks. The theorem also assumes that the translated program implements the verifier. \
+        Related results: \
         IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked \
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + CertiFRI ~124b \
         classical byte-ROM, per-chip shipped IxVM-C build) concern a single certified compiled \
         IxVM run under the pinned Protocol v6 key (ixvmClaimLength=10), stating a BLAKE3 \
-        collision or a non-empty environment with a model in every set theory under Ix's kernel \
-        rules. Full two-run role-table validity \
+        collision or a non-empty environment with a VSet model assuming OmegaUniverses under Ix's \
+        kernel rules. Full two-run role-table validity \
         (compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perChip / \
         Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked, \
         ~123b classical byte-ROM) additionally requires an accepted binding proof for role table \
@@ -501,16 +501,16 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
       if compressed then
         if zk then
           if fixedIxvmVk then
-            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key outer capstones: Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked / Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key outer capstones: Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted / Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
           else
             "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
         else if fixedIxvmVk then
-          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key outer capstones: Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked / Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
+          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key outer capstones: Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted / Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
         else
           "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
       else
         if fixedIxvmVk then
-          "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key capstones: Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked / Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed)"
+          "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key capstones: Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted / Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted)"
         else
           "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip)"
     if compressed && devKeysOuter then
@@ -549,8 +549,8 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         if zk then " with hiding Protocol v6-zk" else " with transparent Protocol v6"
         else ""
       s!"theorem: none; conditional aggregation results{stage}: {theoremName} over {aggrBridge}. \
-        They require checkLinked, the clock bounds, ChildKnowledgeAfter, WellFounded Dep and a \
-        supported leaf and shard layout (or an observed TreeClosed witness tree under StaticPolicy \
+        They require checkLinked, the clock bounds, ChildKnowledgeAfter, WellFounded Dep, \
+        agreement on assumed declarations, and evidence linking the root to the selected leaves (or an observed TreeClosed witness tree under StaticPolicy \
         on the 19-shape fixed-key route). A root proof alone does not supply an accepted witness tree"
   let typingScope (isCheckEnv : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     match route with
@@ -794,6 +794,24 @@ def checkPinnedLiteralRoles (pol : Policy) (default : Address) (ctx : Ix.ClaimCo
       bindings in role table {ctx.binding} (not the default role table {default}); string and \
       character literals are checked by type only, not pinned to Lean's standard library"
 
+/-- A binding proof discharges a typing claim only for its own role table.
+A literal class uses the same address field for a different purpose. -/
+def bindingMatches (table : Address) (claim : Ix.Claim) : Bool :=
+  let typing := match claim with
+    | .check .. | .checkEnv .. => true
+    | _ => false
+  typing && claim.context?.any (fun ctx => !ctx.literalClass && ctx.binding == table)
+
+theorem bindingMatches_context {table : Address} {claim : Ix.Claim}
+    (h : bindingMatches table claim = true) :
+    ∃ ctx, claim.context? = some ctx ∧ ctx.literalClass = false ∧ ctx.binding = table := by
+  have ok := (Bool.and_eq_true_iff.mp h).2
+  cases hc : claim.context? with
+  | none => rw [hc] at ok; cases ok
+  | some ctx =>
+    refine ⟨ctx, rfl, ?_⟩
+    simpa [hc] using ok
+
 /-- Refuse `claim` (an error) unless the command line's policy admits it, and
 return what it states (`statement`), to print once its proof verifies. A claim
 under a role table other than the default one requires either a verified
@@ -804,9 +822,7 @@ unless `--allow-custom-literal-support` is passed. -/
 def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := none)
     (assumptionsDischarged : Bool := false) (envs : IO (List Ixon.Env) := pure [])
     (route : Route := .direct) : IO String := do
-  let bindingDischarged := match Ix.Claim.context? claim, bindingProof with
-    | some ctx, some table => !ctx.literalClass && ctx.binding == table
-    | _, _ => false
+  let bindingDischarged := bindingProof.any (fun table => bindingMatches table claim)
   let pol ← IO.ofExcept (ofParsedChecked p)
   let default ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
   let mut tableAdmitted := false

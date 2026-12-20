@@ -21,7 +21,7 @@ table `t`, with the calls `calls`, establishes:
   hashed (`LoadedReads.HashedRecordsStored`);
 * the table pins the prelude, and the store after the six basis groups has the entries of the
   committed basis rows;
-* the admission of each group from 6 to 76 takes the store before it to the store after it
+* the admission of each group from 6 to 79 takes the store before it to the store after it
   (`Admits`), with its reading clause (`AdmitsReads`);
 * the family checks of each group, with what its store holds for its modeled blocks
   (`ClosureFam`, `FamilyAdmits`).
@@ -66,16 +66,16 @@ structure BindingRun (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (ρ : BRu
   basisConsts : ∀ a, (Rs 6).consts.get? a = basisStore.consts.get? a
   /-- The store after the six basis groups has the committed basis rows' blobs. -/
   basisBlobs : ∀ a, (Rs 6).blobs.get? a = basisStore.blobs.get? a
-  /-- The admission of each group from 6 to 76. -/
-  admits : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1))
+  /-- The admission of each group from 6 to 79. -/
+  admits : ∀ g, 6 ≤ g → g < 80 → Admits ρ t g (Rs g) (Rs (g + 1))
   /-- The reading clause of each group's admission. -/
-  reads : ∀ g, 6 ≤ g → g < 77 → AdmitsReads ρ t (Rs g) (Rs (g + 1))
+  reads : ∀ g, 6 ≤ g → g < 80 → AdmitsReads ρ t (Rs g) (Rs (g + 1))
   /-- Every store within the run's records that agrees with the committed rows and holds
   nothing at the zero address is held by a record store the run's calls are good for. -/
   stepStores : RunStepStores calls t ρ.E₀
-  /-- The family checks of each group from 6 to 76 (`ClosureFam`), with what the group's store
+  /-- The family checks of each group from 6 to 79 (`ClosureFam`), with what the group's store
   holds for its modeled blocks and in what order (`FamilyAdmits`). -/
-  families : ∀ g, 6 ≤ g → g < 77 → ∃ famOf adv cont,
+  families : ∀ g, 6 ≤ g → g < 80 → ∃ famOf adv cont,
     ClosureFam calls ρ t g (Rs g) (Rs (g + 1)) famOf adv cont ∧
     FamilyAdmits ρ t g (Rs g) (Rs (g + 1)) famOf adv cont
   /-- Every `KernelModeled::check_family` call in `calls` is backed by a non-zero
@@ -109,8 +109,8 @@ theorem BindingRun.checked_iff {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
 
 /-- The store after the last group holds records the run loaded. -/
 theorem BindingRun.loadedBy_last {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun}
-    {Rs : Nat → Ixon.Env} (h : BindingRun calls t ρ Rs) : LoadedBy calls (Rs 77) :=
-  loadedBy_sub h.runStore.loaded (h.admits 76 (by omega) (by omega)).loaded
-    (h.admits 76 (by omega) (by omega)).loadedBlobs
+    {Rs : Nat → Ixon.Env} (h : BindingRun calls t ρ Rs) : LoadedBy calls (Rs 80) :=
+  loadedBy_sub h.runStore.loaded (h.admits 79 (by omega) (by omega)).loaded
+    (h.admits 79 (by omega) (by omega)).loadedBlobs
 
 end IxVM.Refinement.Binding

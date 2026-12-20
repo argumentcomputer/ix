@@ -1,7 +1,72 @@
+import IxVM_A_Refinement.Assembly.WalkGraph
+import IxVM_A_Refinement.Assembly.RefChecks
+import IxVM_A_Refinement.Assembly.WalkTypes
+import IxCCAiur.IxVM.OwnerChecked
+import IxCCAiur.IxVM.OwnedMember
+import IxCCAiur.IxVM.EnvironmentTheorems
+import IxCCAiur.Compression.Refine.EndToEnd.ShardEnvironment
+import IxCCAiur.Compression.Refine.EndToEnd.PinnedAcceptance
+import Ix.Cert.Aggr.EnvironmentCoverage
+import Ix.Cli.AggregateCoverage
+import IxCCAiur.IxVM.ShardEnvironment
+import IxVM_A_Refinement.Endpoint.RecordGate
+import IxBackendBinders.DefinitionSource
+import IxBackendBinders.Dependencies
+import IxBackendBinders.Compiler
+import IxCCAiur.IxVM.FamilyInstallation
+import IxCCAiur.IxVM.FamilyOrigin
+import IxCCAiur.IxVM.FamilyReading
+import IxCCAiur.IxVM.RecursorLevels
+import IxBackendBinders.FamilyHost
+import IxBackendBinders.FamilyMember
+import IxBackendBinders.Families
+import IxBackendBinders.RecursorReading
+import IxBackendBinders.RecursorAgreement
+import IxBackendBinders.Unified
+import IxBackendBinders.Transitive
+import IxBackendBinders.Headers
+import IxBackendBinders.AxiomHeaders
+import IxBackendBinders.Frontier
+import IxCCAiur.Compression.Refine.EndToEnd.SelectedSoundness
+import IxBackendBinders.Literal
+import IxBackendBinders.Reading
+import IxBackendBinders.SelfKeys
+import IxBackendBinders.DefinitionOrigin
+import IxBackendBinders.SharingLookup
+import IxBackendBinders
+import IxVM_A_Refinement.Decl.UniformFold
+import IxCK.Kernel.Verify.Rules.AnnotOf
+import IxVM_A_Refinement.Endpoint.RecursorDispatch
+import Ix.HostAdmission.Openings
+import Ix.HostAdmission.Singletons
+import IxVM_A_Refinement.Endpoint.SingleWalk
+import IxVM_A_Refinement.Endpoint.CompilerMember
+import IxCCAiur.Compression.Refine.EndToEnd.ShardEvent
+import IxCCAiur.IxVM.ShardWitness
+import IxCCAiur.Compression.Refine.EndToEnd.RootCoverage
+import Ix.Cert.UniformTheorem
+import Ix.Cli.HostPins
+import Ix.Cert.Aggr.ClaimCoverage
+import Ix.Cli.RetiredKeys
+import IxVM_A_Refinement.Endpoint.HostProjection
+import IxVM_A_Refinement.Endpoint.DisplayedFidelity
+import IxCCAiur.IxVM.ShardManifest
+import IxCCAiur.Compression.Refine.EndToEnd.DisplayedClaims
+import IxCCAiur.IxVM.ShippedTranslation
+import IxBackendAgreement
+import Ix.HostAdmission.TheoremConsumer
+import IxCCAiur.IxVM.BindingConsumer
+import IxCCAiur.IxVM.ParamsChannels
+import IxCCAiur.IxVM.RecursorIndex
+import IxVM_A_Refinement.Endpoint.FamilyOrder
+import IxVM_A_Refinement.Endpoint.NativeReplay
+import IxVM_A_Refinement.Endpoint.RecursorConsumer
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
 import IxVM_A_Refinement.Endpoint.ConditionalShards
+import IxVM_A_Refinement.Endpoint.Companions
+import IxVM_A_Refinement.Endpoint.ConsistencyCorollary
 import IxVM_A_Refinement.Endpoint.EvalSound
 import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.MultiStark.OuterZkSound
@@ -9,6 +74,8 @@ import Ix.Cert.MultiStark.OuterCompiledPinnedSound
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.EndToEnd
 import Ix.HostAdmission.Theorems
+import Ix.HostAdmission.Fidelity
+import IxCK.Kernel.Admission.UniformFidelity
 import Ix.Cert.CompileCorrectProof
 import Ix.Cert.Security.GuardedField
 import Ix.Cert.Security.GuardedCounts
@@ -48,7 +115,8 @@ private def theoremReference? (s : String) : Option Name := do
       "Ix.Cert.Aggr.RecursionPcdDepth.", "Ix.Cert.MultiStark.OuterCompact.outerVerify_"].any
       (base.startsWith ·) then
     return base.toName
-  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E."].any
+  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E.",
+      "Refine.EndToEnd.StreamDriverFixedRootedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E."].any
       (base.startsWith ·) && short.toList.head?.any Char.isLower then
     return base.toName
   none
@@ -207,7 +275,7 @@ run_cmd do
     for (item, pos) in (line.splitOn "`").zipIdx do
       unless pos % 2 == 1 && item.contains '.' && item.toList.all
           (fun c => c.isAlphanum || c == '_' || c == '.') do continue
-      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "CertiFri.", "Refine."].any
+      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "CertiFri.", "Refine.", "Aggr."].any
           (item.startsWith ·) do continue
       let short := (item.splitOn ".").getLast!
       if short.toList.head?.any Char.isLower then

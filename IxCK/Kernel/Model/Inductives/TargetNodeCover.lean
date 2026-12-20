@@ -57,9 +57,10 @@ theorem posNodeOk_blk {env : (Env md)} {mk : EnvModelM V μ env} {ctx : (NestCtx
   rw [hgrp] at hinst hblk hhdN hhdQ
   simp only [List.headD_cons, List.tail_cons] at hinst hblk hhdN hhdQ
   obtain ⟨nI, hrun⟩ := hinst p₀ List.mem_cons_self
-  obtain ⟨cvC, caps, hfC, -⟩ := Ix.Kernel.nestInstType_inv hrun
+  obtain ⟨cvC, caps, hfC, -, -, hctyC, sC, hsC, -⟩ := hrun
   have hfC' : env.find? p₀.1 = some (.indInfo cvC caps) := by rw [← hcov.find]; exact hfC
-  obtain ⟨D, hD, mm, hmm, hmem⟩ := hcov.cover p₀.1 cvC caps hfC' hhdN hhdQ
+  obtain ⟨D, hD, mm, hmm, hmem⟩ := hcov.cover p₀.1 cvC caps hfC'
+    ⟨t.key.lvls, t.key.ds, p₀.2, sC, hctyC, hsC⟩ hhdN hhdQ
   have hblkD := hcov.block D hD
   have hkN := lfp_namesLen mk hD
   have hall : Ix.Kernel.nestBlockOf ctx p₀.1 = D.names := by
@@ -328,7 +329,7 @@ theorem grp_find_of {envI envC : (Env md)} {mk : EnvModelM V μ envI}
   intro p hp
   obtain ⟨-, -, -, hinst, -⟩ := posD_frame_inv hu.1
   obtain ⟨nI, hrun⟩ := hinst p hp
-  obtain ⟨cvC, capsC, hfC, hlv⟩ := Ix.Kernel.nestInstType_lvls hrun
+  obtain ⟨cvC, capsC, hfC, hlv⟩ := hrun.lvls
   obtain ⟨D, hD, -, h2⟩ := posNodeOk_blk hcov hu p.1 (List.mem_map_of_mem hp)
   obtain ⟨lps, hl⟩ := blk_lps_envC hcov hsub henvC hD
   obtain ⟨i, hi, hpi⟩ := exists_member_of_mem_names (lfp_namesLen mk hD) h2

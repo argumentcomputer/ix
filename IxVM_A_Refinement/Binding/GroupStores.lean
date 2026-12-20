@@ -129,7 +129,7 @@ theorem storeNoCollision_of_binding {calls : List (Call F)} {V : View} {extra : 
 
 /-- **What is left of the store sequence's clauses, for a run**: for a bounded run, at every
 table that bytes the run hashed admit at a binding address, binding every role, pinning the
-prelude and with every role of the 77 groups validated by the run, the run's records without a
+prelude and with every role of the 80 groups validated by the run, the run's records without a
 collision have `RemainingFamilyClauses` (`familyFlat` and `familyForm`). The clauses are asked of
 bounded runs only (`Bounded calls`), the only runs the export consumes (`GroupStoresOfRun`). -/
 def RemainingStoreClausesOfRun (calls : List (Call F)) : Prop :=
@@ -138,7 +138,7 @@ def RemainingStoreClausesOfRun (calls : List (Call F)) : Prop :=
     Hashed calls tb →
     Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t →
     AllBound t → PreludePinned t →
-    (∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r) →
+    (∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r) →
     CollisionFreeRun calls (Claim.runEnv ⟨a, tb⟩ (t := t) calls) →
     RemainingFamilyClauses calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls)
 
@@ -154,7 +154,7 @@ def RemainingStoreClausesOfRunNC (calls : List (Call F)) : Prop :=
     Hashed calls tb →
     Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t →
     AllBound t → PreludePinned t →
-    (∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r) →
+    (∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r) →
     CollisionFreeRun calls (Claim.runEnv ⟨a, tb⟩ (t := t) calls) →
     RunStepStores calls t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) →
     ¬ View.HashedCollision { env := Claim.runEnv ⟨a, tb⟩ (t := t) calls } [] calls →
@@ -200,7 +200,7 @@ theorem groupStoresOfRun_of_remainingNC {calls : List (Call F)}
     RootsSafe.of_run hC hval (rootsAndTheoremsSafe_of_run hC hval)
   have hvalAll : ∀ g, ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r := by
     intro g r hr
-    by_cases hg : g < 77
+    by_cases hg : g < 80
     · exact hval g hg r hr
     · rw [roleGroup_eq_nil (by rw [groups_length]; omega)] at hr
       cases hr
@@ -216,12 +216,12 @@ theorem groupStoresOfRun_of_remainingNC {calls : List (Call F)}
   have hrunFactsAll := runFactsLeft_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
   have hpayChkAll := payloadChecked_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
   have hrankedAll := payloadRanked_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  have hrk : ∀ g, ∃ r : _root_.Address → Nat, 6 ≤ g → g < 77 →
+  have hrk : ∀ g, ∃ r : _root_.Address → Nat, 6 ≤ g → g < 80 →
       GroupRanked t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) (runPayload calls a t) g
         (runFamOf calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) g) (runAdv calls a t g)
         (runCont calls a t g) r := by
     intro g
-    by_cases hr : 6 ≤ g ∧ g < 77
+    by_cases hr : 6 ≤ g ∧ g < 80
     · obtain ⟨r, hr'⟩ := hrankedAll g hr.1 hr.2
       exact ⟨r, fun _ _ => hr'⟩
     · exact ⟨fun _ => 0, fun h6 h77 => absurd ⟨h6, h77⟩ hr⟩

@@ -22,7 +22,8 @@
 //!   `owned` nor `asm` means the owned tree does not cover its own
 //!   closure (bad frontier) — hard error, never silently absorbed.
 //! - **Thin frontier**: the asm set is the DIRECT out-of-owned walk
-//!   edges of the owned constants. The walk can only exit the shard
+//!   edges of the owned constants, including implicit role prerequisites.
+//!   The walk can only exit the shard
 //!   through one of these, so anything below the first layer is dead
 //!   weight in the asm tree. Sub-frontier constants are covered
 //!   transitively by the frontier members' own shard claims.
@@ -132,23 +133,122 @@ pub fn const_has_lits(c: &Constant) -> (bool, bool) {
   (has_nat, has_str)
 }
 
-/// Precomputed literal-implicit role targets for an environment, together with
-/// each role's transitive closure (over `Env::closure_edges` and literal role
-/// edges) so emitting `a -> r` can never introduce a block-level cycle.
+/// Implicit prerequisite roles for a constant bound to `role`, mirroring
+/// `IxCCAiur.IxVM.ClaimVerify.roleImplicitRoles`.
+pub fn role_implicit_roles(role: Role) -> &'static [Role] {
+  match role {
+    Role::Quot => &[Role::Eq],
+    Role::QuotMk | Role::QuotLift | Role::QuotInd | Role::QuotSound => {
+      &[Role::Eq, Role::Quot]
+    },
+    Role::NatDiv | Role::NatMod => &[
+      Role::Nat,
+      Role::NatPred,
+      Role::NatSub,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatGcd => &[
+      Role::Nat,
+      Role::NatBle,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatLand | Role::NatLor | Role::NatXor => &[
+      Role::Nat,
+      Role::NatAdd,
+      Role::NatMul,
+      Role::NatSub,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatShiftLeft => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatShiftRight => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::Propext => &[Role::Iff, Role::IffIntro, Role::IffRec, Role::Eq],
+    Role::Choice => &[Role::Nonempty, Role::NonemptyIntro, Role::NonemptyRec],
+    _ => &[],
+  }
+}
+
+/// Precomputed implicit role targets for an environment, together with
+/// the closure of each literal support definition under explicit and
+/// implicit edges. A literal in that closure must not add a back-edge.
 ///
 /// Mirrors `IxVM.ClaimHarness.LitRoleIndex` (`Ix/IxVM/ClaimSeeds.lean`).
 #[derive(Clone, Debug, Default)]
 pub struct LitRoleIndex {
+  role_edges: FxHashMap<Address, Vec<Address>>,
   nat_roles: Vec<Address>,
   str_roles: Vec<Address>,
   blocked_by_role: FxHashMap<Address, FxHashSet<Address>>,
 }
 
 impl LitRoleIndex {
-  /// Build the literal-implicit role index from `env`'s bound `RoleTable`.
-  /// Empty when `env` carries no valid role binding or none of the literal
-  /// roles exist in `env.consts`.
+  /// Cached [`LitRoleIndex`] of `env`, rebuilt when `env`'s constant table or
+  /// role binding changes.
+  pub fn of(env: &Env) -> std::sync::Arc<Self> {
+    use crate::env::{LitRoleEntry, same_role_binding};
+    let consts_len = env.consts.len();
+    let consts_rev = env.consts_rev();
+    let mut slot = env
+      .lit_roles_cache
+      .0
+      .lock()
+      .unwrap_or_else(|poison| poison.into_inner());
+    if let Some(entry) = slot.as_ref()
+      && entry.consts_len == consts_len
+      && entry.consts_rev == consts_rev
+      && same_role_binding(&entry.binding, &env.role_binding)
+    {
+      return entry.index.clone();
+    }
+    let index = std::sync::Arc::new(Self::build_of_env(env));
+    *slot = Some(LitRoleEntry {
+      consts_len,
+      consts_rev,
+      binding: env.role_binding.clone(),
+      index: index.clone(),
+    });
+    index
+  }
+
+  /// Resolve prerequisites from the current table. Standalone records
+  /// such as `Classical.choice` require the recursor of their argument
+  /// family even if the record references only the type.
   pub fn of_env(env: &Env) -> Self {
+    (*Self::of(env)).clone()
+  }
+
+  fn build_of_env(env: &Env) -> Self {
     let Some(binding) = &env.role_binding else {
       return Self::default();
     };
@@ -169,8 +269,12 @@ impl LitRoleIndex {
     };
     let nat_roles = resolve(&NAT_IMPLICIT_ROLES);
     let str_roles = resolve(&STR_IMPLICIT_ROLES);
-    if nat_roles.is_empty() && str_roles.is_empty() {
-      return Self::default();
+    let mut role_edges = FxHashMap::default();
+    for (role, addr) in &table.bound {
+      let deps = resolve(role_implicit_roles(*role));
+      if !deps.is_empty() {
+        role_edges.insert(addr.clone(), deps);
+      }
     }
 
     let mut distinct: Vec<Address> = Vec::new();
@@ -192,6 +296,9 @@ impl LitRoleIndex {
         };
         tmp_edges.clear();
         Env::closure_edges(&curr, &c, &mut tmp_edges);
+        if let Some(deps) = role_edges.get(&curr) {
+          tmp_edges.extend(deps.iter().cloned());
+        }
         let (has_nat, has_str) = const_has_lits(&c);
         if has_str {
           tmp_edges.extend(str_roles.iter().cloned());
@@ -206,11 +313,28 @@ impl LitRoleIndex {
       }
       blocked_by_role.insert(role_addr, seen);
     }
-    Self { nat_roles, str_roles, blocked_by_role }
+    Self { role_edges, nat_roles, str_roles, blocked_by_role }
   }
 
   pub fn is_empty(&self) -> bool {
-    self.nat_roles.is_empty() && self.str_roles.is_empty()
+    self.nat_roles.is_empty()
+      && self.str_roles.is_empty()
+      && self.role_edges.is_empty()
+  }
+
+  /// Add direct role prerequisites to the same set of edges used by
+  /// the partitioner and the claim builder. Literal edges additionally
+  /// exclude cycles through their support definitions.
+  pub fn append_implicit_edges(
+    &self,
+    addr: &Address,
+    c: &Constant,
+    edges: &mut Vec<Address>,
+  ) {
+    if let Some(deps) = self.role_edges.get(addr) {
+      edges.extend(deps.iter().cloned());
+    }
+    self.append_lit_edges(addr, c, edges);
   }
 
   /// Append cycle-safe literal-implicit role targets for constant `(addr, c)`.
@@ -220,7 +344,7 @@ impl LitRoleIndex {
     c: &Constant,
     edges: &mut Vec<Address>,
   ) {
-    if self.is_empty() {
+    if self.nat_roles.is_empty() && self.str_roles.is_empty() {
       return;
     }
     let (has_nat, has_str) = const_has_lits(c);
@@ -344,8 +468,8 @@ pub fn walk_edges(c: &Constant, edges: &mut Vec<Address>) {
   }
 }
 
-/// Claim walk edges of `(addr, c)` including cycle-safe implicit literal role
-/// dependencies (`Nat` / `Str` literals -> `ClaimVerify.litImplicitRoles`).
+/// Claim walk edges of `(addr, c)` including role prerequisites
+/// and cycle-safe literal dependencies.
 ///
 /// `IxVM-C` (`PureVerify.collectOwnedSetEnvStoreFuel`) eagerly pulls the
 /// implicit literal roles into the shard walk whenever an owned constant has a
@@ -360,25 +484,24 @@ pub fn walk_edges_with_lits(
   edges: &mut Vec<Address>,
 ) {
   walk_edges(c, edges);
-  lit_index.append_lit_edges(addr, c, edges);
+  lit_index.append_implicit_edges(addr, c, edges);
 }
 
-/// The THIN frontier: direct out-of-owned walk edges (including cycle-safe
-/// literal-implicit roles) of the owned constants, restricted to addrs present
-/// in `env.consts` (the walk's blob sentinel fires before its membership test,
-/// so blob addrs never consult the asm set). Sorted for canonical tree
-/// construction.
+/// Direct out-of-shard edges, including implicit roles, in canonical order.
+/// A blob address cannot occur in the assumption tree because only addresses
+/// present in `env.consts` qualify.
 pub fn thin_frontier(env: &Env, owned: &[Address]) -> Vec<Address> {
   let owned_set: FxHashSet<&Address> = owned.iter().collect();
-  let lit_index = LitRoleIndex::of_env(env);
+  let lit_index = LitRoleIndex::of(env);
   let mut frontier: FxHashSet<Address> = FxHashSet::default();
+  let mut edges = Vec::new();
   for o in owned {
     let Some(c) = env.get_const(o) else {
       continue;
     };
-    let mut edges = Vec::new();
+    edges.clear();
     walk_edges_with_lits(o, &c, &lit_index, &mut edges);
-    for e in edges {
+    for e in edges.drain(..) {
       if !owned_set.contains(&e) && env.consts.get(&e).is_some() {
         frontier.insert(e);
       }
@@ -1075,6 +1198,64 @@ mod tests {
   }
 
   #[test]
+  fn thin_frontier_includes_implicit_family_recursors() {
+    use crate::env::RoleBinding;
+    for (axiom, family, ctor, rec) in [
+      (Role::Choice, Role::Nonempty, Role::NonemptyIntro, Role::NonemptyRec),
+      (Role::Propext, Role::Iff, Role::IffIntro, Role::IffRec),
+    ] {
+      let mut env = Env::new();
+      let family_addr = Address::hash(b"family");
+      let ctor_addr = Address::hash(b"constructor");
+      let rec_addr = Address::hash(b"recursor");
+      let ax = Address::hash(b"axiom");
+      let other = Address::hash(b"unrelated");
+      for a in [&family_addr, &ctor_addr, &rec_addr, &other] {
+        env.store_const(a.clone(), const_with_refs(vec![]));
+      }
+      env.store_const(ax.clone(), const_with_refs(vec![family_addr.clone()]));
+      let mut bound = vec![
+        (axiom, ax.clone()),
+        (family, family_addr.clone()),
+        (ctor, ctor_addr.clone()),
+        (rec, rec_addr.clone()),
+      ];
+      bound.sort_by_key(|(r, _)| r.index());
+      let bytes =
+        RoleTable { version: 0, bound, evidence: vec![] }.to_bytes().unwrap();
+      env.role_binding = Some(RoleBinding {
+        address: Address::hash(&bytes),
+        bytes: bytes.into(),
+      });
+      let profile = crate::shard::static_block_profile(&env);
+      let block_id = |addr: &Address| {
+        u32::try_from(
+          profile.blocks().iter().position(|b| b.addr == *addr).unwrap(),
+        )
+        .unwrap()
+      };
+      let producers = profile.producers(block_id(&ax));
+      assert!(producers.contains(&block_id(&rec_addr)));
+      assert!(!producers.contains(&block_id(&other)));
+      let mut expected =
+        vec![family_addr.clone(), ctor_addr.clone(), rec_addr.clone()];
+      expected.sort();
+      assert_eq!(thin_frontier(&env, std::slice::from_ref(&ax)), expected);
+      assert_eq!(
+        thin_frontier(
+          &env,
+          &[ax.clone(), family_addr.clone(), ctor_addr.clone()]
+        ),
+        std::slice::from_ref(&rec_addr)
+      );
+      assert!(
+        thin_frontier(&env, &[ax, family_addr, ctor_addr, rec_addr]).is_empty()
+      );
+      assert!(thin_frontier(&env, &[other]).is_empty());
+    }
+  }
+
+  #[test]
   fn thin_frontier_includes_lit_implicit_roles_and_is_cycle_safe() {
     use crate::env::RoleBinding;
     use crate::role_table::RoleTable;
@@ -1200,5 +1381,63 @@ mod tests {
       !dep_edges.contains(&string_mk),
       "constant inside String.mk closure must not get cyclic back-edge to String.mk"
     );
+  }
+
+  #[test]
+  fn user_axioms_and_lit_role_caches_invalidate_on_env_mutations() {
+    use crate::env::{Named, RoleBinding};
+    use ix_common::env::Name;
+    use std::sync::Arc;
+
+    let mut env = Env::new();
+    let nat = Address::hash(b"cache-nat");
+    let ax1 = Address::hash(b"cache-ax1");
+    env.store_const(nat.clone(), const_with_refs(vec![]));
+    env.store_const(ax1.clone(), const_with_refs(vec![]));
+    let bytes1 =
+      RoleTable { version: 0, bound: vec![(Role::Nat, nat.clone())], evidence: vec![] }
+        .to_bytes()
+        .unwrap();
+    env.role_binding = Some(RoleBinding {
+      address: Address::hash(&bytes1),
+      bytes: bytes1.into(),
+    });
+
+    let u1 = ClaimContext::user_axioms_cached(&env);
+    let u2 = ClaimContext::user_axioms_cached(&env);
+    assert!(Arc::ptr_eq(&u1, &u2));
+    assert_eq!(*u1, vec![ax1.clone()]);
+
+    let l1 = LitRoleIndex::of(&env);
+    let l2 = LitRoleIndex::of(&env);
+    assert!(Arc::ptr_eq(&l1, &l2));
+    assert!(!l1.is_empty());
+
+    // Clone starts with fresh empty caches.
+    let env_clone = env.clone();
+    assert!(!Arc::ptr_eq(&u1, &ClaimContext::user_axioms_cached(&env_clone)));
+    assert!(!Arc::ptr_eq(&l1, &LitRoleIndex::of(&env_clone)));
+
+    // Adding a native_decide name invalidates user_axioms without changing consts.
+    let nd_name = Name::str(
+      Name::str(
+        Name::str(Name::str(Name::anon(), "t".into()), "_native".into()),
+        "native_decide".into(),
+      ),
+      "ax_1".into(),
+    );
+    env.register_name(nd_name, Named::with_addr(ax1.clone()));
+    let u3 = ClaimContext::user_axioms_cached(&env);
+    assert!(!Arc::ptr_eq(&u1, &u3));
+    assert!(u3.is_empty());
+
+    // Changing role_binding invalidates both caches.
+    env.role_binding = None;
+    let l3 = LitRoleIndex::of(&env);
+    assert!(!Arc::ptr_eq(&l1, &l3));
+    assert!(l3.is_empty());
+    let u4 = ClaimContext::user_axioms_cached(&env);
+    assert!(!Arc::ptr_eq(&u3, &u4));
+    assert!(u4.is_empty());
   }
 }

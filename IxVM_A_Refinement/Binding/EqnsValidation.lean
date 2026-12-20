@@ -4,16 +4,16 @@ import IxVM_A_Refinement.Decl.Common
 import IxVM_A_Refinement.Roles.Lookups
 import IxVM_A_Refinement.Lib.Lists
 
-/-! # Stored shapes at the equation and walked-anchor groups (`46..76`)
+/-! # Stored shapes at the equation and walked-anchor groups (`46..79`)
 
-Proves `roleFreeShapes_eqnsGroup`: at every binding run and every group `g` with `46 ≤ g < 77`,
+Proves `roleFreeShapes_eqnsGroup`: at every binding run and every group `g` with `46 ≤ g < 80`,
 the closure's environment `env₁` satisfies `Shapes (· < g + 1) env₁`, recording for each role `r`
 in group `g`:
 * `RoleExactTy env₁ r` (and `RoleExactTy env₁ ar` for each anchor `ar ∈ eqnsAnchorsOf r` walked by
   `KernelRoles::validate_eqns_anchors`),
 * `EqnValid env₁ r e` for every equation `e ∈ eqnsOfRole r`, whether validated by definitional
   equality (`Defeq`) or by a stored theorem (`Proof`),
-* `RoleExactTy env₁ r` for walked anchor roles in `46..76` (`of_decide_eq_true` and
+* `RoleExactTy env₁ r` for walked anchor roles in `46..79` (`of_decide_eq_true` and
   `of_decide_eq_false`).
 
 Each load uses the standing prefix invariant `hb₁.facts.inv` at the stored context
@@ -139,9 +139,9 @@ private theorem levels_eq_of_valRep {κ : _root_.Address → KKey} {r : Role} {n
   rw [RolesAux.val_natCast (by omega), RolesAux.val_natCast (by omega)] at hval
   exact hval
 
-/-! ## Decidable coverage of every role constant in groups `46..76` -/
+/-! ## Decidable coverage of every role constant in groups `46..79` -/
 
-/-- Roles guaranteed to be stored in `env₁` when closing group `g` (`46 ≤ g < 77`) for role `r`. -/
+/-- Roles guaranteed to be stored in `env₁` when closing group `g` (`46 ≤ g < 80`) for role `r`. -/
 def roleStoredBy (g : Nat) (r s : Role) : Bool :=
   decide (Ix.SpecDigest.groupOf s < 46 ∧
     (IxVM.Consistency.walkedRole s = true ∨ s ∈ IxVM.Consistency.shapeAnchors ∨
@@ -165,7 +165,7 @@ private def pinnedIdxs : List Nat :=
 def eqnsTermsStoredOk : Bool :=
   Role.all.all fun r =>
     let g := Ix.SpecDigest.groupOf r
-    if 46 ≤ g && g < 77 then
+    if 46 ≤ g && g < 80 then
       if RoleVal.roleSpecKindNat r == 5 then
         isEqnsOrAnchorRole r &&
         (match roleSpecLevels r, roleTypeExact r with
@@ -657,12 +657,13 @@ private theorem validate_eqns_equations_valid {calls : List (Call F)} {t : Ix.Ke
           (repList_heapMono₂ evListEnum evRep_heapMono₂ ext433 hrest)
           ev446 hsub444 i e (by omega) (by simp at hlt; omega) hget
 
-/-! ## `EqnsRoleShape` at groups `46..76` -/
+/-! ## `EqnsRoleShape` at groups `46..79` -/
 
+set_option maxHeartbeats 300000 in
 private theorem eqnsRoleShape_at_group {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun} {Rs : Nat → Ixon.Env}
     (hrun : BindingRun calls t ρ Rs) (hall : AllBound t) (ht : t.check = .ok ())
-    {g : Nat} (hg : 46 ≤ g ∧ g < 77) {r : Role} (hgr : Ix.SpecDigest.groupOf r = g)
+    {g : Nat} (hg : 46 ≤ g ∧ g < 80) {r : Role} (hgr : Ix.SpecDigest.groupOf r = g)
     {R R₁ R' : Ixon.Env} {env₁ : Ix.Kernel.Env .anon}
     (hadm : Admits ρ t g R R') (hle : StoreLe R₁ R')
     (hb₁ : BndOver.{u} L t (· < g) R₁ env₁)
@@ -933,6 +934,7 @@ private theorem eqnsRoleShape_at_group {L : Ix.Kernel.Env .anon → NativeFam .a
         | n3 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
           obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
           rw [h5] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
+        | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
         | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
           obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
           rw [h5] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
@@ -1053,6 +1055,7 @@ private theorem eqnsRoleShape_at_group {L : Ix.Kernel.Env .anon → NativeFam .a
         | n3 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
           obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
           rw [h1] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
+        | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
         | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
           obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
           rw [h1] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
@@ -1060,11 +1063,11 @@ private theorem eqnsRoleShape_at_group {L : Ix.Kernel.Env .anon → NativeFam .a
           obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
           rw [h1] at hsk_f; exact absurd (Value.field.inj hsk_f) (by decide)
 
-/-- **`RoleFreeShapes` at every equation / walked-anchor group `46 ≤ g < 77`**. -/
+/-- **`RoleFreeShapes` at every equation / walked-anchor group `46 ≤ g < 80`**. -/
 theorem roleFreeShapes_eqnsGroup {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun} {Rs : Nat → Ixon.Env}
     (hrun : BindingRun calls t ρ Rs) (hall : AllBound t) (ht : t.check = .ok ())
-    {g : Nat} (hg : 46 ≤ g ∧ g < 77) :
+    {g : Nat} (hg : 46 ≤ g ∧ g < 80) :
     RoleFreeShapes.{u} L ρ t g := by
   intro _ R R₁ R' env₁ hadm _ hle hb₁ _ hrec
   have hs := hb₁.facts.shapes

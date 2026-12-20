@@ -164,8 +164,8 @@ hole. -/
     (∀ x ∈ w.getAppArgs.take nPc, x.bvarB = 0 ∧ x.fvarB ≤ ctx.hiAt prog.length) ∧
     u ∈ ts ∧ u.occ = prog ∧ u.key = ⟨n, us, w.getAppArgs.take nPc⟩ ∧
     ∃ nI cty, w.getAppArgs.length = nPc + nI ∧
-      Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length)
-        ⟨n, us, w.getAppArgs.take nPc⟩ = .ok (nI, cty)) ∨
+      Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length)
+        ⟨n, us, w.getAppArgs.take nPc⟩ nI cty) ∨
   w.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length) = false
 
 variable {env ctx} {Jd : Judgements md} {Rc : NestCtorNf md → Prop}

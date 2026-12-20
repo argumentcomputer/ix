@@ -39,18 +39,18 @@ theorem abstract1_abstractRange_bot :
     intro i k c
     by_cases hin : i + 1 ≤ idx ∧ idx < i + 1 + k
     · have hin1 : i ≤ idx ∧ idx < i + (k + 1) := by omega
-      simp only [Expr.abstractRange, if_pos hin, if_pos hin1, Expr.abstract1]
+      simp only [Expr.abstractRange, ite_eq_left hin, ite_eq_left hin1, Expr.abstract1]
       congr 1
       omega
     · by_cases hbot : idx = i
       · subst hbot
         have hout : ¬ (idx + 1 ≤ idx ∧ idx < idx + 1 + k) := by omega
         have hin1 : idx ≤ idx ∧ idx < idx + (k + 1) := by omega
-        simp only [Expr.abstractRange, if_neg hout, if_pos hin1, Expr.abstract1, if_true]
+        simp only [Expr.abstractRange, ite_eq_right hout, ite_eq_left hin1, Expr.abstract1, ite_true]
         congr 1
         omega
       · have hout1 : ¬ (i ≤ idx ∧ idx < i + (k + 1)) := by omega
-        simp only [Expr.abstractRange, if_neg hin, if_neg hout1, Expr.abstract1, if_neg hbot]
+        simp only [Expr.abstractRange, ite_eq_right hin, ite_eq_right hout1, Expr.abstract1, ite_eq_right hbot]
   | lam ty body m iht ihb =>
     intro i k c
     simp only [Expr.abstractRange, Expr.abstract1, iht, ← ihb, Nat.add_right_comm c 1 k]
@@ -140,14 +140,14 @@ theorem nestHoleAtFO_eq (prog : List (NestHole md)) (i : Nat) :
   unfold nestHoleAtFO nestHoleAt NestCtx.rootHoles
   simp only [NestCtxF.ofCtx, levelParamsToLevels_eq]
   by_cases h : ctx.nP ≤ i
-  · rw [if_pos (Nat.ble_eq_true_of_le h), if_pos h]
+  · rw [ite_eq_left (Nat.ble_eq_true_of_le h), ite_eq_left h]
     by_cases hl : i - ctx.nP < ctx.names.length
     · rw [List.getElem?_append_left (by simpa using hl), List.getElem?_map,
         List.getElem?_eq_getElem hl]
       rfl
     · rw [List.getElem?_eq_none (by omega), List.getElem?_append_right (by simp; omega),
         List.length_map]
-  · rw [if_neg (fun h' => h (Nat.le_of_ble_eq_true h')), if_neg h]
+  · rw [ite_eq_right (fun h' => h (Nat.le_of_ble_eq_true h')), ite_eq_right h]
 
 variable (hf : ∀ k, indexedFind? trie 0 k = ctx.find? k)
 include hf
@@ -217,9 +217,21 @@ theorem nestCanonSubFO_eq (names : List (Key md)) (us : List Level) (n : Nat) (c
     simp only [↓reduceIte]
     cases names.findIdx? (· == c) <;> rfl
 
+theorem placeholderAppFO_eq (e : Expr md) (n : Nat) :
+    placeholderAppFO e n = e.phApp? 0 n := by
+  induction e generalizing n with
+  | app f a ihf _ =>
+    cases n with
+    | zero => cases a <;> rfl
+    | succ k =>
+      cases a <;> simp [placeholderAppFO, Expr.phApp?, natBeq_eq_beq, ihf]
+  | const c us => cases n <;> rfl
+  | _ => cases n <;> rfl
+
 theorem nestCanonHoleFO_eq (names : List (Key md)) (us : List Level) (n : Nat) (e : Expr md) :
     nestCanonHoleFO names us n e = e.appHole? (nestCanonSub names us n) 0 n := by
   unfold nestCanonHoleFO Expr.appHole?
+  rw [placeholderAppFO_eq]
   cases e.phApp? 0 n with
   | none => rfl
   | some p => exact nestCanonSubFO_eq names us n p.1 p.2
@@ -246,8 +258,8 @@ theorem nestKeyMapFO_eq (ds holes : List (Expr md)) (i : Nat) :
     nestKeyMapFO ds holes i = nestKeyMap ds holes i := by
   unfold nestKeyMapFO nestKeyMap
   by_cases h : i < ds.length
-  · rw [if_pos (Nat.blt_eq.mpr h), if_pos h]
-  · rw [if_neg (fun h' => h (Nat.blt_eq.mp h')), if_neg h]
+  · rw [ite_eq_left (Nat.blt_eq.mpr h), ite_eq_left h]
+  · rw [ite_eq_right (fun h' => h (Nat.blt_eq.mp h')), ite_eq_right h]
 
 theorem replaceFVarsKeyMapFO_eq (ds holes : List (Expr md)) :
     ∀ e : Expr md, replaceFVarsKeyMapFO ds holes e = e.replaceFVars (nestKeyMap ds holes) := by
@@ -328,41 +340,41 @@ section img
 
 variable {ctx : NestCtx md} {trie : FinalTrie md}
 
-theorem replaceFVarsImgFO_of (prog : List (NestHole md))
-    (h : ∀ i, nestHoleImgFO (NestCtxF.ofCtx ctx trie) prog i = nestHoleImg ctx prog i) :
+theorem substHoleFO_of (prog : List (NestHole md))
+    (h : ∀ i, lookupHoleFO (NestCtxF.ofCtx ctx trie) (holeImagesFO (NestCtxF.ofCtx ctx trie) prog) i = nestHoleImg ctx prog i) :
     ∀ e : Expr md,
-      replaceFVarsImgFO (NestCtxF.ofCtx ctx trie) prog e = e.replaceFVars (nestHoleImg ctx prog) := by
+      substHoleFO (NestCtxF.ofCtx ctx trie) (holeImagesFO (NestCtxF.ofCtx ctx trie) prog) e = e.replaceFVars (nestHoleImg ctx prog) := by
   intro e
   induction e with
   | fvar i ty =>
-    simp only [replaceFVarsImgFO, Expr.replaceFVars, h]
+    simp only [substHoleFO, Expr.replaceFVars, h]
     cases nestHoleImg ctx prog i <;> rfl
-  | app a b iha ihb => simp only [replaceFVarsImgFO, Expr.replaceFVars, iha, ihb]
-  | lam ty body m iht ihb => simp only [replaceFVarsImgFO, Expr.replaceFVars, iht, ihb]
-  | forallE ty body m iht ihb => simp only [replaceFVarsImgFO, Expr.replaceFVars, iht, ihb]
+  | app a b iha ihb => simp only [substHoleFO, Expr.replaceFVars, iha, ihb]
+  | lam ty body m iht ihb => simp only [substHoleFO, Expr.replaceFVars, iht, ihb]
+  | forallE ty body m iht ihb => simp only [substHoleFO, Expr.replaceFVars, iht, ihb]
   | letE ty v body l iht ihv ihb =>
-    simp only [replaceFVarsImgFO, Expr.replaceFVars, iht, ihv, ihb]
-  | proj s i e ih => simp only [replaceFVarsImgFO, Expr.replaceFVars, ih]
-  | bvar _ => simp only [replaceFVarsImgFO, Expr.replaceFVars]
-  | sort _ => simp only [replaceFVarsImgFO, Expr.replaceFVars]
-  | const _ _ => simp only [replaceFVarsImgFO, Expr.replaceFVars]
-  | lit _ => simp only [replaceFVarsImgFO, Expr.replaceFVars]
+    simp only [substHoleFO, Expr.replaceFVars, iht, ihv, ihb]
+  | proj s i e ih => simp only [substHoleFO, Expr.replaceFVars, ih]
+  | bvar _ => simp only [substHoleFO, Expr.replaceFVars]
+  | sort _ => simp only [substHoleFO, Expr.replaceFVars]
+  | const _ _ => simp only [substHoleFO, Expr.replaceFVars]
+  | lit _ => simp only [substHoleFO, Expr.replaceFVars]
 
-theorem replaceFVarsImgListFO_of (prog : List (NestHole md))
-    (h : ∀ i, nestHoleImgFO (NestCtxF.ofCtx ctx trie) prog i = nestHoleImg ctx prog i) :
+theorem substHoleListFO_of (prog : List (NestHole md))
+    (h : ∀ i, lookupHoleFO (NestCtxF.ofCtx ctx trie) (holeImagesFO (NestCtxF.ofCtx ctx trie) prog) i = nestHoleImg ctx prog i) :
     ∀ es : List (Expr md),
-      replaceFVarsImgListFO (NestCtxF.ofCtx ctx trie) prog es =
+      substHoleListFO (NestCtxF.ofCtx ctx trie) (holeImagesFO (NestCtxF.ofCtx ctx trie) prog) es =
         es.map (·.replaceFVars (nestHoleImg ctx prog))
-  | [] => by simp only [replaceFVarsImgListFO, List.map_nil]
+  | [] => by simp only [substHoleListFO, List.map_nil]
   | e :: es => by
-    simp only [replaceFVarsImgListFO, List.map_cons, replaceFVarsImgFO_of prog h,
-      replaceFVarsImgListFO_of prog h es]
+    simp only [substHoleListFO, List.map_cons, substHoleFO_of prog h,
+      substHoleListFO_of prog h es]
 
-theorem nestHoleImgFO_eq :
+theorem lookupHoleFO_eq :
     ∀ (prog : List (NestHole md)) (i : Nat),
-      nestHoleImgFO (NestCtxF.ofCtx ctx trie) prog i = nestHoleImg ctx prog i
+      lookupHoleFO (NestCtxF.ofCtx ctx trie) (holeImagesFO (NestCtxF.ofCtx ctx trie) prog) i = nestHoleImg ctx prog i
   | [], i => by
-    simp only [nestHoleImgFO, nestHoleImg, hiAt_ofCtx, levelParamsToLevels_eq]
+    simp only [holeImagesFO, lookupHoleFO, nestHoleImg, hiAt_ofCtx, levelParamsToLevels_eq]
     simp only [NestCtxF.ofCtx]
     by_cases h : ctx.nP ≤ i ∧ i < ctx.hiAt 0
     · have hb : (Nat.ble ctx.nP i && Nat.blt i (ctx.hiAt 0)) = true := by
@@ -374,20 +386,20 @@ theorem nestHoleImgFO_eq :
         simpa [Nat.ble_eq, Nat.blt_eq] using hb'
       simp only [hb, h, ↓reduceIte, Bool.false_eq_true]
   | hd :: prog, i => by
-    simp only [nestHoleImgFO, nestHoleImg, hiAt_ofCtx, natBeq_eq_beq,
-      replaceFVarsImgListFO_of prog (nestHoleImgFO_eq prog), nestHoleImgFO_eq prog i]
+    simp only [holeImagesFO, lookupHoleFO, nestHoleImg, hiAt_ofCtx, natBeq_eq_beq,
+      substHoleListFO_of prog (lookupHoleFO_eq prog), lookupHoleFO_eq prog i]
     by_cases h : i = ctx.hiAt prog.length
-    · rw [if_pos (beq_iff_eq.mpr h), if_pos h]
-    · rw [if_neg (fun h' => h (beq_iff_eq.mp h')), if_neg h]
+    · rw [ite_eq_left (beq_iff_eq.mpr h), ite_eq_left h]
+    · rw [ite_eq_right (fun h' => h (beq_iff_eq.mp h')), ite_eq_right h]
 
-theorem replaceFVarsImgFO_eq (prog : List (NestHole md)) (e : Expr md) :
-    replaceFVarsImgFO (NestCtxF.ofCtx ctx trie) prog e = e.replaceFVars (nestHoleImg ctx prog) :=
-  replaceFVarsImgFO_of prog (nestHoleImgFO_eq prog) e
+theorem substHoleFO_eq (prog : List (NestHole md)) (e : Expr md) :
+    substHoleFO (NestCtxF.ofCtx ctx trie) (holeImagesFO (NestCtxF.ofCtx ctx trie) prog) e = e.replaceFVars (nestHoleImg ctx prog) :=
+  substHoleFO_of prog (lookupHoleFO_eq prog) e
 
-theorem replaceFVarsImgListFO_eq (prog : List (NestHole md)) (es : List (Expr md)) :
-    replaceFVarsImgListFO (NestCtxF.ofCtx ctx trie) prog es =
+theorem substHoleListFO_eq (prog : List (NestHole md)) (es : List (Expr md)) :
+    substHoleListFO (NestCtxF.ofCtx ctx trie) (holeImagesFO (NestCtxF.ofCtx ctx trie) prog) es =
       es.map (·.replaceFVars (nestHoleImg ctx prog)) :=
-  replaceFVarsImgListFO_of prog (nestHoleImgFO_eq prog) es
+  substHoleListFO_of prog (lookupHoleFO_eq prog) es
 
 theorem nestCtorNfFO_eq (prog : List (NestHole md)) (hi : Nat) (us : List Level)
     (ds : List (Expr md)) (cv : ConstantVal md) (nds : List (Expr md × BinderMeta))
@@ -395,7 +407,8 @@ theorem nestCtorNfFO_eq (prog : List (NestHole md)) (hi : Nat) (us : List Level)
     nestCtorNfFO (NestCtxF.ofCtx ctx trie) prog hi us ds cv nds cur =
       nestCtorNf ctx prog hi us ds cv nds cur := by
   unfold nestCtorNfFO nestCtorNf
-  rw [closeTelescopeFO_eq, replaceFVarsImgListFO_eq, replaceFVarsImgFO_eq]
+  dsimp only
+  rw [closeTelescopeFO_eq, substHoleListFO_eq, substHoleFO_eq]
 
 end img
 
@@ -1130,9 +1143,9 @@ theorem nestPosHeadFO_eq (fuel : Nat)
       | true =>
         simp only [↓reduceIte]
         by_cases hi : i < ctx.hiAt 0
-        · rw [if_pos (Nat.blt_eq.mpr hi), if_pos hi]
+        · rw [ite_eq_left (Nat.blt_eq.mpr hi), ite_eq_left hi]
           rfl
-        · rw [if_neg (fun h' => hi (Nat.blt_eq.mp h')), if_neg hi]
+        · rw [ite_eq_right (fun h' => hi (Nat.blt_eq.mp h')), ite_eq_right hi]
           rfl
   | const n us =>
     dsimp only

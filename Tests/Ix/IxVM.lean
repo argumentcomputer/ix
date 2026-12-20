@@ -148,13 +148,13 @@ def entryCheckEntries : List (String × Nat) := [
 
 /-- A `Check` claim on `name` over `ixonEnv`. -/
 def kernelCheckCase (ixonEnv : Ixon.Env) (name : Lean.Name) (assumeBinding : Bool) :
-    Builder := fun _ => do
+    Builder := fun form => do
   let some target := ixonEnv.getAddr? (Ix.Name.fromLeanName name)
     | throw s!"{name} is not in the Ixon environment"
   let ctx ← Ix.ClaimContext.ofEnv ixonEnv assumeBinding
   let label := if assumeBinding then s!"check {name}"
     else s!"check {name}, validating its binding"
-  Case.ofClaim label ixonEnv (.check ctx target none)
+  Case.ofClaim (form := form) label ixonEnv (.check ctx target none)
 
 /-! ## Shard pipeline
 
@@ -203,8 +203,8 @@ def shardCase (env : Lean.Environment) : IO Builder := do
   for k in ownedGroups.toArray do owned := owned ++ groups.getD k #[]
   if owned.isEmpty then
     throw (IO.userError "the shard partition selected no owned constants")
-  return fun _ => do
-    let (_, witness) ← buildShardCheckEnvWitness ixonEnv owned
+  return fun form => do
+    let (_, witness) ← buildShardCheckEnvWitness ixonEnv owned (form := form)
     return { label := s!"shard CheckEnv of {owned.size} String/Char constants of {base}'s closure",
              accept := true, expectedFftCost := some 76_127_213_712, witness := witness }
 
@@ -227,9 +227,9 @@ def kernelChecks (env : Lean.Environment) : IO UInt32 := do
   let validating := validatingCheckEntries.map fun (n, cost) => fun u => do
     let c ← kernelCheckCase ixonEnv (nameOfString n) false u
     return { c with expectedFftCost := some cost }
-  let binding : Builder := fun _ => do
+  let binding : Builder := fun form => do
     let ctx ← Ix.ClaimContext.ofEnv ixonEnv
-    let c ← Case.ofClaim "binding claim for the default table" ixonEnv (.binding ctx.spec ctx.binding)
+    let c ← Case.ofClaim (form := form) "binding claim for the default table" ixonEnv (.binding ctx.spec ctx.binding)
     return { c with expectedFftCost := some 254_137_404_352 }
   let shard ← shardCase env
   let fenv ← getCompileEnv #[`Tests.Ix.Kernel.EntryCaseDefs]

@@ -184,7 +184,7 @@ def generate (limits : Ix.Kernel.Admission.Limits) (env certificates : Ixon.Env)
   let certNames ← certNamesTask.get
   let certStore ← mergeRecords base.store certRecords
   for (role, address) in published.bound do
-    if let some certAddress := certNames[role.leanName]? then
+    if let some certAddress ← publishedAddress? certNames role then
       unless address == certAddress do
         throw s!"role generation: shared role addresses differ for {repr role}"
   for (address, bytes) in certificates.blobs.toList do
@@ -351,25 +351,7 @@ def Generated.emit (generated : Generated) (limits : Ix.Kernel.Admission.Limits)
       pure (s[·]?)
   let required := generated.table.bound.toList.map (·.1)
   let actual ← match sourceAddrs? with
-    | some existing => do
-      unless required.Nodup do throw "role publication: a required role occurs twice"
-      let mut bound : Array (Role × Address) := #[]
-      let mut refs : Std.HashMap Role (ConstRef Address) := {}
-      let mut roleOfRef : Std.HashMap (ConstRef Address) Role := {}
-      for role in Role.all do
-        unless required.contains role do continue
-        let some address := existing[role.leanName]?
-          | throw s!"role publication: no published constant for {repr role}"
-        let some record := lookup address
-          | throw s!"role publication: {repr role} has no record at {address}"
-        let some ref := resolveSource lookup address record
-          | throw s!"role publication: {repr role} at {address} does not resolve"
-        if let some other := roleOfRef[ref]? then
-          throw s!"role publication: {repr role} and {repr other} resolve to the same member"
-        roleOfRef := roleOfRef.insert ref role
-        refs := refs.insert role ref
-        bound := bound.push (role, address)
-      pure { bound, refs }
+    | some existing => publicationFromNames existing lookup required
     | none => Ix.RoleBinding.publication env lookup required
   unless actual.bound == generated.table.bound do
     throw "role emission: binding differs from this artifact's published roles"

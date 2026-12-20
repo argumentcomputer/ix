@@ -92,6 +92,8 @@ theorem readRecursor_inputs {md : Mode} {cx : Ctx md} {blockLps : List LevelPara
         rcases Ix.Cert.CtxAgree.ite_ok' read with ⟨_, failed⟩ | ⟨safe, read⟩
         · exact (fail_bind failed).elim
         · obtain ⟨key, named, read⟩ := except_bind_ok.mp read
+          rcases Ix.Cert.ReaderUnits.ite_ok read with read | failed
+          case inr => exact (fail_bind failed).elim
           obtain ⟨type, typeRead, read⟩ := except_bind_ok.mp read
           cases majorStored : inductiveAt cx.store entry.major with
           | none =>

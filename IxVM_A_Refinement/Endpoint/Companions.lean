@@ -1,9 +1,20 @@
 import IxVM_A_Refinement.Endpoint.ConsistencyCorollary
+import IxVM_A_Refinement.Ordinary.OrdinaryBindingDischarge
+import IxVM_A_Refinement.RoleVal.GroupWalkLim
+import IxVM_A_Refinement.Claim.TopProj
 import IxVM_A_Refinement.Core.Steps.Whnf
-import IxVM_A_Refinement.Decl.ModeledRules
+import IxVM_A_Refinement.Core.LoadedExact
+import IxVM_A_Refinement.Core.RomBound
+import IxVM_A_Refinement.Decl.Value
+import IxVM_A_Refinement.Decl.NativeRec
+import IxVM_A_Refinement.StatementRel.LoadedReadsCanon
+import IxVM_A_Refinement.StatementRel.LoadedReadsTrace
+import IxVM_A_Refinement.StatementRel.LoadedReadsWalked
 import IxVM_A_Refinement.Lib.Bytes
 import IxVM_A.Obs.KernelRoles
-import IxVM_A.Obs.KernelModeled
+import IxVM_A.Obs.KernelInfer
+import IxVM_A.Obs.KernelCheck
+import IxVM_A.Obs.KernelRoleSpec
 import IxVM_A.Obs.KernelWhnf
 import IxVM_A.Obs.KernelClaim
 import IxVM_A.Obs.IxonDeserialize
@@ -20,6 +31,9 @@ This module provides two distinct categories of results alongside the frozen
 completely untouched):
 
 1. **Observed-Circuit Path Soundness Lemmas (directly proved from `IxVM_A.source` via `ObsFn`):**
+   * `bindingClaim_wrappers`, `validated_wrapper_stored` and `consume_wrapper_bound` connect
+     the checked body and the address consumed during rule comparison to the bound role,
+     the committed table and its prescribed arity.
    * `role_ctx_without_axioms_strips` and `role_ctx_without_axioms_preserves_rc`: prove that
      `KernelRoles::role_ctx_without_axioms` allocates no calls, is a zero-allocation identity
      on `Mk(_, _, Nil)` / `Assumed(_, Nil)`, and strips both user axioms and eval assumptions
@@ -86,6 +100,901 @@ open Ix (Claim)
 open Ix.Kernel (SetTheory)
 open Ix.Cert.Aggr
 open Ix.DynamicLink
+
+/-! ## Bound annotation wrappers -/
+
+section
+open IxVM.Refinement.Core
+open IxVM.Refinement.RoleVal
+open IxVM_A.Ordinary.BindingAux
+
+private theorem const_num_lvls_fields {tag : String} {nl ty : SourceValue F}
+    {rest : List (SourceValue F)} {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn Core.W "KernelInfer::const_num_lvls" [.construct kciEnum tag (nl :: ty :: rest)] h r h'
+      cs) : r = nl ∧ h' = h := by
+  rcases Obs.«KernelInfer::const_num_lvls».obs ev with
+    ⟨x_n, _, _, hv, he, hh, -⟩ |
+    ⟨x_n, _, _, _, _, _, hv, he, hh, -⟩ |
+    ⟨x_n, _, _, _, _, hv, he, hh, -⟩ |
+    ⟨x_n, _, _, _, _, _, _, hv, he, hh, -⟩ |
+    ⟨x_n, _, _, _, _, _, _, hv, he, hh, -⟩ |
+    ⟨x_n, _, _, _, _, _, _, _, _, _, _, _, _, hv, he, hh, -⟩ |
+    ⟨x_n, _, _, _, _, _, _, _, _, _, _, _, _, _, hv, he, hh, -⟩ |
+    ⟨x_n, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hv, he, hh, -⟩
+  all_goals
+    have hl := (Value.construct.inj hv).2.2
+    simp only [List.cons.injEq] at hl
+    exact ⟨he.trans hl.1.symm, hh⟩
+
+private abbrev mutsRoot (ms : Array Ixon.MutConst) (i : Nat) : IxVM_A.F :=
+  ((IxVM.Refinement.Ingress.mutsRootOffset ms.toList i : Nat) : IxVM_A.F)
+
+private noncomputable def loadedAt (t : Ix.Kernel.RoleTable) (blob : _root_.Address → Option ByteArray)
+    (src : Ixon.Constant) (self : Nat → Option (Ix.Kernel.Reader.ReadM (Ix.Kernel.Key .anon)))
+    (nl : Nat) (root : IxVM_A.F) (e : Ixon.Expr) : Option (Ix.Kernel.Expr .anon) :=
+  match ((exprReader t blob src id self).read e).toOption with
+  | none => none
+  | some e₀ => IxVM.Refinement.LoadedReads.canonAnn src (List.range nl) root e e₀
+
+/-- Transparent definition lookup in the canonical reading (standalone record or block member). -/
+noncomputable def defnValAt (t : Ix.Kernel.RoleTable) (E : Ixon.Env) (a : _root_.Address) :
+    Option (Nat × Ix.Kernel.Expr .anon) :=
+  match recordOf E a with
+  | none => none
+  | some c =>
+    match c.info with
+    | .defn d =>
+      match d.kind with
+      | .defn =>
+        (loadedAt t (fun x => E.blobs.get? x) c (soloSelf t a) d.lvls.toNat 1 d.value).map
+          fun v => (d.lvls.toNat, v)
+      | _ => none
+    | .dPrj p =>
+      match recordOf E p.block with
+      | none => none
+      | some cb =>
+        match cb.info with
+        | .muts ms =>
+          match ms[p.idx.toNat]? with
+          | some (.defn d) =>
+            match d.kind with
+            | .defn =>
+              (loadedAt t (fun x => E.blobs.get? x) cb (blockSelf t p.block ms) d.lvls.toNat
+                (mutsRoot ms p.idx.toNat + 1) d.value).map fun v => (d.lvls.toNat, v)
+            | _ => none
+          | _ => none
+        | _ => none
+    | _ => none
+
+/-- Level-parameter well-scopedness of definition values at addresses in `S`. -/
+structure DefnLevelsOk (t : Ix.Kernel.RoleTable) (E : Ixon.Env)
+    (S : _root_.Address → Prop) : Prop where
+  defnVal : ∀ a c d, S a → recordOf E a = some c → c.info = .defn d → d.kind = .defn →
+    d.lvls.toNat < 4294967296 ∧
+    ∀ E_rd, (exprReader t (fun x => E.blobs.get? x) c id (soloSelf t a)).read d.value = .ok E_rd →
+      E_rd.allLevelParamsDefined (List.range d.lvls.toNat) = true
+  dPrjVal : ∀ a c p cb ms d, S a → recordOf E a = some c → c.info = .dPrj p →
+    recordOf E p.block = some cb → cb.info = .muts ms → ms[p.idx.toNat]? = some (.defn d) →
+    d.kind = .defn →
+    d.lvls.toNat < 4294967296 ∧
+    ∀ E_rd, (exprReader t (fun x => E.blobs.get? x) cb id
+        (blockSelf t p.block ms)).read d.value = .ok E_rd →
+      E_rd.allLevelParamsDefined (List.range d.lvls.toNat) = true
+
+private abbrev ghost0 : Nat → KExpr := fun _ => .sort .zero
+
+private def TmOExact (κ : _root_.Address → KKey) (h : Heap F) (E : KExpr) (p : SourceValue F) : Prop :=
+  ∃ k, Decl.TmExact κ 0 ghost0 h k E p
+
+private theorem TmOExact.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {E : KExpr}
+    {p : SourceValue F} (ext : Heap.Extends h₁ h₂) (rep : TmOExact κ h₁ E p) :
+    TmOExact κ h₂ E p :=
+  let ⟨k, r⟩ := rep
+  ⟨k, r.mono ext⟩
+
+private theorem invPosLevel_range (n : Nat) : ∀ ℓ : KLevel, Ingress.invPosLevel (List.range n) ℓ = ℓ
+  | .zero => rfl
+  | .succ l => congrArg Ix.Kernel.Level.succ (invPosLevel_range n l)
+  | .max a b => congrArg₂ Ix.Kernel.Level.max (invPosLevel_range n a) (invPosLevel_range n b)
+  | .imax a b => congrArg₂ Ix.Kernel.Level.imax (invPosLevel_range n a) (invPosLevel_range n b)
+  | .param i => by
+    simp only [Ingress.invPosLevel, List.length_range]
+    split
+    · simp [List.getElem_range]
+    · rfl
+
+private theorem level_subst_posLevels_range (n : Nat) (ℓ : KLevel) :
+    Ix.Kernel.Level.subst (List.range n) (Core.posLevels (List.range n)) ℓ = ℓ := by
+  have h := Ingress.subst_posLevels_invPosLevel (ps := List.range n) (by simp) ℓ
+  rwa [invPosLevel_range] at h
+
+private theorem posOf_range_eq (n : Nat) : ∀ E : KExpr, Core.posOf (List.range n) E = E
+  | .bvar _ => rfl
+  | .fvar _ t => congrArg (Ix.Kernel.Expr.fvar _) (posOf_range_eq n t)
+  | .sort l => congrArg Ix.Kernel.Expr.sort (level_subst_posLevels_range n l)
+  | .const k ls => by
+    show Ix.Kernel.Expr.const k (ls.map (Ix.Kernel.Level.subst (List.range n)
+      (Core.posLevels (List.range n)))) = .const k ls
+    congr 1
+    exact List.map_id'' (level_subst_posLevels_range n) ls
+  | .app f a => congrArg₂ Ix.Kernel.Expr.app (posOf_range_eq n f) (posOf_range_eq n a)
+  | .lam t b m => by
+    show Ix.Kernel.Expr.lam (Core.posOf (List.range n) t) (Core.posOf (List.range n) b)
+      { m with pw := Ix.Kernel.Level.substPW (List.range n) (Core.posLevels (List.range n)) m.pw } =
+      .lam t b m
+    rw [posOf_range_eq n t, posOf_range_eq n b]
+    congr 1
+    cases m with
+    | mk pw =>
+      congr 1
+      apply Ix.Kernel.PropWhen.eq_of_holds
+      intro φ
+      rw [Ix.Kernel.Level.holds_substPW]
+      have hpos : Core.posLevels (List.range n) = (List.range n).map .param := by
+        simp [Core.posLevels]
+      have hφ : Ix.Kernel.Level.substFn φ (List.range n) (Core.posLevels (List.range n)) = φ := by
+        rw [hpos]; funext p; exact Ix.Kernel.Level.substFn_map_param
+      rw [hφ]
+  | .forallE t b m => by
+    show Ix.Kernel.Expr.forallE (Core.posOf (List.range n) t) (Core.posOf (List.range n) b)
+      { m with pw := Ix.Kernel.Level.substPW (List.range n) (Core.posLevels (List.range n)) m.pw } =
+      .forallE t b m
+    rw [posOf_range_eq n t, posOf_range_eq n b]
+    congr 1
+    cases m with
+    | mk pw =>
+      congr 1
+      apply Ix.Kernel.PropWhen.eq_of_holds
+      intro φ
+      rw [Ix.Kernel.Level.holds_substPW]
+      have hpos : Core.posLevels (List.range n) = (List.range n).map .param := by
+        simp [Core.posLevels]
+      have hφ : Ix.Kernel.Level.substFn φ (List.range n) (Core.posLevels (List.range n)) = φ := by
+        rw [hpos]; funext p; exact Ix.Kernel.Level.substFn_map_param
+      rw [hφ]
+  | .letE t v b l => by
+    show Ix.Kernel.Expr.letE (Core.posOf (List.range n) t) (Core.posOf (List.range n) v)
+      (Core.posOf (List.range n) b) l = .letE t v b l
+    rw [posOf_range_eq n t, posOf_range_eq n v, posOf_range_eq n b]
+  | .lit _ => rfl
+  | .proj k i e => congrArg (Ix.Kernel.Expr.proj k i) (posOf_range_eq n e)
+
+private theorem looseBVarsBounded_mono : ∀ (E : KExpr) {k₁ k₂ : Nat},
+    k₁ ≤ k₂ → E.looseBVarsBounded k₁ = true → E.looseBVarsBounded k₂ = true
+  | .bvar i, _, _, hle, h => by
+    simp only [Ix.Kernel.Expr.looseBVarsBounded, decide_eq_true_eq] at h ⊢; omega
+  | .fvar _ _, _, _, _, _ | .sort _, _, _, _, _ | .const _ _, _, _, _, _ | .lit _, _, _, _, _ => rfl
+  | .app f a, _, _, hle, h => by
+    simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true] at h ⊢
+    exact ⟨looseBVarsBounded_mono f hle h.1, looseBVarsBounded_mono a hle h.2⟩
+  | .lam t b _, _, _, hle, h => by
+    simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true] at h ⊢
+    exact ⟨looseBVarsBounded_mono t hle h.1, looseBVarsBounded_mono b (by omega) h.2⟩
+  | .forallE t b _, _, _, hle, h => by
+    simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true] at h ⊢
+    exact ⟨looseBVarsBounded_mono t hle h.1, looseBVarsBounded_mono b (by omega) h.2⟩
+  | .letE t v b _, _, _, hle, h => by
+    simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨looseBVarsBounded_mono t hle h.1.1, looseBVarsBounded_mono v hle h.1.2⟩,
+      looseBVarsBounded_mono b (by omega) h.2⟩
+  | .proj _ _ e, _, _, hle, h => looseBVarsBounded_mono e hle h
+
+private theorem exists_looseBVarsBounded : ∀ (E : KExpr), ∃ k : Nat, E.looseBVarsBounded k = true
+  | .bvar i => ⟨i + 1, by simp [Ix.Kernel.Expr.looseBVarsBounded]⟩
+  | .fvar _ _ | .sort _ | .const _ _ | .lit _ => ⟨0, rfl⟩
+  | .app f a => by
+    obtain ⟨kf, hf⟩ := exists_looseBVarsBounded f
+    obtain ⟨ka, ha⟩ := exists_looseBVarsBounded a
+    exact ⟨max kf ka, by
+      simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true]
+      exact ⟨looseBVarsBounded_mono f (Nat.le_max_left _ _) hf,
+        looseBVarsBounded_mono a (Nat.le_max_right _ _) ha⟩⟩
+  | .lam t b _ => by
+    obtain ⟨kt, ht⟩ := exists_looseBVarsBounded t
+    obtain ⟨kb, hb⟩ := exists_looseBVarsBounded b
+    exact ⟨max kt kb, by
+      simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true]
+      exact ⟨looseBVarsBounded_mono t (Nat.le_max_left _ _) ht,
+        looseBVarsBounded_mono b (by omega) hb⟩⟩
+  | .forallE t b _ => by
+    obtain ⟨kt, ht⟩ := exists_looseBVarsBounded t
+    obtain ⟨kb, hb⟩ := exists_looseBVarsBounded b
+    exact ⟨max kt kb, by
+      simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true]
+      exact ⟨looseBVarsBounded_mono t (Nat.le_max_left _ _) ht,
+        looseBVarsBounded_mono b (by omega) hb⟩⟩
+  | .letE t v b _ => by
+    obtain ⟨kt, ht⟩ := exists_looseBVarsBounded t
+    obtain ⟨kv, hv⟩ := exists_looseBVarsBounded v
+    obtain ⟨kb, hb⟩ := exists_looseBVarsBounded b
+    exact ⟨max (max kt kv) kb, by
+      simp only [Ix.Kernel.Expr.looseBVarsBounded, Bool.and_eq_true]
+      exact ⟨⟨looseBVarsBounded_mono t (by omega) ht, looseBVarsBounded_mono v (by omega) hv⟩,
+        looseBVarsBounded_mono b (by omega) hb⟩⟩
+  | .proj _ _ e => exists_looseBVarsBounded e
+
+private theorem rawConvExpr_to_tmOExact_loadedAt {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
+    {blob : _root_.Address → Option ByteArray} {src : Ixon.Constant}
+    {self : Nat → Option (Ix.Kernel.Reader.ReadM (Ix.Kernel.Key .anon))}
+    {recurAddrs : List _root_.Address} {nl : Nat}
+    {blobs : List (_root_.Address × ByteArray)} {h : Heap F} {e : Ixon.Expr}
+    {kp : SourceValue F} {root : F} {tree : Ingress.BinderTreeData} {plan : List KLevel}
+    (hnl : nl < 4294967296)
+    (hself_ok : ∀ i x, recurAddrs[i]? = some x → ∃ m k, self i = some m ∧ m = .ok k)
+    (hself_key : ∀ i x m k, recurAddrs[i]? = some x → self i = some m → m = .ok k →
+      k = Core.keyOf t x)
+    (hblob : ∀ x bs, (x, bs) ∈ blobs → blob x = some bs)
+    (raw : Ingress.RawConvExpr src.refs.toList recurAddrs src.univs.toList src.sharing.toList blobs
+      h 4294967295 e kp)
+    (built : Ingress.BinderTreeBuilt (Ingress.binderLeavesData src.binders.toList) tree)
+    (planned : Ingress.binderRootPlan tree src.sharing.toList root e = some plan)
+    (levels : Ingress.HeapBinderLevels h kp plan)
+    (hdef : ∀ E_rd, (exprReader t blob src id self).read e = .ok E_rd →
+      E_rd.allLevelParamsDefined (List.range nl) = true) :
+    ∃ E' : KExpr, loadedAt t blob src self nl root e = some E' ∧ TmOExact (Core.keyOf t) h E' kp := by
+  obtain ⟨E_rd, hread⟩ := LoadedReads.exprReader_read_ok ht raw hself_ok hblob
+  have hdefE := hdef E_rd hread
+  obtain ⟨k, hlbb⟩ := exists_looseBVarsBounded E_rd
+  have hread_rp : (Ix.Kernel.Reader.MemberReader.mk' (readCtx t blob) src
+      (Ix.Kernel.Reader.recParam (List.range nl)) self).read e = .ok E_rd := by
+    rw [Assembly.recParam_range]
+    exact hread
+  obtain ⟨hecx, htbl⟩ := Ingress.memberReader_mk'_eq (readCtx t blob) src
+    (Ix.Kernel.Reader.recParam (List.range nl)) self
+  unfold Ix.Kernel.Reader.MemberReader.read at hread_rp
+  rw [hecx, htbl, ← List.take_length (l := src.sharing.toList)] at hread_rp
+  obtain ⟨E', -, htm, htrace⟩ := raw.toTmExactTrace (κ := Core.keyOf t) (ps := List.range nl)
+    (by simp) (by simpa using hnl) rfl (by simp)
+    (LoadedReads.readCtx_keyAt_inv ht blob) hself_key hblob
+    (Nat.le_refl _) (Nat.min_le_right _ _) hread_rp hlbb hdefE
+  have hap := htrace plan levels []
+  rw [List.append_nil] at hap
+  refine ⟨E', ?_, ⟨k, ?_⟩⟩
+  · unfold loadedAt LoadedReads.canonAnn
+    rw [hread]
+    simp only [Except.toOption, LoadedReads.canonTree_eq built, planned, Option.bind_some]
+    rw [hap]
+    rfl
+  · have h0 := htm 0 ghost0
+    rwa [posOf_range_eq nl E'] at h0
+
+private theorem defnValShape_defn_inv {d : Ixon.Definition} {tp vp hp : SourceValue F}
+    {xnl xty xval xsf xh : SourceValue F}
+    (h : Ingress.defnValShape d tp vp hp =
+      .construct "KernelTypes::KConstantInfo" "Defn" [xnl, xty, xval, xsf, xh]) :
+    d.kind = .defn ∧ xnl = .field (d.lvls.toNat : F) ∧ xval = vp := by
+  unfold Ingress.defnValShape at h
+  cases hk : d.kind with
+  | defn =>
+    simp only [hk, kciEnum, Value.construct.injEq, List.cons.injEq, and_true, true_and] at h
+    exact ⟨rfl, h.1.symm, h.2.2.1.symm⟩
+  | thm => simp [hk, kciEnum] at h
+  | opaq => simp [hk, kciEnum] at h
+
+private theorem soloSelf_ok {t : Ix.Kernel.RoleTable} {a : _root_.Address} {d : Ixon.Definition} :
+    ∀ i x, (Ingress.defnRecurAddrs d a)[i]? = some x →
+      ∃ m k, soloSelf t a i = some m ∧ m = .ok k := by
+  intro i x hx
+  unfold Ingress.defnRecurAddrs at hx
+  split at hx
+  · cases i with
+    | zero => exact ⟨.ok (Core.keyOf t a), Core.keyOf t a, rfl, rfl⟩
+    | succ _ => simp at hx
+  · simp at hx
+
+private theorem soloSelf_key {t : Ix.Kernel.RoleTable} {a : _root_.Address} {d : Ixon.Definition} :
+    ∀ i x m k, (Ingress.defnRecurAddrs d a)[i]? = some x → soloSelf t a i = some m → m = .ok k →
+      k = Core.keyOf t x := by
+  intro i x m k hx hs hm
+  unfold Ingress.defnRecurAddrs at hx
+  split at hx
+  · cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
+      subst hx
+      simp only [soloSelf] at hs
+      injection hs with hs'
+      rw [← hs'] at hm
+      exact (Except.ok.inj hm).symm
+    | succ _ => simp at hx
+  · simp at hx
+
+private theorem defnMember_self_ok {t : Ix.Kernel.RoleTable} {B : _root_.Address}
+    {ms : Array Ixon.MutConst} {d : Ixon.Definition} :
+    ∀ i x, (Ingress.defnMemberRecurAddrs d B ms.toList)[i]? = some x →
+      ∃ m k, blockSelf t B ms i = some m ∧ m = .ok k := by
+  intro i x hx
+  unfold Ingress.defnMemberRecurAddrs at hx
+  split at hx
+  · exact LoadedReads.blockSelf_ok t B ms i x hx
+  · simp at hx
+
+private theorem defnMember_self_key {t : Ix.Kernel.RoleTable} {B : _root_.Address}
+    {ms : Array Ixon.MutConst} {d : Ixon.Definition} :
+    ∀ i x m k, (Ingress.defnMemberRecurAddrs d B ms.toList)[i]? = some x →
+      blockSelf t B ms i = some m → m = .ok k → k = Core.keyOf t x := by
+  intro i x m k hx hs hm
+  unfold Ingress.defnMemberRecurAddrs at hx
+  split at hx
+  · exact LoadedReads.blockSelf_key t B ms i x m k hx hs hm
+  · simp at hx
+
+private theorem tmExact_lam_descent {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
+    {h : Heap F} {k : Nat} {E : KExpr} {p w20 xb xm : SourceValue F} {steps : Nat}
+    (hE : Decl.TmExact κ d Γ h k E p)
+    (ld : loadValue h p = .ok (.construct kexprEnum "Lam" [w20, xb, xm]))
+    (hdesc : RomBound.HeapDescent h (.enum kexprEnum) xb steps) :
+    RomBound.HeapDescent h (.enum kexprEnum) p (steps + 1) := by
+  cases hE with
+  | lam cell _ _ _ =>
+    obtain ⟨_, hxs⟩ := Core.load_cell cell ld
+    injection hxs with _ hxs; injection hxs with h2 _
+    subst h2
+    exact .down cell (by simp) (by simp [RomBound.cellArgs]) hdesc
+  | bvarLocal cell _ _ | bvarFree cell _ _ _ | sort cell _ | const cell _ _
+  | app cell _ _ | forallE cell _ _ _ | letE cell _ _ _ | litNat cell _ _
+  | litStr cell _ _ | proj cell _ _ =>
+    exact False.elim (Core.load_cell_ne cell ld (by decide))
+
+private theorem tmExact_ptr_descent_zero {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
+    {h : Heap F} {k : Nat} {E : KExpr} {p : SourceValue F}
+    (hE : Decl.TmExact κ d Γ h k E p) :
+    RomBound.HeapDescent h (.enum kexprEnum) p 0 := by
+  cases hE with
+  | bvarLocal cell _ _ | bvarFree cell _ _ _ | sort cell _ | const cell _ _
+  | app cell _ _ | lam cell _ _ _ | forallE cell _ _ _ | letE cell _ _ _
+  | litNat cell _ _ | litStr cell _ _ | proj cell _ _ =>
+    exact .here cell (by simp)
+
+private theorem lam_first_arity_go_oexact {κ : _root_.Address → KKey} :
+    ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
+      (h' : Heap F) (cs : List (Call F)),
+      ObsFn Core.W fname args h r h' cs → fname = "KernelCheck::lam_first_arity" →
+      ∀ (n : Nat) (E : KExpr) (xv xk : SourceValue F),
+        args = [xv, .field (n : F)] → r = .tuple [.field 1, xk] →
+        (∀ steps, RomBound.HeapDescent h (.enum kexprEnum) xv steps →
+          n + steps < 549755813888) →
+        TmOExact κ h E xv →
+        ∃ k_out steps : Nat,
+          xk = .field (k_out : F) ∧
+          k_out = n + steps ∧
+          RomBound.HeapDescent h (.enum kexprEnum) xv steps ∧
+          Ix.Kernel.Semantics.lamFirstArity E n = some k_out ∧
+          h' = h :=
+  ObsFn.strong_induction (world := Core.W)
+    (fun fname args h r h' cs => fname = "KernelCheck::lam_first_arity" →
+      ∀ (n : Nat) (E : KExpr) (xv xk : SourceValue F),
+        args = [xv, .field (n : F)] → r = .tuple [.field 1, xk] →
+        (∀ steps, RomBound.HeapDescent h (.enum kexprEnum) xv steps →
+          n + steps < 549755813888) →
+        TmOExact κ h E xv →
+        ∃ k_out steps : Nat,
+          xk = .field (k_out : F) ∧
+          k_out = n + steps ∧
+          RomBound.HeapDescent h (.enum kexprEnum) xv steps ∧
+          Ix.Kernel.Semantics.lamFirstArity E n = some k_out ∧
+          h' = h)
+    (fun fname args h r h' cs ev ih hfn n E xv xk hargs hr hbnd_desc hE => by
+      subst hfn hargs hr
+      match Obs.«KernelCheck::lam_first_arity».obs ev with
+      | .Lam_Succ_other (he118 := he) ..
+      | .Lam_other (he141 := he) ..
+      | .BVar_n0 (he186 := he) ..
+      | .BVar_other_other (he264 := he) ..
+      | .other (he287 := he) .. =>
+        injection he with hxs; injection hxs with h01 _
+        exact absurd (Value.field.inj h01) one_ne_zero
+      | .Lam_Succ_Zero (w20 := w20) (x_b := xb) (x_m := xm) (x_z := xz)
+          (cs82 := cs82) (v86 := v86)
+          (ld12 := ld12) (ld47 := ld47) (ld71 := ld71)
+          (op107 := op107) (ev84 := ev84) (hc109 := hc109) =>
+        subst hc109
+        obtain ⟨k_d, hEd⟩ := hE
+        obtain ⟨T, B, ℓ, rfl, _, hB, hℓ⟩ := hEd.lam_of_load ld12
+        obtain ⟨u, rfl, hu⟩ := IxVM.Refinement.Levels.rep_succ_of_load hℓ ld47
+        obtain rfl := IxVM.Refinement.Levels.rep_zero_of_load hu ld71
+        have hv86 : v86 = .field ((n + 1 : Nat) : F) := Decl.evalBinOp_add_one n op107
+        rw [hv86] at ev84
+        have hbnd_b : ∀ steps, RomBound.HeapDescent h (.enum kexprEnum) xb steps →
+            (n + 1) + steps < 549755813888 := by
+          intro steps hdb
+          have hlt := hbnd_desc (steps + 1) (tmExact_lam_descent hEd ld12 hdb)
+          omega
+        obtain ⟨k_out, steps, hxk, hk_eq, hdb, hlam, hh⟩ :=
+          ih _ _ _ _ _ _ (by simp only [List.length_cons]; omega)
+            ev84 rfl (n + 1) B xb xk rfl rfl hbnd_b ⟨k_d + 1, hB⟩
+        refine ⟨k_out, steps + 1, hxk, by omega, tmExact_lam_descent hEd ld12 hdb, ?_, hh⟩
+        simpa [Ix.Kernel.Semantics.lamFirstArity, bmeta, Ix.Kernel.Level.zeronessOf] using hlam
+      | .BVar_other_n0 (x_i := xi) (y215 := y215)
+          (ld12 := ld12) (hne201 := hne201) (op230 := op230) (op221 := op221)
+          (he240 := he240) (he254 := he254) .. =>
+        injection he240 with hxs; injection hxs with _ hxs; injection hxs with hxk _
+        have hxk' : xk = .field (n : F) := hxk
+        obtain ⟨k_d, hEd⟩ := hE
+        cases n with
+        | zero => exact absurd rfl hne201
+        | succ m =>
+          have hy215 : y215 = .field (m : F) := Decl.evalBinOp_sub_succ m op230
+          obtain ⟨i_f, rfl, _, hbc⟩ := hEd.bvar_of_load ld12
+          have hE_bvar : E = .bvar (ZMod.val i_f) := by
+            rcases hbc with ⟨_, rfl⟩ | ⟨_, hlt, _⟩
+            · rfl
+            · exact nomatch hlt
+          subst hE_bvar
+          rw [hy215] at op221
+          simp only [evalBinOp, Except.ok.injEq, Value.field.injEq] at op221
+          have hif : i_f = (m : F) := sub_eq_zero.mp op221
+          have hn_lt : m + 1 < 549755813888 := by
+            have := hbnd_desc 0 (tmExact_ptr_descent_zero hEd)
+            omega
+          have hval_i : ZMod.val i_f = m := by
+            rw [hif]
+            exact ZMod.val_natCast_of_lt (Nat.lt_trans (by omega : m < 549755813888) (by decide))
+          refine ⟨m + 1, 0, hxk', by omega, tmExact_ptr_descent_zero hEd, ?_, he254⟩
+          simp [Ix.Kernel.Semantics.lamFirstArity, hval_i])
+
+private theorem wrapper_levels {r : Ix.Kernel.Role} {n : Nat}
+    (spec : r.spec (md := .anon) = .wrapper n)
+    {v : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn Core.W "KernelRoleSpec::role_levels" [.field (roleNum r)] h v h' cs) :
+    v = .field 1 := by
+  have arity : r.wrapperArity? = some n := by rw [Ix.Kernel.Role.wrapperArity?_spec, spec]
+  have wrapper : r = .outParam ∨ r = .optParam ∨ r = .autoParam := by
+    unfold Ix.Kernel.Role.wrapperArity? at arity
+    split at arity <;> simp_all
+  have htab : RolesAux.evalLitTable (RolesAux.matchArms IxVM_A.KernelRoleSpec.role_levels.body)
+      (roleNum r) = some 1 := by
+    rcases wrapper with rfl | rfl | rfl <;> decide +kernel
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelRoleSpec.role_levels.lookup
+    (by simp [IxVM_A.KernelRoleSpec.role_levels, ControlLower.hasControl]) ev
+  have hp : (IxVM_A.KernelRoleSpec.role_levels.params.map fun (n, t) =>
+      (n, (t.subst []).toCore)).map Prod.fst = ["r"] := rfl
+  have hb : IxVM_A.KernelRoleSpec.role_levels.body =
+      .matchValue (.var "r") (RolesAux.matchArms IxVM_A.KernelRoleSpec.role_levels.body) := rfl
+  rw [hp, hb] at d0
+  obtain ⟨_, _, _, _, _, _, d7, sel8, d9, -⟩ := d0.matchValue_inv
+  obtain ⟨l10, rfl, -⟩ := d7.var_inv
+  simp at l10
+  subst l10
+  obtain ⟨rfl, rfl⟩ := RolesAux.selectArm_litTable htab sel8
+  obtain ⟨rfl, rfl, -⟩ := d9.literal_inv
+  rfl
+
+private theorem wrapper_expected_arity {r : Ix.Kernel.Role} {n : Nat}
+    (spec : r.spec (md := .anon) = .wrapper n)
+    {v : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn Core.W "KernelRoleSpec::wrapper_arity" [.field (roleNum r)] h v h' cs) :
+    v = .field (n : F) ∧ n < 3 := by
+  have arity : r.wrapperArity? = some n := by rw [Ix.Kernel.Role.wrapperArity?_spec, spec]
+  cases Obs.«KernelRoleSpec::wrapper_arity».obs ev with
+  | n108 hr hk _ _ =>
+    have e : r = .outParam := RolesAux.roleNum_inj (Value.field.inj hr)
+    subst r; have en : n = 1 := Option.some.inj arity.symm
+    subst n; exact ⟨hk, by decide⟩
+  | n109 _ hr hk _ _ =>
+    have e : r = .optParam := RolesAux.roleNum_inj (Value.field.inj hr)
+    subst r; have en : n = 2 := Option.some.inj arity.symm
+    subst n; exact ⟨hk, by decide⟩
+  | n110 _ _ hr hk _ _ =>
+    have e : r = .autoParam := RolesAux.roleNum_inj (Value.field.inj hr)
+    subst r; have en : n = 2 := Option.some.inj arity.symm
+    subst n; exact ⟨hk, by decide⟩
+  | other h₁ h₂ h₃ _ _ _ =>
+    have wrapper : r = .outParam ∨ r = .optParam ∨ r = .autoParam := by
+      unfold Ix.Kernel.Role.wrapperArity? at arity
+      split at arity <;> simp_all
+    rcases wrapper with rfl | rfl | rfl
+    · exact (h₁ rfl).elim
+    · exact (h₂ rfl).elim
+    · exact (h₃ rfl).elim
+
+/-- The validated definition, its exact safety and level fields, and the
+observed identity check on its body. -/
+def WrapperLoad (calls : List (Call F)) (a : _root_.Address) (n : Nat) : Prop :=
+  ∃ (wa : Bytes.Address) (ap ptr ty val hint : SourceValue F)
+      (h m start stop : Heap F) (csLoad csLam : List (Call F)),
+    Core.ixAddr wa = a ∧ Bytes.RepAddressRef Core.addrTy h wa ap ∧
+    (⟨"Ingress::get_ci", [ap], h⟩ : Call F) ∈ calls ∧
+    ObsFn Core.W "Ingress::get_ci" [ap] h ptr m csLoad ∧ (∀ cl ∈ csLoad, cl ∈ calls) ∧
+    loadValue m ptr = .ok (.construct kciEnum "Defn"
+      [.field 1, ty, val, .construct "Ixon::DefinitionSafety" "Safe" [], hint]) ∧
+    Heap.Extends m start ∧
+    (⟨"KernelCheck::lam_first_arity", [val, .field 0], start⟩ : Call F) ∈ calls ∧
+    ObsFn Core.W "KernelCheck::lam_first_arity" [val, .field 0] start
+      (.tuple [.field 1, .field (n : F)]) stop csLam ∧
+    (∀ cl ∈ csLam, cl ∈ calls) ∧ n < 3
+
+private theorem wrapper_record_kind {cs : List (Call F)} {h : Heap F}
+    {ci : Ixon.ConstantInfo} {ptr ty val hint : SourceValue F}
+    (head : Claim.GetCIHead cs h ci ptr)
+    (defn : loadValue h ptr = .ok (.construct kciEnum "Defn"
+      [.field 1, ty, val, .construct "Ixon::DefinitionSafety" "Safe" [], hint])) :
+    (∃ d, ci = .defn d) ∨ ∃ p, ci = .dPrj p := by
+  cases ci with
+  | defn d => exact .inl ⟨d, rfl⟩
+  | dPrj p => exact .inr ⟨p, rfl⟩
+  | muts ms => exact (head.notMuts ms rfl).elim
+  | axio a =>
+    obtain ⟨_, _, eq⟩ := head.axio a rfl
+    rw [defn] at eq
+    exact absurd (Value.construct.inj (Except.ok.inj eq)).2.1 (by decide)
+  | quot q =>
+    obtain ⟨_, _, eq⟩ := head.quot q rfl
+    rw [defn] at eq
+    exact absurd (Value.construct.inj (Except.ok.inj eq)).2.1 (by decide)
+  | recr d =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, eq⟩ := head.recr d rfl
+    rw [defn] at eq
+    exact absurd (Value.construct.inj (Except.ok.inj eq)).2.1 (by decide)
+  | iPrj p =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, eq, _⟩ := head.iPrj p.idx p.block rfl
+    rw [defn] at eq
+    exact absurd (Value.construct.inj (Except.ok.inj eq)).2.1 (by decide)
+  | cPrj p =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, eq, _⟩ :=
+      head.cPrj p.idx p.cidx p.block rfl
+    rw [defn] at eq
+    exact absurd (Value.construct.inj (Except.ok.inj eq)).2.1 (by decide)
+  | rPrj p =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, eq, _⟩ := head.rPrj p.idx p.block rfl
+    rw [defn] at eq
+    exact absurd (Value.construct.inj (Except.ok.inj eq)).2.1 (by decide)
+
+private theorem wrapper_reloaded_shape {d : Ixon.Definition}
+    {ty val hint a b p : SourceValue F}
+    (old : Ingress.defnValShape d a b p = .construct kciEnum "Defn"
+      [.field 1, ty, val, .construct "Ixon::DefinitionSafety" "Safe" [], hint])
+    (x y z : SourceValue F) :
+    Ingress.defnValShape d x y z = .construct kciEnum "Defn"
+      [.field 1, x, y, .construct "Ixon::DefinitionSafety" "Safe" [], z] := by
+  cases kd : d.kind <;> simp [Ingress.defnValShape, kd] at old ⊢
+  exact ⟨old.1, old.2.2.2.1⟩
+
+private theorem wrapper_reloaded {calls cs cs' : List (Call F)} {extra : List ByteArray}
+    {c : Ixon.Constant} {a : _root_.Address} {h h' : Heap F}
+    {ptr ptr' ty val hint : SourceValue F}
+    (nc : ¬ GenuineCollision { env := default } extra calls)
+    (sub : ∀ cl ∈ cs, cl ∈ calls) (sub' : ∀ cl ∈ cs', cl ∈ calls)
+    (kind : (∃ d, c.info = .defn d) ∨ ∃ p, c.info = .dPrj p)
+    (load : loadValue h ptr = .ok (.construct kciEnum "Defn"
+      [.field 1, ty, val, .construct "Ixon::DefinitionSafety" "Safe" [], hint]))
+    (first : Ingress.GetCITraceResult cs h a c ptr)
+    (second : Ingress.GetCITraceResult cs' h' a c ptr') :
+    ∃ ty' val' hint', loadValue h' ptr' = .ok (.construct kciEnum "Defn"
+      [.field 1, ty', val', .construct "Ixon::DefinitionSafety" "Safe" [], hint']) := by
+  unfold Ingress.GetCITraceResult at first second
+  rcases kind with ⟨d, hd⟩ | ⟨p, hp⟩
+  · rw [hd] at first second
+    obtain ⟨_, _, _, _, _, old, raw⟩ := first
+    obtain ⟨_, _, _, _, _, new, raw'⟩ := second
+    obtain ⟨_, _, _, _, rfl, _⟩ := raw.toRaw
+    obtain ⟨_, x, y, z, rfl, _⟩ := raw'.toRaw
+    exact ⟨x, y, z, new.trans (congrArg Except.ok
+      (wrapper_reloaded_shape (Except.ok.inj (old.symm.trans load)) x y z))⟩
+  · rw [hp] at first second
+    obtain ⟨_, bs, block, ms, d, _, _, _, seen, addr, dec, info, slot, _, _, old, raw⟩ := first
+    obtain ⟨_, bs', block', ms', d', _, _, _, seen', addr', dec', info', slot', _, _, new, raw'⟩ := second
+    have eq : bs = bs' := by
+      by_contra ne
+      exact nc (.inl ⟨bs', bs, .inr (.inr (Core.hashed_mono sub' seen')), Core.hashed_mono sub seen,
+        ne, addr.trans addr'.symm⟩)
+    subst bs'
+    obtain rfl := Except.ok.inj (dec.symm.trans dec')
+    obtain rfl := Ixon.ConstantInfo.muts.inj (info.symm.trans info')
+    obtain rfl := Ixon.MutConst.defn.inj (Option.some.inj (slot.symm.trans slot'))
+    obtain ⟨_, _, _, _, rfl, _⟩ := raw.toRaw
+    obtain ⟨_, x, y, z, rfl, _⟩ := raw'.toRaw
+    exact ⟨x, y, z, new.trans (congrArg Except.ok
+      (wrapper_reloaded_shape (Except.ok.inj (old.symm.trans load)) x y z))⟩
+
+/-- At a wrapper's own address the checker verifies that the type denotes
+a sort and checks the loaded definition against it, under empty local
+contexts. The load, both checks and their children belong to the run. -/
+def WrapperTyping (calls : List (Call F)) (binding : _root_.Address) (t : Ix.Kernel.RoleTable)
+    (limit : Nat) (a : _root_.Address) (c : Ixon.Constant) : Prop :=
+  ∃ (rc ap ptr ty val hint result sort : SourceValue F)
+      (before h after hTy hVal h₁ h₂ h₃ : Heap F)
+      (loads checks sorts values : List (Call F)),
+    Claim.RCLimRep t binding (some limit) h rc ∧
+    BaseSeams.addr before ap a ∧
+    ObsFn Core.W "Ingress::get_ci" [ap] before ptr h loads ∧
+    (∀ cl ∈ loads, cl ∈ calls) ∧ Ingress.GetCITraceResult loads h a c ptr ∧
+    let ci := Value.construct kciEnum "Defn"
+      [.field 1, ty, val, .construct "Ixon::DefinitionSafety" "Safe" [], hint]
+    loadValue h ptr = .ok ci ∧
+    ObsFn Core.W "KernelCheck::check_const" [rc, ci, ap] h result after checks ∧
+    (⟨"KernelCheck::check_const", [rc, ci, ap], h⟩ : Call F) ∈ calls ∧
+    (∀ cl ∈ checks, cl ∈ calls) ∧
+    h₁ = hTy ++ [.construct kexprListEnum "Nil" []] ∧
+    ObsFn Core.W "KernelInfer::k_ensure_sort" [rc, ty, .ptr (.enum kexprListEnum) hTy.length]
+      h₁ sort h₂ sorts ∧ (∀ cl ∈ sorts, cl ∈ checks) ∧
+    h₃ = hVal ++ [.construct kexprListEnum "Nil" []] ∧
+    ObsFn Core.W "KernelInfer::k_check" [rc, val, ty, .ptr (.enum kexprListEnum) hVal.length]
+      h₃ result after values ∧ (∀ cl ∈ values, cl ∈ checks)
+
+private theorem wrapper_typing {calls : List (Call F)} {extra : List ByteArray}
+    {binding a : _root_.Address} {t : Ix.Kernel.RoleTable} {n limit : Nat}
+    {raw : ByteArray} {c : Ixon.Constant}
+    (nc : ¬ GenuineCollision { env := default } extra calls)
+    (hashed : Hashed calls raw) (address : Address.blake3Pure raw = a)
+    (decoded : Ixon.deConstantExact raw = .ok c)
+    (loaded : WrapperLoad calls a n)
+    (checked : Claim.CheckedLimAt calls binding t a (some limit)) :
+    WrapperTyping calls binding t limit a c := by
+  have agree {bytes : ByteArray} {d : Ixon.Constant} (seen : Hashed calls bytes)
+      (addr : Address.blake3Pure bytes = a) (de : Ixon.deConstantExact bytes = .ok d) :
+      d = c := by
+    have eq : bytes = raw := by
+      by_contra ne
+      exact nc (.inl ⟨raw, bytes, .inr (.inr hashed), seen, ne, addr.trans address.symm⟩)
+    subst bytes
+    exact Except.ok.inj (de.symm.trans decoded)
+  obtain ⟨w, ap₁, p₁, _, _, _, _, _, _, _, _, _, eq₁, addr₁, _, ev₁, sub₁, shape, _⟩ := loaded
+  obtain ⟨_, _, _, seen, hash, de, _, head⟩ := Claim.get_ci_head addr₁ ev₁
+  have eq₀ := agree (Claim.hashed_mono sub₁ seen) (hash.trans eq₁) de
+  rw [eq₀] at head
+  have kind := wrapper_record_kind head shape
+  obtain ⟨_, _, seen₁, hash₁, de₁, first⟩ := Ingress.get_ci_trace_spec addr₁ ev₁
+  rw [eq₁, agree (Claim.hashed_mono sub₁ seen₁) (hash₁.trans eq₁) de₁] at first
+  obtain ⟨before, h, after, rc, ap, ptr, ci, result, loads, checks, _, context,
+    ⟨w₂, addr₂, eq₂⟩, _, ev₂, _, sub₂, load, run, mem, sub⟩ := checked
+  obtain ⟨_, _, seen₂, hash₂, de₂, second⟩ := Ingress.get_ci_trace_spec addr₂ ev₂
+  rw [eq₂, agree (Claim.hashed_mono sub₂ seen₂) (hash₂.trans eq₂) de₂] at second
+  obtain ⟨ty, val, hint, safe⟩ := wrapper_reloaded nc sub₁ sub₂ kind shape first second
+  have same := Except.ok.inj (load.symm.trans safe)
+  rw [same] at run mem
+  obtain ⟨_, _, sort, _, _, _, hTy, h₂, h₁, _, hVal, h₃, _, _, sorts, _, _, values, _, _,
+    emptyTy, ensureSort, _, _, emptyVal, check, _, _, subSort, subValue⟩ := Decl.check_const_defn_inv run
+  exact ⟨rc, ap, ptr, ty, val, hint, result, sort, before, h, after, hTy, hVal, h₁, h₂, h₃,
+    loads, checks, sorts, values, context, ⟨w₂, addr₂, eq₂⟩, ev₂, sub₂, second, safe, run, mem,
+    sub, emptyTy, ensureSort, subSort, emptyVal, check, subValue⟩
+
+private theorem wrapper_load_of_validation {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {binding : _root_.Address} {group n : Nat} {r : Ix.Kernel.Role}
+    (spec : r.spec (md := .anon) = .wrapper n)
+    (checked : ValidateRoleIn calls binding t group r) :
+    ∃ a, t.addressOf? r = some a ∧ WrapperLoad calls a n ∧
+      RunCheckFullIn calls binding t (groupValLimit group) a := by
+  obtain ⟨_, _, _, _, _, _, context, table, run, sub⟩ := checked
+  have kind : roleSpecKindNat r = 6 := by rw [roleSpecKindNat, spec]
+  match Obs.«KernelRoles::validate_role».obs run with
+  | .n0 (ev124 := evKind) .. | .n1 (ev124 := evKind) .. | .n2 (ev124 := evKind) ..
+  | .n3 (ev124 := evKind) .. | .n4 (ev124 := evKind) .. | .n5 (ev124 := evKind) .. =>
+    obtain ⟨eq, -⟩ := role_spec_kind_spec evKind
+    rw [kind] at eq
+    exact absurd (Value.field.inj eq) (by decide)
+  | .n6 (cs45 := csLoad) (ev14 := evAddr) (ev47 := evLoad) (ld41 := loadedCI)
+      (ev80 := evCount) (ev100 := evExpected) (heq109 := sameLevels) (ev124 := evKind)
+      (ev_vivvgggo := verify) (hc_bckspavr := hc) .. =>
+    obtain ⟨toAddr, a, ⟨wa, addr, rfl⟩, bound⟩ := role_bound_addr_uncond table.toTableRep evAddr
+    obtain ⟨_, _, _, _, wrapper, walk, children⟩ :=
+      Obs.«KernelRoles::validate_bound_wrapper».obs verify
+    have ext := evLoad.heap_extends.trans (evCount.heap_extends.trans
+      (evExpected.heap_extends.trans (evKind.heap_extends.trans wrapper.heap_extends)))
+    have checked : RunCheckFullIn calls binding t (groupValLimit group) (Core.ixAddr wa) :=
+      ⟨_, _, _, _, _, _, context.mono (toAddr.trans ext), BaseSeams.addr_mono ext ⟨wa, addr, rfl⟩,
+        walk, fun cl hm => sub _ (by rw [hc, children]; simp [hm])⟩
+    obtain ⟨_, start, _, nl, ty, val, saf, hint, m, _, ok, arity, _, _, _,
+      safe, shape, lam, success, declared, eq, _, _, hw⟩ :=
+      Obs.«KernelRoles::validate_wrapper».obs wrapper
+    have subLoad : ∀ c ∈ csLoad, c ∈ calls := fun c h => sub c (by rw [hc]; simp [h])
+    rw [shape] at evCount loadedCI
+    have nl₁ := (const_num_lvls_fields evCount).1.symm.trans (sameLevels.trans (wrapper_levels spec evExpected))
+    have saf₀ : saf = .construct "Ixon::DefinitionSafety" "Safe" [] := by
+      match Obs.«KernelRoles::assert_safe_role».obs safe with
+      | .run (ev25 := check) (heq40 := ok) .. =>
+        rw [shape, ok] at check
+        cases Obs.«KernelCheck::is_unsafe_ci».obs check with
+        | Defn_Safe _ _ _ _ _ hv _ _ _ =>
+          simp only [Value.construct.injEq, List.cons.injEq, and_true] at hv
+          exact hv.2.2.2.2.2.1
+        | Defn_other _ _ _ _ _ _ _ _ he _ _ => exact absurd (Value.field.inj he) (by decide)
+        | Axiom _ _ _ hv | Thm _ _ _ _ _ hv | Opaque _ _ _ _ _ _ _ hv | Quot _ _ _ _ _ _ _ hv
+        | Induct _ _ _ _ _ _ _ _ _ _ _ _ _ hv | Ctor _ _ _ _ _ _ _ _ _ _ _ _ _ _ hv
+        | Rec _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hv => simp at hv
+    rw [nl₁, saf₀] at loadedCI
+    obtain ⟨earity, hn⟩ := wrapper_expected_arity spec declared
+    rw [success, eq, earity] at lam
+    exact ⟨_, bound, ⟨wa, _, _, ty, val, hint, _, _, _, _, _, _, rfl, addr, sub _ (by rw [hc]; simp), evLoad,
+      subLoad, loadedCI, evCount.heap_extends.trans (evExpected.heap_extends.trans
+        (evKind.heap_extends.trans safe.heap_extends)), sub _ (by rw [hc, children, hw]; simp), lam,
+      (fun cl hm => sub _ (by rw [hc, children, hw]; simp [hm])), hn⟩, checked⟩
+
+/-- The same wrapper bytes were walked and checked at the group's limit.
+Every used reference and projection owner is accounted for by the walk. -/
+def WrapperWalk (calls : List (Call F)) (binding : _root_.Address) (t : Ix.Kernel.RoleTable)
+    (r : Ix.Kernel.Role) (a : _root_.Address) (raw : ByteArray) (c : Ixon.Constant) : Prop :=
+  let limit := groupValLimit (Ix.SpecDigest.groupOf r)
+  RunCheckFullIn calls binding t limit a ∧ Claim.CheckedLimAt calls binding t a (some limit) ∧
+    WrapperTyping calls binding t limit a c ∧
+    ∃ recs : List (Claim.TopRec calls binding t (some limit)),
+      Claim.TopRecsClosed recs ∧ ∃ root ∈ recs, root.addr = a ∧ root.rawBytes = raw ∧ root.c = c
+
+/-- Every accepted binding claim checks all three wrapper definitions at
+the addresses committed by its table, whether the claim uses them or not. -/
+def WrapperBindingSpec (calls : List (Call F)) (d : IxVM.Refinement.Digest) : Prop :=
+  ∀ (bytes : ByteArray) (spec binding : _root_.Address),
+    Ix.Claim.de bytes = .ok (.binding spec binding) →
+    packDigest (Address.blake3Pure bytes) = d →
+      GenuineCollision { env := default } (bytes :: committedFootprint) calls ∨
+      ∃ tb t, Hashed calls tb ∧
+        Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨binding, tb⟩ = .ok t ∧
+        Bounded calls ∧
+        ∀ (r : Ix.Kernel.Role) (n : Nat), r.spec (md := .anon) = .wrapper n →
+          ∃ a raw c, t.addressOf? r = some a ∧ Hashed calls raw ∧
+            Address.blake3Pure raw = a ∧ Ixon.deConstantExact raw = .ok c ∧
+            WrapperLoad calls a n ∧ WrapperWalk calls binding t r a raw c
+
+theorem bindingClaim_wrappers_source : SourceSoundBounded WrapperBindingSpec := by
+  intro d value heap calls run bounded bytes spec binding decode digest
+  have empty : SelfHashed { env := default } := by
+    refine ⟨fun a lc h => ?_, fun a b h => ?_, fun rb h => ?_⟩
+    · change (∅ : Std.HashMap _ _).get? a = some lc at h
+      simp at h
+    · change (∅ : Std.HashMap _ _).get? a = some b at h
+      simp at h
+    · cases h
+  apply Classical.or_iff_not_imp_left.mpr
+  intro noCollision
+  rcases bindingClaimDecodes_of_run run bytes spec binding decode digest { env := default }
+    with collision | valid
+  · exact (noCollision (hashedCollision_genuine empty collision)).elim
+  obtain ⟨tb, t, _, _, _, _, _, hashed, admitted, _, _, _, validated⟩ :=
+    validated_of_validateBinding loadedTableAdmits valid
+  refine ⟨tb, t, hashed, admitted, bounded, fun r n hr => ?_⟩
+  have mem := mem_groupRoles_groupOf r
+  rw [groupRoles_eq_roleGroup] at mem
+  have checked : ValidateRoleIn calls binding t (Ix.SpecDigest.groupOf r) r :=
+    validated _ (groupOf_lt_80 r) r mem
+  obtain ⟨a, bound, load, walk⟩ := wrapper_load_of_validation hr checked
+  have keep := load
+  obtain ⟨wa, ap, ptr, _, _, _, _, _, _, _, _, _, eq, addr, _, ev, sub, _⟩ := load
+  obtain ⟨raw, c, _, hraw, ha, de, _, head⟩ := Claim.get_ci_head addr ev
+  have seen := Claim.hashed_mono sub hraw
+  have hash := ha.trans eq
+  obtain ⟨recs, closed, present⟩ := walk.lim_walks
+  obtain ⟨root, member, atAddr⟩ := List.mem_map.mp present
+  have sameBytes : root.rawBytes = raw := by
+    by_contra ne
+    exact noCollision (.inl ⟨raw, root.rawBytes, .inr (.inr seen), root.hhashed, ne,
+      root.hblake.trans (atAddr.trans hash.symm)⟩)
+  have sameRecord : root.c = c :=
+    Except.ok.inj (root.hdeExact.symm.trans (by rw [sameBytes]; exact de))
+  have direct := root.hchecked.resolve_left (by
+    rintro ⟨ms, block, _⟩
+    rw [sameRecord] at block
+    exact head.notMuts ms block)
+  rw [atAddr] at direct
+  have typed := wrapper_typing noCollision seen hash de keep direct
+  exact ⟨a, raw, c, bound, seen, hash, de, keep, walk, direct, typed, recs, closed,
+    root, member, atAddr, sameBytes, sameRecord⟩
+
+theorem bindingClaim_wrappers : CircuitSound WrapperBindingSpec :=
+  circuitSound_of_bounded circuitToSource bindingClaim_wrappers_source
+
+private theorem defnLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ : Ixon.Env} {S : _root_.Address → Prop}
+    (ht : t.check = .ok ())
+    (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
+    (hlv : DefnLevelsOk t E₀ S)
+    {xa p ty val hint : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSa : S (Core.ixAddr a))
+    (ra : Bytes.RepAddressRef addrTy h a xa)
+    (ev : ObsFn Core.W "Ingress::get_ci" [xa] h p m cs)
+    (ldci : loadValue m p = .ok (.construct kciEnum "Defn"
+      [.field 1, ty, val, .construct "Ixon::DefinitionSafety" "Safe" [], hint])) :
+    ∃ (nl : Nat) (v : KExpr),
+      (Value.field 1 : SourceValue F) = .field (nl : F) ∧ nl < 4294967296 ∧
+      TmOExact (Core.keyOf t) m v val ∧ defnValAt t E₀ (Core.ixAddr a) = some (nl, v) := by
+  have hblobs : ∀ {blobs : List (_root_.Address × ByteArray)}, Ingress.HashedPairs cs blobs →
+      ∀ x bs, (x, bs) ∈ blobs → E₀.blobs.get? x = some bs := by
+    intro blobs hhp x bs hm
+    obtain ⟨hh, ha⟩ := hhp (x, bs) hm
+    have h1 := hS.blobs bs (Core.hashed_mono hsub hh)
+    rwa [ha] at h1
+  obtain ⟨rawBytes, c, hh, ha, hex, htr⟩ := Ingress.get_ci_trace_spec ra ev
+  obtain ⟨c', hrec⟩ := LoadedReads.recordAt_of_get_ci hH ⟨a, ra, rfl⟩ ev hsub
+  have hcEq : c = c' := hS.record_eq hrec (Core.hashed_mono hsub hh) ha hex
+  subst c'
+  have hcE : recordOf E₀ (Core.ixAddr a) = some c := hS.recordOf_of_recordAt hrec
+  obtain ⟨_, c0, _, hh0, ha0, hex0, -, hhead⟩ := Claim.get_ci_head ra ev
+  have hc0Eq : c0 = c := hS.record_eq hrec (Core.hashed_mono hsub hh0) ha0 hex0
+  subst c0
+  rcases wrapper_record_kind hhead ldci with ⟨d, hci⟩ | ⟨prj, hci⟩
+  · simp only [Ingress.GetCITraceResult, hci] at htr
+    obtain ⟨blobs, tree, v, hhp, built, hld, hnl, tp, vp, hp, planT, planV, hv, rty, rval,
+      hpT, hpV, hlT, hlV⟩ := htr
+    rw [hld] at ldci; injection ldci with hv_eq; subst hv_eq
+    obtain ⟨hdk, hnl_eq, rfl⟩ := defnValShape_defn_inv hv.symm
+    obtain ⟨hnl', hdef⟩ := hlv.defnVal (Core.ixAddr a) c d hSa hcE hci hdk
+    obtain ⟨v_k, hloaded, htm⟩ := rawConvExpr_to_tmOExact_loadedAt ht hnl'
+      (soloSelf_ok (t := t) (a := Core.ixAddr a) (d := d))
+      (soloSelf_key (t := t) (a := Core.ixAddr a) (d := d))
+      (hblobs hhp) rval built hpV hlV hdef
+    rw [zero_add] at hloaded
+    refine ⟨d.lvls.toNat, v_k, hnl_eq, hnl', htm, ?_⟩
+    unfold defnValAt
+    simp only [hcE, hci, hdk, hloaded, Option.map_some]
+  · simp only [Ingress.GetCITraceResult, hci] at htr
+    obtain ⟨_, blkBytes, cb, ms, d, blobs, tree, v, hhB, haB, hexB, hcb, hms, hhp, built, hld,
+      hnl, tp, vp, hp, planT, planV, hv, rty, rval, hpT, hpV, hlT, hlV⟩ := htr
+    rw [hld] at ldci; injection ldci with hv_eq; subst hv_eq
+    obtain ⟨cb', _, _, hbl, -⟩ := hhead.dPrj prj.idx prj.block hci
+    have hcbE' : recordOf E₀ prj.block = some cb' := ((hbl.mono hsub).stored hH).1
+    have hcbEq : cb = cb' := by
+      rw [hS.recordOf_eq_recordAt] at hcbE'
+      exact hS.record_eq hcbE' (Core.hashed_mono hsub hhB) haB hexB
+    have hcbE : recordOf E₀ prj.block = some cb := by rwa [hcbEq]
+    have hms' : ms[prj.idx.toNat]? = some (.defn d) := by
+      rw [← Array.getElem?_toList]; exact hms
+    obtain ⟨hdk, hnl_eq, rfl⟩ := defnValShape_defn_inv hv.symm
+    obtain ⟨hnl', hdef⟩ := hlv.dPrjVal (Core.ixAddr a) c prj cb ms d hSa hcE hci hcbE hcb hms' hdk
+    obtain ⟨v_k, hloaded, htm⟩ := rawConvExpr_to_tmOExact_loadedAt ht hnl'
+      (defnMember_self_ok (t := t) (B := prj.block) (ms := ms) (d := d))
+      (defnMember_self_key (t := t) (B := prj.block) (ms := ms) (d := d))
+      (hblobs hhp) rval built hpV hlV hdef
+    refine ⟨d.lvls.toNat, v_k, hnl_eq, hnl', htm, ?_⟩
+    unfold defnValAt
+    simp only [hcE, hci, hcbE, hcb, hms', hdk, mutsRoot, hloaded, Option.map_some]
+
+/-- Validation checks the definition stored at a bound wrapper's address,
+including wrappers never encountered during rule comparison. -/
+theorem validated_wrapper_stored {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E R : Ixon.Env} {a : _root_.Address} {n : Nat}
+    (ht : t.check = .ok ())
+    (store : LoadedReads.RunStore calls E) (hashed : LoadedReads.HashedRecordsStored calls E)
+    (bounded : Bounded calls)
+    (levels : DefnLevelsOk t E (fun x => (recordOf R x).isSome = true))
+    (held : (recordOf R a).isSome = true) (checked : WrapperLoad calls a n) :
+    ∃ v, defnValAt t E a = some (1, v) ∧ Ix.Kernel.Semantics.lamFirstArity v 0 = some n := by
+  obtain ⟨wa, ap, ptr, ty, val, hint, h, m, start, stop, csLoad, csLam,
+    rfl, addr, _, evLoad, subLoad, loadedCI, ext, called, lam, _, hn⟩ := checked
+  obtain ⟨k, v, hnl, hk, value, installed⟩ := defnLoad_ofStore ht store hashed levels subLoad
+    held addr evLoad loadedCI
+  have k1 : k = 1 := by
+    have valK := congrArg ZMod.val (Value.field.inj hnl.symm)
+    rw [ZMod.val_natCast_of_lt (Nat.lt_trans hk (by decide))] at valK
+    exact valK
+  subst k
+  have rep := value.mono ext
+  have desc : ∀ steps, RomBound.HeapDescent start (.enum kexprEnum) val steps →
+      0 + steps < 549755813888 := by
+    intro steps h
+    simpa using RomBound.bounded_descent_lt bounded called List.mem_cons_self h
+  obtain ⟨actual, steps, field, length, chain, identity, -⟩ :=
+    lam_first_arity_go_oexact _ _ _ _ _ _ lam rfl 0 v val _ rfl rfl desc rep
+  have hactual : actual < 549755813888 := length.symm ▸ desc _ chain
+  have agree' := congrArg ZMod.val (Value.field.inj field)
+  rw [ZMod.val_natCast_of_lt (Nat.lt_trans hn (by decide)),
+    ZMod.val_natCast_of_lt (Nat.lt_trans hactual (by decide))] at agree'
+  exact ⟨v, installed, agree'.symm ▸ identity⟩
+
+end
+
+/-- A consumed head is the address the represented table binds to the
+observed role. The definition must return the first argument at that
+role's arity, regardless of the current group-validation limit. -/
+theorem consume_wrapper_bound {c : Core.Ctx} {d : Nat} {Γ : Nat → Core.KExpr}
+    {t : Core.KExpr} {rc input result : SourceValue F} {h h' : Heap F}
+    {calls : List (Call F)} {binding : _root_.Address}
+    (loads : Core.LoadFacts c) (good : Core.Good c calls)
+    (ctx : IxVM.Refinement.Claim.RCLimRep c.t binding c.lim h rc)
+    (rep : Core.Tm c.κ d Γ h 0 t input)
+    (run : ObsFn W "KernelCheck::consume_wrapper" [rc, input] h (.tuple [.field 1, result]) h' calls) :
+    ∃ (role : Ix.Kernel.Role) (a : _root_.Address) (us : List Core.KLevel)
+        (arg : Core.KExpr) (rest : List Core.KExpr),
+      c.t.addressOf? role = some a ∧ role.wrapperArity? = some (rest.length + 1) ∧
+      Ix.Kernel.Semantics.wrapperArity c.env.find? (c.κ a) = some (rest.length + 1) ∧
+      t = Ix.Kernel.Expr.mkAppN (.const (c.κ a) us) (arg :: rest) ∧
+      Core.Tm c.κ d Γ h' 0 arg result := by
+  obtain ⟨arg, _, returned, aw, us, rest, role, ptr, m, _, _, shape, checked, arity, ext, addr,
+    _, lookup⟩ := Decl.consume_wrapper_one_role loads good rep run
+  obtain ⟨_, bound⟩ := IxVM.Refinement.Claim.role_index_of_lim_spec
+    (a := Core.ixAddr aw) (ctx.mono ext) ⟨aw, addr, rfl⟩ lookup
+  rcases bound with ⟨unbound, _⟩ | ⟨r, eq, hr⟩
+  · exact (Core.RolesAux.roleNum_add_one_ne_zero role (Value.field.inj unbound)).elim
+  obtain rfl := Core.RolesAux.roleNum_add_one_inj (Value.field.inj eq)
+  exact ⟨_, _, us, arg, rest, hr, arity, checked, shape, returned⟩
 
 /-! ## 1. Observed-Path Soundness for User-Axiom Validation and Context Stripping -/
 
@@ -206,39 +1115,6 @@ theorem role_ctx_without_axioms_preserves_rc {t : Ix.Kernel.RoleTable} {lim : Op
           exact htbl.mono ext
       · rw [hload] at hld_old
         rcases hnode with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ <;> simp at hld_old
-
-/-- `KernelModeled::check_witness` (`kind == 2`, container recursor) unconditionally strips both
-user axioms and Tier-2 eval assumptions via `KernelRoles::role_ctx_without_axioms` before
-invoking `KernelModeled::check_container_rec`, so container-recursor validation always runs
-under a plain `Mk(_, _, Nil)` / `Assumed(_, Nil)` role context with empty axioms and no eval
-assumptions. -/
-theorem check_witness_kind2_strips_axioms
-    {rc blk x s r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W "KernelModeled::check_witness" [rc, blk, x, .field 2, s] h r h' cs) :
-    ∃ (rc' iblock vCr : SourceValue F) (mW mCr mAfter : Heap F) (csCr : List (Call F)),
-      Heap.Extends h mW ∧
-      Heap.Extends mW mCr ∧
-      ObsFn W "KernelModeled::check_container_rec" [rc', x, iblock] mCr vCr mAfter csCr ∧
-      (∀ cl ∈ csCr, cl ∈ cs) ∧
-      ∃ (tbl node : SourceValue F),
-        loadValue mCr rc' = .ok node ∧
-        ((∃ lim,
-            node = .construct "KernelRoles::RoleCtxNode" "Mk"
-              [tbl, lim, .construct Names.«RBTreeMap::RBTreeMap<Field>» "Nil" []]) ∨
-         node = .construct "KernelRoles::RoleCtxNode" "Assumed"
-           [tbl, .construct Names.«RBTreeMap::RBTreeMap<Field>» "Nil" []]) := by
-  match Obs.«KernelModeled::check_witness».obs ev with
-  | .n0 (hv14 := h0) .. => exact absurd (Value.field.inj h0) (by decide)
-  | .n1 (hv171 := h1) .. => exact absurd (Value.field.inj h1) (by decide)
-  | .n3 (hv447 := h3) .. => exact absurd (Value.field.inj h3) (by decide)
-  | .n2 (ev328 := evCnt) (ev_dpuowbtw := evW) (ev_kjcbizia := evStrip)
-      (ev414 := evCr) (hc442 := hcs) .. =>
-    obtain ⟨_, extStrip, tbl, node, _, hld', hcases⟩ := role_ctx_without_axioms_strips evStrip
-    refine ⟨_, _, _, _, _, _, _, evCnt.heap_extends.trans evW.heap_extends, extStrip,
-      evCr, fun cl hcl => by rw [hcs]; simp [hcl], tbl, node, hld', ?_⟩
-    rcases hcases with ⟨lim, hnode, _⟩ | ⟨hnode, _⟩
-    · exact .inl ⟨lim, hnode⟩
-    · exact .inr hnode
 
 /-- Every accepted derivation of `KernelRoles::assert_not_axiom_spec` returns unit after verifying
 all four axiom-role guards: `(x_nl, x_ty)` does not restate `propext`, does not restate
@@ -462,6 +1338,22 @@ theorem get_u64_le_stream :
         rw [hbytes, htail_eq]
         rfl
 
+private theorem get_address_stream {s_ptr r : SourceValue F} {bytes : List UInt8}
+    {h h' : Heap F} {cs : List (Call F)}
+    (hs : Stream h bytes s_ptr)
+    (ev : ObsFn W "IxonDeserialize::get_address" [s_ptr] h r h' cs) :
+    ∃ (a : Bytes.Address) (rem : List UInt8) (x_t x_s2 : SourceValue F),
+      bytes = a.toList ++ rem ∧
+      r = .tuple [x_t, x_s2] ∧
+      Bytes.RepAddressRef addrTy h' a x_t ∧
+      Stream h' rem x_s2 ∧
+      Heap.Extends h h' := by
+  obtain ⟨ext, hlen, addrPtr, restPtr, hr, haddr, hdrop⟩ :=
+    Deserialize.getAddress_refines hs ev.erase
+  refine ⟨Deserialize.takeAddress bytes hlen, bytes.drop 32, addrPtr, restPtr, ?_, hr, haddr,
+    hdrop, ext⟩
+  simp [Deserialize.takeAddress, List.take_append_drop]
+
 /-- `KernelRoles::skip_opt_circuit_ref` consumes either `0x00` (no circuit ref) or
 `0x01 || vk (32 bytes) || entry (8 bytes)` off the stream, matching `Ix.DynamicLink.deEvalAssumption`'s
 optional `CircuitRef` trailer byte-for-byte. -/
@@ -488,7 +1380,7 @@ theorem skip_opt_circuit_ref_stream {s r : SourceValue F} {bytes : List UInt8}
     subst hb hm1
     obtain ⟨hb1, hm2⟩ := bv_eq_of_u8_to_field 1 ev_tf rfl
     subst hb1 hm2
-    obtain ⟨vk, rem2, _, _, hrem1_eq, htup, _, hrem2, ext_ga, _⟩ := Decl.get_address_spec hrem1 ev_ga
+    obtain ⟨vk, rem2, _, _, hrem1_eq, htup, _, hrem2, ext_ga⟩ := get_address_stream hrem1 ev_ga
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     obtain ⟨_, hs3⟩ := htup
     rw [← hs3] at hrem2
@@ -627,17 +1519,17 @@ theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
     subst hb1 hm_rb1
     obtain ⟨hb1_eq, hm_tf1⟩ := bv_eq_of_u8_to_field (0x0E : UInt8) ev_tf1 heq14
     subst hb1_eq hm_tf1
-    obtain ⟨lhs, rem2, _, _, hrem1_eq, ht1, hlhs, hrem2, ext_ga1, _⟩ := Decl.get_address_spec hrem1 ev_ga1
+    obtain ⟨lhs, rem2, _, _, hrem1_eq, ht1, hlhs, hrem2, ext_ga1⟩ := get_address_stream hrem1 ev_ga1
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht1
     obtain ⟨hxl, hs2⟩ := ht1
     rw [← hxl] at hlhs
     rw [← hs2] at hrem2
-    obtain ⟨rhs, rem3, _, _, hrem2_eq, ht2, hrhs, hrem3, ext_ga2, _⟩ := Decl.get_address_spec hrem2 ev_ga2
+    obtain ⟨rhs, rem3, _, _, hrem2_eq, ht2, hrhs, hrem3, ext_ga2⟩ := get_address_stream hrem2 ev_ga2
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht2
     obtain ⟨hxr, hs3⟩ := ht2
     rw [← hxr] at hrhs
     rw [← hs3] at hrem3
-    obtain ⟨typ, rem4, _, _, hrem3_eq, ht3, htyp, hrem4, ext_ga3, _⟩ := Decl.get_address_spec hrem3 ev_ga3
+    obtain ⟨typ, rem4, _, _, hrem3_eq, ht3, htyp, hrem4, ext_ga3⟩ := get_address_stream hrem3 ev_ga3
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht3
     obtain ⟨hxt, hs4⟩ := ht3
     rw [← hxt] at htyp
@@ -1186,9 +2078,11 @@ theorem circuitComposedLiftToConditionalEvals_discharge_step
 open Lean Elab Command in
 run_cmd do
   let roots : List Name := [
+    ``IxVM.Refinement.Endpoint.bindingClaim_wrappers,
+    ``IxVM.Refinement.Endpoint.validated_wrapper_stored,
+    ``IxVM.Refinement.Endpoint.consume_wrapper_bound,
     ``IxVM.Refinement.Endpoint.role_ctx_without_axioms_strips,
     ``IxVM.Refinement.Endpoint.role_ctx_without_axioms_preserves_rc,
-    ``IxVM.Refinement.Endpoint.check_witness_kind2_strips_axioms,
     ``IxVM.Refinement.Endpoint.assert_not_axiom_spec_sound,
     ``IxVM.Refinement.Endpoint.validate_user_axioms_sound,
     ``IxVM.Refinement.Endpoint.get_u64_le_stream,
@@ -1215,7 +2109,7 @@ run_cmd do
       unless allowed.contains a do
         throwError "unexpected axiom {a} in {r} (axioms: {axs.toList})"
   -- Also run the direct kernel-environment audit (`Ix.Kernel.Audit.axiomsOf`) once with a
-  -- single shared cache across all 20 roots.
+  -- single shared cache across the roots.
   let env ← getEnv
   let kernelAxs ← match Ix.Kernel.Audit.axiomsOf env roots.toArray with
     | .ok axs => pure axs

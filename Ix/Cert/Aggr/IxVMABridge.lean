@@ -78,7 +78,7 @@ by `ShardedComposedSpec` (discharged unconditionally at the circuit level by
 2. `S` coincides with the union `ShardClaimEntry.allSeeds entries` across all shards;
 3. **Zero** Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`); AND
 4. Either the shard runs and binding run exhibited a BLAKE3 collision, OR the binding table `tRole`
-   admits and validates on all 77 groups and the union of all shards' claimed environments satisfies
+   admits and validates on all scheduled groups and the union of all shards' claimed environments satisfies
    BOTH `ConsistentReadOver` (has an `Ix.Kernel.Model W` in every `SetTheory W`) AND
    `SeedsNotFalse` (no claimed constant across any shard has type `False`)! -/
 theorem aggregated_root_sharded_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel.SetTheory W]

@@ -70,7 +70,8 @@ theorem unitStep_recLate_xr {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
     UnitStep.{u} (NativeBlockXR.{u} t E) t envT E₀ E lim A c := by
   intro env hext hnd hinv hX href hfresh
   obtain ⟨⟨⟨⟨Reg, hR, hH⟩, hkeys⟩, haux⟩, hlv⟩ := hX
-  have hstep : StepAt.{u} t envT E₀ E lim A c env := ⟨hext, hnd, hinv, href, hfresh⟩
+  have hstep : StepAt.{u} t envT E₀ E lim A c env :=
+    StepAt.ofCore hext hnd hinv.scopedCoreFacts href hfresh
   obtain ⟨P, ip, hpar, hQ⟩ := hparent env hstep
   obtain ⟨⟨cvP, capsP, hfP⟩, hres, ⟨cm, hcm, hcmi⟩, hnat⟩ := hpar
   obtain ⟨fam, hReg, hat, hnameP, hmatch⟩ := hR.at_parent ht hfP hres hcm hcmi hnat

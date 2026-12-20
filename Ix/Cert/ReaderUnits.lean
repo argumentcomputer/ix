@@ -1,3 +1,4 @@
+import IxCK.Kernel.Ixon.DefinitionOrder
 import Ix.Cert.Statement
 import Ix.CompileCert.Loop
 import Ix.Cert.LowerDistinct
@@ -805,74 +806,11 @@ theorem LoweringBy.map {K : CName md → Prop} {f : CDecl md → CDecl md} (hf :
       rw [hf]
       exact hall d hmem
 
-/-- An invariant of an `Id` loop over `[:n]` holds of its result, so of what
-follows it. -/
-theorem forIn_range_value_inv {σ ρ : Type} (I : σ → Prop) (Q : ρ → Prop) {n : Nat} {s0 : σ}
-    {F : Nat → σ → Id (ForInStep σ)} {K : σ → Id ρ}
-    (step : ∀ x < n, ∀ t, I t → I (F x t).value) (start : I s0) (conc : ∀ u, I u → Q (K u)) :
-    Q (forIn (m := Id) [:n] s0 F >>= K) := by
-  refine conc _ ?_
-  rw [Std.Legacy.Range.forIn_eq_forIn_range']
-  have loop : ∀ (l : List Nat) (s : σ), (∀ x ∈ l, x < n) → I s → I (forIn (m := Id) l s F) := by
-    intro l
-    induction l with
-    | nil => intro s _ hs; exact hs
-    | cons x l ih =>
-      intro s hl hs
-      rw [List.forIn_cons]
-      have hx := step x (hl x List.mem_cons_self) s hs
-      generalize F x s = v at hx ⊢
-      cases v with
-      | done b => exact hx
-      | yield b => exact ih b (fun y hy => hl y (List.mem_cons_of_mem _ hy)) hx
-  exact loop _ _ (fun x hx => by simp [Std.Legacy.Range.size] at hx; omega) start
-
-/-- `defOrder`'s outer loop invariant: every index pushed, and every index of
-an early result, is a member's. -/
-def OrderInv (deps : Array (Std.HashSet Nat)) (u : Option (Option (Array Nat)) × Array Bool × Array Nat) : Prop :=
-  (∀ i ∈ u.2.2, i < deps.size) ∧ ∀ o, u.1 = some (some o) → ∀ i ∈ o, i < deps.size
-
 /-- **`defOrder` orders the block's members**: every index it returns is a
 member's. -/
 theorem defOrder_lt {deps : Array (Std.HashSet Nat)} {out : Array Nat} (h : defOrder deps = some out) :
-    ∀ i ∈ out, i < deps.size := by
-  unfold defOrder at h
-  revert h
-  apply forIn_range_value_inv (OrderInv deps)
-    (fun v => v = some out → ∀ i ∈ out, i < deps.size)
-  · intro x _ t ht
-    apply forIn_range_value_inv (fun (u : Array Bool × Array Nat × Bool) => ∀ i ∈ u.2.1, i < deps.size)
-      (fun v => OrderInv deps (ForInStep.value v))
-    · intro i hi u hu
-      dsimp only
-      split
-      · intro j hj
-        rcases Array.mem_push.mp hj with hj | rfl
-        · exact hu j hj
-        · exact hi
-      · exact hu
-    · exact ht.1
-    · intro u hu
-      dsimp only
-      split
-      · exact ⟨hu, fun o ho => by cases ho; exact hu⟩
-      · split
-        · exact ⟨hu, fun o ho => by cases ho⟩
-        · exact ⟨hu, fun o ho => by cases ho⟩
-  · exact ⟨fun i hi => by simp at hi, fun o ho => by cases ho⟩
-  · intro u hu
-    dsimp only
-    split
-    · rename_i r hr
-      intro hro
-      cases hro
-      exact hu.2 out hr
-    · intro hro
-      split at hro
-      · cases hro
-        exact hu.1
-      · cases hro
-
+    ∀ i ∈ out, i < deps.size :=
+  (Ix.Kernel.Reader.DefinitionOrder.defOrder_perm h).2.2
 
 /-! ## The ingress side
 

@@ -40,10 +40,10 @@ variable {calls : List (Call F)} {bAddr : _root_.Address} {t : Ix.Kernel.RoleTab
 
 /-- **The record a standard axiom is bound to is a safe axiom record of the run.** -/
 theorem axiomRoles_of_run (hC : CollisionFreeRun calls E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
     AxiomRolesDeclared t E₀ := by
   intro r hr a had
-  have hv := hval (Ix.SpecDigest.groupOf r) (RoleVal.groupOf_lt_77 r) r (role_mem_roleGroup r)
+  have hv := hval (Ix.SpecDigest.groupOf r) (RoleVal.groupOf_lt_80 r) r (role_mem_roleGroup r)
   obtain ⟨a', raw, c, ax, had', hsz, hh, hblk, hde, hdeE, hinfo, hsafe⟩ :=
     RoleVal.ValidateRoleIn.axiom_record
       (show RoleVal.ValidateRoleIn calls bAddr t _ r from hv)
@@ -102,7 +102,7 @@ block a projection record names; every basis row is one of those, and the altern
 collision makes the bytes the run hashed there the committed ones. -/
 theorem basisRows_of_run {b : Ix.Kernel.Admission.Binding}
     (hC : CollisionFreeRun calls (Claim.runEnv b (t := t) calls)) (hpin : PreludePinned t)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
     BasisRowsLoaded (Claim.runEnv b (t := t) calls) := by
   -- bytes the run hashed at a basis row's address are the row's, and decode to its record
   have hrow_eq : ∀ {a : _root_.Address} {c : Ixon.Constant}, (a, c) ∈ StoreInhabit.basisRows →
@@ -127,14 +127,14 @@ theorem basisRows_of_run {b : Ix.Kernel.Admission.Binding}
     · have hta : t.addressOf? r = some a := (addressOf_basis hpin hr).trans hra
       obtain ⟨a', raw, c', had, hsz, hh, hbl, hx, -⟩ :=
         RoleVal.ValidateRoleIn.bound_loaded (show RoleVal.ValidateRoleIn calls bAddr t _ r from
-          hval _ (RoleVal.groupOf_lt_77 r) r (role_mem_roleGroup r))
+          hval _ (RoleVal.groupOf_lt_80 r) r (role_mem_roleGroup r))
       have e : a' = a := Option.some.inj (had.symm.trans hta)
       subst e
       exact ⟨raw, c', hh, hbl, hsz, Ingress.deConstant_of_deConstantExact hx, hx⟩
     · have hta : t.addressOf? r = some e'.1 := (addressOf_basis hpin hr).trans hra
       obtain ⟨a', raw, c', had, hsz, hh, hbl, hx, hproj⟩ :=
         RoleVal.ValidateRoleIn.bound_loaded (show RoleVal.ValidateRoleIn calls bAddr t _ r from
-          hval _ (RoleVal.groupOf_lt_77 r) r (role_mem_roleGroup r))
+          hval _ (RoleVal.groupOf_lt_80 r) r (role_mem_roleGroup r))
       have e : a' = e'.1 := Option.some.inj (had.symm.trans hta)
       subst e
       obtain ⟨-, hc'⟩ := hrow_eq he' hh hbl hx

@@ -21,14 +21,14 @@ Version 3 makes `Iff`, `Nonempty` and their constructors and recursors
 Native definitions and their anchors occupy roles 59–102; their equations
 use `eqns`. Each line also records `Role.usedImplicitly`.
 
-Version 4 makes `Nat.decEq`, `Nat.decLe`, `Int.decEq` and `Int.decLe` depend on the
+Version 3 also makes `Nat.decEq`, `Nat.decLe`, `Int.decEq` and `Int.decLe` depend on the
 `of_decide_eq_*` roles (63 and 64), and `String.decEq` on 63.
 
-Version 5 brings the compiler-trust constants back as roles 103–107: the three
+Version 4 brings the compiler-trust constants back as roles 103–107: the three
 axioms (`Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`) are inert
 axioms of their exact types (`Role.inert`, as `sorryAx` is), and the two opaques
 their types mention (`Lean.reduceBool`, `Lean.reduceNat`) are type-only
-anchors. -/
+anchors. Version 5 assigns roles 108–110 to wrappers checked at consumption. -/
 
 namespace Ix.Kernel.Audit
 
@@ -43,6 +43,7 @@ def roleLine (r : Role) : String :=
     | .anchor levels _ => s!"anchor {levels}"
     | .ops _ eqs => s!"ops {eqs.length}"
     | .axiom levels _ => s!"axiom {levels}{if r.inert then " inert" else ""}"
+    | .wrapper arity => s!"wrapper {arity}"
     | .eqns levels _ eqs => s!"eqns {levels} {eqs.length}"
   let ev := String.ofList ((r.spec (md := .anon)).evidenceAllowed.map fun
     | some true => 'd'
@@ -54,7 +55,7 @@ def roleLine (r : Role) : String :=
 
 end Ix.Kernel.Audit
 
-/-- info: 4 -/
+/-- info: 5 -/
 #guard_msgs in #eval Ix.Kernel.specVersion
 
 /--
@@ -166,5 +167,8 @@ info: 0 Nat: block 4 block [0,1,2,3] deps [] implicit
 105 Lean.reduceNat: anchor 0 block [105] deps [0]
 106 Lean.ofReduceBool: axiom 0 inert block [106] deps [4,8,104]
 107 Lean.ofReduceNat: axiom 0 inert block [107] deps [0,8,105]
+108 outParam: wrapper 1 block [108] deps []
+109 optParam: wrapper 2 block [109] deps []
+110 autoParam: wrapper 2 block [110] deps []
 -/
 #guard_msgs in #eval IO.println ("\n".intercalate (Ix.Kernel.Role.all.map Ix.Kernel.Audit.roleLine))

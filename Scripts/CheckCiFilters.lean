@@ -486,6 +486,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Scripts/CheckTcbDisjointness.lean", "formal"),
   ("Scripts/CheckTcbDisjointness.lean", "ixcc-aiur"),
   ("Tests/Ix/Kernel/ModelLaws.lean", "formal"),
+  ("Tests/Ix/Kernel/ModeledAiur.lean", "formal"),
   ("Ix/HostAdmission.lean", "kernel"),
   ("Ix/HostAdmission.lean", "refinement"),
   ("Ix/HostAdmission.lean", "formal"),
@@ -743,6 +744,7 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Tests.Ix.InstanceSymbols",
     "Tests.Ix.VMSource",
     "Tests.Ix.IxVM.SafeReferencesWalk",
+    "Tests.Ix.Kernel.ModeledAiur",
     "Tests.Ix.Kernel.ModelLaws"]),
   ("ixcc transitive closure", "ixcc", #[
     "IxCC",

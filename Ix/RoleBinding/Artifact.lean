@@ -3,7 +3,7 @@ module
 public import Ix.RoleBinding.Publication
 public import Ix.Ixon.Authenticated
 public import Ix.KernelCheck.Step
-public import IxCK.Kernel.Admission.UserAxioms
+public import IxCK.Kernel.Admission.Uniform
 public import Ix.RoleBinding.RecordDecoding
 
 /-! # Certified checking of an artifact's own binding and records
@@ -400,9 +400,9 @@ def prepareFor (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     (requested : Option (Array Address)) : Except Error Prepared := do
   let input ← prepareRecordsFor artifact limits requested
   let p := input.prepared
-  let (evidence, declarations) ← (Ix.Kernel.Admission.prepareWith Address.admissionHash p.binding p.pre limits
+  let (evidence, declarations) ← (Ix.Kernel.Admission.prepareUniformWith Address.admissionHash p.binding p.pre limits
     p.records p.blobs p.hints.lookup).mapError .admission
-  checkEvidence p.table evidence declarations
+  checkEvidence p.table evidence (declarations.map Prod.fst)
   return p
 
 def prepare (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) : Except Error Prepared :=
@@ -429,16 +429,16 @@ structure Receipt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) wh
   prepared : Prepared
   target : Ix.Kernel.Env .anon
   preparedFrom : prepare artifact limits = .ok prepared
-  checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash prepared.binding prepared.pre
+  checked : Ix.Kernel.Admission.checkUniformWith Address.admissionHash prepared.binding prepared.pre
     limits prepared.records prepared.blobs prepared.hints.lookup = .ok target
 
-/-- `Ix.Kernel.Admission.prepareWith` with parallel authentication and decoding
+/-- `Ix.Kernel.Admission.prepareUniformWith` with parallel authentication and decoding
 (`prepareWithPar_eq`). -/
 def prepareWithPar (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
     (pre : Prelude .anon) (limits : Ix.Kernel.Admission.Limits)
     (records : Ix.Kernel.Admission.Records) (blobs : Ix.Kernel.Ingress.Blobs)
     (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
-    Except Ix.Kernel.Admission.Error (Ix.Kernel.Evidences .anon × Array (Ix.Kernel.Declaration .anon)) := do
+    Except Ix.Kernel.Admission.Error Ix.Kernel.Admission.StoredBatch := do
   let tasks := Nat.max 1 (limits.workers.getD 32)
   (Ix.Kernel.Admission.preflight limits records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
   (Ix.Kernel.Admission.uniqueKeys records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
@@ -446,43 +446,15 @@ def prepareWithPar (hash : ByteArray → Address) (binding : Ix.Kernel.Admission
     Ix.Kernel.Admission.Error.ofBytes
   let t ← (Ix.Kernel.Admission.admitBinding hash binding).mapError .binding
   let constants ← (decodeWithinPar limits records).mapError Ix.Kernel.Admission.Error.ofBytes
-  let (ev, decls) ← Ix.Kernel.Admission.readStream hash t pre constants blobs hint
-  pure (ev, Ix.Kernel.Frontend.preparePrelude pre.ix decls)
+  Ix.Kernel.Admission.readUniform hash t pre constants blobs hint
 
 theorem prepareWithPar_eq (hash : ByteArray → Address) (binding : Ix.Kernel.Admission.Binding)
     (pre : Prelude .anon) (limits : Ix.Kernel.Admission.Limits)
     (records : Ix.Kernel.Admission.Records) (blobs : Ix.Kernel.Ingress.Blobs)
     (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint) :
     prepareWithPar hash binding pre limits records blobs hint =
-      Ix.Kernel.Admission.prepareWith hash binding pre limits records blobs hint := by
-  unfold prepareWithPar Ix.Kernel.Admission.prepareWith
-  simp only [Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
-
-/-- `Ix.Kernel.Admission.checkBytesUnder` with parallel authentication and decoding
-(`checkBytesUnderPar_eq`). -/
-def checkBytesUnderPar (policy : Ix.Kernel.Cached.AxiomPolicy) (hash : ByteArray → Address)
-    (binding : Ix.Kernel.Admission.Binding) (pre : Prelude .anon)
-    (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
-    (blobs : Ix.Kernel.Ingress.Blobs)
-    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
-    Except Ix.Kernel.Admission.Error (Ix.Kernel.Env .anon × List (Ix.Kernel.ConstantVal .anon)) := do
-  let tasks := Nat.max 1 (limits.workers.getD 32)
-  (Ix.Kernel.Admission.preflight limits records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
-  (Ix.Kernel.Admission.uniqueKeys records blobs).mapError Ix.Kernel.Admission.Error.ofBytes
-  (Ix.RoleBinding.RecordDecoding.authenticateParallel tasks hash records blobs).mapError
-    Ix.Kernel.Admission.Error.ofBytes
-  let t ← (Ix.Kernel.Admission.admitBinding hash binding).mapError .binding
-  let constants ← (decodeWithinPar limits records).mapError Ix.Kernel.Admission.Error.ofBytes
-  Ix.Kernel.Admission.checkConstantsUnder policy hash t pre constants blobs hint limits.fold
-
-theorem checkBytesUnderPar_eq (policy : Ix.Kernel.Cached.AxiomPolicy) (hash : ByteArray → Address)
-    (binding : Ix.Kernel.Admission.Binding) (pre : Prelude .anon)
-    (limits : Ix.Kernel.Admission.Limits) (records : Ix.Kernel.Admission.Records)
-    (blobs : Ix.Kernel.Ingress.Blobs)
-    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint) :
-    checkBytesUnderPar policy hash binding pre limits records blobs hint =
-      Ix.Kernel.Admission.checkBytesUnder policy hash binding pre limits records blobs hint := by
-  unfold checkBytesUnderPar Ix.Kernel.Admission.checkBytesUnder
+      Ix.Kernel.Admission.prepareUniformWith hash binding pre limits records blobs hint := by
+  unfold prepareWithPar Ix.Kernel.Admission.prepareUniformWith
   simp only [Ix.RoleBinding.RecordDecoding.authenticateParallel_eq, decodeWithinPar_eq]
 
 /-- Output of `prepareFor` paired with the already-computed `prepareWith` result so
@@ -491,9 +463,9 @@ structure PreparedWithEvidence (artifact : Ixon.Env) (limits : Ix.Kernel.Admissi
     (requested : Option (Array Address)) where
   prepared : Prepared
   evidence : Ix.Kernel.Evidences .anon
-  declarations : Array (Ix.Kernel.Declaration .anon)
+  declarations : Array (Ix.Kernel.Frontend.WithStored .anon)
   preparedFrom : prepareFor artifact limits requested = .ok prepared
-  preparedWith : Ix.Kernel.Admission.prepareWith Address.admissionHash prepared.binding
+  preparedWith : Ix.Kernel.Admission.prepareUniformWith Address.admissionHash prepared.binding
     prepared.pre limits prepared.records prepared.blobs prepared.hints.lookup =
     .ok (evidence, declarations)
 
@@ -506,10 +478,10 @@ def prepareForWithEvidence (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.L
       p.records p.blobs p.hints.lookup with
   | .error e => .error (.admission e)
   | .ok (ev, ds) =>
-    have hpw' : Ix.Kernel.Admission.prepareWith Address.admissionHash p.binding p.pre limits
+    have hpw' : Ix.Kernel.Admission.prepareUniformWith Address.admissionHash p.binding p.pre limits
         p.records p.blobs p.hints.lookup = .ok (ev, ds) := by
       rw [← prepareWithPar_eq]; exact hpw
-    match hev : checkEvidence p.table ev ds with
+    match hev : checkEvidence p.table ev (ds.map Prod.fst) with
     | .error e => .error e
     | .ok () =>
       have hprep : prepareFor artifact limits requested = .ok p := by
@@ -528,12 +500,12 @@ def checkFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     match w.prepared.admitPins pins with
     | .error e => .error e
     | .ok () =>
-      match hcheck : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold with
+      match hcheck : Ix.Kernel.Cached.checkDeclsStored .verified .strict w.evidence w.declarations limits.fold with
       | .error (e, i) => .error (.admission (.kernel e i))
       | .ok target =>
-        have checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash w.prepared.binding
+        have checked : Ix.Kernel.Admission.checkUniformWith Address.admissionHash w.prepared.binding
             w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup = .ok target := by
-          unfold Ix.Kernel.Admission.checkBytesWith
+          unfold Ix.Kernel.Admission.checkUniformWith
           simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck]
         .ok ⟨w.prepared, target, w.preparedFrom, checked⟩
 
@@ -552,7 +524,7 @@ structure OrderedReceipt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Lim
   prepared : Prepared
   target : Ix.Kernel.Env .anon
   preparedFrom : prepareAt artifact limits order = .ok prepared
-  checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash prepared.binding prepared.pre
+  checked : Ix.Kernel.Admission.checkUniformWith Address.admissionHash prepared.binding prepared.pre
     limits prepared.records prepared.blobs prepared.hints.lookup = .ok target
 
 def checkAtFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
@@ -566,12 +538,12 @@ def checkAtFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     match w.prepared.admitPins pins with
     | .error e => .error e
     | .ok () =>
-      match hcheck : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold with
+      match hcheck : Ix.Kernel.Cached.checkDeclsStored .verified .strict w.evidence w.declarations limits.fold with
       | .error (e, i) => .error (.admission (.kernel e i))
       | .ok target =>
-        have checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash w.prepared.binding
+        have checked : Ix.Kernel.Admission.checkUniformWith Address.admissionHash w.prepared.binding
             w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup = .ok target := by
-          unfold Ix.Kernel.Admission.checkBytesWith
+          unfold Ix.Kernel.Admission.checkUniformWith
           simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck]
         .ok ⟨w.prepared, target, w.preparedFrom, checked⟩
 
@@ -585,7 +557,7 @@ def checkAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) (order :
       (by unfold prepareRecordsAt; rw [← prepareRecordsForPar_eq]; exact hpar) pins
 
 /-- A receipt of preparation and of the check that admits user axioms
-(`Admission.checkBytesUnder .allowUser`), with the kernel's list of the user
+(`Admission.checkUniformUnder .allowUser`), with the kernel's list of the user
 axioms among the declarations it ran over (`axioms`). Its accept holds only
 under them: no theorem covers it and no host statement is issued for it,
 unless the list is empty, when it is a receipt of the certified entry
@@ -595,7 +567,7 @@ structure ReceiptConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission
   target : Ix.Kernel.Env .anon
   axioms : List (Ix.Kernel.ConstantVal .anon)
   preparedFrom : prepare artifact limits = .ok prepared
-  checked : Ix.Kernel.Admission.checkBytesUnder .allowUser Address.admissionHash prepared.binding
+  checked : Ix.Kernel.Admission.checkUniformUnder .allowUser Address.admissionHash prepared.binding
     prepared.pre limits prepared.records prepared.blobs prepared.hints.lookup = .ok (target, axioms)
 
 def checkConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
@@ -611,19 +583,23 @@ def checkConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
       match w.prepared.admitPins pins with
       | .error e => .error e
       | .ok () =>
-        match checkedPar : checkBytesUnderPar .allowUser Address.admissionHash w.prepared.binding
-            w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup with
-        | .error e => .error (.admission e)
-        | .ok (target, axioms) =>
-          have checked : Ix.Kernel.Admission.checkBytesUnder .allowUser Address.admissionHash
-              w.prepared.binding w.prepared.pre limits w.prepared.records w.prepared.blobs
-              w.prepared.hints.lookup = .ok (target, axioms) := by
-            rw [← checkBytesUnderPar_eq]; exact checkedPar
-          .ok ⟨w.prepared, target, axioms, w.preparedFrom, checked⟩
+        match ht : Ix.Kernel.Admission.admitBinding Address.admissionHash w.prepared.binding with
+        | .error e => .error (.binding e)
+        | .ok t =>
+          match hc : Ix.Kernel.Admission.finishUniformUnder .allowUser t
+              (w.evidence, w.declarations) limits.fold with
+          | .error e => .error (.admission e)
+          | .ok (target, axioms) =>
+            have checked : Ix.Kernel.Admission.checkUniformUnder .allowUser Address.admissionHash
+                w.prepared.binding w.prepared.pre limits w.prepared.records w.prepared.blobs
+                w.prepared.hints.lookup = .ok (target, axioms) := by
+              simp only [Ix.Kernel.Admission.checkUniformUnder, w.preparedWith, ht, bind,
+                Except.bind, Except.mapError, hc]
+            .ok ⟨w.prepared, target, axioms, w.preparedFrom, checked⟩
 
 /-- **A conditional receipt that lists no user axiom is a receipt of the
 certified entry**, with the same preparation and environment (T1,
-`Admission.checkBytesUnder_strict_of_nil`). One run of the check that admits
+`Admission.checkUniformUnder_strict_of_nil`). One run of the check that admits
 user axioms therefore also gives the certified receipt, and the host statement,
 of an artifact that declares none. -/
 def ReceiptConditional.toReceipt {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
@@ -632,7 +608,7 @@ def ReceiptConditional.toReceipt {artifact : Ixon.Env} {limits : Ix.Kernel.Admis
   prepared := receipt.prepared
   target := receipt.target
   preparedFrom := receipt.preparedFrom
-  checked := Ix.Kernel.Admission.checkBytesUnder_strict_of_nil (policy := .allowUser) (by
+  checked := Ix.Kernel.Admission.checkUniformUnder_strict_of_nil (policy := .allowUser) (by
     rw [← noAxioms]
     exact receipt.checked)
 

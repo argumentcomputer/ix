@@ -894,7 +894,7 @@ theorem load_role_ctx_spec {V : View} {extra : List ByteArray}
       [x_binding, .field 3,
        .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []] h r h' calls) :
     V.HashedCollision extra calls ∨
-    (Heap.Extends h h' ∧ RCFullRep t b.address 77 h' r) := by
+    (Heap.Extends h h' ∧ RCFullRep t b.address 80 h' r) := by
   rcases Obs.«KernelRoles::load_role_ctx».obs ev with
     ⟨v1, m2, cs12, v126, m127, cs129, v158, m168, cs176,
       ev14, sg134, _, rfl, rfl, ev178, hc186⟩ |
@@ -906,11 +906,11 @@ theorem load_role_ctx_spec {V : View} {extra : List ByteArray}
       · obtain ⟨rfl, hm_gc, -⟩ := Obs.«KernelRoleSpec::group_count».obs ev178
         rw [← hm_sg, ← hm_gc] at ext1 htbl
         let rcNode := Value.construct rcEnum "Mk"
-          [v1, .field (77 : F), .construct addrMapEnum "Nil" []]
+          [v1, .field (80 : F), .construct addrMapEnum "Nil" []]
         have extSnoc := Heap.Extends.snoc m168 rcNode
         exact .inr ⟨ext1.trans extSnoc, by decide, v1,
           loadValue_snoc_construct m168 rcEnum "Mk"
-            [v1, .field (77 : F), .construct addrMapEnum "Nil" []],
+            [v1, .field (80 : F), .construct addrMapEnum "Nil" []],
           htbl.mono extSnoc⟩
       · exact absurd rfl (hne45 [] rfl)
   · exact absurd rfl hne187
@@ -924,7 +924,7 @@ theorem role_ctx_for_validator_spec {V : View} {extra : List ByteArray}
     (hb : BaseSeams.addr h x_binding b.address)
     (ev : ObsFn W "KernelRoles::role_ctx_for_validator" [x_binding, .field 3] h r h' calls) :
     V.HashedCollision extra calls ∨
-    (Heap.Extends h h' ∧ RCFullRep t b.address 77 h' r) := by
+    (Heap.Extends h h' ∧ RCFullRep t b.address 80 h' r) := by
   obtain ⟨cs4, ev6, hc33⟩ := Obs.«KernelRoles::role_ctx_for_validator».obs ev
   rcases load_role_ctx_spec (V := V) hadm hb_extra hb ev6 with hcoll | hok
   · exact .inl (hashedCollision_mono (by intro c hc; rw [hc33]; simp [hc]) hcoll)

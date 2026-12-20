@@ -14,6 +14,8 @@ is made on purpose, with `specVersion` (`IxCK/Kernel/Audit/Roles.lean`).
 `specVersion` 4 adds the compiler-trust roles: three inert axioms of their exact
 types and the two opaques their types mention, as anchors; the schedule gains their
 five groups after `sorryAx`'s (77 groups).
+Version 5 adds three annotation groups after the equation groups. The
+encoding includes each wrapper's arity.
 
 `encodingVersion` 2 commits, beside the specifications, to what IxVM reads
 off each role's identity (its name, inertness, quotient kind and native rule)
@@ -29,13 +31,13 @@ carry no modes): 1384 bytes fewer. Version 4 moves the literal support after the
 well-founded operations and commits to the schedule's third boundary, the first
 literal-support group: one byte more. -/
 
-/-- info: "18338 bytes" -/
+/-- info: "18408 bytes" -/
 #guard_msgs in
 #eval match Ix.SpecDigest.specBytes with
   | .ok b => s!"{b.size} bytes"
   | .error e => s!"error: {e}"
 
-/-- info: "7c894b82b6b983c8119be4fa70f256df2c76ca8bcbd00fd32756c524618ddea2" -/
+/-- info: "5cacd97c122c036ad6df92555ddfc8cdd1bdfab51d1d78ff1b2e6e4d5fdab17c" -/
 #guard_msgs in
 #eval match Ix.SpecDigest.specDigest with
   | .ok a => toString a
@@ -74,7 +76,7 @@ def mutants : Except String (List (String × Bool × Bool)) := do
 
 end Ix.SpecDigest.Audit
 
-/-- info: "77 groups; well-founded from 33, literal support from 41, equations from 46" -/
+/-- info: "80 groups; well-founded from 33, literal support from 41, equations from 46" -/
 #guard_msgs in
 #eval match Ix.SpecDigest.Schedule.current with
   | .ok s => s!"{s.groups.length} groups; well-founded from {s.firstWellFounded}, literal support from {s.firstLiteral}, equations from {s.firstEquation}"

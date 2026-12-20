@@ -1095,17 +1095,18 @@ theorem unownedRecursorWith_eq (env : Ix.Environment) (ixe : Ixon.Env) :
   | .bitVecUlt | .stringDecEq | .stringToByteArray | .listAppend | .stringAppend | .ifThenElse
   | .intDecEq | .intDecLe | .intDecLt | .intBmod | .intBdiv | .charUtf8Size | .stringUtf8ByteSize
   | .stringBack => .eqns
+  | .outParam | .optParam | .autoParam => .wrapper
   | _ => .anchor
 
 /-- Whether the record `c` has the kind the specification of the role `r` asks
 of the record stored at its bound address: a standalone definition for a `Nat`
-operation (an `ops` specification), an axiom for an axiom role (`propext`,
+operation or an annotation wrapper, an axiom for an axiom role (`propext`,
 `Classical.choice` and the inert `sorryAx`, `Lean.trustCompiler`,
 `Lean.ofReduceBool`, `Lean.ofReduceNat`); any kind for every other role. -/
 @[expose] def roleRecordKindOk (r : Ix.Kernel.Role) (c : Ixon.Constant) : Bool :=
   match roleKind r, c.info with
-  | .ops, .defn d => decide (d.kind = .defn)
-  | .ops, _ => false
+  | .ops, .defn d | .wrapper, .defn d => decide (d.kind = .defn)
+  | .ops, _ | .wrapper, _ => false
   | .axiom, .axio _ => true
   | .axiom, _ => false
   | _, _ => true

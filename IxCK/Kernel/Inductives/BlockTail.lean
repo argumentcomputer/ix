@@ -195,12 +195,11 @@ layers in the address modes, as `leanDom`), its loose bound variables from `c` o
 `amount`, is the stored domain `d` (`eqUpToLevels`). `false` when undecided. -/
 def storedLetDomOk (find? : Key md → Option (ConstantInfo md)) (amount c : Nat) (D d : Expr md) :
     Bool :=
-  match md with
-  | .source =>
+  if Semantics.sourceConsumption md then
     match Semantics.consumeLeanAll find? D with
     | some (a, _) => Inductives.Gate.eqUpToLevels (a.liftLooseBVars amount c) d == some true
     | none => false
-  | .anon | .meta => storedLetDomAddr find? amount c d (Semantics.exprSize D + 1) D
+  else storedLetDomAddr find? amount c d (Semantics.exprSize D + 1) D
 
 /-- A stored domain where Lean's recursor holds a parameter's or a field's domain: when it or
 the declared domain `D` carries a `let`, it is `D` as Lean consumes it (`storedLetDomOk`). -/
@@ -307,7 +306,7 @@ def kShapeOk (find? : Key md → Option (ConstantInfo md)) (rP : Nat) (M : Targe
 /-- **One stored recursor against the generated one**: `stored` is recursor `i` as the block
 carries it, `gen` the generated recursor at the same position with its class major `M`, `lets`
 whether the block's declared terms carry a `let`. The name, the level parameters, the rule
-count and every rule's field count must be the generated ones, and every rule the install
+count, constructor keys and field counts must agree with the generated ones. Every rule the install
 stores with K must sit under one motive and one minor premise (`kShapeOk`); then `leanRecEq`,
 the stored recursor up to Lean's annotation consumption, at a member major and at an outside
 major alike
@@ -327,8 +326,8 @@ def checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape
     throw (.invalid "recursor: the stored recursor's name or level parameters are not the \
       generated one's")
   unless rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
-      (rulesS.zip M.ctors).all (fun (r, c) => r.nfields == c.2) do
-    throw (.invalid "recursor: the stored recursor's rule count or a rule's field count is not \
+      (rulesS.zip M.ctors).all (fun (r, c) => r.ctor == c.1.name && r.nfields == c.2) do
+    throw (.invalid "recursor: the stored recursor's rule count, constructor key or field count is not \
       the generated one")
   unless kShapeOk find? (p.rulePrefixAt i) M do
     throw (.invalid "recursor: a rule stored with K is not under exactly one motive and one \

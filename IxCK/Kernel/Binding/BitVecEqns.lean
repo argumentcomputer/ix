@@ -26,7 +26,7 @@ variable {env : Ix.Kernel.Env .anon}
 /-- Typing kit for the `BitVec` roles (`BitVec`, `BitVec.ofNat`, `BitVec.toNat`, `BitVec.ult`). -/
 structure BitVecKit (env : Ix.Kernel.Env .anon) (wBV : KExpr) where
   bk : BaseKit env
-  hs : Shapes (· < 77) env
+  hs : Shapes (· < 80) env
   bvAt : ClosedAt env (.const (.role .bitVec) []) (.forallE BaseKit.natT (.sort (.succ .zero)) { pw := .never })
   bvW : bvAt.witness = wBV
   wBV_cl : TermClosed wBV
@@ -63,7 +63,7 @@ structure BitVecKit (env : Ix.Kernel.Env .anon) (wBV : KExpr) where
         { pw := .never }).abstract1 0)
       { pw := .never }).hasFvar = false
 
-theorem bitVecKit_exists (bk : BaseKit env) (hs : Shapes (· < 77) env) :
+theorem bitVecKit_exists (bk : BaseKit env) (hs : Shapes (· < 80) env) :
     ∃ wBV, Nonempty (BitVecKit env wBV) := by
   have hsc := bk.storeClosed
   have bvAt : ClosedAt env (.const (.role .bitVec) [])
@@ -462,11 +462,11 @@ end BitVecKit
 
 end BitVecKitSec
 
-/-! ## Assembling `PrimEqnEnv` from `BaseKit`, `strLitSupported`, and `Shapes (· < 77)` -/
+/-! ## Assembling `PrimEqnEnv` from `BaseKit`, `strLitSupported`, and `Shapes (· < 80)` -/
 
 theorem primEqnEnv_of_shapes {env : Ix.Kernel.Env .anon}
     (bk : BaseKit env) (hsup : Ix.Kernel.strLitSupported env = true)
-    (hs : Shapes (· < 77) env) : PrimEqnEnv env := by
+    (hs : Shapes (· < 80) env) : PrimEqnEnv env := by
   have hInt := intPrimEqns_of_shapes bk hs
   have hStr := strPrimEqns_of_shapes bk hsup hs
   obtain ⟨wBV, ⟨bvk⟩⟩ := bitVecKit_exists bk hs

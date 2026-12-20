@@ -73,41 +73,41 @@ theorem checkConstantVal_replay (hA : OpsEq ops ops' E E') (hF : FindSim E.find?
     Ix.Kernel.checkConstantVal ops' E' cv = .ok cvA := by
   unfold Ix.Kernel.checkConstantVal at h ⊢
   by_cases hdup : (E.find? cv.name).isSome = true
-  · rw [if_pos hdup] at h; exact nomatch h
+  · rw [ite_eq_left hdup] at h; exact nomatch h
   have hnone : E.find? cv.name = none := by
     cases hf : E.find? cv.name with
     | none => rfl
     | some _ => rw [hf] at hdup; exact absurd rfl hdup
   have hdup' : ¬ (E'.find? cv.name).isSome = true := by
     rw [hfr hnone]; exact Bool.false_ne_true
-  simp only [if_neg hdup, pure_bind] at h
-  simp only [if_neg hdup', pure_bind]
+  simp only [ite_eq_right hdup, pure_bind] at h
+  simp only [ite_eq_right hdup', pure_bind]
   by_cases hres : Ix.Kernel.reservedBasisNames.contains cv.name = true
-  · rw [if_pos hres] at h; exact nomatch h
-  simp only [if_neg hres, pure_bind] at h ⊢
+  · rw [ite_eq_left hres] at h; exact nomatch h
+  simp only [ite_eq_right hres, pure_bind] at h ⊢
   by_cases hpsh : cv.name.isProjFnShape = true
-  · rw [if_pos hpsh] at h; exact nomatch h
-  simp only [if_neg hpsh, pure_bind] at h ⊢
+  · rw [ite_eq_left hpsh] at h; exact nomatch h
+  simp only [ite_eq_right hpsh, pure_bind] at h ⊢
   by_cases hnd : Ix.Kernel.LevelParam.nodup cv.levelParams = true
-  case neg => rw [if_neg hnd] at h; exact nomatch h
-  simp only [if_pos hnd, pure_bind] at h ⊢
+  case neg => rw [ite_eq_right hnd] at h; exact nomatch h
+  simp only [ite_eq_left hnd, pure_bind] at h ⊢
   by_cases hlb : cv.type.looseBVarsBounded 0 = true
-  case neg => rw [if_neg hlb] at h; exact nomatch h
-  simp only [if_pos hlb, pure_bind] at h ⊢
+  case neg => rw [ite_eq_right hlb] at h; exact nomatch h
+  simp only [ite_eq_left hlb, pure_bind] at h ⊢
   by_cases hfv : cv.type.hasFvar = true
-  · rw [if_pos hfv] at h; exact nomatch h
-  simp only [if_neg hfv, pure_bind] at h ⊢
+  · rw [ite_eq_left hfv] at h; exact nomatch h
+  simp only [ite_eq_right hfv, pure_bind] at h ⊢
   obtain ⟨type', hty, h⟩ := exceptBind_ok h
   rw [hA.annotate]
   refine bind_ok_intro hty ?_
   by_cases hlp : (cv.type.allLevelParamsDefined cv.levelParams &&
       type'.allLevelParamsDefined cv.levelParams) = true
-  case neg => rw [if_neg hlp] at h; exact nomatch h
-  simp only [if_pos hlp, pure_bind] at h ⊢
+  case neg => rw [ite_eq_right hlp] at h; exact nomatch h
+  simp only [ite_eq_left hlp, pure_bind] at h ⊢
   by_cases hcr : type'.constsResolve E = true
-  case neg => rw [if_neg hcr] at h; exact nomatch h
-  simp only [if_pos hcr, pure_bind] at h
-  simp only [if_pos (constsResolve_sim hF hcr), pure_bind]
+  case neg => rw [ite_eq_right hcr] at h; exact nomatch h
+  simp only [ite_eq_left hcr, pure_bind] at h
+  simp only [ite_eq_left (constsResolve_sim hF hcr), pure_bind]
   obtain ⟨stype, hst, h⟩ := exceptBind_ok h
   rw [hA.inferType]
   refine bind_ok_intro hst ?_
@@ -187,6 +187,59 @@ theorem checkBlockAgree_eq (hA : OpsEq ops ops' E E') (nP : Nat) (cvTa0 : Consta
     unfold Ix.Kernel.checkBlockAgree
     simp only [checkBlockDomsAt_eq hA, checkBlockAgree_eq hA nP cvTa0 s0 rest]
 
+theorem constantValCheckJ_replay {J : Judgements md} (hF : FindSim E.find? E'.find?)
+    (hM : JudgementsMove J E E') {cv cvA : ConstantVal md}
+    (hfr : E.find? cv.name = none → E'.find? cv.name = none)
+    (h : ConstantValCheckJ J E cv cvA) : ConstantValCheckJ J E' cv cvA := by
+  obtain ⟨type', ⟨hnone, hres, hpsh, hnd, hlb, hfv, hann, hlp, hcr, stype, u, hinf, hsrt⟩, rfl⟩ := h
+  exact ⟨type', ⟨Option.isNone_iff_eq_none.mpr (hfr (Option.isNone_iff_eq_none.mp hnone)),
+    hres, hpsh, hnd, hlb, hfv, hM.annot hann, hlp, constsResolve_sim hF hcr,
+    stype, u, hM.infer hinf, hM.sort hsrt⟩, rfl⟩
+
+theorem blockTeleRunJ_replay {J : Judgements md} (hF : FindSim E.find? E'.find?)
+    (hM : JudgementsMove J E E') {nP : Nat} {ms : MemberShape md} {cvTa : ConstantVal md}
+    {s : Level} (hfr : E.find? ms.cvT.name = none → E'.find? ms.cvT.name = none)
+    (h : BlockTeleRunJ J E nP ms cvTa s) : BlockTeleRunJ J E' nP ms cvTa s := by
+  obtain ⟨cvT, bs, hn, hl, hccv, hstrip⟩ := h
+  exact ⟨cvT, bs, hn, hl, constantValCheckJ_replay hF hM (by rwa [hn]) hccv, hstrip⟩
+
+theorem blockTelesRunJ_replay {J : Judgements md} (hF : FindSim E.find? E'.find?)
+    (hM : JudgementsMove J E E') {nP : Nat} {mss : List (MemberShape md)}
+    {cvs : List (ConstantVal md × Level)}
+    (hfr : ∀ ms ∈ mss, E.find? ms.cvT.name = none → E'.find? ms.cvT.name = none)
+    (h : BlockTelesRunJ J E nP mss cvs) : BlockTelesRunJ J E' nP mss cvs := by
+  obtain ⟨hlen, hall⟩ := h
+  refine ⟨hlen, fun i ms hms => ?_⟩
+  obtain ⟨q, hq, hrun⟩ := hall i ms hms
+  exact ⟨q, hq, blockTeleRunJ_replay hF hM (hfr ms (List.mem_of_getElem? hms)) hrun⟩
+
+/-- **The formers' stage (`BlockIndsRunJ`), replayed**: the same formers and record, consed
+over `E'`, with both `StructDomsJ` and `SharedStructDomsJ` moved along `JudgementsMove`. -/
+theorem blockIndsRunJ_replay {J : Judgements md}
+    (hF : FindSim E.find? E'.find?) (hM : JudgementsMove J E E')
+    {p : BlockParts md} {isRec : Bool} {env₁ : Env md} {cvTas : List (ConstantVal md)}
+    {p₁ : BlockShape md}
+    (hfr : ∀ ms ∈ p.members, E.find? ms.cvT.name = none → E'.find? ms.cvT.name = none)
+    (h : BlockIndsRunJ J E p isRec env₁ cvTas p₁) :
+    env₁ = Ix.Kernel.consBlockInds p₁ isRec cvTas 0 E ∧
+    BlockIndsRunJ J E' p isRec (Ix.Kernel.consBlockInds p₁ isRec cvTas 0 E') cvTas p₁ := by
+  obtain ⟨ms0, rest, cvTa0, s0, cvs, hm, hq, hcvs, hagree, rfl, rfl, rfl⟩ := h
+  rw [hm] at hfr
+  refine ⟨rfl, ms0, rest, cvTa0, s0, cvs, hm,
+    blockTeleRunJ_replay hF hM (hfr ms0 List.mem_cons_self) hq,
+    blockTelesRunJ_replay hF hM (fun m hm' => hfr m (List.mem_cons_of_mem _ hm')) hcvs,
+    ?_, rfl, rfl, rfl⟩
+  intro q hq'
+  obtain ⟨heval, hzero, tfvs0, trest0, tfvs, trest, hop0, hopq, hlen, hdoms⟩ := hagree q hq'
+  refine ⟨heval, hzero, tfvs0, trest0, tfvs, trest, hop0, hopq, hlen, ?_⟩
+  rcases hdoms with hd | hs
+  · refine .inl fun i hi => ?_
+    obtain ⟨a, b, ha, hb, hdeq⟩ := hd i hi
+    exact ⟨a, b, ha, hb, hM.defeq hdeq⟩
+  · refine .inr fun i hi => ?_
+    obtain ⟨a, b, a', ha, hb, heq, hdeq, hleaves⟩ := hs i hi
+    exact ⟨a, b, a', ha, hb, heq, hM.defeq hdeq, hleaves⟩
+
 /-- **The formers' stage, replayed**: the same formers and record, consed over `E'`. -/
 theorem checkBlockInds_replay (hA : OpsEq ops ops' E E') (hF : FindSim E.find? E'.find?)
     {p : BlockParts md} {isRec : Bool} {env₁ : Env md} {cvTas : List (ConstantVal md)}
@@ -248,8 +301,8 @@ theorem checkDeclCtor_replay {E₀ E₀' : Env md} (hA : OpsEq ops ops' E E')
   refine bind_ok_intro hq ?_
   dsimp only at h ⊢
   by_cases hc : Ix.Kernel.structCtorResidOk T lps nP nF nIdx cbody = true
-  case neg => rw [if_neg hc] at h; exact nomatch h
-  rw [if_pos hc] at h ⊢
+  case neg => rw [ite_eq_right hc] at h; exact nomatch h
+  rw [ite_eq_left hc] at h ⊢
   obtain ⟨⟨fvsP, crest⟩, hcq, h⟩ := exceptBind_ok h
   refine bind_ok_intro hcq ?_
   obtain ⟨⟨tfvs, trest⟩, htq, h⟩ := exceptBind_ok h
@@ -263,22 +316,22 @@ theorem checkDeclCtor_replay {E₀ E₀' : Env md} (hA : OpsEq ops ops' E E')
   dsimp only at h ⊢
   by_cases h2 : (xrest.getAppFn == Expr.const T (lps.map .param) &&
       xrest.getAppArgs.take nP == fvsP && xrest.getAppArgs.length == nP + nIdx) = true
-  case neg => rw [if_neg h2] at h; exact nomatch h
-  rw [if_pos h2] at h ⊢
+  case neg => rw [ite_eq_right h2] at h; exact nomatch h
+  rw [ite_eq_left h2] at h ⊢
   by_cases h3 : (xFvs.all fun x => Expr.constsResolve E₀ x.fvarTypeD) = true
-  case neg => rw [if_neg h3] at h; exact nomatch h
+  case neg => rw [ite_eq_right h3] at h; exact nomatch h
   have h3' : (xFvs.all fun x => Expr.constsResolve E₀' x.fvarTypeD) = true := by
     rw [List.all_eq_true] at h3 ⊢
     exact fun x hx => constsResolve_sim hF₀ (h3 x hx)
-  rw [if_pos h3] at h
-  rw [if_pos h3']
+  rw [ite_eq_left h3] at h
+  rw [ite_eq_left h3']
   by_cases h4 : ((xrest.getAppArgs.drop nP).all fun e => Expr.constsResolve E₀ e) = true
-  case neg => rw [if_neg h4] at h; exact nomatch h
+  case neg => rw [ite_eq_right h4] at h; exact nomatch h
   have h4' : ((xrest.getAppArgs.drop nP).all fun e => Expr.constsResolve E₀' e) = true := by
     rw [List.all_eq_true] at h4 ⊢
     exact fun x hx => constsResolve_sim hF₀ (h4 x hx)
-  rw [if_pos h4] at h
-  rw [if_pos h4', checkStructFieldSortsI_eq hA]
+  rw [ite_eq_left h4] at h
+  rw [ite_eq_left h4', checkStructFieldSortsI_eq hA]
   exact h
 
 theorem checkDeclCtors_replay {E₀ E₀' : Env md} (hA : OpsEq ops ops' E E')
@@ -297,6 +350,68 @@ theorem checkDeclCtors_replay {E₀ E₀' : Env md} (hA : OpsEq ops ops' E E')
     obtain ⟨qs, hqs, h⟩ := exceptBind_ok h
     exact bind_ok_intro
       (checkDeclCtors_replay hA hF hF₀ (fun x hx => hfr x (List.mem_cons_of_mem _ hx)) hqs) h
+
+theorem fieldSortsJ_replay {J : Judgements md} (hM : JudgementsMove J E E')
+    {isProp large : Bool} {s : Level} {nP : Nat} {fvs idxArgs : List (Expr md)} {n : Nat}
+    {sorts : List Level} (h : FieldSortsJ J E isProp large s nP fvs idxArgs n sorts) :
+    FieldSortsJ J E' isProp large s nP fvs idxArgs n sorts := by
+  obtain ⟨hlen, hall⟩ := h
+  refine ⟨hlen, fun i hi => ?_⟩
+  obtain ⟨fv, ty, u, hfv, hu, hinf, hsrt, hnp, hp⟩ := hall i hi
+  exact ⟨fv, ty, u, hfv, hu, hM.infer hinf, hM.sort hsrt, hnp, hp⟩
+
+/-- **One constructor (`DeclCtorRunJ`), replayed**: `E₀` is the resolution environment, `E` the
+checking one, with both `StructDomsJ` and `SharedStructDomsJ` moved along `JudgementsMove`. -/
+theorem declCtorRunJ_replay {J : Judgements md} {E₀ E₀' : Env md}
+    (hF : FindSim E.find? E'.find?) (hF₀ : FindSim E₀.find? E₀'.find?)
+    (hM : JudgementsMove J E E') {T : Key md}
+    {lps : List LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
+    {cvC cvTa cvCa : ConstantVal md} {nF : Nat} {sorts : List Level}
+    (hfr : E.find? cvC.name = none → E'.find? cvC.name = none)
+    (h : DeclCtorRunJ J E₀ E T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts) :
+    DeclCtorRunJ J E₀' E' T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts := by
+  obtain ⟨hccv, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2, hdoms, h3, h4, h5, h6,
+    hsorts⟩ := h
+  refine ⟨constantValCheckJ_replay hF hM hfr hccv, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs,
+    h1, h2, ?_, h3, h4, fun x hx => constsResolve_sim hF₀ (h5 x hx),
+    fun e he => constsResolve_sim hF₀ (h6 e he), fieldSortsJ_replay hM hsorts⟩
+  rcases hdoms with hd | hs
+  · refine .inl fun i hi => ?_
+    obtain ⟨a, b, ha, hb, hdeq⟩ := hd i hi
+    exact ⟨a, b, ha, hb, hM.defeq hdeq⟩
+  · refine .inr fun i hi => ?_
+    obtain ⟨a, b, a', ha, hb, heq, hdeq, hleaves⟩ := hs i hi
+    exact ⟨a, b, a', ha, hb, heq, hM.defeq hdeq, hleaves⟩
+
+theorem declCtorsRunJ_replay {J : Judgements md} {E₀ E₀' : Env md}
+    (hF : FindSim E.find? E'.find?) (hF₀ : FindSim E₀.find? E₀'.find?)
+    (hM : JudgementsMove J E E') {T : Key md}
+    {lps : List LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
+    {cvTa : ConstantVal md} {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
+    (hfr : ∀ c ∈ cs, E.find? c.1.name = none → E'.find? c.1.name = none)
+    (h : DeclCtorsRunJ J E₀ E T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss) :
+    DeclCtorsRunJ J E₀' E' T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss := by
+  obtain ⟨hlen, hlenS, hall⟩ := h
+  refine ⟨hlen, hlenS, fun j c cA hc hcA => ?_⟩
+  obtain ⟨hnF, sorts, hs, hrun⟩ := hall j c cA hc hcA
+  exact ⟨hnF, sorts, hs,
+    declCtorRunJ_replay hF hF₀ hM (hfr c (List.mem_of_getElem? hc)) hrun⟩
+
+/-- **The constructors' stage (`BlockCtorsRunJ`), replayed**: `E₀` is the resolution
+environment, `E` the checking one; freshness at `E` of every constructor name. -/
+theorem blockCtorsRunJ_replay {J : Judgements md} {E₀ E₀' : Env md}
+    (hF : FindSim E.find? E'.find?) (hF₀ : FindSim E₀.find? E₀'.find?)
+    (hM : JudgementsMove J E E') {q : BlockShape md}
+    {l : List (MemberShape md × ConstantVal md)}
+    {ctorsAs : List (List (ConstantVal md × Nat))} {sortsss : List (List (List Level))}
+    (hfr : ∀ mc ∈ l, ∀ c ∈ mc.1.ctors, E.find? c.1.name = none → E'.find? c.1.name = none)
+    (h : BlockCtorsRunJ J E₀ E q l ctorsAs sortsss) :
+    BlockCtorsRunJ J E₀' E' q l ctorsAs sortsss := by
+  obtain ⟨hlen, hlenS, hall⟩ := h
+  refine ⟨hlen, hlenS, fun i mc hmc => ?_⟩
+  obtain ⟨ctorsA, sortss, hcA, hs, hrun⟩ := hall i mc hmc
+  exact ⟨ctorsA, sortss, hcA, hs,
+    declCtorsRunJ_replay hF hF₀ hM (hfr mc (List.mem_of_getElem? hmc)) hrun⟩
 
 /-- **The constructors' stage, replayed**: `E₀` is the resolution environment, `E` the
 checking one; freshness at `E` of every constructor name. -/
@@ -414,7 +529,7 @@ theorem consumeLeanOnce_sim (hm : WrapSim f f') {t a : Expr md}
   · split at h
     · rename_i hc
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
-      rw [if_pos (by simp only [Bool.and_eq_true, beq_iff_eq]; exact ⟨hc.1, hm _ _ hc.2⟩)]
+      rw [ite_eq_left (by simp only [Bool.and_eq_true, beq_iff_eq]; exact ⟨hc.1, hm _ _ hc.2⟩)]
       exact h
     · exact nomatch h
   · exact nomatch h
@@ -449,33 +564,32 @@ theorem leanDomAddr_sim (hm : WrapSim f f') {lps : List LevelParam} {z : Bool} :
     split at h
     · exact h
     · by_cases hw : leanWrapperHead g = true
-      · rw [if_pos hw] at h ⊢
+      · rw [ite_eq_left hw] at h ⊢
         cases hc : consumeLeanOnce f g with
         | none => rw [hc] at h; exact nomatch h
         | some a =>
           rw [hc] at h
           rw [consumeLeanOnce_sim hm hc]
           exact leanDomAddr_sim hm h
-      · rw [if_neg hw] at h; exact nomatch h
+      · rw [ite_eq_right hw] at h; exact nomatch h
     · exact nomatch h
 
 theorem leanDom_sim (hm : WrapSim f f') {lps : List LevelParam} {z : Bool} {g d : Expr md}
     {r : Expr md × Nat} (h : leanDom f lps z g d = .ok r) : leanDom f' lps z g d = .ok r := by
   unfold leanDom at h ⊢
-  split at h
+  split at h <;> simp_all only [↓reduceIte]
   · split at h
     · rename_i hzl
-      rw [if_pos hzl]
+      rw [ite_eq_left hzl]
       exact leanDomAddr_sim hm h
     rename_i hzl
-    rw [if_neg hzl]
+    rw [ite_eq_right hzl]
     split at h
     · rename_i a k ha
       unfold consumeLeanAll at ha ⊢
       rw [consumeLeanAllF_sim hm ha]
       exact h
     · exact nomatch h
-  · exact leanDomAddr_sim hm h
   · exact leanDomAddr_sim hm h
 
 mutual
@@ -592,12 +706,12 @@ theorem storedLetDomAddr_sim (hm : WrapSim f f') {amount c : Nat} {d : Expr md} 
     simp only [Ix.Kernel.storedLetDomAddr] at h ⊢
     split at h
     · rename_i he
-      rw [if_pos he]
+      rw [ite_eq_left he]
     · rename_i he
-      rw [if_neg he]
+      rw [ite_eq_right he]
       split at h
       · rename_i hw
-        rw [if_pos hw]
+        rw [ite_eq_left hw]
         split at h
         · rename_i a ha
           rw [consumeLeanOnce_sim hm ha]
@@ -609,14 +723,13 @@ theorem storedLetDomOk_sim (hm : WrapSim f f') {amount c : Nat} {D d : Expr md}
     (h : Ix.Kernel.storedLetDomOk f amount c D d = true) :
     Ix.Kernel.storedLetDomOk f' amount c D d = true := by
   unfold Ix.Kernel.storedLetDomOk at h ⊢
-  split at h
+  split at h <;> simp_all only [↓reduceIte]
   · split at h
     · rename_i a k ha
       unfold consumeLeanAll at ha ⊢
       rw [consumeLeanAllF_sim hm ha]
       exact h
     · exact nomatch h
-  · exact storedLetDomAddr_sim hm h
   · exact storedLetDomAddr_sim hm h
 
 theorem storedLetDom_sim (hm : WrapSim f f') {amount c : Nat} {D d : Expr md}
@@ -625,10 +738,10 @@ theorem storedLetDom_sim (hm : WrapSim f f') {amount c : Nat} {D d : Expr md}
   unfold Ix.Kernel.storedLetDom at h ⊢
   split at h
   · rename_i hl
-    rw [if_pos hl]
+    rw [ite_eq_left hl]
     exact storedLetDomOk_sim hm h
   · rename_i hl
-    rw [if_neg hl]
+    rw [ite_eq_right hl]
 
 theorem storedLetMinor_sim (hm : WrapSim f f') {p : BlockShape md} {s : Nat} {C : Key md}
     {nIh : Nat} {d : Expr md} (h : Ix.Kernel.storedLetMinor f p s C nIh d = true) :
@@ -710,7 +823,7 @@ theorem checkStoredRec_replay (hm : WrapSim f f') {p : BlockShape md} {rd : Clas
     exact nomatch h
   simp only [hn, ↓reduceIte] at h ⊢
   by_cases hc : (rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
-      (rulesS.zip M.ctors).all (fun (r, c) => r.nfields == c.2)) = true
+      (rulesS.zip M.ctors).all (fun (r, c) => r.ctor == c.1.name && r.nfields == c.2)) = true
   case neg =>
     simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
@@ -731,39 +844,39 @@ theorem checkStoredRec_replay (hm : WrapSim f f') {p : BlockShape md} {rd : Clas
       dsimp only at h ⊢
       split at h
       · rename_i ha
-        rw [if_pos ha]
+        rw [ite_eq_left ha]
         split at h
         · rename_i hb
-          rw [if_pos hb]
+          rw [ite_eq_left hb]
           split at h
           · rename_i hl
-            rw [if_pos hl]
+            rw [ite_eq_left hl]
             split at h
             · rename_i hc
               simp only [Bool.and_eq_true] at hc
-              rw [if_pos (by simp only [Bool.and_eq_true]; exact ⟨hc.1, checkStoredLets_sim hm hc.2⟩)]
+              rw [ite_eq_left (by simp only [Bool.and_eq_true]; exact ⟨hc.1, checkStoredLets_sim hm hc.2⟩)]
               exact h
             · obtain ⟨_, h', -⟩ := exceptBind_ok h
               exact nomatch h'
           · rename_i hl
-            rw [if_neg hl]
+            rw [ite_eq_right hl]
             exact h
         · obtain ⟨_, h', -⟩ := exceptBind_ok h
           exact nomatch h'
       · rename_i ha
-        rw [if_neg ha]
+        rw [ite_eq_right ha]
         split at h
         · rename_i hl
-          rw [if_pos hl]
+          rw [ite_eq_left hl]
           split at h
           · rename_i hc
             simp only [Bool.and_eq_true] at hc
-            rw [if_pos (by simp only [Bool.and_eq_true]; exact ⟨hc.1, checkStoredLets_sim hm hc.2⟩)]
+            rw [ite_eq_left (by simp only [Bool.and_eq_true]; exact ⟨hc.1, checkStoredLets_sim hm hc.2⟩)]
             exact h
           · obtain ⟨_, h', -⟩ := exceptBind_ok h
             exact nomatch h'
         · rename_i hl
-          rw [if_neg hl]
+          rw [ite_eq_right hl]
           exact h
     · exact nomatch h
     · exact nomatch h
@@ -810,6 +923,28 @@ theorem checkStoredRecs_replay_sim (hF : FindSim f f') {p : BlockShape md} {rd :
     (h : Ix.Kernel.checkStoredRecs (m := CheckM md) f p rd block out = .ok out') :
     Ix.Kernel.checkStoredRecs (m := CheckM md) f' p rd block out = .ok out' :=
   checkStoredRecs_replay hF.wrapSim hk h
+
+/-- `StoredRecAccepted` replayed along a wrapper simulation. -/
+theorem storedRecAccepted_replay (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md}
+    {i : Nat} {stored : ConstantVal md × Nat × Nat × List (RecRule md)}
+    {gen x : ConstantVal md × TargetMajor md × List (Expr md)}
+    (h : Ix.Kernel.StoredRecAccepted f p rd i stored gen x) :
+    Ix.Kernel.StoredRecAccepted f' p rd i stored gen x := by
+  obtain ⟨h1, h2, h3, sh, l, hsh, hx, hle, haux⟩ := h
+  exact ⟨h1, h2, h3, sh, l, hsh, hx, leanRecEq_sim hm hle, haux⟩
+
+/-- `StoredRecsRun` replayed along a lookup simulation. -/
+theorem storedRecsRun_replay_sim (hF : FindSim f f') {p : BlockShape md} {rd : ClassRead md}
+    {block : List (ConstantInfo md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (hk : ∀ t ∈ out, ∀ r, Ix.Kernel.kShapeOk f r t.2.1 = true →
+      Ix.Kernel.kShapeOk f' r t.2.1 = true)
+    (h : Ix.Kernel.StoredRecsRun f p rd block out out') :
+    Ix.Kernel.StoredRecsRun f' p rd block out out' := by
+  obtain ⟨cvTs, cs, rs, hsp, hl1, hl2, hall⟩ := h
+  refine ⟨cvTs, cs, rs, hsp, hl1, hl2, fun i s g x hs hg hx => ?_⟩
+  obtain ⟨hacc, hk0⟩ := hall i s g x hs hg hx
+  exact ⟨storedRecAccepted_replay hF.wrapSim hacc, hk g (List.mem_of_getElem? hg) _ hk0⟩
 
 end Lean
 
@@ -929,7 +1064,7 @@ theorem nestedRuleSyn_mono {res res' : Expr md → Bool} (hres : ∀ e, res e = 
   unfold Ix.Kernel.Expr.nestedRuleSyn at h ⊢
   split at h
   · rename_i hle
-    rw [if_pos hle]
+    rw [ite_eq_left hle]
     split at h
     · rename_i pre dom body bm hs
       split at h
@@ -937,7 +1072,7 @@ theorem nestedRuleSyn_mono {res res' : Expr md → Bool} (hres : ∀ e, res e = 
         dsimp only at h ⊢
         split at h
         · rename_i hcond
-          rw [if_pos]
+          rw [ite_eq_left]
           · exact h
           · refine ⟨hcond.1, hcond.2.1, hcond.2.2.1, ?_, hcond.2.2.2.2⟩
             have h4 := hcond.2.2.2.1
@@ -1139,11 +1274,11 @@ theorem checkStructProjTable_replay {Y Y' Z : Env md} (hF : FindSim Y.find? Y'.f
     exact hfrF j (List.mem_range.mp hj) this
   have htab' : (Y'.find? (Ix.Kernel.projTableName T)).isNone = true := by
     rw [hfrT htab]; rfl
-  rw [if_pos (⟨hsz, hall'⟩ : bodies.size = nF ∧ _)]
+  rw [ite_eq_left (⟨hsz, hall'⟩ : bodies.size = nF ∧ _)]
   simp only [pure_bind]
-  rw [if_pos hfn']
+  rw [ite_eq_left hfn']
   try simp only [pure_bind]
-  rw [if_pos htab']
+  rw [ite_eq_left htab']
   rfl
 
 /-- The names `checkBlockTables` tests for absence, at each structure-like member: its
@@ -1185,12 +1320,12 @@ theorem checkBlockTables_replay_append {Y Y' : Env md} (hF : FindSim Y.find? Y'.
       · rename_i cA sorts
         dsimp only
         by_cases hn : (ms.nIdx == 0) = true
-        · rw [if_pos hn] at hW ⊢
+        · rw [ite_eq_left hn] at hW ⊢
           obtain ⟨hT, hFn⟩ := hfr _ List.mem_cons_self cA rfl (beq_iff_eq.mp hn)
           obtain ⟨c, rfl, h'⟩ := checkStructProjTable_replay (FindSim.append hF added)
             (fresh_append hT added) (fun j hj => fresh_append (hFn j hj) added) hW
           exact ⟨c :: added, rfl, h'⟩
-        · rw [if_neg hn] at hW ⊢
+        · rw [ite_eq_right hn] at hW ⊢
           exact ⟨added, (Except.ok.inj hW).symm, rfl⟩
       · rename_i hne
         split

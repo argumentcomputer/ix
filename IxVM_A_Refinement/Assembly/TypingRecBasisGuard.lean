@@ -180,8 +180,8 @@ theorem native_rec_basis_guard
 /-- **The scan returns the head of the major premise's domain**: on the record's type
 represented under the prefix keying, `rec_to_parent_addr` returns a represented address whose
 key heads the domain of the binder it reached. -/
-theorem recScanned_of_route {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
-    {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} E t lim env)
+theorem recScanned_of_route_core {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
+    {env : Ix.Kernel.Env .anon} (hc : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     {calls cs₁ : List (Call F)}
     (hgood : Core.Good ⟨E, env, t, lim⟩ calls)
     {ty parent : SourceValue F} {p m mi i : F}
@@ -195,7 +195,6 @@ theorem recScanned_of_route {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Opti
       Core.piDomAt (ZMod.val (p + m + mi + i)) T = some dom ∧
       dom.getAppFn = .const (keyOf t (Core.ixAddr a)) us := by
   let c : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
-  have hc : Core.ScopedCoreFacts c := hinv.scopedCoreFacts
   have hspec := Decl.scopedCalleesSpec c hc .rec_to_parent_addr _ _ _ _ _ ev₁
   obtain ⟨a, dom, us, ha, hpi, hhead⟩ := hspec ty p m mi i rfl
     (Core.CoreGood.ofRaw (hgood.sub hs₁) (fun _ _ => trivial)) T hT
@@ -206,6 +205,22 @@ theorem recScanned_of_route {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Opti
   have hhead' := hhead
   rw [hkey] at hhead'
   exact ⟨a, dom, us, ha, hpi, hhead'⟩
+
+theorem recScanned_of_route {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
+    {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} E t lim env)
+    {calls cs₁ : List (Call F)}
+    (hgood : Core.Good ⟨E, env, t, lim⟩ calls)
+    {ty parent : SourceValue F} {p m mi i : F}
+    {h₁ h₂ : Heap F} {T : Core.KExpr}
+    (hT : Core.TmC (Core.Ctx.stored ⟨E, env, t, lim⟩).κ h₁ T ty)
+    (ev₁ : ObsFn Core.W "KernelCheck::rec_to_parent_addr"
+      [ty, .field p, .field m, .field mi, .field i] h₁ parent h₂ cs₁)
+    (hs₁ : ∀ x ∈ cs₁, x ∈ calls) :
+    ∃ (a : Bytes.Address) (dom : Core.KExpr) (us : List Core.KLevel),
+      Bytes.RepAddressRef Core.addrTy h₂ a parent ∧
+      Core.piDomAt (ZMod.val (p + m + mi + i)) T = some dom ∧
+      dom.getAppFn = .const (keyOf t (Core.ixAddr a)) us :=
+  recScanned_of_route_core hinv.scopedCoreFacts hgood hT ev₁ hs₁
 
 /-- **The guard at a recursor record, from the walk's check of the record.** At every
 environment the skeleton hands the step, the address the member check scanned heads the
@@ -285,7 +300,7 @@ theorem recGuard_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
       rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat := by
     rw [← Nat.cast_add, ← Nat.cast_add, ← Nat.cast_add]
     exact ZMod.val_natCast_of_lt (by unfold Aiur.Library.U32.Goldilocks.modulus; omega)
-  obtain ⟨a, dom, us, ha, hpi, hhead⟩ := recScanned_of_route hstep.inv hgood
+  obtain ⟨a, dom, us, ha, hpi, hhead⟩ := recScanned_of_route_core hstep.scopedCoreFacts hgood
     (htmS.mono hextM) evScan (fun x hx => hsub_chk x (hsubM x (hsScan x hx)))
   exact ⟨a, parent, ap, r_chk, guardHeap, h'_chk, guardCalls,
     ⟨tyP, E', htyP, hann, majorKey_of_piDomAt (by rw [← hsum]; exact hpi) hhead⟩,

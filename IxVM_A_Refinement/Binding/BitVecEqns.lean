@@ -4,7 +4,7 @@ import IxVM_A_Refinement.Binding.StrEqns
 
 Derives `BitVec.toNat` and `BitVec.ult` reductions from the validated equations (`bitVecToNatEqns`,
 `bitVecUltEqns`) and `Red.natOp` (with the `w ≤ 2^24` cap on `Nat.pow`), then assembles the
-complete `Core.PrimEqnEnv` (`Int`, `String`/`Char`, `BitVec`) at group 76 of the binding fold. -/
+complete `Core.PrimEqnEnv` (`Int`, `String`/`Char`, `BitVec`) at group 79 of the binding fold. -/
 
 namespace IxVM.Refinement.Binding
 
@@ -19,7 +19,7 @@ variable {env : Ix.Kernel.Env .anon}
 /-- Typing kit for the `BitVec` roles (`BitVec`, `BitVec.ofNat`, `BitVec.toNat`, `BitVec.ult`). -/
 structure BitVecKit (env : Ix.Kernel.Env .anon) (wBV : KExpr) where
   bk : BaseKit env
-  hs : Shapes (· < 77) env
+  hs : Shapes (· < 80) env
   bvAt : ClosedAt env (.const (.role .bitVec) []) (.forallE BaseKit.natT (.sort (.succ .zero)) { pw := .never })
   bvW : bvAt.witness = wBV
   wBV_cl : TermClosed wBV
@@ -56,7 +56,7 @@ structure BitVecKit (env : Ix.Kernel.Env .anon) (wBV : KExpr) where
         { pw := .never }).abstract1 0)
       { pw := .never }).hasFvar = false
 
-theorem bitVecKit_exists (bk : BaseKit env) (hs : Shapes (· < 77) env) :
+theorem bitVecKit_exists (bk : BaseKit env) (hs : Shapes (· < 80) env) :
     ∃ wBV, Nonempty (BitVecKit env wBV) := by
   have hsc := bk.storeClosed
   have bvAt : ClosedAt env (.const (.role .bitVec) [])
@@ -455,11 +455,11 @@ end BitVecKit
 
 end BitVecKitSec
 
-/-! ## Assembling `Core.PrimEqnEnv` from `BaseKit`, `strLitSupported`, and `Shapes (· < 77)` -/
+/-! ## Assembling `Core.PrimEqnEnv` from `BaseKit`, `strLitSupported`, and `Shapes (· < 80)` -/
 
 theorem primEqnEnv_of_shapes {env : Ix.Kernel.Env .anon}
     (bk : BaseKit env) (hsup : Ix.Kernel.strLitSupported env = true)
-    (hs : Shapes (· < 77) env) : Core.PrimEqnEnv env := by
+    (hs : Shapes (· < 80) env) : Core.PrimEqnEnv env := by
   have hInt := intPrimEqns_of_shapes bk hs
   have hStr := strPrimEqns_of_shapes bk hsup hs
   obtain ⟨wBV, ⟨bvk⟩⟩ := bitVecKit_exists bk hs
@@ -526,13 +526,13 @@ universe u
 open IxVM.Consistency
 open Ix.Kernel.Semantics (NativeFam)
 
-/-- **Certified `PrimEqnEnv` at group 76 of the binding fold**, combining `Int`, `String`/`Char`,
-and `BitVec` equations from the invariant below group 76 and the validated equation shapes below
-group 77. -/
+/-- **Certified `PrimEqnEnv` at group 79 of the binding fold**, combining `Int`, `String`/`Char`,
+and `BitVec` equations from the invariant below group 79 and the validated equation shapes below
+group 80. -/
 theorem primEqnEnv_of_bndOver {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (hall : AllBound t) (hb : BndOver.{u} L t (· < 76) R env)
-    (hshapes : Shapes (· < 77) env) : Core.PrimEqnEnv env :=
+    (hall : AllBound t) (hb : BndOver.{u} L t (· < 79) R env)
+    (hshapes : Shapes (· < 80) env) : Core.PrimEqnEnv env :=
   primEqnEnv_of_shapes (baseKit_of_bndOver hall hb) (strLitSupported_of_bndOver hall hb) hshapes
 
 end FoldTailPrim

@@ -170,37 +170,56 @@ private theorem recordOf_up' {R R' : Ixon.Env}
 set_option maxHeartbeats 3200000 in
 /-- **What a binding run's validation of a standard axiom gives the fold**, at every binding
 run (module docstring). -/
-theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
-    (calls : List (Call F)) : AxiomInstall.AxiomValidationFacts.{u} L calls := by
-  intro t ρ Rs hrun hss hall ht g r a R R₁ R' env₁ h6 h77 hgrp hstd ha hadm hrd hb hadds
+/-- Direct uniform standard-axiom validation from `ScopedCoreFacts` and role-dependency storage
+(zero `Decl.PrefixInv`, zero `BndOver`). -/
+set_option maxHeartbeats 3200000 in
+theorem axiomValidation_uniform {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {E₀ R' Ec : Ixon.Env} {env₁ : Ix.Kernel.Env .anon}
+    {g : Nat} {r : Role} {a : _root_.Address}
+    (ht : t.check = .ok ())
+    (hbound : IxVM.Consistency.Bounded calls)
+    (hS : LoadedReads.RunStore calls E₀)
+    (hH : LoadedReads.HashedRecordsStored calls E₀)
+    (hval : RoleVal.ValidateRoleIn calls bAddr t g r)
+    (hgrp : IxVM.Consistency.roleGroup g = [r])
+    (hstd : r ∈ IxVM.Consistency.standardAxioms)
+    (ha : t.addressOf? r = some a)
+    (hkept : (IxVM.Consistency.recordOf R' a).isSome = true)
+    (hloaded : ∀ x lc, R'.consts.get? x = some lc → E₀.consts.get? x = some lc)
+    (hblobs : ∀ x b, E₀.blobs.get? x = some b → R'.blobs.get? x = some b)
+    (hEc : Typing.RecordsFor R' Ec)
+    (hst : Typing.StepStore calls t E₀ Ec)
+    (hcore : ScopedCoreFacts (Ctx.stored ⟨Ec, env₁, t, some (valLimit g)⟩))
+    (hneeds : ∀ r' ∈ stdNeeds r, ∀ x, t.addressOf? r' = some x →
+      ∃ ci, env₁.find? (Ix.Kernel.Key.role r') = some ci) :
+    (∃ c ax, IxVM.Consistency.recordOf R' a = some c ∧ c.info = .axio ax) ∧
+    (env₁.find? (.role r) = none →
+      ∃ (lps : List Ix.Kernel.LevelParam) (tyD ty : KExpr),
+        Ix.Kernel.Semantics.ConstantValRunJ Ix.Kernel.Model.rulesJ env₁ ⟨.role r, lps, tyD⟩ ty ∧
+        Ix.Kernel.ConstantVal.matchesPin ⟨.role r, lps, ty⟩ (AxiomInstall.stdAxiomPin r) = true ∧
+        tyD.RefsIn Decl.NonAuxKey ∧
+        IxVM.Consistency.Annotates ty tyD ∧
+        IxVM.Consistency.Reads t R' a (.axiomInfo ⟨.role r, lps, tyD⟩) ∧
+        a.hash.size = 32 ∧
+        ∀ E, Typing.RecordsFor R' E →
+          Decl.ReloadsAs E t (AxiomInstall.axInstalled env₁ r lps ty)
+            (.axiomInfo ⟨.role r, lps, ty⟩)) := by
   have htwf : t.wf = true := wf_of_check ht
   have hrg : r ∈ IxVM.Consistency.roleGroup g := by rw [hgrp]; exact List.mem_singleton.mpr rfl
-  have hgr : Ix.SpecDigest.groupOf r = g := OpInstall.groupOf_of_mem_roleGroup hrg
   have hkeya : keyOf t a = Ix.Kernel.Key.role r := keyOf_of_addressOf htwf ha
   obtain ⟨hres, hinert, hnS, hTS⟩ := std_misc r hstd
   obtain ⟨n₀, hn₀⟩ := Option.isSome_iff_exists.mp hnS
   obtain ⟨T₀, hT⟩ := Option.isSome_iff_exists.mp hTS
-  -- the run's validation of the axiom
-  obtain ⟨bAddr, tb, -, -, hρ⟩ := hrun.observed
-  have hval : RoleValidationIn calls bAddr t g r := by
-    have e : ρ.validated = (observedRun calls bAddr t ρ.E₀ ρ.rank).validated :=
-      congrArg BRun.validated hρ
-    have h1 := hadm.validated r hrg
-    rw [e] at h1
-    exact h1
-  -- the record: a safe axiom record of the run's store, held by `R'`
   obtain ⟨a', raw0, c, ax, had', hsz, hh, hblk, hde, hdeE, hinfo, hsafe⟩ :=
-    RoleVal.ValidateRoleIn.axiom_record (show RoleVal.ValidateRoleIn calls bAddr t g r from hval)
-      ((RoleVal.specKind_three_iff r).mpr hstd)
+    RoleVal.ValidateRoleIn.axiom_record hval ((RoleVal.specKind_three_iff r).mpr hstd)
   have ea : a = a' := Option.some.inj (ha.symm.trans had')
   subst ea
-  have hcE : IxVM.Consistency.recordOf ρ.E₀ a = some c := by
+  have hcE : IxVM.Consistency.recordOf E₀ a = some c := by
     rw [← hblk]
-    exact Claim.recordOf_hashed hrun.runStore hrun.hashedStored hh hsz hde hdeE
+    exact Claim.recordOf_hashed hS hH hh hsz hde hdeE
   have hcR' : IxVM.Consistency.recordOf R' a = some c := by
-    obtain ⟨c₁, hc₁⟩ := Option.isSome_iff_exists.mp
-      (hadm.kept r hrg (Or.inl (Or.inr hstd)) a ha)
-    have h1 := recordOf_up' hadm.loaded a c₁ hc₁
+    obtain ⟨c₁, hc₁⟩ := Option.isSome_iff_exists.mp hkept
+    have h1 := recordOf_up' hloaded a c₁ hc₁
     rw [hcE] at h1
     rw [hc₁, Option.some.inj h1]
   refine ⟨⟨c, ax, hcR', hinfo⟩, fun hfresh => ?_⟩
@@ -208,11 +227,8 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
     unfold IxVM.Consistency.InLogic
     rw [hinfo]
     exact hsafe
-  -- a record store for `R'` the run's calls are good for
-  obtain ⟨Ec, hEc, hst⟩ := hss R' hadm.loaded hadm.loadedBlobs hadm.committed hadm.zeroFree
   have hcEc : IxVM.Consistency.recordOf Ec a = some c :=
     (Typing.recordOf_eq_recordAt_of_decoded hEc.1 a).trans (hEc.2.1 a c hcR')
-  -- the observed call
   obtain ⟨h, h', x_rc, x_tbl, res, cs, hrc, htbl, ev, hsubV⟩ := hval
   have htblR : TableRep t h x_tbl := htbl.toTableRep
   cases Obs.«KernelRoles::validate_role».obs ev with
@@ -224,21 +240,20 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
     have ea : a = a'' := Option.some.inj (ha.symm.trans had)
     subst ea
     obtain ⟨b, hbr, hba⟩ := ha_m2
-    -- the load, read over `R'`
-    have hbound45 : IxVM.Consistency.Bounded cs45 := RomBound.bounded_mono hrun.bounded hsub45
-    obtain ⟨-, bytes, E_ld, hhash, hblake, hloaded, hL1⟩ :=
+    have hbound45 : IxVM.Consistency.Bounded cs45 := RomBound.bounded_mono hbound hsub45
+    obtain ⟨-, bytes, E_ld, hhash, hblake, hloadedLd, hL1⟩ :=
       Ingress.get_ci_loadedRecords_spec hbound45 hbr ev47
-    have hrecA : Ix.Cert.recordAt ρ.E₀ (ixAddr b) = some c := by
-      rw [← hrun.runStore.recordOf_eq_recordAt, hba]
+    have hrecA : Ix.Cert.recordAt E₀ (ixAddr b) = some c := by
+      rw [← hS.recordOf_eq_recordAt, hba]
       exact hcE
     obtain ⟨-, -, v, hld, hraw⟩ :=
-      LoadedReads.loadedRecords_record hrun.runStore hsub45 hhash hblake hL1 hrecA
+      LoadedReads.loadedRecords_record hS hsub45 hhash hblake hL1 hrecA
     have hvv31 : v = v31 := Except.ok.inj (hld.symm.trans ld41)
     unfold Ingress.RawCIRep at hraw
     rw [hinfo] at hraw
     obtain ⟨blobs, hbt, hrawV⟩ := hraw
     have hblobR : ∀ x bs, (x, bs) ∈ blobs → R'.blobs.get? x = some bs := fun x bs hm =>
-      hrd.blobs x bs (hrun.runStore.blob_of_table hloaded hsub45 hbt x bs hm)
+      hblobs x bs (hS.blob_of_table hloadedLd hsub45 hbt x bs hm)
     obtain ⟨ty₀, hty, hreads, -⟩ :=
       LoadedReads.axio_reading ht (store := IxVM.Consistency.recordOf R')
         (blob := fun x => R'.blobs.get? x) hcR' hinfo hlogic (by
@@ -246,7 +261,6 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
           rw [e]; exact hinert)
         hblobR hrawV
     obtain ⟨hnl, tyPtr, hvV, rawT⟩ := hrawV
-    -- the axiom's checks
     match Obs.«KernelRoles::validate_standard_axiom».obs ev290 with
     | .run (m60 := b60) (m97 := b97) (cs107 := cs_es) (m128 := b128) (m164 := b164)
         (hv15 := hci) (ev72 := e72) (hm136 := hm) (ev109 := e109) (ev174 := e174)
@@ -261,7 +275,6 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
         hsub288 _ (by rw [hca]; simp)
       have hsubES : ∀ cl ∈ cs_es, cl ∈ calls := fun cl hm' =>
         hsub288 cl (by rw [hca]; simp [hm'])
-      -- heaps
       have ext32 : Heap.Extends m32 m111 :=
         ev80.heap_extends.trans (ev100.heap_extends.trans ev124.heap_extends)
       have ext60 : Heap.Extends m32 b60 := ext32.trans e72.heap_extends
@@ -271,11 +284,9 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
       have ext97 : Heap.Extends m32 b97 := ext128.trans e109.heap_extends
       have ext164 : Heap.Extends m32 b164 := ext97.trans e174.heap_extends
       have hhm32 : Heap.Extends h m32 := ext_ba.trans ev47.heap_extends
-      -- the type is well scoped
       obtain ⟨-, hlbb, hdef⟩ :=
-        Assembly.validate_expr_well_scoped_spec hrun.bounded hnl rawT ext32 hty e72 hsubW
-      -- the canonical type, loaded exactly
-      have hgE : Good ⟨Ec, env₁, t, none⟩ (cs45) := (hst.good env₁ none).sub hsub45
+        Assembly.validate_expr_well_scoped_spec hbound hnl rawT ext32 hty e72 hsubW
+      have hgE : Good ⟨Ec, env₁, t, none⟩ cs45 := (hst.good env₁ none).sub hsub45
       have htyEc : (IxVM.Consistency.exprReader t (fun x => Ec.blobs.get? x) c id
           (fun _ => none)).read ax.typ = .ok ty₀ :=
         ReaderReads.exprReader_mono (fun x b' h₁ => hEc.2.2.1 x b' h₁) hty
@@ -287,7 +298,6 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
       injection hvvl with hvh hvvl2
       injection hvvl2 with hptr hvt
       rw [hptr] at rtyV htm
-      -- the pin
       have htbl97 : TableRep t b97 x_tbl := htblR.mono (hhm32.trans ext97)
       have hpinE : ty'.erasePw = T₀.erasePw :=
         typePinned_erasePw htwf hT htbl97 (htm.mono ext97) e174 e153
@@ -305,7 +315,6 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
           ⟨.role r, List.range ax.lvls.toNat, ty'⟩ (AxiomInstall.stdAxiomPin r) = true := by
         rw [hnn]
         exact stdAxiom_matchesPin hstd hT hn₀ hpinE
-      -- the cells of the loaded type are stored
       obtain ⟨v12, m15, cs23, ev25, heq48, -, -, -⟩ :=
         Obs.«KernelRoles::assert_type_pinned».obs e153
       subst heq48
@@ -321,14 +330,11 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
         obtain ⟨r'', hr'', he⟩ := List.any_eq_true.mp hn
         have he' : r' = r'' := Ix.Kernel.Key.role.inj (of_decide_eq_true he)
         subst he'
-        obtain ⟨ci, hci⟩ := stdNeed_stored hb hstd hgr hr'' hr'
+        obtain ⟨ci, hci⟩ := hneeds r'' hr'' _ hr'
         rw [keyOf_of_addressOf htwf hr']
         exact ⟨ci, hci⟩
-      -- the declaration checked at the closure's environment
-      have hinv : Decl.PrefixInv.{u} Ec t (some (valLimit g)) env₁ :=
-        hb.inv (OpInstall.recordsFor_down hadds hEc) (carried_valLimit g) (limWithin_below t g)
       let cx : ScopedCtx := Ctx.stored ⟨Ec, env₁, t, some (valLimit g)⟩
-      obtain ⟨hef, hlf⟩ := hinv.scopedCoreFacts
+      obtain ⟨hef, hlf⟩ := hcore
       have htmC : TmC cx.κ b128 ty' tyPtr :=
         (Typing.TmCExact.rekey (htm.mono ext128)
           (fun x hin => by
@@ -361,14 +367,12 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
       have hcv : Ix.Kernel.Semantics.ConstantValRunJ Ix.Kernel.Model.rulesJ env₁
           ⟨.role r, List.range ax.lvls.toNat, ty₀⟩ ty' :=
         ⟨by show (env₁.find? (Ix.Kernel.Key.role r)).isNone = true; rw [hfresh]; rfl, hres,
-          hnoprj, Decl.levelParam_nodup_of_nodup List.nodup_range, hlbb, hnfv₀, Decl.annot_of_annotates hann hnfv₀ hlbb 0, hdef',
+          hnoprj, Decl.levelParam_nodup_of_nodup List.nodup_range, hlbb, hnfv₀,
+          Decl.annot_of_annotates hann hnfv₀ hlbb 0, hdef',
           Decl.infer_constsResolve hinf hef.store hnfv', stype, uu, hinf, hred⟩
-      -- the reload
       have hnt : ∀ T : Ix.Kernel.Key .anon,
           (Ix.Kernel.Key.role r : KKey) ≠ Ix.Kernel.projTableName T := by
-        intro T
-        rw [← hkeya]
-        exact Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t a)
+        intro T; rw [← hkeya]; exact Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t a)
       have hext : Ix.Kernel.EnvExt env₁
           (AxiomInstall.axInstalled env₁ r (List.range ax.lvls.toNat) ty') :=
         Ix.Kernel.EnvExt.cons hfresh (fun _ => hnt _)
@@ -409,9 +413,8 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
           (cx := IxVM.Consistency.readCtx t (fun x => R'.blobs.get? x))
           (fun ref k hk => Ix.Cert.ReaderUnits.bindingsOf_keyed _ t ref k hk)
           (fun i m k hs _ => by cases hs) hty
-      refine ⟨List.range ax.lvls.toNat, ty₀, ty', hcv, hpin,
-        hrefs, hann, ?_,
-        Typing.address_size_of_record hrun.runStore hcE, hreload⟩
+      refine ⟨List.range ax.lvls.toNat, ty₀, ty', hcv, hpin, hrefs, hann, ?_,
+        Typing.address_size_of_record hS hcE, hreload⟩
       have hr := hreads
       have ek : IxVM.Consistency.keyOf t a = Ix.Kernel.Key.role r := hkeya
       rw [ek] at hr
@@ -428,6 +431,7 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [(RoleVal.specKind_three_iff r).mpr hstd] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+  | n6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _
   | n4 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [(RoleVal.specKind_three_iff r).mpr hstd] at hsk_f
@@ -436,6 +440,25 @@ theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
     obtain ⟨hsk_f, -⟩ := RoleVal.role_spec_kind_spec ev124
     rw [(RoleVal.specKind_three_iff r).mpr hstd] at hsk_f
     exact absurd (Value.field.inj hsk_f) (by decide)
+
+theorem axiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
+    (calls : List (Call F)) : AxiomInstall.AxiomValidationFacts.{u} L calls := by
+  intro t ρ Rs hrun hss hall ht g r a R R₁ R' env₁ h6 h77 hgrp hstd ha hadm hrd hb hadds
+  have hrg : r ∈ IxVM.Consistency.roleGroup g := by rw [hgrp]; exact List.mem_singleton.mpr rfl
+  have hgr : Ix.SpecDigest.groupOf r = g := OpInstall.groupOf_of_mem_roleGroup hrg
+  obtain ⟨bAddr, tb, -, -, hρ⟩ := hrun.observed
+  have hval : RoleVal.ValidateRoleIn calls bAddr t g r := by
+    have e : ρ.validated = (observedRun calls bAddr t ρ.E₀ ρ.rank).validated :=
+      congrArg BRun.validated hρ
+    have h1 := hadm.validated r hrg
+    rw [e] at h1
+    exact h1
+  obtain ⟨Ec, hEc, hst⟩ := hss R' hadm.loaded hadm.loadedBlobs hadm.committed hadm.zeroFree
+  have hinv : Decl.PrefixInv.{u} Ec t (some (valLimit g)) env₁ :=
+    hb.inv (OpInstall.recordsFor_down hadds hEc) (carried_valLimit g) (limWithin_below t g)
+  exact axiomValidation_uniform ht hrun.bounded hrun.runStore hrun.hashedStored hval hgrp hstd ha
+    (hadm.kept r hrg (Or.inl (Or.inr hstd)) a ha) hadm.loaded hrd.blobs hEc hst
+    hinv.scopedCoreFacts (fun r' hr' _ hx => stdNeed_stored hb hstd hgr hr' hx)
 
 /-- **The residual's hypothesis `standardAxiomRoleUnit`, with no premise.** -/
 theorem standardAxiomRoleUnit_closed :

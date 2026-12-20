@@ -3,7 +3,7 @@ import IxVM_A_Refinement.FamilyGraph.ProducersAcyclic
 
 /-! # Ranking the new records of a group with a family-check payload
 
-Discharges `GroupRanked` at every group `6 ≤ g < 77` (`payloadRanked_of_run`), assigning a
+Discharges `GroupRanked` at every group `6 ≤ g < 80` (`payloadRanked_of_run`), assigning a
 lexicographic 4-tuple potential `Pot := Nat × Nat × Nat × Nat` to every new record of group `g`
 and converting `PotLt` to a `Nat` rank via `potRank` (count of `E₀.consts.keys` with strictly
 smaller potential):
@@ -126,7 +126,7 @@ theorem new_proj_no_usedRef (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 77)
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 80)
     {a : _root_.Address} {c : Ixon.Constant}
     (hnew : New (groupStore t E₀ (runPayload calls bAddr t) g)
       (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) a)
@@ -164,7 +164,7 @@ theorem new_proj_no_usedRef (hC : CollisionFreeRun calls E₀)
         | stored hst => rw [hnew.2] at hst; cases hst
         | walked hgr => exact Or.inl (hfromWalk hgr)
         | famRec _ _ hex =>
-          have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+          have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
           obtain ⟨c', rs, hc', -, hrs, -, -, -⟩ :=
             familyCall_isTwinShape hC.runStore hC.hashedStored hvl (FamilyCallExact.toCall hex)
           have ec : c' = c₀ := Option.some.inj (hc'.symm.trans hc)
@@ -208,7 +208,7 @@ theorem new_modeledBlock_groupReach (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 77)
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 80)
     {B rb : _root_.Address} {cs : List (Call F)}
     (hnew : New (groupStore t E₀ (runPayload calls bAddr t) g)
       (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) B)
@@ -216,7 +216,7 @@ theorem new_modeledBlock_groupReach (hC : CollisionFreeRun calls E₀)
     (hfc : FamilyCallAtLim calls bAddr t B rb (some (valLimit g)) cs) :
     GroupReach t E₀ g B := by
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
-  have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+  have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
   obtain ⟨recs, hw⟩ := hws g
   obtain ⟨cb, ms, hcb, hms, hpos, hallIndc⟩ :=
     familyCall_block_indc_nonempty hC.runStore hC.hashedStored hfc
@@ -268,14 +268,14 @@ theorem new_modeledBlock_groupReach (hC : CollisionFreeRun calls E₀)
 `memberAddr B 0 ms[0]`. -/
 theorem new_famRec_pathPos_block (hC : CollisionFreeRun calls E₀)
     (hbd : IxVM.Consistency.Bounded calls) (hb : BasisRowsLoaded E₀)
-    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 77)
+    {g : Nat} (hg6 : 6 ≤ g) (hg77 : g < 80)
     (hcl' : UsedClosed (groupStore t E₀ (runPayload calls bAddr t) (g + 1)))
     {B rb : _root_.Address} {cs : List (Call F)}
     (hnewB : New (groupStore t E₀ (runPayload calls bAddr t) g)
       (groupStore t E₀ (runPayload calls bAddr t) (g + 1)) B)
     (hfc : FamilyCallAtLim calls bAddr t B rb (some (valLimit g)) cs) :
     PathPos E₀ rb B := by
-  have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+  have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
   obtain ⟨cb, ms, hpos, hcbE, hms, -, hused⟩ :=
     familyCall_uses_block hC hbd hvl hfc
   obtain ⟨cb', hcb'⟩ := Option.isSome_iff_exists.mp hnewB.1
@@ -630,7 +630,7 @@ private theorem LocBoundG.lt_block {v : Pot} {r p w : Nat} (h : LocBoundG v r p)
   · exact Or.inl h1
   · exact Or.inr ⟨h1, Or.inl (by dsimp only; omega)⟩
 
-/-- **Main ranking theorem**: discharges `GroupRanked` at every group `6 ≤ g < 77`. -/
+/-- **Main ranking theorem**: discharges `GroupRanked` at every group `6 ≤ g < 80`. -/
 theorem payloadRanked_of_run (hC : CollisionFreeRun calls E₀)
     (hbd : IxVM.Consistency.Bounded calls) (hb : BasisRowsLoaded E₀)
     (hbr : BasisRolesStored t) (hax : AxiomRolesDeclared t E₀)
@@ -638,12 +638,12 @@ theorem payloadRanked_of_run (hC : CollisionFreeRun calls E₀)
     (hroots : RootsSafe t E₀) (hstep : RunStepStores calls t E₀)
     (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
     (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs) :
-    ∀ g, 6 ≤ g → g < 77 →
+    ∀ g, 6 ≤ g → g < 80 →
       ∃ rank, GroupRanked t E₀ (runPayload calls bAddr t) g (runFamOf calls bAddr t E₀ g)
         (runAdv calls bAddr t g) (runCont calls bAddr t g) rank := by
   have hP := payloadFacts_of_run hC hbd hb hbr hax hpin hcheck hroots hstep hvalAll hws
   intro g hg6 hg77
-  have hvl : valLimit g < 77 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
+  have hvl : valLimit g < 80 := Nat.lt_of_le_of_lt (valLimit_le g) hg77
   obtain ⟨recs, hw⟩ := hws g
   have hcl_g := groupStore_usedClosed_all hC hb hbr hax hP hws g hg6
   have hcl' := groupStore_usedClosed_all hC hb hbr hax hP hws (g + 1) (Nat.le_succ_of_le hg6)

@@ -1,6 +1,6 @@
 # Array benchmark closures with unfolding equations
 
-Anonymous Ixon v4 closures of the `entry` functions of two array benchmarks, with their
+Named Ixon v5 closures of the `entry` functions of two array benchmarks, with their
 unfolding equations:
 
 - [`benchmarks/fixtures/array-qsort/ArrayQsort.lean`](../../../benchmarks/fixtures/array-qsort/ArrayQsort.lean)
@@ -13,11 +13,14 @@ unfolding equations:
   of `tests-exe`; `Blake3Bench.sched0 : Array Nat` is an `Array` root whose closure accepts no
   array primitive.
 
+The table below includes the [version 5 binding](../README.md#role-bound-closures).
+The producer details describe the original declaration records.
+
 | File | SHA-256 |
 | --- | --- |
-| `array-qsort.ixe` | `d0921da6f2a816cad41af0307d043386bcafa25815cdefecc4d64af6f2766b0c` |
+| `array-qsort.ixe` | `8d400d0ddccccb539fca3feb2044c61462f46e184a214da1b48c3217315a7fbc` |
 | `array-qsort.equations.json` | `ac817d8fcfb7a8127d265792fc72cc24aca8c8d9b8230674a1634be427dd8430` |
-| `blake3.ixe` | `fe45ab2b2475b0b68b9290b838466e215c34eea2c8123a56bcc0b95643858037` |
+| `blake3.ixe` | `f7ca465b29e510fc1af39a89ea7b742c29c8dac5d1611deb8309ccba545d5710` |
 | `blake3.equations.json` | `c56809c270e989eb59789e19215ff9643997c7bcdeb0cb92a4ead6526dd262ae` |
 
 Producer (both): `ix compile --no-build --consts entry --equations --word-equations

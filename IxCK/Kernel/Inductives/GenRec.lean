@@ -357,6 +357,29 @@ def classMajors (ops : CheckerOps md m) (fe : (FEnv md)) (p : (BlockShape md))
     let Ms ← classMajors ops fe p ctorsAs pfvs keys
     pure (M :: Ms)
 
+/-- Parameterized `classMajors` using `eqLvl`. -/
+def classMajorsAt (eqLvl : Level → Level → m Bool) (ops : CheckerOps md m) (fe : (FEnv md))
+    (p : (BlockShape md)) (ctorsAs : List (List ((ConstantVal md) × Nat))) (pfvs : List (Expr md)) :
+    List (ClassKey md) → m (List (TargetMajor md))
+  | [] => pure []
+  | key :: keys => do
+    let M ← targetMajorOfAt eqLvl fe p ctorsAs pfvs pfvs
+      (Expr.mkAppN (.const key.ind key.lvls) key.ds)
+    targetMajorPins ops fe.env p.nP M
+    let Ms ← classMajorsAt eqLvl ops fe p ctorsAs pfvs keys
+    pure (M :: Ms)
+
+theorem classMajors_eq_at (ops : CheckerOps md m) (fe : FEnv md) (p : BlockShape md)
+    (ctorsAs : List (List (ConstantVal md × Nat))) (pfvs : List (Expr md)) :
+    ∀ keys : List (ClassKey md),
+      classMajors ops fe p ctorsAs pfvs keys =
+        classMajorsAt defaultEqLvl ops fe p ctorsAs pfvs keys
+  | [] => rfl
+  | key :: keys => by
+    simp only [classMajors, classMajorsAt, targetMajorOf_eq_at]
+    congr 1; funext M; congr 1; funext _
+    rw [classMajors_eq_at ops fe p ctorsAs pfvs keys]
+
 /-- Every class with its entries of the table `tbl` (`targetMajorNfs`). -/
 def classesNfs (ops : CheckerOps md m) (env : (Env md)) (p : (BlockShape md)) (formerTys : List (Expr md))
     (tbl : List (NestCtorNf md)) : List (TargetMajor md) → m (List (TargetMajor md))
@@ -592,6 +615,28 @@ def checkBlockClasses (ops : CheckerOps md m) (fe₁ : (FEnv md)) (env₁ : (Env
     throw (.invalid "generated recursor: the recursor family does not have exactly one class \
       per member (official: invalid recursor)")
   pure (rd, Ms)
+
+/-- Parameterized `checkBlockClasses` using `eqLvl`. -/
+def checkBlockClassesAt (eqLvl : Level → Level → m Bool) (ops : CheckerOps md m) (fe₁ : (FEnv md))
+    (env₁ : (Env md)) (p : (BlockShape md)) (params : List (Expr md))
+    (ctorsAs : List (List ((ConstantVal md) × Nat))) :
+    m ((ClassRead md) × List (TargetMajor md)) := do
+  let rd ← unwrapOr (classRead p.nP (classNPcOf p fe₁) p.recs)
+    (.invalid "generated recursor: the recursor family is not of the generated shape \
+      (official: invalid recursor)")
+  let keys ← rd.classes.mapM (classKeyOf ops env₁ p.nP params)
+  let Ms ← classMajorsAt eqLvl ops fe₁ p ctorsAs params keys
+  unless (List.range p.k).all (fun t => (Ms.filter (·.member == some t)).length == 1) do
+    throw (.invalid "generated recursor: the recursor family does not have exactly one class \
+      per member (official: invalid recursor)")
+  pure (rd, Ms)
+
+theorem checkBlockClasses_eq_at (ops : CheckerOps md m) (fe₁ : FEnv md) (env₁ : Env md)
+    (p : BlockShape md) (params : List (Expr md))
+    (ctorsAs : List (List (ConstantVal md × Nat))) :
+    checkBlockClasses ops fe₁ env₁ p params ctorsAs =
+      checkBlockClassesAt defaultEqLvl ops fe₁ env₁ p params ctorsAs := by
+  simp only [checkBlockClasses, checkBlockClassesAt, classMajors_eq_at]
 
 /-- The recursor a call at class `t` names: the family's first recursor
 at that class (`recCls` the pre-pass's reading, `cvGs` the generated

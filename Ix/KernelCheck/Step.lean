@@ -2,7 +2,7 @@ module
 
 public import Ix.Ixon
 public import IxCK.Kernel.Ixon.Prelude
-public import IxCK.Kernel.Cached.Installed
+public import IxCK.Kernel.Cached.UniformFold
 public import IxCK.Kernel.Admission
 public import IxCK.Kernel.Admission.Tier
 public import Ix.Ixon.CheckOrder
@@ -25,8 +25,8 @@ that contains a literal depends on the constants the literal references
 (`Reader.literalEdges`: the `Nat` trio, and for a string literal the
 string-support constants).
 
-**The step.** `Checker.step` is phase A of `Ix.Kernel.Cached.checkDecls`
-(`annotDeclStep`) on one declaration, then phase B (`checkPendingList`) on
+**The step.** `Checker.step` is phase A of `Ix.Kernel.Cached.checkDeclsStored`
+(`annotDeclStepU`) on one declaration, then phase B (`checkPendingList`) on
 the records that step left pending; phase B checks each record against the
 prefix view at its install, so the verdict is the one the fold would give on
 the prefix. A failing declaration is rolled back: the environment is rebuilt
@@ -34,7 +34,7 @@ from the constant list before the step and the memo state is reset (it is
 only a cache), so a failure leaves no constant behind. A record that
 references a failed or blocked one is blocked and not checked. Recursor
 records are read with their inductive block and take its outcome. None of
-this is a certified verdict; `Ix.Kernel.Admission.checkBytes` is. -/
+this is a certified verdict; `Ix.Kernel.Admission.checkUniformWith` is. -/
 
 namespace Benchmarks.Kernel.CheckIxeStep
 
@@ -52,29 +52,50 @@ structure Checker (md : Ix.Kernel.Mode) where
 
 instance : Inhabited (Checker md) := ⟨{}⟩
 
-/-- Install and check one declaration; on failure, the state before it. -/
-def Checker.step (ev : Ix.Kernel.Evidences md) (c : Checker md) (d : Ix.Kernel.Declaration md)
-    (allowUserAxioms : Bool := false) :
+def axiomPolicy (allowUserAxioms : Bool) : Ix.Kernel.Cached.AxiomPolicy :=
+  if allowUserAxioms then .allowUser else .strict
+
+/-- Only a declaration's own record supplies its stored fields. A recursor-only
+twin in the same read has no former and receives no records. -/
+def recordEntries (rd : Read md) :
+    Except (Ix.Kernel.CheckError md) (List (Ix.Kernel.Frontend.WithStored md)) :=
+  match rd.records with
+  | [] => .ok (rd.decls.toList.map (·, none))
+  | records =>
+    match Ix.Kernel.Frontend.indexStored {} records with
+    | .error k => .error (.invalid s!"duplicate stored inductive records for {k}")
+    | .ok idx => .ok (rd.decls.toList.map (Ix.Kernel.Frontend.attachStored idx))
+
+/-- Check the deferred values immediately after installation. Roll back both
+the environment and the memo state on failure in either phase. -/
+@[inline] def Checker.stepWith (c : Checker md)
+    (install : Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md) →
+      StateT (Ix.Kernel.Cached.CState md) (Except (Ix.Kernel.CheckError md × Nat))
+        (Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md))) :
     Checker md × Option (Ix.Kernel.CheckError md) :=
   let ⟨fe, cs, pos⟩ := c
   let before := fe.env
-  let stepFn := if allowUserAxioms then
-      Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified ev
-    else
-      Ix.Kernel.Cached.annotDeclStep .verified ev
-  match stepFn (pos, fe, #[]) d cs with
+  match install (pos, fe, #[]) cs with
   | .error (e, _) => (⟨Ix.Kernel.mkFEnv before, cs.reset, pos + 1⟩, some e)
   | .ok ((pos', fe', pend), cs') =>
     match Ix.Kernel.Cached.checkPendingList .verified fe' pend.toList cs'.core with
     | .ok () => (⟨fe', cs', pos'⟩, none)
     | .error (e, _) => (⟨Ix.Kernel.mkFEnv before, cs.reset, pos'⟩, some e)
 
-/-- One record's declarations, in order; the first failure ends it. -/
+def Checker.step (ev : Ix.Kernel.Evidences md) (c : Checker md)
+    (entry : Ix.Kernel.Frontend.WithStored md) (allowUserAxioms : Bool := false) :
+    Checker md × Option (Ix.Kernel.CheckError md) :=
+  c.stepWith fun p => Ix.Kernel.Cached.annotDeclStepU .verified (axiomPolicy allowUserAxioms) ev p entry
+
+/-- One record's declarations, in order. The first failure ends the record. -/
 def Checker.steps (ev : Ix.Kernel.Evidences md) (c : Checker md)
-    (ds : Array (Ix.Kernel.Declaration md)) (allowUserAxioms : Bool := false) :
+    (rd : Read md) (allowUserAxioms : Bool := false) :
     Checker md × Option (Ix.Kernel.CheckError md) := Id.run do
+  let entries ← match recordEntries rd with
+    | .ok entries => pure entries
+    | .error e => return (⟨c.fe, c.cs.reset, c.pos + 1⟩, some e)
   let mut c := c
-  for d in ds do
+  for d in entries do
     let (c', e) := c.step ev d allowUserAxioms
     c := c'
     if e.isSome then return (c, e)
@@ -314,7 +335,7 @@ def Setup.view (s : Setup) (address : Address) : Option RecordView := do
 
 /-! ## The typing tier
 
-The drivers' half of `Ix.Kernel.Admission.checkBytesTiered`: a tier record
+The drivers' half of `Ix.Kernel.Admission.checkUniformTiered`: a tier record
 (`Admission.isTierInfo`: a partial or unsafe definition or block, an unsafe
 opaque or axiom) is read by the tier reader (`Admission.readTierRecord`) at
 its turn and deferred; after the logical loop, the deferred records are
@@ -378,13 +399,13 @@ def tierOutcome (s : Ix.Kernel.Tier.Safety) (e : Ix.Kernel.CheckError md)
 record's declarations (`Checker.steps`). -/
 def Checker.stepRecord (ev : Ix.Kernel.Evidences md) (c : Checker md) (_ : Address) (rd : Read md) :
     Checker md × Option (Ix.Kernel.CheckError md) :=
-  c.steps ev rd.decls
+  c.steps ev rd
 
 /-- `Checker.stepRecord` with `allowUserAxioms` threaded to `Checker.steps`. -/
 def Checker.stepRecordWithUserAxioms (ev : Ix.Kernel.Evidences md) (allowUserAxioms : Bool)
     (c : Checker md) (_ : Address) (rd : Read md) :
     Checker md × Option (Ix.Kernel.CheckError md) :=
-  c.steps ev rd.decls allowUserAxioms
+  c.steps ev rd allowUserAxioms
 
 /-- Run `body` over `xs` from index `i`, threading `s`. A self tail call in
 `IO`, which the compiler emits as a loop. `checkLoopWith`'s loops over the
@@ -602,6 +623,13 @@ def checkLoopWith {σ κ : Type} [Inhabited κ] (view : Address → Option Recor
 
 /-- A record of a check setup, read by the reader at the state `st`. -/
 def Setup.read (s : Setup) (st : State .anon) (address : Address) : Except ReadError (Read .anon) :=
+  match s.store[address]? with
+  | some source => readRecordBare s.cx st address source
+  | none => .error (.malformed "record is missing")
+
+/-- The modeled annotation pass needs the reader's generated declarations
+before it can install the corresponding inductive block. -/
+def Setup.readModeled (s : Setup) (st : State .anon) (address : Address) : Except ReadError (Read .anon) :=
   match s.store[address]? with
   | some source => readRecord s.cx st address source
   | none => .error (.malformed "record is missing")

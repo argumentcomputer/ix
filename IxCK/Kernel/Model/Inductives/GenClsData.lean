@@ -629,7 +629,7 @@ theorem genOutW {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
   have hsI : s = sI := (congrArg Prod.snd hr').symm
   subst hsI
   rw [instPis_sort_of_read (φ := ψ) cvI.levelParams (tgtMajor out c).lvls hta hty hs]
-  exact Ix.Kernel.Level.isEquiv_sound hequiv ψ
+  exact hequiv ψ
 
 end Guard
 

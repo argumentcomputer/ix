@@ -409,60 +409,6 @@ theorem instantiate1_abstract1_self {d : Nat} {T : Expr md} :
 
 variable {mode : CheckMode}
 
-/-- Inversion for `annotate` on projections, keeping the node's own
-structure name: the accepting arm checks `T = sn`, which
-`annotateCore_proj_inv` discards. -/
-theorem annotateCore_proj_name {env : Env md} {fuel d : Nat} {sn : Key md}
-    {i : Nat} {e e' : Expr md}
-    (h : annotateCore mode env (fuel + 1) d (.proj sn i e) = .ok e') :
-    ∃ e₂, annotateCore mode env fuel d e = .ok e₂ ∧ e' = .proj sn i e₂ := by
-  obtain ⟨e₂, tt, te, he₂, -, -, T, us, entry, hfn, hfp, -, heq⟩ :=
-    annotateCore_proj_inv h
-  refine ⟨e₂, he₂, ?_⟩
-  rw [annotateCore_succ] at h
-  simp only [annotateBody, Bind.bind, Except.bind] at h
-  simp only [annotate_def, inferTypeIO_def, whnf_def] at h
-  rw [he₂] at h
-  dsimp only at h
-  cases hte : inferTypeIO mode env fuel d e₂ with
-  | error err => rw [hte] at h; exact nomatch h
-  | ok tt' =>
-  rw [hte] at h
-  dsimp only at h
-  cases hw : whnf mode env fuel d tt' with
-  | error err => rw [hw] at h; exact nomatch h
-  | ok te' =>
-  rw [hw] at h
-  dsimp only at h
-  revert h
-  cases hfn' : te'.getAppFn with
-  | const T' us' => ?_
-  | bvar i2 => intro h; exact nomatch h
-  | sort u => intro h; exact nomatch h
-  | fvar i2 t2 => intro h; exact nomatch h
-  | app f2 a2 => intro h; exact nomatch h
-  | lam t2 b2 m2 => intro h; exact nomatch h
-  | forallE t2 b2 m2 => intro h; exact nomatch h
-  | letE t2 v2 b2 _ => intro h; exact nomatch h
-  | lit l2 => intro h; exact nomatch h
-  | proj s2 i2 e2 => intro h; exact nomatch h
-  intro h
-  dsimp only at h
-  revert h
-  cases hfp' : env.findProj? T' i with
-  | none => intro h; exact nomatch h
-  | some entry' => ?_
-  intro h
-  dsimp only at h
-  split at h
-  case isFalse => exact nomatch h
-  case isTrue hsn =>
-  split at h
-  case isFalse => exact nomatch h
-  case isTrue hlen =>
-    simp only [pure, Except.pure, Except.ok.injEq] at h
-    rw [← h, hsn]
-
 /-- **The annotation pass returns the ζ reduct.**  A successful pure
 annotation run over a bvar-closed, `d`-scoped term returns a term
 related to it by `AnnotOf`: the `let`s inlined, the binder data

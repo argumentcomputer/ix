@@ -58,6 +58,22 @@ theorem targetOutsideInst_find {fe : (FEnv md)} {I : Key md} {us : List Level} {
   · next cvI caps hf => exact ⟨cvI, caps, hf⟩
   · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw])
 
+theorem targetOutsideInst_hasInstSort {fe : (FEnv md)} {I : Key md} {us : List Level}
+    {ds : List (Expr md)} {r : Nat × Level}
+    (h : Ix.Kernel.targetOutsideInst (m := (Ix.Kernel.CheckM md)) fe I us ds = .ok r) :
+    ∃ cvI caps, fe.find? I = some (.indInfo cvI caps) ∧ cvI.HasInstSort := by
+  unfold Ix.Kernel.targetOutsideInst at h
+  split at h
+  · next cvI caps hf =>
+    split at h
+    · next ty hty =>
+      simp only [pure, Except.pure] at h
+      split at h
+      · next s hs => exact ⟨cvI, caps, hf, us, ds, ty, s, hty, hs⟩
+      · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw])
+    · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw])
+  · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw])
+
 /-- **An outside class's record**: the recursor's
 major `M` is member `mm` of the recorded block `D`, the inductive stored
 as `cvI`; `D`'s member `mm` has the major's constructors, one for one,
@@ -163,9 +179,10 @@ theorem lfpNamesOf_of_mem {ex : List (Key md)} (hcov : LfpCover mp ex) {D : LfpD
 
 /-- A covered inductive is held by a recorded block. -/
 theorem lfp_cover_mem {ex : List (Key md)} (hcov : LfpCover mp ex) {n : Key md} {cv : (ConstantVal md)}
-    {caps : (Ix.Kernel.IndCaps md)} (hf : env.find? n = some (.indInfo cv caps)) (hn : n ∉ ex)
+    {caps : (Ix.Kernel.IndCaps md)} (hf : env.find? n = some (.indInfo cv caps))
+    (hs : cv.HasInstSort) (hn : n ∉ ex)
     (hq : n ≠ Ix.Kernel.quotName) : ∃ D ∈ mp.lfpBlocks, n ∈ D.names := by
-  obtain ⟨D, hD, mm, hmm, hmem⟩ := hcov.cover n cv caps hf hn hq
+  obtain ⟨D, hD, mm, hmm, hmem⟩ := hcov.cover n cv caps hf hs hn hq
   refine ⟨D, hD, ?_⟩
   rw [← hmem]; unfold LfpDatum.member
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by rw [hcov.len D hD]; exact hmm),
@@ -238,9 +255,10 @@ theorem tgtOutCls_ofR {env : (Env md)} {mp : EnvModelM V μ env} (hcov : LfpCove
     (hM : M.member = none) :
     ∃ D mm cvI, TgtOutCls mp M D mm cvI := by
   obtain ⟨sI, -, -, hnq, -, -, -, -, hinst, -⟩ := Rm.outside_facts hM
-  obtain ⟨cvI, caps, hf⟩ := targetOutsideInst_find hinst
+  obtain ⟨cvI, caps, hf, hs⟩ := targetOutsideInst_hasInstSort hinst
   rw [mkFEnv_find?] at hf
-  obtain ⟨D, hD, mm, hmm, hmem⟩ := hcov.cover M.ind cvI caps hf (by simp) hnq
+  obtain ⟨D, hD, mm, hmm, hmem⟩ := hcov.cover M.ind cvI caps hf hs
+    (by simp) hnq
   obtain ⟨cv, h⟩ := tgtOutCls_atR hcov Rm hM hD hmm hmem
   exact ⟨D, mm, cv, h⟩
 
@@ -253,9 +271,9 @@ theorem tgtOutCls_selR {env : (Env md)} {mp : EnvModelM V μ env} (hcov : LfpCov
     (hM : M.member = none) :
     ∃ mm cvI, TgtOutCls mp M (lfpSel mp D0 M.ind) mm cvI := by
   obtain ⟨sI, -, -, hnq, -, -, -, -, hinst, -⟩ := Rm.outside_facts hM
-  obtain ⟨cvI, caps, hf⟩ := targetOutsideInst_find hinst
+  obtain ⟨cvI, caps, hf, hs⟩ := targetOutsideInst_hasInstSort hinst
   rw [mkFEnv_find?] at hf
-  obtain ⟨D, hD, hnD⟩ := lfp_cover_mem hcov hf (by simp) hnq
+  obtain ⟨D, hD, hnD⟩ := lfp_cover_mem hcov hf hs (by simp) hnq
   obtain ⟨hS, -, hnS⟩ := lfpSel_spec hcov D0 hD hnD hf
   obtain ⟨mm, hmm, hmem⟩ := lfp_mem_names hcov hS hnS
   obtain ⟨cv, h⟩ := tgtOutCls_atR hcov Rm hM hS hmm hmem

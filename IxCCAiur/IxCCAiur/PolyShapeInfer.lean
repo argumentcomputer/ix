@@ -307,6 +307,7 @@ private structure PolyW where
   st : PolySt
 
 private structure PolyCxBase where
+  closureIds : List (IxCC.Key.CtorKey × Nat) := []
   P : Program
   datasArr : Array Group
   srcKindMap : Std.HashMap IxCC.Src.CId IxCC.Fir.ShapeInfer.Kind
@@ -396,7 +397,11 @@ private def polyRhsShapeFast (cx : PolyCx) (w : PolyW) (lhs : Var) : Rhs → Opt
       | some ind => (some (if as.isEmpty then .enum ind else .any), w)
       | none =>
         match fastClassify cx.base.srcKindMap c.key with
-        | .clo => (some (.fn .any .any), w)
+        | .clo =>
+          match cx.base.closureIds.lookup c.key with
+          | none => (some (.fn .any .any), w)
+          | some d =>
+            (some (.data d), { w with st := joinFieldsFast cx.widen w.st w.vm d 0 as })
         | .enum ind => (some (if as.isEmpty then .enum ind else .any), w)
         | .data d ci =>
           let okLen := match w.st.fields[d]?.bind (·[ci]?) with
@@ -1064,11 +1069,20 @@ def formatShapeDiag (P : Program) (cert : ShapeCert) (cert0Datas pollutedCnt max
     polyGroups={polyGroups}, finalDatas={cert.datas.length}, anyParams={anyParams}/{totalParams}, \
     sampleAny=[{String.intercalate "," anyFuns.toList}]{whyStr}"
 
+private structure Constructed where
+  src : Std.HashSet IxCC.Src.CId := {}
+  closures : List IxCC.Key.CtorKey := []
+
 mutual
 
-private def collectConstructedSrcCode : Code → Std.HashSet IxCC.Src.CId → Std.HashSet IxCC.Src.CId
+private def collectConstructedSrcCode : Code → Constructed → Constructed
   | .bind _ (.ctor c _) k, acc =>
-    let acc1 := match c.key with | .src cid => acc.insert cid | _ => acc
+    let acc1 := match c.key with
+      | .src cid => { acc with src := acc.src.insert cid }
+      | .clo .. =>
+        if acc.closures.contains c.key then acc
+        else { acc with closures := c.key :: acc.closures }
+      | .arr => acc
     collectConstructedSrcCode k acc1
   | .bind _ _ k, acc => collectConstructedSrcCode k acc
   | .jp _ _ _ b k, acc => collectConstructedSrcCode k (collectConstructedSrcCode b acc)
@@ -1076,16 +1090,30 @@ private def collectConstructedSrcCode : Code → Std.HashSet IxCC.Src.CId → St
   | _, acc => acc
 
 private def collectConstructedSrcAlts :
-    List Alt → Std.HashSet IxCC.Src.CId → Std.HashSet IxCC.Src.CId
+    List Alt → Constructed → Constructed
   | [], acc => acc
   | .mk _ b :: rest, acc => collectConstructedSrcAlts rest (collectConstructedSrcCode b acc)
 
 private def collectConstructedSrcOpt :
-    Option Code → Std.HashSet IxCC.Src.CId → Std.HashSet IxCC.Src.CId
+    Option Code → Constructed → Constructed
   | none, acc => acc
   | some c, acc => collectConstructedSrcCode c acc
 
 end
+
+private def closureTable (gs : List Group) : List (IxCC.Key.CtorKey × Nat) :=
+  gs.zipIdx.filterMap fun (g, d) =>
+    match g.ctors with
+    | [(k, _)] => if IxCC.Fir.Shape.isClo k then some (k, d) else none
+    | _ => none
+
+/-- Only constructor keys actually bound by this program need a capture
+layout. The data tag is fresh with respect to source and enum entries. -/
+private def captureGroups (P : Program) (keys : List IxCC.Key.CtorKey) (t : Tables) : List Group :=
+  let start := 1 + t.datas.foldl (fun n g => max n g.ind) (t.enums.foldl (fun n e => max n e.1) 0)
+  keys.zipIdx.filterMap fun (key, i) =>
+    (P.ctorInfo? key).map fun c => { ind := start + i, ctors := [(key, c.arity)] }
+
 
 mutual
 
@@ -1125,17 +1153,66 @@ private def collectEnumSitesOpt (enumCtorMap : Std.HashMap IxCC.Src.CId IxCC.Src
 
 end
 
+private def proposeLayout (choices : Std.HashMap Nat (Option Shape)) (rep : Nat) (sh : Shape) :
+    Std.HashMap Nat (Option Shape) :=
+  match choices[rep]? with
+  | none => choices.insert rep (some sh)
+  | some (some prev) => if prev == sh then choices else choices.insert rep none
+  | some none => choices
+
+/-- A projected field of an unconstructed constructor gets no forward
+input. Other arguments of a shared consumer can constrain it to a single
+enum or monomorphic data layout. Ambiguous classes stay unknown. -/
+private def missingFields (fst : FlowState) (constructed : Constructed)
+    (groups : List Group) (polluted : Std.HashSet Nat)
+    (sites : Array (FunId × Var × IxCC.Src.CId × Nat))
+    (fresh : Std.HashMap (Nat × IxCC.Src.CId) IxCC.Src.CId) :
+    List (Nat × Nat × Nat × Shape) := Id.run do
+  let mut choices : Std.HashMap Nat (Option Shape) := {}
+  for (f, y, ind, rep) in sites do
+    if fst.slots.contains (.var f y) then
+      choices := proposeLayout choices rep (.enum (fresh[(rep, ind)]?.getD ind))
+  let mut uf := fst.uf
+  let mut mono := 0
+  for orig in [:groups.length] do
+    if !polluted.contains orig then
+      if let some slot := fst.slots[SlotKey.monoData orig]? then
+        let (rep, uf') := uf.find slot
+        uf := uf'
+        choices := proposeLayout choices rep (.data mono)
+      mono := mono + 1
+  let mut next := 0
+  let mut hints := []
+  for (g, orig) in groups.zipIdx do
+    if !polluted.contains orig then
+      for ((key, n), ci) in g.ctors.zipIdx do
+        if let .src cid := key then
+          if !constructed.src.contains cid then
+            for i in [:n] do
+              if let some slot := fst.slots[SlotKey.monoField orig ci i]? then
+                let (rep, uf') := uf.find slot
+                uf := uf'
+                if let some (some e) := choices[rep]? then
+                  hints := (next, ci, i, e) :: hints
+      next := next + 1
+  return hints
+
+private def seedFieldHints (st : PolySt) (hints : List (Nat × Nat × Nat × Shape)) : PolySt :=
+  { st with fields := hints.foldl (fun fs (d, ci, i, sh) =>
+      fs.modify d fun cs => cs.modify ci fun fl => fl.modify i fun old => old.or (some sh)) st.fields }
+
 /-- Infer a polyvariant `ShapeCert` on `P` alongside an untrusted diagnostic string. -/
 def inferPolyWithDiag (P : Program) (cfg : Config := {})
     (isPolyInd : IxCC.Src.CId → Bool := fun _ => true)
     (srcSelfRecFields : IxCC.Src.CId → Nat → List Nat := fun _ _ => []) : ShapeCert × String := Id.run do
   let funs := funInfos P
-  let mut constructedSrc : Std.HashSet IxCC.Src.CId := {}
+  let mut constructedSrc : Constructed := {}
   for fi in funs do
     constructedSrc := collectConstructedSrcCode fi.fd.body constructedSrc
   let t0Raw := tables P cfg
   let t0 : Tables := {
     t0Raw with
+    datas := t0Raw.datas ++ captureGroups P constructedSrc.closures t0Raw
     enums := t0Raw.enums.map fun (ind, ks) =>
       let isBool := ks.any fun k => P.known.boolTrue == some k || P.known.boolFalse == some k
       if isBool then
@@ -1150,13 +1227,14 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
       else
         let live := ks.filter fun k =>
           match k with
-          | .src cid => constructedSrc.contains cid
+          | .src cid => constructedSrc.src.contains cid
           | _ => true
         if live.isEmpty then (ind, ks) else (ind, live)
   }
   let cx0 : PolyCxBase :=
     { P
       datasArr := t0.datas.toArray
+      closureIds := closureTable t0.datas
       srcKindMap := buildSrcKindMap t0 t0.datas.length
       boolEnum := boolEnum? P t0
       siteData := {} }
@@ -1196,7 +1274,7 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
       for k in ks do
         if let .src cid := k then
           enumCtorMap := enumCtorMap.insert cid ind
-  if polluted.isEmpty && enumCtorMap.isEmpty then
+  if polluted.isEmpty && enumCtorMap.isEmpty && !cert0.datas.any dataHasAnyField then
     return (cert0, formatShapeDiag P cert0 cert0.datas.length 0 0 cert0.datas.length "clean0" none)
   -- O(1) map from source constructor ID to `(origD, ci)` in `t0.datas`.
   let mut ctorOrigMap : Std.HashMap IxCC.Src.CId (Nat × Nat) := {}
@@ -1305,7 +1383,8 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
         let newD := newGroups.size
         newGroups := newGroups.push g
         repToNewD := repToNewD.insert (r, origD) newD
-  if decide (newGroups.size ≤ t0.datas.length) && extraEnums.isEmpty then
+  let hints := missingFields fst constructedSrc t0.datas polluted enumSiteReps repToFreshEnum
+  if decide (newGroups.size ≤ t0.datas.length) && extraEnums.isEmpty && hints.isEmpty then
     return (cert0, formatShapeDiag P cert0 cert0.datas.length polluted.size maxClass newGroups.size "nosplit" none)
   let tPoly : Tables := { enums := t0.enums ++ extraEnums.toList, datas := newGroups.toList }
   let mut siteData : Std.HashMap (FunId × Var) (Nat × Nat) := {}
@@ -1315,11 +1394,13 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
   let cxPoly : PolyCxBase :=
     { P
       datasArr := newGroups
+      closureIds := closureTable newGroups.toList
       srcKindMap := buildSrcKindMap { tPoly with enums := t0.enums } nonPollutedCount
       boolEnum := boolEnum? P tPoly
       siteData
       siteEnum }
-  let stFin := polyLoopFast cxPoly cfg funs cfg.rounds 0 (polyInitialFast P cfg tPoly funs)
+  let init := seedFieldHints (polyInitialFast P cfg tPoly funs) hints
+  let stFin := polyLoopFast cxPoly cfg funs cfg.rounds 0 init
   let certPoly := polyCertOfFast tPoly funs stFin
   let bigPolyDatas := inferBigPolyDatas P certPoly
   let certDedup := dedupDatas certPoly bigPolyDatas
@@ -1363,5 +1444,53 @@ def runPoly (P : Program) (cfg : Config := {})
     (srcSelfRecFields : IxCC.Src.CId → Nat → List Nat := fun _ _ => []) : ShapeCert × Bool :=
   let (cert, ok, _) := runPolyWithDiag P cfg isPolyInd srcSelfRecFields
   (cert, ok)
+
+private def testClosureField : Bool :=
+  let c : CtorInfo := { key := .clo (.const 401 []) 1, tag := 0, nobj := 1, fieldKinds := [.shared] }
+  let fn : IxCC.Fir.Fun := { (default : IxCC.Fir.Fun) with
+    params := [], vars := 2
+    body := .bind 0 (.ctor c [.lit (.nat 6)]) (.bind 1 (.proj 0 c.key 0) (.ret (.var 1))) }
+  let P : Program := { (default : Program) with
+    size := 1, exports := [0], funs := .leaf |>.insert 0 fn
+    ctors := [⟨c.key, c.tag, c.arity⟩] }
+  let (cert, ok) := runPoly P
+  ok && IxCC.Fir.Shape.check P cert && (cert.fn 0).ret == .natLt 7
+
+#guard testClosureField
+
+private def testUnseenField (numeric conflict : Bool) : Bool :=
+  let args : List Arg := if numeric then [.lit (.nat 13)] else []
+  let kinds : List IxCC.Own.Kind := if numeric then [.shared] else []
+  let a : CtorInfo := { key := .src 10, tag := 0, nobj := args.length, fieldKinds := kinds }
+  let b : CtorInfo := { key := .src 11, tag := 1, nobj := args.length, fieldKinds := kinds }
+  let c : CtorInfo := { key := .src 12, tag := 0, nobj := args.length, fieldKinds := kinds }
+  let d : CtorInfo := { key := .src 13, tag := 1, nobj := args.length, fieldKinds := kinds }
+  let extra : Code → Code := fun k =>
+    if conflict then
+      .bind 5 (.ctor c args) <| .bind 6 (.call 1 [.var 5]) <|
+        .bind 7 (.ctor d args) <| .bind 8 (.call 1 [.var 7]) k
+    else k
+  let live : CtorInfo := { key := .src 20, tag := 0, nobj := 0, fieldKinds := [] }
+  let dead : CtorInfo := { key := .src 21, tag := 1, nobj := 1, fieldKinds := [.shared] }
+  let f0 : IxCC.Fir.Fun := { (default : IxCC.Fir.Fun) with
+    params := [], vars := 9
+    body := extra <| .bind 0 (.ctor a args) <| .bind 1 (.call 1 [.var 0]) <| .bind 2 (.ctor live []) <|
+      .case 2 [.mk live.key (.bind 3 (.ctor b args) (.tcall 1 [.var 3])),
+               .mk dead.key (.bind 4 (.proj 2 dead.key 0) (.tcall 1 [.var 4]))] none }
+  let f1 : IxCC.Fir.Fun := { (default : IxCC.Fir.Fun) with
+    params := [(0, .obj)], vars := 1, body := .ret (.var 0) }
+  let P : Program := { (default : Program) with
+    size := 2, exports := [0], funs := (.leaf : Src.NatMap _).insert 0 f0 |>.insert 1 f1
+    ctors := [a, b, c, d, live, dead].map fun c => ⟨c.key, c.tag, c.arity⟩ }
+  let cfg : Config := { indOf := fun c => if c < 12 then some 1 else if c < 20 then some 2 else some 3 }
+  let (cert, ok) := runPoly P cfg (fun _ => false)
+  let expected := if conflict then Shape.any else (cert.fn 0).var 0
+  ok && IxCC.Fir.Shape.check P cert && (cert.fn 1).params == [expected] &&
+    (cert.fn 0).var 4 == expected && (conflict || expected != .any)
+
+#guard testUnseenField false false
+#guard testUnseenField false true
+#guard testUnseenField true false
+#guard testUnseenField true true
 
 end IxCC.AiurBackend.PolyShapeInfer

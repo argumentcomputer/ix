@@ -230,7 +230,9 @@ theorem blockHoleGradeO {μ : Ix.Kernel.CheckMode} {env : (Env md)}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mp.base2 d lps cvTas p₁ isRec)
     {p : BlockParts md} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × Ix.Kernel.NestState md}
-    (hrun : Ix.Kernel.checkBlockPositivity O.ops env env.find?
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hrun : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel O.ops env env.find?
       p cvTas ctorsAs = .ok posKs)
     (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
     (hnP : p.nP = d.nP) (hnIdxs : p.nIdxs = d.nIdxs) (hres : p.resSort = d.resSort)
@@ -252,7 +254,7 @@ theorem blockHoleGradeO {μ : Ix.Kernel.CheckMode} {env : (Env md)}
       ∀ e ∈ d.absE ψ c j, WellDenotedV V (consList fs (d.toLfp.frame ψ ρp X)) e := by
   obtain ⟨kinds, nfs, nodes⟩ := posKs
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM (O := O) mp.base2.wf hrun
+    checkBlockPositivityAt_derivM (O := O) mp.base2.wf heq hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hcore.1 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by
@@ -300,7 +302,8 @@ theorem blockHoleGrade_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedCheck
     ∀ fs : List V, SpineFit (d.toLfp.frame ψ ρp X) (d.absF ψ c j) fs →
       ∀ e ∈ d.absE ψ c j, WellDenotedV V (consList fs (d.toLfp.frame ψ ρp X)) e := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact blockHoleGradeO (O := runOps F) mp hN hcore hrun hnames hlps hnP hnIdxs hres hk hinst
+  exact blockHoleGradeO (O := runOps F) mp hN hcore Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hrun) hnames hlps hnP hnIdxs hres hk hinst
     hctorsAs hlenCA hclosed hnfs ψ hc hj
 
 /-- **The hole context is satisfied below the members' formers applied to
@@ -391,7 +394,9 @@ variable {μ : Ix.Kernel.CheckMode}
     ∃ bs s, cvTb.type.stripPis (d.nP + d.nIdxAt c) = some (bs, .sort s))
   {p : BlockParts md} {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × Ix.Kernel.NestState md}
-  (hrun : Ix.Kernel.checkBlockPositivity O.ops env env.find?
+  {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+  {rootFuel : Expr md → Nat}
+  (hrun : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel O.ops env env.find?
     p cvTas ctorsAs = .ok posKs)
   (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
   (hnP : p.nP = d.nP) (hnIdxs : p.nIdxs = d.nIdxs)
@@ -404,7 +409,7 @@ variable {μ : Ix.Kernel.CheckMode}
   (hparsT : ∀ t, t < d.k → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V), Sat V (d.params ψ).reverse ρ →
     Sat V (((d.ppsM t ψ).take d.nP).map (·.2.2)).reverse ρ)
 
-include mp hN hF hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT in
+include mp hN hF heq hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT in
 /-- **The positivity run at a stored constructor, read at a model**:
 the declared crest and the walk's normal form (the run's
 output entry) read as Π-towers with the datum's body, the fields reading
@@ -437,7 +442,7 @@ theorem blockRunLinkO (ψ : LevelParam → Nat)
   obtain ⟨kinds, nfs, nodes⟩ := posKs
   have hkL : p.memberNames.length = d.k := by rw [hnames, hk]
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM (O := O) mp.base2.wf hrun
+    checkBlockPositivityAt_derivM (O := O) mp.base2.wf heq hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hF 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by
@@ -536,7 +541,7 @@ theorem blockRunLinkO (ψ : LevelParam → Nat)
   refine ⟨hcbN, hlpN', A, abD, abN, hA', hRD, hRN, hlD, hlN, hbits, hEq, ?_⟩
   exact hS.congr_leaf fun t _ => by rw [hnames]; rfl
 
-include mp hN hF hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT in
+include mp hN hF heq hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT in
 /-- **The reading fact at a uniform block's datum**, from the install's
 positivity stage (`blockRunLink`) — at a datum whose normal forms are the
 run's and whose fields with holes are the normal forms' readings at the
@@ -552,14 +557,14 @@ theorem blockAbsReadO
     (habs : ∀ ψ, d.absF ψ c j
       = nfFieldsRead mp.base2.acval env (d.nP + d.k) cA.2 (d.nfFF c j) ψ) :
     BlockAbsRead mp.base2 d lps c j cA := by
-  obtain ⟨hcb, -⟩ := blockRunLinkO mp hN hF hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT (fun _ => 0)
+  obtain ⟨hcb, -⟩ := blockRunLinkO mp hN hF heq hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT (fun _ => 0)
     (hformers _) hc hcj hD
   refine ⟨by rw [hnf]; exact hcb, ?_⟩
-  obtain ⟨-, -, A, -, -, hA, -⟩ := blockRunLinkO mp hN hF hrun hnames hlps hnP hnIdxs hk hnd
+  obtain ⟨-, -, A, -, -, hA, -⟩ := blockRunLinkO mp hN hF heq hrun hnames hlps hnP hnIdxs hk hnd
     hctorsAs hlenCA hclosed hlpsA hparsT (fun _ => 0) (hformers _) hc hcj hD
   refine ⟨A, hA, fun ψ => ?_⟩
   obtain ⟨-, -, A', abD, abN, hA', hRD, hRN, hlD, hlN, hbits, hEq, -⟩ :=
-    blockRunLinkO mp hN hF hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT
+    blockRunLinkO mp hN hF heq hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT
       ψ (hformers ψ) hc hcj hD
   rw [hA] at hA'
   obtain rfl := Option.some.inj hA'
@@ -628,7 +633,8 @@ theorem blockRunLink (ψ : LevelParam → Nat)
       StoredFieldShapes V d.k d.nP (d.w ψ) d.nIdxAt (fun t => mp.base2.acval (d.memberName t) ψ)
         (d.params ψ).reverse (abN.map (·.2.2)) ((d.Fss c ψ).getD j []) := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact blockRunLinkO (O := runOps F) mp hN hF hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA
+  exact blockRunLinkO (O := runOps F) mp hN hF Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hrun) hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA
     hclosed hlpsA hparsT ψ hformers hc hcj hD
 
 include hμ mp hN hF hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hlpsA hparsT in
@@ -648,7 +654,8 @@ theorem blockAbsRead_of_run
       = nfFieldsRead mp.base2.acval env (d.nP + d.k) cA.2 (d.nfFF c j) ψ) :
     BlockAbsRead mp.base2 d lps c j cA := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact blockAbsReadO (O := runOps F) mp hN hF hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA
+  exact blockAbsReadO (O := runOps F) mp hN hF Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hrun) hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA
     hclosed hlpsA hparsT hformers hc hcj hD hnf habs
 
 include hμ mp hN hF hrun hnames hnP hnIdxs hk hctorsAs hlenCA hclosed hlpsA hlps in
@@ -710,6 +717,77 @@ theorem blockRunNf_nestOcc (hW : WhnfNamesFree env d.memberNames)
 
 end RunLink
 
+theorem blockRunNf_nestOccAt {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedChecks = true)
+    {env : (Env md)} (mp : EnvModelM V μ env) {F : Nat}
+    {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
+    {isRec : Bool} (hN : BlockNamesOk (V := V) d cvTas)
+    (hF : ∀ (c : Nat) (cvTb : (ConstantVal md)), cvTas[c]? = some cvTb →
+      env.find? cvTb.name = some (.indInfo cvTb (Ix.Kernel.blockCapsAt p₁ c isRec)) ∧
+      FormerData mp.base2 cvTb (d.nP + d.nIdxAt c) d.resSort (d.ppsM c) ∧
+      ∃ bs s, cvTb.type.stripPis (d.nP + d.nIdxAt c) = some (bs, .sort s))
+    {p : BlockParts md} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × Ix.Kernel.NestState md}
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hrun : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel (fueledOps μ F) env env.find?
+      p cvTas ctorsAs = .ok posKs)
+    (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
+    (hnP : p.nP = d.nP) (hnIdxs : p.nIdxs = d.nIdxs)
+    (hk : d.k = d.memberNames.length)
+    (hctorsAs : ∀ c, c < d.k → ctorsAs[c]? = some (d.ctorsM c)) (hlenCA : ctorsAs.length = d.k)
+    (hclosed : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
+      cA.1.type.hasFvar = false ∧ cA.1.type.looseBVarsBounded 0 = true)
+    (hlpsA : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
+      cA.1.levelParams = lps)
+    (hW : WhnfNamesFree env d.memberNames)
+    (hTy : ∀ (c : Nat) (cvTb : (ConstantVal md)), cvTas[c]? = some cvTb →
+      cvTb.type.occDeep d.memberNames = false)
+    {c j : Nat} {cA : (ConstantVal md) × Nat} (hc : c < d.k) (hcj : (d.ctorsM c)[j]? = some cA) :
+    ((posKs.2.1.getD c []).getD j default).nestOcc d.memberNames 0 0 = false := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  obtain ⟨kinds, nfs, nodes⟩ := posKs
+  obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
+    checkBlockPositivityAt_derivM (O := runOps _) mp.base2.wf heq hrun
+      (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
+        (hF 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
+      (fun c cs hc j cA hj => by
+        have hck : c < d.k := by rw [← hlenCA]; exact (List.getElem?_eq_some_iff.mp hc).1
+        rw [hctorsAs c hck] at hc
+        obtain rfl := Option.some.inj hc
+        exact (hclosed c j cA hj).1)
+      (nestArityOk_of_formers hN hF hnames hnP hnIdxs hk) (ctorLps_of hlpsA hlps hlenCA hctorsAs)
+  obtain ⟨crest, ks, ts, hcrest, hd, -, -, -, -, ⟨A, hA, hAocc⟩⟩ :=
+    hder c (d.ctorsM c) (hctorsAs c hc) j cA hcj
+  have hnm : (p.nestCtx fvsP env.find?).names = d.memberNames := by
+    simp only [Ix.Kernel.BlockParts.nestCtx, hnames]
+  have hcv0' : cvTas[0]? = some cvTa0 := by rwa [List.head?_eq_getElem?] at hcv0
+  have hplen : fvsP.length = p.nP := Ix.Kernel.Verify.openPisAtFvars_length _ hop0
+  have hds : ∀ x ∈ fvsP, x.occDeep d.memberNames = false :=
+    occDeep_openPisAtFvars _ _ _ (hTy 0 cvTa0 hcv0') hop0
+  have hhl : ∀ x ∈ holes, x.occDeep d.memberNames = false := by
+    intro x hx
+    obtain ⟨t, hx'⟩ := List.getElem?_of_mem hx
+    have ht : t < (p.nestCtx fvsP env.find?).names.length := by
+      rw [← Ix.Kernel.nestHoles_length hholes]; exact (List.getElem?_eq_some_iff.mp hx').1
+    obtain ⟨cv, caps, ty, hf, hty, hget⟩ := Ix.Kernel.nestHoles_getElem? hholes ht
+    rw [hget] at hx'
+    obtain rfl := Option.some.inj hx'
+    have htk : t < d.k := by rw [hk, ← hnm]; exact ht
+    obtain ⟨cvTb, hcvb⟩ : ∃ cvTb, cvTas[t]? = some cvTb :=
+      ⟨_, List.getElem?_eq_getElem (by rw [hN.2.2]; exact htk)⟩
+    have hfb := (hF t cvTb hcvb).1
+    rw [← hN.1 t cvTb hcvb] at hfb
+    simp only [Ix.Kernel.BlockParts.nestCtx, hnames] at hf
+    rw [show d.memberNames.getD t default = d.memberName t from rfl, hfb] at hf
+    obtain ⟨rfl, -⟩ : cvTb = cv ∧ _ := by
+      simpa using hf
+    simp only [Expr.occDeep]
+    exact occDeep_instPisWith _ _ _ hds (hTy t cvTb hcvb) hty
+  rw [← hnm] at hW hds hhl ⊢
+  refine memberCtorD_nestOcc_zero hW hd ?_
+  refine nestCrest_occDeep hcrest (hclosed c j cA hcj).1 ?_ hAocc hds hhl
+  rw [hplen]; exact hA
+
 /-- **The stored field shape facts at a uniform block's datum**, from the
 install's positivity stage (`blockRunLink`): the normal form reads as the
 Π-tower over the datum's fields with holes (the datum's reading fact), so
@@ -721,7 +799,9 @@ theorem blockStoredShapesO {μ : Ix.Kernel.CheckMode}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mp.base2 d lps cvTas p₁ isRec)
     {p : BlockParts md} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × Ix.Kernel.NestState md}
-    (hrun : Ix.Kernel.checkBlockPositivity O.ops env env.find?
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} (heq : Ix.Kernel.EqLvlSound eqLvl)
+    {rootFuel : Expr md → Nat}
+    (hrun : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel O.ops env env.find?
       p cvTas ctorsAs = .ok posKs)
     (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
     (hnP : p.nP = d.nP) (hnIdxs : p.nIdxs = d.nIdxs)
@@ -748,7 +828,7 @@ theorem blockStoredShapesO {μ : Ix.Kernel.CheckMode}
   obtain ⟨hCf, hCb⟩ := hclosed c j cA hcj
   have hD₀ : BlockCtorDataI _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ := (hcore.2.1 c j cA hcj).1
   obtain ⟨-, -, A, abD, abN, -, -, hRN, -, hlN, -, -, hS⟩ :=
-    blockRunLinkO mp hN hcore.1 hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hcore.2.2.1
+    blockRunLinkO mp hN hcore.1 heq hrun hnames hlps hnP hnIdxs hk hnd hctorsAs hlenCA hclosed hcore.2.2.1
       hcore.2.2.2 ψ hformers hck hcj
       (hD₀.storedCtorFacts hCf hCb)
   -- the datum's reading of the same normal form
@@ -787,7 +867,8 @@ theorem blockStoredShapes_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedCh
     StoredFieldShapes V d.k d.nP (d.w ψ) d.nIdxAt (fun t => mp.base2.acval (d.memberName t) ψ)
       (d.params ψ).reverse (d.absF ψ c j) ((d.Fss c ψ).getD j []) := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact blockStoredShapesO (O := runOps F) mp hN hcore hrun hnames hlps hnP hnIdxs hk hnd hinst
+  exact blockStoredShapesO (O := runOps F) mp hN hcore Ix.Kernel.defaultEqLvl_sound
+    (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hrun) hnames hlps hnP hnIdxs hk hnd hinst
     hctorsAs hlenCA hclosed hnfs ψ hformers hc hj
 
 /-- **An accepted member-freeness scan of the walk's normal forms** names

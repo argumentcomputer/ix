@@ -141,13 +141,13 @@ theorem blockParts?_ctor_mem {nP : Nat} {block : List (ConstantInfo md)} {p₀ :
   obtain ⟨c', hc'', rfl⟩ := List.mem_map.mp hc'
   exact ⟨_, (blockSplit_mem hsp).2.1 c' hc'', rfl⟩
 
-/-- Every recursor the stored-recursor check returns is named by a recursor of the block. -/
-theorem checkStoredRecs_name_mem {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
+/-- Every recursor a `StoredRecsRun` returns is named by a recursor of the block. -/
+theorem storedRecsRun_name_mem {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
     {rd : ClassRead md} {block : List (ConstantInfo md)}
     {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
-    (h : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) find? p rd block out = .ok out') :
+    (h : Ix.Kernel.StoredRecsRun find? p rd block out out') :
     ∀ x ∈ out', ∃ ci ∈ block, ci.name = x.1.name := by
-  obtain ⟨cvTs, cs, rs, hsp, hl1, hl2, -, hpos⟩ := Ix.Kernel.checkStoredRecs_inv h
+  obtain ⟨cvTs, cs, rs, hsp, hl1, hl2, -, hpos⟩ := h.inv
   intro x hx
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
   have hi' : i < out.length := hl2 ▸ hi
@@ -157,6 +157,14 @@ theorem checkStoredRecs_name_mem {find? : Key md → Option (ConstantInfo md)} {
   refine ⟨_, (blockSplit_mem hsp).2.2 s (List.mem_of_getElem? hs), ?_⟩
   rw [hxn]
   exact hacc.1
+
+/-- Every recursor the stored-recursor check returns is named by a recursor of the block. -/
+theorem checkStoredRecs_name_mem {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
+    {rd : ClassRead md} {block : List (ConstantInfo md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (h : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) find? p rd block out = .ok out') :
+    ∀ x ∈ out', ∃ ci ∈ block, ci.name = x.1.name :=
+  storedRecsRun_name_mem (Ix.Kernel.storedRecsRun_of_checkStoredRecs h)
 
 /-! ## The pairs `added ++ env`, `added ++ X` -/
 

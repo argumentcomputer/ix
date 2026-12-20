@@ -13,7 +13,7 @@ what a run's admission of one group establishes, and the step from one to the ne
 
 * `Carried lim`: a limit a role context carries. A validation of group `h` runs under
   `Mk(tbl, groupValLimit h, _)`, a typing claim that validates its table under
-  `Mk(tbl, 77, _)`, one that assumes it under `Assumed` (no limit). No context carries the
+  `Mk(tbl, 80, _)`, one that assumes it under `Assumed` (no limit). No context carries the
   limits 34 to 40 or 42 to 45: the well-founded block is validated at 33 and the literal
   support at 41.
 * `BFacts t G R env`: the internal part of the invariant. The prefix invariant at every
@@ -66,7 +66,7 @@ abbrev valLimit (g : Nat) : Nat := RoleVal.groupValLimit g
 /-- **A limit a role context carries**: none (an assuming context), the group count (a
 validating typing claim), or the validation limit of a group. -/
 def Carried (lim : Option Nat) : Prop :=
-  lim = none ∨ lim = some 77 ∨ ∃ h, lim = some (RoleVal.groupValLimit h)
+  lim = none ∨ lim = some 80 ∨ ∃ h, lim = some (RoleVal.groupValLimit h)
 
 theorem carried_valLimit (g : Nat) : Carried (some (valLimit g)) :=
   Or.inr (Or.inr ⟨g, rfl⟩)

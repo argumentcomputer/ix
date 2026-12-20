@@ -84,7 +84,7 @@ def aggregateContext (p : Cli.Parsed) (ixvm aggregation : Selected) : IO FormalA
 /-- The root statement `manifest` folds to over the environment at `ixe`,
 with every constant audited, as `ix verify --aggregate` recomputes it. -/
 def expectedRoot (ixe manifest : String) : IO Ix.Claim := do
-  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding
+  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBindingVerify
     (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile ixe))))
   let view ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile manifest))
   unless ← Ix.Shard.shardsCover env view.shards do
@@ -103,7 +103,7 @@ def prove (p : Cli.Parsed) (ctx : FormalAggregate.Context) (ixe name out : Strin
   let proven := (dir / "proven.ixes").toString
   Ix.KernelCheck.rsEnvExtractFFI ixe #[name] one true
   Ix.KernelCheck.rsShardEnvStaticFFI one Ix.Cli.BenchCmd.proveShards.toUSize 0 5 manifest
-  let (_, handle) ← Ix.Check.loadBoundIxe one
+  let (_, handle) ← Ix.Check.loadBoundIxe one (witnessModelForm ctx.compiledIxvm)
   let options ← hostOptions p
   let lanes := Ix.Cli.BenchCmd.proveShards
   let storeDir := (← Store.customStoreDir?).map (·.toString)
@@ -157,7 +157,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
       pure (ixvm, some aggregation)
     else pure (← artifact p registry, none)
   checkCompiledProvingIdentity p ixvm
-  let (ixonEnv, handle) ← Ix.Check.loadBoundIxe ixe
+  let (ixonEnv, handle) ← Ix.Check.loadBoundIxe ixe (witnessModelForm ixvm.compiledPin?.isSome)
   let some addr := Ix.Cli.NameResolve.resolveIxeAddr ixonEnv name
     | p.printError s!"error: {name} not found in {ixe}"; return exitUsage
   let claim ← Ix.Check.checkClaimOf ixonEnv addr

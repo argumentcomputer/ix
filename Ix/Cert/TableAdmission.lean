@@ -595,11 +595,41 @@ theorem eqns_of {t : RoleTable} {envA : Env .anon} {ev : Evidences .anon}
     | error _ => simp [isOk]
     | ok u => exact fun _ => ⟨pureFuel, hc⟩
 
+/-- A binding claim checks even wrappers that no recursor consumed. -/
+def wrappersOk (t : RoleTable) (envA : Env .anon) : Bool :=
+  t.bound.all fun (r, _) => match r.wrapperArity? with
+    | none => true
+    | some n =>
+      match envA.find? (.role r) with
+      | some (.defnInfo cv v _) => cv.levelParams.length == 1 && Semantics.lamFirstArity v 0 == some n
+      | _ => false
+
+theorem wrappers_of {t : RoleTable} {envA : Env .anon}
+    (h : wrappersOk t envA = true) : IxVM.Refinement.WrappersValid t envA := by
+  intro r bound n spec
+  unfold RoleTable.addressOf? at bound
+  cases hf : t.bound.find? (·.1 == r) with
+  | none => simp [hf] at bound
+  | some pair =>
+    obtain ⟨s, addr⟩ := pair
+    have hs : s = r := by simpa using Array.find?_some hf
+    subst s
+    unfold wrappersOk at h
+    rw [← Array.all_toList, List.all_eq_true] at h
+    have ok := h _ (Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hf))
+    simp only [Role.wrapperArity?_spec, spec] at ok
+    split at ok
+    · rename_i cv v hint found
+      simp only [Bool.and_eq_true, beq_iff_eq] at ok
+      simp only [Semantics.wrapperArity, found, ok.2]
+    · cases ok
+
 /-- **What the fold does not check on its own**, decided: theorems' statements are
 propositions, no user axiom is declared, and the role specifications hold. -/
 def declsOk (t : RoleTable) (envA : Env .anon) (ev : Evidences .anon)
     (ds : List (Declaration .anon)) : Bool :=
-  ds.all (thmInProp envA) && (userAxiomsOfDecls ds).isEmpty && anchorsOk ds && eqnsOk t envA ev
+  ds.all (thmInProp envA) && (userAxiomsOfDecls ds).isEmpty && anchorsOk ds &&
+    wrappersOk t envA && eqnsOk t envA ev
 
 theorem declsOk_sound {t : RoleTable} {b : Binding} {envA : Env .anon} {ev : Evidences .anon}
     {ds : List (Declaration .anon)} (h : declsOk t envA ev ds = true) :
@@ -607,10 +637,10 @@ theorem declsOk_sound {t : RoleTable} {b : Binding} {envA : Env .anon} {ev : Evi
       IxVM.Refinement.BindingSpecs t b envA ds := by
   unfold declsOk at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hthm, hax⟩, hanc⟩, heqns⟩ := h
+  obtain ⟨⟨⟨⟨hthm, hax⟩, hanc⟩, hwrap⟩, heqns⟩ := h
   rw [List.isEmpty_iff] at hax
   obtain ⟨hmis, htyped⟩ := anchors_of hanc
-  refine ⟨theoremsInProp_of hthm, ?_, hmis, htyped, ev, eqns_of heqns⟩
+  refine ⟨theoremsInProp_of hthm, ?_, hmis, htyped, wrappers_of hwrap, ev, eqns_of heqns⟩
   intro cv hcv
   rw [hax] at hcv
   cases hcv

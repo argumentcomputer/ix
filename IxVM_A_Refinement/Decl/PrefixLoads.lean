@@ -131,7 +131,7 @@ theorem prefixLoadFacts_of_empty {c : Ctx} (hdec : Ingress.EnvDecoded c.E)
       etaIota := ?_, recordShape := ?_, inductBlock := ?_, projCtorTele := ?_,
       canonical := ?_, storedRes := fun _ _ _ => Resolved.ne, findRes := fun _ _ _ => Resolved.ne,
       ctorIndRes := fun _ _ _ _ _ _ _ _ => Resolved.ne,
-      ctorIndPerm := fun _ _ _ _ _ _ _ _ _ _ _ _ _ => inferInstance,
+      ctorIndPerm := fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => inferInstance,
       roleRes := fun _ _ _ _ _ => Resolved.ne,
       projFire := projTablesFire_of_noTable fun _ _ h => noFind henv h }
   · intro addr ptr h h' cs a ev hall _ hg ha
@@ -156,7 +156,7 @@ theorem prefixLoadFacts_of_empty {c : Ctx} (hdec : Ingress.EnvDecoded c.E)
     subst hip
     obtain ⟨ci, hci⟩ := hres.projCtor bp i h b hall hb
     exact (noFind henv hci).elim
-  · intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i _ _ _ _ _ _ _ _ j cvC nP nF hctor
+  · intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i _ _ _ _ _ _ _ _ _ _ j cvC nP nF hctor
     exact (noFind henv hctor).elim
   · intro ap ptr h h' cs a nl ty u blk p i b cvT caps cvC nPc _ _ _ _ _ hfind
     exact (noFind henv hfind).elim

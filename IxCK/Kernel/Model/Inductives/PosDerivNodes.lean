@@ -250,7 +250,9 @@ theorem drop_stack {m : EnvModel V env} {ctx : (NestCtx md)} {Δ0 : List AnnotTe
 recorded block, its level parameters and parameter count. -/
 theorem key_block {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {n : Key md} {nPc : Nat} {L : List ((ConstantVal md) × Nat)}
-    (hq : Ix.Kernel.nestContainer ctx n = some (nPc, L)) (hnm : ctx.names.contains n = false)
+    (hq : Ix.Kernel.nestContainer ctx n = some (nPc, L))
+    (hsort : ∀ cv caps, env.find? n = some (.indInfo cv caps) → cv.HasInstSort)
+    (hnm : ctx.names.contains n = false)
     (hquot : n ≠ Ix.Kernel.quotName) :
     ∃ D ∈ mp.lfpBlocks, ∃ mm, mm < D.k ∧ D.member mm = n ∧ ∃ cv caps lps,
       env.find? n = some (.indInfo cv caps) ∧
@@ -261,7 +263,7 @@ theorem key_block {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (N
         lps.Nodup) := by
   obtain ⟨cv, caps, hfc⟩ := nestContainer_find hq
   rw [hcov.find] at hfc
-  obtain ⟨D, hD, mm, hmm, hn⟩ := hcov.cover n cv caps hfc hnm hquot
+  obtain ⟨D, hD, mm, hmm, hn⟩ := hcov.cover n cv caps hfc (hsort cv caps hfc) hnm hquot
   subst hn
   obtain ⟨lps, hlps, hlenP0, hcvl, hnL0⟩ := contBlock_facts mp hcov hD hmm hfc hq
   exact ⟨D, hD, mm, hmm, rfl, cv, caps, lps, hfc, hlps, hlenP0, hcvl,
@@ -278,8 +280,8 @@ theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) {prog : List (NestHole md)}
     {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
     {ctors : List ((ConstantVal md) × Nat)} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
-    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length)
-      ⟨p.1, us, ds⟩ = .ok (nI, p.2))
+    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length)
+      ⟨p.1, us, ds⟩ nI p.2)
     (hgrp : grp.map (·.1) = (grp.headD default).1 :: Ix.Kernel.nestFrameMates ctx (grp.headD default).1)
     (hctors : groupCtors ctx ds.length (grp.map (·.1)) = some ctors)
     (hkty : ∃ ty, O.ops.inferType env (ctx.hiAt prog.length)
@@ -364,12 +366,18 @@ theorem frameNodes_of {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx 
     (hCds : ∀ x ∈ ds, CtxOkP mp.base2 φ (ctx.hiAt prog.length) (stackCtx mp.base2 φ ctx prog Δ0) x)
     (hLds : ∀ x ∈ ds, Expr.LeavesBounded x) : NodesSem mp.base2 φ ctx Δ0 ts := by
   obtain ⟨hne, ⟨hnm, hquot⟩, ⟨L, hq⟩, hinst, -⟩ := posD_frame_inv hfrD
-  obtain ⟨D, hD, mm, hmm, hmn, cv, caps, lps, hfc, hlps, hlenP0, hcvl, hnL⟩ :=
-    key_block mp hcov hq hnm hquot
   obtain ⟨p₀, ps₀, rfl⟩ := List.exists_cons_of_ne_nil hne
-  simp only [List.headD_cons] at hmn hfc
+  simp only [List.headD_cons] at hnm hquot hq
   obtain ⟨nI, hnI⟩ := hinst p₀ List.mem_cons_self
-  obtain ⟨cvC, capsC, hfC, hul⟩ := Ix.Kernel.nestInstType_lvls hnI
+  have hsort : ∀ cv caps, env.find? p₀.1 = some (.indInfo cv caps) → cv.HasInstSort := by
+    intro cv caps hf
+    obtain ⟨cv', caps', hf', -, -, hcty', s', hs', -⟩ := hnI
+    rw [hcov.find, hf] at hf'
+    obtain ⟨rfl, rfl⟩ : cv = cv' ∧ caps = caps' := by simpa using hf'
+    exact ⟨us, ds, p₀.2, s', hcty', hs'⟩
+  obtain ⟨D, hD, mm, hmm, hmn, cv, caps, lps, hfc, hlps, hlenP0, hcvl, hnL⟩ :=
+    key_block mp hcov hq hsort hnm hquot
+  obtain ⟨cvC, capsC, hfC, hul⟩ := hnI.lvls
   rw [hcov.find, hfc] at hfC
   obtain ⟨rfl, rfl⟩ : cv = cvC ∧ caps = capsC := by simpa using hfC
   rw [hcvl] at hul

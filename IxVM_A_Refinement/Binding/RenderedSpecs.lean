@@ -48,7 +48,7 @@ def specDecl (r : Role) : Option (List Ix.Kernel.LevelParam × KExpr) :=
   | .anchor n ty => some (List.range n, ty)
   | .ops ty _ => some ([], ty)
   | .axiom n (some ty) => some (List.range n, ty)
-  | .axiom _ none => none
+  | .axiom _ none | .wrapper _ => none
   | .eqns n ty _ => some (List.range n, ty)
 
 /-- **A role's specified type, its universe parameters by position** (the circuit names a

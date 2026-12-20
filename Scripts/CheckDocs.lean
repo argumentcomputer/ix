@@ -280,6 +280,7 @@ def scanLeanFileForTargets (content : String) (targets : Std.HashSet String)
     (shortTargets : Std.HashSet String) : Array String := Id.run do
   let mut found : Array String := #[]
   let mut nsStack : Array String := #[]
+  let mut scopes : Array (String × Bool) := #[]
   let declKeywords : List String := [
     "theorem", "lemma", "def", "abbrev", "structure", "inductive", "class",
     "opaque", "axiom", "instance"
@@ -295,15 +296,26 @@ def scanLeanFileForTargets (content : String) (targets : Std.HashSet String)
       let ns := (rest.splitOn " ").head?.getD ""
       if !ns.isEmpty then
         nsStack := nsStack.push ns
+        scopes := scopes.push (ns, true)
         let fullNs := ".".intercalate nsStack.toList
         if targets.contains fullNs then found := found.push fullNs
         if targets.contains ns then found := found.push ns
       continue
-    if trimmed == "end" || trimmed.startsWith "end " then
-      if nsStack.size > 0 then
-        let rest := (trimmed.drop 3).trimAscii.toString
-        if rest.isEmpty || rest == nsStack.back! then
-          nsStack := nsStack.pop
+    -- A section has its own `end` but does not qualify declaration names.
+    let line := trimmed.trimAscii.toString
+    let directive := ((line.splitOn " --").head?.getD "").trimAscii.toString
+    let sectionName := (directive.drop 8).trimAscii.toString
+    if directive == "section" ||
+        (directive.startsWith "section " && sectionName.all isIdentChar) ||
+        directive == "public section" || directive == "@[expose] public section" then
+      scopes := scopes.push (if directive.startsWith "section " then sectionName else "", false)
+      continue
+    if line == "end" || line.startsWith "end " then
+      if let some (name, isNs) := scopes.back? then
+        let rest := ((line.drop 3).trimAscii.toString.splitOn " ").head?.getD ""
+        if rest.isEmpty || rest == name || rest.startsWith "--" then
+          scopes := scopes.pop
+          if isNs then nsStack := nsStack.pop
       continue
     -- Quick filter: skip lines that don't start with an attribute/modifier/decl keyword
     let tokens := ((trimmed.splitOn " ").filter (!·.isEmpty)).toArray
@@ -337,6 +349,10 @@ def scanLeanFileForTargets (content : String) (targets : Std.HashSet String)
             found := found.push name
   return found
 
+#guard scanLeanFileForTargets
+  "namespace N\n/- A binding\nsection stored in the file. -/\nsection\nsection Inner\nend Inner\nend\ntheorem kept : True := trivial\nend N"
+  (Std.HashSet.ofList ["N.kept"]) (Std.HashSet.ofList ["kept"]) == #["N.kept"]
+
 /-- Map a tracked identifier to prioritized directories to search first (fast path),
     followed by fallback root directories for its prefix. -/
 def candidateDirsForIdent (ident : String) : List FilePath :=
@@ -346,6 +362,7 @@ def candidateDirsForIdent (ident : String) : List FilePath :=
     | "Ix" :: "Kernel" :: "Admission" :: _ => ["IxCK/Kernel/Admission"]
     | "Ix" :: "Kernel" :: _ => ["IxCK/Kernel"]
     | "Ix" :: "Cert" :: "MultiStark" :: _ => ["Ix/Cert/MultiStark"]
+    | "Ix" :: "Cert" :: "BackendAgreement" :: _ => ["IxCCAiur"]
     | "Ix" :: "Cert" :: "Aggr" :: _ => ["Ix/Cert/Aggr"]
     | "Ix" :: "Cert" :: "ProgramBridge" :: _ => ["Ix/Cert/ProgramBridge"]
     | "Ix" :: "Cert" :: "Security" :: _ => ["Ix/Cert/Security"]
@@ -367,6 +384,7 @@ def candidateDirsForIdent (ident : String) : List FilePath :=
       [".lake/packages/certifri-proofs/Proofs",
        ".lake/packages/certifri-proofs/CertiFri",
        ".lake/packages/certifri-proofs/CertiFriP3"]
+    | "IxCC" :: "AiurBackend" :: _ => ["IxCCAiur/IxCCAiur"]
     | "IxCC" :: "Correct" :: _ => ["IxCC/IxCCCorrect"]
     | "IxCC" :: "Recheck" :: _ => ["IxCC/IxCC/Recheck"]
     | "IxCC" :: "X86" :: _ => ["IxCC/IxCC/X86"]

@@ -1385,6 +1385,44 @@ impl ClaimContext {
   /// a Lean 4 native-evaluation auxiliary compiler-trust axiom
   /// (`native_eval_axiom_addrs`).
   pub fn user_axioms(env: &Env) -> Vec<Address> {
+    (*Self::user_axioms_cached(env)).clone()
+  }
+
+  /// Cached view of [`Self::user_axioms`], rebuilt when `env`'s constant
+  /// table, named table, or role binding changes.
+  pub fn user_axioms_cached(env: &Env) -> std::sync::Arc<Vec<Address>> {
+    use crate::env::{UserAxiomsEntry, same_role_binding};
+    let consts_len = env.consts.len();
+    let consts_rev = env.consts_rev();
+    let named_len = env.named.len();
+    let named_rev = env.named_rev();
+    let mut slot = env
+      .user_axioms_cache
+      .0
+      .lock()
+      .unwrap_or_else(|poison| poison.into_inner());
+    if let Some(entry) = slot.as_ref()
+      && entry.consts_len == consts_len
+      && entry.consts_rev == consts_rev
+      && entry.named_len == named_len
+      && entry.named_rev == named_rev
+      && same_role_binding(&entry.binding, &env.role_binding)
+    {
+      return entry.axioms.clone();
+    }
+    let axioms = std::sync::Arc::new(Self::compute_user_axioms(env));
+    *slot = Some(UserAxiomsEntry {
+      consts_len,
+      consts_rev,
+      named_len,
+      named_rev,
+      binding: env.role_binding.clone(),
+      axioms: axioms.clone(),
+    });
+    axioms
+  }
+
+  fn compute_user_axioms(env: &Env) -> Vec<Address> {
     let Some(binding) = &env.role_binding else {
       return Vec::new();
     };
@@ -1413,7 +1451,7 @@ impl ClaimContext {
   pub fn user_axiom_tree(
     env: &Env,
   ) -> Option<crate::assumption_tree::AssumptionTree> {
-    let axioms = Self::user_axioms(env);
+    let axioms = Self::user_axioms_cached(env);
     crate::assumption_tree::AssumptionTree::canonical(&axioms)
   }
 
@@ -1458,7 +1496,7 @@ impl ClaimContext {
 /// canonical encoding of the role specifications. Pinned here and checked
 /// against the Lean value by the `claim` test suite.
 pub const SPEC_DIGEST_HEX: &str =
-  "7c894b82b6b983c8119be4fa70f256df2c76ca8bcbd00fd32756c524618ddea2";
+  "5cacd97c122c036ad6df92555ddfc8cdd1bdfab51d1d78ff1b2e6e4d5fdab17c";
 
 /// [`SPEC_DIGEST_HEX`] as an address.
 pub fn spec_digest() -> Address {

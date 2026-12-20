@@ -19,7 +19,7 @@
 //! | 3  | reducibility hint, numeric tag  | definition address          |
 //! | 4  | blob bytes                      | blob address                |
 //! | 6  | role binding bytes              | binding address             |
-//! | 7  | model payload ([`ModelAdvice`]) | inductive block address     |
+//! | 3  | IxVM-A family locator (32 bytes) | 256 followed by the 32-byte block address |
 //!
 //! Constant and blob addresses share a hash codomain, so one address can
 //! be seeded on both channel 2 and channel 4. The kernel decides which
@@ -35,10 +35,10 @@
 //! Arena offsets are assigned per channel in stream order and are visible
 //! in execution records, so the order is part of the recipe:
 //!
-//! 1. channels ascend: 0, 1, 2, 3, 4, 6, 7;
+//! 1. channels ascend: 0, 1, 2, 3, 4, 6;
 //! 2. channel 1 follows the claim's fields: the subject tree of a
 //!    `CheckEnv` claim, then its assumption tree when present;
-//! 3. channels 2, 3, 4 and 7 ascend by address bytes.
+//! 3. constant, hint, family locator and blob streams each ascend by address bytes.
 //!
 //! The order depends only on the environment and the request, never on
 //! hash-set iteration, so building twice yields identical streams.
@@ -61,27 +61,24 @@
 //! `Muts` block it reaches, together with every primitive the kernel may
 //! fabricate references to while reducing, and the binding's roots.
 //!
-//! # Models
+//! # Family locators
 //!
-//! A mutual or nested inductive block is checked against model advice
-//! ([`ModelAdvice`], carried by [`Env::models`]). The scope follows each
-//! block's advice dependencies and the generated records' edges, the
-//! records, hints and blobs ship on channels 2, 3 and 4 where the
-//! environment has none of its own, and every block in scope with a
-//! payload ships it on channel 7. This is `IxVM.ClaimHarness.addEntries`.
-
-use std::borrow::Cow;
-use std::fmt;
+//! All recursors travel as ordinary constant records. IxVM-A also
+//! requests a fixed-size hint naming a recursor record. The selector
+//! follows the first motive carrier, then the major premise if needed.
+//! Ties are resolved by the least record address on the wire.
 
 use ix_common::address::Address;
 use ix_common::env::ReducibilityHints;
 use ix_common::prim_addrs::PrimAddrs;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
+use std::fmt;
 
 use crate::assumption_tree::AssumptionTree;
 use crate::env::Env;
 use crate::lazy::BytesSource;
-use crate::model_advice::ModelAdvice;
+
 use crate::proof::{Claim, ClaimContext, spec_digest};
 use crate::role_table::RoleTable;
 use crate::shard_claim::{outside_logic_at, shard_check_env_claim};
@@ -92,7 +89,7 @@ pub const CONSTANT_CHANNEL: u8 = 2;
 pub const HINT_CHANNEL: u8 = 3;
 pub const BLOB_CHANNEL: u8 = 4;
 pub const ROLE_CHANNEL: u8 = 6;
-pub const MODEL_CHANNEL: u8 = 7;
+pub const FAMILY_PREFIX: u64 = 256;
 
 /// The key a stream is stored under.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -102,6 +99,8 @@ pub enum StreamKey {
   ClaimDigest(Address),
   /// A content address, keyed as its 32 bytes.
   Address(Address),
+  /// Family hints and reducibility hints occupy disjoint key domains.
+  Family(Address),
 }
 
 impl StreamKey {
@@ -110,6 +109,9 @@ impl StreamKey {
   pub fn words(&self) -> Vec<u64> {
     match self {
       StreamKey::ClaimDigest(digest) => packed_digest_words(digest).to_vec(),
+      StreamKey::Family(block) => std::iter::once(FAMILY_PREFIX)
+        .chain(block.as_bytes().iter().copied().map(u64::from))
+        .collect(),
       StreamKey::Address(addr) => {
         addr.as_bytes().iter().map(|b| u64::from(*b)).collect()
       },
@@ -387,16 +389,17 @@ impl<'a> Statement<'a> {
     let binding = env.role_binding.as_ref().ok_or(WitnessError::Unbound)?;
     // A context naming user axioms has the kernel load their tree and every
     // axiom in it (`KernelRoles::load_role_ctx`), whatever the target.
-    let axioms = self
-      .claim
-      .context()
-      .and_then(|c| c.axioms.as_ref())
-      .map(|root| {
-        ClaimContext::user_axiom_tree(env)
-          .filter(|tree| tree.root() == *root)
-          .ok_or(WitnessError::AxiomsMismatch)
-      })
-      .transpose()?;
+    let (axioms, user_axioms) =
+      match self.claim.context().and_then(|c| c.axioms.as_ref()) {
+        Some(root) => {
+          let uax = ClaimContext::user_axioms_cached(env);
+          let tree = AssumptionTree::canonical(&uax)
+            .filter(|tree| tree.root() == *root)
+            .ok_or(WitnessError::AxiomsMismatch)?;
+          (Some(tree), Some(uax))
+        },
+        None => (None, None),
+      };
     let mut claim_bytes = Vec::new();
     self.claim.put(&mut claim_bytes);
     let digest = Address::hash(&claim_bytes);
@@ -411,7 +414,9 @@ impl<'a> Statement<'a> {
       if !self.trees.iter().any(|t| t.root() == tree.root()) {
         streams.push(tree_stream(tree));
       }
-      roots.extend(ClaimContext::user_axioms(env));
+      if let Some(uax) = &user_axioms {
+        roots.extend(uax.iter().cloned());
+      }
     }
     let scope = witness_scope(env, &roots, &self.assumed, form);
     streams.extend(scope_streams(env, &scope));
@@ -420,7 +425,6 @@ impl<'a> Statement<'a> {
       key: StreamKey::Address(binding.address.clone()),
       payload: Payload::Bytes(BytesSource::Heap(binding.bytes.clone())),
     });
-    streams.extend(model_streams(env, &scope));
     Ok(ClaimWitness { claim: self.claim, claim_bytes, digest, streams })
   }
 }
@@ -445,20 +449,28 @@ pub fn hint_tag(hint: &ReducibilityHints) -> u64 {
   }
 }
 
+fn primitive_addresses_slice() -> &'static [Address] {
+  static PRIM_ADDRS: std::sync::OnceLock<Vec<Address>> =
+    std::sync::OnceLock::new();
+  PRIM_ADDRS.get_or_init(|| {
+    let mut addrs: Vec<Address> = PrimAddrs::lean_parity_table()
+      .iter()
+      .map(|(name, hex)| {
+        Address::from_hex(hex)
+          .unwrap_or_else(|| panic!("primitive {name}: invalid address hex"))
+      })
+      .collect();
+    addrs.extend(
+      PrimAddrs::reserved_marker_addrs().into_iter().map(|(_, addr)| addr),
+    );
+    addrs
+  })
+}
+
 /// Every primitive address the kernel can name: the Lean parity table and
 /// the reserved reduction markers.
 pub fn primitive_addresses() -> Vec<Address> {
-  let mut addrs: Vec<Address> = PrimAddrs::lean_parity_table()
-    .iter()
-    .map(|(name, hex)| {
-      Address::from_hex(hex)
-        .unwrap_or_else(|| panic!("primitive {name}: invalid address hex"))
-    })
-    .collect();
-  addrs.extend(
-    PrimAddrs::reserved_marker_addrs().into_iter().map(|(_, addr)| addr),
-  );
-  addrs
+  primitive_addresses_slice().to_vec()
 }
 
 /// The constants the role binding names: every bound role and every proof
@@ -487,9 +499,8 @@ pub fn binding_roots(env: &Env) -> Vec<Address> {
 /// bodies, whose references are reachable from nowhere else.
 ///
 /// Every inductive block the claim's checker installs brings its recursor
-/// records and their closure, and names its recursor block on channel 7
-/// ([`add_recursors`]): IxVM installs an inductive block only with its
-/// recursors, and no edge leads from a block to them. `assumed` holds the
+/// records and their closure. Recursors reference the block, so the
+/// forward walk alone cannot discover them. `assumed` holds the
 /// claim's assumption leaves; a block reached only through them is not
 /// installed and gains nothing. `form` says which program the witness is for
 /// ([`ModelForm`]).
@@ -501,59 +512,63 @@ pub fn witness_scope(
 ) -> WitnessScope {
   let mut all_roots = roots.to_vec();
   all_roots.extend(
-    primitive_addresses().into_iter().filter(|a| env.consts.contains_key(a)),
+    primitive_addresses_slice()
+      .iter()
+      .filter(|a| env.consts.contains_key(*a))
+      .cloned(),
   );
   all_roots.extend(binding_roots(env));
-  let addrs = match form.models(env) {
-    Some(models) if !models.is_empty() => {
-      let mut closure = FxHashSet::default();
-      walk(env, Some(models), &mut closure, all_roots.clone(), None);
-      closure
-    },
-    _ => env.bfs_closure(&all_roots),
-  };
-  #[cfg_attr(target_arch = "riscv64", allow(unused_mut))]
-  let mut scope = WitnessScope { addrs, heads: FxHashMap::default(), form };
   #[cfg(not(target_arch = "riscv64"))]
-  add_recursors(env, &mut scope, all_roots, assumed);
+  {
+    if assumed.is_empty() {
+      let addrs = env.bfs_closure(&all_roots);
+      let fresh: Vec<Address> = addrs.iter().cloned().collect();
+      let mut scope = WitnessScope { addrs, heads: FxHashMap::default(), form };
+      add_recursors(env, &mut scope, None, fresh, assumed);
+      scope
+    } else {
+      // Walk the installed subgraph first, collecting assumed cut-points hit
+      // along the way, then extend the full scope from those leaves so no
+      // installed constant is decoded twice.
+      let mut installed = FxHashSet::default();
+      let mut hit_assumed = Vec::new();
+      let fresh = walk(
+        env,
+        &mut installed,
+        all_roots,
+        Some(assumed),
+        Some(&mut hit_assumed),
+      );
+      let mut addrs = installed.clone();
+      walk(env, &mut addrs, hit_assumed, None, None);
+      let mut scope = WitnessScope { addrs, heads: FxHashMap::default(), form };
+      add_recursors(env, &mut scope, Some(installed), fresh, assumed);
+      scope
+    }
+  }
   #[cfg(target_arch = "riscv64")]
-  let _ = assumed;
-  scope
+  {
+    let _ = assumed;
+    let addrs = env.bfs_closure(&all_roots);
+    WitnessScope { addrs, heads: FxHashMap::default(), form }
+  }
 }
 
 /// What a witness carries for inductive blocks, by the program that reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelForm {
-  /// IxVM-A: the environment's model advice (records, hints and blobs on
-  /// channels 2 to 4, dependencies in the scope), each model payload on
-  /// channel 7, and a recursor head for every other installed block.
-  Payloads,
-  /// IxVM-C: no model advice at all; channel 7 carries exactly the recursor
-  /// head of every installed safe inductive block, modeled or not.
-  HeadsOnly,
+  /// IxVM-A receives the addresses of installed families' ordinary recursor records.
+  Locators,
+  /// IxVM-C derives the reverse edges from ordinary recursor records.
+  RecordsOnly,
 }
 
-impl ModelForm {
-  /// The model advice a witness of this form draws on.
-  fn models(self, env: &Env) -> Option<&ModelAdvice> {
-    match self {
-      ModelForm::Payloads => Some(&env.models),
-      ModelForm::HeadsOnly => None,
-    }
-  }
-}
-
-/// A witness's byte scope ([`witness_scope`]) with the recursor block each
-/// installed inductive block names on channel 7.
+/// A witness's byte scope and any extra recursor heads for IxVM-A.
 #[derive(Debug, Clone)]
 pub struct WitnessScope {
-  /// Every address whose constant, hint, blob or model payload ships.
+  /// Every address whose constant, hint or blob ships.
   pub addrs: FxHashSet<Address>,
-  /// Per installed inductive block that gets a recursor head
-  /// ([`crate::model_advice::recursor_head`]), the recursor record it names:
-  /// every installed block for [`ModelForm::HeadsOnly`], those without a model
-  /// payload ([`crate::model_advice::carries_model`]) for
-  /// [`ModelForm::Payloads`].
+  /// The selected recursor address for each installed family in IxVM-A.
   pub heads: FxHashMap<Address, Address>,
   /// The program the scope is for.
   pub form: ModelForm,
@@ -561,36 +576,22 @@ pub struct WitnessScope {
 
 /// Extend `scope` for the blocks the claim's checker installs: the safe
 /// inductive blocks reached from `roots` without passing through an address
-/// of `assumed` ([`installed_walk`]). Each brings every recursor record of
+/// of `assumed`. Each brings every recursor record of
 /// [`crate::shard::RecursorIndex`] that eliminates it, walked into
 /// `scope.addrs` with the edges of [`witness_scope`]; what a recursor reaches
-/// outside `assumed` is installed in turn, to a fixed point. Each such block
-/// gets a recursor head naming its first recursor record, unless the scope
-/// keeps model payloads and the block has one. Unsafe blocks gain none: IxVM
-/// refuses them.
+/// outside `assumed` is installed in turn, to a fixed point. For IxVM-A,
+/// the least authenticated candidate is its locator.
+/// Unsafe blocks gain none because IxVM refuses them.
 #[cfg(not(target_arch = "riscv64"))]
 fn add_recursors(
   env: &Env,
   scope: &mut WitnessScope,
-  roots: Vec<Address>,
+  mut installed: Option<FxHashSet<Address>>,
+  mut fresh: Vec<Address>,
   assumed: &FxHashSet<Address>,
 ) {
-  use crate::model_advice::carries_model;
   use crate::shard::{RecursorIndex, is_safe_inductive_block_at};
-  let models = scope.form.models(env);
-  let has_model = |a: &Address| {
-    models.is_some_and(|m| m.payloads.get(a).is_some_and(|p| carries_model(p)))
-  };
   let mut index: Option<std::sync::Arc<RecursorIndex>> = None;
-  // With no assumption every address of the scope is installed, and the
-  // scope walk itself reports what each round adds.
-  let mut installed: Option<FxHashSet<Address>> = None;
-  let mut fresh: Vec<Address> = if assumed.is_empty() {
-    scope.addrs.iter().cloned().collect()
-  } else {
-    let set = installed.insert(FxHashSet::default());
-    installed_walk(env, models, set, roots, assumed)
-  };
   loop {
     let mut recursors: Vec<Address> = Vec::new();
     for addr in &fresh {
@@ -599,8 +600,9 @@ fn add_recursors(
       }
       let index = index.get_or_insert_with(|| RecursorIndex::of(env));
       let owners = index.recursors(addr);
-      if let Some(first) = owners.first()
-        && !has_model(addr)
+      if scope.form == ModelForm::Locators
+        && let Some(first) =
+          owners.iter().find(|a| family_owner(env, a).as_ref() == Some(addr))
       {
         scope.heads.insert(addr.clone(), first.clone());
       }
@@ -609,66 +611,145 @@ fn add_recursors(
     if recursors.is_empty() {
       return;
     }
-    let unseen: Vec<Address> =
-      recursors.iter().filter(|r| !scope.addrs.contains(*r)).cloned().collect();
-    let added = walk(env, models, &mut scope.addrs, unseen, None);
     fresh = match installed.as_mut() {
-      None => added,
-      Some(set) => installed_walk(env, models, set, recursors, assumed),
+      None => {
+        let unseen: Vec<Address> = recursors
+          .into_iter()
+          .filter(|r| !scope.addrs.contains(r))
+          .collect();
+        walk(env, &mut scope.addrs, unseen, None, None)
+      },
+      Some(set) => {
+        let mut hit_assumed = Vec::new();
+        let newly_installed =
+          walk(env, set, recursors, Some(assumed), Some(&mut hit_assumed));
+        for a in &newly_installed {
+          scope.addrs.insert(a.clone());
+        }
+        walk(env, &mut scope.addrs, hit_assumed, None, None);
+        newly_installed
+      },
     };
   }
 }
 
-/// [`walk`] that neither enters nor expands an address of `assumed`: what
-/// the claim's checker installs rather than takes as an assumption.
+/// Extend the scope through ordinary records, stopping at skipped addresses.
+/// When `hit_skipped` is `Some`, every skipped address encountered is recorded
+/// there so a follow-up walk can expand the skipped frontier without re-walking
+/// the already-visited subgraph.
 #[cfg(not(target_arch = "riscv64"))]
-fn installed_walk(
-  env: &Env,
-  models: Option<&ModelAdvice>,
-  installed: &mut FxHashSet<Address>,
-  queue: Vec<Address>,
-  assumed: &FxHashSet<Address>,
-) -> Vec<Address> {
-  walk(env, models, installed, queue, Some(assumed))
-}
-
-/// Extend `closure` with everything `queue` reaches along the edges of
-/// [`Env::bfs_closure`] and, given model advice, each modeled block's advice
-/// dependencies and the edges of the generated records (as
-/// `IxVM.ClaimHarness.closureFromRoots` does), never entering an address of
-/// `skip`. Returns the addresses it adds.
 fn walk(
   env: &Env,
-  models: Option<&ModelAdvice>,
   closure: &mut FxHashSet<Address>,
   mut queue: Vec<Address>,
   skip: Option<&FxHashSet<Address>>,
+  mut hit_skipped: Option<&mut Vec<Address>>,
 ) -> Vec<Address> {
   let mut added: Vec<Address> = Vec::new();
+  let mut edges: Vec<Address> = Vec::new();
   while let Some(addr) = queue.pop() {
-    if skip.is_some_and(|s| s.contains(&addr)) || !closure.insert(addr.clone())
-    {
+    if skip.is_some_and(|s| s.contains(&addr)) {
+      if let Some(hits) = hit_skipped.as_deref_mut() {
+        hits.push(addr);
+      }
+      continue;
+    }
+    if !closure.insert(addr.clone()) {
       continue;
     }
     added.push(addr.clone());
-    if let Some(deps) = models.and_then(|m| m.deps.get(&addr)) {
-      queue.extend(deps.iter().cloned());
-    }
-    let constant =
-      env.consts.get(&addr).and_then(|r| r.value().get().ok()).or_else(|| {
-        models.and_then(|m| m.records.get(&addr)).and_then(|r| r.get().ok())
-      });
+    let constant = env.consts.get(&addr).and_then(|r| r.value().get().ok());
     let Some(c) = constant else { continue };
-    let mut edges = Vec::new();
+    edges.clear();
     Env::closure_edges(&addr, &c, &mut edges);
-    queue.extend(edges.into_iter().filter(|e| !closure.contains(e)));
+    for e in edges.drain(..) {
+      if !closure.contains(&e) {
+        queue.push(e);
+      }
+    }
   }
   added
 }
 
-/// Channel 2, 3 and 4 streams for every address of `scope` the environment
-/// carries (or, for [`ModelForm::Payloads`], its model advice), in stream
-/// order. Other addresses produce no stream.
+/// First-motive selection and fallback use the same sharing and telescope
+/// bounds as the wire reader in `IxCCAiur.IxVM.ClaimVerify`.
+fn family_owner(env: &Env, address: &Address) -> Option<Address> {
+  use crate::constant::{ConstantInfo, MutConst};
+  use crate::expr::Expr;
+  let c = env.consts.get(address)?.value().get_at(address).ok()?;
+  let r = match &c.info {
+    ConstantInfo::Recr(r) if !r.is_unsafe => r,
+    ConstantInfo::Muts(ms)
+      if ms.iter().all(|m| matches!(m,MutConst::Recr(r) if !r.is_unsafe)) =>
+    {
+      let MutConst::Recr(r) = ms.first()? else { return None };
+      r
+    },
+    _ => return None,
+  };
+  let fuel = c.sharing.len().checked_add(65)?;
+  fn unshare<'a>(
+    c: &'a crate::constant::Constant,
+    mut e: &'a Expr,
+  ) -> Option<&'a Expr> {
+    for _ in 0..=c.sharing.len() {
+      let Expr::Share(i) = e else { break };
+      e = c.sharing.get(usize::try_from(*i).ok()?)?.as_ref();
+    }
+    Some(e)
+  }
+  let domain = |count: u64| {
+    let mut e = r.typ.as_ref();
+    for _ in 0..count {
+      let Expr::All(_, body) = unshare(&c, e)? else { return None };
+      e = body;
+    }
+    let Expr::All(ty, _) = unshare(&c, e)? else { return None };
+    Some(ty.as_ref())
+  };
+  fn head<'a>(
+    c: &'a crate::constant::Constant,
+    mut e: &'a Expr,
+    fuel: usize,
+  ) -> Option<&'a Address> {
+    for _ in 0..fuel {
+      e = unshare(c, e)?;
+      let Expr::App(f, _) = e else { break };
+      e = f.as_ref();
+    }
+    let Expr::Ref(i, _) = e else { return None };
+    c.refs.get(usize::try_from(*i).ok()?)
+  }
+  let motive = || {
+    let mut e = domain(r.params)?;
+    for _ in 0..fuel {
+      match e {
+        Expr::Share(i) => e = c.sharing.get(usize::try_from(*i).ok()?)?,
+        Expr::All(ty, body) => {
+          if !matches!(unshare(&c, body)?, Expr::All(..)) {
+            return head(&c, ty.as_ref(), fuel);
+          }
+          e = body;
+        },
+        _ => return None,
+      }
+    }
+    None
+  };
+  let projection = motive().or_else(|| {
+    let offset = r
+      .params
+      .checked_add(r.motives)?
+      .checked_add(r.minors)?
+      .checked_add(r.indices)?;
+    head(&c, domain(offset)?, fuel)
+  })?;
+  let wrapper = env.consts.get(projection)?.value().get_at(projection).ok()?;
+  let ConstantInfo::IPrj(p) = &wrapper.info else { return None };
+  Some(p.block.clone())
+}
+
+/// Ordinary constant, hint, family locator and blob streams in wire order.
 pub fn scope_streams(env: &Env, scope: &WitnessScope) -> Vec<AdviceStream> {
   let mut addrs: Vec<&Address> = scope.addrs.iter().collect();
   addrs.sort_unstable();
@@ -677,75 +758,58 @@ pub fn scope_streams(env: &Env, scope: &WitnessScope) -> Vec<AdviceStream> {
     key: StreamKey::Address(addr.clone()),
     payload,
   };
-  let models = scope.form.models(env);
-  let mut streams = Vec::new();
+  let est_hints = addrs.len().min(env.anon_hints.len());
+  let est_heads = if scope.form == ModelForm::Locators {
+    scope.heads.len()
+  } else {
+    0
+  };
+  let est_blobs = addrs.len().min(env.blobs.len());
+  let mut streams =
+    Vec::with_capacity(addrs.len() + est_hints + est_heads + est_blobs);
   for addr in &addrs {
-    let bytes = match env.consts.get(*addr) {
-      Some(constant) => constant.bytes_source().clone(),
-      None => match models.and_then(|m| m.records.get(*addr)) {
-        Some(record) => record.bytes_source().clone(),
-        None => continue,
-      },
-    };
-    streams.push(stream(CONSTANT_CHANNEL, addr, Payload::Bytes(bytes)));
+    if let Some(record) = env.consts.get(*addr) {
+      streams.push(stream(
+        CONSTANT_CHANNEL,
+        addr,
+        Payload::Bytes(record.bytes_source().clone()),
+      ));
+    }
   }
-  for addr in &addrs {
-    let tag = match env.anon_hints.get(*addr) {
-      Some(hint) => hint_tag(&hint),
-      None => match models.and_then(|m| m.hints.get(*addr)) {
-        Some(&tag) => tag,
-        None => continue,
-      },
-    };
-    streams.push(stream(HINT_CHANNEL, addr, Payload::Tag(tag)));
+  if !env.anon_hints.is_empty() {
+    for addr in &addrs {
+      if let Some(hint) = env.anon_hints.get(*addr) {
+        streams.push(stream(HINT_CHANNEL, addr, Payload::Tag(hint_tag(&hint))));
+      }
+    }
   }
-  for addr in &addrs {
-    let bytes = match env.blobs.get(*addr) {
-      Some(blob) => BytesSource::from(blob.value().clone()),
-      None => match models.and_then(|m| m.blobs.get(*addr)) {
-        Some(blob) => BytesSource::from(blob.clone()),
-        None => continue,
-      },
-    };
-    streams.push(stream(BLOB_CHANNEL, addr, Payload::Bytes(bytes)));
+  if scope.form == ModelForm::Locators && !scope.heads.is_empty() {
+    let mut heads: Vec<(&Address, &Address)> = scope
+      .heads
+      .iter()
+      .filter(|(addr, _)| scope.addrs.contains(*addr))
+      .collect();
+    heads.sort_unstable_by_key(|(addr, _)| *addr);
+    for (addr, rec) in heads {
+      streams.push(AdviceStream {
+        channel: HINT_CHANNEL,
+        key: StreamKey::Family(addr.clone()),
+        payload: Payload::Bytes(BytesSource::from(rec.as_bytes().to_vec())),
+      });
+    }
+  }
+  if !env.blobs.is_empty() {
+    for addr in &addrs {
+      if let Some(blob) = env.blobs.get(*addr) {
+        streams.push(stream(
+          BLOB_CHANNEL,
+          addr,
+          Payload::Bytes(BytesSource::from(blob.value().clone())),
+        ));
+      }
+    }
   }
   streams
-}
-
-/// Channel 7 streams, in address order. This is the one place that decides
-/// what channel 7 carries for each program ([`ModelForm`]):
-/// - [`ModelForm::HeadsOnly`] (IxVM-C): the recursor head
-///   ([`crate::model_advice::recursor_head`]) of every block of
-///   `scope.heads`, and nothing else;
-/// - [`ModelForm::Payloads`] (IxVM-A): every model payload of a block in
-///   `scope.addrs`, with a recursor head in place of the empty or missing
-///   payload of every block of `scope.heads`.
-pub fn model_streams(env: &Env, scope: &WitnessScope) -> Vec<AdviceStream> {
-  let payloads = scope.form.models(env).map(|m| &m.payloads);
-  let mut blocks: Vec<&Address> = scope
-    .addrs
-    .iter()
-    .filter(|a| {
-      scope.heads.contains_key(*a)
-        || payloads.is_some_and(|p| p.contains_key(*a))
-    })
-    .collect();
-  blocks.sort_unstable();
-  blocks
-    .into_iter()
-    .filter_map(|addr| {
-      let payload = match (scope.heads.get(addr), payloads) {
-        (Some(rec_block), _) => crate::model_advice::recursor_head(rec_block),
-        (None, Some(p)) => p.get(addr)?.clone(),
-        (None, None) => return None,
-      };
-      Some(AdviceStream {
-        channel: MODEL_CHANNEL,
-        key: StreamKey::Address(addr.clone()),
-        payload: Payload::Bytes(BytesSource::from(payload)),
-      })
-    })
-    .collect()
 }
 
 #[cfg(test)]
@@ -756,6 +820,7 @@ mod tests {
   };
   use crate::expr::Expr;
   use crate::lazy::LazyConstant;
+  use crate::model_advice::ModelAdvice;
   use crate::shard_claim::inert_users;
   use ix_common::env::DefinitionSafety;
   use std::sync::Arc;
@@ -829,7 +894,7 @@ mod tests {
   }
 
   #[test]
-  fn model_advice_ships_on_its_channels() {
+  fn legacy_model_advice_does_not_extend_scope() {
     let (mut env, a, _, c, _) = chain();
     let model = Address::hash(b"model");
     let elsewhere = Address::hash(b"elsewhere");
@@ -844,7 +909,7 @@ mod tests {
     models.deps.insert(c.clone(), vec![model.clone()]);
     env.models = Arc::new(models);
     let owned = [a];
-    let w = witness(&env, shard(&env, &owned), ModelForm::Payloads).unwrap();
+    let w = witness(&env, shard(&env, &owned), ModelForm::Locators).unwrap();
     let channels: Vec<u8> = w.streams.iter().map(|s| s.channel).collect();
     assert!(channels.is_sorted());
     let find = |channel, addr: &Address| {
@@ -852,17 +917,11 @@ mod tests {
         s.channel == channel && s.key == StreamKey::Address(addr.clone())
       })
     };
-    // The block's dependency is in scope with its record and hint.
-    assert!(find(CONSTANT_CHANNEL, &model).is_some());
-    assert_eq!(find(HINT_CHANNEL, &model).unwrap().payload.values(), [5]);
-    // The environment's own hint wins over the advice's.
+    assert!(find(CONSTANT_CHANNEL, &model).is_none());
+    assert!(find(HINT_CHANNEL, &model).is_none());
     assert_eq!(find(HINT_CHANNEL, &c).unwrap().payload.values(), [301]);
-    // Only blocks in scope ship their payload, after the role binding.
-    let last = w.streams.last().unwrap();
-    assert_eq!(last.channel, MODEL_CHANNEL);
-    assert_eq!(last.key, StreamKey::Address(c.clone()));
-    assert_eq!(last.payload.values(), b"payload".map(u64::from));
-    assert!(find(MODEL_CHANNEL, &elsewhere).is_none());
+    assert!(w.streams.iter().all(|s| s.channel != 7));
+    assert!(w.streams.iter().all(|s| !matches!(s.key, StreamKey::Family(_))));
   }
 
   #[test]
@@ -877,7 +936,7 @@ mod tests {
   fn shard_witness_streams_follow_documented_order() {
     let (env, a, b, c, r) = chain();
     let owned = [a.clone()];
-    let w = witness(&env, shard(&env, &owned), ModelForm::Payloads).unwrap();
+    let w = witness(&env, shard(&env, &owned), ModelForm::Locators).unwrap();
     let Claim::CheckEnv { ctx, root, assumptions: Some(asm) } = &w.claim else {
       panic!("unexpected claim {:?}", w.claim);
     };
@@ -917,7 +976,7 @@ mod tests {
     );
     assert_eq!(
       layout(&w),
-      layout(&witness(&env, shard(&env, &owned), ModelForm::Payloads).unwrap())
+      layout(&witness(&env, shard(&env, &owned), ModelForm::Locators).unwrap())
     );
   }
 
@@ -943,9 +1002,9 @@ mod tests {
     let with_outside = [a.clone(), unsafe_axiom];
     let safe_only = [a];
     let expected =
-      witness(&env, shard(&env, &safe_only), ModelForm::Payloads).unwrap();
+      witness(&env, shard(&env, &safe_only), ModelForm::Locators).unwrap();
     let w =
-      witness(&env, shard(&env, &with_outside), ModelForm::Payloads).unwrap();
+      witness(&env, shard(&env, &with_outside), ModelForm::Locators).unwrap();
     assert_eq!(w.claim, expected.claim);
     assert_eq!(layout(&w), layout(&expected));
     assert_eq!(
@@ -953,7 +1012,7 @@ mod tests {
         &env,
         shard(&env, &with_outside),
         &expected.claim,
-        ModelForm::Payloads,
+        ModelForm::Locators,
       )
       .unwrap()
       .digest,
@@ -967,7 +1026,7 @@ mod tests {
     let w = witness(
       &env,
       WitnessRequest::Check { target: &c, assume_binding: false },
-      ModelForm::Payloads,
+      ModelForm::Locators,
     )
     .unwrap();
     let Claim::Check { ctx, .. } = &w.claim else { panic!() };
@@ -993,7 +1052,7 @@ mod tests {
     let w = witness(
       &env,
       WitnessRequest::Check { target: &a, assume_binding: false },
-      ModelForm::Payloads,
+      ModelForm::Locators,
     )
     .unwrap();
     let stream = w
@@ -1017,7 +1076,7 @@ mod tests {
     let check = WitnessRequest::Check { target: &a, assume_binding: false };
     let expected =
       Claim::Check { ctx: ctx.clone(), const_addr: b, assumptions: None };
-    let err = prepare(&env, check, &expected, ModelForm::Payloads).unwrap_err();
+    let err = prepare(&env, check, &expected, ModelForm::Locators).unwrap_err();
     assert!(matches!(err, WitnessError::ClaimMismatch { .. }));
 
     let owned = [a.clone()];
@@ -1030,7 +1089,7 @@ mod tests {
         &env,
         shard(&env, &owned),
         &without_assumptions,
-        ModelForm::Payloads,
+        ModelForm::Locators,
       )
       .is_err()
     );
@@ -1041,12 +1100,12 @@ mod tests {
       inert: &inert,
       assume_binding: true,
     };
-    assert!(prepare(&env, assumed, &computed, ModelForm::Payloads).is_err());
-    let w = prepare(&env, shard(&env, &owned), &computed, ModelForm::Payloads)
+    assert!(prepare(&env, assumed, &computed, ModelForm::Locators).is_err());
+    let w = prepare(&env, shard(&env, &owned), &computed, ModelForm::Locators)
       .unwrap();
     assert_eq!(w.claim, computed);
     assert_eq!(
-      prepare(&env, shard(&env, &[]), &computed, ModelForm::Payloads)
+      prepare(&env, shard(&env, &[]), &computed, ModelForm::Locators)
         .unwrap_err(),
       WitnessError::EmptyOwned
     );
@@ -1062,7 +1121,7 @@ mod tests {
   fn binding_witness_ships_the_binding_roots() {
     let (env, a, _, _, r) = chain();
     let w =
-      witness(&env, WitnessRequest::Binding, ModelForm::Payloads).unwrap();
+      witness(&env, WitnessRequest::Binding, ModelForm::Locators).unwrap();
     let binding = env.role_binding.as_ref().unwrap().address.clone();
     assert_eq!(w.claim, Claim::Binding { spec: spec_digest(), binding });
     let has = |x: &Address| {
@@ -1101,80 +1160,32 @@ mod tests {
     let w = witness(
       &env,
       WitnessRequest::Check { target: &block, assume_binding: false },
-      ModelForm::Payloads,
+      ModelForm::Locators,
     )
     .unwrap();
     assert!(w.streams.iter().any(|s| s.channel == CONSTANT_CHANNEL
       && s.key == StreamKey::Address(wrapper.clone())));
   }
 
-  /// For IxVM-A a block of `scope.heads` streams its recursor head in place
-  /// of an empty payload and a model payload streams unchanged; for IxVM-C
-  /// channel 7 carries the heads and nothing else. Only the shape of a head
-  /// reads as carrying no model.
   #[test]
-  fn model_streams_carry_heads_and_model_payloads() {
-    use crate::model_advice::{carries_model, is_recursor_head, recursor_head};
-    let modeled = Address::hash(b"modeled");
-    let headed = Address::hash(b"headed");
-    let bare = Address::hash(b"bare");
-    let rec_block = Address::hash(b"rec-block");
-    let modeled_rec = Address::hash(b"modeled-rec");
-    let model = [recursor_head(&rec_block), vec![1, 0xaa]].concat();
-    let mut env = Env::new();
-    env.models = Arc::new(ModelAdvice {
-      payloads: [
-        (modeled.clone(), model.clone()),
-        (headed.clone(), Vec::new()),
-        (bare.clone(), Vec::new()),
-      ]
-      .into_iter()
-      .collect(),
-      ..ModelAdvice::default()
-    });
-    let addrs: FxHashSet<Address> =
-      [modeled.clone(), headed.clone(), bare.clone()].into_iter().collect();
-    let payloads = |scope: &WitnessScope| -> Vec<(Address, Vec<u8>)> {
-      model_streams(&env, scope)
-        .into_iter()
-        .map(|s| match (s.key, s.payload) {
-          (StreamKey::Address(k), Payload::Bytes(b)) => {
-            (k, b.as_slice().to_vec())
-          },
-          _ => panic!("channel-7 stream shape"),
-        })
-        .collect()
+  fn typed_family_and_tag_keys_are_disjoint() {
+    let block = Address::hash(b"same block");
+    let rec = Address::hash(b"recursor");
+    let mut scope = WitnessScope {
+      addrs: [block.clone(), rec.clone()].into_iter().collect(),
+      heads: [(block.clone(), rec.clone())].into_iter().collect(),
+      form: ModelForm::Locators,
     };
-    let a = WitnessScope {
-      addrs: addrs.clone(),
-      heads: [(headed.clone(), rec_block.clone())].into_iter().collect(),
-      form: ModelForm::Payloads,
-    };
-    let mut expected = vec![
-      (modeled.clone(), model.clone()),
-      (headed.clone(), recursor_head(&rec_block)),
-      (bare.clone(), Vec::new()),
-    ];
-    expected.sort();
-    assert_eq!(payloads(&a), expected);
-    let c = WitnessScope {
-      addrs,
-      heads: [
-        (headed.clone(), rec_block.clone()),
-        (modeled.clone(), modeled_rec.clone()),
-      ]
-      .into_iter()
-      .collect(),
-      form: ModelForm::HeadsOnly,
-    };
-    let mut expected = vec![
-      (modeled.clone(), recursor_head(&modeled_rec)),
-      (headed.clone(), recursor_head(&rec_block)),
-    ];
-    expected.sort();
-    assert_eq!(payloads(&c), expected);
-    assert!(carries_model(&model) && !is_recursor_head(&model));
-    assert!(!carries_model(&recursor_head(&rec_block)));
-    assert!(!carries_model(&[]));
+    let env = Env::new();
+    env.anon_hints.insert(block.clone(), ReducibilityHints::Abbrev);
+    let streams = scope_streams(&env, &scope);
+    assert_eq!(streams.len(), 2);
+    let key = streams[1].key.words();
+    assert_eq!(key.len(), 33);
+    assert_eq!(key[0], FAMILY_PREFIX);
+    assert_eq!(key[1..], streams[0].key.words());
+    assert_eq!(streams[1].payload.values(), rec.as_bytes().map(u64::from));
+    scope.form = ModelForm::RecordsOnly;
+    assert_eq!(scope_streams(&env, &scope).len(), 1);
   }
 }

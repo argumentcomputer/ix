@@ -4,6 +4,7 @@ import IxCK.Kernel.Inductives.Positivity
 public import IxCK.Kernel.Verify.Inductives.ReplaceApps
 public import IxCK.Kernel.Verify.Inductives.FixRec
 public import IxCK.Kernel.Inductives.ReplaceConsts
+public import IxCK.Kernel.Semantics.ConstsBound
 import IxCK.Kernel.Model.Annot.BitLemmas
 public import IxCK.Kernel.Model.Annot.Bit
 public section
@@ -40,6 +41,87 @@ open Ix.Kernel.Semantics (AnnotTerm)
 open Ix.Kernel (Env Expr Key LevelParam Level ConstantInfo ConstantVal NestCtx instPisWith nestCanonSub)
 
 universe w
+
+/-! ## Constant replacement -/
+
+theorem constsBound_replaceConsts {env₀ : Env md} {f : Key md → List Level → Option (Expr md)}
+    (hf : ∀ c us e, f c us = some e → ConstsBound env₀ e) :
+    ∀ (e : Expr md), ConstsBound env₀ e → ConstsBound env₀ (e.replaceConsts f) := by
+  intro e
+  induction e with
+  | bvar i => intro _; simp [Ix.Kernel.Expr.replaceConsts]
+  | fvar i ty ih =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, constsBound_fvar] at h ⊢
+    exact ih h
+  | sort u => intro _; simp [Ix.Kernel.Expr.replaceConsts]
+  | const c us =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts]
+    cases hc : f c us with
+    | none => exact h
+    | some e => exact hf c us e hc
+  | lit l => intro _; simp [Ix.Kernel.Expr.replaceConsts]
+  | app a b iha ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, constsBound_app] at h ⊢
+    exact ⟨iha h.1, ihb h.2⟩
+  | lam ty b m iht ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, constsBound_lam] at h ⊢
+    exact ⟨iht h.1, ihb h.2⟩
+  | forallE ty b m iht ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, constsBound_forallE] at h ⊢
+    exact ⟨iht h.1, ihb h.2⟩
+  | letE ty v b _ iht ihv ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, constsBound_letE] at h ⊢
+    exact ⟨iht h.1, ihv h.2.1, ihb h.2.2⟩
+  | proj s i e ih =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, constsBound_proj] at h ⊢
+    exact ih h
+
+theorem noProjAt_replaceConsts {T : Key md} {q : Nat} {f : Key md → List Level → Option (Expr md)}
+    (hf : ∀ c us e, f c us = some e → Ix.Kernel.Expr.NoProjAt T q e) :
+    ∀ (e : Expr md), Ix.Kernel.Expr.NoProjAt T q e →
+      Ix.Kernel.Expr.NoProjAt T q (e.replaceConsts f) := by
+  intro e
+  induction e with
+  | bvar i => intro _; simp [Ix.Kernel.Expr.replaceConsts]
+  | fvar i ty ih =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, Ix.Kernel.Expr.noProjAt_fvar] at h ⊢
+    exact ih h
+  | sort u => intro _; simp [Ix.Kernel.Expr.replaceConsts]
+  | const c us =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts]
+    cases hc : f c us with
+    | none => exact h
+    | some e => exact hf c us e hc
+  | lit l => intro _; simp [Ix.Kernel.Expr.replaceConsts]
+  | app a b iha ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, Ix.Kernel.Expr.noProjAt_app] at h ⊢
+    exact ⟨iha h.1, ihb h.2⟩
+  | lam ty b m iht ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, Ix.Kernel.Expr.noProjAt_lam] at h ⊢
+    exact ⟨iht h.1, ihb h.2⟩
+  | forallE ty b m iht ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, Ix.Kernel.Expr.noProjAt_forallE] at h ⊢
+    exact ⟨iht h.1, ihb h.2⟩
+  | letE ty v b _ iht ihv ihb =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, Ix.Kernel.Expr.noProjAt_letE] at h ⊢
+    exact ⟨iht h.1, ihv h.2.1, ihb h.2.2⟩
+  | proj s i e ih =>
+    intro h
+    simp only [Ix.Kernel.Expr.replaceConsts, Ix.Kernel.Expr.noProjAt_proj] at h ⊢
+    exact ⟨h.1, ih h.2⟩
 
 /-! ## Constant replacement by variables commutes with opening -/
 

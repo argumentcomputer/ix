@@ -704,7 +704,7 @@ theorem basis_loads (hlim : LimWithin (fun g => g < 6) ctab lim) :
     rw [hst.2] at hbind
     cases hbind
   projTablesAt := by
-    intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb evG hgG hs hld hblk
+    intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM _ hgM hb _ evG hgG hs hld hblk
       j cvC nP nF hctor hnF
     exfalso
     obtain ⟨blkBytes, cb, ms, ind, i', hh, ha, hex, hms, hidx, hmem, hni, hnc, hi56, hc56⟩ :=

@@ -236,7 +236,7 @@ theorem dyn_nodeBlock {R : NestCtorNf md → Prop} {O : RulesOps md} {envI envC 
   have hp₀ : p₀ ∈ t.grp := by rw [hp]; exact List.mem_cons_self
   have hp₀H : p₀.1 = (t.grp.headD default).1 := by rw [hp]; rfl
   obtain ⟨nI, hnI⟩ := hinst p₀ hp₀
-  obtain ⟨cvI, capsI, hfI, hul⟩ := Ix.Kernel.nestInstType_lvls hnI
+  obtain ⟨cvI, capsI, hfI, hul⟩ := hnI.lvls
   rw [H.hcov.find, hp₀H, ← hmmH, hfc] at hfI
   obtain ⟨rfl, rfl⟩ : cv = cvI ∧ caps = capsI := by simpa using hfI
   -- the key's container's level parameters, at the constructors' environment
@@ -1123,7 +1123,8 @@ theorem dynCtx_ofO {O : RulesOps md} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.C
     {dR : BlockData md V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : (Ix.Kernel.NestState md)}
-    (hPos : Ix.Kernel.checkBlockPositivity ops envI envI.find? pp cvTasR ctorsAsR
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} {rootFuel : Expr md → Nat}
+    (hPos : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel ops envI envI.find? pp cvTasR ctorsAsR
       = .ok (kindsR, nfsR, posR))
     (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI)
     (hN : BlockNamesOk (V := V) dR cvTasR)
@@ -1151,7 +1152,7 @@ theorem dynCtx_ofO {O : RulesOps md} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.C
       ∃ ty, x = .fvar i ty)
     (hparS : ∀ x ∈ fvsP, Ix.Kernel.ScB pp.nP x) :
     DynCtxAt O mk mpC (pp.nestCtx fvsP envI.find?) R dR ns := by
-  obtain ⟨cvTa0, -, -, -, h0, -⟩ := Ix.Kernel.checkBlockPositivity_m2 hPos
+  obtain ⟨cvTa0, -, -, -, h0, -⟩ := Ix.Kernel.checkBlockPositivityAt_m2 hPos
   obtain ⟨pk, uOfD, ppsOf, rfl⟩ := hdR
   have hkN := lfp_namesLen mpC hlfp
   refine ⟨hcovC, hlfp, contCover_of hmkC (fun _ => rfl), hmk, hag, hsubC, htr,
@@ -1215,7 +1216,7 @@ theorem dynCtx_of {F : Nat} {R : NestCtorNf md → Prop}
     (hparS : ∀ x ∈ fvsP, Ix.Kernel.ScB pp.nP x) :
     DynCtx F mk mpC (pp.nestCtx fvsP envI.find?) R dR ns := by
   obtain ⟨hPos, henvC, -, -, hN, hS, -, -, hdR, hlfp, hcovC, -⟩ := hctx
-  exact dynCtx_ofO (O := runOps F) hPos henvC hN hS hdR hlfp hcovC hmkC hmk hag hsubC htr hcoreK hok
+  exact dynCtx_ofO (O := runOps F) (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hPos) henvC hN hS hdR hlfp hcovC hmkC hmk hag hsubC htr hcoreK hok
     hkids hpar hsem hF hparF hparS
 
 omit [SetTheory V] in

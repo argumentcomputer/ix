@@ -312,8 +312,10 @@ structure ScopedLoadBase (c : ScopedCtx) : Prop where
           ∀ bm ∈ bs, bm.2.pw = Ix.Kernel.Level.zeronessOf tbl.structSort
   projTablesAt : ∀ (bp sap ptr nl ty np u blk : SourceValue F) (h h' h1 h2 : Heap F)
       (cs cs1 : List (Call F)) (b s : Bytes.Address) (i : F),
-    ObsFn W "KernelModeled::proj_allowed_at" [bp, .field i] h (.field 1) h' cs → Good c.toCtx cs →
+    ObsFn W "KernelModeled::proj_allowed_at" [bp, .field i] h (.field 1) h' cs →
+    c.allowedTop "KernelModeled::proj_allowed_at" [bp, .field i] h → Good c.toCtx cs →
     Bytes.RepAddressRef addrTy h b bp →
+    ProjPermitted c.κ (iprjAddr (ixAddr b) (ZMod.val i)) →
     ObsFn W "Ingress::get_ci" [sap] h1 ptr h2 cs1 → Good c.toCtx cs1 →
     Bytes.RepAddressRef addrTy h1 s sap →
     loadValue h2 ptr =
@@ -464,7 +466,10 @@ structure ScopedLoadBase (c : ScopedCtx) : Prop where
       (caps : Ix.Kernel.IndCaps .anon) (cv : Ix.Kernel.ConstantVal .anon) (nP nF : Nat),
     HashedBlockAt c.E b →
     c.env.find? (c.κ a) = some (.indInfo cvT caps) → cvT.name = c.κ (iprjAddr b i) →
-    c.env.find? (c.κ (cprjAddr b i j)) = some (.ctorInfo cv nP nF) → ProjPermitted c.κ a
+    c.env.find? (c.κ (cprjAddr b i j)) = some (.ctorInfo cv nP nF) →
+    ((∃ k cvR mI rP rl, c.env.find? k = some (.recInfo cvR mI rP [rl]) ∧
+        rl.eta = true ∧ rl.ctor = cv.name) ∨ FewInductives c.toCtx b) →
+    ProjPermitted c.κ a
   /-- A role in force whose constant the checker builds or loads by role resolves
   (`fabricatedRole`). Other roles in force need not be stored. -/
   roleRes : ∀ (r : Ix.Kernel.Role) (a : _root_.Address), c.inForce r →
@@ -502,7 +507,7 @@ theorem ScopedLoadBase.ofUnrestricted {c : ScopedCtx} (hk : c.key = keyOf c.t)
       (Bytes.repAddressRef_heapMono₂ addrTy ev_assert.heap_extends hb)
     exact ⟨by simpa only [ZMod.val_zero] using hstored,
       fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ j cvC nP nF hc _ => htables j cvC nP nF hc⟩
-  projTablesAt := fun bp sap ptr nl ty np u blk h₀ h₁ h1 h2 cs cs1 b s i evM gM hb evG gG hs hld
+  projTablesAt := fun bp sap ptr nl ty np u blk h₀ h₁ h1 h2 cs cs1 b s i evM _ gM hb _ evG gG hs hld
       hblk j cvC nP nF hc _ =>
     h.projTablesAt bp sap ptr nl ty np u blk h₀ h₁ h1 h2 cs cs1 b s i evM gM hb evG gG hs hld hblk
       j cvC nP nF hc
@@ -540,7 +545,7 @@ theorem ScopedLoadBase.ofUnrestricted {c : ScopedCtx} (hk : c.key = keyOf c.t)
   storedRes := fun _ _ _ => Resolved.ne
   findRes := fun _ _ _ => Resolved.ne
   ctorIndRes := fun _ _ _ _ _ _ _ _ => Resolved.ne
-  ctorIndPerm := fun _ _ _ _ _ _ _ _ _ _ _ _ _ => inferInstance
+  ctorIndPerm := fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => inferInstance
   roleRes := fun _ _ _ _ _ => Resolved.ne }
 
 /-- Context evidence for actual scoped registry runs. -/
@@ -628,10 +633,12 @@ theorem ScopedCoreBase.perm_of_ctor {c : ScopedCtx} (hc : ScopedCoreBase c)
     (hfindI : c.env.find? (c.κ a) = some (.indInfo cvT caps))
     (hnameI : cvT.name = c.κ (iprjAddr b i))
     (hfindC : c.env.find? (c.κ ac) = some (.ctorInfo cv nP nF))
-    (hnameC : cv.name = c.κ (cprjAddr b i j)) (hb : HashedBlockAt c.E b) :
+    (hnameC : cv.name = c.κ (cprjAddr b i j)) (hb : HashedBlockAt c.E b)
+    (hwit : (∃ k cvR mI rP rl, c.env.find? k = some (.recInfo cvR mI rP [rl]) ∧
+      rl.eta = true ∧ rl.ctor = cv.name) ∨ FewInductives c.toCtx b) :
     ProjPermitted c.κ a := by
   have h1 : cv.name = c.κ ac := find?_name_eq hfindC
-  refine hc.loads.ctorIndPerm a b i j cvT caps cv nP nF hb hfindI hnameI ?_
+  refine hc.loads.ctorIndPerm a b i j cvT caps cv nP nF hb hfindI hnameI ?_ hwit
   rw [← hnameC, h1]
   exact hfindC
 

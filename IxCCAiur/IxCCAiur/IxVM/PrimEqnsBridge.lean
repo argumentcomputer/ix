@@ -28,12 +28,12 @@ kernel checker's `IxCK.Kernel.Rules.PrimEqn` and `IxCK.Kernel.Rules.ThmBlind` co
    `finalFind? ctx.trie k = env.find? k`, `ctx.trie.WF`, and `ctx.prim = PrimEnable.none`
    (in addition to `FinalEnvAgree`, `EnvWF`, `StoreClosed`, `RecCtorsResolved`,
    `NatOpGuardInv`, and `EnvModelT`).
-2. **108/108 bound coverage & specification parity** (`allRolesBoundB_all_roles`,
+2. **111/111 bound coverage & specification parity** (`allRolesBoundB_all_roles`,
    `allEqnsBound_of_allRolesBoundB`, `roleEqnsSpec?_eq`, `roleOfIdx?_roleIdx`,
    `checkBindingRoleShapesMinFinal_of_FO`):
-   `allRolesBoundB rt = true` (enforced by `verifyBindingStore`) proves all 108 roles `0..107`
+   `allRolesBoundB rt = true` (enforced by `verifyBindingStore`) proves all 111 roles `0..110`
    are present in `rt.bound` (in particular `AllEqnsBound rt`); `ClaimVerify.roleEqnsSpec?`
-   agrees bit-for-bit with `Ix.Kernel.Role.spec` on all 108 roles; `checkRoleEquationsStrictFO`
+   agrees bit-for-bit with `Ix.Kernel.Role.spec` on all 111 roles; `checkRoleEquationsStrictFO`
    implies `checkRoleEquationsStrict`; and `checkBindingRoleShapesFO` implies
    `checkBindingRoleShapesMinFinal` across all 44 equation/anchor roles (`59..102`).
 3. **Telescope closure & statement annotation rigidity**
@@ -54,7 +54,7 @@ kernel checker's `IxCK.Kernel.Rules.PrimEqn` and `IxCK.Kernel.Rules.ThmBlind` co
    zero `PrimOpsPreserved` side condition).
 6. **Unconditional shipped `PureVerify.verifyBindingStore` bridge**
    (`verifyBindingStore_semantic_bridge`): extracts validator `3`, `specDigestWords`,
-   `loadRoleTableStore`, `allRolesBoundB` (108 roles and `AllEqnsBound rt`), certified
+   `loadRoleTableStore`, `allRolesBoundB` (111 roles and `AllEqnsBound rt`), certified
    `(ctx, env)` with `EnvModelT V .verified env`, `ctx.trie.WF`, `ctx.prim = .none`,
    `checkBindingRoleShapesMinFinal ctx = true`, `BindingRoleShapes env`,
    **unconditional `PrimEqnEnv env`**, **unconditional `PrimEqnEnv env.eraseThmVals`**,
@@ -389,13 +389,13 @@ theorem runCertifiedKernelTrie_trieWF_and_prim (V : Type w) [SetTheory V]
       cases h
       exact checkDeclsTrieFinalWithFinal_trieWF_and_prim V hc
 
-/-! ## Section 2: `roleEqnsSpec?` 108/108 parity -/
+/-! ## Section 2: `roleEqnsSpec?` 111/111 parity -/
 
-/-- Exact 108/108 invertibility of `roleOfIdx? (roleIdx r)`. -/
+/-- Exact 111/111 invertibility of `roleOfIdx? (roleIdx r)`. -/
 theorem roleOfIdx?_roleIdx (r : Role) : roleOfIdx? (roleIdx r) = some r := by
   cases r <;> rfl
 
-/-- Exact 108/108 bit-for-bit parity between `ClaimVerify.roleEqnsSpec?` and `Role.spec`. -/
+/-- Exact 111/111 bit-for-bit parity between `ClaimVerify.roleEqnsSpec?` and `Role.spec`. -/
 theorem roleEqnsSpec?_eq (r : Role) :
     roleEqnsSpec? (roleIdx r) =
       match r.spec (md := .anon) with
@@ -407,7 +407,7 @@ theorem roleSpecKindNat_eq_5_iff (r : Role) :
     roleSpecKindNat r = 5 ↔ ∃ lv ty eqs, r.spec (md := .anon) = .eqns lv ty eqs := by
   unfold roleSpecKindNat
   cases r.spec (md := .anon) with
-  | block _ | anchor _ _ | ops _ _ => simp
+  | block _ | anchor _ _ | ops _ _ | wrapper _ => simp
   | «axiom» _ _ => cases r.inert <;> simp
   | eqns lv ty eqs => exact ⟨fun _ => ⟨lv, ty, eqs, rfl⟩, fun _ => rfl⟩
 
@@ -1367,14 +1367,14 @@ private theorem proofEvidenceConstVal?_inv {o : Option (ConstantInfo .anon)} {cv
     | axiomInfo _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
       simp [proofEvidenceConstVal?] at h
 
-/-! ## Section 6: `BaseKit`, `Shapes (· < 77)`, and `PrimEqnEnv` assembly -/
+/-! ## Section 6: `BaseKit`, `Shapes (· < 80)`, and `PrimEqnEnv` assembly -/
 
 /-- Every equation-specified role (`roleSpecKindNat r = 5`) is present in `rt.bound`. -/
 def AllEqnsBound (rt : WRoleTable) : Prop :=
   ∀ r : Role, roleSpecKindNat r = 5 → ∃ b ∈ rt.bound, b.roleIdx = roleIdx r
 
 /-- Role, basis, `Nat`-operation, `Bool`, `Iff`, and `Nonempty` shape pins required to assemble
-`BaseKit` and `Shapes (· < 77)`. Enforced unconditionally in `PureVerify.verifyBindingStore`
+`BaseKit` and `Shapes (· < 80)`. Enforced unconditionally in `PureVerify.verifyBindingStore`
 via `checkBindingRoleShapesFO` + `ctx.hasStr`.
 The seven string/char/list literal support types and `natLitSupported` are NOT
 repeated here — they are discharged directly from `ctx.hasStr = true`. -/
@@ -1420,13 +1420,13 @@ theorem baseKit_of_finalEnv {env : Env .anon} {ctx : FinalEnv .anon}
 private theorem strictAscBindings_length_le :
     ∀ (minNext : Nat) (bs : List WRoleBinding),
       strictAscBindings minNext bs = true →
-      bs.length ≤ 108 - minNext
+      bs.length ≤ 111 - minNext
   | _, [], _ => Nat.zero_le _
   | minNext, b :: rest, h => by
     unfold strictAscBindings Nat.blt at h
     simp only [Bool.and_eq_true] at h
     have hle : minNext ≤ b.roleIdx := Nat.le_of_ble_eq_true h.1.1
-    have hlt : Nat.succ b.roleIdx ≤ 108 := Nat.le_of_ble_eq_true h.1.2
+    have hlt : Nat.succ b.roleIdx ≤ 111 := Nat.le_of_ble_eq_true h.1.2
     have ih := strictAscBindings_length_le (Nat.succ b.roleIdx) rest h.2
     simp only [List.length_cons]
     omega
@@ -1434,8 +1434,8 @@ private theorem strictAscBindings_length_le :
 private theorem strictAscBindings_surj :
     ∀ (minNext : Nat) (bs : List WRoleBinding),
       strictAscBindings minNext bs = true →
-      bs.length = 108 - minNext →
-      ∀ k, minNext ≤ k → k < 108 → ∃ b ∈ bs, b.roleIdx = k
+      bs.length = 111 - minNext →
+      ∀ k, minNext ≤ k → k < 111 → ∃ b ∈ bs, b.roleIdx = k
   | minNext, [], _, hlen, k, hk1, hk2 => by
     simp only [List.length_nil] at hlen
     omega
@@ -1443,11 +1443,11 @@ private theorem strictAscBindings_surj :
     unfold strictAscBindings Nat.blt at h
     simp only [Bool.and_eq_true] at h
     have hle : minNext ≤ b.roleIdx := Nat.le_of_ble_eq_true h.1.1
-    have hlt : Nat.succ b.roleIdx ≤ 108 := Nat.le_of_ble_eq_true h.1.2
+    have hlt : Nat.succ b.roleIdx ≤ 111 := Nat.le_of_ble_eq_true h.1.2
     have hrestLe := strictAscBindings_length_le (Nat.succ b.roleIdx) rest h.2
     simp only [List.length_cons] at hlen
     have hbEq : b.roleIdx = minNext := by omega
-    have hrestLen : rest.length = 108 - Nat.succ b.roleIdx := by omega
+    have hrestLen : rest.length = 111 - Nat.succ b.roleIdx := by omega
     by_cases hk : k = b.roleIdx
     · exact ⟨b, List.Mem.head rest, hk.symm⟩
     · have hk' : Nat.succ b.roleIdx ≤ k := by omega
@@ -1455,19 +1455,19 @@ private theorem strictAscBindings_surj :
         strictAscBindings_surj (Nat.succ b.roleIdx) rest h.2 hrestLen k hk' hk2
       exact ⟨b', List.Mem.tail b hb', hidx⟩
 
-private theorem roleIdx_lt_108 (r : Role) : roleIdx r < 108 := by
+private theorem roleIdx_lt_111 (r : Role) : roleIdx r < 111 := by
   cases r <;> decide
 
 /-- `allRolesBoundB rt = true` (enforced by `verifyBindingStore`)
-guarantees every one of the 108 kernel roles `0..107` is present in `rt.bound`. -/
+guarantees every one of the 111 kernel roles `0..110` is present in `rt.bound`. -/
 theorem allRolesBoundB_all_roles {rt : WRoleTable} (h : allRolesBoundB rt = true) :
     ∀ r : Role, ∃ b ∈ rt.bound, b.roleIdx = roleIdx r := by
   unfold allRolesBoundB at h
   simp only [Bool.and_eq_true] at h
-  have hlen : rt.bound.length = 108 - 0 := Nat.eq_of_beq_eq_true h.1
+  have hlen : rt.bound.length = 111 - 0 := Nat.eq_of_beq_eq_true h.1
   intro r
   exact strictAscBindings_surj 0 rt.bound h.2 hlen (roleIdx r)
-    (Nat.zero_le _) (roleIdx_lt_108 r)
+    (Nat.zero_le _) (roleIdx_lt_111 r)
 
 /-- `allRolesBoundB rt = true` directly discharges `AllEqnsBound rt`. -/
 theorem allEqnsBound_of_allRolesBoundB {rt : WRoleTable} (h : allRolesBoundB rt = true) :
@@ -2877,7 +2877,7 @@ theorem primEqnEnv_of_checkRoleEquationsStrict_with_shapes {V : Type w} [SetTheo
   have hsup : strLitSupported env = true := hfa.hasStr.symm.trans hstr
   obtain ⟨_, hStrOk, hSolOk, hListOk, hNilOk, hConsOk, hCharOk, hConOk⟩ :=
     strLitSupported_unpack hsup
-  have hshapes : Shapes (· < 77) env := {
+  have hshapes : Shapes (· < 80) env := {
     bool := fun _ => ⟨hbr.boolPinned, hbr.boolCtorsStored, hbr.boolCtorsTyped⟩
     char := fun _ => hCharOk
     string := fun _ => hStrOk
@@ -3375,7 +3375,7 @@ theorem primEqnEnv_eraseThmVals_of_checkRoleEquationsStrict_of_allEqnsBound
   have hRoleOkE : ∀ r ∈ bindingRoleCheckRoles, RoleExactTy env.eraseThmVals r :=
     fun r hr => roleExactTy_eraseThmVals_of_checkFinal hfa hwfT hfind hwf hrc hnop hprimND
       (List.all_eq_true.mp hRoles r hr)
-  have hshapesE : Shapes (· < 77) env.eraseThmVals := {
+  have hshapesE : Shapes (· < 80) env.eraseThmVals := {
     bool := fun _ => ⟨boolPinned_eraseThmVals hbr.boolPinned,
       boolCtorsStored_eraseThmVals hbr.boolCtorsStored,
       boolCtorsTyped_eraseThmVals hbr.boolCtorsTyped⟩
@@ -3845,8 +3845,8 @@ theorem checkBindingRoleShapesMinFinal_of_FO {ctx : FinalEnv .anon}
 /-- **Unconditional shipped `PureVerify.verifyBindingStore` semantic bridge (`M2` + `M3` + `B2b-1` + `B2b-2`):**
 whenever `verifyBindingStore s validator payload = 1`, extracts:
 * `validator = 3`, exact spec digest `specDigestWords`, and role-table address `pBind.addr`;
-* authenticated, `checkWRoleTable`-valid `rt` with `allRolesBoundB rt = true` (all 108 roles
-  `0..107` bound, hence `AllEqnsBound rt`);
+* authenticated, `checkWRoleTable`-valid `rt` with `allRolesBoundB rt = true` (all 111 roles
+  `0..110` bound, hence `AllEqnsBound rt`);
 * collected `st`, compiled `(ds, ev, preOk)`, and certified kernel output `(ctx, env)` with
   `FinalTrieInv`, `ctx.trie.WF`, `ctx.prim = PrimEnable.none`, `FinalEnvAgree env ctx`,
   bi-directional `finalFind? ctx.trie = env.find?`, `EnvWF`, `StoreClosed`,

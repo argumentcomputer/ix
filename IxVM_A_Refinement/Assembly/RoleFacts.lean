@@ -2,7 +2,7 @@ import IxVM_A_Refinement.Core.Ctx
 import Ix.IxVM.Refinement.Claim
 import Ix.IxVM_A.Consistency.Statement
 import IxCK.Kernel.Verify.Rules.Bridge
-import IxCK.Kernel.Verify.Abstract
+import IxCK.Kernel.Verify.Rules.AnnotBridge
 import IxCK.Kernel.Rules.Inversion
 import IxCK.Kernel.Rules.Transport
 import IxCK.Kernel.Model.StoreCompanions
@@ -88,7 +88,7 @@ theorem TableAdmitted.unpack {V : IxVM.Refinement.View} {b : Ix.Kernel.Admission
       (∀ r, t.addressOf? r ≠ none → (r.spec (md := .anon)).kind = .eqns →
         ∃ F, Ix.Kernel.eqnsCheck (Ix.Kernel.fueledOps .verified F) envA r ev_eqns = .ok ()) := by
   obtain ⟨t, hadm, hlit, hacc⟩ := h
-  obtain ⟨evA, ds_role, envA, href, hthms, hmism, hanch, ev_eqns, heqns⟩ := hacc.acceptsRef
+  obtain ⟨evA, ds_role, envA, href, hthms, hmism, hanch, _, ev_eqns, heqns⟩ := hacc.acceptsRef
   exact ⟨t, evA, ds_role, envA, ev_eqns, hadm, tableWf_of_admitBinding hadm, hlit,
     href, hthms, hmism, hanch, heqns⟩
 
@@ -1412,59 +1412,8 @@ end ThmSim
 theorem annotateCore_to_annot {mode : Ix.Kernel.CheckMode} {env : Ix.Kernel.Env .anon} :
     ∀ {fuel d : Nat} {e e' : KExpr},
       Ix.Kernel.annotateCore mode env fuel d e = .ok e' →
-      Ix.Kernel.Rules.Annot d e e'
-  | 0, _, _, _, h => by
-    simp [Ix.Kernel.annotateCore_zero, throw, throwThe, MonadExceptOf.throw] at h
-  | fuel + 1, d, .bvar _, e', h => by
-    rw [Ix.Kernel.annotateCore_succ] at h
-    simp only [Ix.Kernel.annotateBody, pure, Except.pure, Except.ok.injEq] at h
-    subst h; exact .bvar
-  | fuel + 1, d, .fvar _ _, e', h => by
-    rw [Ix.Kernel.annotateCore_succ] at h
-    simp only [Ix.Kernel.annotateBody] at h
-    split at h
-    · rename_i hlt
-      simp only [pure, Except.pure, Except.ok.injEq] at h
-      subst h
-      exact .fvar hlt
-    · simp [throw, throwThe, MonadExceptOf.throw] at h
-  | fuel + 1, d, .sort _, e', h => by
-    rw [Ix.Kernel.annotateCore_succ] at h
-    simp only [Ix.Kernel.annotateBody, pure, Except.pure, Except.ok.injEq] at h
-    subst h; exact .sort
-  | fuel + 1, d, .const _ _, e', h => by
-    rw [Ix.Kernel.annotateCore_succ] at h
-    simp only [Ix.Kernel.annotateBody, pure, Except.pure, Except.ok.injEq] at h
-    subst h; exact .const
-  | fuel + 1, d, .lit (.natVal _), e', h => by
-    rw [Ix.Kernel.annotateCore_succ] at h
-    dsimp only [Ix.Kernel.annotateBody] at h
-    split at h
-    · simp only [pure, Except.pure, Except.ok.injEq] at h
-      subst h; exact .lit
-    · simp [throw, throwThe, MonadExceptOf.throw] at h
-  | fuel + 1, d, .lit (.strVal _), e', h => by
-    rw [Ix.Kernel.annotateCore_succ] at h
-    dsimp only [Ix.Kernel.annotateBody] at h
-    split at h
-    · simp only [pure, Except.pure, Except.ok.injEq] at h
-      subst h; exact .lit
-    · simp [throw, throwThe, MonadExceptOf.throw] at h
-  | fuel + 1, d, .app f a, e', h => by
-    obtain ⟨f', a', hf, ha, rfl⟩ := Ix.Kernel.annotateCore_app_inv h
-    exact .app (annotateCore_to_annot hf) (annotateCore_to_annot ha)
-  | fuel + 1, d, .proj _ _ pe, e', h => by
-    obtain ⟨pe', _, _, hpe, _, _, _, _, _, _, _, _, rfl⟩ := Ix.Kernel.annotateCore_proj_inv h
-    exact .proj (annotateCore_to_annot hpe)
-  | fuel + 1, d, .forallE ty body mb, e', h => by
-    obtain ⟨ty', body', pw, hty, hbody, rfl⟩ := Ix.Kernel.annotateCore_forallE_inv h
-    exact .forallE (annotateCore_to_annot hty) (annotateCore_to_annot hbody)
-  | fuel + 1, d, .lam ty body mb, e', h => by
-    obtain ⟨ty', body', pw, hty, hbody, rfl⟩ := Ix.Kernel.annotateCore_lam_inv h
-    exact .lam (annotateCore_to_annot hty) (annotateCore_to_annot hbody)
-  | fuel + 1, d, .letE _ _ _ _, e', h => by
-    obtain ⟨_, _, _, _, hlet, _⟩ := Ix.Kernel.annotateCore_letE_inv h
-    exact .letE (annotateCore_to_annot hlet)
+      Ix.Kernel.Rules.Annot d e e' :=
+  Ix.Kernel.Rules.annotateCore_bridge
 
 private theorem mem_zip_of_getElem? {α β : Type} :
     ∀ {xs : List α} {ys : List β} {i : Nat} {x : α} {y : β},
@@ -1526,7 +1475,7 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
   unfold roleStatement at hstmt
   unfold Ix.Kernel.eqnsCheck at hok
   cases hspec : Ix.Kernel.Role.spec (md := .anon) r with
-  | block _ | anchor _ _ | ops _ _ | «axiom» _ _ =>
+  | block _ | anchor _ _ | ops _ _ | «axiom» _ _ | wrapper _ =>
     rw [hspec] at hstmt; cases hstmt
   | eqns levels expectedTy equations =>
     rw [hspec] at hstmt hok

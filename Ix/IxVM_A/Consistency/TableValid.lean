@@ -47,7 +47,7 @@ is therefore existential in `Facts`, and it is not the statement to read: a cons
 build a `TableWitness`. `binding_discharge` eliminates `Facts`.
 
 `TableShape` and `TableWitness` are indexed by a set of validation groups, closed under what
-its groups need. The public statements use the set of all groups; validity on the 77 groups
+its groups need. The public statements use the set of all groups; validity on the 80 groups
 is validity on all (`TableShape.of_all_groups`). The index is for the proof of the binding
 half, which adds one group at a time (`GroupStep`: from the groups below `g` to those and
 `g`). Every group-indexed clause is empty at the empty set, so a witness there says nothing
@@ -150,8 +150,8 @@ def roleGroup (g : Nat) : List Ix.Kernel.Role :=
 def groupNeeded (g : Nat) : List Ix.Kernel.Role :=
   Ix.SpecDigest.groupNeeds (roleGroup g)
 
-/-- There are 77 validation groups. -/
-theorem groups_length : Ix.SpecDigest.groups.length = 77 := rfl
+/-- There are 80 validation groups. -/
+theorem groups_length : Ix.SpecDigest.groups.length = 80 := rfl
 
 /-- Past the last group there are no roles: a clause over the roles of a group says nothing
 there. -/
@@ -165,7 +165,7 @@ clause over every role. -/
 theorem role_mem_roleGroup (r : Ix.Kernel.Role) : r ∈ roleGroup (Ix.SpecDigest.groupOf r) := by
   cases r <;> decide +kernel
 
-/-- Every role's group is one of the 77. -/
+/-- Every role's group is one of the 80. -/
 theorem groupOf_lt (r : Ix.Kernel.Role) :
     Ix.SpecDigest.groupOf r < Ix.SpecDigest.groups.length := by
   rcases Nat.lt_or_ge (Ix.SpecDigest.groupOf r) Ix.SpecDigest.groups.length with h | h
@@ -174,7 +174,7 @@ theorem groupOf_lt (r : Ix.Kernel.Role) :
     rw [roleGroup_eq_nil h] at hm
     cases hm
 
-/-- Every group's needs lie in earlier groups (decided over the 77 groups). -/
+/-- Every group's needs lie in earlier groups (decided over the 80 groups). -/
 theorem groups_needs_earlier :
     (List.range Ix.SpecDigest.groups.length).all (fun g =>
       (groupNeeded g).all fun r => decide (Ix.SpecDigest.groupOf r < g)) = true := by
@@ -426,7 +426,7 @@ structure TableWitness
 
 /-! ### The group index -/
 
-/-- **Validity on the 77 groups is validity on every group**: past the last group a group
+/-- **Validity on the 80 groups is validity on every group**: past the last group a group
 has no roles. -/
 theorem TableShape.of_all_groups {t : Ix.Kernel.RoleTable} {R : Ixon.Env}
     {env : Ix.Kernel.Env .anon}
@@ -454,7 +454,7 @@ theorem TableShape.of_all_groups {t : Ix.Kernel.RoleTable} {R : Ixon.Env}
     preludeKept := fun g r a _ hr hp ha => h.preludeKept g r a (hlt g r hr) hr hp ha
     model := h.model }
 
-/-- `TableShape.of_all_groups` for a witness, given that `Facts` on the 77 groups is `Facts`
+/-- `TableShape.of_all_groups` for a witness, given that `Facts` on the 80 groups is `Facts`
 on every group. -/
 theorem TableWitness.of_all_groups
     {Facts : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
@@ -470,7 +470,7 @@ its loaded records growing from `R` to `R'`. From a witness on the groups below 
 step gives a witness on those groups and `g`, over the grown store and an environment that
 extends the earlier one. The set is fixed as "below `g`, or `g`": the step cannot be
 discharged with a witness on the empty set, where every group-indexed clause is empty.
-Iterated from `g = 0` it reaches the 77 groups, and `TableWitness.of_all_groups` every group. -/
+Iterated from `g = 0` it reaches the 80 groups, and `TableWitness.of_all_groups` every group. -/
 def GroupStep
     (Facts : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop)
     (Admits : Ix.Kernel.RoleTable → Nat → Ixon.Env → Ixon.Env → Prop) : Prop :=

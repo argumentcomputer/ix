@@ -173,8 +173,8 @@ theorem rec_native_front {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
   have hstored : Decl.UsedRefsStored t env c :=
     usedRefsStored_of_cover (hcover env ⟨hstep.ext, hstep.refs, hstep.fresh⟩) hinert
   have hcS : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩) :=
-    hstep.inv.scopedCoreFacts
-  have henv : Ix.Kernel.EnvWF env := hstep.inv.store.store.wf
+    hstep.scopedCoreFacts
+  have henv : Ix.Kernel.EnvWF env := hstep.scopedCoreFacts.1.store.wf
   have hagree := LoadedReads.blobReadAgreement_of_noCollision (hgood.sub hsLd).1 hhp t
   -- the universe offset is the large-eliminator bit, which is `large`
   obtain ⟨large', natHeap, natCalls, eN, evNat, hsNat⟩ := canonical_full_nat_rec_bool evCanon
@@ -222,7 +222,7 @@ theorem rec_native_front {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
   obtain ⟨tyC, hcT, hannT, htmT⟩ := front_type_canon (lim := lim) ht hinfo hstored hst.runBlob
     hpsPerm hps32 hagree built rty hpT hlT hty hlbb hdef
   -- (CV)
-  have hcv := front_constantValCheck (A := A) hstep.inv hlv hpsLen hps32 hpsPerm hannT hlbb
+  have hcv := front_constantValCheck_core (A := A) hstep.scopedCoreFacts hlv hpsLen hps32 hpsPerm hannT hlbb
     (Assembly.memberReader_read_noFvar hty)
     (hstep.fresh A (Or.inl ⟨rfl, Or.inr (Or.inl ⟨rc, hinfo⟩)⟩)) hkey.1 (htmT.mono eLS) evS
     (hrc.mono (eLS.trans (evS.heap_extends.trans (Heap.Extends.snoc _ _))))

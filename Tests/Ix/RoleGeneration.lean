@@ -221,6 +221,26 @@ private def artifactChecks (operation : Role) : Except String Unit := do
   -- Keep the exact same input records, supplying their actual fixture-source
   -- roles and certificates. The original partial fixture is retained above.
   let (emitted, generated) ← completeArtifact operation
+  for r in [Role.outParam, .optParam, .autoParam] do
+    let some a := generated.table.addressOf? r | throw s!"missing wrapper {repr r}"
+    need "wrapper bindings have no evidence and no prelude record"
+      (!(generated.table.evidence.any (·.1 == r)) && !(generated.prelude.any (·.1 == a)))
+  let out := sourceName .outParam
+  let semi := Ix.Name.fromLeanName `semiOutParam
+  let some entry := emitted.named[out]? | throw "missing outParam"
+  let aliasEnv := { emitted with named := (emitted.named.erase out).insert semi entry }
+  let existing ← Ix.RoleBinding.sourceAddresses aliasEnv
+  let aliasBound ← generated.emit limits aliasEnv (roleStore? := some emitted.getConst?)
+    (sourceAddrs? := some existing)
+  need "alias-only cached emission preserves the exact binding"
+    (aliasBound.roleBinding == emitted.roleBinding)
+  let some opt := emitted.named[sourceName .optParam]? | throw "missing optParam"
+  let disagree := { emitted with named := emitted.named.insert semi opt }
+  let changed ← Ix.RoleBinding.sourceAddresses disagree
+  need "cached and ordinary emission both refuse a conflicting alias"
+    (!(generated.emit limits disagree (roleStore? := some emitted.getConst?)
+        (sourceAddrs? := some changed)).isOk &&
+     !(generated.emit limits disagree (roleStore? := some emitted.getConst?)).isOk)
   let receipt ← (Ix.RoleBinding.Artifact.check emitted limits).mapError toString
   need "actual certified fold checks a nonempty generated artifact" (!receipt.target.consts.isEmpty)
   need "receipt uses the exact emitted binding and every actual record"

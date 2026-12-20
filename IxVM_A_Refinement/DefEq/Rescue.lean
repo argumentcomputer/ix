@@ -1110,7 +1110,14 @@ theorem try_eta_struct_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List
       (Bytes.repAddressRef_heapMono₂ addrTy
         (e512.trans (e600.trans (e546.trans (e648.trans (e686.trans e725))))) hsa)
       (by rw [hsaddr]; exact hc.res_of_find hfindT)
-      (by rw [hsaddr]; exact hc.perm_of_ctor hfindT (stored_name_of_find hfindT) hfindC hcname hbhR)
+      (by
+        rw [hsaddr]
+        have hfewR : FewInductives c.toCtx (ixAddr b) := fun cst ms hcst hms =>
+          Nat.le_of_not_lt fun hlt =>
+            zero_ne_one (Value.field.inj ((ih.get (.callees .block_is_modeled) (by lt_calls) ev378
+              x_ind_block_addr b rfl (good.sub fun x hx => by simp [hx])
+              (Bytes.repAddressRef_heapMono₂ addrTy (e215.trans E310) hb165) cst hcst).1 ⟨ms, hms, hlt⟩))
+        exact hc.perm_of_ctor hfindT (stored_name_of_find hfindT) hfindC hcname hbhR (Or.inr hfewR))
       rfl rfl rfl (by simp) d Γ (types_mono E712 htypes) T Ss (Tm.mono E712 hT)
       (tml_mono E70_712 hSs70) hr
     -- the install facts

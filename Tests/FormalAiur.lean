@@ -252,6 +252,37 @@ private def checkCase (leanEnv : Lean.Environment) (name : Lean.Name) : IO Ix.Ai
   let witness ← IO.ofExcept (buildClaimWitness env (.check ctx target none))
   return claimCase s!"Check {name}" witness
 
+/-- Both backends check the same ordinary recursor record. The
+handwritten checker gets a 32-byte address hint under a separate key. -/
+private def checkWitnessForms (env : Ixon.Env) : IO Unit := do
+  let noModels (e : Ixon.Env) := !e.modelsAttached && e.models.isEmpty &&
+    e.modelRecords.isEmpty && e.modelDeps.isEmpty && e.modelHints.isEmpty && e.modelBlobs.isEmpty
+  unless noModels env && noModels (← IO.ofExcept (withDefaultRoleBinding env .locators)) &&
+      noModels (← IO.ofExcept (withDefaultRoleBinding env .recordsOnly)) do
+    throw (IO.userError "ordinary records must not carry model advice")
+  for name in [``IxVMInd.Even, ``IxVMInd.Tree] do
+    let target ← lookupAddr env name
+    let some (Ixon.ConstantInfo.iPrj p) := (env.getConst? target).map (·.info)
+      | throw (IO.userError s!"{name} has no inductive projection")
+    let block := p.block
+    let owners := (recursorOwnersByBlock env).getD block #[]
+    let some recBlock := owners.find? (fun a => familyOwner? env a == some block)
+      | throw (IO.userError s!"{name} has no ordinary recursor record")
+    let a ← Ix.Check.mkWitness target env (form := Ix.Cli.FormalAiur.witnessModelForm false)
+    let c ← Ix.Check.mkWitness target env (form := Ix.Cli.FormalAiur.witnessModelForm true)
+    unless a.input == c.input do
+      throw (IO.userError s!"{name} has different claim digests across backends")
+    let locator (io : Aiur.IOBuffer) : Option (Array Aiur.G) := do
+      let slice ← io.map.get? (3, locatorKey block)
+      return (io.data.getD 3 #[]).extract slice.idx (slice.idx + slice.len)
+    unless locator a.inputIOBuffer == some (recBlock.hash.data.map .ofUInt8) &&
+        (locator c.inputIOBuffer).isNone do
+      throw (IO.userError s!"{name} has the wrong locator")
+    for witness in [a,c] do
+      unless (witness.inputIOBuffer.data.getD 7 #[]).isEmpty &&
+          witness.inputIOBuffer.map.contains (2, recBlock.hash.data.map .ofUInt8) do
+        throw (IO.userError s!"{name} must supply the ordinary recursor record without channel 7")
+
 def main (args : List String) : IO Unit := do
   if let ["pins-fixed-a", root] := args then return ← FormalPins.run root true true
   if let ["pins-fixed", root] := args then return ← FormalPins.run root true
@@ -271,10 +302,9 @@ def main (args : List String) : IO Unit := do
   let fixture ← loadIxonEnv ``Nat.add_comm env
   IO.FS.writeBinFile (path ++ ".ixe") (← IO.ofExcept (Ixon.serEnv fixture))
   IO.FS.writeBinFile (path ++ ".controller.ixe") (← IO.ofExcept (Ixon.serEnv (← IO.ofExcept controllerEnv)))
-  -- Mutual and nested blocks, which IxVM checks against model advice the
-  -- prover attaches when it loads the environment.
-  let modeled ← loadSharedIxonEnv #[``IxVMInd.Even, ``IxVMInd.Tree, ``IxVMInd.DedupM] env
-  IO.FS.writeBinFile (path ++ ".modeled.ixe") (← IO.ofExcept (Ixon.serEnv modeled))
+  let blocks ← loadSharedIxonEnv #[``IxVMInd.Even, ``IxVMInd.Tree, ``IxVMInd.DedupM] env .recordsOnly
+  checkWitnessForms blocks
+  IO.FS.writeBinFile (path ++ ".modeled.ixe") (← IO.ofExcept (Ixon.serEnv blocks))
   let mut cases := (← IO.ofExcept evalCases) ++ (← IO.ofExcept assumptionCases)
     ++ (← IO.ofExcept revealModeCommitmentCases)
   for build in [claimCheckWithAsm,

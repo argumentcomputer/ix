@@ -968,11 +968,11 @@ private theorem eqnsAnchor_specKind_one (r ar : Ix.Kernel.Role) :
   exact beq_iff_eq.mp (List.all_eq_true.mp (hall r) ar h)
 
 /-- **The walked roots and the equation theorems of a run are in Lean's logic**
-(`RootsAndTheoremsSafe`), for a run that validates every role of the 77 groups and has a
+(`RootsAndTheoremsSafe`), for a run that validates every role of the 80 groups and has a
 collision-free store, with no further premise. -/
 theorem rootsAndTheoremsSafe_of_run {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} (hC : CollisionFreeRun calls E₀)
-    (hval : ∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
+    (hval : ∀ g, g < 80 → ∀ r ∈ roleGroup g, RoleValidationIn calls bAddr t g r) :
     RootsAndTheoremsSafe t E₀ where
   bound := by
     intro r hw a had

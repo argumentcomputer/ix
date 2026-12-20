@@ -104,7 +104,8 @@ def run (leanEnv : Lean.Environment) : IO UInt32 := do
       IO.eprintln s!"[ixvm-differential] Lean replay rejected a corpus constant: {e}"
       pure false
   let names := constants.map Prod.fst
-  let ixon ← loadSharedIxonEnv names.toArray leanEnv
+  let form := Ix.Cli.FormalAiur.witnessModelForm (← Tests.Ix.IxVM.useIxvmC)
+  let ixon ← loadSharedIxonEnv names.toArray leanEnv form
   IO.println s!"[ixvm-differential] compiled and replayed in {(← IO.monoMsNow) - started} ms"
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv ixon true)
   -- The check targets whose address is known and whose Lean verdict is accept.
@@ -120,8 +121,8 @@ def run (leanEnv : Lean.Environment) : IO UInt32 := do
   IO.println s!"[ixvm-differential] IxVM checks {chosen.size} of {targets.size} Lean-accepted check targets"
   -- A rejection by IxVM is a divergence: build each as a REQUIRED acceptance,
   -- so the host reports every constant it refuses.
-  let builders : Array Builder := chosen.map fun (n, a) => fun _ => do
-    return { label := s!"diff {n}", accept := true, witness := ← buildClaimWitness ixon (.check ctx a none) }
+  let builders : Array Builder := chosen.map fun (n, a) => fun form => do
+    return { label := s!"diff {n}", accept := true, witness := ← buildClaimWitness ixon (.check ctx a none) (form := form) }
   let code ← Tests.Ix.IxVM.runCases "ixvm-differential" (circuit := some true) builders
   if code != 0 then
     IO.eprintln "[ixvm-differential] FINDING: IxVM diverged from Lean on a corpus constant \
@@ -213,8 +214,8 @@ inductive Finding where
 /-- IxVM's verdict on one owned set, under the circuit verdict: `ok` when the
 program accepts the shard claim. -/
 def shardAccepted (env : Ixon.Env) (label : String) (owned : Array Address) : IO Bool := do
-  let code ← Tests.Ix.IxVM.runCases "ixvm-differential (bisect)" (circuit := some true) #[fun _ => do
-    let (_, witness) ← buildShardCheckEnvWitness env owned (assumeBinding := true)
+  let code ← Tests.Ix.IxVM.runCases "ixvm-differential (bisect)" (circuit := some true) #[fun form => do
+    let (_, witness) ← buildShardCheckEnvWitness env owned (assumeBinding := true) (form := form)
     return { label, accept := true, witness }]
   return code == 0
 
@@ -404,7 +405,8 @@ def runShards (leanEnv : Lean.Environment) : IO UInt32 := do
   let reportPath ← need "IX_DIFF_REPORT"
   let outDir := System.FilePath.mk (← need "IX_DIFF_OUT")
   IO.FS.createDirAll outDir
-  let env ← IO.ofExcept (withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile ixe))))
+  let form := Ix.Cli.FormalAiur.witnessModelForm (← Tests.Ix.IxVM.useIxvmC)
+  let env ← IO.ofExcept (withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile ixe))) form)
   let view ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile ixes))
   let owners := Ix.Shard.ownedConstsPer env view.shards
   -- IxVM: the status of every part of every leaf of the report.

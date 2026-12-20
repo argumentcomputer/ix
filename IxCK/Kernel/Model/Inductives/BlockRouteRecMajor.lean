@@ -335,9 +335,9 @@ theorem blockRoute_majorDom_new {J : Judgements md} {env env₂ : Env md}
       (∀ r ∈ rules, ∀ cvj a b, env₂.find? r.ctor = some (.ctorInfo cvj a b) →
         ∀ bs D B m, cv.type.stripPis mI = some (bs, .forallE D B m) →
           ∀ T us, D.getAppFn = .const T us → ∃ tus, (cvj.type.piResult).getAppFn = .const T tus) := by
-  obtain ⟨p₀, -, hnd, hndM, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd,
-    Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, hctx, hcls, -, -, -, -, hRec,
-    hSt, -, hTbl, -⟩ := hB
+  obtain ⟨p₀, -, hnd, hndM, ops, -, eqLvl, heqLvl, -, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss,
+    ctx, holes, rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, hctx, hcls, -, -,
+    -, -, hRec, hSt, -, hTbl, -⟩ := hB
   subst hp
   obtain ⟨S⟩ := Ix.Kernel.checkBlockRec_run hRec
   have hcvGs := S.hcvGs
@@ -346,13 +346,13 @@ theorem blockRoute_majorDom_new {J : Judgements md} {env env₂ : Env md}
   have hMs := S.hMs
   simp only [BlockParts.complete_toBlockShape] at hCtors hctx hcls hRec hSt hTbl
   simp only [BlockParts.complete_toBlockShape] at hcvGs hrules hpre hMs
-  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨henv₁, ⟨s0, ss, hp₁⟩, hnT, hfT⟩ := blockIndsRunJ_freshAt hInd
   have hmem₁ : p₁.members = p₀.members := by rw [hp₁]; rfl
   have hlenCv : cvTas.length = p₁.members.length := by
     have := congrArg List.length hnT
     simp only [List.length_map] at this
     rw [this, hmem₁]
-  obtain ⟨hnames₀, hfC₀⟩ := checkBlockCtors_freshAt hCtors
+  obtain ⟨hnames₀, hfC₀⟩ := blockCtorsRunJ_freshAt hCtors
   have hfr : ∀ A ∈ ctorsAs, ∀ cA ∈ A, env₁.find? cA.1.name = none :=
     fun A hA cA hcA => (hfC₀ A hA cA hcA).1
   have hnames : ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
@@ -420,8 +420,8 @@ theorem blockRoute_majorDom_new {J : Judgements md} {env env₂ : Env md}
           = some (.ctorInfo cc.1 a b)) ∧
         ∃ us, cc.1.type.piResult.getAppFn = .const M₀.ind us := by
     intro M₀ hM₀
-    obtain ⟨mty, hmty⟩ := checkBlockClasses_majors hcls M₀ hM₀
-    obtain ⟨⟨R⟩, -⟩ := Ix.Kernel.targetMajorOf_run hmty
+    obtain ⟨mty, hmty⟩ := checkBlockClassesAt_majors hcls M₀ hM₀
+    obtain ⟨⟨R⟩, -⟩ := Ix.Kernel.targetMajorOfAt_run heqLvl hmty
     cases R with
     | member I t ms ctorsA hfn ht hms hctors hpar nfs =>
       dsimp only
@@ -441,7 +441,7 @@ theorem blockRoute_majorDom_new {J : Judgements md} {env env₂ : Env md}
           (env := env) hndT hcvI
         rw [← henv₁, hnI] at hcaps
         exact ⟨cvI, caps, consBlockCtors_find?_of_base hfr hcaps⟩
-      · obtain ⟨mc, hmc, hheads⟩ := checkBlockCtors_head hCtors t ctorsA hctors
+      · obtain ⟨mc, hmc, hheads⟩ := blockCtorsRunJ_head hCtors t ctorsA hctors
         obtain ⟨hmc1, -⟩ := List.getElem?_zip_eq_some.mp hmc
         rw [hms] at hmc1
         obtain rfl := Option.some.inj hmc1
@@ -462,7 +462,7 @@ theorem blockRoute_majorDom_new {J : Judgements md} {env env₂ : Env md}
   generalize hC : consBlockCtors p₁.nP ctorsAs env₁ = envC at hRec hSt hTbl hnoRec hcls'
   -- the recursors are fresh at `envC`
   have hfR := checkBlockRec_freshAt hRec
-  obtain ⟨_, _, _, -, hlr, hlen', hnamesR, hall⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+  obtain ⟨_, _, _, -, hlr, hlen', hnamesR, hall⟩ := hSt.inv
   have hfR' : ∀ o ∈ out', envC.find? o.1.name = none ∧ o.1.name.isProjFnShape = false := by
     intro o' ho'
     have hmem : o'.1.name ∈ out.map (·.1.name) := by

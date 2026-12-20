@@ -417,7 +417,8 @@ theorem eta_iota_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       (hc.res_of_find hfindI)
       (hc.loads.ctorIndPerm _ _ _ _ _ _ _ _ _
         (Ingress.hashedBlockAt_of_get_ci_cprj (good.sub fun z hz => by simp [hz]).raw
-          (Bytes.repAddressRef_heapMono₂ addrTy X303 hb) ev405) hfindI hnameT hstored)
+          (Bytes.repAddressRef_heapMono₂ addrTy X303 hb) ev405) hfindI hnameT hstored
+        (Or.inl ⟨_, _, _, _, _, hfind, hrleta, (WhnfAux.name_of_find hcj).symm⟩))
       (Tm.mono X519 hM) rfl rfl
     have hs571 := apply_n_projs_head cs581.length (Nat.le_refl _) ev583 hs519
     obtain ⟨hdF, spF, HF, FAs, heF, hHF, hFAs, hFAB_eq⟩ := ih.get (.subst .collect_spine)

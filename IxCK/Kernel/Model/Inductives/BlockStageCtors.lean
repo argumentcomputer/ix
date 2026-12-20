@@ -58,6 +58,31 @@ section OpsInstance
 
 variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {J : Judgements md}
 
+theorem sumCtorRunJ_of_declCtorRunJ {env₀ env : Env md} {T : Key md}
+    {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvC cvTa cvCa : ConstantVal md}
+    {nF : Nat} {sorts : List Level}
+    (h : DeclCtorRunJ J env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts) :
+    SumCtorRunJ J env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts := by
+  obtain ⟨hccv, ⟨cbs, cbody, hstrip, hres⟩, fvsP, crest, tfvs, trest, xFvs, idxArgs,
+    h1, h2, hdoms, h3, h4, h5, h6, hsorts⟩ := h
+  simp only [Ix.Kernel.structCtorResidOk, Bool.and_eq_true, beq_iff_eq] at hres
+  obtain ⟨es, hes, hesl⟩ := Ix.Kernel.residual_shape hres.1.1 hres.2 hres.1.2
+  exact ⟨⟨cvCa, hccv, Or.inl rfl⟩,
+    ⟨cbs, es, by rw [hstrip, hes], hesl⟩,
+    fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2, hdoms, h3, h4, h5, h6, hsorts⟩
+
+theorem sumCtorsRunJ_of_declCtorsRunJ {env₀ env : Env md} {T : Key md}
+    {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md}
+    {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
+    (h : DeclCtorsRunJ J env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss) :
+    SumCtorsRunJ J env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss := by
+  obtain ⟨hlen, hlenS, hall⟩ := h
+  refine ⟨hlen, hlenS, fun j c cA hc hcA => ?_⟩
+  obtain ⟨hnF, sorts, hs, hrun⟩ := hall j c cA hc hcA
+  exact ⟨hnF, sorts, hs, sumCtorRunJ_of_declCtorRunJ hrun⟩
+
 theorem declCtorRunJ_of_ops (hO : OpsJudged ops J) {env₀ env : Env md} {T : Key md}
     {lps : List LevelParam}
     {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvC cvTa cvCa : ConstantVal md}

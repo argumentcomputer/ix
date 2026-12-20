@@ -194,15 +194,12 @@ theorem lvClauses_lateRec {t : Ix.Kernel.RoleTable} {E : Ixon.Env} {env env₂ :
 
 /-! ## The final form -/
 
-/-- **The declaration front's check at the declared level parameters, from the prefix
-invariant and the carried level clauses**: `Decl.constantValCheckJ_of_scoped` with no
-`PosSortLift` premise, for any permutation of the positions (the large eliminator's
-`k :: List.range k` included). -/
-theorem constantValCheckJ_of_prefix_lv {E : Ixon.Env} {t : Ix.Kernel.RoleTable}
-    {lim : Option Nat} {c : ScopedCtx}
+/-- Declaration front check at the declared level parameters, from `CoreEnvFacts` and
+`LvClauses`. -/
+theorem constantValCheckJ_of_core_lv {c : ScopedCtx}
     {Γ : Nat → KExpr} {cv cv' : ConstantVal .anon}
     {nl ty rc types r₁ r₂ : SourceValue F} {h h₁ h₂ h₃ : Heap F} {cs₁ cs₂ : List (Call F)}
-    (hP : Decl.PrefixInv.{u} E t lim c.env) (hX : LvClauses c.env)
+    (hX : LvClauses c.env)
     (hvs : IxVM.Consistency.ValStored cv' cv)
     (hv : Decl.ValRepExact c.κ h nl ty cv')
     (hlbd : cv.type.looseBVarsBounded 0 = true)
@@ -220,7 +217,32 @@ theorem constantValCheckJ_of_prefix_lv {E : Ixon.Env} {t : Ix.Kernel.RoleTable}
         Ix.Kernel.Rules.Infer c.env .full 0 (posOf cv'.levelParams cv'.type) sty₀ ∧
         Ix.Kernel.Rules.Red c.env 0 sty₀ (.sort u₀) ∧
         RepKLevel h₃ ℓ r₂ ∧ LvEq u₀ ℓ :=
-  constantValCheckJ_of_prefix_perm hP ⟨hX.1, hX.storeAr⟩ hvs hv hlbd hfv hfresh hbasis hshape
+  constantValCheckJ_of_core_perm ⟨hX.1, hX.storeAr⟩ hvs hv hlbd hfv hfresh hbasis hshape
+    ev_ws ext hrc hty hef hlf hgood ev_sort
+
+theorem constantValCheckJ_of_prefix_lv {E : Ixon.Env} {t : Ix.Kernel.RoleTable}
+    {lim : Option Nat} {c : ScopedCtx}
+    {Γ : Nat → KExpr} {cv cv' : ConstantVal .anon}
+    {nl ty rc types r₁ r₂ : SourceValue F} {h h₁ h₂ h₃ : Heap F} {cs₁ cs₂ : List (Call F)}
+    (_hP : Decl.PrefixInv.{u} E t lim c.env) (hX : LvClauses c.env)
+    (hvs : IxVM.Consistency.ValStored cv' cv)
+    (hv : Decl.ValRepExact c.κ h nl ty cv')
+    (hlbd : cv.type.looseBVarsBounded 0 = true)
+    (hfv : cv.type.hasFvar = false)
+    (hfresh : c.env.find? cv.name = none)
+    (hbasis : Ix.Kernel.reservedBasisNames.contains cv.name = false)
+    (hshape : cv.name.isProjFnShape = false)
+    (ev_ws : ObsFn W "KernelCheck::validate_expr_well_scoped" [ty, .field 0, nl] h r₁ h₁ cs₁)
+    (ext : Heap.Extends h h₂)
+    (hrc : RCRep c.t c.lim h₂ rc) (hty : TypesRep c.κ Γ h₂ 0 types)
+    (hef : CoreEnvFacts c.toCtx) (hlf : ScopedLoadFacts c) (hgood : CoreGood c cs₂)
+    (ev_sort : ObsFn W "KernelInfer::k_ensure_sort" [rc, ty, types] h₂ r₂ h₃ cs₂) :
+    Ix.Kernel.Semantics.ConstantValCheckJ Ix.Kernel.Model.rulesJ c.env cv cv' ∧
+      ∃ sty₀ u₀ ℓ,
+        Ix.Kernel.Rules.Infer c.env .full 0 (posOf cv'.levelParams cv'.type) sty₀ ∧
+        Ix.Kernel.Rules.Red c.env 0 sty₀ (.sort u₀) ∧
+        RepKLevel h₃ ℓ r₂ ∧ LvEq u₀ ℓ :=
+  constantValCheckJ_of_core_lv hX hvs hv hlbd hfv hfresh hbasis hshape
     ev_ws ext hrc hty hef hlf hgood ev_sort
 
 end IxVM.Refinement.Typing

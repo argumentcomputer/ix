@@ -378,6 +378,144 @@ theorem TracedBinders.instantiated {env : Env .anon} (hdef : DefnLevelsClosed en
   exact ⟨X, hX.stripPis_isSome, hA, fun hY =>
     hY.unique (fun _ _ hf => hf) (hX.instantiateLevelParams hdef ks ws)⟩
 
+private theorem trace_normal_eq_aot {env : Env .anon} {e r : KExpr}
+    (h : Trace env e r) (hn : Ix.Kernel.HeadDeltaBeta.Normal env e) : e = r := by
+  cases h with
+  | refl => rfl
+  | cons hs _ => exact False.elim (hn _ hs)
+
+private theorem piBinders_instantiate1_fvar_bvar (d : Nat) (T : KExpr) :
+    ∀ (e : KExpr) (k : Nat),
+      ((∃ i, e.piBinders.2 = .bvar i) →
+        (∃ i', (e.instantiate1 (.fvar d T) k).piBinders.2 = .bvar i') ∨
+        (∃ j ty, (e.instantiate1 (.fvar d T) k).piBinders.2 = .fvar j ty)) ∧
+      ((∃ j ty, e.piBinders.2 = .fvar j ty) →
+        ∃ j' ty', (e.instantiate1 (.fvar d T) k).piBinders.2 = .fvar j' ty')
+  | .bvar i, k => by
+    refine ⟨fun _ => ?_, fun ⟨j, ty, h⟩ => by simp [Expr.piBinders] at h⟩
+    simp only [Expr.instantiate1]
+    split
+    · exact Or.inr ⟨d, T, by simp [Expr.piBinders]⟩
+    · split
+      · exact Or.inl ⟨i - 1, by simp [Expr.piBinders]⟩
+      · exact Or.inl ⟨i, by simp [Expr.piBinders]⟩
+  | .fvar j ty, k => by
+    refine ⟨fun ⟨i, h⟩ => by simp [Expr.piBinders] at h, fun _ => ?_⟩
+    exact ⟨j, ty, by simp [Expr.instantiate1, Expr.piBinders]⟩
+  | .forallE ty b bm, k => by
+    have ih := piBinders_instantiate1_fvar_bvar d T b (k + 1)
+    simpa [Expr.instantiate1, Expr.piBinders] using ih
+  | .sort _, _ | .const _ _, _ | .app _ _, _ | .lam _ _ _, _
+  | .letE _ _ _ _, _ | .lit _, _ | .proj _ _ _, _ =>
+    ⟨fun ⟨_, h⟩ => by simp [Expr.piBinders] at h, fun ⟨_, _, h⟩ => by simp [Expr.piBinders] at h⟩
+
+/-- Any term with an `OpenSortTrace` cannot have a `.bvar` or `.fvar` head after stripping its
+leading `Π` binders. -/
+theorem not_piBinders_bvar_fvar_of_openSortTrace {env : Env .anon} {d n : Nat}
+    {E : KExpr} {s : Level} (h : OpenSortTrace env d n E s) :
+    (∀ i, E.piBinders.2 ≠ .bvar i) ∧ (∀ j ty, E.piBinders.2 ≠ .fvar j ty) := by
+  induction h with
+  | @done d E s ht =>
+    cases E with
+    | forallE ty b bm =>
+      have heq := trace_normal_eq_aot ht (Ix.Kernel.HeadDeltaBeta.normal_forallE env ty b bm)
+      cases heq
+    | bvar i =>
+      have heq := trace_normal_eq_aot ht (fun _ hs => nomatch hs)
+      cases heq
+    | fvar j ty =>
+      have heq := trace_normal_eq_aot ht (fun _ hs => nomatch hs)
+      cases heq
+    | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      exact ⟨fun i h => by simp [Expr.piBinders] at h, fun j ty h => by simp [Expr.piBinders] at h⟩
+  | @step d n E T B bm s ht hrest ih =>
+    cases E with
+    | forallE ty b bm' =>
+      have heq := trace_normal_eq_aot ht (Ix.Kernel.HeadDeltaBeta.normal_forallE env ty b bm')
+      injection heq with hT hB hbm
+      subst hT; subst hB; subst hbm
+      have hinst := piBinders_instantiate1_fvar_bvar d ty b 0
+      refine ⟨fun i hi => ?_, fun j ty hj => ?_⟩
+      · simp only [Expr.piBinders] at hi
+        rcases hinst.1 ⟨i, hi⟩ with ⟨i', hi'⟩ | ⟨j', ty', hj'⟩
+        · exact ih.1 i' hi'
+        · exact ih.2 j' ty' hj'
+      · simp only [Expr.piBinders] at hj
+        obtain ⟨j', ty', hj'⟩ := hinst.2 ⟨j, ty, hj⟩
+        exact ih.2 j' ty' hj'
+    | bvar i =>
+      have heq := trace_normal_eq_aot ht (fun _ hs => nomatch hs)
+      cases heq
+    | fvar j ty =>
+      have heq := trace_normal_eq_aot ht (fun _ hs => nomatch hs)
+      cases heq
+    | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      exact ⟨fun i h => by simp [Expr.piBinders] at h, fun j ty h => by simp [Expr.piBinders] at h⟩
+
+private theorem piBinders_instantiate1_sort_aot (v : KExpr) :
+    ∀ (e : KExpr) (k : Nat) (bs : List (KExpr × BinderMeta)) (s : Level),
+      e.piBinders = (bs, .sort s) →
+      ∃ bs', (e.instantiate1 v k).piBinders = (bs', .sort s) ∧ bs'.length = bs.length
+  | .forallE ty b bm, k, bs, s, h => by
+    simp only [Expr.piBinders] at h
+    rcases hpb : b.piBinders with ⟨bs₁, rest⟩
+    rw [hpb] at h
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨bs₁', hpb', hlen⟩ := piBinders_instantiate1_sort_aot v b (k + 1) bs₁ s hpb
+    exact ⟨(ty.instantiate1 v k, bm) :: bs₁',
+      by simp [Expr.instantiate1, Expr.piBinders, hpb'], by simp [hlen]⟩
+  | .sort u, _, bs, s, h => by
+    simp only [Expr.piBinders, Prod.mk.injEq, Expr.sort.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨[], by simp [Expr.instantiate1, Expr.piBinders], rfl⟩
+  | .bvar _, _, _, _, h | .fvar _ _, _, _, _, h | .const _ _, _, _, _, h
+  | .app _ _, _, _, _, h | .lam _ _ _, _, _, _, h | .letE _ _ _ _, _, _, _, h
+  | .lit _, _, _, _, h | .proj _ _ _, _, _, _, h => by
+    simp [Expr.piBinders] at h
+
+/-- If a term has `E.piBinders = (bs, .sort s')` and an `OpenSortTrace` of length `n` to `s`,
+then `bs.length = n` and `s' = s`. -/
+theorem piBinders_sort_of_openSortTrace {env : Env .anon} {d n : Nat}
+    {E : KExpr} {s : Level} (h : OpenSortTrace env d n E s) :
+    ∀ {bs : List (KExpr × BinderMeta)} {s' : Level},
+      E.piBinders = (bs, .sort s') → bs.length = n ∧ s' = s := by
+  induction h with
+  | @done d E s ht =>
+    intro bs s' hpb
+    cases E with
+    | forallE ty b bm =>
+      have heq := trace_normal_eq_aot ht (Ix.Kernel.HeadDeltaBeta.normal_forallE env ty b bm)
+      cases heq
+    | sort u =>
+      have heq := trace_normal_eq_aot ht (Ix.Kernel.HeadDeltaBeta.normal_sort env u)
+      injection heq with hu; subst hu
+      simp only [Expr.piBinders, Prod.mk.injEq, Expr.sort.injEq] at hpb
+      obtain ⟨rfl, rfl⟩ := hpb
+      exact ⟨rfl, rfl⟩
+    | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      simp [Expr.piBinders] at hpb
+  | @step d n E T B bm s ht hrest ih =>
+    intro bs s' hpb
+    cases E with
+    | forallE ty b bm' =>
+      have heq := trace_normal_eq_aot ht (Ix.Kernel.HeadDeltaBeta.normal_forallE env ty b bm')
+      injection heq with hT hB hbm
+      subst hT; subst hB; subst hbm
+      simp only [Expr.piBinders] at hpb
+      rcases hpbB : b.piBinders with ⟨bs₁, rest⟩
+      rw [hpbB] at hpb
+      simp only [Prod.mk.injEq] at hpb
+      obtain ⟨rfl, rfl⟩ := hpb
+      obtain ⟨bs₁', hpb', hlen⟩ := piBinders_instantiate1_sort_aot (.fvar d ty) b 0 bs₁ s' hpbB
+      obtain ⟨hlen', hs⟩ := ih hpb'
+      exact ⟨by simp [← hlen, hlen'], hs⟩
+    | sort u =>
+      have heq := trace_normal_eq_aot ht (Ix.Kernel.HeadDeltaBeta.normal_sort env u)
+      cases heq
+    | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      simp [Expr.piBinders] at hpb
+
 end IxVM.Refinement.Decl
 
 namespace IxVM.Refinement.Typing

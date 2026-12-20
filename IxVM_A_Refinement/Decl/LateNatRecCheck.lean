@@ -711,7 +711,7 @@ theorem late_nat_rec_check_spec {c : ScopedCtx} (hc : ScopedCoreFacts c)
   have hbnd_rules : IxVM.Consistency.Bounded cs1345 :=
     RomBound.bounded_mono hbnd (fun x hx => by simp [hx])
   have ev1347' : ObsFn W "KernelCheck::nat_check_rules"
-      [x_rules, x_block, .field (idx : F), x_parent_addr, v218, .field (nP : F), .field (nIdx : F),
+      [x_rc, x_rules, x_block, .field (idx : F), x_parent_addr, v218, .field (nP : F), .field (nIdx : F),
         v298, .field (n : F), .field ((if large then 1 else 0 : Nat) : F),
         v390, v604, x_addr, v1361, .field ((0 : Nat) : F)]
       m1455 r h' cs1345 := by

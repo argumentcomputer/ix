@@ -184,31 +184,23 @@ inductive CheckedValueAtLim (κ : _root_.Address → Core.KKey) (lim : Option Na
         (.opaqueDecl ⟨Core.keyOf t a, List.range nlvls, ty'⟩ val')
 
 /-- **A walked definition, theorem or opaque constant installs along one step of the
-declaration judgement, at the limit of its own check, and the prefix invariant is kept at every
-store and every limit.** The check is read at the store and the limit of its own run (`hinv`,
-`hchk`), a validating context or an assuming one; the conclusion gives the declaration step
-that installs the constant, and transports the invariant for any store `E'` and limit `lim'`
-at which the new record reloads as the constant stored (`ReloadsAs`). -/
-theorem walkedValue_step_lim_run
+declaration judgement using only scoped core facts.** -/
+theorem walkedValue_declRunJ
     {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
     {E_core : Ixon.Env} {order_role : List _root_.Address} {lim : Option Nat}
     {env : Env .anon} {d d' : Declaration .anon}
-    (hinv : PrefixInv.{u} E_core t lim env)
+    (hcore : ScopedCoreFacts (Ctx.stored ⟨E_core, env, t, lim⟩))
     (hchk : CheckedValueAtLim (Ctx.stored ⟨E_core, env, t, lim⟩).κ lim calls t bAddr
       E_core order_role d d')
     (hgood : Good ⟨E_core, env, t, none⟩ calls)
     (hfresh : ∀ ci₀ ∈ IxVM.Consistency.installs d, env.find? ci₀.name = none)
     (hkey : ∀ ci₀ ∈ IxVM.Consistency.installs d, KeyFree ci₀.name) :
-    (∃ d₀, DeclRunJ rulesJ (IndRoutesJ rulesJ env) env d₀
-      ⟨IxVM.Consistency.installs d' ++ env.consts⟩) ∧
-    CleanInstallStep env d ⟨IxVM.Consistency.installs d' ++ env.consts⟩ ∧
-      ∀ (E' : Ixon.Env) (lim' : Option Nat),
-        (∀ cn ∈ IxVM.Consistency.installs d', ReloadsAs E' t ⟨cn :: env.consts⟩ cn) →
-        PrefixInv.{u} E' t lim' env →
-          PrefixInv.{u} E' t lim' ⟨IxVM.Consistency.installs d' ++ env.consts⟩ := by
+    (∃ d₀, (∀ blk nP, d₀ ≠ .indDecl blk nP) ∧
+      ∀ R, DeclRunJ rulesJ R env d₀ ⟨IxVM.Consistency.installs d' ++ env.consts⟩) ∧
+    CleanInstallStep env d ⟨IxVM.Consistency.installs d' ++ env.consts⟩ := by
   have hbound : IxVM.Consistency.Bounded calls := hgood.2
   cases hchk with
-  | ofDefn h => exact walkedDefn_step_lim_run hinv h hgood hfresh hkey
+  | ofDefn h => exact walkedDefn_declRunJ hcore h hgood hfresh hkey
   | @thmDecl a nlvls ty₀ val₀ ty' val' m_pre1 m_es m_es' m_le m_le' m_pre2 m_kc m_kc'
       x_rc x_ty x_val v_sort r_kc cs_es cs_le cs_kc
       hnot_role _ _ hty_def _ hval_def hty_ann hval_ann hty'_def hval'_def
@@ -226,7 +218,7 @@ theorem walkedValue_step_lim_run
       CleanInstallStep.single rfl hstored hfresh_cv hbase
     let c : ScopedCtx := Ctx.stored ⟨E_core, env, t, lim⟩
     have hgood_c : Good c.toCtx calls := hgood
-    obtain ⟨hef, hlf⟩ := hinv.scopedCoreFacts
+    obtain ⟨hef, hlf⟩ := hcore
     have hty_tmc_es' : TmC c.κ m_es ty' x_ty := by
       have h := hty_tmc_es
       rwa [posOf_range nlvls ty'] at h
@@ -262,17 +254,10 @@ theorem walkedValue_step_lim_run
     have hv_run : ValueFrontRunJ rulesJ env cv' val' ty' val' :=
       ⟨hval'_bvs, hval'_nfv, hval'_ann, hval'_def,
         infer_constsResolve hinf_val hef.store hval'_nfv, vtype, hinf_val, hde_val⟩
-    have hdecl : DeclRunJ rulesJ (IndRoutesJ rulesJ env) env (.thmDecl cv' val')
-        ⟨.thmInfo cv' val' :: env.consts⟩ :=
+    have hdecl : ∀ R, DeclRunJ rulesJ R env (.thmDecl cv' val')
+        ⟨.thmInfo cv' val' :: env.consts⟩ := fun _ =>
       ⟨ty', val', hcv_run, ⟨stype, u, hinf_ty, hred_ty, hisZero⟩, hv_run, rfl⟩
-    exact ⟨⟨.thmDecl cv' val', hdecl⟩, hclean, fun E' lim' hrel hinv' =>
-      hinv'.cons_value (cn := .thmInfo cv' val') (a₀ := a) rfl hfresh_cv
-      (fun _ => ne_projTableName_of_isBaseKey hbase) (fun _ _ e => nomatch e)
-      (fun _ _ _ e => nomatch e) (fun _ _ _ _ e => nomatch e) (fun _ e => nomatch e)
-      (FullDeclInv.step_of_foldInv_clean hclean
-        (foldInv_step_declRunJ (d := .thmDecl cv' val') (fun _ _ heq => nomatch heq) hdecl))
-      (foldStoreInv_step_declRunJ (d := .thmDecl cv' val') hinv.store (fun _ _ heq => nomatch heq) hdecl)
-      (hrel _ (List.mem_singleton.mpr rfl))⟩
+    exact ⟨⟨.thmDecl cv' val', (fun _ _ heq => nomatch heq), hdecl⟩, hclean⟩
   | @opaqueDecl a nlvls ty₀ val₀ ty' val' m_pre1 m_es m_es' m_pre2 m_kc m_kc'
       x_rc x_ty x_val v_sort r_kc cs_es cs_kc
       hnot_role _ _ hty_def _ hval_def hty_ann hval_ann hty'_def hval'_def
@@ -289,7 +274,7 @@ theorem walkedValue_step_lim_run
       CleanInstallStep.single rfl hstored hfresh_cv hbase
     let c : ScopedCtx := Ctx.stored ⟨E_core, env, t, lim⟩
     have hgood_c : Good c.toCtx calls := hgood
-    obtain ⟨hef, hlf⟩ := hinv.scopedCoreFacts
+    obtain ⟨hef, hlf⟩ := hcore
     have hty_tmc_es' : TmC c.κ m_es ty' x_ty := by
       have h := hty_tmc_es
       rwa [posOf_range nlvls ty'] at h
@@ -322,16 +307,64 @@ theorem walkedValue_step_lim_run
     have hv_run : ValueFrontRunJ rulesJ env cv' val' ty' val' :=
       ⟨hval'_bvs, hval'_nfv, hval'_ann, hval'_def,
         infer_constsResolve hinf_val hef.store hval'_nfv, vtype, hinf_val, hde_val⟩
-    have hdecl : DeclRunJ rulesJ (IndRoutesJ rulesJ env) env (.opaqueDecl cv' val')
-        ⟨.axiomInfo cv' :: env.consts⟩ :=
+    have hdecl : ∀ R, DeclRunJ rulesJ R env (.opaqueDecl cv' val')
+        ⟨.axiomInfo cv' :: env.consts⟩ := fun _ =>
       ⟨ty', val', hcv_run, hv_run, rfl⟩
-    exact ⟨⟨.opaqueDecl cv' val', hdecl⟩, hclean, fun E' lim' hrel hinv' =>
-      hinv'.cons_value (cn := .axiomInfo cv') (a₀ := a) rfl hfresh_cv
+    exact ⟨⟨.opaqueDecl cv' val', (fun _ _ heq => nomatch heq), hdecl⟩, hclean⟩
+
+/-- **A walked definition, theorem or opaque constant installs along one step of the
+declaration judgement, at the limit of its own check, and the prefix invariant is kept at every
+store and every limit.** The check is read at the store and the limit of its own run (`hinv`,
+`hchk`), a validating context or an assuming one; the conclusion gives the declaration step
+that installs the constant, and transports the invariant for any store `E'` and limit `lim'`
+at which the new record reloads as the constant stored (`ReloadsAs`). -/
+theorem walkedValue_step_lim_run
+    {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
+    {E_core : Ixon.Env} {order_role : List _root_.Address} {lim : Option Nat}
+    {env : Env .anon} {d d' : Declaration .anon}
+    (hinv : PrefixInv.{u} E_core t lim env)
+    (hchk : CheckedValueAtLim (Ctx.stored ⟨E_core, env, t, lim⟩).κ lim calls t bAddr
+      E_core order_role d d')
+    (hgood : Good ⟨E_core, env, t, none⟩ calls)
+    (hfresh : ∀ ci₀ ∈ IxVM.Consistency.installs d, env.find? ci₀.name = none)
+    (hkey : ∀ ci₀ ∈ IxVM.Consistency.installs d, KeyFree ci₀.name) :
+    (∃ d₀, DeclRunJ rulesJ (IndRoutesJ rulesJ env) env d₀
+      ⟨IxVM.Consistency.installs d' ++ env.consts⟩) ∧
+    CleanInstallStep env d ⟨IxVM.Consistency.installs d' ++ env.consts⟩ ∧
+      ∀ (E' : Ixon.Env) (lim' : Option Nat),
+        (∀ cn ∈ IxVM.Consistency.installs d', ReloadsAs E' t ⟨cn :: env.consts⟩ cn) →
+        PrefixInv.{u} E' t lim' env →
+          PrefixInv.{u} E' t lim' ⟨IxVM.Consistency.installs d' ++ env.consts⟩ := by
+  obtain ⟨⟨d₀, hni, hdeclAll⟩, hclean⟩ :=
+    walkedValue_declRunJ hinv.scopedCoreFacts hchk hgood hfresh hkey
+  have hdecl := hdeclAll (IndRoutesJ rulesJ env)
+  cases hchk with
+  | ofDefn h => exact walkedDefn_step_lim_run hinv h hgood hfresh hkey
+  | @thmDecl a nlvls ty₀ val₀ ty' val' _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    have hbase : isBaseKey (keyOf t a) = true := isBaseKey_keyOf t a
+    have hfresh_cv : env.find? (keyOf t a) = none :=
+      hfresh (.thmInfo ⟨keyOf t a, List.range nlvls, ty₀⟩ val₀) (List.mem_singleton.mpr rfl)
+    exact ⟨⟨d₀, hdecl⟩, hclean, fun E' lim' hrel hinv' =>
+      hinv'.cons_value (cn := .thmInfo ⟨keyOf t a, List.range nlvls, ty'⟩ val') (a₀ := a) rfl hfresh_cv
       (fun _ => ne_projTableName_of_isBaseKey hbase) (fun _ _ e => nomatch e)
       (fun _ _ _ e => nomatch e) (fun _ _ _ _ e => nomatch e) (fun _ e => nomatch e)
       (FullDeclInv.step_of_foldInv_clean hclean
-        (foldInv_step_declRunJ (d := .opaqueDecl cv' val') (fun _ _ heq => nomatch heq) hdecl))
-      (foldStoreInv_step_declRunJ (d := .opaqueDecl cv' val') hinv.store (fun _ _ heq => nomatch heq) hdecl)
+        (foldInv_step_declRunJ (d := d₀) (fun blk nP heq _ => (hni blk nP heq).elim) hdecl))
+      (foldStoreInv_step_declRunJ (d := d₀) hinv.store (fun blk nP heq _ => (hni blk nP heq).elim) hdecl)
+      (hrel _ (List.mem_singleton.mpr rfl))⟩
+  | @opaqueDecl a nlvls ty₀ val₀ ty' val' _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    have hbase : isBaseKey (keyOf t a) = true := isBaseKey_keyOf t a
+    have hfresh_cv : env.find? (keyOf t a) = none :=
+      hfresh (.axiomInfo ⟨keyOf t a, List.range nlvls, ty₀⟩) (List.mem_singleton.mpr rfl)
+    exact ⟨⟨d₀, hdecl⟩, hclean, fun E' lim' hrel hinv' =>
+      hinv'.cons_value (cn := .axiomInfo ⟨keyOf t a, List.range nlvls, ty'⟩) (a₀ := a) rfl hfresh_cv
+      (fun _ => ne_projTableName_of_isBaseKey hbase) (fun _ _ e => nomatch e)
+      (fun _ _ _ e => nomatch e) (fun _ _ _ _ e => nomatch e) (fun _ e => nomatch e)
+      (FullDeclInv.step_of_foldInv_clean hclean
+        (foldInv_step_declRunJ (d := d₀) (fun blk nP heq _ => (hni blk nP heq).elim) hdecl))
+      (foldStoreInv_step_declRunJ (d := d₀) hinv.store (fun blk nP heq _ => (hni blk nP heq).elim) hdecl)
       (hrel _ (List.mem_singleton.mpr rfl))⟩
 
 end IxVM.Refinement.Decl

@@ -155,7 +155,7 @@ theorem loadedTableAdmits_of (hval : ValidationsCheckEvidence)
     ⟨bp, byRole, byAddr, evm, hl, hBound, Claim.addrMapAll_of_rbtreeEntries hbst.1 hIndex, hEvid⟩
   -- every role is bound
   have hallb : AllBound t := fun ro =>
-    RoleVal.assert_all_roles_bound_spec 108 0 rfl htrep
+    RoleVal.assert_all_roles_bound_spec 111 0 rfl htrep
       (by rw [Nat.cast_zero]; exact ev_bound) ro (Nat.zero_le _)
   have hall : ∀ ro : Ix.Kernel.Role, ro ∈ t.bound.toList.map (·.1) := by
     intro ro
@@ -278,7 +278,7 @@ theorem eqns_equation_count_val {ro : Ix.Kernel.Role} {r : SourceValue F} {h h' 
   exact ⟨rfl, rfl⟩
 
 set_option maxRecDepth 100000 in
-/-- The two equation counts of a role (decided over the 108 roles): both tables answer, and
+/-- The two equation counts of a role (decided over the 111 roles): both tables answer, and
 their sum is zero for a role without equations only. -/
 theorem counts_table (ro : Ix.Kernel.Role) :
     (match RolesAux.evalLitTable (RolesAux.matchArms IxVM_A.KernelRoleSpec.op_equation_count.body)

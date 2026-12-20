@@ -9,18 +9,18 @@ import IxCK.Kernel.Verify.Cached.SilentRef
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
 
-/-! # Synthetic 108-role witness for `IxCK.Kernel.Binding`
+/-! # Synthetic 111-role witness for `IxCK.Kernel.Binding`
 
-Constructs a minimal, self-contained synthetic 108-role `IxCK` environment
-(`synthDecls`, `synthEvidences`, `synthEnv`) and canonical 108-role `RoleTable`
+Constructs a minimal, self-contained synthetic 111-role `IxCK` environment
+(`synthDecls`, `synthEvidences`, `synthEnv`) and canonical 111-role `RoleTable`
 (`synthRoleTable`) witnessing non-vacuity of the entire `IxCK.Kernel.Binding`
 specification:
 
-1. **Canonical 108-role `RoleTable`**: binds all 108 `Role`s to distinct 32-byte
+1. **Canonical 111-role `RoleTable`**: binds all 111 `Role`s to distinct 32-byte
    addresses with valid evidence matching `Role.spec.evidenceAllowed`, passes
    `RoleTable.wireWF`, round-trips through `RoleTable.toBytes`/`ofBytes`, and
    passes `RoleTable.check = .ok ()`.
-2. **Kernel-checked 108-role environment**: installs all 6 pinned basis blocks,
+2. **Kernel-checked 111-role environment**: installs all 6 pinned basis blocks,
    7 direct native inductives (`Bool`, `And`, `Iff`, `Nonempty`, `Decidable`,
    `Int`, `List`), `propext` and `Classical.choice`, all 6 inert declarations
    (`sorryAx` and the 5 compiler-trust declarations), all 7 structural and 8
@@ -30,7 +30,7 @@ specification:
    yielding `∀ (V : Type w) [SetTheory V], Nonempty (Model V synthEnv)` and
    `Consistent synthEnv`.
 3. **Full `Binding` witness**: discharges `BaseKit synthEnv`,
-   `Ix.Kernel.strLitSupported synthEnv = true`, `Shapes (· < 77) synthEnv`, and
+   `Ix.Kernel.strLitSupported synthEnv = true`, `Shapes (· < 80) synthEnv`, and
    `PrimEqnEnv synthEnv` (via `primEqnEnv_of_shapes`), using standard axioms
    `[propext, Classical.choice, Quot.sound]` only. -/
 
@@ -2695,11 +2695,22 @@ def chunk9b1 : List (Declaration .anon) :=
   [bleTransThmDecl, bleSuccFalseThmDecl,
    charUtf8SizeDefn, charUtf8Size1CertDecl, charUtf8Size2CertDecl]
 
+/-- The synthetic automatic annotation uses a natural number as its payload.
+Only the arity and identity on the first argument matter to consumption. -/
+def wrapperDecls : List (Declaration .anon) :=
+  let sort := Expr.sort lvlU0
+  let binary := fun (r : Role) (domain : KExpr) =>
+    Declaration.defnDecl ⟨.role r, [0], bPiT 0 sort fun _ _ => bPiT 1 domain fun _ _ => sort⟩
+      (bLmT 0 sort fun a d => bLmT d domain fun _ d => a d) .abbrev
+  [.defnDecl ⟨.role .outParam, [0], bPiT 0 sort fun _ _ => sort⟩
+      (bLmT 0 sort fun a d => a d) .abbrev,
+   binary .optParam (.bvar 0), binary .autoParam kNat]
+
 def chunk9b2 : List (Declaration .anon) :=
   [charUtf8Size3CertDecl, charUtf8Size4CertDecl, charUtf8Size5CertDecl,
-   stringUtf8ByteSizeDefn, stringBackDefn]
+   stringUtf8ByteSizeDefn, stringBackDefn] ++ wrapperDecls
 
-/-- The complete synthetic 108-role declaration stream (left-associated concatenation of 17 chunks). -/
+/-- The complete synthetic 111-role declaration stream (left-associated concatenation of 17 chunks). -/
 def synthDecls : List (Declaration .anon) :=
   chunk1a ++ chunk1b ++ chunk2 ++ chunk3a ++ chunk3b ++ chunk4a ++ chunk4b ++
   chunk5a ++ chunk5b ++ chunk5c ++ chunk6a ++ chunk6b ++ chunk7 ++ chunk8 ++
@@ -2755,13 +2766,13 @@ def env8 : Env .anon := chunk8.foldl pushDeclEnv env7
 def env9a : Env .anon := chunk9a.foldl pushDeclEnv env8
 def env9b1 : Env .anon := chunk9b1.foldl pushDeclEnv env9a
 
-/-- The kernel-checked synthetic 108-role environment. -/
+/-- The kernel-checked synthetic 111-role environment. -/
 def synthEnv : Env .anon := chunk9b2.foldl pushDeclEnv env9b1
 
 /-- Persistent `KeyTrie` index of `synthEnv` (`EnvAgree synthTrie 0 synthEnv`). -/
 def synthTrie : Ix.Kernel.FinalTrie .anon := Ix.Kernel.mkTrieOfEnv synthEnv
 
-/-! ## Certificate map for `.eqns` roles and the 108-role `RoleTable` -/
+/-! ## Certificate map for `.eqns` roles and the 111-role `RoleTable` -/
 
 /-- Per-equation witness map for `.eqns` roles: `none` = definitional equality,
 `some k` = stored certificate theorem `k` in `synthEnv`. -/
@@ -2796,7 +2807,7 @@ def synthRoleTableEvidenceFor (r : Role) : Option (Role × Array (Evidence Addre
       | some k => .proof (helperKeyAddr k)).toArray)
   | _ => none
 
-/-- The canonical synthetic 108-role `RoleTable`. -/
+/-- The canonical synthetic 111-role `RoleTable`. -/
 def synthRoleTable : RoleTable where
   version := Ix.Kernel.specVersion
   bound := (Role.all.map fun r => (r, synthAddr 0x01 r.idx.toUInt8)).toArray
@@ -2806,9 +2817,9 @@ def synthRoleTable : RoleTable where
 
 universe w
 
-/-! ### 1. Canonical 108-role `RoleTable` certification -/
+/-! ### 1. Canonical 111-role `RoleTable` certification -/
 
-theorem synthRoleTable_bound_size : synthRoleTable.bound.size = 108 := by
+theorem synthRoleTable_bound_size : synthRoleTable.bound.size = 111 := by
   decide
 
 set_option maxRecDepth 100000 in
@@ -3248,7 +3259,7 @@ private def eqnsBatch2 : List Role :=
 private def eqnsBatch3 : List Role :=
   [.intDecEq, .intDecLe, .intDecLt, .intBmod, .intBdiv,
    .stringDecEq, .stringToByteArray, .stringAppend,
-   .charUtf8Size, .stringUtf8ByteSize, .stringBack]
+   .charUtf8Size, .stringUtf8ByteSize, .stringBack, .outParam, .optParam, .autoParam]
 
 set_option maxRecDepth 100000 in
 private theorem eqns_batches_cover (r : Role) (h46 : 46 ≤ groupOf r) :
@@ -3814,7 +3825,7 @@ private theorem chunk9b2_ok :
     Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env9b1 (chunk9b2.map (·, true)) = .ok synthEnv :=
   eq_ok_env_of_isOkEnv (by decide +kernel)
 
-/-- The full 108-role synthetic stream is accepted by IxCK's certified `.verified` silent checker. -/
+/-- The full 111-role synthetic stream is accepted by IxCK's certified `.verified` silent checker. -/
 theorem synthDecls_accepted :
     Ix.Kernel.checkDeclsSilentAllPre .verified synthFuel true synthEvidences synthDecls = .ok synthEnv := by
   have h := checkDeclsSilentPreFrom_append_map chunk1a_ok chunk1b_ok
@@ -3834,12 +3845,12 @@ theorem synthDecls_accepted :
   have h := checkDeclsSilentPreFrom_append_map h chunk9b1_ok
   exact checkDeclsSilentPreFrom_append_map h chunk9b2_ok
 
-/-- The synthetic 108-role environment has a set-theoretic model in every `SetTheory V`. -/
+/-- The synthetic 111-role environment has a set-theoretic model in every `SetTheory V`. -/
 theorem synthEnv_has_model (V : Type w) [SetTheory V] :
     Nonempty (Ix.Kernel.Model V synthEnv) :=
   Ix.Kernel.checkDeclsSilentPre_model V synthDecls_accepted
 
-/-- The synthetic 108-role environment is semantically consistent in every `SetTheory V`. -/
+/-- The synthetic 111-role environment is semantically consistent in every `SetTheory V`. -/
 theorem synthEnv_consistent (V : Type w) [SetTheory V] :
     Ix.Kernel.Consistent synthEnv :=
   Ix.Kernel.consistent_of_model V (synthEnv_has_model V)
@@ -3896,8 +3907,8 @@ theorem synthEnv_storeClosed : Ix.Kernel.StoreClosed synthEnv :=
 theorem synthEnv_baseKit : BaseKit synthEnv :=
   baseKit_of_check synthEnv_wf synthEnv_bk_ok
 
-/-- All 77 role groups (all 108 roles) satisfy `Shapes (· < 77)` in `synthEnv`. -/
-theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
+/-- All 80 role groups (all 111 roles) satisfy `Shapes (· < 80)` in `synthEnv`. -/
+theorem synthEnv_shapes : Shapes (· < 80) synthEnv := by
   have hstr := synthEnv_strLitSupported
   unfold Ix.Kernel.strLitSupported at hstr
   simp only [Bool.and_eq_true, and_assoc] at hstr
@@ -3923,17 +3934,17 @@ theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
 theorem synthEnv_primEqnEnv : PrimEqnEnv synthEnv :=
   primEqnEnv_of_shapes synthEnv_baseKit synthEnv_strLitSupported synthEnv_shapes
 
-/-! ### 5. Headline 108-role `Binding` non-vacuity witness -/
+/-! ### 5. Headline 111-role `Binding` non-vacuity witness -/
 
-/-- **Non-vacuity of the 108-role `Binding` specification**: there exist a canonical
-108-role `RoleTable` (all 108 roles bound, wire-canonical, `check = .ok ()`) and a
+/-- **Non-vacuity of the 111-role `Binding` specification**: there exist a canonical
+111-role `RoleTable` (all 111 roles bound, wire-canonical, `check = .ok ()`) and a
 kernel-accepted `IxCK` environment (`checkDeclsSilentAllPre`) that admits a
 set-theoretic model in every `SetTheory V` and satisfies `BaseKit`, `strLitSupported`,
-`Shapes (· < 77)`, and `PrimEqnEnv`. -/
-theorem binding_108_witness (V : Type w) [SetTheory V] :
+`Shapes (· < 80)`, and `PrimEqnEnv`. -/
+theorem binding_111_witness (V : Type w) [SetTheory V] :
     ∃ (tbl : RoleTable) (ds : List (Declaration .anon)) (ev : Evidences .anon)
       (env : Env .anon) (F : Nat),
-      tbl.bound.size = 108 ∧
+      tbl.bound.size = 111 ∧
       (∀ r : Role, (tbl.addressOf? r).isSome = true) ∧
       tbl.wireWF = true ∧
       RoleTable.ofBytes tbl.toBytes = some tbl ∧
@@ -3943,7 +3954,7 @@ theorem binding_108_witness (V : Type w) [SetTheory V] :
       Ix.Kernel.Consistent env ∧
       BaseKit env ∧
       Ix.Kernel.strLitSupported env = true ∧
-      Shapes (· < 77) env ∧
+      Shapes (· < 80) env ∧
       PrimEqnEnv env :=
   ⟨synthRoleTable, synthDecls, synthEvidences, synthEnv, synthFuel,
    synthRoleTable_bound_size, synthRoleTable_allBound, synthRoleTable_wireWF,
@@ -3953,9 +3964,9 @@ theorem binding_108_witness (V : Type w) [SetTheory V] :
 
 /-! ## Axiom fences -/
 
-/-- info: 'Ix.Kernel.Binding.binding_108_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Kernel.Binding.binding_111_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms Ix.Kernel.Binding.binding_108_witness
+#print axioms Ix.Kernel.Binding.binding_111_witness
 
 /-- info: 'Ix.Kernel.Binding.synthEnv_has_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

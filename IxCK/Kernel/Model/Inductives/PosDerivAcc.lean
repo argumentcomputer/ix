@@ -180,8 +180,8 @@ theorem frame_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {O : RulesOps md} {Rc : NestCtorNf md → Prop}
     {prog : List (NestHole md)} {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
     {ctors : List ((ConstantVal md) × Nat)} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
-    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length)
-      ⟨p.1, us, ds⟩ = .ok (nI, p.2))
+    (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length)
+      ⟨p.1, us, ds⟩ nI p.2)
     (hgrp : grp.map (·.1) = (grp.headD default).1 :: Ix.Kernel.nestFrameMates ctx (grp.headD default).1)
     (hctors : groupCtors ctx ds.length (grp.map (·.1)) = some ctors)
     (hkty : ∃ ty, O.ops.inferType env (ctx.hiAt prog.length)
@@ -246,8 +246,7 @@ theorem contNew_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {w : N
     (hgr : Graded V Δa wa) (hR : HoleRelA mp.base2 φ w ctx prog dep Δa R)
     (hisC : ∀ isa, DenoteMetaSpine mp.base2.acval env φ dep is isa → ∀ v ∈ isa, ConstOn R v)
     {nI : Nat} {cty : (Expr md)}
-    (hnI : Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length) ⟨D.member mm, us, ds⟩
-      = .ok (nI, cty))
+    (hnI : Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length) ⟨D.member mm, us, ds⟩ nI cty)
     (hisl : is.length = nI) {grp : List (Key md × (Expr md))} (hhead : D.member mm = (grp.headD default).1)
     (ihf : FrameAccJ mp φ w ctx prog us ds grp) :
     AccConcl w ctx prog dep (Expr.mkAppN (.const (D.member mm) us) (ds ++ is))
@@ -475,7 +474,12 @@ theorem posD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     refine acc_of_whnf hin hw' hfr hC hea hgr hR.dom fun hfrw hCw hlw wa hwa hgw _ => ?_
     obtain ⟨cv, caps, hfc⟩ := nestContainer_find hq
     rw [hcov.find] at hfc
-    obtain ⟨D, hD, mm, hmm, hn⟩ := hcov.cover n cv caps hfc hnm hquot
+    have hsort : cv.HasInstSort := by
+      obtain ⟨cv', caps', hf', -, -, hcty', s', hs', -⟩ := hnI
+      rw [hcov.find, hfc] at hf'
+      obtain ⟨rfl, rfl⟩ : cv = cv' ∧ caps = caps' := by simpa using hf'
+      exact ⟨us, wt.getAppArgs.take nPc, cty, s', hcty', hs'⟩
+    obtain ⟨D, hD, mm, hmm, hn⟩ := hcov.cover n cv caps hfc hsort hnm hquot
     subst hn
     obtain ⟨lps, hlps, hlenP0, hcvl, hnL0⟩ := contBlock_facts mp hcov hD hmm hfc hq
     have hwa0 := hwa

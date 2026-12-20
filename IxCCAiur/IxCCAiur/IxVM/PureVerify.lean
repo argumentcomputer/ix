@@ -10,8 +10,9 @@ Pure, total, Mathlib-free, IO-placeholder-free verifier over an explicit first-o
 parameter record `VerifyParams` (per `SOUNDNESS-REPORT.md` §4.1 and `rework/A2-statement-pack.md` §1):
 
 * **Zero IO placeholders / zero placeholder BLAKE3 / zero Channel 8 flags:** Every frame
-  supplied by the prover enters as first-order Lean data (`VerifyParams`), indexed once into
-  path-compressed radix tries (`Store`) with zero upfront hashing. Authentication (`Store.readAuth`,
+  supplied by the prover enters as first-order Lean data (`VerifyParams`). The store
+  indexes raw frames in radix tries. To derive the reverse edges it authenticates
+  candidate recursors and their inductive projections. Authentication (`Store.readAuth`,
   `Store.readClaim`) and all projection hashing (`H11`/`C3-3`) run pure total `Blake3.Pure.hash`
   (`blake3PureWords`) with zero transitive references to `Wire.blake3Hash*` or `Wire.ioRead*`
   (asserted at compile time in `RuntimeAudit.lean`). Absence of an assumed constant (`Store.absent`)
@@ -28,17 +29,17 @@ parameter record `VerifyParams` (per `SOUNDNESS-REPORT.md` §4.1 and `rework/A2-
     `validatorAllowsNativePrims validator` (enabled only for assumed-binding validators `4`/`11`,
     forced to `PrimEnable.none` for validated validators `3`/`10`).
   - `V3`/`V4`/`D2′`: owned standalone `.recr`, pure-recursor `.muts`, and owned projections
-    (`.iPrj`/`.cPrj`/`.rPrj`/`.dPrj`) never install unchecked from an assumed block; non-modeled
+    (`.iPrj`/`.cPrj`/`.rPrj`/`.dPrj`) never install unchecked from an assumed block; non-nested
     1-inductive blocks without inline recursors promote cleanly to owned and run through unmodified
     `IxCK.checkNativeFast`, while all other assumed blocks fail closed (`buildOwnedDeclsAt`).
   - `V5`: assumed constants and lazily loaded parent blocks reject unsafe/partial records
     (`wConstIsUnsafe`) and inert/never-installed roles (`addrIsInertRole`, `anyCiNeverInstalled`).
   - `D2`: strict `seedsStored` check under `keyOfAddr rt` after kernel verification.
-  - `D5`/`B2-6`: `allRolesBoundB rt` (all 108 roles `0..107`), `checkRoleEquationsStrictFO`,
+  - `D5`/`B2-6`: `allRolesBoundB rt` (all 111 roles `0..110`), `checkRoleEquationsStrictFO`,
     `res.1.hasStr`, and `checkBindingRoleShapesFO` enforced on `Binding` claims.
   - `D6`: `checkEvalEnvPair` compares types and normal forms with exact `exprEqFO`.
   - `K2`/`K3`/`A3-F6`: assumed inductive blocks fail closed on unknown 1-ctor result sorts,
-    guard `paramsBlind` by `!blockIsModeled`, and install `{}` caps with no projection table on
+    guard `paramsBlind` by `!blockIsMutualOrNested`, and install `{}` caps with no projection table on
     0/≥2-ctor and modeled blocks (`buildAssumedMutsIndCis`).
 * **Pure store lemmas:** `blobTrieLookup_insert_mem`, `index_*_mem`, `readAuth_sound`,
   `readClaim_sound`, and `readHint_lt` (strictly `[propext, Classical.choice, Quot.sound]`). -/
@@ -79,14 +80,14 @@ structure VerifyParams where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Radix-indexed lookup store built once from `VerifyParams`.
-Raw frames only: nothing is hashed or parsed during indexing. -/
+The reverse recursor index is derived from the supplied constant records. -/
 structure Store where
   claim  : ByteList
   consts : BlobTrie
   blobs  : BlobTrie
   roles  : BlobTrie
   trees  : BlobTrie
-  advice : BlobTrie
+  recursors : AddrDigestTrie
   hints  : AddrNatTrie
   deriving BEq, DecidableEq, Inhabited
 
@@ -100,16 +101,6 @@ def addrNatTrieOfList (acc : AddrNatTrie) : List (DigestWords × Nat) → AddrNa
   | [] => acc
   | (k, v) :: rest => addrNatTrieOfList (addrNatInsert acc k v) rest
 
-/-- Index all parameter tables once into radix tries (zero upfront hashing). -/
-def VerifyParams.index (p : VerifyParams) : Store :=
-  { claim  := p.claim
-    consts := blobTrieOfList .empty p.consts
-    blobs  := blobTrieOfList .empty p.blobs
-    roles  := blobTrieOfList .empty p.roles
-    trees  := blobTrieOfList .empty p.trees
-    advice := blobTrieOfList .empty p.advice
-    hints  := addrNatTrieOfList .empty p.hints }
-
 /-- Authenticated read: returns the bytes filed under `k` iff they BLAKE3-hash to `k`. -/
 def Store.readAuth (t : BlobTrie) (k : DigestWords) : Option ByteList :=
   match blobTrieLookup t k with
@@ -118,6 +109,102 @@ def Store.readAuth (t : BlobTrie) (k : DigestWords) : Option ByteList :=
     match digestWordsEq (blake3PureWords bs) k with
     | true => some bs
     | false => none
+
+/-- Nested auxiliary recursors can have a different major premise. Their first motive
+identifies the family whose inductive block must be installed. -/
+def recursorProjection? (c : WConstant) (r : WRec) : Option DigestWords :=
+  match wRecFirstMotiveIndAddr? c r with
+  | some a => some a
+  | none => wRecMajorIndAddr? c r
+
+/-- Only standalone recursors and blocks beginning with a recursor can own a family.
+The tag filter avoids parsing theorem and definition bodies when indexing the witness. -/
+def recursorCandidate (raw : ByteList) : Bool :=
+  let tag := parseTagN4 raw
+  match tag.ok && Nat.beq tag.hi32 0 with
+  | false => false
+  | true =>
+    match tag.flag with
+    | 13 => Nat.beq tag.lo32 1
+    | 12 =>
+      match tag.rest with
+      | .cons 2 _ => true
+      | _ => false
+    | _ => false
+
+def recursorRecordProjection? (c : WConstant) : Option DigestWords :=
+  match c.info with
+  | .recr r => recursorProjection? c r
+  | .muts (.recr r :: rest) =>
+    match mutsAllRecrAux rest with
+    | true => recursorProjection? c r
+    | false => none
+  | _ => none
+
+/-- Resolve the reverse edge through the authenticated inductive projection. The collector
+checks every member against this same block when it loads the chosen record. -/
+def recursorOwner? (consts : BlobTrie) (addr : DigestWords) : Option DigestWords :=
+  match Store.readAuth consts addr with
+  | none => none
+  | some raw =>
+    match parseWConstantWithRefs raw with
+    | none => none
+    | some pc =>
+      match wConstIsUnsafe pc.c with
+      | true => none
+      | false =>
+        match recursorRecordProjection? pc.c with
+        | none => none
+        | some proj =>
+          match Store.readAuth consts proj with
+          | none => none
+          | some bytes =>
+            match parseWConstantWithRefs bytes with
+            | none => none
+            | some p =>
+              match p.c.info with
+              | .iPrj _ blk => some blk
+              | _ => none
+
+/-- Address order is lexicographic on the 32 wire bytes, including for twins. -/
+def recursorBytesLt : ByteList → ByteList → Bool
+  | .cons a xs, .cons b ys =>
+    match Nat.beq a b with
+    | true => recursorBytesLt xs ys
+    | false => Nat.blt a b
+  | _, _ => false
+
+def indexRecursor (consts : BlobTrie) (acc : AddrDigestTrie)
+    (addr : DigestWords) (raw : ByteList) : AddrDigestTrie :=
+  match recursorCandidate raw with
+  | false => acc
+  | true =>
+    match recursorOwner? consts addr with
+    | none => acc
+    | some block =>
+      match addrDigestLookup acc block with
+      | none => addrDigestInsert acc block addr
+      | some prior =>
+        match recursorBytesLt (digestWordsToByteList addr) (digestWordsToByteList prior) with
+        | true => addrDigestInsert acc block addr
+        | false => acc
+
+def indexRecursors (consts : BlobTrie) (acc : AddrDigestTrie) :
+    List (DigestWords × ByteList) → AddrDigestTrie
+  | [] => acc
+  | (addr, raw) :: rest => indexRecursors consts (indexRecursor consts acc addr raw) rest
+
+/-- Build the ordinary frame tables before looking up any reverse edges, so the
+locator uses the same constant table as the collector regardless of frame order. -/
+def VerifyParams.index (p : VerifyParams) : Store :=
+  let consts := blobTrieOfList .empty p.consts
+  { claim  := p.claim
+    consts := consts
+    blobs  := blobTrieOfList .empty p.blobs
+    roles  := blobTrieOfList .empty p.roles
+    trees  := blobTrieOfList .empty p.trees
+    recursors := indexRecursors consts .empty p.consts
+    hints  := addrNatTrieOfList .empty p.hints }
 
 def Store.readConst (s : Store) (k : DigestWords) : Option ByteList :=
   Store.readAuth s.consts k
@@ -136,10 +223,6 @@ def Store.readClaim (s : Store) (d : DigestWords) : Option ByteList :=
 /-- Raw unauthenticated tree read (caller verifies Merkle root recomputation). -/
 def Store.readTree (s : Store) (root : DigestWords) : Option ByteList :=
   blobTrieLookup s.trees root
-
-/-- Raw unauthenticated model-advice read (checked by kernel + Property-P collector). -/
-def Store.readAdvice (s : Store) (blk : DigestWords) : Option ByteList :=
-  blobTrieLookup s.advice blk
 
 /-- Unauthenticated reducibility hint read, bounded strictly `< 2 ^ 56` (`72057594037927935 = 2^56 - 1`). -/
 def Store.readHint (s : Store) (addr : DigestWords) : Nat :=
@@ -432,14 +515,6 @@ def loadEvProofsStore (s : Store) (rt : WRoleTable) : List DigestWords → Loade
       | false => { ok := false, st := st, childDeps := [] }
       | true => { ok := true, st := r2.st, childDeps := listAppendDigestWords r1.childDeps r2.childDeps }
 
-/-- Verify that no role-bound address in `bs` (`rt.bound`) is remapped by channel-7 `modelKeys`. -/
-def noRoleBoundInModelKeys (mk : AddrModelTrie) : List WRoleBinding → Bool
-  | [] => true
-  | b :: rest =>
-    match addrModelLookup mk b.addr with
-    | some _ => false
-    | none => noRoleBoundInModelKeys mk rest
-
 def loadBlockCachedStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
     Option (WConstant × LoadedEnv) :=
   match constTrieLookup st.consts blockAddr with
@@ -493,7 +568,7 @@ def loadConstForWitStore (s : Store) (consts : ConstTrie) (addr : DigestWords) :
           { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
         some (lc, constTrieInsert consts addr lc)
 
-def blockIsModeledWithPreloadStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
+def blockIsMutualOrNestedWithPreloadStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
     Option (Bool × LoadedEnv) :=
   match constTrieLookup st.consts blockAddr with
   | none => none
@@ -515,7 +590,7 @@ def blockIsModeledWithPreloadStore (s : Store) (st : LoadedEnv) (blockAddr : Dig
               match preloadBlockRefsStore s st candRefs with
               | none => none
               | some st1 =>
-                match blockIsModeled blake3PureWords st1 blockAddr lc.c ms with
+                match blockIsMutualOrNested blake3PureWords st1 blockAddr lc.c ms with
                 | none => none
                 | some b => some (b, st1)
     | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
@@ -523,10 +598,7 @@ def blockIsModeledWithPreloadStore (s : Store) (st : LoadedEnv) (blockAddr : Dig
 
 def recMatchesBlockStore (s : Store) (consts : ConstTrie) (rc : WConstant) (r : WRec)
     (iblock : DigestWords) : Option ConstTrie :=
-  let candOpt := match wRecFirstMotiveIndAddr? rc r with
-    | some a => some a
-    | none => wRecMajorIndAddr? rc r
-  match candOpt with
+  match recursorProjection? rc r with
   | none => none
   | some iPrjAddr =>
     match loadConstForWitStore s consts iPrjAddr with
@@ -584,18 +656,7 @@ def loadRecBlockStore (s : Store) (rt : WRoleTable) (recBlock : DigestWords) (st
                 let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
                 some (recC, st1, listAppendDigestWords rcDeps rImpl)
 
-/-- The record address of a recursor head: exactly 32 address bytes followed by `0x00 0x00`
-(no advice addresses, no witnesses, nothing after); `none` for any other payload. -/
-def recursorHeadAddr? (bytes : ByteList) : Option DigestWords :=
-  let pA := parseAddrWords bytes
-  match pA.ok with
-  | false => none
-  | true =>
-    match pA.rest with
-    | .cons 0 (.cons 0 .nil) => some pA.addr
-    | _ => none
-
-/-- The record named by a head eliminates exactly the block at `blockAddr`: a standalone
+/-- The selected record eliminates exactly the block at `blockAddr`: a standalone
 recursor, or a recursor block whose every member is a recursor, each of whose first motives
 (else major premises) ranges over a former of that block. -/
 def recBlockEliminatesStore (s : Store) (consts : ConstTrie) (recC : WConstant)
@@ -616,14 +677,12 @@ def recBlockEliminatesStore (s : Store) (consts : ConstTrie) (recC : WConstant)
       go consts rms
   | .defn _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
 
-/-- **The recursor head of an owned inductive block** (channel 7): exactly 34 bytes, the
-address of the record holding the block's recursors followed by two zero bytes. The record is
-loaded, must not be assumed, and must eliminate exactly this block; it is filed under the
-block in `modelRecBlocks` and its dependencies are returned as further work. Any other
-constant passes unchanged. -/
-def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv)
-    (asmSet : AddrNatTrie := .empty) : ModelAdviceStep :=
-  let fail : ModelAdviceStep := { ok := false, st := st, nextWork := [] }
+/-- An owned inductive block requires a separate, non-assumed recursor record.
+The index identifies the candidate. Loading checks the family of every recursor and
+adds its dependencies to the worklist. -/
+def loadFamilyRecursorsStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv)
+    (asmSet : AddrNatTrie := .empty) : FamilyRecursorStep :=
+  let fail : FamilyRecursorStep := { ok := false, st := st, nextWork := [] }
   match constTrieLookup st.consts blockAddr with
   | none => fail
   | some lc =>
@@ -635,28 +694,25 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
       match wMutConstsNoDefn ms && !mutsHasRecr ms with
       | false => fail
       | true =>
-      match s.readAdvice blockAddr with
+      match addrDigestLookup s.recursors blockAddr with
       | none => fail
-      | some bytes =>
-        match recursorHeadAddr? bytes with
+      | some recBlock =>
+        let disjoint : Bool :=
+          match addrNatTrieIsEmpty asmSet with
+          | true => true
+          | false => !addrSetContains asmSet recBlock
+        match disjoint with
+        | false => fail
+        | true =>
+        match loadRecBlockStore s rt recBlock st with
         | none => fail
-        | some recBlock =>
-          let advDisjoint : Bool :=
-            match addrNatTrieIsEmpty asmSet with
-            | true => true
-            | false => !addrSetContains asmSet recBlock
-          match advDisjoint with
-          | false => fail
-          | true =>
-          match loadRecBlockStore s rt recBlock st with
+        | some (recC, st1, recDeps) =>
+          match recBlockEliminatesStore s st1.consts recC blockAddr with
           | none => fail
-          | some (recC, st1, recDeps) =>
-            match recBlockEliminatesStore s st1.consts recC blockAddr with
-            | none => fail
-            | some _ =>
-              let st2 : LoadedEnv :=
-                { st1 with modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
-              { ok := true, st := st2, nextWork := mkWorkItems false recDeps }
+          | some _ =>
+            let st2 : LoadedEnv :=
+              { st1 with recursorBlocks := addrDigestInsert st1.recursorBlocks blockAddr recBlock }
+            { ok := true, st := st2, nextWork := mkWorkItems false recDeps }
     | _ => { ok := true, st := st, nextWork := [] }
 
 def preloadIndRefsStore (s : Store) (rt : WRoleTable) (asmSet : AddrNatTrie) :
@@ -691,7 +747,7 @@ def collectOwnedSetEnvStoreFuel (s : Store) (rt : WRoleTable) (strictOwned : Boo
   | fuel + 1, item :: todo, ownedSet, st =>
     match item with
     | .checkModel addr =>
-      let mStep := loadModelAdviceStore s rt addr st asmSet
+      let mStep := loadFamilyRecursorsStore s rt addr st asmSet
       match mStep.ok with
       | false => none
       | true =>
@@ -901,7 +957,7 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
               nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
           | true =>
             if !Nat.beq (mutsIndcCount ms) 1 then fail else
-            match blockIsModeledWithPreloadStore s st0 blockAddr with
+            match blockIsMutualOrNestedWithPreloadStore s st0 blockAddr with
             | some (false, st1) =>
               match nthMutConst? idx ms with
               | some (.recr r) =>
@@ -1108,7 +1164,7 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
                     order := addr :: st.order,
                     assumedSet := assumed' }
     | .checkModel addr =>
-      let mStep := loadModelAdviceStore s rt addr st asmSet
+      let mStep := loadFamilyRecursorsStore s rt addr st asmSet
       match mStep.ok with
       | false => none
       | true =>
@@ -1138,9 +1194,6 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
               match inOwned with
               | true => false
               | false => inAsm || fromAssumed
-          match isAssumed0 && inAsm && (s.readAdvice addr).isSome with
-          | true => none
-          | false =>
           match isAssumed0 && s.absent addr with
           | true =>
             collectStoreFuel s rt useAssumed strictOwned asmSet ownedSet fuel
@@ -1481,7 +1534,7 @@ def verifyEvalStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
       | none => 0
       | some res => checkEvalEnvPair res.1 p.inKey p.outKey
 
-/-- Variant 10 (`Binding`, `validator == 3`) verifier over `Store` (`D5` 108 roles,
+/-- Variant 10 (`Binding`, `validator == 3`) verifier over `Store` (`D5` 111 roles,
 `B2-6`/`#2920` strict role equations + `hasStr` + `checkBindingRoleShapesFO`, `D2` seeds). -/
 def verifyBindingStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
   match Nat.beq validator 3 with
@@ -1905,11 +1958,12 @@ theorem index_trees_mem {p : VerifyParams} {k : DigestWords} {bs : ByteList}
   · exact hIn
   · exact nomatch hEmpty
 
-theorem index_advice_mem {p : VerifyParams} {k : DigestWords} {bs : ByteList}
-    (h : blobTrieLookup p.index.advice k = some bs) : (k, bs) ∈ p.advice := by
-  rcases blobTrieOfList_lookup_mem p.advice .empty h with hIn | hEmpty
-  · exact hIn
-  · exact nomatch hEmpty
+/-- Channel 7 remains a reserved input slot in the seven-field parameter encoding.
+Its contents cannot change any verdict, including for owned inductives. -/
+theorem verify_advice_irrelevant (p : VerifyParams) (entries : List (DigestWords × ByteList))
+    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
+    verify { p with advice := entries } d0 d1 d2 d3 d4 d5 d6 d7 =
+      verify p d0 d1 d2 d3 d4 d5 d6 d7 := rfl
 
 /-- For validators `3` and `4`, `checkTrailingEvalRootStore` holds iff `rest = .nil`. -/
 theorem checkTrailingEvalRootStore_3_4 {s : Store} {v : Nat} {rest : ByteList}
@@ -2005,8 +2059,8 @@ theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
   let mrC : WConstant := { info := .muts [.recr rEvil, .recr rEvil], sharing := [], refs := [punitAddr, falseAddr], univs := [.zero], binders := [] }
   let mrEvilAddr := mutMemberProjAddr blake3PureWords mrAddr 0 (.recr rEvil)
   let mrEvilPC : ParsedWConst := { c := mkProjWC (.rPrj 0 mrAddr), usedRefs := emptyWConstRefs, refsExact := false }
-  let rtF23 : WRoleTable := { version := 4, bound := [], evidence := [], byAddr := addrNatInsert .empty evilDPrjAddr 16 }
-  let rtF24 : WRoleTable := { version := 4, bound := [], evidence := [], byAddr := addrNatInsert (addrNatInsert .empty punitAddr 12) mrEvilAddr 16 }
+  let rtF23 : WRoleTable := { version := 5, bound := [], evidence := [], byAddr := addrNatInsert .empty evilDPrjAddr 16 }
+  let rtF24 : WRoleTable := { version := 5, bound := [], evidence := [], byAddr := addrNatInsert (addrNatInsert .empty punitAddr 12) mrEvilAddr 16 }
   let stSeed : LoadedEnv :=
     recordLoadedConst { addr := bEmptyAddr, c := bEmptyC, hintTag := 0 }
       (recordLoadedConst { addr := mrAddr, c := mrC, hintTag := 0 } default)
@@ -2017,9 +2071,9 @@ theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
   !(collectAssumedNodeStore default rtF24 .empty mrEvilAddr mrEvilPC false stSeed []).ok
 
 -- Finding 39 (Alpha-20, P0) Store regression controls:
--- `collectAssumedNodeStore`, `preloadBlockRefsStore`, and `blockIsModeledWithPreloadStore` MUST fail closed
+-- `collectAssumedNodeStore`, `preloadBlockRefsStore`, and `blockIsMutualOrNestedWithPreloadStore` MUST fail closed
 -- when `listAddr` (nested container in `B_FAKE` ctor `let _ : Type 0 := List.{0} Fake in Fake`) is omitted
--- from `Store` (`VerifyParams.consts`), and MUST succeed with `blockIsModeled = some true` & `{}` caps
+-- from `Store` (`VerifyParams.consts`), and MUST succeed with `blockIsMutualOrNested = some true` & `{}` caps
 -- when `listAddr` is present in `st.consts` as `.iPrj`!
 #guard
   let listBlkAddr : DigestWords := { w0 := 311, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
@@ -2044,14 +2098,14 @@ theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
   -- 1. Empty store (`listAddr` omitted from `VerifyParams.consts`): ALL Store helpers fail closed!
   !(collectAssumedNodeStore default default .empty bFakeAddr bFakePC false default []).ok &&
   (preloadBlockRefsStore default stEmpty [listAddr]).isNone &&
-  (blockIsModeledWithPreloadStore default stEmpty bFakeAddr).isNone &&
+  (blockIsMutualOrNestedWithPreloadStore default stEmpty bFakeAddr).isNone &&
   (buildAssumedMutsIndCis default blake3PureWords stEmpty bFakeAddr bFakeC bFakeMs .empty).isNone &&
-  -- 2. Cached `.iPrj` `listAddr`: `collectAssumedNodeStore` & `blockIsModeledWithPreloadStore` classify modeled (`true`);
+  -- 2. Cached `.iPrj` `listAddr`: `collectAssumedNodeStore` & `blockIsMutualOrNestedWithPreloadStore` classify modeled (`true`);
   -- the former's caps are the installer's (`blockCapsAt`): one member, no parameters, one
   -- constructor; and, as the installer adds for a one-constructor member without indices, its
   -- projection table (no fields)
   (collectAssumedNodeStore default default .empty bFakeAddr bFakePC false stWithList []).ok &&
-  (match blockIsModeledWithPreloadStore default stWithList bFakeAddr with
+  (match blockIsMutualOrNestedWithPreloadStore default stWithList bFakeAddr with
    | some (true, _) => true
    | _ => false) &&
   (match buildAssumedMutsIndCis default blake3PureWords stWithList bFakeAddr bFakeC bFakeMs .empty with

@@ -37,7 +37,7 @@ $\mathbb{F}_{p_{\mathrm{GL}}}[X]/(X^3 - X - 1)$, composing directly with
    - Shape `11`: `aggrRangeJoin` (adjacent range residual addition in `ExtGl`),
    - Shape `12`: `aggrRangeRoot` (full `[0, k)` closure with batch row bounds and the key's row budgets, MEMSEG closure pairs & widths, global LogUp balance vanishing, and 10-word `verify_claim` extraction),
    - Shapes `13–14`: `aggrDischargeBinding` (role-binding discharge `validator 4 → 3`),
-   - Shape `15`: `aggrCrossBinding` (108-role binding walk extracting the exact 13 class roles into validator `5`),
+   - Shape `15`: `aggrCrossBinding` (111-role binding walk extracting the exact 13 class roles into validator `5`),
    - Shape `16`: `aggrCatalogJoin` (sorted union of unconditional binding-discharged `CheckEnv` / `Catalog` children),
    - Shape `17`: `aggrDynamicLink` (`0xE8 0x0D`, uniform security envelope, external batch proof verification, codec arity enforcement, and optional unconditional validator-`3` bridge certificate verification),
    - Shape `18`: `aggrDischargeEval` (`0xE8 0x0E`, strictly disabling Mode 1 `tag = 227`; Mode 2 `@Eq` `Claim.check` transitions `10 → 14` / `11 → 15` ONLY when `evalAssumptions` becomes empty and `linkedCircuits = none`, NEVER producing standard validators `3`/`4`/`5`; Mode 3a `DynamicLinkStatement` ALWAYS commits a canonical `LinkedCircuitEntry` `0xE8 0x0F` under linked validators `12`/`13`, NEVER producing `3`/`4`/`5`/`14`/`15`).
@@ -1191,7 +1191,7 @@ def aggrIsClassRole (i : Nat) : Nat :=
      i == 36 || i == 37 || i == 38 || i == 39 || i == 40 ||
      i == 56 || i == 57 then 1 else 0
 
-/-- Walk `remaining` role entries starting at index `i`, asserting strict role order `0..107`
+/-- Walk `remaining` role entries starting at index `i`, asserting strict role order `0..110`
 and collecting the 13 class-role addresses (`Aggregation::aggr_class_walk`). -/
 @[circuit_noinline]
 def aggrClassWalk (s : ByteList) (i : Nat) : Nat → ParseDigestList
@@ -1210,7 +1210,7 @@ def aggrClassWalk (s : ByteList) (i : Nat) : Nat → ParseDigestList
         else tail
 termination_by structural rem => rem
 
-/-- Compute the 13-role literal class address of a complete 108-role binding section
+/-- Compute the 13-role literal class address of a complete 111-role binding section
 (`Aggregation::aggr_binding_class`). -/
 @[circuit_noinline]
 def aggrBindingClass (binding : DigestBytes) (bindingBytes : ByteList) : BindingClassOut :=
@@ -1224,8 +1224,8 @@ def aggrBindingClass (binding : DigestBytes) (bindingBytes : ByteList) : Binding
     let rVer := readU8 r1.rest
     if rVer.ok == 0 then bad else
     let rCnt := readU8 rVer.rest
-    if rCnt.ok == 0 || rCnt.val != 108 then bad else
-    let rw := aggrClassWalk rCnt.rest 0 108
+    if rCnt.ok == 0 || rCnt.val != 111 then bad else
+    let rw := aggrClassWalk rCnt.rest 0 111
     if rw.ok == 0 then bad else
     let body := putAddresses rw.val .nil
     { ok := 1, cls := bytesToAddr (.cons 232 (.cons 4 body)) }

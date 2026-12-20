@@ -413,10 +413,10 @@ a table binding every role): `n` up to the well-founded block, then the block's 
 literal block's 41, the equation groups' 46, and no limit once every group is in. -/
 def topLim (n : Nat) : Option Nat :=
   if n ≤ 33 then some n else if n ≤ 40 then some 33 else if n ≤ 45 then some 41
-  else if n ≤ 76 then some 46 else none
+  else if n ≤ 79 then some 46 else none
 
 /-- At a group, the top carried limit is the group's validation limit. -/
-theorem topLim_valLimit {g : Nat} (hg : g < 77) : topLim g = some (valLimit g) := by
+theorem topLim_valLimit {g : Nat} (hg : g < 80) : topLim g = some (valLimit g) := by
   show topLim g = some (RoleVal.groupValLimit g)
   unfold topLim RoleVal.groupValLimit
   split_ifs <;> first | rfl | omega | (congr 1; omega)
@@ -427,22 +427,22 @@ theorem valLimit_cases (h : Nat) :
   unfold RoleVal.groupValLimit
   split_ifs <;> omega
 
-theorem topLim_some {n m : Nat} (hn : n < 77) (hle : m ≤ n) (hm : m ≤ 33 ∨ m = 41 ∨ m = 46) :
+theorem topLim_some {n m : Nat} (hn : n < 80) (hle : m ≤ n) (hm : m ≤ 33 ∨ m = 41 ∨ m = 46) :
     ∃ v, topLim n = some v ∧ m ≤ v := by
   unfold topLim
   split_ifs <;> first | exact ⟨_, rfl, by omega⟩ | omega
 
-theorem topLim_none {n : Nat} (hn : 77 ≤ n) : topLim n = none := by
+theorem topLim_none {n : Nat} (hn : 80 ≤ n) : topLim n = none := by
   unfold topLim
   split_ifs <;> first | rfl | omega
 
 set_option maxRecDepth 100000 in
-private theorem groupOrder_groups : (List.range 77).all (fun k =>
+private theorem groupOrder_groups : (List.range 80).all (fun k =>
     Ix.SpecDigest.groupOf (Ix.SpecDigest.groupOrder.getD k .nat) == k) = true := by
   decide +kernel
 
-/-- Every group below 77 holds a role. -/
-theorem group_inhabited {k : Nat} (hk : k < 77) : ∃ r, Ix.SpecDigest.groupOf r = k :=
+/-- Every group below 80 holds a role. -/
+theorem group_inhabited {k : Nat} (hk : k < 80) : ∃ r, Ix.SpecDigest.groupOf r = k :=
   ⟨_, beq_iff_eq.mp (List.all_eq_true.mp groupOrder_groups k (List.mem_range.mpr hk))⟩
 
 section Top
@@ -454,14 +454,14 @@ limit**, for a table binding every role. -/
 theorem inForce_top (hall : AllBound t) {n : Nat} {lim : Option Nat} (hc : Carried lim)
     (hw : LimWithin (· < n) t lim) {r : Ix.Kernel.Role}
     (hf : Core.Ctx.inForce ⟨E, env, t, lim⟩ r) : Core.Ctx.inForce ⟨E, env, t, topLim n⟩ r := by
-  by_cases hn : n < 77
+  by_cases hn : n < 80
   · obtain ⟨r₀, hr₀⟩ := group_inhabited hn
     rcases hc with rfl | rfl | ⟨h, rfl⟩
     · have h1 : Ix.SpecDigest.groupOf r₀ < n :=
         hw r₀ (hall r₀) (fun k (hk : none = some k) => nomatch hk)
       omega
     · have h1 : Ix.SpecDigest.groupOf r₀ < n :=
-        hw r₀ (hall r₀) (fun k (hk : some 77 = some k) => by
+        hw r₀ (hall r₀) (fun k (hk : some 80 = some k) => by
           obtain rfl := Option.some.inj hk
           omega)
       omega

@@ -1,6 +1,7 @@
 import IxCK.Kernel.Rules.Rel
 import IxCK.Kernel.Verify.InstLevels
 import IxCK.Kernel.Verify.Inductives.PosDerivFun
+import IxCK.Kernel.Model.JudgeRules
 
 /-! # Reduction at the rules tier: a member it introduces, two reducts of one input
 

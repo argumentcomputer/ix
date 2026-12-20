@@ -61,7 +61,7 @@ classes' data `Dc mc cvc`, and the class side's facts about them at the scoped g
 the stage record: the rows' calls, arguments, right-hand sides, `ih` pieces and parameter
 blindness, the class semantics and readings, and the rows' data at an outside class and at a
 member. -/
-theorem genRecStage_core {O : RulesOps md}
+theorem genRecStage_core {O : RulesOps md} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -69,7 +69,7 @@ theorem genRecStage_core {O : RulesOps md}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ O.ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ O.ops J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (R : GenRecRun O.ops (Ix.Kernel.mkFEnv envI) envI (Ix.Kernel.mkFEnv envC) pp.toBlockShape
       (Ix.Kernel.blockNestedBit pp.toBlockShape kindsR) posR cvTasR block ctorsAsR out)
@@ -183,7 +183,7 @@ theorem genRecStage_core {O : RulesOps md}
         (fun ψ => blockRecCtorTy mpC.base2.acval envC (tgtRs out) j i ψ) φ j i r cA rl) :
     BlockRecStagedT (V := V) μ envC pp.toBlockShape out mpC := by
   have hctx0 := hctx
-  obtain ⟨hPos, henvC, hnames, -, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hmk, hover,
+  obtain ⟨⟨eqLvl, rootFuel, heqLvl, hPos⟩, henvC, hnames, -, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hmk, hover,
     -, hheads⟩ := hctx0
   obtain ⟨pk, uOfD, ppsOf, hdRe⟩ := hdR
   -- the environments are well formed; the formers' and constructors' types closed
@@ -217,7 +217,7 @@ theorem genRecStage_core {O : RulesOps md}
   have haW : ∀ d e e', O.ops.annotate envI d e = .ok e' → Ix.Kernel.Expr.WScoped d e →
       Ix.Kernel.Expr.WScoped d e' := fun _ _ _ ha hw =>
     annot_wscoped (O.judged.annot _ _ _ _ ha) hw
-  have hpos := Ix.Kernel.checkBlockPositivity_nfScopedO hwfI hwW hwB hT hct hPos
+  have hpos := Ix.Kernel.checkBlockPositivityAt_nfScopedO hwfI hwW hwB hT hct hPos
   have hTlen : pp.toBlockShape.memberNames.length ≤ cvTasR.length := by
     rw [hN.2.2, hdRe]
     simp [blockDataOf, blockDataPre, BlockData.withPhi, Ix.Kernel.BlockShape.k,
@@ -411,7 +411,7 @@ theorem genRecStage_core {O : RulesOps md}
 /-- **THE GENERATED RECURSORS' STAGE at judged operations**: the four cons-monotonicities at
 the cons at the classes (`BlockRecStagedT`), from the generated stage's context at any
 operations whose every success is a derivation. -/
-theorem genRecStage_ops {O : RulesOps md}
+theorem genRecStage_ops {O : RulesOps md} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -419,7 +419,7 @@ theorem genRecStage_ops {O : RulesOps md}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ O.ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ O.ops J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
         List ((ConstantVal md) × Nat)), (tgtRs out)[j]? = some r →
@@ -451,7 +451,7 @@ theorem genRecStage_ops {O : RulesOps md}
 set_option maxHeartbeats 4000000 in
 /-- **THE GENERATED RECURSORS' STAGE**: the four cons-monotonicities at
 the cons at the classes (`BlockRecStagedT`). -/
-theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
+theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
@@ -459,7 +459,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) J block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
         List ((ConstantVal md) × Nat)), (tgtRs out)[j]? = some r →

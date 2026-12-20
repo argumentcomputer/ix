@@ -455,6 +455,8 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
 
 def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
   let vc ← verifyContextCore p
+  IO.ofExcept (RetiredKeys.checkAggregate vc.allowed)
+  IO.ofExcept (RetiredKeys.checkDigest (toString (Address.blake3Pure vc.aggr.key)))
   return { vc with devKeysOuter := p.hasFlag "dev-keys" }
 
 /-- The certified IxVM and aggregation systems of the command, whose keys
@@ -898,7 +900,8 @@ private def autoBindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env)
     | .error e =>
       IO.eprintln s!"[aiur aggregate] skipping auto binding amortization (role table support: {e})"
       return none
-  let witness ← match IxVM.ClaimHarness.buildClaimWitness bindingEnv claim {} with
+  let form := FormalAiur.witnessModelForm ctx.compiledIxvm
+  let witness ← match IxVM.ClaimHarness.buildClaimWitness bindingEnv claim {} form with
     | .ok w => pure w
     | .error e =>
       IO.eprintln s!"[aiur aggregate] skipping auto binding amortization (binding witness: {e})"
@@ -970,7 +973,7 @@ def runController (p : Cli.Parsed)
     | throw (IO.userError "missing <ixe> environment path")
   let some ixes := (p.flag? "ixes").map (·.as! String) | throw (IO.userError "missing --ixes")
   let manifestView ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile ixes))
-  let (env, handle) ← Ix.Check.loadBoundIxe ixe
+  let (env, handle) ← Ix.Check.loadBoundIxe ixe (witnessModelForm (compiledIxvmSelected p))
   let ctx ← context p
   let explicitBinding ← bindingProof p ctx env true
   let options ← hostOptions p
@@ -1047,7 +1050,7 @@ it. -/
 def run (p : Cli.Parsed) : IO UInt32 := do
   let some ixe := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
   let some ixes := (p.flag? "ixes").map (·.as! String) | throw (IO.userError "aggregate requires --ixes")
-  let (env, handle) ← Ix.Check.loadBoundIxe ixe
+  let (env, handle) ← Ix.Check.loadBoundIxe ixe (witnessModelForm (compiledIxvmSelected p))
   let ctx ← context p
   let readOnly := p.hasFlag "no-write" || p.hasFlag "plan-only"
   let binding ← bindingProof p ctx env !readOnly
@@ -1428,6 +1431,28 @@ def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (ctx? : Option Context := none) : IO UInt32 :=
   verifyShrunkProofWith p addr wrapper statement (ctx?.map VerifyContext.ofContext)
 
+/-- Only anonymous addresses identify excluded declarations. The name table
+is display metadata and cannot identify the subject of a proof. -/
+def excludedAddresses (env : Ixon.Env) (claimable : Array Address) : Array Address :=
+  let included := Std.HashSet.ofList claimable.toList
+  (env.consts.toArray.filterMap fun (a, _) =>
+    if included.contains a then none else some a).qsort Ixon.addrLt
+
+def requireCoverage (total covered : Nat) : Except String Unit :=
+  if covered == total then .ok ()
+  else .error s!"--require-all requires every environment constant to be covered (covered {covered} of {total})"
+
+/-- Called after the leaf-set audit for both standalone and partitioned roots. -/
+private def reportCoverage (p : Cli.Parsed) (env : Ixon.Env)
+    (claimable : Array Address) (covered : Nat) : IO Unit := do
+  IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
+    ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+  if p.hasFlag "list-excluded" then
+    for a in excludedAddresses env claimable do
+      IO.eprintln s!"excluded: {a}"
+  if p.hasFlag "require-all" then
+    IO.ofExcept (requireCoverage env.consts.size covered)
+
 /-- Recompute the optional expected root claim (and table-admission env list)
 from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification. -/
 def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.Env) := do
@@ -1443,8 +1468,7 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
     let covered ← IO.ofExcept (auditAggregateConstantsWith env statement claimable)
-    IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-      ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+    reportCoverage p env claimable covered
     pure (some statement.claim, [env])
   | some envPath, some ixesPath => do
     let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile envPath))
@@ -1455,8 +1479,7 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     let root ← IO.ofExcept (Reference.expectedFromManifest env view above (inert? := some inert))
     let claimable := IxVM.ClaimHarness.claimableConstsWithInert env inert
     let covered ← IO.ofExcept (auditAggregateConstantsWith env root claimable)
-    IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-      ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+    reportCoverage p env claimable covered
     pure (some root.claim, [env])
 
 def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do

@@ -5,7 +5,7 @@ this manifest's `source_root`) holds the first-rung scalar programs of the bench
 ladder, written as ordinary Lean 4.34 (`fib`, a `for` loop, Ackermann, `tak`
 with fuel, and `gcd` by well-founded recursion).
 
-`k1.ixe` is the anonymous Ixon v4 closure of the five roots, produced by an ix
+`k1.ixe` is the anonymous Ixon v5 closure of the five roots, produced by an ix
 change that implements request R1/R5 of the x86 plan: `ix compile --equations`.
 That change:
 - realizes the kernel-checked unfolding theorem `f.eq_def` of every recursive

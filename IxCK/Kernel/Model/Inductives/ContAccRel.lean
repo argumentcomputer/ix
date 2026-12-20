@@ -427,7 +427,7 @@ theorem grp_arity {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpD
       = (D.pars (D.names.idxOf p.1) ψ).length + (D.ids (D.names.idxOf p.1) ψ).length := by
   intro p hp
   obtain ⟨⟨mm, hmm, hpm⟩, nI, hrun⟩ := hg.2.2 p hp
-  obtain ⟨cvC, caps, hfC, -, -, ty, s, hty, hs, -, -, -⟩ := Ix.Kernel.nestInstType_inv hrun
+  obtain ⟨cvC, caps, hfC, -, -, hty, s, hs, -, -, -⟩ := hrun
   obtain ⟨cv, caps', hf, hab⟩ := (mp.lfp_ok D hD).2.2.1 mm hmm
   have hfC' : env.find? (D.member mm) = some (.indInfo cvC caps) := by
     rw [← hfind, ← hpm]; exact hfC
@@ -437,7 +437,7 @@ theorem grp_arity {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpD
   have hok := tailOk_of_read _ cv.type rfl hread
   obtain ⟨-, l2, l3⟩ := tail_instantiateLevelParams cv.levelParams us cv.type
   obtain ⟨-, k2⟩ := tail_instPisWith ds (l3.mpr hok) hty
-  have hsty : SortTail ty := by
+  have hsty : SortTail p.2 := by
     unfold SortTail; rw [← piBinders_snd_eq, hs]; trivial
   have hse : SortTail cv.type := l2.mp (k2.mp hsty)
   obtain ⟨ab', u', heq, hlen⟩ := read_of_sortTail _ cv.type rfl hse hread

@@ -350,14 +350,16 @@ theorem stagedLoads_cons_former {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
               obtain ⟨hp, hth⟩ := ht8 f' hf'
               exact ⟨hext.findProj? hp, hth.mono (fun _ _ _ hfind => hext.find hfind)⟩
       projTablesAt := by
-        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb evG hgG hs hld hblk
+        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hall hgM hb _ evG hgG hs hld hblk
           j cvC nP nF hctor' hnF
         obtain ⟨hc₁, ek⟩ := ctorOld hctor'
+        have hrI := h₁.ctorIndRes _ _ _ _ _ _
+          (Ingress.hashedBlockAt_of_get_ci_induct hgG evG hs hld hblk) hc₁
+        obtain ⟨ciI, hciI⟩ := Ctx.stored_key_ne hrI (iprjAddr_not_marker _ _)
         obtain ⟨tbl, ht1, ht2, ht3, ht4, ht5, ht6, ht7, ht8, ht9, ht10, ht11⟩ :=
-          h₁.projTablesAt bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb evG hgG
-            hs hld hblk j cvC nP nF hc₁ hnF
-        have ei := keep _ (h₁.ctorIndRes _ _ _ _ _ _
-          (Ingress.hashedBlockAt_of_get_ci_induct hgG evG hs hld hblk) hc₁)
+          h₁.projTablesAt bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hall hgM hb
+            (Ctx.stored_projPermitted_of_find hciI) evG hgG hs hld hblk j cvC nP nF hc₁ hnF
+        have ei := keep _ hrI
         refine ⟨tbl, ?_, ?_, ?_, ht4, ht5, ht6, ht7, ?_, ht9, ht10, ht11⟩
         · rw [ei]
           exact hext.find ht1
@@ -483,7 +485,7 @@ theorem stagedLoads_cons_former {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
         rw [keep _ hr]
         exact hr
       ctorIndPerm := by
-        intro a b i j cvT caps' cv nP nF hbh hf hnI hfC
+        intro a b i j cvT caps' cv nP nF hbh hf hnI hfC hwit
         obtain ⟨hC₁, -⟩ := ctorOld hfC
         have hrI := h₁.ctorIndRes b i j cv nP nF hbh hC₁
         have hne : (ConstantInfo.indInfo cvT caps') ≠ .indInfo cvF caps := by
@@ -495,8 +497,13 @@ theorem stagedLoads_cons_former {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
             (keep _ hrI).trans (c.stored.key_eq hrI)
           exact e3.symm.trans hnI.symm
         obtain ⟨hT₁, -⟩ := old hf hne
+        have hwit₁ : (∃ k cvR mI rP rl, c.stored.env.find? k = some (.recInfo cvR mI rP [rl]) ∧
+            rl.eta = true ∧ rl.ctor = cv.name) ∨ FewInductives c.stored.toCtx b :=
+          hwit.imp (fun ⟨k, cvR, mI, rP, rl, hfr, heta, hct⟩ =>
+            ⟨k, cvR, mI, rP, rl, consCtx_find_old (c := c) (cn := .indInfo cvF caps) hfr (fun e => by cases e),
+              heta, hct⟩) id
         exact ProjPermitted.of_keep keep
-          (h₁.ctorIndPerm a b i j cvT caps' cv nP nF hbh hT₁ (hnI.trans (keep _ hrI)) hC₁)
+          (h₁.ctorIndPerm a b i j cvT caps' cv nP nF hbh hT₁ (hnI.trans (keep _ hrI)) hC₁ hwit₁)
       roleRes := by
         intro r a hf hi hb
         have hr := h₁.roleRes r a hf hi hb

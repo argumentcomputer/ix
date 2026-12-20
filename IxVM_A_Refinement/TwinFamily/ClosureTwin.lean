@@ -6,7 +6,7 @@ import IxVM_A_Refinement.Binding.RouteModeledRun
 /-! # Binding-closure twin recursor step producer (`Binding.ClosureTwinSteps`)
 
 Discharges the binding fold's twin-step premise (`Binding.ClosureTwinSteps`) at every group
-`6 ≤ g < 77` of every binding run (`Binding.BindingRun`), from the three minimal upstream
+`6 ≤ g < 80` of every binding run (`Binding.BindingRun`), from the three minimal upstream
 interfaces isolated in `TwinFamily.ProducerRow`:
 
 * `TwinCallFlat`: positional flattened family (`FamilyOfBlock`, `RecordFlat`, `BlockDerivedFlat`,
@@ -374,7 +374,7 @@ theorem closureTwinSteps_at
     (hStoredLvls : StoredRecLvlsOk)
     {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun} {Rs : Nat → Ixon.Env}
     (hrun : BindingRun calls t ρ Rs) (hall : AllBound t) (ht : t.check = .ok ())
-    {g : Nat} (hg6 : 6 ≤ g) (hg : g < 77)
+    {g : Nat} (hg6 : 6 ≤ g) (hg : g < 80)
     {R R' R₁ : Ixon.Env} {env₀ : Ix.Kernel.Env .anon}
     {famOf₀ famOf : _root_.Address → Option _root_.Address}
     {adv cont : _root_.Address → _root_.Address → Prop} {bAddr A : _root_.Address}
@@ -874,7 +874,7 @@ theorem closureTwinSteps_at
       hRF_rb hRF_A mkC hextract_A (fun k rc hr => hlvls_A ind₀ k rc hms0 hr) hMR_A_all hpair_all
       husedA hfresh hkeyA
 
-/-- **The binding closure's twin step at every group `6 ≤ g < 77` of every binding run**,
+/-- **The binding closure's twin step at every group `6 ≤ g < 80` of every binding run**,
 discharging `Binding.ClosureTwinSteps` from `TwinCallFlat`, `TwinCallRecon`, and
 `StoredRecLvlsOk`. -/
 theorem closureTwinSteps_of_premises

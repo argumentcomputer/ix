@@ -279,7 +279,8 @@ theorem genNodeCalls_ops {μ : CheckMode} {O : RulesOps md} {J : Judgements md}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md} {nested : Bool}
-    (hPos : Ix.Kernel.checkBlockPositivity O.ops envI envI.find? pp cvTasR ctorsAsR
+    {eqLvl : Level → Level → Ix.Kernel.CheckM md Bool} {rootFuel : Expr md → Nat}
+    (hPos : Ix.Kernel.checkBlockPositivityAt eqLvl rootFuel O.ops envI envI.find? pp cvTasR ctorsAsR
       = .ok (kindsR, nfsR, posR))
     (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI)
     (hndM : pp.toBlockShape.memberNames.Nodup)
@@ -1402,7 +1403,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
   by
   obtain rfl := CheckMode.eq_verified hμ
   obtain ⟨hPos, henvC, -, hndM, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, -, -, -⟩ := hctx
-  exact genNodeCalls_ops (O := runOps F) hPos henvC hndM hN hS hcore hctorsAs hdR hlfp hcov R h hg hTbl
+  exact genNodeCalls_ops (O := runOps F) (by rwa [Ix.Kernel.checkBlockPositivity_eq_at] at hPos) henvC hndM hN hS hcore hctorsAs hdR hlfp hcov R h hg hTbl
     hmkC hmk hag hsubC htr hcoreK hok hkids hpar hsem hctxR hmemF hPP hF hcls hsel hparams hxs hfrT
 
 end Ix.Kernel.Model

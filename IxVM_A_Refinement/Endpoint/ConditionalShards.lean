@@ -1,5 +1,6 @@
 import Ix.Cert.Aggr.IxVMABridge
 import IxVM_A_Refinement.Endpoint.ComposedResidual
+import IxVM_A_Refinement.Ordinary.OrdinaryComposed
 import IxVM_A_Refinement.Claim.RefSafetyExcept
 import IxCK.Kernel.Audit.Axioms
 
@@ -28,7 +29,7 @@ verified `binding spec a` run).
    Refines `KernelClaim::assert_safe_record_refs_under` (using `Claim.assert_safe_used_refs_set_spec`),
    `KernelClaim::assert_leaves_claimable`, `KernelClaim::env_walk`, `KernelClaim::env_walk_refs`,
    `KernelClaim::env_walk_leaves`, `KernelClaim::run_check_env` (`asm = Some r` and `asm = None`),
-   and `KernelClaim::run_claim` under `Claim.RCLimRep` at either top-level limit (`some 77` for
+   and `KernelClaim::run_claim` under `Claim.RCLimRep` at either top-level limit (`some 80` for
    validator `3`, `none` for validator `4`).
 4. **Closed-Partition Merge into `Claim.TopWalkCore` (`topWalkCore_of_closedPartition`):**
    Merges the closed conditional walk records across shards `0 .. n-1` into a single
@@ -37,13 +38,18 @@ verified `binding spec a` run).
    `x ∈ entries[k].asms` is discharged by an earlier shard `j < k` (`x ∈ entries[j].seeds`),
    yielding strictly smaller rank (`j * M + d_j < k * M + d_k`) for both `closed` and `owner`,
    `SourceSafe` via shard `j`'s `ClaimableSeed`, and non-block via `NoBlockAssumedRef`.
-5. **Unconditional Set-Theoretic Model (`sourceShardedComposed`, `circuitShardedComposed`):**
-   Restricts to seed-reachable records (`TopWalkCore.restrictReach`, `TopWalkCore.reach_graph`),
-   instantiates `Binding.binding_skeleton_overW` and `Typing.familySteps_closedWF` at
-   `FormerOpenTraceAt` (zero residual obligations), and applies `Typing.typing_skeleton_core_family_modeled`
-   to conclude `ConsistentReadOver` (i.e., `Nonempty (Ix.Kernel.Model W (claimedEnv env))` for every
-   `Ix.Kernel.SetTheory W`), `SeedsNotFalse`, `SeedsInhabited`, and
-   `aggregated_root_sharded_checkEnv_model_unconditional`.
+5. **Model-Free Ordinary Sharded Composition (`ordinaryTop_of_closedPartition`,
+   `sourceShardedComposed_of_ordinary_full`, `sourceShardedComposed_of_ordinary`,
+   `circuitShardedComposed_of_ordinary_full`, `circuitShardedComposed_of_ordinary`):**
+   Merges per-shard `IxVM_A.Ordinary.LimitedFamilies` walks with `topWalkCore_of_closedPartition`
+   into a single `IxVM_A.Ordinary.OrdinaryTop`, restricts via `IxVM_A.Ordinary.ordinaryGraph`,
+   and closes via `IxVM_A.Ordinary.ordinary_typing_skeleton_core` over
+   `IxVM_A.Ordinary.OrdinaryFacts` and `IxVM_A.Ordinary.OrdinaryTypingSteps` /
+   `OrdinaryTypingStepsFull` without `FamCallsModeled`, `OverWFam`, `FamilyAlias`, or `TwinFamily`.
+6. **Unconditional Set-Theoretic Model (`sourceShardedComposed`, `circuitShardedComposed`):**
+   Preserves the public sharded composition theorems (`ShardedComposedSpec`,
+   `Ix.Cert.Aggr.CircuitShardedComposed`, `SeedsNotFalse`, `SeedsInhabited`, and
+   `aggregated_root_sharded_checkEnv_model_unconditional`) on standard Lean axioms.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/
@@ -820,10 +826,10 @@ private theorem rcLim_of_assumed {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addre
     {valByte : UInt8} {assumed : Bool} {r : SourceValue F} {h : Heap F}
     (hass : (valByte == Ix.Claim.VALIDATOR_ERASED_LEAN_ASSUMED) = assumed)
     (hok : ((Value.field (valByte.toNat : F) : SourceValue F) = .field 3 ∧
-        Claim.RCLimRep t bAddr (some 77) h r) ∨
+        Claim.RCLimRep t bAddr (some 80) h r) ∨
       ((Value.field (valByte.toNat : F) : SourceValue F) = .field 4 ∧
         Claim.RCLimRep t bAddr none h r)) :
-    Claim.RCLimRep t bAddr (if assumed then none else some 77) h r := by
+    Claim.RCLimRep t bAddr (if assumed then none else some 80) h r := by
   have hlt : valByte.toNat < 4294967296 := by have := valByte.toNat_lt; omega
   cases assumed with
   | false =>
@@ -2042,7 +2048,7 @@ private theorem env_walk_leaves_cond_lim_spec {t : Ix.Kernel.RoleTable} {bAddr :
 private theorem run_check_env_none_cond_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
+    (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
     {tOwned : Ix.AssumptionTree} (htOwned : tOwned ∈ V.trees)
     {x_rc x_env_root r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hrc : Claim.RCLimRep t b.address lim h x_rc)
@@ -2250,7 +2256,7 @@ private theorem verify_claim_conditional_walk_spec
     {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
-    CondShardWalk calls ctx.binding t (if assumed then none else some 77) seeds asms := by
+    CondShardWalk calls ctx.binding t (if assumed then none else some 80) seeds asms := by
   obtain ⟨cs_run, ev_run, hc_top⟩ := Obs.«IxVM::verify_claim».obs ev
   have hsub_run : ∀ cl ∈ cs_run, cl ∈ calls := fun cl hcl => by rw [hc_top]; simp [hcl]
   have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelClaim.run_claim.lookup
@@ -2945,8 +2951,8 @@ private theorem verify_claim_conditional_walk_spec
       have hasms_eq : asms = [] := hasms
       subst hasms_eq
       subst hseeds_eq
-      have hlim_or : (if assumed then none else some 77) = some 77 ∨
-          (if assumed then none else some 77) = none := by
+      have hlim_or : (if assumed then none else some 80) = some 80 ∨
+          (if assumed then none else some 80) = none := by
         cases assumed <;> simp
       rcases run_check_env_none_cond_lim_spec (V := V)
           (extra := bytes :: tb :: committedFootprint)
@@ -3027,7 +3033,7 @@ private theorem topWalkCore_of_closedPartition
     {shardCalls : List (List (Call F))}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
-    {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
+    {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
     {entries : List ShardClaimEntry} (hLen : entries.length = shardCalls.length)
     (hDag : ∀ (k : Nat) (hk : k < entries.length),
       ∀ x ∈ entries[k].asms, ∃ (j : Nat) (hj : j < k),
@@ -3314,48 +3320,360 @@ private theorem topWalkCore_of_closedPartition
     subst hc_eq
     exact hrefsOk i hi y hy
 
-/-! ## 6. Unconditional Binding Half & Family Steps -/
+/-! ## 6. Model-Free Ordinary Sharded Composition (`OrdinaryComposed`) -/
 
-private theorem bindingSpecOn_unconditional
-    {dB : Digest} {valueB : SourceValue F} {heapB : Heap F} {callsB : List (Call F)}
-    (evB : ObsFn Obs.W verifyClaim [digestValue dB] [] valueB heapB callsB)
-    (hbB : Bounded callsB) :
-    BindingSpecOn.{u} (OverWFam.{u} FormerOpenTraceAt) callsB dB :=
-  binding_skeleton_overW (Run := BindingRun callsB) (Fam := ClosureFam callsB)
-    (bindingClaimExport_of_table_and_stores Binding.loadedTableAdmits
-      Binding.loadedTablePinsPrelude FamilyRecon.groupStoresOfRun_closed
-      dB valueB heapB callsB evB hbB)
-    (basisOverW_bindingRun FormerOpenTraceAt callsB)
-    (admitsChain_bindingRun callsB)
-    (admitsReadsChain_bindingRun callsB)
-    (fun _ _ _ h => h.families)
-    (groupClosureFamily_of_steps Binding.closureUnitSteps_bindingRun
-      (FamilyAlias.closureFamilySteps_of_checkRow FamilyAlias.closureFamilyCheck_of_run)
-      TwinFamily.closureTwinSteps_closed callsB)
-    (Binding.groupWithoutRoleUnit_bindingRun.{u} callsB)
-    (Binding.operationRoleUnitW_of_projFree.{u} Binding.certProjFree_bindingRun callsB)
-    (Binding.standardAxiomRoleUnitW_closed callsB)
+private theorem position_mono {cs₁ cs₂ : List (Call F)} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
+    {entries : List (SourceValue F)} {endHeap : Heap F}
+    {rc flat family np off k ci : SourceValue F} {m : Heap F}
+    (hp : IxVM_A.Ordinary.Position cs₁ entries endHeap rc flat family np off k ci m) :
+    IxVM_A.Ordinary.Position cs₂ entries endHeap rc flat family np off k ci m := by
+  obtain ⟨nl, ty, rp, ni, nm, nn, rules, kb, uns, owner, slot, expected, aux, args, levels,
+    p, ns, q, parentCalls, pnl, pty, pp, pni, nc, safe, pblk, pidx, own, lvls, elim, form,
+    pre, out, post, generation, preLookup, preMajor,
+    hci, hext1, hflat, hext2, hlookup, ⟨res, subM, hsubM, evM⟩, hsubP, evP, hldP, hext3,
+    hsubG, evG⟩ := hp
+  exact ⟨nl, ty, rp, ni, nm, nn, rules, kb, uns, owner, slot, expected, aux, args, levels,
+    p, ns, q, parentCalls, pnl, pty, pp, pni, nc, safe, pblk, pidx, own, lvls, elim, form,
+    pre, out, post, generation, preLookup, preMajor,
+    hci, hext1, hflat, hext2, hlookup,
+    ⟨res, subM, fun cl hcl => hsub cl (hsubM cl hcl), evM⟩,
+    fun cl hcl => hsub cl (hsubP cl hcl), evP, hldP, hext3,
+    fun cl hcl => hsub cl (hsubG cl hcl), evG⟩
 
-private theorem familySteps_unconditional
-    (allCalls : List (Call F)) (hfamMod : Typing.FamCallsModeled allCalls) :
-    Typing.FamilyStepsFamFull.{u} FormerOpenTraceAt allCalls (Claim.TopWalk allCalls) :=
-  Typing.familySteps_closedWF
-    storedFormAt_recon
-    (innerStepsChecked_of_kinds
-      (nativeBlockTelescope_checked linkLaws_formerOpenTrace Core.projGuardRunReading))
-    (FamilyAlias.familyBlockRow_of_check linkLaws_formerOpenTrace
-      FamilyAlias.familyBlockCheckRow_of_run)
-    TwinFamily.familyTwinWF_closed
-    (standaloneDefinition_foldExtra linkLaws_formerOpenTrace)
-    (standaloneTheoremOrOpaque_foldExtra linkLaws_formerOpenTrace)
-    (standaloneRecursor_of_freshNotBasis freshRecursorMajorNotBasis_walked)
-    (definitionBlock_of_nonempty (definitionBlock_foldExtra linkLaws_formerOpenTrace))
-    (nativeBlockTelescope_walked linkLaws_formerOpenTrace Core.projGuardRunReading)
-    nativeBlockAlias_walked
-    nativeBlockOtherTelescope_step
-    allCalls hfamMod
+private theorem checkedSibling_mono {cs₁ cs₂ : List (Call F)} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
+    {entries : List (SourceValue F)} {endHeap : Heap F}
+    {block locator rc originals flat family np bnl off : SourceValue F}
+    {b : Bytes.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst}
+    {i : Nat} {r : Ixon.Recursor}
+    (hs : IxVM_A.Ordinary.CheckedSibling cs₁ entries endHeap block locator rc originals flat
+      family np bnl off b c ms i r) :
+    IxVM_A.Ordinary.CheckedSibling cs₂ entries endHeap block locator rc originals flat
+      family np bnl off b c ms i r := by
+  obtain ⟨huns, hk, hmot, hnp, hadd, ptr, h, m, x, ci, blobs, sub,
+    ev, hsubS, hhash, hld, hrep, hhdr, hpos⟩ := hs
+  exact ⟨huns, hk, hmot, hnp, hadd, ptr, h, m, x, ci, blobs, sub,
+    ev, fun cl hcl => hsub cl (hsubS cl hcl), hhash, hld, hrep, hhdr, position_mono hsub hpos⟩
 
-/-! ## 7. Source-Level & Circuit-Level Sharded Composition + Corollaries -/
+private theorem counts_mono {cs₁ cs₂ : List (Call F)} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
+    {b : Bytes.Address} {np bnl off : SourceValue F}
+    (hc : IxVM_A.Ordinary.Counts cs₁ b np bnl off) :
+    IxVM_A.Ordinary.Counts cs₂ b np bnl off := by
+  obtain ⟨bytes, c, ms, first, hhash, hbl, hde, hinfo, hfirst, hbnl, hnp, hlvls, hparams,
+    hoff, helim⟩ := hc
+  refine ⟨bytes, c, ms, first, Core.hashed_mono hsub hhash, hbl, hde, hinfo, hfirst,
+    hbnl, hnp, hlvls, hparams, hoff, fun huniq₂ => ?_⟩
+  obtain ⟨blobs, h, ty, rc, ctx, level, middle, before, after, hpairs, hconv, hsort, hext, hnz⟩ :=
+    helim (fun x y hx hy => huniq₂ x y (Core.hashed_mono hsub hx) (Core.hashed_mono hsub hy))
+  exact ⟨blobs, h, ty, rc, ctx, level, middle, before, after,
+    Ingress.HashedPairs.sub hsub hpairs, hconv, hsort, hext, hnz⟩
+
+private theorem generated_mono {cs₁ cs₂ : List (Call F)} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
+    {a : Bytes.Address} {block flat off : SourceValue F}
+    {entries : List (SourceValue F)} {endHeap : Heap F}
+    (hg : IxVM_A.Ordinary.Generated cs₁ a block flat off entries endHeap) :
+    IxVM_A.Ordinary.Generated cs₂ a block flat off entries endHeap := by
+  obtain ⟨hflat, h, m, cs, ha, hext, hsubC, ev⟩ := hg
+  exact ⟨hflat, h, m, cs, ha, hext, fun cl hcl => hsub cl (hsubC cl hcl), ev⟩
+
+private theorem checkedRecord_mono {cs₁ cs₂ : List (Call F)} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
+    {block locator : SourceValue F} {b a : Bytes.Address} {endHeap : Heap F}
+    (hr : IxVM_A.Ordinary.CheckedRecord cs₁ block locator b a endHeap) :
+    IxVM_A.Ordinary.CheckedRecord cs₂ block locator b a endHeap := by
+  obtain ⟨bytes, c, ms, clean, originals, flat, own, family, np, bnl, off, start, entries,
+    hhash, hbl, hde, hinfo, hgt, hlt, hrecs, hlen, hsibs, hrf, hcnt, hslots, hgen⟩ := hr
+  exact ⟨bytes, c, ms, clean, originals, flat, own, family, np, bnl, off, start, entries,
+    Core.hashed_mono hsub hhash, hbl, hde, hinfo, hgt, hlt, hrecs, hlen,
+    fun i r hi => checkedSibling_mono hsub (hsibs i r hi),
+    hrf, counts_mono hsub hcnt, hslots, generated_mono hsub hgen⟩
+
+private theorem safetyTrace_mono {cs₁ cs₂ : List (Call F)} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
+    {rc : SourceValue F} {h : Heap F} {c : Ixon.Constant}
+    (hs : IxVM_A.Ordinary.SafetyTrace cs₁ rc h c) :
+    IxVM_A.Ordinary.SafetyTrace cs₂ rc h c := by
+  obtain ⟨m, rp, used, v, after, hext, hlen, hlist, hsort, cs, ev, hsubC⟩ := hs
+  exact ⟨m, rp, used, v, after, hext, hlen, hlist, hsort,
+    cs, ev, fun cl hcl => hsub cl (hsubC cl hcl)⟩
+
+private theorem walkedClaim_nil_mono {cs₁ cs₂ : List (Call F)} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
+    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
+    (hw : Claim.WalkedClaim cs₂ t E₀ []) :
+    Claim.WalkedClaim cs₁ t E₀ [] := by
+  obtain ⟨bAddr, hrb, hof, hconst, hblobs, hhashed, _⟩ := hw
+  exact ⟨bAddr, hrb, hof, hconst,
+    fun bytes hh => hblobs bytes (Core.hashed_mono hsub hh),
+    fun bytes c hh hsz hde hdeE => hhashed bytes c (Core.hashed_mono hsub hh) hsz hde hdeE,
+    fun _ => False, fun _ => 0,
+    fun _ ha => False.elim (List.not_mem_nil ha),
+    fun _ _ h _ => False.elim h,
+    fun _ h => False.elim h⟩
+
+private theorem topRecsClosed_flatMap {α : Type} {calls : List (Call F)}
+    {bAddr : _root_.Address} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
+    (xs : List α) (f : α → List (Claim.TopRec calls bAddr t lim))
+    (hf : ∀ x ∈ xs, Claim.TopRecsClosed (f x)) :
+    Claim.TopRecsClosed (xs.flatMap f) := by
+  induction xs with
+  | nil => intro _ hr; cases hr
+  | cons x xs ih =>
+    simp only [List.flatMap_cons]
+    exact (hf x (List.mem_cons_self ..)).append
+      (ih fun y hy => hf y (List.mem_cons_of_mem _ hy))
+
+private theorem topRecs_depth_bound {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {lim : Option Nat}
+    (rs : List (Claim.TopRec calls bAddr t lim)) :
+    ∃ cap : Nat, ∀ a, (∃ r ∈ rs, r.addr = a) → Claim.topRank rs a < cap := by
+  have hbound : ∀ ls : List (Claim.TopRec calls bAddr t lim),
+      ∃ cap : Nat, ∀ r ∈ ls, r.depth < cap := by
+    intro ls
+    induction ls with
+    | nil => exact ⟨0, fun _ h => nomatch h⟩
+    | cons r ls ih =>
+      obtain ⟨cap, hcap⟩ := ih
+      refine ⟨max cap (r.depth + 1), fun r' hr' => ?_⟩
+      rcases List.mem_cons.mp hr' with rfl | htl
+      · omega
+      · have := hcap r' htl; omega
+  obtain ⟨cap, hcap⟩ := hbound rs
+  refine ⟨cap, fun a ⟨r, hr, haddr⟩ => ?_⟩
+  have hle : Claim.topRank rs a ≤ r.depth := Nat.sInf_le ⟨r, hr, haddr, rfl⟩
+  have hlt := hcap r hr
+  omega
+
+private theorem topWalkCore_union {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {seeds : List _root_.Address} {E₀ : Ixon.Env} {lim : Option Nat}
+    {Top₁ Top₂ : _root_.Address → Prop} {rank₁ rank₂ : _root_.Address → Nat}
+    (w₁ : Claim.TopWalkCore calls bAddr t [] E₀ lim Top₁ rank₁)
+    (w₂ : Claim.TopWalkCore calls bAddr t seeds E₀ lim Top₂ rank₂)
+    {cap : Nat} (hcap : ∀ a, Top₁ a → rank₁ a < cap) :
+    ∃ rank', Claim.TopWalkCore calls bAddr t seeds E₀ lim (fun a => Top₁ a ∨ Top₂ a) rank' := by
+  classical
+  let rank' : _root_.Address → Nat := fun a => if Top₁ a then rank₁ a else cap + rank₂ a
+  refine ⟨rank', {
+    topLim := w₂.topLim
+    table := w₂.table
+    runStore := w₂.runStore
+    hashedStored := w₂.hashedStored
+    seedsTop := fun a ha => Or.inr (w₂.seedsTop a ha)
+    record := fun a ha => ha.elim (w₁.record a) (w₂.record a)
+    closed := ?_
+    owner := ?_
+    seedLogic := w₂.seedLogic
+    seedNotInert := w₂.seedNotInert
+    checked := fun a ha => ha.elim (w₁.checked a) (w₂.checked a)
+    refsNotInert := fun a x ha => ha.elim (w₁.refsNotInert a x) (w₂.refsNotInert a x)
+    refsNotBlock := fun a x ha => ha.elim (w₁.refsNotBlock a x) (w₂.refsNotBlock a x)
+    safeRefs := fun a x ha => ha.elim (w₁.safeRefs a x) (w₂.safeRefs a x)
+    quotBound := fun x ro c hx => hx.elim (w₁.quotBound x ro c) (w₂.quotBound x ro c) }⟩
+  · intro a x ha hused
+    by_cases h1 : Top₁ a
+    · rcases w₁.closed a x h1 hused with ⟨h1x, hlt⟩ | hcov
+      · exact Or.inl ⟨Or.inl h1x, by simp only [rank', h1, h1x, ↓reduceIte]; exact hlt⟩
+      · exact Or.inr hcov
+    · rcases w₂.closed a x (ha.resolve_left h1) hused with ⟨h2x, hlt⟩ | hcov
+      · refine Or.inl ⟨Or.inr h2x, ?_⟩
+        by_cases h1x : Top₁ x
+        · have hltC := hcap x h1x
+          simp only [rank', h1, h1x, ↓reduceIte]
+          omega
+        · simp only [rank', h1, h1x, ↓reduceIte]
+          omega
+      · exact Or.inr hcov
+  · intro a c ha hc hp
+    by_cases h1 : Top₁ a
+    · obtain ⟨h1o, hlt⟩ := w₁.owner a c h1 hc hp
+      exact ⟨Or.inl h1o, by simp only [rank', h1, h1o, ↓reduceIte]; exact hlt⟩
+    · obtain ⟨h2o, hlt⟩ := w₂.owner a c (ha.resolve_left h1) hc hp
+      refine ⟨Or.inr h2o, ?_⟩
+      by_cases h1o : Top₁ (Ix.Cert.ownerOf a c)
+      · have hltC := hcap _ h1o
+        simp only [rank', h1, h1o, ↓reduceIte]
+        omega
+      · simp only [rank', h1, h1o, ↓reduceIte]
+        omega
+
+private theorem callObservedIn_flatten {ds : List Digest} {shardCalls : List (List (Call F))}
+    (hShardObs : List.Forall₂
+      (fun d calls => ∃ value heap, ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
+      ds shardCalls) :
+    IxVM_A.Ordinary.CallObservedIn shardCalls.flatten := by
+  intro cl hcl
+  obtain ⟨cs, hcs_mem, hcl_cs⟩ := List.mem_flatten.mp hcl
+  obtain ⟨k, hks, rfl⟩ := List.getElem_of_mem hcs_mem
+  have hObsLen : ds.length = shardCalls.length := (List.forall₂_iff_get.mp hShardObs).1
+  have hkd : k < ds.length := hObsLen ▸ hks
+  obtain ⟨_, _, ev_k⟩ := (List.forall₂_iff_get.mp hShardObs).2 k hkd hks
+  obtain ⟨r, h', cs_sub, obs, hsub⟩ := ev_k.call_observed hcl_cs
+  exact ⟨r, h', cs_sub, obs, fun cl' hcl' => shardCalls_sub_flatten hks cl' (hsub cl' hcl')⟩
+
+private theorem storesAgree_of_noCollision_sharded {calls : List (Call F)} {V : View}
+    {extra : List ByteArray} {R E₀ : Ixon.Env}
+    (hload : LoadedBy calls E₀) (hnc : ¬ CollisionWith V extra R calls) :
+    IxVM_A.Ordinary.StoresAgree R E₀ := by
+  constructor
+  · intro x c c' hc hc'
+    unfold recordOf at hc hc'
+    cases h0 : E₀.consts.get? x with
+    | none => rw [h0] at hc; cases hc
+    | some lc₀ =>
+      cases h1 : R.consts.get? x with
+      | none => rw [h1] at hc'; cases hc'
+      | some lc₁ =>
+        rw [h0] at hc; rw [h1] at hc'
+        simp only [Option.bind_some] at hc hc'
+        have hraw : lc₀.rawBytes = lc₁.rawBytes := by
+          by_contra hne
+          obtain ⟨hh, hbl⟩ := hload.1 x lc₀ h0
+          exact hnc (Or.inr (Or.inl ⟨x, lc₁.rawBytes, lc₀.rawBytes,
+            Or.inl ⟨lc₁, h1, rfl⟩, hh, hne, hbl⟩))
+        rw [hraw] at hc
+        exact Option.some.inj (hc.symm.trans hc')
+  · intro x b b' hb hb'
+    by_contra hne
+    obtain ⟨hh, hbl⟩ := hload.2 x b hb
+    exact hnc (Or.inr (Or.inl ⟨x, b', b, Or.inr hb', hh, hne, hbl⟩))
+
+private theorem condShardWalks_of_closedPartition
+    {ds : List Digest} {shardCalls : List (List (Call F))}
+    {a : _root_.Address} {tb : ByteArray} {t : Ix.Kernel.RoleTable}
+    {assumed : Bool} {V : View} {entries : List ShardClaimEntry}
+    (hShardObs : List.Forall₂
+      (fun d calls => ∃ value heap, ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
+      ds shardCalls)
+    (hPart : ClosedShardPartition ds a assumed V entries)
+    (ht : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t)
+    (hnoVCol : ¬ V.HashedCollision (ShardClaimEntry.allBytes entries ++ tb :: committedFootprint)
+      shardCalls.flatten) :
+    ∀ (k : Nat) (hk : k < entries.length),
+      CondShardWalk
+        (shardCalls[k]'(hPart.length_eq.trans (List.forall₂_iff_get.mp hShardObs).1 ▸ hk))
+        a t (if assumed then none else some 80) entries[k].seeds entries[k].asms := by
+  have hObsLen : ds.length = shardCalls.length := (List.forall₂_iff_get.mp hShardObs).1
+  have hLen : entries.length = shardCalls.length := hPart.length_eq.trans hObsLen
+  intro k hk
+  have hkd : k < ds.length := hPart.length_eq ▸ hk
+  have hks : k < shardCalls.length := hLen ▸ hk
+  obtain ⟨_, _, ev_k⟩ := (List.forall₂_iff_get.mp hShardObs).2 k hkd hks
+  obtain ⟨hde_k, hd_k, hscope_k, hctx_k, hba_k, hseeds_k, hasms_k⟩ := hPart.valid k hk
+  have ht_k : Ix.Kernel.Admission.admitBinding Address.admissionHash
+      ⟨entries[k].ctx.binding, tb⟩ = .ok t := by
+    rw [hba_k]; exact ht
+  rcases verify_claim_conditional_walk_spec ev_k hde_k hd_k hscope_k hseeds_k hasms_k hctx_k ht_k with
+    hcol_k | hwalk_k
+  · exfalso
+    apply hnoVCol
+    refine IxVM.Consistency.hashedCollision_mono (fun x hx => ?_)
+      (shardCalls_sub_flatten hks) hcol_k
+    rcases List.mem_cons.mp hx with rfl | hx1
+    · exact Or.inl (List.mem_append_left _
+        (List.mem_map.mpr ⟨entries[k], List.getElem_mem hk, rfl⟩))
+    · exact Or.inl (List.mem_append_right _ hx1)
+  · rw [hba_k] at hwalk_k
+    exact hwalk_k
+
+/-- Merges a closed conditional-shard partition with per-shard `IxVM_A.Ordinary.LimitedFamilies`
+extractions into a single `IxVM_A.Ordinary.OrdinaryTop` over `shardCalls.flatten`. -/
+private theorem ordinaryTop_of_closedPartition
+    {ds : List Digest} {shardCalls : List (List (Call F))}
+    (hShardObs : List.Forall₂
+      (fun d calls => ∃ value heap, ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
+      ds shardCalls)
+    (hbAll : Bounded shardCalls.flatten)
+    {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    {lim : Option Nat} (hlim : lim = some 80 ∨ lim = none)
+    {entries : List ShardClaimEntry} (hLen : entries.length = shardCalls.length)
+    (hDag : ∀ (k : Nat) (hk : k < entries.length),
+      ∀ x ∈ entries[k].asms, ∃ (j : Nat) (hj : j < k),
+        x ∈ (entries[j]'(Nat.lt_trans hj hk)).seeds)
+    (hWalks : ∀ (k : Nat) (hk : k < entries.length),
+      CondShardWalk (shardCalls[k]'(hLen ▸ hk)) b.address t lim entries[k].seeds entries[k].asms)
+    (hnoColl : ∀ b₁ b₂ : ByteArray,
+      Hashed shardCalls.flatten b₁ → Hashed shardCalls.flatten b₂ →
+      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
+    (hNoBlk : NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries)) :
+    ∃ (Top : _root_.Address → Prop) (rank : _root_.Address → Nat),
+      IxVM_A.Ordinary.OrdinaryTop shardCalls.flatten b.address t (ShardClaimEntry.allSeeds entries)
+        (Claim.runEnv b (t := t) shardCalls.flatten) lim Top rank := by
+  classical
+  let allCalls := shardCalls.flatten
+  let E₀ := Claim.runEnv b (t := t) allCalls
+  have hObsLen : ds.length = shardCalls.length := (List.forall₂_iff_get.mp hShardObs).1
+  obtain ⟨Top₀, rank₀, hCore₀⟩ :=
+    topWalkCore_of_closedPartition (b := b) hadm hlim hLen hDag hWalks hnoColl hNoBlk
+  have hw0 : Claim.WalkedClaim allCalls t E₀ [] :=
+    Claim.walkedClaim_envOfRecs (seeds := []) hnoColl [] hadm (by simp) (by intro r hr; cases hr)
+  have hLimShard : ∀ (k : Fin shardCalls.length),
+      ∃ rs : List (Claim.TopRec shardCalls[k.val] b.address t lim),
+        Claim.TopRecsClosed rs ∧
+        (∀ row ∈ rs, recordOf E₀ row.addr = some row.c) ∧
+        ∀ rc block h, Claim.RCLimRep t b.address lim h rc →
+          (⟨"KernelModeled::check_modeled_block", [rc, block], h⟩ : Call F) ∈ shardCalls[k.val] →
+          ∃ locator mid after recAddr owner c,
+            IxVM_A.Ordinary.Observed "KernelModeled::family_locator" [block] h locator mid ∧
+            IxVM_A.Ordinary.AddressRef mid recAddr locator ∧
+            IxVM_A.Ordinary.AddressRef h owner block ∧
+            IxVM_A.Ordinary.CheckedRecord shardCalls[k.val] block locator recAddr owner after ∧
+            recordOf E₀ (ixAddr recAddr) = some c ∧
+            IxVM_A.Ordinary.SafetyTrace shardCalls[k.val] rc h c ∧
+            ∀ i ∈ BaseSeams.usedRefIdxs c, ∀ x, c.refs[i]? = some x →
+              Claim.RefAllowedIn shardCalls[k.val] t b.address lim x ∧
+              ∃ child, recordOf E₀ x = some child ∧
+                (IxVM_A.Ordinary.LocalMemberGetCI shardCalls[k.val] child (ixAddr owner) x ∨
+                  Claim.CoveredAt t lim x ∨ x ∈ rs.map (·.addr)) := by
+    intro k
+    have hkd : k.val < ds.length := by omega
+    obtain ⟨vk, hk_heap, ev_k⟩ := (List.forall₂_iff_get.mp hShardObs).2 k.val hkd k.isLt
+    have hsub_k : ∀ cl ∈ shardCalls[k.val], cl ∈ allCalls := shardCalls_sub_flatten k.isLt
+    have hb_k : Bounded shardCalls[k.val] := RomBound.bounded_mono hbAll hsub_k
+    have hfam_k := IxVM_A.Ordinary.limitedFamilies_source ds[k.val] vk hk_heap shardCalls[k.val] ev_k hb_k
+    have hnoH_k : ¬ IxVM_A.Ordinary.HashConflict shardCalls[k.val] := by
+      rintro ⟨x, y, hx, hy, hne, heq⟩
+      exact hne (hnoColl x y (Core.hashed_mono hsub_k hx) (Core.hashed_mono hsub_k hy) heq)
+    exact hfam_k.2 hnoH_k t E₀ [] (walkedClaim_nil_mono hsub_k hw0) b.address lim
+  let rsOf (k : Fin shardCalls.length) : List (Claim.TopRec shardCalls[k.val] b.address t lim) :=
+    Classical.choose (hLimShard k)
+  have hRsSpec (k : Fin shardCalls.length) := Classical.choose_spec (hLimShard k)
+  let moreAll : List (Claim.TopRec allCalls b.address t lim) :=
+    (List.finRange shardCalls.length).flatMap fun k =>
+      (rsOf k).map (Claim.TopRec.mono (shardCalls_sub_flatten k.isLt))
+  have hMoreClosed : Claim.TopRecsClosed moreAll :=
+    topRecsClosed_flatMap (List.finRange shardCalls.length) _ fun k _ =>
+      (hRsSpec k).1.mono (shardCalls_sub_flatten k.isLt)
+  have wMore : Claim.TopWalkCore allCalls b.address t [] E₀ lim
+      (fun a => ∃ r ∈ moreAll, r.addr = a) (Claim.topRank moreAll) :=
+    Claim.topWalkCore_of_recs (b := b) hnoColl hadm hlim moreAll hMoreClosed (seeds := [])
+      (by simp) (by simp)
+  obtain ⟨cap, hcap⟩ := topRecs_depth_bound moreAll
+  obtain ⟨rank', hCore'⟩ := topWalkCore_union wMore hCore₀ hcap
+  refine ⟨fun a => (∃ r ∈ moreAll, r.addr = a) ∨ Top₀ a, rank', hCore', ?_⟩
+  intro rc block h hrc hmem
+  obtain ⟨cs, hcs_mem, hmem_cs⟩ := List.mem_flatten.mp hmem
+  obtain ⟨k, hks, rfl⟩ := List.getElem_of_mem hcs_mem
+  let kf : Fin shardCalls.length := ⟨k, hks⟩
+  have hsub_k : ∀ cl ∈ shardCalls[kf.val], cl ∈ allCalls := shardCalls_sub_flatten hks
+  obtain ⟨loc, mid, after, recAddr, owner, c, hint, ptr, base, checked, recAt, guardTrace, children⟩ :=
+    (hRsSpec kf).2.2 rc block h hrc hmem_cs
+  refine ⟨loc, mid, after, recAddr, owner, c, hint, ptr, base,
+    checkedRecord_mono hsub_k checked, recAt, ?_⟩
+  rintro x ⟨c', i, found, used, lookup⟩
+  cases Option.some.inj (found.symm.trans recAt)
+  rw [← Assembly.usedRefIdxs_eq] at used
+  obtain ⟨allowed, child, stored, path⟩ := children i used x lookup
+  obtain ⟨_, _, _, _, _, toGuard, small, list, sorted, _, guardRun, guardCalls⟩ :=
+    safetyTrace_mono hsub_k guardTrace
+  have safe := Typing.assert_inner_refs_safe_spec hCore'.runStore hCore'.hashedStored hlim
+    small (hrc.mono toGuard) list sorted guardRun guardCalls
+  obtain ⟨hi, hx⟩ := Array.getElem?_eq_some_iff.mp lookup
+  have facts := safe i (by simpa using hi) used
+  rw [Array.getElem_toList, hx] at facts
+  refine ⟨allowed.mono hsub_k, facts.1, facts.2, child, stored, ?_⟩
+  rcases path with here | covered | visited
+  · exact .inl here.1
+  · exact .inr (.inl (Claim.covered_of_coveredAt covered))
+  · obtain ⟨r, hr_mem, hr_addr⟩ := List.mem_map.mp visited
+    refine .inr (.inr (.inl ⟨r.mono hsub_k, ?_, hr_addr⟩))
+    exact List.mem_flatMap.mpr ⟨kf, List.mem_finRange kf, List.mem_map.mpr ⟨r, hr_mem, rfl⟩⟩
 
 private theorem collisionWith_to_combined_hashedCollision
     {V : View} {shardBytes : List ByteArray} {bytesB tb : ByteArray}
@@ -3395,30 +3713,29 @@ private theorem collisionWith_to_combined_hashedCollision
       Or.inr (Or.inr ⟨IxVM.Consistency.hashed_mono hcB hR'.1, hR'.2⟩),
       IxVM.Consistency.hashed_mono hcA hblk, hdec, hms, himg, hne, hx⟩)
 
-/-- **Source-level conditional-shard partition composition (`sourceShardedComposed`):**
-Given a bounded observed `IxVM::verify_claim` binding derivation `(callsB, dB)` and a finite list
-of observed `IxVM::verify_claim` shard derivations `(shardCalls, ds)` whose flattened calls are
-bounded (`Bounded shardCalls.flatten`), `ShardedComposedSpec` holds unconditionally. -/
-theorem sourceShardedComposed
-    {dB : Digest} {valueB : SourceValue F} {heapB : Heap F} {callsB : List (Call F)}
-    (evB : ObsFn Obs.W verifyClaim [digestValue dB] [] valueB heapB callsB)
-    (hbB : Bounded callsB)
+/-- **Model-free source-level conditional-shard partition composition
+(`sourceShardedComposed_of_ordinary_full`):**
+Discharges `ShardedComposedSpec` directly over `IxVM_A.Ordinary.OrdinaryFacts` and
+`IxVM_A.Ordinary.OrdinaryTypingStepsFull` via `ordinaryTop_of_closedPartition`,
+`IxVM_A.Ordinary.ordinaryGraph`, and `IxVM_A.Ordinary.ordinary_typing_skeleton_core`. -/
+theorem sourceShardedComposed_of_ordinary_full
+    {dB : Digest} {callsB : List (Call F)}
+    (hBind : BindingSpecOn.{u} IxVM_A.Ordinary.OrdinaryFacts.{u} callsB dB)
     {ds : List Digest} {shardCalls : List (List (Call F))}
     (hShardObs : List.Forall₂
       (fun d calls => ∃ value heap, ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
       ds shardCalls)
-    (hbAll : Bounded shardCalls.flatten) :
+    (hbAll : Bounded shardCalls.flatten)
+    (hTyping : IxVM_A.Ordinary.OrdinaryTypingStepsFull.{u} shardCalls.flatten) :
     ShardedComposedSpec.{u} shardCalls callsB ds dB := by
   intro bytesB spec a hdeB hdB assumed V entries hPart hNoBlk
   let allCalls := shardCalls.flatten
   have hcB : ∀ cl ∈ callsB, cl ∈ allCalls ++ callsB :=
     fun cl h => List.mem_append.mpr (Or.inr h)
-  -- 1. Discharge the binding claim run into a full 77-group TableWitness (OverWFam FormerOpenTraceAt)
-  rcases bindingSpecOn_unconditional.{u} evB hbB bytesB spec a hdeB hdB V with
+  rcases hBind bytesB spec a hdeB hdB V with
     hcolB | ⟨tb, t, R, envT, htb, ht, hall, hloadB, hW⟩
   · refine Or.inl (IxVM.Consistency.hashedCollision_mono (fun x hx => ?_) hcB hcolB)
     exact Or.inl (List.mem_append_right _ hx)
-  -- 2. Case split on any collision of allCalls against V / shardBytes / tb / committedFootprint / R
   let extraAll : List ByteArray := ShardClaimEntry.allBytes entries ++ tb :: committedFootprint
   by_cases hnc : CollisionWith V extraAll R allCalls
   · exact Or.inl (collisionWith_to_combined_hashedCollision htb hloadB hnc)
@@ -3430,77 +3747,44 @@ theorem sourceShardedComposed
       · exact (hnoVCol hc).elim
       · exact hok
     have hObsLen : ds.length = shardCalls.length := (List.forall₂_iff_get.mp hShardObs).1
-    have hLen : entries.length = shardCalls.length :=
-      hPart.length_eq.trans hObsLen
-    let lim : Option Nat := if assumed then none else some 77
-    have hlim : lim = some 77 ∨ lim = none := by
+    have hLen : entries.length = shardCalls.length := hPart.length_eq.trans hObsLen
+    let lim : Option Nat := if assumed then none else some 80
+    have hlim : lim = some 80 ∨ lim = none := by
       cases assumed <;> simp [lim]
-    -- 3. Extract CondShardWalk for every shard k < entries.length
-    have hWalks : ∀ (k : Nat) (hk : k < entries.length),
-        CondShardWalk (shardCalls[k]'(hLen ▸ hk)) a t lim entries[k].seeds entries[k].asms := by
-      intro k hk
-      have hkd : k < ds.length := hPart.length_eq ▸ hk
-      have hks : k < shardCalls.length := hLen ▸ hk
-      have hobs_k := (List.forall₂_iff_get.mp hShardObs).2 k hkd hks
-      obtain ⟨vk, hk_heap, ev_k⟩ := hobs_k
-      have hval_k := hPart.valid k hk
-      obtain ⟨hde_k, hd_k, hscope_k, hctx_k, hba_k, hseeds_k, hasms_k⟩ := hval_k
-      have ht_k : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨entries[k].ctx.binding, tb⟩ = .ok t := by
-        rw [hba_k]; exact ht
-      rcases verify_claim_conditional_walk_spec ev_k hde_k hd_k hscope_k hseeds_k hasms_k hctx_k ht_k with
-        hcol_k | hwalk_k
-      · exfalso
-        apply hnoVCol
-        refine IxVM.Consistency.hashedCollision_mono (fun x hx => ?_)
-          (shardCalls_sub_flatten hks) hcol_k
-        rcases List.mem_cons.mp hx with rfl | hx1
-        · exact Or.inl (List.mem_append_left _
-            (List.mem_map.mpr ⟨entries[k], List.getElem_mem hk, rfl⟩))
-        · exact Or.inl (List.mem_append_right _ hx1)
-      · rw [hba_k] at hwalk_k
-        exact hwalk_k
-    -- 4. Merge closed shard partition into one TopWalkCore over allCalls
-    obtain ⟨Top, rank, hCore⟩ :=
-      topWalkCore_of_closedPartition (b := ⟨a, tb⟩) ht hlim hLen hPart.dagClosed hWalks hnoColl hNoBlk
+    have hWalks := condShardWalks_of_closedPartition hShardObs hPart ht hnoVCol
+    obtain ⟨Top₀, rank₀, hOrd₀⟩ :=
+      ordinaryTop_of_closedPartition hShardObs hbAll (b := ⟨a, tb⟩) ht hlim hLen
+        hPart.dagClosed hWalks hnoColl hNoBlk
+    obtain ⟨hOrd, hG⟩ := IxVM_A.Ordinary.ordinaryGraph hOrd₀
     let E₀ := Claim.runEnv (⟨a, tb⟩ : Ix.Kernel.Admission.Binding) (t := t) allCalls
     let allSeeds := ShardClaimEntry.allSeeds entries
-    have hWalk : Claim.TopWalk allCalls t allSeeds E₀ lim (Claim.TopReach t E₀ allSeeds) rank :=
-      ⟨a, hCore.restrictReach, hCore.reach_graph hCore.safeRefs⟩
-    -- 5. FamCallsModeled holds on allCalls via flattening
-    have hfamMod : Typing.FamCallsModeled allCalls := by
-      refine famCallsModeled_flatten fun cs hcs => ?_
-      obtain ⟨k, hks, rfl⟩ := List.getElem_of_mem hcs
-      have hkd : k < ds.length := hObsLen ▸ hks
-      obtain ⟨vk, hk_heap, ev_k⟩ := (List.forall₂_iff_get.mp hShardObs).2 k hkd hks
-      exact Typing.FamCallsModeled.of_verifyClaim ev_k
-    -- 6. Apply the zero-residual family typing skeleton to reach ConsistentReadOver
     have ht_ok : t.check = .ok () :=
       ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp ht).wellFormed
-    have hextra : ∀ x ∈ committedFootprint, x ∈ extraAll :=
-      fun x hx => List.mem_append_right _ (List.mem_cons_of_mem _ hx)
-    have hF : BoundaryFacts t (fun _ => True) R envT := hW.facts.1.1
-    obtain ⟨Reg, hR⟩ := hW.facts.1.2
-    obtain ⟨famOf, hSF⟩ := hW.facts.2
-    have hc : Carried lim := carried_of_typingLim hlim
-    obtain ⟨E_m, hM⟩ := merged_exists E₀ R
-    have hctx_m : StepCtx.{u} allCalls t R envT E₀ E_m :=
-      ⟨hW.shape,
-        hM.recordsFor hCore.runStore.loaded hCore.runStore.decoded hW.shape.committed hextra hnc,
-        fun x c h => hM.run_record hCore.runStore.loaded hCore.runStore.decoded hextra hnc h,
-        fun x bl h => hM.run_blob hCore.runStore.loaded hnc h,
-        fun env lim' => hM.good hCore.runStore.loaded hW.shape.zeroFree hextra hnc hbAll env t lim'⟩
-    have hEnvWF : Ix.Kernel.EnvWF envT :=
-      (hR E_m hctx_m.recordsFor lim hc (limWithin_all t lim)).prefixInv.store.store.wf
-    have hsteps := familySteps_unconditional.{u} allCalls hfamMod
-    obtain ⟨rank', fam, twin, adv, Inner, hWalk', hFG, hTop, hInner, hFam, hTwin, hTwinStored⟩ :=
-      hsteps t allSeeds E₀ lim (Claim.TopReach t E₀ allSeeds) rank hWalk R envT hW.shape famOf hSF
-        (records_agree hCore.runStore.loaded hnc) ⟨E_m, hctx_m⟩ hEnvWF hF.whole
-    exact typing_skeleton_core_family_modeled (X := fun E => FoldExtra.{u} FormerOpenTraceAt t E)
-      hW.shape
-      (fun E hE => (hR E hE lim hc (limWithin_all t lim)).prefixInv) hF.whole
-      (fun E hE => (hR E hE lim hc (limWithin_all t lim)).extra)
-      ht_ok hbAll hextra hnc hCore.runStore (Claim.TopWalk.graph hWalk')
-      hFG hTop hInner hFam hTwin hTwinStored
+    have hS : LoadedReads.RunStore allCalls E₀ := hOrd.1.runStore
+    have hagree : IxVM_A.Ordinary.StoresAgree R E₀ :=
+      storesAgree_of_noCollision_sharded hS.loaded hnc
+    obtain ⟨rank', fam, twin, hG', hFG, hUnit, hFam, hTwin, hTwinStored⟩ :=
+      hTyping hbAll (callObservedIn_flatten hShardObs) a t allSeeds E₀ lim
+        (IxVM_A.Ordinary.SafeTop Top₀ E₀ t) rank₀ hOrd hG R envT hW.shape hW.facts hagree
+    exact IxVM_A.Ordinary.ordinary_typing_skeleton_core hW.shape hW.facts ht_ok hnc hS hG' hFG
+      hUnit hFam hTwin hTwinStored
+
+/-- **Model-free source-level conditional-shard partition composition
+(`sourceShardedComposed_of_ordinary`):**
+Specialization of `sourceShardedComposed_of_ordinary_full` to `OrdinaryTypingSteps`. -/
+theorem sourceShardedComposed_of_ordinary
+    {dB : Digest} {callsB : List (Call F)}
+    (hBind : BindingSpecOn.{u} IxVM_A.Ordinary.OrdinaryFacts.{u} callsB dB)
+    {ds : List Digest} {shardCalls : List (List (Call F))}
+    (hShardObs : List.Forall₂
+      (fun d calls => ∃ value heap, ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
+      ds shardCalls)
+    (hbAll : Bounded shardCalls.flatten)
+    (hTyping : IxVM_A.Ordinary.OrdinaryTypingSteps.{u} shardCalls.flatten) :
+    ShardedComposedSpec.{u} shardCalls callsB ds dB :=
+  sourceShardedComposed_of_ordinary_full.{u} hBind hShardObs hbAll
+    (fun _ _ b t seeds E₀ lim Top rank hOrd hG R envT hS _ _ =>
+      hTyping b t seeds E₀ lim Top rank hOrd hG R envT hS)
 
 /-- Extract observed source derivation and ROM address cover for one `AcceptedCircuitRun`. -/
 private theorem acceptedCircuitRun_to_source {d : Digest} (run : AcceptedCircuitRun d) :
@@ -3574,6 +3858,157 @@ private theorem forall₂_shardRuns_car
   induction h with
   | nil => exact .nil
   | cons hhd _ ih => exact .cons hhd ih
+
+/-- **Model-free circuit-level conditional-shard partition composition
+(`circuitShardedComposed_of_ordinary_full`):**
+Discharges `Ix.Cert.Aggr.CircuitShardedComposed` directly from
+`SourceSoundBounded (BindingSpecOn OrdinaryFacts)` and `OrdinaryTypingStepsFull`. -/
+theorem circuitShardedComposed_of_ordinary_full
+    (hBind : SourceSoundBounded (BindingSpecOn.{u} IxVM_A.Ordinary.OrdinaryFacts.{u}))
+    (hTyping : ∀ calls, IxVM_A.Ordinary.OrdinaryTypingStepsFull.{u} calls) :
+    Ix.Cert.Aggr.CircuitShardedComposed.{u} := by
+  unfold Ix.Cert.Aggr.CircuitShardedComposed
+  refine circuitSound_of_bounded circuitToSource ?_
+  intro dB valueB heapB callsB evB hbB shardRuns hSumRom
+  obtain ⟨items, hItemsLen, hItemsGood, hItemsFor⟩ := extract_shardRuns shardRuns
+  have hbAll : Bounded (items.map (·.2.2)).flatten :=
+    bounded_of_roms_sum_le items hItemsGood (hItemsLen.trans hSumRom)
+  have hObs := forall₂_shardRuns_obs hItemsFor
+  have hCar := forall₂_shardRuns_car hItemsFor
+  exact ⟨items.map (·.2.2), hCar,
+    sourceShardedComposed_of_ordinary_full.{u}
+      (hBind dB valueB heapB callsB evB hbB) hObs hbAll
+      (hTyping (items.map (·.2.2)).flatten)⟩
+
+/-- **Model-free circuit-level conditional-shard partition composition
+(`circuitShardedComposed_of_ordinary`):**
+Specialization of `circuitShardedComposed_of_ordinary_full` to `OrdinaryTypingSteps`. -/
+theorem circuitShardedComposed_of_ordinary
+    (hBind : SourceSoundBounded (BindingSpecOn.{u} IxVM_A.Ordinary.OrdinaryFacts.{u}))
+    (hTyping : ∀ calls, IxVM_A.Ordinary.OrdinaryTypingSteps.{u} calls) :
+    Ix.Cert.Aggr.CircuitShardedComposed.{u} :=
+  circuitShardedComposed_of_ordinary_full.{u} hBind
+    (fun calls _ _ b t seeds E₀ lim Top rank hOrd hG R envT hS _ _ =>
+      hTyping calls b t seeds E₀ lim Top rank hOrd hG R envT hS)
+
+/-! ## 7. Unconditional Public Hookup & Corollaries -/
+
+private theorem bindingSpecOn_unconditional
+    {dB : Digest} {valueB : SourceValue F} {heapB : Heap F} {callsB : List (Call F)}
+    (evB : ObsFn Obs.W verifyClaim [digestValue dB] [] valueB heapB callsB)
+    (hbB : Bounded callsB) :
+    BindingSpecOn.{u} (OverWFam.{u} FormerOpenTraceAt) callsB dB :=
+  binding_skeleton_overW (Run := BindingRun callsB) (Fam := ClosureFam callsB)
+    (bindingClaimExport_of_table_and_stores Binding.loadedTableAdmits
+      Binding.loadedTablePinsPrelude FamilyRecon.groupStoresOfRun_closed
+      dB valueB heapB callsB evB hbB)
+    (basisOverW_bindingRun FormerOpenTraceAt callsB)
+    (admitsChain_bindingRun callsB)
+    (admitsReadsChain_bindingRun callsB)
+    (fun _ _ _ h => h.families)
+    (groupClosureFamily_of_steps Binding.closureUnitSteps_bindingRun
+      (FamilyAlias.closureFamilySteps_of_checkRow FamilyAlias.closureFamilyCheck_of_run)
+      TwinFamily.closureTwinSteps_closed callsB)
+    (Binding.groupWithoutRoleUnit_bindingRun.{u} callsB)
+    (Binding.operationRoleUnitW_of_projFree.{u} Binding.certProjFree_bindingRun callsB)
+    (Binding.standardAxiomRoleUnitW_closed callsB)
+
+private theorem familySteps_unconditional
+    (allCalls : List (Call F)) (hfamMod : Typing.FamCallsModeled allCalls) :
+    Typing.FamilyStepsFamFull.{u} FormerOpenTraceAt allCalls (Claim.TopWalk allCalls) :=
+  Typing.familySteps_closedWF
+    storedFormAt_recon
+    (innerStepsChecked_of_kinds
+      (nativeBlockTelescope_checked linkLaws_formerOpenTrace Core.projGuardRunReading))
+    (FamilyAlias.familyBlockRow_of_check linkLaws_formerOpenTrace
+      FamilyAlias.familyBlockCheckRow_of_run)
+    TwinFamily.familyTwinWF_closed
+    (standaloneDefinition_foldExtra linkLaws_formerOpenTrace)
+    (standaloneTheoremOrOpaque_foldExtra linkLaws_formerOpenTrace)
+    (standaloneRecursor_of_freshNotBasis freshRecursorMajorNotBasis_walked)
+    (definitionBlock_of_nonempty (definitionBlock_foldExtra linkLaws_formerOpenTrace))
+    (nativeBlockTelescope_walked linkLaws_formerOpenTrace Core.projGuardRunReading)
+    nativeBlockAlias_walked
+    nativeBlockOtherTelescope_step
+    allCalls hfamMod
+
+/-- **Source-level conditional-shard partition composition (`sourceShardedComposed`):**
+Given a bounded observed `IxVM::verify_claim` binding derivation `(callsB, dB)` and a finite list
+of observed `IxVM::verify_claim` shard derivations `(shardCalls, ds)` whose flattened calls are
+bounded (`Bounded shardCalls.flatten`), `ShardedComposedSpec` holds unconditionally. -/
+theorem sourceShardedComposed
+    {dB : Digest} {valueB : SourceValue F} {heapB : Heap F} {callsB : List (Call F)}
+    (evB : ObsFn Obs.W verifyClaim [digestValue dB] [] valueB heapB callsB)
+    (hbB : Bounded callsB)
+    {ds : List Digest} {shardCalls : List (List (Call F))}
+    (hShardObs : List.Forall₂
+      (fun d calls => ∃ value heap, ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
+      ds shardCalls)
+    (hbAll : Bounded shardCalls.flatten) :
+    ShardedComposedSpec.{u} shardCalls callsB ds dB := by
+  intro bytesB spec a hdeB hdB assumed V entries hPart hNoBlk
+  let allCalls := shardCalls.flatten
+  have hcB : ∀ cl ∈ callsB, cl ∈ allCalls ++ callsB :=
+    fun cl h => List.mem_append.mpr (Or.inr h)
+  rcases bindingSpecOn_unconditional.{u} evB hbB bytesB spec a hdeB hdB V with
+    hcolB | ⟨tb, t, R, envT, htb, ht, hall, hloadB, hW⟩
+  · refine Or.inl (IxVM.Consistency.hashedCollision_mono (fun x hx => ?_) hcB hcolB)
+    exact Or.inl (List.mem_append_right _ hx)
+  let extraAll : List ByteArray := ShardClaimEntry.allBytes entries ++ tb :: committedFootprint
+  by_cases hnc : CollisionWith V extraAll R allCalls
+  · exact Or.inl (collisionWith_to_combined_hashedCollision htb hloadB hnc)
+  · refine Or.inr ⟨tb, t, R, envT, htb, ht, hall, hloadB, hW.shape, ?_⟩
+    have hnoVCol : ¬ V.HashedCollision extraAll allCalls := fun hc => hnc (Or.inl hc)
+    have hnoColl : ∀ b₁ b₂ : ByteArray, Hashed allCalls b₁ → Hashed allCalls b₂ →
+        Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂ := by
+      rcases Claim.noColl_or_hashedCollision V extraAll allCalls with hc | hok
+      · exact (hnoVCol hc).elim
+      · exact hok
+    have hObsLen : ds.length = shardCalls.length := (List.forall₂_iff_get.mp hShardObs).1
+    have hLen : entries.length = shardCalls.length := hPart.length_eq.trans hObsLen
+    let lim : Option Nat := if assumed then none else some 80
+    have hlim : lim = some 80 ∨ lim = none := by
+      cases assumed <;> simp [lim]
+    have hWalks := condShardWalks_of_closedPartition hShardObs hPart ht hnoVCol
+    obtain ⟨Top, rank, hCore⟩ :=
+      topWalkCore_of_closedPartition (b := ⟨a, tb⟩) ht hlim hLen hPart.dagClosed hWalks hnoColl hNoBlk
+    let E₀ := Claim.runEnv (⟨a, tb⟩ : Ix.Kernel.Admission.Binding) (t := t) allCalls
+    let allSeeds := ShardClaimEntry.allSeeds entries
+    have hWalk : Claim.TopWalk allCalls t allSeeds E₀ lim (Claim.TopReach t E₀ allSeeds) rank :=
+      ⟨a, hCore.restrictReach, hCore.reach_graph hCore.safeRefs⟩
+    have hfamMod : Typing.FamCallsModeled allCalls := by
+      refine famCallsModeled_flatten fun cs hcs => ?_
+      obtain ⟨k, hks, rfl⟩ := List.getElem_of_mem hcs
+      have hkd : k < ds.length := hObsLen ▸ hks
+      obtain ⟨_, _, ev_k⟩ := (List.forall₂_iff_get.mp hShardObs).2 k hkd hks
+      exact Typing.FamCallsModeled.of_verifyClaim ev_k
+    have ht_ok : t.check = .ok () :=
+      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp ht).wellFormed
+    have hextra : ∀ x ∈ committedFootprint, x ∈ extraAll :=
+      fun x hx => List.mem_append_right _ (List.mem_cons_of_mem _ hx)
+    have hF : BoundaryFacts t (fun _ => True) R envT := hW.facts.1.1
+    obtain ⟨Reg, hR⟩ := hW.facts.1.2
+    obtain ⟨famOf, hSF⟩ := hW.facts.2
+    have hc : Carried lim := carried_of_typingLim hlim
+    obtain ⟨E_m, hM⟩ := merged_exists E₀ R
+    have hctx_m : StepCtx.{u} allCalls t R envT E₀ E_m :=
+      ⟨hW.shape,
+        hM.recordsFor hCore.runStore.loaded hCore.runStore.decoded hW.shape.committed hextra hnc,
+        fun x c h => hM.run_record hCore.runStore.loaded hCore.runStore.decoded hextra hnc h,
+        fun x bl h => hM.run_blob hCore.runStore.loaded hnc h,
+        fun env lim' => hM.good hCore.runStore.loaded hW.shape.zeroFree hextra hnc hbAll env t lim'⟩
+    have hEnvWF : Ix.Kernel.EnvWF envT :=
+      (hR E_m hctx_m.recordsFor lim hc (limWithin_all t lim)).prefixInv.store.store.wf
+    have hsteps := familySteps_unconditional.{u} allCalls hfamMod
+    obtain ⟨rank', fam, twin, adv, Inner, hWalk', hFG, hTop, hInner, hFam, hTwin, hTwinStored⟩ :=
+      hsteps t allSeeds E₀ lim (Claim.TopReach t E₀ allSeeds) rank hWalk R envT hW.shape famOf hSF
+        (records_agree hCore.runStore.loaded hnc) ⟨E_m, hctx_m⟩ hEnvWF hF.whole
+    exact typing_skeleton_core_family_modeled (X := fun E => FoldExtra.{u} FormerOpenTraceAt t E)
+      hW.shape
+      (fun E hE => (hR E hE lim hc (limWithin_all t lim)).prefixInv) hF.whole
+      (fun E hE => (hR E hE lim hc (limWithin_all t lim)).extra)
+      ht_ok hbAll hextra hnc hCore.runStore (Claim.TopWalk.graph hWalk')
+      hFG hTop hInner hFam hTwin hTwinStored
 
 /-- **Certified Conditional-Shard Partition Composition (`circuitShardedComposed`):**
 Unconditional zero-argument theorem on `[propext, Classical.choice, Quot.sound]` proving
@@ -3715,6 +4150,10 @@ theorem aggregated_root_sharded_checkEnv_model_unconditional (W : Type u) [Ix.Ke
 
 end IxVM.Refinement.Endpoint
 
+#guard_kernel_axioms IxVM.Refinement.Endpoint.sourceShardedComposed_of_ordinary_full [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.sourceShardedComposed_of_ordinary [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.circuitShardedComposed_of_ordinary_full [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.circuitShardedComposed_of_ordinary [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.sourceShardedComposed [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.circuitShardedComposed [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.circuitShardedComposed_no_False [propext, Classical.choice, Quot.sound]

@@ -26,7 +26,7 @@ recursor checks, and operation-order / safety guards:
   gives `RefAllowedIn`, uncovered `SourceSafe`, `NotBlockIn`, and `OpOrderedAt` for every used
   reference of a record.
 * **Non-empty family records under group validation** (`rc_validates_group_spec`,
-  `familyCall_isTwinShape`): at a group limit `n < 77`, `KernelRoles::rc_validates_group`
+  `familyCall_isTwinShape`): at a group limit `n < 80`, `KernelRoles::rc_validates_group`
   answers `1`, forcing `check_family` to reject an empty family record (`0 < rs.size`).
 * **Native refusal for recursor blocks and projections** (`check_const_rec_block_modeled_family`,
   `rprj_checked_modeled_family`, `recBlock_memberChecked_modeled_family`): `check_const` on a
@@ -292,9 +292,9 @@ theorem assert_inner_refs_safe_spec {calls cs : List (Call F)} {E₀ : Ixon.Env}
 /-! ## Group validation refuses an empty family record -/
 
 /-- **`KernelRoles::rc_validates_group`** returns `1` under any group-validation limit
-`n < 77`. -/
+`n < 80`. -/
 theorem rc_validates_group_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address} {n : Nat}
-    (hn : n < 77) {x_rc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hn : n < 80) {x_rc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hrc : Claim.RCLimRep t bAddr (some n) h x_rc)
     (ev : ObsFn Obs.W "KernelRoles::rc_validates_group" [x_rc] h r h' cs) :
     r = .field 1 ∧ h' = h := by
@@ -311,7 +311,7 @@ theorem rc_validates_group_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addres
       obtain ⟨-, -, hiff, -, hh⟩ := Lib.less_than_fields_field evLt
       have hnv : ZMod.val (n : F) = n :=
         Core.RolesAux.val_natCast (Nat.lt_trans hn (by decide))
-      have h77v : ZMod.val (77 : F) = 77 := Core.RolesAux.val_natCast (by decide)
+      have h77v : ZMod.val (80 : F) = 80 := Core.RolesAux.val_natCast (by decide)
       exact ⟨hiff.mpr (by rw [hnv, h77v]; exact hn), hh⟩
     | .Assumed (ld_bolbylmd := ld12) ..
     | .MkEval (ld_bolbylmd := ld12) .. | .AssumedEval (ld_bolbylmd := ld12) .. =>
@@ -455,13 +455,13 @@ theorem familyCall_block_indc_nonempty {calls : List (Call F)} {bAddr : _root_.A
       rw [← Array.length_toList, hlen]
       exact Nat.succ_pos _
 
-/-- **Under a group validation limit `n < 77`, the family record of any observed `check_family` is
+/-- **Under a group validation limit `n < 80`, the family record of any observed `check_family` is
 a non-empty block of recursors** (`0 < rs.size`), in Lean's logic, with all member projections
 stored. -/
 theorem familyCall_isTwinShape {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {B rb : _root_.Address} {n : Nat}
     {cs : List (Call F)} (hS : LoadedReads.RunStore calls E₀)
-    (hH : LoadedReads.HashedRecordsStored calls E₀) (hn : n < 77)
+    (hH : LoadedReads.HashedRecordsStored calls E₀) (hn : n < 80)
     (hfc : FamilyCallAtLim calls bAddr t B rb (some n) cs) :
     ∃ c rs, recordOf E₀ rb = some c ∧ InLogic c ∧ c.info = .muts rs ∧ 0 < rs.size ∧
       (∀ m ∈ rs.toList, ∃ r, m = .recr r) ∧
@@ -1786,7 +1786,7 @@ recursor to `memberAddr B 0 ms[0]`**, a used reference of `rb` whose serializati
 theorem familyCall_motive0_spec {calls cs : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {B rb : _root_.Address} {n : Nat}
     (hC : CollisionFreeRun calls E₀) (hbd : IxVM.Consistency.Bounded calls)
-    (hn : n < 77) (hfc : FamilyCallAtLim calls bAddr t B rb (some n) cs) :
+    (hn : n < 80) (hfc : FamilyCallAtLim calls bAddr t B rb (some n) cs) :
     ∃ (cb crb : Ixon.Constant) (ms rs : Array Ixon.MutConst) (rc0 : Ixon.Recursor)
       (hBpos : 0 < ms.size) (rIdx f1 f2 : Nat),
       recordOf E₀ B = some cb ∧ cb.info = .muts ms ∧
@@ -2026,7 +2026,7 @@ theorem familyCall_motive0_spec {calls cs : List (Call F)} {bAddr : _root_.Addre
 theorem familyCall_block_unique {calls cs₁ cs₂ : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {B₁ B₂ rb : _root_.Address} {n₁ n₂ : Nat}
     (hC : CollisionFreeRun calls E₀) (hbd : IxVM.Consistency.Bounded calls)
-    (hn₁ : n₁ < 77) (hn₂ : n₂ < 77)
+    (hn₁ : n₁ < 80) (hn₂ : n₂ < 80)
     (hfc₁ : FamilyCallAtLim calls bAddr t B₁ rb (some n₁) cs₁)
     (hfc₂ : FamilyCallAtLim calls bAddr t B₂ rb (some n₂) cs₂) :
     B₁ = B₂ := by
@@ -2061,7 +2061,7 @@ theorem familyCall_block_unique {calls cs₁ cs₂ : List (Call F)} {bAddr : _ro
 theorem familyCall_uses_block {calls cs : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {B rb : _root_.Address} {n : Nat}
     (hC : CollisionFreeRun calls E₀) (hbd : IxVM.Consistency.Bounded calls)
-    (hn : n < 77) (hfc : FamilyCallAtLim calls bAddr t B rb (some n) cs) :
+    (hn : n < 80) (hfc : FamilyCallAtLim calls bAddr t B rb (some n) cs) :
     ∃ (cb : Ixon.Constant) (ms : Array Ixon.MutConst) (hpos : 0 < ms.size),
       recordOf E₀ B = some cb ∧ cb.info = .muts ms ∧
       ConstAddrOf B cb (memberAddr B 0 (ms[0]'hpos)) ∧

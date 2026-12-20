@@ -77,7 +77,8 @@ theorem kexpr_struct_eq_oexact {κ : _root_.Address → KKey} {Ea Eb : KExpr}
 /-! ## Observed wrapper consumption (`WrapConsEqObs` and `WrapConsObs`) -/
 
 /-- A wrapper key `w` was observed at arity `n` by `Ingress::get_ci` (returning a `Defn` value)
-and `KernelCheck::lam_first_arity` (returning `(1, n)`) in `calls`. -/
+and `KernelCheck::lam_first_arity` (returning `(1, n)`), with the raw role
+lookup for that address returning a role of arity `n`. -/
 def WrapperObserved (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (w : KKey) (n : Nat) : Prop :=
   ∃ (a : Bytes.Address) (addr ptr nl ty val saf hint : SourceValue F)
     (h h_ci h_la : Heap F) (cs_ci cs_la : List (Call F)),
@@ -90,16 +91,20 @@ def WrapperObserved (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (w : KKey)
     ObsFn Core.W "KernelCheck::lam_first_arity" [val, .field 0] h_ci
       (.tuple [.field 1, .field (n : F)]) h_la cs_la ∧
     (∀ cl ∈ cs_la, cl ∈ calls) ∧
-    n < 549755813888
+    n < 549755813888 ∧
+    ∃ (rc : SourceValue F) (role : Ix.Kernel.Role) (out : Heap F) (sub : List (Call F)),
+      role.wrapperArity? = some n ∧
+      (⟨"KernelRoles::role_index_of", [rc, addr], h_ci⟩ : Call F) ∈ calls ∧
+      ObsFn Core.W "KernelRoles::role_index_of" [rc, addr] h_ci (.field (Core.roleNum role + 1)) out sub
 
 theorem WrapperObserved.mono {calls calls' : List (Call F)} {t : Ix.Kernel.RoleTable}
     {w : KKey} {n : Nat} (hsub : ∀ cl ∈ calls, cl ∈ calls')
     (h : WrapperObserved calls t w n) : WrapperObserved calls' t w n := by
   obtain ⟨a, addr, ptr, nl, ty, val, saf, hint, h0, h_ci, h_la, cs_ci, cs_la,
-    hk, ha, ev_ci, hs_ci, hld, hcl_la, ev_la, hs_la, hn⟩ := h
+    hk, ha, ev_ci, hs_ci, hld, hcl_la, ev_la, hs_la, hn, rc, role, out, sub, arity, call, lookup⟩ := h
   exact ⟨a, addr, ptr, nl, ty, val, saf, hint, h0, h_ci, h_la, cs_ci, cs_la,
     hk, ha, ev_ci, fun cl hcl => hsub cl (hs_ci cl hcl), hld, hsub _ hcl_la,
-    ev_la, fun cl hcl => hsub cl (hs_la cl hcl), hn⟩
+    ev_la, fun cl hcl => hsub cl (hs_la cl hcl), hn, rc, role, out, sub, arity, hsub _ call, lookup⟩
 
 /-- Wrapper consumption carrying an observation predicate `ObsW` on every consumed wrapper. -/
 inductive ConsumesObs (W : KKey → Option (Option Nat)) (ObsW : KKey → Nat → Prop) :
@@ -788,7 +793,7 @@ private theorem tmExact_ptr_descent_zero {κ : _root_.Address → KKey} {d : Nat
   | litNat cell _ _ | litStr cell _ _ | proj cell _ _ =>
     exact .here cell (by simp [Value.type])
 
-private theorem lam_first_arity_go_oexact {κ : _root_.Address → KKey} :
+theorem lam_first_arity_go_oexact {κ : _root_.Address → KKey} :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
       (h' : Heap F) (cs : List (Call F)),
       ObsFn W fname args h r h' cs → fname = "KernelCheck::lam_first_arity" →
@@ -873,7 +878,7 @@ private theorem lam_first_arity_go_oexact {κ : _root_.Address → KKey} :
 
 /-- **`KernelCheck::consume_wrapper` returning `(1, xa)` on `TmOExact` + `AddrIn (Held R)`**
 consumes one observed wrapper under `wrapAt t E₀` and records `WrapperObserved rootCalls t w n`. -/
-theorem consume_wrapper_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+theorem consume_wrapper_one_oexact {wrapRc : SourceValue F} {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ R : Ixon.Env}
     (ht : t.check = .ok ()) (hwf : t.wf = true)
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
@@ -885,7 +890,7 @@ theorem consume_wrapper_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.Ro
     (hsub : ∀ cl ∈ cs, cl ∈ rootCalls)
     (hE : TmOExact (Core.keyOf t) h E xt)
     (hEin : AddrIn (Held R) (Core.keyOf t) E)
-    (ev : ObsFn W "KernelCheck::consume_wrapper" [xt] h (.tuple [.field 1, xa]) h' cs) :
+    (ev : ObsFn W "KernelCheck::consume_wrapper" [wrapRc, xt] h (.tuple [.field 1, xa]) h' cs) :
     ∃ (A : KExpr) (w : KKey) (n : Nat),
       consumeAt (wrapAt t E₀) E = some (some A) ∧
       appHead E = some w ∧
@@ -894,6 +899,7 @@ theorem consume_wrapper_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.Ro
       TmOExact (Core.keyOf t) h' A xa ∧
       AddrIn (Held R) (Core.keyOf t) A := by
   match Obs.«KernelCheck::consume_wrapper».obs ev with
+  | .Const_Cons_Defn_n1_bind_n0_other (he_vegmjfzi := he) ..
   | .Const_Cons_Defn_n1_bind_other (he276 := he) ..
   | .Const_Cons_Defn_other (he299 := he) ..
   | .Const_Cons_other (he323 := he) ..
@@ -901,14 +907,15 @@ theorem consume_wrapper_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.Ro
   | .other (he371 := he) .. =>
     injection he with hxs; injection hxs with h01 _
     exact absurd (Value.field.inj h01) one_ne_zero
-  | .Const_Cons_Defn_n1_bind_n0 (m2 := m2) (cs12 := cs12) (x_h := xh) (x_args := xargs)
+  | .Const_Cons_Defn_n1_bind_n0_n0 (m2 := m2) (cs12 := cs12) (x_h := xh) (x_args := xargs)
       (x_w := xw) (w55 := w55) (x_a := xa') (x_rest := xrest) (m96 := m96) (p104 := p104)
       (cs110 := cs110) (w127 := w127) (w128 := w128) (x_v := xv) (w129 := w129) (w130 := w130)
       (m157 := m157) (cs168 := cs168) (x_k := xk) (y214 := y214) (x222 := x222)
       (m224 := m224) (cs233 := cs233)
       (ev14 := ev14) (ld47 := ld47) (ld77 := ld77) (ev112 := ev112) (ld106 := ld106)
       (ev170 := ev170) (ev235 := ev235) (op229 := op229) (op220 := op220)
-      (he252 := he252) (he266 := he266) (hc267 := hc) .. =>
+      (ev_jzzqwgvx := evRole) (op_bnbbjcpf := dec) (ev_ncovlktk := evArity) (op_kweijudc := matchArity)
+      (he_kvhixlpo := he252) (he_eeepqedf := he266) (hc_vonwaytg := hc) .. =>
     injection he252 with hxs; injection hxs with _ hxs; injection hxs with hxa _
     subst hxa he266
     obtain ⟨xh', xargs', hd, args, hr_sp, hhd, hargs_rep, hmk_eq, hhd_nonapp⟩ :=
@@ -960,8 +967,7 @@ theorem consume_wrapper_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.Ro
     have ext_ci : Heap.Extends m2 m96 := ev112.heap_extends
     have hrest_m96 := tmOExactList_mono ext_ci hrest_m2
     obtain ⟨hx222, hm224⟩ := kexpr_length_spec ev235 hrest_m96
-    subst hx222
-    subst h'
+    subst hx222 m224
     have hrest_lt : rest.length < 2 ^ 39 :=
       repList_length_lt_wrap hbd hsub ev235 (by rw [hc]; call_mem) (by simp) hrest_m96
     have hy214 : y214 = .field ((rest.length + 1 : Nat) : F) := Decl.evalBinOp_add_one rest.length op229
@@ -986,15 +992,19 @@ theorem consume_wrapper_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.Ro
       unfold consumeAt
       rw [hhd_E, hargs_E]
       simp [consumeOf, hwrap]
+    obtain ⟨role, htag, arity⟩ :=
+      Decl.wrapper_role_of_match (by omega) hk_lt dec evArity matchArity
+    rw [htag] at evRole
     have hobs : WrapperObserved rootCalls t (Core.keyOf t (ixAddr wa)) (rest.length + 1) :=
       ⟨wa, xw, p104, w127, w128, xv, w129, w130, m2, m96, m96, cs110, cs168,
-        rfl, rwa, ev112, sub_ci, ld106, hcl_la, ev170, sub_la, hk_lt⟩
+        rfl, rwa, ev112, sub_ci, ld106, hcl_la, ev170, sub_la, hk_lt,
+        wrapRc, role, _, _, arity, hsub _ (by rw [hc]; call_mem), evRole⟩
     exact ⟨A, Core.keyOf t (ixAddr wa), rest.length + 1, hcons, hhd_E, hwrap, hobs,
-      hA_m2.mono ext_ci, hA_in⟩
+      hA_m2.mono (ext_ci.trans (evRole.heap_extends.trans evArity.heap_extends)), hA_in⟩
 
 /-! ## `KernelCheck::wrap_rel`, `wrap_dom`, and `wrap_binder` on `TmOExact` -/
 
-private theorem wrap_rel_family_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+private theorem wrap_rel_family_oexact {wrapRc : SourceValue F} {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ R : Ixon.Env}
     (ht : t.check = .ok ()) (hwf : t.wf = true)
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
@@ -1008,13 +1018,13 @@ private theorem wrap_rel_family_oexact {rootCalls : List (Call F)} {t : Ix.Kerne
       (∀ cl ∈ cs, cl ∈ rootCalls) →
       ((fname = "KernelCheck::wrap_rel" →
         ∀ (xsm xg xd : SourceValue F) (G D : KExpr),
-          args = [xsm, xg, xd] →
+          args = [wrapRc, xsm, xg, xd] →
           TmOExact (Core.keyOf t) h G xg → TmOExact (Core.keyOf t) h D xd →
           AddrIn (Held R) (Core.keyOf t) G →
           WrapConsEqObs (wrapAt t E₀) (WrapperObserved rootCalls t) G D) ∧
        (fname = "KernelCheck::wrap_dom" →
         ∀ (xsm xt xt2 : SourceValue F) (T T2 : KExpr),
-          args = [xsm, xt, xt2] →
+          args = [wrapRc, xsm, xt, xt2] →
           TmOExact (Core.keyOf t) h T xt → TmOExact (Core.keyOf t) h T2 xt2 →
           AddrIn (Held R) (Core.keyOf t) T →
           ∃ C : KExpr,
@@ -1022,7 +1032,7 @@ private theorem wrap_rel_family_oexact {rootCalls : List (Call F)} {t : Ix.Kerne
             WrapConsEqObs (wrapAt t E₀) (WrapperObserved rootCalls t) C T2) ∧
        (fname = "KernelCheck::wrap_binder" →
         ∀ (xsm xt xb xm xt2 xb2 xm2 : SourceValue F) (T B T2 B2 : KExpr) (ℓ ℓ2 : KLevel),
-          args = [xsm, xt, xb, xm, xt2, xb2, xm2] →
+          args = [wrapRc, xsm, xt, xb, xm, xt2, xb2, xm2] →
           TmOExact (Core.keyOf t) h T xt → TmOExact (Core.keyOf t) h B xb →
           RepKLevel h ℓ xm →
           TmOExact (Core.keyOf t) h T2 xt2 → TmOExact (Core.keyOf t) h B2 xb2 →
@@ -1037,13 +1047,13 @@ private theorem wrap_rel_family_oexact {rootCalls : List (Call F)} {t : Ix.Kerne
     (fun fname args h r h' cs => r = .field 1 → (∀ cl ∈ cs, cl ∈ rootCalls) →
       ((fname = "KernelCheck::wrap_rel" →
         ∀ (xsm xg xd : SourceValue F) (G D : KExpr),
-          args = [xsm, xg, xd] →
+          args = [wrapRc, xsm, xg, xd] →
           TmOExact (Core.keyOf t) h G xg → TmOExact (Core.keyOf t) h D xd →
           AddrIn (Held R) (Core.keyOf t) G →
           WrapConsEqObs (wrapAt t E₀) (WrapperObserved rootCalls t) G D) ∧
        (fname = "KernelCheck::wrap_dom" →
         ∀ (xsm xt xt2 : SourceValue F) (T T2 : KExpr),
-          args = [xsm, xt, xt2] →
+          args = [wrapRc, xsm, xt, xt2] →
           TmOExact (Core.keyOf t) h T xt → TmOExact (Core.keyOf t) h T2 xt2 →
           AddrIn (Held R) (Core.keyOf t) T →
           ∃ C : KExpr,
@@ -1051,7 +1061,7 @@ private theorem wrap_rel_family_oexact {rootCalls : List (Call F)} {t : Ix.Kerne
             WrapConsEqObs (wrapAt t E₀) (WrapperObserved rootCalls t) C T2) ∧
        (fname = "KernelCheck::wrap_binder" →
         ∀ (xsm xt xb xm xt2 xb2 xm2 : SourceValue F) (T B T2 B2 : KExpr) (ℓ ℓ2 : KLevel),
-          args = [xsm, xt, xb, xm, xt2, xb2, xm2] →
+          args = [wrapRc, xsm, xt, xb, xm, xt2, xb2, xm2] →
           TmOExact (Core.keyOf t) h T xt → TmOExact (Core.keyOf t) h B xb →
           RepKLevel h ℓ xm →
           TmOExact (Core.keyOf t) h T2 xt2 → TmOExact (Core.keyOf t) h B2 xb2 →
@@ -1256,7 +1266,7 @@ private theorem wrap_rel_family_oexact {rootCalls : List (Call F)} {t : Ix.Kerne
 /-- **`KernelCheck::wrap_rel` returning `1` on two `TmOExact` heap terms** (with `AddrIn (Held R)`
 on the generated left side) certifies `WrapConsEqObs (wrapAt t E₀) (WrapperObserved rootCalls t) G D`,
 at any strictness mode `xsm`. -/
-theorem wrap_rel_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+theorem wrap_rel_one_oexact {wrapRc : SourceValue F} {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ R : Ixon.Env}
     (ht : t.check = .ok ()) (hwf : t.wf = true)
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
@@ -1268,13 +1278,13 @@ theorem wrap_rel_one_oexact {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable
     (hsub : ∀ cl ∈ cs, cl ∈ rootCalls)
     (hG : TmOExact (Core.keyOf t) h G xg) (hD : TmOExact (Core.keyOf t) h D xd)
     (hGin : AddrIn (Held R) (Core.keyOf t) G)
-    (ev : ObsFn W "KernelCheck::wrap_rel" [xsm, xg, xd] h (.field 1) h' cs) :
+    (ev : ObsFn W "KernelCheck::wrap_rel" [wrapRc, xsm, xg, xd] h (.field 1) h' cs) :
     WrapConsEqObs (wrapAt t E₀) (WrapperObserved rootCalls t) G D :=
-  (wrap_rel_family_oexact ht hwf hS hH hbd hRagree hcl hlv _ _ _ _ _ _ ev rfl hsub).1
+  (wrap_rel_family_oexact (wrapRc := wrapRc) ht hwf hS hH hbd hRagree hcl hlv _ _ _ _ _ _ ev rfl hsub).1
     rfl xsm xg xd G D rfl hG hD hGin
 
 /-- Weakened to `WrapConsObs` (semantic level equality at leaves). -/
-theorem wrap_rel_one_wrapConsObs {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
+theorem wrap_rel_one_wrapConsObs {wrapRc : SourceValue F} {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ R : Ixon.Env}
     (ht : t.check = .ok ()) (hwf : t.wf = true)
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
@@ -1286,7 +1296,7 @@ theorem wrap_rel_one_wrapConsObs {rootCalls : List (Call F)} {t : Ix.Kernel.Role
     (hsub : ∀ cl ∈ cs, cl ∈ rootCalls)
     (hG : TmOExact (Core.keyOf t) h G xg) (hD : TmOExact (Core.keyOf t) h D xd)
     (hGin : AddrIn (Held R) (Core.keyOf t) G)
-    (ev : ObsFn W "KernelCheck::wrap_rel" [xsm, xg, xd] h (.field 1) h' cs) :
+    (ev : ObsFn W "KernelCheck::wrap_rel" [wrapRc, xsm, xg, xd] h (.field 1) h' cs) :
     WrapConsObs (wrapAt t E₀) (WrapperObserved rootCalls t) G D :=
   (wrap_rel_one_oexact ht hwf hS hH hbd hRagree hcl hlv hsub hG hD hGin ev).toWrapConsObs
 
@@ -2001,14 +2011,14 @@ theorem HeapMotiveCarrier.mono {h h' : Heap F} {p : SourceValue F} {a : _root_.A
 def HeapEqOrWrap (rootCalls : List (Call F)) (h : Heap F) (xg xd : SourceValue F) : Prop :=
   (∃ h' cs, (∀ cl ∈ cs, cl ∈ rootCalls) ∧
       ObsFn W "KernelCheck::kexpr_struct_eq" [xg, xd] h (.field 1) h' cs) ∨
-  (∃ xsm h' cs, (∀ cl ∈ cs, cl ∈ rootCalls) ∧
-      ObsFn W "KernelCheck::wrap_rel" [xsm, xg, xd] h (.field 1) h' cs)
+  (∃ wrapRc xsm h' cs, (∀ cl ∈ cs, cl ∈ rootCalls) ∧
+      ObsFn W "KernelCheck::wrap_rel" [wrapRc, xsm, xg, xd] h (.field 1) h' cs)
 
 /-- Uniform domain relation (`HeapEqOrWrap` or `wrap_dom = 1`). -/
 def HeapDomRel (rootCalls : List (Call F)) (h : Heap F) (xg xd : SourceValue F) : Prop :=
   HeapEqOrWrap rootCalls h xg xd ∨
-  (∃ xsm h' cs, (∀ cl ∈ cs, cl ∈ rootCalls) ∧
-      ObsFn W "KernelCheck::wrap_dom" [xsm, xg, xd] h (.field 1) h' cs)
+  (∃ wrapRc xsm h' cs, (∀ cl ∈ cs, cl ∈ rootCalls) ∧
+      ObsFn W "KernelCheck::wrap_dom" [wrapRc, xsm, xg, xd] h (.field 1) h' cs)
 
 theorem collect_spine_heapAppConst :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
@@ -2062,7 +2072,7 @@ theorem collect_spine_heapAppConst :
 
 /-- `KernelCheck::consume_wrapper` cannot succeed on a `HeapAppConst` headed by an inductive
 projection (`c.info = .iPrj _`) in `E₀`. -/
-theorem consume_wrapper_not_one_of_iprj {rootCalls : List (Call F)} {E₀ : Ixon.Env}
+theorem consume_wrapper_not_one_of_iprj {wrapRc : SourceValue F} {rootCalls : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hbd : Bounded rootCalls)
     {a : _root_.Address} {c : Ixon.Constant} {p : Ixon.InductiveProj}
@@ -2070,8 +2080,9 @@ theorem consume_wrapper_not_one_of_iprj {rootCalls : List (Call F)} {E₀ : Ixon
     {xg xa : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ cl ∈ cs, cl ∈ rootCalls)
     (hac : HeapAppConst h xg a)
-    (ev : ObsFn W "KernelCheck::consume_wrapper" [xg] h (.tuple [.field 1, xa]) h' cs) : False := by
+    (ev : ObsFn W "KernelCheck::consume_wrapper" [wrapRc, xg] h (.tuple [.field 1, xa]) h' cs) : False := by
   match Obs.«KernelCheck::consume_wrapper».obs ev with
+  | .Const_Cons_Defn_n1_bind_n0_other (he_vegmjfzi := he) ..
   | .Const_Cons_Defn_n1_bind_other (he276 := he) ..
   | .Const_Cons_Defn_other (he299 := he) ..
   | .Const_Cons_other (he323 := he) ..
@@ -2079,8 +2090,8 @@ theorem consume_wrapper_not_one_of_iprj {rootCalls : List (Call F)} {E₀ : Ixon
   | .other (he371 := he) .. =>
     injection he with hxs; injection hxs with h01 _
     exact absurd (Value.field.inj h01) one_ne_zero
-  | .Const_Cons_Defn_n1_bind_n0 (x_w := xw) (cs110 := cs110) (ev14 := ev14) (ld47 := ld47)
-      (ev112 := ev112) (ld106 := ld106) (hc267 := hc) .. =>
+  | .Const_Cons_Defn_n1_bind_n0_n0 (x_w := xw) (cs110 := cs110) (ev14 := ev14) (ld47 := ld47)
+      (ev112 := ev112) (ld106 := ld106) (hc_vonwaytg := hc) .. =>
     obtain ⟨xa', xus', da, ldc, ra, ha_eq⟩ :=
       collect_spine_heapAppConst _ _ _ _ _ _ ev14 rfl _ _ _ _ rfl rfl hac
     have hv := Except.ok.inj (ldc.symm.trans ld47)
@@ -2102,11 +2113,12 @@ theorem consume_wrapper_not_one_of_iprj {rootCalls : List (Call F)} {E₀ : Ixon
     simp [kciEnum] at hbad
 
 /-- `KernelCheck::consume_wrapper` cannot succeed on a pointer that loads as `"Forall"`. -/
-theorem consume_wrapper_not_one_of_forall {xg dp bp lp xa : SourceValue F}
+theorem consume_wrapper_not_one_of_forall {wrapRc : SourceValue F} {xg dp bp lp xa : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (ld : loadValue h xg = .ok (.construct kexprEnum "Forall" [dp, bp, lp]))
-    (ev : ObsFn W "KernelCheck::consume_wrapper" [xg] h (.tuple [.field 1, xa]) h' cs) : False := by
+    (ev : ObsFn W "KernelCheck::consume_wrapper" [wrapRc, xg] h (.tuple [.field 1, xa]) h' cs) : False := by
   match Obs.«KernelCheck::consume_wrapper».obs ev with
+  | .Const_Cons_Defn_n1_bind_n0_other (he_vegmjfzi := he) ..
   | .Const_Cons_Defn_n1_bind_other (he276 := he) ..
   | .Const_Cons_Defn_other (he299 := he) ..
   | .Const_Cons_other (he323 := he) ..
@@ -2114,7 +2126,7 @@ theorem consume_wrapper_not_one_of_forall {xg dp bp lp xa : SourceValue F}
   | .other (he371 := he) .. =>
     injection he with hxs; injection hxs with h01 _
     exact absurd (Value.field.inj h01) one_ne_zero
-  | .Const_Cons_Defn_n1_bind_n0 (ev14 := ev14) (ld47 := ld47) .. =>
+  | .Const_Cons_Defn_n1_bind_n0_n0 (ev14 := ev14) (ld47 := ld47) .. =>
     obtain ⟨_, hch, -, -⟩ := Core.collect_spine_chain_tup ev14
     cases hch with
     | app ld12 _ =>
@@ -2136,7 +2148,7 @@ theorem heapEqOrWrap_forall_step {rootCalls : List (Call F)} {h : Heap F}
       loadValue h xd = .ok (.construct kexprEnum "Forall" [dp2, bp2, lp2]) ∧
       HeapDomRel rootCalls h_d dp dp2 ∧
       HeapEqOrWrap rootCalls h_b bp bp2 := by
-  rcases hrel with ⟨h', cs, hsub, ev⟩ | ⟨xsm, h', cs, hsub, ev⟩
+  rcases hrel with ⟨h', cs, hsub, ev⟩ | ⟨wrapRc, xsm, h', cs, hsub, ev⟩
   · match Obs.«KernelCheck::kexpr_struct_eq».obs ev with
     | .Forall_Forall (x_da := xda) (x_xa := xxa) (x_la := xla)
         (x_db := xdb) (x_xb := xxb) (x_lb := xlb) (cs568 := csb)
@@ -2186,8 +2198,8 @@ theorem heapEqOrWrap_forall_step {rootCalls : List (Call F)} {h : Heap F}
         have e2 := ev50.heap_extends
         have sub_b : ∀ cl ∈ csb, cl ∈ rootCalls := fun cl hcl' => hsub cl (by rw [hc]; call_mem)
         exact ⟨xt2, xb2, xm2, m2, m37, e1, e1.trans e2, ld512,
-          Or.inr ⟨xsm, m37, _, fun cl hcl' => sub_b cl (by rw [hcb]; call_mem), ev50⟩,
-          Or.inr ⟨xsm, h', _, fun cl hcl' => sub_b cl (by rw [hcb]; call_mem), ev76⟩⟩
+          Or.inr ⟨wrapRc, xsm, m37, _, fun cl hcl' => sub_b cl (by rw [hcb]; call_mem), ev50⟩,
+          Or.inr ⟨wrapRc, xsm, h', _, fun cl hcl' => sub_b cl (by rw [hcb]; call_mem), ev76⟩⟩
     | .other_other_Forall_other (he594 := he) ..
     | .other_Let (he224 := he) ..
     | .Let_Let_n1_other (he166 := he) .. | .Let_Let_other (he173 := he) ..
@@ -2245,7 +2257,7 @@ theorem heapEqOrWrap_not_forall {rootCalls : List (Call F)} {h : Heap F}
     (ld : loadValue h xg = .ok v)
     (hne : ∀ d b l, v ≠ .construct kexprEnum "Forall" [d, b, l]) :
     ∃ v2, loadValue h xd = .ok v2 ∧ ∀ d b l, v2 ≠ .construct kexprEnum "Forall" [d, b, l] := by
-  rcases hrel with ⟨h', cs, _, ev⟩ | ⟨xsm, h', cs, _, ev⟩
+  rcases hrel with ⟨h', cs, _, ev⟩ | ⟨wrapRc, xsm, h', cs, _, ev⟩
   · exact kexpr_struct_eq_not_forall ev ld hne
   · match Obs.«KernelCheck::wrap_rel».obs ev with
     | .Let_Let_n1_n1 (ld46 := ld2) .. => exact ⟨_, ld2, by intro _ _ _ he; simp [kexprEnum] at he⟩
@@ -2356,7 +2368,7 @@ theorem heapAppConst_rawConvExpr_refHeadAt {rootCalls : List (Call F)}
       | .Proj_Proj_other (ld12 := ld12) .. | .Proj_other (ld12 := ld12) .. =>
         have hv := Except.ok.inj (ld.symm.trans ld12)
         simp [kexprEnum] at hv
-    rcases hrel with ⟨h', cs, _, ev⟩ | ⟨xsm, h', cs, _, ev⟩
+    rcases hrel with ⟨h', cs, _, ev⟩ | ⟨wrapRc, xsm, h', cs, _, ev⟩
     · exact hkeq ev
     · match Obs.«KernelCheck::wrap_rel».obs ev with
       | .other_other_other (ev765 := evk) .. => exact hkeq evk
@@ -2378,7 +2390,7 @@ theorem heapAppConst_rawConvExpr_refHeadAt {rootCalls : List (Call F)}
         exact absurd (Value.field.inj he) one_ne_zero
   | @app p fp ap a ld hac_f ih =>
     intro hrel raw
-    rcases hrel with ⟨h', cs, hsub, ev⟩ | ⟨xsm, h', cs, hsub, ev⟩
+    rcases hrel with ⟨h', cs, hsub, ev⟩ | ⟨wrapRc, xsm, h', cs, hsub, ev⟩
     · match Obs.«KernelCheck::kexpr_struct_eq».obs ev with
       | .App_App_n1 (x_fa := xfa) (x_fb := xfb) (ld12 := ld12) (ld301 := ld301)
           (ev333 := evf) (hc376 := hc) .. =>
@@ -2411,7 +2423,7 @@ theorem heapAppConst_rawConvExpr_refHeadAt {rootCalls : List (Call F)}
         obtain ⟨rfl, rfl⟩ := hv
         obtain ⟨b', ef, ea, hnd, raw_f, -⟩ := rawConvExpr_app_inv_wrap raw ld271
         obtain ⟨fuel, href⟩ :=
-          ih hnot_rec (Or.inr ⟨xsm, _, _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), evf⟩) raw_f
+          ih hnot_rec (Or.inr ⟨wrapRc, xsm, _, _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), evf⟩) raw_f
         exact ⟨fuel + 1, by simp only [FamilyOf.refHeadAt, FamilyOf.spineHead, hnd]; exact href⟩
       | .other_other_App_App_other (he351 := he) .. | .other_other_App_other (he358 := he) ..
       | .Let_Let_n1_other (he166 := he) .. | .Let_Let_other (he173 := he) ..
@@ -2441,17 +2453,17 @@ theorem heapAppConst_rawConvExpr_refHeadAt_dom {rootCalls : List (Call F)} {E₀
     (hac : HeapAppConst h xg a) (hrel : HeapDomRel rootCalls h xg xd)
     (raw : Ingress.RawConvExpr c.refs.toList recurAddrs c.univs.toList c.sharing.toList blobs h bound e xd) :
     ∃ fuel, FamilyOf.refHeadAt c fuel e = some a := by
-  rcases hrel with hrel_eq | ⟨xsm, h', cs, hsub, ev⟩
+  rcases hrel with hrel_eq | ⟨wrapRc, xsm, h', cs, hsub, ev⟩
   · exact heapAppConst_rawConvExpr_refHeadAt hnot_rec hac hrel_eq raw
   · match Obs.«KernelCheck::wrap_dom».obsx ev with
     | .other_n0_other_other (he_vjzsmrqa := he) .. =>
       exact absurd (Value.field.inj he) one_ne_zero
     | .Let (ev43 := ev43) (hc60 := hc) .. =>
       exact heapAppConst_rawConvExpr_refHeadAt hnot_rec hac
-        (Or.inr ⟨xsm, h', _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev43⟩) raw
+        (Or.inr ⟨wrapRc, xsm, h', _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev43⟩) raw
     | .other_n0_n1 (ev_teknbelh := ev1) (hc_mhrqvtgu := hc) .. =>
       exact heapAppConst_rawConvExpr_refHeadAt hnot_rec hac
-        (Or.inr ⟨xsm, _, _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev1⟩) raw
+        (Or.inr ⟨wrapRc, xsm, _, _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev1⟩) raw
     | .other_n0_other_n1_bind (ev_teknbelh := ev1) (ev_tyrbnlfr := ev2) (hc_uuoaavue := hc) .. =>
       exact False.elim (consume_wrapper_not_one_of_iprj hS hH hbd hcE hi
         (fun cl hcl' => hsub cl (by rw [hc]; call_mem)) (hac.mono ev1.heap_extends) ev2)
@@ -2461,7 +2473,7 @@ theorem heapAppConst_rawConvExpr_refHeadAt_dom {rootCalls : List (Call F)} {E₀
     | .other_other_other (ev121 := ev1) (ev_sarmpwvb := ev2) (hc176 := hc) .. =>
       have ext1 := ev1.heap_extends
       exact heapAppConst_rawConvExpr_refHeadAt hnot_rec (hac.mono ext1)
-        (Or.inr ⟨xsm, h', _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev2⟩)
+        (Or.inr ⟨wrapRc, xsm, h', _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev2⟩)
         (raw.mono ext1 (fun _ hp => hp))
 
 /-- Transfer `HeapMotiveCarrier` + `HeapDomRel` directly into `FamilyOf.lastDom` + `refHeadAt` on
@@ -2484,7 +2496,7 @@ theorem heapMotiveCarrier_rawConvExpr_lastDom {rootCalls : List (Call F)} {E₀ 
       HeapDomRel rootCalls h xg xd →
       ∃ h1, Heap.Extends h h1 ∧ HeapEqOrWrap rootCalls h1 xg xd := by
     intro h xg xd dp bp lp ld hrel
-    rcases hrel with heq | ⟨xsm, h', cs, hsub, ev⟩
+    rcases hrel with heq | ⟨wrapRc, xsm, h', cs, hsub, ev⟩
     · exact ⟨h, Heap.Extends.refl h, heq⟩
     · match Obs.«KernelCheck::wrap_dom».obsx ev with
       | .other_n0_other_other (he_vjzsmrqa := he) .. =>
@@ -2493,14 +2505,14 @@ theorem heapMotiveCarrier_rawConvExpr_lastDom {rootCalls : List (Call F)} {E₀ 
         have hv := Except.ok.inj (ld.symm.trans ld12); simp [kexprEnum] at hv
       | .other_n0_n1 (ev_teknbelh := ev1) (hc_mhrqvtgu := hc) .. =>
         exact ⟨h, Heap.Extends.refl h,
-          Or.inr ⟨xsm, _, _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev1⟩⟩
+          Or.inr ⟨wrapRc, xsm, _, _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev1⟩⟩
       | .other_n0_other_n1_bind (ev_teknbelh := ev1) (ev_tyrbnlfr := ev2) .. =>
         exact False.elim (consume_wrapper_not_one_of_forall (loadValue_mono ev1.heap_extends ld) ev2)
       | .other_other_n1_bind (ev121 := ev1) .. =>
         exact False.elim (consume_wrapper_not_one_of_forall ld ev1)
       | .other_other_other (ev121 := ev1) (ev_sarmpwvb := ev2) (hc176 := hc) .. =>
         exact ⟨_, ev1.heap_extends,
-          Or.inr ⟨xsm, h', _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev2⟩⟩
+          Or.inr ⟨wrapRc, xsm, h', _, fun cl hcl' => hsub cl (by rw [hc]; call_mem), ev2⟩⟩
   have hgo : ∀ {xg : SourceValue F}, HeapMotiveCarrier h xg a →
       ∀ {h' : Heap F} {bound : Nat} {e : Ixon.Expr} {xd : SourceValue F},
         Heap.Extends h h' →

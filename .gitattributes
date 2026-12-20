@@ -28,5 +28,8 @@ IxCC/fixtures/**/*census.json linguist-generated=true
 IxCC/fixtures/**/steps.json linguist-generated=true
 IxCC/docs/performance/**/*.json linguist-generated=true
 
+# Empty dependency and evidence fields require trailing tab delimiters.
+Tests/Fixtures/role-binding-v2/spec-shape.tsv linguist-generated=true whitespace=-blank-at-eol
+
 # Generated SHA-256 definitional closure manifests
 Tests/Fixtures/*-closure-manifest.txt linguist-generated=true

@@ -112,7 +112,7 @@ theorem lfpCover_append {env env' : (Env md)} {new : List (ConstantInfo md)} (mp
         (hbound _ (Ix.Kernel.Semantics.Env.find?_mem hf)).1 hA) hta)
   refine ⟨{ mpX with lfpBlocks := mp.lfpBlocks, lfp_ok := hok }, rfl, rfl, fun hc => ?_⟩
   refine hc.ext rfl hfwd ?_ hex' ?_
-  · intro n cv caps hf hn _
+  · intro n cv caps hf _ hn _
     rw [find?_append] at hf
     cases hnew : new.find? (·.name == n) with
     | some c =>

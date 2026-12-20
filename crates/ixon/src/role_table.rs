@@ -17,7 +17,7 @@ macro_rules! roles {
     pub enum Role { $($role),+ }
 
     impl Role {
-      pub const ALL: [Self; 108] = [$(Self::$role),+];
+      pub const ALL: [Self; 111] = [$(Self::$role),+];
       pub const fn index(self) -> u8 { self as u8 }
       /// The inert axiom roles: `sorryAx` and Lean's compiler-trust axioms. A
       /// binding names each, no claim certifies one, and no accepted constant
@@ -145,6 +145,9 @@ roles! {
   ReduceNat => "Lean.reduceNat",
   OfReduceBool => "Lean.ofReduceBool",
   OfReduceNat => "Lean.ofReduceNat",
+  OutParam => "outParam",
+  OptParam => "optParam",
+  AutoParam => "autoParam",
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -285,19 +285,7 @@ def indCapsEqFO (a b : IndCaps md) : Bool :=
   Nat.beq a.nparams b.nparams &&
   keyListEqFO a.ctors b.ctors
 
-/-! ## First-order `Literal`, `BinderMeta`, `LetMeta`, and `Expr` operations -/
-
-/-- First-order equality on `Literal` (nested single-scrutinee `match`, zero `DecidableEq`). -/
-def litEqFO (a b : Literal) : Bool :=
-  match a with
-  | .natVal n₁ =>
-    match b with
-    | .natVal n₂ => Nat.beq n₁ n₂
-    | .strVal _ => false
-  | .strVal s₁ =>
-    match b with
-    | .natVal _ => false
-    | .strVal s₂ => stringEqFO s₁ s₂
+/-! ## First-order `BinderMeta`, `LetMeta`, and `Expr` operations -/
 
 /-- First-order equality on `BinderMeta` (`display` is a subsingleton). -/
 @[inline] def binderMetaEqFO (a b : BinderMeta) : Bool :=
@@ -1615,7 +1603,7 @@ def keyIsCompilerTrustAxiomFO : Key md → Bool
   | .aux _ _ => false
   | .role r =>
     let i := r.toIdx
-    Nat.beq i 103 || Nat.ble 106 i
+    Nat.beq i 103 || Nat.beq i 106 || Nat.beq i 107
 
 /-- First-order `Key.isCompilerTrustOpaque` (index compare on `Role.toIdx`, zero `_sparseCasesOn`). -/
 def keyIsCompilerTrustOpaqueFO : Key md → Bool
@@ -1629,7 +1617,7 @@ def keyIsCompilerTrustOpaqueFO : Key md → Bool
 def keyIsCompilerTrustFO : Key md → Bool
   | .id _ => false
   | .aux _ _ => false
-  | .role r => Nat.ble 103 r.toIdx
+  | .role r => Nat.ble 103 r.toIdx && Nat.ble r.toIdx 107
 
 /-- First-order `Key.isTrustCompiler` (index compare on `Role.toIdx`, zero `_sparseCasesOn`). -/
 def keyIsTrustCompilerFO : Key md → Bool
@@ -1764,9 +1752,9 @@ def anchorMismatch?FO (cv : ConstantVal md) : Option (Key md) :=
 
 /-! ## First-order `Role.evidenceAllowed` (zero `Role.spec` / `specNatOp`) -/
 
-/-- First-order lookup of `(Role.spec r).evidenceAllowed` across all 108 roles,
-dispatched on `Role.toIdx` (`0..107`) so neither `Role.spec` nor `specNatOp` nor
-any 108-way `Role.casesOn` enters compiled circuits. -/
+/-- First-order lookup of `(Role.spec r).evidenceAllowed` across all 111 roles,
+dispatched on `Role.toIdx` (`0..110`) so neither `Role.spec` nor `specNatOp` nor
+any 111-way `Role.casesOn` enters compiled circuits. -/
 def Role.evidenceAllowedFO (r : Role) : List (Option Bool) :=
   let i := r.toIdx
   if Nat.ble i 40 || Nat.ble 103 i then []

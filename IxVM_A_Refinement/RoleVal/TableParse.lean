@@ -223,8 +223,8 @@ theorem takeAddress_toList {bs : List UInt8} (hlen : 32 ≤ bs.length) :
     (Deserialize.takeAddress bs hlen).toList = bs.take 32 := by
   simp [Deserialize.takeAddress]
 
-/-- Every index below 108 is a role's. -/
-theorem exists_role_of_lt {k : Nat} (hk : k < 108) : ∃ ro : Ix.Kernel.Role, ro.idx = k := by
+/-- Every index below 111 is a role's. -/
+theorem exists_role_of_lt {k : Nat} (hk : k < 111) : ∃ ro : Ix.Kernel.Role, ro.idx = k := by
   have hc := Ix.Kernel.Role.ofIdx?_idx_below k hk
   cases hro : Ix.Kernel.Role.ofIdx? k with
   | none => simp [hro] at hc
@@ -297,7 +297,7 @@ theorem read_role_bindings_parse :
     ∀ (n : Nat), n < 256 →
     ∀ (nxt : Nat) (es0 : List (Bytes.Address × SourceValue F)) {bs : List UInt8}
       {x_s x_by_addr r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
-      nxt ≤ 108 →
+      nxt ≤ 111 →
       Claim.RBTreeBST .field h es0 x_by_addr →
       (∀ p ∈ es0, ∃ ro : Ix.Kernel.Role, p.2 = .field (roleNum ro + 1)) →
       Ingress.Stream h bs x_s →
@@ -312,7 +312,7 @@ theorem read_role_bindings_parse :
         bs = lb.flatMap (fun p => Ix.Kernel.RoleTable.encBound (p.1, ixAddr p.2)) ++ rest ∧
         Ingress.Stream h' rest restPtr ∧
         lb.Pairwise (fun p q => p.1.idx < q.1.idx) ∧
-        nxt ≤ nxt' ∧ nxt' ≤ 108 ∧ (∀ p ∈ lb, nxt ≤ p.1.idx ∧ p.1.idx < nxt') ∧
+        nxt ≤ nxt' ∧ nxt' ≤ 111 ∧ (∀ p ∈ lb, nxt ≤ p.1.idx ∧ p.1.idx < nxt') ∧
         RoleMapEntries roleAddrMapEnum h' ents roleMap ∧ BoundEntriesOf h' lb ents ∧
         Claim.RBTreeBST .field h' es' byAddr' ∧ IndexEntriesOf es0 lb es' := by
   intro n
@@ -360,9 +360,9 @@ theorem read_role_bindings_parse :
         obtain ⟨rfl, rfl⟩ := Lib.u8_to_field_spec ev277
         obtain ⟨rfl, rfl, -⟩ := Obs.«KernelRoleSpec::role_count».obs ev331
         have hrb256 : rb.toNat < 256 := UInt8.toNat_lt rb
-        obtain ⟨h108, -, rfl⟩ := lt_fields_nat (a := rb.toNat) (b := 108) (by omega) (by decide)
+        obtain ⟨h108, -, rfl⟩ := lt_fields_nat (a := rb.toNat) (b := 111) (by omega) (by decide)
           (by rw [Nat.cast_ofNat]; exact ev310)
-        have hrb108 : rb.toNat < 108 := h108 heq338
+        have hrb108 : rb.toNat < 111 := h108 heq338
         obtain ⟨-, hgeN, rfl⟩ := lt_fields_nat (a := rb.toNat) (b := nxtL) (by omega) (by omega)
           ev363
         have hge : nxtL ≤ rb.toNat := Nat.le_of_not_lt (hgeN heq386)

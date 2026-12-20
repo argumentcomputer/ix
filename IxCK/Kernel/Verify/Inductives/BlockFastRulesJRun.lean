@@ -652,9 +652,15 @@ theorem declBlockRunJ_of_parts {ops : CheckerOps md (CheckM md)} {J : Judgements
     checkBlockPass_invAt hP
   obtain ⟨isorts, out, out', hsorts, hRec, hSt, hFire, hTbl⟩ := checkBlockTail_invAt hT
   rw [hpar, htbl] at hRec
-  exact ⟨hnd₁, hnd₂, ops, hJ, blockRawRec p₀, q.env₁, q.cvTas, p₁, q.p, q.ctorsAs, q.sortsss,
-    ctx, holes, q.rd, q.cls, q.kinds, q.nfs, pos, st, isorts, out, out', hInd, hp,
-    hp ▸ hCtors, hp ▸ hctx, hp ▸ hcls, hp ▸ hK, hst, rfl, hp ▸ hsorts, hp ▸ hRec, hp ▸ hSt,
+  exact ⟨hnd₁, hnd₂, ops, hJ, defaultEqLvl, defaultEqLvl_sound, whnfWalkFuel, seedWalkFuel,
+    blockRawRec p₀, q.env₁, q.cvTas, p₁, q.p, q.ctorsAs, q.sortsss,
+    ctx, holes, q.rd, q.cls, q.kinds, q.nfs, pos, st, isorts, out, out',
+    blockIndsRunJ_of_checkBlockInds hJ hInd, hp,
+    hp ▸ blockCtorsRunJ_of_checkBlockCtors hJ hCtors, hp ▸ hctx,
+    hp ▸ (by rwa [← checkBlockClasses_eq_at]),
+    hp ▸ (by rwa [← checkBlockPositivity_eq_at]),
+    by rwa [← nestSeeds_eq_at], rfl, hp ▸ hsorts, hp ▸ hRec,
+    storedRecsRun_of_checkStoredRecs (hp ▸ hSt),
     hp ▸ hFire, hp ▸ hTbl, hp ▸ hmf⟩
 
 /-- **The fast installer's accepted run is the record over every package its operations are

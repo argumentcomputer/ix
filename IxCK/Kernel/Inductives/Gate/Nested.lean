@@ -140,7 +140,7 @@ level equivalence, or the comparison is undecided. -/
 def keyMatch (h : Key md) (us : List Level) (ds : List (Expr md))
     (h' : Key md) (us' : List Level) (ds' : List (Expr md)) : Option Bool :=
   if h != h' then some false
-  else if decide (us = us') && leanEqList ds ds' then some true
+  else if (us == us') && leanEqList ds ds' then some true
   else
     match keyEq h us ds h' us' ds' with
     | some false => some false
@@ -556,7 +556,7 @@ def validIndApp (classes : List (Key md)) (nLvls nP : Nat) (classIdx : List Nat)
       let args := appArgs t
       if args.length != nP + classIdx.getD i 0 || !paramsAt depth 0 (args.take nP) ||
           anyOcc classes (args.drop nP) then some none
-      else if decide (us = paramLevels nLvls) then some (some i)
+      else if us == paramLevels nLvls then some (some i)
       else
         match Level.isEquivList us (paramLevels nLvls) with
         | some false => some none

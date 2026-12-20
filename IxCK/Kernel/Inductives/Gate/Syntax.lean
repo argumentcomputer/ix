@@ -128,13 +128,13 @@ def leanEq : Expr md → Expr md → Bool
   | .bvar i, .bvar j => i == j
   | .fvar i t, .fvar j u => i == j && leanEq t u
   | .sort u, .sort v => decide (u = v)
-  | .const n us, .const m vs => n == m && decide (us = vs)
+  | .const n us, .const m vs => n == m && (us == vs)
   | .app f a, .app g b => leanEq f g && leanEq a b
   | .lam t b _, .lam t' b' _ => leanEq t t' && leanEq b b'
   | .forallE t b _, .forallE t' b' _ => leanEq t t' && leanEq b b'
   | .letE t v b l, .letE t' v' b' l' =>
     leanEq t t' && leanEq v v' && leanEq b b' && l.nonDep == l'.nonDep
-  | .lit a, .lit b => decide (a = b)
+  | .lit a, .lit b => litEqFO a b
   | .proj s i e, .proj s' i' e' => s == s' && i == i' && leanEq e e'
   | _, _ => false
 
@@ -169,7 +169,7 @@ def eqUpToLevels : Expr md → Expr md → Option Bool
   | .letE t v b l, .letE t' v' b' l' =>
     optAnd (some (l.nonDep == l'.nonDep))
       (optAnd (eqUpToLevels t t') (optAnd (eqUpToLevels v v') (eqUpToLevels b b')))
-  | .lit a, .lit b => some (decide (a = b))
+  | .lit a, .lit b => some (litEqFO a b)
   | .proj s i e, .proj s' i' e' => optAnd (some (s == s' && i == i')) (eqUpToLevels e e')
   | _, _ => some false
 

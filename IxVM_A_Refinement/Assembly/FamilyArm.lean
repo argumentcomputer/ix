@@ -1,18 +1,17 @@
 import IxVM_A_Refinement.Assembly.NativeBlockReads
-import IxVM_A_Refinement.Decl.ModeledRules
-import IxVM_A_Refinement.Ingress.ByteStream
+import IxVM_A_Refinement.Ordinary.Authentication
+import IxVM_A_Refinement.Ordinary.Pointer
 import IxVM_A.Obs.KernelModeled
 
 /-! # The family check a modeled block's own arm runs
 
 The walked check of a member of a safe mutual or nested block takes `check_const`'s modeled
-`Induct` arm, which ends with `KernelModeled::check_modeled_block(rc, block)`: the block's payload
-is read, its first address names the family record `rb`, and `check_family(rc, block, rb)` runs.
+`Induct` arm, which ends with `KernelModeled::check_modeled_block(rc, block)`: `family_locator`
+produces the family record address `rb`, and `check_family(rc, block, rb)` runs.
 This module reads that call off the walk:
 
-* `read_payload_stream`: the payload `read_payload` returns is a byte stream;
-* `check_modeled_block_family`: `check_modeled_block` runs `check_family` on the address the
-  payload begins with, a call of the run;
+* `check_modeled_block_family`: `check_modeled_block` runs `check_family` on the address
+  `family_locator` returns, a call of the run;
 * `familyCall_of_member`: the walk's check of member `k` of a
   modeled block at the group limit `n` ran `check_family [rc, B, rb]` under a role context at
   `n`, with its calls in the run (`FamilyCallAt`).
@@ -53,24 +52,10 @@ def FamilyCallAt (calls : List (Call F)) (bAddr : _root_.Address) (t : Ix.Kernel
     (⟨"KernelModeled::check_family", [rc, xb, xrb], h⟩ : Call F) ∈ calls ∧
     (∀ cl ∈ cs, cl ∈ calls)
 
-/-! ## The payload and `check_modeled_block` -/
+/-! ## `check_modeled_block` -/
 
-/-- **`read_payload` returns a byte stream**, at an extension of the heap. -/
-theorem read_payload_stream {x_block r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn Obs.W "KernelModeled::read_payload" [x_block] h r h' cs) :
-    Heap.Extends h h' ∧ ∃ bytes : List UInt8, Ingress.Stream h' bytes r := by
-  match Obs.«KernelModeled::read_payload».obs ev with
-  | .Nil (heq136 := heq136) .. =>
-    exact absurd (Value.field.inj heq136) zero_ne_one
-  | .other (m14 := m14) (ev26 := ev26) (ev68 := ev68) (he146 := he146) (he147 := he147) .. =>
-    subst he146 he147
-    have h14 : m14 = h := Ingress.io_get_info_spec ev26
-    subst h14
-    obtain ⟨ext, bytes, -, -, hst⟩ := Ingress.read_finite_byte_stream_spec ev68
-    exact ⟨ext, bytes, hst⟩
-
-/-- **`check_modeled_block` runs the family check on the family record its payload names**: the
-payload's first address `rb`, represented at the heap of the call, which is in the run. -/
+/-- **`check_modeled_block` runs the family check on the family record `family_locator` names**:
+represented at the heap of the call, which is in the run. -/
 theorem check_modeled_block_family {rc iblk r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)}
     (ev : ObsFn Obs.W "KernelModeled::check_modeled_block" [rc, iblk] h r h' calls) :
@@ -79,16 +64,18 @@ theorem check_modeled_block_family {rc iblk r : SourceValue F} {h h' : Heap F}
       ObsFn Obs.W "KernelModeled::check_family" [rc, iblk, x_rb] m r h' cs ∧
       (⟨"KernelModeled::check_family", [rc, iblk, x_rb], m⟩ : Call F) ∈ calls ∧
       ∀ cl ∈ cs, cl ∈ calls := by
-  cases Obs.«KernelModeled::check_modeled_block».obs ev with
-  | run m2 cs12 v15 m17 cs25 x_rb w39 cs53 ev27 ev14 ev55 hc80 =>
-    obtain ⟨e17, bytes, hst⟩ := read_payload_stream ev27
-    obtain ⟨a, -, x_t, x_s2, -, hr, hrep, -, e2, -⟩ := Decl.get_address_spec hst ev14
-    injection hr with hr
-    injection hr with hxt _
-    rw [← hxt] at hrep
-    refine ⟨x_rb, a, m2, cs53, e17.trans e2, hrep, ev55, ?_, ?_⟩
-    · rw [hc80]; simp
-    · intro cl hcl; rw [hc80]; simp [hcl]
+  match Obs.«KernelModeled::check_modeled_block».obs ev with
+  | .run (ev_wnggyske := hint) (ev55 := check) (hc80 := parts) .. =>
+    obtain ⟨raw, ld⟩ := IxVM_A.Ordinary.locator_load hint
+    obtain ⟨_, _, _, _, ext, record, _⟩ := IxVM_A.Ordinary.locator_read check
+    obtain ⟨bytes, _, _, _, _, _, _, _, _, pins, _⟩ :=
+      Ingress.load_verified_constant_spec
+        (Aiur.Generic.Refinement.Stream.loadValue_extend ext ld) record
+    have hrep := Ingress.repAddressRef_of_load_digestV
+      (IxVM_A.Ordinary.locator_digest hint ld pins)
+    refine ⟨_, _, _, _, hint.heap_extends, hrep, check, ?_, ?_⟩
+    · rw [parts]; simp
+    · intro cl hcl; rw [parts]; simp [hcl]
 
 /-! ## The arm -/
 

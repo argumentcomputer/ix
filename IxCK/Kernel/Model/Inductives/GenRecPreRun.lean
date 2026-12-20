@@ -774,7 +774,7 @@ theorem genRun_outW {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} (mpC :
     subst hsI
     show D.w (Level.substFn ψ cvI.levelParams us) = _
     rw [instPis_sort_of_read (φ := ψ) cvI.levelParams us hta hty hs]
-    exact Ix.Kernel.Level.isEquiv_sound hsort ψ
+    exact hsort ψ
 
 set_option maxHeartbeats 2000000 in
 /-- **`GenPreSem.lic`, from the run**: under a nonzero elimination level a

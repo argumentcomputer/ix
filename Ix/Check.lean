@@ -103,36 +103,33 @@ def checkClaimOf (ixonEnv : Ixon.Env) (addr : Address)
 /-- Build a `ClaimWitness` for the `verify_claim` entrypoint against
     `checkClaimOf ixonEnv addr`. -/
 def mkWitness (addr : Address) (ixonEnv : Ixon.Env)
-    (assumeBinding : Bool := false) (inert : Option (Std.HashSet Address) := none) :
+    (assumeBinding : Bool := false) (inert : Option (Std.HashSet Address) := none)
+    (form : ModelForm := .locators) :
     IO IxVM.ClaimHarness.ClaimWitness := do
   let claim ← checkClaimOf ixonEnv addr assumeBinding inert
   IO.ofExcept <|
-    IxVM.ClaimHarness.buildClaimWitness ixonEnv claim {}
+    IxVM.ClaimHarness.buildClaimWitness ixonEnv claim {} form
 
-/-- Load an `.ixe` for IxVM claims: its environment, given the default role
-    binding when the file carries none (`withDefaultRoleBinding`) and its
-    IxVM model advice (`IxVM.Model.attach`), and a Rust handle over that same
-    environment and advice. -/
-def loadBoundIxe (path : String) : IO (Ixon.Env × Aiur.EnvHandle) := do
+/-- Bind an `.ixe` for the selected IxVM backend. The Rust handle shares
+    the same bound bytes and derives its witness from ordinary records. -/
+def loadBoundIxe (path : String) (form : ModelForm) : IO (Ixon.Env × Aiur.EnvHandle) := do
   let bytes ← IO.FS.readBinFile path
-  let env ← match Ixon.deEnvAnon bytes with
+  let anon ← match Ixon.deEnvAnon bytes with
     | .error e => throw <| IO.userError s!"Failed to deserialize {path}: {e}"
     | .ok env => pure env
-  if env.roleBinding.isSome then
-    let env ← IO.ofExcept (IxVM.Model.attach env)
-    match Aiur.EnvHandle.fromBytes bytes (IxVM.ClaimHarness.modelAdviceBytes env) with
-    | .error e => throw <| IO.userError s!"EnvHandle.fromBytes {path}: {e}"
-    | .ok h => return (env, h)
-  -- `deEnvAnon` intentionally omits `env.names` for fast bound loads; reload the
-  -- full env before `serEnv` when attaching the default role binding to an unbound `.ixe`.
-  let env ← match Ixon.deEnv bytes with
-    | .error e => throw <| IO.userError s!"Failed to deserialize {path}: {e}"
-    | .ok env => pure env
-  let env ← IO.ofExcept (withDefaultRoleBinding env)
-  let envBytes ← match Ixon.serEnv env with
-    | .error e => throw <| IO.userError s!"serEnv {path}: {e}"
-    | .ok b => pure b
-  match Aiur.EnvHandle.fromBytes envBytes (IxVM.ClaimHarness.modelAdviceBytes env) with
+  let (env, envBytes) ← if anon.roleBinding.isSome then do
+      pure (← IO.ofExcept (withDefaultRoleBinding anon form), bytes)
+    else do
+      -- The anonymous view omits names, which must survive reserialization.
+      let full ← match Ixon.deEnv bytes with
+        | .error e => throw <| IO.userError s!"Failed to deserialize {path}: {e}"
+        | .ok env => pure env
+      let env ← IO.ofExcept (withDefaultRoleBinding full form)
+      let envBytes ← match Ixon.serEnv env with
+        | .error e => throw <| IO.userError s!"serEnv {path}: {e}"
+        | .ok b => pure b
+      pure (env, envBytes)
+  match Aiur.EnvHandle.fromBytes envBytes ByteArray.empty with
   | .error e => throw <| IO.userError s!"EnvHandle.fromBytes {path}: {e}"
   | .ok h => return (env, h)
 
@@ -147,14 +144,14 @@ inductive Target where
     during reduction and the roles' constants, compiled by the certified Lean
     compiler (`Ix.CompileM.compileCertified`) and bound to the default role
     table. -/
-def loadNamedIxonEnv (name : Lean.Name) (leanEnv : Lean.Environment) :
-    IO Ixon.Env :=
-  IxVM.ClaimHarness.loadIxonEnv name leanEnv
+def loadNamedIxonEnv (name : Lean.Name) (leanEnv : Lean.Environment)
+    (form : ModelForm := .recordsOnly) : IO Ixon.Env :=
+  IxVM.ClaimHarness.loadIxonEnv name leanEnv form
 
 /-- Shared driver for `ix check` / `ix prove`. -/
 def forEachClaim
     (ixePath : Option String) (claimHex : Option String) (names : List String)
-    (keepGoing : Bool) (logTag : String) (forceLeanWitness : Bool)
+    (keepGoing : Bool) (logTag : String) (forceLeanWitness : Bool) (form : ModelForm)
     (runOne : Ix.Claim → Option Aiur.EnvHandle → Target → String → IO UInt32)
     (assumeBinding : Bool := false)
     : IO UInt32 := do
@@ -164,14 +161,13 @@ def forEachClaim
   let mut skipped : Nat := 0
   match ixePath with
   | some path =>
-    let (ixonEnv, envHandle) ← loadBoundIxe path
+    let (ixonEnv, envHandle) ← loadBoundIxe path form
     IO.println s!"Loaded {path}: {ixonEnv.namedCount} named, \
       {ixonEnv.constCount} consts, {ixonEnv.blobCount} blobs"
     let inert : Thunk (Std.HashSet Address) := Thunk.mk fun _ => inertUsers ixonEnv
-    let bound : Thunk (Except String Ixon.Env) := Thunk.mk fun _ => withDefaultRoleBinding ixonEnv
     let ctx : Thunk (Except String Ix.ClaimContext) := Thunk.mk fun _ =>
       Ix.ClaimContext.ofEnv ixonEnv assumeBinding
-    let getWitness := fun claim trees => bound.get >>= fun env => buildClaimWitness env claim trees
+    let getWitness := fun claim trees => buildClaimWitness ixonEnv claim trees form
     if let some hex := claimHex then
       let (claim, trees) ← loadClaimAndTrees hex
       let label := s!"claim {hex}"
@@ -254,22 +250,20 @@ def forEachClaim
     let outsideLogic (name : Lean.Name) : Bool :=
       (env.find? name).any fun ci => ci.isUnsafe || ci.isPartial
     let runOneByName (name : Lean.Name) (label : String) : IO UInt32 := do
-      let ixonEnv ← loadNamedIxonEnv name env
+      let ixonEnv ← loadNamedIxonEnv name env form
       let addr ← IxVM.ClaimHarness.lookupAddr ixonEnv name
       if let some e := seedErrorWith? ixonEnv (reachesInert ixonEnv) label addr then
         IO.eprintln s!"error: {e}"
         return 1
       let claim := Ix.Claim.check (← IO.ofExcept (Ix.ClaimContext.ofEnv ixonEnv assumeBinding)) addr none
       if forceLeanWitness then
-        let w ← IO.ofExcept (buildClaimWitness ixonEnv claim {})
+        let w ← IO.ofExcept (buildClaimWitness ixonEnv claim {} form)
         runOne claim none (.leanW w) label
       else
         let envBytes ← match Ixon.serEnv ixonEnv with
           | .error e => throw (IO.userError s!"serEnv failed for {label}: {e}")
           | .ok b => pure b
-        let ixonEnv ← IO.ofExcept (IxVM.Model.attach ixonEnv)
-        let envHandle ← match Aiur.EnvHandle.fromBytes envBytes
-            (IxVM.ClaimHarness.modelAdviceBytes ixonEnv) with
+        let envHandle ← match Aiur.EnvHandle.fromBytes envBytes ByteArray.empty with
           | .error e => throw (IO.userError s!"EnvHandle.fromBytes failed for {label}: {e}")
           | .ok h => pure h
         runOne claim (some envHandle) (.addr addr) label

@@ -13434,7 +13434,7 @@
    "fff95ba1472763539ce0e4f22e2424dc0fdacfd84a73a12d9fd6c5b43b7c7103"}],
  "constants": 1672,
  "budgets":
- [{"limit": 16777216, "budget": "environment bytes", "actual": 1078130},
+ [{"limit": 16777216, "budget": "environment bytes", "actual": 1078163},
   {"limit": 16384, "budget": "constants", "actual": 1672},
   {"limit": 16384, "budget": "blobs", "actual": 1277},
   {"limit": 1048576, "budget": "largest constant bytes", "actual": 13135},

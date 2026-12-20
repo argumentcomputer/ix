@@ -1,5 +1,6 @@
 import IxVM_A_Refinement.Whnf.Delta
 import IxVM_A_Refinement.Core.Certs
+import IxVM_A_Refinement.Core.Open
 import IxVM_A_Refinement.Lib.Bytes
 
 /-! # Step lemma of `KernelWhnf::red_proj`: the structural projection
@@ -149,7 +150,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     {h h' : Heap F} {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "KernelWhnf::red_proj" args h r h' calls) (ih : IH c calls) :
     Specs.Whnf.red_proj c args h r h' calls := by
-  intro rc sa fidx scrut types hargs good hrc d Γ htypes s fi S hs hfidx hres hS x hr
+  intro rc sa fidx scrut types hargs good hrc d Γ htypes s fi S hs hfidx hres hperm hS x hr
   subst hargs hfidx
   have p := Obs.«KernelWhnf::red_proj».obs ev
   cases p
@@ -285,10 +286,12 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
       (WhnfAux.name_of_find hfindS).symm.trans hnameS
     have hfindC' := hfindC
     rw [hkC] at hfindC'
+    have hsEq : ixAddr s = iprjAddr (ixAddr bS) (ZMod.val iS) :=
+      keyOf_inj hc.env.tableWf ((c.key_eq hres).symm.trans (hkS.trans (c.key_eq (by rw [← hkS]; exact hres))))
     obtain ⟨tbl, htbl, hsn, hctor, hnPt, hnFt, hlpt, -, hent, -, -, bsC, bodyC, hstripC, hbm⟩ :=
       hc.loads.projTablesAt x_sblock sa p153 _ x_sty _ w176 x_sblock m490 m552 m70 m145 cs563
-        cs159 bS s iS ev565 (good.sub fun x hx => by simp [hx]).raw
-        (Bytes.repAddressRef_heapMono₂ addrTy ext490' hbS) ev161
+        cs159 bS s iS ev565 (good.allowedTop (by simp)) (good.sub fun x hx => by simp [hx]).raw
+        (Bytes.repAddressRef_heapMono₂ addrTy ext490' hbS) (hsEq ▸ hperm) ev161
         (good.sub fun x hx => by simp [hx]).raw (Bytes.repAddressRef_heapMono₂ addrTy ext70 hs) ld155
         hbS (ZMod.val jC) cvC nP nF hfindC' (Nat.lt_of_le_of_lt (Nat.zero_le _) hltF)
     obtain ⟨hfp, -, -, -, ⟨cvT, capsT, hT, hlT, bsT, hsT⟩, -⟩ := hent (ZMod.val fi) hltF
@@ -504,10 +507,12 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
       (WhnfAux.name_of_find hfindS).symm.trans hnameS
     have hfindC' := hfindC
     rw [hkC] at hfindC'
+    have hsEq : ixAddr s = iprjAddr (ixAddr bS) (ZMod.val iS) :=
+      keyOf_inj hc.env.tableWf ((c.key_eq hres).symm.trans (hkS.trans (c.key_eq (by rw [← hkS]; exact hres))))
     obtain ⟨tbl, htbl, hsn, hctor, hnPt, hnFt, hlpt, -, hent, -, -, bsC, bodyC, hstripC, hbm⟩ :=
       hc.loads.projTablesAt x_sblock sa p153 _ x_sty _ w176 x_sblock m490 m552 m70 m145 cs563
-        cs159 bS s iS ev565 (good.sub fun x hx => by simp [hx]).raw
-        (Bytes.repAddressRef_heapMono₂ addrTy ext490' hbS) ev161
+        cs159 bS s iS ev565 (good.allowedTop (by simp)) (good.sub fun x hx => by simp [hx]).raw
+        (Bytes.repAddressRef_heapMono₂ addrTy ext490' hbS) (hsEq ▸ hperm) ev161
         (good.sub fun x hx => by simp [hx]).raw (Bytes.repAddressRef_heapMono₂ addrTy ext70 hs) ld155
         hbS (ZMod.val jC) cvC nP nF hfindC' (Nat.lt_of_le_of_lt (Nat.zero_le _) hltF)
     obtain ⟨hfp, -, -, -, ⟨cvT, capsT, hT, hlT, bsT, hsT⟩, -⟩ := hent (ZMod.val fi) hltF

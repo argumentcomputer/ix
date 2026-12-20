@@ -30,9 +30,9 @@ open Ix.Kernel.Semantics (NativeFam)
 def shapeRoles : List Ix.Kernel.Role :=
   [.bool, .char, .string, .list, .charOfNat, .stringOfList, .iff, .nonempty]
 
-/-- **A group that holds a shape role or an equation-block role (`46..76`).** -/
+/-- **A group that holds a shape role or an equation-block role (`46..79`).** -/
 def ShapeGroup (g : Nat) : Prop :=
-  (∃ X ∈ shapeRoles, Ix.SpecDigest.groupOf X = g) ∨ (46 ≤ g ∧ g < 77)
+  (∃ X ∈ shapeRoles, Ix.SpecDigest.groupOf X = g) ∨ (46 ≤ g ∧ g < 80)
 
 /-- **The shapes below `g` are the shapes up to `g`** when `g` holds no shape role or equation
 group. -/
@@ -54,7 +54,7 @@ theorem shapes_widen {g : Nat} {env : Ix.Kernel.Env .anon} (hs : Shapes (· < g)
     iff := fun h => hs.iff (below .iff (by decide) h)
     nonempty := fun h => hs.nonempty (below .nonempty (by decide) h)
     eqns := fun r h46 h => by
-      have hlt77 := RoleVal.groupOf_lt_77 r
+      have hlt77 := RoleVal.groupOf_lt_80 r
       rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ (show Ix.SpecDigest.groupOf r < g + 1 from h))
         with hlt | heq
       · exact hs.eqns r h46 hlt
@@ -73,9 +73,9 @@ theorem roleFreeShapes_of_shapeGroups {L : Ix.Kernel.Env .anon → NativeFam .an
     exact shapes_widen hb.facts.shapes hsg
 
 set_option maxRecDepth 100000 in
-/-- The shape groups are the groups 6, 16, 17, 41 to 45, and 46 to 76. -/
+/-- The shape groups are the groups 6, 16, 17, 41 to 45, and 46 to 79. -/
 theorem shapeGroup_iff (g : Nat) :
-    ShapeGroup g ↔ g = 6 ∨ g = 16 ∨ g = 17 ∨ (41 ≤ g ∧ g ≤ 45) ∨ (46 ≤ g ∧ g < 77) := by
+    ShapeGroup g ↔ g = 6 ∨ g = 16 ∨ g = 17 ∨ (41 ≤ g ∧ g ≤ 45) ∨ (46 ≤ g ∧ g < 80) := by
   have e : shapeRoles.map Ix.SpecDigest.groupOf = [6, 41, 42, 43, 44, 45, 16, 17] := by
     decide +kernel
   constructor

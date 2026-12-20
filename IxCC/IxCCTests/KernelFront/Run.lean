@@ -125,12 +125,12 @@ def flipOne : List (TermKey × List Relevance.Tag) → List (TermKey × List Rel
     | some i => (k, ts.set i (.arg .type)) :: rest
     | none => (k, ts) :: flipOne rest
 
-/-- Ixon v5 & `specVersion = 4` regression checks built directly on `IxCK`'s committed
+/-- Ixon v5 & `specVersion = 5` regression checks built directly on `IxCK`'s committed
 v5 prelude records: exercises post-K3 `Reading.corrRec` mode-tamper refusals (λ/Π/let,
 multi-variant binderful shares, mutual definition blocks), N2 fail-closed stored
 zero-ness datum cross-checks (λ bodies, Π types, shared leading Πs, irrelevant lets,
 large eliminator `Nat.rec` rules, advisory `.undecided`), R8 `checkEqn` over plain v5
-`f.eq_def` theorems, N4 `specVersion = 4` role/policy checks, and the N5 `ModeCheckHook`. -/
+`f.eq_def` theorems, N4 `specVersion = 5` role/policy checks, and the N5 `ModeCheckHook`. -/
 def v5Suite (a : Assert) : IO Unit := do
   let kaddrToV3 (ka : _root_.Address) : Ixon.Address :=
     (Ixon.Address.ofBytes? ka.hash).getD default
@@ -254,13 +254,22 @@ def v5Suite (a : Assert) : IO Unit := do
   let (env, badDatumTypeA) := storeV5 env
     ⟨.defn ⟨.defn, .safe, {}, 0, .all natE natE, .lam natE (.var 0)⟩, #[], #[natA], #[],
       #[⟨false, 0, 0, #[.zero {}]⟩, ⟨false, 1, 0, #[.never {}]⟩]⟩
-  -- Kernel acceptance on specVersion = 4 v5 prelude + records
   let acc ← match KernelFront.accept env with
     | .ok acc => pure acc
     | .error r => throw (IO.userError s!"v5Suite: KernelFront.accept failed: {r.report}")
   expect a (acc.records.length == env.consts.size) "v5Suite: accept record count mismatch"
   -- N4 checks
-  expect a (tbl.version == 4) "v5Suite: expected specVersion = 4"
+  expect a (tbl.version == 5) "v5Suite: expected specVersion = 5"
+  for r in [Ix.Kernel.Role.outParam, .optParam, .autoParam] do
+    expect a ((fullTable.addressOf? r).isSome && (tbl.addressOf? r).isNone &&
+      !(fullTable.evidence.any (·.1 == r)))
+      s!"v5Suite: {repr r} must be bound in the default table without evidence or a prelude slot"
+    expect a (KernelFront.policyOf (Ix.Kernel.unknownConstError (.role r)) != some .compilerTrust)
+      s!"v5Suite: {repr r} treated as a compiler-trust role"
+  let oldBytes := { tbl with version := 4 }.toBytes
+  let old := { env with binding := some { address := Ixon.Address.blake3Pure oldBytes, bytes := oldBytes } }
+  expect a (isRefusal (KernelFront.accept old) .binding)
+    "v5Suite: authenticated obsolete binding passed the binding stage"
   expect a ((KernelFront.Order.checkUserAxiomRoles tbl).toOption.isNone)
     "v5Suite: minimal prelude table should fail checkUserAxiomRoles"
   expect a ((KernelFront.Order.checkUserAxiomRoles fullTable).toOption.isSome)
@@ -379,7 +388,7 @@ def v5Suite (a : Assert) : IO Unit := do
   expect a (match denyHook acc with
     | .error r => r.stage == .modeCheck && r.stage.word == "mode-check"
     | .ok _ => false) "v5Suite: custom ModeCheckHook did not refuse at modeCheck stage"
-  IO.println "v5Suite: R7/R8/N2/N4/N5 checks on specVersion=4 v5 prelude passed"
+  IO.println "v5Suite: R7/R8/N2/N4/N5 checks on specVersion=5 v5 prelude passed"
 
 def run : IO Bool := do
   let a : Assert ← IO.mkRef 0
@@ -542,7 +551,7 @@ def run : IO Bool := do
       unless kernelDeclined.any (label.endsWith ·) || reachRefused.any (label.endsWith ·) do
         pairs := pairs.push (path, ← LamRuns.fixtureSpecs path)
     for line in ← LamRuns.run a pairs do IO.println line
-    -- Ixon v5 & specVersion = 4 checks (R7, R8, N2, N4, N5) on IxCK's committed v5 prelude
+    -- Ixon v5 & specVersion = 5 checks (R7, R8, N2, N4, N5) on IxCK's committed v5 prelude
     v5Suite a
     -- `ixcc` at the command line (`Cli.suite`): limits, re-execution, signals, a deep record
     let dir ← IO.FS.createTempDir

@@ -76,6 +76,13 @@ pub trait StreamAdvice<B: FieldBackend> {
     channels: &mut HintChannels<B::Element>,
   ) -> Result<(), String>;
 
+  /// Read one fixed-size hint payload from an already validated stream span.
+  fn fixed_words<const N: usize>(
+    &self,
+    channel: u64,
+    offset: usize,
+  ) -> Result<[u64; N], String>;
+
   /// Metadata and tag hints for the streams `accepts` selects by channel and
   /// key, in submission order. With `value`, each selected stream must hold
   /// one field, which becomes the hint output; otherwise the output is its
@@ -224,6 +231,27 @@ impl<B: FieldBackend> StreamAdvice<B> for Arenas<'_, B> {
 
   /// Reads use the shared vectors above, including when hints are replayed
   /// during tracing.
+  fn fixed_words<const N: usize>(
+    &self,
+    channel: u64,
+    offset: usize,
+  ) -> Result<[u64; N], String> {
+    let ch =
+      usize::try_from(channel).map_err(|_error| "IO channel overflow")?;
+    let end = offset.checked_add(N).ok_or("IO offset overflow")?;
+    let slice = self
+      .values
+      .get(ch)
+      .and_then(|xs| xs.get(offset..end))
+      .ok_or("fixed-size hint exceeds IO arena")?;
+    let mut words = [0; N];
+    for (out, &value) in words.iter_mut().zip(slice) {
+      *out =
+        self.field.try_to_u64(value).map_err(|_error| "IO word overflow")?;
+    }
+    Ok(words)
+  }
+
   fn metadata(
     &self,
     name: &str,

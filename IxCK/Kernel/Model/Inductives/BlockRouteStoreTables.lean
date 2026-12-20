@@ -186,6 +186,39 @@ theorem checkBlockCtors_sorts_len {env₀ env : Env md} {q : BlockShape md} :
       simp only [List.getElem?_cons_succ] at hA hS
       exact hall i A S hA hS
 
+theorem blockCtorsRunJ_sorts_len {J : Judgements md} {env₀ env : Env md} {q : BlockShape md}
+    {l : List (MemberShape md × ConstantVal md)} {ctorsAs : List (List (ConstantVal md × Nat))}
+    {sortsss : List (List (List Level))}
+    (h : BlockCtorsRunJ J env₀ env q l ctorsAs sortsss) :
+    ctorsAs.length = sortsss.length ∧
+    ∀ (i : Nat) (ctorsA : List (ConstantVal md × Nat)) (sortss : List (List Level)),
+      ctorsAs[i]? = some ctorsA → sortsss[i]? = some sortss →
+      ctorsA.length = sortss.length ∧
+      ∀ (k : Nat) (cA : ConstantVal md × Nat) (sorts : List Level), ctorsA[k]? = some cA →
+        sortss[k]? = some sorts → sorts.length = cA.2 := by
+  obtain ⟨hlenC, hlenS, hall⟩ := h
+  refine ⟨hlenC.trans hlenS.symm, fun i A S hA hS => ?_⟩
+  have hil : i < l.length := by rw [← hlenC]; exact (List.getElem?_eq_some_iff.mp hA).1
+  obtain ⟨A', S', hA', hS', hcs⟩ := hall i l[i] (List.getElem?_eq_getElem hil)
+  obtain rfl : A = A' := Option.some.inj (hA.symm.trans hA')
+  obtain rfl : S = S' := Option.some.inj (hS.symm.trans hS')
+  obtain ⟨hlc, hls, hallc⟩ := hcs
+  refine ⟨hlc.trans hls.symm, fun k cA sorts hk hs => ?_⟩
+  have hkl : k < l[i].1.ctors.length := by rw [← hlc]; exact (List.getElem?_eq_some_iff.mp hk).1
+  obtain ⟨hnF, sorts', hs', hrun⟩ := hallc k l[i].1.ctors[k] cA (List.getElem?_eq_getElem hkl) hk
+  obtain rfl : sorts = sorts' := Option.some.inj (hs.symm.trans hs')
+  obtain ⟨-, -, fvsP, crest, tfvs, trest, xFvs, idxArgs, -, -, -, -, -, -, -, hsorts⟩ := hrun
+  rw [hnF]
+  exact hsorts.1
+
+/-- The formers' stage (`BlockIndsRunJ`) records one result sort per former. -/
+theorem blockIndsRunJ_memberSorts_len {J : Judgements md} {env env₁ : Env md} {p : BlockParts md}
+    {isRec : Bool} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
+    (h : BlockIndsRunJ J env p isRec env₁ cvTas p₁) :
+    p₁.memberSorts.length = cvTas.length := by
+  obtain ⟨ms0, rest, cvTa0, s0, cvs, -, -, -, -, rfl, rfl, -⟩ := h
+  simp
+
 /-- The formers' stage records one result sort per former. -/
 theorem checkBlockInds_memberSorts_len {env env₁ : Env md} {p : BlockParts md} {isRec : Bool}
     {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
@@ -305,19 +338,19 @@ theorem blockRoute_etaTowers_new {J : Judgements md} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {nP : Nat} (hB : BlockRouteJ J env block nP env₂) :
     ∀ T cvT caps, env₂.find? T = some (.indInfo cvT caps) → env.find? T = none →
       caps.eta = true → Ix.Kernel.towerSlotsAll env₂ T caps.etaFields = true := by
-  obtain ⟨p₀, -, -, -, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
-    kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, -, -, -, -, -, -, -, -, hTbl,
-    -⟩ := hB
+  obtain ⟨p₀, -, -, -, ops, -, -, -, -, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes,
+    rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, -, -, -, -, -, -, -, -,
+    hTbl, -⟩ := hB
   subst hp
   simp only [Ix.Kernel.BlockParts.complete] at hTbl hCtors
-  have hmsl := checkBlockInds_memberSorts_len hInd
-  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, -⟩ := checkBlockInds_freshAt hInd
+  have hmsl := blockIndsRunJ_memberSorts_len hInd
+  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, -⟩ := blockIndsRunJ_freshAt hInd
   have hlenCv : cvTas.length = p₁.members.length := by
     have := congrArg List.length hnT
     simp only [List.length_map] at this
     rw [this, hp₁]; rfl
-  obtain ⟨hnames₀, -⟩ := checkBlockCtors_freshAt hCtors
-  obtain ⟨hlenS, hsorts⟩ := checkBlockCtors_sorts_len hCtors
+  obtain ⟨hnames₀, -⟩ := blockCtorsRunJ_freshAt hCtors
+  obtain ⟨hlenS, hsorts⟩ := blockCtorsRunJ_sorts_len hCtors
   have hnames : ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
       = p₁.members.map (fun ms => ms.ctors.map (fun c => (c.1.name, c.2))) := by
     have hz : (p₁.members.zip cvTas).map Prod.fst = p₁.members :=
@@ -426,18 +459,18 @@ theorem blockRoute_tableBodies_new {J : Judgements md} {env env₂ : Env md}
           = some tbl.bodies ∧
         ∃ sorts : List Level, sorts.length = tbl.numFields ∧
           tbl.guards = Ix.Kernel.structProjGuards cvC.type tbl.numParams tbl.numFields sorts := by
-  obtain ⟨p₀, -, hndC, -, ops, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd,
-    Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, -, -, -, -, -, hRec, hSt, -,
-    hTbl, -⟩ := hB
+  obtain ⟨p₀, -, hndC, -, ops, -, -, -, -, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx,
+    holes, rd, Ms, kinds, nfs, pos, st, isorts, out, out', hInd, hp, hCtors, -, -, -, -, -, -,
+    hRec, hSt, -, hTbl, -⟩ := hB
   subst hp
   simp only [Ix.Kernel.BlockParts.complete] at hTbl hCtors
-  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, -⟩ := checkBlockInds_freshAt hInd
+  obtain ⟨rfl, ⟨s0, ss, hp₁⟩, hnT, -⟩ := blockIndsRunJ_freshAt hInd
   have hlenCv : cvTas.length = p₁.members.length := by
     have := congrArg List.length hnT
     simp only [List.length_map] at this
     rw [this, hp₁]; rfl
-  obtain ⟨hnames₀, -⟩ := checkBlockCtors_freshAt hCtors
-  obtain ⟨-, hsorts⟩ := checkBlockCtors_sorts_len hCtors
+  obtain ⟨hnames₀, -⟩ := blockCtorsRunJ_freshAt hCtors
+  obtain ⟨-, hsorts⟩ := blockCtorsRunJ_sorts_len hCtors
   have hnames : ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
       = p₁.members.map (fun ms => ms.ctors.map (fun c => (c.1.name, c.2))) := by
     have hz : (p₁.members.zip cvTas).map Prod.fst = p₁.members :=
@@ -461,7 +494,7 @@ theorem blockRoute_tableBodies_new {J : Judgements md} {env env₂ : Env md}
     rw [← this, hall]
     exact hndC
   have hfR := checkBlockRec_freshAt hRec
-  obtain ⟨-, -, -, -, -, -, hnamesR, -⟩ := Ix.Kernel.checkStoredRecs_inv hSt
+  obtain ⟨-, -, -, -, -, -, hnamesR, -⟩ := hSt.inv
   have hX₃ := EnvExt.consBlockRecsT_base
     (find? := (Ix.Kernel.consBlockCtors p₁.nP ctorsAs
       (Ix.Kernel.consBlockInds p₁ isRec cvTas 0 env)).find?)

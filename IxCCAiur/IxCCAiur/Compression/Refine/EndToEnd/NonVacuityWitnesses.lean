@@ -1,3 +1,11 @@
+import IxCCAiur.Compression.Refine.EndToEnd.PinnedAcceptance
+import IxCCAiur.Compression.Refine.EndToEnd.ShardEnvironment
+import IxCCAiur.Compression.Refine.EndToEnd.SelectedSoundness
+import IxCCAiur.Compression.Refine.EndToEnd.CliAcceptanceEvent
+import IxCCAiur.Compression.Refine.EndToEnd.ShardEvent
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
+import IxCCAiur.IxVM.ShippedTranslation
 import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
 import IxCCAiur.Compression.Refine.Aggr.FixedChildBridge
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
@@ -56,8 +64,8 @@ together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin
 
 1. **Section 1 — Live Rotated Stage 2 Pin Constants & Parity (`liveIxvmCPinConstants`):**
    Pins all 23 live `tools/ixvm-c.pin.json` fields (including `inline_fuse = true`, `u32_d = 16`,
-   `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 9531088`,
-   `package_bytes = 21641798`, `certified_bindings_allowlist_count = 31`) plus
+   `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 10338684`,
+   `package_bytes = 23186180`, `certified_bindings_allowlist_count = 31`) plus
    `s6ReferenceVkDigest` (`ixvm-c` VK, strictly distinct from handwritten `ixvm` VK) and
    `s6ReferencePinJsonDigest` (`ixvm-c-pin`), with kernel-checked `decide` parity against
    `Translate.s6PureVerifyCertManifest`, `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`,
@@ -106,17 +114,17 @@ open IxCC.AiurBackend.CertifiedBindings23
 /-- Live rotated `ixvm-c` verifying-key digest from `tools/formal-aiur.keys`
 (strictly distinct from the handwritten `ixvm` VK). -/
 def s6ReferenceVkDigest : String :=
-  "01c2e01701a71d4749b8f9682d47535cade7684b1428f4a49c5bb84553545370"
+  "18b36aa66b494fa11b624ac7e68000f01f988fe3a80fe943570d1285d80d0cce"
 
 /-- Live rotated raw BLAKE3 digest of `tools/ixvm-c.pin.json` from `tools/formal-aiur.keys`
 (`ixvm-c-pin`). -/
 def s6ReferencePinJsonDigest : String :=
-  "8f3c29a3289b30c32e2bd06d889221970f50eaee2172f3b13e91def376caca44"
+  "1f1e74ea49b5fef0ee49e1c9608f2507f254ee8ce4b2a2e3cbd3796192976945"
 
 /-- Handwritten `ixvm` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
 def handwrittenIxvmVkDigest : String :=
-  "177a9e6a73ae43f6e48b5ef18670d882fe7ef3e3159539b86b6bd500a1d5cb7e"
+  "87ce5a93151258308de1fea0ed90770f4d3fa245624bcd838b1ed6e50d5377a7"
 
 /-- Structured record mirroring all 23 pinned fields (plus artifact byte sizes) of
 `tools/ixvm-c.pin.json`. -/
@@ -150,17 +158,17 @@ structure LiveIxvmCPinConstants where
 
 /-- Live rotated Stage 2 constants matching `tools/ixvm-c.pin.json` verbatim. -/
 def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
-  rootAddress := "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
-  closureBlake3 := "c544b42c3621d077d783ab9780c1d149934a2b9de1569a6248435dd7bd926985"
+  rootAddress := "5166c497e4a135a8c47a1d8b04a6de12403d17d658359d285ce45e9c45115946"
+  closureBlake3 := "284c0312027e689f7ce449e9a8f9286060df76989fc644baaa2fb932773b0d8f"
   equationsBlake3 := none
-  programBlake3 := "f5eabb54069b080d0500299a00085d1c37d61283dab44b4e28e7462f00c89a19"
-  packageBlake3 := "26fee7492e4ee5b4732cbddaba77719b453b8405908eafa9a49bf915cd853060"
+  programBlake3 := "752597a11b76b73b8f217268ed95acba3a8b7c77afc06e6a3b97196a86f3409c"
+  packageBlake3 := "b3ff66ea56fb2d819fb5d19349a7013c84a06291308ab0c85e9e8c08b13eaffb"
   inlineFuse := true
   constFold := true
   byteListElim := true
   paramsStreamEntry := true
   u32D := 16
-  inlinedFnCount := 2436
+  inlinedFnCount := 2659
   maxExpandDepth := 5
   rowCap := 549755813888
   fuelEraseMin := 4611686018427387903
@@ -168,10 +176,10 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
   bindSlack := 256
   ptrSlope := 1
   ptrSlack := 54
-  romDepthPerRow := 85710
-  romDepth := 47119570808340480
-  programBytes := 9531088
-  packageBytes := 21641798
+  romDepthPerRow := 103965
+  romDepth := 57155363190865920
+  programBytes := 10338684
+  packageBytes := 23186180
   certifiedBindingsAllowlistCount := 31
   certifiedBindingsAllowlistBlake3 :=
     "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
@@ -280,8 +288,8 @@ theorem liveIxvmCPinConstants_parity_ok :
 
 /-- **Witness 1 (`IxCC.AiurBackend.ConcreteArtifactWitness`, `IxCC.AiurBackend.IxVMCert`):**
 Inhabits the live rotated Stage 2 concrete artifact pin (`inlineFuse = true`, `u32D = 16`,
-`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47119570808340480`, `romDepthPerRow = 85710`,
-`constFold = true`, `inlinedFnCount = 2436`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 31`,
+`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 57155363190865920`, `romDepthPerRow = 103965`,
+`constFold = true`, `inlinedFnCount = 2659`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 31`,
 `"vk_blake3": null` bound via `tools/formal-aiur.keys` with strict `ixvm-c ≠ ixvm` VK separation)
 alongside fail-closed negative controls and live `IxVMCert` / `ConcreteArtifactWitness`
 capstones. -/
@@ -297,10 +305,10 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
        s6ConcretePin_blake3Slope63.matchesKeysPin
          liveIxvmCPinConstants.packageBlake3 handwrittenIxvmVkDigest s6ReferencePinJsonDigest = false ∧
        2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2436 5 true 16 = true ∧
-       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47119570808340480 (some 85710) = true ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54
-         47119570808340480 16 true = true) := by
+       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2659 5 true 16 = true ∧
+       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 57155363190865920 (some 103965) = true ∧
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2659 5 63 256 1 54
+         57155363190865920 16 true = true) := by
   let _ := @IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear.{0}
@@ -440,7 +448,7 @@ theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
     Nonempty
       (2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        CertifiedBuild.checkStaticHfuelParametric
-         true (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54 47119570808340480 16 true = true ∧
+         true (2 ^ 39) (2 ^ 62 - 1) 2659 5 63 256 1 54 57155363190865920 16 true = true ∧
        ∃ (P0 : CertiFri.Stark.Profile) (pre0 : CertiFri.Stark.Preset)
          (kb0 kb1 : ByteArray) (k0 k1 : Key)
          (T0 : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks)
@@ -636,8 +644,8 @@ theorem nonempty_qrom_stack_and_batchLogDeg23 :
           k1.toSystem = some sys1 ∧
           (_root_.Address.blake3Pure (CertiFri.P3.Wire.encodeKey k0)).hash = vkDig 1 ∧
           (vkDig 1).size = 32) ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54
-         47119570808340480 16 true = true) := by
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2659 5 63 256 1 54
+         57155363190865920 16 true = true) := by
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap.{0}
@@ -692,9 +700,9 @@ These controls do not instantiate a linked artifact or a knowledge extractor. -/
 theorem nonempty_stream_and_extraction_controls :
     Nonempty
       (InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
-          (BoundHookBelow.groupedCallDepth (2 ^ 39) 2436 5) ≤ Lower.natLimit ∧
+          (BoundHookBelow.groupedCallDepth (2 ^ 39) 2659 5) ≤ Lower.natLimit ∧
        CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1)
-         2436 5 63 256 1 54 47119570808340480 InlineFuseDriverBridge.u32SpecDepth true = true ∧
+         2659 5 63 256 1 54 57155363190865920 InlineFuseDriverBridge.u32SpecDepth true = true ∧
        (∀ l : Driver.TypedLinked, BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = false →
          ¬ IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
        (∀ l, IxCC.AiurBackend.StreamBindings.checkLinked l = true →
@@ -1221,6 +1229,55 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_wave4_fixed_traversal_and_stream_controls
+
+/-- Every 32-byte target and table admit the displayed typing and binding
+frames at entry zero. The two checks on an extracted tree need evidence
+of their routes. An empty list cannot supply even the binding route. -/
+theorem nonempty_displayed_claims_and_root_controls :
+    Nonempty (
+      (∀ (subject table : IxCCAiur.IxVM.Wire.DigestWords),
+        let spec := IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords
+        let addr := IxCCAiur.IxVM.Wire.addressOfDigestWords table
+        let c := Ix.Claim.check { spec, binding := addr, axioms := none }
+          (IxCCAiur.IxVM.Wire.addressOfDigestWords subject) none
+        let b := Ix.Claim.binding spec addr
+        c.WF ∧ b.WF ∧ Ix.Cli.ClaimPolicy.bindingMatches addr c = true ∧
+        IxCC.AiurBackend.IxVMCertChain.TypingFrame (IxCCAiur.IxVM.Wire.byteListOfByteArray c.ser) c addr ∧
+        IxCC.AiurBackend.IxVMCertChain.BindingFrame (IxCCAiur.IxVM.Wire.byteListOfByteArray b.ser) addr ∧
+        Ix.Cert.IxVMBridge.ClaimsFor 0 (IxVM.Refinement.packDigest (_root_.Address.blake3Pure c.ser))
+          (Ix.Cli.FormalAiur.ixvmClaimsBytes 0 c)) ∧
+      (∀ t allowed binding ss, IxCCAiur.IxVM.ShardCoherence.checkTreeRoutes
+          t allowed binding ss [] = false) ∧
+      (∀ (s : Source _root_.MultiStark.F) (kb vkA : ByteArray)
+         (tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA : Nat)
+         (read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA)
+         (blob : List UInt8) (n : Ix.Cert.Aggr.Recursion.ByteNode)
+         (od : StarkWire.Digest32Words) (sum : Refine.Aggr.FixedTraversal.TreeSummary s) (depth : Nat),
+        sum.traces = [] →
+        ¬ Refine.Aggr.FixedTraversalRooted.TreeCovered (kb := kb) read vkA blob sum depth n od)) := by
+  let _ := @Refine.EndToEnd.CliAcceptanceEvent.cli_direct_accept_headline_event.{0}
+  let _ := @Refine.EndToEnd.CliAcceptanceEvent.cli_direct_accept_displayed.{0}
+  let _ := @IxCCAiur.IxVM.ShardCoherence.EnvironmentResult.theorems.{0}
+  let _ := @Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_two_run_displayed.{0}
+  let _ := @IxCC.AiurBackend.ShippedLinkGate.same_front
+  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted.{0}
+  let _ := @Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted.{0}
+  refine ⟨?_, fun _ _ _ _ => rfl, ?_⟩
+  · intro subject table spec addr c b
+    have width := IxCCAiur.IxVM.WireLift.addressOfDigestWords_size
+    have hw : c.WF := ⟨⟨width _, width _, by intro a h; cases h⟩, rfl, width _, by intro a h; cases h⟩
+    have hb : b.WF := ⟨width _, width _⟩
+    have paired : Ix.Cli.ClaimPolicy.bindingMatches addr c = true := by
+      simp [Ix.Cli.ClaimPolicy.bindingMatches, c, Ix.Claim.context?]
+    exact ⟨hw, hb, paired, IxCC.AiurBackend.IxVMCertChain.displayedTyping hw paired rfl,
+      IxCCAiur.IxVM.WireLift.claimDe_binding_refines_wire (Ix.Claim.de_ser _ hb),
+      Ix.Cert.IxVMBridge.claimsFor_ixvmClaimsBytes 0 c⟩
+  · intro s kb vkA tbl idxA read blob n od sum depth empty
+    exact Refine.Aggr.FixedTraversalRooted.not_treeCovered_of_traces_nil empty depth n od
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_displayed_claims_and_root_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_displayed_claims_and_root_controls
 
 end FixedControls
 

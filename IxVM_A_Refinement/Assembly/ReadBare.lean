@@ -420,9 +420,10 @@ theorem lowerInductiveBare_spec {md : Mode} {rb : BlockRead md} {r : Read md}
 
 theorem readInductiveBare_generated_zero {md : Mode} {cx : Ctx md} {owner : _root_.Address}
     {c : Ixon.Constant} {ms : Array Ixon.MutConst} {r : Read md}
-    (h : readInductiveBare cx owner c ms = .ok r) :
+    (read : readInductiveBare cx owner c ms = .ok r) :
     r.generated = 0 := by
-  unfold readInductiveBare at h
+  obtain ⟨r₀, h, rfl⟩ := readInductiveBare_ok read
+  unfold readInductiveBareDecls at h
   split at h
   · dsimp only at h
     rcases ite_ok h with h | h
@@ -971,6 +972,8 @@ theorem readRecursor_nonAux {md : Mode} {cx : Ctx md} (hrk : RolesKeyed cx)
       · rcases ite_ok h with h | h
         · exact (fail_bind h).elim
         · obtain ⟨key, hkey, h⟩ := except_bind_ok.mp h
+          rcases ite_ok h with h | h
+          case inr => exact (fail_bind h).elim
           have hk_na : NonAuxKey key := memberKey_nonAux hrk hkey
           have hrself : ∀ i m k,
               (match rc.info with
@@ -1135,9 +1138,10 @@ theorem blockReadNonAux_block {rb : BlockRead .anon} (h : BlockReadNonAux rb) :
 
 theorem readInductiveBare_declNonAux {cx : Ctx .anon} (hrk : RolesKeyed cx)
     {owner : _root_.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst} {r : Read .anon}
-    (h : readInductiveBare cx owner c ms = .ok r) :
+    (read : readInductiveBare cx owner c ms = .ok r) :
     ∀ d ∈ r.decls.toList, DeclNonAux d := by
-  unfold readInductiveBare at h
+  obtain ⟨r₀, h, rfl⟩ := readInductiveBare_ok read
+  unfold readInductiveBareDecls at h
   split at h
   · dsimp only at h
     rcases ite_ok h with h | h
@@ -1238,9 +1242,10 @@ theorem readInductiveBare_declNonAux {cx : Ctx .anon} (hrk : RolesKeyed cx)
 
 theorem readInductive_noGen_declNonAux {cx : Ctx .anon} (hrk : RolesKeyed cx) {st : State .anon}
     {owner : _root_.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst} {r : Read .anon}
-    (h : readInductive cx st owner c ms = .ok r) (hg : r.generated = 0) :
+    (read : readInductive cx st owner c ms = .ok r) (hg : r.generated = 0) :
     ∀ d ∈ r.decls.toList, DeclNonAux d := by
-  unfold readInductive at h
+  obtain ⟨r₀, h, rfl⟩ := readInductive_ok read
+  unfold readInductiveDecls at h
   split at h
   · dsimp only at h
     rcases ite_ok h with h | h

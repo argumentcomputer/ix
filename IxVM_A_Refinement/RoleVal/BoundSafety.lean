@@ -128,7 +128,7 @@ theorem ValidateRoleIn.bound_load_safe {calls : List (Call F)} {bAddr : _root_.A
     exfalso
     rcases hk with h0 | h0 | h0 | h0 <;> rw [h0] at hsk <;>
       exact absurd (Value.field.inj hsk) (by decide)
-  | .n4 (ev124 := ev124) .. =>
+  | .n4 (ev124 := ev124) .. | .n6 (ev124 := ev124) .. =>
     obtain ⟨hsk, -⟩ := role_spec_kind_spec ev124
     exfalso
     rcases hk with h0 | h0 | h0 | h0 <;> rw [h0] at hsk <;>

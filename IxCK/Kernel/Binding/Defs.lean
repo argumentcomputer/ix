@@ -12,7 +12,7 @@ set_option linter.unusedSimpArgs false
 Defines `Shapes G env`, the stored shapes accumulated across admitted role
 groups `G`: `Bool` and its constructors, the seven types of string-literal
 support (`strLitSupported`), `Iff` and `Nonempty`, and the validated
-equation-role and walked-anchor shapes (`EqnsRoleShape`) for groups `46..76`. -/
+equation-role and walked-anchor shapes (`EqnsRoleShape`) for groups `46..79`. -/
 
 namespace Ix.Kernel.Binding
 

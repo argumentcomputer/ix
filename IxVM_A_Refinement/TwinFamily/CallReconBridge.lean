@@ -13,7 +13,7 @@ Wires `Binding.FamilyRecon.familyFlat_of_call`, `Binding.FamilyRecon.familyForm_
 * `recordWrapConsObs_of_recon`: converts `Binding.FamilyRecon.RecordWrapConsObs` (plus the
   `ctorsBefore` minor-count equality from `familyFlat_of_call`) to `TwinFamily.RecordWrapConsObs`;
 * `closureStore_levels_and_params`, `closureTwinSteps_of_storeLevels`, `closureTwinSteps_closed`:
-  discharges `Binding.ClosureTwinSteps` across every group `6 ≤ g < 77` of every binding run from
+  discharges `Binding.ClosureTwinSteps` across every group `6 ≤ g < 80` of every binding run from
   `Binding.storedRecLvls_of_stored` and `Binding.StoreLevelsParams` on the pre-group store `R`;
 * `TypingUseSet`, `typingUseStore_usedClosed`, `typingUseStore_levels_and_params`,
   `FamilyTwinRowFamClosed`, `familyTwinWF_of_storeLevels`, `familyTwinWF_closed`,
@@ -647,7 +647,7 @@ private theorem storeLevelsOk_and_indParamsOk_of_units_agree {t : Ix.Kernel.Role
 `StoreLevelsParams t R` on the pre-group store `R` and the group's `ClosureCtx`. -/
 private theorem closureStore_levels_and_params
     {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun} {Rs : Nat → Ixon.Env}
-    (hrun : BindingRun calls t ρ Rs) {g : Nat} (hg : g < 77)
+    (hrun : BindingRun calls t ρ Rs) {g : Nat} (hg : g < 80)
     {R R' R₁ : Ixon.Env} {env₀ : Ix.Kernel.Env .anon}
     {famOf₀ famOf : _root_.Address → Option _root_.Address}
     {adv cont : _root_.Address → _root_.Address → Prop} {bAddr : _root_.Address}
@@ -712,7 +712,7 @@ theorem closureTwinSteps_of_storeLevels
         (Rs : Nat → Ixon.Env) (g : Nat) (R R' R₁ : Ixon.Env) (env₀ : Ix.Kernel.Env .anon)
         (famOf₀ famOf : _root_.Address → Option _root_.Address)
         (adv cont : _root_.Address → _root_.Address → Prop) (bAddr : _root_.Address),
-      BindingRun calls t ρ Rs → AllBound t → t.check = .ok () → 6 ≤ g → g < 77 →
+      BindingRun calls t ρ Rs → AllBound t → t.check = .ok () → 6 ≤ g → g < 80 →
       ClosureCtx.{u} FormerOpenTraceAt calls ρ t g R R' R₁ env₀ famOf₀ famOf adv cont bAddr →
       StoreLevelsParams t R) :
     ∀ calls, AtGroups (BindingRun calls) (ClosureTwinSteps.{u} FormerOpenTraceAt calls) := by
@@ -753,7 +753,7 @@ theorem closureTwinSteps_of_storeLevels
     have heq := hR₁_agree r cr' cr hcr' hcr
     subst heq
     exact Or.inl ((hC.closed.1 r cr' hcr').2 i hi a ha)
-  have hvl : Binding.valLimit g < 77 := Nat.lt_of_le_of_lt (Binding.valLimit_le g) hg
+  have hvl : Binding.valLimit g < 80 := Nat.lt_of_le_of_lt (Binding.valLimit_le g) hg
   refine closureTwinSteps_at hStoredLvls hrun hall ht hg6 hg hC hnA hc₁ htw hfamA huncA ?_ ?_
   · intro B r cr rs cs hRB hRr hRec hsz hlogB hfc
     obtain ⟨cb, ms, es, off, hFOB, hRF, hBD, hlvls, -⟩ :=

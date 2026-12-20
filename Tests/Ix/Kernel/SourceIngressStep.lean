@@ -18,7 +18,7 @@ environment check does for Ixon records (`Benchmarks.Kernel.CheckIxeStep`):
   that a refused group does not end the run;
 * the lowered declarations are prepared by `Frontend.preparePrelude` as the
   check prepares them, and checked one declaration at a time with
-  `Checker.step` (phase A of the fold, then phase B on what it left pending),
+  `stepSource` (phase A of the fold, then phase B on what it left pending),
   continuing past failures;
 * a group that references a refused or blocked group is blocked and not
   checked; a group is accepted when every one of its declarations is;
@@ -48,6 +48,12 @@ open Ix.LeanIngress
 open Ix.Kernel.Reader (ReadError State Read CDecl CName Prelude)
 open Benchmarks.Kernel.CheckIxeStep (Checker)
 open Ix.Kernel.Tier (TierDecl)
+
+/-- Source ingress lowers Lean declarations directly and has no Ixon records.
+Use the same declaration-only step as `Ix.LeanIngress.checkSource`. -/
+def stepSource (ev : Ix.Kernel.Evidences .source) (c : Checker .source) (d : CDecl .source) :
+    Checker .source × Option (Ix.Kernel.CheckError .source) :=
+  c.stepWith fun p => Ix.Kernel.Cached.annotDeclStep .verified ev p d
 
 /-- An environment of Lean constants, canonicalized on `workers` workers. -/
 def canon (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat := 1) : Ix.Environment :=
@@ -411,7 +417,7 @@ def run (pre : Prelude .source) (env : Ix.Environment)
               s!"fence: references the tier group {(names[t]!)[0]?.getD (.id .anonymous)}", 0⟩)
             continue
       let s0 ← IO.monoNanosNow
-      let (c', err) ← IO.lazyPure fun _ => checker.step ev d
+      let (c', err) ← IO.lazyPure fun _ => stepSource ev checker d
       let us := ((← IO.monoNanosNow) - s0) / 1000
       checker := c'
       match gi? with

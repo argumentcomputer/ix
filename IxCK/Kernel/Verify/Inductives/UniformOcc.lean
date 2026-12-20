@@ -6,9 +6,9 @@ public import IxCK.Kernel.Inductives.Positivity
 public section
 
 /-!
-# Official's uniform check, inverted
+# Uniform occurrences in stored constructors
 
-The install runs official's `check_uniform_ind_occs` BEFORE the
+The installer checks the annotated constructors before the
 positivity check (`nestUniform`, `Kernel/Inductives/Positivity.lean`):
 at every stored constructor, the parameters' domains name no member, and
 its root crest (`nestRootCrest`: every whole application `T_m.{lps} p⃗`

@@ -3,7 +3,7 @@ module
 public import IxCK.Kernel.Model.Inductives.NestPosMono
 import IxCK.Kernel.Semantics.SubstAV
 public import IxCK.Kernel.Model.Annot.BitSubstFvars
-import IxCK.Kernel.Verify.Inductives.NestContInv
+public import IxCK.Kernel.Verify.Inductives.NestContInv
 import IxCK.Kernel.Model.Inductives.ContSubst
 import IxCK.Kernel.Model.Annot.CanonCrest
 import IxCK.Kernel.Model.Inductives.BlockHoleRead
@@ -491,8 +491,7 @@ theorem n2_link {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDat
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {ctx : (NestCtx md)}
     (hfind : ∀ n, ctx.find? n = env.find? n) {hi : Nat} {us : List Level} {ds : List (Expr md)}
     {nI : Nat} {cty : (Expr md)}
-    (hrun : Ix.Kernel.nestInstType (m := Ix.Kernel.CheckM md) ctx hi ⟨D.member mm, us, ds⟩
-      = .ok (nI, cty))
+    (hrun : Ix.Kernel.NestInstTypeOk ctx hi ⟨D.member mm, us, ds⟩ nI cty)
     {cvC : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cvC caps))
     (hnd : cvC.levelParams.Nodup) (hul : us.length = cvC.levelParams.length)
@@ -503,25 +502,24 @@ theorem n2_link {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDat
     (D.ids mm (Level.substFn φ cvC.levelParams us)).length = nI ∧
     ∀ ρ ρ' : Nat → V, AgreeOff (holeP hi ctx.nP hi) ρ ρ' →
       TeleEq (keyFrame dsa hi ρ) (keyFrame dsa hi ρ') (D.ids mm (Level.substFn φ cvC.levelParams us)) := by
-  obtain ⟨cv', caps', hf', hstrip, hcty, ty, s, hty, hs, hocc, hnI, -⟩ :=
-    Ix.Kernel.nestInstType_inv hrun
+  obtain ⟨cv', caps', hf', -, hstrip, hcty, s, hs, hocc, hnI, -⟩ := hrun
   rw [hfind] at hf'
   change env.find? (D.member mm) = _ at hf'
   rw [hf] at hf'
   obtain ⟨rfl, rfl⟩ : cvC = cv' ∧ caps = caps' := by simpa using hf'
   refine ⟨hcty, ?_⟩
-  obtain ⟨ab, hmap, hcrd⟩ := instFormer_read mp hD hmm hf hnd hul hlenP hds hdsa hstrip hty
+  obtain ⟨ab, hmap, hcrd⟩ := instFormer_read mp hD hmm hf hnd hul hlenP hds hdsa hstrip hcty
   generalize hψ : Level.substFn φ cvC.levelParams us = ψ at hlenP hmap hcrd ⊢
   have hdl : dsa.length = ds.length := (DenoteMetaSpine.length_eq hdsa).symm
   have hwf := mp.base2.wf _ (Ix.Kernel.Semantics.Env.find?_mem hf)
   have hcl : cvC.type.hasFvar = false := hwf.1
   -- N2: the index telescope's reading mentions no hole
-  have hPDF := piDomsFree_of_binders ty hs hocc
-  have hWty : Expr.WScoped hi ty :=
+  have hPDF := piDomsFree_of_binders cty hs hocc
+  have hWty : Expr.WScoped hi cty :=
     Ix.Kernel.wscoped_instPisWith (fun x hx => (hds x hx).1)
-      (Expr.WScoped.of_not_hasFvar (by rw [Expr.hasFvar_instantiateLevelParams]; exact hcl)) hty
+      (Expr.WScoped.of_not_hasFvar (by rw [Expr.hasFvar_instantiateLevelParams]; exact hcl)) hcty
   obtain ⟨ab'', u, hread, hnob, hlen''⟩ :=
-    noBVarTele_of_piDomsFree (m := mp.base2) (φ := φ) _ ty rfl hPDF hWty (Nat.le_refl _) hcrd
+    noBVarTele_of_piDomsFree (m := mp.base2) (φ := φ) _ cty rfl hPDF hWty (Nat.le_refl _) hcrd
   obtain ⟨rfl, -⟩ := mkPisAV_sort_eq hread
   refine ⟨?_, fun ρ ρ' hag => ?_⟩
   · rw [hnI, ← piCount_eq_length, ← hlen'', substTele_length, ← hmap, List.length_map]
@@ -592,8 +590,7 @@ theorem n2_sort {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDat
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {ctx : (NestCtx md)}
     (hfind : ∀ n, ctx.find? n = env.find? n) {hi : Nat} {us : List Level} {ds : List (Expr md)}
     {nI : Nat} {cty : (Expr md)}
-    (hrun : Ix.Kernel.nestInstType (m := Ix.Kernel.CheckM md) ctx hi ⟨D.member mm, us, ds⟩
-      = .ok (nI, cty))
+    (hrun : Ix.Kernel.NestInstTypeOk ctx hi ⟨D.member mm, us, ds⟩ nI cty)
     {cvC : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cvC caps))
     (hnd : cvC.levelParams.Nodup) (hul : us.length = cvC.levelParams.length)
@@ -601,17 +598,16 @@ theorem n2_sort {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDat
     (hds : ∀ x ∈ ds, Expr.WScoped hi x ∧ x.looseBVarsBounded 0 = true)
     {dsa : List AnnotTerm} (hdsa : DenoteMetaSpine mp.base2.acval env φ hi ds dsa) :
     D.w (Level.substFn φ cvC.levelParams us) = ctx.sort.eval φ := by
-  obtain ⟨cv', caps', hf', hstrip, -, ty, s, hty, hs, -, -, hequiv⟩ :=
-    Ix.Kernel.nestInstType_inv hrun
+  obtain ⟨cv', caps', hf', -, hstrip, hty, s, hs, -, -, hequiv⟩ := hrun
   rw [hfind] at hf'
   change env.find? (D.member mm) = _ at hf'
   rw [hf] at hf'
   obtain ⟨rfl, rfl⟩ : cvC = cv' ∧ caps = caps' := by simpa using hf'
   obtain ⟨ab, -, hcrd⟩ := instFormer_read mp hD hmm hf hnd hul hlenP hds hdsa hstrip hty
-  obtain ⟨ab', hread⟩ := denoteMeta_piEndsSort (m := mp.base2) (φ := φ) _ ty rfl
-    (piEndsSort_of_binders ty hs) hcrd
+  obtain ⟨ab', hread⟩ := denoteMeta_piEndsSort (m := mp.base2) (φ := φ) _ cty rfl
+    (piEndsSort_of_binders cty hs) hcrd
   obtain ⟨-, hw⟩ := mkPisAV_sort_eq hread
   rw [hw]
-  exact Ix.Kernel.Level.isEquiv_sound hequiv φ
+  exact hequiv φ
 
 end Ix.Kernel.Model

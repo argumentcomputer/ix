@@ -63,18 +63,14 @@ theorem lowerInductive_full_bare {md : Mode} {st : State md}
     rw [hdecls, hcount]
     simpa using hd
 
-/-- The full inductive record reader and its bare counterpart share the same expression
-conversion. Removing generation preserves success and separates the generated prefix. -/
-theorem readInductive_full_bare {md : Mode} {cx : Ctx md} {st : State md}
+/-- Full and bare decoding visit the same rows. Only the lowering differs. -/
+theorem readInductive_shared_block {md : Mode} {cx : Ctx md} {st : State md}
     {owner : _root_.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst}
-    {full : Read md} (h : readInductive cx st owner c ms = .ok full) :
-    ∃ (generated : List (Declaration md)) (bare : Read md),
-      readInductiveBare cx owner c ms = .ok bare ∧
-      full.decls.toList = generated ++ bare.decls.toList ∧
-      full.generated = generated.length ∧ bare.generated = 0 ∧
-      (∀ d ∈ generated, d.isGenerated = true) := by
-  unfold readInductive at h
-  unfold readInductiveBare
+    {full : Read md} (h : readInductiveDecls cx st owner c ms = .ok full) :
+    ∃ rb, lowerInductive st rb = .ok full ∧
+      readInductiveBareDecls cx owner c ms = lowerInductiveBare rb := by
+  unfold readInductiveDecls at h
+  unfold readInductiveBareDecls
   split at h
   · dsimp only at h ⊢
     rcases Ix.Cert.CtxAgree.ite_ok' h with ⟨hsize, h⟩ | ⟨hsize, h⟩
@@ -94,11 +90,27 @@ theorem readInductive_full_bare {md : Mode} {cx : Ctx md} {st : State md}
             obtain ⟨recs, hrecs, h⟩ := Ix.CompileCert.Loop.except_bind_ok.mp h
             rw [hrecs]
             dsimp only [bind, Except.bind]
-            exact lowerInductive_full_bare h
+            exact ⟨_, h, rfl⟩
           · exact (Ix.Cert.ReaderUnits.fail_bind h).elim
       · exact (Ix.Cert.ReaderUnits.throw_ok h).elim
     · exact (Ix.Cert.ReaderUnits.fail_bind h).elim
   · exact (Ix.Cert.ReaderUnits.throw_ok h).elim
+
+/-- The full inductive record reader and its bare counterpart share the same expression
+conversion. Removing generation preserves success and separates the generated prefix. -/
+theorem readInductive_full_bare {md : Mode} {cx : Ctx md} {st : State md}
+    {owner : _root_.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst}
+    {full : Read md} (h : readInductive cx st owner c ms = .ok full) :
+    ∃ (generated : List (Declaration md)) (bare : Read md),
+      readInductiveBare cx owner c ms = .ok bare ∧
+      full.decls.toList = generated ++ bare.decls.toList ∧
+      full.generated = generated.length ∧ bare.generated = 0 ∧
+      (∀ d ∈ generated, d.isGenerated = true) := by
+  obtain ⟨full₀, hread, rfl⟩ := readInductive_ok h
+  obtain ⟨rb, hlower, hbare⟩ := readInductive_shared_block hread
+  obtain ⟨generated, bare, hrun, hdecls, hcount, hzero, hgen⟩ := lowerInductive_full_bare hlower
+  rw [readInductiveBare_eq, hbare, hrun]
+  exact ⟨generated, _, rfl, hdecls, hcount, hzero, hgen⟩
 
 /-- Appending the same checked twin payloads preserves the full-to-bare declaration split. -/
 theorem finishInductiveRead_full_bare {md : Mode} {cx : Ctx md}

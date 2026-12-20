@@ -84,7 +84,7 @@ replace only their entry/preparation wrappers. No runtime ruling changes. -/
 -- Parallel artifact preparation (`prepareForWithEvidence`, `checkFromInput`), mode specialization,
 -- fast `Address`/`Key` equality, stream-reader interning, and proved `CoreC`/`Installed` `@[csimp]`
 -- fast paths update counts with zero unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 10367 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 14573 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 18; ruled assumed 6, computed_field 31, implemented_by 1, csimp 62 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`Init, `Std] rulings
 
@@ -107,7 +107,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`I
 -- Strict admission (`Prepared.admitPins`: `admitPinnedRoles` over the committed default table,
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 63 compiled functions and one inherited extern.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 10842 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 15039 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 18; ruled assumed 6, computed_field 31, implemented_by 1, csimp 62 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered] #[`Init, `Std] rulings
 
@@ -130,7 +130,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered
 -- Strict admission (`Prepared.admitPins`: `admitPinnedRoles` over the committed default table,
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 63 compiled functions and one inherited extern.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 10366 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 14572 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 18; ruled assumed 6, computed_field 31, implemented_by 1, csimp 62 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[`Init, `Std] rulings
 
@@ -153,20 +153,16 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[
 -- Strict admission (`Prepared.admitPins`: `admitPinnedRoles` over the committed default table,
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 63 compiled functions and one inherited extern.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 10839 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 15036 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 18; ruled assumed 6, computed_field 31, implemented_by 1, csimp 62 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTieredAt] #[`Init, `Std] rulings
 
-/- `ix check-lean --allow-user-axioms` runs the entries that admit user axioms
-in place of `check` and `checkTiered`. When the kernel lists no user axiom,
-their receipt is the certified one (`ReceiptConditional.toReceipt`,
-`TierReceiptConditional.toTierReceipt`, T1) and a host statement is derived
-from it, so their closure is frozen here with the same rulings. It has 61
-more compiled functions than `checkTiered`'s (the fold under the axiom policy
-and the list); the extern, implemented_by, unsafe and csimp counts and every
-ruling are those of `check` and `checkTiered`. Their kernel entries (`Admission.checkBytesUnder`,
-`checkBytesTieredUsingUnder`) are frozen apart in
-`IxCK/Kernel/Audit/Roots.lean` (`userAxiomOperations`). -/
+/- `ixck check --allow-user-axioms` runs the two conditional entries
+under the same runtime rulings as strict admission. Their receipts certify
+`Admission.checkUniformUnder` or `Admission.checkUniformTieredUsingUnder`.
+Only an empty list of user axioms permits conversion to a strict receipt
+(`ReceiptConditional.toReceipt`, `TierReceiptConditional.toTierReceipt`)
+and issuance of a host statement. -/
 -- Lifting the parameters of a nested occurrence's index arguments in the in-model generator
 -- (`genNested`'s `fieldIdxAt` and `ctorIdxAt`) adds 2 compiled functions to each closure
 -- here, the entry's (`IxCK/Kernel/Audit/Roots.lean`).
@@ -187,7 +183,7 @@ ruling are those of `check` and `checkTiered`. Their kernel entries (`Admission.
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 62 compiled functions and one inherited extern.
 /-- info: runtime closure of [Ix.RoleBinding.Artifact.checkConditional,
- Ix.RoleBinding.Artifact.checkTieredConditional]: 10199 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 13; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.RoleBinding.Artifact.checkTieredConditional]: 15064 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 18; ruled assumed 6, computed_field 31, implemented_by 1, csimp 62 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith
@@ -200,6 +196,7 @@ run_cmd do
 #guard_kernel_axioms Ix.RoleBinding.Artifact.TierReceipt.strongModel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.TierReceipt.authentic [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.TierReceipt.typed [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.RoleBinding.Artifact.OrderedTierReceipt.typed [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.materializeOrder_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareRecordsAt_order [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.Materialized.complete [propext, Classical.choice, Quot.sound]
@@ -208,6 +205,9 @@ run_cmd do
 #guard_kernel_axioms Ix.RoleBinding.Artifact.decodeRecordsPar_eq [propext, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareRecordsForPar_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareRecordsPar_eq [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.RoleBinding.Artifact.prepareWithPar_eq [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.RoleBinding.Artifact.checkUniformTieredUsingPar_eq [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.RoleBinding.Artifact.checkUniformTieredUsingUnderPar_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareAt_obligations [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareTieredAt_obligations [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.OrderedReceipt.complete [propext, Classical.choice, Quot.sound]

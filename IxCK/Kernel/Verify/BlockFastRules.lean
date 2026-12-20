@@ -79,7 +79,7 @@ theorem ruleDomsResolveFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgre
 theorem ruleDomsPwFO_eq (pw : PropWhen) : ∀ rbs : List (Expr md × BinderMeta),
     ruleDomsPwFO pw rbs = rbs.all fun b => b.2.pw == pw
   | [] => rfl
-  | b :: rest => by rw [ruleDomsPwFO, ruleDomsPwFO_eq pw rest, List.all_cons]
+  | b :: rest => by rw [ruleDomsPwFO, pwEqFO_eq, ruleDomsPwFO_eq pw rest, List.all_cons]
 
 theorem classRuleOkFO_eq (natOps : Bool) (envT envR : Env md) (cvR : ConstantVal md)
     (pw : PropWhen) (rP n : Nat) (gen : Expr md) :

@@ -1539,18 +1539,18 @@ theorem buildAssumedSingletonCis_thm_coherent
     {addr : DigestWords} {lc : LoadedConst} {d : WDef} {trie : FinalTrie .anon}
     {cis : List (ConstantInfo .anon)} {env X : Env .anon}
     (hinfo : lc.c.info = .defn d) (hkind : d.kind = .thm)
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedSingletonCis rt hashWordsFn st addr lc trie = some cis)
-    (hOwn : ∀ tyA, cis = [.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
-      ∃ jv, X.find? (keyOfAddrWith rt st.modelKeys addr) =
-        some (.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv)) :
+    (hOwn : ∀ tyA, cis = [.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
+      ∃ jv, X.find? (keyOfAddr rt addr) =
+        some (.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ jv)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedSingletonCis at hb
   dsimp only at hb
   rw [hinfo] at hb
   dsimp only at hb
   split at hb; · exact nomatch hb
-  cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+  cases hlk : indexedFind? trie 0 (keyOfAddr rt addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
     exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
@@ -1567,7 +1567,7 @@ theorem buildAssumedSingletonCis_thm_coherent
       · intro ci hci
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
         subst hci
-        exact ⟨.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv,
+        exact ⟨.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ jv,
           hX, k1_thm_placeholder_coherent _ (.sort .zero) jv⟩
       · intro ci hci _ _ hEq
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
@@ -1584,17 +1584,17 @@ theorem buildAssumedSingletonCis_opaq_coherent
     {addr : DigestWords} {lc : LoadedConst} {d : WDef} {trie : FinalTrie .anon}
     {cis : List (ConstantInfo .anon)} {env X : Env .anon}
     (hinfo : lc.c.info = .defn d) (hkind : d.kind = .opaq)
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedSingletonCis rt hashWordsFn st addr lc trie = some cis)
-    (hOwn : ∀ tyA, cis = [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩] →
-      X.find? (keyOfAddrWith rt st.modelKeys addr) =
-        some (.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩)) :
+    (hOwn : ∀ tyA, cis = [.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩] →
+      X.find? (keyOfAddr rt addr) =
+        some (.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedSingletonCis at hb
   dsimp only at hb
   rw [hinfo] at hb; dsimp only at hb
   split at hb; · exact nomatch hb
-  cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+  cases hlk : indexedFind? trie 0 (keyOfAddr rt addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
     exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
@@ -1647,16 +1647,16 @@ theorem buildAssumedOneMutsDefnCis_thm_coherent
     (hblk : constTrieLookup st.consts blockAddr = some blkLC)
     (hmuts : blkLC.c.info = .muts ms) (hnth : nthMutConst? idx ms = some (.defn d))
     (hkind : d.kind = .thm)
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedOneMutsDefnCis rt hashWordsFn st addr lc idx blockAddr trie = some cis)
-    (hOwn : ∀ tyA, cis = [.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
-      ∃ jv, X.find? (keyOfAddrWith rt st.modelKeys addr) =
-        some (.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv)) :
+    (hOwn : ∀ tyA, cis = [.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
+      ∃ jv, X.find? (keyOfAddr rt addr) =
+        some (.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ jv)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedOneMutsDefnCis at hb
   dsimp only at hb
   split at hb; · exact nomatch hb
-  cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+  cases hlk : indexedFind? trie 0 (keyOfAddr rt addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
     exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
@@ -1669,7 +1669,7 @@ theorem buildAssumedOneMutsDefnCis_thm_coherent
       rw [hmuts] at hb; dsimp only at hb
       split at hb; · exact nomatch hb
       rw [hnth] at hb; dsimp only at hb
-      cases hrec : buildRecurKeysForIdxs rt hashWordsFn st.modelKeys blockAddr idx ms _ _ with
+      cases hrec : buildRecurKeysForIdxs rt hashWordsFn blockAddr idx ms _ _ with
       | none => rw [hrec] at hb; exact nomatch hb
       | some rk =>
         rw [hrec] at hb; dsimp only at hb
@@ -1684,7 +1684,7 @@ theorem buildAssumedOneMutsDefnCis_thm_coherent
           · intro ci hci
             simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
             subst hci
-            exact ⟨.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv,
+            exact ⟨.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ jv,
               hX, k1_thm_placeholder_coherent _ (.sort .zero) jv⟩
           · intro ci hci _ _ hEq
             simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
@@ -2025,9 +2025,9 @@ theorem ctorFieldMentionsConst_eq_nativeIsRec
                 rw [hacc] at hnegF
                 simp [negateKindList, kindListAnyNeg] at hnegF
 
-/-- **Finding 39 (Cross-shard determinism of fail-closed `blockIsModeled`)**:
+/-- **Finding 39 (Cross-shard determinism of fail-closed `blockIsMutualOrNested`)**:
 whenever two content-addressed `LoadedEnv`s `st₁` and `st₂` agree on every constant record
-loaded in both (`hAgree`), if `blockIsModeled` succeeds on `st₁` with `some b₁` and on `st₂`
+loaded in both (`hAgree`), if `blockIsMutualOrNested` succeeds on `st₁` with `some b₁` and on `st₂`
 with `some b₂`, then **`b₁ = b₂`** — making any modeled↔native flip across shards mathematically
 impossible regardless of Channel-8 skip hints or `Store.absent` omissions! -/
 private theorem addrIsInductive_agree {st₁ st₂ : LoadedEnv} {a : DigestWords} {b₁ b₂ : Bool}
@@ -2270,20 +2270,20 @@ private theorem idxBoolLookup_insert_new {t₁ t₂ : IdxBoolTree} {i j : Nat}
     idxBoolLookup t₁ j = true ∨ idxBoolLookup (idxBoolInsert t₂ i) j = true :=
   idxBoolLookup_insertFuel_new 17 t₁ t₂ i j h
 
-private theorem buildModelScanTablesAux_agree
+private theorem buildNestedScanTablesAux_agree
     {refsTree : IdxDigestTree} {st₁ st₂ : LoadedEnv} {selfPos : Nat} {selfAddr : DigestWords}
     (hAgree : ∀ addr lc₁ lc₂,
       constTrieLookup st₁.consts addr = some lc₁ →
       constTrieLookup st₂.consts addr = some lc₂ → lc₁.c = lc₂.c) :
-    ∀ (idx : Nat) (acc1 acc2 : ModelScanTables) (sharing : List WExpr),
+    ∀ (idx : Nat) (acc1 acc2 : NestedScanTables) (sharing : List WExpr),
       acc1.rawTree = acc2.rawTree →
       acc1.mentionsTree = acc2.mentionsTree →
       (∀ i, idxBoolLookup acc1.nestedTree i = true →
         idxBoolLookup acc2.nestedTree i = true ∨ idxBoolLookup acc2.missingTree i = true) →
       (∀ i, idxBoolLookup acc2.nestedTree i = true →
         idxBoolLookup acc1.nestedTree i = true ∨ idxBoolLookup acc1.missingTree i = true) →
-      let t1 := buildModelScanTablesAux refsTree st₁ selfPos selfAddr idx acc1 sharing
-      let t2 := buildModelScanTablesAux refsTree st₂ selfPos selfAddr idx acc2 sharing
+      let t1 := buildNestedScanTablesAux refsTree st₁ selfPos selfAddr idx acc1 sharing
+      let t2 := buildNestedScanTablesAux refsTree st₂ selfPos selfAddr idx acc2 sharing
       t1.rawTree = t2.rawTree ∧
       t1.mentionsTree = t2.mentionsTree ∧
       (∀ i, idxBoolLookup t1.nestedTree i = true →
@@ -2292,7 +2292,7 @@ private theorem buildModelScanTablesAux_agree
         idxBoolLookup t1.nestedTree i = true ∨ idxBoolLookup t1.missingTree i = true)
   | _, acc1, acc2, [], hraw, hmen, h12, h21 => ⟨hraw, hmen, h12, h21⟩
   | idx, acc1, acc2, se :: rest, hraw, hmen, h12, h21 => by
-    unfold buildModelScanTablesAux
+    unfold buildNestedScanTablesAux
     dsimp only
     rw [hraw, hmen]
     have hAgreeSym : ∀ addr lc₁ lc₂,
@@ -2308,11 +2308,11 @@ private theorem buildModelScanTablesAux_agree
     let n2 : NestedScanRes := match m with
       | false => .no
       | true => wExprHasNestedStackFuel raw' acc2.mentionsTree acc2.nestedTree acc2.missingTree refsTree st₂ selfPos selfAddr wExprDepthFuel [se]
-    let acc1' : ModelScanTables :=
+    let acc1' : NestedScanTables :=
       { rawTree := raw', mentionsTree := mTree',
         nestedTree := match n1 with | .yes => idxBoolInsert acc1.nestedTree idx | .no | .missing => acc1.nestedTree,
         missingTree := match n1 with | .missing => idxBoolInsert acc1.missingTree idx | .no | .yes => acc1.missingTree }
-    let acc2' : ModelScanTables :=
+    let acc2' : NestedScanTables :=
       { rawTree := raw', mentionsTree := mTree',
         nestedTree := match n2 with | .yes => idxBoolInsert acc2.nestedTree idx | .no | .missing => acc2.nestedTree,
         missingTree := match n2 with | .missing => idxBoolInsert acc2.missingTree idx | .no | .yes => acc2.missingTree }
@@ -2396,10 +2396,10 @@ private theorem buildModelScanTablesAux_agree
             rcases idxBoolLookup_insert_new (t₂ := acc1.missingTree) hi with hold | hnew
             · exact hOld hold |> fun h => by simpa [hn1] using h
             · exact Or.inr hnew
-    exact buildModelScanTablesAux_agree hAgree (Nat.succ idx) acc1' acc2' rest rfl rfl h12' h21'
+    exact buildNestedScanTablesAux_agree hAgree (Nat.succ idx) acc1' acc2' rest rfl rfl h12' h21'
 
 private theorem ctorsHaveNested_agree
-    {scan1 scan2 : ModelScanTables} {refsTree : IdxDigestTree} {st₁ st₂ : LoadedEnv}
+    {scan1 scan2 : NestedScanTables} {refsTree : IdxDigestTree} {st₁ st₂ : LoadedEnv}
     {selfPos : Nat} {selfAddr : DigestWords} {nP : Nat}
     (hAgree : ∀ addr lc₁ lc₂,
       constTrieLookup st₁.consts addr = some lc₁ →
@@ -2457,16 +2457,16 @@ private theorem ctorsHaveNested_agree
           rw [hn2] at h2
           exact ctorsHaveNested_agree hAgree hraw hmen h12 h21 rest h1 h2
 
-theorem blockIsModeled_cross_shard_deterministic
+theorem blockIsMutualOrNested_cross_shard_deterministic
     {hashWordsFn : ByteList → DigestWords} {st₁ st₂ : LoadedEnv}
     {blockAddr : DigestWords} {c : WConstant} {ms : List WMutConst} {b₁ b₂ : Bool}
     (hAgree : ∀ a lc₁ lc₂,
       constTrieLookup st₁.consts a = some lc₁ →
       constTrieLookup st₂.consts a = some lc₂ → lc₁.c = lc₂.c)
-    (h1 : blockIsModeled hashWordsFn st₁ blockAddr c ms = some b₁)
-    (h2 : blockIsModeled hashWordsFn st₂ blockAddr c ms = some b₂) :
+    (h1 : blockIsMutualOrNested hashWordsFn st₁ blockAddr c ms = some b₁)
+    (h2 : blockIsMutualOrNested hashWordsFn st₂ blockAddr c ms = some b₂) :
     b₁ = b₂ := by
-  unfold blockIsModeled at h1 h2
+  unfold blockIsMutualOrNested at h1 h2
   dsimp only at h1 h2
   cases hge2 : Nat.ble 2 (mutsIndcCount ms) with
   | true => rw [hge2] at h1 h2; cases h1; cases h2; rfl
@@ -2481,7 +2481,7 @@ theorem blockIsModeled_cross_shard_deterministic
       | some p =>
         obtain ⟨pos, ind⟩ := p
         rw [hfi] at h1 h2; dsimp only at h1 h2
-        have htab := buildModelScanTablesAux_agree
+        have htab := buildNestedScanTablesAux_agree
           (refsTree := buildIdxDigestTree c.refs) (selfPos := pos)
           (selfAddr := mutMemberProjAddr hashWordsFn blockAddr pos (.indc ind)) hAgree 0
           { rawTree := .empty, mentionsTree := .empty, nestedTree := .empty, missingTree := .empty }
@@ -2623,14 +2623,14 @@ theorem buildAssumedStandaloneRecCis_coherent
     {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
     {addr : DigestWords} {recC : WConstant} {r : WRec} {trie : FinalTrie .anon}
     {natOps : Bool} {cis : List (ConstantInfo .anon)} {env X : Env .anon}
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedStandaloneRecCis rt hashWordsFn st addr recC r trie natOps = some cis)
     (hOwn : ∀ cvR mI rP kRules, cis = [.recInfo cvR mI rP kRules] →
       X.find? cvR.name = some (.recInfo cvR mI rP kRules)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedStandaloneRecCis at hb
   dsimp only at hb
-  cases hbk : basisKindOfRoleKey? (keyOfAddrWith rt st.modelKeys addr) with
+  cases hbk : basisKindOfRoleKey? (keyOfAddr rt addr) with
   | some bk =>
     rw [hbk] at hb; dsimp only at hb
     split at hb
@@ -2639,7 +2639,7 @@ theorem buildAssumedStandaloneRecCis_coherent
     · exact nomatch hb
   | none =>
     rw [hbk] at hb; dsimp only at hb
-    cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+    cases hlk : indexedFind? trie 0 (keyOfAddr rt addr) with
     | some _ =>
       rw [hlk] at hb; cases hb
       exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
@@ -2764,33 +2764,27 @@ Completes the remaining singleton/projection arms (`.defn`, `.axio`, `.dPrj` opa
 and wires Section 5's builder theorems directly into `stepAssumedAt_coherent_of_builders`
 and `assumedBatchCoherent_of_singleton`. -/
 
-/-- **Kind 1 (`buildAssumedSingletonCis` on a definition `d.kind = .defn`)**:
-handles both the direct `[.defnInfo cv valA hint]` branch and the `tryProjRewriteDefn` +
-optional `punitK` branch. -/
+/-- An assumed definition contains the decoded body at the addressed key. -/
 theorem buildAssumedSingletonCis_defn_coherent
     {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
     {addr : DigestWords} {lc : LoadedConst} {d : WDef} {trie : FinalTrie .anon}
     {cis : List (ConstantInfo .anon)} {env X : Env .anon}
     (hinfo : lc.c.info = .defn d) (hkind : d.kind = .defn)
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedSingletonCis rt hashWordsFn st addr lc trie = some cis)
     (hOwn : ∀ tyA valA,
-      cis = [.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
+      cis = [.defnInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩
               valA (hintOfTag lc.hintTag)] →
-      X.find? (keyOfAddrWith rt st.modelKeys addr) =
-        some (.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
+      X.find? (keyOfAddr rt addr) =
+        some (.defnInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩
               valA (hintOfTag lc.hintTag)))
-    (hOwnPU : ∀ tyA valA,
-      cis = listAppendConstInfo BasisKind.punitK.declsA
-              [.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
-                valA (hintOfTag lc.hintTag)] →
-      CoherentAssumed env X cis) :
+    :
     CoherentAssumed env X cis := by
   unfold buildAssumedSingletonCis at hb
   dsimp only at hb
   rw [hinfo] at hb; dsimp only at hb
   split at hb; · exact nomatch hb
-  cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+  cases hlk : indexedFind? trie 0 (keyOfAddr rt addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
     exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
@@ -2802,7 +2796,7 @@ theorem buildAssumedSingletonCis_defn_coherent
     | some tyA =>
       rw [hty] at hb; dsimp only at hb
       have hsingle : ∀ valA,
-          cis = [.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
+          cis = [.defnInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩
                   valA (hintOfTag lc.hintTag)] →
           CoherentAssumed env X cis := by
         intro valA hcis
@@ -2820,22 +2814,8 @@ theorem buildAssumedSingletonCis_defn_coherent
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
           subst hci; exact hNotPt T
       split at hb
-      · cases hfv : finalizeAssumedExpr _ _ with
-        | none => rw [hfv] at hb; exact nomatch hb
-        | some valA =>
-          rw [hfv] at hb; dsimp only at hb
-          cases hpu : (indexedFind? trie 0 punitName).isNone with
-          | true =>
-            rw [hpu] at hb; cases hb
-            exact hOwnPU tyA valA rfl
-          | false =>
-            rw [hpu] at hb; cases hb
-            exact hsingle valA rfl
-      · cases hfv : finalizeAssumedExpr trie _ with
-        | none => rw [hfv] at hb; exact nomatch hb
-        | some valA =>
-          rw [hfv] at hb; cases hb
-          exact hsingle valA rfl
+      · exact nomatch hb
+      · cases hb; exact hsingle _ rfl
 
 /-- **Kind 1 (`buildAssumedSingletonCis` on an axiom `lc.c.info = .axio a`)**:
 handles `isQuotSoundKey` (`BasisKind.quotK.declsA`), already-present (`[]`), and standard
@@ -2845,19 +2825,19 @@ theorem buildAssumedSingletonCis_axio_coherent
     {addr : DigestWords} {lc : LoadedConst} {a : WAxiom} {trie : FinalTrie .anon}
     {cis : List (ConstantInfo .anon)} {env X : Env .anon}
     (hinfo : lc.c.info = .axio a)
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedSingletonCis rt hashWordsFn st addr lc trie = some cis)
-    (hQuot : isQuotSoundKey (keyOfAddrWith rt st.modelKeys addr) = true →
+    (hQuot : isQuotSoundKey (keyOfAddr rt addr) = true →
       CoherentAssumed env X BasisKind.quotK.declsA)
     (hOwn : ∀ tyA,
-      cis = [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange a.lvls, tyA⟩] →
-      X.find? (keyOfAddrWith rt st.modelKeys addr) =
-        some (.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange a.lvls, tyA⟩)) :
+      cis = [.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange a.lvls, tyA⟩] →
+      X.find? (keyOfAddr rt addr) =
+        some (.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange a.lvls, tyA⟩)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedSingletonCis at hb
   dsimp only at hb
   rw [hinfo] at hb; dsimp only at hb
-  cases hqs : isQuotSoundKey (keyOfAddrWith rt st.modelKeys addr) with
+  cases hqs : isQuotSoundKey (keyOfAddr rt addr) with
   | true =>
     rw [hqs] at hb; dsimp only at hb
     split at hb
@@ -2866,7 +2846,7 @@ theorem buildAssumedSingletonCis_axio_coherent
   | false =>
     rw [hqs] at hb; dsimp only at hb
     split at hb; · exact nomatch hb
-    cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+    cases hlk : indexedFind? trie 0 (keyOfAddr rt addr) with
     | some _ =>
       rw [hlk] at hb; cases hb
       exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
@@ -2899,16 +2879,16 @@ theorem buildAssumedOneMutsDefnCis_opaq_coherent
     (hblk : constTrieLookup st.consts blockAddr = some blkLC)
     (hmuts : blkLC.c.info = .muts ms) (hnth : nthMutConst? idx ms = some (.defn d))
     (hkind : d.kind = .opaq)
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedOneMutsDefnCis rt hashWordsFn st addr lc idx blockAddr trie = some cis)
-    (hOwn : ∀ tyA, cis = [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩] →
-      X.find? (keyOfAddrWith rt st.modelKeys addr) =
-        some (.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩)) :
+    (hOwn : ∀ tyA, cis = [.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩] →
+      X.find? (keyOfAddr rt addr) =
+        some (.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedOneMutsDefnCis at hb
   dsimp only at hb
   split at hb; · exact nomatch hb
-  cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+  cases hlk : indexedFind? trie 0 (keyOfAddr rt addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
     exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
@@ -2921,7 +2901,7 @@ theorem buildAssumedOneMutsDefnCis_opaq_coherent
       rw [hmuts] at hb; dsimp only at hb
       split at hb; · exact nomatch hb
       rw [hnth] at hb; dsimp only at hb
-      cases hrec : buildRecurKeysForIdxs rt hashWordsFn st.modelKeys blockAddr idx ms _ _ with
+      cases hrec : buildRecurKeysForIdxs rt hashWordsFn blockAddr idx ms _ _ with
       | none => rw [hrec] at hb; exact nomatch hb
       | some rk =>
         rw [hrec] at hb; dsimp only at hb
@@ -2963,36 +2943,31 @@ theorem stepAssumedAt_coherent_of_builders
     {emitted emitted' : AddrNatTrie} {addr : DigestWords} {trie : FinalTrie .anon}
     {cis : List (ConstantInfo .anon)} {env X : Env .anon}
     (hstep : stepAssumedAt rt hashWordsFn st emitted addr trie = some (emitted', cis))
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hDefn : ∀ lc d, constTrieLookup st.consts addr = some lc → lc.c.info = .defn d →
       d.kind = .defn →
       (∀ tyA valA,
-        cis = [.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
+        cis = [.defnInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩
                 valA (hintOfTag lc.hintTag)] →
-        X.find? (keyOfAddrWith rt st.modelKeys addr) =
-          some (.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
-                valA (hintOfTag lc.hintTag))) ∧
-      (∀ tyA valA,
-        cis = listAppendConstInfo BasisKind.punitK.declsA
-                [.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
-                  valA (hintOfTag lc.hintTag)] →
-        CoherentAssumed env X cis))
+        X.find? (keyOfAddr rt addr) =
+          some (.defnInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩
+                valA (hintOfTag lc.hintTag))))
     (hThm : ∀ lc d, constTrieLookup st.consts addr = some lc → lc.c.info = .defn d →
       d.kind = .thm →
-      ∀ tyA, cis = [.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
-        ∃ jv, X.find? (keyOfAddrWith rt st.modelKeys addr) =
-          some (.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv))
+      ∀ tyA, cis = [.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
+        ∃ jv, X.find? (keyOfAddr rt addr) =
+          some (.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ jv))
     (hOpaq : ∀ lc d, constTrieLookup st.consts addr = some lc → lc.c.info = .defn d →
       d.kind = .opaq →
-      ∀ tyA, cis = [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩] →
-        X.find? (keyOfAddrWith rt st.modelKeys addr) =
-          some (.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩))
+      ∀ tyA, cis = [.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩] →
+        X.find? (keyOfAddr rt addr) =
+          some (.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩))
     (hAxio : ∀ lc a, constTrieLookup st.consts addr = some lc → lc.c.info = .axio a →
-      (isQuotSoundKey (keyOfAddrWith rt st.modelKeys addr) = true →
+      (isQuotSoundKey (keyOfAddr rt addr) = true →
         CoherentAssumed env X BasisKind.quotK.declsA) ∧
-      (∀ tyA, cis = [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange a.lvls, tyA⟩] →
-        X.find? (keyOfAddrWith rt st.modelKeys addr) =
-          some (.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange a.lvls, tyA⟩)))
+      (∀ tyA, cis = [.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange a.lvls, tyA⟩] →
+        X.find? (keyOfAddr rt addr) =
+          some (.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange a.lvls, tyA⟩)))
     (hQuot : ∀ lc q, constTrieLookup st.consts addr = some lc → lc.c.info = .quot q →
       CoherentAssumed env X BasisKind.quotK.declsA)
     (hRecr : ∀ lc r, constTrieLookup st.consts addr = some lc → lc.c.info = .recr r →
@@ -3004,13 +2979,13 @@ theorem stepAssumedAt_coherent_of_builders
       blkLC.c.info = .muts ms →
       nthMutConst? idx ms = some (.defn d) →
       (d.kind = .thm → ∀ tyA,
-        cis = [.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
-        ∃ jv, X.find? (keyOfAddrWith rt st.modelKeys addr) =
-          some (.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv)) ∧
+        cis = [.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ (.sort .zero)] →
+        ∃ jv, X.find? (keyOfAddr rt addr) =
+          some (.thmInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩ jv)) ∧
       (d.kind = .opaq → ∀ tyA,
-        cis = [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩] →
-        X.find? (keyOfAddrWith rt st.modelKeys addr) =
-          some (.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩)) ∧
+        cis = [.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩] →
+        X.find? (keyOfAddr rt addr) =
+          some (.axiomInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩)) ∧
       (d.kind = .defn → CoherentAssumed env X cis))
     (hOther : ∀ lc, constTrieLookup st.consts addr = some lc →
       ((∃ idx blk, lc.c.info = .rPrj idx blk) ∨ (∃ ms, lc.c.info = .muts ms ∧ addrSetContains emitted addr = false)) →
@@ -3043,8 +3018,7 @@ theorem stepAssumedAt_coherent_of_builders
           have hEq := hres (emitted, cis0) hstep; dsimp only at hEq; subst hEq
           cases hk : d.kind with
           | defn =>
-            obtain ⟨hO, hPU⟩ := hDefn lc d hlk hinfo hk
-            exact buildAssumedSingletonCis_defn_coherent hinfo hk hNotPt hb hO hPU
+            exact buildAssumedSingletonCis_defn_coherent hinfo hk hNotPt hb (hDefn lc d hlk hinfo hk)
           | thm =>
             exact buildAssumedSingletonCis_thm_coherent hinfo hk hNotPt hb (hThm lc d hlk hinfo hk)
           | opaq =>
@@ -3087,7 +3061,7 @@ theorem stepAssumedAt_coherent_of_builders
           unfold buildAssumedOneMutsDefnCis at hbUn
           dsimp only at hbUn
           split at hbUn; · exact nomatch hbUn
-          cases hlkT : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+          cases hlkT : indexedFind? trie 0 (keyOfAddr rt addr) with
           | some _ =>
             rw [hlkT] at hbUn; cases hbUn
             exact stepAssumedAt_nil_coherent env X
@@ -3329,28 +3303,28 @@ def witnessStAssumedAndOwned : LoadedEnv :=
     assumedSet := addrSetInsert .empty witnessAddr1 }
 
 private theorem wSingleton_witness1 :
-    wSingletonToDeclPreWith default .empty witnessAddr1 witnessWConst1 .opaque .empty =
+    wSingletonToDeclPre default witnessAddr1 witnessWConst1 .opaque .empty =
       some (witnessDecl1, true) := by
-  unfold wSingletonToDeclPreWith
+  unfold wSingletonToDeclPre
   dsimp only [witnessWConst1]
   rw [convertRootSlotCtx_sort_eq _ 0 1 (.succ .zero) rfl rfl]
   rw [convertRootSlotCtx_sort_eq _ 1 0 .zero rfl rfl]
   rfl
 
 private theorem wSingleton_witness2 :
-    wSingletonToDeclPreWith default .empty witnessAddr2 witnessWConst2 .opaque .empty =
+    wSingletonToDeclPre default witnessAddr2 witnessWConst2 .opaque .empty =
       some (witnessDecl2, true) := by
-  unfold wSingletonToDeclPreWith
+  unfold wSingletonToDeclPre
   dsimp only [witnessWConst2]
   rw [convertRootSlotCtx_sort_eq _ 0 1 (.succ .zero) rfl rfl]
   rw [convertRootSlotCtx_sort_eq _ 1 0 .zero rfl rfl]
   rfl
 
 private theorem wSingleton_witness3 :
-    wSingletonToDeclPreWith default .empty witnessAddr3 witnessWConst3 .opaque .empty =
+    wSingletonToDeclPre default witnessAddr3 witnessWConst3 .opaque .empty =
       some (witnessDecl3, true) := by
   obtain ⟨fw, hfw⟩ := wExprDepthFuel_eq_add8
-  unfold wSingletonToDeclPreWith
+  unfold wSingletonToDeclPre
   dsimp only [witnessWConst3]
   have ht : ∀ rctx : RootConvCtx,
       lookupBinderTree rctx.rootTree 0 0 = some [.zero 0, .zero 0] →
@@ -3376,9 +3350,9 @@ private theorem wSingleton_witness3 :
   rfl
 
 private theorem wSingleton_witness4 :
-    wSingletonToDeclPreWith default .empty witnessAddr4 witnessWConst4 .opaque .empty =
+    wSingletonToDeclPre default witnessAddr4 witnessWConst4 .opaque .empty =
       some (witnessDecl4, true) := by
-  unfold wSingletonToDeclPreWith
+  unfold wSingletonToDeclPre
   dsimp only [witnessWConst4]
   rw [convertRootSlotCtx_sort_eq _ 0 1 (.succ .zero) rfl rfl]
   rw [convertRootSlotCtx_ref0_eq _ 1 witnessKey1 rfl rfl]
@@ -3391,7 +3365,7 @@ private theorem buildAssumed_witness1 (trie : FinalTrie .anon)
       some [witnessCi1] := by
   unfold buildAssumedSingletonCis
   dsimp only [witnessWConst1, witnessStAssumedAndOwned]
-  have hkey : keyOfAddrWith default (default : LoadedEnv).modelKeys witnessAddr1 = witnessKey1 := rfl
+  have hkey : keyOfAddr default witnessAddr1 = witnessKey1 := rfl
   have hnotres : keyListContainsFO reservedBasisNames witnessKey1 = false := rfl
   rw [hkey, hnotres, hnone]
   dsimp only
@@ -3415,12 +3389,10 @@ theorem plan_witnessDefn :
     rw [hlk]
     dsimp only [hintOfTag]
     have hinfo : witnessWConst1.info = .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0)) := rfl
-    have hmk : witnessStDefn.modelKeys = .empty := rfl
     have hbl : witnessStDefn.blobs = .empty := rfl
-    rw [hinfo, hmk, hbl]
+    rw [hinfo, hbl]
     dsimp only
     rw [wSingleton_witness1]
-    rfl
   rw [his]; dsimp only
   rw [hbuild]
   rfl
@@ -3441,12 +3413,10 @@ private theorem plan_witnessOpaq :
     rw [hlk]
     dsimp only [hintOfTag]
     have hinfo : witnessWConst2.info = .defn (WDef.mk .opaq .safe 0 0 (.sort 1) (.sort 0)) := rfl
-    have hmk : witnessStOpaq.modelKeys = .empty := rfl
     have hbl : witnessStOpaq.blobs = .empty := rfl
-    rw [hinfo, hmk, hbl]
+    rw [hinfo, hbl]
     dsimp only
     rw [wSingleton_witness2]
-    rfl
   rw [his]; dsimp only
   rw [hbuild]
   rfl
@@ -3469,12 +3439,10 @@ private theorem plan_witnessThm :
     have hinfo : witnessWConst3.info = .defn (WDef.mk .thm .safe 0 0
         (.all (.sort 0) (.all (.var 0) (.var 1)))
         (.lam (.sort 0) (.lam (.var 0) (.var 0)))) := rfl
-    have hmk : witnessStThm.modelKeys = .empty := rfl
     have hbl : witnessStThm.blobs = .empty := rfl
-    rw [hinfo, hmk, hbl]
+    rw [hinfo, hbl]
     dsimp only
     rw [wSingleton_witness3]
-    rfl
   rw [his]; dsimp only
   rw [hbuild]
   rfl
@@ -3517,12 +3485,10 @@ theorem plan_witnessAssumedAndOwned :
     rw [hlk4]
     dsimp only [hintOfTag]
     have hinfo4 : witnessWConst4.info = .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.ref 0 .nil)) := rfl
-    have hmk4 : witnessStAssumedAndOwned.modelKeys = .empty := rfl
     have hbl4 : witnessStAssumedAndOwned.blobs = .empty := rfl
-    rw [hinfo4, hmk4, hbl4]
+    rw [hinfo4, hbl4]
     dsimp only
     rw [wSingleton_witness4]
-    rfl
   have hnat1 : (planPushCisIdemp { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
       [witnessCi1]).natOps = true := rfl
   rw [hnat1, hbuild4]
@@ -4064,7 +4030,7 @@ theorem interleavedLeafCoherent_inhabited_assumed_and_owned :
         have hd : d = WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0) :=
           WConstInfo.defn.inj hinfo.symm
         subst hd
-        refine ⟨fun tyA valA hEq => ?_, fun _ _ hEq => by cases hEq⟩
+        intro tyA valA hEq
         have hci := (List.cons.inj hEq).1
         have hinj := ConstantInfo.defnInfo.inj hci
         obtain ⟨hcv, rfl, _⟩ := hinj
@@ -7434,25 +7400,11 @@ private theorem buildAssumedSingletonCis_no_projInfo
       | defn =>
         rw [hk] at hb; dsimp only at hb
         split at hb; · exact nomatch hb
-        split at hb
-        · split at hb; · exact nomatch hb
-          split at hb
-          · obtain rfl := Option.some.inj hb
-            intro c hc tbl hEq
-            rw [listAppendConstInfo_eq, List.mem_append] at hc
-            rcases hc with hpu | hd
-            · exact basisKind_declsA_no_projInfo .punitK c hpu tbl hEq
-            · simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
-              subst hd; exact nomatch hEq
-          · obtain rfl := Option.some.inj hb
-            intro c hc tbl hEq
-            simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-            subst hc; exact nomatch hEq
-        · split at hb; · exact nomatch hb
-          obtain rfl := Option.some.inj hb
-          intro c hc tbl hEq
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-          subst hc; exact nomatch hEq
+        split at hb; · exact nomatch hb
+        obtain rfl := Option.some.inj hb
+        intro c hc tbl hEq
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc; exact nomatch hEq
   | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ | muts _ =>
     rw [hinfo] at hb; obtain rfl := Option.some.inj hb
     intro _ hm; exact nomatch hm
@@ -7514,11 +7466,11 @@ private theorem buildAssumedInlineRecCis_no_projInfo
           | false => rw [hmi] at hb; obtain rfl := Option.some.inj hb; intro _ hm; exact nomatch hm
           | true =>
             rw [hmi] at hb; dsimp only at hb
-            cases hf : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+            cases hf : indexedFind? trie 0 (keyOfAddr rt addr) with
             | some _ => rw [hf] at hb; obtain rfl := Option.some.inj hb; intro _ hm; exact nomatch hm
             | none =>
               rw [hf] at hb; dsimp only at hb
-              cases hres : keyListContainsFO reservedBasisNames (keyOfAddrWith rt st.modelKeys addr) with
+              cases hres : keyListContainsFO reservedBasisNames (keyOfAddr rt addr) with
               | true => simp only [hres, ↓reduceIte] at hb; exact nomatch hb
               | false =>
                 simp only [hres, Bool.false_eq_true, ↓reduceIte] at hb
@@ -7539,7 +7491,7 @@ private theorem buildAssumedInlineRecCis_no_projInfo
                       | false => rw [h1] at hb; exact nomatch hb
                       | true =>
                         rw [h1] at hb; dsimp only at hb
-                        cases hmod : blockIsModeled hashWordsFn st blockAddr blkLC.c ms with
+                        cases hmod : blockIsMutualOrNested hashWordsFn st blockAddr blkLC.c ms with
                         | none => rw [hmod] at hb; exact nomatch hb
                         | some b =>
                           rw [hmod] at hb
@@ -7559,11 +7511,11 @@ private theorem buildAssumedOneMutsDefnCis_no_projInfo
     (hb : buildAssumedOneMutsDefnCis rt hashWordsFn st addr lc idx blockAddr trie natOps = some cis) :
     ∀ c ∈ cis, ∀ tbl, c ≠ .projInfo tbl := by
   unfold buildAssumedOneMutsDefnCis at hb; dsimp only at hb
-  cases hres : ((basisKindOfRoleAddr? rt addr).isSome || keyListContainsFO reservedBasisNames (keyOfAddrWith rt st.modelKeys addr)) with
+  cases hres : ((basisKindOfRoleAddr? rt addr).isSome || keyListContainsFO reservedBasisNames (keyOfAddr rt addr)) with
   | true => simp only [hres, ↓reduceIte] at hb; exact nomatch hb
   | false =>
     simp only [hres, Bool.false_eq_true, ↓reduceIte] at hb
-    cases hf : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+    cases hf : indexedFind? trie 0 (keyOfAddr rt addr) with
     | some _ => rw [hf] at hb; obtain rfl := Option.some.inj hb; intro _ hm; exact nomatch hm
     | none =>
       rw [hf] at hb; dsimp only at hb
@@ -7592,8 +7544,8 @@ private theorem buildAssumedOneMutsDefnCis_no_projInfo
                 | indc _ | recr _ => exact nomatch hb
                 | defn d =>
                   dsimp only at hb
-                  cases hrec : buildRecurKeysForIdxs rt hashWordsFn st.modelKeys blockAddr idx ms
-                      (idxKeyInsert .empty idx (keyOfAddrWith rt st.modelKeys addr)) _ with
+                  cases hrec : buildRecurKeysForIdxs rt hashWordsFn blockAddr idx ms
+                      (idxKeyInsert .empty idx (keyOfAddr rt addr)) _ with
                   | none => rw [hrec] at hb; exact nomatch hb
                   | some recurKeysTree =>
                     rw [hrec] at hb; dsimp only at hb
@@ -7614,34 +7566,19 @@ private theorem buildAssumedOneMutsDefnCis_no_projInfo
                         subst hc; exact nomatch hEq
                       | defn =>
                         rw [hk] at hb; dsimp only at hb
-                        split at hb
-                        · split at hb; · exact nomatch hb
-                          split at hb
-                          · obtain rfl := Option.some.inj hb
-                            rw [listAppendConstInfo_eq]
-                            intro c hc tbl hEq
-                            rcases List.mem_append.mp hc with h1 | h2
-                            · exact basisKind_declsA_no_projInfo .punitK c h1 tbl hEq
-                            · simp only [List.mem_cons, List.not_mem_nil, or_false] at h2
-                              subst h2; exact nomatch hEq
-                          · obtain rfl := Option.some.inj hb
-                            intro c hc tbl hEq
-                            simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-                            subst hc; exact nomatch hEq
-                        · split at hb; · exact nomatch hb
-                          obtain rfl := Option.some.inj hb
-                          intro c hc tbl hEq
-                          simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-                          subst hc; exact nomatch hEq
+                        split at hb; · exact nomatch hb
+                        obtain rfl := Option.some.inj hb
+                        intro c hc tbl hEq
+                        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+                        subst hc; exact nomatch hEq
 
 private theorem buildAssumedMutsDefnCis_go_no_projInfo
     (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
-    (blockAddr : DigestWords) (c : WConstant) (natAssumed : Bool)
-    (conv : ConvCtx) (rctx : RootConvCtx) :
+    (blockAddr : DigestWords) (natAssumed : Bool) (rctx : RootConvCtx) :
     ∀ (ms : List WMutConst) (idx rootOff : Nat) (tCur : FinalTrie .anon) (curNatOps : Bool)
       (revAcc cis : List (ConstantInfo .anon)),
       (∀ x ∈ revAcc, ∀ tbl, x ≠ .projInfo tbl) →
-      buildAssumedMutsDefnCis.go rt hashWordsFn st blockAddr c natAssumed conv rctx
+      buildAssumedMutsDefnCis.go rt hashWordsFn st blockAddr natAssumed rctx
         idx rootOff tCur curNatOps revAcc ms = some cis →
       ∀ x ∈ cis, ∀ tbl, x ≠ .projInfo tbl
   | [], _, _, _, _, revAcc, cis, hacc, h => by
@@ -7654,13 +7591,13 @@ private theorem buildAssumedMutsDefnCis_go_no_projInfo
     unfold buildAssumedMutsDefnCis.go at h; dsimp only at h
     split at h; · exact nomatch h
     split at h
-    · exact buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr c natAssumed conv rctx
+    · exact buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr natAssumed rctx
         rest _ _ _ _ revAcc cis hacc h
     · split at h; · exact nomatch h
       cases hk : d.kind with
       | thm =>
         rw [hk] at h; dsimp only at h
-        refine buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr c natAssumed conv rctx
+        refine buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr natAssumed rctx
           rest _ _ _ _ _ cis ?_ h
         intro x hx tbl hEq
         rcases List.mem_cons.mp hx with rfl | hold
@@ -7668,7 +7605,7 @@ private theorem buildAssumedMutsDefnCis_go_no_projInfo
         · exact hacc x hold tbl hEq
       | opaq =>
         rw [hk] at h; dsimp only at h
-        refine buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr c natAssumed conv rctx
+        refine buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr natAssumed rctx
           rest _ _ _ _ _ cis ?_ h
         intro x hx tbl hEq
         rcases List.mem_cons.mp hx with rfl | hold
@@ -7676,28 +7613,13 @@ private theorem buildAssumedMutsDefnCis_go_no_projInfo
         · exact hacc x hold tbl hEq
       | defn =>
         rw [hk] at h; dsimp only at h
-        split at h
-        · split at h; · exact nomatch h
-          refine buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr c natAssumed conv rctx
-            rest _ _ _ _ _ cis ?_ h
-          intro x hx tbl hEq
-          rcases List.mem_cons.mp hx with rfl | h1
-          · exact nomatch hEq
-          · cases hpu : (indexedFind? tCur 0 punitName).isNone with
-            | false => rw [hpu] at h1; exact hacc x h1 tbl hEq
-            | true =>
-              rw [hpu] at h1; dsimp only at h1
-              rw [listReverseConstInfoAux_eq, List.mem_append, List.mem_reverse] at h1
-              rcases h1 with hpu' | hold
-              · exact basisKind_declsA_no_projInfo .punitK x hpu' tbl hEq
-              · exact hacc x hold tbl hEq
-        · split at h; · exact nomatch h
-          refine buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr c natAssumed conv rctx
-            rest _ _ _ _ _ cis ?_ h
-          intro x hx tbl hEq
-          rcases List.mem_cons.mp hx with rfl | hold
-          · exact nomatch hEq
-          · exact hacc x hold tbl hEq
+        split at h; · exact nomatch h
+        refine buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr natAssumed rctx
+          rest _ _ _ _ _ cis ?_ h
+        intro x hx tbl hEq
+        rcases List.mem_cons.mp hx with rfl | hold
+        · exact nomatch hEq
+        · exact hacc x hold tbl hEq
   | .indc _ :: _, _, _, _, _, _, _, _, h | .recr _ :: _, _, _, _, _, _, _, _, h => by
     unfold buildAssumedMutsDefnCis.go at h; exact nomatch h
 
@@ -7708,7 +7630,7 @@ private theorem buildAssumedMutsDefnCis_no_projInfo
     (hb : buildAssumedMutsDefnCis rt hashWordsFn st blockAddr c ms trie natOps natAssumed = some cis) :
     ∀ x ∈ cis, ∀ tbl, x ≠ .projInfo tbl := by
   unfold buildAssumedMutsDefnCis at hb; dsimp only at hb
-  exact buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr c natAssumed _ _
+  exact buildAssumedMutsDefnCis_go_no_projInfo rt hashWordsFn st blockAddr natAssumed _
     ms 0 0 trie natOps [] cis (fun _ hm => nomatch hm) hb
 
 private theorem buildAssumedMutsRecsCis_prepAll_no_projInfo
@@ -7803,7 +7725,7 @@ private theorem buildAssumedMutsRecsCis_finishAll_no_projInfo
       rcases List.mem_cons.mp hx with rfl | hold
       · exact hpreps (.native x) List.mem_cons_self x rfl tbl hEq
       · exact hacc x hold tbl hEq
-    | modeled rKey cvR r majorIdx rulePrefix large rootOff ctorKeys member =>
+    | family rKey cvR r majorIdx rulePrefix large rootOff ctorKeys member =>
       dsimp only at h
       split at h; · exact nomatch h
       refine buildAssumedMutsRecsCis_finishAll_no_projInfo st recC natOps indLvls
@@ -8174,7 +8096,7 @@ private theorem buildAssumedMutsIndCis_projHeads
     | none =>
       rw [hbk] at hb; dsimp only at hb
       split at hb; · exact nomatch hb
-      rename_i isModeledBlock _
+      rename_i isMutualOrNested _
       cases hprep : buildAssumedMutsIndCis.prepInds rt hashWordsFn blockAddr trie natOps
           _ 0 0 trie ms with
       | none => rw [hprep] at hb; exact nomatch hb
@@ -8184,7 +8106,7 @@ private theorem buildAssumedMutsIndCis_projHeads
         have hnames := buildAssumedMutsIndCis_prepInds_name rt hashWordsFn blockAddr trie natOps _
           ms 0 0 trie trieTmp indPreps hprep
         cases hcl : buildAssumedMutsIndCis.ctorLists rt hashWordsFn blockAddr natOps
-            (Nat.beq (mutsIndcCount ms) 1 && !isModeledBlock) _ trieTmp indPreps with
+            (Nat.beq (mutsIndcCount ms) 1 && !isMutualOrNested) _ trieTmp indPreps with
         | none => rw [hcl] at hb; exact nomatch hb
         | some pcs =>
           have hnames' : ∀ pc ∈ pcs, pc.1.cvT.name = pc.1.iKey := fun pc hpc =>
@@ -8926,19 +8848,15 @@ theorem buildAssumedOneMutsDefnCis_defn_coherent
     (hmuts : blkLC.c.info = .muts ms)
     (hnth : nthMutConst? idx ms = some (.defn d))
     (hkind : d.kind = .defn)
-    (hNotPt : ∀ T, keyOfAddrWith rt st.modelKeys addr ≠ projTableName T)
+    (hNotPt : ∀ T, keyOfAddr rt addr ≠ projTableName T)
     (hb : buildAssumedOneMutsDefnCis rt hashWordsFn st addr lc idx blk trie natOps = some cis)
     (hOwn : ∀ tyA valA,
-      cis = [.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
+      cis = [.defnInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩
               valA (hintOfTag lc.hintTag)] →
-      X.find? (keyOfAddrWith rt st.modelKeys addr) =
-        some (.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
+      X.find? (keyOfAddr rt addr) =
+        some (.defnInfo ⟨keyOfAddr rt addr, levelParamsRange d.lvls, tyA⟩
               valA (hintOfTag lc.hintTag)))
-    (hPUnit : ∀ tyA valA,
-      cis = listAppendConstInfo BasisKind.punitK.declsA
-              [.defnInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩
-                valA (hintOfTag lc.hintTag)] →
-      CoherentAssumed env X cis) :
+    :
     CoherentAssumed env X cis := by
   unfold buildAssumedOneMutsDefnCis at hb; dsimp only at hb
   split at hb; · exact nomatch hb
@@ -8952,34 +8870,18 @@ theorem buildAssumedOneMutsDefnCis_defn_coherent
     split at hb; · exact nomatch hb
     split at hb; · exact nomatch hb
     rw [hkind] at hb; dsimp only at hb
-    split at hb
-    · split at hb; · exact nomatch hb
-      split at hb
-      · obtain rfl := Option.some.inj hb
-        exact hPUnit _ _ rfl
-      · obtain rfl := Option.some.inj hb
-        refine ⟨?_, ?_, ?_⟩
-        · intro ci hci
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-          subst hci; exact ⟨_, hOwn _ _ rfl, ConstCoherent.refl _⟩
-        · intro ci hci _ _ hEq
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-          subst hci; exact nomatch hEq
-        · intro ci hci T _ _ _
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-          subst hci; exact hNotPt T
-    · split at hb; · exact nomatch hb
-      obtain rfl := Option.some.inj hb
-      refine ⟨?_, ?_, ?_⟩
-      · intro ci hci
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-        subst hci; exact ⟨_, hOwn _ _ rfl, ConstCoherent.refl _⟩
-      · intro ci hci _ _ hEq
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-        subst hci; exact nomatch hEq
-      · intro ci hci T _ _ _
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-        subst hci; exact hNotPt T
+    split at hb; · exact nomatch hb
+    obtain rfl := Option.some.inj hb
+    refine ⟨?_, ?_, ?_⟩
+    · intro ci hci
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+      subst hci; exact ⟨_, hOwn _ _ rfl, ConstCoherent.refl _⟩
+    · intro ci hci _ _ hEq
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+      subst hci; exact nomatch hEq
+    · intro ci hci T _ _ _
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+      subst hci; exact hNotPt T
 
 /-! ### 7.6 Coherent `natOpGuard` Transfer (`natOpGuard_of_envExtCoherent_deps`) -/
 

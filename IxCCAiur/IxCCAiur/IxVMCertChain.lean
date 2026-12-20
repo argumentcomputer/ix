@@ -5,6 +5,7 @@ import IxCCAiur.BigNatChainBridge
 import IxCCAiur.StreamElimStageBBridge
 import IxCCAiur.IxVM.Soundness
 import IxCCAiur.IxVM.WireLift
+import IxCCAiur.IxVM.BindingWrappers
 import IxCCAiur.IxVM.VerifySemantics
 import IxCCAiur.IxVM.PartitionGlue
 import IxCK.Kernel.Model.PartitionCoherence
@@ -16,7 +17,7 @@ import Ix.Cert.Aggr.CompiledLeaf
 Assembles the end-to-end soundness theorems **`ixvmC_sound`**,
 **`ixvmC_sound_of_compileAndReplayParCertified`**, **`ixvmC_sound_inlineFuse`** (and its
 `skip`-exempting companion **`ixvmC_sound_inlineFuse_except`**), **`ixvmC_sound_consumer_ref`**,
-multi-leaf partition gluing, compiled-leaf recursive aggregation, and the IxCK 108-role reference
+multi-leaf partition gluing, compiled-leaf recursive aggregation, and the IxCK 111-role reference
 target satisfiability witness:
 
 1. **Structured parameter & run-scoped collision bridges (`toPureVerifyParams`, `CollidesWith`,
@@ -76,7 +77,7 @@ target satisfiability witness:
      `PartitionGlue.gluePartition_discharges_coherence` (universal models across every
      `SetTheory W`, `X_final.consts ≠ []`, concrete non-vacuous `PartitionSeedCovered`, strictly
      run-scoped `HashedCollision`);
-   - `ixvmC_binding_108_nonvacuous`: re-exports `Ix.Kernel.Binding.binding_108_witness`, an IxCK
+   - `ixvmC_binding_111_nonvacuous`: re-exports `Ix.Kernel.Binding.binding_111_witness`, an IxCK
      native-rule specification satisfiability witness over synthetic addresses (does not
      instantiate `ixvmC_sound`'s compiler/circuit hypotheses).
 
@@ -1592,7 +1593,7 @@ on public digest words `d` in an arbitrary set theory `V`:
    - the full claim-tied non-vacuous semantic conclusion
      `IxCCAiur.IxVM.VerifySemantics.VerifySelfContainedSemantic V p' d` (decoding `Ix.Claim.de`,
      authenticating role table & assumption trees, concrete `SeedStoredInEnv` coverage,
-     `DefEq`/`GroundedEval`/`Denotes` for `Eval`, and 108-role / equation checks for `Binding`),
+     `DefEq`/`GroundedEval`/`Denotes` for `Eval`, and 111-role / equation checks for `Binding`),
    - AND a strictly non-empty (`env.consts ≠ []`) certified kernel environment `env` satisfying
      `EnvModelT V .verified env`, `KernelModelBundle V env`, `Nonempty (Ix.Kernel.Model V env)`,
      `Ix.Kernel.Consistent env`, and no constant of type `Empty` (ruling out `Env.empty` vacuity
@@ -3743,19 +3744,19 @@ theorem ixvmC_compiled_partition_glued_sound (V : Type w) [Ix.Kernel.SetTheory V
     exact ⟨hDe, hSc, blobs, hRun⟩
   exact ixvmC_partition_glued_of_runOk.{w, u} V hBindDe hBindRun hShardsRun hCoh
 
-/-- **IxCK Native-Rule 108-Role Specification Satisfiability Witness (`ixvmC_binding_108_nonvacuous`):**
-Re-exports `Ix.Kernel.Binding.binding_108_witness V`: a synthetic-address witness demonstrating
-that the reference `Ix.Kernel.Binding` specification (108-role `RoleTable` + `IxCK` kernel
+/-- **IxCK Native-Rule 111-Role Specification Satisfiability Witness (`ixvmC_binding_111_nonvacuous`):**
+Re-exports `Ix.Kernel.Binding.binding_111_witness V`: a synthetic-address witness demonstrating
+that the reference `Ix.Kernel.Binding` specification (111-role `RoleTable` + `IxCK` kernel
 environment admitting `Ix.Kernel.Model V env`, `Ix.Kernel.Consistent env`, `BaseKit`,
 `strLitSupported`, `Shapes`, and `PrimEqnEnv`) is inhabitable in every set theory `V`.
 
 Scope note (`A2-F6` / `R1-5`): this theorem witnesses satisfiability of the reference IxCK
 native-rule binding target over synthetic addresses only; it does NOT mention the compiled
 verifier or instantiate the compiler/circuit hypotheses of `ixvmC_sound`. -/
-theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
+theorem ixvmC_binding_111_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
     ∃ (tbl : Ix.Kernel.RoleTable) (ds : List (Ix.Kernel.Declaration .anon))
       (ev : Ix.Kernel.Evidences .anon) (env : Ix.Kernel.Env .anon) (F : Nat),
-      tbl.bound.size = 108 ∧
+      tbl.bound.size = 111 ∧
       (∀ r : Ix.Kernel.Role, (tbl.addressOf? r).isSome = true) ∧
       tbl.wireWF = true ∧
       Ix.Kernel.RoleTable.ofBytes tbl.toBytes = some tbl ∧
@@ -3765,9 +3766,9 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
       Ix.Kernel.Consistent env ∧
       Ix.Kernel.Binding.BaseKit env ∧
       Ix.Kernel.strLitSupported env = true ∧
-      Ix.Kernel.Binding.Shapes (· < 77) env ∧
+      Ix.Kernel.Binding.Shapes (· < 80) env ∧
       Ix.Kernel.Binding.PrimEqnEnv env :=
-  Ix.Kernel.Binding.binding_108_witness V
+  Ix.Kernel.Binding.binding_111_witness V
 
 /-! ## Section 7: Executable Sanity `#guard`s & Mechanical Axiom Fences -/
 
@@ -3869,9 +3870,9 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_compiled_partition_glued_sound
 
-/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_binding_108_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_binding_111_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms ixvmC_binding_108_nonvacuous
+#print axioms ixvmC_binding_111_nonvacuous
 
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.paramsStreamReadersWorld_unfusedWorldExcept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

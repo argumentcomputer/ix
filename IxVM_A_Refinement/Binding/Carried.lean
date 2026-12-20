@@ -7,16 +7,16 @@ import IxVM_A_Refinement.Assembly.LateSkeleton
 every limit. The binding fold reaches the carried limits only (`Carried`: no limit, the group
 count, a group's validation limit), and lowering to the others needs the projection guard
 there. This file composes the halves through `BW X` instead (`BFacts`: the prefix invariant at
-the carried limits), so the binding half is the fold's invariant on the 77 groups as it stands.
+the carried limits), so the binding half is the fold's invariant on the 80 groups as it stands.
 
 * `typing_skeleton_core_lim`: `typing_skeleton_core_at` with the witness's prefix invariant read
   at the walk's limit only, and block wholeness, in place of `Facts` (the body is that theorem's,
   which reads `Facts` at those two places only).
 * `typing_skeleton_carried`: the typing half for `BW X`, from a walk whose limit is one a typing
-  claim's context carries (`WalkLim`: `some 77` for a claim that validates its table, none for
+  claim's context carries (`WalkLim`: `some 80` for a claim that validates its table, none for
   one that assumes it). The claim layer's walk export carries it (`TopWalkCore.topLim`).
 * `bfacts_all_groups`, `bw_of_bnd`, `binding_skeleton_bw`: the binding half for `BW X`, from the
-  fold's invariant on the 77 groups, with no lowering.
+  fold's invariant on the 80 groups, with no lowering.
 * `composed_skeleton_carried`: the composed statement from the binding fold's hypotheses, the
   typing walk and its limit, and the typing steps.
 
@@ -39,19 +39,19 @@ open IxVM_A (F)
 /-! ## The limits of a typing claim -/
 
 /-- **The limits a typing claim's context carries**: the group count for a claim that validates
-its table (validator 3, `Mk(tbl, 77, _)`), none for one that assumes it (validator 4,
+its table (validator 3, `Mk(tbl, 80, _)`), none for one that assumes it (validator 4,
 `Assumed`). -/
-def TypingLim (lim : Option Nat) : Prop := lim = some 77 ∨ lim = none
+def TypingLim (lim : Option Nat) : Prop := lim = some 80 ∨ lim = none
 
 theorem carried_of_typingLim {lim : Option Nat} (h : TypingLim lim) : Carried lim := by
   rcases h with h | h
   · exact Or.inr (Or.inl h)
   · exact Or.inl h
 
-/-- **Every limit is within the 77 groups.** -/
-theorem limWithin_77 (t : Ix.Kernel.RoleTable) (lim : Option Nat) :
-    LimWithin (· < 77) t lim :=
-  fun r _ _ => RoleVal.groupOf_lt_77 r
+/-- **Every limit is within the 80 groups.** -/
+theorem limWithin_80 (t : Ix.Kernel.RoleTable) (lim : Option Nat) :
+    LimWithin (· < 80) t lim :=
+  fun r _ _ => RoleVal.groupOf_lt_80 r
 
 /-- **The walk's limit is one a typing claim's context carries** (claim layer: the walk export's
 `topLim` field). -/
@@ -232,22 +232,22 @@ theorem Shapes.mono {G G' : Nat → Prop} {env : Ix.Kernel.Env .anon}
   nonempty := fun hg => h.nonempty (hG _ hg)
   eqns := fun r h46 hg => h.eqns r h46 (hG r hg)
 
-/-- **The internal invariant on the 77 groups is the internal invariant on every group**: every
-limit is within the 77 groups, and every role's group is one of them. -/
+/-- **The internal invariant on the 80 groups is the internal invariant on every group**: every
+limit is within the 80 groups, and every role's group is one of them. -/
 theorem bfacts_all_groups {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (h : BFacts.{u} t (· < 77) R env) : BFacts.{u} t (fun _ => True) R env where
-  inv := fun E hE lim hc _ => h.inv E hE lim hc (limWithin_77 t lim)
+    (h : BFacts.{u} t (· < 80) R env) : BFacts.{u} t (fun _ => True) R env where
+  inv := fun E hE lim hc _ => h.inv E hE lim hc (limWithin_80 t lim)
   whole := h.whole
   opsPinned := h.opsPinned
   opsAdmitted := fun _ _ _ => trivial
-  shapes := Shapes.mono (fun r _ => RoleVal.groupOf_lt_77 r) h.shapes
+  shapes := Shapes.mono (fun r _ => RoleVal.groupOf_lt_80 r) h.shapes
 
-/-- **The invariant on the 77 groups gives a table witness on every group for `BW X`**, with
+/-- **The invariant on the 80 groups gives a table witness on every group for `BW X`**, with
 no lowering of the limit. -/
 theorem bw_of_bnd
     {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (hX : X t (· < 77) R env → X t (fun _ => True) R env) (h : Bnd.{u} X t (· < 77) R env) :
+    (hX : X t (· < 80) R env → X t (fun _ => True) R env) (h : Bnd.{u} X t (· < 80) R env) :
     TableWitness.{u} (BW.{u} X) t (fun _ => True) R env := by
   have hs : TableShape.{u} t (fun g => g < Ix.SpecDigest.groups.length) R env := by
     rw [groups_length]
@@ -268,10 +268,10 @@ theorem binding_skeleton_bw
   · exact Or.inl hcol
   · obtain ⟨env₆, hb6⟩ := hbase t ρ Rs hrun hall
     obtain ⟨env, -, hb⟩ := fold_groups hall hb6 (hadm t ρ Rs hrun)
-      (hstep t ρ Rs hrun hall) 77 (by omega) (Nat.le_refl 77)
-    have hlast := hadm t ρ Rs hrun 76 (by omega) (by omega)
-    exact Or.inr ⟨tb, t, Rs 77, env, htb, hadmt, hall,
-      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, bw_of_bnd (hX t (Rs 77) env) hb⟩
+      (hstep t ρ Rs hrun hall) 80 (by omega) (Nat.le_refl 80)
+    have hlast := hadm t ρ Rs hrun 79 (by omega) (by omega)
+    exact Or.inr ⟨tb, t, Rs 80, env, htb, hadmt, hall,
+      loadedBy_sub hload hlast.loaded hlast.loadedBlobs, bw_of_bnd (hX t (Rs 80) env) hb⟩
 
 /-! ## The composed statement -/
 

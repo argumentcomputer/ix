@@ -174,7 +174,7 @@ unsafe def metaSide (path : System.FilePath) (wanted : Name → Bool) : IO Seen 
   let mut types : Std.HashMap (Ix.Kernel.Key .meta) (Ix.Kernel.Expr .meta) := {}
   for address in s.ordered do
     let some source := s.store[address]? | continue
-    let rdE := Ix.Kernel.Reader.readRecord cxM st address source
+    let rdE := Ix.Kernel.Reader.readRecordBare cxM st address source
     if let .error e := rdE then
       IO.println s!"  meta: record {address} ({(env.addrToName[address]?).map toString}) refused: {e}"
     let .ok rd := rdE | continue
@@ -196,7 +196,7 @@ unsafe def metaSide (path : System.FilePath) (wanted : Name → Bool) : IO Seen 
               some (norm (Ix.KernelDisplay.renderTerm rcx v)))
             seen := { seen with terms := seen.terms.insert n printed }
       | _ => pure ()
-    let (cm', e) := cm.steps evM rd.decls
+    let (cm', e) := cm.steps evM rd
     cm := cm'
     if let some e := e then
       let ns := (rd.decls.toList.flatMap Benchmarks.Kernel.CheckIxeMeta.declaredKeys).filterMap nameOf
@@ -258,7 +258,7 @@ unsafe def sourceSide (consts : Array (Name × ConstantInfo)) (leanEnv : Environ
           seen := { seen with terms := seen.terms.insert n printed }
         | _ => pure ()
     let before := checker.fe
-    let (c', err) := checker.step ev d
+    let (c', err) := Tests.Ix.Kernel.SourceIngressStep.stepSource ev checker d
     checker := c'
     if let some e := err then
       unless names.any wanted do IO.println s!"  source: {names.take 3} fails: {e}"

@@ -139,10 +139,23 @@ def nestCanonSubFO (names : List (Key md)) (us : List Level) (n : Nat) (c : Key 
     | none => none
   else none
 
+/-- The application spine must end in exactly the requested number of
+placeholder variables, in order from index zero. -/
+def placeholderAppFO : Expr md → Nat → Option (Key md × List Level)
+  | .const c us, n => if Nat.beq n 0 then some (c, us) else none
+  | .app f a, n =>
+    match n with
+    | 0 => none
+    | k + 1 =>
+      match a with
+      | .fvar j _ => if Nat.beq j k then placeholderAppFO f k else none
+      | _ => none
+  | _, _ => none
+
 /-- First-order `e.appHole? (nestCanonSub names us n) 0 n`. -/
 def nestCanonHoleFO (names : List (Key md)) (us : List Level) (n : Nat) (e : Expr md) :
     Option (Expr md) :=
-  match e.phApp? 0 n with
+  match placeholderAppFO e n with
   | some p => nestCanonSubFO names us n p.1 p.2
   | none => none
 
@@ -236,59 +249,62 @@ def nestCrestFO (names : List (Key md)) (us : List Level) (ds holes : List (Expr
   | some t => some (replaceAppsKeyMapFO names us ds.length ds holes t)
   | none => none
 
-mutual
-
-/-- First-order `nestHoleImg`. -/
-def nestHoleImgFO (cf : NestCtxF md) (prog : List (NestHole md)) (i : Nat) : Option (Expr md) :=
-  match prog with
+/-- The newest image wins. Below the generated keys the original parameters
+are supplied by the enclosing context. -/
+def lookupHoleFO (cf : NestCtxF md) (images : List (Nat × Expr md)) (i : Nat) : Option (Expr md) :=
+  match images with
   | [] =>
     if Nat.ble cf.nP i && Nat.blt i (cf.hiAt 0) then
       some (Expr.mkAppN (.const (cf.names.getD (i - cf.nP) default) (levelParamsToLevels cf.lps))
         cf.params)
     else none
-  | h :: prog' =>
-    if Nat.beq i (cf.hiAt prog'.length) then
-      some (Expr.mkAppN (.const h.key.cname h.key.lvls) (replaceFVarsImgListFO cf prog' h.key.ds))
-    else nestHoleImgFO cf prog' i
-termination_by (prog.length, 0)
+  | h :: rest =>
+    if Nat.beq i h.1 then some h.2 else lookupHoleFO cf rest i
 
-/-- First-order `e.replaceFVars (nestHoleImg ctx prog)`. -/
-def replaceFVarsImgFO (cf : NestCtxF md) (prog : List (NestHole md)) (e : Expr md) : Expr md :=
+/-- First-order `e.replaceFVars (nestHoleImg ctx images)`. -/
+def substHoleFO (cf : NestCtxF md) (images : List (Nat × Expr md)) (e : Expr md) : Expr md :=
   match e with
   | .bvar i => .bvar i
   | .fvar i ty =>
-    match nestHoleImgFO cf prog i with
+    match lookupHoleFO cf images i with
     | some v => v
     | none => .fvar i ty
   | .sort u => .sort u
   | .const n us => .const n us
-  | .app a b => .app (replaceFVarsImgFO cf prog a) (replaceFVarsImgFO cf prog b)
-  | .lam ty body m => .lam (replaceFVarsImgFO cf prog ty) (replaceFVarsImgFO cf prog body) m
+  | .app a b => .app (substHoleFO cf images a) (substHoleFO cf images b)
+  | .lam ty body m => .lam (substHoleFO cf images ty) (substHoleFO cf images body) m
   | .forallE ty body m =>
-    .forallE (replaceFVarsImgFO cf prog ty) (replaceFVarsImgFO cf prog body) m
+    .forallE (substHoleFO cf images ty) (substHoleFO cf images body) m
   | .letE ty v body l =>
-    .letE (replaceFVarsImgFO cf prog ty) (replaceFVarsImgFO cf prog v)
-      (replaceFVarsImgFO cf prog body) l
+    .letE (substHoleFO cf images ty) (substHoleFO cf images v)
+      (substHoleFO cf images body) l
   | .lit l => .lit l
-  | .proj s i x => .proj s i (replaceFVarsImgFO cf prog x)
-termination_by (prog.length, sizeOf e + 1)
+  | .proj s i x => .proj s i (substHoleFO cf images x)
 
-/-- First-order `es.map (·.replaceFVars (nestHoleImg ctx prog))`. -/
-def replaceFVarsImgListFO (cf : NestCtxF md) (prog : List (NestHole md)) (es : List (Expr md)) :
+/-- First-order `es.map (·.replaceFVars (nestHoleImg ctx images))`. -/
+def substHoleListFO (cf : NestCtxF md) (images : List (Nat × Expr md)) (es : List (Expr md)) :
     List (Expr md) :=
   match es with
   | [] => []
-  | e :: rest => replaceFVarsImgFO cf prog e :: replaceFVarsImgListFO cf prog rest
-termination_by (prog.length, sizeOf es + 1)
+  | e :: rest => substHoleFO cf images e :: substHoleListFO cf images rest
 
-end
+/-- Each nested constructor only refers to earlier holes. Computing those
+images first makes lookup, expression traversal and list traversal independently
+structural and shares each image across all occurrences of its variable. -/
+def holeImagesFO (cf : NestCtxF md) : List (NestHole md) → List (Nat × Expr md)
+  | [] => []
+  | h :: rest =>
+    let images := holeImagesFO cf rest
+    let image := Expr.mkAppN (.const h.key.cname h.key.lvls) (substHoleListFO cf images h.key.ds)
+    (cf.hiAt rest.length, image) :: images
 
 /-- First-order `nestCtorNf`. -/
 def nestCtorNfFO (cf : NestCtxF md) (prog : List (NestHole md)) (hi : Nat) (us : List Level)
     (ds : List (Expr md)) (cv : ConstantVal md) (nds : List (Expr md × BinderMeta))
     (cur : Expr md) : NestCtorNf md :=
-  ⟨cv.name, us, replaceFVarsImgListFO cf prog ds,
-    replaceFVarsImgFO cf prog (closeTelescopeFO nds hi cur)⟩
+  let images := holeImagesFO cf prog
+  ⟨cv.name, us, substHoleListFO cf images ds,
+    substHoleFO cf images (closeTelescopeFO nds hi cur)⟩
 
 /-- `NestFieldKind` is not `.ordinary`. -/
 def kindNotOrdinaryFO : NestFieldKind → Bool

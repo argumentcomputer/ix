@@ -4,8 +4,8 @@ import IxVM_A_Refinement.Binding.EqnsKit
 
 /-! # Certified `Int` primitive equations (`PrimEqnEnv`)
 
-Derives `Core.PrimEqnEnv env` from `BaseKit env` and `Shapes (· < 77) env`, turning the
-validated equations of `Decidable`, `ite`, `Nat.decEq`, and the `Int` family (groups `46..76`)
+Derives `Core.PrimEqnEnv env` from `BaseKit env` and `Shapes (· < 80) env`, turning the
+validated equations of `Decidable`, `ite`, `Nat.decEq`, and the `Int` family (groups `46..79`)
 into closed kernel `Red` derivations on canonical `intLitExpr` and `Nat` literal terms at every
 depth. -/
 
@@ -188,12 +188,12 @@ theorem applyEqn1 (bk : BaseKit env) {r : Role} {e : Ix.Kernel.Equation .anon}
     have hRedL : Red env 0 (.app (.lam T₀w (lhsW.abstract1 0) { pw := .never }) ha.witness)
         (fvarSubst 0 ha.witness lhsW) := by
       have h := Red.beta (env := env) (d := 0) (ty := T₀w) (body := lhsW.abstract1 0)
-        (mb := { pw := .never }) ha.wInfer.toIO .refl
+        (mb := { pw := .never }) ha.wInfer.toIOGrade .refl
       rwa [abstract1_instantiate1_eq_fvarSubst hLhsO.wClosed] at h
     have hRedR : Red env 0 (.app (.lam T₀w (rhsW.abstract1 0) { pw := .never }) ha.witness)
         (fvarSubst 0 ha.witness rhsW) := by
       have h := Red.beta (env := env) (d := 0) (ty := T₀w) (body := rhsW.abstract1 0)
-        (mb := { pw := .never }) ha.wInfer.toIO .refl
+        (mb := { pw := .never }) ha.wInfer.toIOGrade .refl
       rwa [abstract1_instantiate1_eq_fvarSubst hRhsO.wClosed] at h
     exact OpenAt.defEq_chain hAppL hAppR (.app hde .refl) hRedL hLhsInst hRedR hRhsInst
   · have hlen : cv.levelParams.length = 0 := Option.some.inj (hlv.symm.trans hlv0)
@@ -286,7 +286,7 @@ theorem applyEqn2 (bk : BaseKit env) {r : Role} {e : Ix.Kernel.Equation .anon}
         (.lam T₁w ((fvarSubst 0 ha.witness lhsW).abstract1 1) { pw := .never }) := by
       have h := Red.beta (env := env) (d := 0) (ty := T₀w)
         (body := (Ix.Kernel.Expr.lam T₁w (lhsW.abstract1 1) { pw := .never }).abstract1 0)
-        (mb := { pw := .never }) ha.wInfer.toIO .refl
+        (mb := { pw := .never }) ha.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, hDom1.wClosed, looseBVarsBounded_abstract1' hLhsO.wClosed])] at h
       simpa [fvarSubst, fvarSubst_of_not_hasFvar hT1wCl,
         ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) ha.wClosed.1] using h
@@ -295,14 +295,14 @@ theorem applyEqn2 (bk : BaseKit env) {r : Role} {e : Ix.Kernel.Equation .anon}
         (fvarSubst 1 hb.witness (fvarSubst 0 ha.witness lhsW)) := by
       have h := Red.beta (env := env) (d := 0) (ty := T₁w)
         (body := (fvarSubst 0 ha.witness lhsW).abstract1 1)
-        (mb := { pw := .never }) hb.wInfer.toIO .refl
+        (mb := { pw := .never }) hb.wInfer.toIOGrade .refl
       rwa [abstract1_instantiate1_eq_fvarSubst (fvarSubst_looseBVarsBounded ha.wClosed.2 hLhsO.wClosed)] at h
     have hRedR1 : Red env 0
         (.app (.lam T₀w ((Ix.Kernel.Expr.lam T₁w (rhsW.abstract1 1) { pw := .never }).abstract1 0) { pw := .never }) ha.witness)
         (.lam T₁w ((fvarSubst 0 ha.witness rhsW).abstract1 1) { pw := .never }) := by
       have h := Red.beta (env := env) (d := 0) (ty := T₀w)
         (body := (Ix.Kernel.Expr.lam T₁w (rhsW.abstract1 1) { pw := .never }).abstract1 0)
-        (mb := { pw := .never }) ha.wInfer.toIO .refl
+        (mb := { pw := .never }) ha.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, hDom1.wClosed, looseBVarsBounded_abstract1' hRhsO.wClosed])] at h
       simpa [fvarSubst, fvarSubst_of_not_hasFvar hT1wCl,
         ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) ha.wClosed.1] using h
@@ -311,7 +311,7 @@ theorem applyEqn2 (bk : BaseKit env) {r : Role} {e : Ix.Kernel.Equation .anon}
         (fvarSubst 1 hb.witness (fvarSubst 0 ha.witness rhsW)) := by
       have h := Red.beta (env := env) (d := 0) (ty := T₁w)
         (body := (fvarSubst 0 ha.witness rhsW).abstract1 1)
-        (mb := { pw := .never }) hb.wInfer.toIO .refl
+        (mb := { pw := .never }) hb.wInfer.toIOGrade .refl
       rwa [abstract1_instantiate1_eq_fvarSubst (fvarSubst_looseBVarsBounded ha.wClosed.2 hRhsO.wClosed)] at h
     exact OpenAt.defEq_chain hAppL2 hAppR2 (.app (.app hde .refl) .refl)
       (.trans (.appFn hRedL1) hRedL2) hLhsInst (.trans (.appFn hRedR1) hRedR2) hRhsInst
@@ -487,7 +487,7 @@ stay transparent without `Prop`-to-`Type` elimination. -/
 structure IntKit (env : Ix.Kernel.Env .anon)
     (wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd : KExpr) where
   bk : BaseKit env
-  shapes : Shapes (· < 77) env
+  shapes : Shapes (· < 80) env
   decAt : ClosedAt env (.const (.role .decidable) [])
     (.forallE (.sort .zero) (.sort (.succ .zero)) { pw := .never })
   decW : decAt.witness = wDec
@@ -637,39 +637,39 @@ structure IntKit (env : Ix.Kernel.Env .anon)
         { pw := .never }).abstract1 0)
       { pw := .never }).hasFvar = false
 
-/-! ### Constructing `IntKit` from `BaseKit` and `Shapes (· < 77)` -/
+/-! ### Constructing `IntKit` from `BaseKit` and `Shapes (· < 80)` -/
 
 section BuildIntKit
 
 variable {env : Ix.Kernel.Env .anon}
 
-theorem eqnsShape_of (hs : Shapes (· < 77) env) (r : Role)
+theorem eqnsShape_of (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ Ix.SpecDigest.groupOf r) : EqnsRoleShape env r :=
-  hs.eqns r h46 (RoleVal.groupOf_lt_77 r)
+  hs.eqns r h46 (RoleVal.groupOf_lt_80 r)
 
-theorem roleExact_eqns (hs : Shapes (· < 77) env) (r : Role)
+theorem roleExact_eqns (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ Ix.SpecDigest.groupOf r) (h5 : RoleVal.roleSpecKindNat r = 5) :
     RoleExactTy env r :=
   ((eqnsShape_of hs r h46).1 h5).1
 
-theorem roleExact_anchor_of (hs : Shapes (· < 77) env) (r ar : Role)
+theorem roleExact_anchor_of (hs : Shapes (· < 80) env) (r ar : Role)
     (h46 : 46 ≤ Ix.SpecDigest.groupOf r) (h5 : RoleVal.roleSpecKindNat r = 5)
     (har : ar ∈ eqnsAnchorsOf r) : RoleExactTy env ar :=
   ((eqnsShape_of hs r h46).1 h5).2.1 ar har
 
-theorem roleExact_walked (hs : Shapes (· < 77) env) (r : Role)
+theorem roleExact_walked (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ Ix.SpecDigest.groupOf r) (h1 : RoleVal.roleSpecKindNat r = 1)
     (hw : RoleVal.anchorWalked r = true) : RoleExactTy env r :=
   (eqnsShape_of hs r h46).2 h1 hw
 
-theorem eqnValid_of (hs : Shapes (· < 77) env) (r : Role)
+theorem eqnValid_of (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ Ix.SpecDigest.groupOf r) (h5 : RoleVal.roleSpecKindNat r = 5)
     {k : Nat} {e : Ix.Kernel.Equation .anon} (hget : (eqnsOfRole r)[k]? = some e) :
     EqnValid env r e :=
   ((eqnsShape_of hs r h46).1 h5).2.2 e (List.mem_of_getElem? hget)
 
-/-- Build `IntKit` from `BaseKit env` and `Shapes (· < 77) env`. -/
-theorem intKit_exists (bk : BaseKit env) (hs : Shapes (· < 77) env) :
+/-- Build `IntKit` from `BaseKit env` and `Shapes (· < 80) env`. -/
+theorem intKit_exists (bk : BaseKit env) (hs : Shapes (· < 80) env) :
     ∃ wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd,
       Nonempty (IntKit env wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd) := by
   have hsc := bk.storeClosed
@@ -1465,7 +1465,7 @@ theorem decide_isTrue (ik : IntKit env wDec wNot wDecide wInt wIntLe wIntOfNat w
           ((Ix.Kernel.Expr.app (.app wDecide (.fvar 0 (.sort .zero)))
             (.app (.app ik.isTrueAt.witness (.fvar 0 (.sort .zero)))
               (.fvar 1 (.fvar 0 (.sort .zero))))).abstract1 1) { pw := .never }).abstract1 0)
-        hp.wInfer.toIO .refl
+        hp.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, lbb_of_lbb0 ik.wDecide_cl.2, lbb_of_lbb0 ik.isTrueAt.wClosed.2])] at h1
       simpa [fvarSubst, ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) hp.wClosed.1,
         fvarSubst_of_not_hasFvar ik.wDecide_cl.1, fvarSubst_of_not_hasFvar ik.isTrueAt.wClosed.1] using h1
@@ -1478,7 +1478,7 @@ theorem decide_isTrue (ik : IntKit env wDec wNot wDecide wInt wIntLe wIntOfNat w
       have h1 := Red.beta (env := env) (d := 0) (ty := hp.witness) (mb := { pw := .never })
         (body := (Ix.Kernel.Expr.app (.app wDecide hp.witness)
           (.app (.app ik.isTrueAt.witness hp.witness) (.fvar 1 (.fvar 0 (.sort .zero))))).abstract1 1)
-        hh.wInfer.toIO .refl
+        hh.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, ik.wDecide_cl.2, ik.isTrueAt.wClosed.2, hp.wClosed.2])] at h1
       simpa [fvarSubst, fvarSubst_of_not_hasFvar ik.wDecide_cl.1,
         fvarSubst_of_not_hasFvar ik.isTrueAt.wClosed.1, fvarSubst_of_not_hasFvar hp.wClosed.1] using h1
@@ -1489,13 +1489,13 @@ theorem decide_isTrue (ik : IntKit env wDec wNot wDecide wInt wIntLe wIntOfNat w
         (.lam hp.witness (BaseKit.trueE.abstract1 1) { pw := .never }) := by
       have h1 := Red.beta (env := env) (d := 0) (ty := .sort .zero) (mb := { pw := .never })
         (body := (Ix.Kernel.Expr.lam (.fvar 0 (.sort .zero)) (BaseKit.trueE.abstract1 1) { pw := .never }).abstract1 0)
-        hp.wInfer.toIO .refl
+        hp.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by decide)] at h1
       simpa [fvarSubst, ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) hp.wClosed.1] using h1
     have hRedR2 : Red env 0
         (.app (.lam hp.witness (BaseKit.trueE.abstract1 1) { pw := .never }) hh.witness) BaseKit.trueE := by
       have h1 := Red.beta (env := env) (d := 0) (ty := hp.witness) (mb := { pw := .never })
-        (body := BaseKit.trueE.abstract1 1) hh.wInfer.toIO .refl
+        (body := BaseKit.trueE.abstract1 1) hh.wInfer.toIOGrade .refl
       simpa [Ix.Kernel.Expr.abstract1, Ix.Kernel.Expr.instantiate1] using h1
     exact OpenAt.defEq_chain hAppL2 hAppR2 (.app (.app hde .refl) .refl)
       (.trans (.appFn hRedL1) hRedL2) hLhsDe (.trans (.appFn hRedR1) hRedR2) .refl
@@ -1604,7 +1604,7 @@ private theorem decide_isFalse (ik : IntKit env wDec wNot wDecide wInt wIntLe wI
           ((Ix.Kernel.Expr.app (.app wDecide (.fvar 0 (.sort .zero)))
             (.app (.app ik.isFalseAt.witness (.fvar 0 (.sort .zero)))
               (.fvar 1 (.app wNot (.fvar 0 (.sort .zero)))))).abstract1 1) { pw := .never }).abstract1 0)
-        hp.wInfer.toIO .refl
+        hp.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, ik.wNot_cl.2, lbb_of_lbb0 ik.wDecide_cl.2, lbb_of_lbb0 ik.isFalseAt.wClosed.2])] at h1
       simpa [fvarSubst, ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) hp.wClosed.1,
         fvarSubst_of_not_hasFvar ik.wNot_cl.1, fvarSubst_of_not_hasFvar ik.wDecide_cl.1,
@@ -1620,7 +1620,7 @@ private theorem decide_isFalse (ik : IntKit env wDec wNot wDecide wInt wIntLe wI
         (body := (Ix.Kernel.Expr.app (.app wDecide hp.witness)
           (.app (.app ik.isFalseAt.witness hp.witness)
             (.fvar 1 (.app wNot (.fvar 0 (.sort .zero)))))).abstract1 1)
-        hh.wInfer.toIO .refl
+        hh.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, ik.wDecide_cl.2, ik.isFalseAt.wClosed.2, hp.wClosed.2])] at h1
       simpa [fvarSubst, fvarSubst_of_not_hasFvar ik.wDecide_cl.1,
         fvarSubst_of_not_hasFvar ik.isFalseAt.wClosed.1, fvarSubst_of_not_hasFvar hp.wClosed.1] using h1
@@ -1631,14 +1631,14 @@ private theorem decide_isFalse (ik : IntKit env wDec wNot wDecide wInt wIntLe wI
         (.lam (.app wNot hp.witness) (BaseKit.falseE.abstract1 1) { pw := .never }) := by
       have h1 := Red.beta (env := env) (d := 0) (ty := .sort .zero) (mb := { pw := .never })
         (body := (Ix.Kernel.Expr.lam (.app wNot (.fvar 0 (.sort .zero))) (BaseKit.falseE.abstract1 1) { pw := .never }).abstract1 0)
-        hp.wInfer.toIO .refl
+        hp.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, ik.wNot_cl.2])] at h1
       simpa [fvarSubst, ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) hp.wClosed.1,
         fvarSubst_of_not_hasFvar ik.wNot_cl.1] using h1
     have hRedR2 : Red env 0
         (.app (.lam (.app wNot hp.witness) (BaseKit.falseE.abstract1 1) { pw := .never }) hh.witness) BaseKit.falseE := by
       have h1 := Red.beta (env := env) (d := 0) (ty := .app wNot hp.witness) (mb := { pw := .never })
-        (body := BaseKit.falseE.abstract1 1) hh.wInfer.toIO .refl
+        (body := BaseKit.falseE.abstract1 1) hh.wInfer.toIOGrade .refl
       simpa [Ix.Kernel.Expr.abstract1, Ix.Kernel.Expr.instantiate1] using h1
     exact OpenAt.defEq_chain hAppL2 hAppR2 (.app (.app hde .refl) .refl)
       (.trans (.appFn hRedL1) hRedL2) hLhsDe (.trans (.appFn hRedR1) hRedR2) .refl
@@ -1816,7 +1816,7 @@ private theorem red_beta5 {d2 bodyW a0 a1 a2 a3 a4 : KExpr} {mb : Ix.Kernel.Bind
             ((Ix.Kernel.Expr.lam ha0.witness ((fvarSubst 0 ha0.witness bodyW).abstract1 4) mb).abstract1 3)
             mb).abstract1 2) mb).abstract1 1) mb) := by
     have h := Red.beta (env := env) (d := 0) (ty := .sort (.succ .zero)) (body := b1.abstract1 0)
-      (mb := mb) ha0.wInfer.toIO .refl
+      (mb := mb) ha0.wInfer.toIOGrade .refl
     rw [abstract1_instantiate1_eq_fvarSubst hb1Bl] at h
     simpa [b1, b2, b3, b4, fvarSubst, hd2No0,
       ← fvarSubst_abstract1_comm (by decide : (0 : Nat) ≠ 1) ha0.wClosed.1,
@@ -1837,7 +1837,7 @@ private theorem red_beta5 {d2 bodyW a0 a1 a2 a3 a4 : KExpr} {mb : Ix.Kernel.Bind
       (body := (Ix.Kernel.Expr.lam d2
         ((Ix.Kernel.Expr.lam ha0.witness
           ((Ix.Kernel.Expr.lam ha0.witness ((fvarSubst 0 ha0.witness bodyW).abstract1 4) mb).abstract1 3)
-          mb).abstract1 2) mb).abstract1 1) ha1.wInfer.toIO .refl
+          mb).abstract1 2) mb).abstract1 1) ha1.wInfer.toIOGrade .refl
     have hbl : (Ix.Kernel.Expr.lam d2
         ((Ix.Kernel.Expr.lam ha0.witness
           ((Ix.Kernel.Expr.lam ha0.witness ((fvarSubst 0 ha0.witness bodyW).abstract1 4) mb).abstract1 3)
@@ -1860,7 +1860,7 @@ private theorem red_beta5 {d2 bodyW a0 a1 a2 a3 a4 : KExpr} {mb : Ix.Kernel.Bind
     have h := Red.beta (env := env) (d := 0) (ty := fvarSubst 1 ha1.witness d2) (mb := mb)
       (body := (Ix.Kernel.Expr.lam ha0.witness
         ((Ix.Kernel.Expr.lam ha0.witness ((fvarSubst 1 ha1.witness (fvarSubst 0 ha0.witness bodyW)).abstract1 4) mb).abstract1 3)
-        mb).abstract1 2) ha2.wInfer.toIO .refl
+        mb).abstract1 2) ha2.wInfer.toIOGrade .refl
     have hbl : (Ix.Kernel.Expr.lam ha0.witness
         ((Ix.Kernel.Expr.lam ha0.witness ((fvarSubst 1 ha1.witness (fvarSubst 0 ha0.witness bodyW)).abstract1 4) mb).abstract1 3)
         mb).looseBVarsBounded 0 = true := by
@@ -1878,7 +1878,7 @@ private theorem red_beta5 {d2 bodyW a0 a1 a2 a3 a4 : KExpr} {mb : Ix.Kernel.Bind
         ((fvarSubst 3 ha3.witness (fvarSubst 2 ha2.witness (fvarSubst 1 ha1.witness (fvarSubst 0 ha0.witness bodyW)))).abstract1 4) mb) := by
     have h := Red.beta (env := env) (d := 0) (ty := ha0.witness) (mb := mb)
       (body := (Ix.Kernel.Expr.lam ha0.witness ((fvarSubst 2 ha2.witness (fvarSubst 1 ha1.witness (fvarSubst 0 ha0.witness bodyW))).abstract1 4) mb).abstract1 3)
-      ha3.wInfer.toIO .refl
+      ha3.wInfer.toIOGrade .refl
     have hbl : (Ix.Kernel.Expr.lam ha0.witness ((fvarSubst 2 ha2.witness (fvarSubst 1 ha1.witness (fvarSubst 0 ha0.witness bodyW))).abstract1 4) mb).looseBVarsBounded 0 = true := by
       simp [Ix.Kernel.Expr.looseBVarsBounded, lbb_abstract1_succ, ha0.wClosed.2,
         lbb_of_lbb0 (fvarSubst_looseBVarsBounded ha2.wClosed.2 (fvarSubst_looseBVarsBounded ha1.wClosed.2 (fvarSubst_looseBVarsBounded ha0.wClosed.2 hbodyBl)))]
@@ -1893,7 +1893,7 @@ private theorem red_beta5 {d2 bodyW a0 a1 a2 a3 a4 : KExpr} {mb : Ix.Kernel.Bind
         (fvarSubst 1 ha1.witness (fvarSubst 0 ha0.witness bodyW))))) := by
     have h := Red.beta (env := env) (d := 0) (ty := ha0.witness) (mb := mb)
       (body := (fvarSubst 3 ha3.witness (fvarSubst 2 ha2.witness (fvarSubst 1 ha1.witness (fvarSubst 0 ha0.witness bodyW)))).abstract1 4)
-      ha4.wInfer.toIO .refl
+      ha4.wInfer.toIOGrade .refl
     rwa [abstract1_instantiate1_eq_fvarSubst
       (fvarSubst_looseBVarsBounded ha3.wClosed.2 (fvarSubst_looseBVarsBounded ha2.wClosed.2
         (fvarSubst_looseBVarsBounded ha1.wClosed.2 (fvarSubst_looseBVarsBounded ha0.wClosed.2 hbodyBl))))] at h
@@ -4020,7 +4020,7 @@ private theorem defEq_intDecLt (ik : IntKit env wDec wNot wDecide wInt wIntLe wI
       have h := Red.beta (env := env) (d := 0) (ty := wInt)
         (body := (Ix.Kernel.Expr.lam wInt ((Ix.Kernel.Expr.app (.app ik.intDecLtAt.witness (.fvar 0 wInt)) (.fvar 1 wInt)).abstract1 1)
           { pw := .never }).abstract1 0)
-        (mb := { pw := .never }) ha.wInfer.toIO .refl
+        (mb := { pw := .never }) ha.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by
         simp [Ix.Kernel.Expr.looseBVarsBounded, ik.wInt_cl.2, looseBVarsBounded_abstract1' hLhsO.wClosed])] at h
       simpa [fvarSubst, fvarSubst_of_not_hasFvar ik.wInt_cl.1,
@@ -4032,7 +4032,7 @@ private theorem defEq_intDecLt (ik : IntKit env wDec wNot wDecide wInt wIntLe wI
         (.app (.app ik.intDecLtAt.witness ha.witness) hb.witness) := by
       have h := Red.beta (env := env) (d := 0) (ty := wInt)
         (body := (Ix.Kernel.Expr.app (.app ik.intDecLtAt.witness ha.witness) (.fvar 1 wInt)).abstract1 1)
-        (mb := { pw := .never }) hb.wInfer.toIO .refl
+        (mb := { pw := .never }) hb.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by
         simp [Ix.Kernel.Expr.looseBVarsBounded, ik.intDecLtAt.wClosed.2, ha.wClosed.2])] at h
       simpa [fvarSubst, fvarSubst_of_not_hasFvar ik.intDecLtAt.wClosed.1,
@@ -4053,7 +4053,7 @@ private theorem defEq_intDecLt (ik : IntKit env wDec wNot wDecide wInt wIntLe wI
           (.app (.app wIntAdd (.fvar 0 wInt))
             (.app wIntOfNat (.app BaseKit.natSuccE BaseKit.natZeroE))))
           (.fvar 1 wInt)).abstract1 1) { pw := .never }).abstract1 0)
-        (mb := { pw := .never }) ha.wInfer.toIO .refl
+        (mb := { pw := .never }) ha.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by
         simp [Ix.Kernel.Expr.looseBVarsBounded, ik.wInt_cl.2, looseBVarsBounded_abstract1' hRhsO.wClosed])] at h
       simpa [fvarSubst, fvarSubst_of_not_hasFvar ik.wInt_cl.1,
@@ -4074,7 +4074,7 @@ private theorem defEq_intDecLt (ik : IntKit env wDec wNot wDecide wInt wIntLe wI
           (.app (.app wIntAdd ha.witness)
             (.app wIntOfNat (.app BaseKit.natSuccE BaseKit.natZeroE))))
           (.fvar 1 wInt)).abstract1 1)
-        (mb := { pw := .never }) hb.wInfer.toIO .refl
+        (mb := { pw := .never }) hb.wInfer.toIOGrade .refl
       rw [abstract1_instantiate1_eq_fvarSubst (by
         simp [Ix.Kernel.Expr.looseBVarsBounded, ik.intDecLeAt.wClosed.2,
           ik.wIntAdd_cl.2, ik.wIntOfNat_cl.2, ha.wClosed.2])] at h
@@ -4661,7 +4661,7 @@ private theorem defEq_intBdiv (ik : IntKit env wDec wNot wDecide wInt wIntLe wIn
 
 end IntKit
 
-/-! ## Assembling `Int` primitive equations from `BaseKit` and `Shapes (· < 77)` -/
+/-! ## Assembling `Int` primitive equations from `BaseKit` and `Shapes (· < 80)` -/
 
 structure IntPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
   intOfNatStored : ∃ ci, env.find? (.role .intOfNat) = some ci
@@ -4699,7 +4699,7 @@ structure IntPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
       (intLitExpr (x.bdiv m))
 
 theorem intPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
-    (bk : BaseKit env) (hs : Shapes (· < 77) env) : IntPrimEqns env := by
+    (bk : BaseKit env) (hs : Shapes (· < 80) env) : IntPrimEqns env := by
   obtain ⟨wDec, wNot, wDecide, wInt, wIntLe, wIntOfNat, wIntAdd, ⟨ik⟩⟩ := intKit_exists bk hs
   have hOfNatS : ∃ ci, env.find? (.role .intOfNat) = some ci := by
     obtain ⟨ci, _, hf, -⟩ := roleExact_anchor_of hs .intNegOfNat .intOfNat (by decide) (by decide) (by decide)
@@ -4790,7 +4790,7 @@ theorem intPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
           (bk.natLitAt m) ik.wInt_cl.2)
         (ik.intLitAt (x.bdiv m)) (ik.defEq_intBdiv x m) d }
 
-/-! ## Extracting `BaseKit` and `Core.PrimEqnEnv` at group 76 of the binding fold -/
+/-! ## Extracting `BaseKit` and `Core.PrimEqnEnv` at group 79 of the binding fold -/
 
 section FoldTail
 
@@ -4802,10 +4802,10 @@ open Ix.Kernel.Semantics (NativeFam)
 set_option maxRecDepth 100000 in
 private theorem baseKit_groups :
     Ix.SpecDigest.groupOf .nat < 46 ∧ Ix.SpecDigest.groupOf .natZero < 46 ∧
-    Ix.SpecDigest.groupOf .natSucc < 46 ∧ Ix.SpecDigest.groupOf .bool < 76 ∧
-    Ix.SpecDigest.groupOf .natPred < 76 ∧
+    Ix.SpecDigest.groupOf .natSucc < 46 ∧ Ix.SpecDigest.groupOf .bool < 79 ∧
+    Ix.SpecDigest.groupOf .natPred < 79 ∧
     (∀ r : Role, (.role r : Core.KKey) ∈ Ix.Kernel.Rules.natBinOpNames →
-      r ∈ RoleOps.opRoles ∧ Ix.SpecDigest.groupOf r < 76) := by
+      r ∈ RoleOps.opRoles ∧ Ix.SpecDigest.groupOf r < 79) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · decide +kernel
   · decide +kernel
@@ -4816,11 +4816,11 @@ private theorem baseKit_groups :
     have hmem : r ∈ Role.all := Role.mem_all r
     have hall : Role.all.all (fun r =>
         decide (((.role r : Core.KKey) ∈ Ix.Kernel.Rules.natBinOpNames) →
-          r ∈ RoleOps.opRoles ∧ Ix.SpecDigest.groupOf r < 76)) = true := by
+          r ∈ RoleOps.opRoles ∧ Ix.SpecDigest.groupOf r < 79)) = true := by
       decide +kernel
     exact of_decide_eq_true (List.all_eq_true.mp hall r hmem) hm
 
-private theorem valLimit_76 : valLimit 76 = 46 := by decide
+private theorem valLimit_79 : valLimit 79 = 46 := by decide
 
 private theorem find?_of_mem_nodup :
     ∀ (cs : List (Ix.Kernel.ConstantInfo .anon)) (ci : Ix.Kernel.ConstantInfo .anon),
@@ -4836,13 +4836,13 @@ private theorem find?_of_mem_nodup :
       rw [hne]
       exact find?_of_mem_nodup cs ci hm' hnd.2
 
-/-- Extract `BaseKit env` from `BndOver.{u} L t (· < 76) R env`. -/
+/-- Extract `BaseKit env` from `BndOver.{u} L t (· < 79) R env`. -/
 theorem baseKit_of_bndOver {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (hall : AllBound t) (hb : BndOver.{u} L t (· < 76) R env) :
+    (hall : AllBound t) (hb : BndOver.{u} L t (· < 79) R env) :
     BaseKit env := by
   obtain ⟨E, hE⟩ := OpInstall.recordsFor_exists hb.shape.committed
-  have hinv := hb.inv hE (carried_valLimit 76) (limWithin_below t 76)
+  have hinv := hb.inv hE (carried_valLimit 79) (limWithin_below t 79)
   have hnodup := hb.shape.reading.nodup
   have hEqMem : (Ix.Kernel.eqA : Ix.Kernel.ConstantInfo .anon) ∈ env.consts :=
     hb.shape.pins .eqK _ (List.Mem.head _)
@@ -4856,14 +4856,14 @@ theorem baseKit_of_bndOver {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop
     hb.shape.pins .natK _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))
   obtain ⟨hN, hZ, hS, hB, hP, hBin⟩ := baseKit_groups
   have hforce : ∀ X : Role, Ix.SpecDigest.groupOf X < 46 →
-      Core.Ctx.inForce ⟨E, env, t, some (valLimit 76)⟩ X := fun X hX =>
+      Core.Ctx.inForce ⟨E, env, t, some (valLimit 79)⟩ X := fun X hX =>
     ⟨hall X, fun n hn => by
-      rw [valLimit_76] at hn
+      rw [valLimit_79] at hn
       obtain rfl := Option.some.inj hn
       exact hX⟩
   have hnatLit : Ix.Kernel.natLitSupported env = true :=
     hinv.companions.natLit (hforce _ hN) (hforce _ hZ) (hforce _ hS)
-  have hOpOk : ∀ r : Role, r ∈ RoleOps.opRoles → Ix.SpecDigest.groupOf r < 76 →
+  have hOpOk : ∀ r : Role, r ∈ RoleOps.opRoles → Ix.SpecDigest.groupOf r < 79 →
       Ix.Kernel.natOpStoredOk env (.role r) = true := by
     intro r hop hlt
     have hnN : (Ix.Kernel.Key.role r : Core.KKey) ∈ RoleOps.opNames := by
@@ -4890,16 +4890,16 @@ theorem baseKit_of_bndOver {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop
     boolCtorsStored := hbc
     boolCtorsTyped := hbt }
 
-/-- Extract `Ix.Kernel.strLitSupported env = true` from `BndOver.{u} L t (· < 76) R env`. -/
+/-- Extract `Ix.Kernel.strLitSupported env = true` from `BndOver.{u} L t (· < 79) R env`. -/
 theorem strLitSupported_of_bndOver {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {t : Ix.Kernel.RoleTable} {R : Ixon.Env} {env : Ix.Kernel.Env .anon}
-    (hall : AllBound t) (hb : BndOver.{u} L t (· < 76) R env) :
+    (hall : AllBound t) (hb : BndOver.{u} L t (· < 79) R env) :
     Ix.Kernel.strLitSupported env = true := by
   obtain ⟨E, hE⟩ := OpInstall.recordsFor_exists hb.shape.committed
-  have hinv := hb.inv hE (carried_valLimit 76) (limWithin_below t 76)
+  have hinv := hb.inv hE (carried_valLimit 79) (limWithin_below t 79)
   have hStr : Ix.SpecDigest.groupOf .string < 46 := by decide +kernel
   exact hinv.companions.strLit ⟨hall .string, fun n hn => by
-    rw [valLimit_76] at hn
+    rw [valLimit_79] at hn
     obtain rfl := Option.some.inj hn
     exact hStr⟩
 

@@ -403,17 +403,19 @@ theorem storedLoads_append {c : Ctx} {new : List (ConstantInfo .anon)}
                 exact ⟨hext.findProj? hp, hth.mono (fun _ _ _ hfind => hext.find hfind)⟩
         · exact hnew.projTables bp ip ptr h h' cs b i ev good hb hip hn hperm
       projTablesAt := by
-        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb evG hgG hs hld hblk
+        intro bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hall hgM hb _ evG hgG hs hld hblk
           j cvC nP nF hctor' hnF
         by_cases hm : ConstantInfo.ctorInfo cvC nP nF ∈ new
         · exact hnew.projTablesAt bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb
             evG hgG hs hld hblk j cvC nP nF hctor' hm hnF
         · obtain ⟨hc₁, ek⟩ := old hctor' hm
+          have hrI := h₁.ctorIndRes _ _ _ _ _ _
+            (Ingress.hashedBlockAt_of_get_ci_induct hgG evG hs hld hblk) hc₁
+          obtain ⟨ciI, hciI⟩ := Ctx.stored_key_ne hrI (iprjAddr_not_marker _ _)
           obtain ⟨tbl, ht1, ht2, ht3, ht4, ht5, ht6, ht7, ht8, ht9, ht10, ht11⟩ :=
-            h₁.projTablesAt bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hgM hb evG hgG
-              hs hld hblk j cvC nP nF hc₁ hnF
-          have ei := keep _ (h₁.ctorIndRes _ _ _ _ _ _
-            (Ingress.hashedBlockAt_of_get_ci_induct hgG evG hs hld hblk) hc₁)
+            h₁.projTablesAt bp sap ptr nl ty np u blk h h' h1 h2 cs cs1 b s i evM hall hgM hb
+              (Ctx.stored_projPermitted_of_find hciI) evG hgG hs hld hblk j cvC nP nF hc₁ hnF
+          have ei := keep _ hrI
           refine ⟨tbl, ?_, ?_, ?_, ht4, ht5, ht6, ht7, ?_, ht9, ht10, ht11⟩
           · rw [ei]
             exact hext.find ht1
@@ -532,7 +534,7 @@ theorem storedLoads_append {c : Ctx} {new : List (ConstantInfo .anon)}
           rw [keep _ hr]
           exact hr
       ctorIndPerm := by
-        intro a b i j cvT caps cv nP nF _ hf _ _
+        intro a b i j cvT caps cv nP nF _ hf _ _ _
         have hr := findRes₂ a _ hf
         have e₂ : (appCtx c new).stored.κ a = keyOf c.t a := (appCtx c new).stored.key_eq hr
         rw [e₂] at hf

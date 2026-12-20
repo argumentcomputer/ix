@@ -5,8 +5,8 @@ import all IxCK.Kernel.PropWhen
 
 /-! # Certified `Int` primitive equations (`PrimEqnEnv`)
 
-Derives `IntPrimEqns env` from `BaseKit env` and `Shapes (· < 77) env`, turning the
-validated equations of `Decidable`, `ite`, `Nat.decEq`, and the `Int` family (groups `46..76`)
+Derives `IntPrimEqns env` from `BaseKit env` and `Shapes (· < 80) env`, turning the
+validated equations of `Decidable`, `ite`, `Nat.decEq`, and the `Int` family (groups `46..79`)
 into closed kernel `Red` derivations on canonical `intLitExpr` and `Nat` literal terms at every
 depth. -/
 
@@ -490,7 +490,7 @@ stay transparent without `Prop`-to-`Type` elimination. -/
 structure IntKit (env : Ix.Kernel.Env .anon)
     (wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd : KExpr) where
   bk : BaseKit env
-  shapes : Shapes (· < 77) env
+  shapes : Shapes (· < 80) env
   decAt : ClosedAt env (.const (.role .decidable) [])
     (.forallE (.sort .zero) (.sort (.succ .zero)) { pw := .never })
   decW : decAt.witness = wDec
@@ -640,39 +640,39 @@ structure IntKit (env : Ix.Kernel.Env .anon)
         { pw := .never }).abstract1 0)
       { pw := .never }).hasFvar = false
 
-/-! ### Constructing `IntKit` from `BaseKit` and `Shapes (· < 77)` -/
+/-! ### Constructing `IntKit` from `BaseKit` and `Shapes (· < 80)` -/
 
 section BuildIntKit
 
 variable {env : Ix.Kernel.Env .anon}
 
-theorem eqnsShape_of (hs : Shapes (· < 77) env) (r : Role)
+theorem eqnsShape_of (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ groupOf r) : EqnsRoleShape env r :=
-  hs.eqns r h46 (groupOf_lt_77 r)
+  hs.eqns r h46 (groupOf_lt_80 r)
 
-theorem roleExact_eqns (hs : Shapes (· < 77) env) (r : Role)
+theorem roleExact_eqns (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ groupOf r) (h5 : roleSpecKindNat r = 5) :
     RoleExactTy env r :=
   ((eqnsShape_of hs r h46).1 h5).1
 
-theorem roleExact_anchor_of (hs : Shapes (· < 77) env) (r ar : Role)
+theorem roleExact_anchor_of (hs : Shapes (· < 80) env) (r ar : Role)
     (h46 : 46 ≤ groupOf r) (h5 : roleSpecKindNat r = 5)
     (har : ar ∈ eqnsAnchorsOf r) : RoleExactTy env ar :=
   ((eqnsShape_of hs r h46).1 h5).2.1 ar har
 
-theorem roleExact_walked (hs : Shapes (· < 77) env) (r : Role)
+theorem roleExact_walked (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ groupOf r) (h1 : roleSpecKindNat r = 1)
     (hw : anchorWalked r = true) : RoleExactTy env r :=
   (eqnsShape_of hs r h46).2 h1 hw
 
-theorem eqnValid_of (hs : Shapes (· < 77) env) (r : Role)
+theorem eqnValid_of (hs : Shapes (· < 80) env) (r : Role)
     (h46 : 46 ≤ groupOf r) (h5 : roleSpecKindNat r = 5)
     {k : Nat} {e : Ix.Kernel.Equation .anon} (hget : (eqnsOfRole r)[k]? = some e) :
     EqnValid env r e :=
   ((eqnsShape_of hs r h46).1 h5).2.2 e (List.mem_of_getElem? hget)
 
-/-- Build `IntKit` from `BaseKit env` and `Shapes (· < 77) env`. -/
-theorem intKit_exists (bk : BaseKit env) (hs : Shapes (· < 77) env) :
+/-- Build `IntKit` from `BaseKit env` and `Shapes (· < 80) env`. -/
+theorem intKit_exists (bk : BaseKit env) (hs : Shapes (· < 80) env) :
     ∃ wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd,
       Nonempty (IntKit env wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd) := by
   have hsc := bk.storeClosed
@@ -4666,7 +4666,7 @@ private theorem defEq_intBdiv (ik : IntKit env wDec wNot wDecide wInt wIntLe wIn
 
 end IntKit
 
-/-! ## Assembling `Int` primitive equations from `BaseKit` and `Shapes (· < 77)` -/
+/-! ## Assembling `Int` primitive equations from `BaseKit` and `Shapes (· < 80)` -/
 
 structure IntPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
   intOfNatStored : ∃ ci, env.find? (.role .intOfNat) = some ci
@@ -4705,7 +4705,7 @@ structure IntPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
       (intLitExpr (x.bdiv m))
 
 theorem intPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
-    (bk : BaseKit env) (hs : Shapes (· < 77) env) : IntPrimEqns env := by
+    (bk : BaseKit env) (hs : Shapes (· < 80) env) : IntPrimEqns env := by
   obtain ⟨wDec, wNot, wDecide, wInt, wIntLe, wIntOfNat, wIntAdd, ⟨ik⟩⟩ := intKit_exists bk hs
   have hOfNatS : ∃ ci, env.find? (.role .intOfNat) = some ci := by
     obtain ⟨ci, _, hf, -⟩ := roleExact_anchor_of hs .intNegOfNat .intOfNat (by decide) (by decide) (by decide)

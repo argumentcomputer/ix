@@ -1,6 +1,6 @@
 # Nested wrapper and array roots
 
-The anonymous Ixon v4 closure of `entry` in [`src/NestedRoots.lean`](src/NestedRoots.lean), with
+The named Ixon v5 closure of `entry` in [`src/NestedRoots.lean`](src/NestedRoots.lean), with
 its unfolding equations. Its roots nest one-field wrappers and arrays:
 
 | root | result |
@@ -13,9 +13,12 @@ its unfolding equations. Its roots nest one-field wrappers and arrays:
 | `NestedRoots.pairs` | `Pairs` (one field, an `Array (Nat × Nat)`): a wrapper of an array of pairs |
 | `NestedRoots.withArr` | `WithArr` (fields `Array Nat` and `Nat`) |
 
+The table below includes the [version 5 binding](../README.md#role-bound-closures).
+The producer details describe the original declaration records.
+
 | File | SHA-256 |
 | --- | --- |
-| `nested-roots.ixe` | `015dbeca5ee444742a0182fe253261df9c052d4be00200306875786e76c46408` |
+| `nested-roots.ixe` | `7af20dafd9b263ec2c24ce23966beb62fa0a844695e44cba900ba6f791138f70` |
 | `nested-roots.equations.json` | `24e06d3b3b09bffdbfe469f0c489b58f23a34d451864a975f41f93f36962afbe` |
 | `src/NestedRoots.lean` | `c92b117e8aa97299253389acbee2506d8b2eb3975b3186433f05be30943fbbbb` |
 

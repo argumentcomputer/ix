@@ -5,8 +5,9 @@ import IxVM_A.Obs.KernelCheck
 import IxVM_A.Obs.KernelModeled
 import IxVM_A.Obs.KernelRoles
 import IxVM_A.Obs.Ingress
+import IxCK.Kernel.Audit.Axioms
 
-/-! # Call-tree descent for `check_family` and `check_witness`
+/-! # Call-tree descent for `check_family` and closed-call-graph exclusion
 
 Two syntactic call-graph facts over `IxVM_A.program`:
 
@@ -18,12 +19,9 @@ Two syntactic call-graph facts over `IxVM_A.program`:
    `KernelCheck::check_const` (whose `Induct`, `Ctor`, and `Rec` modeled arms each dispatch on
    `block_is_modeled` returning non-zero) and `KernelModeled::check_modeled_block`.
 
-2. `obsFn_check_witness_enclosing_family`: in any observed derivation of a function other than
-   `KernelModeled::check_witnesses`, every recorded call to `KernelModeled::check_witness` lies
-   directly in the `check_witnesses` loop of an enclosing `check_family` derivation whose
-   subcalls are contained in the outer call list. The only callers of `check_witness` and
-   `check_witnesses` in `IxVM_A.program` are `KernelModeled::check_family` and
-   `KernelModeled::check_witnesses`.
+2. `obsFn_no_call_of_closed`: if a predicate on plain function names is closed under syntactic
+   calls in `IxVM_A.program`, every observed derivation starting in that class avoids every
+   plain callee excluded from the class.
 -/
 
 set_option maxHeartbeats 8000000
@@ -58,7 +56,7 @@ private theorem bytesEq_eq_true {xs ys : List UInt8} : bytesEq xs ys = true ↔ 
       exact ⟨fun ⟨h1, h2⟩ => ⟨UInt8.toNat_inj.mp h1, h2⟩,
         fun ⟨h1, h2⟩ => ⟨congrArg UInt8.toNat h1, h2⟩⟩
 
-private def strBytesEq (a b : String) : Bool :=
+def strBytesEq (a b : String) : Bool :=
   bytesEq a.toByteArray.data.toList b.toByteArray.data.toList
 
 private theorem strBytesEq_eq_true {a b : String} : strBytesEq a b = true ↔ a = b := by
@@ -718,13 +716,6 @@ private theorem ixvm_callers_check_family :
       strBytesEq f.name "KernelModeled::check_modeled_block") = true := by
   decide +kernel
 
-private theorem ixvm_callers_check_witness :
-    IxVM_A.program.functions.all (fun f =>
-      !hasCallIn ["KernelModeled::check_witness", "KernelModeled::check_witnesses"] f.body ||
-      strBytesEq f.name "KernelModeled::check_family" ||
-      strBytesEq f.name "KernelModeled::check_witnesses") = true := by
-  decide +kernel
-
 /-! ## Address-pointer pullback through `loadValue` -/
 
 /-- If `ptr` loads at an earlier heap `h₁` that `h₂` extends, an address representation at `h₂`
@@ -755,29 +746,12 @@ private theorem block_is_modeled_loads_block {x_block r : SourceValue F} {h h' :
     match Obs.«Ingress::load_verified_constant».obs ev14 with
     | .run (v1 := v1) (ld11 := ld11) .. => exact ⟨v1, ld11⟩
 
-theorem read_payload_loads_block {x_block r : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)}
-    (ev : ObsFn Obs.W "KernelModeled::read_payload" [x_block] h r h' cs) :
-    ∃ v, loadValue h x_block = .ok v := by
-  match Obs.«KernelModeled::read_payload».obs ev with
-  | .Nil (v1 := v1) (ld11 := ld11) .. | .other (v1 := v1) (ld11 := ld11) .. =>
-    exact ⟨v1, ld11⟩
-
 /-! ## Call-list peeling helpers -/
 
 private theorem peel_eq {P : Prop} {cl : Call F} {rhs calls : List (Call F)}
     (hc : calls = rhs) (hcl : cl ∈ calls)
     (k : cl ∈ rhs → rhs.length ≤ calls.length → (∀ x ∈ rhs, x ∈ calls) → P) : P :=
   k (hc ▸ hcl) (by rw [hc]) (fun x hx => hc ▸ hx)
-
-private theorem peel_append {P : Prop} {cl : Call F} {cs₁ cs₂ calls : List (Call F)}
-    (hcl : cl ∈ cs₁ ++ cs₂) (hle : (cs₁ ++ cs₂).length ≤ calls.length)
-    (hsub : ∀ x ∈ cs₁ ++ cs₂, x ∈ calls)
-    (h1 : cl ∈ cs₁ → cs₁.length ≤ calls.length → (∀ x ∈ cs₁, x ∈ calls) → P)
-    (h2 : cl ∈ cs₂ → cs₂.length ≤ calls.length → (∀ x ∈ cs₂, x ∈ calls) → P) : P := by
-  rcases List.mem_append.mp hcl with h | h
-  · exact h1 h (by simp at hle; omega) (fun x hx => hsub x (List.mem_append_left _ hx))
-  · exact h2 h (by simp at hle; omega) (fun x hx => hsub x (List.mem_append_right _ hx))
 
 private theorem peel {P : Prop} {fnName : String} {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {cs rest calls : List (Call F)} {cl : Call F}
@@ -816,15 +790,6 @@ private theorem peel_noKey {fnName : String} (hplain : plainBytes fnName = true)
   have hsym := Instance.ofSymbol_symbol ⟨fnName, []⟩ (fun _ => head_ne_dollar_of_plainBytes hplain)
   simp only [Instance.symbol, List.isEmpty_nil, ↓reduceIte] at hsym
   rw [hsym] at hof
-  injection hof with hkey
-  subst hkey
-  exact hne
-
-private theorem peel_noKey_sym {fnName nm : String} {tys : List Ty} {t : String}
-    (hsym : (Instance.mk nm tys).symbol = fnName) (htys : tys ≠ []) (hne : nm ≠ t) :
-    ∀ key, Instance.ofSymbol fnName = .ok key → key.name ≠ t := by
-  intro key hof
-  rw [← hsym, Instance.ofSymbol_symbol_of_ne_nil ⟨nm, tys⟩ htys] at hof
   injection hof with hkey
   subst hkey
   exact hne
@@ -956,22 +921,19 @@ private theorem obsFn_check_family_modeled_aux (n : Nat) :
               rcases List.mem_cons.mp hclM with heq | hcsM
               · have hnm := congrArg Call.name heq; simp [cl] at hnm
               · match Obs.«KernelModeled::check_modeled_block».obs evM with
-                | .run (m2 := m2) (cs12 := cs12) (v15 := v15) (m17 := m17) (cs25 := cs25)
-                    (x_rb := x_rb) (cs53 := cs53) (ev27 := ev27) (ev14 := ev14c)
-                    (ev55 := ev55) (hc80 := hc80) .. =>
+                | .run cs53 v_fl m_fl cs_fl ev_fl ev55 hc =>
                   have hleM' : csM.length ≤ calls.length := by simp at hleM; omega
                   have hsubM' : ∀ x ∈ csM, x ∈ calls := fun x hx => hsubM x (List.mem_cons_of_mem _ hx)
-                  rw [hc80] at hcsM hleM' hsubM'
-                  refine step ev27 (by decide) (by decide) (by decide) hcsM hleM' hsubM' fun hcsM hleM' hsubM' => ?_
-                  refine step ev14c (by decide) (by decide) (by decide) hcsM hleM' hsubM' fun hcsM hleM' hsubM' => ?_
+                  rw [hc] at hcsM hleM' hsubM'
+                  refine step ev_fl (by decide) (by decide) (by decide) hcsM hleM' hsubM' fun hcsM hleM' hsubM' => ?_
                   rcases List.mem_cons.mp hcsM with heq | hcs53
-                  · -- Direct hit: `cl` is `check_family [rcM, blkM, x_rb]` at `m2`!
-                    have hargs : [rc, xb, xrb] = [rcM, blkM, x_rb] := congrArg Call.args heq
-                    have hheap : h_cf = m2 := congrArg Call.heap heq
+                  · -- Direct hit: `cl` is `check_family [rcM, blkM, v_fl]` at `m_fl`.
+                    have hargs : [rc, xb, xrb] = [rcM, blkM, v_fl] := congrArg Call.args heq
+                    have hheap : h_cf = m_fl := congrArg Call.heap heq
                     injection hargs with _ hargs; injection hargs with hxb _
                     subst hxb; subst hheap
                     have hext : Heap.Extends m_mod _ :=
-                      hextMod.trans (ev27.heap_extends.trans ev14c.heap_extends)
+                      hextMod.trans ev_fl.heap_extends
                     obtain ⟨v_ld, hld⟩ := block_is_modeled_loads_block evMod
                     exact ⟨r_mod, m_mod, m_mod', cs_mod, evMod, hrm,
                       repAddressRef_pullback hext hld hb, hsubMod⟩
@@ -1211,466 +1173,6 @@ theorem obsFn_check_family_modeled {fnName : String} {args : List (SourceValue F
     injection hof with hk; subst hk; exact hne
   exact obsFn_check_family_modeled_aux calls.length (Nat.le_refl _) hne hkey ev hcl hb
 
-/-! ## Theorem 2: Every `check_witness` call inside `check_family` lies in an enclosing
-`check_family`'s `check_witnesses` loop -/
-
-/-- `check_witnesses` returns a linked list of `SourceValue F` pointers. -/
-private theorem check_witnesses_repList_aux (n : Nat) :
-    ∀ {rc xb xs xn xlist xend : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-      cs.length ≤ n →
-      ObsFn Obs.W "KernelModeled::check_witnesses" [rc, xb, xs, xn] h (.tuple [xlist, xend]) h' cs →
-      ∃ elems : List (SourceValue F),
-        List.RepList Obs.Names.«Lists::Node<&[Field; 32]>» (fun _ a b => a = b) h' elems xlist := by
-  induction n with
-  | zero =>
-    intro rc xb xs xn xlist xend h h' cs hlen ev
-    match Obs.«KernelModeled::check_witnesses».obs ev with
-    | .n0 (he19 := he19) (hm29 := hm29) (he40 := he40) .. =>
-      injection he19 with hpair
-      injection hpair with hlist _
-      subst hlist; subst he40; subst hm29
-      exact ⟨[], List.allocNil_rep _ _ h⟩
-    | .other (hc292 := hc) .. =>
-      rw [hc] at hlen; simp at hlen
-  | succ n ih =>
-    intro rc xb xs xn xlist xend h h' cs hlen ev
-    match Obs.«KernelModeled::check_witnesses».obs ev with
-    | .n0 (he19 := he19) (hm29 := hm29) (he40 := he40) .. =>
-      injection he19 with hpair
-      injection hpair with hlist _
-      subst hlist; subst he40; subst hm29
-      exact ⟨[], List.allocNil_rep _ _ h⟩
-    | .other (x_x := x_x) (x_rest := x_rest) (cs194 := cs194) (ev196 := ev196)
-        (he254 := he254) (hm264 := hm264) (he291 := he291) (hc292 := hc) .. =>
-      have hlt : cs194.length < cs.length := by rw [hc]; simp; omega
-      obtain ⟨elems, hrep⟩ := ih (by omega) ev196
-      injection he254 with hpair
-      injection hpair with hlist _
-      subst hlist; subst he291; subst hm264
-      exact ⟨x_x :: elems, List.allocCons_rep _ (fun _ _ _ _ _ h => h) rfl hrep⟩
-
-/-- Every `check_witness` call inside `check_witnesses` is either a direct witness step of that
-loop (putting its witness value in the returned list) or lies inside a strictly shorter
-non-`check_witnesses` subcall. -/
-private theorem check_witnesses_descend_aux (n : Nat) :
-    ∀ {rc₀ xb₀ xs xn xlist xend : SourceValue F} {h_ws h_ws' : Heap F} {cs_ws : List (Call F)}
-      {rc xb xx kind s : SourceValue F} {h_w : Heap F},
-      cs_ws.length ≤ n →
-      ObsFn Obs.W "KernelModeled::check_witnesses" [rc₀, xb₀, xs, xn] h_ws
-        (.tuple [xlist, xend]) h_ws' cs_ws →
-      (⟨"KernelModeled::check_witness", [rc, xb, xx, kind, s], h_w⟩ : Call F) ∈ cs_ws →
-      (rc = rc₀ ∧ xb = xb₀ ∧
-        ∃ (v_w : SourceValue F) (m_w : Heap F) (cs_w : List (Call F))
-          (elems : List (SourceValue F)),
-          ObsFn Obs.W "KernelModeled::check_witness" [rc, xb, xx, kind, s] h_w v_w m_w cs_w ∧
-          (∀ cl ∈ cs_w, cl ∈ cs_ws) ∧
-          Heap.Extends h_ws h_w ∧ Heap.Extends m_w h_ws' ∧
-          List.RepList Obs.Names.«Lists::Node<&[Field; 32]>» (fun _ a b => a = b) h_ws' elems xlist ∧
-          xx ∈ elems) ∨
-      StrictSubCall ["KernelModeled::check_witnesses"]
-        ⟨"KernelModeled::check_witness", [rc, xb, xx, kind, s], h_w⟩ cs_ws := by
-  induction n with
-  | zero =>
-    intro rc₀ xb₀ xs xn xlist xend h_ws h_ws' cs_ws rc xb xx kind s h_w hlen _ hcl
-    have hnil : cs_ws = [] := List.eq_nil_of_length_eq_zero (by omega)
-    subst hnil; simp at hcl
-  | succ n ih =>
-    intro rc₀ xb₀ xs xn xlist xend h_ws h_ws' cs_ws rc xb xx kind s h_w hlen ev hcl
-    let cl : Call F := ⟨"KernelModeled::check_witness", [rc, xb, xx, kind, s], h_w⟩
-    let ts : List String := ["KernelModeled::check_witnesses"]
-    match Obs.«KernelModeled::check_witnesses».obs ev with
-    | .n0 (hc41 := hc) .. =>
-      rw [hc] at hcl; simp at hcl
-    | .other (x_x := x_x) (x_rest := x_rest) (cs194 := cs194) (ev59 := ev59) (ev94 := ev94)
-        (ev_updedcyj := evOrd) (ev_zctcgyek := evAx) (ev_gspkxwao := evLkp)
-        (ev167 := ev167) (ev129 := ev129) (ev196 := ev196)
-        (he254 := he254) (hm264 := hm264) (he291 := he291) (hc292 := hc) .. =>
-      have mkSub : ∀ {fn' args' h₁ r₁ h₁' cs'},
-          ObsFn Obs.W fn' args' h₁ r₁ h₁' cs' →
-          plainBytes fn' = true →
-          fn' ≠ "KernelModeled::check_witnesses" →
-          cl ∈ cs' → cs'.length < cs_ws.length → (∀ x ∈ cs', x ∈ cs_ws) →
-          (rc = rc₀ ∧ xb = xb₀ ∧
-            ∃ (v_w : SourceValue F) (m_w : Heap F) (cs_w : List (Call F))
-              (elems : List (SourceValue F)),
-              ObsFn Obs.W "KernelModeled::check_witness" [rc, xb, xx, kind, s] h_w v_w m_w cs_w ∧
-              (∀ cl ∈ cs_w, cl ∈ cs_ws) ∧
-              Heap.Extends h_ws h_w ∧ Heap.Extends m_w h_ws' ∧
-              List.RepList Obs.Names.«Lists::Node<&[Field; 32]>» (fun _ a b => a = b) h_ws' elems xlist ∧
-              xx ∈ elems) ∨
-          StrictSubCall ts cl cs_ws :=
-        fun ev' hpl' hneWS hcl' hlt' hsub' =>
-          Or.inr ⟨_, _, _, _, _, _, ev', hcl', hlt', hsub',
-            fun t ht => by
-              rcases List.mem_cons.mp ht with rfl | ht'
-              · exact hneWS
-              · simp at ht',
-            fun key hof t ht => by
-              rcases List.mem_cons.mp ht with rfl | ht'
-              · exact peel_noKey hpl' _ hneWS key hof
-              · simp at ht'⟩
-      have mkSubSym : ∀ {fn' nm : String} {tys : List Ty} {args' h₁ r₁ h₁' cs'},
-          ObsFn Obs.W fn' args' h₁ r₁ h₁' cs' →
-          (Instance.mk nm tys).symbol = fn' →
-          tys ≠ [] →
-          nm ≠ "KernelModeled::check_witnesses" →
-          fn' ≠ "KernelModeled::check_witnesses" →
-          cl ∈ cs' → cs'.length < cs_ws.length → (∀ x ∈ cs', x ∈ cs_ws) →
-          (rc = rc₀ ∧ xb = xb₀ ∧
-            ∃ (v_w : SourceValue F) (m_w : Heap F) (cs_w : List (Call F))
-              (elems : List (SourceValue F)),
-              ObsFn Obs.W "KernelModeled::check_witness" [rc, xb, xx, kind, s] h_w v_w m_w cs_w ∧
-              (∀ cl ∈ cs_w, cl ∈ cs_ws) ∧
-              Heap.Extends h_ws h_w ∧ Heap.Extends m_w h_ws' ∧
-              List.RepList Obs.Names.«Lists::Node<&[Field; 32]>» (fun _ a b => a = b) h_ws' elems xlist ∧
-              xx ∈ elems) ∨
-          StrictSubCall ts cl cs_ws :=
-        fun ev' hsym' htys' hneNm hneWS hcl' hlt' hsub' =>
-          Or.inr ⟨_, _, _, _, _, _, ev', hcl', hlt', hsub',
-            fun t ht => by
-              rcases List.mem_cons.mp ht with rfl | ht'
-              · exact hneWS
-              · simp at ht',
-            fun key hof t ht => by
-              rcases List.mem_cons.mp ht with rfl | ht'
-              · exact peel_noKey_sym hsym' htys' hneNm key hof
-              · simp at ht'⟩
-      refine peel_eq hc hcl fun hcl hle hsub => ?_
-      refine peel ev59 hcl hle hsub (by simp [cl])
-        (fun h1 h2 h3 => mkSub ev59 (by decide) (by decide) h1 h2 h3)
-        fun hcl hle hsub => ?_
-      refine peel ev94 hcl hle hsub (by simp [cl])
-        (fun h1 h2 h3 => mkSub ev94 (by decide) (by decide) h1 h2 h3)
-        fun hcl hle hsub => ?_
-      refine peel evOrd hcl hle hsub (by simp [cl])
-        (fun h1 h2 h3 => mkSub evOrd (by decide) (by decide) h1 h2 h3)
-        fun hcl hle hsub => ?_
-      refine peel evAx hcl hle hsub (by simp [cl])
-        (fun h1 h2 h3 => mkSub evAx (by decide) (by decide) h1 h2 h3)
-        fun hcl hle hsub => ?_
-      refine peel evLkp hcl hle hsub (by simp [cl, Obs.Names.«RBTreeMap::rbtree_map_lookup_or_default<Field>»])
-        (fun h1 h2 h3 => mkSubSym evLkp Obs.Names.«RBTreeMap::rbtree_map_lookup_or_default<Field>».symbol
-          (by decide) (by decide) (by simp [Obs.Names.«RBTreeMap::rbtree_map_lookup_or_default<Field>»]) h1 h2 h3)
-        fun hcl hle hsub => ?_
-      refine peel ev167 hcl hle hsub (by simp [cl])
-        (fun h1 h2 h3 => mkSub ev167 (by decide) (by decide) h1 h2 h3)
-        fun hcl hle hsub => ?_
-      rcases List.mem_cons.mp hcl with heq | hmem
-      · -- Direct hit at the head `ev129`!
-        have hargs : [rc, xb, xx, kind, s] = _ := congrArg Call.args heq
-        have hheap : h_w = _ := congrArg Call.heap heq
-        injection hargs with hrc hargs; injection hargs with hxb hargs
-        injection hargs with hxx hargs; injection hargs with hkind hargs
-        injection hargs with hs _
-        subst hrc hxb hxx hkind hs hheap
-        obtain ⟨elems, hrepRest⟩ := check_witnesses_repList_aux _ (Nat.le_refl _) ev196
-        injection he254 with hpair; injection hpair with hlist _
-        subst hlist; subst he291; subst hm264
-        have hrepCons := List.allocCons_rep _ (fun _ _ _ _ _ h => h) (x := xx) rfl hrepRest
-        have hext1 : Heap.Extends h_ws _ :=
-          ev59.heap_extends.trans (ev94.heap_extends.trans
-            (evOrd.heap_extends.trans (evAx.heap_extends.trans
-              (evLkp.heap_extends.trans ev167.heap_extends))))
-        exact Or.inl ⟨rfl, rfl, _, _, _, xx :: elems, ev129,
-          fun x hx => hsub x (List.mem_cons_of_mem _ (List.mem_append_left _ hx)),
-          hext1, ev196.heap_extends.trans (Heap.Extends.snoc _ _), hrepCons, List.mem_cons_self⟩
-      · rcases List.mem_append.mp hmem with hcs127 | hrest
-        · exact mkSub ev129 (by decide) (by decide) hcs127 (by simp at hle; omega)
-            (fun x hx => hsub x (List.mem_cons_of_mem _ (List.mem_append_left _ hx)))
-        · rcases List.mem_cons.mp hrest with heq | hcs194
-          · have hnm := congrArg Call.name heq; simp [cl] at hnm
-          · have hlt194 : cs194.length < cs_ws.length := by simp at hle; omega
-            rcases ih (by omega) ev196 hcs194 with
-              ⟨hrc, hxb, vw, mw, csw, elems, evw, hsubw, hext1, hext2, hrepRest, hmemEl⟩ | hsc
-            · subst hrc hxb
-              injection he254 with hpair; injection hpair with hlist _
-              subst hlist; subst he291; subst hm264
-              have hrepCons := List.allocCons_rep _ (fun _ _ _ _ _ h => h) (x := x_x) rfl hrepRest
-              have hextPre : Heap.Extends h_ws _ :=
-                ev59.heap_extends.trans (ev94.heap_extends.trans
-                  (evOrd.heap_extends.trans (evAx.heap_extends.trans
-                    (evLkp.heap_extends.trans (ev167.heap_extends.trans ev129.heap_extends)))))
-              exact Or.inl ⟨rfl, rfl, vw, mw, csw, x_x :: elems, evw,
-                fun x hx => hsub x (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ (hsubw x hx)))),
-                hextPre.trans hext1, hext2.trans (Heap.Extends.snoc _ _),
-                hrepCons, List.mem_cons_of_mem _ hmemEl⟩
-            · obtain ⟨fn', args', h₁, r₁, h₁', cs', ev', hcl', hlt', hsub', hne', hkey'⟩ := hsc
-              exact Or.inr ⟨fn', args', h₁, r₁, h₁', cs', ev', hcl',
-                Nat.lt_trans hlt' hlt194,
-                fun x hx => hsub x (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ (hsub' x hx)))),
-                hne', hkey'⟩
-
-/-- The enclosing `check_family` data returned for any `check_witness` call inside `calls`. -/
-inductive EnclosingFamilyWitness (calls : List (Call F))
-    (rc xb xx kind s : SourceValue F) (h_w : Heap F) : Prop where
-  | mk
-      (m_rp : Heap F) (v_rp : SourceValue F) (m_rp' : Heap F) (cs_rp : List (Call F))
-      (ev_rp : ObsFn Obs.W "KernelModeled::read_payload" [xb] m_rp v_rp m_rp' cs_rp)
-      (m_ws : Heap F) (x_s4 x_nw : SourceValue F)
-      (ev_pre_ws : ∃ x_rb x_s1 m_ga cs_ga x_na x_s2 m_gc1 cs_gc1 m_gc1' x_adv x_s3 m_gas cs_gas cs_gc2,
-        ObsFn Obs.W "IxonDeserialize::get_address" [v_rp] m_rp' (.tuple [x_rb, x_s1]) m_ga cs_ga ∧
-        Heap.Extends m_ga m_gc1 ∧
-        ObsFn Obs.W "KernelModeled::get_count" [x_s1] m_gc1 (.tuple [x_na, x_s2]) m_gc1' cs_gc1 ∧
-        ObsFn Obs.W "KernelModeled::get_addrs" [x_s2, x_na] m_gc1' (.tuple [x_adv, x_s3]) m_gas cs_gas ∧
-        ObsFn Obs.W "KernelModeled::get_count" [x_s3] m_gas (.tuple [x_nw, x_s4]) m_ws cs_gc2)
-      (x_outside x_s5 : SourceValue F) (m_ws' : Heap F)
-      (cs_ws : List (Call F))
-      (ev_ws : ObsFn Obs.W "KernelModeled::check_witnesses" [rc, xb, x_s4, x_nw]
-        m_ws (.tuple [x_outside, x_s5]) m_ws' cs_ws)
-      (wset : SourceValue F) (m_asb : Heap F) (cs_asb : List (Call F))
-      (ev_asb : ObsFn Obs.W "KernelClaim::addr_set_build"
-        [x_outside, .construct Obs.Names.«RBTreeMap::RBTreeMap<Field>» "Nil" []]
-        m_ws' wset m_asb cs_asb)
-      (v_cr : SourceValue F) (m_cr : Heap F) (cs_cr : List (Call F))
-      (ev_cr : ObsFn Obs.W "KernelModeled::container_recs_refs" [rc, x_outside, wset]
-        m_asb v_cr m_cr cs_cr)
-      (v_w : SourceValue F) (m_w : Heap F) (cs_w : List (Call F))
-      (ev_w : ObsFn Obs.W "KernelModeled::check_witness" [rc, xb, xx, kind, s] h_w v_w m_w cs_w)
-      (ext_rp_ws : Heap.Extends m_rp m_ws)
-      (ext_ws_w : Heap.Extends m_ws h_w)
-      (ext_w_ws' : Heap.Extends m_w m_ws')
-      (sub_ws : ∀ cl ∈ cs_ws, cl ∈ calls)
-      (sub_asb : ∀ cl ∈ cs_asb, cl ∈ calls)
-      (sub_cr : ∀ cl ∈ cs_cr, cl ∈ calls)
-      (sub_w : ∀ cl ∈ cs_w, cl ∈ cs_ws)
-      (elems : List (SourceValue F))
-      (outsideRep : List.RepList Obs.Names.«Lists::Node<&[Field; 32]>» (fun _ a b => a = b)
-        m_ws' elems x_outside)
-      (memOutside : xx ∈ elems)
-
-theorem EnclosingFamilyWitness.mono {cs₁ cs₂ : List (Call F)}
-    {rc xb xx kind s : SourceValue F} {h_w : Heap F}
-    (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
-    (e : EnclosingFamilyWitness cs₁ rc xb xx kind s h_w) :
-    EnclosingFamilyWitness cs₂ rc xb xx kind s h_w := by
-  rcases e with ⟨m_rp, v_rp, m_rp', cs_rp, ev_rp, m_ws, x_s4, x_nw, ev_pre_ws, x_outside, x_s5,
-    m_ws', cs_ws, ev_ws, wset, m_asb, cs_asb, ev_asb, v_cr, m_cr, cs_cr, ev_cr, v_w, m_w, cs_w,
-    ev_w, ext_rp_ws, ext_ws_w, ext_w_ws', sub_ws, sub_asb, sub_cr, sub_w, elems, outsideRep,
-    memOutside⟩
-  exact ⟨m_rp, v_rp, m_rp', cs_rp, ev_rp, m_ws, x_s4, x_nw, ev_pre_ws, x_outside, x_s5, m_ws',
-    cs_ws, ev_ws, wset, m_asb, cs_asb, ev_asb, v_cr, m_cr, cs_cr, ev_cr, v_w, m_w, cs_w, ev_w,
-    ext_rp_ws, ext_ws_w, ext_w_ws',
-    fun cl h => hsub cl (sub_ws cl h),
-    fun cl h => hsub cl (sub_asb cl h),
-    fun cl h => hsub cl (sub_cr cl h),
-    sub_w, elems, outsideRep, memOutside⟩
-
-private theorem obsFn_check_witness_enclosing_aux (n : Nat) :
-    ∀ {fnName : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
-      {calls : List (Call F)} {rc xb xx kind s : SourceValue F} {h_w : Heap F},
-      calls.length ≤ n →
-      fnName ≠ "KernelModeled::check_witnesses" →
-      (∀ key, Instance.ofSymbol fnName = .ok key → key.name ≠ "KernelModeled::check_witnesses") →
-      ObsFn Obs.W fnName args h r h' calls →
-      (⟨"KernelModeled::check_witness", [rc, xb, xx, kind, s], h_w⟩ : Call F) ∈ calls →
-      EnclosingFamilyWitness calls rc xb xx kind s h_w := by
-  induction n with
-  | zero =>
-    intro fnName args h h' r calls rc xb xx kind s h_w hlen _ _ _ hcl
-    have hnil : calls = [] := List.eq_nil_of_length_eq_zero (by omega)
-    subst hnil; simp at hcl
-  | succ n ih =>
-    intro fnName args h h' r calls rc xb xx kind s h_w hlen hneFn hneKey ev hcl
-    let cl : Call F := ⟨"KernelModeled::check_witness", [rc, xb, xx, kind, s], h_w⟩
-    let ts : List String := ["KernelModeled::check_witness", "KernelModeled::check_witnesses"]
-    have hplainTs : ∀ t ∈ ts, t.toList.head? ≠ some '$' := by
-      intro t ht
-      rcases List.mem_cons.mp ht with rfl | ht'
-      · exact head_ne_dollar_of_plainBytes (by decide)
-      · rcases List.mem_cons.mp ht' with rfl | ht''
-        · exact head_ne_dollar_of_plainBytes (by decide)
-        · simp at ht''
-    have hclIn : cl.name ∈ ts := List.mem_cons_self
-    cases hsf : IxVM_A.program.sourceFunction? fnName with
-    | none =>
-      have hsfS : IxVM_A.source.program.sourceFunction? fnName = none := hsf
-      have hsub := obsFn_strictSubCall hplainTs hclIn ev (by
-        intro types locals expr hprep
-        simp only [Obs.W, Source.world, sourceWorld, hsfS, bind, Except.bind] at hprep
-        cases hlk : lookupMap IxVM_A.source.tables fnName args with
-        | error e => rw [hlk] at hprep; cases hprep
-        | ok c =>
-          rw [hlk] at hprep
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hprep
-          obtain ⟨_, _, rfl⟩ := hprep
-          exact ⟨hasCallIn_constantExpr ts c, noDollarCall_constantExpr c⟩) hcl
-      obtain ⟨fn', args', h₁, r₁, h₁', cs', ev', hcl', hlt', hsub', hne', hkey'⟩ := hsub
-      exact (ih (by omega) (hne' _ (by simp [ts])) (fun k hk => hkey' k hk _ (by simp [ts]))
-        ev' hcl').mono hsub'
-    | some sf =>
-      obtain ⟨key, f, types, hof, hfMem, hfName, harg, hsfEq⟩ := sourceFunction?_fn_detail hsf
-      have hnd : noDollarCall f.body = true :=
-        (List.all_eq_true.mp ixvm_noDollarCalls) f hfMem
-      cases hhas : hasCallIn ts f.body with
-      | false =>
-        have hsub := obsFn_strictSubCall hplainTs hclIn ev (by
-          intro types' locals' expr' hprep
-          obtain ⟨_, _, hexpr⟩ := Source.world_prepare_of_sourceFunction hsf hprep
-          rw [hexpr, hsfEq]
-          exact ⟨hhas, hnd⟩) hcl
-        obtain ⟨fn', args', h₁, r₁, h₁', cs', ev', hcl', hlt', hsub', hne', hkey'⟩ := hsub
-        exact (ih (by omega) (hne' _ (by simp [ts])) (fun k hk => hkey' k hk _ (by simp [ts]))
-          ev' hcl').mono hsub'
-      | true =>
-        have hcaller := (List.all_eq_true.mp ixvm_callers_check_witness) f hfMem
-        rw [hhas] at hcaller
-        simp only [Bool.not_true, Bool.false_or, Bool.or_eq_true, strBytesEq_eq_true] at hcaller
-        rcases hcaller with hcf | hcws
-        · -- `f` is `KernelModeled::check_family`
-          obtain ⟨evCF, hargLen⟩ := obsFn_retag_mono ev hsf hfMem harg hsfEq hcf
-            (head_ne_dollar_of_plainBytes (by decide)) IxVM_A.KernelModeled.check_family.lookup
-          have hlen3 : args.length = 3 := by simpa [IxVM_A.KernelModeled.check_family] using hargLen
-          match args, hlen3, evCF with
-          | [a_rc, a_blk, a_rb], _, evCF =>
-            let G : Prop := EnclosingFamilyWitness calls rc xb xx kind s h_w
-            have useSub : ∀ {fn' args' h₁ r₁ h₁' cs'},
-                ObsFn Obs.W fn' args' h₁ r₁ h₁' cs' →
-                (∀ key, Instance.ofSymbol fn' = .ok key → key.name ≠ "KernelModeled::check_witnesses") →
-                fn' ≠ "KernelModeled::check_witnesses" →
-                cl ∈ cs' → cs'.length < calls.length → (∀ x ∈ cs', x ∈ calls) → G :=
-              fun ev' hnoKey' hne' hcl' hlt' hsub' =>
-                (ih (by omega) hne' hnoKey' ev' hcl').mono hsub'
-            have step : ∀ {fn' args' h₁ r₁ h₁' cs' rest},
-                ObsFn Obs.W fn' args' h₁ r₁ h₁' cs' →
-                plainBytes fn' = true →
-                fn' ≠ "KernelModeled::check_witness" →
-                fn' ≠ "KernelModeled::check_witnesses" →
-                cl ∈ (⟨fn', args', h₁⟩ : Call F) :: (cs' ++ rest) →
-                ((⟨fn', args', h₁⟩ : Call F) :: (cs' ++ rest)).length ≤ calls.length →
-                (∀ x ∈ ((⟨fn', args', h₁⟩ : Call F) :: (cs' ++ rest)), x ∈ calls) →
-                (cl ∈ rest → rest.length ≤ calls.length → (∀ x ∈ rest, x ∈ calls) → G) → G :=
-              fun ev' hpl' hneW hneWS hcl' hle' hsub' hrest =>
-                peel ev' hcl' hle' hsub' (fun e => hneW e.symm)
-                  (fun h1 h2 h3 => useSub ev' (peel_noKey hpl' _ hneWS) hneWS h1 h2 h3) hrest
-            have stepSym : ∀ {fn' nm : String} {tys : List Ty} {args' h₁ r₁ h₁' cs' rest},
-                ObsFn Obs.W fn' args' h₁ r₁ h₁' cs' →
-                (Instance.mk nm tys).symbol = fn' →
-                tys ≠ [] →
-                nm ≠ "KernelModeled::check_witnesses" →
-                fn' ≠ "KernelModeled::check_witness" →
-                fn' ≠ "KernelModeled::check_witnesses" →
-                cl ∈ (⟨fn', args', h₁⟩ : Call F) :: (cs' ++ rest) →
-                ((⟨fn', args', h₁⟩ : Call F) :: (cs' ++ rest)).length ≤ calls.length →
-                (∀ x ∈ ((⟨fn', args', h₁⟩ : Call F) :: (cs' ++ rest)), x ∈ calls) →
-                (cl ∈ rest → rest.length ≤ calls.length → (∀ x ∈ rest, x ∈ calls) → G) → G :=
-              fun ev' hsym' htys' hneNm hneW hneWS hcl' hle' hsub' hrest =>
-                peel ev' hcl' hle' hsub' (fun e => hneW e.symm)
-                  (fun h1 h2 h3 => useSub ev' (peel_noKey_sym hsym' htys' hneNm) hneWS h1 h2 h3) hrest
-            have stepLast : ∀ {fn' args' h₁ r₁ h₁' cs'},
-                ObsFn Obs.W fn' args' h₁ r₁ h₁' cs' →
-                plainBytes fn' = true →
-                fn' ≠ "KernelModeled::check_witness" →
-                fn' ≠ "KernelModeled::check_witnesses" →
-                cl ∈ (⟨fn', args', h₁⟩ : Call F) :: cs' →
-                ((⟨fn', args', h₁⟩ : Call F) :: cs').length ≤ calls.length →
-                (∀ x ∈ ((⟨fn', args', h₁⟩ : Call F) :: cs'), x ∈ calls) → G :=
-              fun ev' hpl' hneW hneWS hcl' hle' hsub' =>
-                peel_last ev' hcl' hle' hsub' (fun e => hneW e.symm)
-                  (fun h1 h2 h3 => useSub ev' (peel_noKey hpl' _ hneWS) hneWS h1 h2 h3)
-            match Obs.«KernelModeled::check_family».obs evCF with
-            | .run (m_vcemfqfp := m105) (m297 := m297) (cs_dmmrylgp := cs107) (cs401 := cs401) (cs433 := cs433) (ev_wsivmatu := sg112) (ev126 := ev126) (ev148 := ev148) (ev194 := ev194)
-                (ev_yqjbwijz := evOrd) (ev231 := ev231) (ev266 := ev266) (ev309 := ev309)
-                (ev344 := ev344) (ev403 := ev403) (ev435 := ev435) (ev465 := ev465)
-                (ev513 := ev513) (ev601 := ev601) (ev634 := ev634) (ev664 := ev664)
-                (ev686 := ev686) (ev716 := ev716) (ev759 := ev759) (ev817 := ev817)
-                (ev796 := ev796) (ev852 := ev852) (ev_ursqbimm := evNoRole)
-                (ev_srfmazjk := evNoTypeRole) (ev874 := ev874)
-                (ev896 := ev896) (ev960 := ev960) (ev939 := ev939) (ev1011 := ev1011)
-                (ev990 := ev990) (ev_edyzsqzv := evMV1) (ev_gkddqxhv := evCat)
-                (ev_ittpynob := evMV2) (ev_biaifgpd := evMV3) (ev1203 := ev1203)
-                (ev_cwwgzxtj := evFlat) (ev1246 := ev1246) (ev_mitevvsv := evLenF)
-                (ev_rqpeovbn := evIz1) (ev_xrhmaojz := evIz2) (ev_whimdwjd := evVal)
-                (ev1305 := ev1305) (ev1343 := ev1343) (ev_apltvwnk := evProjs) (hc1474 := hc) .. =>
-              refine peel_eq hc hcl fun hcl hle hsub => ?_
-              refine step sg112 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              refine step ev126 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              refine step ev148 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              refine step ev194 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              refine step evOrd (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              refine step ev231 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              refine step ev266 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              refine step ev309 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-              -- Now at `ev344 : check_witnesses`!
-              refine peel ev344 hcl hle hsub (by simp [cl]) (fun hcs342 hlt342 hsub342 => ?_)
-                fun hcl hle hsub => ?_
-              · -- Inside `ev344`: either direct hit (DONE!) or nested subcall (apply strong IH).
-                rcases check_witnesses_descend_aux _ (Nat.le_refl _) ev344 hcs342 with
-                  ⟨hrc, hxb, vw, mw, csw, elems, evw, hsubw, hext1, hext2, hrepOut, hmemOut⟩ | hsc
-                · subst hrc hxb
-                  have hext_rp_ws : Heap.Extends m105 m297 :=
-                    ev126.heap_extends.trans <| ev148.heap_extends.trans <|
-                      ev194.heap_extends.trans <| evOrd.heap_extends.trans <|
-                      ev231.heap_extends.trans <| ev266.heap_extends.trans <| ev309.heap_extends
-                  have hsub_asb : ∀ x ∈ cs401, x ∈ calls := fun x hx =>
-                    hsub x (List.mem_cons_of_mem _ (List.mem_append_right _
-                      (List.mem_cons_of_mem _ (List.mem_append_left _ hx))))
-                  have hsub_cr : ∀ x ∈ cs433, x ∈ calls := fun x hx =>
-                    hsub x (List.mem_cons_of_mem _ (List.mem_append_right _
-                      (List.mem_cons_of_mem _ (List.mem_append_right _
-                        (List.mem_cons_of_mem _ (List.mem_append_left _ hx))))))
-                  exact .mk (ev_rp := ev126)
-                    (ev_pre_ws := ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ev148,
-                      ev194.heap_extends.trans evOrd.heap_extends, ev231, ev266, ev309⟩)
-                    (ev_ws := ev344) (ev_asb := ev403)
-                    (ev_cr := ev435) (ev_w := evw) (ext_rp_ws := hext_rp_ws)
-                    (ext_ws_w := hext1) (ext_w_ws' := hext2)
-                    (sub_ws := hsub342) (sub_asb := hsub_asb) (sub_cr := hsub_cr)
-                    (sub_w := hsubw) (elems := elems)
-                    (outsideRep := hrepOut) (memOutside := hmemOut)
-                · obtain ⟨fn', args', h₁, r₁, h₁', cs', ev', hcl', hlt', hsub', hne', hkey'⟩ := hsc
-                  exact (ih (by omega) (hne' _ List.mem_cons_self)
-                    (fun k hk => hkey' k hk _ List.mem_cons_self) ev' hcl').mono
-                    (fun x hx => hsub342 x (hsub' x hx))
-              · -- Remaining 33 calls of `check_family` after `ev344`
-                refine step ev403 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev435 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev465 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev513 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym ev601 Obs.Names.«Lists::length<Ixon::MutConst>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev634 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev664 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev686 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev716 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev759 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym ev817 Obs.Names.«Lists::length<&[Field; 32]>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev796 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev852 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evNoRole (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evNoTypeRole (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym ev874 Obs.Names.«Lists::length<&[Field; 32]>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev896 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym ev960 Obs.Names.«Lists::concat<&[Field; 32]>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym ev939 Obs.Names.«Lists::concat<&[Field; 32]>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym ev1011 Obs.Names.«Lists::concat<&[Field; 32]>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym ev990 Obs.Names.«Lists::concat<&[Field; 32]>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evMV1 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym evCat Obs.Names.«Lists::concat<&[Field; 32]>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evMV2 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evMV3 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev1203 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evFlat (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev1246 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine stepSym evLenF Obs.Names.«Lists::length<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol (by simp) (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evIz1 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evIz2 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step evVal (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev1305 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                refine step ev1343 (by decide) (by decide) (by decide) hcl hle hsub fun hcl hle hsub => ?_
-                exact stepLast evProjs (by decide) (by decide) (by decide) hcl hle hsub
-        · -- `f` is `KernelModeled::check_witnesses`: ruled out by `hneKey`.
-          exact (hneKey key hof (hfName.symm.trans hcws)).elim
-
-/-- **Every `check_witness` call inside a `check_family` derivation lies directly in the
-`check_witnesses` loop of an enclosing `check_family` derivation whose subcalls lie in `cs`.** -/
-theorem obsFn_check_witness_enclosing_family
-    {rc₀ xb₀ xrb₀ r₀ : SourceValue F} {h₀ h₀' : Heap F} {cs : List (Call F)}
-    {rc xb xx kind s : SourceValue F} {h_w : Heap F}
-    (ev : ObsFn Obs.W "KernelModeled::check_family" [rc₀, xb₀, xrb₀] h₀ r₀ h₀' cs)
-    (hcl : (⟨"KernelModeled::check_witness", [rc, xb, xx, kind, s], h_w⟩ : Call F) ∈ cs) :
-    EnclosingFamilyWitness cs rc xb xx kind s h_w :=
-  obsFn_check_witness_enclosing_aux cs.length (Nat.le_refl _) (by decide)
-    (peel_noKey (by decide) _ (by decide)) ev hcl
-
 /-- Every `KernelModeled::check_family` call in `calls` is backed by an observed non-zero
 `KernelModeled::block_is_modeled` call on the same block address with subcalls in `calls`. -/
 def FamCallsModeled (calls : List (Call F)) : Prop :=
@@ -1692,28 +1194,18 @@ theorem FamCallsModeled.of_verifyClaim {d : IxVM.Refinement.Digest}
   fun _ _ _ _ _ hcl hb =>
     obsFn_check_family_modeled (by decide) (by decide) ev hcl hb
 
-/-! ## First `IxonDeserialize::get_address` call inside `KernelModeled::check_family` -/
+/-! ## Closed call-graph exclusion -/
 
 private def bytesPrefix : List UInt8 → List UInt8 → Bool
   | [], _ => true
   | _ :: _, [] => false
   | a :: as, b :: bs => decide (a.toNat = b.toNat) && bytesPrefix as bs
 
-private def strStartsWith (pfx s : String) : Bool :=
+def strStartsWith (pfx s : String) : Bool :=
   bytesPrefix pfx.toByteArray.data.toList s.toByteArray.data.toList
 
-private def inReadPayloadClosed (s : String) : Bool :=
-  strBytesEq s "KernelRoles::role_ctx_axioms" ||
-  strBytesEq s "KernelModeled::read_payload" ||
-  strBytesEq s "IxVMCompat::io_get_info" ||
-  strBytesEq s "Blake3::address_to_fields" ||
-  strBytesEq s "IxByteStream::read_finite_byte_stream" ||
-  strBytesEq s "IxByteStream::read_byte_stream" ||
-  strStartsWith "UInt8::" s ||
-  strStartsWith "UInt32::" s
-
 mutual
-  private def callsWithin (p : String → Bool) : Expr F → Bool
+  def callsWithin (p : String → Bool) : Expr F → Bool
     | .literal _ | .var _ | .global _ _ => true
     | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
     | .record _ xs | .update _ xs | .builtin _ xs => callsWithinList p xs
@@ -1817,19 +1309,6 @@ private theorem callsWithin_toExpr (p : String → Bool) (pat : Pattern F) :
       intro e h; simp [Consts.toExpr, throw, MonadExceptOf.throw] at h
 termination_by sizeOf pat
 
-private theorem ixvm_readPayloadClosed :
-    IxVM_A.program.functions.all (fun f =>
-      !inReadPayloadClosed f.name || callsWithin inReadPayloadClosed f.body) = true := by
-  decide +kernel
-
-private theorem inReadPayloadClosed_ne_get_address {s : String} (h : inReadPayloadClosed s = true) :
-    s ≠ "IxonDeserialize::get_address" := by
-  intro heq
-  subst heq
-  have hf : inReadPayloadClosed "IxonDeserialize::get_address" = false := by decide
-  rw [hf] at h
-  cases h
-
 private theorem callsWithin_constantExpr (p : String → Bool) (c : Constant F) :
     callsWithin p (constantExpr c) = true := by
   match c with
@@ -1862,11 +1341,14 @@ private theorem instanceName_ofSymbol_name {types : Types} {name : String}
   subst hkey
   rfl
 
-private theorem prepare_readPayloadClosed {fnName : String} {args : List (SourceValue F)}
+private theorem prepare_closed {allowed : String → Bool}
+    (closed : IxVM_A.program.functions.all (fun f =>
+      !allowed f.name || callsWithin allowed f.body) = true)
+    {fnName : String} {args : List (SourceValue F)}
     {types : Types} {locals : Environment F Nat} {expr : Expr F}
     (prepared : Obs.W.prepare fnName args = .ok (types, locals, expr))
-    (hin : ∀ key, Instance.ofSymbol fnName = .ok key → inReadPayloadClosed key.name = true) :
-    callsWithin inReadPayloadClosed expr = true ∧ noDollarCall expr = true := by
+    (hin : ∀ key, Instance.ofSymbol fnName = .ok key → allowed key.name = true) :
+    callsWithin allowed expr = true ∧ noDollarCall expr = true := by
   simp only [Obs.W, Source.world, sourceWorld] at prepared
   cases hsf : IxVM_A.source.program.sourceFunction? fnName with
   | none =>
@@ -1885,33 +1367,39 @@ private theorem prepare_readPayloadClosed {fnName : String} {args : List (Source
       obtain ⟨_, _, hbody⟩ := prepared
       have hsf' : IxVM_A.program.sourceFunction? fnName = some sf := hsf
       obtain ⟨key, f, types', hof, hf, hfn, _, hsf_eq⟩ := sourceFunction?_fn_detail hsf'
-      have hclosed := List.all_eq_true.mp ixvm_readPayloadClosed f hf
+      have hclosed := List.all_eq_true.mp closed f hf
       have hnd := List.all_eq_true.mp ixvm_noDollarCalls f hf
-      have hinf : inReadPayloadClosed f.name = true := hfn ▸ hin key hof
+      have hinf : allowed f.name = true := hfn ▸ hin key hof
       simp only [hinf, Bool.not_true, Bool.false_or] at hclosed
       rw [← hbody, hsf_eq]
       exact ⟨hclosed, hnd⟩
     · cases prepared
 
-private theorem obsFn_readPayloadClosed_no_get_address {fnName : String}
+/-- If a class of source functions is closed under calls, every observed trace
+from that class avoids every plain callee excluded from the class. -/
+theorem obsFn_no_call_of_closed {allowed : String → Bool}
+    (closed : IxVM_A.program.functions.all (fun f =>
+      !allowed f.name || callsWithin allowed f.body) = true)
+    {forbidden : String} (plain : forbidden.toList.head? ≠ some '$')
+    (blocked : allowed forbidden = false) {fnName : String}
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn Obs.W fnName args h r h' calls)
-    (hin : ∀ key, Instance.ofSymbol fnName = .ok key → inReadPayloadClosed key.name = true) :
-    ∀ cl ∈ calls, cl.name ≠ "IxonDeserialize::get_address" := by
+    (hin : ∀ key, Instance.ofSymbol fnName = .ok key → allowed key.name = true) :
+    ∀ cl ∈ calls, cl.name ≠ forbidden := by
   revert hin
   induction ev using ObsFn.rec
     (motive_1 := fun _ _ expr _ _ _ calls _ =>
-      callsWithin inReadPayloadClosed expr = true → noDollarCall expr = true →
-      ∀ cl ∈ calls, cl.name ≠ "IxonDeserialize::get_address")
+      callsWithin allowed expr = true → noDollarCall expr = true →
+      ∀ cl ∈ calls, cl.name ≠ forbidden)
     (motive_2 := fun _ _ exprs _ _ _ calls _ =>
-      callsWithinList inReadPayloadClosed exprs = true → noDollarCallList exprs = true →
-      ∀ cl ∈ calls, cl.name ≠ "IxonDeserialize::get_address")
+      callsWithinList allowed exprs = true → noDollarCallList exprs = true →
+      ∀ cl ∈ calls, cl.name ≠ forbidden)
     (motive_4 := fun _ _ expr _ _ _ _ calls _ =>
-      callsWithin inReadPayloadClosed expr = true → noDollarCall expr = true →
-      ∀ cl ∈ calls, cl.name ≠ "IxonDeserialize::get_address")
+      callsWithin allowed expr = true → noDollarCall expr = true →
+      ∀ cl ∈ calls, cl.name ≠ forbidden)
     (motive_5 := fun _ _ exprs _ _ _ _ calls _ =>
-      callsWithinList inReadPayloadClosed exprs = true → noDollarCallList exprs = true →
-      ∀ cl ∈ calls, cl.name ≠ "IxonDeserialize::get_address") with
+      callsWithinList allowed exprs = true → noDollarCallList exprs = true →
+      ∀ cl ∈ calls, cl.name ≠ forbidden) with
   | block _ ih hcw hnd cl hm => exact ih hcw hnd cl hm
   | blockExit _ ih hcw hnd cl hm => exact ih hcw hnd cl hm
   | literal _ _ cl hm => simp at hm
@@ -1942,7 +1430,7 @@ private theorem obsFn_readPayloadClosed_no_get_address {fnName : String}
     rcases List.mem_append.mp hm with h1 | h2
     · exact ih1 hcw.2 hnd.2 cl h1
     · rcases List.mem_cons.mp h2 with rfl | h3
-      · exact instanceName_ne_of_ne (by decide) (inReadPayloadClosed_ne_get_address hcw.1)
+      · exact instanceName_ne_of_ne plain (fun eq => Bool.noConfusion ((eq ▸ hcw.1 : allowed forbidden = true).symm.trans blocked))
       · refine ih2 (fun key hof => ?_) cl h3
         rw [instanceName_ofSymbol_name hnd.1 hof]
         exact hcw.1
@@ -1962,11 +1450,11 @@ private theorem obsFn_readPayloadClosed_no_get_address {fnName : String}
     · exact ih2 hcw.2 hnd.2 cl h2
   | intro prepared _ ih =>
     intro hin cl hm
-    obtain ⟨hclosed, hnd⟩ := prepare_readPayloadClosed prepared hin
+    obtain ⟨hclosed, hnd⟩ := prepare_closed closed prepared hin
     exact ih hclosed hnd cl hm
   | returned prepared _ ih =>
     intro hin cl hm
-    obtain ⟨hclosed, hnd⟩ := prepare_readPayloadClosed prepared hin
+    obtain ⟨hclosed, hnd⟩ := prepare_closed closed prepared hin
     exact ih hclosed hnd cl hm
   | exit _ ih hcw hnd cl hm | exitPayload _ ih hcw hnd cl hm | fromBlock _ _ ih hcw hnd cl hm
   | fromTuple _ ih hcw hnd cl hm | fromArray _ ih hcw hnd cl hm | fromRepeat _ ih hcw hnd cl hm
@@ -2023,50 +1511,8 @@ private theorem obsFn_readPayloadClosed_no_get_address {fnName : String}
     · exact ih1 hcw.1 hnd.1 cl h1
     · exact ih2 hcw.2 hnd.2 cl h2
 
-private theorem find?_append_none_left {α : Type _} {p : α → Bool} {l₁ l₂ : List α}
-    (h : ∀ x ∈ l₁, p x = false) : (l₁ ++ l₂).find? p = l₂.find? p := by
-  induction l₁ with
-  | nil => rfl
-  | cons a as ih =>
-    simp only [List.cons_append, List.find?_cons, h a List.mem_cons_self]
-    exact ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
-
-/-- **The first `IxonDeserialize::get_address` call in a `KernelModeled::check_family` call list
-is the call on its own payload stream `v113` at `m114`.** -/
-theorem check_family_first_get_address {x_rc x_block v104 v113 : SourceValue F}
-    {h m105 m114 : Heap F} {calls cs107 cs124 rest : List (Call F)}
-    (ev_wo : ObsFn Obs.W "KernelRoles::role_ctx_without_axioms" [x_rc] h v104 m105 cs107)
-    (ev126 : ObsFn Obs.W "KernelModeled::read_payload" [x_block] m105 v113 m114 cs124)
-    (hc : calls = (⟨"KernelRoles::role_ctx_without_axioms", [x_rc], h⟩ : Call F) ::
-      (cs107 ++ ((⟨"KernelModeled::read_payload", [x_block], m105⟩ : Call F) ::
-        (cs124 ++ ((⟨"IxonDeserialize::get_address", [v113], m114⟩ : Call F) :: rest))))) :
-    calls.find? (fun cl => cl.name == "IxonDeserialize::get_address") =
-      some ⟨"IxonDeserialize::get_address", [v113], m114⟩ := by
-  have hcs107 : cs107 = [] := by
-    match Obs.«KernelRoles::role_ctx_without_axioms».obs ev_wo with
-    | .Mk_Nil (hc_oqpaamoz := hcs) .. | .Mk_Node (hc_epdlgeqo := hcs) ..
-    | .Assumed_Nil (hc_fqerfvzf := hcs) .. | .Assumed_Node (hc_lacpekwr := hcs) ..
-    | .MkEval (hc_mtegehcw := hcs) .. | .AssumedEval (hc_fdveciok := hcs) .. => exact hcs
-  have hno124 : ∀ cl ∈ cs124, (cl.name == "IxonDeserialize::get_address") = false := by
-    intro cl hcl
-    refine beq_false_of_ne (obsFn_readPayloadClosed_no_get_address ev126 (fun key hof => ?_) cl hcl)
-    have hsym := Instance.ofSymbol_symbol ⟨"KernelModeled::read_payload", []⟩ (fun _ => by decide)
-    change Instance.ofSymbol (Instance.symbol ⟨"KernelModeled::read_payload", []⟩) = .ok key at hof
-    rw [hsym] at hof
-    injection hof with hkey
-    subst hkey
-    decide
-  rw [hc, hcs107, List.nil_append]
-  simp only [List.find?_cons]
-  have hwo : (("KernelRoles::role_ctx_without_axioms" : String) == "IxonDeserialize::get_address") = false := by
-    decide
-  have hrp : (("KernelModeled::read_payload" : String) == "IxonDeserialize::get_address") = false := by
-    decide
-  rw [hwo]
-  dsimp only
-  rw [hrp]
-  dsimp only
-  rw [find?_append_none_left hno124]
-  simp
-
 end IxVM.Refinement.Typing
+
+#guard_kernel_axioms IxVM.Refinement.Typing.obsFn_check_family_modeled [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Typing.FamCallsModeled.of_verifyClaim [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Typing.obsFn_no_call_of_closed [propext, Classical.choice, Quot.sound]

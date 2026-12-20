@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Core.AllSteps
 import IxVM_A_Refinement.RoleVal.LookupSpec
-import IxVM_A_Refinement.Decl.Modeled
+import IxVM_A_Refinement.Decl.DeclInvM
 import IxVM_A_Refinement.Decl.DeclsGlue
 
 /-! # Unconditional role/callee specifications and unified declaration fold invariant
@@ -47,6 +47,20 @@ theorem rolesSpec : RolesSpec :=
 /-- Role lookup at an actual selected-call context. -/
 theorem scopedRolesSpec : ScopedRolesSpec :=
   IxVM.Refinement.RoleVal.roles_fn_spec
+
+/-- Callee specifications under `CoreFacts c`. -/
+def CalleesSpec : Prop :=
+  ∀ (c : Ctx), CoreFacts c →
+    ∀ (f : Specs.Callees.Fn) (args : List (SourceValue F))
+      (h : Heap F) (r : SourceValue F) (h' : Heap F) (calls : List (Call F)),
+      ObsFn W f.name args h r h' calls → f.spec (ScopedCtx.unrestricted c) args h r h' calls
+
+/-- Callee specifications at an actual selected-call context. -/
+def ScopedCalleesSpec : Prop :=
+  ∀ (c : ScopedCtx), ScopedCoreFacts c →
+    ∀ (f : Specs.Callees.Fn) (args : List (SourceValue F))
+      (h : Heap F) (r : SourceValue F) (h' : Heap F) (calls : List (Call F)),
+      ObsFn W f.name args h r h' calls → f.spec c args h r h' calls
 
 /-- `CalleesSpec` holds unconditionally from `Core.all_steps` and `Registry.induction`. -/
 theorem calleesSpec : CalleesSpec :=

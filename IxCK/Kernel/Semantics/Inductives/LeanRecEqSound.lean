@@ -172,7 +172,7 @@ theorem leanPlain_built {find? : Key md → Option (ConstantInfo md)} {lps : Lis
     intro d x h
     cases d <;> (try simp only [leanPlain] at h) <;> (try (cases h; done))
     split at h
-    · rename_i hl; cases h; rw [eq_of_beq hl]; exact .lit _
+    · rename_i hl; cases h; rw [litEqFO_iff.mp hl]; exact .lit _
     · exact nomatch h
   | proj s i e ih =>
     intro d x h
@@ -269,7 +269,7 @@ theorem leanPlainZ_built {find? : Key md → Option (ConstantInfo md)} {lps : Li
     case letE => exact leanPlainZ_letE h
     all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
     split at h
-    · rename_i hl; cases h; rw [eq_of_beq hl]; exact .lit _
+    · rename_i hl; cases h; rw [litEqFO_iff.mp hl]; exact .lit _
     · exact nomatch h
   | proj s i e ih =>
     intro d x h
@@ -294,7 +294,7 @@ theorem consumeLeanOnce_wrapper {find? : Key md → Option (ConstantInfo md)} {t
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      simp only [hc.2, if_true]
+      simp only [hc.2, ite_true]
       exact h
     · exact nomatch h
   · exact nomatch h
@@ -351,7 +351,6 @@ theorem leanDom_built {find? : Key md → Option (ConstantInfo md)} {lps : List 
         cases hxe
         exact ⟨a, consumeLeanAllF_consumes ha, leanPlainZ_built hx'⟩
       · exact nomatch h
-  · exact leanDomAddr_built h
   · exact leanDomAddr_built h
 
 mutual

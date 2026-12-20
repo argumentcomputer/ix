@@ -271,7 +271,8 @@ theorem whnf_struct_core_spine_step (c : ScopedCtx) {args : List (SourceValue F)
     subst hc466
     obtain ⟨s, i, S, rfl, rfl, hs, hS⟩ := hH.proj_of_load ld12
     exact ih.get (.whnf .whnf_struct_core_proj) (by lt_calls) ev409 rc x_sa (.field i) x_inner sp
-      types hd rfl (good.sub fun x hx => by simp [hx]) hrc d Γ htypes s i S As hs rfl hS hH hAs
+      types hd rfl (good.sub fun x hx => by simp [hx]) hrc d Γ htypes s i S As hs rfl
+      (hH.proj_permitted ld12 hs) hS hH hAs
   · -- a constant head
     subst hc538
     obtain ⟨a, us, rfl, ha, hus⟩ := hH.const_of_load ld12
@@ -292,7 +293,7 @@ theorem whnf_struct_core_proj_step (c : ScopedCtx) {args : List (SourceValue F)}
     {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "KernelWhnf::whnf_struct_core_proj" args h r h' calls) (ih : IH c calls) :
     Specs.Whnf.whnf_struct_core_proj c args h r h' calls := by
-  intro rc sa fidx inner sp types orig hargs good hrc d Γ htypes s i S As hs hfidx hS horig hAs
+  intro rc sa fidx inner sp types orig hargs good hrc d Γ htypes s i S As hs hfidx hperm hS horig hAs
   subst hargs hfidx
   rcases Obs.«KernelWhnf::whnf_struct_core_proj».obs ev with
     ⟨v1, m2, cs12, m40, cs51, x_field, cs115, ev14, ev53, ev117, hc150⟩ |
@@ -303,7 +304,7 @@ theorem whnf_struct_core_proj_step (c : ScopedCtx) {args : List (SourceValue F)}
     have e0 := ObsFn.heap_extends ev14
     obtain ⟨E, hE, hredp⟩ := ih.get (.whnf .red_proj) (by lt_calls) ev53 rc sa (.field i) v1 types
       rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono e0 hrc) d Γ (types_mono e0 htypes) s i
-      S' (Bytes.repAddressRef_heapMono₂ addrTy e0 hs) rfl (by resolve_key) hS' x_field rfl
+      S' (Bytes.repAddressRef_heapMono₂ addrTy e0 hs) rfl (by resolve_key) hperm hS' x_field rfl
     have ext := e0.trans (ObsFn.heap_extends ev53)
     obtain ⟨E', hE', hred'⟩ := ih.get (.whnf .whnf_struct_core_spine) (by lt_calls) ev117 rc
       x_field sp types rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono ext hrc) d Γ
@@ -369,7 +370,7 @@ theorem proj_head_step (c : ScopedCtx) (norm cont : Specs.Whnf.Fn)
     have ext := e0.trans (ObsFn.heap_extends ev52)
     obtain ⟨E, hE, hredp⟩ := ih.get (.whnf .red_proj) l3 ev91 rc sa (.field i) v39 types rfl
       (good.sub s3) (RCRep.mono ext hrc) d Γ (types_mono ext htypes) s i S2
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hs) rfl hres hS2 x_field rfl
+      (Bytes.repAddressRef_heapMono₂ addrTy ext hs) rfl hres hperm hS2 x_field rfl
     have ext' := ext.trans (ObsFn.heap_extends ev91)
     have hk : Specs.Whnf.SpineSpec c [rc, x_field, sp, types] m78 r h' cs153 := by
       have := ih.get (.whnf cont) l4 ev155

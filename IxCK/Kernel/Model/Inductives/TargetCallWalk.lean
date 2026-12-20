@@ -404,8 +404,8 @@ theorem callWalkSyn {Jd : Judgements md} {Rc : NestCtorNf md → Prop} {envW : (
           (∀ y ∈ w.getAppArgs.drop nPc,
             y.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length) = false) ∧
           ∃ nI cty, w.getAppArgs.length = nPc + nI ∧
-            Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length)
-              ⟨I, us, w.getAppArgs.take nPc⟩ = .ok (nI, cty)) ) := by
+            Ix.Kernel.NestInstTypeOk ctx (ctx.hiAt prog.length)
+              ⟨I, us, w.getAppArgs.take nPc⟩ nI cty) ) := by
   generalize hB : rP + fvsF.length = B at *
   have himgB : ∀ v r, nestHoleImg ctx prog v = some r → r.looseBVarsBounded 0 = true :=
     fun v r h => ((Ix.Kernel.nestHoleImg_scb hpar prog hsc).1 v r h).2

@@ -176,12 +176,21 @@ def ElabIxonLiteClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
 
 /-! ## Section 3: Pure Soundness Theorems (`verify*Pure = 1 → *Semantic`) -/
 
+theorem frontendStore_readClaim (p : IxCCAiur.IxVM.VerifyParams)
+    (d : IxCCAiur.IxVM.Wire.DigestWords) :
+    (frontendStore p).readClaim d = p.index.readClaim d := rfl
+
+theorem frontendStore_readBlob (p : IxCCAiur.IxVM.VerifyParams)
+    (d : IxCCAiur.IxVM.Wire.DigestWords) :
+    (frontendStore p).readBlob d = p.index.readBlob d := rfl
+
 theorem verifyParsePure_sound {p : IxCCAiur.IxVM.VerifyParams}
     {d : IxCCAiur.IxVM.Wire.DigestWords}
     (h : verifyParsePure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
     ParseClaimSemantic p d := by
   unfold verifyParsePure at h
   dsimp only at h
+  simp only [frontendStore_readClaim, frontendStore_readBlob] at h
   cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>
@@ -227,6 +236,7 @@ theorem verifyElabPure_sound {p : IxCCAiur.IxVM.VerifyParams}
     ElabClaimSemantic p d := by
   unfold verifyElabPure at h
   dsimp only at h
+  simp only [frontendStore_readClaim, frontendStore_readBlob] at h
   cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>
@@ -319,6 +329,7 @@ theorem verifyElabStxPure_sound {p : IxCCAiur.IxVM.VerifyParams}
     ElabStxClaimSemantic p d := by
   unfold verifyElabStxPure at h
   dsimp only at h
+  simp only [frontendStore_readClaim, frontendStore_readBlob] at h
   cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>
@@ -386,6 +397,7 @@ theorem verifyElabIxonLitePure_sound {p : IxCCAiur.IxVM.VerifyParams}
     ElabIxonLiteClaimSemantic p d := by
   unfold verifyElabIxonLitePure at h
   dsimp only at h
+  simp only [frontendStore_readClaim, frontendStore_readBlob] at h
   cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>

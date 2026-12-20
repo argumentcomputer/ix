@@ -16,11 +16,11 @@ import edges:
      the flattened implementation, `Cached/*`, `Frontend/*`) imports
      `Ix.Kernel.{Verify,SetTheory,Model,SetModel,Semantics,Term}.*`.
   2. BASE→MODEL: no base module (everything outside the model lane
-     `IxCK/Kernel/Model{,/*}` and the capstone assembly `MainTheorem`,
+     `IxCK/Kernel/Model{,/*}` and the capstone assembly `MainTheorem`, `MainTheoremU`,
      `Verify/Cached{,/*}`) imports the model lane.
   3. THE RULES FENCE: `IxCK/Kernel/Rules/*` and `IxCK/Kernel/Model/Rules/*`
      (except `Model.Rules.Recompose`) do not directly import
-     `Ix.Kernel.{Core,TypeChecker,CoreIO,DeclCheck,Checker*}` or `Cached*`.
+     `Ix.Kernel.{Core,TypeChecker,CoreIO,DeclCheck,CheckDecl,Checker*}` or `Cached*`.
   4. THE RULES CLOSURE: the elaboration closure of those modules (direct
      imports, then `public import`s) reaches exactly the five recorded
      doors (`rulesClosureDoors`). A new door is a regression; a door no
@@ -183,7 +183,7 @@ def findImports (src : Array Char) (keywords : List String) (atLeastOne : Bool) 
 
 def theoryPrefixes : List String :=
   ["IxCK.Kernel.Verify.", "IxCK.Kernel.SetTheory.", "IxCK.Kernel.Model.", "IxCK.Kernel.SetModel.",
-   "IxCK.Kernel.Semantics.", "IxCK.Kernel.Term."]
+   "IxCK.Kernel.Semantics.", "IxCK.Kernel.Term.", "IxCK.Kernel.MainTheorem"]
 
 /-- The lanes, by path: the model lane, the capstone assembly, and the base
 (the rest). -/
@@ -211,7 +211,7 @@ def rulesExempt : List String := ["IxCK.Kernel.Model.Rules.Recompose"]
 /-- The pure implementation the rules tier may not import. -/
 def implMod (b : String) : Bool :=
   ["IxCK.Kernel.Core", "IxCK.Kernel.TypeChecker", "IxCK.Kernel.CoreIO", "IxCK.Kernel.DeclCheck",
-   "IxCK.Kernel.Cached"].contains b ||
+   "IxCK.Kernel.CheckDecl", "IxCK.Kernel.Cached"].contains b ||
   b.startsWith "IxCK.Kernel.Checker" || b.startsWith "IxCK.Kernel.Cached."
 
 /-- The implementation modules the rules tier's elaboration closure reaches
@@ -441,7 +441,7 @@ def run (args : List String) : IO UInt32 := do
     IxCK/Kernel/{SetTheory,SetModel,Semantics,Model,Verify,Term}/*.") || fail
   fail := (← report "rules tier importing the pure implementation" rulesv
     "IxCK/Kernel/Rules/* and IxCK/Kernel/Model/Rules/* are stated over IxCK/Kernel/CoreDefs and may not \
-    import IxCK/Kernel/{Core,TypeChecker,CoreIO,Checker*,DeclCheck} or Cached/*.") || fail
+    import IxCK/Kernel/{Core,TypeChecker,CoreIO,Checker*,DeclCheck,CheckDecl} or Cached/*.") || fail
   fail := (← report "rules tier CLOSURE reaching an unlisted implementation module"
     (newDoors.map (fun (t, m, _) => (m, t)) ++ newDoors.map (fun (_, _, ch) => ("  via", ch)))
     "a new public re-export carries the impl into the rules tier's elaboration environment; \

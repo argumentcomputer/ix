@@ -1,5 +1,5 @@
 import Ix.IxVM.ClaimHarness
-import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.WitnessParams
 import IxCK.Kernel.Model.PartitionCoherenceBase
 
 /-! # Assumed-constant builders against the installer, constant by constant
@@ -25,6 +25,7 @@ claim that owns the theorem and assumes the rest; every one must be accepted.
 Run from the repository root:
 
 ```
+lake -d IxCCAiur build IxCCAiur.IxVM.WitnessParams
 B=.lake/packages/Blake3/.lake/build/lib
 lake -d IxCCAiur env lean --load-dynlib=$B/libBlake3_Blake3.so \
   --load-dynlib=$B/libBlake3_Blake3Rust.so IxCCAiur/tests/AssumedDifferential.lean
@@ -148,26 +149,7 @@ def everything : List Type :=
 
 open IxCCAiur.IxVM IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire IxCCAiur.IxVM.ClaimVerify Ix.Kernel
 
-def bytesOfGs (xs : Array Aiur.G) : ByteList := byteListOfNatList (xs.toList.map (·.val.toNat))
-def wordsOfKey (key : Array Aiur.G) : DigestWords := digestWordsOfByteList (bytesOfGs key)
-
-def channelEntries (io : Aiur.IOBuffer) (ch : Nat) : List (Array Aiur.G × Array Aiur.G) :=
-  let arena := io.data.getD (.ofNat ch) #[]
-  io.map.fold (init := []) fun acc (c, key) info =>
-    if c.val.toNat == ch then (key, arena.extract info.idx (info.idx + info.len)) :: acc else acc
-
-def runVerify (p : VerifyParams) (d : List Nat) : Nat :=
-  IxCCAiur.IxVM.verify p (d.getD 0 0) (d.getD 1 0) (d.getD 2 0) (d.getD 3 0)
-    (d.getD 4 0) (d.getD 5 0) (d.getD 6 0) (d.getD 7 0)
-
-def paramsOfWitness (w : _root_.IxVM.ClaimHarness.ClaimWitness) : VerifyParams × List Nat :=
-  let io := w.inputIOBuffer
-  let blobCh (ch : Nat) := (channelEntries io ch).map fun (k, v) => (wordsOfKey k, bytesOfGs v)
-  ({ claim := ((channelEntries io 0).head?.map fun (_, v) => bytesOfGs v).getD .nil
-     trees := blobCh 1, consts := blobCh 2
-     hints := (channelEntries io 3).map fun (k, v) => (wordsOfKey k, (v.getD 0 (.ofNat 0)).val.toNat)
-     blobs := blobCh 4, roles := blobCh 6, advice := blobCh 7 },
-   w.input.toList.map (·.val.toNat))
+open IxCCAiur.IxVM.WitnessParams
 
 /-- A mismatch tally: per component, the count and the first eight examples. -/
 abbrev Tally := Std.HashMap String (Nat × String)
@@ -249,12 +231,12 @@ def Stats.compareAll (s : Stats) (env : Env .anon) (label : String)
 
 /-- The verdict of `IxCCAiur.IxVM.verify` on each `shardTheorems` claim; every one must accept. -/
 def runShards (leanEnv : Lean.Environment) : IO (List String) := do
-  let ixon ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv shardTheorems.toArray leanEnv
+  let ixon ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv shardTheorems.toArray leanEnv .recordsOnly
   let mut out := []
   let mut ok := true
   for n in shardTheorems do
     let a ← _root_.IxVM.ClaimHarness.lookupAddr ixon n
-    let v ← match _root_.IxVM.ClaimHarness.buildShardCheckEnvWitness ixon #[a] (form := .headsOnly) with
+    let v ← match _root_.IxVM.ClaimHarness.buildShardCheckEnvWitness ixon #[a] (form := .recordsOnly) with
       | .error e => pure s!"producer error: {e}"
       | .ok (_, w) =>
         let (p, d) := paramsOfWitness w
@@ -264,10 +246,10 @@ def runShards (leanEnv : Lean.Environment) : IO (List String) := do
   return out ++ [if ok then "every assuming shard accepted" else "FAIL: an assuming shard is refused"]
 
 def run (leanEnv : Lean.Environment) (root : Lean.Name) : IO (List String) := do
-  let ixon ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv #[root] leanEnv
+  let ixon ← _root_.IxVM.ClaimHarness.loadSharedIxonEnv #[root] leanEnv .recordsOnly
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv ixon false)
   let a ← _root_.IxVM.ClaimHarness.lookupAddr ixon root
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .headsOnly))
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .recordsOnly))
   let (p, d) := paramsOfWitness w
   let st := p.index
   let some cb := st.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0, d.getD 4 0,
@@ -297,18 +279,18 @@ def run (leanEnv : Lean.Environment) (root : Lean.Name) : IO (List String) := do
       | some (_, n) => s!"block of {n}"
       | none => "unnamed"
   -- The keys of a block's own members (formers, constructors, projection tables, recursors),
-  -- under both key derivations, which an assuming shard does not hold.
+  -- which an assuming shard does not hold.
   let memberKeys (blk : DigestWords) (ms : List WMutConst) : List (Key .anon) := Id.run do
     let mut ks := []
     for (m, i) in ms.zipIdx do
       let a := mutMemberProjAddr blake3PureWords blk i m
       let k := keyOfAddr rt a
-      ks := ks ++ [k, keyOfAddrWith rt ld.modelKeys a]
+      ks := ks ++ [k]
       if let .indc ind := m then
         ks := ks ++ [projTableName k]
         for j in [0:ind.ctors.length] do
           let ca := mutCtorProjAddr blake3PureWords blk i j
-          ks := ks ++ [keyOfAddr rt ca, keyOfAddrWith rt ld.modelKeys ca]
+          ks := ks ++ [keyOfAddr rt ca]
     return ks
   let mut s : Stats := {}
   for addr in ld.order do
@@ -317,7 +299,7 @@ def run (leanEnv : Lean.Environment) (root : Lean.Name) : IO (List String) := do
     | .muts ms =>
       if mutsHasIndc ms then
         s := { s with blocks := s.blocks + 1 }
-        let recKeys := match addrDigestLookup ld.modelRecBlocks addr with
+        let recKeys := match addrDigestLookup ld.recursorBlocks addr with
           | some rb => match constTrieLookup ld.consts rb with
             | some rlc => match rlc.c.info with
               | .muts rms => memberKeys rb rms
@@ -336,7 +318,7 @@ def run (leanEnv : Lean.Environment) (root : Lean.Name) : IO (List String) := do
         | some cis => s := s.compareAll env (label addr) cis
     | .recr r =>
       s := { s with blocks := s.blocks + 1 }
-      let rKey := keyOfAddrWith rt ld.modelKeys addr
+      let rKey := keyOfAddr rt addr
       match buildAssumedStandaloneRecCis rt blake3PureWords ld addr lc.c r (trieWithout planned [rKey]) with
       | none => s := { s with refused := s.refused + 1, tally := s.tally.add "builder refuses a standalone recursor" (label addr) }
       | some cis => s := s.compareAll env (label addr) cis

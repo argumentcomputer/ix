@@ -1,7 +1,7 @@
 # K1 benchmark closures with unfolding equations
 
 The Phase 1 compiler input: for each K1 benchmark fixture, the anonymous
-Ixon v4 closure of its pure `entry` function
+Ixon v5 closure of its pure `entry` function
 ([`benchmarks/fixtures/<name>/`](../../../benchmarks/fixtures/README.md)),
 with the kernel-checked unfolding theorem `f.eq_def` of every recursive
 definition in the closure. The IxCC and `lean-clang` benchmark rows

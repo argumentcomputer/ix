@@ -67,8 +67,8 @@ def zeroDigestWords : DigestWords :=
 /-- Exact 8 little-endian 32-bit words of the `IxVM` role-specification digest
 (`KernelRoleSpec.lean:25`). -/
 def specDigestWords : DigestWords :=
-  { w0 := 2185988476, w1 := 3364075958, w2 := 4209285905, w3 := 3747017328,
-    w4 := 2345301548, w5 := 3541029067, w6 := 616912423, w7 := 2732494177 }
+  { w0 := 2094640220, w1 := 1778592786, w2 := 1435688918, w3 := 3452493661,
+    w4 := 3053108689, w5 := 4286061853, w6 := 1299066395, w7 := 2092030559 }
 
 /-! ## Section 1b: Tier-2 Division-Free Scalar Splitters (Wired Post-Hoc in `Schedule.lean`) -/
 

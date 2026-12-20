@@ -132,28 +132,28 @@ private def ruleSafetyFixture (unsafeDependency projection : Bool) :
 rules. A rule under a `let` that the generated rule does not have is then refused by that
 comparison, whatever the `let` names. -/
 private def ruleSafetyCases : Array Tests.Ix.IxVM.Builder :=
-  #[fun _ => do
+  #[fun form => do
       let (env, target, _) ← ruleSafetyFixture false false
       let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
-      Tests.Ix.IxVM.Case.ofClaim "refuse a safe dependency in a dead recursor-rule let"
+      Tests.Ix.IxVM.Case.ofClaim (form := form) "refuse a safe dependency in a dead recursor-rule let"
         env (.check ctx target none) {} false
         (some "native recursor: a stored rule is not the generated one up to consumed wrappers"),
-    fun _ => do
+    fun form => do
       let (env, target, _) ← ruleSafetyFixture true false
       let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
-      Tests.Ix.IxVM.Case.ofClaim "refuse an unsafe dependency in a dead recursor-rule let"
+      Tests.Ix.IxVM.Case.ofClaim (form := form) "refuse an unsafe dependency in a dead recursor-rule let"
         env (.check ctx target none) {} false
         (some "safe constant references an unsafe constant"),
-    fun _ => do
+    fun form => do
       let (env, target, _) ← ruleSafetyFixture true true
       let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
-      Tests.Ix.IxVM.Case.ofClaim "refuse an unsafe projection target in a dead recursor-rule let"
+      Tests.Ix.IxVM.Case.ofClaim (form := form) "refuse an unsafe projection target in a dead recursor-rule let"
         env (.check ctx target none) {} false
         (some "safe constant references an unsafe constant"),
-    fun _ => do
+    fun form => do
       let (env, _, dependency) ← ruleSafetyFixture true false
       let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
-      Tests.Ix.IxVM.Case.ofClaim "refuse the unsafe rule dependency as a direct claim"
+      Tests.Ix.IxVM.Case.ofClaim (form := form) "refuse the unsafe rule dependency as a direct claim"
         env (.check ctx dependency none) {} false (some seedMessage)]
 
 /-- A constructor parameter either uses the former's domain directly or contains the family
@@ -177,28 +177,47 @@ private def nativeParameterBlock (betaDomain withField : Bool) : Ixon.Constant :
     univs := #[.zero, .succ .zero]
     binders := #[⟨false, 0, 0, #[.never {}]⟩, ⟨false, 1, 0, nodes⟩] }
 
-private def nativeParameterFixture (betaDomain withField : Bool) :
-    Except String (Ixon.Env × Address) := do
-  let base ← withRoleTable {} (← Ix.Kernel.Reader.defaultTableBytes)
-  let (env, block) := storeSafetyRecord base (nativeParameterBlock betaDomain withField)
-  let (env, target) := storeSafetyRecord env ⟨.iPrj ⟨0, block⟩, #[], #[], #[], #[]⟩
-  let (env, _) := storeSafetyRecord env ⟨.cPrj ⟨0, 0, block⟩, #[], #[], #[], #[]⟩
-  return (env, target)
+/-- The compiled verifier requires a recursor record even for an owned family with
+one constructor. These families have one or two type parameters and at most one field. -/
+private def parameterRecursor (family ctor : Address) (params : Nat) (withField : Bool) :
+    Ixon.Constant :=
+  let applied (ref : UInt64) (depth : Nat) : Ixon.Expr :=
+    (List.range params).foldl (fun e i => .app e (.var (depth + params - 1 - i).toUInt64))
+      (.ref ref #[])
+  let motive : Ixon.Expr := .all (applied 0 0) (.sort 1)
+  let minor : Ixon.Expr := if withField then
+      .all (.var 1) (.app (.var 1) (.app (applied 1 2) (.var 0)))
+    else .app (.var 0) (applied 1 1)
+  let result : Ixon.Expr := .all (applied 0 2) (.app (.var 2) (.var 0))
+  let body : Ixon.Expr := if withField then .lam (.var 2) (.app (.var 1) (.var 0)) else .var 0
+  let bind (f : Ixon.Expr → Ixon.Expr → Ixon.Expr) (tail : Ixon.Expr) :=
+    (List.range params).foldr (fun _ e => f (.sort 0) e) (f motive (f minor tail))
+  let recursor : Ixon.Recursor := {
+    k := false, isUnsafe := false, lvls := 1, params := params.toUInt64, indices := 0,
+    motives := 1, minors := 1, typ := bind .all result,
+    rules := #[⟨if withField then 1 else 0, bind .lam body⟩] }
+  ⟨.recr recursor, #[], #[family, ctor], #[.succ .zero, .var 0], #[]⟩
 
-private def nativeParameterCases : Array Tests.Ix.IxVM.Builder :=
-  [(false, false), (true, false), (false, true), (true, true)].toArray.map
-    fun (betaDomain, withField) _ => do
-      let (env, target) ← nativeParameterFixture betaDomain withField
-      let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
-      let c ← Tests.Ix.IxVM.Case.ofClaim
-        s!"accept native parameter domain: beta={betaDomain}, field={withField}"
-        env (.check ctx target none)
-      return { c with exercises := some (if !betaDomain && !withField then
-        "KernelCheck::projection_addr_ctor" else "KernelCheck::check_param_agreement") }
+/-- The large eliminator of a level-free inductive declares one universe.
+The first undeclared index must not become the elimination variable. -/
+private def recursorLevelCase (index : UInt64) : Tests.Ix.IxVM.Builder := fun form => do
+  let base ← withRoleTable {} (← Ix.Kernel.Reader.defaultTableBytes)
+  let (env, owner) := storeSafetyRecord base (nativeParameterBlock false false)
+  let (env, ind) := storeSafetyRecord env ⟨.iPrj ⟨0, owner⟩, #[], #[], #[], #[]⟩
+  let (env, ctor) := storeSafetyRecord env ⟨.cPrj ⟨0, 0, owner⟩, #[], #[], #[], #[]⟩
+  let recursor := parameterRecursor ind ctor 1 false
+  let (env, target) := storeSafetyRecord env { recursor with univs := #[.succ .zero, .var index] }
+  let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
+  Tests.Ix.IxVM.Case.ofClaim (form := form) s!"large recursor universe index {index}"
+    env (.check ctx target none) (accept := index == 0)
+    (rejectsWith := if index == 0 then none else some "a parameter is not below the level count")
+
+private def recursorLevelCases : Array Tests.Ix.IxVM.Builder :=
+  #[recursorLevelCase 0, recursorLevelCase 1, recursorLevelCase 2]
 
 /-- Checking the beta-erased argument of the second parameter requires the unit-like
 capability of `T A B`, whose only constructor has no fields. -/
-private def nativeUnitParameterCase : Tests.Ix.IxVM.Builder := fun _ => do
+private def nativeUnitParameterBlock : Ixon.Constant :=
   let family (a b : UInt64) : Ixon.Expr := .app (.app (.recur 0 #[]) (.var a)) (.var b)
   let argumentType : Ixon.Expr :=
     .all (.sort 1)
@@ -217,23 +236,81 @@ private def nativeUnitParameterCase : Tests.Ix.IxVM.Builder := fun _ => do
   let ctor : Ixon.Constructor :=
     ⟨false, 0, 0, 2, 0, .inherited, .all (.sort 1) (.all domain (family 1 0))⟩
   let ind : Ixon.Inductive := ⟨false, 0, 2, 0, former, #[ctor]⟩
-  let block : Ixon.Constant :=
-    { info := .muts #[.indc ind]
-      sharing := #[], refs := #[], univs := #[.zero, .succ .zero]
-      binders := #[⟨false, 0, 0, Array.replicate 2 (.never {})⟩,
-        ⟨false, 1, 0, Array.replicate 15 (.never {})⟩] }
+  { info := .muts #[.indc ind]
+    sharing := #[], refs := #[], univs := #[.zero, .succ .zero]
+    binders := #[⟨false, 0, 0, Array.replicate 2 (.never {})⟩,
+      ⟨false, 1, 0, Array.replicate 15 (.never {})⟩] }
+
+/-- The fixture uses only Type, at universe index 1. The self-reference is the
+single inductive under declaration. -/
+private def parameterExpr : Ixon.Expr → Except String Lean.Expr
+  | .sort 1 => pure (Lean.mkSort (.succ .zero))
+  | .var i => pure (Lean.mkBVar i.toNat)
+  | .recur 0 #[] => pure (Lean.mkConst `ClaimSafetyParam)
+  | .lam t b => do pure (Lean.mkLambda `x .default (← parameterExpr t) (← parameterExpr b))
+  | .all t b => do pure (Lean.mkForall `x .default (← parameterExpr t) (← parameterExpr b))
+  | .app f x => do pure (Lean.mkApp (← parameterExpr f) (← parameterExpr x))
+  | _ => throw "unexpected parameter fixture expression"
+
+/-- Lean v4.34.1 checks the constructor type before comparing parameter domains
+(`src/kernel/inductive.cpp:469–476`). The unit-like case needs two inhabitants of
+the family under declaration to be definitionally equal. Lean refuses that application. -/
+private def checkParameterBlock (env : Lean.Environment) (block : Ixon.Constant)
+    (expectMismatch : Bool) : IO Unit := do
+  let .muts #[.indc ind] := block.info | throw (IO.userError "expected one family")
+  let #[ctor] := ind.ctors | throw (IO.userError "expected one constructor")
+  unless block.univs == #[.zero, .succ .zero] do throw (IO.userError "unexpected universes")
+  let type ← IO.ofExcept (parameterExpr ind.typ)
+  let ctorType ← IO.ofExcept (parameterExpr ctor.typ)
+  let decl := Lean.Declaration.inductDecl [] ind.params.toNat
+    [⟨`ClaimSafetyParam, type, [⟨`ClaimSafetyParam.mk, ctorType⟩]⟩] false
+  match env.toKernelEnv.addDecl {} decl with
+  | .ok _ =>
+    if expectMismatch then throw (IO.userError "Lean accepted the unit-like parameter case")
+  | .error (.appTypeMismatch ..) =>
+    unless expectMismatch do throw (IO.userError "Lean refused the parameter domain")
+  | .error e => throw (IO.userError (← (e.toMessageData {}).toString))
+
+private def parameterCase (block : Ixon.Constant) (label exercise : String)
+    (acceptCompiled : Bool) : Tests.Ix.IxVM.Builder := fun form => do
   let base ← withRoleTable {} (← Ix.Kernel.Reader.defaultTableBytes)
   let (env, addr) := storeSafetyRecord base block
   let (env, target) := storeSafetyRecord env ⟨.iPrj ⟨0, addr⟩, #[], #[], #[], #[]⟩
-  let (env, _) := storeSafetyRecord env ⟨.cPrj ⟨0, 0, addr⟩, #[], #[], #[], #[]⟩
+  let (env, ctor) := storeSafetyRecord env ⟨.cPrj ⟨0, 0, addr⟩, #[], #[], #[], #[]⟩
+  let env ← match form with
+    | .locators => pure env
+    | .recordsOnly => do
+      let .muts #[.indc ind] := block.info | throw "expected one family"
+      let #[c] := ind.ctors | throw "expected one constructor"
+      let recursor := parameterRecursor target ctor ind.params.toNat (c.fields == 1)
+      pure (storeSafetyRecord env recursor).1
   let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
-  let c ← Tests.Ix.IxVM.Case.ofClaim "accept native parameter domain requiring unit-like conversion"
-    env (.check ctx target none)
-  return { c with exercises := some "KernelDefEq::is_unit_like_type" }
+  let accept := form == .locators || acceptCompiled
+  let c ← Tests.Ix.IxVM.Case.ofClaim (form := form)
+    s!"{if accept then "accept" else "refuse"} {label}" env (.check ctx target none) (accept := accept)
+  return { c with exercises := if accept then some exercise else none }
+
+/-- Lean v4.34.1 (`src/kernel/inductive.cpp:144–160`) accepts the fully applied
+`fun x => T x` under a beta-redex in the parameter domain. IxVM-C's `nestUniformOkFO`
+excludes all family occurrences there. IxVM-A accepts both beta cases and also
+the unit-like case that Lean and IxVM-C reject. -/
+private def nativeParameterCases (leanEnv : Lean.Environment) : IO (Array Tests.Ix.IxVM.Builder) := do
+  let mut cases := #[]
+  for (betaDomain, withField) in [(false, false), (true, false), (false, true), (true, true)] do
+    let block := nativeParameterBlock betaDomain withField
+    checkParameterBlock leanEnv block false
+    let exercise := if !betaDomain && !withField then
+      "KernelCheck::projection_addr_ctor" else "KernelCheck::check_param_agreement"
+    cases := cases.push (parameterCase block
+      s!"native parameter domain: beta={betaDomain}, field={withField}" exercise (!betaDomain))
+  checkParameterBlock leanEnv nativeUnitParameterBlock true
+  return cases.push (parameterCase nativeUnitParameterBlock
+    "native parameter domain requiring unit-like conversion" "KernelDefEq::is_unit_like_type" false)
 
 /-- Focused reference-safety cases, usable with a verdict-only execution artifact. -/
-def runReferenceSafety : IO UInt32 :=
-  Tests.Ix.IxVM.runCases "ixvm-reference-safety" (ruleSafetyCases ++ nativeParameterCases ++ #[nativeUnitParameterCase])
+def runReferenceSafety : IO UInt32 := do
+  let cases ← nativeParameterCases (← getCompileEnv #[`Init])
+  Tests.Ix.IxVM.runCases "ixvm-reference-safety" (ruleSafetyCases ++ recursorLevelCases ++ cases)
 
 /-- The walk edges of `env` from a constant in Lean's logic to one outside it,
 with the number of constants outside it. None means that an owned set without
@@ -296,10 +373,34 @@ def splitOwnership (env : Ixon.Env) (blocks : Array Address) : Except String (Na
         pending := pending.push (sub, subOwned, depth + 1)
   return (compared, withAside)
 
+/-- An axiom can refer to a family without naming the recursor that its
+    role check requires. Only the unowned prerequisites belong in the tree. -/
+private def checkRoleFrontier (ax family ctor recursor : Ix.Kernel.Role) :
+    Except String Unit := do
+  let a := Address.blake3 "axiom".toUTF8
+  let f := Address.blake3 "family".toUTF8
+  let k := Address.blake3 "constructor".toUTF8
+  let r := Address.blake3 "recursor".toUTF8
+  let unrelated := Address.blake3 "unrelated".toUTF8
+  let table := Ix.Kernel.RoleTable.ofEntries 0 [(ax, a), (family, f), (ctor, k), (recursor, r)] []
+  let bytes := table.toBytes
+  let mut env : Ixon.Env := { roleBinding := some { address := Address.blake3 bytes, bytes } }
+  for addr in #[f, k, r, unrelated] do
+    env := env.storeConst addr ⟨.axio ⟨false, 0, .sort 0⟩, #[], #[], #[], #[]⟩
+  env := env.storeConst a ⟨.axio ⟨false, 0, .ref 0 #[]⟩, #[], #[f], #[], #[]⟩
+  for (owned, expected) in #[(#[a], #[f, k, r]), (#[a, f, k], #[r]),
+                             (#[a, f, k, r], #[]), (#[unrelated], #[])] do
+    let (claim, trees) ← shardCheckEnvClaimTrees env owned true
+    let assumed := claimAssumed claim trees
+    unless assumed.size == expected.size && expected.all assumed.contains do
+      throw s!"role {ax.idx} has the wrong shard assumptions for {owned.size} owned records"
+
 /-- The host side: the predicate against Lean's flags, the owner, the claim
 builder, `ix check`'s refusal and the closure of what stays owned. -/
 def hostChecks (leanEnv : Lean.Environment) (env : Ixon.Env)
     (addrOf : Lean.Name → Except String Address) : Except String Unit := do
+  checkRoleFrontier .choice .nonempty .nonemptyIntro .nonemptyRec
+  checkRoleFrontier .propext .iff .iffIntro .iffRec
   let flagged (n : Lean.Name) : Bool := (leanEnv.find? n).any fun ci => ci.isUnsafe || ci.isPartial
   for (label, n) in refused do
     let a ← addrOf n
@@ -434,8 +535,8 @@ def run : IO UInt32 := do
     IO.eprintln s!"[ixvm-claim-safety] split manifest: {e}"
     return 1
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env true)
-  let check (label : String) (a : Address) (accept : Bool) : Builder := fun _ =>
-    Case.ofClaim label env (.check ctx a none) {} accept
+  let check (label : String) (a : Address) (accept : Bool) : Builder := fun form =>
+    Case.ofClaim (form := form) label env (.check ctx a none) {} accept
       (if accept then none else some seedMessage)
   let mut cases : Array Builder := #[]
   for (label, n) in refused do
@@ -461,12 +562,12 @@ def run : IO UInt32 := do
   let some ownedTree := Ix.AssumptionTree.canonical #[loopA, loopRecA]
     | IO.eprintln "[ixvm-claim-safety] no owned tree"; return 1
   let trees := ({} : Std.HashMap Address Ix.AssumptionTree).insert ownedTree.root ownedTree
-  cases := cases.push fun _ =>
-    Case.ofClaim "refuse a checkEnv shard owning loop._unsafe_rec" env
+  cases := cases.push fun form =>
+    Case.ofClaim (form := form) "refuse a checkEnv shard owning loop._unsafe_rec" env
       (.checkEnv ctx ownedTree.root none) trees false (some seedMessage)
   -- the builder's claim over the same owned list leaves the companion out
-  cases := cases.push fun _ => do
-    let (_, witness) ← buildShardCheckEnvWitness env #[loopA, loopRecA] (assumeBinding := true)
+  cases := cases.push fun form => do
+    let (_, witness) ← buildShardCheckEnvWitness (form := form) env #[loopA, loopRecA] (assumeBinding := true)
     return { label := "accept the builder's shard over loop and loop._unsafe_rec", accept := true,
              witness }
   -- an inert axiom among a checkEnv claim's owned leaves, and among a check target
@@ -474,18 +575,18 @@ def run : IO UInt32 := do
   let some inertTree := Ix.AssumptionTree.canonical #[loopA, trustA]
     | IO.eprintln "[ixvm-claim-safety] no owned tree"; return 1
   let inertTrees := ({} : Std.HashMap Address Ix.AssumptionTree).insert inertTree.root inertTree
-  cases := cases.push fun _ =>
-    Case.ofClaim "refuse a checkEnv shard owning Lean.trustCompiler" env
+  cases := cases.push fun form =>
+    Case.ofClaim (form := form) "refuse a checkEnv shard owning Lean.trustCompiler" env
       (.checkEnv ctx inertTree.root none) inertTrees false (some inertSeedMessage)
-  cases := cases.push fun _ =>
-    Case.ofClaim "refuse a check of Lean.trustCompiler" env (.check ctx trustA none) {} false
+  cases := cases.push fun form =>
+    Case.ofClaim (form := form) "refuse a check of Lean.trustCompiler" env (.check ctx trustA none) {} false
       (some inertSeedMessage)
   -- the builder's claim over the same owned list leaves the inert axiom out
-  cases := cases.push fun _ => do
-    let (_, witness) ← buildShardCheckEnvWitness env #[loopA, trustA] (assumeBinding := true)
+  cases := cases.push fun form => do
+    let (_, witness) ← buildShardCheckEnvWitness (form := form) env #[loopA, trustA] (assumeBinding := true)
     return { label := "accept the builder's shard over loop and Lean.trustCompiler", accept := true,
              witness }
-  Tests.Ix.IxVM.runCases "ixvm-claim-safety" (cases ++ ruleSafetyCases ++ nativeParameterCases ++ #[nativeUnitParameterCase])
+  Tests.Ix.IxVM.runCases "ixvm-claim-safety" (cases ++ ruleSafetyCases ++ recursorLevelCases ++ (← nativeParameterCases leanEnv))
 
 /-- The closure of what stays owned on a compiled corpus (`IX_SAFETY_IXE`, an
 `.ixe`): every walk edge from a constant in Lean's logic lands on one, so a

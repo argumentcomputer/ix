@@ -18,6 +18,19 @@ public section
 
 namespace Ix.Cli.VerifyHostCmd
 
+/-- Replay authenticates the statement and checks the admitted records
+against the original envelope in either receipt format. -/
+def verifyFile (checker : Option Address) (address : Address) (bytes file : ByteArray)
+    (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
+    (pins : Ix.Kernel.Admission.RolePins) :
+    Except Ix.HostAdmission.Error (Σ s, Ix.HostAdmission.Checked s artifact limits) := do
+  let out ← match checker with
+    | some build => Ix.HostAdmission.V2.verifyAddressed build address bytes artifact limits pins
+    | none => Ix.HostAdmission.verifyAddressed address bytes artifact limits pins
+  unless Ix.HostAdmission.FileFrame.check file artifact out.1.contentRoot do
+    throw (.identity "host statement: file framing differs from the admitted artifact")
+  return out
+
 open Ix.Cli.KernelLimits in
 /-- The replay, on the thread `runVerifyHostCmd` sized for it: the artifact
 loaded (every record scanned before it is decoded), its role binding compared
@@ -45,11 +58,7 @@ def replay (address : Address) (bytes raw : ByteArray) (settings : Ix.Kernel.Hos
         return e.exitCode
   let checker? ← if v2 then some <$> Ix.HostAdmission.V2.buildId else pure none
   let pins := CheckLeanCmd.rolePins allowCustom
-  match ← IO.lazyPure fun _ =>
-      match checker? with
-      | some checker =>
-        Ix.HostAdmission.V2.verifyAddressed checker address bytes env settings.limits pins
-      | none => Ix.HostAdmission.verifyAddressed address bytes env settings.limits pins with
+  match ← IO.lazyPure fun _ => verifyFile checker? address bytes raw env settings.limits pins with
   | .error error =>
     if let some r := hostLimitOf error then return (← decline r)
     IO.eprintln s!"[verify-host] {error}"; return 3

@@ -1,5 +1,4 @@
 import Ix.IxVM_A.Consistency.CircuitToSource
-import IxVM_A_Refinement.Binding.ClaimDecode
 import IxVM_A_Refinement.Claim.TopSafeExport
 import IxVM_A_Refinement.Assembly.NativeAliasFormer
 import IxVM_A_Refinement.Assembly.TypingDefnBlock
@@ -63,7 +62,6 @@ namespace IxVM.Refinement.Endpoint
 
 open IxVM.Consistency
 open IxVM.Refinement.Typing
-open IxVM.Refinement.Binding
 open Aiur.Generic.SourceSemantics (Call)
 open IxVM_A (F)
 open Ix.Kernel.Semantics (NativeFam)

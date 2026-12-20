@@ -3,6 +3,7 @@ import IxVM_A_Refinement.Lib.Lists
 import IxVM_A_Refinement.Levels.Bound
 import IxVM_A_Refinement.Subst.Steps
 import IxVM_A.Obs.KernelCheck
+import IxVM_A.Obs.KernelRoleSpec
 /-! # Native one-type inductive recursor route
 
 This module refines the native recursor stages of `KernelCheck::check_const` on unpinned
@@ -1794,14 +1795,57 @@ private theorem lam_first_arity_go {κ : _root_.Address → KKey} {Γ : Nat → 
             simp [lamFirstArity, hval_i]
           · omega)
 
+/-- A nonzero application arity can match only the committed arity
+of a wrapper role. The address index stores one plus the role number,
+reserving zero for unbound addresses. -/
+theorem wrapper_role_of_match {idx tag arity : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)} {n : Nat}
+    (positive : 0 < n) (bounded : n < 549755813888)
+    (dec : evalBinOp .sub idx (.field 1) = .ok tag)
+    (ev : ObsFn W "KernelRoleSpec::wrapper_arity" [tag] h arity h' cs)
+    (matchesArity : evalBinOp .sub (.field (n : F)) arity = .ok (.field 0)) :
+    ∃ role : Ix.Kernel.Role, idx = .field (roleNum role + 1) ∧ role.wrapperArity? = some n := by
+  have cast : (n : F).val = n := ZMod.val_natCast_of_lt (Nat.lt_trans bounded (by decide))
+  have tagOf {r : Ix.Kernel.Role} (hr : tag = .field (roleNum r)) :
+      idx = .field (roleNum r + 1) := by
+    rw [hr] at dec
+    cases idx with
+    | field i =>
+      simp only [evalBinOp, Except.ok.injEq, Value.field.injEq] at dec
+      exact congrArg Value.field (sub_eq_iff_eq_add.mp dec)
+    | _ => simp [evalBinOp] at dec
+  have count {k : F} (hk : arity = .field k) : n = k.val := by
+    rw [hk] at matchesArity
+    simp only [evalBinOp, Except.ok.injEq, Value.field.injEq] at matchesArity
+    exact cast.symm.trans (congrArg ZMod.val (sub_eq_zero.mp matchesArity))
+  cases Obs.«KernelRoleSpec::wrapper_arity».obs ev with
+  | n108 hr hk _ _ =>
+    exact ⟨.outParam, tagOf (r := .outParam) hr, congrArg some (count hk).symm⟩
+  | n109 _ hr hk _ _ =>
+    exact ⟨.optParam, tagOf (r := .optParam) hr, congrArg some (count hk).symm⟩
+  | n110 _ _ hr hk _ _ =>
+    exact ⟨.autoParam, tagOf (r := .autoParam) hr, congrArg some (count hk).symm⟩
+  | other _ _ _ hk _ _ =>
+    have zero : n = 0 := count hk
+    exact (Nat.ne_of_gt positive zero).elim
+
 /-- Soundness of `KernelCheck::consume_wrapper` returning `(.field 1, x_a)` under `Good c cs`. -/
-theorem consume_wrapper_one_spec {c : Ctx} {d : Nat} {Γ : Nat → KExpr}
+theorem consume_wrapper_one_role {wrapRc : SourceValue F} {c : Ctx} {d : Nat} {Γ : Nat → KExpr}
     {T : KExpr} {xt xa : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hlf : LoadFacts c) (hgood : Good c cs)
     (hT : Tm c.κ d Γ h 0 T xt)
-    (ev : ObsFn W "KernelCheck::consume_wrapper" [xt] h (.tuple [.field 1, xa]) h' cs) :
-    ∃ A : KExpr, consumeWrapper c.env.find? T = some A ∧ Tm c.κ d Γ h' 0 A xa := by
+    (ev : ObsFn W "KernelCheck::consume_wrapper" [wrapRc, xt] h (.tuple [.field 1, xa]) h' cs) :
+    ∃ A : KExpr, consumeWrapper c.env.find? T = some A ∧ Tm c.κ d Γ h' 0 A xa ∧
+      ∃ (aw : Bytes.Address) (us : List Level) (rest : List KExpr) (role : Ix.Kernel.Role)
+        (xw : SourceValue F) (m m' : Heap F) (calls : List (Call F)),
+        T = Expr.mkAppN (.const (c.κ (ixAddr aw)) us) (A :: rest) ∧
+        wrapperArity c.env.find? (c.κ (ixAddr aw)) = some (rest.length + 1) ∧
+        role.wrapperArity? = some (rest.length + 1) ∧
+        Heap.Extends h m ∧ Bytes.RepAddressRef addrTy m aw xw ∧
+        (⟨"KernelRoles::role_index_of", [wrapRc, xw], m⟩ : Call F) ∈ cs ∧
+        ObsFn W "KernelRoles::role_index_of" [wrapRc, xw] m (.field (roleNum role + 1)) m' calls := by
   match Obs.«KernelCheck::consume_wrapper».obsx ev with
+  | .Const_Cons_Defn_n1_bind_n0_other (he_vegmjfzi := he) ..
   | .Const_Cons_Defn_n1_bind_other (he276 := he) .. =>
     injection he with hxs; injection hxs with h10 _
     exact absurd (Value.field.inj h10) one_ne_zero
@@ -1817,14 +1861,15 @@ theorem consume_wrapper_one_spec {c : Ctx} {d : Nat} {Γ : Nat → KExpr}
   | .other (he371 := he) .. =>
     injection he with hxs; injection hxs with h10 _
     exact absurd (Value.field.inj h10) one_ne_zero
-  | .Const_Cons_Defn_n1_bind_n0 (m2 := m2) (cs12 := cs12) (x_h := xh) (x_args := xargs)
+  | .Const_Cons_Defn_n1_bind_n0_n0 (m2 := m2) (cs12 := cs12) (x_h := xh) (x_args := xargs)
       (x_w := xw) (w55 := w55) (x_a := xa') (x_rest := xrest) (m96 := m96) (p104 := p104)
       (cs110 := cs110) (w127 := w127) (w128 := w128) (x_v := xv) (w129 := w129) (w130 := w130)
       (m157 := m157) (cs168 := cs168) (x_k := xk) (y214 := y214) (x222 := x222)
       (m224 := m224) (cs233 := cs233)
       (ev14 := ev14) (ld47 := ld47) (ld77 := ld77) (ev112 := ev112) (ld106 := ld106)
       (ev170 := ev170) (ev235 := ev235) (op229 := op229) (op220 := op220)
-      (he252 := he252) (he266 := he266) (hc267 := hc267) =>
+      (ev_jzzqwgvx := evRole) (op_bnbbjcpf := dec) (ev_ncovlktk := evArity) (op_kweijudc := eqArity)
+      (he_kvhixlpo := he252) (he_eeepqedf := he266) (hc_vonwaytg := hc267) .. =>
     subst hc267 he266
     injection he252 with hxs; injection hxs with _ hxs; injection hxs with hxa_eq _
     subst hxa_eq
@@ -1887,24 +1932,40 @@ theorem consume_wrapper_one_spec {c : Ctx} {d : Nat} {Γ : Nat → KExpr}
     subst hk_eq
     have hwrap : wrapperArity c.env.find? (c.κ (ixAddr aw)) = some (rest.length + 1) := by
       simp [wrapperArity, hfind, hlam_pos]
-    exact ⟨A, Ix.Kernel.Semantics.consumeWrapper_mkAppN hwrap, hA.mono e_ci⟩
+    rw [hxk] at eqArity
+    obtain ⟨role, htag, arity⟩ := wrapper_role_of_match (by omega) hk_lt dec evArity eqArity
+    rw [htag] at evRole
+    exact ⟨A, Ix.Kernel.Semantics.consumeWrapper_mkAppN hwrap,
+      hA.mono (e_ci.trans (evRole.heap_extends.trans evArity.heap_extends)),
+      aw, us, rest, role, xw, m224, _, _, rfl, hwrap, arity, ev14.heap_extends.trans e_ci,
+      Bytes.repAddressRef_heapMono₂ addrTy e_ci haw, by simp, evRole⟩
 
-private theorem wrap_rel_family {c : Ctx} (hlf : LoadFacts c) :
+/-- Soundness of `KernelCheck::consume_wrapper` returning `(.field 1, x_a)` under `Good c cs`. -/
+theorem consume_wrapper_one_spec {wrapRc : SourceValue F} {c : Ctx} {d : Nat} {Γ : Nat → KExpr}
+    {T : KExpr} {xt xa : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hlf : LoadFacts c) (hgood : Good c cs)
+    (hT : Tm c.κ d Γ h 0 T xt)
+    (ev : ObsFn W "KernelCheck::consume_wrapper" [wrapRc, xt] h (.tuple [.field 1, xa]) h' cs) :
+    ∃ A : KExpr, consumeWrapper c.env.find? T = some A ∧ Tm c.κ d Γ h' 0 A xa := by
+  obtain ⟨a, consumed, returned, _⟩ := consume_wrapper_one_role hlf hgood hT ev
+  exact ⟨a, consumed, returned⟩
+
+private theorem wrap_rel_family {wrapRc : SourceValue F} {c : Ctx} (hlf : LoadFacts c) :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
       (h' : Heap F) (cs : List (Call F)),
       ObsFn W fname args h r h' cs → r = .field 1 → Good c cs →
       ((fname = "KernelCheck::wrap_rel" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (G D : KExpr) (xg xd : SourceValue F),
-          args = [.field 0, xg, xd] → Tm c.κ d Γ h 0 G xg → Tm c.κ d Γ h 0 D xd →
+          args = [wrapRc, .field 0, xg, xd] → Tm c.κ d Γ h 0 G xg → Tm c.κ d Γ h 0 D xd →
           WrapTSem c.env.find? G D) ∧
        (fname = "KernelCheck::wrap_dom" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T T2 : KExpr) (xt xt2 : SourceValue F),
-          args = [.field 0, xt, xt2] → Tm c.κ d Γ h 0 T xt → Tm c.κ d Γ h 0 T2 xt2 →
+          args = [wrapRc, .field 0, xt, xt2] → Tm c.κ d Γ h 0 T xt → Tm c.κ d Γ h 0 T2 xt2 →
           ∃ A : KExpr, ConsumeStar c.env.find? T A ∧ WrapTSem c.env.find? A T2) ∧
        (fname = "KernelCheck::wrap_binder" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T B T2 B2 : KExpr) (ℓ ℓ2 : KLevel)
           (xt xb xm xt2 xb2 xm2 : SourceValue F),
-          args = [.field 0, xt, xb, xm, xt2, xb2, xm2] →
+          args = [wrapRc, .field 0, xt, xb, xm, xt2, xb2, xm2] →
           Tm c.κ d Γ h 0 T xt → Tm c.κ d Γ h 1 B xb → RepKLevel h ℓ xm →
           Tm c.κ d Γ h 0 T2 xt2 → Tm c.κ d Γ h 1 B2 xb2 → RepKLevel h ℓ2 xm2 →
           (bmeta ℓ).pw = (bmeta ℓ2).pw ∧
@@ -1914,16 +1975,16 @@ private theorem wrap_rel_family {c : Ctx} (hlf : LoadFacts c) :
     (fun fname args h r h' cs => r = .field 1 → Good c cs →
       ((fname = "KernelCheck::wrap_rel" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (G D : KExpr) (xg xd : SourceValue F),
-          args = [.field 0, xg, xd] → Tm c.κ d Γ h 0 G xg → Tm c.κ d Γ h 0 D xd →
+          args = [wrapRc, .field 0, xg, xd] → Tm c.κ d Γ h 0 G xg → Tm c.κ d Γ h 0 D xd →
           WrapTSem c.env.find? G D) ∧
        (fname = "KernelCheck::wrap_dom" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T T2 : KExpr) (xt xt2 : SourceValue F),
-          args = [.field 0, xt, xt2] → Tm c.κ d Γ h 0 T xt → Tm c.κ d Γ h 0 T2 xt2 →
+          args = [wrapRc, .field 0, xt, xt2] → Tm c.κ d Γ h 0 T xt → Tm c.κ d Γ h 0 T2 xt2 →
           ∃ A : KExpr, ConsumeStar c.env.find? T A ∧ WrapTSem c.env.find? A T2) ∧
        (fname = "KernelCheck::wrap_binder" →
         ∀ (d : Nat) (Γ : Nat → KExpr) (T B T2 B2 : KExpr) (ℓ ℓ2 : KLevel)
           (xt xb xm xt2 xb2 xm2 : SourceValue F),
-          args = [.field 0, xt, xb, xm, xt2, xb2, xm2] →
+          args = [wrapRc, .field 0, xt, xb, xm, xt2, xb2, xm2] →
           Tm c.κ d Γ h 0 T xt → Tm c.κ d Γ h 1 B xb → RepKLevel h ℓ xm →
           Tm c.κ d Γ h 0 T2 xt2 → Tm c.κ d Γ h 1 B2 xb2 → RepKLevel h ℓ2 xm2 →
           (bmeta ℓ).pw = (bmeta ℓ2).pw ∧
@@ -2120,13 +2181,13 @@ private theorem wrap_rel_family {c : Ctx} (hlf : LoadFacts c) :
 
 /-- `KernelCheck::wrap_rel` returning `.field 1` on two closed `Tm` heap terms certifies
 `WrapRelSem c.env.find? G D`. -/
-theorem wrap_rel_spec {c : Ctx} {Γ : Nat → KExpr} {G D : KExpr} {xg xd : SourceValue F}
+theorem wrap_rel_spec {wrapRc : SourceValue F} {c : Ctx} {Γ : Nat → KExpr} {G D : KExpr} {xg xd : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hlf : LoadFacts c) (hgood : Good c cs)
     (hG : Tm c.κ 0 Γ h 0 G xg) (hD : Tm c.κ 0 Γ h 0 D xd)
-    (ev : ObsFn W "KernelCheck::wrap_rel" [.field 0, xg, xd] h (.field 1) h' cs) :
+    (ev : ObsFn W "KernelCheck::wrap_rel" [wrapRc, .field 0, xg, xd] h (.field 1) h' cs) :
     WrapRelSem c.env.find? G D :=
-  ((wrap_rel_family hlf _ _ _ _ _ _ ev rfl hgood).1 rfl 0 Γ G D xg xd rfl hG hD).toWrapRelSem
+  ((wrap_rel_family (wrapRc := wrapRc) hlf _ _ _ _ _ _ ev rfl hgood).1 rfl 0 Γ G D xg xd rfl hG hD).toWrapRelSem
     (hasFvar_false_of_fvarIdxLt_zero (tm_fvarIdxLt hG))
 
 /-! ## Section 4: `is_large_eliminator` and large-`Prop` singleton sort checks -/

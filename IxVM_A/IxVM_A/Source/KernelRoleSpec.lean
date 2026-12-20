@@ -16,25 +16,25 @@ aiur_module KernelRoleSpec where
 
 def spec_version := aiur_fn⟦
   inline fn spec_version() -> Field {
-      4
+      5
     }
 ⟧
 
 def spec_digest := aiur_fn⟦
   inline fn spec_digest() -> Bytes::AddressRef {
-      (&([UInt8::BYTE_124, UInt8::BYTE_137, UInt8::BYTE_75, UInt8::BYTE_130, UInt8::BYTE_182, UInt8::BYTE_185, UInt8::BYTE_131, UInt8::BYTE_200, UInt8::BYTE_17, UInt8::BYTE_155, UInt8::BYTE_228, UInt8::BYTE_250, UInt8::BYTE_112, UInt8::BYTE_242, UInt8::BYTE_86, UInt8::BYTE_223, UInt8::BYTE_44, UInt8::BYTE_118, UInt8::BYTE_202, UInt8::BYTE_139, UInt8::BYTE_203, UInt8::BYTE_208, UInt8::BYTE_15, UInt8::BYTE_211, UInt8::BYTE_39, UInt8::BYTE_86, UInt8::BYTE_197, UInt8::BYTE_36, UInt8::BYTE_97, UInt8::BYTE_141, UInt8::BYTE_222, UInt8::BYTE_162]))
+      (&([UInt8::BYTE_92, UInt8::BYTE_172, UInt8::BYTE_217, UInt8::BYTE_124, UInt8::BYTE_18, UInt8::BYTE_44, UInt8::BYTE_3, UInt8::BYTE_106, UInt8::BYTE_214, UInt8::BYTE_223, UInt8::BYTE_146, UInt8::BYTE_85, UInt8::BYTE_93, UInt8::BYTE_223, UInt8::BYTE_200, UInt8::BYTE_205, UInt8::BYTE_209, UInt8::BYTE_189, UInt8::BYTE_250, UInt8::BYTE_181, UInt8::BYTE_29, UInt8::BYTE_29, UInt8::BYTE_120, UInt8::BYTE_255, UInt8::BYTE_27, UInt8::BYTE_46, UInt8::BYTE_110, UInt8::BYTE_77, UInt8::BYTE_95, UInt8::BYTE_218, UInt8::BYTE_177, UInt8::BYTE_124]))
     }
 ⟧
 
 def role_count := aiur_fn⟦
   inline fn role_count() -> Field {
-      108
+      111
     }
 ⟧
 
 def group_count := aiur_fn⟦
   inline fn group_count() -> Field {
-      77
+      80
     }
 ⟧
 
@@ -379,6 +379,9 @@ def role_group := aiur_fn⟦
         105 => {  23 } ,
         106 => {  24 } ,
         107 => {  25 } ,
+        108 => {  77 } ,
+        109 => {  78 } ,
+        110 => {  79 } ,
         _ => {  0 } ,
       }
     }
@@ -464,6 +467,9 @@ def group_roles := aiur_fn⟦
         74 => {  (&(Lists::Node::Cons(100, (&(Lists::Node::Nil))))) } ,
         75 => {  (&(Lists::Node::Cons(101, (&(Lists::Node::Nil))))) } ,
         76 => {  (&(Lists::Node::Cons(102, (&(Lists::Node::Nil))))) } ,
+        77 => {  (&(Lists::Node::Cons(108, (&(Lists::Node::Nil))))) } ,
+        78 => {  (&(Lists::Node::Cons(109, (&(Lists::Node::Nil))))) } ,
+        79 => {  (&(Lists::Node::Cons(110, (&(Lists::Node::Nil))))) } ,
         _ => {  (&(Lists::Node::Nil)) } ,
       }
     }
@@ -625,6 +631,9 @@ def role_spec_kind := aiur_fn⟦
         105 => {  1 } ,
         106 => {  4 } ,
         107 => {  4 } ,
+        108 => {  6 } ,
+        109 => {  6 } ,
+        110 => {  6 } ,
         _ => {  0 } ,
       }
     }
@@ -660,6 +669,20 @@ def role_levels := aiur_fn⟦
         58 => {  1 } ,
         91 => {  1 } ,
         93 => {  1 } ,
+        108 => {  1 } ,
+        109 => {  1 } ,
+        110 => {  1 } ,
+        _ => {  0 } ,
+      }
+    }
+⟧
+
+def wrapper_arity := aiur_fn⟦
+  fn wrapper_arity(r: Field) -> Field {
+      match r {
+        108 => {  1 } ,
+        109 => {  2 } ,
+        110 => {  2 } ,
         _ => {  0 } ,
       }
     }

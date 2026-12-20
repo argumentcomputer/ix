@@ -62,7 +62,7 @@ theorem checkStoredRec_inv {find? : Key md → Option (ConstantInfo md)} {p : Bl
   simp only [hn, ↓reduceIte] at h
   simp only [Bool.and_eq_true, beq_iff_eq] at hn
   by_cases hc : (rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
-      (rulesS.zip M.ctors).all (fun (r, c) => r.nfields == c.2)) = true
+      (rulesS.zip M.ctors).all (fun (r, c) => r.ctor == c.1.name && r.nfields == c.2)) = true
   case neg =>
     simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
@@ -146,7 +146,7 @@ theorem checkStoredRec_kShape {find? : Key md → Option (ConstantInfo md)} {p :
     exact nomatch h
   simp only [hn, ↓reduceIte] at h
   by_cases hc : (rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
-      (rulesS.zip M.ctors).all (fun (r, c) => r.nfields == c.2)) = true
+      (rulesS.zip M.ctors).all (fun (r, c) => r.ctor == c.1.name && r.nfields == c.2)) = true
   case neg =>
     simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
@@ -293,5 +293,97 @@ theorem checkStoredRecs_inv {find? : Key md → Option (ConstantInfo md)} {p : B
   · intro i g hg
     obtain ⟨s, x, hs, hx, hacc⟩ := hpos i g hg
     exact ⟨s, x, hs, hx, hacc, hacc.wrap⟩
+
+/-- **The stored recursors' check, as a relation**: the block splits; one stored recursor, one
+generated one and one returned entry per position; every position satisfies `StoredRecAccepted`
+and the K shape `kShapeOk`. -/
+@[expose] def StoredRecsRun (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
+    (rd : ClassRead md) (block : List (ConstantInfo md))
+    (out out' : List (ConstantVal md × TargetMajor md × List (Expr md))) : Prop :=
+  ∃ (cvTs : List (ConstantVal md)) (cs : List (ConstantVal md × Nat × Nat))
+    (rs : List (ConstantVal md × Nat × Nat × List (RecRule md))),
+    blockSplit block = some (cvTs, cs, rs) ∧
+    rs.length = out.length ∧ out'.length = out.length ∧
+    ∀ (i : Nat) (s : ConstantVal md × Nat × Nat × List (RecRule md))
+      (g x : ConstantVal md × TargetMajor md × List (Expr md)),
+      rs[i]? = some s → out[i]? = some g → out'[i]? = some x →
+        StoredRecAccepted find? p rd i s g x ∧
+        kShapeOk find? (p.rulePrefixAt i) g.2.1 = true
+
+/-- An accepted run of `checkStoredRecs` satisfies `StoredRecsRun`. -/
+theorem storedRecsRun_of_checkStoredRecs {find? : Key md → Option (ConstantInfo md)}
+    {p : BlockShape md} {rd : ClassRead md} {block : List (ConstantInfo md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (h : checkStoredRecs (m := CheckM md) find? p rd block out = .ok out') :
+    StoredRecsRun find? p rd block out out' := by
+  obtain ⟨cvTs, cs, rs, hsp, hl1, hl2, -, hpos⟩ := checkStoredRecs_inv h
+  have hk := checkStoredRecs_kShape h
+  refine ⟨cvTs, cs, rs, hsp, hl1, hl2, fun i s g x hs hg hx => ?_⟩
+  obtain ⟨s', x', hs', hx', hacc, -, -, hM, -, -⟩ := hpos i g hg
+  obtain rfl := Option.some.inj (hs.symm.trans hs')
+  obtain rfl := Option.some.inj (hx.symm.trans hx')
+  exact ⟨hacc, by rw [← hM]; exact hk i x hx⟩
+
+/-- **`StoredRecsRun`, inverted**: the same positional conclusions as `checkStoredRecs_inv`. -/
+theorem StoredRecsRun.inv {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
+    {rd : ClassRead md} {block : List (ConstantInfo md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (h : StoredRecsRun find? p rd block out out') :
+    ∃ (cvTs : List (ConstantVal md)) (cs : List (ConstantVal md × Nat × Nat))
+      (rs : List (ConstantVal md × Nat × Nat × List (RecRule md))),
+      blockSplit block = some (cvTs, cs, rs) ∧
+      rs.length = out.length ∧ out'.length = out.length ∧
+      out'.map (·.1.name) = out.map (·.1.name) ∧
+      ∀ (i : Nat) (g : ConstantVal md × TargetMajor md × List (Expr md)), out[i]? = some g →
+        ∃ s x, rs[i]? = some s ∧ out'[i]? = some x ∧ StoredRecAccepted find? p rd i s g x ∧
+          x.1.name = g.1.name ∧ x.1.levelParams = g.1.levelParams ∧ x.2.1 = g.2.1 ∧
+          WrapRel find? g.1.type x.1.type ∧ Forall₂ (WrapRel find?) g.2.2 x.2.2 := by
+  obtain ⟨cvTs, cs, rs, hsp, hl1, hl2, hall⟩ := h
+  have hpos : ∀ (i : Nat) (g : ConstantVal md × TargetMajor md × List (Expr md)),
+      out[i]? = some g → ∃ s x, rs[i]? = some s ∧ out'[i]? = some x ∧
+        StoredRecAccepted find? p rd i s g x := by
+    intro i g hg
+    have hi : i < out.length := (List.getElem?_eq_some_iff.mp hg).1
+    obtain ⟨s, hs⟩ : ∃ s, rs[i]? = some s :=
+      ⟨rs[i]'(hl1 ▸ hi), List.getElem?_eq_getElem _⟩
+    obtain ⟨x, hx⟩ : ∃ x, out'[i]? = some x :=
+      ⟨out'[i]'(hl2 ▸ hi), List.getElem?_eq_getElem _⟩
+    exact ⟨s, x, hs, hx, (hall i s g x hs hg hx).1⟩
+  refine ⟨cvTs, cs, rs, hsp, hl1, hl2, ?_, ?_⟩
+  · apply List.ext_getElem?
+    intro i
+    simp only [List.getElem?_map]
+    cases hg : out[i]? with
+    | none =>
+      have : out'[i]? = none := by
+        rw [List.getElem?_eq_none_iff] at hg ⊢; omega
+      rw [this]
+    | some g =>
+      obtain ⟨s, x, -, hx, hacc⟩ := hpos i g hg
+      rw [hx]
+      simp only [Option.map_some, Option.some.injEq]
+      exact hacc.wrap.1
+  · intro i g hg
+    obtain ⟨s, x, hs, hx, hacc⟩ := hpos i g hg
+    exact ⟨s, x, hs, hx, hacc, hacc.wrap⟩
+
+/-- Every entry of a `StoredRecsRun` passes the K shape at its position's rule prefix. -/
+theorem StoredRecsRun.kShape {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
+    {rd : ClassRead md} {block : List (ConstantInfo md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (h : StoredRecsRun find? p rd block out out') :
+    ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)), out'[j]? = some t →
+      kShapeOk find? (p.rulePrefixAt j) t.2.1 = true := by
+  obtain ⟨cvTs, cs, rs, -, hl1, hl2, hall⟩ := h
+  intro j t hj
+  have hjl : j < out.length := by
+    rw [← hl2]; exact (List.getElem?_eq_some_iff.mp hj).1
+  obtain ⟨s, hs⟩ : ∃ s, rs[j]? = some s :=
+    ⟨rs[j]'(hl1 ▸ hjl), List.getElem?_eq_getElem _⟩
+  obtain ⟨g, hg⟩ : ∃ g, out[j]? = some g :=
+    ⟨out[j], List.getElem?_eq_getElem hjl⟩
+  obtain ⟨hacc, hk⟩ := hall j s g t hs hg hj
+  rw [hacc.2.2.1]
+  exact hk
 
 end Ix.Kernel
