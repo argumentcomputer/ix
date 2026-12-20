@@ -5,6 +5,8 @@ import Ix.Cert.MultiStark.OuterClaimPinnedSound
 import Ix.Cert.MultiStark.OuterClaimTiling2Pinned
 import Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterExtractAuto
+import IxCCAiur.Compression.Refine.EndToEnd.SegFirstHopE2E
+import IxCCAiur.Compression.Refine.EndToEnd.MultiHopRelExtract
 
 /-! # Claim-Binding Standalone Endpoint 1 Verifiers → Compiled-IxVM Outer Extraction
 (`Refine.EndToEnd.CompiledIxVMOuterEp1Claim`)
@@ -74,18 +76,22 @@ single-final-proof recursive extraction capstones in
   `OuterTiling2Sound.outerVerify_tiling2Single_obs_sound_bits_124`, `ShippedNarrowHop`, and
   `shippedNarrowHop_toExtractPackage` all support `"compact-lb5"` (`.ultraZkLb5`) and
   `"balanced-lb5"` (`.balancedLb5`) directly.
-- **`MultiHopExtractConclusion` `specFinal` opacity & hop-mode note:**
+- **`MultiHopExtractConclusion` `specFinal` opacity & deployed 4-hop shape alignment:**
   `CompiledIxVMOuterExtract.MultiHopExtractConclusion` existentially quantifies `specFinal` and
   exports only `setupQ_eq`, `verifyQ_eq`, and `stmt_eq` (not `specFinal.OuterAccepts`,
-  `specFinal.vkBytesO`, or `specFinal.setupO`). Consequently, the 4-hop corollaries below both
-  retain the exact `MultiHopExtractConclusion` from `CompiledIxVMOuterExtractAuto` and pair it with
-  `Ep1Tiling2FrameExtractBound`, which instantiates `specFinal` directly to
-  `outerTransparentImportedSpec` on a `ShippedMixedStrictTransparentHop` (or
-  `ShippedSingleTransparentHop` with `balance = false`) via `outer_extract_depth_core` and
-  `not_multiHopExtractedFails_of_valid`. In addition, `CompiledIxVMOuterExtract` parameterizes all
-  4 hops by `Fin 4 → ShippedNarrowHop` (`stage1Pinning = false`), whereas the deployed
-  `lean-tiling2-v1` bundle uses stage-1 pinned intermediate hops and a wide hop-1 `CompressWrap`
-  circuit; those structural hypotheses (`ShippedHopsBindPins`, `OuterLink`, `OuterTiling2*Link`,
+  `specFinal.vkBytesO`, or `specFinal.setupO`). Consequently, the legacy 4-hop corollaries below
+  retain the exact `MultiHopExtractConclusion` from `CompiledIxVMOuterExtractAuto` (over
+  `Fin 4 → ShippedNarrowHop`, `stage1Pinning = false`) and pair it with
+  `Ep1Tiling2FrameExtractBound`, while the deployed-shape 4-hop model (`DeployedTiling2MidHops`,
+  `DeployedTiling2TerminalAligned`, `ep1Tiling2DeployedShapeMatches`,
+  `Ep1Tiling2DeployedFrameExtractBound`, `Ep1Tiling2DeployedCombinedConclusion`) matches
+  `tools/ep1-tiling2/outer-meta.json` directly: wide `CompressWrap` hop 1 (`ShippedSegPinnedHop`,
+  `SegOuterLink`, `stage1Pinning = true`, `tiling2_claim_shape = null`, channel `1`,
+  `entry_fn_index = 0`) + chunked `FixedHop` hops 2–3 (`ShippedMixedStrictPinnedHop`,
+  `stage1Pinning = true`, `shard_width = 12`, channels `2^34 + 1`, `2^35 + 1`) + width-20
+  transparent terminal `FixedHop` hop 4 (`stage1Pinning = false`, `"compact-lb5"` /
+  `"balanced-lb5"`), discharging `PinnedMultiHopExtractedChainValid` with zero `stage1Pinning`
+  mismatch on hops 1–3. Structural hypotheses (`OuterLink`, `SegOuterLink`, `OuterTiling2*Link`,
   fixed-root commitments, `InnerAggrKeyBound`, `frontAutoCertified`, `linkTypedWithEnv`,
   `buildFromExportPerChip`, `ep1Allowed` key-digest equalities, and `Ep1Tiling2TerminalRootSpec`)
   stay completely explicit.
@@ -141,6 +147,10 @@ open Refine.EndToEnd.CompressWrapMultiHopE2E
 open Refine.EndToEnd.ShippedCompressWrapMultiHopE2E
 open Refine.EndToEnd.CompiledIxVMOuterExtract
 open Refine.EndToEnd.CompiledIxVMOuterExtractAuto
+open Refine.EndToEnd.SegFirstHopE2E (CompressWrapSegPinnedHop ShippedSegPinnedHop)
+open Refine.EndToEnd.MultiHopRelExtract
+  (MidHopPinnedSpec PinnedMidKeysBindPins PinnedMultiHopExtractedChainValid
+   PinnedMultiHopExtractedFails not_pinnedMultiHopExtractedFails_of_valid)
 
 universe u
 
@@ -779,6 +789,142 @@ theorem list_ofFn_ep1Tiling2Pins : List.ofFn ep1Tiling2Pins = ep1Tiling2HopPins 
 theorem pins_eq_ep1Tiling2Pins {pins : Fin 3 → OuterHopPin}
     (h : List.ofFn pins = ep1Tiling2HopPins) : pins = ep1Tiling2Pins :=
   List.ofFn_inj.mp h
+
+/-- Exact deployed 4-hop `lean-tiling2-v1` claim-shape invariants matching
+`tools/ep1-tiling2/outer-meta.json`:
+- hop 1 (`ep1Tiling2Pins 0`): wide `CompressWrap` (`entryCallChannel = 1`, `entryFnIndex = 0`,
+  `tiling2Spec? = none`);
+- hops 2–3 (`ep1Tiling2Pins 1`, `ep1Tiling2Pins 2`): chunked `FixedHop` (`shardWidth = 12`,
+  channels `2 ^ 34 + 1` and `2 ^ 35 + 1`, `entryFnIndex = 0`, `ep1Tiling2IntermediateSpec`);
+- hop 4 (`ep1Tiling2TerminalSpec`): width-20 terminal `FixedHop` (`shardWidth = 20`, single row,
+  channel `1`, `entryFnIndex = 0`). -/
+def Ep1Tiling2DeployedShapeMatches : Prop :=
+  (ep1Tiling2Pins 0).entryCallChannel = 1 ∧
+  (ep1Tiling2Pins 0).entryFnIndex = 0 ∧
+  (ep1Tiling2Pins 0).tiling2Spec? = none ∧
+  (ep1Tiling2Pins 1).entryCallChannel = 2 ^ 34 + 1 ∧
+  (ep1Tiling2Pins 1).entryFnIndex = 0 ∧
+  (ep1Tiling2Pins 1).tiling2Spec? = some ep1Tiling2IntermediateSpec ∧
+  (ep1Tiling2Pins 2).entryCallChannel = 2 ^ 34 + 1 ∧
+  (ep1Tiling2Pins 2).entryFnIndex = 0 ∧
+  (ep1Tiling2Pins 2).tiling2Spec? = some ep1Tiling2IntermediateSpec ∧
+  ep1Tiling2IntermediateSpec.shardWidth = 12 ∧
+  ep1Tiling2IntermediateSpec.requestTemplate.size = 2 ∧
+  (ep1Tiling2IntermediateSpec.requestTemplate.getD 0 #[]).getD 0 0 = 2 ^ 34 + 1 ∧
+  (ep1Tiling2IntermediateSpec.requestTemplate.getD 1 #[]).getD 0 0 = 2 ^ 35 + 1 ∧
+  ep1Tiling2TerminalSpec.shardWidth = 20 ∧
+  ep1Tiling2TerminalSpec.requestTemplate.size = 1 ∧
+  (ep1Tiling2TerminalSpec.requestTemplate.getD 0 #[]).getD 0 0 = 1 ∧
+  (ep1Tiling2TerminalSpec.requestTemplate.getD 0 #[]).getD 1 0 = 0
+
+theorem ep1Tiling2DeployedShapeMatches : Ep1Tiling2DeployedShapeMatches := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Construct a `MidHopPinnedSpec` from any segmented wide `CompressWrapSegPinnedHop`
+(`stage1Pinning = true`, `Pf.bounds.shards ≤ 2 ^ 16`, `pre ∈ {.balanced, .ultraZk}`). -/
+def midHopPinnedSpec_of_segPinned (h : CompressWrapSegPinnedHop) : MidHopPinnedSpec where
+  P := h.Pf
+  pre := h.pre
+  hpre := h.hpre
+  hS := h.hS16
+  balance := h.balance
+  vkBytes := h.vkBytes
+  key := h.key
+  sys := h.sys
+  T := h.T
+  hdec := h.hdec
+  hsys := h.hsys
+  hkc := h.hkc
+
+/-- Construct a `MidHopPinnedSpec` from the shipped wide segmented hop-1 package
+`ShippedSegPinnedHop` (`MultiStark.compressWrapProgram`, `SegOuterLink`). -/
+def midHopPinnedSpec_of_shippedSegPinned (h : ShippedSegPinnedHop) : MidHopPinnedSpec :=
+  midHopPinnedSpec_of_segPinned h.toSegPinnedHop
+
+/-- **Exact deployed 3-hop stage-1-pinned intermediate ladder matching `tools/ep1-tiling2/outer-meta.json`:**
+- `hop1`: wide `CompressWrap::verify_root` segmented pinned hop (`ShippedSegPinnedHop`,
+  `SegOuterLink`, `stage1Pinning = true`, `tiling2_claim_shape = null`, channel `1`, `idx = 0`);
+- `hop2`: chunked `FixedHop::verify_root` pinned hop on `hop1.vkBytes`
+  (`ShippedMixedStrictPinnedHop`, `stage1Pinning = true`, `shard_width = 12`,
+  `ep1Tiling2IntermediateSpec`);
+- `hop3`: chunked `FixedHop::verify_root` pinned hop on `hop2.vkBytes`
+  (`ShippedMixedStrictPinnedHop`, `stage1Pinning = true`, `shard_width = 12`,
+  `ep1Tiling2IntermediateSpec`). -/
+structure DeployedTiling2MidHops where
+  hop1 : ShippedSegPinnedHop
+  hop1_idx : hop1.idx = 0
+  hop2 : ShippedMixedStrictPinnedHop
+  hsz2 : hop1.vkBytes.size < 2 ^ 64
+  hop2_prog : hop2.outerProg = .fixedHop hop1.vkBytes hsz2
+  hop2_claimSpec :
+    Tiling2ClaimSpecMatches hop2.LO.base.S hop2.LO.base.idOf hop2.outerProg.entry 16
+      ep1Tiling2IntermediateSpec
+  hop3 : ShippedMixedStrictPinnedHop
+  hsz3 : hop2.vkBytes.size < 2 ^ 64
+  hop3_prog : hop3.outerProg = .fixedHop hop2.vkBytes hsz3
+  hop3_claimSpec :
+    Tiling2ClaimSpecMatches hop3.LO.base.S hop3.LO.base.idOf hop3.outerProg.entry 16
+      ep1Tiling2IntermediateSpec
+
+namespace DeployedTiling2MidHops
+
+/-- Project the deployed 3 intermediate hops to `Fin 3 → MidHopPinnedSpec` (`stage1Pinning = true`,
+`lb = 4`): hop 1 via `midHopPinnedSpec_of_shippedSegPinned`, hops 2–3 via
+`MidHopPinnedSpec.ofShippedPinned`. -/
+def toMid (d : DeployedTiling2MidHops) : Fin 3 → MidHopPinnedSpec
+  | 0 => midHopPinnedSpec_of_shippedSegPinned d.hop1
+  | 1 => MidHopPinnedSpec.ofShippedPinned (.mixedStrictPinned d.hop2)
+  | 2 => MidHopPinnedSpec.ofShippedPinned (.mixedStrictPinned d.hop3)
+
+/-- The verifying key bytes of the three deployed intermediate hops. -/
+def vkBytes (d : DeployedTiling2MidHops) : Fin 3 → ByteArray :=
+  fun i => (d.toMid i).vkBytes
+
+theorem vkBytes_zero (d : DeployedTiling2MidHops) : d.vkBytes 0 = d.hop1.vkBytes := rfl
+theorem vkBytes_one (d : DeployedTiling2MidHops) : d.vkBytes 1 = d.hop2.vkBytes := rfl
+theorem vkBytes_two (d : DeployedTiling2MidHops) : d.vkBytes 2 = d.hop3.vkBytes := rfl
+
+/-- The deployed intermediate hops bind `pins` against `ep1Tiling2HopPins` (exact VK digests and
+deployed claim shapes). -/
+def bindsPins (d : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin) : Prop :=
+  List.ofFn pins = ep1Tiling2HopPins ∧ PinnedMidKeysBindPins d.vkBytes pins
+
+/-- Every deployed intermediate hop aligned to `pins` matches its exact `outer-meta.json` pin
+shape (`none` + channel `1` + `idx = 0` for wide hop 1; `ep1Tiling2IntermediateSpec` width `12`
+for chunked `FixedHop` hops 2–3) and chains each `FixedHop` program to the predecessor's key bytes. -/
+theorem bindsPins_shape_aligned (d : DeployedTiling2MidHops) {pins : Fin 3 → OuterHopPin}
+    (h : d.bindsPins pins) :
+    pins = ep1Tiling2Pins ∧
+    Ep1Tiling2DeployedShapeMatches ∧
+    (_root_.Address.blake3Pure d.hop1.vkBytes).hash = (pins 0).vkDigest ∧
+    (pins 0).tiling2Spec? = none ∧
+    (pins 0).entryCallChannel = 1 ∧
+    (pins 0).entryFnIndex = d.hop1.idx ∧
+    (_root_.Address.blake3Pure d.hop2.vkBytes).hash = (pins 1).vkDigest ∧
+    (pins 1).tiling2Spec? = some ep1Tiling2IntermediateSpec ∧
+    Tiling2ClaimSpecMatches d.hop2.LO.base.S d.hop2.LO.base.idOf d.hop2.outerProg.entry 16
+      ep1Tiling2IntermediateSpec ∧
+    (_root_.Address.blake3Pure d.hop3.vkBytes).hash = (pins 2).vkDigest ∧
+    (pins 2).tiling2Spec? = some ep1Tiling2IntermediateSpec ∧
+    Tiling2ClaimSpecMatches d.hop3.LO.base.S d.hop3.LO.base.idOf d.hop3.outerProg.entry 16
+      ep1Tiling2IntermediateSpec := by
+  have hpEq := pins_eq_ep1Tiling2Pins h.1
+  refine ⟨hpEq, ep1Tiling2DeployedShapeMatches, h.2 0, ?_, ?_, ?_, h.2 1, ?_, d.hop2_claimSpec,
+    h.2 2, ?_, d.hop3_claimSpec⟩
+  · rw [hpEq]; rfl
+  · rw [hpEq]; rfl
+  · rw [hpEq, d.hop1_idx]; rfl
+  · rw [hpEq]; rfl
+  · rw [hpEq]; rfl
+
+end DeployedTiling2MidHops
+
+/-- Terminal hop-4 program alignment to the deployed 4-hop ladder: hop 4 executes
+`FixedHop::verify_root` pinned to `deployed.hop3.vkBytes` (matching `outer-meta.json`'s
+`"entrypoint": "FixedHop::verify_root"`). -/
+def DeployedTiling2TerminalAligned (deployed : DeployedTiling2MidHops)
+    (hLast : ShippedNarrowHop) : Prop :=
+  ∃ hsz4, shippedNarrowHopOuterProg hLast = .fixedHop deployed.hop3.vkBytes hsz4
 
 /-- The four pinned 32-byte VK digests along the shipped 4-hop `lean-tiling2-v1` ladder:
 `[aggregation-c, hop 1, hop 2, hop 3]`. -/
@@ -2787,6 +2933,547 @@ theorem verifyEp1ClaimTiling2BalancedPinned_extract_fixed_ixvm_aggr_vset_ep1
         hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
         hprog hAggrKey hops pins hpins hHopsPins hkA hkVPin).2.2.2.2.2.2⟩
 
+/-! ### Deployed-Shape 4-Hop EP1 Claim Extraction (`DeployedTiling2MidHops` + Terminal `FixedHop`) -/
+
+/-- **Deployed-shape transparent-`specFinal` 4-hop strict-frame ROM extraction bound:**
+matches `tools/ep1-tiling2/outer-meta.json` directly by replacing the legacy homogeneous
+`Fin 4 → ShippedNarrowHop` (`stage1Pinning = false`) parameter with `deployed : DeployedTiling2MidHops`
+(stage-1-pinned wide `CompressWrap` hop 1 + chunked `FixedHop` hops 2–3) paired with a transparent
+width-20 terminal `FixedHop` hop 4 (`hLast` with `DeployedTiling2TerminalAligned deployed hLast`),
+extracting `PinnedMultiHopExtractedChainValid deployed.vkBytes pins`. -/
+def Ep1Tiling2DeployedFrameExtractBound
+    (Pf : Profile) (keyO : Key) (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
+    (deployed : DeployedTiling2MidHops) (hLast : ShippedNarrowHop) (pins : Fin 3 → OuterHopPin)
+    (progA : Aiur.Modules.Program Fp) (kA kV : Key)
+    (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
+    (idxV rowCap : Nat)
+    (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop) :
+    Prop :=
+  let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+  let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
+  ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+        OracleComp ByteAns Bool)
+    (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO),
+    let specFinal := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
+      (fun _ cp => OuterTiling2CompressWrapMirrorLenientHolds
+        hLast.toCompressWrapNarrowHop.extName hLast.toCompressWrapNarrowHop.base
+        (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
+    ∀ (preparedA : Aiur.Modules.Prepared progA)
+      (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+      (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+      (children : Log ByteAns → MultiHopExtractNode 3 → List (MultiHopExtractNode 3))
+      (calls : Log ByteAns → MultiHopExtractNode 3 → MultiHopExtractNode 3 → Log ByteAns),
+      let R := multiHopExtractRecSystem 3 specFinal hvO children calls
+      ∀ (Class : AdversaryClass ByteAns Digest (MultiHopExtractNode 3)) (κ : ℕ → ℕ → ℝ),
+      ChildKnowledgeAfter specFinal.setupO R Class
+        (MultiHopExtractLeaf 3 kA kV)
+        (MultiHopExtractHoldsWithCap 3 rowCap kA kV sysV TV idxV)
+        (MultiHopWitnessedRel hLast pins preparedA argsOf execChildren kA kV) κ →
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) WO) →
+        ∀ (frameOf : A → ByteArray),
+        Class A (fun ko => adv (specFinal.vkBytesO ko))
+          (fun p => .finalHop p.1 (ep1Tiling2FrameOutput frameOf p.2)) →
+        ∀ d : ℕ,
+        let workFinal : ℝ := (((NTO + Q) + (NTO + NO) + WO : ℕ) : ℝ)
+        ∃ (Valid : Log ByteAns → MultiHopExtractNode 3 → Prop)
+          (ch : Log ByteAns → MultiHopExtractNode 3 → List (MultiHopExtractNode 3)),
+          (∀ l n, Valid l n → ¬ MultiHopExtractLeaf 3 kA kV n →
+            MultiHopWitnessedRel hLast pins preparedA argsOf execChildren kA kV n (ch l n)) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ MultiHopExtractLeaf 3 kA kV n →
+            ch l n = R.children l n) ∧
+          (∀ l n, MultiHopExtractLeaf 3 kA kV n → ch l n = []) ∧
+          let p := prob (fun out l =>
+              ∃ (claimBytes compactBytes : ByteArray)
+                (R_final : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base),
+                decodeEp1Frame (frameOf out.1.2) =
+                  some (encodeKey (keyWith keyO out.1.1), claimBytes, compactBytes) ∧
+                (∃ G : DomainSep.KeyedInput → Digest,
+                  (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  ({ Pf with rejectInactivePreprocessed := true }).verifyCompactSingleBytesOf G
+                    (encodeKey (keyWith keyO out.1.1))
+                    (ep1Tiling2OuterClaims claimBytes) compactBytes = true) ∧
+                Ep1Tiling2TerminalRootSpec hLast claimBytes R_final ∧
+                ¬ PinnedMultiHopExtractedChainValid deployed.vkBytes pins preparedA argsOf
+                    execChildren kA kV ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes)
+                    InnerFails Valid ch
+                    (.finalHop out.1.1 (ep1Tiling2OuterClaims claimBytes, compactBytes)) d l)
+            (byteExperiment specFinal.verifyO
+              (specFinal.setupO.bind fun ko =>
+                (adv (specFinal.vkBytesO ko)).bind fun a => .pure (ko, a))
+              (fun p => specFinal.attemptO p.1 (ep1Tiling2FrameOutput frameOf p.2))) []
+          p ≤ workFinal / 2 ^ 124 + ∑ k : Fin (4 + d), κ k Q ∧
+          p ≤ workFinal / 2 ^ 123 + ∑ k : Fin (4 + d), κ k Q ∧
+          p ≤ workFinal / 2 ^ 122 + ∑ k : Fin (4 + d), κ k Q
+
+private theorem ep1Tiling2_deployed_4hop_not_fails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {deployed : DeployedTiling2MidHops} {hLast : ShippedNarrowHop} {pins : Fin 3 → OuterHopPin}
+    {progA : Aiur.Modules.Program Fp} {kA kV : Key}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {idxV : Nat}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hBindPins : PinnedMidKeysBindPins deployed.vkBytes pins)
+    (hImp : ∀ chI n₀ d l,
+      ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
+      ¬ InnerFails chI n₀ d l)
+    (d : ℕ)
+    (Valid' : Log ByteAns → MultiHopExtractNode 3 → Prop)
+    (ch' : Log ByteAns → MultiHopExtractNode 3 → List (MultiHopExtractNode 3))
+    (l' : Log ByteAns) (n₀ : MultiHopExtractNode 3)
+    (hall : ∀ p n, p.length ≤ 4 + d → nodeAt ch' l' n₀ p = some n → Valid' l' n)
+    (hleafV : ∀ l'' n, Valid' l'' n → MultiHopExtractLeaf 3 kA kV n →
+      MultiHopExtractLeafValidFullVSet 3 hΩ kA kV idxV n)
+    (hwit : ∀ l'' n, Valid' l'' n → ¬ MultiHopExtractLeaf 3 kA kV n →
+      MultiHopWitnessedRel hLast pins preparedA argsOf execChildren kA kV n (ch' l'' n))
+    (hprune : ∀ l'' n, MultiHopExtractLeaf 3 kA kV n → ch' l'' n = []) :
+    ¬ (∃ (claimBytes : ByteArray)
+        (R_final : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base),
+        PinnedMultiHopExtractedFails deployed.vkBytes hLast pins preparedA argsOf execChildren
+          kA kV ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) R_final InnerFails Valid' ch'
+          n₀ d l') := by
+  rintro ⟨claimBytes, R_final, hMF⟩
+  cases n₀ with
+  | finalHop _ _ =>
+    exact not_pinnedMultiHopExtractedFails_of_valid hΩ hAggrKey hBindPins hImp hall hleafV hwit
+      hprune hMF
+  | midHop _ _ => exact hMF
+  | inner _ => exact hMF
+
+private theorem ep1Tiling2_deployed_frame_event_imp
+    {Pf : Profile} {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    {deployed : DeployedTiling2MidHops} {hLast : ShippedNarrowHop} {pins : Fin 3 → OuterHopPin}
+    {progA : Aiur.Modules.Program Fp} {kA kV : Key}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hpins : List.ofFn pins = ep1Tiling2HopPins)
+    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hpreEq : ∀ cp, hLast.toCompressWrapNarrowHop.preambleOf cp =
+      (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
+    (hdecK : ∀ d, decodeKey (encodeKey (keyWith keyO d)) = some (keyWith keyO d))
+    {S' : Digest → ByteArray × ByteArray → Prop}
+    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+          OracleComp ByteAns Bool}
+    (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
+      (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+        ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards) vO)
+    {Valid : Log ByteAns → MultiHopExtractNode 3 → Prop}
+    {ch : Log ByteAns → MultiHopExtractNode 3 → List (MultiHopExtractNode 3)}
+    {dO : Digest} {claimBytes compactBytes : ByteArray}
+    {R_final : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base}
+    {d : ℕ} {l : Log ByteAns}
+    {G : DomainSep.KeyedInput → Digest}
+    (hGlog : ∀ x y, l.dlookup x = some y → G x = y)
+    (hStrict : ({ Pf with rejectInactivePreprocessed := true }).verifyCompactSingleBytesOf G
+      (encodeKey (keyWith keyO dO)) (ep1Tiling2OuterClaims claimBytes) compactBytes = true)
+    (hRS : Ep1Tiling2TerminalRootSpec hLast claimBytes R_final)
+    (hNotValid : ¬ PinnedMultiHopExtractedChainValid deployed.vkBytes pins preparedA argsOf
+      execChildren kA kV ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) InnerFails Valid ch
+      (.finalHop dO (ep1Tiling2OuterClaims claimBytes, compactBytes)) d l) :
+    ((outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt S').OuterAccepts
+      dO (ep1Tiling2OuterClaims claimBytes, compactBytes) l ∧
+    ∃ (cb : ByteArray) (Rf : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base),
+      PinnedMultiHopExtractedFails deployed.vkBytes hLast pins preparedA argsOf execChildren kA kV
+        ep1Tiling2VkDig (ep1Tiling2HopClaims cb) Rf InnerFails Valid ch
+        (.finalHop dO (ep1Tiling2OuterClaims claimBytes, compactBytes)) d l := by
+  have hPlain := (verifyCompactSingleBytesOf_of_strict hStrict).1
+  have hok := ep1Tiling2OuterClaims_ok claimBytes
+  generalize ep1Tiling2OuterClaims claimBytes = oc at hPlain hok hNotValid ⊢
+  dsimp only [ThreeStageOuterSpec.withStmt, outerTransparentImportedSpec,
+    PinnedMultiHopExtractedFails]
+  exact ⟨⟨G, hGlog, hPlain⟩, claimBytes, R_final,
+    ep1Tiling2OuterClaims_liveClaimHolds_core
+      (key := keyO) (dO := dO) (Pf := Pf) (G := G) (outerClaims := oc)
+      hpins hkA hpreEq (hdecK dO) hPlain hok hRS,
+    hNotValid⟩
+
+private theorem ep1Tiling2_deployed_4hop_extract_transparent_final_of_leaf
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {Pf : Profile} {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    {deployed : DeployedTiling2MidHops} {hLast : ShippedNarrowHop} {pins : Fin 3 → OuterHopPin}
+    {progA : Aiur.Modules.Program Fp} {kA kV : Key}
+    {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idxV rowCap : Nat}
+    (hpins : List.ofFn pins = ep1Tiling2HopPins)
+    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hBindPins : PinnedMidKeysBindPins deployed.vkBytes pins)
+    (hpreEq : ∀ cp, hLast.toCompressWrapNarrowHop.preambleOf cp =
+      (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
+    (hdecK : ∀ d, decodeKey (encodeKey (keyWith keyO d)) = some (keyWith keyO d))
+    (hsysK : ∀ d, (keyWith keyO d).toSystem = some (sysO.withFixedCommit d))
+    (hOuter :
+      let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+      let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
+      ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+            OracleComp ByteAns Bool),
+        ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) WO) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactSingleBytesOf G (encodeKey (keyWith keyO out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2CompressWrapMirrorLenientHolds
+                    hLast.toCompressWrapNarrowHop.extName
+                    hLast.toCompressWrapNarrowHop.base
+                    (compactSingleOf (keyWith keyO default).compactShape
+                      (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment vO (keyedAdversary keyO sysO TO adv)
+                fun p => (p.1, compactSingleOf (keyWith keyO default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NTO + Q) + (NTO + NO) + WO : ℕ) : ℝ) / 2 ^ 124)
+    (hLeafSound : ∀ bn, IsVmNode kA kV bn →
+      VmChildStatementWithCap rowCap kA kV sysV TV idxV bn →
+      CompiledIxVMLeafValidFullVSet hΩ kA kV idxV bn)
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hImp : ∀ chI n₀ d l,
+      ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
+      ¬ InnerFails chI n₀ d l) :
+    Ep1Tiling2DeployedFrameExtractBound Pf keyO sysO TO deployed hLast pins progA kA kV sysV TV
+      idxV rowCap InnerFails := by
+  unfold Ep1Tiling2DeployedFrameExtractBound
+  intro NTO NO
+  obtain ⟨vO, hvO, hSound⟩ := hOuter
+  refine ⟨vO, hvO, ?_⟩
+  intro specFinal preparedA argsOf execChildren children calls R Class κ hCK A adv Q WO hQ hWO
+    frameOf hCl d workFinal
+  have hLeafValid : ∀ n, MultiHopExtractLeaf 3 kA kV n →
+      MultiHopExtractHoldsWithCap 3 rowCap kA kV sysV TV idxV n →
+      MultiHopExtractLeafValidFullVSet 3 hΩ kA kV idxV n := by
+    intro n hL hH
+    cases n with
+    | finalHop _ _ => exact False.elim hL
+    | midHop _ _ => exact False.elim hL
+    | inner bn => exact hLeafSound bn hL hH
+  obtain ⟨Valid, ch, hW, hG, hL, hProb⟩ :=
+    outer_extract_depth_core hCK hLeafValid
+      (fun Valid' ch' n₀ _ l =>
+        ∃ (claimBytes : ByteArray) (R_final : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base),
+          PinnedMultiHopExtractedFails deployed.vkBytes hLast pins preparedA argsOf execChildren
+            kA kV ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) R_final InnerFails Valid' ch'
+            n₀ d l)
+      (4 + d) (ep1Tiling2_deployed_4hop_not_fails hΩ hAggrKey hBindPins hImp d)
+      (fun ko => adv (specFinal.vkBytesO ko)) (fun ko => hQ (specFinal.vkBytesO ko))
+      (fun p => .finalHop p.1 (ep1Tiling2FrameOutput frameOf p.2)) hCl
+      (fun r l => specFinal.OuterAccepts r.1.1 (ep1Tiling2FrameOutput frameOf r.1.2) l)
+      (hSound A adv Q WO hQ hWO (ep1Tiling2FrameOutput frameOf))
+      (fun _ _ hout hAcc =>
+        outerTransparent_outcome_accepts_implies_true hdecK hsysK hvO adv
+          (ep1Tiling2FrameOutput frameOf) hout hAcc)
+  have h124 :
+      prob (fun out l =>
+          ∃ (claimBytes compactBytes : ByteArray)
+            (R_final : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base),
+            decodeEp1Frame (frameOf out.1.2) =
+              some (encodeKey (keyWith keyO out.1.1), claimBytes, compactBytes) ∧
+            (∃ G : DomainSep.KeyedInput → Digest,
+              (∀ x y, l.dlookup x = some y → G x = y) ∧
+              ({ Pf with rejectInactivePreprocessed := true }).verifyCompactSingleBytesOf G
+                (encodeKey (keyWith keyO out.1.1))
+                (ep1Tiling2OuterClaims claimBytes) compactBytes = true) ∧
+            Ep1Tiling2TerminalRootSpec hLast claimBytes R_final ∧
+            ¬ PinnedMultiHopExtractedChainValid deployed.vkBytes pins preparedA argsOf execChildren
+                kA kV ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) InnerFails Valid ch
+                (.finalHop out.1.1 (ep1Tiling2OuterClaims claimBytes, compactBytes)) d l)
+        (byteExperiment specFinal.verifyO
+          (specFinal.setupO.bind fun ko =>
+            (adv (specFinal.vkBytesO ko)).bind fun a => .pure (ko, a))
+          (fun p => specFinal.attemptO p.1 (ep1Tiling2FrameOutput frameOf p.2))) [] ≤
+      workFinal / 2 ^ 124 + ∑ k : Fin (4 + d), κ k Q :=
+    le_trans (prob_mono
+      (fun out l ⟨claimBytes, compactBytes, R_final, hdecF, ⟨G, hGlog, hStrict⟩, hRS, hNotValid⟩ => by
+        have hout : ep1Tiling2FrameOutput frameOf out.1.2 =
+            (ep1Tiling2OuterClaims claimBytes, compactBytes) := by
+          dsimp only [ep1Tiling2FrameOutput]; rw [hdecF]
+        rw [hout]
+        exact ep1Tiling2_deployed_frame_event_imp hpins hkA hpreEq hdecK hvO hGlog hStrict hRS
+          hNotValid)
+      _ []) hProb
+  obtain ⟨h124_1237, h1237_123, h123_122⟩ := outer_div_bits_chain (Nat.cast_nonneg _)
+  have h124_123 := h124_1237.trans h1237_123
+  exact ⟨Valid, ch, hW, hG, hL, h124,
+    h124.trans (add_le_add h124_123 le_rfl),
+    h124.trans (add_le_add (h124_123.trans h123_122) le_rfl)⟩
+
+/-- **Deployed-shape 4-hop `lean-tiling2-v1` Endpoint 1 extraction conclusion:**
+aligns the 4-hop EP1 statement directly with `tools/ep1-tiling2/outer-meta.json` (wide
+`CompressWrap` hop 1 + chunked `FixedHop` hops 2–3 + width-20 transparent terminal `FixedHop`
+hop 4 chained to `deployed.hop3.vkBytes`), eliminating the legacy `Fin 4 → ShippedNarrowHop`
+(`stage1Pinning = false`) mismatch on hops 1–3. -/
+def Ep1Tiling2DeployedCombinedConclusion
+    (profile : String) (Pf0 : Profile) (pinnedVkHash : Blake3.Blake3Hash)
+    (bs : ByteArray)
+    (deployed : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin)
+    (progA : Aiur.Modules.Program Fp) (kA kV : Key)
+    (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
+    (idxV : Nat)
+    (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+    (vkV : ByteArray) : Prop :=
+  let PfStrict : Profile := { Pf0 with rejectInactivePreprocessed := true }
+  ∃ vkBytes claimBytes compactBytes,
+    decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+    Blake3.Pure.hash vkBytes = pinnedVkHash ∧
+    Ep1Tiling2DeployedShapeMatches ∧
+    outerAcceptsStrict false profile vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+    Pf0.verifyCompactSingleBytesOf keyedDigest
+      vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+    PfStrict.verifyCompactSingleBytesOf keyedDigest
+      vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+    outerFixedActiveOk vkBytes compactBytes = true ∧
+    outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true (List.ofFn pins)
+      (ep1Tiling2OuterClaims claimBytes)
+      (_root_.Address.blake3Pure (encodeKey kA)).hash
+      (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+    ep1Allowed =
+      _root_.Aggr.allowedOfDigests
+        (_root_.Address.blake3Pure vkV).hash 0
+        (_root_.Address.blake3Pure (encodeKey kA)).hash 0 ∧
+    ep1Statement claimBytes =
+      ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
+    (∀ (h : ShippedMixedStrictTransparentHop),
+      DeployedTiling2TerminalAligned deployed (.mixedStrictTransparent h) →
+      h.profile = profile →
+      h.Pf = PfStrict ∧
+      (∀ (dO : Digest)
+         (R_final : Tiling2RootSpec (ShippedNarrowHop.mixedStrictTransparent h).toCompressWrapNarrowHop.base),
+        vkBytes = encodeKey (keyWith h.key dO) →
+        Ep1Tiling2TerminalRootSpec (.mixedStrictTransparent h) claimBytes R_final →
+        ShippedFinalOnlyLiveClaimHolds kA (.mixedStrictTransparent h)
+          (ep1Tiling2OuterClaims claimBytes, compactBytes)
+          pins ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) R_final) ∧
+      Ep1Tiling2DeployedFrameExtractBound PfStrict h.key h.sys h.T deployed
+        (.mixedStrictTransparent h) pins progA kA kV sysV TV idxV (2 ^ 39) InnerFails) ∧
+    (∀ (h : ShippedSingleTransparentHop),
+      DeployedTiling2TerminalAligned deployed (.singleTransparent h) →
+      h.profile = profile →
+      h.balance = false →
+      { h.Pf with rejectInactivePreprocessed := true } = PfStrict ∧
+      (∀ (dO : Digest)
+         (R_final : Tiling2RootSpec (ShippedNarrowHop.singleTransparent h).toCompressWrapNarrowHop.base),
+        vkBytes = encodeKey (keyWith h.key dO) →
+        Ep1Tiling2TerminalRootSpec (.singleTransparent h) claimBytes R_final →
+        ShippedFinalOnlyLiveClaimHolds kA (.singleTransparent h)
+          (ep1Tiling2OuterClaims claimBytes, compactBytes)
+          pins ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) R_final) ∧
+      Ep1Tiling2DeployedFrameExtractBound h.Pf h.key h.sys h.T deployed
+        (.singleTransparent h) pins progA kA kV sysV TV idxV (2 ^ 39) InnerFails)
+
+private theorem mk_ep1_deployed_4hop_combined
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {profile : String} {Pf0 : Profile} {pinnedVkHash : Blake3.Blake3Hash}
+    {bs vkBytes claimBytes compactBytes vkV : ByteArray}
+    {deployed : DeployedTiling2MidHops} {pins : Fin 3 → OuterHopPin}
+    {progA : Aiur.Modules.Program Fp} {kA kV : Key}
+    {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idxV : Nat}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hP0 : outerProfile false profile = some Pf0)
+    (hdec : decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes))
+    (hpure : Blake3.Pure.hash vkBytes = pinnedVkHash)
+    (hacc : outerAcceptsStrict false profile vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true)
+    (hDeployedPins : deployed.bindsPins pins)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest)
+    (hLeaf : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
+      let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+      IxVMCompiledConclusion Ix.Kernel.VSet.{u} d)
+    (hImp : ∀ chI n₀ d l,
+      ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
+      ¬ InnerFails chI n₀ d l) :
+    Ep1Tiling2DeployedCombinedConclusion profile Pf0 pinnedVkHash bs deployed pins progA kA kV
+      sysV TV idxV InnerFails vkV := by
+  obtain ⟨hpins, hBindPins⟩ := hDeployedPins
+  obtain ⟨hPlain, hStrict, hAct⟩ := outerAcceptsStrict_implies_verifyCompactSingleBytesOf hP0 hacc
+  have hLeafSound : ∀ bn, IsVmNode kA kV bn →
+      VmChildStatementWithCap (2 ^ 39) kA kV sysV TV idxV bn →
+      CompiledIxVMLeafValidFullVSet hΩ kA kV idxV bn := fun _ _ hH hVm dd hcl =>
+    ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ (hLeaf (hH hVm dd hcl))
+  refine ⟨vkBytes, claimBytes, compactBytes, hdec, hpure, ep1Tiling2DeployedShapeMatches,
+    hacc, hPlain, hStrict, hAct,
+    by rw [hpins, hkA]; exact ep1Tiling2OuterClaims_ok claimBytes,
+    ep1Allowed_eq_pinned_of_keys hkVPin hkA, ep1Statement_pure_eq claimBytes, ?_, ?_⟩
+  · intro h _ hprof
+    obtain ⟨_, _, k', _, _, _, hdec', _, hw, hck, -, -, -⟩ := outerTiling2KeyCheckPinnedVk_spec h.hk
+    rw [h.hdec] at hdec'; cases hdec'
+    have hPfEq := ep1Tiling2_strict_profile_of_mixed h hP0 hprof
+    refine ⟨hPfEq, ?_, ?_⟩
+    · intro dO R_final hvk hRS
+      exact ep1Tiling2OuterClaims_liveClaimHolds_mixed hpins hkA
+        (by rw [hPfEq, ← hvk]; exact hStrict) hRS
+    · have hBound := ep1Tiling2_deployed_4hop_extract_transparent_final_of_leaf
+        (hLast := .mixedStrictTransparent h) hΩ hpins hkA hAggrKey hBindPins
+        (preambleOf_mixed h) (decodeKey_encodeKey_keyWith h.hRoot hck hw)
+        (VerifyBytesUnpinnedBase.toSystem_keyWith h.hsys h.hRoot)
+        (outer_bound_of_mixed_strict h) hLeafSound hImp
+      rwa [hPfEq] at hBound
+  · intro h _ hprof hbal
+    obtain ⟨_, _, k', _, _, _, hdec', _, hw, hck, -, -, -⟩ := outerTiling2KeyCheckPinnedVk_spec h.hk
+    rw [h.hdec] at hdec'; cases hdec'
+    have hPfEq := ep1Tiling2_strict_profile_of_single h hP0 hprof hbal
+    refine ⟨hPfEq, ?_, ?_⟩
+    · intro dO R_final hvk hRS
+      have hStrict' : ({ h.Pf with rejectInactivePreprocessed := true }).verifyCompactSingleBytesOf
+          keyedDigest (encodeKey (keyWith h.key dO))
+          (ep1Tiling2OuterClaims claimBytes) compactBytes = true := by
+        rw [hPfEq, ← hvk]; exact hStrict
+      exact ep1Tiling2OuterClaims_liveClaimHolds_single hpins hkA
+        (verifyCompactSingleBytesOf_of_strict hStrict').1 hRS
+    · exact ep1Tiling2_deployed_4hop_extract_transparent_final_of_leaf
+        (hLast := .singleTransparent h) hΩ hpins hkA hAggrKey hBindPins
+        (preambleOf_single h) (decodeKey_encodeKey_keyWith h.hRoot hck hw)
+        (VerifyBytesUnpinnedBase.toSystem_keyWith h.hsys h.hRoot)
+        (outer_bound_of_single_transparent h) hLeafSound hImp
+
+/-- **Deployed-shape 4-hop `"compact-lb5"` (`verifyEp1ClaimTiling2CompactPinned`) extraction
+corollary** aligned with `tools/ep1-tiling2/outer-meta.json` (wide `CompressWrap` hop 1 + chunked
+`FixedHop` hops 2–3 + width-20 terminal `FixedHop` hop 4). -/
+theorem compiled_ixvm_ep1_claim_tiling2_compact_deployed_4hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_auto
+    (bs : ByteArray) (hbs : verifyEp1ClaimTiling2CompactPinned bs = true)
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {kA : Key}
+    {bytes : ByteArray} {roots : List String} {limits : Ix.Kernel.Admission.Limits}
+    {noInlineAddrs : List IxCC.Ixon.Address} {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontAutoCertified bytes roots limits noInlineAddrs frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool}
+    (profileRows : Std.HashMap String Nat) {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true profileRows = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
+    {pCfg : PerChipConfig} {idV : String → Except String Nat}
+    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
+    {idxV : Nat} {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
+    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV) (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2519)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
+    (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
+    (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
+    (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
+    (hRom : effectiveRomDepthBound pcV.cert.compiled.system
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 47520892552478720)
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (deployed : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin)
+    (hDeployedPins : deployed.bindsPins pins)
+    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
+    Ep1Tiling2DeployedCombinedConclusion "compact-lb5" ep1CompactLb5Profile
+      pinnedTiling2CompactVkHash bs deployed pins progA kA kV sysV TV idxV
+      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) vkV := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hArt, hPinFacts, hClaimLen, hchkV, hLeaf⟩ :=
+    compiled_ixvm_leaf_sound_driver_pinned_fused_stream_fromExport_perChip_auto
+      Ix.Kernel.VSet.{u} hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
+      hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
+  obtain ⟨_, _, _, hdec, hpure, -, hacc⟩ := verifyEp1ClaimTiling2CompactPinned_frame_accepts hbs
+  exact ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
+    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
+    hArt, hPinFacts, hClaimLen, hchkV,
+    mk_ep1_deployed_4hop_combined hΩ outerProfile_compactLb5 hdec hpure hacc hDeployedPins
+      hAggrKey hkA hkVPin hLeaf (fun _ _ _ _ h => h)⟩
+
+/-- **Deployed-shape 4-hop `"balanced-lb5"` (`verifyEp1ClaimTiling2BalancedPinned`) extraction
+corollary** aligned with `tools/ep1-tiling2/outer-meta.json`. -/
+theorem compiled_ixvm_ep1_claim_tiling2_balanced_deployed_4hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_auto
+    (bs : ByteArray) (hbs : verifyEp1ClaimTiling2BalancedPinned bs = true)
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {kA : Key}
+    {bytes : ByteArray} {roots : List String} {limits : Ix.Kernel.Admission.Limits}
+    {noInlineAddrs : List IxCC.Ixon.Address} {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontAutoCertified bytes roots limits noInlineAddrs frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool}
+    (profileRows : Std.HashMap String Nat) {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true profileRows = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
+    {pCfg : PerChipConfig} {idV : String → Except String Nat}
+    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
+    {idxV : Nat} {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
+    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV) (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2519)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
+    (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
+    (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
+    (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
+    (hRom : effectiveRomDepthBound pcV.cert.compiled.system
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 47520892552478720)
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (deployed : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin)
+    (hDeployedPins : deployed.bindsPins pins)
+    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
+    Ep1Tiling2DeployedCombinedConclusion "balanced-lb5" ep1BalancedLb5Profile
+      pinnedTiling2BalancedVkHash bs deployed pins progA kA kV sysV TV idxV
+      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) vkV := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hArt, hPinFacts, hClaimLen, hchkV, hLeaf⟩ :=
+    compiled_ixvm_leaf_sound_driver_pinned_fused_stream_fromExport_perChip_auto
+      Ix.Kernel.VSet.{u} hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
+      hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
+  obtain ⟨_, _, _, hdec, hpure, -, hacc⟩ := verifyEp1ClaimTiling2BalancedPinned_frame_accepts hbs
+  exact ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
+    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
+    hArt, hPinFacts, hClaimLen, hchkV,
+    mk_ep1_deployed_4hop_combined hΩ outerProfile_balancedLb5 hdec hpure hacc hDeployedPins
+      hAggrKey hkA hkVPin hLeaf (fun _ _ _ _ h => h)⟩
+
 /-! ## Section 5: Negative Controls & Claim-Binding Collision Reductions -/
 
 /-- Explicit target-pair `Blake3.Pure.hash` collision predicate. -/
@@ -3308,5 +3995,21 @@ theorem verifyEp1ClaimTiling2BalancedPinned_rejects_unpinned_key
 /-- info: 'Refine.EndToEnd.CompiledIxVMOuterEp1Claim.ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterEp1Claim.ep1Tiling2DeployedShapeMatches' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1Tiling2DeployedShapeMatches
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterEp1Claim.DeployedTiling2MidHops.bindsPins_shape_aligned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms DeployedTiling2MidHops.bindsPins_shape_aligned
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterEp1Claim.compiled_ixvm_ep1_claim_tiling2_compact_deployed_4hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_auto' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_ep1_claim_tiling2_compact_deployed_4hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_auto
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterEp1Claim.compiled_ixvm_ep1_claim_tiling2_balanced_deployed_4hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_auto' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_ep1_claim_tiling2_balanced_deployed_4hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_auto
 
 end Refine.EndToEnd.CompiledIxVMOuterEp1Claim
