@@ -160,7 +160,8 @@ def namedFixtureRoots : List (String × List String) :=
   [("src-statement-words/statement-words.ixe", ["StatementWords.entry"]),
    ("corpus/strings05/strings05.ixe",
     ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq", "Strings.push",
-     "Strings.repr", "Strings.stringLength"])]
+     "Strings.repr", "Strings.stringLength"]),
+   ("natlib/natlib-ground.ixe", ["IxCC.NatLib.Bootstrap.limbSmoke"])]
 
 /-- The roots `tests-annot` compiles an annotation fixture at (`fixtures/annotations/verdicts.json`:
 the `consts` of the verdict whose `fixture` is the closure's stem; none when they are the default

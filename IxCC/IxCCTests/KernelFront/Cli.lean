@@ -4,15 +4,15 @@ import IxCK.Ixon.Codec
 /-! # `ixcc` at the command line: the kernel's limits, the re-execution, signals
 
 Through the built executable (`.lake/build/bin/ixcc`, which `tests-kernel-front` requires), on the
-committed `fib` closure (`fixtures/ixon-v4/bench-k1`):
+committed `IN3P` closure (`fixtures/annotations/IN3P.ixe`, `NatLib`-free Mode `0x03`):
 
 * each kernel limit lowered by its flag and by its variable declines (exit 6) with the message
   naming the limit, its value and source and how to raise it; raised, the object is the default's;
   a malformed value is a usage error (exit 2);
 * the exit statuses through the binary: a decline by a limit preserves any pre-existing output
   file (never deleting it on failure) and creates no fresh output (exit 6), `--root` naming
-  nothing and conflicting level flags are usage errors (exit 2), and `--opt --shape-only`
-  compiles cleanly;
+  nothing, retired `--shape-only`, and conflicting level flags are usage errors (exit 2), and
+  default / `--no-opt` / `--rc on` grounded compiles succeed;
 * the re-execution is invisible: a success, a decline, a refusal of IxCC's own and a usage error
   give the same exit status, standard output and standard error with it (the default) and without
   it (`IXCC_REEXEC=0` with `LEAN_STACK_SIZE_KB` set by hand), and the closure read from standard
@@ -33,7 +33,7 @@ namespace IxCCTests.KernelFront.Cli
 open System
 
 def ixccPath : FilePath := ".lake/build/bin/ixcc"
-def fx : FilePath := "fixtures/ixon-v4/bench-k1"
+def in3pIxe : FilePath := "fixtures/annotations/IN3P.ixe"
 
 def check (cond : Bool) (what : String) : IO Unit :=
   unless cond do throw (IO.userError s!"ixcc CLI: {what}")
@@ -90,7 +90,7 @@ after its tree has settled. It is started through `env --default-signal=INT` (wh
 `ixcc` in place): a job started in the background by a non-interactive shell inherits SIGINT
 ignored, and the interrupt case then hung the suite (KK-gates1). Recorded in `spawned`, which
 the caller kills and reaps on every way out. -/
-def fibRoot : String := "entry=bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529"
+def in3pRoot : String := "entry=8b4b5ce661b9872d6b878d9e428ba4e40548addad5cf19a8b541fd05244d54ce"
 
 def held (spawned : IO.Ref (Array HeldChild)) (dir : FilePath) (env : Array (String × Option String)) :
     IO (HeldChild × FilePath) := do
@@ -100,7 +100,7 @@ def held (spawned : IO.Ref (Array HeldChild)) (dir : FilePath) (env : Array (Str
   let app := (← IO.FS.realPath ixccPath).toString
   let child ← IO.Process.spawn {
     cmd := "env", stdin := .null, stdout := .piped, stderr := .piped, env, setsid := true
-    args := #["--default-signal=INT", app, "compile", fifo.toString, "--root", fibRoot,
+    args := #["--default-signal=INT", app, "compile", fifo.toString, "--root", in3pRoot,
       "-o", (dir / "held.o").toString] }
   spawned.modify (·.push child)
   IO.sleep 1500
@@ -118,7 +118,7 @@ def waitAtMost (child : HeldChild)
 
 /-- Feed the FIFO (so a held run can finish), ignoring a reader that is gone. -/
 def feed (fifo : FilePath) : IO Unit := do
-  let _ ← sh s!"timeout 5 cp {fx / "fib.ixe"} {fifo} 2>/dev/null; true"
+  let _ ← sh s!"timeout 5 cp {in3pIxe} {fifo} 2>/dev/null; true"
 
 /-- A record of at most `size` bytes nested as deep as it fits: a definition whose value is
 `var 0` applied to itself, `app (var 0) (app (var 0) (…))`. -/
@@ -219,9 +219,9 @@ def heldPart (dir : FilePath) : IO (Nat × Nat) := do
 
 def suite (dir : FilePath) : IO (Nat × Nat) := do
   check (← ixccPath.pathExists) s!"{ixccPath} is not built"
-  let ixe := (fx / "fib.ixe").toString
+  let ixe := in3pIxe.toString
   let compile (o : String) (flags : Array String := #[]) :=
-    #["compile", ixe, "--root", fibRoot, "-o", (dir / o).toString] ++ flags
+    #["compile", ixe, "--root", in3pRoot, "-o", (dir / o).toString] ++ flags
   let mut n := 0
   let base ← run (compile "base.o") plain
   check (base.exitCode == 0) s!"compile at the defaults: {base.exitCode}\n{base.stderr}"
@@ -271,29 +271,29 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   n := n + 2
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
-     ("--opt --shape-only certified", #["--opt", "--shape-only", "--stats"], 0, "lir.opt: enabled"),
-     ("--opt --grounded --rc on (plain-RC) grounded", #["--opt", "--grounded", "--rc", "on"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
-     ("default compile grounded", #[], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
-     ("--opt --grounded zero-RC grounded", #["--opt", "--grounded"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
+     ("--opt --shape-only removed", #["--opt", "--shape-only"], 2, "shape-only mode has been removed"),
+     ("--opt --grounded --rc on (plain-RC) grounded", #["--opt", "--grounded", "--rc", "on"], 0, "certification: grounded (counted-cells cells-opt; direct object-level:"),
+     ("default compile grounded", #[], 0, "certification: grounded (counted-cells cells-opt; direct object-level:"),
+     ("--no-opt --grounded grounded", #["--no-opt", "--grounded"], 0, "certification: grounded (counted-cells cells; direct object-level:"),
      ("--bignat an unknown option", #["--bignat"], 2, "unknown option --bignat"),
      ("--certified --uncertified conflict refused", #["--certified", "--uncertified"], 2, "conflicting")]
   for (label, flags, status, needle) in statuses do
     let r ← run (compile "status.o" flags) plain
     check (r.exitCode == status && has r needle) s!"{label}: exit {r.exitCode}, expected {status}\n{r.stderr}"
     n := n + 1
-  let viaStdin ← sh s!"{← IO.FS.realPath ixccPath} compile /dev/stdin --root {fibRoot} -o {dir / "stdin.o"} < {ixe}" plain
+  let viaStdin ← sh s!"{← IO.FS.realPath ixccPath} compile /dev/stdin --root {in3pRoot} -o {dir / "stdin.o"} < {ixe}" plain
   check (viaStdin.exitCode == 0) s!"the closure on standard input: {viaStdin.exitCode}\n{viaStdin.stderr}"
   check ((← IO.FS.readBinFile (dir / "stdin.o")) == object) "standard input: a different object"
   n := n + 1
   let (h, skips) ← heldPart dir
   n := n + h
   -- a record of 1 MiB nested as deep as it fits, added to the closure
-  let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile (fx / "fib.ixe")))
+  let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile in3pIxe))
   let record := deepRecord (1024 * 1024)
   let deep := { env with consts := env.consts.insert (IxCC.Ixon.Address.blake3Pure record) record }
   let deepIxe := dir / "deep.ixe"
   IO.FS.writeBinFile deepIxe (IxCCTests.Support.Envelope.envelope deep (env.binding.map fun b => (b.address, b.bytes)))
-  let deepArgs := #["compile", deepIxe.toString, "--root", fibRoot, "-o", (dir / "deep.o").toString]
+  let deepArgs := #["compile", deepIxe.toString, "--root", in3pRoot, "-o", (dir / "deep.o").toString]
   let a ← run deepArgs plain
   check (a.exitCode == 1 && has a "nests deeper than the kernel reads (2560")
     s!"the deep record with the re-execution: {a.exitCode}\n{a.stderr}"

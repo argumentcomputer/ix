@@ -100,83 +100,41 @@ private structure Compiled where
   /-- A line `ixcc compile` must print (the policy `--rc auto` chose). -/
   prints : Option String := none
 
-private def rcRealSourceRoots : List (String × String) := [
-  ("IxCCTests.Own.H0.reverseList", "ba0e816640e6083b898e0e39921ea49b2bda50562a4d2a19eb17d4f791cab63e"),
-  ("IxCCTests.Own.H0.reverseRepeated", "672cd89e5834270d3adc46cddc6e937448effe9e904365d2712955a9c5936398"),
-  ("IxCCTests.Own.H0.sharedReverse", "19b74c7aa16752c98af0f3881f4e3ee5e794787a95a1e93777e793cec2e8d267")
-]
-
-private def corpusRootMap (dir : FilePath) (fname : String) : IO (List (String × String)) := do
-  let j ← readJson (dir / "corpus.json")
-  for fx in ← arrField j "fixtures" do
-    if (← strField (← field fx "closure") "path") == fname then
-      let mut out : List (String × String) := []
-      for r in ← arrField fx "roots" do
-        out := out ++ [(← strField r "name", ← strField r "address")]
-      return out
-  throw (IO.userError s!"{dir}/corpus.json: no fixture {fname}")
-
-private def rootArgsFor (ixe : FilePath) (roots : List String := []) : IO (List String) := do
-  let pairs ← if ixe.toString.endsWith "fixtures/rc/real-source/anonymous.ixe" then
-      pure rcRealSourceRoots
-    else
-      corpusRootMap (ixe.parent.getD ".") (ixe.fileName.getD "")
-  let chosen ← if roots.isEmpty then pure pairs else roots.mapM fun r => do
-    match pairs.find? (·.1 == r) with
-    | some p => pure p
-    | none => throw (IO.userError s!"{ixe}: unknown root {r}")
-  return chosen.flatMap fun (n, a) => ["--root", s!"{n}={a}"]
-
-private def benchK1 (name : String) : IO Compiled := do
-  let ixe : FilePath := s!"fixtures/ixon-v4/bench-k1/{name}.ixe"
-  return { name, args := ixe.toString :: (← rootArgsFor ixe), exports := ["cx_init", "cx_entry"] }
-
-/-- Roots compiled into one object from a corpus closure, and their exports. -/
-private def corpusRoots (name family closure : String) (roots : List String) : IO Compiled := do
-  let ixe : FilePath := s!"fixtures/corpus/{family}/{closure}.ixe"
-  return { name, args := ixe.toString :: (← rootArgsFor ixe roots),
-           exports := "cx_init" :: roots.map fun r => "cx_" ++ r.replace "." "_" }
-
-/-- The ABI family's roots of arity 0 to 5 (those of arity 6 are declined). -/
-private def abiRoots : List String :=
-  ["nat", "bool", "tri"].flatMap fun k => (List.range 6).map fun n => s!"Abi.{k}{n}"
-
-private def scalarRoots : List String :=
-  ["tailfib", "nfib", "isEven", "isOdd", "f91", "factorial", "impFor", "pyth", "sfib", "collatz",
-   "collatzBest", "isPrime", "primeCount", "sigma", "isPerfect", "perfectCount", "chooseMul",
-   "lcmUpTo", "choosePascal", "isqrt", "powMod", "digitSum", "gcdSub"].map ("Scalar." ++ ·)
-
-/-- The five K1 programs as compiled one by one, `k1.ixe`'s five roots in one
-object, the real-source RC fixture on the plain-RC route (with `cx_drop`), `gcd`
-on the zero-RC route (`--rc auto` selects it), and from the corpus the ABI
-family's eighteen roots (arities 0 to 5, `Nat`, `Bool` and enumeration
-results), the scalar family's twenty-three and the boundary family's, each
-family in one object. Every closure here is under 2.7 MB (role-bound), and each
-compile runs the certified kernel's acceptance at ingress. -/
+/-- Representative `NatLib`-free closures compiled on the unified counted-cells backend (`--opt`
+and `--no-opt`, `--rc auto` and `--rc on`, scalar/word/annotation roots) and linked by the system
+linker with `-nostdlib -static -no-pie`. -/
 private def compiledSet : IO (List Compiled) := do
-  let benches ← ["fib", "ackermann", "tak", "gcd"].mapM benchK1
-  let sumLoop ← benchK1 "sum-loop"
-  let gcd ← benchK1 "gcd"
-  let abi ← corpusRoots "phase1-abi" "phase1-abi" "abi" abiRoots
-  let scalar ← corpusRoots "phase1-scalar" "phase1-scalar" "scalar" scalarRoots
-  let k1Ixe : FilePath := "fixtures/ixon-v4/k1/k1.ixe"
-  let rcIxe : FilePath := "fixtures/rc/real-source/anonymous.ixe"
-  let bndIxe : FilePath := "fixtures/corpus/phase1-boundary/boundary.ixe"
-  return benches ++
-    [{ sumLoop with args := sumLoop.args ++ ["--shape-only"] },
-     { name := "k1", args := k1Ixe.toString :: (← rootArgsFor k1Ixe
-          ["K1.fib", "K1.sumLoop", "K1.ack", "K1.tak", "K1.gcd"]) ++ ["--shape-only"],
-       exports := ["cx_init", "cx_K1_fib", "cx_K1_sumLoop", "cx_K1_ack", "cx_K1_tak", "cx_K1_gcd"] },
-     { name := "rc-real-source", args := rcIxe.toString :: (← rootArgsFor rcIxe) ++
-          ["--rc", "on", "--uncertified"],
-       exports := ["cx_init", "cx_drop"] },
-     { gcd with
-       name := "gcd-zero-rc", args := gcd.args ++ ["--rc", "auto"],
-       prints := some "rc policy: zero-rc" },
-     { abi with args := abi.args ++ ["--shape-only"] },
-     { scalar with args := scalar.args ++ ["--uncertified"] },
-     { name := "phase1-boundary", args := bndIxe.toString :: (← rootArgsFor bndIxe) ++ ["--uncertified"],
-       exports := ["cx_init", "cx_Boundary_add", "cx_Boundary_shl"] }]
+  return [
+    { name := "in3p",
+      args := ["fixtures/annotations/IN3P.ixe"],
+      exports := ["cx_init", "cx_entry"] },
+    { name := "in3p-noopt",
+      args := ["fixtures/annotations/IN3P.ixe", "--no-opt"],
+      exports := ["cx_init", "cx_entry"] },
+    { name := "in3p-rc-auto",
+      args := ["fixtures/annotations/IN3P.ixe", "--rc", "auto"],
+      exports := ["cx_init", "cx_entry"],
+      prints := some "certification: grounded (counted-cells cells-opt" },
+    { name := "in3",
+      args := ["fixtures/annotations/IN3.ixe"],
+      exports := ["cx_init", "cx_entry"] },
+    { name := "ub3",
+      args := ["fixtures/annotations/UB3.ixe"],
+      exports := ["cx_init", "cx_entry"] },
+    { name := "array-qsort-u32",
+      args := ["fixtures/ixon-v4/bench-arrays/array-qsort.ixe", "--root", "UInt32.toNat", "--rc", "on"],
+      exports := ["cx_init", "cx_UInt32_toNat"] },
+    { name := "blake3-rotr32",
+      args := ["fixtures/ixon-v4/bench-arrays/blake3.ixe", "--root", "Blake3Bench.rotr32", "--rc", "on", "--grounded"],
+      exports := ["cx_init", "cx_Blake3Bench_rotr32"] },
+    { name := "statement-words-mullo",
+      args := ["fixtures/ixon-v4/src-statement-words/statement-words.ixe", "--root", "StatementWords.mulLo", "--rc", "on", "--grounded"],
+      exports := ["cx_init", "cx_StatementWords_mulLo"] },
+    { name := "words-u64-tonat",
+      args := ["fixtures/ixon-v4/src-words/words.ixe", "--root",
+        "UInt64.toNat=b15266d22b62aabf5799e9008036bbfcca016b7fee6d5937300e133079471ed2", "--no-opt"],
+      exports := ["cx_init", "cx_UInt64_toNat"] }
+  ]
 
 private def hexValue (text : String) : Option Nat :=
   text.foldl (fun acc c => do pure (16 * (← acc) + (← hexDigit c))) (some 0)
