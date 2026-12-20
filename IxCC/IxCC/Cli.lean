@@ -355,7 +355,7 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits) (needEqBytes : Bool) :
     ExceptT Err IO (Input × Nat × Nat × ByteArray) := do
   let env ← lift fun _ =>
-    (Ixon.V3.decodeAnonymousEnv bytes).mapError fun m =>
+    (decodeEnvAt bytes limits).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
   let chosen ← lift fun _ =>
     (Src.AutoHints.resolveRoots env roots).mapError fun m =>

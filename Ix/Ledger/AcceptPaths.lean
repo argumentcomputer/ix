@@ -820,28 +820,28 @@ def acceptPaths : Array AcceptPathEntry := #[
     theoremStatus := .nonRelease "Experimental advisory diagnostics outside certificate, claim, and trailer." },
   { id := "R79"
     group := .ep1Elf
-    command := "EP1 compact/balanced ELF via MakeEp1Frame + Accept"
+    command := "EP1 claim-compact/claim-balanced Mode 0x03 ELF via MakeEp1Frame + Accept --expected-claim-digest"
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
     theoremStatus := .pendingTracks
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackD_ep1Binding]
+      [.trackA_recursion, .trackC_offlineCerts]
       [.cryptoAssumptions, .setTheory, .offlineFact, .x86Model]
-      "1-hop EP1 ELF sound for pinned outer VK (124 bits); Track D binds inner aggregation key and claim bytes inside the verifier." },
+      "1-hop Mode 0x03 claim-binding EP1 ELFs pin outer VK, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C close inner extraction and offline key links." },
   { id := "R80"
     group := .ep1Elf
-    command := "EP1 tiling2-compact/tiling2-balanced ELF via MakeEp1Tiling2Frame + Accept"
+    command := "EP1 claim-tiling2-compact/claim-tiling2-balanced Mode 0x03 ELF via MakeEp1Tiling2Frame + Accept --expected-claim-digest"
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
     theoremStatus := .pendingTracks
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackD_ep1Binding, .trackE_circuits]
+      [.trackA_recursion, .trackC_offlineCerts, .trackE_circuits]
       [.cryptoAssumptions, .setTheory, .offlineFact, .x86Model]
-      "4-hop EP1 ELF terminal outer verifier sound (124 bits); Tracks A/C/D/E close multi-hop links, inner-key/claim binding, and L9/M1." },
+      "4-hop Mode 0x03 claim-binding EP1 ELFs pin terminal VK, hop 2/3 pins, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C/E close multi-hop links, offline key links, and L9/M1." },
   { id := "R81"
     group := .ep1Elf
     command := "raw EP1 ELF executed directly (stdout #1/#0, exit 0 on reject)"

@@ -37,11 +37,11 @@ uncertified routes to `ix dev`.
 | **Ixon & Lean-to-Ixon compiler** | `Ix.Cert.CompileCorrect` covers pure `Ix.Cert.compileReport` (modulo alias-fiber quotienting and standard Lean axioms). | `Ix.RoleBinding.Compile.finalize`, display metadata, and mutual-block `DeclMatches` alignment are stage-isolated outside `CompileCorrect`; anonymous addressing collapses alias fibers. | Fold finalization and mutual-block alignment into `CompileCorrect`; formalize alias-fiber auditing contracts. |
 | **Certified kernel (`IxCK`)** | `checkBytesNative_has_model`, `checkBytesFinal_has_model`, `nativeABI_envModelT`, `nativeABICached_envModelT`, and `no_proof_of_False` / `no_proof_of_Empty` under `[SetTheory V]`. | Host `ixck` runs on `leanc`/glibc with `withExclusiveUnsafe`, `Runtime.markPersistent`, and `@[implemented_by Address.blake3]`; fast multi-threaded checking relies on a C driver and replay-only staging. | Run packed SoA `IxCK.Kernel.Native` inside certified zero-libc `ThreadShell` with streaming `.ixe` ingress; reach `con-ron`-class throughput and retire host FFI/`unsafe` helpers. |
 | **Certified x86-64 compiler (`IxCC`)** | Standalone `ixcc --exe --nat-cells` emits zero-C-shim static `ET_EXEC` binaries backed unconditionally by Mode `0x03` `.ix.cert` proofs (`cellsGrounded_shipped_sound_unconditional`, `correctCellsGroundedShippedStdin_unconditional`) and Route D `IxCC.Correct.Ep1Bridge.Cells.verify_sound` (standard Lean axioms, zero native externs). | `x86_64-linux` only; `isaV3 : Bool` blocks `x86_64-avx512 --exe --embed-cert`; single-root `--exe` only; shared RX `PT_LOAD[0]`; partial correctness only; 288/345 x86 rows mapped to Sail-x86 by inspection (57 unmapped); Gen-0 `ixcc` trusted for `verify-exe`. | Multi-core `ThreadShell`, wider ISA trailer + AVX2/AVX-512/crypto lowering, grounded multi-root `--exe`, strict `PF_R` W^X split, AArch64/macOS, Sail-x86/LNSym proofs, Gen-1 self-hosting + diverse double compilation. |
-| **Single-call STARK verifiers (Protocol `v6`)** | Inner and 1-hop Endpoint 1 transparent (`124b` classical byte-ROM) and hiding (`123.7b` classical byte-ROM) outer verifier soundness; `61.5b` full-cap / `64.0b` direct-only (`--qrom64`) ideal-sponge QROM; Lean-model ROM HVZK in CertiFRI. | Default `v6` uses `Fp^3` + 32-byte BLAKE3-256 (`≤ 127.71b` classical / `~85b` BHT QROM); `61.5b` QROM leaves fixed columns unconstrained; 4-hop `fixedRoot` is not evaluated in Lean; compiled EP1 ELFs cover transparent `compact`/`balanced` and `tiling2-{compact,balanced}` only. | Migrate default profile to Protocol `v7`/`v7-zk` (`Fp^5` + `BLAKE2b-512` + `IXSTARK7`) for 128-bit QROM-Q1; evaluate/certify `fixedRoot` and `fixedRootZk`; ship compiled EP1 ELFs for all release profiles. |
+| **Single-call STARK verifiers (Protocol `v6`)** | Inner and 1-hop Endpoint 1 transparent (`124b` classical byte-ROM) and hiding (`123.7b` classical byte-ROM) outer verifier soundness; `61.5b` full-cap / `64.0b` direct-only (`--qrom64`) ideal-sponge QROM; Lean-model ROM HVZK in CertiFRI; Mode `0x03` key-pinning and claim-binding EP1 ELFs for transparent 1-hop and 4-hop `compact`/`balanced` profiles. | Default `v6` uses `Fp^3` + 32-byte BLAKE3-256 (`≤ 127.71b` classical / `~85b` BHT QROM); `61.5b` QROM leaves fixed columns unconstrained; 4-hop `fixedRoot` is checked offline for transparent `compact-lb5`/`balanced-lb5` (`tiling2-fixed-root-check`, not in PR CI or runtime verify); compiled EP1 ELFs omit `fast`, `fast-lb5`, and `zk`. | Migrate default profile to Protocol `v7`/`v7-zk` (`Fp^5` + `BLAKE2b-512` + `IXSTARK7`) for 128-bit QROM-Q1; certify `fixedRoot` and `fixedRootZk` across all profiles; ship compiled EP1 ELFs for `fast`, `fast-lb5`, and `zk`. |
 | **Recursive aggregation & multi-hop extraction** | `RelativizedRomSetup` and `Oracle.RelativizedAggr` eliminate `ChildKnowledgeAfter` for oracle-gated generic `ix_aggr^O`, giving arbitrary-depth 123-bit PCD theorems under explicit hypotheses. | Manual leaf-discharge seam; 4 documented `MultiStark::Aggregation` circuit loosenesses (+2 adjacent checks); `OuterTiling2MixedLink` / `OuterTiling2SingleLink` unproved; `OuterRelativizedAfter` / `MultiHopRelativizedAfter`, `ValidTreeCallsLogged`, and key-binding predicates remain explicit hypotheses. | Automatic leaf discharge; fold Shapes 13/14/18 auxiliary bindings; tighten all 6 circuit checks on key rotation; construct `OuterTiling2*Link` and discharge `OracleGateExtract`, `hExec`, and `ValidTreeCallsLogged`. |
 | **Zero-knowledge prover hiding** | CertiFRI proves ROM HVZK (`v6Zk_hvzk`) on a Lean model of `v6-zk` with fixed challenges. | Shipped Rust prover (`crates/aiur/src/trace/stark/zk.rs`) has **no hiding proof** and no quantum HVZK theorem; every `--mode stark-zk` run prints `BatchVerifier.zkInProgressNotice`. | Fast `IxCC`-compiled certified Lean prover (pure-Lean `IxMP.Crypto` primitives) proving both soundness and witness hiding against the executing binary; extend to quantum HVZK; retire notice. |
 | **Elaboration certification (`R24`–`R26`)** | Conditional theorems in `CompiledEndToEnd.lean` for `verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, and `verifyElabIxonLitePure`. | `CertifiedFrontendLinked` / `CertifiedFrontendLinkedBelow` are unconstructed; `IxonLite` only (`fullCompiler = true` refused); confined to `ix dev verify`. | Construct concrete witnesses, pin frontend VKs in `tools/formal-aiur.keys` and `ClaimPolicy`, cover `fullCompiler`, and promote `R24`–`R26` to release `ix verify`. |
-| **Accept-path ledger & UX** | Across 84 cataloged paths in [AcceptPaths.lean](../Ix/Ledger/AcceptPaths.lean) (`42` release, `18` dev, `18` relabel, `6` remove): `11` `.proved`, `32` exit-0 bypasses fixed. | `30` `.pendingTracks`, `1` `.zkInProgress` (`R30`), `2` exit-0 items open on non-release helpers (`R81`–`R82`); optional `--expected-claim-digest` in `Accept.lean`; no `--json` on `ix verify`/`ixcc`; no shipped `tiling2` prover bundle. | Graduate pending paths as proofs land; mandatory fail-closed digests and non-zero ELF reject codes; `--json` schemas; reproducible Day-1 and `tiling2` fixture bundles; clean Nix/advisory posture. |
+| **Accept-path ledger & UX** | Across 84 cataloged paths in [AcceptPaths.lean](../Ix/Ledger/AcceptPaths.lean) (`39` release, `21` dev, `18` relabel, `6` remove): `9` `.proved`, `32` exit-0 bypasses fixed, mandatory `--expected-claim-digest` in `Accept.lean`, and committed `tools/ep1-tiling2-caps/`. | `29` `.pendingTracks`, `1` `.zkInProgress` (`R30`), `2` exit-0 items open on non-release helpers (`R81`–`R82`); optional `--expected-vk-digest` in `Accept.lean`; no `--json` on `ix verify`/`ixcc`; no shipped `tiling2` prover bundle. | Graduate pending paths as proofs land; non-zero ELF reject codes; `--json` schemas; reproducible Day-1 and `tiling2` prover bundles; clean Nix/advisory posture. |
 
 ### Permanent Foundations vs. Engineering Debt
 
@@ -121,11 +121,13 @@ instruction semantics (`x86-v0-local-semantics`), (ii) the single-threaded
 Linux ELF loader and minimal syscall ABI, (iii) the host `ixcc` binary invoked
 to run `verify-exe`, and (iv) `[SetTheory V]`.
 
-In 0.5.0, [Scripts/VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean) defines
-eight EP1 profiles: four pinned key-pinning profiles (`compact`, `balanced`,
-`tiling2-compact`, `tiling2-balanced`) and four claim-binding `claim-*`
-profiles (plus Mode `0x03` slot fields) awaiting final key rotation and ELF
-rebuilding.
+In 0.5.0, [Scripts/VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean) pins and
+Route D-verifies all eight Mode `0x03` (`--nat-cells`) EP1 profiles: four
+key-pinning profiles (`compact`, `balanced`, `tiling2-compact`,
+`tiling2-balanced`) and four claim-binding `claim-*` profiles (`claim-compact`,
+`claim-balanced`, `claim-tiling2-compact`, `claim-tiling2-balanced`), paired
+with fail-closed `--expected-claim-digest` checking in
+[Scripts/Ep1/Accept.lean](../Scripts/Ep1/Accept.lean).
 
 ### 2.2 Multi-Threaded `ixck-native` C Driver (`tools/ixck-native/`)
 
@@ -368,17 +370,20 @@ abstract Lean model, not on the shipped Rust prover):
   1.0 either verifies framing inside the compiled ELF or proves the
   frame-to-envelope bijection in
   [OuterClaimTiling2PinnedSound.lean](../Ix/Cert/MultiStark/OuterClaimTiling2PinnedSound.lean).
-- **Missing compiled EP1 ELF twins (`fast`, `fast-lb5`, `zk`):** Compiled EP1
-  verifiers exist only for transparent `compact`/`balanced` (1-hop) and
+- **Missing compiled EP1 ELF twins (`fast`, `fast-lb5`, `zk`):** Compiled Mode
+  `0x03` (`--nat-cells`) key-pinning and claim-binding EP1 verifiers are pinned
+  and Route D-verified for transparent `compact`/`balanced` (1-hop) and
   `compact-lb5`/`balanced-lb5` (4-hop)
   ([OuterCompiledPinned.lean](../Ix/Cert/MultiStark/OuterCompiledPinned.lean),
-  [OuterTiling2CompiledPinned.lean](../Ix/Cert/MultiStark/OuterTiling2CompiledPinned.lean)).
+  [OuterTiling2CompiledPinned.lean](../Ix/Cert/MultiStark/OuterTiling2CompiledPinned.lean),
+  [OuterClaimPinned.lean](../Ix/Cert/MultiStark/OuterClaimPinned.lean),
+  [OuterClaimTiling2Pinned.lean](../Ix/Cert/MultiStark/OuterClaimTiling2Pinned.lean),
+  [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean)).
   `fast`/`fast-lb5` lack pinned verifier definitions and ELFs, `zk` has
-  reference specs only, `FormalAggregate.lean` skips `checkOuterEp1Claim` on
-  those profiles (still verified by `BatchVerifier.checkOuter`), and
-  [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean) leaves the four `claim-*`
-  and Mode `0x03` slots unpinned pending coordinated key rotation. 1.0 compiles
-  and pins Mode `0x03` claim-binding EP1 ELFs for every release profile.
+  reference specs only, and `FormalAggregate.lean` skips `checkOuterEp1Claim` on
+  those profiles (still verified by `BatchVerifier.checkOuter`). 1.0 compiles
+  and pins Mode `0x03` claim-binding EP1 ELFs for `fast`, `fast-lb5`, and `zk`
+  as well.
 
 ### 5.3 Elaboration Certification (`R24`–`R26`) & Compiler Boundaries (`R56`)
 
@@ -400,6 +405,96 @@ abstract Lean model, not on the shipped Rust prover):
   singleton-only `IsRefFalseConst` consumer corollary, and the known ZFC-sound
   accept-supersets relative to Lean `v4.34.1` (including the tracked legacy
   `IxVM-A` modeled-route nested-inductive gap).
+
+### 5.4 Scaling Fixed-Trace Root Certification (`tiling2-fixed-root-check`, `0.5 → 1.0`)
+
+In Release 0.5.0, checking `k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]`
+for the 4-hop `lean-tiling2-v1` terminal keys relies on offline evaluation of
+`FixedRootStream.fixedRootStreamed` ([FixedRootStream.lean](../Ix/Cert/ProgramBridge/FixedRootStream.lean))
+via [CheckTiling2FixedRoot.lean](../Scripts/CheckTiling2FixedRoot.lean). Proved
+bridges (`fixedRootStreamed_eq` in
+[OuterTiling2FixedRoot.lean](../Ix/Cert/ProgramBridge/OuterTiling2FixedRoot.lean),
+`tiling2FixedRootB_root_fast` in
+[Tiling2FastColumns.lean](../Ix/Cert/ProgramBridge/Tiling2FastColumns.lean), and
+`tiling2FixedRootB_transfer_of_congrB` via `fixedRootStreamed_congr` in
+[OuterTiling2PinnedRootRun.lean](../Ix/Cert/ProgramBridge/OuterTiling2PinnedRootRun.lean))
+allow a single run with `--also` to discharge both transparent `compact-lb5` and
+`balanced-lb5` profiles (and `fast-lb5` under the same shape congruence).
+
+At hop-4 scale—dominated by a single width-20 periodic shard with
+`Periodic.fixedWidth 20 = 105` fixed columns
+([Periodic.lean](../Aiur/Aiur/Tiling/Periodic.lean)) extended from $2^{24}$ to
+$2^{29}$ rows ($56.37\text{B}$ LDE elements, $536.9\text{M}$ 840-byte leaf
+hashes / $8.05\text{B}$ `Blake3.compress` calls)—the 0.5.0 baseline requires
+**~9.4 hours** and **~232 GiB peak RSS** (`--cols 5 --rows 2 --ntt 0`) and
+covers transparent keys only (omitting `KeygenZk.fixedRootZk` for hiding
+`zk-*-lb5` keys, whose doubled $2^{30}$ coset would exceed 450 GiB under the
+current layout). Peak memory and runtime are dominated by out-of-place recursive
+`nttGo` allocations (`CertiFriP3/FixedKeygen.lean`), boxed `Array Goldilocks`
+(`24 B/elem`), per-task `ownCopy` duplicates of the $2^{29}$-entry `twFwd`
+table (`4 GiB` each), doubled boxed `Array RowState` (`~72–88 GiB`), and
+bit-reversed random-stride gathers (`reverseBitsLen j 29`) across 32 GiB of
+packed columns.
+
+Release 1.0 executes a staged four-tier upgrade path while preserving standard
+Lean axioms (`[propext, Classical.choice, Quot.sound]`):
+
+| Tier | Architecture | Est. Hop-4 Time | Est. Peak RAM | TCB & Coverage Impact | Target |
+| --- | --- | ---: | ---: | --- | --- |
+| **0.5.0 Baseline** | Monolithic $2^{29}$ `nttGo` + 8-col `RowState` streaming | ~9.4 h | ~232 GiB | Trusts `leanc`/glibc; transparent only | Shipped |
+| **Tier 0** | Solo `--cols 7 --rows 4`, `ByteArray` twiddles (no `ownCopy`), parallel `nodeFromLevels` | ~3.5–4.5 h | ~195–280 GiB | Unchanged (~30 LOC proof diff) | `0.5.x` |
+| **Tier 1** | **Coset-factored DIF subtree streaming** + **unboxed in-place `ByteArray` NTT & flat BLAKE3** | **~10–25 min** | **~6–20 GiB** (~1.6 GiB w/ spill) | **0 TCB change**; extends cleanly to `KeygenZk.fixedRootZk` (64 cosets) and `v7` `BLAKE2b-512` | `0.6–0.7` |
+| **Tier 2** | **`IxCC` Mode `0x03` native ELF + verified `ThreadShell`** + AVX2/AVX-512 (`Cert.lean` ISA bitmask) | **~0.5–3 min** | **~6–20 GiB** | **Smaller TCB**: retires `leanc`, C runtime, and `glibc`; CI-runnable on key rotations | `0.8–1.0` |
+| **Tier 3** | **Proof-carrying keygen** (coset-sharded STARK/GKR or proximity-certified RS commitment) | **`< 1 s` verify** | **`< 100 MiB`** verify | Cryptographically sound (unlike naive spot-checking, which misses 1-cell AIR backdoors & selective leaf tampering); covers transparent + `fixedRootZk` | `1.0` |
+
+**Key algorithmic lever (Tier 1 → Tier 2/3 foundation).** Because Plonky3 /
+CertiFRI indexes Merkle leaf $j = q \cdot 2^k + r$ ($0 \le q < 2^{\text{lb}}$,
+$0 \le r < 2^k$) at `reverseBitsLen (q * 2^k + r) (k + lb) = reverseBitsLen r k * 2^lb + reverseBitsLen q lb`,
+and every circuit has committed log-height $k_i + \text{lb} \ge \text{lb}$, the
+entire multi-matrix Merkle tree factors into **$2^{\text{lb}} = 32$ completely
+independent subtrees** ($64$ for `fixedRootZk` at `lb + 1 = 6`). Subtree $q$
+evaluates each circuit on the shifted coset $(s \cdot g_{k_i+\text{lb}}^u) \cdot \langle g_{k_i} \rangle$
+($u = \operatorname{reverseBitsLen}(q, \text{lb})$) via an **in-place
+Gentleman-Sande DIF** $2^{k_i}$-point NTT whose output is already in exact
+Merkle leaf order—eliminating the $2^{29}$ `twFwd` table, turning random-stride
+bit-reversed gathers into sequential cache-friendly reads, shrinking per-row
+BLAKE3 state from 536.9M boxed `RowState`s to a flat 512 MiB `cv` buffer
+(single-chunk fast path for width $\le 128$ columns) plus a 768-byte Merkle
+frontier stack, and matching [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean)'s
+shared-nothing C1/C2 worker model (and Tier 3 coset-sharded recursive proving)
+directly.
+
+### 5.5 Deferred Conformance, Coverage, and Cleanup Backlog (`0.5.1 → 1.0`)
+
+Beyond the major soundness and scalability milestones above, several non-blocking
+hardening, conformance, and prover-cleanup items are queued for `0.5.1` and the
+next coordinated key rotation:
+
+- **Zero-key-rotation proof and operational hardening (`0.5.1`):**
+  - *Cross-checker backend agreement:* formalize a unified agreement theorem
+    showing that host `IxCK`, hand-written `IxVM-A`, and compiled `IxVM-C`
+    establish the same claimed theorem address under their respective soundness
+    hypotheses.
+  - *Retired-key denylist:* add an explicit retired verifying-key denylist that
+    rejects superseded VK digests even under custom or `ix dev` key paths.
+  - *CLI coverage, ingress, and prover performance:* extend formal proofs linking
+    CLI whole-check and aggregate coverage plus host pins to `Statement`, expand
+    definitional-equality regression tests (including lazy structure projection
+    cases), refuse `Named.original` records on strict section-5 ingress readers,
+    and cache user-axiom lookups in `crates/ixon`'s prover `ClaimContext`.
+- **Next key-rotation conformance and cleanup (`0.5.1 / 1.0`, ZFC-sound in `0.5.0`):**
+  - *`RoleTable` v4 → v5 wrapper roles:* add dedicated `outParam`, `optParam`,
+    and `autoParam` roles with explicit bound-wrapper validation and tighter
+    wrapper-unfolding scoping across `Ix/RoleBinding/`, `IxVM-A`, `IxVM-C`,
+    aggregation, and `crates/ixon`.
+  - *Kernel definitional-equality and budget conformance:* align `IxCK` proof
+    irrelevance checking with `irrel_commit` (common-type checking on `Prop`
+    comparisons, optional for ZFC soundness) and tighten kernel loop-budget
+    bounds.
+  - *Single-inductive occurrence check and circuit slot cleanup:* add the
+    single non-mutual inductive uniform-occurrence conformance check matching
+    Lean's `inductive.cpp` on `IxVM-A`, and remove the dead channel-7 struct
+    slot in `crates/ixvm`.
 
 ---
 
@@ -449,23 +544,27 @@ abstract Lean model, not on the shipped Rust prover):
 ### 6.2 Accept-Path Graduation & Fail-Closed Hardening
 
 Across all 84 accept paths cataloged in
-[AcceptPaths.lean](../Ix/Ledger/AcceptPaths.lean), 0.5.0 records **42**
-`.release`, **18** `.dev`, **18** `.relabel`, and **6** `.remove` entries; by
-theorem status, **11** `.proved` (`R61`–`R63`, `R65`–`R67`, `R68`, `R70`,
-`R72`–`R73`, `R75`), **30** `.pendingTracks`, **1** `.zkInProgress` (`R30`),
-and **42** `.nonRelease`; and on the exit-0 audit, **32** fixed, **2** pending
+[AcceptPaths.lean](../Ix/Ledger/AcceptPaths.lean), 0.5.0 records **39**
+`.release`, **21** `.dev`, **18** `.relabel`, and **6** `.remove` entries; by
+theorem status, **9** `.proved` (`R61`–`R63`, `R65`–`R67`, `R72`–`R73`,
+`R75`), **29** `.pendingTracks`, **1** `.zkInProgress` (`R30`),
+and **45** `.nonRelease`; and on the exit-0 audit, **32** fixed, **2** pending
 (`R81`, `R82`), and **50** not applicable. Aside from the proof discharges in
 Sections 4–5 (with non-release/diagnostic paths remaining permanently outside
 release `ix verify`), 1.0 closes five concrete hardening items:
 
-1. **Mandatory digest pins in `Scripts/Ep1/Accept.lean`:** Currently
-   `--expected-claim-digest` and `--expected-vk-digest` are optional
-   ([Accept.lean](../Scripts/Ep1/Accept.lean)); omitting them exits `0` for any
-   self-consistent claim. Make them mandatory and fail-closed for release use.
-2. **Raw EP1 ELF exit codes & framing (`R81`, `R82`):** Raw EP1 ELFs exit `0`
-   when printing `#0` reject; script-level frame builders supply inner-VK/claim
-   pinning. Return non-zero ELF exit codes on reject and supersede frame-builder
-   pinning with in-verifier Mode `0x03` claim-binding ELFs.
+1. **Additional digest pinning in `Scripts/Ep1/Accept.lean`:** 0.5.0 requires
+   `--expected-claim-digest` fail-closed by default in
+   [Accept.lean](../Scripts/Ep1/Accept.lean) (unless explicit dev
+   `--allow-any-claim` is supplied), while `--expected-vk-digest` remains
+   optional for key-pinning frames. 1.0 retires `--allow-any-claim` from
+   release paths and pins VK digests uniformly.
+2. **Raw EP1 ELF exit codes & legacy framing (`R81`, `R82`):** 0.5.0 ships
+   Mode `0x03` claim-binding `claim-*` ELFs that verify inner-VK and claim
+   digests in-binary, while raw EP1 ELFs still exit `0` when printing `#0`
+   reject and legacy script-level frame builders (`R82`) remain for
+   key-pinning profiles. 1.0 returns non-zero ELF exit codes directly on reject
+   and retires legacy frame-builder pinning.
 3. **Forbidden environment variables:** Move `IX_TILING2_OUTER_DIR`
    ([FormalAggregate.lean](../Ix/Cli/FormalAggregate.lean)) into
    `verifyForbiddenEnvVars` ([FormalAiur.lean](../Ix/Cli/FormalAiur.lean)).
@@ -506,15 +605,16 @@ release `ix verify`), 1.0 closes five concrete hardening items:
   1.0 adds stable `--json` schemas to both tools.
 - **Reproducible verification bundles & keygen provenance:**
   `tools/ep1-tiling2/` ships the six outer verifying keys and
-  [manifest.json](../tools/ep1-tiling2/manifest.json), but no prebuilt 4-hop
-  prover bundle ([quickstart.md](quickstart.md) points to
-  [BuildEp1Tiling2Bundle.sh](../Scripts/BuildEp1Tiling2Bundle.sh)), pinned
-  4-hop verification without `--outer-vk` flags has not yet been exercised, and
-  the six `outer-*.vk` keys cannot be regenerated from committed inputs
-  ([claims.md](claims.md)). 1.0 publishes self-contained Day-1 verification
-  fixture bundles (proof, `.ixe`, expected digest, and receipt), distributes
-  prebuilt `tiling2` prover bundles, and commits deterministic keygen inputs and
-  `FIXED.bin` traces for all six outer keys.
+  [manifest.json](../tools/ep1-tiling2/manifest.json), and
+  `tools/ep1-tiling2-caps/` commits the per-hop sizing caps for offline
+  re-derivation (`Scripts/KeyDiffTiling2.lean caps`) and hop-4 fixed-root
+  verification (`tiling2-fixed-root-check` for transparent `compact-lb5` and
+  `balanced-lb5`), while no prebuilt 4-hop prover bundle is shipped
+  ([quickstart.md](quickstart.md) points to
+  [BuildEp1Tiling2Bundle.sh](../Scripts/BuildEp1Tiling2Bundle.sh)). 1.0
+  publishes self-contained Day-1 verification fixture bundles (proof, `.ixe`,
+  expected digest, and receipt), distributes prebuilt `tiling2` prover bundles,
+  and commits `FIXED.bin` traces / fixed-root checks across all six outer keys.
 
 ---
 
@@ -531,7 +631,7 @@ release `ix verify`), 1.0 closes five concrete hardening items:
 | ZK prover hiding (`R30`) | Lean-model ROM HVZK only; Rust prover unproved (`zkInProgressNotice`) | Engineering debt | `IxCC`-compiled certified Lean prover (soundness + hiding) + quantum HVZK | [zk.rs](../crates/aiur/src/trace/stark/zk.rs), [Security128Audit.lean](../Ix/Cert/MultiStark/Security128Audit.lean), [BatchVerifier.lean](../Ix/Cli/BatchVerifier.lean) |
 | Links 4–5 leaf discharge & circuit checks | Manual leaf-entry seam; 4+2 circuit loosenesses; un-folded Shapes 13/14/18 | Engineering debt | Automatic leaf constructor; fold aux bindings; tighten all 6 checks on key rotation | [RelativizedAggrCapstone.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/RelativizedAggrCapstone.lean), [FixedTraversalRel.lean](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversalRel.lean) |
 | Links 6–7 outer/multi-hop links & framing | `OuterTiling2*Link` unproved; `OuterRelativizedAfter`, `ValidTreeCallsLogged`, key bindings explicit; bare ELF frames | Engineering debt | Construct links + hop-1 theorem; discharge `OracleGateExtract`/`hExec`/`ValidTreeCallsLogged`; certify `fixedRoot` & framing | [OuterTiling2Link.lean](../Ix/Cert/ProgramBridge/OuterTiling2Link.lean), [OuterRelEp1Claim.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/OuterRelEp1Claim.lean), [RelativizedRom.lean](../Ix/Cert/Aggr/RelativizedRom.lean) |
-| EP1 compiled ELF profile coverage | Transparent `compact`/`balanced` (+ `tiling2-*`) only | Engineering debt | Mode `0x03` claim-binding ELFs for `fast`, `fast-lb5`, and `zk` | [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean), [OuterCompiledPinned.lean](../Ix/Cert/MultiStark/OuterCompiledPinned.lean) |
+| EP1 compiled ELF profile coverage | Mode `0x03` key-pinning + claim-binding ELFs for transparent `compact`/`balanced` (1-hop & 4-hop) | Engineering debt | Mode `0x03` claim-binding ELFs for `fast`, `fast-lb5`, and `zk` | [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean), [OuterCompiledPinned.lean](../Ix/Cert/MultiStark/OuterCompiledPinned.lean) |
 | Elaboration certification (`R24`–`R26`) & `R56` | `ix dev verify` only (`CertifiedFrontendLinked` unconstructed); `finalize` outside `CompileCorrect` | Engineering debt | Construct witnesses, pin frontend VKs, cover `fullCompiler`, promote `R24`–`R26`; fold `finalize`/mutual alignment | [CompiledEndToEnd.lean](../IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean), [VerifyCmd.lean](../Ix/Cli/VerifyCmd.lean), [claims.md](claims.md) |
 | `IxCC` ISA, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; 288/345 mapped; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Feature bitmask + AVX-512/crypto lowering; `PF_R` split; Sail-x86/LNSym proofs; AArch64/macOS; Gen-1 DDC | [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [ixcc-x86.md](ixcc-x86.md), [trusted-extern-ledger.md](../IxCC/docs/trusted-extern-ledger.md) |
-| Verifier UX, fail-closed pins & packaging | Optional digest flags; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores; uncommitted `tiling2` keygen inputs | Engineering debt | Mandatory pins & non-zero reject codes; `verifyForbiddenEnvVars` & `#guard` fixes; `--json`; Nix executors & RAM reduction; fixture + `tiling2` bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |
+| Verifier UX, fail-closed pins & packaging | Mandatory `--expected-claim-digest` in `Accept.lean`; `tools/ep1-tiling2-caps/` committed; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores | Engineering debt | Non-zero ELF reject codes; `verifyForbiddenEnvVars` & `#guard` fixes; `--json`; Nix executors & RAM reduction; Day-1 + `tiling2` prover bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |

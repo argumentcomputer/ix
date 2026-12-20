@@ -1,14 +1,23 @@
-# BLAKE3 and size of the Route D-checked key-pinning EP1 verifier ELFs that Scripts/VerifyEp1Elf.lean
-# builds from this tree (checked by its --check-digest). Line format: <key> <blake3> <bytes>, the key
-# being the profile, followed by `:region=BYTES` (and `:stack=BYTES`) when the ELF was built with a
-# layout other than ixcc's default (64 MiB region). The 1-hop profiles default to
-# `:region=1073741824`; the 1-hop lines without a layout are 64 MiB builds, which refuse a real 1-hop
-# frame (over 2 MiB of input).
+# BLAKE3 and size of the Route D-checked key-pinning and claim-binding EP1 verifier ELFs that
+# Scripts/VerifyEp1Elf.lean builds from this tree (checked by its --check-digest). Line format:
+# <key> <blake3> <bytes>, the key being the profile, followed by `:region=BYTES` (and `:stack=BYTES`)
+# when built with a layout other than ixcc's default (64 MiB region), and `:nat-cells` for unified
+# Mode `0x03` (`--nat-cells`) builds. The 1-hop profiles default to `:region=1073741824`; the legacy
+# 1-hop lines without a layout are historical 64 MiB Mode `0x02` builds.
 # Re-derive together with the Route D pins after a key rotation (lake exe ep1-pinned-keys,
-# Scripts/VerifyEp1Elf.lean --derive-pins), then rebuild both ELFs and record their digests here.
+# lake exe ep1-tiling2-pinned-keys, Scripts/VerifyEp1Elf.lean --profile P --nat-cells --derive-pins),
+# then rebuild the ELFs and record their digests here.
 compact 205b40ea76347853077f8a8c192b1dac30b549f09c7214eba149e495f10cc68e 32293408
 balanced 1bae6a8fe6d848e7b08ea60e534df7d5ed6645e7769d1c97c9d24eb7deae1e89 32289880
 tiling2-compact 6ce3abd93ddb455e1fec84ca5c8fb68d9a00ee5674da28f75a3ef068ab0c7456 32290152
 tiling2-balanced b90124cfba704ee1a419fcd48c4c641a68a34fc667301d5ee74cca96084c876e 32293720
 compact:region=1073741824 a3cd903d5c8cbd203f59218440b6ded2fb51e7cfd336a84d199bbea8be93683b 32293408
 balanced:region=1073741824 91fb7d20fba23bfbf2b8699900257564e0d22cd6a4fa8ef8f2400630a91b273d 32289880
+compact:region=1073741824:nat-cells f160f706037a1ba085a10952fbeda77287d5225ebcbbb0d92c6080ed46776533 95507960
+balanced:region=1073741824:nat-cells 16dc1059a9b7bed69c0861870677d9ddbf169c146cde35e0aae3bac0629ff1a5 95504424
+claim-compact:region=1073741824:nat-cells c56f4e25c3af854b7efedd81b67467a91170c95bebf83f17f1c14d3b4d15a5bd 97029256
+claim-balanced:region=1073741824:nat-cells 82c4cb8d2fc14b0eb9c53544e4b037b2a0653a05f51f543da6599f052a77f165 97025680
+tiling2-compact:nat-cells 364440ff7661b4bb5d0cc3a67ecde29d73d4f8b0b5236c972afd47ca8691cf83 95504752
+tiling2-balanced:nat-cells 4e3e625eeb95f682e558cbe6a6dba79ab67723412f207d567e20ca92ed81cc6a 95508304
+claim-tiling2-compact:nat-cells 1f98547b7f488c449d8c5865e32cbbfc15e8beab328924caea6db89ec391f7ee 98028488
+claim-tiling2-balanced:nat-cells 3992213c4ce07fbb2413bd53f4cb838ba9c3dd90ff6bf358af225732915c7ce0 98032088

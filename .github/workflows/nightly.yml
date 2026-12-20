@@ -244,18 +244,28 @@ jobs:
             --self Scripts/KernelReplay.lean --include-deps --hash-oleans \
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
 
-  # The grounded ELFs of the key-pinning EP1 verifiers, one profile per job:
-  # `ep1-pinned-keys` ties the Lean pin to `tools/formal-aiur.keys` and
-  # evaluates `outerKeyCheck` on the pinned key, then Scripts/VerifyEp1Elf.lean
-  # compiles the ELF, applies the theorem to it with Route D and prints its
-  # BLAKE3, and the checked ELF is kept as an artifact. The ELF step alone
-  # takes about 50 minutes, too long for the pull-request plan.
+  # The grounded Mode 0x03 (`--nat-cells`) ELFs of all eight key-pinning and
+  # claim-binding EP1 verifiers, one profile per job:
+  # `ep1-pinned-keys` / `ep1-tiling2-pinned-keys` / `CheckEp1ClaimPins` tie the
+  # Lean pins to `tools/formal-aiur.keys` and `tools/ep1-tiling2/manifest.json`
+  # (and evaluate `outerKeyCheck` on the 1-hop keys), then Scripts/VerifyEp1Elf.lean
+  # compiles the `--nat-cells` ELF, applies the theorem to it with Route D, checks
+  # its BLAKE3 against Scripts/Ep1/elf-digests.txt, and keeps the checked ELF as
+  # an artifact.
   nightly-ep1-elf:
     name: Nightly EP1 verifier ELF (${{ matrix.profile }})
     strategy:
       fail-fast: false
       matrix:
-        profile: [compact, balanced]
+        profile:
+          - compact
+          - balanced
+          - tiling2-compact
+          - tiling2-balanced
+          - claim-compact
+          - claim-balanced
+          - claim-tiling2-compact
+          - claim-tiling2-balanced
     runs-on: runs-on=${{ github.run_id }}-nightly-ep1-${{ matrix.profile }}-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-200gb:200gb/extras=s3-cache
     timeout-minutes: 180
     steps:
@@ -280,16 +290,48 @@ jobs:
           use-mathlib-cache: true
       - name: Ensure certified IxVM-C artifact
         uses: $/.github/actions/ensure-ixvm-c
-      - name: Build ix, the pinned verifier theorems and ep1-pinned-keys
-        run: lake build --wfail ix ep1-pinned-keys Ix.Cert.MultiStark.OuterCompiledPinnedSound
-      - name: Check the Lean pin against tools/formal-aiur.keys and evaluate outerKeyCheck
+      - name: Build ix, pinned verifier theorems, and key checks
         env:
           PROFILE: ${{ matrix.profile }}
-        run: .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys --profile "$PROFILE"
-      - name: Compile the ELF and check it with Route D
+        run: |
+          case "$PROFILE" in
+            compact|balanced)
+              lake build --wfail ix ep1-pinned-keys Ix.Cert.MultiStark.OuterCompiledPinnedSound
+              ;;
+            tiling2-compact|tiling2-balanced)
+              lake build --wfail ix ep1-tiling2-pinned-keys Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound
+              ;;
+            claim-compact|claim-balanced)
+              lake build --wfail ix ep1-pinned-keys Ix.Cert.MultiStark.OuterClaimPinnedSound Ix.Cert.MultiStark.Ep1ClaimKeys
+              ;;
+            claim-tiling2-compact|claim-tiling2-balanced)
+              lake build --wfail ix ep1-tiling2-pinned-keys Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound Ix.Cert.MultiStark.Ep1ClaimKeys
+              ;;
+          esac
+      - name: Check Lean pins against tools/formal-aiur.keys and manifest
         env:
           PROFILE: ${{ matrix.profile }}
-        run: lean --run Scripts/VerifyEp1Elf.lean --profile "$PROFILE" --out "$RUNNER_TEMP/ep1/ep1-$PROFILE.elf" --check-digest
+        run: |
+          case "$PROFILE" in
+            compact|balanced)
+              .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys --profile "$PROFILE"
+              ;;
+            claim-compact|claim-balanced)
+              .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys --profile "${PROFILE#claim-}"
+              lake env lean --run Scripts/CheckEp1ClaimPins.lean
+              ;;
+            tiling2-compact|tiling2-balanced)
+              .lake/build/bin/ep1-tiling2-pinned-keys --keys tools/formal-aiur.keys --dir tools/ep1-tiling2
+              ;;
+            claim-tiling2-compact|claim-tiling2-balanced)
+              .lake/build/bin/ep1-tiling2-pinned-keys --keys tools/formal-aiur.keys --dir tools/ep1-tiling2
+              lake env lean --run Scripts/CheckEp1ClaimPins.lean
+              ;;
+          esac
+      - name: Compile the Mode 0x03 ELF and check it with Route D
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: lean --run Scripts/VerifyEp1Elf.lean --profile "$PROFILE" --nat-cells --out "$RUNNER_TEMP/ep1/ep1-$PROFILE.elf" --check-digest
       - name: Keep the checked ELF
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

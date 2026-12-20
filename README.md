@@ -87,7 +87,7 @@ the Margin!"* (preprint).
 | **IxCK** | `IxCK/Kernel/`, [IxCK/Kernel.lean](IxCK/Kernel.lean) | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
 | **IxVM & Formal Aiur** | `Aiur/`, `IxVM_A/`, `IxCCAiur/`, `MultiStark/`, `crates/aiur/`, `crates/ixvm/`, `crates/ix-prover/` | First-order zkDSL and Aiur circuit implementations of Ixon typechecking with recursive multi-STARK aggregation (`ix shard`, `ix prove`, `ix verify`) and optional CUDA acceleration. The default backend is IxVM-C, compiled from IxCK by IxCCAiur; the hand-written IxVM-A is selected with `--backend ixvm-a`. |
 | **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`64a17ec8`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress` with `--mode stark` / `--mode stark-zk`, `IXSTARK6` v3, zero trusted setup; one `compiled-trace-v1` hop by default, and a 4-hop `lean-tiling2-v1` ladder is also pinned), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
-| **IxCC (Certified x86-64)** | `IxCC/`, [docs/ixcc-x86.md](docs/ixcc-x86.md), [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler with `0` native externs (`ixcc compile`, `ixcc verify-exe`, `ixcc check-cert`) targeting `x86_64-base`, `x86_64-modern`, and `x86_64-avx512`, with grounded plain-RC, `--opt`, `--stdin`, and Mode `0x03` counted-cells (`--nat-cells`) routes plus certified pure-Lean `IxMP` arithmetic, and a `RootUse` instantiation of every root of the compiled-IxVM closure manifest (466 at this commit), including a [Route D checker](IxCC/docs/ep1-bridge.md) for grounded standard-input binaries. Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`). |
+| **IxCC (Certified x86-64)** | `IxCC/`, [docs/ixcc-x86.md](docs/ixcc-x86.md), [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler with `0` native externs (`ixcc compile`, `ixcc verify-exe`, `ixcc check-cert`) targeting `x86_64-base`, `x86_64-modern`, and `x86_64-avx512`, with grounded plain-RC, `--opt`, `--stdin`, and Mode `0x03` counted-cells (`--nat-cells`) routes plus certified pure-Lean `IxMP` arithmetic, eight pinned Mode `0x03` key-pinning and claim-binding EP1 verifier ELFs ([Scripts/VerifyEp1Elf.lean](Scripts/VerifyEp1Elf.lean)), and a `RootUse` instantiation of every root of the compiled-IxVM closure manifest (466 at this commit), including a [Route D checker](IxCC/docs/ep1-bridge.md) for grounded standard-input binaries. Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`). |
 | **IxCCAiur & Certified Frontend** | `IxCCAiur/`, [IxCCAiur/README.md](IxCCAiur/README.md) | Certified Lean-to-Formal-Aiur circuit compiler (`open scoped Ix.Circuit`) targeting Goldilocks, BN254 `Fr`, and BLS12-381 `Fr`, with a 466-root `CompiledIxVMClosureManifest` (61,429 constants, standard Lean axioms only; see [closure manifests](docs/claims.md#closure-manifests)) and theorems for four `IxCCAiur.Frontend.*` circuits (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`). Those theorems take `CertifiedFrontendLinked` as a hypothesis, which nothing in the tree constructs, and no shipped verifier uses a frontend circuit. `ix elab --verify-claim` replays native elaboration and gives no typing judgment. |
 | **P2P Artifact Sharing** | `Ix/Cli/NetCmd.lean`, `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix dev net serve|put|get`). A demonstration: the server has no per-peer quota and no tests. |
 
@@ -139,9 +139,13 @@ See [claims and assumptions](docs/claims.md).
   `tools/ep1-tiling2/` and `tools/formal-aiur.keys` also pin a 4-hop
   `lean-tiling2-v1` ladder (`tools/ep1-tiling2/manifest.json`, `"hops": 4`) for
   `--hops 4` / `--tiling2-bundle <DIR>` (or `IX_TILING2_BUNDLE_DIR`), verified
-  by zero-flag `ix verify --aggregate`. Its prover bundle is not shipped
-  (`Scripts/BuildEp1Tiling2Bundle.sh` builds one), and its proofs are checked
-  against pinned key digests only.
+  by zero-flag `ix verify --aggregate`. Its per-hop sizing caps are committed
+  in `tools/ep1-tiling2-caps/` (allowing offline key re-derivation via
+  `Scripts/KeyDiffTiling2.lean caps` and hop-4 fixed-root verification via
+  `tiling2-fixed-root-check` for transparent `compact-lb5`/`balanced-lb5`),
+  while the prover bundle itself is not shipped
+  (`Scripts/BuildEp1Tiling2Bundle.sh` builds one), and runtime verification
+  checks pinned key digests only.
 
 Classical byte-ROM levels count bits of hashing work, including transcript payload words.
 Counting oracle queries instead gives about 111.5 bits for one inner proof at
@@ -161,7 +165,7 @@ The default full-cap bound is 61.5 bits per verifier call
 alone).
 `ix verify --qrom64` accepts only direct, nonrecursive batches meeting the
 key shape, 4,096-shard limit, weighted row budget and 2^23 active and
-preprocessed height caps. The pinned compiled key has 560 circuits, under the
+preprocessed height caps. The pinned compiled key has 315 circuits, under the
 910-circuit cap of that shape. The tighter theorem still requires the other
 checks on each proof. The flag refuses aggregate and compact proofs.
 

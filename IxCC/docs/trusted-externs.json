@@ -2823,7 +2823,7 @@
       "IxCC/Rt/Rc/Proof/ProcsArithmetic.lean": "36a240fd972f9c67d76d0deb6ee434ef16cee04b4c80e4b3bb073c5971b98a67",
       "IxCCTests/Fences/RcPromotion/IxCC_Rt_Rc_Proof_PartitionRecycle.lean": "c02f537041fac025e72a5b3635cf30abfddd3be389ef783e5b6859ac508457c6",
       "IxCC/Sem/ValModel.lean": "c3fa1f0a0793fed4ea16fc3cb0088efae592234b7852567079c8361928157644",
-      "IxCC/Cli.lean": "29a6d0557dca467a347428078c90423a06eda3b94eed2acb887091b20a37902f",
+      "IxCC/Cli.lean": "46dbf7b773c4d911e96adf48b1647a92fd1d5123ab23aefbe6a06a882a018eda",
       "IxCCCorrect/Shape1Check.lean": "54608552de15ee8060c06c338e2115757c0addb23c6315ae727011229b66ffdc",
       "fixtures/ownership/OS14-annotated.census.json": "74750894cf1c125cd4e852c9304a12144ecc4b4415c39e0149529b8582073c69",
       "IxCC/Rt/Rc/Proof/CountPreserve.lean": "251ceab672ec26aebc50635ffa9879827ca6bc03ead8dfc8bf522d1badbc95a0",

@@ -21,14 +21,15 @@ Hardened trust boundaries:
 - `--closures-only` returns exit code `5` (non-zero partial check, never `0`)
   because neither the ELF binary nor its ABI was verified.
 
-Unified Mode `0x03` (`--nat-cells`, opt-in, Phase D2 prep): seeds each profile's exact reached
-`Nat` library definitions and canonical equation theorems (`IxCC.NatEntry.{op,op_eqn}`)
-plus the four `IxCC.NatRep` representation equations into both closures, compiles with
+Unified Mode `0x03` (`--nat-cells`): seeds each profile's exact reached `Nat` library
+definitions and canonical equation theorems (`IxCC.NatEntry.{op,op_eqn}`) plus the four
+`IxCC.NatRep` representation equations into both closures, compiles with
 `ixcc compile --nat-cells --max-total-bytes 67108864 --max-records 65536 --max-blobs 65536 --max-record-bytes 1048576 --stdin --rc on --opt --embed-cert`,
-and runs `ixcc check-cert --nat-cells --stdin` and `ixcc verify-exe`. Mode `0x03` Route D pins are
-not committed yet (Wave R3): until they are, `--nat-cells` builds and self-verifies the ELF
-through `ixcc` (`check-cert` + `verify-exe`) and exits `5` without applying Route D, and
-`--nat-cells --derive-pins` prints the Mode `0x03` pins.
+and runs `ixcc check-cert --nat-cells --stdin`, `ixcc verify-exe`, and the Route D checker
+(`IxCC/tools/VerifyRouteD.lean`) against the committed Mode `0x03` pins for all eight profiles
+(`compact`, `balanced`, `tiling2-compact`, `tiling2-balanced`, `claim-compact`, `claim-balanced`,
+`claim-tiling2-compact`, `claim-tiling2-balanced`). `--nat-cells --derive-pins` prints the
+Mode `0x03` pins for any profile.
 
 Usage:
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] [--nat-cells] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF]`
@@ -221,17 +222,18 @@ private structure ProfileSpec where
   bindsClaim : Bool
   /-- Exact `Nat` primitives reached by this profile under Mode `0x03` (`--nat-cells`). -/
   natCellsPrims : List String := defaultEp1NatPrims
-  /-- Route D pins of the unified Mode `0x03` (`--nat-cells`) closures; empty until Wave R3. -/
+  /-- Route D pins of the unified Mode `0x03` (`--nat-cells`) closures. -/
   m03Target : String := ""
   m03EnvRoot : String := ""
   m03ThmDigest : String := ""
   m03Spec : String := ""
 
 -- Consumer pins for the strict key-pinning EP1 verifier theorem (`OuterCompiledPinnedSound`),
--- the 4-hop key-pinning theorem (`OuterTiling2CompiledPinnedSound`), and the Phase D1/D2
--- claim-binding verifiers (`OuterClaimPinnedSound`, `OuterClaimTiling2PinnedSound`).
--- Legacy `compact`/`balanced`/`tiling2-*` pins are preserved byte-for-byte in Phase D1.
--- Claim-binding `claim-*` profiles are left unpinned until the coordinated Phase D2 ELF rebuild.
+-- the 4-hop key-pinning theorem (`OuterTiling2CompiledPinnedSound`), and the claim-binding
+-- verifiers (`OuterClaimPinnedSound`, `OuterClaimTiling2PinnedSound`).
+-- Unified Mode `0x03` (`--nat-cells`) pins (`m03*`) are committed for all eight profiles.
+-- Legacy Mode `0x02` pins (`target..spec`) on `compact`/`balanced`/`tiling2-*` are retained for
+-- historical record only; `claim-*` profiles are Mode `0x03`-only (`target..spec` empty).
 private def lookupProfile? : String → Option ProfileSpec
   | "compact" => some {
       name := "compact"
@@ -247,6 +249,10 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "1073741824"
       isTiling2 := false
       bindsClaim := false
+      m03Target := "bd20333b2f8278e8e5d2ef2c219d53eeb5b84e373213c4294d65602ec1e5a31d"
+      m03EnvRoot := "06eca2556507f3ecd402e96ede0f4ddae54606dbb3e41ce8ce0abbf2eb1ec2ba"
+      m03ThmDigest := "0f6850f949b2c6379f70000ea1510a11e1d37f74a5ec1233b962d9f3e8c4dde2"
+      m03Spec := "762e2f365db1975feb629b51fe9e92338f3700bbcc0295bf49f6a90ed168446c"
     }
   | "balanced" => some {
       name := "balanced"
@@ -262,11 +268,15 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "1073741824"
       isTiling2 := false
       bindsClaim := false
+      m03Target := "8cbb2e90073ba305f065c59e94791ff6be36a8c14ce0d65ba63278cf771f84d9"
+      m03EnvRoot := "9a3096b2153058ad0e74cb883b58faf3053d0bc1f417892a1e76ebd9b676aeac"
+      m03ThmDigest := "f0d71265617a1ec7c8aa15e1cb44e3df42cb8cb903e0292e9640811ae08be483"
+      m03Spec := "76de6445d9c92ea153f63034621602944655c730f41349158ced791926b1fccd"
     }
   | "tiling2-compact" => some {
       name := "tiling2-compact"
       -- `stark compact-lb5 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-compact-lb5.vk
-      -- Pinned `blake3(vkBytes)` = 2245346c41dcf7d72ce86edafa79f85e2990f27075f7362790e23a60505f9b73
+      -- Pinned `blake3(vkBytes)` = 4b44be68708334de802facfb0a3e8949d7ea6fc3f5767eb0cbafe48e543a5405
       target := "83e6bc0ae599397b81a3128ee378e94e06383295055416d36f6fa1dedbd10e8f"
       envRoot := "6fcc63e6260cb3f684fa75696ab2a698d82448ef198b3dcdada4a5b783ab5264"
       thmDigest := "d75843ec3dd3de1c537a778979b43b59982ae9529e567306ac9e72706248e775"
@@ -277,11 +287,15 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "default"
       isTiling2 := true
       bindsClaim := false
+      m03Target := "0c3943098ae682e2351f8c75aa11212fa43fc189532639040245170a3fe8aa8f"
+      m03EnvRoot := "37169b712937c776577459a1e27038c7e25b171d06f46ab96e862b4330d281d7"
+      m03ThmDigest := "46251d2ad444e20ca9b356812e527299d75a236928ae533b9d970c00b7cf724b"
+      m03Spec := "39322fdd37bccefed32e78c806d9c950d7228cfa83034f590e65feecba97b721"
     }
   | "tiling2-balanced" => some {
       name := "tiling2-balanced"
       -- `stark balanced-lb5 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-balanced-lb5.vk
-      -- Pinned `blake3(vkBytes)` = 8bf3019fe9db372188ff8fab3ede04ef48e6c29ca535dc3961ef94acb62ebcd9
+      -- Pinned `blake3(vkBytes)` = f75a0f2218388ce42fa7301af8253f39a65e8e407aacf42072f262b4f0ea6f4a
       target := "bf8f3dd7f081cab95b72b3331e9d55de394bcd660d3bf29f7c948c3ce5041233"
       envRoot := "b309ad7003b0483519d22580b4e750ca8fc8dc90d3f979cebd573d63c9772baa"
       thmDigest := "8f7d9dde68071720949cab9e1de3eb6ddc4b3597677bfaa14d470693d6e6d09e"
@@ -292,10 +306,14 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "default"
       isTiling2 := true
       bindsClaim := false
+      m03Target := "d3d162a0207c0fb3bf0f74c62eedefc89603bbb341aabf84ff89cb42f257850f"
+      m03EnvRoot := "d5372f0bdc40c0a1e6eab3748aa7c72445d795f11f45cdd7c46d72fccaccfae8"
+      m03ThmDigest := "47165389e32bd29e28d0efeae9545d61669bd8b7c1afc3048fb5ee055407e5de"
+      m03Spec := "6e5b7483a55191cf55047eb57cdcddd3e692cfc4633ac82c046fb68b4a9f9f42"
     }
   | "claim-compact" => some {
       name := "claim-compact"
-      -- Phase D2 claim-binding 1-hop compact ELF (pins outer VK + ixvm-c + aggregation-c + Ix.Claim.ser).
+      -- Claim-binding 1-hop compact ELF (pins outer VK + ixvm-c + aggregation-c + Ix.Claim.ser).
       target := ""
       envRoot := ""
       thmDigest := ""
@@ -306,10 +324,14 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "1073741824"
       isTiling2 := false
       bindsClaim := true
+      m03Target := "9a83a35ead649cd7ea1dcdc21a2f49cb2330a30c96163eadbb74695b49ffbb4f"
+      m03EnvRoot := "3359edbf44af6f21091a9d3923e1a03a129d60c40c5df8fee3713c48a41f893e"
+      m03ThmDigest := "34702cb4d6a031a729f4d06d6b5ef988c775f7995e2263da17274ba56e580ea4"
+      m03Spec := "58daf3854a02fb8ce7b626a5e3c30cbcb0bdaa454f75cf4a9744bf616d6a0d6b"
     }
   | "claim-balanced" => some {
       name := "claim-balanced"
-      -- Phase D2 claim-binding 1-hop balanced ELF (pins outer VK + ixvm-c + aggregation-c + Ix.Claim.ser).
+      -- Claim-binding 1-hop balanced ELF (pins outer VK + ixvm-c + aggregation-c + Ix.Claim.ser).
       target := ""
       envRoot := ""
       thmDigest := ""
@@ -320,10 +342,14 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "1073741824"
       isTiling2 := false
       bindsClaim := true
+      m03Target := "dd6055e2654b5022a0057d7790f77dcf63d58737fda31dde1f1cf4f5804817e4"
+      m03EnvRoot := "6a2797e2edd693a56bc79f4eed9bcbdbf330f96188783b9fc7e736cf8eae0abd"
+      m03ThmDigest := "7523a1f80aa73f3c66d7270d902d450d1aef78fdf4b765e194254b4a3f8d8741"
+      m03Spec := "c6b01fdcb9cac886c33587264771136d1c919213fdc053a59f1f095727490bc3"
     }
   | "claim-tiling2-compact" => some {
       name := "claim-tiling2-compact"
-      -- Phase D2 claim-binding 4-hop compact-lb5 ELF (pins terminal VK + 3 hop pins + ixvm-c + aggregation-c + Ix.Claim.ser).
+      -- Claim-binding 4-hop compact-lb5 ELF (pins terminal VK + hop 2/3 pins + ixvm-c + aggregation-c + Ix.Claim.ser).
       target := ""
       envRoot := ""
       thmDigest := ""
@@ -334,10 +360,14 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "default"
       isTiling2 := true
       bindsClaim := true
+      m03Target := "a11540c94c60fe60b514d406e21320d660fd0807590cf0737531fa0ab3090e77"
+      m03EnvRoot := "54d083a94f1535121d9f02368b42eda2e7ac9366efb22f20c6b32d702a1f19c8"
+      m03ThmDigest := "008fd13b5610780af0e485caf93c7ed5ff46977cb0d7f474f34e95cc6badbb9e"
+      m03Spec := "ff8b4bcf5a14d2f5b213c21fde37e370b574a30148a01de878ed4ce440a19702"
     }
   | "claim-tiling2-balanced" => some {
       name := "claim-tiling2-balanced"
-      -- Phase D2 claim-binding 4-hop balanced-lb5 ELF (pins terminal VK + 3 hop pins + ixvm-c + aggregation-c + Ix.Claim.ser).
+      -- Claim-binding 4-hop balanced-lb5 ELF (pins terminal VK + hop 2/3 pins + ixvm-c + aggregation-c + Ix.Claim.ser).
       target := ""
       envRoot := ""
       thmDigest := ""
@@ -348,6 +378,10 @@ private def lookupProfile? : String → Option ProfileSpec
       defaultRegion := "default"
       isTiling2 := true
       bindsClaim := true
+      m03Target := "25785477ea7fa918f13f26d411624faaf116db599dbc592f9a3fe10ca01e68d2"
+      m03EnvRoot := "f7290a275d8d7c165680ce96c6a6b0d8950468e48e42f00c767e2d1a6ba79ca9"
+      m03ThmDigest := "9e4b3e53658070ac7330fb56decdee01261c83e6e1b35a0175b66bf83acb3d41"
+      m03Spec := "7c8bbcf9fa71f7d9df96011a1992699629196fcf8bb4179d21753dc48b8a6b76"
     }
   | _ => none
 
@@ -526,25 +560,25 @@ private def runSelfTest : IO Unit := do
     match lookupProfile? p with
     | some spec =>
       unless spec.bindsClaim && spec.target.isEmpty do
-        throw <| IO.userError s!"VerifyEp1Elf Phase D1 claim profile {p} must be unpinned"
+        throw <| IO.userError s!"VerifyEp1Elf claim profile {p} must have empty legacy Mode 0x02 pins"
     | none => throw <| IO.userError s!"VerifyEp1Elf missing claim profile {p}"
   -- Mode `0x03` (`--nat-cells`): exact 13 reached `Nat` primitives (def + `_eqn` each = 26) +
-  -- 4 `NatRep` representation equations = 30 distinct seeds, and no Mode `0x03` Route D pin
-  -- committed before Wave R3.
+  -- 4 `NatRep` representation equations = 30 distinct seeds, and all eight profiles carry
+  -- committed Mode `0x03` Route D pins.
   let defaultSeeds := natCellsSeedsOf defaultEp1NatPrims
   unless defaultSeeds.length == 30 && defaultSeeds.eraseDups.length == 30 do
     throw <| IO.userError "VerifyEp1Elf --nat-cells default seed list must hold 30 distinct constants"
   for p in ["compact", "balanced", "tiling2-compact", "tiling2-balanced",
-      "claim-compact", "claim-balanced", "claim-tiling2-compact", "claim-tiling2-balanced"] do
+            "claim-compact", "claim-balanced", "claim-tiling2-compact", "claim-tiling2-balanced"] do
     match lookupProfile? p with
     | some spec =>
       let pSeeds := natCellsSeedsOf spec.natCellsPrims
       unless pSeeds.length == spec.natCellsPrims.length * 2 + 4 &&
           pSeeds.eraseDups.length == pSeeds.length do
         throw <| IO.userError s!"VerifyEp1Elf profile {p} --nat-cells seeds must be distinct"
-      unless spec.m03Target.isEmpty && spec.m03EnvRoot.isEmpty &&
-          spec.m03ThmDigest.isEmpty && spec.m03Spec.isEmpty do
-        throw <| IO.userError s!"VerifyEp1Elf profile {p} must not carry Mode 0x03 pins before Wave R3"
+      unless isLowerHex64 spec.m03Target && isLowerHex64 spec.m03EnvRoot &&
+          isLowerHex64 spec.m03ThmDigest && isLowerHex64 spec.m03Spec do
+        throw <| IO.userError s!"VerifyEp1Elf profile {p} Mode 0x03 pin check failed"
     | none => throw <| IO.userError s!"VerifyEp1Elf missing profile {p}"
   match parseOpts ["--nat-cells", "--profile", "tiling2-compact"] {} with
   | .ok o =>
@@ -801,7 +835,7 @@ def run (args : List String) : IO UInt32 := do
     IO.println s!"A modeled exit 0 printing #1 implies strict {shortProfile} acceptance under the pinned outer key."
     if prof.isTiling2 then
       IO.println "The 124-bit ROM conclusion is about the terminal outer circuit only, and also needs the key checks:"
-      IO.println "OuterCompact.outerKeyChecksPinnedVk runs in ix verify; the fixed-root hypothesis is evaluated by no run."
+      IO.println "OuterCompact.outerKeyChecksPinnedVk runs in ep1-tiling2-pinned-keys; the hop-4 fixed-root hypothesis is evaluated by tiling2-fixed-root-check (see tools/ep1-tiling2-caps/README.md)."
     else
       IO.println "The 124-bit ROM conclusion also needs outerKeyCheck of that key, which lake exe ep1-pinned-keys evaluates."
     if prof.bindsClaim then

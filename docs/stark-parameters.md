@@ -874,7 +874,7 @@ To achieve concrete **128-bit post-quantum security in unbounded-depth QROM (Mod
    (`tools/formal-aiur.keys`, updated via `lake env lean --run Scripts/CheckFormalKeys.lean --update`),
    and any compression release keys / stage manifests derived for the root key
    ([Deriving the verifying keys](../crates/proof-compression/README.md#deriving-the-verifying-keys)).
-   When a 1-hop `compiled-trace-v1` `shrinker stark` line changes, re-derive the key-pinning EP1 pins: `lake exe ep1-pinned-keys` prints the new `Digest` literals for `Ix/Cert/MultiStark/OuterCompiledPinned.lean`, then `lean --run Scripts/VerifyEp1Elf.lean --derive-pins` prints the Route D pins.
+   When a 1-hop `compiled-trace-v1` or 4-hop `lean-tiling2-v1` `shrinker stark` line changes, re-derive the EP1 pins: `lake exe ep1-pinned-keys` / `lake exe ep1-tiling2-pinned-keys --print-pins` print the `Digest` literals for `Ix/Cert/MultiStark/OuterCompiledPinned.lean` / `OuterTiling2CompiledPinned.lean` (plus `Ep1Claim.lean`), then `lean --run Scripts/VerifyEp1Elf.lean --profile <P> --nat-cells --derive-pins` prints the Mode `0x03` Route D pins.
 4. Run `lake env lean --run Scripts/CheckFormal.lean` to prove and verify IxVM,
    recursion, and aggregation under the new parameters.
 

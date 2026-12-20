@@ -13,7 +13,9 @@ verifies that:
 1. the input frame decodes cleanly as `u32 vkLen ‖ vk ‖ u32 claimLen ‖ claim ‖ u32 proofLen ‖ proof`
    with zero trailing bytes;
 2. writing the full frame to the ELF's stdin completed without error;
-3. any `--expected-vk-digest` / `--expected-claim-digest` flags match the frame's
+3. `--expected-claim-digest` is required by default (failing closed with exit `2`
+   unless `--allow-any-claim` is explicitly passed for non-release dev testing) and
+   both `--expected-claim-digest` and any `--expected-vk-digest` match the frame's
    BLAKE3 digests (`vk_blake3` and `claim_blake3`).
 
 On acceptance, prints `vk_blake3` and `claim_blake3` (the BLAKE3 digest of the
@@ -24,7 +26,8 @@ Passes no arguments to the ELF, as the theorem requires.
 Zero external imports: runs directly under bare `lean --run`.
 
 Usage:
-  `lean --run Scripts/Ep1/Accept.lean [--expected-vk-digest HEX] [--expected-claim-digest HEX] ELF FRAME`
+  `lean --run Scripts/Ep1/Accept.lean --expected-claim-digest HEX [--expected-vk-digest HEX] ELF FRAME`
+  `lean --run Scripts/Ep1/Accept.lean --allow-any-claim [--expected-vk-digest HEX] ELF FRAME`
   `lean --run Scripts/Ep1/Accept.lean --self-test`
 -/
 
@@ -238,16 +241,19 @@ private def checkAccepted (status : UInt32) (stdoutBytes : ByteArray)
 private structure Opts where
   expectedVk? : Option String := none
   expectedClaim? : Option String := none
+  allowAnyClaim : Bool := false
   selfTest : Bool := false
   positional : List String := []
 
 private def usage : String :=
-  "usage: Scripts/Ep1/Accept.lean [--expected-vk-digest HEX] [--expected-claim-digest HEX] ELF FRAME\n" ++
+  "usage: Scripts/Ep1/Accept.lean --expected-claim-digest HEX [--expected-vk-digest HEX] ELF FRAME\n" ++
+  "       Scripts/Ep1/Accept.lean --allow-any-claim [--expected-vk-digest HEX] ELF FRAME\n" ++
   "       Scripts/Ep1/Accept.lean --self-test"
 
 private def parseArgs : List String → Opts → Except String Opts
   | [], o => .ok { o with positional := o.positional.reverse }
   | "--self-test" :: rest, o => parseArgs rest { o with selfTest := true }
+  | "--allow-any-claim" :: rest, o => parseArgs rest { o with allowAnyClaim := true }
   | ["--expected-vk-digest"], _ => .error "--expected-vk-digest requires a 64-hex value"
   | "--expected-vk-digest" :: v :: rest, o =>
     if isHex64 v then parseArgs rest { o with expectedVk? := some v.toLower }
@@ -259,6 +265,12 @@ private def parseArgs : List String → Opts → Except String Opts
   | a :: rest, o =>
     if a.startsWith "--" then .error s!"unknown flag '{a}'"
     else parseArgs rest { o with positional := a :: o.positional }
+
+private def validateRunOpts (o : Opts) : Except String Unit := do
+  if o.allowAnyClaim && o.expectedClaim?.isSome then
+    throw "cannot combine --allow-any-claim with --expected-claim-digest"
+  if o.expectedClaim?.isNone && !o.allowAnyClaim then
+    throw "--expected-claim-digest HEX is required (or pass --allow-any-claim for non-release dev testing)"
 
 private def selfTest : IO Unit := do
   -- 1. Acceptance verdict checks (including stdin write failure)
@@ -317,7 +329,33 @@ private def selfTest : IO Unit := do
   if (decodeFrame? (frame.extract 0 (frame.size - 1))).isSome then
     throw <| IO.userError "Ep1Accept accepted truncated frame"
 
+  -- 4. Fail-closed claim-digest CLI policy checks
+  let sampleHex := "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+  match parseArgs ["elf", "frame"] {} >>= fun o => validateRunOpts o with
+  | .ok _ => throw <| IO.userError "Ep1Accept self-test accepted missing --expected-claim-digest"
+  | .error _ => pure ()
+  match parseArgs ["--allow-any-claim", "--expected-claim-digest", sampleHex, "elf", "frame"] {}
+      >>= fun o => validateRunOpts o with
+  | .ok _ => throw <| IO.userError "Ep1Accept self-test accepted combined --allow-any-claim and --expected-claim-digest"
+  | .error _ => pure ()
+  match parseArgs ["--expected-claim-digest", sampleHex, "elf", "frame"] {}
+      >>= fun o => validateRunOpts o with
+  | .ok _ => pure ()
+  | .error e => throw <| IO.userError s!"Ep1Accept self-test rejected valid --expected-claim-digest: {e}"
+  match parseArgs ["--allow-any-claim", "elf", "frame"] {}
+      >>= fun o => validateRunOpts o with
+  | .ok _ => pure ()
+  | .error e => throw <| IO.userError s!"Ep1Accept self-test rejected valid --allow-any-claim: {e}"
+
 def run (opts : Opts) (elf frame : String) : IO UInt32 := do
+  match validateRunOpts opts with
+  | .ok _ => pure ()
+  | .error msg =>
+    IO.eprintln s!"Scripts/Ep1/Accept.lean: {msg}"
+    IO.eprintln usage
+    return 2
+  if opts.allowAnyClaim then
+    IO.eprintln "warning: --allow-any-claim disables expected claim binding (non-release dev testing only)"
   let checkPerms ← IO.Process.output { cmd := "test", args := #["-x", elf, "-a", "-r", frame] }
   unless checkPerms.exitCode == 0 do
     IO.eprintln "Scripts/Ep1/Accept.lean: need an executable ELF and a readable frame"
