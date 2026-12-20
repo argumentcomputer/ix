@@ -830,6 +830,30 @@ def provePre (ty0 : Expr) : TM Expr := timed "side condition" <| do
     if (← isSimpleExpr 32 (ty.getArg! 1)) && (← isSimpleExpr 32 (ty.getArg! 3)) then
       if (← isDefEq (ty.getArg! 1) (ty.getArg! 3)) then
         return ← mkExpectedTypeHint (← mkHEqRefl (ty.getArg! 1)) ty
+  -- Rewrite an equality goal using local variable equations (e.g. `numFields = 0` from `Decidable.isTrue`)
+  if let some (_, _, _) := ty.eq? then
+    let mut eqs : Array (Expr × Bool) := #[]
+    for decl in (← getLCtx) do
+      if decl.isImplementationDetail || decl.isLet then continue
+      if let some (_, x, y) := (← zetaLocals (← instantiateMVars decl.type)).eq? then
+        if x.isFVar && !y.containsFVar x.fvarId! then eqs := eqs.push (decl.toExpr, false)
+        else if y.isFVar && !x.containsFVar y.fvarId! then eqs := eqs.push (decl.toExpr, true)
+    if !eqs.isEmpty then
+      let m ← mkFreshExprMVar ty0
+      let mut mv := m.mvarId!
+      let mut ok := false
+      for (h, symm) in eqs do
+        let rwRes? : Option Lean.Meta.RewriteResult ←
+          (do pure (some (← mv.rewrite (← mv.getType) h (symm := symm)))) <|> pure none
+        if let some r := rwRes? then
+          mv ← mv.replaceTargetEq r.eNew r.eqProof
+          let gty ← instantiateMVars (← mv.getType)
+          if let some (_, a', b') := gty.eq? then
+            if (← withReducibleAndInstances (isDefEq a' b')) then
+              mv.assign (← mkExpectedTypeHint (← reflOf a') gty)
+              ok := true
+              break
+      if ok then return ← instantiateMVars m
   failC "pre" m!"cannot prove the side condition {ty}"
 
 /-! ## Evaluation in step -/
@@ -1862,8 +1886,10 @@ def synthRec (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat) (lvls : List Le
       let indName := (← getConstInfoCtor ctorName).induct
       let mut ihs : Array Expr := #[]
       if nih > 0 then
+        let majTy ← inferType majNow
         for f in fields do
-          if (← whnf (← inferType f)).getAppFn.isConstOf indName then
+          let fTy ← inferType f
+          if (← whnf fTy).getAppFn.isConstOf indName && (← isDefEq fTy majTy) then
             ihs := ihs.push (mkAppN fn (largsNow.set! majIdx f))
       unless ihs.size == nih do
         failC "rec" m!"a nested or reflexive recursive field of {ctorName}"
@@ -3061,11 +3087,12 @@ def funInduction (g : MVarId) (name : Name) (lvls : List Level) (xs : Array Expr
 
 /-- Structural induction on one argument, the other value arguments generalized. -/
 def structInduction (g : MVarId) (xs : Array Expr) (i : Nat) : TM (List MVarId) := do
+  unless xs[i]!.isFVar do failC "ind" m!"cannot induct on non-fvar {xs[i]!}"
   g.withContext do
     let x ← Lean.Elab.Term.exprToSyntax xs[i]!
     let mut others : Array (TSyntax `term) := #[]
     for j in [0:xs.size] do
-      if j != i then
+      if j != i && xs[j]!.isFVar then
         let ty ← inferType xs[j]!
         unless (← isProp ty) || (← isTypeLike ty) do
           others := others.push (← Lean.Elab.Term.exprToSyntax xs[j]!)
@@ -3136,6 +3163,7 @@ def proveSat (r : RecFns) (g : MVarId) (name : Name) (lvls : List Level) (isEqn 
     let msg ← ex.toMessageData.toString
     unless msg.startsWith "[ih]" do throw ex
     for i in [0:xs.size] do
+      unless xs[i]!.isFVar do continue
       let ty ← whnf (← inferType xs[i]!)
       let isInd ← match ty.getAppFn with
         | .const n _ => isInductiveName n
@@ -3241,10 +3269,92 @@ def mkConjIntro : List Expr → MetaM Expr
   | [p] => pure p
   | p :: ps => do mkAppM ``And.intro #[p, ← mkConjIntro ps]
 
+/-- Check whether `fvar` is scrutinized by a `.casesOn`/`.rec`/`.match_` inside `e`. -/
+def fvarMatchedIn (fvar : Expr) (e : Expr) : Bool :=
+  (e.find? fun sub =>
+    if sub.isApp then
+      match sub.getAppFn.constName? with
+      | some fn =>
+        let s := fn.toString
+        (fn == ``Nat.casesOn || fn == ``Nat.rec || s.endsWith ".casesOn" ||
+          (s.splitOn ".match_").length > 1) &&
+          sub.getAppArgs.any (· == fvar)
+      | none => false
+    else false).isSome
+
+/-- Whether a cycle member scrutinizes its recursion `Nat` argument in its unfold equation or body. -/
+def memberMatchesRecArg (info : SatInfo) (lvls : List Level) (recBinderIdx : Nat) : MetaM Bool := do
+  let some argPos := info.argBinder.findIdx? (· == some recBinderIdx) | return false
+  let rhsAndArg? : Option (Expr × Expr) ← do
+    if info.isEqn then
+      match ← getUnfoldEqnFor? info.name (nonRec := true) with
+      | some eqn =>
+        let eqnTy := ((← getConstInfo eqn).instantiateTypeLevelParams lvls)
+        forallTelescope eqnTy fun _ body => do
+          match body.eq? with
+          | some (_, lhs, rhs) =>
+            match lhs.getAppArgs[argPos]? with
+            | some fv => pure (some (rhs, fv))
+            | none => pure none
+          | none => pure none
+      | none => pure none
+    else
+      match (← getConstInfo info.name).value? with
+      | some v =>
+        let v := v.instantiateLevelParams (← getConstInfo info.name).levelParams lvls
+        lambdaTelescope v fun xs body => do
+          match xs[argPos]? with
+          | some fv => pure (some (body, fv))
+          | none => pure none
+      | none => pure none
+  match rhsAndArg? with
+  | some (rhs, fv) => return fvarMatchedIn fv rhs
+  | none => return false
+
+/-- Order cycle members so fuel-matching members come first, followed by remaining members
+topologically sorted by their inter-member call dependencies (callees before callers). -/
+def orderCycleMembers (ns : Name) (infos : Array SatInfo) (lvls : List Level)
+    (recIdx : Array Nat) (measure : Array Bool) : MetaM (List Nat × Array Expr) := do
+  let k := infos.size
+  let mut bVals : Array Expr := #[]
+  let mut isFuelMatcher : Array Bool := #[]
+  for i in [0:k] do
+    let bName := ns ++ Name.mkSimple s!"B_{infos[i]!.cid}"
+    let bVal := match (← getEnv).find? bName with
+      | some (.defnInfo d) => d.value
+      | _ => mkConst ``True
+    bVals := bVals.push bVal
+    let fm ← if measure[i]! then pure false
+      else memberMatchesRecArg infos[i]! lvls recIdx[i]!
+    isFuelMatcher := isFuelMatcher.push fm
+  let mut emitted : Array Bool := Array.replicate k false
+  let mut order : Array Nat := #[]
+  for i in [0:k] do
+    if isFuelMatcher[i]! then
+      order := order.push i
+      emitted := emitted.set! i true
+  let mut progress := true
+  while progress && order.size < k do
+    progress := false
+    for i in [0:k] do
+      if emitted[i]! then continue
+      let mut ready := true
+      for j in [0:k] do
+        if j != i && !emitted[j]! && srcMentions bVals[i]! infos[j]!.cid then
+          ready := false
+          break
+      if ready then
+        order := order.push i
+        emitted := emitted.set! i true
+        progress := true
+  for i in [0:k] do
+    if !emitted[i]! then order := order.push i
+  return (order.toList, bVals)
+
 /-- The theorems of functions defined by mutual structural recursion on a `Nat` (a fuel): one
 joint statement, by strong induction on that argument, each body run once with the others'
-statements at smaller arguments as hypotheses; then each function's theorem by projection, in
-the same form as any other constant's. -/
+statements at smaller arguments (and earlier same-rank members at the same argument) as hypotheses;
+then each function's theorem by projection, in the same form as any other constant's. -/
 def genCycle (r : RecFns) (members : Array Name) (lvls : List Level) : TM Unit := do
   let ctx ← read
   let lvNats ← levelNats members[0]! lvls
@@ -3279,6 +3389,7 @@ def genCycle (r : RecFns) (members : Array Name) (lvls : List Level) : TM Unit :
       return (← whnfR (← inferType bs[j + 2]!)).isConstOf ``Nat
     measure := measure.push (!isNat)
   let k := infos.size
+  let (order, bVals) ← orderCycleMembers ctx.ns infos lvls recIdx measure
   let natE := mkConst ``Nat
   let mut notes : Array String := #[]
   let (stmt, proof, memberMs) ← withLCtx {} {} do
@@ -3317,31 +3428,82 @@ def genCycle (r : RecFns) (members : Array Name) (lvls : List Level) : TM Unit :
             hypPrfs := hypPrfs.push prf
           let (body, ms) ← withHyps hyps #[] fun hs => do
             let selfs := infos.map fun info => (info.name, lvls, info.stmt)
-            let mut prfs : Array Expr := #[]
-            let mut ms : Array Nat := #[]
-            for i in [0:k] do
-              let info := infos[i]!
-              let tm0 ← IO.monoMsNow
-              (progressLine s!"ixcc_progress\tcycle of {members[0]!}\tmember {i + 1}/{k}\t{info.name}" : IO Unit)
-              let sp0 := (← get).spent
-              let g ← mkFreshExprSyntheticOpaqueMVar ((mkApp conjs[i]! n).headBeta)
-              let (xs, g') ← g.mvarId!.introN
-                (if measure[i]! then info.nBinders + 1 else info.nBinders - 1)
-              g'.withContext do
-                -- relation variables follow their type variables
-                for j in [1:xs.size] do
-                  let d ← xs[j]!.getDecl
-                  if isRelVarName d.userName then
-                    modify fun st => { st with rels := st.rels.insert xs[j - 1]! (mkFVar xs[j]!) }
-                withReader (fun c => { c with P := P, H := H, selfs := selfs }) do
-                  proveCases r [g'] info.name lvls info.isEqn
-              let prf ← instantiateMVars g
-              if prf.hasExprMVar then failC "meta" m!"{info.name}: the proof has unassigned goals"
-              prfs := prfs.push prf
-              let tm1 ← IO.monoMsNow
-              ms := ms.push (tm1 - tm0 - ((← get).spent - sp0))
-              (progressLine s!"ixcc_progress\tmember {info.name}\tms={tm1 - tm0 - ((← get).spent - sp0)}\twith_callees_ms={tm1 - tm0}" : IO Unit)
-            return (← mkLambdaFVars hs (← mkConjIntro prfs.toList), ms)
+            let rec proveMembers (rem : List Nat) (doneCount : Nat)
+                (acc : Std.HashMap Nat Expr) (accMs : Std.HashMap Nat Nat) :
+                TM (Expr × Array Nat) := do
+              match rem with
+              | [] =>
+                let prfList := (List.range k).map fun i => acc[i]!
+                let msArr := (Array.range k).map fun i => accMs.getD i 0
+                return (← mkConjIntro prfList, msArr)
+              | i :: rest =>
+                let info := infos[i]!
+                let tm0 ← IO.monoMsNow
+                (progressLine s!"ixcc_progress\tcycle of {members[0]!}\tmember {doneCount + 1}/{k}\t{info.name}" : IO Unit)
+                let sp0 := (← get).spent
+                let conjTy := (mkApp conjs[i]! n).headBeta
+                let g ← mkFreshExprSyntheticOpaqueMVar conjTy
+                let (xs, g') ← g.mvarId!.introN
+                  (if measure[i]! then info.nBinders + 1 else info.nBinders - 1)
+                g'.withContext do
+                  -- relation variables follow their type variables
+                  for j in [1:xs.size] do
+                    let d ← xs[j]!.getDecl
+                    if isRelVarName d.userName then
+                      modify fun st => { st with rels := st.rels.insert xs[j - 1]! (mkFVar xs[j]!) }
+                  withReader (fun c => { c with P := P, H := H, selfs := selfs }) do
+                    let selfRec := srcMentions bVals[i]! info.cid
+                    if !selfRec then
+                      proveCases r [g'] info.name lvls info.isEqn
+                    else
+                      let s ← (Lean.Elab.Term.saveState : TermElabM Lean.Elab.Term.SavedState)
+                      let st0 ← get
+                      try
+                        proveCases r [g'] info.name lvls info.isEqn
+                      catch ex =>
+                        let msg ← ex.toMessageData.toString
+                        unless msg.startsWith "[ih]" do throw ex
+                        let xsE := xs.map mkFVar
+                        -- prioritize inductive arguments that are matched in the member's body
+                        let mut candIdxs : Array Nat := #[]
+                        let mut otherIdxs : Array Nat := #[]
+                        for idxX in [0:xsE.size] do
+                          let xTy ← whnf (← inferType xsE[idxX]!)
+                          if (← isProp xTy) || (← isTypeLike xTy) then continue
+                          let isInd ← match xTy.getAppFn with
+                            | .const nm _ => isInductiveName nm
+                            | _ => pure false
+                          unless isInd do continue
+                          let matched ← do
+                            let bIdx := if idxX < recIdx[i]! then idxX else idxX + 1
+                            if measure[i]! then pure false
+                            else memberMatchesRecArg info lvls bIdx
+                          if matched then candIdxs := candIdxs.push idxX
+                          else otherIdxs := otherIdxs.push idxX
+                        let mut solved := false
+                        for idxX in (candIdxs ++ otherIdxs) do
+                          (s.restore : TermElabM Unit)
+                          set st0
+                          try
+                            proveCases r (← structInduction g' xsE idxX) info.name lvls info.isEqn
+                            modify fun st => { st with log := st.log.push s!"ixcc_note\t{info.name}\tcycle inner structural induction on argument {idxX}" }
+                            solved := true
+                            break
+                          catch _ => continue
+                        unless solved do
+                          (s.restore : TermElabM Unit)
+                          set st0
+                          throw ex
+                let prf ← instantiateMVars g
+                if prf.hasExprMVar then failC "meta" m!"{info.name}: the proof has unassigned goals"
+                let tm1 ← IO.monoMsNow
+                let dur := tm1 - tm0 - ((← get).spent - sp0)
+                (progressLine s!"ixcc_progress\tmember {info.name}\tms={dur}\twith_callees_ms={tm1 - tm0}" : IO Unit)
+                withLocalDeclD (Name.mkSimple s!"ixcur{i}") conjTy fun hcur => do
+                  let (restBody, msArr) ← proveMembers rest (doneCount + 1) (acc.insert i hcur) (accMs.insert i dur)
+                  return (mkApp (← mkLambdaFVars #[hcur] restBody) prf, msArr)
+            let (conjBody, ms) ← proveMembers order 0 {} {}
+            return (← mkLambdaFVars hs conjBody, ms)
           let step ← mkLambdaFVars #[n, ih] (mkAppN body hypPrfs)
           let stmt ← mkForallFVars #[P, H, n] (jointAt n)
           let proof ← mkLambdaFVars #[P, H] (apC ``IxCC.Translate.nat_strong #[J, step])

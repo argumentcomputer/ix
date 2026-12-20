@@ -465,9 +465,12 @@ roots = [
     os.path.join(repo, ".lake", "kernel", "ir"),
     os.path.join(repo, "IxVM_A", ".lake", "build", "ir"),
     os.path.join(repo, "MultiStark", ".lake", "build", "ir"),
-    os.path.join(repo, ".lake", "packages"),
     os.path.join(workdir, "ir"),
 ]
+pkgs_dir = os.path.join(repo, ".lake", "packages")
+if os.path.isdir(pkgs_dir):
+    for entry in sorted(os.listdir(pkgs_dir)):
+        roots.append(os.path.realpath(os.path.join(pkgs_dir, entry)))
 
 c_by_init = {}
 obj_by_c = {}
@@ -484,8 +487,9 @@ for root in roots:
             m = re.search(r"LEAN_EXPORT lean_object\* (initialize_\w+)\(", txt)
             if m:
                 c_by_init[m.group(1)] = p
+                c_mtime = os.path.getmtime(p)
                 for cand in (p + ".o.export", p + ".o"):
-                    if os.path.exists(cand):
+                    if os.path.exists(cand) and os.path.getmtime(cand) >= c_mtime:
                         obj_by_c[p] = cand
                         break
 
