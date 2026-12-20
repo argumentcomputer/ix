@@ -34,7 +34,7 @@ universe w
 
 /-- Single-declaration preservation of `HEnvAgree ∧ FinalHCapsMatch ∧ RecCtorsResolved ∧
 CheckCache.Ok ∧ LiftCache.Sound ∧ UnliftCache.Sound ∧ EnvModelT` for `checkDeclNative`. -/
-theorem checkDeclNative_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclNative_envModelTU {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {st st' : CachedCheckState md} {d : Declaration md}
     (hinv : FinalHEnvInv st.ctx)
@@ -42,41 +42,35 @@ theorem checkDeclNative_envModelT {V : Type w} [SetTheory V]
     (htrie : st.indTrie = mkTrieOfEnv st.env) (hcaps : FinalHCapsMatch st.ctx st.env)
     (hrc : RecCtorsResolved st.env)
     (hc : st.cache.Ok st.env) (hlc : st.lc.Sound) (huc : st.uc.Sound)
-    (h0 : EnvModelT V .verified st.env)
+    (h0 : EnvModelTU V .verified st.env)
     (h : checkDeclNative fuel pre ev st d = .ok st') :
     st'.ctx.roles = st.ctx.roles ∧ st'.ctx.table = st.ctx.table ∧ st'.ctx.natOps = st.ctx.natOps ∧
     st.limit ≤ st'.limit ∧ HEnvAgree st.ctx st'.limit st'.env ∧
     st'.indTrie = mkTrieOfEnv st'.env ∧ FinalHCapsMatch st'.ctx st'.env ∧
     RecCtorsResolved st'.env ∧ st'.cache.Ok st'.env ∧ st'.lc.Sound ∧ st'.uc.Sound ∧
-    EnvModelT V .verified st'.env := by
-  obtain ⟨⟨mp, hT⟩, hE⟩ := h0
-  have hwf : EnvWF st.env := mp.base2.wf
-  have hnop : NatOpGuardInv st.env := mp.toEnvFacts.nat_op_guard
+    EnvModelTU V .verified st'.env := by
+  obtain ⟨⟨u, hT⟩, hE⟩ := h0
+  have hwf : EnvWF st.env := u.mp.base2.wf
+  have hnop : NatOpGuardInv st.env := u.mp.toEnvFacts.nat_op_guard
   obtain ⟨hr', ht', hno', hle', hag', htr', hcaps', hrc', hc', hlc', huc', hstep⟩ :=
     checkDeclNative_step rulesPack_rulesJ hinv hag hnla htrie hcaps hwf hrc (fun _ => hnop)
       hc hlc huc h
   rcases hstep with heq | hrun
-  · exact ⟨hr', ht', hno', hle', hag', htr', hcaps', hrc', heq ▸ hc', hlc', huc', heq ▸ ⟨⟨mp, hT⟩, hE⟩⟩
+  · exact ⟨hr', ht', hno', hle', hag', htr', hcaps', hrc', heq ▸ hc', hlc', huc', heq ▸ ⟨⟨u, hT⟩, hE⟩⟩
   · have hext : EnvExt st.env st'.env :=
       declRunJ_envExt (fun hb => basisRun_envExt hb)
-        (fun hI => by
-          rcases hI with ⟨_, _, hN⟩ | hM
-          · exact declNativeRunJ_envExt hN
-          · exact declIndRunJ_envExt hM)
+        (fun hI => DeclUniformRunJ.envExt hI)
         hrun
     refine ⟨hr', ht', hno', hle', hag', htr', hcaps', hrc', hc'.weaken hext, hlc', huc', ?_⟩
-    exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
+    exact declStep_preservesTU rulesJ_thmValue u hT (judgeSound_rulesJ_of u.mp)
       (axiomBits_rulesJ st.env) hE
-      (fun hI => by
-        rcases hI with ⟨p₀, hdp, hN⟩ | hM
-        · exact nativeStep_rulesJ mp hT hE hdp hN
-        · exact modeledStep_rulesJ mp hE hM)
+      (fun hI => uniformStepOk V md u hT hE hI)
       hrun
 
 /-- Fold preservation of `EnvModelT`, `FinalHEnvAgree`, and warm `CheckCache.Ok` across
 `checkDeclsNativeBatch`, requiring `HNoLateAux` ONLY at the ending ceiling `st'.limit`
 (propagated backwards along `ds` via `checkDeclsNativeBatch_noLateAux`). -/
-theorem checkDeclsNativeBatch_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsNativeBatch_envModelTU {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {st st' : CachedCheckState md},
       FinalHEnvInv st.ctx →
@@ -86,14 +80,14 @@ theorem checkDeclsNativeBatch_envModelT {V : Type w} [SetTheory V]
       FinalHCapsMatch st.ctx st.env →
       RecCtorsResolved st.env →
       st.cache.Ok st.env → st.lc.Sound → st.uc.Sound →
-      EnvModelT V .verified st.env →
+      EnvModelTU V .verified st.env →
       checkDeclsNativeBatch fuel pre ev st ds = .ok st' →
       st'.ctx.roles = st.ctx.roles ∧ st'.ctx.table = st.ctx.table ∧ st'.ctx.natOps = st.ctx.natOps ∧
       st.limit ≤ st'.limit ∧ HEnvAgree st.ctx st'.limit st'.env ∧
       st'.indTrie = mkTrieOfEnv st'.env ∧ FinalHCapsMatch st'.ctx st'.env ∧
       RecCtorsResolved st'.env ∧ FinalHEnvAgree st'.env st'.ctx ∧
       st'.cache.Ok st'.env ∧ st'.lc.Sound ∧ st'.uc.Sound ∧
-      EnvModelT V .verified st'.env
+      EnvModelTU V .verified st'.env
   | [], st, st', hinv, hag, hnlaEnd, htr, hcaps, hrc, hc, hlc, huc, h0, h => by
     obtain rfl := SilentM.ok.inj h
     exact ⟨rfl, rfl, rfl, Nat.le_refl _, hag, htr, hcaps, hrc,
@@ -112,21 +106,21 @@ theorem checkDeclsNativeBatch_envModelT {V : Type w} [SetTheory V]
         HNoLateAux.of_eq (hnlaRest hnlaEnd1) hr1.symm ht1.symm
       have hnlaLim0 : HNoLateAux st.ctx st.limit := hnla1 hnlaLim1
       obtain ⟨_, _, hno1, hle1, hag1, htr1, hcaps1, hrc1, hc1, hlc1, huc1, hm1⟩ :=
-        checkDeclNative_envModelT hinv hag hnlaLim0 htr hcaps hrc hc hlc huc h0 hd
+        checkDeclNative_envModelTU hinv hag hnlaLim0 htr hcaps hrc hc hlc huc h0 hd
       have hag1' : HEnvAgree st1.ctx st1.limit st1.env := HEnvAgree.of_eq hag1 hr1 ht1
       obtain ⟨hr2, ht2, hno2, hle2, hag2, htr2, hcaps2, hrc2, hfa2, hc2, hlc2, huc2, hm2⟩ :=
-        checkDeclsNativeBatch_envModelT hinv1 hag1' hnlaEnd1 htr1 hcaps1 hrc1 hc1 hlc1 huc1 hm1 h
+        checkDeclsNativeBatch_envModelTU hinv1 hag1' hnlaEnd1 htr1 hcaps1 hrc1 hc1 hlc1 huc1 hm1 h
       exact ⟨hr2.trans hr1, ht2.trans ht1, hno2.trans hno1, Nat.le_trans hle1 hle2,
         HEnvAgree.of_eq hag2 hr1.symm ht1.symm, htr2, hcaps2, hrc2, hfa2, hc2, hlc2, huc2, hm2⟩
 
 /-- Compositional assumption-frontier preservation for `checkDeclsNativeFrom`. -/
-theorem checkDeclsNativeFrom_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsNativeFrom_envModelTU {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsNativeFrom fuel pre ev env₀ plannedNew ds = .ok env') :
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   unfold checkDeclsNativeFrom at h
   dsimp only at h
   by_cases hlim : Nat.ble 1073741800 (env₀.consts.length + plannedNew.length) = true
@@ -162,7 +156,7 @@ theorem checkDeclsNativeFrom_envModelT {V : Type w} [SetTheory V]
       have hnlaEnd : HNoLateAux ctx0 st'.limit :=
         HNoLateAux.of_bound (fun k p hp => hlimVal ▸ hbd0 k p hp)
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hm'⟩ :=
-        checkDeclsNativeBatch_envModelT
+        checkDeclsNativeBatch_envModelTU
           (st := ⟨ctx0, env₀.consts.length, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty⟩)
           hinv0 hag0 hnlaEnd rfl hcaps0 hrc0
           (CheckCache.Ok.empty env₀) hlc0 (UnliftCache.empty_sound 65536) h0 hb
@@ -175,8 +169,8 @@ theorem checkDeclsNative_sound (V : Type w) [SetTheory V]
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsNative fuel pre ev planned ds = .ok env) :
     Nonempty (EnvModelM V .verified env) := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsNativeFrom_envModelT (V := V) EnvModelT.empty h
-  exact ⟨mp⟩
+  obtain ⟨⟨u, _⟩, _⟩ := checkDeclsNativeFrom_envModelTU (V := V) EnvModelTU.empty h
+  exact ⟨u.mp⟩
 
 /-- Public `Ix.Kernel.Model` existence for Mode-1 `checkDeclsNative`. -/
 theorem checkDeclsNative_model (V : Type w) [SetTheory V]
@@ -210,7 +204,7 @@ theorem checkDeclsNative_no_proof_of_Empty (V : Type w) [SetTheory V]
 /-- Single-declaration preservation of `FinalHEnvInv ∧ HEnvAgree ∧ FinalHCapsMatch ∧
 RecCtorsResolved ∧ CheckCache.Ok ∧ LiftCache.Sound ∧ UnliftCache.Sound ∧ EnvModelT`
 for Mode-2 sequential `checkDeclNativeSeq`. -/
-theorem checkDeclNativeSeq_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclNativeSeq_envModelTU {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {st st' : CachedCheckState md} {d : Declaration md}
     (hinv : FinalHEnvInv st.ctx)
@@ -220,7 +214,7 @@ theorem checkDeclNativeSeq_envModelT {V : Type w} [SetTheory V]
     (htrie : st.indTrie = mkTrieOfEnv st.env) (hcaps : FinalHCapsMatch st.ctx st.env)
     (hrc : RecCtorsResolved st.env)
     (hc : st.cache.Ok st.env) (hlc : st.lc.Sound) (huc : st.uc.Sound)
-    (h0 : EnvModelT V .verified st.env)
+    (h0 : EnvModelTU V .verified st.env)
     (h : checkDeclNativeSeq fuel pre ev st d = .ok st') :
     FinalHEnvInv st'.ctx ∧ st'.ctx.natOps = st.ctx.natOps ∧
     st.limit ≤ st'.limit ∧
@@ -229,29 +223,26 @@ theorem checkDeclNativeSeq_envModelT {V : Type w} [SetTheory V]
     HEnvAgree st'.ctx st'.limit st'.env ∧
     st'.indTrie = mkTrieOfEnv st'.env ∧ FinalHCapsMatch st'.ctx st'.env ∧
     RecCtorsResolved st'.env ∧ st'.cache.Ok st'.env ∧ st'.lc.Sound ∧ st'.uc.Sound ∧
-    EnvModelT V .verified st'.env := by
-  obtain ⟨⟨mp, hT⟩, hE⟩ := h0
-  have hwf : EnvWF st.env := mp.base2.wf
-  have hnop : NatOpGuardInv st.env := mp.toEnvFacts.nat_op_guard
+    EnvModelTU V .verified st'.env := by
+  obtain ⟨⟨u, hT⟩, hE⟩ := h0
+  have hwf : EnvWF st.env := u.mp.base2.wf
+  have hnop : NatOpGuardInv st.env := u.mp.toEnvFacts.nat_op_guard
   obtain ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc', hc', hlc', huc', hstep⟩ :=
     checkDeclNativeSeq_step rulesPack_rulesJ hinv hbd hlen hag htrie hcaps hwf hrc
       (fun _ => hnop) hc hlc huc h
   rcases hstep with heq | hrun
   · exact ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
-      hc', hlc', huc', heq ▸ ⟨⟨mp, hT⟩, hE⟩⟩
+      hc', hlc', huc', heq ▸ ⟨⟨u, hT⟩, hE⟩⟩
   · refine ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
       hc', hlc', huc', ?_⟩
-    exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
+    exact declStep_preservesTU rulesJ_thmValue u hT (judgeSound_rulesJ_of u.mp)
       (axiomBits_rulesJ st.env) hE
-      (fun hI => by
-        rcases hI with ⟨p₀, hdp, hN⟩ | hM
-        · exact nativeStep_rulesJ mp hT hE hdp hN
-        · exact modeledStep_rulesJ mp hE hM)
+      (fun hI => uniformStepOk V md u hT hE hI)
       hrun
 
 /-- Fold preservation of `EnvModelT`, `FinalHEnvAgree`, and warm `CheckCache.Ok` across
 Mode-2 `checkDeclsNativeSeqLoop`. -/
-theorem checkDeclsNativeSeqLoop_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsNativeSeqLoop_envModelTU {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {st st' : CachedCheckState md},
       FinalHEnvInv st.ctx →
@@ -262,7 +253,7 @@ theorem checkDeclsNativeSeqLoop_envModelT {V : Type w} [SetTheory V]
       FinalHCapsMatch st.ctx st.env →
       RecCtorsResolved st.env →
       st.cache.Ok st.env → st.lc.Sound → st.uc.Sound →
-      EnvModelT V .verified st.env →
+      EnvModelTU V .verified st.env →
       checkDeclsNativeSeqLoop fuel pre ev st ds = .ok st' →
       FinalHEnvInv st'.ctx ∧ st'.ctx.natOps = st.ctx.natOps ∧
       st.limit ≤ st'.limit ∧
@@ -272,7 +263,7 @@ theorem checkDeclsNativeSeqLoop_envModelT {V : Type w} [SetTheory V]
       st'.indTrie = mkTrieOfEnv st'.env ∧ FinalHCapsMatch st'.ctx st'.env ∧
       RecCtorsResolved st'.env ∧ FinalHEnvAgree st'.env st'.ctx ∧
       st'.cache.Ok st'.env ∧ st'.lc.Sound ∧ st'.uc.Sound ∧
-      EnvModelT V .verified st'.env
+      EnvModelTU V .verified st'.env
   | [], st, st', hinv, hbd, hlen, hag, htr, hcaps, hrc, hc, hlc, huc, h0, h => by
     obtain rfl := SilentM.ok.inj h
     exact ⟨hinv, rfl, Nat.le_refl _, hbd, hlen, hag, htr, hcaps, hrc,
@@ -284,18 +275,18 @@ theorem checkDeclsNativeSeqLoop_envModelT {V : Type w} [SetTheory V]
     | ok st1 =>
       simp only [hd] at h
       obtain ⟨hinv1, hno1, hle1, hbd1, hlen1, hag1, htr1, hcaps1, hrc1, hc1, hlc1, huc1, hm1⟩ :=
-        checkDeclNativeSeq_envModelT hinv hbd hlen hag htr hcaps hrc hc hlc huc h0 hd
+        checkDeclNativeSeq_envModelTU hinv hbd hlen hag htr hcaps hrc hc hlc huc h0 hd
       obtain ⟨hinv2, hno2, hle2, hbd2, hlen2, hag2, htr2, hcaps2, hrc2, hfa2, hc2, hlc2, huc2, hm2⟩ :=
-        checkDeclsNativeSeqLoop_envModelT hinv1 hbd1 hlen1 hag1 htr1 hcaps1 hrc1 hc1 hlc1 huc1 hm1 h
+        checkDeclsNativeSeqLoop_envModelTU hinv1 hbd1 hlen1 hag1 htr1 hcaps1 hrc1 hc1 hlc1 huc1 hm1 h
       exact ⟨hinv2, hno2.trans hno1, Nat.le_trans hle1 hle2, hbd2, hlen2,
         hag2, htr2, hcaps2, hrc2, hfa2, hc2, hlc2, huc2, hm2⟩
 
 /-- Full-proof preservation for Mode-2 sequential `checkDeclsNativeSeq` from `Env.empty`. -/
-theorem checkDeclsNativeSeq_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsNativeSeq_envModelTU {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsNativeSeq fuel pre ev ds = .ok env) :
-    EnvModelT V .verified env := by
+    EnvModelTU V .verified env := by
   unfold checkDeclsNativeSeq at h
   cases hl : checkDeclsNativeSeqLoop fuel pre ev
       ⟨FinalHEnv.empty 256 true, 0, Env.empty, KeyTrie.empty, CheckCache.empty,
@@ -314,13 +305,20 @@ theorem checkDeclsNativeSeq_envModelT {V : Type w} [SetTheory V]
     have hcaps0 : FinalHCapsMatch (FinalHEnv.empty (md := md) 256 true) Env.empty :=
       ⟨rfl, rfl, rfl⟩
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hm'⟩ :=
-      checkDeclsNativeSeqLoop_envModelT (V := V)
+      checkDeclsNativeSeqLoop_envModelTU (V := V)
         (st := ⟨FinalHEnv.empty 256 true, 0, Env.empty, KeyTrie.empty, CheckCache.empty,
           LiftCache.empty 65536, UnliftCache.empty 65536⟩)
         hinv0 hbd0 (by rw [hlen0]; exact Nat.le_refl 0)
         hag0 rfl hcaps0 RecCtorsResolved.empty (CheckCache.Ok.empty Env.empty)
-        (LiftCache.empty_sound 65536) (UnliftCache.empty_sound 65536) EnvModelT.empty hl
+        (LiftCache.empty_sound 65536) (UnliftCache.empty_sound 65536) EnvModelTU.empty hl
     exact hm'
+
+theorem checkDeclsNativeSeq_envModelT {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsNativeSeq fuel pre ev ds = .ok env) :
+    EnvModelT V .verified env :=
+  (checkDeclsNativeSeq_envModelTU h).toT
 
 /-- Model existence (`EnvModelM`) for Mode-2 `checkDeclsNativeSeq`. -/
 theorem checkDeclsNativeSeq_sound (V : Type w) [SetTheory V]
@@ -328,8 +326,8 @@ theorem checkDeclsNativeSeq_sound (V : Type w) [SetTheory V]
     {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsNativeSeq fuel pre ev ds = .ok env) :
     Nonempty (EnvModelM V .verified env) := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsNativeSeq_envModelT (V := V) h
-  exact ⟨mp⟩
+  obtain ⟨⟨u, _⟩, _⟩ := checkDeclsNativeSeq_envModelTU (V := V) h
+  exact ⟨u.mp⟩
 
 /-- Public `Ix.Kernel.Model` existence for Mode-2 `checkDeclsNativeSeq`. -/
 theorem checkDeclsNativeSeq_model (V : Type w) [SetTheory V]

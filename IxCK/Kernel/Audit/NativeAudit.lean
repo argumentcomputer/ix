@@ -682,18 +682,18 @@ theorem checkDeclsNativeFrom_strongModel {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : Model.EnvModelT V .verified env₀)
+    (h0 : Model.EnvModelTU V .verified env₀)
     (h : checkDeclsNativeFrom fuel pre ev env₀ plannedNew ds = .ok env') :
     Nonempty (StrongModel V env') := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsNativeFrom_envModelT h0 h
-  exact ⟨⟨mp⟩⟩
+  obtain ⟨⟨u, _⟩, _⟩ := checkDeclsNativeFrom_envModelTU h0 h
+  exact ⟨⟨u.mp⟩⟩
 
 /-- Compositional `ValueClauses` preservation for Mode-1 `checkDeclsNativeFrom`. -/
 theorem checkDeclsNativeFrom_model_values {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : Model.EnvModelT V .verified env₀)
+    (h0 : Model.EnvModelTU V .verified env₀)
     (h : checkDeclsNativeFrom fuel pre ev env₀ plannedNew ds = .ok env') :
     ∃ M : Ix.Kernel.Model V env', ValueClauses M := by
   obtain ⟨m⟩ := checkDeclsNativeFrom_strongModel h0 h
@@ -852,10 +852,10 @@ end Ix.Kernel
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsNativeFrom_model_values [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsNativeSeq_strongModel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsNativeSeq_model_values [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.checkDeclNative_envModelT [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.checkDeclsNativeBatch_envModelT [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.checkDeclNativeSeq_envModelT [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.checkDeclsNativeSeqLoop_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclNative_envModelTU [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsNativeBatch_envModelTU [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclNativeSeq_envModelTU [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsNativeSeqLoop_envModelTU [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.checkHDeclPairCached_sound [propext, Classical.choice, Quot.sound]
 
 end Ix.Kernel.Cached

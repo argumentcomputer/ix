@@ -369,112 +369,267 @@ theorem lock_checkBytesFinal_no_proof_of_Empty :
       ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .empty) [] → False :=
   @Ix.Kernel.Admission.checkBytesFinal_no_proof_of_Empty
 
-/-! ## 3b. Pure-`Array` Cached `CachedFinal` & `CachedFinalSeq` Raw-Bytes Capstones -/
+/-! ## 3b. Pure-`Array` Cached `Native` & `NativeSeq` Raw-Bytes Capstones -/
 
-theorem lock_checkBytesCachedFinal_strongModel :
+theorem lock_checkBytesNative_strongModel :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {planned : List (ConstantInfo .anon)}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      checkBytesNative fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
       Nonempty (StrongModel V env) :=
-  @Ix.Kernel.Admission.checkBytesCachedFinal_strongModel
+  @Ix.Kernel.Admission.checkBytesNative_strongModel
 
-theorem lock_checkBytesCachedFinal_has_model :
+theorem lock_checkBytesNative_has_model :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {planned : List (ConstantInfo .anon)}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      checkBytesNative fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
       Nonempty (Model V env) :=
-  @Ix.Kernel.Admission.checkBytesCachedFinal_has_model
+  @Ix.Kernel.Admission.checkBytesNative_has_model
 
-theorem lock_checkBytesCachedFinal_model_values :
+theorem lock_checkBytesNative_model_values :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {planned : List (ConstantInfo .anon)}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      checkBytesNative fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
       ∃ M : Model V env, ValueClauses M :=
-  @Ix.Kernel.Admission.checkBytesCachedFinal_model_values
+  @Ix.Kernel.Admission.checkBytesNative_model_values
 
-theorem lock_checkBytesCachedFinal_no_proof_of_False :
+theorem lock_checkBytesNative_no_proof_of_False :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {planned : List (ConstantInfo .anon)}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      checkBytesNative fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
       ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .false) [] → False :=
-  @Ix.Kernel.Admission.checkBytesCachedFinal_no_proof_of_False
+  @Ix.Kernel.Admission.checkBytesNative_no_proof_of_False
 
-theorem lock_checkBytesCachedFinal_no_proof_of_Empty :
+theorem lock_checkBytesNative_no_proof_of_Empty :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {planned : List (ConstantInfo .anon)}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
+      checkBytesNative fuel preAnnotated hash binding limits records blobs planned hint = .ok env →
       ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .empty) [] → False :=
-  @Ix.Kernel.Admission.checkBytesCachedFinal_no_proof_of_Empty
+  @Ix.Kernel.Admission.checkBytesNative_no_proof_of_Empty
 
-theorem lock_checkBytesCachedFinalSeq_strongModel :
+theorem lock_checkBytesNativeSeq_strongModel :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      checkBytesNativeSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
       Nonempty (StrongModel V env) :=
-  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_strongModel
+  @Ix.Kernel.Admission.checkBytesNativeSeq_strongModel
 
-theorem lock_checkBytesCachedFinalSeq_has_model :
+theorem lock_checkBytesNativeSeq_has_model :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      checkBytesNativeSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
       Nonempty (Model V env) :=
-  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_has_model
+  @Ix.Kernel.Admission.checkBytesNativeSeq_has_model
 
-theorem lock_checkBytesCachedFinalSeq_model_values :
+theorem lock_checkBytesNativeSeq_model_values :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      checkBytesNativeSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
       ∃ M : Model V env, ValueClauses M :=
-  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_model_values
+  @Ix.Kernel.Admission.checkBytesNativeSeq_model_values
 
-theorem lock_checkBytesCachedFinalSeq_no_proof_of_False :
+theorem lock_checkBytesNativeSeq_no_proof_of_False :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      checkBytesNativeSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
       ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .false) [] → False :=
-  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_no_proof_of_False
+  @Ix.Kernel.Admission.checkBytesNativeSeq_no_proof_of_False
 
-theorem lock_checkBytesCachedFinalSeq_no_proof_of_Empty :
+theorem lock_checkBytesNativeSeq_no_proof_of_Empty :
     ∀ (V : Type u) [SetTheory V] {fuel : Nat} {preAnnotated : Bool}
       {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
       {records : Records} {blobs : Ingress.Blobs}
       {hint : ConstRef Address → Option ReducibilityHint}
       {env : Env .anon},
-      checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
+      checkBytesNativeSeq fuel preAnnotated hash binding limits records blobs hint = .ok env →
       ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (roleKey .empty) [] → False :=
-  @Ix.Kernel.Admission.checkBytesCachedFinalSeq_no_proof_of_Empty
+  @Ix.Kernel.Admission.checkBytesNativeSeq_no_proof_of_Empty
+
+/-! ## 3c. Placed 7-Root `NativeABI` `CFK1` Capstones -/
+
+theorem lock_nativeABI_strongModel :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatch env 0 env.tasks.size fuel = env.tasks.size →
+      env.failed = false ∧
+      ∃ envCtx envMod : Env .anon,
+        (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+        HEnvAgree env.ctx env.limit envCtx ∧
+        FinalHCapsMatch env.ctx envCtx ∧
+        EnvThmEquiv envCtx envMod ∧
+        Nonempty (StrongModel V envMod) :=
+  @Ix.Kernel.Cached.Ix.Kernel.nativeABI_strongModel
+
+theorem lock_nativeABI_model_values :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatch env 0 env.tasks.size fuel = env.tasks.size →
+      env.failed = false ∧
+      ∃ envCtx envMod : Env .anon,
+        (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+        HEnvAgree env.ctx env.limit envCtx ∧
+        FinalHCapsMatch env.ctx envCtx ∧
+        EnvThmEquiv envCtx envMod ∧
+        ∃ M : Model V envMod, ValueClauses M :=
+  @Ix.Kernel.Cached.Ix.Kernel.nativeABI_model_values
+
+theorem lock_nativeABI_no_proof_of_False :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatch env 0 env.tasks.size fuel = env.tasks.size →
+      env.failed = false ∧
+      ∀ (k : Key .anon) (hci : HConstInfo .anon),
+        env.ctx.find? k = some hci →
+        hci.toConstInfo.toConstantVal.type = .const falseName [] → False :=
+  @Ix.Kernel.nativeABI_no_proof_of_False
+
+theorem lock_nativeABI_no_proof_of_Empty :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatch env 0 env.tasks.size fuel = env.tasks.size →
+      env.failed = false ∧
+      ∀ (k : Key .anon) (hci : HConstInfo .anon),
+        env.ctx.find? k = some hci →
+        hci.toConstInfo.toConstantVal.type = .const emptyName [] → False :=
+  @Ix.Kernel.nativeABI_no_proof_of_Empty
+
+theorem lock_nativeABI_strongModel_selftest_witness :
+    ∀ (V : Type u) [SetTheory V],
+      let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 176)]
+      env.failed = false ∧
+      ∃ envCtx envMod : Env .anon,
+        (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+        HEnvAgree env.ctx env.limit envCtx ∧
+        FinalHCapsMatch env.ctx envCtx ∧
+        EnvThmEquiv envCtx envMod ∧
+        Nonempty (StrongModel V envMod) :=
+  @Ix.Kernel.Cached.Ix.Kernel.nativeABI_strongModel_selftest_witness
+
+theorem lock_nativeABICached_strongModel :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel small : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+      {wc' : WorkerCache .anon},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatchCached env (nativeWorkerCacheEmpty small) 0 env.tasks.size fuel =
+        ⟨env.tasks.size, wc'⟩ →
+      env.failed = false ∧
+      ∃ envCtx envMod : Env .anon,
+        (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+        HEnvAgree env.ctx env.limit envCtx ∧
+        FinalHCapsMatch env.ctx envCtx ∧
+        EnvThmEquiv envCtx envMod ∧
+        Nonempty (StrongModel V envMod) :=
+  @Ix.Kernel.Cached.Ix.Kernel.nativeABICached_strongModel
+
+theorem lock_nativeABICached_model_values :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel small : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+      {wc' : WorkerCache .anon},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatchCached env (nativeWorkerCacheEmpty small) 0 env.tasks.size fuel =
+        ⟨env.tasks.size, wc'⟩ →
+      env.failed = false ∧
+      ∃ envCtx envMod : Env .anon,
+        (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+        HEnvAgree env.ctx env.limit envCtx ∧
+        FinalHCapsMatch env.ctx envCtx ∧
+        EnvThmEquiv envCtx envMod ∧
+        ∃ M : Model V envMod, ValueClauses M :=
+  @Ix.Kernel.Cached.Ix.Kernel.nativeABICached_model_values
+
+theorem lock_nativeABICached_no_proof_of_False :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel small : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+      {wc' : WorkerCache .anon},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatchCached env (nativeWorkerCacheEmpty small) 0 env.tasks.size fuel =
+        ⟨env.tasks.size, wc'⟩ →
+      env.failed = false ∧
+      ∀ (k : Key .anon) (hci : HConstInfo .anon),
+        env.ctx.find? k = some hci →
+        hci.toConstInfo.toConstantVal.type = .const falseName [] → False :=
+  @Ix.Kernel.nativeABICached_no_proof_of_False
+
+theorem lock_nativeABICached_no_proof_of_Empty :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel small : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
+      {wc' : WorkerCache .anon},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.tasks.size < cfCheckErrBit →
+      nativeCheckBatchCached env (nativeWorkerCacheEmpty small) 0 env.tasks.size fuel =
+        ⟨env.tasks.size, wc'⟩ →
+      env.failed = false ∧
+      ∀ (k : Key .anon) (hci : HConstInfo .anon),
+        env.ctx.find? k = some hci →
+        hci.toConstInfo.toConstantVal.type = .const emptyName [] → False :=
+  @Ix.Kernel.nativeABICached_no_proof_of_Empty
+
+theorem lock_nativeABI_of_tasksAccepted :
+    ∀ (V : Type u) [SetTheory V] {capHint fuel : Nat}
+      {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv},
+      capHint ≤ 1073741816 →
+      nativeLoadChunks (nativeEnvEmpty capHint) chunks = env →
+      env.failed = false →
+      (∀ i, i < env.tasks.size →
+        TaskAccepted env.ctx env.natOpCount env.tasks fuel i) →
+      env.failed = false ∧
+      ∃ envCtx envMod : Env .anon,
+        (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+        HEnvAgree env.ctx env.limit envCtx ∧
+        FinalHCapsMatch env.ctx envCtx ∧
+        EnvThmEquiv envCtx envMod ∧
+        Model.EnvModelT V .verified envMod :=
+  @Ix.Kernel.nativeABI_of_tasksAccepted
 
 /-! ## 4. Silent, Indexed, and Growing-Trie Kernel Capstones -/
 
@@ -736,9 +891,9 @@ run_cmd checkPinnedSpecDigests
 
 /-! ## 9. Exact Axiom Boundaries (`[propext, Classical.choice, Quot.sound]`)
 
-Reuses a single `Ix.Kernel.Audit.Cache` across all 60 locked capstones via
+Reuses a single `Ix.Kernel.Audit.Cache` across all 70 locked capstones via
 `collectCached` so every root's exact axiom set is verified afresh against
-`[propext, Classical.choice, Quot.sound]` in a few seconds instead of 60 cold
+`[propext, Classical.choice, Quot.sound]` in a few seconds instead of 70 cold
 traversals. -/
 
 private def lockedCapstoneNames : Array Lean.Name := #[
@@ -772,16 +927,26 @@ private def lockedCapstoneNames : Array Lean.Name := #[
   ``lock_checkBytesFinal_has_model_values,
   ``lock_checkBytesFinal_no_proof_of_False,
   ``lock_checkBytesFinal_no_proof_of_Empty,
-  ``lock_checkBytesCachedFinal_strongModel,
-  ``lock_checkBytesCachedFinal_has_model,
-  ``lock_checkBytesCachedFinal_model_values,
-  ``lock_checkBytesCachedFinal_no_proof_of_False,
-  ``lock_checkBytesCachedFinal_no_proof_of_Empty,
-  ``lock_checkBytesCachedFinalSeq_strongModel,
-  ``lock_checkBytesCachedFinalSeq_has_model,
-  ``lock_checkBytesCachedFinalSeq_model_values,
-  ``lock_checkBytesCachedFinalSeq_no_proof_of_False,
-  ``lock_checkBytesCachedFinalSeq_no_proof_of_Empty,
+  ``lock_checkBytesNative_strongModel,
+  ``lock_checkBytesNative_has_model,
+  ``lock_checkBytesNative_model_values,
+  ``lock_checkBytesNative_no_proof_of_False,
+  ``lock_checkBytesNative_no_proof_of_Empty,
+  ``lock_checkBytesNativeSeq_strongModel,
+  ``lock_checkBytesNativeSeq_has_model,
+  ``lock_checkBytesNativeSeq_model_values,
+  ``lock_checkBytesNativeSeq_no_proof_of_False,
+  ``lock_checkBytesNativeSeq_no_proof_of_Empty,
+  ``lock_nativeABI_strongModel,
+  ``lock_nativeABI_model_values,
+  ``lock_nativeABI_no_proof_of_False,
+  ``lock_nativeABI_no_proof_of_Empty,
+  ``lock_nativeABI_strongModel_selftest_witness,
+  ``lock_nativeABICached_strongModel,
+  ``lock_nativeABICached_model_values,
+  ``lock_nativeABICached_no_proof_of_False,
+  ``lock_nativeABICached_no_proof_of_Empty,
+  ``lock_nativeABI_of_tasksAccepted,
   ``lock_checkDeclsSilent_strongModel,
   ``lock_checkDeclsSilent_model_values,
   ``lock_checkDeclsSilent_no_proof_of_False,

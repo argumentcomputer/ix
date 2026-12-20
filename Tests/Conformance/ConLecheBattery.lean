@@ -3,7 +3,7 @@ import IxCK.Kernel.Ixon.Prelude
 import IxCK.Kernel.Frontend.Prepare
 import IxCK.Kernel.Cached.Installed
 import IxCK.Kernel.Checker.FinalCheck
-import IxCK.Kernel.Checker.CachedFinal
+import IxCK.Kernel.Checker.Native
 
 /-! # Upstream `con-leche` 683-Fixture Conformance Battery
 
@@ -1602,11 +1602,11 @@ def runCoreFinal (ev : Evidences .source) (ds : Array (Declaration .source)) : C
   | .error () => return { status := "REJECT", detail := "whole-stream checkDeclsTrieFinal mismatch" }
 
 /-- Run `IxCK` certified pure-`Array` hash-consed sequential checker
-(`Ix.Kernel.checkDeclsCachedFinalSeq`). -/
-def runCachedFinalSeq (ev : Evidences .source) (ds : Array (Declaration .source)) : CheckRes :=
-  match checkDeclsCachedFinalSeq checkFuel false ev ds.toList with
+(`Ix.Kernel.checkDeclsNativeSeq`). -/
+def runNativeSeq (ev : Evidences .source) (ds : Array (Declaration .source)) : CheckRes :=
+  match checkDeclsNativeSeq checkFuel false ev ds.toList with
   | .ok _ => { status := "ACCEPT" }
-  | .error () => { status := "REJECT", detail := "checkDeclsCachedFinalSeq returned error" }
+  | .error () => { status := "REJECT", detail := "checkDeclsNativeSeq returned error" }
 
 /-! ## 5. Enforcing / Report-Only Battery Driver -/
 
@@ -1691,7 +1691,13 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
       "tower_mutual.ndjson", "tower_proj.ndjson", "tower_recfield.ndjson",
       "tower_struct.ndjson", "tower_usedlater.ndjson"]).foldl (·.insert ·) {}
   let slowCachedFinal : Std.HashSet String :=
-    (["mutual_rec_elim_levels.ndjson", "mutual_rec_motive_redex.ndjson",
+    ([-- Same non-terminating / unary 999,999 `Nat.ble` fixtures as `slowHost`
+      "lit_hash_low_bits.ndjson", "whnf_core_loop.ndjson", "whnf_delta_loop.ndjson",
+      "eta_struct_major_no_whnf.ndjson", "eta_struct_major_and_no_whnf.ndjson",
+      "omega_kloop.ndjson", "omega_demo2.ndjson",
+      "eager_memo_shared.ndjson", "eager_open_nat.ndjson",
+      -- Unmemoized `Expr` walk / wide projections in uniform inductive installer
+      "mutual_rec_elim_levels.ndjson", "mutual_rec_motive_redex.ndjson",
       "proj_share.ndjson", "prop_struct_proj_wide.ndjson",
       "tower_axiom_nonstd.ndjson", "tower_axiom_pin.ndjson",
       "tower_beqpair.ndjson", "tower_mutual.ndjson",
@@ -1723,7 +1729,7 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
 
   let runH := checker == "host" || checker == "both" || checker == "all"
   let runC := checker == "corefinal" || checker == "both" || checker == "all"
-  let runS := checker == "cachedfinal" || checker == "all"
+  let runS := checker == "native" || checker == "cachedfinal" || checker == "all"
 
   let mut missing := 0
   let mut hCounts : Std.HashMap String Nat := {}
@@ -1771,7 +1777,7 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
           if !runS then { status := "SKIP" }
           else if skipSlow && filter?.isNone && slowCachedFinal.contains f.name then
             { status := "SKIP_SLOW" }
-          else runCachedFinalSeq ev prepared
+          else runNativeSeq ev prepared
         (hr.status, cr.status, sr.status, hr.detail)
     let supersetReason? := namedSupersetMap.get? f.name
     if runH then
@@ -1831,13 +1837,13 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
     for (f, _) in unexpectedCF do
       IO.println s!"  UNEXPECTED_OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
   if runS then
-    IO.println "\n--- CachedFinalSeq (`checkDeclsCachedFinalSeq`) Matrix ---"
+    IO.println "\n--- NativeSeq (`checkDeclsNativeSeq`) Matrix ---"
     for (k, v) in sCounts.toList.mergeSort (fun a b => a.1 < b.1) do
       IO.println s!"  {k}: {v}"
-    IO.println s!"\n--- In-Scope Allowed Named Supersets (CachedFinalSeq): {allowedSeq.size} ---"
+    IO.println s!"\n--- In-Scope Allowed Named Supersets (NativeSeq): {allowedSeq.size} ---"
     for (f, why) in allowedSeq do
       IO.println s!"  NAMED_SUPERSET  {f.name}  [{why}]"
-    IO.println s!"\n--- In-Scope UNEXPECTED Over-Accepts (CachedFinalSeq): {unexpectedSeq.size} ---"
+    IO.println s!"\n--- In-Scope UNEXPECTED Over-Accepts (NativeSeq): {unexpectedSeq.size} ---"
     for (f, _) in unexpectedSeq do
       IO.println s!"  UNEXPECTED_OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
   if runH && runC then
@@ -1845,20 +1851,20 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
     for (n, h, c) in hostVsCfDiff do
       IO.println s!"  DIFF  {n}: host={h} corefinal={c}"
   if runH && runS then
-    IO.println s!"\n--- Host vs CachedFinalSeq Disagreements (non-skipped): {hostVsSeqDiff.size} ---"
+    IO.println s!"\n--- Host vs NativeSeq Disagreements (non-skipped): {hostVsSeqDiff.size} ---"
     for (n, h, s) in hostVsSeqDiff do
-      IO.println s!"  DIFF  {n}: host={h} cachedfinal={s}"
+      IO.println s!"  DIFF  {n}: host={h} native={s}"
 
   let hasUnexpected := !unexpectedHost.isEmpty || !unexpectedCF.isEmpty || !unexpectedSeq.isEmpty
   let hasAnySuperset := !allowedHost.isEmpty || !allowedCF.isEmpty || !allowedSeq.isEmpty
   if enforcing && (missing > 0 || hasUnexpected || (strictNoSupersets && hasAnySuperset)) then
-    IO.eprintln s!"ConLecheBattery ENFORCING FAILED: missing={missing}, unexpectedHost={unexpectedHost.size}, unexpectedCoreFinal={unexpectedCF.size}, unexpectedCachedFinal={unexpectedSeq.size}"
+    IO.eprintln s!"ConLecheBattery ENFORCING FAILED: missing={missing}, unexpectedHost={unexpectedHost.size}, unexpectedCoreFinal={unexpectedCF.size}, unexpectedNative={unexpectedSeq.size}"
     return 1
   return 0
 
 private def usage : String :=
   "usage: ConLecheBattery [--summary] [--corpus-dir <dir>] [--pins <pin.json>] \
-   [--checker host|corefinal|cachedfinal|both|all] [--filter <substr>] [--limit <n>] \
+   [--checker host|corefinal|native|both|all] [--filter <substr>] [--limit <n>] \
    [--include-slow|--include-slow-cf] [--verbose] [--enforcing] [--strict-no-supersets]"
 
 end Tests.Conformance.ConLecheBattery

@@ -230,6 +230,20 @@ def cfkReadKeyGo (ws : Array UInt32) (nWords : Nat) :
     CfkRes (Key .anon) :=
   cfkReadKeyGo ws nWords 32 pos
 
+def cfkReadKeyListRevGo (ws : Array UInt32) (nWords : Nat) :
+    Nat → Nat → List (Key .anon) → CfkRes (List (Key .anon))
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let r := cfkReadKey ws nWords pos
+    if !r.ok then ⟨false, [], r.pos⟩
+    else cfkReadKeyListRevGo ws nWords rem r.pos (r.val :: acc)
+
+def cfkReadKeyList (ws : Array UInt32) (nWords : Nat) (pos : Nat) :
+    CfkRes (List (Key .anon)) :=
+  let rN := cfkReadNat ws nWords pos
+  if !rN.ok || !Nat.ble rN.val (nWords - rN.pos) then ⟨false, [], rN.pos⟩
+  else cfkReadKeyListRevGo ws nWords rN.val rN.pos []
+
 def cfkReadPropWhen (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes PropWhen :=
   let rT := cfkReadNat ws nWords pos
   if !rT.ok then ⟨false, .never, rT.pos⟩
@@ -532,7 +546,19 @@ def cfkReadIndCaps (ws : Array UInt32) (nWords : Nat) (pos : Nat) :
       if !rEP.ok || !rEF.ok || !rUP.ok then ⟨false, {}, rUP.pos⟩
       else
         let rSZ := cfkReadPropWhen ws nWords rUP.pos
-        ⟨rSZ.ok, ⟨etaB, rEC.val, rEP.val, rEF.val, unitB, rUP.val, rkB, rSZ.val, [], 0, []⟩, rSZ.pos⟩
+        if !rSZ.ok then ⟨false, {}, rSZ.pos⟩
+        else
+          let rAll := cfkReadKeyList ws nWords rSZ.pos
+          if !rAll.ok then ⟨false, {}, rAll.pos⟩
+          else
+            let rNP := cfkReadNat ws nWords rAll.pos
+            if !rNP.ok then ⟨false, {}, rNP.pos⟩
+            else
+              let rCtors := cfkReadKeyList ws nWords rNP.pos
+              ⟨rCtors.ok,
+               ⟨etaB, rEC.val, rEP.val, rEF.val, unitB, rUP.val, rkB, rSZ.val,
+                rAll.val, rNP.val, rCtors.val⟩,
+               rCtors.pos⟩
 
 def cfkReadRawRecRulesGo (ws : Array UInt32) (nWords : Nat)
     (lvls : Array Level) (raws : Array (Expr .anon)) :

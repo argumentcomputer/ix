@@ -450,6 +450,12 @@ private def pushKey (ws : Array UInt32) : Key .anon → Array UInt32
   | .role r  => (ws.push 1).push (roleIdx r)
   | .aux b d => pushDerived (pushKey (ws.push 2) b) d
 
+private def pushKeyList (ws : Array UInt32) (ks : List (Key .anon)) : Array UInt32 := Id.run do
+  let mut out := ws.push (UInt32.ofNat ks.length)
+  for k in ks do
+    out := pushKey out k
+  return out
+
 private def pushPropWhen (ws : Array UInt32) (pw : PropWhen) : Array UInt32 :=
   match pw.toList? with
   | none    => ws.push 0
@@ -495,6 +501,9 @@ private def pushIndCaps (ws : Array UInt32) (caps : IndCaps .anon) : Array UInt3
   out := out.push (UInt32.ofNat caps.etaFields)
   out := out.push (UInt32.ofNat caps.unitParams)
   out := pushPropWhen out caps.sortZ
+  out := pushKeyList out caps.all
+  out := out.push (UInt32.ofNat caps.nparams)
+  out := pushKeyList out caps.ctors
   return out
 
 private structure ChunkBuilder where

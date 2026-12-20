@@ -941,334 +941,6 @@ private theorem seqInstallBasis_env_irrel {md : Mode}
       ctx' limit' env₁' indTrie' lc' hs
     exact ⟨added, heq, by rw [hs2]⟩
 
-private theorem installSumCtorsH_env_irrel {md : Mode} (nP : Nat) :
-    ∀ (cs : List (CtorCheckedH md)) (ctx : FinalHEnv md) (limit : Nat)
-      (env₁ env₂ : Env md) (indTrie : FinalTrie md) (inst : InstallCtorsRes md),
-      installSumCtorsH nP cs ctx limit env₁ indTrie = .ok inst →
-      ∃ added, inst.env.consts = added ++ env₁.consts ∧
-        installSumCtorsH nP cs ctx limit env₂ indTrie =
-          .ok { inst with env := ⟨added ++ env₂.consts⟩ }
-  | [], _, _, env₁, env₂, _, inst, h => by
-    unfold installSumCtorsH at h ⊢
-    obtain rfl := SilentM.ok.inj h
-    exact ⟨[], rfl, rfl⟩
-  | c :: cs, ctx, limit, env₁, env₂, indTrie, inst, h => by
-    unfold installSumCtorsH at h ⊢
-    by_cases h1 : (ctx.indexedFind? limit c.cv.name).isSome = true
-    · rw [ite_eq_left h1] at h; exact nomatch h
-    rw [ite_eq_right h1] at h ⊢
-    obtain ⟨added, heq, hrest⟩ := installSumCtorsH_env_irrel nP cs _ (limit + 1)
-      ⟨.ctorInfo c.cv nP c.nF :: env₁.consts⟩ ⟨.ctorInfo c.cv nP c.nF :: env₂.consts⟩
-      (indTrie.overlay (.ctorInfo c.cv nP c.nF)) inst h
-    exact ⟨added ++ [.ctorInfo c.cv nP c.nF],
-      by rw [heq, List.append_assoc]; rfl, by rw [List.append_assoc, List.singleton_append]; exact hrest⟩
-
-private theorem checkNativeTableCached_env_irrel {md : Mode} (p : NativeParts md)
-    (ctorsA : List (ConstantVal md × Nat)) (sortss : List (List Level))
-    (ctx₃ : FinalHEnv md) (limit₃ : Nat) (env₁ env₂ : Env md) (indTrie₃ : FinalTrie md)
-    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
-    (st' : CachedCheckState md)
-    (h : checkNativeTableCached p ctorsA sortss ctx₃ limit₃ env₁ indTrie₃ cache lc uc = .ok st') :
-    ∃ added, st'.env.consts = added ++ env₁.consts ∧
-      checkNativeTableCached p ctorsA sortss ctx₃ limit₃ env₂ indTrie₃ cache lc uc =
-        .ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
-  unfold checkNativeTableCached at h ⊢
-  cases ctorsA with
-  | nil => obtain rfl := SilentM.ok.inj h; exact ⟨[], rfl, rfl⟩
-  | cons cA restC =>
-    cases restC with
-    | cons _ _ => obtain rfl := SilentM.ok.inj h; exact ⟨[], rfl, rfl⟩
-    | nil =>
-      cases sortss with
-      | nil => obtain rfl := SilentM.ok.inj h; exact ⟨[], rfl, rfl⟩
-      | cons sorts restS =>
-        cases restS with
-        | cons _ _ => obtain rfl := SilentM.ok.inj h; exact ⟨[], rfl, rfl⟩
-        | nil =>
-          dsimp only at h ⊢
-          by_cases hn : Nat.beq p.nIdx 0 = true
-          · rw [ite_eq_left hn] at h ⊢
-            unfold checkStructProjTableCached at h ⊢
-            cases hb : structProjBodiesDirect p.cvT.name p.nP cA.2 cA.1.type with
-            | none => rw [hb] at h; exact nomatch h
-            | some bodies =>
-              rw [hb] at h; dsimp only at h ⊢
-              by_cases h1 : (!Nat.beq bodies.size cA.2) = true
-              · rw [ite_eq_left h1] at h; exact nomatch h
-              rw [ite_eq_right h1] at h ⊢
-              by_cases h2 : (!allProjFnFreeH ctx₃ limit₃ p.cvT.name cA.2) = true
-              · rw [ite_eq_left h2] at h; exact nomatch h
-              rw [ite_eq_right h2] at h ⊢
-              by_cases h3 : ctx₃.hasAt limit₃ (projTableName p.cvT.name) = true
-              · rw [ite_eq_left h3] at h; exact nomatch h
-              rw [ite_eq_right h3] at h ⊢
-              by_cases h4 : (!(liftCheckProjBodiesGo ctx₃ limit₃ p.cvT.levelParams p.nP bodies cA.2 0 ((Array.emptyWithCapacity cA.2).push HExpr.dummy).pop cache lc).ok) = true
-              · rw [ite_eq_left h4] at h; exact nomatch h
-              rw [ite_eq_right h4] at h ⊢
-              cases h
-              exact ⟨[_], rfl, rfl⟩
-          · rw [ite_eq_right hn] at h ⊢
-            cases h; exact ⟨[], rfl, rfl⟩
-
-private theorem checkNativeTailCached_env_irrel {md : Mode}
-    (fuel : Nat) (pre : Bool) (limit₀ : Nat)
-    (ctx₁ : FinalHEnv md) (limit₁ : Nat) (env₁ env₂ : Env md) (indTrie₁ : FinalTrie md)
-    (cvTa : ConstantVal md) (p : NativeParts md) (ctorsH : List (CtorCheckedH md))
-    (ctorsA : List (ConstantVal md × Nat)) (sortss : List (List Level))
-    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
-    (st' : CachedCheckState md)
-    (h : checkNativeTailCached fuel pre limit₀ ctx₁ limit₁ env₁ indTrie₁ cvTa p ctorsH ctorsA sortss cache lc uc = .ok st') :
-    ∃ added, st'.env.consts = added ++ env₁.consts ∧
-      checkNativeTailCached fuel pre limit₀ ctx₁ limit₁ env₂ indTrie₁ cvTa p ctorsH ctorsA sortss cache lc uc =
-        .ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
-  unfold checkNativeTailCached at h ⊢
-  by_cases hlg : (p.large && !p.resSort.isNeverZero && decide (2 ≤ p.ctors.length)) = true
-  · rw [ite_eq_left hlg] at h; exact nomatch h
-  rw [ite_eq_right hlg] at h ⊢
-  cases ho : openPisAtFvarsDirect (p.nP + p.nIdx) cvTa.type 0 with
-  | none => rw [ho] at h; exact nomatch h
-  | some tq =>
-    rw [ho] at h; dsimp only at h ⊢
-    cases hfi : checkStructFieldSortsICached fuel ctx₁ limit₁ true false p.resSort p.nP
-        (tq.1.drop p.nP) [] p.nIdx cache lc with
-    | error _ => rw [hfi] at h; exact nomatch h
-    | ok rIdx =>
-      rw [hfi] at h; dsimp only at h ⊢
-      by_cases hnf : (!(nativeFieldsOkH ctx₁ limit₀ p.cvT.name p.cvT.levelParams p.nP p.nIdx ctorsA p.kinds rIdx.cache rIdx.lc).ok) = true
-      · rw [ite_eq_left hnf] at h; exact nomatch h
-      rw [ite_eq_right hnf] at h ⊢
-      by_cases hnr : (!nativeRulesOkDirect p.cvR.name (levelParamsToLevels p.cvR.levelParams) .never p.nP p.ctors.length ctorsA p.kinds p.rhss p.cvR.type) = true
-      · rw [ite_eq_left hnr] at h; exact nomatch h
-      rw [ite_eq_right hnr] at h ⊢
-      cases hs : installSumCtorsH p.nP ctorsH ctx₁ limit₁ env₁ indTrie₁ with
-      | error _ => rw [hs] at h; exact nomatch h
-      | ok inst =>
-        rw [hs] at h; dsimp only at h ⊢
-        obtain ⟨added1, heq1, hs2⟩ := installSumCtorsH_env_irrel p.nP ctorsH ctx₁ limit₁ env₁ env₂ indTrie₁ inst hs
-        rw [hs2]; dsimp only at h ⊢
-        cases hrec : checkNativeRecCached fuel pre inst.ctx inst.limit p cvTa ctorsA _ _ uc with
-        | error _ => rw [hrec] at h; exact nomatch h
-        | ok rRec =>
-          rw [hrec] at h; dsimp only at h ⊢
-          by_cases hpl : (!allRecRulePlain rRec.cvRa.type p.majorIdx p.rulePrefix p.nP ctorsA) = true
-          · rw [ite_eq_left hpl] at h; exact nomatch h
-          rw [ite_eq_right hpl] at h ⊢
-          let ciR : ConstantInfo md := .recInfo rRec.cvRa p.majorIdx p.rulePrefix
-            (sumRulesH inst.ctx inst.limit rRec.cvRa.name p.nP p.majorIdx p.rulePrefix rRec.cvRa.type ctorsA rRec.rhss)
-          obtain ⟨added2, heq2, htab⟩ := checkNativeTableCached_env_irrel p ctorsA sortss _ _
-            ⟨ciR :: inst.env.consts⟩ ⟨ciR :: (added1 ++ env₂.consts)⟩ _ _ _ _ st' h
-          refine ⟨added2 ++ ciR :: added1, by rw [heq2, heq1]; simp only [List.append_assoc, List.cons_append], ?_⟩
-          rw [htab]; simp only [List.append_assoc, List.cons_append]
-
-private theorem checkNativeCached_env_irrel {md : Mode}
-    (fuel : Nat) (pre : Bool) (ctx : FinalHEnv md) (limit : Nat)
-    (env₁ env₂ : Env md) (indTrie : FinalTrie md)
-    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
-    (p₀ : NativeParts md) (st' : CachedCheckState md)
-    (h : checkNativeCached fuel pre ⟨ctx, limit, env₁, indTrie, cache, lc, uc⟩ p₀ = .ok st') :
-    ∃ added, st'.env.consts = added ++ env₁.consts ∧
-      checkNativeCached fuel pre ⟨ctx, limit, env₂, indTrie, cache, lc, uc⟩ p₀ =
-        .ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
-  unfold checkNativeCached at h ⊢
-  dsimp only at h ⊢
-  by_cases hnod : (!keysNodupFO (mapCtorNames p₀.ctors)) = true
-  · rw [ite_eq_left hnod] at h; exact nomatch h
-  rw [ite_eq_right hnod] at h ⊢
-  by_cases hlim : Nat.ble 1073741823 (limit + p₀.ctors.length + 3) = true
-  · rw [ite_eq_left hlim] at h; exact nomatch h
-  rw [ite_eq_right hlim] at h ⊢
-  cases hi : checkSumIndPreCached fuel pre ctx limit p₀.toInductiveShape cache lc uc with
-  | error _ => rw [hi] at h; exact nomatch h
-  | ok rInd =>
-    rw [hi] at h; dsimp only at h ⊢
-    cases ho : openPisAtFvarsDirect (p₀.complete rInd.p₁).nP rInd.cvTa.type 0 with
-    | none => rw [ho] at h; exact nomatch h
-    | some tq =>
-      rw [ho] at h; dsimp only at h ⊢
-      let ctx1 := (ctx.insertSlot (UInt32.ofNat (limit + 1))
-        (.indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩
-          (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀)))).refreshCaps (limit + 1)
-      cases hc : checkSumCtorsCached fuel pre ctx1 (limit + 1)
-          (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-          (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-          (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-          (p₀.complete rInd.p₁).ctors rInd.cache rInd.lc rInd.uc with
-      | error _ => rw [hc] at h; exact nomatch h
-      | ok rCt =>
-        rw [hc] at h; dsimp only at h ⊢
-        cases hk : classifyFixKindsDirect (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-            (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (mapCtorCheckedToVal rCt.ctorsH) with
-        | error _ => rw [hk] at h; exact nomatch h
-        | ok kinds =>
-          rw [hk] at h; dsimp only at h ⊢
-          by_cases hrec : indCapsEqFO (nativeCapsFO ((p₀.complete rInd.p₁).withKinds kinds))
-              (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀)) = true
-          · rw [ite_eq_left hrec] at h ⊢
-            let ciI : ConstantInfo md := .indInfo rInd.cvTa (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀))
-            obtain ⟨added, heq, ht2⟩ := checkNativeTailCached_env_irrel fuel pre limit _ _
-              ⟨ciI :: env₁.consts⟩ ⟨ciI :: env₂.consts⟩ _ rInd.cvTa _ rCt.ctorsH _ rCt.sortss
-              rCt.cache rCt.lc rCt.uc st' h
-            exact ⟨added ++ [ciI], by rw [heq, List.append_assoc]; rfl, by rw [ht2]; simp only [List.append_assoc, List.singleton_append]⟩
-          · rw [ite_eq_right hrec] at h ⊢
-            cases hc' : checkSumCtorsCached fuel pre _ _
-                (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-                (p₀.complete rInd.p₁).ctors (CheckCache.empty 512 1024 1024 256) rCt.lc rCt.uc with
-            | error _ => rw [hc'] at h; exact nomatch h
-            | ok rCt' =>
-              rw [hc'] at h; dsimp only at h ⊢
-              cases hk' : classifyFixKindsDirect (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                  (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (mapCtorCheckedToVal rCt'.ctorsH) with
-              | error _ => rw [hk'] at h; exact nomatch h
-              | ok kinds' =>
-                rw [hk'] at h; dsimp only at h ⊢
-                by_cases hrec' : indCapsEqFO (nativeCapsFO ((p₀.complete rInd.p₁).withKinds kinds'))
-                    (nativeCapsAtFO rInd.p₁ (nativeIsRecFO kinds)) = true
-                · rw [ite_eq_left hrec'] at h ⊢
-                  let ciI' : ConstantInfo md := .indInfo rInd.cvTa (nativeCapsAtFO rInd.p₁ (nativeIsRecFO kinds))
-                  obtain ⟨added, heq, ht2⟩ := checkNativeTailCached_env_irrel fuel pre limit _ _
-                    ⟨ciI' :: env₁.consts⟩ ⟨ciI' :: env₂.consts⟩ _ rInd.cvTa _ rCt'.ctorsH _ rCt'.sortss
-                    rCt'.cache rCt'.lc rCt'.uc st' h
-                  exact ⟨added ++ [ciI'], by rw [heq, List.append_assoc]; rfl, by rw [ht2]; simp only [List.append_assoc, List.singleton_append]⟩
-                · rw [ite_eq_right hrec'] at h; exact nomatch h
-
-private theorem checkIndMembersCached_env_irrel {md : Mode} (fuel : Nat) (pre : Bool)
-    (blockNames : List (Key md)) (caps : IndCaps md) :
-    ∀ (ctx : FinalHEnv md) (limit : Nat) (env₁ env₂ : Env md) (indTrie : FinalTrie md)
-      (cs : List (ConstantInfo md)) (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
-      (r : ModeledMembersRes md),
-      checkIndMembersCached fuel pre blockNames caps ctx limit env₁ indTrie cs cache lc uc = .ok r →
-      ∃ added, r.env.consts = added ++ env₁.consts ∧
-        checkIndMembersCached fuel pre blockNames caps ctx limit env₂ indTrie cs cache lc uc =
-          .ok { r with env := ⟨added ++ env₂.consts⟩ }
-  | _, _, env₁, env₂, _, [], _, _, _, r, h => by
-    unfold checkIndMembersCached at h ⊢
-    obtain rfl := SilentM.ok.inj h
-    exact ⟨[], rfl, rfl⟩
-  | ctx, limit, env₁, env₂, indTrie, ci :: rest, cache, lc, uc, r, h => by
-    unfold checkIndMembersCached at h ⊢
-    cases h0 : checkMemberValCached fuel pre blockNames ctx limit ci.toConstantVal cache lc uc with
-    | error _ => rw [h0] at h; exact nomatch h
-    | ok r0 =>
-      rw [h0] at h; dsimp only at h ⊢
-      cases ci with
-      | indInfo _ _ =>
-        obtain ⟨added, heq, hr⟩ := checkIndMembersCached_env_irrel fuel pre blockNames caps _ _
-          ⟨_ :: env₁.consts⟩ ⟨_ :: env₂.consts⟩ _ rest r0.cache r0.lc r0.uc r h
-        exact ⟨added ++ [_], by rw [heq, List.append_assoc]; rfl, by rw [List.append_assoc, List.singleton_append]; exact hr⟩
-      | ctorInfo _ nP nF =>
-        obtain ⟨added, heq, hr⟩ := checkIndMembersCached_env_irrel fuel pre blockNames caps _ _
-          ⟨_ :: env₁.consts⟩ ⟨_ :: env₂.consts⟩ _ rest r0.cache r0.lc r0.uc r h
-        exact ⟨added ++ [_], by rw [heq, List.append_assoc]; rfl, by rw [List.append_assoc, List.singleton_append]; exact hr⟩
-      | _ => exact nomatch h
-
-private theorem provisionRecsCached_env_irrel {md : Mode} (fuel : Nat) (pre : Bool)
-    (blockNames : List (Key md)) :
-    ∀ (ctx : FinalHEnv md) (limit : Nat) (env₁ env₂ : Env md) (recs : List (ConstantInfo md))
-      (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
-      (r : ProvisionRecsRes md),
-      provisionRecsCached fuel pre blockNames ctx limit env₁ recs cache lc uc = .ok r →
-      ∃ added, r.envSelf.consts = added ++ env₁.consts ∧
-        provisionRecsCached fuel pre blockNames ctx limit env₂ recs cache lc uc =
-          .ok { r with envSelf := ⟨added ++ env₂.consts⟩ }
-  | _, _, env₁, env₂, [], _, _, _, r, h => by
-    unfold provisionRecsCached at h ⊢
-    obtain rfl := SilentM.ok.inj h
-    exact ⟨[], rfl, rfl⟩
-  | ctx, limit, env₁, env₂, ci :: rest, cache, lc, uc, r, h => by
-    unfold provisionRecsCached at h ⊢
-    cases ci with
-    | recInfo _ mI rP rules =>
-      cases h0 : checkMemberValCached fuel pre blockNames ctx limit _ cache lc uc with
-      | error _ => rw [h0] at h; exact nomatch h
-      | ok r0 =>
-        rw [h0] at h; dsimp only at h ⊢
-        cases hp : provisionRecsCached fuel pre blockNames _ _ ⟨_ :: env₁.consts⟩ rest r0.cache r0.lc r0.uc with
-        | error _ => rw [hp] at h; exact nomatch h
-        | ok rp =>
-          rw [hp] at h; dsimp only at h ⊢
-          obtain ⟨added, heq, hr⟩ := provisionRecsCached_env_irrel fuel pre blockNames _ _
-            ⟨_ :: env₁.consts⟩ ⟨_ :: env₂.consts⟩ rest r0.cache r0.lc r0.uc rp hp
-          rw [hr]; cases h
-          exact ⟨added ++ [_], by rw [heq, List.append_assoc]; rfl, by simp only [List.append_assoc, List.singleton_append]⟩
-    | _ => exact nomatch h
-
-private theorem finalizeModeledRecsH_env_irrel {md : Mode} :
-    ∀ (ctx : FinalHEnv md) (env₁ env₂ : Env md) (indTrie : FinalTrie md) (lc : LiftCache md)
-      (recs : List (CheckedModeledRecH md)),
-      ∃ added,
-        (finalizeModeledRecsH ctx env₁ indTrie lc recs).2.1.consts = added ++ env₁.consts ∧
-        finalizeModeledRecsH ctx env₂ indTrie lc recs =
-          let out := finalizeModeledRecsH ctx env₁ indTrie lc recs
-          (out.1, ⟨added ++ env₂.consts⟩, out.2.2.1, out.2.2.2)
-  | _, env₁, env₂, _, _, [] => ⟨[], rfl, rfl⟩
-  | ctx, env₁, env₂, indTrie, lc, r :: rest => by
-    unfold finalizeModeledRecsH
-    let ci : ConstantInfo md := .recInfo r.cvA r.mI r.rP r.rules
-    cases hpr : hLiftRecRulesMemo r.rules lc with
-    | mk hrules lc1 =>
-      let hci : HConstInfo md := .recInfo ⟨r.cvA.name, r.cvA.levelParams, r.typeH⟩ r.mI r.rP hrules
-      obtain ⟨added, heq, hr⟩ := finalizeModeledRecsH_env_irrel (ctx.insertSlot (UInt32.ofNat r.slot) hci)
-        ⟨ci :: env₁.consts⟩ ⟨ci :: env₂.consts⟩ (indTrie.overlay ci) lc1 rest
-      refine ⟨added ++ [ci], by dsimp only [ci] at heq ⊢; rw [heq, List.append_assoc]; rfl, ?_⟩
-      dsimp only; rw [List.append_assoc, List.singleton_append]; exact hr
-
-private theorem checkModeledCached_env_irrel {md : Mode}
-    (fuel : Nat) (pre : Bool) (ctx : FinalHEnv md) (limit : Nat)
-    (env₁ env₂ : Env md) (indTrie : FinalTrie md)
-    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
-    (block : List (ConstantInfo md)) (st' : CachedCheckState md)
-    (h : checkModeledCached fuel pre ⟨ctx, limit, env₁, indTrie, cache, lc, uc⟩ block = .ok st') :
-    ∃ added, st'.env.consts = added ++ env₁.consts ∧
-      checkModeledCached fuel pre ⟨ctx, limit, env₂, indTrie, cache, lc, uc⟩ block =
-        .ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
-  unfold checkModeledCached at h ⊢
-  dsimp only at h ⊢
-  by_cases hlim : Nat.ble 1073741823 (limit + block.length + 1) = true
-  · rw [ite_eq_left hlim] at h; exact nomatch h
-  rw [ite_eq_right hlim] at h ⊢
-  by_cases hsf : (!recsFormSuffixFO block) = true
-  · rw [ite_eq_left hsf] at h; exact nomatch h
-  rw [ite_eq_right hsf] at h ⊢
-  cases hm : checkIndMembersCached fuel pre (mapConstNames block) {} ctx limit env₁ indTrie
-      (filterNonRecs block) cache lc uc with
-  | error _ => rw [hm] at h; exact nomatch h
-  | ok rM =>
-    rw [hm] at h; dsimp only at h ⊢
-    obtain ⟨added1, heq1, hm2⟩ := checkIndMembersCached_env_irrel fuel pre (mapConstNames block) {}
-      ctx limit env₁ env₂ indTrie (filterNonRecs block) cache lc uc rM hm
-    rw [hm2]; dsimp only at h ⊢
-    cases hrecs : filterRecs block with
-    | nil =>
-      rw [hrecs] at h; dsimp only at h ⊢
-      cases h
-      exact ⟨added1, heq1, rfl⟩
-    | cons r0 rs0 =>
-      rw [hrecs] at h; dsimp only at h ⊢
-      by_cases heqK : (!hOptIsEqA (rM.ctx.indexedFind? rM.limit eqName)) = true
-      · rw [ite_eq_left heqK] at h; exact nomatch h
-      rw [ite_eq_right heqK] at h ⊢
-      cases hp : provisionRecsCached fuel pre (mapConstNames block) rM.ctx rM.limit rM.env
-          (r0 :: rs0) (CheckCache.empty 256 512 512 128) rM.lc rM.uc with
-      | error _ => rw [hp] at h; exact nomatch h
-      | ok rP =>
-        rw [hp] at h; dsimp only at h ⊢
-        obtain ⟨_, _, hp2⟩ := provisionRecsCached_env_irrel fuel pre (mapConstNames block)
-          rM.ctx rM.limit rM.env ⟨added1 ++ env₂.consts⟩ (r0 :: rs0)
-          (CheckCache.empty 256 512 512 128) rM.lc rM.uc rP hp
-        rw [hp2]; dsimp only
-        cases hl : checkModeledRecsLoop fuel rP.ctxSelf rM.limit rP.ctxSelf rP.limitSelf
-            (mapConstNames block) rP.checked rP.cache rP.lc rP.uc with
-        | error _ => rw [hl] at h; exact nomatch h
-        | ok rC =>
-          rw [hl] at h; dsimp only at h ⊢
-          obtain ⟨added2, heq2, hf2⟩ := finalizeModeledRecsH_env_irrel rP.ctxSelf rM.env
-            ⟨added1 ++ env₂.consts⟩ rM.indTrie rC.lc rC.recs
-          obtain rfl := SilentM.ok.inj h
-          refine ⟨added2 ++ added1, by simp [heq2, heq1, List.append_assoc], ?_⟩
-          simp only [hf2, List.append_assoc]
-
 theorem checkDeclNativeSeq_env_irrel {md : Mode}
     (fuel : Nat) (pre : Bool) (ev : Evidences md)
     (ctx : FinalHEnv md) (limit : Nat) (env₁ env₂ : Env md)
@@ -1539,17 +1211,30 @@ theorem checkDeclNativeSeq_env_irrel {md : Mode}
         rw [hpin] at h; dsimp only at h ⊢
         by_cases hno : indParamsOkFO nP block = true
         · rw [ite_eq_left hno] at h ⊢
-          cases hnat : nativeParts?FO nP block with
+          cases hparts : blockParts?FO nP block with
+          | none => rw [hparts] at h; exact nomatch h
           | some p =>
-            rw [hnat] at h; dsimp only at h ⊢
-            by_cases hrec : (ctx.indexedFind? limit (auxKey p.cvT.name .model)).isSome = true
-            · rw [ite_eq_left hrec] at h ⊢
-              exact checkModeledCached_env_irrel fuel pre ctx limit env₁ env₂ indTrie cache0 lc0 uc block st' h
-            · rw [ite_eq_right hrec] at h ⊢
-              exact checkNativeCached_env_irrel fuel pre ctx limit env₁ env₂ indTrie cache0 lc0 uc p st' h
-          | none =>
-            rw [hnat] at h; dsimp only at h ⊢
-            exact checkModeledCached_env_irrel fuel pre ctx limit env₁ env₂ indTrie cache0 lc0 uc block st' h
+            rw [hparts] at h; dsimp only at h ⊢
+            cases hblk : checkBlockWithTrie indTrie block p ctx.natOps with
+            | error _ => rw [hblk] at h; exact nomatch h
+            | ok added =>
+              rw [hblk] at h; dsimp only at h ⊢
+              by_cases hnb : hAddedNoBackAux ctx limit added = true
+              · rw [ite_eq_right (by simp [hnb])] at h ⊢
+                cases hseq : seqInstallList ctx limit env₁ indTrie lc0 added.reverse with
+                | error _ => rw [hseq] at h; exact nomatch h
+                | ok r =>
+                  obtain ⟨ctx', limit', env1', indTrie', lc'⟩ := r
+                  rw [hseq] at h; dsimp only at h ⊢
+                  obtain ⟨add2, heq2, hseq2⟩ :=
+                    seqInstallList_env_irrel added.reverse ctx limit env₁ env₂ indTrie lc0 _ _ _ _ _ hseq
+                  rw [hseq2]; dsimp only at h ⊢
+                  by_cases hrc : hAddedRecCtorsOk ctx' limit' added = true
+                  · rw [ite_eq_left hrc] at h ⊢
+                    obtain rfl := SilentM.ok.inj h
+                    exact ⟨add2, heq2, rfl⟩
+                  · rw [ite_eq_right hrc] at h; exact nomatch h
+              · rw [ite_eq_left (by simp [hnb])] at h; exact nomatch h
         · rw [ite_eq_right hno] at h; exact nomatch h
   | quotDecl k cv =>
     dsimp only at h ⊢
@@ -3763,43 +3448,55 @@ private theorem seqInstallBasis_prefix {st st' : CachedCheckState .anon} {kind :
       | true => rw [h0] at h1; exact nomatch h1
     exact seqInstallList_prefix hinv hbd hlen hnoProj hs
 
-private theorem installSumCtorsH_prefix {nP : Nat} :
-    ∀ {cs : List (CtorCheckedH .anon)} {ctx : FinalHEnv .anon} {limit : Nat}
-      {env : Env .anon} {indTrie : FinalTrie .anon} {inst : InstallCtorsRes .anon},
-      FinalHEnvShapeInv ctx →
-      (∀ k p, ctx.findSlot? k = some p → p.1.toNat ≤ limit) →
-      ctx.table.len.toNat ≤ limit →
-      limit + cs.length < 1073741823 →
-      (∀ c ∈ cs, keyIsProjFnShapeFO c.cv.name = false) →
-      installSumCtorsH nP cs ctx limit env indTrie = .ok inst →
-      FinalHEnvShapeInv inst.ctx ∧ limit ≤ inst.limit ∧
-      (∀ k p, inst.ctx.findSlot? k = some p → p.1.toNat ≤ inst.limit) ∧
-      inst.ctx.table.len.toNat ≤ inst.limit ∧
-      FinalHEnvPrefix ctx limit inst.ctx
-  | [], ctx, limit, _, _, _, hinv, hbd, hlen, _, _, h => by
-    unfold installSumCtorsH at h; obtain rfl := SilentM.ok.inj h
-    exact ⟨FinalHEnv.refreshCaps_shape_inv hinv limit, Nat.le_refl _,
+private theorem seqInstallList_prefix_of_noBackAux_go {cs : List (ConstantInfo .anon)}
+    {ctx₀ ctx : FinalHEnv .anon} {limit₀ limit : Nat} {env : Env .anon} {indTrie : FinalTrie .anon}
+    {lc : LiftCache .anon}
+    {ctx' : FinalHEnv .anon} {limit' : Nat} {env' : Env .anon} {indTrie' : FinalTrie .anon}
+    {lc' : LiftCache .anon}
+    (hinv : FinalHEnvShapeInv ctx)
+    (_hbd₀ : ∀ k p, ctx₀.findSlot? k = some p → p.1.toNat ≤ limit₀)
+    (hbd : ∀ k p, ctx.findSlot? k = some p → p.1.toNat ≤ limit)
+    (hlen : ctx.table.len.toNat ≤ limit)
+    (hle₀ : limit₀ ≤ limit)
+    (hp₀ : FinalHEnvPrefix ctx₀ limit₀ ctx)
+    (hnb : ∀ ci ∈ cs, hAddedNoBackAuxOne ctx₀ limit₀ ci = true)
+    (h : seqInstallList ctx limit env indTrie lc cs = .ok (ctx', limit', env', indTrie', lc')) :
+    FinalHEnvShapeInv ctx' ∧ limit ≤ limit' ∧
+    (∀ k p, ctx'.findSlot? k = some p → p.1.toNat ≤ limit') ∧
+    ctx'.table.len.toNat ≤ limit' ∧
+    FinalHEnvPrefix ctx₀ limit₀ ctx' := by
+  induction cs generalizing ctx limit env indTrie lc with
+  | nil =>
+    unfold seqInstallList at h
+    cases h
+    exact ⟨FinalHEnv.refreshCaps_shape_inv hinv limit', Nat.le_refl _,
       fun k p hp => hbd k p (by rwa [FinalHEnv.refreshCaps_findSlot?] at hp),
       by rw [FinalHEnv.refreshCaps_table]; exact hlen,
-      (FinalHEnvPrefix.refl hbd).refresh_right⟩
-  | c :: cs, ctx, limit, env, indTrie, inst, hinv, hbd, hlen, hlim, hnoProj, h => by
-    unfold installSumCtorsH at h
-    by_cases hdup : (ctx.indexedFind? limit c.cv.name).isSome = true
+      hp₀.refresh_right⟩
+  | cons ci rest ih =>
+    unfold seqInstallList at h
+    by_cases hlim : Nat.ble 1073741823 limit = true
+    · rw [ite_eq_left hlim] at h; exact nomatch h
+    rw [ite_eq_right hlim] at h
+    by_cases hdup : (ctx.indexedFind? limit ci.name).isSome = true
     · rw [ite_eq_left hdup] at h; exact nomatch h
     rw [ite_eq_right hdup] at h
-    have hfresh : (ctx.indexedFind? limit c.cv.name).isNone = true := by
-      cases h0 : ctx.indexedFind? limit c.cv.name with
-      | none => rfl | some _ => rw [h0] at hdup; exact absurd rfl hdup
-    have hnone : ctx.findSlot? c.cv.name = none := by
+    have hlt : limit < 1073741823 := by
+      have : ¬ (1073741823 ≤ limit) := fun h1 => hlim (Nat.ble_eq_true_of_le h1)
+      omega
+    have hfresh : (ctx.indexedFind? limit ci.name).isNone = true := by
+      cases h0 : ctx.indexedFind? limit ci.name with
+      | none => rfl
+      | some _ => rw [h0] at hdup; exact absurd rfl hdup
+    have hnone : ctx.findSlot? ci.name = none := by
       unfold FinalHEnv.indexedFind? at hfresh
-      cases hs : ctx.findSlot? c.cv.name with
+      cases hs : ctx.findSlot? ci.name with
       | none => rfl
       | some p =>
         rw [hs] at hfresh; dsimp only at hfresh
-        rw [Nat.ble_eq_true_of_le (hbd c.cv.name p hs)] at hfresh; exact nomatch hfresh
-    have hproj := hnoProj c List.mem_cons_self
-    let hci : HConstInfo .anon := .ctorInfo ⟨c.cv.name, c.cv.levelParams, c.typeH⟩ nP c.nF
-    simp only [List.length_cons] at hlim
+        rw [Nat.ble_eq_true_of_le (hbd ci.name p hs)] at hfresh; exact nomatch hfresh
+    let hci := (hLiftConstInfoMemo ci lc).1
+    have hname : hci.name = ci.name := hLiftConstInfoMemo_name ci lc
     have hsFresh : ∀ k p, ctx.findSlot? k = some p → p.1.toNat ≠ limit + 1 :=
       fun k p hp => by have := hbd k p hp; omega
     obtain ⟨hinv1, hnat1, hlen1, hself1, hother1⟩ :=
@@ -3809,1054 +3506,127 @@ private theorem installSumCtorsH_prefix {nP : Nat} :
     have hbd1 : ∀ k p, (ctx.insertSlot (UInt32.ofNat (limit + 1)) hci).findSlot? k = some p →
         p.1.toNat ≤ limit + 1 := by
       intro k p hp
-      by_cases hk : k = c.cv.name
-      · subst hk; change ((ctx.insertSlot (UInt32.ofNat (limit + 1)) hci).findSlot? hci.name) = some p at hp
-        rw [hself1] at hp; obtain rfl := Option.some.inj hp; rw [hslot_val]; exact Nat.le_refl _
+      by_cases hk : k = hci.name
+      · subst hk; rw [hself1] at hp; obtain rfl := Option.some.inj hp; rw [hslot_val]; exact Nat.le_refl _
       · rw [hother1 k hk] at hp; exact Nat.le_trans (hbd k p hp) (Nat.le_succ _)
-    have hp1 : FinalHEnvPrefix ctx limit (ctx.insertSlot (UInt32.ofNat (limit + 1)) hci) := by
-      refine ⟨fun k p hp => ?_, fun k p hn hp => ?_, hnat1, fun T _ => ⟨fun p hp => ?_, fun i p hp => ?_⟩⟩
-      · by_cases hk : k = c.cv.name
-        · subst hk; rw [hnone] at hp; exact nomatch hp
-        · rw [hother1 k hk]; exact hp
-      · by_cases hk : k = c.cv.name
-        · subst hk; change (ctx.insertSlot (UInt32.ofNat (limit + 1)) hci).findSlot? hci.name = some p at hp
-          rw [hself1] at hp; obtain rfl := Option.some.inj hp; rw [hslot_val]; omega
-        · rw [hother1 k hk] at hp; rw [hn] at hp; exact nomatch hp
-      · by_cases hk : projTableName T = c.cv.name
-        · have : keyIsProjFnShapeFO c.cv.name = true := by rw [← hk]; rfl
-          rw [hproj] at this; exact nomatch this
-        · rw [hother1 _ hk] at hp; exact hbd _ p hp
-      · by_cases hk : projFnName T i = c.cv.name
-        · have : keyIsProjFnShapeFO c.cv.name = true := by rw [← hk]; rfl
-          rw [hproj] at this; exact nomatch this
-        · rw [hother1 _ hk] at hp; exact hbd _ p hp
-    obtain ⟨hinv', hle', hbd', hlen', hp'⟩ := installSumCtorsH_prefix hinv1 hbd1 (by omega)
-      (by omega) (fun x hx => hnoProj x (List.mem_cons_of_mem _ hx)) h
-    exact ⟨hinv', Nat.le_trans (Nat.le_succ _) hle', hbd', hlen',
-      FinalHEnvPrefix.trans hbd (Nat.le_succ _) hp1 hp'⟩
-
-private theorem normCtorValCached_name {fuel : Nat} {pre : Bool}
-    {ctx : FinalHEnv .anon} {limit : Nat} {T : Key .anon} {nP nF : Nat}
-    {cvC cvCa : ConstantVal .anon} {cTyH : HExpr .anon}
-    {cache : CheckCache .anon} {lc : LiftCache .anon} {uc : UnliftCache .anon}
-    {r : CheckValRes .anon}
-    (hcvC_nm : cvC.name = cvCa.name)
-    (h : normCtorValCached fuel pre ctx limit T nP nF cvC cvCa cTyH cache lc uc = .ok r) :
-    r.cv.name = cvCa.name := by
-  unfold normCtorValCached at h
-  cases hsp : stripPisFO nP cvCa.type with
-  | none => rw [hsp] at h; exact nomatch h
-  | some p =>
-    rw [hsp] at h; dsimp only at h
-    cases ho : openPisAtFvarsDirect nP cvCa.type 0 with
-    | none => rw [ho] at h; exact nomatch h
-    | some q =>
-      rw [ho] at h; dsimp only at h
-      cases hn : normFieldDomsCached fuel ctx limit T nP nF q.2 cache lc uc with
-      | error _ => rw [hn] at h; exact nomatch h
-      | ok rn =>
-        rw [hn] at h; dsimp only at h
-        by_cases hc : (!rn.changed) = true
-        · rw [ite_eq_left hc] at h; obtain rfl := SilentM.ok.inj h; rfl
-        rw [ite_eq_right hc] at h
-        by_cases he : exprEqFO (closeTelescope (zipParamBinders q.1 p.1 ++ rn.bs) 0 rn.rest) cvCa.type = true
-        · rw [ite_eq_left he] at h; obtain rfl := SilentM.ok.inj h; rfl
-        rw [ite_eq_right he] at h
-        exact (checkConstantValCached_name_props h).1.trans hcvC_nm
-
-private theorem checkSumCtorsCached_noProj {fuel : Nat} {pre : Bool}
-    {ctx : FinalHEnv .anon} {limit : Nat} {T : Key .anon} {lps : List LevelParam}
-    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {tDoms : List (Expr .anon)}
-    {ctors : List (ConstantVal .anon × Nat)} {cache : CheckCache .anon} {lc : LiftCache .anon}
-    {uc : UnliftCache .anon} {r : SumCtorsRes .anon}
-    (h : checkSumCtorsCached fuel pre ctx limit T lps nP nIdx resSort isProp large tDoms ctors cache lc uc = .ok r) :
-    ∀ c ∈ r.ctorsH, keyIsProjFnShapeFO c.cv.name = false := by
-  induction ctors generalizing cache lc uc r with
-  | nil =>
-    unfold checkSumCtorsCached at h; obtain rfl := SilentM.ok.inj h
-    intro _ hm; exact nomatch hm
-  | cons c0 rest ih =>
-    unfold checkSumCtorsCached at h
-    cases h1 : checkSumCtorCached fuel pre ctx limit T lps nP nIdx resSort isProp large tDoms c0.1 c0.2 cache lc uc with
-    | error _ => rw [h1] at h; exact nomatch h
-    | ok r1 =>
-      rw [h1] at h; dsimp only at h
-      have hnp1 : keyIsProjFnShapeFO r1.ctorH.cv.name = false := by
-        unfold checkSumCtorCached at h1
-        cases h0 : checkConstantValCached fuel pre ctx limit c0.1 cache lc uc with
-        | error _ => rw [h0] at h1; exact nomatch h1
-        | ok r0 =>
-          rw [h0] at h1; dsimp only at h1
-          obtain ⟨hnm0, _, hproj0⟩ := checkConstantValCached_name_props h0
-          cases hnr : normCtorValCached fuel pre ctx limit T nP c0.2 c0.1 r0.cv r0.typeH r0.cache r0.lc r0.uc with
-          | error _ => rw [hnr] at h1; exact nomatch h1
-          | ok rn =>
-            rw [hnr] at h1; dsimp only at h1
-            have hnm1 := normCtorValCached_name hnm0.symm hnr
-            cases hs : stripPisFO (nP + c0.2) rn.cv.type with
-            | none => rw [hs] at h1; exact nomatch h1
-            | some pS =>
-              rw [hs] at h1; dsimp only at h1
-              by_cases hrS : (!structCtorResidOkFO T lps nP c0.2 nIdx pS.2) = true
-              · rw [ite_eq_left hrS] at h1; exact nomatch h1
-              rw [ite_eq_right hrS] at h1
-              cases ho : openPisAtFvarsDirect nP rn.cv.type 0 with
-              | none => rw [ho] at h1; exact nomatch h1
-              | some cq =>
-                rw [ho] at h1; dsimp only at h1
-                cases hds : checkStructDomsAtCached fuel ctx limit 0 cq.1 tDoms nP rn.cache rn.lc with
-                | error _ => rw [hds] at h1; exact nomatch h1
-                | ok r2 =>
-                  rw [hds] at h1; dsimp only at h1
-                  cases hxq : openPisAtFvarsDirect c0.2 cq.2 nP with
-                  | none => rw [hxq] at h1; exact nomatch h1
-                  | some xq =>
-                    rw [hxq] at h1; dsimp only at h1
-                    by_cases hok : (!(exprEqFO xq.2.getAppFn (Expr.const T (levelParamsToLevels lps)) &&
-                        exprListEqFO (xq.2.getAppArgsFast.take nP) cq.1 &&
-                        Nat.beq xq.2.getAppArgsFast.length (nP + nIdx))) = true
-                    · rw [ite_eq_left hok] at h1; exact nomatch h1
-                    rw [ite_eq_right hok] at h1
-                    by_cases hidx : (!(hAllExprsResolveAtCLift ctx limit (xq.2.getAppArgsFast.drop nP) r2.cache r2.lc).ok) = true
-                    · rw [ite_eq_left hidx] at h1; exact nomatch h1
-                    rw [ite_eq_right hidx] at h1
-                    cases hfs : checkStructFieldSortsICached fuel ctx limit isProp large resSort nP xq.1 (xq.2.getAppArgsFast.drop nP) c0.2 _ _ with
-                    | error _ => rw [hfs] at h1; exact nomatch h1
-                    | ok r3 =>
-                      rw [hfs] at h1; obtain rfl := SilentM.ok.inj h1
-                      dsimp only; rw [hnm1, hnm0]; exact hproj0
-      cases hr : checkSumCtorsCached fuel pre ctx limit T lps nP nIdx resSort isProp large tDoms rest r1.cache r1.lc r1.uc with
-      | error _ => rw [hr] at h; exact nomatch h
-      | ok rr =>
-        rw [hr] at h; obtain rfl := SilentM.ok.inj h
-        intro c hc
-        rcases List.mem_cons.mp hc with rfl | hc'
-        · exact hnp1
-        · exact ih hr c hc'
-
-private theorem checkSumIndPreCached_name_props {fuel : Nat} {pre : Bool}
-    {ctx : FinalHEnv .anon} {limit : Nat} {sh : InductiveShape .anon}
-    {cache : CheckCache .anon} {lc : LiftCache .anon} {uc : UnliftCache .anon}
-    {r : SumIndPreRes .anon}
-    (h : checkSumIndPreCached fuel pre ctx limit sh cache lc uc = .ok r) :
-    r.cvTa.name = sh.cvT.name ∧
-    (ctx.indexedFind? limit sh.cvT.name).isNone = true ∧
-    keyIsProjFnShapeFO sh.cvT.name = false ∧
-    r.p₁.cvT.name = sh.cvT.name ∧
-    r.p₁.ctors.length = sh.ctors.length := by
-  have hfb : ∀ tyH₀ ca lc0 uc0,
-      checkSumIndPreFallback fuel pre ctx limit sh tyH₀ ca lc0 uc0 = .ok r →
-      r.cvTa.name = sh.cvT.name ∧ r.p₁.cvT.name = sh.cvT.name ∧ r.p₁.ctors.length = sh.ctors.length := by
-    intro tyH₀ ca lc0 uc0 hf
-    unfold checkSumIndPreFallback at hf
-    cases hw : whnfTelescopeCached fuel ctx 0 (sh.nP + sh.nIdx) tyH₀ ca lc0 uc0 with
-    | error _ => rw [hw] at hf; exact nomatch hf
-    | ok wt =>
-      rw [hw] at hf; dsimp only at hf
-      cases h2 : checkConstantValCached fuel pre ctx limit { sh.cvT with type := closeTelescope wt.bs 0 (.sort wt.sort) } wt.cache wt.lc wt.uc with
-      | error _ => rw [h2] at hf; exact nomatch hf
-      | ok r2 =>
-        rw [h2] at hf; dsimp only at hf
-        cases hs : stripPisFO (sh.nP + sh.nIdx) r2.cv.type with
-        | none => rw [hs] at hf; exact nomatch hf
-        | some p =>
-          rw [hs] at hf; dsimp only at hf
-          by_cases he : exprEqFO p.2 (.sort wt.sort) = true
-          · rw [ite_eq_left he] at hf; obtain rfl := SilentM.ok.inj hf
-            have hn2 : r2.cv.name = sh.cvT.name := (checkConstantValCached_name_props h2).1
-            exact ⟨hn2, rfl, rfl⟩
-          · rw [ite_eq_right he] at hf; exact nomatch hf
-  unfold checkSumIndPreCached at h
-  cases h0 : checkConstantValCached fuel pre ctx limit sh.cvT cache lc uc with
-  | error _ => rw [h0] at h; exact nomatch h
-  | ok r0 =>
-    rw [h0] at h; dsimp only at h
-    obtain ⟨hnm, hfr, hproj⟩ := checkConstantValCached_name_props h0
-    cases hs : stripPisFO (sh.nP + sh.nIdx) r0.cv.type with
-    | none => rw [hs] at h; obtain ⟨h1, h2, h3⟩ := hfb _ _ _ _ h; exact ⟨h1, hfr, hproj, h2, h3⟩
-    | some p =>
-      rw [hs] at h; dsimp only at h
-      cases htb : p.2 with
-      | sort s => rw [htb] at h; obtain rfl := SilentM.ok.inj h; exact ⟨hnm, hfr, hproj, rfl, rfl⟩
-      | _ => rw [htb] at h; obtain ⟨h1, h2, h3⟩ := hfb _ _ _ _ h; exact ⟨h1, hfr, hproj, h2, h3⟩
-
-private theorem checkNativeRecCached_name_props {fuel : Nat} {pre : Bool}
-    {ctx : FinalHEnv .anon} {limit : Nat} {p : NativeParts .anon}
-    {cvTa : ConstantVal .anon} {ctorsA : List (ConstantVal .anon × Nat)}
-    {cache : CheckCache .anon} {lc : LiftCache .anon} {uc : UnliftCache .anon}
-    {r : NativeRecRes .anon}
-    (h : checkNativeRecCached fuel pre ctx limit p cvTa ctorsA cache lc uc = .ok r) :
-    r.cvRa.name = p.cvR.name ∧
-    (ctx.indexedFind? limit p.cvR.name).isNone = true ∧
-    keyIsProjFnShapeFO p.cvR.name = false := by
-  unfold checkNativeRecCached at h
-  by_cases h1 : (!(nativeRecLpsOkFO p.toInductiveShape && p.recPinned)) = true
-  · rw [ite_eq_left h1] at h; exact nomatch h
-  rw [ite_eq_right h1] at h
-  cases h0 : checkConstantValCached fuel pre ctx limit p.cvR cache lc uc with
-  | error _ => rw [h0] at h; exact nomatch h
-  | ok r0 =>
-    rw [h0] at h; dsimp only at h
-    obtain ⟨hnm, hfr, hproj⟩ := checkConstantValCached_name_props h0
-    cases hr : structRecTyRDirect p.cvT.name p.cvT.levelParams p.elim p.large p.nP p.nIdx cvTa.type (nativeCtors4FO ctorsA p.kinds) with
-    | none => rw [hr] at h; exact nomatch h
-    | some recTy =>
-      rw [hr] at h; dsimp only at h
-      by_cases h2 : (!(hAllLevelParamsDefined p.cvR.levelParams (hLiftExprIC recTy r0.lc r0.cache).1 && HExpr.looseBVarsBounded 0 (hLiftExprIC recTy r0.lc r0.cache).1 && !HExpr.hasFvar (hLiftExprIC recTy r0.lc r0.cache).1)) = true
-      · rw [ite_eq_left h2] at h; exact nomatch h
-      rw [ite_eq_right h2] at h
-      by_cases h3 : (!(hConstsResolveAtC ctx limit (hLiftExprIC recTy r0.lc r0.cache).1 (hLiftExprIC recTy r0.lc r0.cache).2.2).1) = true
-      · rw [ite_eq_left h3] at h; exact nomatch h
-      rw [ite_eq_right h3] at h
-      by_cases hfe : hexprEqFO r0.typeH (hLiftExprIC recTy r0.lc r0.cache).1 = true
-      · rw [ite_eq_left hfe] at h; dsimp only at h
-        cases hrr : checkNativeRulesCached ctx limit p.cvR.levelParams p.cvT.name p.cvT.levelParams p.elim p.large p.nP p.nIdx cvTa.type (nativeCtors4FO ctorsA p.kinds) p.cvR.name (levelParamsToLevels p.cvR.levelParams) (nativeCtors4FO ctorsA p.kinds).length 0 (hConstsResolveAtC ctx limit (hLiftExprIC recTy r0.lc r0.cache).1 (hLiftExprIC recTy r0.lc r0.cache).2.2).cache (hLiftExprIC recTy r0.lc r0.cache).2.1 with
-        | error _ => rw [hrr] at h; exact nomatch h
-        | ok rr => rw [hrr] at h; obtain rfl := SilentM.ok.inj h; exact ⟨rfl, hfr, hproj⟩
-      · rw [ite_eq_right hfe] at h
-        cases hd : isDefEqCached fuel ctx 0 r0.typeH (hLiftExprIC recTy r0.lc r0.cache).1 (hConstsResolveAtC ctx limit (hLiftExprIC recTy r0.lc r0.cache).1 (hLiftExprIC recTy r0.lc r0.cache).2.2).cache with
-        | err => rw [hd] at h; exact nomatch h
-        | ok b c2 =>
-          rw [hd] at h; cases b with
-          | false => exact nomatch h
-          | true =>
-            dsimp only at h
-            cases hrr : checkNativeRulesCached ctx limit p.cvR.levelParams p.cvT.name p.cvT.levelParams p.elim p.large p.nP p.nIdx cvTa.type (nativeCtors4FO ctorsA p.kinds) p.cvR.name (levelParamsToLevels p.cvR.levelParams) (nativeCtors4FO ctorsA p.kinds).length 0 c2 (hLiftExprIC recTy r0.lc r0.cache).2.1 with
-            | error _ => rw [hrr] at h; exact nomatch h
-            | ok rr => rw [hrr] at h; obtain rfl := SilentM.ok.inj h; exact ⟨rfl, hfr, hproj⟩
-
-private theorem checkIndMembersCached_prefix {fuel : Nat} {pre : Bool}
-    {blockNames : List (Key .anon)} {caps : IndCaps .anon} :
-    ∀ {cs : List (ConstantInfo .anon)} {ctx : FinalHEnv .anon} {limit : Nat}
-      {env : Env .anon} {indTrie : FinalTrie .anon}
-      {cache : CheckCache .anon} {lc : LiftCache .anon} {uc : UnliftCache .anon}
-      {r : ModeledMembersRes .anon},
-      FinalHEnvShapeInv ctx →
-      (∀ k p, ctx.findSlot? k = some p → p.1.toNat ≤ limit) →
-      ctx.table.len.toNat ≤ limit →
-      limit + cs.length < 1073741823 →
-      checkIndMembersCached fuel pre blockNames caps ctx limit env indTrie cs cache lc uc = .ok r →
-      FinalHEnvShapeInv r.ctx ∧ limit ≤ r.limit ∧
-      (∀ k p, r.ctx.findSlot? k = some p → p.1.toNat ≤ r.limit) ∧
-      r.ctx.table.len.toNat ≤ r.limit ∧
-      FinalHEnvPrefix ctx limit r.ctx
-  | [], ctx, limit, _, _, _, _, _, _, hinv, hbd, hlen, _, h => by
-    unfold checkIndMembersCached at h; obtain rfl := SilentM.ok.inj h
-    exact ⟨FinalHEnv.refreshCaps_shape_inv hinv limit, Nat.le_refl _,
-      fun k p hp => hbd k p (by rwa [FinalHEnv.refreshCaps_findSlot?] at hp),
-      by rw [FinalHEnv.refreshCaps_table]; exact hlen,
-      (FinalHEnvPrefix.refl hbd).refresh_right⟩
-  | ci :: rest, ctx, limit, env, indTrie, cache, lc, uc, r, hinv, hbd, hlen, hlim, h => by
-    unfold checkIndMembersCached at h
-    cases h0 : checkMemberValCached fuel pre blockNames ctx limit ci.toConstantVal cache lc uc with
-    | error _ => rw [h0] at h; exact nomatch h
-    | ok r0 =>
-      rw [h0] at h; dsimp only at h
-      have ⟨hnm, hfr, hproj⟩ : r0.cv.name = ci.toConstantVal.name ∧
-          (ctx.indexedFind? limit ci.toConstantVal.name).isNone = true ∧
-          keyIsProjFnShapeFO ci.toConstantVal.name = false := by
-        unfold checkMemberValCached at h0
-        cases hcv : checkConstantValCached fuel pre ctx limit ci.toConstantVal cache lc uc with
-        | error _ => rw [hcv] at h0; exact nomatch h0
-        | ok rc =>
-          rw [hcv] at h0; dsimp only at h0
-          obtain ⟨hnm', hfr', hproj'⟩ := checkConstantValCached_name_props hcv
-          by_cases hm : keyIsModelSuffixFO rc.cv.name = true
-          · rw [ite_eq_left hm] at h0; exact nomatch h0
-          rw [ite_eq_right hm] at h0
-          cases hf : ctx.indexedFind? limit (auxKey rc.cv.name .model) with
-          | none => rw [hf] at h0; exact nomatch h0
-          | some hci =>
-            rw [hf] at h0; dsimp only at h0
-            cases hci with
-            | defnInfo cvmH _ _ =>
-              dsimp only at h0
-              by_cases hl : (!natListEqFO cvmH.levelParams rc.cv.levelParams) = true
-              · rw [ite_eq_left hl] at h0; exact nomatch h0
-              rw [ite_eq_right hl] at h0
-              by_cases he : hexprEqFO (hLiftExprIC (renameConstsBlock blockNames rc.cv.type) rc.lc rc.cache).1 cvmH.type = true
-              · rw [ite_eq_left he] at h0; obtain rfl := SilentM.ok.inj h0; exact ⟨hnm', hfr', hproj'⟩
-              · rw [ite_eq_right he] at h0; exact nomatch h0
-            | _ => exact nomatch h0
-      simp only [List.length_cons] at hlim
-      cases ci with
-      | indInfo _ _ =>
-        obtain ⟨hinv1, hbd1, hlen1, hp1⟩ := insertSlot_refresh_prefix hinv hbd hlen (by omega)
-          (hci := .indInfo ⟨r0.cv.name, r0.cv.levelParams, r0.typeH⟩ caps)
-          (by show (ctx.indexedFind? limit r0.cv.name).isNone = true; rw [hnm]; exact hfr)
-          (by show keyIsProjFnShapeFO r0.cv.name = false; rw [hnm]; exact hproj)
-        obtain ⟨hinv', hle', hbd', hlen', hp'⟩ := checkIndMembersCached_prefix hinv1 hbd1 hlen1 (by omega) h
-        exact ⟨hinv', Nat.le_trans (Nat.le_succ _) hle', hbd', hlen',
-          FinalHEnvPrefix.trans hbd (Nat.le_succ _) hp1 hp'⟩
-      | ctorInfo _ nP nF =>
-        obtain ⟨hinv1, hbd1, hlen1, hp1⟩ := insertSlot_refresh_prefix hinv hbd hlen (by omega)
-          (hci := .ctorInfo ⟨r0.cv.name, r0.cv.levelParams, r0.typeH⟩ nP nF)
-          (by show (ctx.indexedFind? limit r0.cv.name).isNone = true; rw [hnm]; exact hfr)
-          (by show keyIsProjFnShapeFO r0.cv.name = false; rw [hnm]; exact hproj)
-        obtain ⟨hinv', hle', hbd', hlen', hp'⟩ := checkIndMembersCached_prefix hinv1 hbd1 hlen1 (by omega) h
-        exact ⟨hinv', Nat.le_trans (Nat.le_succ _) hle', hbd', hlen',
-          FinalHEnvPrefix.trans hbd (Nat.le_succ _) hp1 hp'⟩
-      | _ => exact nomatch h
-
-private theorem provisionRecsCached_prefix {fuel : Nat} {pre : Bool}
-    {blockNames : List (Key .anon)} :
-    ∀ {recs : List (ConstantInfo .anon)} {ctx : FinalHEnv .anon} {limit : Nat}
-      {env : Env .anon} {cache : CheckCache .anon} {lc : LiftCache .anon} {uc : UnliftCache .anon}
-      {r : ProvisionRecsRes .anon},
-      FinalHEnvShapeInv ctx →
-      (∀ k p, ctx.findSlot? k = some p → p.1.toNat ≤ limit) →
-      ctx.table.len.toNat ≤ limit →
-      limit + recs.length < 1073741823 →
-      provisionRecsCached fuel pre blockNames ctx limit env recs cache lc uc = .ok r →
-      FinalHEnvShapeInv r.ctxSelf ∧ limit ≤ r.limitSelf ∧
-      (∀ k p, r.ctxSelf.findSlot? k = some p → p.1.toNat ≤ r.limitSelf) ∧
-      r.ctxSelf.table.len.toNat ≤ r.limitSelf ∧
-      FinalHEnvPrefix ctx limit r.ctxSelf ∧
-      (∀ pr ∈ r.checked, limit < pr.slot ∧ pr.slot ≤ r.limitSelf ∧
-        r.ctxSelf.findSlot? pr.cvA.name = some (UInt32.ofNat pr.slot,
-          .recInfo ⟨pr.cvA.name, pr.cvA.levelParams, pr.typeH⟩ pr.mI pr.rP []) ∧
-        keyIsProjFnShapeFO pr.cvA.name = false)
-  | [], ctx, limit, _, _, _, _, _, hinv, hbd, hlen, _, h => by
-    unfold provisionRecsCached at h; obtain rfl := SilentM.ok.inj h
-    exact ⟨FinalHEnv.refreshCaps_shape_inv hinv limit, Nat.le_refl _,
-      fun k p hp => hbd k p (by rwa [FinalHEnv.refreshCaps_findSlot?] at hp),
-      by rw [FinalHEnv.refreshCaps_table]; exact hlen,
-      (FinalHEnvPrefix.refl hbd).refresh_right, fun _ hm => nomatch hm⟩
-  | ci :: rest, ctx, limit, env, cache, lc, uc, r, hinv, hbd, hlen, hlim, h => by
-    unfold provisionRecsCached at h
-    cases ci with
-    | recInfo cv mI rP rules =>
-      cases h0 : checkMemberValCached fuel pre blockNames ctx limit _ cache lc uc with
-      | error _ => rw [h0] at h; exact nomatch h
-      | ok r0 =>
-        rw [h0] at h; dsimp only at h
-        have ⟨hnm, hfr, hproj⟩ : r0.cv.name = cv.name ∧
-            (ctx.indexedFind? limit cv.name).isNone = true ∧
-            keyIsProjFnShapeFO cv.name = false := by
-          unfold checkMemberValCached at h0
-          dsimp only [ConstantInfo.toConstantVal] at h0
-          cases hcv : checkConstantValCached fuel pre ctx limit cv cache lc uc with
-          | error _ => rw [hcv] at h0; exact nomatch h0
-          | ok rc =>
-            rw [hcv] at h0; dsimp only at h0
-            obtain ⟨hnm', hfr', hproj'⟩ := checkConstantValCached_name_props hcv
-            by_cases hm : keyIsModelSuffixFO rc.cv.name = true
-            · rw [ite_eq_left hm] at h0; exact nomatch h0
-            rw [ite_eq_right hm] at h0
-            cases hf : ctx.indexedFind? limit (auxKey rc.cv.name .model) with
-            | none => rw [hf] at h0; exact nomatch h0
-            | some hci =>
-              rw [hf] at h0; dsimp only at h0
-              cases hci with
-              | defnInfo cvmH _ _ =>
-                dsimp only at h0
-                by_cases hl : (!natListEqFO cvmH.levelParams rc.cv.levelParams) = true
-                · rw [ite_eq_left hl] at h0; exact nomatch h0
-                rw [ite_eq_right hl] at h0
-                by_cases he : hexprEqFO (hLiftExprIC (renameConstsBlock blockNames rc.cv.type) rc.lc rc.cache).1 cvmH.type = true
-                · rw [ite_eq_left he] at h0; obtain rfl := SilentM.ok.inj h0; exact ⟨hnm', hfr', hproj'⟩
-                · rw [ite_eq_right he] at h0; exact nomatch h0
-              | _ => exact nomatch h0
-        simp only [List.length_cons] at hlim
-        let hci0 : HConstInfo .anon := .recInfo ⟨r0.cv.name, r0.cv.levelParams, r0.typeH⟩ mI rP []
-        obtain ⟨hinv1, hbd1, hlen1, hp1⟩ := insertSlot_refresh_prefix hinv hbd hlen (by omega)
-          (hci := hci0)
-          (by show (ctx.indexedFind? limit r0.cv.name).isNone = true; rw [hnm]; exact hfr)
-          (by show keyIsProjFnShapeFO r0.cv.name = false; rw [hnm]; exact hproj)
-        cases hrp : provisionRecsCached fuel pre blockNames _ (limit + 1) _ rest r0.cache r0.lc r0.uc with
-        | error _ => rw [hrp] at h; exact nomatch h
-        | ok rp =>
-          rw [hrp] at h; obtain rfl := SilentM.ok.inj h
-          obtain ⟨hinv', hle', hbd', hlen', hp', hchk⟩ := provisionRecsCached_prefix hinv1 hbd1 hlen1 (by omega) hrp
-          have hsFresh : ∀ k p, ctx.findSlot? k = some p → p.1.toNat ≠ limit + 1 :=
-            fun k p hp => by have := hbd k p hp; omega
-          have hself1 : ((ctx.insertSlot (UInt32.ofNat (limit + 1)) hci0).refreshCaps (limit + 1)).findSlot?
-              r0.cv.name = some (UInt32.ofNat (limit + 1), hci0) := by
-            rw [FinalHEnv.refreshCaps_findSlot?]
-            exact (FinalHEnv.insertSlot_shape_spec hinv (by omega) (slot := limit + 1) (by omega) (by omega) hsFresh hci0).2.2.2.1
-          refine ⟨hinv', Nat.le_trans (Nat.le_succ _) hle', hbd', hlen',
-            FinalHEnvPrefix.trans hbd (Nat.le_succ _) hp1 hp', fun pr hpr => ?_⟩
-          rcases List.mem_cons.mp hpr with rfl | hpr'
-          · exact ⟨Nat.lt_succ_self _, hle', hp'.findSlot_eq _ _ hself1, by rw [hnm]; exact hproj⟩
-          · obtain ⟨hl, hr, hfs, hpj⟩ := hchk pr hpr'
-            exact ⟨Nat.lt_trans (Nat.lt_succ_self _) hl, hr, hfs, hpj⟩
-    | _ => exact nomatch h
-
-private theorem finalizeModeledRecsH_prefix {ctx₀ : FinalHEnv .anon} {limit₀ limit : Nat}
-    {env : Env .anon} {indTrie : FinalTrie .anon} {lc : LiftCache .anon}
-    (hbd₀ : ∀ k p, ctx₀.findSlot? k = some p → p.1.toNat ≤ limit₀)
-    (hlim_lt : limit < 1073741823) :
-    ∀ {recs : List (CheckedModeledRecH .anon)} {ctx : FinalHEnv .anon},
-      FinalHEnvShapeInv ctx →
-      (∀ k p, ctx.findSlot? k = some p → p.1.toNat ≤ limit) →
-      ctx.table.len.toNat ≤ limit →
-      limit₀ ≤ limit →
-      FinalHEnvPrefix ctx₀ limit₀ ctx →
-      (∀ r ∈ recs, limit₀ < r.slot ∧ r.slot ≤ limit ∧ keyIsProjFnShapeFO r.cvA.name = false ∧
-        ∃ old, ctx.findSlot? r.cvA.name = some (UInt32.ofNat r.slot, old)) →
-      let out := finalizeModeledRecsH ctx env indTrie lc recs
-      FinalHEnvShapeInv out.1 ∧
-      (∀ k p, out.1.findSlot? k = some p → p.1.toNat ≤ limit) ∧
-      out.1.table.len.toNat ≤ limit ∧
-      FinalHEnvPrefix ctx₀ limit₀ out.1
-  | [], ctx, hinv, hbd, hlen, _, hp, _ => ⟨hinv, hbd, hlen, hp⟩
-  | r :: rest, ctx, hinv, hbd, hlen, hle, hp, hrecs => by
-    unfold finalizeModeledRecsH
-    obtain ⟨hgt, hrle, hproj, old, hold⟩ := hrecs r List.mem_cons_self
-    let hci : HConstInfo .anon :=
-      .recInfo ⟨r.cvA.name, r.cvA.levelParams, r.typeH⟩ r.mI r.rP (hLiftRecRulesMemo r.rules lc).1
-    have hslot_val : (UInt32.ofNat r.slot).toNat = r.slot :=
-      u32_toNat_ofNat_of_lt (by omega)
-    obtain ⟨hinv1, hnat1, hlen1, hself1, hother1⟩ :=
-      FinalHEnv.insertSlot_overwrite_shape_spec hinv (by omega) (slot := r.slot) (by omega) (by omega) hci ⟨old, hold⟩
-    have hbd1 : ∀ k p, (ctx.insertSlot (UInt32.ofNat r.slot) hci).findSlot? k = some p →
-        p.1.toNat ≤ limit := by
-      intro k p hp0
-      by_cases hk : k = r.cvA.name
-      · subst hk; change (ctx.insertSlot (UInt32.ofNat r.slot) hci).findSlot? hci.name = some p at hp0
-        rw [hself1] at hp0; obtain rfl := Option.some.inj hp0; rw [hslot_val]; exact hrle
-      · rw [hother1 k hk] at hp0; exact hbd k p hp0
-    have hp1 : FinalHEnvPrefix ctx₀ limit₀ (ctx.insertSlot (UInt32.ofNat r.slot) hci) := by
-      refine ⟨fun k p hp0 => ?_, fun k p hn hp0 => ?_, hnat1.trans hp.natOps_eq,
-        fun T hT => ⟨fun p hp0 => ?_, fun i p hp0 => ?_⟩⟩
-      · have hc := hp.findSlot_eq k p hp0
-        by_cases hk : k = r.cvA.name
-        · subst hk; rw [hc] at hold; cases hold
-          have hle0 := hbd₀ r.cvA.name _ hp0
-          rw [hslot_val] at hle0; omega
-        · rw [hother1 k hk]; exact hc
-      · by_cases hk : k = r.cvA.name
-        · subst hk; change (ctx.insertSlot (UInt32.ofNat r.slot) hci).findSlot? hci.name = some p at hp0
-          rw [hself1] at hp0; obtain rfl := Option.some.inj hp0; rw [hslot_val]; exact hgt
-        · rw [hother1 k hk] at hp0; exact hp.findSlot_new_gt k p hn hp0
-      · by_cases hk : projTableName T = r.cvA.name
-        · have : keyIsProjFnShapeFO r.cvA.name = true := by rw [← hk]; rfl
-          rw [hproj] at this; exact nomatch this
-        · rw [hother1 _ hk] at hp0
-          exact (hp.noLateAux T (by
-            unfold FinalHEnv.indexedFind? at hT ⊢
-            by_cases hk2 : T = r.cvA.name
-            · rw [hk2] at hT
-              rw [show (ctx.insertSlot (UInt32.ofNat r.slot) hci).findSlot? r.cvA.name = some (UInt32.ofNat r.slot, hci) from hself1] at hT
-              dsimp only at hT
-              split at hT
-              · next hle' => have := Nat.le_of_ble_eq_true hle'; rw [hslot_val] at this; omega
-              · exact nomatch hT
-            · rwa [hother1 T hk2] at hT)).1 p hp0
-      · by_cases hk : projFnName T i = r.cvA.name
-        · have : keyIsProjFnShapeFO r.cvA.name = true := by rw [← hk]; rfl
-          rw [hproj] at this; exact nomatch this
-        · rw [hother1 _ hk] at hp0
-          exact (hp.noLateAux T (by
-            unfold FinalHEnv.indexedFind? at hT ⊢
-            by_cases hk2 : T = r.cvA.name
-            · rw [hk2] at hT
-              rw [show (ctx.insertSlot (UInt32.ofNat r.slot) hci).findSlot? r.cvA.name = some (UInt32.ofNat r.slot, hci) from hself1] at hT
-              dsimp only at hT
-              split at hT
-              · next hle' => have := Nat.le_of_ble_eq_true hle'; rw [hslot_val] at this; omega
-              · exact nomatch hT
-            · rwa [hother1 T hk2] at hT)).2 i p hp0
-    exact finalizeModeledRecsH_prefix hbd₀ hlim_lt hinv1 hbd1 (Nat.le_trans (Nat.le_of_eq hlen1) hlen) hle hp1 fun x hx => by
-      obtain ⟨hg, hl, hpj, ox, hox⟩ := hrecs x (List.mem_cons_of_mem _ hx)
-      refine ⟨hg, hl, hpj, ?_⟩
-      by_cases hk : x.cvA.name = r.cvA.name
-      · have hseq : x.slot = r.slot := by
-          rw [hk, hold] at hox
-          have heq := congrArg (fun p => p.1.toNat) (Option.some.inj hox)
-          rw [u32_toNat_ofNat_of_lt (by omega), u32_toNat_ofNat_of_lt (by omega)] at heq
-          exact heq.symm
-        exact ⟨hci, by rw [hk, hseq]; change (ctx.insertSlot (UInt32.ofNat r.slot) hci).findSlot? hci.name = _; exact hself1⟩
-      · exact ⟨ox, by rw [hother1 _ hk]; exact hox⟩
-
-private theorem checkModeledRecsLoop_sub {fuel : Nat} {ctx₂ : FinalHEnv .anon} {limit₂ : Nat}
-    {ctxSelf : FinalHEnv .anon} {limitSelf : Nat} {blockNames : List (Key .anon)} :
-    ∀ {ps : List (ProvisionedRecH .anon)} {cache : CheckCache .anon}
-      {lc : LiftCache .anon} {uc : UnliftCache .anon} {res : CheckedModeledRecsRes .anon},
-      checkModeledRecsLoop fuel ctx₂ limit₂ ctxSelf limitSelf blockNames ps cache lc uc = .ok res →
-      ∀ r ∈ res.recs, ∃ p ∈ ps, r.slot = p.slot ∧ r.cvA.name = p.cvA.name
-  | [], _, _, _, _, h => by
-    unfold checkModeledRecsLoop at h; obtain rfl := SilentM.ok.inj h
-    intro _ hm; exact nomatch hm
-  | p :: rest, cache, lc, uc, res, h => by
-    unfold checkModeledRecsLoop at h
-    split at h; · exact nomatch h
-    cases hr : checkModeledRecsLoop fuel ctx₂ limit₂ ctxSelf limitSelf blockNames rest _ _ _ with
-    | error _ => rw [hr] at h; exact nomatch h
-    | ok r2 =>
-      rw [hr] at h; obtain rfl := SilentM.ok.inj h
-      intro r hr0
-      rcases List.mem_cons.mp hr0 with rfl | hr'
-      · exact ⟨p, List.mem_cons_self, rfl, rfl⟩
-      · obtain ⟨p', hp', hs, hn⟩ := checkModeledRecsLoop_sub hr r hr'
-        exact ⟨p', List.mem_cons_of_mem _ hp', hs, hn⟩
-
-private theorem checkModeledCached_prefix {fuel : Nat} {pre : Bool}
-    {st st' : CachedCheckState .anon} {block : List (ConstantInfo .anon)}
-    (hinv : FinalHEnvShapeInv st.ctx)
-    (hbd : ∀ k p, st.ctx.findSlot? k = some p → p.1.toNat ≤ st.limit)
-    (hlen : st.ctx.table.len.toNat ≤ st.limit)
-    (h : checkModeledCached fuel pre st block = .ok st') :
-    FinalHEnvShapeInv st'.ctx ∧ st.limit ≤ st'.limit ∧
-    (∀ k p, st'.ctx.findSlot? k = some p → p.1.toNat ≤ st'.limit) ∧
-    st'.ctx.table.len.toNat ≤ st'.limit ∧
-    FinalHEnvPrefix st.ctx st.limit st'.ctx := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
-  dsimp only at hinv hbd hlen ⊢
-  unfold checkModeledCached at h; dsimp only at h
-  split at h; · exact nomatch h
-  next hlim =>
-  have hlt : limit + block.length + 1 < 1073741823 := by
-    cases hb : Nat.ble 1073741823 (limit + block.length + 1) with
-    | true => exact absurd hb hlim
-    | false =>
-      have : ¬ (1073741823 ≤ limit + block.length + 1) :=
-        fun h1 => by rw [Nat.ble_eq_true_of_le h1] at hb; exact nomatch hb
-      omega
-  split at h; · exact nomatch h
-  next hsf =>
-  have hnr_le : (filterNonRecs block).length ≤ block.length := by
-    clear h hlt hlim hsf
-    induction block with
-    | nil => exact Nat.le_refl 0
-    | cons c rest ih =>
-      cases c <;> simp only [filterNonRecs, List.length_cons] <;>
-        first | exact Nat.succ_le_succ ih | exact Nat.le_trans ih (Nat.le_succ _)
-  have hr_le : (filterRecs block).length ≤ block.length := by
-    clear h hlt hlim hsf hnr_le
-    induction block with
-    | nil => exact Nat.le_refl 0
-    | cons c rest ih =>
-      cases c <;> simp only [filterRecs, List.length_cons] <;>
-        first | exact Nat.succ_le_succ ih | exact Nat.le_trans ih (Nat.le_succ _)
-  cases hm : checkIndMembersCached fuel pre (mapConstNames block) {} ctx limit env indTrie
-      (filterNonRecs block) cache lc uc with
-  | error _ => rw [hm] at h; exact nomatch h
-  | ok rM =>
-    rw [hm] at h; dsimp only at h
-    obtain ⟨hinvM, hleM, hbdM, hlenM, hpM⟩ := checkIndMembersCached_prefix hinv hbd hlen (by omega) hm
-    cases hrecs : filterRecs block with
-    | nil =>
-      rw [hrecs] at h; obtain rfl := SilentM.ok.inj h
-      exact ⟨hinvM, hleM, hbdM, hlenM, hpM⟩
-    | cons r0 rs0 =>
-      rw [hrecs] at h; dsimp only at h
-      split at h; · exact nomatch h
-      cases hp : provisionRecsCached fuel pre (mapConstNames block) rM.ctx rM.limit rM.env
-          (r0 :: rs0) (CheckCache.empty 256 512 512 128) rM.lc rM.uc with
-      | error _ => rw [hp] at h; exact nomatch h
-      | ok rP =>
-        rw [hp] at h; dsimp only at h
-        have hnr_r_sum : (filterNonRecs block).length + (filterRecs block).length = block.length := by
-          clear h hm hp hrecs hlt hlim hsf hnr_le hr_le
-          induction block with
-          | nil => rfl
-          | cons c rest ih =>
-            cases c <;> simp only [filterNonRecs, filterRecs, List.length_cons] <;>
-              first | (rw [Nat.succ_add]; exact congrArg Nat.succ ih)
-                    | (rw [Nat.add_succ]; exact congrArg Nat.succ ih)
-        have hlimM : rM.limit ≤ limit + (filterNonRecs block).length := by
-          clear hp h hrecs
-          have go : ∀ (cs : List (ConstantInfo .anon)) (c0 : FinalHEnv .anon) (l0 : Nat)
-              (e0 : Env .anon) (t0 : FinalTrie .anon) (ca0 : CheckCache .anon)
-              (lc0 : LiftCache .anon) (uc0 : UnliftCache .anon) (rr : ModeledMembersRes .anon),
-              checkIndMembersCached fuel pre (mapConstNames block) {} c0 l0 e0 t0 cs ca0 lc0 uc0 = .ok rr →
-              rr.limit ≤ l0 + cs.length := by
-            intro cs; induction cs with
-            | nil => intro c0 l0 _ _ _ _ _ rr hh; unfold checkIndMembersCached at hh; obtain rfl := SilentM.ok.inj hh; simp
-            | cons x xs ih =>
-              intro c0 l0 e0 t0 ca0 lc0 uc0 rr hh; unfold checkIndMembersCached at hh
-              split at hh; · exact nomatch hh
-              cases x with
-              | indInfo _ _ => have := ih _ (l0 + 1) _ _ _ _ _ rr hh; simp only [List.length_cons]; omega
-              | ctorInfo _ _ _ => have := ih _ (l0 + 1) _ _ _ _ _ rr hh; simp only [List.length_cons]; omega
-              | _ => exact nomatch hh
-          exact go _ _ _ _ _ _ _ _ _ hm
-        have hlimP : rP.limitSelf ≤ rM.limit + (r0 :: rs0).length := by
-          clear h hrecs
-          have go : ∀ (cs : List (ConstantInfo .anon)) (c0 : FinalHEnv .anon) (l0 : Nat)
-              (e0 : Env .anon) (ca0 : CheckCache .anon) (lc0 : LiftCache .anon)
-              (uc0 : UnliftCache .anon) (rr : ProvisionRecsRes .anon),
-              provisionRecsCached fuel pre (mapConstNames block) c0 l0 e0 cs ca0 lc0 uc0 = .ok rr →
-              rr.limitSelf ≤ l0 + cs.length := by
-            intro cs; induction cs with
-            | nil => intro c0 l0 _ _ _ _ rr hh; unfold provisionRecsCached at hh; obtain rfl := SilentM.ok.inj hh; simp
-            | cons x xs ih =>
-              intro c0 l0 e0 ca0 lc0 uc0 rr hh; unfold provisionRecsCached at hh
-              cases x with
-              | recInfo _ _ _ _ =>
-                cases h0 : checkMemberValCached fuel pre (mapConstNames block) c0 l0 _ ca0 lc0 uc0 with
-                | error _ => rw [h0] at hh; exact nomatch hh
-                | ok r0 =>
-                  rw [h0] at hh; dsimp only at hh
-                  cases h1 : provisionRecsCached fuel pre (mapConstNames block) _ (l0 + 1) _ xs _ _ _ with
-                  | error _ => rw [h1] at hh; exact nomatch hh
-                  | ok rp => rw [h1] at hh; obtain rfl := SilentM.ok.inj hh; have := ih _ _ _ _ _ _ _ h1; simp only [List.length_cons]; omega
-              | _ => exact nomatch hh
-          exact go _ _ _ _ _ _ _ _ hp
-        have hrlen : (r0 :: rs0).length = (filterRecs block).length := by rw [hrecs]
-        obtain ⟨hinvP, hleP, hbdP, hlenP, hpP, hchk⟩ :=
-          provisionRecsCached_prefix hinvM hbdM hlenM (by omega) hp
-        cases hl : checkModeledRecsLoop fuel rP.ctxSelf rM.limit rP.ctxSelf rP.limitSelf
-            (mapConstNames block) rP.checked rP.cache rP.lc rP.uc with
-        | error _ => rw [hl] at h; exact nomatch h
-        | ok rC =>
-          rw [hl] at h; obtain rfl := SilentM.ok.inj h
-          have hpMP := FinalHEnvPrefix.trans hbd hleM hpM hpP
-          obtain ⟨hinvF, hbdF, hlenF, hpF⟩ := finalizeModeledRecsH_prefix hbd (by omega)
-            hinvP hbdP hlenP (Nat.le_trans hleM hleP) hpMP
-            (fun r hr => by
-              obtain ⟨pr, hpr, hsr, hnr⟩ := checkModeledRecsLoop_sub hl r hr
-              obtain ⟨hgt, hrle, hfs, hpj⟩ := hchk pr hpr
-              exact ⟨Nat.lt_of_le_of_lt hleM (hsr ▸ hgt), hsr ▸ hrle, hnr ▸ hpj,
-                _, by rw [hnr, hsr]; exact hfs⟩)
-          exact ⟨FinalHEnv.refreshCaps_shape_inv hinvF _, Nat.le_trans hleM hleP,
-            fun k p hp0 => hbdF k p (by rwa [FinalHEnv.refreshCaps_findSlot?] at hp0),
-            by rw [FinalHEnv.refreshCaps_table]; exact hlenF, hpF.refresh_right⟩
-
-private theorem checkNativeTableCached_prefix {p : NativeParts .anon}
-    {ctorsA : List (ConstantVal .anon × Nat)} {sortss : List (List Level)}
-    {ctx₃ : FinalHEnv .anon} {limit₃ : Nat} {env₃ : Env .anon} {indTrie₃ : FinalTrie .anon}
-    {cache : CheckCache .anon} {lc : LiftCache .anon} {uc : UnliftCache .anon}
-    {st' : CachedCheckState .anon}
-    (hinv : FinalHEnvShapeInv ctx₃)
-    (hbd : ∀ k q, ctx₃.findSlot? k = some q → q.1.toNat ≤ limit₃)
-    (hlen : ctx₃.table.len.toNat ≤ limit₃)
-    (hlim : limit₃ < 1073741823)
-    (h : checkNativeTableCached p ctorsA sortss ctx₃ limit₃ env₃ indTrie₃ cache lc uc = .ok st') :
-    FinalHEnvShapeInv st'.ctx ∧ limit₃ ≤ st'.limit ∧
-    (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
-    st'.ctx.table.len.toNat ≤ st'.limit ∧
-    (∀ k q, ctx₃.findSlot? k = some q → st'.ctx.findSlot? k = some q) ∧
-    (∀ k q, ctx₃.findSlot? k = none → st'.ctx.findSlot? k = some q → limit₃ < q.1.toNat) ∧
-    st'.ctx.natOps = ctx₃.natOps ∧
-    (∀ k q, st'.ctx.findSlot? k = some q → ctx₃.findSlot? k = some q ∨ k = projTableName p.cvT.name) := by
-  have hrefl : st'.ctx = ctx₃ ∧ st'.limit = limit₃ →
-      FinalHEnvShapeInv st'.ctx ∧ limit₃ ≤ st'.limit ∧
-      (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
-      st'.ctx.table.len.toNat ≤ st'.limit ∧
-      (∀ k q, ctx₃.findSlot? k = some q → st'.ctx.findSlot? k = some q) ∧
-      (∀ k q, ctx₃.findSlot? k = none → st'.ctx.findSlot? k = some q → limit₃ < q.1.toNat) ∧
-      st'.ctx.natOps = ctx₃.natOps ∧
-      (∀ k q, st'.ctx.findSlot? k = some q → ctx₃.findSlot? k = some q ∨ k = projTableName p.cvT.name) := by
-    rintro ⟨hc, hl⟩; rw [hc, hl]
-    exact ⟨hinv, Nat.le_refl _, hbd, hlen, (fun _ _ hx => hx),
-      (fun _ _ hn hs => by rw [hn] at hs; exact nomatch hs), rfl, (fun _ _ hx => Or.inl hx)⟩
-  unfold checkNativeTableCached at h
-  cases ctorsA with
-  | nil => obtain rfl := SilentM.ok.inj h; exact hrefl ⟨rfl, rfl⟩
-  | cons cA restC =>
-    cases restC with
-    | cons _ _ => obtain rfl := SilentM.ok.inj h; exact hrefl ⟨rfl, rfl⟩
-    | nil =>
-      cases sortss with
-      | nil => obtain rfl := SilentM.ok.inj h; exact hrefl ⟨rfl, rfl⟩
-      | cons sorts restS =>
-        cases restS with
-        | cons _ _ => obtain rfl := SilentM.ok.inj h; exact hrefl ⟨rfl, rfl⟩
-        | nil =>
-          dsimp only at h
-          by_cases hn0 : Nat.beq p.nIdx 0 = true
-          · rw [ite_eq_left hn0] at h
-            unfold checkStructProjTableCached at h
-            cases hb : structProjBodiesDirect p.cvT.name p.nP cA.2 cA.1.type with
-            | none => rw [hb] at h; exact nomatch h
-            | some bodies =>
-              rw [hb] at h; dsimp only at h
-              by_cases h1 : (!Nat.beq bodies.size cA.2) = true
-              · rw [ite_eq_left h1] at h; exact nomatch h
-              rw [ite_eq_right h1] at h
-              by_cases h2 : (!allProjFnFreeH ctx₃ limit₃ p.cvT.name cA.2) = true
-              · rw [ite_eq_left h2] at h; exact nomatch h
-              rw [ite_eq_right h2] at h
-              by_cases hhas : ctx₃.hasAt limit₃ (projTableName p.cvT.name) = true
-              · rw [ite_eq_left hhas] at h; exact nomatch h
-              rw [ite_eq_right hhas] at h
-              by_cases h4 : (!(liftCheckProjBodiesGo ctx₃ limit₃ p.cvT.levelParams p.nP bodies cA.2 0 ((Array.emptyWithCapacity cA.2).push HExpr.dummy).pop cache lc).ok) = true
-              · rw [ite_eq_left h4] at h; exact nomatch h
-              rw [ite_eq_right h4] at h
-              obtain rfl := SilentM.ok.inj h
-              have hnone : ctx₃.findSlot? (projTableName p.cvT.name) = none := by
-                rw [FinalHEnv.hasAt_eq] at hhas
-                unfold FinalHEnv.indexedFind? at hhas
-                cases hs : ctx₃.findSlot? (projTableName p.cvT.name) with
+    have hnb_ci := hnb ci List.mem_cons_self
+    have hidx0 : ∀ K, (ctx.insertSlot (UInt32.ofNat (limit + 1)) hci).indexedFind? limit₀ K =
+        ctx₀.indexedFind? limit₀ K := by
+      intro K; unfold FinalHEnv.indexedFind?
+      by_cases hK : K = hci.name
+      · subst hK; rw [hself1]; dsimp only; rw [hslot_val]
+        have hgt : ¬ (limit + 1 ≤ limit₀) := by omega
+        have hbf : (limit + 1).ble limit₀ = false := by
+          cases hb : (limit + 1).ble limit₀ with
+          | false => rfl
+          | true => exact absurd (Nat.le_of_ble_eq_true hb) hgt
+        rw [hbf]
+        cases h0 : ctx₀.findSlot? hci.name with
+        | none => rfl
+        | some q =>
+          have := hp₀.findSlot_eq _ _ h0
+          rw [hname] at this; rw [hnone] at this; exact nomatch this
+      · rw [hother1 K hK]
+        cases h0 : ctx₀.findSlot? K with
+        | none =>
+          cases h1 : ctx.findSlot? K with
+          | none => rfl
+          | some q =>
+            have hgt := hp₀.findSlot_new_gt K q h0 h1
+            have hbf : q.1.toNat.ble limit₀ = false := by
+              cases hb : q.1.toNat.ble limit₀ with
+              | false => rfl
+              | true => have := Nat.le_of_ble_eq_true hb; omega
+            simp [hbf]
+        | some q =>
+          rw [hp₀.findSlot_eq K q h0]
+    have hp1 : FinalHEnvPrefix ctx₀ limit₀ (ctx.insertSlot (UInt32.ofNat (limit + 1)) hci) := by
+      refine ⟨fun k p hp => ?_, fun k p hn hp => ?_, hnat1.trans hp₀.natOps_eq,
+        fun T hT => ⟨fun p hp => ?_, fun i p hp => ?_⟩⟩
+      · have hcp := hp₀.findSlot_eq k p hp
+        by_cases hk : k = hci.name
+        · subst hk; rw [hname] at hcp; rw [hnone] at hcp; exact nomatch hcp
+        · rw [hother1 k hk]; exact hcp
+      · by_cases hk : k = hci.name
+        · subst hk; rw [hself1] at hp; obtain rfl := Option.some.inj hp; rw [hslot_val]; omega
+        · rw [hother1 k hk] at hp; exact hp₀.findSlot_new_gt k p hn hp
+      · by_cases hk : projTableName T = hci.name
+        · rw [hname] at hk
+          cases ci with
+          | projInfo tbl =>
+            dsimp only [hAddedNoBackAuxOne] at hnb_ci
+            have hTeq : tbl.structName = T := projTableName_inj hk.symm
+            rw [hTeq] at hnb_ci
+            rw [hidx0 T] at hT
+            cases h0 : ctx₀.indexedFind? limit₀ T with
+            | none => rw [h0] at hT; exact nomatch hT
+            | some _ => rw [h0] at hnb_ci; exact nomatch hnb_ci
+          | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+            dsimp only [hAddedNoBackAuxOne] at hnb_ci
+            have hpf : keyIsProjFnShapeFO (projTableName T) = true := rfl
+            rw [hk] at hpf; rw [hpf] at hnb_ci; exact nomatch hnb_ci
+        · rw [hother1 _ hk] at hp
+          exact (hp₀.noLateAux T (by
+            have hctxT : ctx.indexedFind? limit₀ T = ctx₀.indexedFind? limit₀ T := by
+              unfold FinalHEnv.indexedFind?
+              cases h0 : ctx₀.findSlot? T with
+              | none =>
+                cases h1 : ctx.findSlot? T with
                 | none => rfl
                 | some q =>
-                  rw [hs] at hhas; dsimp only at hhas
-                  rw [Nat.ble_eq_true_of_le (hbd _ q hs)] at hhas; exact nomatch hhas
-              let hci : HConstInfo .anon := .projInfo ⟨p.cvT.name, p.cvT.levelParams, p.nP, cA.1.name, cA.2, p.resSort,
-                (liftCheckProjBodiesGo ctx₃ limit₃ p.cvT.levelParams p.nP bodies cA.2 0 ((Array.emptyWithCapacity cA.2).push HExpr.dummy).pop cache lc).bodies,
-                structProjGuardsDirect cA.1.type p.nP cA.2 sorts, 1⟩
-              have hsFresh : ∀ k q, ctx₃.findSlot? k = some q → q.1.toNat ≠ limit₃ + 1 :=
-                fun k q hq => by have := hbd k q hq; omega
-              obtain ⟨hinv1, hnat1, hlen1, hself1, hother1⟩ :=
-                FinalHEnv.insertSlot_shape_spec hinv (by omega) (slot := limit₃ + 1) (by omega) (by omega) hsFresh hci
-              have hslot_val : (UInt32.ofNat (limit₃ + 1)).toNat = limit₃ + 1 :=
-                u32_toNat_ofNat_of_lt (by omega)
-              have hrf := FinalHEnv.refreshCaps_findSlot? (ctx₃.insertSlot (UInt32.ofNat (limit₃ + 1)) hci) (limit₃ + 1)
-              refine ⟨FinalHEnv.refreshCaps_shape_inv hinv1 _, Nat.le_succ _, ?_, ?_, ?_, ?_, ?_, ?_⟩
-              · intro k q hq; rw [hrf] at hq
-                by_cases hk : k = projTableName p.cvT.name
-                · rw [hk] at hq
-                  rw [show (ctx₃.insertSlot (UInt32.ofNat (limit₃ + 1)) hci).findSlot? (projTableName p.cvT.name) = some (UInt32.ofNat (limit₃ + 1), hci) from hself1] at hq
-                  obtain rfl := Option.some.inj hq; rw [hslot_val]; exact Nat.le_refl _
-                · rw [hother1 k hk] at hq; exact Nat.le_trans (hbd k q hq) (Nat.le_succ _)
-              · rw [FinalHEnv.refreshCaps_table]; dsimp only [hci] at hlen1; show _ ≤ limit₃ + 1; omega
-              · intro k q hq; rw [hrf]
-                by_cases hk : k = projTableName p.cvT.name
-                · subst hk; rw [hnone] at hq; exact nomatch hq
-                · rw [hother1 k hk]; exact hq
-              · intro k q hn hq; rw [hrf] at hq
-                by_cases hk : k = projTableName p.cvT.name
-                · rw [hk] at hq
-                  rw [show (ctx₃.insertSlot (UInt32.ofNat (limit₃ + 1)) hci).findSlot? (projTableName p.cvT.name) = some (UInt32.ofNat (limit₃ + 1), hci) from hself1] at hq
-                  obtain rfl := Option.some.inj hq; rw [hslot_val]; omega
-                · rw [hother1 k hk] at hq; rw [hn] at hq; exact nomatch hq
-              · rw [FinalHEnv.refreshCaps_natOps]; exact hnat1
-              · intro k q hq; rw [hrf] at hq
-                by_cases hk : k = projTableName p.cvT.name
-                · exact Or.inr hk
-                · rw [hother1 k hk] at hq; exact Or.inl hq
-          · rw [ite_eq_right hn0] at h; obtain rfl := SilentM.ok.inj h; exact hrefl ⟨rfl, rfl⟩
+                  have hgt := hp₀.findSlot_new_gt T q h0 h1
+                  have hbf : q.1.toNat.ble limit₀ = false := by
+                    cases hb : q.1.toNat.ble limit₀ with
+                    | false => rfl
+                    | true => have := Nat.le_of_ble_eq_true hb; omega
+                  simp [hbf]
+              | some q => rw [hp₀.findSlot_eq T q h0]
+            rw [hctxT]; rwa [hidx0 T] at hT)).1 p hp
+      · by_cases hk : projFnName T i = hci.name
+        · rw [hname] at hk
+          cases ci with
+          | projInfo _ => exact nomatch hk
+          | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+            dsimp only [hAddedNoBackAuxOne] at hnb_ci
+            have hpf : keyIsProjFnShapeFO (projFnName T i) = true := rfl
+            rw [hk] at hpf; rw [hpf] at hnb_ci; exact nomatch hnb_ci
+        · rw [hother1 _ hk] at hp
+          exact (hp₀.noLateAux T (by
+            have hctxT : ctx.indexedFind? limit₀ T = ctx₀.indexedFind? limit₀ T := by
+              unfold FinalHEnv.indexedFind?
+              cases h0 : ctx₀.findSlot? T with
+              | none =>
+                cases h1 : ctx.findSlot? T with
+                | none => rfl
+                | some q =>
+                  have hgt := hp₀.findSlot_new_gt T q h0 h1
+                  have hbf : q.1.toNat.ble limit₀ = false := by
+                    cases hb : q.1.toNat.ble limit₀ with
+                    | false => rfl
+                    | true => have := Nat.le_of_ble_eq_true hb; omega
+                  simp [hbf]
+              | some q => rw [hp₀.findSlot_eq T q h0]
+            rw [hctxT]; rwa [hidx0 T] at hT)).2 i p hp
+    obtain ⟨hinv', hle', hbd', hlen', hp'⟩ :=
+      ih hinv1 hbd1 (by omega) (by omega) hp1 (fun x hx => hnb x (List.mem_cons_of_mem _ hx)) h
+    exact ⟨hinv', Nat.le_trans (Nat.le_succ _) hle', hbd', hlen', hp'⟩
 
-private theorem checkNativeCached_prefix {fuel : Nat} {pre : Bool}
-    {st st' : CachedCheckState .anon} {p₀ : NativeParts .anon}
-    (hinv : FinalHEnvShapeInv st.ctx)
-    (hbd : ∀ k q, st.ctx.findSlot? k = some q → q.1.toNat ≤ st.limit)
-    (hlen : st.ctx.table.len.toNat ≤ st.limit)
-    (h : checkNativeCached fuel pre st p₀ = .ok st') :
-    FinalHEnvShapeInv st'.ctx ∧ st.limit ≤ st'.limit ∧
-    (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
-    st'.ctx.table.len.toNat ≤ st'.limit ∧
-    FinalHEnvPrefix st.ctx st.limit st'.ctx := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
-  dsimp only at hinv hbd hlen ⊢
-  unfold checkNativeCached at h; dsimp only at h
-  split at h; · exact nomatch h
-  split at h; · exact nomatch h
-  next hlim =>
-  have hlt : limit + p₀.ctors.length + 3 < 1073741823 := by
-    cases hb : Nat.ble 1073741823 (limit + p₀.ctors.length + 3) with
-    | true => exact absurd hb hlim
-    | false =>
-      have : ¬ (1073741823 ≤ limit + p₀.ctors.length + 3) :=
-        fun h1 => by rw [Nat.ble_eq_true_of_le h1] at hb; exact nomatch hb
-      omega
-  cases hi : checkSumIndPreCached fuel pre ctx limit p₀.toInductiveShape cache lc uc with
-  | error _ => rw [hi] at h; exact nomatch h
-  | ok rInd =>
-    rw [hi] at h; dsimp only at h
-    obtain ⟨hTnm, hTfr, hTproj, hp1Nm, hp1Len⟩ := checkSumIndPreCached_name_props hi
-    have hTnone : ctx.findSlot? p₀.cvT.name = none := by
-      unfold FinalHEnv.indexedFind? at hTfr
-      cases hs : ctx.findSlot? p₀.cvT.name with
-      | none => rfl
-      | some q =>
-        rw [hs] at hTfr; dsimp only at hTfr
-        rw [Nat.ble_eq_true_of_le (hbd _ q hs)] at hTfr; exact nomatch hTfr
-    have htail : ∀ (ctx₁ : FinalHEnv .anon) (cvTa : ConstantVal .anon)
-        (p : NativeParts .anon) (ctorsH : List (CtorCheckedH .anon))
-        (ctorsA : List (ConstantVal .anon × Nat)) (sortss : List (List Level))
-        (env₁ : Env .anon) (trie₁ : FinalTrie .anon)
-        (ca : CheckCache .anon) (lc1 : LiftCache .anon) (uc1 : UnliftCache .anon),
-        p.cvT.name = p₀.cvT.name →
-        ctorsH.length = p₀.ctors.length →
-        (∀ c ∈ ctorsH, keyIsProjFnShapeFO c.cv.name = false) →
-        FinalHEnvShapeInv ctx₁ →
-        (∀ k q, ctx₁.findSlot? k = some q → q.1.toNat ≤ limit + 1) →
-        ctx₁.table.len.toNat ≤ limit + 1 →
-        FinalHEnvPrefix ctx limit ctx₁ →
-        checkNativeTailCached fuel pre limit ctx₁ (limit + 1) env₁ trie₁ cvTa p ctorsH ctorsA sortss ca lc1 uc1 = .ok st' →
-        FinalHEnvShapeInv st'.ctx ∧ limit ≤ st'.limit ∧
-        (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
-        st'.ctx.table.len.toNat ≤ st'.limit ∧
-        FinalHEnvPrefix ctx limit st'.ctx := by
-      intro ctx₁ cvTa p ctorsH ctorsA sortss env₁ trie₁ ca lc1 uc1 hpTnm hclen hcNP hinv₁ hbd₁ hlen₁ hp₁ ht
-      unfold checkNativeTailCached at ht
-      split at ht; · exact nomatch ht
-      cases ho : openPisAtFvarsDirect (p.nP + p.nIdx) cvTa.type 0 with
-      | none => rw [ho] at ht; exact nomatch ht
-      | some tq =>
-        rw [ho] at ht; dsimp only at ht
-        cases hfi : checkStructFieldSortsICached fuel ctx₁ (limit + 1) true false p.resSort p.nP
-            (tq.1.drop p.nP) [] p.nIdx ca lc1 with
-        | error _ => rw [hfi] at ht; exact nomatch ht
-        | ok rIdx =>
-          rw [hfi] at ht; dsimp only at ht
-          split at ht; · exact nomatch ht
-          split at ht; · exact nomatch ht
-          cases hs : installSumCtorsH p.nP ctorsH ctx₁ (limit + 1) env₁ trie₁ with
-          | error _ => rw [hs] at ht; exact nomatch ht
-          | ok inst =>
-            rw [hs] at ht; dsimp only at ht
-            have hinst_lim : inst.limit ≤ limit + 1 + ctorsH.length := by
-              clear ht
-              have go : ∀ (cs : List (CtorCheckedH .anon)) (c0 : FinalHEnv .anon) (l0 : Nat)
-                  (e0 : Env .anon) (t0 : FinalTrie .anon) (rr : InstallCtorsRes .anon),
-                  installSumCtorsH p.nP cs c0 l0 e0 t0 = .ok rr → rr.limit ≤ l0 + cs.length := by
-                intro cs; induction cs with
-                | nil => intro c0 l0 e0 t0 rr hh; unfold installSumCtorsH at hh; obtain rfl := SilentM.ok.inj hh; simp
-                | cons x xs ih =>
-                  intro c0 l0 e0 t0 rr hh; unfold installSumCtorsH at hh
-                  split at hh; · exact nomatch hh
-                  have := ih _ (l0 + 1) _ _ rr hh; simp only [List.length_cons]; omega
-              exact go _ _ _ _ _ _ hs
-            obtain ⟨hinv₂, hle₂, hbd₂, hlen₂, hp₂⟩ :=
-              installSumCtorsH_prefix hinv₁ hbd₁ hlen₁ (by omega) hcNP hs
-            cases hrec : checkNativeRecCached fuel pre inst.ctx inst.limit p cvTa ctorsA _ _ uc1 with
-            | error _ => rw [hrec] at ht; exact nomatch ht
-            | ok rRec =>
-              rw [hrec] at ht; dsimp only at ht
-              split at ht; · exact nomatch ht
-              obtain ⟨hRnm, hRfr, hRproj⟩ := checkNativeRecCached_name_props hrec
-              let recHci : HConstInfo .anon :=
-                .recInfo ⟨rRec.cvRa.name, rRec.cvRa.levelParams, rRec.recTyH⟩ p.majorIdx p.rulePrefix
-                  (hLiftRecRulesMemo (sumRulesH inst.ctx inst.limit rRec.cvRa.name p.nP p.majorIdx p.rulePrefix rRec.cvRa.type ctorsA rRec.rhss) rRec.lc).1
-              let ctx₃ := (inst.ctx.insertSlot (UInt32.ofNat (inst.limit + 1)) recHci).refreshCaps (inst.limit + 1)
-              obtain ⟨hinv₃, hbd₃, hlen₃, hp₃⟩ := insertSlot_refresh_prefix hinv₂ hbd₂ hlen₂ (by omega)
-                (hci := recHci)
-                (by show (inst.ctx.indexedFind? inst.limit rRec.cvRa.name).isNone = true; rw [hRnm]; exact hRfr)
-                (by show keyIsProjFnShapeFO rRec.cvRa.name = false; rw [hRnm]; exact hRproj)
-              obtain ⟨hinv₄, hle₄, hbd₄, hlen₄, hfs₄, hnew₄, hno₄, honly₄⟩ :=
-                checkNativeTableCached_prefix hinv₃ hbd₃ hlen₃ (by omega) ht
-              have hp03 : FinalHEnvPrefix ctx limit ctx₃ :=
-                FinalHEnvPrefix.trans hbd (Nat.le_trans (Nat.le_succ _) hle₂)
-                  (FinalHEnvPrefix.trans hbd (Nat.le_succ _) hp₁ hp₂) hp₃
-              have hlim03 : limit ≤ inst.limit + 1 := Nat.le_trans (Nat.le_succ _) (Nat.le_trans hle₂ (Nat.le_succ _))
-              refine ⟨hinv₄, Nat.le_trans hlim03 hle₄, hbd₄, hlen₄, ?_, ?_, hno₄.trans hp03.natOps_eq, ?_⟩
-              · intro k q hq; exact hfs₄ k q (hp03.findSlot_eq k q hq)
-              · intro k q hn hq
-                cases h3 : ctx₃.findSlot? k with
-                | some q3 =>
-                  have := hfs₄ k q3 h3; rw [this] at hq; obtain rfl := Option.some.inj hq
-                  exact hp03.findSlot_new_gt k q3 hn h3
-                | none =>
-                  exact Nat.lt_of_le_of_lt hlim03 (hnew₄ k q h3 hq)
-              · intro T hT
-                have hT0 : (ctx.indexedFind? limit T).isSome = true := by
-                  unfold FinalHEnv.indexedFind? at hT ⊢
-                  cases h1 : ctx.findSlot? T with
-                  | none =>
-                    cases h4 : st'.ctx.findSlot? T with
-                    | none => rw [h4] at hT; exact nomatch hT
-                    | some q =>
-                      rw [h4] at hT; dsimp only at hT
-                      split at hT
-                      · next hle' =>
-                        have hqle := Nat.le_of_ble_eq_true hle'
-                        rcases honly₄ T q h4 with h3 | heq
-                        · have := hp03.findSlot_new_gt T q h1 h3; omega
-                        · rw [heq] at h4
-                          cases h3 : ctx₃.findSlot? (projTableName p.cvT.name) with
-                          | none => have := hnew₄ _ q h3 h4; omega
-                          | some q3 =>
-                            have := hfs₄ _ q3 h3; rw [this] at h4; obtain rfl := Option.some.inj h4
-                            have h3n : ctx.findSlot? (projTableName p.cvT.name) = none := by
-                              rw [← heq]; exact h1
-                            have := hp03.findSlot_new_gt _ q3 h3n h3; omega
-                      · exact nomatch hT
-                  | some q => simp [Nat.ble_eq_true_of_le (hbd T q h1)]
-                have hTne : T ≠ p.cvT.name := by
-                  intro heq; rw [heq, hpTnm] at hT0
-                  unfold FinalHEnv.indexedFind? at hT0; rw [hTnone] at hT0; exact nomatch hT0
-                have hT03 : (ctx₃.indexedFind? limit T).isSome = true := by
-                  unfold FinalHEnv.indexedFind? at hT0 ⊢
-                  cases h1 : ctx.findSlot? T with
-                  | none => rw [h1] at hT0; exact nomatch hT0
-                  | some r =>
-                    rw [hp03.findSlot_eq T r h1]; dsimp only
-                    simp [Nat.ble_eq_true_of_le (hbd T r h1)]
-                refine ⟨fun q hq => ?_, fun i q hq => ?_⟩
-                · rcases honly₄ (projTableName T) q hq with h3 | heq
-                  · exact (hp03.noLateAux T hT03).1 q h3
-                  · exact absurd (projTableName_inj heq) hTne
-                · rcases honly₄ (projFnName T i) q hq with h3 | heq
-                  · exact (hp03.noLateAux T hT03).2 i q h3
-                  · exact absurd (by cases heq) False.elim
-    cases ho : openPisAtFvarsDirect (p₀.complete rInd.p₁).nP rInd.cvTa.type 0 with
-    | none => rw [ho] at h; exact nomatch h
-    | some tq =>
-      rw [ho] at h; dsimp only at h
-      let ctx₁ := (ctx.insertSlot (UInt32.ofNat (limit + 1))
-        (.indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩
-          (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀)))).refreshCaps (limit + 1)
-      cases hc : checkSumCtorsCached fuel pre ctx₁ (limit + 1)
-          (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-          (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-          (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-          (p₀.complete rInd.p₁).ctors rInd.cache rInd.lc rInd.uc with
-      | error _ => rw [hc] at h; exact nomatch h
-      | ok rCt =>
-        rw [hc] at h; dsimp only at h
-        have hcNP := checkSumCtorsCached_noProj hc
-        have hctLen : rCt.ctorsH.length = p₀.ctors.length := by
-          clear h hcNP
-          have go : ∀ (cs : List (ConstantVal .anon × Nat)) (ca : CheckCache .anon)
-              (lc0 : LiftCache .anon) (uc0 : UnliftCache .anon) (rr : SumCtorsRes .anon),
-              checkSumCtorsCached fuel pre ctx₁ (limit + 1)
-                (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1) cs
-                ca lc0 uc0 = .ok rr → rr.ctorsH.length = cs.length := by
-            intro cs; induction cs with
-            | nil => intro ca lc0 uc0 rr hh; unfold checkSumCtorsCached at hh; obtain rfl := SilentM.ok.inj hh; rfl
-            | cons x xs ih =>
-              intro ca lc0 uc0 rr hh; unfold checkSumCtorsCached at hh
-              cases h1 : checkSumCtorCached fuel pre ctx₁ (limit + 1)
-                  (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                  (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                  (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-                  x.1 x.2 ca lc0 uc0 with
-              | error _ => rw [h1] at hh; exact nomatch hh
-              | ok r1 =>
-                rw [h1] at hh; dsimp only at hh
-                cases hr : checkSumCtorsCached fuel pre ctx₁ (limit + 1)
-                    (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                    (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                    (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-                    xs r1.cache r1.lc r1.uc with
-                | error _ => rw [hr] at hh; exact nomatch hh
-                | ok rr' => rw [hr] at hh; obtain rfl := SilentM.ok.inj hh; simp [ih _ _ _ _ hr]
-          exact (go (p₀.complete rInd.p₁).ctors _ _ _ _ hc).trans hp1Len
-        obtain ⟨hinv₁, hbd₁, hlen₁, hp₁⟩ := insertSlot_refresh_prefix hinv hbd hlen (by omega)
-          (hci := .indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩
-            (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀)))
-          (by show (ctx.indexedFind? limit rInd.cvTa.name).isNone = true; rw [hTnm]; exact hTfr)
-          (by show keyIsProjFnShapeFO rInd.cvTa.name = false; rw [hTnm]; exact hTproj)
-        cases hk : classifyFixKindsDirect (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-            (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (mapCtorCheckedToVal rCt.ctorsH) with
-        | error _ => rw [hk] at h; exact nomatch h
-        | ok kinds =>
-          rw [hk] at h; dsimp only at h
-          by_cases hcap : indCapsEqFO (nativeCapsFO ((p₀.complete rInd.p₁).withKinds kinds))
-              (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀)) = true
-          · rw [ite_eq_left hcap] at h
-            exact htail ctx₁ rInd.cvTa ((p₀.complete rInd.p₁).withKinds kinds) rCt.ctorsH (mapCtorCheckedToVal rCt.ctorsH) rCt.sortss
-              ⟨.indInfo rInd.cvTa (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀)) :: env.consts⟩
-              (indTrie.overlay (.indInfo rInd.cvTa (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀))))
-              rCt.cache rCt.lc rCt.uc hp1Nm hctLen hcNP hinv₁ hbd₁ hlen₁ hp₁ h
-          · rw [ite_eq_right hcap] at h
-            cases hc' : checkSumCtorsCached fuel pre _ _
-                (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-                (p₀.complete rInd.p₁).ctors (CheckCache.empty 512 1024 1024 256) rCt.lc rCt.uc with
-            | error _ => rw [hc'] at h; exact nomatch h
-            | ok rCt' =>
-              rw [hc'] at h; dsimp only at h
-              have hcNP' := checkSumCtorsCached_noProj hc'
-              have hctLen' : rCt'.ctorsH.length = p₀.ctors.length := by
-                clear h hcNP'
-                have go : ∀ (cs : List (ConstantVal .anon × Nat)) (ca : CheckCache .anon)
-                    (lc0 : LiftCache .anon) (uc0 : UnliftCache .anon) (rr : SumCtorsRes .anon),
-                    checkSumCtorsCached fuel pre
-                      ((ctx₁.insertSlot (UInt32.ofNat (limit + 1)) (.indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩ (nativeCapsAtFO rInd.p₁ (nativeIsRecFO kinds)))).refreshCaps (limit + 1))
-                      (limit + 1)
-                      (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                      (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                      (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1) cs
-                      ca lc0 uc0 = .ok rr → rr.ctorsH.length = cs.length := by
-                  intro cs; induction cs with
-                  | nil => intro ca lc0 uc0 rr hh; unfold checkSumCtorsCached at hh; obtain rfl := SilentM.ok.inj hh; rfl
-                  | cons x xs ih =>
-                    intro ca lc0 uc0 rr hh; unfold checkSumCtorsCached at hh
-                    cases h1 : checkSumCtorCached fuel pre
-                        ((ctx₁.insertSlot (UInt32.ofNat (limit + 1)) (.indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩ (nativeCapsAtFO rInd.p₁ (nativeIsRecFO kinds)))).refreshCaps (limit + 1))
-                        (limit + 1)
-                        (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                        (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                        (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-                        x.1 x.2 ca lc0 uc0 with
-                    | error _ => rw [h1] at hh; exact nomatch hh
-                    | ok r1 =>
-                      rw [h1] at hh; dsimp only at hh
-                      cases hr : checkSumCtorsCached fuel pre
-                          ((ctx₁.insertSlot (UInt32.ofNat (limit + 1)) (.indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩ (nativeCapsAtFO rInd.p₁ (nativeIsRecFO kinds)))).refreshCaps (limit + 1))
-                          (limit + 1)
-                          (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                          (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (p₀.complete rInd.p₁).resSort
-                          (p₀.complete rInd.p₁).isProp (p₀.complete rInd.p₁).large (mapFvarTypeD tq.1)
-                          xs r1.cache r1.lc r1.uc with
-                      | error _ => rw [hr] at hh; exact nomatch hh
-                      | ok rr' => rw [hr] at hh; obtain rfl := SilentM.ok.inj hh; simp [ih _ _ _ _ hr]
-                exact (go (p₀.complete rInd.p₁).ctors _ _ _ _ hc').trans hp1Len
-              cases hk' : classifyFixKindsDirect (p₀.complete rInd.p₁).cvT.name (p₀.complete rInd.p₁).cvT.levelParams
-                  (p₀.complete rInd.p₁).nP (p₀.complete rInd.p₁).nIdx (mapCtorCheckedToVal rCt'.ctorsH) with
-              | error _ => rw [hk'] at h; exact nomatch h
-              | ok kinds' =>
-                rw [hk'] at h; dsimp only at h
-                by_cases hcap' : indCapsEqFO (nativeCapsFO ((p₀.complete rInd.p₁).withKinds kinds'))
-                    (nativeCapsAtFO rInd.p₁ (nativeIsRecFO kinds)) = true
-                · rw [ite_eq_left hcap'] at h
-                  let caps1 := nativeCapsAtFO rInd.p₁ (nativeIsRecFO kinds)
-                  let indHci1 : HConstInfo .anon := .indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩ caps1
-                  have hsFresh : ∀ k q, ctx.findSlot? k = some q → q.1.toNat ≠ limit + 1 :=
-                    fun k q hq => by have := hbd k q hq; omega
-                  have hself : ctx₁.findSlot? rInd.cvTa.name =
-                      some (UInt32.ofNat (limit + 1),
-                        .indInfo ⟨rInd.cvTa.name, rInd.cvTa.levelParams, rInd.tyH⟩
-                          (nativeCapsAtFO rInd.p₁ (nativeRawRecFO p₀))) := by
-                    dsimp only [ctx₁]; rw [FinalHEnv.refreshCaps_findSlot?]
-                    exact (FinalHEnv.insertSlot_shape_spec hinv (by omega) (slot := limit + 1) (by omega) (by omega) hsFresh _).2.2.2.1
-                  have hslot_val : (UInt32.ofNat (limit + 1)).toNat = limit + 1 :=
-                    u32_toNat_ofNat_of_lt (by omega)
-                  obtain ⟨hinv₁', hnat₁', hlen₁', hself₁', hother₁'⟩ :=
-                    FinalHEnv.insertSlot_overwrite_shape_spec hinv₁ (by omega) (slot := limit + 1) (by omega) (by omega) indHci1 ⟨_, hself⟩
-                  have hrf := FinalHEnv.refreshCaps_findSlot? (ctx₁.insertSlot (UInt32.ofNat (limit + 1)) indHci1) (limit + 1)
-                  have hbd₁' : ∀ k q, ((ctx₁.insertSlot (UInt32.ofNat (limit + 1)) indHci1).refreshCaps (limit + 1)).findSlot? k = some q →
-                      q.1.toNat ≤ limit + 1 := by
-                    intro k q hq; rw [hrf] at hq
-                    by_cases hk0 : k = rInd.cvTa.name
-                    · rw [hk0] at hq
-                      rw [show (ctx₁.insertSlot (UInt32.ofNat (limit + 1)) indHci1).findSlot? rInd.cvTa.name = some (UInt32.ofNat (limit + 1), indHci1) from hself₁'] at hq
-                      obtain rfl := Option.some.inj hq; rw [hslot_val]; exact Nat.le_refl _
-                    · rw [hother₁' k hk0] at hq; exact hbd₁ k q hq
-                  have hp₁' : FinalHEnvPrefix ctx limit ((ctx₁.insertSlot (UInt32.ofNat (limit + 1)) indHci1).refreshCaps (limit + 1)) := by
-                    refine ⟨fun k q hq => ?_, fun k q hn hq => ?_, by
-                      rw [FinalHEnv.refreshCaps_natOps, hnat₁', hp₁.natOps_eq],
-                      fun T hT => ⟨fun q hq => ?_, fun i q hq => ?_⟩⟩
-                    · rw [hrf]; by_cases hk0 : k = rInd.cvTa.name
-                      · subst hk0; rw [hTnm] at hq; rw [hTnone] at hq; exact nomatch hq
-                      · rw [hother₁' k hk0]; exact hp₁.findSlot_eq k q hq
-                    · rw [hrf] at hq; by_cases hk0 : k = rInd.cvTa.name
-                      · rw [hk0] at hq
-                        rw [show (ctx₁.insertSlot (UInt32.ofNat (limit + 1)) indHci1).findSlot? rInd.cvTa.name = some (UInt32.ofNat (limit + 1), indHci1) from hself₁'] at hq
-                        obtain rfl := Option.some.inj hq; rw [hslot_val]; omega
-                      · rw [hother₁' k hk0] at hq; exact hp₁.findSlot_new_gt k q hn hq
-                    · rw [hrf] at hq; by_cases hk0 : projTableName T = rInd.cvTa.name
-                      · rw [hTnm] at hk0; have : keyIsProjFnShapeFO p₀.cvT.name = true := by rw [← hk0]; rfl
-                        rw [hTproj] at this; exact nomatch this
-                      · rw [hother₁' _ hk0] at hq
-                        have hT₁ : (ctx₁.indexedFind? limit T).isSome = true := by
-                          unfold FinalHEnv.indexedFind? at hT ⊢
-                          by_cases hkT : T = rInd.cvTa.name
-                          · rw [hkT] at hT
-                            rw [hrf, show (ctx₁.insertSlot (UInt32.ofNat (limit + 1)) indHci1).findSlot? rInd.cvTa.name = some (UInt32.ofNat (limit + 1), indHci1) from hself₁'] at hT
-                            dsimp only at hT
-                            split at hT
-                            · next hle' => have := Nat.le_of_ble_eq_true hle'; rw [hslot_val] at this; omega
-                            · exact nomatch hT
-                          · rwa [hrf, hother₁' T hkT] at hT
-                        exact (hp₁.noLateAux T hT₁).1 q hq
-                    · rw [hrf] at hq; by_cases hk0 : projFnName T i = rInd.cvTa.name
-                      · rw [hTnm] at hk0; have : keyIsProjFnShapeFO p₀.cvT.name = true := by rw [← hk0]; rfl
-                        rw [hTproj] at this; exact nomatch this
-                      · rw [hother₁' _ hk0] at hq
-                        have hT₁ : (ctx₁.indexedFind? limit T).isSome = true := by
-                          unfold FinalHEnv.indexedFind? at hT ⊢
-                          by_cases hkT : T = rInd.cvTa.name
-                          · rw [hkT] at hT
-                            rw [hrf, show (ctx₁.insertSlot (UInt32.ofNat (limit + 1)) indHci1).findSlot? rInd.cvTa.name = some (UInt32.ofNat (limit + 1), indHci1) from hself₁'] at hT
-                            dsimp only at hT
-                            split at hT
-                            · next hle' => have := Nat.le_of_ble_eq_true hle'; rw [hslot_val] at this; omega
-                            · exact nomatch hT
-                          · rwa [hrf, hother₁' T hkT] at hT
-                        exact (hp₁.noLateAux T hT₁).2 i q hq
-                  exact htail _ _ _ _ _ _ _ _ _ _ _ hp1Nm hctLen' hcNP'
-                    (FinalHEnv.refreshCaps_shape_inv hinv₁' _) hbd₁'
-                    (by rw [FinalHEnv.refreshCaps_table]; exact Nat.le_trans (Nat.le_of_eq hlen₁') hlen₁) hp₁' h
-                · rw [ite_eq_right hcap'] at h; exact nomatch h
+private theorem seqInstallList_prefix_of_noBackAux {cs : List (ConstantInfo .anon)}
+    {ctx : FinalHEnv .anon} {limit : Nat} {env : Env .anon} {indTrie : FinalTrie .anon}
+    {lc : LiftCache .anon}
+    {ctx' : FinalHEnv .anon} {limit' : Nat} {env' : Env .anon} {indTrie' : FinalTrie .anon}
+    {lc' : LiftCache .anon}
+    (hinv : FinalHEnvShapeInv ctx)
+    (hbd : ∀ k p, ctx.findSlot? k = some p → p.1.toNat ≤ limit)
+    (hlen : ctx.table.len.toNat ≤ limit)
+    (hnb : ∀ ci ∈ cs, hAddedNoBackAuxOne ctx limit ci = true)
+    (h : seqInstallList ctx limit env indTrie lc cs = .ok (ctx', limit', env', indTrie', lc')) :
+    FinalHEnvShapeInv ctx' ∧ limit ≤ limit' ∧
+    (∀ k p, ctx'.findSlot? k = some p → p.1.toNat ≤ limit') ∧
+    ctx'.table.len.toNat ≤ limit' ∧
+    FinalHEnvPrefix ctx limit ctx' :=
+  seqInstallList_prefix_of_noBackAux_go hinv hbd hbd hlen (Nat.le_refl _)
+    (FinalHEnvPrefix.refl hbd) hnb h
 
 private theorem phaseAStep_sync_prefix {ev : Evidences .anon} {d : Declaration .anon}
     {ctx : FinalHEnv .anon} {limit : Nat} {env : Env .anon} {indTrie : FinalTrie .anon}
@@ -5176,13 +3946,28 @@ private theorem phaseAStep_sync_prefix {ev : Evidences .anon} {d : Declaration .
       | none =>
         rw [hpin] at h; dsimp only at h
         split at h
-        · cases hnat : nativeParts?FO nP block with
+        · cases hparts : blockParts?FO nP block with
+          | none => rw [hparts] at h; exact nomatch h
           | some p =>
-            rw [hnat] at h; dsimp only at h
-            split at h
-            · exact checkModeledCached_prefix hinv hbd hlen h
-            · exact checkNativeCached_prefix hinv hbd hlen h
-          | none => rw [hnat] at h; exact checkModeledCached_prefix hinv hbd hlen h
+            rw [hparts] at h; dsimp only at h
+            cases hblk : checkBlockWithTrie indTrie block p ctx.natOps with
+            | error _ => rw [hblk] at h; exact nomatch h
+            | ok added =>
+              rw [hblk] at h; dsimp only at h
+              by_cases hnb : hAddedNoBackAux ctx limit added = true
+              case neg => simp [hnb] at h
+              simp only [hnb, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hseq : seqInstallList ctx limit env indTrie lc0 added.reverse with
+              | error _ => rw [hseq] at h; exact nomatch h
+              | ok r =>
+                obtain ⟨ctx', limit', env', indTrie', lc'⟩ := r
+                rw [hseq] at h; dsimp only at h
+                by_cases hrc : hAddedRecCtorsOk ctx' limit' added = true
+                case neg => rw [ite_eq_right hrc] at h; exact nomatch h
+                rw [ite_eq_left hrc] at h
+                obtain rfl := SilentM.ok.inj h
+                exact seqInstallList_prefix_of_noBackAux hinv hbd hlen
+                  (fun ci hci => hAddedNoBackAux_spec hnb ci (List.mem_reverse.mp hci)) hseq
         · exact nomatch h
   | quotDecl k cv =>
     dsimp only at h
@@ -5543,301 +4328,1026 @@ private theorem iotaRunsJ_rulesJ_of_thmSub {env₁ env₂ : Env md} (h : EnvThmS
     ⟨tl, infer_of_thmSub h h6a, defEq_of_thmSub h h6b⟩,
     ⟨tr, infer_of_thmSub h h7a, defEq_of_thmSub h h7b⟩⟩
 
-private theorem memberValRunJ_rulesJ_of_thmSub {env₁ env₂ : Env md} (h : EnvThmSub env₁ env₂)
-    {blockNames : List (Key md)} {cv cvA : ConstantVal md}
-    (hr : MemberValRunJ rulesJ env₁ blockNames cv cvA) :
-    MemberValRunJ rulesJ env₂ blockNames cv cvA := by
-  obtain ⟨type', hcv, heqA, hsuf, cvm, mval, hint, hfm, hlps, hty⟩ := hr
-  exact ⟨type', constantValRunJ_rulesJ_of_thmSub h hcv, heqA, hsuf, cvm, mval, hint,
-    (EnvCohEquiv.of_thmEquiv h.equiv).find?_nonThmProj_mp hfm rfl, hlps, hty⟩
+/-! ### Theorem-value-blind transport of `DeclUniformRunJ` across `EnvThmEquiv` -/
 
-private theorem indMembersRunJ_rulesJ_of_thmSub {blockNames : List (Key md)} {caps : IndCaps md} :
-    ∀ {cs : List (ConstantInfo md)} {env₁ env₁' env₂ : Env md},
-      EnvThmSub env₁ env₂ →
-      IndMembersRunJ rulesJ blockNames caps env₁ cs env₁' →
-      ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
-        IndMembersRunJ rulesJ blockNames caps env₂ cs ⟨added ++ env₂.consts⟩
-  | [], _, _, _, _, hr => by subst hr; exact ⟨[], rfl, rfl⟩
-  | ci :: _, _, _, _, h, ⟨cvA, hmv, hrest⟩ => by
-    cases ci with
-    | indInfo _ _ =>
-      obtain ⟨added, h1, h2⟩ :=
-        indMembersRunJ_rulesJ_of_thmSub (h.cons_same (.indInfo cvA caps)) hrest
-      exact ⟨added ++ [.indInfo cvA caps], by rw [h1]; simp [List.append_assoc],
-        ⟨cvA, memberValRunJ_rulesJ_of_thmSub h hmv, by simpa [List.append_assoc] using h2⟩⟩
-    | ctorInfo _ nP nF =>
-      obtain ⟨added, h1, h2⟩ :=
-        indMembersRunJ_rulesJ_of_thmSub (h.cons_same (.ctorInfo cvA nP nF)) hrest
-      exact ⟨added ++ [.ctorInfo cvA nP nF], by rw [h1]; simp [List.append_assoc],
-        ⟨cvA, memberValRunJ_rulesJ_of_thmSub h hmv, by simpa [List.append_assoc] using h2⟩⟩
-    | _ => exact nomatch hrest
+private theorem EnvThmEquiv.find?_indInfo_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (k : Key md) :
+    (match env₁.find? k with | some (.indInfo cv c) => some (cv, c) | _ => none) =
+    (match env₂.find? k with | some (.indInfo cv c) => some (cv, c) | _ => none) := by
+  have he := h k
+  cases h1 : env₁.find? k <;> cases h2 : env₂.find? k <;> simp_all
+  rename_i a b
+  cases a <;> cases b <;> simp_all [ConstantInfo.eraseThmVal]
 
-private theorem provisionRecsRunJ_rulesJ_of_thmSub {blockNames : List (Key md)} :
-    ∀ {recs : List (ConstantInfo md)} {env₁ envS₁ env₂ : Env md}
-      {checked : List (ConstantVal md × Nat × Nat × List (RecRule md))},
-      EnvThmSub env₁ env₂ →
-      ProvisionRecsRunJ rulesJ blockNames env₁ recs envS₁ checked →
-      ∃ added, envS₁ = ⟨added ++ env₁.consts⟩ ∧
-        ProvisionRecsRunJ rulesJ blockNames env₂ recs ⟨added ++ env₂.consts⟩ checked
-  | [], _, _, _, _, _, ⟨h1, h2⟩ => by subst h1; exact ⟨[], rfl, rfl, h2⟩
-  | _ :: _, _, _, _, _, h, ⟨cvA, mI, rP, rules, rest', hci, hmv, hrest, hchk⟩ => by
-    obtain ⟨added, h1, h2⟩ :=
-      provisionRecsRunJ_rulesJ_of_thmSub (h.cons_same (.recInfo cvA mI rP [])) hrest
-    exact ⟨added ++ [.recInfo cvA mI rP []], by rw [h1]; simp [List.append_assoc],
-      ⟨cvA, mI, rP, rules, rest', hci, memberValRunJ_rulesJ_of_thmSub h hmv,
-        by simpa [List.append_assoc] using h2, hchk⟩⟩
+private theorem EnvThmEquiv.find?_ctorInfo_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (k : Key md) :
+    (match env₁.find? k with | some (.ctorInfo cv nP nF) => some (cv, nP, nF) | _ => none) =
+    (match env₂.find? k with | some (.ctorInfo cv nP nF) => some (cv, nP, nF) | _ => none) := by
+  have he := h k
+  cases h1 : env₁.find? k <;> cases h2 : env₂.find? k <;> simp_all
+  rename_i a b
+  cases a <;> cases b <;> simp_all [ConstantInfo.eraseThmVal]
 
-private theorem constantValCheckJ_rulesJ_of_thmSub {env₁ env₂ : Env md} (h : EnvThmSub env₁ env₂)
-    {cv cv' : ConstantVal md}
-    (hr : ConstantValCheckJ rulesJ env₁ cv cv') : ConstantValCheckJ rulesJ env₂ cv cv' := by
-  obtain ⟨type', hcv, hq⟩ := hr
-  exact ⟨type', constantValRunJ_rulesJ_of_thmSub h hcv, hq⟩
+private theorem EnvThmEquiv.find?_ind_match_eq {α : Type} {env₁ env₂ : Env md}
+    (h : EnvThmEquiv env₁ env₂) (k : Key md) (f : ConstantVal md → IndCaps md → α) (d : α) :
+    (match env₁.find? k with | some (.indInfo cv c) => f cv c | _ => d) =
+    (match env₂.find? k with | some (.indInfo cv c) => f cv c | _ => d) := by
+  have hi := h.find?_indInfo_eq k
+  cases h1 : env₁.find? k with
+  | none =>
+    cases h2 : env₂.find? k with
+    | none => rfl
+    | some b => rw [h1, h2] at hi; cases b <;> simp_all
+  | some a =>
+    cases h2 : env₂.find? k with
+    | none => rw [h1, h2] at hi; cases a <;> simp_all
+    | some b => rw [h1, h2] at hi; cases a <;> cases b <;> simp_all
 
-private theorem iotaThmRunJ_rulesJ_of_thmSub {env₁ env₂ envS₁ envS₂ : Env md}
-    (h₁ : EnvThmSub env₁ env₂) (hS : EnvThmSub envS₁ envS₂)
-    {f : Key md → Key md} {cvName : Key md} {lps : List LevelParam} {tyA : Expr md}
-    {mI rP j : Nat} {r : RecRule md} {cvj : ConstantVal md} {cnP cnF : Nat} {rhsA : Expr md}
-    (hr : IotaThmRunJ rulesJ env₁ envS₁ f cvName lps tyA mI rP j r cvj cnP cnF rhsA) :
-    IotaThmRunJ rulesJ env₂ envS₂ f cvName lps tyA mI rP j r cvj cnP cnF rhsA := by
-  obtain ⟨cvt, fvs, tbody, hfcv, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-    cdoms, cres, rdoms, fvsP, cdomsP, crestP, xFvsP, crest2, ldoms, lrest,
-    g1, g2, g3, g4, g5, g6, ldomsL, lrest2, k1, k2, k3⟩ := hr
-  exact ⟨cvt, fvs, tbody, by rw [← (EnvCohEquiv.of_thmEquiv h₁.equiv).findCV?_eq]; exact hfcv,
-    h2, h3, h4, h5, h6, h7, h8, h9, h10,
-    cdoms, cres, rdoms, fvsP, cdomsP, crestP, xFvsP, crest2, ldoms, lrest,
-    g1, g2, g3, g4, g5, g6, ldomsL, lrest2, k1,
-    defEqListJ_rulesJ_of_thmSub hS k2, iotaRunsJ_rulesJ_of_thmSub hS k3⟩
+private theorem EnvThmEquiv.consBlockInds_thmEquiv {env₁ env₂ : Env md}
+    (p₁ : BlockShape md) (isRec : Bool) :
+    ∀ (cvTas : List (ConstantVal md)) (i : Nat),
+      EnvThmEquiv env₁ env₂ →
+      EnvThmEquiv (consBlockInds p₁ isRec cvTas i env₁) (consBlockInds p₁ isRec cvTas i env₂)
+  | [], _, h => h
+  | _cvTa :: rest, i, h =>
+    EnvThmEquiv.consBlockInds_thmEquiv p₁ isRec rest (i + 1) (h.cons_same _)
 
-private theorem typedListJ_rulesJ_of_thmSub {env₁ env₂ : Env md} (h : EnvThmSub env₁ env₂)
-    {d : Nat} : ∀ {as bs : List (Expr md)},
-      TypedListJ rulesJ env₁ d as bs → TypedListJ rulesJ env₂ d as bs
-  | [], [], _ => trivial
-  | _ :: _, _ :: _, ⟨⟨ty, hi, hd⟩, h2⟩ =>
-    ⟨⟨ty, infer_of_thmSub h hi, defEq_of_thmSub h hd⟩,
-     typedListJ_rulesJ_of_thmSub h h2⟩
+private theorem EnvThmEquiv.consSumCtors_thmEquiv {env₁ env₂ : Env md} (nP : Nat) :
+    ∀ (cs : List (ConstantVal md × Nat)),
+      EnvThmEquiv env₁ env₂ →
+      EnvThmEquiv (consSumCtors nP cs env₁) (consSumCtors nP cs env₂)
+  | [], h => h
+  | _c :: rest, h => EnvThmEquiv.consSumCtors_thmEquiv nP rest (h.cons_same _)
 
-private theorem iotaThmNRunJ_rulesJ_of_thmSub {env₁ env₂ envS₁ envS₂ : Env md}
-    (h₁ : EnvThmSub env₁ env₂) (hS : EnvThmSub envS₁ envS₂)
-    {f : Key md → Key md} {cvName : Key md} {lps : List LevelParam} {tyA : Expr md}
-    {mI rP j : Nat} {r : RecRule md} {cvj : ConstantVal md} {cnP cnF : Nat} {rhsA : Expr md}
-    {lvls : List Level} {pins : List (Expr md)}
-    (hr : IotaThmNRunJ rulesJ env₁ envS₁ f cvName lps tyA mI rP j r cvj cnP cnF rhsA lvls pins) :
-    IotaThmNRunJ rulesJ env₂ envS₂ f cvName lps tyA mI rP j r cvj cnP cnF rhsA lvls pins := by
-  have heq₁ := EnvCohEquiv.of_thmEquiv h₁.equiv
-  have heqS := EnvCohEquiv.of_thmEquiv hS.equiv
-  obtain ⟨hnest, cvt, fvs, tbody, hfcv, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-    cdoms, cres, rdoms, lrest, fvsP, crest2, cdomsP, crestP, xFvsP, ldoms,
-    g1, g2, g3, g4, g5, ldomsL, lrest2, k1, k2, k3⟩ := hr
-  exact ⟨by rw [← heq₁.nestedRuleShape_eq heqS]; exact hnest,
-    cvt, fvs, tbody, by rw [← heq₁.findCV?_eq]; exact hfcv, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-    cdoms, cres, rdoms, lrest, fvsP, crest2, cdomsP, crestP, xFvsP, ldoms,
-    g1, g2, g3, g4, g5, ldomsL, lrest2, k1,
-    typedListJ_rulesJ_of_thmSub hS k2, iotaRunsJ_rulesJ_of_thmSub hS k3⟩
+private theorem EnvThmEquiv.consBlockCtors_thmEquiv {env₁ env₂ : Env md} (nP : Nat) :
+    ∀ (css : List (List (ConstantVal md × Nat))),
+      EnvThmEquiv env₁ env₂ →
+      EnvThmEquiv (consBlockCtors nP css env₁) (consBlockCtors nP css env₂)
+  | [], h => h
+  | cs :: rest, h =>
+    EnvThmEquiv.consBlockCtors_thmEquiv nP rest (EnvThmEquiv.consSumCtors_thmEquiv nP cs h)
 
-private theorem iotaRuleRunJ_rulesJ_of_thmSub {env₁ env₂ envS₁ envS₂ : Env md}
-    (h₁ : EnvThmSub env₁ env₂) (hS : EnvThmSub envS₁ envS₂)
-    {f : Key md → Key md} {cvName : Key md} {lps : List LevelParam} {tyA : Expr md}
-    {mI rP j : Nat} {r r' : RecRule md}
-    (hr : IotaRuleRunJ rulesJ env₁ envS₁ f cvName lps tyA mI rP j r r') :
-    IotaRuleRunJ rulesJ env₂ envS₂ f cvName lps tyA mI rP j r r' := by
-  have heq₁ := EnvCohEquiv.of_thmEquiv h₁.equiv
-  have heqS := EnvCohEquiv.of_thmEquiv hS.equiv
-  obtain ⟨cvj, cnP, cnF, rhsA, hfc, h2, h3, h4, h5, h6, h7, h8, ⟨t', h9⟩, fire, h10, hbr⟩ := hr
-  refine ⟨cvj, cnP, cnF, rhsA, heq₁.find?_nonThmProj_mp hfc rfl,
-    h2, h3, h4, h5, h6, by rw [← heqS.constsResolve_eq]; exact h7, h8,
-    ⟨t', infer_of_thmSub hS h9⟩, fire, by rw [← heq₁.recRuleBits_eq]; exact h10, ?_⟩
-  rcases hbr with ⟨hp, hf, hthm⟩ | ⟨hp, lvls, pins, hf, hthm⟩
-  · exact Or.inl ⟨hp, hf, iotaThmRunJ_rulesJ_of_thmSub h₁ hS hthm⟩
-  · exact Or.inr ⟨hp, lvls, pins, hf, iotaThmNRunJ_rulesJ_of_thmSub h₁ hS hthm⟩
+private theorem EnvThmEquiv.consBlockRecsBare_thmEquiv {env₁ env₂ : Env md} (p : BlockShape md) :
+    ∀ (m : Nat) (xs : List (ConstantVal md × Nat)),
+      EnvThmEquiv env₁ env₂ →
+      EnvThmEquiv (consBlockRecsBare p m xs env₁) (consBlockRecsBare p m xs env₂)
+  | _, [], h => h
+  | m, _q :: rest, h =>
+    EnvThmEquiv.consBlockRecsBare_thmEquiv p (m + 1) rest (h.cons_same _)
 
-private theorem iotaRulesRunJ_rulesJ_of_thmSub {env₁ env₂ envS₁ envS₂ : Env md}
-    (h₁ : EnvThmSub env₁ env₂) (hS : EnvThmSub envS₁ envS₂)
-    {f : Key md → Key md} {cvName : Key md} {lps : List LevelParam} {tyA : Expr md}
-    {mI rP : Nat} :
-    ∀ {j : Nat} {rs out : List (RecRule md)},
-      IotaRulesRunJ rulesJ env₁ envS₁ f cvName lps tyA mI rP j rs out →
-      IotaRulesRunJ rulesJ env₂ envS₂ f cvName lps tyA mI rP j rs out
-  | _, [], _, hr => hr
-  | _, _ :: _, _, ⟨r', rest', hr, hrest, hout⟩ =>
-    ⟨r', rest', iotaRuleRunJ_rulesJ_of_thmSub h₁ hS hr,
-      iotaRulesRunJ_rulesJ_of_thmSub h₁ hS hrest, hout⟩
+private theorem EnvThmEquiv.nestHoles_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (p : BlockShape md) (params : List (Expr md)) :
+    nestHoles (p.nestCtx params env₁.find?) = nestHoles (p.nestCtx params env₂.find?) := by
+  unfold nestHoles BlockShape.nestCtx
+  dsimp only
+  congr 1; funext mm
+  exact h.find?_ind_match_eq (p.memberNames.getD mm default)
+    (fun cv _ => (instPisWith params cv.type).map (fun t => Expr.fvar (p.nP + mm) t)) none
 
-private theorem indRecsFoldRunJ_rulesJ_of_thmSub {blockNames : List (Key md)}
-    {envB₁ envB₂ envS₁ envS₂ : Env md} (hB : EnvThmSub envB₁ envB₂) (hS : EnvThmSub envS₁ envS₂) :
-    ∀ {checked : List (ConstantVal md × Nat × Nat × List (RecRule md))}
-      {acc₁ out₁ acc₂ : Env md},
-      IndRecsFoldRunJ rulesJ blockNames envB₁ envS₁ acc₁ checked out₁ →
-      ∃ added, out₁ = ⟨added ++ acc₁.consts⟩ ∧
-        IndRecsFoldRunJ rulesJ blockNames envB₂ envS₂ acc₂ checked ⟨added ++ acc₂.consts⟩
-  | [], _, _, _, hr => by subst hr; exact ⟨[], rfl, rfl⟩
-  | c :: _, _, _, acc₂, ⟨rules', hrules, hrest⟩ => by
-    obtain ⟨added, h1, h2⟩ :=
-      indRecsFoldRunJ_rulesJ_of_thmSub hB hS (acc₂ := ⟨.recInfo c.1 c.2.1 c.2.2.1 rules' :: acc₂.consts⟩) hrest
-    exact ⟨added ++ [.recInfo c.1 c.2.1 c.2.2.1 rules'], by rw [h1]; simp [List.append_assoc],
-      ⟨rules', iotaRulesRunJ_rulesJ_of_thmSub hB hS hrules, by simpa [List.append_assoc] using h2⟩⟩
+private theorem EnvThmEquiv.nestUniformOk_eq {env₁ env₂ : Env md} (_h : EnvThmEquiv env₁ env₂)
+    (p : BlockShape md) (params : List (Expr md)) (cv : ConstantVal md) :
+    nestUniformOk (p.nestCtx params env₁.find?) cv =
+      nestUniformOk (p.nestCtx params env₂.find?) cv := rfl
 
-private theorem declIndRunJ_rulesJ_of_thmSub {env₁ env₁' env₂ : Env md} (h : EnvThmSub env₁ env₂)
-    {block : List (ConstantInfo md)} (hr : DeclIndRunJ rulesJ env₁ block env₁') :
-    ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
-      DeclIndRunJ rulesJ env₂ block ⟨added ++ env₂.consts⟩ := by
-  obtain ⟨hsplit, _, hmem, hrecs⟩ := hr
-  obtain ⟨addM, rfl, hmem₂⟩ := indMembersRunJ_rulesJ_of_thmSub h hmem
-  have hM : EnvThmSub ⟨addM ++ env₁.consts⟩ ⟨addM ++ env₂.consts⟩ := h.append_same addM
-  rcases hrecs with ⟨h0, rfl⟩ | ⟨hne, heqA, _, checked, hprov, hfold⟩
-  · exact ⟨addM, rfl, hsplit, ⟨addM ++ env₂.consts⟩, hmem₂, Or.inl ⟨h0, rfl⟩⟩
-  · obtain ⟨addP, rfl, hprov₂⟩ := provisionRecsRunJ_rulesJ_of_thmSub hM hprov
-    have hS : EnvThmSub ⟨addP ++ (addM ++ env₁.consts)⟩ ⟨addP ++ (addM ++ env₂.consts)⟩ := hM.append_same addP
-    obtain ⟨addR, rfl, hfold₂⟩ :=
-      indRecsFoldRunJ_rulesJ_of_thmSub hM hS (acc₂ := ⟨addM ++ env₂.consts⟩) hfold
-    refine ⟨addR ++ addM, by simp [List.append_assoc], hsplit, ⟨addM ++ env₂.consts⟩, hmem₂,
-      Or.inr ⟨hne, (EnvCohEquiv.of_thmEquiv hM.equiv).find?_nonThmProj_mp heqA rfl,
-        ⟨addP ++ (addM ++ env₂.consts)⟩, checked, hprov₂, by simpa [List.append_assoc] using hfold₂⟩⟩
+private theorem EnvThmEquiv.nestGroupJ_iff {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {ctxJ : PosCtxJ md} {bound : Nat} {us : List Level} {ds : List (Expr md)}
+    {grp : List (Key md × Expr md)} :
+    NestGroupJ env₁ ctxJ bound us ds grp ↔ NestGroupJ env₂ ctxJ bound us ds grp := by
+  unfold NestGroupJ
+  constructor <;> rintro ⟨⟨C₀, cv₀, caps₀, hf₀, hg₀⟩, hall⟩
+  · refine ⟨⟨C₀, cv₀, caps₀, h.find?_nonThm_mp hf₀ rfl, hg₀⟩, fun i hi => ?_⟩
+    obtain ⟨cvM, capsM, sM, ibs, hfM, hl, hinst, hpib, hbbs, hs⟩ := hall i hi
+    exact ⟨cvM, capsM, sM, ibs, h.find?_nonThm_mp hfM rfl, hl, hinst, hpib, hbbs, hs⟩
+  · refine ⟨⟨C₀, cv₀, caps₀, h.find?_nonThm_mpr hf₀ rfl, hg₀⟩, fun i hi => ?_⟩
+    obtain ⟨cvM, capsM, sM, ibs, hfM, hl, hinst, hpib, hbbs, hs⟩ := hall i hi
+    exact ⟨cvM, capsM, sM, ibs, h.find?_nonThm_mpr hfM rfl, hl, hinst, hpib, hbbs, hs⟩
 
-private theorem sumIndRunJ_rulesJ_of_thmSub {env₁ env₂ envI₁ : Env md} (h : EnvThmSub env₁ env₂)
-    {p p' : InductiveShape md} {capsOf : InductiveShape md → IndCaps md} {cvTa : ConstantVal md}
-    (hr : SumIndRunJ rulesJ env₁ p capsOf envI₁ cvTa p') :
-    ∃ ci, envI₁ = ⟨ci :: env₁.consts⟩ ∧
-      SumIndRunJ rulesJ env₂ p capsOf ⟨ci :: env₂.consts⟩ cvTa p' := by
-  obtain ⟨cvTa₀, s, bs, cvS, h1, h2, h3, h4, h5, rfl⟩ := hr
-  refine ⟨.indInfo cvS (capsOf p'), rfl, cvTa₀, s, bs, cvS,
-    constantValCheckJ_rulesJ_of_thmSub h h1, ?_, h3, ?_, h5, rfl⟩
-  · rcases h2 with rfl | ⟨ty, hty⟩
-    · exact Or.inl rfl
-    · exact Or.inr ⟨ty, constantValCheckJ_rulesJ_of_thmSub h hty⟩
-  · rcases h4 with h4a | ⟨h4a, h4b, h4c⟩
-    · exact Or.inl h4a
-    · exact Or.inr ⟨h4a, defEq_of_thmSub h h4b, h4c⟩
+private theorem EnvThmEquiv.nestCtorsCoverJ_iff {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {nPc : Nat} {grp : List (Key md × Expr md)} {ctors : List (ConstantVal md × Nat)} :
+    NestCtorsCoverJ env₁ nPc grp ctors ↔ NestCtorsCoverJ env₂ nPc grp ctors := by
+  unfold NestCtorsCoverJ
+  constructor <;> intro hc g hg cn hcn cvCj nFj hfC he
+  · have hi := h.find?_indInfo_eq g.1
+    cases h1 : env₁.find? g.1 with
+    | none =>
+      cases h2 : env₂.find? g.1 with
+      | none => rw [h2] at hcn; simp at hcn
+      | some b => rw [h1, h2] at hi; rw [h2] at hcn; cases b <;> simp_all
+    | some a =>
+      cases h2 : env₂.find? g.1 with
+      | none => rw [h2] at hcn; simp at hcn
+      | some b =>
+        rw [h1, h2] at hi; rw [h2] at hcn
+        cases a <;> cases b <;> simp_all
+        exact hc g.1 g.2 hg cn (by rw [h1]; exact hcn) cvCj nFj (h.find?_nonThm_mpr hfC rfl) he
+  · have hi := h.find?_indInfo_eq g.1
+    cases h1 : env₁.find? g.1 with
+    | none => rw [h1] at hcn; simp at hcn
+    | some a =>
+      cases h2 : env₂.find? g.1 with
+      | none => rw [h1, h2] at hi; rw [h1] at hcn; cases a <;> simp_all
+      | some b =>
+        rw [h1, h2] at hi; rw [h1] at hcn
+        cases a <;> cases b <;> simp_all
+        exact hc g.1 g.2 hg cn (by rw [h2]; exact hcn) cvCj nFj (h.find?_nonThm_mp hfC rfl) he
 
-private theorem fieldSortsJ_rulesJ_of_thmSub {env₁ env₂ : Env md} (h : EnvThmSub env₁ env₂)
-    {isProp large : Bool} {s : Level} {nP n : Nat} {fvs idxArgs : List (Expr md)}
-    {sorts : List Level} (hr : FieldSortsJ rulesJ env₁ isProp large s nP fvs idxArgs n sorts) :
+private theorem EnvThmEquiv.nestCtorOriginJ_iff {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {grp : List (Key md × Expr md)} {c : ConstantVal md × Nat} :
+    NestCtorOriginJ env₁ grp c ↔ NestCtorOriginJ env₂ grp c := by
+  unfold NestCtorOriginJ
+  constructor <;> rintro ⟨g, hg, cvG, capsG, hfG, cn, hcn, nPc', hfC, he⟩
+  · exact ⟨g, hg, cvG, capsG, h.find?_nonThm_mp hfG rfl,
+      cn, hcn, nPc', h.find?_nonThm_mp hfC rfl, he⟩
+  · exact ⟨g, hg, cvG, capsG, h.find?_nonThm_mpr hfG rfl,
+      cn, hcn, nPc', h.find?_nonThm_mpr hfC rfl, he⟩
+
+private theorem EnvThmEquiv.auxNestedOcc?_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (names : List (Key md)) (e : Expr md) :
+    auxNestedOcc? env₁.find? names e = auxNestedOcc? env₂.find? names e := by
+  unfold auxNestedOcc?
+  cases e.getAppFn <;> try rfl
+  rename_i I us
+  dsimp only
+  split
+  · rfl
+  · exact h.find?_ind_match_eq I _ none
+
+private theorem EnvThmEquiv.auxNestedScan_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (names : List (Key md)) :
+    ∀ (e : Expr md) (acc : Option (List (AuxClassEntry md))),
+      auxNestedScan env₁.find? names e acc = auxNestedScan env₂.find? names e acc := by
+  intro e
+  induction e with
+  | app g a ihg iha =>
+    intro acc
+    cases acc with
+    | none => rfl
+    | some acc =>
+      unfold auxNestedScan
+      by_cases hm : (Expr.app g a).mentionsAnyConstMemo names = true
+      · rw [if_pos hm, if_pos hm, h.auxNestedOcc?_eq names (.app g a)]
+        cases auxNestedOcc? env₂.find? names (.app g a) with
+        | some _ => rfl
+        | none => rw [ihg (some acc), iha (auxNestedScan env₂.find? names g (some acc))]
+      · rw [if_neg hm, if_neg hm]
+  | lam t b _ iht ihb =>
+    intro acc
+    cases acc with
+    | none => rfl
+    | some acc =>
+      unfold auxNestedScan
+      split
+      · rw [iht (some acc), ihb (auxNestedScan env₂.find? names t (some acc))]
+      · rfl
+  | forallE t b _ iht ihb =>
+    intro acc
+    cases acc with
+    | none => rfl
+    | some acc =>
+      unfold auxNestedScan
+      split
+      · rw [iht (some acc), ihb (auxNestedScan env₂.find? names t (some acc))]
+      · rfl
+  | letE t v b _ iht ihv ihb =>
+    intro acc
+    cases acc with
+    | none => rfl
+    | some acc =>
+      unfold auxNestedScan
+      split
+      · rw [iht (some acc), ihv (auxNestedScan env₂.find? names t (some acc)),
+            ihb (auxNestedScan env₂.find? names v (auxNestedScan env₂.find? names t (some acc)))]
+      · rfl
+  | proj _ _ x ihx =>
+    intro acc
+    cases acc with
+    | none => rfl
+    | some acc =>
+      unfold auxNestedScan
+      split
+      · exact ihx (some acc)
+      · rfl
+  | bvar _ | fvar _ _ | sort _ | const _ _ | lit _ =>
+    intro acc; cases acc <;> rfl
+
+private theorem EnvThmEquiv.auxNestedScanList_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (names : List (Key md)) (bodies : List (Expr md)) (acc : Option (List (AuxClassEntry md))) :
+    auxNestedScanList env₁.find? names bodies acc = auxNestedScanList env₂.find? names bodies acc := by
+  induction bodies generalizing acc with
+  | nil => rfl
+  | cons b rest ih =>
+    unfold auxNestedScanList
+    rw [h.auxNestedScan_eq names b acc, ih]
+
+private theorem EnvThmEquiv.auxNestedWalk_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (names : List (Key md)) :
+    ∀ (fuel i : Nat) (acc : List (AuxClassEntry md)),
+      auxNestedWalk env₁.find? names fuel i acc = auxNestedWalk env₂.find? names fuel i acc
+  | 0, _, _ => rfl
+  | fuel + 1, i, acc => by
+    unfold auxNestedWalk
+    cases hget : acc[i]? with
+    | none => rfl
+    | some e =>
+      dsimp only
+      have hcb : auxEntryCtorBodies env₁.find? e = auxEntryCtorBodies env₂.find? e := by
+        unfold auxEntryCtorBodies
+        have hgo : ∀ (cvIlps : List LevelParam) (cs : List (Key md)),
+            cs.mapM (fun cn => match env₁.find? cn with
+              | some (.ctorInfo cvC _ _) => instPisWith e.ds (cvC.type.instantiateLevelParams cvIlps e.lvls)
+              | _ => none) =
+            cs.mapM (fun cn => match env₂.find? cn with
+              | some (.ctorInfo cvC _ _) => instPisWith e.ds (cvC.type.instantiateLevelParams cvIlps e.lvls)
+              | _ => none) := by
+          intro cvIlps cs
+          induction cs with
+          | nil => rfl
+          | cons cn rest ih =>
+            simp only [List.mapM_cons]
+            have hc : (match env₁.find? cn with
+                | some (.ctorInfo cvC _ _) => instPisWith e.ds (cvC.type.instantiateLevelParams cvIlps e.lvls)
+                | _ => none) =
+              (match env₂.find? cn with
+                | some (.ctorInfo cvC _ _) => instPisWith e.ds (cvC.type.instantiateLevelParams cvIlps e.lvls)
+                | _ => none) := by
+              have hci := h.find?_ctorInfo_eq cn
+              cases h1 : env₁.find? cn with
+              | none =>
+                cases h2 : env₂.find? cn with
+                | none => rfl
+                | some b => rw [h1, h2] at hci; cases b <;> simp_all
+              | some a =>
+                cases h2 : env₂.find? cn with
+                | none => rw [h1, h2] at hci; cases a <;> simp_all
+                | some b => rw [h1, h2] at hci; cases a <;> cases b <;> simp_all
+            rw [hc, ih]
+        have hi := h.find?_indInfo_eq e.ind
+        cases h1 : env₁.find? e.ind with
+        | none =>
+          cases h2 : env₂.find? e.ind with
+          | none => rfl
+          | some b => rw [h1, h2] at hi; cases b <;> simp_all
+        | some a =>
+          cases h2 : env₂.find? e.ind with
+          | none => rw [h1, h2] at hi; cases a <;> simp_all
+          | some b =>
+            rw [h1, h2] at hi
+            cases a <;> cases b <;> simp_all
+            exact hgo _ _
+      rw [hcb]
+      cases auxEntryCtorBodies env₂.find? e with
+      | none => rfl
+      | some bs =>
+        dsimp only
+        rw [h.auxNestedScanList_eq names bs (some acc)]
+        cases auxNestedScanList env₂.find? names bs (some acc) with
+        | none => rfl
+        | some acc' => exact h.auxNestedWalk_eq names fuel (i + 1) acc'
+
+private theorem EnvThmEquiv.targetCtorsOf_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (I : Key md) : targetCtorsOf (mkFEnv env₁) I = targetCtorsOf (mkFEnv env₂) I := by
+  unfold targetCtorsOf
+  have hc : ∀ (cs : List (Key md)),
+      cs.mapM (fun cn => (env₁.find? cn).bind (nestCtorEntry I)) =
+      cs.mapM (fun cn => (env₂.find? cn).bind (nestCtorEntry I)) := by
+    intro cs
+    induction cs with
+    | nil => rfl
+    | cons cn rest ih =>
+      simp only [List.mapM_cons]
+      have h1 : (env₁.find? cn).bind (nestCtorEntry I) =
+          (env₂.find? cn).bind (nestCtorEntry I) := by
+        have hci := h.find?_ctorInfo_eq cn
+        cases hf1 : env₁.find? cn with
+        | none =>
+          cases hf2 : env₂.find? cn with
+          | none => rfl
+          | some b => rw [hf1, hf2] at hci; cases b <;> simp_all [nestCtorEntry]
+        | some a =>
+          cases hf2 : env₂.find? cn with
+          | none => rw [hf1, hf2] at hci; cases a <;> simp_all [nestCtorEntry]
+          | some b =>
+            rw [hf1, hf2] at hci
+            cases a <;> cases b <;> simp_all [nestCtorEntry]
+      rw [h1, ih]
+  have hi := h.find?_indInfo_eq I
+  rw [mkFEnv_find?_fun, mkFEnv_find?_fun]
+  cases hf1 : env₁.find? I with
+  | none =>
+    cases hf2 : env₂.find? I with
+    | none => rfl
+    | some b => rw [hf1, hf2] at hi; cases b <;> simp_all
+  | some a =>
+    cases hf2 : env₂.find? I with
+    | none => rw [hf1, hf2] at hi; cases a <;> simp_all
+    | some b =>
+      rw [hf1, hf2] at hi
+      cases a <;> cases b <;> simp_all
+
+private theorem EnvThmEquiv.sumRules_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    (recName : Key md) (nP mI rP : Nat) (recTy : Expr md) :
+    ∀ (cs : List (ConstantVal md × Nat)) (rhss : List (Expr md)),
+      sumRules env₁.find? recName nP mI rP recTy cs rhss =
+        sumRules env₂.find? recName nP mI rP recTy cs rhss := by
+  have hk : ∀ ctor, recRuleKOf env₁.find? ctor = recRuleKOf env₂.find? ctor := by
+    intro ctor; unfold recRuleKOf
+    have hc := h.find?_ctorInfo_eq ctor
+    cases h1 : env₁.find? ctor with
+    | none =>
+      cases h2 : env₂.find? ctor with
+      | none => rfl
+      | some b => rw [h1, h2] at hc; cases b <;> simp_all
+    | some a =>
+      cases h2 : env₂.find? ctor with
+      | none => rw [h1, h2] at hc; cases a <;> simp_all
+      | some b =>
+        rw [h1, h2] at hc
+        cases a <;> cases b <;> simp_all
+        obtain ⟨rfl, rfl, rfl⟩ := hc
+        rename_i cvj _ _
+        cases hfn : (cvj.type.piResult).getAppFn with
+        | const T _ =>
+          have hi := h.find?_indInfo_eq T
+          cases hi1 : env₁.find? T with
+          | none =>
+            cases hi2 : env₂.find? T with
+            | none => simp only [hi1, hi2]
+            | some d => rw [hi1, hi2] at hi; cases d <;> simp_all
+          | some c =>
+            cases hi2 : env₂.find? T with
+            | none => rw [hi1, hi2] at hi; cases c <;> simp_all
+            | some d => rw [hi1, hi2] at hi; cases c <;> cases d <;> simp_all
+        | _ => simp only
+  have heta : ∀ T ctor, recRuleEtaOf env₁.find? T ctor = recRuleEtaOf env₂.find? T ctor := by
+    intro T ctor; unfold recRuleEtaOf
+    have hc := h.find?_ctorInfo_eq ctor
+    cases h1 : env₁.find? ctor with
+    | none =>
+      cases h2 : env₂.find? ctor with
+      | none => rfl
+      | some b => rw [h1, h2] at hc; cases b <;> simp_all
+    | some a =>
+      cases h2 : env₂.find? ctor with
+      | none => rw [h1, h2] at hc; cases a <;> simp_all
+      | some b =>
+        rw [h1, h2] at hc
+        cases a <;> cases b <;> simp_all
+        obtain ⟨rfl, rfl, rfl⟩ := hc
+        rename_i cvj _ _
+        cases hfn : (cvj.type.piResult).getAppFn with
+        | const T' _ =>
+          have hi := h.find?_indInfo_eq T'
+          cases hi1 : env₁.find? T' with
+          | none =>
+            cases hi2 : env₂.find? T' with
+            | none => simp only [hi1, hi2]
+            | some d => rw [hi1, hi2] at hi; cases d <;> simp_all
+          | some c =>
+            cases hi2 : env₂.find? T' with
+            | none => rw [hi1, hi2] at hi; cases c <;> simp_all
+            | some d => rw [hi1, hi2] at hi; cases c <;> cases d <;> simp_all
+        | _ => simp only
+  intro cs rhss
+  induction cs generalizing rhss with
+  | nil => rfl
+  | cons c rest ih =>
+    cases rhss with
+    | nil => rfl
+    | cons rhs rrest =>
+      unfold sumRules recRuleBits
+      rw [hk c.1.name, heta recName c.1.name, ih rrest]
+
+private theorem EnvThmEquiv.tgtStoredRules_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {res₁ res₂ : Expr md → Bool} (hres : res₁ = res₂)
+    (cv : ConstantVal md) (mI rP : Nat) (M : TargetMajor md) (rhss : List (Expr md)) :
+    tgtStoredRules env₁.find? res₁ cv mI rP M rhss =
+      tgtStoredRules env₂.find? res₂ cv mI rP M rhss := by
+  unfold tgtStoredRules
+  rw [h.sumRules_eq cv.name M.nPc mI rP cv.type M.ctors rhss, hres]
+
+private theorem EnvThmEquiv.consBlockRecsT_eq {envF₁ envF₂ env₁ env₂ : Env md}
+    (hF : EnvThmEquiv envF₁ envF₂) (p : BlockShape md) :
+    ∀ (m : Nat) (out : List (ConstantVal md × TargetMajor md × List (Expr md)))
+      (a : List (ConstantInfo md)),
+      consBlockRecsT envF₁.find? (fun e => e.constsResolve envF₁) p m out ⟨a ++ env₁.consts⟩ =
+        ⟨(consBlockRecsT envF₁.find? (fun e => e.constsResolve envF₁) p m out ⟨a⟩).consts ++ env₁.consts⟩ ∧
+      consBlockRecsT envF₂.find? (fun e => e.constsResolve envF₂) p m out ⟨a ++ env₂.consts⟩ =
+        ⟨(consBlockRecsT envF₁.find? (fun e => e.constsResolve envF₁) p m out ⟨a⟩).consts ++ env₂.consts⟩
+  | _, [], _ => ⟨rfl, rfl⟩
+  | m, (cv, M, rhss) :: rest, a => by
+    have h2 : (fun e : Expr md => e.constsResolve envF₁) = (fun e : Expr md => e.constsResolve envF₂) :=
+      funext (fun e => hF.constsResolve_eq e)
+    have h1 := hF.tgtStoredRules_eq h2 cv (p.majorIdxAt m) (p.rulePrefixAt m) M rhss
+    unfold consBlockRecsT
+    have hrec := hF.consBlockRecsT_eq (env₁ := env₁) (env₂ := env₂) p (m + 1) rest
+      (.recInfo cv (p.majorIdxAt m) (p.rulePrefixAt m)
+        (tgtStoredRules envF₁.find? (fun e => e.constsResolve envF₁) cv (p.majorIdxAt m) (p.rulePrefixAt m) M rhss) :: a)
+    refine ⟨hrec.1, ?_⟩
+    rw [← h1]
+    exact hrec.2
+
+private theorem EnvThmEquiv.blockTablesRunJ_of {env₁ env₂ : Env md} (p : BlockShape md)
+    {xs : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level))}
+    {e₁ e₁' : Env md} (h : EnvThmEquiv env₁ env₂)
+    (hr : BlockTablesRunJ p xs e₁ e₁') :
+    ∀ {a : List (ConstantInfo md)}, e₁ = ⟨a ++ env₁.consts⟩ →
+      ∃ added, e₁' = ⟨added ++ env₁.consts⟩ ∧
+        BlockTablesRunJ p xs ⟨a ++ env₂.consts⟩ ⟨added ++ env₂.consts⟩ := by
+  induction hr with
+  | nil =>
+    intro a ha; exact ⟨a, ha, .nil⟩
+  | @cons_table ms cA sorts rest env env' bodies hn hb hsz hall hfn htb hrest ih =>
+    intro a ha; subst ha
+    have heqA := h.append_same a
+    obtain ⟨added, hadded, hrest2⟩ := ih (a := .projInfo _ :: a) rfl
+    refine ⟨added, hadded,
+      .cons_table hn hb hsz
+        (fun b hb' => let ⟨x1, x2, x3, x4⟩ := hall b hb';
+          ⟨x1, x2, (heqA.constsResolve_eq b).symm.trans x3, x4⟩)
+        (fun j hj => (heqA.find?_eq_none_iff _).mp (hfn j hj))
+        ((heqA.find?_eq_none_iff _).mp htb)
+        hrest2⟩
+  | cons_skip hne _ ih =>
+    intro a ha
+    obtain ⟨added, hadded, hrest2⟩ := ih ha
+    exact ⟨added, hadded, .cons_skip hne hrest2⟩
+
+private theorem nestHoleImg_find_irrel {md : Mode} (p : BlockShape md) (params : List (Expr md))
+    (f₁ f₂ : Key md → Option (ConstantInfo md)) :
+    ∀ (prog : List (NestHole md)) (i : Nat),
+      nestHoleImg (p.nestCtx params f₁) prog i = nestHoleImg (p.nestCtx params f₂) prog i
+  | [], _ => rfl
+  | _ :: rest, i => by
+    unfold nestHoleImg
+    have ihfun : nestHoleImg (p.nestCtx params f₁) rest = nestHoleImg (p.nestCtx params f₂) rest :=
+      funext (nestHoleImg_find_irrel p params f₁ f₂ rest)
+    rw [ihfun]; rfl
+
+private theorem nestCtorNf_find_irrel {md : Mode} (p : BlockShape md) (params : List (Expr md))
+    (f₁ f₂ : Key md → Option (ConstantInfo md)) (prog : List (NestHole md)) (hi : Nat)
+    (us : List Level) (ds : List (Expr md)) (cv : ConstantVal md)
+    (nds : List (Expr md × BinderMeta)) (cur : Expr md) :
+    nestCtorNf (p.nestCtx params f₁) prog hi us ds cv nds cur =
+      nestCtorNf (p.nestCtx params f₂) prog hi us ds cv nds cur := by
+  unfold nestCtorNf
+  have hf : nestHoleImg (p.nestCtx params f₁) prog = nestHoleImg (p.nestCtx params f₂) prog :=
+    funext (nestHoleImg_find_irrel p params f₁ f₂ prog)
+  rw [hf]
+
+private theorem posRunJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {ctx : PosCtxJ md} {rootImgs : List (Expr md)} {inTbl : NestCtorNf md → Prop} :
+    (∀ {holeKeys holeImgs dep e nf}
+      (_ : PosFieldRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl holeKeys holeImgs dep e nf),
+      PosFieldRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl holeKeys holeImgs dep e nf) ∧
+    (∀ {wpKeys wpImgs nPc us pArgs grp c}
+      (_ : PosContCtorRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl wpKeys wpImgs nPc us pArgs grp c),
+      PosContCtorRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl wpKeys wpImgs nPc us pArgs grp c) ∧
+    (∀ {holeKeys holeImgs base nF j cur ords domNfs i hty resArgs}
+      (_ : PosTeleRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl holeKeys holeImgs base nF j cur ords domNfs i hty resArgs),
+      PosTeleRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl holeKeys holeImgs base nF j cur ords domNfs i hty resArgs) := by
+  have hx := EnvExtThmBlind.of_thmEquiv h
+  have hmeq : ∀ (C : Key md) (cs : List (Key md)),
+      cs.mapM (fun n => (env₁.find? n).bind (nestCtorEntry C)) =
+      cs.mapM (fun n => (env₂.find? n).bind (nestCtorEntry C)) := by
+    intro C cs; induction cs with
+    | nil => rfl
+    | cons cn rest ihc =>
+      simp only [List.mapM_cons, ihc]
+      have hci := h.find?_ctorInfo_eq cn
+      have hbind : (env₁.find? cn).bind (nestCtorEntry C) =
+          (env₂.find? cn).bind (nestCtorEntry C) := by
+        cases h1 : env₁.find? cn with
+        | none =>
+          cases h2 : env₂.find? cn with
+          | none => rfl
+          | some b => rw [h1, h2] at hci; cases b <;> simp [nestCtorEntry] at hci ⊢
+        | some a =>
+          cases h2 : env₂.find? cn with
+          | none => rw [h1, h2] at hci; cases a <;> simp [nestCtorEntry] at hci ⊢
+          | some b =>
+            rw [h1, h2] at hci
+            cases a <;> cases b <;> simp [nestCtorEntry] at hci ⊢
+            obtain ⟨rfl, rfl, rfl⟩ := hci; rfl
+      rw [hbind]
+  have hcm_tr : ∀ {grp ctors nPc},
+      NestCtorsCoverJ env₁ nPc grp ctors → NestCtorsCoverJ env₂ nPc grp ctors :=
+    fun hcm => h.nestCtorsCoverJ_iff.mp hcm
+  have hlen_tr : ∀ (C : Key md) {n : Nat},
+      n = (match env₁.find? C with | some (.indInfo cv _) => cv.type.piBinders.1.length | _ => 0) →
+      n = (match env₂.find? C with | some (.indInfo cv _) => cv.type.piBinders.1.length | _ => 0) := by
+    intro C n hn
+    have hi := h.find?_indInfo_eq C
+    cases h1 : env₁.find? C with
+    | none =>
+      cases h2 : env₂.find? C with
+      | none => rw [h1] at hn; exact hn
+      | some b => rw [h1, h2] at hi; rw [h1] at hn; cases b <;> simp_all
+    | some a =>
+      cases h2 : env₂.find? C with
+      | none => rw [h1, h2] at hi; rw [h1] at hn; cases a <;> simp_all
+      | some b => rw [h1, h2] at hi; rw [h1] at hn; cases a <;> cases b <;> simp_all
+  let mf := fun (holeKeys : List (Key md × Nat)) (holeImgs : List (Expr md)) (dep : Nat) (e nf : Expr md)
+      (_ : PosFieldRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl holeKeys holeImgs dep e nf) =>
+    PosFieldRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl holeKeys holeImgs dep e nf
+  let mc := fun (wpKeys : List (Key md × Nat)) (wpImgs : List (Expr md)) (nPc : Nat)
+      (us : List Level) (pArgs : List (Expr md)) (grp : List (Key md × Expr md)) (c : ConstantVal md × Nat)
+      (_ : PosContCtorRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl wpKeys wpImgs nPc us pArgs grp c) =>
+    PosContCtorRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl wpKeys wpImgs nPc us pArgs grp c
+  let mt := fun (holeKeys : List (Key md × Nat)) (holeImgs : List (Expr md)) (base nF j : Nat)
+      (cur : Expr md) (ords : List Bool) (domNfs : List (Expr md)) (i : Nat) (hty : Expr md) (resArgs : List (Expr md))
+      (_ : PosTeleRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl holeKeys holeImgs base nF j cur ords domNfs i hty resArgs) =>
+    PosTeleRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl holeKeys holeImgs base nF j cur ords domNfs i hty resArgs
+  refine ⟨?_, ?_, ?_⟩
+  · intro holeKeys holeImgs dep e nf hr
+    exact @PosFieldRunJ.rec md Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl mf mc mt
+      (fun hw hmf hnf => .const (hw.elim Or.inl (fun w => Or.inr (Rules.redND_to_red hx w))) hmf hnf)
+      (fun hw hmf hnf _ ih => .pi (Rules.redND_to_red hx hw) hmf hnf ih)
+      (fun hw hlo hmem hlen hargs =>
+        .hole (Rules.redND_to_red hx hw) hlo hmem (hlen_tr _ hlen) hargs)
+      (fun hw hf hnq hnc hnp hl hiargs hpargs hwp hpf hgrp hgm hcm _ hnpc har hinf ih =>
+        .cont (Rules.redND_to_red hx hw)
+          (h.find?_nonThm_mp hf rfl) hnq hnc hnp hl hiargs hpargs hwp hpf
+          (let ⟨C₀, cv₀, caps₀, hf₀, hm, hg⟩ := hgrp;
+            ⟨C₀, cv₀, caps₀, h.find?_nonThm_mp hf₀ rfl, hm, hg⟩)
+          (fun i hi =>
+            let ⟨cvM, capsM, sM, ibs, hfM, hl', hinst, hpib, hbbs, hs⟩ := hgm i hi;
+            ⟨cvM, capsM, sM, ibs, h.find?_nonThm_mp hfM rfl, hl', hinst, hpib, hbbs, hs⟩)
+          (hcm_tr hcm) ih
+          (by
+            obtain ⟨csC, hmap, hnp', hall⟩ := hnpc
+            refine ⟨csC, by rw [← hmeq]; exact hmap, hnp', fun g hg cvM capsM hfM cn hcn => ?_⟩
+            obtain ⟨cvCj, nPc', nFj, hfC, he⟩ :=
+              hall g hg cvM capsM (h.find?_nonThm_mpr hfM rfl) cn hcn
+            exact ⟨cvCj, nPc', nFj, h.find?_nonThm_mp hfC rfl, he⟩)
+          har
+          (let ⟨t, ht⟩ := hinf; ⟨t, Rules.inferND_to_infer hx ht⟩))
+      (fun hcr hinf hsr _ hdm hrm hbl htbl ih =>
+        .mk hcr (Rules.inferND_to_infer hx hinf) (Rules.redND_to_red hx hsr) ih hdm hrm hbl htbl)
+      (fun heq hargs => .nil heq hargs)
+      (fun hcur _ hord hnu _ ihf iht => .cons hcur ihf hord hnu iht)
+      holeKeys holeImgs dep e nf hr
+  · intro wpKeys wpImgs nPc us pArgs grp c hr
+    exact @PosContCtorRunJ.rec md Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl mf mc mt
+      (fun hw hmf hnf => .const (hw.elim Or.inl (fun w => Or.inr (Rules.redND_to_red hx w))) hmf hnf)
+      (fun hw hmf hnf _ ih => .pi (Rules.redND_to_red hx hw) hmf hnf ih)
+      (fun hw hlo hmem hlen hargs =>
+        .hole (Rules.redND_to_red hx hw) hlo hmem (hlen_tr _ hlen) hargs)
+      (fun hw hf hnq hnc hnp hl hiargs hpargs hwp hpf hgrp hgm hcm _ hnpc har hinf ih =>
+        .cont (Rules.redND_to_red hx hw)
+          (h.find?_nonThm_mp hf rfl) hnq hnc hnp hl hiargs hpargs hwp hpf
+          (let ⟨C₀, cv₀, caps₀, hf₀, hm, hg⟩ := hgrp;
+            ⟨C₀, cv₀, caps₀, h.find?_nonThm_mp hf₀ rfl, hm, hg⟩)
+          (fun i hi =>
+            let ⟨cvM, capsM, sM, ibs, hfM, hl', hinst, hpib, hbbs, hs⟩ := hgm i hi;
+            ⟨cvM, capsM, sM, ibs, h.find?_nonThm_mp hfM rfl, hl', hinst, hpib, hbbs, hs⟩)
+          (hcm_tr hcm) ih
+          (by
+            obtain ⟨csC, hmap, hnp', hall⟩ := hnpc
+            refine ⟨csC, by rw [← hmeq]; exact hmap, hnp', fun g hg cvM capsM hfM cn hcn => ?_⟩
+            obtain ⟨cvCj, nPc', nFj, hfC, he⟩ :=
+              hall g hg cvM capsM (h.find?_nonThm_mpr hfM rfl) cn hcn
+            exact ⟨cvCj, nPc', nFj, h.find?_nonThm_mp hfC rfl, he⟩)
+          har
+          (let ⟨t, ht⟩ := hinf; ⟨t, Rules.inferND_to_infer hx ht⟩))
+      (fun hcr hinf hsr _ hdm hrm hbl htbl ih =>
+        .mk hcr (Rules.inferND_to_infer hx hinf) (Rules.redND_to_red hx hsr) ih hdm hrm hbl htbl)
+      (fun heq hargs => .nil heq hargs)
+      (fun hcur _ hord hnu _ ihf iht => .cons hcur ihf hord hnu iht)
+      wpKeys wpImgs nPc us pArgs grp c hr
+  · intro holeKeys holeImgs base nF j cur ords domNfs i hty resArgs hr
+    exact @PosTeleRunJ.rec md Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl mf mc mt
+      (fun hw hmf hnf => .const (hw.elim Or.inl (fun w => Or.inr (Rules.redND_to_red hx w))) hmf hnf)
+      (fun hw hmf hnf _ ih => .pi (Rules.redND_to_red hx hw) hmf hnf ih)
+      (fun hw hlo hmem hlen hargs =>
+        .hole (Rules.redND_to_red hx hw) hlo hmem (hlen_tr _ hlen) hargs)
+      (fun hw hf hnq hnc hnp hl hiargs hpargs hwp hpf hgrp hgm hcm _ hnpc har hinf ih =>
+        .cont (Rules.redND_to_red hx hw)
+          (h.find?_nonThm_mp hf rfl) hnq hnc hnp hl hiargs hpargs hwp hpf
+          (let ⟨C₀, cv₀, caps₀, hf₀, hm, hg⟩ := hgrp;
+            ⟨C₀, cv₀, caps₀, h.find?_nonThm_mp hf₀ rfl, hm, hg⟩)
+          (fun i hi =>
+            let ⟨cvM, capsM, sM, ibs, hfM, hl', hinst, hpib, hbbs, hs⟩ := hgm i hi;
+            ⟨cvM, capsM, sM, ibs, h.find?_nonThm_mp hfM rfl, hl', hinst, hpib, hbbs, hs⟩)
+          (hcm_tr hcm) ih
+          (by
+            obtain ⟨csC, hmap, hnp', hall⟩ := hnpc
+            refine ⟨csC, by rw [← hmeq]; exact hmap, hnp', fun g hg cvM capsM hfM cn hcn => ?_⟩
+            obtain ⟨cvCj, nPc', nFj, hfC, he⟩ :=
+              hall g hg cvM capsM (h.find?_nonThm_mpr hfM rfl) cn hcn
+            exact ⟨cvCj, nPc', nFj, h.find?_nonThm_mp hfC rfl, he⟩)
+          har
+          (let ⟨t, ht⟩ := hinf; ⟨t, Rules.inferND_to_infer hx ht⟩))
+      (fun hcr hinf hsr _ hdm hrm hbl htbl ih =>
+        .mk hcr (Rules.inferND_to_infer hx hinf) (Rules.redND_to_red hx hsr) ih hdm hrm hbl htbl)
+      (fun heq hargs => .nil heq hargs)
+      (fun hcur _ hord hnu _ ihf iht => .cons hcur ihf hord hnu iht)
+      holeKeys holeImgs base nF j cur ords domNfs i hty resArgs hr
+
+private theorem posContCtorRunJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {ctx : PosCtxJ md} {rootImgs : List (Expr md)} {inTbl : NestCtorNf md → Prop}
+    {wpKeys : List (Key md × Nat)} {wpImgs : List (Expr md)} {nPc : Nat}
+    {us : List Level} {pArgs : List (Expr md)} {grp : List (Key md × Expr md)}
+    {c : ConstantVal md × Nat}
+    (hr : PosContCtorRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl wpKeys wpImgs nPc us pArgs grp c) :
+    PosContCtorRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl wpKeys wpImgs nPc us pArgs grp c :=
+  (posRunJ_rulesJND_of_thmEquiv h).2.1 hr
+
+private theorem posTeleRunJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {ctx : PosCtxJ md} {rootImgs : List (Expr md)} {inTbl : NestCtorNf md → Prop}
+    {holeKeys : List (Key md × Nat)} {holeImgs : List (Expr md)} {base nF j i : Nat}
+    {cur hty : Expr md} {ords : List Bool} {domNfs resArgs : List (Expr md)}
+    (hr : PosTeleRunJ Semantics.rulesJND Rules.RedND env₁ ctx rootImgs inTbl holeKeys holeImgs base nF j cur ords domNfs i hty resArgs) :
+    PosTeleRunJ rulesJ Rules.Red env₂ ctx rootImgs inTbl holeKeys holeImgs base nF j cur ords domNfs i hty resArgs :=
+  (posRunJ_rulesJND_of_thmEquiv h).2.2 hr
+
+private theorem constantValCheckJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md}
+    (h : EnvThmEquiv env₁ env₂) {cv cv' : ConstantVal md}
+    (hr : ConstantValCheckJ Semantics.rulesJND env₁ cv cv') :
+    ConstantValCheckJ rulesJ env₂ cv cv' := by
+  have hx := EnvExtThmBlind.of_thmEquiv h
+  obtain ⟨ty, ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, st, u, hi, hs⟩, rfl⟩ := hr
+  exact ⟨ty, ⟨by rw [← h.find?_isNone]; exact h1, h2, h3, h4, h5, h6, h7, h8,
+    by rw [← h.constsResolve_eq]; exact h9, st, u, Rules.inferND_to_infer hx hi, Rules.redND_to_red hx hs⟩, rfl⟩
+
+private theorem structDomsJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md}
+    (h : EnvThmEquiv env₁ env₂) {off : Nat} {fvs doms : List (Expr md)} {n : Nat}
+    (hr : StructDomsJ Semantics.rulesJND env₁ off fvs doms n) :
+    StructDomsJ rulesJ env₂ off fvs doms n := fun i hi =>
+  let ⟨a, b, ha, hb, hd⟩ := hr i hi
+  ⟨a, b, ha, hb, Rules.defEqND_to_defEq (EnvExtThmBlind.of_thmEquiv h) hd⟩
+
+private theorem fieldSortsJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md}
+    (h : EnvThmEquiv env₁ env₂) {isProp large : Bool} {s : Level} {nP : Nat}
+    {fvs idxArgs : List (Expr md)} {n : Nat} {sorts : List Level}
+    (hr : FieldSortsJ Semantics.rulesJND env₁ isProp large s nP fvs idxArgs n sorts) :
     FieldSortsJ rulesJ env₂ isProp large s nP fvs idxArgs n sorts := by
+  have hx := EnvExtThmBlind.of_thmEquiv h
   refine ⟨hr.1, fun i hi => ?_⟩
-  obtain ⟨fv, ty, u, h1, h2, h3, h4, h5, h6⟩ := hr.2 i hi
-  exact ⟨fv, ty, u, h1, h2, infer_of_thmSub h h3, red_of_thmSub h h4, h5, h6⟩
+  obtain ⟨fv, ty, u, hfv, hs, hinf, hsr, hle, hsub⟩ := hr.2 i hi
+  exact ⟨fv, ty, u, hfv, hs, Rules.inferND_to_infer hx hinf, Rules.redND_to_red hx hsr, hle, hsub⟩
 
-private theorem sumCtorRunJ_rulesJ_of_thmSub {env₀₁ env₀₂ env₁ env₂ : Env md}
-    (h₀ : EnvThmSub env₀₁ env₀₂) (h₁ : EnvThmSub env₁ env₂)
-    {T : Key md} {lps : List LevelParam} {nP nIdx : Nat} {resSort : Level}
-    {isProp large : Bool} {cvC : ConstantVal md} {nF : Nat} {cvTa cvCa : ConstantVal md}
-    {sorts : List Level}
-    (hr : SumCtorRunJ rulesJ env₀₁ env₁ T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts) :
-    SumCtorRunJ rulesJ env₀₂ env₂ T lps nP nIdx resSort isProp large cvC nF cvTa cvCa sorts := by
-  have heq₀ := EnvCohEquiv.of_thmEquiv h₀.equiv
-  obtain ⟨⟨cvCa₀, hc0, hbr⟩, hsp, fvsP, crest, tfvs, trest, xFvs, idxArgs,
-    g1, g2, hdoms, g3, g4, g5, g6, g7⟩ := hr
-  refine ⟨⟨cvCa₀, constantValCheckJ_rulesJ_of_thmSub h₁ hc0, ?_⟩, hsp, fvsP, crest, tfvs, trest, xFvs, idxArgs,
-    g1, g2, ?_, g3, g4,
-    fun x hx => by rw [← heq₀.constsResolve_eq]; exact g5 x hx,
-    fun e he => by rw [← heq₀.constsResolve_eq]; exact g6 e he,
-    fieldSortsJ_rulesJ_of_thmSub h₁ g7⟩
-  · rcases hbr with rfl | ⟨ty', hty'⟩
-    · exact Or.inl rfl
-    · exact Or.inr ⟨ty', constantValCheckJ_rulesJ_of_thmSub h₁ hty'⟩
-  · rcases hdoms with hd | hd
-    · exact Or.inl fun i hi => by
-        obtain ⟨a, b, ha, hb, hde⟩ := hd i hi
-        exact ⟨a, b, ha, hb, defEq_of_thmSub h₁ hde⟩
-    · exact Or.inr fun i hi => by
-        obtain ⟨a, b, a', ha, hb, he, hde, hl⟩ := hd i hi
-        exact ⟨a, b, a', ha, hb, he, defEq_of_thmSub h₁ hde, hl⟩
+private theorem blockFieldSortsJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md}
+    (h : EnvThmEquiv env₁ env₂) {isProp : Bool} {s : Level} {nP : Nat}
+    {fvs idxArgs : List (Expr md)} {n : Nat} {sorts : List Level} {sub : Bool}
+    (hr : BlockFieldSortsJ Semantics.rulesJND env₁ isProp s nP fvs idxArgs n sorts sub) :
+    BlockFieldSortsJ rulesJ env₂ isProp s nP fvs idxArgs n sorts sub := by
+  have hx := EnvExtThmBlind.of_thmEquiv h
+  refine ⟨hr.1, fun i hi => ?_⟩
+  obtain ⟨fv, ty, u, hfv, hs, hinf, hsr, hle, hsub⟩ := hr.2 i hi
+  exact ⟨fv, ty, u, hfv, hs, Rules.inferND_to_infer hx hinf, Rules.redND_to_red hx hsr, hle, hsub⟩
 
-private theorem sumCtorsRunJ_rulesJ_of_thmSub {env₀₁ env₀₂ env₁ env₂ : Env md}
-    (h₀ : EnvThmSub env₀₁ env₀₂) (h₁ : EnvThmSub env₁ env₂)
-    {T : Key md} {lps : List LevelParam} {nP nIdx : Nat} {resSort : Level}
-    {isProp large : Bool} {cvTa : ConstantVal md} {cs ctorsA : List (ConstantVal md × Nat)}
-    {sortss : List (List Level)}
-    (hr : SumCtorsRunJ rulesJ env₀₁ env₁ T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss) :
-    SumCtorsRunJ rulesJ env₀₂ env₂ T lps nP nIdx resSort isProp large cvTa cs ctorsA sortss := by
-  refine ⟨hr.1, hr.2.1, fun j c cA hcs hcA => ?_⟩
-  obtain ⟨hnf, sorts, hs, hc⟩ := hr.2.2 j c cA hcs hcA
-  exact ⟨hnf, sorts, hs, sumCtorRunJ_rulesJ_of_thmSub h₀ h₁ hc⟩
+private theorem nestProgOk_rulesJND_of_thmEquiv {env₁ env₂ : Env md}
+    (h : EnvThmEquiv env₁ env₂) {ctx : NestCtx md} {prog : List (NestHole md)}
+    (hr : NestProgOk Semantics.rulesJND env₁ ctx prog) :
+    NestProgOk rulesJ env₂ ctx prog := by
+  induction hr with
+  | nil => exact .nil
+  | frame _ hds hg hinf ih =>
+    exact .frame ih hds (h.nestGroupJ_iff.mp hg) (Rules.inferND_to_infer (EnvExtThmBlind.of_thmEquiv h) hinf)
 
-private theorem envThmSub_consSumCtors_same {nP : Nat} :
-    ∀ {ctorsA : List (ConstantVal md × Nat)} {env₁ env₂ : Env md},
-      EnvThmSub env₁ env₂ →
-      EnvThmSub (consSumCtors nP ctorsA env₁) (consSumCtors nP ctorsA env₂)
-  | [], _, _, h => h
-  | c :: rest, _, _, h => envThmSub_consSumCtors_same (ctorsA := rest) (h.cons_same (.ctorInfo c.1 nP c.2))
+private theorem fa2_imp_local {α β : Type} {R S : α → β → Prop} (f : ∀ a b, R a b → S a b) :
+    ∀ {xs : List α} {ys : List β}, Forall₂ R xs ys → Forall₂ S xs ys
+  | _, _, .nil => .nil
+  | _, _, .cons h t => .cons (f _ _ h) (fa2_imp_local f t)
 
-private theorem consSumCtors_consts_ts {nP : Nat} :
-    ∀ (ctorsA : List (ConstantVal md × Nat)) (env : Env md),
-      ∃ cs, (consSumCtors nP ctorsA env).consts = cs ++ env.consts ∧
-        ∀ env' : Env md, (consSumCtors nP ctorsA env').consts = cs ++ env'.consts
-  | [], _ => ⟨[], rfl, fun _ => rfl⟩
-  | c :: rest, env => by
-    obtain ⟨cs, h1, h2⟩ := consSumCtors_consts_ts (nP := nP) rest ⟨.ctorInfo c.1 nP c.2 :: env.consts⟩
-    refine ⟨cs ++ [.ctorInfo c.1 nP c.2], ?_, fun env' => ?_⟩
-    · simp only [consSumCtors, h1, List.append_assoc, List.cons_append, List.nil_append]
-    · simp only [consSumCtors, h2, List.append_assoc, List.cons_append, List.nil_append]
+/-- Transfer any theorem-blind `DeclUniformRunJ rulesJND Rules.RedND` across `EnvThmEquiv`
+into full `(rulesJ, Rules.Red)` with the exact same `added` constant prefix! -/
+private theorem declUniformRunJ_rulesJND_of_thmEquiv {env₁ env₂ : Env md}
+    (h : EnvThmEquiv env₁ env₂) {block : List (ConstantInfo md)} {nP : Nat}
+    {added : List (ConstantInfo md)}
+    (hr : DeclUniformRunJ Semantics.rulesJND Rules.RedND env₁ block nP ⟨added ++ env₁.consts⟩) :
+    DeclUniformRunJ rulesJ Rules.Red env₂ block nP ⟨added ++ env₂.consts⟩ := by
+  obtain ⟨w, hw⟩ := hr
+  have hI_eq : EnvThmEquiv w.env₁ (consBlockInds w.p₁ (blockRawRec w.p₀) w.cvTas 0 env₂) := by
+    rw [hw.inds_ok.env_eq]
+    exact EnvThmEquiv.consBlockInds_thmEquiv w.p₁ (blockRawRec w.p₀) w.cvTas 0 h
+  have hxI := EnvExtThmBlind.of_thmEquiv hI_eq
+  let envI₂ := consBlockInds w.p₁ (blockRawRec w.p₀) w.cvTas 0 env₂
+  let envC₁ := consBlockCtors w.p₁.nP w.ctorsAs w.env₁
+  let envC₂ := consBlockCtors w.p₁.nP w.ctorsAs envI₂
+  have hC_eq : EnvThmEquiv envC₁ envC₂ :=
+    EnvThmEquiv.consBlockCtors_thmEquiv w.p₁.nP w.ctorsAs hI_eq
+  have hxC := EnvExtThmBlind.of_thmEquiv hC_eq
+  let envR₁ := genRecEnvR w.p₁ w.g.cls w.cvGs w.rd.recCls envC₁
+  let envR₂ := genRecEnvR w.p₁ w.g.cls w.cvGs w.rd.recCls envC₂
+  have hR_eq : EnvThmEquiv envR₁ envR₂ :=
+    EnvThmEquiv.consBlockRecsBare_thmEquiv w.p₁ 0 _ hC_eq
+  have hxR := EnvExtThmBlind.of_thmEquiv hR_eq
+  have hI_app : ∃ aI, w.env₁ = ⟨aI ++ env₁.consts⟩ ∧ envI₂ = ⟨aI ++ env₂.consts⟩ := by
+    have hgo : ∀ (cvTas : List (ConstantVal md)) (i : Nat) (a : List (ConstantInfo md)),
+        ∃ a', consBlockInds w.p₁ (blockRawRec w.p₀) cvTas i ⟨a ++ env₁.consts⟩ = ⟨a' ++ env₁.consts⟩ ∧
+              consBlockInds w.p₁ (blockRawRec w.p₀) cvTas i ⟨a ++ env₂.consts⟩ = ⟨a' ++ env₂.consts⟩ := by
+      intro cvTas; induction cvTas with
+      | nil => intro i a; exact ⟨a, rfl, rfl⟩
+      | cons cvTa rest ih =>
+        intro i a; unfold consBlockInds
+        exact ih (i + 1) (.indInfo cvTa (blockCapsAt w.p₁ i (blockRawRec w.p₀)) :: a)
+    rw [hw.inds_ok.env_eq]
+    simpa only [List.nil_append] using hgo w.cvTas 0 []
+  obtain ⟨aI, haI1, haI2⟩ := hI_app
+  have hC_app : ∃ aC, envC₁ = ⟨aC ++ env₁.consts⟩ ∧ envC₂ = ⟨aC ++ env₂.consts⟩ := by
+    have hgs : ∀ (cs : List (ConstantVal md × Nat)) (a : List (ConstantInfo md)),
+        ∃ a', consSumCtors w.p₁.nP cs ⟨a ++ env₁.consts⟩ = ⟨a' ++ env₁.consts⟩ ∧
+              consSumCtors w.p₁.nP cs ⟨a ++ env₂.consts⟩ = ⟨a' ++ env₂.consts⟩ := by
+      intro cs; induction cs with
+      | nil => intro a; exact ⟨a, rfl, rfl⟩
+      | cons c rest ih =>
+        intro a; unfold consSumCtors
+        exact ih (.ctorInfo c.1 w.p₁.nP c.2 :: a)
+    have hgb : ∀ (css : List (List (ConstantVal md × Nat))) (a : List (ConstantInfo md)),
+        ∃ a', consBlockCtors w.p₁.nP css ⟨a ++ env₁.consts⟩ = ⟨a' ++ env₁.consts⟩ ∧
+              consBlockCtors w.p₁.nP css ⟨a ++ env₂.consts⟩ = ⟨a' ++ env₂.consts⟩ := by
+      intro css; induction css with
+      | nil => intro a; exact ⟨a, rfl, rfl⟩
+      | cons cs rest ih =>
+        intro a; obtain ⟨a1, h1, h2⟩ := hgs cs a
+        unfold consBlockCtors; rw [h1, h2]; exact ih a1
+    dsimp only [envC₁, envC₂]; rw [haI1, haI2]; exact hgb w.ctorsAs aI
+  obtain ⟨aC, haC1, haC2⟩ := hC_app
+  obtain ⟨hrc1, hrc2⟩ := hC_eq.consBlockRecsT_eq (env₁ := env₁) (env₂ := env₂) w.p₁ 0 w.out aC
+  rw [← haC1] at hrc1; rw [← haC2] at hrc2
+  refine ⟨{ w with env₁ := envI₂ }, ?_⟩
+  refine {
+    parts_ok := hw.parts_ok
+    ctors_nodup := hw.ctors_nodup
+    members_nodup := hw.members_nodup
+    no_bool_true := hw.no_bool_true
+    no_bool_false := hw.no_bool_false
+    inds_ok := {
+      k_pos := hw.inds_ok.k_pos
+      len_eq := hw.inds_ok.len_eq
+      sorts_len := hw.inds_ok.sorts_len
+      head_sort := hw.inds_ok.head_sort
+      members_ok := fun i ms cvTa s h1 h2 h3 =>
+        let ⟨rawTy, bs, hccv, hst, hev⟩ := hw.inds_ok.members_ok i ms cvTa s h1 h2 h3
+        ⟨rawTy, bs, constantValCheckJ_rulesJND_of_thmEquiv h hccv, hst, hev⟩
+      agree_doms := fun i cvTa0 cvTa h0 hi hpos =>
+        let ⟨tq0, tq, hq0, hq, hlen, hdoms⟩ := hw.inds_ok.agree_doms i cvTa0 cvTa h0 hi hpos
+        ⟨tq0, tq, hq0, hq, hlen, structDomsJ_rulesJND_of_thmEquiv h hdoms⟩
+      env_eq := rfl
+    }
+    ctors_ok := by
+      refine ⟨hw.ctors_ok.1, hw.ctors_ok.2.1, fun mi ms cvTa csA ss h1 h2 h3 h4 => ?_⟩
+      obtain ⟨hl1, hl2, hall⟩ := hw.ctors_ok.2.2 mi ms cvTa csA ss h1 h2 h3 h4
+      refine ⟨hl1, hl2, fun ci c cA sorts hmc hcc hsc => ?_⟩
+      obtain ⟨hnf, sub, hsub, hccv, hres, cq, tq, xq, hcq, htq, hdoms, hxq, hfn, htk, hlen, hfd, hidx, hsorts⟩ :=
+        hall ci c cA sorts hmc hcc hsc
+      exact ⟨hnf, sub, hsub,
+        constantValCheckJ_rulesJND_of_thmEquiv hI_eq hccv, hres,
+        cq, tq, xq, hcq, htq, structDomsJ_rulesJND_of_thmEquiv hI_eq hdoms, hxq, hfn, htk, hlen,
+        fun x hx => by rw [← hI_eq.constsResolve_eq]; exact hfd x hx,
+        fun e he => ⟨by rw [← h.constsResolve_eq]; exact (hidx e he).1, (hidx e he).2⟩,
+        blockFieldSortsJ_rulesJND_of_thmEquiv hI_eq hsorts⟩
+    params_ok := hw.params_ok
+    holes_ok := by rw [← hI_eq.nestHoles_eq]; exact hw.holes_ok
+    nest_raw_ok := fun ms hms c hc => by
+      have := hw.nest_raw_ok ms hms c hc
+      rwa [hI_eq.nestUniformOk_eq] at this
+    nest_ann_ok := fun csA hcs cA hc => by
+      have := hw.nest_ann_ok csA hcs cA hc
+      rwa [hI_eq.nestUniformOk_eq] at this
+    posCtx_eq := hw.posCtx_eq
+    ctors_pos := fun mi csA hcs ci cA hc => by
+      obtain ⟨openedCur, tyC, sC, ords, domNfs, idx, hty, resArgs, hcr, hinf, hsr, hpt, hdm, hrm,
+        absBms, xqAbs, absSorts, hbl, hop, hbfs⟩ := hw.ctors_pos mi csA hcs ci cA hc
+      exact ⟨openedCur, tyC, sC, ords, domNfs, idx, hty, resArgs, hcr,
+        Rules.inferND_to_infer hxI hinf, Rules.redND_to_red hxI hsr,
+        posTeleRunJ_rulesJND_of_thmEquiv hI_eq hpt, hdm, hrm,
+        absBms, xqAbs, absSorts, hbl, hop, blockFieldSortsJ_rulesJND_of_thmEquiv hI_eq hbfs⟩
+    idxSorts_ok := by
+      refine ⟨hw.idxSorts_ok.1, fun mi ms cvTa isorts hm ht hi => ?_⟩
+      obtain ⟨tq, hq, hfs⟩ := hw.idxSorts_ok.2 mi ms cvTa isorts hm ht hi
+      exact ⟨tq, hq, fieldSortsJ_rulesJND_of_thmEquiv hI_eq hfs⟩
+    recs_ok := {
+      classes := {
+        read_ok := by
+          have hnp : classNPcOf w.p₁ (mkFEnv w.env₁) = classNPcOf w.p₁ (mkFEnv envI₂) := by
+            funext I; unfold classNPcOf
+            rw [mkFEnv_find?, mkFEnv_find?]
+            split
+            · rfl
+            · exact hI_eq.find?_ind_match_eq I _ 0
+          rw [← hnp]; exact hw.recs_ok.classes.read_ok
+        majors_len := hw.recs_ok.classes.majors_len
+        majors_ok := fun c key M hk hM => by
+          obtain ⟨key', hkj, htm, hpin⟩ := hw.recs_ok.classes.majors_ok c key M hk hM
+          refine ⟨key',
+            ⟨hkj.1, hkj.2.1, hkj.2.2⟩,
+            ?_,
+            fun hn => let ⟨h1, t, h2⟩ := hpin hn;
+              ⟨fun x hx => let ⟨t', ht'⟩ := h1 x hx; ⟨t', Rules.inferND_to_infer hxI ht'⟩,
+               t, Rules.inferND_to_infer hxI h2⟩⟩
+          obtain ⟨I, us, hfn, hcase⟩ := htm
+          refine ⟨I, us, hfn, hcase.imp id ?_⟩
+          rintro ⟨h1, h2, nPc, ctors, nIdx, sI, htc, ha, hb, ⟨cvI, capsI, ty, hfI, hl, hsp, hin, hpib, hn⟩, hle, hMeq⟩
+          exact ⟨h1, h2, nPc, ctors, nIdx, sI, (hI_eq.targetCtorsOf_eq I).symm.trans htc, ha, hb,
+            ⟨cvI, capsI, ty, hI_eq.find?_nonThm_mp hfI rfl,
+             hl, hsp, hin, hpib, hn⟩, hle, hMeq⟩
+        members_ok := hw.recs_ok.classes.members_ok
+        aux_none := hw.recs_ok.classes.aux_none
+        aux_ok := by
+          obtain ⟨hp, bodies, seed, hbm, hsc, hwk⟩ := hw.recs_ok.classes.aux_ok
+          exact ⟨hp, bodies, seed, hbm,
+            (hI_eq.auxNestedScanList_eq w.p₁.memberNames bodies (some [])).symm.trans hsc,
+            (hI_eq.auxNestedWalk_eq w.p₁.memberNames (w.p₁.recs.length + 1) 0 seed).symm.trans hwk⟩
+        aux_match := hw.recs_ok.classes.aux_match
+        aux_mates_agree := hw.recs_ok.classes.aux_mates_agree
+        recs_one := hw.recs_ok.classes.recs_one
+      }
+      gen := {
+        lps_ok := hw.recs_ok.gen.lps_ok
+        names_unreserved := hw.recs_ok.gen.names_unreserved
+        names_nodup := hw.recs_ok.gen.names_nodup
+        split_ok := hw.recs_ok.gen.split_ok
+        cvRis_len := hw.recs_ok.gen.cvRis_len
+        cvRis_ok := fun i rc cvRi h1 h2 =>
+          constantValCheckJ_rulesJND_of_thmEquiv hC_eq (hw.recs_ok.gen.cvRis_ok i rc cvRi h1 h2)
+        k_pos := hw.recs_ok.gen.k_pos
+        elim_gate := hw.recs_ok.gen.elim_gate
+        cls_len := hw.recs_ok.gen.cls_len
+        cls_ok := fun c M M' h1 h2 => by
+          obtain ⟨heq, hall, hseed⟩ := hw.recs_ok.gen.cls_ok c M M' h1 h2
+          refine ⟨heq, fun e he => ?_, hseed⟩
+          obtain ⟨a, b, hcm⟩ := hall e he
+          exact ⟨a, b, hcm.1, fa2_imp_local (fun _ _ hd => Rules.defEqND_to_defEq hxC hd) hcm.2⟩
+        ctors_len := hw.recs_ok.gen.ctors_len
+        ctors_ok := fun c M xs h1 h2 => by
+          obtain ⟨hl, hall⟩ := hw.recs_ok.gen.ctors_ok c M xs h1 h2
+          refine ⟨hl, fun j cA x h3 h4 => ?_⟩
+          obtain ⟨s, ihs, e0, rest, fvs, body, hm1, hm2, hm3, hm4, hm5, hm6, hfa, hm8, hm9⟩ :=
+            hall j cA x h3 h4
+          refine ⟨s, ihs, e0, rest, fvs, body, hm1, hm2, hm3, hm4, hm5, hm6, ?_, hm8, hm9⟩
+          intro i t tl hk
+          obtain ⟨hl', hE⟩ := hfa i t tl hk
+          refine ⟨hl', fun e he => ?_⟩
+          obtain ⟨ws, hws, tw, lw, I', us', I, us, s1, s2, s3, s4, s5, ⟨cm1, cm2⟩, s7⟩ := hE e he
+          exact ⟨ws, hws, tw, lw, I', us', I, us, s1, s2, s3, s4, s5,
+            ⟨cm1, fa2_imp_local (fun _ _ hd => Rules.defEqND_to_defEq hxC hd) cm2⟩, s7⟩
+        minors_count := hw.recs_ok.gen.minors_count
+        formerTys_len := hw.recs_ok.gen.formerTys_len
+        formerTys_ok := fun c M fT h1 h2 => by
+          rcases hw.recs_ok.gen.formerTys_ok c M fT h1 h2 with hmem | ⟨hn, cv, caps, hf, hft⟩
+          · exact Or.inl hmem
+          · exact Or.inr ⟨hn, cv, caps, hC_eq.find?_nonThm_mp hf rfl, hft⟩
+        g_nP := hw.recs_ok.gen.g_nP
+        g_params := hw.recs_ok.gen.g_params
+        g_slots := hw.recs_ok.gen.g_slots
+        g_elim := hw.recs_ok.gen.g_elim
+        pre_ok := hw.recs_ok.gen.pre_ok
+        cvGs_len := hw.recs_ok.gen.cvGs_len
+        recCls_len := hw.recs_ok.gen.recCls_len
+        recTys_ok := fun i rc cvRi c cvG h1 h2 h3 h4 =>
+          let ⟨e1, e2, e3, gty, e4, hccv, e6, e7, hdeq⟩ := hw.recs_ok.gen.recTys_ok i rc cvRi c cvG h1 h2 h3 h4
+          ⟨e1, e2, e3, gty, e4, constantValCheckJ_rulesJND_of_thmEquiv hC_eq hccv, e6, e7, Rules.defEqND_to_defEq hxC hdeq⟩
+        out_len := hw.recs_ok.gen.out_len
+        out_ok := fun i cvG c entry h1 h2 h3 => by
+          obtain ⟨e1, e2, e3, hall⟩ := hw.recs_ok.gen.out_ok i cvG c entry h1 h2 h3
+          refine ⟨e1, e2, e3, fun j x rhs h4 h5 => ?_⟩
+          obtain ⟨gen, g1, g2, g3, g4, g5, g6, g7, ⟨ty, g8⟩, ⟨rbs, rbody, g9a, g9b, g9c⟩, g10⟩ :=
+            hall j x rhs h4 h5
+          exact ⟨gen, g1, g2, g3, g4, g5, g6,
+            (hR_eq.constsResolve_eq rhs).symm.trans g7,
+            ⟨ty, Rules.inferND_to_infer hxR g8⟩,
+            ⟨rbs, rbody, g9a, fun b hb => (hC_eq.constsResolve_eq b.1).symm.trans (g9b b hb), g9c⟩,
+            g10⟩
+      }
+      stream := {
+        len_eq := hw.recs_ok.stream.len_eq
+        recs_ok := fun i rc entry h1 h2 => by
+          obtain ⟨l1, l2, hk, hall⟩ := hw.recs_ok.stream.recs_ok i rc entry h1 h2
+          refine ⟨l1, l2, hk, fun j rl cA gen h3 h4 h5 => ?_⟩
+          obtain ⟨a, b, hra⟩ := hall j rl cA gen h3 h4 h5
+          refine ⟨a, b, ?_⟩
+          rcases hra with hge | ⟨r1, r2, r3, sA, st, gt, r4, r5, r6, r7, r8, r9, r10⟩
+          · exact Or.inl hge
+          · exact Or.inr ⟨r1, r2, r3, sA, st, gt, r4, r5,
+              (hR_eq.constsResolve_eq sA).symm.trans r6,
+              Rules.inferND_to_infer hxR r7, Rules.inferND_to_infer hxR r8,
+              Rules.defEqND_to_defEq hxR r9, Rules.defEqND_to_defEq hxR r10⟩
+      }
+    }
+    tbl_ok := fun e he => by
+      obtain ⟨prog, us, ds, names, holes, c, crest, tyC, sC, ords, nds, idx, hty, resArgs,
+        hprog, hfr, ⟨hcr, hinf, hsr, hpt, hdm, hrm⟩, heq⟩ := hw.tbl_ok e he
+      have hphi : progHoleImgs (w.p₁.nestCtx w.params w.env₁.find?) prog =
+          progHoleImgs (w.p₁.nestCtx w.params envI₂.find?) prog := by
+        unfold progHoleImgs
+        congr 1; funext k
+        rw [nestHoleImg_find_irrel w.p₁ w.params w.env₁.find? envI₂.find? prog]
+        rfl
+      have hprog2 : NestProgOk rulesJ envI₂ (w.p₁.nestCtx w.params envI₂.find?) prog := by
+        clear hphi hfr hcr hinf hsr hpt hdm hrm heq
+        induction hprog with
+        | nil => exact .nil
+        | frame _ hds hg hinf ih =>
+          exact .frame ih hds (hI_eq.nestGroupJ_iff.mp hg)
+            (Rules.inferND_to_infer hxI hinf)
+      refine ⟨prog, us, ds, names, holes, c, crest, tyC, sC, ords, nds, idx, hty, resArgs,
+        hprog2, ?_,
+        ⟨hcr, Rules.inferND_to_infer hxI hinf, Rules.redND_to_red hxI hsr,
+         by dsimp only; rw [← hphi]; exact posTeleRunJ_rulesJND_of_thmEquiv hI_eq hpt,
+         hdm, hrm⟩,
+        by dsimp only; rw [← nestCtorNf_find_irrel w.p₁ w.params w.env₁.find? envI₂.find? prog]; exact heq⟩
+      rcases hfr with hroot | ⟨wp, grp, hp, hn, hh, hg, hor⟩
+      · exact Or.inl hroot
+      · exact Or.inr ⟨wp, grp, hp, hn, hh, hI_eq.nestGroupJ_iff.mp hg, hI_eq.nestCtorOriginJ_iff.mp hor⟩
+    keys_ok := fun M hM hn => by
+      obtain ⟨hds, grp, ctors, hmem, hg, hcc, hct, ⟨tyF, hinf⟩, hcov⟩ := hw.keys_ok M hM hn
+      refine ⟨hds, grp, ctors, hmem, hI_eq.nestGroupJ_iff.mp hg, hI_eq.nestCtorsCoverJ_iff.mp hcc,
+        fun c hc => posContCtorRunJ_rulesJND_of_thmEquiv hI_eq (hct c hc),
+        ⟨tyF, Rules.inferND_to_infer hxI hinf⟩,
+        fun g hg' cvM capsM hfM cn hcn => ?_⟩
+      obtain ⟨cvCj, nPc', nFj, hfC, he⟩ :=
+        hcov g hg' cvM capsM (hI_eq.find?_nonThm_mpr hfM rfl) cn hcn
+      exact ⟨cvCj, nPc', nFj, hI_eq.find?_nonThm_mp hfC rfl, he⟩
+    tables_ok := by
+      have ht := hw.tables_ok
+      change BlockTablesRunJ w.p₁ _ (consBlockRecsT envC₁.find? (fun e => e.constsResolve envC₁) w.p₁ 0 w.out envC₁) _ at ht
+      rw [hrc1] at ht
+      change BlockTablesRunJ w.p₁ _ (consBlockRecsT envC₂.find? (fun e => e.constsResolve envC₂) w.p₁ 0 w.out envC₂) _
+      rw [hrc2]
+      obtain ⟨added', haddEq, ht2⟩ := h.blockTablesRunJ_of w.p₁ ht rfl
+      have hlen : added' = added := by
+        have := congrArg Env.consts haddEq
+        dsimp only at this
+        exact List.append_cancel_right this.symm
+      subst hlen
+      exact ht2
+  }
 
-private theorem nativeRecJ_rulesJ_of_thmSub {env₁ env₂ : Env md} (h : EnvThmSub env₁ env₂)
-    {p : NativeParts md} {cvTa : ConstantVal md} {ctorsA : List (ConstantVal md × Nat)}
-    {cvRa : ConstantVal md} {rhss : List (Expr md)}
-    (hr : NativeRecJ rulesJ env₁ p cvTa ctorsA cvRa rhss) :
-    NativeRecJ rulesJ env₂ p cvTa ctorsA cvRa rhss := by
-  have heq := EnvCohEquiv.of_thmEquiv h.equiv
-  obtain ⟨cvRg, rhsG, ⟨h1, h2, cvRi, recTy, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩, hst⟩ := hr
-  refine ⟨cvRg, rhsG, ⟨h1, h2, cvRi, recTy, constantValCheckJ_rulesJ_of_thmSub h h3, h4, h5,
-    by rw [← heq.constsResolve_eq]; exact h6, h7, h8, defEq_of_thmSub h h9,
-    (heq.cons_same _).checkNativeRules_ok h10, h11⟩, ?_⟩
-  rcases hst with hs1 | ⟨cvRi', h1', h2', h3', h4', h5', h6', h7', h8', h9'⟩
-  · exact Or.inl hs1
-  · exact Or.inr ⟨cvRi', constantValCheckJ_rulesJ_of_thmSub h h1', h2', h3'.of_cohEquiv heq,
-      Forall₂.imp (fun _ _ hw => hw.of_cohEquiv heq) h4', h5', h6', h7', h8', h9'⟩
+private theorem seqInstallList_env_eq {md : Mode} :
+    ∀ {cis : List (ConstantInfo md)} {ctx ctx' : FinalHEnv md} {limit limit' : Nat}
+      {env env' : Env md} {tr tr' : FinalTrie md} {lc lc' : LiftCache md},
+      seqInstallList ctx limit env tr lc cis = .ok (ctx', limit', env', tr', lc') →
+      env'.consts = cis.reverse ++ env.consts
+  | [], _, _, _, _, env, _, _, _, _, _, h => by
+    unfold seqInstallList at h
+    have he := congrArg (fun x => x.2.2.1) (SilentM.ok.inj h)
+    dsimp only at he; rw [← he]; simp
+  | ci :: rest, _, _, _, _, env, _, _, _, _, _, h => by
+    unfold seqInstallList at h
+    split at h; · exact nomatch h
+    split at h; · exact nomatch h
+    have ih := seqInstallList_env_eq h
+    rw [ih]; simp [List.append_assoc]
 
-private theorem declNativeRunJ_rulesJ_of_thmSub {env₁ env₁' env₂ : Env md} (h : EnvThmSub env₁ env₂)
-    {p₀ : NativeParts md} (hr : DeclNativeRunJ rulesJ env₁ p₀ env₁') :
-    ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
-      DeclNativeRunJ rulesJ env₂ p₀ ⟨added ++ env₂.consts⟩ := by
-  have heq := EnvCohEquiv.of_thmEquiv h.equiv
-  obtain ⟨hnd, isRec, _, cvTa, p₁, p, ctorsA, sortss, kinds, cvRa, rhss, tfvs, trest, isorts,
-    hInd, hp, hCtors, hK, hcaps, helim, hopen, hfs, hnf, hRec, hTbl, hFR⟩ := hr
-  obtain ⟨ciI, rfl, hInd₂⟩ := sumIndRunJ_rulesJ_of_thmSub h hInd
-  have hI : EnvThmSub ⟨ciI :: env₁.consts⟩ ⟨ciI :: env₂.consts⟩ := h.cons_same ciI
-  have heqI := EnvCohEquiv.of_thmEquiv hI.equiv
-  have hC : EnvThmSub (consSumCtors p.nP ctorsA ⟨ciI :: env₁.consts⟩)
-      (consSumCtors p.nP ctorsA ⟨ciI :: env₂.consts⟩) := envThmSub_consSumCtors_same hI
-  have heqC := EnvCohEquiv.of_thmEquiv hC.equiv
-  let rs := sumRules (consSumCtors p.nP ctorsA ⟨ciI :: env₁.consts⟩).find? cvRa.name
-      p.nP p.majorIdx p.rulePrefix cvRa.type ctorsA rhss
-  have hrs : rs = sumRules (consSumCtors p.nP ctorsA ⟨ciI :: env₂.consts⟩).find? cvRa.name
-      p.nP p.majorIdx p.rulePrefix cvRa.type ctorsA rhss :=
-    heqC.sumRules_eq cvRa.name p.nP p.majorIdx p.rulePrefix cvRa.type ctorsA rhss
-  let rci : ConstantInfo md := .recInfo cvRa p.majorIdx p.rulePrefix rs
-  have heqR := heqC.cons_same rci
-  obtain ⟨addT, hTbl1, hTbl2⟩ := heqR.checkNativeTable_eq hTbl
-  obtain ⟨csC, hcs1, hcs2⟩ := consSumCtors_consts_ts (nP := p.nP) ctorsA ⟨ciI :: env₁.consts⟩
-  have hcs2' := hcs2 ⟨ciI :: env₂.consts⟩
-  refine ⟨addT ++ rci :: csC ++ [ciI], ?_, hnd, isRec, ⟨ciI :: env₂.consts⟩, cvTa, p₁, p,
-    ctorsA, sortss, kinds, cvRa, rhss, tfvs, trest, isorts,
-    hInd₂, hp, sumCtorsRunJ_rulesJ_of_thmSub hI hI hCtors, hK, hcaps, helim, hopen,
-    fieldSortsJ_rulesJ_of_thmSub hI hfs, by rw [← heq.nativeFieldsOk_eq]; exact hnf,
-    nativeRecJ_rulesJ_of_thmSub hC hRec, ?_, ?_⟩
-  · rw [hTbl1, hcs1]; simp [List.append_assoc]
-  · rw [← hrs]; simpa [rci, hcs2', List.append_assoc] using hTbl2
-  · rcases hFR with ⟨caps, hfind⟩ | hall
-    · exact Or.inl ⟨caps, heqI.find?_nonThmProj_mp hfind rfl⟩
-    · exact Or.inr hall
+/-- Extract `DeclUniformRunJ rulesJND Rules.RedND` directly from an accepted unpinned
+`.indDecl` call to `checkDeclNativeSeq`. -/
+private theorem checkDeclNativeSeq_indDecl_rulesJND {md : Mode}
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {st st' : CachedCheckState md} {block : List (ConstantInfo md)} {nP : Nat}
+    (htrie : st.indTrie = mkTrieOfEnv st.env)
+    (hSC : StoreClosed st.env) (hpin : basisPinHit block = none)
+    (h : checkDeclNativeSeq fuel pre ev st (.indDecl block nP) = .ok st') :
+    ∃ added, st'.env = ⟨added ++ st.env.consts⟩ ∧
+      DeclUniformRunJ Semantics.rulesJND Rules.RedND st.env block nP ⟨added ++ st.env.consts⟩ := by
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  dsimp only at htrie hSC ⊢
+  unfold checkDeclNativeSeq at h; dsimp only at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  cases hsh : hIndShapeOkC ctx limit block cache.bumpIntern lc with
+  | mk shapeOk r =>
+    rcases r with ⟨cache0, lc0⟩
+    rw [hsh] at h; dsimp only at h
+    split at h; · exact nomatch h
+    rw [basisPinHitFO_eq, hpin] at h; dsimp only at h
+    split at h
+    · cases hparts : blockParts?FO nP block with
+      | none => rw [hparts] at h; exact nomatch h
+      | some p =>
+        rw [hparts, htrie] at h; dsimp only at h
+        cases hblk : checkBlockWithTrie (mkTrieOfEnv env) block p ctx.natOps with
+        | error _ => rw [hblk] at h; exact nomatch h
+        | ok added =>
+          rw [hblk] at h; dsimp only at h
+          split at h; · exact nomatch h
+          cases hseq : seqInstallList ctx limit env (mkTrieOfEnv env) lc0 added.reverse with
+          | error _ => rw [hseq] at h; exact nomatch h
+          | ok r2 =>
+            obtain ⟨ctx', limit', env', indTrie', lc'⟩ := r2
+            rw [hseq] at h; dsimp only at h
+            split at h
+            · obtain rfl := SilentM.ok.inj h
+              have hconstEq : env'.consts = added ++ env.consts := by
+                have := seqInstallList_env_eq hseq
+                rwa [List.reverse_reverse] at this
+              have h1 := (checkBlockWithTrie_rulesJND hSC hparts hblk).1
+              have henvEq : env' = ⟨added ++ env.consts⟩ := by
+                cases env'; simpa using hconstEq
+              exact ⟨added, henvEq, h1⟩
+            · exact nomatch h
+    · exact nomatch h
 
 private theorem declRunJ_rulesJ_of_thmSub {env₁ env₁' env₂ : Env md} (h : EnvThmSub env₁ env₂)
     {d : Declaration md}
-    (hr : DeclRunJ rulesJ
-      (fun b nP e₂ =>
-        (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ rulesJ env₁ p₀ e₂) ∨
-        DeclIndRunJ rulesJ env₁ b e₂)
-      env₁ d env₁') :
-    (env₁' = env₁ ∧ DeclRunJ rulesJ
-      (fun b nP e₂ =>
-        (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ rulesJ env₂ p₀ e₂) ∨
-        DeclIndRunJ rulesJ env₂ b e₂)
-      env₂ d env₂) ∨
+    (hr : DeclRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red env₁) env₁ d env₁')
+    (hU_nd : ∀ {block nP}, d = .indDecl block nP → basisPinHit block = none →
+      ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
+        DeclUniformRunJ Semantics.rulesJND Rules.RedND env₁ block nP ⟨added ++ env₁.consts⟩) :
+    (env₁' = env₁ ∧ DeclRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red env₂) env₂ d env₂) ∨
     ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
-      DeclRunJ rulesJ
-        (fun b nP e₂ =>
-          (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ rulesJ env₂ p₀ e₂) ∨
-          DeclIndRunJ rulesJ env₂ b e₂)
-        env₂ d ⟨added ++ env₂.consts⟩ := by
+      DeclRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red env₂) env₂ d ⟨added ++ env₂.consts⟩ := by
   have heq := EnvCohEquiv.of_thmEquiv h.equiv
   cases d with
   | defnDecl cv value hint =>
@@ -5862,10 +5372,10 @@ private theorem declRunJ_rulesJ_of_thmSub {env₁ env₁' env₂ : Env md} (h : 
         by rw [← heq.divModCertsGuard_eq]; exact hpg,
         divModCertsJ_rulesJ_of_thmSub h hcs⟩
   | thmDecl cv value =>
-    obtain ⟨type', value', hcv, ⟨stype, u, hi, hs, hz⟩, hvf, rfl⟩ := hr
-    exact Or.inr ⟨[.thmInfo ⟨cv.name, cv.levelParams, type'⟩ value'], rfl,
-      type', value', constantValRunJ_rulesJ_of_thmSub h hcv,
-      ⟨stype, u, infer_of_thmSub h hi, red_of_thmSub h hs, hz⟩,
+    obtain ⟨type', value', hcv, ⟨stype, u, hiT, hsT, hz⟩, hvf, rfl⟩ := hr
+    let ci : ConstantInfo md := .thmInfo ⟨cv.name, cv.levelParams, type'⟩ value'
+    exact Or.inr ⟨[ci], rfl, type', value', constantValRunJ_rulesJ_of_thmSub h hcv,
+      ⟨stype, u, infer_of_thmSub h hiT, red_of_thmSub h hsT, hz⟩,
       valueFrontRunJ_rulesJ_of_thmSub h hvf, rfl⟩
   | opaqueDecl cv value =>
     obtain ⟨type', value', hcv, hvf, rfl⟩ := hr
@@ -5901,11 +5411,8 @@ private theorem declRunJ_rulesJ_of_thmSub {env₁ env₁' env₂ : Env md} (h : 
       exact Or.inr ⟨added, rfl, hb₂⟩
     | none =>
       rw [hpin] at hr
-      rcases hr with ⟨p₀, hp, hN⟩ | hM
-      · obtain ⟨added, rfl, hN₂⟩ := declNativeRunJ_rulesJ_of_thmSub h hN
-        exact Or.inr ⟨added, rfl, Or.inl ⟨p₀, hp, hN₂⟩⟩
-      · obtain ⟨added, rfl, hM₂⟩ := declIndRunJ_rulesJ_of_thmSub h hM
-        exact Or.inr ⟨added, rfl, Or.inr hM₂⟩
+      obtain ⟨added, rfl, hnd⟩ := hU_nd rfl hpin
+      exact Or.inr ⟨added, rfl, declUniformRunJ_rulesJND_of_thmEquiv h.equiv hnd⟩
 
 /-- Main forward replay over any `PhaseATrace`: given Phase-B acceptance of every
 task `i < gFinal.tasks.size`, yields certified `envCtx envMod : Env .anon` with
@@ -5947,7 +5454,7 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
         FinalHCapsMatch g.ctx envCtx ∧
         RecCtorsResolved envCtx ∧
         EnvThmSub envCtx envMod ∧
-        EnvModelT V .verified envMod ∧
+        EnvModelTU V .verified envMod ∧
         g.cache.Ok envCtx ∧ g.lc.Sound ∧ g.uc.Sound ∧
         (∀ i, i < g.tasks.size → (g.tasks.getD i default).limit < g.limit) ∧
         (∀ b c, b < g.limit →
@@ -5961,7 +5468,7 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
          fun k _ hf => by rw [FinalHEnv.find?_eq, hnone₀ k] at hf; exact nomatch hf⟩
       refine ⟨Env.empty, Env.empty, hinv₀, hbd₀, hlen₀, hag₀, htrie₀,
         ⟨hcaps₀.1, hcaps₀.2.1, hcaps₀.2.2⟩, RecCtorsResolved.empty,
-        EnvThmSub.refl _, EnvModelT.empty, hc₀, hlc₀, huc₀,
+        EnvThmSub.refl _, EnvModelTU.empty, hc₀, hlc₀, huc₀,
         (by intro i hi; rw [htasks₀] at hi; exact nomatch hi),
         (by intro b c hb _; omega)⟩
     | @refresh g1 ds1 htr1 ih =>
@@ -6014,9 +5521,9 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
         · exact Nat.le_trans hle12 (htge2 i (by omega) h2)
       obtain ⟨envCtx1, envMod1, hinv1, hbd1, hlen1, hag1, htrie1, hcaps1, hrc1, hsub1, hm1,
         hc1, hlc1, huc1, htlim1, hcp1⟩ := ih hpref1 htle1 hteq1 htge1
-      obtain ⟨⟨mp1, hT1⟩, hE1⟩ := hm1
-      have hwf1 : EnvWF envCtx1 := hsub1.envWF mp1.base2.wf
-      have hnop1 : NatOpGuardInv envCtx1 := hsub1.natOpGuardInv mp1.toEnvFacts.nat_op_guard
+      obtain ⟨⟨u1, hT1⟩, hE1⟩ := hm1
+      have hwf1 : EnvWF envCtx1 := hsub1.envWF u1.mp.base2.wf
+      have hnop1 : NatOpGuardInv envCtx1 := hsub1.natOpGuardInv u1.mp.toEnvFacts.nat_op_guard
       have hnoLate1 : HNoLateAux g1.ctx g1.limit := HNoLateAux.of_bound hbd1
       have hfa1 : FinalHEnvAgree envCtx1 g1.ctx := FinalHEnvAgree.of_caps hag1 hnoLate1 hcaps1
       cases hs with
@@ -6050,27 +5557,30 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
         rcases hstep with heq | hrunJ
         · rw [heq] at hag' htrie' hcaps' hrc' hc'
           exact ⟨envCtx1, envMod1, hinv', hbd', hlen', hag', htrie', hcaps',
-            hrc', hsub1, ⟨⟨mp1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync⟩
-        · rcases declRunJ_rulesJ_of_thmSub hsub1 hrunJ with ⟨heq0, _⟩ | ⟨added', haddEq, hrunMod⟩
+            hrc', hsub1, ⟨⟨u1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync⟩
+        · have hU_nd : ∀ {block nP}, d = .indDecl block nP → basisPinHit block = none →
+              ∃ added', ({ consts := added ++ envCtx1.consts } : Env .anon) = ⟨added' ++ envCtx1.consts⟩ ∧
+                DeclUniformRunJ Semantics.rulesJND Rules.RedND envCtx1 block nP ⟨added' ++ envCtx1.consts⟩ := by
+            intro block nP hd hpin
+            subst hd
+            have hseq' := checkDeclNativeSeq_indDecl_rulesJND htrie1
+              (StoreClosed.of_envWF hwf1) hpin hrunCtx
+            dsimp only at hseq'
+            exact hseq'
+          rcases declRunJ_rulesJ_of_thmSub hsub1 hrunJ hU_nd with ⟨heq0, _⟩ | ⟨added', haddEq, hrunMod⟩
           · rw [heq0] at hag' htrie' hcaps' hrc' hc'
             exact ⟨envCtx1, envMod1, hinv', hbd', hlen', hag', htrie', hcaps',
-              hrc', hsub1, ⟨⟨mp1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync⟩
+              hrc', hsub1, ⟨⟨u1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync⟩
           · have hsub2 : EnvThmSub ⟨added' ++ envCtx1.consts⟩ ⟨added' ++ envMod1.consts⟩ :=
               hsub1.append_same added'
-            have hm2 : EnvModelT V .verified ⟨added' ++ envMod1.consts⟩ :=
-              declStep_preservesT rulesJ_thmValue mp1 hT1 (judgeSound_rulesJ_of mp1)
+            have hm2 : EnvModelTU V .verified ⟨added' ++ envMod1.consts⟩ :=
+              declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
                 (axiomBits_rulesJ envMod1) hE1
-                (fun hI => by
-                  rcases hI with ⟨p₀, hdp, hN⟩ | hM
-                  · exact nativeStep_rulesJ mp1 hT1 hE1 hdp hN
-                  · exact modeledStep_rulesJ mp1 hE1 hM)
+                (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI)
                 hrunMod
             have hext : EnvExt envCtx1 ⟨added' ++ envCtx1.consts⟩ :=
               declRunJ_envExt (fun hb => basisRun_envExt hb)
-                (fun hI => by
-                  rcases hI with ⟨_, _, hN⟩ | hM
-                  · exact declNativeRunJ_envExt hN
-                  · exact declIndRunJ_envExt hM)
+                (fun hI => DeclUniformRunJ.envExt hI)
                 (haddEq ▸ hrunJ)
             rw [haddEq] at hag' htrie' hcaps' hrc' hc'
             exact ⟨⟨added' ++ envCtx1.consts⟩, ⟨added' ++ envMod1.consts⟩,
@@ -6185,10 +5695,7 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
             | false =>
               simp only [ciCtx, ciMod, ↓reduceIte, Bool.false_eq_true, htyEqE]
               exact hsub1.cons_same _
-        have hrunM : DeclRunJ rulesJ
-            (fun b nP e₂ =>
-              (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ rulesJ envMod1 p₀ e₂) ∨
-              DeclIndRunJ rulesJ envMod1 b e₂)
+        have hrunM : DeclRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red envMod1)
             envMod1
             (if isDefn then .defnDecl cv val hint else if isThm then .thmDecl cv val else .opaqueDecl cv val)
             ⟨ciMod :: envMod1.consts⟩ := by
@@ -6209,13 +5716,10 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
             | false =>
               simp only [ciMod, ↓reduceIte, Bool.false_eq_true]
               exact ⟨tyA.toExpr, valA.toExpr, hcvJ, hvfJ, rfl⟩
-        have hm' : EnvModelT V .verified ⟨ciMod :: envMod1.consts⟩ :=
-          declStep_preservesT rulesJ_thmValue mp1 hT1 (judgeSound_rulesJ_of mp1)
+        have hm' : EnvModelTU V .verified ⟨ciMod :: envMod1.consts⟩ :=
+          declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
             (axiomBits_rulesJ envMod1) hE1
-            (fun hI => by
-              rcases hI with ⟨p₀, hdp, hN⟩ | hM
-              · exact nativeStep_rulesJ mp1 hT1 hE1 hdp hN
-              · exact modeledStep_rulesJ mp1 hE1 hM)
+            (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI)
             hrunM
         have hrc' : RecCtorsResolved ⟨ciCtx :: envCtx1.consts⟩ :=
           hrc1.cons_nonRec (by cases isDefn <;> cases isThm <;> simp [ciCtx])
@@ -6322,21 +5826,15 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
         obtain ⟨hinv', _, hbd', hlen', hag', hcaps'⟩ :=
           FinalHCapsMatch.refresh_of_insertSlot hinv1 hag1 hbd1 (by omega) (by omega)
             (ci := ci) (hci := hci) hnoneE ⟨htyAW, hvalAW⟩ rfl hcaps1
-        have hrunM : DeclRunJ rulesJ
-            (fun b nP e₂ =>
-              (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ rulesJ envMod1 p₀ e₂) ∨
-              DeclIndRunJ rulesJ envMod1 b e₂)
+        have hrunM : DeclRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red envMod1)
             envMod1 (.defnDecl cv val hint) ⟨ci :: envMod1.consts⟩ :=
           ⟨tyA.toExpr, valA.toExpr, hcvJ, hvfJ, rfl,
            (fun hc0 => by have h1 := hnat.1; rw [keyListContainsFO_eq] at h1; rw [h1] at hc0; exact nomatch hc0),
            (fun hc0 => by have h2 := hnat.2; rw [keyListContainsFO_eq] at h2; rw [h2] at hc0; exact nomatch hc0)⟩
-        have hm' : EnvModelT V .verified ⟨ci :: envMod1.consts⟩ :=
-          declStep_preservesT rulesJ_thmValue mp1 hT1 (judgeSound_rulesJ_of mp1)
+        have hm' : EnvModelTU V .verified ⟨ci :: envMod1.consts⟩ :=
+          declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
             (axiomBits_rulesJ envMod1) hE1
-            (fun hI => by
-              rcases hI with ⟨p₀, hdp, hN⟩ | hM
-              · exact nativeStep_rulesJ mp1 hT1 hE1 hdp hN
-              · exact modeledStep_rulesJ mp1 hE1 hM)
+            (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI)
             hrunM
         have hrc' : RecCtorsResolved ⟨ci :: envCtx1.consts⟩ :=
           hrc1.cons_nonRec (by simp [ci])
@@ -6458,10 +5956,7 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
           cases isThm with
           | true => exact hsub1.cons_thm_bvar _ _
           | false => exact hsub1.cons_same _
-        have hrunM : DeclRunJ rulesJ
-            (fun b nP e₂ =>
-              (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ rulesJ envMod1 p₀ e₂) ∨
-              DeclIndRunJ rulesJ envMod1 b e₂)
+        have hrunM : DeclRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red envMod1)
             envMod1
             (if isThm then .thmDecl cv val else .opaqueDecl cv val)
             ⟨ciMod :: envMod1.consts⟩ := by
@@ -6471,13 +5966,10 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
               ⟨stype, u, infer_of_thmSub hsub1 hInfT, red_of_thmSub hsub1 hSortT, hthmZ rfl⟩,
               hvfJ, by simp [ciMod, rulesJ_thmValue]⟩
           | false => exact ⟨tyA.toExpr, valA.toExpr, hcvJ, hvfJ, rfl⟩
-        have hm' : EnvModelT V .verified ⟨ciMod :: envMod1.consts⟩ :=
-          declStep_preservesT rulesJ_thmValue mp1 hT1 (judgeSound_rulesJ_of mp1)
+        have hm' : EnvModelTU V .verified ⟨ciMod :: envMod1.consts⟩ :=
+          declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
             (axiomBits_rulesJ envMod1) hE1
-            (fun hI => by
-              rcases hI with ⟨p₀, hdp, hN⟩ | hM
-              · exact nativeStep_rulesJ mp1 hT1 hE1 hdp hN
-              · exact modeledStep_rulesJ mp1 hE1 hM)
+            (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI)
             hrunM
         have hrc' : RecCtorsResolved ⟨ciCtx :: envCtx1.consts⟩ :=
           hrc1.cons_nonRec (by cases isThm <;> simp [ciCtx])
@@ -6508,7 +6000,7 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
       dsimp only
       rw [ite_eq_left (Nat.ble_eq_true_of_le (hbd k p hs))]
       rfl
-  exact ⟨envCtx, envMod, hfind_eq, hag, hcaps, htrie, hsub, hm⟩
+  exact ⟨envCtx, envMod, hfind_eq, hag, hcaps, htrie, hsub, hm.toT⟩
 
 /-! ## Section 8: Headline end-to-end `StrongModel` & consistency theorems for `NativeABI` -/
 
