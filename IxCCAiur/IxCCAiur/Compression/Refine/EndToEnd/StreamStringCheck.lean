@@ -32,44 +32,44 @@ def checkHelper (P : Program) (g : FunId) (body : Code) : Bool :=
   | none => false
   | some fd => fd.params.map Prod.fst == [0, 1] && Driver.firCodeEq fd.body body
 
-def stream : BigRep := .base (.data 273)
+def stream : BigRep := .base (.data 417)
 
 def checkFir (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
-  checkEntry P cert plan 854 [stream] (.base (.nat natLimit))
-    (StreamStrings.sizeCode 854 pinned.cn pinned.cc) &&
-  checkEntry P cert plan 855 [stream] (.base (.nat 68174848))
-    (.tcall 914 [.lit (.nat 65), .var 0]) &&
-  checkHelper P 914 (StreamStrings.lastCode 914 pinned.cn pinned.cc pinned.cf pinned.ct) &&
-  checkEntry P cert plan 864 [stream, stream] (.base (.enum 9369))
-    (.tcall 421 [.var 0, .var 1]) &&
-  checkHelper P 421 (StreamStrings.eqCode 421 pinned.cn pinned.cc pinned.cf pinned.ct) &&
-  checkEntry P cert plan 915 [stream, stream] stream
-    (firCodeStrAppend 915 pinned.cn pinned.cc)
+  checkEntry P cert plan 802 [stream] (.base (.nat natLimit))
+    (StreamStrings.sizeCode 802 pinned.cn pinned.cc) &&
+  checkEntry P cert plan 803 [stream] (.base (.nat 68174848))
+    (.tcall 901 [.lit (.nat 65), .var 0]) &&
+  checkHelper P 901 (StreamStrings.lastCode 901 pinned.cn pinned.cc pinned.cf pinned.ct) &&
+  checkEntry P cert plan 812 [stream, stream] (.base (.enum 9837))
+    (.tcall 359 [.var 0, .var 1]) &&
+  checkHelper P 359 (StreamStrings.eqCode 359 pinned.cn pinned.cc pinned.cf pinned.ct) &&
+  checkEntry P cert plan 902 [stream, stream] stream
+    (firCodeStrAppend 902 pinned.cn pinned.cc)
 
 def unwrap (d : DataByteListDesc) (nm : String) : Expr :=
   .call (dataByteListToStreamName d) (some []) [.var nm]
 
 def eqExpr (P : Program) (d : DataByteListDesc) : Expr :=
   .matchValue (.call "KernelPrim::bytestream_eq" (some [])
-    [unwrap d "l103092", unwrap d "l103093"])
-    [(.literal 0, .construct (TypedRep.enumName 9369) (some []) (ctorName P pinned.cf) []),
-     (.wildcard, .construct (TypedRep.enumName 9369) (some []) (ctorName P pinned.ct) [])]
+    [unwrap d "l94394", unwrap d "l94395"])
+    [(.literal 0, .construct (TypedRep.enumName 9837) (some []) (ctorName P pinned.cf) []),
+     (.wildcard, .construct (TypedRep.enumName 9837) (some []) (ctorName P pinned.ct) [])]
 
 def checkWrappers (P : Program) (fns : List Fn) : Bool :=
   let d := pinned.desc P
-  !Lower.hasDoubleColon (TypedRep.enumName 9369).toList &&
-  checkFn fns (funName 854) ["l102720"]
-    (.call "KernelPrim::bytestream_len" (some []) [unwrap d "l102720"]) &&
-  checkFn fns (funName 855) ["l102726"]
-    (.call "KernelPrim::utf8_last_codepoint" (some []) [unwrap d "l102726"]) &&
-  checkFn fns (funName 864) ["l103092", "l103093"] (eqExpr P d) &&
-  checkFn fns (funName 915) ["l106457", "l106458"]
+  !Lower.hasDoubleColon (TypedRep.enumName 9837).toList &&
+  checkFn fns (funName 802) ["l94022"]
+    (.call "KernelPrim::bytestream_len" (some []) [unwrap d "l94022"]) &&
+  checkFn fns (funName 803) ["l94028"]
+    (.call "KernelPrim::utf8_last_codepoint" (some []) [unwrap d "l94028"]) &&
+  checkFn fns (funName 812) ["l94394", "l94395"] (eqExpr P d) &&
+  checkFn fns (funName 902) ["l103563", "l103564"]
     (.call (streamToDataByteListName d) (some [])
       [.call "KernelPrim::bytestream_concat" (some [])
-        [unwrap d "l106457", unwrap d "l106458"]])
+        [unwrap d "l103563", unwrap d "l103564"]])
 
 def check (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
-  ScalarEncoder.check P cert plan fns 913 pinned &&
+  ScalarEncoder.check P cert plan fns 900 pinned &&
   CodecCheck.checkBool P cert && checkFir P cert plan && checkWrappers P fns
 
 def checkSource {F : Type} [Field F] [DecidableEq F] (s : Aiur.Generic.Source F) (skip : List String) (P : Program)

@@ -17,6 +17,8 @@ public import Ix.Benchmark.Results
 public import Ix.TracingTexray
 public import Ix.Prover.FormalProver
 public import Ix.Cli.FormalKeys
+meta import Ix.Cli.FormalKeys
+meta import Ix.Address
 public import Ix.Cli.BatchVerifier
 public import Ix.MultiStark.Wire
 public import Ix.Cli.PureStarkVerifier
@@ -219,7 +221,7 @@ def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
 /-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Wave 18 Finding 47). -/
 def compiledIxvmFallbackRootAddressHex : String :=
-  "6a4903f3f81ff5a629f181d3b686712270c75b51778d6b760564073b5f8ca25a"
+  "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0"
 
 private def parseEmbeddedCompiledPinDigestHex? (key : String) : Option String := do
   let j ← (Json.parse FormalKeys.compiledIxvmPinText).toOption

@@ -108,14 +108,14 @@ here instead of repeating them.
 | Fixture (`Tests/Fixtures/…`) | Roots | Constants | Pin (`pinnedDigest`) | SHA-256 prefix | Write variable |
 |---|---:|---:|---|---|---|
 | `release-05-closure-manifest.txt` | 121 | 11,418 | `Ix/Cert/Security/ClosureManifest.lean` | `7fd737d8` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
-| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 60,518 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `0eba83ab` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
-| `ixvm-c-closure-manifest.txt` | 55 | 43,755 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `c35accea` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
-| `pipeline-closure-manifest.txt` | 29 | 21,035 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `21f31dd3` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
-| `statement-closure-manifest.txt` | 652 | 19,419 | `Ix/Cert/StatementClosureManifest.lean` | `3a49dadb` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
-| `security-128-closure-manifest.txt` | 90 | 12,090 | `Ix/Cert/Security128ClosureManifest.lean` | `feff7933` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
+| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 61,429 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `b5cc5c94` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
+| `ixvm-c-closure-manifest.txt` | 55 | 44,658 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `6e34e57e` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
+| `pipeline-closure-manifest.txt` | 29 | 20,999 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `30c9a51e` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
+| `statement-closure-manifest.txt` | 652 | 19,381 | `Ix/Cert/StatementClosureManifest.lean` | `9d180242` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
+| `security-128-closure-manifest.txt` | 90 | 12,054 | `Ix/Cert/Security128ClosureManifest.lean` | `d538ebf8` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
 | `aiur-compression-closure-manifest.txt` | 46 | 9,493 | `Ix/Cert/AiurCompressionClosureManifest.lean` | `79c59fc2` | `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE` |
 | `compile-correct-closure-manifest.txt` | 1 | 11,355 | `Ix/Cert/ClosureManifest.lean` | `43d2e890` | `IX_CERT_CLOSURE_MANIFEST_WRITE` |
-| `circuit-composed-closure-manifest.txt` | 1 | 9,112 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `f72ceeae` | `IXVM_CLOSURE_MANIFEST_WRITE` |
+| `circuit-composed-closure-manifest.txt` | 1 | 9,076 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `1b9be801` | `IXVM_CLOSURE_MANIFEST_WRITE` |
 | `check-bytes-closure-manifest.txt` | 4 | 7,111 | `IxCK/Kernel/Admission/ClosureManifest.lean` | `d2f805ff` | `IXC_CLOSURE_MANIFEST_WRITE` |
 
 To regenerate one, build its module with the write variable set to the

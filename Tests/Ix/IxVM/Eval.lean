@@ -64,7 +64,7 @@ private def witness (env : Ixon.Env) (input : Address) (out : Ixon.Constant)
 
 /-- Exact whole-claim FFT costs for successful evaluations. -/
 private def evalFftCosts : List (String × Nat) := [
-  ("identity", 177_217_153),
+  ("identity", 177_207_752),
   ("beta", 187_673_638),
   ("zeta", 187_628_080),
   ("reduction under lambda", 187_647_929),
@@ -82,12 +82,12 @@ private def evalFftCosts : List (String × Nat) := [
   ("preserves theorem reference", 187_556_793),
   ("preserves opaque reference", 187_566_058),
 
-  ("Tests.Ix.IxVM.Eval.Fixtures.arithmetic", 269_594_428),
+  ("Tests.Ix.IxVM.Eval.Fixtures.arithmetic", 269_478_222),
   ("Tests.Ix.IxVM.Eval.Fixtures.listResult", 304_900_640),
   ("Tests.Ix.IxVM.Eval.Fixtures.recurResult", 328_849_913),
   ("Tests.Ix.IxVM.Eval.Fixtures.projResult", 208_829_864),
   ("Tests.Ix.IxVM.Eval.Fixtures.stringResult", 3_378_060_113),
-  ("command claim after bundle transport", 270_430_202),
+  ("command claim after bundle transport", 270_313_495),
 
   ("Lean differential: Tests.Ix.IxVM.Eval.Fixtures.indexedZip", 1_101_448_915),
   ("Lean differential: Tests.Ix.IxVM.Eval.Fixtures.dependentBuild", 505_774_166),

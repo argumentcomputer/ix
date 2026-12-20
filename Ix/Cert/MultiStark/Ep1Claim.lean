@@ -41,20 +41,20 @@ open Ix.Cert.MultiStark.OuterCompiled
 
 /-- Pinned 32-byte plain BLAKE3 digest of the `ixvm-c` verifying key (`tools/formal-aiur.keys`
 line `ixvm-c`, 3rd whitespace field).
-Hex: `3b62190a4a5914f7f7228944d1b03f15d00931c3e294998c7f5cf382bcc74569`. -/
+Hex: `4141089b0e04788441d3176bd26a6b1d265011c473ae51a6876587950e22bd80`. -/
 def pinnedIxvmCVkDigest : Digest :=
-  ⟨0x0a19623b, 0xf714594a, 0x448922f7, 0x153fb0d1,
-   0xc33109d0, 0x8c9994e2, 0x82f35c7f, 0x6945c7bc⟩
+  ⟨0x9b084141, 0x8478040e, 0x6b17d341, 0x1d6b6ad2,
+   0xc4115026, 0xa651ae73, 0x95876587, 0x80bd220e⟩
 
 /-- Pinned entry function index of `ixvm-c` (`tools/formal-aiur.keys` line `ixvm-c`, 4th field). -/
 def pinnedIxvmCEntry : Nat := 0
 
 /-- Pinned 32-byte plain BLAKE3 digest of the `aggregation-c` verifying key (`tools/formal-aiur.keys`
 line `aggregation-c`, 3rd whitespace field).
-Hex: `6dde85318eba354ee11eb3d3937b70329fca650d681441ed9eec345f56478953`. -/
+Hex: `59b85e7f437287beb783d3d5bfe7b4fefa2018274c8fba44d6bd7c6407186237`. -/
 def pinnedAggrCVkDigest : Digest :=
-  ⟨0x3185de6d, 0x4e35ba8e, 0xd3b31ee1, 0x32707b93,
-   0x0d65ca9f, 0xed411468, 0x5f34ec9e, 0x53894756⟩
+  ⟨0x7f5eb859, 0xbe877243, 0xd5d383b7, 0xfeb4e7bf,
+   0x271820fa, 0x44ba8f4c, 0x647cbdd6, 0x37621807⟩
 
 /-- Pinned entry function index of `aggregation-c` (`tools/formal-aiur.keys` line `aggregation-c`,
 4th field). -/
@@ -98,8 +98,8 @@ abbrev ep1Tiling2Hop3VkDigest : Digest := pinnedTiling2Hop3VkDigest
 def ep1Tiling2Chunk0Channel : Nat := 17179869185
 def ep1Tiling2Chunk1Channel : Nat := 34359738369
 
-#guard pinnedIxvmCVkDigest.toHex == "3b62190a4a5914f7f7228944d1b03f15d00931c3e294998c7f5cf382bcc74569"
-#guard pinnedAggrCVkDigest.toHex == "6dde85318eba354ee11eb3d3937b70329fca650d681441ed9eec345f56478953"
+#guard pinnedIxvmCVkDigest.toHex == "4141089b0e04788441d3176bd26a6b1d265011c473ae51a6876587950e22bd80"
+#guard pinnedAggrCVkDigest.toHex == "59b85e7f437287beb783d3d5bfe7b4fefa2018274c8fba44d6bd7c6407186237"
 #guard pinnedTiling2Hop1VkDigest.toHex == "836727cfe1aed549aa927e934cc53056d41e7a448a37be92ca8833a5faefd8f1"
 #guard pinnedTiling2Hop2VkDigest.toHex == "dc10d7b3bbd221a03d23dc63a9c31baf2d8174e038f6ce6facd6a7bc4a0da9e9"
 #guard pinnedTiling2Hop3VkDigest.toHex == "7e092b272b9838cdccd149047859534b0b76714d570d735ee8b4b0f7e57787fe"

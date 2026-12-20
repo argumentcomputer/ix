@@ -98,8 +98,8 @@ Compiles all **4/4** pure `VerifyParams` frontend verifiers (`verifyParsePure`, 
 ### End-to-end compression & multi-hop refinement (`IxCCAiur/IxCCAiur/Compression/Refine/`)
 
 The 466-root SHA-256 definitional closure manifest `Refine.EndToEnd.CompiledIxVMClosureManifest`
-(`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `60,521` lines / `60,518` constants, pinned digest
-`0eba83ab...`, strictly `[propext, Classical.choice, Quot.sound]`; see [closure manifests](../docs/claims.md#closure-manifests)) pins end-to-end soundness
+(`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `61,432` lines / `61,429` constants, pinned digest
+`b5cc5c94...`, strictly `[propext, Classical.choice, Quot.sound]`; see [closure manifests](../docs/claims.md#closure-manifests)) pins end-to-end soundness
 across:
 
 - **`Refine.EndToEnd.{CompiledIxVM128,CompiledIxVMAggrE2E,CompiledIxVMOuterE2E}`**: 124b/123b leaf & two-run `VSet.{u}` `no-False`, 123b arbitrary-depth aggregation PCD (both `handwritten_aggr` and `fixed_ixvm_aggr` across `sharded_topoOrdered`, Shape-16 `Catalog`, Shape-17 `DynamicLink`, and Shape-18 `LinkedCheckEnv`), and 3-stage transparent & pinned-VK `--stark-zk` outer STARK compression.

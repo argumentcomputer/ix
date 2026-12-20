@@ -2371,7 +2371,7 @@ theorem functionValid_of_compile_and_layOut {F : Type} [Field F] [DecidableEq F]
 
 /-- **Sharded `Optimized.ArtifactValid` Assembly (`2,519` Functions):**
 glues independently kernel-checked per-function `FunctionValid` proofs (`List.Forall₂`, assembled
-in `O(2519)` via `List.Forall₂.cons` across shards) into `Optimized.ArtifactValid`. -/
+in `O(2391)` via `List.Forall₂.cons` across shards) into `Optimized.ArtifactValid`. -/
 theorem artifactValid_of_perFunction {F : Type} [Field F] [DecidableEq F]
     {program : Aiur.Program F} {entries : List String} {artifact : Aiur.Optimized.Artifact F}
     (htc : Aiur.typecheck program = .ok ())
@@ -2474,7 +2474,7 @@ def compiledCertOf_of_sharded
 /-- **Pinned-Dimension `VerifiedIxVMProgramFields8BoundedWithCap` from Sharded Compile-Chain Cert:**
 discharges `hDepthCap` and `hHfuel` by `decide` at the shipped `ixvm-c` dimensions (`2,519`
 inlined functions, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `constFold = true`,
-`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47520892552478720`, `rowCap = 2^39`), without
+`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36791858088640512`, `rowCap = 2^39`), without
 requiring `ShippedLinkGate.ok`. -/
 theorem verifiedFields8_of_sharded_chain_pinned
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
@@ -2490,10 +2490,10 @@ theorem verifiedFields8_of_sharded_chain_pinned
     (hMaxDepth : c.maxDepth = IxCC.AiurBackend.Lower.natLimit)
     (hFirMinFuel : c.firMinFuel = 4611686018427387903)
     (hConstFold : c.constFoldFlag = true)
-    (hCount : cert.compiled.inlined.program.functions.length = 2519)
+    (hCount : cert.compiled.inlined.program.functions.length = 2391)
     (hExpand : cert.compiled.inlined.maxExpandDepth = 5)
     (hRom : IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound
-      cert.compiled.system cert.specialized.program.enums 1 (2 ^ 39) = 47520892552478720) :
+      cert.compiled.system cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512) :
     VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39)
       c.linked.prepared.environment.source c.publicEntry cert := by
   have hDepthCap :

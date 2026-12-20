@@ -60,10 +60,10 @@ theorem checkBody_sound {ps : List Nat} {body : Code}
 
 def checkImplementation (P : Program) (g : FunId) (l : Layout) (round : FunId) : Bool :=
   l.hash == g && checkPins P l &&
-  checkBody P l.take [0] (wordCode l) &&
+  ((checkBody P l.take [0] (wordCode l) && checkBody P l.loop [0,1,2,3,4,5] (loopCode l)) ||
+    checkBody P l.loop [0,1,2,3,4,5] (loopCodeInline l)) &&
   checkBody P l.merge [0,1,2] (mergeCode l) &&
   checkBody P l.finish [0,1,2] (finalizeCode l) &&
-  checkBody P l.loop [0,1,2,3,4,5] (loopCode l) &&
   checkBody P l.hash [0] (hashCode l) &&
   checkBody P l.comp [0,1,2,3,4] (compressCode l.cd l.cb round) &&
   checkBody P round [0,1] (roundCode l.cb)
@@ -71,12 +71,17 @@ def checkImplementation (P : Program) (g : FunId) (l : Layout) (round : FunId) :
 theorem checkImplementation_sound {l : Layout} {round : FunId}
     (h : checkImplementation P g l round = true) :
     Implementation P g l.cn l.cc l.cd := by
-  simp only [checkImplementation, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hg, hp⟩, ht⟩, hm⟩, hf⟩, hl⟩, hh⟩, hc⟩, hr⟩ := h
+  simp only [checkImplementation, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hg, hp⟩, htl⟩, hm⟩, hf⟩, hh⟩, hc⟩, hr⟩ := h
   have pins := checkPins_sound hp
+  have hloop : (Body P l.take [0] (wordCode l) ∧ Body P l.loop [0,1,2,3,4,5] (loopCode l)) ∨
+      Body P l.loop [0,1,2,3,4,5] (loopCodeInline l) := by
+    rcases htl with ⟨ht, hl⟩ | hl
+    · exact Or.inl ⟨checkBody_sound ht, checkBody_sound hl⟩
+    · exact Or.inr (checkBody_sound hl)
   have he : Entry P g l.cn l.cc l.cd l.comp l.cb :=
-    ⟨l, hg, rfl, rfl, rfl, rfl, rfl, pins, checkBody_sound ht, checkBody_sound hm,
-      checkBody_sound hf, checkBody_sound hl, checkBody_sound hh⟩
+    ⟨l, hg, rfl, rfl, rfl, rfl, rfl, pins, hloop, checkBody_sound hm,
+      checkBody_sound hf, checkBody_sound hh⟩
   obtain ⟨fd, hfd, hp, hb⟩ := checkBody_sound hc
   obtain ⟨fr, hfr, hq, hr⟩ := checkBody_sound hr
   simp only [List.map_eq_cons_iff, List.map_eq_nil_iff] at hp hq
@@ -131,10 +136,10 @@ private def ctor (id tag arity : Nat) : CtorInfo :=
 untrusted arguments. `check` re-reads the constructors, calls and layouts
 from the given program and shape certificate. -/
 def pinned : Candidate :=
-  { layout := ⟨ctor 2686 0 0, ctor 2687 1 2, ctor 9370 0 0, ctor 9371 1 0,
-      ctor 459 0 0, ctor 460 1 2, ctor 5125 0 8, ctor 8436 0 16,
-      ctor 8542 0 3, .src 3061, .src 3062, 13, 76, 608, 220, 221, 401, 219⟩
-    round := 402, dByte := 4, dOut := 0, idxNil := 14, idxCons := 21,
+  { layout := ⟨ctor 2846 0 0, ctor 2847 1 2, ctor 9838 0 0, ctor 9839 1 0,
+      ctor 477 0 0, ctor 478 1 2, ctor 5429 0 8, ctor 8867 0 16,
+      ctor 8986 0 3, .src 3248, .src 3249, 13, 75, 0, 190, 191, 345, 189⟩
+    round := 346, dByte := 4, dOut := 0, idxNil := 14, idxCons := 21,
     idxOut := 0, bound := Lower.natLimit }
 
 def byteDesc (c : Candidate) : WitnessIO.DataByteListDesc :=

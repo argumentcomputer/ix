@@ -33,12 +33,12 @@ def nodeExpr (P : Program) (x y : String) : Expr :=
     pack P (.call "BytesPrim::blake3_hash_node65" (some []) [el, er])
 
 def leafCode : Code :=
-  .bind 1 (.call 283 [.var 0])
+  .bind 1 (.call 245 [.var 0])
     (.bind 2 (.ctor cc [.lit (.nat 0), .var 1]) (.tcall 13 [.var 2]))
 
 def nodeCode : Code :=
-  .bind 2 (.call 283 [.var 1])
-    (.bind 3 (.call 284 [.var 0, .var 2])
+  .bind 2 (.call 245 [.var 1])
+    (.bind 3 (.call 246 [.var 0, .var 2])
       (.bind 4 (.ctor cc [.lit (.nat 1), .var 3]) (.tcall 13 [.var 4])))
 
 def checkCall (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
@@ -52,14 +52,14 @@ def checkCall (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
     Driver.firCodeEq fd.body body
 
 def check (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) (g : FunId) : Bool :=
-  let d := arg fns 131 0
-  let l := arg fns 132 0
-  let r := arg fns 132 1
+  let d := arg fns 123 0
+  let l := arg fns 124 0
+  let r := arg fns 124 1
   checkWriters P cert plan &&
-    ((g == 131 && checkCall P cert plan 131 [.data 0] leafCode &&
-      checkFn fns (funName 131) [d] (leafExpr P d)) ||
-    (g == 132 && checkCall P cert plan 132 [.data 0, .data 0] nodeCode &&
+    ((g == 123 && checkCall P cert plan 123 [.data 0] leafCode &&
+      checkFn fns (funName 123) [d] (leafExpr P d)) ||
+    (g == 124 && checkCall P cert plan 124 [.data 0, .data 0] nodeCode &&
       decide (l ≠ r ∧ r ∉ (List.range 8).map fun i => s!"_bp_l_{i}") &&
-      checkFn fns (funName 132) [l, r] (nodeExpr P l r)))
+      checkFn fns (funName 124) [l, r] (nodeExpr P l r)))
 
 end IxCC.AiurBackend.StreamBindings.HashCallerCheck

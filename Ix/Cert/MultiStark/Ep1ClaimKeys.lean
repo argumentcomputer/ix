@@ -22,7 +22,7 @@ namespace Ix.Cert.MultiStark.Ep1ClaimKeys
 open CertiFri.P3
 open Ix.Cert.MultiStark.Ep1Claim
 open Ix.Cert.MultiStark.OuterCompact
-open Ix.Cert.MultiStark.OuterTiling2CompiledPinned
+open Ix.Cert.MultiStark.OuterCompiled
 
 private def embeddedOuterMetaText : String :=
   include_str "../../../tools/ep1-tiling2/outer-meta.json"

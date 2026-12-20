@@ -136,7 +136,7 @@ def main (args : List String) : IO UInt32 := do
       ("bound definitions", linked.boundFunIds.all fun g =>
          orig.program.functions.any (fun f => f.name == Lower.funName g)),
       ("bytes library", BytesPrimLink.usesBytesPrimLibrary linked.lowered.program.functions),
-      ("Unicode caller guard", ScalarGuard.checkProgram fir 913 (.src 9371)),
+      ("Unicode caller guard", ScalarGuard.checkProgram fir 900 (.src 9839)),
       ("string implementations", StreamBindings.StringCheck.checkSource source [linked.entry] fir cert plan fns),
       ("Stage A BLAKE3", linked.boundFunIds.contains 13 &&
          (checkHash?.map (· candidate)).getD false),
@@ -145,9 +145,9 @@ def main (args : List String) : IO UInt32 := do
       ("bitvec_to_nat", StreamBindings.BitVecCheck.check774 fir cert plan fns),
       ("bitvec_ult", StreamBindings.BitVecCheck.check775 fir cert plan fns),
       ("digest_words_eq", StreamBindings.ByteCheck.check fir cert plan fns 12),
-      ("byte_crumbs4", StreamBindings.ByteCheck.check fir cert plan fns 217),
-      ("hash_leaf33", StreamBindings.HashCallerCheck.check fir cert plan fns 131),
-      ("hash_node65", StreamBindings.HashCallerCheck.check fir cert plan fns 132)]
+      ("byte_crumbs4", StreamBindings.ByteCheck.check fir cert plan fns 187),
+      ("hash_leaf33", StreamBindings.HashCallerCheck.check fir cert plan fns 123),
+      ("hash_node65", StreamBindings.HashCallerCheck.check fir cert plan fns 124)]
     for (name, ok) in checks do
       IO.println s!"  checkLinked part {name}: {ok}"
   for (name, ok) in results do

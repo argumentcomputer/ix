@@ -34,8 +34,8 @@ fail-closed, and emits a balanced, gitignored Lake library `IxvmCChainCerts` int
    - Per-function Aiur `Depth.Structural.checkFunction` replay across all `~2,519` inlined functions
      plus `NodupSortedCert` (`O(N log N)`) for all inlined function + map names.
    - Per-chip `memWidth`, `checkChipEnables`, and per-single `WellFormedActivation` shards across
-     every chip in `allChips pc.cert.plan`, plus pinned static dimension checks (`2519`, `5`,
-     `2^62 - 1`, `1`, `54`, `47520892552478720`).
+     every chip in `allChips pc.cert.plan`, plus pinned static dimension checks (`2391`, `5`,
+     `2^62 - 1`, `1`, `54`, `36791858088640512`).
 3. **Top-Level Assembly & Compile-Time Axiom Guard (`IxvmCChainCerts/All.lean`):**
    - Combines `Circuits.All` and `Functions.All` into closed `ixvmC_keyGraphSem_of_toPinnedSystem`,
      `ixvmC_planKeyCert`, `ixvmC_programLink_of_hooks`, `ixvmC_single_run_124_of_hooks`, and
@@ -726,10 +726,10 @@ private def emitFunctionShards (outDir : FilePath)
     "theorem ixvmC_inlinedNames_nodup : ixvmCInlinedNames.Nodup :=\n  Refine.EndToEnd.CompileChainCerts.nodup_of_checkNodupSorted (cert := ixvmCInlinedNamesNodupCert) (by decide +kernel)",
     "theorem ixvmC_inlinedFindDuplicate_none : Aiur.findDuplicate ixvmCInlinedNames [] = none :=\n  Refine.EndToEnd.CompileChainCerts.aiur_findDuplicate_eq_none_of_nodup ixvmC_inlinedNames_nodup (fun _ _ h => by cases h)",
     s!"def ixvmCInlinedCount : Nat := {fnArr.size}",
-    "theorem ixvmC_inlinedCount_eq_2519 : ixvmCInlinedCount = 2519 := by decide +kernel",
+    "theorem ixvmC_inlinedCount_eq_2391 : ixvmCInlinedCount = 2391 := by decide +kernel",
     "theorem ixvmC_pinned_static_hfuel :\n    \
       IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) \
-        4611686018427387903 2519 5 63 256 1 54 47520892552478720 \
+        4611686018427387903 2391 5 63 256 1 54 36791858088640512 \
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth true = true := by decide +kernel",
     "end IxvmCChainCerts.Functions.DepthMeta\n"
   ]
@@ -1072,13 +1072,13 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
     if fullCircuits then
       "#[``ixvmC_semRefines_all, ``ixvmC_keyRom_all, ``ixvmC_prepIndices_eq, ``ixvmC_circuitNames_nodup, \
         ``ixvmC_romLanes_all, ``ixvmC_inlinedNames_nodup, ``ixvmC_inlinedFindDuplicate_none, \
-        ``ixvmC_inlinedCount_eq_2519, ``ixvmC_pinned_static_hfuel, ``allInlinedFnMeta_len, \
+        ``ixvmC_inlinedCount_eq_2391, ``ixvmC_pinned_static_hfuel, ``allInlinedFnMeta_len, \
         ``ixvmC_planChips_memWidth, ``ixvmC_singles_wellFormedAct, ``ixvmC_scalarGuard_all, \
         ``ixvmC_keyGraphSem_of_toPinnedSystem, ``ixvmC_planKeyCert_of_match, \
         ``ixvmC_single_run_124_of_hooks, ``ixvmC_two_run_123_of_hooks]"
     else
       "#[``ixvmC_semRefines_all, ``ixvmC_keyRom_all, ``ixvmC_prepIndices_eq, ``ixvmC_circuitNames_nodup, \
-        ``ixvmC_inlinedNames_nodup, ``ixvmC_inlinedFindDuplicate_none, ``ixvmC_inlinedCount_eq_2519, \
+        ``ixvmC_inlinedNames_nodup, ``ixvmC_inlinedFindDuplicate_none, ``ixvmC_inlinedCount_eq_2391, \
         ``ixvmC_pinned_static_hfuel, ``allInlinedFnMeta_len, ``ixvmC_planChips_memWidth, \
         ``ixvmC_singles_wellFormedAct, ``ixvmC_scalarGuard_all, ``ixvmC_keyGraphSem_of_toPinnedSystem]"
   lines := lines ++ #[
@@ -1198,8 +1198,8 @@ def run (args : List String) : IO UInt32 := do
       throw <| IO.userError s!"package BLAKE3 mismatch: got {pkgHex}"
     unless StreamBindings.checkLinked linked do
       throw <| IO.userError "StreamBindings.checkLinked failed"
-    unless pc.cert.compiled.inlined.program.functions.length == 2519 do
-      throw <| IO.userError s!"expected 2519 inlined functions, got {pc.cert.compiled.inlined.program.functions.length}"
+    unless pc.cert.compiled.inlined.program.functions.length == 2391 do
+      throw <| IO.userError s!"expected 2391 inlined functions, got {pc.cert.compiled.inlined.program.functions.length}"
   let bc := certBytecodeOf pc.cert ex
   let callableId := Ix.Cert.MultiStark.FormalKey.callableIndexOf bc
   let fixedMaps ← IO.ofExcept (Ix.Cert.MultiStark.FormalKey.fixedMapsOf bc)

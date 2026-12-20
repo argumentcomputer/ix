@@ -17,8 +17,8 @@ open StructuredEntry (functionsOnly)
 open StreamElimStageB (computeStageABWitnesses)
 
 def pinnedIds : List IxCC.Fir.FunId :=
-  [12, 13, 17, 50, 115, 128, 131, 132, 217, 280, 283, 284, 489, 490, 776, 777,
-   852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 913, 915]
+  [12, 13, 17, 50, 107, 120, 123, 124, 187, 242, 245, 246, 424, 425, 686, 687,
+   800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811, 812, 900, 902]
 
 def checkLinked (l : Driver.TypedLinked) : Bool :=
   let P := functionsOnly l.firWork
@@ -27,7 +27,7 @@ def checkLinked (l : Driver.TypedLinked) : Bool :=
   l.boundFunIds == pinnedIds &&
   ScalarEncoder.checkPins P CodecCheck.cf CodecCheck.ct &&
   BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions &&
-  ScalarGuard.checkProgram P 913 CodecCheck.ct.key &&
+  ScalarGuard.checkProgram P 900 CodecCheck.ct.key &&
   match l.loweredRaw?, l.loweredPreFuse?, l.paramsDesc? with
   | some lp, some run, some desc =>
     let fns := run.program.functions
@@ -40,8 +40,8 @@ def checkLinked (l : Driver.TypedLinked) : Bool :=
     StringCheck.checkSource s [l.entry] P cert plan fns &&
     IntCheck.check P cert plan fns &&
     BitVecCheck.check774 P cert plan fns && BitVecCheck.check775 P cert plan fns &&
-    ByteCheck.check P cert plan fns 12 && ByteCheck.check P cert plan fns 217 &&
-    HashCallerCheck.check P cert plan fns 131 && HashCallerCheck.check P cert plan fns 132
+    ByteCheck.check P cert plan fns 12 && ByteCheck.check P cert plan fns 187 &&
+    HashCallerCheck.check P cert plan fns 123 && HashCallerCheck.check P cert plan fns 124
   | _, _, _ => false
 
 end IxCC.AiurBackend.StreamBindings

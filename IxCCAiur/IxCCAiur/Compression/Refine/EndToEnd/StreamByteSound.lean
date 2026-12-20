@@ -49,7 +49,7 @@ private theorem qualifyCrumbs (d : Nat) (x : String)
 variable [DecidableEq F]
 
 theorem crumbs_of_check (h : checkCrumbs P cert plan fns = true) :
-    Core P cert plan hash (unfusedWorldExcept skip base fns) 217 := by
+    Core P cert plan hash (unfusedWorldExcept skip base fns) 187 := by
   unfold checkCrumbs at h
   split at h
   · rename_i fd d he hret
@@ -57,7 +57,7 @@ theorem crumbs_of_check (h : checkCrumbs P cert plan fns = true) :
     obtain ⟨hq, hbox, hn, hw, hps, heq, hslot, hr⟩ := h
     obtain ⟨entry, ⟨lay⟩⟩ := quad_of_check hq
     obtain ⟨r, hps⟩ := oneParam (fd := fd) hps
-    refine .byteCrumbs4 (argNm := arg fns 217 0) (rIn := .nat 256) (r0 := r)
+    refine .byteCrumbs4 (argNm := arg fns 187 0) (rIn := .nat 256) (r0 := r)
       rfl he hps (.inr (Driver.firCodeEq_eq heq)) (bigSlotBridge_of_check hslot)
       lay (.inr ⟨_, rfl⟩) ?_ ?_ hret
     · rw [hbox]
@@ -83,7 +83,7 @@ theorem compare_of_check (h : checkCompare P cert plan fns = true) :
   obtain ⟨hp, hf, ht, hem⟩ := hb
   obtain ⟨ef, hef, hkf, haf⟩ := ctor_of_check hf
   obtain ⟨et, het, hkt, hat⟩ := ctor_of_check ht
-  let L : BoolOutLayout P cert (.enum 9369) :=
+  let L : BoolOutLayout P cert (.enum 9837) :=
     .ofEnum cf ct (index P cf) (index P ct) ef et hem (by simp) (by simp)
       hef het hkf hkt haf hat
   obtain ⟨r, s, hps⟩ := pairParams (fd := fd) hps

@@ -2242,7 +2242,7 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
 
 /-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining IX-10/IX-11 hardening and `addressOfDigestWordsDirect` in `IxonWire.keyOfAddr`). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "6a4903f3f81ff5a629f181d3b686712270c75b51778d6b760564073b5f8ca25a"
+  "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=

@@ -62,8 +62,8 @@ set_option maxHeartbeats 1500000 in
 theorem of_check (hash : StreamHashCalls.Hash P) (fc : Gadgets.FieldCompatible F)
     (h : checkSource s skip P cert plan fns = true) :
     let w := unfusedWorldExcept skip s.world fns
-    ScalarEncoder P cert plan w 913 ∧ Core P cert plan hash w 854 ∧
-    Core P cert plan hash w 855 ∧ Core P cert plan hash w 864 ∧ Core P cert plan hash w 915 := by
+    ScalarEncoder P cert plan w 900 ∧ Core P cert plan hash w 802 ∧
+    Core P cert plan hash w 803 ∧ Core P cert plan hash w 812 ∧ Core P cert plan hash w 902 := by
   simp only [checkSource, check, Bool.and_eq_true, and_assoc] at h
   obtain ⟨encoder, hbool, fir, wrap, lib, hs, hb, io⟩ := h
   have hix := IxVMCertChain.ixvmIOWorld_unfusedWorldExcept fns lib hs
@@ -97,18 +97,18 @@ theorem of_check (hash : StreamHashCalls.Hash P) (fc : Gadgets.FieldCompatible F
   refine ⟨?_, ?_, ?_, ?_⟩
   · obtain ⟨pr, rr, fd, hf, ps, body⟩ := entry_of_check fs
     obtain ⟨r, params⟩ := single (fd := fd) ps
-    exact .strByteSizeField (bOut := natLimit) (aNm := "l102720") (le_refl _)
+    exact .strByteSizeField (bOut := natLimit) (aNm := "l94022") (le_refl _)
       L.hKeyNe hf params body _ matchList sizeFn pr rr
   · obtain ⟨pr, rr, fd, hf, ps, body⟩ := entry_of_check fl
     obtain ⟨r, params⟩ := single (fd := fd) ps
     obtain ⟨f, ra, rb, hg, pg, bg⟩ := helper_of_check hl
-    exact .strLastChar (bOut := 68174848) (aNm := "l102726") pins L.hKeyNe hf params
-      ⟨914, f, ra, rb, body, hg, pg, bg⟩ _ matchList (by decide) lastFn pr rr
+    exact .strLastChar (bOut := 68174848) (aNm := "l94028") pins L.hKeyNe hf params
+      ⟨901, f, ra, rb, body, hg, pg, bg⟩ _ matchList (by decide) lastFn pr rr
   · obtain ⟨pr, rr, fd, hf, ps, body⟩ := entry_of_check fe
     obtain ⟨r, t, params⟩ := ScalarEncoder.two_params fd.params ps
     obtain ⟨f, ra, rb, hg, pg, bg⟩ := helper_of_check he
-    refine .strEq (aNm := "l103092") (bNm := "l103093") pins L.hKeyNe hf params
-      ⟨421, f, ra, rb, body, hg, pg, bg⟩ _ matchList (BoolBigOutAdapter.ofBoolOutLayout ok)
+    refine .strEq (aNm := "l94394") (bNm := "l94395") pins L.hKeyNe hf params
+      ⟨359, f, ra, rb, body, hg, pg, bg⟩ _ matchList (BoolBigOutAdapter.ofBoolOutLayout ok)
       ?_ (by decide) ?_ pr rr
     · intro b
       cases b <;> rfl
@@ -116,7 +116,7 @@ theorem of_check (hash : StreamHashCalls.Hash P) (fc : Gadgets.FieldCompatible F
       exact eqFn
   · obtain ⟨pr, rr, fd, hf, ps, body⟩ := entry_of_check fa
     obtain ⟨r, t, params⟩ := ScalarEncoder.two_params fd.params ps
-    exact .strAppend (aNm := "l106457") (bNm := "l106458") L.hKeyNe rfl hf params body
+    exact .strAppend (aNm := "l103563") (bNm := "l103564") L.hKeyNe rfl hf params body
       _ matchList (by decide) appendFn pr rr
 
 /-- info: 'IxCC.AiurBackend.StreamBindings.StringCheck.of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/

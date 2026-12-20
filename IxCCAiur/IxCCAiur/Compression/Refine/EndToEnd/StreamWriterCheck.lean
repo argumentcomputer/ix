@@ -30,20 +30,20 @@ def checkWriter (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
 
 def checkWriters (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
   checkBytes P cert && checkDigest P cert && !dataIsPtr P cert (scanFeatures P) 0 &&
-  checkWriter P cert plan 490 [.nat natLimit, .data 4] (StreamWriterCalls.wordCode cc) &&
-  checkWriter P cert plan 284 [.data 0, .data 4] (StreamWriterCalls.prependCode cd 490) &&
-  checkWriter P cert plan 283 [.data 0] (.bind 1 (.ctor cn []) (.tcall 284 [.var 0, .var 1]))
+  checkWriter P cert plan 425 [.nat natLimit, .data 4] (StreamWriterCalls.wordCode cc) &&
+  checkWriter P cert plan 246 [.data 0, .data 4] (StreamWriterCalls.prependCode cd 425) &&
+  checkWriter P cert plan 245 [.data 0] (.bind 1 (.ctor cn []) (.tcall 246 [.var 0, .var 1]))
 
 def digestDesc (P : Program) : BytesPrimLink.DigestWordsDesc :=
   ⟨dataName 0, ctorName P cd, false⟩
 
-def wordSpec : StageBSpec := ⟨funName 490, ["l64476", "l64477"], .writeU32Le⟩
+def wordSpec : StageBSpec := ⟨funName 425, ["l57059", "l57060"], .writeU32Le⟩
 
 def prependSpec (P : Program) : StageBSpec :=
-  ⟨funName 284, ["l37096", "l37097"], .prependDigest (digestDesc P)⟩
+  ⟨funName 246, ["l32941", "l32942"], .prependDigest (digestDesc P)⟩
 
 def streamSpec (P : Program) : StageBSpec :=
-  ⟨funName 283, ["l37094"], .digestToStream (digestDesc P)⟩
+  ⟨funName 245, ["l32939"], .digestToStream (digestDesc P)⟩
 
 theorem digestIn_of_check (h : checkDigest P cert = true) :
     ∃ e, Nonempty (DigestWordsInLayout P cert 0 cd (index P cd) e natLimit) := by
@@ -99,9 +99,9 @@ theorem writer_of_check {g : FunId} {rs : List Rep} {body : Code}
     exact rp
 
 theorem writers_of_check [DecidableEq F] (h : checkWriters P cert plan = true) :
-    Codec P cert plan F (bytes P) 490 wordSpec ∧
-    Codec P cert plan F (bytes P) 284 (prependSpec P) ∧
-    Codec P cert plan F (bytes P) 283 (streamSpec P) := by
+    Codec P cert plan F (bytes P) 425 wordSpec ∧
+    Codec P cert plan F (bytes P) 246 (prependSpec P) ∧
+    Codec P cert plan F (bytes P) 245 (streamSpec P) := by
   simp only [checkWriters, Bool.and_eq_true, Bool.not_eq_true', and_assoc] at h
   obtain ⟨hb, hd, hnp, hw, hp, hs⟩ := h
   obtain ⟨en, ec, ⟨lb⟩⟩ := bytes_of_check hb
@@ -113,12 +113,12 @@ theorem writers_of_check [DecidableEq F] (h : checkWriters P cert plan = true) :
   obtain ⟨rp0, rp1, ap⟩ := pairParams (fd := fp) mp
   obtain ⟨rs0, as⟩ := oneParam (fd := fs) ms
   have body : StreamWriterCalls.PrependBody P cd cc fp.body :=
-    ⟨490, fw, rw0, rw1, bp, ew, aw, bw⟩
+    ⟨425, fw, rw0, rw1, bp, ew, aw, bw⟩
   refine ⟨.writeU32Le sw lb rfl rfl (by decide) (by decide) pw rw rfl ew aw (.inr bw),
     .prependDigest sp ld lb rfl hnp.symm rfl rfl (by decide) (by decide) (by decide)
       pp rp rfl ep ap (.inr body),
     .digestToStream ss ld lb rfl hnp.symm rfl rfl rfl ps rs rfl rfl es as
-      (.inr ⟨284, fp, rp0, rp1, bs, ep, ap, body⟩)⟩
+      (.inr ⟨246, fp, rp0, rp1, bs, ep, ap, body⟩)⟩
 
 /-- info: 'IxCC.AiurBackend.StreamBindings.CodecCheck.writers_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

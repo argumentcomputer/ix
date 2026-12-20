@@ -27,7 +27,7 @@ def arg (fns : List Fn) (g : FunId) (i : Nat) : String :=
   let f := fns.find? (fun f => qualified f.name == qualified (funName g))
   ((f.bind fun ff => ff.params[i]?).map Prod.fst).getD ""
 
-def quad := ctor 9314 0 4
+def quad := ctor 9778 0 4
 
 def checkQuad (P : Program) (cert : ShapeCert) (d : Nat) : Bool :=
   match cert.data? d with
@@ -43,16 +43,16 @@ def crumbsExpr (P : Program) (d : Nat) (x : String) : Expr :=
     (.call "BytesPrim::byte_crumbs4" (some []) [.var x]) node
 
 def checkCrumbs (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
-  match P.fun? 217, funRetRep P cert 217 with
+  match P.fun? 187, funRetRep P cert 187 with
   | some fd, .data d =>
-    let x := arg fns 217 0
+    let x := arg fns 187 0
     checkQuad P cert d && !dataIsPtr P cert (scanFeatures P) d &&
     !hasDoubleColon (dataName d).toList &&
-    checkFn fns (funName 217) [x] (crumbsExpr P d x) &&
+    checkFn fns (funName 187) [x] (crumbsExpr P d x) &&
     fd.params.map Prod.fst == [0] &&
     Driver.firCodeEq fd.body (StreamBytes.crumbsCode quad) &&
-    checkBigSlotBridge P cert plan [d] 217 &&
-    funParamReps P cert 217 fd == [.nat 256]
+    checkBigSlotBridge P cert plan [d] 187 &&
+    funParamReps P cert 187 fd == [.nat 256]
   | _, _ => false
 
 def unpack (P : Program) (pfx x : String) (k : Expr → Expr) : Expr :=
@@ -66,8 +66,8 @@ def compareExpr (P : Program) (a b : String) : Expr :=
     unpack P "b" b fun eb =>
     .call "BytesPrim::digest_words_eq" (some []) [ea, eb]
   .matchValue e
-    [(.literal 0, .construct (enumName 9369) (some []) (ctorName P cf) []),
-     (.wildcard, .construct (enumName 9369) (some []) (ctorName P ct) [])]
+    [(.literal 0, .construct (enumName 9837) (some []) (ctorName P cf) []),
+     (.wildcard, .construct (enumName 9837) (some []) (ctorName P ct) [])]
 
 def checkCompare (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
   match P.fun? 12 with
@@ -81,9 +81,9 @@ def checkCompare (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : Lis
     fd.params.map Prod.fst == [0, 1] &&
     Driver.firCodeEq fd.body (StreamBytes.compareCode cd.key cf ct 8) &&
     checkBigSlotBridge P cert plan [0] 12 &&
-    funParamReps P cert 12 fd == [.data 0, .data 0] && funRetRep P cert 12 == .enum 9369
+    funParamReps P cert 12 fd == [.data 0, .data 0] && funRetRep P cert 12 == .enum 9837
 
 def check (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) (g : FunId) : Bool :=
-  (g == 12 && checkCompare P cert plan fns) || (g == 217 && checkCrumbs P cert plan fns)
+  (g == 12 && checkCompare P cert plan fns) || (g == 187 && checkCrumbs P cert plan fns)
 
 end IxCC.AiurBackend.StreamBindings.ByteCheck

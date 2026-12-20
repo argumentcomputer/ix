@@ -61,6 +61,14 @@ def loopCode (l : Layout) : Code :=
          .var 2, .var 3, .var 4, .var 6, .var 5]) (.ret (.var 7)),
      .mk l.u <| .bind 8 (.proj 0 l.u 0) (blockCode l (tailCode l))] none
 
+def loopCodeInline (l : Layout) : Code :=
+  .case 0
+    [.mk l.z <|
+       .bind 6 (.ctor l.cb (List.replicate 16 (.lit (.nat 0)))) <|
+       .bind 7 (.call l.fallback [.var 1, .lit (.nat 0), .lit (.nat 0), .lit (.nat 0),
+         .var 2, .var 3, .var 4, .var 6, .var 5]) (.ret (.var 7)),
+     .mk l.u <| .bind 8 (.proj 0 l.u 0) (blockCodeInline l (tailCode l))] none
+
 def hashCode (l : Layout) : Code :=
   .bind 1 (.ctor l.cd ivArgs) <|
   .bind 2 (.ctor l.sn []) <|
@@ -295,12 +303,13 @@ private theorem shorter {bs : ByteList} {fuel : Nat} (hlen : byteListLen bs ≤ 
   | nil => contradiction
   | cons => simp only [byteListLen] at hr ⊢; omega
 
-set_option maxHeartbeats 900000 in
+set_option maxHeartbeats 1200000 in
 private theorem runLoop {fuel bn ctr : Nat} {bs : ByteList} {v : Val}
     {cv : DigestWords} {xs : List DigestWords}
     (hp : Pins P l) (hc : Compress P l.comp l.cd l.cb)
     (hm : Body P l.merge [0,1,2] (mergeCode l)) (hf : Body P l.finish [0,1,2] (finalizeCode l))
-    (hw : Body P l.take [0] (wordCode l)) (hl : Body P l.loop [0,1,2,3,4,5] (loopCode l))
+    (hl : (Body P l.take [0] (wordCode l) ∧ Body P l.loop [0,1,2,3,4,5] (loopCode l)) ∨
+      Body P l.loop [0,1,2,3,4,5] (loopCodeInline l))
     (hv : Bytes l bs v) (hs : xs.length = popcount ctr)
     (hpos : 0 < fuel) (hlen : byteListLen bs ≤ 64 * fuel) :
     IxCC.Fir.run P (hashBlockFastFirDepth fuel bs bn ctr xs.length) l.loop
@@ -308,16 +317,32 @@ private theorem runLoop {fuel bn ctr : Nat} {bs : ByteList} {v : Val}
   induction fuel generalizing bs v bn ctr cv xs with
   | zero => omega
   | succ fuel ih =>
-    rewrite [clockEq, stepEq, hl.expand rfl]
-    dsimp only [loopArgs, IxCC.Fir.bindAll, loopCode]
-    rewrite [IxCC.AiurBackend.StreamSliceCalls.succCase hp.succ hp.zu (n := fuel)
-      (by simp [IxCC.Src.NatMap.get?_insert])]
     let ρ := ((((((IxCC.Src.NatMap.leaf.insert 0 (.lit (.nat (fuel+1)) : Val)).insert 1 v).insert 2
       (.lit (.nat bn))).insert 3 (.lit (.nat ctr))).insert 4 (digest l.cd cv)).insert 5
       (stack l xs)).insert 8 (.lit (.nat fuel))
-    obtain ⟨ρ', v', hv', keep, h84, h85, h88, he⟩ :=
-      takeBlock (ρ := ρ) (cont := tailCode l) hp hw (minCost fuel bn ctr xs.length (takeBlock64 bs).rest)
-        (by simp [ρ,IxCC.Src.NatMap.get?_insert]) hv
+    have hstep : ∃ (ρ' : Env) (v' : Val), Bytes l (takeBlock64 bs).rest v' ∧
+        (∀ z, z < 9 → ρ'.get? z = ρ.get? z) ∧ ρ'.get? 84 = some v' ∧
+        ρ'.get? 85 = some (block l.cb (takeBlock64 bs).block) ∧
+        ρ'.get? 88 = some (.lit (.nat (takeBlock64 bs).len)) ∧
+        IxCC.Fir.run P (hashBlockFastFirDepth (fuel+1) bs bn ctr xs.length) l.loop
+          (loopArgs l (fuel+1) v bn ctr cv xs) =
+          IxCC.Fir.eval P (cost fuel bn ctr xs.length (takeBlock64 bs).rest) ρ' [] (tailCode l) := by
+      rcases hl with ⟨hw, hlo⟩ | hli
+      · rewrite [clockEq, hlo.expand rfl]
+        dsimp only [loopArgs, IxCC.Fir.bindAll, loopCode]
+        rewrite [IxCC.AiurBackend.StreamSliceCalls.succCase hp.succ hp.zu (n := fuel)
+          (by simp [IxCC.Src.NatMap.get?_insert])]
+        exact takeBlock (ρ := ρ) (cont := tailCode l) hp hw
+          (minCost fuel bn ctr xs.length (takeBlock64 bs).rest)
+          (by simp [ρ, IxCC.Src.NatMap.get?_insert]) hv
+      · rewrite [clockEq, hli.expand rfl]
+        dsimp only [loopArgs, IxCC.Fir.bindAll, loopCodeInline]
+        rewrite [IxCC.AiurBackend.StreamSliceCalls.succCase hp.succ hp.zu (n := fuel)
+          (by simp [IxCC.Src.NatMap.get?_insert])]
+        exact takeBlockInline (ρ := ρ) (cont := tailCode l) hp
+          (by simp [ρ, IxCC.Src.NatMap.get?_insert]) hv
+    obtain ⟨ρ', v', hv', keep, h84, h85, h88, he⟩ := hstep
+    rewrite [stepEq]
     refine he.trans (evalTail hp hc hm hf (Nat.le_refl _) hs hv' ?_ ?_ ?_ ?_ ?_ h84 h85 h88 ?_)
     · rw [keep 2 (by decide)]; simp [ρ,IxCC.Src.NatMap.get?_insert]
     · rw [keep 3 (by decide)]; simp [ρ,IxCC.Src.NatMap.get?_insert]
@@ -334,8 +359,10 @@ def Entry (P : Program) (g : FunId) (cNil cCons cOut : CtorInfo)
     (compressor : FunId) (cb : CtorInfo) : Prop :=
   ∃ l : Layout, l.hash = g ∧ l.cn = cNil ∧ l.cc = cCons ∧ l.cd = cOut ∧
     l.comp = compressor ∧ l.cb = cb ∧ Pins P l ∧
-    Body P l.take [0] (wordCode l) ∧ Body P l.merge [0,1,2] (mergeCode l) ∧
-    Body P l.finish [0,1,2] (finalizeCode l) ∧ Body P l.loop [0,1,2,3,4,5] (loopCode l) ∧
+    ((Body P l.take [0] (wordCode l) ∧ Body P l.loop [0,1,2,3,4,5] (loopCode l)) ∨
+      Body P l.loop [0,1,2,3,4,5] (loopCodeInline l)) ∧
+    Body P l.merge [0,1,2] (mergeCode l) ∧
+    Body P l.finish [0,1,2] (finalizeCode l) ∧
     Body P l.hash [0] (hashCode l)
 
 private theorem digestCV (cd : CtorInfo) (cv : Blake3.Pure.CV) :
@@ -361,7 +388,7 @@ theorem Entry.run {g compressor : FunId} {cNil cCons cOut cb : CtorInfo}
     IxCC.Fir.run P (blake3LinearByteListWordsFirDepth (byteListOfUInt8List bytes)) g [v] =
       .ok (BoundLink.firDigestWords cOut (cvOfDigestWords
         (blake3LinearByteListWords (byteListOfUInt8List bytes)))) := by
-  obtain ⟨l, rfl, rfl, rfl, rfl, rfl, rfl, hp, hw, hm, hf, hl, hh⟩ := entry
+  obtain ⟨l, rfl, rfl, rfl, rfl, rfl, rfl, hp, hl, hm, hf, hh⟩ := entry
   rewrite [blake3LinearByteListWordsFirDepth, Nat.add_comm 1, hh.expand rfl]
   dsimp only [IxCC.Fir.bindAll, hashCode]
   rw [firEval_bind_ctor (vs := [.lit (.nat ivWords.w0), .lit (.nat ivWords.w1),
@@ -371,7 +398,7 @@ theorem Entry.run {g compressor : FunId} {cNil cCons cOut cb : CtorInfo}
   rw [firEval_tcall (vs := loopArgs l linearBlockFuel v 0 0 ivWords [])
     (by simp [loopArgs, IxCC.Fir.evalArgs, Arg.eval, IxCC.Src.NatMap.get?_insert, stack, digest])]
   have hloop := runLoop (fuel := linearBlockFuel) (bn := 0) (ctr := 0) (cv := ivWords)
-    (xs := []) hp hc hm hf hw hl (ofBytes hfb) (by rw [popcount]; simp)
+    (xs := []) hp hc hm hf hl (ofBytes hfb) (by rw [popcount]; simp)
     (by decide) (by rw [CertifiedBindings23.byteListLen_ofUInt8List]; exact hlen.le)
   refine hloop.trans ?_
   change IxCC.Sem.Result.ok (digest l.cd (blake3LinearByteListWords (byteListOfUInt8List bytes))) = _

@@ -17,9 +17,9 @@ open StreamElimStageB (StageBSpec)
 open WitnessIO (DataByteListDesc)
 
 def specs (P : Program) : List StageBSpec :=
-  [addrSpec P "l3162", tag4Spec P "l5941", tag0Spec P "l15747",
-   sliceSpec P "l17572" "l17573", skipSpec P "l36967" "l36968",
-   streamSpec P, prependSpec P, tag2Spec P "l64442", wordSpec]
+  [addrSpec P "l2849", tag4Spec P "l5413", tag0Spec P "l14578",
+   sliceSpec P "l16403" "l16404", skipSpec P "l32812" "l32813",
+   streamSpec P, prependSpec P, tag2Spec P "l57025", wordSpec]
 
 def checkAll (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
     (d : DataByteListDesc) (codecs : List StageBSpec) : Bool :=
@@ -45,14 +45,14 @@ theorem all_of_check {codecs : List StageBSpec} (ids : List FunId)
   intro sp mem g _ eq
   simp only [specs, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact atName (addr32_of_check "l3162" addr) rfl eq
-  · exact atName (tag4_of_check "l5941" tag4) rfl eq
-  · exact atName (tag0_of_check "l15747" tag0) rfl eq
-  · exact atName (slice_of_check (nNm := "l17572") (sNm := "l17573") (by decide) slice) rfl eq
-  · exact atName (skip_of_check (nNm := "l36967") (sNm := "l36968") (by decide) skip) rfl eq
+  · exact atName (addr32_of_check "l2849" addr) rfl eq
+  · exact atName (tag4_of_check "l5413" tag4) rfl eq
+  · exact atName (tag0_of_check "l14578" tag0) rfl eq
+  · exact atName (slice_of_check (nNm := "l16403") (sNm := "l16404") (by decide) slice) rfl eq
+  · exact atName (skip_of_check (nNm := "l32812") (sNm := "l32813") (by decide) skip) rfl eq
   · exact atName stream rfl eq
   · exact atName prepend rfl eq
-  · exact atName (tag2_of_check "l64442" tag2) rfl eq
+  · exact atName (tag2_of_check "l57025" tag2) rfl eq
   · exact atName word rfl eq
 
 /-- info: 'IxCC.AiurBackend.StreamBindings.CodecCheck.all_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
