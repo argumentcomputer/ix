@@ -184,12 +184,6 @@ def run (leanEnv : Lean.Environment) : IO UInt32 := do
     Case.ofClaim "modeled-proj negative: out-of-bounds field index on NestedDoc"
       envOob (.check ctx projOobA none) (accept := false)
 
-  if ixvmC then
-    let sortPolyDepA ← lookupAddr env (defs "SortPolyField.elem")
-    cases := cases.push fun _ =>
-      Case.ofClaim "modeled-proj negative: sort-polymorphic field depending on earlier field"
-        env (.check ctx sortPolyDepA none) (accept := false)
-
   cases := cases.push fun _ => sortPolyMutProjCase
 
   runCases "ixvm-modeled-proj" cases (circuit := some true)

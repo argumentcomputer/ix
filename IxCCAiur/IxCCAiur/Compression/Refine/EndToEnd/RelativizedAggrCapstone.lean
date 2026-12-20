@@ -3459,7 +3459,7 @@ theorem not_accepts_twoKeyEntryWeakM_of_checkEntry_false (PA PV : Profile) (kA k
 `FixedTraversalRel.extract_tree_rel`, `Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed`, and
 `AggrFidelity.aggregate_fidelity_VSet` (ZERO `WellFounded Dep`, ZERO `TopoShardOrdered`,
 ZERO `PartitionChannelConsistent`, ZERO `ChildKnowledgeAfter`). -/
-def FixedTreeFidelityOutcome.{u}
+def FixedTreeFidelityOutcome
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray}
     {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
@@ -3497,7 +3497,7 @@ def FixedTreeFidelityOutcome.{u}
            (∀ b ∈ wrapped.allowedBlobs, b = Ix.Cert.Aggr.encodeAllowed rootAllowed) ∧
            (∀ vk ∈ wrapped.leafVkDigests, vk = rootAllowed.ixvmVkDigest) ∧
            Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed wrapped) ∧
-          (∀ (hce : IsCheckEnvJoinTree t)
+          (∀ (_hce : IsCheckEnvJoinTree t)
              (entryOf : (Digest32Words × ByteNode) → IxCCAiur.Compression.Refine.AggrFidelity.VerifiedLeafEntry)
              (_hBound : ∀ lf ∈ t.checkEnvLeaves,
                IxCCAiur.Compression.Refine.AggrFidelity.FixedLeafEntryBound kb idxV sum.preimages lf (entryOf lf))
@@ -3535,7 +3535,7 @@ def FixedTreeFidelityOutcome.{u}
               ciT.toConstantVal.type = .const pName [] → False))))
 
 /-- Failure event for `fixed_aggr_relativizedAfter_fidelity_vset_bits_123`. -/
-def FixedTreeFidelityFails.{u}
+def FixedTreeFidelityFails
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray}
     {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
@@ -3561,7 +3561,7 @@ def FixedTreeFidelityFails.{u}
       vkA blob d n₀ od ∧
     ¬ FixedTreeFidelityOutcome hΩ (sysV := sysV) (TV := TV) P hchkA hsA linkA l n₀ od)
 
-private theorem not_fixedTreeFidelityFails_of_valid.{u}
+private theorem not_fixedTreeFidelityFails_of_valid
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray}
     {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
@@ -3640,7 +3640,7 @@ private theorem not_fixedTreeFidelityFails_of_valid.{u}
 (`fixed_aggr_relativizedAfter_fidelity_vset_bits_123`):**
 zero `PartitionChannelConsistent`, zero `WellFounded Dep`, zero `TopoShardOrdered`,
 zero `ChildKnowledgeAfter`, zero depth/branching loss! -/
-theorem fixed_aggr_relativizedAfter_fidelity_vset_bits_123.{u}
+theorem fixed_aggr_relativizedAfter_fidelity_vset_bits_123
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
     {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
@@ -3692,7 +3692,7 @@ theorem fixed_aggr_relativizedAfter_fidelity_vset_bits_123.{u}
     adv hQ root hW
 
 /-- Logged twin of `fixed_aggr_relativizedAfter_fidelity_vset_bits_123` (no `+ 1 / 2 ^ 256`). -/
-theorem fixed_aggr_relativizedAfter_fidelity_vset_logged_bits_123.{u}
+theorem fixed_aggr_relativizedAfter_fidelity_vset_logged_bits_123
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
     {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}

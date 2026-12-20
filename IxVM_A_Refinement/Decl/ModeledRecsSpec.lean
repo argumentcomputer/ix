@@ -7687,4 +7687,3 @@ theorem foldStoreInv_consRecs {env : Env .anon} {recs : List (UniformRecSpec .an
 end ModeledRecsPreservation
 
 end IxVM.Refinement.Decl
-
