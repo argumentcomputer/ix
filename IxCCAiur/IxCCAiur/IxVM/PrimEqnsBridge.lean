@@ -3,7 +3,7 @@ import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.Soundness
 import IxCK.Kernel.Binding.BitVecEqns
 import IxCK.Kernel.Rules.Inversion
-import IxCK.Kernel.Verify.CoreFinal
+import IxCK.Kernel.Verify.Circuit
 import IxCK.Kernel.Verify.FinalCheck
 import IxCK.Kernel.Verify.CoreFastThmBlind
 import IxCK.Kernel.Verify.Cached.FinalRef

@@ -7,9 +7,9 @@ public import IxCK.Kernel.Checker.Indexed
 @[expose] public section
 
 /-!
-# Pure-`Array` Cached `CoreFinal` Engine & Declaration Checkers (`Native`)
+# Pure-`Array` Cached `Circuit` Engine & Declaration Checkers (`Native`)
 
-Additive cached twin of `IxCK/Kernel/Checker/CoreFinal.lean` and
+Additive cached twin of `IxCK/Kernel/Checker/Circuit.lean` and
 `IxCK/Kernel/Checker/FinalCheck.lean` operating over:
 * `HExpr md` (explicit O(1) 63-bit hash + 62-bit packed metadata, zero `@[computed_field]`);
 * `FinalHEnv md` (immortal read-only Phase-A environment with O(1) 128-slot role array

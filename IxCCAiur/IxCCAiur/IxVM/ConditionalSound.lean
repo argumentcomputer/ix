@@ -33,7 +33,7 @@ arbitrary `envLeaf`, `envLeaf'`, or `X`:
      extends `envB` theorem-blindly (`EnvExtThmBlind envB (installIdempSpec envLeaf cis)`).
      **Honest scope note (`IxCK` leaf-prim seam):** for partial compositional leaves whose
      `envLeaf` omits `envB`'s certificate theorems (e.g. `Int.pow` equation witnesses that live
-     in `envB ⊆ X` rather than in `envLeaf`), `IxCK/Kernel/Verify/{CoreFast,CoreFinal,CoreFastThmBlind}`
+     in `envB ⊆ X` rather than in `envLeaf`), `IxCK/Kernel/Verify/{CoreFast,Circuit,CoreFastThmBlind}`
      currently requires `PrimEnableValidND ctx.prim envLeaf` on `envLeaf` itself rather than on
      the enclosing glued `X`; removing `primValid` for such partial leaves requires generalizing
      those `IxCK` verification modules to separate the primitive-equation environment `X` from
@@ -399,7 +399,7 @@ for **arbitrary** `prim : PrimEnable` (including `PrimEnable.all`) whenever the 
 installing `cis` extends a verified binding environment `envB` satisfying
 `Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals` (`of_glued_binding`).
 
-**Honest scope note (`IxCK` leaf-prim seam):** `IxCK/Kernel/Verify/{CoreFast,CoreFinal,CoreFastThmBlind}`
+**Honest scope note (`IxCK` leaf-prim seam):** `IxCK/Kernel/Verify/{CoreFast,Circuit,CoreFastThmBlind}`
 currently parameterizes `checkDeclTrieFinal_step_rulesJND` by `PrimEnableValidND ctx.prim envLeaf`
 on the leaf environment itself. For a partial leaf whose `envLeaf` omits `envB`'s certificate
 theorems (e.g. `Int.pow` equation witnesses stored in `envB ⊆ X` rather than in `envLeaf`),

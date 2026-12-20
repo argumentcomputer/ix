@@ -1,7 +1,7 @@
 module
 
 public import IxCK.Kernel.Checker.FinalCheck
-public import IxCK.Kernel.Verify.CoreFinal
+public import IxCK.Kernel.Verify.Circuit
 public import IxCK.Kernel.Verify.Indexed
 
 set_option linter.unusedSimpArgs false

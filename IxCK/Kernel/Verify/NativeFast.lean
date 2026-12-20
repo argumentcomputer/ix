@@ -2,7 +2,7 @@ module
 
 public import IxCK.Kernel.Checker.Indexed
 public import IxCK.Kernel.Verify.CoreFast
-public import IxCK.Kernel.Verify.CoreFinal
+public import IxCK.Kernel.Verify.Circuit
 
 set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 3200000

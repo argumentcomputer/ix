@@ -120,7 +120,7 @@ def intLitExpr : Int → Expr md
 
 /-! ## Per-family enable configuration -/
 
-/-- Family enable gates for native primitive reductions in `CoreFast`/`CoreFinal`.
+/-- Family enable gates for native primitive reductions in `CoreFast`/`Circuit`.
 All four non-`Nat` gates default to `false` so standalone checking without a validated
 binding frontier is bit-for-bit identical to the `Nat`-only core.
 `natOps` defaults to `true` (certified owned `Nat` ops `41..55`) and is cleared when

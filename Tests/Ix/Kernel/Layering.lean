@@ -257,7 +257,7 @@ def rulesExempt : List String := ["IxCK.Kernel.Model.Rules.Recompose"]
 /-- The pure implementation the rules tier may not import. -/
 def implMod (b : String) : Bool :=
   ["IxCK.Kernel.Core", "IxCK.Kernel.TypeChecker", "IxCK.Kernel.CoreIO", "IxCK.Kernel.DeclCheck",
-   "IxCK.Kernel.Cached", "IxCK.Kernel.Native"].contains b ||
+   "IxCK.Kernel.Cached", "IxCK.Kernel.Circuit", "IxCK.Kernel.Native"].contains b ||
   b.startsWith "IxCK.Kernel.Checker" || b.startsWith "IxCK.Kernel.Cached."
 
 /-- The implementation modules the rules tier's elaboration closure reaches

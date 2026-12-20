@@ -23,7 +23,7 @@ Zero `sorry`, strictly standard axioms (`[propext, Classical.choice, Quot.sound]
 
 namespace Ix.Kernel
 
-/-! ## `SilentM` and `CoreFinal` reduction helpers -/
+/-! ## `SilentM` and `Circuit` reduction helpers -/
 
 private theorem silentM_bind_eq {α β : Type} (x : SilentM md α) (f : α → SilentM md β) :
     (x >>= f) = match x with | .error () => .error () | .ok a => f a := by

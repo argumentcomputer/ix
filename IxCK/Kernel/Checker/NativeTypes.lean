@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.CoreFinal
+public import IxCK.Kernel.Checker.Circuit
 
 @[expose] public section
 

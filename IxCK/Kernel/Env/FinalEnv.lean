@@ -13,12 +13,12 @@ monotone capability booleans (`hasNat`, `hasStr`, `hasPUnit`) into a single
 record `FinalEnv md`.
 
 Inside the reduction, type-inference, definitional-equality, and annotation
-engine (`Checker.CoreFinal`), lookups read `finalFind? ctx.trie k` directly
+engine (`Checker.Circuit`), lookups read `finalFind? ctx.trie k` directly
 without threading a per-declaration visibility ceiling `limit : Nat`, and
 capability guards (`natLitSupported`, `strLitSupported`, `isUnitLikeTy`) read
 the O(1) booleans off `ctx`. Declaration-boundary checks (`Checker.FinalCheck`)
 enforce `constsResolveIdx ctx.trie limit` and `addedNoBackAuxIdx` before
-entering `CoreFinal`, so every lookup inside `CoreFinal` agrees with the
+entering `Circuit`, so every lookup inside `Circuit` agrees with the
 current prefix environment `env` while keeping the `FinalEnv` pointer
 bit-identical across declarations for full cross-declaration trace memoization.
 -/
@@ -68,7 +68,7 @@ inductive EnvCaps where
       (natOps : Bool := true)
   deriving DecidableEq, Repr
 
-/-- Shard-immutable environment bundle passed to `CoreFinal` (single boxed
+/-- Shard-immutable environment bundle passed to `Circuit` (single boxed
 pointer, zero `limit` column, 4-word ROM payload: `trie` + `hasNat` + `&EnvCaps`). -/
 structure FinalEnv (md : Mode) where
   trie : FinalTrie md

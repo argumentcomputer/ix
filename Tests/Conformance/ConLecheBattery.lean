@@ -18,10 +18,11 @@ replay equality up to `Expr.eqv`).
   ```
   lake env lean --run Tests/Conformance/ConLecheBattery.lean --summary
   ```
+  (Aliases: `--checker corefinal` maps to `circuit`; `--checker cachedfinal` maps to `native`.)
 * Report-only run against a local checkout of upstream `con-leche`'s `tests/e2e/` directory:
   ```
   lake env lean --run Tests/Conformance/ConLecheBattery.lean \
-    --corpus-dir <path/to/con-leche/tests/e2e> [--checker host|corefinal|cachedfinal|both|all] \
+    --corpus-dir <path/to/con-leche/tests/e2e> [--checker host|circuit|native|both|all] \
     [--pins <path/to/nat-op-pins.json>] [--filter <substr>]
   ```
   (Alternatively pass the corpus directory via `CON_LECHE_E2E_DIR` and optional pins
@@ -1501,7 +1502,7 @@ def parseFixture (pre : Ix.Kernel.Reader.Prelude .source) (path : System.FilePat
   let prepared := Ix.Kernel.Frontend.preparePrelude pre.ix st.decls
   return .ok prepared st.decls.size st.metaNotes
 
-/-! ## 4. `IxCK` Host & `CoreFinal` Drivers -/
+/-! ## 4. `IxCK` Host & `Circuit` Drivers -/
 
 structure CheckRes where
   status : String
@@ -1529,7 +1530,7 @@ private def insertPlannedSafe (trie : FinalTrie .source) (limit : Nat)
       t := t.insert ci.name (slot, ci)
   return t
 
-private def planOneCoreFinal (fuel : Nat) (ctx : FinalEnv .source)
+private def planOneCircuit (fuel : Nat) (ctx : FinalEnv .source)
     (env : Env .source) (d : Declaration .source) : List (ConstantInfo .source) :=
   match d with
   | .basisDecl kind => kind.declsA
@@ -1580,13 +1581,13 @@ private def planOneCoreFinal (fuel : Nat) (ctx : FinalEnv .source)
       else []
 
 /-- Run `IxCK` circuit core (`checkDeclTrieFinal` step-by-step + `checkDeclsTrieFinal`). -/
-def runCoreFinal (ev : Evidences .source) (ds : Array (Declaration .source)) : CheckRes := Id.run do
+def runCircuit (ev : Evidences .source) (ds : Array (Declaration .source)) : CheckRes := Id.run do
   let mut ctx : FinalEnv .source := mkFinalEnvAt0 KeyTrie.empty
   let mut limit : Nat := 0
   let mut env : Env .source := Env.empty
   let mut idx : Nat := 0
   for d in ds do
-    let plannedNew := planOneCoreFinal checkFuel ctx env d
+    let plannedNew := planOneCircuit checkFuel ctx env d
     let trie' := insertPlannedSafe ctx.trie limit plannedNew
     let ctxStep : FinalEnv .source := { ctx with trie := trie' }
     match checkDeclTrieFinal checkFuel false ev (ctxStep, limit, env) d with
@@ -1704,7 +1705,7 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
       "tower_proj.ndjson", "tower_recfield.ndjson",
       "tower_struct.ndjson", "tower_thm.ndjson",
       "tower_usedlater.ndjson"]).foldl (·.insert ·) {}
-  let slowCoreFinal : Std.HashSet String :=
+  let slowCircuit : Std.HashSet String :=
     (["proj_share.ndjson", "tower_thm.ndjson", "tower_struct.ndjson", "tower_proj.ndjson",
       "tower_axiom_pin.ndjson", "tower_axiom_nonstd.ndjson", "tower_usedlater.ndjson",
       "tower_recfield.ndjson", "tower_beqpair.ndjson", "tower_mutual.ndjson",
@@ -1728,7 +1729,7 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
       "natmul_deep_major.ndjson"]).foldl (·.insert ·) {}
 
   let runH := checker == "host" || checker == "both" || checker == "all"
-  let runC := checker == "corefinal" || checker == "both" || checker == "all"
+  let runC := checker == "circuit" || checker == "corefinal" || checker == "both" || checker == "all"
   let runS := checker == "native" || checker == "cachedfinal" || checker == "all"
 
   let mut missing := 0
@@ -1770,9 +1771,9 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
           else runHost ev prepared
         let cr :=
           if !runC then { status := "SKIP" }
-          else if skipSlow && filter?.isNone && slowCoreFinal.contains f.name then
+          else if skipSlow && filter?.isNone && slowCircuit.contains f.name then
             { status := "SKIP_DAG_SLOW" }
-          else runCoreFinal ev prepared
+          else runCircuit ev prepared
         let sr :=
           if !runS then { status := "SKIP" }
           else if skipSlow && filter?.isNone && slowCachedFinal.contains f.name then
@@ -1827,13 +1828,13 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
     for (k, v) in gapByStatus.toList.mergeSort (fun a b => a.1 < b.1) do
       IO.println s!"  {k}: {v}"
   if runC then
-    IO.println "\n--- CoreFinal (`checkDeclTrieFinal` + `checkDeclsTrieFinal`) Matrix ---"
+    IO.println "\n--- Circuit (`checkDeclTrieFinal` + `checkDeclsTrieFinal`) Matrix ---"
     for (k, v) in cCounts.toList.mergeSort (fun a b => a.1 < b.1) do
       IO.println s!"  {k}: {v}"
-    IO.println s!"\n--- In-Scope Allowed Named Supersets (CoreFinal): {allowedCF.size} ---"
+    IO.println s!"\n--- In-Scope Allowed Named Supersets (Circuit): {allowedCF.size} ---"
     for (f, why) in allowedCF do
       IO.println s!"  NAMED_SUPERSET  {f.name}  [{why}]"
-    IO.println s!"\n--- In-Scope UNEXPECTED Over-Accepts (CoreFinal): {unexpectedCF.size} ---"
+    IO.println s!"\n--- In-Scope UNEXPECTED Over-Accepts (Circuit): {unexpectedCF.size} ---"
     for (f, _) in unexpectedCF do
       IO.println s!"  UNEXPECTED_OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
   if runS then
@@ -1847,9 +1848,9 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
     for (f, _) in unexpectedSeq do
       IO.println s!"  UNEXPECTED_OVER_ACCEPT  {f.name}  (upstream_exp={f.upstreamExp})"
   if runH && runC then
-    IO.println s!"\n--- Host vs CoreFinal Disagreements (non-skipped): {hostVsCfDiff.size} ---"
+    IO.println s!"\n--- Host vs Circuit Disagreements (non-skipped): {hostVsCfDiff.size} ---"
     for (n, h, c) in hostVsCfDiff do
-      IO.println s!"  DIFF  {n}: host={h} corefinal={c}"
+      IO.println s!"  DIFF  {n}: host={h} circuit={c}"
   if runH && runS then
     IO.println s!"\n--- Host vs NativeSeq Disagreements (non-skipped): {hostVsSeqDiff.size} ---"
     for (n, h, s) in hostVsSeqDiff do
@@ -1858,13 +1859,13 @@ private def runBattery (corpusDir : System.FilePath) (pins? : Option System.File
   let hasUnexpected := !unexpectedHost.isEmpty || !unexpectedCF.isEmpty || !unexpectedSeq.isEmpty
   let hasAnySuperset := !allowedHost.isEmpty || !allowedCF.isEmpty || !allowedSeq.isEmpty
   if enforcing && (missing > 0 || hasUnexpected || (strictNoSupersets && hasAnySuperset)) then
-    IO.eprintln s!"ConLecheBattery ENFORCING FAILED: missing={missing}, unexpectedHost={unexpectedHost.size}, unexpectedCoreFinal={unexpectedCF.size}, unexpectedNative={unexpectedSeq.size}"
+    IO.eprintln s!"ConLecheBattery ENFORCING FAILED: missing={missing}, unexpectedHost={unexpectedHost.size}, unexpectedCircuit={unexpectedCF.size}, unexpectedNative={unexpectedSeq.size}"
     return 1
   return 0
 
 private def usage : String :=
   "usage: ConLecheBattery [--summary] [--corpus-dir <dir>] [--pins <pin.json>] \
-   [--checker host|corefinal|native|both|all] [--filter <substr>] [--limit <n>] \
+   [--checker host|circuit|native|both|all] [--filter <substr>] [--limit <n>] \
    [--include-slow|--include-slow-cf] [--verbose] [--enforcing] [--strict-no-supersets]"
 
 end Tests.Conformance.ConLecheBattery

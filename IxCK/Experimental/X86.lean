@@ -18,7 +18,7 @@ Re-exports the additive `IxCK-x86` track:
 * `Arena`: hash-consed SoA `LevelArena`/`ExprArena` + read-only/local `DualArena`.
 * `Wire`: chunked `IXK1` binary codec over immortal boxed `Array UInt32` chunks.
 * `Checker`: pure `Array`-cached kernel engine with Phase-A/Phase-B C-harness roots.
-* `FinalBridge`: unmodified certified `CoreFinal`/`checkDeclsTrieFinal` x86 bridge.
+* `FinalBridge`: unmodified certified `Circuit`/`checkDeclsTrieFinal` x86 bridge.
 
 All `#guard` tests below verify positive and negative controls directly in Lean's
 kernel during `lake -d IxCK build IxCK.Experimental.X86 --wfail`.
@@ -38,7 +38,7 @@ namespace Ix.Experimental.X86
 #guard x86SelfTest 6 == 1
 #guard x86SelfTest 102 == 6
 
--- Certified unmodified CoreFinal bridge positive & negative controls
+-- Certified unmodified Circuit bridge positive & negative controls
 #guard finalCoreCheckSlice 0 == 0
 #guard finalCoreCheckSlice 1 == 1
 #guard finalCoreCheckSlice 2 == 1

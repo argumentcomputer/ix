@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.CoreFinal
+public import IxCK.Kernel.Checker.Circuit
 public import IxCK.Kernel.Inductives.NativeInstall
 
 @[expose] public section

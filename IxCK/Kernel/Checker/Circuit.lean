@@ -6,7 +6,7 @@ public import IxCK.Kernel.Checker.CoreHelpers
 @[expose] public section
 
 /-!
-# Shard-immutable limit-free fast checker (`CoreFinal`)
+# Shard-immutable limit-free fast checker (`Circuit`)
 
 Limit-free twin of `IxCK/Kernel/Checker/CoreFast.lean` operating over a single
 shard-immutable `ctx : FinalEnv md` (`FinalTrie` + 3 monotone capability flags).
@@ -23,7 +23,7 @@ Design highlights:
 
 Soundness against `Ix.Kernel.Rules` (under `FinalEnvAgree ∧ EnvWF ∧
 RecCtorsResolved ∧ NatOpGuardInv ∧ constsResolve`) and exact counter-`0`
-equality with `CoreFast` are proved in `IxCK/Kernel/Verify/CoreFinal.lean`.
+equality with `CoreFast` are proved in `IxCK/Kernel/Verify/Circuit.lean`.
 -/
 
 namespace Ix.Kernel

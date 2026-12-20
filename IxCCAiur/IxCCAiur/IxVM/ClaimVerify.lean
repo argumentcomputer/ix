@@ -3452,7 +3452,7 @@ def effPreForDecls (preOk evPreOk : Bool) (ds : List (Declaration .anon)) : Bool
 
 /-- Bottom-up syntactic zeta-elimination for pre-annotated expressions (preserves
 every `BinderMeta.pw` from Ixon v5 `BinderBlock`s and removes `.letE` nodes required
-by `CoreFinal.{whnfCoreFinal, inferFinal, inferIOFinal}`).
+by `Circuit.{whnfCoreFinal, inferFinal, inferIOFinal}`).
 - Skips let-free subtrees in O(1) via memoized `hasLetFO` (`(exprMetaFO e).hasLet`).
 - Eliminates inner `.letE`s bottom-up before substituting `v`, avoiding O(N²)
   re-traversal of nested `let` towers (e.g. `IxVMPerf.context_tower`), and skips
@@ -4380,7 +4380,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
 /-- **Phase 2 of unified interleaved checking (shard-immutable `FinalEnv` executor)**:
 executes pre-planned `.assumed` (`advanceAssumedListFinal`) and `.owned`
 (`checkDeclsTrieFinalLoop`) steps against ONE shard-wide immutable `FinalEnv` pointer
-(zero `limit` column inside `CoreFinal`, full cross-declaration trace memoization). -/
+(zero `limit` column inside `Circuit`, full cross-declaration trace memoization). -/
 def execInterleavedFinalLoop (ev : Evidences .anon) :
     FinalEnv .anon × Nat × Env .anon → List InterleavedStep →
     Option (FinalEnv .anon × Nat × Env .anon)
@@ -5465,7 +5465,7 @@ def cacheAssumedSelf (alreadyCached : Bool) (addr : DigestWords) (c : WConstant)
 
 /-- Check collected declarations using the shard-immutable `FinalEnv` certified kernel
 `Ix.Kernel.checkDeclsTrieFinalWithFinal` (ONE shard-wide immutable `FinalTrie`, zero `limit`
-inside `CoreFinal`, FuelErase-ready `CoreFinal` & `LevelFast`, closed-subterm `depth := 0`
+inside `Circuit`, FuelErase-ready `Circuit` & `LevelFast`, closed-subterm `depth := 0`
 rebasing, `SilentM` error erasure, `evidenceLocalIdx`, and optional `preAnnotated` Ixon v5
 `BinderBlock` skip). -/
 def runCertifiedKernelTrie (preAnnotated : Bool) (ev : Evidences .anon)

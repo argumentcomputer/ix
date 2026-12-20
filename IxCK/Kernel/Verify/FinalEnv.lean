@@ -22,7 +22,7 @@ Proves:
   (`hasNat`, `hasStr`, `hasPUnit`).
 * `NoLateAux final limit` and its backward induction lemmas (`of_bound`,
   `step_nonAux`, `step_added`, `step_basis`), establishing `FinalEnvAgree` at
-  every prefix step of a shard without passing `limit` into `CoreFinal`.
+  every prefix step of a shard without passing `limit` into `Circuit`.
 * `refreshFinalEnvCaps_spec`: capability refresh is monotone, preserves
   `ctx.trie`, and tracks `(natLitSupported, strLitSupported, punitReady)`.
 * `constsResolve` closure lemmas under substitution, abstraction, unfolding,

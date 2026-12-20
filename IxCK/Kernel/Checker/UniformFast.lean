@@ -21,7 +21,7 @@ twin of the uniform checked inductive installer (`BlockParts.blockParts?` and
   `List.foldl` / `List.mapM` / `List.find?` / `List.findIdx?` / `List.findSome?` /
   `Option.bind` / `Option.map` / `DecidableEq` / `BEq` / `List.beq` / `List.contains` /
   multi-scrutinee tuple matches / wildcard join points;
-* Uses `CoreFinal` (`whnfFinal`, `inferFinal`, `isDefEqFinal`, `ensureSortFinal`,
+* Uses `Circuit` (`whnfFinal`, `inferFinal`, `isDefEqFinal`, `ensureSortFinal`,
   `annotateFinal`) at `fastCheckFuel` with `mkFinalEnvAt0With natOps trie`,
   `Level.leqPure fastCheckFuel` for `ops.leqLevel`, `indexedFind? trie 0` for
   environment lookup, and `constsResolveIdx trie 0` for constant resolution;
@@ -3760,7 +3760,7 @@ def checkBlockTailFast (block : List (ConstantInfo md)) (q : BlockPassFO md)
 
 /-- **Concrete first-order `checkBlock`**: zero `[Monad m]`, zero `CheckerOps`,
 zero `ShadowOps`, zero `FEnv`, zero `Std.HashMap`, zero `Array`, zero closure dispatch,
-literal `fastCheckFuel` into `CoreFinal` / `Level.leqPure`. -/
+literal `fastCheckFuel` into `Circuit` / `Level.leqPure`. -/
 def checkBlockFast (env : Env md) (block : List (ConstantInfo md)) (p₀ : BlockParts md)
     (natOps : Bool := true) : SilentM md (Env md) :=
   let memberNames := blockMemberNamesFO p₀.members

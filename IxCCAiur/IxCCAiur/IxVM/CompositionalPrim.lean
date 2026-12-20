@@ -3,7 +3,7 @@ module
 public import IxCK.Kernel.Model.PartitionCoherence
 public import IxCK.Kernel.Binding.Spec
 import all IxCK.Kernel.Verify.CoreFast
-import all IxCK.Kernel.Verify.CoreFinal
+import all IxCK.Kernel.Verify.Circuit
 
 set_option linter.unusedSimpArgs false
 set_option linter.deprecated false
@@ -14,7 +14,7 @@ set_option maxHeartbeats 3200000
 /-!
 # Generalized Compositional Primitive Soundness (`IxCK/Kernel/Verify/CompositionalPrim.lean`)
 
-Generalizes `CoreFast`, `CoreFinal`, `CoreFastThmBlind`, `FinalCheck`, and `PartitionCoherence`
+Generalizes `CoreFast`, `Circuit`, `CoreFastThmBlind`, `FinalCheck`, and `PartitionCoherence`
 so that a partial compositional leaf `envLeaf` running with enabled native primitives `ctx.prim`
 does **not** need `PrimEnableValidND ctx.prim envLeaf` on the leaf itself — and may even omit
 `envB`'s certificate theorems or assume theorems via `.axiomInfo` placeholders — as long as the
@@ -45,7 +45,7 @@ open Ix.Kernel.Rules Ix.Kernel.Semantics Ix.Kernel.Model
 /-- Collapse `.thmInfo cv _` to `.axiomInfo cv`, canonicalize `.defnInfo` reducibility
 hints to `.opaque`, and erase non-`Prop` projection-table `guards`
 (`ProjTable.canonNonPropGuards`), leaving all other constant kinds unchanged.
-For every `Red.deltaThm`-free kernel operation (`CoreFast`, `CoreFinal`, `FinalCheck`),
+For every `Red.deltaThm`-free kernel operation (`CoreFast`, `Circuit`, `FinalCheck`),
 `.axiomInfo cv` and `.thmInfo cv _` are behaviorally indistinguishable, reducibility
 hints are ignored by `unfoldDefinition`, and non-`Prop` `ProjTable.guards` are
 semantically vacuous by `fireSem_nonProp_guards_irrel`. -/
@@ -5756,7 +5756,7 @@ theorem inferFast_soundP_ext {prim : PrimEnable} {final : FinalTrie md} {limit :
     Rules.Infer X .full d e t :=
   (inferFast_sound_allP_ext hag hext hSC hprim fuel).infer d e t h
 
-/-! ## Section 3: Generalized `CoreFinal` soundness into enclosing `X` -/
+/-! ## Section 3: Generalized `Circuit` soundness into enclosing `X` -/
 
 private theorem primEnableValid_toEffective_ext {X : Env md} {ctx : FinalEnv md}
     (hprim : PrimEnableValid ctx.prim X) : PrimEnableValid ctx.effectivePrim X :=

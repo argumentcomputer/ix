@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.CoreFinal
+public import IxCK.Kernel.Checker.Circuit
 public import IxCK.Kernel.Checker.NativeFast
 public import IxCK.Kernel.Checker.UniformFast
 public import IxCK.Kernel.Checker.EvidencePure
@@ -15,13 +15,13 @@ Checks declarations in `SilentM md` (`Unit`-error, `Msg`/`String`-free) against
 ONE shard-wide immutable `FinalTrie md` bundled with three monotone capability
 booleans (`ctx : FinalEnv md`) plus a declaration-boundary slot counter
 `limit : Nat`:
-* Inside `CoreFinal` (`whnfFinal`, `inferFinal`, `inferIOFinal`,
+* Inside `Circuit` (`whnfFinal`, `inferFinal`, `inferIOFinal`,
   `isDefEqFinal`, `ensureSortFinal`, `annotateFinal`), NO `limit` parameter is
   threaded and NO trie mutation occurs. Once `Nat`, `String`, and `PUnit` are
   installed, `refreshFinalEnvCaps` returns the exact same `ctx` pointer across
   all subsequent declarations, maximizing cross-declaration trace memoization.
 * At declaration boundaries, `constsResolveIdx ctx.trie limit` is enforced
-  before entering `CoreFinal`, `addedNoBackAuxIdx` and `addedRecCtorsOkIdx`
+  before entering `Circuit`, `addedNoBackAuxIdx` and `addedRecCtorsOkIdx`
   guard inductive/assumed block boundaries, and `slotAdvance?`/`slotAdvanceRev?`
   advance `limit` monotonically.
 * `advanceAssumedListFinal` provides the matching assumed-constant installation
@@ -160,7 +160,7 @@ def checkBasisDeclFinal (st : FinalEnv md × Nat × Env md)
   | .error _ => .error ()
   | .ok (limit', env') => .ok (refreshFinalEnvCaps ctx limit', limit', env')
 
-/-! ## Declaration-value checkers over `CoreFinal` (zero `limit` inside `CoreFinal`) -/
+/-! ## Declaration-value checkers over `Circuit` (zero `limit` inside `Circuit`) -/
 
 /-- Check a `ConstantVal` header against `(ctx, limit)`: enforces
 `constsResolveIdx ctx.trie limit cv.type` before calling `annotateFinal`, then
@@ -289,7 +289,7 @@ def checkOpaqueValFinal (fuel : Nat) (preAnnotated : Bool)
                 .ok (refreshFinalEnvCaps ctx limit', limit', ⟨ci :: env.consts⟩)
               | none => .error ()
 
-/-! ## `Nat` recurrence and `Nat.div`/`Nat.mod` certification over `CoreFinal` -/
+/-! ## `Nat` recurrence and `Nat.div`/`Nat.mod` certification over `Circuit` -/
 
 /-- Limit-free `Nat` recurrence certification using `isDefEqFinal`. -/
 def certifyNatEqsFinal (fuel : Nat) (ctx : FinalEnv md) :
@@ -314,7 +314,7 @@ def checkDivModAppliedFinal (fuel : Nat) (pre : Bool) (ctx : FinalEnv md)
     | .error _ => .error ()
     | .ok tp => isDefEqFinal fuel ctx 4 tp rhs
 
-/-- Single-pass `Nat.div`/`Nat.mod` certificate checker over `CoreFinal`.
+/-- Single-pass `Nat.div`/`Nat.mod` certificate checker over `Circuit`.
 Computes `sp`, `hyps'`, and `rhs` once per certificate, validates the
 syntactic/resolution guards once (zero duplicate `exprSubstConstAllFO` or
 `constsResolveIdx` passes), and retries only the failing certificate's
@@ -395,7 +395,7 @@ def checkDivModEvidenceFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences 
 /-! ## Single-declaration and fold entrypoints over shard-immutable `FinalEnv` -/
 
 /-- Check one declaration against shard-immutable `(ctx, limit, env)` using
-limit-free `CoreFinal` and advancing `limit` via `slotAdvance?`/`slotAdvanceRev?`.
+limit-free `Circuit` and advancing `limit` via `slotAdvance?`/`slotAdvanceRev?`.
 Enforces `declAnchorOkFO` (`Declaration.anchorMismatch?` + never-installed role
 guards for `sorryAx` and compiler-trust roles `103..107`) before dispatch. -/
 def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
@@ -592,7 +592,7 @@ def checkDeclsTrieFinalFromFinal (fuel : Nat) (preAnnotated : Bool) (ev : Eviden
 `(ctx', env')`: builds ONE immutable `FinalTrie` from `(env₀, plannedNew)`,
 checks `ds`, verifies the final slot ceiling equals `env₀.consts.length + plannedNew.length`
 (discharging `NoLateAux`), and returns `(ctx', env')` for subsequent limit-free
-`CoreFinal` queries (`Eval`/`Binding`). -/
+`Circuit` queries (`Eval`/`Binding`). -/
 def checkDeclsTrieFinalFromWithFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (env₀ : Env md) (plannedNew : List (ConstantInfo md))
     (ds : List (Declaration md)) : SilentM md (FinalEnv md × Env md) :=

@@ -52,7 +52,7 @@ Placed symbol: `cx_ixck_x86_selftest.placed`. -/
 def ixck_x86_selftest (caseId : Nat) : Nat :=
   Ix.Experimental.X86.x86SelfTest caseId
 
-/-- Certified unmodified `CoreFinal` typing-core bridge (Mode `0x03` grounded). -/
+/-- Certified unmodified `IxCK.Kernel.Circuit` typing-core bridge (Mode `0x03` grounded). -/
 def ixck_x86_final_core (caseId : Nat) : Nat :=
   Ix.Experimental.X86.finalCoreCheckSlice caseId
 

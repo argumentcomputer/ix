@@ -4,7 +4,7 @@ import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.Soundness
 import Ix.DynamicLink.Soundness
-import IxCK.Kernel.Verify.CoreFinal
+import IxCK.Kernel.Verify.Circuit
 import IxCK.Kernel.Verify.FinalCheck
 import IxCK.Kernel.Verify.FinalEnv
 import IxCK.Kernel.Verify.IndexedEnv

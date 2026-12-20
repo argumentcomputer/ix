@@ -20,7 +20,7 @@ non-installation, and run-hashed `ByteArray` `no-False` theorems directly on
 2. **Axioms-Tree Non-Installation for Self-Contained Claims:**
    - `AxiomPolicyInLoaded`, `axiomInfo_policy_of_constOrigin`, and
      `verify_{check,checkEnv,eval}_axiomsTree_sound`.
-3. **`CoreFinal` Theorem-Placeholder Blindness:** `unfoldConstHeadFinal_thmInfo`,
+3. **`Circuit` Theorem-Placeholder Blindness:** `unfoldConstHeadFinal_thmInfo`,
    `unfoldDefinitionFinal_thmInfo`, and `coreFinal_thmPlaceholder_irrel`.
 4. **Run-Hashed `ByteArray` Collision & Channel-7 Model-Advice Framework:**
    - `ClaimBytesCollision`, `RoleTableBytesCollision`, `BlockProjImageIn`, `ConstBytesCollision`,
@@ -1323,9 +1323,9 @@ theorem verify_eval_axiomsTree_sound (V : Type w) [SetTheory V]
   exact ⟨axLeaves, rt, st, env, hsem, hAuthAx, hRT, hInAuth, hOutAuth, hModT, hMod, hCons, hDefEq,
     hInv, hOrig, fun cv hmem => axiomInfo_policy_of_constOrigin (hOrig (.axiomInfo cv) hmem)⟩
 
-/-! ## Section 3: `CoreFinal` Theorem-Placeholder Blindness (`B1c-7`, `B1d-3`)
+/-! ## Section 3: `Circuit` Theorem-Placeholder Blindness (`B1c-7`, `B1d-3`)
 
-Repackages `IxCK/Kernel/Verify/CoreFastThmBlind.lean` to record that `CoreFinal` never unfolds
+Repackages `IxCK/Kernel/Verify/CoreFastThmBlind.lean` to record that `Circuit` never unfolds
 `.thmInfo` values, so two `FinalEnv`s agreeing on all non-theorem lookups (`FinalThmBlindEq`)
 produce identical `whnfFinal`, `inferFinal`, `isDefEqFinal`, and `ensureSortFinal` results.
 
@@ -1354,7 +1354,7 @@ theorem unfoldDefinitionFinal_thmInfo {md : Mode} {ctx : FinalEnv md} {e : Ix.Ke
   dsimp only
   rw [hf]
 
-/-- **Full `CoreFinal` observational invariance under `.thmInfo` body substitution (`B1c-7`):**
+/-- **Full `Circuit` observational invariance under `.thmInfo` body substitution (`B1c-7`):**
 any two `FinalEnv`s agreeing modulo `.thmInfo` body values (`FinalThmBlindEq ctx₁ ctx₂`, e.g.,
 replacing real theorem proof terms with the assuming leaf's `.thmInfo cv (.sort .zero)`
 placeholder) produce bit-identical results on `whnfFinal`, `inferFinal`, `isDefEqFinal`, and

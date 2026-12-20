@@ -9,16 +9,16 @@ set_option maxHeartbeats 2400000
 @[expose] public section
 
 /-!
-# Theorem-value blindness of `CoreFinal`, `CoreFast`, and `FinalCheck`
+# Theorem-value blindness of `Circuit`, `CoreFast`, and `FinalCheck`
 
 Proves that every reduction, definitional-equality, and type-inference routine in
-`CoreFinal` (and via `AllZeroSlots.mkTrieOfEnv`, `CoreFast` / `fastOpsSilent`) is
+`Circuit` (and via `AllZeroSlots.mkTrieOfEnv`, `CoreFast` / `fastOpsSilent`) is
 completely invariant under replacing any stored theorem's value (`ConstantInfo.eraseThmVal`),
 without unfolding `annotateFinal` / `annotateFastP` or inspecting `KeyTrie` internals.
 
 Main exports:
 * `FinalThmBlindEq ctx₁ ctx₂` and `coreFinal_thmBlind` / `inferFinal_thmBlind`:
-  exact output equality across all 32 mutual functions of `CoreFinal` and all 4
+  exact output equality across all 32 mutual functions of `Circuit` and all 4
   mutual functions of `inferFinal` whenever two `FinalEnv`s agree up to stored
   theorem values.
 * `whnfCoreFinal_soundND`, `whnfFinal_soundND`, `inferIOFinal_soundND`,
@@ -510,7 +510,7 @@ private theorem strLitDefEqStepRFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   unfold strLitDefEqStepRFinal
   rw [h.hasStr, unfoldDefinitionFinal_tb h]
 
-/-! ## Mutual theorem-value blindness across all of `CoreFinal` and `inferFinal` -/
+/-! ## Mutual theorem-value blindness across all of `Circuit` and `inferFinal` -/
 
 private structure CoreFinalTB (ctx₁ ctx₂ : FinalEnv md) (fuel : Nat) : Prop where
   reduceNat : ∀ d e, reduceNatFinal fuel ctx₁ d e = reduceNatFinal fuel ctx₂ d e
@@ -1013,7 +1013,7 @@ theorem PrimEnableValidND.weaken_thmBlind {p : PrimEnable} {env env' : Env md}
     (fun hb k hk => by rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals, hpres.2.1 hb k hk])
     (fun hs k hk => by rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals, hpres.2.2 hs k hk])
 
-/-! ## Theorem-erased overlay `FinalEnv` and direct `CoreFinal` `ND` soundness -/
+/-! ## Theorem-erased overlay `FinalEnv` and direct `Circuit` `ND` soundness -/
 
 /-- Overlay `env.eraseThmVals.consts` at counter `0` onto `ctx.trie`, preserving
 every future slot of `ctx.trie` outside `env` and erasing every stored theorem

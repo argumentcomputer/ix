@@ -54,9 +54,11 @@ def topLevel : List (String × Part) := [
   ("StdAxioms", .checker),
   ("TypeChecker", .checker), ("Units", .checker),
   -- the checker: con-leche's cached checker and frontend, Ix's typing
-  -- tier (its data and its fold over the cached checker's functions), and the
+  -- tier (its data and its fold over the cached checker's functions), the
+  -- certified circuit kernel facade (`IxCK.Kernel.Circuit`), and the
   -- certified native x86-64 endpoint facade (`IxCK.Kernel.Native`)
-  ("Cached", .checker), ("Frontend", .checker), ("Native", .checker), ("Tier", .checker),
+  ("Cached", .checker), ("Circuit", .checker), ("Frontend", .checker), ("Native", .checker),
+  ("Tier", .checker),
   -- the theory
   ("Denotes", .theory), ("MainTheorem", .theory), ("Model", .theory), ("PinGen", .theory),
   ("Rules", .theory), ("Semantics", .theory), ("SetModel", .theory), ("SetTheory", .theory),

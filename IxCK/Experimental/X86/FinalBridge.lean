@@ -8,7 +8,7 @@ public import IxCK.Kernel.Checker.FinalCheck
 # Certified Unmodified-Kernel x86-64 Bridge (`IxCK.Experimental.X86.FinalBridge`)
 
 Minimal additive wrapper calling the **unmodified** certified kernel
-(`Ix.Kernel.CoreFinal` and `Ix.Kernel.checkDeclsTrieFinal`) through clean
+(`IxCK.Kernel.Circuit` and `Ix.Kernel.checkDeclsTrieFinal`) through clean
 1-argument `Nat → Nat` entrypoints suitable for direct compilation via
 `ix compile` + `ixcc compile --rc on --opt --nat-cells --exe ... --embed-cert --grounded`
 and `ixcc verify-exe --nat-cells --grounded`.
@@ -56,7 +56,7 @@ def bridgePolyIdBadVal : Expr .anon :=
   let sortU1 : Expr .anon := .sort (.succ (.param 0))
   .lam sortU1 (.lam (.bvar 0) (.bvar 1) .leanNever) .leanNever
 
-/-- Run unmodified `CoreFinal` (`annotateFinal` + `inferFinal` + `ensureSortFinal` +
+/-- Run unmodified `Circuit` (`annotateFinal` + `inferFinal` + `ensureSortFinal` +
 `isDefEqFinal`) on a `(type, value)` pair against `ctx`. Returns `true` iff accepted. -/
 def runCorePair (ctx : FinalEnv .anon) (ty val : Expr .anon) : Bool :=
   match annotateFinal bridgeFuel ctx false 0 ty with
@@ -78,7 +78,7 @@ def runCorePair (ctx : FinalEnv .anon) (ty val : Expr .anon) : Bool :=
             | .ok true => true
             | _ => false
 
-/-- Check `Nat` literal `> 2^63` (`2^100`) typing in unmodified `CoreFinal` over
+/-- Check `Nat` literal `> 2^63` (`2^100`) typing in unmodified `Circuit` over
 the pinned `Nat` basis (`BasisKind.natK.declsA`). -/
 def runCoreBigNat : Bool :=
   let trie := mkTrieOfEnv ⟨BasisKind.natK.declsA⟩
@@ -94,13 +94,13 @@ def coreBenchLoop (ctx : FinalEnv .anon) : Nat → Nat → Nat
     let ok := runCorePair ctx bridgePolyIdType bridgePolyIdVal
     coreBenchLoop ctx n (if ok then acc + 1 else acc)
 
-/-- **Certified `CoreFinal` x86-64 entrypoint (`Nat → Nat`, Mode `0x03` grounded compatible)**:
+/-- **Certified `Circuit` x86-64 entrypoint (`Nat → Nat`, Mode `0x03` grounded compatible)**:
 * `0`: negative control (`polyIdBadVal` → `0`)
 * `1`: valid `polyId.{u}` → `1`
 * `2`: valid `False → False` over pinned `False` basis → `1`
 * `3`: negative control (bad `False` proof → `0`)
 * `4`: arbitrary-precision `Nat` literal `2^100` over pinned `Nat` basis → `1`
-* `≥ 100`: micro-benchmark running `caseId - 100` checks of `polyId` via unmodified `CoreFinal`. -/
+* `≥ 100`: micro-benchmark running `caseId - 100` checks of `polyId` via unmodified `Circuit`. -/
 def finalCoreCheckSlice (caseId : Nat) : Nat :=
   if caseId == 0 then
     let ctx := mkFinalEnvAt0 KeyTrie.empty

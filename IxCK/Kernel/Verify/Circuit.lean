@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.CoreFinal
+public import IxCK.Kernel.Checker.Circuit
 public import IxCK.Kernel.Verify.FinalEnv
 public import IxCK.Kernel.Verify.CoreFast
 public import IxCK.Kernel.Verify.Rules.StoreClosed
@@ -11,17 +11,17 @@ set_option maxHeartbeats 1600000
 public section
 
 /-!
-# Soundness and counter-0 equivalence of limit-free `CoreFinal`
+# Soundness and counter-0 equivalence of limit-free `Circuit`
 
 Establishes two main theorems:
 1. **`CoreFinalAt0`**: for any counter-`0` trie `t` (`AllZeroSlots t`), every
-   function in `CoreFinal` at `mkFinalEnvAt0 t` is bit-for-bit equal to its
+   function in `Circuit` at `mkFinalEnvAt0 t` is bit-for-bit equal to its
    `CoreFast` counterpart at `(t, 0)`. This allows `NativeFast` and `TrieCheck`
-   to share the single `CoreFinal` engine with zero proof duplication.
+   to share the single `Circuit` engine with zero proof duplication.
 2. **`CoreFinalSim`**: for any prefix environment `env` satisfying `EnvWF env`,
    `RecCtorsResolved env`, and `NatOpGuardInv env`, and any shard-wide
    `ctx : FinalEnv md` satisfying `FinalEnvAgree env ctx`, every function in
-   `CoreFinal` on `constsResolve env` inputs is bit-for-bit equal to its
+   `Circuit` on `constsResolve env` inputs is bit-for-bit equal to its
    `CoreFast` counterpart on `(mkTrieOfEnv env, 0)` AND preserves
    `constsResolve env = true` on all `.ok` outputs.
 3. Direct soundness corollaries (`whnfCoreFinal_sound`, `whnfFinal_sound`,
@@ -8631,7 +8631,7 @@ theorem negControl_lazyDeltaProj_diff_field1 :
   have hchL : exprEqFO projCtrlAE (.proj projCtrlPairK 1 (.app (.const projCtrlPK []) projCtrlAE)) = false := rfl
   simp only [hchL, Bool.false_and, Bool.false_eq_true, ↓reduceIte, ctrl_defeq_a_b_false 8]
 
-/-- Direct `CoreFast` = `CoreFinal` parity on the stuck-proj, cheap-proj, lazy-delta,
+/-- Direct `CoreFast` = `Circuit` parity on the stuck-proj, cheap-proj, lazy-delta,
 and negative projection controls. -/
 theorem posControl_proj_coreFast_parity :
     whnfCoreFast 10 projCtrlTrie 0 0 false

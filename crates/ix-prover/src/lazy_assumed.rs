@@ -1,7 +1,7 @@
 //! Self-contained Channel-8 lazy-assumed demand extraction for compiled `IxVM`.
 //!
 //! Extracts the exact set of assumed constants demanded by compiled `IxCK`
-//! (`CoreFinal`) directly from one eager execution of the compiled `IxVM`
+//! (`IxCK.Kernel.Circuit`) directly from one eager execution of the compiled `IxVM`
 //! artifact — with **zero** dependency on hand-written `IxVM`, zero `.ixlazy`
 //! sidecars, zero circuit/VK changes, and zero TCB expansion.
 //!

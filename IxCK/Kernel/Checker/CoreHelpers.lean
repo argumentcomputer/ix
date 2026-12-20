@@ -7,13 +7,13 @@ public import IxCK.Kernel.Checker.PrimOps
 @[expose] public section
 
 /-!
-# Shared non-mutual first-order helpers for `CoreFast` and `CoreFinal` (`CoreHelpers`)
+# Shared non-mutual first-order helpers for `CoreFast` and `Circuit` (`CoreHelpers`)
 
 Holds all pure, non-mutual, closure-free first-order destructors, classifiers,
 indexed trie predicates, spine/β-peeling utilities, and `Nat` offset/equation
 helpers shared by both `IxCK/Kernel/Checker/CoreFast.lean` and
-`IxCK/Kernel/Checker/CoreFinal.lean`. Keeping these helpers in their own leaf
-module prevents `CoreFinal` (and the `IxVM::verify_claim` circuit closure) from
+`IxCK/Kernel/Checker/Circuit.lean`. Keeping these helpers in their own leaf
+module prevents `Circuit` (and the `IxVM::verify_claim` circuit closure) from
 importing `CoreFast`'s separate indexed mutual recursion block.
 -/
 

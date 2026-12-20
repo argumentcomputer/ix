@@ -61,10 +61,10 @@ theorem checkDeclsTrieFinalFrom_model_values {V : Type w} [SetTheory V]
   IxCK.Kernel.Checker.PrimOps
   IxCK.Kernel.Verify.PrimOps
   IxCK.Kernel.Env.FinalEnv
-  IxCK.Kernel.Checker.CoreFinal
+  IxCK.Kernel.Checker.Circuit
   IxCK.Kernel.Checker.FinalCheck
   IxCK.Kernel.Verify.FinalEnv
-  IxCK.Kernel.Verify.CoreFinal
+  IxCK.Kernel.Verify.Circuit
   IxCK.Kernel.Verify.FinalCheck
   IxCK.Kernel.Verify.Cached.FinalRef
 

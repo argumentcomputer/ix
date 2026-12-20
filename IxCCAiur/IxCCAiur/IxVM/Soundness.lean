@@ -1302,7 +1302,7 @@ theorem refresh {md : Mode} {ctx₁ ctx₂ : FinalEnv md}
 
 end FinalEnvCapsEquiv
 
-/-! ### `CoreFinal` & `FinalCheck` invariance under `FinalEnvCapsEquiv` -/
+/-! ### `Circuit` & `FinalCheck` invariance under `FinalEnvCapsEquiv` -/
 
 private theorem litToCtorIfNatFinal_ce {md : Mode} {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalEnvCapsEquiv ctx₁ ctx₂) (e : Expr md) :

@@ -67,7 +67,7 @@ compositional `runInterleavedWith` shards) accepted by `IxCCAiur.IxVM.verify`:
      assumed-only constant can enter `X_final` in a closed partition satisfying `PartitionOrderedCoherent`.
    - For partial compositional leaves whose `envLeaf` omits `envB`'s certificate theorems (e.g.
      `Int.pow` equation witnesses in `envB ⊆ X`), eliminating `AssumedBatchCoherent.primValid`
-     requires generalizing `IxCK/Kernel/Verify/{CoreFast,CoreFinal,CoreFastThmBlind}` outside this module.
+     requires generalizing `IxCK/Kernel/Verify/{CoreFast,Circuit,CoreFastThmBlind}` outside this module.
 6. **Axiom Hygiene Fences (`§6`):**
    - Whole-module `#guard_module_axioms IxCCAiur.IxVM.ConditionalSound` plus
      `#guard_msgs #print axioms` on every headline theorem (`[propext, Classical.choice, Quot.sound]`).

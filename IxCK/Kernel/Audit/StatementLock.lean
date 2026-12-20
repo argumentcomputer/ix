@@ -35,7 +35,7 @@ Unlike text-only `#guard_msgs in #check` checks:
    by SHA-256 digest, so changing the body of `Model`, `Denotes`, `SetTheory`, `Consistent`,
    or the byte-admission predicates fails elaboration even if pretty-printed theorem
    signatures are textually identical.
-3. Checker implementation modules (`Core`, `CoreC`, `CoreFast`, `CoreFinal`, `Inductives/*`)
+3. Checker implementation modules (`Core`, `CoreC`, `CoreFast`, `Circuit`, `Inductives/*`)
    are NOT included in the spec-body digest table, so legitimate K1–K3 implementation work
    elaborates cleanly as long as the pinned ZFC contracts remain intact.
 4. Every locked capstone is individually fenced to `[propext, Classical.choice, Quot.sound]`.

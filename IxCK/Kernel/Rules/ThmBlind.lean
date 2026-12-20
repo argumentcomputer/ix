@@ -13,7 +13,7 @@ In a partitioned check where assuming leaves store placeholder values for assume
 theorems (e.g. `.thmInfo cv (.sort .zero)`) while the owning leaf stores the real
 annotated proof term (`.thmInfo cv jv`), exact `EnvExt` fails at assumed theorems.
 
-Every compiled-checker move in `IxCK` (`CoreFast`, `CoreFinal`, `FinalCheck`,
+Every compiled-checker move in `IxCK` (`CoreFast`, `Circuit`, `FinalCheck`,
 `InductivesFast`) is blind to the `value` field of `.thmInfo cv value`; the unique
 rule in `IxCK/Kernel/Rules/Rel.lean` that reads a stored theorem's value is
 `Red.deltaThm` (retained for legacy hand-written IxVM compatibility).
