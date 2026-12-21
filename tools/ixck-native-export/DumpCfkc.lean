@@ -1,4 +1,5 @@
 import Ix.Address.Admission
+import Ix.KernelCheck.Stream
 import Ix.RoleBinding.Artifact
 import IxCK.Kernel.Admission.Tier
 import IxCK.Kernel.Frontend.Prepare
@@ -196,8 +197,9 @@ private def natOpOwners (store : Std.HashMap Address Ixon.Constant)
     (roles : Std.HashMap (ConstRef Address) (CName .anon)) : Array Address := Id.run do
   let byName : Std.HashMap (CName .anon) (ConstRef Address) :=
     roles.fold (fun m r n => m.insert n r) {}
+  let targets : List (CName .anon) := natOpNames ++ natDivModNames
   let mut out : Array Address := #[]
-  for n in natOpNames ++ natDivModNames do
+  for n in targets do
     if let some r := byName[n]? then
       let o := match store[r.block]? with
         | some c => ownerOf r.block c
@@ -211,11 +213,13 @@ private def mergeEdges (a b : Std.HashMap Address (Array Address)) :
   b.fold (fun m k vs => m.insert k ((m.getD k #[]) ++ vs.filter (!(m.getD k #[]).contains ·))) a
 
 private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16)
-    (pins : Ix.Kernel.Admission.RolePins := .committed) :
+    (pins : Ix.Kernel.Admission.RolePins := .committed) (profile : Bool := false) :
     IO (Evidences .anon × Array (Declaration .anon) × Nat × Bool) := do
+  let t0 ← IO.monoNanosNow
   let bytes ← IO.FS.readBinFile path
   let env ← IO.ofExcept ((Ixon.deEnvVerifiedForVerify bytes Ixon.loadMaxDepth workers).mapError
     fun e => IO.userError s!"ixe verification failed: {e}")
+  let tDeEnv ← IO.monoNanosNow
   unless env.assumptions.isEmpty do
     throw (IO.userError s!"refusing .ixe with {env.assumptions.size} external assumption(s)")
   let (roleTable, bound) ← match env.roleBinding with
@@ -229,42 +233,74 @@ private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16
       pure (t, false)
   if let .error e := Ix.Kernel.Admission.admitPinnedRoles pins roleTable then
     throw (IO.userError s!"role pins rejected: {Ix.RoleBinding.Artifact.Error.admission e}")
+  let mut keepFull : Std.HashSet Address := {}
+  for (_, address) in roleTable.bound do
+    keepFull := keepFull.insert address
+    if let some lc := env.consts[address]? then
+      if let .ok rec := Benchmarks.Kernel.CheckIxeStream.decodeOwn Ixon.loadMaxDepth address lc then
+        keepFull := keepFull.insert (ownerOf address rec)
+  for (_, evEntries) in roleTable.evidence do
+    for entry in evEntries do
+      if let .proof address := entry then
+        keepFull := keepFull.insert address
+        if let some lc := env.consts[address]? then
+          if let .ok rec := Benchmarks.Kernel.CheckIxeStream.decodeOwn Ixon.loadMaxDepth address lc then
+            keepFull := keepFull.insert (ownerOf address rec)
   let rawConsts := env.consts.toArray
+  let envBlobs := env.blobs
+  let envAnonHints := env.anonHints
   let n := rawConsts.size
-  let chunk := if workers ≤ 1 then n else (n + workers - 1) / workers
-  let mut tasks : Array (Task (Except String (Array (Address × Ixon.Constant)))) := #[]
-  if n > 0 then
-    let numChunks := if chunk == 0 then 1 else (n + chunk - 1) / chunk
-    for w in [0:numChunks] do
-      let lo := w * chunk
-      let hi := min n ((w + 1) * chunk)
-      if lo < hi then
-        tasks := tasks.push <| Task.spawn (prio := .dedicated) fun () => Id.run do
-          let mut out := Array.emptyWithCapacity (hi - lo)
-          for i in [lo:hi] do
-            let (a, lc) := rawConsts[i]!
-            match lc.get with
-            | .ok c => out := out.push (a, c)
-            | .error e => return .error s!"decode const {i} ({a}): {e}"
-          return .ok out
-  let mut consts : Array (Address × Ixon.Constant) := Array.emptyWithCapacity n
-  for t in tasks do
-    let part ← IO.ofExcept (t.get.mapError IO.userError)
-    consts := consts ++ part
-  let (logicalList, tierArr) := Ix.Kernel.Admission.partitionTier consts.toList
-  unless tierArr.isEmpty do
-    throw (IO.userError s!"refusing .ixe with {tierArr.size} typing-tier record(s) (pass --allow-unverified-partial to override)")
-  let mut fullStore : Std.HashMap Address Ixon.Constant := Std.HashMap.emptyWithCapacity (consts.size + 1024)
-  for (a, c) in consts do fullStore := fullStore.insert a c
+  let chunk := Nat.max 256 ((n + 63) / 64)
+  let numChunks := if n == 0 then 0 else (n + chunk - 1) / chunk
+  let mut tasks : Array (Task (Except String (Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool)) × Nat))) :=
+    Array.emptyWithCapacity numChunks
+  for w in [0:numChunks] do
+    let lo := w * chunk
+    let hi := min n ((w + 1) * chunk)
+    if lo < hi then
+      tasks := tasks.push <| Task.spawn fun () => Id.run do
+        let mut out := Array.emptyWithCapacity (hi - lo)
+        let mut tierCnt : Nat := 0
+        for i in [lo:hi] do
+          let (a, lc) := rawConsts[i]!
+          match Benchmarks.Kernel.CheckIxeStream.decodeOwn Ixon.loadMaxDepth a lc with
+          | .ok c =>
+            if Ix.Kernel.Admission.isTierInfo c.info then
+              tierCnt := tierCnt + 1
+            else
+              let sk := if keepFull.contains a then c else Benchmarks.Kernel.CheckIxeStream.skeleton c
+              out := out.push (a, c, sk, literalKinds c)
+          | .error e => return .error s!"decode const {i} ({a}): {e}"
+        return .ok (out, tierCnt)
+  let mut decodedChunks : Array (Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool))) :=
+    Array.emptyWithCapacity numChunks
+  let mut store : Std.HashMap Address Ixon.Constant := Std.HashMap.emptyWithCapacity (n + 1024)
+  let mut litFlags : Array (Address × Bool × Bool) := #[]
+  let mut totalTier : Nat := 0
+  for ti in [:tasks.size] do
+    let (part, tierCnt) ← IO.ofExcept ((tasks.getD ti (Task.pure (.ok (#[], 0)))).get.mapError IO.userError)
+    tasks := tasks.set! ti (Task.pure (.ok (#[], 0)))
+    totalTier := totalTier + tierCnt
+    decodedChunks := decodedChunks.push part
+    for (a, _, sk, (nat, str)) in part do
+      if nat || str then litFlags := litFlags.push (a, nat, str)
+      store := store.insert a sk
+  unless totalTier == 0 do
+    throw (IO.userError s!"refusing .ixe with {totalTier} typing-tier record(s) (pass --allow-unverified-partial to override)")
+  let tDecode ← IO.monoNanosNow
   let pre : Prelude .anon ←
     if bound then
-      if let .error e := Ix.RoleBinding.Artifact.checkBindings roleTable fullStore then
+      if let .error e := Ix.RoleBinding.Artifact.checkBindings roleTable store then
         throw (IO.userError s!"checkBindings failed: {e}")
+      let fullLookup : Address → Option Ixon.Constant := fun a =>
+        match env.consts[a]? with
+        | some lc => (Benchmarks.Kernel.CheckIxeStream.decodeOwn Ixon.loadMaxDepth a lc).toOption
+        | none => none
       let preRecords ← IO.ofExcept
-        ((Ix.RoleBinding.preludeRecords roleTable (fullStore[·]?) Ix.Kernel.preludeShape).mapError
+        ((Ix.RoleBinding.preludeRecords roleTable fullLookup Ix.Kernel.preludeShape).mapError
           fun e => IO.userError s!"preludeRecords failed: {e}")
       let pre ← IO.ofExcept
-        ((readPrelude roleTable preRecords #[] env.blobs.toList).mapError
+        ((readPrelude roleTable preRecords #[] envBlobs.toList).mapError
           fun e => IO.userError s!"readPrelude failed: {e}")
       if let .error e := checkPreludeShape pre then
         throw (IO.userError s!"checkPreludeShape failed: {e}")
@@ -275,18 +311,21 @@ private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16
       pure pre
     else
       IO.ofExcept ((preludeFor roleTable).mapError fun e => IO.userError s!"preludeFor failed: {e}")
-  let logical := logicalList.toArray
-  let mut store : Std.HashMap Address Ixon.Constant := Std.HashMap.emptyWithCapacity (logical.size + 1024)
-  for (a, c) in logical do store := store.insert a c
+  let mut preludeOnly : Std.HashSet Address := {}
   for (a, c) in pre.records do
-    unless store.contains a do store := store.insert a c
+    unless store.contains a do
+      let (nat, str) := literalKinds c
+      if nat || str then litFlags := litFlags.push (a, nat, str)
+      store := store.insert a c
+      preludeOnly := preludeOnly.insert a
   let evidence : Std.HashMap Address Ixon.Constant := pre.evidence.foldl
     (fun m (a, c) => if store.contains a then m else m.insert a c) {}
   let records := store.toArray
   let look : Store := fun a => store[a]? <|> evidence[a]?
   let roles := bindingsOf look roleTable
   let index := buildIndex look (records.filter fun (_, c) => !(recursorMembers c).isEmpty)
-  let extra := mergeEdges (groundEdges roles.names) (literalEdges roles.names records)
+  let extra := mergeEdges (groundEdges roles.names)
+    (Benchmarks.Kernel.CheckIxeStep.literalEdgesOfFlags roles.names litFlags)
   let first := pre.records.foldl (fun acc (a, c) =>
     let o := ownerOf a c
     if acc.contains o then acc else acc.push o) #[]
@@ -295,26 +334,69 @@ private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16
   for (a, _) in store do allKeys := allKeys.push a
   let sortedKeys := allKeys.qsort addrLt
   let ordered := postorder store extra (first ++ natFirst ++ sortedKeys) store.size
-  let hints := Benchmarks.Kernel.CheckIxeStep.Hints.ofStore store env.anonHints
+  let hints := Benchmarks.Kernel.CheckIxeStep.Hints.ofStore store envAnonHints
   let blobsFn : Address → Option ByteArray := fun a =>
-    env.blobs[a]? <|> (pre.blobs.find? (·.1 == a)).map (·.2)
-  let keysObj := keysOf look roles records
+    envBlobs[a]? <|> (pre.blobs.find? (·.1 == a)).map (·.2)
+  let keysObj := Benchmarks.Kernel.CheckIxeStep.fastKeysOf look roles records
   let cx : Ctx .anon :=
     { store := look, blob := blobsFn, roles, index, hint := hints.lookup,
       reconstruct := fun _ => none, keys := keysObj }
+  let ic := InternCache.ofStore cx store
+  let _ ← (unsafe Runtime.markPersistent cx : BaseIO _)
+  let _ ← (unsafe Runtime.markPersistent ic : BaseIO _)
+  let tSetup ← IO.monoNanosNow
+  let mut preTasks : Array (Task (Array (Address × Option Benchmarks.Kernel.CheckIxeStream.PreRead × Option Ixon.Constant))) :=
+    Array.emptyWithCapacity decodedChunks.size
+  for ci in [:decodedChunks.size] do
+    let part := decodedChunks[ci]!
+    decodedChunks := decodedChunks.set! ci #[]
+    preTasks := preTasks.push <| Task.spawn fun () =>
+      Benchmarks.Kernel.CheckIxeStream.preReadChunkWith cx ic part
+  let mut preReads : Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead :=
+    Std.HashMap.emptyWithCapacity n
+  let mut fallbackConsts : Std.HashMap Address Ixon.Constant := {}
+  for ci in [:preTasks.size] do
+    let preChunk := (preTasks.getD ci (Task.pure #[])).get
+    preTasks := preTasks.set! ci (Task.pure #[])
+    for (address, pr?, c?) in preChunk do
+      if let some pr := pr? then
+        preReads := preReads.insert address pr
+      if let some c := c? then
+        fallbackConsts := fallbackConsts.insert address c
   let mut rState := pre.state
   let mut decls : Array (Declaration .anon) := Array.emptyWithCapacity ordered.size
   for a in ordered do
-    let some c := store[a]? | continue
-    match readRecord cx rState a c with
-    | .ok r =>
+    let res? : Option (Except ReadError (Read .anon)) := match preReads[a]? with
+      | some (.ready r) => some r
+      | some (.defn cv value kind safety) =>
+        some <| match lowerDefinition (cx.hint (.member a 0)) rState (rState.heights.getD · 0)
+            cv value kind safety with
+          | .ok (decl, rw) => .ok { decls := #[decl], projRewrites := if rw then 1 else 0 }
+          | .error e => .error e
+      | none =>
+        match fallbackConsts[a]? with
+        | some c => some (readRecord cx rState a c)
+        | none =>
+          if preludeOnly.contains a then
+            match store[a]? with
+            | some c => some (readRecord cx rState a c)
+            | none => none
+          else none
+    match res? with
+    | none => continue
+    | some (.ok r) =>
       rState := rState.commit r
       for d in r.decls do
         decls := decls.push d
-    | .error e =>
+    | some (.error e) =>
       throw (IO.userError s!"readRecord failed at {a}: {e}")
+  let tRead ← IO.monoNanosNow
   let ev := evidenceOf cx rState roleTable
   let prepared := Ix.Kernel.Frontend.preparePrelude pre.ix decls
+  let tDone ← IO.monoNanosNow
+  if profile then
+    let dt := fun a b => Float.ofNat (b - a) / 1.0e9
+    IO.eprintln s!"[prep_profile] deEnv={dt t0 tDeEnv}s decode={dt tDeEnv tDecode}s setup={dt tDecode tSetup}s read={dt tSetup tRead}s finish={dt tRead tDone}s"
   pure (ev, prepared, 0, bound)
 
 private def prepareFromIxeUnverified (path : System.FilePath) (workers : Nat := 16) :
@@ -986,8 +1068,9 @@ open NativeExport in
 def main (args : List String) : IO UInt32 := do
   let allowUnverifiedPartial := args.contains "--allow-unverified-partial"
   let allowCustomLiteralSupport := args.contains "--allow-custom-literal-support"
+  let showProfile := args.contains "--profile"
   let posArgs := args.filter fun a =>
-    a != "--allow-unverified-partial" && a != "--allow-custom-literal-support"
+    a != "--allow-unverified-partial" && a != "--allow-custom-literal-support" && a != "--profile"
   let parsed : Except String (System.FilePath × System.FilePath × Option Nat × Nat) :=
     match posArgs with
     | [i, o] => .ok (System.FilePath.mk i, System.FilePath.mk o, none, 2)
@@ -1028,7 +1111,7 @@ def main (args : List String) : IO UInt32 := do
       if allowUnverifiedPartial then
         prepareFromIxeUnverified inPath 16
       else
-        prepareFromIxeVerified inPath 16 pins
+        prepareFromIxeVerified inPath 16 pins showProfile
     catch e =>
       IO.eprintln s!"DumpCfkc error: {e}"
       return 1
@@ -1096,7 +1179,8 @@ def main (args : List String) : IO UInt32 := do
       totalDecls := totalDecls + res.decls
       totalTasks := totalTasks + res.tasks
     else if numBatches > 1 then
-      let maxInFlight : Nat := 32
+      let _ ← (unsafe Runtime.markPersistent decls : BaseIO _)
+      let maxInFlight : Nat := 64
       let ringCap : Nat := min maxInFlight numBatches
       let emptyTask : Task BatchEncodeRes := Task.pure default
       let spawnBatch : Nat → Task BatchEncodeRes := fun b =>
