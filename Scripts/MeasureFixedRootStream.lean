@@ -23,7 +23,7 @@ tiling2-fixed-root-stream hash <h> <width> <rows> <cols>
     the digests of 2 ^ <h> rows of <width> packed columns (`groupDigests`, no extension): the
     cost of the hashing alone, the rows in 2 ^ <rows> ranges.
 tiling2-fixed-root-stream stream <key.vk> [--shift S] [--cols P] [--rows R] [--ntt N]
-    [--only CI] [--extra-blowup E] [--compare]
+    [--cosets C] [--only CI] [--extra-blowup E] [--compare]
     the streamed root of a system with the fixed widths and heights of the key, heights divided
     by 2 ^ S. `--only CI` keeps the fixed trace of circuit CI alone. `--extra-blowup 1` commits at
     twice the rows (the height of a hiding key; the transparent tree, as a proxy for cost).
@@ -128,6 +128,7 @@ structure Opts where
   cols : Nat := 0
   rows : Nat := 0
   ntt : Nat := 0
+  cosets : Nat := 0
   only : Option Nat := none
   extraBlowup : Nat := 0
   compare : Bool := false
@@ -144,6 +145,7 @@ def parseOpts : Opts → List String → Except String Opts
       | "--cols" => parseOpts { o with cols := n } rest
       | "--rows" => parseOpts { o with rows := n } rest
       | "--ntt" => parseOpts { o with ntt := n } rest
+      | "--cosets" => parseOpts { o with cosets := n } rest
       | "--only" => parseOpts { o with only := some n } rest
       | "--extra-blowup" => parseOpts { o with extraBlowup := n } rest
       | _ => .error s!"unknown option {flag}"
@@ -170,9 +172,9 @@ def stream (path : String) (o : Opts) : IO UInt32 := do
   let logRows : Nat → Nat := fun ci => Nat.log2 (sys.circuits.getD ci default).preprocessedHeight
   let col : Nat → Nat → Array Goldilocks := fun ci c =>
     Array.ofFn (n := 2 ^ logRows ci) fun r : Fin (2 ^ logRows ci) => entry r.val (1000 * ci + c)
-  let p : StreamPar := { cols := o.cols, rows := o.rows, ntt := o.ntt }
+  let p : StreamPar := { cols := o.cols, rows := o.rows, ntt := o.ntt, cosets := o.cosets }
   IO.println s!"{path}: hiding={zk} shift={o.shift} blowup log {sys.fri.logBlowup} \
-    cols={p.cols} rows={p.rows} ntt={p.ntt} only={o.only}"
+    cols={p.cols} rows={p.rows} ntt={p.ntt} cosets={p.cosets} only={o.only}"
   let mut cells := 0
   for ci in [0:sys.circuits.size] do
     let c := sys.circuits.getD ci default
@@ -231,5 +233,5 @@ def main (args : List String) : IO UInt32 :=
     IO.eprintln "usage: tiling2-fixed-root-stream ntt <k> <lb> <depth>\n       \
       tiling2-fixed-root-stream cols <k> <lb> <n> <par> <depth>\n       \
       tiling2-fixed-root-stream stream <key.vk> [--shift S] [--cols P] [--rows R] [--ntt N] \
-      [--only CI] [--extra-blowup E] [--compare]"
+      [--cosets C] [--only CI] [--extra-blowup E] [--compare]"
     return 2

@@ -28,10 +28,10 @@ prints is `tiling2FixedRootB` by definition.
 
 ```
 tiling2-fixed-root-check <predecessor-key> <hop-key.vk> <hop-input.json>
-    [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]...
+    [--cols P] [--rows R] [--ntt N] [--cosets C] [--expect HEX] [--shape-only] [--also KEY]...
 ```
 
-`--cols`, `--rows`, `--ntt` are the parallelism of `StreamPar` (no digest depends on them);
+`--cols`, `--rows`, `--ntt`, `--cosets` are the parallelism of `StreamPar` (no digest depends on them);
 `--expect` compares the streamed root with a digest given in hexadecimal; `--shape-only` stops
 before the root. `--also KEY` (repeatable) evaluates, for another key of the same hop, `congrB`
 (what `FixedRootStream.fixedRootStreamed_congr` assumes, and equal fixed heights, so that `H`, `HT`,
@@ -82,8 +82,9 @@ def mem : IO String := do
 
 structure Opts where
   cols : Nat := 7
-  rows : Nat := 2
+  rows : Nat := 3
   ntt : Nat := 0
+  cosets : Nat := 3
   expect : Option String := none
   shapeOnly : Bool := false
   also : List String := []
@@ -101,6 +102,7 @@ def parseOpts : Opts → List String → Except String Opts
       | "--cols" => parseOpts { o with cols := n } rest
       | "--rows" => parseOpts { o with rows := n } rest
       | "--ntt" => parseOpts { o with ntt := n } rest
+      | "--cosets" => parseOpts { o with cosets := n } rest
       | _ => .error s!"unknown option {flag}"
   | _, [a] => .error s!"unknown argument {a}"
 
@@ -182,11 +184,11 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
   let t3 ← IO.monoMsNow
   IO.println s!"fast column tables: {t3 - t2} ms, places {tb.shards.toList.map (·.places.size)} {← mem}"
   out.flush
-  let p : StreamPar := { cols := o.cols, rows := o.rows, ntt := o.ntt }
+  let p : StreamPar := { cols := o.cols, rows := o.rows, ntt := o.ntt, cosets := o.cosets }
   let root ← IO.lazyPure fun _ =>
     fixedRootStreamed p sys (fun ci => Nat.log2 (specs.getD ci default).rows) (Tiling2FastColumns.col tb)
   let t4 ← IO.monoMsNow
-  IO.println s!"streamed root {root.toHex} in {t4 - t3} ms (cols {p.cols} rows {p.rows} ntt {p.ntt}) {← mem}"
+  IO.println s!"streamed root {root.toHex} in {t4 - t3} ms (cols {p.cols} rows {p.rows} ntt {p.ntt} cosets {p.cosets}) {← mem}"
   let rootEq := decide (k.preprocessedCommit = some #[root])
   IO.println s!"commit = some #[root]: {rootEq}"
   IO.println s!"tiling2FixedRootB={shapeB && pow2B && rootEq} tiling2FastOkB={okB}"
@@ -210,5 +212,5 @@ def main (args : List String) : IO UInt32 :=
     | .error e => do IO.eprintln s!"bad option: {e}"; return 2
   | _ => do
     IO.eprintln "usage: tiling2-fixed-root-check <predecessor-key> <hop-key.vk> <hop-input.json> \
-      [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]..."
+      [--cols P] [--rows R] [--ntt N] [--cosets C] [--expect HEX] [--shape-only] [--also KEY]..."
     return 2
