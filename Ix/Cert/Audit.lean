@@ -720,7 +720,8 @@ fun {md md'} σ r =>
   (Ix.Kernel.Key md → Ix.Kernel.Key md') → Ix.Kernel.IndCaps md → Ix.Kernel.IndCaps md' :=
 fun {md md'} σ c =>
   { eta := c.eta, etaCtor := Option.map σ c.etaCtor, etaParams := c.etaParams, etaFields := c.etaFields,
-    unitlike := c.unitlike, unitParams := c.unitParams, ruleK := c.ruleK, sortZ := c.sortZ } -/
+    unitlike := c.unitlike, unitParams := c.unitParams, ruleK := c.ruleK, sortZ := c.sortZ, all := List.map σ c.all,
+    nparams := c.nparams, ctors := List.map σ c.ctors } -/
 #guard_msgs (whitespace := lax) in
 #print Ix.Cert.Rename.indCaps
 

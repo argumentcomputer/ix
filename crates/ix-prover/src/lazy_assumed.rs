@@ -946,8 +946,9 @@ fn locate_pure_verify_store<W>(
   }
 
   // Step 1: find `Store` — a 1-ctor struct with >=6 live fields containing
-  // 5 identical `BlobTrie` fields (`consts, blobs, roles, trees, advice`) and
-  // 1 distinct `AddrNatTrie` field (`hints`) whose leaf value is scalar `Nat`.
+  // 4 identical `BlobTrie` fields (`consts, blobs, roles, trees`, or 5 on
+  // legacy pre-retirement artifacts with `advice`) and 1 distinct
+  // `AddrNatTrie` field (`hints`) whose leaf value is scalar `Nat`.
   let mut store_match: Option<(Type, Type, Type)> = None;
   for e in enums {
     if e.constructors.len() != 1 {
@@ -977,7 +978,7 @@ fn locate_pure_verify_store<W>(
     }
     let blob_trie = trie_counts
       .iter()
-      .find(|(_, _, cnt)| *cnt == 5)
+      .find(|(_, _, cnt)| *cnt == 4 || *cnt == 5)
       .map(|(core, _, _)| core.clone());
     let addr_nat_trie = trie_counts
       .iter()
@@ -1030,14 +1031,14 @@ fn locate_pure_verify_store<W>(
     else {
       continue;
     };
-    if env_fields.len() < 7 {
+    if env_fields.len() < 6 {
       continue;
     }
     let n_blob =
       env_fields.iter().filter(|t| strip_ptr(t) == &blob_trie_core).count();
     let n_addr_nat =
       env_fields.iter().filter(|t| strip_ptr(t) == &addr_nat_trie_core).count();
-    if n_blob < 1 || n_addr_nat < 3 {
+    if n_blob < 1 || n_addr_nat < 2 {
       continue;
     }
     // `consts : ConstTrie` is the unique 4-ctor radix trie field in `LoadedEnv`
@@ -1500,9 +1501,9 @@ impl FinalTrieLocator {
       ),
       None => "none".to_string(),
     };
-    if uses_params && pv_count < 3 {
+    if uses_params && pv_count < 1 {
       eprintln!(
-        "[lazy-assumed] warning: ixvm.params.* program matched only {pv_count}/3 PureVerify Store collector handles ({}); lean pass may fall back to eager",
+        "[lazy-assumed] warning: ixvm.params.* program matched 0 PureVerify Store collector handles ({}); lean pass may fall back to eager",
         pv_desc(),
       );
     } else if demand_stats_enabled() {
@@ -9188,8 +9189,8 @@ mod tests {
     );
     assert_eq!(
       locator.pure_verify_store_handle_count(),
-      3,
-      "pinned compiled IxVM artifact {} must match all 3 PureVerify Store collector handles",
+      1,
+      "pinned compiled IxVM artifact {} must match the PureVerify Store collector handle (collectOwnedSetEnvStoreFuel)",
       artifact_path.display()
     );
   }

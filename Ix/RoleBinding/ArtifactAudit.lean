@@ -87,7 +87,10 @@ replace only their entry/preparation wrappers. No runtime ruling changes. -/
 -- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
 -- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 59 compiled functions
 -- (`10306 -> 10365`); zero new externs, unsafe declarations, or unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 10365 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10365 -> 11448` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 11448 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`Init, `Std] rulings
 
@@ -113,7 +116,10 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`I
 -- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
 -- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 68 compiled functions
 -- (`10772 -> 10840`); zero new externs, unsafe declarations, or unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 10840 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10840 -> 11923` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 11923 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered] #[`Init, `Std] rulings
 
@@ -139,7 +145,10 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered
 -- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
 -- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 59 compiled functions
 -- (`10305 -> 10364`); zero new externs, unsafe declarations, or unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 10364 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10364 -> 11447` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 11447 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[`Init, `Std] rulings
 
@@ -165,7 +174,10 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[
 -- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
 -- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 68 compiled functions
 -- (`10769 -> 10837`); zero new externs, unsafe declarations, or unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 10837 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10837 -> 11920` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 11920 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTieredAt] #[`Init, `Std] rulings
 
@@ -201,8 +213,11 @@ ruling are those of `check` and `checkTiered`. Their kernel entries (`Admission.
 -- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
 -- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 55 compiled functions
 -- (`10143 -> 10198`); zero new externs, unsafe declarations, or unruled findings.
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10198 -> 11281` compiled functions, inherited csimp `13 -> 14`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
 /-- info: runtime closure of [Ix.RoleBinding.Artifact.checkConditional,
- Ix.RoleBinding.Artifact.checkTieredConditional]: 10198 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 13; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.RoleBinding.Artifact.checkTieredConditional]: 11281 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith

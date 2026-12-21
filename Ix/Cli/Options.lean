@@ -247,6 +247,18 @@ where
         .ok (acc, arg :: rest)
     | [], acc => .ok (acc, [])
 
+/-- Whether `args` invokes a verification subcommand (`verify`, `dev verify`, or
+`legacy verify`), ignoring global `--store <dir>` / `--store=<dir>` before or
+between subcommand tokens. -/
+def isVerifyInvocation (args : List String) : Bool :=
+  match peelLeadingStore args with
+  | .ok (_, "verify" :: _) => true
+  | .ok (_, "dev" :: rest) | .ok (_, "legacy" :: rest) =>
+    match peelLeadingStore rest with
+    | .ok (_, "verify" :: _) => true
+    | _ => false
+  | _ => false
+
 /-- Unified CLI runner for `ix`, `ixck`, and `ix-compile`:
 - Supports global `--store <dir>` both before and after subcommands;
 - Prints help on empty args, `--help`, and `--version` (exit `0`);

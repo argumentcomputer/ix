@@ -11,12 +11,13 @@ Usage:
 
 namespace CheckNewTaskLabels
 
--- Paths whose task references may not be reworded yet. The source text of
--- IxCK/Kernel/PropWhen.lean, comments included, is part of the pinned IxVM-C
--- closure: its olean carries the text, and closure_blake3 in
--- tools/ixvm-c.pin.json binds it. Its labels are to be reworded at the next pin
--- cascade, together with the new pin.
-def defaultExempt : List String := ["IxCK/Kernel/PropWhen.lean"]
+-- Paths whose pre-existing task references may not be reworded yet. The source
+-- text of IxCK/Kernel/PropWhen.lean and IxCK/Kernel/DeclCheck.lean, comments
+-- included, is part of the pinned IxVM-C closure: their oleans carry the text,
+-- and closure_blake3 in tools/ixvm-c.pin.json binds them. Their labels are to
+-- be reworded at the next pin cascade, together with the new pin.
+def defaultExempt : List String :=
+  ["IxCK/Kernel/PropWhen.lean", "IxCK/Kernel/DeclCheck.lean"]
 
 private def isWordChar (c : Char) : Bool :=
   c.isAlphanum || c == '_'

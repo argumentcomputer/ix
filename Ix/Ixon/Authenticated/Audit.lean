@@ -143,9 +143,12 @@ end Ixon.Authenticated.Audit
 -- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
 -- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 59 compiled functions
 -- (`10211 -> 10270`); zero new externs, unsafe declarations, or unruled findings.
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10270 -> 11353` compiled functions, inherited csimp `14 -> 15`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
 /-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 10270 compiled functions; inherited externs 122, implemented_by 1, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+ Address.admissionHash]: 11353 compiled functions; inherited externs 122, implemented_by 1, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
@@ -337,7 +340,10 @@ and the prelude-copy check (`State.keepsPrelude` in `readStream`) from 6060, lik
 -- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
 -- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 68 compiled functions
 -- (`10624 -> 10692`); zero new externs, unsafe declarations, or unruled findings.
-/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 10692 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10692 -> 11775` compiled functions, inherited csimp `14 -> 15`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 11775 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ixon.Authenticated.checkBytesTiered] #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 

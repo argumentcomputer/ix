@@ -568,11 +568,9 @@ release `ix verify`), 1.0 closes five concrete hardening items:
 3. **Forbidden environment variables:** Move `IX_TILING2_OUTER_DIR`
    ([FormalAggregate.lean](../Ix/Cli/FormalAggregate.lean)) into
    `verifyForbiddenEnvVars` ([FormalAiur.lean](../Ix/Cli/FormalAiur.lean)).
-4. **Fail-closed pin/metadata checks:** Extend compile-time `#guard` coverage in
-   [Ep1ClaimKeys.lean](../Ix/Cert/MultiStark/Ep1ClaimKeys.lean) to cover
-   `version` and `entries.*.vk_blake3`, remove the silent hex fallback in
+4. **Fail-closed pin/metadata checks:** Remove the silent hex fallback in
    `embeddedCompiledPinDigestHex`
-   ([FormalAiur.lean](../Ix/Cli/FormalAiur.lean)), and reject missing JSON
+   ([FormalAiur.lean](../Ix/Cli/FormalAiur.lean)) and reject missing JSON
    fields in `parseTiling2PinnedMeta`
    ([StarkShrinker.lean](../Ix/Cli/StarkShrinker.lean)).
 5. **User-facing banner synchronization:** Update remaining banners in
@@ -634,4 +632,4 @@ release `ix verify`), 1.0 closes five concrete hardening items:
 | EP1 compiled ELF profile coverage | Mode `0x03` key-pinning + claim-binding ELFs for transparent `compact`/`balanced` (1-hop & 4-hop) | Engineering debt | Mode `0x03` claim-binding ELFs for `fast`, `fast-lb5`, and `zk` | [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean), [OuterCompiledPinned.lean](../Ix/Cert/MultiStark/OuterCompiledPinned.lean) |
 | Elaboration certification (`R24`–`R26`) & `R56` | `ix dev verify` only (`CertifiedFrontendLinked` unconstructed); `finalize` outside `CompileCorrect` | Engineering debt | Construct witnesses, pin frontend VKs, cover `fullCompiler`, promote `R24`–`R26`; fold `finalize`/mutual alignment | [CompiledEndToEnd.lean](../IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean), [VerifyCmd.lean](../Ix/Cli/VerifyCmd.lean), [claims.md](claims.md) |
 | `IxCC` ISA, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; 288/345 mapped; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Feature bitmask + AVX-512/crypto lowering; `PF_R` split; Sail-x86/LNSym proofs; AArch64/macOS; Gen-1 DDC | [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [ixcc-x86.md](ixcc-x86.md), [trusted-extern-ledger.md](../IxCC/docs/trusted-extern-ledger.md) |
-| Verifier UX, fail-closed pins & packaging | Mandatory `--expected-claim-digest` in `Accept.lean`; `tools/ep1-tiling2-caps/` committed; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores | Engineering debt | Non-zero ELF reject codes; `verifyForbiddenEnvVars` & `#guard` fixes; `--json`; Nix executors & RAM reduction; Day-1 + `tiling2` prover bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |
+| Verifier UX, fail-closed pins & packaging | Mandatory `--expected-claim-digest` in `Accept.lean`; `tools/ep1-tiling2-caps/` committed; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores | Engineering debt | Non-zero ELF reject codes; `verifyForbiddenEnvVars` & fail-closed pin/metadata checks; `--json`; Nix executors & RAM reduction; Day-1 + `tiling2` prover bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |

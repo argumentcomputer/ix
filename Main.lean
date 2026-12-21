@@ -50,7 +50,11 @@ private def ixCmdRaw : Cli.Cmd := `[Cli|
 def ixCmd : Cli.Cmd := Ix.Cli.Options.withGlobalStoreFlag ixCmdRaw
 
 def main (args : List String) : IO UInt32 := do
-  Ix.Runtime.configureAllocator ()
+  -- Immediate mimalloc page purging (`MI_OPTION_PURGE_DELAY=0`) caps RSS between
+  -- prover execution records, but adds unnecessary madvise/page-fault churn during
+  -- pure-Lean verification (which allocates no record pool).
+  unless Ix.Cli.Options.isVerifyInvocation args do
+    Ix.Runtime.configureAllocator ()
   if args.isEmpty then
     ixCmd.printHelp
     return 0

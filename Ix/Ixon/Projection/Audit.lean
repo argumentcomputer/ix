@@ -178,9 +178,12 @@ from 5962, by the entry's change (38 in: the check, the state's keys and the der
 -- `CState.whnfCoreCheapC`, and `2^62` loop budgets retire `defeqLoopI_eq_defeqLoopFast`
 -- (ruled csimp `55 -> 54`) and add 59 compiled functions (`10193 -> 10252`); zero new externs,
 -- unsafe declarations, or unruled findings.
+-- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
+-- counts (`10252 -> 11335` compiled functions, inherited csimp `14 -> 15`, ruled csimp `54 -> 53`);
+-- externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
 /-- info: runtime closure of [Ixon.Projection.address,
  Ixon.Projection.reconstruct,
- Ixon.Projection.checkBytes]: 10252 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
+ Ixon.Projection.checkBytes]: 11335 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Projection.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
