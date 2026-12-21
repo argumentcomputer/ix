@@ -584,6 +584,36 @@ next coordinated key rotation:
   [Select/Driver.lean](../IxCC/IxCC/Xv/Select/Driver.lean) so
   [Schedule.lean](../IxCC/IxCC/Xv/Select/Schedule.lean) runs *after* BMI2/ADX
   `retarget` while lifting the `n ≤ 48` instruction segment cap.
+- **Mode `0x03` tagged-`Nat` loop-index unboxing & range-check elimination
+  (`0.5.1 → 1.0`):** Prove/infer machine-word bounds (`< 2^62` / `< arr.size`)
+  on `Nat` induction variables and array indices to remove per-iteration tag
+  and overflow checks in tight byte/word/array loops, recovering the K4
+  (`aes`, `blake3`, `stark-key-validate`) and multi-threaded (`mt_chacha20`,
+  `mt_blake3`, `mt_mandelbrot`) gap without reintroducing 64-bit overflow
+  unsoundness.
+- **Certified SIMD lowering, bounds-check hoisting & `IxMP` limb specialization
+  (`0.5.1 → 1.0`):** Broaden certified SSE2/AVX2 vectorization beyond
+  `chacha20` and hoist loop-invariant array bounds checks (`vec-stencil`,
+  `json-utf8`, `aes`, `blake3`), alongside BMI2/ADX (`mulx`/`adcx`/`adox`)
+  unrolled limb-loop specialization in `NatLib`
+  ([NatLib.lean](../IxCC/IxCC/Recheck/NatLib.lean),
+  `IxMP.Nat` in [Nat.lean](../IxCC/IxMP/Nat.lean)) to narrow the `7–9×` K5 gap
+  to hand-written GMP 6.3.0 assembly.
+- **Remaining Mode `0x03` Tier-1 grounding & `NatLib` ergonomics
+  (`0.5.1 → 1.0`):** Close `checkArrL`
+  ([NoTrapL.lean](../IxCC/IxCCGrounding/NoTrapL.lean)) grounding gaps
+  (`recShape` on `boyer`/`knuth-bendix`, `notOpaque` and `letWitL` in
+  [PcLet.lean](../IxCC/IxCCGrounding/PcLet.lean) on
+  `chacha20`/`json-utf8`/`vec-stencil`/`hash-map`) and large literal-array
+  grounding cost (`aes` S-box); allow user imports of `IxMP.Nat`
+  ([Nat.lean](../IxCC/IxMP/Nat.lean)) and `IxMP.Int`
+  ([Int.lean](../IxCC/IxMP/Int.lean)) without colliding on
+  `natRep.librarySharing` with `NatEntry`
+  ([NatEntry.lean](../IxCC/IxCC/Src/Table/NatEntry.lean)); clean up retired
+  `--cert-mode 01` handling and limit-flag forwarding in
+  [Peers.lean](../IxCC/benchmarks/runner/Peers.lean); and shrink/prune `NatLib`
+  closures (`25–32 MiB` for `mul`/`div` versus the default `16 MiB`
+  [Accept.lean](../IxCC/IxCC/Src/KernelFront/Accept.lean) cap).
 
 ### 6.2 Accept-Path Graduation & Fail-Closed Hardening
 
@@ -705,6 +735,6 @@ immediately for `0.5.1`:
 | Links 6–7 outer/multi-hop links & framing | `OuterTiling2*Link` unproved; `OuterRelativizedAfter`, `ValidTreeCallsLogged`, key bindings explicit; bare ELF frames | Engineering debt | Construct links + hop-1 theorem; discharge `OracleGateExtract`/`hExec`/`ValidTreeCallsLogged`; certify `fixedRoot` & framing | [OuterTiling2Link.lean](../Ix/Cert/ProgramBridge/OuterTiling2Link.lean), [OuterRelEp1Claim.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/OuterRelEp1Claim.lean), [RelativizedRom.lean](../Ix/Cert/Aggr/RelativizedRom.lean) |
 | EP1 compiled ELF profile coverage | Mode `0x03` key-pinning + claim-binding ELFs for transparent `compact`/`balanced` (1-hop & 4-hop) | Engineering debt | Mode `0x03` claim-binding ELFs for `fast`, `fast-lb5`, and `zk` | [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean), [OuterCompiledPinned.lean](../Ix/Cert/MultiStark/OuterCompiledPinned.lean) |
 | Elaboration certification (`R24`–`R26`) & `R56` | `ix dev verify` only (`CertifiedFrontendLinked` unconstructed); `finalize` outside `CompileCorrect` | Engineering debt | Construct witnesses, pin frontend VKs, cover `fullCompiler`, promote `R24`–`R26`; fold `finalize`/mutual alignment | [CompiledEndToEnd.lean](../IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean), [VerifyCmd.lean](../Ix/Cli/VerifyCmd.lean), [claims.md](claims.md) |
-| `IxCC` verifier, ISA, opts, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; `verifyThreadExe` disabled; `dispatchWork`/`isTrivialStub`/`Trmc`/`Schedule` ceilings; 17 unfenced theorems; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Harden `verifyThreadExe`/`extractTrailer` & 17 fences; lift `Defun`/`Budget`/`Schedule`/`isTrivialStub` ceilings & wire `Trmc`; feature bitmask + AVX-512/crypto; `PF_R` split; Sail-x86/LNSym; AArch64/macOS; Gen-1 DDC | [Thread.lean](../IxCC/IxCC/Cli/Thread.lean), [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [Defun.lean](../IxCC/IxCC/Anf/Defun.lean), [Driver.lean](../IxCC/IxCC/Lir/Opt/Driver.lean) |
+| `IxCC` verifier, ISA, opts, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; `verifyThreadExe` disabled; `dispatchWork`/`isTrivialStub`/`Trmc`/`Schedule` ceilings; tagged-`Nat` loop overhead & `checkArrL`/`NatLib` gaps; 17 unfenced theorems; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Harden `verifyThreadExe`/`extractTrailer` & 17 fences; lift `Defun`/`Budget`/`Schedule`/`isTrivialStub` ceilings & wire `Trmc`; tagged-`Nat` unboxing, SIMD/BCE & BMI2/ADX `NatLib`; close `checkArrL`/`natRep.librarySharing`/`NatLib` size gaps; feature bitmask + AVX-512/crypto; `PF_R` split; Sail-x86/LNSym; AArch64/macOS; Gen-1 DDC | [Thread.lean](../IxCC/IxCC/Cli/Thread.lean), [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [Defun.lean](../IxCC/IxCC/Anf/Defun.lean), [NatLib.lean](../IxCC/IxCC/Recheck/NatLib.lean) |
 | Verifier UX, fail-closed pins & packaging | Mandatory `--expected-claim-digest` in `Accept.lean`; `tools/ep1-tiling2-caps/` committed; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores | Engineering debt | Non-zero ELF reject codes; `verifyForbiddenEnvVars` & fail-closed pin/metadata checks; `--json`; Nix executors & RAM reduction; Day-1 + `tiling2` prover bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |
 | CI & supply-chain hardening (`0.5.1`) | `bench-pr.yml` PR-ref dispatch; non-`main` Cachix push in `ci.yml`/`ixcc.yml`; path-filter, `rustInputDeps`, `nm` pipe & `CODEOWNERS` gaps | Engineering debt | Lock down `bench-pr.yml`; restrict Cachix push to `refs/heads/main`; close path-filter/build-dep/`CheckVerifierLinkage`/`CODEOWNERS` gaps | [bench-pr.yml](../.github/workflows/bench-pr.yml), [ci.yml](../.github/workflows/ci.yml), [CheckVerifierLinkage.lean](../Scripts/CheckVerifierLinkage.lean), [CODEOWNERS](../.github/CODEOWNERS) |
