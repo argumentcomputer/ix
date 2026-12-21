@@ -226,18 +226,13 @@ in the diverse double-checking ensemble for the meta-level soundness proofs
 
 ### 3.1 Native Caching & the `con-ix` Pure-Lean Kernel Track (`0.5.1 → 1.0`)
 
-Two targeted native-kernel workstreams close the remaining gap to
-`con-ron`-class multi-core throughput:
+0.5.0 preserves full `16384/32768/32768/8192` cache sizing across out-of-order
+dynamic slice-stealing prefix resets in
+[NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean) (`checkBatchLoop` /
+`checkBatchLoopKeep` via `CacheProv.emptyFull`) and defers uniform inductive
+block checks (`CFK1` `tag = 7`) to parallel Phase B. One main native-kernel
+workstream closes the remaining gap to `con-ron`-class multi-core throughput:
 
-- **Dynamic slice-stealing cache sizing (`0.5.1`):** In
-  [NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean), out-of-order dynamic
-  slice stealing (`checkBatchLoop` and `checkBatchLoopKeep`) resets `wc.cache`
-  whenever `wc.limit > t.limit` to prevent future declarations from leaking
-  across prefix views, but currently re-initializes the cache at
-  `256/512/512/128` buckets—64× smaller than the initial
-  `16384/32768/32768/8192` tables. Preserving full cache sizing across prefix
-  resets removes a multi-threaded thrashing cliff without altering the ABI or
-  soundness proofs.
 - **`con-ix` pure-Lean native kernel evolution (`0.5.1 → 1.0`):** Alongside
   harvesting [Experimental/X86](../IxCK/Experimental/X86.lean)'s layout into
   `IxCK.Kernel.Native`, the `con-ix` track develops a pure-Lean 1.0 native
@@ -703,7 +698,7 @@ immediately for `0.5.1`:
 | Standalone `ixcc --exe` (incl. EP1 ELFs) | Zero C shim; Mode `0x03` unconditional soundness | Shipped (expand coverage) | Keep zero-C-shim model; cover all release profiles + multi-root | [CellsGroundedSound.lean](../IxCC/IxCCCorrect/CellsGroundedSound.lean), [CellsShipped.lean](../IxCC/IxCCCorrect/Ep1Bridge/CellsShipped.lean) |
 | Multi-threaded `ixck-native` C driver | 2,709-line C harness + `--replay-only` `.o` + `DumpCfkc.lean` | Engineering debt | Replace with verified `ThreadShell` + streaming `.ixe` ingress | [ixck_native_harness.c](../tools/ixck-native/ixck_native_harness.c), [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean) |
 | `ThreadShell.lean` multi-core ELF64 | `2/78` blocks `ByteEval`-proved; CLI refused | Engineering debt | Prove remaining 76 blocks, `LocalThread`, `clone`/`futex`, TSO | [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean), [Cli.lean](../IxCC/IxCC/Cli.lean) |
-| `IxCK` native throughput & FFI retirement | `IxCK.Kernel.Native` certified (64× cache-shrink on slice steal); `Experimental/X86` unproved; host FFI shims | Engineering debt | Fix `NativeABI` reset sizing; advance `con-ix` pure-Lean SoA/hash-map kernel (Lean 4 + `IxCC` Mode `0x03`/`ThreadShell`) with `StrongModel` proofs; retire host FFI/`unsafe` shims | [NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean), [X86.lean](../IxCK/Experimental/X86.lean), [Roots.lean](../IxCK/Kernel/Audit/Roots.lean) |
+| `IxCK` native throughput & FFI retirement | `IxCK.Kernel.Native` certified (full-size slice-steal resets & parallel `indDecl`); `Experimental/X86` unproved; host FFI shims | Engineering debt | Advance `con-ix` pure-Lean SoA/hash-map kernel (Lean 4 + `IxCC` Mode `0x03`/`ThreadShell`) with `StrongModel` proofs; retire host FFI/`unsafe` shims | [NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean), [X86.lean](../IxCK/Experimental/X86.lean), [Roots.lean](../IxCK/Kernel/Audit/Roots.lean) |
 | STARK PQ security profile | Protocol `v6` (`Fp^3`, BLAKE3-256; `61.5b`/`64.0b` QROM) | Parameter upgrade | Migrate default to `v7`/`v7-zk` (`Fp^5`, `BLAKE2b-512`, `IXSTARK7`, `128b` QROM-Q1) | [stark-parameters.md](stark-parameters.md), [security.md](security.md) |
 | ZK prover hiding (`R30`) | Lean-model ROM HVZK only; Rust prover unproved (`zkInProgressNotice`) | Engineering debt | `IxCC`-compiled certified Lean prover (soundness + hiding) + quantum HVZK | [zk.rs](../crates/aiur/src/trace/stark/zk.rs), [Security128Audit.lean](../Ix/Cert/MultiStark/Security128Audit.lean), [BatchVerifier.lean](../Ix/Cli/BatchVerifier.lean) |
 | Links 4–5 leaf discharge & circuit checks | Manual leaf-entry seam; 4+2 circuit loosenesses; un-folded Shapes 13/14/18 | Engineering debt | Automatic leaf constructor; fold aux bindings; tighten all 6 checks on key rotation | [RelativizedAggrCapstone.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/RelativizedAggrCapstone.lean), [FixedTraversalRel.lean](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversalRel.lean) |
