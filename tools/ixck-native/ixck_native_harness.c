@@ -1254,14 +1254,15 @@ static void print_hex32(const uint8_t h[32]) {
 }
 
 /* Thread-aware default worker arena reset threshold (MiB):
- *   max(192, min(1024, 3072 / workers)), clamped to half of `worker_region_gib`.
- * Prevents repeated 96 MiB cache-wipe thrashing at 1t/4t while staying comfortably
- * within Arena's 16 GiB RAM budget at 16t (16 * 192 MiB = 3 GiB). */
+ *   max(192, min(384, 3072 / workers)), clamped to half of `worker_region_gib`.
+ * Gives 384 MiB at 1t..8t (cutting 1t resets ~14x vs 96 MiB while avoiding the
+ * >=512 MiB InternCache growth cliff on unpatched 1427bcd81c) and 192 MiB at 16t
+ * (keeping aggregate worker memory comfortably within Arena's 16 GiB RAM budget). */
 static uint64_t default_worker_reset_mib(int workers, uint64_t worker_region_gib) {
   uint64_t w = (workers > 0) ? (uint64_t)workers : 1ULL;
   uint64_t mib = 3072ULL / w;
   if (mib < 192ULL) mib = 192ULL;
-  if (mib > 1024ULL) mib = 1024ULL;
+  if (mib > 384ULL) mib = 384ULL;
   if (worker_region_gib > 0ULL && worker_region_gib <= (UINT64_MAX >> 10)) {
     uint64_t half_region_mib = (worker_region_gib << 10) / 2ULL;
     if (half_region_mib > 0ULL && mib > half_region_mib) {

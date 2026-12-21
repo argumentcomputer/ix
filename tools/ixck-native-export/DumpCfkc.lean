@@ -20,7 +20,7 @@ bit-for-bit.
 
 Usage:
   lake env lean --run tools/ixck-native-export/DumpCfkc.lean \
-    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-custom-literal-support] [--allow-unverified-partial]
+    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--par-ind] [--allow-custom-literal-support] [--allow-unverified-partial]
 
 Modes:
   mode = 1:           Zero-trust-gap planned annotations verified bit-for-bit in parallel Phase B
@@ -776,7 +776,86 @@ private def canUseParallelMode (isDefn : Bool) (cv : ConstantVal .anon) : Bool :
   !keyIsCompilerTrustFO cv.name &&
     (!isDefn || !(keyListContainsFO natOpNames cv.name || keyListContainsFO natDivModNames cv.name))
 
-private def pushDecl (valMode : Nat) (d : Declaration .anon) (cb : ChunkBuilder) : ChunkBuilder :=
+private def encodeConstInfoList (cis : List (ConstantInfo .anon)) (ws0 : Array UInt32)
+    (cb0 : ChunkBuilder) : Array UInt32 × ChunkBuilder := Id.run do
+  let mut c := cb0
+  let mut ws := ws0
+  for ci in cis do
+    match ci with
+    | .indInfo cv caps =>
+      let (tyId, c1) := encExpr cv.type c
+      c := c1
+      ws := pushIndCaps (pushConstValWords (ws.push 3) cv tyId) caps
+    | .ctorInfo cv np nf =>
+      let (tyId, c1) := encExpr cv.type c
+      c := c1
+      ws := ((pushConstValWords (ws.push 4) cv tyId).push (UInt32.ofNat np)).push (UInt32.ofNat nf)
+    | .recInfo cv majIdx rp rules =>
+      let (tyId, c1) := encExpr cv.type c
+      c := c1
+      ws := (((pushConstValWords (ws.push 5) cv tyId).push (UInt32.ofNat majIdx)).push (UInt32.ofNat rp)).push (UInt32.ofNat rules.length)
+      for rl in rules do
+        let (ri, c2) := encExpr rl.rhs c
+        c := c2
+        let mut fl : UInt32 := 0
+        if rl.k then fl := fl ||| 1
+        if rl.eta then fl := fl ||| 2
+        if rl.paramsBlind then fl := fl ||| 4
+        ws := ((((pushKey ws rl.ctor).push (UInt32.ofNat rl.nfields)).push (UInt32.ofNat rl.ctorParams)).push fl).push ri
+        match rl.fire with
+        | .inert => ws := ws.push 0
+        | .plain => ws := ws.push 1
+        | .nested ls ps =>
+          ws := (ws.push 2).push (UInt32.ofNat ls.length)
+          for l in ls do
+            let (li, c3) := encLevel l c
+            c := c3
+            ws := ws.push li
+          ws := ws.push (UInt32.ofNat ps.length)
+          for p in ps do
+            let (pi, c3) := encExpr p c
+            c := c3
+            ws := ws.push pi
+    | .projInfo tbl =>
+      let (ssId, c1) := encLevel tbl.structSort c
+      c := c1
+      let mut bodyIds : Array UInt32 := Array.emptyWithCapacity tbl.bodies.size
+      for b in tbl.bodies do
+        let (bi, c2) := encExpr b c
+        c := c2
+        bodyIds := bodyIds.push bi
+      let mut guardIds : Array UInt32 := Array.emptyWithCapacity tbl.guards.length
+      for g in tbl.guards do
+        let (gi, c2) := encLevel g c
+        c := c2
+        guardIds := guardIds.push gi
+      ws := pushKey (ws.push 6) tbl.structName
+      ws := pushNatList ws tbl.levelParams
+      ws := ws.push (UInt32.ofNat tbl.numParams)
+      ws := pushKey ws tbl.ctor
+      ws := ws.push (UInt32.ofNat tbl.numFields)
+      ws := ws.push ssId
+      ws := ws.push (UInt32.ofNat bodyIds.size)
+      for bi in bodyIds do ws := ws.push bi
+      ws := ws.push (UInt32.ofNat guardIds.size)
+      for gi in guardIds do ws := ws.push gi
+      ws := ws.push (UInt32.ofNat tbl.off)
+    | _ => pure ()
+  return (ws, c)
+
+/-- Emit a `CFK1` `tag = 7` parallel `indDecl` carrying untrusted newest-first
+`plannedAdded` hints (verified bit-for-bit against `checkBlockWithHEnv` in Phase B). -/
+private def pushParIndDecl (numParams : Nat) (block plannedAdded : List (ConstantInfo .anon))
+    (cb : ChunkBuilder) : ChunkBuilder :=
+  let ws0 : Array UInt32 :=
+    (((Array.emptyWithCapacity 128).push 7).push (UInt32.ofNat numParams)).push (UInt32.ofNat block.length)
+  let (ws1, c1) := encodeConstInfoList block ws0 cb
+  let ws2 := ws1.push (UInt32.ofNat plannedAdded.length)
+  let (ws3, c2) := encodeConstInfoList plannedAdded ws2 c1
+  c2.appendDeclWords 1 (· ++ ws3)
+
+private def pushDecl (valMode : Nat) (d : Declaration .anon) (cb : ChunkBuilder)
+    (plannedInd? : Option (List (ConstantInfo .anon)) := none) : ChunkBuilder :=
   match d with
   | .defnDecl cv val hint =>
     let m : Nat := if valMode != 0 && canUseParallelMode true cv then valMode else 0
@@ -804,48 +883,14 @@ private def pushDecl (valMode : Nat) (d : Declaration .anon) (cb : ChunkBuilder)
   | .basisDecl bk =>
     cb.appendDeclWords 0 fun ws =>
       pushBasisKind (ws.push 4) bk
-  | .indDecl block numParams => Id.run do
-    let mut c := cb
-    let mut ws : Array UInt32 :=
-      (((Array.emptyWithCapacity 64).push 5).push (UInt32.ofNat numParams)).push (UInt32.ofNat block.length)
-    for ci in block do
-      match ci with
-      | .indInfo cv caps =>
-        let (tyId, c1) := encExpr cv.type c
-        c := c1
-        ws := pushIndCaps (pushConstValWords (ws.push 3) cv tyId) caps
-      | .ctorInfo cv np nf =>
-        let (tyId, c1) := encExpr cv.type c
-        c := c1
-        ws := ((pushConstValWords (ws.push 4) cv tyId).push (UInt32.ofNat np)).push (UInt32.ofNat nf)
-      | .recInfo cv majIdx rp rules =>
-        let (tyId, c1) := encExpr cv.type c
-        c := c1
-        ws := (((pushConstValWords (ws.push 5) cv tyId).push (UInt32.ofNat majIdx)).push (UInt32.ofNat rp)).push (UInt32.ofNat rules.length)
-        for rl in rules do
-          let (ri, c2) := encExpr rl.rhs c
-          c := c2
-          let mut fl : UInt32 := 0
-          if rl.k then fl := fl ||| 1
-          if rl.eta then fl := fl ||| 2
-          if rl.paramsBlind then fl := fl ||| 4
-          ws := ((((pushKey ws rl.ctor).push (UInt32.ofNat rl.nfields)).push (UInt32.ofNat rl.ctorParams)).push fl).push ri
-          match rl.fire with
-          | .inert => ws := ws.push 0
-          | .plain => ws := ws.push 1
-          | .nested ls ps =>
-            ws := (ws.push 2).push (UInt32.ofNat ls.length)
-            for l in ls do
-              let (li, c3) := encLevel l c
-              c := c3
-              ws := ws.push li
-            ws := ws.push (UInt32.ofNat ps.length)
-            for p in ps do
-              let (pi, c3) := encExpr p c
-              c := c3
-              ws := ws.push pi
-      | _ => pure ()
-    return c.appendDeclWords 0 (· ++ ws)
+  | .indDecl block numParams =>
+    match plannedInd? with
+    | some planned => pushParIndDecl numParams block planned cb
+    | none =>
+      let ws0 : Array UInt32 :=
+        (((Array.emptyWithCapacity 64).push 5).push (UInt32.ofNat numParams)).push (UInt32.ofNat block.length)
+      let (ws1, c1) := encodeConstInfoList block ws0 cb
+      c1.appendDeclWords 0 (· ++ ws1)
   | .quotDecl qk cv =>
     let (tyId, c1) := encExpr cv.type cb
     c1.appendDeclWords 0 fun ws =>
@@ -876,7 +921,7 @@ private def PlanState.init (capHint : Nat) : PlanState :=
     lc := LiftCache.empty 8192
     uc := UnliftCache.empty 8192 }
 
-private def pushDeclMode1 (ev : Evidences .anon) (forceSync : Bool) (d : Declaration .anon)
+private def pushDeclMode1 (ev : Evidences .anon) (forceSync parInd : Bool) (d : Declaration .anon)
     (cb : ChunkBuilder) (ps : PlanState) : Except String (ChunkBuilder × PlanState) :=
   match ps with
   | ⟨ctx, limit, indTrie, cache, lc, uc⟩ =>
@@ -988,6 +1033,20 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync : Bool) (d : Declara
           let cb' := c3b.appendDeclWords 1 fun ws =>
             ((pushConstValWords ((ws.push 2).push 1) cv tyId).push vi).push pTyI
           .ok (cb', ⟨ctx', limit', indTrie', c1, lc1, uc1⟩)
+    | .indDecl block nP =>
+      let st0 : CachedCheckState .anon :=
+        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+      match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
+      | .error _ => .error "mode1 sync indDecl failed"
+      | .ok st1 =>
+        let added := st1.env.consts
+        let ps' : PlanState :=
+          ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+        let usePar := parInd && (basisPinHitFO block).isNone &&
+          declAnchorOkFO d && indParamsOkFO nP block &&
+          (blockParts?FO nP block).isSome && !added.isEmpty
+        let cb' := if usePar then pushParIndDecl nP block added cb else pushDecl 0 d cb
+        .ok (cb', ps')
     | _ =>
       let st0 : CachedCheckState .anon :=
         ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
@@ -997,6 +1056,168 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync : Bool) (d : Declara
         let ps' : PlanState :=
           ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
         .ok (pushDecl 0 d cb, ps')
+
+private def collectExprConsts (e : Expr .anon)
+    (vis : Std.HashSet (Expr .anon)) (ks : Std.HashSet (Key .anon)) :
+    Std.HashSet (Expr .anon) × Std.HashSet (Key .anon) :=
+  if vis.contains e then (vis, ks)
+  else
+    let vis := vis.insert e
+    match e with
+    | .const k _ => (vis, ks.insert k)
+    | .proj sn _ sub => collectExprConsts sub vis (ks.insert sn)
+    | .app f a =>
+      let (vis1, ks1) := collectExprConsts f vis ks
+      collectExprConsts a vis1 ks1
+    | .lam ty b _ | .forallE ty b _ =>
+      let (vis1, ks1) := collectExprConsts ty vis ks
+      collectExprConsts b vis1 ks1
+    | .letE ty v b _ =>
+      let (vis1, ks1) := collectExprConsts ty vis ks
+      let (vis2, ks2) := collectExprConsts v vis1 ks1
+      collectExprConsts b vis2 ks2
+    | .fvar _ ty => collectExprConsts ty vis ks
+    | .bvar _ | .sort _ | .lit _ => (vis, ks)
+
+private def collectIndBlockConsts (block : List (ConstantInfo .anon))
+    (vis : Std.HashSet (Expr .anon)) (ks : Std.HashSet (Key .anon)) :
+    Std.HashSet (Expr .anon) × Std.HashSet (Key .anon) := Id.run do
+  let mut v := vis
+  let mut k := ks
+  for ci in block do
+    let (v1, k1) := collectExprConsts ci.toConstantVal.type v k
+    v := v1; k := k1
+    if let .recInfo _ _ _ rules := ci then
+      for rl in rules do
+        let (v2, k2) := collectExprConsts rl.rhs v k
+        v := v2; k := k2
+  return (v, k)
+
+/-- Compute exact newest-first `plannedAdded` hints for all safe post-prefix `indDecl`
+blocks (used by `mode = 2 --par-ind` to emit `CFK1` `tag = 7`). A single O(DAG) backward
+pass marks only declarations transitively referenced by any `indDecl`, skipping annotation
+of the ~85-95% of non-inductive theorems/defs never read by `checkBlockWithTrie`. -/
+private def planParIndDecls (ev : Evidences .anon) (syncPrefixLen : Nat)
+    (decls : Array (Declaration .anon)) : Std.HashMap Nat (List (ConstantInfo .anon)) := Id.run do
+  let mut vis : Std.HashSet (Expr .anon) := Std.HashSet.emptyWithCapacity 65536
+  let mut needed : Std.HashSet (Key .anon) := Std.HashSet.emptyWithCapacity 32768
+  let mut idx := decls.size
+  while idx > 0 do
+    idx := idx - 1
+    if h : idx < decls.size then
+      match decls[idx] with
+      | .indDecl block _ =>
+        let isPostPar := idx >= syncPrefixLen && (basisPinHitFO block).isNone
+        let isNeeded := isPostPar || block.any (fun ci => needed.contains ci.toConstantVal.name)
+        if isNeeded then
+          let (v1, k1) := collectIndBlockConsts block vis needed
+          vis := v1; needed := k1
+      | .defnDecl cv val _ =>
+        if needed.contains cv.name then
+          let (v1, k1) := collectExprConsts cv.type vis needed
+          let (v2, k2) := collectExprConsts val v1 k1
+          vis := v2; needed := k2
+      | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv | .quotDecl _ cv =>
+        if needed.contains cv.name then
+          let (v1, k1) := collectExprConsts cv.type vis needed
+          vis := v1; needed := k1
+      | .basisDecl _ => pure ()
+  let mut ps := PlanState.init (needed.size + syncPrefixLen + 1024)
+  let mut planned : Std.HashMap Nat (List (ConstantInfo .anon)) := {}
+  for i in [:decls.size] do
+    if h : i < decls.size then
+      let d := decls[i]
+      match ps with
+      | ⟨ctx, limit, indTrie, cache, lc, uc⟩ =>
+        ps := PlanState.dummy
+        if i < syncPrefixLen then
+          let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+          match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
+          | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+          | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+        else
+          match d with
+          | .basisDecl _ | .quotDecl _ _ =>
+            let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+            match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
+            | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+            | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+          | .axiomDecl cv =>
+            if needed.contains cv.name then
+              let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+              match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
+              | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+              | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+            else
+              ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+          | .defnDecl cv val hint =>
+            if !needed.contains cv.name then
+              ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+            else if !canUseParallelMode true cv then
+              let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+              match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
+              | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+              | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+            else
+              let c0 := cache.bumpIntern
+              let (tyH, lc1, c0a) := hLiftExprIC cv.type lc c0
+              match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+              | .err => ps := ⟨ctx, limit, indTrie, c0a, lc1, uc⟩
+              | .ok tyA c1 =>
+                let (valH, lc2, c1a) := hLiftExprIC val lc1 c1
+                match annotateCached cfPhaseAFuel ctx false 0 valH c1a with
+                | .err => ps := ⟨ctx, limit, indTrie, c1a, lc2, uc⟩
+                | .ok valA c2 =>
+                  let (tyRawA, uc1) := hUnliftIfChanged cv.type tyH tyA uc
+                  let (valRawA, uc2) := hUnliftIfChanged val valH valA uc1
+                  let limit' := limit + 1
+                  let hci : HConstInfo .anon := .defnInfo ⟨cv.name, cv.levelParams, tyA⟩ valA hint
+                  let ci : ConstantInfo .anon := .defnInfo ⟨cv.name, cv.levelParams, tyRawA⟩ valRawA hint
+                  let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                  ps := ⟨ctx', limit', indTrie.overlay ci, c2, lc2, uc2⟩
+          | .thmDecl cv _ =>
+            if !needed.contains cv.name then
+              ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+            else
+              let c0 := cache.bumpIntern
+              let (tyH, lc1, c0a) := hLiftExprIC cv.type lc c0
+              match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+              | .err => ps := ⟨ctx, limit, indTrie, c0a, lc1, uc⟩
+              | .ok tyA c1 =>
+                let (tyRawA, uc1) := hUnliftIfChanged cv.type tyH tyA uc
+                let limit' := limit + 1
+                let hci : HConstInfo .anon := .thmInfo ⟨cv.name, cv.levelParams, tyA⟩ HExpr.dummy
+                let ci : ConstantInfo .anon := .thmInfo ⟨cv.name, cv.levelParams, tyRawA⟩ (.bvar 0)
+                let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                ps := ⟨ctx', limit', indTrie.overlay ci, c1, lc1, uc1⟩
+          | .opaqueDecl cv _ =>
+            if !needed.contains cv.name then
+              ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+            else
+              let c0 := cache.bumpIntern
+              let (tyH, lc1, c0a) := hLiftExprIC cv.type lc c0
+              match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+              | .err => ps := ⟨ctx, limit, indTrie, c0a, lc1, uc⟩
+              | .ok tyA c1 =>
+                let (tyRawA, uc1) := hUnliftIfChanged cv.type tyH tyA uc
+                let limit' := limit + 1
+                let hci : HConstInfo .anon := .axiomInfo ⟨cv.name, cv.levelParams, tyA⟩
+                let ci : ConstantInfo .anon := .axiomInfo ⟨cv.name, cv.levelParams, tyRawA⟩
+                let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                ps := ⟨ctx', limit', indTrie.overlay ci, c1, lc1, uc1⟩
+          | .indDecl block nP =>
+            let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+            match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
+            | .ok st1 =>
+              let added := st1.env.consts
+              if (basisPinHitFO block).isNone && declAnchorOkFO d &&
+                  indParamsOkFO nP block && (blockParts?FO nP block).isSome &&
+                  !added.isEmpty then
+                planned := planned.insert i added
+              ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+            | .error _ =>
+              ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
+  return planned
 
 private def pushU32LE (b : ByteArray) (w : UInt32) : ByteArray :=
   (((b.push (w &&& 0xFF).toUInt8).push ((w >>> 8) &&& 0xFF).toUInt8).push
@@ -1035,7 +1256,9 @@ private structure BatchEncodeRes where
   deriving Inhabited
 
 private def encodeDeclRange (valMode syncPrefixLen maxChunkDecls maxChunkWords : Nat)
-    (ev? : Option (Evidences .anon)) (decls : Array (Declaration .anon))
+    (ev? : Option (Evidences .anon))
+    (plannedInds : Std.HashMap Nat (List (ConstantInfo .anon)))
+    (decls : Array (Declaration .anon))
     (lo hi : Nat) : BatchEncodeRes := Id.run do
   let mut outChunks : Array ByteArray := #[]
   let mut cb : ChunkBuilder := match ev? with
@@ -1050,9 +1273,10 @@ private def encodeDeclRange (valMode syncPrefixLen maxChunkDecls maxChunkWords :
         cb := ChunkBuilder.init
       let prevTasks := cb.taskCount
       let effMode := if i < syncPrefixLen then 0 else valMode
+      let planned? := if i < syncPrefixLen then none else plannedInds[i]?
       let cb0 := cb
       cb := {}
-      cb := pushDecl effMode decls[i] cb0
+      cb := pushDecl effMode decls[i] cb0 planned?
       localDecls := localDecls + 1
       localTasks := localTasks + (cb.taskCount - prevTasks)
   if cb.declCount > 0 then
@@ -1068,9 +1292,11 @@ open NativeExport in
 def main (args : List String) : IO UInt32 := do
   let allowUnverifiedPartial := args.contains "--allow-unverified-partial"
   let allowCustomLiteralSupport := args.contains "--allow-custom-literal-support"
+  let parInd := args.contains "--par-ind"
   let showProfile := args.contains "--profile"
   let posArgs := args.filter fun a =>
-    a != "--allow-unverified-partial" && a != "--allow-custom-literal-support" && a != "--profile"
+    a != "--allow-unverified-partial" && a != "--allow-custom-literal-support" &&
+      a != "--par-ind" && a != "--profile"
   let parsed : Except String (System.FilePath × System.FilePath × Option Nat × Nat) :=
     match posArgs with
     | [i, o] => .ok (System.FilePath.mk i, System.FilePath.mk o, none, 2)
@@ -1090,7 +1316,7 @@ def main (args : List String) : IO UInt32 := do
       | .error e, _ => .error e
       | _, none => .error s!"invalid mode '{m}' (expected 0, 1, or 2)"
     | _ =>
-      .error "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-custom-literal-support] [--allow-unverified-partial]"
+      .error "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--par-ind] [--allow-custom-literal-support] [--allow-unverified-partial]"
   let (inPath, outPath, maxDecls?, valMode) ← match parsed with
     | .ok v => pure v
     | .error msg =>
@@ -1150,7 +1376,7 @@ def main (args : List String) : IO UInt32 := do
       let ps0 := ps
       cb := {}
       ps := PlanState.dummy
-      match pushDeclMode1 ev (idx < syncPrefixLen) d cb0 ps0 with
+      match pushDeclMode1 ev (idx < syncPrefixLen) parInd d cb0 ps0 with
       | .ok (cb', ps') =>
         cb := cb'
         ps := ps'
@@ -1168,10 +1394,12 @@ def main (args : List String) : IO UInt32 := do
       totalChunks := totalChunks + 1
       totalBytes := totalBytes + 4 + ch.size
   else
+    let plannedInds : Std.HashMap Nat (List (ConstantInfo .anon)) :=
+      if parInd && valMode != 0 then planParIndDecls ev syncPrefixLen decls else {}
     let numBatches : Nat :=
       if decls.isEmpty then 0 else (decls.size + maxChunkDecls - 1) / maxChunkDecls
     if numBatches == 1 then
-      let res := encodeDeclRange valMode syncPrefixLen maxChunkDecls maxChunkWords (some ev) decls 0 decls.size
+      let res := encodeDeclRange valMode syncPrefixLen maxChunkDecls maxChunkWords (some ev) plannedInds decls 0 decls.size
       for ch in res.chunks do
         writeChunk handle ch
         totalChunks := totalChunks + 1
@@ -1180,6 +1408,7 @@ def main (args : List String) : IO UInt32 := do
       totalTasks := totalTasks + res.tasks
     else if numBatches > 1 then
       let _ ← (unsafe Runtime.markPersistent decls : BaseIO _)
+      let _ ← (unsafe Runtime.markPersistent plannedInds : BaseIO _)
       let maxInFlight : Nat := 64
       let ringCap : Nat := min maxInFlight numBatches
       let emptyTask : Task BatchEncodeRes := Task.pure default
@@ -1188,7 +1417,7 @@ def main (args : List String) : IO UInt32 := do
         let hi := min decls.size ((b + 1) * maxChunkDecls)
         let ev? := if b == 0 then some ev else none
         Task.spawn fun () =>
-          encodeDeclRange valMode syncPrefixLen maxChunkDecls maxChunkWords ev? decls lo hi
+          encodeDeclRange valMode syncPrefixLen maxChunkDecls maxChunkWords ev? plannedInds decls lo hi
       let mut queue : Array (Task BatchEncodeRes) := Array.emptyWithCapacity ringCap
       let mut nextSpawn : Nat := 0
       while nextSpawn < ringCap do
