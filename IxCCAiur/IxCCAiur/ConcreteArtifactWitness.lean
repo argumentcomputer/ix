@@ -1048,7 +1048,7 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
       "42ba44c5c4626fdf5e8952499212a2418341a097a17dbc755137b1adecf025d8" = true ∧
     s6ConcretePin_blake3Slope63.matchesKeysPin
       "1bce568f5a164a3fa97594805da2338182dcdeb508e17a495a786e5599d00fa2"
-      "e1df5503a2658bd19a474f721614a1f56331dd59a94443494ec5e795aa3a24b2"
+      "cda80b7722b9531a0305a8b1a75899f9697fad8fc7df38d8807f71ce738f4a1b"
       "42ba44c5c4626fdf5e8952499212a2418341a097a17dbc755137b1adecf025d8" = false ∧
     -- Fail-closed negative controls
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 0 } = false ∧

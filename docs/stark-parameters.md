@@ -526,7 +526,7 @@ every layer of the Protocol `v6` pipeline as pinned when the tables were taken u
   both shipped 32B BLAKE3-256 and unshipped 64B BLAKE2b-512).
 
 **Shapes measured on earlier artifacts.** None of the artifact or key digests in this
-section is a current pin in `tools/formal-aiur.keys` (`ixvm-a` `59dcc125…`, `ixvm-c`
+section is a current pin in `tools/formal-aiur.keys` (`ixvm-a` `fb6c954f…`, `ixvm-c`
 `1bce568f…`, `verifier` `311d7b0e…`, `aggregation` `7fc6c71d…`, `aggregation-c`
 `8f032fcc…`), the Endpoint 1 rows describe the retired Plonkish `IXSTARK6` v2 route, and
 `crates/proof-compression/` remains in the tree only for legacy KZG/PLONK compression under `ix legacy`. The tables below have not been re-measured

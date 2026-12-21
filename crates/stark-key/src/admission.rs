@@ -892,7 +892,7 @@ mod tests {
   }
 
   /// The IxVM key's budgets from its statistics at `2^23` rows
-  /// (`Tests/Fixtures/fri-security/ixvm-2p23.json`: 247 circuits, 3840
+  /// (`Tests/Fixtures/fri-security/ixvm-2p23.json`: 243 circuits, 3753
   /// lookups, longest message 140), and how many shards of that height they
   /// admit.
   #[test]
@@ -905,27 +905,27 @@ mod tests {
     let lookups = json_numbers(&text, "lookups");
     let heights = json_numbers(&text, "height");
     let widths = json_numbers(&text, "max_lookup_width");
-    assert_eq!((lookups.len(), heights.len(), widths.len()), (247, 247, 247));
-    assert_eq!(lookups.iter().sum::<u128>(), 3_840);
+    assert_eq!((lookups.len(), heights.len(), widths.len()), (243, 243, 243));
+    assert_eq!(lookups.iter().sum::<u128>(), 3_753);
     let len = widths.iter().copied().max().unwrap().max(MIN_MESSAGE_LEN);
     assert_eq!(len, 140);
     let budget = lookup_rows_budget(len);
     assert_eq!(ROUND_BUDGET / (2 * len), 49_410_921_591_494_597);
     assert_eq!(budget, 49_410_921_591_297_989);
     // Every circuit at `2^23` rows.
-    let full = 3_840u128 << 23;
-    assert_eq!(budget / full, 1_533_916);
-    assert_eq!(ROWS_BUDGET / (247u128 << 23), 667_719_611);
+    let full = 3_753u128 << 23;
+    assert_eq!(budget / full, 1_569_475);
+    assert_eq!(ROWS_BUDGET / (243u128 << 23), 678_710_880);
     // The fixture's heights (fixed tables at their own height).
     let shard: u128 = lookups.iter().zip(&heights).map(|(l, h)| l * h).sum();
     let rows: u128 = heights.iter().sum();
     let fit = (budget / shard).min(ROWS_BUDGET / rows);
-    assert!(fit >= 1_533_916, "{fit}");
+    assert!(fit >= 1_569_475, "{fit}");
     eprintln!(
       "ixvm: lookup-row budget {budget}, per full shard {full} (fixture {shard}), \
        rows {rows}; shards: lookup {}, rows {}, fixture {fit}, MAX_BATCH_ROWS {}",
       budget / full,
-      ROWS_BUDGET / (247u128 << 23),
+      ROWS_BUDGET / (243u128 << 23),
       (1u128 << 39) / rows
     );
   }

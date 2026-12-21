@@ -875,6 +875,7 @@ def match_ph_app := aiur_fn⟦
 
 def abstract_ctor_holes := aiur_fn⟦
   fn abstract_ctor_holes(e: KernelTypes::KExpr, blk: Bytes::AddressRef,
+                         blocks: Lists::List<Bytes::AddressRef>,
                          us: Lists::List<KernelTypes::KLevel>,
                          n_params: Field, n_holes: Field,
                          pArgs: Lists::List<KernelTypes::KExpr>,
@@ -893,11 +894,14 @@ def abstract_ctor_holes := aiur_fn⟦
           } } ,
         KernelTypes::KExprNode::Srt(_) => {  e } ,
         KernelTypes::KExprNode::Lit(_) => {  e } ,
-        KernelTypes::KExprNode::Const(_, _) => {
+        KernelTypes::KExprNode::Const(caddr, _) => {
           let (matched, iidx) = match_ph_app(e, blk, us, n_params, loc, n_params);
           match matched {
             1 => {  (&(KernelTypes::KExprNode::BVar(loc + ((n_holes - 1) - iidx)))) } ,
-            _ => {  e } ,
+            _ => {
+              assert_eq!(KernelCheck::caddr_is_peer(caddr, blocks), 0,
+                "non-uniform inductive occurrence in abstracted constructor");
+              e } ,
           } } ,
         KernelTypes::KExprNode::App(f, a) => {
           let (matched, iidx) = match_ph_app(e, blk, us, n_params, loc, n_params);
@@ -905,25 +909,25 @@ def abstract_ctor_holes := aiur_fn⟦
             1 => {  (&(KernelTypes::KExprNode::BVar(loc + ((n_holes - 1) - iidx)))) } ,
             _ => {
               (&(KernelTypes::KExprNode::App(
-                abstract_ctor_holes(f, blk, us, n_params, n_holes, pArgs, is_root, loc),
-                abstract_ctor_holes(a, blk, us, n_params, n_holes, pArgs, is_root, loc)))) } ,
+                abstract_ctor_holes(f, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc),
+                abstract_ctor_holes(a, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc)))) } ,
           } } ,
         KernelTypes::KExprNode::Lam(t, b, bl) => {
           (&(KernelTypes::KExprNode::Lam(
-            abstract_ctor_holes(t, blk, us, n_params, n_holes, pArgs, is_root, loc),
-            abstract_ctor_holes(b, blk, us, n_params, n_holes, pArgs, is_root, loc + 1), bl))) } ,
+            abstract_ctor_holes(t, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc),
+            abstract_ctor_holes(b, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc + 1), bl))) } ,
         KernelTypes::KExprNode::Forall(t, b, bl) => {
           (&(KernelTypes::KExprNode::Forall(
-            abstract_ctor_holes(t, blk, us, n_params, n_holes, pArgs, is_root, loc),
-            abstract_ctor_holes(b, blk, us, n_params, n_holes, pArgs, is_root, loc + 1), bl))) } ,
+            abstract_ctor_holes(t, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc),
+            abstract_ctor_holes(b, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc + 1), bl))) } ,
         KernelTypes::KExprNode::Let(t, v, b) => {
           (&(KernelTypes::KExprNode::Let(
-            abstract_ctor_holes(t, blk, us, n_params, n_holes, pArgs, is_root, loc),
-            abstract_ctor_holes(v, blk, us, n_params, n_holes, pArgs, is_root, loc),
-            abstract_ctor_holes(b, blk, us, n_params, n_holes, pArgs, is_root, loc + 1)))) } ,
+            abstract_ctor_holes(t, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc),
+            abstract_ctor_holes(v, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc),
+            abstract_ctor_holes(b, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc + 1)))) } ,
         KernelTypes::KExprNode::Proj(s, i, e1) => {
           (&(KernelTypes::KExprNode::Proj(s, i,
-            abstract_ctor_holes(e1, blk, us, n_params, n_holes, pArgs, is_root, loc)))) } ,
+            abstract_ctor_holes(e1, blk, blocks, us, n_params, n_holes, pArgs, is_root, loc)))) } ,
       }
     }
 ⟧
@@ -936,10 +940,8 @@ def abstract_sp_list := aiur_fn⟦
       match (*(sp)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(s, rest) => {
-          let a = abstract_ctor_holes(s, block, param_lvls, np, n_types,
+          let a = abstract_ctor_holes(s, block, blocks, param_lvls, np, n_types,
             (&(Lists::Node::Nil)), 1, 0);
-          assert_eq!(KernelCheck::expr_mentions_block(a, blocks), 0,
-            "nested auxiliary member: non-uniform occurrence in container parameter");
           (&(Lists::Node::Cons(a,
             abstract_sp_list(rest, block, blocks, param_lvls, np, n_types)))) } ,
       }
@@ -1325,10 +1327,8 @@ def check_modeled_ctor_pos := aiur_fn⟦
           match (*(Ingress::get_ci_cprj(block_addr, ind_idx, cidx))) {
             KernelTypes::KConstantInfo::Ctor(_, cty, _, _, _, _, c_nf, _) => {
               let body = KernelCheck::peel_n_foralls(cty, np);
-              let openedCur = abstract_ctor_holes(body, block_addr, param_lvls, np, n_types,
+              let openedCur = abstract_ctor_holes(body, block_addr, blocks, param_lvls, np, n_types,
                 (&(Lists::Node::Nil)), 1, 0);
-              assert_eq!(KernelCheck::expr_mentions_block(openedCur, blocks), 0,
-                "non-uniform inductive occurrence in abstracted constructor");
               let _ = KernelInfer::k_ensure_sort(rc, openedCur, types_root);
               match KernelLevels::level_equal(lvl0, (&(KernelTypes::KLevelNode::Zero))) {
                 1 => {  () } ,
@@ -1442,9 +1442,7 @@ def check_aux_ctors := aiur_fn⟦
               assert_eq!(ac_np, anp, "nested auxiliary constructor param arity mismatch");
               let acty_u = KernelLevels::expr_inst_levels(acty, us);
               let abody = KernelCheck::peel_n_foralls(acty_u, anp);
-              let instCur = abstract_ctor_holes(abody, cblk, us, anp, ak, pArgs, 0, 0);
-              assert_eq!(KernelCheck::expr_mentions_block(instCur, cblocks), 0,
-                "nested auxiliary constructor has non-uniform container occurrence");
+              let instCur = abstract_ctor_holes(abody, cblk, cblocks, us, anp, ak, pArgs, 0, 0);
               let _ = KernelInfer::k_ensure_sort(rc, instCur, cont_types);
               check_modeled_pos_fields(rc, instCur, ac_nf, (ak - 1) - aidx, ani,
                 block, blocks, derived, np, root_hi, cont_hi, cont_ars,

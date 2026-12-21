@@ -117,7 +117,7 @@ def s6ReferencePinJsonDigest : String :=
 /-- Handwritten `ixvm` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
 def handwrittenIxvmVkDigest : String :=
-  "e1df5503a2658bd19a474f721614a1f56331dd59a94443494ec5e795aa3a24b2"
+  "cda80b7722b9531a0305a8b1a75899f9697fad8fc7df38d8807f71ce738f4a1b"
 
 /-- Structured record mirroring all 23 pinned fields (plus artifact byte sizes) of
 `tools/ixvm-c.pin.json`. -/
