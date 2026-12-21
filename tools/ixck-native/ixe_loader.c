@@ -85,14 +85,18 @@ uint64_t *cf_alloc_immortal_u32_cell(const uint8_t *raw, size_t byte_len, int pa
     cell[0] = IXCC_HDR_IMMORTAL_BOXED_ARR;
     cell[1] = (uint64_t)n_words;
     cell[2] = (uint64_t)n_words;
-    for (size_t i = 0; i < n_words; i++) {
-      size_t off = i * 4u;
+    size_t full_words = byte_len / 4u;
+    for (size_t i = 0; i < full_words; i++) {
+      uint32_t w = load_le32(raw + i * 4u);
+      cell[3u + i] = ((uint64_t)w << 1) | 1ULL;
+    }
+    if (full_words < n_words) {
+      size_t off = full_words * 4u;
       uint32_t w = 0;
       if (off + 0u < byte_len) w |= (uint32_t)raw[off + 0u];
       if (off + 1u < byte_len) w |= (uint32_t)raw[off + 1u] << 8;
       if (off + 2u < byte_len) w |= (uint32_t)raw[off + 2u] << 16;
-      if (off + 3u < byte_len) w |= (uint32_t)raw[off + 3u] << 24;
-      cell[3u + i] = ((uint64_t)w << 1) | 1ULL;
+      cell[3u + full_words] = ((uint64_t)w << 1) | 1ULL;
     }
   }
   return cell;

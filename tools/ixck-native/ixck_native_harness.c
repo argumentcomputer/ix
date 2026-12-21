@@ -453,6 +453,8 @@ static void *phase_b_worker(void *raw_arg) {
   uint64_t peak_bump = 0;
   uint64_t fuel_t = ARG_NAT(sh->fuel);
   uint64_t small_t = ARG_NAT((uint64_t)(sh->small_cache ? 1u : 0u));
+  uint64_t prog_step = sh->total_jobs / 20u;
+  if (prog_step < 200u) prog_step = 200u;
 
   double c0 = now_thread_cpu_sec();
   cx_result cr0 = cx_cf_worker_cache_empty_placed(region, small_t);
@@ -579,7 +581,7 @@ static void *phase_b_worker(void *raw_arg) {
 
     uint64_t done = __atomic_add_fetch(&sh->done_jobs, 1ULL, __ATOMIC_RELAXED);
     if (!sh->quiet && sh->total_jobs >= 200u &&
-        (done % 200u == 0u || done == sh->total_jobs)) {
+        (done % prog_step == 0u || done == sh->total_jobs)) {
       fprintf(stderr, "  [phase_b] slices %" PRIu64 "/%" PRIu64 " s=%.2f\n",
               done, sh->total_jobs, now_mono_sec() - sh->phase_b_t0);
     }
@@ -626,6 +628,7 @@ typedef struct {
   size_t         immortal_cells;
   uint64_t       env_bump_bytes;
   uint64_t       max_worker_bump;
+  uint64_t       worker_resets;
   double         load_s;
   double         env_empty_s;
   double         env_add_s;
@@ -945,7 +948,7 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   shared.env_word = env_word;
   shared.slices = slices;
   shared.num_slices = num_slices;
-  shared.slice_cpu_sec = ((!opts->quiet || opts->show_stats) && opts->reps == 1u && num_slices >= 2u)
+  shared.slice_cpu_sec = (((!opts->quiet && num_slices >= 2u) || opts->show_stats) && opts->reps == 1u)
                              ? calloc(num_slices, sizeof(double))
                              : NULL;
   shared.total_jobs = (uint64_t)num_slices * opts->reps;
@@ -994,14 +997,17 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
   uint64_t total_checked = 0;
   double sum_worker_cpu = 0.0;
   uint64_t max_worker_bump = 0;
+  uint64_t total_worker_resets = 0;
   for (int t = 0; t < opts->workers; t++) {
     total_checked += wargs[t].checked_tasks;
     sum_worker_cpu += wargs[t].cpu_sec;
     if (wargs[t].bump_bytes > max_worker_bump) max_worker_bump = wargs[t].bump_bytes;
+    total_worker_resets += wargs[t].arena_resets;
   }
 
   out->checked_tasks = total_checked;
   out->max_worker_bump = max_worker_bump;
+  out->worker_resets = total_worker_resets;
   out->phase_b_wall_s = t_b1 - t_b0;
   out->phase_b_cpu_s = sum_worker_cpu;
   out->total_wall_s = t_b1 - t_total0;
@@ -1030,14 +1036,16 @@ static void run_option_a_input(const char *env_path, const run_opts *opts, run_m
     getrusage(RUSAGE_SELF, &ru);
     double user_cpu = (double)ru.ru_utime.tv_sec + (double)ru.ru_utime.tv_usec * 1e-6;
     double sys_cpu  = (double)ru.ru_stime.tv_sec + (double)ru.ru_stime.tv_usec * 1e-6;
-    printf("[stats] fmt=%s file_bytes=%" PRIu64 " chunks=%zu slices=%zu decls=%" PRIu64
-           " tasks=%" PRIu64 " checked=%" PRIu64 " workers=%d\n"
+    printf("[stats] fmt=%s file_bytes=%" PRIu64 " chunks=%zu slices=%zu batch_size=%" PRIu64
+           " decls=%" PRIu64 " tasks=%" PRIu64 " checked=%" PRIu64 " workers=%d"
+           " worker_reset_mib=%" PRIu64 " worker_resets=%" PRIu64 "\n"
            "[stats] load_s=%.6f env_empty_s=%.6f env_add_s=%.6f immortal_s=%.6f"
            " phase_a_s=%.6f phase_b_wall_s=%.6f phase_b_cpu_s=%.6f total_wall_s=%.6f\n"
            "[stats] user_cpu_s=%.6f sys_cpu_s=%.6f proc_cpu_s=%.6f"
            " env_bump_mib=%.2f max_worker_bump_mib=%.2f peak_rss_mib=%.2f\n",
            cf_format_name(out->fmt), out->file_bytes, out->num_chunks, out->num_slices,
-           out->env_decls, out->total_tasks, out->checked_tasks, opts->workers,
+           opts->batch_size, out->env_decls, out->total_tasks, out->checked_tasks, opts->workers,
+           opts->worker_reset_bytes >> 20, out->worker_resets,
            out->load_s, out->env_empty_s, out->env_add_s, out->immortal_s,
            out->phase_a_s, out->phase_b_wall_s, out->phase_b_cpu_s, out->total_wall_s,
            user_cpu, sys_cpu, user_cpu + sys_cpu,
@@ -1245,6 +1253,24 @@ static void print_hex32(const uint8_t h[32]) {
   }
 }
 
+/* Thread-aware default worker arena reset threshold (MiB):
+ *   max(192, min(1024, 3072 / workers)), clamped to half of `worker_region_gib`.
+ * Prevents repeated 96 MiB cache-wipe thrashing at 1t/4t while staying comfortably
+ * within Arena's 16 GiB RAM budget at 16t (16 * 192 MiB = 3 GiB). */
+static uint64_t default_worker_reset_mib(int workers, uint64_t worker_region_gib) {
+  uint64_t w = (workers > 0) ? (uint64_t)workers : 1ULL;
+  uint64_t mib = 3072ULL / w;
+  if (mib < 192ULL) mib = 192ULL;
+  if (mib > 1024ULL) mib = 1024ULL;
+  if (worker_region_gib > 0ULL && worker_region_gib <= (UINT64_MAX >> 10)) {
+    uint64_t half_region_mib = (worker_region_gib << 10) / 2ULL;
+    if (half_region_mib > 0ULL && mib > half_region_mib) {
+      mib = half_region_mib;
+    }
+  }
+  return mib;
+}
+
 static void print_usage(const char *prog) {
   fprintf(stderr,
           "usage:\n"
@@ -1283,13 +1309,14 @@ int main(int argc, char **argv) {
   uint64_t bench_case_id = 0;
   int workers = 1;
   uint64_t reps = 1;
-  uint64_t batch_size = 256;
+  uint64_t batch_size = 16;
   uint64_t fuel = 100000;
   uint64_t max_chunks = 0;
   uint64_t max_chunk_mib = 16;
   uint64_t env_region_gib = 32;
   uint64_t worker_region_gib = 8;
-  uint64_t worker_reset_mib = 96;
+  uint64_t worker_reset_mib = 0;
+  int worker_reset_mib_explicit = 0;
 
   const uint64_t max_region_gib = ((uint64_t)SIZE_MAX) >> 30;
   const uint64_t max_reset_mib = ((uint64_t)SIZE_MAX) >> 20;
@@ -1413,6 +1440,7 @@ int main(int argc, char **argv) {
                 val, max_reset_mib);
         return 2;
       }
+      worker_reset_mib_explicit = 1;
     } else if (argv[i][0] != '-' && !env_path) {
       env_path = argv[i];
     } else {
@@ -1535,6 +1563,10 @@ int main(int argc, char **argv) {
   }
 #endif
 
+  if (!worker_reset_mib_explicit) {
+    worker_reset_mib = default_worker_reset_mib(workers, worker_region_gib);
+  }
+
   run_opts opts;
   opts.workers = workers;
   opts.reps = reps;
@@ -1577,7 +1609,8 @@ int main(int argc, char **argv) {
          " checked_tasks=%" PRIu64 " failed_idx=%" PRId64
          " phase_b_wall_s=%.6f phase_b_cpu_s=%.6f total_wall_s=%.6f"
          " user_cpu_s=%.6f sys_cpu_s=%.6f proc_cpu_s=%.6f cpu_us_per_task=%.3f"
-         " tasks_per_sec=%.1f max_worker_bump=%" PRIu64 " peak_rss_mib=%.2f",
+         " tasks_per_sec=%.1f max_worker_bump=%" PRIu64 " peak_rss_mib=%.2f"
+         " worker_reset_mib=%" PRIu64 " worker_resets=%" PRIu64,
          m.ok, m.exit_code, cf_format_name(m.fmt), m.file_bytes, workers, batch_size,
          m.env_decls, m.total_tasks, m.immortal_cells, m.env_bump_bytes,
          m.load_s, m.env_empty_s, m.env_add_s, m.immortal_s, m.phase_a_s,
@@ -1586,7 +1619,8 @@ int main(int argc, char **argv) {
          user_cpu, sys_cpu, proc_cpu,
          m.checked_tasks ? (m.phase_b_cpu_s * 1e6 / (double)m.checked_tasks) : 0.0,
          m.phase_b_wall_s > 0.0 ? ((double)m.checked_tasks / m.phase_b_wall_s) : 0.0,
-         m.max_worker_bump, (double)ru.ru_maxrss / 1024.0);
+         m.max_worker_bump, (double)ru.ru_maxrss / 1024.0,
+         worker_reset_mib, m.worker_resets);
   if (mode_verify_mprotect) {
     printf(" hw_sigsegv_ok=%d neg_ctrl_ok=%d", m.hw_sigsegv_ok, m.neg_ctrl_ok);
   }

@@ -293,7 +293,8 @@ private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16
     match readRecord cx rState a c with
     | .ok r =>
       rState := rState.commit r
-      decls := decls ++ r.decls
+      for d in r.decls do
+        decls := decls.push d
     | .error e =>
       throw (IO.userError s!"readRecord failed at {a}: {e}")
   let ev := evidenceOf cx rState roleTable
@@ -368,7 +369,8 @@ private def prepareFromIxeUnverified (path : System.FilePath) (workers : Nat := 
     match readRecord cx rState a c with
     | .ok r =>
       rState := rState.commit r
-      decls := decls ++ r.decls
+      for d in r.decls do
+        decls := decls.push d
     | .error _ =>
       skipped := skipped.insert a
       skippedCnt := skippedCnt + 1
@@ -519,101 +521,127 @@ private structure ChunkBuilder where
   declCount : Nat := 0
   taskCount : Nat := 0
 
+private def ChunkBuilder.init : ChunkBuilder :=
+  { lvlWords := Array.emptyWithCapacity 512
+    lvlMap := Std.HashMap.emptyWithCapacity 256
+    exprWords := Array.emptyWithCapacity 16384
+    exprMap := Std.HashMap.emptyWithCapacity 4096
+    evWords := #[]
+    declWords := Array.emptyWithCapacity 4096 }
+
 private def ChunkBuilder.approxWords (cb : ChunkBuilder) : Nat :=
   6 + cb.lvlWords.size + cb.exprWords.size + cb.evWords.size + cb.declWords.size
+
+@[inline] private def ChunkBuilder.finishLevel (cb : ChunkBuilder) (l : Level)
+    (f : Array UInt32 → Array UInt32) : UInt32 × ChunkBuilder :=
+  match cb with
+  | ⟨lw, lc, lm, ew, ec, em, evw, evc, dw, dc, tc⟩ =>
+    let id := UInt32.ofNat lc
+    (id, ⟨f lw, lc + 1, lm.insert l id, ew, ec, em, evw, evc, dw, dc, tc⟩)
+
+@[inline] private def ChunkBuilder.finishExpr (cb : ChunkBuilder) (e : Expr .anon)
+    (f : Array UInt32 → Array UInt32) : UInt32 × ChunkBuilder :=
+  match cb with
+  | ⟨lw, lc, lm, ew, ec, em, evw, evc, dw, dc, tc⟩ =>
+    let id := UInt32.ofNat ec
+    (id, ⟨lw, lc, lm, f ew, ec + 1, em.insert e id, evw, evc, dw, dc, tc⟩)
+
+@[inline] private def ChunkBuilder.appendDeclWords (cb : ChunkBuilder) (addTasks : Nat)
+    (f : Array UInt32 → Array UInt32) : ChunkBuilder :=
+  match cb with
+  | ⟨lw, lc, lm, ew, ec, em, evw, evc, dw, dc, tc⟩ =>
+    ⟨lw, lc, lm, ew, ec, em, evw, evc, f dw, dc + 1, tc + addTasks⟩
+
+@[inline] private def ChunkBuilder.appendEvWords (cb : ChunkBuilder)
+    (ews : Array UInt32) (addEv : Nat) : ChunkBuilder :=
+  match cb with
+  | ⟨lw, lc, lm, ew, ec, em, evw, evc, dw, dc, tc⟩ =>
+    ⟨lw, lc, lm, ew, ec, em, evw ++ ews, evc + addEv, dw, dc, tc⟩
 
 private def encLevel (l : Level) (cb : ChunkBuilder) : UInt32 × ChunkBuilder :=
   match cb.lvlMap[l]? with
   | some id => (id, cb)
   | none =>
-    let (ws', cb1) := match l with
-      | .zero => (cb.lvlWords.push 0, cb)
-      | .succ u =>
-        let (iu, c1) := encLevel u cb
-        ((c1.lvlWords.push 1).push iu, c1)
-      | .max u v =>
-        let (iu, c1) := encLevel u cb
-        let (iv, c2) := encLevel v c1
-        (((c2.lvlWords.push 2).push iu).push iv, c2)
-      | .imax u v =>
-        let (iu, c1) := encLevel u cb
-        let (iv, c2) := encLevel v c1
-        (((c2.lvlWords.push 3).push iu).push iv, c2)
-      | .param p => ((cb.lvlWords.push 4).push (UInt32.ofNat p), cb)
-    let id := UInt32.ofNat cb1.lvlCount
-    (id, { cb1 with
-      lvlWords := ws'
-      lvlCount := cb1.lvlCount + 1
-      lvlMap := cb1.lvlMap.insert l id })
+    match l with
+    | .zero => cb.finishLevel l fun ws => ws.push 0
+    | .succ u =>
+      let (iu, c1) := encLevel u cb
+      c1.finishLevel l fun ws => (ws.push 1).push iu
+    | .max u v =>
+      let (iu, c1) := encLevel u cb
+      let (iv, c2) := encLevel v c1
+      c2.finishLevel l fun ws => ((ws.push 2).push iu).push iv
+    | .imax u v =>
+      let (iu, c1) := encLevel u cb
+      let (iv, c2) := encLevel v c1
+      c2.finishLevel l fun ws => ((ws.push 3).push iu).push iv
+    | .param p => cb.finishLevel l fun ws => (ws.push 4).push (UInt32.ofNat p)
+
+private def encLevelList (us : List Level) (acc : Array UInt32) (cb : ChunkBuilder) :
+    Array UInt32 × ChunkBuilder :=
+  match us with
+  | [] => (acc, cb)
+  | u :: rest =>
+    let (iu, cb1) := encLevel u cb
+    encLevelList rest (acc.push iu) cb1
 
 private def encExpr (e : Expr .anon) (cb : ChunkBuilder) : UInt32 × ChunkBuilder :=
   match cb.exprMap[e]? with
   | some id => (id, cb)
   | none =>
-    let (ws', cb1) := match e with
-      | .bvar i => ((cb.exprWords.push 0).push (UInt32.ofNat i), cb)
-      | .fvar i ty =>
-        let (ti, c1) := encExpr ty cb
-        (((c1.exprWords.push 1).push (UInt32.ofNat i)).push ti, c1)
-      | .sort u =>
-        let (iu, c1) := encLevel u cb
-        ((c1.exprWords.push 2).push iu, c1)
-      | .const k us => Id.run do
-        let mut c := cb
-        let mut lids : Array UInt32 := Array.emptyWithCapacity us.length
-        for u in us do
-          let (iu, c') := encLevel u c
-          c := c'
-          lids := lids.push iu
-        let mut ws := pushKey (c.exprWords.push 3) k
-        ws := ws.push (UInt32.ofNat lids.size)
-        for iu in lids do ws := ws.push iu
-        return (ws, c)
-      | .app f a =>
-        let (fi, c1) := encExpr f cb
-        let (ai, c2) := encExpr a c1
-        (((c2.exprWords.push 4).push fi).push ai, c2)
-      | .lam ty b bm =>
-        let (ti, c1) := encExpr ty cb
-        let (bi, c2) := encExpr b c1
-        (pushBinderMeta (((c2.exprWords.push 5).push ti).push bi) bm, c2)
-      | .forallE ty b bm =>
-        let (ti, c1) := encExpr ty cb
-        let (bi, c2) := encExpr b c1
-        (pushBinderMeta (((c2.exprWords.push 6).push ti).push bi) bm, c2)
-      | .letE ty v b lm =>
-        let (ti, c1) := encExpr ty cb
-        let (vi, c2) := encExpr v c1
-        let (bi, c3) := encExpr b c2
-        (pushLetMeta ((((c3.exprWords.push 7).push ti).push vi).push bi) lm, c3)
-      | .lit (.natVal n) =>
-        (pushBigNat (cb.exprWords.push 8) n, cb)
-      | .lit (.strVal s) => Id.run do
-        let cs := s.toList
-        let mut ws := (cb.exprWords.push 9).push (UInt32.ofNat cs.length)
+    match e with
+    | .bvar i => cb.finishExpr e fun ws => (ws.push 0).push (UInt32.ofNat i)
+    | .fvar i ty =>
+      let (ti, c1) := encExpr ty cb
+      c1.finishExpr e fun ws => ((ws.push 1).push (UInt32.ofNat i)).push ti
+    | .sort u =>
+      let (iu, c1) := encLevel u cb
+      c1.finishExpr e fun ws => (ws.push 2).push iu
+    | .const k us =>
+      let (lids, c1) := encLevelList us (Array.emptyWithCapacity us.length) cb
+      c1.finishExpr e fun ws => Id.run do
+        let mut out := (pushKey (ws.push 3) k).push (UInt32.ofNat lids.size)
+        for iu in lids do out := out.push iu
+        return out
+    | .app f a =>
+      let (fi, c1) := encExpr f cb
+      let (ai, c2) := encExpr a c1
+      c2.finishExpr e fun ws => ((ws.push 4).push fi).push ai
+    | .lam ty b bm =>
+      let (ti, c1) := encExpr ty cb
+      let (bi, c2) := encExpr b c1
+      c2.finishExpr e fun ws => pushBinderMeta (((ws.push 5).push ti).push bi) bm
+    | .forallE ty b bm =>
+      let (ti, c1) := encExpr ty cb
+      let (bi, c2) := encExpr b c1
+      c2.finishExpr e fun ws => pushBinderMeta (((ws.push 6).push ti).push bi) bm
+    | .letE ty v b lm =>
+      let (ti, c1) := encExpr ty cb
+      let (vi, c2) := encExpr v c1
+      let (bi, c3) := encExpr b c2
+      c3.finishExpr e fun ws => pushLetMeta ((((ws.push 7).push ti).push vi).push bi) lm
+    | .lit (.natVal n) =>
+      cb.finishExpr e fun ws => pushBigNat (ws.push 8) n
+    | .lit (.strVal s) =>
+      let cs := s.toList
+      cb.finishExpr e fun ws => Id.run do
+        let mut out := (ws.push 9).push (UInt32.ofNat cs.length)
         for ch in cs do
-          ws := ws.push (UInt32.ofNat ch.toNat)
-        return (ws, cb)
-      | .proj sn idx sub =>
-        let (si, c1) := encExpr sub cb
-        let ws := ((pushKey (c1.exprWords.push 10) sn).push (UInt32.ofNat idx)).push si
-        (ws, c1)
-    let id := UInt32.ofNat cb1.exprCount
-    (id, { cb1 with
-      exprWords := ws'
-      exprCount := cb1.exprCount + 1
-      exprMap := cb1.exprMap.insert e id })
+          out := out.push (UInt32.ofNat ch.toNat)
+        return out
+    | .proj sn idx sub =>
+      let (si, c1) := encExpr sub cb
+      c1.finishExpr e fun ws => ((pushKey (ws.push 10) sn).push (UInt32.ofNat idx)).push si
 
-private def pushConstValIds (ws : Array UInt32) (cv : ConstantVal .anon) (cb : ChunkBuilder) :
-    Array UInt32 × ChunkBuilder :=
-  let (tyId, cb1) := encExpr cv.type cb
+private def pushConstValWords (ws : Array UInt32) (cv : ConstantVal .anon) (tyId : UInt32) :
+    Array UInt32 :=
   let ws1 := pushKey ws cv.name
   let ws2 := pushNatList ws1 cv.levelParams
-  (ws2.push tyId, cb1)
+  ws2.push tyId
 
 private def pushEvidences (ev : Evidences .anon) (cb : ChunkBuilder) : ChunkBuilder := Id.run do
   let mut c := cb
-  let mut ws := c.evWords
+  let mut ws : Array UInt32 := #[]
   let entries := ev.reverse
   for (role, items) in entries do
     ws := ws.push (roleIdx role)
@@ -625,7 +653,25 @@ private def pushEvidences (ev : Evidences .anon) (cb : ChunkBuilder) : ChunkBuil
         let (ei, c1) := encExpr e c
         c := c1
         ws := (pushKey (ws.push 1) k).push ei
-  return { c with evWords := ws, evCount := c.evCount + entries.length }
+  return c.appendEvWords ws entries.length
+
+private def isNatOpOrDivModDecl : Declaration .anon → Bool
+  | .defnDecl cv _ _ =>
+    keyListContainsFO natOpNames cv.name || keyListContainsFO natDivModNames cv.name
+  | _ => false
+
+/-- Prefix length up through the last `natOp`/`natDivMod` definition. All declarations in
+`[0, syncPrefixLen)` MUST emit `mode = 0` so Phase A installs full theorem/opaque bodies
+into `indTrie` before `evidenceLocalIdx` checks `Nat.div`/`Nat.mod`/etc., and every Phase-B
+task sees `t.natOpCount == envNatOpCount` with fast `Nat` ops enabled. -/
+private def computeSyncPrefixLen (decls : Array (Declaration .anon)) : Nat := Id.run do
+  let mut lastEnd : Nat := 0
+  let mut idx : Nat := 0
+  for d in decls do
+    idx := idx + 1
+    if isNatOpOrDivModDecl d then
+      lastEnd := idx
+  return lastEnd
 
 private def canUseParallelMode (isDefn : Bool) (cv : ConstantVal .anon) : Bool :=
   !keyIsCompilerTrustFO cv.name &&
@@ -635,52 +681,48 @@ private def pushDecl (valMode : Nat) (d : Declaration .anon) (cb : ChunkBuilder)
   match d with
   | .defnDecl cv val hint =>
     let m : Nat := if valMode != 0 && canUseParallelMode true cv then valMode else 0
-    let (ws1, c1) := pushConstValIds ((cb.declWords.push 0).push (UInt32.ofNat m)) cv cb
+    let (tyId, c1) := encExpr cv.type cb
     let (vi, c2) := encExpr val c1
-    let ws2 := pushHint (ws1.push vi) hint
-    { c2 with
-      declWords := ws2
-      declCount := c2.declCount + 1
-      taskCount := c2.taskCount + (if m != 0 then 1 else 0) }
+    c2.appendDeclWords (if m != 0 then 1 else 0) fun ws =>
+      let ws1 := pushConstValWords ((ws.push 0).push (UInt32.ofNat m)) cv tyId
+      pushHint (ws1.push vi) hint
   | .thmDecl cv val =>
     let m : Nat := if valMode != 0 && canUseParallelMode false cv then valMode else 0
-    let (ws1, c1) := pushConstValIds ((cb.declWords.push 1).push (UInt32.ofNat m)) cv cb
+    let (tyId, c1) := encExpr cv.type cb
     let (vi, c2) := encExpr val c1
-    { c2 with
-      declWords := ws1.push vi
-      declCount := c2.declCount + 1
-      taskCount := c2.taskCount + (if m != 0 then 1 else 0) }
+    c2.appendDeclWords (if m != 0 then 1 else 0) fun ws =>
+      (pushConstValWords ((ws.push 1).push (UInt32.ofNat m)) cv tyId).push vi
   | .opaqueDecl cv val =>
     let m : Nat := if valMode != 0 && canUseParallelMode false cv then valMode else 0
-    let (ws1, c1) := pushConstValIds ((cb.declWords.push 2).push (UInt32.ofNat m)) cv cb
+    let (tyId, c1) := encExpr cv.type cb
     let (vi, c2) := encExpr val c1
-    { c2 with
-      declWords := ws1.push vi
-      declCount := c2.declCount + 1
-      taskCount := c2.taskCount + (if m != 0 then 1 else 0) }
+    c2.appendDeclWords (if m != 0 then 1 else 0) fun ws =>
+      (pushConstValWords ((ws.push 2).push (UInt32.ofNat m)) cv tyId).push vi
   | .axiomDecl cv =>
-    let (ws1, c1) := pushConstValIds (cb.declWords.push 3) cv cb
-    { c1 with declWords := ws1, declCount := c1.declCount + 1 }
+    let (tyId, c1) := encExpr cv.type cb
+    c1.appendDeclWords 0 fun ws =>
+      pushConstValWords (ws.push 3) cv tyId
   | .basisDecl bk =>
-    let ws1 := pushBasisKind (cb.declWords.push 4) bk
-    { cb with declWords := ws1, declCount := cb.declCount + 1 }
+    cb.appendDeclWords 0 fun ws =>
+      pushBasisKind (ws.push 4) bk
   | .indDecl block numParams => Id.run do
     let mut c := cb
-    let mut ws := ((c.declWords.push 5).push (UInt32.ofNat numParams)).push (UInt32.ofNat block.length)
+    let mut ws : Array UInt32 :=
+      (((Array.emptyWithCapacity 64).push 5).push (UInt32.ofNat numParams)).push (UInt32.ofNat block.length)
     for ci in block do
       match ci with
       | .indInfo cv caps =>
-        let (ws1, c1) := pushConstValIds (ws.push 3) cv c
+        let (tyId, c1) := encExpr cv.type c
         c := c1
-        ws := pushIndCaps ws1 caps
+        ws := pushIndCaps (pushConstValWords (ws.push 3) cv tyId) caps
       | .ctorInfo cv np nf =>
-        let (ws1, c1) := pushConstValIds (ws.push 4) cv c
+        let (tyId, c1) := encExpr cv.type c
         c := c1
-        ws := (ws1.push (UInt32.ofNat np)).push (UInt32.ofNat nf)
+        ws := ((pushConstValWords (ws.push 4) cv tyId).push (UInt32.ofNat np)).push (UInt32.ofNat nf)
       | .recInfo cv majIdx rp rules =>
-        let (ws1, c1) := pushConstValIds (ws.push 5) cv c
+        let (tyId, c1) := encExpr cv.type c
         c := c1
-        ws := ((ws1.push (UInt32.ofNat majIdx)).push (UInt32.ofNat rp)).push (UInt32.ofNat rules.length)
+        ws := (((pushConstValWords (ws.push 5) cv tyId).push (UInt32.ofNat majIdx)).push (UInt32.ofNat rp)).push (UInt32.ofNat rules.length)
         for rl in rules do
           let (ri, c2) := encExpr rl.rhs c
           c := c2
@@ -704,10 +746,11 @@ private def pushDecl (valMode : Nat) (d : Declaration .anon) (cb : ChunkBuilder)
               c := c3
               ws := ws.push pi
       | _ => pure ()
-    return { c with declWords := ws, declCount := c.declCount + 1 }
+    return c.appendDeclWords 0 (· ++ ws)
   | .quotDecl qk cv =>
-    let (ws1, c1) := pushConstValIds (pushQuotKind (cb.declWords.push 6) qk) cv cb
-    { c1 with declWords := ws1, declCount := c1.declCount + 1 }
+    let (tyId, c1) := encExpr cv.type cb
+    c1.appendDeclWords 0 fun ws =>
+      pushConstValWords (pushQuotKind (ws.push 6) qk) cv tyId
 
 private structure PlanState where
   ctx     : FinalHEnv .anon
@@ -734,11 +777,20 @@ private def PlanState.init (capHint : Nat) : PlanState :=
     lc := LiftCache.empty 8192
     uc := UnliftCache.empty 8192 }
 
-private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
+private def pushDeclMode1 (ev : Evidences .anon) (forceSync : Bool) (d : Declaration .anon)
     (cb : ChunkBuilder) (ps : PlanState) : Except String (ChunkBuilder × PlanState) :=
   match ps with
   | ⟨ctx, limit, indTrie, cache, lc, uc⟩ =>
-    match d with
+    if forceSync then
+      let st0 : CachedCheckState .anon :=
+        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+      match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
+      | .error _ => .error "mode1 sync prefix decl failed"
+      | .ok st1 =>
+        let ps' : PlanState :=
+          ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
+        .ok (pushDecl 0 d cb, ps')
+    else match d with
     | .defnDecl cv val hint =>
       if !canUseParallelMode true cv then
         let st0 : CachedCheckState .anon :=
@@ -768,15 +820,14 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
             let ci : ConstantInfo .anon := .defnInfo cvInst valRawA hint
             let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
             let indTrie' := indTrie.overlay ci
-            let (ws1, c1b) := pushConstValIds ((cb.declWords.push 0).push 1) cv cb
+            let (tyId, c1b) := encExpr cv.type cb
             let (vi, c2b) := encExpr val c1b
-            let ws2 := pushHint (ws1.push vi) hint
             let (pTyI, c3b) := encExpr tyRawA c2b
             let (pValI, c4b) := encExpr valRawA c3b
-            let cb' := { c4b with
-              declWords := (ws2.push pTyI).push pValI
-              declCount := c4b.declCount + 1
-              taskCount := c4b.taskCount + 1 }
+            let cb' := c4b.appendDeclWords 1 fun ws =>
+              let ws1 := pushConstValWords ((ws.push 0).push 1) cv tyId
+              let ws2 := pushHint (ws1.push vi) hint
+              (ws2.push pTyI).push pValI
             .ok (cb', ⟨ctx', limit', indTrie', c2, lc2, uc2⟩)
     | .thmDecl cv val =>
       if !canUseParallelMode false cv then
@@ -802,13 +853,11 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
           let ci : ConstantInfo .anon := .thmInfo cvInst val
           let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
           let indTrie' := indTrie.overlay ci
-          let (ws1, c1b) := pushConstValIds ((cb.declWords.push 1).push 1) cv cb
+          let (tyId, c1b) := encExpr cv.type cb
           let (vi, c2b) := encExpr val c1b
           let (pTyI, c3b) := encExpr tyRawA c2b
-          let cb' := { c3b with
-            declWords := (ws1.push vi).push pTyI
-            declCount := c3b.declCount + 1
-            taskCount := c3b.taskCount + 1 }
+          let cb' := c3b.appendDeclWords 1 fun ws =>
+            ((pushConstValWords ((ws.push 1).push 1) cv tyId).push vi).push pTyI
           .ok (cb', ⟨ctx', limit', indTrie', c1, lc1, uc1⟩)
     | .opaqueDecl cv val =>
       if !canUseParallelMode false cv then
@@ -834,13 +883,11 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
           let ci : ConstantInfo .anon := .axiomInfo cvInst
           let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
           let indTrie' := indTrie.overlay ci
-          let (ws1, c1b) := pushConstValIds ((cb.declWords.push 2).push 1) cv cb
+          let (tyId, c1b) := encExpr cv.type cb
           let (vi, c2b) := encExpr val c1b
           let (pTyI, c3b) := encExpr tyRawA c2b
-          let cb' := { c3b with
-            declWords := (ws1.push vi).push pTyI
-            declCount := c3b.declCount + 1
-            taskCount := c3b.taskCount + 1 }
+          let cb' := c3b.appendDeclWords 1 fun ws =>
+            ((pushConstValWords ((ws.push 2).push 1) cv tyId).push vi).push pTyI
           .ok (cb', ⟨ctx', limit', indTrie', c1, lc1, uc1⟩)
     | _ =>
       let st0 : CachedCheckState .anon :=
@@ -852,33 +899,66 @@ private def pushDeclMode1 (ev : Evidences .anon) (d : Declaration .anon)
           ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
         .ok (pushDecl 0 d cb, ps')
 
-private def wordsToBytes (ws : Array UInt32) : ByteArray := Id.run do
-  let mut out := ByteArray.emptyWithCapacity (ws.size * 4)
-  for w in ws do
-    out := out.push (w &&& 0xFF).toUInt8
-    out := out.push ((w >>> 8) &&& 0xFF).toUInt8
-    out := out.push ((w >>> 16) &&& 0xFF).toUInt8
-    out := out.push ((w >>> 24) &&& 0xFF).toUInt8
-  return out
-
-private def finalizeChunk (cb : ChunkBuilder) : ByteArray := Id.run do
-  let totalWords := cb.approxWords
-  let mut ws := Array.emptyWithCapacity totalWords
-  ws := ws.push cfk1Magic
-  ws := ws.push (UInt32.ofNat cb.declCount)
-  ws := ws.push (UInt32.ofNat cb.taskCount)
-  ws := ws.push (UInt32.ofNat cb.lvlCount)
-  ws := ws ++ cb.lvlWords
-  ws := ws.push (UInt32.ofNat cb.exprCount)
-  ws := ws ++ cb.exprWords
-  ws := ws.push (UInt32.ofNat cb.evCount)
-  ws := ws ++ cb.evWords
-  ws := ws ++ cb.declWords
-  return wordsToBytes ws
-
 private def pushU32LE (b : ByteArray) (w : UInt32) : ByteArray :=
   (((b.push (w &&& 0xFF).toUInt8).push ((w >>> 8) &&& 0xFF).toUInt8).push
     ((w >>> 16) &&& 0xFF).toUInt8).push ((w >>> 24) &&& 0xFF).toUInt8
+
+private def appendWordsLE (out : ByteArray) (ws : Array UInt32) : ByteArray := Id.run do
+  let mut b := out
+  for w in ws do
+    b := pushU32LE b w
+  return b
+
+private def finalizeChunk (cb : ChunkBuilder) : ByteArray := Id.run do
+  let totalWords := cb.approxWords
+  let mut out := ByteArray.emptyWithCapacity (totalWords * 4)
+  out := pushU32LE out cfk1Magic
+  out := pushU32LE out (UInt32.ofNat cb.declCount)
+  out := pushU32LE out (UInt32.ofNat cb.taskCount)
+  out := pushU32LE out (UInt32.ofNat cb.lvlCount)
+  out := appendWordsLE out cb.lvlWords
+  out := pushU32LE out (UInt32.ofNat cb.exprCount)
+  out := appendWordsLE out cb.exprWords
+  out := pushU32LE out (UInt32.ofNat cb.evCount)
+  out := appendWordsLE out cb.evWords
+  out := appendWordsLE out cb.declWords
+  return out
+
+private def writeChunk (handle : IO.FS.Handle) (ch : ByteArray) : IO Unit := do
+  let lenBuf := pushU32LE (ByteArray.emptyWithCapacity 4) (UInt32.ofNat ch.size)
+  handle.write lenBuf
+  handle.write ch
+
+private structure BatchEncodeRes where
+  chunks : Array ByteArray := #[]
+  decls  : Nat := 0
+  tasks  : Nat := 0
+  deriving Inhabited
+
+private def encodeDeclRange (valMode syncPrefixLen maxChunkDecls maxChunkWords : Nat)
+    (ev? : Option (Evidences .anon)) (decls : Array (Declaration .anon))
+    (lo hi : Nat) : BatchEncodeRes := Id.run do
+  let mut outChunks : Array ByteArray := #[]
+  let mut cb : ChunkBuilder := match ev? with
+    | some ev => pushEvidences ev ChunkBuilder.init
+    | none => ChunkBuilder.init
+  let mut localDecls : Nat := 0
+  let mut localTasks : Nat := 0
+  for i in [lo:hi] do
+    if h : i < decls.size then
+      if cb.declCount > 0 && (cb.declCount >= maxChunkDecls || cb.approxWords >= maxChunkWords) then
+        outChunks := outChunks.push (finalizeChunk cb)
+        cb := ChunkBuilder.init
+      let prevTasks := cb.taskCount
+      let effMode := if i < syncPrefixLen then 0 else valMode
+      let cb0 := cb
+      cb := {}
+      cb := pushDecl effMode decls[i] cb0
+      localDecls := localDecls + 1
+      localTasks := localTasks + (cb.taskCount - prevTasks)
+  if cb.declCount > 0 then
+    outChunks := outChunks.push (finalizeChunk cb)
+  return { chunks := outChunks, decls := localDecls, tasks := localTasks }
 
 private def parseNatArg? (s : String) : Option Nat :=
   if s.isEmpty then none else s.toNat?
@@ -934,56 +1014,105 @@ def main (args : List String) : IO UInt32 := do
   if !allowUnverifiedPartial && skippedCnt > 0 then
     IO.eprintln s!"DumpCfkc refusing partial export: skipped={skippedCnt}"
     return 1
+  let tPrep ← IO.monoNanosNow
   let decls := match maxDecls? with
     | none => allDecls
     | some n => allDecls.extract 0 (min n allDecls.size)
+  let syncPrefixLen := if valMode == 0 then 0 else computeSyncPrefixLen decls
 
-  let mut chunks : Array ByteArray := #[]
-  let mut cb : ChunkBuilder := pushEvidences ev {}
-  let mut ps : PlanState := if valMode == 1 then PlanState.init decls.size else PlanState.dummy
   let maxChunkWords : Nat := 1 <<< 20 -- 4 MiB target per CFK1 chunk
   let maxChunkDecls : Nat := 512
+  let handle ← IO.FS.Handle.mk outPath .write
+  let hdr0 := pushU32LE (pushU32LE (ByteArray.emptyWithCapacity 8) cfkcMagic) 0
+  handle.write hdr0
+  let mut totalChunks : Nat := 0
+  let mut totalBytes : Nat := 8
   let mut totalDecls : Nat := 0
   let mut totalTasks : Nat := 0
 
-  for d in decls do
-    if cb.declCount > 0 && (cb.declCount >= maxChunkDecls || cb.approxWords >= maxChunkWords) then
-      chunks := chunks.push (finalizeChunk cb)
-      cb := {}
-    let prevTasks := cb.taskCount
-    if valMode == 1 then
+  if valMode == 1 then
+    let mut cb : ChunkBuilder := pushEvidences ev ChunkBuilder.init
+    let mut ps : PlanState := PlanState.init decls.size
+    let mut idx : Nat := 0
+    for d in decls do
+      if cb.declCount > 0 && (cb.declCount >= maxChunkDecls || cb.approxWords >= maxChunkWords) then
+        let ch := finalizeChunk cb
+        writeChunk handle ch
+        totalChunks := totalChunks + 1
+        totalBytes := totalBytes + 4 + ch.size
+        cb := ChunkBuilder.init
+      let prevTasks := cb.taskCount
       let cb0 := cb
       let ps0 := ps
       cb := {}
       ps := PlanState.dummy
-      match pushDeclMode1 ev d cb0 ps0 with
+      match pushDeclMode1 ev (idx < syncPrefixLen) d cb0 ps0 with
       | .ok (cb', ps') =>
         cb := cb'
         ps := ps'
       | .error e =>
+        handle.flush
+        try IO.FS.removeFile outPath catch _ => pure ()
         IO.eprintln s!"DumpCfkc mode=1 failed at decl {totalDecls}: {e}"
         return 1
-    else
-      let cb0 := cb
-      cb := {}
-      cb := pushDecl valMode d cb0
-    totalDecls := totalDecls + 1
-    totalTasks := totalTasks + (cb.taskCount - prevTasks)
+      idx := idx + 1
+      totalDecls := totalDecls + 1
+      totalTasks := totalTasks + (cb.taskCount - prevTasks)
+    if cb.declCount > 0 then
+      let ch := finalizeChunk cb
+      writeChunk handle ch
+      totalChunks := totalChunks + 1
+      totalBytes := totalBytes + 4 + ch.size
+  else
+    let numBatches : Nat :=
+      if decls.isEmpty then 0 else (decls.size + maxChunkDecls - 1) / maxChunkDecls
+    if numBatches == 1 then
+      let res := encodeDeclRange valMode syncPrefixLen maxChunkDecls maxChunkWords (some ev) decls 0 decls.size
+      for ch in res.chunks do
+        writeChunk handle ch
+        totalChunks := totalChunks + 1
+        totalBytes := totalBytes + 4 + ch.size
+      totalDecls := totalDecls + res.decls
+      totalTasks := totalTasks + res.tasks
+    else if numBatches > 1 then
+      let maxInFlight : Nat := 32
+      let ringCap : Nat := min maxInFlight numBatches
+      let emptyTask : Task BatchEncodeRes := Task.pure default
+      let spawnBatch : Nat → Task BatchEncodeRes := fun b =>
+        let lo := b * maxChunkDecls
+        let hi := min decls.size ((b + 1) * maxChunkDecls)
+        let ev? := if b == 0 then some ev else none
+        Task.spawn fun () =>
+          encodeDeclRange valMode syncPrefixLen maxChunkDecls maxChunkWords ev? decls lo hi
+      let mut queue : Array (Task BatchEncodeRes) := Array.emptyWithCapacity ringCap
+      let mut nextSpawn : Nat := 0
+      while nextSpawn < ringCap do
+        queue := queue.push (spawnBatch nextSpawn)
+        nextSpawn := nextSpawn + 1
+      let mut head : Nat := 0
+      for _ in [:numBatches] do
+        let res := (queue.getD head emptyTask).get
+        if nextSpawn < numBatches then
+          queue := queue.set! head (spawnBatch nextSpawn)
+          nextSpawn := nextSpawn + 1
+        else
+          queue := queue.set! head emptyTask
+        head := (head + 1) % ringCap
+        for ch in res.chunks do
+          writeChunk handle ch
+          totalChunks := totalChunks + 1
+          totalBytes := totalBytes + 4 + ch.size
+        totalDecls := totalDecls + res.decls
+        totalTasks := totalTasks + res.tasks
 
-  if cb.declCount > 0 then
-    chunks := chunks.push (finalizeChunk cb)
-
-  let mut totalBytes : Nat := 8
-  for ch in chunks do
-    totalBytes := totalBytes + 4 + ch.size
-  let mut out := ByteArray.emptyWithCapacity totalBytes
-  out := pushU32LE out cfkcMagic
-  out := pushU32LE out (UInt32.ofNat chunks.size)
-  for ch in chunks do
-    out := pushU32LE out (UInt32.ofNat ch.size)
-    out := out ++ ch
-  IO.FS.writeBinFile outPath out
+  handle.rewind
+  let hdrFinal := pushU32LE (pushU32LE (ByteArray.emptyWithCapacity 8) cfkcMagic)
+    (UInt32.ofNat totalChunks)
+  handle.write hdrFinal
+  handle.flush
   let t1 ← IO.monoNanosNow
   let sec := Float.ofNat (t1 - t0) / 1.0e9
-  IO.println s!"dump_cfkc mode={valMode} verified={!allowUnverifiedPartial} bound={bound} decls={totalDecls} tasks={totalTasks} skipped={skippedCnt} chunks={chunks.size} bytes={out.size} s={sec}"
+  let prepSec := Float.ofNat (tPrep - t0) / 1.0e9
+  let encSec := Float.ofNat (t1 - tPrep) / 1.0e9
+  IO.println s!"dump_cfkc mode={valMode} verified={!allowUnverifiedPartial} bound={bound} decls={totalDecls} tasks={totalTasks} skipped={skippedCnt} chunks={totalChunks} bytes={totalBytes} s={sec} sync_prefix={syncPrefixLen} prep_s={prepSec} encode_s={encSec}"
   return 0

@@ -12,12 +12,14 @@
 # Usage:
 #   # Replay-only staging compile -> check-cert byte-replay -> link -> verify:
 #   make ixck-native CLOSURE_IXE=/path/to/native_7roots.ixe IXCC=/path/to/ixcc
+#   # Override ISA profile if portable x86-64-base is required (default: modern):
+#   make ixck-native IXCC_ISA=base CLOSURE_IXE=/path/to/native_7roots.ixe IXCC=/path/to/ixcc
 #   make verify-native
 #
 #   # Link a pre-compiled replay-only staging object (enforces check-cert byte-replay first):
 #   make link-replay OBJ=/path/to/ixck_native.o \
 #        CERT=/path/to/ixck_native.cert \
-#        CLOSURE_IXE=/path/to/native_7roots.ixe IXCC=/path/to/ixcc
+#        CLOSURE_IXE=/path/to/native_7roots.ixe IXCC=/path/to/ixcc [IXCC_ISA=modern|base]
 #   (alias `link-certified` retained for backwards compatibility)
 #
 #   # Mock-ABI build & self-test (no IxCC object required):
@@ -29,6 +31,8 @@ CC                 ?= cc
 CFLAGS             := -O2 -std=c11 -Wall -Wextra -Werror -pthread -DIXCC_NAT_CELLS
 OUT_DIR            ?= /tmp/ixck-native-out
 IXCC               ?= ../../IxCC/.lake/build/bin/ixcc
+IXCC_ISA           ?= modern
+IXCC_ISA_FLAG      := $(if $(strip $(IXCC_ISA)),--isa $(IXCC_ISA),)
 IXCC_FLAGS         ?=
 IXCC_COMPILE_FLAGS ?=
 CLOSURE_IXE        ?=
@@ -47,7 +51,7 @@ ROOT_FLAGS := \
 
 SRCS := ixck_native_harness.c ixe_loader.c
 HDRS := ixe_loader.h
-INPUT_KEY := closure=$(CLOSURE_IXE)|ixcc=$(IXCC)|flags=$(IXCC_FLAGS)|cflags=$(IXCC_COMPILE_FLAGS)
+INPUT_KEY := closure=$(CLOSURE_IXE)|ixcc=$(IXCC)|isa=$(IXCC_ISA)|flags=$(IXCC_FLAGS)|cflags=$(IXCC_COMPILE_FLAGS)
 INPUT_STAMP := $(OUT_DIR)/.inputs-stamp
 ifneq ($(strip $(CLOSURE_IXE)),)
 ifneq ($(file <$(INPUT_STAMP)),$(INPUT_KEY))
@@ -72,7 +76,7 @@ $(OUT_DIR)/ixck_native.o: $(INPUT_STAMP) $(if $(CLOSURE_IXE),$(CLOSURE_IXE)) $(i
 	@test -n "$(CLOSURE_IXE)" || { echo "error: set CLOSURE_IXE=/path/to/native_7roots.ixe" >&2; exit 2; }
 	@test -x "$(IXCC)" || { echo "error: ixcc binary not executable at $(IXCC)" >&2; exit 2; }
 	"$(IXCC)" compile "$(CLOSURE_IXE)" $(ROOT_FLAGS) \
-		--nat-cells --replay-only $(IXCC_FLAGS) $(IXCC_COMPILE_FLAGS) \
+		--nat-cells --replay-only $(IXCC_ISA_FLAG) $(IXCC_FLAGS) $(IXCC_COMPILE_FLAGS) \
 		--emit-cert "$(OUT_DIR)/ixck_native.cert" \
 		-o "$@"
 
@@ -84,7 +88,7 @@ $(OUT_DIR)/.cert-verified: $(OUT_DIR)/ixck_native.o $(INPUT_STAMP) $(if $(CLOSUR
 	@test -f "$(OUT_DIR)/ixck_native.cert" || { echo "error: missing cert $(OUT_DIR)/ixck_native.cert" >&2; exit 2; }
 	rm -f "$(OUT_DIR)/ixck_native.verified.o"
 	"$(IXCC)" check-cert "$(CLOSURE_IXE)" $(ROOT_FLAGS) \
-		--nat-cells $(IXCC_FLAGS) \
+		--nat-cells $(IXCC_ISA_FLAG) $(IXCC_FLAGS) \
 		--cert "$(OUT_DIR)/ixck_native.cert" \
 		-o "$(OUT_DIR)/ixck_native.verified.o"
 	cmp -s "$(OUT_DIR)/ixck_native.o" "$(OUT_DIR)/ixck_native.verified.o" || { \
@@ -111,7 +115,7 @@ link-replay: $(OUT_DIR) $(SRCS) $(HDRS)
 	@test -x "$(IXCC)" || { echo "error: ixcc binary not executable at $(IXCC)" >&2; exit 2; }
 	rm -f "$(OUT_DIR)/ixck_native.verified.o" "$(OUT_DIR)/ixck-native"
 	"$(IXCC)" check-cert "$(CLOSURE_IXE)" $(ROOT_FLAGS) \
-		--nat-cells $(IXCC_FLAGS) \
+		--nat-cells $(IXCC_ISA_FLAG) $(IXCC_FLAGS) \
 		--cert "$(CERT)" \
 		-o "$(OUT_DIR)/ixck_native.verified.o"
 	cmp -s "$(OBJ)" "$(OUT_DIR)/ixck_native.verified.o" || { \

@@ -8,15 +8,15 @@
 # Usage:
 #   # Full compile -> check-cert -> link -> verify -> benchmark:
 #   ./tools/ixck-native/build_and_bench.sh \
-#       --closure /path/to/native_7roots.ixe \
-#       [--input /path/to/InitStd.cfkc] [-t 16] [--batch-size 256] [--stats]
+#       --closure /path/to/native_7roots.ixe [--isa modern|base] \
+#       [--input /path/to/InitStd.cfkc] [-t 16] [--batch-size 16] [--worker-reset-mib M] [--stats]
 #
 #   # Link a prebuilt replay-only staging object (enforces check-cert byte-replay before linking):
 #   ./tools/ixck-native/build_and_bench.sh \
 #       --obj /path/to/ixck_native.o \
 #       --closure /path/to/native_7roots.ixe \
-#       --cert /path/to/ixck_native.cert \
-#       [--input /path/to/InitStd.cfkc] [-t 16] [--batch-size 256] [--stats]
+#       --cert /path/to/ixck_native.cert [--isa modern|base] \
+#       [--input /path/to/InitStd.cfkc] [-t 16] [--batch-size 16] [--worker-reset-mib M] [--stats]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,8 +29,10 @@ CLOSURE_IXE=""
 CERT=""
 INPUT=""
 WORKERS="${IXCK_CF_WORKERS:-16}"
-BATCH_SIZE="${IXCK_CF_BATCH_SIZE:-256}"
+BATCH_SIZE="${IXCK_CF_BATCH_SIZE:-16}"
 FUEL="${IXCK_CF_FUEL:-100000}"
+IXCC_ISA="${IXCC_ISA:-modern}"
+WORKER_RESET_MIB="${IXCK_CF_WORKER_RESET_MIB:-}"
 STATS_FLAG=""
 ALLOW_UNCERTIFIED=0
 
@@ -41,9 +43,11 @@ while [[ $# -gt 0 ]]; do
     --cert)                  CERT="$2"; shift 2 ;;
     --input)                 INPUT="$2"; shift 2 ;;
     --ixcc)                  IXCC_BIN="$2"; shift 2 ;;
+    --isa)                   IXCC_ISA="$2"; shift 2 ;;
     -t|--workers)            WORKERS="$2"; shift 2 ;;
     --batch-size)            BATCH_SIZE="$2"; shift 2 ;;
     --fuel)                  FUEL="$2"; shift 2 ;;
+    --worker-reset-mib)      WORKER_RESET_MIB="$2"; shift 2 ;;
     --stats)                 STATS_FLAG="--stats"; shift 1 ;;
     --allow-uncertified-obj) ALLOW_UNCERTIFIED=1; shift 1 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -54,9 +58,9 @@ mkdir -p "$OUT_DIR"
 
 if [[ -n "$OBJ" ]]; then
   if [[ -n "$CLOSURE_IXE" && -n "$CERT" ]]; then
-    echo "=== [1/3] Fail-closed check-cert --nat-cells (replay-only) & link ixck-native ==="
+    echo "=== [1/3] Fail-closed check-cert --nat-cells (replay-only, isa=$IXCC_ISA) & link ixck-native ==="
     make -C "$SCRIPT_DIR" link-replay \
-      OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" \
+      OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" IXCC_ISA="$IXCC_ISA" \
       CLOSURE_IXE="$CLOSURE_IXE" OBJ="$OBJ" CERT="$CERT"
   elif [[ "$ALLOW_UNCERTIFIED" -eq 1 ]]; then
     echo "=== [1/3] Linking uncertified object (--allow-uncertified-obj) ==="
@@ -69,9 +73,9 @@ if [[ -n "$OBJ" ]]; then
     exit 2
   fi
 elif [[ -n "$CLOSURE_IXE" ]]; then
-  echo "=== [1/3] Replay-only staging compile -> check-cert --nat-cells -> link ixck-native ==="
+  echo "=== [1/3] Replay-only staging compile (isa=$IXCC_ISA) -> check-cert --nat-cells -> link ixck-native ==="
   make -C "$SCRIPT_DIR" ixck-native \
-    OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" CLOSURE_IXE="$CLOSURE_IXE"
+    OUT_DIR="$OUT_DIR" IXCC="$IXCC_BIN" IXCC_ISA="$IXCC_ISA" CLOSURE_IXE="$CLOSURE_IXE"
 else
   echo "error: specify --closure <native_7roots.ixe> (or --obj + --closure + --cert)" >&2
   exit 2
@@ -82,9 +86,15 @@ make -C "$SCRIPT_DIR" verify-native OUT_DIR="$OUT_DIR" WORKERS="$WORKERS"
 
 if [[ -n "$INPUT" ]]; then
   echo "=== [3/3] Run Phase-A/Phase-B check on $INPUT (-t $WORKERS, batch=$BATCH_SIZE) ==="
-  # shellcheck disable=SC2086
+  EXTRA_ARGS=()
+  if [[ -n "$WORKER_RESET_MIB" ]]; then
+    EXTRA_ARGS+=(--worker-reset-mib "$WORKER_RESET_MIB")
+  fi
+  if [[ -n "$STATS_FLAG" ]]; then
+    EXTRA_ARGS+=("$STATS_FLAG")
+  fi
   "$OUT_DIR/ixck-native" --env "$INPUT" \
-    --workers "$WORKERS" --batch-size "$BATCH_SIZE" --fuel "$FUEL" $STATS_FLAG
+    --workers "$WORKERS" --batch-size "$BATCH_SIZE" --fuel "$FUEL" "${EXTRA_ARGS[@]}"
 else
   echo "=== [3/3] Replay-only staging binary ready at $OUT_DIR/ixck-native ==="
 fi
