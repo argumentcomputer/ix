@@ -53,24 +53,60 @@ Security & ZFC Soundness Properties:
 
 namespace Ix.Kernel
 
-/-- A single Phase-B checkable `(type, value)` task pre-lifted to `HExpr .anon`,
-carrying exact expected annotated terms so Phase B closes the Phase-A hint trust gap. -/
-structure HDeclTask (md : Mode) where
-  isThm           : Bool
-  checkValEq      : Bool
-  preAnnotated    : Bool
-  valPreAnnotated : Bool
-  limit           : Nat
-  hasNat          : Bool
-  hasStr          : Bool
-  hasPUnit        : Bool
-  natOpCount      : Nat
-  lps             : List LevelParam
-  tyH             : HExpr md
-  valH            : HExpr md
-  expectedTyH     : HExpr md
-  expectedValH    : HExpr md
-  deriving Inhabited
+/-- A single Phase-B checkable task: either a pre-lifted `(type, value)` declaration
+(`.valTask`) or a parallel uniform inductive block (`.indTask`) carrying an O(1)
+persistent `FinalTrie` snapshot captured before installing `plannedAdded`. -/
+inductive HDeclTask (md : Mode) where
+  | valTask
+      (isThm           : Bool)
+      (checkValEq      : Bool)
+      (preAnnotated    : Bool)
+      (valPreAnnotated : Bool)
+      (checkTyResolve  : Bool)
+      (checkValResolve : Bool)
+      (limit           : Nat)
+      (hasNat          : Bool)
+      (hasStr          : Bool)
+      (hasPUnit        : Bool)
+      (natOpCount      : Nat)
+      (lps             : List LevelParam)
+      (tyH             : HExpr md)
+      (valH            : HExpr md)
+      (expectedTyH     : HExpr md)
+      (expectedValH    : HExpr md)
+  | indTask
+      (limit        : Nat)
+      (hasNat       : Bool)
+      (hasStr       : Bool)
+      (hasPUnit     : Bool)
+      (natOpCount   : Nat)
+      (nP           : Nat)
+      (indTrie      : FinalTrie md)
+      (block        : List (ConstantInfo md))
+      (plannedAdded : List (ConstantInfo md))
+
+instance {md : Mode} : Inhabited (HDeclTask md) :=
+  ⟨.valTask false false false false false false 0 false false false 0 [] HExpr.dummy HExpr.dummy HExpr.dummy HExpr.dummy⟩
+
+@[inline] def HDeclTask.limit {md : Mode} : HDeclTask md → Nat
+  | .valTask _ _ _ _ _ _ lim _ _ _ _ _ _ _ _ _ => lim
+  | .indTask lim _ _ _ _ _ _ _ _ => lim
+
+@[inline] def HDeclTask.hasNat {md : Mode} : HDeclTask md → Bool
+  | .valTask _ _ _ _ _ _ _ hN _ _ _ _ _ _ _ _ => hN
+  | .indTask _ hN _ _ _ _ _ _ _ => hN
+
+@[inline] def HDeclTask.hasStr {md : Mode} : HDeclTask md → Bool
+  | .valTask _ _ _ _ _ _ _ _ hS _ _ _ _ _ _ _ => hS
+  | .indTask _ _ hS _ _ _ _ _ _ => hS
+
+@[inline] def HDeclTask.hasPUnit {md : Mode} : HDeclTask md → Bool
+  | .valTask _ _ _ _ _ _ _ _ _ hP _ _ _ _ _ _ => hP
+  | .indTask _ _ _ hP _ _ _ _ _ => hP
+
+@[inline] def HDeclTask.natOpCount {md : Mode} : HDeclTask md → Nat
+  | .valTask _ _ _ _ _ _ _ _ _ _ nO _ _ _ _ _ => nO
+  | .indTask _ _ _ _ nO _ _ _ _ => nO
 
 /-- Immutable Phase-A environment sealed with `mprotect(PROT_READ)` before Phase B.
 Phase B (`nativeCheckBatch`) reads only `ctx`, `natOpCount`, `tasks`, and `failed`;
@@ -645,6 +681,82 @@ def cfkReadIndBlockGo (ws : Array UInt32) (nWords : Nat)
     if !rCi.ok then ⟨false, [], rCi.pos⟩
     else cfkReadIndBlockGo ws nWords lvls raws rem rCi.pos (rCi.val :: acc)
 
+/-- Decode one untrusted `plannedAdded` member for `CFK1` `tag = 7` parallel `indDecl`
+(tags `3 = indInfo`, `4 = ctorInfo`, `5 = recInfo`, `6 = projInfo`) directly from `raws`
+in O(1) per expression (zero `hToExprMemo`). Verified bit-for-bit against `checkBlockWithTrie`
+in parallel Phase B. -/
+def cfkReadPlannedConstInfo (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) (raws : Array (Expr .anon)) (pos : Nat) :
+    CfkRes (ConstantInfo .anon) :=
+  let dummyCI : ConstantInfo .anon := .axiomInfo ⟨.role .nat, [], .sort .zero⟩
+  let rT := cfkReadNat ws nWords pos
+  if !rT.ok then ⟨false, dummyCI, rT.pos⟩
+  else match rT.val with
+    | 3 =>
+      let rCv := cfkReadRawConstVal ws nWords raws rT.pos
+      if !rCv.ok then ⟨false, dummyCI, rCv.pos⟩
+      else
+        let rCaps := cfkReadIndCaps ws nWords rCv.pos
+        ⟨rCaps.ok, .indInfo rCv.val rCaps.val, rCaps.pos⟩
+    | 4 =>
+      let rCv := cfkReadRawConstVal ws nWords raws rT.pos
+      if !rCv.ok then ⟨false, dummyCI, rCv.pos⟩
+      else
+        let rNP := cfkReadNat ws nWords rCv.pos
+        let rNF := cfkReadNat ws nWords rNP.pos
+        ⟨rNP.ok && rNF.ok, .ctorInfo rCv.val rNP.val rNF.val, rNF.pos⟩
+    | 5 =>
+      let rCv := cfkReadRawConstVal ws nWords raws rT.pos
+      if !rCv.ok then ⟨false, dummyCI, rCv.pos⟩
+      else
+        let rMI := cfkReadNat ws nWords rCv.pos
+        let rRP := cfkReadNat ws nWords rMI.pos
+        let rNR := cfkReadNat ws nWords rRP.pos
+        if !rMI.ok || !rRP.ok || !rNR.ok || !Nat.ble rNR.val (nWords - rNR.pos) then
+          ⟨false, dummyCI, rNR.pos⟩
+        else
+          let rRs := cfkReadRawRecRulesGo ws nWords lvls raws rNR.val rNR.pos []
+          ⟨rRs.ok, .recInfo rCv.val rMI.val rRP.val rRs.val, rRs.pos⟩
+    | 6 =>
+      let rSN := cfkReadKey ws nWords rT.pos
+      if !rSN.ok then ⟨false, dummyCI, rSN.pos⟩
+      else
+        let rLps := cfkReadNatList ws nWords rSN.pos
+        if !rLps.ok then ⟨false, dummyCI, rLps.pos⟩
+        else
+          let rNP := cfkReadNat ws nWords rLps.pos
+          if !rNP.ok then ⟨false, dummyCI, rNP.pos⟩
+          else
+            let rCtor := cfkReadKey ws nWords rNP.pos
+            if !rCtor.ok then ⟨false, dummyCI, rCtor.pos⟩
+            else
+              let rNF := cfkReadNat ws nWords rCtor.pos
+              let rSS := cfkReadNat ws nWords rNF.pos
+              if !rNF.ok || !rSS.ok || !Nat.blt rSS.val lvls.size then
+                ⟨false, dummyCI, rSS.pos⟩
+              else
+                let rBodies := cfkReadRawExprIdList ws nWords raws rSS.pos
+                if !rBodies.ok then ⟨false, dummyCI, rBodies.pos⟩
+                else
+                  let rGuards := cfkReadLevelIdList ws nWords lvls rBodies.pos
+                  if !rGuards.ok then ⟨false, dummyCI, rGuards.pos⟩
+                  else
+                    let rOff := cfkReadNat ws nWords rGuards.pos
+                    ⟨rOff.ok,
+                     .projInfo ⟨rSN.val, rLps.val, rNP.val, rCtor.val, rNF.val,
+                       lvls.getD rSS.val .zero, rBodies.val.toArray, rGuards.val, rOff.val⟩,
+                     rOff.pos⟩
+    | _ => ⟨false, dummyCI, rT.pos⟩
+
+def cfkReadPlannedListGo (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) (raws : Array (Expr .anon)) :
+    Nat → Nat → List (ConstantInfo .anon) → CfkRes (List (ConstantInfo .anon))
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let rCi := cfkReadPlannedConstInfo ws nWords lvls raws pos
+    if !rCi.ok then ⟨false, [], rCi.pos⟩
+    else cfkReadPlannedListGo ws nWords lvls raws rem rCi.pos (rCi.val :: acc)
+
 def cfkReadEvItemsGo (ws : Array UInt32) (nWords : Nat) (raws : Array (Expr .anon)) :
     Nat → Nat → List (Evidence (Key .anon × Expr .anon)) →
     CfkRes (List (Evidence (Key .anon × Expr .anon)))
@@ -685,13 +797,21 @@ def cfkReadEvidencesGo (ws : Array UInt32) (nWords : Nat) (raws : Array (Expr .a
 
 /-- Linear-RC value half of `checkHDeclPairCachedExpected` (zero cache duplication). -/
 def checkHDeclValExpected {md : Mode} (fuel : Nat) (valPreAnnotated : Bool)
-    (checkValEq : Bool) (ctx : FinalHEnv md) (limit : Nat)
+    (checkValResolve : Bool) (checkValEq : Bool) (ctx : FinalHEnv md) (limit : Nat)
     (lps : List LevelParam) (tyA valH expectedValH : HExpr md)
     (cache : CheckCache md) : CacheBoolRes md :=
   if valPreAnnotated then
-    match inferCached fuel ctx 0 valH cache with
-    | .err => .err
-    | .ok vtype c5 => isDefEqCached fuel ctx 0 vtype tyA c5
+    if checkValResolve then
+      let ⟨valOk, c3a⟩ := hConstsResolveAtC ctx limit valH cache
+      if !valOk then .ok false c3a
+      else
+        match inferCached fuel ctx 0 valH c3a with
+        | .err => .err
+        | .ok vtype c5 => isDefEqCached fuel ctx 0 vtype tyA c5
+    else
+      match inferCached fuel ctx 0 valH cache with
+      | .err => .err
+      | .ok vtype c5 => isDefEqCached fuel ctx 0 vtype tyA c5
   else if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
       !hAllLevelParamsDefined lps valH then .ok false cache
   else
@@ -710,9 +830,9 @@ def checkHDeclValExpected {md : Mode} (fuel : Nat) (valPreAnnotated : Bool)
 
 /-- Linear-RC post-type-annotation half of `checkHDeclPairCachedExpected`. -/
 def checkHDeclTyPostExpected {md : Mode} (fuel : Nat) (valPreAnnotated : Bool)
-    (isThm : Bool) (checkValEq : Bool) (ctx : FinalHEnv md) (limit : Nat)
-    (lps : List LevelParam) (tyA valH expectedValH : HExpr md)
-    (cache : CheckCache md) : CacheBoolRes md :=
+    (checkValResolve : Bool) (isThm : Bool) (checkValEq : Bool)
+    (ctx : FinalHEnv md) (limit : Nat) (lps : List LevelParam)
+    (tyA valH expectedValH : HExpr md) (cache : CheckCache md) : CacheBoolRes md :=
   match inferCached fuel ctx 0 tyA cache with
   | .err => .err
   | .ok stype c2 =>
@@ -720,22 +840,28 @@ def checkHDeclTyPostExpected {md : Mode} (fuel : Nat) (valPreAnnotated : Bool)
     | .err => .err
     | .ok u c3 =>
       if isThm && !Level.isAlwaysZero u then .ok false c3
-      else checkHDeclValExpected fuel valPreAnnotated checkValEq ctx limit lps tyA valH expectedValH c3
+      else checkHDeclValExpected fuel valPreAnnotated checkValResolve checkValEq ctx limit lps tyA valH expectedValH c3
 
 /-- Phase-B pure-`HExpr` verification closing the Phase-A hint trust gap:
 checks `tyH` and `valH` with full `annotateCached` + `inferCached` + `ensureSortCached` +
 `isDefEqCached`, AND verifies `hexprEqFO tyA expectedTyH` (and when `checkValEq`,
 `hexprEqFO valA expectedValH`) so the term installed in Phase A is bit-for-bit identical
-to the ZFC-checked annotated term. When `preAnnotated`/`valPreAnnotated` is true
-(certified Phase-A annotation in mode 2), skips redundant re-annotation strictly linearly. -/
+to the ZFC-checked annotated term. When `preAnnotated`/`valPreAnnotated` is true, skips
+redundant re-annotation linearly (still running `hConstsResolveAtC` when `checkTyResolve` /
+`checkValResolve` is true for Phase-A syntactic fast-paths). -/
 def checkHDeclPairCachedExpected {md : Mode} (fuel : Nat) (preAnnotated : Bool)
-    (valPreAnnotated : Bool) (isThm : Bool) (checkValEq : Bool)
-    (ctx : FinalHEnv md) (limit : Nat) (lps : List LevelParam)
-    (tyH valH expectedTyH expectedValH : HExpr md)
+    (valPreAnnotated : Bool) (checkTyResolve : Bool) (checkValResolve : Bool)
+    (isThm : Bool) (checkValEq : Bool) (ctx : FinalHEnv md) (limit : Nat)
+    (lps : List LevelParam) (tyH valH expectedTyH expectedValH : HExpr md)
     (cache : CheckCache md) : CacheBoolRes md :=
   let cache := cache.bumpIntern
   if preAnnotated then
-    checkHDeclTyPostExpected fuel valPreAnnotated isThm checkValEq ctx limit lps tyH valH expectedValH cache
+    if checkTyResolve then
+      let ⟨tyOk, c0⟩ := hConstsResolveAtC ctx limit tyH cache
+      if !tyOk then .ok false c0
+      else checkHDeclTyPostExpected fuel valPreAnnotated checkValResolve isThm checkValEq ctx limit lps tyH valH expectedValH c0
+    else
+      checkHDeclTyPostExpected fuel valPreAnnotated checkValResolve isThm checkValEq ctx limit lps tyH valH expectedValH cache
   else if !natListNodupFO lps || !HExpr.looseBVarsBounded 0 tyH ||
       HExpr.hasFvar tyH || !hAllLevelParamsDefined lps tyH then
     .ok false cache
@@ -747,7 +873,23 @@ def checkHDeclPairCachedExpected {md : Mode} (fuel : Nat) (preAnnotated : Bool)
       | .err => .err
       | .ok tyA c1 =>
         if !hAllLevelParamsDefined lps tyA || !hexprEqFO tyA expectedTyH then .ok false c1
-        else checkHDeclTyPostExpected fuel valPreAnnotated isThm checkValEq ctx limit lps tyA valH expectedValH c1
+        else checkHDeclTyPostExpected fuel valPreAnnotated checkValResolve isThm checkValEq ctx limit lps tyA valH expectedValH c1
+
+/-- Phase-B parallel uniform inductive block verifier closing the `tag = 7` hint trust gap:
+checks `hIndShapeOkC` + `blockParts?FO` + `checkBlockWithTrie` against the O(1) persistent
+`indTrie` snapshot captured at `limit` and verifies bit-for-bit equality with `plannedAdded`. -/
+def checkIndBlockTaskCached (ctx : FinalHEnv .anon) (limit nP : Nat)
+    (indTrie : FinalTrie .anon) (block plannedAdded : List (ConstantInfo .anon))
+    (cache : CheckCache .anon) : CacheBoolRes .anon :=
+  let (shapeOk, c0, _) := hIndShapeOkC ctx limit block cache.bumpIntern (LiftCache.empty 64)
+  if !shapeOk then .ok false c0
+  else
+    match blockParts?FO nP block with
+    | none => .ok false c0
+    | some p =>
+      match checkBlockWithTrie indTrie block p ctx.natOps with
+      | .error _ => .ok false c0
+      | .ok added => .ok (constantInfoListEqFO added plannedAdded) c0
 
 /-- Transient chunk-local state for `nativeEnvAddBatch` (caches are NOT kept in `PhaseAEnv`). -/
 structure CfkPhaseAWork where
@@ -791,6 +933,33 @@ def cfkRunSyncDecl (ev : Evidences .anon) (w : CfkPhaseAWork) (d : Declaration .
     | .ok st1 =>
       let natOpCount' := if cfkIsNatOpDefnDecl d then natOpCount + 1 else natOpCount
       ⟨true, st1.ctx, st1.limit, natOpCount', st1.indTrie, tasks, st1.cache, st1.lc, st1.uc, nextPos⟩
+
+/-- Run one `CFK1` `tag = 7` parallel `indDecl` in Phase A: validates anchor/shape
+preconditions and non-back-aux freshness, captures the O(1) persistent `indTrie` snapshot
+into an `.indTask`, installs untrusted `plannedAdded` hints into `ctx` and `indTrie` via
+`seqInstallList`, and validates `hAddedRecCtorsOk` on `ctx'`. Full `checkBlockWithTrie`
+verification runs in parallel Phase B. -/
+def cfkRunParIndDecl (w : CfkPhaseAWork) (block : List (ConstantInfo .anon)) (nP : Nat)
+    (plannedAdded : List (ConstantInfo .anon)) (nextPos : Nat) : CfkPhaseAWork :=
+  match w with
+  | ⟨_, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, _⟩ =>
+    if Nat.ble 1073741823 limit || !declAnchorOkFO (.indDecl block nP) ||
+        !(basisPinHitFO block).isNone || !indParamsOkFO nP block ||
+        !(blockParts?FO nP block).isSome || plannedAdded.isEmpty ||
+        !hAddedNoBackAux ctx limit plannedAdded then
+      cfkFailWork nextPos
+    else
+      let hNat := ctx.hasNat
+      let hStr := ctx.hasStr
+      let hPU := ctx.hasPUnit
+      match seqInstallList ctx limit Env.empty indTrie lc plannedAdded.reverse with
+      | .error _ => cfkFailWork nextPos
+      | .ok (ctx', limit', _, indTrie', lc') =>
+        if !hAddedRecCtorsOk ctx' limit' plannedAdded then cfkFailWork nextPos
+        else
+          let task : HDeclTask .anon :=
+            .indTask limit hNat hStr hPU natOpCount nP indTrie block plannedAdded
+          ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, cache, lc', uc, nextPos⟩
 
 /-- Phase-A fast guard common to `mode = 1` and `mode = 2` parallel `(defn/thm/opaque)` tasks. -/
 @[inline] def cfkParallelDeclPreOk (ctx : FinalHEnv .anon) (limit : Nat)
@@ -860,9 +1029,9 @@ def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
                 else
                   let limit' := limit + 1
                   let task : HDeclTask .anon :=
-                    ⟨isThm, isDefn, false, false, limit,
-                     ctx.hasNat, ctx.hasStr, ctx.hasPUnit, natOpCount,
-                     cvRaw.levelParams, tyH, valH, pTyH, if isDefn then pValH else valH⟩
+                    .valTask isThm isDefn false false false false limit
+                      ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                      cvRaw.levelParams tyH valH pTyH (if isDefn then pValH else valH)
                   let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyH⟩
                   let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyRaw⟩
                   let hci : HConstInfo .anon :=
@@ -887,64 +1056,146 @@ def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
                 if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
                     !hAllLevelParamsDefined cvRaw.levelParams tyH then
                   cfkFailWork rHint.pos
-                else
-                  let c0 := cache.bumpIntern
-                  let ⟨tyResOk, c0a⟩ := hConstsResolveAtC ctx limit tyH c0
-                  if !tyResOk then
+                else if isThm then
+                  match hThmFastAnnot? tyH with
+                  | some tyFast =>
+                    let tyRawA := exprThmFastAnnot cvRaw.type
+                    let limit' := limit + 1
+                    let task : HDeclTask .anon :=
+                      .valTask true false true false true false limit
+                        ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                        cvRaw.levelParams tyFast valH tyFast valH
+                    let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyFast⟩
+                    let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
+                    let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.thmInfo cvH (HExpr.mkBVar 0))).refreshCaps limit'
+                    let indTrie' := indTrie.overlay (.thmInfo cvInst (.bvar 0))
+                    ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, cache, lc, uc, rHint.pos⟩
+                  | none =>
+                    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC ctx limit tyH cache.bumpIntern
+                    if !tyResOk then cfkFailWork rHint.pos
+                    else
+                      match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+                      | .err => cfkFailWork rHint.pos
+                      | .ok tyA c1 =>
+                        if !hAllLevelParamsDefined cvRaw.levelParams tyA then cfkFailWork rHint.pos
+                        else
+                          let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
+                          let limit' := limit + 1
+                          let task : HDeclTask .anon :=
+                            .valTask true false true false false false limit
+                              ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                              cvRaw.levelParams tyA valH tyA valH
+                          let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
+                          let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
+                          let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.thmInfo cvH (HExpr.mkBVar 0))).refreshCaps limit'
+                          let indTrie' := indTrie.overlay (.thmInfo cvInst (.bvar 0))
+                          ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
+                else if isDefn then
+                  if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+                      !hAllLevelParamsDefined cvRaw.levelParams valH then
                     cfkFailWork rHint.pos
+                  else if !HExpr.hasBLP tyH then
+                    if !HExpr.hasBLP valH then
+                      let limit' := limit + 1
+                      let task : HDeclTask .anon :=
+                        .valTask false false true true true true limit
+                          ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                          cvRaw.levelParams tyH valH tyH valH
+                      let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyH⟩
+                      let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.defnInfo cvH valH rHint.val)).refreshCaps limit'
+                      let indTrie' := indTrie.overlay (.defnInfo cvRaw valRaw rHint.val)
+                      ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, cache, lc, uc, rHint.pos⟩
+                    else
+                      let ⟨valResOk, c0a⟩ := hConstsResolveAtC ctx limit valH cache.bumpIntern
+                      if !valResOk then cfkFailWork rHint.pos
+                      else
+                        match annotateCached cfPhaseAFuel ctx false 0 valH c0a with
+                        | .err => cfkFailWork rHint.pos
+                        | .ok valA c1 =>
+                          if !hAllLevelParamsDefined cvRaw.levelParams valA then cfkFailWork rHint.pos
+                          else
+                            let (valRawA, uc1) := hUnliftIfChanged valRaw valH valA uc
+                            let limit' := limit + 1
+                            let task : HDeclTask .anon :=
+                              .valTask false false true true true false limit
+                                ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                                cvRaw.levelParams tyH valA tyH valA
+                            let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyH⟩
+                            let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.defnInfo cvH valA rHint.val)).refreshCaps limit'
+                            let indTrie' := indTrie.overlay (.defnInfo cvRaw valRawA rHint.val)
+                            ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
                   else
-                    match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
-                    | .err => cfkFailWork rHint.pos
-                    | .ok tyA c1 =>
-                      if !hAllLevelParamsDefined cvRaw.levelParams tyA then
-                        cfkFailWork rHint.pos
-                      else if isDefn then
-                        if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
-                            !hAllLevelParamsDefined cvRaw.levelParams valH then
-                          cfkFailWork rHint.pos
+                    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC ctx limit tyH cache.bumpIntern
+                    if !tyResOk then cfkFailWork rHint.pos
+                    else
+                      match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+                      | .err => cfkFailWork rHint.pos
+                      | .ok tyA c1 =>
+                        if !hAllLevelParamsDefined cvRaw.levelParams tyA then cfkFailWork rHint.pos
+                        else if !HExpr.hasBLP valH then
+                          let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
+                          let limit' := limit + 1
+                          let task : HDeclTask .anon :=
+                            .valTask false false true true false true limit
+                              ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                              cvRaw.levelParams tyA valH tyA valH
+                          let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
+                          let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
+                          let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.defnInfo cvH valH rHint.val)).refreshCaps limit'
+                          let indTrie' := indTrie.overlay (.defnInfo cvInst valRaw rHint.val)
+                          ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
                         else
                           let ⟨valResOk, c1a⟩ := hConstsResolveAtC ctx limit valH c1
-                          if !valResOk then
-                            cfkFailWork rHint.pos
+                          if !valResOk then cfkFailWork rHint.pos
                           else
                             match annotateCached cfPhaseAFuel ctx false 0 valH c1a with
                             | .err => cfkFailWork rHint.pos
                             | .ok valA c2 =>
-                              if !hAllLevelParamsDefined cvRaw.levelParams valA then
-                                cfkFailWork rHint.pos
+                              if !hAllLevelParamsDefined cvRaw.levelParams valA then cfkFailWork rHint.pos
                               else
                                 let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
                                 let (valRawA, uc2) := hUnliftIfChanged valRaw valH valA uc1
                                 let limit' := limit + 1
                                 let task : HDeclTask .anon :=
-                                  ⟨false, false, true, true, limit,
-                                   ctx.hasNat, ctx.hasStr, ctx.hasPUnit, natOpCount,
-                                   cvRaw.levelParams, tyA, valA, tyA, valA⟩
+                                  .valTask false false true true false false limit
+                                    ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                                    cvRaw.levelParams tyA valA tyA valA
                                 let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
                                 let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
-                                let hci : HConstInfo .anon := .defnInfo cvH valA rHint.val
-                                let ci : ConstantInfo .anon := .defnInfo cvInst valRawA rHint.val
-                                let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                                let indTrie' := indTrie.overlay ci
+                                let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.defnInfo cvH valA rHint.val)).refreshCaps limit'
+                                let indTrie' := indTrie.overlay (.defnInfo cvInst valRawA rHint.val)
                                 ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c2, lc, uc2, rHint.pos⟩
-                      else
-                        -- For `thmDecl` and `opaqueDecl`, Phase A annotates only `tyH`;
-                        -- `valH` is annotated and type-checked in parallel Phase B.
-                        let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
-                        let limit' := limit + 1
-                        let task : HDeclTask .anon :=
-                          ⟨isThm, false, true, false, limit,
-                           ctx.hasNat, ctx.hasStr, ctx.hasPUnit, natOpCount,
-                           cvRaw.levelParams, tyA, valH, tyA, valH⟩
-                        let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
-                        let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
-                        let hci : HConstInfo .anon :=
-                          if isThm then .thmInfo cvH (HExpr.mkBVar 0) else .axiomInfo cvH
-                        let ci : ConstantInfo .anon :=
-                          if isThm then .thmInfo cvInst (.bvar 0) else .axiomInfo cvInst
-                        let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                        let indTrie' := indTrie.overlay ci
-                        ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
+                else
+                  if !HExpr.hasBLP tyH then
+                    let limit' := limit + 1
+                    let task : HDeclTask .anon :=
+                      .valTask false false true false true false limit
+                        ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                        cvRaw.levelParams tyH valH tyH valH
+                    let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyH⟩
+                    let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.axiomInfo cvH)).refreshCaps limit'
+                    let indTrie' := indTrie.overlay (.axiomInfo cvRaw)
+                    ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, cache, lc, uc, rHint.pos⟩
+                  else
+                    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC ctx limit tyH cache.bumpIntern
+                    if !tyResOk then cfkFailWork rHint.pos
+                    else
+                      match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+                      | .err => cfkFailWork rHint.pos
+                      | .ok tyA c1 =>
+                        if !hAllLevelParamsDefined cvRaw.levelParams tyA then cfkFailWork rHint.pos
+                        else
+                          let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
+                          let limit' := limit + 1
+                          let task : HDeclTask .anon :=
+                            .valTask false false true false false false limit
+                              ctx.hasNat ctx.hasStr ctx.hasPUnit natOpCount
+                              cvRaw.levelParams tyA valH tyA valH
+                          let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
+                          let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
+                          let ctx' := (ctx.insertSlot (UInt32.ofNat limit') (.axiomInfo cvH)).refreshCaps limit'
+                          let indTrie' := indTrie.overlay (.axiomInfo cvInst)
+                          ⟨true, ctx', limit', natOpCount, indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
             else
               cfkFailWork rHint.pos
 
@@ -993,6 +1244,23 @@ def cfkProcessDeclsGo (ws : Array UInt32) (nWords : Nat)
               if !rCv.ok then cfkFailWork rCv.pos
               else cfkProcessDeclsGo ws nWords lvls tbl ev rem
                 (cfkRunSyncDecl ev w0 (.quotDecl rQk.val rCv.val) rCv.pos)
+          | 7 =>
+            let rNP := cfkReadNat ws nWords rTag.pos
+            let rBL := cfkReadNat ws nWords rNP.pos
+            if !rNP.ok || !rBL.ok || !Nat.ble rBL.val (nWords - rBL.pos) then
+              cfkFailWork rBL.pos
+            else
+              let rBlk := cfkReadIndBlockGo ws nWords lvls tbl.rawExprs rBL.val rBL.pos []
+              if !rBlk.ok then cfkFailWork rBlk.pos
+              else
+                let rPL := cfkReadNat ws nWords rBlk.pos
+                if !rPL.ok || !Nat.ble rPL.val (nWords - rPL.pos) then
+                  cfkFailWork rPL.pos
+                else
+                  let rPlan := cfkReadPlannedListGo ws nWords lvls tbl.rawExprs rPL.val rPL.pos []
+                  if !rPlan.ok then cfkFailWork rPlan.pos
+                  else cfkProcessDeclsGo ws nWords lvls tbl ev rem
+                    (cfkRunParIndDecl w0 rBlk.val rNP.val rPlan.val rPlan.pos)
           | _ => cfkFailWork rTag.pos
 
 /-! ## The 7 Exported Placed ABI Roots -/
@@ -1003,7 +1271,7 @@ def nativeEnvEmpty (capHint : Nat) : PhaseAEnv :=
   let small := Nat.ble capHint 64
   let indCache :=
     if small then CheckCache.empty 256 512 512 128
-    else CheckCache.empty 4096 8192 8192 2048
+    else CheckCache.empty 8192 16384 16384 4096
   let lc := LiftCache.empty (if small then 256 else 4096)
   let uc := UnliftCache.empty (if small then 256 else 4096)
   ⟨FinalHEnv.empty cap true, 0, 0, KeyTrie.empty, [], Array.emptyWithCapacity capHint,
@@ -1089,13 +1357,21 @@ def checkBatchLoop (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     else
       let t := tasks.getD i default
       let taskCtx := cfTaskCtx ctx envNatOpCount t
-      let cIn := if Nat.ble wc.limit t.limit then wc.cache else CheckCache.empty 256 512 512 128
-      match checkHDeclPairCachedExpected fuel t.preAnnotated t.valPreAnnotated t.isThm t.checkValEq
-          taskCtx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cIn with
-      | .ok true c1 =>
-        checkBatchLoop ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, t.limit⟩
-      | .ok false _ => cfCheckErrBit + i
-      | .err => cfCheckErrBit + i
+      let cIn := if Nat.ble wc.limit t.limit then wc.cache else CheckCache.empty 16384 32768 32768 8192
+      match t with
+      | .valTask isThm checkValEq preAnn valPreAnn chkTyRes chkValRes tLim _ _ _ _ lps tyH valH expTyH expValH =>
+        match checkHDeclPairCachedExpected fuel preAnn valPreAnn chkTyRes chkValRes isThm checkValEq
+            taskCtx tLim lps tyH valH expTyH expValH cIn with
+        | .ok true c1 =>
+          checkBatchLoop ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, tLim⟩
+        | .ok false _ => cfCheckErrBit + i
+        | .err => cfCheckErrBit + i
+      | .indTask tLim _ _ _ _ nP indTrie block plannedAdded =>
+        match checkIndBlockTaskCached taskCtx tLim nP indTrie block plannedAdded cIn with
+        | .ok true c1 =>
+          checkBatchLoop ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, tLim⟩
+        | .ok false _ => cfCheckErrBit + i
+        | .err => cfCheckErrBit + i
 
 def checkBatchLoopKeep (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     (tasks : Array (HDeclTask .anon)) (fuel : Nat) (hi : Nat) :
@@ -1106,13 +1382,21 @@ def checkBatchLoopKeep (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     else
       let t := tasks.getD i default
       let taskCtx := cfTaskCtx ctx envNatOpCount t
-      let cIn := if Nat.ble wc.limit t.limit then wc.cache else CheckCache.empty 256 512 512 128
-      match checkHDeclPairCachedExpected fuel t.preAnnotated t.valPreAnnotated t.isThm t.checkValEq
-          taskCtx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cIn with
-      | .ok true c1 =>
-        checkBatchLoopKeep ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, t.limit⟩
-      | .ok false c1 => ⟨cfCheckErrBit + i, ⟨c1, t.limit⟩⟩
-      | .err => ⟨cfCheckErrBit + i, ⟨CheckCache.empty 8 8 8 8, 0⟩⟩
+      let cIn := if Nat.ble wc.limit t.limit then wc.cache else CheckCache.empty 16384 32768 32768 8192
+      match t with
+      | .valTask isThm checkValEq preAnn valPreAnn chkTyRes chkValRes tLim _ _ _ _ lps tyH valH expTyH expValH =>
+        match checkHDeclPairCachedExpected fuel preAnn valPreAnn chkTyRes chkValRes isThm checkValEq
+            taskCtx tLim lps tyH valH expTyH expValH cIn with
+        | .ok true c1 =>
+          checkBatchLoopKeep ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, tLim⟩
+        | .ok false c1 => ⟨cfCheckErrBit + i, ⟨c1, tLim⟩⟩
+        | .err => ⟨cfCheckErrBit + i, ⟨CheckCache.empty 8 8 8 8, 0⟩⟩
+      | .indTask tLim _ _ _ _ nP indTrie block plannedAdded =>
+        match checkIndBlockTaskCached taskCtx tLim nP indTrie block plannedAdded cIn with
+        | .ok true c1 =>
+          checkBatchLoopKeep ctx envNatOpCount tasks fuel hi rem (i + 1) (checked + 1) ⟨c1, tLim⟩
+        | .ok false c1 => ⟨cfCheckErrBit + i, ⟨c1, tLim⟩⟩
+        | .err => ⟨cfCheckErrBit + i, ⟨CheckCache.empty 8 8 8 8, 0⟩⟩
 
 /-- Root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env` using one
 warm thread-local `WorkerCache`. Returns `hi - lo` on 100% accept, or

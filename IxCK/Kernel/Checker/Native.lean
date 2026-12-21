@@ -3411,8 +3411,8 @@ def hConstsResolveAtMemoGo {md : Mode} (ctx : FinalHEnv md) (limit tag : Nat)
 
 @[inline] def hConstsResolveAtC {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (e : HExpr md)
     (c : CheckCache md) : HResolveCacheRes md :=
-  let natOk := ctx.natLitSupportedAt limit
-  let strOk := ctx.strLitSupportedAt limit
+  let natOk := ctx.hasNat
+  let strOk := ctx.hasStr
   if hIsSmallMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, c⟩
   else
     match c with
@@ -5145,5 +5145,29 @@ def checkHDeclPairSplitCached {md : Mode} (fuel : Nat) (tyPreAnnot valPreAnnot :
       | .ok tyA c1 =>
         if !hAllLevelParamsDefined lps tyA then .ok false c1
         else checkHDeclTyPostSplitCached fuel valPreAnnot isThm ctx limit lps tyA valH c1
+
+/-- Pure O(binder depth) outer-`∀` syntactic fast-path for `mode = 2` theorem types:
+when every domain and the final body of an outer `∀`-telescope has `!HExpr.hasBLP`
+(so no inner `lam`/`forallE`/`letE`/`proj`), every outer `∀` binder sits in a `Prop`
+theorem type and receives `pw := .ifAllZero []`, skipping Phase-A `annotateCached`. -/
+def hThmFastAnnot? {md : Mode} : HExpr md → Option (HExpr md)
+  | e@(.forallE _ _ ty body bm) =>
+    if HExpr.hasBLP ty then none
+    else match hThmFastAnnot? body with
+      | none => none
+      | some body' =>
+        let bm' : BinderMeta := { bm with pw := .ifAllZero [] }
+        if pwEqFO bm.pw (.ifAllZero []) && hexprEqFO body body' then
+          some e
+        else
+          some (HExpr.mkForallE ty body' bm')
+  | e =>
+    if HExpr.hasBLP e then none else some e
+
+/-- Matching O(binder depth) outer-`∀` raw `Expr` mirror of `hThmFastAnnot?`
+(zero `hToExprMemo` / `UnliftCache` / `hexprEqFO`). -/
+def exprThmFastAnnot {md : Mode} : Expr md → Expr md
+  | .forallE ty body bm => .forallE ty (exprThmFastAnnot body) { bm with pw := .ifAllZero [] }
+  | e => e
 
 end Ix.Kernel

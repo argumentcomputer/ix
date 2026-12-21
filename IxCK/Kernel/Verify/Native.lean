@@ -2642,15 +2642,15 @@ private theorem hConstsResolveAtMemoGo_sound {md : Mode} {ctx : FinalHEnv md} {l
             exact ⟨fun _ => hok, sm1.set_opOk hsm1 heW hok⟩
 
 theorem hConstsResolveAtC_sound {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : Env md}
-    (hag : HEnvAgree ctx limit env) {e : HExpr md} {c : CheckCache md}
+    (hag : HEnvAgree ctx limit env) (hcaps : FinalHCapsMatch ctx env) {e : HExpr md} {c : CheckCache md}
     (heW : e.Wf) (hc : c.Ok env) :
     ((hConstsResolveAtC ctx limit e c).ok = true → e.toExpr.constsResolve env = true) ∧
     (hConstsResolveAtC ctx limit e c).cache.Ok env := by
   unfold hConstsResolveAtC; dsimp only
-  have hnat : ctx.natLitSupportedAt limit = true → natLitSupported env = true :=
-    fun h => natLitSupportedAt_eq hag ▸ h
-  have hstr : ctx.strLitSupportedAt limit = true → strLitSupported env = true :=
-    fun h => strLitSupportedAt_eq hag ▸ h
+  have hnat : ctx.hasNat = true → natLitSupported env = true :=
+    fun h => hcaps.1 ▸ h
+  have hstr : ctx.hasStr = true → strLitSupported env = true :=
+    fun h => hcaps.2.1 ▸ h
   by_cases hsm : hIsSmallMeta e.metaW = true
   · rw [ite_eq_left hsm]
     exact ⟨hConstsResolveAtFlags_sound hag hnat hstr, hc⟩
@@ -4022,7 +4022,7 @@ theorem checkConstantValCached_rulesJ {md : Mode} {J : Judgements md} (hJ : Rule
     cases hf : cv.type.hasFvar with
     | false => rfl
     | true => exact absurd hf hfv
-  obtain ⟨hcrImp, hc0'⟩ := hConstsResolveAtC_sound hag htyW hc0
+  obtain ⟨hcrImp, hc0'⟩ := hConstsResolveAtC_sound hag hfa.caps htyW hc0
   rcases hrc0 : hConstsResolveAtC ctx limit tyH cache0 with ⟨resOk, c0⟩
   simp only [hrc0] at hcrImp hc0' h
   by_cases hok : resOk = true
@@ -5012,7 +5012,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
         cases hf : value.hasFvar with
         | false => rfl
         | true => exact absurd hf hfvv
-      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hvalW hc1i
+      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hfa.caps hvalW hc1i
       rcases hcr : hConstsResolveAtC ctx limit valH c1i with ⟨resOk, c1a⟩
       simp only [hcr] at hcrImp hc1a h
       by_cases hrok : resOk = true
@@ -5194,7 +5194,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
             cases hf : value.hasFvar with
             | false => rfl
             | true => exact absurd hf hfvv
-          obtain ⟨hcrImp, hc3a⟩ := hConstsResolveAtC_sound hag hvalW hc3i
+          obtain ⟨hcrImp, hc3a⟩ := hConstsResolveAtC_sound hag hfa.caps hvalW hc3i
           rcases hcr : hConstsResolveAtC ctx limit valH c3i with ⟨resOk, c3a⟩
           simp only [hcr] at hcrImp hc3a h
           by_cases hrok : resOk = true
@@ -5304,7 +5304,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
         cases hf : value.hasFvar with
         | false => rfl
         | true => exact absurd hf hfvv
-      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hvalW hc1i
+      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hfa.caps hvalW hc1i
       rcases hcr : hConstsResolveAtC ctx limit valH c1i with ⟨resOk, c1a⟩
       simp only [hcr] at hcrImp hc1a h
       by_cases hrok : resOk = true
@@ -5634,7 +5634,7 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
         cases hf : value.hasFvar with
         | false => rfl
         | true => exact absurd hf hfvv
-      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hvalW hc1i
+      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hfa.caps hvalW hc1i
       rcases hcr : hConstsResolveAtC ctx limit valH c1i with ⟨resOk, c1a⟩
       simp only [hcr] at hcrImp hc1a h
       by_cases hrok : resOk = true
@@ -5847,7 +5847,7 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
             cases hf : value.hasFvar with
             | false => rfl
             | true => exact absurd hf hfvv
-          obtain ⟨hcrImp, hc3a⟩ := hConstsResolveAtC_sound hag hvalW hc3i
+          obtain ⟨hcrImp, hc3a⟩ := hConstsResolveAtC_sound hag hfa.caps hvalW hc3i
           rcases hcr : hConstsResolveAtC ctx limit valH c3i with ⟨resOk, c3a⟩
           simp only [hcr] at hcrImp hc3a h
           by_cases hrok : resOk = true
@@ -5962,7 +5962,7 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
         cases hf : value.hasFvar with
         | false => rfl
         | true => exact absurd hf hfvv
-      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hvalW hc1i
+      obtain ⟨hcrImp, hc1a⟩ := hConstsResolveAtC_sound hag hfa.caps hvalW hc1i
       rcases hcr : hConstsResolveAtC ctx limit valH c1i with ⟨resOk, c1a⟩
       simp only [hcr] at hcrImp hc1a h
       by_cases hrok : resOk = true
@@ -6224,7 +6224,7 @@ theorem checkHDeclPairCached_sound {md : Mode} {env : Env md} {ctx : FinalHEnv m
     cases h0 : tyH.toExpr.looseBVarsBounded 0 with
     | true => rfl
     | false => rw [h0] at hlbT0; exact nomatch hlbT0
-  obtain ⟨htyImp, hc0⟩ := hConstsResolveAtC_sound hag htyW hcB
+  obtain ⟨htyImp, hc0⟩ := hConstsResolveAtC_sound hag hfa.caps htyW hcB
   rcases hrc0 : hConstsResolveAtC ctx limit tyH cache.bumpIntern with ⟨tyOk, c0⟩
   simp only [hrc0] at htyImp hc0 h
   by_cases htyok : tyOk = true
@@ -6273,7 +6273,7 @@ theorem checkHDeclPairCached_sound {md : Mode} {env : Env md} {ctx : FinalHEnv m
           cases h0 : valH.toExpr.looseBVarsBounded 0 with
           | true => rfl
           | false => rw [h0] at hlbV0; exact nomatch hlbV0
-        obtain ⟨hvalImp, hc3a⟩ := hConstsResolveAtC_sound hag hvalW hc3
+        obtain ⟨hvalImp, hc3a⟩ := hConstsResolveAtC_sound hag hfa.caps hvalW hc3
         rcases hrcV : hConstsResolveAtC ctx limit valH c3 with ⟨valOk, c3a⟩
         simp only [hrcV] at hvalImp hc3a h
         by_cases hvalok : valOk = true
@@ -6298,5 +6298,255 @@ theorem checkHDeclPairCached_sound {md : Mode} {env : Env md} {ctx : FinalHEnv m
             exact ⟨hc', hnd, hlbT, hfvT, hlbV, hfvV,
               tyA.toExpr, valA.toExpr, stype.toExpr, vtype.toExpr, u,
               hlpT, hlpV, hAnnT, hInfT, hSortT, hthmZ, hAnnV, hInfV, hDefV rfl⟩
+
+/-- Pure syntactic relation for `hThmFastAnnot?` (outer `∀`-telescope over `!exprHasBLP` domains/body). -/
+inductive ThmFastRel {md : Mode} : Expr md → Expr md → Prop where
+  | leaf {e : Expr md} (hblp : exprHasBLP e = false) : ThmFastRel e e
+  | forallE {ty body body' : Expr md} {bm : BinderMeta}
+      (hblp : exprHasBLP ty = false) (hb : ThmFastRel body body') :
+      ThmFastRel (.forallE ty body bm) (.forallE ty body' { bm with pw := .ifAllZero [] })
+
+private theorem ThmFastRel.eq_exprThmFastAnnot {md : Mode} :
+    ∀ {a b : Expr md}, ThmFastRel a b → b = exprThmFastAnnot a
+  | .forallE _ _ _, _, .leaf hblp => nomatch hblp
+  | .bvar _, _, .leaf _ | .fvar _ _, _, .leaf _ | .sort _, _, .leaf _ | .const _ _, _, .leaf _
+  | .app _ _, _, .leaf _ | .lam _ _ _, _, .leaf _ | .letE _ _ _ _, _, .leaf _
+  | .lit _, _, .leaf _ | .proj _ _ _, _, .leaf _ => rfl
+  | .forallE _ _ _, _, .forallE _ hb => by
+    simp only [exprThmFastAnnot, hb.eq_exprThmFastAnnot]
+
+private def exprForallDepth {md : Mode} : Expr md → Nat
+  | .forallE _ b _ => exprForallDepth b + 1
+  | _ => 0
+
+private theorem exprForallDepth_inst1_fvar {md : Mode} {d : Nat} {ty : Expr md} :
+    ∀ (e : Expr md) (k : Nat), exprForallDepth (e.instantiate1 (.fvar d ty) k) = exprForallDepth e
+  | .bvar i, k => by unfold Expr.instantiate1; split; rfl; split <;> rfl
+  | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ | .app _ _, _
+  | .lam _ _ _, _ | .letE _ _ _ _, _ | .proj _ _ _, _ => rfl
+  | .forallE _ b _, k => by
+    simp only [Expr.instantiate1, exprForallDepth, exprForallDepth_inst1_fvar b (k + 1)]
+
+private theorem expr_fvarRange_zero_of_hasFvar_false {md : Mode} :
+    ∀ (e : Expr md), e.hasFvar = false → e.fvarRange = 0
+  | .bvar _, _ | .sort _, _ | .const _ _, _ | .lit _, _ => rfl
+  | .fvar _ _, h => nomatch h
+  | .app f a, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarRange, expr_fvarRange_zero_of_hasFvar_false f h.1, expr_fvarRange_zero_of_hasFvar_false a h.2]
+  | .lam t b _, h | .forallE t b _, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarRange, expr_fvarRange_zero_of_hasFvar_false t h.1, expr_fvarRange_zero_of_hasFvar_false b h.2]
+  | .letE t v b _, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarRange, expr_fvarRange_zero_of_hasFvar_false t h.1.1,
+      expr_fvarRange_zero_of_hasFvar_false v h.1.2, expr_fvarRange_zero_of_hasFvar_false b h.2]
+  | .proj _ _ sub, h => expr_fvarRange_zero_of_hasFvar_false sub h
+
+private theorem exprHasBLP_inst1_nt {md : Mode} {v : Expr md} (hv : exprHasBLP v = false) :
+    ∀ (e : Expr md) (k : Nat), exprHasBLP e = false → exprHasBLP (e.instantiate1 v k) = false
+  | .bvar i, k, _ => by unfold Expr.instantiate1; split; exact hv; split <;> rfl
+  | .fvar _ _, _, _ | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => rfl
+  | .app f a, k, h => by
+    simp only [exprHasBLP, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiate1, exprHasBLP, exprHasBLP_inst1_nt hv f k h.1, exprHasBLP_inst1_nt hv a k h.2, Bool.or_self]
+  | .lam _ _ _, _, h | .forallE _ _ _, _, h | .letE _ _ _ _, _, h | .proj _ _ _, _, h => nomatch h
+
+private theorem ThmFastRel.inst1 {md : Mode} {v : Expr md} (hv : exprHasBLP v = false) :
+    ∀ {a b : Expr md} (k : Nat), ThmFastRel a b → ThmFastRel (a.instantiate1 v k) (b.instantiate1 v k)
+  | _, _, k, .leaf hblp => .leaf (exprHasBLP_inst1_nt hv _ k hblp)
+  | _, _, k, .forallE hblp hb =>
+    .forallE (exprHasBLP_inst1_nt hv _ k hblp) (hb.inst1 hv (k + 1))
+
+private theorem ThmFastRel.looseBVarsBounded {md : Mode} :
+    ∀ {a b : Expr md} (k : Nat), ThmFastRel a b → b.looseBVarsBounded k = a.looseBVarsBounded k
+  | _, _, _, .leaf _ => rfl
+  | _, _, k, .forallE _ hb => by
+    simp only [Expr.looseBVarsBounded, hb.looseBVarsBounded (k + 1)]
+
+private theorem ThmFastRel.hasFvar {md : Mode} :
+    ∀ {a b : Expr md}, ThmFastRel a b → b.hasFvar = a.hasFvar
+  | _, _, .leaf _ => rfl
+  | _, _, .forallE _ hb => by simp only [Expr.hasFvar, hb.hasFvar]
+
+private theorem ThmFastRel.fvarRange {md : Mode} :
+    ∀ {a b : Expr md}, ThmFastRel a b → b.fvarRange = a.fvarRange
+  | _, _, .leaf _ => rfl
+  | _, _, .forallE _ hb => by simp only [Expr.fvarRange, hb.fvarRange]
+
+private theorem ThmFastRel.allLevelParamsDefined {md : Mode} (lps : List LevelParam) :
+    ∀ {a b : Expr md}, ThmFastRel a b →
+      a.allLevelParamsDefined lps = true → b.allLevelParamsDefined lps = true
+  | _, _, .leaf _, h => h
+  | _, _, .forallE _ hb, h => by
+    simp only [Expr.allLevelParamsDefined, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1.1, hb.allLevelParamsDefined lps h.1.2⟩, by simp [PropWhen.paramsDefined_ifAllZero]⟩
+
+private theorem abstract1_instantiate1_fvar_closed {md : Mode} {d : Nat} {ty : Expr md} :
+    ∀ (e : Expr md) (k : Nat), e.fvarRange ≤ d → e.looseBVarsBounded (k + 1) = true →
+      (e.instantiate1 (.fvar d ty) k).abstract1 d k = e
+  | .bvar i, k, _, hlb => by
+    simp only [Expr.looseBVarsBounded, decide_eq_true_eq] at hlb
+    unfold Expr.instantiate1
+    by_cases heq : i = k
+    · subst heq; simp [Expr.abstract1]
+    · have hlt : ¬ (i > k) := by omega
+      simp [heq, hlt, Expr.abstract1]
+  | .fvar idx ty', k, hfv, _ => by
+    simp only [Expr.fvarRange] at hfv
+    have hne : idx ≠ d := by omega
+    simp [Expr.instantiate1, Expr.abstract1, hne]
+  | .sort _, _, _, _ | .const _ _, _, _, _ | .lit _, _, _, _ => rfl
+  | .app f a, k, hfv, hlb => by
+    simp only [Expr.fvarRange, Nat.max_le] at hfv
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar_closed f k hfv.1 hlb.1,
+      abstract1_instantiate1_fvar_closed a k hfv.2 hlb.2]
+  | .lam t b _, k, hfv, hlb | .forallE t b _, k, hfv, hlb => by
+    simp only [Expr.fvarRange, Nat.max_le] at hfv
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar_closed t k hfv.1 hlb.1,
+      abstract1_instantiate1_fvar_closed b (k + 1) hfv.2 hlb.2]
+  | .letE t v b _, k, hfv, hlb => by
+    simp only [Expr.fvarRange, Nat.max_le] at hfv
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar_closed t k hfv.1.1 hlb.1.1,
+      abstract1_instantiate1_fvar_closed v k hfv.1.2 hlb.1.2,
+      abstract1_instantiate1_fvar_closed b (k + 1) hfv.2 hlb.2]
+  | .proj s i sub, k, hfv, hlb => by
+    simp only [Expr.fvarRange] at hfv
+    simp only [Expr.looseBVarsBounded] at hlb
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar_closed sub k hfv hlb]
+
+private theorem fvarRange_inst1_fvar {md : Mode} {d : Nat} {ty : Expr md}
+    (hty : ty.fvarRange ≤ d) :
+    ∀ (e : Expr md) (k : Nat), e.fvarRange ≤ d → (e.instantiate1 (.fvar d ty) k).fvarRange ≤ d + 1
+  | .bvar i, k, _ => by
+    unfold Expr.instantiate1
+    split
+    · simp only [Expr.fvarRange]; omega
+    · split <;> simp [Expr.fvarRange]
+  | .fvar idx _, _, hfv => by simp only [Expr.instantiate1, Expr.fvarRange] at hfv ⊢; omega
+  | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => by simp [Expr.instantiate1, Expr.fvarRange]
+  | .app f a, k, hfv => by
+    simp only [Expr.fvarRange, Nat.max_le] at hfv
+    simp only [Expr.instantiate1, Expr.fvarRange, Nat.max_le]
+    exact ⟨fvarRange_inst1_fvar hty f k hfv.1, fvarRange_inst1_fvar hty a k hfv.2⟩
+  | .lam t b _, k, hfv | .forallE t b _, k, hfv => by
+    simp only [Expr.fvarRange, Nat.max_le] at hfv
+    simp only [Expr.instantiate1, Expr.fvarRange, Nat.max_le]
+    exact ⟨fvarRange_inst1_fvar hty t k hfv.1, fvarRange_inst1_fvar hty b (k + 1) hfv.2⟩
+  | .letE t v b _, k, hfv => by
+    simp only [Expr.fvarRange, Nat.max_le] at hfv
+    simp only [Expr.instantiate1, Expr.fvarRange, Nat.max_le]
+    exact ⟨⟨fvarRange_inst1_fvar hty t k hfv.1.1, fvarRange_inst1_fvar hty v k hfv.1.2⟩,
+      fvarRange_inst1_fvar hty b (k + 1) hfv.2⟩
+  | .proj _ _ sub, k, hfv => fvarRange_inst1_fvar hty sub k hfv
+
+theorem annot_refl_no_blp {md : Mode} {d : Nat} :
+    ∀ {e : Expr md}, exprHasBLP e = false → e.fvarRange ≤ d → Rules.Annot d e e
+  | .bvar _, _, _ => .bvar
+  | .fvar _ _, _, hfv => .fvar (by simp [Expr.fvarRange] at hfv; omega)
+  | .sort _, _, _ => .sort
+  | .const _ _, _, _ => .const
+  | .lit _, _, _ => .lit
+  | .app f a, hblp, hfv => by
+    simp only [exprHasBLP, Bool.or_eq_false_iff] at hblp
+    simp only [Expr.fvarRange, Nat.max_le] at hfv
+    exact .app (annot_refl_no_blp hblp.1 hfv.1) (annot_refl_no_blp hblp.2 hfv.2)
+  | .lam _ _ _, hblp, _ | .forallE _ _ _, hblp, _ | .letE _ _ _ _, hblp, _ | .proj _ _ _, hblp, _ =>
+    nomatch hblp
+
+theorem annot_refl_no_blp_zero {md : Mode} {e : Expr md}
+    (hblp : exprHasBLP e = false) (hfv : e.hasFvar = false) : Rules.Annot 0 e e :=
+  annot_refl_no_blp hblp (by have h0 := expr_fvarRange_zero_of_hasFvar_false e hfv; omega)
+
+private theorem ThmFastRel.annot {md : Mode} (n : Nat) :
+    ∀ {a b : Expr md} {d : Nat}, exprForallDepth a ≤ n → ThmFastRel a b →
+      a.fvarRange ≤ d → a.looseBVarsBounded 0 = true → Rules.Annot d a b
+  | _, _, _, _, .leaf hblp, hfv, _ => annot_refl_no_blp hblp hfv
+  | .forallE ty body bm, .forallE _ body' _, d, hdep, .forallE hblp hb, hfv, hlb => by
+    cases n with
+    | zero => simp [exprForallDepth] at hdep
+    | succ m =>
+      simp only [exprForallDepth] at hdep
+      simp only [Expr.fvarRange, Nat.max_le] at hfv
+      simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb
+      have htyA : Rules.Annot d ty ty := annot_refl_no_blp hblp hfv.1
+      have hfvB : (body.instantiate1 (.fvar d ty) 0).fvarRange ≤ d + 1 :=
+        fvarRange_inst1_fvar hfv.1 body 0 hfv.2
+      have hlbB : (body.instantiate1 (.fvar d ty) 0).looseBVarsBounded 0 = true :=
+        looseBVarsBounded_instantiate1 body 0 hlb.2
+      have hblpFv : exprHasBLP (Expr.fvar d ty) = false := rfl
+      have hbInst := hb.inst1 hblpFv 0
+      have hdepB : exprForallDepth (body.instantiate1 (.fvar d ty) 0) ≤ m := by
+        rw [exprForallDepth_inst1_fvar]; omega
+      have hbA := ThmFastRel.annot m hdepB hbInst hfvB hlbB
+      have habs : (body'.instantiate1 (.fvar d ty) 0).abstract1 d 0 = body' :=
+        abstract1_instantiate1_fvar_closed body' 0 (hb.fvarRange.symm ▸ hfv.2)
+          (hb.looseBVarsBounded 1 ▸ hlb.2)
+      have hres := Rules.Annot.forallE (d := d) (mb := bm) (pw := .ifAllZero []) htyA hbA
+      rwa [habs] at hres
+
+theorem hThmFastAnnot?_spec {md : Mode} :
+    ∀ {e e' : HExpr md}, e.Wf → hThmFastAnnot? e = some e' →
+      e'.Wf ∧
+      e'.toExpr = exprThmFastAnnot e.toExpr ∧
+      (e.toExpr.hasFvar = false → e.toExpr.looseBVarsBounded 0 = true →
+        Rules.Annot 0 e.toExpr e'.toExpr) ∧
+      (∀ k, e'.toExpr.looseBVarsBounded k = e.toExpr.looseBVarsBounded k) ∧
+      e'.toExpr.hasFvar = e.toExpr.hasFvar ∧
+      (∀ lps, e.toExpr.allLevelParamsDefined lps = true → e'.toExpr.allLevelParamsDefined lps = true) := by
+  have hrel : ∀ {e e' : HExpr md}, e.Wf → hThmFastAnnot? e = some e' →
+      e'.Wf ∧ ThmFastRel e.toExpr e'.toExpr := by
+    intro e
+    induction e with
+    | forallE hh mm ty body bm _ ihb =>
+      intro e' heW h
+      unfold hThmFastAnnot? at h
+      by_cases ht : HExpr.hasBLP ty = true
+      · rw [ite_eq_left ht] at h; exact nomatch h
+      rw [ite_eq_right ht] at h
+      have htF : exprHasBLP ty.toExpr = false := by
+        rw [← heW.inv_forallE.1.hasBLP_eq]
+        cases h0 : HExpr.hasBLP ty <;> simp_all
+      cases hb : hThmFastAnnot? body with
+      | none => rw [hb] at h; exact nomatch h
+      | some body' =>
+        rw [hb] at h; dsimp only at h
+        obtain ⟨hbW, hbR⟩ := ihb heW.inv_forallE.2 hb
+        by_cases hsame : (pwEqFO bm.pw (.ifAllZero []) && hexprEqFO body body') = true
+        · rw [ite_eq_left hsame] at h; cases h
+          simp only [Bool.and_eq_true, pwEqFO_eq] at hsame
+          have hpw : bm.pw = .ifAllZero [] := eq_of_beq hsame.1
+          have hbe : body = body' := HExpr.Wf.eq_of_hexprEqFO heW.inv_forallE.2 hbW hsame.2
+          subst hbe
+          have hbm : ({ bm with pw := .ifAllZero [] } : BinderMeta) = bm := by
+            cases bm; simp_all
+          exact ⟨heW, hbm ▸ .forallE htF hbR⟩
+        · rw [ite_eq_right hsame] at h; cases h
+          exact ⟨.forallE _ heW.inv_forallE.1 hbW, .forallE htF hbR⟩
+    | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | app _ _ _ _ | lam _ _ _ _ _
+      | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+      intro e' heW h
+      unfold hThmFastAnnot? at h
+      split at h
+      · exact nomatch h
+      · rename_i hnf
+        cases h
+        exact ⟨heW, .leaf (by
+          rw [← heW.hasBLP_eq]
+          cases h0 : HExpr.hasBLP _ <;> simp_all)⟩
+  intro e e' heW h
+  obtain ⟨he'W, hr⟩ := hrel heW h
+  refine ⟨he'W, hr.eq_exprThmFastAnnot, fun hfv hlb => ?_, fun k => hr.looseBVarsBounded k, hr.hasFvar, fun lps hl => hr.allLevelParamsDefined lps hl⟩
+  have hfr0 : e.toExpr.fvarRange ≤ 0 := by
+    have h0 : e.toExpr.fvarRange = 0 := expr_fvarRange_zero_of_hasFvar_false e.toExpr hfv
+    omega
+  exact ThmFastRel.annot (exprForallDepth e.toExpr) (Nat.le_refl _) hr hfr0 hlb
 
 end Ix.Kernel
