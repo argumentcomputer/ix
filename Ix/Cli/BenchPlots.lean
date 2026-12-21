@@ -89,9 +89,18 @@ def plotTitle (workload measure : String) : String :=
   | "ixcc", "compile-peak-rss"  => "IxCC x86 Compile Peak RAM Usage"
   | "ixcc", "run-peak-rss"      => "IxCC x86 Run Peak RAM Usage"
   | "ixcc", "elf-size"          => "IxCC x86 Grounded ELF Size"
-  | "ix-verify", "verify-time"  => "Ix Proof Verify Time"
-  | "ix-verify", "peak-rss"     => "Ix Proof Verify Peak RAM Usage"
-  | "ix-verify", "proof-size"   => "Ix Proof Size"
+  | "ix-e2e", "e2e-time"             => "Ix E2E Total Time (prove + 1-hop compress + verify)"
+  | "ix-e2e", "prove-time"           => "Ix E2E Prove Time (ixvm-c + aggr-c)"
+  | "ix-e2e", "compress-time"        => "Ix E2E 1-Hop STARK Compress Time"
+  | "ix-e2e", "verify-time"          => "Ix E2E 1-Hop Verify Time (Pure-Lean)"
+  | "ix-e2e", "rust-verify-time"     => "Ix E2E 1-Hop Verify Time (Rust)"
+  | "ix-e2e", "aggr-verify-time"     => "Ix E2E Aggregate Verify Time (Pure-Lean)"
+  | "ix-e2e", "aggr-rust-verify-time" => "Ix E2E Aggregate Verify Time (Rust)"
+  | "ix-e2e", "e2e-peak-rss"         => "Ix E2E Peak RAM Usage"
+  | "ix-e2e", "prove-peak-rss"       => "Ix E2E Prove Peak RAM Usage"
+  | "ix-e2e", "compress-peak-rss"    => "Ix E2E 1-Hop Compress Peak RAM Usage"
+  | "ix-e2e", "prove-proof-size"     => "Ix E2E Aggregate Root Proof Size"
+  | "ix-e2e", "compress-proof-size"  => "Ix E2E 1-Hop Compressed Proof Size"
   | w, m => s!"{w}: {m}"
 
 /-- Tracked but not plotted solo. `ix-decompile-lean` reuses the compile run's `.ixe`, so its `file-size` /
@@ -117,7 +126,7 @@ def unitsFor (slug : String) : Option String :=
 
 /-- Dashboard group order; unranked workloads sort last. -/
 def workloadOrder : List String :=
-  ["ix-compile-certified", "ix-decompile-lean", "ixck", "ixcc-aiur", "ixcc", "ixvm", "ix-verify"]
+  ["ix-compile-certified", "ix-decompile-lean", "ixck", "ixcc-aiur", "ixcc", "ixvm", "ix-e2e"]
 
 structure PlotSpec where
   testbed : String

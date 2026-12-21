@@ -196,17 +196,28 @@ def backendSpecs : List BackendSpec := [
     envMetrics := [],
     envScoped := false,
     fixtures := ["fib", "rbmap", "array-qsort", "blake3", "ixmp-mul"] },
-  -- Standalone Protocol v6 proof verification: pure-Lean vs Rust verifier on a
-  -- fresh fixed-key `aggregation-c` root over `Init`.
-  { name := "verify", testbed := "ix-verify",
-    constantMetrics := ["verify-time", "peak-rss", "proof-size"],
+  -- Minimal 1-shard end-to-end CPU pipeline over `Nat.add_comm` (`Init.ixe`):
+  -- prove (`ixvm-c` + `aggregation-c`) → 1-hop Endpoint 1 STARK compression
+  -- (`ix compress --mode stark --hops 1`) → pure-Lean & Rust verification of
+  -- both the aggregate root and the compressed proof.
+  { name := "e2e", testbed := "ix-e2e",
+    constantMetrics := [
+      "e2e-time", "prove-time", "compress-time",
+      "verify-time", "rust-verify-time",
+      "aggr-verify-time", "aggr-rust-verify-time",
+      "e2e-peak-rss", "prove-peak-rss", "compress-peak-rss",
+      "prove-proof-size", "compress-proof-size"
+    ],
     envMetrics := [],
     envScoped := false,
-    fixtures := ["aggr-c-pure-lean", "aggr-c-rust"] }
+    fixtures := ["nat-add-comm"] }
 ]
 
 def findBackend (name : String) : Option BackendSpec :=
-  let canon := if name == "ixvm-ooc" then "ixck" else name
+  let canon := match name with
+    | "ixvm-ooc" => "ixck"
+    | "verify" => "e2e"
+    | other => other
   backendSpecs.find? (·.name == canon)
 
 /-- Whether the backend has constant/fixture rows. -/
@@ -451,13 +462,14 @@ def runIxvmEnv (ix ixe out env : String) (ixvmArgs : Array String := #[]) : IO U
 /-- `runMeasured` that also captures the tool's stdout, echoed to stderr
     for the log: the proving commands print the addresses of the proofs
     they persist there. -/
-def runCaptured (cmd : String) (args : Array String) :
+def runCaptured (cmd : String) (args : Array String)
+    (env : Array (String × Option String) := #[]) :
     IO (UInt32 × Float × Nat × String) := do
   TracingTexray.startSampler
   TracingTexray.resetPeakTreeRss
   let start ← IO.monoNanosNow
   IO.eprintln s!"[bench] run: {cmd} {" ".intercalate args.toList}"
-  let child ← IO.Process.spawn { cmd, args, stdout := .piped }
+  let child ← IO.Process.spawn { cmd, args, env, stdout := .piped }
   let stdout ← child.stdout.readToEnd
   let exit ← child.wait
   let seconds := ((← IO.monoNanosNow) - start).toFloat / 1e9
@@ -840,44 +852,105 @@ def runIxccAiur (repo out : String) (selected : Array String) : IO Unit := do
       ("file-size", Lean.toJson size)
     ]
 
-/-- Measure standalone `ix verify --aggregate` comparing pure-Lean vs Rust
-    verifiers on a fresh fixed-key `aggregation-c` root over `Nat.add_comm`. -/
-def runVerifyBench (repo ixe out : String) (selected : Array String)
+/-- Run `ix verify` (or `ix dev verify` when `--rust-verifier` / dev flags are present)
+    three times on `proofAddr` and return `(medianSeconds, maxPeakRss)`, or `none` on error. -/
+private def measureVerifyMedian (ix proofAddr label : String)
+    (extraArgs ixvmArgs : Array String) (useDev : Bool) : IO (Option (Float × Nat)) := do
+  let prefixArgs : Array String := if useDev then #["dev", "verify"] else #["verify"]
+  let args := prefixArgs ++ #["--aggregate", "--root-only"] ++ extraArgs ++ ixvmArgs ++ #[proofAddr]
+  let mut times : Array Float := #[]
+  let mut maxRss : Nat := 0
+  for _ in [0:3] do
+    let (vExit, vSecs, vPeak) ← runMeasured ix args
+    if vExit != 0 then
+      IO.eprintln s!"[bench] ix verify ({label}) failed (exit {vExit})"
+      return none
+    times := times.push vSecs
+    maxRss := max maxRss vPeak
+  return some (medianFloat times, maxRss)
+
+/-- Measure the minimal 1-shard end-to-end CPU pipeline over `Nat.add_comm` (`Init.ixe`):
+    prove (`ixvm-c` leaf + `aggregation-c` root) → 1-hop Endpoint 1 transparent STARK
+    compression (`ix compress --mode stark --hops 1`) → pure-Lean and Rust verification
+    of both the aggregate root and the 1-hop compressed proof. -/
+def runE2eBench (repo ixe out : String) (selected : Array String)
     (ixvmArgs : Array String := #[]) : IO Unit := do
+  unless selected.contains "nat-add-comm" do return
   let ix ← resolveBin repo "ix"
   let benchIxvm ← resolveBin repo "bench-ixvm"
+  let needsDevVerify := ixvmArgs.contains "--dev-keys" || ixvmArgs.contains "--allow-uncertified-ixvm"
   IO.FS.withTempDir fun dir => do
     let rootFile := (dir / "root").toString
     let setupJson := (dir / "setup.json").toString
-    let prepExit ← runTool benchIxvm <|
+    let (prepExit, wallProveSecs, wallProvePeak) ← runMeasured benchIxvm <|
       #["--ixe", ixe, "--const", "Nat.add_comm", "--json", setupJson,
         "--mode", "prove", "--root-out", rootFile] ++ ixvmArgs
     if prepExit != 0 || !(← (rootFile : FilePath).pathExists) then
-      IO.eprintln s!"[bench] verify setup proof failed (exit {prepExit})"
-      for row in selected do markKilled out row "crash"
+      IO.eprintln s!"[bench] e2e prove failed (exit {prepExit})"
+      markKilled out "nat-add-comm" (if isKill prepExit then killStatus prepExit else "crash")
       return
     let root := (← IO.FS.readFile rootFile).trimAscii.toString
-    let pSize := (← proofSize root).getD 0
-    for (rowName, extra) in [("aggr-c-pure-lean", #[]), ("aggr-c-rust", #["--rust-verifier"])] do
-      unless selected.contains rowName do continue
-      let mut times : Array Float := #[]
-      let mut maxRss : Nat := 0
-      let mut ok := true
-      for _ in [0:3] do
-        let (vExit, vSecs, vPeak) ← runMeasured ix (#["verify", "--aggregate"] ++ extra ++ ixvmArgs ++ #[root])
-        if vExit != 0 then
-          IO.eprintln s!"[bench] ix verify ({rowName}) failed (exit {vExit})"
-          markKilled out rowName (if isKill vExit then killStatus vExit else "rejected")
-          ok := false
-          break
-        times := times.push vSecs
-        maxRss := max maxRss vPeak
-      if ok then
-        writeEntry out rowName <| Lean.Json.mkObj [
-          ("verify-time", jsonRound 6 (medianFloat times)),
-          ("peak-rss", Lean.toJson maxRss),
-          ("proof-size", Lean.toJson pSize)
-        ]
+    let setupRows ← readRows setupJson
+    let setupRow := (setupRows.getObjVal? "Nat.add_comm").toOption
+    let jsonFloat (k : String) : Option Float :=
+      setupRow.bind fun r => match (r.getObjVal? k).toOption with
+        | some (.num n) => some n.toFloat
+        | _ => none
+    let jsonNat (k : String) : Option Nat :=
+      setupRow.bind fun r => (r.getObjValAs? Nat k).toOption
+    let proveSecs := (jsonFloat "prove-time").getD wallProveSecs
+    let provePeak := (jsonNat "prove-peak-rss").getD wallProvePeak
+    let proveProofSize := (← proofSize root).getD ((jsonNat "prove-proof-size").getD 0)
+
+    let some (aggrVerifySecs, aggrVerifyPeak) ←
+        measureVerifyMedian ix root "aggr-c-pure-lean" #[] ixvmArgs needsDevVerify
+      | markKilled out "nat-add-comm" "rejected"; return
+    let some (aggrRustVerifySecs, _) ←
+        measureVerifyMedian ix root "aggr-c-rust" #["--rust-verifier"] ixvmArgs true
+      | markKilled out "nat-add-comm" "rejected"; return
+
+    let compressEnv : Array (String × Option String) := #[
+      ("MIMALLOC_PURGE_DELAY", some "0"),
+      ("MIMALLOC_PURGE_DECOMMITS", some "1"),
+      ("IX_SHRINK_SPILL_DIR", some "none")
+    ]
+    let compressArgs :=
+      (if needsDevVerify then #["dev", "compress"] else #["compress"]) ++
+      #[root, "--mode", "stark", "--hops", "1"] ++ ixvmArgs
+    let (cExit, compressSecs, compressPeak, compressStdout) ←
+      runCaptured ix compressArgs compressEnv
+    if cExit != 0 then
+      IO.eprintln s!"[bench] e2e 1-hop compress failed (exit {cExit})"
+      markKilled out "nat-add-comm" (if isKill cExit then killStatus cExit else "crash")
+      return
+    let some compressed := lastAddress compressStdout
+      | IO.eprintln "[bench] e2e 1-hop compress: missing compressed proof address"
+        markKilled out "nat-add-comm" "crash"; return
+    let compressProofSize := (← proofSize compressed).getD 0
+
+    let some (ep1VerifySecs, ep1VerifyPeak) ←
+        measureVerifyMedian ix compressed "ep1-1hop-pure-lean" #[] ixvmArgs needsDevVerify
+      | markKilled out "nat-add-comm" "rejected"; return
+    let some (ep1RustVerifySecs, _) ←
+        measureVerifyMedian ix compressed "ep1-1hop-rust" #["--rust-verifier"] ixvmArgs true
+      | markKilled out "nat-add-comm" "rejected"; return
+
+    let e2eSecs := proveSecs + compressSecs + ep1VerifySecs
+    let e2ePeak := max provePeak (max compressPeak (max aggrVerifyPeak ep1VerifyPeak))
+    writeEntry out "nat-add-comm" <| Lean.Json.mkObj [
+      ("e2e-time", jsonRound 6 e2eSecs),
+      ("prove-time", jsonRound 6 proveSecs),
+      ("compress-time", jsonRound 6 compressSecs),
+      ("verify-time", jsonRound 6 ep1VerifySecs),
+      ("rust-verify-time", jsonRound 6 ep1RustVerifySecs),
+      ("aggr-verify-time", jsonRound 6 aggrVerifySecs),
+      ("aggr-rust-verify-time", jsonRound 6 aggrRustVerifySecs),
+      ("e2e-peak-rss", Lean.toJson e2ePeak),
+      ("prove-peak-rss", Lean.toJson provePeak),
+      ("compress-peak-rss", Lean.toJson compressPeak),
+      ("prove-proof-size", Lean.toJson proveProofSize),
+      ("compress-proof-size", Lean.toJson compressProofSize)
+    ]
 
 /-- Parse `--constants`: `all` (the default) is the env's shared
     constants (or a standalone backend's fixtures), `none` is no constant
@@ -912,14 +985,14 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
     match backend with
     | "ixcc" => runIxccFixtures repo out names
     | "ixcc-aiur" => runIxccAiur repo out names
-    | "verify" =>
+    | "e2e" =>
       let ixvmArgs ← match ixvmBackendArgs p with
         | .ok a => pure a
         | .error e => p.printError s!"error: {e}"; return exitUsage
       let some initInfo := findEnv "Init"
         | p.printError "error: missing Init env in envSpecs"; return exitUsage
       let ixe ← ensureIxe repo initInfo ((p.flag? "ixe").map (·.as! String))
-      runVerifyBench repo ixe out names ixvmArgs
+      runE2eBench repo ixe out names ixvmArgs
     | other =>
       p.printError s!"error: standalone backend '{other}' has no runner"
       return exitUsage

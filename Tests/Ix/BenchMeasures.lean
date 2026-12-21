@@ -44,8 +44,8 @@ def testRows : LSpec.Spec := do
     (["ixvm", "ixck", "ixvm-ooc"].all fun n => ((findBackend n).map (·.hasConstants)).getD false)
   itBool "compile and decompile have only env rows"
     (["compile", "decompile"].all fun n => ((findBackend n).map (!·.hasConstants)).getD false)
-  itBool "standalone 0.5 backends are registered (ixcc, ixcc-aiur, verify)"
-    (["ixcc", "ixcc-aiur", "verify"].all fun n =>
+  itBool "standalone 0.5 backends are registered (ixcc, ixcc-aiur, e2e; verify aliases e2e)"
+    (["ixcc", "ixcc-aiur", "e2e", "verify"].all fun n =>
       ((findBackend n).map fun b => !b.envScoped && !b.fixtures.isEmpty).getD false)
   itBool "stage measures plot the row kinds that support them"
     (backendSpecs.all fun b => b.stages.all fun (_, ms) => ms.all fun m =>
@@ -227,10 +227,11 @@ def testCommands : LSpec.Spec := do
   itBool "the ixvm mode does not apply to other backends (ixvm-ooc aliases ixck)"
     (modes ("!benchmark ixvm compress ixvm-ooc" ++ selected) ==
       some #[ ("ixvm", "Init", "compress"), ("ixck", "Init", "execute") ])
-  itBool "standalone backends emit a single standalone cell"
-    (modes "!benchmark ixcc ixcc-aiur verify" ==
+  itBool "standalone backends emit a single standalone cell (verify aliases e2e)"
+    (modes "!benchmark ixcc ixcc-aiur e2e" ==
       some #[ ("ixcc", "standalone", "execute"), ("ixcc-aiur", "standalone", "execute"),
-              ("verify", "standalone", "execute") ])
+              ("e2e", "standalone", "execute") ] &&
+     modes "!benchmark verify" == some #[ ("e2e", "standalone", "execute") ])
   itBool "env-only ixvm cells stay execution-only"
     (modes "!benchmark ixvm prove BENCH_CONSTANTS=Nat.add_comm BENCH_ENVS=Mathlib" ==
       some #[ ("ixvm", "Init", "prove"), ("ixvm", "Mathlib", "execute") ])

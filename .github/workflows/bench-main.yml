@@ -15,7 +15,7 @@ name: Benchmark main
 #                  compile benchmark) and caches the file for `benchmark`.
 #   4. benchmark — one job per remaining entry: restore the `.ixe` (when
 #                  needed) and run the entry's backend (ixvm, ixck,
-#                  decompile, ixcc-aiur, ixcc, verify).
+#                  decompile, ixcc-aiur, ixcc, e2e).
 #
 # Each entry uploads to its own bencher testbed. No regression thresholds
 # are configured, so uploads raise no alerts. When the kernel REJECTS a
@@ -374,8 +374,9 @@ jobs:
   #   - ixcc-aiur: certified Lean-to-Formal-Aiur compilation of IxVM-C.
   #   - ixcc: certified Lean-to-x86-64 ELF compilation, `verify-exe`, and
   #     pinned execution across 5 grounded fixtures.
-  #   - verify: pure-Lean vs Rust Protocol v6 verification of a fresh
-  #     fixed-key `aggregation-c` root over `Init`.
+  #   - e2e: minimal 1-shard CPU pipeline over `Nat.add_comm` (`Init.ixe`):
+  #     prove (`ixvm-c` + `aggregation-c`) → 1-hop `--mode stark --hops 1`
+  #     compress → pure-Lean & Rust verification of both proofs.
   benchmark:
     name: ${{ matrix.params.label }}
     needs: [compile, plan]
@@ -422,14 +423,14 @@ jobs:
           build: false
           use-github-cache: false
           use-mathlib-cache: false
-      # Pull the `.ixe` the compile job built for env-scoped cells and `verify`.
+      # Pull the `.ixe` the compile job built for env-scoped cells and `e2e`.
       - if: matrix.params.env != 'standalone'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ matrix.params.env }}.ixe
           key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ github.sha }}-${{ matrix.params.env }}.ixe
           fail-on-cache-miss: true
-      - if: matrix.params.backend == 'verify'
+      - if: matrix.params.backend == 'e2e'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Init.ixe
@@ -447,7 +448,7 @@ jobs:
         run: |
           if [ "$BENV" = standalone ]; then
             extra=()
-            [ "$BACKEND" = verify ] && extra=(--ixe Init.ixe)
+            [ "$BACKEND" = e2e ] && extra=(--ixe Init.ixe)
             .github/scripts/memory-cap ix dev bench run --backend "$BACKEND" "${extra[@]}" --out bench.json
           else
             .github/scripts/memory-cap ix dev bench run --backend "$BACKEND" \

@@ -3,7 +3,7 @@
 # The base is the PR's own base branch — main for an unstacked PR, the
 # parent PR's head for a stacked one — and the report is labelled with it.
 #
-#   !benchmark ([ixvm [execute|prove|compress]] [ixck] [compile] [decompile] [ixcc] [ixcc-aiur] [verify] | all) [fresh]
+#   !benchmark ([ixvm [execute|prove|compress]] [ixck] [compile] [decompile] [ixcc] [ixcc-aiur] [e2e] | all) [fresh]
 #   BENCH_CONSTANTS=all            # constant rows: all (default), none, or comma names. A
 #                                  #  shared constant runs in its own env; any other name
 #                                  #  needs a single-env BENCH_ENVS naming where it lives
@@ -18,9 +18,9 @@
 #                                  # benchmarked replays the cached row instead of
 #                                  # recompiling unless `fresh` is requested.
 #
-# A backend is required (`all` selects every one; `ixvm-ooc` aliases `ixck`).
+# A backend is required (`all` selects every one; `ixvm-ooc` aliases `ixck`, `verify` aliases `e2e`).
 # Env-scoped backends measure constant rows and/or env rows; standalone backends
-# (`ixcc`, `ixcc-aiur`, `verify`) measure fixed fixture suites:
+# (`ixcc`, `ixcc-aiur`, `e2e`) measure fixed fixture suites:
 #   - ixvm execute (default): `bench-ixvm` per constant; env row: one
 #     `ix check --ixes` over the sharded env. `prove` adds proving and root
 #     verification per constant. Env rows stay execution-only.
@@ -29,7 +29,7 @@
 #   - decompile: `ix dev decompile` over the compile run's fresh `.ixe`.
 #   - ixcc-aiur: certified `ixcc-aiur` lowering of IxVM-C.
 #   - ixcc: certified `ixcc` grounded compile, `verify-exe`, and pinned execution across 5 fixtures.
-#   - verify: pure-Lean vs Rust Protocol v6 verification of a fresh `aggregation-c` root over `Init`.
+#   - e2e: minimal 1-shard CPU pipeline over `Nat.add_comm` (`Init.ixe`): prove (`ixvm-c` + `aggregation-c`), 1-hop `--mode stark --hops 1` compress, and pure-Lean vs Rust verification.
 # Each matrix cell is (backend, env): the env's selected constant rows and,
 # if selected, its env row.
 # `fresh` bypasses Bencher and persistent benchmark-product caches. A cached
@@ -624,8 +624,8 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: benchmark-env-${{ matrix.params.env }}
-      - name: Download Init environment for verify
-        if: matrix.params.backend == 'verify'
+      - name: Download Init environment for e2e
+        if: matrix.params.backend == 'e2e'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: benchmark-env-Init
@@ -653,7 +653,7 @@ jobs:
           fi
           if [ "$BENV" = standalone ]; then
             args=(--backend "$BACKEND" --constants "$CONSTANTS" --out "$GITHUB_WORKSPACE/pr.json")
-            [ "$BACKEND" = verify ] && args+=(--ixe Init.ixe)
+            [ "$BACKEND" = e2e ] && args+=(--ixe Init.ixe)
             "$GITHUB_WORKSPACE/.github/scripts/memory-cap" ix dev bench run "${args[@]}"
           else
             rows=(--constants "$CONSTANTS")
@@ -786,9 +786,9 @@ jobs:
           key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ env.BASE_SHA }}-${{ matrix.params.env }}.ixe
           restore-keys: |
             ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ env.BASE_SHA }}-${{ matrix.params.env }}.ixe
-      - name: Restore base Init.ixe for verify
-        if: steps.decide.outputs.run-base == 'true' && env.FRESH != '1' && matrix.params.backend == 'verify'
-        id: base-verify-ixe
+      - name: Restore base Init.ixe for e2e
+        if: steps.decide.outputs.run-base == 'true' && env.FRESH != '1' && matrix.params.backend == 'e2e'
+        id: base-e2e-ixe
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Init.ixe
@@ -806,13 +806,13 @@ jobs:
         id: base-src
         env:
           BASE_IXE_KEY: ${{ steps.base-ixe.outputs.cache-matched-key }}
-          BASE_VERIFY_IXE_KEY: ${{ steps.base-verify-ixe.outputs.cache-matched-key }}
+          BASE_E2E_IXE_KEY: ${{ steps.base-e2e-ixe.outputs.cache-matched-key }}
           BASE_BINS_HIT: ${{ steps.base-bins.outputs.cache-hit }}
         run: |
           # `cache-hit` is true only for the primary key; a stacked-base
           # entry arrives via restore-keys. `cache-matched-key` covers both.
           ixe=false
-          if [ -n "$BASE_IXE_KEY" ] || [ -n "$BASE_VERIFY_IXE_KEY" ]; then
+          if [ -n "$BASE_IXE_KEY" ] || [ -n "$BASE_E2E_IXE_KEY" ]; then
             ixe=true
           fi
           echo "ixe=$ixe" >> "$GITHUB_OUTPUT"
@@ -926,7 +926,7 @@ jobs:
           set +e
           if [ "$BENV" = standalone ]; then
             args=(--backend "$BACKEND" --constants "$CONSTANTS" --repo base --out "$GITHUB_WORKSPACE/base.json")
-            if [ "$BACKEND" = verify ]; then
+            if [ "$BACKEND" = e2e ]; then
               if [ "$BASE_HAS_IXE" = true ] && [ -f Init.ixe ]; then
                 mv Init.ixe base/Init.ixe
               fi

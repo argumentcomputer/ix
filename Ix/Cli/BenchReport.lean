@@ -668,7 +668,7 @@ structure ParsedCommand where
     BENCH_ENVS, rejects the command — exit 2 and a `parse-error` output):
 
       !benchmark ([ixvm [execute|prove|compress]] [ixck] [compile] [decompile]
-                  [ixcc] [ixcc-aiur] [verify] | all)
+                  [ixcc] [ixcc-aiur] [e2e] | all)
                  [fresh] [KEY=VALUE …]
       (at least one backend or `all` is required; `ixvm-ooc` aliases `ixck`)
       BENCH_CONSTANTS=all|none|a,b (constant rows; default all. A shared
@@ -848,12 +848,12 @@ def parseCommand (body : String) : Except String ParsedCommand := do
     throw s!"ixvm {ixvmMode.name} requires at least one constant row; env rows are execution-only"
 
   -- One cell per (backend, env) with anything selected, plus one standalone
-  -- cell for each non-env-scoped backend (`ixcc`, `ixcc-aiur`, `verify`).
+  -- cell for each non-env-scoped backend (`ixcc`, `ixcc-aiur`, `e2e`).
   let mut entries : Array Json := #[]
   let mut allEnvs : Array String := #[]
   for b in backends do
     if !b.envScoped then
-      if b.name == "verify" && !allEnvs.contains "Init" then
+      if b.name == "e2e" && !allEnvs.contains "Init" then
         allEnvs := allEnvs.push "Init"
       entries := entries.push <| Json.mkObj
         [("backend", Json.str b.name), ("env", Json.str "standalone"),
