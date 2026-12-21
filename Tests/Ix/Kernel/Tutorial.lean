@@ -71,11 +71,12 @@ something other than the parameter, phantom too), has outcome `either`. Its
 relative `bugs/nested-unused-param`, whose parametric argument was never
 type-checked, is a proof of `False` (lean4#14576, fixed in lean4#14577).
 
-IxCK declines it as outside its model, which is neither an acceptance nor a
-rejection. An IxCK change that accepts or rejects it is allowed by the
-`either` outcome, and updates the pinned reason. -/
+IxCK's uniform inductive installer rejects it (`Positivity.lean`), matching
+Lean's own kernel check on field-local nested parameters. An IxCK change that
+accepts or rejects it is allowed by the `either` outcome, and updates the pinned
+reason. -/
 def cornerCases : Array (Lean.Name × String) :=
-  let reason := "decline: direct rec: a nested occurrence of the block (not modeled here)"
+  let reason := "reject: nested positivity: nested inductive datatypes parameters cannot contain local variables"
   #[(`nestedSpecLocalF, reason), (`nestedSpecLocalF.mk, reason), (`nestedSpecLocalF.rec, reason)]
 
 /-- Bad fixtures whose badness is the duplicate names of their level

@@ -224,6 +224,31 @@ in the diverse double-checking ensemble for the meta-level soundness proofs
 `con-leche`/`con-ron`/`con-agua`, complementing the Gen-1 compiler DDC path in
 §6.1.
 
+### 3.1 Native Caching & the `con-ix` Pure-Lean Kernel Track (`0.5.1 → 1.0`)
+
+Two targeted native-kernel workstreams close the remaining gap to
+`con-ron`-class multi-core throughput:
+
+- **Dynamic slice-stealing cache sizing (`0.5.1`):** In
+  [NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean), out-of-order dynamic
+  slice stealing (`checkBatchLoop` and `checkBatchLoopKeep`) resets `wc.cache`
+  whenever `wc.limit > t.limit` to prevent future declarations from leaking
+  across prefix views, but currently re-initializes the cache at
+  `256/512/512/128` buckets—64× smaller than the initial
+  `16384/32768/32768/8192` tables. Preserving full cache sizing across prefix
+  resets removes a multi-threaded thrashing cliff without altering the ABI or
+  soundness proofs.
+- **`con-ix` pure-Lean native kernel evolution (`0.5.1 → 1.0`):** Alongside
+  harvesting [Experimental/X86](../IxCK/Experimental/X86.lean)'s layout into
+  `IxCK.Kernel.Native`, the `con-ix` track develops a pure-Lean 1.0 native
+  kernel adapting `con-leche`'s dense hash-consed struct-of-arrays (SoA) arenas,
+  open-addressing hash-map WHNF/defeq/infer caches, and binder usage annotations
+  without circuit-compilation constraints. Written in pure total Lean so a
+  single codebase compiles cleanly under both Lean 4 and `IxCC` Mode `0x03`
+  (and [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean) in 1.0),
+  `con-ix` targets `con-ron` parity while proving soundness against the same
+  ZFC `StrongModel` ([Core.lean](../IxCK/Kernel/SetTheory/Core.lean)).
+
 ### Retiring Host FFI & `unsafe` Helpers
 
 None of the host FFI or `unsafe` shims below enter `IxCC`'s compiled closure
@@ -540,6 +565,30 @@ next coordinated key rotation:
   `leanchecker`, independent Lean kernels (`con-leche`, `con-ron`, `con-agua`),
   and `ixck` itself (§1), and adds an optional total/resource-bounded fragment
   (`tiers.total := false` in 0.5.0).
+- **Verifier hardening & axiom-fence completion (`0.5.1`):** Before enabling
+  [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean) in 1.0, harden
+  `verifyThreadExe` in [Thread.lean](../IxCC/IxCC/Cli/Thread.lean) (currently
+  disabled at the CLI) to validate ELF execution headers, entry points,
+  `PT_LOAD` flags/bounds/overlaps, and section headers; harden standalone
+  `extractTrailer` callers in [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean)
+  against extra `PT_LOAD` segments outside paired `checkTrailer` paths; and add
+  `#print axioms` fences to the 17 remaining unfenced theorems in `IxCCCorrect/`
+  (matching [Fence.lean](../IxCC/IxCCCorrect/Fence.lean)).
+- **Compiler budget ceilings & backend optimization wins (`0.5.1 → 1.0`):**
+  Lift the quadratic `dispatchWork` closure-dispatch ceiling in
+  [Defun.lean](../IxCC/IxCC/Anf/Defun.lean) (which caps escaping/lifted arity at
+  ~255–510 despite the 32k tag space) and resolve the global-versus-program
+  `maxBackWork` asymmetry in [Budget.lean](../IxCC/IxCC/Anf/Budget.lean); narrow
+  `isTrivialStub` in [Driver.lean](../IxCC/IxCC/Lir/Opt/Driver.lean) so
+  0-argument functions exceeding 400 blocks no longer skip all local SSA
+  optimizations; wire the proved tail-recursion-modulo-cons pass
+  ([Trmc.lean](../IxCC/IxCC/Lir/Opt/Trmc.lean)) into `Lir.Opt.run`; fix the
+  structural `BEq` check on `KTerm` in
+  [Reading.lean](../IxCC/IxCC/Src/KernelFront/Reading.lean) that breaks O(1)
+  DAG memoization on cache hits; and reorder
+  [Select/Driver.lean](../IxCC/IxCC/Xv/Select/Driver.lean) so
+  [Schedule.lean](../IxCC/IxCC/Xv/Select/Schedule.lean) runs *after* BMI2/ADX
+  `retarget` while lifting the `n ≤ 48` instruction segment cap.
 
 ### 6.2 Accept-Path Graduation & Fail-Closed Hardening
 
@@ -614,6 +663,36 @@ release `ix verify`), 1.0 closes five concrete hardening items:
   expected digest, and receipt), distributes prebuilt `tiling2` prover bundles,
   and commits `FIXED.bin` traces / fixed-root checks across all six outer keys.
 
+### 6.4 CI & Supply-Chain Hardening (`0.5.1`)
+
+Several workflow-security, path-filter, and script-hardening items are queued
+immediately for `0.5.1`:
+
+- **PR-branch benchmark dispatch lockdown:** Harden
+  [bench-pr.yml](../.github/workflows/bench-pr.yml) so `!benchmark`
+  `workflow_dispatch` triggers cannot run a PR branch's copy of the workflow
+  with repository secrets (require execution from the default-branch workflow
+  or enforce strict same-repository and pinned-SHA guards).
+- **Trusted Cachix write-token scoping:** Restrict `CACHIX_AUTH_TOKEN` pushes in
+  [ci.yml](../.github/workflows/ci.yml) and
+  [ixcc.yml](../.github/workflows/ixcc.yml) strictly to `refs/heads/main`,
+  matching [nix.yml](../.github/workflows/nix.yml).
+- **Path-filter, build-dependency, and gate coverage:** Watch
+  `contracts/groth16/**` in [nix.yml](../.github/workflows/nix.yml) and
+  [ci.yml](../.github/workflows/ci.yml) (and include `contracts/` plus
+  [formal-aiur.keys](../tools/formal-aiur.keys) in
+  [lakefile.lean](../lakefile.lean)'s `rustInputDeps`); include
+  [IxCK/Kernel.lean](../IxCK/Kernel.lean),
+  [IxCK/Resource.lean](../IxCK/Resource.lean), and
+  [check-bytes-closure-manifest.txt](../Tests/Fixtures/check-bytes-closure-manifest.txt)
+  in the `ixcc` path filter and [nix.yml](../.github/workflows/nix.yml); harden
+  the `nm`/`nm -D` pipeline in
+  [CheckVerifierLinkage.lean](../Scripts/CheckVerifierLinkage.lean) on stripped
+  binaries so errors cannot mask symbol checks; and extend
+  [CheckDocs.lean](../Scripts/CheckDocs.lean) and
+  [CODEOWNERS](../.github/CODEOWNERS) coverage to [flake.nix](../flake.nix),
+  `flake.lock`, and [lakefile.lean](../lakefile.lean).
+
 ---
 
 ## 7. Summary Upgrade-Path Table (`0.5.0 → 1.0`)
@@ -624,12 +703,13 @@ release `ix verify`), 1.0 closes five concrete hardening items:
 | Standalone `ixcc --exe` (incl. EP1 ELFs) | Zero C shim; Mode `0x03` unconditional soundness | Shipped (expand coverage) | Keep zero-C-shim model; cover all release profiles + multi-root | [CellsGroundedSound.lean](../IxCC/IxCCCorrect/CellsGroundedSound.lean), [CellsShipped.lean](../IxCC/IxCCCorrect/Ep1Bridge/CellsShipped.lean) |
 | Multi-threaded `ixck-native` C driver | 2,709-line C harness + `--replay-only` `.o` + `DumpCfkc.lean` | Engineering debt | Replace with verified `ThreadShell` + streaming `.ixe` ingress | [ixck_native_harness.c](../tools/ixck-native/ixck_native_harness.c), [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean) |
 | `ThreadShell.lean` multi-core ELF64 | `2/78` blocks `ByteEval`-proved; CLI refused | Engineering debt | Prove remaining 76 blocks, `LocalThread`, `clone`/`futex`, TSO | [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean), [Cli.lean](../IxCC/IxCC/Cli.lean) |
-| `IxCK` native throughput & FFI retirement | `IxCK.Kernel.Native` certified; `Experimental/X86` unproved; host FFI shims | Engineering debt | Harvest SoA `DualArena` with `EnvModelT` proofs; retire `blake3` FFI, `exprPtr`, `withExclusiveUnsafe`, `markPersistent` | [Native.lean](../IxCK/Kernel/Native.lean), [X86.lean](../IxCK/Experimental/X86.lean), [Roots.lean](../IxCK/Kernel/Audit/Roots.lean) |
+| `IxCK` native throughput & FFI retirement | `IxCK.Kernel.Native` certified (64× cache-shrink on slice steal); `Experimental/X86` unproved; host FFI shims | Engineering debt | Fix `NativeABI` reset sizing; advance `con-ix` pure-Lean SoA/hash-map kernel (Lean 4 + `IxCC` Mode `0x03`/`ThreadShell`) with `StrongModel` proofs; retire host FFI/`unsafe` shims | [NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean), [X86.lean](../IxCK/Experimental/X86.lean), [Roots.lean](../IxCK/Kernel/Audit/Roots.lean) |
 | STARK PQ security profile | Protocol `v6` (`Fp^3`, BLAKE3-256; `61.5b`/`64.0b` QROM) | Parameter upgrade | Migrate default to `v7`/`v7-zk` (`Fp^5`, `BLAKE2b-512`, `IXSTARK7`, `128b` QROM-Q1) | [stark-parameters.md](stark-parameters.md), [security.md](security.md) |
 | ZK prover hiding (`R30`) | Lean-model ROM HVZK only; Rust prover unproved (`zkInProgressNotice`) | Engineering debt | `IxCC`-compiled certified Lean prover (soundness + hiding) + quantum HVZK | [zk.rs](../crates/aiur/src/trace/stark/zk.rs), [Security128Audit.lean](../Ix/Cert/MultiStark/Security128Audit.lean), [BatchVerifier.lean](../Ix/Cli/BatchVerifier.lean) |
 | Links 4–5 leaf discharge & circuit checks | Manual leaf-entry seam; 4+2 circuit loosenesses; un-folded Shapes 13/14/18 | Engineering debt | Automatic leaf constructor; fold aux bindings; tighten all 6 checks on key rotation | [RelativizedAggrCapstone.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/RelativizedAggrCapstone.lean), [FixedTraversalRel.lean](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversalRel.lean) |
 | Links 6–7 outer/multi-hop links & framing | `OuterTiling2*Link` unproved; `OuterRelativizedAfter`, `ValidTreeCallsLogged`, key bindings explicit; bare ELF frames | Engineering debt | Construct links + hop-1 theorem; discharge `OracleGateExtract`/`hExec`/`ValidTreeCallsLogged`; certify `fixedRoot` & framing | [OuterTiling2Link.lean](../Ix/Cert/ProgramBridge/OuterTiling2Link.lean), [OuterRelEp1Claim.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/OuterRelEp1Claim.lean), [RelativizedRom.lean](../Ix/Cert/Aggr/RelativizedRom.lean) |
 | EP1 compiled ELF profile coverage | Mode `0x03` key-pinning + claim-binding ELFs for transparent `compact`/`balanced` (1-hop & 4-hop) | Engineering debt | Mode `0x03` claim-binding ELFs for `fast`, `fast-lb5`, and `zk` | [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean), [OuterCompiledPinned.lean](../Ix/Cert/MultiStark/OuterCompiledPinned.lean) |
 | Elaboration certification (`R24`–`R26`) & `R56` | `ix dev verify` only (`CertifiedFrontendLinked` unconstructed); `finalize` outside `CompileCorrect` | Engineering debt | Construct witnesses, pin frontend VKs, cover `fullCompiler`, promote `R24`–`R26`; fold `finalize`/mutual alignment | [CompiledEndToEnd.lean](../IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean), [VerifyCmd.lean](../Ix/Cli/VerifyCmd.lean), [claims.md](claims.md) |
-| `IxCC` ISA, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; 288/345 mapped; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Feature bitmask + AVX-512/crypto lowering; `PF_R` split; Sail-x86/LNSym proofs; AArch64/macOS; Gen-1 DDC | [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [ixcc-x86.md](ixcc-x86.md), [trusted-extern-ledger.md](../IxCC/docs/trusted-extern-ledger.md) |
+| `IxCC` verifier, ISA, opts, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; `verifyThreadExe` disabled; `dispatchWork`/`isTrivialStub`/`Trmc`/`Schedule` ceilings; 17 unfenced theorems; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Harden `verifyThreadExe`/`extractTrailer` & 17 fences; lift `Defun`/`Budget`/`Schedule`/`isTrivialStub` ceilings & wire `Trmc`; feature bitmask + AVX-512/crypto; `PF_R` split; Sail-x86/LNSym; AArch64/macOS; Gen-1 DDC | [Thread.lean](../IxCC/IxCC/Cli/Thread.lean), [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [Defun.lean](../IxCC/IxCC/Anf/Defun.lean), [Driver.lean](../IxCC/IxCC/Lir/Opt/Driver.lean) |
 | Verifier UX, fail-closed pins & packaging | Mandatory `--expected-claim-digest` in `Accept.lean`; `tools/ep1-tiling2-caps/` committed; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores | Engineering debt | Non-zero ELF reject codes; `verifyForbiddenEnvVars` & fail-closed pin/metadata checks; `--json`; Nix executors & RAM reduction; Day-1 + `tiling2` prover bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |
+| CI & supply-chain hardening (`0.5.1`) | `bench-pr.yml` PR-ref dispatch; non-`main` Cachix push in `ci.yml`/`ixcc.yml`; path-filter, `rustInputDeps`, `nm` pipe & `CODEOWNERS` gaps | Engineering debt | Lock down `bench-pr.yml`; restrict Cachix push to `refs/heads/main`; close path-filter/build-dep/`CheckVerifierLinkage`/`CODEOWNERS` gaps | [bench-pr.yml](../.github/workflows/bench-pr.yml), [ci.yml](../.github/workflows/ci.yml), [CheckVerifierLinkage.lean](../Scripts/CheckVerifierLinkage.lean), [CODEOWNERS](../.github/CODEOWNERS) |

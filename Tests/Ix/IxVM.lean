@@ -54,8 +54,8 @@ def kernelCheckEntries : List (String × Nat) := [
   ("Nat.sub_le_of_le_add", 1_450_032_316),
   ("Nat.shiftRight_succ", 288_563_382),
   ("Trans.mk", 185_575_851),
-  ("Array.append_assoc", 6_936_722_588),
-  ("Vector.append", 7_091_038_035),
+  ("Array.append_assoc", 6_936_627_802),
+  ("Vector.append", 7_090_943_022),
   ("IxVMPrim.nat_add_lit", 206_296_929),
   ("IxVMPrim.nat_sub_lit", 206_304_593),
   ("IxVMPrim.nat_mul_lit", 190_344_016),
@@ -79,46 +79,46 @@ def kernelCheckEntries : List (String × Nat) := [
   ("IxVMPrim.nat_dec_eq", 216_930_162),
   ("IxVMPrim.str_size_lit", 1_781_120_373),
   ("IxVMPrim.bv_to_nat_lit", 1_525_944_813),
-  ("IxVMInd.Even", 207_545_559),
-  ("IxVMInd.Odd", 207_545_559),
-  ("IxVMInd.Even.rec", 221_973_147),
-  ("IxVMInd.Odd.rec", 221_973_147),
-  ("IxVMInd.IdxTeleN.rec", 207_736_633),
-  ("IxVMInd.IdxTeleB.rec", 207_736_633),
-  ("IxVMInd.SoloA.rec", 202_282_910),
-  ("IxVMInd.SoloB.rec", 202_282_910),
-  ("IxVMInd.Tree", 182_248_070),
-  ("IxVMInd.Tree.rec", 192_659_129),
-  ("IxVMInd.DedupM", 185_156_194),
-  ("IxVMInd.DedupM.rec", 199_989_786),
-  ("IxVMInd.DepthM", 183_511_962),
-  ("IxVMInd.DepthM.rec", 194_729_612),
+  ("IxVMInd.Even", 207_520_856),
+  ("IxVMInd.Odd", 207_520_856),
+  ("IxVMInd.Even.rec", 221_948_444),
+  ("IxVMInd.Odd.rec", 221_948_444),
+  ("IxVMInd.IdxTeleN.rec", 207_709_132),
+  ("IxVMInd.IdxTeleB.rec", 207_709_132),
+  ("IxVMInd.SoloA.rec", 202_263_994),
+  ("IxVMInd.SoloB.rec", 202_263_994),
+  ("IxVMInd.Tree", 182_236_598),
+  ("IxVMInd.Tree.rec", 192_647_658),
+  ("IxVMInd.DedupM", 185_146_434),
+  ("IxVMInd.DedupM.rec", 199_980_026),
+  ("IxVMInd.DepthM", 183_497_059),
+  ("IxVMInd.DepthM.rec", 194_714_709),
   ("String.Internal.append", 1_790_823_121),
-  ("Lean.Syntax.rec", 243_574_641),
-  ("IxVMInd.AuxTie", 195_590_487),
-  ("IxVMInd.AuxTie.rec", 233_366_818),
+  ("Lean.Syntax.rec", 243_511_938),
+  ("IxVMInd.AuxTie", 195_544_263),
+  ("IxVMInd.AuxTie.rec", 233_320_593),
   ("IxVMInd.HiddenIdx", 179_014_215),
   ("IxVMInd.HiddenIdx.rec", 182_103_388),
-  ("IxVMInd.NestParIdx.rec", 203_057_358),
-  ("IxVMInd.NestListIdx.rec", 202_641_481),
-  ("IxVMInd.NestRefl.rec", 198_516_898),
-  ("IxVMInd.NestReflOpt.rec", 196_635_610),
+  ("IxVMInd.NestParIdx.rec", 203_041_760),
+  ("IxVMInd.NestListIdx.rec", 202_618_103),
+  ("IxVMInd.NestRefl.rec", 198_497_393),
+  ("IxVMInd.NestReflOpt.rec", 196_611_543),
   ("IxVMInd.thmMajorUse", 472_161_130),
   ("IxVMInd.partialKRec", 192_392_942),
   ("IxVMInd.deepRebase", 231_502_798),
   ("String.Slice.Pattern.Model.NoPrefixPatternModel.rec", 1_805_452_764),
-  ("Lean.Widget.TaggedText.rec", 220_493_455),
-  ("Lean.Doc.Part.rec", 291_071_635),
-  ("Lean.Doc.Block.rec", 483_480_755),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A", 186_518_708),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A.rec", 223_279_858),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A.rec_1", 223_279_858),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A.rec_2", 223_279_858),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup2.A.rec_1", 202_002_525),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M", 185_111_652),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M.rec", 212_963_172),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M.rec_1", 212_963_172),
-  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M.rec_2", 212_963_172),
+  ("Lean.Widget.TaggedText.rec", 220_460_622),
+  ("Lean.Doc.Part.rec", 290_743_322),
+  ("Lean.Doc.Block.rec", 483_191_203),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A", 186_496_271),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A.rec", 223_257_421),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A.rec_1", 223_257_421),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup1.A.rec_2", 223_257_421),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedup2.A.rec_1", 201_985_066),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M", 185_089_611),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M.rec", 212_941_131),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M.rec_1", 212_941_131),
+  ("_private.Tests.Ix.Compile.Mutual.0.Tests.Ix.Compile.Mutual.AuxDedupMixed.M.rec_2", 212_941_131),
   ("strOfListFoldSize", 197_310_670),
   ("strOfListFoldSizeAscii", 197_296_671),
   ("IxVMPrim.lazy_ble_offset", 209_291_366),
@@ -142,9 +142,9 @@ def validatingCheckEntries : List (String × Nat) := [
 its blocks are declared through Lean's kernel, which the fixtures module
 cannot export), with claims that assume their binding. -/
 def entryCheckEntries : List (String × Nat) := [
-  ("Tests.Ix.Kernel.EntryCaseDefs.BD1.rec", 197_104_126),
-  ("Tests.Ix.Kernel.EntryCaseDefs.BD2.rec", 196_461_534),
-  ("Tests.Ix.Kernel.EntryCaseDefs.EA.rec", 216_133_782)]
+  ("Tests.Ix.Kernel.EntryCaseDefs.BD1.rec", 197_086_818),
+  ("Tests.Ix.Kernel.EntryCaseDefs.BD2.rec", 196_442_078),
+  ("Tests.Ix.Kernel.EntryCaseDefs.EA.rec", 216_068_310)]
 
 /-- A `Check` claim on `name` over `ixonEnv`. -/
 def kernelCheckCase (ixonEnv : Ixon.Env) (name : Lean.Name) (assumeBinding : Bool) :
@@ -206,7 +206,7 @@ def shardCase (env : Lean.Environment) : IO Builder := do
   return fun _ => do
     let (_, witness) ← buildShardCheckEnvWitness ixonEnv owned
     return { label := s!"shard CheckEnv of {owned.size} String/Char constants of {base}'s closure",
-             accept := true, expectedFftCost := some 75_286_613_015, witness := witness }
+             accept := true, expectedFftCost := some 75_286_499_141, witness := witness }
 
 /-- The verdict suite: every listed constant accepted, the binding claim of the
 default table, and a shard of the shard pipeline. A listed constant missing
@@ -230,7 +230,7 @@ def kernelChecks (env : Lean.Environment) : IO UInt32 := do
   let binding : Builder := fun _ => do
     let ctx ← Ix.ClaimContext.ofEnv ixonEnv
     let c ← Case.ofClaim "binding claim for the default table" ixonEnv (.binding ctx.spec ctx.binding)
-    return { c with expectedFftCost := some 253_202_264_338 }
+    return { c with expectedFftCost := some 253_202_137_051 }
   let shard ← shardCase env
   let fenv ← getCompileEnv #[`Tests.Ix.Kernel.EntryCaseDefs]
   let fixEnv ← loadSharedIxonEnv (entryCheckEntries.map (nameOfString ∘ Prod.fst)).toArray fenv
