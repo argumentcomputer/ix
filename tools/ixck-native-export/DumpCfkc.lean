@@ -19,7 +19,7 @@ bit-for-bit.
 
 Usage:
   lake env lean --run tools/ixck-native-export/DumpCfkc.lean \
-    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-unverified-partial]
+    <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-custom-literal-support] [--allow-unverified-partial]
 
 Modes:
   mode = 1:           Zero-trust-gap planned annotations verified bit-for-bit in parallel Phase B
@@ -192,11 +192,26 @@ private def groundEdges (roles : Std.HashMap (ConstRef Address) (CName .anon)) :
             out := out.insert r.block ((out.getD r.block #[]).push gr.block)
   return out
 
+private def natOpOwners (store : Std.HashMap Address Ixon.Constant)
+    (roles : Std.HashMap (ConstRef Address) (CName .anon)) : Array Address := Id.run do
+  let byName : Std.HashMap (CName .anon) (ConstRef Address) :=
+    roles.fold (fun m r n => m.insert n r) {}
+  let mut out : Array Address := #[]
+  for n in natOpNames ++ natDivModNames do
+    if let some r := byName[n]? then
+      let o := match store[r.block]? with
+        | some c => ownerOf r.block c
+        | none => r.block
+      if !out.contains o then
+        out := out.push o
+  return out
+
 private def mergeEdges (a b : Std.HashMap Address (Array Address)) :
     Std.HashMap Address (Array Address) :=
   b.fold (fun m k vs => m.insert k ((m.getD k #[]) ++ vs.filter (!(m.getD k #[]).contains ·))) a
 
-private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16) :
+private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16)
+    (pins : Ix.Kernel.Admission.RolePins := .committed) :
     IO (Evidences .anon × Array (Declaration .anon) × Nat × Bool) := do
   let bytes ← IO.FS.readBinFile path
   let env ← IO.ofExcept ((Ixon.deEnvVerifiedForVerify bytes Ixon.loadMaxDepth workers).mapError
@@ -212,7 +227,7 @@ private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16
     | none =>
       let t ← IO.ofExcept (defaultTable.mapError fun e => IO.userError s!"default table failed: {e}")
       pure (t, false)
-  if let .error e := Ix.Kernel.Admission.admitPinnedRoles .committed roleTable then
+  if let .error e := Ix.Kernel.Admission.admitPinnedRoles pins roleTable then
     throw (IO.userError s!"role pins rejected: {Ix.RoleBinding.Artifact.Error.admission e}")
   let rawConsts := env.consts.toArray
   let n := rawConsts.size
@@ -275,10 +290,11 @@ private def prepareFromIxeVerified (path : System.FilePath) (workers : Nat := 16
   let first := pre.records.foldl (fun acc (a, c) =>
     let o := ownerOf a c
     if acc.contains o then acc else acc.push o) #[]
+  let natFirst := natOpOwners store roles.names
   let mut allKeys := Array.emptyWithCapacity store.size
   for (a, _) in store do allKeys := allKeys.push a
   let sortedKeys := allKeys.qsort addrLt
-  let ordered := postorder store extra (first ++ sortedKeys) store.size
+  let ordered := postorder store extra (first ++ natFirst ++ sortedKeys) store.size
   let hints := Benchmarks.Kernel.CheckIxeStep.Hints.ofStore store env.anonHints
   let blobsFn : Address → Option ByteArray := fun a =>
     env.blobs[a]? <|> (pre.blobs.find? (·.1 == a)).map (·.2)
@@ -332,10 +348,11 @@ private def prepareFromIxeUnverified (path : System.FilePath) (workers : Nat := 
   let first := pre.records.foldl (fun acc (a, c) =>
     let o := ownerOf a c
     if acc.contains o then acc else acc.push o) #[]
+  let natFirst := natOpOwners store roles.names
   let mut allKeys := Array.emptyWithCapacity store.size
   for (a, _) in store do allKeys := allKeys.push a
   let sortedKeys := allKeys.qsort addrLt
-  let ordered := postorder store extra (first ++ sortedKeys) store.size
+  let ordered := postorder store extra (first ++ natFirst ++ sortedKeys) store.size
   let mut projAt : Std.HashMap (ConstRef Address) Address := Std.HashMap.emptyWithCapacity (store.size / 2)
   for (a, c) in store do
     if let .dPrj p := c.info then projAt := projAt.insert (.member p.block p.idx.toNat) a
@@ -850,7 +867,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync : Bool) (d : Declara
           let cvH : HConstantVal .anon := ⟨cv.name, cv.levelParams, tyA⟩
           let cvInst : ConstantVal .anon := ⟨cv.name, cv.levelParams, tyRawA⟩
           let hci : HConstInfo .anon := .thmInfo cvH HExpr.dummy
-          let ci : ConstantInfo .anon := .thmInfo cvInst val
+          let ci : ConstantInfo .anon := .thmInfo cvInst (.bvar 0)
           let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
           let indTrie' := indTrie.overlay ci
           let (tyId, c1b) := encExpr cv.type cb
@@ -968,7 +985,9 @@ end NativeExport
 open NativeExport in
 def main (args : List String) : IO UInt32 := do
   let allowUnverifiedPartial := args.contains "--allow-unverified-partial"
-  let posArgs := args.filter (· != "--allow-unverified-partial")
+  let allowCustomLiteralSupport := args.contains "--allow-custom-literal-support"
+  let posArgs := args.filter fun a =>
+    a != "--allow-unverified-partial" && a != "--allow-custom-literal-support"
   let parsed : Except String (System.FilePath × System.FilePath × Option Nat × Nat) :=
     match posArgs with
     | [i, o] => .ok (System.FilePath.mk i, System.FilePath.mk o, none, 2)
@@ -988,7 +1007,7 @@ def main (args : List String) : IO UInt32 := do
       | .error e, _ => .error e
       | _, none => .error s!"invalid mode '{m}' (expected 0, 1, or 2)"
     | _ =>
-      .error "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-unverified-partial]"
+      .error "usage: DumpCfkc <input.ixe> <out.cfkc> [max_decls|all] [mode:0|1|2] [--allow-custom-literal-support] [--allow-unverified-partial]"
   let (inPath, outPath, maxDecls?, valMode) ← match parsed with
     | .ok v => pure v
     | .error msg =>
@@ -1001,13 +1020,15 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "refusing max_decls prefix cap without --allow-unverified-partial"
     return 2
 
+  let pins : Ix.Kernel.Admission.RolePins :=
+    if allowCustomLiteralSupport then .trustAnchors else .committed
   let t0 ← IO.monoNanosNow
   let (ev, allDecls, skippedCnt, bound) ←
     try
       if allowUnverifiedPartial then
         prepareFromIxeUnverified inPath 16
       else
-        prepareFromIxeVerified inPath 16
+        prepareFromIxeVerified inPath 16 pins
     catch e =>
       IO.eprintln s!"DumpCfkc error: {e}"
       return 1
