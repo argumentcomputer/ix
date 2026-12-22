@@ -277,8 +277,8 @@ theorem run_identity :
 
 /-- A compiled function catches exactly its own return. Named exits are
 resolved lexically inside the function, never across a call boundary. -/
-theorem function_correct (built : function expr parameters = .ok code) :
-    OpenSource.EvalExpr world calls [] locals code before result after ↔
+theorem function_correct (built : function expr parameters = .ok bodyCode) :
+    OpenSource.EvalExpr world calls [] locals bodyCode before result after ↔
       OpenSource.EvalExpr world calls [] locals expr before result after ∨
       OpenSource.EvalExit world calls [] locals expr before .function result after := by
   unfold function at built

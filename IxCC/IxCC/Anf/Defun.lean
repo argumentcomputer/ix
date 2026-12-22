@@ -223,15 +223,17 @@ def sources (P : Program) (acc : Acc) : List Source :=
 
 /-- The back end's work on the dispatchers' switches (`Anf.backWork`'s `case`
 term): `M` switches of `K` alternatives, each costing its square times the
-grown table's length. With `maxBackWork = 2^28` and a table of about `K`
-rows this admits `K` up to about 510 at `M = 1` and about 255 at `M = 8`. -/
+grown table's length. Defaulting `checkSources` to `maxDispatchWork` (`2^34`)
+lifts the previous `maxBackWork` (`2^28`, ~255–510 keys) ceiling to admit
+`>510`-arity closure sets while `checkDispatchers` continues to bound AST node
+counts by `maxGlobalNodes` and `maxProgramNodes`. -/
 def dispatchWork (P : Program) (M K : Nat) : Nat := M * (K * K) * (P.ctors.length + K + 1)
 
 /-- The checks on the sources: distinct keys for the globals whose closures
 the program builds (lifted keys then differ by their index, and from every
 input key, which is never `lam`), the declines, and the dispatchers' size. -/
 def checkSources (P : Program) (acc : Acc) (parents : List GlobalId)
-    (cap : Nat := maxBackWork) : Except Error Unit := do
+    (cap : Nat := maxDispatchWork) : Except Error Unit := do
   let srcs := sources P acc
   let owners := Src.NatSet.ofList ((escapeSources P acc).map (·.id) ++ parents)
   let ownerKeys := (List.range P.size).filterMap fun h =>
@@ -258,7 +260,7 @@ def assemble (P : Program) (gs : List (GlobalId × GDef)) (acc : Acc) : Program 
            ctors := P.ctors ++ rows srcs 0 }
 
 /-- P8 on a program. -/
-def run (P : Program) (cap : Nat := maxBackWork) : Except Error Program := do
+def run (P : Program) (cap : Nat := maxDispatchWork) : Except Error Program := do
   checkInput P
   let (gs, acc, parents) ← globalsGo P P.globalList {} [] []
   checkSources P acc parents cap
@@ -267,7 +269,7 @@ def run (P : Program) (cap : Nat := maxBackWork) : Except Error Program := do
 end Defun
 
 /-- **P8**: closed-world defunctionalisation (see `Anf.Defun`). -/
-def defun (P : Program) (cap : Nat := maxBackWork) : Except String Program :=
+def defun (P : Program) (cap : Nat := maxDispatchWork) : Except String Program :=
   (Defun.run P cap).mapError Defun.Error.render
 
 end IxCC.Anf

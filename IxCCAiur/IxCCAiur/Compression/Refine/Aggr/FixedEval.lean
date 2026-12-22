@@ -10,6 +10,7 @@ The row reads and extension operations transfer to the shared library.
 -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 set_option maxRecDepth 100000
 set_option maxHeartbeats 40000000
 

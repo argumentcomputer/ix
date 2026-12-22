@@ -64,7 +64,7 @@ def TierAttempt.text : TierAttempt → String
 def optimizeFuncTier (F : Func) (sums : Array (Option CallSummary) := #[]) :
     Func × Option FuncPlan × LocalTier × List TierAttempt :=
   let F1 := gvnFunc F (sums := sums)
-  let F2 := licmFunc F1
+  let F2 := hoistInvariantLoadsFunc (licmFunc F1)
   let F3 := gvnFunc F2 (sums := sums)
   let G := hoistLargeConstsFunc F3
   let prune (tried : List TierAttempt) : Func × Option FuncPlan × LocalTier × List TierAttempt :=

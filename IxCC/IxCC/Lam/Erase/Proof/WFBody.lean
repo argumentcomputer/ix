@@ -164,7 +164,10 @@ theorem wrapR_wf {h : Head} {q : Profile} {t : Term} (hw : WrapR I G h q t) (hr 
     rw [Nat.zero_add, List.length_replicate]
     refine ⟨by simp [headArity, Prim.arity], (wfList_iff).2 fun a ha => ?_⟩
     obtain ⟨i, hi, rfl⟩ := List.mem_map.1 ha
-    exact wf_lvl (cx := wrapCx q _) (List.mem_range.1 hi)
+    have hle : ∀ (w : Src.Width) (op : Src.WordOp), op.arity ≤ op.srcArity w := fun w op => by
+      unfold Src.WordOp.srcArity
+      cases op <;> cases w <;> simp [Src.WordOp.isDivWide, Src.WordOp.arity]
+    exact wf_lvl (cx := wrapCx q _) (Nat.lt_of_lt_of_le (List.mem_range.1 hi) (hle _ _))
   | array e _ hp hbf hbt _ hbody =>
     subst e
     refine wf_lams ?_

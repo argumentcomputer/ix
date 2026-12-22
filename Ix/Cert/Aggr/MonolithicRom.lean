@@ -4,6 +4,8 @@ import CertiFriProofs.Theory.Oracle.SpongeCommitted
 import CertiFriProofs.Exec.Stark.StateTensor
 import Ix.Cert.Aggr.Shapes
 
+set_option maxRecDepth 8000
+
 /-! # Monolithic Single-Oracle ROM Extraction for Multi-Node Aggregation (`Ix.Cert.Aggr.MonolithicRom`)
 
 ## Scope

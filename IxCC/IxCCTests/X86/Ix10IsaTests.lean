@@ -782,6 +782,28 @@ private def checkLiveHardware (tmpDir : System.FilePath) : IO (Except String Uni
 
   return .ok ()
 
+-- Check `IsaTarget.allowsTier` / `featureMask` / `allowsFeatures` distinguish `.modern` vs `.avx512`.
+#guard IxCC.Xv.Select.IsaTarget.base.allowsTier .base == true
+#guard IxCC.Xv.Select.IsaTarget.base.allowsTier .ssse3 == false
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx2 == true
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx512f == false
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx512vl == false
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .gfni == false
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .vaes == false
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .vpclmulqdq == false
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .shani == false
+#guard IxCC.Xv.Select.IsaTarget.avx512.allowsTier .avx512f == true
+#guard IxCC.Xv.Select.IsaTarget.avx512.allowsTier .avx512ifma == true
+#guard IxCC.Xv.Select.IsaTarget.avx512.allowsTier .shani == true
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsFeatures 0x000001FF == true
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsFeatures 0x00000200 == false
+#guard IxCC.Xv.Select.IsaTarget.avx512.allowsFeatures 0x00FFFFFF == true
+#guard IxCC.Xv.Select.IsaTarget.avx512.allowsFeatures 0x01000000 == false
+#guard IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.base.toUInt8) == some .base
+#guard IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.modern.toUInt8) == some .modern
+#guard IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.avx512.toUInt8) == some .avx512
+#guard IxCC.Xv.Select.IsaTarget.ofUInt8? 0x03 == none
+
 /-! ## Axiom Fences -/
 
 /-- info: 'IxCC.X86.table_injective' depends on axioms: [propext, Quot.sound] -/

@@ -59,7 +59,7 @@ preserved verbatim. -/
 /-- info: 'IxCC.Sem.TBehaviour.Performs.of_prefix' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Sem.TBehaviour.Performs.of_prefix
 
-/-- info: 'IxCC.Sem.TBehaviour.Refines.goesWrong' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.TBehaviour.Refines.goesWrong' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.TBehaviour.Refines.goesWrong
 
 /-- info: 'IxCC.Sem.TBehaviour.Refines.live' depends on axioms: [propext] -/
@@ -98,7 +98,7 @@ preserved verbatim. -/
 /-- info: 'IxCC.Sem.TraceMono.trace_prefix_final' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Sem.TraceMono.trace_prefix_final
 
-/-- info: 'IxCC.Sem.Traced.Refines.goesWrong' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Traced.Refines.goesWrong' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Traced.Refines.goesWrong
 
 /-- info: 'IxCC.Sem.Traced.Refines.lift' does not depend on any axioms -/
@@ -250,22 +250,22 @@ preserved verbatim. -/
 /-- info: 'IxCCTests.Sem.Toy.IO.MDom.bind' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.MDom.bind
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Big.evalAt_agree' depends on axioms: [propext] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Big.evalAt_agree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Big.evalAt_agree
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Big.evalAt_dom' depends on axioms: [propext] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Big.evalAt_dom' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Big.evalAt_dom
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Big.eval_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Big.eval_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Big.eval_mono
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Big.run_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Big.run_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Big.run_mono
 
 /-- info: 'IxCCTests.Sem.Toy.IO.Tick.eval_dom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Tick.eval_dom
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Tick.eval_agree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Tick.eval_agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Tick.eval_agree
 
 /-- info: 'IxCCTests.Sem.Toy.IO.Tick.sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -274,25 +274,25 @@ preserved verbatim. -/
 /-- info: 'IxCCTests.Sem.Toy.IO.ReachesT.det' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.ReachesT.det
 
-/-- info: 'IxCCTests.Sem.Toy.IO.ReachesT.trace_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.ReachesT.trace_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.ReachesT.trace_mono
 
 /-- info: 'IxCCTests.Sem.Toy.IO.ReachesT.timeout_of_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.ReachesT.timeout_of_star
 
-/-- info: 'IxCCTests.Sem.Toy.IO.ReachesT.passes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.ReachesT.passes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.ReachesT.passes
 
 /-- info: 'IxCCTests.Sem.Toy.IO.reachesT_runT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.reachesT_runT
 
-/-- info: 'IxCCTests.Sem.Toy.IO.RunsT.traceMono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.RunsT.traceMono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.RunsT.traceMono
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Stack.step_grows' depends on axioms: [propext] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Stack.step_grows' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Stack.step_grows
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Stack.potential_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Stack.potential_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Stack.potential_ok
 
 /-- info: 'IxCCTests.Sem.Toy.IO.Stack.run_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -301,10 +301,10 @@ preserved verbatim. -/
 /-- info: 'IxCCTests.Sem.Toy.IO.Stack.run_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Stack.run_mono
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Stack.eval_fwd' depends on axioms: [propext] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Stack.eval_fwd' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Stack.eval_fwd
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Stack.eval_stop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Stack.eval_stop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Stack.eval_stop
 
 /-- info: 'IxCCTests.Sem.Toy.IO.Stack.sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -328,7 +328,7 @@ preserved verbatim. -/
 /-- info: 'IxCCTests.Sem.Toy.IO.compile_diverges' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.compile_diverges
 
-/-- info: 'IxCCTests.Sem.Toy.IO.Cases.count_run' depends on axioms: [propext] -/
+/-- info: 'IxCCTests.Sem.Toy.IO.Cases.count_run' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.IO.Cases.count_run
 
 /-- info: 'IxCCTests.Sem.Toy.IO.Cases.count_tbehaviour' depends on axioms: [propext, Classical.choice, Quot.sound] -/

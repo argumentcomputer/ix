@@ -23,7 +23,7 @@ logical axioms `[propext, Classical.choice, Quot.sound]`.
 
 #guard_kernel_axioms IxCK.Resource.Proof.checkDecls_envWF [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.annotateCore_bridge [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms IxCK.Resource.Proof.isEquiv_zero_false_not_all_zero [propext, Quot.sound]
+#guard_kernel_axioms IxCK.Resource.Proof.isEquiv_zero_false_not_all_zero [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.oWhnf_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.oInfer_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.ctorShapes_WScoped [propext, Classical.choice, Quot.sound]
@@ -44,8 +44,8 @@ logical axioms `[propext, Classical.choice, Quot.sound]`.
 #guard_kernel_axioms IxCK.Resource.Proof.oracleCanonBridgeOn_empty [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.oracleCompleteAOn_sort_inhabited [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.oracleCanonBridgeOn_sort_inhabited [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms IxCK.Resource.Proof.BehavioralAt_imm_bits [propext, Quot.sound]
-#guard_kernel_axioms IxCK.Resource.Proof.ArgOkExt_arrow_inhabited [propext, Quot.sound]
+#guard_kernel_axioms IxCK.Resource.Proof.BehavioralAt_imm_bits [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxCK.Resource.Proof.ArgOkExt_arrow_inhabited [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.f4_strong [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.checkSound_strong [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxCK.Resource.Proof.checkSound_canonA_strong [propext, Classical.choice, Quot.sound]
@@ -115,7 +115,7 @@ logical axioms `[propext, Classical.choice, Quot.sound]`.
 #guard_msgs in
 #print axioms IxCK.Resource.Proof.oracleCanonBridgeOn_sort_inhabited
 
-/-- info: 'IxCK.Resource.Proof.BehavioralAt_imm_bits' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCK.Resource.Proof.BehavioralAt_imm_bits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCK.Resource.Proof.BehavioralAt_imm_bits
 

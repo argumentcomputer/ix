@@ -15,6 +15,8 @@ Parallel shard 1 of 3 alongside `StarkShrinkNarrowObsPcsEntry` and `StarkShrinkN
 set_option autoImplicit false
 set_option maxRecDepth 100000
 
+set_option linter.concreteInstances false
+
 namespace Refine.Outer.NarrowRecDerive
 open Lean Elab Command
 open Aiur.Generic

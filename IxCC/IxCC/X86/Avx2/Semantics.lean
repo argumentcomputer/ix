@@ -7,11 +7,12 @@ import IxCC.X86.ByteEval
 Defines:
 1. **`YmmRegisters`** (`ymm0..ymm15`) with clean SSE2 lower-128 interoperability
    (`projectToXmms`, `mergeLowerXmms`, `zeroAllUpper`).
-2. **Exact mathematical vector semantics** matching Intel SDM Vol. 2A–2C for all 17 AVX2
-   integer SIMD operations (`vmovdqu`, `vmovdqa` with 32-byte alignment check, `vpaddd`,
-   `vpaddq`, `vpsubd`, `vpxor`, `vpand`, `vpor`, `vpslld`/`vpsrld`/`vpsllq`/`vpsrlq` with
-   out-of-range shift zeroing, in-lane `vpshufd` and `vpshufb`, cross-lane `vperm2i128`,
-   `vzeroupper`, and `vpbroadcastd`).
+2. **Exact mathematical vector semantics** matching Intel SDM Vol. 2A–2C for all 30 AVX2
+   integer SIMD operations (`vmovdqu`, `vmovdqa` with 32-byte alignment check, `vpaddb`,
+   `vpsubb`, `vpaddw`, `vpmullw`, `vpcmpeqb`, `vpcmpgtb`, `vpaddd`, `vpaddq`, `vpsubd`,
+   `vpxor`, `vpand`, `vpor`, `vpslld`/`vpsrld`/`vpsllq`/`vpsrlq` with out-of-range shift
+   zeroing, in-lane `vpshufd` and `vpshufb`, cross-lane `vperm2i128`, `vzeroupper`,
+   `vpbroadcastb`, and `vpbroadcastd`).
 3. **256-bit little-endian memory load/store (`read256?`, `write256?`)** over `X86.Memory`.
 4. **`Avx2State`** extending `X86.Core` + `YmmRegisters` + `rip` + `flags`, and pure total
    executor `execInstr`.
@@ -357,5 +358,75 @@ def execInstr (ins : Avx2Instr) (st : Avx2State) : Except Avx2Fault Avx2State :=
       .ok (st.setYmm dst (vec256MulLo16 (st.readYmm src1) (st.readYmm src2)))
 
 end Avx2State
+
+/-! ## Internal 128→256-Bit Pairing Helpers (Backend-Internal, No Surface `asm fn`)
+
+Allows backend passes to pair two independent 128-bit SSE2 lane operations into a single
+256-bit VEX `Avx2Instr` while preserving lane-wise semantics across both halves (`lo128`,
+`hi128`), and to emit a `vzeroupper` transition boundary before returning to legacy SSE2 code. -/
+
+/-- Binary lane-wise integer operations supported for internal 128→256-bit AVX2 pairing. -/
+inductive PairBinOp where
+  | add8 | sub8 | cmpEq8 | cmpGtS8
+  | add16 | mulLo16
+  | add32 | sub32 | add64
+  | xor | and | or
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Lower an internal paired binary op to its exact 256-bit `Avx2Instr`. -/
+def PairBinOp.toAvx2 (op : PairBinOp) (dst src1 src2 : Ymm) : Avx2Instr :=
+  match op with
+  | .add8 => .vpaddb dst src1 src2
+  | .sub8 => .vpsubb dst src1 src2
+  | .cmpEq8 => .vpcmpeqb dst src1 src2
+  | .cmpGtS8 => .vpcmpgtb dst src1 src2
+  | .add16 => .vpaddw dst src1 src2
+  | .mulLo16 => .vpmullw dst src1 src2
+  | .add32 => .vpaddd dst src1 src2
+  | .sub32 => .vpsubd dst src1 src2
+  | .add64 => .vpaddq dst src1 src2
+  | .xor => .vpxor dst src1 src2
+  | .and => .vpand dst src1 src2
+  | .or => .vpor dst src1 src2
+
+/-- Pure 256-bit semantic evaluation of a `PairBinOp`. -/
+def PairBinOp.eval256 : PairBinOp → Vec256 → Vec256 → Vec256
+  | .add8 => vec256Add8
+  | .sub8 => vec256Sub8
+  | .cmpEq8 => vec256CmpEq8
+  | .cmpGtS8 => vec256CmpGtS8
+  | .add16 => vec256Add16
+  | .mulLo16 => vec256MulLo16
+  | .add32 => vec256Add32
+  | .sub32 => vec256Sub32
+  | .add64 => vec256Add64
+  | .xor => vec256Xor
+  | .and => vec256And
+  | .or => vec256Or
+
+/-- Immediate lane-wise shift operations supported for internal 128→256-bit AVX2 pairing. -/
+inductive PairShiftOp where
+  | shl32 | shr32 | shl64 | shr64
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Lower an internal paired immediate shift op to its exact 256-bit `Avx2Instr`. -/
+def PairShiftOp.toAvx2 (op : PairShiftOp) (dst src : Ymm) (imm : UInt8) : Avx2Instr :=
+  match op with
+  | .shl32 => .vpslldImm dst src imm
+  | .shr32 => .vpsrldImm dst src imm
+  | .shl64 => .vpsllqImm dst src imm
+  | .shr64 => .vpsrlqImm dst src imm
+
+/-- Pure 256-bit semantic evaluation of a `PairShiftOp`. -/
+def PairShiftOp.eval256 : PairShiftOp → Vec256 → UInt8 → Vec256
+  | .shl32 => vec256Shl32
+  | .shr32 => vec256Shr32
+  | .shl64 => vec256Shl64
+  | .shr64 => vec256Shr64
+
+/-- Append `vzeroupper` at the exit of an internal 256-bit AVX2 micro-kernel sequence so
+upper YMM state is cleanly cleared before returning to legacy SSE2 code. -/
+def withZeroUpperExit (body : List Avx2Instr) : List Avx2Instr :=
+  body ++ [.vzeroupper]
 
 end IxCC.X86.Avx2

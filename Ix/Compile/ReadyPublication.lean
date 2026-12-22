@@ -31,7 +31,7 @@ def selectOutcome (input : FixedInput) (snapshot : CompileEnv) (key : Ix.Name)
     (members : Ix.Set Ix.Name) (candidate : Option (Candidate input)) :
     AuxBlockOutcome × Disposition :=
   letI : DecidableEq (Ix.Set Ix.Name) := fun left right =>
-    withPtrEqDecEq left right (fun _ => memberSetDec left right)
+    withPtrEqDecEq (fun _ _ k _ => k ()) (fun _ _ _ _ => rfl) left right (fun _ => memberSetDec left right)
   match candidate with
   | none => (auxBlockOutcome snapshot key members, .absent)
   | some candidate =>

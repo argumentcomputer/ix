@@ -37,6 +37,7 @@ Strict proof hygiene: ONLY `[propext, Classical.choice, Quot.sound]`, zero `sorr
 `native_decide`/`bv_decide`, zero warnings. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 set_option maxRecDepth 100000
 
 namespace Refine.Outer

@@ -125,7 +125,7 @@ theorem fixed_batch_rows_pinned {pre : Stark.BatchPreamble Goldilocks Digest}
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeightWithRom_bounds
 
-/-- info: 'Refine.StarkVerifier.fixedRowWeightsWithRom_of_cover' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.StarkVerifier.fixedRowWeightsWithRom_of_cover' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeightsWithRom_of_cover
 

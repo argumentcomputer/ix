@@ -466,8 +466,6 @@ theorem wscopedB_shiftFrom {p : Nat} :
       simp only [wscopedB]
       rw [ih hp]
       congr 1
-      simp only [decide_eq_decide]
-      omega
     · rw [if_neg hp]
       simp only [wscopedB]
       congr 1

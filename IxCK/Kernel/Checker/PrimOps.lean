@@ -276,12 +276,16 @@ theorem byteArray_mk_eq_toByteArray (bs : List UInt8) :
     (ByteArray.mk (Array.mk bs) : ByteArray) = bs.toByteArray :=
   ByteArray.ext (by simp)
 
+private theorem utf8Encode_eq_flatMap (cs : List Char) :
+    cs.utf8Encode = (cs.flatMap String.utf8EncodeChar).toByteArray := by
+  rw [List.utf8Encode, ← byteArray_mk_eq_toByteArray]
+
 theorem string_toByteArray_data_toList (s : String) :
     s.toByteArray.data.toList = s.toList.flatMap String.utf8EncodeChar := by
   have h1 : s = String.ofList s.toList := String.ofList_toList.symm
   have h2 : s.toByteArray = (s.toList.flatMap String.utf8EncodeChar).toByteArray := by
     conv => lhs; rw [h1]
-    exact String.toByteArray_ofList
+    rw [String.toByteArray_ofList, utf8Encode_eq_flatMap]
   have h3 : (ByteArray.mk (Array.mk s.toByteArray.data.toList) : ByteArray) = s.toByteArray := by
     cases s.toByteArray
     simp
@@ -318,13 +322,13 @@ theorem utf8Buf_prepend_valid {cp : Nat} (hcp : isValidCharScalarFO cp = true)
   obtain ⟨cs, hcs⟩ := htl
   have htlEq : tl = cs.flatMap String.utf8EncodeChar := by
     have e : tl.toByteArray = (cs.flatMap String.utf8EncodeChar).toByteArray :=
-      (byteArray_mk_eq_toByteArray tl).symm.trans hcs
+      (byteArray_mk_eq_toByteArray tl).symm.trans (hcs.trans (utf8Encode_eq_flatMap cs))
     exact List.toByteArray_inj.mp e
   let ch : Char := Char.ofNatAux cp (isValidCharScalarFO_valid hcp)
   have hchNat : ch.toNat = cp := rfl
   refine ⟨ch :: cs, ?_⟩
   rw [byteArray_mk_eq_toByteArray, uint32_ofNat_toNat_of_valid hcp, ← hchNat,
-    primUtf8EncodePrepend_char ch tl, htlEq]
+    primUtf8EncodePrepend_char ch tl, htlEq, utf8Encode_eq_flatMap]
   rfl
 
 /-- Prepend a validated Unicode scalar codepoint onto a `Utf8Buf`, passing a
@@ -344,8 +348,7 @@ theorem primStringAppend_valid (s₁ s₂ : String) :
   refine ⟨s₁.toList ++ s₂.toList, ?_⟩
   rw [byteArray_mk_eq_toByteArray, primBytesAppend_eq,
     string_toByteArray_data_toList s₁, string_toByteArray_data_toList s₂,
-    ← List.flatMap_append]
-  rfl
+    ← List.flatMap_append, utf8Encode_eq_flatMap]
 
 /-- Pure first-order string concatenation routed through `primBytesAppend`
 (`ixvm.prim.str_append`). -/

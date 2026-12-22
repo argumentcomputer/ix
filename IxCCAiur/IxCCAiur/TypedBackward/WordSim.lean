@@ -2,6 +2,8 @@ import IxCCAiur.TypedBackward.WordCoerce
 
 set_option autoImplicit false
 
+set_option linter.unusedTactic false
+
 namespace IxCC.AiurBackend.TypedBackward
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library

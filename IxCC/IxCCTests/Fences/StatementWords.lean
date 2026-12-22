@@ -2,32 +2,35 @@ import IxCC.Src.Table.Word
 import IxCC.Lam.Erase.Proof.Word
 import IxCC.Ground.WordCheck
 
-/-! Fences for the limb components a `word` entry names by statement (stages W-a and W-b,
-`IxCC.Src.Table.statementWordOps`). Each is a 64-bit limb component of `WordOp`; each is binary or
-ternary, the arities F6w reads (`Src.Program.wordValue`) and erasure's word case covers
-(`Lam.Erase.Proof.word_value_sim`); the binary one (`mulWideHi`) has the grounding's formula
-(`IxCC.Grounding.spec`), so `WordFire` grounds its entries; the ternary ones have none there
-(`IxCC.Grounding.spec_arity_three`, fenced in `IxCCGrounding/Fence.lean`) but have the
-three-variable one (`IxCC.Grounding.spec3`, added by IxMP lane R), so `WordFire` grounds their
-entries too (`WordStmt3`). A later stage that admits an operation outside these classes fails here. -/
+/-! Fences for the limb components a `word` entry names by statement (stages W-a, W-b, and W2-H.2,
+`IxCC.Src.Table.statementWordOps`). Each is a 64-bit limb component of `WordOp`; each has source
+arity in `{1, 2, 3, 4}` (`clz64`: 1, `mulWideHi`: 2, carry components: 3, `divWideQ`/`divWideR`: 4);
+the binary one has `IxCC.Grounding.spec`; the ternary carry ones have `IxCC.Grounding.spec3`; and
+`clz64`, `divWideQ`, `divWideR` are grounded via `WordStmtClz` and `WordStmtDivWide` (their
+grounding axiom fences live in `IxCCGrounding/Fence.lean`). -/
 
 #guard IxCC.Src.Table.statementWordOps.all (·.isLimb)
 
-#guard IxCC.Src.Table.statementWordOps.all fun op => op.arity == 2 || op.arity == 3
+#guard IxCC.Src.Table.statementWordOps.all fun op =>
+  op.srcArity .w64 == 1 || op.srcArity .w64 == 2 || op.srcArity .w64 == 3 || op.srcArity .w64 == 4
 
 #guard IxCC.Src.Table.statementWordOps.all fun op =>
   (IxCC.Grounding.spec .w64 op).isSome == (op.arity == 2)
 
 #guard IxCC.Src.Table.statementWordOps.all fun op =>
-  (IxCC.Grounding.spec3 .w64 op).isSome == (op.arity == 3)
+  (IxCC.Grounding.spec3 .w64 op).isSome == (op.arity == 3 && !op.isDivWide)
 
-/-! Axiom fences for the lemmas stage W-b adds. -/
+#guard IxCC.Src.Table.statementWordOps.contains .clz64
+#guard IxCC.Src.Table.statementWordOps.contains .divWideQ
+#guard IxCC.Src.Table.statementWordOps.contains .divWideR
 
-/-- info: 'IxCC.Lam.Erase.Proof.eval3_word' depends on axioms: [propext] -/
+/-! Axiom fences for stages W-b and W2-H.2. -/
+
+/-- info: 'IxCC.Lam.Erase.Proof.eval3_word' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Proof.eval3_word
 
-/-- info: 'IxCC.Lam.Erase.Proof.wordResult_word_sim' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Proof.wordResult_word_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Proof.wordResult_word_sim
 
-/-- info: 'IxCC.Lam.Erase.Proof.primResult_word3' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Proof.primResult_word3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Proof.primResult_word3

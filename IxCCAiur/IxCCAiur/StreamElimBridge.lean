@@ -42,6 +42,7 @@ Strictly pure Lean 4, total (zero `partial`), zero `sorry`, zero `admit`, zero `
 zero `native_decide`, zero `bv_decide`, strictly `[propext, Classical.choice, Quot.sound]`. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace IxCC.AiurBackend.StreamElimBridge
 

@@ -102,6 +102,7 @@ All declarations carry explicit binders (zero `section variable`s). Standard axi
 -/
 
 set_option autoImplicit false
+set_option maxRecDepth 4000
 set_option exponentiation.threshold 300
 
 namespace Refine.EndToEnd.RelativizedAggrCapstone

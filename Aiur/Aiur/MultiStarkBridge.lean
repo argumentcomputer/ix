@@ -1468,7 +1468,7 @@ theorem klaneRom_circuitLedger_support (w K : Nat) (segmented : Bool)
             simp only [hK, ↓reduceIte, scalarRomTraceEntries, List.mem_flatMap, List.mem_map,
               List.mem_range]
             exact ⟨tr.mainRow r, ⟨r, hrLt, rfl⟩, by simp [scalarRomRowEntries, hact1]⟩
-          · rw [← htEq]
+          · rw [htEq]
             simp [AirLookup.pull, encodeRom, Erasure.pack, romTag, Aiur.Tiling.Bridge.ROM,
               CircuitTrace.evalExpr, AirExpr.eval, List.map_map, Function.comp_def]
       | true =>
@@ -1489,14 +1489,14 @@ theorem klaneRom_circuitLedger_support (w K : Nat) (segmented : Bool)
               simp only [hK, ↓reduceIte, scalarRomTraceEntries, List.mem_flatMap, List.mem_map,
                 List.mem_range]
               exact ⟨tr.mainRow r, ⟨r, hrLt, rfl⟩, by simp [scalarRomRowEntries, hact1]⟩
-            · rw [← htEq]
+            · rw [htEq]
               simp [AirLookup.pull, encodeRom, Erasure.pack, romTag, Aiur.Tiling.Bridge.ROM,
                 CircuitTrace.evalExpr, AirExpr.eval, List.map_map, Function.comp_def]
           · right
-            rw [← htEq]
+            rw [htEq]
             simp [AirLookup.push, CircuitTrace.evalExpr, AirExpr.eval]
           · right
-            rw [← htEq]
+            rw [htEq]
             simp [AirLookup.pull, CircuitTrace.evalExpr, AirExpr.eval]
     · -- Vectorized `1 < K` ROM case
       have hKgt : 1 < K := by omega
@@ -1530,7 +1530,7 @@ theorem klaneRom_circuitLedger_support (w K : Nat) (segmented : Bool)
           exact ⟨tr.mainRow r, ⟨r, hrLt, rfl⟩, by
             unfold vecRowEntries
             exact List.mem_map.mpr ⟨lane, List.mem_range.mpr hlaneLt, rfl⟩⟩
-        · rw [← htEq]
+        · rw [htEq]
           have haddr :
               AirExpr.eval (tr.mainRow r) (tr.nextRow r) (tr.prepRow r)
                 (if r = 0 then 1 else 0) (if r + 1 = tr.height then 1 else 0)
@@ -1555,10 +1555,10 @@ theorem klaneRom_circuitLedger_support (w K : Nat) (segmented : Bool)
           rcases hl with ⟨lane, hlane, rfl⟩ | rfl | rfl
           · exact Or.inl (hromCase lane hlane rfl)
           · right
-            rw [← htEq]
+            rw [htEq]
             simp [AirLookup.push, CircuitTrace.evalExpr, AirExpr.eval]
           · right
-            rw [← htEq]
+            rw [htEq]
             simp [AirLookup.pull, CircuitTrace.evalExpr, AirExpr.eval]
   · exact absurd rfl hne'
 
@@ -1822,7 +1822,7 @@ theorem memsegPreambleLedger_head {G : Type} [Field G] [DecidableEq G]
   simp only [Function.comp_apply, Tiling.System.ledger_list_sum, List.map_map] at hne
   obtain ⟨v', hv', hne'⟩ := Aiur.Tiling.Bridge.exists_ne_zero_of_sum hne
   obtain ⟨iv, _, rfl⟩ := List.mem_map.mp hv'
-  simp only [Function.comp_apply, Finsupp.add_apply, Finsupp.single_apply] at hne'
+  simp only [Function.comp_apply, Finsupp.add_apply, Finsupp.single_apply, eq_comm (a := t)] at hne'
   by_cases h1 : [(memsegTag : G), (w : G), (iv.2 : G)] = t
   · rw [← h1]; rfl
   · by_cases h2 : [(memsegTag : G), (w : G), (iv.1 : G)] = t
@@ -2025,7 +2025,7 @@ theorem klaneRom_memseg_trim_apply {bound : Nat} (small : SmallCast F bound) (ht
       simp only [↓reduceIte, List.cons_append, List.nil_append, List.map_cons, List.map_nil,
         List.sum_cons, List.sum_nil, add_zero, Finsupp.mapDomain_add, Finsupp.add_apply,
         airLookupLedger, AirLookup.pull, AirLookup.push, Finsupp.mapDomain_single,
-        Finsupp.single_apply, CircuitTrace.evalExpr, AirExpr.eval, List.map_map,
+        Finsupp.single_apply, eq_comm (a := trimZeros [(memsegTag : F), (w : F), x]), CircuitTrace.evalExpr, AirExpr.eval, List.map_map,
         Function.comp_def, h3iff]
       have hrom0 : trimZeros ((romTag : F) :: (w : F) :: tr.mainRow r 2 ::
           (List.range w).map (fun k => tr.mainRow r (3 + k))) ≠
@@ -2094,7 +2094,7 @@ theorem klaneRom_memseg_trim_apply {bound : Nat} (small : SmallCast F bound) (ht
         simp only [Function.comp_apply, airLookupLedger, AirLookup.pull, Finsupp.mapDomain_single,
           Finsupp.single_apply, CircuitTrace.evalExpr, AirExpr.eval, List.map_append,
           List.map_cons, List.map_nil]
-        exact ite_eq_right_iff.mpr fun h => absurd h (hromDisj _ rfl)
+        exact ite_eq_right_iff.mpr fun h => absurd h (hromDisj _ rfl).symm
       rw [hromZero, zero_add]
       have hsumActive :
           ((List.range (K - 1)).foldl
@@ -2122,7 +2122,7 @@ theorem klaneRom_memseg_trim_apply {bound : Nat} (small : SmallCast F bound) (ht
         rwa [show K - 1 + 1 = K by omega] at this
       simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero,
         Finsupp.mapDomain_add, Finsupp.add_apply, airLookupLedger, AirLookup.push, AirLookup.pull,
-        Finsupp.mapDomain_single, Finsupp.single_apply, CircuitTrace.evalExpr, AirExpr.eval,
+        Finsupp.mapDomain_single, Finsupp.single_apply, eq_comm (a := trimZeros [(memsegTag : F), (w : F), x]), CircuitTrace.evalExpr, AirExpr.eval,
         hsumActive, h3iff]
       unfold vecRowMemsegDelta vecBaseAddr vecActive
       dsimp only
@@ -2546,7 +2546,7 @@ theorem trim_ledger_apply (callableId : String → Nat) (k : List F) (row : FnRo
         List.map_cons, List.sum_cons, Finsupp.mapDomain_add, Finsupp.add_apply,
         Aiur.Tiling.Grouped.mapDomain_list_sum, Tiling.System.ledger_list_sum,
         List.map_map, Function.comp_def, Tiling.Lookup.entry, Tiling.Lookup.tuple,
-        Finsupp.mapDomain_single, Finsupp.single_apply, Scalar.Circuit.ArithExpr.denote, zero_sub]
+        Finsupp.mapDomain_single, Finsupp.single_apply, eq_comm (a := k), Scalar.Circuit.ArithExpr.denote, zero_sub]
 
 /-- Every push value of a valid `FnRow` is `0` or `1` under `checkChipEnables`. -/
 theorem pushVals_bits (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
@@ -3134,7 +3134,7 @@ theorem lowerFullSystem_satisfied_implies_checkMemo
     rw [hledSplit, ← hfnLed] at h
     simp only [Finsupp.mapDomain_add, Aiur.Tiling.Grouped.mapDomain_list_sum, Finsupp.add_apply,
       Finsupp.coe_zero, Pi.zero_apply, Tiling.System.ledger_list_sum, List.map_map,
-      Function.comp_def, Finsupp.mapDomain_single, Finsupp.single_apply,
+      Function.comp_def, Finsupp.mapDomain_single, Finsupp.single_apply, eq_comm (a := k),
       FnRow.trim_ledger_apply] at h
     exact h
   -- Fixed-table support
@@ -3738,7 +3738,7 @@ theorem extractWidthROM_valid_segmented_zmod {p : Nat} [Fact (Nat.Prime p)]
           rw [Aiur.Tiling.Grouped.mapDomain_list_sum]
           simp only [Tiling.System.ledger_list_sum, List.map_map, Function.comp_def,
             Finsupp.mapDomain_add, Finsupp.mapDomain_single, Finsupp.add_apply, Finsupp.single_apply,
-            hpair3]
+            eq_comm (a := k), hpair3]
           by_cases heqW : w' = w
           · subst heqW
             simp only [↓reduceIte, true_and]
@@ -3746,22 +3746,21 @@ theorem extractWidthROM_valid_segmented_zmod {p : Nat} [Fact (Nat.Prime p)]
             congr 1
             apply List.map_congr_left
             intro iv _
-            have h2' : ((iv.2 : ZMod p) = x) ↔ (x = (iv.2 : ZMod p)) := eq_comm
-            have h1' : ((iv.1 : ZMod p) = x) ↔ (x = (iv.1 : ZMod p)) := eq_comm
-            simp only [h1', h2']
             have hif : ∀ (P Q : Prop) [Decidable P] [Decidable Q],
                 ((if P then (1 : ZMod p) else 0) + if Q then (-1 : ZMod p) else 0) =
                 (if P then (1 : ZMod p) else 0) - (if Q then (1 : ZMod p) else 0) := by
               intro P Q _ _
               by_cases hP : P <;> by_cases hQ : Q <;> simp [hP, hQ]
-            exact hif (x = (iv.2 : ZMod p)) (x = (iv.1 : ZMod p))
+            by_cases hP : (iv.2 : ZMod p) = x <;> by_cases hQ : (iv.1 : ZMod p) = x <;>
+              simp [hP, hQ, show (x = (iv.2 : ZMod p)) ↔ (iv.2 : ZMod p) = x from eq_comm,
+                show (x = (iv.1 : ZMod p)) ↔ (iv.1 : ZMod p) = x from eq_comm] <;> ring
           · have hcastNe : (w' : ZMod p) ≠ (w : ZMod p) := fun h =>
               heqW (small.inj (hwLt w' hw') hwP h)
-            simp only [heqW, ↓reduceIte, hcastNe, false_and]
+            simp only [heqW, ↓reduceIte, hcastNe, hcastNe.symm, false_and]
             apply List.sum_eq_zero
             intro v hv
             obtain ⟨_, _, rfl⟩ := List.mem_map.mp hv
-            simp
+            simp [hcastNe, hcastNe.symm]
         have hpickW : ∀ (ws : List Nat) (f : Nat → ZMod p), ws.Nodup → w ∈ ws →
             (∀ w' ∈ ws, w' ≠ w → f w' = 0) → (ws.map f).sum = f w := by
           intro ws f hndW hwIn hzeroW
@@ -3782,7 +3781,7 @@ theorem extractWidthROM_valid_segmented_zmod {p : Nat} [Fact (Nat.Prime p)]
           have := hwidthEval w' hw'; simpa [hne] using this)]
         simpa using hwidthEval w (List.getElem_mem hi)
       rw [hfn0, htbl0, hromEq, hpreEq] at hbal
-      simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe, ↓reduceIte] at hbal
+      simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe.symm, ↓reduceIte] at hbal
       linear_combination hbal
     -- Apply `memseg_balance_implies_unique_zmod`
     have hsumLe : (∑ x : ZMod p,

@@ -486,7 +486,7 @@ def main (args : List String) : IO UInt32 := do
   selfTest
 
   let mut docFiles : Array System.FilePath := #["README.md", "AGENTS.md"]
-  let docDirs : List System.FilePath := ["docs"]
+  let docDirs : List System.FilePath := ["docs", "skills"]
   for dir in docDirs do
     let found ← collectFiles dir ".md" ["archive", "assets"]
     docFiles := docFiles ++ found
@@ -501,15 +501,24 @@ def main (args : List String) : IO UInt32 := do
     linkErrors := linkErrors ++ (← checkMarkdownLinks doc content)
     staleErrors := staleErrors ++ checkStalePatterns doc content
 
-  -- Validate every cited tracked theorem/module identifier in docs/claims.md, docs/security.md, and docs/cli.md
+  -- Validate every cited tracked theorem/module identifier in docs/claims.md,
+  -- docs/security.md, docs/cli.md, and skills/ix-formal-proving/*.md
   let mut toResolve : Array (String × String) := #[]
   let mut seenIdent : Std.HashSet String := {}
-  for targetDoc in (["docs/claims.md", "docs/security.md", "docs/cli.md"] : List System.FilePath) do
-    let content ← IO.FS.readFile targetDoc
-    for (ident, lineno) in extractTrackedIdentsFromDoc content do
-      if !seenIdent.contains ident then
-        seenIdent := seenIdent.insert ident
-        toResolve := toResolve.push (ident, s!"{targetDoc}:{lineno}")
+  let identDocs : List System.FilePath := [
+    "docs/claims.md", "docs/security.md", "docs/cli.md",
+    "skills/ix-formal-proving/SKILL.md",
+    "skills/ix-formal-proving/references/errors.md",
+    "skills/ix-formal-proving/references/large.md",
+    "skills/ix-formal-proving/references/lemmas.md"
+  ]
+  for targetDoc in identDocs do
+    if ← targetDoc.pathExists then
+      let content ← IO.FS.readFile targetDoc
+      for (ident, lineno) in extractTrackedIdentsFromDoc content do
+        if !seenIdent.contains ident then
+          seenIdent := seenIdent.insert ident
+          toResolve := toResolve.push (ident, s!"{targetDoc}:{lineno}")
 
   if checkClaimPolicy then
     let cpPath : System.FilePath := "Ix/Cli/ClaimPolicy.lean"

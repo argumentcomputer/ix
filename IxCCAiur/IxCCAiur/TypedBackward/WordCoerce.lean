@@ -1,5 +1,7 @@
 import IxCCAiur.TypedBackward.WordPrims
 
+set_option linter.unusedTactic false
+
 set_option autoImplicit false
 
 namespace IxCC.AiurBackend.TypedBackward

@@ -2063,6 +2063,36 @@ theorem arrayValue_modeLazifies (hPQ : Program.ModeLazifies p q) {op : ArrayOp} 
       simp at ha
     | toLimbs | ofLimbs => simp at hnr
 
+theorem wordForceSlots_modeLazifies {w : Width} {op : WordOp} {args args' : List Slot}
+    {toForce : List Slot} (hargs : SlotsModeEq p q args args')
+    (h : Program.wordForceSlots w op args = some toForce) :
+    ∃ toForce', Program.wordForceSlots w op args' = some toForce' ∧
+      SlotsModeEq p q toForce toForce' := by
+  unfold Program.wordForceSlots at h ⊢
+  by_cases hdw : (w == .w64 && op.isDivWide) = true
+  · simp only [hdw, ↓reduceIte] at h ⊢
+    cases hargs with
+    | cons h1 h2 =>
+      cases h2 with
+      | cons h3 h4 =>
+        cases h4 with
+        | cons h5 h6 =>
+          cases h6 with
+          | cons _ h7 =>
+            cases h7 with
+            | nil =>
+              simp only [Option.some.injEq] at h
+              subst h
+              exact ⟨_, rfl, .cons h1 (.cons h3 (.cons h5 .nil))⟩
+            | cons _ _ => simp at h
+          | nil => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | nil => simp at h
+  · simp only [hdw, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h ⊢
+    subst h
+    exact ⟨args', rfl, hargs⟩
+
 theorem limbForceSlots_modeLazifies {op : LimbOp} {args args' : List Slot}
     {toForce : List Slot} (hargs : SlotsModeEq p q args args')
     (h : Program.limbForceSlots op args = some toForce) :
@@ -2641,10 +2671,15 @@ private theorem fire_forward_of {h : Head} {ls : Levels} {args args' : List Slot
     exact ⟨k', v, by rw [fire_prim, hfa', result_bind_ok, hpv'], ValModeEq.refl p q v⟩
   | word w op =>
     rw [fire_word] at hf
-    obtain ⟨vs, hfa, hwv⟩ := result_bind_eq_ok hf
-    obtain ⟨k', vs', hfa', hvsSim⟩ := forceAll_forward_of ih hargs hfa
-    have hwv' := wordValue_modeLazifies hPQ hvsSim hwv
-    exact ⟨k', v, by rw [fire_word, hfa', result_bind_ok, hwv'], ValModeEq.refl p q v⟩
+    cases hfs : Program.wordForceSlots w op args with
+    | none => rw [hfs] at hf; cases hf
+    | some toForce =>
+      rw [hfs] at hf
+      obtain ⟨vs, hfa, hwv⟩ := result_bind_eq_ok hf
+      obtain ⟨toForce', hfs', htfSim⟩ := wordForceSlots_modeLazifies hargs hfs
+      obtain ⟨k', vs', hfa', hvsSim⟩ := forceAll_forward_of ih htfSim hfa
+      have hwv' := wordValue_modeLazifies hPQ hvsSim hwv
+      exact ⟨k', v, by simp only [fire_word, hfs', hfa', result_bind_ok, hwv'], ValModeEq.refl p q v⟩
   | array op =>
     rw [fire_array] at hf
     cases hfs : Program.arrayForceSlots op args with
@@ -3289,8 +3324,11 @@ private theorem noResourceAt (p : Program) : ∀ k, NoResourceAt p k := by
           primValue_ne_resource p op vs fl
       | word w op =>
         rw [fire_word]
-        exact result_bind_ne_resource (hforceAll args fl) fun vs =>
-          wordValue_ne_resource p w op vs fl
+        cases Program.wordForceSlots w op args with
+        | none => simp
+        | some toForce =>
+          exact result_bind_ne_resource (hforceAll toForce fl) fun vs =>
+            wordValue_ne_resource p w op vs fl
       | array op =>
         rw [fire_array]
         cases Program.arrayForceSlots op args with

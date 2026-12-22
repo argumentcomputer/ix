@@ -4,6 +4,8 @@ import IxVM_A_Refinement.Decl.Common
 import IxVM_A_Refinement.Roles.Lookups
 import IxVM_A_Refinement.Lib.Lists
 
+set_option maxRecDepth 4000
+
 /-! # Stored shapes at the equation and walked-anchor groups (`46..76`)
 
 Proves `roleFreeShapes_eqnsGroup`: at every binding run and every group `g` with `46 ≤ g < 77`,

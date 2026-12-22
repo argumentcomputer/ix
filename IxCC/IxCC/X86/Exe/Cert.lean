@@ -341,27 +341,6 @@ def render : CertLevel → String
 @[simp] theorem ofUInt8?_toUInt8 (l : CertLevel) : ofUInt8? l.toUInt8 = some l := by
   cases l <;> rfl
 
-/-- The high nibble of the mode `0x01` kind byte: the level in bits 0–1, the trap-allowing route
-in bit 2, the x86-64-v3 target in bit 3. -/
-def levelNibble (l : CertLevel) (trapAllowed isaV3 : Bool) : UInt8 :=
-  l.toUInt8 + (if trapAllowed then 4 else 0) + (if isaV3 then 8 else 0)
-
-theorem pack_kind (k : ExeKind) (l : CertLevel) (t v : Bool) :
-    ExeKind.ofUInt8? ((k.toUInt8 + levelNibble l t v * 16) % 16) = some k := by
-  cases k <;> cases l <;> cases t <;> cases v <;> rfl
-
-theorem pack_level (k : ExeKind) (l : CertLevel) (t v : Bool) :
-    CertLevel.ofUInt8? ((k.toUInt8 + levelNibble l t v * 16) / 16 % 4) = some l := by
-  cases k <;> cases l <;> cases t <;> cases v <;> rfl
-
-theorem pack_trap (k : ExeKind) (l : CertLevel) (t v : Bool) :
-    decide ((k.toUInt8 + levelNibble l t v * 16) / 16 % 8 ≥ 4) = t := by
-  cases k <;> cases l <;> cases t <;> cases v <;> rfl
-
-theorem pack_isa (k : ExeKind) (l : CertLevel) (t v : Bool) :
-    decide ((k.toUInt8 + levelNibble l t v * 16) / 16 ≥ 8) = v := by
-  cases k <;> cases l <;> cases t <;> cases v <;> rfl
-
 theorem rank_max_left (a b : CertLevel) : a.rank ≤ (max a b).rank := by
   cases a <;> cases b <;> decide
 

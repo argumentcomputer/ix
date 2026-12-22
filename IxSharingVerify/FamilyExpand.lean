@@ -157,9 +157,9 @@ theorem normalizeFamily_reexpanded {cfg : Config} {layout : ShareLayout} {limits
 
 end Ix.Sharing.Family
 
-#guard_kernel_axioms Ix.Sharing.Family.substShares_congr_on [propext]
-#guard_kernel_axioms Ix.Sharing.Family.backward_interpretation_unique [propext]
-#guard_kernel_axioms Ix.Sharing.Family.sharingMeaning_unique [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.substShares_congr_on [propext, Classical.choice]
+#guard_kernel_axioms Ix.Sharing.Family.backward_interpretation_unique [propext, Classical.choice]
+#guard_kernel_axioms Ix.Sharing.Family.sharingMeaning_unique [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.ingestTable_meaning_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.canonicalize_shared_ingested [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.expand_ingested_parts [propext, Classical.choice, Quot.sound]

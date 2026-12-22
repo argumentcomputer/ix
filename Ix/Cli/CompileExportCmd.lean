@@ -71,37 +71,25 @@ def runCompileExportCmd (p : Cli.Parsed) : IO UInt32 := do
   let workers := match p.flag? "workers" with
     | some f => max 1 (f.as! Nat)
     | none => 32
-  let canonWorkers := match p.flag? "canon-workers" with
-    | some f => max 1 (f.as! Nat)
-    | none => workers
-  let installWorkers := match p.flag? "install-workers" with
-    | some f => max 1 (f.as! Nat)
-    | none => workers
   let t0 ← IO.monoMsNow
-  let (exportMeta, env) ← do
-    let exported ← readExport "export" path
-    let env ← Ix.LeanExport.environment exported.constants
-    pure (exported.exportMeta, env)
+  let exported ← readExport "export" path
+  let env ← Ix.LeanExport.environment exported.constants
   -- The certificate theorems must be elaborated by the same toolchain.
   let certSource : IO Lean.Environment ← match p.flag? "certificates" with
     | none => pure (pure env)
     | some f =>
       let certs ← readExport "certificates" (f.as! String)
-      unless certs.exportMeta.leanGithash == exportMeta.leanGithash do
+      unless certs.exportMeta.leanGithash == exported.exportMeta.leanGithash do
         IO.eprintln s!"[compile-export] error: the certificates come from Lean \
 {certs.exportMeta.leanVersion} ({certs.exportMeta.leanGithash}), the export from Lean \
-{exportMeta.leanVersion} ({exportMeta.leanGithash})"
+{exported.exportMeta.leanVersion} ({exported.exportMeta.leanGithash})"
         return 1
       let certEnv ← Ix.LeanExport.environment certs.constants
       pure (pure certEnv)
   let constList := env.constants.toList
-  let verbose := (← IO.getEnv "IX_VERBOSE").isSome || (← IO.getEnv "IX_COMPILE_DBG").isSome
-  let log (s : String) : IO Unit := if verbose then IO.eprintln s!"[compile-export] {s}" else pure ()
-  let (out, artifact, outSize) ← match ← Ix.CompileM.compileAndFinalize env constList workers
-      (allowPartial := false) (log := log) (certSource := certSource) (defaultRoles := false)
-      (modeCheck := Ix.ModeCheck.checkArtifact)
-      (canonWorkers := canonWorkers) (installWorkers := installWorkers)
-      (outPath? := some (FilePath.mk outPath)) with
+  let (out, artifact, outBytes) ← match ← Ix.CompileM.compileAndFinalize env constList workers
+      (allowPartial := false) (certSource := certSource) (defaultRoles := false)
+      (modeCheck := Ix.ModeCheck.checkArtifact) with
     | .error e =>
       IO.eprintln s!"[compile-export] FAILED: {e}"
       return 1
@@ -112,14 +100,12 @@ def runCompileExportCmd (p : Cli.Parsed) : IO UInt32 := do
         IO.eprintln s!"  [ungrounded] {n.pretty}: {(e.replace "\n" " ").take 200}"
       return 1
     | .ok (_, .failed e) => throw (IO.userError e)
-    | .ok (out, .done artifact bytes) =>
-      Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) bytes
-      pure (out, artifact, bytes.size)
-    | .ok (out, .written artifact writtenBytes) => pure (out, artifact, writtenBytes)
+    | .ok (out, .done artifact bytes) => pure (out, artifact, bytes)
+  Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) outBytes
   let binding := match artifact.roleBinding with
     | some b => s!"role binding {b.address}"
     | none => "no role binding"
-  IO.println s!"[compile-export] wrote {outSize} bytes to {outPath} ({out.inputs} input constants, \
+  IO.println s!"[compile-export] wrote {outBytes.size} bytes to {outPath} ({out.inputs} input constants, \
 {binding}) in {(← IO.monoMsNow) - t0}ms"
   if let some f := p.flag? "compare" then
     let nativePath := f.as! String
@@ -139,11 +125,9 @@ def compileExportCmd : Cli.Cmd :=
     "Compile a Lean environment exported by lean4export (NDJSON 3.1.0) to a bound Ixon .ixe"
 
     FLAGS:
-      workers           : Nat;    "Worker count for the parallel phases (default 32)."
-      "canon-workers"   : Nat;    "Chunk/worker count for canonicalization (default: --workers). Lower values preserve more DAG sharing."
-      "install-workers" : Nat;    "Worker count for KernelAnnotate phase A (default: --workers)."
-      certificates      : String; "Secondary export of the same toolchain carrying certificate theorems (`IxCK.Kernel.PinGen.Certs`)."
-      compare           : String; "Native `.ixe` compile to check content equality against (exit 1 if different)."
+      workers      : Nat;    "Worker count for the parallel phases (default 32)."
+      certificates : String; "Secondary export of the same toolchain carrying certificate theorems (`IxCK.Kernel.PinGen.Certs`)."
+      compare      : String; "Native `.ixe` compile to check content equality against (exit 1 if different)."
 
     ARGS:
       ...path : String; "The export (NDJSON, one record per line)."

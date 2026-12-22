@@ -45,9 +45,11 @@
 # local base-SHA rerun whose rows take priority over bencher's.
 #
 # The issue_comment run only checks that the commenter is an org
-# MEMBER/OWNER and re-dispatches this file as workflow_dispatch on the PR
-# branch, so the run uses that branch's copy of this workflow and files its
-# sticky-disk snapshots under the branch instead of `main`.
+# MEMBER/OWNER, verifies the PR is open, same-repository, and matches the
+# queried head SHA, and re-dispatches this workflow from the repository's
+# default branch (`--ref "$DEFAULT_BRANCH"`), never the PR branch's copy of
+# this workflow. The validated commit SHA is checked out explicitly with
+# `persist-credentials: false`.
 name: Benchmark pull requests
 
 on:
@@ -110,22 +112,38 @@ jobs:
       # them up.
       - uses: xt0rted/pull-request-comment-branch@e8b8daa837e8ea7331c0003c9c316a64c6d8b0b1 # v3.0.0
         id: comment-branch
-      # Dispatched on the PR's branch, not the default branch: RunsOn files
-      # each run's sticky-disk snapshot under its ref, so the build lands on
-      # the branch and only reads `main`'s (bench-main's) snapshot.
-      - name: Dispatch on the PR branch
+      # Always dispatch the default branch's copy of this workflow (never a PR
+      # branch's modified workflow YAML). Validate same-repository origin and
+      # exact head SHA before invoking workflow_dispatch.
+      - name: Dispatch from the default branch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           PR_NUMBER: ${{ github.event.issue.number }}
-          HEAD_REF: ${{ steps.comment-branch.outputs.head_ref }}
           BASE_SHA: ${{ steps.comment-branch.outputs.base_sha }}
           BASE_REF: ${{ steps.comment-branch.outputs.base_ref }}
           HEAD_SHA: ${{ steps.comment-branch.outputs.head_sha }}
         run: |
+          pr_json=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}")
+          pr_state=$(jq -r '.state' <<< "$pr_json")
+          pr_head_repo=$(jq -r '.head.repo.full_name // ""' <<< "$pr_json")
+          pr_head_sha=$(jq -r '.head.sha' <<< "$pr_json")
+          if [ "$pr_state" != "open" ]; then
+            echo "::error::PR #${PR_NUMBER} is not open (state=${pr_state})"
+            exit 1
+          fi
+          if [ "$pr_head_repo" != "$GH_REPO" ]; then
+            echo "::error::Refusing to dispatch !benchmark for fork PR #${PR_NUMBER} (head.repo=${pr_head_repo}, expected ${GH_REPO})"
+            exit 1
+          fi
+          if [ "$pr_head_sha" != "$HEAD_SHA" ]; then
+            echo "::error::PR #${PR_NUMBER} head SHA moved (${HEAD_SHA} != ${pr_head_sha}); please re-run !benchmark"
+            exit 1
+          fi
           gh workflow run bench-pr.yml \
-            --ref "$HEAD_REF" \
+            --ref "$DEFAULT_BRANCH" \
             -f pr="$PR_NUMBER" \
             -f base-sha="$BASE_SHA" \
             -f base-ref="$BASE_REF" \
@@ -152,9 +170,8 @@ jobs:
   # available.
   build:
     if: github.event_name == 'workflow_dispatch'
-    # bench-main's build lineage: its push-to-main runs leave the `main`
-    # snapshot this run falls back to; this run's own snapshot goes to
-    # the PR branch the relay dispatched on.
+    # Runs from the default branch's workflow definition and explicitly checks
+    # out the validated commit SHA with `persist-credentials: false`.
     runs-on: runs-on=${{ github.run_id }}-build-${{ github.run_attempt }}/cpu=32/family=r8i.8xlarge/spot=false/image=ubuntu26-full-x64/volume=100gb/sticky=bench-build-r8i-native:50gb/extras=s3-cache
     outputs:
       revision: ${{ steps.target.outputs.revision }}
@@ -167,14 +184,22 @@ jobs:
       # rejected; the failure comment quotes it.
       parse-error: ${{ steps.parse.outputs.parse-error }}
     steps:
-      # Comment dispatch requires an org MEMBER/OWNER; manual dispatch requires
-      # repo write access. Emit the validated full SHA once for every checkout.
-      - name: Validate SHAs
+      # Comment dispatch requires an org MEMBER/OWNER, same-repository PR, and
+      # default-branch execution; manual dispatch requires repo write access
+      # and must also target the default branch. Emit the validated full SHA
+      # once for every checkout.
+      - name: Validate dispatch ref and SHAs
         id: target
         env:
+          RUN_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           BASE: ${{ inputs.base-sha }}
           HEAD: ${{ inputs.head-sha }}
         run: |
+          if [ "$RUN_REF" != "refs/heads/${DEFAULT_BRANCH}" ]; then
+            echo "::error::bench-pr.yml must run from refs/heads/${DEFAULT_BRANCH} (got ${RUN_REF})"
+            exit 1
+          fi
           [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] \
             || { echo "base-sha/head-sha must be full 40-hex SHAs" >&2; exit 1; }
           echo "revision=$HEAD" >> "$GITHUB_OUTPUT"

@@ -84,7 +84,9 @@ theorem consumerKeyOnlyCheck_spec {claimLength : Nat} {keyBytes : ByteArray}
     intro hnf
     simpa [hnf] using h2.2
 
-/-- info: 'Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck_spec
 

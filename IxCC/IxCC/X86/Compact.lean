@@ -1080,6 +1080,7 @@ private theorem relocationsIndexedWith_eq :
   have position := compactBlock_position (plan := plan) found (Nat.le_of_lt inner)
   cases instruction <;> simp [position]
 
+set_option maxHeartbeats 400000 in
 private theorem blockIndexedWith_eq :
     blockIndexedWith program plan (buildCompactIndex program plan) output externals blockIndex =
       blockMatchesWith program plan output externals blockIndex := by

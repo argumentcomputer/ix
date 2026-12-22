@@ -2887,7 +2887,6 @@ theorem nativeParts?_withRec_inv {nPd : Nat} {block : List KConstantInfo}
                       rule.ctor = c.1.name ∧ rule.nfields = c.2 ∧ p.ctors = cs.map (fun x => (x.1, x.2.2)) := by
                 intro hpin
                 unfold Ix.Kernel.nativeRecPinOk at hpin
-                dsimp only at hpin
                 rw [hsp] at hpin
                 simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at hpin
                 obtain ⟨⟨⟨hrP, hmI⟩, hlen⟩, hall⟩ := hpin

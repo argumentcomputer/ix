@@ -261,7 +261,7 @@ theorem activePath (checked : Certificate chip) (valid : chip.ValidAssignment ro
   have prove (id : ScopeId) : ∀ scope, chip.scopes[id]? = some scope →
       (chip.activation id).denote assignment ≠ 0 → ActivePath chip assignment scope.path := by
     induction id using Nat.strong_induction_on with
-    | h id ih =>
+    | ind id ih =>
       intro scope found active
       have step := checked.2.2 id (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp found).1)
       unfold ParentChecked at step

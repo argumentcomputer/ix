@@ -368,6 +368,8 @@ counting, and the setup is never freed. A caller that keeps the setup to the
 end of its process sets it (`kernel-check-ixe`); without it, the setup is
 freed as usual once its last reference is dropped. `log` is told when each
 step ends. -/
+local instance {α : Type} : Nonempty (α → BaseIO α) := ⟨pure⟩
+
 def loadEnv (env : Ixon.Env) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (persistent : Bool := false) (log : String → IO Unit := fun _ => pure ())
     (maxDepth : Nat := Ixon.loadMaxDepth) : IO Loaded := do

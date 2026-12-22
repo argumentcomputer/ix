@@ -7522,7 +7522,7 @@ private theorem nat_log2_two_pow_cw (k : ℕ) : Nat.log2 (2 ^ k) = k := by
     rw [hdiv, ih]
 
 private theorem nat_log2_16_cw : Nat.log2 16 = 4 := by
-  simpa using nat_log2_two_pow_cw 4
+  simpa only [Nat.reducePow] using nat_log2_two_pow_cw 4
 
 private theorem securityOk_of_le_roundBudget_cw {x : ℕ} (hx : x ≤ Pinned.roundBudget) :
     CertiFri.Stark.Admissible.securityOk Goldilocks.order 3 x = true := by
@@ -8384,11 +8384,11 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms outerTiling2MixedSourceObsHolds_to_compressWrap_lenient
 
-/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.chainHopStatementsChecked_step_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.chainHopStatementsChecked_step_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms chainHopStatementsChecked_step_eq
 
-/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.chainHopStatementsChecked_ofFn_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.chainHopStatementsChecked_ofFn_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms chainHopStatementsChecked_ofFn_eq
 
@@ -8420,7 +8420,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms old_forall_fuel_le_64_vacuous_negative_control
 
-/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.secondPreimage_not_pigeonhole_negative_control' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.secondPreimage_not_pigeonhole_negative_control' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms secondPreimage_not_pigeonhole_negative_control
 

@@ -6,6 +6,8 @@ import IxCCAiur.WitnessIO
 import IxCCAiur.CompiledCert
 import IxCCAiur.TypedClaim
 
+set_option linter.unusedTactic false
+
 /-! # Certified Backward Soundness of Compression Intrinsic Lowering (`IxCCAiur.CompressionIntrinsicsProof`)
 
 Establishes end-to-end certified backward soundness for
@@ -13093,7 +13095,9 @@ section OracleAxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms packDigest_eq_expected_implies_blake3PureWords8
 
-/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms OracleLog.authChannel_inconsistent_implies_blake3_collision
 

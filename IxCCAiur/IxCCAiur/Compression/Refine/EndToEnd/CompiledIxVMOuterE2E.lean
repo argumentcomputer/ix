@@ -905,6 +905,7 @@ private theorem sum_div_pow123_le_max_div_pow122 {wO wA : ℝ} :
         div_le_div_of_nonneg_right hm (by positivity)
     _ = (max wO wA) / (2 : ℝ) ^ 122 := by ring
 
+set_option maxRecDepth 4000 in
 /-- Arithmetic union bound combining 124-bit outer soundness with 123-bit inner PCD soundness. -/
 theorem outer124_add_aggr123_le {wO wA : ℝ} (hwO : 0 ≤ wO) (_hwA : 0 ≤ wA) :
     wO / 2 ^ 124 + wA / 2 ^ 123 ≤ (wO + wA) / 2 ^ 123 ∧

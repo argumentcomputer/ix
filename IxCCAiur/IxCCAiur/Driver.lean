@@ -8807,7 +8807,7 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
   let deadJpRes := DeadJpErase.eraseProgram PSplit
   let PBase := deadJpRes.1
   let deadJpsErased := deadJpRes.2
-  let shape0Res :=
+  let shape0Res : Fir.Shape.ShapeCert × Bool × String :=
     match paramsEntry, env?, PBase.exports[i]? with
     | true, some env, some root => inferParamsEntryShapesWithDiag env src PBase root
     | _, _, _ => TypedRep.inferCheckedShapesWithDiag src PBase
@@ -10061,7 +10061,6 @@ theorem lowerTypedWithEnv_firChain
     (certifiedLink = true → partialEval = false → fieldLower = false →
       ConstFoldProof.ConstFoldStep res.firBase res.firWork res.lowered.cert constFold) := by
   unfold lowerTypedWithEnv at h
-  dsimp only at h
   obtain ⟨hIn, hFe, hDeadEq, hIsDeadEq, hPolyEq, hOrigEq, hSplitEq, hBaseEq, hWorkEq, hCF⟩ :=
     lowerTypedWithEnvTail_firFields h
   have hFuel :

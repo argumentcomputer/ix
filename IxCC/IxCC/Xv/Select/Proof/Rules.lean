@@ -759,10 +759,46 @@ theorem selectBinWith_base (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X86.Width) 
     selectBinWith .base i x o w a b = selectBin i x o w a b := by
   cases o <;> rfl
 
+theorem selectBsr64With_base (x : VReg) (a : Lir.Arg) :
+    selectBsr64With .base x a = selectBsr64 x a := rfl
+
+theorem selectBsr64With_base_onlyBase {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St}
+    {is : List (Inst VReg)} (h : selectBsr64With .base x a c st = .ok (is, st')) :
+    ∀ inst ∈ is, instAllowsIsa .base inst = true := by
+  rw [selectBsr64With_base] at h
+  unfold selectBsr64 at h
+  rw [bind_ok] at h
+  obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
+  sel_simp [Option.some.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  intro inst hi
+  rcases List.mem_append.1 hi with hpre | htail
+  · exact List.all_eq_true.1 (argReg_onlyBase h₁) inst hpre
+  · simp only [List.mem_singleton] at htail; subst htail
+    simp [instAllowsIsa, IsaTarget.allowsOp, IsaTarget.allowsTier, X86.Op.isaTier, row]
+
+theorem selectLzcnt64With_base_onlyBase {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St}
+    {is : List (Inst VReg)} (h : selectLzcnt64With .base x a c st = .ok (is, st')) :
+    ∀ inst ∈ is, instAllowsIsa .base inst = true := by
+  unfold selectLzcnt64With at h
+  simp only [IsaTarget.allowsTier, Bool.false_eq_true, ↓reduceIte] at h
+  rw [bind_ok] at h
+  obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
+  rw [fresh_bind] at h
+  sel_simp [Option.some.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  intro inst hi
+  rcases List.mem_append.1 hi with hpre | htail
+  · exact List.all_eq_true.1 (argReg_onlyBase h₁) inst hpre
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at htail
+    rcases htail with rfl | rfl <;>
+      simp [instAllowsIsa, IsaTarget.allowsOp, IsaTarget.allowsTier, X86.Op.isaTier, row]
+
 theorem selectAssignWith_base (i : Nat) (x : VReg) (r : Lir.Rhs) :
     selectAssignWith .base i x r = selectAssign i x r := by
   cases r with
   | bin o w a b => exact selectBinWith_base i x o w a b
+  | bsr64 a => exact selectBsr64With_base x a
   | _ => rfl
 
 /-! ### Exact execution preservation of `upgradeBmi2Inst` -/
@@ -1407,6 +1443,8 @@ theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {
             | ror => exact selectRotateWith_modern_ok hi (.inr rfl) h'
             | add | sub | mul | and | or | xor | udiv | urem =>
                 exact selectStmt_ok (s := .assign x (.bin _ w a b)) hi rfl h'
+        | bsr64 a =>
+            exact (selectBsr64With_ok .modern h').known.stmt
         | _ => exact selectStmt_ok hi hs h'
     | store _ _ _ => exact selectStmt_ok hi hs h'
     | call _ _ _ => simp [Lir.Stmt.isCall] at hs

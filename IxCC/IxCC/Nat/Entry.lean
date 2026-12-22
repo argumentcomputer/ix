@@ -6,6 +6,9 @@ import IxMP.Nat.Cmp
 import IxMP.Nat.MulFast
 import IxMP.Nat.Div
 import IxMP.Nat.Gcd
+import IxMP.Mpn.Barrett
+import IxMP.Mpn.Hgcd
+import IxMP.Mpn.MontModPow
 import IxMP.Nat.Pow
 import IxMP.Nat.Logic
 import IxMP.Nat.Bits
@@ -92,11 +95,11 @@ def mul (a b : Nat) : Nat :=
 
 /-- Slow path of `Nat.div` (`a / 0 = 0`). -/
 def div (a b : Nat) : Nat :=
-  ofLimbs (IxMP.Natural.div (toNatural a) (toNatural b)).limbs
+  ofLimbs (IxMP.Mpn.barrettDivMod (toNatural a) (toNatural b)).q.limbs
 
 /-- Slow path of `Nat.mod` (`a % 0 = a`). -/
 def mod (a b : Nat) : Nat :=
-  ofLimbs (IxMP.Natural.mod (toNatural a) (toNatural b)).limbs
+  ofLimbs (IxMP.Mpn.barrettDivMod (toNatural a) (toNatural b)).r.limbs
 
 /-- Slow path of `Nat.pow`. For an exponent of at least `2^63` (`countBig`) and a base `0` or `1`,
 the result is the base. Any other base with such an exponent has a power of at least `2^63`
@@ -108,7 +111,7 @@ def pow (a e : Nat) : Nat :=
 
 /-- Slow path of `Nat.gcd`. -/
 def gcd (a b : Nat) : Nat :=
-  ofLimbs (IxMP.Natural.gcd (toNatural a) (toNatural b)).limbs
+  ofLimbs (IxMP.Mpn.gcdFast (toNatural a) (toNatural b)).limbs
 
 /-! ## Comparisons -/
 

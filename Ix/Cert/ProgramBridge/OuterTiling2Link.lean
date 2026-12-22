@@ -6,6 +6,8 @@ import Aiur.Tiling.Claims
 import Aiur.Tiling.SingleCircuit
 import Aiur.Tiling.ClaimsStructural
 
+set_option maxRecDepth 8000
+
 set_option autoImplicit false
 
 /-! # Semantic link and consumers for `LeanTiling2V1` outer systems (Options B & C)
@@ -425,7 +427,7 @@ theorem trimmed_padded2_request_ne_zero {S : Periodic.Sharded Fp} (ok : S.check 
         have hc' := Finset.mem_range.mp hc_mem
         rw [Finsupp.single_apply, ite_eq_right]
         intro heq
-        exact hdistinct c hc' hne (sep.injOn (hshape c hc') (hshape 0 hpos) heq)
+        exact hdistinct c hc' hne (sep.injOn (hshape c hc') (hshape 0 hpos) heq.symm)
       · intro hnot
         exact absurd (Finset.mem_range.mpr hpos) hnot
     rw [hsingle] at hval

@@ -247,11 +247,12 @@ theorem roleFreeShapes_natPred (L : Ix.Kernel.Env .anon → NativeFam .anon → 
 /-! ## The default table: the basis and the `Bool` group -/
 
 /-- **The invariant below group 6 at the default table**, at the store of the basis rows and
-the environment of the pins. -/
-theorem bndOver_basis_default (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) :
+the environment of the pins. Takes `hall` explicitly (Lean `v4.37.1` removed the five
+`compilerTrust` roles from `Init.Core`). -/
+theorem bndOver_basis_default (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
+    (hall : AllBound ctab) :
     BndOver.{u} L ctab (· < 6) basisStore basisEnv :=
-  bndOver_basis_at L RoleVal.committedDefaultRoleTable_check StoreInhabit.preludePinned_default
-    ClosedFacts.defaultTable_allBound
+  bndOver_basis_at L RoleVal.committedDefaultRoleTable_check StoreInhabit.preludePinned_default hall
 
 /-- **The admission of the `Bool` group at the default table, for the observed run record**
 whose loaded records are the store with `Bool`'s committed rows. The store clauses are those of
@@ -312,11 +313,12 @@ theorem shapes_bool : Shapes (· < 6 + 1) boolEnv := by
     nonempty := fun h => absurd (show Ix.SpecDigest.groupOf .nonempty < 6 + 1 from h) (by omega)
     eqns := fun _ h46 h => absurd (show _ < 6 + 1 from h) (by omega) }
 
-/-- **The roles of the `Bool` group are stored as their committed records declare them.** -/
-theorem groupKept_bool : GroupKept ctab 6 boolStore boolEnv :=
-  ⟨fun r hr hk _ a ha => BoolInhabit.tableShape_bool.{0}.kept 6 r a (Or.inr rfl) hr hk ha,
+/-- **The roles of the `Bool` group are stored as their committed records declare them.**
+Takes `hall` explicitly (Lean `v4.37.1` removed the five `compilerTrust` roles from `Init.Core`). -/
+theorem groupKept_bool (hall : AllBound ctab) : GroupKept ctab 6 boolStore boolEnv :=
+  ⟨fun r hr hk _ a ha => (BoolInhabit.tableShape_bool.{0} hall).kept 6 r a (Or.inr rfl) hr hk ha,
     fun r hr hp a ha =>
-      BoolInhabit.tableShape_bool.{0}.preludeKept 6 r a (Or.inr rfl) hr hp ha⟩
+      (BoolInhabit.tableShape_bool.{0} hall).preludeKept 6 r a (Or.inr rfl) hr hp ha⟩
 
 private theorem ops_not_boolRoles :
     ∀ r ∈ RoleOps.opRoles, r ∉ BoolInhabit.boolRoles ++ TableInhabit.basisRoleOrder := by
@@ -325,8 +327,10 @@ private theorem ops_not_boolRoles :
 /-- **The invariant below group 7 at the default table**, at the store with `Bool`'s committed
 rows and the environment IxCK's native check of the `Bool` block installs, from the clause below
 group 6 at that environment and block wholeness there (what the closure's unit step gives).
-The stored shapes, the group's roles and the raise past group 6 are proved. -/
+The stored shapes, the group's roles and the raise past group 6 are proved. Takes `hall`
+explicitly (Lean `v4.37.1` removed the five `compilerTrust` roles from `Init.Core`). -/
 theorem bndOver_bool (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
+    (hall : AllBound ctab)
     (hclause : FoldClauseOver.{u} L ctab (· < 6) boolStore boolEnv)
     (hwhole : ∀ E, RecordsFor boolStore E →
       ∀ (a B : _root_.Address) (c cb : Ixon.Constant) (ms : Array Ixon.MutConst),
@@ -334,7 +338,6 @@ theorem bndOver_bool (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
         Ix.Cert.ownerOf a c = B → B ≠ a → Ix.Cert.recordAt E B = some cb →
         cb.info = .muts ms → BlockStored ctab boolEnv B ms) :
     BndOver.{u} L ctab (· < 6 + 1) boolStore boolEnv := by
-  have hall : AllBound ctab := ClosedFacts.defaultTable_allBound
   have htwf : ctab.wf = true := wf_of_check RoleVal.committedDefaultRoleTable_check
   have hnu : ∀ r ∈ roleGroup 6, ¬ (r ∈ RoleOps.opRoles ∨ r ∈ standardAxioms) := by
     intro r hr hk
@@ -342,7 +345,7 @@ theorem bndOver_bool (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     rcases hk with h1 | h1
     · exact h.1 h1
     · exact h.2 h1
-  have hfab := fabKeys_of_groupKept htwf (Nat.le_refl 6) hnu groupKept_bool
+  have hfab := fabKeys_of_groupKept htwf (Nat.le_refl 6) hnu (groupKept_bool hall)
   have hraise : RaiseAt ctab boolEnv 6 :=
     raiseAt_of_noOps (Nat.le_refl 6) (fun r hr hop => hnu r hr (Or.inl hop)) hfab
       (fun h => absurd h (by decide)) (fun h => absurd h (by decide))
@@ -350,7 +353,7 @@ theorem bndOver_bool (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     funext k
     exact propext (by omega)
   have hshape : TableShape.{u} ctab (· < 6 + 1) boolStore boolEnv := by
-    have h := BoolInhabit.tableShape_bool.{u}
+    have h := BoolInhabit.tableShape_bool.{u} hall
     rw [hset] at h
     exact h
   obtain ⟨hpin, hnone⟩ := opsPinned_of_names BoolInhabit.boolEnv_names ops_not_boolRoles

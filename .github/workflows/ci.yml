@@ -202,6 +202,7 @@ jobs:
               - 'Ix/CompileDriver.lean'
               - 'Ix/CompileM.lean'
               - 'Ix/CondenseM.lean'
+              - 'Ix/Crypto/Blake2b512.lean'
               - 'Ix/Environment.lean'
               - 'Ix/Frontend/**'
               - 'Ix/GraphM.lean'
@@ -225,6 +226,8 @@ jobs:
               - 'Ix/HostAdmission/**'
               - 'Ix/Sharing/**'
               - 'Ix/Store.lean'
+              - 'Ix/TagRegistry.lean'
+              - 'Ix/Version.lean'
               - 'Ix/Claim*.lean'
               - 'Ix/ElabClaimTypes.lean'
               - 'Ix/AssumptionTree.lean'
@@ -340,6 +343,8 @@ jobs:
               - 'crates/**'
             ixcc:
               - 'IxCC/**'
+              - 'IxCK/Kernel.lean'
+              - 'IxCK/Resource.lean'
               - 'IxCK/Ixon/**'
               - 'IxCK/Address/**'
               - 'IxCK/Kernel/**'
@@ -349,6 +354,7 @@ jobs:
               - 'IxCK/lakefile.lean'
               - 'IxCK/lake-manifest.json'
               - 'IxCK/lean-toolchain'
+              - 'Tests/Fixtures/check-bytes-closure-manifest.txt'
               - 'Scripts/KernelReplay.lean'
               - 'flake.nix'
               - 'flake.lock'
@@ -404,6 +410,7 @@ jobs:
               - 'Ix/CompileDriver.lean'
               - 'Ix/CompileM.lean'
               - 'Ix/CondenseM.lean'
+              - 'Ix/Crypto/Blake2b512.lean'
               - 'Ix/DynamicLink/**'
               - 'Ix/Environment.lean'
               - 'Ix/Frontend/**'
@@ -429,6 +436,8 @@ jobs:
               - 'Ix/SpecDigest.lean'
               - 'Ix/SpecDigest/**'
               - 'Ix/Store.lean'
+              - 'Ix/TagRegistry.lean'
+              - 'Ix/Version.lean'
               - 'Tests/Fixtures/ixvm-c-closure-manifest.txt'
               - 'Tests/Fixtures/pipeline-closure-manifest.txt'
               - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
@@ -1849,12 +1858,12 @@ jobs:
       contents: read
     # actionlint 1.7 rejects the `$/` form for a reusable workflow call.
     uses: ./.github/workflows/ixcc.yml # zizmor: ignore[self-repository]
-    # The Cachix write token goes only to push runs (main, release/**,
-    # jcb/ixcc). Pull-request, merge-queue and dispatch runs get an empty
-    # token, so cachix-action substitutes from the cache but pushes nothing,
-    # as nix.yml does (audit D-CI-1).
+    # The Cachix write token goes only to push runs on `main`. Pull-request,
+    # merge-queue, non-`main` push, and dispatch runs get an empty token, so
+    # cachix-action substitutes from the cache but pushes nothing, as nix.yml
+    # does (audit D-CI-1 / 0.5.1 supply-chain hardening).
     secrets:
-      CACHIX_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.CACHIX_AUTH_TOKEN || '' }}
+      CACHIX_AUTH_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
   # Full-closure Lean kernel replay of IxCC's certified proof libraries
   # (`IxCC`, `IxCCCorrect`, `IxCCGrounding`) and their transitive project

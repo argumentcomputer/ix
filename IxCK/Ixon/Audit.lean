@@ -42,7 +42,7 @@ end Ixon.Audit
 #guard_kernel_axioms Ixon.Verify.runGetExact_complete [propext]
 #guard_kernel_axioms Ixon.Verify.TagN.getTagN_consumed [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.TagN.runGetExact_getTagN_iff [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.TagN.putTagN_inj [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.TagN.putTagN_inj [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.BoundedUniverse.getUnivFuel_spec [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.BoundedUniverse.getUnivFuel_complete [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.BoundedUniverse.deUniv_serUniv [propext, Classical.choice, Quot.sound]
@@ -55,35 +55,35 @@ end Ixon.Audit
 #guard_kernel_axioms Ixon.Verify.BoundedConstant.deConstant_ok_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.BoundedConstant.deConstant_serConstant [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.BoundedConstant.deConstant_noTrailing [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.ReaderBounds.getTagN0Values_spec [propext, Quot.sound]
-#guard_kernel_axioms Ixon.getTagN0Values_eq_fast [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.ReaderBounds.getTagN_bound [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.ReaderBounds.getTagN0Values_spec [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.getTagN0Values_eq_fast [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.ReaderBounds.getTagN_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.ReaderBounds.getArray_spec [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.ReaderBounds.getArray_error_prefix [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.ReaderBounds.getArray_error_work [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.ReaderBounds.getArray_tooMany [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.ReaderBounds.getExprFuel_bound [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.ReaderBounds.getExpr_bound [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.ReaderBounds.deExpr_resource_bound [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.ReaderBounds.getExprFuel_bound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.ReaderBounds.getExpr_bound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.ReaderBounds.deExpr_resource_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.ConstantBounds.getConstant_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.ConstantBounds.deConstantExact_resource_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.ConstantBounds.boundedConstant_resource_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.Erases.bind [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.tagN_erases [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.tagN_bound [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.Bound.bind [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.Bound.work_le [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.expr_erases [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.expr_bound [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.univ_erases [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.univ_bound [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.univArray_bound [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.tagN_erases [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.tagN_bound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.Bound.bind [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.Bound.work_le [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.expr_erases [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.expr_bound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.univ_erases [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.univ_bound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.univArray_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.array_erases [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.array_bound [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.array_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.constant_erases [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.constant_bound [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.constant_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.record_accounted [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.WireCheck.validConstant_iff [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.WireCheck.validConstant_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Canonical.deConstant_ok_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Canonical.deConstant_reads_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Canonical.deConstant_serConstant [propext, Classical.choice, Quot.sound]
@@ -134,10 +134,19 @@ inherited externs to 437 and 57. -/
 -- DefAsserts extension byte (`putDefAssertsExt`, `getDefAssertsExt`, `DefAsserts.extCode`,
 -- `DefAsserts.ofCodes?`, `inPlace`, `unboxed`) adds 6 compiled functions (495 -> 501);
 -- externs, implemented_by, unsafe, csimp, and ruled counts unchanged; zero unruled findings.
-/-- info: runtime closure of [Ixon.serUniv, Ixon.deUniv, Ixon.serExpr, Ixon.deExpr,
-Ixon.serConstant, Ixon.deConstant, Ixon.deConstantExact, Ixon.Bounded.deUniv,
-Ixon.Bounded.deConstant, Ixon.Canonical.deConstant]: 501 compiled functions;
-inherited externs 58, implemented_by 0, unsafe 7, csimp 2; ruled csimp 3 -/
+-- Lean 4.37+ compiles each inductive's `T.ctorIdx` via `T.ctorIdx._impl`
+-- (`fun x => getObjTagNat T x`, unsafe compiler intrinsic); `isCompilerCtorIdxImpl`
+-- checks that exact shape and reports the 8 project inductives under `ruled ctorIdx 8`.
+/-- info: runtime closure of [Ixon.serUniv,
+ Ixon.deUniv,
+ Ixon.serExpr,
+ Ixon.deExpr,
+ Ixon.serConstant,
+ Ixon.deConstant,
+ Ixon.deConstantExact,
+ Ixon.Bounded.deUniv,
+ Ixon.Bounded.deConstant,
+ Ixon.Canonical.deConstant]: 493 compiled functions; inherited externs 59, implemented_by 0, unsafe 16, csimp 2; ruled ctorIdx 8, csimp 3 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Audit.operations #[`Init, `Std] Ixon.Audit.rulings
 

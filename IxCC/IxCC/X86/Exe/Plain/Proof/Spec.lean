@@ -188,6 +188,7 @@ theorem natDecimal_eq_step (n : Nat) (h : n / 10 ≠ 0) :
   show natDecimalAux (n + 1) n [] = _
   rw [natDecimalAux]
   have hq : (n / 10 == 0) = false := by simpa using h
+  dsimp only
   rw [hq]
   simp only [Bool.false_eq_true, ↓reduceIte]
   have hqlt : n / 10 < n := Nat.div_lt_self (by omega) (by decide)

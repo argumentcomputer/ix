@@ -446,12 +446,29 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
         rw [Sem.Result.bind_assoc]
         exact Sem.Result.bind_congr _ fun ss => Src.fire_prim S.p k ls' op ss)
       (fun k => Lam.eval_prim S.L k ρ' _ _)
-  | _, _, _, _, _, .word (w := w) (op := op) hu hu' hargs, _, _, _, ρ, ρ', ls, ls', he, hag, _ =>
+  | _, _, _, _, _, .word (w := w) (op := op) hndw hu hu' hargs, _, _, _, ρ, ρ', ls, ls', he, hag, _ =>
     (SimUpTo.bind (Lam.evalList_mono S.L _ _) (fun _ => ClockMono.const _)
       (argVals_sim hargs he hag) fun _ _ hxs => word_value_sim S hu hu' hxs).congr
       (fun k => by
         rw [Sem.Result.bind_assoc]
-        exact Sem.Result.bind_congr _ fun ss => Src.fire_word S.p k ls' w op ss)
+        exact Sem.Result.bind_congr _ fun ss => by
+          rw [Src.fire_word]; simp [Src.Program.wordForceSlots, hndw])
+      (fun k => Lam.eval_prim S.L k ρ' _ _)
+  | _, _, _, _, _, .wordDivWide (op := op) hdw hu hargs, _, _, _, ρ, ρ', ls, ls', he, hag, _ =>
+    have hu' : WordUnboxAt S.I (op.resultWidth .w64) := by
+      have : op.resultWidth .w64 = .w64 := by cases op <;> simp [Src.WordOp.isDivWide, Src.WordOp.resultWidth] at hdw ⊢
+      rwa [this]
+    (SimUpTo.bind (Lam.evalList_mono S.L _ _) (fun _ => ClockMono.const _)
+      (argVals_sim hargs he hag) fun _ _ hxs => word_value_sim S hu hu' hxs).congr
+      (fun k => by
+        have hholds : Src.Rel.irrAt ls (Src.Rel.proof Src.PropWhen.always) = true := rfl
+        simp only [Src.slotsOf, Src.slotOf, hholds, ↓reduceIte,
+          Sem.Result.bind_assoc, Sem.Result.bind_ok]
+        refine Sem.Result.bind_congr _ fun s0 =>
+          Sem.Result.bind_congr _ fun s1 =>
+          Sem.Result.bind_congr _ fun s2 => ?_
+        rw [Src.fire_word]
+        simp only [Src.Program.wordForceSlots, beq_self_eq_true, Bool.true_and, hdw, ↓reduceIte])
       (fun k => Lam.eval_prim S.L k ρ' _ _)
   | _, _, _, _, _, .array (op := op) (body := body) ha hp hbf hbt hbind hw hr1 hr2 hr3 hbody,
       _, _, hlen, ρ, ρ', ls, ls', he, hag, _ => by

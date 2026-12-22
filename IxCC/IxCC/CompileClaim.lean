@@ -8,6 +8,7 @@ import IxCC.Ixon.PureHash
 import IxCC.CompileClaim.Closure
 import IxCC.X86.Exe.Cert
 import IxCC.Recheck.Route
+import IxCC.Crypto.B2M16
 
 /-! # `CompileClaim`: End-to-End `Ixon.Address` ↔ ELF64 Hash Bridge
 
@@ -735,5 +736,536 @@ def makeClaim (cfg : Recheck.Config) (envBytes : ByteArray) (equations : Lean.Js
   (produce cfg input mode).mapError (·.render)
 
 end CompileClaim
+
+/-! ## `Ix 1.0` `CompileClaimV1` (`#[0xE8, 0x05, 0x01, 0x00, 0x07]`) & Binary `IxON` Ingress
+
+Matches `Ix.ClaimV1.CompileClaimV1` (`Ix/Claim.lean`) and
+`crates/ixon/src/claim_v1.rs` bit-for-bit:
+- 5-byte header `#[0xE8, 0x05, 0x01, 0x00, 0x07]`
+  (`putTagN 4 0xE 13` ++ `IxVersion = [0x01, 0x00]` ++ `TagN(0) 7`)
+- 64-byte `B2M16` `AddressV1` fields (`env`, optional `roleTable`, `target`,
+  `policy`, `abiArity` as `TagN(0)`, `elfHash`).
+- Unbound wire length: 200 bytes (`abiArity < 128`); role-bound: 264 bytes.
+- Commitment digest `commitV1` uses 64-byte `B2M16` (`IxCC.Crypto.B2M16`).
+- Binary `IxON` (`E9 13 01 00`, `CompileEquations`) codec for `Src.Hints` replaces JSON sidecar
+  ingress at the `v1.0` API surface (`verifyBytesIxonV1` / `makeClaimIxonV1`).
+  (The inner `.ixe` environment `envBytes` still passes through `Recheck.ingressHints`
+  / `Ixon.V3` until Wave-3 migrates `IxCC/IxCC/Ixon/V3` to 64-byte `B2M16`.)
+
+Legacy 32-byte `v0.5` `CompileClaim` remains intact above for compatibility with
+`IxCC.CompileClaim.Proof`, `IxCC.Exe.Cert.CellsGrounded`, and existing tests. -/
+
+/-- `Ix 1.0` certified compilation claim (`E8 05`) over 64-byte `B2M16` addresses. -/
+structure CompileClaimV1 where
+  env : Crypto.B2M16.AddressV1
+  roleTable : Option Crypto.B2M16.AddressV1
+  target : Crypto.B2M16.AddressV1
+  policy : CompilePolicy
+  abiArity : Nat
+  elfHash : Crypto.B2M16.AddressV1
+  deriving BEq, DecidableEq, Inhabited
+
+namespace CompileClaimV1
+
+/-- Exact 5-byte `Ix 1.0` `compile` claim header:
+`#[0xE8, 0x05, 0x01, 0x00, 0x07]`. -/
+def validatorHeaderV1 : ByteArray :=
+  ByteArray.mk #[0xE8, 0x05, 0x01, 0x00, 0x07]
+
+/-- Exact 4-byte binary `IxON` header for `Src.Hints` ingress buffers:
+`#[0xE9, 0x13, 0x01, 0x00]` (`CompileEquations` + `IxVersion 1.0`, matching `Ix.TagRegistry`). -/
+def hintsIxonHeader : ByteArray :=
+  ByteArray.mk #[0xE9, 0x13, 0x01, 0x00]
+
+/-- Well-formedness predicate for `CompileClaimV1`. -/
+def WellFormed (c : CompileClaimV1) : Prop :=
+  c.env.hash.size = 64 ∧
+  (∀ rt, c.roleTable = some rt → rt.hash.size = 64) ∧
+  c.target.hash.size = 64 ∧
+  c.abiArity < 2 ^ 64 ∧
+  c.elfHash.hash.size = 64
+
+/-- Serialize an optional 64-byte `AddressV1` (`00`, or `01` ++ 64 bytes). -/
+def optAddrV1Bytes : Option Crypto.B2M16.AddressV1 → ByteArray
+  | none => Ixon.u8Bytes 0
+  | some a => Ixon.u8Bytes 1 ++ a.hash
+
+/-- Read an exact 64-byte `AddressV1` in `Ixon.GetM`. -/
+def getAddrV1 : Ixon.GetM Crypto.B2M16.AddressV1 := do
+  let bs ← Ixon.getBytes 64
+  match Crypto.B2M16.AddressV1.ofBytes? bs with
+  | some a => pure a
+  | none => throw "CompileClaimV1: invalid 64-byte AddressV1"
+
+/-- Read an optional 64-byte `AddressV1` in `Ixon.GetM`. -/
+def getOptAddrV1 : Ixon.GetM (Option Crypto.B2M16.AddressV1) := do
+  let tag ← Ixon.getU8
+  if tag = 0 then pure none
+  else if tag = 1 then some <$> getAddrV1
+  else throw "CompileClaimV1: invalid roleTable tag"
+
+/-- Serialize the `CompileClaimV1` payload (195 B unbound, 259 B role-bound for `abiArity < 128`). -/
+def toPayloadBytes (c : CompileClaimV1) : ByteArray :=
+  c.env.hash ++
+    optAddrV1Bytes c.roleTable ++
+    c.target.hash ++
+    Ixon.u8Bytes c.policy.toUInt8 ++
+    CompileClaim.n0Bytes c.abiArity ++
+    c.elfHash.hash
+
+/-- Serialize the full `Ix 1.0` `CompileClaimV1` wire envelope
+(200 B unbound, 264 B role-bound for `abiArity < 128`). -/
+def toClaimBytes (c : CompileClaimV1) : ByteArray :=
+  validatorHeaderV1 ++ c.toPayloadBytes
+
+/-- Monadic reader for the `CompileClaimV1` payload. -/
+def getPayloadM : Ixon.GetM CompileClaimV1 := do
+  let env ← getAddrV1
+  let roleTable ← getOptAddrV1
+  let target ← getAddrV1
+  let polByte ← Ixon.getU8
+  let some policy := CompilePolicy.ofUInt8? polByte |
+    throw "CompileClaimV1: invalid policy byte"
+  let abiArity ← CompileClaim.getN0
+  let elfHash ← getAddrV1
+  return { env, roleTable, target, policy, abiArity, elfHash }
+
+/-- Monadic reader rejecting `0xFF.*` dev versions, non-`0x01` majors (incl. legacy `0x04`),
+non-`0x00` minor mismatch, and wrong validator IDs. -/
+def getClaimM : Ixon.GetM CompileClaimV1 := do
+  let hdr ← Ixon.getBytes 5
+  if hdr != validatorHeaderV1 then
+    throw "CompileClaimV1: invalid header (expected E8 05 01 00 07)"
+  getPayloadM
+
+/-- Deserialize a full `CompileClaimV1` wire envelope (fail-closed on trailing bytes). -/
+def ofClaimBytes (bs : ByteArray) : Option CompileClaimV1 :=
+  (Ixon.runGet getClaimM bs).toOption
+
+/-- 64-byte `B2M16` commitment digest over `c.toClaimBytes`, matching `Ix.ClaimV1.commit`. -/
+def commitV1 (c : CompileClaimV1) : Crypto.B2M16.AddressV1 :=
+  Crypto.B2M16.AddressV1.b2m16Pure c.toClaimBytes
+
+theorem commitV1_size (c : CompileClaimV1) : (commitV1 c).hash.size = 64 :=
+  Crypto.B2M16.AddressV1.b2m16Pure_size c.toClaimBytes
+
+/-! ### Binary `IxON` (`E9 13 01 00`, `CompileEquations`) Ingress Codec for `Src.Hints` (Zero JSON) -/
+
+private def proposalKindToU8 : Src.ProposalKind → UInt8
+  | .eqn => 0 | .csimp => 1 | .lazy => 2 | .inline => 3 | .case => 4
+  | .word => 5 | .array => 6 | .limb => 7 | .guess => 8
+
+private def proposalKindOfU8? : UInt8 → Option Src.ProposalKind
+  | 0 => some .eqn | 1 => some .csimp | 2 => some .lazy | 3 => some .inline | 4 => some .case
+  | 5 => some .word | 6 => some .array | 7 => some .limb | 8 => some .guess
+  | _ => none
+
+private def putStrIxon (s : String) : ByteArray :=
+  let b := s.toUTF8
+  CompileClaim.n0Bytes b.size ++ b
+
+private def getStrIxon : Ixon.GetM String := do
+  let n ← CompileClaim.getN0
+  let bs ← Ixon.getBytes n
+  match String.fromUTF8? bs with
+  | some s => pure s
+  | none => throw "CompileClaimV1: invalid UTF-8 string in binary IxON hints"
+
+private def putOptStrIxon : Option String → ByteArray
+  | none => Ixon.u8Bytes 0
+  | some s => Ixon.u8Bytes 1 ++ putStrIxon s
+
+private def getOptStrIxon : Ixon.GetM (Option String) := do
+  let tag ← Ixon.getU8
+  if tag = 0 then pure none
+  else if tag = 1 then some <$> getStrIxon
+  else throw "CompileClaimV1: invalid optional string tag in binary IxON hints"
+
+private def putOptAddr32Ixon : Option Ixon.Address → ByteArray
+  | none => Ixon.u8Bytes 0
+  | some a => Ixon.u8Bytes 1 ++ a.hash
+
+private def getOptAddr32Ixon : Ixon.GetM (Option Ixon.Address) := do
+  let tag ← Ixon.getU8
+  if tag = 0 then pure none
+  else if tag = 1 then some <$> (Ixon.Serialize.get : Ixon.GetM Ixon.Address)
+  else throw "CompileClaimV1: invalid optional address tag in binary IxON hints"
+
+private def putOptNatIxon : Option Nat → ByteArray
+  | none => Ixon.u8Bytes 0
+  | some n => Ixon.u8Bytes 1 ++ CompileClaim.n0Bytes n
+
+private def getOptNatIxon : Ixon.GetM (Option Nat) := do
+  let tag ← Ixon.getU8
+  if tag = 0 then pure none
+  else if tag = 1 then some <$> CompileClaim.getN0
+  else throw "CompileClaimV1: invalid optional nat tag in binary IxON hints"
+
+/-- Encode `Src.Hints` into a canonical binary `IxON` (`E9 13 01 00`, `CompileEquations`) buffer (zero JSON). -/
+def encodeHintsIxon (h : Src.Hints) : ByteArray := Id.run do
+  let mut out := hintsIxonHeader ++ CompileClaim.n0Bytes h.roots.size
+  for (addr, name?) in h.roots do
+    out := out ++ addr.hash ++ putOptStrIxon name?
+  out := out ++ CompileClaim.n0Bytes h.proposals.size
+  for p in h.proposals do
+    out := out ++ Ixon.u8Bytes (proposalKindToU8 p.kind) ++ p.subject.hash ++
+      putOptAddr32Ixon p.theorem? ++ putOptAddr32Ixon p.target? ++
+      putOptNatIxon p.arity? ++ putOptAddr32Ixon p.checker? ++
+      putOptAddr32Ixon p.comp? ++ putOptStrIxon p.name?
+  return out
+
+private def getHintsIxonM : Ixon.GetM Src.Hints := do
+  let hdr ← Ixon.getBytes 4
+  if hdr != hintsIxonHeader then
+    throw "CompileClaimV1: invalid binary IxON hints header (expected E9 13 01 00)"
+  let nRoots ← CompileClaim.getN0
+  let mut roots := Array.mkEmpty (min nRoots 64)
+  for _ in [:nRoots] do
+    let addr ← (Ixon.Serialize.get : Ixon.GetM Ixon.Address)
+    let name? ← getOptStrIxon
+    roots := roots.push (addr, name?)
+  let nProps ← CompileClaim.getN0
+  let mut proposals := Array.mkEmpty (min nProps 64)
+  for _ in [:nProps] do
+    let kb ← Ixon.getU8
+    let some kind := proposalKindOfU8? kb |
+      throw s!"CompileClaimV1: invalid ProposalKind byte {kb}"
+    let subject ← (Ixon.Serialize.get : Ixon.GetM Ixon.Address)
+    let theorem? ← getOptAddr32Ixon
+    let target? ← getOptAddr32Ixon
+    let arity? ← getOptNatIxon
+    let checker? ← getOptAddr32Ixon
+    let comp? ← getOptAddr32Ixon
+    let name? ← getOptStrIxon
+    proposals := proposals.push { kind, subject, theorem?, target?, arity?, checker?, comp?, name? }
+  return { roots, proposals }
+
+/-- Decode a canonical binary `IxON` (`E9 13 01 00`, `CompileEquations`) `Src.Hints` buffer (zero JSON,
+fail-closed on bad header, unknown tags, invalid UTF-8, or trailing bytes). -/
+def decodeHintsIxon (bs : ByteArray) : Except String Src.Hints :=
+  Ixon.runGet getHintsIxonM bs
+
+/-- Verify a `CompileClaimV1` against raw `.ixe` bytes, binary `IxON` ingress hints
+(zero JSON), and a typed certificate, binding `elfHash` to `B2M16(zeroShdr(elf_core))`. -/
+def verifyBytesIxonV1 (cfg : Recheck.Config) (envBytes hintsIxonBytes : ByteArray)
+    (c : CompileClaimV1) (route : X86.Exe.Cert.Route) (certBytes : ByteArray) : Bool :=
+  match decodeHintsIxon hintsIxonBytes, Recheck.RouteCert.ofBytesAt route certBytes with
+  | .ok hints, .ok rc =>
+    match Recheck.ingressHints envBytes hints cfg.names with
+    | .ok inp =>
+      (CompileClaim.checkSeedClosure inp (inp.program.roots.head?.map (·.1) |>.getD default)
+        rc.table Src.KernelFront.defaultLimits).isOk &&
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance &&
+      CompileClaim.checkDefAssertsRc cfg inp rc &&
+      match c.policy, rc with
+      | .immortal, .plain cert =>
+        match Recheck.run cfg inp.program cert with
+        | .ok a =>
+          match a.roots.head? with
+          | some root =>
+            CompileClaim.checkImmortalRoot a.src root &&
+              root.params == c.abiArity &&
+              Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr a.object) == c.elfHash &&
+              Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+          | none => false
+        | .error _ => false
+      | .immortal, .opt cert =>
+        match Recheck.OptReplay.runOpt cfg inp.program cert with
+        | .ok a =>
+          match a.roots.head? with
+          | some root =>
+            CompileClaim.checkImmortalRoot a.front.src root &&
+              root.params == c.abiArity &&
+              Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr a.backend.object) == c.elfHash &&
+              Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+          | none => false
+        | .error _ => false
+      | .zeroRc, .plain cert =>
+        match Recheck.runWithContracts cfg inp.program cert with
+        | .ok a =>
+          match a.roots.head? with
+          | some root =>
+            CompileClaim.checkImmortalRoot a.src root &&
+              (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
+              root.params == c.abiArity &&
+              Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr a.object) == c.elfHash &&
+              Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+          | none => false
+        | .error _ => false
+      | .zeroRc, .opt cert =>
+        match Recheck.OptReplay.runOptWithContracts cfg inp.program cert with
+        | .ok a =>
+          match a.roots.head? with
+          | some root =>
+            CompileClaim.checkImmortalRoot a.front.src root &&
+              (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
+              root.params == c.abiArity &&
+              Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr a.backend.object) == c.elfHash &&
+              Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+          | none => false
+        | .error _ => false
+      | .plainRc, .rc cert =>
+        match Recheck.RcReplay.runUnified cfg inp.program cert with
+        | .ok a =>
+          match a.roots.head? with
+          | some root =>
+            CompileClaim.checkPlainRcRoot a.front.src root &&
+              root.params == c.abiArity &&
+              Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr a.backend.object) == c.elfHash &&
+              Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+          | none => false
+        | .error _ => false
+      | .plainRc, .rcOpt cert =>
+        match Recheck.OptReplay.runOptRc cfg inp.program cert with
+        | .ok a =>
+          match a.roots.head? with
+          | some root =>
+            CompileClaim.checkPlainRcRoot a.front.src root &&
+              root.params == c.abiArity &&
+              Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr a.backend.object) == c.elfHash &&
+              Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+          | none => false
+        | .error _ => false
+      | _, _ => false
+    | .error _ => false
+  | _, _ => false
+
+/-- Construct a `CompileClaimV1` from raw `.ixe` bytes and binary `IxON` ingress hints
+(zero JSON), binding `env`, optional `roleTable`, `target`, and `elfHash` via `B2M16`. -/
+def makeClaimIxonV1 (cfg : Recheck.Config) (envBytes hintsIxonBytes : ByteArray)
+    (mode : Compiler.RcMode := .auto) :
+    Except String (CompileClaimV1 × ByteArray × ByteArray) := do
+  let hints ← decodeHintsIxon hintsIxonBytes
+  let input ← (Recheck.ingressHints envBytes hints cfg.names).mapError (·.render)
+  let (legacy, certBytes, elfBytes) ← (CompileClaim.produce cfg input mode).mapError (·.render)
+  let v1 : CompileClaimV1 := {
+    env := Crypto.B2M16.AddressV1.b2m16Pure envBytes
+    roleTable := legacy.roleTable.map (fun a => Crypto.B2M16.AddressV1.b2m16Pure a.hash)
+    target := Crypto.B2M16.AddressV1.b2m16Pure legacy.target.hash
+    policy := legacy.policy
+    abiArity := legacy.abiArity
+    elfHash := Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr elfBytes)
+  }
+  pure (v1, certBytes, elfBytes)
+
+/-! ### Wire Round-Trip & Fail-Closed Proofs for `CompileClaimV1` -/
+
+private theorem getAddrV1_spec (a : Crypto.B2M16.AddressV1) (hsz : a.hash.size = 64) :
+    Ixon.GetSpec getAddrV1 a.hash a := by
+  have hg : Ixon.GetSpec (Ixon.getBytes 64) a.hash a.hash := by
+    simpa only [hsz] using Ixon.getBytes_spec a.hash
+  let next (bs : ByteArray) : Ixon.GetM Crypto.B2M16.AddressV1 :=
+    match Crypto.B2M16.AddressV1.ofBytes? bs with
+    | some a => pure a
+    | none => throw "CompileClaimV1: invalid 64-byte AddressV1"
+  have hnext : Ixon.GetSpec (next a.hash) ByteArray.empty a := by
+    simp only [next, Crypto.B2M16.AddressV1.ofBytes?_self hsz]
+    exact Ixon.GetSpec.pure a
+  simpa only [getAddrV1, next, ByteArray.append_empty] using
+    Ixon.GetSpec.bind (next := next) hg hnext
+
+private theorem getOptAddrV1_spec (o : Option Crypto.B2M16.AddressV1)
+    (hsz : ∀ rt, o = some rt → rt.hash.size = 64) :
+    Ixon.GetSpec getOptAddrV1 (optAddrV1Bytes o) o := by
+  let next (tag : UInt8) : Ixon.GetM (Option Crypto.B2M16.AddressV1) :=
+    if tag = 0 then pure none
+    else if tag = 1 then some <$> getAddrV1
+    else throw "CompileClaimV1: invalid roleTable tag"
+  cases o with
+  | none =>
+    have hrest : Ixon.GetSpec (next 0) ByteArray.empty none := by
+      simp only [next, ↓reduceIte]
+      exact Ixon.GetSpec.pure none
+    simpa only [getOptAddrV1, optAddrV1Bytes, next, ByteArray.append_empty] using
+      Ixon.GetSpec.bind (next := next) (Ixon.getU8_spec 0) hrest
+  | some a =>
+    have hrest : Ixon.GetSpec (next 1) a.hash (some a) := by
+      have h10 : (1 : UInt8) ≠ 0 := by decide
+      simp only [next, h10, ↓reduceIte, map_eq_pure_bind]
+      simpa only [ByteArray.append_empty] using
+        Ixon.GetSpec.bind (next := fun x => pure (some x)) (getAddrV1_spec a (hsz a rfl))
+          (Ixon.GetSpec.pure (some a))
+    simpa only [getOptAddrV1, optAddrV1Bytes, next] using
+      Ixon.GetSpec.bind (next := next) (Ixon.getU8_spec 1) hrest
+
+private theorem getN0V1_spec {v : Nat} (hv : v < 2 ^ 64) :
+    Ixon.GetSpec CompileClaim.getN0 (CompileClaim.n0Bytes v) v := by
+  have hleLen : ∀ x w, (CompileClaim.leBytes x w).length = w := by
+    intro x w
+    induction w generalizing x with
+    | zero => rfl
+    | succ w ih => simp only [CompileClaim.leBytes, List.length_cons, ih]
+  have hleVal : ∀ x w, x < 256 ^ w → CompileClaim.leValue (CompileClaim.leBytes x w) = x := by
+    intro x w hx
+    induction w generalizing x with
+    | zero => simp only [CompileClaim.leBytes, CompileClaim.leValue]; omega
+    | succ w ih =>
+      have hdiv : x / 256 < 256 ^ w := by
+        rw [Nat.div_lt_iff_lt_mul (by decide)]; simpa only [Nat.pow_succ] using hx
+      simp only [CompileClaim.leBytes, CompileClaim.leValue, ih _ hdiv, UInt8.toNat_ofNat']
+      omega
+  have hspec : CompileClaim.n0Width (CompileClaim.n0Header v) =
+      some (CompileClaim.n0Payload v).length ∧
+      CompileClaim.n0Value (CompileClaim.n0Header v) (CompileClaim.n0Payload v) = v := by
+    by_cases h1 : v < 128
+    · have hh : (CompileClaim.n0Header v).toNat = v := by
+        simp only [CompileClaim.n0Header, h1, ↓reduceIte, UInt8.toNat_ofNat']; omega
+      simp only [CompileClaim.n0Width, CompileClaim.n0Value, CompileClaim.n0Payload, hh, h1,
+        ↓reduceIte, List.length_nil]
+      exact ⟨trivial, trivial⟩
+    by_cases h2 : v < 16512
+    · have hh : (CompileClaim.n0Header v).toNat = 128 + (v - 128) / 256 := by
+        simp only [CompileClaim.n0Header, h1, h2, ↓reduceIte, UInt8.toNat_ofNat']; omega
+      have hlv := hleVal ((v - 128) % 256) 1 (by omega)
+      have hn128 : ¬ (CompileClaim.n0Header v).toNat < 128 := by omega
+      have h192 : (CompileClaim.n0Header v).toNat < 192 := by omega
+      refine ⟨?_, ?_⟩
+      · unfold CompileClaim.n0Width CompileClaim.n0Payload
+        rw [ite_eq_right h1, ite_eq_left h2, hleLen, ite_eq_right hn128, ite_eq_left h192]
+      · unfold CompileClaim.n0Value CompileClaim.n0Payload
+        rw [ite_eq_right h1, ite_eq_left h2, hlv, ite_eq_right hn128, ite_eq_left h192, hh]
+        omega
+    by_cases h3 : v < 82048
+    · have hlv := hleVal (v - 16512) 2 (by omega)
+      have hdr : CompileClaim.n0Header v = 0xC0 := by
+        simp only [CompileClaim.n0Header, h1, h2, h3, ↓reduceIte]
+      have pay : CompileClaim.n0Payload v = CompileClaim.leBytes (v - 16512) 2 := by
+        simp only [CompileClaim.n0Payload, h1, h2, h3, ↓reduceIte]
+      refine ⟨?_, ?_⟩
+      · rw [hdr, pay, hleLen]; rfl
+      · rw [hdr, pay, CompileClaim.n0Value]; simp [hlv]; omega
+    by_cases h4 : v < 16859264
+    · have hlv := hleVal (v - 82048) 3 (by omega)
+      have hdr : CompileClaim.n0Header v = 0xC1 := by
+        simp only [CompileClaim.n0Header, h1, h2, h3, h4, ↓reduceIte]
+      have pay : CompileClaim.n0Payload v = CompileClaim.leBytes (v - 82048) 3 := by
+        simp only [CompileClaim.n0Payload, h1, h2, h3, h4, ↓reduceIte]
+      refine ⟨?_, ?_⟩
+      · rw [hdr, pay, hleLen]; rfl
+      · rw [hdr, pay, CompileClaim.n0Value]; simp [hlv]; omega
+    by_cases h5 : v < 4311826560
+    · have hlv := hleVal (v - 16859264) 4 (by omega)
+      have hdr : CompileClaim.n0Header v = 0xC2 := by
+        simp only [CompileClaim.n0Header, h1, h2, h3, h4, h5, ↓reduceIte]
+      have pay : CompileClaim.n0Payload v = CompileClaim.leBytes (v - 16859264) 4 := by
+        simp only [CompileClaim.n0Payload, h1, h2, h3, h4, h5, ↓reduceIte]
+      refine ⟨?_, ?_⟩
+      · rw [hdr, pay, hleLen]; rfl
+      · rw [hdr, pay, CompileClaim.n0Value]; simp [hlv]; omega
+    · have hlv := hleVal (v - 4311826560) 8 (by omega)
+      have hdr : CompileClaim.n0Header v = 0xC3 := by
+        simp only [CompileClaim.n0Header, h1, h2, h3, h4, h5, ↓reduceIte]
+      have pay : CompileClaim.n0Payload v = CompileClaim.leBytes (v - 4311826560) 8 := by
+        simp only [CompileClaim.n0Payload, h1, h2, h3, h4, h5, ↓reduceIte]
+      refine ⟨?_, ?_⟩
+      · rw [hdr, pay, hleLen]; rfl
+      · rw [hdr, pay, CompileClaim.n0Value]; simp [hlv]; omega
+  let payload : ByteArray := ⟨(CompileClaim.n0Payload v).toArray⟩
+  have hsz : payload.size = (CompileClaim.n0Payload v).length := by simp only [payload, ByteArray.size, List.size_toArray]
+  have hlst : payload.data.toList = CompileClaim.n0Payload v := by simp only [payload]
+  have hfin : CompileClaim.n0Finish (CompileClaim.n0Header v) payload = pure v := by
+    unfold CompileClaim.n0Finish
+    rw [hlst, hspec.2]
+    have hc : v < 2 ^ 64 ∧ CompileClaim.n0Bytes v =
+        Ixon.u8Bytes (CompileClaim.n0Header v) ++ payload := ⟨hv, rfl⟩
+    exact ite_eq_left hc
+  have hb : CompileClaim.n0Bytes v =
+      Ixon.u8Bytes (CompileClaim.n0Header v) ++ (payload ++ ByteArray.empty) := by
+    simp only [CompileClaim.n0Bytes, payload, ByteArray.append_empty]
+  rw [hb]
+  let afterHead (header : UInt8) : Ixon.GetM Nat :=
+    match CompileClaim.n0Width header with
+    | some width => Ixon.getBytes width >>= CompileClaim.n0Finish header
+    | none => throw "CompileClaim: invalid abiArity code"
+  have ha : Ixon.GetSpec (afterHead (CompileClaim.n0Header v)) (payload ++ ByteArray.empty) v := by
+    simp only [afterHead, hspec.1]
+    rw [← hsz]
+    refine Ixon.GetSpec.bind (next := CompileClaim.n0Finish (CompileClaim.n0Header v))
+      (Ixon.getBytes_spec payload) ?_
+    rw [hfin]
+    exact Ixon.GetSpec.pure v
+  exact Ixon.GetSpec.bind (next := afterHead) (Ixon.getU8_spec (CompileClaim.n0Header v)) ha
+
+private theorem getPayloadM_spec {c : CompileClaimV1} (hwf : c.WellFormed) :
+    Ixon.GetSpec getPayloadM c.toPayloadBytes c := by
+  rcases hwf with ⟨henv, hrole, htgt, harity, helf⟩
+  have hStepElf : Ixon.GetSpec (getAddrV1 >>= fun elfHash => pure ({
+      env := c.env, roleTable := c.roleTable, target := c.target,
+      policy := c.policy, abiArity := c.abiArity, elfHash } : CompileClaimV1))
+      c.elfHash.hash c := by
+    have hp : Ixon.GetSpec (pure ({
+        env := c.env, roleTable := c.roleTable, target := c.target,
+        policy := c.policy, abiArity := c.abiArity, elfHash := c.elfHash } : CompileClaimV1))
+        ByteArray.empty c := Ixon.GetSpec.pure c
+    have h := Ixon.GetSpec.bind (next := fun elfHash => pure ({
+        env := c.env, roleTable := c.roleTable, target := c.target,
+        policy := c.policy, abiArity := c.abiArity, elfHash } : CompileClaimV1))
+      (getAddrV1_spec c.elfHash helf) hp
+    simpa only [ByteArray.append_empty] using h
+  unfold getPayloadM toPayloadBytes
+  simp only [ByteArray.append_assoc]
+  refine Ixon.GetSpec.bind (getAddrV1_spec c.env henv) ?_
+  refine Ixon.GetSpec.bind (getOptAddrV1_spec c.roleTable hrole) ?_
+  refine Ixon.GetSpec.bind (getAddrV1_spec c.target htgt) ?_
+  refine Ixon.GetSpec.bind (Ixon.getU8_spec c.policy.toUInt8) ?_
+  rw [CompilePolicy.ofUInt8?_toUInt8]
+  dsimp only
+  refine Ixon.GetSpec.bind (getN0V1_spec harity) ?_
+  exact hStepElf
+
+/-- **Lossless `CompileClaimV1` wire round-trip** (`#[0xE8, 0x05, 0x01, 0x00, 0x07]` + 64B `B2M16`). -/
+theorem ofClaimBytes_toClaimBytes {c : CompileClaimV1} (hwf : c.WellFormed) :
+    ofClaimBytes c.toClaimBytes = some c := by
+  have hhdr : Ixon.GetSpec (Ixon.getBytes 5) validatorHeaderV1 validatorHeaderV1 := by
+    have hsz : validatorHeaderV1.size = 5 := rfl
+    simpa only [hsz] using Ixon.getBytes_spec validatorHeaderV1
+  let next (hdr : ByteArray) : Ixon.GetM CompileClaimV1 := do
+    if hdr != validatorHeaderV1 then
+      throw "CompileClaimV1: invalid header (expected E8 05 01 00 07)"
+    getPayloadM
+  have hnext : Ixon.GetSpec (next validatorHeaderV1) c.toPayloadBytes c := by
+    have hfalse : (validatorHeaderV1 != validatorHeaderV1) = false := by decide
+    simpa only [next, hfalse, Bool.false_eq_true, ↓reduceIte] using getPayloadM_spec hwf
+  have hclaim : Ixon.GetSpec getClaimM c.toClaimBytes c := by
+    simpa only [getClaimM, next, toClaimBytes] using Ixon.GetSpec.bind (next := next) hhdr hnext
+  unfold ofClaimBytes
+  rw [Ixon.runGet_eq_ok_of_spec hclaim]
+  rfl
+
+private theorem ofClaimBytes_bad_hdr5 (hdr tail : ByteArray) (hsz : hdr.size = 5)
+    (hne : hdr ≠ validatorHeaderV1) :
+    ofClaimBytes (hdr ++ tail) = none := by
+  have hg : Ixon.GetSpec (Ixon.getBytes 5) hdr hdr := by
+    simpa only [hsz] using Ixon.getBytes_spec hdr
+  have hrun := hg ByteArray.empty tail
+  simp only [ByteArray.empty_append, ByteArray.size_empty, Nat.zero_add] at hrun
+  unfold ofClaimBytes Ixon.runGet getClaimM
+  have hstep : getClaimM.run { bytes := hdr ++ tail, idx := 0 } =
+      Except.error "CompileClaimV1: invalid header (expected E8 05 01 00 07)" := by
+    unfold getClaimM
+    rw [StateT.run_bind, hrun]
+    simp only [bind, Except.bind, bne_iff_ne, hne, ne_eq, not_false_eq_true, ↓reduceIte]
+    rfl
+  change (do
+    let __x ← getClaimM.run { bytes := hdr ++ tail, idx := 0 }
+    match __x with
+    | (a, st) =>
+      if (st.idx != st.bytes.size) = true then
+        throw (toString "trailing bytes: consumed " ++ toString st.idx ++ toString " of " ++ toString st.bytes.size)
+      else pure a).toOption = none
+  rw [hstep]
+  rfl
+
+/-- Fail-closed: `CompileClaimV1.ofClaimBytes` rejects legacy `v0.5` `0x04` claims. -/
+theorem ofClaimBytes_rejects_legacy_v05 (tail : ByteArray) :
+    ofClaimBytes (ByteArray.mk #[0xE8, 0x05, 0x04, 0x07, 0x00] ++ tail) = none :=
+  ofClaimBytes_bad_hdr5 _ tail rfl (by decide)
+
+/-- Fail-closed: `CompileClaimV1.ofClaimBytes` rejects `0xFF.*` dev-version claims. -/
+theorem ofClaimBytes_rejects_dev_version (tail : ByteArray) :
+    ofClaimBytes (ByteArray.mk #[0xE8, 0x05, 0xFF, 0x00, 0x07] ++ tail) = none :=
+  ofClaimBytes_bad_hdr5 _ tail rfl (by decide)
+
+end CompileClaimV1
 
 end IxCC

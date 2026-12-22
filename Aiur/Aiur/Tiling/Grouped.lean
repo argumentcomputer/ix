@@ -184,7 +184,7 @@ theorem lower_instLedger (idOf : String → Nat) (c : Chip F) (w : Var → F) :
   ext t
   rw [lower_apply idOf (c, w) t]
   simp only [instLedger, Finsupp.add_apply, Tiling.System.ledger_list_sum, List.map_map,
-    recvCoef, sendVals, memVals, Finsupp.single_apply, Function.comp_def]
+    recvCoef, sendVals, memVals, Finsupp.single_apply, eq_comm, Function.comp_def]
 
 /-! ## Trimmed coefficients -/
 
@@ -211,7 +211,7 @@ theorem instLedger_trim (idOf : String → Nat) (p : Inst F) (k : List F) :
       recvK idOf p k + (sendK idOf p k).sum + (memK p k).sum := by
   simp only [instLedger, Finsupp.mapDomain_add, mapDomain_list_sum, Finsupp.mapDomain_single,
     Finsupp.add_apply, Tiling.System.ledger_list_sum, List.map_map, Function.comp_def,
-    Finsupp.single_apply, recvK, sendK, memK]
+    Finsupp.single_apply, eq_comm, recvK, sendK, memK]
 
 /-- A nonzero trimmed entry of a ledger comes from a nonzero entry. -/
 theorem exists_of_mapDomain {L : Ledger F} {k : List F}
@@ -279,7 +279,7 @@ theorem WideT.at (k : List F) :
   have := congrArg (fun x : Ledger F => x k) W.balanced
   simp only [Finsupp.mapDomain_add, mapDomain_list_sum, Finsupp.add_apply, Finsupp.coe_zero,
     Pi.zero_apply, Tiling.System.ledger_list_sum, List.map_map, Function.comp_def,
-    Finsupp.mapDomain_single, Finsupp.single_apply, instLedger_trim] at this
+    Finsupp.mapDomain_single, Finsupp.single_apply, eq_comm (a := k), instLedger_trim] at this
   exact this
 
 theorem WideT.boolean {p : Inst F} (hp : p ∈ insts) : Boolean p.1 p.2.1 :=

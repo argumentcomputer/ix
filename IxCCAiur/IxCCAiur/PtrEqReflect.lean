@@ -918,7 +918,7 @@ private theorem checkPureUnaryStats_natBound {P : Program} {cert : ShapeCert} {f
     (h : natBoundOfPrim op args = some fact) :
     checkPureUnaryStats P cert fsh (fuel + 1) ujps bnd kc (.bind z (.prim op args) k) = none := by
   unfold natBoundOfPrim at h
-  split at h <;> (try cases h) <;> rfl
+  split at h <;> cases h <;> rfl
 
 private theorem evalCode_pureUnaryStats_keyEq {P : Program} {cert : ShapeCert}
     (hchk : Checked P cert) :

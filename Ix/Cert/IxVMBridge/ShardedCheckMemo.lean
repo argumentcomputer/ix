@@ -397,7 +397,7 @@ theorem checkMemo_of_fnRows_balanced
     simp only [Finsupp.mapDomain_add, Aiur.Tiling.Grouped.mapDomain_list_sum, Finsupp.add_apply,
       Finsupp.coe_zero, Pi.zero_apply, Tiling.System.ledger_list_sum, List.map_map,
       Function.comp_def, Finsupp.mapDomain_single, Finsupp.single_apply,
-      FnRow.trim_ledger_apply] at h
+      eq_comm (a := k), FnRow.trim_ledger_apply] at h
     exact h
   have hcallNe0 : (Aiur.Tiling.Bridge.CALL : F) ≠ 0 := by simp [Aiur.Tiling.Bridge.CALL]
   have hromNe0 : (Aiur.Tiling.Bridge.ROM : F) ≠ 0 := by

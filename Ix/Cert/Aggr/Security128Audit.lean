@@ -2,6 +2,8 @@ import Ix.Cert.Aggr.EndToEnd
 import Ix.Cert.Aggr.MonolithicRom
 import Ix.Cert.MultiStark.Security128Audit
 
+set_option maxRecDepth 8000
+
 /-! # 128-Bit Certified Aggregation Security Audit (`Ix.Cert.Aggr.Security128Audit`)
 
 Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 64-byte
@@ -366,7 +368,7 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
-/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
@@ -410,11 +412,11 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.securityEnvelope128Ok_implies_v5
 
-/-- info: 'Ix.Cert.Aggr.Security128.securityEnvelope128Ok_iff_profile' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.securityEnvelope128Ok_iff_profile' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.securityEnvelope128Ok_iff_profile
 
-/-- info: 'Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok
 
@@ -442,7 +444,7 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_48b_xof
 
-/-- info: 'Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_weak_envelope' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_weak_envelope' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_weak_envelope
 

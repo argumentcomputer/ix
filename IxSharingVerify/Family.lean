@@ -253,10 +253,10 @@ theorem component_meaning (cfg : Config) (ex : Expanded) (stage : UStage)
 
 end Ix.Sharing.Family
 
-#guard_kernel_axioms Ix.Sharing.Family.pick_minimum [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.pick_minimum [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.greedyOrder_perm [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.chainSet_distinct [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.chainSet_nodup [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.chainSet_mono [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.table_minimum [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.table_minimum [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.component_meaning [propext, Classical.choice, Quot.sound]

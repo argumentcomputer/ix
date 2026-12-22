@@ -2834,16 +2834,16 @@ theorem isPlainExpr_ixvmIoReadByteStreamFn : isPlainExpr ixvmIoReadByteStreamFn.
 theorem isPlainExpr_ixvmIoReadStreamFn : isPlainExpr ixvmIoReadStreamFn.body = true := rfl
 theorem isPlainExpr_ixvmIoReadClaimFn : isPlainExpr ixvmIoReadClaimFn.body = true := rfl
 theorem isPlainExpr_ixvmIoReadInfoFn : isPlainExpr ixvmIoReadInfoFn.body = true := rfl
-theorem isPlainExpr_ixvmIoReadInfoWordsFn : isPlainExpr ixvmIoReadInfoWordsFn.body = true := rfl
+theorem isPlainExpr_ixvmIoReadInfoWordsFn : isPlainExpr ixvmIoReadInfoWordsFn.body = true := by decide
 theorem isPlainExpr_ixvmIoReadTagFn : isPlainExpr ixvmIoReadTagFn.body = true := rfl
-theorem isPlainExpr_ixvmIoReadTagWordsFn : isPlainExpr ixvmIoReadTagWordsFn.body = true := rfl
+theorem isPlainExpr_ixvmIoReadTagWordsFn : isPlainExpr ixvmIoReadTagWordsFn.body = true := by decide
 theorem isPlainExpr_ixvmIoStreamNilFn : isPlainExpr ixvmIoStreamNilFn.body = true := rfl
 theorem isPlainExpr_ixvmIoStreamConsFn : isPlainExpr ixvmIoStreamConsFn.body = true := rfl
 theorem isPlainExpr_ixvmIoStreamCons2Fn : isPlainExpr ixvmIoStreamCons2Fn.body = true := rfl
 theorem isPlainExpr_ixvmIoStreamCons4Fn : isPlainExpr ixvmIoStreamCons4Fn.body = true := rfl
 theorem isPlainExpr_ixvmIoStreamStepFn : isPlainExpr ixvmIoStreamStepFn.body = true := rfl
 theorem isPlainExpr_ixvmIoAddressToStreamFn : isPlainExpr ixvmIoAddressToStreamFn.body = true := rfl
-theorem isPlainExpr_ixvmIoStreamToAddr32Fn : isPlainExpr ixvmIoStreamToAddr32Fn.body = true := rfl
+theorem isPlainExpr_ixvmIoStreamToAddr32Fn : isPlainExpr ixvmIoStreamToAddr32Fn.body = true := by decide
 
 /-! ### Certified `Prog::D<id>` ↔ `Bytes::Stream` / `[Field; 32]` / `DigestWords` Adapters -/
 
@@ -3011,7 +3011,7 @@ theorem isPlainExpr_fields32ToDataByteListExpr (d : DataByteListDesc) (fsVar : S
   isPlainExpr_fields32ToDataByteListAux d fsVar 32
 
 theorem isPlainExpr_fields8ToDigestWordsExpr (d : DigestWordsDesc) (wsVar : String) :
-    isPlainExpr (fields8ToDigestWordsExpr d wsVar) = true := rfl
+    isPlainExpr (fields8ToDigestWordsExpr d wsVar) = true := by simp [fields8ToDigestWordsExpr, isPlainExpr, isPlainList, vE, List.range_succ]
 
 /-! ### `Obj`-Boxed Element Adapters for `DataByteList` & `DigestWords`
 

@@ -2496,19 +2496,19 @@ attribute [circuit_split_fastpath]
 
 section CheckedDefAxiomFences
 
-/-- info: 'AggregatePure.aggrDivMod16.check_unique' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'AggregatePure.aggrDivMod16.check_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggrDivMod16.check_unique
 
-/-- info: 'AggregatePure.aggrDivMod16.check_complete' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'AggregatePure.aggrDivMod16.check_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggrDivMod16.check_complete
 
-/-- info: 'AggregatePure.aggrDivMod4.check_unique' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'AggregatePure.aggrDivMod4.check_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggrDivMod4.check_unique
 
-/-- info: 'AggregatePure.aggrDivMod4.check_complete' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'AggregatePure.aggrDivMod4.check_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggrDivMod4.check_complete
 

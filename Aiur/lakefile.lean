@@ -3,6 +3,7 @@ open System Lake DSL
 
 package aiur where
   version := v!"0.5.0"
+  allowNonModules := true
   -- Preserve the elaboration of the verified 4.29 monadic definitions.
   leanOptions := #[
     ⟨`backward.do.legacy, true⟩,
@@ -19,12 +20,11 @@ package aiur where
     ⟨`weak.linter.unusedVariables, false⟩
   ]
 
-require "leanprover-community" / "mathlib" @ git "v4.34.1"
+require "leanprover-community" / "mathlib" @ git "v4.37.1"
 
 /- The BLAKE3 specification the library is proved against (`Blake3.Pure`), the same pinned
 revision as the root, IxVM and MultiStark packages. -/
-require Blake3 from git
-  "https://github.com/argumentcomputer/Blake3.lean" @ "3f8b805614a0bae1c033469ff893a8f0ee85f601"
+require Blake3 from "../vendor/Blake3"
 
 /-- Keep ordinary Cargo builds independent of Lean. Only the Lean executable
 link step needs this archive and the small C object-ABI adapter. -/

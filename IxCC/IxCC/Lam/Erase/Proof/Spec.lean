@@ -281,8 +281,16 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
   their number. -/
   | word {cx : Cx} {w : Src.Width} {op : Src.WordOp} {q : Profile} {args : List Src.Term.Arg}
       {args' : List (Term × Mode)} :
+      (w == .w64 && op.isDivWide) = false →
       WordUnboxAt I w → WordUnboxAt I (op.resultWidth w) →
-      ArgsR cx args args' → SatR cx (.word w op) q args (.prim (.word w op) (args'.map (·.1)))
+      ArgsR cx args args' →
+      SatR cx (.word w op) q args (.prim (.word w op) (args'.map (·.1)))
+  | wordDivWide {cx : Cx} {op : Src.WordOp} {q : Profile} {a0 a1 a2 : Src.Term.Arg}
+      {t3 : Src.Term} {m3 : Src.Mode} {args' : List (Term × Mode)} :
+      op.isDivWide = true → WordUnboxAt I .w64 →
+      ArgsR cx [a0, a1, a2] args' →
+      SatR cx (.word .w64 op) q [a0, a1, a2, (t3, m3, .proof .always)]
+        (.prim (.word .w64 op) (args'.map (·.1)))
   | array {cx cx' : Cx} {op : Src.ArrayOp} {q : Profile} {args : List Src.Term.Arg}
       {lets : List Term} {refs : List Ref} {bt bf : CId} {v1 v2 v3 body : Term} :
       I.hasArray = true → ArrayPinsOk I →
@@ -596,7 +604,7 @@ inductive WrapR (h : Head) (q : Profile) : Term → Prop
   | word {w : Src.Width} {op : Src.WordOp} :
       h = .word w op → WordUnboxAt I w → WordUnboxAt I (op.resultWidth w) →
       WrapR h q (Term.lams (List.replicate (headArity I h) .strict)
-        (.prim (.word w op) ((List.range (headArity I h)).map fun i =>
+        (.prim (.word w op) ((List.range op.arity).map fun i =>
           (wrapCx q (headArity I h)).lvl i)))
   | array {op : Src.ArrayOp} {bt bf : CId} {body : Term} :
       h = .array op → I.hasArray = true → ArrayPinsOk I →

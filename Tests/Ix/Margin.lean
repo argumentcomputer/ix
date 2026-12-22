@@ -10,6 +10,7 @@ module
 public import Ix.Margin
 public import Ix.Claim
 public import Ix.Cli.ClaimCmd
+public import Ix.Cli.MarginCmd
 import Ix.SpecDigest
 import IxCK.Kernel.Ixon.Prelude
 public import LSpec
@@ -95,20 +96,20 @@ private def sizingAndRoundtripUnits : LSpec.Spec := do
     | .error _ => true
     | .ok _ => false)
 
-  itBool "table JSON round-trips and rejects tampered root" (Id.run do
+  itBool "table IxON E9 0F round-trips and rejects tampered root" (Id.run do
     let fakeProof := mkAddr "agg-proof"
     let .ok tbl := MarginTable.build (mkEntries 16 "js") (proof? := some fakeProof) | return false
-    let j := tbl.toJson
-    let .ok parsed := MarginTable.fromJson j | return false
+    let wire := Ix.Cli.MarginCmd.encodeMarginTableIxon tbl
+    let .ok parsed := Ix.Cli.MarginCmd.decodeMarginTableIxon wire | return false
     if parsed != tbl then return false
-    let tampered := Lean.Json.mkObj [
-      ("version", Lean.Json.num 1),
-      ("root", Lean.Json.str (toString (mkAddr "wrong-root"))),
-      ("entries", (j.getObjVal? "entries").toOption.get!)
-    ]
-    match MarginTable.fromJson tampered with
-    | .error _ => true
-    | .ok _ => false)
+    let badRoot := wire.set! 6 (wire[6]! ^^^ 0x01)
+    let badHdr := wire.set! 0 0xE5
+    let badVer := wire.set! 2 0xFF
+    let trailing := wire.push 0x00
+    return !(Ix.Cli.MarginCmd.decodeMarginTableIxon badRoot).isOk
+      && !(Ix.Cli.MarginCmd.decodeMarginTableIxon badHdr).isOk
+      && !(Ix.Cli.MarginCmd.decodeMarginTableIxon badVer).isOk
+      && !(Ix.Cli.MarginCmd.decodeMarginTableIxon trailing).isOk)
 
 private def negativeTamperUnits : LSpec.Spec := do
   itBool "tampered index byte fails verification (256-entry table)" (Id.run do
@@ -186,48 +187,57 @@ private def negativeTamperUnits : LSpec.Spec := do
     if proof.verify (mkAddr "bad-root") then return false
     return true)
 
-/-! ## `ix claim reveal` JSON decoder tests -/
+/-! ## `ix claim reveal` canonical IxON E9 0F decoder tests -/
 
-private def revealJsonUnits : LSpec.Spec := do
-  itBool "RevealConstantInfo JSON decodes all 9 variants and round-trips through Ix.Claim.ser/de" (Id.run do
-    let a1 := toString (mkAddr "a1")
-    let a2 := toString (mkAddr "a2")
-    let a3 := toString (mkAddr "a3")
+private def revealIxonUnits : LSpec.Spec := do
+  itBool "RevealConstantInfo IxON E9 0F round-trips all 9 variants through Ix.Claim.ser/de" (Id.run do
+    let a1 := mkAddr "a1"
+    let a2 := mkAddr "a2"
+    let a3 := mkAddr "a3"
     let comm := mkAddr "comm"
     let binders := mkAddr "binders"
-    let cases : Array String := #[
-      s!"\{\"variant\":\"defn\",\"kind\":\"thm\",\"safety\":\"safe\",\"lvls\":2,\"typ\":\"{a1}\",\"value\":\"{a2}\",\"asserts\":\{\"alloc\":\"noAlloc\",\"boundedStack\":true}}",
-      s!"\{\"variant\":\"recr\",\"k\":true,\"isUnsafe\":false,\"lvls\":1,\"params\":2,\"indices\":1,\"motives\":1,\"minors\":2,\"typ\":\"{a1}\",\"rules\":[\{\"ruleIdx\":0,\"fields\":1,\"rhs\":\"{a2}\"}]}",
-      s!"\{\"variant\":\"axio\",\"isUnsafe\":false,\"lvls\":0,\"typ\":\"{a1}\"}",
-      s!"\{\"variant\":\"quot\",\"kind\":\"lift\",\"lvls\":2,\"typ\":\"{a1}\"}",
-      s!"\{\"variant\":\"cPrj\",\"idx\":0,\"cidx\":1,\"block\":\"{a1}\"}",
-      s!"\{\"variant\":\"rPrj\",\"idx\":0,\"block\":\"{a1}\"}",
-      s!"\{\"variant\":\"iPrj\",\"idx\":1,\"block\":\"{a2}\"}",
-      s!"\{\"variant\":\"dPrj\",\"idx\":2,\"block\":\"{a3}\"}",
-      s!"\{\"variant\":\"muts\",\"components\":[\{\"idx\":0,\"info\":\{\"variant\":\"indc\",\"isUnsafe\":false,\"lvls\":1,\"params\":1,\"indices\":0,\"typ\":\"{a1}\",\"ctors\":[\{\"idx\":0,\"info\":\{\"cidx\":0,\"fields\":2,\"fieldModes\":[\"inherited\",\"shared\"]}}]}},\{\"idx\":1,\"info\":\{\"variant\":\"defn\",\"kind\":\"defn\",\"safety\":\"safe\"}}]}"
+    let cases : Array Ix.RevealConstantInfo := #[
+      .defn (some .thm) (some .safe) (some 2) (some a1) (some a2)
+        (some { alloc := .noAlloc, boundedStack := true }),
+      .recr (some true) (some false) (some 1) (some 2) (some 1) (some 1) (some 2) (some a1)
+        (some #[{ ruleIdx := 0, fields := 1, rhs := a2 }]),
+      .axio (some false) (some 0) (some a1),
+      .quot (some .lift) (some 2) (some a1),
+      .cPrj (some 0) (some 1) (some a1),
+      .rPrj (some 0) (some a1),
+      .iPrj (some 1) (some a2),
+      .dPrj (some 2) (some a3),
+      .muts #[
+        (0, .indc (some false) (some 1) (some 1) (some 0) (some a1)
+          (some #[(0, { cidx := some 0, fields := some 2, fieldModes := some #[.inherited, .shared] })])),
+        (1, .defn (some .defn) (some .safe) none none none none)
+      ]
     ]
-    for raw in cases do
-      let .ok info := Ix.Cli.ClaimCmd.parseRevealConstantInfoText raw | return false
-      let claim := Ix.Claim.reveal comm info (some binders)
+    for info in cases do
+      let wire := Ix.Cli.ClaimCmd.encodeRevealConstantInfoIxon info
+      let .ok decodedInfo := Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon wire | return false
+      if decodedInfo != info then return false
+      let claim := Ix.Claim.reveal comm decodedInfo (some binders)
       let bytes := Ix.Claim.ser claim
       match Ix.Claim.de bytes with
       | .ok decoded => if decoded != claim then return false
       | .error _ => return false
     return true)
 
-  itBool "RevealConstantInfo JSON refuses unknown variant, unknown keys, and bad hex" (Id.run do
-    let badVariant := !(Ix.Cli.ClaimCmd.parseRevealConstantInfoText "{\"variant\":\"bogus\"}").isOk
-    let badKey := !(Ix.Cli.ClaimCmd.parseRevealConstantInfoText "{\"variant\":\"axio\",\"typo\":true}").isOk
-    let badHex := !(Ix.Cli.ClaimCmd.parseRevealConstantInfoText "{\"variant\":\"axio\",\"typ\":\"deadbeef\"}").isOk
-    let badSafety := !(Ix.Cli.ClaimCmd.parseRevealConstantInfoText "{\"variant\":\"defn\",\"safety\":\"maybe\"}").isOk
-    let badFieldMode := !(Ix.Cli.ClaimCmd.parseRevealConstantInfoText
-      "{\"variant\":\"muts\",\"components\":[{\"idx\":0,\"info\":{\"variant\":\"indc\",\"ctors\":[{\"idx\":0,\"info\":{\"fieldModes\":[\"bogus\"]}}]}}]}").isOk
-    return badVariant && badKey && badHex && badSafety && badFieldMode)
+  itBool "RevealConstantInfo IxON E9 0F refuses wrong header, dev version, sub-tag, trailing, and bogus variant" (Id.run do
+    let sample := Ix.Cli.ClaimCmd.encodeRevealConstantInfoIxon (.axio (some false) (some 0) (some (mkAddr "a1")))
+    let badHdr := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 0 0xE5)).isOk
+    let badVer := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 2 0xFF)).isOk
+    let badSub := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 4 0x00)).isOk
+    let badTrail := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.push 0x00)).isOk
+    let badVar := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 5 0x63)).isOk
+    let badTrunc := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.extract 0 4)).isOk
+    return badHdr && badVer && badSub && badTrail && badVar && badTrunc)
 
 public def suite : LSpec.Spec := do
   sizingAndRoundtripUnits
   negativeTamperUnits
-  revealJsonUnits
+  revealIxonUnits
 
 /-! ## CLI end-to-end subprocess checks (`ix margin` and `ix claim reveal`) -/
 
@@ -275,13 +285,13 @@ public def runCli : IO UInt32 := do
   try
     -- 1. Export a 256-constant table via `--leaves`
     let leaves256 := (Array.range 256).map fun i => toString (mkAddr s!"cli256:{i}")
-    let tablePath := dir / "table256.json"
+    let tablePath := dir / "table256.ixon"
     let exp ← runIx #["margin", "export", "--leaves", ",".intercalate leaves256.toList,
       "--out", tablePath.toString]
     ensure (exp.exitCode == 0 && exp.stdout.contains "256 constants" && exp.stdout.contains "257 B")
       s!"margin export 256 failed:\n{exp.stdout}\n{exp.stderr}"
-    let tblText ← IO.FS.readFile tablePath
-    let tbl ← IO.ofExcept (Lean.Json.parse tblText >>= MarginTable.fromJson)
+    let tblBytes ← IO.FS.readBinFile tablePath
+    let tbl ← IO.ofExcept (Ix.Cli.MarginCmd.decodeMarginTableIxon tblBytes)
     ensure (tbl.entries.size == 256 && tbl.depth == 8) "exported table size/depth mismatch"
 
     -- 2. Prove inclusion for entry 137 -> exact 257-byte binary file
@@ -316,14 +326,10 @@ public def runCli : IO UInt32 := do
       s!"table-only verification unexpected result (exit {tableOnly.exitCode}):\n{tableOnly.stdout}\n{tableOnly.stderr}"
     let verJson ← runIx #["margin", "verify", "--json", "--root", toString tbl.root,
       "--leaf", toString target, proofPath.toString]
-    ensure (verJson.exitCode == 6 && verJson.stderr.contains "unverified root")
+    ensure (verJson.exitCode == 6 &&
+        verJson.stdout.contains "unauthenticated: margin inclusion matches unverified root" &&
+        verJson.stderr.contains "unverified root")
       s!"margin verify --json unexpected result (exit {verJson.exitCode}):\n{verJson.stdout}\n{verJson.stderr}"
-    let vj ← IO.ofExcept (Lean.Json.parse verJson.stdout)
-    ensure ((vj.getObjValAs? Bool "ok").toOption == some false &&
-        (vj.getObjValAs? String "status").toOption == some "unauthenticated" &&
-        (vj.getObjValAs? Bool "proofVerified").toOption == some false &&
-        (vj.getObjValAs? Bool "inclusionMatched").toOption == some true)
-      s!"unexpected margin verify --json payload: {verJson.stdout}"
 
     -- The wrapper and inclusion agree on the genuine root. An invalid
     -- backing proof must still fail (exit 1), even with a matching table or root,
@@ -425,11 +431,11 @@ public def runCli : IO UInt32 := do
 
     -- 6. 128-entry embedded-leaf round-trip (exact 257 B)
     let leaves128 := leaves256.extract 0 128
-    let table128Path := dir / "table128.json"
+    let table128Path := dir / "table128.ixon"
     let exp128 ← runIx #["margin", "export", "--max", "128",
       "--leaves", ",".intercalate leaves128.toList, "--out", table128Path.toString]
     ensure (exp128.exitCode == 0) s!"margin export 128 failed:\n{exp128.stderr}"
-    let tbl128 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile table128Path) >>= MarginTable.fromJson)
+    let tbl128 ← IO.ofExcept (Ix.Cli.MarginCmd.decodeMarginTableIxon (← IO.FS.readBinFile table128Path))
     let target128 := tbl128.entries[64]!.address
     let embPath := dir / "proof128-emb.bin"
     let prvEmb ← runIx #["margin", "prove", "--embed-leaf", "--table", table128Path.toString,
@@ -445,22 +451,22 @@ public def runCli : IO UInt32 := do
         verEmb.stderr.contains "unverified root")
       s!"margin verify --embed-leaf unexpected result (exit {verEmb.exitCode}):\n{verEmb.stdout}\n{verEmb.stderr}"
 
-    -- 7. `ix claim reveal` end-to-end persistence and refusal of malformed JSON
+    -- 7. `ix claim reveal` end-to-end persistence via binary IxON E9 0F and refusal of malformed file
     let comm := mkAddr "cli-reveal-comm"
     let typAddr := mkAddr "cli-reveal-typ"
-    let revealJsonPath := dir / "reveal.json"
-    IO.FS.writeFile revealJsonPath
-      s!"\{\"variant\":\"axio\",\"isUnsafe\":false,\"lvls\":1,\"typ\":\"{typAddr}\"}\n"
-    let rev ← runIx #["claim", "reveal", toString comm, "--info", revealJsonPath.toString]
+    let revealIxonPath := dir / "reveal.ixon"
+    let info : Ix.RevealConstantInfo := .axio (some false) (some 1) (some typAddr)
+    IO.FS.writeBinFile revealIxonPath (Ix.Cli.ClaimCmd.encodeRevealConstantInfoIxon info)
+    let rev ← runIx #["claim", "reveal", toString comm, "--info", revealIxonPath.toString]
     ensure (rev.exitCode == 0) s!"ix claim reveal failed:\n{rev.stdout}\n{rev.stderr}"
-    let expectedClaim := Ix.Claim.reveal comm (.axio (some false) (some 1) (some typAddr)) none
+    let expectedClaim := Ix.Claim.reveal comm info none
     let expectedDigest := toString (Address.blake3 (Ix.Claim.ser expectedClaim))
-    ensure (rev.stdout.trimAscii.toString == expectedDigest)
-      s!"ix claim reveal digest mismatch: got '{rev.stdout.trimAscii.toString}', expected '{expectedDigest}'"
-    let badRevealPath := dir / "reveal-bad.json"
-    IO.FS.writeFile badRevealPath "{\"variant\":\"axio\",\"unknownField\":1}\n"
+    ensure (rev.stdout.trimAscii.toString == s!"reveal {expectedDigest}")
+      s!"ix claim reveal digest mismatch: got '{rev.stdout.trimAscii.toString}', expected 'reveal {expectedDigest}'"
+    let badRevealPath := dir / "reveal-bad.ixon"
+    IO.FS.writeBinFile badRevealPath ((Ix.Cli.ClaimCmd.encodeRevealConstantInfoIxon info).push 0x00)
     let revBad ← runIx #["claim", "reveal", toString comm, "--info", badRevealPath.toString]
-    ensure (revBad.exitCode != 0) "ix claim reveal accepted unknown JSON field!"
+    ensure (revBad.exitCode != 0) "ix claim reveal accepted trailing byte in IxON E9 0F!"
 
     IO.println "margin-cli: 256-entry (257 B), 128-entry embedded-leaf (257 B), tamper controls, and claim reveal passed"
     return 0

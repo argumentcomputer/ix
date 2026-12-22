@@ -2320,7 +2320,7 @@ end PlanSmokeTests
 #guard_msgs (whitespace := lax) in
 #print axioms depth_vectorized_grouped_activated_heap_sound_goldilocks
 
-/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.lanes_le_max' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.lanes_le_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.lanes_le_max
 
@@ -2328,7 +2328,9 @@ end PlanSmokeTests
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.lanesOf_le_max
 
-/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValid_rejects_gt_max' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValid_rejects_gt_max' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.checkValid_rejects_gt_max
 
@@ -2564,7 +2566,9 @@ theorem depth_vectorized_grouped_activated_heap_sound_certified_bounded
 
 #guard maxVectorizedLanes == 16
 
-/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.checkValidLanesCapped_sound
 

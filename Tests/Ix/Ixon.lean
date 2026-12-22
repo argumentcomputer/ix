@@ -1,5 +1,6 @@
 module
 public import Ix.Ixon
+public import Ix.Address.Pure
 public import Tests.Gen.Ixon
 public import Tests.FFI.Ixon
 public import Tests.Ix.RoleBinding
@@ -879,3 +880,25 @@ public def Tests.Ixon.suite : LSpec.Spec := do
   -- (generated named entries carry full metadata: arena nodes, extension
   -- tables, auxLayout — keeping the metadata wire format in sync).
   prop "Env serde roundtrips and Lean==Rust bytes" fun (raw : RawEnv) => envSerdeAndRustParity raw
+  -- Ix 1.0 CommV1 single-block 128 B BLAKE2b-512 checks
+  itBool "CommV1 untagged (128 B) & tagged (129 B, 0xE1) round-trip"
+    (let c : CommV1 := ⟨AddressV1.b2m16Pure "sec".toUTF8, AddressV1.b2m16Pure "pay".toUTF8⟩
+     let u := serCommV1 c
+     let t := serCommV1Tagged c
+     let okU := match deCommV1 u with | .ok c2 => c2 == c | .error _ => false
+     let okT := match deCommV1Tagged t with | .ok c2 => c2 == c | .error _ => false
+     u.size == 128 && t.size == 129 && t[0]! == 0xE1
+       && okU && okT
+       && !(deCommV1Tagged (t.set! 0 0xE2)).isOk
+       && !(deCommV1 (u.push 0)).isOk)
+  itBool "CommV1.commit uses single-block 128 B ix/comm/v1 (no 129 B spill, disjoint from Merkle node)"
+    (let s := AddressV1.b2m16Pure "sec-128".toUTF8
+     let p := AddressV1.b2m16Pure "pay-128".toUTF8
+     let c : CommV1 := ⟨s, p⟩
+     let direct : AddressV1 :=
+       ⟨(Ix.Crypto.Blake2b512.hashWithSaltPersonal ByteArray.empty
+          Ix.Crypto.Blake2b512.DomainTag.ixComm.personal (s.hash ++ p.hash)).toBytes⟩
+     let spill129 : AddressV1 :=
+       ⟨(Ix.Crypto.Blake2b512.hashWithSaltPersonal ByteArray.empty
+          Ix.Crypto.Blake2b512.DomainTag.ixComm.personal (serCommV1Tagged c)).toBytes⟩
+     c.commit == direct && !(c.commit == spill129) && !(c.commit == Ix.Merkle.nodeHashV1 s p))

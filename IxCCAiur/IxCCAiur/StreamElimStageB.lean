@@ -32,6 +32,7 @@ without touching or copying untouched stream tails:
    - Strictly `[propext, Classical.choice, Quot.sound]`, zero `sorry`/`admit`/`axiom`/`native_decide`. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace IxCC.AiurBackend.StreamElimStageB
 

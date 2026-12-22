@@ -2,6 +2,8 @@ import IxCCAiur.InlineFuseCheck
 import IxCCAiur.TypedBackward
 import Aiur.Generic.SymbolFacts
 
+set_option linter.unusedTactic false
+
 /-! # Driver Bridge for `InlineFuseCheck` and Reference World Construction
 
 Connects the computable `InlineFuse` side-condition checker
@@ -3667,6 +3669,7 @@ private theorem evalExprN_flattenLets_backward {world : World F} {D : Nat} :
             (evalExprN_flattenLets_backward 0 hb evB)
       | succ fuel' =>
         rw [flattenLets] at ev
+        dsimp only at ev
         split at ev
         · next hfresh =>
           have hcHoist : isCleanExpr (.letValue p1 rhs1 (.letValue p body1 body)) = true := by

@@ -455,7 +455,9 @@ theorem outerZk_budget_of_bits_123 {p M₀ : ℝ} {k : ℕ}
 
 /-! ## Axiom Audit Fences -/
 
-/-- info: 'Ix.Cert.MultiStark.OuterCompact.zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk
 

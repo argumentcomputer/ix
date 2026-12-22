@@ -2964,7 +2964,7 @@ end Ix.Cert.Aggr
 
 /-! ## 8. Axiom Audit Fences -/
 
-/-- info: 'Ix.Cert.Aggr.parseIxvmKey_invariants' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.parseIxvmKey_invariants' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.parseIxvmKey_invariants
 
@@ -3008,7 +3008,7 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.tabledSys_eq_readSystem
 
-/-- info: 'Ix.Cert.Aggr.fixedMsgLen_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.fixedMsgLen_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.fixedMsgLen_spec
 
@@ -3016,23 +3016,31 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.tabledSys_row_budget_eq
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_exact_19_shape_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_exact_19_shape_arms' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_exact_19_shape_arms
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_discharge_eval_exact_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_discharge_eval_exact_arms' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_discharge_eval_exact_arms
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceWithIxvmKeyFromDigest_ast_pinned' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceWithIxvmKeyFromDigest_ast_pinned' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceWithIxvmKeyFromDigest_ast_pinned
 
@@ -3052,19 +3060,19 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateProgramWithIxvmKey_ast_pinned
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_fixed_height_fails_pins' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_fixed_height_fails_pins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_fixed_height_fails_pins
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin
 
@@ -3072,14 +3080,14 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm
 
-/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec
 
-/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff
 
-/-- info: 'Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk

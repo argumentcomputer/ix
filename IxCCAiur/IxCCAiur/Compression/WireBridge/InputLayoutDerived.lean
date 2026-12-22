@@ -451,7 +451,7 @@ theorem fixedShapesPinned_widths (sys : System Goldilocks Digest) (act : List Na
       (List.range sys.circuits.size).filterMap (certSel sys) := by
   unfold fixedShapesPinned
   rw [List.map_filterMap]
-  refine List.filterMap_congr fun ci _ => ?_
+  refine congrArg (List.filterMap · _) (funext fun ci => ?_)
   unfold certSel
   cases h : sys.preprocessedIndices.getD ci none with
   | none => simp

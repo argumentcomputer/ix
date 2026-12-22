@@ -11674,10 +11674,10 @@ end Move1PartitionDischarge
 /-- info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_VSet_no_False' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms gluePartition_move1_VSet_no_False
 
-/-- info: 'IxCCAiur.IxVM.PartitionGlue.move1_prod_nonProp_coherence_witness' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.move1_prod_nonProp_coherence_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms move1_prod_nonProp_coherence_witness
 
-/-- info: 'IxCCAiur.IxVM.PartitionGlue.move1_validator3_assumed_natAdd_no_natOpGuard' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.move1_validator3_assumed_natAdd_no_natOpGuard' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms move1_validator3_assumed_natAdd_no_natOpGuard
 
 /-- info: 'IxCCAiur.IxVM.PartitionGlue.partitionMove1_two_shard_VSet_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -13362,7 +13362,7 @@ theorem nonBasis_fresh_preserves_invariants
       · rcases hDecl with rfl | ⟨rfl, cv, rfl⟩ | ⟨block, nP, rfl, hpin⟩
         · exact hOut
         · exact hOut
-        · unfold DeclFresh; dsimp only; rw [hpin]; exact hOut
+        · unfold DeclFresh; rw [hpin]; exact hOut
       · intro block nP hEq hNoPin
         rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨b', n', rfl, hpin⟩
         · exact nomatch hEq
@@ -13455,7 +13455,7 @@ theorem nonBasis_fresh_preserves_invariants
         obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hk
         exact hBlkNone ci hci
       have hFresh : OwnedDeclFreshMove1 X (.indDecl block nP) (addedSlice envLeaf env1) := by
-        refine ⟨by unfold DeclFresh; dsimp only; rw [hNoPin]; trivial, ?_, ?_⟩
+        refine ⟨by unfold DeclFresh; rw [hNoPin]; trivial, ?_, ?_⟩
         · intro b' n' hEq0 _
           cases hEq0
           refine ⟨hBlkNone, fun ci hci _ => hAux.projTable ci.name (hBlkNone ci hci)⟩

@@ -1555,7 +1555,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.readU32LE_sound
 
-/-- info: 'CompressWrapSpec.readU64LE_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CompressWrapSpec.readU64LE_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.readU64LE_sound
 
@@ -1584,7 +1584,7 @@ section AxiomFences
 #print axioms CompressWrapSpec.readBatchProof_sound
 
 -- Section 3: Pure BLAKE3 Parity, Statement Binding & Protocol v6 Challenger
-/-- info: 'CompressWrapSpec.blake3Compress_eq_pure' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CompressWrapSpec.blake3Compress_eq_pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.blake3Compress_eq_pure
 
@@ -1681,7 +1681,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.pcsFriVerify_sound
 
-/-- info: 'CompressWrapSpec.evalAtFuel_dag_invariant' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CompressWrapSpec.evalAtFuel_dag_invariant' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.evalAtFuel_dag_invariant
 

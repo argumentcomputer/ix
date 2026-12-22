@@ -17,10 +17,10 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_eval_export_refines_reclaims
 
-/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_spec
 
-/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec
 
 /-- info: 'IxCC.Recheck.DefAsserts.runUnifiedHonoured_writtenHonoured_spec' depends on axioms: [propext,
@@ -28,10 +28,10 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.runUnifiedHonoured_writtenHonoured_spec
 
-/-- info: 'IxCC.Recheck.UnboxedCheck.checkUnboxed_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.UnboxedCheck.checkUnboxed_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.UnboxedCheck.checkUnboxed_sound
 
-/-- info: 'IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec
 
 /-- info: 'IxCC.Recheck.UnboxedCheck.funcHasNatOverflow_false_spec' depends on axioms: [propext, Quot.sound] -/
@@ -43,7 +43,7 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved
 
-/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent
 
 /-- info: 'IxCC.Recheck.BinaryCert.decode_encode_binaryCert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -52,7 +52,7 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Recheck.BinaryCert.toCertBackHalf_rejects_mismatch' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.BinaryCert.toCertBackHalf_rejects_mismatch
 
-/-- info: 'IxCC.Recheck.DefAsserts.checkRaw_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.checkRaw_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkRaw_sound
 
 /-- info: 'IxCC.Recheck.RawGate.lowerNative_rawLower' depends on axioms: [propext, Classical.choice, Quot.sound] -/

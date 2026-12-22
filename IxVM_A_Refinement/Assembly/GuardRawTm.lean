@@ -71,7 +71,7 @@ private theorem expr_tm_go (κ : _root_.Address → KKey) :
       Tm κ 0 Γ h' k (E.instantiateLevelParams (List.range us.length) us) r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro walk k Γ E us ls p params r h h' cs hlen hE hp hul ev
     cases walk with
     | false =>

@@ -1647,7 +1647,8 @@ theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : W
     · exact ⟨k, by rw [optProgram_eval_eq q hst]; exact .refl (fun _ => rfl)⟩
   timeout k hk := .inl ((optProgram_eval_eq q (by dsimp only [id] at hk; rw [hk]; exact nofun)).trans hk)
 
-theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncWith isa f) :=
+theorem optFuncPreSchedWith_spec (isa : IsaTarget) (f : Func VReg) :
+    FuncOpt f (optFuncPreSchedWith isa f) :=
   let f1 := optFuncLinear f
   let f2 := Select.SinkJump.optFunc f1
   let f3 := Select.RegSimd.optFuncWith isa f2
@@ -1655,7 +1656,6 @@ theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncW
   let f5 := Select.RegSimdU8.optFunc f4
   let f6 := Select.RegSimdU64.optFunc f5
   let f7 := Select.LoopXmm.optFunc f6
-  let f8 := Select.CarryChain.optFunc f7
   let h1 := optFuncLinear_spec f
   let h2 := SinkJump.optFunc_spec f1
   let h3 := RegSimd.optFuncWith_spec isa f2
@@ -1664,25 +1664,23 @@ theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncW
   let h6 := RegSimdU64.optFunc_spec f5
   let h7 := LoopXmm.optFunc_spec f6
   let h8 := CarryChain.optFunc_spec f7
-  let h9 := Schedule.optFunc_spec f8
-  ⟨h9.1.trans (h8.1.trans (h7.1.trans (h6.1.trans (h5.1.trans (h4.1.trans (h3.1.trans (h2.1.trans h1.params))))))),
-   h9.2.1.trans (h8.2.1.trans (h7.2.1.trans (h6.2.1.trans (h5.2.1.trans (h4.2.1.trans (h3.2.1.trans (h2.2.1.trans h1.results))))))),
-   h9.2.2.trans (h8.2.2.trans (h7.2.2.trans (h6.2.2.trans (h5.2.2.trans (h4.2.2.trans (h3.2.2.trans (h2.2.2.trans h1.conv)))))))⟩
+  ⟨h8.1.trans (h7.1.trans (h6.1.trans (h5.1.trans (h4.1.trans (h3.1.trans (h2.1.trans h1.params)))))),
+   h8.2.1.trans (h7.2.1.trans (h6.2.1.trans (h5.2.1.trans (h4.2.1.trans (h3.2.1.trans (h2.2.1.trans h1.results)))))),
+   h8.2.2.trans (h7.2.2.trans (h6.2.2.trans (h5.2.2.trans (h4.2.2.trans (h3.2.2.trans (h2.2.2.trans h1.conv))))))⟩
 
-private theorem optProgramWith_eq_compose (isa : IsaTarget) (q : VProgram) :
-    optProgramWith isa q =
-      Select.Schedule.optProgram
-        (Select.CarryChain.optProgram
-          (Select.LoopXmm.optProgram
-            (Select.RegSimdU64.optProgram
-              (Select.RegSimdU8.optProgram
-                (Select.RegSimdMulti.optProgram
-                  (Select.RegSimd.optProgramWith isa
-                    (Select.SinkJump.optProgram
-                      (optProgramLinear q)))))))) := by
+private theorem optProgramPreSchedWith_eq_compose (isa : IsaTarget) (q : VProgram) :
+    optProgramPreSchedWith isa q =
+      Select.CarryChain.optProgram
+        (Select.LoopXmm.optProgram
+          (Select.RegSimdU64.optProgram
+            (Select.RegSimdU8.optProgram
+              (Select.RegSimdMulti.optProgram
+                (Select.RegSimd.optProgramWith isa
+                  (Select.SinkJump.optProgram
+                    (optProgramLinear q))))))) := by
   cases q with
   | mk funcs main =>
-    simp only [optProgramWith, Select.Schedule.optProgram, Select.CarryChain.optProgram,
+    simp only [optProgramPreSchedWith, Select.CarryChain.optProgram,
       Select.LoopXmm.optProgram, Select.RegSimdU64.optProgram, Select.RegSimdU8.optProgram,
       Select.RegSimdMulti.optProgram, Select.RegSimd.optProgramWith, Select.SinkJump.optProgram,
       optProgramLinear]
@@ -1691,10 +1689,10 @@ private theorem optProgramWith_eq_compose (isa : IsaTarget) (q : VProgram) :
     simp only [List.map_map, Function.comp_def]
     exact List.map_congr_left fun _ _ => rfl
 
-theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word}
+theorem optProgramPreSchedWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word}
     {mem : Memory} {ctx : Word} (hk : Xv.eval q k args mem ctx ≠ .stuck) :
-    Xv.eval (optProgramWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
-  rw [optProgramWith_eq_compose]
+    Xv.eval (optProgramPreSchedWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
+  rw [optProgramPreSchedWith_eq_compose]
   let q1 := optProgramLinear q
   let q2 := Select.SinkJump.optProgram q1
   let q3 := Select.RegSimd.optProgramWith isa q2
@@ -1702,7 +1700,6 @@ theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args 
   let q5 := Select.RegSimdU8.optProgram q4
   let q6 := Select.RegSimdU64.optProgram q5
   let q7 := Select.LoopXmm.optProgram q6
-  let q8 := Select.CarryChain.optProgram q7
   have h1 := optProgramLinear_eval_eq q hk
   have hk1 : Xv.eval q1 k args mem ctx ≠ .stuck := by rwa [h1]
   have h2 := (SinkJump.optProgram_eval_eq q1 hk1).trans h1
@@ -1717,7 +1714,40 @@ theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args 
   have hk6 : Xv.eval q6 k args mem ctx ≠ .stuck := by rwa [h6]
   have h7 := (LoopXmm.optProgram_eval_eq q6 hk6).trans h6
   have hk7 : Xv.eval q7 k args mem ctx ≠ .stuck := by rwa [h7]
-  have h8 := (CarryChain.optProgram_eval_eq q7 hk7).trans h7
+  exact (CarryChain.optProgram_eval_eq q7 hk7).trans h7
+
+theorem optProgramPreSchedWith_sim (isa : IsaTarget) (q : VProgram) (args : List Word)
+    (mem : Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx)
+      (fun k => Xv.eval (optProgramPreSchedWith isa q) k args mem ctx) where
+  forward k _ := by
+    by_cases hst : Xv.eval q k args mem ctx = .stuck
+    · exact ⟨0, hst ▸ .stuck⟩
+    · exact ⟨k, by rw [optProgramPreSchedWith_eval_eq isa q hst]; exact .refl (fun _ => rfl)⟩
+  timeout k hk :=
+    .inl ((optProgramPreSchedWith_eval_eq isa q (by dsimp only [id] at hk; rw [hk]; exact nofun)).trans hk)
+
+theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncWith isa f) :=
+  let h8 := optFuncPreSchedWith_spec isa f
+  let h9 := Schedule.optFunc_spec (optFuncPreSchedWith isa f)
+  ⟨h9.1.trans h8.params, h9.2.1.trans h8.results, h9.2.2.trans h8.conv⟩
+
+private theorem optProgramWith_eq_compose (isa : IsaTarget) (q : VProgram) :
+    optProgramWith isa q = Select.Schedule.optProgram (optProgramPreSchedWith isa q) := by
+  cases q with
+  | mk funcs main =>
+    simp only [optProgramWith, optProgramPreSchedWith, Select.Schedule.optProgram]
+    refine congrArg (fun fs => ({ funcs := fs, main := main } : VProgram)) ?_
+    apply Array.ext'
+    simp only [List.map_map, Function.comp_def]
+    exact List.map_congr_left fun _ _ => rfl
+
+theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word}
+    {mem : Memory} {ctx : Word} (hk : Xv.eval q k args mem ctx ≠ .stuck) :
+    Xv.eval (optProgramWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
+  rw [optProgramWith_eq_compose]
+  let q8 := optProgramPreSchedWith isa q
+  have h8 := optProgramPreSchedWith_eval_eq isa q hk
   have hk8 : Xv.eval q8 k args mem ctx ≠ .stuck := by rwa [h8]
   exact (Schedule.optProgram_eval_eq q8 hk8).trans h8
 

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 bignat = { workspace = true }
+blake2b_simd = { workspace = true }
 blake3 = { workspace = true }
 quickcheck = { workspace = true, optional = true }
 rustc-hash = { workspace = true }

@@ -385,6 +385,36 @@ def selectBsr64 (x : VReg) (a : Lir.Arg) : SelM (List (Inst VReg)) := do
   fire "bsr64"
   return pre ++ [.op (row .bsr .w64 .RM) [x] [.r a', .r a']]
 
+/-- ISA-gated `bsr64`: constant-time `lzcnt r64, r/m64` + `xor 63` on `.modern`/`.avx512`
+(where `allowsTier .abm = true`), portable `bsr r64, r/m64` fallback on `.base`. -/
+def selectBsr64With (isa : IsaTarget) (x : VReg) (a : Lir.Arg) : SelM (List (Inst VReg)) := do
+  if isa.allowsTier .abm then
+    let (a', pre) ← argReg a
+    let c ← fresh
+    fire "bsr64.lzcnt"
+    return pre ++ [
+      .op (X86.Op.lzcntRM .w64) [c] [.r a'],
+      .op (row .xor .w64 .MI8) [x] [.r c, .i 63]]
+  else
+    selectBsr64 x a
+
+/-- ISA-gated `lzcnt64` helper (for future `Lir.Rhs.lzcnt64` / `Lir.LimbOp.lzcnt64` wiring):
+emits `X86.Op.lzcntRM .w64` directly on `.modern`/`.avx512` (total: returns `64` on `0` and
+`63 - log2(src)` on `src ≠ 0`), and a portable `bsr r64, r/m64` + `xor 63` fallback on `.base`
+(guarded by `src ≠ 0`). -/
+def selectLzcnt64With (isa : IsaTarget) (x : VReg) (a : Lir.Arg) : SelM (List (Inst VReg)) := do
+  if isa.allowsTier .abm then
+    let (a', pre) ← argReg a
+    fire "lzcnt64"
+    return pre ++ [.op (X86.Op.lzcntRM .w64) [x] [.r a']]
+  else
+    let (a', pre) ← argReg a
+    let b ← fresh
+    fire "lzcnt64.bsr"
+    return pre ++ [
+      .op (row .bsr .w64 .RM) [b] [.r a', .r a'],
+      .op (row .xor .w64 .MI8) [x] [.r b, .i 63]]
+
 /-- ISA-gated widening 64×64→128 unsigned multiply (`mulxVRM .w64` on `.v3`,
 portable x86-64-v1 `mulM .w64` on `.base` for `Ring0` admission). -/
 def selectMulWideWith (isa : IsaTarget) (i : Nat) (lo hi : VReg) (a b : Lir.Arg) :
@@ -648,6 +678,7 @@ def selectBinWith (isa : IsaTarget) (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X8
 /-- ISA-gated assignment selection. -/
 def selectAssignWith (isa : IsaTarget) (i : Nat) (x : VReg) : Lir.Rhs → SelM (List (Inst VReg))
   | .bin o w a b => selectBinWith isa i x o w a b
+  | .bsr64 a => selectBsr64With isa x a
   | r => selectAssign i x r
 
 /-- ISA-gated multi-result 64-bit limb selection (`selectMulWideWith isa` for

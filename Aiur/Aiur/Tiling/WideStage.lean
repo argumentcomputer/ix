@@ -120,7 +120,7 @@ theorem mapAir_support [DecidableEq F] {L : Nat} {claims : List (List F)} (len :
   · rename_i e
     by_cases hi : i < claims.length
     · have mem := List.getElem_mem hi
-      rw [← e, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi, Option.getD_some, ← len _ mem,
+      rw [e, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi, Option.getD_some, ← len _ mem,
         map_getD_range]
       exact mem
     · simp [mapFixed, hi] at h
@@ -226,7 +226,7 @@ theorem romAirs_support (roms : List (Nat × Nat)) (main : Nat → Nat → Scala
   simp only [romAir_rowLedger, Finsupp.single_apply] at hu
   split at hu
   · rename_i eq
-    refine ⟨((i : F), Erasure.pack (romWords r.1 (main j) i)), ?_, eq.symm⟩
+    refine ⟨((i : F), Erasure.pack (romWords r.1 (main j) i)), ?_, eq⟩
     apply Erasure.mem_rawROM.mpr
     simp only [wideRom, List.mem_flatMap, List.mem_map, List.mem_range]
     exact ⟨(r, j), hr, i, hi, rfl⟩

@@ -513,7 +513,15 @@ number (`Input.wordUnboxAtB`). -/
 def wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (args : List Src.Term.Arg) : M Term := do
   unless I.wordUnboxAtB w && I.wordUnboxAtB (op.resultWidth w) do
     decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
-  return .prim (.word w op) ((← strictArgs rec cx args).map (·.1))
+  if w == .w64 && op.isDivWide then
+    match args with
+    | [a0, a1, a2, (t3, m3, .proof .always)] =>
+      return .prim (.word w op) ((← strictArgs rec cx [a0, a1, a2]).map (·.1))
+    | [_, _, _, _] =>
+      decline "erase-word" s!"{op.leanName w}: proof slot is not erased"
+    | _ => decline "erase-word" s!"{op.leanName w}: expected 4 arguments"
+  else
+    return .prim (.word w op) ((← strictArgs rec cx args).map (·.1))
 
 /-- A saturated array primitive: binds every relevant strict argument in order, checks the pinned
 array/list/bool layout, and emits the native `Lam.Prim.arr` form (`arrayPrimTerm`). -/
@@ -688,7 +696,7 @@ def headArity : Head → Nat
       | _ => 0
     | _ => 0
   | .prim op => op.arity
-  | .word _ op => op.arity
+  | .word w op => op.srcArity w
   | .array op => op.srcArity
   | .limb op => op.srcArity
 
@@ -714,6 +722,7 @@ def headReads : Head → Nat → Bool
       | _ => true
     | _ => true
   | .prim _, _ => true
+  | .word .w64 .divWideQ, i | .word .w64 .divWideR, i => i != 3
   | .word .., _ => true
   | .array .set, i => i != 0 && i != 4
   | .array .getInternal, i => i != 0 && i != 3

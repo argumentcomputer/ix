@@ -369,7 +369,6 @@ private theorem finishClaimHeader_spec_aux {kind : ClaimKind} {s : ByteList} {hd
     | nil => simp [finishClaimHeader] at hf; subst hf; cases ht
     | cons val rest =>
       unfold finishClaimHeader at hf
-      dsimp only at hf
       cases h4 : Nat.beq fmt 4 with
       | false => rw [h4] at hf; subst hf; cases ht
       | true =>

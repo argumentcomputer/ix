@@ -153,9 +153,11 @@ def quotLift := bound .quotLift
 /-! ## The prelude and the tables -/
 
 #guard defaultTable.isOk && (builtinPrelude (md := .anon)).isOk && defaultBinding.isOk
--- the default table: every role bound, well formed, its section canonical and
--- committed under its BLAKE3 hash
-#guard builtinTable.bound.size == 108 && builtinTable.check.isOk
+-- the default table: every role present in Lean v4.37.1 bound (103; the 5
+-- legacy compiler-trust roles Lean.trustCompiler / reduceBool / reduceNat /
+-- ofReduceBool / ofReduceNat were removed from Init in Lean v4.37.1), well
+-- formed, its section canonical and committed under its BLAKE3 hash
+#guard builtinTable.bound.size == 103 && builtinTable.check.isOk
 #guard (Ix.Kernel.RoleTable.ofBytes builtinTable.toBytes).isSome
 
 /-- **The committed prelude holds one recursor per block and motive** (as `buildIndex`

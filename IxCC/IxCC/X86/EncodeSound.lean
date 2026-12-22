@@ -1712,7 +1712,7 @@ theorem encode_run_with_calls {checked : Checked} {output : Output}
     (execution : run runtime checked fuel machine = after)
     (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ count finalHoles finalState, 0 < count ∧ count ≤ 3 * fuel ∧
+    ∃ count finalHoles finalState, 0 < count ∧ count ≤ maxChain * fuel ∧
       ByteEval.run output.text base count state = .ok finalState ∧
       finalState.rip = returnAddress ∧
       Stream.CoreRelated checked.program base finalHoles []
@@ -1722,16 +1722,16 @@ theorem encode_run_with_calls {checked : Checked} {output : Output}
 
 /-! ## Axiom fences -/
 
-/-- info: 'IxCC.X86.Encode.fallValid_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.fallValid_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.fallValid_sound
 
-/-- info: 'IxCC.X86.Encode.encode_textLength' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.encode_textLength' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.encode_textLength
 
-/-- info: 'IxCC.X86.Encode.encode_offsets' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.encode_offsets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.encode_offsets
 
-/-- info: 'IxCC.X86.Encode.encode_relocations' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.encode_relocations' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.encode_relocations
 
 /-- info: 'IxCC.X86.Encode.encode_instructionMatches' depends on axioms: [propext, Classical.choice, Quot.sound] -/

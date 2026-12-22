@@ -3238,7 +3238,8 @@ theorem anCase_major_elim{P : Prog} {n : Nat} {env : List ABnd} {mj : Term} {s s
 theorem anCase_step {P : Prog} {n : Nat}
     (ihTerm : TermSoundAt P n) (ihAlt : AltSoundAt P n) : CaseSoundAt P (n + 1) := by
   intro env k mj alts ex c s v s' hok henv h
-  rw [anCase.eq_2] at h
+  rw [anCase.eq_def] at h
+  dsimp only at h
   split at h
   · rename_i hszAlts
     have haltsEq : alts.size = k.alts.size := beq_iff_eq.mp hszAlts

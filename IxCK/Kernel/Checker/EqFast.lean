@@ -163,7 +163,7 @@ def levelSubstGoFO : List LevelParam → List Level → LevelParam → Level
   | k :: ks, vs, n =>
     match vs with
     | [] => .param n
-    | v :: vs' => if Nat.beq k n then v else levelSubstGoFO ks vs' n
+    | v :: vs' => ite (Nat.beq k n = true) v (levelSubstGoFO ks vs' n)
 
 /-- First-order `Level.subst` (zero `Level.subst.go` 2-tuple matcher). -/
 def levelSubstFO (ks : List LevelParam) (vs : List Level) : Level → Level

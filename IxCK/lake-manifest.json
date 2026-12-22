@@ -1,6 +1,8 @@
-{"version": "1.2.0",
+{
+ "version": "1.2.0",
  "packagesDir": ".lake/packages",
  "packages": [],
- "name": "«ix-ck»",
+ "name": "\u00abix-ck\u00bb",
  "lakeDir": ".lake",
- "fixedToolchain": false}
+ "fixedToolchain": false
+}

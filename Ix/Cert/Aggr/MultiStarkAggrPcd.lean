@@ -9,6 +9,7 @@ import Ix.Cert.MultiStark.PinnedWeak
 import CertiFriProofs.P3.VerifyBytesPinnedWeakExtract
 
 set_option autoImplicit false
+set_option maxRecDepth 4000
 set_option exponentiation.threshold 300
 
 /-! # Production Handwritten Aggregator (`MultiStark::ix_aggr` & `FixedIxvmKey`) Arbitrary-Depth Tight PCD Bridge

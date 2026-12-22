@@ -707,10 +707,8 @@ theorem validUtf8Bytes_iff_fromUTF8 (bs : List UInt8) :
     ValidUtf8Bytes bs ↔ (String.fromUTF8? ⟨bs.toArray⟩).isSome := by
   constructor
   · rintro ⟨cs, rfl⟩
-    have e : (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = List.utf8Encode cs :=
-      (ByteArray.ext (by simp) :
-        (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) =
-          (cs.flatMap String.utf8EncodeChar).toByteArray).trans rfl
+    have e : (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = List.utf8Encode cs := by
+      rw [List.utf8Encode]
     have hv : ByteArray.IsValidUTF8 ⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ := ⟨cs, e⟩
     simp [String.fromUTF8?, hv]
   · intro hs
@@ -719,7 +717,7 @@ theorem validUtf8Bytes_iff_fromUTF8 (bs : List UInt8) :
     · obtain ⟨cs, hcs⟩ := hv
       refine ⟨cs, ?_⟩
       have hba : (cs.flatMap String.utf8EncodeChar).toByteArray = bs.toByteArray := by
-        exact hcs.symm.trans (ByteArray.ext (by simp))
+        exact ByteArray.ext (by have := congrArg ByteArray.data hcs; simpa [List.utf8Encode, List.data_toByteArray] using this.symm)
       exact List.toByteArray_inj.mp hba
     · simp [hv] at hs
 

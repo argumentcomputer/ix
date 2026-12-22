@@ -311,7 +311,7 @@ theorem perfectExtraction_false_of_computationally_sound {Ω : Type} [Fintype Ω
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.ChainModels.not_closure_all_extractors_43_bn254
 
-/-- info: 'IxCCAiur.Compression.RunChain.not_claimsBindingPinned_true' depends on axioms: [propext] -/
+/-- info: 'IxCCAiur.Compression.RunChain.not_claimsBindingPinned_true' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.not_claimsBindingPinned_true
 
@@ -327,7 +327,7 @@ theorem perfectExtraction_false_of_computationally_sound {Ω : Type} [Fintype Ω
 `Classical.choice`. (The composed adversaries themselves mention `BN254Fr[X]` in their types,
 whose Mathlib ring structure depends on `Classical.choice`.) -/
 
-/-- info: 'IxCCAiur.Compression.RunChain.advFold' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.RunChain.advFold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.advFold
 
@@ -335,11 +335,11 @@ whose Mathlib ring structure depends on `Classical.choice`.) -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.pickPair
 
-/-- info: 'IxCCAiur.Compression.RunChain.kzgPairsOf' depends on axioms: [propext] -/
+/-- info: 'IxCCAiur.Compression.RunChain.kzgPairsOf' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.kzgPairsOf
 
-/-- info: 'IxCCAiur.Compression.RunChain.blakePairsOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.RunChain.blakePairsOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.blakePairsOf
 
@@ -347,11 +347,11 @@ whose Mathlib ring structure depends on `Classical.choice`.) -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.rootBytesOf
 
-/-- info: 'IxCCAiur.Compression.RunChain.d4Of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.RunChain.d4Of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.d4Of
 
-/-- info: 'IxCCAiur.Compression.RunChain.Bls.advFold' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.RunChain.Bls.advFold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Compression.RunChain.Bls.advFold
 

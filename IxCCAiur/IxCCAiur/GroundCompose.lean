@@ -3123,14 +3123,14 @@ theorem grounded_typed_accepted_byteList {env : Ixon.V3.Env} {limits : Ix.Kernel
         (.const (Correct.keyMap inp.kernel.rd sch.toGrounding.list.nilCtor) [.zero])
         (M'.cval Ix.Kernel.listNilName (fun _ => 0)) := by
       have h := (Grounding.den_const_zero1 (M := M') (φ := φ) (ρ := ρ) hL.cval_params hfN hlN).mpr rfl
-      rwa [hLF.kNil] at h ⊢
+      rw [hLF.kNil] at h ⊢; exact h
     have hConsD : Ix.Kernel.Denotes M'.cval
         (Grounding.selEnv f.src inp.kernel.acc.env (Correct.keyMap inp.kernel.rd)
           (Correct.closureOfExt f.src root' extraSeeds)) φ ρ
         (.const (Correct.keyMap inp.kernel.rd sch.toGrounding.list.consCtor) [.zero])
         (M'.cval Ix.Kernel.listConsName (fun _ => 0)) := by
       have h := (Grounding.den_const_zero1 (M := M') (φ := φ) (ρ := ρ) hL.cval_params hfK hlK).mpr rfl
-      rwa [hLF.kCons] at h ⊢
+      rw [hLF.kCons] at h ⊢; exact h
     have hEo' := byteListE_den_of_relVs hL hN φ ρ hStW8 hCW8 hU8D hNilD hConsD hAllW8 hRelVs
     rw [← hXeq] at hEo'
     have hS := Grounding.selRetype_selEnv f.src inp.kernel.acc.env (Correct.keyMap inp.kernel.rd)
@@ -3407,14 +3407,14 @@ theorem grounded_typed_accepted_byteArray {env : Ixon.V3.Env} {limits : Ix.Kerne
                       (.const (Correct.keyMap inp.kernel.rd sch.toGrounding.list.nilCtor) [.zero])
                       (M'.cval Ix.Kernel.listNilName (fun _ => 0)) := by
                     have h := (Grounding.den_const_zero1 (M := M') (φ := φ) (ρ := ρ) hL.cval_params hfN hlN).mpr rfl
-                    rwa [hResC.list.kNil] at h ⊢
+                    rw [hResC.list.kNil] at h ⊢; exact h
                   have hConsD : Ix.Kernel.Denotes M'.cval
                       (Grounding.selEnv f.src inp.kernel.acc.env (Correct.keyMap inp.kernel.rd)
                         (Correct.closureOfExt f.src root' extraSeeds)) φ ρ
                       (.const (Correct.keyMap inp.kernel.rd sch.toGrounding.list.consCtor) [.zero])
                       (M'.cval Ix.Kernel.listConsName (fun _ => 0)) := by
                     have h := (Grounding.den_const_zero1 (M := M') (φ := φ) (ρ := ρ) hL.cval_params hfK hlK).mpr rfl
-                    rwa [hResC.list.kCons] at h ⊢
+                    rw [hResC.list.kCons] at h ⊢; exact h
                   have hListDen := byteListE_den_of_relVs hL hN φ ρ ⟨hNatSt, hBA.u8⟩ hResC.w8
                     hU8D hNilD hConsD hAllW8 hRelVs
                   have hArrMkD : Ix.Kernel.Denotes M'.cval

@@ -361,4 +361,342 @@ theorem addMul2Row_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1
   rw [Nat.add_zero, Nat.sub_zero, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero, Nat.add_zero] at hp
   exact hp
 
+/-! ## `mul1Push` and `mulLimbInPlace` proofs -/
+
+theorem mul1PushFastFuel_eq_loop (a : Array UInt64) (m : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      mul1PushFastFuel dst a a.size m ha i c k = mul1PushLoop dst a m i c
+  | 0, dst, i, c, ha, hk, _ => by
+    rw [mul1PushFastFuel, mul1PushLoop, dite_eq_right (by omega : ¬ i < a.size)]
+  | k + 1, dst, i, c, ha, hk, _ => by
+    have hin : i < a.size := by omega
+    rw [mul1PushFastFuel, dite_eq_left hin, mul1PushLoop, dite_eq_left hin]
+    exact mul1PushFastFuel_eq_loop a m k _ (i + 1) _ ha (by omega) hin
+
+private theorem natOfWindow_pad (w : Array UInt64) (n : Nat) (h : w.size ≤ n) :
+    natOfWindow w 0 n = natOfWindow w 0 w.size := by
+  induction n with
+  | zero => rw [show w.size = 0 by omega]
+  | succ n ih =>
+    by_cases he : w.size ≤ n
+    · rw [natOfWindow_succ_high, Nat.zero_add, limbAt_of_le he, UInt64.toNat_zero,
+        Nat.mul_zero, Nat.add_zero, ih he]
+    · rw [show w.size = n + 1 by omega]
+
+theorem mul1PushLoop_spec (a : Array UInt64) (m : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64),
+      a.size - i = k → i ≤ a.size →
+      (mul1PushLoop dst a m i c).size ≤ dst.size + (a.size - i) + 1 ∧
+      (∀ j, j < dst.size → limbAt (mul1PushLoop dst a m i c) j = limbAt dst j) ∧
+      natOfWindow (mul1PushLoop dst a m i c) dst.size (a.size - i + 1) =
+        natOfWindow a i (a.size - i) * m.toNat + c.toNat := by
+  intro k
+  induction k with
+  | zero =>
+    intro dst i c hk _
+    have hni : ¬ i < a.size := by omega
+    rw [mul1PushLoop, dite_eq_right hni, hk]
+    by_cases hc : c = 0
+    · rw [ite_eq_left hc, hc, UInt64.toNat_zero, Nat.add_zero]
+      refine ⟨by omega, fun _ _ => rfl, ?_⟩
+      rw [natOfWindow_succ, natOfWindow_zero, natOfWindow_zero, limbAt_of_le (Nat.le_refl _),
+        UInt64.toNat_zero]
+      omega
+    · rw [ite_eq_right hc]
+      refine ⟨by rw [Array.size_push]; omega,
+        fun j hj => by rw [limbAt_push, ite_eq_right (by omega)], ?_⟩
+      rw [natOfWindow_succ, natOfWindow_zero, natOfWindow_zero, limbAt_push, ite_eq_left rfl]
+      omega
+  | succ k ih =>
+    intro dst i c hk _
+    have hin : i < a.size := by omega
+    have hstep := mul_limb (a[i]'hin) m c
+    rw [mul1PushLoop, dite_eq_left hin]; dsimp only
+    have hrec := ih (dst.push (mulLow (a[i]'hin) m c)) (i + 1) (mulCarry (a[i]'hin) m c)
+      (by omega) hin
+    change (mul1PushLoop (dst.push (mulLow (a[i]'hin) m c)) a m (i + 1) (mulCarry (a[i]'hin) m c)).size ≤ dst.size + (a.size - i) + 1 ∧
+      (∀ j, j < dst.size → limbAt (mul1PushLoop (dst.push (mulLow (a[i]'hin) m c)) a m (i + 1) (mulCarry (a[i]'hin) m c)) j = limbAt dst j) ∧
+      natOfWindow (mul1PushLoop (dst.push (mulLow (a[i]'hin) m c)) a m (i + 1) (mulCarry (a[i]'hin) m c)) dst.size (a.size - i + 1) = natOfWindow a i (a.size - i) * m.toNat + c.toNat
+    generalize hr : mul1PushLoop (dst.push (mulLow (a[i]'hin) m c)) a m (i + 1)
+      (mulCarry (a[i]'hin) m c) = r at hrec ⊢
+    obtain ⟨hsz, hfr, hv⟩ := hrec
+    rw [Array.size_push] at hsz hfr hv
+    refine ⟨by omega, ?_, ?_⟩
+    · intro j hj
+      rw [hfr j (by omega), limbAt_push, ite_eq_right (by omega)]
+    · have hm : a.size - i = (a.size - (i + 1)) + 1 := by omega
+      have hrd : limbAt r dst.size = mulLow (a[i]'hin) m c := by
+        rw [hfr dst.size (by omega), limbAt_push, ite_eq_left rfl]
+      have hai : limbAt a i = a[i]'hin := limbAt_of_lt hin
+      rw [hm, natOfWindow_succ r, natOfWindow_succ a, hrd, hai, add_mul_base, hv, Nat.mul_add]
+      omega
+
+/-- **`mul1Push` multiplies a limb array by one limb in a single pass.** -/
+theorem mul1Push_spec (a : Array UInt64) (m : UInt64) :
+    (mul1Push a m).size ≤ a.size + 1 ∧
+    natOfLimbs (mul1Push a m).toList = natOfLimbs a.toList * m.toNat := by
+  unfold mul1Push
+  by_cases hm : m = 0
+  · rw [ite_eq_left hm, hm, UInt64.toNat_zero, Nat.mul_zero]
+    exact ⟨by show 0 ≤ a.size + 1; omega, by rw [natOfLimbs_toList]; show natOfWindow (Array.emptyWithCapacity 0) 0 0 = 0; exact natOfWindow_zero _ _⟩
+  · rw [ite_eq_right hm, mul1PushFastFuel_eq_loop a m a.size _ 0 0 (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)]
+    obtain ⟨hsz, _, hv⟩ := mul1PushLoop_spec a m a.size (Array.emptyWithCapacity (a.size + 1)) 0 0
+      (Nat.sub_zero _) (Nat.zero_le _)
+    have he0 : (Array.emptyWithCapacity (a.size + 1) : Array UInt64).size = 0 := rfl
+    rw [he0, Nat.sub_zero] at hsz hv
+    rw [UInt64.toNat_zero, Nat.add_zero] at hv
+    refine ⟨by omega, ?_⟩
+    rw [natOfLimbs_toList, natOfLimbs_toList]
+    have hpad := natOfWindow_pad (mul1PushLoop (Array.emptyWithCapacity (a.size + 1)) a m 0 0)
+      (a.size + 1) (by omega)
+    rw [← hpad, hv, Nat.add_zero]
+
+theorem mulLimbInPlaceLoop_spec :
+    ∀ (k : Nat) (dst : Array UInt64) (m : UInt64) (i : Nat) (c : UInt64),
+      dst.size - i = k → i ≤ dst.size →
+      (mulLimbInPlaceLoop dst m i c).size ≤ dst.size + 1 ∧
+      (∀ j, j < i → limbAt (mulLimbInPlaceLoop dst m i c) j = limbAt dst j) ∧
+      natOfWindow (mulLimbInPlaceLoop dst m i c) i (dst.size - i + 1) =
+        natOfWindow dst i (dst.size - i) * m.toNat + c.toNat := by
+  intro k
+  induction k with
+  | zero =>
+    intro dst m i c hk _
+    have hni : ¬ i < dst.size := by omega
+    rw [mulLimbInPlaceLoop, dite_eq_right hni, hk]
+    by_cases hc : c = 0
+    · rw [ite_eq_left hc, hc, UInt64.toNat_zero, Nat.add_zero]
+      refine ⟨by omega, fun _ _ => rfl, ?_⟩
+      rw [natOfWindow_succ, natOfWindow_zero, natOfWindow_zero,
+        limbAt_of_le (by omega : dst.size ≤ i), UInt64.toNat_zero]
+      omega
+    · rw [ite_eq_right hc]
+      refine ⟨by rw [Array.size_push]; omega,
+        fun j hj => by rw [limbAt_push, ite_eq_right (by omega)], ?_⟩
+      rw [natOfWindow_succ, natOfWindow_zero, natOfWindow_zero,
+        show i = dst.size by omega, limbAt_push, ite_eq_left rfl]
+      omega
+  | succ k ih =>
+    intro dst m i c hk _
+    have hin : i < dst.size := by omega
+    have hstep := mul_limb (dst[i]'hin) m c
+    rw [mulLimbInPlaceLoop, dite_eq_left hin]; dsimp only
+    have hsz1 : (dst.set i (mulLow (dst[i]'hin) m c) hin).size = dst.size := Array.size_set ..
+    change (mulLimbInPlaceLoop (dst.set i (mulLow (dst[i]'hin) m c) hin) m (i + 1) (mulCarry (dst[i]'hin) m c)).size ≤ dst.size + 1 ∧
+      (∀ j, j < i → limbAt (mulLimbInPlaceLoop (dst.set i (mulLow (dst[i]'hin) m c) hin) m (i + 1) (mulCarry (dst[i]'hin) m c)) j = limbAt dst j) ∧
+      natOfWindow (mulLimbInPlaceLoop (dst.set i (mulLow (dst[i]'hin) m c) hin) m (i + 1) (mulCarry (dst[i]'hin) m c)) i (dst.size - i + 1) = natOfWindow dst i (dst.size - i) * m.toNat + c.toNat
+    have hrec := ih (dst.set i (mulLow (dst[i]'hin) m c) hin) m (i + 1) (mulCarry (dst[i]'hin) m c)
+      (by rw [hsz1]; omega) (by rw [hsz1]; omega)
+    rw [hsz1] at hrec
+    generalize hr : mulLimbInPlaceLoop (dst.set i (mulLow (dst[i]'hin) m c) hin) m (i + 1)
+      (mulCarry (dst[i]'hin) m c) = r at hrec ⊢
+    obtain ⟨hsz, hfr, hv⟩ := hrec
+    refine ⟨hsz, ?_, ?_⟩
+    · intro j hj
+      rw [hfr j (by omega), limbAt_set_ne dst i _ hin j (by omega)]
+    · have hm : dst.size - i = (dst.size - (i + 1)) + 1 := by omega
+      have hrd : limbAt r i = mulLow (dst[i]'hin) m c := by
+        rw [hfr i (by omega), limbAt_set_self dst i _ hin]
+      have hdi : limbAt dst i = dst[i]'hin := limbAt_of_lt hin
+      rw [natOfWindow_set_outside dst i _ hin (i + 1) (dst.size - (i + 1)) (Or.inl (by omega))] at hv
+      rw [hm, natOfWindow_succ r, natOfWindow_succ dst, hrd, hdi, add_mul_base, hv, Nat.mul_add]
+      omega
+
+/-- **`mulLimbInPlace` multiplies `dst` by one limb in place.** -/
+theorem mulLimbInPlace_spec (dst : Array UInt64) (m : UInt64) :
+    (mulLimbInPlace dst m).size ≤ dst.size + 1 ∧
+    natOfLimbs (mulLimbInPlace dst m).toList = natOfLimbs dst.toList * m.toNat := by
+  unfold mulLimbInPlace
+  by_cases hm : m = 0
+  · rw [ite_eq_left hm, hm, UInt64.toNat_zero, Nat.mul_zero]
+    exact ⟨by show 0 ≤ dst.size + 1; omega, by rw [natOfLimbs_toList]; show natOfWindow (Array.emptyWithCapacity 0) 0 0 = 0; exact natOfWindow_zero _ _⟩
+  · rw [ite_eq_right hm]
+    obtain ⟨hsz, _, hv⟩ := mulLimbInPlaceLoop_spec dst.size dst m 0 0 (Nat.sub_zero _) (Nat.zero_le _)
+    rw [Nat.sub_zero, UInt64.toNat_zero, Nat.add_zero] at hv
+    refine ⟨hsz, ?_⟩
+    rw [natOfLimbs_toList, natOfLimbs_toList]
+    have hpad := natOfWindow_pad (mulLimbInPlaceLoop dst m 0 0) (dst.size + 1) hsz
+    rw [← hpad, hv, Nat.add_zero]
+
+/-! ## `addMul4Row` -/
+
+theorem addMul4RowLoop_step (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1 m2 m3 : UInt64)
+    (i : Nat) (c0 c1 c2 c3 : UInt64) (hin : i < a.size) (hk : j + i < dst.size) :
+    addMul4RowLoop dst j a m0 m1 m2 m3 i c0 c1 c2 c3 =
+      let x := a[i]'hin
+      let d := dst[j + i]'hk
+      let r := addMulLow x m0 d c0
+      let mid0 := addMulCarry x m0 d c0
+      let c0' := addMulLow x m1 c1 mid0
+      let mid1 := addMulCarry x m1 c1 mid0
+      let c1' := addMulLow x m2 c2 mid1
+      let mid2 := addMulCarry x m2 c2 mid1
+      let c2' := addMulLow x m3 c3 mid2
+      let c3' := addMulCarry x m3 c3 mid2
+      addMul4RowLoop (dst.set (j + i) r hk) j a m0 m1 m2 m3 (i + 1) c0' c1' c2' c3' := by
+  conv => lhs; rw [addMul4RowLoop]
+  rw [dite_eq_left hin, dite_eq_left hk]
+  all_goals rfl
+
+theorem addMul4Row_step_arith (T X m0 m1 m2 m3 c0 c1 c2 c3 R C0 C1 C2 C3 M0 M1 M2 W A L1 : Nat)
+    (h0 : R + M0 * 2 ^ 64 = X * m0 + T + c0)
+    (h1 : C0 + M1 * 2 ^ 64 = X * m1 + c1 + M0)
+    (h2 : C1 + M2 * 2 ^ 64 = X * m2 + c2 + M1)
+    (h3 : C2 + C3 * 2 ^ 64 = X * m3 + c3 + M2)
+    (hrec : L1 = W + A * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3))) +
+      (C0 + 2 ^ 64 * (C1 + 2 ^ 64 * (C2 + 2 ^ 64 * C3)))) :
+    R + 2 ^ 64 * L1 =
+      (T + 2 ^ 64 * W) + (X + 2 ^ 64 * A) * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3))) +
+      (c0 + 2 ^ 64 * (c1 + 2 ^ 64 * (c2 + 2 ^ 64 * c3))) := by
+  have q0 : R + 2 ^ 64 * M0 = X * m0 + T + c0 := by rw [Nat.mul_comm (2 ^ 64) M0]; exact h0
+  have q1 : 2 ^ 64 * C0 + 2 ^ 64 * (2 ^ 64 * M1) = 2 ^ 64 * (X * m1) + 2 ^ 64 * c1 + 2 ^ 64 * M0 := by
+    have h := congrArg (2 ^ 64 * ·) h1
+    rw [Nat.mul_add, Nat.mul_add, Nat.mul_add, Nat.mul_comm M1 (2 ^ 64)] at h; exact h
+  have q2 : 2 ^ 64 * (2 ^ 64 * C1) + 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * M2)) =
+      2 ^ 64 * (2 ^ 64 * (X * m2)) + 2 ^ 64 * (2 ^ 64 * c2) + 2 ^ 64 * (2 ^ 64 * M1) := by
+    have h := congrArg (fun t => 2 ^ 64 * (2 ^ 64 * t)) h2
+    simp only [Nat.mul_add] at h
+    rw [Nat.mul_comm M2 (2 ^ 64)] at h; exact h
+  have q3 : 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * C2)) + 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (2 ^ 64 * C3))) =
+      2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (X * m3))) + 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * c3)) +
+      2 ^ 64 * (2 ^ 64 * (2 ^ 64 * M2)) := by
+    have h := congrArg (fun t => 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * t))) h3
+    simp only [Nat.mul_add] at h
+    rw [Nat.mul_comm C3 (2 ^ 64)] at h; exact h
+  rw [hrec]
+  simp only [Nat.add_mul, Nat.mul_add]
+  have e1 : X * (2 ^ 64 * m1) = 2 ^ 64 * (X * m1) := by ac_rfl
+  have e2 : X * (2 ^ 64 * (2 ^ 64 * m2)) = 2 ^ 64 * (2 ^ 64 * (X * m2)) := by ac_rfl
+  have e3 : X * (2 ^ 64 * (2 ^ 64 * (2 ^ 64 * m3))) = 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (X * m3))) := by ac_rfl
+  have eA : 2 ^ 64 * (A * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3)))) =
+      (2 ^ 64 * A) * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3))) := by ac_rfl
+  simp only [Nat.mul_add] at eA ⊢
+  omega
+
+/-- What the loop of `addMul4Row` from limb `i` establishes about its result `r`. -/
+def AddMul4RowPost (dst r : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1 m2 m3 : UInt64)
+    (i : Nat) (c0 c1 c2 c3 : UInt64) : Prop :=
+  r.size = dst.size ∧
+  (∀ k, k < j + i ∨ j + a.size + 3 < k → limbAt r k = limbAt dst k) ∧
+  natOfWindow r (j + i) (a.size - i + 4) =
+    natOfWindow dst (j + i) (a.size - i) +
+      natOfWindow a i (a.size - i) *
+        (m0.toNat + 2 ^ 64 * (m1.toNat + 2 ^ 64 * (m2.toNat + 2 ^ 64 * m3.toNat))) +
+      (c0.toNat + 2 ^ 64 * (c1.toNat + 2 ^ 64 * (c2.toNat + 2 ^ 64 * c3.toNat)))
+
+theorem addMul4RowLoop_post (a : Array UInt64) (j : Nat) (m0 m1 m2 m3 : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c0 c1 c2 c3 : UInt64),
+      j + a.size + 3 < dst.size → a.size - i = k → i ≤ a.size →
+      AddMul4RowPost dst (addMul4RowLoop dst j a m0 m1 m2 m3 i c0 c1 c2 c3)
+        j a m0 m1 m2 m3 i c0 c1 c2 c3 := by
+  intro k
+  induction k with
+  | zero =>
+    intro dst i c0 c1 c2 c3 hd hk hi
+    have hni : ¬ i < a.size := by omega
+    have hin : i = a.size := by omega
+    rw [addMul4RowLoop, dite_eq_right hni, dite_eq_left hd]
+    unfold AddMul4RowPost
+    refine ⟨by simp only [Array.size_set], ?_, ?_⟩
+    · intro k' hk'
+      rw [limbAt_set_ne _ (j + a.size + 3) c3 _ k' (by omega),
+          limbAt_set_ne _ (j + a.size + 2) c2 _ k' (by omega),
+          limbAt_set_ne _ (j + a.size + 1) c1 _ k' (by omega),
+          limbAt_set_ne dst (j + a.size) c0 _ k' (by omega)]
+    · rw [hk, hin, natOfWindow_succ, natOfWindow_succ, natOfWindow_succ, natOfWindow_succ,
+          natOfWindow_zero, natOfWindow_zero, natOfWindow_zero,
+          limbAt_set_ne _ (j + a.size + 3) c3 _ (j + a.size) (by omega),
+          limbAt_set_ne _ (j + a.size + 2) c2 _ (j + a.size) (by omega),
+          limbAt_set_ne _ (j + a.size + 1) c1 _ (j + a.size) (by omega),
+          limbAt_set_self dst (j + a.size) c0 _,
+          limbAt_set_ne _ (j + a.size + 3) c3 _ (j + a.size + 1) (by omega),
+          limbAt_set_ne _ (j + a.size + 2) c2 _ (j + a.size + 1) (by omega),
+          limbAt_set_self _ (j + a.size + 1) c1 _,
+          limbAt_set_ne _ (j + a.size + 3) c3 _ (j + a.size + 2) (by omega),
+          limbAt_set_self _ (j + a.size + 2) c2 _,
+          limbAt_set_self _ (j + a.size + 3) c3 _]
+      all_goals omega
+  | succ k ih =>
+    intro dst i c0 c1 c2 c3 hd hk hi
+    have hin : i < a.size := by omega
+    have hdi : j + i < dst.size := by omega
+    have hd' : j + a.size + 3 <
+        (dst.set (j + i) (addMulLow (a[i]'hin) m0 (dst[j + i]'hdi) c0) hdi).size := by
+      rw [Array.size_set]; exact hd
+    have h0 := addMul_limb (a[i]'hin) m0 (dst[j + i]'hdi) c0
+    have h1 := addMul_limb (a[i]'hin) m1 c1 (addMulCarry (a[i]'hin) m0 (dst[j + i]'hdi) c0)
+    have h2 := addMul_limb (a[i]'hin) m2 c2
+      (addMulCarry (a[i]'hin) m1 c1 (addMulCarry (a[i]'hin) m0 (dst[j + i]'hdi) c0))
+    have h3 := addMul_limb (a[i]'hin) m3 c3
+      (addMulCarry (a[i]'hin) m2 c2
+        (addMulCarry (a[i]'hin) m1 c1 (addMulCarry (a[i]'hin) m0 (dst[j + i]'hdi) c0)))
+    let mid0 := addMulCarry (a[i]'hin) m0 (dst[j + i]'hdi) c0
+    let c0' := addMulLow (a[i]'hin) m1 c1 mid0
+    let mid1 := addMulCarry (a[i]'hin) m1 c1 mid0
+    let c1' := addMulLow (a[i]'hin) m2 c2 mid1
+    let mid2 := addMulCarry (a[i]'hin) m2 c2 mid1
+    let c2' := addMulLow (a[i]'hin) m3 c3 mid2
+    let c3' := addMulCarry (a[i]'hin) m3 c3 mid2
+    have ih' := ih (dst.set (j + i) (addMulLow (a[i]'hin) m0 (dst[j + i]'hdi) c0) hdi)
+      (i + 1) c0' c1' c2' c3' hd' (by omega) hin
+    rw [addMul4RowLoop_step dst j a m0 m1 m2 m3 i c0 c1 c2 c3 hin hdi]
+    dsimp only
+    generalize hr : addMul4RowLoop _ j a m0 m1 m2 m3 (i + 1) _ _ _ _ = r at ih' ⊢
+    unfold AddMul4RowPost at ih' ⊢
+    obtain ⟨hsize, hframe, hval⟩ := ih'
+    refine ⟨by rw [hsize, Array.size_set], ?_, ?_⟩
+    · intro k' hk'
+      rw [hframe k' (by omega), limbAt_set_ne dst (j + i) _ hdi k' (by omega)]
+    · have hm : a.size - i = (a.size - (i + 1)) + 1 := by omega
+      have hm4 : a.size - i + 4 = (a.size - (i + 1) + 4) + 1 := by omega
+      have hri : limbAt r (j + i) = addMulLow (a[i]'hin) m0 (dst[j + i]'hdi) c0 := by
+        rw [hframe (j + i) (by omega), limbAt_set_self dst (j + i) _ hdi]
+      have hai : limbAt a i = a[i]'hin := limbAt_of_lt hin
+      have hdx : limbAt dst (j + i) = dst[j + i]'hdi := limbAt_of_lt hdi
+      rw [add_succ_eq j i, natOfWindow_set_outside dst (j + i) _ hdi (j + i + 1) (a.size - (i + 1))
+        (Or.inl (by omega))] at hval
+      rw [hm4, natOfWindow_succ r, hm, natOfWindow_succ dst, natOfWindow_succ a, hri, hai, hdx]
+      exact addMul4Row_step_arith _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h0 h1 h2 h3 hval
+
+theorem addMul4RowFast_eq_loop (a : Array UInt64) (j : Nat) (m0 m1 m2 m3 : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c0 c1 c2 c3 : UInt64)
+      (hd : j + a.size + 3 < dst.size) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      addMul4RowFast dst j a a.size m0 m1 m2 m3 hd ha i c0 c1 c2 c3 =
+        addMul4RowLoop dst j a m0 m1 m2 m3 i c0 c1 c2 c3
+  | 0, dst, i, c0, c1, c2, c3, hd, ha, hk, _ => by
+    rw [addMul4RowFast, hk, addMul4RowFastFuel, addMul4RowLoop,
+        dite_eq_right (by omega : ¬ i < a.size), dite_eq_left hd]
+  | k + 1, dst, i, c0, c1, c2, c3, hd, ha, hk, _ => by
+    have hin : i < a.size := by omega
+    have hdi : j + i < dst.size := by omega
+    rw [addMul4RowFast, hk, addMul4RowFastFuel, dite_eq_left hin, addMul4RowLoop,
+        dite_eq_left hin, dite_eq_left hdi, show k = a.size - (i + 1) by omega]
+    exact addMul4RowFast_eq_loop a j m0 m1 m2 m3 k _ (i + 1) _ _ _ _
+      (by rw [Array.size_set]; exact hd) ha (by omega) hin
+
+theorem addMul4Row_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64)
+    (m0 m1 m2 m3 : UInt64) (h : j + a.size + 3 < dst.size) :
+    addMul4Row dst j a m0 m1 m2 m3 = addMul4RowLoop dst j a m0 m1 m2 m3 0 0 0 0 0 := by
+  rw [addMul4Row, dite_eq_left h]
+  exact addMul4RowFast_eq_loop a j m0 m1 m2 m3 a.size dst 0 0 0 0 0 h (Nat.le_refl _)
+    (Nat.sub_zero _) (Nat.zero_le _)
+
+/-- **`addMul4Row` is a four-limb multiply-add.** -/
+theorem addMul4Row_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64)
+    (m0 m1 m2 m3 : UInt64) (h : j + a.size + 3 < dst.size) :
+    (addMul4Row dst j a m0 m1 m2 m3).size = dst.size ∧
+    (∀ k, k < j ∨ j + a.size + 3 < k → limbAt (addMul4Row dst j a m0 m1 m2 m3) k = limbAt dst k) ∧
+    natOfWindow (addMul4Row dst j a m0 m1 m2 m3) j (a.size + 4) =
+      natOfWindow dst j a.size +
+        natOfWindow a 0 a.size *
+          (m0.toNat + 2 ^ 64 * (m1.toNat + 2 ^ 64 * (m2.toNat + 2 ^ 64 * m3.toNat))) := by
+  rw [addMul4Row_eq_loop dst j a m0 m1 m2 m3 h]
+  have hp := addMul4RowLoop_post a j m0 m1 m2 m3 a.size dst 0 0 0 0 0 h (Nat.sub_zero _)
+    (Nat.zero_le _)
+  unfold AddMul4RowPost at hp
+  simp only [Nat.add_zero, Nat.sub_zero, UInt64.toNat_zero, Nat.mul_zero] at hp
+  exact hp
+
 end IxMP.Mpn

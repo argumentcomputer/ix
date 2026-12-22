@@ -53,16 +53,16 @@ accepts, the Own-level induction over a typing context, canonical acceptance (ev
 /-- info: 'IxCC.Own.Plain.ownedState_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.ownedState_entry
 
-/-- info: 'IxCC.Own.Plain.checkContractOwned_parts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.checkContractOwned_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwned_parts
 
-/-- info: 'IxCC.Own.Plain.checkOwned_contract' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.checkOwned_contract' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkOwned_contract
 
-/-- info: 'IxCC.Own.Plain.checkMapE_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.checkMapE_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkMapE_ok
 
-/-- info: 'IxCC.Own.Plain.erases_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.erases_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.erases_sound
 
 /-- info: 'IxCC.Own.Plain.checkPlainMap_checkOwned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -83,7 +83,7 @@ accepts, the Own-level induction over a typing context, canonical acceptance (ev
 /-- info: 'IxCC.Own.Plain.canon_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.canon_entry
 
-/-- info: 'IxCC.Own.Plain.erases_self' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.erases_self' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.erases_self
 
 /-- info: 'IxCC.Own.Plain.checked_program_refines'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -100,43 +100,43 @@ signature is today's on today's primitives (`primStep_conservative`, so `bindSte
 what an accepted step established, and the step against the semantics for a primitive that
 touches no heap, from the signature's contract (`prim_step_pure`, `lamSig_pureSound`). -/
 
-/-- info: 'IxCC.Own.Plain.primStep_conservative' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.primStep_conservative' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primStep_conservative
 
-/-- info: 'IxCC.Own.Plain.bindStep_eq_bindCtx' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.bindStep_eq_bindCtx' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.bindStep_eq_bindCtx
 
-/-- info: 'IxCC.Own.Plain.primImmArgs_eq_sig' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.primImmArgs_eq_sig' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primImmArgs_eq_sig
 
 /-- info: 'IxCC.Own.Plain.except_ok_bind' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Own.Plain.except_ok_bind
 
-/-- info: 'IxCC.Own.Plain.primStep_eq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.primStep_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primStep_eq
 
-/-- info: 'IxCC.Own.Plain.primStep_noConsume' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.primStep_noConsume' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primStep_noConsume
 
-/-- info: 'IxCC.Own.Plain.markImm_eq_immArgs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.markImm_eq_immArgs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.markImm_eq_immArgs
 
-/-- info: 'IxCC.Own.Plain.takeConsumed_noConsume' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.takeConsumed_noConsume' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.takeConsumed_noConsume
 
 /-- info: 'IxCC.Own.Plain.Ctx.held_eq_avail' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Ctx.held_eq_avail
 
-/-- info: 'IxCC.Own.Plain.checkRead_of_avail' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.checkRead_of_avail' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkRead_of_avail
 
-/-- info: 'IxCC.Own.Plain.checkRead_held' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.checkRead_held' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkRead_held
 
-/-- info: 'IxCC.Own.Plain.checkCode_bindStep' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.checkCode_bindStep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkCode_bindStep
 
-/-- info: 'IxCC.Own.Plain.primStep_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.primStep_ok' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primStep_ok
 
 /-- info: 'IxCC.Own.Plain.takeConsumed_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -145,10 +145,10 @@ touches no heap, from the signature's contract (`prim_step_pure`, `lamSig_pureSo
 /-- info: 'IxCC.Own.Plain.OwnedPre.markImm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.OwnedPre.markImm
 
-/-- info: 'IxCC.Own.Plain.OwnedPre.releaseIf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.OwnedPre.releaseIf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.OwnedPre.releaseIf
 
-/-- info: 'IxCC.Own.Plain.evalArgs_var_at' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.evalArgs_var_at' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalArgs_var_at
 
 /-- info: 'IxCC.Own.Plain.lamSig_pureSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/

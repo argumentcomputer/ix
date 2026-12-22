@@ -457,8 +457,15 @@ def run (args : List String) : IO UInt32 := do
   let (env, store) ← loadStore input
   IO.eprintln s!"pin-gen: {store.size} records loaded in {(← IO.monoMsNow) - started} ms"
   let lookup : Store := (store[·]?)
-  -- 1: the bindings
-  let publication ← IO.ofExcept (Ix.RoleBinding.publication env lookup Role.all)
+  -- 1: the bindings (omit compiler-trust roles absent from the toolchain, e.g. Lean v4.37.1)
+  let publishedRoles : Std.HashSet Role :=
+    env.named.toArray.foldl (init := {}) fun s (name, _) =>
+      match Role.ofLeanName? (Ix.LeanIngress.ingressName name) with
+      | some r => s.insert r
+      | none => s
+  let requiredRoles := Role.all.filter fun r =>
+    !uncheckedRoles.contains r || publishedRoles.contains r
+  let publication ← IO.ofExcept (Ix.RoleBinding.publication env lookup requiredRoles)
   let bound := publication.bound
   let refOfRole := publication.refs
   let boundOnly := Ix.Kernel.RoleTable.ofEntries Ix.Kernel.specVersion bound.toList []

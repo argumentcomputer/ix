@@ -40,6 +40,7 @@ recursors) are not covered: their declarations go through `convertMutsIndBlock` 
 -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace IxCCAiur.IxVM.MutualMemberSemantics
 
@@ -1784,7 +1785,7 @@ theorem isRefFalseMutMember_satisfiable :
 #guard_msgs (whitespace := lax) in
 #print axioms verify_checkEnv_no_False_mutMember_runHashed_anyAdvice
 
-/-- info: 'IxCCAiur.IxVM.MutualMemberSemantics.isRefFalseMutMember_satisfiable' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.MutualMemberSemantics.isRefFalseMutMember_satisfiable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms isRefFalseMutMember_satisfiable
 

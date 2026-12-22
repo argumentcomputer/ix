@@ -132,21 +132,19 @@ theorem inferPattern_withFunctions (p : Program α) (fs : List (Function α))
       | global n ann =>
         cases ann <;> rw [inferPattern, inferPattern] <;>
           first
-            | rfl
             | (intros; contradiction)
             | simp only [ih]
       | construct ty c ps =>
         cases ty <;> rw [inferPattern, inferPattern] <;>
           first
-            | rfl
             | (intros; contradiction)
             | (simp only [ih, typeArgs_withFunctions, ctorFields_withFunctions]; first | done | rfl)
       | _ =>
-        rw [inferPattern, inferPattern] <;>
-          first
-            | rfl
-            | simp only [ih, inferRecordHead_withFunctions, instantiateTemplate_withFunctions,
-                ctorFields_withFunctions]
+        rw [inferPattern, inferPattern]
+        first
+          | done
+          | simp only [ih, inferRecordHead_withFunctions, instantiateTemplate_withFunctions,
+              ctorFields_withFunctions]
     exact hs pat
 
 /-- **A constant's elaboration does not read the program's functions.** -/

@@ -985,16 +985,27 @@ private theorem Key.beqStruct_eq {md : Mode} (a b : Key md) :
 /-- Key equality in `Name`'s shape: **pointer**, then the **cached hash**,
 then the mode-specialized structural comparison. The implementation of
 `Key.beq`; `Key.beqPtr_eq` proves all guards redundant. -/
-@[inline, specialize md] def Key.beqPtr (a b : Key md) : Bool :=
-  withPtrEq a b (fun _ => a.hashData == b.hashData && Key.beqStruct a b)
-    (fun h => by subst h; simp [Key.beqStruct_eq])
+@[inline, specialize md] def Key.beqPtr {md : Mode} (a b : Key md) : Bool :=
+  match md with
+  | .anon =>
+    withPtrEq a b (fun _ => a.hashData == b.hashData && Key.beqStruct a b)
+      (fun h => by subst h; simp [Key.beqStruct_eq])
+  | .meta =>
+    withPtrEq a b (fun _ => a.hashData == b.hashData && Key.beqStruct a b)
+      (fun h => by subst h; simp [Key.beqStruct_eq])
+  | .source =>
+    withPtrEq a b (fun _ => a.hashData == b.hashData && Key.beqStruct a b)
+      (fun h => by subst h; simp [Key.beqStruct_eq])
 
 /-- Both guards are redundant: `withPtrEq a b k h` is *defined* as `k ()`,
 and `hashData` is a function of the value. -/
 theorem Key.beqPtr_eq (a b : Key md) : Key.beqPtr a b = decide (a = b) := by
-  show (a.hashData == b.hashData && Key.beqStruct a b) = decide (a = b)
-  rw [Key.beqStruct_eq]
-  by_cases h : a = b
+  cases md <;> show (a.hashData == b.hashData && Key.beqStruct a b) = decide (a = b) <;>
+    rw [Key.beqStruct_eq] <;> by_cases h : a = b
+  · subst h; simp
+  · simp [h]
+  · subst h; simp
+  · simp [h]
   · subst h; simp
   · simp [h]
 

@@ -220,9 +220,9 @@ theorem node_run (tag a b : Nat) (s : NodePool) (buf : ByteArray) :
       simp [NodePool.node, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure, StateT.pure,
         EStateM.bind, EStateM.pure, hi, c, hw] <;>
       generalize Ixon.run _ 40 = r <;> cases r <;>
-      simp_all [bind, MonadExcept.ofExcept, ofExcept, StateT.lift, EStateM.bind, modifyGet,
+      simp_all [bind, MonadExcept.ofExcept, ofExcept, StateT.lift, EStateM.bind, modifyThe, modify, modifyGet,
         MonadStateOf.modifyGet, StateT.modifyGet, EStateM.pure, pure, throw, throwThe,
-        MonadExceptOf.throw, EStateM.throw, StateT.pure]
+        MonadExceptOf.throw, EStateM.throw, StateT.pure] <;> try (split <;> simp_all)
     · by_cases c : (tag != 0 || s.fieldEncoding == .narrow) = true <;>
       simp [NodePool.node, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure, StateT.pure,
         EStateM.bind, EStateM.pure, hi, c, hw]

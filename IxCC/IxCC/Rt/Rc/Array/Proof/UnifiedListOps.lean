@@ -52,7 +52,6 @@ theorem ListLayout.nilWord_odd {ll : ListLayout} (h : ll.ok = true) :
       u64_toNat_ofNat_lt (by omega)]
     omega
   simp [Cond.holds, X86.Width.truncate, X86.Width.mask, hbit]
-  decide
 
 theorem ListLayout.consCls_bounds :
     minArrayClass ≤ ListLayout.consCls ∧ ListLayout.consCls ≤ maxClass := by

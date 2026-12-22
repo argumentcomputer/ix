@@ -57,6 +57,7 @@ advice hypotheses.
      fences strictly in `[propext, Classical.choice, Quot.sound]`. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace IxCCAiur.IxVM.Fidelity
 
@@ -3980,7 +3981,7 @@ private theorem checkDeclTrieFinal_leafBase_step {V : Type w} [SetTheory V]
         · rcases hDeclB with rfl | ⟨rfl, cv0, rfl⟩ | ⟨blk, nP0, rfl, hpin0⟩
           · exact hOut
           · exact hOut
-          · unfold DeclFresh; dsimp only; rw [hpin0]; exact hOut
+          · unfold DeclFresh; rw [hpin0]; exact hOut
         · intro blk nP0 hEq hnp
           subst hEq
           rcases hDeclB with h0 | ⟨_, _, h0⟩ | ⟨blk', nP', h0, hpin0⟩

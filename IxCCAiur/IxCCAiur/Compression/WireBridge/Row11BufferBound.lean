@@ -859,7 +859,7 @@ row bound, `VerifierEntries.streamsFit`, and `strictDerivedAccepts`. -/
       (ofBytes f.proof.data.toList)
     && MirrorFixture.strictDerivedAccepts f
 
-/-- info: 'WireBridge.Row11.finalPoly_bytes_le_wire' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.Row11.finalPoly_bytes_le_wire' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms finalPoly_bytes_le_wire
 
@@ -879,27 +879,27 @@ row bound, `VerifierEntries.streamsFit`, and `strictDerivedAccepts`. -/
 #guard_msgs (whitespace := lax) in
 #print axioms activeTraceRows_le_2p30
 
-/-- info: 'WireBridge.Row11.streamFits_of_traceRows_le_2p30' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.Row11.streamFits_of_traceRows_le_2p30' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms streamFits_of_traceRows_le_2p30
 
-/-- info: 'WireBridge.Row11.streamFits_of_traceRows_le_2p32' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.Row11.streamFits_of_traceRows_le_2p32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms streamFits_of_traceRows_le_2p32
 
-/-- info: 'WireBridge.Row11.wireSize_of_batchRowBound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.Row11.wireSize_of_batchRowBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms wireSize_of_batchRowBound
 
-/-- info: 'WireBridge.Row11.wireSize_of_bytesPerRow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.Row11.wireSize_of_bytesPerRow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms wireSize_of_bytesPerRow
 
-/-- info: 'WireBridge.Row11.wireSize_of_streamFits' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.Row11.wireSize_of_streamFits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms wireSize_of_streamFits
 
-/-- info: 'WireBridge.Row11.wireSizes_of_streamsFit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.Row11.wireSizes_of_streamsFit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms wireSizes_of_streamsFit
 

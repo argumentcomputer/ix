@@ -722,7 +722,7 @@ theorem frame_structural (context : Address) (mutualContext : MutCtx) (params : 
   all_goals try cases ‹Lean.Literal›
   all_goals
     rcases acc with ⟨refs, univs, seen⟩
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Preserves.pure _ _
     · with_reducible repeat' first

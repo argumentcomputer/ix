@@ -2443,7 +2443,7 @@ theorem pinned_of_log23G {G : ByteOracleFn} {kb cb pb : ByteArray}
 
 /-! ## Section 8: Axiom locks -/
 
-/-- info: 'WireBridgeG.FixedChild.verifyBatchBytesPinnedOf_of_weak_domain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridgeG.FixedChild.verifyBatchBytesPinnedOf_of_weak_domain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyBatchBytesPinnedOf_of_weak_domain
 

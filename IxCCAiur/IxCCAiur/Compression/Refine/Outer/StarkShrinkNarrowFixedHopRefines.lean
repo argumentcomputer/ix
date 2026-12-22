@@ -1224,7 +1224,7 @@ private theorem fhGlobalOk_lit (name : String) (v : F)
 section FhTrieProofElab
 open Lean Elab Command
 
-private partial def buildFhTrieProof [ToExpr F]
+private partial def buildFhTrieProof (instToExpr : ToExpr F)
     (rExprs rMems : Array Lean.Expr)
     (rIdx : Std.HashMap String Nat)
     (bytesToName : Std.HashMap (List UInt8) String)
@@ -1279,7 +1279,7 @@ private partial def buildFhTrieProof [ToExpr F]
           else
             let .ok pat := elaborateConst NarrowRec.program name₀ ty
               | throwError "failed to elaborate non-lit const {name₀}"
-            let patExpr := toExpr pat
+            let patExpr := @toExpr _ (@Generic.instToExprPattern _ instToExpr) pat
             let okPat := mkApp3 (mkConst ``Except.ok [0, 0]) (mkConst ``String) patType patExpr
             let hElab :=
               Lean.Expr.lam `fns fnListTy
@@ -1309,7 +1309,7 @@ private partial def buildFhTrieProof [ToExpr F]
     for (b, ch) in children.reverse do
       let bExpr := toExpr b
       let chAccExpr := mkApp3 (mkConst ``List.cons [0]) (mkConst ``UInt8) bExpr accExpr
-      let chProof ← buildFhTrieProof rExprs rMems rIdx bytesToName PExpr (b :: acc) chAccExpr ch
+      let chProof ← buildFhTrieProof instToExpr rExprs rMems rIdx bytesToName PExpr (b :: acc) chAccExpr ch
       let chExpr := fhTrieToExpr valTy valToExpr ch
       let pairExpr := mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``UInt8) trieTy bExpr chExpr
       chTailProof := mkAppN (mkConst ``forall_mem_cons_intro)
@@ -1391,7 +1391,7 @@ elab "#fh_global_trie_sound" : command => do
           let body ← buildRLets (i + 1) nextH (rMems.push memA)
           Meta.mkLetFVars #[p] body
       else
-        @buildFhTrieProof quoteField rExprs rMems rIdx bytesToName PExpr
+        buildFhTrieProof quoteField rExprs rMems rIdx bytesToName PExpr
           [] (mkApp (mkConst ``List.nil [0]) (mkConst ``UInt8)) fhGlobalTrie
     let rId := Lean.Expr.lam `x cdType
       (Lean.Expr.lam `hx (mkMem cdType cdListType rConstsConst (mkBVar 0)) (mkBVar 0) .default)

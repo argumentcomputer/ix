@@ -192,7 +192,6 @@ theorem checkDecl_installs_value (ev : Evidences md) (env : Env md) (d : Declara
     · exact ExPost.of_forall fun e => installsAll_of_nil (by simp [selfInstalls, hct])
     · have hctF : cv.name.isCompilerTrustOpaque = false := Bool.eq_false_iff.mpr hct
       unfold checkDecl
-      dsimp only
       simp only [hctF, Bool.false_eq_true, ↓reduceIte]
       by_cases hcta : cv.name.isCompilerTrustAxiom = true
       · simp [hcta]
@@ -213,7 +212,6 @@ theorem checkDecl_installs_value (ev : Evidences md) (env : Env md) (d : Declara
       have hctF : cv.name.isCompilerTrustAxiom = false :=
         Bool.eq_false_iff.mpr (fun h => hs (.inr (.inr h)))
       unfold checkDecl
-      dsimp only
       simp only [hq, hctF, Bool.false_eq_true, ↓reduceIte]
       by_cases hcto : cv.name.isCompilerTrustOpaque = true
       · simp [hcto]

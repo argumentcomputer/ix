@@ -276,7 +276,7 @@ omit trace in
 theorem copyLedger_apply (t : List F) :
     copyLedger sys N main t = ∑ p ∈ Finset.range N, ∑ j ∈ Finset.range sys.width,
       if [(COPY : F), sys.labelAt p j, main p j] = t then sys.multAt p j else 0 := by
-  simp [copyLedger, Finsupp.finsetSum_apply, Finsupp.single_apply]
+  simp [copyLedger, Finsupp.finsetSum_apply, Finsupp.single_apply, eq_comm]
 
 omit trace in
 theorem msgLedger_apply_short (w4 : 4 ≤ sys.width) {t : List F} (short : t.length = 3) :

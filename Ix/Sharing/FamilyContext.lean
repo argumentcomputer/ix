@@ -2,7 +2,6 @@ module
 
 public import Ix.Sharing.FamilyNormalizeArea
 public import Ix.Sharing.FamilyParallel
-public import Ix.Sharing.Exact.BatchUpWalk
 import all Ix.Sharing.Family
 import all Ix.Sharing.FamilyParallel
 import all Ix.Sharing.FamilyCached
@@ -20,7 +19,6 @@ import all Ix.Sharing.Exact.Reexpand
 import all Ix.Sharing.Exact.Search
 import all Ix.Sharing.Exact.EvalUpFast
 import all Ix.Sharing.Exact.TieredFast
-import all Ix.Sharing.Exact.BatchUpWalk
 import Std.Data.HashMap.Lemmas
 import Lean.Elab.Tactic.Omega
 
@@ -2518,9 +2516,9 @@ def step (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
         let light := context stage members area
         if localSearchOK light then
           let nextWork ← bump work (familyWork cfg members.size found.size) limits.maxCostEvals .costEvals
+          let closurePositions := clearPositions marks found
           let result ← runStepTrace cfg ex stage width results.size parents light
             members area areaPositions base found marks
-          let closurePositions := clearPositions marks found
           return ((results.push result, nextStates, nextWork),
             clearPositions areaPositions area, closurePositions)
         else
@@ -2763,616 +2761,12 @@ def uniform (cfg : Config) (limits : Limits) (ex : Expanded) (prep : Prep)
       model, states, costEvals, lowerBracket }
   uniformFinishIx width limits ex prep facts.deg reIx choice
 
-/-- `uniformStageCached` skipping the dead `UPrep.mk'` pass (`tLen`, `tTail`, `base` are
-never read on the fast `LightContext` area path; rebuilt lazily only on fallback). -/
-def uniformStageLight (w : Nat) (ex : Expanded) (p : Prep) (f : GraphFacts)
-    (cache : EmptyCache) : UStage :=
-  let n := ex.dag.size
-  let cand := searchCandidates p f w
-  let b0 := uniformBoundsFast p w cand
-  let vis0 := visibleCounts ex.dag ex.roots cand
-  let nCand := (cand.filter id).size
-  let thetaMax : _root_.Int := tag0StepBound nCand + 1
-  let clsMax := classifyWith p f w b0 vis0 thetaMax
-  let nCsMax := (clsMax.filter (· == .certainStored)).size
-  let theta : _root_.Int := if tag0Size nCand == tag0Size nCsMax then 1 else thetaMax
-  let cls := if theta == 1 then classifyWith p f w b0 vis0 1 else clsMax
-  let pick (c : UClass) := (Array.range n).filter (cls[·]! == c)
-  let cs := pick .certainStored
-  let unc := pick .uncertain
-  let opaq := cs.foldl (fun acc t => acc.set! t true) (Array.replicate n false)
-  let widthCs : Array (Option Nat) :=
-    if cs.isEmpty then cache.noneArr
-    else cs.foldl (fun acc t => acc.set! t (some w)) (Array.replicate n none)
-  let allTrue := Array.replicate n true
-  let baseEv :=
-    if cs.isEmpty then cache.ev.get
-    else p.evalAllFast widthCs
-  let up : UPrep := { prep := p, w, opaq, tLen := #[], tTail := #[], base := #[] }
-  { f, cand, b0, vis0, theta, cls, cs, ce := pick .certainExcluded, unc,
-    low := pick .lowDegree, opaq, up, widthCs, allTrue,
-    baseEv, comps := uncertainComponentsFast ex.dag cls,
-    slack := tag0Size (cs.size + unc.size) - tag0Size cs.size,
-    rootCount := ex.roots.foldl (fun acc r => acc.modify r (· + 1)) (Array.replicate n 0) }
-
-def restoreStage (stage : UStage) : UStage :=
-  { stage with up := UPrep.mk' stage.up.prep stage.up.w stage.up.opaq }
-
-private theorem restoreStage_light (w : Nat) (ex : Expanded) (p : Prep) (f : GraphFacts)
-    (cache : EmptyCache) :
-    restoreStage (uniformStageLight w ex p f cache) = uniformStageCached w ex p f cache := by
-  unfold restoreStage uniformStageLight uniformStageCached
-  rfl
-
-private theorem uprep_mk_prep (p : Prep) (w : Nat) (opaq : Array Bool) :
-    (UPrep.mk' p w opaq).prep = p := by
-  unfold UPrep.mk'; rfl
-
-private theorem uprep_mk_w (p : Prep) (w : Nat) (opaq : Array Bool) :
-    (UPrep.mk' p w opaq).w = w := by
-  unfold UPrep.mk'; rfl
-
-private theorem uprep_mk_opaq (p : Prep) (w : Nat) (opaq : Array Bool) :
-    (UPrep.mk' p w opaq).opaq = opaq := by
-  unfold UPrep.mk'; rfl
-
-@[noinline] def runStepTraceAux (cfg : Config) (ex : Expanded) (stage : UStage)
-    (fullStage : Thunk UStage) (width index : Nat) (parents : Array (Array Nat)) (light : SCtx)
-    (members area areaPositions : Array Nat) (base : TBase) (aux : AAux) :
-    Except SharingError CompResult :=
-  let eval := phiASet light areaPositions base aux (fun _ => fullContext ex fullStage.get members)
-  if members.size > cfg.exactLimit && strictInc members then
-    let baseline := (eval (fun _ => false) #[]).1
-    let cost : Cost := fun selected => ((eval selected.contains selected).1 : _root_.Int) - baseline
-    let g := AreaGraph.build stage.up.prep stage.up.opaq base parents area areaPositions aux.rootsA
-    let parallel := Parallel.areaParallelGreedy cfg areaPositions.size area.size members.size
-    let mkBase := mkStepBase light areaPositions base aux
-    let evalCand := fun chosen sb =>
-      sparseCandCost light areaPositions base aux (fun _ => fullContext ex fullStage.get members)
-        g baseline chosen sb
-    let rows := Parallel.greedyTableWith parallel cost mkBase evalCand members.toList
-    retainedResult stage.slack
-      { width, index, exact := false, members, areaSize := area.size, closureSize := aux.csize,
-        rows, evaluations := members.size * (members.size + 1) / 2 + members.size + 1 }
-  else
-    retainedResult stage.slack
-      (traceForArea cfg areaPositions.size width index members area.size aux.csize eval)
-
-@[noinline] def runStepTraceLight (cfg : Config) (ex : Expanded) (stage : UStage)
-    (fullStage : Thunk UStage) (width index : Nat) (parents : Array (Array Nat)) (light : SCtx)
-    (members area areaPositions : Array Nat) (base : TBase) (found marks : Array Nat) :
-    Except SharingError CompResult :=
-  runStepTraceAux cfg ex stage fullStage width index parents light members area areaPositions base
-    (auxiliary ex stage base area areaPositions found marks)
-
-def stepLight (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
-    (fullStage : Thunk UStage) (width : Nat) (parents : Array (Array Nat)) (base : TBase)
-    (acc : FamilyState) (members : Array Nat) : Except SharingError FamilyState := do
-  let ((results, states, work), areaPositions, closurePositions) := acc
-  let nextStates ← bump states (familyCalls cfg members.size) limits.maxStates .states
-  if members.all (fun m => decide (m < ex.dag.size) && !stage.up.opaq[m]!) then
-    let area := componentArea stage.up stage.f members
-    let areaPositions := setPositions areaPositions area
-    if areaOK ex.dag.size stage.up.opaq parents members area areaPositions then
-      let (marks, found, stack) := upWalk parents members closurePositions
-      if stack.isEmpty && area.all (fun y => marks[y]! != 0) then
-        let light := context stage members area
-        if localSearchOK light then
-          let nextWork ← bump work (familyWork cfg members.size found.size) limits.maxCostEvals .costEvals
-          let result ← runStepTraceLight cfg ex stage fullStage width results.size parents light
-            members area areaPositions base found marks
-          let closurePositions := clearPositions marks found
-          return ((results.push result, nextStates, nextWork),
-            clearPositions areaPositions area, closurePositions)
-        else
-          familyStepArea cfg limits ex fullStage.get width parents base
-            ((results, states, work), clearPositions areaPositions area, clearPositions marks found) members
-      else
-        familyStepArea cfg limits ex fullStage.get width parents base
-          ((results, states, work), clearPositions areaPositions area, clearPositions marks found) members
-    else
-      familyStepArea cfg limits ex fullStage.get width parents base
-        ((results, states, work), clearPositions areaPositions area, closurePositions) members
-  else
-    familyStepArea cfg limits ex fullStage.get width parents base
-      ((results, states, work), areaPositions, closurePositions) members
-
-def stepBatch32 (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
-    (fullStage : Thunk UStage) (width : Nat) (parents : Array (Array Nat)) (base : TBase)
-    (reach : Array UInt32) (cntBk inlBk : Array Nat) (r : Nat)
-    (acc : FamilyState) (members : Array Nat) : Except SharingError FamilyState := do
-  let ((results, states, work), areaPositions, closurePositions) := acc
-  let nextStates ← bump states (familyCalls cfg members.size) limits.maxStates .states
-  if members.all (fun m => decide (m < ex.dag.size) && !stage.up.opaq[m]!) then
-    let area := componentArea stage.up stage.f members
-    let areaPositions := setPositions areaPositions area
-    if areaOK ex.dag.size stage.up.opaq parents members area areaPositions then
-      let rs := r.toUInt32
-      if area.all (fun y => ((reach[y]! >>> rs) &&& 1) != 0) then
-        let light := context stage members area
-        if localSearchOK light then
-          let csize := batchUpBucketSum cntBk r
-          let nextWork ← bump work (familyWork cfg members.size csize) limits.maxCostEvals .costEvals
-          let K := batchAreaK reach r base stage.up.opaq ex.roots area areaPositions inlBk
-          let aux : AAux := AAux.mk csize K
-            (ex.roots.filter (fun root => areaPositions[root]! != 0))
-            (area.filter (stage.up.opaq[·]!))
-          let result ← runStepTraceAux cfg ex stage fullStage width results.size parents light
-            members area areaPositions base aux
-          return ((results.push result, nextStates, nextWork),
-            clearPositions areaPositions area, closurePositions)
-        else
-          stepLight cfg limits ex stage fullStage width parents base
-            ((results, states, work), clearPositions areaPositions area, closurePositions) members
-      else
-        stepLight cfg limits ex stage fullStage width parents base
-          ((results, states, work), clearPositions areaPositions area, closurePositions) members
-    else
-      familyStepArea cfg limits ex fullStage.get width parents base
-        ((results, states, work), clearPositions areaPositions area, closurePositions) members
-  else
-    familyStepArea cfg limits ex fullStage.get width parents base
-      ((results, states, work), areaPositions, closurePositions) members
-
-def componentsBatchChunk (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
-    (fullStage : Thunk UStage) (width : Nat) (parents : Array (Array Nat)) (base : TBase)
-    (reach : Array UInt32) (cntBk inlBk : Array Nat) (b : Nat) :
-    Nat → Nat → FamilyState → Except SharingError FamilyState
-  | 0, _, acc => .ok acc
-  | k + 1, r, acc => do
-    let acc ← stepBatch32 cfg limits ex stage fullStage width parents base
-      reach cntBk inlBk r acc stage.comps[b + r]!
-    componentsBatchChunk cfg limits ex stage fullStage width parents base
-      reach cntBk inlBk b k (r + 1) acc
-
-def componentsBatchLoop (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
-    (fullStage : Thunk UStage) (width : Nat) (parents : Array (Array Nat)) (base : TBase) :
-    Nat → Nat → Nat → FamilyState → Except SharingError FamilyState
-  | 0, _, _, acc => .ok acc
-  | fuel + 1, rem, b, acc =>
-    if rem == 0 then .ok acc
-    else do
-      let len := min 32 rem
-      let (reach, cntBk, inlBk) := batch32UpClosure ex.dag stage.up.opaq base.inl stage.comps b len
-      let acc ← componentsBatchChunk cfg limits ex stage fullStage width parents base
-        reach cntBk inlBk b len 0 acc
-      componentsBatchLoop cfg limits ex stage fullStage width parents base
-        fuel (rem - len) (b + len) acc
-
-def componentsLight (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
-    (width : Nat) (parents : Array (Array Nat)) : Except SharingError MeterState :=
-  if stage.comps.isEmpty then
-    .ok (#[], 0, 0)
-  else
-    let base := TBase.ofPrep stage.up.prep stage.up.w stage.up.opaq
-    let fullStage := Thunk.mk fun _ => restoreStage stage
-    if tStageOK stage.up.prep stage.up.w stage.up.opaq base then
-      if stage.comps.size < 8 || !childrenPrecede ex.dag.nodes then
-        (stage.comps.foldlM (stepLight cfg limits ex stage fullStage width parents base)
-          ((#[], 0, 0), Array.replicate stage.up.prep.dag.size 0, Array.replicate ex.dag.size 0)).map (·.1)
-      else
-        (componentsBatchLoop cfg limits ex stage fullStage width parents base
-          stage.comps.size stage.comps.size 0
-          ((#[], 0, 0), Array.replicate stage.up.prep.dag.size 0, Array.replicate ex.dag.size 0)).map (·.1)
-    else familyComponents cfg limits ex fullStage.get width parents
-
-private theorem stepLight_eq (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
-    (width : Nat) (parents : Array (Array Nat)) (base : TBase)
-    (acc : FamilyState) (members : Array Nat) :
-    stepLight cfg limits ex stage (Thunk.mk fun _ => restoreStage stage) width parents base acc members =
-      step cfg limits ex (restoreStage stage) width parents base acc members := by
-  have hphi : ∀ area pos aux fb avail sel,
-      phiASet (context stage members area) pos base aux fb avail sel =
-      phiASet (context (restoreStage stage) members area) pos base aux fb avail sel := by
-    intro area pos aux fb avail sel
-    unfold phiASet context restoreStage; simp only [uprep_mk_prep, uprep_mk_w, uprep_mk_opaq]
-  have hmk : ∀ area pos aux,
-      mkStepBase (context stage members area) pos base aux =
-      mkStepBase (context (restoreStage stage) members area) pos base aux := by
-    intro area pos aux
-    unfold mkStepBase context restoreStage; simp only [uprep_mk_prep, uprep_mk_w, uprep_mk_opaq]
-  have hsp : ∀ area pos aux fb g bl chosen sb,
-      sparseCandCost (context stage members area) pos base aux fb g bl chosen sb =
-      sparseCandCost (context (restoreStage stage) members area) pos base aux fb g bl chosen sb := by
-    intro area pos aux fb g bl chosen sb
-    funext m
-    unfold sparseCandCost
-    have hp := fun avail sel => hphi area pos aux fb avail sel
-    simp only [hp]
-    unfold context restoreStage
-    simp only [uprep_mk_prep, uprep_mk_w, uprep_mk_opaq]
-  have hrun : ∀ area pos found marks idx,
-      runStepTraceLight cfg ex stage (Thunk.mk fun _ => restoreStage stage) width idx parents
-        (context stage members area) members area pos base found marks =
-      runStepTrace cfg ex (restoreStage stage) width idx parents
-        (context (restoreStage stage) members area) members area pos base found marks := by
-    intro area pos found marks idx
-    unfold runStepTraceLight runStepTraceAux runStepTrace
-    have haux : auxiliary ex stage base area pos found marks =
-        auxiliary ex (restoreStage stage) base area pos found marks := by
-      unfold auxiliary restoreStage; simp only [uprep_mk_opaq]
-    have hphiFn : phiASet (context stage members area) pos base
-          (auxiliary ex stage base area pos found marks)
-          (fun _ => fullContext ex (Thunk.mk fun _ => restoreStage stage).get members) =
-        phiASet (context (restoreStage stage) members area) pos base
-          (auxiliary ex (restoreStage stage) base area pos found marks)
-          (fun _ => fullContext ex (restoreStage stage) members) := by
-      funext avail sel
-      rw [haux]
-      exact hphi area pos _ _ avail sel
-    have hmk' : mkStepBase (context stage members area) pos base
-          (auxiliary ex stage base area pos found marks) =
-        mkStepBase (context (restoreStage stage) members area) pos base
-          (auxiliary ex (restoreStage stage) base area pos found marks) := by
-      rw [haux]; exact hmk area pos _
-    have hsp' : (fun chosen sb =>
-          sparseCandCost (context stage members area) pos base
-            (auxiliary ex stage base area pos found marks)
-            (fun _ => fullContext ex (Thunk.mk fun _ => restoreStage stage).get members)
-            (AreaGraph.build stage.up.prep stage.up.opaq base parents area pos
-              (auxiliary ex stage base area pos found marks).rootsA)
-            ((phiASet (context stage members area) pos base
-              (auxiliary ex stage base area pos found marks)
-              (fun _ => fullContext ex (Thunk.mk fun _ => restoreStage stage).get members)
-              (fun _ => false) #[]).1) chosen sb) =
-        (fun chosen sb =>
-          sparseCandCost (context (restoreStage stage) members area) pos base
-            (auxiliary ex (restoreStage stage) base area pos found marks)
-            (fun _ => fullContext ex (restoreStage stage) members)
-            (AreaGraph.build (restoreStage stage).up.prep (restoreStage stage).up.opaq base parents area pos
-              (auxiliary ex (restoreStage stage) base area pos found marks).rootsA)
-            ((phiASet (context (restoreStage stage) members area) pos base
-              (auxiliary ex (restoreStage stage) base area pos found marks)
-              (fun _ => fullContext ex (restoreStage stage) members)
-              (fun _ => false) #[]).1) chosen sb) := by
-      funext chosen sb
-      rw [hphiFn, haux]
-      have hg : AreaGraph.build (restoreStage stage).up.prep (restoreStage stage).up.opaq base parents area pos
-            (auxiliary ex (restoreStage stage) base area pos found marks).rootsA =
-          AreaGraph.build stage.up.prep stage.up.opaq base parents area pos
-            (auxiliary ex (restoreStage stage) base area pos found marks).rootsA := by
-        unfold restoreStage; simp only [uprep_mk_prep, uprep_mk_opaq]
-      rw [hg]
-      exact hsp area pos _ _ _ _ chosen sb
-    dsimp only
-    rw [hphiFn]
-    split
-    · rw [hphiFn] at hsp'
-      rw [hmk', hsp']
-      rfl
-    · rfl
-  unfold stepLight step
-  have hca : componentArea stage.up stage.f members =
-      componentArea (restoreStage stage).up (restoreStage stage).f members := by
-    unfold componentArea restoreStage; simp only [uprep_mk_prep, uprep_mk_opaq]
-  have hls : ∀ area, localSearchOK (context stage members area) =
-      localSearchOK (context (restoreStage stage) members area) := by
-    intro area; unfold localSearchOK context restoreStage; simp only [uprep_mk_prep, uprep_mk_opaq]
-  obtain ⟨⟨results, states, work⟩, areaPositions, closurePositions⟩ := acc
-  dsimp only [Thunk.get]
-  have hro : (restoreStage stage).up.opaq = stage.up.opaq := uprep_mk_opaq _ _ _
-  have hrf : (restoreStage stage).f = stage.f := rfl
-  simp only [hca, hls, hro, hrf]
-  cases bump states (familyCalls cfg members.size) limits.maxStates .states with
-  | error e => rfl
-  | ok nextStates =>
-    simp only [Bind.bind, Except.bind]
-    split
-    · split
-      · generalize upWalk parents members closurePositions = walked
-        obtain ⟨marks, found, stack⟩ := walked
-        split
-        · split
-          · cases bump work (familyWork cfg members.size found.size) limits.maxCostEvals .costEvals with
-            | error e => rfl
-            | ok nextWork =>
-              have hr := hrun (componentArea (restoreStage stage).up stage.f members)
-                (setPositions areaPositions (componentArea (restoreStage stage).up stage.f members))
-                found marks results.size
-              rw [hr]
-          · rfl
-        · rfl
-      · rfl
-    · rfl
-
-private theorem stepBatch32_eq_stepLight (cfg : Config) (limits : Limits) (ex : Expanded)
-    (stage : UStage) (width : Nat) (base : TBase)
-    (reach : Array UInt32) (cntBk inlBk : Array Nat) (r : Nat)
-    (acc : MeterState) (members : Array Nat)
-    (hspec :
-      let (marks, found, stack) := upWalk (parentsOf ex.dag) members (Array.replicate ex.dag.size 0)
-      stack.isEmpty = true ∧
-      (∀ (u : Nat), ((((reach[u]! >>> r.toUInt32) &&& 1) != 0) = (marks[u]! != 0))) ∧
-      batchUpBucketSum cntBk r = found.size ∧
-      batchUpBucketSum inlBk r = found.foldl (fun s u => if stage.up.opaq[u]! then s + base.inl[u]! else s) 0) :
-    stepBatch32 cfg limits ex stage (Thunk.mk fun _ => restoreStage stage) width (parentsOf ex.dag) base
-        reach cntBk inlBk r
-        (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0) members =
-      stepLight cfg limits ex stage (Thunk.mk fun _ => restoreStage stage) width (parentsOf ex.dag) base
-        (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0) members := by
-  obtain ⟨results, states, work⟩ := acc
-  cases huw : upWalk (parentsOf ex.dag) members (Array.replicate ex.dag.size 0) with
-  | mk marks rest =>
-    cases rest with
-    | mk found stack =>
-      rw [huw] at hspec
-      obtain ⟨hemp, hbit, hcnt, hinl⟩ := hspec
-      have hclearC : clearPositions marks found = Array.replicate ex.dag.size 0 :=
-        clear_walk ex members marks found stack huw
-      unfold stepBatch32
-      cases hst : bump states (familyCalls cfg members.size) limits.maxStates .states with
-      | error e =>
-        unfold stepLight; simp [hst, Bind.bind, Except.bind]
-      | ok nextStates =>
-        simp only [Bind.bind, Except.bind]
-        rw [hst]
-        dsimp only
-        by_cases hmem : members.all (fun m => decide (m < ex.dag.size) && !stage.up.opaq[m]!) = true
-        · simp only [hmem, ↓reduceIte]
-          try dsimp only
-          let area := componentArea stage.up stage.f members
-          let areaPos := setPositions (Array.replicate ex.dag.size 0) area
-          by_cases haok : areaOK ex.dag.size stage.up.opaq (parentsOf ex.dag) members area areaPos = true
-          · rw [ite_eq_left haok]
-            have haok' := haok
-            unfold Ix.Sharing.Exact.areaOK at haok'
-            simp only [Bool.and_eq_true] at haok'
-            obtain ⟨⟨⟨hinc, harea_all⟩, _⟩, _⟩ := haok'
-            have hareaLt : ∀ i, i < area.size → area[i]! < ex.dag.size := by
-              intro i hi
-              exact of_decide_eq_true (Array.all_eq_true'.mp harea_all area[i]!
-                (Array.mem_toList_iff.mp (LocalSearch.mem_of_getElem! hi)))
-            have hclearA : clearPositions areaPos area = Array.replicate ex.dag.size 0 :=
-              AreaProof.clear_set_any ex.dag.size area
-            have hall_eq : area.all (fun y => ((reach[y]! >>> r.toUInt32) &&& 1) != 0) =
-                area.all (fun y => marks[y]! != 0) := by
-              have hfn : (fun (y : Nat) => ((reach[y]! >>> r.toUInt32) &&& 1) != 0) = (fun (y : Nat) => marks[y]! != 0) := by
-                funext y; exact hbit y
-              rw [hfn]
-            by_cases hsub : area.all (fun y => ((reach[y]! >>> r.toUInt32) &&& 1) != 0) = true
-            · try dsimp only
-              rw [ite_eq_left hsub]
-              by_cases hloc : localSearchOK (context stage members area) = true
-              · try dsimp only
-                rw [ite_eq_left hloc]
-                have hposFn : LocalSearch.PosFn area.size (area[·]!) (posOf areaPos) :=
-                  LocalSearch.setPositions_posFn area ex.dag.size hinc hareaLt
-                have hpos_iff : ∀ t, (areaPos[t]! != 0) = true ↔ t ∈ area.toList := by
-                  intro t; simp only [bne_iff_ne, ne_eq]; exact positioned hposFn t
-                have harea_nd : area.toList.Nodup := (AreaProof.strictInc_pairwise hinc).imp Nat.ne_of_lt
-                have hK : batchAreaK reach r base stage.up.opaq ex.roots area areaPos inlBk =
-                    areaK base stage.up.opaq ex.roots found marks areaPos :=
-                  batchAreaK_eq base stage.up.opaq ex.roots members area areaPos reach r inlBk
-                    marks found stack huw hbit hinl harea_nd hpos_iff hsub
-                unfold stepLight
-                try dsimp only
-                rw [hst]
-                simp only [Bind.bind, Except.bind]
-                rw [ite_eq_left hmem]
-                try dsimp only
-                rw [ite_eq_left haok, huw]
-                try dsimp only
-                rw [hemp, ← hall_eq, hsub, Bool.true_and, ite_eq_left rfl]
-                try dsimp only
-                rw [ite_eq_left hloc]
-                try dsimp only
-                rw [hcnt, hclearC]
-                cases bump work (familyWork cfg members.size found.size) limits.maxCostEvals .costEvals with
-                | error e => rfl
-                | ok nextWork =>
-                  unfold runStepTraceLight auxiliary
-                  rw [hK]
-              · try dsimp only
-                rw [ite_eq_right hloc, hclearA]
-            · try dsimp only
-              rw [ite_eq_right hsub, hclearA]
-          · rw [ite_eq_right haok]
-            unfold stepLight
-            try dsimp only
-            rw [hst]
-            simp only [Bind.bind, Except.bind]
-            rw [ite_eq_left hmem]
-            try dsimp only
-            rw [ite_eq_right haok]
-        · simp only [hmem, Bool.false_eq_true, ↓reduceIte]
-          unfold stepLight
-          simp only [hst, Bind.bind, Except.bind, hmem, Bool.false_eq_true, ↓reduceIte]
-
-private theorem list_drop_take_split {α : Type} (l : List α) (b len : Nat) :
-    l.drop b = (l.drop b).take len ++ l.drop (b + len) := by
-  rw [← List.drop_drop, List.take_append_drop]
-
-private theorem foldlM_append_except {α β ε : Type} (f : β → α → Except ε β)
-    (l₁ l₂ : List α) (init : β) :
-    (l₁ ++ l₂).foldlM f init = (l₁.foldlM f init).bind (fun b => l₂.foldlM f b) := by
-  induction l₁ generalizing init with
-  | nil => simp [Pure.pure, Except.pure, Except.bind]
-  | cons a l₁ ih =>
-    simp only [List.cons_append, List.foldlM_cons, Bind.bind, Except.bind]
-    cases f init a with
-    | error e => rfl
-    | ok b => exact ih b
-
-private theorem componentsBatchChunk_eq (cfg : Config) (limits : Limits) (ex : Expanded)
-    (stage : UStage) (width : Nat) (base : TBase)
-    (hcp : childrenPrecede ex.dag.nodes = true)
-    (stageOK : AreaProof.StageOK ex (restoreStage stage).up (restoreStage stage).baseEv
-      (restoreStage stage).widthCs (restoreStage stage).allTrue)
-    (baseEq : base = TBase.ofPrep (restoreStage stage).up.prep (restoreStage stage).up.w (restoreStage stage).up.opaq)
-    (baseOK : tStageOK (restoreStage stage).up.prep (restoreStage stage).up.w (restoreStage stage).up.opaq base = true)
-    (reach : Array UInt32) (cntBk inlBk : Array Nat) (b len : Nat)
-    (hspec : ∀ r, r < len →
-      let (marks, found, stack) := upWalk (parentsOf ex.dag) stage.comps[b + r]! (Array.replicate ex.dag.size 0)
-      stack.isEmpty = true ∧
-      (∀ (u : Nat), ((((reach[u]! >>> r.toUInt32) &&& 1) != 0) = (marks[u]! != 0))) ∧
-      batchUpBucketSum cntBk r = found.size ∧
-      batchUpBucketSum inlBk r = found.foldl (fun s u => if stage.up.opaq[u]! then s + base.inl[u]! else s) 0) :
-    ∀ (k r : Nat) (acc : MeterState),
-      r + k = len → b + len ≤ stage.comps.size →
-      componentsBatchChunk cfg limits ex stage (Thunk.mk fun _ => restoreStage stage) width
-          (parentsOf ex.dag) base reach cntBk inlBk b k r
-          (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0) =
-        ((stage.comps.toList.drop (b + r)).take k).foldlM
-          (step cfg limits ex (restoreStage stage) width (parentsOf ex.dag) base)
-          (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0)
-  | 0, r, acc, _, _ => by
-    simp [componentsBatchChunk, Pure.pure, Except.pure]
-  | k + 1, r, acc, hrk, hbl => by
-    unfold componentsBatchChunk
-    have hlt : b + r < stage.comps.size := by omega
-    have hdrop : (stage.comps.toList.drop (b + r)).take (k + 1) =
-        stage.comps[b + r]! :: (stage.comps.toList.drop (b + (r + 1))).take k := by
-      have h1 : stage.comps.toList.drop (b + r) =
-          stage.comps[b + r]! :: stage.comps.toList.drop (b + r + 1) := by
-        rw [List.drop_eq_getElem_cons (by simpa using hlt)]
-        congr 1
-        rw [getElem!_pos stage.comps (b + r) hlt]; rfl
-      rw [h1, List.take_succ_cons, Nat.add_assoc b r 1]
-    rw [hdrop, List.foldlM_cons]
-    have hdag : stage.up.prep.dag = ex.dag := by
-      have hp := stageOK.prep
-      rw [show (restoreStage stage).up.prep = stage.up.prep from uprep_mk_prep _ _ _] at hp
-      rw [hp]; rfl
-    have hstep1 :
-        stepBatch32 cfg limits ex stage (Thunk.mk fun _ => restoreStage stage) width (parentsOf ex.dag) base
-          reach cntBk inlBk r
-          (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0) stage.comps[b + r]! =
-        step cfg limits ex (restoreStage stage) width (parentsOf ex.dag) base
-          (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0) stage.comps[b + r]! := by
-      rw [stepBatch32_eq_stepLight cfg limits ex stage width base reach cntBk inlBk r acc
-            stage.comps[b + r]! (hspec r (by omega)),
-          stepLight_eq]
-    rw [hstep1]
-    have href := (step_eq_area cfg limits ex (restoreStage stage) width stageOK base baseEq baseOK acc
-      stage.comps[b + r]!).trans
-      (familyStepArea_eq_reference cfg limits ex (restoreStage stage) width stageOK base baseEq baseOK acc
-        stage.comps[b + r]!)
-    have hsz_eq : (restoreStage stage).up.prep.dag.size = ex.dag.size := by
-      rw [show (restoreStage stage).up.prep = stage.up.prep from uprep_mk_prep _ _ _, hdag]
-    rw [hsz_eq] at href
-    rw [href]
-    cases familyReferenceStep cfg limits ex (restoreStage stage) width acc stage.comps[b + r]! with
-    | error e => rfl
-    | ok acc' =>
-      simp only [Except.map, Bind.bind, Except.bind]
-      exact componentsBatchChunk_eq cfg limits ex stage width base hcp stageOK baseEq baseOK
-        reach cntBk inlBk b len hspec k (r + 1) acc' (by omega) hbl
-
-private theorem componentsBatchLoop_eq (cfg : Config) (limits : Limits) (ex : Expanded)
-    (stage : UStage) (width : Nat) (base : TBase)
-    (hcp : childrenPrecede ex.dag.nodes = true)
-    (stageOK : AreaProof.StageOK ex (restoreStage stage).up (restoreStage stage).baseEv
-      (restoreStage stage).widthCs (restoreStage stage).allTrue)
-    (baseEq : base = TBase.ofPrep (restoreStage stage).up.prep (restoreStage stage).up.w (restoreStage stage).up.opaq)
-    (baseOK : tStageOK (restoreStage stage).up.prep (restoreStage stage).up.w (restoreStage stage).up.opaq base = true) :
-    ∀ (fuel rem b : Nat) (acc : MeterState),
-      rem ≤ fuel → b + rem = stage.comps.size →
-      componentsBatchLoop cfg limits ex stage (Thunk.mk fun _ => restoreStage stage) width
-          (parentsOf ex.dag) base fuel rem b
-          (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0) =
-        (stage.comps.toList.drop b).foldlM
-          (step cfg limits ex (restoreStage stage) width (parentsOf ex.dag) base)
-          (acc, Array.replicate ex.dag.size 0, Array.replicate ex.dag.size 0)
-  | 0, rem, b, acc, hrf, hbr => by
-    have hr0 : rem = 0 := by omega
-    subst hr0
-    have hdrop : stage.comps.toList.drop b = [] := List.drop_eq_nil_of_le (by simp; omega)
-    simp [componentsBatchLoop, hdrop, Pure.pure, Except.pure]
-  | fuel + 1, rem, b, acc, hrf, hbr => by
-    unfold componentsBatchLoop
-    by_cases hr0 : (rem == 0) = true
-    · have hrz : rem = 0 := beq_iff_eq.mp hr0
-      subst hrz
-      have hdrop : stage.comps.toList.drop b = [] := List.drop_eq_nil_of_le (by simp; omega)
-      simp [hdrop, Pure.pure, Except.pure]
-    · simp only [hr0, Bool.false_eq_true, ↓reduceIte]
-      have hrpos : 0 < rem := by
-        have hne : rem ≠ 0 := fun h => hr0 (by simp [h])
-        omega
-      let len := min 32 rem
-      have hlen32 : len ≤ 32 := Nat.min_le_left _ _
-      have hlen_le : len ≤ rem := Nat.min_le_right _ _
-      have hlen_pos : 0 < len := by dsimp only [len]; omega
-      have hbatch := batch32UpClosure_spec hcp stage.up.opaq base.inl stage.comps (b := b) hlen32
-      cases hb : batch32UpClosure ex.dag stage.up.opaq base.inl stage.comps b len with
-      | mk reach rest =>
-        cases rest with
-        | mk cntBk inlBk =>
-          rw [hb] at hbatch
-          dsimp only at hbatch ⊢
-          rw [list_drop_take_split stage.comps.toList b len, foldlM_append_except]
-          have hchunk := componentsBatchChunk_eq cfg limits ex stage width base hcp stageOK baseEq baseOK
-            reach cntBk inlBk b len hbatch.2 len 0 acc (by omega) (by omega)
-          rw [Nat.add_zero] at hchunk
-          rw [hchunk]
-          have hfold := fold_eq_reference cfg limits ex (restoreStage stage) width stageOK base baseEq baseOK
-            ((stage.comps.toList.drop b).take len) acc
-          have hsz_eq : (restoreStage stage).up.prep.dag.size = ex.dag.size := by
-            have hp := stageOK.prep
-            rw [hp]; rfl
-          rw [hsz_eq] at hfold
-          rw [hfold]
-          cases ((stage.comps.toList.drop b).take len).foldlM
-              (familyReferenceStep cfg limits ex (restoreStage stage) width) acc with
-          | error e => rfl
-          | ok acc' =>
-            simp only [Except.map, Bind.bind, Except.bind]
-            exact componentsBatchLoop_eq cfg limits ex stage width base hcp stageOK baseEq baseOK
-              fuel (rem - len) (b + len) acc' (by omega) (by omega)
-
-private theorem componentsLight_eq (cfg : Config) (limits : Limits) (ex : Expanded) (stage : UStage)
-    (width : Nat)
-    (stageOK : AreaProof.StageOK ex (restoreStage stage).up (restoreStage stage).baseEv
-      (restoreStage stage).widthCs (restoreStage stage).allTrue) :
-    componentsLight cfg limits ex stage width (parentsOf ex.dag) =
-      components cfg limits ex (restoreStage stage) width (parentsOf ex.dag) := by
-  unfold componentsLight components
-  have hrp : (restoreStage stage).up.prep = stage.up.prep := uprep_mk_prep _ _ _
-  have hrw : (restoreStage stage).up.w = stage.up.w := uprep_mk_w _ _ _
-  have hro : (restoreStage stage).up.opaq = stage.up.opaq := uprep_mk_opaq _ _ _
-  have hrc : (restoreStage stage).comps = stage.comps := rfl
-  have hstepFn : stepLight cfg limits ex stage (Thunk.mk fun _ => restoreStage stage) width (parentsOf ex.dag)
-        (TBase.ofPrep stage.up.prep stage.up.w stage.up.opaq) =
-      step cfg limits ex (restoreStage stage) width (parentsOf ex.dag)
-        (TBase.ofPrep stage.up.prep stage.up.w stage.up.opaq) := by
-    funext acc members
-    exact stepLight_eq cfg limits ex stage width (parentsOf ex.dag) _ acc members
-  dsimp only [Thunk.get]
-  simp only [hrp, hrw, hro, hrc]
-  split
-  · rfl
-  · split
-    · rename_i hbaseOK
-      split
-      · rw [hstepFn]
-      · rename_i hcond
-        have hcp : childrenPrecede ex.dag.nodes = true := by
-          cases h : childrenPrecede ex.dag.nodes
-          · simp [h] at hcond
-          · rfl
-        have hsz_eq : stage.up.prep.dag.size = ex.dag.size := by
-          have hp := stageOK.prep
-          rw [hrp] at hp; rw [hp]; rfl
-        rw [hsz_eq, ← Array.foldlM_toList]
-        have hbaseEq : TBase.ofPrep stage.up.prep stage.up.w stage.up.opaq =
-            TBase.ofPrep (restoreStage stage).up.prep (restoreStage stage).up.w (restoreStage stage).up.opaq := by
-          rw [hrp, hrw, hro]
-        have hbaseOK' : tStageOK (restoreStage stage).up.prep (restoreStage stage).up.w
-            (restoreStage stage).up.opaq (TBase.ofPrep stage.up.prep stage.up.w stage.up.opaq) = true := by
-          rw [hrp, hrw, hro]; exact hbaseOK
-        have hloop := componentsBatchLoop_eq cfg limits ex stage width
-          (TBase.ofPrep stage.up.prep stage.up.w stage.up.opaq) hcp stageOK hbaseEq hbaseOK'
-          stage.comps.size stage.comps.size 0 (#[], 0, 0) (Nat.le_refl _) (by omega)
-        rw [List.drop_zero] at hloop
-        rw [hloop]
-    · rfl
-
 def uniformCached (cfg : Config) (limits : Limits) (ex : Expanded) (prep : Prep)
     (facts : GraphFacts) (parents : Array (Array Nat)) (reIx : ReIndex)
     (cache : EmptyCache) (width : Nat) :
     Except SharingError UniformSharingResult := do
-  let stage := uniformStageLight width ex prep facts cache
-  let (results, states, costEvals) ← componentsLight cfg limits ex stage width parents
+  let stage := uniformStageCached width ex prep facts cache
+  let (results, states, costEvals) ← components cfg limits ex stage width parents
   let (delta, chosen, lowerBracket) ← uniformKnapsack limits stage.cs.size results
   let modelInt : _root_.Int := (csBase ex prep stage : Nat) + delta + tag0Size (stage.cs.size + chosen.size)
   let model := modelInt.toNat
@@ -3384,63 +2778,12 @@ def uniformCached (cfg : Config) (limits : Limits) (ex : Expanded) (prep : Prep)
   uniformFinishCached width limits ex prep facts.deg reIx stage cache choice
 
 theorem uniformCached_eq (cfg : Config) (limits : Limits) (ex : Expanded) (facts : GraphFacts)
-    (reIx : ReIndex) (width : Nat) (dagOK : AreaProof.DagOK ex.dag) :
-    uniformCached cfg limits ex (Prep.ofDag ex.dag) facts (parentsOf ex.dag) reIx
+    (parents : Array (Array Nat)) (reIx : ReIndex) (width : Nat) :
+    uniformCached cfg limits ex (Prep.ofDag ex.dag) facts parents reIx
         (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx) width =
-      uniform cfg limits ex (Prep.ofDag ex.dag) facts (parentsOf ex.dag) reIx width := by
+      uniform cfg limits ex (Prep.ofDag ex.dag) facts parents reIx width := by
   unfold uniformCached uniform
-  dsimp only
-  have hstOK : AreaProof.StageOK ex
-      (restoreStage (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx))).up
-      (restoreStage (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx))).baseEv
-      (restoreStage (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx))).widthCs
-      (restoreStage (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx))).allTrue := by
-    rw [restoreStage_light, uniformStageCached_eq_F]
-    exact stageOK_F width ex facts dagOK
-  rw [componentsLight_eq cfg limits ex _ width hstOK, restoreStage_light]
-  have huf : ∀ choice,
-      uniformFinishCached width limits ex (Prep.ofDag ex.dag) facts.deg reIx
-        (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-          (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx))
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx) choice =
-      uniformFinishCached width limits ex (Prep.ofDag ex.dag) facts.deg reIx
-        (uniformStageCached width ex (Prep.ofDag ex.dag) facts
-          (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx))
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx) choice := by
-    intro choice
-    unfold uniformFinishCached uniformStageLight uniformStageCached
-    rfl
-  have hcs : (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).cs =
-    (uniformStageCached width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).cs := rfl
-  have hce : (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).ce =
-    (uniformStageCached width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).ce := rfl
-  have hunc : (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).unc =
-    (uniformStageCached width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).unc := rfl
-  have hlow : (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).low =
-    (uniformStageCached width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).low := rfl
-  have hcomps : (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).comps =
-    (uniformStageCached width ex (Prep.ofDag ex.dag) facts
-      (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)).comps := rfl
-  have hbase : csBase ex (Prep.ofDag ex.dag)
-      (uniformStageLight width ex (Prep.ofDag ex.dag) facts
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)) =
-    csBase ex (Prep.ofDag ex.dag)
-      (uniformStageCached width ex (Prep.ofDag ex.dag) facts
-        (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx)) := rfl
-  simp only [huf, hcs, hce, hunc, hlow, hcomps, hbase, uniformStageCached_eq_F, uniformFinishCached_eq_Ix]
+  simp only [uniformStageCached_eq_F, uniformFinishCached_eq_Ix]
 
 theorem uniform_eq (cfg : Config) (limits : Limits) (ex : Expanded) (facts : GraphFacts)
     (width : Nat) (dagOK : AreaProof.DagOK ex.dag) :
@@ -3489,16 +2832,16 @@ def atWidthCached (cfg : Config) (layout : ShareLayout) (limits : Limits) (ex : 
   return tieredResultF layout width uniform allocation materialized candidates phase1
 
 theorem atWidthCached_eq (cfg : Config) (layout : ShareLayout) (limits : Limits) (ex : Expanded)
-    (facts : GraphFacts) (reIx : ReIndex)
+    (facts : GraphFacts) (parents : Array (Array Nat)) (reIx : ReIndex)
     (spines : Array (Array Nat)) (candidates width : Nat)
     (hchecks : uniformDagChecks ex = .ok ()) :
-    atWidthCached cfg layout limits ex (Prep.ofDag ex.dag) facts (parentsOf ex.dag) reIx spines
+    atWidthCached cfg layout limits ex (Prep.ofDag ex.dag) facts parents reIx spines
         (mkEmptyCache (Prep.ofDag ex.dag) limits ex reIx) candidates width =
-      atWidth cfg layout limits ex (Prep.ofDag ex.dag) facts (parentsOf ex.dag) reIx spines
+      atWidth cfg layout limits ex (Prep.ofDag ex.dag) facts parents reIx spines
         candidates width := by
   unfold atWidthCached atWidth
-  rw [uniformCached_eq cfg limits ex facts reIx width (dagOK_of_checks hchecks)]
-  cases uniform cfg limits ex (Prep.ofDag ex.dag) facts (parentsOf ex.dag) reIx width with
+  rw [uniformCached_eq]
+  cases uniform cfg limits ex (Prep.ofDag ex.dag) facts parents reIx width with
   | error e => rfl
   | ok u =>
     dsimp only [Bind.bind, Except.bind]
@@ -3506,7 +2849,7 @@ theorem atWidthCached_eq (cfg : Config) (layout : ShareLayout) (limits : Limits)
     | error e => rfl
     | ok a =>
       dsimp only []
-      rw [rematerializeCached_eq_Ix layout limits ex reIx (parentsOf ex.dag) spines
+      rw [rematerializeCached_eq_Ix layout limits ex reIx parents spines
         a.order u.result.variableBytes hchecks]
 
 theorem atWidth_eq (cfg : Config) (layout : ShareLayout) (limits : Limits) (ex : Expanded)
@@ -3534,10 +2877,10 @@ theorem atWidth_eq (cfg : Config) (layout : ShareLayout) (limits : Limits) (ex :
 def expanded (cfg : Config) (layout : ShareLayout) (limits : Limits) (ex : Expanded) :
     Except SharingError TieredSharingResult := do
   uniformDagChecks ex
-  let prep := Prep.ofDagFast ex.dag
+  let prep := Prep.ofDag ex.dag
   let facts := graphFacts ex.dag ex.roots
   let parents := parentsOf ex.dag
-  let reIx : ReIndex := { parents, leaves := leafIndex ex.dag, nodes := Thunk.mk fun _ => nodeIndex ex.dag }
+  let reIx : ReIndex := { parents, leaves := leafIndex ex.dag }
   let spines := spineParentLists ex.dag prep.family
   let cache := mkEmptyCache prep limits ex reIx
   let candidates := tieredCandidateCount ex.dag.size prep facts
@@ -3548,17 +2891,16 @@ def expanded (cfg : Config) (layout : ShareLayout) (limits : Limits) (ex : Expan
 theorem expanded_eq : @expanded = @familyExpandedArea := by
   funext cfg layout limits ex
   unfold expanded familyExpandedArea
-  simp only [Prep.ofDagFast_eq]
   cases checks : uniformDagChecks ex with
   | error error => rfl
   | ok value =>
     cases value
-    have hRe : ({ parents := parentsOf ex.dag, leaves := leafIndex ex.dag, nodes := Thunk.mk fun _ => nodeIndex ex.dag } : ReIndex) =
+    have hRe : ({ parents := parentsOf ex.dag, leaves := leafIndex ex.dag } : ReIndex) =
         ReIndex.ofDag ex.dag := by
       unfold ReIndex.ofDag parentsOf parentEdgeLists
       rfl
     have widths := fun facts candidates => funext fun width =>
-      (atWidthCached_eq cfg layout limits ex facts
+      (atWidthCached_eq cfg layout limits ex facts (parentsOf ex.dag)
         (ReIndex.ofDag ex.dag) (spineParentLists ex.dag (Prep.ofDag ex.dag).family)
         candidates width checks).trans
       (atWidth_eq cfg layout limits ex facts candidates width (dagOK_of_checks checks))

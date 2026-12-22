@@ -30,7 +30,8 @@
 //! introduces CVE-2012-2459-style malleability where two distinct leaf
 //! lists can produce the same root.
 
-use ix_common::address::Address;
+use ix_common::address::{Address, AddressV1};
+use ix_common::domain::DomainTag;
 
 /// Domain-separation prefix for leaf hashes.
 pub const LEAF_DOMAIN: u8 = 0x00;
@@ -217,6 +218,125 @@ pub fn verify_merkle_proof(
       node_hash(sibling, &current)
     } else {
       node_hash(&current, sibling)
+    };
+  }
+  current == *root
+}
+
+// ---------------------------------------------------------------------------
+// Ix 1.0 Single-Compression 128-Byte BLAKE2b-512 Merkle Trees
+// ---------------------------------------------------------------------------
+
+/// `Ix 1.0` leaf hash: single-block `BLAKE2b-512(personal = "ix/mrk/leaf/v1\0\0", addr[64])`.
+#[inline]
+pub fn leaf_hash_v1(addr: &AddressV1) -> AddressV1 {
+  AddressV1::from_bytes(DomainTag::IxMrkLeaf.hash_bytes(addr.as_bytes()))
+}
+
+/// `Ix 1.0` internal-node hash: exact single-compression 128-byte
+/// `BLAKE2b-512(personal = "ix/mrk/node/v1\0\0", left[64] || right[64])`.
+#[inline]
+pub fn node_hash_v1(left: &AddressV1, right: &AddressV1) -> AddressV1 {
+  AddressV1::from_bytes(DomainTag::IxMrkNode.compress_pair_with_salt(
+    &[0u8; 16],
+    left.as_bytes(),
+    right.as_bytes(),
+  ))
+}
+
+/// O(1) free-form join of two `Ix 1.0` Merkle subtree roots (1 compression).
+#[inline]
+pub fn merkle_join_v1(left: &AddressV1, right: &AddressV1) -> AddressV1 {
+  node_hash_v1(left, right)
+}
+
+/// Build the canonical `Ix 1.0` Merkle root (sorted, deduped, odd levels
+/// padded with `AddressV1::ZERO`).
+pub fn merkle_root_canonical_v1(leaves: &[AddressV1]) -> Option<AddressV1> {
+  let mut sorted: Vec<AddressV1> = leaves.to_vec();
+  sorted.sort_unstable();
+  sorted.dedup();
+  merkle_root_canonical_sorted_v1(&sorted)
+}
+
+/// Host-side canonical `Ix 1.0` Merkle root for strictly ascending unique leaves.
+pub fn merkle_root_canonical_sorted_v1(
+  sorted_unique: &[AddressV1],
+) -> Option<AddressV1> {
+  debug_assert!(
+    sorted_unique.windows(2).all(|w| w[0] < w[1]),
+    "merkle_root_canonical_sorted_v1: leaves must be sorted and unique"
+  );
+  if sorted_unique.is_empty() {
+    return None;
+  }
+  if sorted_unique.len() == 1 {
+    return Some(leaf_hash_v1(&sorted_unique[0]));
+  }
+  let mut level: Vec<AddressV1> =
+    sorted_unique.iter().map(leaf_hash_v1).collect();
+  while level.len() > 1 {
+    let mut next = Vec::with_capacity(level.len().div_ceil(2));
+    let mut i = 0;
+    while i < level.len() {
+      let l = &level[i];
+      let r = level.get(i + 1).unwrap_or(&AddressV1::ZERO);
+      next.push(node_hash_v1(l, r));
+      i += 2;
+    }
+    level = next;
+  }
+  level.into_iter().next()
+}
+
+/// A `v1.0` Merkle membership path step: `(sibling, is_left)`.
+pub type MerklePathV1 = Vec<(AddressV1, bool)>;
+
+/// Produce a canonical sibling-path for `target` in the `Ix 1.0` tree over `leaves`.
+pub fn merkle_proof_canonical_v1(
+  leaves: &[AddressV1],
+  target: &AddressV1,
+) -> Option<MerklePathV1> {
+  let mut sorted: Vec<AddressV1> = leaves.to_vec();
+  sorted.sort_unstable();
+  sorted.dedup();
+  let mut pos = sorted.binary_search(target).ok()?;
+  if sorted.len() == 1 {
+    return Some(Vec::new());
+  }
+  let mut level: Vec<AddressV1> = sorted.iter().map(leaf_hash_v1).collect();
+  let mut path: MerklePathV1 = Vec::new();
+  while level.len() > 1 {
+    let sibling_idx = pos ^ 1;
+    let sibling = level.get(sibling_idx).copied().unwrap_or(AddressV1::ZERO);
+    let is_left = (pos & 1) == 1;
+    path.push((sibling, is_left));
+    let mut next = Vec::with_capacity(level.len().div_ceil(2));
+    let mut i = 0;
+    while i < level.len() {
+      let l = &level[i];
+      let r = level.get(i + 1).unwrap_or(&AddressV1::ZERO);
+      next.push(node_hash_v1(l, r));
+      i += 2;
+    }
+    level = next;
+    pos /= 2;
+  }
+  Some(path)
+}
+
+/// Verify an `Ix 1.0` Merkle membership proof against any canonical or joined root.
+pub fn verify_merkle_proof_v1(
+  root: &AddressV1,
+  leaf: &AddressV1,
+  path: &[(AddressV1, bool)],
+) -> bool {
+  let mut current = leaf_hash_v1(leaf);
+  for (sibling, is_left) in path {
+    current = if *is_left {
+      node_hash_v1(sibling, &current)
+    } else {
+      node_hash_v1(&current, sibling)
     };
   }
   current == *root
@@ -471,5 +591,77 @@ mod tests {
       verify_merkle_proof(&joined, leaf, &path)
     });
     left_ok && right_ok
+  }
+
+  // ---------- Ix 1.0 Single-Compression 128 B BLAKE2b-512 Merkle ----------
+
+  #[test]
+  fn merkle_v1_single_block_domain_sep_and_proofs() {
+    let a = AddressV1::hash(b"leaf-a");
+    let b = AddressV1::hash(b"leaf-b");
+    let c = AddressV1::hash(b"leaf-c");
+
+    // Empty & single leaf.
+    assert!(merkle_root_canonical_v1(&[]).is_none());
+    assert_eq!(merkle_root_canonical_v1(&[a]), Some(leaf_hash_v1(&a)));
+
+    // Sort & dedup invariance (CVE-2012-2459 defense).
+    assert_eq!(
+      merkle_root_canonical_v1(&[b, a, a]),
+      merkle_root_canonical_v1(&[a, b])
+    );
+    assert_ne!(
+      merkle_root_canonical_v1(&[a, a]),
+      Some(node_hash_v1(&leaf_hash_v1(&a), &leaf_hash_v1(&a)))
+    );
+
+    // Domain separation: parameter-block personal tags, NOT 129-byte prefix spills.
+    let mut pair128 = Vec::with_capacity(128);
+    pair128.extend_from_slice(a.as_bytes());
+    pair128.extend_from_slice(b.as_bytes());
+    let direct_node = ix_common::domain::blake2b_checked(
+      64,
+      b"",
+      b"",
+      b"ix/mrk/node/v1\0\0",
+      &pair128,
+    )
+    .unwrap();
+    assert_eq!(node_hash_v1(&a, &b).as_bytes(), direct_node.as_slice());
+
+    let direct_leaf = ix_common::domain::blake2b_checked(
+      64,
+      b"",
+      b"",
+      b"ix/mrk/leaf/v1\0\0",
+      a.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(leaf_hash_v1(&a).as_bytes(), direct_leaf.as_slice());
+    assert_ne!(leaf_hash_v1(&a), node_hash_v1(&a, &AddressV1::ZERO));
+    assert_ne!(merkle_join_v1(&a, &b), merkle_join_v1(&b, &a));
+
+    // Odd-leaf canonical membership & non-member rejection.
+    let leaves = vec![a, b, c];
+    let root = merkle_root_canonical_v1(&leaves).unwrap();
+    for leaf in &leaves {
+      let path = merkle_proof_canonical_v1(&leaves, leaf).unwrap();
+      assert!(verify_merkle_proof_v1(&root, leaf, &path));
+    }
+    let outsider = AddressV1::hash(b"outsider");
+    assert!(merkle_proof_canonical_v1(&leaves, &outsider).is_none());
+    let p_a = merkle_proof_canonical_v1(&leaves, &a).unwrap();
+    assert!(!verify_merkle_proof_v1(&root, &outsider, &p_a));
+
+    // Join composes membership proofs.
+    let lr = merkle_root_canonical_v1(&[a, b]).unwrap();
+    let rr = merkle_root_canonical_v1(&[c]).unwrap();
+    let joined = merkle_join_v1(&lr, &rr);
+    let mut pa = merkle_proof_canonical_v1(&[a, b], &a).unwrap();
+    pa.push((rr, false));
+    assert!(verify_merkle_proof_v1(&joined, &a, &pa));
+    let mut pc = merkle_proof_canonical_v1(&[c], &c).unwrap();
+    pc.push((lr, true));
+    assert!(verify_merkle_proof_v1(&joined, &c, &pc));
   }
 }

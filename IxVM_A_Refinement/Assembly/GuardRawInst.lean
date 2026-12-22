@@ -114,7 +114,7 @@ private theorem raw_inst_go (κ : _root_.Address → KKey) :
       RawExprRep κ h' (n + depth.val + 1) (B.instantiate1Lift V depth.val) r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro n B V depth p arg r h h' calls length bounded represented argument observed
     match Obs.«KernelSubst::expr_inst1».obs observed with
     | .n0 (ev14 := scan) (ev37 := compare) (he59 := result) (he60 := heap) (hc61 := events) .. =>

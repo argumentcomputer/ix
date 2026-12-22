@@ -984,8 +984,9 @@ theorem laneRuleClaims_eq_unpack {orig : Chip F} (hwf : orig.wellFormed = true)
         else none) = orig.requirements (sliceAssign (j * orig.numVars) row.assignment) := by
       unfold Chip.requirements
       apply List.filterMap_congr
-      intro s _
-      simp [shiftSend_enable_denote, shiftSend_message]
+      · rfl
+      · intro s _
+        simp [shiftSend_enable_denote, shiftSend_message]
     rw [hreq, ← hag.2.2]
     rfl
 
@@ -1039,12 +1040,13 @@ theorem vectorize_chip_sound {orig vec : Chip F} {K : Nat}
     unfold vecRowRules unpackActiveRows
     rw [List.map_filterMap]
     apply List.filterMap_congr
-    intro j _
-    cases laneActive.getD j false with
-    | false => rfl
-    | true =>
-        simp only [↓reduceIte, Option.map_some, Option.some.injEq]
-        exact laneRuleClaims_eq_unpack spec.origWf row j
+    · rfl
+    · intro j _
+      cases laneActive.getD j false with
+      | false => rfl
+      | true =>
+          simp only [↓reduceIte, Option.map_some, Option.some.injEq]
+          exact laneRuleClaims_eq_unpack spec.origWf row j
   refine ⟨?_, ?_, hrules, fun static root => by rw [hrules]⟩
   · calc (unpackActiveRows orig.name orig.numVars K row laneActive).length
         ≤ (List.range K).length := length_filterMap_le _ _
@@ -1089,12 +1091,13 @@ theorem vectorize_chip_weighted_sound {orig vec : Chip F} {K : Nat}
     unfold vecRowWeightedRules unpackWeightedActiveRows
     rw [List.map_filterMap]
     apply List.filterMap_congr
-    intro j _
-    cases hm : laneMults.getD j none with
-    | none => rfl
-    | some m =>
-        simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, and_true]
-        exact laneRuleClaims_eq_unpack spec.origWf row j
+    · rfl
+    · intro j _
+      cases hm : laneMults.getD j none with
+      | none => rfl
+      | some m =>
+          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, and_true]
+          exact laneRuleClaims_eq_unpack spec.origWf row j
   refine ⟨?_, ?_, hrules, fun static root => by rw [hrules],
     fun static claim => vecRowWeightedRules_ledger_sum static orig K row laneMults claim⟩
   · calc (unpackWeightedActiveRows orig.name orig.numVars K row laneMults).length
@@ -1200,10 +1203,11 @@ private theorem filterMap_range_lt_eq_map {α β : Type} {K : Nat} (batch : List
       ((List.range K).filterMap fun j =>
         if decide (j < batch.length) then (batch[j]?).map g else none) := by
     apply List.filterMap_congr
-    intro j hj
-    have hjLt : j < K := List.mem_range.mp hj
-    simp [packBatchActive, List.getD_eq_getElem?_getD, List.getElem?_map,
-      List.getElem?_range hjLt]
+    · rfl
+    · intro j hj
+      have hjLt : j < K := List.mem_range.mp hj
+      simp [packBatchActive, List.getD_eq_getElem?_getD, List.getElem?_map,
+        List.getElem?_range hjLt]
   rw [hcongr, haux K le_rfl, List.take_of_length_le hle]
   intro i
   rfl
@@ -1250,19 +1254,20 @@ theorem vectorize_chip_complete {orig vec : Chip F} {K : Nat}
           else none := by
       unfold vecRowRules
       apply List.filterMap_congr
-      intro j hj
-      have hjLt : j < K := List.mem_range.mp hj
-      have hact : (packBatchActive K batch.length).getD j false = decide (j < batch.length) := by
-        simp [packBatchActive, List.getD_eq_getElem?_getD, List.getElem?_map,
-          List.getElem?_range hjLt]
-      rw [hact]
-      by_cases hjb : j < batch.length
-      · simp only [hjb, decide_true, ↓reduceIte, List.getElem?_eq_getElem hjb, Option.map_some,
-          Option.some.injEq]
-        rw [laneRuleClaims_eq_unpack spec.origWf _ j,
-          unpackLaneRow_packBatchRow K vec.name hlens hjLt, List.getElem?_eq_getElem hjb]
-        rfl
-      · simp [hjb]
+      · rfl
+      · intro j hj
+        have hjLt : j < K := List.mem_range.mp hj
+        have hact : (packBatchActive K batch.length).getD j false = decide (j < batch.length) := by
+          simp [packBatchActive, List.getD_eq_getElem?_getD, List.getElem?_map,
+            List.getElem?_range hjLt]
+        rw [hact]
+        by_cases hjb : j < batch.length
+        · simp only [hjb, decide_true, ↓reduceIte, List.getElem?_eq_getElem hjb, Option.map_some,
+            Option.some.injEq]
+          rw [laneRuleClaims_eq_unpack spec.origWf _ j,
+            unpackLaneRow_packBatchRow K vec.name hlens hjLt, List.getElem?_eq_getElem hjb]
+          rfl
+        · simp [hjb]
     rw [h1]
     exact filterMap_range_lt_eq_map batch hle (fun r => (orig.receive r, orig.premises r))
   refine ⟨rfl, by simp [packBatchActive], hpackValid, hrules, fun static root => by rw [hrules]⟩
@@ -1359,25 +1364,26 @@ theorem vectorize_chip_weighted_complete {orig vec : Chip F} {K : Nat}
           else none := by
       unfold vecRowWeightedRules
       apply List.filterMap_congr
-      intro j hj
-      have hjLt : j < K := List.mem_range.mp hj
-      have hact : (packBatchActive K batch.length).getD j false = decide (j < batch.length) := by
-        simp [packBatchActive, List.getD_eq_getElem?_getD, List.getElem?_map,
-          List.getElem?_range hjLt]
-      have hmult : (packWeightedBatchMults K batch).getD j none =
-          (batch[j]?).map WeightedRow.multiplicity := by
-        simp [packWeightedBatchMults, List.getD_eq_getElem?_getD, List.getElem?_map,
-          List.getElem?_range hjLt]
-      rw [hact, hmult]
-      by_cases hjb : j < batch.length
-      · simp only [hjb, decide_true, ↓reduceIte, List.getElem?_eq_getElem hjb, Option.map_some,
-          Option.some.injEq, Prod.mk.injEq, and_true]
-        rw [laneRuleClaims_eq_unpack spec.origWf _ j]
-        unfold packWeightedBatchRow
-        rw [unpackLaneRow_packBatchRow K vec.name hlens hjLt]
-        simp only [List.getElem?_map, List.getElem?_eq_getElem hjb, Option.map_some]
-        rfl
-      · simp [hjb]
+      · rfl
+      · intro j hj
+        have hjLt : j < K := List.mem_range.mp hj
+        have hact : (packBatchActive K batch.length).getD j false = decide (j < batch.length) := by
+          simp [packBatchActive, List.getD_eq_getElem?_getD, List.getElem?_map,
+            List.getElem?_range hjLt]
+        have hmult : (packWeightedBatchMults K batch).getD j none =
+            (batch[j]?).map WeightedRow.multiplicity := by
+          simp [packWeightedBatchMults, List.getD_eq_getElem?_getD, List.getElem?_map,
+            List.getElem?_range hjLt]
+        rw [hact, hmult]
+        by_cases hjb : j < batch.length
+        · simp only [hjb, decide_true, ↓reduceIte, List.getElem?_eq_getElem hjb, Option.map_some,
+            Option.some.injEq, Prod.mk.injEq, and_true]
+          rw [laneRuleClaims_eq_unpack spec.origWf _ j]
+          unfold packWeightedBatchRow
+          rw [unpackLaneRow_packBatchRow K vec.name hlens hjLt]
+          simp only [List.getElem?_map, List.getElem?_eq_getElem hjb, Option.map_some]
+          rfl
+        · simp [hjb]
     rw [h1]
     exact filterMap_range_lt_eq_map batch hle
       (fun w => ((orig.receive w.row, orig.premises w.row), w.multiplicity))
@@ -3108,11 +3114,11 @@ private def negativeControlsPass : Bool :=
 
 end SmokeTests
 
-/-- info: 'Aiur.Optimized.Vectorize.vectorizeChip_maxConstraintDegree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.vectorizeChip_maxConstraintDegree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms vectorizeChip_maxConstraintDegree
 
-/-- info: 'Aiur.Optimized.Vectorize.checkVectorize_maxConstraintDegree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.checkVectorize_maxConstraintDegree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms checkVectorize_maxConstraintDegree
 
@@ -3120,11 +3126,11 @@ end SmokeTests
 #guard_msgs in
 #print axioms activation_isZeroSilent
 
-/-- info: 'Aiur.Optimized.Vectorize.vecRowWeightedRules_ledger_sum' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.vecRowWeightedRules_ledger_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms vecRowWeightedRules_ledger_sum
 
-/-- info: 'Aiur.Optimized.Vectorize.vecRowRules_outer_mult_ledger_sum' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.vecRowRules_outer_mult_ledger_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms vecRowRules_outer_mult_ledger_sum
 
@@ -3136,15 +3142,15 @@ end SmokeTests
 #guard_msgs in
 #print axioms vectorize_chip_weighted_sound
 
-/-- info: 'Aiur.Optimized.Vectorize.vectorize_chip_complete' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.vectorize_chip_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms vectorize_chip_complete
 
-/-- info: 'Aiur.Optimized.Vectorize.vectorize_chip_complete_zeroSilent' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.vectorize_chip_complete_zeroSilent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms vectorize_chip_complete_zeroSilent
 
-/-- info: 'Aiur.Optimized.Vectorize.vectorize_chip_weighted_complete' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.vectorize_chip_weighted_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms vectorize_chip_weighted_complete
 

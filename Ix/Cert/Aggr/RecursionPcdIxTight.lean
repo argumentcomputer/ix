@@ -2,6 +2,8 @@ import Ix.Cert.Aggr.RecursionPcdIx
 import Ix.Cert.Aggr.RecursionPinnedTight
 
 set_option autoImplicit false
+set_option maxRecDepth 4000
+set_option maxHeartbeats 800000
 
 /-! # Ix aggregation under the recursive-composition assumption at the tight root error
 (`Ix.Cert.Aggr.RecursionPcdIxTight`)

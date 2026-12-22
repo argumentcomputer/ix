@@ -17,10 +17,10 @@ maps `empty`, `insert`, `erase` and `ofList` build are well formed; lookups of `
 /-- info: 'IxCC.Src.AddrMap.get?_insert_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.AddrMap.get?_insert_ne
 
-/-- info: 'IxCC.Src.AddrMap.getElem?_eq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.AddrMap.getElem?_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.AddrMap.getElem?_eq
 
-/-- info: 'IxCC.Src.AddrMap.get?_empty' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.AddrMap.get?_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.AddrMap.get?_empty
 
 /-- info: 'IxCC.Src.AddrMap.bucketGet?_filter_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -56,7 +56,7 @@ maps `empty`, `insert`, `erase` and `ofList` build are well formed; lookups of `
 /-- info: 'IxCC.Src.AddrMap.nodup_bucketSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.AddrMap.nodup_bucketSet
 
-/-- info: 'IxCC.Src.AddrMap.wf_empty' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.AddrMap.wf_empty' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.AddrMap.wf_empty
 
 /-- info: 'IxCC.Src.AddrMap.wf_insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -88,19 +88,19 @@ maps `empty`, `insert`, `erase` and `ofList` build are well formed; lookups of `
 /-- info: 'IxCC.Src.NatMap.setF_succ' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Src.NatMap.setF_succ
 
-/-- info: 'IxCC.Src.NatMap.rootFree_setF' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.NatMap.rootFree_setF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.NatMap.rootFree_setF
 
-/-- info: 'IxCC.Src.NatMap.inv_setF' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.NatMap.inv_setF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.NatMap.inv_setF
 
 /-- info: 'IxCC.Src.NatMap.inv_leaf' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Src.NatMap.inv_leaf
 
-/-- info: 'IxCC.Src.NatMap.inv_insert' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.NatMap.inv_insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.NatMap.inv_insert
 
-/-- info: 'IxCC.Src.NatMap.inv_erase' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.NatMap.inv_erase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.NatMap.inv_erase
 
 /-- info: 'IxCC.Src.NatMap.get?_of_mem_entriesAux' depends on axioms: [propext, Classical.choice, Quot.sound] -/

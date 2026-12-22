@@ -1151,8 +1151,7 @@ theorem verifyBatchBytesCoreGF_mono {G : ByteOracleFn} {k k' : Nat} (hle : k ≤
       verifyBatchBytesCoreGF G k enforceFloor keyBytes claimsBytes proofBytes := by
   simp only [verifyBatchBytesCoreGF] at hok ⊢
   repeat' (split at hok <;> (try exact absurd rfl hok))
-  all_goals
-    rw [verifyBatchWithFloorGF_mono hle
+  rw [verifyBatchWithFloorGF_mono hle
       (ne_zero_of_not_beq ‹¬((verifyBatchWithFloorGF G k _ _ _).ok == 0) = true›)]
 
 theorem verifyMultiStarkProofWithFloorGF_mono {G : ByteOracleFn} {k k' : Nat} (hle : k ≤ k')
@@ -1341,11 +1340,11 @@ theorem aggrVerifyChildBytesGF_eq_one_of_le {G : ByteOracleFn} {k k' kind : Nat}
 #guard_msgs (whitespace := lax) in
 #print axioms Refine.LenientG.aggrVerifyChildBytesGF_keyedDigest
 
-/-- info: 'Refine.LenientG.aggrVerifyChildBytesGF_64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.LenientG.aggrVerifyChildBytesGF_64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Refine.LenientG.aggrVerifyChildBytesGF_64
 
-/-- info: 'Refine.LenientG.aggrVerifyChildBytesGF_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.LenientG.aggrVerifyChildBytesGF_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Refine.LenientG.aggrVerifyChildBytesGF_congr
 

@@ -79,6 +79,7 @@ theorem compileName_success (before : BlockState) (ambient : Store) (name : Ix.N
   induction name generalizing before with
   | anonymous hash =>
     rw [BlockState.compileName]
+    dsimp only
     split <;> (intro after success; cases Except.ok.inj success; exact ⟨rfl, .refl _ _⟩)
   | str parent text hash ih =>
     rw [BlockState.compileName]

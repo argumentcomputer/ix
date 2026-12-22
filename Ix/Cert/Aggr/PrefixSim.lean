@@ -2,6 +2,8 @@ import Ix.Cert.Aggr.RecursionPinnedTight
 import CertiFriProofs.P3.VerifyBytesPinnedWeakExtract
 import CertiFriProofs.P3.ByteLinkPinnedMultiCost
 
+set_option maxRecDepth 8000
+
 set_option autoImplicit false
 set_option exponentiation.threshold 300
 

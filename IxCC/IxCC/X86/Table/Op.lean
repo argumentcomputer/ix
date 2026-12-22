@@ -54,9 +54,14 @@ inductive Mnemonic where
   because CPUs lacking BMI1 silently execute `F3 0F BC` as variable-time `bsf`);
 - `bmi2`: Bit Manipulation 2 (`rorx`, `shlx`, `shrx`, `sarx`, `mulx`);
 - `adx`: Multi-Precision Add-Carry Extensions (`adcx`, `adox`);
-- `avx2`: 256-bit AVX2 (`ymm` vector operations). -/
+- `avx2`: 256-bit AVX2 (`ymm` vector operations);
+- `avx512f`..`avx512ifma`: AVX-512 foundation and Ice Lake+ / Zen 4+ vector extensions;
+- `gfni`, `vaes`, `vpclmulqdq`, `shani`: vector/crypto acceleration extensions. -/
 inductive IsaTier where
   | base | ssse3 | sse42 | aesni | pclmulqdq | abm | bmi1 | bmi2 | adx | avx2
+  | avx512f | avx512cd | avx512bw | avx512dq | avx512vl
+  | avx512vbmi | avx512vbmi2 | avx512bitalg | avx512vpopcntdq | avx512vnni | avx512ifma
+  | gfni | vaes | vpclmulqdq | shani
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,

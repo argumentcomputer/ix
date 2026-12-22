@@ -51,14 +51,13 @@ theorem verifyQueryMulti_ok01 : ∀ (openings : ExtGlListList) (folded : ExtGl) 
       maxLogArity).ok = 1
   | .nil, folded, betas, arities, domIdx, logCur, roRest, logFinal, maxLogArity => by
     unfold verifyQueryMulti
-    iterate 8 (all_goals (try dsimp only); all_goals (try split))
+    iterate 8 (all_goals ((try dsimp only); (try split)))
     all_goals first | exact Or.inl rfl | exact Or.inr rfl
   | .cons sibs rest, folded, betas, arities, domIdx, logCur, roRest, logFinal, maxLogArity => by
     unfold verifyQueryMulti
-    iterate 8 (all_goals (try dsimp only); all_goals (try split))
+    iterate 8 (all_goals ((try dsimp only); (try split)))
     all_goals first
       | exact Or.inl rfl
-      | exact Or.inr rfl
       | exact verifyQueryMulti_ok01 rest _ _ _ _ _ _ _ _
 
 /-! ## One query -/

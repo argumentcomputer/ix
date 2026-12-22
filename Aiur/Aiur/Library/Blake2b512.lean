@@ -329,6 +329,34 @@ module Blake2b512 {
     compress(sqz_init, block, t80, UInt64::ZERO, 1)
   }
 
+  -- Canonical Goldilocks check `word < p` where `p = 2^64 - 2^32 + 1 = 0xFFFFFFFF00000001`.
+  -- A little-endian 64-bit word `w = lo32 + 2^32 * hi32` satisfies `w >= p` iff
+  -- `hi32 == 0xFFFFFFFF` AND `lo32 >= 1` (`lo32 != 0`).
+  -- Returns `1` iff canonical (`w < p`), `0` otherwise.
+  fn gl_is_canonical(w: U64) -> Field {
+    let hi = hi32(w);
+    let lo = lo32(w);
+    let hi_is_max = Fields::is_zero(hi - 4294967295);
+    let lo_nonzero = 1 - Fields::is_zero(lo);
+    1 - (hi_is_max * lo_nonzero)
+  }
+
+  -- Increment a 64-bit little-endian counter by `1` (wrapping mod 2^64).
+  fn u64_inc(a: U64) -> U64 {
+    let (res, _) = add2_xor_rotr24(a, UInt64::ONE, UInt64::ZERO);
+    res
+  }
+
+  -- Constrained `< p` rejection-sampling check for a single canonical Goldilocks word
+  -- from a counter-mode `BLAKE2b-512` squeeze stream:
+  -- verifies `w = v7_squeeze_block(sqz_init, round_w, state, ctr_w)[pos]` satisfies `w < p`,
+  -- matching Rust `Blake2b512V7Challenger::sample` (zero modulo bias).
+  fn v7_assert_canonical_word(w: U64) -> Field {
+    let ok = gl_is_canonical(w);
+    constrain_eq!(ok, 1, "v7 squeeze word must be canonical (< Goldilocks p)");
+    ok
+  }
+
   -- Hash a single block of `len <= 128` bytes given as `Block128` (zero-padded)
   -- and byte length `len_byte` (`0..128`).
   fn hash_single_block(init_h: Digest64, block: Block128, len_byte: U8) -> Digest64 {

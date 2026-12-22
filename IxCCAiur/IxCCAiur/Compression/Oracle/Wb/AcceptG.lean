@@ -220,7 +220,6 @@ private theorem mmcsVerifyMultiG_ok01 (G : ByteOracleFn) (c : DigestBytesList) (
   repeat' split
   all_goals first
     | exact Or.inl rfl
-    | exact Or.inr rfl
     | (unfold digestBytesEq; split <;> [exact Or.inr rfl; exact Or.inl rfl])
 
 private theorem verifyCommitMultiG_ok01 (G : ByteOracleFn) :
@@ -1979,6 +1978,7 @@ theorem verifyShardsG_lastAcc (G : ByteOracleFn) {e : Nat} {sys : SysKey} :
   | .cons h hrest, .cons p prest, pinned, shard, input, lch, fch, z0, acc, P :: Ps, s, hrel, hs,
       hok => by
     rw [verifyShardsWithFloorG] at hok ⊢
+    dsimp only at hok ⊢
     split at hok
     · cases hok
     rename_i hr

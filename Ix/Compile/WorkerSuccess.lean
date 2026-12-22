@@ -340,6 +340,7 @@ theorem compileName_checked (before : BlockState) (ambient : Std.HashMap Address
   induction name generalizing before with
   | anonymous hash =>
     rw [BlockState.compileName]
+    dsimp only
     split <;> intro after success <;> cases Except.ok.inj success
     all_goals refine ⟨.refl _, ?_⟩
     all_goals intro actual compatible; rw [BlockState.compileName]; simp_all

@@ -33,13 +33,13 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Proof.immortal_good' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.immortal_good
 
-/-- info: 'IxCC.Cfg.Proof.bools_of_lower' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.bools_of_lower' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.bools_of_lower
 
-/-- info: 'IxCC.Cfg.Proof.exp_scoped' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.exp_scoped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.exp_scoped
 
-/-- info: 'IxCC.Cfg.run_clockMono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.run_clockMono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.run_clockMono
 
 /-! `Cfg.lower_correct` (Own → Cfg): forward to some total clock, an Own timeout at depth `k` a Cfg timeout at `k`; the traced shape. -/
@@ -90,7 +90,7 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Proof.agree_of_frame' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.agree_of_frame
 
-/-- info: 'IxCC.Cfg.Proof.armEdges_up' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.armEdges_up' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.armEdges_up
 
 /-- info: 'IxCC.Cfg.Proof.arms_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -108,7 +108,7 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Proof.finish_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.finish_get
 
-/-- info: 'IxCC.Cfg.Proof.function_block?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.function_block?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.function_block?
 
 /-- info: 'IxCC.Cfg.Proof.get?_ofList_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -123,7 +123,7 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Proof.impl_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.impl_congr
 
-/-- info: 'IxCC.Cfg.Proof.lookup_mem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.lookup_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.lookup_mem
 
 /-- info: 'IxCC.Cfg.Proof.mem_funList' depends on axioms: [propext, Quot.sound] -/
@@ -131,57 +131,57 @@ verbatim. -/
 
 /-! Every other public theorem of `IxCC.Cfg.Proof.Step`. -/
 
-/-- info: 'IxCC.Cfg.Proof.Reach.call' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.Reach.call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Reach.call
 
-/-- info: 'IxCC.Cfg.Proof.Reach.charge' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.Reach.charge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Reach.charge
 
-/-- info: 'IxCC.Cfg.Proof.Reach.free' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.Reach.free' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Reach.free
 
-/-- info: 'IxCC.Cfg.Proof.Reach.star' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.Reach.star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Reach.star
 
-/-- info: 'IxCC.Cfg.Proof.Reach.stuck' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.Reach.stuck' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Reach.stuck
 
-/-- info: 'IxCC.Cfg.Proof.step_call' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.step_call' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.step_call
 
-/-- info: 'IxCC.Cfg.Proof.step_ret_cons' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.step_ret_cons' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.step_ret_cons
 
-/-- info: 'IxCC.Cfg.Proof.step_ret_nil' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.step_ret_nil' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.step_ret_nil
 
-/-- info: 'IxCC.Cfg.Proof.step_run_bind' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.step_run_bind' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.step_run_bind
 
-/-- info: 'IxCC.Cfg.Proof.step_run_call' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.step_run_call' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.step_run_call
 
-/-- info: 'IxCC.Cfg.Proof.step_run_term' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.step_run_term' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.step_run_term
 
-/-- info: 'IxCC.Cfg.Proof.takeEdge_eq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.takeEdge_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.takeEdge_eq
 
 /-! Every other public theorem of `IxCC.Cfg.Proof.Sim`. -/
 
-/-- info: 'IxCC.Cfg.Proof.Good.dense' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.Good.dense' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Good.dense
 
-/-- info: 'IxCC.Cfg.Proof.Good.names' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.Good.names' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Good.names
 
-/-- info: 'IxCC.Cfg.Proof.Good.sigLen' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.Good.sigLen' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Good.sigLen
 
-/-- info: 'IxCC.Cfg.Proof.Good.arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.Good.arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.Good.arrFree
 
-/-- info: 'IxCC.Cfg.Proof.JC.agree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.JC.agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.JC.agree
 
 /-- info: 'IxCC.Cfg.Proof.JC.brecOn' does not depend on any axioms -/
@@ -223,28 +223,28 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Proof.evalArg_sub' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.evalArg_sub
 
-/-- info: 'IxCC.Cfg.Proof.evalArgs_sub' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.evalArgs_sub' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.evalArgs_sub
 
-/-- info: 'IxCC.Cfg.Proof.evalRhs_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.evalRhs_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.evalRhs_cases
 
-/-- info: 'IxCC.Cfg.Proof.evalRhs_sub_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.evalRhs_sub_ok' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.evalRhs_sub_ok
 
-/-- info: 'IxCC.Cfg.Proof.impl_head' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.impl_head' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.impl_head
 
 /-- info: 'IxCC.Cfg.Proof.lower_fun_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.lower_fun_of
 
-/-- info: 'IxCC.Cfg.Proof.primResult_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.primResult_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.primResult_cases
 
 /-- info: 'IxCC.Cfg.Proof.sub_leaf' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.sub_leaf
 
-/-- info: 'IxCC.Cfg.Proof.zip_fst' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.zip_fst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.zip_fst
 
 /-! Every other public theorem of `IxCC.Cfg.Proof.Lang`. -/
@@ -252,7 +252,7 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.function_params' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.function_params
 
-/-- info: 'IxCC.Cfg.lang_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.lang_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.lang_run
 
 /-! Every other public theorem of `IxCC.Cfg.Proof.OfAnf`. -/
@@ -266,14 +266,14 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Proof.ScopedOpt.mono' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.ScopedOpt.mono
 
-/-- info: 'IxCC.Cfg.Proof.exps_scoped' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.exps_scoped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.exps_scoped
 
 /-- info: 'IxCC.Cfg.Proof.lower_fun_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.lower_fun_inv
 
-/-- info: 'IxCC.Cfg.Proof.opt_scoped' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Proof.opt_scoped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.opt_scoped
 
-/-- info: 'IxCC.Cfg.Proof.projections_scoped' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.projections_scoped' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.projections_scoped

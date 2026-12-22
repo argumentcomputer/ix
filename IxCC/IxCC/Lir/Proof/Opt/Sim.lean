@@ -3810,29 +3810,35 @@ theorem sinkLoadPassLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Prog
           (sinkLoadAt_sim p fi args mem ctx)
           (sinkLoadPassLoop_sim fuel (doneFns.insert fi) (sinkLoadAt p fi) args mem ctx)
 
-theorem inlineTailLoop_wellFormed (deny : CopyDeny) : ∀ (fuel : Nat) {p : Program},
-    p.wellFormed = true → (inlineTailLoop deny fuel p).wellFormed = true
-  | 0, _, hwf => hwf
-  | fuel + 1, p, hwf => by
-      unfold inlineTailLoop
+private theorem inlineTailLoopWith_wellFormed (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) {p : Program},
+    p.wellFormed = true → (inlineTailLoopWith deny fuel skipFns p).wellFormed = true
+  | 0, _, _, hwf => hwf
+  | fuel + 1, skipFns, p, hwf => by
+      unfold inlineTailLoopWith
       split
       · exact hwf
       · rename_i fi blk _
         dsimp only
         split
-        · exact inlineTailLoop_wellFormed deny fuel
+        · exact inlineTailLoopWith_wellFormed deny fuel skipFns
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => inlineTailSite_sameIfaceAt h)))
-        · exact hwf
+        · exact inlineTailLoopWith_wellFormed deny fuel (skipFns.insert fi) hwf
 
-theorem inlineTailLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
+theorem inlineTailLoop_wellFormed (deny : CopyDeny) (fuel : Nat) {p : Program}
+    (hwf : p.wellFormed = true) : (inlineTailLoop deny fuel p).wellFormed = true :=
+  inlineTailLoopWith_wellFormed deny fuel .leaf hwf
+
+private theorem inlineTailLoopWith_sim (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq (inlineClock fuel)
       (fun k => eval p k args mem ctx)
-      (fun k => eval (inlineTailLoop deny fuel p) k args mem ctx)
-  | 0, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
-  | fuel + 1, p, args, mem, ctx => by
-      unfold inlineTailLoop
+      (fun k => eval (inlineTailLoopWith deny fuel skipFns p) k args mem ctx)
+  | 0, _, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, skipFns, p, args, mem, ctx => by
+      unfold inlineTailLoopWith
       split
       · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
       · rename_i fi blk _
@@ -3843,37 +3849,51 @@ theorem inlineTailLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
             fun _ h => inlineTailSite_sim h args mem ctx
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi) fi args mem ctx
-          have h3 := inlineTailLoop_sim deny fuel
+          have h3 := inlineTailLoopWith_sim deny fuel skipFns
             (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
               (sim_eq_comp (eval_mono _ args mem ctx) h2
                 (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
-        · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
+        · exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock]; omega)
+            (inlineTailLoopWith_sim deny fuel (skipFns.insert fi) p args mem ctx)
 
-theorem inlineHelpersLoop_wellFormed (deny : CopyDeny) : ∀ (fuel : Nat) {p : Program},
-    p.wellFormed = true → (inlineHelpersLoop deny fuel p).wellFormed = true
-  | 0, _, hwf => hwf
-  | fuel + 1, p, hwf => by
-      unfold inlineHelpersLoop
+theorem inlineTailLoop_sim (deny : CopyDeny) (fuel : Nat) (p : Program)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq (inlineClock fuel)
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (inlineTailLoop deny fuel p) k args mem ctx) :=
+  inlineTailLoopWith_sim deny fuel .leaf p args mem ctx
+
+private theorem inlineHelpersLoopWith_wellFormed (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) {p : Program},
+    p.wellFormed = true → (inlineHelpersLoopWith deny fuel skipFns p).wellFormed = true
+  | 0, _, _, hwf => hwf
+  | fuel + 1, skipFns, p, hwf => by
+      unfold inlineHelpersLoopWith
       split
       · exact hwf
       · rename_i fi blk pos _
         dsimp only
         split
-        · exact inlineHelpersLoop_wellFormed deny fuel
+        · exact inlineHelpersLoopWith_wellFormed deny fuel skipFns
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => inlineCallSite_sameIfaceAt h)))
-        · exact hwf
+        · exact inlineHelpersLoopWith_wellFormed deny fuel (skipFns.insert fi) hwf
 
-theorem inlineHelpersLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
+theorem inlineHelpersLoop_wellFormed (deny : CopyDeny) (fuel : Nat) {p : Program}
+    (hwf : p.wellFormed = true) : (inlineHelpersLoop deny fuel p).wellFormed = true :=
+  inlineHelpersLoopWith_wellFormed deny fuel .leaf hwf
+
+private theorem inlineHelpersLoopWith_sim (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq (inlineClock fuel)
       (fun k => eval p k args mem ctx)
-      (fun k => eval (inlineHelpersLoop deny fuel p) k args mem ctx)
-  | 0, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
-  | fuel + 1, p, args, mem, ctx => by
-      unfold inlineHelpersLoop
+      (fun k => eval (inlineHelpersLoopWith deny fuel skipFns p) k args mem ctx)
+  | 0, _, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, skipFns, p, args, mem, ctx => by
+      unfold inlineHelpersLoopWith
       split
       · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
       · rename_i fi blk pos _
@@ -3884,13 +3904,21 @@ theorem inlineHelpersLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
             fun _ h => inlineCallSite_sim h args mem ctx
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi args mem ctx
-          have h3 := inlineHelpersLoop_sim deny fuel
+          have h3 := inlineHelpersLoopWith_sim deny fuel skipFns
             (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
               (sim_eq_comp (eval_mono _ args mem ctx) h2
                 (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
-        · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
+        · exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock]; omega)
+            (inlineHelpersLoopWith_sim deny fuel (skipFns.insert fi) p args mem ctx)
+
+theorem inlineHelpersLoop_sim (deny : CopyDeny) (fuel : Nat) (p : Program)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq (inlineClock fuel)
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (inlineHelpersLoop deny fuel p) k args mem ctx) :=
+  inlineHelpersLoopWith_sim deny fuel .leaf p args mem ctx
 
 theorem versionOddFuncLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
     p.wellFormed = true → (versionOddFuncLoop fuel doneFns p).wellFormed = true
@@ -3905,7 +3933,7 @@ theorem versionOddFuncLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) 
         · exact versionOddFuncLoop_wellFormed fuel (doneFns.insert fi)
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => versionOddFuncSite_sameIfaceAt h)))
-        · exact hwf
+        · exact versionOddFuncLoop_wellFormed fuel (doneFns.insert fi) hwf
 
 theorem versionOddFuncLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
@@ -3930,7 +3958,7 @@ theorem versionOddFuncLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Pr
           exact sim_eq_comp (eval_mono _ args mem ctx) h1
             (sim_eq_comp (eval_mono _ args mem ctx) h2
               (sim_eq_comp (eval_mono _ args mem ctx) h2m h3))
-        · exact Sem.Sim.refl (fun _ => rfl) _
+        · exact versionOddFuncLoop_sim fuel (doneFns.insert fi) p args mem ctx
 
 theorem versionOddLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
     p.wellFormed = true → (versionOddLoop fuel doneFns p).wellFormed = true
@@ -3945,7 +3973,7 @@ theorem versionOddLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p :
         · exact versionOddLoop_wellFormed fuel (doneFns.insert fi)
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h' => versionOddLoopSite_sameIfaceAt h')))
-        · exact hwf
+        · exact versionOddLoop_wellFormed fuel (doneFns.insert fi) hwf
 
 theorem versionOddLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
@@ -3970,7 +3998,7 @@ theorem versionOddLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Progra
           exact sim_eq_comp (eval_mono _ args mem ctx) h1
             (sim_eq_comp (eval_mono _ args mem ctx) h2
               (sim_eq_comp (eval_mono _ args mem ctx) h2m h3))
-        · exact Sem.Sim.refl (fun _ => rfl) _
+        · exact versionOddLoop_sim fuel (doneFns.insert fi) p args mem ctx
 
 private theorem ifConvFuncLoop_sameIfaceAt : ∀ (fuel : Nat) (p : Program) (fi : FunId),
     SameIfaceAt p (ifConvFuncLoop fuel p fi) fi
@@ -4106,29 +4134,35 @@ theorem ifConvLoop_sim : ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program)
           exact sim_eq_comp (eval_mono _ args mem ctx) h1 h2
         · exact ifConvLoop_sim fuel (skipFns.insert fi) p args mem ctx
 
-theorem inlineSelfLoop_wellFormed : ∀ (fuel : Nat) (counts : Src.NatMap Nat) {p : Program},
-    p.wellFormed = true → (inlineSelfLoop fuel counts p).wellFormed = true
-  | 0, _, _, hwf => hwf
-  | fuel + 1, counts, p, hwf => by
-      unfold inlineSelfLoop
+private theorem inlineSelfLoopWith_wellFormed :
+    ∀ (fuel : Nat) (counts : Src.NatMap Nat) (skipFns : Src.NatSet) {p : Program},
+    p.wellFormed = true → (inlineSelfLoopWith fuel counts skipFns p).wellFormed = true
+  | 0, _, _, _, hwf => hwf
+  | fuel + 1, counts, skipFns, p, hwf => by
+      unfold inlineSelfLoopWith
       split
       · exact hwf
       · rename_i fi blk pos _
         dsimp only
         split
-        · exact inlineSelfLoop_wellFormed fuel (counts.insert fi (counts.getD fi 0 + 1))
+        · exact inlineSelfLoopWith_wellFormed fuel (counts.insert fi (counts.getD fi 0 + 1)) skipFns
             (slowExitStep_wellFormed (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => inlineCallSite_sameIfaceAt h))))
-        · exact hwf
+        · exact inlineSelfLoopWith_wellFormed fuel counts (skipFns.insert fi) hwf
 
-theorem inlineSelfLoop_sim : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Program)
+theorem inlineSelfLoop_wellFormed (fuel : Nat) (counts : Src.NatMap Nat) {p : Program}
+    (hwf : p.wellFormed = true) : (inlineSelfLoop fuel counts p).wellFormed = true :=
+  inlineSelfLoopWith_wellFormed fuel counts .leaf hwf
+
+private theorem inlineSelfLoopWith_sim :
+    ∀ (fuel : Nat) (counts : Src.NatMap Nat) (skipFns : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq (inlineClock fuel)
       (fun k => eval p k args mem ctx)
-      (fun k => eval (inlineSelfLoop fuel counts p) k args mem ctx)
-  | 0, _, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
-  | fuel + 1, counts, p, args, mem, ctx => by
-      unfold inlineSelfLoop
+      (fun k => eval (inlineSelfLoopWith fuel counts skipFns p) k args mem ctx)
+  | 0, _, _, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, counts, skipFns, p, args, mem, ctx => by
+      unfold inlineSelfLoopWith
       split
       · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
       · rename_i fi blk pos _
@@ -4140,14 +4174,22 @@ theorem inlineSelfLoop_sim : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Pro
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi args mem ctx
           have h2s := slowExitStep_sim (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) fi args mem ctx
-          have h3 := inlineSelfLoop_sim fuel (counts.insert fi (counts.getD fi 0 + 1))
+          have h3 := inlineSelfLoopWith_sim fuel (counts.insert fi (counts.getD fi 0 + 1)) skipFns
             (slowExitStep (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
               (sim_eq_comp (eval_mono _ args mem ctx) h2
                 (sim_eq_comp (eval_mono _ args mem ctx) h2m
                   (sim_eq_comp (eval_mono _ args mem ctx) h2s h3))))
-        · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
+        · exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock]; omega)
+            (inlineSelfLoopWith_sim fuel counts (skipFns.insert fi) p args mem ctx)
+
+theorem inlineSelfLoop_sim (fuel : Nat) (counts : Src.NatMap Nat) (p : Program)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq (inlineClock fuel)
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (inlineSelfLoop fuel counts p) k args mem ctx) :=
+  inlineSelfLoopWith_sim fuel counts .leaf p args mem ctx
 
 theorem unrollLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
     p.wellFormed = true → (unrollLoop fuel doneFns p).wellFormed = true
@@ -4163,8 +4205,8 @@ theorem unrollLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Pro
           · exact unrollLoop_wellFormed fuel (doneFns.insert fi)
               (mergeJumpAt_wellFormed (runLocalAt_wellFormed
                 (acceptFuncStep_wellFormed hwf fun _ h' => unrollLoopSite_sameIfaceAt h')))
-          · exact hwf
-        · exact hwf
+          · exact unrollLoop_wellFormed fuel (doneFns.insert fi) hwf
+        · exact unrollLoop_wellFormed fuel (doneFns.insert fi) hwf
 
 theorem unrollLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
@@ -4196,8 +4238,10 @@ theorem unrollLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
               (sim_eq_comp (eval_mono _ args mem ctx) h1
                 (sim_eq_comp (eval_mono _ args mem ctx) h2
                   (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
-          · exact sim_refl_clock (eval_mono p args mem ctx) (unrollClock_ge (fuel + 1))
-        · exact sim_refl_clock (eval_mono p args mem ctx) (unrollClock_ge (fuel + 1))
+          · exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [unrollClock]; omega)
+              (unrollLoop_sim fuel (doneFns.insert fi) p args mem ctx)
+        · exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [unrollClock]; omega)
+            (unrollLoop_sim fuel (doneFns.insert fi) p args mem ctx)
 
 /-- `Lir.Opt.loopStages` (`runLoopVersion`, then the jump coalescing) preserves `wellFormed`. -/
 theorem loopStages_wellFormed {p : Program} (hwf : p.wellFormed = true) :
@@ -4450,11 +4494,12 @@ private theorem sinkLoadPassLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.Nat
       · rename_i fi _
         exact (sinkLoadAt_sameIface p fi).trans (sinkLoadPassLoop_sameIface fuel (doneFns.insert fi) _)
 
-private theorem inlineTailLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program),
-    SameIface p (inlineTailLoop deny fuel p)
-  | 0, p => SameIface.refl p
-  | fuel + 1, p => by
-      unfold inlineTailLoop
+private theorem inlineTailLoopWith_sameIface (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program),
+    SameIface p (inlineTailLoopWith deny fuel skipFns p)
+  | 0, _, p => SameIface.refl p
+  | fuel + 1, skipFns, p => by
+      unfold inlineTailLoopWith
       split
       · exact SameIface.refl p
       · rename_i fi blk _
@@ -4462,14 +4507,19 @@ private theorem inlineTailLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat) (p
         split
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => inlineTailSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
-            (inlineTailLoop_sameIface deny fuel _)
-        · exact SameIface.refl p
+            (inlineTailLoopWith_sameIface deny fuel skipFns _)
+        · exact inlineTailLoopWith_sameIface deny fuel (skipFns.insert fi) p
 
-private theorem inlineHelpersLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program),
-    SameIface p (inlineHelpersLoop deny fuel p)
-  | 0, p => SameIface.refl p
-  | fuel + 1, p => by
-      unfold inlineHelpersLoop
+private theorem inlineTailLoop_sameIface (deny : CopyDeny) (fuel : Nat) (p : Program) :
+    SameIface p (inlineTailLoop deny fuel p) :=
+  inlineTailLoopWith_sameIface deny fuel .leaf p
+
+private theorem inlineHelpersLoopWith_sameIface (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program),
+    SameIface p (inlineHelpersLoopWith deny fuel skipFns p)
+  | 0, _, p => SameIface.refl p
+  | fuel + 1, skipFns, p => by
+      unfold inlineHelpersLoopWith
       split
       · exact SameIface.refl p
       · rename_i fi blk pos _
@@ -4477,8 +4527,12 @@ private theorem inlineHelpersLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat)
         split
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => inlineCallSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
-            (inlineHelpersLoop_sameIface deny fuel _)
-        · exact SameIface.refl p
+            (inlineHelpersLoopWith_sameIface deny fuel skipFns _)
+        · exact inlineHelpersLoopWith_sameIface deny fuel (skipFns.insert fi) p
+
+private theorem inlineHelpersLoop_sameIface (deny : CopyDeny) (fuel : Nat) (p : Program) :
+    SameIface p (inlineHelpersLoop deny fuel p) :=
+  inlineHelpersLoopWith_sameIface deny fuel .leaf p
 
 private theorem versionOddFuncLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
     SameIface p (versionOddFuncLoop fuel doneFns p)
@@ -4493,7 +4547,7 @@ private theorem versionOddFuncLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.N
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => versionOddFuncSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
             (versionOddFuncLoop_sameIface fuel (doneFns.insert fi) _)
-        · exact SameIface.refl p
+        · exact versionOddFuncLoop_sameIface fuel (doneFns.insert fi) p
 
 private theorem versionOddLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
     SameIface p (versionOddLoop fuel doneFns p)
@@ -4508,7 +4562,7 @@ private theorem versionOddLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSe
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => versionOddLoopSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
             (versionOddLoop_sameIface fuel (doneFns.insert fi) _)
-        · exact SameIface.refl p
+        · exact versionOddLoop_sameIface fuel (doneFns.insert fi) p
 
 private theorem ifConvLoop_sameIface : ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program),
     SameIface p (ifConvLoop fuel skipFns p)
@@ -4523,11 +4577,12 @@ private theorem ifConvLoop_sameIface : ∀ (fuel : Nat) (skipFns : Src.NatSet) (
         · exact (ifConvDiamondStep_sameIfaceAt p fi b).1.trans (ifConvLoop_sameIface fuel skipFns _)
         · exact ifConvLoop_sameIface fuel (skipFns.insert fi) p
 
-private theorem inlineSelfLoop_sameIface : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Program),
-    SameIface p (inlineSelfLoop fuel counts p)
-  | 0, _, p => SameIface.refl p
-  | fuel + 1, counts, p => by
-      unfold inlineSelfLoop
+private theorem inlineSelfLoopWith_sameIface :
+    ∀ (fuel : Nat) (counts : Src.NatMap Nat) (skipFns : Src.NatSet) (p : Program),
+    SameIface p (inlineSelfLoopWith fuel counts skipFns p)
+  | 0, _, _, p => SameIface.refl p
+  | fuel + 1, counts, skipFns, p => by
+      unfold inlineSelfLoopWith
       split
       · exact SameIface.refl p
       · rename_i fi blk pos _
@@ -4536,8 +4591,12 @@ private theorem inlineSelfLoop_sameIface : ∀ (fuel : Nat) (counts : Src.NatMap
         · exact ((((acceptFuncStep_sameIfaceAt fun _ h => inlineCallSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
             (slowExitStep_sameIface _ fi)).trans
-            (inlineSelfLoop_sameIface fuel (counts.insert fi (counts.getD fi 0 + 1)) _)
-        · exact SameIface.refl p
+            (inlineSelfLoopWith_sameIface fuel (counts.insert fi (counts.getD fi 0 + 1)) skipFns _)
+        · exact inlineSelfLoopWith_sameIface fuel counts (skipFns.insert fi) p
+
+private theorem inlineSelfLoop_sameIface (fuel : Nat) (counts : Src.NatMap Nat) (p : Program) :
+    SameIface p (inlineSelfLoop fuel counts p) :=
+  inlineSelfLoopWith_sameIface fuel counts .leaf p
 
 private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
     SameIface p (unrollLoop fuel doneFns p)
@@ -4553,8 +4612,8 @@ private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (
           · exact (((acceptFuncStep_sameIfaceAt fun _ h => unrollLoopSite_sameIfaceAt h).1.trans
               (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
               (unrollLoop_sameIface fuel (doneFns.insert fi) _)
-          · exact SameIface.refl p
-        · exact SameIface.refl p
+          · exact unrollLoop_sameIface fuel (doneFns.insert fi) p
+        · exact unrollLoop_sameIface fuel (doneFns.insert fi) p
 
 theorem stripMine4LoopSite_sameIface {p q : Program} {fi ph h b ivIdx step : Nat}
     (hsm : stripMine4LoopSite p fi ph h b ivIdx step = some q) : SameIface p q := by
@@ -4984,16 +5043,19 @@ private theorem findNextSinkLoadFunc_withMain (doneFns : Src.NatSet) (p : Progra
     findNextSinkLoadFunc doneFns { p with main := g } = findNextSinkLoadFunc doneFns p := by
   cases p; unfold findNextSinkLoadFunc; rfl
 
-private theorem findNextTailHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny) :
-    findNextTailHelperSite { p with main := g } deny = findNextTailHelperSite p deny := by
+private theorem findNextTailHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny)
+    (skipFns : Src.NatSet) :
+    findNextTailHelperSite { p with main := g } deny skipFns = findNextTailHelperSite p deny skipFns := by
   cases p; unfold findNextTailHelperSite findTailHelperSite; rfl
 
-private theorem findNextHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny) :
-    findNextHelperSite { p with main := g } deny = findNextHelperSite p deny := by
+private theorem findNextHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny)
+    (skipFns : Src.NatSet) :
+    findNextHelperSite { p with main := g } deny skipFns = findNextHelperSite p deny skipFns := by
   cases p; unfold findNextHelperSite findHelperCallSite; rfl
 
-private theorem findNextSelfSite_withMain (counts : Src.NatMap Nat) (p : Program) (g : FunId) :
-    findNextSelfSite counts { p with main := g } = findNextSelfSite counts p := by
+private theorem findNextSelfSite_withMain (counts : Src.NatMap Nat) (p : Program) (g : FunId)
+    (skipFns : Src.NatSet) :
+    findNextSelfSite counts { p with main := g } skipFns = findNextSelfSite counts p skipFns := by
   cases p; unfold findNextSelfSite findSelfCallSite; rfl
 
 private theorem findNextVersionOddSite_withMain (doneFns : Src.NatSet) (p : Program) (g : FunId) :
@@ -5298,15 +5360,16 @@ private theorem versionOddFuncLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.Na
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
             exact versionOddFuncLoop_withMain fuel (doneFns.insert fi) _ g
-          · rfl
+          · exact versionOddFuncLoop_withMain fuel (doneFns.insert fi) p g
 
-private theorem inlineTailLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program) (g : FunId),
-    inlineTailLoop deny fuel { p with main := g } = { inlineTailLoop deny fuel p with main := g }
-  | 0, _, _ => rfl
-  | fuel + 1, p, g => by
-      unfold inlineTailLoop
+private theorem inlineTailLoopWith_withMain (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (g : FunId),
+    inlineTailLoopWith deny fuel skipFns { p with main := g } = { inlineTailLoopWith deny fuel skipFns p with main := g }
+  | 0, _, _, _ => rfl
+  | fuel + 1, skipFns, p, g => by
+      unfold inlineTailLoopWith
       rw [findNextTailHelperSite_withMain]
-      cases findNextTailHelperSite p deny with
+      cases findNextTailHelperSite p deny skipFns with
       | none => rfl
       | some site =>
           obtain ⟨fi, blk⟩ := site
@@ -5315,16 +5378,21 @@ private theorem inlineTailLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) (p 
           dsimp only
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
-            exact inlineTailLoop_withMain deny fuel _ g
-          · rfl
+            exact inlineTailLoopWith_withMain deny fuel skipFns _ g
+          · exact inlineTailLoopWith_withMain deny fuel (skipFns.insert fi) p g
 
-private theorem inlineHelpersLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program) (g : FunId),
-    inlineHelpersLoop deny fuel { p with main := g } = { inlineHelpersLoop deny fuel p with main := g }
-  | 0, _, _ => rfl
-  | fuel + 1, p, g => by
-      unfold inlineHelpersLoop
+private theorem inlineTailLoop_withMain (deny : CopyDeny) (fuel : Nat) (p : Program) (g : FunId) :
+    inlineTailLoop deny fuel { p with main := g } = { inlineTailLoop deny fuel p with main := g } :=
+  inlineTailLoopWith_withMain deny fuel .leaf p g
+
+private theorem inlineHelpersLoopWith_withMain (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (g : FunId),
+    inlineHelpersLoopWith deny fuel skipFns { p with main := g } = { inlineHelpersLoopWith deny fuel skipFns p with main := g }
+  | 0, _, _, _ => rfl
+  | fuel + 1, skipFns, p, g => by
+      unfold inlineHelpersLoopWith
       rw [findNextHelperSite_withMain]
-      cases findNextHelperSite p deny with
+      cases findNextHelperSite p deny skipFns with
       | none => rfl
       | some site =>
           obtain ⟨fi, blk, pos⟩ := site
@@ -5333,8 +5401,12 @@ private theorem inlineHelpersLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) 
           dsimp only
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
-            exact inlineHelpersLoop_withMain deny fuel _ g
-          · rfl
+            exact inlineHelpersLoopWith_withMain deny fuel skipFns _ g
+          · exact inlineHelpersLoopWith_withMain deny fuel (skipFns.insert fi) p g
+
+private theorem inlineHelpersLoop_withMain (deny : CopyDeny) (fuel : Nat) (p : Program) (g : FunId) :
+    inlineHelpersLoop deny fuel { p with main := g } = { inlineHelpersLoop deny fuel p with main := g } :=
+  inlineHelpersLoopWith_withMain deny fuel .leaf p g
 
 private theorem versionOddLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
     versionOddLoop fuel doneFns { p with main := g } = { versionOddLoop fuel doneFns p with main := g }
@@ -5352,7 +5424,7 @@ private theorem versionOddLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
             exact versionOddLoop_withMain fuel (doneFns.insert fi) _ g
-          · rfl
+          · exact versionOddLoop_withMain fuel (doneFns.insert fi) p g
 
 private theorem ifConvLoop_withMain : ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (g : FunId),
     ifConvLoop fuel skipFns { p with main := g } = { ifConvLoop fuel skipFns p with main := g }
@@ -5371,13 +5443,14 @@ private theorem ifConvLoop_withMain : ∀ (fuel : Nat) (skipFns : Src.NatSet) (p
           · exact ifConvLoop_withMain fuel skipFns _ g
           · exact ifConvLoop_withMain fuel (skipFns.insert fi) _ g
 
-private theorem inlineSelfLoop_withMain : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Program) (g : FunId),
-    inlineSelfLoop fuel counts { p with main := g } = { inlineSelfLoop fuel counts p with main := g }
-  | 0, _, _, _ => rfl
-  | fuel + 1, counts, p, g => by
-      unfold inlineSelfLoop
+private theorem inlineSelfLoopWith_withMain :
+    ∀ (fuel : Nat) (counts : Src.NatMap Nat) (skipFns : Src.NatSet) (p : Program) (g : FunId),
+    inlineSelfLoopWith fuel counts skipFns { p with main := g } = { inlineSelfLoopWith fuel counts skipFns p with main := g }
+  | 0, _, _, _, _ => rfl
+  | fuel + 1, counts, skipFns, p, g => by
+      unfold inlineSelfLoopWith
       rw [findNextSelfSite_withMain]
-      cases findNextSelfSite counts p with
+      cases findNextSelfSite counts p skipFns with
       | none => rfl
       | some site =>
           obtain ⟨fi, blk, pos⟩ := site
@@ -5386,8 +5459,12 @@ private theorem inlineSelfLoop_withMain : ∀ (fuel : Nat) (counts : Src.NatMap 
           dsimp only
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain, slowExitStep_withMain]
-            exact inlineSelfLoop_withMain fuel (counts.insert fi (counts.getD fi 0 + 1)) _ g
-          · rfl
+            exact inlineSelfLoopWith_withMain fuel (counts.insert fi (counts.getD fi 0 + 1)) skipFns _ g
+          · exact inlineSelfLoopWith_withMain fuel counts (skipFns.insert fi) p g
+
+private theorem inlineSelfLoop_withMain (fuel : Nat) (counts : Src.NatMap Nat) (p : Program) (g : FunId) :
+    inlineSelfLoop fuel counts { p with main := g } = { inlineSelfLoop fuel counts p with main := g } :=
+  inlineSelfLoopWith_withMain fuel counts .leaf p g
 
 private theorem unrollLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
     unrollLoop fuel doneFns { p with main := g } = { unrollLoop fuel doneFns p with main := g }
@@ -5406,8 +5483,8 @@ private theorem unrollLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p
             split
             · rw [runLocalAt_withMain, mergeJumpAt_withMain]
               exact unrollLoop_withMain fuel (doneFns.insert fi) _ g
-            · rfl
-          · rfl
+            · exact unrollLoop_withMain fuel (doneFns.insert fi) p g
+          · exact unrollLoop_withMain fuel (doneFns.insert fi) p g
 
 /-- The last two stages of `run` (`loopStages`: `runLoopVersion`, then the jump coalescing on the
 functions it changed) commute with retargeting `main`. -/

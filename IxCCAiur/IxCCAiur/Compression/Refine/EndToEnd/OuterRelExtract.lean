@@ -5,6 +5,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterExtract
 import IxCCAiur.Compression.Refine.EndToEnd.AcceptedSoundFixed
 
 set_option autoImplicit false
+attribute [local irreducible] npowRec
 set_option exponentiation.threshold 300
 
 /-! # Unified 1-Hop Relativized-ROM Outer-to-Inner Extraction (`Refine.EndToEnd.OuterRelExtract`)
@@ -1889,8 +1890,9 @@ theorem outer_relativized_extract_dependentInner_core {AttO : Type}
       dsimp only [repack, R_inner] at hbad
       exact badLog_entryWeak_to_logInvalid (hvA r.1.1) hvV (hwA r.1.1) (hckA r.1.1) (hksA r.1.1)
         hwV hckV hksV (innerChildren r.1.1) (innerCalls r.1.1) hbad
-    exact (prob_mono hmono (afterSetup setupAV (jointInnerAdv specO adv output)) []).trans
-      (hdep _ (jointInnerAdv specO adv output) Qin WVin WAin hQIn hWVIn hWAIn)
+    have hpm := prob_mono hmono (afterSetup setupAV (jointInnerAdv specO adv output)) []
+    have hdp := hdep _ (jointInnerAdv specO adv output) Qin WVin WAin hQIn hWVIn hWAIn
+    exact hpm.trans hdp
   have hlogBound : prob (fun out l =>
       let Rcur := R out.1.1.1.1
       specO.OuterAccepts out.1.1.2 (output (out.1.1.1, out.1.2)) l ∧
@@ -1984,13 +1986,14 @@ theorem outer_relativized_extract_dependentInner_core {AttO : Type}
     · exact Or.inl ⟨hOA, hlog, hfail⟩
     · exact Or.inr ⟨hcon, hlog⟩
   refine hsplitR.trans (add_le_add ?_ hunlog)
-  exact (prob_resolveWith_fst (E := fun out l =>
+  rw [prob_resolveWith_fst (E := fun out l =>
     let Rcur := R out.1.1.1.1
     specO.OuterAccepts out.1.1.2 (output (out.1.1.1, out.1.2)) l ∧
     ValidTreeCallsLogged Rcur l (rootOf out) (1 + d) ∧
     ∃ p n, p.length ≤ 1 + d ∧
       nodeAt Rcur.children l (rootOf out) p = some n ∧
-      ¬ RelativizedValid Rcur l n) E₃ _).trans_le hlogBound
+      ¬ RelativizedValid Rcur l n)]
+  exact hlogBound
 
 /-! ## Section 4: `FixedIxvmKey` Specializations (Inner `AcceptedSound` Discharged) -/
 

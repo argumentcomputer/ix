@@ -200,7 +200,7 @@ theorem canon_of_nodes {tbl : FlatIxvmTables} {base start rem w : Nat}
       apply nodes
       assumption
 
-/-- info: 'Refine.Aggr.FixedScan.canon_of_nodes' depends on axioms: [propext] -/
+/-- info: 'Refine.Aggr.FixedScan.canon_of_nodes' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms canon_of_nodes
 
@@ -287,7 +287,7 @@ private theorem finish {a b : Option Nat} {x y c w m sub z r rwv : SourceValue F
     subst m sub <;> obtain ⟨rfl, _⟩ := StarkVerifier.fields_is_zero isZero.erase <;>
     rw [StarkVerifier.mul_field] at flag <;> cases flag <;>
     rw [StarkVerifier.mul_field] at prod <;> cases prod <;>
-    try simp [readWidth, FixedScan.value, natV]
+    simp [readWidth, FixedScan.value, natV]
   rename_i n m ht
   have iff : (n : F) = 16 ↔ n = 16 := by
     constructor

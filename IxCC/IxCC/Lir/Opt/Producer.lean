@@ -433,7 +433,7 @@ def mergeJumpPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : 
   let fis := ((hotFuncOrder p.funcs).filter fun fi =>
     !doneFns.contains fi &&
       match p.funcs[fi]? with
-      | some F => F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome
+      | some F => F.blocks.size ≤ 6000 && (findMergeJumpSiteDriver F).isSome
       | none => false).take fuel
   let (q, s) := specPassT mergeJumpAtT fis p
   (q, acc ++ s)
@@ -470,7 +470,7 @@ def sinkLoadPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : S
   let fis := ((hotFuncOrder p.funcs).filter fun fi =>
     !doneFns.contains fi &&
       match p.funcs[fi]? with
-      | some F => F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome
+      | some F => F.blocks.size ≤ 3000 && (findSinkLoadSite F).isSome
       | none => false).take fuel
   let (q, s) := specPassT sinkLoadAtT fis p
   (q, acc ++ s)
@@ -512,30 +512,30 @@ def versionOddFuncLoopT : Nat → Src.NatSet → Program → Steps → Program �
       | none => (p, acc)
       | some (fi, oddParams) =>
           match structStepT p fi (.versionOddFunc fi oddParams) with
-          | none => (p, acc)
+          | none => versionOddFuncLoopT fuel (doneFns.insert fi) p acc
           | some (q, s) => versionOddFuncLoopT fuel (doneFns.insert fi) q (acc ++ s)
 
 /-- `inlineTailLoop deny` with its steps. -/
-def inlineTailLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps
-  | 0, p, acc => (p, acc)
-  | fuel + 1, p, acc =>
-      match findNextTailHelperSite p deny with
+def inlineTailLoopT (deny : CopyDeny) : Nat → Src.NatSet → Program → Steps → Program × Steps
+  | 0, _, p, acc => (p, acc)
+  | fuel + 1, skipFns, p, acc =>
+      match findNextTailHelperSite p deny skipFns with
       | none => (p, acc)
       | some (fi, blk) =>
           match structStepT p fi (.inlineTail fi blk) with
-          | none => (p, acc)
-          | some (q, s) => inlineTailLoopT deny fuel q (acc ++ s)
+          | none => inlineTailLoopT deny fuel (skipFns.insert fi) p acc
+          | some (q, s) => inlineTailLoopT deny fuel skipFns q (acc ++ s)
 
 /-- `inlineHelpersLoop deny` with its steps. -/
-def inlineHelpersLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps
-  | 0, p, acc => (p, acc)
-  | fuel + 1, p, acc =>
-      match findNextHelperSite p deny with
+def inlineHelpersLoopT (deny : CopyDeny) : Nat → Src.NatSet → Program → Steps → Program × Steps
+  | 0, _, p, acc => (p, acc)
+  | fuel + 1, skipFns, p, acc =>
+      match findNextHelperSite p deny skipFns with
       | none => (p, acc)
       | some (fi, blk, pos) =>
           match structStepT p fi (.inlineCall fi blk pos) with
-          | none => (p, acc)
-          | some (q, s) => inlineHelpersLoopT deny fuel q (acc ++ s)
+          | none => inlineHelpersLoopT deny fuel (skipFns.insert fi) p acc
+          | some (q, s) => inlineHelpersLoopT deny fuel skipFns q (acc ++ s)
 
 /-- `versionOddLoop` with its steps. -/
 def versionOddLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
@@ -545,7 +545,7 @@ def versionOddLoopT : Nat → Src.NatSet → Program → Steps → Program × St
       | none => (p, acc)
       | some (fi, h, idxs, outers) =>
           match structStepT p fi (.versionOddLoop fi h idxs outers) with
-          | none => (p, acc)
+          | none => versionOddLoopT fuel (doneFns.insert fi) p acc
           | some (q, s) => versionOddLoopT fuel (doneFns.insert fi) q (acc ++ s)
 
 /-- `ifConvFuncLoop` with its steps. -/
@@ -634,18 +634,18 @@ def ifConvLoopT (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (acc : Steps) 
 
 /-- `inlineSelfLoop` with its steps, running `slowExitStepT` after each peel so cold slow returns
 from inlined versioned copies split out of the caller's hot continuation. -/
-def inlineSelfLoopT : Nat → Src.NatMap Nat → Program → Steps → Program × Steps
-  | 0, _, p, acc => (p, acc)
-  | fuel + 1, counts, p, acc =>
-      match findNextSelfSite counts p with
+def inlineSelfLoopT : Nat → Src.NatMap Nat → Src.NatSet → Program → Steps → Program × Steps
+  | 0, _, _, p, acc => (p, acc)
+  | fuel + 1, counts, skipFns, p, acc =>
+      match findNextSelfSite counts p skipFns with
       | none => (p, acc)
       | some (fi, blk, pos) =>
           match structStepT p fi (.inlineCall fi blk pos) with
-          | none => (p, acc)
+          | none => inlineSelfLoopT fuel counts (skipFns.insert fi) p acc
           | some (q, s) =>
               let (q1, s1) := slowExitStepT q fi
               let counts' := counts.insert fi (counts.getD fi 0 + 1)
-              inlineSelfLoopT fuel counts' q1 (acc ++ s ++ s1)
+              inlineSelfLoopT fuel counts' skipFns q1 (acc ++ s ++ s1)
 
 /-- `unrollLoop` with its steps. -/
 def unrollLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
@@ -656,9 +656,9 @@ def unrollLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
       | some (fi, h, U) =>
           if 1 ≤ U && U ≤ 4 then
             match structStepT p fi (.unroll fi h U) with
-            | none => (p, acc)
+            | none => unrollLoopT fuel (doneFns.insert fi) p acc
             | some (q, s) => unrollLoopT fuel (doneFns.insert fi) q (acc ++ s)
-          else (p, acc)
+          else unrollLoopT fuel (doneFns.insert fi) p acc
 
 /-- Apply per-function validated candidates `pair i = (G, some pl)` to every function at once.
 Each function's candidate computation and plan coding reads only `p` and `fi`, so they run in
@@ -863,12 +863,12 @@ def runTracedReport (p : Program) (deny : CopyDeny) : Program × Trace × List T
   let (p1s, s1s) := slowExitPassT (List.range p1.funcs.size) p1
   let (p1m, s1m) := mergeJumpPassLoopT mergeJumpPassFuel .leaf p1s #[]
   let (p1v, s1v) := versionOddFuncLoopT versionOddFuncFuel .leaf p1m #[]
-  let (p2, s2) := inlineTailLoopT deny tailInlineFuel p1v #[]
-  let (p3, s3) := inlineHelpersLoopT deny helperInlineFuel p2 #[]
+  let (p2, s2) := inlineTailLoopT deny tailInlineFuel .leaf p1v #[]
+  let (p3, s3) := inlineHelpersLoopT deny helperInlineFuel .leaf p2 #[]
   let (p3t, s3t) := tailLoopPassT (List.range p.funcs.size) p3
   let (p4, s4) := versionOddLoopT versionOddFuel .leaf p3t #[]
   let (p5, s5) := ifConvLoopT ifConvFuel .leaf p4 #[]
-  let (p6, s6) := inlineSelfLoopT selfInlineFuel .leaf p5 #[]
+  let (p6, s6) := inlineSelfLoopT selfInlineFuel .leaf .leaf p5 #[]
   let (p7, s7) := unrollLoopT unrollFuel .leaf p6 #[]
   let (p8, s8) := sinkLoadPassLoopT sinkLoadPassFuel .leaf p7 #[]
   let (p9, s9) := loopStagesT p8

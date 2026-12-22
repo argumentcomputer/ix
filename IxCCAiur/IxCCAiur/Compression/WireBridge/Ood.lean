@@ -415,6 +415,8 @@ theorem circuitOk_bridge {circ : StarkWire.SysCircuit} {kc : KeyCircuit} (hc : C
   have hqd : quotientDegreeOf circ.maxDegree = kc.toCircuit.quotientDegree := by
     rw [hmdeg]; exact quotientDegreeOf_eq hmd
   rw [hqd] at heq
-  exact (GoldilocksExt3.beq_iff_toModel _ _).mpr heq
+  rw [circuitOk.eq_def]
+  rw [GoldilocksExt3.beq_iff_toModel]
+  exact heq
 
 end WireBridge

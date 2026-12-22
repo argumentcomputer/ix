@@ -49,6 +49,7 @@ and outer STARK compression (BOTH transparent `OuterCompact` AND hiding/ZK `Oute
 -/
 
 set_option autoImplicit false
+set_option maxRecDepth 4000
 
 namespace Refine.EndToEnd.FrontendOuterE2E
 

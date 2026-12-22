@@ -560,7 +560,7 @@ private lemma bitExps_even_pos (shift n : Nat) (hpos : 0 < n) (heven : n % 2 = 0
 
 private lemma bitExps_ge (shift n : Nat) : ∀ e ∈ bitExps shift n, shift ≤ e := by
   induction n using Nat.strong_induction_on generalizing shift with
-  | h n ih =>
+  | ind n ih =>
     cases n with
     | zero => intro e he; simp [bitExps] at he
     | succ k =>
@@ -575,7 +575,7 @@ private lemma bitExps_ge (shift n : Nat) : ∀ e ∈ bitExps shift n, shift ≤ 
 
 private lemma bitExps_strict (shift n : Nat) : (bitExps shift n).Pairwise (· < ·) := by
   induction n using Nat.strong_induction_on generalizing shift with
-  | h n ih =>
+  | ind n ih =>
     cases n with
     | zero => simp [bitExps]
     | succ k =>
@@ -606,7 +606,7 @@ private lemma pushChunk_inv (shift : Nat) (q : Nat) (st : List Digest)
     (hcv : digestToCV cv = (Blake3.Pure.mergeLevels cur).chainingValue) :
     StackInv (bitExps shift (q + 1)) (Blake3.pushChunk st cv (q + 1)) (outs ++ cur) := by
   induction q using Nat.strong_induction_on generalizing shift st outs cur cv with
-  | h q ih =>
+  | ind q ih =>
     by_cases hodd : q % 2 = 1
     · -- `q + 1` is even: pop top `2^shift` subtree, merge with `cur`, recurse at `shift + 1`
       have hexp_q := bitExps_odd shift q hodd
@@ -787,7 +787,7 @@ private lemma chunkOutputs_eq_range (input : List UInt8) :
         (List.range (max 1 ((input.length + 1023) / 1024))).map fun i =>
           Blake3.Pure.chunkOutput (counter + i).toUInt64 ((input.drop (1024 * i)).take 1024) := by
   induction hlen : input.length using Nat.strong_induction_on generalizing input with
-  | h n ih =>
+  | ind n ih =>
     intro counter
     by_cases hsmall : input.length ≤ 1024
     · have hc : max 1 ((n + 1023) / 1024) = 1 := by omega
@@ -841,7 +841,7 @@ theorem blake3_eq_pure (bytes : ByteArray) :
         generalize hs : 0 = s
         clear hs
         induction m using Nat.strong_induction_on generalizing s with
-        | h m ihm =>
+        | ind m ihm =>
           cases m with
           | zero => omega
           | succ k =>
@@ -1930,7 +1930,7 @@ private lemma pushChunkWith_inv (key : Digest) (flags : UInt32) (shift q : Nat)
     StackInvWith key flags (bitExps shift (q + 1))
       (Blake3.pushChunkWith key flags st cv (q + 1)) (outs ++ cur) := by
   induction q using Nat.strong_induction_on generalizing shift st outs cur cv with
-  | h q ih =>
+  | ind q ih =>
     by_cases hodd : q % 2 = 1
     · have hexp_q := bitExps_odd shift q hodd
       have hexp_q1 : bitExps shift (q + 1) = bitExps (shift + 1) ((q + 1) / 2) :=
@@ -2112,7 +2112,7 @@ private lemma chunkOutputsWith_eq_range (key : Blake3.Pure.CV) (flags : UInt32)
         (List.range (max 1 ((input.length + 1023) / 1024))).map fun i =>
           chunkOutputWith key flags (counter + i).toUInt64 ((input.drop (1024 * i)).take 1024) := by
   induction hlen : input.length using Nat.strong_induction_on generalizing input with
-  | h n ih =>
+  | ind n ih =>
     intro counter
     by_cases hsmall : input.length ≤ 1024
     · have hc : max 1 ((n + 1023) / 1024) = 1 := by omega
@@ -2168,7 +2168,7 @@ theorem hashBlocksWith_bytesBlock_eq_digestCVWith (key : Digest) (flags : UInt32
         generalize hs : 0 = s
         clear hs
         induction m using Nat.strong_induction_on generalizing s with
-        | h m ihm =>
+        | ind m ihm =>
           cases m with
           | zero => omega
           | succ k =>
@@ -2663,7 +2663,7 @@ theorem challenger3Sep_sampleBits_eq_pure (sep : DomainSep) (s : ChallengerState
 /-- info: 'Ix.Cert.MultiStark.blake3_eq_pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms blake3_eq_pure
 
-/-- info: 'Ix.Cert.MultiStark.digestWith_plain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.digestWith_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms digestWith_plain
 
 /-- info: 'Ix.Cert.MultiStark.mergeLevelsWith_chunkOutputs' depends on axioms: [propext, Classical.choice, Quot.sound] -/

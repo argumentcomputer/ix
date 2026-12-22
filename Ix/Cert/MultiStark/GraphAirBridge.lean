@@ -1338,7 +1338,7 @@ private theorem mapDomain_trimZeros_itemsLedger_apply {G : Type} [Field G] [Deci
         Finsupp.mapDomain trimZeros (itemsLedger rest) k from rfl, hih]
     by_cases hk : trimZeros it.2 = k
     · simp [hk]
-    · simp [hk]
+    · simp [hk, Ne.symm hk]
 
 /-- **Core LogUp Balance Transfer (`trimmed_ledger_zero_of_balanced`):**
 Whenever `CertiFri.Stark.Model.Balanced` holds on the `embed`-mapped lookup item list

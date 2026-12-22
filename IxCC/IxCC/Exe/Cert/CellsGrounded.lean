@@ -1,4 +1,5 @@
 import IxCC.Exe.Cert.CellsCheck
+import IxCC.Exe.Isa
 import IxCC.Exe.CertTrapFree
 import IxCC.CompileClaim
 import IxCC.Recheck.Codec.Hints
@@ -257,10 +258,78 @@ def buildCellsGroundedExe (inp : Recheck.Input) (rootSelection : List String)
   let bytes ← attachCellsGroundedTrailer core payload
   pure (bytes, claim)
 
+/-- Extract `(coreSz, payload)` via `X86.Exe.Cert.extractTrailer`, additionally rejecting any
+smuggled extra `PT_LOAD` segments: `PT_LOAD[0]` must be strictly RX (`flags = 5`, at `fileBase`,
+page-aligned), every remaining `PT_LOAD` must be either a valid page-aligned zero-filled RW
+segment (`flags = 6`, `offset = 0`, `fileSize = 0`, `0 < memorySize`, `< 2^47`) or at most one
+strictly read-only `.rodata` segment (`flags = 4`, at `rodataBase`, `fileSize = memorySize > 0`,
+page-aligned, contained within `[0, coreSz)`), and no two `PT_LOAD` segments may overlap. -/
+private def ptLoadsNonOverlapping : List X86.Exe.Read.ProgramHeader → Bool
+  | [] => true
+  | a :: rest =>
+    rest.all (fun b => a.address + a.memorySize ≤ b.address || b.address + b.memorySize ≤ a.address) &&
+    ptLoadsNonOverlapping rest
+
+/-- Check that `exeBytes` has no smuggled extra `PT_LOAD` segments beyond the standard
+RX file `PT_LOAD[0]`, at most one `PF_R` `.rodata` `PT_LOAD` inside `[0, coreSz)`, and
+page-aligned zero-filled RW `PT_LOAD` segments, with zero virtual-address overlaps. -/
+def checkStrictPtLoads (exeBytes : ByteArray) (coreSz : Nat) :
+    Except X86.Exe.Cert.CertError Unit := do
+  let some v := X86.Exe.Read.parse exeBytes
+    | throw (.badElf "unreadable ELF64 program headers")
+  let ptLoads := v.programs.filter fun ph => ph.kind == 1
+  let some ph0 := ptLoads.head? | throw (.badElf "missing PT_LOAD[0]")
+  unless ph0.flags == 5 && ph0.offset == 0 && ph0.address == X86.Exe.fileBase &&
+      ph0.fileSize == coreSz && ph0.memorySize == coreSz && ph0.alignment == 0x1000 do
+    throw (.badElf "PT_LOAD[0] must be RX (flags = 5), page-aligned, mapped at fileBase")
+  let restLoads := ptLoads.drop 1
+  let rodataLoads := restLoads.filter fun ph => ph.flags == 4 && ph.address == X86.Exe.rodataBase
+  let rwLoads := restLoads.filter fun ph => ph.flags == 6 && ph.fileSize == 0 && ph.offset == 0
+  unless rodataLoads.length ≤ 1 do
+    throw (.badElf s!"smuggled duplicate .rodata PT_LOAD segments ({rodataLoads.length})")
+  unless rodataLoads.all (fun ph =>
+      ph.fileSize == ph.memorySize && 0 < ph.fileSize && ph.offset % 0x1000 == 0 &&
+      ph.offset + ph.fileSize ≤ coreSz && ph.alignment == 0x1000 &&
+      X86.Exe.rodataBase + X86.Exe.alignUp ph.memorySize 0x1000 ≤ X86.Exe.dataBase) do
+    throw (.badElf "invalid or out-of-core .rodata PT_LOAD segment")
+  unless rwLoads.all (fun ph =>
+      0 < ph.memorySize && ph.address % 0x1000 == 0 && ph.memorySize % 0x1000 == 0 &&
+      ph.address + ph.memorySize ≤ 2 ^ 47 && ph.alignment == 0x1000) do
+    throw (.badElf "invalid RW zero-filled PT_LOAD segment")
+  unless restLoads.length == rodataLoads.length + rwLoads.length do
+    throw (.badElf "smuggled extra or non-standard PT_LOAD segment")
+  unless ptLoadsNonOverlapping ptLoads do
+    throw (.badElf "PT_LOAD segments overlap in virtual address space")
+
+def extractTrailerStrict (exeBytes : ByteArray) :
+    Except X86.Exe.Cert.CertError (Nat × ByteArray) := do
+  let (coreSz, payloadBytes) ← X86.Exe.Cert.extractTrailer exeBytes
+  let () ← checkStrictPtLoads exeBytes coreSz
+  pure (coreSz, payloadBytes)
+
+private theorem cellsGrounded_bind_ok_local {ε α β : Type} {x : Except ε α} {f : α → Except ε β}
+    {b : β} (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error _ => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+/-- Any image accepted by `extractTrailerStrict` is also accepted with the exact same
+`(coreSz, payloadBytes)` by `X86.Exe.Cert.extractTrailer`. -/
+theorem extractTrailerStrict_extractTrailer {exeBytes : ByteArray} {r : Nat × ByteArray}
+    (h : extractTrailerStrict exeBytes = .ok r) :
+    X86.Exe.Cert.extractTrailer exeBytes = .ok r := by
+  unfold extractTrailerStrict at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hext, h⟩ := cellsGrounded_bind_ok_local h
+  obtain ⟨u, _, h⟩ := cellsGrounded_bind_ok_local h
+  cases u
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  exact hext
+
 /-- Extract and canonically decode a Mode `0x03` payload from `exeBytes` (returns `none` for
-non-Mode-`0x03` executables). -/
+non-Mode-`0x03` executables or executables with smuggled extra `PT_LOAD` segments). -/
 def peekCellsGroundedPayload? (exeBytes : ByteArray) : Option CellsGroundedPayload :=
-  match X86.Exe.Cert.extractTrailer exeBytes with
+  match extractTrailerStrict exeBytes with
   | .error _ => none
   | .ok (_, payloadBytes) =>
     match CellsGroundedPayload.decode payloadBytes with
@@ -372,6 +441,18 @@ def cellsEntriesRootsOkB (src : Src.Program) (nUser : Nat)
     match E[j]?, src.roots[nUser + j]? with
     | some ent, some (_, c) => c == ent.entry
     | _, _ => false
+
+/-- Decidable check that every additional user root (`1 ≤ k < nUser`) in a multi-root
+counted-cells executable has a grounded result type and passes `shapeRootB` against the
+shared shape certificate `sc`. Trivially `true` when `nUser ≤ 1` (single-root builds). -/
+def cellsExtraUserRootsOkB (src : Src.Program) (sc : SrcShape.Cert) (nUser : Nat) : Bool :=
+  (List.range (nUser - 1)).all fun j =>
+    match src.roots[j + 1]? with
+    | some (_, rootCId) =>
+      match IxCC.Correct.resTy src rootCId with
+      | some res => IxCC.Correct.shapeRootB src sc rootCId (IxCC.Correct.arityOf src rootCId) res
+      | none => false
+    | none => false
 
 /-- Decidable check that root 0 (`F.exports[0]?`) is not aliased to any slow `Nat` entry. -/
 def cellsNotLib0B (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : Bool :=
@@ -493,7 +574,7 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (ll : ListLayout := {}) : Except Err VerifiedCellsExeGrounded := do
-  let (coreSz, payloadBytes) ← (X86.Exe.Cert.extractTrailer exeBytes).mapError fun e =>
+  let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
     { stage := .exe, code := "exe.cert.trailer", message := e.render }
   let payload ← CellsGroundedPayload.decode payloadBytes
   let () ← requireB (!payload.isStdin)
@@ -575,6 +656,9 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
   let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
     { stage := .cert, code := "natlib.roots",
       message := "Nat library entries do not align with source roots" }
+  let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+    { stage := .cert, code := "shape.multiroot",
+      message := "shape certificate does not cover every additional user root" }
   let () ← requireB (cellsNotLib0B art.fir art.slow)
     { stage := .cert, code := "natlib.root0",
       message := "user root 0 aliases a slow Nat library entry" }
@@ -721,6 +805,7 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
   entriesArityOk : cellsEntriesDeclaredArityB vg.art.src lib.entries = true
   entriesShapeOk : cellsEntriesShapeOkB vg.art.src vg.shapeCert lib.entries = true
   entriesRootsOk : cellsEntriesRootsOkB vg.art.src lib.nUser lib.entries = true
+  extraUserRootsOk : cellsExtraUserRootsOkB vg.art.src vg.shapeCert lib.nUser = true
   notLib0 : cellsNotLib0B vg.art.fir vg.art.slow = true
 
 /-- Unpack `groundCellsPlain` into scalar/array grounding, trap-freedom, and `groundNatEntries`. -/
@@ -774,7 +859,7 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
     Nonempty (CellsGroundedWitness exeBytes limits ll vg) := by
   unfold verifyCellsExeBytesGrounded at h
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := cellsGrounded_bind_ok h
-  have hext := cellsGrounded_mapError_ok hextM
+  have hext := extractTrailerStrict_extractTrailer (cellsGrounded_mapError_ok hextM)
   obtain ⟨payload, hdec, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨u, _, h⟩ := cellsGrounded_bind_ok h
   cases u
@@ -840,6 +925,9 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
   obtain ⟨u, hrEM, h⟩ := cellsGrounded_bind_ok h
   cases u
   have hrE := requireB_ok hrEM
+  obtain ⟨u, hxrtEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hxrtE := requireB_ok hxrtEM
   obtain ⟨u, hnl0M, h⟩ := cellsGrounded_bind_ok h
   cases u
   have hnl0 := requireB_ok hnl0M
@@ -884,6 +972,7 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
     entriesArityOk := harE
     entriesShapeOk := hshE
     entriesRootsOk := hrE
+    extraUserRootsOk := hxrtE
     notLib0 := hnl0
   }⟩
 
@@ -954,7 +1043,7 @@ def verifyCellsExeBytesGroundedBytes (exeBytes : ByteArray)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (ll : ListLayout := {}) : Except Err VerifiedCellsExeGroundedBytes := do
-  let (coreSz, payloadBytes) ← (X86.Exe.Cert.extractTrailer exeBytes).mapError fun e =>
+  let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
     { stage := .exe, code := "exe.cert.trailer", message := e.render }
   let payload ← CellsGroundedPayload.decode payloadBytes
   let () ← requireB payload.isStdin
@@ -1028,6 +1117,9 @@ def verifyCellsExeBytesGroundedBytes (exeBytes : ByteArray)
   let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
     { stage := .cert, code := "natlib.roots",
       message := "Nat library entries do not align with source roots" }
+  let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+    { stage := .cert, code := "shape.multiroot",
+      message := "shape certificate does not cover every additional user root" }
   let () ← requireB (cellsNotLib0B art.fir art.slow)
     { stage := .cert, code := "natlib.root0",
       message := "user root 0 aliases a slow Nat library entry" }
@@ -1113,6 +1205,7 @@ structure CellsGroundedBytesGates (vg : VerifiedCellsExeGroundedBytes)
   entriesArityOk : cellsEntriesDeclaredArityB vg.art.src lib.entries = true
   entriesShapeOk : cellsEntriesShapeOkB vg.art.src vg.shapeCert lib.entries = true
   entriesRootsOk : cellsEntriesRootsOkB vg.art.src lib.nUser lib.entries = true
+  extraUserRootsOk : cellsExtraUserRootsOkB vg.art.src vg.shapeCert lib.nUser = true
   notLib0 : cellsNotLib0B vg.art.fir vg.art.slow = true
 
 /-- Proof obligations established by an accepted `verifyCellsExeBytesGroundedBytes` run. -/
@@ -1175,7 +1268,7 @@ theorem verifyCellsExeBytesGroundedBytes_parts {exeBytes : ByteArray}
         coreSz payloadBytes payload envBytes eqRaw hints inp0 lib cfg ce root0 k' := by
   unfold verifyCellsExeBytesGroundedBytes at h
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := cellsGrounded_bind_ok h
-  have hext := cellsGrounded_mapError_ok hextM
+  have hext := extractTrailerStrict_extractTrailer (cellsGrounded_mapError_ok hextM)
   obtain ⟨payload, hdec, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨u, hstdinM, h⟩ := cellsGrounded_bind_ok h
   cases u
@@ -1237,6 +1330,9 @@ theorem verifyCellsExeBytesGroundedBytes_parts {exeBytes : ByteArray}
   obtain ⟨u, hrEM, h⟩ := cellsGrounded_bind_ok h
   cases u
   have hrE := requireB_ok hrEM
+  obtain ⟨u, hxrtEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hxrtE := requireB_ok hxrtEM
   obtain ⟨u, hnl0M, h⟩ := cellsGrounded_bind_ok h
   cases u
   have hnl0 := requireB_ok hnl0M
@@ -1277,13 +1373,792 @@ theorem verifyCellsExeBytesGroundedBytes_parts {exeBytes : ByteArray}
         entriesArityOk := harE
         entriesShapeOk := hshE
         entriesRootsOk := hrE
+        extraUserRootsOk := hxrtE
         notLib0 := hnl0
       } }⟩
 
-/-! ## Section 7: Mode-Byte Disjointness & Codec Smoke Guards -/
+/-! ## Section 7: Mode `0x04` Self-Contained Grounded Cells Payload (`IsaTarget` + Feature Mask) -/
+
+/-- Format version tag `0x04`: self-contained grounded counted-cells `.ix.cert` payload carrying
+structured `Xv.Select.IsaTarget` and exact 32-bit `requiredFeatures` bitmask (supporting
+`base`, `modern`, and `avx512` while keeping Mode `0x03` byte-identical for pinned EP1 ELFs). -/
+def modeCellsGroundedV4 : UInt8 := 0x04
+
+/-- Encode a `Xv.Select.IsaTarget` canonically as 1 byte (`0 = .base`, `1 = .modern`, `2 = .avx512`). -/
+private def putIsaTarget (t : Xv.Select.IsaTarget) : List UInt8 :=
+  [t.toUInt8]
+
+/-- Decode a canonical 1-byte `Xv.Select.IsaTarget` tag (rejects values `≥ 0x03`). -/
+private def getIsaTarget : Dec Xv.Select.IsaTarget := fun bs =>
+  match bs with
+  | b :: rest => (Xv.Select.IsaTarget.ofUInt8? b).map fun t => (t, rest)
+  | [] => none
+
+private theorem getIsaTarget_putIsaTarget (t : Xv.Select.IsaTarget) (r : List UInt8) :
+    getIsaTarget (putIsaTarget t ++ r) = some (t, r) := by
+  unfold getIsaTarget putIsaTarget
+  simp [Xv.Select.IsaTarget.ofUInt8?_toUInt8]
+
+/-- Encode a `UInt32` canonically as 4 little-endian bytes. -/
+private def putUInt32LE (w : UInt32) : List UInt8 :=
+  let n := w.toNat
+  [UInt8.ofNat (n % 256),
+   UInt8.ofNat ((n / 256) % 256),
+   UInt8.ofNat ((n / 65536) % 256),
+   UInt8.ofNat ((n / 16777216) % 256)]
+
+/-- Decode a fixed-width 4-byte little-endian `UInt32`. -/
+private def getUInt32LE : Dec UInt32 := fun bs =>
+  match bs with
+  | b0 :: b1 :: b2 :: b3 :: rest =>
+    let n := b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat
+    some (UInt32.ofNat n, rest)
+  | _ => none
+
+private theorem getUInt32LE_putUInt32LE (w : UInt32) (r : List UInt8) :
+    getUInt32LE (putUInt32LE w ++ r) = some (w, r) := by
+  unfold getUInt32LE putUInt32LE
+  simp only [List.cons_append, List.nil_append, UInt8.toNat_ofNat', Option.some.injEq,
+    Prod.mk.injEq, and_true]
+  have hlt : w.toNat < 2 ^ 32 := w.toNat_lt
+  have hnat :
+      w.toNat % 256 % 256 + 256 * (w.toNat / 256 % 256 % 256) +
+        65536 * (w.toNat / 65536 % 256 % 256) +
+        16777216 * (w.toNat / 16777216 % 256 % 256) = w.toNat := by
+    omega
+  rw [hnat, UInt32.ofNat_toNat]
+
+/-- Structured contents of a self-contained `.ix.cert` Mode `0x04` counted-cells trailer. -/
+structure CellsGroundedPayloadV4 where
+  isOpt : Bool
+  isaTarget : Xv.Select.IsaTarget
+  requiredFeatures : UInt32
+  isStdin : Bool := false
+  stack : Nat
+  region : Nat
+  rootNames : List String
+  claimBytes : ByteArray
+  certBytes : ByteArray
+  envBytes : ByteArray
+  eqBytes : ByteArray
+  shapeBytes : ByteArray
+  deriving BEq, Repr, Inhabited
+
+namespace CellsGroundedPayloadV4
+
+/-- Well-formedness bounds for canonical encoding via `Recheck.Codec` primitives. -/
+def WellFormed (p : CellsGroundedPayloadV4) : Prop :=
+  p.stack < natBound ∧
+  p.region < natBound ∧
+  p.rootNames.length < natBound ∧
+  (∀ s ∈ p.rootNames, s.toUTF8.size < natBound) ∧
+  p.claimBytes.size < natBound ∧
+  p.certBytes.size < natBound ∧
+  p.envBytes.size < natBound ∧
+  p.eqBytes.size < natBound ∧
+  p.shapeBytes.size < natBound
+
+/-- Canonical body bytes of `CellsGroundedPayloadV4` after the 9-byte `certMagic ++ [0x04]`
+header. -/
+def putBody (p : CellsGroundedPayloadV4) : List UInt8 :=
+  putBool p.isOpt ++
+  putIsaTarget p.isaTarget ++
+  putUInt32LE p.requiredFeatures ++
+  putBool p.isStdin ++
+  putNat p.stack ++
+  putNat p.region ++
+  putList CellsGroundedPayload.putString p.rootNames ++
+  putBytes p.claimBytes ++
+  putBytes p.certBytes ++
+  putBytes p.envBytes ++
+  putBytes p.eqBytes ++
+  putBytes p.shapeBytes
+
+/-- Body decoder for `CellsGroundedPayloadV4`. -/
+def getBody : Dec CellsGroundedPayloadV4 := fun bs => do
+  let (isOpt, bs) ← getBool bs
+  let (isaTarget, bs) ← getIsaTarget bs
+  let (requiredFeatures, bs) ← getUInt32LE bs
+  let (isStdin, bs) ← getBool bs
+  let (stack, bs) ← getNat bs
+  let (region, bs) ← getNat bs
+  let (rootNames, bs) ← getList CellsGroundedPayload.getString bs
+  let (claimBytes, bs) ← getBytes bs
+  let (certBytes, bs) ← getBytes bs
+  let (envBytes, bs) ← getBytes bs
+  let (eqBytes, bs) ← getBytes bs
+  let (shapeBytes, bs) ← getBytes bs
+  pure ({ isOpt, isaTarget, requiredFeatures, isStdin, stack, region, rootNames, claimBytes,
+          certBytes, envBytes, eqBytes, shapeBytes }, bs)
+
+/-- Exact 9-byte header: `X86.Exe.Cert.certMagic` (`"IXCERT\0\3"`) followed by
+`modeCellsGroundedV4` (`0x04`). -/
+def headerBytes : List UInt8 :=
+  X86.Exe.Cert.certMagic.data.toList ++ [modeCellsGroundedV4]
+
+/-- Canonically serialize a `CellsGroundedPayloadV4` into `.ix.cert` Mode `0x04` bytes. -/
+def encode (p : CellsGroundedPayloadV4) : ByteArray :=
+  ⟨(headerBytes ++ putBody p).toArray⟩
+
+/-- Strip the exact 9-byte Mode `0x04` header, returning the payload body bytes. -/
+def stripHeader? (bs : ByteArray) : Option (List UInt8) :=
+  let l := bs.data.toList
+  if l.take headerBytes.length = headerBytes then some (l.drop headerBytes.length)
+  else none
+
+/-- Canonical decoder for a `.ix.cert` Mode `0x04` counted-cells payload. -/
+def decode (bs : ByteArray) : Except Err CellsGroundedPayloadV4 :=
+  match stripHeader? bs with
+  | none =>
+    .error { stage := .exe, code := "exe.cert.payload",
+             message := "not a Mode 0x04 grounded counted-cells .ix.cert payload" }
+  | some body =>
+    match getBody body with
+    | some (p, []) =>
+      if p.encode.data = bs.data then .ok p
+      else .error { stage := .exe, code := "exe.cert.payload",
+                    message := "non-canonical Mode 0x04 grounded counted-cells payload" }
+    | _ =>
+      .error { stage := .exe, code := "exe.cert.payload",
+               message := "malformed Mode 0x04 grounded counted-cells payload body" }
+
+/-- Forget the Mode `0x04` `isaTarget`/`requiredFeatures` metadata to the matching Mode `0x03`
+view (used solely for reusing `resolveCellsEnvBytes`/`resolveCellsEqBytes`). -/
+def toV3View (p : CellsGroundedPayloadV4) : CellsGroundedPayload := {
+  isOpt := p.isOpt
+  isaV3 := p.isaTarget != .base
+  isStdin := p.isStdin
+  stack := p.stack
+  region := p.region
+  rootNames := p.rootNames
+  claimBytes := p.claimBytes
+  certBytes := p.certBytes
+  envBytes := p.envBytes
+  eqBytes := p.eqBytes
+  shapeBytes := p.shapeBytes
+}
+
+theorem getBody_putBody (p : CellsGroundedPayloadV4) (hwf : p.WellFormed) (r : List UInt8) :
+    getBody (putBody p ++ r) = some (p, r) := by
+  obtain ⟨hstk, hreg, hrlen, hrutf, hcl, hce, henv, heq, hsh⟩ := hwf
+  unfold getBody putBody
+  simp only [List.append_assoc, bind, Option.bind_some, pure,
+    getBool_putBool, getIsaTarget_putIsaTarget, getUInt32LE_putUInt32LE,
+    getNat_putNat _ _ hstk, getNat_putNat _ _ hreg,
+    getList_putList p.rootNames _ hrlen (fun s _ => CellsGroundedPayload.putString_ne_nil s)
+      (fun s hs r' => CellsGroundedPayload.getString_putString s (hrutf s hs) r'),
+    getBytes_putBytes _ hcl, getBytes_putBytes _ hce, getBytes_putBytes _ henv,
+    getBytes_putBytes _ heq, getBytes_putBytes _ hsh]
+
+theorem stripHeader?_encode (p : CellsGroundedPayloadV4) :
+    stripHeader? p.encode = some (putBody p) := by
+  unfold stripHeader? encode
+  simp only [List.take_left' rfl, ↓reduceIte, List.drop_left' rfl]
+
+/-- Canonicality: every byte stream accepted by `CellsGroundedPayloadV4.decode` equals `p.encode`. -/
+theorem decode_eq {bs : ByteArray} {p : CellsGroundedPayloadV4} (h : decode bs = .ok p) :
+    p.encode = bs := by
+  unfold decode at h
+  split at h
+  · cases h
+  · split at h
+    · split at h
+      · cases h; exact bytes_eq ‹_›
+      · cases h
+    · cases h
+
+/-- Round-trip: every well-formed `CellsGroundedPayloadV4` decodes back from `p.encode`. -/
+theorem decode_encode (p : CellsGroundedPayloadV4) (hwf : p.WellFormed) :
+    decode p.encode = .ok p := by
+  unfold decode
+  rw [stripHeader?_encode]
+  have hb := getBody_putBody p hwf []
+  rw [List.append_nil] at hb
+  simp [hb]
+
+end CellsGroundedPayloadV4
+
+/-- Attach a hardened `.ix.cert` Mode `0x04` trailer carrying `payload` to `coreBytes`. -/
+def attachCellsGroundedTrailerV4 (coreBytes : ByteArray) (payload : CellsGroundedPayloadV4) :
+    Except Err ByteArray := do
+  let payloadBytes := payload.encode
+  let bytes ← (X86.Exe.Cert.attachTrailer coreBytes payloadBytes).mapError fun e =>
+    { stage := .exe, code := "exe.cert.attach", message := e.render }
+  unless X86.Exe.Cert.checkTrailer coreBytes payloadBytes bytes do
+    throw { stage := .exe, code := "exe.cert.attach",
+            message := "Mode 0x04 grounded executable failed trailer self-check" }
+  pure bytes
+
+/-- Build a self-contained `.ix.cert` Mode `0x04` plain-argv counted-cells executable recording
+`isaTarget` and exact `Xv.Select.IsaTarget.programFeatures art.backend.program`. -/
+def buildCellsGroundedExeV4 (inp : Recheck.Input) (rootSelection : List String)
+    (isOpt : Bool) (isaTarget : Xv.Select.IsaTarget) (certBytes : ByteArray) (art : CellsArtifact)
+    (layout : X86.Exe.Layout) (envBytes eqBytes shapeBytes : ByteArray) :
+    Except Err (ByteArray × CompileClaim) := do
+  let some (target, _) := inp.program.roots.head?
+    | throw { stage := .exe, code := "exe.cert.root", message := "ingested program has no root" }
+  let some root := art.roots.head?
+    | throw { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+  let requiredFeatures := Xv.Select.IsaTarget.programFeatures art.backend.program
+  unless isaTarget.allowsFeatures requiredFeatures do
+    throw { stage := .exe, code := "exe.isa",
+            message := s!"artifact uses features 0x{String.ofList (Nat.toDigits 16 requiredFeatures.toNat)} \
+              outside {isaTarget.name}" }
+  let core ← art.buildExe layout
+  let claim : CompileClaim := {
+    env := inp.env.root
+    roleTable := inp.env.bindingAddress
+    target
+    policy := cellsGroundedPolicy
+    abiArity := root.params
+    elfHash := Ixon.Address.blake3Pure art.object
+  }
+  let payload : CellsGroundedPayloadV4 := {
+    isOpt
+    isaTarget
+    requiredFeatures
+    isStdin := false
+    stack := layout.stack
+    region := layout.region
+    rootNames := rootSelection
+    claimBytes := claim.toClaimBytes
+    certBytes
+    envBytes
+    eqBytes
+    shapeBytes
+  }
+  let bytes ← attachCellsGroundedTrailerV4 core payload
+  pure (bytes, claim)
+
+/-- Build a self-contained `.ix.cert` Mode `0x04` (`isStdin := true`) standard-input
+counted-cells executable recording `isaTarget` and exact `requiredFeatures`. -/
+def buildCellsGroundedBytesExeV4 (inp : Recheck.Input) (rootSelection : List String)
+    (isOpt : Bool) (isaTarget : Xv.Select.IsaTarget) (certBytes : ByteArray) (art : CellsArtifact)
+    (layout : X86.Exe.Layout) (envBytes eqBytes shapeBytes : ByteArray) :
+    Except Err (ByteArray × CompileClaim) := do
+  let some (target, _) := inp.program.roots.head?
+    | throw { stage := .exe, code := "exe.cert.root", message := "ingested program has no root" }
+  let some root := art.roots.head?
+    | throw { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+  let requiredFeatures := Xv.Select.IsaTarget.programFeatures art.backend.program
+  unless isaTarget.allowsFeatures requiredFeatures do
+    throw { stage := .exe, code := "exe.isa",
+            message := s!"artifact uses features 0x{String.ofList (Nat.toDigits 16 requiredFeatures.toNat)} \
+              outside {isaTarget.name}" }
+  let core ← buildCellsBytesExeBytes art layout
+  let claim : CompileClaim := {
+    env := inp.env.root
+    roleTable := inp.env.bindingAddress
+    target
+    policy := cellsGroundedPolicy
+    abiArity := root.params
+    elfHash := Ixon.Address.blake3Pure art.object
+  }
+  let payload : CellsGroundedPayloadV4 := {
+    isOpt
+    isaTarget
+    requiredFeatures
+    isStdin := true
+    stack := layout.stack
+    region := layout.region
+    rootNames := rootSelection
+    claimBytes := claim.toClaimBytes
+    certBytes
+    envBytes
+    eqBytes
+    shapeBytes
+  }
+  let bytes ← attachCellsGroundedTrailerV4 core payload
+  pure (bytes, claim)
+
+/-- Extract and canonically decode a Mode `0x04` payload from `exeBytes`. -/
+def peekCellsGroundedPayloadV4? (exeBytes : ByteArray) : Option CellsGroundedPayloadV4 :=
+  match extractTrailerStrict exeBytes with
+  | .error _ => none
+  | .ok (_, payloadBytes) =>
+    match CellsGroundedPayloadV4.decode payloadBytes with
+    | .ok p => some p
+    | .error _ => none
+
+/-- Summary returned by an accepted `verifyCellsExeBytesGroundedV4` run. -/
+structure VerifiedCellsExeGroundedV4 where
+  claim : CompileClaim
+  abi : IxCC.Correct.Abi
+  layout : X86.Exe.Layout
+  rootNames : List String
+  isOpt : Bool
+  isaTarget : Xv.Select.IsaTarget
+  requiredFeatures : UInt32
+  cert : CellsGroundedCert
+  art : CellsArtifact
+  input : X86.Exe.Input
+  shapeCert : SrcShape.Cert
+  isScalarShape : Bool
+  coreSize : Nat
+  payloadSize : Nat
+  objectSize : Nat
+
+/-- Summary returned by an accepted `verifyCellsExeBytesGroundedBytesV4` run. -/
+structure VerifiedCellsExeGroundedBytesV4 where
+  claim : CompileClaim
+  abi : IxCC.Correct.Abi
+  layout : X86.Exe.Layout
+  rootNames : List String
+  isOpt : Bool
+  isaTarget : Xv.Select.IsaTarget
+  requiredFeatures : UInt32
+  cert : CellsGroundedCert
+  art : CellsArtifact
+  input : X86.Exe.Input
+  ids : Exe.ByteArrayIds
+  shapeCert : SrcShape.Cert
+  coreSize : Nat
+  payloadSize : Nat
+  objectSize : Nat
+
+/-- Self-contained grounded verifier for a shipped `.ix.cert` Mode `0x04` plain-argv
+counted-cells ELF image (enforces `extractTrailerStrict`, exact `requiredFeatures` match,
+`isaTarget.allowsFeatures`, and `requiredIsaOf.within isaTarget` in addition to every Mode `0x03`
+replay/claim/assert/shape/grounding gate). -/
+def verifyCellsExeBytesGroundedV4 (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (ll : ListLayout := {}) : Except Err VerifiedCellsExeGroundedV4 := do
+  let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
+    { stage := .exe, code := "exe.cert.trailer", message := e.render }
+  let payload ← CellsGroundedPayloadV4.decode payloadBytes
+  let () ← requireB (!payload.isStdin)
+    { stage := .exe, code := "exe.cert.mode",
+      message := "Mode 0x04 executable uses --stdin convention; verify with verifyCellsExeBytesGroundedBytesV4" }
+  let () ← requireB (payload.isaTarget.allowsFeatures payload.requiredFeatures)
+    { stage := .exe, code := "exe.cert.isa",
+      message := "Mode 0x04 requiredFeatures exceeds declared isaTarget profile" }
+  let claim ← requireSome
+    { stage := .exe, code := "exe.cert.claim",
+      message := "malformed CompileClaim bytes in Mode 0x04 .ix.cert" }
+    (CompileClaim.ofClaimBytes payload.claimBytes)
+  let () ← requireB (claim.checkWellFormed && decide (claim.policy = cellsGroundedPolicy) &&
+      claim.roleTable.isSome)
+    { stage := .exe, code := "exe.cert.claim",
+      message := "CompileClaim failed well-formedness, plainRc policy, or roleTable check" }
+  let v3View := payload.toV3View
+  let envBytes ← resolveCellsEnvBytes v3View extEnv?
+  let eqRaw ← resolveCellsEqBytes v3View extEq?
+  let hints ← Src.Hints.ofBytes eqRaw
+  let selCfg : Recheck.Config := { names := payload.rootNames }
+  let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+  let inp0 ← Recheck.ingressHints envBytes hints roots limits
+  let () ← requireB (inp0.env.root == claim.env && inp0.env.bindingAddress == claim.roleTable)
+    { stage := .exe, code := "exe.cert.env",
+      message := "environment root or roleTable does not match CompileClaim" }
+  let lib ← Recheck.NatLib.prepare inp0
+  let cfgBase := Recheck.Config.forInput selCfg lib.input
+  let cfg : Recheck.Config := {
+    cfgBase with
+    isa := some payload.isaTarget
+    requireIsa := some payload.isaTarget
+  }
+  let (cert, art) ← replayCellsGrounded payload.isOpt cfg lib payload.certBytes ll
+  let actualFeats := Xv.Select.IsaTarget.programFeatures art.backend.program
+  let () ← requireB (actualFeats == payload.requiredFeatures &&
+      (requiredIsaOf art.backend.program).within payload.isaTarget)
+    { stage := .exe, code := "exe.cert.isa",
+      message := "replayed program ISA tier or feature bitmask disagrees with Mode 0x04 .ix.cert" }
+  let _ ← (CompileClaim.checkSeedClosure lib.input claim.target cert.base.table limits).mapError
+    fun e => { stage := .exe, code := "exe.cert.kf4", message := e }
+  let () ← requireB
+    (Recheck.checkCanonicalRelevance cfg lib.input cert.base.table cert.base.relevance)
+    { stage := .exe, code := "exe.cert.relevance", message := "canonical relevance check failed" }
+  let () ← checkCellsGroundedAsserts lib.input.kernel.rd cert art ll
+  let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+  let input ← art.exeInput layout
+  let ce ← (X86.Exe.Cells.writeChecked input).mapError fun e =>
+    { stage := .exe, code := "exe.write", message := e.render }
+  let () ← requireB
+    (coreSz == ce.checked.bytes.size &&
+      X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes)
+    { stage := .exe, code := "exe.cert.trailer",
+      message := X86.Exe.Cert.CertError.trailerMismatch.render }
+  let root0 ← requireSome
+    { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+    art.roots.head?
+  let () ← requireB
+    (root0.params == claim.abiArity && Ixon.Address.blake3Pure art.object == claim.elfHash)
+    { stage := .exe, code := "exe.cert.claim",
+      message := "replayed counted-cells artifact disagrees with CompileClaim" }
+  let sc ← decodeCellsShape payload.shapeBytes
+  let isScalarShape := SrcShape.certOk art.src sc
+  let () ← requireB (isScalarShape || SrcShape.certOkT art.src sc)
+    { stage := .cert, code := "shape.cert",
+      message := "the shape certificate does not check" }
+  let abi ← groundCellsPlain lib art cert root0 sc isScalarShape claim.target limits
+  let (_, rootCId) ← requireSome
+    { stage := .cert, code := "shape.root", message := "source program has no root" }
+    art.src.roots.head?
+  let res ← requireSome
+    { stage := .cert, code := "shape.root",
+      message := "root 0 declared type does not end in a constant" }
+    (IxCC.Correct.resTy art.src rootCId)
+  let () ← requireB
+    (IxCC.Correct.shapeRootB art.src sc rootCId (IxCC.Correct.arityOf art.src rootCId) res)
+    { stage := .cert, code := "shape.root",
+      message := "shape certificate does not list root 0 at its first-order type" }
+  let () ← requireB (cellsBoolEnumOkB art.src sc)
+    { stage := .cert, code := "shape.bool",
+      message := "shape certificate Bool enumeration check failed" }
+  let () ← requireB (cellsEntriesDeclaredArityB art.src lib.entries)
+    { stage := .cert, code := "natlib.arity",
+      message := "Nat library entry declared arity mismatch" }
+  let () ← requireB (cellsEntriesShapeOkB art.src sc lib.entries)
+    { stage := .cert, code := "shape.natlib",
+      message := "shape certificate does not cover every Nat library entry" }
+  let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
+    { stage := .cert, code := "natlib.roots",
+      message := "Nat library entries do not align with source roots" }
+  let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+    { stage := .cert, code := "shape.multiroot",
+      message := "shape certificate does not cover every additional user root" }
+  let () ← requireB (cellsNotLib0B art.fir art.slow)
+    { stage := .cert, code := "natlib.root0",
+      message := "user root 0 aliases a slow Nat library entry" }
+  pure {
+    claim
+    abi
+    layout
+    rootNames := payload.rootNames
+    isOpt := payload.isOpt
+    isaTarget := payload.isaTarget
+    requiredFeatures := payload.requiredFeatures
+    cert
+    art
+    input
+    shapeCert := sc
+    isScalarShape
+    coreSize := ce.checked.bytes.size
+    payloadSize := payloadBytes.size
+    objectSize := art.object.size
+  }
+
+/-- Self-contained grounded verifier for a shipped `.ix.cert` Mode `0x04` (`isStdin := true`)
+standard-input counted-cells ELF image. -/
+def verifyCellsExeBytesGroundedBytesV4 (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (ll : ListLayout := {}) : Except Err VerifiedCellsExeGroundedBytesV4 := do
+  let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
+    { stage := .exe, code := "exe.cert.trailer", message := e.render }
+  let payload ← CellsGroundedPayloadV4.decode payloadBytes
+  let () ← requireB payload.isStdin
+    { stage := .exe, code := "exe.cert.mode",
+      message := "Mode 0x04 executable uses plain-argv convention; verify with verifyCellsExeBytesGroundedV4" }
+  let () ← requireB (payload.isaTarget.allowsFeatures payload.requiredFeatures)
+    { stage := .exe, code := "exe.cert.isa",
+      message := "Mode 0x04 requiredFeatures exceeds declared isaTarget profile" }
+  let claim ← requireSome
+    { stage := .exe, code := "exe.cert.claim",
+      message := "malformed CompileClaim bytes in Mode 0x04 .ix.cert" }
+    (CompileClaim.ofClaimBytes payload.claimBytes)
+  let () ← requireB (claim.checkWellFormed && decide (claim.policy = cellsGroundedPolicy) &&
+      claim.roleTable.isSome)
+    { stage := .exe, code := "exe.cert.claim",
+      message := "CompileClaim failed well-formedness, plainRc policy, or roleTable check" }
+  let v3View := payload.toV3View
+  let envBytes ← resolveCellsEnvBytes v3View extEnv?
+  let eqRaw ← resolveCellsEqBytes v3View extEq?
+  let hints ← Src.Hints.ofBytes eqRaw
+  let selCfg : Recheck.Config := { names := payload.rootNames }
+  let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+  let inp0 ← Recheck.ingressHints envBytes hints roots limits
+  let () ← requireB (inp0.env.root == claim.env && inp0.env.bindingAddress == claim.roleTable)
+    { stage := .exe, code := "exe.cert.env",
+      message := "environment root or roleTable does not match CompileClaim" }
+  let lib ← Recheck.NatLib.prepare inp0
+  let cfgBase := Recheck.Config.forInput selCfg lib.input
+  let cfg : Recheck.Config := {
+    cfgBase with
+    isa := some payload.isaTarget
+    requireIsa := some payload.isaTarget
+  }
+  let (cert, art) ← replayCellsBytesGrounded payload.isOpt cfg lib payload.certBytes ll
+  let actualFeats := Xv.Select.IsaTarget.programFeatures art.backend.program
+  let () ← requireB (actualFeats == payload.requiredFeatures &&
+      (requiredIsaOf art.backend.program).within payload.isaTarget)
+    { stage := .exe, code := "exe.cert.isa",
+      message := "replayed program ISA tier or feature bitmask disagrees with Mode 0x04 .ix.cert" }
+  let _ ← (CompileClaim.checkSeedClosure lib.input claim.target cert.base.table limits).mapError
+    fun e => { stage := .exe, code := "exe.cert.kf4", message := e }
+  let () ← requireB
+    (Recheck.checkCanonicalRelevance cfg lib.input cert.base.table cert.base.relevance)
+    { stage := .exe, code := "exe.cert.relevance", message := "canonical relevance check failed" }
+  let () ← checkCellsGroundedAsserts lib.input.kernel.rd cert art ll
+  let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+  let input ← art.exeInputBytes layout
+  let ce ← (X86.Exe.Bytes.writeChecked input).mapError fun e =>
+    { stage := .exe, code := "exe.write", message := e.render }
+  let () ← requireB
+    (coreSz == ce.checked.bytes.size &&
+      X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes)
+    { stage := .exe, code := "exe.cert.trailer",
+      message := X86.Exe.Cert.CertError.trailerMismatch.render }
+  let root0 ← requireSome
+    { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+    art.roots.head?
+  let ids ← requireSome
+    { stage := .exe, code := "exe.cert.root",
+      message := "stdin artifact root 0 does not take a single ByteArray parameter" }
+    (Exe.rootByteArrayIds? art.src root0)
+  let () ← requireB
+    (root0.params == claim.abiArity && Ixon.Address.blake3Pure art.object == claim.elfHash)
+    { stage := .exe, code := "exe.cert.claim",
+      message := "replayed counted-cells stdin artifact disagrees with CompileClaim" }
+  let sc ← decodeCellsShape payload.shapeBytes
+  let () ← requireB (SrcShape.certOkT art.src sc)
+    { stage := .cert, code := "shape.cert",
+      message := "the shape certificate does not check" }
+  let abi ← groundCellsStdin lib art cert root0 ids sc claim.target limits
+  let () ← requireB (cellsBoolEnumOkB art.src sc)
+    { stage := .cert, code := "shape.bool",
+      message := "shape certificate Bool enumeration check failed" }
+  let () ← requireB (cellsEntriesDeclaredArityB art.src lib.entries)
+    { stage := .cert, code := "natlib.arity",
+      message := "Nat library entry declared arity mismatch" }
+  let () ← requireB (cellsEntriesShapeOkB art.src sc lib.entries)
+    { stage := .cert, code := "shape.natlib",
+      message := "shape certificate does not cover every Nat library entry" }
+  let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
+    { stage := .cert, code := "natlib.roots",
+      message := "Nat library entries do not align with source roots" }
+  let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+    { stage := .cert, code := "shape.multiroot",
+      message := "shape certificate does not cover every additional user root" }
+  let () ← requireB (cellsNotLib0B art.fir art.slow)
+    { stage := .cert, code := "natlib.root0",
+      message := "user root 0 aliases a slow Nat library entry" }
+  pure {
+    claim
+    abi
+    layout
+    rootNames := payload.rootNames
+    isOpt := payload.isOpt
+    isaTarget := payload.isaTarget
+    requiredFeatures := payload.requiredFeatures
+    cert
+    art
+    input
+    ids
+    shapeCert := sc
+    coreSize := ce.checked.bytes.size
+    payloadSize := payloadBytes.size
+    objectSize := art.object.size
+  }
+
+/-- Bundled `NatLib` and claim-policy boolean gates checked by `verifyCellsExeBytesGroundedBytesV4`. -/
+structure CellsGroundedBytesGatesV4 (vg : VerifiedCellsExeGroundedBytesV4)
+    (lib : Recheck.NatLib.Prepared) : Prop where
+  claimWf : vg.claim.checkWellFormed = true
+  claimPolicy : vg.claim.policy = cellsGroundedPolicy
+  claimRoleSome : vg.claim.roleTable.isSome = true
+  isaAllowsFeats : vg.isaTarget.allowsFeatures vg.requiredFeatures = true
+  actualFeatsEq : Xv.Select.IsaTarget.programFeatures vg.art.backend.program = vg.requiredFeatures
+  requiredIsaWithin : (requiredIsaOf vg.art.backend.program).within vg.isaTarget = true
+  shapeOkT : SrcShape.certOkT vg.art.src vg.shapeCert = true
+  boolEnumOk : cellsBoolEnumOkB vg.art.src vg.shapeCert = true
+  entriesArityOk : cellsEntriesDeclaredArityB vg.art.src lib.entries = true
+  entriesShapeOk : cellsEntriesShapeOkB vg.art.src vg.shapeCert lib.entries = true
+  entriesRootsOk : cellsEntriesRootsOkB vg.art.src lib.nUser lib.entries = true
+  extraUserRootsOk : cellsExtraUserRootsOkB vg.art.src vg.shapeCert lib.nUser = true
+  notLib0 : cellsNotLib0B vg.art.fir vg.art.slow = true
+
+/-- Proof obligations established by an accepted `verifyCellsExeBytesGroundedBytesV4` run. -/
+structure CellsGroundedBytesProofsV4 (exeBytes : ByteArray) (extEnv? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : ListLayout)
+    (vg : VerifiedCellsExeGroundedBytesV4)
+    (coreSz : Nat) (payloadBytes : ByteArray) (payload : CellsGroundedPayloadV4)
+    (envBytes eqRaw : ByteArray) (hints : Src.Hints) (inp0 : Recheck.Input)
+    (lib : Recheck.NatLib.Prepared) (cfg : Recheck.Config)
+    (ce : X86.Exe.Bytes.Certified vg.input) (root0 : Recheck.Root)
+    (k' : Src.KernelFront.Kernel) : Prop where
+  extract : X86.Exe.Cert.extractTrailer exeBytes = .ok (coreSz, payloadBytes)
+  decodePayload : CellsGroundedPayloadV4.decode payloadBytes = .ok payload
+  isStdinTrue : payload.isStdin = true
+  claimDecode : CompileClaim.ofClaimBytes payload.claimBytes = some vg.claim
+  resolveEnv : resolveCellsEnvBytes payload.toV3View extEnv? = .ok envBytes
+  ingress : Recheck.ingressHints envBytes hints
+    (CompileClaim.selectTargetRootsH { names := payload.rootNames } hints vg.claim.target)
+    limits = .ok inp0
+  envRoot : inp0.env.root = vg.claim.env
+  roleTable : inp0.env.bindingAddress = vg.claim.roleTable
+  prepare : Recheck.NatLib.prepare inp0 = .ok lib
+  replay :
+    (vg.isOpt = false ∧ ∃ c : CellsCert, vg.cert = .unopt c ∧
+      decodeCells payload.certBytes = .ok c ∧ encodeCells c = payload.certBytes ∧
+      runCellsBytes cfg lib.input.program c lib.entries lib.nUser lib.diags ll = .ok vg.art) ∨
+    (vg.isOpt = true ∧ ∃ c : CellsOptCert, vg.cert = .opt c ∧
+      decodeCellsOpt payload.certBytes = .ok c ∧ encodeCellsOpt c = payload.certBytes ∧
+      runOptCellsBytes cfg lib.input.program c lib.entries lib.nUser lib.diags ll = .ok vg.art)
+  seedClosure : ∃ cl : CompileClaim.ClosureAccepted lib.input vg.claim.target vg.cert.base.table limits,
+    CompileClaim.checkSeedClosure lib.input vg.claim.target vg.cert.base.table limits = .ok cl
+  canonRel :
+    Recheck.checkCanonicalRelevance cfg lib.input vg.cert.base.table vg.cert.base.relevance = true
+  defAssertsOk :
+    checkCellsGroundedAsserts lib.input.kernel.rd vg.cert vg.art ll = .ok ()
+  exeInputBytes : vg.art.exeInputBytes vg.layout = .ok vg.input
+  writeChecked : X86.Exe.Bytes.writeChecked vg.input = .ok ce
+  trailerOk : X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true
+  rootHead : vg.art.roots.head? = some root0
+  idsEq : Exe.rootByteArrayIds? vg.art.src root0 = some vg.ids
+  groundStdinATB :
+    IxCC.Correct.groundShapeCheckStdinATB lib.input.kernel k' vg.art.src vg.art.checked
+      vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0) vg.ids
+      vg.shapeCert IxCC.Correct.arrayLtThm vg.claim.target = .ok vg.abi
+  groundNatTB :
+    IxCC.Correct.groundNatEntriesTB lib.input.kernel k' vg.art.src vg.cert.base.relevance
+      (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm = .ok ()
+  groundNat : IxCC.Correct.groundNatEntries lib.input.kernel vg.art.src vg.cert.base.relevance
+    (lib.entries.map fun e => (e.op, e.entry, e.thm)) = .ok ()
+  gates : CellsGroundedBytesGatesV4 vg lib
+
+/-- Unpack an accepted `verifyCellsExeBytesGroundedBytesV4` run into every verified witness,
+including `isaTarget`, `requiredFeatures`, `extractTrailer`, replay, ELF, trailer, grounding,
+trap-freedom, and shape evidence. -/
+theorem verifyCellsExeBytesGroundedBytesV4_parts {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {ll : ListLayout} {vg : VerifiedCellsExeGroundedBytesV4}
+    (h : verifyCellsExeBytesGroundedBytesV4 exeBytes extEnv? extEq? limits ll = .ok vg) :
+    ∃ coreSz payloadBytes payload envBytes eqRaw hints inp0 lib cfg ce root0 k',
+      CellsGroundedBytesProofsV4 exeBytes extEnv? limits ll vg
+        coreSz payloadBytes payload envBytes eqRaw hints inp0 lib cfg ce root0 k' := by
+  unfold verifyCellsExeBytesGroundedBytesV4 at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := cellsGrounded_bind_ok h
+  have hext := extractTrailerStrict_extractTrailer (cellsGrounded_mapError_ok hextM)
+  obtain ⟨payload, hdec, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, hstdinM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hstdin := requireB_ok hstdinM
+  obtain ⟨u, hallowM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hallow := requireB_ok hallowM
+  obtain ⟨claim, hclM, h⟩ := cellsGrounded_bind_ok h
+  have hcl := requireSome_ok hclM
+  obtain ⟨u, hwfM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hwfPol := requireB_ok hwfM
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hwfPol
+  obtain ⟨⟨hwf, hpol⟩, hroleSome⟩ := hwfPol
+  obtain ⟨envBytes, hresEnv, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨eqRaw, -, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨hints, -, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨inp0, hing, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, henvRoleM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have henvRole := requireB_ok henvRoleM
+  simp only [Bool.and_eq_true, beq_iff_eq] at henvRole
+  obtain ⟨henv, hrole⟩ := henvRole
+  obtain ⟨lib, hprep, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨⟨cert, art⟩, hrep, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, hfeatsM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hfeats := requireB_ok hfeatsM
+  simp only [Bool.and_eq_true, beq_iff_eq] at hfeats
+  obtain ⟨hfeatsEq, hwithin⟩ := hfeats
+  obtain ⟨cl, hclSeedM, h⟩ := cellsGrounded_bind_ok h
+  have hclSeed := cellsGrounded_mapError_ok hclSeedM
+  obtain ⟨u, hrelM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hrel := requireB_ok hrelM
+  obtain ⟨u, hda, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  obtain ⟨input, hinp, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨ce, hceM, h⟩ := cellsGrounded_bind_ok h
+  have hce := cellsGrounded_mapError_ok hceM
+  obtain ⟨u, htrM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have htr := requireB_ok htrM
+  simp only [Bool.and_eq_true, beq_iff_eq] at htr
+  obtain ⟨-, hchk⟩ := htr
+  obtain ⟨root0, hr0M, h⟩ := cellsGrounded_bind_ok h
+  have hr0 := requireSome_ok hr0M
+  obtain ⟨ids, hidsM, h⟩ := cellsGrounded_bind_ok h
+  have hids := requireSome_ok hidsM
+  obtain ⟨u, -, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  obtain ⟨sc, -, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, hcertOkM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hcertOk := requireB_ok hcertOkM
+  obtain ⟨abi, hgs, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨k', hStdinATB, hNatTB, hgn⟩ := groundCellsStdin_parts hgs
+  obtain ⟨u, hboolM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hbool := requireB_ok hboolM
+  obtain ⟨u, harEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have harE := requireB_ok harEM
+  obtain ⟨u, hshEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hshE := requireB_ok hshEM
+  obtain ⟨u, hrEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hrE := requireB_ok hrEM
+  obtain ⟨u, hxrtEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hxrtE := requireB_ok hxrtEM
+  obtain ⟨u, hnl0M, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hnl0 := requireB_ok hnl0M
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst vg
+  exact ⟨coreSz, payloadBytes, payload, envBytes, eqRaw, hints, inp0, lib,
+    { Recheck.Config.forInput { names := payload.rootNames } lib.input with
+      isa := some payload.isaTarget
+      requireIsa := some payload.isaTarget },
+    ce, root0, k',
+    { extract := hext
+      decodePayload := hdec
+      isStdinTrue := hstdin
+      claimDecode := hcl
+      resolveEnv := hresEnv
+      ingress := hing
+      envRoot := henv
+      roleTable := hrole
+      prepare := hprep
+      replay := replayCellsBytesGrounded_parts hrep
+      seedClosure := ⟨cl, hclSeed⟩
+      canonRel := hrel
+      defAssertsOk := hda
+      exeInputBytes := hinp
+      writeChecked := hce
+      trailerOk := hchk
+      rootHead := hr0
+      idsEq := hids
+      groundStdinATB := hStdinATB
+      groundNatTB := hNatTB
+      groundNat := hgn
+      gates := {
+        claimWf := hwf
+        claimPolicy := hpol
+        claimRoleSome := hroleSome
+        isaAllowsFeats := hallow
+        actualFeatsEq := hfeatsEq
+        requiredIsaWithin := hwithin
+        shapeOkT := hcertOk
+        boolEnumOk := hbool
+        entriesArityOk := harE
+        entriesShapeOk := hshE
+        entriesRootsOk := hrE
+        extraUserRootsOk := hxrtE
+        notLib0 := hnl0
+      } }⟩
+
+/-! ## Section 8: Mode-Byte Disjointness & Codec Smoke Guards -/
 
 #guard modeCellsGrounded != 0x01
 #guard modeCellsGrounded != 0x02
+#guard modeCellsGroundedV4 != 0x01
+#guard modeCellsGroundedV4 != 0x02
+#guard modeCellsGroundedV4 != modeCellsGrounded
 #guard
   let sample : CellsGroundedPayload := {
     isOpt := true
@@ -1318,7 +2193,26 @@ theorem verifyCellsExeBytesGroundedBytes_parts {exeBytes : ByteArray}
   match CellsGroundedPayload.decode (CellsGroundedPayload.encode sample) with
   | .ok p => p == sample
   | .error _ => false
+#guard
+  let sample4 : CellsGroundedPayloadV4 := {
+    isOpt := true
+    isaTarget := .avx512
+    requiredFeatures := 0x00FFFFFF
+    isStdin := true
+    stack := 1048576
+    region := 4194304
+    rootNames := ["Main.verifyAvx512"]
+    claimBytes := ByteArray.mk #[1, 2, 3]
+    certBytes := ByteArray.mk #[4, 5]
+    envBytes := ByteArray.mk #[6]
+    eqBytes := ByteArray.mk #[10]
+    shapeBytes := ByteArray.mk #[7, 8, 9]
+  }
+  match CellsGroundedPayloadV4.decode (CellsGroundedPayloadV4.encode sample4) with
+  | .ok p => p == sample4
+  | .error _ => false
 #guard (CellsGroundedPayload.decode (X86.Exe.Cert.certMagic ++ ByteArray.mk #[0x01])).isOk == false
 #guard (CellsGroundedPayload.decode (X86.Exe.Cert.certMagic ++ ByteArray.mk #[0x02])).isOk == false
+#guard (CellsGroundedPayloadV4.decode (X86.Exe.Cert.certMagic ++ ByteArray.mk #[0x03])).isOk == false
 
 end IxCC.Exe.Cert

@@ -511,7 +511,7 @@ theorem buildPowTableLoop_ok : ∀ (m j : Nat) (cur : Natural) (acc : Array UInt
           rw [← hA2, limbAt_zeroPush_dec, ite_eq_right (by omega), ite_eq_left (by omega)]
         rw [h1, h2, Nat.mul_zero, Nat.add_zero, hcur]
     by_cases hm : m = 0
-    · rw [ite_eq_left hm, hm]; exact hok1
+    · rw [ite_eq_left hm, hm, hA2]; exact hok1
     · rw [ite_eq_right hm]
       have hsq : (sqrFast cur).toNat = 10 ^ (19 * 2 ^ (j + 1)) := by
         rw [toNat_sqrFast, hcur, ← Nat.pow_add]
@@ -521,7 +521,7 @@ theorem buildPowTableLoop_ok : ∀ (m j : Nat) (cur : Natural) (acc : Array UInt
       have h2j : 2 * 2 ^ j = 2 ^ (j + 1) := by rw [Nat.pow_succ, Nat.mul_comm]
       rw [h2j]
       have h := buildPowTableLoop_ok m (j + 1) (sqrFast cur) a2 hsq hsa2 hok1
-      rw [show j + 1 + m = j + (m + 1) by omega] at h
+      rw [show j + 1 + m = j + (m + 1) by omega, ← hA2] at h
       exact h
 
 theorem buildPowTable_ok (lv : Nat) : PowTableOk lv (buildPowTable lv) := by
@@ -2027,8 +2027,7 @@ private theorem list_toByteArray_eq : ∀ (ls : List UInt8), ls.toByteArray = By
 
 private theorem utf8Encode_ascii (l : List Char) (hall : ∀ c ∈ l, c.val.toNat < 128) :
     l.utf8Encode = ByteArray.mk (l.map fun c => c.val.toUInt8).toArray := by
-  change (l.flatMap String.utf8EncodeChar).toByteArray = _
-  rw [flatMap_utf8EncodeChar_ascii l hall, list_toByteArray_eq]
+  rw [List.utf8Encode, flatMap_utf8EncodeChar_ascii l hall]
 
 /-- **`toDecimalBytes x` equals `(Nat.toDigits 10 x.toNat).utf8Encode`.** -/
 theorem toDecimalBytes_eq_utf8Encode (x : Natural) :

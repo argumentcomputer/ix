@@ -118,7 +118,7 @@ private theorem infer_raw_go (rawKey : _root_.Address → KKey) [∀ a, Resolved
         RawInferTrace (RawTypeAt c rawKey rootCalls) (RawDeltaAt c rawKey rootCalls) context R result := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro d k Γ R E context p ctx budget r h h' calls length good subset types scopedRep rawCtx physical observed
     obtain ⟨image, raw⟩ := physical
     match Obs.«KernelGuard::infer_shape».obs observed with

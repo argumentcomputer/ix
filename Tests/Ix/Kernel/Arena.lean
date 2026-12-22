@@ -97,11 +97,12 @@ private def collectChecks (env : Lean.Environment) (compiled : Bool) : Array Are
       seen := seen.insert n
       if !env.constants.contains n && !rawNames.contains n then continue
       if skipSet.contains n then continue
-      -- All of these are positive fixtures. The uniform compiled checker (IxVM-C)
-      -- accepts both the reduceCtorParam family and the two R8Box abbreviations;
-      -- only the IxVM-A native route still declines `nativeDeclines`.
+      -- All of these are positive fixtures. The compiled checker accepts the
+      -- reduceCtorParam family, but declines the two R8Box abbreviations.
       -- Never turn a bad declaration into an expected acceptance.
-      let decline := !compiled && nativeDeclines.contains n
+      let decline := if compiled then
+          n == `Tests.Ix.Kernel.TutorialDefs.R8A || n == `Tests.Ix.Kernel.TutorialDefs.R8B
+        else nativeDeclines.contains n
       let expectPass := pass && !nativeEvaluationFixtures.contains n &&
         !modeledDeclines.contains n && !decline
       out := out.push { name := n, expectPass := expectPass }

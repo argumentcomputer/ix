@@ -5,6 +5,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.MultiHopRelExtract
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterEp1Claim
 
 set_option autoImplicit false
+set_option maxRecDepth 4000
 set_option exponentiation.threshold 300
 
 /-! # Post-Setup Relativized-ROM EP1 Claim Extraction (`Refine.EndToEnd.OuterRelEp1Claim`)

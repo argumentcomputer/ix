@@ -190,7 +190,7 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
       RawExprRep κ h' (k + shift.val) (R.liftLooseBVars shift.val cutoff.val) r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro k R shift cutoff p r h h' calls length bounded shiftBound represented observed
     match Obs.«KernelSubst::expr_lift».obs observed with
     | .n0 (hv14 := zero) (he16 := result) (he17 := heap) .. =>
@@ -405,7 +405,7 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
       RawExprRep κ h' k (R.lowerBVars shift.val (cutoff.val - shift.val)) r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro k R shift cutoff p r h h' calls length bounded shiftBound represented observed
     match Obs.«KernelSubst::expr_lower».obs observed with
     | .n0 (hv14 := zero) (he16 := result) (he17 := heap) .. =>

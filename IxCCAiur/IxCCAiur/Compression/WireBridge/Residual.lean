@@ -121,6 +121,7 @@ theorem verifyShards_lastAcc {e : Nat} {sys : SysKey} :
   | .cons h hrest, .cons p prest, pinned, shard, input, lch, fch, z0, acc, P :: Ps, s, hrel, hs,
       hok => by
     rw [verifyShardsWithFloor] at hok ⊢
+    dsimp only at hok ⊢
     split at hok
     · cases hok
     rename_i hr

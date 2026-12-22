@@ -119,7 +119,7 @@ private theorem head_rep_go {c : ScopedCtx} (hc : ScopedCoreBase c) :
       ∃ E', Tm c.κ d Γ h' 0 E' r ∧ (rigidHead E = true → E' = E) := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro d Γ E p budget r h h' cs hlen hg hE ev
     match Obs.«KernelGuard::head».obs ev with
     | .n0 (heq40 := he) .. | .other_other (heq453 := he) .. =>

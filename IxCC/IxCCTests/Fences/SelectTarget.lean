@@ -12,7 +12,7 @@ the tail-call stack (`IxCC.Xv.Stacking.Proof.TailStack`).
 
 Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. -/
 
-/-- info: 'IxCC.Xv.Select.Proof.CarryChainAdx.optAdxFunc_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.CarryChainAdx.optAdxFunc_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.CarryChainAdx.optAdxFunc_spec
 
 /-- info: 'IxCC.Xv.Select.Proof.CarryChainAdx.optAdxProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -54,7 +54,7 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Xv.Select.selectFor_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.selectFor_sim
 
-/-- info: 'IxCC.Xv.Stacking.Proof.CheckSpec.sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.CheckSpec.sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.CheckSpec.sound
 
 /-- info: 'IxCC.Xv.Stacking.Proof.checkStackTailTransfer_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -66,14 +66,14 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Xv.Stacking.Proof.sourceValid_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.sourceValid_spec
 
-/-- info: 'IxCC.Exe.Cert.requiredIsaOf_within' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Exe.Cert.requiredIsaOf_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.requiredIsaOf_within
 
-/-- info: 'IxCC.X86.Exe.shell_allows_base' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.shell_allows_base' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.shell_allows_base
 
-/-- info: 'IxCC.X86.Exe.Bytes.shell_allows_base' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.shell_allows_base' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.shell_allows_base
 
-/-- info: 'IxCC.X86.Exe.Machine.shell_allows_base' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Machine.shell_allows_base' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Machine.shell_allows_base

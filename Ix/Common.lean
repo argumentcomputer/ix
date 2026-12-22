@@ -285,7 +285,8 @@ def Environment.getDelta (env : Environment)
 
 def Environment.getConstMap (env : Environment)
   : Std.HashMap Name ConstantInfo :=
-  env.constants.map₁.filter (fun n _ => !n.isInternal)
+  env.constants.map₁.fold (init := {}) fun acc n ci =>
+    if !n.isInternal then acc.insert n ci else acc
 
 /--
 Sets the directories where `olean` files can be found.
@@ -465,7 +466,7 @@ where
     all.foldlM (init := acc) fun acc name => do
       if (← get).contains name then pure acc
       else
-        let const := consts.find! name
+        let const := (consts.find? name).get!
         collectDependenciesAux const consts $ (name, const) :: acc
   goExpr (consts : Lean.ConstMap) (acc : ConstList) : Lean.Expr → CollectM ConstList
     | .bvar _ | .fvar _ | .mvar _ | .sort _ | .lit _ => pure acc
@@ -473,7 +474,7 @@ where
       let visited ← get
       if visited.contains name then pure acc
       else
-        let const := consts.find! name
+        let const := (consts.find? name).get!
         collectDependenciesAux const consts $ (name, const) :: acc
     | .app f a => do
       let acc ← goExpr consts acc f
@@ -488,7 +489,7 @@ where
     | .mdata _ e | .proj _ _ e => goExpr consts acc e
 
 def collectDependencies (name : Lean.Name) (consts : Lean.ConstMap) : ConstList :=
-  let const := consts.find! name
+  let const := (consts.find? name).get!
   let (constList, _) := collectDependenciesAux const consts [(name, const)] default
   constList
 

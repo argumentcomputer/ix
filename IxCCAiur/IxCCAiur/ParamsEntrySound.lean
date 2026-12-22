@@ -602,7 +602,8 @@ def paramsAliasBodyF (F : Type) (targetQName : String) : Aiur.Generic.Expr F :=
   .call targetQName (some []) (paramsEntryParamNames.map fun p => .var p)
 
 theorem isPlainExpr_paramsAliasBodyF (F : Type) (targetQName : String) :
-    isPlainExpr (paramsAliasBodyF F targetQName) = true := rfl
+    isPlainExpr (paramsAliasBodyF F targetQName) = true := by
+  simp [paramsAliasBodyF, paramsEntryParamNames, isPlainExpr, isPlainList]
 
 /-- Body of `Prog::_ixvm_check_u32(x : Field) -> Field`:
 unpacks 4 LE bytes via `"bytes_le"`, validates them with two `UInt8::from_fields`
@@ -1081,36 +1082,36 @@ private theorem qualifyName_checkU32 : qualifyName checkU32Name = qualified chec
 
 private theorem qualifyName_readDigest (desc : ParamsDesc) :
     qualifyName (readDigestName desc) = qualified (readDigestName desc) :=
-  qualifyName_append_dataName "_ixvm_read_digest_" (by decide) desc.digest.dataId
+  qualifyName_append_dataName "_ixvm_read_digest_" (by simp) desc.digest.dataId
 
 private theorem qualifyName_readKeyedBytes (desc : ParamsDesc) :
     qualifyName (readKeyedBytesName desc) = qualified (readKeyedBytesName desc) :=
-  qualifyName_append_dataName "_ixvm_read_keyed_bytes_" (by decide) desc.bytesList.dataId
+  qualifyName_append_dataName "_ixvm_read_keyed_bytes_" (by simp) desc.bytesList.dataId
 
 private theorem qualifyName_readKeyedBytesStream (desc : ParamsDesc) :
     qualifyName (readKeyedBytesStreamName desc) = qualified (readKeyedBytesStreamName desc) :=
-  qualifyName_append_dataName "_ixvm_read_keyed_bytes_stream_" (by decide) desc.bytesList.dataId
+  qualifyName_append_dataName "_ixvm_read_keyed_bytes_stream_" (by simp) desc.bytesList.dataId
 
 private theorem qualifyName_readKeyedTags (desc : ParamsDesc) :
     qualifyName (readKeyedTagsName desc) = qualified (readKeyedTagsName desc) :=
-  qualifyName_append_dataName "_ixvm_read_keyed_tags_" (by decide) desc.tagsList.dataId
+  qualifyName_append_dataName "_ixvm_read_keyed_tags_" (by simp) desc.tagsList.dataId
 
 private theorem qualifyName_readParams (desc : ParamsDesc) :
     qualifyName (readParamsName desc) = qualified (readParamsName desc) :=
-  qualifyName_append_dataName "_ixvm_read_params_" (by decide) desc.params.dataId
+  qualifyName_append_dataName "_ixvm_read_params_" (by simp) desc.params.dataId
 
 private theorem qualifyName_readParamsStream (desc : ParamsDesc) :
     qualifyName (readParamsStreamName desc) = qualified (readParamsStreamName desc) :=
-  qualifyName_append_dataName "_ixvm_read_params_stream_" (by decide) desc.params.dataId
+  qualifyName_append_dataName "_ixvm_read_params_stream_" (by simp) desc.params.dataId
 
 private theorem hasDoubleColon_streamToDataByteList (desc : ParamsDesc) :
     hasDoubleColon (streamToDataByteListName desc.byteListDesc).toList = false :=
-  hasDoubleColon_append_dataName "_ixvm_stream_to_" (by decide) desc.bytes.dataId
+  hasDoubleColon_append_dataName "_ixvm_stream_to_" (by simp) desc.bytes.dataId
 
 private theorem qualifyName_streamToDataByteList (desc : ParamsDesc) :
     qualifyName (streamToDataByteListName desc.byteListDesc) =
       qualified (streamToDataByteListName desc.byteListDesc) :=
-  qualifyName_append_dataName "_ixvm_stream_to_" (by decide) desc.bytes.dataId
+  qualifyName_append_dataName "_ixvm_stream_to_" (by simp) desc.bytes.dataId
 
 /-! ### `ParamsReadersWorld` and Decidable World Checker -/
 
@@ -4676,7 +4677,7 @@ private theorem qualifyName_genReadU64 :
 
 private theorem qualifyName_genReaderName (d : Nat) :
     qualifyName (genReaderName d) = qualified (genReaderName d) :=
-  qualifyName_append_dataName "_ixvm_gen_read_" (by decide) d
+  qualifyName_append_dataName "_ixvm_gen_read_" (by simp) d
 
 private theorem genPosVar_ne_genFieldVar (i j : Nat) : genPosVar i ≠ genFieldVar j := by
   intro h
@@ -8398,6 +8399,7 @@ private def exOptBoolFns : List Lower.Fn :=
   genReaderFns exOptBoolProg exOptBoolCert ++
   [genParamsEntryFor exOptBoolProg exOptBoolCert 0]
 
+set_option maxHeartbeats 800000 in
 private theorem exOptBoolFns_nodup : (exOptBoolFns.map (·.name)).Nodup := by
   have h1 : Lower.allDistinct (exOptBoolProg.ctors.map (·.key)) = true := by decide
   have hnd0 : natDigits 0 = ['0'] := natDigits_lt10 0 (by omega)
@@ -8435,7 +8437,14 @@ private theorem exOptBool_peep_sym (a b c dn d2 d3 : String) :
         .letValue (.bind c)
           (.matchValue (.var a)
             [(.construct (.named dn []) d3 [.bind b], .var b)])
-          (.var c))] := rfl
+          (.var c))] := by
+  simp [Peephole.rewriteExpr, Peephole.fuseExpr, Peephole.fuseArms,
+    Peephole.lowerByteShifts, Peephole.lowerByteShiftsArms,
+    Peephole.envRemove, Peephole.extractU32Const?, Peephole.tryFuseLet,
+    Peephole.tryDropDeadConst, Peephole.tryFuseLetAdd3, Peephole.tryFuseLetRotr,
+    Peephole.tryFuseLetXorRotr4, Peephole.tryFuseLetXorRotrHalf,
+    Peephole.matchAdd, Peephole.matchXor,
+    Peephole.matchShiftConst]
 
 private theorem exOptBool_f0_mem :
     ∃ (n0 : Nat) (f0 : Lower.Fn), f0 ∈ exOptBoolLp.program.functions ∧

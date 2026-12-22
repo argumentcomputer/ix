@@ -11,5 +11,5 @@ import IxCC.Cfg.Rc.Proof.Physical.Placement
 /-- info: 'IxCC.Cfg.Rc.Native.placeFresh_new' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.placeFresh_new
 
-/-- info: 'IxCC.Cfg.Rc.Native.placeFresh_old' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.Native.placeFresh_old' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.placeFresh_old

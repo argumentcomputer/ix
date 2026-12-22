@@ -164,4 +164,91 @@ def Address.fromUniqueName (name: Lean.Name) : Option Address :=
   | .str (.str (.str .anonymous "Ix") "_#") s => Address.fromString s
   | _ => .none
 
+/-! ## `Ix 1.0` 64-byte `BLAKE2b-512` `B2M16` Address (`AddressV1`) -/
+
+/-- A 64-byte `Ix 1.0` `BLAKE2b-512` `B2M16` content address. Kept alongside
+legacy 32-byte `Address` (`AddressV05`) so read-only `v0.5` archives remain
+readable for migration and verification. -/
+structure AddressV1 where
+  hash : ByteArray
+  deriving BEq, DecidableEq
+
+/-- First 8 bytes little-endian form a full-quality 64-bit hash for uniformly
+distributed `BLAKE2b-512` digests; equality always compares all 64 bytes. -/
+instance : Hashable AddressV1 where
+  hash a :=
+    let h := a.hash
+    (h.get! 0).toUInt64
+    ||| ((h.get! 1).toUInt64 <<< 8)
+    ||| ((h.get! 2).toUInt64 <<< 16)
+    ||| ((h.get! 3).toUInt64 <<< 24)
+    ||| ((h.get! 4).toUInt64 <<< 32)
+    ||| ((h.get! 5).toUInt64 <<< 40)
+    ||| ((h.get! 6).toUInt64 <<< 48)
+    ||| ((h.get! 7).toUInt64 <<< 56)
+
+namespace AddressV1
+
+/-- Digest byte width (`BLAKE2b-512`). -/
+def byteSize : Nat := 64
+
+/-- Lowercase hexadecimal encoding length. -/
+def hexLen : Nat := 128
+
+/-- Fixed 64-byte zero sentinel (e.g. canonical Merkle odd-level padding). -/
+def zero : AddressV1 := ⟨⟨Array.replicate 64 0⟩⟩
+
+/-- Byte-loop lexicographic comparison matching Rust's derived `Ord` on `[u8; 64]`. -/
+def cmpBytes (a b : AddressV1) : Ordering := Id.run do
+  let x := a.hash
+  let y := b.hash
+  let n := min x.size y.size
+  for i in [0:n] do
+    let xi := x[i]!
+    let yi := y[i]!
+    if xi < yi then return .lt
+    if yi < xi then return .gt
+  return compare x.size y.size
+
+/-- Parse a strict 128-character hexadecimal string into a 64-byte `AddressV1`. -/
+def fromString (s : String) : Option AddressV1 := do
+  if s.length != 128 then .none
+  else
+    let ba ← bytesOfHex s
+    if ba.size == 64 then .some ⟨ba⟩ else .none
+
+/-- Encode an `AddressV1` as a hierarchical `Lean.Name` under `Ix._#1`. -/
+def toUniqueName (addr : AddressV1) : Lean.Name :=
+  .str (.str (.str .anonymous "Ix") "_#1") (hexOfBytes addr.hash)
+
+/-- Decode an `AddressV1` from a `Lean.Name` created by `AddressV1.toUniqueName`. -/
+def fromUniqueName (name : Lean.Name) : Option AddressV1 :=
+  match name with
+  | .str (.str (.str .anonymous "Ix") "_#1") s => AddressV1.fromString s
+  | _ => .none
+
+/-- Read a 64-byte `AddressV1` from `bytes` starting at `offset`. -/
+def ofBytesAt? (bytes : ByteArray) (offset : Nat) : Option AddressV1 :=
+  if offset + 64 ≤ bytes.size then
+    some ⟨bytes.extract offset (offset + 64)⟩
+  else
+    none
+
+theorem zero_hash_size : zero.hash.size = 64 := by
+  simp [zero, ByteArray.size]
+
+end AddressV1
+
+instance : ToString AddressV1 where
+  toString adr := hexOfBytes adr.hash
+
+instance : Repr AddressV1 where
+  reprPrec a _ := "#1:" ++ (toString a).toFormat
+
+instance : Ord AddressV1 where
+  compare a b := compare a.hash.data.toList b.hash.data.toList
+
+instance : Inhabited AddressV1 where
+  default := AddressV1.zero
+
 end

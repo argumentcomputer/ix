@@ -138,6 +138,208 @@ def funDomain (f : Fir.Fun) : Bool :=
     f.contracts.all (·.isDefault) &&
     f.letContracts.all (fun p => p.2.isDefault)
 
+/-- Structured diagnostic returned by `admitContract` / `admitProgramContracts`
+naming the exact offending binder and reason. -/
+structure ContractError where
+  funLabel : String
+  binder : String
+  binderIdx : Option Nat := none
+  reason : String
+  deriving DecidableEq, Repr, Inhabited
+
+def ContractError.render (e : ContractError) : String :=
+  s!"own.contract: {e.funLabel} {e.binder}: {e.reason}"
+
+instance : ToString ContractError := ⟨ContractError.render⟩
+
+mutual
+/-- Collect every variable bound by a `Fir.Code` expression (let-bindings and join parameters). -/
+def boundVarsCode (acc : Src.NatSet) : Fir.Code → Src.NatSet
+  | .bind x _ k => boundVarsCode (acc.insert x) k
+  | .jp _ ps _ b k => boundVarsCode (boundVarsCode (insertVars acc ps) b) k
+  | .case _ alts dflt => boundVarsOpt (boundVarsAlts acc alts) dflt
+  | .jmp .. | .ret _ | .tcall .. | .trap => acc
+
+def boundVarsAlts (acc : Src.NatSet) : List Fir.Alt → Src.NatSet
+  | [] => acc
+  | .mk _ b :: alts => boundVarsAlts (boundVarsCode acc b) alts
+
+def boundVarsOpt (acc : Src.NatSet) : Option Fir.Code → Src.NatSet
+  | none => acc
+  | some c => boundVarsCode acc c
+end
+
+/-- Validate parameter representations (`.tobj`), uniqueness of parameter variable IDs,
+and (when an ownership signature `sig? = some (bs, us, _)` is supplied and `isExport = false`)
+every explicit `@borrowed` / `@unique` parameter contract, reporting the exact offending binder. -/
+def checkParamContracts (funLabel : String) (isExport : Bool)
+    (sig? : Option (List Bool × List Bool)) (seen : Src.NatSet) (idx : Nat) :
+    List (Var × Fir.Rep) → List Ixon.V3.BinderMode → Except ContractError Unit
+  | [], _ => .ok ()
+  | (v, rep) :: ps, cs => do
+    let binder := s!"parameter #{idx} (v{v})"
+    if rep != .tobj then
+      throw { funLabel, binder, binderIdx := some idx,
+              reason := s!"unsupported non-object parameter representation {repr rep}" }
+    if seen.contains v then
+      throw { funLabel, binder, binderIdx := some idx,
+              reason := s!"duplicate parameter variable v{v}" }
+    if !isExport then
+      if let some (bs, us) := sig? then
+        let c := cs.headD .many
+        if c.isBorrowed && !bs.headD false then
+          throw { funLabel, binder, binderIdx := some idx,
+                  reason := "@[borrowed] contract not honoured by borrow signature" }
+        if c.isUnique && !c.isBorrowed && !us.headD false then
+          throw { funLabel, binder, binderIdx := some idx,
+                  reason := "@[unique] contract not honoured by uniqueness signature" }
+    checkParamContracts funLabel isExport
+      (sig?.map fun (bs, us) => (bs.tail, us.tail)) (seen.insert v) (idx + 1) ps cs.tail
+
+/-- Validate `f.letContracts`: no duplicate variable entries, and every annotated variable
+must actually be bound in `f.body` or `f.params`. -/
+def checkLetContracts (funLabel : String) (bound : Src.NatSet) (seen : Src.NatSet) :
+    List (Var × Ixon.V3.LetMode) → Except ContractError Unit
+  | [] => .ok ()
+  | (v, _) :: rest => do
+    let binder := s!"let binder v{v}"
+    if seen.contains v then
+      throw { funLabel, binder, binderIdx := none,
+              reason := s!"duplicate let contract annotation for v{v}" }
+    if !bound.contains v then
+      throw { funLabel, binder, binderIdx := none,
+              reason := s!"let contract names unbound variable v{v}" }
+    checkLetContracts funLabel bound (seen.insert v) rest
+
+/-- Validate explicit `@unique`/`@borrowed` contracts on a `Fir.Fun` alongside `funDomain`,
+reporting the exact offending binder (`parameter #i (vN)`, `let binder vN`, `contracts`,
+or `result`).
+
+Checks:
+1. All parameter representations are `.tobj` and parameter variables are pairwise distinct.
+2. When `f.contracts` is non-empty, its length matches `f.params.length`.
+3. Every `f.letContracts` entry is unique and refers to a variable bound in `f.params`/`f.body`.
+4. When a verified signature `(borrows, uniqs, retUniq)` is provided, every written
+   `@[borrowed]` / `@[unique]` parameter contract (for internal functions, `isExport = false`)
+   and written `@[unique]` result mode is honoured. -/
+def admitContract (f : Fir.Fun) (funLabel : String := reprStr f.key)
+    (isExport : Bool := false)
+    (sig? : Option (List Bool × List Bool × Bool) := none) : Except ContractError Unit := do
+  if !f.contracts.isEmpty && f.contracts.length != f.params.length then
+    throw { funLabel, binder := "contracts", binderIdx := none,
+            reason := s!"contract arity {f.contracts.length} does not match parameter count {f.params.length}" }
+  checkParamContracts funLabel isExport (sig?.map fun (bs, us, _) => (bs, us)) .leaf 0
+    f.params f.contracts
+  let bound := insertVars (boundVarsCode .leaf f.body) (f.params.map (·.1))
+  checkLetContracts funLabel bound .leaf f.letContracts
+  if let some (_, _, retU) := sig? then
+    if f.result.isUnique && !retU then
+      throw { funLabel, binder := "result", binderIdx := none,
+              reason := "@[unique] result contract not honoured by uniqueness signature" }
+
+private theorem checkParamContracts_tobj {funLabel : String} {isExport : Bool}
+    {sig? : Option (List Bool × List Bool)} {seen : Src.NatSet} {idx : Nat}
+    {ps : List (Var × Fir.Rep)} {cs : List Ixon.V3.BinderMode}
+    (h : checkParamContracts funLabel isExport sig? seen idx ps cs = .ok ()) :
+    ps.all (fun p => decide (p.2 = .tobj)) = true := by
+  induction ps generalizing sig? seen idx cs with
+  | nil => rfl
+  | cons p rest ih =>
+    rcases p with ⟨v, rep⟩
+    unfold checkParamContracts at h
+    cases rep with
+    | tobj =>
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
+      by_cases hseen : seen.contains v = true
+      · simp [hseen] at h
+      · simp only [hseen] at h
+        have hrest : checkParamContracts funLabel isExport
+            (sig?.map fun (bs, us) => (bs.tail, us.tail)) (seen.insert v) (idx + 1) rest cs.tail = .ok () := by
+          cases isExport with
+          | true => simpa using h
+          | false =>
+            simp only [Bool.not_false, ↓reduceIte] at h
+            cases hsig : sig? with
+            | none => simpa [hsig] using h
+            | some pair =>
+              rcases pair with ⟨bs, us⟩
+              simp only [hsig] at h
+              by_cases hc1 : (cs.head?.getD .many).isBorrowed = true ∧ bs.head?.getD false = false
+              · simp [hc1, throw, throwThe, MonadExceptOf.throw] at h
+              · simp [hc1] at h
+                by_cases hc2 : ((cs.head?.getD .many).isUnique = true ∧
+                    (cs.head?.getD .many).isBorrowed = false) ∧ us.head?.getD false = false
+                · simp [hc2, throw, throwThe, MonadExceptOf.throw] at h
+                · simp [hc2] at h
+                  simpa [hsig] using h
+        simpa using ih hrest
+    | _ => simp [bind, Except.bind] at h
+
+/-- Any function admitted by `admitContract` satisfies `contractFunDomain` (all params `.tobj`). -/
+theorem admitContract_ok_tobj {f : Fir.Fun} {funLabel : String} {isExport : Bool}
+    {sig? : Option (List Bool × List Bool × Bool)}
+    (h : admitContract f funLabel isExport sig? = .ok ()) :
+    f.params.all (fun p => decide (p.2 = .tobj)) = true := by
+  unfold admitContract at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · cases hp : checkParamContracts funLabel isExport
+        (sig?.map fun (bs, us, _) => (bs, us)) .leaf 0 f.params f.contracts with
+    | error e => simp [hp] at h
+    | ok _ => exact checkParamContracts_tobj hp
+
+/-- Any unhonoured `@[borrowed]` parameter contract fails `admitContract` with a diagnostic
+naming the exact offending parameter binder `parameter #idx (vN)`. -/
+theorem admitContract_rejects_unhonoured_borrowed {funLabel : String}
+    {v : Var} {bs us : List Bool} {c : Ixon.V3.BinderMode}
+    {seen : Src.NatSet} {idx : Nat} {ps : List (Var × Fir.Rep)} {cs : List Ixon.V3.BinderMode}
+    (hfresh : seen.contains v = false)
+    (hb : c.isBorrowed = true) (hnot : bs.headD false = false) :
+    ∃ e : ContractError,
+      checkParamContracts funLabel false (some (bs, us)) seen idx ((v, .tobj) :: ps) (c :: cs) = .error e ∧
+      e.binder = s!"parameter #{idx} (v{v})" ∧
+      e.binderIdx = some idx := by
+  have hnot' : bs.head?.getD false = false := by cases bs <;> simp at hnot ⊢; exact hnot
+  refine ⟨{ funLabel, binder := s!"parameter #{idx} (v{v})", binderIdx := some idx,
+            reason := "@[borrowed] contract not honoured by borrow signature" }, ?_, rfl, rfl⟩
+  simp [checkParamContracts, hfresh, hb, hnot', bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+
+/-- Any unhonoured `@[unique]` (non-borrowed) parameter contract fails `admitContract` with a
+diagnostic naming the exact offending parameter binder `parameter #idx (vN)`. -/
+theorem admitContract_rejects_unhonoured_unique {funLabel : String}
+    {v : Var} {bs us : List Bool} {c : Ixon.V3.BinderMode}
+    {seen : Src.NatSet} {idx : Nat} {ps : List (Var × Fir.Rep)} {cs : List Ixon.V3.BinderMode}
+    (hfresh : seen.contains v = false)
+    (hu : c.isUnique = true) (hnb : c.isBorrowed = false) (hnot : us.headD false = false) :
+    ∃ e : ContractError,
+      checkParamContracts funLabel false (some (bs, us)) seen idx ((v, .tobj) :: ps) (c :: cs) = .error e ∧
+      e.binder = s!"parameter #{idx} (v{v})" ∧
+      e.binderIdx = some idx := by
+  have hnot' : us.head?.getD false = false := by cases us <;> simp at hnot ⊢; exact hnot
+  refine ⟨{ funLabel, binder := s!"parameter #{idx} (v{v})", binderIdx := some idx,
+            reason := "@[unique] contract not honoured by uniqueness signature" }, ?_, rfl, rfl⟩
+  simp [checkParamContracts, hfresh, hu, hnb, hnot', bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+
+/-- Validate explicit `@unique`/`@borrowed` contracts across every numbered function of `P`,
+optionally checking against verified `(borrows, uniqs)` signatures (export entry points skip
+parameter contract checks since external callers own all ABI arguments). -/
+def admitProgramContracts (P : Fir.Program)
+    (sigMap? : Option (Src.NatMap (List Bool) × Src.NatMap (List Bool × Bool)) := none) :
+    Except ContractError Unit :=
+  (List.range P.size).foldl (init := .ok ()) fun acc fi => do
+    acc
+    match P.fun? fi with
+    | none =>
+      throw { funLabel := s!"function f{fi}", binder := "function", binderIdx := none,
+              reason := s!"missing function #{fi} below program size {P.size}" }
+    | some fd =>
+      let sig? := sigMap?.map fun (bmap, umap) =>
+        let bs := bmap.getD fi []
+        let (us, retU) := umap.getD fi ([], false)
+        (bs, us, retU)
+      admitContract fd s!"function f{fi} ({reprStr fd.key})" (P.exports.contains fi) sig?
+
 def signatures (P : Fir.Program) : Signatures :=
   P.funList.map fun (f, fd) => (f, fd.arity)
 
@@ -763,5 +965,192 @@ usage/ownership/locality annotations discharge all heap bindings, and fall back
 to `.plainRc` otherwise. -/
 def selectRcPolicy (P : Fir.Program) : RcPolicy :=
   if zeroRcProgram P then .zeroRc else .plainRc
+
+/-! ## W2-I Mode-Driven Zero-RC / Zero-Alloc Domain Widening (additions after `admitProgramContracts`)
+
+Keep `funDomain`, `programDomain`, `contractFunDomain`, `contractProgramDomain`,
+`rhsIn`, `rhsInSet`, and `admitContract` completely intact so every existing
+downstream theorem in `Admission.lean`, `ScopeSet.lean`, and `Cfg/Rc/Proof/**`
+continues to compile unchanged. -/
+
+/-- Validate constructor `fieldKinds` in the widened W2-I mode domain:
+admits `.shared`, `.unique dup`, and `.region` fields (beyond `Kind.shared`),
+while still enforcing `nscalar = 0` and `fieldKinds.length = nobj`. -/
+def modeFieldKindsOk (c : Fir.CtorInfo) : Bool :=
+  decide (c.nscalar = 0) && decide (c.fieldKinds.length = c.nobj)
+
+/-- Widened `rhsInSet` admitting `Kind.unique` and `Kind.region` constructor `FieldMode`s. -/
+def modeRhsInSet (P : Fir.Program) (live : Src.NatSet) : Rhs → Bool
+  | .arg a => argInSet live a
+  | .ctor c args =>
+    decide (args.length = c.arity) && args.all (argInSet live) && modeFieldKindsOk c
+  | .proj x _ _ => live.contains x
+  | .prim p args => decide (args.length = p.arity) && args.all (argInSet live)
+  | .call f args => decide (signatureArity P f = some args.length) && args.all (argInSet live)
+
+theorem rhsInSet_implies_modeRhsInSet {P : Fir.Program} {live : Src.NatSet} {r : Rhs}
+    (h : rhsInSet P live r = true) : modeRhsInSet P live r = true := by
+  cases r with
+  | ctor c args =>
+    simp only [rhsInSet, Bool.and_eq_true] at h
+    simp only [modeRhsInSet, modeFieldKindsOk, Bool.and_eq_true]
+    exact ⟨⟨h.1.1.1.1, h.1.1.1.2⟩, ⟨h.1.1.2, h.1.2⟩⟩
+  | _ => exact h
+
+mutual
+/-- Widened `scopeOkSet` admitting `Kind.unique` and `Kind.region` constructor `FieldMode`s. -/
+def modeScopeOkSet (P : Fir.Program) (live : Src.NatSet) (joins : List (JoinId × Nat)) :
+    Fir.Code → Bool
+  | .bind x r k => !live.contains x && modeRhsInSet P live r &&
+      modeScopeOkSet P (live.insert x) joins k
+  | .jp j ps rec body k =>
+    decide (joins.lookup j = none) && freshSet live ps &&
+      modeScopeOkSet P (insertVars live ps) (if rec then (j, ps.length) :: joins else joins) body &&
+      modeScopeOkSet P live ((j, ps.length) :: joins) k
+  | .jmp j args => decide (joins.lookup j = some args.length) && args.all (argInSet live)
+  | .case x alts dflt => live.contains x && modeScopeAltsSet P live joins alts &&
+      modeScopeOptSet P live joins dflt
+  | .ret a => argInSet live a
+  | .tcall f args => decide (signatureArity P f = some args.length) && args.all (argInSet live)
+  | .trap => true
+
+def modeScopeAltsSet (P : Fir.Program) (live : Src.NatSet) (joins : List (JoinId × Nat)) :
+    List Fir.Alt → Bool
+  | [] => true
+  | .mk _ body :: alts => modeScopeOkSet P live joins body && modeScopeAltsSet P live joins alts
+
+def modeScopeOptSet (P : Fir.Program) (live : Src.NatSet) (joins : List (JoinId × Nat)) :
+    Option Fir.Code → Bool
+  | none => true
+  | some c => modeScopeOkSet P live joins c
+end
+
+mutual
+theorem scopeOkSet_implies_modeScopeOkSet {P : Fir.Program} :
+    ∀ {live : Src.NatSet} {joins : List (JoinId × Nat)} {c : Fir.Code},
+      scopeOkSet P live joins c = true → modeScopeOkSet P live joins c = true
+  | _, _, .bind _ _ _, h => by
+    simp only [scopeOkSet, Bool.and_eq_true] at h
+    simp only [modeScopeOkSet, Bool.and_eq_true]
+    exact ⟨⟨h.1.1, rhsInSet_implies_modeRhsInSet h.1.2⟩,
+      scopeOkSet_implies_modeScopeOkSet h.2⟩
+  | _, _, .jp _ _ _ _ _, h => by
+    simp only [scopeOkSet, Bool.and_eq_true] at h
+    simp only [modeScopeOkSet, Bool.and_eq_true]
+    exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, scopeOkSet_implies_modeScopeOkSet h.1.2⟩,
+      scopeOkSet_implies_modeScopeOkSet h.2⟩
+  | _, _, .jmp _ _, h => h
+  | _, _, .case _ _ _, h => by
+    simp only [scopeOkSet, Bool.and_eq_true] at h
+    simp only [modeScopeOkSet, Bool.and_eq_true]
+    exact ⟨⟨h.1.1, scopeAltsSet_implies_modeScopeAltsSet h.1.2⟩,
+      scopeOptSet_implies_modeScopeOptSet h.2⟩
+  | _, _, .ret _, h => h
+  | _, _, .tcall _ _, h => h
+  | _, _, .trap, h => h
+
+theorem scopeAltsSet_implies_modeScopeAltsSet {P : Fir.Program} :
+    ∀ {live : Src.NatSet} {joins : List (JoinId × Nat)} {alts : List Fir.Alt},
+      scopeAltsSet P live joins alts = true → modeScopeAltsSet P live joins alts = true
+  | _, _, [], h => h
+  | _, _, .mk _ _ :: _, h => by
+    simp only [scopeAltsSet, Bool.and_eq_true] at h
+    simp only [modeScopeAltsSet, Bool.and_eq_true]
+    exact ⟨scopeOkSet_implies_modeScopeOkSet h.1, scopeAltsSet_implies_modeScopeAltsSet h.2⟩
+
+theorem scopeOptSet_implies_modeScopeOptSet {P : Fir.Program} :
+    ∀ {live : Src.NatSet} {joins : List (JoinId × Nat)} {d : Option Fir.Code},
+      scopeOptSet P live joins d = true → modeScopeOptSet P live joins d = true
+  | _, _, none, h => h
+  | _, _, some _, h => scopeOkSet_implies_modeScopeOkSet h
+end
+
+/-- Whether a `Fir.Fun` satisfies the widened W2-I mode domain (admitting `@unique`,
+`@borrowed`, `@once`, and `@erased` `BinderMode`/`ResultMode`/`LetMode` annotations;
+also admitting `Kind.unique` and `Kind.region` constructor `FieldMode`s via `modeRhsInSet`).
+Strictly generalizes `funDomain` (`funDomain_implies_modeFunDomain`). -/
+def modeFunDomain (f : Fir.Fun) : Bool :=
+  f.params.all (fun p => decide (p.2 = .tobj)) &&
+    (f.contracts.all (·.isDefault) || decide (f.contracts.length = f.params.length))
+
+theorem funDomain_implies_modeFunDomain {f : Fir.Fun} (h : funDomain f = true) :
+    modeFunDomain f = true := by
+  simp only [funDomain, Bool.and_eq_true] at h
+  simp only [modeFunDomain, Bool.and_eq_true, Bool.or_eq_true]
+  exact ⟨h.1.1.2, Or.inl h.1.2⟩
+
+/-- Widened program domain admitting `@unique`, `@borrowed`, and `Kind.region` modes
+and non-`shared` constructor `fieldKinds` across every numbered function of `P`. -/
+def modeProgramDomain (P : Fir.Program) : Bool :=
+  (List.range P.size).all fun f =>
+    match P.fun? f with
+    | none => false
+    | some fd => modeFunDomain fd && freshSet .leaf (fd.params.map (·.1)) &&
+        modeScopeOkSet P (insertVars .leaf (fd.params.map (·.1))) [] fd.body
+
+theorem programDomain_implies_modeProgramDomain {P : Fir.Program} (h : programDomain P = true) :
+    modeProgramDomain P = true := by
+  unfold programDomain at h
+  unfold modeProgramDomain
+  rw [List.all_eq_true] at h ⊢
+  intro f hf
+  have he := h f hf
+  cases hp : P.fun? f with
+  | none => simp [hp] at he
+  | some fd =>
+    simp only [hp, Bool.and_eq_true] at he ⊢
+    exact ⟨⟨funDomain_implies_modeFunDomain he.1.1, he.1.2⟩,
+      scopeOkSet_implies_modeScopeOkSet he.2⟩
+
+/-- Widened mode contract admission built directly on W1-C's `admitContract`:
+1. Runs `admitContract f funLabel isExport sig?` (checks `.tobj`, distinct params,
+   contract arity, bound/unique `letContracts`, honoured `@[borrowed]`/`@[unique]` sigs).
+2. Additionally checks `modeFunDomain f` and `modeScopeOkSet P` (admitting
+   `Kind.unique` and `Kind.region` constructor `FieldMode`s).
+3. Rejects contradictory `isBorrowed && isUnique` parameter annotations unless
+   explicitly allowed (exports reject all non-default parameter modes). -/
+def admitModeContract (P : Fir.Program) (f : Fir.Fun) (funLabel : String := reprStr f.key)
+    (isExport : Bool := false)
+    (sig? : Option (List Bool × List Bool × Bool) := none) : Except ContractError Unit :=
+  match admitContract f funLabel isExport sig? with
+  | .error e => .error e
+  | .ok () =>
+    if !modeFunDomain f then
+      .error { funLabel, binder := "domain", binderIdx := none,
+               reason := "function outside widened modeFunDomain" }
+    else if !freshSet .leaf (f.params.map (·.1)) then
+      .error { funLabel, binder := "parameters", binderIdx := none,
+               reason := "duplicate parameter name" }
+    else if !modeScopeOkSet P (insertVars .leaf (f.params.map (·.1))) [] f.body then
+      .error { funLabel, binder := "body", binderIdx := none,
+               reason := "body outside widened modeScopeOkSet (invalid scope, arity, or fieldKinds)" }
+    else if isExport && (f.contracts.any (fun c => c.isBorrowed || c.isUnique)) then
+      .error { funLabel, binder := "parameters", binderIdx := none,
+               reason := "exported entry point cannot assume @[borrowed] or @[unique] parameters" }
+    else .ok ()
+
+theorem admitModeContract_implies_admitContract {P : Fir.Program} {f : Fir.Fun}
+    {funLabel : String} {isExport : Bool}
+    {sig? : Option (List Bool × List Bool × Bool)}
+    (h : admitModeContract P f funLabel isExport sig? = .ok ()) :
+    admitContract f funLabel isExport sig? = .ok () := by
+  unfold admitModeContract at h
+  cases ha : admitContract f funLabel isExport sig? with
+  | error e => simp [ha] at h
+  | ok u => cases u; rfl
+
+theorem admitModeContract_ok_modeFunDomain {P : Fir.Program} {f : Fir.Fun}
+    {funLabel : String} {isExport : Bool}
+    {sig? : Option (List Bool × List Bool × Bool)}
+    (h : admitModeContract P f funLabel isExport sig? = .ok ()) :
+    modeFunDomain f = true := by
+  unfold admitModeContract at h
+  cases ha : admitContract f funLabel isExport sig? with
+  | error _ => simp [ha] at h
+  | ok u =>
+    cases u; simp only [ha] at h
+    cases hd : modeFunDomain f with
+    | false => simp [hd] at h
+    | true => rfl
 
 end IxCC.Own.Plain

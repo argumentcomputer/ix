@@ -107,10 +107,10 @@ info: FirFacts.run_mono : ∀ (P : Program) {k k' : ℕ} {f : FunId} {vs : List 
 #guard_msgs (whitespace := lax) in
 #check @FirFacts.run_mono
 
-/-- info: 'IxCC.AiurBackend.FirFacts.eval_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.FirFacts.eval_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms FirFacts.eval_mono
 
-/-- info: 'IxCC.AiurBackend.FirFacts.run_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.FirFacts.run_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms FirFacts.run_mono
 
 /-! ## 2. `UInt8` / `UInt64` & Primitive Helper Gadget Contracts -/
@@ -588,7 +588,7 @@ info: @lowered_circuit_sound_goldilocks : ∀ {P : Program} {prog : Aiur.Generic
 #guard_msgs (whitespace := lax) in
 #check @Backward.lowered_circuit_sound_goldilocks
 
-/-- info: 'IxCC.AiurBackend.Backward.VR.extend' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.Backward.VR.extend' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Backward.VR.extend
 
 /-- info: 'IxCC.AiurBackend.Backward.trap_no_derivation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -975,7 +975,7 @@ set_option pp.deepTerms true in
 /-- info: 'IxCC.Recheck.runLir_runFir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Recheck.runLir_runFir
 
-/-- info: 'IxCC.AiurBackend.Compose.lang_run_of_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.Compose.lang_run_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Compose.lang_run_of_run
 
 /-- info: 'IxCC.AiurBackend.Compose.source_of_fir_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1601,14 +1601,10 @@ info: 'IxCC.AiurBackend.TypedClaim.shapeSound_of_inferCheckedShapes' depends on 
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.shapeSound_of_inferCheckedShapes
 
-/--
-info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_fieldNat
 
-/--
-info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_typed_enum
 
 /--
@@ -1743,14 +1739,10 @@ info: 'IxCC.AiurBackend.CompressionIntrinsics.bls12381_emulated_reduction_bound'
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.bls12381_emulated_reduction_bound
 
-/--
-info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOp_plain' depends on axioms: [propext]
--/
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOp_plain' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.compressionOp_plain
 
-/--
-info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOpBody_plain' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOpBody_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.compressionOpBody_plain
 
 /--
@@ -1900,9 +1892,7 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound' depends on axi
 -/
 #guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound
 
-/--
-info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.evalRhs_foldWord64Rhs
 
 /--
@@ -2152,14 +2142,10 @@ info: 'IxCC.AiurBackend.CodecPrimSpec.CodecPrimContracts.ofCheckBLS12381' depend
 -/
 #guard_msgs (whitespace := lax) in #print axioms CodecPrimSpec.CodecPrimContracts.ofCheckBLS12381
 
-/--
-info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CodecPrimSpec.decodeTagN0_encodeTagN0
 
-/--
-info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CodecPrimSpec.decodeTagN4_encodeTagN4
 
 /--
@@ -2222,9 +2208,7 @@ info: 'IxCC.AiurBackend.ContainerPrimLink.lowerContainerPrimOps_plain' depends o
 -/
 #guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.lowerContainerPrimOps_plain
 
-/--
-info: 'IxCC.AiurBackend.ContainerPrimLink.rewriteContainerTypesProgram_plain' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.ContainerPrimLink.rewriteContainerTypesProgram_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.rewriteContainerTypesProgram_plain
 
 /--
@@ -3681,7 +3665,7 @@ info: @TypedClaimExt.result_typed_word_u8 : ∀ {F : Type} [inst : Field F] {P :
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u8
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u8' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u8' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u8
 
@@ -3694,7 +3678,7 @@ info: @TypedClaimExt.result_typed_word_u16 : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u16
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u16' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u16' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u16
 
@@ -3715,7 +3699,7 @@ info: @TypedClaimExt.result_typed_word_u32 : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u32
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u32' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u32
 
@@ -3739,7 +3723,7 @@ info: @TypedClaimExt.result_typed_word_u64 : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u64
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u64
 
@@ -3794,7 +3778,7 @@ info: @TypedClaimExt.result_typed_natTuple : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_natTuple
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_natTuple' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_natTuple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_natTuple
 
@@ -3988,7 +3972,7 @@ info: @TypedClaimExt.result_typed_byteList : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_byteList
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteList' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_byteList
 
@@ -4021,7 +4005,7 @@ info: @TypedClaimExt.result_typed_byteArray : ∀ {F : Type} [inst : Field F] {P
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_byteArray
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_byteArray
 
@@ -4195,9 +4179,7 @@ info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.packDigest_eq_expected_implie
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.packDigest_eq_expected_implies_blake3PureWords8
 
-/--
-info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision
 
 /--
@@ -4698,14 +4680,10 @@ info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_implies_hyps' depe
 -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.certifiedCutoverChecks_implies_hyps
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.checkStaticHfuelParametric_grouped_sound
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound
 
 /--
@@ -5019,9 +4997,7 @@ info: 'IxCC.AiurBackend.CertifiedBindings23.checkScheduleBindingsAllowlist_sound
 -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBindings23.checkScheduleBindingsAllowlist_sound
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBindings23.checkCertifiedExternalSchedule_sound
 
 /--
@@ -5034,14 +5010,10 @@ info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_withAllowlist_impl
 -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.certifiedCutoverChecks_withAllowlist_implies_hyps
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound
 
 /--

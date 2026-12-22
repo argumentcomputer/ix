@@ -1958,6 +1958,6 @@ end Aiur.Modules
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Generic.SourceSemantics.ExactEvalFn.openCalls
 
-/-- info: 'Aiur.Generic.Engine.ExactEvalFn.iff_core' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Generic.Engine.ExactEvalFn.iff_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Generic.Engine.ExactEvalFn.iff_core

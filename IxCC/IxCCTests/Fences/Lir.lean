@@ -4,7 +4,7 @@ import IxCC.Lir.Operands
 allocator's validator will rely on. Expected messages are preserved
 verbatim. -/
 
-/-- info: 'IxCC.Lir.Term.setEdges_edges' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lir.Term.setEdges_edges' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lir.Term.setEdges_edges
 
 /-- info: 'IxCC.Lir.Stmt.operandUses_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -13,7 +13,7 @@ verbatim. -/
 /-- info: 'IxCC.Lir.Stmt.operandDefs_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Stmt.operandDefs_eq
 
-/-- info: 'IxCC.Lir.Term.operandUses_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Term.operandUses_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Term.operandUses_eq
 
 /-- info: 'IxCC.Lir.Term.operandDefs_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/

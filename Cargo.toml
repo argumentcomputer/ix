@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["vendor/lean-ffi", "vendor/Blake3/rust"]
 members = [
   "crates/aggregate-controller",
   "crates/ix-prover",
@@ -17,9 +18,9 @@ members = [
   "crates/ixvm",
   "crates/ixvm-native",
   "crates/common",
-  "crates/proof-compression",
   "crates/ffi",
   "crates/ixon",
+  "crates/blackquartz",
 ]
 default-members = [
   "crates/aggregate-controller",
@@ -37,9 +38,9 @@ default-members = [
   "crates/stark-verifier",
   "crates/ixvm",
   "crates/common",
-  "crates/proof-compression",
   "crates/ffi",
   "crates/ixon",
+  "crates/blackquartz",
 ]
 resolver = "2"
 
@@ -86,10 +87,11 @@ ix-common = { path = "crates/common" }
 ixon = { path = "crates/ixon" }
 
 # lean-ffi tree (lean-ffi crate + factored-out bignat sub-crate)
-bignat = { git = "https://github.com/argumentcomputer/lean-ffi.git", rev = "4c31ba55e5c32c467cc9ecc887659f3db86fc00f" }
-lean-ffi = { git = "https://github.com/argumentcomputer/lean-ffi.git", rev = "4c31ba55e5c32c467cc9ecc887659f3db86fc00f" }
+bignat = { path = "vendor/lean-ffi/bignat" }
+lean-ffi = { path = "vendor/lean-ffi" }
 
 # External shared deps
+blake2b_simd = "1"
 blake3 = "1.8.4"
 dashmap = "6.1.0"
 hashbrown = "0.15"
@@ -167,3 +169,6 @@ unnecessary_wraps = "warn"
 unnested_or_patterns = "warn"
 type_complexity = "allow"
 too_many_arguments = "allow"
+
+[patch."https://github.com/argumentcomputer/CertiFRI.git"]
+multi-stark = { path = "../CertiFRI/multi-stark" }

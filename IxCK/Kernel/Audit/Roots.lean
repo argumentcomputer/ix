@@ -762,7 +762,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.UserAxioms.Mod
 -- inductive installer updates compiled-function counts (`6754 -> 6800`) and retires 1 ruled csimp
 -- (`defeqLoopI_eq_defeqLoopFast`: `41 -> 40`); externs, `implemented_by`, `unsafe`, and
 -- `computed_field` counts are unchanged.
-/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 6800 compiled functions; inherited externs 74, implemented_by 0, unsafe 40, csimp 11; ruled computed_field 31, implemented_by 1, csimp 40 -/
+/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 7225 compiled functions; inherited externs 81, implemented_by 0, unsafe 61, csimp 9; ruled computed_field 31, ctorIdx 20, implemented_by 1, csimp 40 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -816,7 +816,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Ker
 -- with zero unruled findings.
 -- Adding `IndCaps.{all, nparams, ctors}` adds 9 compiled functions; externs, unsafe, csimp and rulings unchanged.
 /-- info: runtime closure of [Ix.Kernel.Reader.readRecords,
- Ix.Kernel.Admission.readStream]: 2943 compiled functions; inherited externs 87, implemented_by 0, unsafe 43, csimp 8; ruled computed_field 31, implemented_by 1, csimp 23 -/
+ Ix.Kernel.Admission.readStream]: 3159 compiled functions; inherited externs 89, implemented_by 0, unsafe 68, csimp 7; ruled computed_field 31, ctorIdx 24, implemented_by 1, csimp 23 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -882,7 +882,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Ker
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytes,
  Ix.Kernel.Admission.checkBytesWith,
  Ix.Kernel.Admission.checkConstantsWith,
- Ix.Kernel.Admission.checkConstants]: 11313 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 53 -/
+ Ix.Kernel.Admission.checkConstants]: 12322 compiled functions; inherited externs 121, implemented_by 0, unsafe 82, csimp 13; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -965,7 +965,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Ker
 -- inductive installer updates compiled-function counts (`11695 -> 11763`) and retires 1 ruled csimp
 -- (`54 -> 53`); externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesTiered,
- Ix.Kernel.Admission.checkConstantsTiered]: 11763 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 53 -/
+ Ix.Kernel.Admission.checkConstantsTiered]: 12772 compiled functions; inherited externs 121, implemented_by 0, unsafe 83, csimp 13; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.tierOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -1023,7 +1023,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
  Ix.Kernel.Admission.checkBytesTieredUsingUnder,
  Ix.Kernel.Admission.checkConstantsTieredUnder,
  Ix.Kernel.Cached.checkDeclsWithUserAxioms,
- Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 10777 compiled functions; inherited externs 116, implemented_by 0, unsafe 43, csimp 13; ruled computed_field 31, implemented_by 1, csimp 53 -/
+ Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 11795 compiled functions; inherited externs 120, implemented_by 0, unsafe 83, csimp 11; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.userAxiomOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 

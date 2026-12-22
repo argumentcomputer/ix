@@ -508,7 +508,7 @@ def environment (constants : Array (Name × ConstantInfo)) : IO Lean.Environment
   let env ← Lean.mkEmptyEnvironment
   -- The first stage of the map, which `Environment.find?` reads.
   let map : Lean.ConstMap := constants.foldl (fun m (n, ci) => m.insert n ci) {}
-  return Lean.Environment.ofKernelEnv { env.toKernelEnv with constants := map.switch }
+  return Lean.Environment.ofKernelEnv { env.toKernelEnv with constants := map }
 
 end Ix.LeanExport
 

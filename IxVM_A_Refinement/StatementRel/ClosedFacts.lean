@@ -18,7 +18,10 @@ say. Each is proved from the kernel-evaluated checks of the committed rows
   that pins the prelude, binds each of the 26 prelude roles at the address of a committed
   row. So `AgreesCommitted` constrains a store at every pinned address.
 * `committedPrelude_owner`: the block of a committed projection record is a committed record.
-* `defaultTable_allBound`: the default table binds every role.
+* `defaultTable_allBound_v437`: the Lean `v4.37.1` default table binds all 103 non-`compilerTrust`
+  roles (Lean `v4.37.1` removed `Lean.{trustCompiler,reduceBool,reduceNat,ofReduceBool,ofReduceNat}`
+  from `Init.Core`).
+* `defaultTable_bound_below_six`: the default table binds every role with `groupOf r < 6`.
 -/
 
 namespace IxVM.Refinement.ClosedFacts
@@ -148,9 +151,35 @@ theorem committedPrelude_owner : ∀ e ∈ committedPreludeList,
   exact ⟨q, hq, beq_iff_eq.mp hqe⟩
 
 set_option maxRecDepth 8192 in
-/-- **The default table binds every role.** -/
-theorem defaultTable_allBound : AllBound committedDefaultRoleTable := by
-  intro r
-  cases r <;> decide +kernel
+/-- **The Lean `v4.37.1` default table binds all 103 non-`compilerTrust` roles.**
+Lean `v4.37.1` removed `Lean.{trustCompiler,reduceBool,reduceNat,ofReduceBool,ofReduceNat}` from
+`Init.Core`; `Ix.Kernel.Role` keeps all 108 constructors for `v0.5` role-table wire compatibility. -/
+theorem defaultTable_allBound_v437 (r : Ix.Kernel.Role)
+    (h : r ≠ .trustCompiler ∧ r ≠ .reduceBool ∧ r ≠ .reduceNat ∧
+      r ≠ .ofReduceBool ∧ r ≠ .ofReduceNat) :
+    (committedDefaultRoleTable.addressOf? r).isSome = true := by
+  cases r with
+  | trustCompiler => exact absurd rfl h.1
+  | reduceBool => exact absurd rfl h.2.1
+  | reduceNat => exact absurd rfl h.2.2.1
+  | ofReduceBool => exact absurd rfl h.2.2.2.1
+  | ofReduceNat => exact absurd rfl h.2.2.2.2
+  | _ => decide +kernel
+
+/-- **The default table binds every role in the six basis groups (`Ix.SpecDigest.groupOf r < 6`).**
+The five compiler-trust roles removed in Lean `v4.37.1` lie in groups `21..25`. -/
+theorem defaultTable_bound_below_six (r : Ix.Kernel.Role) (hg : Ix.SpecDigest.groupOf r < 6) :
+    (committedDefaultRoleTable.addressOf? r).isSome = true := by
+  by_cases h1 : r = .trustCompiler
+  · subst h1; exact absurd hg (by decide +kernel)
+  by_cases h2 : r = .reduceBool
+  · subst h2; exact absurd hg (by decide +kernel)
+  by_cases h3 : r = .reduceNat
+  · subst h3; exact absurd hg (by decide +kernel)
+  by_cases h4 : r = .ofReduceBool
+  · subst h4; exact absurd hg (by decide +kernel)
+  by_cases h5 : r = .ofReduceNat
+  · subst h5; exact absurd hg (by decide +kernel)
+  exact defaultTable_allBound_v437 r ⟨h1, h2, h3, h4, h5⟩
 
 end IxVM.Refinement.ClosedFacts

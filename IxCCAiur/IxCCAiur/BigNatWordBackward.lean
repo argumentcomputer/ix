@@ -2,6 +2,8 @@ import IxCCAiur.BigNatWholeProof
 import IxCCAiur.TypedBackward.WordSim
 import IxCCAiur.TypedWordBackward
 
+set_option linter.unusedTactic false
+
 /-! # BigNat Word-Capable & Active-Peephole Backward Simulation (`IxCCAiur.BigNatWordBackward`)
 
 Thin satellite module extending `BigNatWholeProof` without bloating it:

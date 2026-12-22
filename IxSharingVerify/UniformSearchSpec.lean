@@ -440,6 +440,7 @@ theorem Env.solveBody_step {E : Env} (hE : E.WF) {limits : Limits} {fuel : Nat}
   simp only at h hphi
   obtain ⟨st1, hst1, h⟩ := bind_eq_ok h
   obtain ⟨⟨tb0, st2⟩, hnd, h⟩ := bind_eq_ok h
+  have hfst := congrArg Prod.fst hpe; simp only [← Array.foldl_toList] at hfst hnd; rw [hfst] at hnd
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
   have hpre : E.NodePre g I O phi0 O #[] g #[] st1.memo :=

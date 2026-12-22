@@ -1,4 +1,5 @@
 import IxCCAiur.CertifiedBindings23Concrete
+import Batteries.Tactic.OpenPrivate
 
 /-! # FIR byte operations in the linked stream program
 
@@ -138,7 +139,6 @@ private theorem compareAux {P : Program} {k : Nat} {J : List IxCC.Fir.JEntry}
       apply firEval_ret_var
       rw [IxCC.Src.NatMap.get?_insert_self]
       congr 2
-      exact Bool.eq_iff_iff.mpr (by simp [Nat.beq_eq])
     rw [branch (b := Nat.beq (nsA[7 - n]'hidxA) (nsB[7 - n]'hidxB)) hp
           (by simp [IxCC.Src.NatMap.get?_insert_self])]
     cases heq : Nat.beq (nsA[7 - n]'hidxA) (nsB[7 - n]'hidxB) with

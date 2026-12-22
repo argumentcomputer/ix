@@ -41,7 +41,7 @@ open IxCC IxCC.Own.Plain
 /-- info: 'IxCC.Own.Plain.checkContractOwnedFull_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedFull_export_reclaims
 
-/-- info: 'IxCC.Own.Plain.writtenHonoured_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.writtenHonoured_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.writtenHonoured_spec
 
 /-- info: 'IxCC.Own.Plain.checkContractOwnedHonoured_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -50,10 +50,10 @@ open IxCC IxCC.Own.Plain
 /-- info: 'IxCC.Own.Plain.checkContractOwnedHonoured_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedHonoured_export_reclaims
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContractHonoured_ok
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_parts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContractHonoured_parts
 
 /-- info: 'IxCC.Own.Plain.DeepUniqVal.alloc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -68,10 +68,10 @@ open IxCC IxCC.Own.Plain
 /-- info: 'IxCC.Own.Plain.deepUniq_dropAll_pureFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.deepUniq_dropAll_pureFree
 
-/-- info: 'IxCC.Own.Plain.deepUniq_leaf_freeOne' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.deepUniq_leaf_freeOne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.deepUniq_leaf_freeOne
 
-/-- info: 'IxCC.Own.Plain.checkSemanticNoRc_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.checkSemanticNoRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkSemanticNoRc_sound
 
 /-- info: 'IxCC.Own.Plain.checkDeepOwned_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -747,16 +747,16 @@ private def mismatchedArityResetBody : Code :=
 /-- info: 'IxCC.Recheck.RcReplay.runRawHonoured_to_runUnifiedHonoured' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.runRawHonoured_to_runUnifiedHonoured
 
-/-- info: 'IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_sound
 
-/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured
 
-/-- info: 'IxCC.Recheck.DefAsserts.checkFunAsserts_noRc_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.checkFunAsserts_noRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkFunAsserts_noRc_sound
 
-/-- info: 'IxCC.Recheck.DefAsserts.checkFunAsserts_noAlloc_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.checkFunAsserts_noAlloc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkFunAsserts_noAlloc_sound
 
 /-- info: 'IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_eval_export_refines_reclaims' depends on axioms: [propext,
@@ -764,10 +764,10 @@ private def mismatchedArityResetBody : Code :=
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_eval_export_refines_reclaims
 
-/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_spec
 
-/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc
 
 /-- info: 'IxCC.Recheck.DefAsserts.checkWithReading_writtenHonoured_zeroRc' depends on axioms: [propext,
@@ -775,7 +775,7 @@ private def mismatchedArityResetBody : Code :=
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkWithReading_writtenHonoured_zeroRc
 
-/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec
 
 /-- info: 'IxCC.Recheck.OptReplay.checkOptWithReading_writtenHonoured_zeroRc' depends on axioms: [propext,
@@ -1591,10 +1591,12 @@ private def unboxedPiProg : Fir.Program :=
 
 /-! ## Checkpoint 3 P1: ANF `cert.mid` Inline/Prune Protection for Written Contracts -/
 
-/-- info: 'IxCC.Recheck.DefAsserts.checkInlineRoundCallees_no_written_inline' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.checkInlineRoundCallees_no_written_inline' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkInlineRoundCallees_no_written_inline
 
-/-- info: 'IxCC.Recheck.DefAsserts.checkPreAnfLoop_written_survives' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.DefAsserts.checkPreAnfLoop_written_survives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkPreAnfLoop_written_survives
 
 -- Hostile forged-cert P1 test:

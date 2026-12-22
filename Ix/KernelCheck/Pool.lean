@@ -314,6 +314,9 @@ per-record check's order; stage lines go to `log`. Returns the actual record out
 and failed-root map. When `tier` is supplied, tier records are deferred during
 Phase A and checked in staged order against the checked logical environment
 after Phase B. -/
+local instance : Nonempty ({md : Ix.Kernel.Mode} → Ix.Kernel.FEnv md → BaseIO (Ix.Kernel.FEnv md)) :=
+  ⟨fun x => pure x⟩
+
 def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md) (names : Address → Array String)
     (addresses : Array Address) (skip : Std.HashSet String) (slots : Array Slot)
     (emit : Row → IO Unit) (log : String → IO Unit)

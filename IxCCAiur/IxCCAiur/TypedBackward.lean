@@ -2,6 +2,8 @@ import IxCCAiur.TypedGadgets
 import IxCCAiur.Backward
 import IxCC.Fir.Proof.Shape
 
+set_option linter.unusedTactic false
+
 /-! # Certified Backward Simulation for Typed / Unboxed `Fir → Formal Aiur` (`IxCCAiur.TypedBackward`)
 
 Proves end-to-end backward simulation from `Aiur.Generic.SourceSemantics.EvalFn` on

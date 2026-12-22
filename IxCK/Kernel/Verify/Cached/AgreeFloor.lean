@@ -118,17 +118,17 @@ theorem Yields.ofThrowBind {α β : Type} {e : CheckError md} {f : α → (Check
 /-- A `Decidable` case analysis left behind when a guard's `ite` has
 already been delta-expanded (`split` normalises it that way). -/
 theorem Yields.ofDecRec {α : Type} {c : Prop} {d : Decidable c}
-    {a : ¬c → (CheckCM md) α} {b : c → (CheckCM md) α} {P : α → Prop}
-    (ha : ∀ h, Yields (a h) P) (hb : ∀ h, Yields (b h) P) :
-    Yields (Decidable.rec (motive := fun _ => (CheckCM md) α) a b d) P := by
+    {f : (b : Bool) → b.Reflects c → (CheckCM md) α} {P : α → Prop}
+    (ha : ∀ h : ¬c, Yields (f false h) P) (hb : ∀ h : c, Yields (f true h) P) :
+    Yields (Decidable.rec (motive := fun _ => (CheckCM md) α) f d) P := by
   cases d with
   | isFalse h => exact ha h
   | isTrue h => exact hb h
 
 theorem Yields.ofDecCases {α : Type} {c : Prop} {d : Decidable c}
-    {a : ¬c → (CheckCM md) α} {b : c → (CheckCM md) α} {P : α → Prop}
-    (ha : ∀ h, Yields (a h) P) (hb : ∀ h, Yields (b h) P) :
-    Yields (Decidable.casesOn (motive := fun _ => (CheckCM md) α) d a b) P := by
+    {f : (b : Bool) → b.Reflects c → (CheckCM md) α} {P : α → Prop}
+    (ha : ∀ h : ¬c, Yields (f false h) P) (hb : ∀ h : c, Yields (f true h) P) :
+    Yields (Decidable.casesOn (motive := fun _ => (CheckCM md) α) d f) P := by
   cases d with
   | isFalse h => exact ha h
   | isTrue h => exact hb h

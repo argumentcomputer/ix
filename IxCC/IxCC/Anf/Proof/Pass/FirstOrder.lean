@@ -211,7 +211,7 @@ theorem walk_fo_all {isFn : GlobalId → Bool} : ∀ (fuel : Nat),
                  ihAlts C env here xo rest k rest' s1 s2 hC hσ hJ halts.2 hk h3⟩
     refine ⟨?_, hAfter, hAlts⟩
     intro C env here e k out s s' hC hσ hJ he hk h
-    rw [Walk.walk] at h
+    rw [Walk.walk.eq_def] at h
     obtain ⟨_, s1, _, h⟩ := Walk.run_bind_ok h
     obtain ⟨_, s2, _, h⟩ := Walk.run_bind_ok h
     dsimp only at h

@@ -77,7 +77,7 @@ variable {p}
 
 theorem narrow_apply (cp : p.chunks ≠ []) (t : List F) :
     p.narrow t = ∑ c ∈ Finset.range p.chunks.length, if p.chunkTuple c = t then p.cweight c else 0 := by
-  simp [narrow, cp, Finsupp.finsetSum_apply, Finsupp.single_apply]
+  simp [narrow, cp, Finsupp.finsetSum_apply, Finsupp.single_apply, eq_comm]
 
 variable {role : F × F → Option (RowRole F)} {arity : F × F → Option Nat}
 
@@ -158,7 +158,7 @@ theorem Part.balance_short {t : List F}
       rw [← eq] at tx
       simp only [Part.tuple, Part.chunkTuple, List.cons.injEq] at tx
       rw [tx.1, tx.2.1]
-    · exact notLong x hx cx tx
+    · exact notLong x hx cx tx.symm
   · push Not at hc
     rw [← sum_narrow_apply zero t]
     apply Finset.sum_congr rfl
@@ -229,8 +229,8 @@ theorem Part.balance_long {q : ι} (hq : q ∈ I) (cq : (part q).chunks ≠ []) 
         · simp [cx] at h
       have tx' := tx
       simp only [Part.tuple, List.cons.injEq] at tx'
-      exact ⟨⟨hx, cx, tx'.1, tx'.2.1⟩, tx⟩
-    · rintro ⟨⟨hx, _⟩, tx⟩; exact ⟨hx, tx⟩
+      exact ⟨⟨hx, cx, tx'.1.symm, tx'.2.1.symm⟩, tx.symm⟩
+    · rintro ⟨⟨hx, _⟩, tx⟩; exact ⟨hx, tx.symm⟩
   let S := K.filter fun x => (part x).recv = false
   let R := K.filter fun x => (part x).recv = true
   have splitSR : ∀ (Q : ι → Prop) [DecidablePred Q] (g : ι → F), ∑ x ∈ K.filter Q, g x =

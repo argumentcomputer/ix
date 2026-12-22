@@ -383,7 +383,7 @@ end Ix.Sharing.Family
 #guard_kernel_axioms Ix.Sharing.Family.initial_compParts_perm [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.initial_component_delta [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.initial_deltaSum [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.initial_theta_pos [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.initial_theta_pos [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.initial_cs_mem [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.initial_cs_nodup [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.ulen_compParts_initial [propext, Classical.choice, Quot.sound]

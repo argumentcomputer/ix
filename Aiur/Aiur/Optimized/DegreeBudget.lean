@@ -1009,11 +1009,11 @@ private def sbox9AutoDeg (lanes logBlowup : Nat) : Nat :=
 
 end SmokeTests
 
-/-- info: 'Aiur.Optimized.DegreeBudget.quotientDegreeFromMax_le_blowup' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.DegreeBudget.quotientDegreeFromMax_le_blowup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms quotientDegreeFromMax_le_blowup
 
-/-- info: 'Aiur.Optimized.DegreeBudget.quotient_free_slack' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.DegreeBudget.quotient_free_slack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms quotient_free_slack
 

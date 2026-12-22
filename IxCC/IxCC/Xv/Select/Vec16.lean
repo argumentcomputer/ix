@@ -132,18 +132,27 @@ def optFunc (f : Func VReg) : Func VReg :=
 def optProgram (p : VProgram) : VProgram :=
   { p with funcs := (p.funcs.toList.map optFunc).toArray }
 
+/-- ISA-aware pre-scheduling variant of `optFunc`: runs passes 1–8 (`zero16`, `SinkJump`,
+`RegSimd.optFuncWith isa`, `RegSimdMulti`, `RegSimdU8`, `RegSimdU64`, `LoopXmm`, `CarryChain`),
+leaving `Schedule.optFunc` to run after target ISA retargeting (`BMI2`/`ADX`). -/
+def optFuncPreSchedWith (isa : IsaTarget) (f : Func VReg) : Func VReg :=
+  CarryChain.optFunc
+    (LoopXmm.optFunc
+      (RegSimdU64.optFunc
+        (RegSimdU8.optFunc
+          (RegSimdMulti.optFunc
+            (RegSimd.optFuncWith isa
+              (SinkJump.optFunc
+                (optFuncLinear f)))))))
+
+/-- ISA-aware pre-scheduling variant of `optProgram`. -/
+def optProgramPreSchedWith (isa : IsaTarget) (p : VProgram) : VProgram :=
+  { p with funcs := (p.funcs.toList.map (optFuncPreSchedWith isa)).toArray }
+
 /-- ISA-aware variant of `optFunc`: threads `isa` into `RegSimd.optFuncWith` so
 `modern`/`avx512` lower byte-aligned 4×32-bit lane rotates to SSSE3 `pshufb`. -/
 def optFuncWith (isa : IsaTarget) (f : Func VReg) : Func VReg :=
-  Schedule.optFunc
-    (CarryChain.optFunc
-      (LoopXmm.optFunc
-        (RegSimdU64.optFunc
-          (RegSimdU8.optFunc
-            (RegSimdMulti.optFunc
-              (RegSimd.optFuncWith isa
-                (SinkJump.optFunc
-                  (optFuncLinear f))))))))
+  Schedule.optFunc (optFuncPreSchedWith isa f)
 
 /-- ISA-aware variant of `optProgram`. -/
 def optProgramWith (isa : IsaTarget) (p : VProgram) : VProgram :=

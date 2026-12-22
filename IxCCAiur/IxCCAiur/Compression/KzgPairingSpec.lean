@@ -11096,7 +11096,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in #print axioms fqMulMod_lt
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.fqInvMod_cast_eq_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms fqInvMod_cast_eq_inv
-/-- info: 'IxCCAiur.Compression.KzgPairingSpec.fp2Mul_hom' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.fp2Mul_hom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms fp2Mul_hom
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.fp2Inv_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms fp2Inv_sound
@@ -11150,9 +11150,9 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in #print axioms pairingCheckAffineBLS12381_sound
 
 -- Section 4: Canonical wire decoding, trailing-byte rejection, and key-bound transcript soundness
-/-- info: 'IxCCAiur.Compression.KzgPairingSpec.g1OnCurve_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.g1OnCurve_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms g1OnCurve_sound
-/-- info: 'IxCCAiur.Compression.KzgPairingSpec.g1ValidPoint_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.g1ValidPoint_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms g1ValidPoint_sound
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.g1ToBytes_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms g1ToBytes_inj
@@ -11200,7 +11200,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in #print axioms verifyPacked_key_binding_sound
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.verifyPacked_rejects_unbound_seed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms verifyPacked_rejects_unbound_seed
-/-- info: 'IxCCAiur.Compression.KzgPairingSpec.verifyPacked_rejects_invalid_fixed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.verifyPacked_rejects_invalid_fixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms verifyPacked_rejects_invalid_fixed
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.verifyPacked_rejects_bls12381_torsion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms verifyPacked_rejects_bls12381_torsion
@@ -11208,7 +11208,7 @@ section AxiomFences
 -- Section 5: SHPLONK MSM, opening reduction, affine `u80` pair words, and two-stage `DeferredFold` bridge
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.g1Msm_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms g1Msm_sound
-/-- info: 'IxCCAiur.Compression.KzgPairingSpec.frPowU32_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.frPowU32_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms frPowU32_sound
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.weighSinglePack_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms weighSinglePack_sound

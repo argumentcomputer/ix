@@ -121,13 +121,11 @@ theorem byteArray_mk (bs : List UInt8) : (⟨bs.toArray⟩ : ByteArray) = bs.toB
 /-- **The bytes of `String.ofList cs`** are its characters' encodings, concatenated. -/
 theorem strBytes_ofList (cs : List Char) :
     StrBytes (String.ofList cs) (cs.flatMap String.utf8EncodeChar) := by
-  have e : (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = List.utf8Encode cs :=
-    (byteArray_mk _).trans rfl
+  have e : (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = List.utf8Encode cs := by
+    rw [List.utf8Encode]
   have hv : ByteArray.IsValidUTF8 ⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ := ⟨cs, e⟩
   rw [StrBytes, String.fromUTF8?, dite_eq_left hv]
   congr 1
-  apply String.toByteArray_inj.mp
-  exact e.trans String.toByteArray_ofList.symm
 
 /-- **The string of a literal's bytes** is `String.ofList` of any character list they encode. -/
 theorem strBytes_eq_ofList {s : String} {cs : List Char} {bs : List UInt8} (hs : StrBytes s bs)
@@ -147,8 +145,8 @@ theorem exists_strBytes_iff {bs : List UInt8} :
     by_cases hv : ByteArray.IsValidUTF8 ⟨bs.toArray⟩
     · obtain ⟨m, hm⟩ := hv
       refine ⟨m, ?_⟩
-      have e : (m.flatMap String.utf8EncodeChar).toByteArray = bs.toByteArray :=
-        (hm.symm.trans (byteArray_mk bs) : _)
+      have e : (m.flatMap String.utf8EncodeChar).toByteArray = bs.toByteArray := by
+        exact ByteArray.ext (by have := congrArg ByteArray.data hm; simpa [List.utf8Encode, List.data_toByteArray] using this.symm)
       exact List.toByteArray_inj.mp e
     · rw [dite_eq_right hv] at hs
       cases hs

@@ -405,4 +405,52 @@ theorem groundNatEntries_src_sound_nat {V : Type u} [Ix.Kernel.SetTheory V]
     rw [(groundNatEntries_src_sound M h he hsem hrun).1 n m rfl hrb]
     rfl
 
+/-- info: 'IxCC.Correct.lamDomsP_eq' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs in #print axioms IxCC.Correct.lamDomsP_eq
+
+/-- info: 'IxCC.Correct.natRecPB_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.natRecPB_eq
+
+/-- info: 'IxCC.Correct.boolRecPB_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.boolRecPB_eq
+
+/-- info: 'IxCC.Correct.limbB_of_noLimbPB' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.limbB_of_noLimbPB
+
+/-- info: 'IxCC.Correct.groundCheckNatLibL_of_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckNatLibL_of_natEntry
+
+/-- info: 'IxCC.Correct.groundCheckArrL_of_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckArrL_of_natEntry
+
+/-- info: 'IxCC.Correct.groundNatEntries_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundNatEntries_ok
+
+/-- info: 'IxCC.Correct.natEntryOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.natEntryOk_sound
+
+/-- info: 'IxCC.Correct.boolPinOk_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.boolPinOk_some
+
+/-- info: 'IxCC.Correct.asBool_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.asBool_pinned
+
+/-- info: 'IxCC.Correct.natEntry_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.natEntry_sem
+
+/-- info: 'IxCC.Correct.groundNatEntries_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundNatEntries_src_sound
+
+/-- info: 'IxCC.Correct.entryCanon_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.entryCanon_of_shapeT
+
+/-- info: 'IxCC.Correct.entryResultShape_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.entryResultShape_of_shapeT
+
+/-- info: 'IxCC.Correct.groundNatEntries_arity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundNatEntries_arity
+
+/-- info: 'IxCC.Correct.groundNatEntries_src_sound_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundNatEntries_src_sound_nat
+
 end IxCC.Correct

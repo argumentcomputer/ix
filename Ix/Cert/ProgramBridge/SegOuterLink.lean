@@ -185,7 +185,7 @@ theorem keyGraphSem_lowerFullSystem_of_withPolicy {s : System Goldilocks Digest}
 #guard_msgs (whitespace := lax) in
 #print axioms keyGraphSem_lowerFullSystem_of_withPolicy
 
-/-- info: 'Ix.Cert.ProgramBridge.segKeyRomOkB_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.segKeyRomOkB_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms segKeyRomOkB_spec
 

@@ -2621,19 +2621,19 @@ end Assembly23
 #guard_msgs (whitespace := lax) in
 #print axioms checkScheduleBindingsAllowlist_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkCertifiedExternalSchedule_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkLinkedBindingsOnly23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkLinkedBindingsOnly23_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkLinkedBindingsOnly23_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteList_eq_blake3PureBytes' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteList_eq_blake3PureBytes' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3LinearByteList_eq_blake3PureBytes
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteListWords_eq_blake3PureWords' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteListWords_eq_blake3PureWords' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3LinearByteListWords_eq_blake3PureWords
 

@@ -106,7 +106,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.Today` -/
 
-/-- info: 'IxCC.Correct.LoadedFile.toLoaded' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.LoadedFile.toLoaded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.LoadedFile.toLoaded
 
 /-- info: 'IxCC.Correct.verifyProgramRc_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -122,55 +122,55 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.Shape` -/
 
-/-- info: 'IxCC.Correct.Shape.arity_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape.arity_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.arity_cases
 
-/-- info: 'IxCC.Correct.Shape.headArity_prim' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape.headArity_prim' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.headArity_prim
 
-/-- info: 'IxCC.Correct.Shape.eval2_nat' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape.eval2_nat' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.eval2_nat
 
 /-- info: 'IxCC.Correct.Shape.evalLits_of_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.evalLits_of_length
 
-/-- info: 'IxCC.Correct.Shape.litArgs_map_lit' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape.litArgs_map_lit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.litArgs_map_lit
 
 /-- info: 'IxCC.Correct.Shape.primValue_lits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.primValue_lits
 
-/-- info: 'IxCC.Correct.Shape.eval_app_strict' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.eval_app_strict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.eval_app_strict
 
-/-- info: 'IxCC.Correct.Shape.eval_app_byName' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.eval_app_byName' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.eval_app_byName
 
-/-- info: 'IxCC.Correct.Shape.eval_letE_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.eval_letE_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.eval_letE_rel
 
-/-- info: 'IxCC.Correct.Shape.apply_clo_never' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.apply_clo_never' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.apply_clo_never
 
-/-- info: 'IxCC.Correct.Shape.ValOk.nat_inv' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.ValOk.nat_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.ValOk.nat_inv
 
-/-- info: 'IxCC.Correct.Shape.EnvOk.get' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape.EnvOk.get' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.EnvOk.get
 
-/-- info: 'IxCC.Correct.Shape.forceAll_nat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.forceAll_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.forceAll_nat
 
 /-- info: 'IxCC.Correct.Shape.allOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.allOk
 
-/-- info: 'IxCC.Correct.Shape.applyAll_nats' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.applyAll_nats' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.applyAll_nats
 
 /-- info: 'IxCC.Correct.Shape.run_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.run_ok
 
-/-- info: 'IxCC.Correct.Shape.view_lit_ne_none' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.view_lit_ne_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.view_lit_ne_none
 
 /-- info: 'IxCC.Correct.Shape.neverWrong_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -179,16 +179,16 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Shape.recheck_sound_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.recheck_sound_of_shape
 
-/-- info: 'IxCC.Correct.Shape.synth_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape.synth_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.synth_sound
 
 /-- info: 'IxCC.Correct.Shape.mem_of_sigOf' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.mem_of_sigOf
 
-/-- info: 'IxCC.Correct.Shape.entryOk_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape.entryOk_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.entryOk_sound
 
-/-- info: 'IxCC.Correct.Shape.sigOk_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape.sigOk_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape.sigOk_of_check
 
 /-- info: 'IxCC.Correct.Shape.neverWrong_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -196,67 +196,67 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.Shape1` -/
 
-/-- info: 'IxCC.Correct.Shape1.eval2_bool' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.eval2_bool' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.eval2_bool
 
-/-- info: 'IxCC.Correct.Shape1.getElem?_two_add' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.getElem?_two_add' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.getElem?_two_add
 
-/-- info: 'IxCC.Correct.Shape1.evalConst_unfolds' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.evalConst_unfolds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.evalConst_unfolds
 
-/-- info: 'IxCC.Correct.Shape1.evalConst_head' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.evalConst_head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.evalConst_head
 
-/-- info: 'IxCC.Correct.Shape1.headArity_ctor' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.headArity_ctor' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.headArity_ctor
 
-/-- info: 'IxCC.Correct.Shape1.fire_cases_ord' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.fire_cases_ord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.fire_cases_ord
 
-/-- info: 'IxCC.Correct.Shape1.fire_recr_ord' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.fire_recr_ord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.fire_recr_ord
 
-/-- info: 'IxCC.Correct.Shape1.EnvOk.get' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.EnvOk.get' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.EnvOk.get
 
-/-- info: 'IxCC.Correct.Shape1.EnvOk.getD' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.EnvOk.getD' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.EnvOk.getD
 
-/-- info: 'IxCC.Correct.Shape1.EnvOk.length' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.EnvOk.length' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.EnvOk.length
 
-/-- info: 'IxCC.Correct.Shape1.EnvOk.append' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.EnvOk.append' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.EnvOk.append
 
-/-- info: 'IxCC.Correct.Shape1.EnvOk.reverse' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.EnvOk.reverse' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.EnvOk.reverse
 
-/-- info: 'IxCC.Correct.Shape1.EnvOk.take' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.EnvOk.take' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.EnvOk.take
 
-/-- info: 'IxCC.Correct.Shape1.EnvOk.all_replicate' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.EnvOk.all_replicate' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.EnvOk.all_replicate
 
-/-- info: 'IxCC.Correct.Shape1.envOk_lits' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.envOk_lits' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.envOk_lits
 
-/-- info: 'IxCC.Correct.Shape1.ValOk.nat_inv' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.ValOk.nat_inv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.ValOk.nat_inv
 
-/-- info: 'IxCC.Correct.Shape1.ValOk.enum_inv' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.ValOk.enum_inv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.ValOk.enum_inv
 
 /-- info: 'IxCC.Correct.Shape1.selectRule_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.selectRule_ok
 
-/-- info: 'IxCC.Correct.Shape1.HeadOk.arity' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.HeadOk.arity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.HeadOk.arity
 
-/-- info: 'IxCC.Correct.Shape1.forceAll_nat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.forceAll_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.forceAll_nat
 
-/-- info: 'IxCC.Correct.Shape1.applyAll_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.applyAll_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.applyAll_ok
 
 /-- info: 'IxCC.Correct.Shape1.allOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -265,13 +265,13 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Shape1.run_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.run_ok
 
-/-- info: 'IxCC.Correct.Shape1.eraseVal_enum_levels' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.eraseVal_enum_levels' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.eraseVal_enum_levels
 
-/-- info: 'IxCC.Correct.Shape1.view_nat_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.view_nat_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.view_nat_ok
 
-/-- info: 'IxCC.Correct.Shape1.view_enum_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.view_enum_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.view_enum_ok
 
 /-- info: 'IxCC.Correct.Shape1.neverWrong_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -288,37 +288,37 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Shape1.mem_instsOf' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.mem_instsOf
 
-/-- info: 'IxCC.Correct.Shape1.mem_appRes' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.mem_appRes' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.mem_appRes
 
-/-- info: 'IxCC.Correct.Shape1.synth_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.synth_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.synth_sound
 
-/-- info: 'IxCC.Correct.Shape1.fldsOf_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.fldsOf_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.fldsOf_sound
 
-/-- info: 'IxCC.Correct.Shape1.isOrdinary_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.isOrdinary_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.isOrdinary_sound
 
-/-- info: 'IxCC.Correct.Shape1.predOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.predOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.predOk_sound
 
-/-- info: 'IxCC.Correct.Shape1.casesOk_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Shape1.casesOk_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.casesOk_sound
 
-/-- info: 'IxCC.Correct.Shape1.rulesOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.rulesOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.rulesOk_sound
 
-/-- info: 'IxCC.Correct.Shape1.recrOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.recrOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.recrOk_sound
 
-/-- info: 'IxCC.Correct.Shape1.enumOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.enumOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.enumOk_sound
 
-/-- info: 'IxCC.Correct.Shape1.entryOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.entryOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.entryOk_sound
 
-/-- info: 'IxCC.Correct.Shape1.sigOk_of_cert' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Shape1.sigOk_of_cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Shape1.sigOk_of_cert
 
 /-- info: 'IxCC.Correct.Shape1.neverWrong_of_cert_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -329,7 +329,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.GroundRoot` -/
 
-/-- info: 'IxCC.Correct.foArgs_nats' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.foArgs_nats' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.foArgs_nats
 
 /-- info: 'IxCC.Correct.denotesList_lits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -367,7 +367,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.GroundCheck` -/
 
-/-- info: 'IxCC.Correct.viewTag_some' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.viewTag_some' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.viewTag_some
 
 /-- info: 'IxCC.Correct.ctorsListed_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -393,25 +393,25 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.admits_of_ingressHints' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.admits_of_ingressHints
 
-/-- info: 'IxCC.Correct.obsOf_lit' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.obsOf_lit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.obsOf_lit
 
-/-- info: 'IxCC.Correct.obsOf_con' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.obsOf_con' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.obsOf_con
 
-/-- info: 'IxCC.Correct.viewNat_viewOf' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.viewNat_viewOf' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.viewNat_viewOf
 
-/-- info: 'IxCC.Correct.viewNat_treeViewOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.viewNat_treeViewOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.viewNat_treeViewOf
 
-/-- info: 'IxCC.Correct.srcRun_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.srcRun_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.srcRun_ok
 
-/-- info: 'IxCC.Correct.canonResult_of_canonValue' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.canonResult_of_canonValue' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.canonResult_of_canonValue
 
-/-- info: 'IxCC.Correct.returnsCanon_of_at' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.returnsCanon_of_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.returnsCanon_of_at
 
 /-- info: 'IxCC.Correct.agrees_of_srcPlainEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -431,34 +431,34 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.ComposeExe` -/
 
-/-- info: 'IxCC.Correct.written_append' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.written_append' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.written_append
 
-/-- info: 'IxCC.Correct.written_prefix' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.written_prefix' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.written_prefix
 
-/-- info: 'IxCC.Correct.stdout_started' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.stdout_started' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.stdout_started
 
 /-- info: 'IxCC.Correct.accepted_prefix' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Correct.accepted_prefix
 
-/-- info: 'IxCC.Correct.writeSeq_written_other' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.writeSeq_written_other' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.writeSeq_written_other
 
-/-- info: 'IxCC.Correct.writeSeq_written_prefix' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.writeSeq_written_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.writeSeq_written_prefix
 
-/-- info: 'IxCC.Correct.stdout_reportsMsg' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.stdout_reportsMsg' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.stdout_reportsMsg
 
-/-- info: 'IxCC.Correct.stdout_printsResult' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.stdout_printsResult' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.stdout_printsResult
 
-/-- info: 'IxCC.Correct.stdout_plainRefused' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.stdout_plainRefused' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.stdout_plainRefused
 
-/-- info: 'IxCC.Correct.stdout_of_outcome' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.stdout_of_outcome' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.stdout_of_outcome
 
 /-- info: 'IxCC.Correct.parseArg_of_parseArgBytes' depends on axioms: [propext] -/
@@ -525,16 +525,16 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.getLast?_append_of_ne_nil' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.getLast?_append_of_ne_nil
 
-/-- info: 'IxCC.Correct.exitStatus_cons_cons' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.exitStatus_cons_cons' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.exitStatus_cons_cons
 
-/-- info: 'IxCC.Correct.exitStatus_append' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.exitStatus_append' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.exitStatus_append
 
-/-- info: 'IxCC.Correct.writeSeq_prefix_exit' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.writeSeq_prefix_exit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.writeSeq_prefix_exit
 
-/-- info: 'IxCC.Correct.writeSeq_written_full' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.writeSeq_written_full' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.writeSeq_written_full
 
 /-- info: 'IxCC.Correct.message_status_ne_zero' does not depend on any axioms -/
@@ -543,16 +543,16 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.writeFailed_ne_zero' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Correct.writeFailed_ne_zero
 
-/-- info: 'IxCC.Correct.reportsMsg_prefix_exit' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.reportsMsg_prefix_exit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.reportsMsg_prefix_exit
 
-/-- info: 'IxCC.Correct.cons_prefix_exit' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.cons_prefix_exit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.cons_prefix_exit
 
-/-- info: 'IxCC.Correct.nil_prefix_exit' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.nil_prefix_exit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.nil_prefix_exit
 
-/-- info: 'IxCC.Correct.exit_of_outcome' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.exit_of_outcome' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.exit_of_outcome
 
 /-- info: 'IxCC.Correct.tier1Exit_of_outcome' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -566,16 +566,16 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.UniqueIota` -/
 
-/-- info: 'IxCC.Correct.lamDoms_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.lamDoms_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.lamDoms_sound
 
-/-- info: 'IxCC.Correct.boolRecStored_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.boolRecStored_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.boolRecStored_of_check
 
 /-- info: 'IxCC.Correct.bool_true_ne_false_iota' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.bool_true_ne_false_iota
 
-/-- info: 'IxCC.Correct.numeralBasisI_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.numeralBasisI_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.numeralBasisI_of_check
 
 /-- info: 'IxCC.Correct.sameDenotation_lit_unique_iota' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -586,7 +586,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.UniqueNat` -/
 
-/-- info: 'IxCC.Correct.natRecStored_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.natRecStored_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.natRecStored_of_check
 
 /-- info: 'IxCC.Correct.natRec_sep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -595,7 +595,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.litSet_inj_rec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.litSet_inj_rec
 
-/-- info: 'IxCC.Correct.numeralBasisN_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.numeralBasisN_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.numeralBasisN_of_check
 
 /-- info: 'IxCC.Correct.sameDenotation_lit_unique_rec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -606,7 +606,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.CanonLaw` -/
 
-/-- info: 'IxCC.Correct.selRetype1_eq_of_not_defn' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.selRetype1_eq_of_not_defn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.selRetype1_eq_of_not_defn
 
 /-- info: 'IxCC.Correct.ctorCanon_selRetype' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -617,10 +617,10 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.minorDoms_length' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.minorDoms_length
 
-/-- info: 'IxCC.Correct.piDoms_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.piDoms_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.piDoms_sound
 
-/-- info: 'IxCC.Correct.enumRecStored_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.enumRecStored_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.enumRecStored_of_check
 
 /-- info: 'IxCC.Correct.fits_minors' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -645,7 +645,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.accepted_has_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.accepted_has_model
 
-/-- info: 'IxCC.Correct.numeralBasis_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.numeralBasis_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.numeralBasis_of_check
 
 /-- info: 'IxCC.Correct.sameDenotation_lit_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -677,7 +677,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Closure.ConstResolves.of_suffix' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.ConstResolves.of_suffix
 
-/-- info: 'IxCC.Correct.Closure.constResolves_of_B' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Closure.constResolves_of_B' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.constResolves_of_B
 
 /-- info: 'IxCC.Correct.Closure.resolves_empty' depends on axioms: [propext, Quot.sound] -/
@@ -797,7 +797,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Closure.checkNativeRecF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.checkNativeRecF_resolves
 
-/-- info: 'IxCC.Correct.Closure.sumRules_rhs_mem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Closure.sumRules_rhs_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.sumRules_rhs_mem
 
 /-- info: 'IxCC.Correct.Closure.checkStructProjTableF_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -848,10 +848,10 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Closure.readEnv_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.readEnv_resolves
 
-/-- info: 'IxCC.Correct.Closure.findProj_inv' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Closure.findProj_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.findProj_inv
 
-/-- info: 'IxCC.Correct.Closure.closedTerms_of_resolves' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Closure.closedTerms_of_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.closedTerms_of_resolves
 
 /-- info: 'IxCC.Correct.Closure.readEnv_closedTerms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -871,7 +871,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Lit.refsInL_instantiateLevelParams' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Lit.refsInL_instantiateLevelParams
 
-/-- info: 'IxCC.Correct.Lit.refsInL_getAppArgs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.Lit.refsInL_getAppArgs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.Lit.refsInL_getAppArgs
 
 /-- info: 'IxCC.Correct.Closure.refsInL_of_constsResolve' depends on axioms: [propext, Quot.sound] -/
@@ -906,25 +906,25 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Ep1Bridge.holds_of_verifier_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.holds_of_verifier_true
 
-/-- info: 'IxCC.Correct.Ep1Bridge.verifierRecords_of_B' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Ep1Bridge.verifierRecords_of_B' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verifierRecords_of_B
 
 /-- info: 'IxCC.Correct.Ep1Bridge.holds_of_stored_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.holds_of_stored_true
 
-/-- info: 'IxCC.Correct.Ep1Bridge.subReading_of_B' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Ep1Bridge.subReading_of_B' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.subReading_of_B
 
 /-- info: 'IxCC.Correct.Ep1Bridge.find?_self_of_nodup' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.find?_self_of_nodup
 
-/-- info: 'IxCC.Correct.Ep1Bridge.find?_agree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Ep1Bridge.find?_agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.find?_agree
 
-/-- info: 'IxCC.Correct.Ep1Bridge.findProj?_agree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Ep1Bridge.findProj?_agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.findProj?_agree
 
-/-- info: 'IxCC.Correct.Ep1Bridge.natKeys_of_subReading' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Ep1Bridge.natKeys_of_subReading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.natKeys_of_subReading
 
 /-- info: 'IxCC.Correct.Ep1Bridge.transfers_of_subReading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -942,7 +942,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Ep1Bridge.reading_eq_of_admits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.reading_eq_of_admits
 
-/-- info: 'IxCC.Correct.Ep1Bridge.answer_true_of_render' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.Ep1Bridge.answer_true_of_render' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.answer_true_of_render
 
 /-- info: 'IxCC.Correct.Ep1Bridge.refsInL_bytesList' does not depend on any axioms -/
@@ -963,7 +963,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.Ep1Bridge.bytesArg_of_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.bytesArg_of_stored
 
-/-- info: 'IxCC.Correct.extResCanon_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.extResCanon_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.extResCanon_of_check
 
 /-- info: 'IxCC.Correct.groundCheckExtRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -982,7 +982,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 
 /-! ## `IxCCCorrect.ExtShape` -/
 
-/-- info: 'IxCC.Correct.ExtShape.foValExtRPB_exists' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.ExtShape.foValExtRPB_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.ExtShape.foValExtRPB_exists
 
 /-- info: 'IxCC.Correct.ExtShape.dataRes_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1023,7 +1023,7 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.trapFreeAExt_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.trapFreeAExt_noTrap
 
-/-- info: 'IxCC.Correct.srcRun_trap_of_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.srcRun_trap_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.srcRun_trap_of_run
 
 /-- info: 'IxCC.Correct.Ep1Bridge.indexedSubReadingB_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/

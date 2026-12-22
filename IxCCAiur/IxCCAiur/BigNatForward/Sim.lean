@@ -43,6 +43,7 @@ via `tEntryBigE` AND structured limb-entry `lowerProgramWithBigNatPlanLimbEntry`
 Zero `sorry`, zero `admit`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace IxCC.AiurBackend.BigNatForward
 
@@ -8395,9 +8396,14 @@ theorem eval_tPrimBigE_complete (fc : FieldCompatible64 F)
       obtain ⟨na, heA, hfnA⟩ := hArity a ha
       obtain ⟨hnb, hnw, hno⟩ := bigRep_isFieldNat_ne_bwo hfnA
       refine ⟨?_, ?_, isW64ArgPub_false_of_bvmCore hvmCore a⟩
-      · rw [isBigArgPub_eq_static hvmDom hvmMatch heA]; cases hr : bigArgRepOfPub cx f a <;> simp_all
+      · rw [isBigArgPub_eq_static hvmDom hvmMatch heA]; exact hnb
       · rw [isObjArgPub_eq_static_nat hvmDom hvmMatch heA]
-        cases hr : bigArgRepOfPub cx f a with | bigNat => rfl | base r => cases r <;> simp_all
+        have hfnA' := hfnA
+        cases hr : bigArgRepOfPub cx f a with
+        | bigNat => rfl
+        | base r =>
+          rw [hr] at hfnA'
+          cases r <;> simp [BigRep.isFieldNat, Rep.isFieldNat] at hfnA' ⊢
     -- Collapse `tPrimBigE` directly to `liftBase (TypedLower.tPrimE ...)`
     have hbase : TypedLower.tPrimE cx.base (bvmToTvmPub vm) op as tr st.base = .ok (e, st'.base) := by
       have hfBig : ∀ (fBig : BVarMap → Arg → Bool),
@@ -14167,9 +14173,9 @@ theorem eval_tRhsBigE_complete (fc : FieldCompatible64 F)
                 cases hr0 : repOf P cert (scanFeatures P) ((cert.fn g).var gpi) with
                 | nat b =>
                   by_cases hbp : plan.isBigVar g gpi = true
-                  · exact Or.inr ⟨by rw [varBigRep, hrepGpi, hr0]; simp [hbp], b, rfl⟩
-                  · exact Or.inl (by rw [varBigRep, hrepGpi, hr0]; simp [hbp])
-                | _ => exact Or.inl (by rw [varBigRep, hrepGpi, hr0])
+                  · exact Or.inr ⟨by dsimp only [varBigRep]; rw [show buildFastRepEnv P cert (scanFeatures P) = bigFast P cert from rfl, hrepGpi, hr0]; simp [hbp], b, rfl⟩
+                  · exact Or.inl (by dsimp only [varBigRep]; rw [show buildFastRepEnv P cert (scanFeatures P) = bigFast P cert from rfl, hrepGpi, hr0]; simp [hbp])
+                | _ => exact Or.inl (by dsimp only [varBigRep]; rw [show buildFastRepEnv P cert (scanFeatures P) = bigFast P cert from rfl, hrepGpi, hr0])
               · intro d' hprEq
                 have hiAs : i < as.length := by simp [paramReps] at hi; omega
                 by_cases hObjA : bigArgRepOfPub cx fid as[i] = .base .obj

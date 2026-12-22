@@ -117,9 +117,6 @@ def compileThreeWays (dir : System.FilePath) (tag : String) (env : Environment)
     ok := false
   | .ok (_, .done artifact bytes) =>
     describe dir s!"{tag}-finalized" artifact bytes roots
-  | .ok (_, .written ..) =>
-    line s!"{tag}-finalized" "unexpected streaming write"
-    ok := false
   return ok
 
 def run : IO UInt32 := do

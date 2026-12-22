@@ -12,8 +12,9 @@
 //!   FFI in runtime audits (`Ix.Kernel.Audit.Roots`).
 //! - `c/linear.h` holds an unused legacy mutable-object API; current FFI clones
 //!   on mutation. No Go/gnark CGo backend exists (0 `.go` files).
-//! - Configures `mimalloc` for immediate page purging (`rs_configure_allocator`)
-//!   so released execution records return RSS to the OS promptly under the
+//! - Configures Lean's bundled `mimalloc` (when exported via `dlsym` on
+//!   Linux glibc) for immediate page purging (`rs_configure_allocator`) so
+//!   released execution records return RSS to the OS promptly under the
 //!   controller's host budget.
 
 // `_iroh` provides dummy fallbacks when the `net` feature is disabled or on
@@ -61,30 +62,43 @@ fn register_external<T: Send + Sync + 'static>()
   lean_ffi::object::ExternalClass::register_with_drop::<T>()
 }
 
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 use lean_ffi::object::{LeanIOResult, LeanOwned};
 
 unsafe extern "C" {
   fn lean_internal_set_thread_stack_size(size: usize);
-  fn mi_option_set(option: core::ffi::c_int, value: core::ffi::c_long);
 }
 
-/// `mi_option_purge_delay` in mimalloc v3's `mi_option_t`. `libmimalloc-sys`
-/// does not export this constant.
+/// `mi_option_purge_delay` in Lean v4.37.1's bundled mimalloc v3.4.5
+/// `mi_option_t` (`include/lean/mimalloc.h`).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 const MI_OPTION_PURGE_DELAY: core::ffi::c_int = 15;
 
-/// Make mimalloc return freed pages to the OS immediately. The default delay
-/// keeps a freed execution record resident for seconds after the record pool
-/// has released its budget, so RSS overruns the host budget by up to one
-/// record. An explicit `MIMALLOC_PURGE_DELAY` in the environment wins.
+/// Make Lean's bundled mimalloc return freed pages to the OS immediately. The
+/// default delay keeps a freed execution record resident for seconds after the
+/// record pool has released its budget, so RSS overruns the host budget by up
+/// to one record. An explicit `MIMALLOC_PURGE_DELAY` in the environment wins.
+///
+/// Looks up `mi_option_set` dynamically via `dlsym(RTLD_DEFAULT, ...)` on
+/// Linux glibc so `ix-ffi` never links a duplicate static `mimalloc` copy
+/// against Lean v4.37.1's `libleanrt.a` and still links cleanly in standalone
+/// `cargo test -p ix-ffi` binaries.
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_configure_allocator() -> LeanIOResult<LeanOwned> {
+  #[cfg(all(target_os = "linux", target_env = "gnu"))]
   if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-    // SAFETY: mimalloc options are plain atomics that may be set at any time;
-    // the purge delay is read on every purge decision.
-    unsafe { mi_option_set(MI_OPTION_PURGE_DELAY, 0) };
+    use core::ffi::{c_char, c_int, c_long, c_void};
+    unsafe extern "C" {
+      fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    let sym = unsafe { dlsym(std::ptr::null_mut(), c"mi_option_set".as_ptr()) };
+    if !sym.is_null() {
+      // SAFETY: `mi_option_set` has C signature `void mi_option_set(mi_option_t, long)`.
+      // mimalloc options are plain atomics that may be set at any time; the
+      // purge delay is read on every purge decision.
+      let set_opt: unsafe extern "C" fn(c_int, c_long) =
+        unsafe { std::mem::transmute(sym) };
+      unsafe { set_opt(MI_OPTION_PURGE_DELAY, 0) };
+    }
   }
   LeanIOResult::ok(LeanOwned::box_usize(0))
 }

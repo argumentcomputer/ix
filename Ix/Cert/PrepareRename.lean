@@ -425,43 +425,43 @@ theorem walk_go {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn f P) (e : E
   induction e with
   | bvar i =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · exact h.insert hf he
   | sort u =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · exact h.insert hf he
   | lit l =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · exact h.insert hf he
   | const n us =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · exact (h.insert hf he).push he
   | fvar i ty ih =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · exact ih he (h.insert hf he)
   | proj s i x ih =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · exact ih he.2 ((h.insert hf he).push he.1)
   | app a b iha ihb =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · have ha := iha he.1 (h.insert hf he)
@@ -471,7 +471,7 @@ theorem walk_go {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn f P) (e : E
       exact ihb he.2 ha
   | lam ty b m iht ihb =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · have ht := iht he.1 (h.insert hf he)
@@ -481,7 +481,7 @@ theorem walk_go {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn f P) (e : E
       exact ihb he.2 ht
   | forallE ty b m iht ihb =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · have ht := iht he.1 (h.insert hf he)
@@ -491,7 +491,7 @@ theorem walk_go {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn f P) (e : E
       exact ihb he.2 ht
   | letE ty v b l iht ihv ihb =>
     intro he p p' h
-    rw [usedConstsGo, usedConstsGo, h.seen _ he]
+    rw [usedConstsGo.eq_def, usedConstsGo.eq_def, h.seen _ he]
     split
     · exact h
     · have ht := iht he.1 (h.insert hf he)

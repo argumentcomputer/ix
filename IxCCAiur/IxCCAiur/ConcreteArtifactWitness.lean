@@ -1451,7 +1451,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms ConcreteIxvmArtifactPin.bindSlope_le_effective
 
-/-- info: 'IxCC.AiurBackend.ConcreteArtifactWitness.ConcreteIxvmArtifactPin.fuelEraseMin_lt_effective_mul_natLimit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.ConcreteArtifactWitness.ConcreteIxvmArtifactPin.fuelEraseMin_lt_effective_mul_natLimit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ConcreteIxvmArtifactPin.fuelEraseMin_lt_effective_mul_natLimit
 

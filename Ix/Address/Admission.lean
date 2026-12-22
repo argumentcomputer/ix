@@ -26,4 +26,15 @@ def Address.admissionHash (x : ByteArray) : Address := Address.blake3Pure x
 /-- The admission hash is pure BLAKE3. -/
 theorem Address.admissionHash_eq : Address.admissionHash = Address.blake3Pure := rfl
 
+/-- `Ix 1.0` admission hash: pure RFC 7693 `BLAKE2b-512` `B2M16` (zero FFI,
+zero `@[implemented_by]`). -/
+@[expose] def AddressV1.admissionHash (x : ByteArray) : AddressV1 :=
+  AddressV1.b2m16Pure x
+
+theorem AddressV1.admissionHash_eq : AddressV1.admissionHash = AddressV1.b2m16Pure := rfl
+
+theorem AddressV1.admissionHash_size (x : ByteArray) :
+    (AddressV1.admissionHash x).hash.size = 64 :=
+  AddressV1.b2m16Pure_size x
+
 end

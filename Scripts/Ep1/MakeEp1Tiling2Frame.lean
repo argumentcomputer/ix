@@ -272,14 +272,16 @@ private structure T2CliOpts where
   explicitInnerKey : Bool := false
   allowUnpinned : Bool := false
   allowUnpinnedClaim : Bool := false
+  devAllowUnpinned : Bool := false
+  releaseMode : Bool := false
   expectedClaim? : Option String := none
   claimFile? : Option String := none
   positional : List String := []
 
 private def t2Usage : String :=
-  "usage: lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean " ++
+  "usage: lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean [--release] " ++
   "[--claim-file FILE] [--inner-key NAME|HEX] [--expected-claim-digest HEX] " ++
-  "[--allow-unpinned-inner-vk] [--allow-unpinned-claim-digest] ENVELOPE FRAME [DIR [KEYS]]"
+  "[--dev-allow-unpinned --allow-unpinned-inner-vk|--allow-unpinned-claim-digest] ENVELOPE FRAME [DIR [KEYS]]"
 
 private def parseT2CliArgs : List String → T2CliOpts → Except String T2CliOpts
   | [], opts =>
@@ -287,10 +289,14 @@ private def parseT2CliArgs : List String → T2CliOpts → Except String T2CliOp
       .error "--inner-key and --allow-unpinned-inner-vk cannot be combined"
     else if opts.expectedClaim?.isSome && opts.allowUnpinnedClaim then
       .error "--expected-claim-digest and --allow-unpinned-claim-digest cannot be combined"
-    else if opts.claimFile?.isSome && (opts.allowUnpinned || opts.allowUnpinnedClaim) then
-      .error "--claim-file cannot be combined with --allow-unpinned-*"
+    else if opts.claimFile?.isSome && (opts.allowUnpinned || opts.allowUnpinnedClaim || opts.devAllowUnpinned) then
+      .error "--claim-file cannot be combined with --allow-unpinned-* or --dev-allow-unpinned"
     else
       .ok { opts with positional := opts.positional.reverse }
+  | "--release" :: rest, opts =>
+    parseT2CliArgs rest { opts with releaseMode := true }
+  | "--dev-allow-unpinned" :: rest, opts =>
+    parseT2CliArgs rest { opts with devAllowUnpinned := true }
   | "--allow-unpinned-inner-vk" :: rest, opts =>
     parseT2CliArgs rest { opts with innerKeySpec? := none, allowUnpinned := true }
   | "--allow-unpinned-claim-digest" :: rest, opts =>
@@ -298,29 +304,40 @@ private def parseT2CliArgs : List String → T2CliOpts → Except String T2CliOp
   | ["--claim-file"], _ =>
     .error "--claim-file requires a path"
   | "--claim-file" :: v :: rest, opts =>
-    if v.startsWith "--" then .error s!"--claim-file requires a path, got flag {v}"
+    if opts.claimFile?.isSome then .error "duplicate --claim-file flag"
+    else if v.startsWith "--" then .error s!"--claim-file requires a path, got flag {v}"
     else parseT2CliArgs rest { opts with claimFile? := some v }
   | ["--inner-key"], _ =>
     .error "--inner-key requires a value"
   | "--inner-key" :: v :: rest, opts =>
-    if v.startsWith "--" then .error s!"--inner-key requires a value, got flag {v}"
+    if opts.explicitInnerKey then .error "duplicate --inner-key flag"
+    else if v.startsWith "--" then .error s!"--inner-key requires a value, got flag {v}"
     else parseT2CliArgs rest { opts with innerKeySpec? := some v, explicitInnerKey := true }
   | ["--expected-claim-digest"], _ =>
     .error "--expected-claim-digest requires a value"
   | "--expected-claim-digest" :: v :: rest, opts =>
-    if v.startsWith "--" then .error s!"--expected-claim-digest requires a value, got flag {v}"
+    if opts.expectedClaim?.isSome then .error "duplicate --expected-claim-digest flag"
+    else if v.startsWith "--" then .error s!"--expected-claim-digest requires a value, got flag {v}"
     else parseT2CliArgs rest { opts with expectedClaim? := some v }
   | a :: rest, opts =>
     if a.startsWith "--" then .error s!"unknown flag {a}"
     else parseT2CliArgs rest { opts with positional := a :: opts.positional }
 
 def main (args : List String) : IO UInt32 := do
+  let envRelease := (← IO.getEnv "IX_RELEASE") == some "1"
   let opts ← match parseT2CliArgs args {} with
     | .ok o => pure o
     | .error e =>
       IO.eprintln s!"MakeEp1Tiling2Frame: {e}"
       IO.eprintln t2Usage
       return 2
+  if (opts.releaseMode || envRelease) &&
+      (opts.allowUnpinned || opts.allowUnpinnedClaim || opts.devAllowUnpinned) then
+    IO.eprintln "MakeEp1Tiling2Frame: unpinned flags (--allow-unpinned-*, --dev-allow-unpinned) are forbidden in release mode"
+    return 2
+  if (opts.allowUnpinned || opts.allowUnpinnedClaim) && !opts.devAllowUnpinned then
+    IO.eprintln "MakeEp1Tiling2Frame: --allow-unpinned-inner-vk/--allow-unpinned-claim-digest require explicit --dev-allow-unpinned (refused fail-closed by default)"
+    return 2
   let (envPath, outPath, dir, keysPath) ← match opts.positional with
     | [e, o] => pure (e, o, "tools/ep1-tiling2", "tools/formal-aiur.keys")
     | [e, o, d] => pure (e, o, d, "tools/formal-aiur.keys")

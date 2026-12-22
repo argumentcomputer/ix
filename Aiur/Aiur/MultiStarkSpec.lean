@@ -3305,23 +3305,23 @@ private def testFriAwareRetuneSpecParity : Bool :=
 
 /-! ## 6. Axiom Audit Guards -/
 
-/-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext] -/
+/-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AirExpr.eval_fold
 
-/-- info: 'Aiur.MultiStarkSpec.eval_lowerPoly' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.eval_lowerPoly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eval_lowerPoly
 
-/-- info: 'Aiur.MultiStarkSpec.balancedLookupOrder_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.balancedLookupOrder_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms balancedLookupOrder_perm
 
-/-- info: 'Aiur.MultiStarkSpec.retune_lookups_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retune_lookups_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retune_lookups_perm
 
-/-- info: 'Aiur.MultiStarkSpec.chunkNumeratorPrefixSuffix_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.chunkNumeratorPrefixSuffix_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms chunkNumeratorPrefixSuffix_eq
 
@@ -3389,7 +3389,7 @@ private def testFriAwareRetuneSpecParity : Bool :=
 #guard_msgs (whitespace := lax) in
 #print axioms vectorizedRom_telescopes_memseg
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_lookups_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_lookups_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_lookups_perm
 
@@ -3615,31 +3615,33 @@ theorem lowerFullSystemWithPolicy_forall₂_lowerFullSystem {F : Type} [Field F]
   exact retuneWithPolicy_vs_retune_metadata (compileCircuit inp extDegree) (2 ^ logBlowup)
     extDegree isZk numQueries policy
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_constraints_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_constraints_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_constraints_eq
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_metadata_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_metadata_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_metadata_eq
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_vs_retune_metadata' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_vs_retune_metadata' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_vs_retune_metadata
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_eq_append' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_eq_append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_eq_append
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_length_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_length_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_length_eq
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_slices' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_slices' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_slices
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_forall₂_lowerFullSystem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_forall₂_lowerFullSystem' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_forall₂_lowerFullSystem
 

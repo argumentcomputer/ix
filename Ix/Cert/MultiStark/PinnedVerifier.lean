@@ -752,10 +752,12 @@ theorem keyOk_implies_keyAdmitted {k : Key} (hcheck : k.check = true) (hok : key
     simp [AdmissionSpec.KeyAdmitted, Key.toAdmissionSummary, hs, hpin, hfloor, hcheck, hwire,
       hplain, hsys, hmw, hpinOk, hnomem']
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.keyAdmitted_implies_certifri_admissible' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.keyAdmitted_implies_certifri_admissible' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in #print axioms keyAdmitted_implies_certifri_admissible
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.keyOk_implies_keyAdmitted' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.keyOk_implies_keyAdmitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in #print axioms keyOk_implies_keyAdmitted
 
 private def keyCircuitRowWeightGt1? (c : KeyCircuit) : Option Nat :=

@@ -1,6 +1,9 @@
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.RecursionPcdIxTight
 
+set_option maxRecDepth 4000
+set_option maxHeartbeats 800000
+
 /-! # The native-root PCD headlines with the children a relation of the execution
 
 `RecursionIx.AggregateExecution … childrenOf` asks that the children of an aggregation node be a

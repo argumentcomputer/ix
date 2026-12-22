@@ -2367,4 +2367,352 @@ def hoistLargeConstsFunc (F : Func) : Func :=
           (bs.set! b blk', fr + repConsts.length)
     { F1 with blocks := bs2 }
 
+
+/-! ## Loop-Invariant Load PRE (`hoistInvariantLoadsFunc`) -/
+
+/-- Whether a load `(wl, ml)` is provably byte-disjoint from store `(ws, ms)` inside a loop. -/
+private def loadDisjointFromStore (_boundedRegs : Src.NatSet) (wl : Width) (ml : Addr)
+    (ws : Width) (ms : Addr) : Bool :=
+  if ml.base == ms.base && ml.index == ms.index then
+    let d1 := ml.disp
+    let d2 := ms.disp
+    d1 + Int.ofNat wl.bytes ≤ d2 || d2 + Int.ofNat ws.bytes ≤ d1
+  else false
+
+/-- Also prove disjointness between an array header load `[arr + 0..23]` and an element store
+`[arr + idx·s + disp]` with `disp ≥ 24` when `idx` is provably `< 2^58` (no 64-bit wrap). -/
+private def headerLoadDisjointFromElemStore (boundedRegs : Src.NatSet) (wl : Width) (ml : Addr)
+    (ws : Width) (ms : Addr) : Bool :=
+  match ml.base, ml.index, ms.base, ms.index with
+  | some (.v a1), none, some (.v a2), some (idx, _) =>
+      a1 == a2 && decide (0 ≤ ml.disp) && decide (ml.disp + Int.ofNat wl.bytes ≤ 24) &&
+        decide (24 ≤ ms.disp) && boundedRegs.contains idx
+  | some (.v a1), none, some (.v a2), none =>
+      a1 == a2 && decide (ml.disp + Int.ofNat wl.bytes ≤ ms.disp ||
+        ms.disp + Int.ofNat ws.bytes ≤ ml.disp)
+  | _, _, _, _ => false
+
+/-- Collect registers provably `< 2^58` inside a natural loop (narrow loads, `and` masks,
+`shr ≥ 6`). -/
+private def loopBounded58Regs (F : Func) (doms : Array Nat) (ph : Label) (loopNodes : Src.NatSet) : Src.NatSet :=
+  let blocks := (List.range F.blocks.size).filter fun b =>
+    loopNodes.contains b || Lir.Func.dominates doms b ph
+  blocks.foldl (init := .leaf) fun acc b =>
+    match F.blocks[b]? with
+    | none => acc
+    | some blk =>
+        blk.body.foldl (init := acc) fun s st =>
+          match st with
+          | .assign r (.load w .zero _) => if w != .w64 then s.insert r else s
+          | .assign r (.bin .shr .w64 _ (.imm sh)) =>
+              if (sh &&& 63).toNat ≥ 6 then s.insert r else s
+          | .assign r (.bin .and .w64 _ (.imm k))
+          | .assign r (.bin .and .w64 (.imm k) _) =>
+              if k.toNat < 2 ^ 58 then s.insert r else s
+          | .assign r (.bin _ w _ _) => if w != .w64 then s.insert r else s
+          | _ => s
+
+/-- Remap a register through `m`, leaving unmapped registers unchanged. -/
+private def preRv (m : Src.NatMap VReg) (x : VReg) : VReg :=
+  m.get? x |>.getD x
+
+private def preRa (m : Src.NatMap VReg) : Arg → Arg
+  | .v x => .v (preRv m x)
+  | .imm k => .imm k
+
+private def preRb (m : Src.NatMap VReg) : Base → Base
+  | .v x => .v (preRv m x)
+  | .ctx => .ctx
+
+private def preRm (m : Src.NatMap VReg) (a : Addr) : Addr :=
+  { base := a.base.map (preRb m)
+    index := a.index.map fun (x, s) => (preRv m x, s)
+    disp := a.disp }
+
+private def preRr (m : Src.NatMap VReg) : Rhs → Rhs
+  | .arg a => .arg (preRa m a)
+  | .bin o w a b => .bin o w (preRa m a) (preRa m b)
+  | .load w e a => .load w e (preRm m a)
+  | .addr a => .addr (preRm m a)
+  | .select c w a b t f => .select c w (preRa m a) (preRa m b) (preRa m t) (preRa m f)
+  | .test c w a b => .test c w (preRa m a) (preRa m b)
+  | .bsr64 a => .bsr64 (preRa m a)
+
+private def preRs (m : Src.NatMap VReg) : Stmt → Stmt
+  | .assign x r => .assign (preRv m x) (preRr m r)
+  | .limb x y op =>
+      let op' := match op with
+        | .mulWide64 a b => .mulWide64 (preRa m a) (preRa m b)
+        | .divWide64 hi lo d => .divWide64 (preRa m hi) (preRa m lo) (preRa m d)
+        | .addCarry64 a b c => .addCarry64 (preRa m a) (preRa m b) (preRa m c)
+        | .subBorrow64 a b c => .subBorrow64 (preRa m a) (preRa m b) (preRa m c)
+        | .mulAddCarry64 a b acc c => .mulAddCarry64 (preRa m a) (preRa m b) (preRa m acc) (preRa m c)
+      .limb (preRv m x) (preRv m y) op'
+  | .store w a v => .store w (preRm m a) (preRa m v)
+  | .call rs g as => .call (rs.map (preRv m)) g (as.map (preRa m))
+
+private def preRe (lbl : Label → Label) (m : Src.NatMap VReg) (e : Edge) : Edge :=
+  { target := lbl e.target, args := e.args.map (preRa m) }
+
+private def preRt (lbl : Label → Label) (m : Src.NatMap VReg) : Term → Term
+  | .jump e => .jump (preRe lbl m e)
+  | .br c w a b t f => .br c w (preRa m a) (preRa m b) (preRe lbl m t) (preRe lbl m f)
+  | .brOvf op r a b ok bad =>
+      .brOvf op (preRv m r) (preRa m a) (preRa m b) (preRe lbl m ok) (preRe lbl m bad)
+  | .ret as => .ret (as.map (preRa m))
+  | .tail g as => .tail g (as.map (preRa m))
+  | .fail r => .fail r
+  | .trap => .trap
+
+/-- Collect all SSA registers defined inside a block (params, body, terminator). -/
+private def blockDefRegs (blk : Block) : List VReg :=
+  blk.params ++ blk.body.toList.flatMap Stmt.defs ++ blk.term.defs
+
+/-- Loop Load PRE via zero-speculation 1-iteration peel: for a small call-free natural loop whose
+header `h` (or unconditional entry prefix) loads invariant `.zero`-extended values `(wl, ml)`
+provably byte-disjoint from every store in the loop, keep the original loop body as the peeled
+first iteration (redirecting its back-edges to a fresh steady-state clone `fast`) and replace the
+redundant invariant loads inside `fast` with the registers produced by iteration 1.
+Because iteration 1 executes only the source program's own loads, `checkFuncWithPlan` validates
+the transform with zero speculation and zero TCB expansion. -/
+def hoistInvariantLoadsFunc (F : Func) : Func :=
+  let n := F.blocks.size
+  if n == 0 || n > 64 then F
+  else
+    let doms := F.dominators
+    let preds := F.preds
+    let headers := ((List.range n).filter fun h =>
+      h > 0 && (preds[h]!).any fun b => Lir.Func.dominates doms h b).reverse
+    headers.foldl (init := F) fun cur h =>
+      let nCur := cur.blocks.size
+      if nCur > 64 || h ≥ nCur then cur
+      else
+        let doms := cur.dominators
+        let preds := cur.preds
+        let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+        if backSrcs.isEmpty then cur
+        else
+          let loopNodes := naturalLoopNodes nCur preds h backSrcs
+          let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
+          if loopList.length > 8 then cur
+          else
+            let hasCall := loopList.any fun b =>
+              match cur.blocks[b]? with
+              | some blk => blk.body.any (fun | .call .. => true | _ => false)
+              | none => false
+            if hasCall then cur
+            else
+              let outsidePreds := ((preds[h]!).filter fun p => !loopNodes.contains p).eraseDups
+              match outsidePreds with
+              | [ph] =>
+                  if !Lir.Func.dominates doms ph h then cur
+                  else
+                    -- Ensure no outside edge jumps into any non-header loop block, so `h`
+                    -- strictly dominates the entire `fast` clone.
+                    let singleEntry := loopList.all fun b =>
+                      b == h || (preds[b]!).all loopNodes.contains
+                    if !singleEntry then cur
+                    else
+                      let defMap := defBlockMap cur
+                      let avail : Src.NatSet :=
+                        Src.NatSet.ofList <| defMap.toList.filterMap fun (x, db) =>
+                          if Lir.Func.dominates doms db ph then some x else none
+                      let stores := loopList.flatMap fun b =>
+                        match cur.blocks[b]? with
+                        | some blk => blk.body.toList.filterMap fun
+                            | .store ws ms _ => some (ws, ms)
+                            | _ => none
+                        | none => []
+                      let bounded58 := loopBounded58Regs cur doms ph loopNodes
+                      let loadSafe (wl : Width) (ml : Addr) : Bool :=
+                        ml.uses.all avail.contains &&
+                        stores.all fun (ws, ms) =>
+                          loadDisjointFromStore bounded58 wl ml ws ms ||
+                          headerLoadDisjointFromElemStore bounded58 wl ml ws ms
+                      -- Unconditional entry blocks (excluding blocks with prior stores/calls).
+                      let unconds := unconditionalLoopBlocks cur loopNodes h
+                      -- Pick the first occurrence `(wl, ml) -> r_peel` for each safe invariant load.
+                      let candidates := unconds.foldl
+                        (init := ([] : List (Width × Addr × VReg))) fun acc b =>
+                          match cur.blocks[b]? with
+                          | none => acc
+                          | some blk =>
+                              blk.body.foldl (init := acc) fun a st =>
+                                match st with
+                                | .assign x (.load wl .zero ml) =>
+                                    if loadSafe wl ml &&
+                                       !a.any (fun (w', m', _) => w' == wl && m' == ml) then
+                                      a ++ [(wl, ml, x)]
+                                    else a
+                                | _ => a
+                      let hoisted := candidates.take 4
+                      if hoisted.isEmpty then cur
+                      else
+                        -- Every hoisted load must stay defined in `h` or an unconditional block
+                        -- that dominates all back-edge sources so it is live across `fast`.
+                        let allLive := hoisted.all fun (_, _, r) =>
+                          match defMap.get? r with
+                          | some db => backSrcs.all fun bs => Lir.Func.dominates doms db bs
+                          | none => false
+                        if !allLive then cur
+                        else
+                          -- Collect loop-defined registers referenced by outside blocks; we only
+                          -- handle exits whose outside blocks have all predecessors inside `loopNodes`
+                          -- (adding pass-through params for any loop-defined free vars so `peel` and
+                          -- `fast` can share the exit block cleanly).
+                          let loopDefs := (loopList.flatMap fun b =>
+                            match cur.blocks[b]? with
+                            | some blk => blockDefRegs blk
+                            | none => []).eraseDups
+                          let loopDefSet := Src.NatSet.ofList loopDefs
+                          let exitTargets := (loopList.flatMap fun b =>
+                            match cur.blocks[b]? with
+                            | some blk => blk.term.succs.filter (!loopNodes.contains ·)
+                            | none => []).eraseDups
+                          let exitOk := exitTargets.all fun ex =>
+                            (preds[ex]!).all loopNodes.contains
+                          if !exitOk then cur
+                          else
+                            -- Compute fresh pass-through params for each exit block using loop defs.
+                            let fr0 := nextFreshVReg cur
+                            let (exitPassMap, exitParamMap, fr1) :=
+                              exitTargets.foldl
+                                (init := (Src.NatMap.empty, Src.NatMap.empty, fr0))
+                                fun (pMap, npMap, fr) ex =>
+                                  match cur.blocks[ex]? with
+                                  | none => (pMap, npMap, fr)
+                                  | some exBlk =>
+                                      let exDefs := Src.NatSet.ofList (blockDefRegs exBlk)
+                                      let usedInEx :=
+                                        (exBlk.body.toList.flatMap Stmt.uses ++ exBlk.term.uses).filter
+                                          (fun x => loopDefSet.contains x && !exDefs.contains x)
+                                          |>.eraseDups
+                                      -- Also ensure no downstream block outside `loopNodes` reads a
+                                      -- loop def without going through `ex`; restrict to exits with
+                                      -- no outgoing non-exit edges if `usedInEx` is non-empty, or
+                                      -- pass `usedInEx` when `ex` terminates (ret/tail/fail/trap).
+                                      let pass :=
+                                        if exBlk.term.succs.isEmpty then usedInEx else []
+                                      if pass.isEmpty then (pMap, npMap, fr)
+                                      else
+                                        let newPs := (List.range pass.length).map (fr + ·)
+                                        (pMap.insert ex pass, npMap.insert ex newPs, fr + pass.length)
+                            -- Check that no other outside block reachable from `exitTargets` uses loop defs.
+                            let exitOk2 := exitTargets.all fun ex =>
+                              match cur.blocks[ex]? with
+                              | none => false
+                              | some exBlk =>
+                                  if exBlk.term.succs.isEmpty then true
+                                  else
+                                    let exDefs := Src.NatSet.ofList (blockDefRegs exBlk)
+                                    let used := (exBlk.body.toList.flatMap Stmt.uses ++ exBlk.term.uses).filter
+                                      (fun x => loopDefSet.contains x && !exDefs.contains x)
+                                    used.isEmpty
+                            if !exitOk2 then cur
+                            else
+                              -- Build label map for peeled iteration 1: `loopList[i] ↦ nCur + i`.
+                              -- Steady-state `fast` loop keeps the ORIGINAL labels `loopList` so
+                              -- `peel -> fast` (`loopList[0] ≤ nCur + ...`) and `fast -> fast` are
+                              -- both strictly backward (charged) edges in `Lir.Opt.Check`.
+                              let peelLblMap : Src.NatMap Label :=
+                                (loopList.zipIdx).foldl (init := Src.NatMap.empty) fun m (b, i) =>
+                                  m.insert b (nCur + i)
+                              let peelLblFn (b : Label) : Label := peelLblMap.get? b |>.getD b
+                              -- Allocate fresh SSA names for `fast` (keeping `peel` using original
+                              -- loop register names so hoisted `rPeel` dominates `fast` cleanly).
+                              let vMap : Src.NatMap VReg :=
+                                (loopDefs.zipIdx).foldl (init := Src.NatMap.empty) fun m (x, i) =>
+                                  m.insert x (fr1 + i)
+                              let mapTermEdges (f : Edge → Edge) : Term → Term
+                                | .jump e => .jump (f e)
+                                | .br c w a x t e => .br c w a x (f t) (f e)
+                                | .brOvf op r a x ok bad => .brOvf op r a x (f ok) (f bad)
+                                | t => t
+                              let trampBase := nCur + loopList.length
+                              let exitArg (e : Edge) : Edge :=
+                                match exitPassMap.get? e.target with
+                                | some ps => { e with args := e.args ++ ps.map .v }
+                                | none => e
+                              let splitTramps (tramps : Array Block) (t : Term) : Array Block × Term :=
+                                if t.succs.length ≤ 1 then (tramps, mapTermEdges exitArg t)
+                                else
+                                  let step (acc : Array Block) (e : Edge) : Array Block × Edge :=
+                                    if loopNodes.contains e.target then (acc, e)
+                                    else
+                                      let tl := trampBase + acc.size
+                                      let tramp : Block :=
+                                        { params := [], body := #[], term := .jump (exitArg e) }
+                                      (acc.push tramp, { target := tl, args := [] })
+                                  match t with
+                                  | .br c w a x t1 f1 =>
+                                      let (a1, t1') := step tramps t1
+                                      let (a2, f1') := step a1 f1
+                                      (a2, .br c w a x t1' f1')
+                                  | .brOvf op r a x ok bad =>
+                                      let (a1, ok') := step tramps ok
+                                      let (a2, bad') := step a1 bad
+                                      (a2, .brOvf op r a x ok' bad')
+                                  | other => (tramps, other)
+                              -- 1. Existing blocks: `ph` -> `peel(h)`, `loopNodes` -> `fast`,
+                              --    `exitTargets` gain pass-through params for any used loop defs.
+                              let (bs1', trampsA) :=
+                                (List.range nCur).foldl (init := (#[], #[])) fun (accB, accT) b =>
+                                  let blk := cur.blocks[b]!
+                                  if b == ph then
+                                    let redirPh (e : Edge) : Edge :=
+                                      if e.target == h then { e with target := peelLblFn h } else e
+                                    (accB.push { blk with term := mapTermEdges redirPh blk.term }, accT)
+                                  else if loopNodes.contains b then
+                                    let body' := blk.body.map fun st =>
+                                      match st with
+                                      | .assign x (.load wl .zero ml) =>
+                                          match hoisted.find? (fun (w', m', _) => w' == wl && m' == ml) with
+                                          | some (_, _, rPeel) => .assign (preRv vMap x) (.arg (.v rPeel))
+                                          | none => preRs vMap st
+                                      | _ => preRs vMap st
+                                    let exitArgF (e : Edge) : Edge :=
+                                      match exitPassMap.get? e.target with
+                                      | some ps => { e with args := e.args ++ ps.map (fun x => .v (preRv vMap x)) }
+                                      | none => e
+                                    let splitF (tramps : Array Block) (t : Term) : Array Block × Term :=
+                                      if t.succs.length ≤ 1 then (tramps, mapTermEdges exitArgF t)
+                                      else
+                                        let step (acc : Array Block) (e : Edge) : Array Block × Edge :=
+                                          if loopNodes.contains e.target then (acc, e)
+                                          else
+                                            let tl := trampBase + acc.size
+                                            (acc.push { params := [], body := #[], term := .jump (exitArgF e) },
+                                             { target := tl, args := [] })
+                                        match t with
+                                        | .br c w a x t1 f1 =>
+                                            let (a1, t1') := step tramps t1
+                                            let (a2, f1') := step a1 f1
+                                            (a2, .br c w a x t1' f1')
+                                        | .brOvf op r a x ok bad =>
+                                            let (a1, ok') := step tramps ok
+                                            let (a2, bad') := step a1 bad
+                                            (a2, .brOvf op r a x ok' bad')
+                                        | other => (tramps, other)
+                                    let (accT', term1) := splitF accT (preRt id vMap blk.term)
+                                    (accB.push { params := blk.params.map (preRv vMap), body := body', term := term1, cold := blk.cold }, accT')
+                                  else
+                                    match exitPassMap.get? b, exitParamMap.get? b with
+                                    | some ps, some nps =>
+                                        let exMap := (ps.zip nps).foldl (init := Src.NatMap.empty)
+                                          fun m (x, nx) => m.insert x nx
+                                        (accB.push { params := blk.params ++ nps, body := blk.body.map (preRs exMap), term := preRt id exMap blk.term, cold := blk.cold }, accT)
+                                    | _, _ => (accB.push blk, accT)
+                              let (peelBlocks', trampsB) :=
+                                loopList.foldl (init := (#[], trampsA)) fun (accP, accT) b =>
+                                  let blk := cur.blocks[b]!
+                                  let redirPeel (e : Edge) : Edge :=
+                                    if e.target == h then e
+                                    else if loopNodes.contains e.target then
+                                      { e with target := peelLblFn e.target }
+                                    else e
+                                  let (accT', term1) := splitTramps accT blk.term
+                                  (accP.push { params := blk.params, body := blk.body, term := mapTermEdges redirPeel term1, cold := blk.cold }, accT')
+                              { cur with blocks := bs1' ++ peelBlocks' ++ trampsB }
+              | _ => cur
+
 end IxCC.Lir.Opt

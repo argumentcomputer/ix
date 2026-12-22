@@ -841,7 +841,7 @@ end Ix.Sharing.Verify.CanonicalMeaning
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.canonicalize_injective [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.ingestTable_ok [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.expand_ok [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.nodeHeights_le [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.nodeHeights_le [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.expand_within [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.expand_ok_of [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.canonicalize_size [propext, Classical.choice, Quot.sound]

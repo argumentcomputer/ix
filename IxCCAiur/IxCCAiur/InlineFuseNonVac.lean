@@ -31,6 +31,7 @@ Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`
 zero `partial`, zero `unsafe`. Strictly standard axioms `[propext, Classical.choice, Quot.sound]`. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace IxCC.AiurBackend.InlineFuseNonVac
 
@@ -1735,7 +1736,7 @@ private theorem simpExpr_eq_self_of_isSimpFixed (fuel : Nat) :
     have hsh : shadowMaps (patBoundVars p) [] [] compacts =
         ([], [], compacts.filter fun q => !(patBoundVars p).contains q.1 && !(patBoundVars p).contains q.2) := by
       simp [shadowMaps]
-    rw [simpExpr, hxEq, hsh]
+    rw [simpExpr, hxEq]; dsimp only; rw [hsh]
     dsimp only
     let compacts0 : AliasMap := compacts.filter fun q =>
       !(patBoundVars p).contains q.1 && !(patBoundVars p).contains q.2

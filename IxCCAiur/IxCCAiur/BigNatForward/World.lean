@@ -4,6 +4,8 @@ import IxCCAiur.BigNatProof
 import IxCCAiur.BigNatLower
 import IxCCAiur.KernelPrimSpec
 
+set_option linter.unusedTactic false
+
 /-! # Typed Forward World, `KernelPrim::klimbs_*` Forward Contracts, `BTVR` Properties & Coercions (`IxCCAiur.BigNatForward.World`)
 
 Modular forward-simulation foundation for `IxCC.AiurBackend.BigNatLower` (covering both

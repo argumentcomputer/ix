@@ -65,10 +65,11 @@ theorem call_agree (agree : ∀ id, chip.Relevant a id → a id = b id) {call : 
 theorem premises_agree (agree : ∀ id, chip.Relevant a id → a id = b id) :
     chip.premises a = chip.premises b := by
   apply List.filterMap_congr
-  intro call member
-  by_cases active : (chip.activation call.scope).denote a = 1
-  · simp only [← activation_agree agree, active, ↓reduceIte, call_agree agree member active]
-  · simp only [← activation_agree agree, active, ↓reduceIte]
+  · rfl
+  · intro call member
+    by_cases active : (chip.activation call.scope).denote a = 1
+    · simp only [← activation_agree agree, active, ↓reduceIte, call_agree agree member active]
+    · simp only [← activation_agree agree, active, ↓reduceIte]
 
 theorem validAssignment_agree (agree : ∀ id, chip.Relevant a id → a id = b id)
     {rom : WireROM F} (valid : chip.ValidAssignment rom a) : chip.ValidAssignment rom b := by

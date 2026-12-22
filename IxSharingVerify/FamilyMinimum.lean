@@ -284,7 +284,7 @@ theorem initial_knapsack_least (cfg : Config) (ex : Expanded) (width : Nat) (hwf
 
 end Ix.Sharing.Family
 
-#guard_kernel_axioms Ix.Sharing.Family.products_iff [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.products_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.product_minimum_exists [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.FamilyResults.coherent [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.family_knapsack_minimum_compare [propext, Classical.choice, Quot.sound]

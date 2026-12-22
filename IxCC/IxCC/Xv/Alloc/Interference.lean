@@ -39,15 +39,15 @@ def K : Nat := 13
 @[inline] def allColorsMaskOf (allowRbp : Bool) : UInt16 := if allowRbp then 0x3FFF else 0x1FFF
 
 /-- Compile-time node budget for graph coloring (falls back to linear scan above). -/
-def maxVRegs : Nat := 2500
+def maxVRegs : Nat := 8000
 
 /-- Compile-time per-block live-set budget for graph coloring (falls back to linear scan above,
 avoiding quadratic clique/spill-slot blowup on functions with hundreds of simultaneously live
 values). -/
-def maxLive : Nat := 180
+def maxLive : Nat := 400
 
 /-- Compile-time virtual-virtual interference edge budget. -/
-def maxEdges : Nat := 150000
+def maxEdges : Nat := 500000
 
 /-- Color index `0..13` to allocatable GPR: caller-saved (`0..8`, with RC-saved
 `5..7`), then callee-saved (`9..13`, with `rbp` at index `13`). -/

@@ -5707,11 +5707,11 @@ def smokeCheckCodecPrimElab : String :=
 #guard_msgs (whitespace := lax) in
 #print axioms CodecPrimContracts.ofCheckBLS12381
 
-/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms decodeTagN0_encodeTagN0
 
-/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms decodeTagN4_encodeTagN4
 

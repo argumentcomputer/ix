@@ -1,6 +1,8 @@
 import IxCC.Nat.Entry
 import IxCC.Nat.Proof.Basic
 import IxMP.Nat
+import IxMP.Mpn.Proof.Barrett
+import IxMP.Mpn.Proof.Hgcd
 
 /-! # The entries over `Nat` are the `Nat` operations (`IxCC.Nat.Proof.Entry`)
 
@@ -226,13 +228,13 @@ theorem mul_eq (a b : Nat) : mul a b = a * b := by
 
 theorem div_eq (a b : Nat) : div a b = a / b := by
   unfold div
-  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_div, ixmp_toNat_ofLimbs_toLimbs,
-    ixmp_toNat_ofLimbs_toLimbs]
+  rw [ofLimbs_ixmp_limbs, (IxMP.Spec.divModOk_iff.mp (IxMP.Mpn.barrettDivMod_ok _ _)).1,
+    ixmp_toNat_ofLimbs_toLimbs, ixmp_toNat_ofLimbs_toLimbs]
 
 theorem mod_eq (a b : Nat) : mod a b = a % b := by
   unfold mod
-  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_mod, ixmp_toNat_ofLimbs_toLimbs,
-    ixmp_toNat_ofLimbs_toLimbs]
+  rw [ofLimbs_ixmp_limbs, (IxMP.Spec.divModOk_iff.mp (IxMP.Mpn.barrettDivMod_ok _ _)).2,
+    ixmp_toNat_ofLimbs_toLimbs, ixmp_toNat_ofLimbs_toLimbs]
 
 theorem pow_eq (a e : Nat) : pow a e = a ^ e := by
   unfold pow
@@ -256,7 +258,7 @@ theorem pow_eq (a e : Nat) : pow a e = a ^ e := by
 
 theorem gcd_eq (a b : Nat) : gcd a b = Nat.gcd a b := by
   unfold gcd
-  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_gcd, ixmp_toNat_ofLimbs_toLimbs,
+  rw [ofLimbs_ixmp_limbs, IxMP.Mpn.toNat_gcdFast, ixmp_toNat_ofLimbs_toLimbs,
     ixmp_toNat_ofLimbs_toLimbs]
 
 theorem cmp_eq (a b : Nat) : cmp a b = compare a b := by

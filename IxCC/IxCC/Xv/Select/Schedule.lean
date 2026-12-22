@@ -162,11 +162,11 @@ private def interleaveBonus (lastCls cls : SchedClass) : Nat :=
   | _, _ => 10
 
 /-- Compute a list-scheduled target permutation (list of original indices `0..n-1`)
-for a schedulable segment `seg` (capped at `maxSegLen = 48` for compile-time speed).
+for a schedulable segment `seg` (capped at `maxSegLen = 192` for compile-time speed).
 Uses pure structural list recursion so Lean's kernel reduces it cleanly (`D17`). -/
 private def planOrder (seg : List (Inst VReg)) : List Nat :=
   let n := seg.length
-  if n ≤ 1 || n > 48 then
+  if n ≤ 1 || n > 192 then
     List.range n
   else
     let idxs := List.range n

@@ -389,8 +389,10 @@ def outerLeanNotice : String :=
   OuterCompact.outerVerify_sound bounds this verifier at about 124 bits of hashing work \
   (under the unevaluated fixed-root hypothesis when fixed traces are omitted and only the \
   pinned verifying-key check runs). \
-  Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
-  witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted."
+  Relativized R24 PCD theorems (MultiStarkAggrPcd.outerShrink_relativized_pcd / \
+  multiHopShrink_relativized_pcd) discharge recursion without ChildKnowledgeAfter; \
+  Refine.EndToEnd.CompiledIxVMOuterE2E additionally requires checkLinked, clock checks, \
+  an accepted inner witness tree, and dependency acyclicity. No inner tree was extracted."
 
 /-- Scope of strict hiding outer verification (includes the canonical ZK in-progress notice). -/
 def outerZkNotice : String :=
@@ -398,8 +400,10 @@ def outerZkNotice : String :=
   note: OuterCompact.outerAcceptsStrict accepted the hiding outer proof. \
   OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7 bounds the pinned verifier at \
   123.7 bits of hashing work under the fixed-root hypothesis. \
-  Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
-  witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted. \
+  Relativized R24 PCD theorems (MultiStarkAggrPcd.outerShrink_relativized_pcd / \
+  multiHopShrink_relativized_pcd) discharge recursion without ChildKnowledgeAfter; \
+  Refine.EndToEnd.CompiledIxVMOuterE2E additionally requires checkLinked, clock checks, \
+  an accepted inner witness tree, and dependency acyclicity. No inner tree was extracted. \
   The Rust prover has no proved hiding guarantee."
 
 /-- What `ix dev verify --dev-keys` prints after the Lean verifier checked an outer proof under an

@@ -2,6 +2,8 @@ import IxVM_A_Refinement.Ingress.Compress
 import Ix.IxVM_A.Refinement.Statement
 import Mathlib.Data.List.Forall2
 
+set_option maxRecDepth 8000
+
 /-! # Byte streams and layer stacks in the heap, and BLAKE3's block reads
 
 * `Stream h bytes p`: the byte stream `p` (`Bytes::Stream`) holds `bytes` in the heap `h`, in
@@ -501,7 +503,14 @@ theorem take_block_spec {inp r : SourceValue F} {bytes : List UInt8} {h h' : Hea
           [vecV (Blake3.Pure.blockWords (bytes.take 64)), tail] ∧
         Stream h (bytes.drop 64) tail)) := by
   have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.take_block.lookup
-    (by first | rfl | decide | simp [IxVM_A.Blake3.take_block, ControlLower.hasControl]) ev
+    (by
+      rw [take_block_body]
+      have hnc : ∀ bs scr, ControlLower.hasControl (tbFrom bs scr) = false := by
+        intro bs
+        induction bs with
+        | nil => intro scr; simp [tbFrom, tbFull, bNames, fbCalls, ControlLower.hasControl]
+        | cons b bs ih => intro scr; simp [tbFrom, ControlLower.hasControl, ih]
+      exact hnc bNames "input") ev
   rw [take_block_body] at d0
   obtain ⟨rfl, hres⟩ := tbFrom_inv bNames [] [] (by rfl) (by simp [bNames]) .nil
     (by first | rfl | simp [IxVM_A.Blake3.take_block]) hs d0

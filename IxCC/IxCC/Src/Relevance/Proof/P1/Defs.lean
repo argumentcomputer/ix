@@ -74,6 +74,7 @@ parameter class there is irrelevant (a primitive or word operation reads every a
 limb operations ignore exactly the positions where `headReadsWith` is `false`). -/
 def HeadIgnores (ann : Ann) (h : Head) (ls : Levels) (j : Nat) : Prop :=
   match h with
+  | .word w op => headReadsWith (fun _ => none) (fun _ => none) (.word w op) j = false
   | .array op => headReadsWith (fun _ => none) (fun _ => none) (.array op) j = false
   | .limb op => headReadsWith (fun _ => none) (fun _ => none) (.limb op) j = false
   | _ => ∃ c cr r, headConst? h = some c ∧ ann.constRel? c = some cr ∧ cr.params[j]? = some r ∧
@@ -386,7 +387,9 @@ inductive Step (p : Program) : Call → Call → Prop
       Step p (.fire (k + 1) (.cases c) ls args) (.applyAll k mv fields)
   -- F6, F6w, F6a, F6l
   | primArgs {k op ls args} : Step p (.fire k (.prim op) ls args) (.forceAll k args)
-  | wordArgs {k w op ls args} : Step p (.fire k (.word w op) ls args) (.forceAll k args)
+  | wordArgs {k w op ls args toForce} :
+      Program.wordForceSlots w op args = some toForce →
+      Step p (.fire k (.word w op) ls args) (.forceAll k toForce)
   | arrayArgs {k op ls args sα toForce} :
       Program.arrayForceSlots op args = some (sα, toForce) →
       Step p (.fire k (.array op) ls args) (.forceAll k toForce)

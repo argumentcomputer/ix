@@ -233,6 +233,39 @@ theorem arrayForceSlots_live {op : ArrayOp} {ls : Levels} {args : List Slot}
       obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hs
       exact hfire.live (j + 1) s (by simpa using hj) (by simp [HeadIgnores, headReadsWith])
 
+/-- Every slot in `wordForceSlots w op args` is `LiveSlot` under `FireOk`. -/
+theorem wordForceSlots_live {w : Width} {op : WordOp} {ls : Levels} {args : List Slot}
+    {toForce : List Slot}
+    (hfire : FireOk p ann ch (.word w op) ls args)
+    (hfs : Program.wordForceSlots w op args = some toForce) :
+    ∀ s ∈ toForce, LiveSlot p ann ch s := by
+  have hall := fun i (hi : i < args.length) (hr : headReadsWith p.decl? p.table.resolveOf (.word w op) i = true) =>
+    hfire.slots i (args[i]) (List.getElem?_eq_getElem hi) (by
+      simpa [headReadsWith] using hr)
+  unfold Program.wordForceSlots at hfs
+  by_cases hdw : (w == .w64 && op.isDivWide) = true
+  · simp only [hdw, ↓reduceIte] at hfs
+    have hw64 : w = .w64 := by
+      simp only [Bool.and_eq_true, beq_iff_eq] at hdw; exact hdw.1
+    have hdwOp : op = .divWideQ ∨ op = .divWideR := by
+      simp only [Bool.and_eq_true] at hdw
+      cases op <;> simp [WordOp.isDivWide] at hdw ⊢
+    subst hw64
+    rcases args with _ | ⟨sHi, _ | ⟨sLo, _ | ⟨sD, _ | ⟨sP, _ | _⟩⟩⟩⟩ <;> simp at hfs
+    subst hfs
+    intro s hs
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+    rcases hs with rfl | rfl | rfl
+    · exact hall 0 (by simp) (by rcases hdwOp with rfl | rfl <;> rfl)
+    · exact hall 1 (by simp) (by rcases hdwOp with rfl | rfl <;> rfl)
+    · exact hall 2 (by simp) (by rcases hdwOp with rfl | rfl <;> rfl)
+  · simp only [hdw, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hfs
+    subst hfs
+    intro s hs
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hs
+    refine hall i hi ?_
+    cases w <;> cases op <;> simp_all [WordOp.isDivWide, headReadsWith]
+
 /-- Every slot in `limbForceSlots op args` is `LiveSlot` under `FireOk`. -/
 theorem limbForceSlots_live {op : LimbOp} {ls : Levels} {args : List Slot}
     {toForce : List Slot}
@@ -734,32 +767,37 @@ theorem case_word : CaseWord p ann ch := by
   intro k w op ls args hf hs hpre hcoh ih
   have hfire : FireOk p ann ch (.word w op) ls args := hpre
   obtain ⟨c, hc, thm, hres⟩ := hfire.inst.2.1 w op rfl
-  have hlive := fireOk_live_of_no_ignore hfire (fun _ ⟨_, _, _, hc', _⟩ => by simp [headConst?] at hc')
+  have hstep : ∀ toForce, Program.wordForceSlots w op args = some toForce →
+      ∀ s ∈ toForce, LiveSlot p ann ch s := fun toForce hfs => wordForceSlots_live hfire hfs
   refine ⟨fun v hv => ?_, fun c' hst _ => ?_⟩
   · rw [fire_word] at hv
-    obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
-    obtain ⟨r, hr⟩ := wordValue_ok hv
-    cases r with
-    | word w' n =>
-      simp only [Program.wordResult] at hr
-      cases hm : p.mkWord? w' n with
-      | none =>
-        rw [hm] at hr
-        cases hr
-      | some t =>
-        rw [hm] at hr
-        simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr
+    cases hfs : Program.wordForceSlots w op args with
+    | none => simp [hfs] at hv
+    | some toForce =>
+      rw [hfs] at hv; dsimp only at hv
+      obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+      obtain ⟨r, hr⟩ := wordValue_ok hv
+      cases r with
+      | word w' n =>
+        simp only [Program.wordResult] at hr
+        cases hm : p.mkWord? w' n with
+        | none =>
+          rw [hm] at hr
+          cases hr
+        | some t =>
+          rw [hm] at hr
+          simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr
+          subst hr
+          exact mkWord_live hf hc (Or.inl ⟨w, op, thm, hres⟩) hm
+      | nat n =>
+        simp only [Program.wordResult, Sem.Result.ok.injEq] at hr
         subst hr
-        exact mkWord_live hf hc (Or.inl ⟨w, op, thm, hres⟩) hm
-    | nat n =>
-      simp only [Program.wordResult, Sem.Result.ok.injEq] at hr
-      subst hr
-      exact ⟨.lit n, whole_lit⟩
-    | dec b =>
-      simp only [Program.wordResult] at hr
-      cases hr
+        exact ⟨.lit n, whole_lit⟩
+      | dec b =>
+        simp only [Program.wordResult] at hr
+        cases hr
   · cases hst with
-    | wordArgs => exact fun s hs' => Or.inl (hlive s hs')
+    | wordArgs hfs => exact fun s hs' => Or.inl (hstep _ hfs s hs')
 
 /-- When `listCons` is unpinned, `asList?` can only succeed with `[]`. -/
 private theorem asList_eq_nil_of_listCons_none (hlc : p.known.listCons = none) :

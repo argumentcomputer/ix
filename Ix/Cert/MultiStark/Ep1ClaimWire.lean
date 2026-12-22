@@ -730,7 +730,7 @@ theorem ep1OuterClaims_outerClaimOk (claimBytes : ByteArray) :
 #guard_msgs (whitespace := lax) in
 #print axioms decodeClaims_serializeSingleClaimWords
 
-/-- info: 'Ix.Cert.MultiStark.Ep1Claim.encodeClaims_of_decodeClaims' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Ep1Claim.encodeClaims_of_decodeClaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms encodeClaims_of_decodeClaims
 

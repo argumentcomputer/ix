@@ -4162,10 +4162,8 @@ private theorem validateUtf8ByteList_sound {bs : ByteList}
     (h : validateUtf8ByteList bs = true) :
     (byteArrayOfByteList bs).IsValidUTF8 := by
   obtain ⟨cs, hcs⟩ := validateUtf8ByteList_exists_chars (utf8ByteListLen bs) bs (Nat.le_refl _) h
-  have e : (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = List.utf8Encode cs :=
-    (ByteArray.ext (by simp) :
-      (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) =
-        (cs.flatMap String.utf8EncodeChar).toByteArray).trans rfl
+  have e : (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = List.utf8Encode cs := by
+    rw [List.utf8Encode]
   refine ⟨cs, ?_⟩
   unfold byteArrayOfByteList
   rw [← hcs]

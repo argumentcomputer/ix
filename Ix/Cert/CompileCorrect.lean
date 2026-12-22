@@ -3080,4 +3080,233 @@ theorem CompileCorrect.finalizedChecked (h : CompileCorrect.{w}) (V : Type w) [S
     ((noFailure_iff failures _).mpr none) (RoleClosure.roleEvidenceChecks_of_check V evidence)
   exact covering.finalized table published (finalizeExtendsCheck_sound table hfin)
 
+/-- **Full executable-check finalization corollary of `CompileCorrect`:** returns
+`Published`, `IxonCommutesCovering`, and `MutualBlockAligned` for every requested
+mutual block `members` on the finalized artifact `ixeFinal`. -/
+theorem CompileCorrect.finalizedCheckedFull (h : CompileCorrect.{w}) (V : Type w) [SetTheory V]
+    (evidence : RoleClosure.roleEvidenceCheck = true)
+    {env : Ix.Environment} {roots : List Ix.Name} {ixe ixeFinal : Ixon.Env}
+    {failures : Failures} {t : Ix.Kernel.RoleTable} {envQ : Env .source}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : Ix.LeanIngress.checkSourceCollapsedBundledAt ixe t (closure env roots)
+      (blocksOf (closure env roots)) = .ok envQ)
+    (compiled : compileChecked t env = .ok (ixe, failures))
+    (none : ((closure env roots).consts.keys.all fun n => !failures.failed n) = true)
+    (hfin : finalizeExtendsCheck t ixe ixeFinal = .ok ()) :
+    Published ixeFinal (closure env roots) ∧
+      IxonCommutesCovering.{w} ixeFinal (closure env roots) t envQ ∧
+      ∀ members : List (Ix.Name × Ix.ConstantInfo),
+        ∃ binding, Ix.Kernel.Admission.defaultBinding = .ok binding ∧
+          ∃ limits order envA cx,
+            IxonAcceptsRef binding limits ixeFinal (Seed ixeFinal (closure env roots)) order envA ∧
+            admissionContext binding limits ixeFinal order = some cx ∧
+            MutualBlockAligned ixeFinal (closure env roots) t cx envQ envA members := by
+  obtain ⟨hpub, hcov⟩ := h.finalizedChecked V evidence table quotient compiled none hfin
+  exact ⟨hpub, hcov, fun members => hcov.mutualBlockAligned members⟩
+
+/-! ## Formalized alias-fiber auditing contracts (`R56`)
+
+Anonymous content addressing collapses **alias fibers**: distinct stored Lean constants
+`n₁ ≠ n₂` in `sub` with identical compiled content share one published `Address` in
+`ixe.named`. These contracts let a relying party audit the exact set of collapsed pairs
+(or certify zero alias-fiber collapse when `allowed = []`), with a kernel-checked
+executable verifier (`aliasFiberAuditCheck`) and direct corollaries of `CompileCorrect`. -/
+
+/-- Exact structural equality check on `Ix.Name` pairs (never hash-only `Ix.Name` `BEq`). -/
+private def pairAllowedB (allowed : List (Ix.Name × Ix.Name)) (n₁ n₂ : Ix.Name) : Bool :=
+  allowed.any fun p => decide (p.1 = n₁ ∧ p.2 = n₂) || decide (p.1 = n₂ ∧ p.2 = n₁)
+
+private theorem pairAllowedB_eq_true_iff {allowed : List (Ix.Name × Ix.Name)} {n₁ n₂ : Ix.Name} :
+    pairAllowedB allowed n₁ n₂ = true ↔ (n₁, n₂) ∈ allowed ∨ (n₂, n₁) ∈ allowed := by
+  unfold pairAllowedB
+  simp only [List.any_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨⟨a, b⟩, hmem, ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩⟩
+    · exact Or.inl hmem
+    · exact Or.inr hmem
+  · rintro (h | h)
+    · exact ⟨(n₁, n₂), h, Or.inl ⟨rfl, rfl⟩⟩
+    · exact ⟨(n₂, n₁), h, Or.inr ⟨rfl, rfl⟩⟩
+
+private def optAddrEqB : Option Address → Option Address → Bool
+  | some a₁, some a₂ => a₁.hash.data == a₂.hash.data
+  | _, _ => false
+
+private theorem optAddrEqB_eq_true_iff {o₁ o₂ : Option Address} :
+    optAddrEqB o₁ o₂ = true ↔ ∃ a, o₁ = some a ∧ o₂ = some a := by
+  cases o₁ with
+  | none => simp [optAddrEqB]
+  | some a₁ =>
+    cases o₂ with
+    | none => simp [optAddrEqB]
+    | some a₂ =>
+      simp only [optAddrEqB, beq_iff_eq]
+      constructor
+      · intro h
+        have hba : a₁.hash = a₂.hash := ByteArray.ext h
+        have ha : a₁ = a₂ := by cases a₁; cases a₂; simp_all
+        exact ⟨a₁, rfl, congrArg some ha.symm⟩
+      · rintro ⟨a, h1, h2⟩
+        cases h1; cases h2; rfl
+
+/-- Two distinct stored constants in `sub` belong to the same published alias fiber in `ixe`. -/
+def AliasFiberCollapsed (ixe : Ixon.Env) (sub : Ix.Environment) (n₁ n₂ : Ix.Name) : Prop :=
+  n₁ ≠ n₂ ∧
+  (∃ c₁, (n₁, c₁) ∈ sub.consts.toList) ∧
+  (∃ c₂, (n₂, c₂) ∈ sub.consts.toList) ∧
+  ∃ a, (ixe.named.get? n₁).map (·.addr) = some a ∧
+    (ixe.named.get? n₂).map (·.addr) = some a
+
+/-- Zero distinct stored constants in `sub` collapse onto a shared published `Address` in `ixe`. -/
+def NoAliasFiberCollapse (ixe : Ixon.Env) (sub : Ix.Environment) : Prop :=
+  ∀ n₁ n₂, ¬ AliasFiberCollapsed ixe sub n₁ n₂
+
+/-- **Exact alias-fiber auditing contract:** `allowed` accounts for every collapsed alias-fiber
+pair in `(ixe, sub)` (in either order), and contains no stale or vacuous entries. -/
+def AliasFiberAuditContract (ixe : Ixon.Env) (sub : Ix.Environment)
+    (allowed : List (Ix.Name × Ix.Name)) : Prop :=
+  (∀ n₁ n₂, AliasFiberCollapsed ixe sub n₁ n₂ →
+    (n₁, n₂) ∈ allowed ∨ (n₂, n₁) ∈ allowed) ∧
+  (∀ p ∈ allowed, AliasFiberCollapsed ixe sub p.1 p.2)
+
+/-- Deterministic, executable, kernel-checked verifier for `AliasFiberAuditContract`.
+Uses exact structural equality on `Ix.Name` (`decide (n₁ = n₂)`), never hash-only `==`. -/
+def aliasFiberAuditCheck (ixe : Ixon.Env) (sub : Ix.Environment)
+    (allowed : List (Ix.Name × Ix.Name)) : Except String Unit := do
+  let entries := sub.consts.toList
+  checkStep (entries.all fun p₁ =>
+      entries.all fun p₂ =>
+        decide (p₁.1 = p₂.1) ||
+        !optAddrEqB ((ixe.named.get? p₁.1).map (·.addr)) ((ixe.named.get? p₂.1).map (·.addr)) ||
+        pairAllowedB allowed p₁.1 p₂.1)
+    "alias-fiber audit: unrecorded alias-fiber collapse in compiled artifact"
+  checkStep (allowed.all fun p =>
+      !decide (p.1 = p.2) &&
+      entries.any (fun e => decide (e.1 = p.1)) &&
+      entries.any (fun e => decide (e.1 = p.2)) &&
+      optAddrEqB ((ixe.named.get? p.1).map (·.addr)) ((ixe.named.get? p.2).map (·.addr)))
+    "alias-fiber audit: audit entry does not witness an active alias-fiber collapse"
+
+/-- **Soundness of `aliasFiberAuditCheck`:** acceptance establishes `AliasFiberAuditContract`. -/
+theorem aliasFiberAuditCheck_sound {ixe : Ixon.Env} {sub : Ix.Environment}
+    {allowed : List (Ix.Name × Ix.Name)}
+    (hok : aliasFiberAuditCheck ixe sub allowed = .ok ()) :
+    AliasFiberAuditContract ixe sub allowed := by
+  unfold aliasFiberAuditCheck at hok
+  obtain ⟨hb1, hrest⟩ := checkStep_bind_ok hok
+  have hb2 : (allowed.all fun p =>
+      !decide (p.1 = p.2) &&
+      sub.consts.toList.any (fun e => decide (e.1 = p.1)) &&
+      sub.consts.toList.any (fun e => decide (e.1 = p.2)) &&
+      optAddrEqB ((ixe.named.get? p.1).map (·.addr)) ((ixe.named.get? p.2).map (·.addr))) = true := by
+    unfold checkStep at hrest
+    split at hrest
+    · assumption
+    · cases hrest
+  constructor
+  · intro n₁ n₂ ⟨hne, ⟨c₁, hm₁⟩, ⟨c₂, hm₂⟩, a, ha₁, ha₂⟩
+    have hrow := List.all_eq_true.mp hb1 (n₁, c₁) hm₁
+    have hcell := List.all_eq_true.mp hrow (n₂, c₂) hm₂
+    have hopt : optAddrEqB ((ixe.named.get? n₁).map (·.addr))
+        ((ixe.named.get? n₂).map (·.addr)) = true :=
+      optAddrEqB_eq_true_iff.mpr ⟨a, ha₁, ha₂⟩
+    simp only [decide_eq_false hne, hopt, Bool.not_true, Bool.false_or] at hcell
+    exact pairAllowedB_eq_true_iff.mp hcell
+  · intro ⟨n₁, n₂⟩ hmem
+    have hrow := List.all_eq_true.mp hb2 (n₁, n₂) hmem
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
+      List.any_eq_true, decide_eq_true_eq] at hrow
+    rcases hrow with ⟨⟨⟨hne, ⟨p₁, hp₁, he₁⟩⟩, ⟨p₂, hp₂, he₂⟩⟩, hopt⟩
+    subst he₁; subst he₂
+    exact ⟨hne, ⟨p₁.2, hp₁⟩, ⟨p₂.2, hp₂⟩, optAddrEqB_eq_true_iff.mp hopt⟩
+
+/-- An empty audited list certifies zero alias-fiber collapse on `sub`. -/
+theorem noAliasFiberCollapse_of_auditCheck_nil {ixe : Ixon.Env} {sub : Ix.Environment}
+    (hok : aliasFiberAuditCheck ixe sub [] = .ok ()) :
+    NoAliasFiberCollapse ixe sub := by
+  intro n₁ n₂ hcol
+  rcases (aliasFiberAuditCheck_sound hok).1 n₁ n₂ hcol with h | h <;> cases h
+
+/-- Under `IxonCommutesCovering` and `AliasFiberAuditContract`, any two non-inert constants in
+`sub` sharing a quotient key are either equal or explicitly audited in `allowed`. -/
+theorem IxonCommutesCovering.aliasFiberAudited {ixe : Ixon.Env} {sub : Ix.Environment}
+    {t : Ix.Kernel.RoleTable} {envQ : Env .source} {allowed : List (Ix.Name × Ix.Name)}
+    (hcov : IxonCommutesCovering.{w} ixe sub t envQ)
+    (haudit : AliasFiberAuditContract ixe sub allowed) :
+    ∀ n₁ c₁ n₂ c₂,
+      (n₁, c₁) ∈ sub.consts.toList → (n₂, c₂) ∈ sub.consts.toList →
+      quotientKey ixe t n₁ ≠ Ix.Kernel.sorryAxName →
+      (quotientKey ixe t n₁).isCompilerTrust = false →
+      quotientKey ixe t n₁ = quotientKey ixe t n₂ →
+      n₁ = n₂ ∨ (n₁, n₂) ∈ allowed ∨ (n₂, n₁) ∈ allowed := by
+  obtain ⟨_, _, _, _, _, cx, _, _, _, _, hread⟩ := hcov
+  intro n₁ c₁ n₂ c₂ hm₁ hm₂ hns hnt hqk
+  obtain ⟨k₁, _, hk₁Name, hAddr₁, hSome₁⟩ := hread n₁ c₁ hm₁ hns hnt
+  obtain ⟨k₂, _, hk₂Name, hAddr₂, _⟩ := hread n₂ c₂ hm₂ (hqk ▸ hns) (hqk ▸ hnt)
+  have hkaEq : keyAddress ixe t k₁.name = keyAddress ixe t k₂.name := by
+    rw [hk₁Name, hk₂Name, hqk]
+  have hnamedEq : (ixe.named.get? n₁).map (·.addr) = (ixe.named.get? n₂).map (·.addr) :=
+    hAddr₁.symm.trans (hkaEq.trans hAddr₂)
+  obtain ⟨e, hre⟩ := Option.isSome_iff_exists.mp hSome₁
+  have hAddrSome : ∃ a, keyAddress ixe t k₁.name = some a := by
+    unfold readingAt at hre
+    cases hka : keyAddress ixe t k₁.name with
+    | none => simp [hka] at hre
+    | some a => exact ⟨a, rfl⟩
+  obtain ⟨a, ha⟩ := hAddrSome
+  have ha₁ : (ixe.named.get? n₁).map (·.addr) = some a := hAddr₁.symm.trans ha
+  have ha₂ : (ixe.named.get? n₂).map (·.addr) = some a := hnamedEq.symm.trans ha₁
+  by_cases heq : n₁ = n₂
+  · exact Or.inl heq
+  · exact Or.inr (haudit.1 n₁ n₂ ⟨heq, ⟨c₁, hm₁⟩, ⟨c₂, hm₂⟩, a, ha₁, ha₂⟩)
+
+/-- **Zero-collapse injectivity corollary:** when `aliasFiberAuditCheck ixe sub [] = .ok ()`,
+`quotientKey ixe t` is strictly injective on all non-inert stored constants of `sub`. -/
+theorem IxonCommutesCovering.quotientKey_injOn_of_noAliasCollapse
+    {ixe : Ixon.Env} {sub : Ix.Environment}
+    {t : Ix.Kernel.RoleTable} {envQ : Env .source}
+    (hcov : IxonCommutesCovering.{w} ixe sub t envQ)
+    (hno : NoAliasFiberCollapse ixe sub) :
+    ∀ n₁ c₁ n₂ c₂,
+      (n₁, c₁) ∈ sub.consts.toList → (n₂, c₂) ∈ sub.consts.toList →
+      quotientKey ixe t n₁ ≠ Ix.Kernel.sorryAxName →
+      (quotientKey ixe t n₁).isCompilerTrust = false →
+      quotientKey ixe t n₁ = quotientKey ixe t n₂ →
+      n₁ = n₂ := by
+  have hEmpty : AliasFiberAuditContract ixe sub [] :=
+    ⟨fun n₁ n₂ hc => absurd hc (hno n₁ n₂), fun _ hm => by cases hm⟩
+  intro n₁ c₁ n₂ c₂ hm₁ hm₂ hns hnt hqk
+  rcases hcov.aliasFiberAudited hEmpty n₁ c₁ n₂ c₂ hm₁ hm₂ hns hnt hqk with rfl | h | h
+  · rfl
+  · cases h
+  · cases h
+
+/-- **Executable-check finalized alias-fiber audit corollary of `CompileCorrect`:** combines
+`CompileCorrect.finalizedCheckedFull` with `aliasFiberAuditCheck_sound`. -/
+theorem CompileCorrect.finalizedAliasFiberAudited (h : CompileCorrect.{w}) (V : Type w) [SetTheory V]
+    (evidence : RoleClosure.roleEvidenceCheck = true)
+    {env : Ix.Environment} {roots : List Ix.Name} {ixe ixeFinal : Ixon.Env}
+    {failures : Failures} {t : Ix.Kernel.RoleTable} {envQ : Env .source}
+    {allowed : List (Ix.Name × Ix.Name)}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : Ix.LeanIngress.checkSourceCollapsedBundledAt ixe t (closure env roots)
+      (blocksOf (closure env roots)) = .ok envQ)
+    (compiled : compileChecked t env = .ok (ixe, failures))
+    (none : ((closure env roots).consts.keys.all fun n => !failures.failed n) = true)
+    (hfin : finalizeExtendsCheck t ixe ixeFinal = .ok ())
+    (haudit : aliasFiberAuditCheck ixeFinal (closure env roots) allowed = .ok ()) :
+    Published ixeFinal (closure env roots) ∧
+      IxonCommutesCovering.{w} ixeFinal (closure env roots) t envQ ∧
+      AliasFiberAuditContract ixeFinal (closure env roots) allowed ∧
+      (∀ n₁ c₁ n₂ c₂,
+        (n₁, c₁) ∈ (closure env roots).consts.toList →
+        (n₂, c₂) ∈ (closure env roots).consts.toList →
+        quotientKey ixeFinal t n₁ ≠ Ix.Kernel.sorryAxName →
+        (quotientKey ixeFinal t n₁).isCompilerTrust = false →
+        quotientKey ixeFinal t n₁ = quotientKey ixeFinal t n₂ →
+        n₁ = n₂ ∨ (n₁, n₂) ∈ allowed ∨ (n₂, n₁) ∈ allowed) := by
+  obtain ⟨hpub, hcov⟩ := h.finalizedChecked V evidence table quotient compiled none hfin
+  have ha := aliasFiberAuditCheck_sound haudit
+  exact ⟨hpub, hcov, ha, hcov.aliasFiberAudited ha⟩
+
 end Ix.Cert

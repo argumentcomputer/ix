@@ -347,9 +347,9 @@ theorem eval_erased_prefix (hf : Facts p ann ch) {k : Nat} {ls : Levels} {ρ : E
       cases h <;> first
         | (cases hc; exact ⟨c, cr, rr, rfl, hcr, by rw [hl]; exact hrr, alwaysIrr_irrAt hirr _⟩)
         | cases hc
-    -- a special head with no constant (array/limb): if it ignores the position, its pap ignores it
+    -- a special head with no constant (word/array/limb): if it ignores the position, its pap ignores it
     have specialNoConst : ∀ h, specialHead? p c = some h →
-        (∃ op, h = .array op) ∨ (∃ op, h = .limb op) →
+        (∃ w op, h = .word w op) ∨ (∃ op, h = .array op) ∨ (∃ op, h = .limb op) →
         headValue p k ls' h = .ok v0 → IgnoresNext ann fv := by
       intro h hh hal hhv
       have hreads := hrd h d hh hd _ hn
@@ -367,7 +367,8 @@ theorem eval_erased_prefix (hf : Facts p ann ch) {k : Nat} {ls : Levels} {ρ : E
       simp only [List.nil_append, Sem.Result.ok.injEq] at he
       subst he
       have hl := slotsOf_length p k ls ρ _ _ hss
-      rcases hal with ⟨op, rfl⟩ | ⟨op, rfl⟩
+      rcases hal with ⟨w, op, rfl⟩ | ⟨op, rfl⟩ | ⟨op, rfl⟩
+      · cases w <;> cases op <;> simpa [IgnoresNext, HeadIgnores, headReadsWith, hl] using hreads.2
       · cases op <;> simpa [IgnoresNext, HeadIgnores, headReadsWith, hl] using hreads.2
       · cases op <;> simpa [IgnoresNext, HeadIgnores, headReadsWith, hl] using hreads.2
     -- a head reading every argument writes none erased
@@ -382,9 +383,9 @@ theorem eval_erased_prefix (hf : Facts p ann ch) {k : Nat} {ls : Levels} {ρ : E
       rw [hres] at hv0
       cases e with
       | prim op => exact (reads (.prim op) (by simp [specialHead?, hres]) (by simp [readsAt, headReadsWith])).elim
-      | word w op thm => exact (reads (.word w op) (by simp [specialHead?, hres]) (by simp [readsAt, headReadsWith])).elim
-      | array op thm => exact specialNoConst (.array op) (by simp [specialHead?, hres]) (Or.inl ⟨op, rfl⟩) hv0
-      | limb op thm => exact specialNoConst (.limb op) (by simp [specialHead?, hres]) (Or.inr ⟨op, rfl⟩) hv0
+      | word w op thm => exact specialNoConst (.word w op) (by simp [specialHead?, hres]) (Or.inl ⟨w, op, rfl⟩) hv0
+      | array op thm => exact specialNoConst (.array op) (by simp [specialHead?, hres]) (Or.inr (Or.inl ⟨op, rfl⟩)) hv0
+      | limb op thm => exact specialNoConst (.limb op) (by simp [specialHead?, hres]) (Or.inr (Or.inr ⟨op, rfl⟩)) hv0
       | csimp g vs thm =>
         have := hf.canon.csimp c hreach cr d g vs thm hcr hd hres
         rw [this] at hn

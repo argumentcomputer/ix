@@ -6,7 +6,7 @@ import IxCC.Sys.Thread.Par
 
 Self-contained CLI module for building and verifying standalone, zero-libc, seccomp-confined
 multi-core Linux x86-64 executables (`IxCC.X86.Exe.ThreadShell`) with optional C2 read-only
-shared input (`PF_R` at `sharedInputBase = 0x0C00_0000`) and hardware-enforced 4 KiB unmapped
+shared input (`PF_R` at `sharedInputBase = 0x0200_0000_0000`, `1 TiB` window) and hardware-enforced 4 KiB unmapped
 MMU guard pages.
 
 Designed with zero circular imports on `IxCC.Cli` so landing into `IxCC/Cli.lean` requires
@@ -82,7 +82,7 @@ def usage : String :=
     "  --arity 2..5         worker arity including (nThreads, tid) (default: 3)",
     "  --reduce sum|xor     wrapping 64-bit reduction across worker results (default: sum)",
     "  --threads 1..64      maximum runtime thread slots (alias: --max-threads, default: 24)",
-    "  --shared-input FILE  map frozen read-only input ByteArray PF_R at 0x0C000000 (C2, zero-copy)",
+    "  --shared-input FILE  map frozen read-only input ByteArray PF_R at 0x020000000000 (C2, 1 TiB window, zero-copy)",
     "  exit status: 0 success, 1 declined, 2 usage error, 3 verification rejected"
   ]
 
@@ -259,47 +259,139 @@ private def adjacentGapsAreGuard : List Read.ProgramHeader → Bool
   | a :: b :: rest =>
       (a.address + a.memorySize + guardGap == b.address) && adjacentGapsAreGuard (b :: rest)
 
+private def validElf64Ident (ident : ByteArray) : Bool :=
+  ident.size == 16 &&
+  ident[0]? == some 0x7f && ident[1]? == some 0x45 &&
+  ident[2]? == some 0x4c && ident[3]? == some 0x46 &&
+  ident[4]? == some 2 && ident[5]? == some 1 && ident[6]? == some 1
+
+private def phdrsNonOverlapping : List Read.ProgramHeader → Bool
+  | [] => true
+  | a :: rest =>
+      rest.all (fun b => a.address + a.memorySize ≤ b.address || b.address + b.memorySize ≤ a.address) &&
+      phdrsNonOverlapping rest
+
+private def verifySectionHeaders (bytes : ByteArray) (h : ELFRead.Header) : Except String Unit := do
+  if h.sectionCount == 0 then
+    unless h.sectionOffset == 0 && h.sectionNames == 0 do
+      throw "e_shnum = 0 requires e_shoff = 0 and e_shstrndx = 0"
+  else
+    unless h.sectionEntrySize == 64 do
+      throw s!"invalid e_shentsize {h.sectionEntrySize} (expected 64)"
+    unless h.sectionNames < h.sectionCount do
+      throw s!"e_shstrndx ({h.sectionNames}) out of bounds for e_shnum ({h.sectionCount})"
+    unless h.sectionOffset + 64 * h.sectionCount ≤ bytes.size do
+      throw "section header table extends past EOF"
+    for i in List.range h.sectionCount do
+      let some sh := ELFRead.sectionHeader bytes (h.sectionOffset + 64 * i)
+        | throw s!"unreadable section header {i}"
+      if sh.sectionType != 0 && sh.sectionType != 8 then
+        unless sh.offset + sh.size ≤ bytes.size do
+          throw s!"section {i} extends past EOF"
+      -- Enforce W^X: reject any section marked both SHF_WRITE (1) and SHF_EXECINSTR (4).
+      unless (sh.flags &&& 1 == 0) || (sh.flags &&& 4 == 0) do
+        throw s!"section {i} violates W^X (both SHF_WRITE and SHF_EXECINSTR)"
+
 /-- Independent structural verification of an existing multi-thread ELF64 executable using
-`parseMultiPhdr`: checks ELF64 x86-64 `ET_EXEC`, non-executable `PT_GNU_STACK`, separate RW
-`PT_LOAD` segments separated by exact 4 KiB (`guardGap`) unmapped gaps, and strictly `PF_R`
-(`flags = 4`, non-writable and non-executable) permissions on any C2 shared-input segment at
-`sharedInputBase`. -/
+`parseMultiPhdr`: checks ELF64 ident/header fields, entry-point containment inside the RX file
+segment past headers, section-header bounds and W^X, non-executable `PT_GNU_STACK`, `PT_NOTE`
+bounds, strict `PT_LOAD` classification/flags/bounds/page-alignment/non-overlap (forbidding RWX
+or unexpected extra `PT_LOAD`s), exact 4 KiB (`guardGap`) unmapped gaps between RW segments,
+control-segment size sufficiency, and strictly `PF_R` (`flags = 4`) permissions on any C2
+shared-input segment at `sharedInputBase`. -/
 def verifyThreadExe (bytes : ByteArray) : Except String ThreadExeSummary := do
   let some view := parseMultiPhdr bytes
     | throw "not a valid multi-PHDR ELF64 executable"
-  unless view.header.objectType == 2 && view.header.machine == 62 do
-    throw "expected x86-64 ET_EXEC ELF64 header"
-  let rxLoads := view.programs.filter fun ph => ph.kind == 1 && ph.flags == 5
-  unless rxLoads.length == 1 do
-    throw s!"expected exactly 1 RX file PT_LOAD, found {rxLoads.length}"
-  let rwLoads := view.programs.filter fun ph => ph.kind == 1 && ph.fileSize == 0
-  unless 3 ≤ rwLoads.length && rwLoads.length % 2 == 1 do
+  let h := view.header
+  unless validElf64Ident h.ident do
+    throw "invalid ELF64 little-endian ident header"
+  unless h.objectType == 2 && h.machine == 62 && h.version == 1 do
+    throw "expected x86-64 ET_EXEC EV_CURRENT ELF64 header"
+  unless h.headerSize == 64 && h.programOffset == 64 && h.programEntrySize == 56 &&
+      h.programCount == view.programs.length && 0 < h.programCount do
+    throw "malformed ELF64 header sizes or program-header table offset"
+  let () ← verifySectionHeaders bytes h
+  let ptLoads := view.programs.filter fun ph => ph.kind == 1
+  unless ptLoads.all (fun ph =>
+      (ph.flags == 4 || ph.flags == 5 || ph.flags == 6) &&
+      ph.fileSize ≤ ph.memorySize &&
+      ph.offset + ph.fileSize ≤ bytes.size &&
+      0 < ph.memorySize &&
+      ph.address + ph.memorySize ≤ 2 ^ 47 &&
+      ph.alignment == 0x1000 &&
+      (ph.address % 0x1000 == ph.offset % 0x1000)) do
+    throw "PT_LOAD failed strict flags (no RWX), bounds, alignment, or page-congruence check"
+  unless phdrsNonOverlapping ptLoads do
+    throw "PT_LOAD segments overlap in virtual address space"
+  let rxLoads := ptLoads.filter fun ph => ph.flags == 5
+  let some rx := rxLoads.head?
+    | throw "expected exactly 1 RX file PT_LOAD, found 0"
+  unless rxLoads.length == 1 && rx.offset == 0 && rx.address == fileBase &&
+      rx.fileSize == rx.memorySize && 64 + 56 * h.programCount ≤ rx.fileSize &&
+      rx.fileSize ≤ bytes.size && fileBase + rx.fileSize ≤ rodataBase do
+    throw s!"invalid RX file PT_LOAD (count={rxLoads.length})"
+  unless rx.address + 64 + 56 * h.programCount ≤ h.entry &&
+      h.entry < rx.address + rx.fileSize do
+    throw "ELF entry point lies outside the executable code area of RX PT_LOAD"
+  let rwLoads := ptLoads.filter fun ph => ph.flags == 6 && ph.fileSize == 0 && ph.offset == 0
+  unless 3 ≤ rwLoads.length && rwLoads.length % 2 == 1 &&
+      rwLoads.length ≤ 1 + 2 * maxSupportedThreads do
     throw s!"invalid RW PT_LOAD segment count {rwLoads.length} (expected 1 + 2*maxThreads)"
-  unless rwLoads.all (fun ph => ph.flags == 6 && ph.address % 0x1000 == 0 && ph.memorySize % 0x1000 == 0) do
-    throw "RW PT_LOAD segments must be page-aligned PF_R|PF_W"
+  unless rwLoads.all (fun ph =>
+      ph.address ≥ ctrlBase && ph.address % 0x1000 == 0 && ph.memorySize % 0x1000 == 0) do
+    throw "RW PT_LOAD segments must be page-aligned PF_R|PF_W at or above ctrlBase"
   unless adjacentGapsAreGuard rwLoads do
     throw "adjacent RW PT_LOAD segments do not maintain exact 4096-byte unmapped MMU guard gaps"
-  let gnuStacks := view.programs.filter fun ph => ph.kind == 0x6474e551
-  let nonExecStack := gnuStacks.length == 1 && gnuStacks.all (fun ph => (ph.flags &&& 1) == 0)
-  unless nonExecStack do
-    throw "missing or executable PT_GNU_STACK program header"
-  let rodataLoads := view.programs.filter fun ph => ph.kind == 1 && ph.address == rodataBase
-  unless rodataLoads.all (fun ph => ph.flags == 4) do
-    throw ".rodata PT_LOAD must be strictly PF_R (flags = 4)"
-  let sharedLoads := view.programs.filter fun ph => ph.kind == 1 && ph.address == sharedInputBase
+  let maxThreadsInferred := (rwLoads.length - 1) / 2
+  let some ctrlSeg := rwLoads.head?
+    | throw "missing RW control PT_LOAD segment"
+  unless ctrlSeg.address == ctrlBase &&
+      ctrlSeg.memorySize ≥ 64 + maxThreadsInferred * slotStride do
+    throw "control PT_LOAD segment must start at ctrlBase and cover all thread slots"
+  let rodataLoads := ptLoads.filter fun ph => ph.flags == 4 && ph.address == rodataBase
+  unless rodataLoads.length ≤ 1 do
+    throw s!"duplicate .rodata PT_LOAD headers ({rodataLoads.length})"
+  unless rodataLoads.all (fun ph =>
+      ph.fileSize == ph.memorySize && 0 < ph.fileSize && ph.offset % 0x1000 == 0 &&
+      rx.fileSize ≤ ph.offset && ph.offset + ph.fileSize ≤ bytes.size &&
+      rodataBase + alignUp ph.memorySize 0x1000 ≤ dataBase) do
+    throw ".rodata PT_LOAD failed strict PF_R / page-alignment / bounds check"
+  let sharedLoads := ptLoads.filter fun ph => ph.flags == 4 && ph.address == sharedInputBase
   unless sharedLoads.length ≤ 1 do
     throw s!"duplicate shared-input PT_LOAD headers ({sharedLoads.length})"
-  unless sharedLoads.all (fun ph => ph.flags == 4 && ph.fileSize == ph.memorySize && ph.offset % 0x1000 == 0 &&
-      0 < ph.fileSize && ph.offset + ph.fileSize ≤ bytes.size &&
-      sharedInputBase + alignUp ph.memorySize 0x1000 ≤ dataBase) do
+  unless sharedLoads.all (fun ph =>
+      ph.fileSize == ph.memorySize && 0 < ph.fileSize && ph.offset % 0x1000 == 0 &&
+      rx.fileSize ≤ ph.offset && ph.offset + ph.fileSize ≤ bytes.size &&
+      sharedInputBase + alignUp ph.memorySize 0x1000 ≤ sharedInputEnd) do
     throw "C2 shared-input PT_LOAD failed strict PF_R / page-alignment / bounds check"
+  unless ptLoads.length == rxLoads.length + rodataLoads.length + sharedLoads.length + rwLoads.length do
+    throw "unexpected extra or unclassified PT_LOAD segment"
+  let noteLoads := view.programs.filter fun ph => ph.kind == 4
+  unless noteLoads.length ≤ 1 && noteLoads.all (fun ph =>
+      ph.flags == 4 && ph.offset + ph.fileSize ≤ bytes.size && ph.fileSize == ph.memorySize) do
+    throw "malformed PT_NOTE program header"
+  let gnuStacks := view.programs.filter fun ph => ph.kind == 0x6474e551
+  let nonExecStack := gnuStacks.length == 1 &&
+    gnuStacks.all (fun ph => (ph.flags &&& 1) == 0 && ph.fileSize == 0 && ph.memorySize == 0)
+  unless nonExecStack do
+    throw "missing, non-empty, or executable PT_GNU_STACK program header"
+  unless view.programs.length ==
+      ptLoads.length + noteLoads.length + gnuStacks.length do
+    throw "unexpected extra ELF program header kind"
   let sharedInputSize := match sharedLoads.head? with
     | some ph => ph.fileSize
     | none => 0
-  let maxThreadsInferred := (rwLoads.length - 1) / 2
+  if h.sectionCount == 0 then
+    match sharedLoads.head? with
+    | none =>
+        unless bytes.size == rx.fileSize do
+          throw "unexpected trailing bytes past RX PT_LOAD"
+    | some sh =>
+        unless sh.offset == alignUp rx.fileSize 0x1000 && bytes.size == sh.offset + sh.fileSize do
+          throw "unexpected layout or trailing bytes past C2 shared-input PT_LOAD"
   return {
     fileSize := bytes.size
-    entryAddr := view.header.entry
+    entryAddr := h.entry
     phdrCount := view.programs.length
     rwSegmentCount := rwLoads.length
     maxThreadsInferred

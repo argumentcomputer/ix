@@ -160,7 +160,9 @@ theorem fire_agrees_of {k' : Nat} (hk : k ≤ k') (h : Head) (ls : Levels) (args
     exact .bind (forceAll_agrees_of ih hk args) fun _ _ => .refl _
   | word w op =>
     rw [fire_word, fire_word]
-    exact .bind (forceAll_agrees_of ih hk args) fun _ _ => .refl _
+    cases Program.wordForceSlots w op args with
+    | none => exact .refl _
+    | some toForce => exact .bind (forceAll_agrees_of ih hk toForce) fun _ _ => .refl _
   | array op =>
     rw [fire_array, fire_array]
     cases Program.arrayForceSlots op args with

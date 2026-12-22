@@ -245,7 +245,7 @@ theorem ascendM_length_le [DecidableEq Msg] [∀ i, DecidableEq (Chal i)]
     (hout : Outcome (ascendM dims h nodes supplied) l (some (parents, rem)) l') :
     parents.length ≤ nodes.length := by
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes supplied l l' parents rem with
-  | h n ih =>
+  | ind n ih =>
     cases nodes with
     | nil =>
       simp only [ascendM, outcome_pure, Option.some.injEq, Prod.mk.injEq] at hout
@@ -301,7 +301,7 @@ theorem queryBound_ascendM (dims : List Dimensions) (h : ℕ) :
       (ascendM (Msg := Msg) (Chal := Chal) dims h nodes supplied).QueryBound (3 * nodes.length) := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h n ih =>
+  | ind n ih =>
     intro supplied
     cases nodes with
     | nil => simp [ascendM]
@@ -360,7 +360,7 @@ private theorem ascend_length_le (H : MerkleHasher T D) (dims : List Dimensions)
       parents.length ≤ nodes.length := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h n ih =>
+  | ind n ih =>
     intro supplied parents rem heq
     cases nodes with
     | nil =>
@@ -530,26 +530,23 @@ noncomputable def polyC2 (P : K[X]) : GoldilocksField[X] :=
 @[simp] theorem coeff_polyC0 (P : K[X]) (k : ℕ) : (polyC0 P).coeff k = Fp3Model.c0 (P.coeff k) := by
   unfold polyC0
   rw [Polynomial.finsetSum_coeff]
-  simp only [Polynomial.coeff_monomial, Finset.sum_ite_eq']
-  split_ifs with hk
-  · rfl
-  · rw [Polynomial.notMem_support_iff.mp hk]; rfl
+  by_cases hk : k ∈ P.support
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk]
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk, Polynomial.notMem_support_iff.mp hk]
 
 @[simp] theorem coeff_polyC1 (P : K[X]) (k : ℕ) : (polyC1 P).coeff k = Fp3Model.c1 (P.coeff k) := by
   unfold polyC1
   rw [Polynomial.finsetSum_coeff]
-  simp only [Polynomial.coeff_monomial, Finset.sum_ite_eq']
-  split_ifs with hk
-  · rfl
-  · rw [Polynomial.notMem_support_iff.mp hk]; rfl
+  by_cases hk : k ∈ P.support
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk]
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk, Polynomial.notMem_support_iff.mp hk]
 
 @[simp] theorem coeff_polyC2 (P : K[X]) (k : ℕ) : (polyC2 P).coeff k = Fp3Model.c2 (P.coeff k) := by
   unfold polyC2
   rw [Polynomial.finsetSum_coeff]
-  simp only [Polynomial.coeff_monomial, Finset.sum_ite_eq']
-  split_ifs with hk
-  · rfl
-  · rw [Polynomial.notMem_support_iff.mp hk]; rfl
+  by_cases hk : k ∈ P.support
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk]
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk, Polynomial.notMem_support_iff.mp hk]
 
 theorem eval_c1_eq_eval_polyC1 (P : K[X]) (x : GoldilocksField) :
     Fp3Model.c1 (P.eval (Fp3Model.embedHom x)) = (polyC1 P).eval x := by
@@ -562,7 +559,7 @@ theorem eval_c1_eq_eval_polyC1 (P : K[X]) (x : GoldilocksField) :
     have hmon : polyC1 (monomial n a) = monomial n (Fp3Model.c1 a) := by
       ext k
       simp only [coeff_polyC1, coeff_monomial]
-      split_ifs <;> rfl
+      by_cases hkn : n = k <;> simp [hkn]
     rw [hmon, eval_monomial, eval_monomial, ← map_pow]
     simp [Fp3Model.mul_c1, Fp3Model.embedHom_apply]
 
@@ -577,7 +574,7 @@ theorem eval_c2_eq_eval_polyC2 (P : K[X]) (x : GoldilocksField) :
     have hmon : polyC2 (monomial n a) = monomial n (Fp3Model.c2 a) := by
       ext k
       simp only [coeff_polyC2, coeff_monomial]
-      split_ifs <;> rfl
+      by_cases hkn : n = k <;> simp [hkn]
     rw [hmon, eval_monomial, eval_monomial, ← map_pow]
     simp [Fp3Model.mul_c2, Fp3Model.embedHom_apply]
 
@@ -705,7 +702,7 @@ private lemma ascend_map {T U D : Type} (g : T → U) (H : MerkleHasher U D)
           (fun ps => (ps.1.map (mapNode g), ps.2)) := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h n ih =>
+  | ind n ih =>
     intro supplied
     cases nodes with
     | nil => simp [Pruned.ascend]

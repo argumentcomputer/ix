@@ -32,7 +32,7 @@ Quot.sound]`.
 /-- info: 'IxCC.Argument.readAlignedWithModeled_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.readAlignedWithModeled_closed
 
-/-- info: 'IxCC.Argument.findCompat_of_sub' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Argument.findCompat_of_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.findCompat_of_sub
 
 /-- info: 'IxCC.Argument.denotes_compat_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -65,13 +65,13 @@ Quot.sound]`.
 /-- info: 'IxCC.Argument.pinnedBasis_claimed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.pinnedBasis_claimed
 
-/-- info: 'IxCC.Argument.claimedEnv_find?_of_mem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Argument.claimedEnv_find?_of_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.claimedEnv_find?_of_mem
 
 /-- info: 'IxCC.Argument.aligned_lookup_of_keptExact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.aligned_lookup_of_keptExact
 
-/-- info: 'IxCC.Argument.constCompat_of_alignedTable' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Argument.constCompat_of_alignedTable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.constCompat_of_alignedTable
 
 /-- info: 'IxCC.Argument.aligned_nonDep_compat' depends on axioms: [propext, Classical.choice, Quot.sound] -/

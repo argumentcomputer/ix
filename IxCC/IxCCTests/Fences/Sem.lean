@@ -8,7 +8,7 @@ refinement and certificate-taking passes, and the small-step core; then the
 toy pipeline that exercises them end to end. Expected messages are preserved
 verbatim. -/
 
-/-- info: 'IxCC.Sem.Behaviour.Refines.goesWrong' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Behaviour.Refines.goesWrong' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Behaviour.Refines.goesWrong
 
 /-- info: 'IxCC.Sem.Behaviour.Refines.mono' does not depend on any axioms -/
@@ -23,7 +23,7 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Behaviour.Refines.trans' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.Behaviour.Refines.trans
 
-/-- info: 'IxCC.Sem.Behaviour.goesWrong_toBehaviour' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Behaviour.goesWrong_toBehaviour' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Behaviour.goesWrong_toBehaviour
 
 /-- info: 'IxCC.Sem.ClockMono.const' does not depend on any axioms -/
@@ -38,7 +38,7 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Clocked.behaviour_of_ne_timeout' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Clocked.behaviour_of_ne_timeout
 
-/-- info: 'IxCC.Sem.Diagram.forward' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Diagram.forward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Diagram.forward
 
 /-- info: 'IxCC.Sem.Diagram.sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -74,10 +74,10 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Reaches.det' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.det
 
-/-- info: 'IxCC.Sem.Reaches.down' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Reaches.down' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.down
 
-/-- info: 'IxCC.Sem.Reaches.iff_final' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Reaches.iff_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.iff_final
 
 /-- info: 'IxCC.Sem.Reaches.inv_charge' depends on axioms: [propext] -/
@@ -92,10 +92,10 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Reaches.inv_free' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.inv_free
 
-/-- info: 'IxCC.Sem.Reaches.mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Reaches.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.mono
 
-/-- info: 'IxCC.Sem.Reaches.of_final' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Reaches.of_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.of_final
 
 /-- info: 'IxCC.Sem.Reaches.of_star' depends on axioms: [propext] -/
@@ -107,7 +107,7 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Reaches.timeout_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.timeout_iff
 
-/-- info: 'IxCC.Sem.Reaches.timeout_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Reaches.timeout_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Reaches.timeout_le
 
 /-- info: 'IxCC.Sem.Reaches.timeout_of_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -131,7 +131,7 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Refines.trans' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Refines.trans
 
-/-- info: 'IxCC.Sem.Result.Refines.goesWrong' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Result.Refines.goesWrong' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Result.Refines.goesWrong
 
 /-- info: 'IxCC.Sem.Result.Refines.mono' does not depend on any axioms -/
@@ -164,19 +164,19 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Result.Refines.trans' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.Result.Refines.trans
 
-/-- info: 'IxCC.Sem.Result.goesWrong_stuck' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Result.goesWrong_stuck' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Result.goesWrong_stuck
 
-/-- info: 'IxCC.Sem.Result.goesWrong_trap' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Result.goesWrong_trap' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Result.goesWrong_trap
 
-/-- info: 'IxCC.Sem.Result.not_goesWrong_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Result.not_goesWrong_ok' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Result.not_goesWrong_ok
 
-/-- info: 'IxCC.Sem.Result.not_goesWrong_resource' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Result.not_goesWrong_resource' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Result.not_goesWrong_resource
 
-/-- info: 'IxCC.Sem.Result.not_goesWrong_timeout' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Result.not_goesWrong_timeout' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Result.not_goesWrong_timeout
 
 /-- info: 'IxCC.Sem.Result.toBehaviour_eq_diverges' depends on axioms: [propext] -/
@@ -200,7 +200,7 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Result.toBehaviour_trap' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.Result.toBehaviour_trap
 
-/-- info: 'IxCC.Sem.Runs.clockMono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Runs.clockMono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Runs.clockMono
 
 /-- info: 'IxCC.Sem.Runs.eq' depends on axioms: [propext] -/
@@ -281,42 +281,42 @@ verbatim. -/
 /-- info: 'IxCC.Sem.behaviour_of_ne_timeout' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.behaviour_of_ne_timeout
 
-/-- info: 'IxCC.Sem.runClocked_complete' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.runClocked_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.runClocked_complete
 
-/-- info: 'IxCC.Sem.runClocked_fuel_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.runClocked_fuel_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.runClocked_fuel_mono
 
 /-- info: 'IxCC.Sem.runClocked_sound' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.runClocked_sound
 
-/-- info: 'IxCC.Sem.runClocked_timeout' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.runClocked_timeout' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.runClocked_timeout
 
 /-! The toy pipeline (`IxCCTests.Sem.Toy`). -/
 
-/-- info: 'IxCCTests.Sem.Toy.Big.run_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.Big.run_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Big.run_mono
 
-/-- info: 'IxCCTests.Sem.Toy.Tick.eval_dom' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.Tick.eval_dom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Tick.eval_dom
 
-/-- info: 'IxCCTests.Sem.Toy.Tick.eval_agree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.Tick.eval_agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Tick.eval_agree
 
 /-- info: 'IxCCTests.Sem.Toy.Tick.sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Tick.sim
 
-/-- info: 'IxCCTests.Sem.Toy.Stack.potential_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.Stack.potential_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Stack.potential_ok
 
 /-- info: 'IxCCTests.Sem.Toy.Stack.run_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Stack.run_runs
 
-/-- info: 'IxCCTests.Sem.Toy.Stack.eval_fwd' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.Stack.eval_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Stack.eval_fwd
 
-/-- info: 'IxCCTests.Sem.Toy.Stack.eval_timeout' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Sem.Toy.Stack.eval_timeout' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Sem.Toy.Stack.eval_timeout
 
 /-- info: 'IxCCTests.Sem.Toy.Stack.sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/

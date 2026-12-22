@@ -232,7 +232,7 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
         | toNat =>
           rcases as with _ | ⟨a, _ | _⟩
           · exact hev
-          · unfold foldWord64Rhs at hev; dsimp only at hev
+          · unfold foldWord64Rhs at hev
             split at hev
             · next hc =>
               simp only [word64StrictRhsOk, hc, Bool.not_true, Bool.false_or] at hSt
@@ -260,7 +260,7 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
         | lit lb =>
           cases lb with
           | nat m =>
-            unfold foldWord64Rhs at hev; dsimp only at hev
+            unfold foldWord64Rhs at hev
             split at hev
             · next hc =>
               simp only [word64StrictRhsOk, hc, Bool.not_true, Bool.false_or] at hSt
@@ -310,7 +310,7 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
       rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       · exact hev
       · exact hev
-      · unfold foldWord64Rhs at hev; dsimp only at hev
+      · unfold foldWord64Rhs at hev
         split at hev
         · obtain ⟨na, nb, _, _, ha, hb, rfl⟩ := evalRhs_word64_bin_inv (wop := .land) rfl rfl hev
           have hsem : Prim.sem .natLand [na, nb] = some (IxCC.Src.PrimResult.nat (na &&& nb)) := rfl
@@ -322,7 +322,7 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
       rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       · exact hev
       · exact hev
-      · unfold foldWord64Rhs at hev; dsimp only at hev
+      · unfold foldWord64Rhs at hev
         split at hev
         · obtain ⟨na, nb, _, _, ha, hb, rfl⟩ := evalRhs_word64_bin_inv (wop := .lor) rfl rfl hev
           have hsem : Prim.sem .natLor [na, nb] = some (IxCC.Src.PrimResult.nat (na ||| nb)) := rfl
@@ -334,7 +334,7 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
       rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       · exact hev
       · exact hev
-      · unfold foldWord64Rhs at hev; dsimp only at hev
+      · unfold foldWord64Rhs at hev
         split at hev
         · obtain ⟨na, nb, _, _, ha, hb, rfl⟩ := evalRhs_word64_bin_inv (wop := .xor) rfl rfl hev
           have hsem : Prim.sem .natXor [na, nb] = some (IxCC.Src.PrimResult.nat (na ^^^ nb)) := rfl
@@ -354,7 +354,7 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold foldWord64Rhs at hev; dsimp only at hev
+                unfold foldWord64Rhs at hev
                 split at hev
                 · simp only [evalRhs, Arg.eval, IxCC.Sem.Result.ofOption,
                     IxCC.Sem.Result.ok.injEq] at hev
@@ -381,7 +381,7 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold foldWord64Rhs at hev; dsimp only at hev
+                unfold foldWord64Rhs at hev
                 split at hev
                 · simp only [evalRhs, Arg.eval, IxCC.Sem.Result.ofOption,
                     IxCC.Sem.Result.ok.injEq] at hev
@@ -416,7 +416,7 @@ private theorem rhsReadsVar_foldWord64Rhs (fsh : FunShapes) (y z : Var) (r : Rhs
         | toNat =>
           rcases as with _ | ⟨a, _ | _⟩
           · exact h
-          · unfold foldWord64Rhs; dsimp only
+          · unfold foldWord64Rhs
             split
             · simp only [rhsReadsVar, List.any_cons, List.any_nil, Bool.or_false] at h ⊢; exact h
             · exact h
@@ -430,7 +430,7 @@ private theorem rhsReadsVar_foldWord64Rhs (fsh : FunShapes) (y z : Var) (r : Rhs
         | lit lb =>
           cases lb with
           | nat m =>
-            unfold foldWord64Rhs; dsimp only
+            unfold foldWord64Rhs
             split
             · simp only [rhsReadsVar, List.any_cons, List.any_nil, argReadsVar, Bool.or_false] at h ⊢; exact h
             · split
@@ -443,7 +443,7 @@ private theorem rhsReadsVar_foldWord64Rhs (fsh : FunShapes) (y z : Var) (r : Rhs
       rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       · exact h
       · exact h
-      · unfold foldWord64Rhs; dsimp only; split <;> exact h
+      · unfold foldWord64Rhs; split <;> exact h
       · exact h
     | natPow | natShl =>
       rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
@@ -457,7 +457,7 @@ private theorem rhsReadsVar_foldWord64Rhs (fsh : FunShapes) (y z : Var) (r : Rhs
             | lit lb =>
               cases lb with
               | nat _ =>
-                unfold foldWord64Rhs; dsimp only
+                unfold foldWord64Rhs
                 split
                 · rfl
                 · exact h
@@ -811,7 +811,7 @@ private theorem foldWord64_backward_aux
   have hC : P_w.ctors = P.ctors := rfl
   intro k
   induction k using Nat.strong_induction_on with
-  | h k ihK =>
+  | ind k ihK =>
     have hCall : ∀ (f : FunId) (vs : List Fir.Val) (v : Fir.Val),
         ValsOk cert arrEnc (cert.fn f).params vs →
         evalCall P_w k f vs = .ok v →
@@ -1209,7 +1209,7 @@ private theorem foldWord64_backward_aux
                     | toNat =>
                       rcases ab with _ | ⟨a, _ | _⟩
                       · simp [foldWord64Rhs] at heq
-                      · unfold foldWord64Rhs at heq; dsimp only at heq; split at heq <;> cases heq
+                      · unfold foldWord64Rhs at heq; split at heq <;> cases heq
                       · simp [foldWord64Rhs] at heq
                     | _ => simp [foldWord64Rhs] at heq
                 | natMod =>
@@ -1220,7 +1220,7 @@ private theorem foldWord64_backward_aux
                     | lit lb =>
                       cases lb with
                       | nat m =>
-                        unfold foldWord64Rhs at heq; dsimp only at heq
+                        unfold foldWord64Rhs at heq
                         split at heq
                         · cases heq
                         · split at heq <;> cases heq
@@ -1231,7 +1231,7 @@ private theorem foldWord64_backward_aux
                   rcases ab with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
                   · simp [foldWord64Rhs] at heq
                   · simp [foldWord64Rhs] at heq
-                  · unfold foldWord64Rhs at heq; dsimp only at heq; split at heq <;> cases heq
+                  · unfold foldWord64Rhs at heq; split at heq <;> cases heq
                   · simp [foldWord64Rhs] at heq
                 | natPow | natShl =>
                   rcases ab with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
@@ -1245,7 +1245,7 @@ private theorem foldWord64_backward_aux
                         | lit lb =>
                           cases lb with
                           | nat _ =>
-                            unfold foldWord64Rhs at heq; dsimp only at heq
+                            unfold foldWord64Rhs at heq
                             split at heq <;> cases heq
                           | str _ => simp [foldWord64Rhs] at heq
                         | var _ | erased => simp [foldWord64Rhs] at heq

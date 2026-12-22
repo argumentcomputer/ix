@@ -163,7 +163,7 @@ theorem rowLedger_apply (C : Tiling.Circuit F) (w : Var → F) (t : List F) :
   congr 1
   apply List.map_congr_left
   intro l _
-  simp [Lookup.entry, Finsupp.single_apply]
+  simp [Lookup.entry, Finsupp.single_apply, eq_comm]
 
 def recvCoef (idOf : String → Nat) (p : Chip F × (Var → F)) (t : List F) : F :=
   if encode idOf (p.1.conclusion p.2) = t then -p.2 (p.1.numVars + 1) else 0
@@ -261,7 +261,7 @@ theorem Wide.at (t : List F) :
       (if encode idOf root = t then 1 else 0) + tables t = 0 := by
   have := congrArg (fun x : Ledger F => x t) W.balanced
   simp only [Finsupp.add_apply, Finsupp.coe_zero, Pi.zero_apply, Tiling.System.ledger_list_sum,
-    List.map_map, Finsupp.single_apply] at this
+    List.map_map, Finsupp.single_apply, eq_comm (a := t)] at this
   rw [← this]
   congr 3
   apply List.map_congr_left

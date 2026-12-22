@@ -37,7 +37,7 @@ open IxCC.Lir (FunId)
 
 inductive Error where
   /-- A layout per function is required. -/
-  | layouts (expected given : Nat)
+  | layouts (expected «given» : Nat)
   /-- `FrameLayout.check` rejected the layout of a function. -/
   | layout (fn : FunId)
   | func (fn : FunId) (why : String)

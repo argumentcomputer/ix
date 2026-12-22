@@ -738,10 +738,8 @@ private theorem computeEnumInfoStep_valid {decls : Declarations}
       apply ih
       cases m.contains decl.name with
       | true =>
-          dsimp only
           exact hm
       | false =>
-          dsimp only
           cases hfind : (buildEnumMap decls)[decl.name]? with
           | none => exact hm
           | some found =>

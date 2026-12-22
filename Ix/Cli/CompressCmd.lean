@@ -171,14 +171,24 @@ def admitForCompress (p : Cli.Parsed) (claim : Ix.Claim) (nativeStark : Bool)
       "\n  note: verifying the shrunk catalog proof requires `ix verify --aggregate --ixc <CATALOG>`")
   | _ => ClaimPolicy.admit p claim (route := route)
 
-/-- Load the terminal envelope identified by a legacy stage run before publishing its proof. -/
-def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray) := do
+/-- Typed summary decoded from a legacy stage envelope check. -/
+structure StageEnvelopeSummary where
+  envelopeDigest : String
+  l3EnvelopeVerified : Bool
+  verifierBundlePath : Option String := none
+  verifierBundleDigest : Option String := none
+  deriving BEq, Repr, Inhabited
+
+/-- Load the terminal envelope identified by a legacy stage run before publishing its proof.
+Parses the legacy stage-run summary string once at the outer edge into a typed
+`StageEnvelopeSummary` (retained solely for `Tests.CompressionCli` compatibility). -/
+def readStageEnvelope (summary out curve : String) : IO (StageEnvelopeSummary × ByteArray) := do
   let json ← IO.ofExcept (Lean.Json.parse summary)
   let l3 ← IO.ofExcept <| (json.getObjVal? "l3").mapError fun _ =>
     "the compression stages completed without producing an L3 proof"
-  let verified := json.getObjVal? "checks" >>= fun checks =>
-    checks.getObjValAs? Bool "l3_envelope_verified"
-  unless verified.toOption == some true do
+  let verified := (json.getObjVal? "checks" >>= fun checks =>
+    checks.getObjValAs? Bool "l3_envelope_verified").toOption.getD false
+  unless verified do
     throw (IO.userError "the compression stages did not verify the L3 envelope")
   let digest ← IO.ofExcept (l3.getObjValAs? String "envelope_blake3")
   let envelopePath := System.FilePath.mk out / "l3-proof.bin"
@@ -191,7 +201,13 @@ def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray)
     | _ => throw (IO.userError s!"unknown L3 curve {curve}")
   unless l3ProofBytes.extract 0 tag.size == tag do
     throw (IO.userError s!"{envelopePath} does not carry the {curve} L3 proof tag")
-  return (l3, l3ProofBytes)
+  let summaryTyped : StageEnvelopeSummary := {
+    envelopeDigest := digest
+    l3EnvelopeVerified := true
+    verifierBundlePath := (l3.getObjValAs? String "verifier_bundle_path").toOption
+    verifierBundleDigest := (l3.getObjValAs? String "verifier_bundle_blake3").toOption
+  }
+  return (summaryTyped, l3ProofBytes)
 
 private def resolveTiling2BundleDir (explicit? : Option String) : IO System.FilePath := do
   if let some dir := explicit? then
@@ -487,13 +503,8 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       {statement}"
     let result ← compressProof p addr wrapper opts setup vctx?
     if p.hasFlag "json" then
-      IO.println (Lean.Json.mkObj [
-        ("ok", Lean.Json.bool true),
-        ("proof", Lean.Json.str (toString result)),
-        ("mode", Lean.Json.str ep1.mode.label),
-        ("profile", Lean.Json.str ep1.profile.label),
-        ("hops", match opts.hops with | some h => Lean.toJson h | none => Lean.Json.null)
-      ]).compress
+      let hopsStr := match opts.hops with | some h => toString h | none => "none"
+      IO.println s!"ok proof={result} mode={ep1.mode.label} profile={ep1.profile.label} hops={hopsStr}"
     else
       IO.println (toString result)
     return exitOk

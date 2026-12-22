@@ -1267,6 +1267,30 @@ def validateOuterInputs (label : String) (lowering : StarkShrinker.AiurLowering)
       throw s!"{label}: wide outer verifier returned empty fixed-trace bytes (refusing to \
         downgrade from full fixed-trace key check)"
 
+/-- Legacy Rust-FFI edge marshaling from a typed `OuterTiling2Meta.Tiling2OuterMeta`
+to the JSON string currently expected by `rs_stark_shrinker_verify_aiur_tiling2_pinned_inputs`.
+Used strictly at the untrusted outer Rust-FFI boundary until Rust speaks `IxON` `E9 12` natively;
+never used as a source of truth in Lean. -/
+private def tiling2MetaToFfiEdgeJson (m : Ix.Cert.MultiStark.OuterTiling2Meta.Tiling2OuterMeta) : String :=
+  let encSpec (s : Ix.Cert.MultiStark.OuterTiling2Meta.ClaimSpec) : Json :=
+    Json.mkObj [
+      ("shard_width", toJson s.shardWidth),
+      ("request_template", toJson s.requestTemplate)
+    ]
+  let encHop (hp : Ix.Cert.MultiStark.OuterTiling2Meta.HopPin) : Json :=
+    Json.mkObj [
+      ("vk_digest", toJson (Ix.Cert.MultiStark.OuterTiling2Meta.bytesToHex hp.vkDigest)),
+      ("entry_call_channel", toJson hp.entryCallChannel),
+      ("entry_fn_index", toJson hp.entryFnIndex),
+      ("tiling2_claim_shape", match hp.tiling2Spec? with | none => Json.null | some s => encSpec s)
+    ]
+  (Json.mkObj [
+    ("entrypoint", toJson m.entrypoint.toName),
+    ("shard_width", toJson m.spec.shardWidth),
+    ("request_template", toJson m.spec.requestTemplate),
+    ("hop_pins", Json.arr (m.hopPins.map encHop))
+  ]).compress
+
 /-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
 claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
 `--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
@@ -1323,26 +1347,23 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
           pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest, false)
         | some _, none =>
           throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
-            pass --outer-meta <META.json> alongside --outer-vk <VK>")
+            pass --outer-meta <META.ixon|META.json> alongside --outer-vk <VK>")
         | none, some _ =>
           throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
-            pass --outer-vk <VK> alongside --outer-meta <META.json>")
+            pass --outer-vk <VK> alongside --outer-meta <META.ixon|META.json>")
         | none, none => do
           if p.hasFlag "outer-vk-digest" || p.hasFlag "outer-meta-digest" then
             throw (IO.userError "--outer-vk-digest / --outer-meta-digest require --outer-vk and --outer-meta")
           if devKeys then
             throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop) \
-              with --dev-keys; pass --outer-vk <VK> and --outer-meta <META.json> explicitly")
+              with --dev-keys; pass --outer-vk <VK> and --outer-meta <META.ixon|META.json> explicitly")
           let some isZk := StarkShrinker.aiurEnvelopeIsZk proofBytes
             | throw (IO.userError s!"shrunk STARK proof {label}: unknown or truncated IXSTARK6 v3 mode tag")
           let some profile := StarkShrinker.aiurEnvelopeProfile proofBytes
             | throw (IO.userError s!"shrunk STARK proof {label}: unadmitted or truncated IXSTARK6 v3 outer FRI profile")
           let bundled ← IO.ofExcept (StarkShrinker.bundledTiling2Pin hops isZk profile)
-          let outerDir ← match ← IO.getEnv "IX_TILING2_OUTER_DIR" with
-            | some d =>
-              if !d.isEmpty then pure (System.FilePath.mk d)
-              else pure ((← repoRoot) / "tools" / "ep1-tiling2")
-            | none => pure ((← repoRoot) / "tools" / "ep1-tiling2")
+          -- Release verify never honors `IX_TILING2_OUTER_DIR` (also rejected by `rejectVerifyEnvVars`).
+          let outerDir := (← repoRoot) / "tools" / "ep1-tiling2"
           let outerVkBytes ← IO.FS.readBinFile (outerDir / bundled.vkFile)
           let metaBytes ← IO.FS.readBinFile (outerDir / bundled.metaFile)
           -- Verify both disk files against the Lean compiled-in digests before FFI.
@@ -1353,9 +1374,22 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
             checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
               metaBytes none (some (toString bundled.metaDigest)) false
           pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest, true)
-      let some metaJson := String.fromUTF8? metaBytes
-        | throw (IO.userError s!"shrunk STARK proof {label}: --outer-meta is not valid UTF-8")
-      let tiling2Meta ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMeta metaJson)
+      -- Bundled release verification uses typed compile-time `OuterTiling2Meta.committedOuterMeta`
+      -- directly (zero runtime JSON parse in Lean). Custom dev `--outer-meta` prefers canonical
+      -- `IxON` `E9 12 01 00` `ArtifactPin`, falling back to strict fail-closed JSON.
+      let (tiling2Meta, metaJson) ←
+        if usedBundled then
+          let typed := Ix.Cert.MultiStark.OuterTiling2Meta.committedOuterMeta
+          pure (StarkShrinker.toOuterTiling2ClaimCheck typed, tiling2MetaToFfiEdgeJson typed)
+        else
+          let (parsed, typedOpt) ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMetaBytes metaBytes)
+          let ffiJson ← match typedOpt with
+            | some typed => pure (tiling2MetaToFfiEdgeJson typed)
+            | none =>
+              match String.fromUTF8? metaBytes with
+              | some s => pure s
+              | none => throw (IO.userError s!"shrunk STARK proof {label}: --outer-meta is not valid UTF-8")
+          pure (parsed, ffiJson)
       if tiling2Meta.hopPins.length + 1 != hops then
         throw (IO.userError s!"shrunk STARK proof {label}: envelope specifies {hops} hop(s), but \
           --outer-meta supplies {tiling2Meta.hopPins.length} hop_pins (expected {hops - 1})")

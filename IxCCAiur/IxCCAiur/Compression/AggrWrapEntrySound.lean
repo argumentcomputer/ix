@@ -537,10 +537,14 @@ private theorem wrap_bridge_sound {s : Generic.Source F}
   cases args with | cons e6 args =>
   cases args
   have dLoc := localName_of_noColon _ digestLocal
+  have wordBody : WorldHasFn s.world (qualified ParamsEntry.checkU32Name) ["x"]
+      (qualifyExprF F ParamsEntry.checkU32Body) := by
+    have hw := check ParamsEntry.checkU32Fn word
+    simpa only [ParamsEntry.checkU32Fn, List.map_cons, List.map_nil] using hw
   obtain ⟨xs, ext0, eqa, repa⟩ := RecursiveEntry.checkedDigest_sound d.core dLoc field ops io
-    (check _ word) (name := "allowed_digest") (pub := ds) (by rfl) e0
+    wordBody (name := "allowed_digest") (pub := ds) (by rfl) e0
   obtain ⟨ys, ext1, eqc, repc⟩ := RecursiveEntry.checkedDigest_sound d.core dLoc field ops io
-    (check _ word) (name := "out_claim_digest") (pub := dc) (by rfl) e1
+    wordBody (name := "out_claim_digest") (pub := dc) (by rfl) e1
   have ext01 := ext0.trans ext1
   obtain ⟨ext2, rA⟩ := aggrByteVar_sound d listLocal field ops io spine conv
     (name := "allowed") (v := vA) (by rfl) (iA.mono ext01) e2
@@ -581,7 +585,7 @@ structure CheckedWrapIngress (kind : Nat) (program : Generic.Program Nat) (s : G
 private theorem digits_noColon (n : Nat) : ':' ∉ Lower.natDigits n := by
   have digit : ∀ i : Fin 10, ':' ≠ Nat.digitChar i.val := by decide
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     rw [Lower.natDigits]
     split
     · next small =>

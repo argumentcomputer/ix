@@ -145,27 +145,27 @@ def canonical : PrimAddrs where
   natSub := h "f8410bb7b91afaa0cb6f9162faeee2a682e98cde21acf19712380f4e9dbcbf00"
   natMul := h "7e736639472dcc920bdc54d8ff0255a4c03b3c05375eacf08814e341deebd331"
   natPow := h "473d7239744c820ddb45b6ce56d0506734ba90e5699e985444fd7a6647e9b0a0"
-  natGcd := h "f1286e3ceac7bf4afa1c95a2f70c69ffc0667295035661b9be57ed6f0b08babb"
-  natMod := h "fdc3d6f24a0d4968b0e2bd5502a95a54506566a6d6f8bf5673b95b5278da8cdd"
-  natDiv := h "2f22b34c61096990d6ce6b2485b31ed9696feaae6902855de6116b6a58e90331"
-  natBitwise := h "f67972af52c7a4fce7de2595075e6b6d0ca7d7f67e01e1a1383c6a270aa613cd"
+  natGcd := h "67d7ee6b70893b2cb583de5e7aaa3d6bcd262d1bfade4e50d14300879c92edf8"
+  natMod := h "724d05d36f7ab15477f5f8bd112fb82a51ac6bfcb785b1c4b6d1130940197c60"
+  natDiv := h "de28981e34c3f747acded26d1af2702f3d951209d19d4a45a023d4b9e11b4a82"
+  natBitwise := h "613428f1f57efacb627722317653284cbe1ff4ce2ac263d6331d4b7123b3850b"
   natBeq := h "dd0668fbe8c2b2a2260e95da62a2bea5df42c670a3e95ccffea03c3a7ffdc1c2"
   natBle := h "a939cc7925834d04a7ced860c5c44484231c9f5c44728d83d55f19c08037f3b4"
-  natLand := h "a4f25748d7376a55ce31462ae4ad90ac33181a6000b9908f398cc850ad865f67"
-  natLor := h "0330cfdb86165b40463f2931bf794d375aa7acecd21feaabe1319e03fd80a5d9"
-  natXor := h "7c79bfc28b46cca9137779a26b8da0b4aedc718eaf554f76e6e38650074327d6"
+  natLand := h "909549deace1f526ca7ac0875e471aa06c9ae98068cb4c18a172cd74db8ec1be"
+  natLor := h "8673b383205f1150dc3a9cc9b3ac3e1aec16fd4fbc4ff99cd906b557826641a1"
+  natXor := h "5b5ed3a67aa1979f719c8efb66a06ef28cb14a0fddd170f8f385e2dd2e8bb17d"
   natShiftLeft := h "c2a2258d56e14ebdb8c9986365cf0c0f6dfe4128a8faf847dd5e50b4ae7bb310"
-  natShiftRight := h "74a4836a0eddfd07e45e5da0929df974e0caef28fd26001f7de1712d5beddd4e"
+  natShiftRight := h "08e48657146ed6a94902994009e2c619411c01aef0ad87d52634388ac39082f0"
   boolType := h "77db82d7052a606eaaf324893161d6989049ef4e0f393e2fe9edaf52f4225ed8"
   boolTrue := h "ef156463a527bfd236472e606b2ccddf73f4585195e365e0430ee3c20921d8cc"
   boolFalse := h "a5fc856de635cfc40ab703eea51cb704dce6985fd7de921f94b8d635e9d3667f"
-  string := h "9964f625c7e537f667af5c445f1c1cd4ea18d6094dd7b7083c49f59613566306"
-  stringMk := h "37f3bf73d4ef5dfa4705a3125b788141b980a48e7303e1f23e2465acca2e19d6"
+  string := h "d9619a6766d475be6e1ccd9ad65660411c5e94f17aa38543ae2512ca8d53e272"
+  stringMk := h "21f8c1b4b7bf59644bc9abc25e2917cd702a24673bd648923ddfa1c80f56b9c5"
   charType := h "f730fc437187a5bf297d6f68f125ab93a4f15da80eecf8379cef2a5ce3e9b015"
   charMk := h "85f033fda46ae0e305e02bcc83c9f76b04bffb005536a5bc7a15107d57a9c4b6"
-  charOfNat := h "6b8d46124c1396c972f51482fe4f6afcf76bf50da76c9772be03a19ebf3564ac"
-  stringOfList := h "37f3bf73d4ef5dfa4705a3125b788141b980a48e7303e1f23e2465acca2e19d6"
-  stringToByteArray := h "6fabcaf163e83cf02d51624cade44120c65b6e5dc439578fe68eb1972870d1dc"
+  charOfNat := h "81316d5fe9e4a900ebdab5b250b19094fe54ccf8e22d9189ab701e3e528c9a28"
+  stringOfList := h "21f8c1b4b7bf59644bc9abc25e2917cd702a24673bd648923ddfa1c80f56b9c5"
+  stringToByteArray := h "f43d98f99fb78493f4e3c61d2714f542a060e4637ea2e5157098208111eb287e"
   byteArrayEmpty := h "e2872f038c01610a4f78126ca7abe6573a57f717edf7b990ce01e3d32f60b991"
   list := h "487a90b33c7dcd5f3434aa04338e1a5b290552cbe922eeb59b025b1dcdbf5de0"
   listNil := h "acc4102c8c32f222b755f3f15b5046484ca98618da9a4932143a9711786818fa"
@@ -182,12 +182,12 @@ def canonical : PrimAddrs where
   systemPlatformNumBits := h "7984aff2c623559abf205435ff3a193e4e8a1339c4d2db4f7fc4301840f121b4"
   systemPlatformGetNumBits := h "e8b0ce9336fdebfe436dc9ef0bf8141a137dce0533ef15d544295567fcae2054"
   subtypeVal := h "8289d019f214f560cfe57247da921a2cdfab41172cf3b56376c3a06e5edff08d"
-  natDecLe := h "50f5ae564c67023119e61cd8a1510970065582bdfedc7770bf88cc2f047ef079"
-  natDecEq := h "cff050af9ca1951b0c4c4dd7280da5837e5390bcd6249f8e45c6b997fb63be34"
-  natDecLt := h "dd7ee8e548a8aa482caf21c99c2f5c10254700d2ad3784530e740dd9f61a8cd3"
-  decidableRec := h "6be931292c410641a78101e973c604b94da29b6ee09ea00a557968fb2efe252e"
-  decidableIsTrue := h "23e3b904854e2f117770ac908a90ef0bdd50bf2ed11a6274b8c233db4cdb866f"
-  decidableIsFalse := h "f1fe3bef188e3a340b3ba29ae5ecdd265c970439e3993b5b3fb3bf8d85342663"
+  natDecLe := h "0ffdfb20326e985a992836ac4efe51e5d1fba929b4597ce4700a608eb39707b0"
+  natDecEq := h "fc60d2effc44277e451d20c4ccc9b0387063b10eaeac21bf5e1b37018613c9de"
+  natDecLt := h "9818e55e3c6e631c4951a8bba35260bdce9b825608ac92ffb7a338711bc4b2a7"
+  decidableRec := h "fdeab48b35df36aeb30fe98790c2aa55b8e07c8a6e5bc181b9657fd9baacf974"
+  decidableIsTrue := h "e8cbabcc064bf6132553aa1e8b55968e03c825f8d8cc942df7cbba0925ddb205"
+  decidableIsFalse := h "c73f49d6c73837c4976d37710f5aafe3c7626eec4d1e893f804f480acd181ac9"
   natLeOfBleEqTrue := h "9648c8fade1402c8b4e05e7280d56ffdb6485a5b12c053eb409ddb2abe64d49e"
   natNotLeOfNotBleEqTrue := h "47be72026cd031236a38d19bf7891e17e6b72b57347221a9f31d2500374bb1ce"
   natEqOfBeqEqTrue := h "d464a3b9c60c79f1c15c42ba3ecd64f2aa9db4dc466dbeff9c2f7f8c6fe2f809"
@@ -201,15 +201,15 @@ def canonical : PrimAddrs where
   intSub := h "5c0921619ad0e89e59589e4ee62da332382217da03df9978d81dc713724edc02"
   intMul := h "88f54e211e3d65e4e64ba847a24db743109268f1459724b3d50b8dbacfa2ac4d"
   intNeg := h "93670808b6171d82d973d9e607cb056474a384ce0d3c10b87f3925d05436629f"
-  intEmod := h "5234a2d2ce00bf4e1df19ad5ffe55daac0424c7c74e5d1a2b740efd43d612b8e"
-  intEdiv := h "de44c29f84913a451ef5a3526db1000cbc87c8ed4d4417f646e0d841c59306b3"
-  intBmod := h "26a7af17d6b4bd04d7d0a6280ed682982ac5e12d75280c83c9ebdb4f7cff64c9"
-  intBdiv := h "953f3109bcbf54692990572bce05ff9f2ffb03438882b9d47fa01d914a3db52c"
+  intEmod := h "2ce0a3a00231981c21c87655b98d6364e171591ca3ca71dc7b2109db6c7211d9"
+  intEdiv := h "9c8e862aba5ab52c7c9135df1dda5b5a57718bb6b907c4360d857e0065343563"
+  intBmod := h "044d7d889f966d770711406a3c0df8af47ea9933e0f3ce0d2bdb346a57035e44"
+  intBdiv := h "2c2ef40da9cea74972fa13d17b5ec3841fea91c5677a6f579c3ac69e67528707"
   intNatAbs := h "9dff1da5f30f3cca942bbfce551d8e0a4d1f13d946ea1ef44c478ea3257551c1"
-  intPow := h "1cddad5e261c1786036f900b15ce94de7cdec55dc741062e0de8b2192613bc04"
-  intDecEq := h "ad376bc32d8789ae58304b84cde55511f1b7cdca85cba9d593b87031d651fb5a"
-  intDecLe := h "4da67faa95070121d3310db52aeadfffddbf4ce2dd8902398603e536d16c8d14"
-  intDecLt := h "976882e78acc2475953e59c23415750f1ec40f13d8a5dfc453385dfc18346ff1"
+  intPow := h "46cfb09726a3632e012437660437562edea4df39b8d43a811623c53d90da014d"
+  intDecEq := h "98f18a873f25e8047b179d540636329f8f97174fad19f554e94c263f6559291f"
+  intDecLe := h "f536bb4fc092404d6dcc5f8cb36f3abf96579a1f1f70aea910fc530adccd2848"
+  intDecLt := h "b2464de60d38a47446c49ac3eb5b008b60a5dda9d719ded4368f4540b4321ecb"
   punit := h "1f24b345045e83033dc57342cdd3bd2842d1c3a2c04b193c409873becb75b414"
   pprod := h "02944ab961161c59fe9f4bf62fd114344a79229f604aeb649440c53a9cfc3de9"
   pprodMk := h "0980754525afb7a32e274bef06865a7b03bab07b8343ca334e16ab8049baa6ff"
@@ -217,18 +217,18 @@ def canonical : PrimAddrs where
   natCasesOn := h "4c2eb46bd344dd88dd451538be890ecc4734373b8aeaf13b671c970570949109"
   bitVec := h "805395dc5aee5c43d794dc1fdf6015886d19c78d4ecc57c51685456c1685cce6"
   bitVecToNat := h "2e42823b21abae43f4c0624983662038e4ef9c01e8eeb6d39ec5253b24b2b8db"
-  bitVecOfNat := h "0d0e2c6e31c12bcba061871f4eeef439d95aa536771931e7fdbf6036d0c88f7a"
-  bitVecUlt := h "c5bd60dbef7e03d7afcb4ea1436b3f7b283262e2e025449ad8b0d5828b47dfba"
-  decidableDecide := h "702607152432fb22bd2a59d80423b9f7a369a55acc6a4c16d3654523a5788d16"
+  bitVecOfNat := h "175ba497e56e374d9f15daf24c42b02d1670e724a0e34ae9b1e9c77659bbe728"
+  bitVecUlt := h "3b998e8e5df761fc96420625171956396536f490ebcb71257eec5144c805b1fb"
+  decidableDecide := h "92801abd3918d9d1f5a0976743339a518fc1d9e1adbe93557cb32f115b0084d3"
   ltLt := h "0eeab75a4c4d71e2f7f745ab54fd64a9ce45e9f506ef09f3312711c4619fd178"
   ofNatOfNat := h "8c074cca466bf7a3a5ec2b1f0c11886da5d003837d3b29ca4973b89ab01e0382"
   unit := h "585e362473d1a5811630ce9ce11b21868b6053a1419e7e3e637d8fb8fb0f9fce"
   punitSizeOf1 := h "2f546e3974f2ab35d4cb8e2a452b0c7fc24f6e515cec781744ee78d52fd0fdf0"
   sizeOfSizeOf := h "7c51fbcfd57ae985f7f6845874da7c171aa7edceef4daee875eb53899d4685cd"
-  stringBack := h "1d9ed0da7f32dd9e16399c57b5cf7f3120928f127803e45835f1d58c6fc3e3b2"
-  stringUtf8ByteSize := h "e47a3627ce6d979fee7b68a3aa86abf2b2b67b8eb24d4d984f10e284c2384d7a"
-  stringAppend := h "606e3f9fd1b1cb9484145af8ee112dcf66fa3203f1ff11322ebd1f4f63403a3e"
-  stringDecEq := h "f799ab07a9dc29e3c2d7492e21262e4f38752fd6b00c6813fb14039748e6185e"
+  stringBack := h "e57ef8c980a106a930a160739f638fafbdb0581edb8d33e7f127984c57879ecf"
+  stringUtf8ByteSize := h "8b9fe10d4c1db6bc6cbe23e43524e90d9e90163de96c5d1ecb624e43509811c0"
+  stringAppend := h "807fb1cfd18815263994cdc7d5b2631ab7dfe1974ffc3bb3d89dfec3f1d39bb5"
+  stringDecEq := h "eb18229d882c2d810cdfd7af2a57140671422d9f32be96d6b3542fb5da2502b3"
 
 /-- Addresses reserved for kernel-only reduction markers. These are not Lean
     constants and must never be accepted as user environment entries. -/
@@ -360,6 +360,54 @@ def primAddrSet : Std.HashSet Address := Id.run do
   for (_, a) in PrimAddrs.reservedMarkerAddrs do
     s := s.insert a
   return s
+
+/-! ## `Ix 1.0` Primitive Address Table (`PrimAddrsV1`, 64-byte `B2M16`) -/
+
+/-- Canonical `Ix 1.0` primitive address table over 64-byte `B2M16` [`AddressV1`].
+Refuses missing entries, duplicate names, wrong widths, and zero digests
+(no silent fallback to legacy `v0.5` BLAKE3 addresses). -/
+structure PrimAddrsV1 where
+  entries : Array (String × AddressV1)
+  deriving BEq, Repr, Inhabited
+
+namespace PrimAddrsV1
+
+/-- Ordered required primitive names matching `PrimAddrs.leanParityTable`. -/
+def requiredNames : Array String :=
+  PrimAddrs.leanParityTable.map (·.1)
+
+/-- Build a `PrimAddrsV1` strictly from `(name, AddressV1)` pairs. -/
+def ofPairs (pairs : Array (String × AddressV1)) : Except String PrimAddrsV1 := do
+  let mut table : Std.HashMap String AddressV1 := Std.HashMap.emptyWithCapacity pairs.size
+  for (name, addr) in pairs do
+    if addr.hash.size != 64 then
+      throw s!"PrimAddrsV1: address for `{name}` has {addr.hash.size} bytes, expected 64"
+    if addr == AddressV1.zero then
+      throw s!"PrimAddrsV1: zero address rejected for `{name}`"
+    if table.contains name then
+      throw s!"PrimAddrsV1: duplicate entry for `{name}`"
+    table := table.insert name addr
+  let mut out : Array (String × AddressV1) := Array.mkEmpty requiredNames.size
+  for name in requiredNames do
+    match table.get? name with
+    | some addr => out := out.push (name, addr)
+    | none => throw s!"PrimAddrsV1: missing required primitive `{name}`"
+  return { entries := out }
+
+/-- Look up a `v1.0` primitive address by canonical constant name. -/
+def get? (p : PrimAddrsV1) (name : String) : Option AddressV1 :=
+  p.entries.findSome? fun (k, v) => if k == name then some v else none
+
+/-- Migrate every `v0.5` primitive address through an explicit `old -> new` map. -/
+def migrateFromV05 (lookup : Address → Option AddressV1) : Except String PrimAddrsV1 := do
+  let mut pairs : Array (String × AddressV1) := Array.mkEmpty PrimAddrs.leanParityTable.size
+  for (name, a05) in PrimAddrs.leanParityTable do
+    match lookup a05 with
+    | some a10 => pairs := pairs.push (name, a10)
+    | none => throw s!"PrimAddrsV1: unmapped v0.5 primitive `{name}` ({a05})"
+  ofPairs pairs
+
+end PrimAddrsV1
 
 end Ix
 

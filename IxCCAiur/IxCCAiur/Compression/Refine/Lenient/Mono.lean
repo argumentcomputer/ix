@@ -271,8 +271,7 @@ theorem verifyBatchBytesCoreF_mono {k k' : Nat} (hle : k ≤ k') {enforceFloor :
       verifyBatchBytesCoreF k enforceFloor keyBytes claimsBytes proofBytes := by
   simp only [verifyBatchBytesCoreF] at hok ⊢
   repeat' (split at hok <;> (try exact absurd rfl hok))
-  all_goals
-    rw [verifyBatchWithFloorF_mono hle
+  rw [verifyBatchWithFloorF_mono hle
       (ne_zero_of_not_beq ‹¬((verifyBatchWithFloorF k _ _ _).ok == 0) = true›)]
 
 theorem verifyMultiStarkProofWithFloorF_mono {k k' : Nat} (hle : k ≤ k') {enforceFloor : Nat}

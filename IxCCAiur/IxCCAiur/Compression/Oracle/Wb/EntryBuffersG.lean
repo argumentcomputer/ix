@@ -1629,7 +1629,7 @@ theorem pcsChallengesG_bridge (G : ByteOracleFn) {a : PcsArgs} (hacc : pcsAccept
 
 /-! ## Section 5: Axiom Checks -/
 
-/-- info: 'WireBridgeG.EntryBuffers.verifyRootBytesWithFloorG_stmt_eq_entry' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridgeG.EntryBuffers.verifyRootBytesWithFloorG_stmt_eq_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyRootBytesWithFloorG_stmt_eq_entry
 
@@ -1637,7 +1637,7 @@ theorem pcsChallengesG_bridge (G : ByteOracleFn) {a : PcsArgs} (hacc : pcsAccept
 #guard_msgs (whitespace := lax) in
 #print axioms recursionEntryG_digests
 
-/-- info: 'WireBridgeG.EntryBuffers.aggrVerifyChildBytesG_mirrorAccepts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridgeG.EntryBuffers.aggrVerifyChildBytesG_mirrorAccepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggrVerifyChildBytesG_mirrorAccepts
 

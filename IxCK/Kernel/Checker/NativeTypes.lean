@@ -296,9 +296,9 @@ def hMetaSat64 : UInt64 := 65535
 @[inline] def hIsSmallMeta (m : UInt64) : Bool :=
   (m &&& (0x0F00000000000000 : UInt64)) == (0 : UInt64)
 
-/-- O(1) 1-instruction test: saturating tree size `>= 64` (engage `InternCache` hash-consing!). -/
+/-- O(1) 1-instruction test: saturating tree size `>= 16` (engage `InternCache` hash-consing!). -/
 @[inline] def hShouldInternMeta (m : UInt64) : Bool :=
-  (m &&& (0x0F00000000000000 : UInt64)) != (0 : UInt64)
+  (m &&& (0x0FC0000000000000 : UInt64)) != (0 : UInt64)
 
 /-- Merge metadata words of two children (`.app f a`). -/
 @[inline] def hMergeMetaBin (m1 m2 : UInt64) : UInt64 :=
@@ -833,7 +833,7 @@ def hEqInstListClosedGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (ta e : HEx
   | [] => hexprEqFO ta e
   | _ :: _ =>
     if Nat.ble (HExpr.bvarBound e) d then hexprEqFO ta e
-    else if hShouldInternMeta e.metaW then false
+    else if !hIsSmallMeta e.metaW then false
     else hEqInstListClosedGo vs d ta e
 
 /-- O(1)-guarded `abstract1` over `HExpr` with unchanged-child reuse. -/
@@ -1071,6 +1071,16 @@ and return them in forward order without reversing the full spine. -/
 @[inline] def hArrRevDropFwdToList {md : Mode} (argsRev : Array (HExpr md)) (need : Nat) :
     List (HExpr md) :=
   hArrRevPrefixToList argsRev (argsRev.size - need) 0 []
+
+/-- Extract slice `arr[base .. base + count - 1]` preserving order (no reversal). -/
+def hArrSliceToListGo {md : Mode} (arr : Array (HExpr md)) (base : Nat) :
+    Nat → List (HExpr md) → List (HExpr md)
+  | 0, acc => acc
+  | rem + 1, acc => hArrSliceToListGo arr base rem (arr.getD (base + rem) HExpr.dummy :: acc)
+
+@[inline] def hArrSliceToList {md : Mode} (arr : Array (HExpr md)) (base count : Nat) :
+    List (HExpr md) :=
+  hArrSliceToListGo arr base count []
 
 def hAllBVarClosed {md : Mode} : List (HExpr md) → Bool
   | [] => true
@@ -1398,6 +1408,23 @@ def hIotaApplyRhs {md : Mode} (rhsInst : HExpr md) (rhsArgs : List (HExpr md)) :
     | _ :: _ => hMkAppN body' bp.rest
   else hMkAppN rhsInst rhsArgs
 
+/-- Zero-allocation `.never`-gated β-peel result over an `Array` spine (`argsRev`). -/
+structure HBetaPeelArr (md : Mode) where
+  expr     : HExpr md
+  consumed : Nat
+
+def hPeelBetaNeverArrGo {md : Mode} (e : HExpr md) : Nat → Nat → HBetaPeelArr md
+  | 0, consumed => ⟨e, consumed⟩
+  | rem + 1, consumed =>
+    match e with
+    | .lam _ _ _ body mb =>
+      if mb.pw.isNever then hPeelBetaNeverArrGo body rem (consumed + 1)
+      else ⟨e, consumed⟩
+    | _ => ⟨e, consumed⟩
+
+@[inline] def hPeelBetaNeverArr {md : Mode} (e : HExpr md) (nArgs : Nat) : HBetaPeelArr md :=
+  hPeelBetaNeverArrGo e nArgs 0
+
 /-! ## Tail-recursive `.packed`-safe array initializers (rules 1–5 of `#1170`) -/
 
 def cfMkFillU64Loop (v : UInt64) : Nat → Array UInt64 → Array UInt64
@@ -1464,17 +1491,17 @@ def cfMkFillLevelListLoop (v : List Level) : Nat → Array (List Level) → Arra
 def cfMkFillLevelList (n : Nat) : Array (List Level) :=
   cfMkFillLevelListLoop [] n (Array.emptyWithCapacity n)
 
-/-! ## Pure-`Array` `.packed`-compatible fixed-size flat caches -/
+/-! ## Pure-`Array` `.packed`-compatible growing open-addressed linear-probing caches -/
 
-/-- 4-way set-associative `HExpr → HExpr` cache with `.packed .w32` hash filter.
-Persistent across declarations in a batch (sound by `CheckCache.Ok.weaken`);
-zero `epochs` array, zero `lean_box_uint64` heap allocation, `.packed .w32` in `IxCC --nat-cells`. -/
+/-- Growing open-addressed linear-probing `HExpr → HExpr` cache with `.packed .w32` hash filter.
+Doubles up to `524,288` slots at 50% load (16-probe cap); persistent across declarations in a batch
+(sound by `CheckCache.Ok.weaken`); zero `epochs` array, zero `lean_box_uint64` heap allocation. -/
 structure ExprCache (md : Mode) where
   hashes : Array UInt32
   keys   : Array (HExpr md)
   vals   : Array (HExpr md)
   mask   : UInt32
-  clock  : UInt32
+  live   : UInt32
 
 namespace ExprCache
 
@@ -1484,64 +1511,87 @@ def empty {md : Mode} (pow2Cap : Nat := 8192) : ExprCache md :=
     keys   := cfMkFillHExprA cap
     vals   := cfMkFillHExprB cap
     mask   := UInt32.ofNat (cap - 1)
-    clock  := (0 : UInt32) }
+    live   := (0 : UInt32) }
+
+def probeGetLoop {md : Mode} (hs : Array UInt32) (ks vs : Array (HExpr md))
+    (m h : UInt32) (e : HExpr md) : Nat → UInt32 → Option (HExpr md)
+  | 0, _ => none
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then none
+    else if sh == h && hexprEqFO (ks.getD idx HExpr.dummy) e then
+      some (vs.getD idx HExpr.dummy)
+    else probeGetLoop hs ks vs m h e fuel ((slot + (1 : UInt32)) &&& m)
 
 @[inline] def get? {md : Mode} (c : ExprCache md) (e : HExpr md) : Option (HExpr md) :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
-  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-  let i0 := base
-  let h0 := c.hashes.getD i0 (0 : UInt32)
-  if h0 == (0 : UInt32) then none
-  else if h0 == h && hexprEqFO (c.keys.getD i0 HExpr.dummy) e then
-    some (c.vals.getD i0 HExpr.dummy)
-  else
-    let i1 := base + 1
-    let h1 := c.hashes.getD i1 (0 : UInt32)
-    if h1 == (0 : UInt32) then none
-    else if h1 == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
-      some (c.vals.getD i1 HExpr.dummy)
+  probeGetLoop c.hashes c.keys c.vals c.mask h e 16 (h &&& c.mask)
+
+def probeSetSlot {md : Mode} (hs : Array UInt32) (ks : Array (HExpr md))
+    (m h : UInt32) (e : HExpr md) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then idx
+    else if sh == h && hexprEqFO (ks.getD idx HExpr.dummy) e then idx
+    else probeSetSlot hs ks m h e fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def probeEmptySlot (hs : Array UInt32) (m : UInt32) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    if hs.getD idx (0 : UInt32) == (0 : UInt32) then idx
+    else probeEmptySlot hs m fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def rehashPut {md : Mode} (dst : ExprCache md) (h : UInt32) (k v : HExpr md) : ExprCache md :=
+  match dst with
+  | ⟨hs, ks, vs, m, lv⟩ =>
+    let startSlot := h &&& m
+    let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+    let idx := probeEmptySlot hs m fallback 16 startSlot
+    let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx k,
+     vs.setIfInBounds idx v, m, lv'⟩
+
+def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKs oldVs : Array (HExpr md)) :
+    Nat → Nat → ExprCache md → ExprCache md
+  | 0, _, dst => dst
+  | fuel + 1, i, dst =>
+    let sh := oldHs.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then
+      rehashLoop oldHs oldKs oldVs fuel (i + 1) dst
     else
-      let i2 := base + 2
-      let h2 := c.hashes.getD i2 (0 : UInt32)
-      if h2 == (0 : UInt32) then none
-      else if h2 == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
-        some (c.vals.getD i2 HExpr.dummy)
-      else
-        let i3 := base + 3
-        if c.hashes.getD i3 (0 : UInt32) == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
-          some (c.vals.getD i3 HExpr.dummy)
-        else none
+      let dst1 := rehashPut dst sh (oldKs.getD i HExpr.dummy) (oldVs.getD i HExpr.dummy)
+      rehashLoop oldHs oldKs oldVs fuel (i + 1) dst1
+
+@[noinline] def growAndPut {md : Mode} (hs : Array UInt32) (ks vs : Array (HExpr md))
+    (newCap : Nat) (h : UInt32) (e v : HExpr md) : ExprCache md :=
+  let dst0 := empty newCap
+  let dst1 := rehashLoop hs ks vs hs.size 0 dst0
+  rehashPut dst1 h e v
 
 @[inline] def set {md : Mode} (c : ExprCache md) (e v : HExpr md) : ExprCache md :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
   match c with
-  | ⟨hs, ks, vs, m, clk⟩ =>
-    let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
-    let i0 := base
-    let h0 := hs.getD i0 (0 : UInt32)
-    let idx :=
-      if h0 == (0 : UInt32) || (h0 == h && hexprEqFO (ks.getD i0 HExpr.dummy) e) then i0
-      else
-        let i1 := base + 1
-        let h1 := hs.getD i1 (0 : UInt32)
-        if h1 == (0 : UInt32) || (h1 == h && hexprEqFO (ks.getD i1 HExpr.dummy) e) then i1
-        else
-          let i2 := base + 2
-          let h2 := hs.getD i2 (0 : UInt32)
-          if h2 == (0 : UInt32) || (h2 == h && hexprEqFO (ks.getD i2 HExpr.dummy) e) then i2
-          else
-            let i3 := base + 3
-            let h3 := hs.getD i3 (0 : UInt32)
-            if h3 == (0 : UInt32) || (h3 == h && hexprEqFO (ks.getD i3 HExpr.dummy) e) then i3
-            else base + (clk &&& (3 : UInt32)).toNat
-    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
-     vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
+  | ⟨hs, ks, vs, m, lv⟩ =>
+    let cap := m.toNat + 1
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 524288 then
+      growAndPut hs ks vs (cap * 2) h e v
+    else
+      let startSlot := h &&& m
+      let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+      let idx := probeSetSlot hs ks m h e fallback 16 startSlot
+      let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+      ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
+       vs.setIfInBounds idx v, m, lv'⟩
 
-/-- Reset `ExprCache` once `clk` exceeds `limit`, releasing dead `HExpr` references. -/
+/-- Reset `ExprCache` once `live` exceeds `limit`, releasing dead `HExpr` references. -/
 @[inline] def maybeReset {md : Mode} (limit : UInt32) : ExprCache md → ExprCache md
-  | ⟨hs, ks, vs, m, clk⟩ =>
-    if Nat.blt limit.toNat clk.toNat then empty (m.toNat + 1)
-    else ⟨hs, ks, vs, m, clk⟩
+  | ⟨hs, ks, vs, m, lv⟩ =>
+    if Nat.blt limit.toNat lv.toNat then empty (m.toNat + 1)
+    else ⟨hs, ks, vs, m, lv⟩
 
 end ExprCache
 
@@ -1550,16 +1600,16 @@ inductive HSubstHit (md : Mode) where
   | miss
   | hit (val : HExpr md) (changed : Bool)
 
-/-- 4-way set-associative `HExpr → (HExpr, changed : Bool)` cache for `annotateCached`.
-Persistent across declarations in a batch (sound by `AnnotCache.Sound.weaken`);
-zero `epochs` array, `.packed .w32` `hashes` + `.packed .w8` `flags`. -/
+/-- Growing open-addressed linear-probing `HExpr → (HExpr, changed : Bool)` cache for
+`annotateCached`. Doubles up to `262,144` slots at 50% load; `.packed .w32` `hashes` +
+`.packed .w8` `flags`. -/
 structure AnnotCache (md : Mode) where
   hashes : Array UInt32
   keys   : Array (HExpr md)
   vals   : Array (HExpr md)
   flags  : Array UInt8
   mask   : UInt32
-  clock  : UInt32
+  live   : UInt32
 
 namespace AnnotCache
 
@@ -1570,83 +1620,109 @@ def empty {md : Mode} (pow2Cap : Nat := 8192) : AnnotCache md :=
     vals   := cfMkFillHExprB cap
     flags  := cfMkFillU8 cap (0 : UInt8)
     mask   := UInt32.ofNat (cap - 1)
-    clock  := (0 : UInt32) }
+    live   := (0 : UInt32) }
+
+def probeGetHitLoop {md : Mode} (hs : Array UInt32) (ks vs : Array (HExpr md))
+    (fs : Array UInt8) (m h : UInt32) (e : HExpr md) : Nat → UInt32 → HSubstHit md
+  | 0, _ => .miss
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then .miss
+    else if sh == h && hexprEqFO (ks.getD idx HExpr.dummy) e then
+      .hit (vs.getD idx HExpr.dummy) (fs.getD idx (0 : UInt8) != (0 : UInt8))
+    else probeGetHitLoop hs ks vs fs m h e fuel ((slot + (1 : UInt32)) &&& m)
 
 @[inline] def getHit {md : Mode} (c : AnnotCache md) (e : HExpr md) : HSubstHit md :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
-  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-  let i0 := base
-  let h0 := c.hashes.getD i0 (0 : UInt32)
-  if h0 == (0 : UInt32) then .miss
-  else if h0 == h && hexprEqFO (c.keys.getD i0 HExpr.dummy) e then
-    .hit (c.vals.getD i0 HExpr.dummy) (c.flags.getD i0 (0 : UInt8) != (0 : UInt8))
-  else
-    let i1 := base + 1
-    let h1 := c.hashes.getD i1 (0 : UInt32)
-    if h1 == (0 : UInt32) then .miss
-    else if h1 == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
-      .hit (c.vals.getD i1 HExpr.dummy) (c.flags.getD i1 (0 : UInt8) != (0 : UInt8))
-    else
-      let i2 := base + 2
-      let h2 := c.hashes.getD i2 (0 : UInt32)
-      if h2 == (0 : UInt32) then .miss
-      else if h2 == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
-        .hit (c.vals.getD i2 HExpr.dummy) (c.flags.getD i2 (0 : UInt8) != (0 : UInt8))
-      else
-        let i3 := base + 3
-        if c.hashes.getD i3 (0 : UInt32) == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
-          .hit (c.vals.getD i3 HExpr.dummy) (c.flags.getD i3 (0 : UInt8) != (0 : UInt8))
-        else .miss
+  probeGetHitLoop c.hashes c.keys c.vals c.flags c.mask h e 16 (h &&& c.mask)
 
 @[inline] def contains {md : Mode} (c : AnnotCache md) (e : HExpr md) : Bool :=
   match c.getHit e with
   | .hit _ _ => true
   | .miss => false
 
+def probeSetSlot {md : Mode} (hs : Array UInt32) (ks : Array (HExpr md))
+    (m h : UInt32) (e : HExpr md) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then idx
+    else if sh == h && hexprEqFO (ks.getD idx HExpr.dummy) e then idx
+    else probeSetSlot hs ks m h e fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def probeEmptySlot (hs : Array UInt32) (m : UInt32) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    if hs.getD idx (0 : UInt32) == (0 : UInt32) then idx
+    else probeEmptySlot hs m fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def rehashPut {md : Mode} (dst : AnnotCache md) (h : UInt32) (k v : HExpr md)
+    (fl : UInt8) : AnnotCache md :=
+  match dst with
+  | ⟨hs, ks, vs, fs, m, lv⟩ =>
+    let startSlot := h &&& m
+    let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+    let idx := probeEmptySlot hs m fallback 16 startSlot
+    let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx k,
+     vs.setIfInBounds idx v, fs.setIfInBounds idx fl, m, lv'⟩
+
+def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKs oldVs : Array (HExpr md))
+    (oldFs : Array UInt8) : Nat → Nat → AnnotCache md → AnnotCache md
+  | 0, _, dst => dst
+  | fuel + 1, i, dst =>
+    let sh := oldHs.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then
+      rehashLoop oldHs oldKs oldVs oldFs fuel (i + 1) dst
+    else
+      let dst1 := rehashPut dst sh (oldKs.getD i HExpr.dummy) (oldVs.getD i HExpr.dummy)
+        (oldFs.getD i (0 : UInt8))
+      rehashLoop oldHs oldKs oldVs oldFs fuel (i + 1) dst1
+
+@[noinline] def growAndPut {md : Mode} (hs : Array UInt32) (ks vs : Array (HExpr md))
+    (fs : Array UInt8) (newCap : Nat) (h : UInt32) (e v : HExpr md) (fl : UInt8) :
+    AnnotCache md :=
+  let dst0 := empty newCap
+  let dst1 := rehashLoop hs ks vs fs hs.size 0 dst0
+  rehashPut dst1 h e v fl
+
 @[inline] def set {md : Mode} (c : AnnotCache md) (e v : HExpr md) (ch : Bool) : AnnotCache md :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
   let fl : UInt8 := if ch then (1 : UInt8) else (0 : UInt8)
   match c with
-  | ⟨hs, ks, vs, fs, m, clk⟩ =>
-    let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
-    let i0 := base
-    let h0 := hs.getD i0 (0 : UInt32)
-    let idx :=
-      if h0 == (0 : UInt32) || (h0 == h && hexprEqFO (ks.getD i0 HExpr.dummy) e) then i0
-      else
-        let i1 := base + 1
-        let h1 := hs.getD i1 (0 : UInt32)
-        if h1 == (0 : UInt32) || (h1 == h && hexprEqFO (ks.getD i1 HExpr.dummy) e) then i1
-        else
-          let i2 := base + 2
-          let h2 := hs.getD i2 (0 : UInt32)
-          if h2 == (0 : UInt32) || (h2 == h && hexprEqFO (ks.getD i2 HExpr.dummy) e) then i2
-          else
-            let i3 := base + 3
-            let h3 := hs.getD i3 (0 : UInt32)
-            if h3 == (0 : UInt32) || (h3 == h && hexprEqFO (ks.getD i3 HExpr.dummy) e) then i3
-            else base + (clk &&& (3 : UInt32)).toNat
-    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
-     vs.setIfInBounds idx v, fs.setIfInBounds idx fl, m, clk + (1 : UInt32)⟩
+  | ⟨hs, ks, vs, fs, m, lv⟩ =>
+    let cap := m.toNat + 1
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 262144 then
+      growAndPut hs ks vs fs (cap * 2) h e v fl
+    else
+      let startSlot := h &&& m
+      let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+      let idx := probeSetSlot hs ks m h e fallback 16 startSlot
+      let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+      ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
+       vs.setIfInBounds idx v, fs.setIfInBounds idx fl, m, lv'⟩
 
-/-- Reset `AnnotCache` once `clk` exceeds `limit`, releasing dead `HExpr` references. -/
+/-- Reset `AnnotCache` once `live` exceeds `limit`, releasing dead `HExpr` references. -/
 @[inline] def maybeReset {md : Mode} (limit : UInt32) : AnnotCache md → AnnotCache md
-  | ⟨hs, ks, vs, fs, m, clk⟩ =>
-    if Nat.blt limit.toNat clk.toNat then empty (m.toNat + 1)
-    else ⟨hs, ks, vs, fs, m, clk⟩
+  | ⟨hs, ks, vs, fs, m, lv⟩ =>
+    if Nat.blt limit.toNat lv.toNat then empty (m.toNat + 1)
+    else ⟨hs, ks, vs, fs, m, lv⟩
 
 end AnnotCache
 
-/-- 4-way set-associative symmetric `(HExpr, HExpr) → UInt8` (`0=empty`, `1=false`, `2=true`) cache.
-Persistent across declarations in a batch (sound by `DefEqCache.Sound.weaken`);
-zero `epochs` array, `.packed .w32` `hashes` + `.packed .w8` `vals`. -/
+/-- Growing open-addressed linear-probing symmetric `(HExpr, HExpr) → UInt8`
+(`0=empty`, `1=false`, `2=true`) cache. Doubles up to `524,288` slots at 50% load;
+`.packed .w32` `hashes` + `.packed .w8` `vals`. -/
 structure DefEqCache (md : Mode) where
   hashes : Array UInt32
   keysA  : Array (HExpr md)
   keysB  : Array (HExpr md)
   vals   : Array UInt8
   mask   : UInt32
-  clock  : UInt32
+  live   : UInt32
 
 namespace DefEqCache
 
@@ -1657,9 +1733,21 @@ def empty {md : Mode} (pow2Cap : Nat := 16384) : DefEqCache md :=
     keysB  := cfMkFillHExprB cap
     vals   := cfMkFillU8 cap (0 : UInt8)
     mask   := UInt32.ofNat (cap - 1)
-    clock  := (0 : UInt32) }
+    live   := (0 : UInt32) }
 
-/-- Symmetric 4-way lookup returning `0` (miss), `1` (cached `false`), or `2` (cached `true`). -/
+def probeGetLoop {md : Mode} (hs : Array UInt32) (ka kb : Array (HExpr md))
+    (vs : Array UInt8) (m h : UInt32) (qa qb : HExpr md) : Nat → UInt32 → UInt8
+  | 0, _ => (0 : UInt8)
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then (0 : UInt8)
+    else if sh == h && hexprEqFO (ka.getD idx HExpr.dummy) qa &&
+        hexprEqFO (kb.getD idx HExpr.dummy) qb then
+      vs.getD idx (0 : UInt8)
+    else probeGetLoop hs ka kb vs m h qa qb fuel ((slot + (1 : UInt32)) &&& m)
+
+/-- Symmetric linear-probing lookup returning `0` (miss), `1` (cached `false`), or `2` (cached `true`). -/
 @[inline] def getRaw {md : Mode} (c : DefEqCache md) (a b : HExpr md) : UInt8 :=
   let ha := a.hash ||| (0 : UInt64)
   let hb := b.hash ||| (0 : UInt64)
@@ -1669,33 +1757,55 @@ def empty {md : Mode} (pow2Cap : Nat := 16384) : DefEqCache md :=
   let h := hNonZeroHash32 (if swap then hMixHash hb ha else hMixHash ha hb)
   let qa := if swap then b else a
   let qb := if swap then a else b
-  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-  let i0 := base
-  let h0 := c.hashes.getD i0 (0 : UInt32)
-  if h0 == (0 : UInt32) then (0 : UInt8)
-  else if h0 == h &&
-      hexprEqFO (c.keysA.getD i0 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i0 HExpr.dummy) qb then
-    c.vals.getD i0 (0 : UInt8)
-  else
-    let i1 := base + 1
-    let h1 := c.hashes.getD i1 (0 : UInt32)
-    if h1 == (0 : UInt32) then (0 : UInt8)
-    else if h1 == h &&
-        hexprEqFO (c.keysA.getD i1 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i1 HExpr.dummy) qb then
-      c.vals.getD i1 (0 : UInt8)
+  probeGetLoop c.hashes c.keysA c.keysB c.vals c.mask h qa qb 16 (h &&& c.mask)
+
+def probeSetSlot {md : Mode} (hs : Array UInt32) (ka kb : Array (HExpr md))
+    (m h : UInt32) (qa qb : HExpr md) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then idx
+    else if sh == h && hexprEqFO (ka.getD idx HExpr.dummy) qa &&
+        hexprEqFO (kb.getD idx HExpr.dummy) qb then idx
+    else probeSetSlot hs ka kb m h qa qb fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def probeEmptySlot (hs : Array UInt32) (m : UInt32) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    if hs.getD idx (0 : UInt32) == (0 : UInt32) then idx
+    else probeEmptySlot hs m fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def rehashPut {md : Mode} (dst : DefEqCache md) (h : UInt32) (qa qb : HExpr md)
+    (v : UInt8) : DefEqCache md :=
+  match dst with
+  | ⟨hs, ka, kb, vs, m, lv⟩ =>
+    let startSlot := h &&& m
+    let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+    let idx := probeEmptySlot hs m fallback 16 startSlot
+    let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx qa,
+     kb.setIfInBounds idx qb, vs.setIfInBounds idx v, m, lv'⟩
+
+def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKa oldKb : Array (HExpr md))
+    (oldVs : Array UInt8) : Nat → Nat → DefEqCache md → DefEqCache md
+  | 0, _, dst => dst
+  | fuel + 1, i, dst =>
+    let sh := oldHs.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then
+      rehashLoop oldHs oldKa oldKb oldVs fuel (i + 1) dst
     else
-      let i2 := base + 2
-      let h2 := c.hashes.getD i2 (0 : UInt32)
-      if h2 == (0 : UInt32) then (0 : UInt8)
-      else if h2 == h &&
-          hexprEqFO (c.keysA.getD i2 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i2 HExpr.dummy) qb then
-        c.vals.getD i2 (0 : UInt8)
-      else
-        let i3 := base + 3
-        if c.hashes.getD i3 (0 : UInt32) == h &&
-            hexprEqFO (c.keysA.getD i3 HExpr.dummy) qa && hexprEqFO (c.keysB.getD i3 HExpr.dummy) qb then
-          c.vals.getD i3 (0 : UInt8)
-        else (0 : UInt8)
+      let dst1 := rehashPut dst sh (oldKa.getD i HExpr.dummy) (oldKb.getD i HExpr.dummy)
+        (oldVs.getD i (0 : UInt8))
+      rehashLoop oldHs oldKa oldKb oldVs fuel (i + 1) dst1
+
+@[noinline] def growAndPut {md : Mode} (hs : Array UInt32) (ka kb : Array (HExpr md))
+    (vs : Array UInt8) (newCap : Nat) (h : UInt32) (qa qb : HExpr md) (v : UInt8) :
+    DefEqCache md :=
+  let dst0 := empty newCap
+  let dst1 := rehashLoop hs ka kb vs hs.size 0 dst0
+  rehashPut dst1 h qa qb v
 
 @[inline] def set {md : Mode} (c : DefEqCache md) (a b : HExpr md) (res : Bool) : DefEqCache md :=
   let ha := a.hash ||| (0 : UInt64)
@@ -1708,126 +1818,135 @@ def empty {md : Mode} (pow2Cap : Nat := 16384) : DefEqCache md :=
   let qb := if swap then a else b
   let v : UInt8 := if res then (2 : UInt8) else (1 : UInt8)
   match c with
-  | ⟨hs, ka, kb, vs, m, clk⟩ =>
-    let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
-    let i0 := base
-    let h0 := hs.getD i0 (0 : UInt32)
-    let idx :=
-      if h0 == (0 : UInt32) ||
-          (h0 == h && hexprEqFO (ka.getD i0 HExpr.dummy) qa && hexprEqFO (kb.getD i0 HExpr.dummy) qb) then i0
-      else
-        let i1 := base + 1
-        let h1 := hs.getD i1 (0 : UInt32)
-        if h1 == (0 : UInt32) ||
-            (h1 == h && hexprEqFO (ka.getD i1 HExpr.dummy) qa && hexprEqFO (kb.getD i1 HExpr.dummy) qb) then i1
-        else
-          let i2 := base + 2
-          let h2 := hs.getD i2 (0 : UInt32)
-          if h2 == (0 : UInt32) ||
-              (h2 == h && hexprEqFO (ka.getD i2 HExpr.dummy) qa && hexprEqFO (kb.getD i2 HExpr.dummy) qb) then i2
-          else
-            let i3 := base + 3
-            let h3 := hs.getD i3 (0 : UInt32)
-            if h3 == (0 : UInt32) ||
-                (h3 == h && hexprEqFO (ka.getD i3 HExpr.dummy) qa && hexprEqFO (kb.getD i3 HExpr.dummy) qb) then i3
-            else base + (clk &&& (3 : UInt32)).toNat
-    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx qa,
-     kb.setIfInBounds idx qb, vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
+  | ⟨hs, ka, kb, vs, m, lv⟩ =>
+    let cap := m.toNat + 1
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 524288 then
+      growAndPut hs ka kb vs (cap * 2) h qa qb v
+    else
+      let startSlot := h &&& m
+      let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+      let idx := probeSetSlot hs ka kb m h qa qb fallback 16 startSlot
+      let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+      ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx qa,
+       kb.setIfInBounds idx qb, vs.setIfInBounds idx v, m, lv'⟩
 
-/-- Reset `DefEqCache` once `clk` exceeds `limit`, releasing dead `HExpr` references. -/
+/-- Reset `DefEqCache` once `live` exceeds `limit`, releasing dead `HExpr` references. -/
 @[inline] def maybeReset {md : Mode} (limit : UInt32) : DefEqCache md → DefEqCache md
-  | ⟨hs, ka, kb, vs, m, clk⟩ =>
-    if Nat.blt limit.toNat clk.toNat then empty (m.toNat + 1)
-    else ⟨hs, ka, kb, vs, m, clk⟩
+  | ⟨hs, ka, kb, vs, m, lv⟩ =>
+    if Nat.blt limit.toNat lv.toNat then empty (m.toNat + 1)
+    else ⟨hs, ka, kb, vs, m, lv⟩
 
 end DefEqCache
 
-/-- 4-way set-associative `(Level, Level) → UInt8` (`0=empty`, `1=false`, `2=true`) cache.
-Distinct 6-field arity with `Array Level` prevents `--anon` dedup with `DefEqCache`. -/
+/-- Growing open-addressed linear-probing `(Level, Level) → UInt8` (`0=empty`, `1=false`, `2=true`) cache.
+Doubles up to `131,072` slots at 50% load. Distinct 6-field arity with `Array Level` prevents
+`--anon` dedup with `DefEqCache`. -/
 structure LvlEquivCache where
   hashes : Array UInt32
   keysA  : Array Level
   keysB  : Array Level
   vals   : Array UInt8
   mask   : UInt32
-  clock  : UInt32
+  live   : UInt32
 
 namespace LvlEquivCache
 
-def empty (pow2Cap : Nat := 2048) : LvlEquivCache :=
+def empty (pow2Cap : Nat := 4096) : LvlEquivCache :=
   let cap := if Nat.blt pow2Cap 16 then 16 else pow2Cap
   { hashes := cfMkFillU32 cap (0 : UInt32)
     keysA  := cfMkFillLevel cap
     keysB  := cfMkFillLevel cap
     vals   := cfMkFillU8 cap (0 : UInt8)
     mask   := UInt32.ofNat (cap - 1)
-    clock  := (0 : UInt32) }
+    live   := (0 : UInt32) }
+
+def probeGetLoop (hs : Array UInt32) (ka kb : Array Level) (vs : Array UInt8)
+    (m h : UInt32) (u v : Level) : Nat → UInt32 → UInt8
+  | 0, _ => (0 : UInt8)
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then (0 : UInt8)
+    else if sh == h && levelEqFO (ka.getD idx .zero) u && levelEqFO (kb.getD idx .zero) v then
+      vs.getD idx (0 : UInt8)
+    else probeGetLoop hs ka kb vs m h u v fuel ((slot + (1 : UInt32)) &&& m)
 
 @[inline] def getRaw (c : LvlEquivCache) (u v : Level) : UInt8 :=
   let h := hNonZeroHash32 (hMixHash (hHashLevel u) (hHashLevel v))
-  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-  let i0 := base
-  if c.hashes.getD i0 (0 : UInt32) == h &&
-      levelEqFO (c.keysA.getD i0 .zero) u && levelEqFO (c.keysB.getD i0 .zero) v then
-    c.vals.getD i0 (0 : UInt8)
-  else
-    let i1 := base + 1
-    if c.hashes.getD i1 (0 : UInt32) == h &&
-        levelEqFO (c.keysA.getD i1 .zero) u && levelEqFO (c.keysB.getD i1 .zero) v then
-      c.vals.getD i1 (0 : UInt8)
+  probeGetLoop c.hashes c.keysA c.keysB c.vals c.mask h u v 16 (h &&& c.mask)
+
+def probeSetSlot (hs : Array UInt32) (ka kb : Array Level)
+    (m h : UInt32) (u v : Level) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then idx
+    else if sh == h && levelEqFO (ka.getD idx .zero) u && levelEqFO (kb.getD idx .zero) v then idx
+    else probeSetSlot hs ka kb m h u v fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def probeEmptySlot (hs : Array UInt32) (m : UInt32) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    if hs.getD idx (0 : UInt32) == (0 : UInt32) then idx
+    else probeEmptySlot hs m fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def rehashPut (dst : LvlEquivCache) (h : UInt32) (u v : Level) (bv : UInt8) : LvlEquivCache :=
+  match dst with
+  | ⟨hs, ka, kb, vs, m, lv⟩ =>
+    let startSlot := h &&& m
+    let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+    let idx := probeEmptySlot hs m fallback 16 startSlot
+    let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx u, kb.setIfInBounds idx v,
+     vs.setIfInBounds idx bv, m, lv'⟩
+
+def rehashLoop (oldHs : Array UInt32) (oldKa oldKb : Array Level) (oldVs : Array UInt8) :
+    Nat → Nat → LvlEquivCache → LvlEquivCache
+  | 0, _, dst => dst
+  | fuel + 1, i, dst =>
+    let sh := oldHs.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then
+      rehashLoop oldHs oldKa oldKb oldVs fuel (i + 1) dst
     else
-      let i2 := base + 2
-      if c.hashes.getD i2 (0 : UInt32) == h &&
-          levelEqFO (c.keysA.getD i2 .zero) u && levelEqFO (c.keysB.getD i2 .zero) v then
-        c.vals.getD i2 (0 : UInt8)
-      else
-        let i3 := base + 3
-        if c.hashes.getD i3 (0 : UInt32) == h &&
-            levelEqFO (c.keysA.getD i3 .zero) u && levelEqFO (c.keysB.getD i3 .zero) v then
-          c.vals.getD i3 (0 : UInt8)
-        else (0 : UInt8)
+      let dst1 := rehashPut dst sh (oldKa.getD i .zero) (oldKb.getD i .zero)
+        (oldVs.getD i (0 : UInt8))
+      rehashLoop oldHs oldKa oldKb oldVs fuel (i + 1) dst1
+
+@[noinline] def growAndPut (hs : Array UInt32) (ka kb : Array Level) (vs : Array UInt8)
+    (newCap : Nat) (h : UInt32) (u v : Level) (bv : UInt8) : LvlEquivCache :=
+  let dst0 := empty newCap
+  let dst1 := rehashLoop hs ka kb vs hs.size 0 dst0
+  rehashPut dst1 h u v bv
 
 @[inline] def set (c : LvlEquivCache) (u v : Level) (res : Bool) : LvlEquivCache :=
   let h := hNonZeroHash32 (hMixHash (hHashLevel u) (hHashLevel v))
   let bv : UInt8 := if res then (2 : UInt8) else (1 : UInt8)
   match c with
-  | ⟨hs, ka, kb, vs, m, clk⟩ =>
-    let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
-    let i0 := base
-    let h0 := hs.getD i0 (0 : UInt32)
-    let idx :=
-      if h0 == (0 : UInt32) ||
-          (h0 == h && levelEqFO (ka.getD i0 .zero) u && levelEqFO (kb.getD i0 .zero) v) then i0
-      else
-        let i1 := base + 1
-        let h1 := hs.getD i1 (0 : UInt32)
-        if h1 == (0 : UInt32) ||
-            (h1 == h && levelEqFO (ka.getD i1 .zero) u && levelEqFO (kb.getD i1 .zero) v) then i1
-        else
-          let i2 := base + 2
-          let h2 := hs.getD i2 (0 : UInt32)
-          if h2 == (0 : UInt32) ||
-              (h2 == h && levelEqFO (ka.getD i2 .zero) u && levelEqFO (kb.getD i2 .zero) v) then i2
-          else
-            let i3 := base + 3
-            let h3 := hs.getD i3 (0 : UInt32)
-            if h3 == (0 : UInt32) ||
-                (h3 == h && levelEqFO (ka.getD i3 .zero) u && levelEqFO (kb.getD i3 .zero) v) then i3
-            else base + (clk &&& (3 : UInt32)).toNat
-    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx u, kb.setIfInBounds idx v,
-     vs.setIfInBounds idx bv, m, clk + (1 : UInt32)⟩
+  | ⟨hs, ka, kb, vs, m, lv⟩ =>
+    let cap := m.toNat + 1
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 131072 then
+      growAndPut hs ka kb vs (cap * 2) h u v bv
+    else
+      let startSlot := h &&& m
+      let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+      let idx := probeSetSlot hs ka kb m h u v fallback 16 startSlot
+      let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+      ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ka.setIfInBounds idx u, kb.setIfInBounds idx v,
+       vs.setIfInBounds idx bv, m, lv'⟩
 
 end LvlEquivCache
 
-/-- 4-way set-associative `(Key md, List Level) → HExpr md` cache for universe-polymorphic
-constant types and definition values. -/
+/-- Growing open-addressed linear-probing `(Key md, List Level) → HExpr md` cache for
+universe-polymorphic constant types and definition values. Doubles up to `262,144` slots. -/
 structure ConstInstCache (md : Mode) where
   hashes : Array UInt32
   keysK  : Array (Key md)
   keysU  : Array (List Level)
   vals   : Array (HExpr md)
   mask   : UInt32
-  clock  : UInt32
+  live   : UInt32
 
 namespace ConstInstCache
 
@@ -1838,62 +1957,91 @@ def empty {md : Mode} (pow2Cap : Nat := 4096) : ConstInstCache md :=
     keysU  := cfMkFillLevelList cap
     vals   := cfMkFillHExpr cap
     mask   := UInt32.ofNat (cap - 1)
-    clock  := (0 : UInt32) }
+    live   := (0 : UInt32) }
+
+def probeGetLoop {md : Mode} (hs : Array UInt32) (kk : Array (Key md))
+    (ku : Array (List Level)) (vs : Array (HExpr md)) (m h : UInt32)
+    (k : Key md) (us : List Level) : Nat → UInt32 → Option (HExpr md)
+  | 0, _ => none
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then none
+    else if sh == h && keyEqArr (kk.getD idx (.role .nat)) k &&
+        levelListEqFO (ku.getD idx []) us then
+      some (vs.getD idx HExpr.dummy)
+    else probeGetLoop hs kk ku vs m h k us fuel ((slot + (1 : UInt32)) &&& m)
 
 @[inline] def get? {md : Mode} (c : ConstInstCache md) (k : Key md) (us : List Level) :
     Option (HExpr md) :=
   let h := hNonZeroHash32 (hMixHash (hHashKey k) (hHashLevelList us))
-  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-  let i0 := base
-  if c.hashes.getD i0 (0 : UInt32) == h &&
-      keyEqArr (c.keysK.getD i0 (.role .nat)) k && levelListEqFO (c.keysU.getD i0 []) us then
-    some (c.vals.getD i0 HExpr.dummy)
-  else
-    let i1 := base + 1
-    if c.hashes.getD i1 (0 : UInt32) == h &&
-        keyEqArr (c.keysK.getD i1 (.role .nat)) k && levelListEqFO (c.keysU.getD i1 []) us then
-      some (c.vals.getD i1 HExpr.dummy)
+  probeGetLoop c.hashes c.keysK c.keysU c.vals c.mask h k us 16 (h &&& c.mask)
+
+def probeSetSlot {md : Mode} (hs : Array UInt32) (kk : Array (Key md))
+    (ku : Array (List Level)) (m h : UInt32) (k : Key md) (us : List Level)
+    (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then idx
+    else if sh == h && keyEqArr (kk.getD idx (.role .nat)) k &&
+        levelListEqFO (ku.getD idx []) us then idx
+    else probeSetSlot hs kk ku m h k us fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def probeEmptySlot (hs : Array UInt32) (m : UInt32) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    if hs.getD idx (0 : UInt32) == (0 : UInt32) then idx
+    else probeEmptySlot hs m fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def rehashPut {md : Mode} (dst : ConstInstCache md) (h : UInt32) (k : Key md)
+    (us : List Level) (v : HExpr md) : ConstInstCache md :=
+  match dst with
+  | ⟨hs, kk, ku, vs, m, lv⟩ =>
+    let startSlot := h &&& m
+    let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+    let idx := probeEmptySlot hs m fallback 16 startSlot
+    let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), kk.setIfInBounds idx k, ku.setIfInBounds idx us,
+     vs.setIfInBounds idx v, m, lv'⟩
+
+def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKk : Array (Key md))
+    (oldKu : Array (List Level)) (oldVs : Array (HExpr md)) :
+    Nat → Nat → ConstInstCache md → ConstInstCache md
+  | 0, _, dst => dst
+  | fuel + 1, i, dst =>
+    let sh := oldHs.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then
+      rehashLoop oldHs oldKk oldKu oldVs fuel (i + 1) dst
     else
-      let i2 := base + 2
-      if c.hashes.getD i2 (0 : UInt32) == h &&
-          keyEqArr (c.keysK.getD i2 (.role .nat)) k && levelListEqFO (c.keysU.getD i2 []) us then
-        some (c.vals.getD i2 HExpr.dummy)
-      else
-        let i3 := base + 3
-        if c.hashes.getD i3 (0 : UInt32) == h &&
-            keyEqArr (c.keysK.getD i3 (.role .nat)) k && levelListEqFO (c.keysU.getD i3 []) us then
-          some (c.vals.getD i3 HExpr.dummy)
-        else none
+      let dst1 := rehashPut dst sh (oldKk.getD i (.role .nat)) (oldKu.getD i [])
+        (oldVs.getD i HExpr.dummy)
+      rehashLoop oldHs oldKk oldKu oldVs fuel (i + 1) dst1
+
+@[noinline] def growAndPut {md : Mode} (hs : Array UInt32) (kk : Array (Key md))
+    (ku : Array (List Level)) (vs : Array (HExpr md)) (newCap : Nat) (h : UInt32)
+    (k : Key md) (us : List Level) (v : HExpr md) : ConstInstCache md :=
+  let dst0 := empty newCap
+  let dst1 := rehashLoop hs kk ku vs hs.size 0 dst0
+  rehashPut dst1 h k us v
 
 @[inline] def set {md : Mode} (c : ConstInstCache md) (k : Key md) (us : List Level)
     (v : HExpr md) : ConstInstCache md :=
   let h := hNonZeroHash32 (hMixHash (hHashKey k) (hHashLevelList us))
   match c with
-  | ⟨hs, kk, ku, vs, m, clk⟩ =>
-    let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
-    let i0 := base
-    let h0 := hs.getD i0 (0 : UInt32)
-    let idx :=
-      if h0 == (0 : UInt32) ||
-          (h0 == h && keyEqArr (kk.getD i0 (.role .nat)) k && levelListEqFO (ku.getD i0 []) us) then i0
-      else
-        let i1 := base + 1
-        let h1 := hs.getD i1 (0 : UInt32)
-        if h1 == (0 : UInt32) ||
-            (h1 == h && keyEqArr (kk.getD i1 (.role .nat)) k && levelListEqFO (ku.getD i1 []) us) then i1
-        else
-          let i2 := base + 2
-          let h2 := hs.getD i2 (0 : UInt32)
-          if h2 == (0 : UInt32) ||
-              (h2 == h && keyEqArr (kk.getD i2 (.role .nat)) k && levelListEqFO (ku.getD i2 []) us) then i2
-          else
-            let i3 := base + 3
-            let h3 := hs.getD i3 (0 : UInt32)
-            if h3 == (0 : UInt32) ||
-                (h3 == h && keyEqArr (kk.getD i3 (.role .nat)) k && levelListEqFO (ku.getD i3 []) us) then i3
-            else base + (clk &&& (3 : UInt32)).toNat
-    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), kk.setIfInBounds idx k, ku.setIfInBounds idx us,
-     vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
+  | ⟨hs, kk, ku, vs, m, lv⟩ =>
+    let cap := m.toNat + 1
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 262144 then
+      growAndPut hs kk ku vs (cap * 2) h k us v
+    else
+      let startSlot := h &&& m
+      let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+      let idx := probeSetSlot hs kk ku m h k us fallback 16 startSlot
+      let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+      ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), kk.setIfInBounds idx k, ku.setIfInBounds idx us,
+       vs.setIfInBounds idx v, m, lv'⟩
 
 end ConstInstCache
 
@@ -1923,23 +2071,14 @@ def empty {md : Mode} (pow2Cap : Nat := 8192) : SubstMemo md :=
     mask     := UInt32.ofNat (cap - 1)
     live     := (0 : UInt32) }
 
-/-- Advance epoch in O(1) (shrinks back to `8,192` after a giant walk; resets `epochs` on 32-bit wrap). -/
+/-- Advance epoch in O(1) (retains grown capacity up to `131,072` without reallocating 5 arrays;
+resets `epochs` only on 32-bit wrap). -/
 @[inline] def bump {md : Mode} : SubstMemo md → SubstMemo md
   | ⟨eps, hs, offs, ks, vs, ep, m, _⟩ =>
-    if Nat.blt 8191 m.toNat then
-      { epochs := cfMkFillU32A 8192 (0 : UInt32)
-        hashes := cfMkFillU32B 8192 (0 : UInt32)
-        offsets := cfMkFillU32C 8192 (0 : UInt32)
-        keys := cfMkFillHExprA 8192
-        vals := cfMkFillHExprB 8192
-        curEpoch := (1 : UInt32)
-        mask := (8191 : UInt32)
-        live := (0 : UInt32) }
-    else
-      let ep' := ep + (1 : UInt32)
-      if ep' == (0 : UInt32) then
-        ⟨cfMkFillU32A (m.toNat + 1) (0 : UInt32), hs, offs, ks, vs, (1 : UInt32), m, (0 : UInt32)⟩
-      else ⟨eps, hs, offs, ks, vs, ep', m, (0 : UInt32)⟩
+    let ep' := ep + (1 : UInt32)
+    if ep' == (0 : UInt32) then
+      ⟨cfMkFillU32A (m.toNat + 1) (0 : UInt32), hs, offs, ks, vs, (1 : UInt32), m, (0 : UInt32)⟩
+    else ⟨eps, hs, offs, ks, vs, ep', m, (0 : UInt32)⟩
 
 def probeGetLoop {md : Mode} (eps hs offs : Array UInt32)
     (ks vs : Array (HExpr md)) (ep m h d32 : UInt32) (e : HExpr md) :
@@ -2086,8 +2225,14 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : InternCache md :=
     mask   := UInt32.ofNat (cap - 1)
     clock  := (0 : UInt32) }
 
-/-- Persistent cross-declaration intern table: `bump` is a no-op (retains warm sharing). -/
-@[inline] def bump {md : Mode} (ic : InternCache md) : InternCache md := ic
+/-- Reclaim oversized (`> 65,536` slots) or heavily churned (`> 65,535` evictions) `InternCache`
+tables at declaration boundaries so worker RSS stays bounded, while keeping 16K–64K warm. -/
+@[inline] def bump {md : Mode} : InternCache md → InternCache md
+  | ⟨hs, vs, m, clk⟩ =>
+    if Nat.blt 65535 m.toNat || Nat.blt 65535 clk.toNat then
+      InternCache.empty 16384
+    else
+      ⟨hs, vs, m, clk⟩
 
 @[inline] def slotEqApp {md : Mode} (slot : HExpr md) (h m : UInt64) (f a : HExpr md) : Bool :=
   match slot with
@@ -2166,7 +2311,7 @@ def insertAt {md : Mode} (ic : InternCache md) (idx : Nat) (h : UInt32)
     ⟨res, ⟨hs.setIfInBounds idx h, vs.setIfInBounds idx res, m, clk⟩⟩
 
 /-- Linear-RC 4-way clock-evicting insert into a full `InternCache` bucket.
-Doubles + rehashes live entries once bucket overflows reach `cap / 32` (capped at `524,288`
+Doubles + rehashes live entries once bucket overflows reach `cap / 32` (capped at `262,144`
 slots) so 99%+ of slices stay L3-friendly while giant-DAG Mathlib declarations avoid
 thrashing without unbounded RSS growth. -/
 def insertClock {md : Mode} (ic : InternCache md) (base : Nat) (h : UInt32)
@@ -2174,7 +2319,7 @@ def insertClock {md : Mode} (ic : InternCache md) (base : Nat) (h : UInt32)
   match ic with
   | ⟨hs, vs, m, clk⟩ =>
     let cap := m.toNat + 1
-    if Nat.ble cap (clk.toNat * 32) && Nat.blt cap 524288 then
+    if Nat.ble cap (clk.toNat * 32) && Nat.blt cap 262144 then
       let newCap := cap * 2
       let dst0 : InternCache md :=
         { hashes := cfMkFillU32B newCap (0 : UInt32)
@@ -2799,8 +2944,8 @@ def hInstLevelParamsMemoGo {md : Mode} (ks : List LevelParam) (us : List Level)
             match ic1.internProj s i sub' with
             | ⟨res, ic2⟩ => ⟨res, true, sm1.setFlagSized e 0 res true, ic2⟩
 
-/-- 4-way set-associative `(recKey, ctorKey, List Level) → HExpr md` cache for
-level-instantiated recursor rule RHSs (avoids re-running `instLevelParamsC` on every ι step). -/
+/-- Growing open-addressed linear-probing `(recKey, ctorKey, List Level) → HExpr md` cache for
+level-instantiated recursor rule RHSs (doubles up to `131,072` slots at 50% load). -/
 structure RuleBodyCache (md : Mode) where
   hashes : Array UInt32
   keysR  : Array (Key md)
@@ -2808,7 +2953,7 @@ structure RuleBodyCache (md : Mode) where
   keysU  : Array (List Level)
   vals   : Array (HExpr md)
   mask   : UInt32
-  clock  : UInt32
+  live   : UInt32
 
 namespace RuleBodyCache
 
@@ -2820,92 +2965,110 @@ def empty {md : Mode} (pow2Cap : Nat := 4096) : RuleBodyCache md :=
     keysU  := cfMkFillLevelList cap
     vals   := cfMkFillHExpr cap
     mask   := UInt32.ofNat (cap - 1)
-    clock  := (0 : UInt32) }
+    live   := (0 : UInt32) }
+
+def probeGetLoop {md : Mode} (hs : Array UInt32) (kr kc : Array (Key md))
+    (ku : Array (List Level)) (vs : Array (HExpr md)) (m h : UInt32)
+    (rk ck : Key md) (us : List Level) : Nat → UInt32 → Option (HExpr md)
+  | 0, _ => none
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then none
+    else if sh == h && keyEqArr (kr.getD idx (.role .nat)) rk &&
+        keyEqArr (kc.getD idx (.role .nat)) ck && levelListEqFO (ku.getD idx []) us then
+      some (vs.getD idx HExpr.dummy)
+    else probeGetLoop hs kr kc ku vs m h rk ck us fuel ((slot + (1 : UInt32)) &&& m)
 
 @[inline] def get? {md : Mode} (c : RuleBodyCache md) (rk ck : Key md) (us : List Level) :
     Option (HExpr md) :=
   let h := hNonZeroHash32 (hMixHash (hMixHash (hHashKey rk) (hHashKey ck)) (hHashLevelList us))
-  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-  let i0 := base
-  if c.hashes.getD i0 (0 : UInt32) == h &&
-      keyEqArr (c.keysR.getD i0 (.role .nat)) rk &&
-      keyEqArr (c.keysC.getD i0 (.role .nat)) ck &&
-      levelListEqFO (c.keysU.getD i0 []) us then
-    some (c.vals.getD i0 HExpr.dummy)
-  else
-    let i1 := base + 1
-    if c.hashes.getD i1 (0 : UInt32) == h &&
-        keyEqArr (c.keysR.getD i1 (.role .nat)) rk &&
-        keyEqArr (c.keysC.getD i1 (.role .nat)) ck &&
-        levelListEqFO (c.keysU.getD i1 []) us then
-      some (c.vals.getD i1 HExpr.dummy)
+  probeGetLoop c.hashes c.keysR c.keysC c.keysU c.vals c.mask h rk ck us 16 (h &&& c.mask)
+
+def probeSetSlot {md : Mode} (hs : Array UInt32) (kr kc : Array (Key md))
+    (ku : Array (List Level)) (m h : UInt32) (rk ck : Key md) (us : List Level)
+    (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    let sh := hs.getD idx (0 : UInt32)
+    if sh == (0 : UInt32) then idx
+    else if sh == h && keyEqArr (kr.getD idx (.role .nat)) rk &&
+        keyEqArr (kc.getD idx (.role .nat)) ck && levelListEqFO (ku.getD idx []) us then idx
+    else probeSetSlot hs kr kc ku m h rk ck us fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def probeEmptySlot (hs : Array UInt32) (m : UInt32) (fallback : Nat) : Nat → UInt32 → Nat
+  | 0, _ => fallback
+  | fuel + 1, slot =>
+    let idx := slot.toNat
+    if hs.getD idx (0 : UInt32) == (0 : UInt32) then idx
+    else probeEmptySlot hs m fallback fuel ((slot + (1 : UInt32)) &&& m)
+
+def rehashPut {md : Mode} (dst : RuleBodyCache md) (h : UInt32) (rk ck : Key md)
+    (us : List Level) (v : HExpr md) : RuleBodyCache md :=
+  match dst with
+  | ⟨hs, kr, kc, ku, vs, m, lv⟩ =>
+    let startSlot := h &&& m
+    let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+    let idx := probeEmptySlot hs m fallback 16 startSlot
+    let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), kr.setIfInBounds idx rk, kc.setIfInBounds idx ck,
+     ku.setIfInBounds idx us, vs.setIfInBounds idx v, m, lv'⟩
+
+def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKr oldKc : Array (Key md))
+    (oldKu : Array (List Level)) (oldVs : Array (HExpr md)) :
+    Nat → Nat → RuleBodyCache md → RuleBodyCache md
+  | 0, _, dst => dst
+  | fuel + 1, i, dst =>
+    let sh := oldHs.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then
+      rehashLoop oldHs oldKr oldKc oldKu oldVs fuel (i + 1) dst
     else
-      let i2 := base + 2
-      if c.hashes.getD i2 (0 : UInt32) == h &&
-          keyEqArr (c.keysR.getD i2 (.role .nat)) rk &&
-          keyEqArr (c.keysC.getD i2 (.role .nat)) ck &&
-          levelListEqFO (c.keysU.getD i2 []) us then
-        some (c.vals.getD i2 HExpr.dummy)
-      else
-        let i3 := base + 3
-        if c.hashes.getD i3 (0 : UInt32) == h &&
-            keyEqArr (c.keysR.getD i3 (.role .nat)) rk &&
-            keyEqArr (c.keysC.getD i3 (.role .nat)) ck &&
-            levelListEqFO (c.keysU.getD i3 []) us then
-          some (c.vals.getD i3 HExpr.dummy)
-        else none
+      let dst1 := rehashPut dst sh (oldKr.getD i (.role .nat)) (oldKc.getD i (.role .nat))
+        (oldKu.getD i []) (oldVs.getD i HExpr.dummy)
+      rehashLoop oldHs oldKr oldKc oldKu oldVs fuel (i + 1) dst1
+
+@[noinline] def growAndPut {md : Mode} (hs : Array UInt32) (kr kc : Array (Key md))
+    (ku : Array (List Level)) (vs : Array (HExpr md)) (newCap : Nat) (h : UInt32)
+    (rk ck : Key md) (us : List Level) (v : HExpr md) : RuleBodyCache md :=
+  let dst0 := empty newCap
+  let dst1 := rehashLoop hs kr kc ku vs hs.size 0 dst0
+  rehashPut dst1 h rk ck us v
 
 @[inline] def set {md : Mode} (c : RuleBodyCache md) (rk ck : Key md) (us : List Level)
     (v : HExpr md) : RuleBodyCache md :=
   let h := hNonZeroHash32 (hMixHash (hMixHash (hHashKey rk) (hHashKey ck)) (hHashLevelList us))
   match c with
-  | ⟨hs, kr, kc, ku, vs, m, clk⟩ =>
-    let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
-    let i0 := base
-    let h0 := hs.getD i0 (0 : UInt32)
-    let idx :=
-      if h0 == (0 : UInt32) ||
-          (h0 == h && keyEqArr (kr.getD i0 (.role .nat)) rk &&
-           keyEqArr (kc.getD i0 (.role .nat)) ck && levelListEqFO (ku.getD i0 []) us) then i0
-      else
-        let i1 := base + 1
-        let h1 := hs.getD i1 (0 : UInt32)
-        if h1 == (0 : UInt32) ||
-            (h1 == h && keyEqArr (kr.getD i1 (.role .nat)) rk &&
-             keyEqArr (kc.getD i1 (.role .nat)) ck && levelListEqFO (ku.getD i1 []) us) then i1
-        else
-          let i2 := base + 2
-          let h2 := hs.getD i2 (0 : UInt32)
-          if h2 == (0 : UInt32) ||
-              (h2 == h && keyEqArr (kr.getD i2 (.role .nat)) rk &&
-               keyEqArr (kc.getD i2 (.role .nat)) ck && levelListEqFO (ku.getD i2 []) us) then i2
-          else
-            let i3 := base + 3
-            let h3 := hs.getD i3 (0 : UInt32)
-            if h3 == (0 : UInt32) ||
-                (h3 == h && keyEqArr (kr.getD i3 (.role .nat)) rk &&
-                 keyEqArr (kc.getD i3 (.role .nat)) ck && levelListEqFO (ku.getD i3 []) us) then i3
-            else base + (clk &&& (3 : UInt32)).toNat
-    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), kr.setIfInBounds idx rk, kc.setIfInBounds idx ck,
-     ku.setIfInBounds idx us, vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
+  | ⟨hs, kr, kc, ku, vs, m, lv⟩ =>
+    let cap := m.toNat + 1
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 131072 then
+      growAndPut hs kr kc ku vs (cap * 2) h rk ck us v
+    else
+      let startSlot := h &&& m
+      let fallback := ((startSlot + (lv &&& (15 : UInt32))) &&& m).toNat
+      let idx := probeSetSlot hs kr kc ku m h rk ck us fallback 16 startSlot
+      let lv' := if hs.getD idx (0 : UInt32) == (0 : UInt32) then lv + (1 : UInt32) else lv
+      ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), kr.setIfInBounds idx rk, kc.setIfInBounds idx ck,
+       ku.setIfInBounds idx us, vs.setIfInBounds idx v, m, lv'⟩
 
 end RuleBodyCache
 
 /-- Per-worker thread-local cache bundle kept warm across declarations in a batch.
 Zero `Std.HashMap`, zero `String`, zero `USize`, 100% `.packed`-compatible. -/
 structure CheckCache (md : Mode) where
-  whnfCoreC : ExprCache md
-  whnfC     : ExprCache md
-  inferC    : ExprCache md
-  inferIOC  : ExprCache md
-  annotC    : AnnotCache md
-  defeqC    : DefEqCache md
-  lvlEquivC : LvlEquivCache
-  constTyC  : ConstInstCache md
-  constValC : ConstInstCache md
-  ruleBodyC : RuleBodyCache md
-  substM    : SubstMemo md
-  internC   : InternCache md
+  whnfCoreC      : ExprCache md
+  whnfCoreCheapC : ExprCache md
+  whnfC          : ExprCache md
+  inferC         : ExprCache md
+  inferIOC       : ExprCache md
+  annotC         : AnnotCache md
+  defeqC         : DefEqCache md
+  lvlEquivC      : LvlEquivCache
+  constTyC       : ConstInstCache md
+  constValC      : ConstInstCache md
+  ruleBodyC      : RuleBodyCache md
+  substM         : SubstMemo md
+  internC        : InternCache md
 
 /-- Monomorphic result of a `CheckCache`-threaded substitution walk (zero error branch!). -/
 structure HSubstCacheRes (md : Mode) where
@@ -2916,18 +3079,19 @@ namespace CheckCache
 
 def empty {md : Mode} (whnfCap : Nat := 16384) (inferCap : Nat := 32768)
     (defeqCap : Nat := 32768) (constCap : Nat := 8192) : CheckCache md :=
-  { whnfCoreC := ExprCache.empty whnfCap
-    whnfC     := ExprCache.empty whnfCap
-    inferC    := ExprCache.empty inferCap
-    inferIOC  := ExprCache.empty (if Nat.blt inferCap 32 then inferCap else inferCap / 4)
-    annotC    := AnnotCache.empty (if Nat.blt inferCap 32 then inferCap else inferCap / 2)
-    defeqC    := DefEqCache.empty defeqCap
-    lvlEquivC := LvlEquivCache.empty 2048
-    constTyC  := ConstInstCache.empty constCap
-    constValC := ConstInstCache.empty (if Nat.blt constCap 32 then constCap else constCap / 2)
-    ruleBodyC := RuleBodyCache.empty (if Nat.blt constCap 32 then constCap else constCap / 4)
-    substM    := SubstMemo.empty (if Nat.blt inferCap 32 then inferCap else 8192)
-    internC   := InternCache.empty
+  { whnfCoreC      := ExprCache.empty whnfCap
+    whnfCoreCheapC := ExprCache.empty (if Nat.blt whnfCap 32 then whnfCap else whnfCap / 2)
+    whnfC          := ExprCache.empty whnfCap
+    inferC         := ExprCache.empty inferCap
+    inferIOC       := ExprCache.empty (if Nat.blt inferCap 32 then inferCap else inferCap / 4)
+    annotC         := AnnotCache.empty (if Nat.blt inferCap 32 then inferCap else inferCap / 2)
+    defeqC         := DefEqCache.empty defeqCap
+    lvlEquivC      := LvlEquivCache.empty 4096
+    constTyC       := ConstInstCache.empty constCap
+    constValC      := ConstInstCache.empty (if Nat.blt constCap 32 then constCap else constCap / 2)
+    ruleBodyC      := RuleBodyCache.empty (if Nat.blt constCap 32 then constCap else constCap / 4)
+    substM         := SubstMemo.empty (if Nat.blt inferCap 32 then inferCap else 8192)
+    internC        := InternCache.empty
       (if Nat.blt inferCap 512 then inferCap
        else if Nat.blt inferCap 4096 then 4096
        else 16384) }
@@ -2935,75 +3099,98 @@ def empty {md : Mode} (whnfCap : Nat := 16384) (inferCap : Nat := 32768)
 /-- Destructuring linear-RC cache updaters (drop outer `CheckCache` box BEFORE
 mutating inner `Array`s so `lean_array_fset` mutates in-place with RC=1, zero copy!). -/
 def setWhnfCore {md : Mode} : CheckCache md → HExpr md → HExpr md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
-    ⟨wc.set e v, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
+    ⟨wc.set e v, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+
+def setWhnfCoreCheap {md : Mode} : CheckCache md → HExpr md → HExpr md → CheckCache md
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
+    ⟨wc, wcc.set e v, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+
+def exprCacheSetList {md : Mode} (v : HExpr md) : List (HExpr md) → ExprCache md → ExprCache md
+  | [], m => m
+  | k :: ks, m => exprCacheSetList v ks (m.set k v)
+
+/-- Bulk linear-RC chain insert into `whnfCoreC` (and `whnfCoreCheapC` for cheap-safe keys). -/
+def storeWhnfCoreChain {md : Mode} (pend pendC : List (HExpr md)) (v : HExpr md) :
+    CheckCache md → CheckCache md
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    ⟨exprCacheSetList v pend wc, exprCacheSetList v pendC wcc,
+     wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+
+/-- Bulk linear-RC chain insert into `whnfC` for intermediate δ/Nat redexes. -/
+def storeWhnfChain {md : Mode} (pend : List (HExpr md)) (v : HExpr md) :
+    CheckCache md → CheckCache md
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    ⟨wc, wcc, exprCacheSetList v pend wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
 
 def setWhnf {md : Mode} : CheckCache md → HExpr md → HExpr md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
-    ⟨wc, wf.set e v, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
+    ⟨wc, wcc, wf.set e v, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
 
 def setInfer {md : Mode} : CheckCache md → HExpr md → HExpr md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
-    ⟨wc, wf, inf.set e v, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
+    ⟨wc, wcc, wf, inf.set e v, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
 
 def setInferIO {md : Mode} : CheckCache md → HExpr md → HExpr md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
-    ⟨wc, wf, inf, iio.set e v, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v =>
+    ⟨wc, wcc, wf, inf, iio.set e v, ann, deq, lvl, cty, cval, rb, sm, ic⟩
 
 def setAnnot {md : Mode} : CheckCache md → HExpr md → HExpr md → Bool → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v, ch =>
-    ⟨wc, wf, inf, iio, ann.set e v ch, deq, lvl, cty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, e, v, ch =>
+    ⟨wc, wcc, wf, inf, iio, ann.set e v ch, deq, lvl, cty, cval, rb, sm, ic⟩
 
 def setDefeq {md : Mode} : CheckCache md → HExpr md → HExpr md → Bool → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, a, b, r =>
-    ⟨wc, wf, inf, iio, ann, deq.set a b r, lvl, cty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, a, b, r =>
+    ⟨wc, wcc, wf, inf, iio, ann, deq.set a b r, lvl, cty, cval, rb, sm, ic⟩
 
 def setLvlEquiv {md : Mode} : CheckCache md → Level → Level → Bool → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, u, v, r =>
-    ⟨wc, wf, inf, iio, ann, deq, lvl.set u v r, cty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, u, v, r =>
+    ⟨wc, wcc, wf, inf, iio, ann, deq, lvl.set u v r, cty, cval, rb, sm, ic⟩
 
 def setConstTy {md : Mode} : CheckCache md → Key md → List Level → HExpr md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, k, us, ty =>
-    ⟨wc, wf, inf, iio, ann, deq, lvl, cty.set k us ty, cval, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, k, us, ty =>
+    ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty.set k us ty, cval, rb, sm, ic⟩
 
 def setConstVal {md : Mode} : CheckCache md → Key md → List Level → HExpr md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, k, us, v =>
-    ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval.set k us v, rb, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, k, us, v =>
+    ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval.set k us v, rb, sm, ic⟩
 
 def setRuleBody {md : Mode} : CheckCache md → Key md → Key md → List Level → HExpr md → CheckCache md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, rk, ck, us, v =>
-    ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb.set rk ck us v, sm, ic⟩
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, rk, ck, us, v =>
+    ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb.set rk ck us v, sm, ic⟩
 
-@[inline] def bumpIntern {md : Mode} (c : CheckCache md) : CheckCache md := c
+@[inline] def bumpIntern {md : Mode} : CheckCache md → CheckCache md
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic.bump⟩
 
 @[inline] def internAppC {md : Mode} : CheckCache md → HExpr md → HExpr md → HSubstCacheRes md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, f, a =>
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, f, a =>
     match ic.internApp f a with
-    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 @[inline] def internLamC {md : Mode} :
     CheckCache md → HExpr md → HExpr md → BinderMeta → HSubstCacheRes md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, ty, b, bm =>
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, ty, b, bm =>
     match ic.internLam ty b bm with
-    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 @[inline] def internForallEC {md : Mode} :
     CheckCache md → HExpr md → HExpr md → BinderMeta → HSubstCacheRes md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, ty, b, bm =>
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, ty, b, bm =>
     match ic.internForallE ty b bm with
-    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 @[inline] def internProjC {md : Mode} :
     CheckCache md → Key md → Nat → HExpr md → HSubstCacheRes md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, s, i, sub =>
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, s, i, sub =>
     match ic.internProj s i sub with
-    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 @[inline] def internFVarC {md : Mode} :
     CheckCache md → Nat → HExpr md → HSubstCacheRes md
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, idx, ty =>
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, idx, ty =>
     match ic.internFVar idx ty with
-    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+    | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 def mkAppNGo {md : Mode} (f : HExpr md) : List (HExpr md) → InternCache md → HInternRes md
   | [], ic => ⟨f, ic⟩
@@ -3017,9 +3204,9 @@ def mkAppNGo {md : Mode} (f : HExpr md) : List (HExpr md) → InternCache md →
   | [] => ⟨f, c⟩
   | _ :: _ =>
     match c with
-    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match mkAppNGo f args ic with
-      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 def mkAppNArrRevGo {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md)) :
     Nat → InternCache md → HInternRes md
@@ -3033,9 +3220,9 @@ def mkAppNArrRevGo {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md)) :
   if Nat.beq argsRev.size 0 then ⟨f, c⟩
   else
     match c with
-    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match mkAppNArrRevGo f argsRev argsRev.size ic with
-      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 @[inline] def mkAppNArrRevDropC {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md))
     (need : Nat) (c : CheckCache md) : HSubstCacheRes md :=
@@ -3043,9 +3230,9 @@ def mkAppNArrRevGo {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md)) :
   if Nat.beq rem 0 then ⟨f, c⟩
   else
     match c with
-    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match mkAppNArrRevGo f argsRev rem ic with
-      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
+      | ⟨v, ic'⟩ => ⟨v, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic'⟩⟩
 
 /-- Small-term O(1)-indexed array substitution (`fvs` stored outermost-first, i.e. reverse of `subsRev`). -/
 def hInstArrClosedGo {md : Mode} (fvs : Array (HExpr md)) (d : Nat) (e : HExpr md) : HExpr md :=
@@ -3144,6 +3331,111 @@ def hInstArrClosedMemoGo {md : Mode} (fvs : Array (HExpr md)) (d : Nat) (e : HEx
             match ic1.internProj s i sub' with
             | ⟨res, ic2⟩ => ⟨res, true, sm1.setFlagSized e d res true, ic2⟩
 
+/-- Small-term O(1)-indexed array-slice substitution over `argsRev[base .. base + count - 1]`
+(innermost-first, semantics identical to `hInstListClosed e ((argsRev.toList.drop base).take count) d`). -/
+def hInstArrRevRangeGo {md : Mode} (argsRev : Array (HExpr md)) (base count : Nat)
+    (d : Nat) (e : HExpr md) : HExpr md :=
+  if Nat.ble (HExpr.bvarBound e) d then e
+  else
+    match e with
+    | .bvar _ _ i =>
+      let rel := i - d
+      if Nat.blt rel count then argsRev.getD (base + rel) HExpr.dummy
+      else HExpr.mkBVar (d + (rel - count))
+    | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => e
+    | .app _ _ f a =>
+      HExpr.mkApp (hInstArrRevRangeGo argsRev base count d f)
+        (hInstArrRevRangeGo argsRev base count d a)
+    | .lam _ _ ty b bm =>
+      HExpr.mkLam (hInstArrRevRangeGo argsRev base count d ty)
+        (hInstArrRevRangeGo argsRev base count (d + 1) b) bm
+    | .forallE _ _ ty b bm =>
+      HExpr.mkForallE (hInstArrRevRangeGo argsRev base count d ty)
+        (hInstArrRevRangeGo argsRev base count (d + 1) b) bm
+    | .letE _ _ ty val b lm =>
+      HExpr.mkLetE (hInstArrRevRangeGo argsRev base count d ty)
+        (hInstArrRevRangeGo argsRev base count d val)
+        (hInstArrRevRangeGo argsRev base count (d + 1) b) lm
+    | .proj _ _ s i sub => HExpr.mkProj s i (hInstArrRevRangeGo argsRev base count d sub)
+
+/-- Pointer-preserving, hash-consing DAG-memoized O(1)-array-slice substitution over
+`argsRev[base .. base + count - 1]` (zero `List` allocation, zero `Array` copy). -/
+def hInstArrRevRangeMemoGo {md : Mode} (argsRev : Array (HExpr md)) (base count : Nat)
+    (d : Nat) (e : HExpr md) (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
+  if Nat.ble (HExpr.bvarBound e) d then ⟨e, false, sm, ic⟩
+  else if hIsSmallMeta e.metaW then ⟨hInstArrRevRangeGo argsRev base count d e, true, sm, ic⟩
+  else
+    match e with
+    | .bvar _ _ i =>
+      if Nat.blt i d then ⟨e, false, sm, ic⟩
+      else
+        let rel := i - d
+        if Nat.blt rel count then
+          ⟨argsRev.getD (base + rel) HExpr.dummy, true, sm, ic⟩
+        else
+          ⟨HExpr.mkBVar (d + (rel - count)), true, sm, ic⟩
+    | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨e, false, sm, ic⟩
+    | .app _ _ f a =>
+      match sm.getHitSized e d with
+      | .hit val ch => ⟨val, ch, sm, ic⟩
+      | .miss =>
+        match hInstArrRevRangeMemoGo argsRev base count d f sm ic with
+        | ⟨f', chF, sm1, ic1⟩ =>
+          match hInstArrRevRangeMemoGo argsRev base count d a sm1 ic1 with
+          | ⟨a', chA, sm2, ic2⟩ =>
+            if !chF && !chA then ⟨e, false, sm2.setFlagSized e d e false, ic2⟩
+            else
+              match ic2.internApp f' a' with
+              | ⟨res, ic3⟩ => ⟨res, true, sm2.setFlagSized e d res true, ic3⟩
+    | .lam _ _ ty b bm =>
+      match sm.getHitSized e d with
+      | .hit val ch => ⟨val, ch, sm, ic⟩
+      | .miss =>
+        match hInstArrRevRangeMemoGo argsRev base count d ty sm ic with
+        | ⟨ty', chT, sm1, ic1⟩ =>
+          match hInstArrRevRangeMemoGo argsRev base count (d + 1) b sm1 ic1 with
+          | ⟨b', chB, sm2, ic2⟩ =>
+            if !chT && !chB then ⟨e, false, sm2.setFlagSized e d e false, ic2⟩
+            else
+              match ic2.internLam ty' b' bm with
+              | ⟨res, ic3⟩ => ⟨res, true, sm2.setFlagSized e d res true, ic3⟩
+    | .forallE _ _ ty b bm =>
+      match sm.getHitSized e d with
+      | .hit val ch => ⟨val, ch, sm, ic⟩
+      | .miss =>
+        match hInstArrRevRangeMemoGo argsRev base count d ty sm ic with
+        | ⟨ty', chT, sm1, ic1⟩ =>
+          match hInstArrRevRangeMemoGo argsRev base count (d + 1) b sm1 ic1 with
+          | ⟨b', chB, sm2, ic2⟩ =>
+            if !chT && !chB then ⟨e, false, sm2.setFlagSized e d e false, ic2⟩
+            else
+              match ic2.internForallE ty' b' bm with
+              | ⟨res, ic3⟩ => ⟨res, true, sm2.setFlagSized e d res true, ic3⟩
+    | .letE _ _ ty val b lm =>
+      match sm.getHitSized e d with
+      | .hit val ch => ⟨val, ch, sm, ic⟩
+      | .miss =>
+        match hInstArrRevRangeMemoGo argsRev base count d ty sm ic with
+        | ⟨ty', chT, sm1, ic1⟩ =>
+          match hInstArrRevRangeMemoGo argsRev base count d val sm1 ic1 with
+          | ⟨val', chV, sm2, ic2⟩ =>
+            match hInstArrRevRangeMemoGo argsRev base count (d + 1) b sm2 ic2 with
+            | ⟨b', chB, sm3, ic3⟩ =>
+              if !chT && !chV && !chB then ⟨e, false, sm3.setFlagSized e d e false, ic3⟩
+              else
+                match ic3.internLetE ty' val' b' lm with
+                | ⟨res, ic4⟩ => ⟨res, true, sm3.setFlagSized e d res true, ic4⟩
+    | .proj _ _ s i sub =>
+      match sm.getHitSized e d with
+      | .hit val ch => ⟨val, ch, sm, ic⟩
+      | .miss =>
+        match hInstArrRevRangeMemoGo argsRev base count d sub sm ic with
+        | ⟨sub', chS, sm1, ic1⟩ =>
+          if !chS then ⟨e, false, sm1.setFlagSized e d e false, ic1⟩
+          else
+            match ic1.internProj s i sub' with
+            | ⟨res, ic2⟩ => ⟨res, true, sm1.setFlagSized e d res true, ic2⟩
+
 /-- O(1)-bounded check (at most `rem` elements) that all entries have small metadata. -/
 def hListSmallBounded {md : Mode} : Nat → List (HExpr md) → Bool
   | _, [] => true
@@ -3171,9 +3463,9 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
     | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨e, c⟩
     | _ =>
       match c with
-      | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
         match hInst1MemoGo v d e sm.bump ic with
-        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
 
 /-- Linear-RC `CheckCache`-threaded hybrid hash-consing DAG-memoized `hInstListClosed`:
 - O(1)-bounded small-meta fast path (`≤ 8` small values) skips `SubstMemo.bump` while keeping
@@ -3198,19 +3490,19 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
       | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨e, c⟩
       | _ =>
         match c with
-        | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+        | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
           match rest with
           | [] =>
             match hInst1MemoGo v d e sm.bump ic with
-            | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+            | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
           | _ :: _ =>
             if hListLongerThan 16 rest then
               let fvs := vs.reverse.toArray
               match hInstArrClosedMemoGo fvs d e sm.bump ic with
-              | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+              | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
             else
               match hInstListClosedMemoGo vs d e sm.bump ic with
-              | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+              | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
 
 /-- Linear-RC `CheckCache`-threaded O(1)-array substitution for binder telescopes & spines
 (`fvs` stored outermost-first, semantics identical to `instListClosedC e fvs.toList.reverse d`). -/
@@ -3230,9 +3522,32 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
     | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨e, c⟩
     | _ =>
       match c with
-      | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
         match hInstArrClosedMemoGo fvs d e sm.bump ic with
-        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+
+/-- Linear-RC `CheckCache`-threaded O(1)-array-slice substitution over `argsRev[base..base+count)`
+(zero `List` allocation, zero `Array` copy, skips `SubstMemo.bump` on small bodies!). -/
+@[inline] def instArrRevRangeC {md : Mode} (e : HExpr md) (argsRev : Array (HExpr md))
+    (base count d : Nat) (c : CheckCache md) : HSubstCacheRes md :=
+  if Nat.beq count 0 || Nat.ble (HExpr.bvarBound e) d then ⟨e, c⟩
+  else if Nat.beq count 1 then c.inst1C e (argsRev.getD base HExpr.dummy) d
+  else if hIsSmallMeta e.metaW then ⟨hInstArrRevRangeGo argsRev base count d e, c⟩
+  else
+    match e with
+    | .bvar _ _ i =>
+      if Nat.blt i d then ⟨e, c⟩
+      else
+        let rel := i - d
+        if Nat.blt rel count then ⟨argsRev.getD (base + rel) HExpr.dummy, c⟩
+        else ⟨HExpr.mkBVar (d + (rel - count)), c⟩
+    | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨e, c⟩
+    | _ =>
+      match c with
+      | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+        match hInstArrRevRangeMemoGo argsRev base count d e sm.bump ic with
+        | ⟨val, _, sm', ic'⟩ =>
+          ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
 
 /-- Linear-RC `CheckCache`-threaded hash-consing DAG-memoized `hAbstract1`
 (fast-paths small `< 16`-node terms with zero `SubstMemo.bump`!). -/
@@ -3246,9 +3561,9 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
     | .fvar _ _ idx _ => if Nat.beq idx d then ⟨HExpr.mkBVar k, c⟩ else ⟨e, c⟩
     | _ =>
       match c with
-      | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
         match hAbstract1MemoGo d k e sm.bump ic with
-        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
 
 /-- Linear-RC `CheckCache`-threaded hash-consing DAG-memoized `hAbstractRange`
 (fast-paths small `< 16`-node terms with zero `SubstMemo.bump`!). -/
@@ -3266,9 +3581,9 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
       if Nat.ble d idx && Nat.blt idx hi then ⟨HExpr.mkBVar (ch + (hi - 1 - idx)), c⟩ else ⟨e, c⟩
     | _ =>
       match c with
-      | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
         match hAbstractRangeMemoGo d (d + k) ch e sm.bump ic with
-        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+        | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
 
 /-- Linear-RC `CheckCache`-threaded hash-consing DAG-memoized `hInstLevelParams`
 (fast-paths small `< 16`-node terms with zero `SubstMemo.bump`!). -/
@@ -3290,9 +3605,9 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
         if levelListEqFO vs' vs then ⟨e, c⟩ else ⟨HExpr.mkConst n vs', c⟩
       | _ =>
         match c with
-        | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+        | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
           match hInstLevelParamsMemoGo ks us e sm.bump ic with
-          | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
+          | ⟨val, _, sm', ic'⟩ => ⟨val, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic'⟩⟩
 
 end CheckCache
 
@@ -3526,9 +3841,9 @@ def hCheckFvarLeavesListMemoGo {md : Mode} (allowed : List (Nat × HExpr md)) :
   else if Nat.beq (HExpr.fvarBound e) 0 then ⟨true, c⟩
   else
     match c with
-    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match hFvarTypesWscopedMemoGo 0 e sm.bump with
-      | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
+      | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
 
 /-- O(DAG size) linear-RC `CheckCache`-threaded `hExprListWscoped`. -/
 @[inline] def hExprListWscopedC {md : Mode} (d : Nat) (es : List (HExpr md)) (c : CheckCache md) :
@@ -3536,9 +3851,9 @@ def hCheckFvarLeavesListMemoGo {md : Mode} (allowed : List (Nat × HExpr md)) :
   if hExprListAllFvarClosed es then ⟨true, c⟩
   else
     match c with
-    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match hFvarTypesWscopedListMemoGo d es sm.bump with
-      | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
+      | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
 
 /-- O(|DAG(target)| + |DAG(es)|) linear-RC `CheckCache`-threaded `hExprListFvarLeavesSub`. -/
 @[inline] def hExprListFvarLeavesSubC {md : Mode} (target : HExpr md) (es : List (HExpr md))
@@ -3547,11 +3862,11 @@ def hCheckFvarLeavesListMemoGo {md : Mode} (allowed : List (Nat × HExpr md)) :
   else if Nat.beq (HExpr.fvarBound target) 0 then ⟨false, c⟩
   else
     match c with
-    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match hCollectFvarLeavesMemoGo 0 target [] sm.bump with
       | ⟨leaves, sm1⟩ =>
         match hCheckFvarLeavesListMemoGo leaves es sm1.bump with
-        | ⟨ok, sm2⟩ => ⟨ok, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm2, ic⟩⟩
+        | ⟨ok, sm2⟩ => ⟨ok, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm2, ic⟩⟩
 
 /-! ## `HConstInfo` and immortal read-only `FinalHEnv` (O(1) role array + flat `KeyTable`) -/
 
@@ -3613,13 +3928,24 @@ structure HProjTable (md : Mode) where
   guards      : List Level
   off         : Nat
 
+@[inline] def hCtorInduct? {md : Mode} (ty : HExpr md) : Option (Key md) :=
+  match hGetAppFn (hPiResult ty) with
+  | .const _ _ T _ => some T
+  | _ => none
+
+@[inline] def hRecRulesIsK {md : Mode} : List (HRecRule md) → Bool
+  | [rl] => rl.k
+  | _ => false
+
 inductive HConstInfo (md : Mode) where
   | axiomInfo (val : HConstantVal md)
   | defnInfo  (val : HConstantVal md) (value : HExpr md) (hint : ReducibilityHint)
   | thmInfo   (val : HConstantVal md) (value : HExpr md)
   | indInfo   (val : HConstantVal md) (caps : IndCaps md)
   | ctorInfo  (val : HConstantVal md) (numParams numFields : Nat)
-  | recInfo   (val : HConstantVal md) (majorIdx ruleParams : Nat) (rules : List (HRecRule md))
+      (induct : Option (Key md)) (slotsNever : Bool)
+  | recInfo   (val : HConstantVal md) (majorIdx ruleParams : Nat)
+      (rules : List (HRecRule md)) (isK : Bool)
   | projInfo  (tbl : HProjTable md)
 
 def HConstantVal.toConstantVal {md : Mode} (cv : HConstantVal md) : ConstantVal md :=
@@ -3686,12 +4012,12 @@ instance {md : Mode} : Inhabited (HConstInfo md) := ⟨HConstInfo.dummy⟩
 
 def HConstInfo.name {md : Mode} : HConstInfo md → Key md
   | .axiomInfo cv | .defnInfo cv _ _ | .thmInfo cv _ | .indInfo cv _
-  | .ctorInfo cv _ _ | .recInfo cv _ _ _ => cv.name
+  | .ctorInfo cv _ _ _ _ | .recInfo cv _ _ _ _ => cv.name
   | .projInfo tbl => projTableName tbl.structName
 
 def HConstInfo.toConstantVal {md : Mode} : HConstInfo md → HConstantVal md
   | .axiomInfo cv | .defnInfo cv _ _ | .thmInfo cv _ | .indInfo cv _
-  | .ctorInfo cv _ _ | .recInfo cv _ _ _ => cv
+  | .ctorInfo cv _ _ _ _ | .recInfo cv _ _ _ _ => cv
   | .projInfo tbl => ⟨projTableName tbl.structName, tbl.levelParams, HExpr.mkSort (.succ .zero)⟩
 
 def HConstInfo.isTowerEntry {md : Mode} : HConstInfo md → Bool
@@ -3702,8 +4028,8 @@ def HConstInfo.toConstInfo {md : Mode} : HConstInfo md → ConstantInfo md
   | .defnInfo cv v h => .defnInfo cv.toConstantVal v.toExpr h
   | .thmInfo cv v => .thmInfo cv.toConstantVal v.toExpr
   | .indInfo cv caps => .indInfo cv.toConstantVal caps
-  | .ctorInfo cv nP nF => .ctorInfo cv.toConstantVal nP nF
-  | .recInfo cv mI rP rs => .recInfo cv.toConstantVal mI rP (HRecRule.toList rs)
+  | .ctorInfo cv nP nF _ _ => .ctorInfo cv.toConstantVal nP nF
+  | .recInfo cv mI rP rs _ => .recInfo cv.toConstantVal mI rP (HRecRule.toList rs)
   | .projInfo tbl => .projInfo tbl.toProjTable
 
 def HConstInfo.ofConstInfo {md : Mode} : ConstantInfo md → HConstInfo md
@@ -3711,8 +4037,12 @@ def HConstInfo.ofConstInfo {md : Mode} : ConstantInfo md → HConstInfo md
   | .defnInfo cv v h => .defnInfo (HConstantVal.ofConstantVal cv) (HExpr.ofExpr v) h
   | .thmInfo cv v => .thmInfo (HConstantVal.ofConstantVal cv) (HExpr.ofExpr v)
   | .indInfo cv caps => .indInfo (HConstantVal.ofConstantVal cv) caps
-  | .ctorInfo cv nP nF => .ctorInfo (HConstantVal.ofConstantVal cv) nP nF
-  | .recInfo cv mI rP rs => .recInfo (HConstantVal.ofConstantVal cv) mI rP (HRecRule.ofList rs)
+  | .ctorInfo cv nP nF =>
+    let cvH := HConstantVal.ofConstantVal cv
+    .ctorInfo cvH nP nF (hCtorInduct? cvH.type) (hSlotsNever cvH.type (nP + nF))
+  | .recInfo cv mI rP rs =>
+    let rsH := HRecRule.ofList rs
+    .recInfo (HConstantVal.ofConstantVal cv) mI rP rsH (hRecRulesIsK rsH)
   | .projInfo tbl => .projInfo (HProjTable.ofProjTable tbl)
 
 /-! ## Open-addressed flat `KeyTable md` (distinct 7-field arity from worker caches!) -/
@@ -3992,11 +4322,11 @@ def hNatIndOk {md : Mode} : Option (HConstInfo md) → Bool
   | _ => false
 
 def hNatZeroOk {md : Mode} : Option (HConstInfo md) → Bool
-  | some (.ctorInfo cv _ _) => cv.levelParams.isEmpty && hIsConstNil natName cv.type
+  | some (.ctorInfo cv _ _ _ _) => cv.levelParams.isEmpty && hIsConstNil natName cv.type
   | _ => false
 
 def hNatSuccOk {md : Mode} : Option (HConstInfo md) → Bool
-  | some (.ctorInfo cv _ _) =>
+  | some (.ctorInfo cv _ _ _ _) =>
     cv.levelParams.isEmpty &&
     match cv.type with
     | .forallE _ _ dom body _ => hIsConstNil natName dom && hIsConstNil natName body
@@ -4080,7 +4410,7 @@ def punitReadyAt {md : Mode} (ctx : FinalHEnv md) (limit : Nat) : Bool :=
   (match ctx.indexedFind? limit punitName with
     | some (.indInfo _ _) => true | _ => false) &&
   (match ctx.indexedFind? limit punitRecName with
-    | some (.recInfo _ mI rP [r]) => Nat.beq mI rP && Nat.beq r.nfields 0
+    | some (.recInfo _ mI rP [r] _) => Nat.beq mI rP && Nat.beq r.nfields 0
     | _ => false)
 
 /-- Refresh monotone capability flags at `limit` (pointer-preserving once all three are `true`). -/
@@ -4124,5 +4454,1013 @@ def ofEnvAndPlanned {md : Mode} (natOps : Bool) (env₀ : Env md)
   | .aux _ _ => ctx.table.internKey k
 
 end FinalHEnv
+
+/-! ## Harvested Open-Addressed `ArenaMap64` & SoA `LevelArena` / `ExprArena` / `DualArena`
+
+Harvested from `IxCK/Experimental/X86/{Table,Arena}.lean` for both native Lean
+(`leanc -O3`) and certified `IxCC` x86-64 (`--nat-cells`) execution:
+* `ArenaMap64`: growing open-addressed `.packed .w64 -> .w32` hash table with
+  overflow-guarded doubling (`cap < 2^30`), zero `USize`, zero `UInt64.<`.
+* `LevelArena`: hash-consed SoA universe level arena storing packed 3-bit flags
+  (`hasParam | alwaysZero | neverZero`) for O(1) semantic queries.
+* `ExprArena md`: lossless hash-consed SoA expression DAG arena parameterized by
+  `Mode` (preserving exact `Key md`, `BinderMeta`, `LetMeta`, and packed UTF-8 bytes).
+* `DualArena md`: immutable shared Phase-A base (`envLevels`, `envExprs`) +
+  thread-local Phase-B overlay (`locLevels`, `locExprs`) with proved monotonicity.
+-/
+
+/-- Sentinel marking an empty `UInt32` slot or arena hash-cons miss (`2^32 - 1`). -/
+def notFound32 : UInt32 := 0xFFFFFFFF
+
+/-- Sentinel marking an empty `UInt64` slot (`2^63 - 1`, strictly `< 2^63`). -/
+def emptyKey64 : UInt64 := 0x7FFFFFFFFFFFFFFF
+
+/-- O(1) `UInt32` strict-less comparison via `Nat.blt` (`--nat-cells` safe). -/
+@[inline] def arenaU32Lt (a b : UInt32) : Bool :=
+  Nat.blt a.toNat b.toNat
+
+/-- High-avalanche 64→32 bit mixer using `< 2^63` odd multipliers (`--nat-cells` safe). -/
+@[inline] def arenaHash64 (k : UInt64) : UInt32 :=
+  let x := k ^^^ (k >>> (30 : UInt64))
+  let x := x * hHashMul1
+  let x := x ^^^ (x >>> (27 : UInt64))
+  let x := x * hHashMul2
+  let x := x ^^^ (x >>> (31 : UInt64))
+  x.toUInt32
+
+/-- Pack a 4-bit tag (`< 16`) and two `< 2^29` `UInt32` IDs into one `< 2^63` `UInt64` key. -/
+@[inline] def packTagPair32 (tag : UInt8) (a b : UInt32) : UInt64 :=
+  let hi := ((tag.toUInt64 &&& (0x0F : UInt64)) <<< (58 : UInt64)) |||
+            ((a.toUInt64 &&& (0x1FFFFFFF : UInt64)) <<< (29 : UInt64))
+  hi ||| (b.toUInt64 &&& (0x1FFFFFFF : UInt64))
+
+/-- Pack a 4-bit tag (`< 15`) and a 58-bit hash into one `< 2^63` `UInt64` key
+disjoint from `emptyKey64` (`0x7FFFFFFFFFFFFFFF`). -/
+@[inline] def packTagHash58 (tag : UInt8) (h : UInt64) : UInt64 :=
+  ((tag.toUInt64 &&& (0x0F : UInt64)) <<< (58 : UInt64)) ||| (h &&& (0x03FFFFFFFFFFFFFF : UInt64))
+
+/-- Growing open-addressed linear-probing `UInt64 → UInt32` hash table backed by
+`.packed .w64` / `.packed .w32` arrays (zero `USize`, zero `UInt64.<`, overflow-guarded). -/
+structure ArenaMap64 where
+  keys : Array UInt64
+  vals : Array UInt32
+  len  : UInt32
+  cap  : UInt32
+  mask : UInt32
+  deriving Inhabited
+
+namespace ArenaMap64
+
+/-- Create an empty `ArenaMap64` with power-of-two capacity `cap` (clamped to `≥ 8`). -/
+def empty (cap : Nat := 64) : ArenaMap64 :=
+  let c := if Nat.blt cap 8 then 8 else cap
+  let c32 := UInt32.ofNat c
+  { keys := cfMkFillU64 c emptyKey64
+    vals := cfMkFillU32 c notFound32
+    len  := (0 : UInt32)
+    cap  := c32
+    mask := c32 - (1 : UInt32) }
+
+def probeGetLoop (keys : Array UInt64) (vals : Array UInt32) (mask : UInt32) (k : UInt64) :
+    Nat → UInt32 → UInt32
+  | 0, _ => notFound32
+  | fuel + 1, idx =>
+    let i := idx.toNat
+    let cur := (keys.getD i emptyKey64) ||| (0 : UInt64)
+    if cur == emptyKey64 then notFound32
+    else if cur == k then (vals.getD i notFound32) ||| (0 : UInt32)
+    else probeGetLoop keys vals mask k fuel ((idx + (1 : UInt32)) &&& mask)
+
+/-- Lookup `k`, returning `notFound32` on miss (zero `Option` allocation). -/
+@[inline] def getRaw (m : ArenaMap64) (k : UInt64) : UInt32 :=
+  if k == emptyKey64 then notFound32
+  else
+    let idx : UInt32 := arenaHash64 k &&& m.mask
+    probeGetLoop m.keys m.vals m.mask k m.cap.toNat idx
+
+/-- Lookup `k` as `Option UInt32`. -/
+@[inline] def get? (m : ArenaMap64) (k : UInt64) : Option UInt32 :=
+  let v := m.getRaw k
+  if v == notFound32 then none else some v
+
+def probeInsertLoop (keys : Array UInt64) (vals : Array UInt32) (mask cap : UInt32)
+    (k : UInt64) (v : UInt32) :
+    Nat → UInt32 → UInt32 → ArenaMap64
+  | 0, _, len => { keys, vals, len, cap, mask }
+  | fuel + 1, idx, len =>
+    let i := idx.toNat
+    let cur := (keys.getD i emptyKey64) ||| (0 : UInt64)
+    if cur == emptyKey64 then
+      { keys := keys.setIfInBounds i (k ||| (0 : UInt64))
+        vals := vals.setIfInBounds i (v ||| (0 : UInt32))
+        len  := len + (1 : UInt32)
+        cap, mask }
+    else if cur == k then
+      { keys, vals := vals.setIfInBounds i (v ||| (0 : UInt32)), len, cap, mask }
+    else
+      probeInsertLoop keys vals mask cap k v fuel ((idx + (1 : UInt32)) &&& mask) len
+
+def rehashLoop (oldKeys : Array UInt64) (oldVals : Array UInt32)
+    (oldCap newCap newMask : UInt32) :
+    Nat → Nat → Array UInt64 → Array UInt32 → UInt32 → ArenaMap64
+  | 0, _, nkeys, nvals, nlen =>
+    { keys := nkeys, vals := nvals, len := nlen, cap := newCap, mask := newMask }
+  | fuel + 1, i, nkeys, nvals, nlen =>
+    if Nat.ble oldCap.toNat i then
+      { keys := nkeys, vals := nvals, len := nlen, cap := newCap, mask := newMask }
+    else
+      let k := (oldKeys.getD i emptyKey64) ||| (0 : UInt64)
+      if k == emptyKey64 then
+        rehashLoop oldKeys oldVals oldCap newCap newMask fuel (i + 1) nkeys nvals nlen
+      else
+        let v := (oldVals.getD i (0 : UInt32)) ||| (0 : UInt32)
+        let idx : UInt32 := arenaHash64 k &&& newMask
+        let ⟨nk', nv', nl', _, _⟩ :=
+          probeInsertLoop nkeys nvals newMask newCap k v newCap.toNat idx nlen
+        rehashLoop oldKeys oldVals oldCap newCap newMask fuel (i + 1) nk' nv' nl'
+
+/-- Double capacity and reinsert all live entries (overflow-guarded at `2^30`). -/
+def rehash (m : ArenaMap64) : ArenaMap64 :=
+  if !Nat.blt m.cap.toNat 0x40000000 then m
+  else
+    let ⟨oldKeys, oldVals, _, oldCap, _⟩ := m
+    let newCap : UInt32 := oldCap * (2 : UInt32)
+    let newMask : UInt32 := newCap - (1 : UInt32)
+    let nkeys := cfMkFillU64 newCap.toNat emptyKey64
+    let nvals := cfMkFillU32 newCap.toNat notFound32
+    rehashLoop oldKeys oldVals oldCap newCap newMask oldCap.toNat 0 nkeys nvals (0 : UInt32)
+
+/-- Insert or overwrite `(k, v)` with 62.5% load-factor growth (linear in-place update). -/
+def insert (m : ArenaMap64) (k : UInt64) (v : UInt32) : ArenaMap64 :=
+  let k := k ||| (0 : UInt64)
+  let v := v ||| (0 : UInt32)
+  if k == emptyKey64 then m
+  else
+    let m1 := if Nat.ble (m.cap.toNat * 5) ((m.len.toNat + 1) * 8) then m.rehash else m
+    let ⟨keys, vals, len, cap, mask⟩ := m1
+    let idx : UInt32 := arenaHash64 k &&& mask
+    probeInsertLoop keys vals mask cap k v cap.toNat idx len
+
+end ArenaMap64
+
+/-! ### SoA Hash-Consed `LevelArena` -/
+
+abbrev ArenaLevelId := UInt32
+abbrev ArenaExprId  := UInt32
+
+def ltagZero  : UInt8 := 0
+def ltagSucc  : UInt8 := 1
+def ltagMax   : UInt8 := 2
+def ltagIMax  : UInt8 := 3
+def ltagParam : UInt8 := 4
+
+def lflagHasParam   : UInt8 := 1
+def lflagAlwaysZero : UInt8 := 2
+def lflagNeverZero  : UInt8 := 4
+
+@[inline] def packLvlFlags (hp az nz : Bool) : UInt8 :=
+  (if hp then lflagHasParam else 0) |||
+  (if az then lflagAlwaysZero else 0) |||
+  (if nz then lflagNeverZero else 0)
+
+/-- Structure-of-Arrays hash-consed universe level arena.
+When created via `LevelArena.empty`, slot `0` is always `.zero`.
+`flags` stores packed 3-bit flags (`hasParam | alwaysZero | neverZero`) for O(1) queries. -/
+structure LevelArena where
+  tags  : Array UInt8
+  arg0  : Array UInt32
+  arg1  : Array UInt32
+  flags : Array UInt8
+  hc    : ArenaMap64
+  deriving Inhabited
+
+namespace LevelArena
+
+/-- Empty local overlay arena (zero pre-inserted nodes). -/
+def emptyLocal (cap : Nat := 32) : LevelArena :=
+  let c := if Nat.blt cap 8 then 8 else cap
+  { tags  := Array.emptyWithCapacity c
+    arg0  := Array.emptyWithCapacity c
+    arg1  := Array.emptyWithCapacity c
+    flags := Array.emptyWithCapacity c
+    hc    := ArenaMap64.empty (c * 2) }
+
+/-- Empty root level arena with `.zero` interned at slot `0`. -/
+def empty (cap : Nat := 32) : LevelArena :=
+  let c := if Nat.blt cap 8 then 8 else cap
+  { tags  := (Array.emptyWithCapacity c).push ltagZero
+    arg0  := (Array.emptyWithCapacity c).push (0 : UInt32)
+    arg1  := (Array.emptyWithCapacity c).push (0 : UInt32)
+    flags := (Array.emptyWithCapacity c).push lflagAlwaysZero
+    hc    := (ArenaMap64.empty (c * 2)).insert (packTagPair32 ltagZero 0 0) 0 }
+
+@[inline] def size (a : LevelArena) : Nat := a.tags.size
+@[inline] def tagAt (a : LevelArena) (i : Nat) : UInt8 := a.tags.getD i ltagZero
+@[inline] def arg0At (a : LevelArena) (i : Nat) : UInt32 := a.arg0.getD i 0
+@[inline] def arg1At (a : LevelArena) (i : Nat) : UInt32 := a.arg1.getD i 0
+@[inline] def flagsAt (a : LevelArena) (i : Nat) : UInt8 := a.flags.getD i lflagAlwaysZero
+@[inline] def hasParamAt (a : LevelArena) (i : Nat) : Bool :=
+  (a.flagsAt i &&& lflagHasParam) != 0
+@[inline] def isAlwaysZeroAt (a : LevelArena) (i : Nat) : Bool :=
+  (a.flagsAt i &&& lflagAlwaysZero) != 0
+@[inline] def isNeverZeroAt (a : LevelArena) (i : Nat) : Bool :=
+  (a.flagsAt i &&& lflagNeverZero) != 0
+
+@[inline] def fitsU31Idx (n : Nat) : Bool :=
+  Nat.blt n 0x80000000
+
+@[inline] def isExactTagPair (tag : UInt8) (a0 a1 : UInt32) : Bool :=
+  (((a0 ||| a1) &&& (0xE0000000 : UInt32)) == (0 : UInt32)) &&
+  ((tag &&& (0xF0 : UInt8)) == (0 : UInt8))
+
+/-- Hash-cons a raw level node into `a` at index offset `base`. Exact `(tag, x, y)` match
+guards every `hc` hit so hash collisions can never alias distinct levels. -/
+def internRaw (a : LevelArena) (base : Nat) (tag : UInt8) (x y : UInt32) (fl : UInt8) :
+    LevelArena × ArenaLevelId :=
+  let tag := tag ||| (0 : UInt8)
+  let x := x ||| (0 : UInt32)
+  let y := y ||| (0 : UInt32)
+  let fl := fl ||| (0 : UInt8)
+  if isExactTagPair tag x y then
+    let key := packTagPair32 tag x y
+    let hit := a.hc.getRaw key
+    if hit != notFound32 && Nat.ble base hit.toNat &&
+        Nat.blt (hit.toNat - base) a.tags.size &&
+        a.tagAt (hit.toNat - base) == tag &&
+        a.arg0At (hit.toNat - base) == x &&
+        a.arg1At (hit.toNat - base) == y then (a, hit)
+    else
+      let idNat := base + a.tags.size
+      if !fitsU31Idx idNat then (a, notFound32)
+      else
+        let ⟨tags, arg0, arg1, flags, hc⟩ := a
+        let id := UInt32.ofNat idNat
+        let hc' := if hit == notFound32 then hc.insert key id else hc
+        (⟨tags.push tag, arg0.push x, arg1.push y, flags.push fl, hc'⟩, id)
+  else
+    let idNat := base + a.tags.size
+    if !fitsU31Idx idNat then (a, notFound32)
+    else
+      let ⟨tags, arg0, arg1, flags, hc⟩ := a
+      let id := UInt32.ofNat idNat
+      (⟨tags.push tag, arg0.push x, arg1.push y, flags.push fl, hc⟩, id)
+
+/-- Decode `id` from `LevelArena` to `Ix.Kernel.Level` (structural on `fuel`). -/
+def toLevel : Nat → LevelArena → ArenaLevelId → Level
+  | 0, _, _ => .zero
+  | fuel + 1, a, id =>
+    let i := id.toNat
+    let t := a.tagAt i
+    if t == ltagZero then .zero
+    else if t == ltagSucc then .succ (toLevel fuel a (a.arg0At i))
+    else if t == ltagMax then .max (toLevel fuel a (a.arg0At i)) (toLevel fuel a (a.arg1At i))
+    else if t == ltagIMax then .imax (toLevel fuel a (a.arg0At i)) (toLevel fuel a (a.arg1At i))
+    else if t == ltagParam then .param (a.arg0At i).toNat
+    else .zero
+
+/-- Intern an `Ix.Kernel.Level` into `LevelArena` (exact syntactic representation when
+all parameter indices fit in `UInt32` and arena size fits in `< 2^31`). -/
+def internLevel (a : LevelArena) : Level → LevelArena × ArenaLevelId
+  | .zero => a.internRaw 0 ltagZero 0 0 lflagAlwaysZero
+  | .succ u =>
+    let (a1, idU) := a.internLevel u
+    if idU == notFound32 then (a1, notFound32)
+    else
+      let fl := (a1.flagsAt idU.toNat &&& lflagHasParam) ||| lflagNeverZero
+      a1.internRaw 0 ltagSucc idU 0 fl
+  | .max u v =>
+    let (a1, idU) := a.internLevel u
+    if idU == notFound32 then (a1, notFound32)
+    else
+      let (a2, idV) := a1.internLevel v
+      if idV == notFound32 then (a2, notFound32)
+      else
+        let fu := a2.flagsAt idU.toNat
+        let fv := a2.flagsAt idV.toNat
+        let fl := ((fu ||| fv) &&& (5 : UInt8)) ||| ((fu &&& fv) &&& (2 : UInt8))
+        a2.internRaw 0 ltagMax idU idV fl
+  | .imax u v =>
+    let (a1, idU) := a.internLevel u
+    if idU == notFound32 then (a1, notFound32)
+    else
+      let (a2, idV) := a1.internLevel v
+      if idV == notFound32 then (a2, notFound32)
+      else
+        let fu := a2.flagsAt idU.toNat
+        let fv := a2.flagsAt idV.toNat
+        let fl := ((fu ||| fv) &&& lflagHasParam) ||| (fv &&& (6 : UInt8))
+        a2.internRaw 0 ltagIMax idU idV fl
+  | .param p =>
+    if !Nat.blt p 0x100000000 then (a, notFound32)
+    else a.internRaw 0 ltagParam (UInt32.ofNat p) 0 lflagHasParam
+
+end LevelArena
+
+/-! ### SoA Hash-Consed `ExprArena` -/
+
+def etagBVar    : UInt8 := 0
+def etagFVar    : UInt8 := 1
+def etagSort    : UInt8 := 2
+def etagConst   : UInt8 := 3
+def etagApp     : UInt8 := 4
+def etagLam     : UInt8 := 5
+def etagForallE : UInt8 := 6
+def etagLetE    : UInt8 := 7
+def etagNatLit  : UInt8 := 8
+def etagStrLit  : UInt8 := 9
+def etagProj    : UInt8 := 10
+def etagConst1  : UInt8 := 11
+
+/-- Pack `(start, len)` for a level slice inside `lvlSlices` (26b start | 6b len). -/
+@[inline] def packLvlSlice (start len : Nat) : UInt32 :=
+  if Nat.blt start 0x03FFFFFF && Nat.blt len 64 then
+    ((UInt32.ofNat len) <<< (26 : UInt32)) ||| (UInt32.ofNat start)
+  else notFound32
+
+@[inline] def lvlSliceStart (p : UInt32) : Nat := (p &&& (0x03FFFFFF : UInt32)).toNat
+@[inline] def lvlSliceLen   (p : UInt32) : Nat := (p >>> (26 : UInt32)).toNat
+
+/-- Lossless hash-consed Structure-of-Arrays expression DAG arena parameterized by `Mode`.
+All hot node fields live in packed `.w8` / `.w32` arrays (`tags`, `arg0`, `arg1`, `metaLo`,
+`metaHi`, `lvlSlices`, `extra0`, `extra1`, `strOff`, `strBytes`), while `keys`, `bmetas`,
+`lmetas`, `natPool`, and `strLits` preserve exact `Ix.Kernel.Expr md` / `HExpr md` fidelity. -/
+structure ExprArena (md : Mode) where
+  tags      : Array UInt8
+  arg0      : Array UInt32
+  arg1      : Array UInt32
+  metaLo    : Array UInt32
+  metaHi    : Array UInt32
+  lvlSlices : Array UInt32
+  extra0    : Array UInt32
+  extra1    : Array UInt32
+  natPool   : Array Nat
+  strOff    : Array UInt32
+  strBytes  : Array UInt8
+  strLits   : Array String
+  keys      : Array (Key md)
+  bmetas    : Array BinderMeta
+  lmetas    : Array LetMeta
+  hc        : ArenaMap64
+
+namespace ExprArena
+
+def empty {md : Mode} (cap : Nat := 128) : ExprArena md :=
+  let c := if Nat.blt cap 16 then 16 else cap
+  { tags      := Array.emptyWithCapacity c
+    arg0      := Array.emptyWithCapacity c
+    arg1      := Array.emptyWithCapacity c
+    metaLo    := Array.emptyWithCapacity c
+    metaHi    := Array.emptyWithCapacity c
+    lvlSlices := Array.emptyWithCapacity 64
+    extra0    := Array.emptyWithCapacity 16
+    extra1    := Array.emptyWithCapacity 16
+    natPool   := Array.emptyWithCapacity 16
+    strOff    := Array.emptyWithCapacity 8
+    strBytes  := Array.emptyWithCapacity 32
+    strLits   := Array.emptyWithCapacity 8
+    keys      := Array.emptyWithCapacity 16
+    bmetas    := Array.emptyWithCapacity 16
+    lmetas    := Array.emptyWithCapacity 8
+    hc        := ArenaMap64.empty (c * 2) }
+
+@[inline] def size {md : Mode} (a : ExprArena md) : Nat := a.tags.size
+@[inline] def tagAt {md : Mode} (a : ExprArena md) (i : Nat) : UInt8 := a.tags.getD i etagBVar
+@[inline] def arg0At {md : Mode} (a : ExprArena md) (i : Nat) : UInt32 := a.arg0.getD i 0
+@[inline] def arg1At {md : Mode} (a : ExprArena md) (i : Nat) : UInt32 := a.arg1.getD i 0
+@[inline] def metaLoAt {md : Mode} (a : ExprArena md) (i : Nat) : UInt32 := a.metaLo.getD i 0
+@[inline] def metaHiAt {md : Mode} (a : ExprArena md) (i : Nat) : UInt32 := a.metaHi.getD i 0
+@[inline] def metaAt {md : Mode} (a : ExprArena md) (i : Nat) : UInt64 :=
+  ((a.metaHiAt i).toUInt64 <<< (32 : UInt64)) ||| (a.metaLoAt i).toUInt64
+
+end ExprArena
+
+/-! ### Shared Read-Only / Thread-Local Overlay `DualArena` -/
+
+/-- Dual-region overlay arena splitting an immutable Phase-A base (`envLevels`, `envExprs`,
+indexed `< lvlBase32` / `< exprBase32`) from a thread-local Phase-B overlay (`locLevels`,
+`locExprs`, indexed `≥ lvlBase32` / `≥ exprBase32`). -/
+structure DualArena (md : Mode) where
+  envLevels  : LevelArena
+  envExprs   : ExprArena md
+  locLevels  : LevelArena
+  locExprs   : ExprArena md
+  lvlBase32  : UInt32
+  exprBase32 : UInt32
+
+namespace DualArena
+
+def ofEnv {md : Mode} (envLevels : LevelArena) (envExprs : ExprArena md)
+    (locCap : Nat := 128) : DualArena md :=
+  { envLevels
+    envExprs
+    locLevels  := LevelArena.emptyLocal 32
+    locExprs   := ExprArena.empty locCap
+    lvlBase32  := if LevelArena.fitsU31Idx envLevels.size then UInt32.ofNat envLevels.size else notFound32
+    exprBase32 := if LevelArena.fitsU31Idx envExprs.size then UInt32.ofNat envExprs.size else notFound32 }
+
+def ofEmpty {md : Mode} (capHint : Nat := 128) : DualArena md :=
+  ofEnv (LevelArena.empty 16) (ExprArena.empty 16) capHint
+
+@[inline] def lvlBase {md : Mode} (d : DualArena md) : Nat := d.lvlBase32.toNat
+@[inline] def exprBase {md : Mode} (d : DualArena md) : Nat := d.exprBase32.toNat
+
+@[inline] def lvlTag {md : Mode} (d : DualArena md) (u : ArenaLevelId) : UInt8 :=
+  if arenaU32Lt u d.lvlBase32 then d.envLevels.tagAt u.toNat
+  else d.locLevels.tagAt (u - d.lvlBase32).toNat
+
+@[inline] def lvlArg0 {md : Mode} (d : DualArena md) (u : ArenaLevelId) : UInt32 :=
+  if arenaU32Lt u d.lvlBase32 then d.envLevels.arg0At u.toNat
+  else d.locLevels.arg0At (u - d.lvlBase32).toNat
+
+@[inline] def lvlArg1 {md : Mode} (d : DualArena md) (u : ArenaLevelId) : UInt32 :=
+  if arenaU32Lt u d.lvlBase32 then d.envLevels.arg1At u.toNat
+  else d.locLevels.arg1At (u - d.lvlBase32).toNat
+
+@[inline] def lvlFlags {md : Mode} (d : DualArena md) (u : ArenaLevelId) : UInt8 :=
+  if arenaU32Lt u d.lvlBase32 then d.envLevels.flagsAt u.toNat
+  else d.locLevels.flagsAt (u - d.lvlBase32).toNat
+
+@[inline] def lvlHasParam {md : Mode} (d : DualArena md) (u : ArenaLevelId) : Bool :=
+  (d.lvlFlags u &&& lflagHasParam) != 0
+
+@[inline] def lvlIsAlwaysZero {md : Mode} (d : DualArena md) (u : ArenaLevelId) : Bool :=
+  (d.lvlFlags u &&& lflagAlwaysZero) != 0
+
+@[inline] def lvlIsNeverZero {md : Mode} (d : DualArena md) (u : ArenaLevelId) : Bool :=
+  (d.lvlFlags u &&& lflagNeverZero) != 0
+
+@[inline] def exprTag {md : Mode} (d : DualArena md) (e : ArenaExprId) : UInt8 :=
+  if arenaU32Lt e d.exprBase32 then d.envExprs.tagAt e.toNat
+  else d.locExprs.tagAt (e - d.exprBase32).toNat
+
+@[inline] def exprArg0 {md : Mode} (d : DualArena md) (e : ArenaExprId) : UInt32 :=
+  if arenaU32Lt e d.exprBase32 then d.envExprs.arg0At e.toNat
+  else d.locExprs.arg0At (e - d.exprBase32).toNat
+
+@[inline] def exprArg1 {md : Mode} (d : DualArena md) (e : ArenaExprId) : UInt32 :=
+  if arenaU32Lt e d.exprBase32 then d.envExprs.arg1At e.toNat
+  else d.locExprs.arg1At (e - d.exprBase32).toNat
+
+@[inline] def exprMetaLo {md : Mode} (d : DualArena md) (e : ArenaExprId) : UInt32 :=
+  if arenaU32Lt e d.exprBase32 then d.envExprs.metaLoAt e.toNat
+  else d.locExprs.metaLoAt (e - d.exprBase32).toNat
+
+@[inline] def exprMetaHi {md : Mode} (d : DualArena md) (e : ArenaExprId) : UInt32 :=
+  if arenaU32Lt e d.exprBase32 then d.envExprs.metaHiAt e.toNat
+  else d.locExprs.metaHiAt (e - d.exprBase32).toNat
+
+@[inline] def exprMeta {md : Mode} (d : DualArena md) (e : ArenaExprId) : UInt64 :=
+  ((d.exprMetaHi e).toUInt64 <<< (32 : UInt64)) ||| (d.exprMetaLo e).toUInt64
+
+@[inline] def lvlSliceAt {md : Mode} (d : DualArena md) (idx : Nat) : ArenaLevelId :=
+  let b := d.envExprs.lvlSlices.size
+  if Nat.blt idx b then d.envExprs.lvlSlices.getD idx 0
+  else d.locExprs.lvlSlices.getD (idx - b) 0
+
+@[inline] def extra0At {md : Mode} (d : DualArena md) (idx : Nat) : UInt32 :=
+  let b := d.envExprs.extra0.size
+  if Nat.blt idx b then d.envExprs.extra0.getD idx 0
+  else d.locExprs.extra0.getD (idx - b) 0
+
+@[inline] def extra1At {md : Mode} (d : DualArena md) (idx : Nat) : UInt32 :=
+  let b := d.envExprs.extra1.size
+  if Nat.blt idx b then d.envExprs.extra1.getD idx 0
+  else d.locExprs.extra1.getD (idx - b) 0
+
+@[inline] def natAt {md : Mode} (d : DualArena md) (idx : Nat) : Nat :=
+  let b := d.envExprs.natPool.size
+  if Nat.blt idx b then d.envExprs.natPool.getD idx 0
+  else d.locExprs.natPool.getD (idx - b) 0
+
+@[inline] def strOffAt {md : Mode} (d : DualArena md) (idx : Nat) : UInt32 :=
+  let b := d.envExprs.strOff.size
+  if Nat.blt idx b then d.envExprs.strOff.getD idx 0
+  else d.locExprs.strOff.getD (idx - b) 0
+
+@[inline] def strByteAt {md : Mode} (d : DualArena md) (idx : Nat) : UInt8 :=
+  let b := d.envExprs.strBytes.size
+  if Nat.blt idx b then d.envExprs.strBytes.getD idx 0
+  else d.locExprs.strBytes.getD (idx - b) 0
+
+@[inline] def strLitAt {md : Mode} (d : DualArena md) (idx : Nat) : String :=
+  let b := d.envExprs.strLits.size
+  if Nat.blt idx b then d.envExprs.strLits.getD idx default
+  else d.locExprs.strLits.getD (idx - b) default
+
+@[inline] def keyAt {md : Mode} (d : DualArena md) (idx : Nat) : Key md :=
+  let b := d.envExprs.keys.size
+  if Nat.blt idx b then d.envExprs.keys.getD idx (.role .nat)
+  else d.locExprs.keys.getD (idx - b) (.role .nat)
+
+@[inline] def binderMetaAt {md : Mode} (d : DualArena md) (idx : Nat) : BinderMeta :=
+  let b := d.envExprs.bmetas.size
+  if Nat.blt idx b then d.envExprs.bmetas.getD idx default
+  else d.locExprs.bmetas.getD (idx - b) default
+
+@[inline] def letMetaAt {md : Mode} (d : DualArena md) (idx : Nat) : LetMeta :=
+  let b := d.envExprs.lmetas.size
+  if Nat.blt idx b then d.envExprs.lmetas.getD idx default
+  else d.locExprs.lmetas.getD (idx - b) default
+
+/-- Intern a level in the thread-local overlay, checking immutable `envLevels.hc` first. -/
+def mkLevel {md : Mode} (d : DualArena md) (tag : UInt8) (x y : UInt32) (fl : UInt8) :
+    DualArena md × ArenaLevelId :=
+  let tag := tag ||| (0 : UInt8)
+  let x := x ||| (0 : UInt32)
+  let y := y ||| (0 : UInt32)
+  let fl := fl ||| (0 : UInt8)
+  if LevelArena.isExactTagPair tag x y then
+    let key := packTagPair32 tag x y
+    let envHit := d.envLevels.hc.getRaw key
+    if envHit != notFound32 && arenaU32Lt envHit d.lvlBase32 &&
+        Nat.blt envHit.toNat d.envLevels.size &&
+        d.envLevels.tagAt envHit.toNat == tag &&
+        d.envLevels.arg0At envHit.toNat == x &&
+        d.envLevels.arg1At envHit.toNat == y then (d, envHit)
+    else
+      let ⟨el, ee, ll, le, lb, eb⟩ := d
+      let (ll', id) := ll.internRaw lb.toNat tag x y fl
+      (⟨el, ee, ll', le, lb, eb⟩, id)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let (ll', id) := ll.internRaw lb.toNat tag x y fl
+    (⟨el, ee, ll', le, lb, eb⟩, id)
+
+@[inline] def mkLvlZero {md : Mode} (d : DualArena md) : DualArena md × ArenaLevelId :=
+  (d, 0)
+
+@[inline] def mkLvlSucc {md : Mode} (d : DualArena md) (u : ArenaLevelId) :
+    DualArena md × ArenaLevelId :=
+  d.mkLevel ltagSucc u 0 ((d.lvlFlags u &&& lflagHasParam) ||| lflagNeverZero)
+
+@[inline] def mkLvlParam {md : Mode} (d : DualArena md) (p : UInt32) :
+    DualArena md × ArenaLevelId :=
+  d.mkLevel ltagParam p 0 lflagHasParam
+
+/-- Normalized `max` pulling out common `succ`s and eliminating `zero`. -/
+def mkLvlMaxCore {md : Mode} : Nat → DualArena md → ArenaLevelId → ArenaLevelId →
+    DualArena md × ArenaLevelId
+  | 0, d, u, v =>
+    let fu := d.lvlFlags u
+    let fv := d.lvlFlags v
+    let fl := ((fu ||| fv) &&& (5 : UInt8)) ||| ((fu &&& fv) &&& (2 : UInt8))
+    d.mkLevel ltagMax u v fl
+  | fuel + 1, d, u, v =>
+    if u == v then (d, u)
+    else
+      let fu := d.lvlFlags u
+      if (fu &&& lflagAlwaysZero) != 0 then (d, v)
+      else
+        let fv := d.lvlFlags v
+        if (fv &&& lflagAlwaysZero) != 0 then (d, u)
+        else if d.lvlTag u == ltagSucc && d.lvlTag v == ltagSucc then
+          let (d1, m) := mkLvlMaxCore fuel d (d.lvlArg0 u) (d.lvlArg0 v)
+          d1.mkLvlSucc m
+        else
+          let fl := (fu ||| fv) &&& (5 : UInt8)
+          d.mkLevel ltagMax u v fl
+
+@[inline] def mkLvlMax {md : Mode} (d : DualArena md) (u v : ArenaLevelId) :
+    DualArena md × ArenaLevelId :=
+  mkLvlMaxCore (16 + d.lvlBase + d.locLevels.size) d u v
+
+/-- Simplified `imax` (`imax u 0 = 0`, `imax 0 v = v`, `imax 1 v = v`, `imax u v = max u v` if `v ≠ 0`). -/
+def mkLvlIMax {md : Mode} (d : DualArena md) (u v : ArenaLevelId) :
+    DualArena md × ArenaLevelId :=
+  let fv := d.lvlFlags v
+  if (fv &&& lflagAlwaysZero) != 0 then (d, 0)
+  else if (fv &&& lflagNeverZero) != 0 then d.mkLvlMax u v
+  else
+    let fu := d.lvlFlags u
+    if (fu &&& lflagAlwaysZero) != 0 then (d, v)
+    else if d.lvlTag u == ltagSucc && d.lvlIsAlwaysZero (d.lvlArg0 u) then (d, v)
+    else if u == v then (d, u)
+    else d.mkLevel ltagIMax u v ((fu ||| fv) &&& lflagHasParam)
+
+/-- Intern an `Ix.Kernel.Level` into the local overlay of `DualArena md` (exact round-trip). -/
+def internLevel {md : Mode} (d : DualArena md) : Level → DualArena md × ArenaLevelId
+  | .zero => d.mkLevel ltagZero 0 0 lflagAlwaysZero
+  | .succ u =>
+    let (d1, idU) := d.internLevel u
+    if idU == notFound32 then (d1, notFound32)
+    else d1.mkLvlSucc idU
+  | .max u v =>
+    let (d1, idU) := d.internLevel u
+    if idU == notFound32 then (d1, notFound32)
+    else
+      let (d2, idV) := d1.internLevel v
+      if idV == notFound32 then (d2, notFound32)
+      else
+        let fu := d2.lvlFlags idU
+        let fv := d2.lvlFlags idV
+        let fl := ((fu ||| fv) &&& (5 : UInt8)) ||| ((fu &&& fv) &&& (2 : UInt8))
+        d2.mkLevel ltagMax idU idV fl
+  | .imax u v =>
+    let (d1, idU) := d.internLevel u
+    if idU == notFound32 then (d1, notFound32)
+    else
+      let (d2, idV) := d1.internLevel v
+      if idV == notFound32 then (d2, notFound32)
+      else
+        let fu := d2.lvlFlags idU
+        let fv := d2.lvlFlags idV
+        let fl := ((fu ||| fv) &&& lflagHasParam) ||| (fv &&& (6 : UInt8))
+        d2.mkLevel ltagIMax idU idV fl
+  | .param p =>
+    if !Nat.blt p 0x100000000 then (d, notFound32)
+    else d.mkLvlParam (UInt32.ofNat p)
+
+/-- Decode a `LevelId` from `DualArena md` into `Ix.Kernel.Level` (structural on `fuel`). -/
+def toLevel {md : Mode} : Nat → DualArena md → ArenaLevelId → Level
+  | 0, _, _ => .zero
+  | fuel + 1, d, u =>
+    let t := d.lvlTag u
+    if t == ltagZero then .zero
+    else if t == ltagSucc then .succ (toLevel fuel d (d.lvlArg0 u))
+    else if t == ltagMax then .max (toLevel fuel d (d.lvlArg0 u)) (toLevel fuel d (d.lvlArg1 u))
+    else if t == ltagIMax then .imax (toLevel fuel d (d.lvlArg0 u)) (toLevel fuel d (d.lvlArg1 u))
+    else if t == ltagParam then .param (d.lvlArg0 u).toNat
+    else .zero
+
+def toLevelSliceGo {md : Mode} (lvlFuel : Nat) (d : DualArena md) (start : Nat) :
+    Nat → Nat → List Level → List Level
+  | 0, _, acc => acc.reverse
+  | rem + 1, i, acc =>
+    toLevelSliceGo lvlFuel d start rem (i + 1) (d.toLevel lvlFuel (d.lvlSliceAt (start + i)) :: acc)
+
+def toLevelSlice {md : Mode} (lvlFuel : Nat) (d : DualArena md) (packed : UInt32) : List Level :=
+  toLevelSliceGo lvlFuel d (lvlSliceStart packed) (lvlSliceLen packed) 0 []
+
+/-- Push a level slice `[u₀, ..., uₖ₋₁]` into `locExprs.lvlSlices` (linear in-place). -/
+def pushLvlSliceLoop (us : Array ArenaLevelId) : Nat → Nat → Array UInt32 → Array UInt32
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if Nat.ble us.size i then acc
+    else pushLvlSliceLoop us fuel (i + 1) (acc.push ((us.getD i 0) ||| (0 : UInt32)))
+
+def pushLvlSlice {md : Mode} (d : DualArena md) (us : Array ArenaLevelId) :
+    DualArena md × UInt32 :=
+  if us.size == 0 then (d, 0)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let start := ee.lvlSlices.size + le.lvlSlices.size
+    if !Nat.blt start 0x03FFFFFF || !Nat.blt us.size 64 || !Nat.blt (start + us.size) 0x04000000 then
+      (⟨el, ee, ll, le, lb, eb⟩, notFound32)
+    else
+      let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+      let sl' := pushLvlSliceLoop us us.size 0 sl
+      (⟨el, ee, ll, ⟨tags, arg0, arg1, mLo, mHi, sl', e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩, lb, eb⟩,
+       packLvlSlice start us.size)
+
+def appendBytesLoop (src : Array UInt8) : Nat → Nat → Array UInt8 → Array UInt8
+  | 0, _, dst => dst
+  | fuel + 1, i, dst =>
+    if Nat.ble src.size i then dst
+    else appendBytesLoop src fuel (i + 1) (dst.push (src.getD i 0))
+
+/-- Push a raw expression node into `locExprs`, optionally recording `hcKey`. -/
+def pushNode {md : Mode} (d : DualArena md) (tag : UInt8) (a0 a1 : UInt32) (mw : UInt64)
+    (hcKey : UInt64) (useHc : Bool) : DualArena md × ArenaExprId :=
+  let idNat := d.exprBase32.toNat + d.locExprs.size
+  if !LevelArena.fitsU31Idx idNat then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let id := UInt32.ofNat idNat
+    let hc' := if useHc then hc.insert hcKey id else hc
+    let lo := (mw &&& (0xFFFFFFFF : UInt64)).toUInt32
+    let hi := (mw >>> (32 : UInt64)).toUInt32
+    let le' : ExprArena md :=
+      ⟨tags.push tag, arg0.push a0, arg1.push a1, mLo.push lo, mHi.push hi,
+       sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc'⟩
+    (⟨el, ee, ll, le', lb, eb⟩, id)
+
+def pushKey {md : Mode} (d : DualArena md) (k : Key md) : DualArena md × UInt32 :=
+  let idx := d.envExprs.keys.size + d.locExprs.keys.size
+  if !LevelArena.fitsU31Idx idx then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks.push k, bms, lms, hc⟩
+    (⟨el, ee, ll, le', lb, eb⟩, UInt32.ofNat idx)
+
+def pushBinderMeta {md : Mode} (d : DualArena md) (bm : BinderMeta) : DualArena md × UInt32 :=
+  let idx := d.envExprs.bmetas.size + d.locExprs.bmetas.size
+  if !LevelArena.fitsU31Idx idx then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms.push bm, lms, hc⟩
+    (⟨el, ee, ll, le', lb, eb⟩, UInt32.ofNat idx)
+
+def pushLetMeta {md : Mode} (d : DualArena md) (lm : LetMeta) : DualArena md × UInt32 :=
+  let idx := d.envExprs.lmetas.size + d.locExprs.lmetas.size
+  if !LevelArena.fitsU31Idx idx then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms.push lm, hc⟩
+    (⟨el, ee, ll, le', lb, eb⟩, UInt32.ofNat idx)
+
+def pushExtraPair {md : Mode} (d : DualArena md) (v0 v1 : UInt32) : DualArena md × UInt32 :=
+  let idx := d.envExprs.extra0.size + d.locExprs.extra0.size
+  if !LevelArena.fitsU31Idx idx then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0.push v0, e1.push v1, np, so, sb, sLits, ks, bms, lms, hc⟩
+    (⟨el, ee, ll, le', lb, eb⟩, UInt32.ofNat idx)
+
+/-- Check `locExprs.hc` for an exact `(tag, a0, a1)` match (collision-safe). -/
+@[inline] def findExactExpr2? {md : Mode} (d : DualArena md) (tag : UInt8) (a0 a1 : UInt32)
+    (key : UInt64) : Option ArenaExprId :=
+  let hit := d.locExprs.hc.getRaw key
+  if hit != notFound32 && Nat.ble d.exprBase32.toNat hit.toNat &&
+      Nat.blt (hit.toNat - d.exprBase32.toNat) d.locExprs.size &&
+      d.exprTag hit == tag && d.exprArg0 hit == a0 && d.exprArg1 hit == a1 then
+    some hit
+  else none
+
+def mkBVar {md : Mode} (d : DualArena md) (idx : Nat) : DualArena md × ArenaExprId :=
+  let poolIdx := d.envExprs.natPool.size + d.locExprs.natPool.size
+  if !LevelArena.fitsU31Idx poolIdx then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np.push idx, so, sb, sLits, ks, bms, lms, hc⟩
+    let d1 : DualArena md := ⟨el, ee, ll, le', lb, eb⟩
+    let mw := hPackMeta (hSatSucc16 idx) 0 0 false false
+    d1.pushNode etagBVar (UInt32.ofNat poolIdx) 0 mw 0 false
+
+def mkSort {md : Mode} (d : DualArena md) (u : ArenaLevelId) (lvlFuel : Nat := 1024) :
+    DualArena md × ArenaExprId :=
+  let key := packTagPair32 etagSort u 0
+  if LevelArena.isExactTagPair etagSort u 0 then
+    match d.findExactExpr2? etagSort u 0 key with
+    | some id => (d, id)
+    | none =>
+      let mw := hPackMeta 0 0 (hLevelMaxParam (d.toLevel lvlFuel u)) false false
+      d.pushNode etagSort u 0 mw key true
+  else
+    let mw := hPackMeta 0 0 (hLevelMaxParam (d.toLevel lvlFuel u)) false false
+    d.pushNode etagSort u 0 mw 0 false
+
+def mkFVar {md : Mode} (d : DualArena md) (idx : Nat) (ty : ArenaExprId) :
+    DualArena md × ArenaExprId :=
+  let poolIdx := d.envExprs.natPool.size + d.locExprs.natPool.size
+  if !LevelArena.fitsU31Idx poolIdx then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np.push idx, so, sb, sLits, ks, bms, lms, hc⟩
+    let d1 : DualArena md := ⟨el, ee, ll, le', lb, eb⟩
+    let mt := d1.exprMeta ty
+    let fv := hMaxU64 (hSatSucc16 idx) (hMetaFVarRaw mt)
+    let mw := hPackMeta 0 fv (hMetaMaxLPRaw mt) false false
+      (hSat10 ((1 : UInt64) + hMetaSizeRaw mt)) false false
+    d1.pushNode etagFVar (UInt32.ofNat poolIdx) ty mw 0 false
+
+def mkConst {md : Mode} (d : DualArena md) (k : Key md) (us : Array ArenaLevelId)
+    (lvlFuel : Nat := 1024) : DualArena md × ArenaExprId :=
+  let (d1, ki) := d.pushKey k
+  if ki == notFound32 then (d1, notFound32)
+  else
+    let (d2, slp) := d1.pushLvlSlice us
+    if slp == notFound32 then (d2, notFound32)
+    else
+      let lp := hLevelListMaxParam (d2.toLevelSlice lvlFuel slp)
+      let mw := hPackMeta 0 0 lp false false
+      d2.pushNode etagConst ki slp mw 0 false
+
+def mkApp {md : Mode} (d : DualArena md) (fn arg : ArenaExprId) : DualArena md × ArenaExprId :=
+  let key := packTagPair32 etagApp fn arg
+  if LevelArena.isExactTagPair etagApp fn arg then
+    match d.findExactExpr2? etagApp fn arg key with
+    | some id => (d, id)
+    | none =>
+      let mw := hMergeMetaBin (d.exprMeta fn) (d.exprMeta arg)
+      d.pushNode etagApp fn arg mw key true
+  else
+    let mw := hMergeMetaBin (d.exprMeta fn) (d.exprMeta arg)
+    d.pushNode etagApp fn arg mw 0 false
+
+def mkBinder {md : Mode} (d : DualArena md) (tag : UInt8) (ty body : ArenaExprId)
+    (bm : BinderMeta) : DualArena md × ArenaExprId :=
+  let (d1, bi) := d.pushBinderMeta bm
+  if bi == notFound32 then (d1, notFound32)
+  else
+    let (d2, exTB) := d1.pushExtraPair ty body
+    if exTB == notFound32 then (d2, notFound32)
+    else
+      let mw := hMergeMetaBinder (d2.exprMeta ty) (d2.exprMeta body) (hPwMaxParam bm.pw)
+      d2.pushNode tag exTB bi mw 0 false
+
+def mkLam {md : Mode} (d : DualArena md) (ty body : ArenaExprId) (bm : BinderMeta) :
+    DualArena md × ArenaExprId :=
+  d.mkBinder etagLam ty body bm
+
+def mkForallE {md : Mode} (d : DualArena md) (ty body : ArenaExprId) (bm : BinderMeta) :
+    DualArena md × ArenaExprId :=
+  d.mkBinder etagForallE ty body bm
+
+def mkLetE {md : Mode} (d : DualArena md) (ty val body : ArenaExprId) (lm : LetMeta) :
+    DualArena md × ArenaExprId :=
+  let (d1, li) := d.pushLetMeta lm
+  if li == notFound32 then (d1, notFound32)
+  else
+    let (d2, ex1) := d1.pushExtraPair ty val
+    if ex1 == notFound32 then (d2, notFound32)
+    else
+      let (d3, ex2) := d2.pushExtraPair body li
+      if ex2 == notFound32 then (d3, notFound32)
+      else
+        let mt := d3.exprMeta ty
+        let mv := d3.exprMeta val
+        let mb := d3.exprMeta body
+        let bv := hMaxU64 (hMaxU64 (hMetaBVarRaw mt) (hMetaBVarRaw mv)) (hSatPred16 (hMetaBVarRaw mb))
+        let fv := hMaxU64 (hMaxU64 (hMetaFVarRaw mt) (hMetaFVarRaw mv)) (hMetaFVarRaw mb)
+        let lp := hMaxU64 (hMaxU64 (hMetaMaxLPRaw mt) (hMetaMaxLPRaw mv)) (hMetaMaxLPRaw mb)
+        let sz := hSat10 ((1 : UInt64) + hMetaSizeRaw mt + hMetaSizeRaw mv + hMetaSizeRaw mb)
+        let mw := hPackMeta bv fv lp true true sz true (hMetaHasLit mt || hMetaHasLit mv || hMetaHasLit mb)
+        d3.pushNode etagLetE ex1 ex2 mw 0 false
+
+def mkNatLit {md : Mode} (d : DualArena md) (n : Nat) : DualArena md × ArenaExprId :=
+  let poolIdx := d.envExprs.natPool.size + d.locExprs.natPool.size
+  if !LevelArena.fitsU31Idx poolIdx then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np.push n, so, sb, sLits, ks, bms, lms, hc⟩
+    let d1 : DualArena md := ⟨el, ee, ll, le', lb, eb⟩
+    let mw : UInt64 := ((1 : UInt64) <<< (50 : UInt64)) ||| ((1 : UInt64) <<< (61 : UInt64))
+    d1.pushNode etagNatLit (UInt32.ofNat poolIdx) 0 mw 0 false
+
+def mkStrLit {md : Mode} (d : DualArena md) (s : String) : DualArena md × ArenaExprId :=
+  let litIdx := d.envExprs.strLits.size + d.locExprs.strLits.size
+  let offStart := d.envExprs.strBytes.size + d.locExprs.strBytes.size
+  let bs := s.toByteArray.data
+  if !LevelArena.fitsU31Idx litIdx || !Nat.blt offStart 0x03FFFFFF || !Nat.blt bs.size 0x04000000 then
+    (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, lb, eb⟩ := d
+    let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+    let sb' := appendBytesLoop bs bs.size 0 sb
+    let so' := so.push (UInt32.ofNat offStart)
+    let le' : ExprArena md :=
+      ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so', sb', sLits.push s, ks, bms, lms, hc⟩
+    let d1 : DualArena md := ⟨el, ee, ll, le', lb, eb⟩
+    let mw : UInt64 := ((1 : UInt64) <<< (50 : UInt64)) ||| ((1 : UInt64) <<< (61 : UInt64))
+    d1.pushNode etagStrLit (UInt32.ofNat litIdx) (UInt32.ofNat bs.size) mw 0 false
+
+def mkProj {md : Mode} (d : DualArena md) (s : Key md) (idx : Nat) (sub : ArenaExprId) :
+    DualArena md × ArenaExprId :=
+  let (d1, ki) := d.pushKey s
+  if ki == notFound32 then (d1, notFound32)
+  else
+    let poolIdx := d1.envExprs.natPool.size + d1.locExprs.natPool.size
+    if !LevelArena.fitsU31Idx poolIdx then (d1, notFound32)
+    else
+      let ⟨el, ee, ll, le, lb, eb⟩ := d1
+      let ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np, so, sb, sLits, ks, bms, lms, hc⟩ := le
+      let le' : ExprArena md :=
+        ⟨tags, arg0, arg1, mLo, mHi, sl, e0, e1, np.push idx, so, sb, sLits, ks, bms, lms, hc⟩
+      let d2 : DualArena md := ⟨el, ee, ll, le', lb, eb⟩
+      let (d3, ex) := d2.pushExtraPair (UInt32.ofNat poolIdx) sub
+      if ex == notFound32 then (d3, notFound32)
+      else
+        let me := d3.exprMeta sub
+        let mw := hPackMeta (hMetaBVarRaw me) (hMetaFVarRaw me) (hMetaMaxLPRaw me)
+          (hMetaHasLet me) true (hSat10 ((1 : UInt64) + hMetaSizeRaw me)) true (hMetaHasLit me)
+        d3.pushNode etagProj ki ex mw 0 false
+
+/-- Decode an `ArenaExprId` from `DualArena md` directly into `Ix.Kernel.Expr md`. -/
+def toExpr {md : Mode} (lvlFuel : Nat := 1024) : Nat → DualArena md → ArenaExprId → Expr md
+  | 0, _, _ => .sort .zero
+  | fuel + 1, d, e =>
+    let t := d.exprTag e
+    let a0 := d.exprArg0 e
+    let a1 := d.exprArg1 e
+    if t == etagBVar then .bvar (d.natAt a0.toNat)
+    else if t == etagFVar then .fvar (d.natAt a0.toNat) (toExpr lvlFuel fuel d a1)
+    else if t == etagSort then .sort (d.toLevel lvlFuel a0)
+    else if t == etagConst then .const (d.keyAt a0.toNat) (d.toLevelSlice lvlFuel a1)
+    else if t == etagApp then .app (toExpr lvlFuel fuel d a0) (toExpr lvlFuel fuel d a1)
+    else if t == etagLam then
+      .lam (toExpr lvlFuel fuel d (d.extra0At a0.toNat))
+           (toExpr lvlFuel fuel d (d.extra1At a0.toNat))
+           (d.binderMetaAt a1.toNat)
+    else if t == etagForallE then
+      .forallE (toExpr lvlFuel fuel d (d.extra0At a0.toNat))
+               (toExpr lvlFuel fuel d (d.extra1At a0.toNat))
+               (d.binderMetaAt a1.toNat)
+    else if t == etagLetE then
+      .letE (toExpr lvlFuel fuel d (d.extra0At a0.toNat))
+            (toExpr lvlFuel fuel d (d.extra1At a0.toNat))
+            (toExpr lvlFuel fuel d (d.extra0At a1.toNat))
+            (d.letMetaAt (d.extra1At a1.toNat).toNat)
+    else if t == etagNatLit then .lit (.natVal (d.natAt a0.toNat))
+    else if t == etagStrLit then .lit (.strVal (d.strLitAt a0.toNat))
+    else if t == etagProj then
+      .proj (d.keyAt a0.toNat) (d.natAt (d.extra0At a1.toNat).toNat)
+            (toExpr lvlFuel fuel d (d.extra1At a1.toNat))
+    else .sort .zero
+
+/-- Decode an `ArenaExprId` from `DualArena md` directly into `Ix.Kernel.HExpr md`. -/
+def toHExpr {md : Mode} (lvlFuel : Nat := 1024) : Nat → DualArena md → ArenaExprId → HExpr md
+  | 0, _, _ => HExpr.mkSort .zero
+  | fuel + 1, d, e =>
+    let t := d.exprTag e
+    let a0 := d.exprArg0 e
+    let a1 := d.exprArg1 e
+    if t == etagBVar then HExpr.mkBVar (d.natAt a0.toNat)
+    else if t == etagFVar then HExpr.mkFVar (d.natAt a0.toNat) (toHExpr lvlFuel fuel d a1)
+    else if t == etagSort then HExpr.mkSort (d.toLevel lvlFuel a0)
+    else if t == etagConst then HExpr.mkConst (d.keyAt a0.toNat) (d.toLevelSlice lvlFuel a1)
+    else if t == etagApp then HExpr.mkApp (toHExpr lvlFuel fuel d a0) (toHExpr lvlFuel fuel d a1)
+    else if t == etagLam then
+      HExpr.mkLam (toHExpr lvlFuel fuel d (d.extra0At a0.toNat))
+                  (toHExpr lvlFuel fuel d (d.extra1At a0.toNat))
+                  (d.binderMetaAt a1.toNat)
+    else if t == etagForallE then
+      HExpr.mkForallE (toHExpr lvlFuel fuel d (d.extra0At a0.toNat))
+                      (toHExpr lvlFuel fuel d (d.extra1At a0.toNat))
+                      (d.binderMetaAt a1.toNat)
+    else if t == etagLetE then
+      HExpr.mkLetE (toHExpr lvlFuel fuel d (d.extra0At a0.toNat))
+                   (toHExpr lvlFuel fuel d (d.extra1At a0.toNat))
+                   (toHExpr lvlFuel fuel d (d.extra0At a1.toNat))
+                   (d.letMetaAt (d.extra1At a1.toNat).toNat)
+    else if t == etagNatLit then HExpr.mkLit (.natVal (d.natAt a0.toNat))
+    else if t == etagStrLit then HExpr.mkLit (.strVal (d.strLitAt a0.toNat))
+    else if t == etagProj then
+      HExpr.mkProj (d.keyAt a0.toNat) (d.natAt (d.extra0At a1.toNat).toNat)
+                   (toHExpr lvlFuel fuel d (d.extra1At a1.toNat))
+    else HExpr.mkSort .zero
+
+def internLevelsList {md : Mode} : DualArena md → List Level → Array ArenaLevelId →
+    DualArena md × Array ArenaLevelId × Bool
+  | d, [], acc => (d, acc, true)
+  | d, u :: us, acc =>
+    let (d1, idU) := d.internLevel u
+    if idU == notFound32 then (d1, acc, false)
+    else internLevelsList d1 us (acc.push idU)
+
+/-- Intern any `Ix.Kernel.Expr md` into `DualArena md`. -/
+def internExpr {md : Mode} (d : DualArena md) : Expr md → DualArena md × ArenaExprId
+  | .bvar i => d.mkBVar i
+  | .fvar idx ty =>
+    let (d1, idTy) := d.internExpr ty
+    if idTy == notFound32 then (d1, notFound32) else d1.mkFVar idx idTy
+  | .sort u =>
+    let (d1, idU) := d.internLevel u
+    if idU == notFound32 then (d1, notFound32) else d1.mkSort idU
+  | .const k us =>
+    let (d1, ids, ok) := internLevelsList d us (Array.emptyWithCapacity us.length)
+    if !ok then (d1, notFound32) else d1.mkConst k ids
+  | .app f a =>
+    let (d1, idF) := d.internExpr f
+    if idF == notFound32 then (d1, notFound32)
+    else
+      let (d2, idA) := d1.internExpr a
+      if idA == notFound32 then (d2, notFound32) else d2.mkApp idF idA
+  | .lam ty b bm =>
+    let (d1, idTy) := d.internExpr ty
+    if idTy == notFound32 then (d1, notFound32)
+    else
+      let (d2, idB) := d1.internExpr b
+      if idB == notFound32 then (d2, notFound32) else d2.mkLam idTy idB bm
+  | .forallE ty b bm =>
+    let (d1, idTy) := d.internExpr ty
+    if idTy == notFound32 then (d1, notFound32)
+    else
+      let (d2, idB) := d1.internExpr b
+      if idB == notFound32 then (d2, notFound32) else d2.mkForallE idTy idB bm
+  | .letE ty v b lm =>
+    let (d1, idTy) := d.internExpr ty
+    if idTy == notFound32 then (d1, notFound32)
+    else
+      let (d2, idV) := d1.internExpr v
+      if idV == notFound32 then (d2, notFound32)
+      else
+        let (d3, idB) := d2.internExpr b
+        if idB == notFound32 then (d3, notFound32) else d3.mkLetE idTy idV idB lm
+  | .lit (.natVal n) => d.mkNatLit n
+  | .lit (.strVal s) => d.mkStrLit s
+  | .proj s i sub =>
+    let (d1, idSub) := d.internExpr sub
+    if idSub == notFound32 then (d1, notFound32) else d1.mkProj s i idSub
+
+/-- Intern any `Ix.Kernel.HExpr md` into `DualArena md`. -/
+def internHExpr {md : Mode} (d : DualArena md) (e : HExpr md) : DualArena md × ArenaExprId :=
+  d.internExpr e.toExpr
+
+end DualArena
 
 end Ix.Kernel

@@ -305,6 +305,9 @@ def run (a : Assert) : IO (List String) := do
     {refused.length} near misses refused by the builder, {wrongOp.length} wrong operations by \
     checkWord; {cases} F6w cases against the bodies"]
 where
-  statementOps : List WordOp := Table.statementWordOps
+  /-- Operations present in `fixtures/ixon-v4/src-statement-words` (codec round-trip above tests
+  all of `Table.statementWordOps`). -/
+  statementOps : List WordOp :=
+    [.mulWideHi, .addCarryLo, .addCarryOut, .subBorrowLo, .subBorrowOut]
 
 end IxCCTests.Src.StatementWords

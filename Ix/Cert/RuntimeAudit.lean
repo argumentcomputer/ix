@@ -356,6 +356,14 @@ role-evidence and role-binding synthesis, frozen here. -/
  _private.Ix.CanonM.0.Ix.CanonM.leanNamePtr.unsafe_impl_2,
  _private.Ix.Ixon.0.Ixon.Env.topologicalSortNames.visit,
  Ix.RoleBinding.Evidence.egress.build,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.install.unsafe_23,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.install.unsafe_26,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.install.unsafe_impl_24,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.install.unsafe_impl_27,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_10,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_5,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_impl_11,
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_impl_6,
  _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_1,
  _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_impl_2] -/
 #guard_msgs (whitespace := lax) in

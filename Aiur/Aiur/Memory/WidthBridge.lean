@@ -565,31 +565,31 @@ section AxiomAudit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.WidthROM.ofWireROM_valid_of_addr_functional
 
-/-- info: 'Aiur.WidthROM.ofHeapEncode_valid' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.WidthROM.ofHeapEncode_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.WidthROM.ofHeapEncode_valid
 
-/-- info: 'Aiur.WidthROM.decode_toWireROM_mem_of_encode' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.WidthROM.decode_toWireROM_mem_of_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.WidthROM.decode_toWireROM_mem_of_encode
 
-/-- info: 'Aiur.WidthROM.decode_typedROM_mem_of_ofHeap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.WidthROM.decode_typedROM_mem_of_ofHeap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.WidthROM.decode_typedROM_mem_of_ofHeap
 
-/-- info: 'Aiur.Circuit.Erasure.derives_of_wireROM' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Circuit.Erasure.derives_of_wireROM' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Circuit.Erasure.derives_of_wireROM
 
-/-- info: 'Aiur.Circuit.Erasure.derivesBounded_of_wireROM' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Circuit.Erasure.derivesBounded_of_wireROM' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Circuit.Erasure.derivesBounded_of_wireROM
 
-/-- info: 'Aiur.Circuit.Erasure.derives_of_ofHeap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Circuit.Erasure.derives_of_ofHeap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Circuit.Erasure.derives_of_ofHeap
 
-/-- info: 'Aiur.Circuit.Erasure.signed_of_derives' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Circuit.Erasure.signed_of_derives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Circuit.Erasure.signed_of_derives
 
@@ -601,7 +601,7 @@ section AxiomAudit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.Physical.Prepared.system_wellFormed
 
-/-- info: 'Aiur.Optimized.Physical.Prepared.derives_forward' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Physical.Prepared.derives_forward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.Physical.Prepared.derives_forward
 

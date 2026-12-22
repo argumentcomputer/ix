@@ -81,6 +81,7 @@ import Tests.Ix.Catalog
 import Tests.Ix.ClaimPolicy
 import Tests.Ix.ClaimPolicyCli
 import Tests.Ix.FormalEntryPin
+import Tests.Ix.DiagnosticsAndPins
 import Tests.Ix.PureVerifyCli
 import Tests.Ix.Kernel.NatLiteralMemo
 import Tests.Ix.CatalogDedup
@@ -121,6 +122,7 @@ def registry : List Entry := [
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
   .suiteIO "claim-policy-negative" .primary Tests.ClaimPolicyNegative.suite,
   .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
+  .runner "diagnostics-and-pins" .primary Tests.Ix.DiagnosticsAndPins.run,
   -- the Lean batch verifier `ix verify` decides with, compiled, on the pinned fixtures
   .runner "lean-batch-verifier" .primary Tests.Ix.LeanBatchVerifier.run,
   -- key checks run in-process only (disk cache IX_KEY_CHECK_CACHE removed, L5)

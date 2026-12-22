@@ -1,4 +1,5 @@
 name = "ix-cc-aiur"
+allowNonModules = true
 defaultTargets = ["IxCCAiur", "IxCCAiurCompression", "IxCCAiurExamples"]
 # The lowering from the compiler's first-order IR (`IxCC.Fir`) to Formal Aiur,
 # with its backward simulation. It is a package of its own because it needs

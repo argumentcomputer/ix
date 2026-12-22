@@ -664,7 +664,9 @@ end Pinned
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1Tiling2ZkBalancedPinnedSpec_sound_bits_123_7_ep1
 
-/-- info: 'Ix.Cert.MultiStark.OuterCompiled.TerminalFixedRootWitness.of_outerKeyCheck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.TerminalFixedRootWitness.of_outerKeyCheck' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TerminalFixedRootWitness.of_outerKeyCheck
 

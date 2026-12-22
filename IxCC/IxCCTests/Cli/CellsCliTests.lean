@@ -155,11 +155,14 @@ private def zeroAddr64 : String :=
 -- Fail-closed refusals.
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--grounded", "--exe", "foo", "--no-embed-cert"])
-#guard isErrSaying "Mode 0x03" (Cli.parse
-  ["compile", "foo.ixe", "--nat-cells", "--exe", "foo", "--isa", "avx512"])
-#guard isErrSaying "Mode 0x03" (Cli.parse
+-- `--isa avx512 --exe` is now admitted via Mode `0x04` (`IsaTarget` + `requiredFeatures`).
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--exe", "foo", "--isa", "avx512"]
+  fun o => o.isa == some .avx512 && o.embedCert && o.effectiveCertLevel == .grounded
+#guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--exe", "foo", "--embed-cert",
-    "--isa", "avx512"])
+    "--isa", "avx512"]
+  fun o => o.isa == some .avx512 && o.embedCert && o.effectiveCertLevel == .replayOnly
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--isa", "avx512", "-o", "foo.o"]
   fun o => o.isa == some .avx512 && !o.embedCert
@@ -412,5 +415,86 @@ private def dropByteAt (xs : List UInt8) (i : Nat) : List UInt8 :=
 #guard isErr (CellsGroundedPayload.decode (bytesOfList (m03GoldenBytes1 ++ [0x00])))
 -- Invalid UTF-8 byte in `rootNames`
 #guard isErr (CellsGroundedPayload.decode (bytesOfList (setByteAt m03GoldenBytes1 19 0xFF)))
+
+/-! ## Mode `0x04` (`IsaTarget` + `requiredFeatures`) CLI, Golden & Smuggled-`PT_LOAD` Tests -/
+
+-- `--isa avx512 --exe --embed-cert` is now admitted via Mode `0x04`.
+#guard parseCheck ["compile", "a.ixe", "--isa", "avx512", "--exe", "a.exe"]
+  fun o => o.isa == some .avx512 && o.embedCert && o.effectiveCertLevel == .grounded
+
+-- Frozen canonical Mode `0x04` wire layout (`isaTarget` at byte 10, `requiredFeatures` LE at 11..14,
+-- `isStdin` at byte 15).
+private def m04GoldenP1 : CellsGroundedPayloadV4 := {
+  isOpt := true, isaTarget := .avx512, requiredFeatures := 0x00123456, isStdin := true,
+  stack := 65536, region := 200, rootNames := ["ab"],
+  claimBytes := ByteArray.mk #[0x11, 0x22],
+  certBytes := ByteArray.mk #[0x33],
+  envBytes := ByteArray.mk #[0x44],
+  eqBytes := ByteArray.empty,
+  shapeBytes := ByteArray.mk #[0x55]
+}
+
+private def m04GoldenBytes1 : List UInt8 :=
+  -- Header: "IXCERT\0\3" (8 bytes) ++ modeCellsGroundedV4 (0x04)
+  [0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x03, 0x04] ++
+  -- Field #1 isOpt=true, #2 isaTarget=.avx512 (0x02), #3 requiredFeatures LE 0x00123456, #4 isStdin=true
+  [0x01, 0x02, 0x56, 0x34, 0x12, 0x00, 0x01] ++
+  -- Field #5 stack=65536 (LEB128), #6 region=200 (LEB128)
+  [0x80, 0x80, 0x04, 0xC8, 0x01] ++
+  -- Field #7 rootNames=["ab"]
+  [0x01, 0x02, 0x61, 0x62] ++
+  -- Fields #8..#12 claimBytes, certBytes, envBytes, eqBytes, shapeBytes
+  [0x02, 0x11, 0x22, 0x01, 0x33, 0x01, 0x44, 0x00, 0x01, 0x55]
+
+#guard m04GoldenP1.encode.data.toList == m04GoldenBytes1
+#guard match CellsGroundedPayloadV4.decode (bytesOfList m04GoldenBytes1) with
+  | .ok p => p == m04GoldenP1 && p.isaTarget == .avx512 && p.requiredFeatures == 0x00123456 && p.isStdin
+  | .error _ => false
+-- Mode `0x03` and `0x04` headers are strictly disjoint.
+#guard (CellsGroundedPayload.stripHeader? (bytesOfList m04GoldenBytes1)).isNone
+#guard (CellsGroundedPayloadV4.stripHeader? (bytesOfList m03GoldenBytes1)).isNone
+#guard isErr (CellsGroundedPayloadV4.decode (bytesOfList m03GoldenBytes1))
+-- Out-of-range `isaTarget` tag (`0x03`) rejected.
+#guard isErr (CellsGroundedPayloadV4.decode (bytesOfList (setByteAt m04GoldenBytes1 10 0x03)))
+-- Non-boolean `isStdin` rejected.
+#guard isErr (CellsGroundedPayloadV4.decode (bytesOfList (setByteAt m04GoldenBytes1 15 0x02)))
+-- Truncation and trailing byte rejected.
+#guard isErr (CellsGroundedPayloadV4.decode (bytesOfList m04GoldenBytes1.dropLast))
+#guard isErr (CellsGroundedPayloadV4.decode (bytesOfList (m04GoldenBytes1 ++ [0x00])))
+
+/-- Verify `extractTrailerStrict` accepts a legitimate Mode `0x04` trailed executable and
+rejects one whose extra `PT_LOAD` header is tampered into a smuggled file-backed/RWX segment. -/
+def checkExtractTrailerStrictRejectsSmuggledPtLoad : String :=
+  let cfg : Config := { names := ["idNat"] }
+  match produceOptCells cfg pIdNat [] 1 with
+  | .error e => s!"produceOpt:{e.code}:{e.message}"
+  | .ok (_, art) =>
+    match buildCellsExe art {} with
+    | .error e => s!"buildExe:{e.code}:{e.message}"
+    | .ok ⟨_, ce⟩ =>
+      let m04Payload : CellsGroundedPayloadV4 := {
+        isOpt := true, isaTarget := .avx512, requiredFeatures := 0, isStdin := false,
+        stack := ({} : X86.Exe.Layout).stack, region := ({} : X86.Exe.Layout).region,
+        rootNames := ["idNat"], claimBytes := ByteArray.empty, certBytes := ByteArray.empty,
+        envBytes := ByteArray.empty, eqBytes := ByteArray.empty, shapeBytes := ByteArray.empty
+      }
+      match attachCellsGroundedTrailerV4 ce.checked.bytes m04Payload with
+      | .error e => s!"attachM04:{e.code}:{e.message}"
+      | .ok m04Shipped =>
+        match extractTrailerStrict m04Shipped with
+        | .error e => s!"extractTrailerStrict rejected valid ELF: {e.render}"
+        | .ok _ =>
+          -- Mutate PT_LOAD[1] (offset 64 + 56 = 120) flags byte (+4 = 124) from PF_R|PF_W (6) to RWX (7).
+          let rwxBytes := m04Shipped.set! 124 7
+          match extractTrailerStrict rwxBytes with
+          | .ok _ => "extractTrailerStrict accepted smuggled RWX PT_LOAD"
+          | .error _ =>
+            -- Mutate PT_LOAD[1] p_filesz byte (+32 = 152) from 0 to 16 (smuggled file-backed PT_LOAD).
+            let fileBacked := m04Shipped.set! 152 16
+            match extractTrailerStrict fileBacked with
+            | .ok _ => "extractTrailerStrict accepted smuggled file-backed PT_LOAD"
+            | .error _ => ""
+
+#guard checkExtractTrailerStrictRejectsSmuggledPtLoad == ""
 
 end IxCCTests.Cli.CellsCliTests

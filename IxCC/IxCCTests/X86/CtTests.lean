@@ -906,6 +906,178 @@ private def testBadNarrowOverWidthShiftCf : Bool :=
 
 #guard testBadNarrowOverWidthShiftCf == true
 
+
+/-! ## AVX2 (`Ymm`) & AVX-512 (`Zmm`) `BLAKE2b-512` & `BlackQuartz` CT Tests -/
+
+private def testSimdBlake2b512Ct : Bool :=
+  let pol512 : Avx512CtPolicy := {
+    gpr := fun _ => .pub
+    zmm := fun r =>
+      match r with
+      | .zmm0 | .zmm1 | .zmm2 | .zmm3 | .zmm4 | .zmm5 => .secret
+      | _ => .pub
+    roMem := .pub
+    rwMem := .secret
+    requireExitZero := true
+    exemptZmms := []
+  }
+  let blake2b512Kernel : List Avx2.Avx512.Avx512Instr := [
+    -- Load secret state words from public address `[rdi + 0]` & `[rdi + 64]`
+    .vmovdqu64Load .zmm0 { base := some .rdi, displacement := 0 },
+    .vmovdqu64Load .zmm1 { base := some .rdi, displacement := 64 },
+    -- BLAKE2b-512 G round using single-instruction `vprorqImm` 32, 24, 16, 63
+    .vpaddq .zmm0 .zmm0 .zmm1,
+    .vpaddq .zmm0 .zmm0 .zmm4,
+    .vpxorq .zmm3 .zmm3 .zmm0,
+    .vprorqImm .zmm3 .zmm3 32,
+    .vpaddq .zmm2 .zmm2 .zmm3,
+    .vpxorq .zmm1 .zmm1 .zmm2,
+    .vprorqImm .zmm1 .zmm1 24,
+    .vpaddq .zmm0 .zmm0 .zmm1,
+    .vpaddq .zmm0 .zmm0 .zmm5,
+    .vpxorq .zmm3 .zmm3 .zmm0,
+    .vprorqImm .zmm3 .zmm3 16,
+    .vpaddq .zmm2 .zmm2 .zmm3,
+    .vprorqImm .zmm1 .zmm1 63,
+    -- Store mixed state to public address `[rsi + 0]`
+    .vmovdqu64Store { base := some .rsi, displacement := 0 } .zmm0,
+    -- Explicit `vpxorq` self-zeroing wipe of all secret `zmm0..zmm5`
+    .vpxorq .zmm0 .zmm0 .zmm0,
+    .vpxorq .zmm1 .zmm1 .zmm1,
+    .vpxorq .zmm2 .zmm2 .zmm2,
+    .vpxorq .zmm3 .zmm3 .zmm3,
+    .vpxorq .zmm4 .zmm4 .zmm4,
+    .vpxorq .zmm5 .zmm5 .zmm5,
+    .vzeroupper
+  ]
+  let pol256 : Avx2CtPolicy := {
+    gpr := fun _ => .pub
+    ymm := fun r =>
+      match r with
+      | .ymm0 | .ymm1 | .ymm2 | .ymm3 => .secret
+      | _ => .pub
+    roMem := .pub
+    rwMem := .secret
+    requireExitZero := true
+    exemptYmms := []
+  }
+  let blake2b256Kernel : List Avx2.Avx2Instr := [
+    .vmovdquLoad .ymm0 { base := some .rdi, displacement := 0 },
+    .vpaddq .ymm0 .ymm0 .ymm1,
+    .vpxor .ymm3 .ymm3 .ymm0,
+    .vpsrlqImm .ymm6 .ymm3 32,
+    .vpsllqImm .ymm7 .ymm3 32,
+    .vpor .ymm3 .ymm6 .ymm7,
+    .vmovdquStore { base := some .rsi, displacement := 0 } .ymm3,
+    .vpxor .ymm0 .ymm0 .ymm0,
+    .vpxor .ymm1 .ymm1 .ymm1,
+    .vpxor .ymm2 .ymm2 .ymm2,
+    .vpxor .ymm3 .ymm3 .ymm3,
+    .vpxor .ymm6 .ymm6 .ymm6,
+    .vpxor .ymm7 .ymm7 .ymm7,
+    .vzeroupper
+  ]
+  let ok512 := (checkAvx512Ct pol512 blake2b512Kernel).isOk
+  let ok256 := (checkAvx2Ct pol256 blake2b256Kernel).isOk
+  -- Differential leakage trace check on two distinct secret states
+  let mk512 (k : UInt64) : Avx2.Avx512.Avx512State := {
+    core := Core.empty 0
+    zmms := (Avx2.Avx512.ZmmRegisters.zero.set .zmm0 (Avx2.Avx512.vec512Broadcast64Word k)).set
+              .zmm1 (Avx2.Avx512.vec512Broadcast64Word (k ^^^ 0xa5a5a5a5a5a5a5a5))
+  }
+  let traceEq := avx512RunTrace 0 blake2b512Kernel (mk512 0x1122334455667788) ==
+                 avx512RunTrace 0 blake2b512Kernel (mk512 0xdeadbeefcafebabe)
+  ok512 && ok256 && traceEq
+
+#guard testSimdBlake2b512Ct == true
+
+private def testSimdBlackQuartzPrfCt : Bool :=
+  let pol : Avx512CtPolicy := {
+    gpr := fun _ => .pub
+    zmm := fun r => match r with | .zmm16 | .zmm17 => .secret | _ => .pub
+    roMem := .pub
+    rwMem := .secret
+    requireExitZero := true
+  }
+  -- BlackQuartz PRF/WOTS-style secret-keyed masking + domain-sep broadcast + byte shuffle + wipe
+  let kernel : List Avx2.Avx512.Avx512Instr := [
+    .vpbroadcastqRR .zmm18 .zmm16,
+    .vpshufb .zmm19 .zmm17 .zmm18,
+    .vpaddq .zmm20 .zmm19 .zmm16,
+    .vprorqImm .zmm20 .zmm20 16,
+    .vpxorq .zmm21 .zmm20 .zmm17,
+    .vmovdqu64Store { base := some .rdi, displacement := 0 } .zmm21,
+    -- Wipe all secret-tainted ZMM registers
+    .vpxorq .zmm16 .zmm16 .zmm16,
+    .vpxorq .zmm17 .zmm17 .zmm17,
+    .vpxorq .zmm18 .zmm18 .zmm18,
+    .vpxorq .zmm19 .zmm19 .zmm19,
+    .vpxorq .zmm20 .zmm20 .zmm20,
+    .vpxorq .zmm21 .zmm21 .zmm21,
+    .vzeroupper
+  ]
+  (checkAvx512Ct pol kernel).isOk &&
+  kernel.all isAvx512DoitOk
+
+#guard testSimdBlackQuartzPrfCt == true
+
+private def testBadSimdPlantedLeaks : Bool :=
+  let polIdx : Avx512CtPolicy := {
+    gpr := fun r => if r == .rbx then .secret else .pub
+    roMem := .pub
+    rwMem := .pub
+  }
+  let polIdx256 : Avx2CtPolicy := {
+    gpr := fun r => if r == .rbx then .secret else .pub
+    roMem := .pub
+    rwMem := .pub
+  }
+  -- 1. Secret memory index in AVX2 & AVX-512 load/broadcast
+  let badIdx512 := match checkAvx512Ct polIdx
+      [.vmovdqu64Load .zmm0 { base := some .rdi, index := some .rbx, scale := .eight }] with
+    | .error v => match v.kind with | .secretMemAddress _ => true | _ => false
+    | .ok _ => false
+  let badIdx256 := match checkAvx2Ct polIdx256
+      [.vmovdquLoad .ymm0 { base := some .rdi, index := some .rbx, scale := .four }] with
+    | .error v => match v.kind with | .secretMemAddress _ => true | _ => false
+    | .ok _ => false
+  let badBcast512 := match checkAvx512Ct polIdx
+      [.vpbroadcastqMem .zmm20 { base := some .rbx, displacement := 0 }] with
+    | .error v => match v.kind with | .secretMemAddress _ => true | _ => false
+    | .ok _ => false
+  -- 2. Unzeroed secret YMM and ZMM rejected when requireExitZero = true
+  let polZero256 : Avx2CtPolicy := {
+    ymm := fun r => if r == .ymm9 then .secret else .pub
+    roMem := .pub, rwMem := .pub, requireExitZero := true
+  }
+  let badUnzero256 := match checkAvx2Ct polZero256 [.vpxor .ymm9 .ymm9 .ymm0] with
+    | .error v => v.kind == .unzeroedSecretYmm .ymm9
+    | .ok _ => false
+  let polZero512 : Avx512CtPolicy := {
+    zmm := fun r => if r == .zmm25 then .secret else .pub
+    roMem := .pub, rwMem := .pub, requireExitZero := true
+  }
+  let badUnzero512 := match checkAvx512Ct polZero512 [.vprorqImm .zmm25 .zmm25 24] with
+    | .error v => v.kind == .unzeroedSecretZmm .zmm25
+    | .ok _ => false
+  -- 3. Self-zeroing clears taint so storing the zeroed reg leaves `rwMem = .pub`!
+  let okZeroClears512 := match checkAvx512Ct polZero512 [
+      .vpxorq .zmm25 .zmm25 .zmm25,
+      .vmovdqu64Store { base := some .rdi, displacement := 0 } .zmm25
+    ] with
+    | .ok post => post.rwMem == .pub && post.zmm.getZmm .zmm25 == .pub
+    | .error _ => false
+  let okZeroClears256 := match checkAvx2Ct polZero256 [
+      .vpxor .ymm9 .ymm9 .ymm9,
+      .vmovdquStore { base := some .rdi, displacement := 0 } .ymm9
+    ] with
+    | .ok post => post.rwMem == .pub && post.ymm.getYmm .ymm9 == .pub
+    | .error _ => false
+  badIdx512 && badIdx256 && badBcast512 && badUnzero256 && badUnzero512 &&
+    okZeroClears512 && okZeroClears256
+
+#guard testBadSimdPlantedLeaks == true
+
 /-- Executable runner summarizing all positive and negative constant-time tests. -/
 def main : IO Unit := do
   let checks : List (String × Bool) := [
@@ -928,11 +1100,14 @@ def main : IO Unit := do
     ("neg/p0-2-bsr-zero-dst-and-flags", testBadBsrHardwareBypass),
     ("neg/p0-3-shift-rotate-flag-bypass", testBadShiftRotateFlagBypass),
     ("neg/p0-4-aliasing-ptr-ret-overwrite", testBadAliasingPointerRetOverwrite),
-    ("neg/p1-7a-narrow-overwidth-shift-cf", testBadNarrowOverWidthShiftCf)
+    ("neg/p1-7a-narrow-overwidth-shift-cf", testBadNarrowOverWidthShiftCf),
+    ("pos/simd-blake2b512-ct-doit", testSimdBlake2b512Ct),
+    ("pos/simd-blackquartz-prf-ct-doit", testSimdBlackQuartzPrfCt),
+    ("neg/simd-planted-leaks-and-unzeroed", testBadSimdPlantedLeaks)
   ]
   for (name, ok) in checks do
     if !ok then
       throw (IO.userError s!"CtTests failed: {name}")
-  IO.println s!"CtTests ok: {checks.length}/{checks.length} constant-time checks passed (6 positive crypto/SIMD/cmov/loop kernels + 14 adversarial leak/hardware-bypass rejections)"
+  IO.println s!"CtTests ok: {checks.length}/{checks.length} constant-time checks passed (8 positive crypto/SIMD/cmov/loop kernels + 15 adversarial leak/hardware-bypass rejections)"
 
 end IxCCTests.X86.CtTests

@@ -828,7 +828,7 @@ private def x86DoitReady : X86DoitState :=
 /-- info: 'IxCC.ctSwap_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.ctSwap_spec
 
-/-- info: 'IxCC.ctZeroize_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.ctZeroize_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.ctZeroize_zero
 
 /-- info: 'IxCC.ctSelect64_eq_ctSelect' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -843,13 +843,45 @@ private def x86DoitReady : X86DoitState :=
 /-- info: 'IxCC.X86.Ct.checkExitZeroizeProgram_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.checkExitZeroizeProgram_sound
 
-/-- info: 'IxCC.X86.Ct.opVarTimeOperands_empty_of_dit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Ct.opVarTimeOperands_empty_of_dit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.opVarTimeOperands_empty_of_dit
 
 /-- info: 'IxCC.X86.Ct.checkScalarMnem_dit_consistent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.checkScalarMnem_dit_consistent
 
-/-- info: 'IxCC.X86.Ct.HwTimingControl.runStartupProbe_failClosed_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Ct.HwTimingControl.runStartupProbe_failClosed_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.HwTimingControl.runStartupProbe_failClosed_sound
+
+
+/-! ## Section 5: AVX2 (`Ymm`) & AVX-512 (`Zmm`) `DOIT` & Soundness Axiom Fences -/
+
+#guard isAvx2DoitOk (.vpxor .ymm0 .ymm0 .ymm0) == true
+#guard isAvx2DoitOk (.vpsrlqImm .ymm1 .ymm2 32) == true
+#guard isAvx2DoitOk (.vzeroupper) == true
+#guard isAvx512DoitOk (.vprorqImm .zmm29 .zmm18 32) == true
+#guard isAvx512DoitOk (.vprorqImm .zmm30 .zmm19 24) == true
+#guard isAvx512DoitOk (.vprorqImm .zmm31 .zmm20 16) == true
+#guard isAvx512DoitOk (.vprorqImm .zmm0  .zmm31 63) == true
+#guard isAvx512DoitOk (.vpshufb .zmm16 .zmm17 .zmm18) == true
+#guard isAvx512DoitOk (.vpbroadcastqRR .zmm19 .zmm20) == true
+#guard isAvx512DoitOk .vzeroupper == true
+-- Verify secret variable shift count fails DOIT check on scalar x86-64.
+#guard isDataIndependentTimingOp { mn := .shlx, w := .w64, form := .RMV } true == false
+#guard isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MC } true == false
+#guard isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MI } true == true
+
+/-- info: 'IxCC.X86.Ct.checkAvx2Ct_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Ct.checkAvx2Ct_sound
+
+/-- info: 'IxCC.X86.Ct.checkAvx512Ct_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Ct.checkAvx512Ct_sound
+
+/-- info: 'IxCC.X86.Ct.checkAvx2Instr_vpxor_self_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Ct.checkAvx2Instr_vpxor_self_zero
+
+/-- info: 'IxCC.X86.Ct.checkAvx512Instr_vpxorq_self_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Ct.checkAvx512Instr_vpxorq_self_zero
 
 end IxCCTests.X86.CtDoitTests

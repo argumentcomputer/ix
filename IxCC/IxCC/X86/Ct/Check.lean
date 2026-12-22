@@ -1,5 +1,7 @@
 import IxCC.X86.Ct.Leakage
 import IxCC.X86.Encode
+import IxCC.X86.Avx2.Semantics
+import IxCC.X86.Avx2.Avx512.Semantics
 
 /-!
 # Executable Constant-Time Taint & Information-Flow Checker for x86-64 Machine Code
@@ -888,6 +890,24 @@ def checkInvariants (text : ByteArray) (textBase : Word) (entryOff : Nat)
                   | none => false
                   | some targetAbs => AbsState.le succAbs targetAbs
 
+/-- Error-reporting wrapper around `checkInvariants`, failing closed with a
+concise diagnostic naming the entry offset and failing condition. -/
+def checkInvariantsE (text : ByteArray) (textBase : Word) (entryOff : Nat)
+    (policy : CtPolicy) (inv : InvMap) : Except String Unit :=
+  if checkInvariants text textBase entryOff policy inv then
+    .ok ()
+  else
+    .error s!"x86.ct: constant-time invariant check failed at entry offset {entryOff}"
+
+theorem checkInvariantsE_ok_iff (text : ByteArray) (textBase : Word) (entryOff : Nat)
+    (policy : CtPolicy) (inv : InvMap) :
+    checkInvariantsE text textBase entryOff policy inv = .ok () ↔
+      checkInvariants text textBase entryOff policy inv = true := by
+  unfold checkInvariantsE
+  by_cases h : checkInvariants text textBase entryOff policy inv = true
+  · simp [h]
+  · simp [h]
+
 /-! ## Worklist Fixpoint Solver -/
 
 /-- Bounded monotone worklist abstract interpreter computing a post-fixpoint `InvMap`
@@ -955,5 +975,1096 @@ def ctVerifyProgram (checked : Checked) (textBase : Word) (policy : CtPolicy) :
 compiled x86-64 bytes. -/
 def ctCheckProgram (checked : Checked) (textBase : Word) (policy : CtPolicy) : Bool :=
   (ctVerifyProgram checked textBase policy).isOk
+
+
+/-! ## AVX2 (`Ymm`) & AVX-512 (`Zmm`) Constant-Time & `DOIT` Checker -/
+
+/-- Hardware `DOIT` whitelist for 256-bit AVX2 instructions.
+All 30 `Avx2Instr` forms use immediate shift counts only and exclude variable-time
+operations (`div`/`idiv`/`bsr`/variable-count shifts), so every form is data-operand
+independent on value operands; memory address secrecy is enforced by `checkAvx2Ct`. -/
+def isAvx2DoitOk : Avx2.Avx2Instr → Bool
+  | .vmovdquRR _ _ | .vmovdquLoad _ _ | .vmovdquStore _ _
+  | .vmovdqaRR _ _ | .vmovdqaLoad _ _ | .vmovdqaStore _ _
+  | .vpaddd _ _ _ | .vpaddq _ _ _ | .vpsubd _ _ _
+  | .vpxor _ _ _ | .vpand _ _ _ | .vpor _ _ _
+  | .vpslldImm _ _ _ | .vpsrldImm _ _ _ | .vpsllqImm _ _ _ | .vpsrlqImm _ _ _
+  | .vpshufd _ _ _ | .vpshufb _ _ _ | .vperm2i128 _ _ _ _ | .vzeroupper
+  | .vpbroadcastdRR _ _ | .vpbroadcastdMem _ _
+  | .vpaddb _ _ _ | .vpsubb _ _ _ | .vpcmpeqb _ _ _ | .vpcmpgtb _ _ _
+  | .vpbroadcastbRR _ _ | .vpbroadcastbMem _ _
+  | .vpaddw _ _ _ | .vpmullw _ _ _ => true
+
+/-- Hardware `DOIT` whitelist for 512-bit AVX-512 instructions (including single-instruction
+immediate 64-bit lane rotate `vprorqImm`, immediate shifts, `vpshufb`, `vpbroadcast*`, and
+`vzeroupper`). Memory address secrecy is enforced by `checkAvx512Ct`. -/
+def isAvx512DoitOk : Avx2.Avx512.Avx512Instr → Bool
+  | .vmovdqu64RR _ _ | .vmovdqu64Load _ _ | .vmovdqu64Store _ _
+  | .vmovdqa64RR _ _ | .vmovdqa64Load _ _ | .vmovdqa64Store _ _
+  | .vpaddq _ _ _ | .vpsubq _ _ _ | .vpaddd _ _ _ | .vpsubd _ _ _
+  | .vpaddb _ _ _ | .vpsubb _ _ _
+  | .vpxorq _ _ _ | .vpandq _ _ _ | .vporq _ _ _
+  | .vpsllqImm _ _ _ | .vpsrlqImm _ _ _ | .vprorqImm _ _ _
+  | .vpslldImm _ _ _ | .vpsrldImm _ _ _
+  | .vpshufb _ _ _
+  | .vpbroadcastqRR _ _ | .vpbroadcastqMem _ _
+  | .vpbroadcastdRR _ _ | .vpbroadcastdMem _ _
+  | .vpbroadcastbRR _ _ | .vpbroadcastbMem _ _
+  | .vzeroupper => true
+
+/-! ### Flat Maps for `Ymm` (`ymm0..ymm15`) and `Zmm` (`zmm0..zmm31`) -/
+
+def RegMap.getYmm {α : Type} (m : RegMap α) (y : Avx2.Ymm) : α :=
+  m.getXmm y.toXmm
+
+def RegMap.setYmm {α : Type} (m : RegMap α) (y : Avx2.Ymm) (v : α) : RegMap α :=
+  m.setXmm y.toXmm v
+
+def RegMap.ofYmm {α : Type} (f : Avx2.Ymm → α) : RegMap α :=
+  RegMap.ofXmm (fun x => f (Avx2.Ymm.ofXmm x))
+
+private theorem getYmm_setYmm_eq {α : Type} (m : RegMap α) (y : Avx2.Ymm) (v : α) :
+    (m.setYmm y v).getYmm y = v := by
+  cases y <;> rfl
+
+private theorem getYmm_setYmm_ne {α : Type} (m : RegMap α) {y₁ y₂ : Avx2.Ymm}
+    (hne : y₂ ≠ y₁) (v : α) :
+    (m.setYmm y₁ v).getYmm y₂ = m.getYmm y₂ := by
+  cases y₁ <;> cases y₂ <;> first | exact absurd rfl hne | rfl
+
+private theorem getYmm_ofYmm {α : Type} (f : Avx2.Ymm → α) (y : Avx2.Ymm) :
+    (RegMap.ofYmm f).getYmm y = f y := by
+  cases y <;> rfl
+
+/-- Flat O(1) 32-entry register map for `zmm0..zmm31` (`lo`: `0..15`, `hi`: `16..31`). -/
+structure ZmmMap (α : Type) where
+  lo : RegMap α
+  hi : RegMap α
+  deriving BEq, Repr, Inhabited
+
+namespace ZmmMap
+
+def getZmm {α : Type} (m : ZmmMap α) : Avx2.Avx512.Zmm → α
+  | .zmm0  => m.lo.r0  | .zmm1  => m.lo.r1  | .zmm2  => m.lo.r2  | .zmm3  => m.lo.r3
+  | .zmm4  => m.lo.r4  | .zmm5  => m.lo.r5  | .zmm6  => m.lo.r6  | .zmm7  => m.lo.r7
+  | .zmm8  => m.lo.r8  | .zmm9  => m.lo.r9  | .zmm10 => m.lo.r10 | .zmm11 => m.lo.r11
+  | .zmm12 => m.lo.r12 | .zmm13 => m.lo.r13 | .zmm14 => m.lo.r14 | .zmm15 => m.lo.r15
+  | .zmm16 => m.hi.r0  | .zmm17 => m.hi.r1  | .zmm18 => m.hi.r2  | .zmm19 => m.hi.r3
+  | .zmm20 => m.hi.r4  | .zmm21 => m.hi.r5  | .zmm22 => m.hi.r6  | .zmm23 => m.hi.r7
+  | .zmm24 => m.hi.r8  | .zmm25 => m.hi.r9  | .zmm26 => m.hi.r10 | .zmm27 => m.hi.r11
+  | .zmm28 => m.hi.r12 | .zmm29 => m.hi.r13 | .zmm30 => m.hi.r14 | .zmm31 => m.hi.r15
+
+def setZmm {α : Type} (m : ZmmMap α) (z : Avx2.Avx512.Zmm) (v : α) : ZmmMap α :=
+  match z with
+  | .zmm0  => { m with lo := { m.lo with r0  := v } }
+  | .zmm1  => { m with lo := { m.lo with r1  := v } }
+  | .zmm2  => { m with lo := { m.lo with r2  := v } }
+  | .zmm3  => { m with lo := { m.lo with r3  := v } }
+  | .zmm4  => { m with lo := { m.lo with r4  := v } }
+  | .zmm5  => { m with lo := { m.lo with r5  := v } }
+  | .zmm6  => { m with lo := { m.lo with r6  := v } }
+  | .zmm7  => { m with lo := { m.lo with r7  := v } }
+  | .zmm8  => { m with lo := { m.lo with r8  := v } }
+  | .zmm9  => { m with lo := { m.lo with r9  := v } }
+  | .zmm10 => { m with lo := { m.lo with r10 := v } }
+  | .zmm11 => { m with lo := { m.lo with r11 := v } }
+  | .zmm12 => { m with lo := { m.lo with r12 := v } }
+  | .zmm13 => { m with lo := { m.lo with r13 := v } }
+  | .zmm14 => { m with lo := { m.lo with r14 := v } }
+  | .zmm15 => { m with lo := { m.lo with r15 := v } }
+  | .zmm16 => { m with hi := { m.hi with r0  := v } }
+  | .zmm17 => { m with hi := { m.hi with r1  := v } }
+  | .zmm18 => { m with hi := { m.hi with r2  := v } }
+  | .zmm19 => { m with hi := { m.hi with r3  := v } }
+  | .zmm20 => { m with hi := { m.hi with r4  := v } }
+  | .zmm21 => { m with hi := { m.hi with r5  := v } }
+  | .zmm22 => { m with hi := { m.hi with r6  := v } }
+  | .zmm23 => { m with hi := { m.hi with r7  := v } }
+  | .zmm24 => { m with hi := { m.hi with r8  := v } }
+  | .zmm25 => { m with hi := { m.hi with r9  := v } }
+  | .zmm26 => { m with hi := { m.hi with r10 := v } }
+  | .zmm27 => { m with hi := { m.hi with r11 := v } }
+  | .zmm28 => { m with hi := { m.hi with r12 := v } }
+  | .zmm29 => { m with hi := { m.hi with r13 := v } }
+  | .zmm30 => { m with hi := { m.hi with r14 := v } }
+  | .zmm31 => { m with hi := { m.hi with r15 := v } }
+
+def ofZmm {α : Type} (f : Avx2.Avx512.Zmm → α) : ZmmMap α :=
+  { lo := ⟨f .zmm0,  f .zmm1,  f .zmm2,  f .zmm3,  f .zmm4,  f .zmm5,  f .zmm6,  f .zmm7,
+           f .zmm8,  f .zmm9,  f .zmm10, f .zmm11, f .zmm12, f .zmm13, f .zmm14, f .zmm15⟩
+    hi := ⟨f .zmm16, f .zmm17, f .zmm18, f .zmm19, f .zmm20, f .zmm21, f .zmm22, f .zmm23,
+           f .zmm24, f .zmm25, f .zmm26, f .zmm27, f .zmm28, f .zmm29, f .zmm30, f .zmm31⟩ }
+
+private theorem getZmm_setZmm_eq {α : Type} (m : ZmmMap α) (z : Avx2.Avx512.Zmm) (v : α) :
+    (m.setZmm z v).getZmm z = v := by
+  cases z <;> rfl
+
+private theorem getZmm_setZmm_ne {α : Type} (m : ZmmMap α) {z₁ z₂ : Avx2.Avx512.Zmm}
+    (hne : z₂ ≠ z₁) (v : α) :
+    (m.setZmm z₁ v).getZmm z₂ = m.getZmm z₂ := by
+  cases z₁ <;> cases z₂ <;> first | exact absurd rfl hne | rfl
+
+private theorem getZmm_ofZmm {α : Type} (f : Avx2.Avx512.Zmm → α) (z : Avx2.Avx512.Zmm) :
+    (ofZmm f).getZmm z = f z := by
+  cases z <;> rfl
+
+end ZmmMap
+
+/-! ### SIMD Constant-Time Policies, Violations & Leakage Traces -/
+
+/-- Exact category of a SIMD (`Ymm`/`Zmm`) constant-time / `DOIT` violation. -/
+inductive SimdViolationKind where
+  | secretMemAddress (address : MemAddr)
+  | secretShiftCount
+  | nonDoitInstr
+  | unzeroedSecretYmm (reg : Avx2.Ymm)
+  | unzeroedSecretZmm (reg : Avx2.Avx512.Zmm)
+  deriving BEq, Repr, Inhabited
+
+/-- Structured diagnostic witness pinpointing the failing instruction index. -/
+structure SimdViolation where
+  index : Nat
+  kind : SimdViolationKind
+  deriving BEq, Repr, Inhabited
+
+/-- Fault observation category emitted on a SIMD step. -/
+inductive SimdFaultObs where
+  | memory (fault : MemoryFault)
+  | unaligned (addr : Word)
+  | decode
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Microarchitectural observation emitted by one AVX2/AVX-512 step. -/
+structure SimdObs where
+  pc : Nat
+  memRead : Option (Word × Nat) := none
+  memWrite : Option (Word × Nat) := none
+  fault : Option SimdFaultObs := none
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Security policy for a 256-bit AVX2 micro-kernel. -/
+structure Avx2CtPolicy where
+  gpr : GPR → Sec := fun _ => .pub
+  ymm : Avx2.Ymm → Sec := fun _ => .pub
+  roMem : Sec := .pub
+  rwMem : Sec := .secret
+  requireExitZero : Bool := false
+  exemptYmms : List Avx2.Ymm := []
+
+/-- Security policy for a 512-bit AVX-512 micro-kernel. -/
+structure Avx512CtPolicy where
+  gpr : GPR → Sec := fun _ => .pub
+  zmm : Avx2.Avx512.Zmm → Sec := fun _ => .pub
+  roMem : Sec := .pub
+  rwMem : Sec := .secret
+  requireExitZero : Bool := false
+  exemptZmms : List Avx2.Avx512.Zmm := []
+
+/-- Abstract taint state for AVX2 (`Ymm`) constant-time checking. -/
+structure Avx2AbsState where
+  gpr : RegMap Sec
+  ymm : RegMap Sec
+  roMem : Sec
+  rwMem : Sec
+  deriving BEq, Repr, Inhabited
+
+/-- Abstract taint state for AVX-512 (`Zmm`) constant-time checking. -/
+structure Avx512AbsState where
+  gpr : RegMap Sec
+  zmm : ZmmMap Sec
+  roMem : Sec
+  rwMem : Sec
+  deriving BEq, Repr, Inhabited
+
+def Avx2AbsState.ofPolicy (pol : Avx2CtPolicy) : Avx2AbsState :=
+  { gpr := RegMap.ofGpr pol.gpr
+    ymm := RegMap.ofYmm pol.ymm
+    roMem := pol.roMem
+    rwMem := pol.rwMem }
+
+def Avx512AbsState.ofPolicy (pol : Avx512CtPolicy) : Avx512AbsState :=
+  { gpr := RegMap.ofGpr pol.gpr
+    zmm := ZmmMap.ofZmm pol.zmm
+    roMem := pol.roMem
+    rwMem := pol.rwMem }
+
+def gprMemAddrSec (gprs : RegMap Sec) (addr : MemAddr) : Sec :=
+  let baseSec : Sec := match addr.base with
+    | none => Sec.pub
+    | some r => gprs.getGpr r
+  let idxSec : Sec := match addr.index with
+    | none => Sec.pub
+    | some r => gprs.getGpr r.gpr
+  baseSec.join idxSec
+
+/-! ### Executable AVX2 (`Ymm`) Constant-Time Checker & Leakage Trace -/
+
+def checkAvx2Instr (idx : Nat) (abs : Avx2AbsState) (i : Avx2.Avx2Instr) :
+    Except SimdViolation Avx2AbsState :=
+  if !isAvx2DoitOk i then
+    .error { index := idx, kind := .nonDoitInstr }
+  else
+    let chkAddr (addr : MemAddr) : Except SimdViolation Unit :=
+      if gprMemAddrSec abs.gpr addr == .pub then .ok ()
+      else .error { index := idx, kind := .secretMemAddress addr }
+    let memReadSec := abs.roMem.join abs.rwMem
+    match i with
+    | .vmovdquRR dst src | .vmovdqaRR dst src
+    | .vpslldImm dst src _ | .vpsrldImm dst src _
+    | .vpsllqImm dst src _ | .vpsrlqImm dst src _
+    | .vpshufd dst src _ | .vpbroadcastdRR dst src | .vpbroadcastbRR dst src =>
+        .ok { abs with ymm := abs.ymm.setYmm dst (abs.ymm.getYmm src) }
+    | .vmovdquLoad dst addr | .vmovdqaLoad dst addr
+    | .vpbroadcastdMem dst addr | .vpbroadcastbMem dst addr => do
+        chkAddr addr
+        .ok { abs with ymm := abs.ymm.setYmm dst memReadSec }
+    | .vmovdquStore addr src | .vmovdqaStore addr src => do
+        chkAddr addr
+        .ok { abs with rwMem := abs.rwMem.join (abs.ymm.getYmm src) }
+    | .vpxor dst s1 s2 =>
+        let sec := if s1 == s2 then .pub else (abs.ymm.getYmm s1).join (abs.ymm.getYmm s2)
+        .ok { abs with ymm := abs.ymm.setYmm dst sec }
+    | .vpaddd dst s1 s2 | .vpaddq dst s1 s2 | .vpsubd dst s1 s2
+    | .vpand dst s1 s2 | .vpor dst s1 s2 | .vpshufb dst s1 s2
+    | .vperm2i128 dst s1 s2 _
+    | .vpaddb dst s1 s2 | .vpsubb dst s1 s2
+    | .vpcmpeqb dst s1 s2 | .vpcmpgtb dst s1 s2
+    | .vpaddw dst s1 s2 | .vpmullw dst s1 s2 =>
+        .ok { abs with ymm := abs.ymm.setYmm dst ((abs.ymm.getYmm s1).join (abs.ymm.getYmm s2)) }
+    | .vzeroupper => .ok abs
+
+def checkAvx2Seq : Nat → Avx2AbsState → List Avx2.Avx2Instr → Except SimdViolation Avx2AbsState
+  | _, abs, [] => .ok abs
+  | idx, abs, i :: rest => do
+      let abs' ← checkAvx2Instr idx abs i
+      checkAvx2Seq (idx + 1) abs' rest
+
+def checkAvx2ExitZero (exitIdx : Nat) (abs : Avx2AbsState) (exempt : List Avx2.Ymm) :
+    List Avx2.Ymm → Except SimdViolation Unit
+  | [] => .ok ()
+  | r :: rs =>
+      if exempt.contains r || abs.ymm.getYmm r == .pub then
+        checkAvx2ExitZero exitIdx abs exempt rs
+      else
+        .error { index := exitIdx, kind := .unzeroedSecretYmm r }
+
+/-- Check a 256-bit AVX2 micro-kernel for constant-time memory addressing, `DOIT`
+compliance, taint propagation (with `vpxor` self-zeroing clearing taint), and optional
+exit zeroization of all non-exempt `ymm` registers. -/
+def checkAvx2Ct (policy : Avx2CtPolicy) (ins : List Avx2.Avx2Instr) :
+    Except SimdViolation Avx2AbsState := do
+  let post ← checkAvx2Seq 0 (Avx2AbsState.ofPolicy policy) ins
+  if policy.requireExitZero then
+    checkAvx2ExitZero ins.length post policy.exemptYmms Avx2.Ymm.all
+  pure post
+
+/-- Single-step microarchitectural observation & transition for `Avx2Instr`. -/
+def avx2StepTrace (pc : Nat) (i : Avx2.Avx2Instr) (st : Avx2.Avx2State) :
+    SimdObs × Option Avx2.Avx2State :=
+  let (mr, mw) : Option (Word × Nat) × Option (Word × Nat) :=
+    match i with
+    | .vmovdquLoad _ a | .vmovdqaLoad _ a => (some (a.eval st.core, 32), none)
+    | .vmovdquStore a _ | .vmovdqaStore a _ => (none, some (a.eval st.core, 32))
+    | .vpbroadcastdMem _ a => (some (a.eval st.core, 4), none)
+    | .vpbroadcastbMem _ a => (some (a.eval st.core, 1), none)
+    | _ => (none, none)
+  match Avx2.Avx2State.execInstr i st with
+  | .ok st' => ({ pc, memRead := mr, memWrite := mw, fault := none }, some st')
+  | .error (.memory f) => ({ pc, memRead := mr, memWrite := mw, fault := some (.memory f) }, none)
+  | .error (.unaligned32 a) => ({ pc, memRead := mr, memWrite := mw, fault := some (.unaligned a) }, none)
+  | .error (.decode _) => ({ pc, memRead := mr, memWrite := mw, fault := some .decode }, none)
+
+/-- Full microarchitectural leakage trace for an `Avx2Instr` sequence. -/
+def avx2RunTrace : Nat → List Avx2.Avx2Instr → Avx2.Avx2State → List SimdObs
+  | _, [], _ => []
+  | pc, i :: rest, st =>
+      let (obs, next?) := avx2StepTrace pc i st
+      match next? with
+      | none => [obs]
+      | some st' => obs :: avx2RunTrace (pc + 1) rest st'
+
+/-! ### Executable AVX-512 (`Zmm`) Constant-Time Checker & Leakage Trace -/
+
+def checkAvx512Instr (idx : Nat) (abs : Avx512AbsState) (i : Avx2.Avx512.Avx512Instr) :
+    Except SimdViolation Avx512AbsState :=
+  if !isAvx512DoitOk i then
+    .error { index := idx, kind := .nonDoitInstr }
+  else
+    let chkAddr (addr : MemAddr) : Except SimdViolation Unit :=
+      if gprMemAddrSec abs.gpr addr == .pub then .ok ()
+      else .error { index := idx, kind := .secretMemAddress addr }
+    let memReadSec := abs.roMem.join abs.rwMem
+    match i with
+    | .vmovdqu64RR dst src | .vmovdqa64RR dst src
+    | .vpsllqImm dst src _ | .vpsrlqImm dst src _ | .vprorqImm dst src _
+    | .vpslldImm dst src _ | .vpsrldImm dst src _
+    | .vpbroadcastqRR dst src | .vpbroadcastdRR dst src | .vpbroadcastbRR dst src =>
+        .ok { abs with zmm := abs.zmm.setZmm dst (abs.zmm.getZmm src) }
+    | .vmovdqu64Load dst addr | .vmovdqa64Load dst addr
+    | .vpbroadcastqMem dst addr | .vpbroadcastdMem dst addr | .vpbroadcastbMem dst addr => do
+        chkAddr addr
+        .ok { abs with zmm := abs.zmm.setZmm dst memReadSec }
+    | .vmovdqu64Store addr src | .vmovdqa64Store addr src => do
+        chkAddr addr
+        .ok { abs with rwMem := abs.rwMem.join (abs.zmm.getZmm src) }
+    | .vpxorq dst s1 s2 =>
+        let sec := if s1 == s2 then .pub else (abs.zmm.getZmm s1).join (abs.zmm.getZmm s2)
+        .ok { abs with zmm := abs.zmm.setZmm dst sec }
+    | .vpaddq dst s1 s2 | .vpsubq dst s1 s2 | .vpaddd dst s1 s2 | .vpsubd dst s1 s2
+    | .vpaddb dst s1 s2 | .vpsubb dst s1 s2
+    | .vpandq dst s1 s2 | .vporq dst s1 s2 | .vpshufb dst s1 s2 =>
+        .ok { abs with zmm := abs.zmm.setZmm dst ((abs.zmm.getZmm s1).join (abs.zmm.getZmm s2)) }
+    | .vzeroupper => .ok abs
+
+def checkAvx512Seq : Nat → Avx512AbsState → List Avx2.Avx512.Avx512Instr →
+    Except SimdViolation Avx512AbsState
+  | _, abs, [] => .ok abs
+  | idx, abs, i :: rest => do
+      let abs' ← checkAvx512Instr idx abs i
+      checkAvx512Seq (idx + 1) abs' rest
+
+def checkAvx512ExitZero (exitIdx : Nat) (abs : Avx512AbsState) (exempt : List Avx2.Avx512.Zmm) :
+    List Avx2.Avx512.Zmm → Except SimdViolation Unit
+  | [] => .ok ()
+  | r :: rs =>
+      if exempt.contains r || abs.zmm.getZmm r == .pub then
+        checkAvx512ExitZero exitIdx abs exempt rs
+      else
+        .error { index := exitIdx, kind := .unzeroedSecretZmm r }
+
+/-- Check a 512-bit AVX-512 micro-kernel for constant-time memory addressing, `DOIT`
+compliance (all immediate shifts & `vprorqImm` are constant-time), taint propagation
+(with `vpxorq` self-zeroing clearing taint), and optional exit zeroization of all
+non-exempt `zmm` registers. -/
+def checkAvx512Ct (policy : Avx512CtPolicy) (ins : List Avx2.Avx512.Avx512Instr) :
+    Except SimdViolation Avx512AbsState := do
+  let post ← checkAvx512Seq 0 (Avx512AbsState.ofPolicy policy) ins
+  if policy.requireExitZero then
+    checkAvx512ExitZero ins.length post policy.exemptZmms Avx2.Avx512.Zmm.all
+  pure post
+
+/-- Single-step microarchitectural observation & transition for `Avx512Instr`. -/
+def avx512StepTrace (pc : Nat) (i : Avx2.Avx512.Avx512Instr) (st : Avx2.Avx512.Avx512State) :
+    SimdObs × Option Avx2.Avx512.Avx512State :=
+  let (mr, mw) : Option (Word × Nat) × Option (Word × Nat) :=
+    match i with
+    | .vmovdqu64Load _ a | .vmovdqa64Load _ a => (some (a.eval st.core, 64), none)
+    | .vmovdqu64Store a _ | .vmovdqa64Store a _ => (none, some (a.eval st.core, 64))
+    | .vpbroadcastqMem _ a => (some (a.eval st.core, 8), none)
+    | .vpbroadcastdMem _ a => (some (a.eval st.core, 4), none)
+    | .vpbroadcastbMem _ a => (some (a.eval st.core, 1), none)
+    | _ => (none, none)
+  match Avx2.Avx512.Avx512State.execInstr i st with
+  | .ok st' => ({ pc, memRead := mr, memWrite := mw, fault := none }, some st')
+  | .error (.memory f) => ({ pc, memRead := mr, memWrite := mw, fault := some (.memory f) }, none)
+  | .error (.unaligned64 a) => ({ pc, memRead := mr, memWrite := mw, fault := some (.unaligned a) }, none)
+  | .error (.decode _) => ({ pc, memRead := mr, memWrite := mw, fault := some .decode }, none)
+
+/-- Full microarchitectural leakage trace for an `Avx512Instr` sequence. -/
+def avx512RunTrace : Nat → List Avx2.Avx512.Avx512Instr → Avx2.Avx512.Avx512State → List SimdObs
+  | _, [], _ => []
+  | pc, i :: rest, st =>
+      let (obs, next?) := avx512StepTrace pc i st
+      match next? with
+      | none => [obs]
+      | some st' => obs :: avx512RunTrace (pc + 1) rest st'
+
+/-! ### Low-Equivalence & Non-Interference Soundness Proofs -/
+
+/-- Two `Avx2State`s agree on all public architectural inputs under `abs`. -/
+structure Avx2LowEq (abs : Avx2AbsState) (s₁ s₂ : Avx2.Avx2State) : Prop where
+  readable_eq : s₁.core.memory.readable = s₂.core.memory.readable
+  writable_eq : s₁.core.memory.writable = s₂.core.memory.writable
+  gpr_eq : ∀ r : GPR, abs.gpr.getGpr r = .pub → s₁.core.readReg r = s₂.core.readReg r
+  ymm_eq : ∀ y : Avx2.Ymm, abs.ymm.getYmm y = .pub → s₁.readYmm y = s₂.readYmm y
+  mem_eq : abs.roMem.join abs.rwMem = .pub →
+    ∀ a : Word, s₁.core.memory.bytes a = s₂.core.memory.bytes a
+
+/-- Two `Avx512State`s agree on all public architectural inputs under `abs`. -/
+structure Avx512LowEq (abs : Avx512AbsState) (s₁ s₂ : Avx2.Avx512.Avx512State) : Prop where
+  readable_eq : s₁.core.memory.readable = s₂.core.memory.readable
+  writable_eq : s₁.core.memory.writable = s₂.core.memory.writable
+  gpr_eq : ∀ r : GPR, abs.gpr.getGpr r = .pub → s₁.core.readReg r = s₂.core.readReg r
+  zmm_eq : ∀ z : Avx2.Avx512.Zmm, abs.zmm.getZmm z = .pub → s₁.readZmm z = s₂.readZmm z
+  mem_eq : abs.roMem.join abs.rwMem = .pub →
+    ∀ a : Word, s₁.core.memory.bytes a = s₂.core.memory.bytes a
+
+private theorem memAddr_eval_eq_of_pub (gprs : RegMap Sec) (c₁ c₂ : Core) (addr : MemAddr)
+    (hgpr : ∀ r : GPR, gprs.getGpr r = .pub → c₁.readReg r = c₂.readReg r)
+    (hpub : gprMemAddrSec gprs addr = .pub) :
+    addr.eval c₁ = addr.eval c₂ := by
+  unfold gprMemAddrSec at hpub
+  obtain ⟨hbase, hidx⟩ := Sec.join_eq_pub hpub
+  have hb : (match addr.base with | none => (0 : Word) | some r => c₁.readReg r) =
+      (match addr.base with | none => (0 : Word) | some r => c₂.readReg r) := by
+    cases h : addr.base with
+    | none => rfl
+    | some r => simp [h] at hbase; exact hgpr r hbase
+  have hi : (match addr.index with | none => (0 : Word) | some r => c₁.readReg r.gpr) =
+      (match addr.index with | none => (0 : Word) | some r => c₂.readReg r.gpr) := by
+    cases h : addr.index with
+    | none => rfl
+    | some r => simp [h] at hidx; exact hgpr r.gpr hidx
+  cases h1 : addr.base <;> cases h2 : addr.index <;>
+    simp_all [MemAddr.eval]
+
+private theorem avx2_writeByte_preserves_perms (m : Memory) (a : Word) (b : UInt8) :
+    (m.writeByte a b).readable = m.readable ∧ (m.writeByte a b).writable = m.writable := by
+  simp [Memory.writeByte]
+
+private theorem avx2_fold_writeByte_perms (xs : List α) (f : α → Word × UInt8) (m : Memory) :
+    (xs.foldl (fun acc x => acc.writeByte (f x).1 (f x).2) m).readable = m.readable ∧
+    (xs.foldl (fun acc x => acc.writeByte (f x).1 (f x).2) m).writable = m.writable := by
+  induction xs generalizing m with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons x rest ih =>
+      simp only [List.foldl_cons]
+      have h1 := ih (m.writeByte (f x).1 (f x).2)
+      have h2 := avx2_writeByte_preserves_perms m (f x).1 (f x).2
+      exact ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+
+private theorem avx2_fold_writeByte_eq (xs : List α) (f : α → Word × UInt8)
+    {m₁ m₂ : Memory} (hbytes : ∀ a, m₁.bytes a = m₂.bytes a) :
+    ∀ a, (xs.foldl (fun acc x => acc.writeByte (f x).1 (f x).2) m₁).bytes a =
+      (xs.foldl (fun acc x => acc.writeByte (f x).1 (f x).2) m₂).bytes a := by
+  induction xs generalizing m₁ m₂ with
+  | nil => exact hbytes
+  | cons x rest ih =>
+      simp only [List.foldl_cons]
+      apply ih
+      intro a
+      simp only [Memory.writeByte]
+      split
+      · rfl
+      · exact hbytes a
+
+private theorem avx2_setYmm_lowEq {abs : Avx2AbsState} {s₁ s₂ : Avx2.Avx2State}
+    (heq : Avx2LowEq abs s₁ s₂) (dst : Avx2.Ymm) (sec : Sec) (v₁ v₂ : Avx2.Vec256)
+    (hv : sec = .pub → v₁ = v₂) :
+    Avx2LowEq { abs with ymm := abs.ymm.setYmm dst sec } (s₁.setYmm dst v₁) (s₂.setYmm dst v₂) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · simpa [Avx2.Avx2State.setYmm, Core.setXmm] using heq.readable_eq
+  · simpa [Avx2.Avx2State.setYmm, Core.setXmm] using heq.writable_eq
+  · intro r hr; simpa [Avx2.Avx2State.setYmm, Core.setXmm, Core.readReg] using heq.gpr_eq r hr
+  · intro y hy
+    by_cases hdy : y = dst
+    · subst hdy
+      rw [getYmm_setYmm_eq] at hy
+      simp [Avx2.Avx2State.readYmm, Avx2.Avx2State.setYmm, hv hy, Avx2.YmmRegisters.read_set_eq]
+    · rw [getYmm_setYmm_ne _ hdy] at hy
+      simp only [Avx2.Avx2State.readYmm, Avx2.Avx2State.setYmm, Avx2.YmmRegisters.read_set_ne _ hdy]
+      exact heq.ymm_eq y hy
+  · intro hmem a
+    simpa [Avx2.Avx2State.setYmm, Core.setXmm] using heq.mem_eq hmem a
+
+private theorem avx512_setZmm_lowEq {abs : Avx512AbsState} {s₁ s₂ : Avx2.Avx512.Avx512State}
+    (heq : Avx512LowEq abs s₁ s₂) (dst : Avx2.Avx512.Zmm) (sec : Sec) (v₁ v₂ : Avx2.Avx512.Vec512)
+    (hv : sec = .pub → v₁ = v₂) :
+    Avx512LowEq { abs with zmm := abs.zmm.setZmm dst sec } (s₁.setZmm dst v₁) (s₂.setZmm dst v₂) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · unfold Avx2.Avx512.Avx512State.setZmm; cases dst.toXmm? <;> simpa [Core.setXmm] using heq.readable_eq
+  · unfold Avx2.Avx512.Avx512State.setZmm; cases dst.toXmm? <;> simpa [Core.setXmm] using heq.writable_eq
+  · intro r hr; unfold Avx2.Avx512.Avx512State.setZmm; cases dst.toXmm? <;> simpa [Core.setXmm, Core.readReg] using heq.gpr_eq r hr
+  · intro z hz
+    by_cases hdz : z = dst
+    · subst hdz
+      rw [ZmmMap.getZmm_setZmm_eq] at hz
+      simp [Avx2.Avx512.Avx512State.readZmm, Avx2.Avx512.Avx512State.setZmm, hv hz, Avx2.Avx512.ZmmRegisters.read_set_eq]
+    · rw [ZmmMap.getZmm_setZmm_ne _ hdz] at hz
+      simp only [Avx2.Avx512.Avx512State.readZmm, Avx2.Avx512.Avx512State.setZmm, Avx2.Avx512.ZmmRegisters.read_set_ne _ hdz]
+      exact heq.zmm_eq z hz
+  · intro hmem a
+    unfold Avx2.Avx512.Avx512State.setZmm; cases dst.toXmm? <;> simpa [Core.setXmm] using heq.mem_eq hmem a
+
+private theorem avx2_store_lowEq {abs : Avx2AbsState} {s₁ s₂ : Avx2.Avx2State}
+    (heq : Avx2LowEq abs s₁ s₂) (addr : MemAddr) (src : Avx2.Ymm)
+    (hpub : gprMemAddrSec abs.gpr addr = .pub)
+    (m₁' m₂' : Memory)
+    (hm1 : Avx2.write256? s₁.core.memory (addr.eval s₁.core) (s₁.readYmm src) = .ok m₁')
+    (hm2 : Avx2.write256? s₂.core.memory (addr.eval s₂.core) (s₂.readYmm src) = .ok m₂') :
+    Avx2LowEq { abs with rwMem := abs.rwMem.join (abs.ymm.getYmm src) }
+      { s₁ with core := { s₁.core with memory := m₁' } }
+      { s₂ with core := { s₂.core with memory := m₂' } } := by
+  have hea : addr.eval s₁.core = addr.eval s₂.core :=
+    memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq hpub
+  unfold Avx2.write256? at hm1 hm2
+  split at hm1 <;> cases hm1
+  split at hm2 <;> cases hm2
+  have hp1 := avx2_fold_writeByte_perms (List.finRange 32)
+    (fun i => (addr.eval s₁.core + UInt64.ofNat i.val, Avx2.lane8 (s₁.readYmm src) i)) s₁.core.memory
+  have hp2 := avx2_fold_writeByte_perms (List.finRange 32)
+    (fun i => (addr.eval s₂.core + UInt64.ofNat i.val, Avx2.lane8 (s₂.readYmm src) i)) s₂.core.memory
+  refine ⟨hp1.1.trans (heq.readable_eq.trans hp2.1.symm),
+          hp1.2.trans (heq.writable_eq.trans hp2.2.symm),
+          heq.gpr_eq, heq.ymm_eq, ?_⟩
+  intro hmem a
+  obtain ⟨hro, hrwsrc⟩ := Sec.join_eq_pub hmem
+  obtain ⟨hrw, hsrc⟩ := Sec.join_eq_pub hrwsrc
+  have hmem0 : abs.roMem.join abs.rwMem = .pub := by rw [hro, hrw]; rfl
+  have hsrcEq : s₁.readYmm src = s₂.readYmm src := heq.ymm_eq src hsrc
+  rw [hea, hsrcEq]
+  exact avx2_fold_writeByte_eq (List.finRange 32)
+    (fun i => (addr.eval s₂.core + UInt64.ofNat i.val, Avx2.lane8 (s₂.readYmm src) i))
+    (heq.mem_eq hmem0) a
+
+private theorem avx512_store_lowEq {abs : Avx512AbsState} {s₁ s₂ : Avx2.Avx512.Avx512State}
+    (heq : Avx512LowEq abs s₁ s₂) (addr : MemAddr) (src : Avx2.Avx512.Zmm)
+    (hpub : gprMemAddrSec abs.gpr addr = .pub)
+    (m₁' m₂' : Memory)
+    (hm1 : Avx2.Avx512.write512? s₁.core.memory (addr.eval s₁.core) (s₁.readZmm src) = .ok m₁')
+    (hm2 : Avx2.Avx512.write512? s₂.core.memory (addr.eval s₂.core) (s₂.readZmm src) = .ok m₂') :
+    Avx512LowEq { abs with rwMem := abs.rwMem.join (abs.zmm.getZmm src) }
+      { s₁ with core := { s₁.core with memory := m₁' } }
+      { s₂ with core := { s₂.core with memory := m₂' } } := by
+  have hea : addr.eval s₁.core = addr.eval s₂.core :=
+    memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq hpub
+  unfold Avx2.Avx512.write512? at hm1 hm2
+  split at hm1 <;> cases hm1
+  split at hm2 <;> cases hm2
+  have hp1 := avx2_fold_writeByte_perms (List.finRange 64)
+    (fun i => (addr.eval s₁.core + UInt64.ofNat i.val, Avx2.Avx512.lane8_512 (s₁.readZmm src) i)) s₁.core.memory
+  have hp2 := avx2_fold_writeByte_perms (List.finRange 64)
+    (fun i => (addr.eval s₂.core + UInt64.ofNat i.val, Avx2.Avx512.lane8_512 (s₂.readZmm src) i)) s₂.core.memory
+  refine ⟨hp1.1.trans (heq.readable_eq.trans hp2.1.symm),
+          hp1.2.trans (heq.writable_eq.trans hp2.2.symm),
+          heq.gpr_eq, heq.zmm_eq, ?_⟩
+  intro hmem a
+  obtain ⟨hro, hrwsrc⟩ := Sec.join_eq_pub hmem
+  obtain ⟨hrw, hsrc⟩ := Sec.join_eq_pub hrwsrc
+  have hmem0 : abs.roMem.join abs.rwMem = .pub := by rw [hro, hrw]; rfl
+  have hsrcEq : s₁.readZmm src = s₂.readZmm src := heq.zmm_eq src hsrc
+  rw [hea, hsrcEq]
+  exact avx2_fold_writeByte_eq (List.finRange 64)
+    (fun i => (addr.eval s₂.core + UInt64.ofNat i.val, Avx2.Avx512.lane8_512 (s₂.readZmm src) i))
+    (heq.mem_eq hmem0) a
+
+private theorem readLittle_congr {m₁ m₂ : Memory} (addr : Word) (n : Nat)
+    (hbytes : ∀ a : Word, m₁.bytes a = m₂.bytes a) :
+    m₁.readLittle addr n = m₂.readLittle addr n := by
+  induction n with
+  | zero => rfl
+  | succ k ih => simp [Memory.readLittle, ih, hbytes]
+
+/-- Single-step constant-time soundness for `checkAvx2Instr`. -/
+theorem checkAvx2Instr_sound {idx pc : Nat} {abs abs' : Avx2AbsState}
+    {i : Avx2.Avx2Instr} {s₁ s₂ : Avx2.Avx2State}
+    (hchk : checkAvx2Instr idx abs i = .ok abs')
+    (heq : Avx2LowEq abs s₁ s₂) :
+    isAvx2DoitOk i = true ∧
+    (avx2StepTrace pc i s₁).1 = (avx2StepTrace pc i s₂).1 ∧
+    match (avx2StepTrace pc i s₁).2, (avx2StepTrace pc i s₂).2 with
+    | none, none => True
+    | some s₁', some s₂' => Avx2LowEq abs' s₁' s₂'
+    | _, _ => False := by
+  have hdoit : isAvx2DoitOk i = true := by cases i <;> rfl
+  refine ⟨hdoit, ?_⟩
+  unfold checkAvx2Instr at hchk
+  simp only [hdoit, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hchk
+  cases i with
+  | vmovdquRR dst src | vmovdqaRR dst src =>
+      all_goals
+        simp only [Except.ok.injEq] at hchk; subst hchk
+        exact ⟨rfl, avx2_setYmm_lowEq heq dst _ _ _ (fun h => heq.ymm_eq src h)⟩
+  | vpslldImm dst src imm | vpsrldImm dst src imm | vpsllqImm dst src imm | vpsrlqImm dst src imm
+  | vpshufd dst src imm | vpbroadcastdRR dst src | vpbroadcastbRR dst src =>
+      all_goals
+        simp only [Except.ok.injEq] at hchk; subst hchk
+        exact ⟨rfl, avx2_setYmm_lowEq heq dst _ _ _ (fun h => by rw [heq.ymm_eq src h])⟩
+  | vpxor dst s1 s2 =>
+      simp only [Except.ok.injEq] at hchk; subst hchk
+      refine ⟨rfl, avx2_setYmm_lowEq heq dst _ _ _ (fun h => ?_)⟩
+      by_cases hs : s1 = s2
+      · subst hs
+        show Avx2.vec256Xor _ _ = Avx2.vec256Xor _ _
+        simp [Avx2.vec256Xor, BitVec.xor_self]
+      · simp only [beq_false_of_ne hs, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨h1, h2⟩ := Sec.join_eq_pub h
+        rw [heq.ymm_eq s1 h1, heq.ymm_eq s2 h2]
+  | vpaddd dst s1 s2 | vpaddq dst s1 s2 | vpsubd dst s1 s2
+  | vpand dst s1 s2 | vpor dst s1 s2 | vpshufb dst s1 s2
+  | vperm2i128 dst s1 s2 _
+  | vpaddb dst s1 s2 | vpsubb dst s1 s2
+  | vpcmpeqb dst s1 s2 | vpcmpgtb dst s1 s2
+  | vpaddw dst s1 s2 | vpmullw dst s1 s2 =>
+      all_goals
+        simp only [Except.ok.injEq] at hchk; subst hchk
+        refine ⟨rfl, avx2_setYmm_lowEq heq dst _ _ _ (fun h => ?_)⟩
+        obtain ⟨h1, h2⟩ := Sec.join_eq_pub h
+        rw [heq.ymm_eq s1 h1, heq.ymm_eq s2 h2]
+  | vzeroupper =>
+      simp only [Except.ok.injEq] at hchk; subst hchk
+      refine ⟨rfl, ⟨heq.readable_eq, heq.writable_eq, heq.gpr_eq, ?_, heq.mem_eq⟩⟩
+      intro y hy
+      exact congrArg Avx2.zeroUpper (heq.ymm_eq y hy)
+  | vmovdquLoad dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx2StepTrace Avx2.Avx2State.execInstr Avx2.read256?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) 32
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx2_setYmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+            congr 1; funext j; exact heq.mem_eq hmem _
+      · cases hchk
+  | vmovdqaLoad dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx2StepTrace Avx2.Avx2State.execInstr Avx2.read256?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hal : ((addr.eval s₂.core).toNat % 32 != 0)
+          · simp only [Bool.false_eq_true, ↓reduceIte]
+            cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) 32
+            · exact ⟨rfl, trivial⟩
+            · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+              refine ⟨trivial, avx2_setYmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+              congr 1; funext j; exact heq.mem_eq hmem _
+          · exact ⟨rfl, trivial⟩
+      · cases hchk
+  | vmovdquStore addr src =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hpb := beq_iff_eq.mp hpub
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq hpb
+          unfold avx2StepTrace Avx2.Avx2State.execInstr Avx2.write256?
+          dsimp only
+          rw [hea, heq.writable_eq]
+          cases hw : Memory.rangeAllowed s₂.core.memory.writable (addr.eval s₂.core) 32
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx2_store_lowEq heq addr src hpb _ _ ?_ ?_⟩
+            · unfold Avx2.write256?; rw [hea, heq.writable_eq, hw]; rfl
+            · unfold Avx2.write256?; rw [hw]; rfl
+      · cases hchk
+  | vmovdqaStore addr src =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hpb := beq_iff_eq.mp hpub
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq hpb
+          unfold avx2StepTrace Avx2.Avx2State.execInstr Avx2.write256?
+          dsimp only
+          rw [hea, heq.writable_eq]
+          cases hal : ((addr.eval s₂.core).toNat % 32 != 0)
+          · simp only [Bool.false_eq_true, ↓reduceIte]
+            cases hw : Memory.rangeAllowed s₂.core.memory.writable (addr.eval s₂.core) 32
+            · exact ⟨rfl, trivial⟩
+            · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+              refine ⟨trivial, avx2_store_lowEq heq addr src hpb _ _ ?_ ?_⟩
+              · unfold Avx2.write256?; rw [hea, heq.writable_eq, hw]; rfl
+              · unfold Avx2.write256?; rw [hw]; rfl
+          · exact ⟨rfl, trivial⟩
+      · cases hchk
+  | vpbroadcastdMem dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx2StepTrace Avx2.Avx2State.execInstr Avx2.read32U? Memory.read?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) (Width.bytes .w32)
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx2_setYmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+            congr 1; congr 1; rw [Memory.read]
+            exact readLittle_congr _ _ (heq.mem_eq hmem)
+      · cases hchk
+  | vpbroadcastbMem dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx2StepTrace Avx2.Avx2State.execInstr Avx2.read8U? Memory.read?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) (Width.bytes .w8)
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx2_setYmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+            congr 1; congr 1; rw [Memory.read]
+            exact readLittle_congr _ _ (heq.mem_eq hmem)
+      · cases hchk
+
+/-- Single-step constant-time soundness for `checkAvx512Instr`. -/
+theorem checkAvx512Instr_sound {idx pc : Nat} {abs abs' : Avx512AbsState}
+    {i : Avx2.Avx512.Avx512Instr} {s₁ s₂ : Avx2.Avx512.Avx512State}
+    (hchk : checkAvx512Instr idx abs i = .ok abs')
+    (heq : Avx512LowEq abs s₁ s₂) :
+    isAvx512DoitOk i = true ∧
+    (avx512StepTrace pc i s₁).1 = (avx512StepTrace pc i s₂).1 ∧
+    match (avx512StepTrace pc i s₁).2, (avx512StepTrace pc i s₂).2 with
+    | none, none => True
+    | some s₁', some s₂' => Avx512LowEq abs' s₁' s₂'
+    | _, _ => False := by
+  have hdoit : isAvx512DoitOk i = true := by cases i <;> rfl
+  refine ⟨hdoit, ?_⟩
+  unfold checkAvx512Instr at hchk
+  simp only [hdoit, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hchk
+  cases i with
+  | vmovdqu64RR dst src | vmovdqa64RR dst src =>
+      all_goals
+        simp only [Except.ok.injEq] at hchk; subst hchk
+        exact ⟨rfl, avx512_setZmm_lowEq heq dst _ _ _ (fun h => heq.zmm_eq src h)⟩
+  | vpsllqImm dst src imm | vpsrlqImm dst src imm | vprorqImm dst src imm
+  | vpslldImm dst src imm | vpsrldImm dst src imm
+  | vpbroadcastqRR dst src | vpbroadcastdRR dst src | vpbroadcastbRR dst src =>
+      all_goals
+        simp only [Except.ok.injEq] at hchk; subst hchk
+        exact ⟨rfl, avx512_setZmm_lowEq heq dst _ _ _ (fun h => by rw [heq.zmm_eq src h])⟩
+  | vpxorq dst s1 s2 =>
+      simp only [Except.ok.injEq] at hchk; subst hchk
+      refine ⟨rfl, avx512_setZmm_lowEq heq dst _ _ _ (fun h => ?_)⟩
+      by_cases hs : s1 = s2
+      · subst hs
+        show Avx2.Avx512.vec512Xor _ _ = Avx2.Avx512.vec512Xor _ _
+        simp [Avx2.Avx512.vec512Xor, BitVec.xor_self]
+      · simp only [beq_false_of_ne hs, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨h1, h2⟩ := Sec.join_eq_pub h
+        rw [heq.zmm_eq s1 h1, heq.zmm_eq s2 h2]
+  | vpaddq dst s1 s2 | vpsubq dst s1 s2 | vpaddd dst s1 s2 | vpsubd dst s1 s2
+  | vpaddb dst s1 s2 | vpsubb dst s1 s2
+  | vpandq dst s1 s2 | vporq dst s1 s2 | vpshufb dst s1 s2 =>
+      all_goals
+        simp only [Except.ok.injEq] at hchk; subst hchk
+        refine ⟨rfl, avx512_setZmm_lowEq heq dst _ _ _ (fun h => ?_)⟩
+        obtain ⟨h1, h2⟩ := Sec.join_eq_pub h
+        rw [heq.zmm_eq s1 h1, heq.zmm_eq s2 h2]
+  | vzeroupper =>
+      simp only [Except.ok.injEq] at hchk; subst hchk
+      refine ⟨rfl, ⟨heq.readable_eq, heq.writable_eq, heq.gpr_eq, ?_, heq.mem_eq⟩⟩
+      intro z hz
+      exact congrArg Avx2.Avx512.zeroUpper128 (heq.zmm_eq z hz)
+  | vmovdqu64Load dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx512StepTrace Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.read512?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) 64
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx512_setZmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+            congr 1; funext j; exact heq.mem_eq hmem _
+      · cases hchk
+  | vmovdqa64Load dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx512StepTrace Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.read512?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hal : ((addr.eval s₂.core).toNat % 64 != 0)
+          · simp only [Bool.false_eq_true, ↓reduceIte]
+            cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) 64
+            · exact ⟨rfl, trivial⟩
+            · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+              refine ⟨trivial, avx512_setZmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+              congr 1; funext j; exact heq.mem_eq hmem _
+          · exact ⟨rfl, trivial⟩
+      · cases hchk
+  | vmovdqu64Store addr src =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hpb := beq_iff_eq.mp hpub
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq hpb
+          unfold avx512StepTrace Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.write512?
+          dsimp only
+          rw [hea, heq.writable_eq]
+          cases hw : Memory.rangeAllowed s₂.core.memory.writable (addr.eval s₂.core) 64
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx512_store_lowEq heq addr src hpb _ _ ?_ ?_⟩
+            · unfold Avx2.Avx512.write512?; rw [hea, heq.writable_eq, hw]; rfl
+            · unfold Avx2.Avx512.write512?; rw [hw]; rfl
+      · cases hchk
+  | vmovdqa64Store addr src =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hpb := beq_iff_eq.mp hpub
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq hpb
+          unfold avx512StepTrace Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.write512?
+          dsimp only
+          rw [hea, heq.writable_eq]
+          cases hal : ((addr.eval s₂.core).toNat % 64 != 0)
+          · simp only [Bool.false_eq_true, ↓reduceIte]
+            cases hw : Memory.rangeAllowed s₂.core.memory.writable (addr.eval s₂.core) 64
+            · exact ⟨rfl, trivial⟩
+            · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+              refine ⟨trivial, avx512_store_lowEq heq addr src hpb _ _ ?_ ?_⟩
+              · unfold Avx2.Avx512.write512?; rw [hea, heq.writable_eq, hw]; rfl
+              · unfold Avx2.Avx512.write512?; rw [hw]; rfl
+          · exact ⟨rfl, trivial⟩
+      · cases hchk
+  | vpbroadcastqMem dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx512StepTrace Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.read64U? Memory.read?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) (Width.bytes .w64)
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx512_setZmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+            congr 1; rw [Memory.read]
+            exact readLittle_congr _ _ (heq.mem_eq hmem)
+      · cases hchk
+  | vpbroadcastdMem dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx512StepTrace Avx2.Avx512.Avx512State.execInstr Avx2.read32U? Memory.read?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) (Width.bytes .w32)
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx512_setZmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+            congr 1; congr 1; rw [Memory.read]
+            exact readLittle_congr _ _ (heq.mem_eq hmem)
+      · cases hchk
+  | vpbroadcastbMem dst addr =>
+      dsimp only at hchk
+      split at hchk
+      · next hpub =>
+          simp only [bind, Except.bind, Except.ok.injEq] at hchk; subst hchk
+          have hea := memAddr_eval_eq_of_pub abs.gpr s₁.core s₂.core addr heq.gpr_eq (beq_iff_eq.mp hpub)
+          unfold avx512StepTrace Avx2.Avx512.Avx512State.execInstr Avx2.read8U? Memory.read?
+          dsimp only
+          rw [hea, heq.readable_eq]
+          cases hr : Memory.rangeAllowed s₂.core.memory.readable (addr.eval s₂.core) (Width.bytes .w8)
+          · exact ⟨rfl, trivial⟩
+          · simp only [↓reduceIte, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure]
+            refine ⟨trivial, avx512_setZmm_lowEq heq dst _ _ _ (fun hmem => ?_)⟩
+            congr 1; congr 1; rw [Memory.read]
+            exact readLittle_congr _ _ (heq.mem_eq hmem)
+      · cases hchk
+
+private theorem checkAvx2Seq_sound :
+    ∀ (ins : List Avx2.Avx2Instr) (idx : Nat) (abs post : Avx2AbsState)
+      (s₁ s₂ : Avx2.Avx2State),
+      checkAvx2Seq idx abs ins = .ok post →
+      Avx2LowEq abs s₁ s₂ →
+      (∀ i ∈ ins, isAvx2DoitOk i = true) ∧
+      avx2RunTrace idx ins s₁ = avx2RunTrace idx ins s₂
+  | [], _, _, _, _, _, _, _ => ⟨fun _ h => (nomatch h), rfl⟩
+  | i :: rest, idx, abs, post, s₁, s₂, hchk, heq => by
+      simp only [checkAvx2Seq, bind, Except.bind] at hchk
+      cases hi : checkAvx2Instr idx abs i with
+      | error e => simp [hi] at hchk
+      | ok mid =>
+          simp only [hi] at hchk
+          obtain ⟨hdoit, hobs, hnext⟩ := checkAvx2Instr_sound (pc := idx) hi heq
+          simp only [avx2RunTrace]
+          cases hs1 : (avx2StepTrace idx i s₁).2 with
+          | none =>
+              cases hs2 : (avx2StepTrace idx i s₂).2 with
+              | none =>
+                  refine ⟨fun x _ => by cases x <;> rfl, ?_⟩
+                  simp [hobs]
+              | some _ => simp [hs1, hs2] at hnext
+          | some s₁' =>
+              cases hs2 : (avx2StepTrace idx i s₂).2 with
+              | none => simp [hs1, hs2] at hnext
+              | some s₂' =>
+                  simp only [hs1, hs2] at hnext
+                  obtain ⟨hrestD, hrestT⟩ := checkAvx2Seq_sound rest (idx + 1) mid post s₁' s₂' hchk hnext
+                  constructor
+                  · intro x hx; rcases List.mem_cons.mp hx with rfl | hmem
+                    · exact hdoit
+                    · exact hrestD x hmem
+                  · simp [hobs, hrestT]
+
+private theorem checkAvx2ExitZero_sound (exitIdx : Nat) (abs : Avx2AbsState)
+    (exempt rs : List Avx2.Ymm)
+    (h : checkAvx2ExitZero exitIdx abs exempt rs = .ok ()) :
+    ∀ r ∈ rs, r ∉ exempt → abs.ymm.getYmm r = .pub := by
+  induction rs with
+  | nil => intro _ hm; nomatch hm
+  | cons x xs ih =>
+      unfold checkAvx2ExitZero at h
+      split at h
+      · next hc =>
+          intro r hr hne
+          rcases List.mem_cons.mp hr with rfl | hmem
+          · simp only [Bool.or_eq_true, List.contains_eq_mem, decide_eq_true_eq, beq_iff_eq] at hc
+            rcases hc with hin | hpub
+            · exact absurd hin hne
+            · exact hpub
+          · exact ih h r hmem hne
+      · cases h
+
+/-- **End-to-End AVX2 Constant-Time & `DOIT` Soundness Theorem**:
+If `checkAvx2Ct policy ins = .ok post`, then every pair of low-equivalent `Avx2State`s
+emits a **bit-identical** microarchitectural leakage trace `avx2RunTrace`, every instruction
+satisfies `isAvx2DoitOk`, and when `policy.requireExitZero = true` every non-exempt `ymm`
+register is `.pub` on exit. -/
+theorem checkAvx2Ct_sound {policy : Avx2CtPolicy} {ins : List Avx2.Avx2Instr}
+    {post : Avx2AbsState} {s₁ s₂ : Avx2.Avx2State}
+    (hchk : checkAvx2Ct policy ins = .ok post)
+    (heq : Avx2LowEq (Avx2AbsState.ofPolicy policy) s₁ s₂) :
+    (∀ i ∈ ins, isAvx2DoitOk i = true) ∧
+    avx2RunTrace 0 ins s₁ = avx2RunTrace 0 ins s₂ ∧
+    (policy.requireExitZero = true →
+      ∀ r : Avx2.Ymm, r ∉ policy.exemptYmms → post.ymm.getYmm r = .pub) := by
+  unfold checkAvx2Ct at hchk
+  simp only [bind, Except.bind] at hchk
+  cases hseq : checkAvx2Seq 0 (Avx2AbsState.ofPolicy policy) ins with
+  | error e => simp [hseq] at hchk
+  | ok mid =>
+      simp only [hseq] at hchk
+      have ⟨hdoit, htrace⟩ := checkAvx2Seq_sound ins 0 _ mid s₁ s₂ hseq heq
+      cases hz : policy.requireExitZero with
+      | false =>
+          simp only [hz, Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hchk
+          subst hchk
+          exact ⟨hdoit, htrace, fun h => Bool.false_ne_true h |>.elim⟩
+      | true =>
+          simp only [hz, ↓reduceIte] at hchk
+          cases he : checkAvx2ExitZero ins.length mid policy.exemptYmms Avx2.Ymm.all with
+          | error e => simp [he] at hchk
+          | ok u =>
+              simp only [he, pure, Except.pure, Except.ok.injEq] at hchk
+              subst hchk
+              refine ⟨hdoit, htrace, fun _ r hne => ?_⟩
+              exact checkAvx2ExitZero_sound ins.length mid policy.exemptYmms Avx2.Ymm.all he r
+                (Avx2.Ymm.mem_all r) hne
+
+private theorem checkAvx512Seq_sound :
+    ∀ (ins : List Avx2.Avx512.Avx512Instr) (idx : Nat) (abs post : Avx512AbsState)
+      (s₁ s₂ : Avx2.Avx512.Avx512State),
+      checkAvx512Seq idx abs ins = .ok post →
+      Avx512LowEq abs s₁ s₂ →
+      (∀ i ∈ ins, isAvx512DoitOk i = true) ∧
+      avx512RunTrace idx ins s₁ = avx512RunTrace idx ins s₂
+  | [], _, _, _, _, _, _, _ => ⟨fun _ h => (nomatch h), rfl⟩
+  | i :: rest, idx, abs, post, s₁, s₂, hchk, heq => by
+      simp only [checkAvx512Seq, bind, Except.bind] at hchk
+      cases hi : checkAvx512Instr idx abs i with
+      | error e => simp [hi] at hchk
+      | ok mid =>
+          simp only [hi] at hchk
+          obtain ⟨hdoit, hobs, hnext⟩ := checkAvx512Instr_sound (pc := idx) hi heq
+          simp only [avx512RunTrace]
+          cases hs1 : (avx512StepTrace idx i s₁).2 with
+          | none =>
+              cases hs2 : (avx512StepTrace idx i s₂).2 with
+              | none =>
+                  refine ⟨fun x _ => by cases x <;> rfl, ?_⟩
+                  simp [hobs]
+              | some _ => simp [hs1, hs2] at hnext
+          | some s₁' =>
+              cases hs2 : (avx512StepTrace idx i s₂).2 with
+              | none => simp [hs1, hs2] at hnext
+              | some s₂' =>
+                  simp only [hs1, hs2] at hnext
+                  obtain ⟨hrestD, hrestT⟩ := checkAvx512Seq_sound rest (idx + 1) mid post s₁' s₂' hchk hnext
+                  constructor
+                  · intro x hx; rcases List.mem_cons.mp hx with rfl | hmem
+                    · exact hdoit
+                    · exact hrestD x hmem
+                  · simp [hobs, hrestT]
+
+private theorem checkAvx512ExitZero_sound (exitIdx : Nat) (abs : Avx512AbsState)
+    (exempt rs : List Avx2.Avx512.Zmm)
+    (h : checkAvx512ExitZero exitIdx abs exempt rs = .ok ()) :
+    ∀ r ∈ rs, r ∉ exempt → abs.zmm.getZmm r = .pub := by
+  induction rs with
+  | nil => intro _ hm; nomatch hm
+  | cons x xs ih =>
+      unfold checkAvx512ExitZero at h
+      split at h
+      · next hc =>
+          intro r hr hne
+          rcases List.mem_cons.mp hr with rfl | hmem
+          · simp only [Bool.or_eq_true, List.contains_eq_mem, decide_eq_true_eq, beq_iff_eq] at hc
+            rcases hc with hin | hpub
+            · exact absurd hin hne
+            · exact hpub
+          · exact ih h r hmem hne
+      · cases h
+
+/-- **End-to-End AVX-512 Constant-Time & `DOIT` Soundness Theorem**:
+If `checkAvx512Ct policy ins = .ok post`, then every pair of low-equivalent `Avx512State`s
+emits a **bit-identical** microarchitectural leakage trace `avx512RunTrace`, every instruction
+satisfies `isAvx512DoitOk`, and when `policy.requireExitZero = true` every non-exempt `zmm`
+register is `.pub` on exit. -/
+theorem checkAvx512Ct_sound {policy : Avx512CtPolicy} {ins : List Avx2.Avx512.Avx512Instr}
+    {post : Avx512AbsState} {s₁ s₂ : Avx2.Avx512.Avx512State}
+    (hchk : checkAvx512Ct policy ins = .ok post)
+    (heq : Avx512LowEq (Avx512AbsState.ofPolicy policy) s₁ s₂) :
+    (∀ i ∈ ins, isAvx512DoitOk i = true) ∧
+    avx512RunTrace 0 ins s₁ = avx512RunTrace 0 ins s₂ ∧
+    (policy.requireExitZero = true →
+      ∀ r : Avx2.Avx512.Zmm, r ∉ policy.exemptZmms → post.zmm.getZmm r = .pub) := by
+  unfold checkAvx512Ct at hchk
+  simp only [bind, Except.bind] at hchk
+  cases hseq : checkAvx512Seq 0 (Avx512AbsState.ofPolicy policy) ins with
+  | error e => simp [hseq] at hchk
+  | ok mid =>
+      simp only [hseq] at hchk
+      have ⟨hdoit, htrace⟩ := checkAvx512Seq_sound ins 0 _ mid s₁ s₂ hseq heq
+      cases hz : policy.requireExitZero with
+      | false =>
+          simp only [hz, Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hchk
+          subst hchk
+          exact ⟨hdoit, htrace, fun h => Bool.false_ne_true h |>.elim⟩
+      | true =>
+          simp only [hz, ↓reduceIte] at hchk
+          cases he : checkAvx512ExitZero ins.length mid policy.exemptZmms Avx2.Avx512.Zmm.all with
+          | error e => simp [he] at hchk
+          | ok u =>
+              simp only [he, pure, Except.pure, Except.ok.injEq] at hchk
+              subst hchk
+              refine ⟨hdoit, htrace, fun _ r hne => ?_⟩
+              exact checkAvx512ExitZero_sound ins.length mid policy.exemptZmms Avx2.Avx512.Zmm.all he r
+                (Avx2.Avx512.Zmm.mem_all r) hne
+
+/-- `vpxor dst, src, src` clears taint of `dst` to `.pub` and zeroes concrete `dst`. -/
+theorem checkAvx2Instr_vpxor_self_zero (idx : Nat) (abs : Avx2AbsState)
+    (dst src : Avx2.Ymm) (st : Avx2.Avx2State) :
+    checkAvx2Instr idx abs (.vpxor dst src src) =
+      .ok { abs with ymm := abs.ymm.setYmm dst .pub } ∧
+    Avx2.Avx2State.execInstr (.vpxor dst src src) st = .ok (st.setYmm dst 0) := by
+  constructor
+  · simp [checkAvx2Instr, isAvx2DoitOk]
+  · simp [Avx2.Avx2State.execInstr, Avx2.vec256Xor, BitVec.xor_self]
+
+/-- `vpxorq dst, src, src` clears taint of `dst` to `.pub` and zeroes concrete `dst`. -/
+theorem checkAvx512Instr_vpxorq_self_zero (idx : Nat) (abs : Avx512AbsState)
+    (dst src : Avx2.Avx512.Zmm) (st : Avx2.Avx512.Avx512State) :
+    checkAvx512Instr idx abs (.vpxorq dst src src) =
+      .ok { abs with zmm := abs.zmm.setZmm dst .pub } ∧
+    Avx2.Avx512.Avx512State.execInstr (.vpxorq dst src src) st = .ok (st.setZmm dst 0) := by
+  constructor
+  · simp [checkAvx512Instr, isAvx512DoitOk]
+  · simp [Avx2.Avx512.Avx512State.execInstr, Avx2.Avx512.vec512Xor, BitVec.xor_self]
 
 end IxCC.X86.Ct

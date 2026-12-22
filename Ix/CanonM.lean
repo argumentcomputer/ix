@@ -241,25 +241,11 @@ structure ExprEntry where
   val : Ix.Expr
   ok : val = exprS src
 
-/-- Immutable shared backbone memo shared read-only across parallel canonicalization chunks. -/
-structure CanonBase where
-  names : HashMap USize NameEntry := {}
-  levels : HashMap USize LevelEntry := {}
-  exprs : HashMap USize ExprEntry := {}
-
-/-- The memo: each kind's entries under the address of their source, with an
-optional read-only shared backbone (`base?`) probed on local misses. -/
+/-- The memo: each kind's entries under the address of their source. -/
 structure CanonState where
   names : HashMap USize NameEntry := {}
   levels : HashMap USize LevelEntry := {}
   exprs : HashMap USize ExprEntry := {}
-  base? : Option CanonBase := none
-
-/-- Freeze a `CanonState`'s local tables as an immutable read-only `CanonBase`. -/
-@[expose] def CanonState.toBase (s : CanonState) : CanonBase where
-  names := s.names
-  levels := s.levels
-  exprs := s.exprs
 
 /-- Pre-sized `CanonState` for a chunk of `numConsts` constants. -/
 @[expose] def CanonState.withCapacity (numConsts : Nat) : CanonState where
@@ -267,67 +253,39 @@ structure CanonState where
   levels := HashMap.emptyWithCapacity 1024
   exprs := HashMap.emptyWithCapacity (numConsts * 16)
 
-/-- Pre-sized local `CanonState` backed by an immutable shared `CanonBase`. -/
-@[expose] def CanonState.withBase (base : CanonBase) (numConsts : Nat) : CanonState where
-  names := HashMap.emptyWithCapacity (min 4096 (numConsts * 4))
-  levels := HashMap.emptyWithCapacity 256
-  exprs := HashMap.emptyWithCapacity (min 16384 (numConsts * 16))
-  base? := some base
-
 abbrev CanonM := StateT CanonState Id
 
 /-- Is `x` `y`? At run time by pointer identity first (`withPtrEqDecEq`); the
 pure meaning, and the run-time fallback, decide the equality. -/
 @[inline, expose] def confirm {α : Type} [DecidableEq α] (x y : α) : Decidable (x = y) :=
-  withPtrEqDecEq x y fun _ => inferInstance
+  withPtrEqDecEq (fun _ _ k _ => k ()) (fun _ _ _ _ => rfl) x y fun _ => inferInstance
 
-/-- The memo entry under `ptr`, if it is `n`'s (checking the local table then `base?`). -/
+/-- The memo entry under `ptr`, if it is `n`'s. -/
 @[inline, expose] def probeName (s : CanonState) (ptr : USize) (n : Lean.Name) :
     Option {v : Ix.Name // v = nameS n} :=
   match s.names.get? ptr with
   | some p => match confirm p.src n with
     | isTrue h => some ⟨p.val, h ▸ p.ok⟩
     | isFalse _ => none
-  | none =>
-    match s.base? with
-    | some base => match base.names.get? ptr with
-      | some p => match confirm p.src n with
-        | isTrue h => some ⟨p.val, h ▸ p.ok⟩
-        | isFalse _ => none
-      | none => none
-    | none => none
+  | none => none
 
-/-- The memo entry under `ptr`, if it is `l`'s (checking the local table then `base?`). -/
+/-- The memo entry under `ptr`, if it is `l`'s. -/
 @[inline, expose] def probeLevel (s : CanonState) (ptr : USize) (l : Lean.Level) :
     Option {v : Ix.Level // v = levelS l} :=
   match s.levels.get? ptr with
   | some p => match confirm p.src l with
     | isTrue h => some ⟨p.val, h ▸ p.ok⟩
     | isFalse _ => none
-  | none =>
-    match s.base? with
-    | some base => match base.levels.get? ptr with
-      | some p => match confirm p.src l with
-        | isTrue h => some ⟨p.val, h ▸ p.ok⟩
-        | isFalse _ => none
-      | none => none
-    | none => none
+  | none => none
 
-/-- The memo entry under `ptr`, if it is `e`'s (checking the local table then `base?`). -/
+/-- The memo entry under `ptr`, if it is `e`'s. -/
 @[inline, expose] def probeExpr (s : CanonState) (ptr : USize) (e : Lean.Expr) :
     Option {v : Ix.Expr // v = exprS e} :=
   match s.exprs.get? ptr with
   | some p => match confirm p.src e with
     | isTrue h => some ⟨p.val, h ▸ p.ok⟩
     | isFalse _ => none
-  | none =>
-    match s.base? with
-    | some base => match base.exprs.get? ptr with
-      | some p => match confirm p.src e with
-        | isTrue h => some ⟨p.val, h ▸ p.ok⟩
-        | isFalse _ => none
-      | none => none
-    | none => none
+  | none => none
 
 /-! ## The conversions, with their results' proofs -/
 
@@ -1010,15 +968,6 @@ def chunks (arr : Array α) (chunkSize : Nat) : Array (Array α) := Id.run do
     let name' ← canonName name
     let const' ← canonConst const
     pure (name', const')).run' (CanonState.withCapacity chunk.size)
-
-/-- Process a chunk of constants through a bounded local memo backed by read-only `base`. -/
-@[expose] def canonChunkWithBase (base : CanonBase)
-    (chunk : Array (Lean.Name × Lean.ConstantInfo))
-    : Array (Ix.Name × Ix.ConstantInfo) :=
-  Id.run <| (chunk.mapM (m := CanonM) fun (name, const) => do
-    let name' ← canonName name
-    let const' ← canonConst const
-    pure (name', const')).run' (CanonState.withBase base chunk.size)
 
 end Ix.CanonM
 

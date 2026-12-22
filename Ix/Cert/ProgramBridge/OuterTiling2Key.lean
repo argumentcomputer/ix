@@ -711,7 +711,7 @@ theorem outerZkTiling2ShrinkerVkPreimage_ne_of_outerBinding_ne (k : ZkKey)
 
 /-! ## Axiom audit -/
 
-/-- info: 'Ix.Cert.ProgramBridge.keyChecksOneShardImported_of_pinnedVk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.keyChecksOneShardImported_of_pinnedVk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyChecksOneShardImported_of_pinnedVk
 
@@ -735,7 +735,9 @@ theorem outerZkTiling2ShrinkerVkPreimage_ne_of_outerBinding_ne (k : ZkKey)
 #guard_msgs (whitespace := lax) in
 #print axioms outerTiling2ShrinkerVkPreimage_ne_zk_bound
 
-/-- info: 'Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage_bound_ne_unbound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage_bound_ne_unbound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerTiling2ShrinkerVkPreimage_bound_ne_unbound
 

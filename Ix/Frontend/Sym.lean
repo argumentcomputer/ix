@@ -372,7 +372,7 @@ private theorem validateUtf8_exists_chars :
 theorem validateUtf8_isValidUTF8 (s : Sym) (h : validateUtf8 s = true) :
     (toByteArray s).IsValidUTF8 := by
   obtain ⟨m, hm⟩ := validateUtf8_exists_chars s h
-  exact ByteArray.IsValidUTF8.intro m (by rw [toByteArray_eq_toByteArray, hm]; rfl)
+  exact ByteArray.IsValidUTF8.intro m (by rw [toByteArray_eq_toByteArray, hm, List.utf8Encode]; exact ByteArray.ext (by simp [List.data_toByteArray]))
 
 /-- Circuit-safe and kernel-reducible conversion `Sym → String`
     (zero `ByteArray.IsValidUTF8.decidable`, zero `panicWithPosWithDecl`, zero `Lit.str`). -/

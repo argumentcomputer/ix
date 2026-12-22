@@ -128,8 +128,20 @@ entries). Stage W-a admits `mulWideHi`, the high word of the 128-bit product; st
 carry components, with a word carry: carry in `c ≠ 0`, carry out `0` or `1`
 (`WordOp.eval3`). -/
 
-/-- The limb components a `word` entry names by statement (stages W-a and W-b), all at width 64. -/
-def statementWordOps : List WordOp := [.mulWideHi, .addCarryLo, .addCarryOut, .subBorrowLo, .subBorrowOut]
+/-- Pinned `cond` address (`IxCC.Src.Pinned.lazyPins`, shared across `v4.34.1` and `v4.37.1`). -/
+def statementCondPin : Nat :=
+  0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0
+
+/-- Pinned `Nat.log2` addresses (`v4.34.1` and `v4.37.1` `Ixon` addresses; untrusted lookup
+verified by `Log2Stored` from the recurrence equation in grounding). -/
+def statementNatLog2Pins : List Nat :=
+  [0x2b8efe390d0cc4f042906f261b453bf3ab520913003a3d6d0dd5b06ccd834317,
+   0x9ab07a0665640537e04924cad2072e25f387788f25696cd2572303747cacf5f4]
+
+/-- The limb components a `word` entry names by statement (stages W-a, W-b, and W2-H.2), all at
+width 64. -/
+def statementWordOps : List WordOp :=
+  [.mulWideHi, .addCarryLo, .addCarryOut, .subBorrowLo, .subBorrowOut, .clz64, .divWideQ, .divWideR]
 
 /-- **The statement a `word .w64 op` entry for constant `k` must have**, `op` in
 `statementWordOps`, over the program's pinned constants (the shape of `wordEqnType`'s binary
@@ -157,12 +169,37 @@ def statementWordEqnType (p : Program) (op : WordOp) (k : CId) : Option Term := 
   let m : Term := .natLit (Width.size .w64)
   let ofNT := fun (t : Term) => app (.const ofN []) t
   let body := fun (lhs rhs : Term) => eqT eqC (.const tyC []) lhs (ofNT rhs)
-  if op == .mulWideHi then
+  if op == .clz64 then
+    let condC ← pinnedId p (some statementCondPin)
+    let log2C ← statementNatLog2Pins.findSome? fun n => pinnedId p (some n)
+    let xm ← nop .mod (.var 0) m
+    let isZero ← nop .beq xm (.natLit 0)
+    let sub63 ← nop .sub (.natLit 63) (app (.const log2C []) xm)
+    let rhs := app (app (app (app (.const condC [.succ .zero]) natT) isZero) (.natLit 64)) sub63
+    let lhs := app (.const k []) (ofNT (.var 0))
+    pure (Term.pi {} natT (body lhs rhs))
+  else if op == .mulWideHi then
     let xm ← nop .mod (.var 1) m
     let ym ← nop .mod (.var 0) m
     let rhs ← nop .div (← nop .mul xm ym) m
     let lhs := app2 (.const k []) (ofNT (.var 1)) (ofNT (.var 0))
     pure (Term.pi {} natT (Term.pi {} natT (body lhs rhs)))
+  else if op == .divWideQ || op == .divWideR then
+    let natLeC ← pinnedId p p.known.pins.natLe
+    let succC ← p.known.natSucc
+    let hiM0 ← nop .mod (.var 2) m
+    let dM0 ← nop .mod (.var 0) m
+    let bound := app2 (.const natLeC []) (app (.const succC []) hiM0) dM0
+    let hiM ← nop .mod (.var 3) m
+    let loM ← nop .mod (.var 2) m
+    let dM ← nop .mod (.var 1) m
+    let num ← nop .add (← nop .mul hiM m) loM
+    let rhs ← match op with
+      | .divWideQ => nop .div num dM
+      | .divWideR => nop .mod num dM
+      | _ => none
+    let lhs := app (app (app2 (.const k []) (ofNT (.var 3)) (ofNT (.var 2))) (ofNT (.var 1))) (.var 0)
+    pure (Term.pi {} natT (Term.pi {} natT (Term.pi {} natT (Term.pi {} bound (body lhs rhs)))))
   else
     let xm ← nop .mod (.var 2) m
     let ym ← nop .mod (.var 1) m

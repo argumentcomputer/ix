@@ -186,11 +186,11 @@ theorem chunkLedger_sum_apply {u : Nat → K → V → List F}
     · simp [h.1, h.2]
     · rw [if_neg h, if_neg]
       intro e
-      exact h ⟨(inj e).2.1, (inj e).2.2⟩
+      exact h ⟨(inj e).2.1.symm, (inj e).2.2.symm⟩
   · intro j' _ ne
     rw [if_neg]
     intro e
-    exact ne (inj e).1
+    exact ne (inj e).1.symm
   · intro h
     exact absurd (Finset.mem_range.mpr hj) h
 

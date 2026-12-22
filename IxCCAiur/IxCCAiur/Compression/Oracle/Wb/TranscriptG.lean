@@ -97,7 +97,7 @@ theorem pinnedFiatShamirG_eq (G : ByteOracleFn) (tl : U64List) (prep : DigestByt
             (roundOnto pinned .nil)) := by
   unfold pinnedFiatShamirG lookupTailG pinState preambleInput
   generalize roundOnto pinned ByteList.nil = r
-  cases r <;> (dsimp only; try rfl)
+  cases r <;> dsimp only
 
 theorem pinState_relOf (G : ByteOracleFn) {sz : CompressWrapPure.ChallengerState}
     {t0 : CertiFri.P3.ChallengerState} (hr : ChallengerRel sz t0) (hl : byteListLen sz.input = 32)

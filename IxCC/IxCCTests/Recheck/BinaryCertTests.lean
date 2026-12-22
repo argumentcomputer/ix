@@ -41,11 +41,11 @@ open IxCC.Target.VerifyOnly
 #guard_msgs in
 #print axioms IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved
 
-/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_magic' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_magic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_magic
 
-/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_checksum' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_checksum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_checksum
 
@@ -57,7 +57,7 @@ open IxCC.Target.VerifyOnly
 #guard_msgs in
 #print axioms IxCC.Target.VerifyOnly.admitClosure_rejects_violation
 
-/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent
 
@@ -72,6 +72,46 @@ open IxCC.Target.VerifyOnly
 /-- info: 'IxCC.Target.VerifyOnly.admitClosure_rejects_duplicate_id' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Target.VerifyOnly.admitClosure_rejects_duplicate_id
+
+/-- info: 'IxCC.X86.Ct.checkInvariantsE_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.X86.Ct.checkInvariantsE_ok_iff
+
+/--
+info: 'IxCC.Recheck.BinaryCert.validateFuncCt_ok_implies_checkInvariants' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxCC.Recheck.BinaryCert.validateFuncCt_ok_implies_checkInvariants
+
+/-- info: 'IxCC.Recheck.BinaryCert.validateBinaryCertCt_ok_implies_ct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.BinaryCert.validateBinaryCertCt_ok_implies_ct
+
+/-- info: 'IxCC.Target.VerifyOnly.admitBinaryCert_verifyOnly_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Target.VerifyOnly.admitBinaryCert_verifyOnly_sound
+
+/--
+info: 'IxCC.Target.VerifyOnly.admitBinaryCert_rejects_secret_closure' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxCC.Target.VerifyOnly.admitBinaryCert_rejects_secret_closure
+
+/--
+info: 'IxCC.Target.VerifyOnly.admitBinaryCert_verifyOnly_requires_closure' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxCC.Target.VerifyOnly.admitBinaryCert_verifyOnly_requires_closure
+
+/-- info: 'IxCC.Target.VerifyOnly.admitBinaryCert_native_ct_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Target.VerifyOnly.admitBinaryCert_native_ct_sound
 
 /-! ## 2. Fixtures for `E9 09` binary certificates -/
 
@@ -416,5 +456,90 @@ private def envDuplicateId : ClosureEnv :=
     ] }
 #guard isVerifyOnlyViolation (admitClosure .wasm32 envDuplicateId [1]) .duplicateDeclId
 #guard isVerifyOnlyViolation (admitClosure .wasm64 envDuplicateId [1]) .duplicateDeclId
+
+/-! ## 6. Unified `BinaryCert` (`E9 09` `[0x01, 0x00]`) + `X86.Ct.checkInvariants` + `VerifyOnly` gate -/
+
+private def sampleCtPolicy : IxCC.X86.Ct.CtPolicy := {}
+private def sampleCtBase : IxCC.X86.Word := 0x400000
+-- Single x86-64 `ret` instruction (`0xC3`), trivially constant-time with empty-policy entry state.
+private def sampleCtRetBytes : ByteArray := ByteArray.mk #[0xC3]
+private def sampleCtRetInv : IxCC.X86.Ct.InvMap :=
+  [(0, IxCC.X86.Ct.AbsState.ofPolicy sampleCtPolicy)]
+
+#guard IxCC.X86.Ct.checkInvariants sampleCtRetBytes sampleCtBase 0 sampleCtPolicy sampleCtRetInv == true
+
+private def sampleCtArt0 : CtArtifact :=
+  { funId := 0
+    text := sampleCtRetBytes
+    textBase := sampleCtBase
+    entryOff := 0
+    policy := sampleCtPolicy
+    invariants := sampleCtRetInv }
+
+private def sampleCtArt1 : CtArtifact := { sampleCtArt0 with funId := 1 }
+
+private def sampleCtArtBad : CtArtifact :=
+  { sampleCtArt0 with invariants := [] }
+
+private def verifyOnlyCleanCert : BinaryCert :=
+  { targetClass := .verifyOnly
+    ctVerified := false
+    allowRbp := false
+    functions := [
+      { funId := 0, alloc := some sampleAlloc0, frame := some sampleFrame0,
+        allowRbp := false, ctVerified := false }
+    ]
+    order := [[0]] }
+
+private def verifyOnlyCtFlagCert : BinaryCert :=
+  { targetClass := .verifyOnly
+    ctVerified := false
+    allowRbp := false
+    functions := [
+      { funId := 0, alloc := some sampleAlloc0, frame := some sampleFrame0,
+        allowRbp := false, ctVerified := true }
+    ]
+    order := [[0]] }
+
+-- Native `E9 09` cert with `ctVerified = true` passes iff matching valid `X86.Ct.checkInvariants` artifacts exist
+#guard match admitBinaryCert encodedNative [sampleCtArt0, sampleCtArt1] none with
+  | .ok (bc, none) => bc == sampleBinaryCertNative
+  | _ => false
+#guard (admitBinaryCert encodedNative [] none).isOk == false
+#guard (admitBinaryCert encodedNative [sampleCtArt0] none).isOk == false
+#guard (admitBinaryCert encodedNative [sampleCtArtBad, sampleCtArt1] none).isOk == false
+
+-- Verify-only `E9 09` cert with `ctVerified = false` and pure verifier closure admits on wasm32/wasm64
+private def encodedVerifyOnlyClean : ByteArray := encodeBinaryCert verifyOnlyCleanCert
+#guard match admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm32, pureVerifierEnv, [1])) with
+  | .ok (bc, some cert) => bc == verifyOnlyCleanCert && cert.target == .wasm32
+  | _ => false
+#guard match admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm64, pureVerifierEnv, [1, 2])) with
+  | .ok (bc, some cert) => bc == verifyOnlyCleanCert && cert.target == .wasm64
+  | _ => false
+
+-- Verify-only `E9 09` cert missing closure metadata fails closed
+#guard (admitBinaryCert encodedVerifyOnlyClean [] none).isOk == false
+
+-- Verify-only `E9 09` cert carrying `ctVerified = true` fails closed even with valid CT proof
+#guard (admitBinaryCert (encodeBinaryCert verifyOnlyCtFlagCert) [sampleCtArt0]
+  (some (.wasm32, pureVerifierEnv, [1]))).isOk == false
+
+-- Verify-only `E9 09` cert with secret-bearing / CT / secret-key / unresolved / duplicate closures rejected
+private def errStartsWithVerifyOnly (res : Except String (BinaryCert × Option ClosureCert)) : Bool :=
+  match res with
+  | .error msg => msg.startsWith "wasm.verify_only_violation"
+  | .ok _ => false
+
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm32, envDirectCt, [10])))
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm32, envTransitiveCt, [1])))
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm64, envDirectSecretName, [20])))
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm64, envTransitiveSecret, [1])))
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm32, envSecretKeyEntry, [1])))
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm32, envUnresolved, [1])))
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedVerifyOnlyClean [] (some (.wasm64, envDuplicateId, [1])))
+-- Native-tagged cert routed through verify-only target with secret closure also fails closed
+#guard errStartsWithVerifyOnly (admitBinaryCert encodedNative [sampleCtArt0, sampleCtArt1]
+  (some (.wasm32, envTransitiveSecret, [1])))
 
 end IxCCTests.Recheck.BinaryCertTests

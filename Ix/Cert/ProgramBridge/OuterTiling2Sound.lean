@@ -4843,7 +4843,7 @@ end HidingTiling2
 
 /-! ## Axiom audit -/
 
-/-- info: 'Ix.Cert.ProgramBridge.outerAccept_facts_with_fixedActive' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.outerAccept_facts_with_fixedActive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerAccept_facts_with_fixedActive
 

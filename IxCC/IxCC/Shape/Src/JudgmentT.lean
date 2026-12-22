@@ -681,10 +681,10 @@ theorem HeadOkT.arity (hsig : SigOkT p sig) {h : Head} {ls : Levels} {σs : List
       simp [Program.headArity, hdecl, Decl.recArity, hpre] <;> omega
     | word w op ls σs τ h hτ =>
       cases op <;> simp only [wordArgs, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h <;>
-        (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.arity])
+        (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.srcArity, WordOp.isDivWide, WordOp.arity])
   | word w op ls σs τ h hτ =>
     cases op <;> simp only [wordArgsT, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h <;>
-      (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.arity])
+      (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.srcArity, WordOp.isDivWide, WordOp.arity])
   | arrEmpty sα e hk => rfl
   | arrSize sα e => rfl
   | arrPush sα e hk => rfl
@@ -1357,7 +1357,10 @@ theorem allOkT (hsig : SigOkT p sig) : ∀ k, AllOkT p sig k := by
       (slots : List Slot), wordArgsT w op = some (σs, τ) → wordResOk sig τ = true →
       EnvOkT p sig slots σs → ResOkT p sig τ (fire p k (.word w op) ls slots) := by
     intro w op ls σs τ slots hw hτ hslots
-    rw [fire_word]
+    have hndw : (w == .w64 && op.isDivWide) = false := by
+      cases w <;> cases op <;> simp [wordArgsT, WordOp.isDivWide] at hw ⊢
+    rw [fire_word, show Program.wordForceSlots w op slots = some slots by
+      simp [Program.wordForceSlots, hndw]]
     refine ResOkT.forceAll_bind hslot hslots fun vs hok => ?_
     obtain ⟨v, hv, hvo⟩ := wordValueT_ok hsig hw hτ hok
     rw [hv]

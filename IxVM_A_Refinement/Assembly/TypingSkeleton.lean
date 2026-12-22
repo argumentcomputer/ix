@@ -849,14 +849,15 @@ open IxVM.Refinement.RoleVal IxVM.Refinement.DefInhabit in
 The run's own store is taken empty, so no collision alternative is needed: every clause of
 the conclusion is met by the witness's environment, the provenance and seed clauses through a
 real reading (`KeptIn`). -/
-theorem typing_def_instance (calls : List (Call F)) :
+theorem typing_def_instance (calls : List (Call F))
+    (hall : IxVM.Consistency.AllBound committedDefaultRoleTable) :
     ConsistentReadOver.{u} calls committedDefaultRoleTable defStore defEnv [defAddr] := by
   have hroles : (committedDefaultRoleTable.bound.toList.map (·.1)).Nodup := by
     obtain ⟨b₀, t₀, hdef, hadm, -⟩ := StoreInhabit.preludePinned_default
     have ht₀ : t₀ = committedDefaultRoleTable := admitBinding_committedDefault hdef hadm
     rw [← ht₀]
     exact roles_nodup_of_admitBinding hadm
-  refine consistentReadOver_of_stored (E₀ := {}) tableShape_def.{u} hroles ⟨?_, ?_⟩ ?_ ?_ ?_
+  refine consistentReadOver_of_stored (E₀ := {}) (tableShape_def.{u} hall) hroles ⟨?_, ?_⟩ ?_ ?_ ?_
   · intro a lc h
     rw [TableInhabit.emptyStore_consts] at h
     cases h

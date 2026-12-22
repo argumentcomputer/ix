@@ -126,7 +126,7 @@ theorem narrow_support {p : Part F} {u : List F} (h : p.narrow u ≠ 0) :
     refine ⟨cp, ?_⟩
     simp only [narrow, cp, if_true, wide, Finsupp.single_apply] at h
     by_contra ne
-    exact h (if_neg (Ne.symm ne))
+    exact h (if_neg ne)
   · right
     rw [narrow_apply cp] at h
     obtain ⟨c, hc, ne⟩ := Finset.exists_ne_zero_of_sum_ne_zero h
@@ -180,12 +180,13 @@ theorem Request.padded_proj (req : p.Request sys t) :
   rw [← Finsupp.mapDomain_comp]
   conv_rhs => rw [← Finsupp.mapDomain_id (v := p.narrow)]
   apply Finsupp.mapDomain_congr
-  intro v hv
-  rcases narrow_support (Finsupp.mem_support_iff.mp hv) with ⟨cp, rfl⟩ | ⟨cp, c, hc, rfl⟩
-  · exact proj_pad sys _ (req.arity cp)
-  · have ar := ((req.rowsIn.2 cp c hc).2)
-    simp only [Function.comp_apply, id, chunkTuple]
-    exact proj_pad sys _ (by simpa using ar)
+  · rfl
+  · intro v hv
+    rcases narrow_support (Finsupp.mem_support_iff.mp hv) with ⟨cp, rfl⟩ | ⟨cp, c, hc, rfl⟩
+    · exact proj_pad sys _ (req.arity cp)
+    · have ar := ((req.rowsIn.2 cp c hc).2)
+      simp only [Function.comp_apply, id, chunkTuple]
+      exact proj_pad sys _ (by simpa using ar)
 
 /-- Consecutive pieces of `n` entries, with `fuel` pieces at most. -/
 def chunksOf {α : Type} (n : Nat) : Nat → List α → List (List α)

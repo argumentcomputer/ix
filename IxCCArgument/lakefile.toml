@@ -1,4 +1,5 @@
 name = "ix-cc-argument"
+allowNonModules = true
 defaultTargets = ["IxCCArgument"]
 # The argument package: where IxVM's certificates meet IxCC's statements. It is a package of
 # its own because it needs both sides: the root package `ix` (IxVM's frozen consistency

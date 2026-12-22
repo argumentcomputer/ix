@@ -222,44 +222,50 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
           conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
             and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
-            WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+            WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
+            recursion without ChildKnowledgeAfter); see each member's statement above"
         else
           conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
             and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
-            WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+            WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
+            recursion without ChildKnowledgeAfter); see each member's statement above"
       else if vctx.fixedIxvmVk then
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
-          WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+          WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
+          recursion without ChildKnowledgeAfter); see each member's statement above"
       else
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
-          WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+          WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
+          recursion without ChildKnowledgeAfter); see each member's statement above"
     else if vctx.fixedIxvmVk then
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk), \
-        123-bit classical byte-ROM, WellFounded Dep, ChildKnowledgeAfter); see each member's \
-        statement above"
+        123-bit classical byte-ROM, WellFounded Dep; R24 \
+        MultiStarkAggrPcd.fixed_ixvm_aggr_relativized_pcd_bits_123 discharges recursion without \
+        ChildKnowledgeAfter); see each member's statement above"
     else
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
-        Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep, \
+        Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep; R24 \
+        MultiStarkAggrPcd.handwritten_aggr_relativized_pcd_bits_123 discharges recursion without \
         ChildKnowledgeAfter); see each member's statement above"
   else
     let fixedSuffix :=
@@ -269,7 +275,8 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       else ""
     "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound" ++
     fixedSuffix ++ " (under dependency acyclicity \
-      WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
+      WellFounded Dep; R24 MultiStarkAggrPcd.{fixed_ixvm_aggr,handwritten_aggr}_relativized_pcd_bits_123 \
+      discharge recursion without ChildKnowledgeAfter)" ++
     (if compressed then
       "; shrunk outer STARK wraps the aggregation root through " ++
       (if zk then "hiding Protocol v6-zk (Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"

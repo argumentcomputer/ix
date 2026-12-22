@@ -303,40 +303,105 @@ def corr (keys : Array KKey) (lps : List Nat) : Nat → Term → KTerm → Nat �
     | .strLit s, .lit (.strVal s') => if s == s' then pure budget else mismatch
     | _, _ => mismatch
 
-private def termSame : Term → Term → Bool
-  | .var i, .var j => decide (i = j)
-  | .sort u, .sort v => decide (u = v)
-  | .const c us, .const d vs => decide (c = d) && decide (us = vs)
-  | .app f a m r, .app f' a' m' r' =>
-    decide (m = m') && decide (r = r') && termSame f f' && termSame a a'
-  | .lam b d body, .lam b' d' body' =>
-    decide (b = b') && termSame d d' && termSame body body'
-  | .pi b d c, .pi b' d' c' =>
-    decide (b = b') && termSame d d' && termSame c c'
-  | .letE nd lm r ty v body, .letE nd' lm' r' ty' v' body' =>
-    decide (nd = nd') && decide (lm = lm') && decide (r = r') &&
-    termSame ty ty' && termSame v v' && termSame body body'
-  | .proj s i e, .proj s' i' e' =>
-    decide (s = s') && decide (i = i') && termSame e e'
-  | .natLit n, .natLit m => decide (n = m)
-  | .strLit s, .strLit s' => decide (s = s')
-  | _, _ => false
-
-private theorem termSame_refl : ∀ t : Term, termSame t t = true
-  | .var _ => by simp [termSame]
-  | .sort _ => by simp [termSame]
-  | .const _ _ => by simp [termSame]
-  | .app f a _ _ => by simp [termSame, termSame_refl f, termSame_refl a]
-  | .lam _ d body => by simp [termSame, termSame_refl d, termSame_refl body]
-  | .pi _ d c => by simp [termSame, termSame_refl d, termSame_refl c]
-  | .letE _ _ _ ty v body => by
-    simp [termSame, termSame_refl ty, termSame_refl v, termSame_refl body]
-  | .proj _ _ e => by simp [termSame, termSame_refl e]
-  | .natLit _ => by simp [termSame]
-  | .strLit _ => by simp [termSame]
+/-- Pointer-short-circuiting structural equality for `Term`: checks `withPtrEq`
+at every recursive child so shared DAG subterms compare in O(1), with a
+kernel-checked reflexivity proof on every branch. -/
+private def termEqDec (a b : Term) : { r : Bool // a = b → r = true } :=
+  match a with
+  | .var i => match b with
+    | .var j => ⟨decide (i = j), fun h => by cases h; simp⟩
+    | .sort _ | .const .. | .app .. | .lam .. | .pi .. | .letE .. | .proj .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .sort u => match b with
+    | .sort v => ⟨decide (u = v), fun h => by cases h; simp⟩
+    | .var _ | .const .. | .app .. | .lam .. | .pi .. | .letE .. | .proj .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .const c us => match b with
+    | .const d vs => ⟨decide (c = d) && decide (us = vs), fun h => by cases h; simp⟩
+    | .var _ | .sort _ | .app .. | .lam .. | .pi .. | .letE .. | .proj .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .app f a m r => match b with
+    | .app f' a' m' r' =>
+      if hm : m = m' then
+        if hr : r = r' then
+          let rf := withPtrEq f f' (fun _ => (termEqDec f f').1) (fun h => (termEqDec f f').2 h)
+          if hrf : rf then
+            ⟨withPtrEq a a' (fun _ => (termEqDec a a').1) (fun h => (termEqDec a a').2 h),
+              fun h => by cases h; exact (termEqDec a a).2 rfl⟩
+          else ⟨false, fun h => by cases h; exact absurd ((termEqDec f f).2 rfl) hrf⟩
+        else ⟨false, fun h => absurd (by cases h; rfl) hr⟩
+      else ⟨false, fun h => absurd (by cases h; rfl) hm⟩
+    | .var _ | .sort _ | .const .. | .lam .. | .pi .. | .letE .. | .proj .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .lam bi d body => match b with
+    | .lam bi' d' body' =>
+      if hb : bi = bi' then
+        let rd := withPtrEq d d' (fun _ => (termEqDec d d').1) (fun h => (termEqDec d d').2 h)
+        if hrd : rd then
+          ⟨withPtrEq body body' (fun _ => (termEqDec body body').1) (fun h => (termEqDec body body').2 h),
+            fun h => by cases h; exact (termEqDec body body).2 rfl⟩
+        else ⟨false, fun h => by cases h; exact absurd ((termEqDec d d).2 rfl) hrd⟩
+      else ⟨false, fun h => absurd (by cases h; rfl) hb⟩
+    | .var _ | .sort _ | .const .. | .app .. | .pi .. | .letE .. | .proj .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .pi bi d c => match b with
+    | .pi bi' d' c' =>
+      if hb : bi = bi' then
+        let rd := withPtrEq d d' (fun _ => (termEqDec d d').1) (fun h => (termEqDec d d').2 h)
+        if hrd : rd then
+          ⟨withPtrEq c c' (fun _ => (termEqDec c c').1) (fun h => (termEqDec c c').2 h),
+            fun h => by cases h; exact (termEqDec c c).2 rfl⟩
+        else ⟨false, fun h => by cases h; exact absurd ((termEqDec d d).2 rfl) hrd⟩
+      else ⟨false, fun h => absurd (by cases h; rfl) hb⟩
+    | .var _ | .sort _ | .const .. | .app .. | .lam .. | .letE .. | .proj .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .letE nd lm r ty v body => match b with
+    | .letE nd' lm' r' ty' v' body' =>
+      if hnd : nd = nd' then
+        if hlm : lm = lm' then
+          if hr : r = r' then
+            let rty := withPtrEq ty ty' (fun _ => (termEqDec ty ty').1) (fun h => (termEqDec ty ty').2 h)
+            if hrty : rty then
+              let rv := withPtrEq v v' (fun _ => (termEqDec v v').1) (fun h => (termEqDec v v').2 h)
+              if hrv : rv then
+                ⟨withPtrEq body body' (fun _ => (termEqDec body body').1) (fun h => (termEqDec body body').2 h),
+                  fun h => by cases h; exact (termEqDec body body).2 rfl⟩
+              else ⟨false, fun h => by cases h; exact absurd ((termEqDec v v).2 rfl) hrv⟩
+            else ⟨false, fun h => by cases h; exact absurd ((termEqDec ty ty).2 rfl) hrty⟩
+          else ⟨false, fun h => absurd (by cases h; rfl) hr⟩
+        else ⟨false, fun h => absurd (by cases h; rfl) hlm⟩
+      else ⟨false, fun h => absurd (by cases h; rfl) hnd⟩
+    | .var _ | .sort _ | .const .. | .app .. | .lam .. | .pi .. | .proj .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .proj s i e => match b with
+    | .proj s' i' e' =>
+      if hs : s = s' then
+        if hi : i = i' then
+          ⟨withPtrEq e e' (fun _ => (termEqDec e e').1) (fun h => (termEqDec e e').2 h),
+            fun h => by cases h; exact (termEqDec e e).2 rfl⟩
+        else ⟨false, fun h => absurd (by cases h; rfl) hi⟩
+      else ⟨false, fun h => absurd (by cases h; rfl) hs⟩
+    | .var _ | .sort _ | .const .. | .app .. | .lam .. | .pi .. | .letE .. | .natLit _ | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .natLit n => match b with
+    | .natLit m => ⟨decide (n = m), fun h => by cases h; simp⟩
+    | .var _ | .sort _ | .const .. | .app .. | .lam .. | .pi .. | .letE .. | .proj .. | .strLit _ =>
+      ⟨false, fun h => by cases h⟩
+  | .strLit s => match b with
+    | .strLit s' => ⟨decide (s = s'), fun h => by cases h; simp⟩
+    | .var _ | .sort _ | .const .. | .app .. | .lam .. | .pi .. | .letE .. | .proj .. | .natLit _ =>
+      ⟨false, fun h => by cases h⟩
 
 private def termPtrEq (a b : Term) : Bool :=
-  withPtrEq a b (fun _ => termSame a b) (fun h => by subst h; exact termSame_refl a)
+  withPtrEq a b (fun _ => (termEqDec a b).1) (fun h => (termEqDec a b).2 h)
+
+/-- O(1) pointer-identity and `(data, hashW)` fast-path equality for `KTerm`,
+delegating only distinct-pointer header/hash ties to memoized
+`Ix.Kernel.Expr.beqMemo` rather than un-short-circuited structural `BEq`. -/
+private def ktermPtrEq (a b : KTerm) : Bool :=
+  withPtrEq a b
+    (fun _ => a.data == b.data && a.hashW == b.hashW && Ix.Kernel.Expr.beqMemo a b)
+    (fun h => by subst h; simp [Ix.Kernel.Expr.beqMemo_eq])
 
 /-- Per-root share memo for `corrRecLoop`, keyed by `(shareIndex, variant)` and
 storing the verified `(t, k, height)` triple so DAG-shared subterms are checked
@@ -363,7 +428,7 @@ private def corrRecLoop (keys : Array KKey) (lps : List Nat) (rec : RecRoot) :
       let memo ← get
       let hit? : Option Nat :=
         match memo.get? key with
-        | some (t₀, k₀, subH) => if termPtrEq t t₀ && k == k₀ then some subH else none
+        | some (t₀, k₀, subH) => if ktermPtrEq k k₀ && termPtrEq t t₀ then some subH else none
         | none => none
       if let some subH := hit? then do
         if subH > fuel then

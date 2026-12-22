@@ -57,7 +57,7 @@ deriving instance DecidableEq for Ix.Expr
 @[inline] def rawExprDec : DecidableEq Ix.Expr := inferInstance
 
 @[inline] def ptrDec {α : Type} [DecidableEq α] (a b : α) : Decidable (a = b) :=
-  withPtrEqDecEq a b (fun _ => inferInstance)
+  withPtrEqDecEq (fun _ _ k _ => k ()) (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
 
 @[inline] def withAddr {α β : Type} [Subsingleton β] (a : α) (next : USize → β) : β :=
   withPtrAddr a next (fun _ _ => Subsingleton.elim _ _)

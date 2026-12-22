@@ -130,7 +130,7 @@ abbrev Level.BeqOut (a b : Level) := Squash (Level.BeqRes a b)
 /-- Identity, decided: the pointer test at runtime, the derived
 structural decision in the pure model. -/
 @[inline] def Level.ptrDec (a b : Level) : Decidable (a = b) :=
-  withPtrEqDecEq a b (fun _ => instDecidableEqLevel a b)
+  withPtrEqDecEq (@withPtrEq Level) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqLevel a b)
 
 /-- Does the entry at `key` identify the pair `(a, b)` (`Expr.probeHit`)? -/
 @[inline] def Level.probeHit (m : Level.BeqMap) (key : Nat) (pa pb : USize) (a b : Level) :
@@ -1144,8 +1144,11 @@ continuation's result does not depend on the address — is then
 
 /-- Identity, decided: the pointer test at runtime, the derived
 structural decision in the pure model. -/
-@[inline] def ptrDec (a b : Expr md) : Decidable (a = b) :=
-  withPtrEqDecEq a b (fun _ => instDecidableEqExpr a b)
+@[inline, specialize md] def ptrDec {md : Mode} (a b : Expr md) : Decidable (a = b) :=
+  match md with
+  | .anon => withPtrEqDecEq (@withPtrEq (Expr .anon)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
+  | .meta => withPtrEqDecEq (@withPtrEq (Expr .meta)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
+  | .source => withPtrEqDecEq (@withPtrEq (Expr .source)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
 
 /-- Does the entry at `key` identify the pair `(a, b)`?  The stored
 addresses are the filter; the stored objects, tested by identity, are
@@ -1358,17 +1361,24 @@ shared/shared pair proved equal creates it). -/
 /-- The executed equality: pointer test, computed-word test, then the
 memoised descent.  The implementation of `beq`; `beqMemo_eq` proves
 it is `decide (a = b)`. -/
-@[inline, specialize md] def beqMemo (a b : Expr md) : Bool :=
-  withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false)
-    (fun h => by subst h; simp)
+@[inline, specialize md] def beqMemo {md : Mode} (a b : Expr md) : Bool :=
+  match md with
+  | .anon => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
+  | .meta => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
+  | .source => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
 
 /-- The executed equality is the specification: `withPtrEq a b k h`
 is *defined* as `k ()`, the word guard cannot reject an equal pair,
 and `beqDec` is *a* decision of `a = b`, hence *the* decision. -/
 theorem beqMemo_eq (a b : Expr md) : beqMemo a b = decide (a = b) := by
-  show (if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) = decide (a = b)
-  rw [Subsingleton.elim (beqDec a b) (instDecidableEqExpr a b)]
-  by_cases h : a = b
+  cases md <;>
+    show (if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) = decide (a = b) <;>
+    rw [Subsingleton.elim (beqDec a b) (instDecidableEqExpr a b)] <;>
+    by_cases h : a = b
+  · subst h; simp
+  · simp [h]
+  · subst h; simp
+  · simp [h]
   · subst h; simp
   · simp [h]
 

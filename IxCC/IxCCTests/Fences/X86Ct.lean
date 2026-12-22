@@ -24,16 +24,18 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.ctSwap_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.ctSwap_spec
 
-/-- info: 'IxCC.ctZeroize_eq_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.ctZeroize_eq_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.ctZeroize_eq_zero
 
-/-- info: 'IxCC.ctZeroize_noninterf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.ctZeroize_noninterf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.ctZeroize_noninterf
 
-/-- info: 'IxCC.ctZeroize_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.ctZeroize_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.ctZeroize_zero
 
-/-- info: 'IxCC.X86.Ct.HwTimingControl.runStartupProbe_failClosed_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Ct.HwTimingControl.runStartupProbe_failClosed_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.HwTimingControl.runStartupProbe_failClosed_sound
 
 /-- info: 'IxCC.X86.Ct.checkInstr_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -72,10 +74,10 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.X86.Ct.argStore_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.argStore_sound
 
-/-- info: 'IxCC.X86.Ct.memAddrConst_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Ct.memAddrConst_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.memAddrConst_sound
 
-/-- info: 'IxCC.X86.Ct.memAddrStackOff_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Ct.memAddrStackOff_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.memAddrStackOff_sound
 
 /-- info: 'IxCC.X86.Ct.readSlots_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -90,7 +92,7 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.X86.Ct.writeImplicits_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.writeImplicits_sound
 
-/-- info: 'IxCC.X86.Ct.writeMem_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Ct.writeMem_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.writeMem_sound
 
 /-- info: 'IxCC.X86.Ct.writeSlots_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -219,7 +219,7 @@ theorem prefixInv_basis_at (ht : t.check = .ok ()) (hpre : PreludePinned t)
     unresolved := h.unresolved
     tableWf := wf_of_check ht
     companions := coreCompanions_table h.companions
-      (inForce_of_allBound ClosedFacts.defaultTable_allBound)
+      (fun r hf => ⟨ClosedFacts.defaultTable_bound_below_six r (hlim r hf.1 hf.2), hf.2⟩)
       (majorHead_keys ht hpre) (ruleCtor_keys ht hpre)
     loads := scopedLoadFacts_table (keysAgree_basis ht hpre) h.loads (roleRes_basis_at ht hlim)
       (Core.projTablesFire_of_noTable fun k tbl => basisEnv_noProjTable _ tbl)

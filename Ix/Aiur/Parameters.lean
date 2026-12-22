@@ -576,47 +576,55 @@ def minV7RbrBits : Nat := 261
 /-- Canonical Protocol `v7` inner-layer commitment parameters (`logBlowup = 3, capHeight = 0`). -/
 def defaultV7InnerCommitmentParameters : CommitmentParameters := ⟨3, 0⟩
 
-/-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, q=174, qpow=28`, binary). -/
-def defaultV7InnerFriParameters : FriParameters := ⟨0, 1, 174, 0, 28⟩
+/-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, q=185, qpow=28`, binary). -/
+def defaultV7InnerFriParameters : FriParameters := ⟨0, 1, 185, 0, 28⟩
 
 /-- Canonical Protocol `v7` Endpoint 1 commitment parameters (`logBlowup = 4, capHeight = 0`). -/
 def defaultV7Ep1CommitmentParameters : CommitmentParameters := ⟨4, 0⟩
 
-/-- Canonical Protocol `v7` Endpoint 1 FRI parameters (`lb=4, q=130, qpow=28`, 8-ary, `lfp=8`). -/
-def defaultV7Ep1FriParameters : FriParameters := ⟨8, 3, 130, 0, 28⟩
+/-- Canonical Protocol `v7` Endpoint 1 FRI parameters (`lb=4, q=136, qpow=28`, 8-ary, `lfp=8`). -/
+def defaultV7Ep1FriParameters : FriParameters := ⟨8, 3, 136, 0, 28⟩
+
+/-- Canonical Protocol `v7` inner-layer `lb=4` FRI parameters (`lb=4, q=140, qpow=28`, binary). -/
+def defaultV7InnerLb4FriParameters : FriParameters := ⟨0, 1, 140, 0, 28⟩
 
 /-- Explicit per-`logBlowup` minimum FRI query count for CertiFRI's proved Protocol `v7` / `v7-zk`
-128-bit QROM-Q1 presets (`stark_key::security::min_queries_for_log_blowup_v7_pq`):
-- `logBlowup = 3` (inner, `θ = 401/1024`, `L = 10`, `qpow = 28`): `174` queries;
-- `logBlowup = 4` (Endpoint 1, `θ = 287/1024`, `L = 14`, `qpow = 28`): `130` queries. -/
+128-bit QROM-Q1 `CDHZ25` presets (`stark_key::security::min_queries_for_log_blowup_v7_pq`):
+- `logBlowup = 3` (inner binary, `qpow = 28`): `185` queries;
+- `logBlowup = 4` (Endpoint 1 8-ary, `qpow = 28`): `136` queries (inner binary `lb=4`: `140`). -/
 def minQueriesForLogBlowupV7Pq : Nat → Option Nat
-  | 3 => some 174
-  | 4 => some 130
+  | 3 => some 185
+  | 4 => some 136
   | _ => none
 
-/-- Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1 parameter presets
+/-- Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1 `CDHZ25` presets
 (`stark_key::security::check_v7_proved_preset`):
 - **Inner (`logBlowup = 3`):** `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`,
-  `numQueries ≥ 174`, `commitProofOfWorkBits ≤ 32`, `queryProofOfWorkBits = 28`
-  (`GoldilocksExt5JohnsonPinned.lean:358,592-595`).
+  `numQueries ≥ 185`, `commitProofOfWorkBits ≤ 32`, `queryProofOfWorkBits = 28`.
+- **Inner (`logBlowup = 4`):** `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`,
+  `numQueries ≥ 140`, `commitProofOfWorkBits ≤ 32`, `queryProofOfWorkBits = 28`.
 - **Endpoint 1 (`logBlowup = 4`):** `capHeight = 0`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
-  `numQueries = 130`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`
-  (`GoldilocksExt5JohnsonPinnedMulti.lean:59-65,645-648`). -/
+  `numQueries = 136`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`. -/
 def meetsV7ProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   commitment.capHeight == 0 &&
     match commitment.logBlowup with
     | 3 =>
       fri.logFinalPolyLen == 0 &&
         fri.maxLogArity == 1 &&
-        174 ≤ fri.numQueries &&
+        185 ≤ fri.numQueries &&
         fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
         fri.queryProofOfWorkBits == 28
     | 4 =>
-      fri.logFinalPolyLen == 8 &&
+      (fri.logFinalPolyLen == 0 &&
+        fri.maxLogArity == 1 &&
+        140 ≤ fri.numQueries &&
+        fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
+        fri.queryProofOfWorkBits == 28) ||
+      (fri.logFinalPolyLen == 8 &&
         fri.maxLogArity == 3 &&
-        fri.numQueries == 130 &&
+        fri.numQueries == 136 &&
         fri.commitProofOfWorkBits == 0 &&
-        fri.queryProofOfWorkBits == 28
+        fri.queryProofOfWorkBits == 28)
     | _ => false
 
 /-- Whether `(extensionDegree, protocolVersion, digestBytes, stage1Pinning, commitment, fri)`
@@ -665,17 +673,20 @@ theorem v7_pq_rejects_unpinned :
       false 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
   decide
 
-/-- Finding 15C negative controls: off-preset heuristic tuples `(lb=3, q=158, qpow=32)`,
-`(lb=4, q=118, qpow=32)`, `(lb=3, mla=3)`, and `(lb=4, lfp=0)` are rejected. -/
+/-- Finding 15C & CDHZ25 negative controls: off-preset and pre-CDHZ25 tuples are rejected. -/
 theorem v7_pq_rejects_off_preset_bypasses :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 1 0 ⟨3, 0⟩ ⟨0, 1, 158, 0, 32⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 3 8 ⟨4, 0⟩ ⟨8, 3, 118, 0, 32⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 3 0 ⟨3, 0⟩ ⟨0, 3, 174, 0, 28⟩ = false ∧
+      true 3 0 ⟨3, 0⟩ ⟨0, 3, 185, 0, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 3 8 ⟨4, 0⟩ ⟨0, 3, 130, 0, 28⟩ = false := by
+      true 3 8 ⟨4, 0⟩ ⟨0, 3, 136, 0, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 ⟨3, 0⟩ ⟨0, 1, 174, 0, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 3 8 ⟨4, 0⟩ ⟨8, 3, 130, 0, 28⟩ = false := by
   decide
 
 end Aiur

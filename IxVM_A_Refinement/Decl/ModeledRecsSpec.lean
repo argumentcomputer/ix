@@ -2370,7 +2370,9 @@ theorem filterMap_range_kindsOfFields (V : ReconView) (es : List FlatEntry) (lif
                 | some t => some (p.2, t, (peelAll p.1).1.length) | none => none
               | none => none) := by
         rw [hmap_eq]
-        apply List.filterMap_congr
+        have hfc : ∀ {β : Type} {l : List Nat} {f g : Nat → Option β}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g := by
+          intro β l f g h; induction l with | nil => rfl | cons a as ih => rw [List.filterMap_cons, List.filterMap_cons, h a (by simp), ih (fun x hx => h x (by simp [hx]))]
+        apply hfc
         intro i hi
         obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hi
         have hi' : x + (k + 1) ∈ (List.range tl.length).map (fun y => Nat.succ y + k) :=
@@ -2386,7 +2388,9 @@ theorem filterMap_range_kindsOfFields (V : ReconView) (es : List FlatEntry) (lif
   have hmid : List.map (fun x => x + 0) (List.range pfNorm.length) = List.range pfNorm.length := by
     simp
   rw [hmid]
-  apply List.filterMap_congr
+  have hfc : ∀ {β : Type} {l : List Nat} {f g : Nat → Option β}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g := by
+    intro β l f g h; induction l with | nil => rfl | cons a as ih => rw [List.filterMap_cons, List.filterMap_cons, h a (by simp), ih (fun x hx => h x (by simp [hx]))]
+  apply hfc
   intro i hi
   have hi_lt : i < pfNorm.length := List.mem_range.mp hi
   have hfind : (pfNorm.zipIdx 0).find? (fun p => p.2 == i) = some (pfNorm[i]'hi_lt, i) := by

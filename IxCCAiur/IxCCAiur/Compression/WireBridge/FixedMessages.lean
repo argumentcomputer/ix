@@ -118,7 +118,7 @@ theorem fixedRomWidthsOk_with_commit (tbl : FlatIxvmTables) (k : Key)
     (pc : Option (Array Digest)) :
     fixedRomWidthsOk tbl { k with preprocessedCommit := pc } = fixedRomWidthsOk tbl k := rfl
 
-/-- info: 'WireBridge.fixedRomWidthsOk_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRomWidthsOk_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.fixedRomWidthsOk_spec
 
@@ -126,7 +126,7 @@ theorem fixedRomWidthsOk_with_commit (tbl : FlatIxvmTables) (k : Key)
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.messagesOk_of_fixed
 
-/-- info: 'WireBridge.fixedRomWidthsOk_with_commit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRomWidthsOk_with_commit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.fixedRomWidthsOk_with_commit
 

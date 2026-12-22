@@ -232,6 +232,7 @@ theorem GoodStep.collectStructural (aligned : ∀ address, cx.blob address = com
   all_goals
     rcases acc with ⟨refs, univs, seen⟩
     rw [collectExprTablesStructural]
+    dsimp only
     split
     · exact GoodStep.pure _
     · with_reducible repeat' first

@@ -1839,7 +1839,7 @@ theorem eval_coerceE_word {P : Program} {cert : ShapeCert} {sched : CircuitSched
       · exact lt_min (hTarget _ hQn hnLim hlt) hnLim
       · rw [Nat.min_eq_right (Nat.le_of_not_lt hlt)]; exact hnLim
     -- Case split on `(fromR, toR)`
-    cases fromR <;> cases toR <;> try (simp at hEq) <;> dsimp only at hco
+    cases fromR <;> cases toR <;> (simp at hEq) <;> dsimp only at hco
     · -- irr, nat
       exact False.elim (tLift_throw_false hco)
     · -- irr, w8

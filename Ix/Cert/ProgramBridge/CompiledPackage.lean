@@ -880,19 +880,23 @@ theorem verifyTimeKeyOnlyCheck_of_consumerKeyCheck
 
 section VerifyTimeKeyOnlyAxiomFences
 
-/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyOnlyCheck_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyOnlyCheck_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyTimeKeyOnlyCheck_spec
 
-/-- info: 'Ix.Cert.ProgramBridge.VerifyTimeKeyOnlyFacts.keyChecksPinnedImported_of_fixedTrace' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.VerifyTimeKeyOnlyFacts.keyChecksPinnedImported_of_fixedTrace' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VerifyTimeKeyOnlyFacts.keyChecksPinnedImported_of_fixedTrace
 
-/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyWithFixedCheck_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyWithFixedCheck_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyTimeKeyWithFixedCheck_spec
 
-/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyOnlyCheck_of_consumerKeyCheck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.verifyTimeKeyOnlyCheck_of_consumerKeyCheck' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyTimeKeyOnlyCheck_of_consumerKeyCheck
 

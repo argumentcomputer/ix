@@ -947,7 +947,7 @@ theorem evalRhs_foldWord64Rhs {P : Program} {fsh : FunShapes} {ρ : Env} {y : Va
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold foldWord64Rhs; dsimp only
+                unfold foldWord64Rhs
                 split
                 · have hsem : IxCC.Lam.Prim.sem .natPow [na, nb] =
                       some (IxCC.Src.PrimResult.nat (na ^ nb)) := rfl
@@ -971,7 +971,7 @@ theorem evalRhs_foldWord64Rhs {P : Program} {fsh : FunShapes} {ρ : Env} {y : Va
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold foldWord64Rhs; dsimp only
+                unfold foldWord64Rhs
                 split
                 · have hsem : IxCC.Lam.Prim.sem .natShl [na, nb] =
                       some (IxCC.Src.PrimResult.nat (Nat.shiftLeft na nb)) := by
@@ -2206,7 +2206,7 @@ private theorem evalRhs_foldWord64Rhs_iff
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold foldWord64Rhs; dsimp only
+                unfold foldWord64Rhs
                 split
                 · have hsem : IxCC.Lam.Prim.sem .natPow [na, nb] =
                       some (IxCC.Src.PrimResult.nat (na ^ nb)) := rfl
@@ -2230,7 +2230,7 @@ private theorem evalRhs_foldWord64Rhs_iff
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold foldWord64Rhs; dsimp only
+                unfold foldWord64Rhs
                 split
                 · have hsem : IxCC.Lam.Prim.sem .natShl [na, nb] =
                       some (IxCC.Src.PrimResult.nat (Nat.shiftLeft na nb)) := by
@@ -6934,7 +6934,7 @@ theorem shapeCheckExpr_fwd {world : World F} {P : Program} {cert : ShapeCert} {f
             have hMatchBinds := matchListWith_binds_gen (nms := fnmsStar)
               ((mkFieldChecks fl0).map (fun x => Aiur.Generic.Pattern.bind (α := F) x.1)).attach
               (by
-                simp [fnmsStar, fcStar, List.map_map, Function.comp_def])
+                simp [fnmsStar, fcStar, List.attach_map_subtype_val, List.map_map, Function.comp_def])
               hmp
             exact ⟨hMatchBinds.2, rfl⟩
     refine .matchValue (.var hlook) hSel ?_
@@ -7702,7 +7702,6 @@ theorem valOk_of_TVR_shapeCheckable {P : Program} {cert : ShapeCert} {feat : Fea
     exact .nat _
   | _, .natLt b, _, _, _, _, htvr => by
     unfold repOf at htvr
-    dsimp only at htvr
     split at htvr
     · rename_i hc32
       simp only [Bool.and_eq_true, beq_iff_eq] at hc32
@@ -7743,7 +7742,6 @@ theorem valOk_of_TVR_shapeCheckable {P : Program} {cert : ShapeCert} {feat : Fea
       cases htvr with | w64 hw => exact .word (Gadgets.isU64Val_lt hw)
   | _, .enum ind, _, _, _, hsc, htvr => by
     unfold repOf at hsc htvr
-    dsimp only at hsc htvr
     split at htvr
     · cases htvr with | enumVal he hm _ _ _ => exact .enum he hm
     · rename_i hnv
@@ -7751,11 +7749,9 @@ theorem valOk_of_TVR_shapeCheckable {P : Program} {cert : ShapeCert} {feat : Fea
       simp [isShapeCheckableRep] at hsc
   | 0, .data d, _, _, _, hsc, _ => by
     unfold repOf at hsc
-    dsimp only at hsc
     split at hsc <;> simp [isShapeCheckableRep] at hsc
   | fuel + 1, .data d, _, _, _, hsc, htvr => by
     unfold repOf at hsc htvr
-    dsimp only at hsc htvr
     split at htvr
     · rename_i hvd
       rw [ite_eq_left hvd] at hsc
@@ -8396,7 +8392,7 @@ end GuessWholeProgram
 
 /-! ## Section 7: Axiom Audit (`#print axioms`) -/
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldOversizedNatCmpRhs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldOversizedNatCmpRhs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalRhs_foldOversizedNatCmpRhs
 
@@ -8404,7 +8400,7 @@ end GuessWholeProgram
 #guard_msgs (whitespace := lax) in
 #print axioms eval_foldOversizedCallStep
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalRhs_foldWord64Rhs
 
@@ -8436,19 +8432,19 @@ end GuessWholeProgram
 #guard_msgs (whitespace := lax) in
 #print axioms guess_backward_runG
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.valOk_lt_natLimit_of_isSmallNatShape' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.valOk_lt_natLimit_of_isSmallNatShape' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms valOk_lt_natLimit_of_isSmallNatShape
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.valOk_lt_2p64_of_isWord64Shape' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.valOk_lt_2p64_of_isWord64Shape' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms valOk_lt_2p64_of_isWord64Shape
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.envOk_implies_smallNatEnv' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.envOk_implies_smallNatEnv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms envOk_implies_smallNatEnv
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.envOk_implies_word64Env' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.envOk_implies_word64Env' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms envOk_implies_word64Env
 
@@ -8492,11 +8488,11 @@ end GuessWholeProgram
 #guard_msgs (whitespace := lax) in
 #print axioms eval_guessWrapper_inv_N
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.funScoped_of_checkFunction' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.funScoped_of_checkFunction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms funScoped_of_checkFunction
 
-/-- info: 'IxCC.AiurBackend.GuessLowerProof.valOk_of_TVR_shapeCheckable' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.valOk_of_TVR_shapeCheckable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms valOk_of_TVR_shapeCheckable
 

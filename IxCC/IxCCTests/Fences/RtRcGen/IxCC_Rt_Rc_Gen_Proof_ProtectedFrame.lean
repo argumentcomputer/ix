@@ -11,11 +11,11 @@ import IxCC.Rt.Rc.Gen.Proof.ProtectedFrame
 /-- info: 'IxCC.Rt.Rc.Gen.ProtectedFrame.word' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Gen.ProtectedFrame.word
 
-/-- info: 'IxCC.Rt.Rc.Gen.ReleaseInvariant.head_store_frame' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Gen.ReleaseInvariant.head_store_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Gen.ReleaseInvariant.head_store_frame
 
-/-- info: 'IxCC.Rt.Rc.Gen.ReleaseInvariant.object_store_frame' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Gen.ReleaseInvariant.object_store_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Gen.ReleaseInvariant.object_store_frame
 
-/-- info: 'IxCC.Rt.Rc.Gen.protected_write' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Gen.protected_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Gen.protected_write

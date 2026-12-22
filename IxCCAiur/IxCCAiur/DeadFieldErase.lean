@@ -3108,7 +3108,9 @@ info: 'IxCC.AiurBackend.DeadFieldErase.valRel_eq_of_noDeadFields' depends on axi
 #print axioms valRel_eq_of_noDeadFields
 
 /--
-info: 'IxCC.AiurBackend.DeadFieldErase.valRel_obsV_eq_of_noDeadFields' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.AiurBackend.DeadFieldErase.valRel_obsV_eq_of_noDeadFields' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms valRel_obsV_eq_of_noDeadFields

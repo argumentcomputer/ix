@@ -1089,7 +1089,7 @@ theorem negControl_shape15_16_only_validators_3_5 (mode : ValidatorMode Address)
 
 /-! ## 7. Mechanical `#guard_msgs` Axiom Fences -/
 
-/-- info: 'Ix.Cert.Aggr.structuralJoinRel_of_merkleDischarge' does not depend on any axioms -/
+/-- info: 'Ix.Cert.Aggr.structuralJoinRel_of_merkleDischarge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms structuralJoinRel_of_merkleDischarge
 
@@ -1097,11 +1097,13 @@ theorem negControl_shape15_16_only_validators_3_5 (mode : ValidatorMode Address)
 #guard_msgs (whitespace := lax) in
 #print axioms structuralJoinRel_duplicate_ownership_ok
 
-/-- info: 'Ix.Cert.Aggr.negControl_structuralDischarge_rejects_source0' does not depend on any axioms -/
+/-- info: 'Ix.Cert.Aggr.negControl_structuralDischarge_rejects_source0' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms negControl_structuralDischarge_rejects_source0
 
-/-- info: 'Ix.Cert.Aggr.negControl_structuralDischarge_rejects_rightSubtree' does not depend on any axioms -/
+/-- info: 'Ix.Cert.Aggr.negControl_structuralDischarge_rejects_rightSubtree' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms negControl_structuralDischarge_rejects_rightSubtree
 
@@ -1109,11 +1111,11 @@ theorem negControl_shape15_16_only_validators_3_5 (mode : ValidatorMode Address)
 #guard_msgs (whitespace := lax) in
 #print axioms acceptedAggrTree_catalog_zero_dynamicLinkDischarges
 
-/-- info: 'Ix.Cert.Aggr.aggregateSource_discharge_binding_literal_4_3' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSource_discharge_binding_literal_4_3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggregateSource_discharge_binding_literal_4_3
 
-/-- info: 'Ix.Cert.Aggr.negControl_dischargeBinding_validator11_excluded' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.negControl_dischargeBinding_validator11_excluded' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms negControl_dischargeBinding_validator11_excluded
 

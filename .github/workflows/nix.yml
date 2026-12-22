@@ -90,6 +90,8 @@ jobs:
               - 'c/**'
               - 'crates/**'
               - 'contracts/plonk/**'
+              - 'contracts/groth16/**'
+              - 'Tests/Fixtures/check-bytes-closure-manifest.txt'
               - 'Tests/Fixtures/ixon/**'
               - 'Tests/Fixtures/host-admission-v1/**'
               - 'Tests/Fixtures/role-binding-v2/**'

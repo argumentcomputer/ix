@@ -96,20 +96,17 @@ def driverIO (config : ReadyQueue.Config) (env : Ix.Environment)
     return (result, metrics)
 
 def reportFromDriver (env : Ix.Environment)
-    (groundErrors : Ix.Map Ix.Name Ix.GroundError)
+    (split : Ix.Map Ix.Name (Ix.Set Ix.Name) × Ix.Map Ix.Name Ix.GroundError)
     (blocks : Ix.CondensedBlocks) (driver : DriverResult) : ReportResult := do
   let (artifact, _, cenv) ← driver
-  let nameToAddr := cenv.nameToAddr
-  let blockFailures := cenv.ungrounded
-  let slimCenv : CompileEnv := { CompileEnv.new { consts := {} } with nameToAddr }
-  let ungrounded := groundErrors.fold (init := {}) fun map name error =>
-    map.insert name (error.refusal groundErrors.contains)
-  let failures : Ix.Cert.Failures := { ungrounded, blocks := blockFailures }
-  Ix.Cert.checkReport env slimCenv (artifact, failures) blocks
+  let ungrounded := split.2.fold (init := {}) fun map name error =>
+    map.insert name (error.refusal split.2.contains)
+  let failures : Ix.Cert.Failures := { ungrounded, blocks := cenv.ungrounded }
+  Ix.Cert.checkReport env cenv (artifact, failures) blocks
   return (artifact, failures)
 
 theorem report_decomposition (env : Ix.Environment) :
-    reportFromDriver env (Ix.Cert.groundSplit env.materialized).2
+    reportFromDriver env (Ix.Cert.groundSplit env.materialized)
       (Ix.CondenseM.run (Ix.Cert.groundSplit env.materialized).1)
       (compileEnvFold env.materialized
         (Ix.CondenseM.run (Ix.Cert.groundSplit env.materialized).1)) =
@@ -121,23 +118,21 @@ theorem report_decomposition (env : Ix.Environment) :
   | error message => rfl
   | ok result =>
     obtain ⟨artifact, bytes, cenv⟩ := result
-    simp only [bind, Except.bind, pure, Except.pure, Ix.Cert.checkReport_slimCenv]
+    rfl
 
 /-- The result carries equality to the complete checked pure report, including
 its original failure map and every report check. -/
 def reportIO (config : ReadyQueue.Config) (env : Ix.Environment) :
     IO ({ result : ReportResult // result = Ix.Cert.compileReport env } × ReadyQueue.Metrics) := do
-  let (blocks, groundErrors) ← IO.lazyPure fun _ =>
-    let split := Ix.Cert.groundSplit env.materialized
-    let blocks := Ix.CondenseM.run split.1
-    ((⟨blocks, rfl⟩ :
-        { result // result = Ix.CondenseM.run (Ix.Cert.groundSplit env.materialized).1 }),
-     (⟨split.2, rfl⟩ :
-        { result // result = (Ix.Cert.groundSplit env.materialized).2 }))
+  let split ← IO.lazyPure fun _ =>
+    (⟨Ix.Cert.groundSplit env.materialized, rfl⟩ :
+      { result // result = Ix.Cert.groundSplit env.materialized })
+  let blocks ← IO.lazyPure fun _ =>
+    (⟨Ix.CondenseM.run split.val.1, rfl⟩ : { result // result = Ix.CondenseM.run split.val.1 })
   let (driver, metrics) ← driverIO config env.materialized blocks.val
   let result ← IO.lazyPure fun _ =>
-    (⟨reportFromDriver env groundErrors.val blocks.val driver.val, by
-      rw [driver.property, blocks.property, groundErrors.property]
+    (⟨reportFromDriver env split.val blocks.val driver.val, by
+      rw [driver.property, blocks.property, split.property]
       exact report_decomposition env⟩ : { result : ReportResult // result = Ix.Cert.compileReport env })
   return (result, metrics)
 

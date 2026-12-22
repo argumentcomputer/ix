@@ -2388,11 +2388,11 @@ theorem pinnedBatchCheckWeakM_complete_of_aggrChildTrace
 #guard_msgs (whitespace := lax) in
 #print axioms CallsLogBase.dlookup_oracleTraceToLog_eq_of_same_keys
 
-/-- info: 'CallsLogBase.verifyBatchWithFloorGWithLog_tracksV6' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CallsLogBase.verifyBatchWithFloorGWithLog_tracksV6' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CallsLogBase.verifyBatchWithFloorGWithLog_tracksV6
 
-/-- info: 'CallsLogBase.aggrVerifyChildBytesGWithLog_tracksV6' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CallsLogBase.aggrVerifyChildBytesGWithLog_tracksV6' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CallsLogBase.aggrVerifyChildBytesGWithLog_tracksV6
 

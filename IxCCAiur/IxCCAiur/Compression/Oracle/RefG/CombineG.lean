@@ -81,6 +81,7 @@ unconditional `aggrVerifyChildBytesG = 1` and log containment for every pinned c
 All declarations carry explicit binders (no section `variable`s). -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 set_option maxRecDepth 100000
 set_option maxHeartbeats 2000000
 

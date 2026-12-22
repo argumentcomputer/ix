@@ -2227,7 +2227,7 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model_of_stepGlue
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledClosedPartition_dagClosed_of_treeOrder' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledClosedPartition_dagClosed_of_treeOrder' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledClosedPartition_dagClosed_of_treeOrder
 
@@ -2247,7 +2247,7 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_mixedIxvmAC_twoLeaf_treeOrder
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_conditionalKernelModel_emptyEnv_false' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_conditionalKernelModel_emptyEnv_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_conditionalKernelModel_emptyEnv_false
 
@@ -2279,7 +2279,7 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_sample_refines_verifyBatchTensor
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_tensorCap_overflow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_tensorCap_overflow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_tensorCap_overflow
 
@@ -2291,11 +2291,11 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_weak_envelopes
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_runHashedCollision_nil' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_runHashedCollision_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_runHashedCollision_nil
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_runHashedCollision_singleton' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_runHashedCollision_singleton' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_runHashedCollision_singleton
 
@@ -2307,6 +2307,6 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_seedStoredAt_empty_false' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_seedStoredAt_empty_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_seedStoredAt_empty_false

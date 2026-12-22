@@ -4,6 +4,8 @@ import IxCCAiur.CompressionIntrinsicsProof
 import IxCCAiur.InlineFuseProof
 import IxCCAiur.TypedClaim
 
+set_option linter.unusedTactic false
+
 /-! # Certified Dynamic Linking for Bulk Bytes, Address & Fixed-Width BLAKE3 Chips (`IxCCAiur.BytesPrimLink`)
 
 Provides certified `@[circuit_intrinsic "ixvm.bytes.*"]` and `@[circuit_intrinsic "blake3.hash_*"]`

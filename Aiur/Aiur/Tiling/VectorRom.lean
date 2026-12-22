@@ -975,11 +975,11 @@ end SmokeTests
 
 /-! ## 7. Axiom audit guards -/
 
-/-- info: 'Aiur.Tiling.VectorRom.vectorRom_inBounds' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Tiling.VectorRom.vectorRom_inBounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms vectorRom_inBounds
 
-/-- info: 'Aiur.Tiling.VectorRom.vectorRom_holds' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Tiling.VectorRom.vectorRom_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms vectorRom_holds
 

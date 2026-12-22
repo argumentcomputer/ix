@@ -18,7 +18,7 @@ default-argument proofs of its root module, which the trust ledger admits as
 `native_decide_sites` because their callers are not IxCC's). This file adds no assumption to
 `Recheck.run` or `sound`. -/
 
-/-- info: 'IxCC.Ixon.Address.blake3Pure' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ixon.Address.blake3Pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ixon.Address.blake3Pure
 
 /-- info: 'IxCC.Recheck.compileInput_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -117,28 +117,28 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.X86.Mnemonic.all_unprivileged' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Mnemonic.all_unprivileged
 
-/-- info: 'IxCC.Ring0.op_rows_no_privileged_opcode' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.op_rows_no_privileged_opcode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.op_rows_no_privileged_opcode
 
-/-- info: 'IxCC.Ring0.op_rows_direct_control_and_unprivileged' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.op_rows_direct_control_and_unprivileged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.op_rows_direct_control_and_unprivileged
 
 /-- info: 'IxCC.Ring0.op_row_no_indirect_branch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.op_row_no_indirect_branch
 
-/-- info: 'IxCC.Ring0.table_index_direct_control_and_unprivileged' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.table_index_direct_control_and_unprivileged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.table_index_direct_control_and_unprivileged
 
 /-- info: 'IxCC.Ring0.stream_check_cfi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.stream_check_cfi
 
-/-- info: 'IxCC.Ring0.stream_run_framePreserved' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.stream_run_framePreserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.stream_run_framePreserved
 
-/-- info: 'IxCC.Ring0.byteEval_run_framePreserved' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.byteEval_run_framePreserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.byteEval_run_framePreserved
 
-/-- info: 'IxCC.Ring0.session_runCalls_preserves_unmapped' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.session_runCalls_preserves_unmapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.session_runCalls_preserves_unmapped
 
 /-- info: 'IxCC.Ring0.text_preserved_of_canonicalOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -165,10 +165,10 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Ring0.multi_sip_wordRegion_preserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.multi_sip_wordRegion_preserved
 
-/-- info: 'IxCC.Ring0.pairwiseDisjointSips_frame' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.pairwiseDisjointSips_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.pairwiseDisjointSips_frame
 
-/-- info: 'IxCC.X86.Encode.encodeK_csimp' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.encodeK_csimp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.encodeK_csimp
 
 /-- info: 'IxCC.X86.Driver.checkOk_iff' depends on axioms: [propext] -/
@@ -177,16 +177,16 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.X86.Driver.checkCanonical_iff' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.checkCanonical_iff
 
-/-- info: 'IxCC.X86.Driver.exists_canonicalOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.exists_canonicalOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.exists_canonicalOk
 
 /-- info: 'IxCC.X86.Driver.CanonicalOk.text_disjoint_mapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.CanonicalOk.text_disjoint_mapped
 
-/-- info: 'IxCC.X86.Driver.CanonicalOk.mapped_below47' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.CanonicalOk.mapped_below47' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.CanonicalOk.mapped_below47
 
-/-- info: 'IxCC.X86.Driver.CanonicalOk.text_below47' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.CanonicalOk.text_below47' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.CanonicalOk.text_below47
 
 /-- info: 'IxCC.Recheck.sound_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -201,10 +201,10 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Recheck.Rc.contract_source_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Rc.contract_source_refines
 
-/-- info: 'IxCC.Ring0.objectEval_exec_framePreserved' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.objectEval_exec_framePreserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.objectEval_exec_framePreserved
 
-/-- info: 'IxCC.Ring0.session_run_preserves_unmapped' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.session_run_preserves_unmapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.session_run_preserves_unmapped
 
 /-- info: 'IxCC.Ring0.external_wordAt_preserved' depends on axioms: [propext] -/
@@ -219,16 +219,16 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Recheck.front_wellAnnotated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.front_wellAnnotated
 
-/-- info: 'IxCC.Src.Table.checkAxiomClosure_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Table.checkAxiomClosure_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Table.checkAxiomClosure_sound
 
-/-- info: 'IxCC.Src.Table.checkAxiomClosure_roots' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Table.checkAxiomClosure_roots' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Table.checkAxiomClosure_roots
 
-/-- info: 'IxCC.Src.Table.checkAxiomWalk_closed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Table.checkAxiomWalk_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Table.checkAxiomWalk_closed
 
-/-- info: 'IxCC.Src.Term.constsBudget_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Term.constsBudget_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Term.constsBudget_sound
 
 /-! Statement pin: this fails to elaborate if `checkAxiomClosure_sound` loses its
@@ -245,7 +245,7 @@ example {p : IxCC.Src.Program} {thm c : IxCC.Src.CId}
 
 /-! Resolving the pinned identities keeps the program's pins (`IxCC/docs/byte-contract.md`). -/
 
-/-- info: 'IxCC.Src.Pinned.known_pins' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Pinned.known_pins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Pinned.known_pins
 
 /-- info: 'IxCC.Src.Table.buildResolve_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -254,10 +254,10 @@ example {p : IxCC.Src.Program} {thm c : IxCC.Src.CId}
 /-- info: 'IxCC.Src.Lazify.lazifyTerm_eqv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Lazify.lazifyTerm_eqv
 
-/-- info: 'IxCC.Src.Lazify.term_modeEq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Lazify.term_modeEq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Lazify.term_modeEq
 
-/-- info: 'IxCC.Src.Lazify.spine_modeEq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Lazify.spine_modeEq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Lazify.spine_modeEq
 
 /-- info: 'IxCC.Src.Lazify.ihs_modeEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -275,7 +275,7 @@ example {p : IxCC.Src.Program} {thm c : IxCC.Src.CId}
 /-- info: 'IxCC.Src.Lazify.run_termOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Lazify.run_termOf
 
-/-- info: 'IxCC.Src.Program.ModeEq.termOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Program.ModeEq.termOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Program.ModeEq.termOf
 
 /-! Statement pin: `Lazify.run` is `Program.ModeEq` to its input for every key list. -/
@@ -299,22 +299,22 @@ example (p : IxCC.Src.Program) (keys : List IxCC.Src.TermKey) :
 /-- info: 'IxCC.Ring0.admittedRing0Sip_call_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.admittedRing0Sip_call_frame
 
-/-- info: 'IxCC.Ring0.callRunsInFrame_of_ne_stuck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.callRunsInFrame_of_ne_stuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.callRunsInFrame_of_ne_stuck
 
-/-- info: 'IxCC.Ring0.linked_call_ne_stuck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.linked_call_ne_stuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.linked_call_ne_stuck
 
-/-- info: 'IxCC.Ring0.linked_run_call_ne_stuck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.linked_run_call_ne_stuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.linked_run_call_ne_stuck
 
 /-! Result shapes at the roots a claim names (`IxCC.Recheck.Proof.RootShape`), with the
 readback-discovery facts they rest on (`IxCC.Recheck.Readback`). -/
 
-/-- info: 'IxCC.Recheck.Readback.Shape.eq_of_beq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.Readback.Shape.eq_of_beq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Readback.Shape.eq_of_beq
 
-/-- info: 'IxCC.Recheck.Readback.Shape.eq_of_beqList' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.Readback.Shape.eq_of_beqList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Readback.Shape.eq_of_beqList
 
 /-- info: 'IxCC.Recheck.Readback.Shape.beq_refl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -335,28 +335,28 @@ readback-discovery facts they rest on (`IxCC.Recheck.Readback`). -/
 /-- info: 'IxCC.Recheck.Readback.forIn_some_false' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Readback.forIn_some_false
 
-/-- info: 'IxCC.Recheck.Readback.rowMatches_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.Readback.rowMatches_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Readback.rowMatches_spec
 
-/-- info: 'IxCC.Recheck.Readback.discoverRaw_root' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.Readback.discoverRaw_root' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.Readback.discoverRaw_root
 
 /-- info: 'IxCC.Recheck.resultShape?_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.resultShape?_iff
 
-/-- info: 'IxCC.Recheck.toNat_shiftRight_one_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.toNat_shiftRight_one_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.toNat_shiftRight_one_lt
 
 /-- info: 'IxCC.Recheck.readback_iff_viewShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.readback_iff_viewShape
 
-/-- info: 'IxCC.Recheck.resultType?_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.resultType?_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.resultType?_some
 
-/-- info: 'IxCC.Recheck.some_beq_false' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.some_beq_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.some_beq_false
 
-/-- info: 'IxCC.Recheck.tagify_bool' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.tagify_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.tagify_bool
 
 /-- info: 'IxCC.Recheck.discover_enum_tagify' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -365,7 +365,7 @@ readback-discovery facts they rest on (`IxCC.Recheck.Readback`). -/
 /-- info: 'IxCC.Recheck.tagify_resultShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.tagify_resultShape
 
-/-- info: 'IxCC.Recheck.erase_known' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.erase_known' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.erase_known
 
 /-- info: 'IxCC.Recheck.step_known' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -392,7 +392,7 @@ readback-discovery facts they rest on (`IxCC.Recheck.Readback`). -/
 /-- info: 'IxCC.Recheck.Front.view_none_iff_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Front.view_none_iff_nat
 
-/-- info: 'IxCC.Recheck.rootsOf_get_const' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.rootsOf_get_const' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.rootsOf_get_const
 
 /-- info: 'IxCC.Recheck.Artifact.goesWrong_immortalRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -417,7 +417,7 @@ readback-discovery facts they rest on (`IxCC.Recheck.Readback`). -/
 ends keep the table), the shape view at immortal roots, and constructor trees at
 plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 
-/-- info: 'IxCC.Recheck.Readback.rowMatches_fields' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.Readback.rowMatches_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Readback.rowMatches_fields
 
 /-- info: 'IxCC.Recheck.step_ctors' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -429,7 +429,7 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.pipeline_ctors' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.pipeline_ctors
 
-/-- info: 'IxCC.Recheck.ofKey_of_tabOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.ofKey_of_tabOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.ofKey_of_tabOf
 
 /-- info: 'IxCC.Recheck.mem_resultCtors_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -489,10 +489,10 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.RcReplay.Front.boolRows_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.boolRows_unified
 
-/-- info: 'IxCC.Recheck.RcReplay.isImmortalViewType_boolSig' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.RcReplay.isImmortalViewType_boolSig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.isImmortalViewType_boolSig
 
-/-- info: 'IxCC.Recheck.RcReplay.treeView_flat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.RcReplay.treeView_flat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.treeView_flat
 
 /-- info: 'IxCC.Recheck.RcReplay.Front.view_plainShape_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -528,7 +528,7 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.RcReplay.Front.sound_plainShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.sound_plainShape
 
-/-- info: 'IxCC.Recheck.RcReplay.Front.plainRoot_of_rootsOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.RcReplay.Front.plainRoot_of_rootsOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.plainRoot_of_rootsOf
 
 /-- info: 'IxCC.Recheck.RcReplay.Artifact.shapeClaim_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -546,7 +546,7 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-! The compiler's function-parameter refusal (`rt.fnparam`) agrees with the
 claims': every root it refuses, `rootParamsAllNat` refuses. -/
 
-/-- info: 'IxCC.CompileClaim.isNatType_eq_natDomain' depends on axioms: [propext] -/
+/-- info: 'IxCC.CompileClaim.isNatType_eq_natDomain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.isNatType_eq_natDomain
 
 /-- info: 'IxCC.CompileClaim.rootParamsAllNat_of_fnParam' depends on axioms: [propext, Classical.choice, Quot.sound] -/

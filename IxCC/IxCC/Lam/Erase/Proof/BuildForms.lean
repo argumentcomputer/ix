@@ -176,8 +176,41 @@ theorem sound_wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (q : Profile)
   dsimp only
   refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
   simp only [Bool.and_eq_true] at hc
-  exact Sound.bind (sound_strictArgs hrec cx args) fun _ =>
-    Sound.pure fun _ h => .word (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2) h
+  by_cases hdw : (w == .w64 && op.isDivWide) = true
+  · simp only [hdw, ↓reduceIte]
+    cases args with
+    | nil => exact Sound.decline
+    | cons a0 r0 => cases r0 with
+      | nil => exact Sound.decline
+      | cons a1 r1 => cases r1 with
+        | nil => exact Sound.decline
+        | cons a2 r2 => cases r2 with
+          | nil => exact Sound.decline
+          | cons a3 r3 => cases r3 with
+            | cons _ _ => split <;> first | exact Sound.decline | (exfalso; simp_all)
+            | nil =>
+              rcases a3 with ⟨t3, m3, rel3⟩
+              cases rel3 with
+              | proof pw =>
+                cases pw with
+                | allZero ps =>
+                  cases ps with
+                  | nil =>
+                    have hw64 : w = .w64 := by
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hdw; exact hdw.1
+                    have hopDW : op.isDivWide = true := by
+                      simp only [Bool.and_eq_true] at hdw; exact hdw.2
+                    subst hw64
+                    exact Sound.bind (sound_strictArgs hrec cx [a0, a1, a2]) fun _ =>
+                      Sound.pure fun _ h => .wordDivWide hopDW (wordUnboxAt_of_B hc.1) h
+                  | cons _ _ => exact Sound.decline
+                | never => exact Sound.decline
+              | type => exact Sound.decline
+              | rel => exact Sound.decline
+  · simp only [hdw, Bool.false_eq_true, ↓reduceIte]
+    exact Sound.bind (sound_strictArgs hrec cx args) fun _ =>
+      Sound.pure fun _ h => .word (Bool.eq_false_iff.mpr hdw)
+        (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2) h
 
 theorem sound_arrayForm (cx : Cx) (op : Src.ArrayOp) (q : Profile) (args : List Src.Term.Arg) :
     Sound (arrayForm I rec cx op args) fun t G => SatR I G cx (.array op) q args t := by

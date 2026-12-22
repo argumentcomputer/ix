@@ -203,6 +203,17 @@ private theorem arrayForceSlots_mem {op : ArrayOp} {args : List Slot} {sα : Slo
         exact List.mem_cons_self ..
       | cons _ _ => simp [Program.arrayForceSlots] at h
 
+private theorem wordForceSlots_mem {w : Width} {op : WordOp} {args toForce : List Slot}
+    (h : Program.wordForceSlots w op args = some toForce) : ∀ s ∈ toForce, s ∈ args := by
+  unfold Program.wordForceSlots at h
+  by_cases hdw : (w == .w64 && op.isDivWide) = true
+  · simp only [hdw, ↓reduceIte] at h
+    rcases args with _ | ⟨sHi, _ | ⟨sLo, _ | ⟨sD, _ | ⟨sP, _ | _⟩⟩⟩⟩ <;> simp at h
+    subst h
+    intro s hs; simp at hs ⊢; tauto
+  · simp only [hdw, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+    subst h; exact fun _ hs => hs
+
 private theorem limbForceSlots_mem {op : LimbOp} {args toForce : List Slot}
     (h : Program.limbForceSlots op args = some toForce) : ∀ s ∈ toForce, s ∈ args := by
   cases op with
@@ -993,12 +1004,16 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           have hStep : ∀ c', Step p (.fire k (.word w op) ls args) c' → SafeState p ann ch c' := by
             intro c' hstep
             cases hstep with
-            | wordArgs =>
-              have hpre' := hsp _ Step.wordArgs (not_shielded_of_ne (fun _ _ _ _ h => by cases h))
-              exact Or.inl ⟨hpre', hsafe⟩
+            | wordArgs hfs =>
+              have hpre' := hsp _ (Step.wordArgs hfs) (not_shielded_of_ne (fun _ _ _ _ h => by cases h))
+              exact Or.inl ⟨hpre', fun s hs => hsafe s (wordForceSlots_mem hfs s hs)⟩
           refine ⟨fun v hv => ?_, hStep⟩
           rw [fire_word] at hv
-          obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+          cases hfs : Program.wordForceSlots w op args with
+          | none => simp [hfs] at hv
+          | some toForce =>
+            rw [hfs] at hv; dsimp only at hv
+            obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
           obtain ⟨r0, hr0⟩ := wordValue_ok hv
           cases r0 with
           | word w' n =>
@@ -3493,10 +3508,16 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
       | word w op =>
         obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.1 w op rfl
         have hStep : ∀ c', Step p (.fire k (.word w op) ls args) c' → GoodCall p ann ch c' := by
-          intro c' hstep; cases hstep; exact hargs
+          intro c' hstep
+          cases hstep with
+          | wordArgs hfs => exact fun s hs => hargs s (wordForceSlots_mem hfs s hs)
         refine ⟨fun v hv => ?_, hStep⟩
         rw [fire_word] at hv
-        obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+        cases hfs : Program.wordForceSlots w op args with
+        | none => simp [hfs] at hv
+        | some toForce =>
+          rw [hfs] at hv; dsimp only at hv
+          obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
         obtain ⟨r0, hr0⟩ := wordValue_ok hv
         cases r0 with
         | word w' n =>

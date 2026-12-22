@@ -44,9 +44,14 @@ use stark_key::{
 /// (`Ix.Cert.Security.Security128PqAudit`).
 const V7_ROUND_BUDGET: u128 = 432_345_563_724_251_136;
 
-/// Maximum number of shards permitted in a Protocol `v7` batch (`2^16`),
-/// matching `stark_key::admission::MAX_BATCH_SHARDS` and `batch.rs`.
-const MAX_V7_BATCH_SHARDS: usize = 65536;
+/// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
+/// `Fp^5` (`CDHZ25` cap: `<= 1,000` shards; `Fp^6` raises this to `4,096`).
+const MAX_V7_BATCH_SHARDS: usize = 1_000;
+
+/// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
+/// `Fp^6` (`CDHZ25` cap: `<= 4,096` shards).
+#[allow(dead_code)]
+const MAX_V7_BATCH_SHARDS_FP6: usize = 4_096;
 
 /// Worst-case Protocol `v7` / `v7-zk` Johnson list size across INNER (`L = 10`)
 /// and Endpoint 1 (`L = 14`), with `C(14, 2) = 91`.
@@ -170,13 +175,14 @@ fn v7_plain_prefix_len(nodes: &[Node<Val>]) -> usize {
     .unwrap_or(nodes.len())
 }
 
-/// Admissible Protocol `v7` / `v7-zk` batch row budgets, enforcing both the
-/// Aiur depth-acyclicity cap (`MAX_BATCH_ROWS = 2^39`) and the 128-bit QROM-Q1
-/// `Goldilocks^5` pinning and LogUp round budgets (`V7_ROUND_BUDGET`).
+/// Admissible Protocol `v7` / `v7-zk` batch row budgets, enforcing the
+/// 128-bit QROM-Q1 `Goldilocks^5` pinning and LogUp round budgets
+/// (`V7_ROUND_BUDGET`). Note: the `CDHZ25` `<= 1,000` cap (`<= 4,096` on
+/// `Fp^6`) bounds shard count (`MAX_V7_BATCH_SHARDS`), not row count.
 fn v7_row_budget(circuits: &[Circuit<Val>]) -> BatchRowBudget {
   let len = MIN_MESSAGE_LEN.max(v7_max_lookup_len(circuits));
-  let rows =
-    (V7_ROUND_BUDGET / V7_MAX_PINNED_PAIRS).min(u128::from(MAX_BATCH_ROWS));
+  let rows = (V7_ROUND_BUDGET / V7_MAX_PINNED_PAIRS)
+    .min(u128::from(MAX_BATCH_ROWS));
   let max_items = (V7_ROUND_BUDGET / 2u128.saturating_mul(len))
     .min(u128::from(Val::ORDER_U64 - 1));
   let lookup_rows = max_items.saturating_sub(FIXED_ITEMS);
@@ -609,8 +615,8 @@ pub struct V7Parameters {
 
 impl V7Parameters {
   /// Canonical Protocol `v7` inner-layer parameters (IxVM, Recursion,
-  /// Aggregation): `(lb=3, q=174, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
-  /// Clears 128-bit QROM-Q1 even at conservative CMS19 constants (`C1=32, C2=128`).
+  /// Aggregation): `(lb=3, q=185, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
+  /// Clears 128-bit QROM-Q1 under `CDHZ25`.
   pub const INNER_DEFAULT: Self = Self {
     log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
     num_queries: V7_INNER_FRI_PARAMS.num_queries,
@@ -621,8 +627,8 @@ impl V7Parameters {
   };
 
   /// Canonical Protocol `v7` / `v7-zk` Endpoint 1 parameters:
-  /// `(lb=4, q=130, cpow=0, qpow=28, max_log_arity=3, lfp=8)`.
-  /// Clears 128-bit QROM-Q1 even at conservative CMS19 constants (`C1=32, C2=128`).
+  /// `(lb=4, q=136, cpow=0, qpow=28, max_log_arity=3, lfp=8)`.
+  /// Clears 128-bit QROM-Q1 under `CDHZ25`.
   pub const EP1_DEFAULT: Self = Self {
     log_blowup: V7_EP1_COMMIT_PARAMS.log_blowup,
     num_queries: V7_EP1_FRI_PARAMS.num_queries,
@@ -2429,9 +2435,8 @@ mod tests {
         .expect("segmented v7 backend");
     assert!(!batch::has_unsegmented_rom(&seg_backend.system().circuits));
 
-    // 1. Exceeding MAX_BATCH_ROWS (2^39): 16385 shards each with an active
-    // circuit at max v7 inner log_degree = 25 (16385 * 2^25 > 2^39) must be
-    // rejected.
+    // 1. Under CDHZ25 (`MAX_V7_BATCH_SHARDS = 1_000`), 16385 shards are rejected
+    // immediately by the shard cap before reaching `MAX_BATCH_ROWS` (2^39).
     let mut big_header = proof.preamble.headers[0].clone();
     big_header.claims.clear();
     // Set circuit 0 (function circuit, not fixed table) to max_log_degree = 25.
@@ -2451,13 +2456,13 @@ mod tests {
       false,
       V7_INNER_LINEAR_TENSOR_CAP,
     )
-    .expect_err("exceeding MAX_BATCH_ROWS (2^39) must be rejected");
+    .expect_err("16385 shards must be rejected by CDHZ25 shard cap");
     assert!(
-      err.contains("batch rows exceed the row bound (2^39)"),
+      err.contains("invalid batch shard count"),
       "unexpected err: {err}"
     );
 
-    // 2. Exceeding shard count (> 65536) must be rejected.
+    // 2. Exceeding CDHZ25 Fp^5 shard count (1001 > 1000) must be rejected.
     let mut small_header = proof.preamble.headers[0].clone();
     small_header.claims.clear();
     let over_shards_preamble = BatchPreamble {
@@ -2472,7 +2477,7 @@ mod tests {
       false,
       V7_INNER_LINEAR_TENSOR_CAP,
     )
-    .expect_err("shard count > 65536 must be rejected");
+    .expect_err("shard count 1001 > 1000 must be rejected on Fp^5");
     assert!(err.contains("invalid batch shard count"), "unexpected err: {err}");
 
     // 3. Zero shards must be rejected.
@@ -2547,12 +2552,12 @@ mod tests {
     )
     .expect_err("weighted rows > MAX_BATCH_ROWS must be rejected");
     assert!(
-      err.contains("batch rows exceed the row bound (2^39)"),
+      err.contains("invalid batch shard count"),
       "unexpected err: {err}"
     );
 
     // 7. LogUp field-characteristic lookup budget (>= Val::ORDER_U64) and v7
-    // QROM-Q1 lookup-row budget must both be enforced even when rows <= 2^39.
+    // QROM-Q1 lookup-row budget must both be enforced within MAX_V7_BATCH_SHARDS (1,000).
     let params = fast_v7_params();
     let base_input = CircuitInputs {
       main_width: 2,
@@ -2573,11 +2578,11 @@ mod tests {
       vec![],
     );
     let mut cap_header = cap_proof.preamble.headers[0].clone();
-    cap_header.log_degrees[0] = 25; // 8192 * 2^25 = 2^38 <= 2^39
+    cap_header.log_degrees[0] = 25; // 1000 * 2^25 ≈ 3.35e10 <= 2^39
     let cap_preamble =
-      BatchPreamble { headers: vec![cap_header; 8192], messages: vec![] };
-    // 7a. Exceeding LogUp field characteristic: 2^38 * 2^26 = 2^64 >= p.
-    sys_field_cap.circuits[0].num_lookups = 1usize << 26;
+      BatchPreamble { headers: vec![cap_header; MAX_V7_BATCH_SHARDS], messages: vec![] };
+    // 7a. Exceeding LogUp field characteristic: 1000 * 2^25 * 2^30 ≈ 3.6e19 >= p.
+    sys_field_cap.circuits[0].num_lookups = 1usize << 30;
     let err = validate_v7_preamble_with(
       &sys_field_cap,
       0,
@@ -2593,8 +2598,8 @@ mod tests {
     );
     // 7b. Below field characteristic, yet exceeding v7 QROM-Q1 lookup_rows
     // budget (`V7_ROUND_BUDGET / 6 - FIXED_ITEMS ≈ 7.2e16`):
-    // 2^38 * 2^20 = 2^58 ≈ 2.88e17 > 7.2e16, while 2^58 < p ≈ 1.84e19.
-    sys_field_cap.circuits[0].num_lookups = 1usize << 20;
+    // 1000 * 2^25 * 2^24 ≈ 5.6e17 > 7.2e16, while 5.6e17 < p ≈ 1.84e19.
+    sys_field_cap.circuits[0].num_lookups = 1usize << 24;
     let err = validate_v7_preamble_with(
       &sys_field_cap,
       0,

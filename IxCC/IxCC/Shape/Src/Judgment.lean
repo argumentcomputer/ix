@@ -979,7 +979,7 @@ theorem HeadOk.arity (hsig : SigOk p sig) {h : Head} {ls : Levels} {σs : List S
     simp [Program.headArity, hdecl, Decl.recArity, hpre] <;> omega
   | word w op ls σs τ h hτ =>
     cases op <;> simp only [wordArgs, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h <;>
-      (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.arity])
+      (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.srcArity, WordOp.isDivWide, WordOp.arity])
 
 /-! ## F6w on words -/
 
@@ -1464,7 +1464,11 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
         rw [hlen, hpeel]
         exact A.term ls _ _ body τ hbody henv
     | word w op ls σs τ hw hτ =>
-      rw [fire_word]
+      have hndw : (w == .w64 && op.isDivWide) = false := by
+        cases w <;> cases op <;> simp [wordArgs, WordOp.isDivWide] at hw ⊢
+      rw [fire_word, show Program.wordForceSlots w op slots = some slots by
+        simp [Program.wordForceSlots, hndw]]
+      dsimp only
       rcases forceAll_ok hslot slots σs hslots with hto | ⟨vs, hvs, hok⟩
       · rw [hto]
         exact .inl rfl

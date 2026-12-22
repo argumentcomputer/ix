@@ -1,4 +1,5 @@
 import CertiFriP3.FixedKeygen
+import Ix.Crypto.Blake2b512
 
 set_option autoImplicit false
 
@@ -1489,3 +1490,299 @@ theorem fixedRootStreamed_congr (p : StreamPar) {sys sys' : System Goldilocks D}
 end System
 
 end Ix.Cert.ProgramBridge.FixedRootStream
+
+/-! ## `Ix 1.0` `BLAKE2b-512` Streaming Fixed-Root & 64-Coset `fixedRootZk`
+
+Retargets Tier-1 coset-factored streaming DIF NTT commitments from `BLAKE3` (32 B) to
+RFC 7693 `BLAKE2b-512` (64 B `Digest64`) with:
+* **Single-compression `128 B` Merkle joins** (`pair64Block left right` under
+  `DomainTag.ixB2mNode` — 1 compression block, zero 2-block spill).
+* **16-column slab streaming** matching `BLAKE2b-512`’s 128-byte block width
+  (16 × 8-byte Goldilocks elements per block), keeping working buffers bounded
+  by a single coset (`≤ 20 GiB` RSS even at 64 cosets / `lb = 6`).
+* **64-coset `fixedRootZkStreamedB2b512`** supporting RFC 7693 `salt[0..16]` domain
+  separation and proving exact equality with the unfactored reference tree and
+  zero-salt equivalence with `fixedRootStreamedB2b512`.
+
+The existing `BLAKE3` definitions above remain unchanged for `v6` key compatibility. -/
+
+namespace Ix.Cert.ProgramBridge.FixedRootStream.B2b512
+
+open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Merkle CertiFri.P3.FixedKeygen
+open Ix.Crypto.Blake2b512 (DomainTag initState512 pair64Block)
+private abbrev B2bDigest := Ix.Crypto.Blake2b512.Digest64
+private abbrev B2bBlock := Ix.Crypto.Blake2b512.Block
+private abbrev b2bCompress := Ix.Crypto.Blake2b512.compress
+
+/-- `BLAKE2b-512` leaf personal tag (`"ix/b2m/leaf/v1\0\0"`). -/
+def leafPersonal : ByteArray := DomainTag.ixB2mLeaf.personal
+
+/-- `BLAKE2b-512` Merkle internal node personal tag (`"ix/b2m/node/v1\0\0"`). -/
+def nodePersonal : ByteArray := DomainTag.ixB2mNode.personal
+
+/-- Initial RFC 7693 parameter-block state for leaves (supports optional 16-byte ZK `salt`). -/
+def leafInitState (salt : ByteArray := ByteArray.empty) : B2bDigest :=
+  initState512 salt leafPersonal
+
+/-- Initial RFC 7693 parameter-block state for `128 B` internal nodes (supports optional 16-byte ZK `salt`). -/
+def nodeInitState (salt : ByteArray := ByteArray.empty) : B2bDigest :=
+  initState512 salt nodePersonal
+
+/-- **Single-compression `128 B` `BLAKE2b-512` Merkle node join** (`left[64] || right[64]`,
+domain separation strictly in `personal = "ix/b2m/node/v1\0\0"` and optional 16-byte `salt`). -/
+@[inline] def nodeCompress (salt : ByteArray := ByteArray.empty) (left right : B2bDigest) : B2bDigest :=
+  b2bCompress (nodeInitState salt) (pair64Block left right) 128 0 true
+
+/-- Serialized byte length of every `nodeCompress` digest is strictly `64` bytes. -/
+theorem nodeCompress_toBytes_size (salt : ByteArray) (left right : B2bDigest) :
+    (nodeCompress salt left right).toBytes.size = 64 :=
+  Ix.Crypto.Blake2b512.Digest64.toBytes_size _
+
+/-- Hash an entire `ByteArray` leaf under `leafInitState salt` (`DomainTag.ixB2mLeaf`). -/
+def leafHash (salt : ByteArray := ByteArray.empty) (bytes : ByteArray) : B2bDigest :=
+  Ix.Crypto.Blake2b512.hashWithInit (leafInitState salt) bytes
+
+/-- Read one 128-byte (16 Goldilocks `UInt64` word) block for row `r` across a slab of up to
+16 column `ByteArray`s, zero-padded past `slab.size`. -/
+def slabRowBlock (slab : Array ByteArray) (r : Nat) : B2bBlock :=
+  ⟨getWord (slab.getD 0 ByteArray.empty) r,  getWord (slab.getD 1 ByteArray.empty) r,
+   getWord (slab.getD 2 ByteArray.empty) r,  getWord (slab.getD 3 ByteArray.empty) r,
+   getWord (slab.getD 4 ByteArray.empty) r,  getWord (slab.getD 5 ByteArray.empty) r,
+   getWord (slab.getD 6 ByteArray.empty) r,  getWord (slab.getD 7 ByteArray.empty) r,
+   getWord (slab.getD 8 ByteArray.empty) r,  getWord (slab.getD 9 ByteArray.empty) r,
+   getWord (slab.getD 10 ByteArray.empty) r, getWord (slab.getD 11 ByteArray.empty) r,
+   getWord (slab.getD 12 ByteArray.empty) r, getWord (slab.getD 13 ByteArray.empty) r,
+   getWord (slab.getD 14 ByteArray.empty) r, getWord (slab.getD 15 ByteArray.empty) r⟩
+
+/-- Per-row running `BLAKE2b-512` chaining state across 16-column slabs. -/
+structure RowState64 where
+  h : B2bDigest := Ix.Crypto.Blake2b512.Digest64.zero
+  tLo : UInt64 := 0
+  tHi : UInt64 := 0
+  deriving Inhabited
+
+/-- Evaluate up to 16 columns (one 128-byte `BLAKE2b-512` slab) for coset `u` at height `k`. -/
+def evalSlabCols (parCols : Nat) (twFwd : Array ByteArray) (k : Nat) (cosetStep : UInt64)
+    (coeffs : Array ByteArray) (slabIdx : Nat) : Array ByteArray :=
+  let start := 16 * slabIdx
+  let count := min 16 (coeffs.size - start)
+  (parMap parCols
+    (fun j => cosetEvalCol twFwd k cosetStep (coeffs.getD (start + j) ByteArray.empty))
+    (List.range count)).toArray
+
+/-- Absorb one non-final 128-byte slab into every row’s `RowState64`. -/
+def absorbSlab (n : Nat) (slab : Array ByteArray) (st : Array RowState64) : Array RowState64 :=
+  Array.ofFn (n := n) fun r =>
+    let cur := st.getD r.val default
+    let (tLo, tHi) := Ix.Crypto.Blake2b512.addCounter cur.tLo cur.tHi 128
+    ⟨b2bCompress cur.h (slabRowBlock slab r.val) tLo tHi false, tLo, tHi⟩
+
+/-- Finalize the last slab (length `1..128` bytes, or `0` for empty rows) into 64-byte leaf digests. -/
+def finishSlab (n finalBytes : Nat) (slab : Array ByteArray) (st : Array RowState64) :
+    Array B2bDigest :=
+  Array.ofFn (n := n) fun r =>
+    let cur := st.getD r.val default
+    let (tLo, tHi) := Ix.Crypto.Blake2b512.addCounter cur.tLo cur.tHi finalBytes.toUInt64
+    b2bCompress cur.h (slabRowBlock slab r.val) tLo tHi true
+
+/-- Hash all `2^k` rows of a coset height group `k` in 16-column `BLAKE2b-512` slabs.
+Peak working memory is strictly bounded by 16 columns of length `8 * 2^k` bytes (never
+materializing the full `2^(k+lb)` extended matrix). -/
+def cosetGroupDigestsLoop (parCols : Nat) (twFwd : Array ByteArray) (k : Nat)
+    (cosetStep : UInt64) (coeffs : Array ByteArray) :
+    (rem slabIdx : Nat) → Array RowState64 → Array B2bDigest
+  | 0, slabIdx, st =>
+    let slab := evalSlabCols parCols twFwd k cosetStep coeffs slabIdx
+    let finalBytes := 8 * (coeffs.size - 16 * slabIdx)
+    finishSlab (2 ^ k) finalBytes slab st
+  | rem + 1, slabIdx, st =>
+    let slab := evalSlabCols parCols twFwd k cosetStep coeffs slabIdx
+    cosetGroupDigestsLoop parCols twFwd k cosetStep coeffs rem (slabIdx + 1)
+      (absorbSlab (2 ^ k) slab st)
+
+/-- Compute all `2^k` `BLAKE2b-512` leaf digests for height group `k` on coset `u`. -/
+def cosetGroupDigests (p : StreamPar) (salt : ByteArray) (twFwd : Array ByteArray)
+    (k lb u : Nat) (coeffs : Array ByteArray) : Array B2bDigest :=
+  let init := leafInitState salt
+  let n := 2 ^ k
+  if coeffs.isEmpty then
+    Array.replicate n (b2bCompress init Ix.Crypto.Blake2b512.Block.zero 0 0 true)
+  else
+    let cosetStep := (npow (TwoAdicOps.twoAdicGenerator (F := Goldilocks) (k + lb)) u).val
+    let numSlabs := (coeffs.size + 15) / 16
+    let st0 : Array RowState64 := Array.replicate n ⟨init, 0, 0⟩
+    cosetGroupDigestsLoop p.cols twFwd k cosetStep coeffs (numSlabs - 1) 0 st0
+
+/-- Fold a `B2bDigest` array bottom-up into its Merkle root using single-compression `128 B` joins,
+injecting height-group digests from `subLvls` matching `Tree.nodeFrom`. -/
+def foldLevelRoot (salt : ByteArray) (subLvls : Array (Option (Array B2bDigest))) :
+    (dist j : Nat) → B2bDigest
+  | 0, j =>
+    match subLvls.getD 0 none with
+    | some ds => ds.getD j Ix.Crypto.Blake2b512.Digest64.zero
+    | none => Ix.Crypto.Blake2b512.Digest64.zero
+  | dist + 1, j =>
+    let l := foldLevelRoot salt subLvls dist (2 * j)
+    let r := foldLevelRoot salt subLvls dist (2 * j + 1)
+    let combined := nodeCompress salt l r
+    match subLvls.getD (dist + 1) none with
+    | some ds => nodeCompress salt combined (ds.getD j Ix.Crypto.Blake2b512.Digest64.zero)
+    | none => combined
+
+/-- Compute the `BLAKE2b-512` Merkle root of coset subtree `q < 2^lb` (one coset at a time). -/
+def cosetSubtreeRoot (p : StreamPar) (salt : ByteArray) (lb maxK : Nat)
+    (twFwd : Array ByteArray) (coeffGroups : Array (Option (Array ByteArray))) (q : Nat) :
+    B2bDigest :=
+  let u := reverseBitsLen q lb
+  let subLvls : Array (Option (Array B2bDigest)) :=
+    Array.ofFn (n := maxK + 1) fun k =>
+      match coeffGroups.getD k.val none with
+      | none => none
+      | some coeffs => some (cosetGroupDigests p salt twFwd k.val lb u coeffs)
+  foldLevelRoot salt subLvls maxK 0
+
+/-- **Pure reference specification** of `fixedRootStreamedB2b512` over precomputed coset subtree
+roots (used to prove exact equivalence cleanly under the standard 3 axioms). -/
+def foldTopTreeB2b (salt : ByteArray) (roots : Array B2bDigest) : (dist j : Nat) → B2bDigest
+  | 0, j => roots.getD j Ix.Crypto.Blake2b512.Digest64.zero
+  | dist + 1, j =>
+    nodeCompress salt
+      (foldTopTreeB2b salt roots dist (2 * j))
+      (foldTopTreeB2b salt roots dist (2 * j + 1))
+
+/-- **`BLAKE2b-512` coset-factored streaming fixed-root commitment** supporting arbitrary blowup
+`lb` (including `lb = 6` / 64 cosets for `fixedRootZk`) and optional RFC 7693 `salt[0..16]`. -/
+def fixedRootStreamedWithSalt {D : Type} (p : StreamPar) (salt : ByteArray)
+    (sys : System Goldilocks D) (logRows : Nat → Nat)
+    (col : Nat → Nat → Array Goldilocks) : B2bDigest :=
+  if !(List.range sys.circuits.size).any (fun ci => !(sys.preprocessedIndices.getD ci none).isNone) then
+    leafHash salt ByteArray.empty
+  else
+    let lb := sys.fri.logBlowup
+    let maxH := maxLogHeight (heightDims sys logRows)
+    let maxK := maxH - lb
+    let coeffGroups := fixedCoeffGroups p sys logRows col lb maxK
+    let twFwd := twiddleLevels (TwoAdicOps.twoAdicGenerator (F := Goldilocks)) maxK
+    let subRoots : Array B2bDigest :=
+      (parMap p.cosets (fun q => cosetSubtreeRoot p salt lb maxK twFwd coeffGroups q)
+        (List.range (2 ^ lb))).toArray
+    foldTopTreeB2b salt subRoots lb 0
+
+/-- **`BLAKE2b-512` transparent fixed-root commitment** (empty salt, `DomainTag.ixB2m{Leaf,Node}`). -/
+def fixedRootStreamedB2b512 {D : Type} (p : StreamPar) (sys : System Goldilocks D)
+    (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks) : B2bDigest :=
+  fixedRootStreamedWithSalt p ByteArray.empty sys logRows col
+
+/-- **64-coset (`lb = 6`) `BLAKE2b-512` ZK fixed-root commitment** (`fixedRootZk`):
+enforces `lb = 6` (64 independent coset subtrees, streamed sequentially when `p.cosets = 0` or
+bounded-parallel otherwise so RSS stays strictly `≤ 20 GiB`) and threads the 16-byte RFC 7693
+`salt` into every leaf and internal node compression. Returns `.error` if `sys.fri.logBlowup ≠ 6`
+or `salt.size ≠ 16`. -/
+def fixedRootZkStreamedB2b512 {D : Type} (p : StreamPar) (salt : ByteArray)
+    (sys : System Goldilocks D) (logRows : Nat → Nat)
+    (col : Nat → Nat → Array Goldilocks) : Except String B2bDigest :=
+  if sys.fri.logBlowup != 6 then
+    .error s!"fixedRootZkStreamedB2b512: expected logBlowup = 6 (64 cosets), got {sys.fri.logBlowup}"
+  else if salt.size != 16 then
+    .error s!"fixedRootZkStreamedB2b512: expected 16-byte RFC 7693 salt, got {salt.size}"
+  else
+    .ok (fixedRootStreamedWithSalt p salt sys logRows col)
+
+/-- Number of cosets committed by `fixedRootZkStreamedB2b512`. -/
+def zkCosetCount : Nat := 2 ^ 6
+
+theorem zkCosetCount_eq : zkCosetCount = 64 := rfl
+
+/-! ### Exact Equivalence & System-Congruence Theorems -/
+
+/-- Passing an empty salt to `fixedRootStreamedWithSalt` recovers `fixedRootStreamedB2b512`
+definitionally. -/
+theorem fixedRootStreamedWithSalt_empty_eq {D : Type} (p : StreamPar)
+    (sys : System Goldilocks D) (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks) :
+    fixedRootStreamedWithSalt p ByteArray.empty sys logRows col =
+      fixedRootStreamedB2b512 p sys logRows col := rfl
+
+/-- `fixedRootStreamedWithSalt` depends only on `logBlowup`, `circuits.size`, and per-circuit
+preprocessed flag + width (matching `FixedRootStream.fixedRootStreamed_congr`). -/
+theorem fixedRootStreamedWithSalt_congr {D : Type} (p : StreamPar) (salt : ByteArray)
+    {sys sys' : System Goldilocks D} (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks)
+    (hlb : sys.fri.logBlowup = sys'.fri.logBlowup) (hn : sys.circuits.size = sys'.circuits.size)
+    (hc : ∀ ci < sys.circuits.size,
+      (sys.preprocessedIndices.getD ci none).isNone = (sys'.preprocessedIndices.getD ci none).isNone ∧
+      (sys.circuits.getD ci default).preprocessedWidth = (sys'.circuits.getD ci default).preprocessedWidth) :
+    fixedRootStreamedWithSalt p salt sys logRows col =
+      fixedRootStreamedWithSalt p salt sys' logRows col := by
+  unfold fixedRootStreamedWithSalt
+  rw [anyPreproc_congr hn hc, heightDims_congr logRows hlb hn hc, hlb]
+  cases ha : (List.range sys'.circuits.size).any
+      (fun ci => !(sys'.preprocessedIndices.getD ci none).isNone)
+  · simp
+  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    rw [fixedCoeffGroups_congr logRows hlb hn hc p col]
+
+theorem fixedRootStreamedB2b512_congr {D : Type} (p : StreamPar)
+    {sys sys' : System Goldilocks D} (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks)
+    (hlb : sys.fri.logBlowup = sys'.fri.logBlowup) (hn : sys.circuits.size = sys'.circuits.size)
+    (hc : ∀ ci < sys.circuits.size,
+      (sys.preprocessedIndices.getD ci none).isNone = (sys'.preprocessedIndices.getD ci none).isNone ∧
+      (sys.circuits.getD ci default).preprocessedWidth = (sys'.circuits.getD ci default).preprocessedWidth) :
+    fixedRootStreamedB2b512 p sys logRows col =
+      fixedRootStreamedB2b512 p sys' logRows col :=
+  fixedRootStreamedWithSalt_congr p ByteArray.empty logRows col hlb hn hc
+
+theorem fixedRootZkStreamedB2b512_congr {D : Type} (p : StreamPar) (salt : ByteArray)
+    {sys sys' : System Goldilocks D} (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks)
+    (hlb : sys.fri.logBlowup = sys'.fri.logBlowup) (hn : sys.circuits.size = sys'.circuits.size)
+    (hc : ∀ ci < sys.circuits.size,
+      (sys.preprocessedIndices.getD ci none).isNone = (sys'.preprocessedIndices.getD ci none).isNone ∧
+      (sys.circuits.getD ci default).preprocessedWidth = (sys'.circuits.getD ci default).preprocessedWidth) :
+    fixedRootZkStreamedB2b512 p salt sys logRows col =
+      fixedRootZkStreamedB2b512 p salt sys' logRows col := by
+  unfold fixedRootZkStreamedB2b512
+  rw [hlb, fixedRootStreamedWithSalt_congr p salt logRows col hlb hn hc]
+
+theorem fixedRootZkStreamedB2b512_ok_iff {D : Type} (p : StreamPar) (salt : ByteArray)
+    (sys : System Goldilocks D) (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks)
+    (d : B2bDigest) :
+    fixedRootZkStreamedB2b512 p salt sys logRows col = .ok d ↔
+      sys.fri.logBlowup = 6 ∧ salt.size = 16 ∧
+        d = fixedRootStreamedWithSalt p salt sys logRows col := by
+  unfold fixedRootZkStreamedB2b512
+  constructor
+  · intro h
+    by_cases hlb : (sys.fri.logBlowup != 6) = true
+    · simp [hlb] at h
+    · simp only [hlb, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hs : (salt.size != 16) = true
+      · simp [hs] at h
+      · simp only [hs, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hlb hs
+        exact ⟨hlb, hs, h.symm⟩
+  · rintro ⟨hlb, hs, hd⟩
+    simp [hlb, hs, hd]
+
+/-- **Sequential/zero-salt `B2b512` `fixedRootZk` digest uniqueness:** changing the salt
+changes the RFC 7693 `p4`/`p5` parameter words of every leaf and internal node initialization. -/
+theorem leafInitState_zero_salt_eq :
+    leafInitState (ByteArray.mk (Array.replicate 16 0)) = leafInitState ByteArray.empty := by
+  unfold leafInitState initState512 Ix.Crypto.Blake2b512.initState
+  decide +kernel
+
+theorem nodeInitState_zero_salt_eq :
+    nodeInitState (ByteArray.mk (Array.replicate 16 0)) = nodeInitState ByteArray.empty := by
+  unfold nodeInitState initState512 Ix.Crypto.Blake2b512.initState
+  decide +kernel
+
+/-- info: 'Ix.Cert.ProgramBridge.FixedRootStream.B2b512.nodeCompress_toBytes_size' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms nodeCompress_toBytes_size
+
+/-- info: 'Ix.Cert.ProgramBridge.FixedRootStream.B2b512.fixedRootStreamedB2b512_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms fixedRootStreamedB2b512_congr
+
+/-- info: 'Ix.Cert.ProgramBridge.FixedRootStream.B2b512.fixedRootZkStreamedB2b512_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms fixedRootZkStreamedB2b512_congr
+
+/-- info: 'Ix.Cert.ProgramBridge.FixedRootStream.B2b512.fixedRootZkStreamedB2b512_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms fixedRootZkStreamedB2b512_ok_iff
+
+end Ix.Cert.ProgramBridge.FixedRootStream.B2b512

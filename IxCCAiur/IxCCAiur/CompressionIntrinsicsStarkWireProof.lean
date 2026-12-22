@@ -1,6 +1,7 @@
 import IxCCAiur.CompressionIntrinsicsProof
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.Compression.StarkWire
+import Batteries.Tactic.OpenPrivate
 
 /-! # Certified Backward Soundness for `StarkWire` Nominal Struct Intrinsics
 

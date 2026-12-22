@@ -81,7 +81,7 @@ theorem WideEither.at (t : List F) :
       (if encode idOf root = t then 1 else 0) + tables t = 0 := by
   have := congrArg (fun x : Ledger F => x t) W.balanced
   simp only [Finsupp.add_apply, Finsupp.coe_zero, Pi.zero_apply, Tiling.System.ledger_list_sum,
-    List.map_map, Finsupp.single_apply] at this
+    List.map_map, Finsupp.single_apply, eq_comm (a := t)] at this
   rw [← this]
   congr 3
   apply List.map_congr_left

@@ -4,6 +4,8 @@ import IxCCAiur.Blake3Spec
 import IxCCAiur.WitnessIO
 import IxCC.Recheck.Proof.StructuredFront
 
+set_option linter.unusedTactic false
+
 /-! # Specification-Level Bound Chip Soundness (`BoundSound`) and `Blake3` Instantiation
 
 Implements the specification-level chip link rule (`BoundSound`) for binding selected
@@ -6321,15 +6323,17 @@ end ClockedRedirectHelpers
 #guard_msgs (whitespace := lax) in
 #print axioms body_spec_of_front_fir_clocked_of_vr
 
-/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_ctor_nullary_obs_inj_nonvacuous' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_ctor_nullary_obs_inj_nonvacuous' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms body_spec_ctor_nullary_obs_inj_nonvacuous
 
-/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms BoundSoundCallRel.evalFnN_sound
 
-/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.ofChipSpecN' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.ofChipSpecN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms BoundSoundCallRel.ofChipSpecN
 

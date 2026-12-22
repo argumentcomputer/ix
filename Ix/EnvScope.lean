@@ -57,46 +57,32 @@ inductive UnitOwnerKind where
   | induct | ctor | defn
   deriving BEq
 
-/-- `s` is `pre` followed by a non-empty run of ASCII digits (zero-allocation byte check). -/
+/-- `s` is `pre` followed by a non-empty run of digits. -/
 private def numberedComponent (s pre : String) : Bool :=
-  let bs := s.toUTF8
-  let bp := pre.toUTF8
-  if bs.size ≤ bp.size then false
-  else Id.run do
-    for i in [:bp.size] do
-      if bs[i]! != bp[i]! then return false
-    for i in [bp.size:bs.size] do
-      let b := bs[i]!
-      if b < 48 || b > 57 then return false
-    return true
-
-private def inductAuxSet : Std.HashSet String :=
-  ["rec", "casesOn", "recOn", "below", "brecOn", "binductionOn", "ibelow",
-    "noConfusionType", "noConfusion", "_sizeOf_inst", "ctorIdx", "toCtorIdx", "ctorElim",
-    "ctorElimType", "congr_simp", "enumToBitVec", "eq_iff_enumToBitVec_eq",
-    "enumToBitVec_le"].foldl (·.insert ·) {}
-
-private def ctorAuxSet : Std.HashSet String :=
-  ["elim", "inj", "injEq", "hinj", "sizeOf_spec", "noConfusion", "congr_simp"].foldl (·.insert ·) {}
-
-private def defnAuxSet : Std.HashSet String :=
-  ["eq_def", "eq_unfold", "_unary", "_binary", "_mutual", "mutual", "_f", "_sunfold",
-    "_unsafe_rec", "induct", "mutual_induct", "fun_cases", "induct_unfolding",
-    "fixpoint_induct", "partial_correctness", "congr_simp", "_arg_pusher", "splitter",
-    "match_eq_cond"].foldl (·.insert ·) {}
+  if s.startsWith pre then
+    let r := s.toList.drop pre.length
+    !r.isEmpty && r.all Char.isDigit
+  else false
 
 /-- Is `s`, directly under a constant of kind `k`, the first component of a
 Lean-generated auxiliary of it? -/
 def unitAuxComponent (k : UnitOwnerKind) (s : String) : Bool :=
   match k with
   | .induct =>
-    inductAuxSet.contains s ||
+    ["rec", "casesOn", "recOn", "below", "brecOn", "binductionOn", "ibelow",
+      "noConfusionType", "noConfusion", "_sizeOf_inst", "ctorIdx", "toCtorIdx", "ctorElim",
+      "ctorElimType", "congr_simp", "enumToBitVec", "eq_iff_enumToBitVec_eq",
+      "enumToBitVec_le"].contains s ||
     ["rec_", "below_", "brecOn_", "_sizeOf_", "_sparseCasesOn_", "hcongr_"].any
       (numberedComponent s ·)
   | .ctor =>
-    ctorAuxSet.contains s || numberedComponent s "hcongr_"
+    ["elim", "inj", "injEq", "hinj", "sizeOf_spec", "noConfusion", "congr_simp"].contains s ||
+    numberedComponent s "hcongr_"
   | .defn =>
-    defnAuxSet.contains s ||
+    ["eq_def", "eq_unfold", "_unary", "_binary", "_mutual", "mutual", "_f", "_sunfold",
+      "_unsafe_rec", "induct", "mutual_induct", "fun_cases", "induct_unfolding",
+      "fixpoint_induct", "partial_correctness", "congr_simp", "_arg_pusher", "splitter",
+      "match_eq_cond"].contains s ||
     ["eq_", "match_", "_proof_", "proof_", "hcongr_", "congr_eq_"].any (numberedComponent s ·)
 
 /-- The kind of a constant as an owner of auxiliaries. -/
@@ -182,16 +168,11 @@ def unitKey (consts : Lean.ConstMap) (o : Lean.Name) : Lean.Name :=
 once per closure walk (a pass over the constants). -/
 abbrev UnitIndex := Std.HashMap Lean.Name (Array Lean.Name)
 
-/-- Build the `UnitIndex` of an environment, pre-filtering auxiliary name
-candidates in a direct fold without materializing `consts.toList`. -/
+/-- Build the `UnitIndex` of an environment. -/
 def unitIndex (consts : Lean.ConstMap) : UnitIndex := Id.run do
-  let candidates : Array Lean.Name := consts.fold (init := #[]) fun acc n _ =>
-    if hasAuxComponent n || (Lean.privateToUserName? n).any hasAuxComponent then
-      acc.push n
-    else acc
-  let pairs := (Ix.Compile.Parallel.map 256 (fun n =>
+  let pairs := (Ix.Compile.Parallel.map 256 (fun (n, _) =>
     (unitAuxOwner? consts n).map fun o => (unitKey consts o, n))
-    candidates).filterMap id
+    consts.toList.toArray).filterMap id
   let mut idx : UnitIndex := Std.HashMap.emptyWithCapacity pairs.size
   for (k, n) in pairs do
     let members := idx.getD k #[]

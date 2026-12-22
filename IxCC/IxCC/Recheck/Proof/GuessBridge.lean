@@ -703,13 +703,13 @@ theorem front_fir_guess_verify_obs {cfg : Config} {P : Src.Program} {c : Cert} {
 /-! ## Section 4: Axiom Footprint Pins -/
 
 /--
-info: 'IxCC.Recheck.run_implies_runG' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.Recheck.run_implies_runG' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms run_implies_runG
 
 /--
-info: 'IxCC.Recheck.runG_of_noGuess_eq_run' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.Recheck.runG_of_noGuess_eq_run' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms runG_of_noGuess_eq_run

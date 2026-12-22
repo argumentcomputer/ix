@@ -10,10 +10,10 @@
 //! Modes:
 //!   v6            Protocol v6 default `(2, 128, 0, 20, mla=1, lfp=0)`
 //!   v7-same       Protocol v7 at v6 params `(2, 128, 0, 20)` (primitive delta)
-//!   v7-inner-nopow Protocol v7 inner params without PoW `(3, 174, 0, 0)`
-//!   v7-inner      Protocol v7 canonical inner `(3, 174, 0, 28, mla=1, lfp=0)`
-//!   v7-ep1        Protocol v7 canonical EP1 `(4, 130, 0, 28, mla=3, lfp=8)`
-//!   v7-zk-ep1     Protocol v7-zk canonical EP1 `(4, 130, 0, 28, mla=3, lfp=8)`
+//!   v7-inner-nopow Protocol v7 inner params without PoW `(3, 185, 0, 0)`
+//!   v7-inner      Protocol v7 canonical inner `(3, 185, 0, 28, mla=1, lfp=0)`
+//!   v7-ep1        Protocol v7 canonical EP1 `(4, 136, 0, 28, mla=3, lfp=8)`
+//!   v7-zk-ep1     Protocol v7-zk canonical EP1 `(4, 136, 0, 28, mla=3, lfp=8)`
 use aiur::{
   artifact::Package,
   field::FieldBackend,
@@ -129,7 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "v7-inner-nopow" => (
           V7Parameters {
             log_blowup: 3,
-            num_queries: 174,
+            num_queries: 185,
             commit_proof_of_work_bits: 0,
             query_proof_of_work_bits: 0,
             max_log_arity: 1,

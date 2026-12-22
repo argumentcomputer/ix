@@ -4919,7 +4919,7 @@ private theorem blake3CompressLayerFuel_eq_compressLayerWith (keyCv : Digest32) 
               compressLayerWithCore (digest32ToCV keyCv) baseFlag
                 (pairChainingValuesWithCore (digest32ToCV keyCv) baseFlag xs) := by
             intro xs h3
-            rcases xs with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> try (simp at h3)
+            rcases xs with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> simp at h3
             conv_lhs => rw [compressLayerWithCore]
           rw [hcl_step _ hfull_ge3]
           unfold blake3CompressLayerFuel; dsimp only
@@ -7611,7 +7611,7 @@ theorem evalAtFuel_dag_invariant (nodes : SysNodeList) (ctx : EvalCtx)
       evalAtFuel nodes ctx f1 i = evalAtFuel nodes ctx f2 i := by
   intro i
   induction i using Nat.strong_induction_on with
-  | h i ih =>
+  | ind i ih =>
     intro f1 f2 hi hf1 hf2
     obtain ⟨f1', rfl⟩ : ∃ m, f1 = m + 1 := ⟨f1 - 1, by omega⟩
     obtain ⟨f2', rfl⟩ : ∃ m, f2 = m + 1 := ⟨f2 - 1, by omega⟩

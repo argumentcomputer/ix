@@ -124,11 +124,11 @@ theorem outerKeyWithFixedCheck_spec {profile : String} {vkBytes fixedBytes : Byt
 
 section OuterKeyCheckAxiomFences
 
-/-- info: 'Ix.Cert.ProgramBridge.outerKeyOnlyCheck_transparent_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.outerKeyOnlyCheck_transparent_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerKeyOnlyCheck_transparent_spec
 
-/-- info: 'Ix.Cert.ProgramBridge.outerKeyWithFixedCheck_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.outerKeyWithFixedCheck_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerKeyWithFixedCheck_spec
 

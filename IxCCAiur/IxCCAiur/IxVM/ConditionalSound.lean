@@ -5,6 +5,8 @@ import IxCCAiur.IxVM.VerifySemantics
 import IxCK.Kernel.Model.PartitionCoherence
 import IxCK.Kernel.Verify.Cached.FinalRef
 
+set_option linter.unusedTactic false
+
 /-! # Conditional Per-Leaf Soundness for `runInterleaved`, Wired Builders & Non-Vacuity (`S1`, `S4`, `A1`, `A2`, `A6`)
 
 Proves the compositional soundness theorem directly for `ClaimVerify.runInterleavedWith` /
@@ -2706,7 +2708,7 @@ private theorem inferFinal_witnessThmTy (n : Nat) (ctx : FinalEnv .anon) :
     inferFinal (n + 1 + 1 + 1 + 1) ctx 0 witnessThmTy =
       .ok (.sort (.imax (.succ .zero) (.imax .zero .zero))) := by
   unfold witnessThmTy
-  rw [inferFinal]
+  rw [inferFinal]; dsimp only
   have hblt : Nat.blt (clampDepthFO 0
       (.forallE (.sort .zero) (.forallE (.bvar 0) (.bvar 1) BinderMeta.leanAlways)
         BinderMeta.leanAlways : Expr .anon)) 0 = false := rfl
@@ -2731,7 +2733,7 @@ private theorem inferFinal_witnessThmTy (n : Nat) (ctx : FinalEnv .anon) :
 private theorem inferFinal_witnessThmVal (n : Nat) (ctx : FinalEnv .anon) :
     inferFinal (n + 1 + 1 + 1 + 1) ctx 0 witnessThmVal = .ok witnessThmTy := by
   unfold witnessThmVal
-  rw [inferFinal]
+  rw [inferFinal]; dsimp only
   have hblt : Nat.blt (clampDepthWithFO 0
       (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
         BinderMeta.leanAlways : Expr .anon)).fvarBound
@@ -7872,11 +7874,11 @@ theorem natOpGuard_of_envExtCoherent_deps {env1 X : Env .anon} {k : Key .anon}
 #guard_msgs (whitespace := lax) in
 #print axioms basisKind_declsA_coherentAssumed
 
-/-- info: 'IxCCAiur.IxVM.ConditionalSound.recRuleBitsIdx_eq_of_envExtCoherent' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.recRuleBitsIdx_eq_of_envExtCoherent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms recRuleBitsIdx_eq_of_envExtCoherent
 
-/-- info: 'IxCCAiur.IxVM.ConditionalSound.assumed_nonProp_struct_batch_coherent' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.assumed_nonProp_struct_batch_coherent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms assumed_nonProp_struct_batch_coherent
 
@@ -10351,11 +10353,11 @@ theorem prepareCheckEnvStore_selfContained_noAdvice_strictOwned
 
 /-! ### 9.3 Axiom Audit Fences for Section 9 -/
 
-/-- info: 'IxCCAiur.IxVM.ConditionalSound.ctorKeysOfRecMajor_sound' depends on axioms: [propext] -/
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.ctorKeysOfRecMajor_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ctorKeysOfRecMajor_sound
 
-/-- info: 'IxCCAiur.IxVM.ConditionalSound.ctorKeysOfRecMajor_none_of_missing_major' depends on axioms: [propext] -/
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.ctorKeysOfRecMajor_none_of_missing_major' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ctorKeysOfRecMajor_none_of_missing_major
 

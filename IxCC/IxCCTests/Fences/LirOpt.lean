@@ -28,7 +28,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.isPow2_urem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.isPow2_urem
 
-/-- info: 'IxCC.Lir.Opt.findPow2_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.findPow2_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.findPow2_sound
 
 /-- info: 'IxCC.Lir.Opt.magic_nat_div' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -96,7 +96,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 
 /-! ## Memory & snapshot-table soundness (`Mem`) -/
 
-/-- info: 'IxCC.Lir.Opt.dispWord_add_ne' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.dispWord_add_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.dispWord_add_ne
 
 /-- info: 'IxCC.Lir.Opt.forwardVal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -142,7 +142,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.inlineCallSite_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineCallSite_sim
 
-/-- info: 'IxCC.Lir.Opt.inlineCallSiteChecked_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.inlineCallSiteChecked_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineCallSiteChecked_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.inlineCallSiteChecked_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -154,7 +154,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.inlineTailSite_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineTailSite_sim
 
-/-- info: 'IxCC.Lir.Opt.inlineTailSiteChecked_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.inlineTailSiteChecked_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineTailSiteChecked_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.inlineTailSiteChecked_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -166,7 +166,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.unrollLoopSite_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.unrollLoopSite_sim
 
-/-- info: 'IxCC.Lir.Opt.unrollLoopSiteChecked_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.unrollLoopSiteChecked_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.unrollLoopSiteChecked_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.unrollLoopSiteChecked_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -178,7 +178,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.versionOddLoopSite_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.versionOddLoopSite_sim
 
-/-- info: 'IxCC.Lir.Opt.versionOddLoopSiteChecked_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.versionOddLoopSiteChecked_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.versionOddLoopSiteChecked_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.versionOddLoopSiteChecked_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -187,7 +187,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.ifConvDiamondSite_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSite_sim
 
-/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteChecked_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteChecked_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSiteChecked_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteChecked_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -282,7 +282,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.run_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.run_refines
 
-/-- info: 'IxCC.Lir.Opt.validateCert_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.validateCert_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.validateCert_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.validateCert_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -314,28 +314,28 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSiteWith_sim
 
-/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_sameIfaceAt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_sameIfaceAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSiteWith_sameIfaceAt
 
-/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_withMain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_withMain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSiteWith_withMain
 
-/-- info: 'IxCC.Lir.Opt.checkStep_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.checkStep_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.checkStep_spec
 
 /-- info: 'IxCC.Lir.Opt.applyStep_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.applyStep_sim
 
-/-- info: 'IxCC.Lir.Opt.applyStep_sameIface' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.applyStep_sameIface' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.applyStep_sameIface
 
 /-- info: 'IxCC.Lir.Opt.replaySteps_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.replaySteps_sim
 
-/-- info: 'IxCC.Lir.Opt.replayTrace_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.replayTrace_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_spec
 
-/-- info: 'IxCC.Lir.Opt.replayTrace_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.replayTrace_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.replayTrace_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -344,11 +344,11 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.replayTrace_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_sim_at
 
-/-- info: 'IxCC.Lir.Opt.replayTrace_sameIface' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.replayTrace_sameIface' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_sameIface
 
-/-- info: 'IxCC.Lir.Opt.replayTrace_func_iface' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.replayTrace_func_iface' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_func_iface
 
-/-- info: 'IxCC.Lir.Opt.traceClock_ge' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.traceClock_ge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.traceClock_ge

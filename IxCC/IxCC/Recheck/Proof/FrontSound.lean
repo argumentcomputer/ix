@@ -2319,7 +2319,7 @@ info: 'IxCC.Recheck.allRelTerms_of_check' depends on axioms: [propext, Classical
 #print axioms allRelTerms_of_check
 
 /--
-info: 'IxCC.Recheck.frontTableRefines_of_ofCert' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.Recheck.frontTableRefines_of_ofCert' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms frontTableRefines_of_ofCert

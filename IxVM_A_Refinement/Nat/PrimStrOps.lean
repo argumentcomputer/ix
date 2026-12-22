@@ -140,8 +140,7 @@ theorem strBytes_length_eq {s : String} {bs : List UInt8} (hs : StrBytes s bs) :
   obtain ⟨cs, hcs⟩ := Utf8Aux.exists_strBytes_iff.mp ⟨s, hs⟩
   obtain rfl := Utf8Aux.strBytes_eq_ofList hs hcs
   have hba : (String.ofList cs).toByteArray = bs.toByteArray := by
-    rw [String.toByteArray_ofList, ← hcs]
-    rfl
+    rw [String.toByteArray_ofList, ← hcs, List.utf8Encode]; exact ByteArray.ext List.data_toByteArray.symm
   calc bs.length
       = bs.toByteArray.size := by
         simp [List.toByteArray, list_toByteArray_loop_size, ByteArray.size_empty]

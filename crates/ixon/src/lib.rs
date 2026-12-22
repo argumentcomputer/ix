@@ -25,7 +25,9 @@ pub mod assumption_tree;
 #[cfg(not(target_arch = "riscv64"))]
 mod binding_support;
 pub mod catalog;
+pub mod catalog_wire;
 pub mod circuit_meta;
+pub mod claim_v1;
 pub mod comm;
 pub mod constant;
 pub mod contract;
@@ -39,6 +41,7 @@ pub mod lazy;
 pub mod map;
 pub mod merkle;
 pub mod metadata;
+pub mod migrate_v05_v10;
 pub mod model_advice;
 pub mod modes;
 pub mod proof;
@@ -47,6 +50,7 @@ pub mod serialize;
 pub mod shard_claim;
 pub mod syntax;
 pub mod tag;
+pub mod tag_registry;
 pub mod univ;
 pub mod witness;
 

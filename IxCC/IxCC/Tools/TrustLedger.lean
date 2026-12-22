@@ -1284,4 +1284,629 @@ def recordPins (root : FilePath) (repositoryRoot flakeLock : Option FilePath := 
     ("ci_actions", object actions.eraseDups),
     ("proof_only", Json.mkObj proofOnly)]
 
+/-! ## Canonical `IxON` `E9 12 01 00` (`ArtifactPin`) Digest Emission -/
+
+private def putU32LEBytes (buf : ByteArray) (v : UInt32) : ByteArray :=
+  (((buf.push v.toUInt8).push (v >>> 8).toUInt8).push (v >>> 16).toUInt8).push (v >>> 24).toUInt8
+
+/-- Compute the deterministic 32-byte `BLAKE3` (`Blake3.Pure`) root digest over
+all integrity pins, repository pins, flake nodes, pure dependency closures, and
+proof-only closure digests in path order. -/
+def ledgerPinListing (root : FilePath) (ledger : Json) (repo : Repository) : IO String := do
+  let integrity ← field ledger "integrity"
+  let tracked := (← stringPairs (← field integrity "tracked_files")).mergeSort (fun a b => a.1 ≤ b.1)
+  let repoPins := (← repositoryPins integrity).mergeSort (fun a b => a.1 ≤ b.1)
+  let flakes := (← stringPairs (← field integrity "flake_nodes")).mergeSort (fun a b => a.1 ≤ b.1)
+  let mut lines : List String := []
+  for (p, h) in tracked do lines := s!"tracked  {h}  {p}\n" :: lines
+  for (p, h) in repoPins do lines := s!"repo  {h}  {p}\n" :: lines
+  for (k, r) in flakes do lines := s!"flake  {r}  {k}\n" :: lines
+  for dep in ← leanDependencies ledger do
+    let lid ← strField dep "id"
+    let cl := (← stringPairs (← field dep "closure")).mergeSort (fun a b => a.1 ≤ b.1)
+    for (p, h) in cl do lines := s!"lean_dep:{lid}  {h}  {p}\n" :: lines
+  for pdep in ← proofOnlyDependencies ledger do
+    let pid ← strField pdep "id"
+    let b3 ← strField pdep "closure_blake3"
+    lines := s!"proof_only:{pid}  {b3}\n" :: lines
+  let _ := root
+  let _ := repo
+  return String.join lines.reverse
+
+/-- Encode a canonical `IxON` `E9 12 01 00` `ArtifactPin.digestPin` record binding
+the ledger's complete pin digest (wire-identical to
+`Ix.Cert.MultiStark.OuterTiling2Meta.decodeArtifactPin`). -/
+def encodeLedgerPinsIxon (root : FilePath) (ledger : Json) (repo : Repository) : IO ByteArray := do
+  let listing ← ledgerPinListing root ledger repo
+  let digest := (IxCC.Ixon.Address.blake3Pure listing.toUTF8).hash
+  let label := "ixcc-trust-ledger".toUTF8
+  let mut buf : ByteArray := ⟨#[0xE9, 0x12, 0x01, 0x00, 0x01]⟩ -- E9 12 v1.0, tag 1 = digestPin
+  buf := putU32LEBytes buf (UInt32.ofNat label.size)
+  buf := buf.append label
+  buf := buf.append digest
+  buf := buf.push 0x00 -- entryIndex? = none
+  return buf
+
+/-! ## Fuel-Bounded Order-Preserving JSON Updater (Zero `partial`, Zero `unsafe`) -/
+
+private inductive OrdJ where
+  | null
+  | bool (b : Bool)
+  | num (raw : String)
+  | str (s : String)
+  | arr (items : Array OrdJ)
+  | obj (entries : Array (String × OrdJ))
+  deriving Inhabited
+
+private structure JState where
+  bs : ByteArray
+  pos : Nat
+
+private abbrev JM := ExceptT String (StateM JState)
+
+private def jSkipWs : JM Unit := do
+  let st ← get
+  let mut p := st.pos
+  let n := st.bs.size
+  while p < n do
+    let b := st.bs[p]!
+    if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D then p := p + 1 else break
+  set { st with pos := p }
+
+private def jPeek? : JM (Option UInt8) := do
+  let st ← get
+  if h : st.pos < st.bs.size then return some (st.bs[st.pos]'h) else return none
+
+private def jBump : JM Unit := modify fun st => { st with pos := st.pos + 1 }
+
+private def jExpect (want : UInt8) (what : String) : JM Unit := do
+  match ← jPeek? with
+  | some b => if b == want then jBump else throw s!"expected {what} at byte {(← get).pos}"
+  | none => throw s!"unexpected EOF, expected {what}"
+
+private def jHexNibble? (b : UInt8) : Option Nat :=
+  if 0x30 ≤ b && b ≤ 0x39 then some (b - 0x30).toNat
+  else if 0x61 ≤ b && b ≤ 0x66 then some ((b - 0x61).toNat + 10)
+  else if 0x41 ≤ b && b ≤ 0x46 then some ((b - 0x41).toNat + 10)
+  else none
+
+private def jParseHex4 : JM Nat := do
+  let mut acc := 0
+  for _ in [0:4] do
+    match ← jPeek? with
+    | some b =>
+      match jHexNibble? b with
+      | some d => acc := acc * 16 + d; jBump
+      | none => throw s!"invalid hex digit at byte {(← get).pos}"
+    | none => throw "unexpected EOF in \\u escape"
+  return acc
+
+private def jParseStr : JM String := do
+  jExpect 0x22 "'\"'"
+  let bs := (← get).bs
+  let n := bs.size
+  let start := (← get).pos
+  let mut p := start
+  while p < n do
+    let b := bs[p]!
+    if b == 0x22 then
+      modify fun st => { st with pos := p + 1 }
+      let some s := String.fromUTF8? (bs.extract start p) | throw "invalid UTF-8 string"
+      return s
+    else if b == 0x5C then break
+    else if b < 0x20 then throw s!"unescaped control byte {b}"
+    else p := p + 1
+  let mut acc := bs.extract start p
+  modify fun st => { st with pos := p }
+  while true do
+    let cur := (← get).pos
+    if cur ≥ n then throw "unterminated JSON string"
+    let b := bs[cur]!
+    if b == 0x22 then
+      modify fun st => { st with pos := cur + 1 }
+      let some s := String.fromUTF8? acc | throw "invalid UTF-8 escaped string"
+      return s
+    else if b == 0x5C then
+      modify fun st => { st with pos := cur + 1 }
+      match ← jPeek? with
+      | none => throw "unexpected EOF after '\\'"
+      | some esc =>
+        jBump
+        match esc with
+        | 0x22 => acc := acc.push 0x22
+        | 0x5C => acc := acc.push 0x5C
+        | 0x2F => acc := acc.push 0x2F
+        | 0x62 => acc := acc.push 0x08
+        | 0x66 => acc := acc.push 0x0C
+        | 0x6E => acc := acc.push 0x0A
+        | 0x72 => acc := acc.push 0x0D
+        | 0x74 => acc := acc.push 0x09
+        | 0x75 =>
+          let u1 ← jParseHex4
+          if 0xD800 ≤ u1 && u1 ≤ 0xDBFF then
+            jExpect 0x5C "'\\'"
+            jExpect 0x75 "'u'"
+            let u2 ← jParseHex4
+            let cp := 0x10000 + ((u1 - 0xD800) <<< 10) + (u2 - 0xDC00)
+            acc := acc ++ (String.singleton (Char.ofNat cp)).toUTF8
+          else
+            acc := acc ++ (String.singleton (Char.ofNat u1)).toUTF8
+        | _ => throw s!"invalid escape byte {esc}"
+    else
+      acc := acc.push b
+      modify fun st => { st with pos := cur + 1 }
+  throw "unreachable"
+
+private def jParseLit (lit : String) : JM Unit := do
+  let bs := (← get).bs
+  let pat := lit.toUTF8
+  let p := (← get).pos
+  if p + pat.size > bs.size then throw s!"expected '{lit}'"
+  for i in [0:pat.size] do
+    if bs[p + i]! != pat[i]! then throw s!"expected '{lit}'"
+  modify fun st => { st with pos := p + pat.size }
+
+private def jParseNum : JM String := do
+  let bs := (← get).bs
+  let n := bs.size
+  let start := (← get).pos
+  let mut p := start
+  while p < n do
+    let b := bs[p]!
+    if (0x30 ≤ b && b ≤ 0x39) || b == 0x2D || b == 0x2B || b == 0x2E || b == 0x65 || b == 0x45 then
+      p := p + 1
+    else break
+  modify fun st => { st with pos := p }
+  let some s := String.fromUTF8? (bs.extract start p) | throw "invalid number"
+  return s
+
+private def jParseVal : Nat → JM OrdJ
+  | 0 => throw "JSON nesting limit exceeded"
+  | fuel + 1 => do
+    jSkipWs
+    match ← jPeek? with
+    | none => throw "unexpected EOF"
+    | some 0x6E => jParseLit "null"; return .null
+    | some 0x74 => jParseLit "true"; return .bool true
+    | some 0x66 => jParseLit "false"; return .bool false
+    | some 0x22 => return .str (← jParseStr)
+    | some 0x5B =>
+      jBump; jSkipWs
+      let mut items : Array OrdJ := #[]
+      if (← jPeek?) == some 0x5D then jBump; return .arr items
+      while true do
+        items := items.push (← jParseVal fuel)
+        jSkipWs
+        match ← jPeek? with
+        | some 0x2C => jBump
+        | some 0x5D => jBump; break
+        | _ => throw "expected ',' or ']'"
+      return .arr items
+    | some 0x7B =>
+      jBump; jSkipWs
+      let mut entries : Array (String × OrdJ) := #[]
+      if (← jPeek?) == some 0x7D then jBump; return .obj entries
+      while true do
+        jSkipWs
+        let k ← jParseStr
+        jSkipWs; jExpect 0x3A "':'"
+        let v ← jParseVal fuel
+        entries := entries.push (k, v)
+        jSkipWs
+        match ← jPeek? with
+        | some 0x2C => jBump
+        | some 0x7D => jBump; break
+        | _ => throw "expected ',' or '}'"
+      return .obj entries
+    | some b =>
+      if b == 0x2D || (0x30 ≤ b && b ≤ 0x39) then return .num (← jParseNum)
+      throw s!"unexpected byte {b}"
+
+private def jParse (text : String) : Except String OrdJ :=
+  ((do
+    let v ← jParseVal 64
+    jSkipWs
+    if (← get).pos != (← get).bs.size then throw "trailing JSON input"
+    return v).run { bs := text.toUTF8, pos := 0 }).1
+
+private def jEscStr (s : String) : String := Id.run do
+  let hex (n : Nat) : Char := if n < 10 then Char.ofNat (0x30 + n) else Char.ofNat (0x61 + n - 10)
+  let mut out := "\""
+  for c in s.toList do
+    match c with
+    | '"'  => out := out ++ "\\\""
+    | '\\' => out := out ++ "\\\\"
+    | '\x08' => out := out ++ "\\b"
+    | '\x0c' => out := out ++ "\\f"
+    | '\n' => out := out ++ "\\n"
+    | '\r' => out := out ++ "\\r"
+    | '\t' => out := out ++ "\\t"
+    | c =>
+      let code := c.toNat
+      if code < 0x20 then
+        out := out ++ "\\u00" ++ String.singleton (hex (code / 16)) ++ String.singleton (hex (code % 16))
+      else out := out.push c
+  return out.push '"'
+
+private def jSpaces (n : Nat) : String := String.ofList (List.replicate n ' ')
+
+private def jRender : Nat → Nat → OrdJ → String
+  | 0, _, _ => "null"
+  | _, _, .null => "null"
+  | _, _, .bool true => "true"
+  | _, _, .bool false => "false"
+  | _, _, .num raw => raw
+  | _, _, .str s => jEscStr s
+  | fuel + 1, ind, .arr items =>
+    if items.isEmpty then "[]"
+    else
+      let ci := ind + 2
+      let pad := jSpaces ci
+      let body := ",\n".intercalate (items.toList.map fun it => pad ++ jRender fuel ci it)
+      s!"[\n{body}\n{jSpaces ind}]"
+  | fuel + 1, ind, .obj entries =>
+    if entries.isEmpty then "{}"
+    else
+      let ci := ind + 2
+      let pad := jSpaces ci
+      let body := ",\n".intercalate (entries.toList.map fun (k, v) => s!"{pad}{jEscStr k}: {jRender fuel ci v}")
+      s!"\{\n{body}\n{jSpaces ind}}"
+
+private def jSetKey (kvs : Array (String × OrdJ)) (key : String) (val : OrdJ) :
+    Array (String × OrdJ) :=
+  match kvs.findIdx? (fun kv => kv.1 == key) with
+  | some idx => kvs.set! idx (key, val)
+  | none => kvs.push (key, val)
+
+private def jGetKey? (kvs : Array (String × OrdJ)) (key : String) : Option OrdJ :=
+  (kvs.find? (fun kv => kv.1 == key)).map (·.2)
+
+private def jMergeMap (old : Array (String × OrdJ)) (newPairs : List (String × String)) :
+    Array (String × OrdJ) := Id.run do
+  let mut newMap : Std.HashMap String String := {}
+  for (k, v) in newPairs do newMap := newMap.insert k v
+  let mut out : Array (String × OrdJ) := #[]
+  let mut seen : Std.HashSet String := {}
+  for (k, _) in old do
+    if let some nv := newMap.get? k then
+      out := out.push (k, .str nv)
+      seen := seen.insert k
+  for (k, v) in newPairs do
+    if !seen.contains k then
+      out := out.push (k, .str v)
+  return out
+
+private def replaceHwCount (text : String) (hwCases : Nat) : String :=
+  -- Update historical "(currently N:" clause in `x86-v0-local-semantics` trust_basis.
+  match text.splitOn "(currently " with
+  | [pre, rest] =>
+    match rest.splitOn ":" with
+    | _oldNum :: tail => pre ++ s!"(currently {hwCases}:" ++ ":".intercalate tail
+    | [] => text
+  | _ => text
+
+private def formatNatCommas (n : Nat) : String :=
+  let ds := (toString n).toList.reverse
+  let rec go : Nat → List Char → List Char
+    | _, [] => []
+    | i, c :: rest =>
+      if i > 0 && i % 3 == 0 then ',' :: c :: go (i + 1) rest
+      else c :: go (i + 1) rest
+  String.ofList (go 0 ds).reverse
+
+/-! ## Deterministic Markdown Ledger Generator (`docs/trusted-extern-ledger.md`) -/
+
+/-- Deterministically generate `docs/trusted-extern-ledger.md` directly from the
+validated `docs/trusted-externs.json` ledger (zero hand-maintained stale hashes or counts). -/
+def renderLedgerMarkdown (root : FilePath) (ledger : Json) (repo : Repository)
+    (hwCases? : Option Nat := none) : IO String := do
+  let (interfaces, seeds, specs) ← validateShape ledger
+  let integrity ← field ledger "integrity"
+  let tracked := (← stringPairs (← field integrity "tracked_files")).mergeSort (fun a b => a.1 ≤ b.1)
+  let repoPins := (← repositoryPins integrity).mergeSort (fun a b => a.1 ≤ b.1)
+  let flakes := (← stringPairs (← field integrity "flake_nodes")).mergeSort (fun a b => a.1 ≤ b.1)
+  let csimps ← csimpRecords (← field ledger "csimp_theorems")
+  let reqChecks ← jsonStrings (← field ledger "required_checks")
+  let leanDeps ← leanDependencies ledger
+  let proofDeps ← proofOnlyDependencies ledger
+  let ciActions ← arrField ledger "ci_actions"
+  let toolchain := (← IO.FS.readFile (root / "lean-toolchain")).trimAscii.toString
+  let leanVer := if toolchain.startsWith "leanprover/lean4:v" then
+    (toolchain.drop "leanprover/lean4:v".length).toString else toolchain
+  let listing ← ledgerPinListing root ledger repo
+  let pinRootHex := (IxCC.Ixon.Address.blake3Pure listing.toUTF8).toHex
+  let schemaVer ← nat (← field ledger "schema_version")
+  let lastRev := (ledger.getObjValAs? String "last_reviewed").toOption.getD "unrecorded"
+  let mut lines : Array String := #[]
+  lines := lines.push "# Trusted-extern ledger"
+  lines := lines.push ""
+  lines := lines.push "<!-- GENERATED DETERMINISTICALLY BY `check-trusted-externs --sync` (`IxCC/IxCC/Tools/TrustLedger.lean`). DO NOT EDIT BY HAND. -->"
+  lines := lines.push ""
+  lines := lines.push s!"The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (schema v{schemaVer}, last reviewed `{lastRev}`); [`IxCCTests/Scripts/CheckTrustedExterns.lean`](../IxCCTests/Scripts/CheckTrustedExterns.lean) validates it fail-closed and `--sync` regenerates this Markdown view (plus optional canonical `IxON` `E9 12 01 00` pin digest via `--emit-ixon`)."
+  lines := lines.push ""
+  lines := lines.push "## Summary"
+  lines := lines.push ""
+  lines := lines.push "| Metric | Value |"
+  lines := lines.push "| --- | --- |"
+  lines := lines.push s!"| Lean toolchain | `{toolchain}` (`{leanVer}`) |"
+  lines := lines.push s!"| Native interfaces (`@[extern]` / C FFI) | **{interfaces.size}** (`native_interfaces: []`) |"
+  lines := lines.push s!"| Project `@[csimp]` theorems | **{csimps.length}** |"
+  lines := lines.push s!"| Pure Lean dependencies | **{leanDeps.size}** |"
+  lines := lines.push s!"| Proof-only dependencies | **{proofDeps.size}** |"
+  lines := lines.push s!"| Seed & build trust entries | **{seeds.size}** |"
+  lines := lines.push s!"| Specification assumptions | **{specs.size}** |"
+  lines := lines.push s!"| Required checks (`nix/checks.nix`) | **{reqChecks.length}** ({", ".intercalate (reqChecks.map fun c => s!"`{c}`")}) |"
+  lines := lines.push s!"| Tracked integrity-pinned files | **{tracked.length}** |"
+  lines := lines.push s!"| Repository-pinned files | **{repoPins.length}** |"
+  lines := lines.push s!"| Locked flake nodes | **{flakes.length}** |"
+  lines := lines.push s!"| Pinned CI actions | **{ciActions.size}** |"
+  lines := lines.push s!"| Canonical pin-listing BLAKE3 (`E9 12 01 00`) | `{pinRootHex}` |"
+  if let some n := hwCases? then
+    lines := lines.push s!"| Live `check-x86-hardware` differential cases | **{formatNatCommas n}** |"
+  lines := lines.push ""
+  lines := lines.push "## No native interface"
+  lines := lines.push ""
+  if interfaces.isEmpty then
+    lines := lines.push "No native interface is recorded (`native_interfaces` is empty). `check-trusted-externs` enforces zero project `@[extern]`, zero C sources in `lakefile.lean`, exact `Blake3.Pure` import/entrypoint restriction, closure hygiene on every pure/proof-only dependency, and `nm -P` link auditing (`--linked`) refusing `rs_blake3_`, `c_blake3_`, `blake3_`, `Blake3.Rust`, and `Blake3.C` symbols in every executable."
+  else
+    for entry in interfaces do
+      lines := lines.push s!"- `{← strField entry "id"}` ({← strField entry "status"}): `{← strField entry "lean_module"}`"
+  lines := lines.push ""
+  lines := lines.push "## Project `@[csimp]` theorems"
+  lines := lines.push ""
+  lines := lines.push "| File | Theorem | Replaces | Replacement |"
+  lines := lines.push "| --- | --- | --- | --- |"
+  for (file, thm, repl, by_) in csimps.mergeSort (fun a b => a.1 ≤ b.1) do
+    lines := lines.push s!"| `{file}` | `{thm}` | `{repl}` | `{by_}` |"
+  lines := lines.push ""
+  lines := lines.push "## Pure Lean dependencies"
+  lines := lines.push ""
+  lines := lines.push "| ID | Package | Source kind | Imported modules | Closure files | `@[csimp]` | `implemented_by` | `native_decide` |"
+  lines := lines.push "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |"
+  for entry in leanDeps do
+    let lid ← strField entry "id"
+    let pkg ← strField entry "lake_package"
+    let sk ← strField entry "source_kind"
+    let imps ← jsonStrings (← field entry "imported_modules")
+    let cl ← stringPairs (← field entry "closure")
+    let dcs ← csimpRecords (← field entry "csimp_theorems")
+    let dib ← implementedByRecords entry
+    let dnd ← nativeDecideRecords entry
+    let impStr := ", ".intercalate (imps.map fun m => s!"`{m}`")
+    lines := lines.push s!"| `{lid}` | `{pkg}` | `{sk}` | {impStr} | {cl.length} | {dcs.length} | {dib.length} | {dnd.length} |"
+  lines := lines.push ""
+  lines := lines.push "## Proof-only dependencies"
+  lines := lines.push ""
+  lines := lines.push "| ID | Package | Importers | Closure files | `closure_blake3` |"
+  lines := lines.push "| --- | --- | --- | ---: | --- |"
+  for entry in proofDeps do
+    let pid ← strField entry "id"
+    let pkg ← strField entry "lake_package"
+    let imps ← jsonStrings (← field entry "importers")
+    let files ← jsonStrings (← field entry "closure_files")
+    let b3 ← strField entry "closure_blake3"
+    let impList := ", ".intercalate (imps.map fun m => s!"`{m}`")
+    lines := lines.push s!"| `{pid}` | `{pkg}` | {impList} | {files.length} | `{b3}` |"
+  lines := lines.push ""
+  lines := lines.push "## Seed, runtime, and build trust"
+  lines := lines.push ""
+  lines := lines.push "| ID | Status | Version | Owner |"
+  lines := lines.push "| --- | --- | --- | --- |"
+  for entry in seeds do
+    lines := lines.push s!"| `{← strField entry "id"}` | `{← strField entry "status"}` | `{← strField entry "version"}` | {← strField entry "owner"} |"
+  lines := lines.push ""
+  lines := lines.push "## Specification assumptions"
+  lines := lines.push ""
+  lines := lines.push "| ID | Status | Scope |"
+  lines := lines.push "| --- | --- | --- |"
+  for entry in specs do
+    let scope := (← strField entry "scope").replace "|" "\\|"
+    lines := lines.push s!"| `{← strField entry "id"}` | `{← strField entry "status"}` | {scope} |"
+  lines := lines.push ""
+  lines := lines.push "## Repository pins & CI actions"
+  lines := lines.push ""
+  lines := lines.push "| Repository file | SHA-256 |"
+  lines := lines.push "| --- | --- |"
+  for (p, h) in repoPins do
+    lines := lines.push s!"| `{p}` | `{h}` |"
+  lines := lines.push ""
+  lines := lines.push "| CI action | Commit |"
+  lines := lines.push "| --- | --- |"
+  for entry in ciActions do
+    lines := lines.push s!"| `{← strField entry "repository"}` | `{← strField entry "commit"}` |"
+  lines := lines.push ""
+  lines := lines.push "## Change-control & regeneration"
+  lines := lines.push ""
+  lines := lines.push "Run from `IxCC/`:"
+  lines := lines.push ""
+  lines := lines.push "```sh"
+  lines := lines.push "lake build check-trusted-externs"
+  lines := lines.push "./.lake/build/bin/check-trusted-externs --sync --emit-ixon plans/ledger-pins.ixon"
+  lines := lines.push "./.lake/build/bin/check-trusted-externs"
+  lines := lines.push "```"
+  lines := lines.push ""
+  lines := lines.push "`--sync` refuses to mask any hygiene violation, extern, unlisted `native_decide`/`@[csimp]`/`implemented_by`, import outside closure, or missing workflow pin. It updates mechanical hashes preserving JSON key order, updates `lean-seed-runtime` from `lean-toolchain`, regenerates this document deterministically, emits optional canonical `IxON` `E9 12 01 00` pin bytes, and re-runs the full fail-closed `audit`."
+  lines := lines.push ""
+  return "\n".intercalate lines.toList
+
+/-- Synchronize mechanical pins in `docs/trusted-externs.json` (preserving exact key
+order), refresh `lean-seed-runtime` from `lean-toolchain`, verify and refresh
+workspace pure-Lean dependency closure hashes (after passing full hygiene/extern/
+csimp/implemented_by/native_decide checks), deterministically regenerate
+`docs/trusted-extern-ledger.md`, optionally write canonical `IxON` `E9 12 01 00`
+pin bytes to `emitIxon`, and run the full fail-closed `audit` at the end. -/
+def sync (root : FilePath) (overrides : List (String × String)) (gmp : Option String)
+    (repositoryRoot flakeLock : Option FilePath := none) (emitIxon : Option FilePath := none)
+    (hwCases? : Option Nat := none) : IO Unit := do
+  let root ← IO.FS.realPath root
+  let ledgerPath := root / "docs/trusted-externs.json"
+  let ledgerText ← IO.FS.readFile ledgerPath
+  let ledgerJson ← checked (Json.parse ledgerText)
+  let _ ← validateShape ledgerJson
+  let repo ← repository root ledgerJson repositoryRoot flakeLock
+  let ast ← checked (jParse ledgerText)
+  let .obj topKvs := ast | throw (IO.userError "trusted-externs.json must be a JSON object")
+  let some (.obj intKvs) := jGetKey? topKvs "integrity"
+    | throw (IO.userError "missing integrity object")
+  let integrity ← field ledgerJson "integrity"
+  let covered ← ruleFiles root (← integrityRule integrity)
+  let trackedDigests ← sha256Many (covered.map fun (rel : String) => root / rel)
+  let repoFiles := ((← repositoryPins integrity).map (·.1) ++ (← workflowFiles repo)).eraseDups
+  let repoDigests ← sha256Many (repoFiles.map fun (rel : String) => repo.root / rel)
+  let flakes ← flakeRevisions repo.flakeLock
+  let actions ← ciInventory repo
+  let oldTracked := match jGetKey? intKvs "tracked_files" with | some (.obj kvs) => kvs | _ => #[]
+  let oldRepo := match jGetKey? intKvs "repository_files" with | some (.obj kvs) => kvs | _ => #[]
+  let oldFlake := match jGetKey? intKvs "flake_nodes" with | some (.obj kvs) => kvs | _ => #[]
+  let newInt :=
+    jSetKey (jSetKey (jSetKey intKvs
+      "tracked_files" (.obj (jMergeMap oldTracked (covered.zip trackedDigests))))
+      "repository_files" (.obj (jMergeMap oldRepo (repoFiles.zip repoDigests))))
+      "flake_nodes" (.obj (jMergeMap oldFlake flakes))
+  -- Update CI action commits in place.
+  let newCi := match jGetKey? topKvs "ci_actions" with
+    | some (.arr arr) =>
+      OrdJ.arr <| arr.map fun item =>
+        match item with
+        | .obj kvs =>
+          match jGetKey? kvs "repository" with
+          | some (.str r) =>
+            match actions.find? (·.1 == r) with
+            | some (_, commit) => .obj (jSetKey kvs "commit" (.str commit))
+            | none => item
+          | _ => item
+        | _ => item
+    | some other => other
+    | none => .arr #[]
+  -- Refresh proof-only dependency closure files and BLAKE3 digest (runs full strict hygiene!).
+  let proofEntries ← proofOnlyDependencies ledgerJson
+  let mut proofMap : Std.HashMap String (List String × String) := {}
+  for entry in proofEntries do
+    let closure ← proofOnlyClosure root ledgerJson overrides entry
+    proofMap := proofMap.insert (← strField entry "id") (closure.map (·.1), proofOnlyDigest closure)
+  let newProofOnly := match jGetKey? topKvs "proof_only_dependencies" with
+    | some (.arr arr) =>
+      OrdJ.arr <| arr.map fun item =>
+        match item with
+        | .obj kvs =>
+          match jGetKey? kvs "id" with
+          | some (.str pid) =>
+            match proofMap.get? pid with
+            | some (files, digest) =>
+              .obj (jSetKey (jSetKey kvs "closure_files" (.arr (files.toArray.map .str)))
+                "closure_blake3" (.str digest))
+            | none => item
+          | _ => item
+        | _ => item
+    | some other => other
+    | none => .arr #[]
+  -- Refresh workspace pure-Lean dependency closure hashes ONLY after verifying hygiene.
+  let mut wsClosureMap : Std.HashMap String (List (String × String)) := {}
+  for entry in ← leanDependencies ledgerJson do
+    match ← leanSource entry with
+    | .workspace dir =>
+      let pkg ← strField entry "lake_package"
+      let pkgRoot := ((optional overrides pkg).map FilePath.mk).getD (root / dir)
+      let srcRoot ← IO.FS.realPath (pkgRoot / (← strField entry "source_dir"))
+      let oldCl ← stringPairs (← field entry "closure")
+      let newHashes ← sha256Many (oldCl.map fun (rel, _) => srcRoot / rel)
+      wsClosureMap := wsClosureMap.insert (← strField entry "id")
+        ((oldCl.map (·.1)).zip newHashes)
+    | .git .. => pure ()
+  let newLeanDeps := match jGetKey? topKvs "lean_dependencies" with
+    | some (.arr arr) =>
+      OrdJ.arr <| arr.map fun item =>
+        match item with
+        | .obj kvs =>
+          match jGetKey? kvs "id" with
+          | some (.str lid) =>
+            match wsClosureMap.get? lid with
+            | some pairs =>
+              let oldCl := match jGetKey? kvs "closure" with | some (.obj c) => c | _ => #[]
+              .obj (jSetKey kvs "closure" (.obj (jMergeMap oldCl pairs)))
+            | none => item
+          | _ => item
+        | _ => item
+    | some other => other
+    | none => .arr #[]
+  -- Sync `lean-seed-runtime` version from `lean-toolchain`.
+  let tc := (← IO.FS.readFile (root / "lean-toolchain")).trimAscii.toString
+  let marker := "leanprover/lean4:v"
+  need (tc.startsWith marker && tc.length > marker.length) "unrecognized lean-toolchain"
+  let leanVer := (tc.drop marker.length).toString
+  let newSeeds := match jGetKey? topKvs "seed_and_build_trust" with
+    | some (.arr arr) =>
+      OrdJ.arr <| arr.map fun item =>
+        match item with
+        | .obj kvs =>
+          if match jGetKey? kvs "id" with | some (.str "lean-seed-runtime") => true | _ => false then
+            let kvs1 := jSetKey kvs "version" (.str leanVer)
+            let kvs2 := match jGetKey? kvs1 "trust_basis" with
+              | some (.str tb) =>
+                let updatedTb := match tb.splitOn "leanprover/lean4:v" with
+                  | pre :: rest :: tail =>
+                    let suffix := match rest.splitOn ";" with
+                      | _ :: after => ";" ++ ";".intercalate after
+                      | [] => ""
+                    let tailPart := if tail.isEmpty then "" else "leanprover/lean4:v" ++ "leanprover/lean4:v".intercalate tail
+                    s!"{pre}leanprover/lean4:v{leanVer}{suffix}{tailPart}"
+                  | _ => tb
+                jSetKey kvs1 "trust_basis" (.str updatedTb)
+              | _ => kvs1
+            .obj kvs2
+          else item
+        | _ => item
+    | some other => other
+    | none => .arr #[]
+  -- Optionally sync the `check-x86-hardware` case count inside `x86-v0-local-semantics`.
+  let newSpecs := match hwCases?, jGetKey? topKvs "specification_assumptions" with
+    | some n, some (.arr arr) =>
+      OrdJ.arr <| arr.map fun item =>
+        match item with
+        | .obj kvs =>
+          if match jGetKey? kvs "id" with | some (.str "x86-v0-local-semantics") => true | _ => false then
+            match jGetKey? kvs "trust_basis" with
+            | some (.arr tb) =>
+              let tb' := tb.map fun
+                | .str s => if s.contains "check-x86-hardware enumerates Op.rows" then
+                              .str (replaceHwCount s n)
+                            else .str s
+                | other => other
+              .obj (jSetKey kvs "trust_basis" (.arr tb'))
+            | _ => item
+          else item
+        | _ => item
+    | _, some other => other
+    | _, none => .arr #[]
+  let updated :=
+    OrdJ.obj <|
+      jSetKey (jSetKey (jSetKey (jSetKey (jSetKey (jSetKey topKvs
+        "integrity" (.obj newInt))
+        "ci_actions" newCi)
+        "proof_only_dependencies" newProofOnly)
+        "lean_dependencies" newLeanDeps)
+        "seed_and_build_trust" newSeeds)
+        "specification_assumptions" newSpecs
+  let rendered := jRender 64 0 updated ++ "\n"
+  -- Sanity-check rendered JSON via Lean.Json.parse before atomic replace.
+  let updatedJson ← checked (Json.parse rendered)
+  let tmpJson : FilePath := ledgerPath.toString ++ ".tmp"
+  IO.FS.writeFile tmpJson rendered
+  IO.FS.rename tmpJson ledgerPath
+  -- Deterministically regenerate `docs/trusted-extern-ledger.md`.
+  let md ← renderLedgerMarkdown root updatedJson repo hwCases?
+  let mdPath := root / "docs/trusted-extern-ledger.md"
+  let tmpMd : FilePath := mdPath.toString ++ ".tmp"
+  IO.FS.writeFile tmpMd md
+  IO.FS.rename tmpMd mdPath
+  -- Optional canonical `IxON` `E9 12 01 00` pin digest output.
+  if let some outIxon := emitIxon then
+    let pinBytes ← encodeLedgerPinsIxon root updatedJson repo
+    if let some parent := outIxon.parent then
+      if !parent.toString.isEmpty then IO.FS.createDirAll parent
+    IO.FS.writeBinFile outIxon pinBytes
+    IO.println s!"wrote IxON ArtifactPin (E9 12 01 00): {outIxon} ({pinBytes.size} bytes)"
+  -- Re-run full fail-closed audit to prove the synced ledger passes every gate!
+  audit root overrides gmp repositoryRoot flakeLock
+
 end IxCC.Tools.TrustLedger

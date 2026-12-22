@@ -38,6 +38,7 @@ import IxCCTests.Fences.RecheckCert
 import IxCCTests.Fences.X86Ct
 import IxCCTests.Fences.X86Avx2
 import IxCCTests.Fences.X86Shells
+import IxCCTests.Fences.X86Spec
 import IxCCTests.Fences.RcSpaceBound
 import IxCCTests.Fences.SelectTarget
 import IxCCTests.Fences.LirTrmc

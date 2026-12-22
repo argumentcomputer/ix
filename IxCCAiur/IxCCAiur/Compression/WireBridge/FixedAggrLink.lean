@@ -579,7 +579,7 @@ theorem fixedAggrLink_of_rootChecks
 #guard_msgs (whitespace := lax) in
 #print axioms fixedAggrDigestLink_of_digestEq
 
-/-- info: 'WireBridge.FixedAggrLink.fixedAggrKeyChecksWithUnsegB_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedAggrLink.fixedAggrKeyChecksWithUnsegB_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedAggrKeyChecksWithUnsegB_iff
 

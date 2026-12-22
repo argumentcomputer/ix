@@ -161,17 +161,16 @@ theorem edgeCount_le {dag : Dag} (hwf : DagWF dag) (q y : Nat) :
           (dag.node q).child i == y && continuationEdge (dag.node q) i (dag.node y) == false) =
           ((List.range (dag.node q).children.size).filter fun i =>
           (dag.node q).child i == y && !continuationEdge (dag.node q) i (dag.node y)) := by
-        congr 1; funext i; cases continuationEdge (dag.node q) i (dag.node y) <;> simp
+        congr 1
       have e2 : ((List.range (dag.node q).children.size).filter fun i =>
           (dag.node q).child i == y && continuationEdge (dag.node q) i (dag.node y) == true) =
           ((List.range (dag.node q).children.size).filter fun i =>
           (dag.node q).child i == y && continuationEdge (dag.node q) i (dag.node y)) := by
-        congr 1; funext i; cases continuationEdge (dag.node q) i (dag.node y) <;> simp
+        congr 1
       rw [e1, e2]
       omega
     · apply Nat.le_of_eq
       congr 1
-      congr 1; funext i; cases continuationEdge (dag.node q) i (dag.node y) <;> simp
   · -- out of range: no children
     have hn : dag.node q = default := by
       simp [Dag.node, Dag.size] at hq ⊢

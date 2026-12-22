@@ -1354,9 +1354,9 @@ theorem cfMkFillKey_size {md : Mode} (n : Nat) : (cfMkFillKey (md := md) n).size
 theorem cfMkFillLevelList_size (n : Nat) : (cfMkFillLevelList n).size = n := by
   unfold cfMkFillLevelList; rw [cfMkFillLevelListLoop_size]; simp
 
-/-! ### 4.1 `ExprCache` soundness (covers `whnfCoreC`, `whnfC`, `inferC`, `inferIOC`) -/
+/-! ### 4.1 `ExprCache` soundness (covers `whnfCoreC`, `whnfCoreCheapC`, `whnfC`, `inferC`, `inferIOC`) -/
 
-/-- Slotwise soundness invariant for any 4-way `ExprCache md`. -/
+/-- Slotwise soundness invariant for any growing open-addressed `ExprCache md`. -/
 def ExprCache.Sound {md : Mode} (P : HExpr md → HExpr md → Prop) (c : ExprCache md) : Prop :=
   c.hashes.size = c.keys.size ∧
   c.keys.size = c.vals.size ∧
@@ -1375,7 +1375,7 @@ theorem ExprCache.empty_sound {md : Mode} (P : HExpr md → HExpr md → Prop) (
 
 theorem ExprCache.maybeReset_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
     (limit : UInt32) {c : ExprCache md} (hc : c.Sound P) : (c.maybeReset limit).Sound P := by
-  rcases c with ⟨hs, ks, vs, m, clk⟩
+  rcases c with ⟨hs, ks, vs, m, lv⟩
   unfold ExprCache.maybeReset
   dsimp only
   split
@@ -1388,49 +1388,60 @@ theorem ExprCache.Sound.mono {md : Mode} {P Q : HExpr md → HExpr md → Prop} 
     let ⟨hk, hv, hp⟩ := hc.2.2 i hne
     ⟨hk, hv, himp _ _ hk hv hp⟩⟩
 
+private theorem ExprCache.probeGetLoop_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
+    {c : ExprCache md} (hc : c.Sound P) {e v : HExpr md} (he : e.Wf) :
+    ∀ (fuel : Nat) (slot : UInt32),
+      ExprCache.probeGetLoop c.hashes c.keys c.vals c.mask
+        (hNonZeroHash32 (e.hash ||| (0 : UInt64))) e fuel slot = some v →
+      v.Wf ∧ P e v
+  | 0, _, h => nomatch h
+  | fuel + 1, slot, h => by
+    unfold ExprCache.probeGetLoop at h
+    dsimp only at h
+    by_cases h0 : (c.hashes.getD slot.toNat (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0] at h; exact nomatch h
+    · rw [ite_eq_right h0] at h
+      by_cases hcond : (c.hashes.getD slot.toNat (0 : UInt32) ==
+            hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
+          hexprEqFO (c.keys.getD slot.toNat HExpr.dummy) e) = true
+      · rw [ite_eq_left hcond] at h
+        obtain rfl := Option.some.inj h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        have hne : c.hashes.getD slot.toNat (0 : UInt32) ≠ (0 : UInt32) := by
+          rw [hcond.1]; exact hNonZeroHash32_ne_zero _
+        obtain ⟨hk, hv, hp⟩ := hc.2.2 slot.toNat hne
+        have heq : c.keys.getD slot.toNat HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
+        rw [heq] at hp
+        exact ⟨hv, hp⟩
+      · rw [ite_eq_right hcond] at h
+        exact ExprCache.probeGetLoop_sound hc he fuel _ h
+
 theorem ExprCache.get?_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c : ExprCache md}
     (hc : c.Sound P) {e v : HExpr md} (he : e.Wf) (hget : c.get? e = some v) :
     v.Wf ∧ P e v := by
-  have hnz := hNonZeroHash32_ne_zero (e.hash ||| (0 : UInt64))
-  have hway : ∀ (idx : Nat),
-      (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
-        hexprEqFO (c.keys.getD idx HExpr.dummy) e) = true →
-      some (c.vals.getD idx HExpr.dummy) = some v → v.Wf ∧ P e v := by
-    intro idx hcond hEq
-    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-    obtain rfl := Option.some.inj hEq
-    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1]; exact hnz
-    obtain ⟨hk, hv, hp⟩ := hc.2.2 idx hne
-    have heq : c.keys.getD idx HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
-    rw [heq] at hp
-    exact ⟨hv, hp⟩
-  unfold ExprCache.get? at hget; dsimp only at hget
-  split at hget; · exact nomatch hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact nomatch hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact nomatch hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  exact nomatch hget
+  unfold ExprCache.get? at hget
+  exact ExprCache.probeGetLoop_sound hc he 16 _ hget
 
-theorem ExprCache.set_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c : ExprCache md}
-    (hc : c.Sound P) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : P e v) :
-    (c.set e v).Sound P := by
-  rcases c with ⟨hs, ks, vs, m, clk⟩
-  obtain ⟨hsz1, hsz2, hall⟩ := hc
-  unfold ExprCache.set
+private theorem ExprCache.setAt_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
+    {hs : Array UInt32} {ks vs : Array (HExpr md)} {m lv' h : UInt32} {k v : HExpr md}
+    (hsz1 : hs.size = ks.size) (hsz2 : ks.size = vs.size)
+    (hall : ∀ i, hs.getD i (0 : UInt32) ≠ (0 : UInt32) →
+      (ks.getD i HExpr.dummy).Wf ∧ (vs.getD i HExpr.dummy).Wf ∧
+      P (ks.getD i HExpr.dummy) (vs.getD i HExpr.dummy))
+    (hk : k.Wf) (hv : v.Wf) (hp : P k v) (idx : Nat) :
+    (ExprCache.mk (hs.setIfInBounds idx (h ||| (0 : UInt32))) (ks.setIfInBounds idx k)
+      (vs.setIfInBounds idx v) m lv').Sound P := by
+  unfold ExprCache.Sound
   dsimp only
   refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           fun i hne => ?_⟩
-  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
       rw [array_getD_setIfInBounds_eq ks (hsz1 ▸ hlt),
           array_getD_setIfInBounds_eq vs (hsz2 ▸ hsz1 ▸ hlt)]
-      exact ⟨he, hv, hp⟩
+      exact ⟨hk, hv, hp⟩
     · rw [array_getD_setIfInBounds_ne hs hi] at hne
       rw [array_getD_setIfInBounds_ne ks hi, array_getD_setIfInBounds_ne vs hi]
       exact hall i hne
@@ -1439,6 +1450,62 @@ theorem ExprCache.set_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c 
     rw [array_getD_setIfInBounds_of_ge ks (hsz1 ▸ hge),
         array_getD_setIfInBounds_of_ge vs (hsz2 ▸ hsz1 ▸ hge)]
     exact hall i hne
+
+private theorem ExprCache.rehashPut_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
+    {dst : ExprCache md} (hdst : dst.Sound P) (h : UInt32) {k v : HExpr md}
+    (hk : k.Wf) (hv : v.Wf) (hp : P k v) :
+    (ExprCache.rehashPut dst h k v).Sound P := by
+  rcases dst with ⟨hs, ks, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hall⟩ := hdst
+  unfold ExprCache.rehashPut
+  dsimp only at hsz1 hsz2 hall ⊢
+  exact ExprCache.setAt_sound hsz1 hsz2 hall hk hv hp _
+
+private theorem ExprCache.rehashLoop_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
+    (oldHs : Array UInt32) (oldKs oldVs : Array (HExpr md))
+    (hold : ∀ j, oldHs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      (oldKs.getD j HExpr.dummy).Wf ∧ (oldVs.getD j HExpr.dummy).Wf ∧
+      P (oldKs.getD j HExpr.dummy) (oldVs.getD j HExpr.dummy)) :
+    ∀ fuel i {dst : ExprCache md}, dst.Sound P →
+      (ExprCache.rehashLoop oldHs oldKs oldVs fuel i dst).Sound P
+  | 0, _, _, hdst => hdst
+  | fuel + 1, i, dst, hdst => by
+    unfold ExprCache.rehashLoop
+    dsimp only
+    by_cases h0 : (oldHs.getD i (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0]
+      exact ExprCache.rehashLoop_sound oldHs oldKs oldVs hold fuel (i + 1) hdst
+    · rw [ite_eq_right h0]
+      have hne : oldHs.getD i (0 : UInt32) ≠ (0 : UInt32) := fun h => h0 (beq_iff_eq.mpr h)
+      obtain ⟨hk, hv, hp⟩ := hold i hne
+      exact ExprCache.rehashLoop_sound oldHs oldKs oldVs hold fuel (i + 1)
+        (ExprCache.rehashPut_sound hdst _ hk hv hp)
+
+private theorem ExprCache.growAndPut_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
+    (hs : Array UInt32) (ks vs : Array (HExpr md)) (newCap : Nat) (h : UInt32)
+    {e v : HExpr md}
+    (hold : ∀ j, hs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      (ks.getD j HExpr.dummy).Wf ∧ (vs.getD j HExpr.dummy).Wf ∧
+      P (ks.getD j HExpr.dummy) (vs.getD j HExpr.dummy))
+    (he : e.Wf) (hv : v.Wf) (hp : P e v) :
+    (ExprCache.growAndPut hs ks vs newCap h e v).Sound P := by
+  unfold ExprCache.growAndPut
+  exact ExprCache.rehashPut_sound
+    (ExprCache.rehashLoop_sound hs ks vs hold hs.size 0 (ExprCache.empty_sound P newCap))
+    h he hv hp
+
+theorem ExprCache.set_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c : ExprCache md}
+    (hc : c.Sound P) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : P e v) :
+    (c.set e v).Sound P := by
+  rcases c with ⟨hs, ks, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hall⟩ := hc
+  unfold ExprCache.set
+  dsimp only at hsz1 hsz2 hall ⊢
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 524288) = true
+  · rw [ite_eq_left hgrow]
+    exact ExprCache.growAndPut_sound hs ks vs _ _ hall he hv hp
+  · rw [ite_eq_right hgrow]
+    exact ExprCache.setAt_sound hsz1 hsz2 hall he hv hp _
 
 /-! ### 4.2 `AnnotCache` soundness -/
 
@@ -1470,7 +1537,7 @@ theorem AnnotCache.empty_sound {md : Mode} (env : Env md) (cap : Nat) :
 
 theorem AnnotCache.maybeReset_sound {md : Mode} {env : Env md}
     (limit : UInt32) {c : AnnotCache md} (hc : c.Sound env) : (c.maybeReset limit).Sound env := by
-  rcases c with ⟨hs, ks, vs, fs, m, clk⟩
+  rcases c with ⟨hs, ks, vs, fs, m, lv⟩
   unfold AnnotCache.maybeReset
   dsimp only
   split
@@ -1525,6 +1592,38 @@ theorem AnnotCache.Sound.weaken {md : Mode} {env env' : Env md} {c : AnnotCache 
     (hext : EnvExt env env') (hc : c.Sound env) : c.Sound env' :=
   hc.mono (fun h => expr_constsResolve_mono hext h)
 
+private theorem AnnotCache.probeGetHitLoop_sound {md : Mode} {env : Env md} {c : AnnotCache md}
+    (hc : c.Sound env) {e v : HExpr md} {ch : Bool} (he : e.Wf) :
+    ∀ (fuel : Nat) (slot : UInt32),
+      AnnotCache.probeGetHitLoop c.hashes c.keys c.vals c.flags c.mask
+        (hNonZeroHash32 (e.hash ||| (0 : UInt64))) e fuel slot = .hit v ch →
+      v.Wf ∧
+      Rules.Annot (fvarBoundDeep e.toExpr) e.toExpr v.toExpr ∧
+      fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr ∧
+      v.toExpr.constsResolve env = true ∧
+      (ch = false → v = e)
+  | 0, _, h => nomatch h
+  | fuel + 1, slot, h => by
+    unfold AnnotCache.probeGetHitLoop at h
+    dsimp only at h
+    by_cases h0 : (c.hashes.getD slot.toNat (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0] at h; exact nomatch h
+    · rw [ite_eq_right h0] at h
+      by_cases hcond : (c.hashes.getD slot.toNat (0 : UInt32) ==
+            hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
+          hexprEqFO (c.keys.getD slot.toNat HExpr.dummy) e) = true
+      · rw [ite_eq_left hcond] at h
+        obtain ⟨rfl, rfl⟩ := HSubstHit.hit.inj h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        have hne : c.hashes.getD slot.toNat (0 : UInt32) ≠ (0 : UInt32) := by
+          rw [hcond.1]; exact hNonZeroHash32_ne_zero _
+        obtain ⟨hk, hv, han, hfv, hcr, hch⟩ := hc.2.2.2 slot.toNat hne
+        have heq : c.keys.getD slot.toNat HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
+        rw [heq] at han hfv hch
+        exact ⟨hv, han, hfv, hcr, hch⟩
+      · rw [ite_eq_right hcond] at h
+        exact AnnotCache.probeGetHitLoop_sound hc he fuel _ h
+
 theorem AnnotCache.getHit_sound {md : Mode} {env : Env md} {c : AnnotCache md}
     (hc : c.Sound env) {e v : HExpr md} {ch : Bool} (he : e.Wf)
     (hget : c.getHit e = .hit v ch) :
@@ -1533,61 +1632,42 @@ theorem AnnotCache.getHit_sound {md : Mode} {env : Env md} {c : AnnotCache md}
     fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr ∧
     v.toExpr.constsResolve env = true ∧
     (ch = false → v = e) := by
-  have hnz := hNonZeroHash32_ne_zero (e.hash ||| (0 : UInt64))
-  have hway : ∀ (idx : Nat),
-      (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
-        hexprEqFO (c.keys.getD idx HExpr.dummy) e) = true →
-      HSubstHit.hit (c.vals.getD idx HExpr.dummy) (c.flags.getD idx (0 : UInt8) != (0 : UInt8)) =
-        .hit v ch →
-      v.Wf ∧ Rules.Annot (fvarBoundDeep e.toExpr) e.toExpr v.toExpr ∧
-      fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr ∧
-      v.toExpr.constsResolve env = true ∧ (ch = false → v = e) := by
-    intro idx hcond hEq
-    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-    obtain ⟨rfl, rfl⟩ := HSubstHit.hit.inj hEq
-    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1]; exact hnz
-    obtain ⟨hk, hv, han, hfv, hcr, hch⟩ := hc.2.2.2 idx hne
-    have heq : c.keys.getD idx HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
-    rw [heq] at han hfv hch
-    exact ⟨hv, han, hfv, hcr, hch⟩
-  unfold AnnotCache.getHit at hget; dsimp only at hget
-  split at hget; · exact nomatch hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact nomatch hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact nomatch hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  exact nomatch hget
+  unfold AnnotCache.getHit at hget
+  exact AnnotCache.probeGetHitLoop_sound hc he 16 _ hget
 
-theorem AnnotCache.set_sound {md : Mode} {env : Env md} {c : AnnotCache md}
-    (hc : c.Sound env) {e v : HExpr md} {ch : Bool}
-    (he : e.Wf) (hv : v.Wf)
-    (han : Rules.Annot (fvarBoundDeep e.toExpr) e.toExpr v.toExpr)
-    (hfv : fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr)
+private theorem AnnotCache.setAt_sound {md : Mode} {env : Env md}
+    {hs : Array UInt32} {ks vs : Array (HExpr md)} {fs : Array UInt8}
+    {m lv' h : UInt32} {k v : HExpr md} {fl : UInt8}
+    (hsz1 : hs.size = ks.size) (hsz2 : ks.size = vs.size) (hsz3 : vs.size = fs.size)
+    (hall : ∀ i, hs.getD i (0 : UInt32) ≠ (0 : UInt32) →
+      let k := ks.getD i HExpr.dummy
+      let v := vs.getD i HExpr.dummy
+      let ch := fs.getD i (0 : UInt8) != (0 : UInt8)
+      k.Wf ∧ v.Wf ∧
+      Rules.Annot (fvarBoundDeep k.toExpr) k.toExpr v.toExpr ∧
+      fvarBoundDeep v.toExpr ≤ fvarBoundDeep k.toExpr ∧
+      v.toExpr.constsResolve env = true ∧
+      (ch = false → v = k))
+    (hk : k.Wf) (hv : v.Wf)
+    (han : Rules.Annot (fvarBoundDeep k.toExpr) k.toExpr v.toExpr)
+    (hfv : fvarBoundDeep v.toExpr ≤ fvarBoundDeep k.toExpr)
     (hcr : v.toExpr.constsResolve env = true)
-    (hch : ch = false → v = e) :
-    (c.set e v ch).Sound env := by
-  rcases c with ⟨hs, ks, vs, fs, m, clk⟩
-  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
-  unfold AnnotCache.set
+    (hch : (fl != (0 : UInt8)) = false → v = k) (idx : Nat) :
+    (AnnotCache.mk (hs.setIfInBounds idx (h ||| (0 : UInt32))) (ks.setIfInBounds idx k)
+      (vs.setIfInBounds idx v) (fs.setIfInBounds idx fl) m lv').Sound env := by
+  unfold AnnotCache.Sound
   dsimp only
   refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
           fun i hne => ?_⟩
-  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
       rw [array_getD_setIfInBounds_eq ks (hsz1 ▸ hlt),
           array_getD_setIfInBounds_eq vs (hsz2 ▸ hsz1 ▸ hlt),
           array_getD_setIfInBounds_eq fs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hlt)]
-      refine ⟨he, hv, han, hfv, hcr, fun hfl => ?_⟩
-      apply hch
-      cases ch with
-      | false => rfl
-      | true => simp at hfl
+      exact ⟨hk, hv, han, hfv, hcr, hch⟩
     · rw [array_getD_setIfInBounds_ne hs hi] at hne
       rw [array_getD_setIfInBounds_ne ks hi, array_getD_setIfInBounds_ne vs hi,
           array_getD_setIfInBounds_ne fs hi]
@@ -1598,6 +1678,93 @@ theorem AnnotCache.set_sound {md : Mode} {env : Env md} {c : AnnotCache md}
         array_getD_setIfInBounds_of_ge vs (hsz2 ▸ hsz1 ▸ hge),
         array_getD_setIfInBounds_of_ge fs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hge)]
     exact hall i hne
+
+private theorem AnnotCache.rehashPut_sound {md : Mode} {env : Env md}
+    {dst : AnnotCache md} (hdst : dst.Sound env) (h : UInt32) {k v : HExpr md} {fl : UInt8}
+    (hk : k.Wf) (hv : v.Wf)
+    (han : Rules.Annot (fvarBoundDeep k.toExpr) k.toExpr v.toExpr)
+    (hfv : fvarBoundDeep v.toExpr ≤ fvarBoundDeep k.toExpr)
+    (hcr : v.toExpr.constsResolve env = true)
+    (hch : (fl != (0 : UInt8)) = false → v = k) :
+    (AnnotCache.rehashPut dst h k v fl).Sound env := by
+  rcases dst with ⟨hs, ks, vs, fs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hdst
+  unfold AnnotCache.rehashPut
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  exact AnnotCache.setAt_sound hsz1 hsz2 hsz3 hall hk hv han hfv hcr hch _
+
+private theorem AnnotCache.rehashLoop_sound {md : Mode} {env : Env md}
+    (oldHs : Array UInt32) (oldKs oldVs : Array (HExpr md)) (oldFs : Array UInt8)
+    (hold : ∀ j, oldHs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      let k := oldKs.getD j HExpr.dummy
+      let v := oldVs.getD j HExpr.dummy
+      let ch := oldFs.getD j (0 : UInt8) != (0 : UInt8)
+      k.Wf ∧ v.Wf ∧
+      Rules.Annot (fvarBoundDeep k.toExpr) k.toExpr v.toExpr ∧
+      fvarBoundDeep v.toExpr ≤ fvarBoundDeep k.toExpr ∧
+      v.toExpr.constsResolve env = true ∧
+      (ch = false → v = k)) :
+    ∀ fuel i {dst : AnnotCache md}, dst.Sound env →
+      (AnnotCache.rehashLoop oldHs oldKs oldVs oldFs fuel i dst).Sound env
+  | 0, _, _, hdst => hdst
+  | fuel + 1, i, dst, hdst => by
+    unfold AnnotCache.rehashLoop
+    dsimp only
+    by_cases h0 : (oldHs.getD i (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0]
+      exact AnnotCache.rehashLoop_sound oldHs oldKs oldVs oldFs hold fuel (i + 1) hdst
+    · rw [ite_eq_right h0]
+      have hne : oldHs.getD i (0 : UInt32) ≠ (0 : UInt32) := fun h => h0 (beq_iff_eq.mpr h)
+      obtain ⟨hk, hv, han, hfv, hcr, hch⟩ := hold i hne
+      exact AnnotCache.rehashLoop_sound oldHs oldKs oldVs oldFs hold fuel (i + 1)
+        (AnnotCache.rehashPut_sound hdst _ hk hv han hfv hcr hch)
+
+private theorem AnnotCache.growAndPut_sound {md : Mode} {env : Env md}
+    (hs : Array UInt32) (ks vs : Array (HExpr md)) (fs : Array UInt8) (newCap : Nat) (h : UInt32)
+    {e v : HExpr md} {fl : UInt8}
+    (hold : ∀ j, hs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      let k := ks.getD j HExpr.dummy
+      let w := vs.getD j HExpr.dummy
+      let ch := fs.getD j (0 : UInt8) != (0 : UInt8)
+      k.Wf ∧ w.Wf ∧
+      Rules.Annot (fvarBoundDeep k.toExpr) k.toExpr w.toExpr ∧
+      fvarBoundDeep w.toExpr ≤ fvarBoundDeep k.toExpr ∧
+      w.toExpr.constsResolve env = true ∧
+      (ch = false → w = k))
+    (he : e.Wf) (hv : v.Wf)
+    (han : Rules.Annot (fvarBoundDeep e.toExpr) e.toExpr v.toExpr)
+    (hfv : fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr)
+    (hcr : v.toExpr.constsResolve env = true)
+    (hch : (fl != (0 : UInt8)) = false → v = e) :
+    (AnnotCache.growAndPut hs ks vs fs newCap h e v fl).Sound env := by
+  unfold AnnotCache.growAndPut
+  exact AnnotCache.rehashPut_sound
+    (AnnotCache.rehashLoop_sound hs ks vs fs hold hs.size 0 (AnnotCache.empty_sound env newCap))
+    h he hv han hfv hcr hch
+
+theorem AnnotCache.set_sound {md : Mode} {env : Env md} {c : AnnotCache md}
+    (hc : c.Sound env) {e v : HExpr md} {ch : Bool}
+    (he : e.Wf) (hv : v.Wf)
+    (han : Rules.Annot (fvarBoundDeep e.toExpr) e.toExpr v.toExpr)
+    (hfv : fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr)
+    (hcr : v.toExpr.constsResolve env = true)
+    (hch : ch = false → v = e) :
+    (c.set e v ch).Sound env := by
+  have hflOk : (((if ch then (1 : UInt8) else (0 : UInt8)) != (0 : UInt8)) = false) → v = e := by
+    intro hfl
+    apply hch
+    cases ch with
+    | false => rfl
+    | true => simp at hfl
+  rcases c with ⟨hs, ks, vs, fs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
+  unfold AnnotCache.set
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 262144) = true
+  · rw [ite_eq_left hgrow]
+    exact AnnotCache.growAndPut_sound hs ks vs fs _ _ hall he hv han hfv hcr hflOk
+  · rw [ite_eq_right hgrow]
+    exact AnnotCache.setAt_sound hsz1 hsz2 hsz3 hall he hv han hfv hcr hflOk _
 
 /-! ### 4.3 `DefEqCache`, `LvlEquivCache`, `ConstInstCache`, `RuleBodyCache` soundness -/
 
@@ -1625,7 +1792,7 @@ theorem DefEqCache.empty_sound {md : Mode} (env : Env md) (cap : Nat) :
 
 theorem DefEqCache.maybeReset_sound {md : Mode} {env : Env md}
     (limit : UInt32) {c : DefEqCache md} (hc : c.Sound env) : (c.maybeReset limit).Sound env := by
-  rcases c with ⟨hs, ka, kb, vs, m, clk⟩
+  rcases c with ⟨hs, ka, kb, vs, m, lv⟩
   unfold DefEqCache.maybeReset
   dsimp only
   split
@@ -1643,68 +1810,139 @@ theorem DefEqCache.Sound.weaken {md : Mode} {env env' : Env md} {c : DefEqCache 
     (hext : EnvExt env env') (hc : c.Sound env) : c.Sound env' :=
   hc.mono (fun h => Rules.DefEq.weaken hext h)
 
+private theorem DefEqCache.probeGetLoop_sound {md : Mode} {env : Env md} {c : DefEqCache md}
+    (hc : c.Sound env) {qa qb : HExpr md} {h64 : UInt64} (hqa : qa.Wf) (hqb : qb.Wf) :
+    ∀ (fuel : Nat) (slot : UInt32),
+      DefEqCache.probeGetLoop c.hashes c.keysA c.keysB c.vals c.mask
+        (hNonZeroHash32 h64) qa qb fuel slot = (2 : UInt8) →
+      Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr)) qa.toExpr qb.toExpr
+  | 0, _, h => nomatch h
+  | fuel + 1, slot, h => by
+    unfold DefEqCache.probeGetLoop at h
+    dsimp only at h
+    by_cases h0 : (c.hashes.getD slot.toNat (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0] at h; exact nomatch h
+    · rw [ite_eq_right h0] at h
+      by_cases hcond : (c.hashes.getD slot.toNat (0 : UInt32) == hNonZeroHash32 h64 &&
+          hexprEqFO (c.keysA.getD slot.toNat HExpr.dummy) qa &&
+          hexprEqFO (c.keysB.getD slot.toNat HExpr.dummy) qb) = true
+      · rw [ite_eq_left hcond] at h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        have hne : c.hashes.getD slot.toNat (0 : UInt32) ≠ (0 : UInt32) := by
+          rw [hcond.1.1]; exact hNonZeroHash32_ne_zero _
+        obtain ⟨hka, hkb, hde⟩ := hc.2.2.2 slot.toNat hne h
+        have heqa : c.keysA.getD slot.toNat HExpr.dummy = qa := hka.eq_of_hexprEqFO hqa hcond.1.2
+        have heqb : c.keysB.getD slot.toNat HExpr.dummy = qb := hkb.eq_of_hexprEqFO hqb hcond.2
+        rw [heqa, heqb] at hde
+        exact hde
+      · rw [ite_eq_right hcond] at h
+        exact DefEqCache.probeGetLoop_sound hc hqa hqb fuel _ h
+
 theorem DefEqCache.getRaw_sound {md : Mode} {env : Env md} {c : DefEqCache md}
     (hc : c.Sound env) {a b : HExpr md} (ha : a.Wf) (hb : b.Wf)
     (hget : c.getRaw a b = (2 : UInt8)) :
     Rules.DefEq env (max (fvarBoundDeep a.toExpr) (fvarBoundDeep b.toExpr)) a.toExpr b.toExpr := by
   unfold DefEqCache.getRaw at hget
   dsimp only at hget
-  have hcheck : ∀ (qa qb : HExpr md) (h : UInt64), qa.Wf → qb.Wf →
-      (let h32 := hNonZeroHash32 h
-       let base := ((h32 &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-       if c.hashes.getD base (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
-       else if c.hashes.getD base (0 : UInt32) == h32 &&
-           hexprEqFO (c.keysA.getD base HExpr.dummy) qa && hexprEqFO (c.keysB.getD base HExpr.dummy) qb then
-         c.vals.getD base (0 : UInt8)
-       else if c.hashes.getD (base + 1) (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
-       else if c.hashes.getD (base + 1) (0 : UInt32) == h32 &&
-           hexprEqFO (c.keysA.getD (base + 1) HExpr.dummy) qa && hexprEqFO (c.keysB.getD (base + 1) HExpr.dummy) qb then
-         c.vals.getD (base + 1) (0 : UInt8)
-       else if c.hashes.getD (base + 2) (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
-       else if c.hashes.getD (base + 2) (0 : UInt32) == h32 &&
-           hexprEqFO (c.keysA.getD (base + 2) HExpr.dummy) qa && hexprEqFO (c.keysB.getD (base + 2) HExpr.dummy) qb then
-         c.vals.getD (base + 2) (0 : UInt8)
-       else if c.hashes.getD (base + 3) (0 : UInt32) == h32 &&
-           hexprEqFO (c.keysA.getD (base + 3) HExpr.dummy) qa && hexprEqFO (c.keysB.getD (base + 3) HExpr.dummy) qb then
-         c.vals.getD (base + 3) (0 : UInt8)
-       else (0 : UInt8)) = (2 : UInt8) →
-      Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr)) qa.toExpr qb.toExpr := by
-    intro qa qb h hqaWf hqbWf hg
-    dsimp only at hg
-    have hnz := hNonZeroHash32_ne_zero h
-    have hway : ∀ idx : Nat,
-        (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 h &&
-          hexprEqFO (c.keysA.getD idx HExpr.dummy) qa &&
-          hexprEqFO (c.keysB.getD idx HExpr.dummy) qb) = true →
-        c.vals.getD idx (0 : UInt8) = (2 : UInt8) →
-        Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr))
-          qa.toExpr qb.toExpr := by
-      intro idx hcond hv
-      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.1]; exact hnz
-      obtain ⟨hka, hkb, hde⟩ := hc.2.2.2 idx hne hv
-      have heqa : c.keysA.getD idx HExpr.dummy = qa := hka.eq_of_hexprEqFO hqaWf hcond.1.2
-      have heqb : c.keysB.getD idx HExpr.dummy = qb := hkb.eq_of_hexprEqFO hqbWf hcond.2
-      rw [heqa, heqb] at hde
-      exact hde
-    split at hg; · exact nomatch hg
-    split at hg; · exact hway _ ‹_› hg
-    split at hg; · exact nomatch hg
-    split at hg; · exact hway _ ‹_› hg
-    split at hg; · exact nomatch hg
-    split at hg; · exact hway _ ‹_› hg
-    split at hg; · exact hway _ ‹_› hg
-    exact nomatch hg
   cases hsw : Nat.blt (hNonZeroHash32 (b.hash ||| (0 : UInt64))).toNat
       (hNonZeroHash32 (a.hash ||| (0 : UInt64))).toNat with
   | false =>
     simp only [hsw, Bool.false_eq_true, ↓reduceIte] at hget
-    exact hcheck a b _ ha hb hget
+    exact DefEqCache.probeGetLoop_sound hc ha hb 16 _ hget
   | true =>
     simp only [hsw, ↓reduceIte] at hget
-    have hq := hcheck b a _ hb ha hget
+    have hq := DefEqCache.probeGetLoop_sound hc hb ha 16 _ hget
     rw [Nat.max_comm] at hq
     exact hq.symm
+
+private theorem DefEqCache.setAt_sound {md : Mode} {env : Env md}
+    {hs : Array UInt32} {ka kb : Array (HExpr md)} {vs : Array UInt8}
+    {m lv' h : UInt32} {qa qb : HExpr md} {v : UInt8}
+    (hsz1 : hs.size = ka.size) (hsz2 : ka.size = kb.size) (hsz3 : kb.size = vs.size)
+    (hall : ∀ i, hs.getD i (0 : UInt32) ≠ (0 : UInt32) →
+      vs.getD i (0 : UInt8) = (2 : UInt8) →
+      let ka := ka.getD i HExpr.dummy
+      let kb := kb.getD i HExpr.dummy
+      ka.Wf ∧ kb.Wf ∧
+      Rules.DefEq env (max (fvarBoundDeep ka.toExpr) (fvarBoundDeep kb.toExpr)) ka.toExpr kb.toExpr)
+    (hv : v = (2 : UInt8) → qa.Wf ∧ qb.Wf ∧
+      Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr)) qa.toExpr qb.toExpr)
+    (idx : Nat) :
+    (DefEqCache.mk (hs.setIfInBounds idx (h ||| (0 : UInt32))) (ka.setIfInBounds idx qa)
+      (kb.setIfInBounds idx qb) (vs.setIfInBounds idx v) m lv').Sound env := by
+  unfold DefEqCache.Sound
+  dsimp only
+  refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
+          by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
+          by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
+          fun i hne hvi => ?_⟩
+  by_cases hlt : idx < hs.size
+  · by_cases hi : i = idx
+    · subst hi
+      rw [array_getD_setIfInBounds_eq ka (hsz1 ▸ hlt),
+          array_getD_setIfInBounds_eq kb (hsz2 ▸ hsz1 ▸ hlt)]
+      rw [array_getD_setIfInBounds_eq vs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hlt)] at hvi
+      exact hv hvi
+    · rw [array_getD_setIfInBounds_ne hs hi] at hne
+      rw [array_getD_setIfInBounds_ne vs hi] at hvi
+      rw [array_getD_setIfInBounds_ne ka hi, array_getD_setIfInBounds_ne kb hi]
+      exact hall i hne hvi
+  · have hge : hs.size ≤ idx := Nat.le_of_not_lt hlt
+    rw [array_getD_setIfInBounds_of_ge hs hge] at hne
+    rw [array_getD_setIfInBounds_of_ge vs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hge)] at hvi
+    rw [array_getD_setIfInBounds_of_ge ka (hsz1 ▸ hge),
+        array_getD_setIfInBounds_of_ge kb (hsz2 ▸ hsz1 ▸ hge)]
+    exact hall i hne hvi
+
+private theorem DefEqCache.rehashPut_sound {md : Mode} {env : Env md}
+    {dst : DefEqCache md} (hdst : dst.Sound env) (h : UInt32) {qa qb : HExpr md} {v : UInt8}
+    (hv : v = (2 : UInt8) → qa.Wf ∧ qb.Wf ∧
+      Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr)) qa.toExpr qb.toExpr) :
+    (DefEqCache.rehashPut dst h qa qb v).Sound env := by
+  rcases dst with ⟨hs, ka, kb, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hdst
+  unfold DefEqCache.rehashPut
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  exact DefEqCache.setAt_sound hsz1 hsz2 hsz3 hall hv _
+
+private theorem DefEqCache.rehashLoop_sound {md : Mode} {env : Env md}
+    (oldHs : Array UInt32) (oldKa oldKb : Array (HExpr md)) (oldVs : Array UInt8)
+    (hold : ∀ j, oldHs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      oldVs.getD j (0 : UInt8) = (2 : UInt8) →
+      let ka := oldKa.getD j HExpr.dummy
+      let kb := oldKb.getD j HExpr.dummy
+      ka.Wf ∧ kb.Wf ∧
+      Rules.DefEq env (max (fvarBoundDeep ka.toExpr) (fvarBoundDeep kb.toExpr)) ka.toExpr kb.toExpr) :
+    ∀ fuel i {dst : DefEqCache md}, dst.Sound env →
+      (DefEqCache.rehashLoop oldHs oldKa oldKb oldVs fuel i dst).Sound env
+  | 0, _, _, hdst => hdst
+  | fuel + 1, i, dst, hdst => by
+    unfold DefEqCache.rehashLoop
+    dsimp only
+    by_cases h0 : (oldHs.getD i (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0]
+      exact DefEqCache.rehashLoop_sound oldHs oldKa oldKb oldVs hold fuel (i + 1) hdst
+    · rw [ite_eq_right h0]
+      have hne : oldHs.getD i (0 : UInt32) ≠ (0 : UInt32) := fun h => h0 (beq_iff_eq.mpr h)
+      exact DefEqCache.rehashLoop_sound oldHs oldKa oldKb oldVs hold fuel (i + 1)
+        (DefEqCache.rehashPut_sound hdst _ (fun h2 => hold i hne h2))
+
+private theorem DefEqCache.growAndPut_sound {md : Mode} {env : Env md}
+    (hs : Array UInt32) (ka kb : Array (HExpr md)) (vs : Array UInt8) (newCap : Nat) (h : UInt32)
+    {qa qb : HExpr md} {v : UInt8}
+    (hold : ∀ j, hs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      vs.getD j (0 : UInt8) = (2 : UInt8) →
+      let a0 := ka.getD j HExpr.dummy
+      let b0 := kb.getD j HExpr.dummy
+      a0.Wf ∧ b0.Wf ∧
+      Rules.DefEq env (max (fvarBoundDeep a0.toExpr) (fvarBoundDeep b0.toExpr)) a0.toExpr b0.toExpr)
+    (hv : v = (2 : UInt8) → qa.Wf ∧ qb.Wf ∧
+      Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr)) qa.toExpr qb.toExpr) :
+    (DefEqCache.growAndPut hs ka kb vs newCap h qa qb v).Sound env := by
+  unfold DefEqCache.growAndPut
+  exact DefEqCache.rehashPut_sound
+    (DefEqCache.rehashLoop_sound hs ka kb vs hold hs.size 0 (DefEqCache.empty_sound env newCap))
+    h hv
 
 theorem DefEqCache.set_sound {md : Mode} {env : Env md} {c : DefEqCache md}
     (hc : c.Sound env) {a b : HExpr md} {res : Bool}
@@ -1712,44 +1950,33 @@ theorem DefEqCache.set_sound {md : Mode} {env : Env md} {c : DefEqCache md}
     (hde : res = true →
       Rules.DefEq env (max (fvarBoundDeep a.toExpr) (fvarBoundDeep b.toExpr)) a.toExpr b.toExpr) :
     (c.set a b res).Sound env := by
-  rcases c with ⟨hs, ka, kb, vs, m, clk⟩
+  have hvOk : ∀ (swap : Bool),
+      (if res then (2 : UInt8) else (1 : UInt8)) = (2 : UInt8) →
+      let qa := if swap then b else a
+      let qb := if swap then a else b
+      qa.Wf ∧ qb.Wf ∧
+      Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr)) qa.toExpr qb.toExpr := by
+    intro swap hv2
+    have hres : res = true := by
+      cases res with
+      | true => rfl
+      | false => exact nomatch hv2
+    have hde' := hde hres
+    cases swap with
+    | false => exact ⟨ha, hb, hde'⟩
+    | true =>
+      dsimp only
+      rw [Nat.max_comm]
+      exact ⟨hb, ha, hde'.symm⟩
+  rcases c with ⟨hs, ka, kb, vs, m, lv⟩
   obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
   unfold DefEqCache.set
-  dsimp only
-  refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
-          by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
-          by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
-          fun i hne hv => ?_⟩
-  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne hv ⊢
-  by_cases hlt : idx < hs.size
-  · by_cases hi : i = idx
-    · subst hi
-      rw [array_getD_setIfInBounds_eq ka (hsz1 ▸ hlt),
-          array_getD_setIfInBounds_eq kb (hsz2 ▸ hsz1 ▸ hlt)]
-      rw [array_getD_setIfInBounds_eq vs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hlt)] at hv
-      have hres : res = true := by
-        cases res with
-        | true => rfl
-        | false => exact nomatch hv
-      have hde' := hde hres
-      cases hsw : Nat.blt (hNonZeroHash32 (b.hash ||| (0 : UInt64))).toNat
-          (hNonZeroHash32 (a.hash ||| (0 : UInt64))).toNat with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        exact ⟨ha, hb, hde'⟩
-      | true =>
-        simp only [↓reduceIte, Nat.max_comm]
-        exact ⟨hb, ha, hde'.symm⟩
-    · rw [array_getD_setIfInBounds_ne hs hi] at hne
-      rw [array_getD_setIfInBounds_ne vs hi] at hv
-      rw [array_getD_setIfInBounds_ne ka hi, array_getD_setIfInBounds_ne kb hi]
-      exact hall i hne hv
-  · have hge : hs.size ≤ idx := Nat.le_of_not_lt hlt
-    rw [array_getD_setIfInBounds_of_ge hs hge] at hne
-    rw [array_getD_setIfInBounds_of_ge vs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hge)] at hv
-    rw [array_getD_setIfInBounds_of_ge ka (hsz1 ▸ hge),
-        array_getD_setIfInBounds_of_ge kb (hsz2 ▸ hsz1 ▸ hge)]
-    exact hall i hne hv
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 524288) = true
+  · rw [ite_eq_left hgrow]
+    exact DefEqCache.growAndPut_sound hs ka kb vs _ _ hall (hvOk _)
+  · rw [ite_eq_right hgrow]
+    exact DefEqCache.setAt_sound hsz1 hsz2 hsz3 hall (hvOk _) _
 
 /-- Slotwise soundness for `LvlEquivCache`: every `true` (`2`) slot certifies
 semantic level equivalence `∀ φ, Level.eval φ u = Level.eval φ v`. -/
@@ -1769,50 +1996,61 @@ theorem LvlEquivCache.empty_sound (cap : Nat) : (LvlEquivCache.empty cap).Sound 
           by rw [cfMkFillLevel_size, cfMkFillU8_size],
           fun i hne _ => absurd (cfMkFillU32_getD _ (0 : UInt32) i) hne⟩
 
+private theorem LvlEquivCache.probeGetLoop_sound {c : LvlEquivCache} (hc : c.Sound) {u v : Level} :
+    ∀ (fuel : Nat) (slot : UInt32),
+      LvlEquivCache.probeGetLoop c.hashes c.keysA c.keysB c.vals c.mask
+        (hNonZeroHash32 (hMixHash (hHashLevel u) (hHashLevel v))) u v fuel slot = (2 : UInt8) →
+      ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v
+  | 0, _, h => nomatch h
+  | fuel + 1, slot, h => by
+    unfold LvlEquivCache.probeGetLoop at h
+    dsimp only at h
+    by_cases h0 : (c.hashes.getD slot.toNat (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0] at h; exact nomatch h
+    · rw [ite_eq_right h0] at h
+      by_cases hcond : (c.hashes.getD slot.toNat (0 : UInt32) ==
+            hNonZeroHash32 (hMixHash (hHashLevel u) (hHashLevel v)) &&
+          levelEqFO (c.keysA.getD slot.toNat .zero) u &&
+          levelEqFO (c.keysB.getD slot.toNat .zero) v) = true
+      · rw [ite_eq_left hcond] at h
+        simp only [Bool.and_eq_true, beq_iff_eq, levelEqFO_eq] at hcond
+        have hne : c.hashes.getD slot.toNat (0 : UInt32) ≠ (0 : UInt32) := by
+          rw [hcond.1.1]; exact hNonZeroHash32_ne_zero _
+        have heq := hc.2.2.2 slot.toNat hne h
+        rw [hcond.1.2, hcond.2] at heq
+        exact heq
+      · rw [ite_eq_right hcond] at h
+        exact LvlEquivCache.probeGetLoop_sound hc fuel _ h
+
 theorem LvlEquivCache.getRaw_sound {c : LvlEquivCache} (hc : c.Sound) {u v : Level}
     (hget : c.getRaw u v = (2 : UInt8)) : ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v := by
-  have hnz := hNonZeroHash32_ne_zero (hMixHash (hHashLevel u) (hHashLevel v))
-  have hway : ∀ idx : Nat,
-      (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (hMixHash (hHashLevel u) (hHashLevel v)) &&
-        levelEqFO (c.keysA.getD idx .zero) u && levelEqFO (c.keysB.getD idx .zero) v) = true →
-      c.vals.getD idx (0 : UInt8) = (2 : UInt8) →
-      ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v := by
-    intro idx hcond hv
-    simp only [Bool.and_eq_true, beq_iff_eq, levelEqFO_eq] at hcond
-    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.1]; exact hnz
-    have heq := hc.2.2.2 idx hne hv
-    rw [hcond.1.2, hcond.2] at heq
-    exact heq
-  unfold LvlEquivCache.getRaw at hget; dsimp only at hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  exact nomatch hget
+  unfold LvlEquivCache.getRaw at hget
+  exact LvlEquivCache.probeGetLoop_sound hc 16 _ hget
 
-theorem LvlEquivCache.set_sound {c : LvlEquivCache} (hc : c.Sound) {u v : Level} {res : Bool}
-    (heq : res = true → ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v) :
-    (c.set u v res).Sound := by
-  rcases c with ⟨hs, ka, kb, vs, m, clk⟩
-  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
-  unfold LvlEquivCache.set
+private theorem LvlEquivCache.setAt_sound
+    {hs : Array UInt32} {ka kb : Array Level} {vs : Array UInt8}
+    {m lv' h : UInt32} {u v : Level} {bv : UInt8}
+    (hsz1 : hs.size = ka.size) (hsz2 : ka.size = kb.size) (hsz3 : kb.size = vs.size)
+    (hall : ∀ i, hs.getD i (0 : UInt32) ≠ (0 : UInt32) →
+      vs.getD i (0 : UInt8) = (2 : UInt8) →
+      ∀ φ : LevelParam → Nat, Level.eval φ (ka.getD i .zero) = Level.eval φ (kb.getD i .zero))
+    (heq : bv = (2 : UInt8) → ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v)
+    (idx : Nat) :
+    (LvlEquivCache.mk (hs.setIfInBounds idx (h ||| (0 : UInt32))) (ka.setIfInBounds idx u)
+      (kb.setIfInBounds idx v) (vs.setIfInBounds idx bv) m lv').Sound := by
+  unfold LvlEquivCache.Sound
   dsimp only
   refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
           fun i hne hv => ?_⟩
-  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne hv ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
       rw [array_getD_setIfInBounds_eq ka (hsz1 ▸ hlt),
           array_getD_setIfInBounds_eq kb (hsz2 ▸ hsz1 ▸ hlt)]
       rw [array_getD_setIfInBounds_eq vs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hlt)] at hv
-      have hres : res = true := by
-        cases res with
-        | false => exact nomatch hv
-        | true => rfl
-      exact heq hres
+      exact heq hv
     · rw [array_getD_setIfInBounds_ne hs hi] at hne
       rw [array_getD_setIfInBounds_ne vs hi] at hv
       rw [array_getD_setIfInBounds_ne ka hi, array_getD_setIfInBounds_ne kb hi]
@@ -1823,6 +2061,66 @@ theorem LvlEquivCache.set_sound {c : LvlEquivCache} (hc : c.Sound) {u v : Level}
     rw [array_getD_setIfInBounds_of_ge ka (hsz1 ▸ hge),
         array_getD_setIfInBounds_of_ge kb (hsz2 ▸ hsz1 ▸ hge)]
     exact hall i hne hv
+
+private theorem LvlEquivCache.rehashPut_sound {dst : LvlEquivCache} (hdst : dst.Sound)
+    (h : UInt32) {u v : Level} {bv : UInt8}
+    (heq : bv = (2 : UInt8) → ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v) :
+    (LvlEquivCache.rehashPut dst h u v bv).Sound := by
+  rcases dst with ⟨hs, ka, kb, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hdst
+  unfold LvlEquivCache.rehashPut
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  exact LvlEquivCache.setAt_sound hsz1 hsz2 hsz3 hall heq _
+
+private theorem LvlEquivCache.rehashLoop_sound (oldHs : Array UInt32) (oldKa oldKb : Array Level)
+    (oldVs : Array UInt8)
+    (hold : ∀ j, oldHs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      oldVs.getD j (0 : UInt8) = (2 : UInt8) →
+      ∀ φ : LevelParam → Nat, Level.eval φ (oldKa.getD j .zero) = Level.eval φ (oldKb.getD j .zero)) :
+    ∀ fuel i {dst : LvlEquivCache}, dst.Sound →
+      (LvlEquivCache.rehashLoop oldHs oldKa oldKb oldVs fuel i dst).Sound
+  | 0, _, _, hdst => hdst
+  | fuel + 1, i, dst, hdst => by
+    unfold LvlEquivCache.rehashLoop
+    dsimp only
+    by_cases h0 : (oldHs.getD i (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0]
+      exact LvlEquivCache.rehashLoop_sound oldHs oldKa oldKb oldVs hold fuel (i + 1) hdst
+    · rw [ite_eq_right h0]
+      have hne : oldHs.getD i (0 : UInt32) ≠ (0 : UInt32) := fun h => h0 (beq_iff_eq.mpr h)
+      exact LvlEquivCache.rehashLoop_sound oldHs oldKa oldKb oldVs hold fuel (i + 1)
+        (LvlEquivCache.rehashPut_sound hdst _ (fun h2 => hold i hne h2))
+
+private theorem LvlEquivCache.growAndPut_sound (hs : Array UInt32) (ka kb : Array Level)
+    (vs : Array UInt8) (newCap : Nat) (h : UInt32) {u v : Level} {bv : UInt8}
+    (hold : ∀ j, hs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      vs.getD j (0 : UInt8) = (2 : UInt8) →
+      ∀ φ : LevelParam → Nat, Level.eval φ (ka.getD j .zero) = Level.eval φ (kb.getD j .zero))
+    (heq : bv = (2 : UInt8) → ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v) :
+    (LvlEquivCache.growAndPut hs ka kb vs newCap h u v bv).Sound := by
+  unfold LvlEquivCache.growAndPut
+  exact LvlEquivCache.rehashPut_sound
+    (LvlEquivCache.rehashLoop_sound hs ka kb vs hold hs.size 0 (LvlEquivCache.empty_sound newCap))
+    h heq
+
+theorem LvlEquivCache.set_sound {c : LvlEquivCache} (hc : c.Sound) {u v : Level} {res : Bool}
+    (heq : res = true → ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v) :
+    (c.set u v res).Sound := by
+  have hbv : (if res then (2 : UInt8) else (1 : UInt8)) = (2 : UInt8) →
+      ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v := by
+    intro hv2
+    cases res with
+    | false => exact nomatch hv2
+    | true => exact heq rfl
+  rcases c with ⟨hs, ka, kb, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
+  unfold LvlEquivCache.set
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 131072) = true
+  · rw [ite_eq_left hgrow]
+    exact LvlEquivCache.growAndPut_sound hs ka kb vs _ _ hall hbv
+  · rw [ite_eq_right hgrow]
+    exact LvlEquivCache.setAt_sound hsz1 hsz2 hsz3 hall hbv _
 
 /-- Generic slotwise soundness for `ConstInstCache md` (covers `constTyC` and `constValC`). -/
 def ConstInstCache.Sound {md : Mode} (P : Key md → List Level → HExpr md → Prop)
@@ -1850,40 +2148,58 @@ theorem ConstInstCache.Sound.mono {md : Mode} {P Q : Key md → List Level → H
     let ⟨hv, hp⟩ := hc.2.2.2 i hne
     ⟨hv, himp _ _ _ hv hp⟩⟩
 
+private theorem ConstInstCache.probeGetLoop_sound {md : Mode}
+    {P : Key md → List Level → HExpr md → Prop} {c : ConstInstCache md}
+    (hc : c.Sound P) {k : Key md} {us : List Level} {v : HExpr md} :
+    ∀ (fuel : Nat) (slot : UInt32),
+      ConstInstCache.probeGetLoop c.hashes c.keysK c.keysU c.vals c.mask
+        (hNonZeroHash32 (hMixHash (hHashKey k) (hHashLevelList us))) k us fuel slot = some v →
+      v.Wf ∧ P k us v
+  | 0, _, h => nomatch h
+  | fuel + 1, slot, h => by
+    unfold ConstInstCache.probeGetLoop at h
+    dsimp only at h
+    by_cases h0 : (c.hashes.getD slot.toNat (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0] at h; exact nomatch h
+    · rw [ite_eq_right h0] at h
+      by_cases hcond : (c.hashes.getD slot.toNat (0 : UInt32) ==
+            hNonZeroHash32 (hMixHash (hHashKey k) (hHashLevelList us)) &&
+          keyEqArr (c.keysK.getD slot.toNat (.role .nat)) k &&
+          levelListEqFO (c.keysU.getD slot.toNat []) us) = true
+      · rw [ite_eq_left hcond] at h
+        obtain rfl := Option.some.inj h
+        simp only [Bool.and_eq_true, beq_iff_eq, keyEqArr_eq, levelListEqFO_eq] at hcond
+        have hne : c.hashes.getD slot.toNat (0 : UInt32) ≠ (0 : UInt32) := by
+          rw [hcond.1.1]; exact hNonZeroHash32_ne_zero _
+        obtain ⟨hv, hp⟩ := hc.2.2.2 slot.toNat hne
+        rw [hcond.1.2, hcond.2] at hp
+        exact ⟨hv, hp⟩
+      · rw [ite_eq_right hcond] at h
+        exact ConstInstCache.probeGetLoop_sound hc fuel _ h
+
 theorem ConstInstCache.get?_sound {md : Mode} {P : Key md → List Level → HExpr md → Prop}
     {c : ConstInstCache md} (hc : c.Sound P) {k : Key md} {us : List Level} {v : HExpr md}
     (hget : c.get? k us = some v) : v.Wf ∧ P k us v := by
-  have hnz := hNonZeroHash32_ne_zero (hMixHash (hHashKey k) (hHashLevelList us))
-  have hway : ∀ idx : Nat,
-      (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (hMixHash (hHashKey k) (hHashLevelList us)) &&
-        keyEqArr (c.keysK.getD idx (.role .nat)) k && levelListEqFO (c.keysU.getD idx []) us) = true →
-      some (c.vals.getD idx HExpr.dummy) = some v → v.Wf ∧ P k us v := by
-    intro idx hcond hEq
-    simp only [Bool.and_eq_true, beq_iff_eq, keyEqArr_eq, levelListEqFO_eq] at hcond
-    obtain rfl := Option.some.inj hEq
-    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.1]; exact hnz
-    obtain ⟨hv, hp⟩ := hc.2.2.2 idx hne
-    rw [hcond.1.2, hcond.2] at hp
-    exact ⟨hv, hp⟩
-  unfold ConstInstCache.get? at hget; dsimp only at hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  exact nomatch hget
+  unfold ConstInstCache.get? at hget
+  exact ConstInstCache.probeGetLoop_sound hc 16 _ hget
 
-theorem ConstInstCache.set_sound {md : Mode} {P : Key md → List Level → HExpr md → Prop}
-    {c : ConstInstCache md} (hc : c.Sound P) {k : Key md} {us : List Level} {v : HExpr md}
-    (hv : v.Wf) (hp : P k us v) : (c.set k us v).Sound P := by
-  rcases c with ⟨hs, kk, ku, vs, m, clk⟩
-  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
-  unfold ConstInstCache.set
+private theorem ConstInstCache.setAt_sound {md : Mode}
+    {P : Key md → List Level → HExpr md → Prop}
+    {hs : Array UInt32} {kk : Array (Key md)} {ku : Array (List Level)} {vs : Array (HExpr md)}
+    {m lv' h : UInt32} {k : Key md} {us : List Level} {v : HExpr md}
+    (hsz1 : hs.size = kk.size) (hsz2 : kk.size = ku.size) (hsz3 : ku.size = vs.size)
+    (hall : ∀ i, hs.getD i (0 : UInt32) ≠ (0 : UInt32) →
+      (vs.getD i HExpr.dummy).Wf ∧
+      P (kk.getD i (.role .nat)) (ku.getD i []) (vs.getD i HExpr.dummy))
+    (hv : v.Wf) (hp : P k us v) (idx : Nat) :
+    (ConstInstCache.mk (hs.setIfInBounds idx (h ||| (0 : UInt32))) (kk.setIfInBounds idx k)
+      (ku.setIfInBounds idx us) (vs.setIfInBounds idx v) m lv').Sound P := by
+  unfold ConstInstCache.Sound
   dsimp only
   refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
           fun i hne => ?_⟩
-  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
@@ -1901,6 +2217,66 @@ theorem ConstInstCache.set_sound {md : Mode} {P : Key md → List Level → HExp
         array_getD_setIfInBounds_of_ge ku (hsz2 ▸ hsz1 ▸ hge),
         array_getD_setIfInBounds_of_ge vs (hsz3 ▸ hsz2 ▸ hsz1 ▸ hge)]
     exact hall i hne
+
+private theorem ConstInstCache.rehashPut_sound {md : Mode}
+    {P : Key md → List Level → HExpr md → Prop} {dst : ConstInstCache md} (hdst : dst.Sound P)
+    (h : UInt32) {k : Key md} {us : List Level} {v : HExpr md}
+    (hv : v.Wf) (hp : P k us v) :
+    (ConstInstCache.rehashPut dst h k us v).Sound P := by
+  rcases dst with ⟨hs, kk, ku, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hdst
+  unfold ConstInstCache.rehashPut
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  exact ConstInstCache.setAt_sound hsz1 hsz2 hsz3 hall hv hp _
+
+private theorem ConstInstCache.rehashLoop_sound {md : Mode}
+    {P : Key md → List Level → HExpr md → Prop}
+    (oldHs : Array UInt32) (oldKk : Array (Key md)) (oldKu : Array (List Level))
+    (oldVs : Array (HExpr md))
+    (hold : ∀ j, oldHs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      (oldVs.getD j HExpr.dummy).Wf ∧
+      P (oldKk.getD j (.role .nat)) (oldKu.getD j []) (oldVs.getD j HExpr.dummy)) :
+    ∀ fuel i {dst : ConstInstCache md}, dst.Sound P →
+      (ConstInstCache.rehashLoop oldHs oldKk oldKu oldVs fuel i dst).Sound P
+  | 0, _, _, hdst => hdst
+  | fuel + 1, i, dst, hdst => by
+    unfold ConstInstCache.rehashLoop
+    dsimp only
+    by_cases h0 : (oldHs.getD i (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0]
+      exact ConstInstCache.rehashLoop_sound oldHs oldKk oldKu oldVs hold fuel (i + 1) hdst
+    · rw [ite_eq_right h0]
+      have hne : oldHs.getD i (0 : UInt32) ≠ (0 : UInt32) := fun h => h0 (beq_iff_eq.mpr h)
+      obtain ⟨hv, hp⟩ := hold i hne
+      exact ConstInstCache.rehashLoop_sound oldHs oldKk oldKu oldVs hold fuel (i + 1)
+        (ConstInstCache.rehashPut_sound hdst _ hv hp)
+
+private theorem ConstInstCache.growAndPut_sound {md : Mode}
+    {P : Key md → List Level → HExpr md → Prop}
+    (hs : Array UInt32) (kk : Array (Key md)) (ku : Array (List Level)) (vs : Array (HExpr md))
+    (newCap : Nat) (h : UInt32) {k : Key md} {us : List Level} {v : HExpr md}
+    (hold : ∀ j, hs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      (vs.getD j HExpr.dummy).Wf ∧
+      P (kk.getD j (.role .nat)) (ku.getD j []) (vs.getD j HExpr.dummy))
+    (hv : v.Wf) (hp : P k us v) :
+    (ConstInstCache.growAndPut hs kk ku vs newCap h k us v).Sound P := by
+  unfold ConstInstCache.growAndPut
+  exact ConstInstCache.rehashPut_sound
+    (ConstInstCache.rehashLoop_sound hs kk ku vs hold hs.size 0 (ConstInstCache.empty_sound P newCap))
+    h hv hp
+
+theorem ConstInstCache.set_sound {md : Mode} {P : Key md → List Level → HExpr md → Prop}
+    {c : ConstInstCache md} (hc : c.Sound P) {k : Key md} {us : List Level} {v : HExpr md}
+    (hv : v.Wf) (hp : P k us v) : (c.set k us v).Sound P := by
+  rcases c with ⟨hs, kk, ku, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
+  unfold ConstInstCache.set
+  dsimp only at hsz1 hsz2 hsz3 hall ⊢
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 262144) = true
+  · rw [ite_eq_left hgrow]
+    exact ConstInstCache.growAndPut_sound hs kk ku vs _ _ hall hv hp
+  · rw [ite_eq_right hgrow]
+    exact ConstInstCache.setAt_sound hsz1 hsz2 hsz3 hall hv hp _
 
 /-- Slotwise soundness for `RuleBodyCache md`. -/
 def RuleBodyCache.Sound {md : Mode} (P : Key md → Key md → List Level → HExpr md → Prop)
@@ -1932,46 +2308,64 @@ theorem RuleBodyCache.Sound.mono {md : Mode}
     let ⟨hv, hp⟩ := hc.2.2.2.2 i hne
     ⟨hv, himp _ _ _ _ hv hp⟩⟩
 
+private theorem RuleBodyCache.probeGetLoop_sound {md : Mode}
+    {P : Key md → Key md → List Level → HExpr md → Prop} {c : RuleBodyCache md}
+    (hc : c.Sound P) {rk ck : Key md} {us : List Level} {v : HExpr md} :
+    ∀ (fuel : Nat) (slot : UInt32),
+      RuleBodyCache.probeGetLoop c.hashes c.keysR c.keysC c.keysU c.vals c.mask
+        (hNonZeroHash32 (hMixHash (hMixHash (hHashKey rk) (hHashKey ck)) (hHashLevelList us)))
+        rk ck us fuel slot = some v →
+      v.Wf ∧ P rk ck us v
+  | 0, _, h => nomatch h
+  | fuel + 1, slot, h => by
+    unfold RuleBodyCache.probeGetLoop at h
+    dsimp only at h
+    by_cases h0 : (c.hashes.getD slot.toNat (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0] at h; exact nomatch h
+    · rw [ite_eq_right h0] at h
+      by_cases hcond : (c.hashes.getD slot.toNat (0 : UInt32) ==
+            hNonZeroHash32 (hMixHash (hMixHash (hHashKey rk) (hHashKey ck)) (hHashLevelList us)) &&
+          keyEqArr (c.keysR.getD slot.toNat (.role .nat)) rk &&
+          keyEqArr (c.keysC.getD slot.toNat (.role .nat)) ck &&
+          levelListEqFO (c.keysU.getD slot.toNat []) us) = true
+      · rw [ite_eq_left hcond] at h
+        obtain rfl := Option.some.inj h
+        simp only [Bool.and_eq_true, beq_iff_eq, keyEqArr_eq, levelListEqFO_eq] at hcond
+        have hne : c.hashes.getD slot.toNat (0 : UInt32) ≠ (0 : UInt32) := by
+          rw [hcond.1.1.1]; exact hNonZeroHash32_ne_zero _
+        obtain ⟨hv, hp⟩ := hc.2.2.2.2 slot.toNat hne
+        rw [hcond.1.1.2, hcond.1.2, hcond.2] at hp
+        exact ⟨hv, hp⟩
+      · rw [ite_eq_right hcond] at h
+        exact RuleBodyCache.probeGetLoop_sound hc fuel _ h
+
 theorem RuleBodyCache.get?_sound {md : Mode}
     {P : Key md → Key md → List Level → HExpr md → Prop} {c : RuleBodyCache md}
     (hc : c.Sound P) {rk ck : Key md} {us : List Level} {v : HExpr md}
     (hget : c.get? rk ck us = some v) : v.Wf ∧ P rk ck us v := by
-  have hnz := hNonZeroHash32_ne_zero (hMixHash (hMixHash (hHashKey rk) (hHashKey ck)) (hHashLevelList us))
-  have hway : ∀ idx : Nat,
-      (c.hashes.getD idx (0 : UInt32) ==
-          hNonZeroHash32 (hMixHash (hMixHash (hHashKey rk) (hHashKey ck)) (hHashLevelList us)) &&
-        keyEqArr (c.keysR.getD idx (.role .nat)) rk &&
-        keyEqArr (c.keysC.getD idx (.role .nat)) ck &&
-        levelListEqFO (c.keysU.getD idx []) us) = true →
-      some (c.vals.getD idx HExpr.dummy) = some v → v.Wf ∧ P rk ck us v := by
-    intro idx hcond hEq
-    simp only [Bool.and_eq_true, beq_iff_eq, keyEqArr_eq, levelListEqFO_eq] at hcond
-    obtain rfl := Option.some.inj hEq
-    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.1.1]; exact hnz
-    obtain ⟨hv, hp⟩ := hc.2.2.2.2 idx hne
-    rw [hcond.1.1.2, hcond.1.2, hcond.2] at hp
-    exact ⟨hv, hp⟩
-  unfold RuleBodyCache.get? at hget; dsimp only at hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
-  exact nomatch hget
+  unfold RuleBodyCache.get? at hget
+  exact RuleBodyCache.probeGetLoop_sound hc 16 _ hget
 
-theorem RuleBodyCache.set_sound {md : Mode}
-    {P : Key md → Key md → List Level → HExpr md → Prop} {c : RuleBodyCache md}
-    (hc : c.Sound P) {rk ck : Key md} {us : List Level} {v : HExpr md}
-    (hv : v.Wf) (hp : P rk ck us v) : (c.set rk ck us v).Sound P := by
-  rcases c with ⟨hs, kr, kc, ku, vs, m, clk⟩
-  obtain ⟨hsz1, hsz2, hsz3, hsz4, hall⟩ := hc
-  unfold RuleBodyCache.set
+private theorem RuleBodyCache.setAt_sound {md : Mode}
+    {P : Key md → Key md → List Level → HExpr md → Prop}
+    {hs : Array UInt32} {kr kc : Array (Key md)} {ku : Array (List Level)} {vs : Array (HExpr md)}
+    {m lv' h : UInt32} {rk ck : Key md} {us : List Level} {v : HExpr md}
+    (hsz1 : hs.size = kr.size) (hsz2 : kr.size = kc.size)
+    (hsz3 : kc.size = ku.size) (hsz4 : ku.size = vs.size)
+    (hall : ∀ i, hs.getD i (0 : UInt32) ≠ (0 : UInt32) →
+      (vs.getD i HExpr.dummy).Wf ∧
+      P (kr.getD i (.role .nat)) (kc.getD i (.role .nat))
+        (ku.getD i []) (vs.getD i HExpr.dummy))
+    (hv : v.Wf) (hp : P rk ck us v) (idx : Nat) :
+    (RuleBodyCache.mk (hs.setIfInBounds idx (h ||| (0 : UInt32))) (kr.setIfInBounds idx rk)
+      (kc.setIfInBounds idx ck) (ku.setIfInBounds idx us) (vs.setIfInBounds idx v) m lv').Sound P := by
+  unfold RuleBodyCache.Sound
   dsimp only
   refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz4,
           fun i hne => ?_⟩
-  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
@@ -1992,6 +2386,69 @@ theorem RuleBodyCache.set_sound {md : Mode}
         array_getD_setIfInBounds_of_ge vs (hsz4 ▸ hsz3 ▸ hsz2 ▸ hsz1 ▸ hge)]
     exact hall i hne
 
+private theorem RuleBodyCache.rehashPut_sound {md : Mode}
+    {P : Key md → Key md → List Level → HExpr md → Prop} {dst : RuleBodyCache md} (hdst : dst.Sound P)
+    (h : UInt32) {rk ck : Key md} {us : List Level} {v : HExpr md}
+    (hv : v.Wf) (hp : P rk ck us v) :
+    (RuleBodyCache.rehashPut dst h rk ck us v).Sound P := by
+  rcases dst with ⟨hs, kr, kc, ku, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hsz4, hall⟩ := hdst
+  unfold RuleBodyCache.rehashPut
+  dsimp only at hsz1 hsz2 hsz3 hsz4 hall ⊢
+  exact RuleBodyCache.setAt_sound hsz1 hsz2 hsz3 hsz4 hall hv hp _
+
+private theorem RuleBodyCache.rehashLoop_sound {md : Mode}
+    {P : Key md → Key md → List Level → HExpr md → Prop}
+    (oldHs : Array UInt32) (oldKr oldKc : Array (Key md)) (oldKu : Array (List Level))
+    (oldVs : Array (HExpr md))
+    (hold : ∀ j, oldHs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      (oldVs.getD j HExpr.dummy).Wf ∧
+      P (oldKr.getD j (.role .nat)) (oldKc.getD j (.role .nat))
+        (oldKu.getD j []) (oldVs.getD j HExpr.dummy)) :
+    ∀ fuel i {dst : RuleBodyCache md}, dst.Sound P →
+      (RuleBodyCache.rehashLoop oldHs oldKr oldKc oldKu oldVs fuel i dst).Sound P
+  | 0, _, _, hdst => hdst
+  | fuel + 1, i, dst, hdst => by
+    unfold RuleBodyCache.rehashLoop
+    dsimp only
+    by_cases h0 : (oldHs.getD i (0 : UInt32) == (0 : UInt32)) = true
+    · rw [ite_eq_left h0]
+      exact RuleBodyCache.rehashLoop_sound oldHs oldKr oldKc oldKu oldVs hold fuel (i + 1) hdst
+    · rw [ite_eq_right h0]
+      have hne : oldHs.getD i (0 : UInt32) ≠ (0 : UInt32) := fun h => h0 (beq_iff_eq.mpr h)
+      obtain ⟨hv, hp⟩ := hold i hne
+      exact RuleBodyCache.rehashLoop_sound oldHs oldKr oldKc oldKu oldVs hold fuel (i + 1)
+        (RuleBodyCache.rehashPut_sound hdst _ hv hp)
+
+private theorem RuleBodyCache.growAndPut_sound {md : Mode}
+    {P : Key md → Key md → List Level → HExpr md → Prop}
+    (hs : Array UInt32) (kr kc : Array (Key md)) (ku : Array (List Level)) (vs : Array (HExpr md))
+    (newCap : Nat) (h : UInt32) {rk ck : Key md} {us : List Level} {v : HExpr md}
+    (hold : ∀ j, hs.getD j (0 : UInt32) ≠ (0 : UInt32) →
+      (vs.getD j HExpr.dummy).Wf ∧
+      P (kr.getD j (.role .nat)) (kc.getD j (.role .nat))
+        (ku.getD j []) (vs.getD j HExpr.dummy))
+    (hv : v.Wf) (hp : P rk ck us v) :
+    (RuleBodyCache.growAndPut hs kr kc ku vs newCap h rk ck us v).Sound P := by
+  unfold RuleBodyCache.growAndPut
+  exact RuleBodyCache.rehashPut_sound
+    (RuleBodyCache.rehashLoop_sound hs kr kc ku vs hold hs.size 0 (RuleBodyCache.empty_sound P newCap))
+    h hv hp
+
+theorem RuleBodyCache.set_sound {md : Mode}
+    {P : Key md → Key md → List Level → HExpr md → Prop} {c : RuleBodyCache md}
+    (hc : c.Sound P) {rk ck : Key md} {us : List Level} {v : HExpr md}
+    (hv : v.Wf) (hp : P rk ck us v) : (c.set rk ck us v).Sound P := by
+  rcases c with ⟨hs, kr, kc, ku, vs, m, lv⟩
+  obtain ⟨hsz1, hsz2, hsz3, hsz4, hall⟩ := hc
+  unfold RuleBodyCache.set
+  dsimp only at hsz1 hsz2 hsz3 hsz4 hall ⊢
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 131072) = true
+  · rw [ite_eq_left hgrow]
+    exact RuleBodyCache.growAndPut_sound hs kr kc ku vs _ _ hall hv hp
+  · rw [ite_eq_right hgrow]
+    exact RuleBodyCache.setAt_sound hsz1 hsz2 hsz3 hsz4 hall hv hp _
+
 /-! ### 4.4 `InternCache.Wf` and exact `intern*` collapse to `HExpr.mk*` -/
 
 /-- `InternCache` invariant: every stored node is canonically well-formed (`HExpr.Wf`). -/
@@ -2005,8 +2462,13 @@ theorem InternCache.empty_wf {md : Mode} (cap : Nat) : (InternCache.empty (md :=
   rw [cfMkFillHExprA_getD]
   exact HExpr.Wf.dummy
 
-theorem InternCache.bump_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf) : ic.bump.Wf :=
-  hic
+theorem InternCache.bump_wf {md : Mode} {ic : InternCache md} (hic : ic.Wf) : ic.bump.Wf := by
+  rcases ic with ⟨hs, vs, m, clk⟩
+  unfold InternCache.bump
+  dsimp only
+  split
+  · exact InternCache.empty_wf 16384
+  · exact hic
 
 private theorem InternCache.rehashPut_wf {md : Mode} {dst : InternCache md} (hdst : dst.Wf)
     (h : UInt32) {v : HExpr md} (hv : v.Wf) :
@@ -2055,7 +2517,7 @@ private theorem InternCache.insertClock_wf {md : Mode} {ic : InternCache md} (hi
   rcases ic with ⟨hs, vs, m, clk⟩
   unfold InternCache.insertClock
   dsimp only
-  by_cases hgr : (Nat.ble (m.toNat + 1) (clk.toNat * 32) && Nat.blt (m.toNat + 1) 524288) = true
+  by_cases hgr : (Nat.ble (m.toNat + 1) (clk.toNat * 32) && Nat.blt (m.toNat + 1) 262144) = true
   · rw [ite_eq_left hgr]
     refine ⟨rfl, ?_⟩
     have hdst0 : InternCache.Wf (md := md) {
@@ -2401,44 +2863,32 @@ theorem SubstMemo.bump_opOk {md : Mode} (P : HExpr md → Nat → HExpr md → B
   obtain ⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩ := hinv
   unfold SubstMemo.bump SubstMemo.OpOk SubstMemo.BaseInv
   dsimp only at hsz0 hsz1 hsz2 hsz3 hsz4 hle ⊢
-  by_cases hbig : Nat.blt 8191 m.toNat = true
-  · rw [ite_eq_left hbig]
+  by_cases hwrap : ((ep + (1 : UInt32)) == (0 : UInt32)) = true
+  · rw [ite_eq_left hwrap]
     dsimp only
-    refine ⟨⟨by rw [cfMkFillU32A_size]; decide,
-             by rw [cfMkFillU32A_size, cfMkFillU32B_size],
-             by rw [cfMkFillU32B_size, cfMkFillU32C_size],
-             by rw [cfMkFillU32C_size, cfMkFillHExprA_size],
-             by rw [cfMkFillHExprA_size, cfMkFillHExprB_size],
+    refine ⟨⟨by rw [cfMkFillU32A_size], by rw [cfMkFillU32A_size, ← hsz0]; exact hsz1,
+             hsz2, hsz3, hsz4,
              fun i => by rw [cfMkFillU32A_getD]; decide⟩,
             by decide,
             fun i heq => by rw [cfMkFillU32A_getD] at heq; exact absurd heq (by decide)⟩
-  · rw [ite_eq_right hbig]
-    by_cases hwrap : ((ep + (1 : UInt32)) == (0 : UInt32)) = true
-    · rw [ite_eq_left hwrap]
-      dsimp only
-      refine ⟨⟨by rw [cfMkFillU32A_size], by rw [cfMkFillU32A_size, ← hsz0]; exact hsz1,
-               hsz2, hsz3, hsz4,
-               fun i => by rw [cfMkFillU32A_getD]; decide⟩,
-              by decide,
-              fun i heq => by rw [cfMkFillU32A_getD] at heq; exact absurd heq (by decide)⟩
-    · rw [ite_eq_right hwrap]
-      dsimp only
-      have hne0 : ep + (1 : UInt32) ≠ (0 : UInt32) := fun h => hwrap (beq_iff_eq.mpr h)
-      have hepLt : ep.toNat + 1 < 4294967296 := by
-        have hlt : ep.toNat < 4294967296 := ep.toBitVec.isLt
-        by_cases hmax : ep.toNat = 4294967295
-        · exfalso; apply hne0; apply u32_eq_of_toNat
-          show (ep.toNat + 1) % 4294967296 = 0; omega
-        · omega
-      have hsucc : (ep + (1 : UInt32)).toNat = ep.toNat + 1 :=
-        Nat.mod_eq_of_lt hepLt
-      refine ⟨⟨hsz0, hsz1, hsz2, hsz3, hsz4,
-               fun i => by have := hle i; omega⟩,
-              hne0,
-              fun i heq => by
-                have h1 := hle i
-                have h2 := congrArg UInt32.toNat heq
-                omega⟩
+  · rw [ite_eq_right hwrap]
+    dsimp only
+    have hne0 : ep + (1 : UInt32) ≠ (0 : UInt32) := fun h => hwrap (beq_iff_eq.mpr h)
+    have hepLt : ep.toNat + 1 < 4294967296 := by
+      have hlt : ep.toNat < 4294967296 := ep.toBitVec.isLt
+      by_cases hmax : ep.toNat = 4294967295
+      · exfalso; apply hne0; apply u32_eq_of_toNat
+        show (ep.toNat + 1) % 4294967296 = 0; omega
+      · omega
+    have hsucc : (ep + (1 : UInt32)).toNat = ep.toNat + 1 :=
+      Nat.mod_eq_of_lt hepLt
+    refine ⟨⟨hsz0, hsz1, hsz2, hsz3, hsz4,
+             fun i => by have := hle i; omega⟩,
+            hne0,
+            fun i heq => by
+              have h1 := hle i
+              have h2 := congrArg UInt32.toNat heq
+              omega⟩
 
 theorem SubstMemo.probeGetLoop_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
     {sm : SubstMemo md} (hok : sm.OpOk P) {e v : HExpr md} {d : Nat}
@@ -2734,90 +3184,142 @@ theorem SubstMemo.set_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bo
 
 /-- Master cache soundness invariant for `CheckCache md` against prefix environment `env`. -/
 structure CheckCache.Ok {md : Mode} (env : Env md) (c : CheckCache md) : Prop where
-  whnfCoreOk : c.whnfCoreC.Sound (RedCacheRel env)
-  whnfOk     : c.whnfC.Sound (RedCacheRel env)
-  inferOk    : c.inferC.Sound (InferCacheRel env .full)
-  inferIOOk  : c.inferIOC.Sound (InferCacheRel env .io)
-  annotOk    : c.annotC.Sound env
-  defeqOk    : c.defeqC.Sound env
-  lvlEquivOk : c.lvlEquivC.Sound
-  constTyOk  : c.constTyC.Sound (ConstTyRel env)
-  constValOk : c.constValC.Sound (ConstValRel env)
-  ruleBodyOk : c.ruleBodyC.Sound (RuleBodyRel env)
-  substOk    : c.substM.BaseInv
-  internOk   : c.internC.Wf
+  whnfCoreOk      : c.whnfCoreC.Sound (RedCacheRel env)
+  whnfCoreCheapOk : c.whnfCoreCheapC.Sound (RedCacheRel env)
+  whnfOk          : c.whnfC.Sound (RedCacheRel env)
+  inferOk         : c.inferC.Sound (InferCacheRel env .full)
+  inferIOOk       : c.inferIOC.Sound (InferCacheRel env .io)
+  annotOk         : c.annotC.Sound env
+  defeqOk         : c.defeqC.Sound env
+  lvlEquivOk      : c.lvlEquivC.Sound
+  constTyOk       : c.constTyC.Sound (ConstTyRel env)
+  constValOk      : c.constValC.Sound (ConstValRel env)
+  ruleBodyOk      : c.ruleBodyC.Sound (RuleBodyRel env)
+  substOk         : c.substM.BaseInv
+  internOk        : c.internC.Wf
 
 theorem CheckCache.Ok.empty {md : Mode} (env : Env md)
     {whnfCap inferCap defeqCap constCap : Nat} :
     (CheckCache.empty (md := md) whnfCap inferCap defeqCap constCap).Ok env where
-  whnfCoreOk := ExprCache.empty_sound _ _
-  whnfOk     := ExprCache.empty_sound _ _
-  inferOk    := ExprCache.empty_sound _ _
-  inferIOOk  := ExprCache.empty_sound _ _
-  annotOk    := AnnotCache.empty_sound _ _
-  defeqOk    := DefEqCache.empty_sound _ _
-  lvlEquivOk := LvlEquivCache.empty_sound _
-  constTyOk  := ConstInstCache.empty_sound _ _
-  constValOk := ConstInstCache.empty_sound _ _
-  ruleBodyOk := RuleBodyCache.empty_sound _ _
-  substOk    := SubstMemo.empty_baseInv (by split <;> (try rename_i h; have := Nat.le_of_ble_eq_true h) <;> omega)
-  internOk   := InternCache.empty_wf _
+  whnfCoreOk      := ExprCache.empty_sound _ _
+  whnfCoreCheapOk := ExprCache.empty_sound _ _
+  whnfOk          := ExprCache.empty_sound _ _
+  inferOk         := ExprCache.empty_sound _ _
+  inferIOOk       := ExprCache.empty_sound _ _
+  annotOk         := AnnotCache.empty_sound _ _
+  defeqOk         := DefEqCache.empty_sound _ _
+  lvlEquivOk      := LvlEquivCache.empty_sound _
+  constTyOk       := ConstInstCache.empty_sound _ _
+  constValOk      := ConstInstCache.empty_sound _ _
+  ruleBodyOk      := RuleBodyCache.empty_sound _ _
+  substOk         := SubstMemo.empty_baseInv (by split <;> (try rename_i h; have := Nat.le_of_ble_eq_true h) <;> omega)
+  internOk        := InternCache.empty_wf _
 
 /-- Monotonic environment weakening of `CheckCache.Ok`: a warm cache checked against
 `env` remains 100% sound in any extension `env'` (`EnvExt env env'`, zero cache flushing!). -/
 theorem CheckCache.Ok.weaken {md : Mode} {env env' : Env md} {c : CheckCache md}
     (hext : EnvExt env env') (hc : c.Ok env) : c.Ok env' where
-  whnfCoreOk := hc.whnfCoreOk.mono fun _ _ _ _ ⟨hred, hfv, hcr⟩ =>
+  whnfCoreOk      := hc.whnfCoreOk.mono fun _ _ _ _ ⟨hred, hfv, hcr⟩ =>
     ⟨Rules.Red.weaken hext hred, hfv, expr_constsResolve_mono hext hcr⟩
-  whnfOk     := hc.whnfOk.mono fun _ _ _ _ ⟨hred, hfv, hcr⟩ =>
+  whnfCoreCheapOk := hc.whnfCoreCheapOk.mono fun _ _ _ _ ⟨hred, hfv, hcr⟩ =>
     ⟨Rules.Red.weaken hext hred, hfv, expr_constsResolve_mono hext hcr⟩
-  inferOk    := hc.inferOk.mono fun _ _ _ _ ⟨hinf, hfv, hcr⟩ =>
+  whnfOk          := hc.whnfOk.mono fun _ _ _ _ ⟨hred, hfv, hcr⟩ =>
+    ⟨Rules.Red.weaken hext hred, hfv, expr_constsResolve_mono hext hcr⟩
+  inferOk         := hc.inferOk.mono fun _ _ _ _ ⟨hinf, hfv, hcr⟩ =>
     ⟨Rules.Infer.weaken hext hinf, hfv, expr_constsResolve_mono hext hcr⟩
-  inferIOOk  := hc.inferIOOk.mono fun _ _ _ _ ⟨hinf, hfv, hcr⟩ =>
+  inferIOOk       := hc.inferIOOk.mono fun _ _ _ _ ⟨hinf, hfv, hcr⟩ =>
     ⟨Rules.Infer.weaken hext hinf, hfv, expr_constsResolve_mono hext hcr⟩
-  annotOk    := hc.annotOk.weaken hext
-  defeqOk    := hc.defeqOk.weaken hext
-  lvlEquivOk := hc.lvlEquivOk
-  constTyOk  := hc.constTyOk.mono fun _ _ _ _ ⟨ci, hf, ht, heq, hcr⟩ =>
+  annotOk         := hc.annotOk.weaken hext
+  defeqOk         := hc.defeqOk.weaken hext
+  lvlEquivOk      := hc.lvlEquivOk
+  constTyOk       := hc.constTyOk.mono fun _ _ _ _ ⟨ci, hf, ht, heq, hcr⟩ =>
     ⟨ci, hext.find hf, ht, heq, expr_constsResolve_mono hext hcr⟩
-  constValOk := hc.constValOk.mono fun _ _ _ _ ⟨cv, val, hint, hf, heq, hcr⟩ =>
+  constValOk      := hc.constValOk.mono fun _ _ _ _ ⟨cv, val, hint, hf, heq, hcr⟩ =>
     ⟨cv, val, hint, hext.find hf, heq, expr_constsResolve_mono hext hcr⟩
-  ruleBodyOk := hc.ruleBodyOk.mono fun _ _ _ _ _ ⟨cv, mI, rP, rules, rl, hf, hrl, heq, hcr⟩ =>
+  ruleBodyOk      := hc.ruleBodyOk.mono fun _ _ _ _ _ ⟨cv, mI, rP, rules, rl, hf, hrl, heq, hcr⟩ =>
     ⟨cv, mI, rP, rules, rl, hext.find hf, hrl, heq, expr_constsResolve_mono hext hcr⟩
-  substOk    := hc.substOk
-  internOk   := hc.internOk
+  substOk         := hc.substOk
+  internOk        := hc.internOk
 
 theorem CheckCache.Ok.bumpIntern {md : Mode} {env : Env md} {c : CheckCache md}
-    (hc : c.Ok env) : c.bumpIntern.Ok env :=
-  hc
+    (hc : c.Ok env) : c.bumpIntern.Ok env := by
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk,
+    InternCache.bump_wf hc.internOk⟩
 
 theorem CheckCache.Ok.setWhnfCore {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : RedCacheRel env e v) :
     (c.setWhnfCore e v).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨ExprCache.set_sound hc.whnfCoreOk he hv hp, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
-    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨ExprCache.set_sound hc.whnfCoreOk he hv hp, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk,
+    hc.inferIOOk, hc.annotOk, hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk,
+    hc.ruleBodyOk, hc.substOk, hc.internOk⟩
+
+theorem CheckCache.Ok.setWhnfCoreCheap {md : Mode} {env : Env md} {c : CheckCache md}
+    (hc : c.Ok env) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : RedCacheRel env e v) :
+    (c.setWhnfCoreCheap e v).Ok env := by
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, ExprCache.set_sound hc.whnfCoreCheapOk he hv hp, hc.whnfOk, hc.inferOk,
+    hc.inferIOOk, hc.annotOk, hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk,
+    hc.ruleBodyOk, hc.substOk, hc.internOk⟩
+
+theorem CheckCache.exprCacheSetList_sound {md : Mode} {P : HExpr md → HExpr md → Prop}
+    {v : HExpr md} (hv : v.Wf) :
+    ∀ {ks : List (HExpr md)} {m : ExprCache md},
+      m.Sound P → (∀ k ∈ ks, k.Wf ∧ P k v) →
+      (CheckCache.exprCacheSetList v ks m).Sound P
+  | [], _, hm, _ => hm
+  | k :: ks, m, hm, hall => by
+    unfold CheckCache.exprCacheSetList
+    have ⟨hk, hp⟩ := hall k (List.mem_cons_self ..)
+    exact CheckCache.exprCacheSetList_sound hv (ExprCache.set_sound hm hk hv hp)
+      (fun x hx => hall x (List.mem_cons_of_mem _ hx))
+
+theorem CheckCache.Ok.storeWhnfCoreChain {md : Mode} {env : Env md} {c : CheckCache md}
+    (hc : c.Ok env) {pend pendC : List (HExpr md)} {v : HExpr md} (hv : v.Wf)
+    (hp : ∀ k ∈ pend, k.Wf ∧ RedCacheRel env k v)
+    (hpC : ∀ k ∈ pendC, k.Wf ∧ RedCacheRel env k v) :
+    (c.storeWhnfCoreChain pend pendC v).Ok env := by
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨CheckCache.exprCacheSetList_sound hv hc.whnfCoreOk hp,
+    CheckCache.exprCacheSetList_sound hv hc.whnfCoreCheapOk hpC,
+    hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk, hc.lvlEquivOk,
+    hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
+
+theorem CheckCache.Ok.storeWhnfChain {md : Mode} {env : Env md} {c : CheckCache md}
+    (hc : c.Ok env) {pend : List (HExpr md)} {v : HExpr md} (hv : v.Wf)
+    (hp : ∀ k ∈ pend, k.Wf ∧ RedCacheRel env k v) :
+    (c.storeWhnfChain pend v).Ok env := by
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk,
+    CheckCache.exprCacheSetList_sound hv hc.whnfOk hp,
+    hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk, hc.lvlEquivOk,
+    hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
 theorem CheckCache.Ok.setWhnf {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : RedCacheRel env e v) :
     (c.setWhnf e v).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, ExprCache.set_sound hc.whnfOk he hv hp, hc.inferOk, hc.inferIOOk, hc.annotOk,
-    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, ExprCache.set_sound hc.whnfOk he hv hp, hc.inferOk,
+    hc.inferIOOk, hc.annotOk, hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk,
+    hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
 theorem CheckCache.Ok.setInfer {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : InferCacheRel env .full e v) :
     (c.setInfer e v).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, ExprCache.set_sound hc.inferOk he hv hp, hc.inferIOOk, hc.annotOk,
-    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, ExprCache.set_sound hc.inferOk he hv hp,
+    hc.inferIOOk, hc.annotOk, hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk,
+    hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
 theorem CheckCache.Ok.setInferIO {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : InferCacheRel env .io e v) :
     (c.setInferIO e v).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, ExprCache.set_sound hc.inferIOOk he hv hp, hc.annotOk,
-    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk,
+    ExprCache.set_sound hc.inferIOOk he hv hp, hc.annotOk, hc.defeqOk, hc.lvlEquivOk,
+    hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
 theorem CheckCache.Ok.setAnnot {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {e v : HExpr md} {ch : Bool} (he : e.Wf) (hv : v.Wf)
@@ -2825,8 +3327,8 @@ theorem CheckCache.Ok.setAnnot {md : Mode} {env : Env md} {c : CheckCache md}
     (hfv : fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr)
     (hcr : v.toExpr.constsResolve env = true) (hch : ch = false → v = e) :
     (c.setAnnot e v ch).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
     AnnotCache.set_sound hc.annotOk he hv han hfv hcr hch,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
@@ -2835,8 +3337,8 @@ theorem CheckCache.Ok.setDefeq {md : Mode} {env : Env md} {c : CheckCache md}
     (hde : res = true →
       Rules.DefEq env (max (fvarBoundDeep a.toExpr) (fvarBoundDeep b.toExpr)) a.toExpr b.toExpr) :
     (c.setDefeq a b res).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     DefEqCache.set_sound hc.defeqOk ha hb hde,
     hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
@@ -2844,37 +3346,37 @@ theorem CheckCache.Ok.setLvlEquiv {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {u v : Level} {res : Bool}
     (heq : res = true → ∀ φ : LevelParam → Nat, Level.eval φ u = Level.eval φ v) :
     (c.setLvlEquiv u v res).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
-    LvlEquivCache.set_sound hc.lvlEquivOk heq,
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    hc.defeqOk, LvlEquivCache.set_sound hc.lvlEquivOk heq,
     hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
 theorem CheckCache.Ok.setConstTy {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {k : Key md} {us : List Level} {v : HExpr md}
     (hv : v.Wf) (hp : ConstTyRel env k us v) :
     (c.setConstTy k us v).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
-    hc.lvlEquivOk, ConstInstCache.set_sound hc.constTyOk hv hp, hc.constValOk, hc.ruleBodyOk,
-    hc.substOk, hc.internOk⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    hc.defeqOk, hc.lvlEquivOk, ConstInstCache.set_sound hc.constTyOk hv hp, hc.constValOk,
+    hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
 theorem CheckCache.Ok.setConstVal {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {k : Key md} {us : List Level} {v : HExpr md}
     (hv : v.Wf) (hp : ConstValRel env k us v) :
     (c.setConstVal k us v).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
-    hc.lvlEquivOk, hc.constTyOk, ConstInstCache.set_sound hc.constValOk hv hp, hc.ruleBodyOk,
-    hc.substOk, hc.internOk⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, ConstInstCache.set_sound hc.constValOk hv hp,
+    hc.ruleBodyOk, hc.substOk, hc.internOk⟩
 
 theorem CheckCache.Ok.setRuleBody {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {rk ck : Key md} {us : List Level} {v : HExpr md}
     (hv : v.Wf) (hp : RuleBodyRel env rk ck us v) :
     (c.setRuleBody rk ck us v).Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
-    hc.lvlEquivOk, hc.constTyOk, hc.constValOk, RuleBodyCache.set_sound hc.ruleBodyOk hv hp,
-    hc.substOk, hc.internOk⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk,
+    RuleBodyCache.set_sound hc.ruleBodyOk hv hp, hc.substOk, hc.internOk⟩
 
 /-! ### 6.1 Depth-lifting helpers for cache hits (`fvarBoundDeep ≤ k ≤ depth`) -/
 
@@ -3489,10 +3991,10 @@ theorem CheckCache.inst1C_spec {md : Mode} {env : Env md} {c : CheckCache md}
       | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
         exact ⟨he, rfl, hc⟩
       | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | proj _ _ _ _ _ =>
-        rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+        rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
         have hop0 := sm.bump_opOk (Inst1Op v) hc.substOk
         obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ := hInst1MemoGo_spec hv d he hop0 hc.internOk
-        exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+        exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
           hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hic'⟩⟩
 
 /-! ### 7.2 `CheckCache.intern*C` and `mkAppNC` specs -/
@@ -3500,44 +4002,44 @@ theorem CheckCache.inst1C_spec {md : Mode} {env : Env md} {c : CheckCache md}
 theorem CheckCache.internAppC_spec {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {f a : HExpr md} (hf : f.Wf) (ha : a.Wf) :
     (c.internAppC f a).val = HExpr.mkApp f a ∧ (c.internAppC f a).cache.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
   obtain ⟨hval, hic'⟩ := ic.internApp_spec hc.internOk hf ha
-  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
 theorem CheckCache.internLamC_spec {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {ty b : HExpr md} (bm : BinderMeta) (hty : ty.Wf) (hb : b.Wf) :
     (c.internLamC ty b bm).val = HExpr.mkLam ty b bm ∧ (c.internLamC ty b bm).cache.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
   obtain ⟨hval, hic'⟩ := ic.internLam_spec hc.internOk bm hty hb
-  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
 theorem CheckCache.internForallEC_spec {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {ty b : HExpr md} (bm : BinderMeta) (hty : ty.Wf) (hb : b.Wf) :
     (c.internForallEC ty b bm).val = HExpr.mkForallE ty b bm ∧
     (c.internForallEC ty b bm).cache.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
   obtain ⟨hval, hic'⟩ := ic.internForallE_spec hc.internOk bm hty hb
-  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
 theorem CheckCache.internProjC_spec {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) (s : Key md) (i : Nat) {sub : HExpr md} (hsub : sub.Wf) :
     (c.internProjC s i sub).val = HExpr.mkProj s i sub ∧
     (c.internProjC s i sub).cache.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
   obtain ⟨hval, hic'⟩ := ic.internProj_spec hc.internOk s i hsub
-  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
 theorem CheckCache.internFVarC_spec {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) (idx : Nat) {ty : HExpr md} (hty : ty.Wf) :
     (c.internFVarC idx ty).val = HExpr.mkFVar idx ty ∧
     (c.internFVarC idx ty).cache.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
   obtain ⟨hval, hic'⟩ := ic.internFVar_spec hc.internOk idx hty
-  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  exact ⟨hval, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
 theorem CheckCache.mkAppNGo_spec {md : Mode} :
@@ -3564,9 +4066,9 @@ theorem CheckCache.mkAppNC_spec {md : Mode} {env : Env md} {c : CheckCache md}
   cases args with
   | nil => exact ⟨hf, rfl, hc⟩
   | cons a rest =>
-    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
     obtain ⟨hwf, hto, hic'⟩ := CheckCache.mkAppNGo_spec hf hargs hc.internOk
-    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
       hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
 theorem hArrRevPrefixToList_spec {md : Mode} (argsRev : Array (HExpr md)) :
@@ -3603,6 +4105,29 @@ theorem hArrRevTakeFwdToList_eq {md : Mode} (argsRev : Array (HExpr md)) (need :
   rw [hArrRevPrefixToList_spec argsRev need (argsRev.size - need) [] (by omega)]
   simp only [List.append_nil]
   rw [List.take_reverse, Array.length_toList, List.take_of_length_le (by rw [List.length_drop, Array.length_toList]; omega)]
+
+theorem hArrSliceToListGo_spec {md : Mode} (arr : Array (HExpr md)) (base : Nat) :
+    ∀ (rem : Nat) (acc : List (HExpr md)), base + rem ≤ arr.size →
+      hArrSliceToListGo arr base rem acc = (arr.toList.drop base).take rem ++ acc
+  | 0, acc, _ => by simp [hArrSliceToListGo]
+  | rem + 1, acc, hle => by
+    unfold hArrSliceToListGo
+    have hlt : base + rem < arr.size := by omega
+    have hgd : arr.getD (base + rem) HExpr.dummy =
+        arr.toList[base + rem]'(by rw [Array.length_toList]; exact hlt) := by
+      simp [Array.getD, hlt]
+    rw [hgd, hArrSliceToListGo_spec arr base rem _ (by omega)]
+    have htake : (arr.toList.drop base).take (rem + 1) =
+        (arr.toList.drop base).take rem ++ [arr.toList[base + rem]'(by rw [Array.length_toList]; exact hlt)] := by
+      rw [List.take_succ_eq_append_getElem (by rw [List.length_drop, Array.length_toList]; omega),
+        List.getElem_drop]
+    rw [htake, List.append_assoc, List.singleton_append]
+
+theorem hArrSliceToList_eq {md : Mode} (arr : Array (HExpr md)) (base count : Nat)
+    (hle : base + count ≤ arr.size) :
+    hArrSliceToList arr base count = (arr.toList.drop base).take count := by
+  unfold hArrSliceToList
+  rw [hArrSliceToListGo_spec arr base count [] hle, List.append_nil]
 
 theorem CheckCache.mkAppNArrRevGo_spec {md : Mode} (argsRev : Array (HExpr md))
     (hargs : ∀ a ∈ argsRev.toList, a.Wf) :
@@ -3645,12 +4170,12 @@ theorem CheckCache.mkAppNArrRevC_spec {md : Mode} {env : Env md} {c : CheckCache
     have hsz : argsRev.toList = [] := List.eq_nil_of_length_eq_zero (by rw [Array.length_toList]; exact Nat.eq_of_beq_eq_true h0)
     rw [hsz]; exact ⟨hf, rfl, hc⟩
   · rw [ite_eq_right h0]
-    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
     obtain ⟨hwf, hto, hic'⟩ := CheckCache.mkAppNArrRevGo_spec argsRev hargs argsRev.size (Nat.le_refl _) hf hc.internOk
     have htk : argsRev.toList.take argsRev.size = argsRev.toList :=
       List.take_of_length_le (by rw [Array.length_toList]; exact Nat.le_refl _)
     rw [htk] at hto
-    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
       hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
 
 theorem CheckCache.mkAppNArrRevDropC_spec {md : Mode} {env : Env md} {c : CheckCache md}
@@ -3668,13 +4193,71 @@ theorem CheckCache.mkAppNArrRevDropC_spec {md : Mode} {env : Env md} {c : CheckC
       have := Nat.eq_of_beq_eq_true h0; omega
     rw [List.drop_of_length_le hsub]; exact ⟨hf, rfl, hc⟩
   · rw [ite_eq_right h0]
-    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
     obtain ⟨hwf, hto, hic'⟩ := CheckCache.mkAppNArrRevGo_spec argsRev hargs (argsRev.size - need) (Nat.sub_le _ _) hf hc.internOk
     have htk : (argsRev.toList.take (argsRev.size - need)).reverse = argsRev.toList.reverse.drop need := by
       rw [List.drop_reverse, Array.length_toList]
     rw [htk] at hto
-    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
       hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic'⟩⟩
+
+theorem hPeelBetaNeverArrGo_eq {md : Mode} :
+    ∀ (e : HExpr md) (subsRev args : List (HExpr md)),
+      let bp := hPeelBetaNever e subsRev args
+      let ba := hPeelBetaNeverArrGo e args.length subsRev.length
+      ba.expr = bp.expr ∧
+      ba.consumed = bp.subsRev.length ∧
+      subsRev.length ≤ bp.subsRev.length ∧
+      bp.subsRev.length ≤ subsRev.length + args.length ∧
+      bp.subsRev = (args.take (bp.subsRev.length - subsRev.length)).reverse ++ subsRev ∧
+      bp.rest = args.drop (bp.subsRev.length - subsRev.length)
+  | e, subsRev, [] => by
+    simp [hPeelBetaNever, hPeelBetaNeverArrGo]
+  | e, subsRev, arg :: rest => by
+    cases e with
+    | lam h m ty body mb =>
+      unfold hPeelBetaNever hPeelBetaNeverArrGo
+      dsimp only [List.length_cons]
+      by_cases hnev : mb.pw.isNever = true
+      · rw [ite_eq_left hnev, ite_eq_left hnev]
+        cases rest with
+        | nil =>
+          simp [hPeelBetaNeverArrGo]
+        | cons arg2 rest2 =>
+          dsimp only
+          have ih := hPeelBetaNeverArrGo_eq body (arg :: subsRev) (arg2 :: rest2)
+          simp only [List.length_cons] at ih
+          obtain ⟨he, hc, hge, hle, hs, hr⟩ := ih
+          have hsub : (hPeelBetaNever body (arg :: subsRev) (arg2 :: rest2)).subsRev.length - subsRev.length =
+              ((hPeelBetaNever body (arg :: subsRev) (arg2 :: rest2)).subsRev.length - (subsRev.length + 1)) + 1 := by
+            omega
+          refine ⟨he, hc, by omega, by simp only [List.length_cons]; omega, ?_, ?_⟩
+          · rw [hsub, List.take_succ_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+            exact hs
+          · rw [hsub, List.drop_succ_cons]
+            exact hr
+      · rw [ite_eq_right hnev, ite_eq_right hnev]
+        simp
+    | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+    | app _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+      simp [hPeelBetaNever, hPeelBetaNeverArrGo]
+
+theorem hPeelBetaNeverArr_eq {md : Mode} (e : HExpr md) (argsRev : Array (HExpr md)) :
+    let bp := hPeelBetaNever e [] argsRev.toList.reverse
+    let ba := hPeelBetaNeverArr e argsRev.size
+    ba.expr = bp.expr ∧
+    ba.consumed = bp.subsRev.length ∧
+    ba.consumed ≤ argsRev.size ∧
+    bp.subsRev = (argsRev.toList.drop (argsRev.size - ba.consumed)).take ba.consumed ∧
+    bp.rest = argsRev.toList.reverse.drop ba.consumed := by
+  have h := hPeelBetaNeverArrGo_eq e [] argsRev.toList.reverse
+  simp only [List.length_reverse, Array.length_toList, List.length_nil, Nat.zero_add,
+    Nat.sub_zero, List.append_nil] at h
+  obtain ⟨he, hc, _, hle, hs, hr⟩ := h
+  refine ⟨he, hc, hc ▸ hle, ?_, hc ▸ hr⟩
+  rw [hs, ← hc, List.take_reverse, Array.length_toList, List.reverse_reverse,
+    List.take_of_length_le (by rw [List.length_drop, Array.length_toList]; omega)]
+  rfl
 
 /-! ### 7.3 `hAbstract1`, `hAbstractRange`, `hInstListClosed`, `hInstLevelParams` -/
 
@@ -3961,10 +4544,10 @@ theorem CheckCache.abstract1C_spec {md : Mode} {env : Env md} {c : CheckCache md
           have hne : idx ≠ d := fun h => heq (by rw [h]; exact Nat.beq_refl d)
           exact ⟨he, by simp [HExpr.toExpr, Expr.abstract1, hne], hc⟩
       | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | proj _ _ _ _ _ =>
-        rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+        rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
         have hop0 := sm.bump_opOk (Abs1Op d) hc.substOk
         obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ := hAbstract1MemoGo_spec d k he hop0 hc.internOk
-        exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+        exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
           hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hic'⟩⟩
 
 /-! ### 7.4 `hAbstractRange`, `hInstListClosed`, `hInstLevelParams`, `hAllLevelParamsDefined` -/
@@ -4294,10 +4877,10 @@ theorem CheckCache.abstractRangeC_spec {md : Mode} {env : Env md} {c : CheckCach
                 exact hcond (by simp [hb1, hb2])
               exact ⟨he, by simp [HExpr.toExpr, Expr.abstractRange, h3], hc⟩
           | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | proj _ _ _ _ _ =>
-            rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+            rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
             have hop0 := sm.bump_opOk (AbsRangeOp d k) hc.substOk
             obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ := hAbstractRangeMemoGo_spec d k ch he hop0 hc.internOk
-            exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+            exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
               hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hic'⟩⟩
 
 /-! ### 7.5 `hInstListClosed`, `hInstLevelParams`, `hAllLevelParamsDefined` -/
@@ -4506,7 +5089,7 @@ theorem hEqInstListClosed_sound {md : Mode} {vs : List (HExpr md)}
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
       rw [hexprEqFO_toExpr h, Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb]
     · rw [ite_eq_right hle] at h
-      by_cases hsh : hShouldInternMeta e.metaW = true
+      by_cases hsh : (!hIsSmallMeta e.metaW) = true
       · rw [ite_eq_left hsh] at h; exact nomatch h
       · rw [ite_eq_right hsh] at h
         exact hEqInstListClosedGo_sound hvsCl d he h
@@ -5205,10 +5788,389 @@ theorem CheckCache.instArrRevC_spec {md : Mode} {env : Env md} {c : CheckCache m
         | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
           dsimp only; exact ⟨he, by rw [Expr.instantiateList.eq_def]; rfl, hc⟩
         | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | proj _ _ _ _ _ =>
-          rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+          rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
           have hop0 := sm.bump_opOk (InstListOp fvs.toList.reverse) hc.substOk
           obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ := hInstArrClosedMemoGo_spec hWf hCl d he hop0 hc.internOk
-          exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+          exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+            hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hic'⟩⟩
+
+private theorem array_getD_range_eq {md : Mode} (argsRev : Array (HExpr md))
+    {base count rel : Nat} (hbound : base + count ≤ argsRev.size) (hlt : rel < count) :
+    argsRev.getD (base + rel) HExpr.dummy =
+      ((argsRev.toList.drop base).take count)[rel]'(by
+        rw [List.length_take, List.length_drop, Array.length_toList]; omega) := by
+  have hlt' : base + rel < argsRev.size := by omega
+  rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hlt', Option.getD_some]
+  rw [List.getElem_take, List.getElem_drop]
+  rfl
+
+private theorem instantiateList_bvar_arr_range_closed {md : Mode} {argsRev : Array (HExpr md)}
+    {base count : Nat} (hbound : base + count ≤ argsRev.size)
+    (hcl : ∀ v ∈ argsRev.toList, v.toExpr.bvarBound = 0) {d i : Nat} (hle : d ≤ i) :
+    (Expr.bvar (md := md) i).instantiateList
+        (((argsRev.toList.drop base).take count).map HExpr.toExpr) d =
+      let rel := i - d
+      if Nat.blt rel count then (argsRev.getD (base + rel) HExpr.dummy).toExpr
+      else .bvar (d + (rel - count)) := by
+  have hlen : ((argsRev.toList.drop base).take count).length = count := by
+    rw [List.length_take, List.length_drop, Array.length_toList]; omega
+  rw [Expr.instantiateList]
+  have hlt : ¬ (i < d) := by omega
+  rw [ite_eq_right hlt]
+  by_cases hrel : i - d < count
+  · have hblt : Nat.blt (i - d) count = true := Nat.ble_eq_true_of_le hrel
+    have hidx : i - d < (((argsRev.toList.drop base).take count).map HExpr.toExpr).length := by
+      rw [List.length_map, hlen]; exact hrel
+    rw [dite_eq_left hidx]
+    dsimp only
+    rw [ite_eq_left hblt, array_getD_range_eq argsRev hbound hrel, List.getElem_map]
+    have hmem : ((argsRev.toList.drop base).take count)[i - d]'(by rw [hlen]; exact hrel) ∈ argsRev.toList :=
+      List.mem_of_mem_drop (List.mem_of_mem_take (List.getElem_mem ..))
+    exact Expr.instantiateList_of_bvarBound_le _ _ d (by have := hcl _ hmem; omega)
+  · have hblt : ¬ (Nat.blt (i - d) count = true) := fun h => hrel (Nat.le_of_ble_eq_true h)
+    have hge : ¬ (i - d < (((argsRev.toList.drop base).take count).map HExpr.toExpr).length) := by
+      rw [List.length_map, hlen]; exact hrel
+    rw [dite_eq_right hge]
+    dsimp only
+    rw [ite_eq_right hblt]
+    congr 1; rw [List.length_map, hlen]; omega
+
+theorem hInstArrRevRangeGo_spec {md : Mode} {argsRev : Array (HExpr md)}
+    {base count : Nat} (hbound : base + count ≤ argsRev.size)
+    (hWf : ∀ v ∈ argsRev.toList, v.Wf) (hCl : ∀ v ∈ argsRev.toList, v.toExpr.bvarBound = 0) :
+    ∀ (d : Nat) {e : HExpr md}, e.Wf →
+      (CheckCache.hInstArrRevRangeGo argsRev base count d e).Wf ∧
+      (CheckCache.hInstArrRevRangeGo argsRev base count d e).toExpr =
+        e.toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d
+  | d, e, he => by
+    unfold CheckCache.hInstArrRevRangeGo
+    by_cases hle : Nat.ble e.bvarBound d = true
+    · rw [ite_eq_left hle]
+      have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
+      exact ⟨he, (Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb).symm⟩
+    · rw [ite_eq_right hle]
+      have hgt : d < e.toExpr.bvarBound := by
+        have : ¬ (e.bvarBound ≤ d) := fun h => hle (Nat.ble_eq_true_of_le h)
+        rw [he.bvarBound_eq] at this; omega
+      cases e with
+      | bvar _ _ i =>
+        dsimp only [HExpr.toExpr, Expr.bvarBound] at hgt ⊢
+        rw [instantiateList_bvar_arr_range_closed hbound hCl (by omega)]
+        dsimp only
+        by_cases hrel : Nat.blt (i - d) count = true
+        · rw [ite_eq_left hrel, ite_eq_left hrel]
+          have hlt : i - d < count := Nat.le_of_ble_eq_true hrel
+          rw [array_getD_range_eq argsRev hbound hlt]
+          exact ⟨hWf _ (List.mem_of_mem_drop (List.mem_of_mem_take (List.getElem_mem ..))), rfl⟩
+        · rw [ite_eq_right hrel, ite_eq_right hrel]
+          exact ⟨.bvar _, rfl⟩
+      | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
+        dsimp only; exact ⟨he, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | app _ _ f a =>
+        obtain ⟨hf, ha⟩ := he.inv_app
+        obtain ⟨hf1, hf2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d hf
+        obtain ⟨ha1, ha2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d ha
+        exact ⟨.app hf1 ha1, by simp [HExpr.toExpr, Expr.instantiateList, hf2, ha2]⟩
+      | lam _ _ ty b bm =>
+        obtain ⟨ht, hb⟩ := he.inv_lam
+        obtain ⟨ht1, ht2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d ht
+        obtain ⟨hb1, hb2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl (d + 1) hb
+        exact ⟨.lam bm ht1 hb1, by simp [HExpr.toExpr, Expr.instantiateList, ht2, hb2]⟩
+      | forallE _ _ ty b bm =>
+        obtain ⟨ht, hb⟩ := he.inv_forallE
+        obtain ⟨ht1, ht2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d ht
+        obtain ⟨hb1, hb2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl (d + 1) hb
+        exact ⟨.forallE bm ht1 hb1, by simp [HExpr.toExpr, Expr.instantiateList, ht2, hb2]⟩
+      | letE _ _ ty val b lm =>
+        obtain ⟨ht, hval, hb⟩ := he.inv_letE
+        obtain ⟨ht1, ht2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d ht
+        obtain ⟨hval1, hval2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d hval
+        obtain ⟨hb1, hb2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl (d + 1) hb
+        exact ⟨.letE lm ht1 hval1 hb1, by simp [HExpr.toExpr, Expr.instantiateList, ht2, hval2, hb2]⟩
+      | proj _ _ s i sub =>
+        obtain ⟨hs1, hs2⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d he.inv_proj
+        exact ⟨.proj s i hs1, by simp [HExpr.toExpr, Expr.instantiateList, hs2]⟩
+
+theorem hInstArrRevRangeMemoGo_spec {md : Mode} {argsRev : Array (HExpr md)}
+    {base count : Nat} (hbound : base + count ≤ argsRev.size)
+    (hWf : ∀ v ∈ argsRev.toList, v.Wf) (hCl : ∀ v ∈ argsRev.toList, v.toExpr.bvarBound = 0) :
+    ∀ (d : Nat) {e : HExpr md} {sm : SubstMemo md} {ic : InternCache md},
+      e.Wf → sm.OpOk (InstListOp ((argsRev.toList.drop base).take count)) → ic.Wf →
+      let r := CheckCache.hInstArrRevRangeMemoGo argsRev base count d e sm ic
+      InstListOp ((argsRev.toList.drop base).take count) e d r.val r.changed ∧
+      r.memo.OpOk (InstListOp ((argsRev.toList.drop base).take count)) ∧ r.intern.Wf
+  | d, e, sm, ic, he, hsm, hic => by
+    unfold CheckCache.hInstArrRevRangeMemoGo
+    by_cases hle : Nat.ble e.bvarBound d = true
+    · rw [ite_eq_left hle]
+      have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
+      exact ⟨⟨he, (Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb).symm, fun _ => rfl⟩, hsm, hic⟩
+    · rw [ite_eq_right hle]
+      by_cases hsmMeta : hIsSmallMeta e.metaW = true
+      · rw [ite_eq_left hsmMeta]
+        obtain ⟨hwf, hto⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d he
+        exact ⟨⟨hwf, hto, fun h => nomatch h⟩, hsm, hic⟩
+      rw [ite_eq_right hsmMeta]
+      cases e with
+      | bvar _ _ i =>
+        dsimp only
+        by_cases hlt : Nat.blt i d = true
+        · rw [ite_eq_left hlt]
+          have hid : i < d := Nat.le_of_ble_eq_true hlt
+          exact ⟨⟨he, by simp [HExpr.toExpr, Expr.instantiateList, hid], fun _ => rfl⟩, hsm, hic⟩
+        · rw [ite_eq_right hlt]
+          have hge : d ≤ i := by
+            have : ¬ (i < d) := fun h => hlt (Nat.ble_eq_true_of_le h)
+            omega
+          have hto := instantiateList_bvar_arr_range_closed hbound hCl hge
+          dsimp only at hto ⊢
+          by_cases hrel : Nat.blt (i - d) count = true
+          · rw [ite_eq_left hrel] at hto ⊢
+            have hrlt : i - d < count := Nat.le_of_ble_eq_true hrel
+            exact ⟨⟨by rw [array_getD_range_eq argsRev hbound hrlt]; exact hWf _ (List.mem_of_mem_drop (List.mem_of_mem_take (List.getElem_mem ..))),
+              hto.symm, fun h => nomatch h⟩, hsm, hic⟩
+          · rw [ite_eq_right hrel] at hto ⊢
+            exact ⟨⟨.bvar _, hto.symm, fun h => nomatch h⟩, hsm, hic⟩
+      | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
+        dsimp only; exact ⟨⟨he, by rw [Expr.instantiateList.eq_def]; rfl, fun _ => rfl⟩, hsm, hic⟩
+      | app h m f a =>
+        dsimp only
+        cases hhit : sm.getHitSized (.app h m f a) d with
+        | hit val ch => exact ⟨sm.getHitSized_opOk hsm he hhit, hsm, hic⟩
+        | miss =>
+          obtain ⟨hf, ha⟩ := he.inv_app
+          have h1 := hInstArrRevRangeMemoGo_spec hbound hWf hCl d hf hsm hic
+          cases hr1 : CheckCache.hInstArrRevRangeMemoGo argsRev base count d f sm ic with
+          | mk f' chF sm1 ic1 =>
+            rw [hr1] at h1; dsimp only at h1; obtain ⟨⟨hfWf, hfTo, hfCh⟩, hsm1, hic1⟩ := h1
+            have h2 := hInstArrRevRangeMemoGo_spec hbound hWf hCl d ha hsm1 hic1
+            cases hr2 : CheckCache.hInstArrRevRangeMemoGo argsRev base count d a sm1 ic1 with
+            | mk a' chA sm2 ic2 =>
+              rw [hr2] at h2; dsimp only at h2; obtain ⟨⟨haWf, haTo, haCh⟩, hsm2, hic2⟩ := h2
+              dsimp only
+              by_cases hnc : (!chF && !chA) = true
+              · rw [ite_eq_left hnc]
+                simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnc
+                have hfEq := hfCh hnc.1; have haEq := haCh hnc.2
+                have hto : (HExpr.app h m f a).toExpr =
+                    (HExpr.app h m f a).toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d := by
+                  rw [hfEq] at hfTo; rw [haEq] at haTo
+                  simp only [HExpr.toExpr, Expr.instantiateList, ← hfTo, ← haTo]
+                have hop : InstListOp ((argsRev.toList.drop base).take count) (.app h m f a) d (.app h m f a) false := ⟨he, hto, fun _ => rfl⟩
+                exact ⟨hop, SubstMemo.setFlagSized_opOk hsm2 he hop, hic2⟩
+              · rw [ite_eq_right hnc]
+                have hi := InternCache.internApp_spec hic2 hfWf haWf
+                cases hres : ic2.internApp f' a' with
+                | mk res ic3 =>
+                  rw [hres] at hi; dsimp only at hi; obtain ⟨hvalEq, hic3⟩ := hi
+                  have hop : InstListOp ((argsRev.toList.drop base).take count) (.app h m f a) d res true := by
+                    rw [hvalEq]
+                    exact ⟨.app hfWf haWf, by simp [HExpr.toExpr, Expr.instantiateList, hfTo, haTo], fun h => nomatch h⟩
+                  exact ⟨hop, SubstMemo.setFlagSized_opOk hsm2 he hop, hic3⟩
+      | lam h m ty b bm =>
+        dsimp only
+        cases hhit : sm.getHitSized (.lam h m ty b bm) d with
+        | hit val ch => exact ⟨sm.getHitSized_opOk hsm he hhit, hsm, hic⟩
+        | miss =>
+          obtain ⟨ht, hb⟩ := he.inv_lam
+          have h1 := hInstArrRevRangeMemoGo_spec hbound hWf hCl d ht hsm hic
+          cases hr1 : CheckCache.hInstArrRevRangeMemoGo argsRev base count d ty sm ic with
+          | mk ty' chT sm1 ic1 =>
+            rw [hr1] at h1; dsimp only at h1; obtain ⟨⟨htWf, htTo, htCh⟩, hsm1, hic1⟩ := h1
+            have h2 := hInstArrRevRangeMemoGo_spec hbound hWf hCl (d + 1) hb hsm1 hic1
+            cases hr2 : CheckCache.hInstArrRevRangeMemoGo argsRev base count (d + 1) b sm1 ic1 with
+            | mk b' chB sm2 ic2 =>
+              rw [hr2] at h2; dsimp only at h2; obtain ⟨⟨hbWf, hbTo, hbCh⟩, hsm2, hic2⟩ := h2
+              dsimp only
+              by_cases hnc : (!chT && !chB) = true
+              · rw [ite_eq_left hnc]
+                simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnc
+                have htEq := htCh hnc.1; have hbEq := hbCh hnc.2
+                have hto : (HExpr.lam h m ty b bm).toExpr =
+                    (HExpr.lam h m ty b bm).toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d := by
+                  rw [htEq] at htTo; rw [hbEq] at hbTo
+                  simp only [HExpr.toExpr, Expr.instantiateList, ← htTo, ← hbTo]
+                have hop : InstListOp ((argsRev.toList.drop base).take count) (.lam h m ty b bm) d (.lam h m ty b bm) false := ⟨he, hto, fun _ => rfl⟩
+                exact ⟨hop, SubstMemo.setFlagSized_opOk hsm2 he hop, hic2⟩
+              · rw [ite_eq_right hnc]
+                have hi := InternCache.internLam_spec hic2 bm htWf hbWf
+                cases hres : ic2.internLam ty' b' bm with
+                | mk res ic3 =>
+                  rw [hres] at hi; dsimp only at hi; obtain ⟨hvalEq, hic3⟩ := hi
+                  have hop : InstListOp ((argsRev.toList.drop base).take count) (.lam h m ty b bm) d res true := by
+                    rw [hvalEq]
+                    exact ⟨.lam bm htWf hbWf, by simp [HExpr.toExpr, Expr.instantiateList, htTo, hbTo], fun h => nomatch h⟩
+                  exact ⟨hop, SubstMemo.setFlagSized_opOk hsm2 he hop, hic3⟩
+      | forallE h m ty b bm =>
+        dsimp only
+        cases hhit : sm.getHitSized (.forallE h m ty b bm) d with
+        | hit val ch => exact ⟨sm.getHitSized_opOk hsm he hhit, hsm, hic⟩
+        | miss =>
+          obtain ⟨ht, hb⟩ := he.inv_forallE
+          have h1 := hInstArrRevRangeMemoGo_spec hbound hWf hCl d ht hsm hic
+          cases hr1 : CheckCache.hInstArrRevRangeMemoGo argsRev base count d ty sm ic with
+          | mk ty' chT sm1 ic1 =>
+            rw [hr1] at h1; dsimp only at h1; obtain ⟨⟨htWf, htTo, htCh⟩, hsm1, hic1⟩ := h1
+            have h2 := hInstArrRevRangeMemoGo_spec hbound hWf hCl (d + 1) hb hsm1 hic1
+            cases hr2 : CheckCache.hInstArrRevRangeMemoGo argsRev base count (d + 1) b sm1 ic1 with
+            | mk b' chB sm2 ic2 =>
+              rw [hr2] at h2; dsimp only at h2; obtain ⟨⟨hbWf, hbTo, hbCh⟩, hsm2, hic2⟩ := h2
+              dsimp only
+              by_cases hnc : (!chT && !chB) = true
+              · rw [ite_eq_left hnc]
+                simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnc
+                have htEq := htCh hnc.1; have hbEq := hbCh hnc.2
+                have hto : (HExpr.forallE h m ty b bm).toExpr =
+                    (HExpr.forallE h m ty b bm).toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d := by
+                  rw [htEq] at htTo; rw [hbEq] at hbTo
+                  simp only [HExpr.toExpr, Expr.instantiateList, ← htTo, ← hbTo]
+                have hop : InstListOp ((argsRev.toList.drop base).take count) (.forallE h m ty b bm) d (.forallE h m ty b bm) false := ⟨he, hto, fun _ => rfl⟩
+                exact ⟨hop, SubstMemo.setFlagSized_opOk hsm2 he hop, hic2⟩
+              · rw [ite_eq_right hnc]
+                have hi := InternCache.internForallE_spec hic2 bm htWf hbWf
+                cases hres : ic2.internForallE ty' b' bm with
+                | mk res ic3 =>
+                  rw [hres] at hi; dsimp only at hi; obtain ⟨hvalEq, hic3⟩ := hi
+                  have hop : InstListOp ((argsRev.toList.drop base).take count) (.forallE h m ty b bm) d res true := by
+                    rw [hvalEq]
+                    exact ⟨.forallE bm htWf hbWf, by simp [HExpr.toExpr, Expr.instantiateList, htTo, hbTo], fun h => nomatch h⟩
+                  exact ⟨hop, SubstMemo.setFlagSized_opOk hsm2 he hop, hic3⟩
+      | letE h m ty val b lm =>
+        dsimp only
+        cases hhit : sm.getHitSized (.letE h m ty val b lm) d with
+        | hit val' ch => exact ⟨sm.getHitSized_opOk hsm he hhit, hsm, hic⟩
+        | miss =>
+          obtain ⟨ht, hval, hb⟩ := he.inv_letE
+          have h1 := hInstArrRevRangeMemoGo_spec hbound hWf hCl d ht hsm hic
+          cases hr1 : CheckCache.hInstArrRevRangeMemoGo argsRev base count d ty sm ic with
+          | mk ty' chT sm1 ic1 =>
+            rw [hr1] at h1; dsimp only at h1; obtain ⟨⟨htWf, htTo, htCh⟩, hsm1, hic1⟩ := h1
+            have h2 := hInstArrRevRangeMemoGo_spec hbound hWf hCl d hval hsm1 hic1
+            cases hr2 : CheckCache.hInstArrRevRangeMemoGo argsRev base count d val sm1 ic1 with
+            | mk val' chV sm2 ic2 =>
+              rw [hr2] at h2; dsimp only at h2; obtain ⟨⟨hvalWf, hvalTo, hvalCh⟩, hsm2, hic2⟩ := h2
+              have h3 := hInstArrRevRangeMemoGo_spec hbound hWf hCl (d + 1) hb hsm2 hic2
+              cases hr3 : CheckCache.hInstArrRevRangeMemoGo argsRev base count (d + 1) b sm2 ic2 with
+              | mk b' chB sm3 ic3 =>
+                rw [hr3] at h3; dsimp only at h3; obtain ⟨⟨hbWf, hbTo, hbCh⟩, hsm3, hic3⟩ := h3
+                dsimp only
+                by_cases hnc : (!chT && !chV && !chB) = true
+                · rw [ite_eq_left hnc]
+                  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnc
+                  have htEq := htCh hnc.1.1; have hvalEq := hvalCh hnc.1.2; have hbEq := hbCh hnc.2
+                  have hto : (HExpr.letE h m ty val b lm).toExpr =
+                      (HExpr.letE h m ty val b lm).toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d := by
+                    rw [htEq] at htTo; rw [hvalEq] at hvalTo; rw [hbEq] at hbTo
+                    simp only [HExpr.toExpr, Expr.instantiateList, ← htTo, ← hvalTo, ← hbTo]
+                  have hop : InstListOp ((argsRev.toList.drop base).take count) (.letE h m ty val b lm) d (.letE h m ty val b lm) false := ⟨he, hto, fun _ => rfl⟩
+                  exact ⟨hop, SubstMemo.setFlagSized_opOk hsm3 he hop, hic3⟩
+                · rw [ite_eq_right hnc]
+                  have hi := InternCache.internLetE_spec hic3 lm htWf hvalWf hbWf
+                  cases hres : ic3.internLetE ty' val' b' lm with
+                  | mk res ic4 =>
+                    rw [hres] at hi; dsimp only at hi; obtain ⟨hvalEq, hic4⟩ := hi
+                    have hop : InstListOp ((argsRev.toList.drop base).take count) (.letE h m ty val b lm) d res true := by
+                      rw [hvalEq]
+                      exact ⟨.letE lm htWf hvalWf hbWf,
+                        by simp [HExpr.toExpr, Expr.instantiateList, htTo, hvalTo, hbTo], fun h => nomatch h⟩
+                    exact ⟨hop, SubstMemo.setFlagSized_opOk hsm3 he hop, hic4⟩
+      | proj h m s i sub =>
+        dsimp only
+        cases hhit : sm.getHitSized (.proj h m s i sub) d with
+        | hit val' ch => exact ⟨sm.getHitSized_opOk hsm he hhit, hsm, hic⟩
+        | miss =>
+          have h1 := hInstArrRevRangeMemoGo_spec hbound hWf hCl d he.inv_proj hsm hic
+          cases hr1 : CheckCache.hInstArrRevRangeMemoGo argsRev base count d sub sm ic with
+          | mk sub' chS sm1 ic1 =>
+            rw [hr1] at h1; dsimp only at h1; obtain ⟨⟨hsWf, hsTo, hsCh⟩, hsm1, hic1⟩ := h1
+            dsimp only
+            by_cases hnc : (!chS) = true
+            · rw [ite_eq_left hnc]
+              simp only [Bool.not_eq_true'] at hnc
+              have hsEq := hsCh hnc
+              have hto : (HExpr.proj h m s i sub).toExpr =
+                  (HExpr.proj h m s i sub).toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d := by
+                rw [hsEq] at hsTo; simp only [HExpr.toExpr, Expr.instantiateList, ← hsTo]
+              have hop : InstListOp ((argsRev.toList.drop base).take count) (.proj h m s i sub) d (.proj h m s i sub) false := ⟨he, hto, fun _ => rfl⟩
+              exact ⟨hop, SubstMemo.setFlagSized_opOk hsm1 he hop, hic1⟩
+            · rw [ite_eq_right hnc]
+              have hi := InternCache.internProj_spec hic1 s i hsWf
+              cases hres : ic1.internProj s i sub' with
+              | mk res ic2 =>
+                rw [hres] at hi; dsimp only at hi; obtain ⟨hvalEq, hic2⟩ := hi
+                have hop : InstListOp ((argsRev.toList.drop base).take count) (.proj h m s i sub) d res true := by
+                  rw [hvalEq]
+                  exact ⟨.proj s i hsWf, by simp [HExpr.toExpr, Expr.instantiateList, hsTo], fun h => nomatch h⟩
+                exact ⟨hop, SubstMemo.setFlagSized_opOk hsm1 he hop, hic2⟩
+
+theorem CheckCache.instArrRevRangeC_spec {md : Mode} {env : Env md} {c : CheckCache md}
+    (hc : c.Ok env) {e : HExpr md} {argsRev : Array (HExpr md)} {base count : Nat}
+    (hbound : base + count ≤ argsRev.size)
+    (he : e.Wf) (hWf : ∀ v ∈ argsRev.toList, v.Wf) (hCl : ∀ v ∈ argsRev.toList, v.toExpr.bvarBound = 0)
+    (d : Nat) :
+    let r := c.instArrRevRangeC e argsRev base count d
+    r.val.Wf ∧
+    r.val.toExpr = e.toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d ∧
+    r.cache.Ok env := by
+  unfold CheckCache.instArrRevRangeC
+  by_cases hskip : (Nat.beq count 0 || Nat.ble e.bvarBound d) = true
+  · rw [ite_eq_left hskip]
+    simp only [Bool.or_eq_true] at hskip
+    rcases hskip with h0 | hle
+    · have hc0 : count = 0 := Nat.eq_of_beq_eq_true h0
+      rw [hc0]; simp only [List.take_zero, List.map_nil]
+      exact ⟨he, (Expr.instantiateList_nil e.toExpr d).symm, hc⟩
+    · have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
+      exact ⟨he, (Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb).symm, hc⟩
+  · rw [ite_eq_right hskip]
+    by_cases h1 : Nat.beq count 1 = true
+    · rw [ite_eq_left h1]
+      have hc1 : count = 1 := Nat.eq_of_beq_eq_true h1
+      have hltB : base < argsRev.size := by omega
+      have hdrop : argsRev.toList.drop base =
+          argsRev.toList[base]'(by rw [Array.length_toList]; exact hltB) :: argsRev.toList.drop (base + 1) :=
+        List.drop_eq_getElem_cons (by rw [Array.length_toList]; exact hltB)
+      have hgd : argsRev.getD base HExpr.dummy = argsRev.toList[base]'(by rw [Array.length_toList]; exact hltB) := by
+        simp [Array.getD, hltB]
+      have hslice1 : (argsRev.toList.drop base).take count = [argsRev.getD base HExpr.dummy] := by
+        rw [hc1, hdrop, List.take_succ_cons, List.take_zero, hgd]
+      have hvWf : (argsRev.getD base HExpr.dummy).Wf := hgd ▸ hWf _ (List.getElem_mem ..)
+      obtain ⟨hwf, hto, hc'⟩ := c.inst1C_spec hc he hvWf d
+      rw [hslice1]; simp only [List.map_cons, List.map_nil]
+      exact ⟨hwf, hto.trans (expr_instantiateList_singleton _ e.toExpr d).symm, hc'⟩
+    · rw [ite_eq_right h1]
+      by_cases hsm : hIsSmallMeta e.metaW = true
+      · rw [ite_eq_left hsm]
+        obtain ⟨hwf, hto⟩ := hInstArrRevRangeGo_spec hbound hWf hCl d he
+        exact ⟨hwf, hto, hc⟩
+      · rw [ite_eq_right hsm]
+        cases e with
+        | bvar _ _ i =>
+          dsimp only
+          by_cases hlt : Nat.blt i d = true
+          · rw [ite_eq_left hlt]
+            have hid : i < d := Nat.le_of_ble_eq_true hlt
+            exact ⟨he, by simp [HExpr.toExpr, Expr.instantiateList, hid], hc⟩
+          · rw [ite_eq_right hlt]
+            have hge : d ≤ i := by
+              have : ¬ (i < d) := fun h => hlt (Nat.ble_eq_true_of_le h)
+              omega
+            have hto := instantiateList_bvar_arr_range_closed hbound hCl hge
+            dsimp only at hto ⊢
+            by_cases hrel : Nat.blt (i - d) count = true
+            · rw [ite_eq_left hrel] at hto ⊢
+              have hrlt : i - d < count := Nat.le_of_ble_eq_true hrel
+              exact ⟨by rw [array_getD_range_eq argsRev hbound hrlt]; exact hWf _ (List.mem_of_mem_drop (List.mem_of_mem_take (List.getElem_mem ..))),
+                hto.symm, hc⟩
+            · rw [ite_eq_right hrel] at hto ⊢
+              exact ⟨.bvar _, hto.symm, hc⟩
+        | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
+          dsimp only; exact ⟨he, by rw [Expr.instantiateList.eq_def]; rfl, hc⟩
+        | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | proj _ _ _ _ _ =>
+          rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+          have hop0 := sm.bump_opOk (InstListOp ((argsRev.toList.drop base).take count)) hc.substOk
+          obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ := hInstArrRevRangeMemoGo_spec hbound hWf hCl d he hop0 hc.internOk
+          exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
             hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hic'⟩⟩
 
 theorem CheckCache.instListClosedC_spec {md : Mode} {env : Env md} {c : CheckCache md}
@@ -5262,12 +6224,12 @@ theorem CheckCache.instListClosedC_spec {md : Mode} {env : Env md} {c : CheckCac
         | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
           dsimp only; exact ⟨he, by rw [Expr.instantiateList.eq_def]; rfl, hc⟩
         | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | proj _ _ _ _ _ =>
-          rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+          rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
           cases rest with
           | nil =>
             have hop0 := sm.bump_opOk (Inst1Op v) hc.substOk
             obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ := hInst1MemoGo_spec hvWf d he hop0 hc.internOk
-            exact ⟨hwf, hto.trans (expr_instantiateList_singleton v.toExpr _ d).symm, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
+            exact ⟨hwf, hto.trans (expr_instantiateList_singleton v.toExpr _ d).symm, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
               hc.annotOk, hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk,
               hsm'.1, hic'⟩⟩
           | cons v2 rest2 =>
@@ -5284,14 +6246,14 @@ theorem CheckCache.instListClosedC_spec {md : Mode} {env : Env md} {c : CheckCac
               obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ :=
                 hInstArrClosedMemoGo_spec hfvsWf hfvsCl d he hop0 hc.internOk
               rw [hfvsRev] at hto
-              exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
+              exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
                 hc.annotOk, hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk,
                 hsm'.1, hic'⟩⟩
             · rw [ite_eq_right hlong]
               have hop0 := sm.bump_opOk (InstListOp (v :: v2 :: rest2)) hc.substOk
               obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ :=
                 hInstListClosedMemoGo_spec hvsWf hvsCl d he hop0 hc.internOk
-              exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
+              exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk,
                 hc.annotOk, hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk,
                 hsm'.1, hic'⟩⟩
 
@@ -5671,10 +6633,10 @@ theorem CheckCache.instLevelParamsC_spec {md : Mode} {env : Env md} {c : CheckCa
           · rw [ite_eq_right heq]
             exact ⟨.const _ _, by simp [HExpr.toExpr, Expr.instantiateLevelParams, levelSubstListFO_eq], hc⟩
         | fvar _ _ _ _ | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | proj _ _ _ _ _ =>
-          rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+          rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
           have hop0 := sm.bump_opOk (InstLPOp (k :: ks') us) hc.substOk
           obtain ⟨⟨hwf, hto, _⟩, hsm', hic'⟩ := hInstLevelParamsMemoGo_spec (k :: ks') us he hop0 hc.internOk
-          exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+          exact ⟨hwf, hto, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
             hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hic'⟩⟩
 
 private theorem cf_levelParamsRangeFrom_spec :
@@ -6068,11 +7030,11 @@ theorem hWscopedC_sound {md : Mode} {env : Env md} {c : CheckCache md}
       exact ⟨fun _ => wscopedB_of_fvarBoundDeep_and_types hfv
         (exprFvarTypesWscoped_of_zero (he.fvarBound_eq ▸ Nat.eq_of_beq_eq_true h0)), hc⟩
     · rw [ite_eq_right h0]
-      rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+      rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
       have hop0 := sm.bump_opOk WscopedOp hc.substOk
       obtain ⟨hok, hsm'⟩ := hFvarTypesWscopedMemoGo_sound 0 he hop0
       exact ⟨fun ht => wscopedB_of_fvarBoundDeep_and_types hfv (hok ht),
-        ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
+        ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
          hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hc.internOk⟩⟩
   · simp only [hle, Bool.not_false, ↓reduceIte]
     exact ⟨(fun h => nomatch h), hc⟩
@@ -6545,9 +7507,9 @@ theorem hExprListWscopedC_sound {md : Mode} {env : Env md} {c : CheckCache md}
   by_cases hcl : hExprListAllFvarClosed es = true
   · rw [ite_eq_left hcl]; exact ⟨fun _ => hallClosed hes hcl, hc⟩
   · rw [ite_eq_right hcl]
-    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
     obtain ⟨hok, hsm'⟩ := hgo hes (sm.bump_opOk WscopedOp hc.substOk)
-    exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
+    exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
       hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.1, hc.internOk⟩⟩
 
 theorem hExprListFvarLeavesSubC_sound {md : Mode} {env : Env md} {c : CheckCache md}
@@ -6603,13 +7565,13 @@ theorem hExprListFvarLeavesSubC_sound {md : Mode} {env : Env md} {c : CheckCache
     by_cases ht0 : Nat.beq target.fvarBound 0 = true
     · rw [ite_eq_left ht0]; exact ⟨(fun h => nomatch h), hc⟩
     · rw [ite_eq_right ht0]
-      rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+      rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
       have hsm0 : sm.bump.BaseInv := (sm.bump_opOk (P := fun _ _ _ _ => True) hc.substOk).1
       obtain ⟨hleaves, hsm1⟩ := hCollectFvarLeavesMemoGo_sound target.toExpr 0 (acc := []) ht
         (fun _ h => h) (fun _ h => nomatch h) hsm0
       obtain ⟨hok, hsm2⟩ := hgoList hleaves hes
         (SubstMemo.bump_opOk (LeavesSubOp target.toExpr) hsm1)
-      exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
+      exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
         hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm2.1, hc.internOk⟩⟩
 
 /-! ## Section 8: `HConstInfo.Wf`, `HEnvAgree`, `FinalHCapsMatch`, and `FinalHEnvAgree` -/
@@ -6630,8 +7592,10 @@ theorem hExprListFvarLeavesSubC_sound {md : Mode} {env : Env md} {c : CheckCache
   | .defnInfo cv v _ => cv.type.Wf ∧ v.Wf
   | .thmInfo cv v => cv.type.Wf ∧ v.Wf
   | .indInfo cv _ => cv.type.Wf
-  | .ctorInfo cv _ _ => cv.type.Wf
-  | .recInfo cv _ _ rs => cv.type.Wf ∧ ∀ r ∈ rs, r.Wf
+  | .ctorInfo cv nP nF ind sn =>
+    cv.type.Wf ∧ ind = hCtorInduct? cv.type ∧ sn = hSlotsNever cv.type (nP + nF)
+  | .recInfo cv _ _ rs isK =>
+    (cv.type.Wf ∧ ∀ r ∈ rs, r.Wf) ∧ isK = hRecRulesIsK rs
   | .projInfo tbl => tbl.Wf
 
 @[expose] def HProjEntry.toProjEntry {md : Mode} (e : HProjEntry md) : ProjEntry md :=
@@ -6653,8 +7617,9 @@ theorem HProjTable.entry?_toProjEntry {md : Mode} (tbl : HProjTable md) (idx : N
 theorem HConstInfo.Wf.toConstantVal {md : Mode} {ci : HConstInfo md} (h : ci.Wf) :
     ci.toConstantVal.type.Wf := by
   cases ci with
-  | axiomInfo _ | indInfo _ _ | ctorInfo _ _ _ => exact h
-  | defnInfo _ _ _ | thmInfo _ _ | recInfo _ _ _ _ => exact h.1
+  | axiomInfo _ | indInfo _ _ => exact h
+  | defnInfo _ _ _ | thmInfo _ _ | ctorInfo _ _ _ _ _ => exact h.1
+  | recInfo _ _ _ _ _ => exact h.1.1
   | projInfo _ => exact .sort (.succ .zero)
 
 theorem HConstInfo.toConstInfo_toConstantVal {md : Mode} (ci : HConstInfo md) :
@@ -6786,7 +7751,7 @@ private theorem hNatZeroOk_eq {md : Mode} (o : Option (HConstInfo md)) :
   | none => rfl
   | some ci =>
     cases ci with
-    | ctorInfo cv _ _ => simp [FinalHEnv.hNatZeroOk, natZeroOk, HConstInfo.toConstInfo, HConstantVal.toConstantVal, hIsConstNil_eq]
+    | ctorInfo cv _ _ _ _ => simp [FinalHEnv.hNatZeroOk, natZeroOk, HConstInfo.toConstInfo, HConstantVal.toConstantVal, hIsConstNil_eq]
     | _ => rfl
 
 private theorem hNatSuccOk_eq {md : Mode} (o : Option (HConstInfo md)) :
@@ -6795,7 +7760,7 @@ private theorem hNatSuccOk_eq {md : Mode} (o : Option (HConstInfo md)) :
   | none => rfl
   | some ci =>
     cases ci with
-    | ctorInfo cv _ _ =>
+    | ctorInfo cv _ _ _ _ =>
       simp only [FinalHEnv.hNatSuccOk, natSuccOk, Option.map_some, HConstInfo.toConstInfo, HConstantVal.toConstantVal]
       cases cv.type with
       | forallE _ _ dom body _ =>
@@ -7035,7 +8000,7 @@ theorem punitReadyAt_eq {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : En
     | none => rfl
     | some hci2 =>
       cases hci2 with
-      | recInfo cv mI rP rs =>
+      | recInfo cv mI rP rs _ =>
         simp only [Option.map_some, HConstInfo.toConstInfo]
         cases rs with
         | nil => rfl
@@ -7045,7 +8010,7 @@ theorem punitReadyAt_eq {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : En
             dsimp only [HRecRule.toList, HRecRule.toRecRule]
             congr 1 <;> (rw [Bool.eq_iff_iff]; simp only [natBeq_eq_true, beq_iff_eq])
           | cons _ _ => rfl
-      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ => rfl
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | projInfo _ => rfl
 
 theorem FinalHCapsMatch.refresh {md : Mode} {ctx : FinalHEnv md} {limit limit' : Nat}
     {env env' : Env md} (hext : EnvExt env env')
@@ -7149,5 +8114,1300 @@ theorem FinalHEnv.internKey_eq {md : Mode} (ctx : FinalHEnv md) (k : Key md) :
   | role _ => rfl
   | id _ => exact KeyTable.internKey_eq _ _
   | aux _ _ => exact KeyTable.internKey_eq _ _
+
+/-! ## Section 6: Soundness, Erasure, and Overlay Monotonicity for `ArenaMap64` & `DualArena` -/
+
+/-! ### `ArenaMap64` Soundness -/
+
+def ArenaMap64.AllSat (P : UInt64 → UInt32 → Prop) (m : ArenaMap64) : Prop :=
+  m.keys.size = m.vals.size ∧
+  ∀ i : Nat, i < m.keys.size →
+    m.keys.getD i emptyKey64 ≠ emptyKey64 →
+    P (m.keys.getD i emptyKey64) (m.vals.getD i notFound32)
+
+private theorem u64_or_zero (x : UInt64) : x ||| (0 : UInt64) = x := UInt64.or_zero
+private theorem u32_or_zero (x : UInt32) : x ||| (0 : UInt32) = x := UInt32.or_zero
+
+private theorem nat_lt_of_blt {a b : Nat} (h : Nat.blt a b = true) : a < b := by
+  exact Nat.lt_of_succ_le (Nat.le_of_ble_eq_true h)
+
+private theorem nat_blt_of_lt {a b : Nat} (h : a < b) : Nat.blt a b = true := by
+  exact Nat.ble_eq_true_of_le (Nat.succ_le_of_lt h)
+
+private theorem nat_ge_of_blt_false {a b : Nat} (h : ¬ Nat.blt a b = true) : b ≤ a :=
+  match Nat.lt_or_ge a b with
+  | .inl hlt => absurd (nat_blt_of_lt hlt) h
+  | .inr hge => hge
+
+private theorem arena_getD_eq_getElem?_getD {α : Type} [Inhabited α] (a : Array α)
+    (i : Nat) (d : α) : a.getD i d = a[i]?.getD d :=
+  Array.getD_eq_getD_getElem?
+
+private theorem arena_lt_of_getD_ne {α : Type} [Inhabited α] {a : Array α} {i : Nat} {d : α}
+    (h : a.getD i d ≠ d) : i < a.size :=
+  match Nat.lt_or_ge i a.size with
+  | .inl hlt => hlt
+  | .inr hge => absurd (by
+      rw [arena_getD_eq_getElem?_getD, Array.getElem?_eq_none hge, Option.getD_none]) h
+
+private theorem arena_getD_setIfInBounds {α : Type} [Inhabited α] (a : Array α)
+    (i j : Nat) (v d : α) :
+    (a.setIfInBounds i v).getD j d = if j = i ∧ i < a.size then v else a.getD j d := by
+  by_cases hji : j = i
+  · subst hji
+    by_cases hi : j < a.size
+    · simp [hi, arena_getD_eq_getElem?_getD, Array.getElem?_setIfInBounds_self]
+    · simp [hi, arena_getD_eq_getElem?_getD, Array.setIfInBounds]
+  · simp [hji, arena_getD_eq_getElem?_getD, Array.getElem?_setIfInBounds_ne (Ne.symm hji)]
+
+private theorem arena_getD_eq_of_lt {α : Type} [Inhabited α] {a : Array α} {i : Nat}
+    (hi : i < a.size) (d₁ d₂ : α) : a.getD i d₁ = a.getD i d₂ := by
+  rw [arena_getD_eq_getElem?_getD, arena_getD_eq_getElem?_getD, Array.getElem?_eq_getElem hi,
+      Option.getD_some, Option.getD_some]
+
+private theorem arena_getD_push_lt {α : Type} [Inhabited α] (a : Array α) (v d : α)
+    {i : Nat} (hi : i < a.size) : (a.push v).getD i d = a.getD i d := by
+  rw [arena_getD_eq_getElem?_getD, arena_getD_eq_getElem?_getD, Array.getElem?_push,
+      if_neg (Nat.ne_of_lt hi)]
+
+private theorem arena_getD_push_eq {α : Type} [Inhabited α] (a : Array α) (v d : α) :
+    (a.push v).getD a.size d = v := by
+  rw [arena_getD_eq_getElem?_getD, Array.getElem?_push, if_pos rfl, Option.getD_some]
+
+private theorem arenaFillU64_getD (v : UInt64) :
+    ∀ (n : Nat) (acc : Array UInt64) (i : Nat),
+      (∀ j, acc.getD j v = v) → (cfMkFillU64Loop v n acc).getD i v = v
+  | 0, _, _, h => h _
+  | n + 1, acc, i, h => by
+    apply arenaFillU64_getD v n (acc.push v) i
+    intro j
+    rw [arena_getD_eq_getElem?_getD, Array.getElem?_push]
+    by_cases hj : j = acc.size
+    · rw [if_pos hj, Option.getD_some]
+    · rw [if_neg hj, ← arena_getD_eq_getElem?_getD]; exact h j
+
+private theorem u32_toNat_ofNat_lt {n : Nat} (h : n < 2 ^ 32) : (UInt32.ofNat n).toNat = n := by
+  change n % 2 ^ 32 = n
+  exact Nat.mod_eq_of_lt h
+
+private theorem u32_toNat_sub_of_le' (a b : UInt32) (h : b.toNat ≤ a.toNat) :
+    (a - b).toNat = a.toNat - b.toNat := by
+  exact UInt32.toNat_sub_of_le a b (UInt32.le_iff_toNat_le.mpr h)
+
+theorem ArenaMap64.allSat_empty (P : UInt64 → UInt32 → Prop) (cap : Nat) :
+    ArenaMap64.AllSat P (ArenaMap64.empty cap) := by
+  refine ⟨?_, ?_⟩
+  · unfold ArenaMap64.empty cfMkFillU64 cfMkFillU32
+    simp [cfMkFillU64Loop_size, cfMkFillU32Loop_size]
+  · intro i _ hne
+    exfalso; apply hne
+    unfold ArenaMap64.empty cfMkFillU64
+    exact arenaFillU64_getD emptyKey64 _ _ i (fun j => by simp [arena_getD_eq_getElem?_getD])
+
+theorem ArenaMap64.probeGetLoop_mem (keys : Array UInt64) (vals : Array UInt32)
+    (mask : UInt32) (k : UInt64) :
+    ∀ (fuel : Nat) (idx : UInt32),
+      ArenaMap64.probeGetLoop keys vals mask k fuel idx ≠ notFound32 →
+      ∃ i : Nat, i < keys.size ∧ keys.getD i emptyKey64 = k ∧
+        vals.getD i notFound32 = ArenaMap64.probeGetLoop keys vals mask k fuel idx
+  | 0, _, h => (h rfl).elim
+  | fuel + 1, idx, h => by
+    unfold ArenaMap64.probeGetLoop at h ⊢
+    simp only [u64_or_zero, u32_or_zero] at h ⊢
+    by_cases h1 : (keys.getD idx.toNat emptyKey64 == emptyKey64) = true
+    · rw [if_pos h1] at h; exact (h rfl).elim
+    · rw [if_neg h1] at h ⊢
+      by_cases h2 : (keys.getD idx.toNat emptyKey64 == k) = true
+      · rw [if_pos h2] at h ⊢
+        have hkeq : keys.getD idx.toNat emptyKey64 = k := beq_iff_eq.mp h2
+        have hkne : keys.getD idx.toNat emptyKey64 ≠ emptyKey64 := fun heq =>
+          h1 (beq_iff_eq.mpr heq)
+        exact ⟨idx.toNat, arena_lt_of_getD_ne hkne, hkeq, rfl⟩
+      · rw [if_neg h2] at h ⊢
+        exact ArenaMap64.probeGetLoop_mem keys vals mask k fuel ((idx + 1) &&& mask) h
+
+theorem ArenaMap64.getRaw_allSat {P : UInt64 → UInt32 → Prop} {m : ArenaMap64}
+    (hsat : ArenaMap64.AllSat P m) {k : UInt64} (hne : m.getRaw k ≠ notFound32) :
+    P k (m.getRaw k) := by
+  unfold ArenaMap64.getRaw at hne ⊢
+  by_cases hk : (k == emptyKey64) = true
+  · rw [if_pos hk] at hne; exact (hne rfl).elim
+  · rw [if_neg hk] at hne ⊢
+    obtain ⟨i, hlt, hki, hvi⟩ := ArenaMap64.probeGetLoop_mem m.keys m.vals m.mask k m.cap.toNat
+      (arenaHash64 k &&& m.mask) hne
+    have hkne : m.keys.getD i emptyKey64 ≠ emptyKey64 := by
+      rw [hki]; intro heq; exact hk (beq_iff_eq.mpr heq)
+    have hp := hsat.2 i hlt hkne
+    rwa [hki, hvi] at hp
+
+theorem ArenaMap64.allSat_probeInsertLoop {P : UInt64 → UInt32 → Prop}
+    {keys : Array UInt64} {vals : Array UInt32} {mask cap : UInt32}
+    {k : UInt64} {v : UInt32}
+    (hk : P k v)
+    (hsz : keys.size = vals.size)
+    (hcur : ∀ i : Nat, i < keys.size → keys.getD i emptyKey64 ≠ emptyKey64 →
+      P (keys.getD i emptyKey64) (vals.getD i notFound32)) :
+    ∀ (fuel : Nat) (idx len : UInt32),
+      ArenaMap64.AllSat P (ArenaMap64.probeInsertLoop keys vals mask cap k v fuel idx len)
+  | 0, _, _ => ⟨hsz, hcur⟩
+  | fuel + 1, idx, len => by
+    unfold ArenaMap64.probeInsertLoop
+    simp only [u64_or_zero, u32_or_zero]
+    by_cases h1 : (keys.getD idx.toNat emptyKey64 == emptyKey64) = true
+    · rw [if_pos h1]
+      refine ⟨by simp [Array.size_setIfInBounds, hsz], ?_⟩
+      intro i hi hkne
+      simp only [Array.size_setIfInBounds] at hi
+      rw [arena_getD_setIfInBounds] at hkne ⊢
+      rw [arena_getD_setIfInBounds]
+      by_cases hm : i = idx.toNat ∧ idx.toNat < keys.size
+      · have hmv : i = idx.toNat ∧ idx.toNat < vals.size := ⟨hm.1, hsz ▸ hm.2⟩
+        rw [if_pos hm, if_pos hmv]; exact hk
+      · have hmv : ¬ (i = idx.toNat ∧ idx.toNat < vals.size) := fun hx =>
+          hm ⟨hx.1, hsz.symm ▸ hx.2⟩
+        rw [if_neg hm] at hkne ⊢
+        rw [if_neg hmv]
+        exact hcur i hi hkne
+    · rw [if_neg h1]
+      by_cases h2 : (keys.getD idx.toNat emptyKey64 == k) = true
+      · rw [if_pos h2]
+        refine ⟨by simp [Array.size_setIfInBounds, hsz], ?_⟩
+        intro i hi hkne
+        rw [arena_getD_setIfInBounds]
+        by_cases hm : i = idx.toNat ∧ idx.toNat < vals.size
+        · rw [if_pos hm]
+          have hkeq : keys.getD i emptyKey64 = k := by
+            rw [hm.1]; exact beq_iff_eq.mp h2
+          rw [hkeq]; exact hk
+        · rw [if_neg hm]; exact hcur i hi hkne
+      · rw [if_neg h2]
+        exact ArenaMap64.allSat_probeInsertLoop hk hsz hcur fuel ((idx + 1) &&& mask) len
+
+theorem ArenaMap64.allSat_rehashLoop {P : UInt64 → UInt32 → Prop}
+    {oldKeys : Array UInt64} {oldVals : Array UInt32} {oldCap newCap newMask : UInt32}
+    (hszOld : oldKeys.size = oldVals.size)
+    (hold : ∀ i : Nat, i < oldKeys.size → oldKeys.getD i emptyKey64 ≠ emptyKey64 →
+      P (oldKeys.getD i emptyKey64) (oldVals.getD i notFound32)) :
+    ∀ (fuel i : Nat) (nkeys : Array UInt64) (nvals : Array UInt32) (nlen : UInt32),
+      nkeys.size = nvals.size →
+      (∀ j : Nat, j < nkeys.size → nkeys.getD j emptyKey64 ≠ emptyKey64 →
+        P (nkeys.getD j emptyKey64) (nvals.getD j notFound32)) →
+      ArenaMap64.AllSat P
+        (ArenaMap64.rehashLoop oldKeys oldVals oldCap newCap newMask fuel i nkeys nvals nlen)
+  | 0, _, _, _, _, hsz, hcur => ⟨hsz, hcur⟩
+  | fuel + 1, i, nkeys, nvals, nlen, hsz, hcur => by
+    unfold ArenaMap64.rehashLoop
+    by_cases hdone : Nat.ble oldCap.toNat i = true
+    · rw [if_pos hdone]; exact ⟨hsz, hcur⟩
+    · rw [if_neg hdone]
+      simp only [u64_or_zero, u32_or_zero]
+      by_cases hemp : (oldKeys.getD i emptyKey64 == emptyKey64) = true
+      · rw [if_pos hemp]
+        exact ArenaMap64.allSat_rehashLoop hszOld hold fuel (i + 1) nkeys nvals nlen hsz hcur
+      · rw [if_neg hemp]
+        have hne : oldKeys.getD i emptyKey64 ≠ emptyKey64 := fun h => hemp (beq_iff_eq.mpr h)
+        have hlt : i < oldKeys.size := arena_lt_of_getD_ne hne
+        have hveq : oldVals.getD i (0 : UInt32) = oldVals.getD i notFound32 :=
+          arena_getD_eq_of_lt (hszOld ▸ hlt) 0 notFound32
+        have hp : P (oldKeys.getD i emptyKey64) (oldVals.getD i (0 : UInt32)) := by
+          rw [hveq]; exact hold i hlt hne
+        have hstep := ArenaMap64.allSat_probeInsertLoop (mask := newMask) (cap := newCap)
+          hp hsz hcur newCap.toNat (arenaHash64 (oldKeys.getD i emptyKey64) &&& newMask) nlen
+        exact ArenaMap64.allSat_rehashLoop hszOld hold fuel (i + 1) _ _ _ hstep.1 hstep.2
+
+theorem ArenaMap64.allSat_rehash {P : UInt64 → UInt32 → Prop} {m : ArenaMap64}
+    (hsat : ArenaMap64.AllSat P m) : ArenaMap64.AllSat P m.rehash := by
+  unfold ArenaMap64.rehash
+  by_cases hfit : (!Nat.blt m.cap.toNat 0x40000000) = true
+  · rw [if_pos hfit]; exact hsat
+  · rw [if_neg hfit]
+    refine ArenaMap64.allSat_rehashLoop hsat.1 hsat.2 m.cap.toNat 0 _ _ 0 ?_ ?_
+    · unfold cfMkFillU64 cfMkFillU32
+      simp [cfMkFillU64Loop_size, cfMkFillU32Loop_size]
+    · intro j _ hne
+      exfalso; apply hne
+      unfold cfMkFillU64
+      exact arenaFillU64_getD emptyKey64 _ _ j (fun x => by simp [arena_getD_eq_getElem?_getD])
+
+theorem ArenaMap64.allSat_insert {P : UInt64 → UInt32 → Prop} {m : ArenaMap64}
+    (hsat : ArenaMap64.AllSat P m) {k : UInt64} {v : UInt32} (hk : P k v) :
+    ArenaMap64.AllSat P (m.insert k v) := by
+  unfold ArenaMap64.insert
+  simp only [u64_or_zero, u32_or_zero]
+  by_cases hemp : (k == emptyKey64) = true
+  · rw [if_pos hemp]; exact hsat
+  · rw [if_neg hemp]
+    have h1 : ArenaMap64.AllSat P
+        (if Nat.ble (m.cap.toNat * 5) ((m.len.toNat + 1) * 8) then m.rehash else m) := by
+      split
+      · exact ArenaMap64.allSat_rehash hsat
+      · exact hsat
+    exact ArenaMap64.allSat_probeInsertLoop hk h1.1 h1.2 _ _ _
+
+/-! ### Append-Prefix Monotonicity Helper -/
+
+def ArrayPrefix {α : Type} (a b : Array α) : Prop :=
+  a.size ≤ b.size ∧ ∀ i : Nat, i < a.size → b[i]? = a[i]?
+
+theorem ArrayPrefix.refl {α : Type} (a : Array α) : ArrayPrefix a a :=
+  ⟨Nat.le_refl _, fun _ _ => rfl⟩
+
+theorem ArrayPrefix.trans {α : Type} {a b c : Array α}
+    (h1 : ArrayPrefix a b) (h2 : ArrayPrefix b c) : ArrayPrefix a c :=
+  ⟨Nat.le_trans h1.1 h2.1, fun i hi => (h2.2 i (Nat.lt_of_lt_of_le hi h1.1)).trans (h1.2 i hi)⟩
+
+theorem ArrayPrefix.push {α : Type} (a : Array α) (v : α) : ArrayPrefix a (a.push v) :=
+  ⟨by simp [Array.size_push], fun i hi => by simp [Array.getElem?_push, Nat.ne_of_lt hi]⟩
+
+theorem ArrayPrefix.getD_eq {α : Type} [Inhabited α] {a b : Array α}
+    (h : ArrayPrefix a b) {i : Nat} (hi : i < a.size) (d : α) :
+    b.getD i d = a.getD i d := by
+  rw [arena_getD_eq_getElem?_getD, arena_getD_eq_getElem?_getD, h.2 i hi]
+
+/-! ### `LevelArena` Well-Formedness, Flag Soundness, and Exact Round-Trip -/
+
+/-- Pure level-parameter presence predicate matching `Level.hasParam` without extra imports. -/
+def levelHasParamSpec : Level → Bool
+  | .param _ => true
+  | .zero => false
+  | .succ u => levelHasParamSpec u
+  | .max u v | .imax u v => levelHasParamSpec u || levelHasParamSpec v
+
+/-- Exact node predicate for `LevelArena.hc`. -/
+def LevelArena.HcPred (a : LevelArena) (base : Nat) (k : UInt64) (id : UInt32) : Prop :=
+  id ≠ notFound32 →
+  base ≤ id.toNat ∧
+  id.toNat - base < a.tags.size ∧
+  LevelArena.isExactTagPair (a.tagAt (id.toNat - base))
+    (a.arg0At (id.toNat - base)) (a.arg1At (id.toNat - base)) = true ∧
+  packTagPair32 (a.tagAt (id.toNat - base))
+    (a.arg0At (id.toNat - base)) (a.arg1At (id.toNat - base)) = k
+
+/-- Full structural, acyclicity, and hash-consing invariant for `LevelArena`. -/
+structure LevelArena.Wf (a : LevelArena) (base : Nat := 0) : Prop where
+  sz_arg0   : a.arg0.size = a.tags.size
+  sz_arg1   : a.arg1.size = a.tags.size
+  sz_flags  : a.flags.size = a.tags.size
+  bound     : base + a.tags.size ≤ 0x80000000
+  tag_ok    : ∀ i < a.tags.size,
+    let t := a.tagAt i
+    t = ltagZero ∨ t = ltagSucc ∨ t = ltagMax ∨ t = ltagIMax ∨ t = ltagParam
+  acyc_succ : ∀ i < a.tags.size, a.tagAt i = ltagSucc → (a.arg0At i).toNat < base + i
+  acyc_bin  : ∀ i < a.tags.size, (a.tagAt i = ltagMax ∨ a.tagAt i = ltagIMax) →
+    (a.arg0At i).toNat < base + i ∧ (a.arg1At i).toNat < base + i
+  hc_ok     : ArenaMap64.AllSat (LevelArena.HcPred a base) a.hc
+
+/-- Exact soundness of the packed 3-bit flag word stored in `LevelArena.flags`. -/
+def LevelArena.FlagsOk (a : LevelArena) : Prop :=
+  ∀ i < a.tags.size,
+    let l := a.toLevel (i + 1) (UInt32.ofNat i)
+    a.hasParamAt i = levelHasParamSpec l ∧
+    a.isAlwaysZeroAt i = Level.isAlwaysZero l ∧
+    a.isNeverZeroAt i = Level.isNeverZero l
+
+/-- Append-only extension relation for `LevelArena`. -/
+structure LevelArena.Ext (a b : LevelArena) : Prop where
+  p_tags  : ArrayPrefix a.tags b.tags
+  p_arg0  : ArrayPrefix a.arg0 b.arg0
+  p_arg1  : ArrayPrefix a.arg1 b.arg1
+  p_flags : ArrayPrefix a.flags b.flags
+
+theorem LevelArena.Ext.refl (a : LevelArena) : LevelArena.Ext a a :=
+  ⟨ArrayPrefix.refl _, ArrayPrefix.refl _, ArrayPrefix.refl _, ArrayPrefix.refl _⟩
+
+theorem LevelArena.Ext.trans {a b c : LevelArena}
+    (h1 : LevelArena.Ext a b) (h2 : LevelArena.Ext b c) : LevelArena.Ext a c :=
+  ⟨h1.p_tags.trans h2.p_tags, h1.p_arg0.trans h2.p_arg0,
+   h1.p_arg1.trans h2.p_arg1, h1.p_flags.trans h2.p_flags⟩
+
+theorem LevelArena.wf_emptyLocal (cap : Nat) (base : Nat) (hbase : base < 0x80000000) :
+    (LevelArena.emptyLocal cap).Wf base := by
+  refine ⟨rfl, rfl, rfl, by simpa [LevelArena.emptyLocal] using Nat.le_of_lt hbase, ?_, ?_, ?_, ?_⟩
+  · intro i hi; simp [LevelArena.emptyLocal] at hi
+  · intro i hi; simp [LevelArena.emptyLocal] at hi
+  · intro i hi; simp [LevelArena.emptyLocal] at hi
+  · exact ArenaMap64.allSat_empty _ _
+
+theorem LevelArena.wf_empty (cap : Nat) : (LevelArena.empty cap).Wf 0 := by
+  refine ⟨by simp [LevelArena.empty], by simp [LevelArena.empty],
+          by simp [LevelArena.empty], by simp [LevelArena.empty], ?_, ?_, ?_, ?_⟩
+  · intro i hi
+    have hi0 : i = 0 := by simp [LevelArena.empty] at hi; omega
+    subst hi0; left; simp [LevelArena.empty, LevelArena.tagAt]
+  · intro i hi ht
+    have hi0 : i = 0 := by simp [LevelArena.empty] at hi; omega
+    subst hi0; simp [LevelArena.empty, LevelArena.tagAt, ltagZero, ltagSucc] at ht
+  · intro i hi ht
+    have hi0 : i = 0 := by simp [LevelArena.empty] at hi; omega
+    subst hi0; simp [LevelArena.empty, LevelArena.tagAt, ltagZero, ltagMax, ltagIMax] at ht
+  · apply ArenaMap64.allSat_insert (ArenaMap64.allSat_empty _ _)
+    intro _
+    refine ⟨by decide, by simp [LevelArena.empty], ?_, ?_⟩
+    · simp [LevelArena.empty, LevelArena.tagAt, LevelArena.arg0At, LevelArena.arg1At,
+            LevelArena.isExactTagPair, ltagZero]
+    · simp [LevelArena.empty, LevelArena.tagAt, LevelArena.arg0At, LevelArena.arg1At, ltagZero]
+
+theorem LevelArena.flagsOk_empty (cap : Nat) : (LevelArena.empty cap).FlagsOk := by
+  intro i hi
+  have hi0 : i = 0 := by simp [LevelArena.empty] at hi; omega
+  subst hi0
+  simp [LevelArena.empty, LevelArena.hasParamAt, LevelArena.isAlwaysZeroAt,
+        LevelArena.isNeverZeroAt, LevelArena.flagsAt, LevelArena.toLevel, LevelArena.tagAt,
+        ltagZero, lflagHasParam, lflagAlwaysZero, lflagNeverZero,
+        levelHasParamSpec, Level.isAlwaysZero, Level.isNeverZero]
+
+theorem LevelArena.toLevel_empty_zero (fuel : Nat) (cap : Nat) :
+    (LevelArena.empty cap).toLevel (fuel + 1) 0 = .zero := by
+  unfold LevelArena.toLevel
+  simp [LevelArena.empty, LevelArena.tagAt, ltagZero]
+
+theorem LevelArena.toLevel_eq_of_ext {a b : LevelArena} (hwf : a.Wf 0) (hext : LevelArena.Ext a b) :
+    ∀ (fuel : Nat) (id : ArenaLevelId), id.toNat < a.tags.size →
+      b.toLevel fuel id = a.toLevel fuel id
+  | 0, _, _ => rfl
+  | fuel + 1, id, hlt => by
+    unfold LevelArena.toLevel
+    have ht : b.tagAt id.toNat = a.tagAt id.toNat := hext.p_tags.getD_eq hlt ltagZero
+    have h0 : b.arg0At id.toNat = a.arg0At id.toNat := hext.p_arg0.getD_eq (hwf.sz_arg0 ▸ hlt) 0
+    have h1 : b.arg1At id.toNat = a.arg1At id.toNat := hext.p_arg1.getD_eq (hwf.sz_arg1 ▸ hlt) 0
+    dsimp only
+    rw [ht, h0, h1]
+    by_cases hz : (a.tagAt id.toNat == ltagZero) = true
+    · rw [if_pos hz, if_pos hz]
+    · rw [if_neg hz, if_neg hz]
+      by_cases hs : (a.tagAt id.toNat == ltagSucc) = true
+      · rw [if_pos hs, if_pos hs]
+        have harg := hwf.acyc_succ id.toNat hlt (beq_iff_eq.mp hs)
+        rw [LevelArena.toLevel_eq_of_ext hwf hext fuel (a.arg0At id.toNat) (by omega)]
+      · rw [if_neg hs, if_neg hs]
+        by_cases hm : (a.tagAt id.toNat == ltagMax) = true
+        · rw [if_pos hm, if_pos hm]
+          have harg := hwf.acyc_bin id.toNat hlt (Or.inl (beq_iff_eq.mp hm))
+          rw [LevelArena.toLevel_eq_of_ext hwf hext fuel (a.arg0At id.toNat) (by omega),
+              LevelArena.toLevel_eq_of_ext hwf hext fuel (a.arg1At id.toNat) (by omega)]
+        · rw [if_neg hm, if_neg hm]
+          by_cases hi : (a.tagAt id.toNat == ltagIMax) = true
+          · rw [if_pos hi, if_pos hi]
+            have harg := hwf.acyc_bin id.toNat hlt (Or.inr (beq_iff_eq.mp hi))
+            rw [LevelArena.toLevel_eq_of_ext hwf hext fuel (a.arg0At id.toNat) (by omega),
+                LevelArena.toLevel_eq_of_ext hwf hext fuel (a.arg1At id.toNat) (by omega)]
+          · rw [if_neg hi, if_neg hi]
+
+private theorem LevelArena.hcPred_push (a : LevelArena) (base : Nat) (hwf : a.Wf base)
+    (tag : UInt8) (x y : UInt32) (fl : UInt8) (hc' : ArenaMap64) :
+    ∀ k id, LevelArena.HcPred a base k id →
+      LevelArena.HcPred ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ base k id := by
+  intro k id hp hne
+  obtain ⟨hge, hlt, hex, hpk⟩ := hp hne
+  have ht : LevelArena.tagAt ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ (id.toNat - base) =
+            a.tagAt (id.toNat - base) := arena_getD_push_lt a.tags tag ltagZero hlt
+  have h0 : LevelArena.arg0At ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ (id.toNat - base) =
+            a.arg0At (id.toNat - base) := arena_getD_push_lt a.arg0 x 0 (hwf.sz_arg0 ▸ hlt)
+  have h1 : LevelArena.arg1At ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ (id.toNat - base) =
+            a.arg1At (id.toNat - base) := arena_getD_push_lt a.arg1 y 0 (hwf.sz_arg1 ▸ hlt)
+  exact ⟨hge, by simp [Array.size_push]; omega, by rwa [ht, h0, h1], by rwa [ht, h0, h1]⟩
+
+private theorem LevelArena.hcAllSat_mono {a : LevelArena} {base : Nat} {hwf : a.Wf base}
+    {tag : UInt8} {x y : UInt32} {fl : UInt8} {hc' : ArenaMap64}
+    (hsat : ArenaMap64.AllSat (LevelArena.HcPred a base) hc') :
+    ArenaMap64.AllSat
+      (LevelArena.HcPred ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ base) hc' :=
+  ⟨hsat.1, fun i hi hne => LevelArena.hcPred_push a base hwf tag x y fl hc' _ _ (hsat.2 i hi hne)⟩
+
+theorem LevelArena.internRaw_ext (a : LevelArena) (base : Nat) (tag : UInt8)
+    (x y : UInt32) (fl : UInt8) :
+    LevelArena.Ext a (a.internRaw base tag x y fl).1 := by
+  unfold LevelArena.internRaw
+  simp only [UInt8.or_zero, u32_or_zero]
+  by_cases h1 : LevelArena.isExactTagPair tag x y = true
+  · rw [if_pos h1]
+    split
+    · exact LevelArena.Ext.refl _
+    · split
+      · exact LevelArena.Ext.refl _
+      · exact ⟨ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _⟩
+  · rw [if_neg h1]
+    split
+    · exact LevelArena.Ext.refl _
+    · exact ⟨ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _⟩
+
+theorem LevelArena.internRaw_wf {a : LevelArena} {base : Nat} (hwf : a.Wf base)
+    (tag : UInt8) (x y : UInt32) (fl : UInt8)
+    (htok : tag = ltagZero ∨ tag = ltagSucc ∨ tag = ltagMax ∨ tag = ltagIMax ∨ tag = ltagParam)
+    (hs : tag = ltagSucc → x.toNat < base + a.tags.size)
+    (hb : (tag = ltagMax ∨ tag = ltagIMax) → x.toNat < base + a.tags.size ∧ y.toNat < base + a.tags.size) :
+    let r := a.internRaw base tag x y fl
+    r.1.Wf base ∧
+    (r.2 ≠ notFound32 →
+      base ≤ r.2.toNat ∧
+      r.2.toNat - base < r.1.tags.size ∧
+      r.1.tagAt (r.2.toNat - base) = tag ∧
+      r.1.arg0At (r.2.toNat - base) = x ∧
+      r.1.arg1At (r.2.toNat - base) = y) := by
+  have push_ok : ∀ (hc' : ArenaMap64),
+      ArenaMap64.AllSat (LevelArena.HcPred ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ base) hc' →
+      LevelArena.fitsU31Idx (base + a.tags.size) = true →
+      (⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ : LevelArena).Wf base ∧
+      (UInt32.ofNat (base + a.tags.size) ≠ notFound32 →
+        base ≤ (UInt32.ofNat (base + a.tags.size)).toNat ∧
+        (UInt32.ofNat (base + a.tags.size)).toNat - base < (a.tags.push tag).size ∧
+        LevelArena.tagAt ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩
+          ((UInt32.ofNat (base + a.tags.size)).toNat - base) = tag ∧
+        LevelArena.arg0At ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩
+          ((UInt32.ofNat (base + a.tags.size)).toNat - base) = x ∧
+        LevelArena.arg1At ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩
+          ((UInt32.ofNat (base + a.tags.size)).toNat - base) = y) := by
+    intro hc' hhc hfit
+    have hlt31 : base + a.tags.size < 0x80000000 := nat_lt_of_blt hfit
+    have hid_val : (UInt32.ofNat (base + a.tags.size)).toNat = base + a.tags.size :=
+      u32_toNat_ofNat_lt (by omega)
+    refine ⟨⟨by simp [hwf.sz_arg0], by simp [hwf.sz_arg1], by simp [hwf.sz_flags],
+             by simp [Array.size_push]; omega, ?_, ?_, ?_, hhc⟩, ?_⟩
+    · intro i hi
+      simp only [Array.size_push] at hi
+      by_cases hlt : i < a.tags.size
+      · dsimp only; unfold LevelArena.tagAt; dsimp only
+        rw [arena_getD_push_lt a.tags tag ltagZero hlt]; exact hwf.tag_ok i hlt
+      · have heq : i = a.tags.size := by omega
+        subst heq
+        dsimp only; unfold LevelArena.tagAt; dsimp only
+        rw [arena_getD_push_eq a.tags tag ltagZero]; exact htok
+    · intro i hi ht
+      simp only [Array.size_push] at hi
+      by_cases hlt : i < a.tags.size
+      · change ((a.arg0.push x).getD i 0).toNat < base + i
+        rw [arena_getD_push_lt a.arg0 x 0 (hwf.sz_arg0 ▸ hlt)]
+        change (a.tags.push tag).getD i ltagZero = ltagSucc at ht
+        rw [arena_getD_push_lt a.tags tag ltagZero hlt] at ht
+        exact hwf.acyc_succ i hlt ht
+      · have heq : i = a.tags.size := by omega
+        subst heq
+        change ((a.arg0.push x).getD a.tags.size 0).toNat < base + a.tags.size
+        have hx : (a.arg0.push x).getD a.tags.size 0 = x := by
+          rw [← hwf.sz_arg0]; exact arena_getD_push_eq a.arg0 x 0
+        rw [hx]
+        change (a.tags.push tag).getD a.tags.size ltagZero = ltagSucc at ht
+        rw [arena_getD_push_eq] at ht
+        exact hs ht
+    · intro i hi ht
+      simp only [Array.size_push] at hi
+      by_cases hlt : i < a.tags.size
+      · change ((a.arg0.push x).getD i 0).toNat < base + i ∧
+               ((a.arg1.push y).getD i 0).toNat < base + i
+        rw [arena_getD_push_lt a.arg0 x 0 (hwf.sz_arg0 ▸ hlt),
+            arena_getD_push_lt a.arg1 y 0 (hwf.sz_arg1 ▸ hlt)]
+        change (a.tags.push tag).getD i ltagZero = ltagMax ∨
+               (a.tags.push tag).getD i ltagZero = ltagIMax at ht
+        rw [arena_getD_push_lt a.tags tag ltagZero hlt] at ht
+        exact hwf.acyc_bin i hlt ht
+      · have heq : i = a.tags.size := by omega
+        subst heq
+        change ((a.arg0.push x).getD a.tags.size 0).toNat < base + a.tags.size ∧
+               ((a.arg1.push y).getD a.tags.size 0).toNat < base + a.tags.size
+        have hx : (a.arg0.push x).getD a.tags.size 0 = x := by
+          rw [← hwf.sz_arg0]; exact arena_getD_push_eq a.arg0 x 0
+        have hy : (a.arg1.push y).getD a.tags.size 0 = y := by
+          rw [← hwf.sz_arg1]; exact arena_getD_push_eq a.arg1 y 0
+        rw [hx, hy]
+        change (a.tags.push tag).getD a.tags.size ltagZero = ltagMax ∨
+               (a.tags.push tag).getD a.tags.size ltagZero = ltagIMax at ht
+        rw [arena_getD_push_eq] at ht
+        exact hb ht
+    · intro _
+      refine ⟨by omega, by simp [Array.size_push]; omega, ?_, ?_, ?_⟩
+      · have hidx : (UInt32.ofNat (base + a.tags.size)).toNat - base = a.tags.size := by omega
+        rw [hidx]; exact arena_getD_push_eq a.tags tag ltagZero
+      · have hidx : (UInt32.ofNat (base + a.tags.size)).toNat - base = a.tags.size := by omega
+        rw [hidx]; change (a.arg0.push x).getD a.tags.size 0 = x
+        rw [← hwf.sz_arg0]; exact arena_getD_push_eq a.arg0 x 0
+      · have hidx : (UInt32.ofNat (base + a.tags.size)).toNat - base = a.tags.size := by omega
+        rw [hidx]; change (a.arg1.push y).getD a.tags.size 0 = y
+        rw [← hwf.sz_arg1]; exact arena_getD_push_eq a.arg1 y 0
+  unfold LevelArena.internRaw
+  simp only [UInt8.or_zero, u32_or_zero]
+  by_cases hex : LevelArena.isExactTagPair tag x y = true
+  · rw [if_pos hex]
+    by_cases hhit : (a.hc.getRaw (packTagPair32 tag x y) != notFound32 &&
+        Nat.ble base (a.hc.getRaw (packTagPair32 tag x y)).toNat &&
+        Nat.blt ((a.hc.getRaw (packTagPair32 tag x y)).toNat - base) a.tags.size &&
+        a.tagAt ((a.hc.getRaw (packTagPair32 tag x y)).toNat - base) == tag &&
+        a.arg0At ((a.hc.getRaw (packTagPair32 tag x y)).toNat - base) == x &&
+        a.arg1At ((a.hc.getRaw (packTagPair32 tag x y)).toNat - base) == y) = true
+    · rw [if_pos hhit]
+      simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at hhit
+      refine ⟨hwf, fun _ => ⟨Nat.le_of_ble_eq_true hhit.1.1.1.1.2,
+        nat_lt_of_blt hhit.1.1.1.2, hhit.1.1.2, hhit.1.2, hhit.2⟩⟩
+    · rw [if_neg hhit]
+      by_cases hfit : LevelArena.fitsU31Idx (base + a.tags.size) = true
+      · have hnf : (!LevelArena.fitsU31Idx (base + a.tags.size)) = false := by rw [hfit]; rfl
+        rw [hnf]; simp only [Bool.false_eq_true, ↓reduceIte]
+        have hlt31 : base + a.tags.size < 0x80000000 := nat_lt_of_blt hfit
+        have hid_val : (UInt32.ofNat (base + a.tags.size)).toNat = base + a.tags.size :=
+          u32_toNat_ofNat_lt (by omega)
+        by_cases hnone : (a.hc.getRaw (packTagPair32 tag x y) == notFound32) = true
+        · rw [if_pos hnone]
+          have hsat' : ArenaMap64.AllSat
+              (LevelArena.HcPred ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl,
+                a.hc.insert (packTagPair32 tag x y) (UInt32.ofNat (base + a.tags.size))⟩ base)
+              (a.hc.insert (packTagPair32 tag x y) (UInt32.ofNat (base + a.tags.size))) := by
+            apply ArenaMap64.allSat_insert (LevelArena.hcAllSat_mono (hwf := hwf) (fl := fl) hwf.hc_ok)
+            intro _
+            have hidx : (UInt32.ofNat (base + a.tags.size)).toNat - base = a.tags.size := by omega
+            have ht : (a.tags.push tag).getD a.tags.size ltagZero = tag :=
+              arena_getD_push_eq a.tags tag ltagZero
+            have h0 : (a.arg0.push x).getD a.tags.size 0 = x := by
+              rw [← hwf.sz_arg0]; exact arena_getD_push_eq a.arg0 x 0
+            have h1 : (a.arg1.push y).getD a.tags.size 0 = y := by
+              rw [← hwf.sz_arg1]; exact arena_getD_push_eq a.arg1 y 0
+            refine ⟨by omega, by simp [Array.size_push]; omega, ?_, ?_⟩
+            · unfold LevelArena.tagAt LevelArena.arg0At LevelArena.arg1At; dsimp only
+              rw [hidx, ht, h0, h1]; exact hex
+            · unfold LevelArena.tagAt LevelArena.arg0At LevelArena.arg1At; dsimp only
+              rw [hidx, ht, h0, h1]
+          exact push_ok _ hsat' hfit
+        · rw [if_neg hnone]
+          exact push_ok a.hc (LevelArena.hcAllSat_mono (hwf := hwf) hwf.hc_ok) hfit
+      · have hnf : (!LevelArena.fitsU31Idx (base + a.tags.size)) = true := by
+          cases hb : LevelArena.fitsU31Idx (base + a.tags.size) <;> simp_all
+        rw [hnf]; simp only [↓reduceIte]
+        exact ⟨hwf, fun h => (h rfl).elim⟩
+  · rw [if_neg hex]
+    by_cases hfit : LevelArena.fitsU31Idx (base + a.tags.size) = true
+    · have hnf : (!LevelArena.fitsU31Idx (base + a.tags.size)) = false := by rw [hfit]; rfl
+      rw [hnf]; simp only [Bool.false_eq_true, ↓reduceIte]
+      exact push_ok a.hc (LevelArena.hcAllSat_mono (hwf := hwf) hwf.hc_ok) hfit
+    · have hnf : (!LevelArena.fitsU31Idx (base + a.tags.size)) = true := by
+        cases hb : LevelArena.fitsU31Idx (base + a.tags.size) <;> simp_all
+      rw [hnf]; simp only [↓reduceIte]
+      exact ⟨hwf, fun h => (h rfl).elim⟩
+
+private theorem u8_bit_get {x : UInt8} (k : Nat) (hk : k < 8) :
+    ((x &&& (UInt8.ofNat (2 ^ k))) != 0) = x.toBitVec.getLsbD k := by
+  have hm : ∀ i : Nat, (UInt8.ofNat (2 ^ k)).toBitVec.getLsbD i = decide (i = k) := by
+    intro i
+    have hpow : (2 ^ k : Nat) < 256 := by
+      match k with | 0 => decide | 1 => decide | 2 => decide | 3 => decide
+                   | 4 => decide | 5 => decide | 6 => decide | 7 => decide
+    match k with
+    | 0 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+    | 1 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+    | 2 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+    | 3 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+    | 4 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+    | 5 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+    | 6 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+    | 7 => match i with | 0 => decide | 1 => decide | 2 => decide | 3 => decide | 4 => decide | 5 => decide | 6 => decide | 7 => decide | n + 8 => simp
+  cases hg : x.toBitVec.getLsbD k
+  · cases hb : ((x &&& UInt8.ofNat (2 ^ k)) != 0)
+    · rfl
+    · exfalso; apply bne_iff_ne.mp hb
+      apply UInt8.eq_of_toBitVec_eq; ext i hi
+      have h1 : (x &&& UInt8.ofNat (2 ^ k)).toBitVec.getLsbD i = false := by
+        rw [UInt8.toBitVec_and, BitVec.getLsbD_and, hm i]
+        by_cases hik : i = k
+        · subst hik; rw [hg]; rfl
+        · simp [hik]
+      rw [BitVec.getLsbD_eq_getElem hi] at h1
+      simpa using h1
+  · cases hb : ((x &&& UInt8.ofNat (2 ^ k)) != 0)
+    · exfalso
+      have h0 : x &&& UInt8.ofNat (2 ^ k) = 0 := by
+        cases hx : (x &&& UInt8.ofNat (2 ^ k) == 0)
+        · simp [bne, hx] at hb
+        · exact beq_iff_eq.mp hx
+      have hbit := congrArg (fun v : UInt8 => v.toBitVec.getLsbD k) h0
+      simp [UInt8.toBitVec_and, BitVec.getLsbD_and, hm k, hg] at hbit
+    · rfl
+
+private theorem LevelArena.toLevel_hc_irrel (tags : Array UInt8) (arg0 arg1 : Array UInt32)
+    (flags : Array UInt8) (hc₁ hc₂ : ArenaMap64) :
+    ∀ (f : Nat) (id : ArenaLevelId),
+      LevelArena.toLevel f ⟨tags, arg0, arg1, flags, hc₁⟩ id =
+      LevelArena.toLevel f ⟨tags, arg0, arg1, flags, hc₂⟩ id
+  | 0, _ => rfl
+  | f + 1, id => by
+    unfold LevelArena.toLevel; dsimp only
+    unfold LevelArena.tagAt LevelArena.arg0At LevelArena.arg1At; dsimp only
+    by_cases hz : (tags.getD id.toNat ltagZero == ltagZero) = true
+    · rw [if_pos hz, if_pos hz]
+    · rw [if_neg hz, if_neg hz]
+      by_cases hs : (tags.getD id.toNat ltagZero == ltagSucc) = true
+      · rw [if_pos hs, if_pos hs, LevelArena.toLevel_hc_irrel tags arg0 arg1 flags hc₁ hc₂ f]
+      · rw [if_neg hs, if_neg hs]
+        by_cases hm : (tags.getD id.toNat ltagZero == ltagMax) = true
+        · rw [if_pos hm, if_pos hm,
+              LevelArena.toLevel_hc_irrel tags arg0 arg1 flags hc₁ hc₂ f (arg0.getD id.toNat 0),
+              LevelArena.toLevel_hc_irrel tags arg0 arg1 flags hc₁ hc₂ f (arg1.getD id.toNat 0)]
+        · rw [if_neg hm, if_neg hm]
+          by_cases hi : (tags.getD id.toNat ltagZero == ltagIMax) = true
+          · rw [if_pos hi, if_pos hi,
+                LevelArena.toLevel_hc_irrel tags arg0 arg1 flags hc₁ hc₂ f (arg0.getD id.toNat 0),
+                LevelArena.toLevel_hc_irrel tags arg0 arg1 flags hc₁ hc₂ f (arg1.getD id.toNat 0)]
+          · rw [if_neg hi, if_neg hi]
+
+private theorem LevelArena.internRaw_flags_ok {a : LevelArena} (hwf : a.Wf 0) (hfok : a.FlagsOk)
+    (tag : UInt8) (x y : UInt32) (fl : UInt8)
+    (hfl : let l := LevelArena.toLevel (a.tags.size + 1)
+             ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, a.hc⟩
+             (UInt32.ofNat a.tags.size)
+           ((fl &&& lflagHasParam) != 0) = levelHasParamSpec l ∧
+           ((fl &&& lflagAlwaysZero) != 0) = Level.isAlwaysZero l ∧
+           ((fl &&& lflagNeverZero) != 0) = Level.isNeverZero l) :
+    (a.internRaw 0 tag x y fl).1.FlagsOk := by
+  have hpush_ok : ∀ (hc' : ArenaMap64),
+      (⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩ : LevelArena).FlagsOk := by
+    intro hc' i hi
+    simp only [Array.size_push] at hi
+    let a' : LevelArena := ⟨a.tags.push tag, a.arg0.push x, a.arg1.push y, a.flags.push fl, hc'⟩
+    have hext : LevelArena.Ext a a' :=
+      ⟨ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _⟩
+    by_cases hlt : i < a.tags.size
+    · have hid : (UInt32.ofNat i).toNat = i := u32_toNat_ofNat_lt (by have := hwf.bound; omega)
+      have hleq : a'.toLevel (i + 1) (UInt32.ofNat i) = a.toLevel (i + 1) (UInt32.ofNat i) :=
+        LevelArena.toLevel_eq_of_ext hwf hext (i + 1) (UInt32.ofNat i) (by omega)
+      have hfeq : a'.flagsAt i = a.flagsAt i := hext.p_flags.getD_eq (hwf.sz_flags ▸ hlt) lflagAlwaysZero
+      have horig := hfok i hlt
+      dsimp only at horig ⊢
+      unfold LevelArena.hasParamAt LevelArena.isAlwaysZeroAt LevelArena.isNeverZeroAt at horig ⊢
+      rw [hfeq, hleq]; exact horig
+    · have heq : i = a.tags.size := by omega
+      subst heq
+      have hfeq : a'.flagsAt a.tags.size = fl := by
+        change (a.flags.push fl).getD a.tags.size lflagAlwaysZero = fl
+        rw [← hwf.sz_flags]; exact arena_getD_push_eq a.flags fl lflagAlwaysZero
+      have hleq := LevelArena.toLevel_hc_irrel (a.tags.push tag) (a.arg0.push x) (a.arg1.push y)
+        (a.flags.push fl) hc' a.hc (a.tags.size + 1) (UInt32.ofNat a.tags.size)
+      dsimp only at hfl ⊢
+      unfold LevelArena.hasParamAt LevelArena.isAlwaysZeroAt LevelArena.isNeverZeroAt
+      rw [hfeq, hleq]; exact hfl
+  unfold LevelArena.internRaw
+  simp only [UInt8.or_zero, u32_or_zero]
+  by_cases hex : LevelArena.isExactTagPair tag x y = true
+  · rw [if_pos hex]
+    split
+    · exact hfok
+    · split
+      · exact hfok
+      · exact hpush_ok _
+  · rw [if_neg hex]
+    split
+    · exact hfok
+    · exact hpush_ok _
+
+private theorem u8_bit0 (x : UInt8) : ((x &&& 1) != 0) = x.toBitVec.getLsbD 0 := u8_bit_get 0 (by decide)
+private theorem u8_bit1 (x : UInt8) : ((x &&& 2) != 0) = x.toBitVec.getLsbD 1 := u8_bit_get 1 (by decide)
+private theorem u8_bit2 (x : UInt8) : ((x &&& 4) != 0) = x.toBitVec.getLsbD 2 := u8_bit_get 2 (by decide)
+
+private theorem LevelArena.flags_succ_eq (fu : UInt8) (u : Level)
+    (hhp : ((fu &&& 1) != 0) = levelHasParamSpec u) :
+    let fl := (fu &&& lflagHasParam) ||| lflagNeverZero
+    ((fl &&& lflagHasParam) != 0) = levelHasParamSpec (.succ u) ∧
+    ((fl &&& lflagAlwaysZero) != 0) = Level.isAlwaysZero (.succ u) ∧
+    ((fl &&& lflagNeverZero) != 0) = Level.isNeverZero (.succ u) := by
+  refine ⟨?_, ?_, ?_⟩
+  · change ((((fu &&& 1) ||| 4) &&& 1) != 0) = levelHasParamSpec u
+    rw [u8_bit0, ← hhp, u8_bit0]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+  · change ((((fu &&& 1) ||| 4) &&& 2) != 0) = false
+    rw [u8_bit1]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+  · change ((((fu &&& 1) ||| 4) &&& 4) != 0) = true
+    rw [u8_bit2]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+
+private theorem LevelArena.flags_max_eq (fu fv : UInt8) (u v : Level)
+    (h1 : ((fu &&& 1) != 0) = levelHasParamSpec u)
+    (h2 : ((fu &&& 2) != 0) = Level.isAlwaysZero u)
+    (h3 : ((fu &&& 4) != 0) = Level.isNeverZero u)
+    (h4 : ((fv &&& 1) != 0) = levelHasParamSpec v)
+    (h5 : ((fv &&& 2) != 0) = Level.isAlwaysZero v)
+    (h6 : ((fv &&& 4) != 0) = Level.isNeverZero v) :
+    let fl := ((fu ||| fv) &&& (5 : UInt8)) ||| ((fu &&& fv) &&& (2 : UInt8))
+    ((fl &&& lflagHasParam) != 0) = levelHasParamSpec (.max u v) ∧
+    ((fl &&& lflagAlwaysZero) != 0) = Level.isAlwaysZero (.max u v) ∧
+    ((fl &&& lflagNeverZero) != 0) = Level.isNeverZero (.max u v) := by
+  refine ⟨?_, ?_, ?_⟩
+  · change (((((fu ||| fv) &&& 5) ||| ((fu &&& fv) &&& 2)) &&& 1) != 0) =
+      (levelHasParamSpec u || levelHasParamSpec v)
+    rw [u8_bit0, ← h1, ← h4, u8_bit0, u8_bit0]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+  · change (((((fu ||| fv) &&& 5) ||| ((fu &&& fv) &&& 2)) &&& 2) != 0) =
+      (Level.isAlwaysZero u && Level.isAlwaysZero v)
+    rw [u8_bit1, ← h2, ← h5, u8_bit1, u8_bit1]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+  · change (((((fu ||| fv) &&& 5) ||| ((fu &&& fv) &&& 2)) &&& 4) != 0) =
+      (Level.isNeverZero u || Level.isNeverZero v)
+    rw [u8_bit2, ← h3, ← h6, u8_bit2, u8_bit2]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+
+private theorem LevelArena.flags_imax_eq (fu fv : UInt8) (u v : Level)
+    (h1 : ((fu &&& 1) != 0) = levelHasParamSpec u)
+    (h4 : ((fv &&& 1) != 0) = levelHasParamSpec v)
+    (h5 : ((fv &&& 2) != 0) = Level.isAlwaysZero v)
+    (h6 : ((fv &&& 4) != 0) = Level.isNeverZero v) :
+    let fl := ((fu ||| fv) &&& lflagHasParam) ||| (fv &&& (6 : UInt8))
+    ((fl &&& lflagHasParam) != 0) = levelHasParamSpec (.imax u v) ∧
+    ((fl &&& lflagAlwaysZero) != 0) = Level.isAlwaysZero (.imax u v) ∧
+    ((fl &&& lflagNeverZero) != 0) = Level.isNeverZero (.imax u v) := by
+  refine ⟨?_, ?_, ?_⟩
+  · change (((((fu ||| fv) &&& 1) ||| (fv &&& 6)) &&& 1) != 0) =
+      (levelHasParamSpec u || levelHasParamSpec v)
+    rw [u8_bit0, ← h1, ← h4, u8_bit0, u8_bit0]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+  · change (((((fu ||| fv) &&& 1) ||| (fv &&& 6)) &&& 2) != 0) = Level.isAlwaysZero v
+    rw [u8_bit1, ← h5, u8_bit1]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+  · change (((((fu ||| fv) &&& 1) ||| (fv &&& 6)) &&& 4) != 0) = Level.isNeverZero v
+    rw [u8_bit2, ← h6, u8_bit2]
+    simp [UInt8.toBitVec_and, UInt8.toBitVec_or, BitVec.getLsbD_and, BitVec.getLsbD_or]
+
+theorem LevelArena.toLevel_internLevel_spec :
+    ∀ (u : Level) (a : LevelArena), a.Wf 0 → a.FlagsOk →
+      (a.internLevel u).1.Wf 0 ∧
+      (a.internLevel u).1.FlagsOk ∧
+      LevelArena.Ext a (a.internLevel u).1 ∧
+      ((a.internLevel u).2 ≠ notFound32 →
+        (a.internLevel u).2.toNat < (a.internLevel u).1.tags.size ∧
+        ∀ fuel : Nat, (a.internLevel u).2.toNat < fuel →
+          (a.internLevel u).1.toLevel fuel (a.internLevel u).2 = u)
+  | .zero, a, hwf, hfok => by
+    change (a.internRaw 0 ltagZero 0 0 lflagAlwaysZero).1.Wf 0 ∧ _
+    have hok := LevelArena.internRaw_wf hwf ltagZero 0 0 lflagAlwaysZero (Or.inl rfl)
+      (by intro h; simp [ltagZero, ltagSucc] at h)
+      (by intro h; simp [ltagZero, ltagMax, ltagIMax] at h)
+    have hfok' : (a.internRaw 0 ltagZero 0 0 lflagAlwaysZero).1.FlagsOk := by
+      apply LevelArena.internRaw_flags_ok hwf hfok
+      have hid : (UInt32.ofNat a.tags.size).toNat = a.tags.size :=
+        u32_toNat_ofNat_lt (by have := hwf.bound; omega)
+      have ht : (a.tags.push ltagZero).getD a.tags.size ltagZero = ltagZero := arena_getD_push_eq _ _ _
+      dsimp only
+      unfold LevelArena.toLevel LevelArena.tagAt; dsimp only
+      rw [hid, ht]
+      simp [ltagZero, lflagHasParam, lflagAlwaysZero, lflagNeverZero,
+            levelHasParamSpec, Level.isAlwaysZero, Level.isNeverZero]
+    refine ⟨hok.1, hfok', LevelArena.internRaw_ext a 0 ltagZero 0 0 lflagAlwaysZero, ?_⟩
+    intro hne
+    obtain ⟨_, hlt, ht, _, _⟩ := hok.2 hne
+    simp only [Nat.sub_zero] at hlt ht
+    refine ⟨hlt, ?_⟩
+    intro fuel hf
+    cases fuel with
+    | zero => omega
+    | succ f =>
+      change LevelArena.toLevel (f + 1) (a.internRaw 0 ltagZero 0 0 lflagAlwaysZero).1
+        (a.internRaw 0 ltagZero 0 0 lflagAlwaysZero).2 = .zero
+      unfold LevelArena.toLevel; dsimp only; rw [ht]; rfl
+  | .param p, a, hwf, hfok => by
+    unfold LevelArena.internLevel
+    by_cases hfit : (!Nat.blt p 0x100000000) = true
+    · rw [if_pos hfit]
+      exact ⟨hwf, hfok, LevelArena.Ext.refl _, fun h => (h rfl).elim⟩
+    · rw [if_neg hfit]
+      have hplt : p < 0x100000000 := nat_lt_of_blt (by cases hb : Nat.blt p 0x100000000 <;> simp_all)
+      have hok := LevelArena.internRaw_wf hwf ltagParam (UInt32.ofNat p) 0 lflagHasParam
+        (Or.inr (Or.inr (Or.inr (Or.inr rfl))))
+        (by intro h; simp [ltagParam, ltagSucc] at h)
+        (by intro h; simp [ltagParam, ltagMax, ltagIMax] at h)
+      have hfok' : (a.internRaw 0 ltagParam (UInt32.ofNat p) 0 lflagHasParam).1.FlagsOk := by
+        apply LevelArena.internRaw_flags_ok hwf hfok
+        have hid : (UInt32.ofNat a.tags.size).toNat = a.tags.size :=
+          u32_toNat_ofNat_lt (by have := hwf.bound; omega)
+        have ht : (a.tags.push ltagParam).getD a.tags.size ltagZero = ltagParam := arena_getD_push_eq _ _ _
+        dsimp only
+        unfold LevelArena.toLevel LevelArena.tagAt; dsimp only
+        rw [hid, ht]
+        simp [ltagParam, ltagZero, ltagSucc, ltagMax, ltagIMax,
+              lflagHasParam, lflagAlwaysZero, lflagNeverZero,
+              levelHasParamSpec, Level.isAlwaysZero, Level.isNeverZero]
+      refine ⟨hok.1, hfok', LevelArena.internRaw_ext a 0 ltagParam (UInt32.ofNat p) 0 lflagHasParam, ?_⟩
+      intro hne
+      obtain ⟨_, hlt, ht, h0, _⟩ := hok.2 hne
+      simp only [Nat.sub_zero] at hlt ht h0
+      refine ⟨hlt, ?_⟩
+      intro fuel hf
+      cases fuel with
+      | zero => omega
+      | succ f =>
+        unfold LevelArena.toLevel; dsimp only
+        have hpval : (UInt32.ofNat p).toNat = p := u32_toNat_ofNat_lt hplt
+        rw [ht, h0, hpval]; rfl
+  | .succ u, a, hwf, hfok => by
+    have ih := LevelArena.toLevel_internLevel_spec u a hwf hfok
+    let rstep : LevelArena × ArenaLevelId :=
+      match a.internLevel u with
+      | (a1, idU) =>
+        if (idU == notFound32) = true then (a1, notFound32)
+        else a1.internRaw 0 ltagSucc idU 0 ((a1.flagsAt idU.toNat &&& lflagHasParam) ||| lflagNeverZero)
+    have heq_def : a.internLevel (.succ u) = rstep := rfl
+    rw [heq_def]; dsimp only [rstep]
+    rcases hr1 : a.internLevel u with ⟨a1, idU⟩
+    rw [hr1] at ih
+    dsimp only at ih ⊢
+    by_cases hne1 : (idU == notFound32) = true
+    · rw [if_pos hne1]
+      exact ⟨ih.1, ih.2.1, ih.2.2.1, fun h => (h rfl).elim⟩
+    · rw [if_neg hne1]
+      have hne1' : idU ≠ notFound32 := fun h => hne1 (beq_iff_eq.mpr h)
+      obtain ⟨hlt1, hden1⟩ := ih.2.2.2 hne1'
+      have hok := LevelArena.internRaw_wf ih.1 ltagSucc idU 0
+        ((a1.flagsAt idU.toNat &&& lflagHasParam) ||| lflagNeverZero) (Or.inr (Or.inl rfl))
+        (fun _ => by simpa using hlt1)
+        (by intro h; simp [ltagSucc, ltagMax, ltagIMax] at h)
+      have hfok' : (a1.internRaw 0 ltagSucc idU 0
+          ((a1.flagsAt idU.toNat &&& lflagHasParam) ||| lflagNeverZero)).1.FlagsOk := by
+        apply LevelArena.internRaw_flags_ok ih.1 ih.2.1
+        have hid : (UInt32.ofNat a1.tags.size).toNat = a1.tags.size :=
+          u32_toNat_ofNat_lt (by have := ih.1.bound; omega)
+        have ht : (a1.tags.push ltagSucc).getD a1.tags.size ltagZero = ltagSucc := arena_getD_push_eq _ _ _
+        have h0 : (a1.arg0.push idU).getD a1.tags.size 0 = idU := by
+          rw [← ih.1.sz_arg0]; exact arena_getD_push_eq _ _ _
+        let a' : LevelArena := ⟨a1.tags.push ltagSucc, a1.arg0.push idU, a1.arg1.push 0,
+          a1.flags.push ((a1.flagsAt idU.toNat &&& lflagHasParam) ||| lflagNeverZero), a1.hc⟩
+        have hext' : LevelArena.Ext a1 a' :=
+          ⟨ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _⟩
+        have hu_eq : a'.toLevel a1.tags.size idU = u := by
+          rw [LevelArena.toLevel_eq_of_ext ih.1 hext' a1.tags.size idU hlt1, hden1 _ hlt1]
+        have hl_eq : a'.toLevel (a1.tags.size + 1) (UInt32.ofNat a1.tags.size) = .succ u := by
+          unfold LevelArena.toLevel; dsimp only
+          have hta : a'.tagAt (UInt32.ofNat a1.tags.size).toNat = ltagSucc := by rw [hid]; exact ht
+          have ha0 : a'.arg0At (UInt32.ofNat a1.tags.size).toNat = idU := by rw [hid]; exact h0
+          rw [hta, ha0]
+          change Level.succ (a'.toLevel a1.tags.size idU) = Level.succ u
+          rw [hu_eq]
+        have hfu := ih.2.1 idU.toNat hlt1
+        have hden_id : a1.toLevel (idU.toNat + 1) (UInt32.ofNat idU.toNat) = u := by
+          have : UInt32.ofNat idU.toNat = idU := UInt32.ofNat_toNat
+          rw [this]; exact hden1 _ (by omega)
+        dsimp only at hfu
+        rw [hden_id] at hfu
+        have hhp : ((a1.flagsAt idU.toNat &&& 1) != 0) = levelHasParamSpec u := hfu.1
+        dsimp only; rw [show LevelArena.toLevel (a1.tags.size + 1) _ _ = .succ u from hl_eq]
+        exact LevelArena.flags_succ_eq _ u hhp
+      refine ⟨hok.1, hfok', ih.2.2.1.trans (LevelArena.internRaw_ext _ _ _ _ _ _), ?_⟩
+      intro hne2
+      obtain ⟨_, hlt2, ht, h0, _⟩ := hok.2 hne2
+      simp only [Nat.sub_zero] at hlt2 ht h0
+      refine ⟨hlt2, ?_⟩
+      intro fuel hf
+      cases fuel with
+      | zero => omega
+      | succ f =>
+        have harg := hok.1.acyc_succ _ hlt2 ht
+        rw [Nat.zero_add, h0] at harg
+        unfold LevelArena.toLevel; dsimp only
+        rw [ht, h0]
+        change Level.succ ((a1.internRaw 0 ltagSucc idU 0 _).1.toLevel f idU) = Level.succ u
+        have hext2 := LevelArena.internRaw_ext a1 0 ltagSucc idU 0
+          ((a1.flagsAt idU.toNat &&& lflagHasParam) ||| lflagNeverZero)
+        rw [LevelArena.toLevel_eq_of_ext ih.1 hext2 f idU hlt1, hden1 f (by omega)]
+  | .max u v, a, hwf, hfok => by
+    have ihU := LevelArena.toLevel_internLevel_spec u a hwf hfok
+    let rstep : LevelArena × ArenaLevelId :=
+      match a.internLevel u with
+      | (a1, idU) =>
+        if (idU == notFound32) = true then (a1, notFound32)
+        else match a1.internLevel v with
+          | (a2, idV) =>
+            if (idV == notFound32) = true then (a2, notFound32)
+            else a2.internRaw 0 ltagMax idU idV
+              (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& (5 : UInt8)) |||
+               ((a2.flagsAt idU.toNat &&& a2.flagsAt idV.toNat) &&& (2 : UInt8)))
+    have heq_def : a.internLevel (.max u v) = rstep := rfl
+    rw [heq_def]; dsimp only [rstep]
+    rcases hr1 : a.internLevel u with ⟨a1, idU⟩
+    rw [hr1] at ihU
+    dsimp only at ihU ⊢
+    by_cases hne1 : (idU == notFound32) = true
+    · rw [if_pos hne1]
+      exact ⟨ihU.1, ihU.2.1, ihU.2.2.1, fun h => (h rfl).elim⟩
+    · rw [if_neg hne1]
+      have hne1' : idU ≠ notFound32 := fun h => hne1 (beq_iff_eq.mpr h)
+      obtain ⟨hlt1, hden1⟩ := ihU.2.2.2 hne1'
+      have ihV := LevelArena.toLevel_internLevel_spec v a1 ihU.1 ihU.2.1
+      rcases hr2 : a1.internLevel v with ⟨a2, idV⟩
+      rw [hr2] at ihV
+      dsimp only at ihV ⊢
+      by_cases hne2 : (idV == notFound32) = true
+      · rw [if_pos hne2]
+        exact ⟨ihV.1, ihV.2.1, ihU.2.2.1.trans ihV.2.2.1, fun h => (h rfl).elim⟩
+      · rw [if_neg hne2]
+        have hne2' : idV ≠ notFound32 := fun h => hne2 (beq_iff_eq.mpr h)
+        obtain ⟨hlt2, hden2⟩ := ihV.2.2.2 hne2'
+        have hlt1_2 : idU.toNat < a2.tags.size := Nat.lt_of_lt_of_le hlt1 ihV.2.2.1.p_tags.1
+        have hok := LevelArena.internRaw_wf ihV.1 ltagMax idU idV
+          (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& (5 : UInt8)) |||
+           ((a2.flagsAt idU.toNat &&& a2.flagsAt idV.toNat) &&& (2 : UInt8)))
+          (Or.inr (Or.inr (Or.inl rfl)))
+          (by intro h; simp [ltagMax, ltagSucc] at h)
+          (fun _ => ⟨by simpa using hlt1_2, by simpa using hlt2⟩)
+        have hfok' : (a2.internRaw 0 ltagMax idU idV
+            (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& (5 : UInt8)) |||
+             ((a2.flagsAt idU.toNat &&& a2.flagsAt idV.toNat) &&& (2 : UInt8)))).1.FlagsOk := by
+          apply LevelArena.internRaw_flags_ok ihV.1 ihV.2.1
+          have hid : (UInt32.ofNat a2.tags.size).toNat = a2.tags.size :=
+            u32_toNat_ofNat_lt (by have := ihV.1.bound; omega)
+          have ht : (a2.tags.push ltagMax).getD a2.tags.size ltagZero = ltagMax := arena_getD_push_eq _ _ _
+          have h0 : (a2.arg0.push idU).getD a2.tags.size 0 = idU := by
+            rw [← ihV.1.sz_arg0]; exact arena_getD_push_eq _ _ _
+          have h1 : (a2.arg1.push idV).getD a2.tags.size 0 = idV := by
+            rw [← ihV.1.sz_arg1]; exact arena_getD_push_eq _ _ _
+          let fl := ((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& (5 : UInt8)) |||
+            ((a2.flagsAt idU.toNat &&& a2.flagsAt idV.toNat) &&& (2 : UInt8))
+          let a' : LevelArena := ⟨a2.tags.push ltagMax, a2.arg0.push idU, a2.arg1.push idV,
+            a2.flags.push fl, a2.hc⟩
+          have hext' : LevelArena.Ext a2 a' :=
+            ⟨ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _⟩
+          have hu_eq : a'.toLevel a2.tags.size idU = u := by
+            rw [LevelArena.toLevel_eq_of_ext ihV.1 hext' _ _ hlt1_2,
+                LevelArena.toLevel_eq_of_ext ihU.1 ihV.2.2.1 _ _ hlt1, hden1 _ hlt1_2]
+          have hv_eq : a'.toLevel a2.tags.size idV = v := by
+            rw [LevelArena.toLevel_eq_of_ext ihV.1 hext' _ _ hlt2, hden2 _ hlt2]
+          have hl_eq : a'.toLevel (a2.tags.size + 1) (UInt32.ofNat a2.tags.size) = .max u v := by
+            unfold LevelArena.toLevel; dsimp only
+            have hta : a'.tagAt (UInt32.ofNat a2.tags.size).toNat = ltagMax := by rw [hid]; exact ht
+            have ha0 : a'.arg0At (UInt32.ofNat a2.tags.size).toNat = idU := by rw [hid]; exact h0
+            have ha1 : a'.arg1At (UInt32.ofNat a2.tags.size).toNat = idV := by rw [hid]; exact h1
+            rw [hta, ha0, ha1]
+            change Level.max (a'.toLevel a2.tags.size idU) (a'.toLevel a2.tags.size idV) = Level.max u v
+            rw [hu_eq, hv_eq]
+          have hdenU : a2.toLevel (idU.toNat + 1) (UInt32.ofNat idU.toNat) = u := by
+            have : UInt32.ofNat idU.toNat = idU := UInt32.ofNat_toNat
+            rw [this, LevelArena.toLevel_eq_of_ext ihU.1 ihV.2.2.1 _ _ hlt1]; exact hden1 _ (by omega)
+          have hdenV : a2.toLevel (idV.toNat + 1) (UInt32.ofNat idV.toNat) = v := by
+            have : UInt32.ofNat idV.toNat = idV := UInt32.ofNat_toNat
+            rw [this]; exact hden2 _ (by omega)
+          have hfu := ihV.2.1 idU.toNat hlt1_2
+          have hfv := ihV.2.1 idV.toNat hlt2
+          dsimp only at hfu hfv ⊢
+          rw [hdenU] at hfu; rw [hdenV] at hfv
+          rw [show LevelArena.toLevel (a2.tags.size + 1) _ _ = .max u v from hl_eq]
+          exact LevelArena.flags_max_eq _ _ u v hfu.1 hfu.2.1 hfu.2.2 hfv.1 hfv.2.1 hfv.2.2
+        refine ⟨hok.1, hfok', (ihU.2.2.1.trans ihV.2.2.1).trans (LevelArena.internRaw_ext _ _ _ _ _ _), ?_⟩
+        intro hne3
+        obtain ⟨_, hlt3, ht, h0, h1⟩ := hok.2 hne3
+        simp only [Nat.sub_zero] at hlt3 ht h0 h1
+        refine ⟨hlt3, ?_⟩
+        intro fuel hf
+        cases fuel with
+        | zero => omega
+        | succ f =>
+          have harg := hok.1.acyc_bin _ hlt3 (Or.inl ht)
+          rw [Nat.zero_add, h0, h1] at harg
+          unfold LevelArena.toLevel; dsimp only
+          rw [ht, h0, h1]
+          change Level.max ((a2.internRaw 0 ltagMax idU idV _).1.toLevel f idU)
+                           ((a2.internRaw 0 ltagMax idU idV _).1.toLevel f idV) = Level.max u v
+          have hext3 := LevelArena.internRaw_ext a2 0 ltagMax idU idV
+            (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& (5 : UInt8)) |||
+             ((a2.flagsAt idU.toNat &&& a2.flagsAt idV.toNat) &&& (2 : UInt8)))
+          rw [LevelArena.toLevel_eq_of_ext ihV.1 hext3 f idU hlt1_2,
+              LevelArena.toLevel_eq_of_ext ihV.1 hext3 f idV hlt2,
+              LevelArena.toLevel_eq_of_ext ihU.1 ihV.2.2.1 f idU hlt1,
+              hden1 f (by omega), hden2 f (by omega)]
+  | .imax u v, a, hwf, hfok => by
+    have ihU := LevelArena.toLevel_internLevel_spec u a hwf hfok
+    let rstep : LevelArena × ArenaLevelId :=
+      match a.internLevel u with
+      | (a1, idU) =>
+        if (idU == notFound32) = true then (a1, notFound32)
+        else match a1.internLevel v with
+          | (a2, idV) =>
+            if (idV == notFound32) = true then (a2, notFound32)
+            else a2.internRaw 0 ltagIMax idU idV
+              (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& lflagHasParam) |||
+               (a2.flagsAt idV.toNat &&& (6 : UInt8)))
+    have heq_def : a.internLevel (.imax u v) = rstep := rfl
+    rw [heq_def]; dsimp only [rstep]
+    rcases hr1 : a.internLevel u with ⟨a1, idU⟩
+    rw [hr1] at ihU
+    dsimp only at ihU ⊢
+    by_cases hne1 : (idU == notFound32) = true
+    · rw [if_pos hne1]
+      exact ⟨ihU.1, ihU.2.1, ihU.2.2.1, fun h => (h rfl).elim⟩
+    · rw [if_neg hne1]
+      have hne1' : idU ≠ notFound32 := fun h => hne1 (beq_iff_eq.mpr h)
+      obtain ⟨hlt1, hden1⟩ := ihU.2.2.2 hne1'
+      have ihV := LevelArena.toLevel_internLevel_spec v a1 ihU.1 ihU.2.1
+      rcases hr2 : a1.internLevel v with ⟨a2, idV⟩
+      rw [hr2] at ihV
+      dsimp only at ihV ⊢
+      by_cases hne2 : (idV == notFound32) = true
+      · rw [if_pos hne2]
+        exact ⟨ihV.1, ihV.2.1, ihU.2.2.1.trans ihV.2.2.1, fun h => (h rfl).elim⟩
+      · rw [if_neg hne2]
+        have hne2' : idV ≠ notFound32 := fun h => hne2 (beq_iff_eq.mpr h)
+        obtain ⟨hlt2, hden2⟩ := ihV.2.2.2 hne2'
+        have hlt1_2 : idU.toNat < a2.tags.size := Nat.lt_of_lt_of_le hlt1 ihV.2.2.1.p_tags.1
+        have hok := LevelArena.internRaw_wf ihV.1 ltagIMax idU idV
+          (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& lflagHasParam) |||
+           (a2.flagsAt idV.toNat &&& (6 : UInt8)))
+          (Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+          (by intro h; simp [ltagIMax, ltagSucc] at h)
+          (fun _ => ⟨by simpa using hlt1_2, by simpa using hlt2⟩)
+        have hfok' : (a2.internRaw 0 ltagIMax idU idV
+            (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& lflagHasParam) |||
+             (a2.flagsAt idV.toNat &&& (6 : UInt8)))).1.FlagsOk := by
+          apply LevelArena.internRaw_flags_ok ihV.1 ihV.2.1
+          have hid : (UInt32.ofNat a2.tags.size).toNat = a2.tags.size :=
+            u32_toNat_ofNat_lt (by have := ihV.1.bound; omega)
+          have ht : (a2.tags.push ltagIMax).getD a2.tags.size ltagZero = ltagIMax := arena_getD_push_eq _ _ _
+          have h0 : (a2.arg0.push idU).getD a2.tags.size 0 = idU := by
+            rw [← ihV.1.sz_arg0]; exact arena_getD_push_eq _ _ _
+          have h1 : (a2.arg1.push idV).getD a2.tags.size 0 = idV := by
+            rw [← ihV.1.sz_arg1]; exact arena_getD_push_eq _ _ _
+          let fl := ((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& lflagHasParam) |||
+            (a2.flagsAt idV.toNat &&& (6 : UInt8))
+          let a' : LevelArena := ⟨a2.tags.push ltagIMax, a2.arg0.push idU, a2.arg1.push idV,
+            a2.flags.push fl, a2.hc⟩
+          have hext' : LevelArena.Ext a2 a' :=
+            ⟨ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _, ArrayPrefix.push _ _⟩
+          have hu_eq : a'.toLevel a2.tags.size idU = u := by
+            rw [LevelArena.toLevel_eq_of_ext ihV.1 hext' _ _ hlt1_2,
+                LevelArena.toLevel_eq_of_ext ihU.1 ihV.2.2.1 _ _ hlt1, hden1 _ hlt1_2]
+          have hv_eq : a'.toLevel a2.tags.size idV = v := by
+            rw [LevelArena.toLevel_eq_of_ext ihV.1 hext' _ _ hlt2, hden2 _ hlt2]
+          have hl_eq : a'.toLevel (a2.tags.size + 1) (UInt32.ofNat a2.tags.size) = .imax u v := by
+            unfold LevelArena.toLevel; dsimp only
+            have hta : a'.tagAt (UInt32.ofNat a2.tags.size).toNat = ltagIMax := by rw [hid]; exact ht
+            have ha0 : a'.arg0At (UInt32.ofNat a2.tags.size).toNat = idU := by rw [hid]; exact h0
+            have ha1 : a'.arg1At (UInt32.ofNat a2.tags.size).toNat = idV := by rw [hid]; exact h1
+            rw [hta, ha0, ha1]
+            change Level.imax (a'.toLevel a2.tags.size idU) (a'.toLevel a2.tags.size idV) = Level.imax u v
+            rw [hu_eq, hv_eq]
+          have hdenU : a2.toLevel (idU.toNat + 1) (UInt32.ofNat idU.toNat) = u := by
+            have : UInt32.ofNat idU.toNat = idU := UInt32.ofNat_toNat
+            rw [this, LevelArena.toLevel_eq_of_ext ihU.1 ihV.2.2.1 _ _ hlt1]; exact hden1 _ (by omega)
+          have hdenV : a2.toLevel (idV.toNat + 1) (UInt32.ofNat idV.toNat) = v := by
+            have : UInt32.ofNat idV.toNat = idV := UInt32.ofNat_toNat
+            rw [this]; exact hden2 _ (by omega)
+          have hfu := ihV.2.1 idU.toNat hlt1_2
+          have hfv := ihV.2.1 idV.toNat hlt2
+          dsimp only at hfu hfv ⊢
+          rw [hdenU] at hfu; rw [hdenV] at hfv
+          rw [show LevelArena.toLevel (a2.tags.size + 1) _ _ = .imax u v from hl_eq]
+          exact LevelArena.flags_imax_eq _ _ u v hfu.1 hfv.1 hfv.2.1 hfv.2.2
+        refine ⟨hok.1, hfok', (ihU.2.2.1.trans ihV.2.2.1).trans (LevelArena.internRaw_ext _ _ _ _ _ _), ?_⟩
+        intro hne3
+        obtain ⟨_, hlt3, ht, h0, h1⟩ := hok.2 hne3
+        simp only [Nat.sub_zero] at hlt3 ht h0 h1
+        refine ⟨hlt3, ?_⟩
+        intro fuel hf
+        cases fuel with
+        | zero => omega
+        | succ f =>
+          have harg := hok.1.acyc_bin _ hlt3 (Or.inr ht)
+          rw [Nat.zero_add, h0, h1] at harg
+          unfold LevelArena.toLevel; dsimp only
+          rw [ht, h0, h1]
+          change Level.imax ((a2.internRaw 0 ltagIMax idU idV _).1.toLevel f idU)
+                            ((a2.internRaw 0 ltagIMax idU idV _).1.toLevel f idV) = Level.imax u v
+          have hext3 := LevelArena.internRaw_ext a2 0 ltagIMax idU idV
+            (((a2.flagsAt idU.toNat ||| a2.flagsAt idV.toNat) &&& lflagHasParam) |||
+             (a2.flagsAt idV.toNat &&& (6 : UInt8)))
+          rw [LevelArena.toLevel_eq_of_ext ihV.1 hext3 f idU hlt1_2,
+              LevelArena.toLevel_eq_of_ext ihV.1 hext3 f idV hlt2,
+              LevelArena.toLevel_eq_of_ext ihU.1 ihV.2.2.1 f idU hlt1,
+              hden1 f (by omega), hden2 f (by omega)]
+
+/-! ### `DualArena` Exact Erasure & Phase-B Overlay Isolation -/
+
+/-- Exact erasure bridge: decoding an `ArenaExprId` to `HExpr` and erasing matches `toExpr`. -/
+theorem DualArena.toHExpr_toExpr {md : Mode} (lvlFuel : Nat) :
+    ∀ (fuel : Nat) (d : DualArena md) (e : ArenaExprId),
+      (d.toHExpr lvlFuel fuel e).toExpr = d.toExpr lvlFuel fuel e
+  | 0, _, _ => by simp [DualArena.toHExpr, DualArena.toExpr, HExpr.mkSort, HExpr.toExpr]
+  | fuel + 1, d, e => by
+    unfold DualArena.toHExpr DualArena.toExpr
+    dsimp only
+    have ih := DualArena.toHExpr_toExpr lvlFuel fuel d
+    by_cases h0 : (d.exprTag e == etagBVar) = true
+    · simp only [h0, ↓reduceIte, HExpr.mkBVar, HExpr.toExpr]
+    · simp only [h0, Bool.false_eq_true, ↓reduceIte]
+      by_cases h1 : (d.exprTag e == etagFVar) = true
+      · simp only [h1, ↓reduceIte, HExpr.mkFVar, HExpr.toExpr, ih]
+      · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+        by_cases h2 : (d.exprTag e == etagSort) = true
+        · simp only [h2, ↓reduceIte, HExpr.mkSort, HExpr.toExpr]
+        · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+          by_cases h3 : (d.exprTag e == etagConst) = true
+          · simp only [h3, ↓reduceIte, HExpr.mkConst, HExpr.toExpr]
+          · simp only [h3, Bool.false_eq_true, ↓reduceIte]
+            by_cases h4 : (d.exprTag e == etagApp) = true
+            · simp only [h4, ↓reduceIte, HExpr.mkApp, HExpr.toExpr, ih]
+            · simp only [h4, Bool.false_eq_true, ↓reduceIte]
+              by_cases h5 : (d.exprTag e == etagLam) = true
+              · simp only [h5, ↓reduceIte, HExpr.mkLam, HExpr.toExpr, ih]
+              · simp only [h5, Bool.false_eq_true, ↓reduceIte]
+                by_cases h6 : (d.exprTag e == etagForallE) = true
+                · simp only [h6, ↓reduceIte, HExpr.mkForallE, HExpr.toExpr, ih]
+                · simp only [h6, Bool.false_eq_true, ↓reduceIte]
+                  by_cases h7 : (d.exprTag e == etagLetE) = true
+                  · simp only [h7, ↓reduceIte, HExpr.mkLetE, HExpr.toExpr, ih]
+                  · simp only [h7, Bool.false_eq_true, ↓reduceIte]
+                    by_cases h8 : (d.exprTag e == etagNatLit) = true
+                    · simp only [h8, ↓reduceIte, HExpr.mkLit, HExpr.toExpr]
+                    · simp only [h8, Bool.false_eq_true, ↓reduceIte]
+                      by_cases h9 : (d.exprTag e == etagStrLit) = true
+                      · simp only [h9, ↓reduceIte, HExpr.mkLit, HExpr.toExpr]
+                      · simp only [h9, Bool.false_eq_true, ↓reduceIte]
+                        by_cases h10 : (d.exprTag e == etagProj) = true
+                        · simp only [h10, ↓reduceIte, HExpr.mkProj, HExpr.toExpr, ih]
+                        · simp only [h10, Bool.false_eq_true, ↓reduceIte, HExpr.mkSort, HExpr.toExpr]
+
+/-- Append-only extension relation on `ExprArena md`. -/
+structure ExprArena.Ext {md : Mode} (a b : ExprArena md) : Prop where
+  p_tags      : ArrayPrefix a.tags b.tags
+  p_arg0      : ArrayPrefix a.arg0 b.arg0
+  p_arg1      : ArrayPrefix a.arg1 b.arg1
+  p_metaLo    : ArrayPrefix a.metaLo b.metaLo
+  p_metaHi    : ArrayPrefix a.metaHi b.metaHi
+  p_lvlSlices : ArrayPrefix a.lvlSlices b.lvlSlices
+  p_extra0    : ArrayPrefix a.extra0 b.extra0
+  p_extra1    : ArrayPrefix a.extra1 b.extra1
+  p_natPool   : ArrayPrefix a.natPool b.natPool
+  p_strOff    : ArrayPrefix a.strOff b.strOff
+  p_strBytes  : ArrayPrefix a.strBytes b.strBytes
+  p_strLits   : ArrayPrefix a.strLits b.strLits
+  p_keys      : ArrayPrefix a.keys b.keys
+  p_bmetas    : ArrayPrefix a.bmetas b.bmetas
+  p_lmetas    : ArrayPrefix a.lmetas b.lmetas
+
+/-- Phase-B thread-local overlay extension: read-only base is identical; local overlay only grows. -/
+structure DualArena.Ext {md : Mode} (d₁ d₂ : DualArena md) : Prop where
+  eq_envLevels : d₂.envLevels = d₁.envLevels
+  eq_envExprs  : d₂.envExprs = d₁.envExprs
+  eq_lvlBase   : d₂.lvlBase32 = d₁.lvlBase32
+  eq_exprBase  : d₂.exprBase32 = d₁.exprBase32
+  ext_locLvls  : LevelArena.Ext d₁.locLevels d₂.locLevels
+  ext_locExprs : ExprArena.Ext d₁.locExprs d₂.locExprs
+
+/-- Dual-region structural well-formedness & acyclicity invariant for `DualArena.toLevel`. -/
+structure DualArena.LvlWf {md : Mode} (d : DualArena md) : Prop where
+  base_eq : d.lvlBase32.toNat = d.envLevels.tags.size
+  env_wf  : d.envLevels.Wf 0
+  loc_wf  : d.locLevels.Wf d.lvlBase32.toNat
+
+theorem DualArena.lvlWf_ofEmpty {md : Mode} (capHint : Nat) :
+    (DualArena.ofEmpty (md := md) capHint).LvlWf := by
+  have he : (LevelArena.empty 16).Wf 0 := LevelArena.wf_empty 16
+  have hsz : (LevelArena.empty 16).tags.size = 1 := rfl
+  have hfit : LevelArena.fitsU31Idx (LevelArena.empty 16).size = true := by
+    change Nat.blt (LevelArena.empty 16).tags.size 0x80000000 = true
+    rw [hsz]; decide
+  refine ⟨?_, he, ?_⟩
+  · change (if LevelArena.fitsU31Idx (LevelArena.empty 16).size then
+      UInt32.ofNat (LevelArena.empty 16).size else notFound32).toNat = (LevelArena.empty 16).tags.size
+    rw [if_pos hfit]
+    change (UInt32.ofNat (LevelArena.empty 16).tags.size).toNat = (LevelArena.empty 16).tags.size
+    rw [hsz]; decide
+  · change (LevelArena.emptyLocal 32).Wf
+      (if LevelArena.fitsU31Idx (LevelArena.empty 16).size then
+        UInt32.ofNat (LevelArena.empty 16).size else notFound32).toNat
+    rw [if_pos hfit]
+    change (LevelArena.emptyLocal 32).Wf (UInt32.ofNat (LevelArena.empty 16).tags.size).toNat
+    rw [hsz]
+    exact LevelArena.wf_emptyLocal 32 1 (by decide)
+
+theorem DualArena.toLevel_eq_of_ext {md : Mode} {d₁ d₂ : DualArena md}
+    (hwf : d₁.LvlWf) (hext : DualArena.Ext d₁ d₂) :
+    ∀ (fuel : Nat) (u : ArenaLevelId),
+      u.toNat < d₁.lvlBase32.toNat + d₁.locLevels.tags.size →
+      d₂.toLevel fuel u = d₁.toLevel fuel u
+  | 0, _, _ => rfl
+  | fuel + 1, u, hlt => by
+    have htag : d₂.lvlTag u = d₁.lvlTag u := by
+      unfold DualArena.lvlTag
+      rw [hext.eq_envLevels, hext.eq_lvlBase]
+      by_cases hb : arenaU32Lt u d₁.lvlBase32 = true
+      · rw [if_pos hb, if_pos hb]
+      · rw [if_neg hb, if_neg hb]
+        have hle : d₁.lvlBase32.toNat ≤ u.toNat := nat_ge_of_blt_false hb
+        have hsub : (u - d₁.lvlBase32).toNat = u.toNat - d₁.lvlBase32.toNat :=
+          u32_toNat_sub_of_le' u d₁.lvlBase32 hle
+        exact hext.ext_locLvls.p_tags.getD_eq (by omega) ltagZero
+    have h0 : d₂.lvlArg0 u = d₁.lvlArg0 u := by
+      unfold DualArena.lvlArg0
+      rw [hext.eq_envLevels, hext.eq_lvlBase]
+      by_cases hb : arenaU32Lt u d₁.lvlBase32 = true
+      · rw [if_pos hb, if_pos hb]
+      · rw [if_neg hb, if_neg hb]
+        have hle : d₁.lvlBase32.toNat ≤ u.toNat := nat_ge_of_blt_false hb
+        have hsub : (u - d₁.lvlBase32).toNat = u.toNat - d₁.lvlBase32.toNat :=
+          u32_toNat_sub_of_le' u d₁.lvlBase32 hle
+        exact hext.ext_locLvls.p_arg0.getD_eq (by rw [hwf.loc_wf.sz_arg0]; omega) 0
+    have h1 : d₂.lvlArg1 u = d₁.lvlArg1 u := by
+      unfold DualArena.lvlArg1
+      rw [hext.eq_envLevels, hext.eq_lvlBase]
+      by_cases hb : arenaU32Lt u d₁.lvlBase32 = true
+      · rw [if_pos hb, if_pos hb]
+      · rw [if_neg hb, if_neg hb]
+        have hle : d₁.lvlBase32.toNat ≤ u.toNat := nat_ge_of_blt_false hb
+        have hsub : (u - d₁.lvlBase32).toNat = u.toNat - d₁.lvlBase32.toNat :=
+          u32_toNat_sub_of_le' u d₁.lvlBase32 hle
+        exact hext.ext_locLvls.p_arg1.getD_eq (by rw [hwf.loc_wf.sz_arg1]; omega) 0
+    have hacyc_s : d₁.lvlTag u = ltagSucc → (d₁.lvlArg0 u).toNat < u.toNat := by
+      intro hs
+      unfold DualArena.lvlTag at hs; unfold DualArena.lvlArg0
+      by_cases hlt_b : arenaU32Lt u d₁.lvlBase32 = true
+      · rw [if_pos hlt_b] at hs ⊢
+        have hlt_n : u.toNat < d₁.lvlBase32.toNat := nat_lt_of_blt hlt_b
+        have := hwf.env_wf.acyc_succ u.toNat (hwf.base_eq ▸ hlt_n) hs; omega
+      · rw [if_neg hlt_b] at hs ⊢
+        have hle : d₁.lvlBase32.toNat ≤ u.toNat := nat_ge_of_blt_false hlt_b
+        have hsub : (u - d₁.lvlBase32).toNat = u.toNat - d₁.lvlBase32.toNat :=
+          u32_toNat_sub_of_le' u d₁.lvlBase32 hle
+        have := hwf.loc_wf.acyc_succ _ (by omega) hs; omega
+    have hacyc_b : (d₁.lvlTag u = ltagMax ∨ d₁.lvlTag u = ltagIMax) →
+        (d₁.lvlArg0 u).toNat < u.toNat ∧ (d₁.lvlArg1 u).toNat < u.toNat := by
+      intro hb
+      unfold DualArena.lvlTag at hb; unfold DualArena.lvlArg0 DualArena.lvlArg1
+      by_cases hlt_b : arenaU32Lt u d₁.lvlBase32 = true
+      · rw [if_pos hlt_b] at hb
+        have hlt_n : u.toNat < d₁.lvlBase32.toNat := nat_lt_of_blt hlt_b
+        have h := hwf.env_wf.acyc_bin u.toNat (hwf.base_eq ▸ hlt_n) hb
+        exact ⟨by rw [if_pos hlt_b]; omega, by rw [if_pos hlt_b]; omega⟩
+      · rw [if_neg hlt_b] at hb
+        have hle : d₁.lvlBase32.toNat ≤ u.toNat := nat_ge_of_blt_false hlt_b
+        have hsub : (u - d₁.lvlBase32).toNat = u.toNat - d₁.lvlBase32.toNat :=
+          u32_toNat_sub_of_le' u d₁.lvlBase32 hle
+        have h := hwf.loc_wf.acyc_bin _ (by omega) hb
+        exact ⟨by rw [if_neg hlt_b]; omega, by rw [if_neg hlt_b]; omega⟩
+    unfold DualArena.toLevel
+    dsimp only
+    rw [htag, h0, h1]
+    by_cases hz : (d₁.lvlTag u == ltagZero) = true
+    · rw [if_pos hz, if_pos hz]
+    · rw [if_neg hz, if_neg hz]
+      by_cases hs : (d₁.lvlTag u == ltagSucc) = true
+      · rw [if_pos hs, if_pos hs]
+        have ha := hacyc_s (beq_iff_eq.mp hs)
+        rw [DualArena.toLevel_eq_of_ext hwf hext fuel _ (by omega)]
+      · rw [if_neg hs, if_neg hs]
+        by_cases hm : (d₁.lvlTag u == ltagMax) = true
+        · rw [if_pos hm, if_pos hm]
+          have ha := hacyc_b (Or.inl (beq_iff_eq.mp hm))
+          rw [DualArena.toLevel_eq_of_ext hwf hext fuel _ (by omega),
+              DualArena.toLevel_eq_of_ext hwf hext fuel _ (by omega)]
+        · rw [if_neg hm, if_neg hm]
+          by_cases hi : (d₁.lvlTag u == ltagIMax) = true
+          · rw [if_pos hi, if_pos hi]
+            have ha := hacyc_b (Or.inr (beq_iff_eq.mp hi))
+            rw [DualArena.toLevel_eq_of_ext hwf hext fuel _ (by omega),
+                DualArena.toLevel_eq_of_ext hwf hext fuel _ (by omega)]
+          · rw [if_neg hi, if_neg hi]
+
+theorem DualArena.toLevel_ofEmpty_zero {md : Mode} (fuel capHint : Nat) :
+    (DualArena.ofEmpty (md := md) capHint).toLevel (fuel + 1) 0 = .zero := by
+  have htag : (DualArena.ofEmpty (md := md) capHint).lvlTag 0 = ltagZero := by
+    unfold DualArena.lvlTag DualArena.ofEmpty DualArena.ofEnv
+    have hbase : (if LevelArena.fitsU31Idx (LevelArena.empty 16).size then
+        UInt32.ofNat (LevelArena.empty 16).size else notFound32) = (1 : UInt32) := by decide
+    rw [hbase]
+    have hlt : arenaU32Lt 0 1 = true := by decide
+    rw [if_pos hlt]
+    rfl
+  unfold DualArena.toLevel
+  rw [htag]
+  rfl
 
 end Ix.Kernel

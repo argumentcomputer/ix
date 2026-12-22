@@ -1433,7 +1433,7 @@ private theorem balanced_call_ledger_eq_static
     induction rs with
     | nil => simp [Accumulator.value]
     | cons r rest ih =>
-        simp only [List.map_cons, List.sum_cons, Finsupp.add_apply, Finsupp.single_apply, ih]
+        simp only [List.map_cons, List.sum_cons, Finsupp.add_apply, Finsupp.single_apply, eq_comm (a := q), ih]
         change (if r.1.1 = q then -(r.2 : F) else 0) + _ =
           -((Accumulator.value ((r.1.1, r.2) :: rest.map fun x => (x.1.1, x.2)) q : Int) : F)
         rw [Accumulator.value_cons]

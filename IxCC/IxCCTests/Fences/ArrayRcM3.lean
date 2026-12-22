@@ -12,10 +12,10 @@ Every theorem depends strictly on subsets of `[propext, Classical.choice, Quot.s
 
 /-! ### Unified Heap & Iterative `Gen.decArr` Release -/
 
-/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.toArrayAllocator' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.toArrayAllocator' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.toArrayAllocator
 
-/-- info: 'IxCC.Rt.Rc.Gen.AllocatorReady.toUnified' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Gen.AllocatorReady.toUnified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Gen.AllocatorReady.toUnified
 
 /-- info: 'IxCC.Rt.Rc.Array.dropAll_sameRefs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -109,10 +109,10 @@ Every theorem depends strictly on subsets of `[propext, Classical.choice, Quot.s
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_object_call_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_object_call_sound
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrHeapState.reclaimed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrHeapState.reclaimed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrHeapState.reclaimed
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrHeapState.numeric_reentry' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrHeapState.numeric_reentry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrHeapState.numeric_reentry
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrReturned.release_public' depends on axioms: [propext, Classical.choice, Quot.sound] -/

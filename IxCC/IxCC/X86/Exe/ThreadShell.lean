@@ -84,15 +84,19 @@ def slotStride : Nat := 64
 /-- Base address of the RW control segment (`dataBase = 0x1000_0000`). -/
 def ctrlBase : Nat := dataBase
 
-/-- Fixed page-aligned virtual address (`0x0C00_0000`, 192 MiB) where an optional C2 frozen
+/-- Fixed page-aligned virtual address (`0x0200_0000_0000`, 2 TiB) where an optional C2 frozen
 read-only shared input `ByteArray` is mapped strictly read-only (`PF_R = 4`, non-writable and
 non-executable) for zero-copy concurrent access by all worker threads. Strictly between
-`rodataBase` (`0x0800_0000`) and `dataBase` (`0x1000_0000`), leaving 64 MiB for `.rodata`
-and 64 MiB for frozen shared input. -/
-def sharedInputBase : Nat := 0x0C000000
+strictly above `dataBase + maxDataBytes` (`1 TiB + 256 MiB`) and strictly below `2^47`.
+Provides a `1 TiB` virtual window (`>= 3 GiB`) so `2.24 GiB` Mathlib `.ixe` snapshots map zero-copy
+with `PF_R` permissions and zero overlap with `.text`, `.rodata`, or any worker slice. -/
+def sharedInputBase : Nat := 0x020000000000
 
-/-- Maximum byte length of an optional C2 read-only shared input segment (64 MiB). -/
-def maxSharedInputBytes : Nat := dataBase - sharedInputBase
+/-- Maximum byte length of an optional C2 read-only shared input segment (`1 TiB`, `>= 3 GiB`). -/
+def maxSharedInputBytes : Nat := 0x010000000000
+
+/-- Exclusive upper bound of the frozen read-only shared input virtual address window (`3 TiB < 2^47`). -/
+def sharedInputEnd : Nat := sharedInputBase + maxSharedInputBytes
 
 /-- Byte offset inside the 64-byte immutable launch header `[ctrlBase, ctrlBase + 64)` storing
 the shared input base pointer (`sharedInputBase` when present, `0` when absent). -/
@@ -104,7 +108,9 @@ def sharedInputLenOff : Nat := 40
 
 theorem sharedInputBase_aligned_page : sharedInputBase % 0x1000 = 0 := by decide
 theorem rodataBase_lt_sharedInputBase : rodataBase < sharedInputBase := by decide
-theorem sharedInputBase_lt_dataBase : sharedInputBase < dataBase := by decide
+theorem dataEnd_le_sharedInputBase : dataBase + maxDataBytes ≤ sharedInputBase := by decide
+theorem sharedInputEnd_lt_userTop : sharedInputEnd < 2 ^ 47 := by decide
+theorem maxSharedInputBytes_ge_3GiB : 3 * 2 ^ 30 ≤ maxSharedInputBytes := by decide
 
 /-- Base address of the per-thread slot array (`ctrlBase + 64`, after the 64-byte immutable
 launch-argument header). -/
@@ -219,12 +225,12 @@ end ThreadLayout
 
 /-- Diagnostics written to `stderr` on fail-closed exit. -/
 inductive ThreadMessage where
-  | count | numeral | threads | heap | stack | natOverflow | trap | abi | notValue
+  | count | numeral | threads | heap | stack | overflow | trap | abi | notValue
   | confine | cloneErr | futexErr
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def ThreadMessage.all : List ThreadMessage :=
-  [.count, .numeral, .threads, .heap, .stack, .natOverflow, .trap, .abi, .notValue,
+  [.count, .numeral, .threads, .heap, .stack, .overflow, .trap, .abi, .notValue,
    .confine, .cloneErr, .futexErr]
 
 def ThreadMessage.text (arity : Nat) : ThreadMessage → String
@@ -235,7 +241,7 @@ def ThreadMessage.text (arity : Nat) : ThreadMessage → String
   | .threads => "ixcc-mt: thread count out of range (must be 1..maxThreads)\n"
   | .heap => "ixcc-mt: worker heap exhausted\n"
   | .stack => "ixcc-mt: worker stack exhausted\n"
-  | .natOverflow => "ixcc-mt: natOverflow (a natural number reached 2^63)\n"
+  | .overflow => "ixcc-mt: numeric overflow (exceeds 64-bit unsigned range)\n"
   | .trap => "ixcc-mt: worker trap\n"
   | .abi => "ixcc-mt: worker returned in breach of the calling convention\n"
   | .notValue => "ixcc-mt: worker result is not a Nat value\n"
@@ -249,7 +255,7 @@ def ThreadMessage.status : ThreadMessage → Nat
   | .threads => 4
   | .heap => 65
   | .stack => 66
-  | .natOverflow => 67
+  | .overflow => 67
   | .trap => 68
   | .abi => 70
   | .notValue => 71
@@ -464,7 +470,7 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
       blk #[ld .rsi (addr .r12 8 (some .r15) .eight), callBlk TB.parse]
         (cmpI .rdx 0 .ne TB.parseErr TB.storeArg),
       -- 6 parseErr
-      blk #[] (cmpI .rdx 1 .eq (TB.message .natOverflow) (TB.message .numeral)),
+      blk #[] (cmpI .rdx 1 .eq (TB.message .overflow) (TB.message .numeral)),
       -- 7 storeArg: [ctrlBase + 8*i] := rax
       blk #[st (addr .r14 0 (some .r15) .eight) .rax, addI .r15 1] (jump TB.loopHead),
       -- 8 checkThreads: r13 := nThreads = [ctrlBase + 0]; require 1 ≤ nThreads ≤ L.maxThreads
@@ -598,7 +604,7 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
       -- 59..64 fail: map worker statusSlot code to stderr diagnostic
       blk #[] (cmpI .rax 1 .eq (TB.message .heap) TB.fail2),
       blk #[] (cmpI .rax 2 .eq (TB.message .stack) TB.fail3),
-      blk #[] (cmpI .rax 3 .eq (TB.message .natOverflow) TB.fail4),
+      blk #[] (cmpI .rax 3 .eq (TB.message .overflow) TB.fail4),
       blk #[] (cmpI .rax 4 .eq (TB.message .trap) TB.fail70),
       blk #[] (cmpI .rax 70 .eq (TB.message .abi) TB.fail71),
       blk #[] (cmpI .rax 71 .eq (TB.message .notValue) (TB.message .abi)),
@@ -611,7 +617,7 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
       messageBlock s .threads,
       messageBlock s .heap,
       messageBlock s .stack,
-      messageBlock s .natOverflow,
+      messageBlock s .overflow,
       messageBlock s .trap,
       messageBlock s .abi,
       messageBlock s .notValue,
@@ -687,7 +693,7 @@ theorem threadShell_syscall_blocks_confined (s : ThreadSpec) (idx : Nat)
     | 68, _ => exact hmsg_false .threads
     | 69, _ => exact hmsg_false .heap
     | 70, _ => exact hmsg_false .stack
-    | 71, _ => exact hmsg_false .natOverflow
+    | 71, _ => exact hmsg_false .overflow
     | 72, _ => exact hmsg_false .trap
     | 73, _ => exact hmsg_false .abi
     | 74, _ => exact hmsg_false .notValue
@@ -836,7 +842,7 @@ def normalizeSharedInput : Option ByteArray → Option ByteArray
   | none => none
 
 /-- File placement of an optional C2 read-only shared input `PT_LOAD` (`PF_R`) mapped at
-`sharedInputBase` (`0x0C00_0000`). Placed strictly AFTER the RX file `PT_LOAD` (`p.fileSize`)
+`sharedInputBase` (`0x0200_0000_0000`). Placed strictly AFTER the RX file `PT_LOAD` (`p.fileSize`)
 on a 4 KiB page boundary so frozen user input bytes are NEVER mapped executable or writable. -/
 structure SharedInputPlan where
   offset : Nat
@@ -917,7 +923,7 @@ def planThreadFor (f : Frame) (parts : ObjectParts) (sharedInput : Option ByteAr
   | some shBytes =>
       unless segmentsOk f.segments do throw .segments
       unless shBytes.size ≤ maxSharedInputBytes &&
-          sharedInputBase + alignUp shBytes.size 0x1000 ≤ dataBase do
+          sharedInputBase + alignUp shBytes.size 0x1000 ≤ sharedInputEnd do
         throw (.tooLarge shBytes.size)
       let roSize := (parts.rodata.map ByteArray.size).getD 0
       let hasRodata := decide (0 < roSize)
@@ -938,7 +944,7 @@ def planThreadFor (f : Frame) (parts : ObjectParts) (sharedInput : Option ByteAr
           decide (fileBase + placement.fileSize ≤ rodataBase) &&
           f.segments.all (sharedInputApart shBytes.size) do
         throw (.tooLarge placement.fileSize)
-      unless !hasRodata || (decide (rodataBase + alignUp roSize 0x1000 ≤ sharedInputBase) &&
+      unless !hasRodata || (decide (rodataBase + alignUp roSize 0x1000 ≤ dataBase) &&
           f.segments.all (rodataApart roSize)) do
         throw (.tooLarge placement.fileSize)
       let mut text := encoded.text
@@ -986,8 +992,8 @@ def sharedInputMatches (segments : List (Nat × Nat)) (sharedInput : Option Byte
       bytes.size == sh.offset + sh.size &&
       zerosBetween bytes p.fileSize sh.offset &&
       decide (fileBase + p.fileSize ≤ rodataBase) &&
-      (!p.hasRodata || decide (rodataBase + alignUp p.rodataSize 0x1000 ≤ sharedInputBase)) &&
-      decide (sharedInputBase + alignUp sh.size 0x1000 ≤ dataBase) &&
+      (!p.hasRodata || decide (rodataBase + alignUp p.rodataSize 0x1000 ≤ dataBase)) &&
+      decide (sharedInputBase + alignUp sh.size 0x1000 ≤ sharedInputEnd) &&
       segments.all (sharedInputApart sh.size) &&
       ELFRead.slice bytes sh.offset sh.size == some shBytes
   | _, _ => false
@@ -1004,8 +1010,8 @@ def SharedInputValid (segments : List (Nat × Nat)) (sharedInput : Option ByteAr
       bytes.size = sh.offset + sh.size ∧
       zerosBetween bytes p.fileSize sh.offset = true ∧
       fileBase + p.fileSize ≤ rodataBase ∧
-      (p.hasRodata = true → rodataBase + alignUp p.rodataSize 0x1000 ≤ sharedInputBase) ∧
-      sharedInputBase + alignUp sh.size 0x1000 ≤ dataBase ∧
+      (p.hasRodata = true → rodataBase + alignUp p.rodataSize 0x1000 ≤ dataBase) ∧
+      sharedInputBase + alignUp sh.size 0x1000 ≤ sharedInputEnd ∧
       segments.all (sharedInputApart sh.size) = true ∧
       ELFRead.slice bytes sh.offset sh.size = some shBytes
   | _, _ => False
@@ -1129,7 +1135,7 @@ structure ThreadInput where
   /-- Disjoint multi-thread memory layout. -/
   layout : ThreadLayout := {}
   /-- Optional C2 frozen read-only shared input `ByteArray` mapped `PF_R` at `sharedInputBase`
-  (`0x0C00_0000`) for zero-copy concurrent reads by all worker threads. -/
+  (`0x0200_0000_0000`, `1 TiB` window) for zero-copy concurrent reads by all worker threads. -/
   sharedInput : Option ByteArray := none
   deriving Inhabited
 

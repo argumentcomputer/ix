@@ -415,10 +415,8 @@ private theorem computeEnumWidthsStep_valid {decls : Declarations} {depth : Nat}
       apply ih
       cases w.contains decl.name with
       | true =>
-          dsimp only
           exact hw
       | false =>
-          dsimp only
           cases hfind : (buildEnumMap decls)[decl.name]? with
           | none => exact hw
           | some found =>

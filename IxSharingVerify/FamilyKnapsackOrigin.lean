@@ -260,12 +260,12 @@ theorem uniformKnapsack_family {cfg : Config} {factors : List Factor} {limits : 
 
 end Ix.Sharing.Family
 
-#guard_kernel_axioms Ix.Sharing.Family.knapStep_entry_origin [propext, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.knapFold_entry_origin [propext, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.knapFold_origin [propext, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.knapChoose_entry_origin [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.knapStep_entry_origin [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.knapFold_entry_origin [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.knapFold_origin [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.knapChoose_entry_origin [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.bestSetOf_row [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.uniformKnapsack_entry_origin [propext, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.EntryOrigin.family [propext, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.trimmed_family_tables [propext, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Family.uniformKnapsack_family [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.uniformKnapsack_entry_origin [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.EntryOrigin.family [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.trimmed_family_tables [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.uniformKnapsack_family [propext, Classical.choice, Quot.sound]

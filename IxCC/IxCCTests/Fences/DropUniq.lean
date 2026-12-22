@@ -16,7 +16,7 @@ on a subset of `[propext, Classical.choice, Quot.sound]`. -/
 /-- info: 'IxCC.Cfg.Rc.DropUniq.collectFun_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.collectFun_sound
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.classified_dec_uniq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.classified_dec_uniq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.classified_dec_uniq
 
 /-! ### The static drop (D2 steps 2-6): the free, its specification, the lowering, the simulation,
@@ -31,7 +31,7 @@ the restated lemmas, and the text checks `DefAsserts` uses. -/
 /-- info: 'IxCC.Cfg.Rc.DropUniq.collectProgram_get?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.collectProgram_get?
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.collectAll_sets' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.collectAll_sets' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.collectAll_sets
 
 /-- info: 'IxCC.Cfg.Rc.DropUniq.collectAll_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -40,22 +40,22 @@ the restated lemmas, and the text checks `DefAsserts` uses. -/
 /-- info: 'IxCC.Cfg.Rc.DropUniq.isUniqDec_get?' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.isUniqDec_get?
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.dec' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.dec' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.dec
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.dropSlot' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.dropSlot' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.dropSlot
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.jpBody' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.jpBody' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.jpBody
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.jpCont' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.jpCont' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.jpCont
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.alts' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.alts' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.alts
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classified' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classified' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classified
 
 /-- info: 'IxCC.Rt.Rc.Array.recycle_unique_leaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -64,7 +64,7 @@ the restated lemmas, and the text checks `DefAsserts` uses. -/
 /-- info: 'IxCC.Rt.Rc.Array.freeLeaf_release_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.freeLeaf_release_unified
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_freeLeaf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_freeLeaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrRaw_freeLeaf
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arrConsume_dec_tagged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -97,22 +97,22 @@ the restated lemmas, and the text checks `DefAsserts` uses. -/
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_physical_dropSlot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_physical_dropSlot
 
-/-- info: 'IxCC.Recheck.DefAsserts.packedReplicate_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.packedReplicate_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.packedReplicate_callees
 
-/-- info: 'IxCC.Recheck.DefAsserts.packedAlloc_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.packedAlloc_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.packedAlloc_callees
 
-/-- info: 'IxCC.Recheck.DefAsserts.freeLeaf_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.freeLeaf_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.freeLeaf_callees
 
-/-- info: 'IxCC.Recheck.DefAsserts.packedExtract_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.packedExtract_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.packedExtract_callees
 
-/-- info: 'IxCC.Recheck.DefAsserts.packedOpsExtract_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.packedOpsExtract_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.packedOpsExtract_callees
 
-/-- info: 'IxCC.Recheck.DefAsserts.opsCopy_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.opsCopy_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.opsCopy_callees
 
 /-! ### The classification on small bodies (`#guard`; lane D, D2) -/
@@ -180,13 +180,13 @@ specifications, the lowering's lookups and dispatch, and the text checks `DefAss
 /-- info: 'IxCC.Cfg.Rc.DropUniq.recordPush_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.recordPush_self
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.bind' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.bind' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.bind
 
-/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classifiedPush' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classifiedPush' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classifiedPush
 
-/-- info: 'IxCC.Cfg.Rc.ArrayNative.staticPush_packed' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.ArrayNative.staticPush_packed' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.ArrayNative.staticPush_packed
 
 /-- info: 'IxCC.Rt.Rc.Array.pushUniq_room' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -198,7 +198,7 @@ specifications, the lowering's lookups and dispatch, and the text checks `DefAss
 /-- info: 'IxCC.Rt.Rc.Array.pushUniq_grow_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.pushUniq_grow_refuses
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.evalArr_push_ne_trap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.evalArr_push_ne_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.evalArr_push_ne_trap
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.wrapPushUniqRawK_spec_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -207,13 +207,13 @@ specifications, the lowering's lookups and dispatch, and the text checks `DefAss
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_wrapPushUniq_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_wrapPushUniq_spec
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_opsPushUniq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_opsPushUniq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrRaw_opsPushUniq
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_wrapPushUniq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_wrapPushUniq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrRaw_wrapPushUniq
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrConsume_prim_arr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrConsume_prim_arr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrConsume_prim_arr
 
 /-- info: 'IxCC.Cfg.Rc.ArrayInline.inlineProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -222,8 +222,8 @@ specifications, the lowering's lookups and dispatch, and the text checks `DefAss
 /-- info: 'IxCC.Cfg.Rc.ArrayInline.inlineProgram_sim_clock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.ArrayInline.inlineProgram_sim_clock
 
-/-- info: 'IxCC.Recheck.DefAsserts.pushUniqWrap_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.pushUniqWrap_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.pushUniqWrap_callees
 
-/-- info: 'IxCC.Recheck.DefAsserts.opsPushUniq_callees' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.DefAsserts.opsPushUniq_callees' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.opsPushUniq_callees

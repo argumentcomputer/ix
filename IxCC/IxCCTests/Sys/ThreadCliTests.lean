@@ -11,7 +11,7 @@ End-to-end verification of P3 E7 deliverables:
    - `parMapRange`, `parMap`, `parReduceAssoc` (including non-commutative monoid),
      `parReduce`, `parReduceWithOrder` (reversed/permuted schedules), `parReduceStrided`,
      and `parReduceList` against sequential `List.foldl` / `Nat.fold`.
-2. **Full C2 read-only shared input segment (`PF_R` at `sharedInputBase = 0x0C00_0000`)**:
+2. **Full C2 read-only shared input segment (`PF_R` at `sharedInputBase = 0x0200_0000_0000`)**:
    - 100,000-byte frozen `ByteArray` mapped strictly read-only (`flags = 4`, non-writable and
      non-executable, outside the RX file `PT_LOAD`) with `(ptr, len)` published in `[ctrlBase+32..48)`;
    - Verifies 53 program headers (for `maxThreads = 24`), preserving all 49 separate RW `PT_LOAD`
@@ -249,7 +249,7 @@ def runAll : IO UInt32 := do
     layout := layout24, sharedInput := some frozenBytes
   }).mapError Error.render)
 
-  -- Verify 53 phdrs (49 RW PT_LOADs with 4 KiB unmapped gaps + 1 PF_R sharedInput at 0x0C000000)
+  -- Verify 53 phdrs (49 RW PT_LOADs with 4 KiB unmapped gaps + 1 PF_R sharedInput at 0x020000000000)
   match verifyThreadExe sharedCert.checked.bytes with
   | .error e => checkCond failures "c2_shared_verify_elf" false e
   | .ok summary =>

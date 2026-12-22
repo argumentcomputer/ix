@@ -52,7 +52,8 @@ private theorem allowsOp_of_modern {t : IsaTarget} (ht : (t == .modern || t == .
   generalize o.isaTier = k at h ⊢
   cases t with
   | base => exact absurd ht (by decide)
-  | modern | avx512 => cases k <;> rfl
+  | modern => exact h
+  | avx512 => cases k <;> rfl
 
 private theorem allowsOp_avx512 (o : X86.Op) : IsaTarget.avx512.allowsOp o = true := by
   unfold IsaTarget.allowsOp

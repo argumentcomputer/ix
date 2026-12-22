@@ -33,7 +33,7 @@ structure ExprCache (α : Type) where
   | none => none
   | some (source, value) =>
     letI : Decidable (key.source = source) :=
-      withPtrEqDecEq key.source source (fun _ => inferInstance)
+      withPtrEqDecEq (@withPtrEq Ixon.Expr) (fun _ _ _ _ => rfl) key.source source (fun _ => inferInstance)
     if key.source = source then some value else none
 
 @[inline] def ExprCache.insert (cache : ExprCache α) (key : ExprCache.Key) (value : α) : ExprCache α :=

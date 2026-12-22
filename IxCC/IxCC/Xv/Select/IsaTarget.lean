@@ -41,6 +41,22 @@ def name : IsaTarget → String
   | .modern => "x86_64-modern"
   | .avx512 => "x86_64-avx512"
 
+/-- Canonical 1-byte wire tag for `IsaTarget` (used by Mode `0x04` `.ix.cert` trailers). -/
+def toUInt8 : IsaTarget → UInt8
+  | .base => 0x00
+  | .modern => 0x01
+  | .avx512 => 0x02
+
+/-- Canonical decoder for a 1-byte `IsaTarget` wire tag (rejects all values `≥ 0x03`). -/
+def ofUInt8? : UInt8 → Option IsaTarget
+  | 0x00 => some .base
+  | 0x01 => some .modern
+  | 0x02 => some .avx512
+  | _ => none
+
+@[simp] theorem ofUInt8?_toUInt8 (t : IsaTarget) : ofUInt8? t.toUInt8 = some t := by
+  cases t <;> rfl
+
 /-- Whether `t` enables BMI2 instructions (`mulx`, `rorx`, `shlx`, `shrx`, `sarx`). -/
 def allowsBmi2 : IsaTarget → Bool
   | .base => false
@@ -76,11 +92,16 @@ def allowsShaNi : IsaTarget → Bool
   | .base | .modern => false
   | .avx512 => true
 
-/-- Whether `t` admits table rows requiring hardware tier `tier`. -/
+/-- Whether `t` admits table rows requiring hardware tier `tier`.
+`.base` admits only `.base`; `.modern` admits `.base` through `.avx2` (rejecting all AVX-512,
+`gfni`, `vaes`, `vpclmulqdq`, and `shani` tiers); `.avx512` admits all modeled tiers. -/
 def allowsTier : IsaTarget → X86.IsaTier → Bool
   | .base, .base => true
   | .base, _ => false
-  | .modern, _ => true
+  | .modern, .base | .modern, .ssse3 | .modern, .sse42 | .modern, .aesni
+  | .modern, .pclmulqdq | .modern, .abm | .modern, .bmi1 | .modern, .bmi2
+  | .modern, .adx | .modern, .avx2 => true
+  | .modern, _ => false
   | .avx512, _ => true
 
 /-- Whether `t` admits x86 table row `o`. -/
@@ -108,18 +129,99 @@ theorem mulWideOp_base_isBase : IsaTarget.base.mulWideOp.isBase = true := rfl
 theorem mulWideOp_allows (t : IsaTarget) : t.allowsOp t.mulWideOp = true := by
   cases t <;> rfl
 
-/-- Bitmask for each modeled `X86.IsaTier` in a feature set. -/
+/-- Bitmask for each modeled `X86.IsaTier` in a 32-bit feature set. -/
 def tierBit : X86.IsaTier → UInt32
   | .base => 0
-  | .ssse3 => 0x001
-  | .sse42 => 0x002
-  | .aesni => 0x004
-  | .pclmulqdq => 0x008
-  | .abm => 0x010
-  | .bmi1 => 0x020
-  | .bmi2 => 0x040
-  | .adx => 0x080
-  | .avx2 => 0x100
+  | .ssse3 => 0x00000001
+  | .sse42 => 0x00000002
+  | .aesni => 0x00000004
+  | .pclmulqdq => 0x00000008
+  | .abm => 0x00000010
+  | .bmi1 => 0x00000020
+  | .bmi2 => 0x00000040
+  | .adx => 0x00000080
+  | .avx2 => 0x00000100
+  | .avx512f => 0x00000200
+  | .avx512cd => 0x00000400
+  | .avx512bw => 0x00000800
+  | .avx512dq => 0x00001000
+  | .avx512vl => 0x00002000
+  | .avx512vbmi => 0x00004000
+  | .avx512vbmi2 => 0x00008000
+  | .avx512bitalg => 0x00010000
+  | .avx512vpopcntdq => 0x00020000
+  | .avx512vnni => 0x00040000
+  | .avx512ifma => 0x00080000
+  | .gfni => 0x00100000
+  | .vaes => 0x00200000
+  | .vpclmulqdq => 0x00400000
+  | .shani => 0x00800000
+
+/-- Complete bitmask of all non-base hardware features admitted by `t`. -/
+def featureMask : IsaTarget → UInt32
+  | .base => 0x00000000
+  | .modern => 0x000001FF
+  | .avx512 => 0x00FFFFFF
+
+/-- Whether every bit set in `mask` is admitted by profile `t` (no unmodeled or higher-tier bits). -/
+def allowsFeatures (t : IsaTarget) (mask : UInt32) : Bool :=
+  (mask &&& ~~~t.featureMask) == 0
+
+theorem allowsTier_iff_allowsFeatures (t : IsaTarget) (k : X86.IsaTier) :
+    t.allowsTier k = t.allowsFeatures (tierBit k) := by
+  cases t <;> cases k <;> decide
+
+theorem allowsFeatures_zero (t : IsaTarget) : t.allowsFeatures 0 = true := by
+  cases t <;> decide
+
+theorem allowsFeatures_or {t : IsaTarget} {a b : UInt32} :
+    t.allowsFeatures (a ||| b) = (t.allowsFeatures a && t.allowsFeatures b) := by
+  unfold allowsFeatures
+  have hiff : ((a ||| b) &&& ~~~t.featureMask) = 0 ↔
+      (a &&& ~~~t.featureMask) = 0 ∧ (b &&& ~~~t.featureMask) = 0 := by
+    constructor
+    · intro h
+      have hbit : ∀ i, i < 32 →
+          (((a &&& ~~~t.featureMask).toBitVec.getLsbD i = false) ∧
+           ((b &&& ~~~t.featureMask).toBitVec.getLsbD i = false)) := by
+        intro i _
+        have hi := congrArg (fun x => x.toBitVec.getLsbD i) h
+        simp only [UInt32.toBitVec_and, UInt32.toBitVec_or, UInt32.toBitVec_zero,
+          BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_zero] at hi ⊢
+        rcases Bool.and_eq_false_iff.mp hi with ho | hm
+        · obtain ⟨ha, hb⟩ := Bool.or_eq_false_iff.mp ho
+          simp [ha, hb]
+        · constructor <;> rw [hm] <;> simp
+      exact ⟨UInt32.eq_of_toBitVec_eq (BitVec.eq_of_getLsbD_eq fun i hi => by
+               simpa using (hbit i hi).1),
+             UInt32.eq_of_toBitVec_eq (BitVec.eq_of_getLsbD_eq fun i hi => by
+               simpa using (hbit i hi).2)⟩
+    · rintro ⟨ha, hb⟩
+      apply UInt32.eq_of_toBitVec_eq
+      rw [UInt32.toBitVec_and, UInt32.toBitVec_or, BitVec.and_or_distrib_right,
+        ← UInt32.toBitVec_and, ← UInt32.toBitVec_and, ha, hb]
+      simp
+  cases h1 : (a &&& ~~~t.featureMask == 0) <;> cases h2 : (b &&& ~~~t.featureMask == 0)
+  · simp only [Bool.false_and]
+    exact beq_false_of_ne (fun h => by
+      have ha := (hiff.mp h).1
+      rw [beq_iff_eq.mpr ha] at h1; cases h1)
+  · simp only [Bool.false_and]
+    exact beq_false_of_ne (fun h => by
+      have ha := (hiff.mp h).1
+      rw [beq_iff_eq.mpr ha] at h1; cases h1)
+  · simp only [Bool.true_and]
+    exact beq_false_of_ne (fun h => by
+      have hb := (hiff.mp h).2
+      rw [beq_iff_eq.mpr hb] at h2; cases h2)
+  · simp only [Bool.true_and]
+    exact beq_iff_eq.mpr (hiff.mpr ⟨beq_iff_eq.mp h1, beq_iff_eq.mp h2⟩)
+
+theorem modern_rejects_avx512f : IsaTarget.modern.allowsTier .avx512f = false := rfl
+theorem modern_rejects_vaes : IsaTarget.modern.allowsTier .vaes = false := rfl
+theorem modern_rejects_vpclmulqdq : IsaTarget.modern.allowsTier .vpclmulqdq = false := rfl
+theorem modern_rejects_gfni : IsaTarget.modern.allowsTier .gfni = false := rfl
+theorem modern_rejects_shani : IsaTarget.modern.allowsTier .shani = false := rfl
 
 /-- Exact bitmask of non-base hardware extensions used by an `X86.Instr`. -/
 def instrFeatures : X86.Instr → UInt32

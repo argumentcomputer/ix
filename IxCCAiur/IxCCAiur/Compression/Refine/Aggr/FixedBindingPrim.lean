@@ -1138,7 +1138,8 @@ theorem assert_security_envelope_refines {k : SysKey} {sv r : SourceValue F} {h 
     have h6 : ¬ (500 * 2 - 45) * k.params.numQueries + 1000 * 20 < 128000 := by omega
     have h7 : 128 ≤ k.params.numQueries := by omega
     have h8 : k.params.commitPowBits ≤ 32 := by omega
-    split_ifs <;> (try simp_all); all_goals omega
+    split_ifs <;> simp_all
+    omega
   exact ⟨ob.heap_extends, hok, (AggregateSpec.aggrAssertSecurityEnvelope_iff k.params).mp hok⟩
 
 private theorem len_u64_sym :

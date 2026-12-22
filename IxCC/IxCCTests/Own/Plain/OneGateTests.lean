@@ -57,13 +57,13 @@ example (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs)
 
 /-! ## 4. Axiom fences -/
 
-/-- info: 'IxCC.Cfg.Rc.checkScopedProgramAuto_eq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.checkScopedProgramAuto_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgramAuto_eq
 
 /-- info: 'IxCC.Cfg.Rc.Public.lowerUnifiedAuto_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Public.lowerUnifiedAuto_eq
 
-/-- info: 'IxCC.Own.Plain.checkOwnedAuto_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.checkOwnedAuto_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkOwnedAuto_cases
 
 end IxCCTests.Own.Plain.OneGateTests

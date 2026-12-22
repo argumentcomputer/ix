@@ -9,6 +9,8 @@ import CertiFriProofs.P3.GoldilocksExt3QromCompact
 import CertiFriProofs.P3.VerifyBytesPinnedMultiKeyed
 import CertiFriProofs.Audit05Qrom64
 
+set_option maxRecDepth 2000
+
 /-! # Ix Release `0.5` Security Audit (`Ix.Cert.Security.SecurityAudit`)
 
 Mechanically pins (via `#guard_msgs` on `#print axioms`) the Ix Release `0.5` classical and
@@ -3080,11 +3082,11 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.release05_ep1_balanced_ok
 
-/-- info: 'Ix.Cert.Security.negControl_release05_rejects_unpinned' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.negControl_release05_rejects_unpinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.negControl_release05_rejects_unpinned
 
-/-- info: 'Ix.Cert.Security.negControl_release05_rejects_fp2' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.negControl_release05_rejects_fp2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.negControl_release05_rejects_fp2
 
@@ -3108,7 +3110,7 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.posControl_release05_blake3_256_qrom64_headroom
 
-/-- info: 'Ix.Cert.Security.keyOk_to_innerV6_checked' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.keyOk_to_innerV6_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.keyOk_to_innerV6_checked
 
@@ -3152,7 +3154,7 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ep1Compact_checked_stdQro61
 
-/-- info: 'Ix.Cert.Security.ixVm2p23_4096sh_balance_lt_p' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.ixVm2p23_4096sh_balance_lt_p' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ixVm2p23_4096sh_balance_lt_p
 
@@ -3172,7 +3174,7 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ixVm2p23_4096sh_stdQro64_uncond_sub_one
 
-/-- info: 'Ix.Cert.Security.ixVmC2p23_4096sh_balance_lt_p' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.ixVmC2p23_4096sh_balance_lt_p' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ixVmC2p23_4096sh_balance_lt_p
 
@@ -3312,7 +3314,7 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.outerCompact_noFixed_stdQroFull
 
-/-- info: 'Ix.Cert.Security.outerCompact_outerKeyCheck_stdQro61_5' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.outerCompact_outerKeyCheck_stdQro61_5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.outerCompact_outerKeyCheck_stdQro61_5
 

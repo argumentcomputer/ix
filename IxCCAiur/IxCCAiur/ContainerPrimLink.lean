@@ -5865,7 +5865,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms lowerContainerPrimOps_plain
 
-/-- info: 'IxCC.AiurBackend.ContainerPrimLink.rewriteContainerTypesProgram_plain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.ContainerPrimLink.rewriteContainerTypesProgram_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms rewriteContainerTypesProgram_plain
 

@@ -214,7 +214,7 @@ def foreignRoles (version : String) (role : _root_.Ix.Kernel.Role) : AssertM Uni
     expect (e.startsWith "role check failed") s!"{version}: refused for another reason: {e}"
   let artifact ← match ← Ix.CompileM.compileAndFinalize env constants 8 (allowPartial := false)
       (certSource := pure env) (defaultRoles := false) with
-    | .ok (_, .done artifact _) | .ok (_, .written artifact _) => pure artifact
+    | .ok (_, .done artifact _) => pure artifact
     | .ok (out, .refused) =>
       fail s!"{version}: {out.failures.toMap.size} constants failed to compile"
     | .ok (_, .failed e) => fail s!"{version}: finalization failed: {e}"

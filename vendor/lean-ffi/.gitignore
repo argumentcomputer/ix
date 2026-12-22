@@ -1,0 +1,9 @@
+# Rust
+target
+
+# Lean
+.lake
+
+# Nix
+result
+.direnv/

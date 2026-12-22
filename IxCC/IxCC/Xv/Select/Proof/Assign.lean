@@ -444,4 +444,256 @@ theorem selectBsr64_ok {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St} {is : Li
     obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hv σ mem ctx va ha'
     exact Computes.append he₁ hab₁ (Computes.single (exec_bsr64 ha₁ hnz'))
 
+/-! ## Leading-zero count (`lzcnt64`) and ISA-gated `bsr64` -/
+
+/-- Bitwise identity on 6-bit values: `(63 - k) ^^^ 63 = k` for `k < 64`. -/
+theorem xor_63_sub_63 {k : Nat} (hk : k < 64) :
+    UInt64.ofNat (63 - k) ^^^ (63 : Word) = UInt64.ofNat k := by
+  have hall : ∀ n : Fin 64, UInt64.ofNat (63 - n.val) ^^^ (63 : Word) = UInt64.ofNat n.val := by
+    decide
+  exact hall ⟨k, hk⟩
+
+/-- Bitwise identity on 6-bit values: `k ^^^ 63 = 63 - k` for `k < 64`. -/
+theorem xor_63_eq_sub_63 {k : Nat} (hk : k < 64) :
+    UInt64.ofNat k ^^^ (63 : Word) = UInt64.ofNat (63 - k) := by
+  have h := xor_63_sub_63 (k := 63 - k) (by omega)
+  have heq : 63 - (63 - k) = k := by omega
+  rwa [heq] at h
+
+/-- `lzcntWord.go` returns `acc + (k - 1 - v.toNat.log2)` when `v ≠ 0`, `k ≤ 64`, and `v.toNat < 2 ^ k`. -/
+private theorem lzcntWord_go_nz (v : Word) (hv : v ≠ 0) :
+    ∀ k acc : Nat, k ≤ 64 → v.toNat < 2 ^ k →
+      X86.Table.lzcntWord.go v k acc = acc + (k - 1 - v.toNat.log2) := by
+  intro k
+  induction k with
+  | zero =>
+      intro acc _ hlt
+      have h0 : v.toNat = 0 := by omega
+      exact absurd (UInt64.toNat_inj.mp (by simpa using h0)) hv
+  | succ k ih =>
+      intro acc hk hlt
+      have hklt : k < 64 := by omega
+      unfold X86.Table.lzcntWord.go
+      have hsh : (v >>> UInt64.ofNat k).toNat = v.toNat / 2 ^ k := by
+        have hk64 : (UInt64.ofNat k).toNat = k := by
+          change k % 2 ^ 64 = k
+          exact Nat.mod_eq_of_lt (by omega)
+        rw [UInt64.toNat_shiftRight, hk64, Nat.mod_eq_of_lt hklt, Nat.shiftRight_eq_div_pow]
+      have hand : ((v >>> UInt64.ofNat k) &&& 1).toNat = (v.toNat / 2 ^ k) % 2 := by
+        rw [UInt64.toNat_and, hsh]
+        change (v.toNat / 2 ^ k) &&& 1 = (v.toNat / 2 ^ k) % 2
+        exact Nat.and_one_is_mod _
+      have hqlt : v.toNat / 2 ^ k < 2 := by
+        have hlt2 : v.toNat < 2 * 2 ^ k := by simpa [Nat.pow_succ, Nat.mul_comm] using hlt
+        exact Nat.div_lt_of_lt_mul (by simpa [Nat.mul_comm] using hlt2)
+      have hv0 : v.toNat ≠ 0 := fun h0 => hv (UInt64.toNat_inj.mp (by simpa using h0))
+      by_cases hge : 2 ^ k ≤ v.toNat
+      · have hq1 : v.toNat / 2 ^ k = 1 := by
+          have hpos : 1 ≤ v.toNat / 2 ^ k := (Nat.le_div_iff_mul_le (Nat.two_pow_pos k)).2 (by omega)
+          omega
+        have hne : ((v >>> UInt64.ofNat k) &&& 1 != 0) = true := by
+          simp only [bne_iff_ne, ne_eq]
+          intro h0
+          have := congrArg UInt64.toNat h0
+          simp [hand, hq1] at this
+        simp only [hne, ↓reduceIte]
+        have hlog : v.toNat.log2 = k := by
+          have h1 : k ≤ v.toNat.log2 := (Nat.le_log2 hv0).2 hge
+          have h2 : v.toNat.log2 < k + 1 := (Nat.log2_lt hv0).2 hlt
+          omega
+        omega
+      · have hq0 : v.toNat / 2 ^ k = 0 := Nat.div_eq_of_lt (by omega)
+        have heq0 : ((v >>> UInt64.ofNat k) &&& 1 != 0) = false := by
+          simp only [bne_eq_false_iff_eq]
+          exact UInt64.toNat_inj.mp (by simp [hand, hq0])
+        simp only [heq0, Bool.false_eq_true, ↓reduceIte]
+        have hlt' : v.toNat < 2 ^ k := by omega
+        have hlog : v.toNat.log2 < k := (Nat.log2_lt hv0).2 hlt'
+        rw [ih (acc + 1) (by omega) hlt']
+        omega
+
+/-- `lzcntWord.go` on `0` returns `acc + k`. -/
+private theorem lzcntWord_go_zero : ∀ k acc : Nat,
+    X86.Table.lzcntWord.go (0 : Word) k acc = acc + k := by
+  intro k
+  induction k with
+  | zero => intro acc; simp [X86.Table.lzcntWord.go]
+  | succ k ih =>
+      intro acc
+      unfold X86.Table.lzcntWord.go
+      simp [ih (acc + 1)]
+      omega
+
+/-- `lzcntWord .w64 0 = 64`. -/
+theorem lzcntWord_w64_zero : X86.Table.lzcntWord .w64 0 = 64 := by
+  unfold X86.Table.lzcntWord
+  simp [X86.Encode.truncate64, X86.Width.bits, lzcntWord_go_zero]
+
+/-- For nonzero `va : Word`, `lzcntWord .w64 va = 63 - va.toNat.log2`. -/
+theorem lzcntWord_w64_eq_sub_log2 {va : Word} (hnz : va ≠ 0) :
+    X86.Table.lzcntWord .w64 va = UInt64.ofNat (63 - va.toNat.log2) := by
+  unfold X86.Table.lzcntWord
+  have htr : X86.Width.w64.truncate va = va := X86.Encode.truncate64 va
+  rw [htr]
+  have hlt : va.toNat < 2 ^ 64 := va.toBitVec.isLt
+  have hgo := lzcntWord_go_nz va hnz 64 0 (Nat.le_refl _) hlt
+  simp [X86.Width.bits, hgo]
+
+/-- `lzcnt r64, r/m64` computes `X86.Table.lzcntWord .w64 va` unconditionally (total, returns `64` on `0`). -/
+theorem exec_lzcnt64 {ρ : Env} {mem : X86.Memory} {ctx : Word} {x a : VReg} {va : Word}
+    (ha : ρ[a]? = some va) :
+    Inst.exec ρ mem ctx (.op (X86.Op.lzcntRM .w64) [x] [.r a]) =
+      some (ρ.insert x (X86.Table.lzcntWord .w64 va), mem) := by
+  have hbind : bindRow { mn := .lzcnt, w := .w64, form := .RM } [x] [.r a] =
+      some [.output (X86.Table.regSlot .w64 .write) x, .input (X86.Table.rmSlot .w64 .read) (.r a)] := rfl
+  change Inst.exec ρ mem ctx (.op { mn := .lzcnt, w := .w64, form := .RM } [x] [.r a]) = _
+  obtain ⟨bR, margs, core, hmap, hass, hsl, hmem, hctx, htk, htkm, huse, -, hrun⟩ :=
+    op_run (ρ := ρ) (mem := mem) (ctx := ctx) hbind
+      (by simp [Bound.need, Bound.fixed?, XArg.regs, scratch]) (by simp [Bound.uses, XArg.regs, ha])
+      List.nodup_nil (by simp [Bound.fixed?])
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output, Bound.map_fst_eq_input_r] at hmap
+  obtain ⟨_, _, rfl, ⟨rx, rfl⟩, _, _, rfl, ⟨ra, rfl⟩, rfl⟩ := hmap
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hsl
+  subst hsl
+  have hra := huse (a, ra) (by simp [Bound.uses, XArg.regs])
+  rw [ha] at hra
+  simp only [Option.some.injEq] at hra
+  rw [hrun]
+  row_simp [← hra, hmem, X86.Table.lzcntDesc, X86.Table.lzcntSem, X86.Encode.truncate64]
+
+/-- `xor r64, imm8` (`63`) computes `va ^^^ 63`. -/
+private theorem exec_xor_imm63 {ρ : Env} {mem : X86.Memory} {ctx : Word} {x a : VReg} {va : Word}
+    (ha : ρ[a]? = some va) :
+    Inst.exec ρ mem ctx (.op (row .xor .w64 .MI8) [x] [.r a, .i 63]) =
+      some (ρ.insert x (va ^^^ 63), mem) := by
+  have h := exec_aluI .xor (w := .w64) (.inr rfl) (form := .MI8) (.inl rfl) (x := x) (a := a)
+    (mem := mem) (ctx := ctx) 63 ha
+  simpa [row, X86.AluOp.mnemonic, X86.AluOp.eval, X86.Encode.truncate64] using h
+
+/-- `selectBsr64With .modern` / `.avx512` satisfies `AssignOk` via `lzcnt r64` + `xor 63`. -/
+theorem selectBsr64With_modern_ok {isa : IsaTarget} (habm : isa.allowsTier .abm = true)
+    {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St} {is : List (Inst VReg)}
+    (h : selectBsr64With isa x a c st = .ok (is, st')) : AssignOk c st st' x (.bsr64 a) is := by
+  unfold selectBsr64With at h
+  simp only [habm, ↓reduceIte] at h
+  rw [bind_ok] at h
+  obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
+  rw [fresh_bind] at h
+  sel_simp [Option.some.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨hn, hc, hr, hu, -, hv⟩ := argReg_spec h₁
+  refine ⟨Ext.of_le (by dsimp [fireSt]; split <;> exact Nat.le_trans hn (Nat.le_succ _)) (by dsimp [fireSt]; split <;> exact hc),
+    fun N ρ σ mem ctx v hcl hN hx hua hev hp hag => ?_⟩
+  simp only [Lir.Rhs.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hev
+  obtain ⟨va, ha, hev⟩ := hev
+  split at hev
+  · cases hev
+  · rename_i hnz
+    simp only [Option.some.injEq] at hev
+    subst hev
+    have hnz' : va ≠ 0 := by intro h0; subst h0; simp at hnz
+    have ha' : a.eval σ = some va :=
+      hag.arg (fun u hu' => by
+          rw [readsOf_append]; exact List.mem_append_right _ (by simp [Inst.uses, xargsRegs, XArg.regs, hu u hu']))
+        (fun u hu' => hua u (by simpa [Lir.Rhs.uses] using hu')) ha
+    obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hv σ mem ctx va ha'
+    have hloglt : va.toNat.log2 < 64 :=
+      (Nat.log2_lt (by intro h0; exact hnz' (UInt64.toNat_inj.mp (by simpa using h0)))).2 va.toBitVec.isLt
+    have hstep1 := exec_lzcnt64 (x := st₁.next) ha₁ (mem := mem) (ctx := ctx)
+    rw [lzcntWord_w64_eq_sub_log2 hnz'] at hstep1
+    have hstep2 := exec_xor_imm63 (x := x) (a := st₁.next) (va := UInt64.ofNat (63 - va.toNat.log2))
+      (mem := mem) (ctx := ctx)
+      (ρ := σ₁.insert st₁.next (UInt64.ofNat (63 - va.toNat.log2))) (by simp)
+    rw [xor_63_sub_63 hloglt] at hstep2
+    have hseq : execSeq σ mem ctx (pre ++ [.op (X86.Op.lzcntRM .w64) [st₁.next] [.r a'],
+        .op (row .xor .w64 .MI8) [x] [.r st₁.next, .i 63]]) =
+        some ((σ₁.insert st₁.next (UInt64.ofNat (63 - va.toNat.log2))).insert x (UInt64.ofNat va.toNat.log2), mem) := by
+      rw [execSeq_append he₁]; simp [execSeq, bind, hstep1, hstep2]
+    refine ⟨_, hseq, by simp, fun u hlt hne => ?_⟩
+    have hne_tmp : st₁.next ≠ u := Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hn)
+    rw [insert_ne (Ne.symm hne), insert_ne hne_tmp, hab₁ u hlt]
+
+/-- `selectBsr64With` satisfies `AssignOk` for every `isa : IsaTarget`. -/
+theorem selectBsr64With_ok (isa : IsaTarget) {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St}
+    {is : List (Inst VReg)} (h : selectBsr64With isa x a c st = .ok (is, st')) :
+    AssignOk c st st' x (.bsr64 a) is := by
+  by_cases habm : isa.allowsTier .abm = true
+  · exact selectBsr64With_modern_ok habm h
+  · unfold selectBsr64With at h
+    simp only [habm, Bool.false_eq_true, ↓reduceIte] at h
+    exact selectBsr64_ok h
+
+/-- `selectLzcnt64With` on `.modern`/`.avx512` computes `X86.Table.lzcntWord .w64 va` totally
+(including `0 ↦ 64`). -/
+theorem selectLzcnt64With_abm_ok {isa : IsaTarget} (habm : isa.allowsTier .abm = true)
+    {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St} {is : List (Inst VReg)}
+    (h : selectLzcnt64With isa x a c st = .ok (is, st')) :
+    Ext c st st' ∧
+    ∀ N (ρ σ : Env) mem ctx va, CtxLow c N → N ≤ st.next → x < N →
+      (∀ u ∈ a.uses, u < N) → a.eval ρ = some va →
+      Pend c st st' ρ mem ctx → Agree N (readsOf is) ρ σ →
+      ∃ σ', execSeq σ mem ctx is = some (σ', mem) ∧
+        σ'[x]? = some (X86.Table.lzcntWord .w64 va) ∧
+        (∀ u, u < st.next → u ≠ x → σ'[u]? = σ[u]?) := by
+  unfold selectLzcnt64With at h
+  simp only [habm, ↓reduceIte] at h
+  rw [bind_ok] at h
+  obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
+  sel_simp [Option.some.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨hn, hc, _, hu, -, hv⟩ := argReg_spec h₁
+  refine ⟨(Ext.of_le hn hc).trans (Ext.fire c _ _), fun N ρ σ mem ctx va _ _ _ hua ha _ hag => ?_⟩
+  have ha' : a.eval σ = some va :=
+    hag.arg (fun u hu' => by
+        rw [readsOf_append]; exact List.mem_append_right _ (by simp [Inst.uses, xargsRegs, XArg.regs, hu u hu']))
+      hua ha
+  obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hv σ mem ctx va ha'
+  refine ⟨σ₁.insert x (X86.Table.lzcntWord .w64 va),
+    by rw [execSeq_append he₁, execSeq_singleton, exec_lzcnt64 ha₁], by simp,
+    fun u hlt hne => by rw [insert_ne (Ne.symm hne), hab₁ u hlt]⟩
+
+/-- `selectLzcnt64With` computes `X86.Table.lzcntWord .w64 va` (= `63 - va.toNat.log2`) on every
+`isa : IsaTarget` under the `va ≠ 0` guard (matching the `.base` `bsr` fallback). -/
+theorem selectLzcnt64With_ok (isa : IsaTarget) {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St}
+    {is : List (Inst VReg)} (h : selectLzcnt64With isa x a c st = .ok (is, st')) :
+    Ext c st st' ∧
+    ∀ N (ρ σ : Env) mem ctx va, CtxLow c N → N ≤ st.next → x < N →
+      (∀ u ∈ a.uses, u < N) → a.eval ρ = some va → va ≠ 0 →
+      Pend c st st' ρ mem ctx → Agree N (readsOf is) ρ σ →
+      ∃ σ', execSeq σ mem ctx is = some (σ', mem) ∧
+        σ'[x]? = some (X86.Table.lzcntWord .w64 va) ∧
+        (∀ u, u < st.next → u ≠ x → σ'[u]? = σ[u]?) := by
+  by_cases habm : isa.allowsTier .abm = true
+  · obtain ⟨hext, hok⟩ := selectLzcnt64With_abm_ok habm h
+    exact ⟨hext, fun N ρ σ mem ctx va hcl hN hx hua ha _ hp hag => hok N ρ σ mem ctx va hcl hN hx hua ha hp hag⟩
+  · unfold selectLzcnt64With at h
+    simp only [habm, Bool.false_eq_true, ↓reduceIte] at h
+    rw [bind_ok] at h
+    obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
+    rw [fresh_bind] at h
+    sel_simp [Option.some.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨hn, hc, _, hu, -, hv⟩ := argReg_spec h₁
+    refine ⟨Ext.of_le (by dsimp [fireSt]; split <;> exact Nat.le_trans hn (Nat.le_succ _)) (by dsimp [fireSt]; split <;> exact hc),
+      fun N ρ σ mem ctx va _ hN _ hua ha hnz _ hag => ?_⟩
+    have ha' : a.eval σ = some va :=
+      hag.arg (fun u hu' => by
+          rw [readsOf_append]; exact List.mem_append_right _ (by simp [Inst.uses, xargsRegs, XArg.regs, hu u hu']))
+        hua ha
+    obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hv σ mem ctx va ha'
+    have hloglt : va.toNat.log2 < 64 :=
+      (Nat.log2_lt (by intro h0; exact hnz (UInt64.toNat_inj.mp (by simpa using h0)))).2 va.toBitVec.isLt
+    have hstep1 := exec_bsr64 (x := st₁.next) ha₁ hnz (mem := mem) (ctx := ctx)
+    have hstep2 := exec_xor_imm63 (x := x) (a := st₁.next) (va := UInt64.ofNat va.toNat.log2)
+      (mem := mem) (ctx := ctx)
+      (ρ := σ₁.insert st₁.next (UInt64.ofNat va.toNat.log2)) (by simp)
+    rw [xor_63_eq_sub_63 hloglt, ← lzcntWord_w64_eq_sub_log2 hnz] at hstep2
+    have hseq : execSeq σ mem ctx (pre ++ [.op (row .bsr .w64 .RM) [st₁.next] [.r a', .r a'],
+        .op (row .xor .w64 .MI8) [x] [.r st₁.next, .i 63]]) =
+        some ((σ₁.insert st₁.next (UInt64.ofNat va.toNat.log2)).insert x (X86.Table.lzcntWord .w64 va), mem) := by
+      rw [execSeq_append he₁]; simp only [row] at hstep2 ⊢; simp [execSeq, bind, hstep1, hstep2]
+    refine ⟨_, hseq, by simp, fun u hlt hne => ?_⟩
+    have hne_tmp : st₁.next ≠ u := Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hn)
+    rw [insert_ne (Ne.symm hne), insert_ne hne_tmp, hab₁ u hlt]
+
 end IxCC.Xv.Select.Proof

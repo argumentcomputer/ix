@@ -107,7 +107,7 @@ theorem verifyBytesPinnedWeakOf_of_verifyBytesPinnedOf {P : Profile}
   · simp only [hf, ne_eq, not_false_eq_true, ↓reduceIte, imp_self]
   simp only [hf, ↓reduceIte]
   cases Wire.decodeClaims claimsBytes <;> cases Wire.decodeMessages messagesBytes <;>
-    cases Wire.decodeBatchPinned proofBytes <;> try simp only [imp_self]
+    cases Wire.decodeBatchPinned proofBytes <;> simp only [imp_self]
   simp only [Bool.and_eq_true]
   exact fun h => ⟨⟨⟨h.1.1.1,
     CertiFri.Exec.Stark.verifyBatchPinnedWith_mono (qlog := Stark.quotientLog)
@@ -1011,7 +1011,7 @@ theorem observations_of_deployed_fixedWeak {s : Generic.Source Fp} {kb vkA : Byt
 
 /-! ## Axiom locks -/
 
-/-- info: 'Refine.EndToEnd.CompiledIxVMAggrExecutionWeak.verifyBytesPinnedWeakOf_of_verifyBytesPinnedOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompiledIxVMAggrExecutionWeak.verifyBytesPinnedWeakOf_of_verifyBytesPinnedOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyBytesPinnedWeakOf_of_verifyBytesPinnedOf
 

@@ -1536,18 +1536,18 @@ private theorem queryLoop_u64_and_sibs : ∀ (indices : BitListList) (s1r s2r qr
         · exact tsib m' hm' sib hr'
     cases po with
     | noPreprocessed =>
-      dsimp only at h
-      split_ifs at h with h1 h2 h3
+      simp only [beq_iff_eq, Nat.one_ne_zero, ↓reduceIte] at h
+      split_ifs at h with h1 h2
       all_goals try (simp at h; done)
-      exact hps_step .nil pr ⟨rfl, rfl⟩ (by simpa using h2) (by simpa using h3) h
+      exact hps_step .nil pr ⟨rfl, rfl⟩ h1 h2 h
     | somePreprocessed rd =>
       cases pr with
       | nil => simp at h
       | cons rp prest =>
-        dsimp only at h
-        split_ifs at h with h1 h2 h3
+        simp only [beq_iff_eq, Nat.one_ne_zero, ↓reduceIte] at h
+        split_ifs at h with h1 h2
         all_goals try (simp at h; done)
-        exact hps_step rp prest rfl (by simpa using h2) (by simpa using h3) h
+        exact hps_step rp prest rfl h1 h2 h
 
 private theorem roundWf_of_bounded {r : OpenedRound} {M R W : Nat}
     (hB : RoundBounded M R W r) (hM : M < 2 ^ 32) (hR : R < 2 ^ 32) (hW : W < 2 ^ 32)
@@ -2617,7 +2617,7 @@ theorem verifyBatchBytesCoreF_of_accept {fuel : Nat} {kb cb : ByteList} {B : Bat
 #guard_msgs (whitespace := lax) in
 #print axioms readSystem_extra_ok
 
-/-- info: 'Refine.StarkVerifier.closurePairsBoundsLeaf_closed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.StarkVerifier.closurePairsBoundsLeaf_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms closurePairsBoundsLeaf_closed
 

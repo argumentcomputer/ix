@@ -1171,7 +1171,7 @@ theorem readCount_lt (s : ByteList) : (readCount s).val < 2 ^ 32 := by
   unfold readCount
   dsimp only
   repeat' split
-  all_goals (try dsimp only)
+  all_goals dsimp only
   all_goals omega
 
 theorem readU8VecN_spec : ∀ (s : ByteList) (n : Nat), (readU8VecN s n).ok ≠ 0 →
@@ -1715,7 +1715,7 @@ theorem pinnedFiatShamir_eq (tl : U64List) (prep : DigestBytesList) (hs : ShardH
             (roundOnto pinned .nil)) := by
   unfold pinnedFiatShamir lookupTail pinState preambleInput
   generalize roundOnto pinned ByteList.nil = r
-  cases r <;> (dsimp only; try rfl)
+  cases r <;> dsimp only
 
 theorem pinState_rel {sz : CompressWrapPure.ChallengerState} {t0 : CertiFri.P3.ChallengerState}
     (hr : ChallengerRel sz t0) (hl : byteListLen sz.input = 32)

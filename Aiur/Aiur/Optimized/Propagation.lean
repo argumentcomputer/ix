@@ -81,19 +81,20 @@ theorem rewrite_claims (chip : Circuit.Chip F) (column : Witness → Witness)
     exact List.map_congr_left input
   · simp only [rewrite, Circuit.Chip.requirements, List.filterMap_map]
     apply List.filterMap_congr
-    intro send member
-    simp only [Function.comp_def, Polynomial.denote_normalizeLinear, Polynomial.denote_simplify, Polynomial.denote_subst]
-    split
-    · congr 1
-      have result : send.result.map (a ∘ column) = send.result.map (fun id => (replace id).denote a) := by
-        apply WireValue.map_congr
-        intro id present
-        rw [fixed id (List.mem_append_right _ (List.mem_flatMap.mpr ⟨send, member, present⟩))]
-        rfl
-      simp only [Circuit.Send.message, List.map_map, WireValue.map_map, Function.comp_def,
-        Polynomial.denote_normalizeLinear, Polynomial.denote_simplify, Polynomial.denote_subst]
-      exact congrArg (Circuit.Message.mk send.channel _) result
     · rfl
+    · intro send member
+      simp only [Function.comp_def, Polynomial.denote_normalizeLinear, Polynomial.denote_simplify, Polynomial.denote_subst]
+      split
+      · congr 1
+        have result : send.result.map (a ∘ column) = send.result.map (fun id => (replace id).denote a) := by
+          apply WireValue.map_congr
+          intro id present
+          rw [fixed id (List.mem_append_right _ (List.mem_flatMap.mpr ⟨send, member, present⟩))]
+          rfl
+        simp only [Circuit.Send.message, List.map_map, WireValue.map_map, Function.comp_def,
+          Polynomial.denote_normalizeLinear, Polynomial.denote_simplify, Polynomial.denote_subst]
+        exact congrArg (Circuit.Message.mk send.channel _) result
+      · rfl
 
 structure Candidate (F : Type) where
   id : Witness

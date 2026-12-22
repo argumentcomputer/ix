@@ -264,11 +264,11 @@ theorem foldScheduleFromNat_fuel_irrel {logFinalHeight maxLogArity : Nat} (hcap 
       congr 1
       exact foldScheduleFromNat_fuel_irrel hcap f₁ f₂ _ _ (by omega) (by omega) hpend.1 hpend.2
 
-/-- info: 'WireBridge.eq_of_pairwise_gt_mem_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.eq_of_pairwise_gt_mem_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eq_of_pairwise_gt_mem_iff
 
-/-- info: 'WireBridge.foldScheduleFromNat_fuel_irrel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.foldScheduleFromNat_fuel_irrel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms foldScheduleFromNat_fuel_irrel
 

@@ -8996,7 +8996,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.evalAbiAccepted_of_loweredSystem_unsegmented
 
-/-- info: 'AggregateSpec.EvalAbiLinkedRecords.aligns' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'AggregateSpec.EvalAbiLinkedRecords.aligns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.EvalAbiLinkedRecords.aligns
 

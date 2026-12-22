@@ -1,5 +1,6 @@
 name = "ix-set-theory-model"
 packagesDir = "../../.lake/packages"
+allowNonModules = true
 defaultTargets = ["IxSetTheoryModel"]
 
 # Keep Mathlib confined to this package. Its release matches Ix's toolchain.

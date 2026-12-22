@@ -758,15 +758,19 @@ theorem aggrDerivation19_catalog_sound_treeOrder
 #guard_msgs (whitespace := lax) in
 #print axioms treeOrderDischarged_firstOwner
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_conditional_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_conditional_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms treeOrderDischarged_conditional_sound
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_stateful_glue' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_stateful_glue' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms treeOrderDischarged_stateful_glue
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.dagClosed_list_of_treeOrderDischarged' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.dagClosed_list_of_treeOrderDischarged' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms dagClosed_list_of_treeOrderDischarged
 

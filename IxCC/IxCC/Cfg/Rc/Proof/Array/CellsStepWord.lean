@@ -532,7 +532,7 @@ theorem CellsCursor.step_word {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
 
 
 /--
-info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wordBox_of_shapes' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wordBox_of_shapes' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wordBox_of_shapes

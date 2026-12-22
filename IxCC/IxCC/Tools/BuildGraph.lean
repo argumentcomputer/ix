@@ -199,6 +199,64 @@ def checkCoverage (root : FilePath) (graph : Json) : IO Unit := do
     "runtime assertion inventory changed; review the coverage inventory"
   IO.println s!"coverage ok: {axioms.length} exact axiom assertions, {failures.length} runtime failure assertions"
 
+/-- Unimported `.lean` files under `IxCC/` audited at `jcb/ix-1.0` (original baseline
+`c4a3bcaaef`, retired `Cli/Thread.lean` & `Sys/Thread/Par.lean`, plus standalone Wave 2–4
+modules from `W2-D`, `W2-H`, `W3-C1`, and `W3-C2`).
+Ratcheted allowlist: any NEW orphaned `.lean` file under `IxCC/` or `IxCCCorrect/` fails
+`check-build-graph` immediately. Retire entries here as each file is wired or removed. -/
+def knownOrphanedLeanFiles : List String := [
+  "IxCC/Lir/Opt/Audit.lean",
+  "IxCC/Nat/Unit.lean",
+  "IxCC/Recheck/Proof/ClockedFront.lean",
+  "IxCC/Recheck/Proof/ClockedFrontBounds.lean",
+  "IxCC/Recheck/Proof/FrontSound.lean",
+  "IxCC/Recheck/Proof/GuessBridge.lean",
+  "IxCC/Verifiers/BlackQuartzVerify.lean",
+  "IxCC/Verifiers/CertiFriV7Verify.lean",
+  "IxCC/Verifiers/ExeArgVerify.lean",
+  "IxCC/Verifiers/IxckVerifySelfHost.lean",
+  "IxCC/Verifiers/IxonVerify.lean",
+  "IxCC/Verifiers/RecheckSelfHost.lean",
+  "IxCC/X86/Avx2/Avx512/Decode.lean",
+  "IxCC/X86/Avx2/Avx512/Encode.lean",
+  "IxCC/X86/Avx2/Avx512/Proof.lean",
+  "IxCC/X86/Avx2/LowerVec.lean",
+  "IxCC/Xv/Alloc/Check.lean",
+  "IxCC/Xv/Alloc/CheckProof.lean"
+]
+
+/-- Check that no unexpected orphaned (unimported) `.lean` file sits under `IxCC/` or
+`IxCCCorrect/` outside the import closure of declared Lake targets. (Ported from Rattle
+`checkProved`'s on-disk orphan check without duplicating `TrustLedger.auditHygiene`.) -/
+def checkNoOrphanedLeanFiles (root : FilePath) (graph : Json) : IO Nat := do
+  let mut allRoots : List String := []
+  for (_, target) in ← pairs (← field graph "targets") do
+    let rs ← (← arrField target "roots").toList.mapM string
+    allRoots := allRoots ++ rs
+  let reachable ← closure graph allRoots
+  let mut checked := 0
+  let mut orphans : List String := []
+  let mut retired : List String := []
+  for sub in ["IxCC", "IxCCCorrect"] do
+    let dir := root / sub
+    if !(← dir.isDir) then continue
+    for path in ← files dir (skipHidden := true) do
+      if path.extension != some "lean" then continue
+      checked := checked + 1
+      let rel := (path.toString.dropPrefix (root.toString ++ "/")).toString
+        |>.dropPrefix "./" |>.toString
+      let modName := ((FilePath.mk rel).withExtension "").toString.replace "/" "."
+      if !reachable.contains modName then
+        if !knownOrphanedLeanFiles.contains rel then
+          orphans := orphans ++ [rel]
+      else if knownOrphanedLeanFiles.contains rel then
+        retired := retired ++ [rel]
+  if !retired.isEmpty then
+    IO.eprintln s!"note: formerly orphaned file(s) now imported (retire from knownOrphanedLeanFiles): {retired.mergeSort (· ≤ ·)}"
+  need orphans.isEmpty
+    s!"orphaned unimported .lean file(s) under IxCC/ or IxCCCorrect/: {orphans.mergeSort (· ≤ ·)}"
+  return checked
+
 def check (root : FilePath) : IO Unit := do
   let actual ← manifest root
   let production ← closure actual ["IxCC"]
@@ -211,11 +269,12 @@ def check (root : FilePath) : IO Unit := do
   for (name, target) in ← pairs (← field actual "targets") do
     if (← strField target "kind") == "lean_exe" && !groundingTargets.contains name then
       beside actual s!"shared program {name}" (← (← arrField target "roots").toList.mapM string)
+  let checkedDisk ← checkNoOrphanedLeanFiles root actual
   checkCoverage root actual
   let proofs := (← closure actual ["IxCCTests.Proofs"]).filter (· != "IxCCTests.Proofs")
   let axioms ← fenceAssertions root proofs
   let (_, gaxioms) ← groundingAssertions root actual
   let (_, caxioms) ← correctAssertions root actual
-  IO.println s!"build-graph ok: {production.length} production modules, {axioms.length} proof + {gaxioms.length} grounding + {caxioms.length} target axiom assertions"
+  IO.println s!"build-graph ok: {production.length} production modules, {checkedDisk} on-disk files audited (0 orphans), {axioms.length} proof + {gaxioms.length} grounding + {caxioms.length} target axiom assertions"
 
 end IxCC.Tools.BuildGraph

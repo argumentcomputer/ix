@@ -533,7 +533,8 @@ def evalAbiWrapperFn (checkFnName : String) (wrapperName : String := "main_eval"
 /-- `evalAbiWrapperBody` is strictly plain (`Lower.isPlainExpr = true`). -/
 theorem isPlainExpr_evalAbiWrapperBody (chKind : WitnessChannelKind) (chIn chOut : Nat)
     (checkFnName : String) :
-    isPlainExpr (evalAbiWrapperBody chKind chIn chOut checkFnName) = true := rfl
+    isPlainExpr (evalAbiWrapperBody chKind chIn chOut checkFnName) = true := by
+  cases chKind <;> simp [evalAbiWrapperBody, letE, callE, vE, seqE, litE, inParamNames, WitnessChannelKind.readerFn, isPlainExpr, isPlainList]
 
 section WrapperOperational
 

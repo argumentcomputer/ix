@@ -10,7 +10,13 @@
 use std::path::PathBuf;
 
 use ixon::catalog::{self as cat, Catalog, CatalogStorage, MemberSpec};
-use lean_ffi::object::{LeanBorrowed, LeanIOResult, LeanOwned, LeanString};
+use ixon::catalog_wire::{
+  CatalogAssembleReq, CatalogMemberWire, CatalogSummaryResp, CatalogVerifyResp,
+  MergeAnonReq, MergeAnonResp,
+};
+use lean_ffi::object::{
+  LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
+};
 
 fn member_json(m: &ixon::catalog::CatalogMember) -> serde_json::Value {
   serde_json::json!({
@@ -300,4 +306,188 @@ pub extern "C" fn rs_merge_anon(
     "out": out_path,
   });
   LeanIOResult::ok(LeanString::new(&summary.to_string()))
+}
+
+// ============================================================================
+// Binary IxON (E9 04 / E9 0F) FFI endpoints (zero JSON)
+// ============================================================================
+
+fn catalog_summary_wire(
+  c: &Catalog,
+  manifest_bytes: u64,
+  out: Option<String>,
+) -> CatalogSummaryResp {
+  CatalogSummaryResp {
+    members_root: c.members_root.clone(),
+    content_root: c.content_root.clone(),
+    manifest_bytes,
+    is_chunked: c.is_chunked(),
+    out,
+    members: c
+      .members
+      .iter()
+      .map(|m| CatalogMemberWire {
+        env_root: m.env_root.clone(),
+        binding: m.binding.clone(),
+        const_count: m.const_count,
+        label: m.label.clone(),
+        toolchain: m.toolchain.clone(),
+        source_pin: m.source_pin.clone(),
+        deps: m.deps.clone(),
+        preimage: m.preimage.clone(),
+      })
+      .collect(),
+  }
+}
+
+/// Binary `IxON` (`E9 04`) variant of `rs_catalog_assemble` (zero JSON).
+///
+/// Lean signature:
+/// ```lean
+/// @[extern "rs_catalog_assemble_ixon"]
+/// opaque rsCatalogAssembleIxonFFI : @& String → @& ByteArray → IO ByteArray
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_catalog_assemble_ixon(
+  out_path: LeanString<LeanBorrowed<'_>>,
+  req_bytes: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let out_path = out_path.as_str().to_string();
+  let req = match CatalogAssembleReq::decode(req_bytes.as_bytes()) {
+    Ok(r) => r,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!(
+        "rs_catalog_assemble_ixon: bad request: {e}"
+      ));
+    },
+  };
+  let specs: Vec<MemberSpec> = req
+    .members
+    .into_iter()
+    .map(|m| MemberSpec {
+      path: PathBuf::from(m.path),
+      label: m.label,
+      toolchain: m.toolchain,
+      source_pin: m.source_pin,
+      deps: m.deps,
+    })
+    .collect();
+  let dir = PathBuf::from(&out_path);
+  let catalog = match cat::assemble_into(&dir, &specs) {
+    Ok(c) => c,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!(
+        "rs_catalog_assemble_ixon: {e}"
+      ));
+    },
+  };
+  let manifest_bytes =
+    std::fs::metadata(dir.join(cat::MANIFEST_FILE)).map_or(0, |m| m.len());
+  let resp = catalog_summary_wire(&catalog, manifest_bytes, Some(out_path));
+  LeanIOResult::ok(LeanByteArray::from_bytes(&resp.encode()))
+}
+
+/// Binary `IxON` (`E9 0F`) variant of `rs_catalog_verify` (zero JSON).
+///
+/// Lean signature:
+/// ```lean
+/// @[extern "rs_catalog_verify_ixon"]
+/// opaque rsCatalogVerifyIxonFFI : @& String → Bool → IO ByteArray
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_catalog_verify_ixon(
+  ixc_dir: LeanString<LeanBorrowed<'_>>,
+  deep: u8,
+) -> LeanIOResult<LeanOwned> {
+  let dir = PathBuf::from(ixc_dir.as_str());
+  let catalog = match cat::load_dir(&dir) {
+    Ok(c) => c,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!(
+        "rs_catalog_verify_ixon: {e}"
+      ));
+    },
+  };
+  let outcome = match cat::verify(&catalog, &dir, deep != 0) {
+    Ok(o) => o,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!(
+        "rs_catalog_verify_ixon: {e}"
+      ));
+    },
+  };
+  let resp = CatalogVerifyResp {
+    members_root: catalog.members_root.clone(),
+    content_root: catalog.content_root.clone(),
+    members: outcome.members as u64,
+    union_consts: outcome.union_consts,
+    deep: outcome.deep,
+    is_chunked: catalog.is_chunked(),
+    proof_verified: false,
+  };
+  LeanIOResult::ok(LeanByteArray::from_bytes(&resp.encode()))
+}
+
+/// Binary `IxON` (`E9 04`) variant of `rs_catalog_info` (zero JSON).
+///
+/// Lean signature:
+/// ```lean
+/// @[extern "rs_catalog_info_ixon"]
+/// opaque rsCatalogInfoIxonFFI : @& String → IO ByteArray
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_catalog_info_ixon(
+  ixc_dir: LeanString<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let dir = PathBuf::from(ixc_dir.as_str());
+  let catalog = match cat::load_dir(&dir) {
+    Ok(c) => c,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!(
+        "rs_catalog_info_ixon: {e}"
+      ));
+    },
+  };
+  let manifest_bytes =
+    std::fs::metadata(dir.join(cat::MANIFEST_FILE)).map_or(0, |m| m.len());
+  let resp = catalog_summary_wire(&catalog, manifest_bytes, None);
+  LeanIOResult::ok(LeanByteArray::from_bytes(&resp.encode()))
+}
+
+/// Binary `IxON` (`E9 04` req / `E9 0F` resp) variant of `rs_merge_anon` (zero JSON).
+///
+/// Lean signature:
+/// ```lean
+/// @[extern "rs_merge_anon_ixon"]
+/// opaque rsMergeAnonIxonFFI : @& String → @& ByteArray → IO ByteArray
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_merge_anon_ixon(
+  out_path: LeanString<LeanBorrowed<'_>>,
+  req_bytes: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let out_path = out_path.as_str().to_string();
+  let req = match MergeAnonReq::decode(req_bytes.as_bytes()) {
+    Ok(r) => r,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!(
+        "rs_merge_anon_ixon: bad request: {e}"
+      ));
+    },
+  };
+  let paths: Vec<PathBuf> = req.pieces.into_iter().map(PathBuf::from).collect();
+  let stats = match cat::merge_anon(&paths, &PathBuf::from(&out_path)) {
+    Ok(s) => s,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!("rs_merge_anon_ixon: {e}"));
+    },
+  };
+  let resp = MergeAnonResp {
+    root: stats.root,
+    consts: stats.consts,
+    blobs: stats.blobs,
+    bytes: stats.bytes_written,
+    out: out_path,
+  };
+  LeanIOResult::ok(LeanByteArray::from_bytes(&resp.encode()))
 }

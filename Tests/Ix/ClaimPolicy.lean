@@ -1194,6 +1194,10 @@ def compiledAggrTests : IO Spec := do
   let eightHopPinsJson := ",".intercalate (List.replicate 8 (mkHopPinJson zeroHex))
   let meta1Hop :=
     "{\"entrypoint\":\"MultiStark::verify_multi_stark_proof\",\"shard_width\":8," ++
+    "\"request_template\":[[100,7,0,0,0,0,0,0],[101,7,0,0,0,0,0,0],[102,7,0,0,0,0,0,0]]," ++
+    "\"hop_pins\":[]}"
+  let metaMissingHopPins :=
+    "{\"entrypoint\":\"MultiStark::verify_multi_stark_proof\",\"shard_width\":8," ++
     "\"request_template\":[[100,7,0,0,0,0,0,0],[101,7,0,0,0,0,0,0],[102,7,0,0,0,0,0,0]]}"
   let meta8Hop :=
     "{\"entrypoint\":\"CompressWrap::verify_root\",\"shard_width\":8," ++
@@ -1211,6 +1215,7 @@ def compiledAggrTests : IO Spec := do
     (match Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta1Hop with
       | .ok m => !m.statementRoot && m.hopPins.isEmpty && m.spec.shardWidth == 8
       | .error _ => false) &&
+    (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta metaMissingHopPins).isOk == false &&
     (match Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta8Hop with
       | .ok m => m.statementRoot && m.hopPins.length == 7 && m.spec.shardWidth == 8
       | .error _ => false) &&

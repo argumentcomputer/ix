@@ -7,10 +7,9 @@ outer verifier (`Ix.Cert.MultiStark.OuterCompact.outerAccepts false "balanced"` 
 `CertiFri.Stark.Profile.verifyCompactSingleBytes`), designed for certified IxCC compilation
 under `--rc on` with **zero new trust** (Path 1A):
 
-1. Every `Goldilocks` field element stored inside heap structures, options, pairs, graph nodes,
-   or arrays is represented as two `UInt32` halves `(lo hi : UInt32)` (`F32`), each `< 2^32 < 2^63`,
-   so `LowerRaw.toTagged` never triggers `checked64` `natOverflow`. Arithmetic unpacks into raw
-   `UInt64` registers (`add`, `sub`, `neg`, `mul`, `reduce128`, `inv`) and repacks to `(lo, hi)`.
+1. Every `Goldilocks` field element (`F32`) is stored directly as a single raw `UInt64` word
+   (`val : UInt64`), eliminating the pre-W2 two-half `(lo, hi : UInt32)` workaround and keeping
+   all field arithmetic (`add`, `sub`, `neg`, `mul`, `reduce128`, `inv`) directly in 64-bit registers.
 2. All 6 big-`Nat` (`≥ 2^63`) sites in `CertiFriP3` (`uLE`/`u64`/`felt`/`vec`/`encU64`/`encFelt`,
    large graph constants, `sampleBits`, `ofNat`) are replaced with pure `UInt32`/`UInt64`
    word operations and overflow-safe bounds checks.
@@ -131,138 +130,124 @@ def replicateBool (n : Nat) (v : Bool) : Array Bool :=
 
 /-! ## Section 2: `F32` (2×`UInt32` Goldilocks) and `E32` (Cubic Extension `X^3 - X - 1`) -/
 
-/-- Goldilocks field element stored in heap objects as two `UInt32` halves `(lo, hi)`.
-Both halves are `< 2^32 < 2^63`, so `LowerRaw.toTagged` never triggers `checked64` `natOverflow`. -/
+/-- Goldilocks field element stored directly as a single raw 64-bit word (`< p = 2^64 - 2^32 + 1`).
+Eliminates the legacy `(lo, hi : UInt32)` split-word `checked64` workaround (`W2` deletion). -/
 structure F32 where
-  lo : UInt32
-  hi : UInt32
+  val : UInt64
   deriving DecidableEq, Inhabited
 
 namespace F32
 
-def zero : F32 := ⟨0, 0⟩
-def one : F32 := ⟨1, 0⟩
-def generator : F32 := ⟨7, 0⟩
+/-- Compatibility low-32-bit view of a raw 64-bit `F32` word. -/
+@[inline] def lo (a : F32) : UInt32 := a.val.toUInt32
+
+/-- Compatibility high-32-bit view of a raw 64-bit `F32` word. -/
+@[inline] def hi (a : F32) : UInt32 := (a.val >>> 32).toUInt32
+
+def zero : F32 := ⟨0⟩
+def one : F32 := ⟨1⟩
+def generator : F32 := ⟨7⟩
 
 @[inline] def beq (a b : F32) : Bool :=
-  a.lo == b.lo && a.hi == b.hi
+  a.val == b.val
 
-/-- Canonical deserialization from two 32-bit words (`< p = 2^64 - 2^32 + 1`). -/
+/-- Canonical deserialization from two 32-bit words (`< p = 2^64 - 2^32 + 1`) into raw `UInt64`. -/
 @[inline] def ofCanonical? (lo hi : UInt32) : Option F32 :=
-  if hi == 0xFFFFFFFF && lo != 0 then none else some ⟨lo, hi⟩
+  if hi == 0xFFFFFFFF && lo != 0 then none
+  else some ⟨lo.toUInt64 ||| (hi.toUInt64 <<< 32)⟩
 
-/-- Reduce a raw `UInt64` modulo `p = 2^64 - 2^32 + 1` and split into `(lo, hi)`. -/
-def ofU64 (x : UInt64) : F32 :=
+/-- Reduce a raw `UInt64` modulo `p = 2^64 - 2^32 + 1`. -/
+@[inline] def ofU64 (x : UInt64) : F32 :=
   let p64 : UInt64 := (0 : UInt64) - (0xFFFFFFFF : UInt64)
-  let r : UInt64 := if x < p64 then x else x - p64
-  ⟨r.toUInt32, (r >>> 32).toUInt32⟩
+  ⟨if x < p64 then x else x - p64⟩
 
 def add (a b : F32) : F32 :=
   let p64 : UInt64 := (0 : UInt64) - (0xFFFFFFFF : UInt64)
-  let av : UInt64 := a.lo.toUInt64 ||| (a.hi.toUInt64 <<< 32)
-  let bv : UInt64 := b.lo.toUInt64 ||| (b.hi.toUInt64 <<< 32)
-  let nb : UInt64 := p64 - bv
-  let sum : UInt64 := if nb ≤ av then av - nb else av + bv
-  let r : UInt64 := if sum < p64 then sum else sum - p64
-  ⟨r.toUInt32, (r >>> 32).toUInt32⟩
+  let nb : UInt64 := p64 - b.val
+  ofU64 (if nb ≤ a.val then a.val - nb else a.val + b.val)
 
 def sub (a b : F32) : F32 :=
   let p64 : UInt64 := (0 : UInt64) - (0xFFFFFFFF : UInt64)
-  let av : UInt64 := a.lo.toUInt64 ||| (a.hi.toUInt64 <<< 32)
-  let bv : UInt64 := b.lo.toUInt64 ||| (b.hi.toUInt64 <<< 32)
-  let diff : UInt64 := if bv ≤ av then av - bv else av + (p64 - bv)
-  let r : UInt64 := if diff < p64 then diff else diff - p64
-  ⟨r.toUInt32, (r >>> 32).toUInt32⟩
+  ofU64 (if b.val ≤ a.val then a.val - b.val else a.val + (p64 - b.val))
 
 def neg (a : F32) : F32 :=
   let p64 : UInt64 := (0 : UInt64) - (0xFFFFFFFF : UInt64)
-  let av : UInt64 := a.lo.toUInt64 ||| (a.hi.toUInt64 <<< 32)
-  let d : UInt64 := p64 - av
-  let r : UInt64 := if d < p64 then d else d - p64
-  ⟨r.toUInt32, (r >>> 32).toUInt32⟩
+  ofU64 (p64 - a.val)
 
 def mul (a b : F32) : F32 :=
-  let p64 : UInt64 := (0 : UInt64) - (0xFFFFFFFF : UInt64)
   let eps : UInt64 := 0xFFFFFFFF
-  let a0 : UInt64 := a.lo.toUInt64
-  let a1 : UInt64 := a.hi.toUInt64
-  let b0 : UInt64 := b.lo.toUInt64
-  let b1 : UInt64 := b.hi.toUInt64
+  let a0 : UInt64 := a.val &&& eps
+  let a1 : UInt64 := a.val >>> 32
+  let b0 : UInt64 := b.val &&& eps
+  let b1 : UInt64 := b.val >>> 32
   let mid : UInt64 := a0 * b1 + ((a0 * b0) >>> 32)
   let mid2 : UInt64 := a1 * b0 + (mid &&& eps)
   let hi : UInt64 := a1 * b1 + (mid >>> 32) + (mid2 >>> 32)
-  let av : UInt64 := a0 ||| (a1 <<< 32)
-  let bv : UInt64 := b0 ||| (b1 <<< 32)
-  let lo : UInt64 := av * bv
+  let lo : UInt64 := a.val * b.val
   let hh : UInt64 := hi >>> 32
   let hl : UInt64 := hi &&& eps
   let t0 : UInt64 := if lo < hh then lo - hh - eps else lo - hh
   let t1 : UInt64 := hl * eps
   let t2 : UInt64 := t0 + t1
-  let u : UInt64 := if t2 < t1 then t2 + eps else t2
-  let r : UInt64 := if u < p64 then u else u - p64
-  ⟨r.toUInt32, (r >>> 32).toUInt32⟩
+  ofU64 (if t2 < t1 then t2 + eps else t2)
 
 /-- Bounded-fuel extended Euclidean inverse on raw `UInt64` registers (128 steps; Lamé's
 theorem guarantees termination in at most 93 steps for all inputs `< 2^64`). -/
 def invLoop : Nat → UInt64 → UInt64 → UInt64 → UInt64 → Bool → F32
-  | 0, _, _, _, _, _ => ⟨0, 0⟩
+  | 0, _, _, _, _, _ => ⟨0⟩
   | fuel + 1, r0, r1, t0, t1, odd =>
     let p64 : UInt64 := (0 : UInt64) - (0xFFFFFFFF : UInt64)
     if r1 ≤ 1 then
       if r1 == 1 then
-        let u : UInt64 := if odd then p64 - t1 else t1
-        let r : UInt64 := if u < p64 then u else u - p64
-        ⟨r.toUInt32, (r >>> 32).toUInt32⟩
-      else ⟨0, 0⟩
+        ofU64 (if odd then p64 - t1 else t1)
+      else ⟨0⟩
     else
       invLoop fuel r1 (r0 % r1) t1 (t0 + (r0 / r1) * t1) (!odd)
 
 def inv (a : F32) : F32 :=
   let p64 : UInt64 := (0 : UInt64) - (0xFFFFFFFF : UInt64)
-  let av : UInt64 := a.lo.toUInt64 ||| (a.hi.toUInt64 <<< 32)
-  invLoop 128 p64 av 0 1 false
+  invLoop 128 p64 a.val 0 1 false
 
 /-- Append the 8 little-endian bytes of `a`. -/
 @[inline] def pushBytes (buf : ByteArray) (a : F32) : ByteArray :=
   pushU32W (pushU32W buf a.lo) a.hi
 
-/-- Two-adic generators of Goldilocks for `bits ≤ 32`, stored directly as `(lo, hi : UInt32)`. -/
+/-- Two-adic generators of Goldilocks for `bits ≤ 32`, stored directly as raw `UInt64` values. -/
 def twoAdicGenerator : Nat → F32
-  | 0  => ⟨0x00000001, 0x00000000⟩
-  | 1  => ⟨0x00000000, 0xffffffff⟩
-  | 2  => ⟨0x00000000, 0x00010000⟩
-  | 3  => ⟨0xff000001, 0xfffffffe⟩
-  | 4  => ⟨0x00000001, 0xefffffff⟩
-  | 5  => ⟨0xffffc000, 0x00003fff⟩
-  | 6  => ⟨0x00000000, 0x00000080⟩
-  | 7  => ⟨0x08000001, 0xf80007ff⟩
-  | 8  => ⟨0xe60ca966, 0xbf79143c⟩
-  | 9  => ⟨0x5c411f4e, 0x1905d02a⟩
-  | 10 => ⟨0x8bfed972, 0x9d8f2ad7⟩
-  | 11 => ⟨0x1da1c8cf, 0x0653b480⟩
-  | 12 => ⟨0x959dfcb6, 0xf2c35199⟩
-  | 13 => ⟨0x35d17997, 0x1544ef23⟩
-  | 14 => ⟨0x10bba1e2, 0xe0ee0993⟩
-  | 15 => ⟨0x2306baac, 0xf6b2cffe⟩
-  | 16 => ⟨0xbf79450e, 0x54df9630⟩
-  | 17 => ⟨0xaa3d8a0e, 0xabd0a6e8⟩
-  | 18 => ⟨0x05f9beac, 0x81281a7b⟩
-  | 19 => ⟨0x8caa3302, 0xfbd41c6b⟩
-  | 20 => ⟨0x5e93e76d, 0x30ba2ecd⟩
-  | 21 => ⟨0x32322654, 0xf502aef5⟩
-  | 22 => ⟨0xe67246b5, 0x4b2a18ad⟩
-  | 23 => ⟨0x36fbc98b, 0xea9d5a13⟩
-  | 24 => ⟨0xc307e171, 0x86cdcc31⟩
-  | 25 => ⟨0x6ecfefd8, 0x4bbaf597⟩
-  | 26 => ⟨0x78d6e286, 0xed41d05b⟩
-  | 27 => ⟨0x915a171d, 0x10d78dd8⟩
-  | 28 => ⟨0x004a4485, 0x59049500⟩
-  | 29 => ⟨0xa46d2666, 0xdfa8c93b⟩
-  | 30 => ⟨0xb86a0845, 0x7e9bd009⟩
-  | 31 => ⟨0x5588e659, 0x400a7f75⟩
-  | 32 => ⟨0xda58878c, 0x185629dc⟩
-  | _  => ⟨0, 0⟩
+  | 0  => ⟨0x0000000000000001⟩
+  | 1  => ⟨0xffffffff00000000⟩
+  | 2  => ⟨0x0001000000000000⟩
+  | 3  => ⟨0xfffffffeff000001⟩
+  | 4  => ⟨0xefffffff00000001⟩
+  | 5  => ⟨0x00003fffffffc000⟩
+  | 6  => ⟨0x0000008000000000⟩
+  | 7  => ⟨0xf80007ff08000001⟩
+  | 8  => ⟨0xbf79143ce60ca966⟩
+  | 9  => ⟨0x1905d02a5c411f4e⟩
+  | 10 => ⟨0x9d8f2ad78bfed972⟩
+  | 11 => ⟨0x0653b4801da1c8cf⟩
+  | 12 => ⟨0xf2c35199959dfcb6⟩
+  | 13 => ⟨0x1544ef2335d17997⟩
+  | 14 => ⟨0xe0ee099310bba1e2⟩
+  | 15 => ⟨0xf6b2cffe2306baac⟩
+  | 16 => ⟨0x54df9630bf79450e⟩
+  | 17 => ⟨0xabd0a6e8aa3d8a0e⟩
+  | 18 => ⟨0x81281a7b05f9beac⟩
+  | 19 => ⟨0xfbd41c6b8caa3302⟩
+  | 20 => ⟨0x30ba2ecd5e93e76d⟩
+  | 21 => ⟨0xf502aef532322654⟩
+  | 22 => ⟨0x4b2a18ade67246b5⟩
+  | 23 => ⟨0xea9d5a1336fbc98b⟩
+  | 24 => ⟨0x86cdcc31c307e171⟩
+  | 25 => ⟨0x4bbaf5976ecfefd8⟩
+  | 26 => ⟨0xed41d05b78d6e286⟩
+  | 27 => ⟨0x10d78dd8915a171d⟩
+  | 28 => ⟨0x59049500004a4485⟩
+  | 29 => ⟨0xdfa8c93ba46d2666⟩
+  | 30 => ⟨0x7e9bd009b86a0845⟩
+  | 31 => ⟨0x400a7f755588e659⟩
+  | 32 => ⟨0x185629dcda58878c⟩
+  | _  => ⟨0⟩
 
 def powBits (x : F32) : Nat → Nat → F32
   | 0, _ => one
@@ -764,7 +749,7 @@ def readNode32 (bs : ByteArray) (pos : Nat) : Option (Node F32 × Nat) :=
   | some (tag, p1) =>
     if tag == 0 then
       match readU16 bs p1 with
-      | some (v, p2) => some (.const ⟨v.toUInt32, 0⟩, p2)
+      | some (v, p2) => some (.const ⟨UInt64.ofNat v⟩, p2)
       | none => none
     else if tag == 1 then
       match readU32W bs p1 with
@@ -3868,7 +3853,7 @@ private theorem replicateBool_eq (n : Nat) (v : Bool) :
 /-! ### 10.2 `F32` ↔ `Goldilocks` and `E32` ↔ `GoldilocksExt3` -/
 
 def ofG (a : Goldilocks) : F32 :=
-  ⟨a.val.toUInt32, (a.val >>> 32).toUInt32⟩
+  ⟨a.val⟩
 
 def ofE (e : GoldilocksExt3) : E32 :=
   ⟨ofG e.c0, ofG e.c1, ofG e.c2⟩
@@ -3922,7 +3907,7 @@ private theorem u64_pack_toNat (lo hi : UInt32) :
 
 private theorem packU64_ofG (a : Goldilocks) : packU64 (ofG a) = a.val := by
   apply UInt64.toNat_inj.mp
-  unfold packU64 ofG
+  unfold packU64 ofG F32.lo F32.hi
   rw [u64_pack_toNat]
   have h1 : a.val.toUInt32.toNat = a.val.toNat % 2 ^ 32 := UInt64.toNat_toUInt32 a.val
   have h2 : (a.val >>> 32).toUInt32.toNat = a.val.toNat / 2 ^ 32 := by
@@ -3957,27 +3942,23 @@ private theorem goldilocks_generator_val : Goldilocks.generator.val = 7 := by
   simp [h]
 
 private theorem ofG_zero : ofG Goldilocks.zero = F32.zero := by
-  unfold ofG F32.zero; rw [goldilocks_zero_val]; decide
+  unfold ofG F32.zero; rw [goldilocks_zero_val]
 
 private theorem ofG_one : ofG Goldilocks.one = F32.one := by
-  unfold ofG F32.one; rw [goldilocks_one_val]; decide
+  unfold ofG F32.one; rw [goldilocks_one_val]
 
 private theorem ofG_generator : ofG Goldilocks.generator = F32.generator := by
-  unfold ofG F32.generator; rw [goldilocks_generator_val]; decide
+  unfold ofG F32.generator; rw [goldilocks_generator_val]
 
 private theorem p64_eq : ((0 : UInt64) - (0xFFFFFFFF : UInt64)) = (0xFFFFFFFF00000001 : UInt64) := by
   decide
 
 private theorem F32.beq_ofG (a b : Goldilocks) : F32.beq (ofG a) (ofG b) = (a == b) := by
   apply Bool.eq_iff_iff.mpr
-  simp only [F32.beq, Bool.and_eq_true, beq_iff_eq]
+  simp only [F32.beq, ofG, beq_iff_eq]
   constructor
-  · intro ⟨h1, h2⟩
-    apply ofG_inj
-    cases ha : ofG a; cases hb : ofG b
-    simp only [ha, hb] at h1 h2
-    simp [h1, h2]
-  · intro h; subst h; exact ⟨rfl, rfl⟩
+  · intro h; exact Goldilocks.ext h
+  · intro h; subst h; rfl
 
 private theorem F32.ofU64_eq (x : UInt64) : F32.ofU64 x = ofG (Goldilocks.ofUInt64 x) := by
   unfold F32.ofU64 Goldilocks.ofUInt64 ofG
@@ -4017,35 +3998,30 @@ private theorem F32.ofCanonical?_eq (lo hi : UInt32) :
   · have hlt : (lo.toUInt64 ||| (hi.toUInt64 <<< 32)) < 0xFFFFFFFF00000001 := by
       rw [hlt_iff]; simp [hc]
     simp only [hc, Bool.false_eq_true, ↓reduceIte, hlt, ↓reduceDIte, Option.map_some, Option.some.injEq]
-    unfold ofG
-    congr 1
-    · apply UInt32.toNat_inj.mp
-      rw [UInt64.toNat_toUInt32, hpack]; omega
-    · apply UInt32.toNat_inj.mp
-      have hsh : ((lo.toUInt64 ||| (hi.toUInt64 <<< 32)) >>> 32).toNat = hi.toNat := by
-        rw [UInt64.toNat_shiftRight]
-        have h32 : (32 : UInt64).toNat % 64 = 32 := by decide
-        rw [h32, Nat.shiftRight_eq_div_pow, hpack]; omega
-      rw [UInt64.toNat_toUInt32, hsh, Nat.mod_eq_of_lt hhi]
+    rfl
 
 private theorem F32.add_ofG (a b : Goldilocks) :
     F32.add (ofG a) (ofG b) = ofG (a.add b) := by
-  unfold F32.add Goldilocks.add
-  dsimp only
-  have ha : (ofG a).lo.toUInt64 ||| ((ofG a).hi.toUInt64 <<< 32) = a.val := packU64_ofG a
-  have hb : (ofG b).lo.toUInt64 ||| ((ofG b).hi.toUInt64 <<< 32) = b.val := packU64_ofG b
-  rw [p64_eq, ha, hb]
-  by_cases h : 0xFFFFFFFF00000001 - b.val ≤ a.val
-  · simp only [h, ↓reduceIte]; exact F32.ofU64_eq _
-  · simp only [h, ↓reduceIte]; exact F32.ofU64_eq _
+  have h1 : F32.add (ofG a) (ofG b) =
+      F32.ofU64 (if (0xFFFFFFFF00000001 : UInt64) - b.val ≤ a.val
+        then a.val - (0xFFFFFFFF00000001 - b.val) else a.val + b.val) := by
+    unfold F32.add ofG
+    dsimp only
+    rw [p64_eq]
+  have h2 : a.add b =
+      if (0xFFFFFFFF00000001 : UInt64) - b.val ≤ a.val
+        then Goldilocks.ofUInt64 (a.val - (0xFFFFFFFF00000001 - b.val))
+        else Goldilocks.ofUInt64 (a.val + b.val) := rfl
+  rw [h1, h2]
+  by_cases hc : (0xFFFFFFFF00000001 : UInt64) - b.val ≤ a.val
+  · simp only [hc, ↓reduceIte]; exact F32.ofU64_eq (a.val - (0xFFFFFFFF00000001 - b.val))
+  · simp only [hc, ↓reduceIte]; exact F32.ofU64_eq (a.val + b.val)
 
 private theorem F32.sub_ofG (a b : Goldilocks) :
     F32.sub (ofG a) (ofG b) = ofG (a.sub b) := by
   unfold F32.sub Goldilocks.sub
-  dsimp only
-  have ha : (ofG a).lo.toUInt64 ||| ((ofG a).hi.toUInt64 <<< 32) = a.val := packU64_ofG a
-  have hb : (ofG b).lo.toUInt64 ||| ((ofG b).hi.toUInt64 <<< 32) = b.val := packU64_ofG b
-  rw [p64_eq, ha, hb]
+  dsimp only [ofG]
+  rw [p64_eq]
   by_cases h : b.val ≤ a.val
   · simp only [h, ↓reduceIte]; exact F32.ofU64_eq _
   · simp only [h, ↓reduceIte]; exact F32.ofU64_eq _
@@ -4053,9 +4029,8 @@ private theorem F32.sub_ofG (a b : Goldilocks) :
 private theorem F32.neg_ofG (a : Goldilocks) :
     F32.neg (ofG a) = ofG a.neg := by
   unfold F32.neg Goldilocks.neg
-  dsimp only
-  have ha : (ofG a).lo.toUInt64 ||| ((ofG a).hi.toUInt64 <<< 32) = a.val := packU64_ofG a
-  rw [p64_eq, ha]
+  dsimp only [ofG]
+  rw [p64_eq]
   exact F32.ofU64_eq _
 
 private theorem u64_lo_eq (x : UInt64) : x.toUInt32.toUInt64 = x &&& (0xFFFFFFFF : UInt64) := by
@@ -4077,14 +4052,7 @@ private theorem u64_hi_eq (x : UInt64) : (x >>> 32).toUInt32.toUInt64 = x >>> 32
 private theorem F32.mul_ofG (a b : Goldilocks) :
     F32.mul (ofG a) (ofG b) = ofG (a.mul b) := by
   unfold F32.mul Goldilocks.mul Goldilocks.reduce128 Goldilocks.mulHigh
-  dsimp only
-  have ha : (ofG a).lo.toUInt64 ||| ((ofG a).hi.toUInt64 <<< 32) = a.val := packU64_ofG a
-  have hb : (ofG b).lo.toUInt64 ||| ((ofG b).hi.toUInt64 <<< 32) = b.val := packU64_ofG b
-  have ha0 : (ofG a).lo.toUInt64 = a.val &&& 0xFFFFFFFF := u64_lo_eq a.val
-  have ha1 : (ofG a).hi.toUInt64 = a.val >>> 32 := u64_hi_eq a.val
-  have hb0 : (ofG b).lo.toUInt64 = b.val &&& 0xFFFFFFFF := u64_lo_eq b.val
-  have hb1 : (ofG b).hi.toUInt64 = b.val >>> 32 := u64_hi_eq b.val
-  rw [p64_eq, ha, hb, ha0, ha1, hb0, hb1]
+  dsimp only [ofG]
   exact F32.ofU64_eq _
 
 /-- Tail-recursive Fibonacci pair for Lamé's bound on Euclidean inversion steps. -/
@@ -4159,10 +4127,9 @@ private theorem invLoop_lame :
 private theorem fib_130_gt : 2 ^ 64 < fib 130 := by decide
 
 private theorem F32.inv_ofG (a : Goldilocks) : F32.inv (ofG a) = ofG a.inv := by
-  unfold F32.inv Goldilocks.inv
+  unfold F32.inv Goldilocks.inv ofG
   dsimp only
-  have ha : (ofG a).lo.toUInt64 ||| ((ofG a).hi.toUInt64 <<< 32) = a.val := packU64_ofG a
-  rw [p64_eq, ha]
+  rw [p64_eq]
   by_cases heq : F32.invLoop 128 0xFFFFFFFF00000001 a.val 0 1 false =
       ofG (Goldilocks.invLoop 0xFFFFFFFF00000001 a.val 0 1 false)
   · exact heq
@@ -4213,7 +4180,7 @@ private theorem u64_hi_shift_byte (w : UInt64) (k : Nat) (hk : k + 8 ≤ 32) :
 
 private theorem F32.pushBytes_ofG (buf : ByteArray) (a : Goldilocks) :
     F32.pushBytes buf (ofG a) = a.pushBytes buf := by
-  unfold F32.pushBytes Goldilocks.pushBytes pushU32W ofG
+  unfold F32.pushBytes F32.lo F32.hi Goldilocks.pushBytes pushU32W ofG
   dsimp only
   have h0 : a.val.toUInt32.toUInt8 = a.val.toUInt8 := by
     apply UInt8.toNat_inj.mp
@@ -4468,22 +4435,20 @@ theorem b3BlockOf_bytes (bs : ByteArray) (i : Nat) :
   rfl
 
 private theorem b3F32Word_map (row : Array Goldilocks) (i : Nat) :
-    b3F32Word (row.map ofG) i =
-      ⟨(Hashers.wordOrZero row i).toUInt32, ((Hashers.wordOrZero row i) >>> 32).toUInt32⟩ := by
+    b3F32Word (row.map ofG) i = ⟨Hashers.wordOrZero row i⟩ := by
   unfold b3F32Word Hashers.wordOrZero
   simp only [Array.size_map]
   split
   · next h => simp [Array.getElem_map, ofG]
-  · unfold F32.zero; decide
+  · rfl
 
 private theorem b3BlockOf_f32Row (row : Array Goldilocks) (i : Nat) :
     b3BlockOf (.f32Row (row.map ofG)) i = Hashers.rowBlock row i := by
   unfold b3BlockOf Hashers.rowBlock Hashers.wordsBlock
-  simp only [b3F32Word_map]
+  simp only [b3F32Word_map, F32.lo, F32.hi]
 
 private theorem b3E32Word_map (row : Array GoldilocksExt3) (k : Nat) :
-    b3E32Word (row.map ofE) k =
-      ⟨(Hashers.ext3WordOrZero row k).toUInt32, ((Hashers.ext3WordOrZero row k) >>> 32).toUInt32⟩ := by
+    b3E32Word (row.map ofE) k = ⟨Hashers.ext3WordOrZero row k⟩ := by
   unfold b3E32Word Hashers.ext3WordOrZero
   dsimp only
   simp only [Array.size_map]
@@ -4499,17 +4464,16 @@ private theorem b3E32Word_map (row : Array GoldilocksExt3) (k : Nat) :
     have hd0 : (default : GoldilocksExt3).c0.val = 0 := goldilocks_zero_val
     have hd1 : (default : GoldilocksExt3).c1.val = 0 := goldilocks_zero_val
     have hd2 : (default : GoldilocksExt3).c2.val = 0 := goldilocks_zero_val
-    have hz : F32.zero = ⟨(0 : UInt64).toUInt32, ((0 : UInt64) >>> 32).toUInt32⟩ := by decide
     cases k % 3 with
-    | zero => rw [hd0]; exact hz
+    | zero => rw [hd0]; rfl
     | succ m => cases m with
-      | zero => rw [hd1]; exact hz
-      | succ _ => rw [hd2]; exact hz
+      | zero => rw [hd1]; rfl
+      | succ _ => rw [hd2]; rfl
 
 private theorem b3BlockOf_e32Row (row : Array GoldilocksExt3) (i : Nat) :
     b3BlockOf (.e32Row (row.map ofE)) i = Hashers.ext3RowBlock row i := by
   unfold b3BlockOf Hashers.ext3RowBlock Hashers.wordsBlock
-  simp only [b3E32Word_map]
+  simp only [b3E32Word_map, F32.lo, F32.hi]
 
 private theorem b3CompressMerklePair_eq (l r : Digest) :
     b3CompressMerklePair l r = Blake3.deriveKeyPair v6MerkleCompressKey l r := by
@@ -5932,18 +5896,7 @@ private theorem readNode32_decRel : DecRel ofNode readNode32 Wire.node := by
       unfold feltOfNat? Goldilocks.ofCanonical?; simp [hord, hltP]
     rw [hfelt]
     refine ⟨?_, Nat.le_refl _, hl2, rfl⟩
-    simp only [ofNode, Node.const.injEq, ofG, F32.mk.injEq]
-    constructor
-    · apply UInt32.toNat_inj.mp
-      rw [UInt64.toNat_toUInt32, uint64_ofNat_toNat_eq]
-      change (UInt32.ofNat v).toNat = _
-      rw [uint32_ofNat_toNat_eq, Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega),
-        Nat.mod_eq_of_lt (by omega)]
-    · apply UInt32.toNat_inj.mp
-      have h32 : (32 : UInt64).toNat % 64 = 32 := by decide
-      rw [UInt64.toNat_toUInt32, UInt64.toNat_shiftRight, h32, Nat.shiftRight_eq_div_pow,
-        uint64_ofNat_toNat_eq, Nat.mod_eq_of_lt (by omega), Nat.div_eq_of_lt (by omega)]
-      rfl
+    simp only [ofNode, ofG]
   · have h0b : (tag == 0) = false := beq_false_of_ne h0
     simp only [h0, h0b, Bool.false_eq_true, ↓reduceIte]
     by_cases h1 : tag = 1
@@ -7502,7 +7455,7 @@ private theorem pushVkNode_toList (buf : ByteArray) (nd : Node Goldilocks) :
     dsimp only [pushVkNode, ofNode]
     have hfb : ∀ b, (F32.pushBytes b (ofG a)).data.toList = b.data.toList ++ encU64 a.val.toNat := by
       intro b
-      unfold F32.pushBytes ofG
+      unfold F32.pushBytes F32.lo F32.hi ofG
       have h1 : (a.val.toUInt32).toNat = a.val.toNat % 2 ^ 32 := UInt64.toNat_toUInt32 a.val
       have h2 : ((a.val >>> 32).toUInt32).toNat = a.val.toNat / 2 ^ 32 := by
         have h32 : (32 : UInt64).toNat % 64 = 32 := by decide
@@ -8984,7 +8937,7 @@ private theorem readCompactProof32_eq (k : Key) (hsmall : KeySmall k) (bs : Byte
 
 private theorem f32_pushBytes_toList (buf : ByteArray) (a : Goldilocks) :
     (F32.pushBytes buf (ofG a)).data.toList = buf.data.toList ++ encFelt a := by
-  unfold F32.pushBytes ofG encFelt
+  unfold F32.pushBytes F32.lo F32.hi ofG encFelt
   have h1 : (a.val.toUInt32).toNat = a.val.toNat % 2 ^ 32 := UInt64.toNat_toUInt32 a.val
   have h2 : ((a.val >>> 32).toUInt32).toNat = a.val.toNat / 2 ^ 32 := by
     have h32 : (32 : UInt64).toNat % 64 = 32 := by decide
@@ -13583,6 +13536,8 @@ private theorem array_ofFn3_toList {α : Type} (f : Fin 3 → α) :
     have hm : m < 3 := by simpa using hm1
     match m, hm with | 0, _ => simp | 1, _ => simp | 2, _ => simp
 
+set_option maxHeartbeats 400000 in
+set_option maxRecDepth 8000 in
 private theorem circuitOk32_eq (c : Circuit Goldilocks) (k : Nat)
     (beta gamma acc nextAcc alpha zeta : GoldilocksExt3)
     (preprocessed main stage2 : Array (Array GoldilocksExt3)) (quotientRow : Array GoldilocksExt3)
@@ -13591,7 +13546,7 @@ private theorem circuitOk32_eq (c : Circuit Goldilocks) (k : Nat)
         (preprocessed.map (Array.map ofE)) (main.map (Array.map ofE)) (stage2.map (Array.map ofE))
         (quotientRow.map ofE) =
       circuitOk c k beta gamma acc nextAcc alpha zeta preprocessed main stage2 quotientRow := by
-  unfold circuitOk32 circuitOk
+  rw [circuitOk32.eq_def, circuitOk.eq_def]
   dsimp only [ofCircuit, ofGraph]
   have hd : ExtensionOps.degree (F := Goldilocks) (EF := GoldilocksExt3) = 3 := rfl
   let sels := selectorsAt (F := Goldilocks) k zeta

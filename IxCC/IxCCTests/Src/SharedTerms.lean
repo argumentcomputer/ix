@@ -110,16 +110,16 @@ def refusal (p : Program) (thm : CId) : Option CId :=
 #guard !(Guess.checkDoesNotReach (walkProgram true false forward) 2 3).isOk
 
 end Walk
-/-- info: 'IxCC.Src.Shared.consts_expand' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Shared.consts_expand' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Shared.consts_expand
 
-/-- info: 'IxCC.Src.Shared.mentions_expand' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Shared.mentions_expand' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Shared.mentions_expand
 
 /-- info: 'IxCC.Src.Shared.expand_ofTerm' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Src.Shared.expand_ofTerm
 
-/-- info: 'IxCC.Src.Shared.wellScoped_ofTerm' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Shared.wellScoped_ofTerm' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Shared.wellScoped_ofTerm
 
 /-! Statement pin: fails to elaborate if `consts_expand` loses its hypothesis-free form. -/

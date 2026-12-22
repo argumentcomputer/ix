@@ -851,11 +851,11 @@ end Proofs
 
 /-! ## Axiom Fences -/
 
-/-- info: 'Ix.Cert.MultiStark.Ep1Claim.digestWords_toBytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Ep1Claim.digestWords_toBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms digestWords_toBytes
 
-/-- info: 'Ix.Cert.MultiStark.Ep1Claim.ep1Allowed32_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Ep1Claim.ep1Allowed32_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ep1Allowed32_eq
 

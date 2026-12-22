@@ -446,11 +446,12 @@ theorem def_stored : ∀ a, (∃ ci₀, Reads committedDefaultRoleTable defStore
 
 /-- **The default table is valid, in the public sense, on the basis and quotient groups,
 with a definition in the store and in the environment.** The definition is stored as its
-record declares it, by a real reading. -/
-theorem tableShape_def :
+record declares it, by a real reading. Takes `hall` explicitly (Lean `v4.37.1` removed the five
+`compilerTrust` roles from `Init.Core`). -/
+theorem tableShape_def (hall : AllBound committedDefaultRoleTable) :
     TableShape.{u} committedDefaultRoleTable (fun g => g < 6) defStore defEnv := {
-  needsClosed := (tableShape_store.{u}).needsClosed
-  bound := (tableShape_store.{u}).bound
+  needsClosed := (tableShape_store.{u} hall).needsClosed
+  bound := (tableShape_store.{u} hall).bound
   prelude := preludePinned_default
   literals := committedDefaultRoleTable_literalSupportBound
   hashed := def_hashed

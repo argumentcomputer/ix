@@ -1545,6 +1545,344 @@ theorem addRows2W_spec (n k : Nat) (w : Array UInt64) (d a e b f : Nat) (hf : f 
       natOfWindow w d n + natOfWindow w a n * natOfWindow w b k :=
   addRows2W_post n (k + 1) k w d a e b f (Nat.lt_succ_self _) hf he hd hew hfw hda hdb
 
+/-! ## `addMul4RowW` and `addRows4W` -/
+
+theorem addMul4RowWFast_eq_loop (d a e : Nat) (m0 m1 m2 m3 : UInt64) :
+    ∀ (k : Nat) (w : Array UInt64) (i : Nat) (c0 c1 c2 c3 : UInt64)
+      (hd : d + (e - a) + 3 < w.size) (ha : a + (e - a) ≤ w.size),
+      (e - a) - i = k → i ≤ e - a →
+      addMul4RowWFast w d a (e - a) m0 m1 m2 m3 hd ha i c0 c1 c2 c3 =
+        addMul4RowWLoop w (d + i) (a + i) e m0 m1 m2 m3 c0 c1 c2 c3
+  | 0, w, i, c0, c1, c2, c3, hd, ha, hk, hi => by
+    have hna : ¬ a + i < e := by somega
+    have hdi : i = e - a := by somega
+    have hd3 : d + i + 3 < w.size := by somega
+    rw [addMul4RowWFast, hk, addMul4RowWFastFuel, addMul4RowWLoop, ite_eq_right hna, dite_eq_left hd3]
+    simp only [hdi]
+  | k + 1, w, i, c0, c1, c2, c3, hd, ha, hk, hi => by
+    have hin : i < e - a := by somega
+    have hae : a + i < e := by somega
+    have hdi : d + i < w.size := by somega
+    have hai : a + i < w.size := by somega
+    rw [addMul4RowWFast, hk, addMul4RowWFastFuel, dite_eq_left hin, addMul4RowWLoop,
+        ite_eq_left hae, dite_eq_left hdi, dite_eq_left hai]
+    dsimp only
+    rw [show d + i + 1 = d + (i + 1) by somega, show a + i + 1 = a + (i + 1) by somega,
+        show k = e - a - (i + 1) by somega]
+    exact addMul4RowWFast_eq_loop d a e m0 m1 m2 m3 k _ (i + 1) _ _ _ _
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (by somega) hin
+
+theorem addMul4RowW_eq_loop (w : Array UInt64) (d a e : Nat) (m0 m1 m2 m3 c0 c1 c2 c3 : UInt64) :
+    addMul4RowW w d a e m0 m1 m2 m3 c0 c1 c2 c3 =
+      addMul4RowWLoop w d a e m0 m1 m2 m3 c0 c1 c2 c3 := by
+  unfold addMul4RowW
+  dsimp only
+  split
+  · split
+    · exact addMul4RowWFast_eq_loop d a e m0 m1 m2 m3 (e - a) w 0 c0 c1 c2 c3 ‹_› ‹_›
+        (Nat.sub_zero _) (Nat.zero_le _)
+    · rfl
+  · rfl
+
+theorem addMul4RowW_step (w : Array UInt64) (d a e : Nat) (m0 m1 m2 m3 c0 c1 c2 c3 : UInt64)
+    (hae : a < e) (hd : d < w.size) (ha : a < w.size) :
+    addMul4RowW w d a e m0 m1 m2 m3 c0 c1 c2 c3 =
+      let x := w[a]
+      let t := w[d]
+      let r := addMulLow x m0 t c0
+      let mid0 := addMulCarry x m0 t c0
+      let c0' := addMulLow x m1 c1 mid0
+      let mid1 := addMulCarry x m1 c1 mid0
+      let c1' := addMulLow x m2 c2 mid1
+      let mid2 := addMulCarry x m2 c2 mid1
+      let c2' := addMulLow x m3 c3 mid2
+      let c3' := addMulCarry x m3 c3 mid2
+      addMul4RowW (w.set d r hd) (d + 1) (a + 1) e m0 m1 m2 m3 c0' c1' c2' c3' := by
+  rw [addMul4RowW_eq_loop, addMul4RowW_eq_loop]
+  conv => lhs; rw [addMul4RowWLoop]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
+  all_goals rfl
+
+private theorem addMul4_step_arith (T X m0 m1 m2 m3 c0 c1 c2 c3 R C0 C1 C2 C3 M0 M1 M2 W A L1 : Nat)
+    (h0 : R + M0 * 2 ^ 64 = X * m0 + T + c0)
+    (h1 : C0 + M1 * 2 ^ 64 = X * m1 + c1 + M0)
+    (h2 : C1 + M2 * 2 ^ 64 = X * m2 + c2 + M1)
+    (h3 : C2 + C3 * 2 ^ 64 = X * m3 + c3 + M2)
+    (hrec : L1 = W + A * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3))) +
+      (C0 + 2 ^ 64 * (C1 + 2 ^ 64 * (C2 + 2 ^ 64 * C3)))) :
+    R + 2 ^ 64 * L1 =
+      (T + 2 ^ 64 * W) + (X + 2 ^ 64 * A) * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3))) +
+      (c0 + 2 ^ 64 * (c1 + 2 ^ 64 * (c2 + 2 ^ 64 * c3))) := by
+  have q0 : R + 2 ^ 64 * M0 = X * m0 + T + c0 := by rw [Nat.mul_comm (2 ^ 64) M0]; exact h0
+  have q1 : 2 ^ 64 * C0 + 2 ^ 64 * (2 ^ 64 * M1) = 2 ^ 64 * (X * m1) + 2 ^ 64 * c1 + 2 ^ 64 * M0 := by
+    have h := congrArg (2 ^ 64 * ·) h1
+    rw [Nat.mul_add, Nat.mul_add, Nat.mul_add, Nat.mul_comm M1 (2 ^ 64)] at h; exact h
+  have q2 : 2 ^ 64 * (2 ^ 64 * C1) + 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * M2)) =
+      2 ^ 64 * (2 ^ 64 * (X * m2)) + 2 ^ 64 * (2 ^ 64 * c2) + 2 ^ 64 * (2 ^ 64 * M1) := by
+    have h := congrArg (fun t => 2 ^ 64 * (2 ^ 64 * t)) h2
+    simp only [Nat.mul_add] at h
+    rw [Nat.mul_comm M2 (2 ^ 64)] at h; exact h
+  have q3 : 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * C2)) + 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (2 ^ 64 * C3))) =
+      2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (X * m3))) + 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * c3)) +
+      2 ^ 64 * (2 ^ 64 * (2 ^ 64 * M2)) := by
+    have h := congrArg (fun t => 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * t))) h3
+    simp only [Nat.mul_add] at h
+    rw [Nat.mul_comm C3 (2 ^ 64)] at h; exact h
+  rw [hrec]
+  simp only [Nat.add_mul, Nat.mul_add]
+  have e1 : X * (2 ^ 64 * m1) = 2 ^ 64 * (X * m1) := by ac_rfl
+  have e2 : X * (2 ^ 64 * (2 ^ 64 * m2)) = 2 ^ 64 * (2 ^ 64 * (X * m2)) := by ac_rfl
+  have e3 : X * (2 ^ 64 * (2 ^ 64 * (2 ^ 64 * m3))) = 2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (X * m3))) := by ac_rfl
+  have eA : 2 ^ 64 * (A * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3)))) =
+      (2 ^ 64 * A) * (m0 + 2 ^ 64 * (m1 + 2 ^ 64 * (m2 + 2 ^ 64 * m3))) := by ac_rfl
+  simp only [Nat.mul_add] at eA ⊢
+  omega
+
+/-- **`addMul4RowW` is a four-limb multiply-add.** -/
+theorem addMul4RowW_spec : ∀ (n : Nat) (w : Array UInt64) (d a e : Nat)
+    (m0 m1 m2 m3 c0 c1 c2 c3 : UInt64),
+    e = a + n → d + n + 3 < w.size → e ≤ w.size → (d + 3 ≤ a ∨ e ≤ d) →
+    (addMul4RowW w d a e m0 m1 m2 m3 c0 c1 c2 c3).size = w.size ∧
+    (∀ j, j < d ∨ d + n + 3 < j → limbAt (addMul4RowW w d a e m0 m1 m2 m3 c0 c1 c2 c3) j = limbAt w j) ∧
+    natOfWindow (addMul4RowW w d a e m0 m1 m2 m3 c0 c1 c2 c3) d (n + 4) =
+      natOfWindow w d n +
+        natOfWindow w a n *
+          (m0.toNat + 2 ^ 64 * (m1.toNat + 2 ^ 64 * (m2.toNat + 2 ^ 64 * m3.toNat))) +
+        (c0.toNat + 2 ^ 64 * (c1.toNat + 2 ^ 64 * (c2.toNat + 2 ^ 64 * c3.toNat))) := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a e m0 m1 m2 m3 c0 c1 c2 c3 he hd _ _
+    have hn : ¬ a < e := by somega
+    have hd3 : d + 3 < w.size := by somega
+    rw [addMul4RowW_eq_loop, addMul4RowWLoop, ite_eq_right hn, dite_eq_left hd3]
+    refine ⟨by simp only [Array.size_set], ?_, ?_⟩
+    · intro j hj
+      rw [limbAt_set_ne _ (d + 3) c3 _ j (by somega), limbAt_set_ne _ (d + 2) c2 _ j (by somega),
+          limbAt_set_ne _ (d + 1) c1 _ j (by somega), limbAt_set_ne w d c0 _ j (by somega)]
+    · rw [natOfWindow_succ, natOfWindow_succ, natOfWindow_succ, natOfWindow_succ,
+          natOfWindow_zero, natOfWindow_zero, natOfWindow_zero,
+          limbAt_set_ne _ (d + 3) c3 _ d (by somega), limbAt_set_ne _ (d + 2) c2 _ d (by somega),
+          limbAt_set_ne _ (d + 1) c1 _ d (by somega), limbAt_set_self w d c0 _,
+          limbAt_set_ne _ (d + 3) c3 _ (d + 1) (by somega), limbAt_set_ne _ (d + 2) c2 _ (d + 1) (by somega),
+          limbAt_set_self _ (d + 1) c1 _, limbAt_set_ne _ (d + 3) c3 _ (d + 2) (by somega),
+          limbAt_set_self _ (d + 2) c2 _, limbAt_set_self _ (d + 3) c3 _]
+      all_goals somega
+  | succ n ih =>
+    intro w d a e m0 m1 m2 m3 c0 c1 c2 c3 he hd hea hda
+    have hlt : a < e := by somega
+    have hd' : d < w.size := by somega
+    have ha' : a < w.size := by somega
+    rw [addMul4RowW_step w d a e m0 m1 m2 m3 c0 c1 c2 c3 hlt hd' ha']
+    dsimp only
+    have h0 := addMul_limb w[a] m0 w[d] c0
+    have h1 := addMul_limb w[a] m1 c1 (addMulCarry w[a] m0 w[d] c0)
+    have h2 := addMul_limb w[a] m2 c2 (addMulCarry w[a] m1 c1 (addMulCarry w[a] m0 w[d] c0))
+    have h3 := addMul_limb w[a] m3 c3
+      (addMulCarry w[a] m2 c2 (addMulCarry w[a] m1 c1 (addMulCarry w[a] m0 w[d] c0)))
+    have hax : limbAt w a = w[a] := limbAt_of_lt ha'
+    have hdt : limbAt w d = w[d] := limbAt_of_lt hd'
+    generalize hx : w[a] = x at h0 h1 h2 h3 hax ⊢
+    generalize ht : w[d] = t at h0 h1 h2 h3 hdt ⊢
+    have hs : (w.set d (addMulLow x m0 t c0) hd').size = w.size := Array.size_set ..
+    generalize hmid0 : addMulCarry x m0 t c0 = mid0 at h0 h1 h2 h3 ⊢
+    generalize hc0' : addMulLow x m1 c1 mid0 = c0' at h1 ⊢
+    generalize hmid1 : addMulCarry x m1 c1 mid0 = mid1 at h1 h2 h3 ⊢
+    generalize hc1' : addMulLow x m2 c2 mid1 = c1' at h2 ⊢
+    generalize hmid2 : addMulCarry x m2 c2 mid1 = mid2 at h2 h3 ⊢
+    generalize hc2' : addMulLow x m3 c3 mid2 = c2' at h3 ⊢
+    generalize hc3' : addMulCarry x m3 c3 mid2 = c3' at h3 ⊢
+    obtain ⟨s1, f1, v1⟩ := ih (w.set d (addMulLow x m0 t c0) hd') (d + 1) (a + 1) e m0 m1 m2 m3
+      c0' c1' c2' c3' (by somega) (by rw [hs]; somega) (by rw [hs]; somega) (by somega)
+    generalize hr : addMul4RowW (w.set d (addMulLow x m0 t c0) hd') (d + 1) (a + 1) e m0 m1 m2 m3
+      c0' c1' c2' c3' = r at s1 f1 v1 ⊢
+    refine ⟨by rw [s1, hs], ?_, ?_⟩
+    · intro j hj
+      rw [f1 j (by somega), limbAt_set_ne w d _ hd' j (by somega)]
+    · have hrd : limbAt r d = addMulLow x m0 t c0 := by
+        rw [f1 d (by somega), limbAt_set_self w d _ hd']
+      rw [natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by somega),
+          natOfWindow_set_of_le_or w d _ hd' (d + 1) n (by somega)] at v1
+      rw [show (n + 1) + 4 = (n + 4) + 1 by somega, natOfWindow_succ r d (n + 4),
+          natOfWindow_succ w d n, natOfWindow_succ w a n, hrd, hax, hdt]
+      exact addMul4_step_arith _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h0 h1 h2 h3 v1
+
+private theorem row4_step_arith (W A y0 y1 y2 y3 X4 L0 L1 L2 L3 R Bk : Nat)
+    (hrow : L0 + 2 ^ 64 * (L1 + 2 ^ 64 * (L2 + 2 ^ 64 * (L3 + 2 ^ 64 * X4))) =
+      W + A * (y0 + 2 ^ 64 * (y1 + 2 ^ 64 * (y2 + 2 ^ 64 * y3))))
+    (hrest : R = X4 + A * Bk) :
+    L0 + 2 ^ 64 * (L1 + 2 ^ 64 * (L2 + 2 ^ 64 * (L3 + 2 ^ 64 * R))) =
+      W + A * (y0 + 2 ^ 64 * (y1 + 2 ^ 64 * (y2 + 2 ^ 64 * (y3 + 2 ^ 64 * Bk)))) := by
+  rw [hrest]
+  simp only [Nat.mul_add]
+  have e : A * (2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (2 ^ 64 * Bk)))) =
+      2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (2 ^ 64 * (A * Bk)))) := by ac_rfl
+  simp only [Nat.mul_add] at hrow
+  omega
+
+private theorem addRows4WFuel_eq (a e f : Nat) : ∀ (f1 f2 : Nat) (w : Array UInt64) (d b : Nat),
+    f - b ≤ f1 → f - b ≤ f2 →
+    addRows4WFuel w d a e b f f1 = addRows4WFuel w d a e b f f2
+  | 0, 0, _, _, _, _, _ => rfl
+  | 0, _ + 1, w, d, b, h1, _ => by
+    rw [addRows4WFuel, addRows4WFuel, ite_eq_right (by somega), ite_eq_right (by somega),
+        ite_eq_right (by somega)]
+  | _ + 1, 0, w, d, b, _, h2 => by
+    rw [addRows4WFuel, addRows4WFuel, ite_eq_right (by somega), ite_eq_right (by somega),
+        ite_eq_right (by somega)]
+  | f1 + 1, f2 + 1, w, d, b, h1, h2 => by
+    rw [addRows4WFuel, addRows4WFuel]
+    by_cases h4 : b + 3 < f
+    · rw [ite_eq_left h4, ite_eq_left h4]
+      by_cases hb3 : b + 3 < w.size
+      · rw [dite_eq_left hb3, dite_eq_left hb3]
+        exact addRows4WFuel_eq a e f f1 f2 _ (d + 4) (b + 4) (by somega) (by somega)
+      · rw [dite_eq_right hb3, dite_eq_right hb3]
+    · rw [ite_eq_right h4, ite_eq_right h4]
+      by_cases h2c : b + 1 < f
+      · rw [ite_eq_left h2c, ite_eq_left h2c]
+        by_cases hb1 : b + 1 < w.size
+        · rw [dite_eq_left hb1, dite_eq_left hb1]
+          exact addRows4WFuel_eq a e f f1 f2 _ (d + 2) (b + 2) (by somega) (by somega)
+        · rw [dite_eq_right hb1, dite_eq_right hb1]
+      · rw [ite_eq_right h2c, ite_eq_right h2c]
+
+theorem addRows4W_unfold (w : Array UInt64) (d a e b f : Nat) :
+    addRows4W w d a e b f =
+      if b + 3 < f then
+        if hb3 : b + 3 < w.size then
+          addRows4W (addMul4RowW w d a e (w[b]'(by somega)) (w[b + 1]'(by somega))
+            (w[b + 2]'(by somega)) (w[b + 3]'hb3) 0 0 0 0) (d + 4) a e (b + 4) f
+        else w
+      else if b + 1 < f then
+        if hb1 : b + 1 < w.size then
+          addRows4W (addMul2RowW w d a e (w[b]'(by somega)) (w[b + 1]'hb1) 0 0) (d + 2) a e (b + 2) f
+        else w
+      else if b < f then
+        if hb : b < w.size then addMulRowW w d a e (w[b]'hb) 0 else w
+      else w := by
+  unfold addRows4W
+  rw [addRows4WFuel_eq a e f (f - b) (f - b + 1) w d b (Nat.le_refl _) (by somega), addRows4WFuel]
+  by_cases h4 : b + 3 < f
+  · rw [ite_eq_left h4, ite_eq_left h4]
+    by_cases hb3 : b + 3 < w.size
+    · rw [dite_eq_left hb3, dite_eq_left hb3]
+      exact addRows4WFuel_eq a e f (f - b) (f - (b + 4)) _ (d + 4) (b + 4) (by somega) (Nat.le_refl _)
+    · rw [dite_eq_right hb3, dite_eq_right hb3]
+  · rw [ite_eq_right h4, ite_eq_right h4]
+    by_cases h2c : b + 1 < f
+    · rw [ite_eq_left h2c, ite_eq_left h2c]
+      by_cases hb1 : b + 1 < w.size
+      · rw [dite_eq_left hb1, dite_eq_left hb1]
+        exact addRows4WFuel_eq a e f (f - b) (f - (b + 2)) _ (d + 2) (b + 2) (by somega) (Nat.le_refl _)
+      · rw [dite_eq_right hb1, dite_eq_right hb1]
+    · rw [ite_eq_right h2c, ite_eq_right h2c]
+
+private theorem addRows4W_post (n : Nat) : ∀ (K k : Nat) (w : Array UInt64) (d a e b f : Nat),
+    k < K → f = b + k → e = a + n → d + n + k ≤ w.size → e ≤ w.size → f ≤ w.size →
+    (d + n + k ≤ a ∨ e ≤ d) → (d + n + k ≤ b ∨ f ≤ d) →
+    (addRows4W w d a e b f).size = w.size ∧
+    (∀ j, j < d ∨ d + n + k ≤ j → limbAt (addRows4W w d a e b f) j = limbAt w j) ∧
+    natOfWindow (addRows4W w d a e b f) d (n + k) =
+      natOfWindow w d n + natOfWindow w a n * natOfWindow w b k := by
+  intro K
+  induction K with
+  | zero => intro k _ _ _ _ _ _ hK; exact absurd hK (Nat.not_lt_zero _)
+  | succ K ih =>
+    intro k w d a e b f hK hf he hd hew hfw hda hdb
+    by_cases h4 : b + 3 < f
+    · have hb3 : b + 3 < w.size := by somega
+      have hb2 : b + 2 < w.size := by somega
+      have hb1 : b + 1 < w.size := by somega
+      have hb0 : b < w.size := by somega
+      rw [addRows4W_unfold, ite_eq_left h4, dite_eq_left hb3]
+      have hby0 : limbAt w b = w[b] := limbAt_of_lt hb0
+      have hby1 : limbAt w (b + 1) = w[b + 1] := limbAt_of_lt hb1
+      have hby2 : limbAt w (b + 2) = w[b + 2] := limbAt_of_lt hb2
+      have hby3 : limbAt w (b + 3) = w[b + 3] := limbAt_of_lt hb3
+      generalize hy0 : w[b] = y0 at hby0 ⊢
+      generalize hy1 : w[b + 1] = y1 at hby1 ⊢
+      generalize hy2 : w[b + 2] = y2 at hby2 ⊢
+      generalize hy3 : w[b + 3] = y3 at hby3 ⊢
+      obtain ⟨s1, f1, v1⟩ := addMul4RowW_spec n w d a e y0 y1 y2 y3 0 0 0 0 he (by somega) hew (by somega)
+      generalize hw1 : addMul4RowW w d a e y0 y1 y2 y3 0 0 0 0 = w1 at s1 f1 v1 ⊢
+      obtain ⟨s2, f2, v2⟩ := ih (k - 4) w1 (d + 4) a e (b + 4) f (by somega) (by somega) he
+        (by rw [s1]; somega) (by rw [s1]; somega) (by rw [s1]; somega) (by somega) (by somega)
+      generalize hr : addRows4W w1 (d + 4) a e (b + 4) f = r at s2 f2 v2 ⊢
+      rw [natOfWindow_eq_of_agree (r := w1) (w := w) (lo := a) (len := n) (fun j _ _ => f1 j (by somega)),
+          natOfWindow_eq_of_agree (r := w1) (w := w) (lo := b + 4) (len := k - 4) (fun j _ _ => f1 j (by somega))] at v2
+      refine ⟨by rw [s2, s1], fun j hj => by rw [f2 j (by somega), f1 j (by somega)], ?_⟩
+      have ek : k = (k - 4) + 4 := by somega
+      have enk : n + k = (n + (k - 4)) + 4 := by somega
+      rw [enk, show (n + (k - 4)) + 4 = (((n + (k - 4)) + 1) + 1 + 1) + 1 by somega,
+          natOfWindow_succ r d, natOfWindow_succ r (d + 1), natOfWindow_succ r (d + 2),
+          natOfWindow_succ r (d + 3),
+          show d + 1 + 1 = d + 2 by somega, show d + 2 + 1 = d + 3 by somega,
+          show d + 3 + 1 = d + 4 by somega,
+          f2 d (by somega), f2 (d + 1) (by somega), f2 (d + 2) (by somega), f2 (d + 3) (by somega)]
+      conv => rhs; rw [ek, show (k - 4) + 4 = (((k - 4) + 1) + 1 + 1) + 1 by somega,
+          natOfWindow_succ w b, natOfWindow_succ w (b + 1), natOfWindow_succ w (b + 2),
+          natOfWindow_succ w (b + 3),
+          show b + 1 + 1 = b + 2 by somega, show b + 2 + 1 = b + 3 by somega,
+          show b + 3 + 1 = b + 4 by somega, hby0, hby1, hby2, hby3]
+      rw [show n + 4 = (((n + 1) + 1) + 1) + 1 by somega,
+          natOfWindow_succ w1 d, natOfWindow_succ w1 (d + 1), natOfWindow_succ w1 (d + 2),
+          natOfWindow_succ w1 (d + 3),
+          show d + 1 + 1 = d + 2 by somega, show d + 2 + 1 = d + 3 by somega,
+          show d + 3 + 1 = d + 4 by somega,
+          UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero, Nat.add_zero, Nat.add_zero, Nat.add_zero] at v1
+      exact row4_step_arith _ _ _ _ _ _ _ _ _ _ _ _ _ v1 v2
+    · by_cases h2 : b + 1 < f
+      · have hb1 : b + 1 < w.size := by somega
+        have hb0 : b < w.size := by somega
+        rw [addRows4W_unfold, ite_eq_right h4, ite_eq_left h2, dite_eq_left hb1]
+        have hby0 : limbAt w b = w[b] := limbAt_of_lt hb0
+        have hby1 : limbAt w (b + 1) = w[b + 1] := limbAt_of_lt hb1
+        generalize hy0 : w[b] = y0 at hby0 ⊢
+        generalize hy1 : w[b + 1] = y1 at hby1 ⊢
+        obtain ⟨s1, f1, v1⟩ := addMul2RowW_spec n w d a e y0 y1 0 0 he (by somega) hew (by somega)
+        generalize hw1 : addMul2RowW w d a e y0 y1 0 0 = w1 at s1 f1 v1 ⊢
+        obtain ⟨s2, f2, v2⟩ := ih (k - 2) w1 (d + 2) a e (b + 2) f (by somega) (by somega) he
+          (by rw [s1]; somega) (by rw [s1]; somega) (by rw [s1]; somega) (by somega) (by somega)
+        generalize hr : addRows4W w1 (d + 2) a e (b + 2) f = r at s2 f2 v2 ⊢
+        rw [natOfWindow_eq_of_agree (r := w1) (w := w) (lo := a) (len := n) (fun j _ _ => f1 j (by somega)),
+            natOfWindow_eq_of_agree (r := w1) (w := w) (lo := b + 2) (len := k - 2) (fun j _ _ => f1 j (by somega))] at v2
+        refine ⟨by rw [s2, s1], fun j hj => by rw [f2 j (by somega), f1 j (by somega)], ?_⟩
+        have ek : k = (k - 2) + 2 := by somega
+        have enk : n + k = (n + (k - 2)) + 2 := by somega
+        rw [enk, show (n + (k - 2)) + 2 = ((n + (k - 2)) + 1) + 1 by somega,
+          natOfWindow_succ r d, natOfWindow_succ r (d + 1), show d + 1 + 1 = d + 2 by somega,
+          f2 d (by somega), f2 (d + 1) (by somega)]
+        conv => rhs; rw [ek, show (k - 2) + 2 = ((k - 2) + 1) + 1 by somega,
+          natOfWindow_succ w b, natOfWindow_succ w (b + 1), show b + 1 + 1 = b + 2 by somega, hby0, hby1]
+        rw [show n + 2 = (n + 1) + 1 by somega, natOfWindow_succ w1 d, natOfWindow_succ w1 (d + 1),
+          show d + 1 + 1 = d + 2 by somega, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero, Nat.add_zero] at v1
+        exact row2_step_arith _ _ _ _ _ _ _ _ _ v1 v2
+      · by_cases h1 : b < f
+        · have hb : b < w.size := by somega
+          have hk1 : k = 1 := by somega
+          rw [addRows4W_unfold, ite_eq_right h4, ite_eq_right h2, ite_eq_left h1, dite_eq_left hb]
+          have hby : limbAt w b = w[b] := limbAt_of_lt hb
+          generalize hy : w[b] = y at hby ⊢
+          obtain ⟨s1, f1, v1⟩ := addMulRowW_spec n w d a e y 0 he (by somega) hew (by somega)
+          rw [hk1]
+          refine ⟨s1, fun j hj => f1 j (by somega), ?_⟩
+          rw [v1, UInt64.toNat_zero, Nat.add_zero, natOfWindow_succ w b 0, natOfWindow_zero,
+            Nat.mul_zero, Nat.add_zero, hby]
+        · have hk0 : k = 0 := by somega
+          rw [addRows4W_unfold, ite_eq_right h4, ite_eq_right h2, ite_eq_right h1, hk0]
+          refine ⟨rfl, fun _ _ => rfl, ?_⟩
+          simp only [natOfWindow_zero, Nat.mul_zero, Nat.add_zero]
+
+theorem addRows4W_spec (n k : Nat) (w : Array UInt64) (d a e b f : Nat) (hf : f = b + k)
+    (he : e = a + n) (hd : d + n + k ≤ w.size) (hew : e ≤ w.size) (hfw : f ≤ w.size)
+    (hda : d + n + k ≤ a ∨ e ≤ d) (hdb : d + n + k ≤ b ∨ f ≤ d) :
+    (addRows4W w d a e b f).size = w.size ∧
+    (∀ j, j < d ∨ d + n + k ≤ j → limbAt (addRows4W w d a e b f) j = limbAt w j) ∧
+    natOfWindow (addRows4W w d a e b f) d (n + k) =
+      natOfWindow w d n + natOfWindow w a n * natOfWindow w b k :=
+  addRows4W_post n (k + 1) k w d a e b f (Nat.lt_succ_self _) hf he hd hew hfw hda hdb
+
 /-- **The schoolbook product in a work buffer**: `w'[d, na + nb) = w[a, na) * w[b, nb)`, the rest
 unchanged, for `0 < nb` and a destination disjoint from both operands. -/
 theorem mulBaseW_spec (w : Array UInt64) (d a na b nb : Nat) (hnb : 0 < nb)
@@ -1561,9 +1899,9 @@ theorem mulBaseW_spec (w : Array UInt64) (d a na b nb : Nat) (hnb : 0 < nb)
   generalize hy : w[b] = y at hby ⊢
   obtain ⟨s1, f1, v1⟩ := mulRowW_spec na w d a (a + na) y 0 rfl (by somega) ha (by somega)
   generalize hw1 : mulRowW w d a (a + na) y 0 = w1 at s1 f1 v1
-  obtain ⟨s2, f2, v2⟩ := addRows2W_spec na (nb - 1) w1 (d + 1) a (a + na) (b + 1) (b + nb)
+  obtain ⟨s2, f2, v2⟩ := addRows4W_spec na (nb - 1) w1 (d + 1) a (a + na) (b + 1) (b + nb)
     (by somega) rfl (by rw [s1]; somega) (by rw [s1]; somega) (by rw [s1]; somega) (by somega) (by somega)
-  generalize hr : addRows2W w1 (d + 1) a (a + na) (b + 1) (b + nb) = r at s2 f2 v2
+  generalize hr : addRows4W w1 (d + 1) a (a + na) (b + 1) (b + nb) = r at s2 f2 v2
   have hA : natOfWindow w1 a na = natOfWindow w a na :=
     natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by somega))
   have hB : natOfWindow w1 (b + 1) (nb - 1) = natOfWindow w (b + 1) (nb - 1) :=

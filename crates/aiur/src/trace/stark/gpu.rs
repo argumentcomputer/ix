@@ -1030,14 +1030,14 @@ fn hint_kind(channel: &str) -> Option<u32> {
 /// The device kind of a hint step: a word hint, or an arena read for a
 /// channel keyed by two fields with field outputs, which a record can bind
 /// to [`DeviceArenas`]. Host-only witness/metadata channels (`ixcc.guess.*`,
-/// `ixvm.params.*`, `stark.io.info`, `kzg.io.div`) are excluded.
+/// (`ixvm.params.*`, `stark.io.info`) are excluded.
 fn step_hint_kind(action: &Action) -> Option<u32> {
   let Action::Hint { channel, key_type, r#type, .. } = action else {
     return None;
   };
   if channel.starts_with("ixcc.guess.")
     || channel.starts_with("ixvm.params.")
-    || matches!(channel.as_str(), "stark.io.info" | "kzg.io.div")
+    || matches!(channel.as_str(), "stark.io.info")
   {
     return None;
   }

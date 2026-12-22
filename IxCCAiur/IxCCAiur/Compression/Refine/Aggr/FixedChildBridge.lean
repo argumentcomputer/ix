@@ -391,7 +391,7 @@ theorem not_accepts_of_oracle_root_mismatch
   rw [hfam, hroot G hG] at hfc
   exact hne hfc.1
 
-/-- info: 'Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyBatchBytesPinned_of_weak_domain
 

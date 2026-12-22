@@ -629,23 +629,31 @@ theorem SymExpr.normFactsFuel_snapsLt {bound : Nat} (facts : List PFact) :
       · split
         · exact hres
         · split
+          · trivial
           · split
-            · split
-              · exact hres.1.1.1
-              · exact hres
-            · exact mkBin_snapsLt ⟨hres.1.1.1, trivial⟩ trivial
-          · split
-            · exact mkBin_snapsLt hres.1.1 trivial
             · split
               · split
-                · exact mkAdd64_snapsLt (mkBin_snapsLt hres.1.1 trivial) trivial
+                · exact hres.1.1.1
                 · exact hres
+              · exact mkBin_snapsLt ⟨hres.1.1.1, trivial⟩ trivial
+            · split
+              · exact mkBin_snapsLt hres.1.1 trivial
               · split
                 · split
                   · exact mkAdd64_snapsLt (mkBin_snapsLt hres.1.1 trivial) trivial
                   · exact hres
-                · exact hres
-          · exact hres
+                · split
+                  · split
+                    · exact mkAdd64_snapsLt (mkBin_snapsLt hres.1.1 trivial) trivial
+                    · exact hres
+                  · exact hres
+            · exact hres
+      · split
+        · trivial
+        · exact hres
+      · split
+        · exact hres.1
+        · exact hres
       · exact hres
   | fuel + 1, .select c w a b t f, ⟨ha, hb, ht, hf⟩ => by
       have ha' := normFactsFuel_snapsLt facts fuel ha
@@ -673,10 +681,7 @@ theorem SymExpr.normFactsFuel_snapsLt {bound : Nat} (facts : List PFact) :
 
 theorem SymExpr.normFacts_snapsLt {bound : Nat} (facts : List PFact) {e : SymExpr}
     (h : e.snapsLt bound) : (e.normFacts facts).snapsLt bound := by
-  unfold SymExpr.normFacts
-  split
-  · exact h
-  · exact SymExpr.normFactsFuel_snapsLt facts 6 h
+  exact SymExpr.normFactsFuel_snapsLt facts 6 h
 
 /-! ## `NatMap`, `NatSet`, and `bindParams` helper lemmas -/
 

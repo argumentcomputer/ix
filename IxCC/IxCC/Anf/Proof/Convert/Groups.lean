@@ -96,6 +96,7 @@ theorem groups_step (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A 
           fun x y hxy => .inl ⟨hxy, fun p hp => hst p (by omega)⟩
       · exact ((app_sim n hb ss.length).1 (Nat.le_refl _) hc (hss.argsR hcomp) hne).weaken
           fun x y hxy => GroupHead.of_res hcomp hxy
+    simp only [List.drop_left] at hf
     cases rest' with
     | nil =>
       -- the last group: a plain value for the continuation

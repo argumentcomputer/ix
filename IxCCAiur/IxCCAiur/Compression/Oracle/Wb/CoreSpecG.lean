@@ -1,6 +1,8 @@
 import IxCCAiur.Compression.Oracle.CompressWrapCoreSpecG
 import IxCCAiur.Compression.CompressWrapSpec
 
+set_option linter.unusedTactic false
+
 /-! # Oracle-Parametric Structural Lemmas for `CompressWrapCoreSpec`, `CompressWrapSpec`, and `RecursionEntryPure` (`Oracle.Wb.CoreSpecG`)
 
 Lifts the structural soundness, zero-or-one, length, claims-extraction, and entry-point lemmas of
@@ -1872,7 +1874,7 @@ theorem aggrVerifyChildBytesG_mirrorAccepts (G : ByteOracleFn) {kind : Nat}
 #guard_msgs (whitespace := lax) in
 #print axioms verifyRootBytesG_sound
 
-/-- info: 'WireBridgeG.CoreSpec.aggrVerifyChildBytesG_mirrorAccepts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridgeG.CoreSpec.aggrVerifyChildBytesG_mirrorAccepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggrVerifyChildBytesG_mirrorAccepts
 

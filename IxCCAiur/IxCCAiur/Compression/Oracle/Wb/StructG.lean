@@ -32,6 +32,7 @@ standard axioms `[propext, Classical.choice, Quot.sound]` only.
 -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace WireBridgeG.Struct
 

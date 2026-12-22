@@ -64,7 +64,7 @@ theorem pinned_of_log23 (key : checkKey kb = true) (acc : accepts kb cb pb = tru
   rw [verifyBatchBytesPinned_eq_q]
   exact pinned_of_upgrade key acc fun _ hk hkey => restDerivedBQ_strong_of_log23 hk hkey deg
 
-/-- info: 'WireBridge.FixedChild.run_of_accepts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedChild.run_of_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms run_of_accepts
 /-- info: 'WireBridge.FixedChild.pinnedWeak_of_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/

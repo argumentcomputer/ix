@@ -5,6 +5,8 @@ import IxCCAiur.TypedBackward
 import IxCCAiur.KernelPrimSpec
 import IxCCAiur.KernelPrimLink
 
+set_option linter.unusedTactic false
+
 /-! # Whole-Program Backward Soundness for Non-Empty `BigNat` Lowering (`IxCCAiur.BigNatWholeProof`)
 
 Proves end-to-end backward simulation from `Aiur.Generic.SourceSemantics.EvalFn` on
@@ -6947,10 +6949,10 @@ private theorem isPlainExpr_objNatBeq : isPlainExpr objNatBeqFn.body = true := r
 private theorem isPlainExpr_objNatBle : isPlainExpr objNatBleFn.body = true := rfl
 private theorem isPlainExpr_objNatBlt : isPlainExpr objNatBltFn.body = true := rfl
 private theorem isPlainExpr_objNatPred : isPlainExpr objNatPredFn.body = true := rfl
-private theorem isPlainExpr_objAddNN : isPlainExpr objAddNNFn.body = true := rfl
+private theorem isPlainExpr_objAddNN : isPlainExpr objAddNNFn.body = true := by decide
 private theorem isPlainExpr_objNatAdd : isPlainExpr objNatAddFn.body = true := rfl
 private theorem isPlainExpr_objNatSub : isPlainExpr objNatSubFn.body = true := rfl
-private theorem isPlainExpr_objMulU32 : isPlainExpr objMulU32Fn.body = true := rfl
+private theorem isPlainExpr_objMulU32 : isPlainExpr objMulU32Fn.body = true := by decide
 private theorem isPlainExpr_objMulNN : isPlainExpr objMulNNFn.body = true := rfl
 private theorem isPlainExpr_objNatMul : isPlainExpr objNatMulFn.body = true := rfl
 private theorem isPlainExpr_objDivNN : isPlainExpr objDivNNFn.body = true := rfl

@@ -271,14 +271,14 @@ theorem field_le_u24_refines {x : Nat} (hx : Canon x) {r : SourceValue F} {h h' 
     · have hhi : u.b4 + u.b5 + u.b6 + u.b7 = 0 := by omega
       have hb3e : u.b3 = 1 := by omega
       have hlo : u.b0 + u.b1 + u.b2 = 0 := by omega
-      simp [hle, hhi, hb3e, hlo]; try omega
+      simp [hle, hhi, hb3e, hlo]
     · have hhi : u.b4 + u.b5 + u.b6 + u.b7 = 0 := by omega
       have hb3e : u.b3 = 0 := by omega
       simp [hle, hhi, hb3e]
   · by_cases hhi : u.b4 + u.b5 + u.b6 + u.b7 = 0
     · by_cases hb3e : u.b3 = 1
       · have hlo : u.b0 + u.b1 + u.b2 ≠ 0 := by omega
-        simp [hle, hhi, hb3e, hlo]; try omega
+        simp [hle, hhi, hb3e, hlo]; omega
       · have hb30 : u.b3 ≠ 0 := by omega
         simp [hle, hhi, hb30, hb3e]
     · simp [hle, hhi]; omega
@@ -1748,7 +1748,7 @@ theorem aff_lookup_jumps_refines : ∀ (rounds : Nat) {xs : List OptAff} {d : Na
       rw [show (Value.field 3 : SourceValue F) = natV 3 by rfl] at hadd
       obtain rfl := byte_add_natV hadd
       obtain ⟨rfl, rfl⟩ := pow2_refines_b (k + 1 + 3) (canon_of_lt (by omega)) epow
-      rw [pow2NatExact_eq] at elt2; try rw [pow2NatExact_eq] at hsubd
+      rw [pow2NatExact_eq] at elt2
       obtain ⟨-, -, -, rfl⟩ := less_than_fields elt2.erase
       have hv : (Value.field (((k + 1 : Nat) : F) - 1) : SourceValue F) = natV k := by simp [natV]
       simp only [natV, sub_field, Except.ok.injEq] at hsub; subst hsub; rw [hv] at rec
@@ -1759,7 +1759,7 @@ theorem aff_lookup_jumps_refines : ∀ (rounds : Nat) {xs : List OptAff} {d : Na
       rw [show (Value.field 3 : SourceValue F) = natV 3 by rfl] at hadd
       obtain rfl := byte_add_natV hadd
       obtain ⟨rfl, rfl⟩ := pow2_refines_b (k + 1 + 3) (canon_of_lt (by omega)) epow
-      rw [pow2NatExact_eq] at elt2; try rw [pow2NatExact_eq] at hsubd
+      rw [pow2NatExact_eq] at elt2; rw [pow2NatExact_eq] at hsubd
       have hstepLt : 2 ^ (k + 1 + 3) < 2 ^ 32 := by
         have := Nat.pow_le_pow_right (by omega : 0 < 2) (show k + 1 + 3 ≤ 15 by omega); omega
       obtain ⟨hd32, -, rfl, rfl⟩ := less_than_fields elt2.erase

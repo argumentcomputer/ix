@@ -9,6 +9,7 @@ import IxCC.Compile.CellsDirect
 import IxCC.Recheck.Codec.CellsCertFile
 import IxCC.Exe.Cert.CellsCheck
 import IxCC.Exe.Cert.CellsGrounded
+import IxCC.Cli.Thread
 import IxCC.Recheck.Rc.CellsAsserts
 import IxCK.Host.Limits
 
@@ -144,9 +145,11 @@ def usage : String :=
     "  check-cert is replay-only (skips grounding, checkSeedClosure, checkCanonicalRelevance,",
     "      and NatLib gates); use verify-exe FILE --expect-target ADDR --expect-env ADDR.",
     "--isa base|modern|avx512 selects x86_64-base (default), x86_64-modern, or x86_64-avx512;",
-    "      embedded Mode 0x03 .ix.cert trailers record base or modern profiles only",
-    "      (--isa avx512 --exe requires --replay-only --no-embed-cert).",
-    "thread-exe is not available (worker objects are not certificate-replayed).",
+    "      --isa base/modern emit Mode 0x03 .ix.cert trailers (pinned legacy format);",
+    "      --isa avx512 --exe embeds a Mode 0x04 .ix.cert trailer carrying IsaTarget + feature mask.",
+    "  ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]",
+    "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE]",
+    "  ixcc thread-exe verify OUT.elf [--stats]",
     "outputs (-o, --exe, --emit-cert) are written together once everything is computed;",
     "      a failed run writes none and leaves pre-existing files untouched.",
     "kernel limits: --max-records N --max-blobs N --max-total-bytes N --max-record-bytes N",
@@ -286,9 +289,6 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     if lvl == .grounded && o.exe.isSome && !o.embedCert then
       throw "grounded executables require --embed-cert (.ix.cert trailer; \
         pass --replay-only for a bare executable)"
-  if o.isa == some .avx512 && o.embedCert then
-    throw "--isa avx512 cannot embed a certificate in --exe (Mode 0x03 .ix.cert supports only \
-      --isa base or --isa modern); pass --replay-only --no-embed-cert for a bare executable"
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
   if o.cert.isSome && o.rcExplicit then throw "cannot combine --rc with --cert"
@@ -662,22 +662,17 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
             Exe.Cert.CellsGroundedCert.unopt cert, art, false)
   if o.exe.isSome then
     if groundedExe then
-      if lib.nUser != 1 then
-        throw { stage := .cert, code := "ground.multiroot",
-                message := s!"the grounded level covers single-root builds only, \
-                  got {lib.nUser} roots" }
-      let isaNonBase ← match o.isa with
-        | none | some .base => pure false
-        | some .modern => pure true
-        | some .avx512 =>
-          throw { stage := .exe, code := "exe.isa",
-                  message := "Mode 0x03 grounded .ix.cert supports only --isa base or \
-                    --isa modern, not --isa avx512" }
+      if lib.nUser == 0 then
+        throw { stage := .cert, code := "ground.root",
+                message := "the grounded level requires at least 1 user root" }
+      let useV4 := o.isa == some .avx512
+      let isaNonBase := o.isa == some .modern
       if o.stdin then
         let scStdinOk (sc : SrcShape.Cert) : Bool :=
           SrcShape.certOkT art.src sc &&
           Exe.Cert.cellsBoolEnumOkB art.src sc &&
           Exe.Cert.cellsEntriesShapeOkB art.src sc lib.entries &&
+          Exe.Cert.cellsExtraUserRootsOkB art.src sc lib.nUser &&
           match art.roots.head?.bind (Exe.rootByteArrayIds? art.src), art.src.roots.head? with
           | some ids, some (_, rootCId) =>
             match IxCC.Correct.resTy art.src rootCId with
@@ -692,10 +687,16 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
             let scScalar := SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
             if scStdinOk scScalar then scScalar else scT
         let shapeBytes := Shape.Codec.encode sc
-        let (shipped, claim) ← Exe.Cert.buildCellsGroundedBytesExe inp certRoots isOpt isaNonBase
-          certBytes art o.layout envBytes eqBytes shapeBytes
-        let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytes shipped none none limits
-        pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
+        if useV4 then
+          let (shipped, claim) ← Exe.Cert.buildCellsGroundedBytesExeV4 inp certRoots isOpt
+            (o.isa.getD .base) certBytes art o.layout envBytes eqBytes shapeBytes
+          let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesV4 shipped none none limits
+          pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
+        else
+          let (shipped, claim) ← Exe.Cert.buildCellsGroundedBytesExe inp certRoots isOpt isaNonBase
+            certBytes art o.layout envBytes eqBytes shapeBytes
+          let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytes shipped none none limits
+          pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
       else
         let scScalar := SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
         let rootOkScalar :=
@@ -710,16 +711,23 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         let sc :=
           if SrcShape.certOk art.src scScalar &&
               rootOkScalar &&
+              Exe.Cert.cellsExtraUserRootsOkB art.src scScalar lib.nUser &&
               Exe.Cert.cellsBoolEnumOkB art.src scScalar &&
               Exe.Cert.cellsEntriesShapeOkB art.src scScalar lib.entries then
             scScalar
           else
             SrcShape.Produce.produceAllT art.src (art.src.roots.map (·.2))
         let shapeBytes := Shape.Codec.encode sc
-        let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaNonBase
-          certBytes art o.layout envBytes eqBytes shapeBytes
-        let vg ← Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits
-        pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
+        if useV4 then
+          let (shipped, claim) ← Exe.Cert.buildCellsGroundedExeV4 inp certRoots isOpt
+            (o.isa.getD .base) certBytes art o.layout envBytes eqBytes shapeBytes
+          let vg ← Exe.Cert.verifyCellsExeBytesGroundedV4 shipped none none limits
+          pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
+        else
+          let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaNonBase
+            certBytes art o.layout envBytes eqBytes shapeBytes
+          let vg ← Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits
+          pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
     else if o.stdin then
       let ⟨_, ce⟩ ← RcReplay.buildCellsBytesExe art o.layout
       if o.embedCert then
@@ -810,7 +818,7 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     | none => pure none)
   let ((isStdin, isOpt, claim, abi, layout, rootNames, art, coreSize, payloadSize, objectSize),
       tVerify) ← phase .rejected (timed (lift fun _ => do
-    let (_, payloadBytes) ← (X86.Exe.Cert.extractTrailer exeBytes).mapError fun e =>
+    let (_, payloadBytes) ← (Exe.Cert.extractTrailerStrict exeBytes).mapError fun e =>
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
     let payload ← Exe.Cert.CellsGroundedPayload.decode payloadBytes
     if payload.isStdin then
@@ -863,22 +871,92 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
   return { stdout := out }
 
-/-- `verify-exe`, verifying grounded Mode `0x03` `.ix.cert` counted-cells executables by default,
-or replay-only counted-cells executables when `--replay-only` is passed. -/
+/-- Verify a self-contained Mode `0x04` grounded counted-cells executable carrying structured
+`IsaTarget` and `requiredFeatures`. -/
+private def verifyMode04Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
+    (exeBytes : ByteArray) (tRead : Nat) : ExceptT Failure IO Plan := do
+  let extEnv? ← phase .usage (match o.closure with
+    | some cf => some <$> readBin cf
+    | none => pure none)
+  let ((isStdin, isOpt, isaTarget, requiredFeatures, claim, abi, layout, rootNames, art,
+      coreSize, payloadSize, objectSize),
+      tVerify) ← phase .rejected (timed (lift fun _ => do
+    let (_, payloadBytes) ← (Exe.Cert.extractTrailerStrict exeBytes).mapError fun e =>
+      { stage := .exe, code := "exe.cert.trailer", message := e.render }
+    let payload ← Exe.Cert.CellsGroundedPayloadV4.decode payloadBytes
+    if payload.isStdin then
+      let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesV4 exeBytes extEnv? none limits
+      pure (true, vg.isOpt, vg.isaTarget, vg.requiredFeatures, vg.claim, vg.abi, vg.layout,
+        vg.rootNames, vg.art, vg.coreSize, vg.payloadSize, vg.objectSize)
+    else
+      let vg ← Exe.Cert.verifyCellsExeBytesGroundedV4 exeBytes extEnv? none limits
+      pure (false, vg.isOpt, vg.isaTarget, vg.requiredFeatures, vg.claim, vg.abi, vg.layout,
+        vg.rootNames, vg.art, vg.coreSize, vg.payloadSize, vg.objectSize)))
+  let req := Exe.Cert.requiredIsaOf art.backend.program
+  if let some t := o.isa then
+    unless req.within t && t.allowsFeatures requiredFeatures do
+      failure .rejected (Exe.err "exe.isa"
+        s!"the executable requires {req.render} (features 0x{String.ofList (Nat.toDigits 16 requiredFeatures.toNat)}), \
+          beyond the --isa {isaName t} requirement")
+  if let some t := o.expectTarget then
+    unless claim.target == t do
+      failure .rejected (Exe.err "exe.cert.expect"
+        s!"the executable's claim names target {claim.target}, not {t} (--expect-target)")
+  if let some e := o.expectEnv then
+    unless claim.env == e do
+      failure .rejected (Exe.err "exe.cert.expect"
+        s!"the executable's claim names environment root {claim.env}, not {e} (--expect-env)")
+  let routeName := if isOpt then "cells-opt" else "cells"
+  let kindTag := if isStdin then " stdin" else ""
+  let roleTable := match claim.roleTable with
+    | some r => toString r
+    | none => "none (an unbound environment)"
+  let exeHash := Ixon.Address.blake3Pure exeBytes
+  let mut out := #[
+    s!"executable verified (counted-cells {routeName}{kindTag}, mode 0x04): target {claim.target}, \
+      policy {repr claim.policy}, arity {claim.abiArity}, isa {isaTarget.name}, \
+      features 0x{String.ofList (Nat.toDigits 16 requiredFeatures.toNat)}, \
+      core {coreSize} bytes, .ix.cert {payloadSize} bytes, object {objectSize} bytes \
+      (blake3 {claim.elfHash}; object-hash), elf {exeBytes.size} bytes (blake3 {exeHash})",
+    s!"digests: object-hash {claim.elfHash}, elf-blake3 {exeHash}",
+    s!"environment: root {claim.env}, role table {roleTable}"]
+  if o.expectTarget.isNone then
+    out := out.push "warning: no expected target supplied. Check --expect-target \
+      against an independent pin."
+  if o.expectEnv.isNone then
+    out := out.push "warning: no expected environment supplied. Check --expect-env \
+      against an independent pin."
+  out := out ++ abiLines abi
+  out := out.push s!"certification: grounded (counted-cells {routeName}{kindTag}; mode 0x04 .ix.cert \
+    self-contained executable verified)"
+  out := out.push s!"requires: {req.render}"
+  if o.stats then
+    out := out.push s!"layout: stack {layout.stack} bytes, region {layout.region} \
+      bytes, unauthenticated root names {repr rootNames}"
+    out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
+  return { stdout := out }
+
+/-- `verify-exe`, verifying grounded Mode `0x03` / Mode `0x04` `.ix.cert` counted-cells
+executables by default, or replay-only counted-cells executables when `--replay-only` is passed. -/
 def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Failure IO Plan := do
   let some f := o.verifyExe | failure .usage (cliErr "cli.args" "no executable given")
   let (exeBytes, tRead) ← phase .usage (timed (readBin f))
-  let isMode03 :=
-    o.cert.isNone &&
-    match X86.Exe.Cert.extractTrailer exeBytes with
-    | .ok (_, payloadBytes) =>
-      (Exe.Cert.CellsGroundedPayload.stripHeader? payloadBytes).isSome
-    | .error _ => false
-  if isMode03 then
+  let trailerHeader :=
+    if o.cert.isNone then
+      match Exe.Cert.extractTrailerStrict exeBytes with
+      | .ok (_, payloadBytes) =>
+        if (Exe.Cert.CellsGroundedPayloadV4.stripHeader? payloadBytes).isSome then some 4
+        else if (Exe.Cert.CellsGroundedPayload.stripHeader? payloadBytes).isSome then some 3
+        else none
+      | .error _ => none
+    else none
+  if trailerHeader == some 4 then
+    return (← verifyMode04Plan o limits exeBytes tRead)
+  if trailerHeader == some 3 then
     return (← verifyMode03Plan o limits exeBytes tRead)
   if o.effectiveCertLevel == .grounded then
     failure .rejected (Exe.err "exe.cert.level"
-      "verify-exe requires a Mode 0x03 grounded .ix.cert executable \
+      "verify-exe requires a Mode 0x03 or Mode 0x04 grounded .ix.cert executable \
         (pass --replay-only to verify a replay-only counted-cells executable)")
   if o.closure.isNone then
     failure .usage (cliErr "cli.args"
@@ -966,7 +1044,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     if o.command == "check-cert" then
       s!"certification: replay-only (counted-cells {routeName}{kindTag} certificate verified)"
     else if o.exe.isSome && o.embedCert && o.effectiveCertLevel == .grounded then
-      s!"certification: grounded (counted-cells {routeName}{kindTag}; mode 0x03 .ix.cert self-verified)"
+      let modeTag := if o.isa == some .avx512 then "mode 0x04" else "mode 0x03"
+      s!"certification: grounded (counted-cells {routeName}{kindTag}; {modeTag} .ix.cert self-verified)"
     else if o.exe.isSome && o.embedCert then
       s!"certification: replay-only (counted-cells {routeName}{kindTag}; .ix.cert trailer self-verified)"
     else if let some ds := directStatus? then
@@ -1017,14 +1096,9 @@ def limitOfCode (code : String) : Option Ix.Kernel.Admission.Resource :=
     Ix.Kernel.Admission.Resource.levelBudget].find?
     (kernelLimitCode · == code)
 
-def threadExeRefusal : String :=
-  "thread-exe is not available: it links a worker object that no certificate replay checks, and its verifier checks headers only"
-
-def dispatchExternalSubcommand? (cmd : String) (_rest : List String) : Option (IO UInt32) :=
+def dispatchExternalSubcommand? (cmd : String) (rest : List String) : Option (IO UInt32) :=
   match cmd with
-  | "thread-exe" | "threads" | "--threads" => some do
-    IO.eprintln s!"ixcc: {threadExeRefusal}"
-    return Outcome.usage.exitCode
+  | "thread-exe" | "threads" | "--threads" => some (IxCC.Cli.Thread.runThreadExe rest)
   | _ => none
 
 def main (args : List String) : IO UInt32 := do

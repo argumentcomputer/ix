@@ -216,6 +216,6 @@ theorem reexpand_ids {dag : Dag} (hwf : DagWF dag)
 end Ix.Sharing.Verify.CanonicalMeaning
 
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.expand_facts [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.dagModel_termOf [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.dagModel_termOf [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.reexpand_ids_within [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Verify.CanonicalMeaning.reexpand_ids [propext, Classical.choice, Quot.sound]

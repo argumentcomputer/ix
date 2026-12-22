@@ -30,6 +30,8 @@ compiled entry soundness interface (`CompiledAggrEntrySound sourceA entryA`), ma
   concrete-`κ` corollaries). -/
 
 set_option autoImplicit false
+set_option maxRecDepth 4000
+set_option maxHeartbeats 800000
 
 namespace Refine.EndToEnd.CompiledPcd
 

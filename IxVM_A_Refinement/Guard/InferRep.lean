@@ -69,7 +69,7 @@ private theorem infer_shape_rep_go {c : ScopedCtx} (hc : ScopedCoreBase c) :
       ∃ T, Tm c.κ d Γ h' 0 T r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro d Γ E p ctx budget r h h' cs hlen hg hctx hE ev
     match Obs.«KernelGuard::infer_shape».obs ev with
     | .n0 (heq40 := he) .. | .other_other (heq732 := he) .. =>

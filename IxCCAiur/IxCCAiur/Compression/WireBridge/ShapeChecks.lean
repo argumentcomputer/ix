@@ -1038,11 +1038,11 @@ example : canonicalScheduleOk (.cons 8 (.cons 4 .nil)) 2 0 3
     (.cons 3 (.cons 1 (.cons 3 (.cons 1 .nil)))) = true := by
   decide
 
-/-- info: 'WireBridge.schedule_eq_scheduleOfShape_multi' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.schedule_eq_scheduleOfShape_multi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms schedule_eq_scheduleOfShape_multi
 
-/-- info: 'WireBridge.schedule_eq_scheduleOfShape_multi_bounds' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.schedule_eq_scheduleOfShape_multi_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms schedule_eq_scheduleOfShape_multi_bounds
 

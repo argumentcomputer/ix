@@ -254,7 +254,7 @@ inductive HeadAt (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CI
   | word {c : CId} {w : IxCC.Src.Width} {op : IxCC.Src.WordOp} {thm : CId} {ls : Levels}
       {φ : LevelParam → Nat} {ci : ConstantInfo .anon} :
       S c → p.table.resolveOf c = some (.word w op thm) → env.find? (κ c) = some ci →
-      ci.toConstantVal.levelParams = [] → op.arity ≤ kPis ci.toConstantVal.type →
+      ci.toConstantVal.levelParams = [] → op.srcArity w ≤ kPis ci.toConstantVal.type →
       HeadAt M p κ lpsOf S Ok (.word w op) ls φ (κ c) ci.toConstantVal.type
   /-- an `Array` primitive head (F6a): 1-level-polymorphic constant (level-monomorphic for the
   representation primitives) resolved via `Resolve.array`. -/

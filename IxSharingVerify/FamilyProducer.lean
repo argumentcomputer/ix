@@ -169,7 +169,7 @@ theorem familyComponents_least (cfg : Config) (limits : Limits) (ex : Expanded) 
 
 end Ix.Sharing.Family
 
-#guard_kernel_axioms Ix.Sharing.Family.retainedResult_fields [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.retainedResult_fields [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.familyStep_cached [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.familyStep_reference [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.familyFold_rows [propext, Classical.choice, Quot.sound]

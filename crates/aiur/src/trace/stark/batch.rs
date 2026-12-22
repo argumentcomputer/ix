@@ -5842,7 +5842,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
           .filter(|&log| log <= 26)
           .ok_or_else(|| {
             format!(
-              "circuit {index} normalized log height exceeds the 2^26 KZG limit (rows={count}, headroom={headroom})"
+              "circuit {index} normalized log height exceeds the 2^26 trace height limit (rows={count}, headroom={headroom})"
             )
           })?;
         Ok(log)

@@ -1235,7 +1235,6 @@ theorem constsResolve_litToCtorIfNat {env : Env md} {e : Expr md}
     cases l with
     | natVal n =>
       unfold litToCtorIfNat
-      dsimp only
       by_cases h : natLitSupported env = true
       · rw [if_pos h]; exact constsResolve_natLitToConstructor h n
       · rw [if_neg h]; exact he

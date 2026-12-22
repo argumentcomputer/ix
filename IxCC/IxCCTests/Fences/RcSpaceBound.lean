@@ -14,8 +14,8 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Rt.Rc.SpaceBound.arenaSync_trace_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.SpaceBound.arenaSync_trace_sound
 
-/-- info: 'IxCC.Rt.Rc.SpaceBound.immortal_runOps_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.SpaceBound.immortal_runOps_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.SpaceBound.immortal_runOps_spec
 
-/-- info: 'IxCC.Rt.Rc.SpaceBound.immortal_runSteps_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.SpaceBound.immortal_runSteps_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.SpaceBound.immortal_runSteps_spec

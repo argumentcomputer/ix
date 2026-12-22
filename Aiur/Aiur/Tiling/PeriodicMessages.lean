@@ -36,8 +36,9 @@ theorem logical_messages (T : Template2 F) : T.logical.messages = T.messages := 
   · simp only [Template2.messageRows, List.filterMap_map]
     conv_rhs => rw [← List.filterMap_some (l := T.messages)]
     apply List.filterMap_congr
-    intro x _
-    rfl
+    · rfl
+    · intro x _
+      rfl
   case g1 =>
     intro row hrow
     obtain ⟨r2, _, hr⟩ := List.mem_flatMap.mp hrow

@@ -525,9 +525,9 @@ def foldWord64Opt (fsh : FunShapes) : Option Code → Option Code
   | some c => some (foldWord64Code fsh c)
 termination_by d => Code.optSize d + 1
 decreasing_by
-  all_goals simp_wf
-  all_goals simp only [Code.optSize]
-  all_goals omega
+  simp_wf
+  simp only [Code.optSize]
+  omega
 
 end
 

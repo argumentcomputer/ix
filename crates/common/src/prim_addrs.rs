@@ -10,7 +10,7 @@
 //! `PrimAddrs::new`. The Lean mirror is `Ix/PrimAddrs.lean`, which the
 //! `prim-addrs` test compares with the live addresses.
 
-use crate::address::Address;
+use crate::address::{Address, AddressV1};
 
 /// Hardcoded primitive addresses (for lookup in the env).
 pub struct PrimAddrs {
@@ -161,16 +161,16 @@ impl PrimAddrs {
         "473d7239744c820ddb45b6ce56d0506734ba90e5699e985444fd7a6647e9b0a0",
       ),
       nat_gcd: h(
-        "f1286e3ceac7bf4afa1c95a2f70c69ffc0667295035661b9be57ed6f0b08babb",
+        "67d7ee6b70893b2cb583de5e7aaa3d6bcd262d1bfade4e50d14300879c92edf8",
       ),
       nat_mod: h(
-        "fdc3d6f24a0d4968b0e2bd5502a95a54506566a6d6f8bf5673b95b5278da8cdd",
+        "724d05d36f7ab15477f5f8bd112fb82a51ac6bfcb785b1c4b6d1130940197c60",
       ),
       nat_div: h(
-        "2f22b34c61096990d6ce6b2485b31ed9696feaae6902855de6116b6a58e90331",
+        "de28981e34c3f747acded26d1af2702f3d951209d19d4a45a023d4b9e11b4a82",
       ),
       nat_bitwise: h(
-        "f67972af52c7a4fce7de2595075e6b6d0ca7d7f67e01e1a1383c6a270aa613cd",
+        "613428f1f57efacb627722317653284cbe1ff4ce2ac263d6331d4b7123b3850b",
       ),
       nat_beq: h(
         "dd0668fbe8c2b2a2260e95da62a2bea5df42c670a3e95ccffea03c3a7ffdc1c2",
@@ -179,19 +179,19 @@ impl PrimAddrs {
         "a939cc7925834d04a7ced860c5c44484231c9f5c44728d83d55f19c08037f3b4",
       ),
       nat_land: h(
-        "a4f25748d7376a55ce31462ae4ad90ac33181a6000b9908f398cc850ad865f67",
+        "909549deace1f526ca7ac0875e471aa06c9ae98068cb4c18a172cd74db8ec1be",
       ),
       nat_lor: h(
-        "0330cfdb86165b40463f2931bf794d375aa7acecd21feaabe1319e03fd80a5d9",
+        "8673b383205f1150dc3a9cc9b3ac3e1aec16fd4fbc4ff99cd906b557826641a1",
       ),
       nat_xor: h(
-        "7c79bfc28b46cca9137779a26b8da0b4aedc718eaf554f76e6e38650074327d6",
+        "5b5ed3a67aa1979f719c8efb66a06ef28cb14a0fddd170f8f385e2dd2e8bb17d",
       ),
       nat_shift_left: h(
         "c2a2258d56e14ebdb8c9986365cf0c0f6dfe4128a8faf847dd5e50b4ae7bb310",
       ),
       nat_shift_right: h(
-        "74a4836a0eddfd07e45e5da0929df974e0caef28fd26001f7de1712d5beddd4e",
+        "08e48657146ed6a94902994009e2c619411c01aef0ad87d52634388ac39082f0",
       ),
       bool_type: h(
         "77db82d7052a606eaaf324893161d6989049ef4e0f393e2fe9edaf52f4225ed8",
@@ -203,10 +203,10 @@ impl PrimAddrs {
         "a5fc856de635cfc40ab703eea51cb704dce6985fd7de921f94b8d635e9d3667f",
       ),
       string: h(
-        "9964f625c7e537f667af5c445f1c1cd4ea18d6094dd7b7083c49f59613566306",
+        "d9619a6766d475be6e1ccd9ad65660411c5e94f17aa38543ae2512ca8d53e272",
       ),
       string_mk: h(
-        "37f3bf73d4ef5dfa4705a3125b788141b980a48e7303e1f23e2465acca2e19d6",
+        "21f8c1b4b7bf59644bc9abc25e2917cd702a24673bd648923ddfa1c80f56b9c5",
       ),
       char_type: h(
         "f730fc437187a5bf297d6f68f125ab93a4f15da80eecf8379cef2a5ce3e9b015",
@@ -215,17 +215,17 @@ impl PrimAddrs {
         "85f033fda46ae0e305e02bcc83c9f76b04bffb005536a5bc7a15107d57a9c4b6",
       ),
       char_of_nat: h(
-        "6b8d46124c1396c972f51482fe4f6afcf76bf50da76c9772be03a19ebf3564ac",
+        "81316d5fe9e4a900ebdab5b250b19094fe54ccf8e22d9189ab701e3e528c9a28",
       ),
       // NOTE: `String.ofList` and `String.mk` share the canonical content-hash
       // because both compile to the same Ixon form (a one-constructor `String`
       // built from `List Char`). The Lean-side deprecation of `String.mk` in
       // favor of `String.ofList` is orthogonal to the compiled representation.
       string_of_list: h(
-        "37f3bf73d4ef5dfa4705a3125b788141b980a48e7303e1f23e2465acca2e19d6",
+        "21f8c1b4b7bf59644bc9abc25e2917cd702a24673bd648923ddfa1c80f56b9c5",
       ),
       string_to_byte_array: h(
-        "6fabcaf163e83cf02d51624cade44120c65b6e5dc439578fe68eb1972870d1dc",
+        "f43d98f99fb78493f4e3c61d2714f542a060e4637ea2e5157098208111eb287e",
       ),
       byte_array_empty: h(
         "e2872f038c01610a4f78126ca7abe6573a57f717edf7b990ce01e3d32f60b991",
@@ -278,22 +278,22 @@ impl PrimAddrs {
         "8289d019f214f560cfe57247da921a2cdfab41172cf3b56376c3a06e5edff08d",
       ),
       nat_dec_le: h(
-        "50f5ae564c67023119e61cd8a1510970065582bdfedc7770bf88cc2f047ef079",
+        "0ffdfb20326e985a992836ac4efe51e5d1fba929b4597ce4700a608eb39707b0",
       ),
       nat_dec_eq: h(
-        "cff050af9ca1951b0c4c4dd7280da5837e5390bcd6249f8e45c6b997fb63be34",
+        "fc60d2effc44277e451d20c4ccc9b0387063b10eaeac21bf5e1b37018613c9de",
       ),
       nat_dec_lt: h(
-        "dd7ee8e548a8aa482caf21c99c2f5c10254700d2ad3784530e740dd9f61a8cd3",
+        "9818e55e3c6e631c4951a8bba35260bdce9b825608ac92ffb7a338711bc4b2a7",
       ),
       decidable_rec: h(
-        "6be931292c410641a78101e973c604b94da29b6ee09ea00a557968fb2efe252e",
+        "fdeab48b35df36aeb30fe98790c2aa55b8e07c8a6e5bc181b9657fd9baacf974",
       ),
       decidable_is_true: h(
-        "23e3b904854e2f117770ac908a90ef0bdd50bf2ed11a6274b8c233db4cdb866f",
+        "e8cbabcc064bf6132553aa1e8b55968e03c825f8d8cc942df7cbba0925ddb205",
       ),
       decidable_is_false: h(
-        "f1fe3bef188e3a340b3ba29ae5ecdd265c970439e3993b5b3fb3bf8d85342663",
+        "c73f49d6c73837c4976d37710f5aafe3c7626eec4d1e893f804f480acd181ac9",
       ),
       nat_le_of_ble_eq_true: h(
         "9648c8fade1402c8b4e05e7280d56ffdb6485a5b12c053eb409ddb2abe64d49e",
@@ -337,31 +337,31 @@ impl PrimAddrs {
         "93670808b6171d82d973d9e607cb056474a384ce0d3c10b87f3925d05436629f",
       ),
       int_emod: h(
-        "5234a2d2ce00bf4e1df19ad5ffe55daac0424c7c74e5d1a2b740efd43d612b8e",
+        "2ce0a3a00231981c21c87655b98d6364e171591ca3ca71dc7b2109db6c7211d9",
       ),
       int_ediv: h(
-        "de44c29f84913a451ef5a3526db1000cbc87c8ed4d4417f646e0d841c59306b3",
+        "9c8e862aba5ab52c7c9135df1dda5b5a57718bb6b907c4360d857e0065343563",
       ),
       int_bmod: h(
-        "26a7af17d6b4bd04d7d0a6280ed682982ac5e12d75280c83c9ebdb4f7cff64c9",
+        "044d7d889f966d770711406a3c0df8af47ea9933e0f3ce0d2bdb346a57035e44",
       ),
       int_bdiv: h(
-        "953f3109bcbf54692990572bce05ff9f2ffb03438882b9d47fa01d914a3db52c",
+        "2c2ef40da9cea74972fa13d17b5ec3841fea91c5677a6f579c3ac69e67528707",
       ),
       int_nat_abs: h(
         "9dff1da5f30f3cca942bbfce551d8e0a4d1f13d946ea1ef44c478ea3257551c1",
       ),
       int_pow: h(
-        "1cddad5e261c1786036f900b15ce94de7cdec55dc741062e0de8b2192613bc04",
+        "46cfb09726a3632e012437660437562edea4df39b8d43a811623c53d90da014d",
       ),
       int_dec_eq: h(
-        "ad376bc32d8789ae58304b84cde55511f1b7cdca85cba9d593b87031d651fb5a",
+        "98f18a873f25e8047b179d540636329f8f97174fad19f554e94c263f6559291f",
       ),
       int_dec_le: h(
-        "4da67faa95070121d3310db52aeadfffddbf4ce2dd8902398603e536d16c8d14",
+        "f536bb4fc092404d6dcc5f8cb36f3abf96579a1f1f70aea910fc530adccd2848",
       ),
       int_dec_lt: h(
-        "976882e78acc2475953e59c23415750f1ec40f13d8a5dfc453385dfc18346ff1",
+        "b2464de60d38a47446c49ac3eb5b008b60a5dda9d719ded4368f4540b4321ecb",
       ),
       punit: h(
         "1f24b345045e83033dc57342cdd3bd2842d1c3a2c04b193c409873becb75b414",
@@ -387,13 +387,13 @@ impl PrimAddrs {
         "2e42823b21abae43f4c0624983662038e4ef9c01e8eeb6d39ec5253b24b2b8db",
       ),
       bit_vec_of_nat: h(
-        "0d0e2c6e31c12bcba061871f4eeef439d95aa536771931e7fdbf6036d0c88f7a",
+        "175ba497e56e374d9f15daf24c42b02d1670e724a0e34ae9b1e9c77659bbe728",
       ),
       bit_vec_ult: h(
-        "c5bd60dbef7e03d7afcb4ea1436b3f7b283262e2e025449ad8b0d5828b47dfba",
+        "3b998e8e5df761fc96420625171956396536f490ebcb71257eec5144c805b1fb",
       ),
       decidable_decide: h(
-        "702607152432fb22bd2a59d80423b9f7a369a55acc6a4c16d3654523a5788d16",
+        "92801abd3918d9d1f5a0976743339a518fc1d9e1adbe93557cb32f115b0084d3",
       ),
       lt_lt: h(
         "0eeab75a4c4d71e2f7f745ab54fd64a9ce45e9f506ef09f3312711c4619fd178",
@@ -411,16 +411,16 @@ impl PrimAddrs {
         "7c51fbcfd57ae985f7f6845874da7c171aa7edceef4daee875eb53899d4685cd",
       ),
       string_back: h(
-        "1d9ed0da7f32dd9e16399c57b5cf7f3120928f127803e45835f1d58c6fc3e3b2",
+        "e57ef8c980a106a930a160739f638fafbdb0581edb8d33e7f127984c57879ecf",
       ),
       string_utf8_byte_size: h(
-        "e47a3627ce6d979fee7b68a3aa86abf2b2b67b8eb24d4d984f10e284c2384d7a",
+        "8b9fe10d4c1db6bc6cbe23e43524e90d9e90163de96c5d1ecb624e43509811c0",
       ),
       string_append: h(
-        "606e3f9fd1b1cb9484145af8ee112dcf66fa3203f1ff11322ebd1f4f63403a3e",
+        "807fb1cfd18815263994cdc7d5b2631ab7dfe1974ffc3bb3d89dfec3f1d39bb5",
       ),
       string_dec_eq: h(
-        "f799ab07a9dc29e3c2d7492e21262e4f38752fd6b00c6813fb14039748e6185e",
+        "eb18229d882c2d810cdfd7af2a57140671422d9f32be96d6b3542fb5da2502b3",
       ),
     }
   }
@@ -538,5 +538,73 @@ impl PrimAddrs {
       ("String.append", p.string_append.hex()),
       ("String.decEq", p.string_dec_eq.hex()),
     ]
+  }
+}
+
+/// `Ix 1.0` canonical primitive content addresses over 64-byte `B2M16` [`AddressV1`].
+///
+/// Mirrors `Ix.PrimAddrsV1` (`Ix/PrimAddrs.lean`). Unlike `v0.5`'s hardcoded
+/// `PrimAddrs::new()`, `PrimAddrsV1` refuses incomplete tables and never falls
+/// back to zero/BLAKE3 digests; populate from a migrated `v1.0` `Init` env via
+/// [`PrimAddrsV1::try_from_pairs`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrimAddrsV1 {
+  pub entries: Vec<(&'static str, AddressV1)>,
+}
+
+impl PrimAddrsV1 {
+  /// Ordered canonical primitive names (matching `PrimAddrs::lean_parity_table`).
+  pub fn required_names() -> Vec<&'static str> {
+    PrimAddrs::lean_parity_table()
+      .into_iter()
+      .map(|(name, _)| name)
+      .collect()
+  }
+
+  /// Build a `PrimAddrsV1` table requiring every canonical primitive name to be
+  /// mapped to a non-zero 64-byte `AddressV1` with zero duplicates.
+  pub fn try_from_pairs(pairs: &[(String, AddressV1)]) -> Result<Self, String> {
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<&str, AddressV1> = BTreeMap::new();
+    for (k, v) in pairs {
+      if *v == AddressV1::ZERO {
+        return Err(format!("PrimAddrsV1: zero address rejected for `{k}`"));
+      }
+      if map.insert(k.as_str(), *v).is_some() {
+        return Err(format!("PrimAddrsV1: duplicate entry for `{k}`"));
+      }
+    }
+    let names = Self::required_names();
+    let mut entries = Vec::with_capacity(names.len());
+    for name in names {
+      let addr = *map
+        .get(name)
+        .ok_or_else(|| format!("PrimAddrsV1: missing required primitive `{name}`"))?;
+      entries.push((name, addr));
+    }
+    Ok(Self { entries })
+  }
+
+  /// Look up a `v1.0` primitive address by canonical Lean constant name.
+  pub fn get(&self, name: &str) -> Option<AddressV1> {
+    self.entries.iter().find(|(k, _)| *k == name).map(|(_, a)| *a)
+  }
+
+  /// Migrate every `v0.5` primitive address through an explicit `old -> new` map.
+  pub fn migrate_from_v05(
+    old: &PrimAddrs,
+    map: &std::collections::BTreeMap<Address, AddressV1>,
+  ) -> Result<Self, String> {
+    let mut pairs = Vec::new();
+    for (name, hex) in PrimAddrs::lean_parity_table() {
+      let a05 = Address::from_hex(&hex)
+        .ok_or_else(|| format!("PrimAddrsV1: invalid v0.5 hex for `{name}`"))?;
+      let a10 = *map
+        .get(&a05)
+        .ok_or_else(|| format!("PrimAddrsV1: unmapped v0.5 primitive `{name}`"))?;
+      pairs.push((name.to_string(), a10));
+    }
+    let _ = old;
+    Self::try_from_pairs(&pairs)
   }
 }

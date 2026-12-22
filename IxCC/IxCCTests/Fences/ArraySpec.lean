@@ -73,13 +73,13 @@ depends strictly on subsets of `[propext, Classical.choice, Quot.sound]`. -/
 /-- info: 'IxCC.Src.StringSpec.eq_iff_toBytes_eq' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Src.StringSpec.eq_iff_toBytes_eq
 
-/-- info: 'IxCC.Src.Table.checkArrayOp_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Table.checkArrayOp_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Table.checkArrayOp_sound
 
-/-- info: 'IxCC.Src.Table.checkByteArrayOp_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Table.checkByteArrayOp_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Table.checkByteArrayOp_sound
 
-/-- info: 'IxCC.Src.Table.checkStringOp_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Table.checkStringOp_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Table.checkStringOp_sound
 
 /-! DR3/DR4 wiring extensions (`mkEmpty`, `setIfInBounds`, `uget`, `uset`, `swapIfInBounds`). -/
@@ -142,7 +142,7 @@ theorem wordB_array {p : Program} {env κ lpsOf} {Sl : List CId} {c : CId} (hc :
 
 end IxCCTests.Fences.ArrayEntryGates
 
-/-- info: 'IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array
 
 /-- info: 'IxCCTests.Fences.ArrayEntryGates.wordB_array' depends on axioms: [propext, Classical.choice, Quot.sound] -/

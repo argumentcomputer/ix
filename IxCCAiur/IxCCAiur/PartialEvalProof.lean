@@ -2,6 +2,8 @@ import IxCCAiur.PartialEval
 import IxCCAiur.TypedGadgets
 import IxCCAiur.Backward
 
+set_option linter.unusedTactic false
+
 /-! # Certified Backward Simulation for `IxCCAiur.PartialEval`
 
 Proves end-to-end backward simulation from `Aiur.Generic.SourceSemantics.{EvalExpr, EvalFn}`

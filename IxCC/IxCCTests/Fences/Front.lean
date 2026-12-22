@@ -39,7 +39,7 @@ off a run. -/
 /-- info: 'IxCC.Recheck.run_runLir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.run_runLir
 
-/-- info: 'IxCC.Recheck.rootsOf_get' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.rootsOf_get' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.rootsOf_get
 
 /-- info: 'IxCC.Recheck.rootsOf_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -48,13 +48,13 @@ off a run. -/
 /-- info: 'IxCC.Recheck.runLir_params' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.runLir_params
 
-/-- info: 'IxCC.Recheck.checkParams_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.checkParams_ok' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.checkParams_ok
 
-/-- info: 'IxCC.Recheck.view_nat' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.view_nat' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.view_nat
 
-/-- info: 'IxCC.Recheck.view_bool' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.view_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.view_bool
 
 /-! `compile_sound`, `compile_safe` and `compile_diverges` (the correctness statement at stage S,
@@ -73,7 +73,7 @@ with `GoesWrong`) from the backend half's refinement of the loaded program; the 
 /-- info: 'IxCC.Recheck.compose_traced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.compose_traced
 
-/-- info: 'IxCC.Recheck.source_goesWrong' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.source_goesWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.source_goesWrong
 
 /-! `Rt.lower_refines` (Cfg viewed at the roots' types to the loaded Lir program, on every input) and its traced form; the observation bridge; the exact-arity call. -/
@@ -90,7 +90,7 @@ with `GoesWrong`) from the backend half's refinement of the loaded program; the 
 /-- info: 'IxCC.Rt.result_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.result_view
 
-/-- info: 'IxCC.Rt.tagify_fir' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.tagify_fir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.tagify_fir
 
 /-- info: 'IxCC.Rt.view_observe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -132,7 +132,7 @@ proofs generalised to `SwitchSel`. -/
 /-- info: 'IxCC.Rt.init_correct_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.init_correct_checked
 
-/-- info: 'IxCC.Rt.checkSwitches_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.checkSwitches_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.checkSwitches_ok
 
 /-- info: 'IxCC.Rt.Proof.step_term_sel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -141,7 +141,7 @@ proofs generalised to `SwitchSel`. -/
 /-- info: 'IxCC.Rt.Proof.diagram_sel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.diagram_sel
 
-/-- info: 'IxCC.Rt.Proof.SwitchOk.sel' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Proof.SwitchOk.sel' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.SwitchOk.sel
 
 /-- info: 'IxCC.Rt.Proof.lower_correct_sel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -170,22 +170,22 @@ proofs generalised to `SwitchSel`. -/
 /-- info: 'IxCC.Rt.Proof.keyKind_of_zero' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.keyKind_of_zero
 
-/-- info: 'IxCC.Rt.Proof.natAlt_ctorOk' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Proof.natAlt_ctorOk' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.natAlt_ctorOk
 
-/-- info: 'IxCC.Rt.Proof.natAlt_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.natAlt_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.natAlt_iff
 
-/-- info: 'IxCC.Rt.Proof.natAlt_of_succ' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Proof.natAlt_of_succ' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.natAlt_of_succ
 
-/-- info: 'IxCC.Rt.Proof.natAlt_of_zero' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Proof.natAlt_of_zero' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.natAlt_of_zero
 
 /-- info: 'IxCC.Rt.Proof.selectEdge_key' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.selectEdge_key
 
-/-- info: 'IxCC.Rt.Proof.testsDistinct_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.testsDistinct_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.testsDistinct_eq
 
 /-! Every other public theorem of `IxCC.Sem.View`. -/
@@ -220,7 +220,7 @@ proofs generalised to `SwitchSel`. -/
 /-- info: 'IxCC.Sem.Viewed.lang_run' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Sem.Viewed.lang_run
 
-/-- info: 'IxCC.Sem.Viewed.run_goesWrong' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Viewed.run_goesWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Viewed.run_goesWrong
 
 /-- info: 'IxCC.Sem.Viewed.run_ok' depends on axioms: [propext] -/
@@ -249,14 +249,14 @@ proofs generalised to `SwitchSel`. -/
 /-- info: 'IxCC.Rt.Loaded.lang_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Loaded.lang_run
 
-/-- info: 'IxCC.Rt.entriesOf_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.entriesOf_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.entriesOf_get
 
-/-- info: 'IxCC.Rt.natWords_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.natWords_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.natWords_rel
 
-/-- info: 'IxCC.Rt.obsList_nil' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.obsList_nil' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.obsList_nil
 
-/-- info: 'IxCC.Rt.toFir_lit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.toFir_lit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.toFir_lit

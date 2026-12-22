@@ -65,10 +65,15 @@ module V7Primitives {
     Blake2b512::v7_squeeze_block(Blake2b512::v7_fs_sqz_bt_init(), round_w, state, ctr_w)
   }
 
-  -- Fast-path `Goldilocks^5` challenge extraction from a single counter-mode
-  -- squeeze block when the first 5 words are canonical (`< p`, probability
-  -- `>= 1 - 5 * 2^-32`), matching `Blake2b512V7Challenger::sample_algebra_element`.
+  -- Canonical `Goldilocks^5` challenge extraction with strict `< p` squeeze
+  -- rejection verification on every coordinate (`w < 2^64 - 2^32 + 1`),
+  -- matching `Blake2b512V7Challenger::sample` (zero modulo bias / wrap-around).
   fn v7_ext5_from_squeeze_block(words: Digest64) -> Ext5 {
+    let _ = Blake2b512::v7_assert_canonical_word(words[0]);
+    let _ = Blake2b512::v7_assert_canonical_word(words[1]);
+    let _ = Blake2b512::v7_assert_canonical_word(words[2]);
+    let _ = Blake2b512::v7_assert_canonical_word(words[3]);
+    let _ = Blake2b512::v7_assert_canonical_word(words[4]);
     [
       Goldilocks::gl_from_bytes(words[0]),
       Goldilocks::gl_from_bytes(words[1]),
@@ -76,6 +81,41 @@ module V7Primitives {
       Goldilocks::gl_from_bytes(words[3]),
       Goldilocks::gl_from_bytes(words[4])
     ]
+  }
+
+  -- Verify canonical (`< p`) extraction from a single counter-mode
+  -- `BLAKE2b-512` squeeze block at `(round_w, state, ctr_w)`, checking
+  -- `pos ∈ {0..7}` and returning `(is_canonical, value)`.
+  fn v7_sample_canonical_base_step(
+    pos: Field,
+    words: Digest64
+  ) -> (Field, Field) {
+    let w = match pos {
+      0 => { words[0] },
+      1 => { words[1] },
+      2 => { words[2] },
+      3 => { words[3] },
+      4 => { words[4] },
+      5 => { words[5] },
+      6 => { words[6] },
+      _ => { words[7] },
+    };
+    let ok = Blake2b512::gl_is_canonical(w);
+    (ok, Goldilocks::gl_from_bytes(w))
+  }
+
+  -- Verify a claimed `Goldilocks^5` squeeze block against `v7_batch_squeeze_block`
+  -- and enforce strict canonical `< p` bounds on all 5 coordinates, matching
+  -- Rust's `Blake2b512V7Challenger::sample` (zero modulo bias / wrap-around).
+  fn v7_batch_sample_ext5_checked(
+    round_w: U64,
+    state: Digest64,
+    ctr_w: U64,
+    words: Digest64
+  ) -> Ext5 {
+    let check = v7_batch_squeeze_block(round_w, state, ctr_w);
+    assert_eq!(digest64_eq(check, words), 1);
+    v7_ext5_from_squeeze_block(words)
   }
 
   -- Sample a Protocol `v7` `Goldilocks^5` challenge at `(round_w, state, ctr_w)`.

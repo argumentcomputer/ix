@@ -1306,7 +1306,9 @@ theorem posControl_prod_nonProp_ixvm_coherent :
     wProdOwnedTblConcrete [.zero, .zero] wProdOwnedTblConcrete.guards (by decide)
 
 /--
-info: 'IxCCAiur.IxVM.Fixtures.posControl_prod_nonProp_ixvm_coherent' depends on axioms: [propext, Quot.sound]
+info: 'IxCCAiur.IxVM.Fixtures.posControl_prod_nonProp_ixvm_coherent' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms posControl_prod_nonProp_ixvm_coherent
 

@@ -6,7 +6,11 @@
 //! allocator purging ([`release_host_memory`]).
 
 pub mod address;
+pub mod b2m16;
+pub mod domain;
 pub mod prim_addrs;
+pub mod store;
+pub mod version;
 
 /// Best-effort host allocator purge at stage, shard, and partition boundaries
 /// so released multi-gigabyte arenas return to the OS promptly instead of

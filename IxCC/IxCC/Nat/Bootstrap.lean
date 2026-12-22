@@ -108,23 +108,6 @@ theorem addCarry64_eqn (x y : Nat) (c : Bool) :
   rw [IxCC.NatLib.addCarry64_eq_nat]
   simp only [UInt64.toNat_ofNat']
   congr 1
-  by_cases h : (2 ^ 64 : Nat) ≤ x % 18446744073709551616 + y % 18446744073709551616 + c.toNat
-  · have hble : Nat.ble (nat_lit 18446744073709551616)
-        (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
-          (Nat.mod y (nat_lit 18446744073709551616))) (Bool.toNat c)) = true :=
-      Nat.ble_eq.mpr h
-    rw [hble]
-    exact decide_eq_true h
-  · have hble : Nat.ble (nat_lit 18446744073709551616)
-        (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
-          (Nat.mod y (nat_lit 18446744073709551616))) (Bool.toNat c)) = false := by
-      cases hb : Nat.ble (nat_lit 18446744073709551616)
-          (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
-            (Nat.mod y (nat_lit 18446744073709551616))) (Bool.toNat c))
-      · rfl
-      · exact absurd (Nat.ble_eq.mp hb) h
-    rw [hble]
-    exact decide_eq_false h
 
 /-- Exact syntactic word equation for `IxCC.NatLib.subBorrow64` (`Src.Table.limbEqnType .subBorrow64`). -/
 theorem subBorrow64_eqn (x y : Nat) (c : Bool) :

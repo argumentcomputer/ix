@@ -8,7 +8,7 @@ import IxCC.X86.EncodeMemory
 Complete, standard-axioms-only proofs covering:
 1. **VEX 2-byte (`C5`) & 3-byte (`C4`) Encode/Decode Round-Trip (`parseVex_encodeVex`,
    `decode_encode`, `decodeAt_encode_prefix`)**:
-   - Proves for EVERY canonical `Avx2Instr` (all 22 forms across `ymm0..ymm15` and arbitrary
+   - Proves for EVERY canonical `Avx2Instr` (all 30 forms across `ymm0..ymm15` and arbitrary
      canonical `MemAddr`) and ANY trailing byte list `rest`,
      `decode (encode i ++ rest) = some (i, rest)`.
 2. **Lane-Wise Algebraic Soundness**:
@@ -532,7 +532,7 @@ private theorem decode_encode_vpmullw (dst src1 src2 : Ymm) (rest : List UInt8) 
   rfl
 
 /-- **Master VEX Encode/Decode Round-Trip Theorem (`decode_encode`)**:
-for EVERY canonical 256-bit `Avx2Instr` (all 22 instruction forms across all 16 `ymm0..ymm15`
+for EVERY canonical 256-bit `Avx2Instr` (all 30 instruction forms across all 16 `ymm0..ymm15`
 registers and arbitrary canonical ModRM/SIB/disp memory operands) and ANY trailing byte list
 `rest`, decoding `encode i ++ rest` recovers `(i, rest)` losslessly. -/
 theorem decode_encode (i : Avx2Instr) (hcan : i.canonical = true) (rest : List UInt8) :
@@ -1024,5 +1024,288 @@ theorem rotl32_seq_byteEval (dst t1 t2 x : Ymm) (shift : UInt8)
       simp [st3, Avx2State.readYmm, Avx2State.setYmm, YmmRegisters.read_set_eq]
     rw [hdst]
     exact lane32_rotl32_via_shift_or (st.readYmm x) shift hpos hlt k
+
+/-! ## 4. Soundness of Internal 128→256-Bit Pairing Helpers -/
+
+/-- Executing `op.toAvx2 dst src1 src2` computes `op.eval256` on `dst` while preserving memory,
+GPRs, and flags. -/
+theorem execInstr_pairBinOp (op : PairBinOp) (dst src1 src2 : Ymm) (st : Avx2State) :
+    st.execInstr (op.toAvx2 dst src1 src2) =
+      .ok (st.setYmm dst (op.eval256 (st.readYmm src1) (st.readYmm src2))) := by
+  cases op <;> rfl
+
+/-- Executing `op.toAvx2 dst src imm` computes `op.eval256` on `dst`. -/
+theorem execInstr_pairShiftOp (op : PairShiftOp) (dst src : Ymm) (imm : UInt8) (st : Avx2State) :
+    st.execInstr (op.toAvx2 dst src imm) =
+      .ok (st.setYmm dst (op.eval256 (st.readYmm src) imm)) := by
+  cases op <;> rfl
+
+/-- Internal paired binary ops preserve all 32-bit/64-bit/16-bit/8-bit lane independence between
+the lower 128-bit and upper 128-bit halves (`vpxor`, `vpand`, `vpor`, `vpaddd`, `vpsubd`, `vpaddq`). -/
+theorem pairBinOp_canonical (op : PairBinOp) (dst src1 src2 : Ymm) :
+    (op.toAvx2 dst src1 src2).canonical = true := by
+  cases op <;> rfl
+
+theorem pairShiftOp_canonical (op : PairShiftOp) (dst src : Ymm) (imm : UInt8) :
+    (op.toAvx2 dst src imm).canonical = true := by
+  cases op <;> rfl
+
+private theorem getLsbD_ofHalves_lo (a : Vec256) (j : Nat) (hj : j < 128) :
+    (ofHalves128 (lo128 a) 0).getLsbD j = a.getLsbD j := by
+  simp only [ofHalves128, lo128, BitVec.getLsbD_append, BitVec.getLsbD_extractLsb',
+    hj, decide_true, Bool.true_and, Nat.zero_add, ↓reduceIte]
+
+private theorem getLsbD_ofHalves_hi (a : Vec256) (j : Nat) (hlo : 128 ≤ j) (hhi : j < 256) :
+    (ofHalves128 0 (hi128 a)).getLsbD j = a.getLsbD j := by
+  have hlt : j - 128 < 128 := by omega
+  have hnot : ¬ j < 128 := by omega
+  have hadd : 128 + (j - 128) = j := by omega
+  simp only [ofHalves128, hi128, BitVec.getLsbD_append, BitVec.getLsbD_extractLsb',
+    hlt, decide_true, Bool.true_and, hnot, hadd, ↓reduceIte]
+
+private theorem lo128_eq_of_lanes8 {u v : Vec256}
+    (h : ∀ k : Fin 32, k.val < 16 → lane8 u k = lane8 v k) : lo128 u = lo128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : i / 8 < 32 := by omega
+  have hr : i % 8 < 8 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 8)) (h ⟨i / 8, hk⟩ (show i / 8 < 16 by omega))
+  simp only [lane8, UInt8.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 8 * (i / 8) + i % 8 = i := Nat.div_add_mod i 8
+  rw [heq] at hb
+  simp [lo128, hi, hb]
+
+private theorem hi128_eq_of_lanes8 {u v : Vec256}
+    (h : ∀ k : Fin 32, 16 ≤ k.val → lane8 u k = lane8 v k) : hi128 u = hi128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : 16 + i / 8 < 32 := by omega
+  have hr : i % 8 < 8 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 8)) (h ⟨16 + i / 8, hk⟩ (show 16 ≤ 16 + i / 8 by omega))
+  simp only [lane8, UInt8.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 8 * (16 + i / 8) + i % 8 = 128 + i := by omega
+  rw [heq] at hb
+  simp [hi128, hi, hb]
+
+private theorem lo128_eq_of_lanes16 {u v : Vec256}
+    (h : ∀ k : Fin 16, k.val < 8 → lane16 u k = lane16 v k) : lo128 u = lo128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : i / 16 < 16 := by omega
+  have hr : i % 16 < 16 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 16)) (h ⟨i / 16, hk⟩ (show i / 16 < 8 by omega))
+  simp only [lane16, UInt16.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 16 * (i / 16) + i % 16 = i := Nat.div_add_mod i 16
+  rw [heq] at hb
+  simp [lo128, hi, hb]
+
+private theorem hi128_eq_of_lanes16 {u v : Vec256}
+    (h : ∀ k : Fin 16, 8 ≤ k.val → lane16 u k = lane16 v k) : hi128 u = hi128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : 8 + i / 16 < 16 := by omega
+  have hr : i % 16 < 16 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 16)) (h ⟨8 + i / 16, hk⟩ (show 8 ≤ 8 + i / 16 by omega))
+  simp only [lane16, UInt16.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 16 * (8 + i / 16) + i % 16 = 128 + i := by omega
+  rw [heq] at hb
+  simp [hi128, hi, hb]
+
+private theorem lo128_eq_of_lanes32 {u v : Vec256}
+    (h : ∀ k : Fin 8, k.val < 4 → lane32 u k = lane32 v k) : lo128 u = lo128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : i / 32 < 8 := by omega
+  have hr : i % 32 < 32 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 32)) (h ⟨i / 32, hk⟩ (show i / 32 < 4 by omega))
+  simp only [lane32, UInt32.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 32 * (i / 32) + i % 32 = i := Nat.div_add_mod i 32
+  rw [heq] at hb
+  simp [lo128, hi, hb]
+
+private theorem hi128_eq_of_lanes32 {u v : Vec256}
+    (h : ∀ k : Fin 8, 4 ≤ k.val → lane32 u k = lane32 v k) : hi128 u = hi128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : 4 + i / 32 < 8 := by omega
+  have hr : i % 32 < 32 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 32)) (h ⟨4 + i / 32, hk⟩ (show 4 ≤ 4 + i / 32 by omega))
+  simp only [lane32, UInt32.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 32 * (4 + i / 32) + i % 32 = 128 + i := by omega
+  rw [heq] at hb
+  simp [hi128, hi, hb]
+
+private theorem lo128_eq_of_lanes64 {u v : Vec256}
+    (h : ∀ k : Fin 4, k.val < 2 → lane64 u k = lane64 v k) : lo128 u = lo128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : i / 64 < 4 := by omega
+  have hr : i % 64 < 64 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 64)) (h ⟨i / 64, hk⟩ (show i / 64 < 2 by omega))
+  simp only [lane64, UInt64.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 64 * (i / 64) + i % 64 = i := Nat.div_add_mod i 64
+  rw [heq] at hb
+  simp [lo128, hi, hb]
+
+private theorem hi128_eq_of_lanes64 {u v : Vec256}
+    (h : ∀ k : Fin 4, 2 ≤ k.val → lane64 u k = lane64 v k) : hi128 u = hi128 v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hk : 2 + i / 64 < 4 := by omega
+  have hr : i % 64 < 64 := by omega
+  have hb := congrArg (fun x => x.toBitVec.getLsbD (i % 64)) (h ⟨2 + i / 64, hk⟩ (show 2 ≤ 2 + i / 64 by omega))
+  simp only [lane64, UInt64.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hr, decide_true,
+    Bool.true_and] at hb
+  have heq : 64 * (2 + i / 64) + i % 64 = 128 + i := by omega
+  rw [heq] at hb
+  simp [hi128, hi, hb]
+
+private theorem lane8_ofHalves_lo (a : Vec256) (k : Fin 32) (hk : k.val < 16) :
+    lane8 (ofHalves128 (lo128 a) 0) k = lane8 a k := by
+  apply UInt8.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane8, UInt8.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_lo a (8 * k.val + i) (by omega)
+
+private theorem lane8_ofHalves_hi (a : Vec256) (k : Fin 32) (hk : 16 ≤ k.val) :
+    lane8 (ofHalves128 0 (hi128 a)) k = lane8 a k := by
+  apply UInt8.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane8, UInt8.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_hi a (8 * k.val + i) (by omega) (by omega)
+
+private theorem lane16_ofHalves_lo (a : Vec256) (k : Fin 16) (hk : k.val < 8) :
+    lane16 (ofHalves128 (lo128 a) 0) k = lane16 a k := by
+  apply UInt16.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane16, UInt16.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_lo a (16 * k.val + i) (by omega)
+
+private theorem lane16_ofHalves_hi (a : Vec256) (k : Fin 16) (hk : 8 ≤ k.val) :
+    lane16 (ofHalves128 0 (hi128 a)) k = lane16 a k := by
+  apply UInt16.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane16, UInt16.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_hi a (16 * k.val + i) (by omega) (by omega)
+
+private theorem lane32_ofHalves_lo (a : Vec256) (k : Fin 8) (hk : k.val < 4) :
+    lane32 (ofHalves128 (lo128 a) 0) k = lane32 a k := by
+  apply UInt32.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane32, UInt32.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_lo a (32 * k.val + i) (by omega)
+
+private theorem lane32_ofHalves_hi (a : Vec256) (k : Fin 8) (hk : 4 ≤ k.val) :
+    lane32 (ofHalves128 0 (hi128 a)) k = lane32 a k := by
+  apply UInt32.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane32, UInt32.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_hi a (32 * k.val + i) (by omega) (by omega)
+
+private theorem lane64_ofHalves_lo (a : Vec256) (k : Fin 4) (hk : k.val < 2) :
+    lane64 (ofHalves128 (lo128 a) 0) k = lane64 a k := by
+  apply UInt64.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane64, UInt64.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_lo a (64 * k.val + i) (by omega)
+
+private theorem lane64_ofHalves_hi (a : Vec256) (k : Fin 4) (hk : 2 ≤ k.val) :
+    lane64 (ofHalves128 0 (hi128 a)) k = lane64 a k := by
+  apply UInt64.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [lane64, UInt64.toBitVec_ofBitVec, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+  exact getLsbD_ofHalves_hi a (64 * k.val + i) (by omega) (by omega)
+
+theorem pairBinOp_lo128_eq_of_halves (op : PairBinOp) (a b : Vec256) :
+    lo128 (op.eval256 a b) = lo128 (op.eval256 (ofHalves128 (lo128 a) 0) (ofHalves128 (lo128 b) 0)) := by
+  cases op with
+  | add8 =>
+    exact lo128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add8, lane8_ofLanes8]
+      rw [lane8_ofHalves_lo a k hk, lane8_ofHalves_lo b k hk]
+  | sub8 =>
+    exact lo128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Sub8, lane8_ofLanes8]
+      rw [lane8_ofHalves_lo a k hk, lane8_ofHalves_lo b k hk]
+  | cmpEq8 =>
+    exact lo128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256CmpEq8, lane8_ofLanes8]
+      rw [lane8_ofHalves_lo a k hk, lane8_ofHalves_lo b k hk]
+  | cmpGtS8 =>
+    exact lo128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256CmpGtS8, lane8_ofLanes8]
+      rw [lane8_ofHalves_lo a k hk, lane8_ofHalves_lo b k hk]
+  | add16 =>
+    exact lo128_eq_of_lanes16 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add16, lane16_ofLanes16]
+      rw [lane16_ofHalves_lo a k hk, lane16_ofHalves_lo b k hk]
+  | mulLo16 =>
+    exact lo128_eq_of_lanes16 fun k hk => by
+      simp only [PairBinOp.eval256, vec256MulLo16, lane16_ofLanes16]
+      rw [lane16_ofHalves_lo a k hk, lane16_ofHalves_lo b k hk]
+  | add32 =>
+    exact lo128_eq_of_lanes32 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add32, lane32_ofLanes32]
+      rw [lane32_ofHalves_lo a k hk, lane32_ofHalves_lo b k hk]
+  | sub32 =>
+    exact lo128_eq_of_lanes32 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Sub32, lane32_ofLanes32]
+      rw [lane32_ofHalves_lo a k hk, lane32_ofHalves_lo b k hk]
+  | add64 =>
+    exact lo128_eq_of_lanes64 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add64, lane64_ofLanes64]
+      rw [lane64_ofHalves_lo a k hk, lane64_ofHalves_lo b k hk]
+  | xor | and | or =>
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    simp only [PairBinOp.eval256, vec256Xor, vec256And, vec256Or, lo128, BitVec.getLsbD_extractLsb',
+      hi, decide_true, Bool.true_and, Nat.zero_add, BitVec.getLsbD_xor, BitVec.getLsbD_and,
+      BitVec.getLsbD_or]
+    have ha := getLsbD_ofHalves_lo a i hi
+    have hb := getLsbD_ofHalves_lo b i hi
+    simp only [lo128] at ha hb
+    rw [ha, hb]
+
+theorem pairBinOp_hi128_eq_of_halves (op : PairBinOp) (a b : Vec256) :
+    hi128 (op.eval256 a b) = hi128 (op.eval256 (ofHalves128 0 (hi128 a)) (ofHalves128 0 (hi128 b))) := by
+  cases op with
+  | add8 =>
+    exact hi128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add8, lane8_ofLanes8]
+      rw [lane8_ofHalves_hi a k hk, lane8_ofHalves_hi b k hk]
+  | sub8 =>
+    exact hi128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Sub8, lane8_ofLanes8]
+      rw [lane8_ofHalves_hi a k hk, lane8_ofHalves_hi b k hk]
+  | cmpEq8 =>
+    exact hi128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256CmpEq8, lane8_ofLanes8]
+      rw [lane8_ofHalves_hi a k hk, lane8_ofHalves_hi b k hk]
+  | cmpGtS8 =>
+    exact hi128_eq_of_lanes8 fun k hk => by
+      simp only [PairBinOp.eval256, vec256CmpGtS8, lane8_ofLanes8]
+      rw [lane8_ofHalves_hi a k hk, lane8_ofHalves_hi b k hk]
+  | add16 =>
+    exact hi128_eq_of_lanes16 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add16, lane16_ofLanes16]
+      rw [lane16_ofHalves_hi a k hk, lane16_ofHalves_hi b k hk]
+  | mulLo16 =>
+    exact hi128_eq_of_lanes16 fun k hk => by
+      simp only [PairBinOp.eval256, vec256MulLo16, lane16_ofLanes16]
+      rw [lane16_ofHalves_hi a k hk, lane16_ofHalves_hi b k hk]
+  | add32 =>
+    exact hi128_eq_of_lanes32 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add32, lane32_ofLanes32]
+      rw [lane32_ofHalves_hi a k hk, lane32_ofHalves_hi b k hk]
+  | sub32 =>
+    exact hi128_eq_of_lanes32 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Sub32, lane32_ofLanes32]
+      rw [lane32_ofHalves_hi a k hk, lane32_ofHalves_hi b k hk]
+  | add64 =>
+    exact hi128_eq_of_lanes64 fun k hk => by
+      simp only [PairBinOp.eval256, vec256Add64, lane64_ofLanes64]
+      rw [lane64_ofHalves_hi a k hk, lane64_ofHalves_hi b k hk]
+  | xor | and | or =>
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    simp only [PairBinOp.eval256, vec256Xor, vec256And, vec256Or, hi128, BitVec.getLsbD_extractLsb',
+      hi, decide_true, Bool.true_and, BitVec.getLsbD_xor, BitVec.getLsbD_and, BitVec.getLsbD_or]
+    have ha := getLsbD_ofHalves_hi a (128 + i) (by omega) (by omega)
+    have hb := getLsbD_ofHalves_hi b (128 + i) (by omega) (by omega)
+    simp only [hi128] at ha hb
+    rw [ha, hb]
+
+theorem withZeroUpperExit_length (body : List Avx2Instr) :
+    (withZeroUpperExit body).length = body.length + 1 := by
+  simp [withZeroUpperExit]
 
 end IxCC.X86.Avx2

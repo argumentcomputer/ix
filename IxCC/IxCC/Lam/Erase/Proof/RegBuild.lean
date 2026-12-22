@@ -176,10 +176,39 @@ theorem reg_wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (args : List Sr
   unfold wordForm
   dsimp only
   refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
-  exact CSound.bind (reg_strictArgs hrec cx args) fun args' => CSound.pure fun _ h =>
-    .prim fun a ha => by
-      obtain ⟨y, hy, rfl⟩ := List.mem_map.1 ha
-      exact h y hy
+  by_cases hdw : (w == .w64 && op.isDivWide) = true
+  · simp only [hdw, ↓reduceIte]
+    cases args with
+    | nil => exact CSound.decline
+    | cons a0 r0 => cases r0 with
+      | nil => exact CSound.decline
+      | cons a1 r1 => cases r1 with
+        | nil => exact CSound.decline
+        | cons a2 r2 => cases r2 with
+          | nil => exact CSound.decline
+          | cons a3 r3 => cases r3 with
+            | cons _ _ => split <;> first | exact CSound.decline | (exfalso; simp_all)
+            | nil =>
+              rcases a3 with ⟨t3, m3, rel3⟩
+              cases rel3 with
+              | proof pw =>
+                cases pw with
+                | allZero ps =>
+                  cases ps with
+                  | nil =>
+                    exact CSound.bind (reg_strictArgs hrec cx [a0, a1, a2]) fun args' => CSound.pure fun _ h =>
+                      .prim fun a ha => by
+                        obtain ⟨y, hy, rfl⟩ := List.mem_map.1 ha
+                        exact h y hy
+                  | cons _ _ => exact CSound.decline
+                | never => exact CSound.decline
+              | type => exact CSound.decline
+              | rel => exact CSound.decline
+  · simp only [hdw, Bool.false_eq_true, ↓reduceIte]
+    exact CSound.bind (reg_strictArgs hrec cx args) fun args' => CSound.pure fun _ h =>
+      .prim fun a ha => by
+        obtain ⟨y, hy, rfl⟩ := List.mem_map.1 ha
+        exact h y hy
 
 omit hrec in
 theorem reg_arrayPrimTerm {T : CTab} {bt bf : CId} {op : Src.ArrayOp} {v1 v2 v3 body : Term}

@@ -4629,7 +4629,7 @@ theorem evalExprN_extractU32Const?_sound {world : World F} {dU32 d : Nat}
     · exact False.elim (C.sub_not_field_left (na : F) wb _ _ _ hfn.toEvalFn)
 termination_by sizeOf e
 decreasing_by
-  all_goals try subst_vars
+  all_goals subst_vars
   all_goals simp only [Aiur.Generic.Expr.call.sizeOf_spec, List.cons.sizeOf_spec]
   all_goals omega
 
@@ -4730,7 +4730,7 @@ theorem evalExprN_extractU32Const?_mk {world : World F} {dU32 : Nat} (d : Nat)
       (by simpa [instanceName, Instance.symbol] using hmk)
 termination_by sizeOf e
 decreasing_by
-  all_goals try subst_vars
+  all_goals subst_vars
   all_goals simp only [Aiur.Generic.Expr.call.sizeOf_spec, List.cons.sizeOf_spec]
   all_goals omega
 

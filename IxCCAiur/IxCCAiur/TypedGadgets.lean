@@ -1,6 +1,8 @@
 import IxCCAiur.TypedWorld
 import Aiur.Library.U32.Correctness
 
+set_option maxRecDepth 8000
+
 /-! # Certified Operational Contracts for Typed 56-bit and `UInt32` Gadgets (`IxCCAiur.TypedGadgets`)
 
 Proves exact operational contracts over `Aiur.Generic.SourceSemantics.EvalFn` for the
@@ -319,10 +321,10 @@ private theorem natDigits_no_colon_tg : ∀ n c, c ∈ natDigits n → c ≠ ':'
     intro c hc
     simp only [dataToObjFnName, String.toList_ofList, List.mem_append] at hc
     rcases hc with (h1 | h2) | h3
-    · have : ∀ x ∈ "coerce_d".toList, x ≠ ':' := by decide
+    · have : ∀ x ∈ "coerce_d".toList, x ≠ ':' := by simp
       exact this c h1
     · exact natDigits_no_colon_tg d c h2
-    · have : ∀ x ∈ "_to_obj".toList, x ≠ ':' := by decide
+    · have : ∀ x ∈ "_to_obj".toList, x ≠ ':' := by simp
       exact this c h3
   simp [h]
 
@@ -334,7 +336,7 @@ private theorem natDigits_no_colon_tg : ∀ n c, c ∈ natDigits n → c ≠ ':'
     intro c hc
     simp only [objToDataFnName, String.toList_ofList, List.mem_append] at hc
     rcases hc with h1 | h2
-    · have : ∀ x ∈ "coerce_obj_to_d".toList, x ≠ ':' := by decide
+    · have : ∀ x ∈ "coerce_obj_to_d".toList, x ≠ ':' := by simp
       exact this c h1
     · exact natDigits_no_colon_tg d c h2
   simp [h]

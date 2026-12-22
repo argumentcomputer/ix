@@ -229,12 +229,10 @@ fn compute_direct_hints<B: FieldBackend<Word = u64>>(
 /// [`DirectReadArenas`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectIoRead {
-  /// `ixvm.io.read` / `kzg.io.read1`: `(Field, Field) -> Field`.
+  /// `ixvm.io.read`: `(Field, Field) -> Field`.
   Read1Scalar,
   /// `stark.io.read1`: `(Field, Field) -> [Field; 1]`.
   Read1,
-  /// `kzg.io.read4`: `(Field, Field) -> [Field; 4]`.
-  Read4,
   /// `stark.io.read8`: `(Field, Field) -> [Field; 8]`.
   Read8,
   /// `stark.io.read64`: `(Field, Field) -> [Field; 64]`.
@@ -252,11 +250,8 @@ impl DirectIoRead {
       return None;
     }
     let kind = match channel.as_str() {
-      "ixvm.io.read" | "kzg.io.read1" if *r#type == Type::Field => {
-        Self::Read1Scalar
-      },
+      "ixvm.io.read" if *r#type == Type::Field => Self::Read1Scalar,
       "stark.io.read1" if is_field_tuple(r#type, 1) => Self::Read1,
-      "kzg.io.read4" if is_field_tuple(r#type, 4) => Self::Read4,
       "stark.io.read8" if is_field_tuple(r#type, 8) => Self::Read8,
       "stark.io.read64" if is_field_tuple(r#type, 64) => Self::Read64,
       _ => return None,
@@ -268,7 +263,6 @@ impl DirectIoRead {
   pub const fn outputs(self) -> usize {
     match self {
       Self::Read1Scalar | Self::Read1 => 1,
-      Self::Read4 => 4,
       Self::Read8 => 8,
       Self::Read64 => 64,
     }
@@ -2402,7 +2396,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   }
 
   /// Inline fast path for unobserved stream read hints (`ixvm.io.read`,
-  /// `stark.io.read{1,8,64}`, `kzg.io.read{1,4}`), reading directly from the
+  /// `stark.io.read{1,8,64}`), reading directly from the
   /// bound [`DirectReadArenas`] and falling back to [`Self::hint_fallback`] on
   /// any bounds error, observer, override, unbound channel, or non-native field.
   #[inline(always)]

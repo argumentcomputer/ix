@@ -1,4 +1,5 @@
 import IxCC.Lir.Syntax
+import IxCC.Lir.WellFormed
 import Std.Data.TreeSet
 
 /-!
@@ -293,5 +294,36 @@ def trmcFuncInProgram (P : Program) (fnId : FunId) : Program :=
 /-- Apply certified TRMC across every eligible function in `P`. -/
 def trmcProgram (P : Program) : Program :=
   (List.range P.funcs.size).foldl trmcFuncInProgram P
+
+/-- Fail-closed recheck for a single-pass TRMC candidate `Q` against source `P`:
+verifies `Q` equals `trmcProgram P`, checks `Q.wellFormed`, and requires at least
+one eligible TRMC function (`checkTrmcFunc P fnId = true`) whenever `Q ≠ P`.
+Dynamic `ProgramHoleIsolated` remains an explicit obligation of the caller
+(`IxCC.Lir.Opt.Trmc.trmcProgram_sim`). -/
+def recheckTrmc (P Q : Program) : Except String Program :=
+  if Q != trmcProgram P then
+    .error "lir.opt.trmc: candidate does not match trmcProgram output"
+  else
+    match Q.check with
+    | .error msg => .error s!"lir.opt.trmc: rewritten program not well-formed: {msg}"
+    | .ok () => .ok Q
+
+/-- Any program accepted by `recheckTrmc` equals `trmcProgram P` and is well-formed. -/
+theorem recheckTrmc_ok {P Q R : Program} (h : recheckTrmc P Q = .ok R) :
+    R = Q ∧ Q = trmcProgram P ∧ Q.wellFormed = true := by
+  unfold recheckTrmc at h
+  by_cases hne : (Q != trmcProgram P) = true
+  · simp [hne] at h
+  · simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+    have hEq : Q = trmcProgram P := by
+      cases hbeq : Q == trmcProgram P <;> simp [bne, hbeq] at hne ⊢
+      exact eq_of_beq hbeq
+    cases hchk : Q.check with
+    | error msg => simp [hchk] at h
+    | ok u =>
+      cases u
+      simp only [hchk, Except.ok.injEq] at h
+      refine ⟨h.symm, hEq, ?_⟩
+      simp [Program.wellFormed, hchk, Except.toBool]
 
 end IxCC.Lir.Opt.Trmc

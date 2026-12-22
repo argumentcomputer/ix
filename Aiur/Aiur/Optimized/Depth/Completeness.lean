@@ -2333,7 +2333,7 @@ end Aiur.Optimized.Physical
 
 section AxiomAudit
 
-/-- info: 'Aiur.Optimized.Depth.erase_liftMessage' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Depth.erase_liftMessage' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.Depth.erase_liftMessage
 

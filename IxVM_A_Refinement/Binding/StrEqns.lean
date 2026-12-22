@@ -1667,7 +1667,7 @@ private theorem sum_utf8Size_eq (cs : List Char) :
   have h1 : (String.ofList cs).utf8ByteSize = (String.ofList cs).toByteArray.size := rfl
   rw [h1, String.toByteArray_ofList]
   have h2 : cs.utf8Encode.size = (cs.flatMap String.utf8EncodeChar).length := by
-    simp [List.utf8Encode, List.toByteArray, list_toByteArray_loop_size, ByteArray.size_empty]
+    simp [List.utf8Encode, ByteArray.size, Array.size]
   rw [h2]
   clear h1 h2
   induction cs with

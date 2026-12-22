@@ -2,6 +2,8 @@ import IxCCAiur.InlineFuse
 import IxCCAiur.TypedGadgets
 import IxCCAiur.Backward
 
+set_option linter.unusedTactic false
+
 /-! # Certified Backward Simulation for `IxCCAiur.InlineFuse`
 
 Proves complete, end-to-end backward simulation from
@@ -3775,6 +3777,7 @@ theorem hasTy_flattenLets {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
         exact .letValue (hasTy_flattenLets 0 hx) hp (hasTy_flattenLets 0 hb)
       | succ fuel' =>
         rw [flattenLets]
+        dsimp only
         split
         · next hfresh =>
           cases hx with
@@ -3944,6 +3947,7 @@ theorem evalExpr_flattenLets_backward {world : World F} :
             (evalExpr_flattenLets_backward 0 hb evB)
       | succ fuel' =>
         rw [flattenLets] at ev
+        dsimp only at *
         split at ev
         · next hfresh =>
           have hcHoist : isCleanExpr (.letValue p1 rhs1 (.letValue p body1 body)) = true := by
@@ -4304,7 +4308,7 @@ theorem allLitsLt_flattenLets (bound : Nat) :
         rw [flattenLets]; simp only [allLitsLt, Bool.and_eq_true]
         exact ⟨allLitsLt_flattenLets bound 0 h.1, allLitsLt_flattenLets bound 0 h.2⟩
       | succ fuel' =>
-        rw [flattenLets]; split
+        rw [flattenLets]; dsimp only; split
         · simp only [allLitsLt, Bool.and_eq_true] at h
           exact allLitsLt_flattenLets bound fuel' (by simp [allLitsLt, h.1.1, h.1.2, h.2])
         · simp only [allLitsLt, Bool.and_eq_true]
@@ -4372,7 +4376,7 @@ theorem noInlinableCalls_flattenLets :
         rw [flattenLets]; simp only [noInlinableCalls, Bool.and_eq_true]
         exact ⟨noInlinableCalls_flattenLets 0 h.1, noInlinableCalls_flattenLets 0 h.2⟩
       | succ fuel' =>
-        rw [flattenLets]; split
+        rw [flattenLets]; dsimp only; split
         · simp only [noInlinableCalls, Bool.and_eq_true] at h
           exact noInlinableCalls_flattenLets fuel' (by simp [noInlinableCalls, h.1.1, h.1.2, h.2])
         · simp only [noInlinableCalls, Bool.and_eq_true]
@@ -4537,7 +4541,7 @@ theorem literalsBounded_flattenLets :
         rw [flattenLets]; simp only [literalsBounded, Bool.and_eq_true]
         exact ⟨literalsBounded_flattenLets 0 h.1, literalsBounded_flattenLets 0 h.2⟩
       | succ fuel' =>
-        rw [flattenLets]; split
+        rw [flattenLets]; dsimp only; split
         · simp only [literalsBounded, Bool.and_eq_true] at h
           exact literalsBounded_flattenLets fuel' (by simp [literalsBounded, h.1.1, h.1.2, h.2])
         · simp only [literalsBounded, Bool.and_eq_true]
@@ -4811,6 +4815,7 @@ theorem hasBoundVar_flattenLets_sub (v : String) :
         · exact Or.inr (hasBoundVar_flattenLets_sub v 0 body h3)
       | succ fuel' =>
         rw [flattenLets] at h
+        dsimp only at *
         split at h
         · have h' := hasBoundVar_flattenLets_sub v fuel' _ h
           simp only [hasBoundVar, Bool.or_eq_true] at h' ⊢
@@ -4909,6 +4914,7 @@ theorem noLetShadow_flattenLets :
         | true => rw [hasBoundVar_flattenLets_sub v 0 body hfb] at hnb; cases hnb
       | succ fuel' =>
         rw [flattenLets]
+        dsimp only
         split
         · rcases hx with ⟨hp1, hdisj1, hrhs1, hbody1⟩
           refine noLetShadow_flattenLets fuel' ?_

@@ -92,7 +92,7 @@ private theorem current (ok : check s tbl = true) (hb : base < 2 ^ 32) (hi : i <
   · rw [SysDes.natV_add (a := base) (b := i) add] at key
     obtain ⟨nd, eq, rfl⟩ := read ok hb hi key
     rw [nodeIsMainCurFixedModel, eq]
-    cases nd <;> try simp [natV]
+    cases nd <;> simp [natV]
     exact (miss _ rfl rfl).elim
 
 theorem negative (ok : check s tbl = true) (hb : base < 2 ^ 32) (hi : i < 2 ^ 32)
@@ -112,7 +112,7 @@ theorem negative (ok : check s tbl = true) (hb : base < 2 ^ 32) (hi : i < 2 ^ 32
   · rw [SysDes.natV_add (a := base) (b := i) add] at key
     obtain ⟨nd, eq, rfl⟩ := read ok hb hi key
     rw [nodeIsNegMainCurFixedModel, eq]
-    cases nd <;> try simp [natV]
+    cases nd <;> simp [natV]
     exact (miss _ rfl rfl).elim
 
 def callCheck (s : Source F) : Bool :=
@@ -275,7 +275,7 @@ theorem result {s : Source F} {tbl : FlatIxvmTables} {base start rem : Nat}
 #guard_msgs (whitespace := lax) in
 #print axioms result
 
-/-- info: 'Refine.Aggr.FixedPulls.bound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.Aggr.FixedPulls.bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms bound
 

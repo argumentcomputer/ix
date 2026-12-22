@@ -198,7 +198,7 @@ private theorem raw_expr_go (κ : _root_.Address → KKey) :
         (E.instantiateLevelParams (List.range ps.length) ps) r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro walk k Γ R E ps p params r h h' cs hlen hE hp ev
     cases walk with
     | false =>

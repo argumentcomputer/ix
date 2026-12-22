@@ -358,10 +358,15 @@ theorem fire_prim (op : PrimOp) (args : List Slot) :
 
 /-- F6w: a word operation on its forced arguments. -/
 theorem fire_word (w : Width) (op : WordOp) (args : List Slot) :
-    fire p k (.word w op) ls args = (forceAll p k args).bind (p.wordValue w op) := by
+    fire p k (.word w op) ls args =
+      match Program.wordForceSlots w op args with
+      | some toForce => (forceAll p k toForce).bind (p.wordValue w op)
+      | none => .stuck := by
   rw [fire.eq_def]
   simp only
-  cases forceAll p k args <;> rfl
+  cases Program.wordForceSlots w op args with
+  | none => rfl
+  | some toForce => dsimp only; cases forceAll p k toForce <;> rfl
 
 /-- F6a: an `Array` operation on its type parameter slot and forced value arguments. -/
 theorem fire_array (op : ArrayOp) (args : List Slot) :

@@ -1452,9 +1452,14 @@ private theorem tableOkAt_fire {P : Src.Program} {table : Src.Table}
     exact hok
   | word w op =>
     rw [Src.fire_word] at h ⊢
-    obtain ⟨vs, hvs, hok⟩ := result_bind_ok h
-    rw [tableOkAt_forceAll ih hvs, Sem.Result.bind, wordValue_withTable]
-    exact hok
+    cases hfs : Src.Program.wordForceSlots w op args with
+    | none => rw [hfs] at h; cases h
+    | some toForce =>
+      rw [hfs] at h
+      dsimp only at h ⊢
+      obtain ⟨vs, hvs, hok⟩ := result_bind_ok h
+      rw [tableOkAt_forceAll ih hvs, Sem.Result.bind, wordValue_withTable]
+      exact hok
   | array op =>
     rw [Src.fire_array] at h ⊢
     cases hfs : Src.Program.arrayForceSlots op args with

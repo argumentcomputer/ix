@@ -256,7 +256,7 @@ theorem initial_minimum_slack (cfg : Config) (ex : Expanded) (width : Nat) (sets
 
 end Ix.Sharing.Family
 
-#guard_kernel_axioms Ix.Sharing.Family.ProductMember.replace [propext, Quot.sound]
+#guard_kernel_axioms Ix.Sharing.Family.ProductMember.replace [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.minimum_replacement_bound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.table_best_exists [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Sharing.Family.minimum_within_slack [propext, Classical.choice, Quot.sound]

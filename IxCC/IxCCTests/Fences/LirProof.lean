@@ -39,40 +39,40 @@ messages are preserved verbatim. -/
 /-- info: 'IxCC.Lir.Program.size_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Program.size_eq
 
-/-- info: 'IxCC.Lir.sum_take_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.sum_take_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.sum_take_le
 
-/-- info: 'IxCC.Lir.le_sum_of_getElem?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.le_sum_of_getElem?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.le_sum_of_getElem?
 
-/-- info: 'IxCC.Lir.Func.before_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Func.before_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.before_le
 
-/-- info: 'IxCC.Lir.Func.before_succ' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lir.Func.before_succ' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.before_succ
 
-/-- info: 'IxCC.Lir.Func.before_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Func.before_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.before_mono
 
 /-- info: 'IxCC.Lir.Func.bodyAt_eq' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.bodyAt_eq
 
-/-- info: 'IxCC.Lir.Func.at_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Func.at_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.at_lt
 
 /-- info: 'IxCC.Lir.Func.left_le' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Lir.Func.left_le
 
-/-- info: 'IxCC.Lir.Func.left_succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Func.left_succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.left_succ
 
-/-- info: 'IxCC.Lir.Func.left_fwd' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Func.left_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.left_fwd
 
-/-- info: 'IxCC.Lir.Func.left_pos' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Func.left_pos' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Func.left_pos
 
-/-- info: 'IxCC.Lir.Program.left_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Program.left_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Program.left_le
 
 /-- info: 'IxCC.Lir.Program.left_of' depends on axioms: [propext] -/
@@ -81,7 +81,7 @@ messages are preserved verbatim. -/
 /-- info: 'IxCC.Lir.Move.potential' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Move.potential
 
-/-- info: 'IxCC.Lir.fuel_enough' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.fuel_enough' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.fuel_enough
 
 /-- info: 'IxCC.Lir.takeEdge_next' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -258,7 +258,7 @@ messages are preserved verbatim. -/
 /-- info: 'IxCC.Lir.holds_slt_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.holds_slt_zero
 
-/-- info: 'IxCC.Lir.and63_one' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.and63_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.and63_one
 
 /-- info: 'IxCC.Lir.ofNat_one_word' does not depend on any axioms -/
@@ -267,7 +267,7 @@ messages are preserved verbatim. -/
 /-- info: 'IxCC.Lir.ofNat_zero_word' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Lir.ofNat_zero_word
 
-/-- info: 'IxCC.Lir.one_and63' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.one_and63' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.one_and63
 
 /-- info: 'IxCC.Lir.dispWord_one' depends on axioms: [propext] -/
@@ -279,10 +279,10 @@ messages are preserved verbatim. -/
 /-- info: 'IxCC.Lir.scale_one' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Lir.scale_one
 
-/-- info: 'IxCC.Lir.dispWord_ofNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.dispWord_ofNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.dispWord_ofNat
 
-/-- info: 'IxCC.Lir.dispWord_neg' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.dispWord_neg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.dispWord_neg
 
 /-- info: 'IxCC.Lir.takeEdge_next_full' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -312,16 +312,16 @@ messages are preserved verbatim. -/
 /-- info: 'IxCC.Lir.ProgSim.lockStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.ProgSim.lockStep
 
-/-- info: 'IxCC.Lir.funcSim_refl' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lir.funcSim_refl' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lir.funcSim_refl
 
-/-- info: 'IxCC.Lir.newLabels_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.newLabels_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.newLabels_get
 
 /-- info: 'IxCC.Lir.newLabels_length' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Lir.newLabels_length
 
-/-- info: 'IxCC.Lir.newLabel_succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.newLabel_succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.newLabel_succ
 
 /-- info: 'IxCC.Lir.newLabel_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -330,13 +330,13 @@ messages are preserved verbatim. -/
 /-- info: 'IxCC.Lir.newLabel_le_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.newLabel_le_iff
 
-/-- info: 'IxCC.Lir.splitEdges_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.splitEdges_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.splitEdges_spec
 
-/-- info: 'IxCC.Lir.filter_getElem_count' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lir.filter_getElem_count' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lir.filter_getElem_count
 
-/-- info: 'IxCC.Lir.emit_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.emit_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.emit_spec
 
 /-- info: 'IxCC.Lir.split_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/

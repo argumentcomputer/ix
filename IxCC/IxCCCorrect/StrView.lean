@@ -235,10 +235,10 @@ end StrView
 
 /-! ## Axiom pins -/
 
-/-- info: 'IxCC.Correct.StrView.eraseVal_of_vr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.StrView.eraseVal_of_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.StrView.eraseVal_of_vr
 
-/-- info: 'IxCC.Correct.StrView.eraseVal_strCtorForm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.StrView.eraseVal_strCtorForm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.StrView.eraseVal_strCtorForm
 
 /-- info: 'IxCC.Correct.StrView.kreadStr_of_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/

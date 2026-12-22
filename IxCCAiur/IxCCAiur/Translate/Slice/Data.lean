@@ -303,240 +303,36 @@ def B_906 : IxCC.Src.Term :=
     (IxCC.Src.Term.app
       (IxCC.Src.Term.app
         (IxCC.Src.Term.app
+          (IxCC.Src.Term.const 8526 [])
           (IxCC.Src.Term.app
             (IxCC.Src.Term.app
               (IxCC.Src.Term.app
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.const 4859 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                  (IxCC.Src.Term.lam
-                    { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-                      rel := IxCC.Src.Rel.rel,
-                      propWhen := IxCC.Src.PropWhen.never }
-                    (IxCC.Src.Term.const 8420 [])
-                    (IxCC.Src.Term.lam
-                      { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-                        rel := IxCC.Src.Rel.rel,
-                        propWhen := IxCC.Src.PropWhen.never }
-                      (IxCC.Src.Term.const 8420 [])
-                      (IxCC.Src.Term.app
-                        (IxCC.Src.Term.const 1223 [])
-                        (IxCC.Src.Term.app
-                          (IxCC.Src.Term.app
-                            (IxCC.Src.Term.app
-                              (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                              (IxCC.Src.Term.const 8420 [])
-                              (IxCC.Src.Mode.strict)
-                              (IxCC.Src.Rel.rel))
-                            (IxCC.Src.Term.var 1)
-                            (IxCC.Src.Mode.strict)
-                            (IxCC.Src.Rel.rel))
-                          (IxCC.Src.Term.var 0)
-                          (IxCC.Src.Mode.strict)
-                          (IxCC.Src.Rel.rel))
-                        (IxCC.Src.Mode.strict)
-                        (IxCC.Src.Rel.rel))))
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.type))
-                (IxCC.Src.Term.var 1)
+                (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
+                (IxCC.Src.Term.const 8420 [])
                 (IxCC.Src.Mode.strict)
                 (IxCC.Src.Rel.rel))
-              (IxCC.Src.Term.var 0)
+              (IxCC.Src.Term.var 1)
               (IxCC.Src.Mode.strict)
               (IxCC.Src.Rel.rel))
-            (IxCC.Src.Term.lam
-              { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-                rel := IxCC.Src.Rel.rel,
-                propWhen := IxCC.Src.PropWhen.never }
-              (IxCC.Src.Term.const 3063 [])
-              (IxCC.Src.Term.app
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.const 1225 [])
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.app
-                      (IxCC.Src.Term.app
-                        (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                        (IxCC.Src.Term.const 8420 [])
-                        (IxCC.Src.Mode.strict)
-                        (IxCC.Src.Rel.rel))
-                      (IxCC.Src.Term.const 8421 [])
-                      (IxCC.Src.Mode.strict)
-                      (IxCC.Src.Rel.rel))
-                    (IxCC.Src.Term.const 8421 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.type))
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.const 624 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                    (IxCC.Src.Term.const 8420 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Term.const 8421 [])
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Mode.strict)
-                (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []))))
+            (IxCC.Src.Term.var 0)
             (IxCC.Src.Mode.strict)
             (IxCC.Src.Rel.rel))
-          (IxCC.Src.Term.lam
-            { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-              rel := IxCC.Src.Rel.rel,
-              propWhen := IxCC.Src.PropWhen.never }
-            (IxCC.Src.Term.const 3063 [])
-            (IxCC.Src.Term.app
-              (IxCC.Src.Term.app
-                (IxCC.Src.Term.const 1224 [])
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.app
-                      (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                      (IxCC.Src.Term.const 8420 [])
-                      (IxCC.Src.Mode.strict)
-                      (IxCC.Src.Rel.rel))
-                    (IxCC.Src.Term.const 8421 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Term.const 8422 [])
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Mode.strict)
-                (IxCC.Src.Rel.type))
-              (IxCC.Src.Term.lam
-                { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-                  rel := IxCC.Src.Rel.rel,
-                  propWhen := IxCC.Src.PropWhen.allZero [] }
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.app
-                      (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                      (IxCC.Src.Term.const 8420 [])
-                      (IxCC.Src.Mode.strict)
-                      (IxCC.Src.Rel.rel))
-                    (IxCC.Src.Term.const 8421 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Term.const 8422 [])
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.app
-                      (IxCC.Src.Term.app
-                        (IxCC.Src.Term.const 579 [IxCC.Ixon.Univ.zero])
-                        (IxCC.Src.Term.const 6830 [])
-                        (IxCC.Src.Mode.strict)
-                        (IxCC.Src.Rel.rel))
-                      (IxCC.Src.Term.const 8421 [])
-                      (IxCC.Src.Mode.strict)
-                      (IxCC.Src.Rel.rel))
-                    (IxCC.Src.Term.const 8422 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Term.var 0)
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel)))
-              (IxCC.Src.Mode.strict)
-              (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []))))
           (IxCC.Src.Mode.strict)
-          (IxCC.Src.Rel.rel))
-        (IxCC.Src.Term.lam
-          { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-            rel := IxCC.Src.Rel.rel,
-            propWhen := IxCC.Src.PropWhen.never }
-          (IxCC.Src.Term.const 3063 [])
-          (IxCC.Src.Term.app
-            (IxCC.Src.Term.app
-              (IxCC.Src.Term.const 1224 [])
-              (IxCC.Src.Term.app
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                    (IxCC.Src.Term.const 8420 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Term.const 8422 [])
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Term.const 8421 [])
-                (IxCC.Src.Mode.strict)
-                (IxCC.Src.Rel.rel))
-              (IxCC.Src.Mode.strict)
-              (IxCC.Src.Rel.type))
-            (IxCC.Src.Term.lam
-              { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-                rel := IxCC.Src.Rel.rel,
-                propWhen := IxCC.Src.PropWhen.allZero [] }
-              (IxCC.Src.Term.app
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                    (IxCC.Src.Term.const 8420 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Term.const 8422 [])
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Term.const 8421 [])
-                (IxCC.Src.Mode.strict)
-                (IxCC.Src.Rel.rel))
-              (IxCC.Src.Term.app
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.app
-                    (IxCC.Src.Term.app
-                      (IxCC.Src.Term.const 579 [IxCC.Ixon.Univ.zero])
-                      (IxCC.Src.Term.const 6830 [])
-                      (IxCC.Src.Mode.strict)
-                      (IxCC.Src.Rel.rel))
-                    (IxCC.Src.Term.const 8422 [])
-                    (IxCC.Src.Mode.strict)
-                    (IxCC.Src.Rel.rel))
-                  (IxCC.Src.Term.const 8421 [])
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Term.var 0)
-                (IxCC.Src.Mode.strict)
-                (IxCC.Src.Rel.rel)))
-            (IxCC.Src.Mode.strict)
-            (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []))))
-        (IxCC.Src.Mode.strict)
-        (IxCC.Src.Rel.rel))
-      (IxCC.Src.Term.lam
-        { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-          rel := IxCC.Src.Rel.rel,
-          propWhen := IxCC.Src.PropWhen.never }
-        (IxCC.Src.Term.const 3063 [])
+          (IxCC.Src.Rel.type))
         (IxCC.Src.Term.app
           (IxCC.Src.Term.app
-            (IxCC.Src.Term.const 1225 [])
-            (IxCC.Src.Term.app
-              (IxCC.Src.Term.app
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.const 2423 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-                  (IxCC.Src.Term.const 8420 [])
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Term.const 8422 [])
-                (IxCC.Src.Mode.strict)
-                (IxCC.Src.Rel.rel))
-              (IxCC.Src.Term.const 8422 [])
-              (IxCC.Src.Mode.strict)
-              (IxCC.Src.Rel.rel))
-            (IxCC.Src.Mode.strict)
-            (IxCC.Src.Rel.type))
-          (IxCC.Src.Term.app
-            (IxCC.Src.Term.app
-              (IxCC.Src.Term.const 624 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
-              (IxCC.Src.Term.const 8420 [])
-              (IxCC.Src.Mode.strict)
-              (IxCC.Src.Rel.rel))
-            (IxCC.Src.Term.const 8422 [])
+            (IxCC.Src.Term.const 8527 [])
+            (IxCC.Src.Term.var 1)
             (IxCC.Src.Mode.strict)
             (IxCC.Src.Rel.rel))
+          (IxCC.Src.Term.var 0)
           (IxCC.Src.Mode.strict)
-          (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []))))
+          (IxCC.Src.Rel.rel))
+        (IxCC.Src.Mode.strict)
+        (IxCC.Src.Rel.rel))
+      (IxCC.Src.Term.var 0)
       (IxCC.Src.Mode.strict)
-      (IxCC.Src.Rel.rel)))
+      (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []))))
 
 /-- `ite` (definition value). -/
 def B_957 : IxCC.Src.Term :=
@@ -574,20 +370,11 @@ def B_957 : IxCC.Src.Term :=
               (IxCC.Src.Term.app
                 (IxCC.Src.Term.app
                   (IxCC.Src.Term.app
-                    (IxCC.Src.Term.const 2178 [IxCC.Ixon.Univ.var 0])
-                    (IxCC.Src.Term.var 3)
+                    (IxCC.Src.Term.const 8525 [IxCC.Ixon.Univ.var 0])
+                    (IxCC.Src.Term.var 4)
                     (IxCC.Src.Mode.strict)
                     (IxCC.Src.Rel.type))
-                  (IxCC.Src.Term.lam
-                    { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
-                      rel := IxCC.Src.Rel.rel,
-                      propWhen := IxCC.Src.PropWhen.never }
-                    (IxCC.Src.Term.app
-                      (IxCC.Src.Term.const 1223 [])
-                      (IxCC.Src.Term.var 3)
-                      (IxCC.Src.Mode.strict)
-                      (IxCC.Src.Rel.rel))
-                    (IxCC.Src.Term.var 5))
+                  (IxCC.Src.Term.var 3)
                   (IxCC.Src.Mode.strict)
                   (IxCC.Src.Rel.type))
                 (IxCC.Src.Term.var 2)
@@ -597,20 +384,20 @@ def B_957 : IxCC.Src.Term :=
                 { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
                   rel := IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []),
                   propWhen := IxCC.Src.PropWhen.allZero [0] }
-                (IxCC.Src.Term.app
-                  (IxCC.Src.Term.const 468 [])
-                  (IxCC.Src.Term.var 3)
-                  (IxCC.Src.Mode.strict)
-                  (IxCC.Src.Rel.rel))
-                (IxCC.Src.Term.var 1))
+                (IxCC.Src.Term.var 3)
+                (IxCC.Src.Term.var 2))
               (IxCC.Src.Mode.byName)
               (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [0])))
             (IxCC.Src.Term.lam
               { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
                 rel := IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []),
                 propWhen := IxCC.Src.PropWhen.allZero [0] }
-              (IxCC.Src.Term.var 3)
-              (IxCC.Src.Term.var 2))
+              (IxCC.Src.Term.app
+                (IxCC.Src.Term.const 468 [])
+                (IxCC.Src.Term.var 3)
+                (IxCC.Src.Mode.strict)
+                (IxCC.Src.Rel.rel))
+              (IxCC.Src.Term.var 1))
             (IxCC.Src.Mode.byName)
             (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [0])))))))
 
@@ -6035,6 +5822,246 @@ def B_8042 : IxCC.Src.Term :=
                   (IxCC.Src.Mode.byName)
                   (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [0]))))))))))
 
+
+/-- `dite` (definition value; mirrors `v4.37.1` `Bool.casesOn` on `Decidable.decide`). -/
+def B_8525 : IxCC.Src.Term :=
+  IxCC.Src.Term.lam
+  { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+    rel := IxCC.Src.Rel.type,
+    propWhen := IxCC.Src.PropWhen.allZero [0] }
+  (IxCC.Src.Term.sort (IxCC.Ixon.Univ.var 0))
+  (IxCC.Src.Term.lam
+    { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+      rel := IxCC.Src.Rel.type,
+      propWhen := IxCC.Src.PropWhen.allZero [0] }
+    (IxCC.Src.Term.sort (IxCC.Ixon.Univ.zero))
+    (IxCC.Src.Term.lam
+      { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+        rel := IxCC.Src.Rel.rel,
+        propWhen := IxCC.Src.PropWhen.allZero [0] }
+      (IxCC.Src.Term.app
+        (IxCC.Src.Term.const 1223 [])
+        (IxCC.Src.Term.var 0)
+        (IxCC.Src.Mode.strict)
+        (IxCC.Src.Rel.rel))
+      (IxCC.Src.Term.lam
+        { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+          rel := IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [0]),
+          propWhen := IxCC.Src.PropWhen.allZero [0] }
+        (IxCC.Src.Term.pi
+          { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+            rel := IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []),
+            propWhen := IxCC.Src.PropWhen.allZero [0] }
+          (IxCC.Src.Term.var 1)
+          (IxCC.Src.Term.var 3))
+        (IxCC.Src.Term.lam
+          { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+            rel := IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [0]),
+            propWhen := IxCC.Src.PropWhen.allZero [0] }
+          (IxCC.Src.Term.pi
+            { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+              rel := IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []),
+              propWhen := IxCC.Src.PropWhen.allZero [0] }
+            (IxCC.Src.Term.app
+              (IxCC.Src.Term.const 468 [])
+              (IxCC.Src.Term.var 2)
+              (IxCC.Src.Mode.strict)
+              (IxCC.Src.Rel.rel))
+            (IxCC.Src.Term.var 4))
+          (IxCC.Src.Term.app
+            (IxCC.Src.Term.app
+              (IxCC.Src.Term.app
+                (IxCC.Src.Term.app
+                  (IxCC.Src.Term.app
+                    (IxCC.Src.Term.const 56 [IxCC.Ixon.Univ.var 0])
+                    (IxCC.Src.Term.lam
+                      { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+                        rel := IxCC.Src.Rel.rel,
+                        propWhen := IxCC.Src.PropWhen.never }
+                      (IxCC.Src.Term.const 8420 [])
+                      (IxCC.Src.Term.pi
+                        { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+                          rel := IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero []),
+                          propWhen := IxCC.Src.PropWhen.allZero [0] }
+                        (IxCC.Src.Term.app
+                          (IxCC.Src.Term.app
+                            (IxCC.Src.Term.const 8530 [])
+                            (IxCC.Src.Term.var 0)
+                            (IxCC.Src.Mode.strict)
+                            (IxCC.Src.Rel.rel))
+                          (IxCC.Src.Term.var 4)
+                          (IxCC.Src.Mode.strict)
+                          (IxCC.Src.Rel.type))
+                        (IxCC.Src.Term.var 6)))
+                    (IxCC.Src.Mode.strict)
+                    (IxCC.Src.Rel.type))
+                  (IxCC.Src.Term.app
+                    (IxCC.Src.Term.app
+                      (IxCC.Src.Term.const 8529 [])
+                      (IxCC.Src.Term.var 3)
+                      (IxCC.Src.Mode.strict)
+                      (IxCC.Src.Rel.type))
+                    (IxCC.Src.Term.var 2)
+                    (IxCC.Src.Mode.strict)
+                    (IxCC.Src.Rel.rel))
+                  (IxCC.Src.Mode.strict)
+                  (IxCC.Src.Rel.rel))
+                (IxCC.Src.Term.var 0)
+                (IxCC.Src.Mode.byName)
+                (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [0])))
+              (IxCC.Src.Term.var 1)
+              (IxCC.Src.Mode.byName)
+              (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [0])))
+            (IxCC.Src.Term.app
+              (IxCC.Src.Term.app
+                (IxCC.Src.Term.const 8531 [])
+                (IxCC.Src.Term.var 3)
+                (IxCC.Src.Mode.strict)
+                (IxCC.Src.Rel.type))
+              (IxCC.Src.Term.var 2)
+              (IxCC.Src.Mode.strict)
+              (IxCC.Src.Rel.rel))
+            (IxCC.Src.Mode.strict)
+            (IxCC.Src.Rel.proof (IxCC.Src.PropWhen.allZero [])))))))
+
+/-- `Bool.beq` (definition value; mirrors `v4.37.1` lockstep via `Bool.Internal.and.match_1`). -/
+def B_8527 : IxCC.Src.Term :=
+  IxCC.Src.Term.lam
+  { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+    rel := IxCC.Src.Rel.rel,
+    propWhen := IxCC.Src.PropWhen.never }
+  (IxCC.Src.Term.const 8420 [])
+  (IxCC.Src.Term.lam
+    { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+      rel := IxCC.Src.Rel.rel,
+      propWhen := IxCC.Src.PropWhen.never }
+    (IxCC.Src.Term.const 8420 [])
+    (IxCC.Src.Term.app
+      (IxCC.Src.Term.app
+        (IxCC.Src.Term.app
+          (IxCC.Src.Term.app
+            (IxCC.Src.Term.const 8528 [IxCC.Ixon.Univ.succ (IxCC.Ixon.Univ.zero)])
+            (IxCC.Src.Term.lam
+              { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+                rel := IxCC.Src.Rel.rel,
+                propWhen := IxCC.Src.PropWhen.never }
+              (IxCC.Src.Term.const 8420 [])
+              (IxCC.Src.Term.const 8420 []))
+            (IxCC.Src.Mode.strict)
+            (IxCC.Src.Rel.type))
+          (IxCC.Src.Term.var 0)
+          (IxCC.Src.Mode.strict)
+          (IxCC.Src.Rel.rel))
+        (IxCC.Src.Term.lam
+          { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+            rel := IxCC.Src.Rel.rel,
+            propWhen := IxCC.Src.PropWhen.never }
+          (IxCC.Src.Term.const 3063 [])
+          (IxCC.Src.Term.app
+            (IxCC.Src.Term.const 258 [])
+            (IxCC.Src.Term.var 2)
+            (IxCC.Src.Mode.strict)
+            (IxCC.Src.Rel.rel)))
+        (IxCC.Src.Mode.byName)
+        (IxCC.Src.Rel.rel))
+      (IxCC.Src.Term.lam
+        { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+          rel := IxCC.Src.Rel.rel,
+          propWhen := IxCC.Src.PropWhen.never }
+        (IxCC.Src.Term.const 3063 [])
+        (IxCC.Src.Term.var 2))
+      (IxCC.Src.Mode.byName)
+      (IxCC.Src.Rel.rel)))
+
+/-- `Bool.Internal.and.match_1` (definition value; mirrors `v4.37.1`). -/
+def B_8528 : IxCC.Src.Term :=
+  IxCC.Src.Term.lam
+  { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+    rel := IxCC.Src.Rel.type,
+    propWhen := IxCC.Src.PropWhen.allZero [0] }
+  (IxCC.Src.Term.pi
+    { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+      rel := IxCC.Src.Rel.rel,
+      propWhen := IxCC.Src.PropWhen.never }
+    (IxCC.Src.Term.const 8420 [])
+    (IxCC.Src.Term.sort (IxCC.Ixon.Univ.var 0)))
+  (IxCC.Src.Term.lam
+    { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+      rel := IxCC.Src.Rel.rel,
+      propWhen := IxCC.Src.PropWhen.never }
+    (IxCC.Src.Term.const 8420 [])
+    (IxCC.Src.Term.lam
+      { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+        rel := IxCC.Src.Rel.rel,
+        propWhen := IxCC.Src.PropWhen.allZero [0] }
+      (IxCC.Src.Term.pi
+        { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+          rel := IxCC.Src.Rel.rel,
+          propWhen := IxCC.Src.PropWhen.never }
+        (IxCC.Src.Term.const 3063 [])
+        (IxCC.Src.Term.app
+          (IxCC.Src.Term.var 2)
+          (IxCC.Src.Term.const 8421 [])
+          (IxCC.Src.Mode.strict)
+          (IxCC.Src.Rel.rel)))
+      (IxCC.Src.Term.lam
+        { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+          rel := IxCC.Src.Rel.rel,
+          propWhen := IxCC.Src.PropWhen.allZero [0] }
+        (IxCC.Src.Term.pi
+          { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+            rel := IxCC.Src.Rel.rel,
+            propWhen := IxCC.Src.PropWhen.never }
+          (IxCC.Src.Term.const 3063 [])
+          (IxCC.Src.Term.app
+            (IxCC.Src.Term.var 3)
+            (IxCC.Src.Term.const 8422 [])
+            (IxCC.Src.Mode.strict)
+            (IxCC.Src.Rel.rel)))
+        (IxCC.Src.Term.app
+          (IxCC.Src.Term.app
+            (IxCC.Src.Term.app
+              (IxCC.Src.Term.app
+                (IxCC.Src.Term.const 56 [IxCC.Ixon.Univ.var 0])
+                (IxCC.Src.Term.var 3)
+                (IxCC.Src.Mode.strict)
+                (IxCC.Src.Rel.type))
+              (IxCC.Src.Term.var 2)
+              (IxCC.Src.Mode.strict)
+              (IxCC.Src.Rel.rel))
+            (IxCC.Src.Term.app
+              (IxCC.Src.Term.var 1)
+              (IxCC.Src.Term.const 2973 [])
+              (IxCC.Src.Mode.strict)
+              (IxCC.Src.Rel.rel))
+            (IxCC.Src.Mode.byName)
+            (IxCC.Src.Rel.rel))
+          (IxCC.Src.Term.app
+            (IxCC.Src.Term.var 0)
+            (IxCC.Src.Term.const 2973 [])
+            (IxCC.Src.Mode.strict)
+            (IxCC.Src.Rel.rel))
+          (IxCC.Src.Mode.byName)
+          (IxCC.Src.Rel.rel)))))
+
+/-- `Decidable.decide` (definition value; mirrors `v4.37.1` `Decidable.0` projection). -/
+def B_8529 : IxCC.Src.Term :=
+  IxCC.Src.Term.lam
+  { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+    rel := IxCC.Src.Rel.type,
+    propWhen := IxCC.Src.PropWhen.never }
+  (IxCC.Src.Term.sort (IxCC.Ixon.Univ.zero))
+  (IxCC.Src.Term.lam
+    { mode := { input := Ixon.BinderMode.many, result := Ixon.ResultMode.shared },
+      rel := IxCC.Src.Rel.rel,
+      propWhen := IxCC.Src.PropWhen.never }
+    (IxCC.Src.Term.app
+      (IxCC.Src.Term.const 1223 [])
+      (IxCC.Src.Term.var 0)
+      (IxCC.Src.Mode.strict)
+      (IxCC.Src.Rel.type))
+    (IxCC.Src.Term.proj 1223 0 (IxCC.Src.Term.var 0)))
+
 /-- The rows of the program the theorems are proved against. -/
 def rows : IxCC.Translate.RowTree :=
 (.node
@@ -6068,7 +6095,7 @@ def rows : IxCC.Translate.RowTree :=
 (.node
 .leaf
 1054 (IxCC.Translate.Row.defn 1054 B_1054)
-.leaf)
+(.node .leaf 1223 (IxCC.Translate.Row.struct 1223 8526) .leaf))
 1224 (IxCC.Translate.Row.ctor 1224 1223 0 1 1)
 (.node
 .leaf
@@ -6208,7 +6235,7 @@ def rows : IxCC.Translate.RowTree :=
 8421 (IxCC.Translate.Row.ctor 8421 8420 0 0 0)
 .leaf)
 8422 (IxCC.Translate.Row.ctor 8422 8420 1 0 0)
-.leaf)))))
+(.node .leaf 8525 (IxCC.Translate.Row.defn 8525 B_8525) (.node .leaf 8526 (IxCC.Translate.Row.ctor 8526 1223 0 1 2) (.node .leaf 8527 (IxCC.Translate.Row.defn 8527 B_8527) (.node .leaf 8528 (IxCC.Translate.Row.defn 8528 B_8528) (.node .leaf 8529 (IxCC.Translate.Row.defn 8529 B_8529) .leaf))))))))))
 
 /-- The manifest: the rows, the pinned `Bool` and `Nat`, the root. -/
 def manifest : IxCC.Translate.Manifest :=
@@ -7009,7 +7036,12 @@ def cidTable : List (String × Nat) := [
   ("Ix.Kernel.CtorPairAction.sameCtor", 8521),
   ("Ix.Kernel.CtorPairAction.leftCtor", 8522),
   ("Ix.Kernel.CtorPairAction.rightCtor", 8523),
-  ("Ix.Kernel.CtorPairAction.neither", 8524)
+  ("Ix.Kernel.CtorPairAction.neither", 8524),
+  ("dite", 8525),
+  ("Decidable.intro", 8526),
+  ("Bool.beq", 8527),
+  ("Bool.Internal.and.match_1", 8528),
+  ("Decidable.decide", 8529)
 ]
 
 end IxccSlice

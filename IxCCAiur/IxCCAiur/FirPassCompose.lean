@@ -2358,7 +2358,7 @@ private theorem evalRhs_foldWord64Rhs_of_envOk {P : Program} {cert : ShapeCert}
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold GuessLower.foldWord64Rhs; dsimp only
+                unfold GuessLower.foldWord64Rhs
                 split
                 · have hsem : Lam.Prim.sem .natPow [na, nb] =
                       some (Src.PrimResult.nat (na ^ nb)) := rfl
@@ -2383,7 +2383,7 @@ private theorem evalRhs_foldWord64Rhs_of_envOk {P : Program} {cert : ShapeCert}
             | lit lb =>
               cases lb with
               | nat nb =>
-                unfold GuessLower.foldWord64Rhs; dsimp only
+                unfold GuessLower.foldWord64Rhs
                 split
                 · have hsem : Lam.Prim.sem .natShl [na, nb] =
                       some (Src.PrimResult.nat (Nat.shiftLeft na nb)) := by

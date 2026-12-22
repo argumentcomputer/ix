@@ -16,13 +16,13 @@ must stay strictly within `[propext, Classical.choice, Quot.sound]`. -/
 /-- info: 'IxCC.X86.Decode.oneFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Decode.oneFast_eq
 
-/-- info: 'IxCC.X86.Stream.OffsetTree.get?_ofList' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Stream.OffsetTree.get?_ofList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Stream.OffsetTree.get?_ofList
 
 /-- info: 'IxCC.X86.Stream.checkK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Stream.checkK_eq
 
-/-- info: 'IxCC.X86.Encode.patchSigned8_splice' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.patchSigned8_splice' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.patchSigned8_splice
 
 /-- info: 'IxCC.X86.Encode.signed8_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -40,10 +40,10 @@ must stay strictly within `[propext, Classical.choice, Quot.sound]`. -/
 /-- info: 'IxCC.X86.Compact.nopPadBytes_size' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Compact.nopPadBytes_size
 
-/-- info: 'IxCC.X86.Compact.padForAlign_mod' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Compact.padForAlign_mod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Compact.padForAlign_mod
 
-/-- info: 'IxCC.X86.Compact.execute_nopRow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Compact.execute_nopRow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Compact.execute_nopRow
 
 /-- info: 'IxCC.X86.EncodeCompact.encodeWith_default' depends on axioms: [propext, Classical.choice, Quot.sound] -/

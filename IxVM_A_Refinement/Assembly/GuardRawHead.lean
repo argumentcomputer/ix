@@ -114,7 +114,7 @@ private theorem head_raw_go (rawKey : _root_.Address → KKey) [∀ a, Resolved 
         RawHeadTrace (RawDeltaAt c rawKey rootCalls) R result := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro d k Γ R E p budget r h h' calls length good subset scopedRep physical observed
     obtain ⟨semantic, raw⟩ := physical
     match Obs.«KernelGuard::head».obs observed with

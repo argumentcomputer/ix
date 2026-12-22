@@ -258,15 +258,15 @@ def unsegRomAdversarialFixtures : List (String × Key) :=
 
 /-! ## Axiom Audit Fences -/
 
-/-- info: 'WireBridge.keyUnsegRomMirrorOk_of_circuitOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.keyUnsegRomMirrorOk_of_circuitOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyUnsegRomMirrorOk_of_circuitOk
 
-/-- info: 'WireBridge.sysHasUnsegmentedRom_eq_mirror' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.sysHasUnsegmentedRom_eq_mirror' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms sysHasUnsegmentedRom_eq_mirror
 
-/-- info: 'WireBridge.single_shard_of_keyUnsegRomMirrorOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.single_shard_of_keyUnsegRomMirrorOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms single_shard_of_keyUnsegRomMirrorOk
 
@@ -621,7 +621,7 @@ theorem keyUnsegRomMirrorOkOfKey_spec {k : Key} (h : keyUnsegRomMirrorOkOfKey k 
     · rw [← mirrorKeyHasUnsegmentedRom_eq_sys]
       exact hsys (by simpa [Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom, Array.any_toList] using hnat)
 
-/-- info: 'WireBridge.keyHasUnsegmentedRom_eq_admissionSpec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.keyHasUnsegmentedRom_eq_admissionSpec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyHasUnsegmentedRom_eq_admissionSpec
 
@@ -637,7 +637,7 @@ theorem keyUnsegRomMirrorOkOfKey_spec {k : Key} (h : keyUnsegRomMirrorOkOfKey k 
 #guard_msgs (whitespace := lax) in
 #print axioms keyUnsegRomMirrorOkBytes_circuit_implies
 
-/-- info: 'WireBridge.assertUnsegmentedRomShardsOk_one_shard_of_mirror' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.assertUnsegmentedRomShardsOk_one_shard_of_mirror' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms assertUnsegmentedRomShardsOk_one_shard_of_mirror
 

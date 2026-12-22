@@ -221,7 +221,9 @@ theorem e9_fire (h : Head) (ls : Levels) (args : List Slot) :
     exact .bind (e9_forceAll ih args) fun _ _ => .refl _
   | word w op =>
     rw [fire_word, fire_word]
-    exact .bind (e9_forceAll ih args) fun _ _ => .refl _
+    cases Program.wordForceSlots w op args with
+    | none => exact .refl _
+    | some toForce => exact .bind (e9_forceAll ih toForce) fun _ _ => .refl _
   | array op =>
     rw [fire_array, fire_array]
     cases Program.arrayForceSlots op args with

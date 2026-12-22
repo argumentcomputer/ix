@@ -13,6 +13,8 @@ import IxCK.Kernel.Verify.Cached.FinalRef
 import IxCK.Kernel.Model.Fold
 import IxCK.Kernel.Model.Capstone
 
+set_option linter.unusedTactic false
+
 /-! # End-to-End Soundness Bridge: `IxCCAiur.CompiledCert` × `IxCK` (`IxCCAiur.IxVM.Soundness`)
 
 Composes the certified `IxCCAiur` circuit compiler (`CompiledCert.TypedCert`,

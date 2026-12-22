@@ -360,11 +360,12 @@ private structure PinIndex where
   /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
   replaces did). -/
   wordOfNat : List (Width × Ixon.Address)
-  /-- Pinned `UInt64`, `Nat.div`, `Nat.mod`, and `Nat.sub` addresses for `Table.statementWordOps`. -/
+  /-- Pinned `UInt64`, `Nat.div`, `Nat.mod`, `Nat.sub`, and `cond` addresses for `Table.statementWordOps`. -/
   u64Type? : Option Ixon.Address
   natDiv? : Option Ixon.Address
   natMod? : Option Ixon.Address
   natSub? : Option Ixon.Address
+  cond? : Option Ixon.Address
   /-- Optional project-local `IxCC.Nat.LimbOps` pins (`discoverWithLimbs`). -/
   limbOps : AddrMap LimbOp
   /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
@@ -385,6 +386,7 @@ private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIn
   let natDiv? := (pins.prims.lookup .div).map Pinned.addrOfNat
   let natMod? := (pins.prims.lookup .mod).map Pinned.addrOfNat
   let natSub? := (pins.prims.lookup .sub).map Pinned.addrOfNat
+  let cond? := some (Pinned.addrOfNat 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0)
   let limbOps := limbPins.ops.foldl (init := (AddrMap.empty : AddrMap LimbOp))
     fun m (op, n) => m.insert (Pinned.addrOfNat n) op
   let arrayOps := Table.ArrayPins.fixed.arrayOps.filterMap fun (op, n) =>
@@ -392,7 +394,7 @@ private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIn
   let arrayToList? := Table.ArrayPins.fixed.arrayToList.map Pinned.addrOfNat
   let natRepTo? := (Table.ArrayPins.fixed.arrayOp? .toLimbs).map Pinned.addrOfNat
   let natRepOf? := (Table.ArrayPins.fixed.arrayOp? .ofLimbs).map Pinned.addrOfNat
-  { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, limbOps,
+  { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, cond?, limbOps,
     arrayOps, arrayToList?, natRepTo?, natRepOf? }
 
 /-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
@@ -482,13 +484,20 @@ private def isStatementWordShape (pidx : PinIndex)
     if !eqTyOk then false
     else
       let lhsOk :=
-        if k == 2 && lhsArgs.size == 2 then
+        if k == 1 && lhsArgs.size == 1 then
+          isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 0
+        else if k == 2 && lhsArgs.size == 2 then
           isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 1 &&
             isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 0
         else if k == 3 && lhsArgs.size == 3 then
           isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 2 &&
             isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 1 &&
             isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[2]!) 0
+        else if k == 4 && lhsArgs.size == 4 then
+          isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 3 &&
+            isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 2 &&
+            isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[2]!) 1 &&
+            isVar resolve (lhsArgs[3]!) 0
         else false
       if !lhsOk then false
       else
@@ -497,11 +506,14 @@ private def isStatementWordShape (pidx : PinIndex)
           if ofUs.isEmpty && ofArgs.size == 1 && refAt ofIdx == some u64OfNat then
             match spineUnshared resolve 64 (ofArgs[0]!) [] with
             | (.ref inIdx inUs, inArgs) =>
-              if !inUs.isEmpty || inArgs.size != 2 then false
+              if k == 1 then
+                inUs.size == 1 && inArgs.size == 4 && pidx.cond? == refAt inIdx
+              else if !inUs.isEmpty || inArgs.size != 2 then false
               else match refAt inIdx with
                 | none => false
                 | some inAddr =>
                   if k == 2 then pidx.natDiv? == some inAddr
+                  else if k == 4 then pidx.natDiv? == some inAddr || pidx.natMod? == some inAddr
                   else pidx.natMod? == some inAddr || pidx.natDiv? == some inAddr ||
                     pidx.natSub? == some inAddr
             | _ => false

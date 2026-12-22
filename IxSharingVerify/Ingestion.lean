@@ -368,7 +368,7 @@ def ingestBody (next : Ixon.Expr → IngestM Nat) (limits : Limits) (context : S
 theorem ingestExpr_eq (limits : Limits) (context : ShareCtx) (depth : Nat) (source : Ixon.Expr) :
     ingestExpr limits context depth source = cached limits depth source
       (ingestBody (ingestExpr limits context (depth + 1)) limits context source) := by
-  rw [ingestExpr]
+  rw [Ix.Sharing.Exact.ingestExpr.eq_def]
   cases source <;> simp only [cached, ingestBody, bind_assoc]
   all_goals rfl
 

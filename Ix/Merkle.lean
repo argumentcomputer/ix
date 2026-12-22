@@ -34,6 +34,7 @@
 
 module
 public import Ix.Address
+public import Ix.Crypto.Blake2b512
 import all Ix.Address
 import all IxCK.Address.Core
 import all Ix.Common
@@ -1247,6 +1248,175 @@ theorem verifyMerkleProof_prefix_collision (root leaf₁ leaf₂ : Address)
       (fun h => hpre (List.reverse_eq_nil_iff.mp h)) hdl hx
   | some p =>
     exact extractPathCollision_valid root leaf₁ leaf₂ path₁ path₂ h₁ h₂ p.1 p.2 hx
+
+/-! ## `Ix 1.0` Single-Compression `128 B` `BLAKE2b-512` Merkle Trees (`V1`) -/
+
+section V1
+
+open Ix.Crypto.Blake2b512
+
+/-- Fixed 64-byte zero sentinel for `Ix 1.0` canonical odd-level padding. -/
+def zeroAddressV1 : AddressV1 := AddressV1.zero
+
+/-- `Ix 1.0` leaf hash: single-block `BLAKE2b-512(personal = "ix/mrk/leaf/v1\0\0", addr[64])`.
+Domain separation lives strictly in the RFC 7693 `personal` parameter block. -/
+def leafHashV1 (addr : AddressV1) : AddressV1 :=
+  ⟨(hashWithSaltPersonal ByteArray.empty DomainTag.ixMrkLeaf.personal addr.hash).toBytes⟩
+
+/-- `Ix 1.0` internal-node hash: exact single-compression 128-byte
+`BLAKE2b-512(personal = "ix/mrk/node/v1\0\0", left[64] || right[64])`
+(zero prefix byte, avoiding a 129-byte two-block spill). -/
+def nodeHashV1 (left right : AddressV1) : AddressV1 :=
+  match Digest64.ofBytes? left.hash, Digest64.ofBytes? right.hash with
+  | some l, some r =>
+    ⟨(hashPair64WithSaltPersonal ByteArray.empty DomainTag.ixMrkNode.personal l r).toBytes⟩
+  | _, _ =>
+    ⟨(hashWithSaltPersonal ByteArray.empty DomainTag.ixMrkNode.personal
+      (left.hash ++ right.hash)).toBytes⟩
+
+/-- O(1) free-form join of two `Ix 1.0` Merkle subtree roots (1 compression). -/
+@[inline] def merkleJoinV1 (left right : AddressV1) : AddressV1 :=
+  nodeHashV1 left right
+
+private def isStrictlySortedAddrsV1 (xs : Array AddressV1) : Bool := Id.run do
+  for i in [1:xs.size] do
+    if xs[i - 1]!.cmpBytes xs[i]! != .lt then
+      return false
+  return true
+
+private def sortAddrsV1 (xs : Array AddressV1) : Array AddressV1 :=
+  xs.qsort fun a b => a.cmpBytes b == .lt
+
+private def dedupSortedAddrsV1 (xs : Array AddressV1) : Array AddressV1 := Id.run do
+  if xs.isEmpty then return #[]
+  let mut result : Array AddressV1 := (Array.emptyWithCapacity xs.size).push xs[0]!
+  for i in [1:xs.size] do
+    if !(xs[i]! == xs[i - 1]!) then
+      result := result.push xs[i]!
+  return result
+
+private def reduceLevelV1 (level : Array AddressV1) : Array AddressV1 :=
+  Array.ofFn (n := (level.size + 1) / 2) fun ⟨k, hk⟩ =>
+    let l := level[2 * k]'(by omega)
+    let r := if h : 2 * k + 1 < level.size then level[2 * k + 1]'h else zeroAddressV1
+    nodeHashV1 l r
+
+private def buildTreeV1 (level : Array AddressV1) : AddressV1 :=
+  if _ : level.size ≤ 1 then level[0]!
+  else buildTreeV1 (reduceLevelV1 level)
+termination_by level.size
+decreasing_by
+  simp [reduceLevelV1]
+  omega
+
+/-- Build the canonical `Ix 1.0` Merkle root over 64-byte `AddressV1` leaves. -/
+def merkleRootCanonicalV1 (leaves : Array AddressV1) : Option AddressV1 :=
+  let sorted :=
+    if isStrictlySortedAddrsV1 leaves then leaves
+    else dedupSortedAddrsV1 (sortAddrsV1 leaves)
+  if sorted.isEmpty then
+    none
+  else if sorted.size == 1 then
+    some (leafHashV1 sorted[0]!)
+  else
+    some (buildTreeV1 (sorted.map leafHashV1))
+
+/-- An `Ix 1.0` Merkle membership path step: `(sibling, isLeft)`. -/
+abbrev MerklePathV1 := Array (AddressV1 × Bool)
+
+private def proofStepV1 (level : Array AddressV1) (pos : Nat) :
+    Array AddressV1 × AddressV1 × Bool × Nat :=
+  let siblingIdx := pos ^^^ 1
+  let sibling := if h : siblingIdx < level.size then level[siblingIdx] else zeroAddressV1
+  let isLeft := pos % 2 == 1
+  (reduceLevelV1 level, sibling, isLeft, pos / 2)
+
+/-- Produce a canonical membership proof for `target` in the `Ix 1.0` tree. -/
+def merkleProofCanonicalV1 (leaves : Array AddressV1) (target : AddressV1) :
+    Option MerklePathV1 :=
+  let sorted :=
+    if isStrictlySortedAddrsV1 leaves then leaves
+    else dedupSortedAddrsV1 (sortAddrsV1 leaves)
+  if sorted.isEmpty then none
+  else
+    match sorted.findIdx? (fun a => a == target) with
+    | none => none
+    | some idx =>
+      if sorted.size == 1 then some #[]
+      else some (go (sorted.map leafHashV1) idx #[])
+  where
+    go (level : Array AddressV1) (pos : Nat) (acc : MerklePathV1) : MerklePathV1 :=
+      if _ : level.size ≤ 1 then acc
+      else
+        let step := proofStepV1 level pos
+        go step.1 step.2.2.2 (acc.push (step.2.1, step.2.2.1))
+    termination_by level.size
+    decreasing_by
+      simp [proofStepV1, reduceLevelV1]
+      omega
+
+/-- Fold an `Ix 1.0` `MerklePathV1` upward from `cur`. -/
+def evalMerklePathV1 (cur : AddressV1) (path : MerklePathV1) : AddressV1 :=
+  path.foldl
+    (fun current (sibling, isLeft) =>
+      if isLeft then nodeHashV1 sibling current else nodeHashV1 current sibling)
+    cur
+
+/-- Verify an `Ix 1.0` Merkle membership proof against any canonical or joined root. -/
+def verifyMerkleProofV1 (root leaf : AddressV1) (path : MerklePathV1) : Bool :=
+  evalMerklePathV1 (leafHashV1 leaf) path == root
+
+theorem zeroAddressV1_hash_size : zeroAddressV1.hash.size = 64 :=
+  AddressV1.zero_hash_size
+
+theorem leafHashV1_hash_size (addr : AddressV1) : (leafHashV1 addr).hash.size = 64 :=
+  Digest64.toBytes_size _
+
+theorem nodeHashV1_hash_size (left right : AddressV1) :
+    (nodeHashV1 left right).hash.size = 64 := by
+  unfold nodeHashV1
+  split <;> exact Digest64.toBytes_size _
+
+theorem evalMerklePathV1_hash_size (cur : AddressV1) (path : MerklePathV1)
+    (h : cur.hash.size = 64) : (evalMerklePathV1 cur path).hash.size = 64 := by
+  unfold evalMerklePathV1
+  rw [← Array.foldl_toList]
+  induction path.toList generalizing cur with
+  | nil => exact h
+  | cons hd tl ih =>
+    cases hd with | mk sib isLeft =>
+    simp only [List.foldl_cons]
+    apply ih
+    cases isLeft <;> exact nodeHashV1_hash_size _ _
+
+private theorem addrV1_beq_eq_true (a b : AddressV1) : (a == b) = true ↔ a = b := by
+  cases a with | mk ha =>
+  cases b with | mk hb =>
+  cases ha with | mk da =>
+  cases hb with | mk db =>
+  simp only [BEq.beq, instBEqAddressV1.beq, ByteArray.beq, AddressV1.mk.injEq,
+    ByteArray.mk.injEq, Array.isEqv_eq_decide]
+  simp [Array.ext_iff]
+  exact ⟨fun ⟨h, f⟩ => ⟨h, fun i hi _ => f i hi⟩,
+         fun ⟨h, f⟩ => ⟨h, fun i hi => f i hi (h ▸ hi)⟩⟩
+
+theorem verifyMerkleProofV1_iff (root leaf : AddressV1) (path : MerklePathV1) :
+    verifyMerkleProofV1 root leaf path = true ↔
+      evalMerklePathV1 (leafHashV1 leaf) path = root :=
+  addrV1_beq_eq_true _ _
+
+/-- Single-block guarantee: when both children decode as 64-byte digests,
+`nodeHashV1` executes the exact single-compression `hashPair64WithSaltPersonal`. -/
+theorem nodeHashV1_single_compression (l r : AddressV1)
+    (dl dr : Ix.Crypto.Blake2b512.Digest64)
+    (hl : Digest64.ofBytes? l.hash = some dl)
+    (hr : Digest64.ofBytes? r.hash = some dr) :
+    nodeHashV1 l r =
+      ⟨(hashPair64WithSaltPersonal ByteArray.empty DomainTag.ixMrkNode.personal dl dr).toBytes⟩ := by
+  unfold nodeHashV1
+  simp [hl, hr]
+
+end V1
 
 end Ix.Merkle
 

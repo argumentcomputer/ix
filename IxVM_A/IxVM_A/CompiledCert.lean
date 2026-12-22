@@ -442,8 +442,8 @@ private def isUnsafeConst : ConstantInfo → Bool
   | _ => false
 
 private def trustEscapes : List Name :=
-  [``sorryAx, ``Lean.ofReduceBool, ``Lean.ofReduceNat, ``Lean.trustCompiler,
-   ``Lean.reduceBool, ``Lean.reduceNat]
+  [``sorryAx, `Lean.ofReduceBool, `Lean.ofReduceNat, `Lean.trustCompiler,
+   `Lean.reduceBool, `Lean.reduceNat]
 
 /-- Error-message formatting opaques (derived `Repr` on nested inductives, used only inside
 `.mapError reprStr` error paths and never reached on `.ok` logical compilation). -/

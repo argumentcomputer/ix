@@ -708,12 +708,51 @@ private def failClosedMode03 (a : Assert) (t : Tools) (w : FilePath) : IO String
   let in3Path : FilePath := "fixtures/annotations/IN3P.ixe"
   let in3Ixe := in3Path.toString
   let in3Inp ← ingressFile in3Path []
-  -- `--isa avx512` is refused on Mode `0x03` (`--nat-cells --embed-cert`), never silently folded to `.modern`.
+  -- `--isa avx512 --exe` emits and self-verifies a Mode `0x04` `.ix.cert` carrying `IsaTarget` + `requiredFeatures`.
+  let m04Exe := w / "in3.avx512.m04.exe"
   let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "--isa", "avx512",
-    "--exe", (w / "in3.avx512.exe").toString]
-  expectEq a code 2 s!"IN3 --nat-cells --isa avx512 --embed-cert: expected exit 2 ({msg})"
-  expect a (has msg "Mode 0x03" && has msg "--isa base" && has msg "--isa modern")
-    s!"IN3 --nat-cells --isa avx512 refusal message: {msg}"
+    "--exe", m04Exe.toString]
+  expectEq a code 0 s!"IN3 --nat-cells --isa avx512 Mode 0x04 compile: exit code ({msg})"
+  expect a (has msg "mode 0x04" && has msg "certification: grounded" && !has msg "trap-allowing")
+    s!"IN3 --nat-cells --isa avx512 Mode 0x04 compile output: {msg}"
+  let (code, msg) ← cliCapture t ["verify-exe", m04Exe.toString]
+  expectEq a code 0 s!"IN3 Mode 0x04 verify-exe: exit code ({msg})"
+  expect a (has msg "mode 0x04" && has msg "isa x86_64-avx512" && has msg "features 0x" &&
+      has msg "certification: grounded")
+    s!"IN3 Mode 0x04 verify-exe output: {msg}"
+  let m04Bytes ← IO.FS.readBinFile m04Exe
+  -- Tampered `requiredFeatures` inside Mode `0x04` trailer must be rejected.
+  match X86.Exe.Cert.extractTrailer m04Bytes with
+  | .error e => expect a false s!"IN3 Mode 0x04 extractTrailer: {e.render}"
+  | .ok (coreSz, m04PayloadBytes) =>
+    match Exe.Cert.CellsGroundedPayloadV4.decode m04PayloadBytes with
+    | .error e => expect a false s!"IN3 Mode 0x04 payload decode: {e.render}"
+    | .ok m04P =>
+      let coreBytes := X86.Exe.Cert.zeroShdr (m04Bytes.extract 0 coreSz)
+      let badFeatP := { m04P with requiredFeatures := m04P.requiredFeatures ||| 0x00000200 }
+      let badFeatExe ← IO.ofExcept ((Exe.Cert.attachCellsGroundedTrailerV4 coreBytes badFeatP).mapError (·.render))
+      match Exe.Cert.verifyCellsExeBytesGroundedV4 badFeatExe with
+      | .ok _ => expect a false "verifyCellsExeBytesGroundedV4 accepted tampered requiredFeatures"
+      | .error e =>
+        expect a (e.code == "exe.cert.isa")
+          s!"Mode 0x04 tampered features expected exe.cert.isa, got {e.code}: {e.message}"
+      let badIsaP := { m04P with isaTarget := .modern, requiredFeatures := 0x00000200 }
+      let badIsaExe ← IO.ofExcept ((Exe.Cert.attachCellsGroundedTrailerV4 coreBytes badIsaP).mapError (·.render))
+      match Exe.Cert.verifyCellsExeBytesGroundedV4 badIsaExe with
+      | .ok _ => expect a false "verifyCellsExeBytesGroundedV4 accepted avx512f feature bit under modern"
+      | .error e =>
+        expect a (e.code == "exe.cert.isa")
+          s!"Mode 0x04 modern+avx512f expected exe.cert.isa, got {e.code}: {e.message}"
+  -- Extra smuggled `PT_LOAD` segment (RWX flags = 7 on PT_LOAD[1]) rejected by `extractTrailerStrict` and `verifyCellsExeBytesGroundedV4`.
+  let m04Rwx := m04Bytes.set! 124 7
+  match Exe.Cert.extractTrailerStrict m04Rwx with
+  | .ok _ => expect a false "extractTrailerStrict accepted smuggled RWX PT_LOAD"
+  | .error _ => pure ()
+  match Exe.Cert.verifyCellsExeBytesGroundedV4 m04Rwx with
+  | .ok _ => expect a false "verifyCellsExeBytesGroundedV4 accepted smuggled RWX PT_LOAD"
+  | .error e =>
+    expect a (e.code == "exe.cert.trailer")
+      s!"smuggled RWX PT_LOAD expected exe.cert.trailer, got {e.code}: {e.message}"
   -- Grounded direct-object (`-o`, no `--exe`) via `Compile/CellsDirect.lean`.
   let in3DirectO := w / "in3.direct.o"
   let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "-o", in3DirectO.toString]
@@ -997,12 +1036,14 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
-  -- `thread-exe` is refused
+  -- `thread-exe` is wired to `IxCC.Cli.Thread.runThreadExe` (help succeeds; missing inputs fail closed)
+  let (codeHelp, msgHelp) ← cliCapture t ["threads", "--help"]
+  expectEq a codeHelp 0 s!"threads --help: exit code ({msgHelp})"
+  expect a (has msgHelp "ixcc thread-exe") s!"threads --help: missing usage: {msgHelp}"
   for args in [["thread-exe", "--obj", (w / "worker.o").toString, "-o", (w / "t.elf").toString],
-      ["thread-exe", "verify", (w / "t.elf").toString], ["threads", "--help"]] do
+      ["thread-exe", "verify", (w / "t.elf").toString]] do
     let (code, msg) ← cliCapture t args
     expectEq a code 2 s!"{args}: exit code ({msg})"
-    expect a (has msg "thread-exe is not available") s!"{args}: the refusal does not say why: {msg}"
     expect a (!(← (w / "t.elf").pathExists)) s!"{args}: wrote an executable"
   for (label, flags) in [("default", ["--opt", "--grounded"]), ("rc-on", ["--opt", "--grounded", "--rc", "on"])] do
     let gOptExe := w / s!"in3p.opt.{label}.exe"

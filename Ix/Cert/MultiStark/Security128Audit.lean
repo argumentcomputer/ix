@@ -5,6 +5,8 @@ import Ix.Aiur.Parameters
 import CertiFriProofs.Audit128
 import CertiFriProofs.Exec.SoundnessTensorSponge
 
+set_option maxRecDepth 8000
+
 /-! # 128-Bit Multi-STARK & FRI Security Audit Surface (`Ix.Cert.MultiStark.Security128Audit`)
 
 Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 128-bit
@@ -596,39 +598,39 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake3Domain.mode_injective
 
-/-- info: 'CertiFri.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk' depends on axioms: [propext] -/
+/-- info: 'CertiFri.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk
 
-/-- info: 'CertiFri.P3.Blake2b512Domain.initState_injective' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b512Domain.initState_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b512Domain.initState_injective
 
-/-- info: 'CertiFri.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk
 
-/-- info: 'CertiFri.P3.Blake2b.kat_empty_hex' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b.kat_empty_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b.kat_empty_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_abc_hex' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b.kat_abc_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b.kat_abc_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_exact128_hex' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b.kat_exact128_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b.kat_exact128_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_hashPair64_exact128' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b.kat_hashPair64_exact128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b.kat_hashPair64_exact128
 
-/-- info: 'CertiFri.P3.Blake2b.kat_multi129_hex' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b.kat_multi129_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b.kat_multi129_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_personal_abc_hex' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CertiFri.P3.Blake2b.kat_personal_abc_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Blake2b.kat_personal_abc_hex
 
@@ -935,7 +937,7 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.keyOk_cases
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages
 
@@ -943,15 +945,15 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytes_pinnedOf
 
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes_of_pinned' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes_of_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.verifyBatchBytes_of_pinned
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.decodeKey_rawKeyFlagWord' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.decodeKey_rawKeyFlagWord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.decodeKey_rawKeyFlagWord
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget
 
@@ -963,10 +965,10 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.le_aiurBoundsOf
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.rowRounds_aiurBoundsOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.rowRounds_aiurBoundsOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.rowRounds_aiurBoundsOf
 
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true

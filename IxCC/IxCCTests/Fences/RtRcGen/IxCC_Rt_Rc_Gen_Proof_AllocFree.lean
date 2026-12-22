@@ -11,5 +11,5 @@ import IxCC.Rt.Rc.Gen.Proof.AllocFree
 /-- info: 'IxCC.Rt.Rc.Gen.layout_class' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Gen.layout_class
 
-/-- info: 'IxCC.Rt.Rc.Gen.reserveFree_word' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Gen.reserveFree_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Gen.reserveFree_word

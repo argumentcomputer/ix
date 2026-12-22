@@ -102,11 +102,11 @@ namespace WireBridge
 #guard_msgs (whitespace := lax) in
 #print axioms verifyRootBytesWithFloor_decoders
 
-/-- info: 'WireBridge.readSystem_accepts_short_big_const' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.readSystem_accepts_short_big_const' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms readSystem_accepts_short_big_const
 
-/-- info: 'WireBridge.pinnedBatch_rejects_active_two' depends on axioms: [propext] -/
+/-- info: 'WireBridge.pinnedBatch_rejects_active_two' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms pinnedBatch_rejects_active_two
 
@@ -122,7 +122,7 @@ namespace WireBridge
 #guard_msgs (whitespace := lax) in
 #print axioms verifyRootBytesWithFloor_pinned_policy
 
-/-- info: 'WireBridge.preambleCoveredOk_two_claims' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.preambleCoveredOk_two_claims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms preambleCoveredOk_two_claims
 
@@ -164,15 +164,15 @@ namespace WireBridge
 #guard_msgs (whitespace := lax) in
 #print axioms MPath_split
 
-/-- info: 'WireBridge.widthsMatch_split' depends on axioms: [propext] -/
+/-- info: 'WireBridge.widthsMatch_split' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms widthsMatch_split
 
-/-- info: 'WireBridge.leafHashAt_of_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.leafHashAt_of_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms leafHashAt_of_lt
 
-/-- info: 'WireBridge.depthOk_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.depthOk_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms depthOk_iff
 
@@ -202,7 +202,7 @@ namespace WireBridge
 #guard_msgs (whitespace := lax) in
 #print axioms verifyQueryMulti_foldChainMulti
 
-/-- info: 'WireBridge.mirrorArity4Ok_eq' depends on axioms: [propext] -/
+/-- info: 'WireBridge.mirrorArity4Ok_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms mirrorArity4Ok_eq
 
@@ -288,11 +288,11 @@ namespace WireBridge
 
 /-! ### The PCS check (`WireBridge.PcsBridge`) -/
 
-/-- info: 'WireBridge.multiArity_eq_false' depends on axioms: [propext] -/
+/-- info: 'WireBridge.multiArity_eq_false' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms multiArity_eq_false
 
-/-- info: 'WireBridge.verifyClaimsFromTensor_of_parts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.verifyClaimsFromTensor_of_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyClaimsFromTensor_of_parts
 

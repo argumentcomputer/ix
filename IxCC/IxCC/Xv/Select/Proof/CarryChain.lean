@@ -1153,6 +1153,146 @@ private theorem regsDisjoint_mem {xs ys : List VReg} (h : regsDisjoint xs ys = t
 
 /-! ## 3. Commutation lemmas (`commute_chain_hoist`, `commute_sink_zero_chain`) -/
 
+/-- A memory-free, stack-free, non-SIMD defining instruction (`isRegOnlyHoist`)
+never modifies memory and executes identically under any memory `mem₂`. -/
+theorem regOnly_exec_mem_indep {i : Inst VReg} (hro : isRegOnlyHoist i = true)
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem₁ mem₁' : Memory} {ctx : Word}
+    (h : Inst.execXmm ρ xmms mem₁ ctx i = some (ρ', xmms', mem₁')) :
+    mem₁' = mem₁ ∧ ∀ mem₂, Inst.execXmm ρ xmms mem₂ ctx i = some (ρ', xmms', mem₂) := by
+  cases i with
+  | move dst src =>
+      simp only [Inst.execXmm, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := h
+      exact ⟨rfl, fun mem₂ => ⟨v, hv, by simp⟩⟩
+  | zero x =>
+      simp only [Inst.execXmm, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+      obtain ⟨⟨core, fl⟩, hrun, rfl, rfl, rfl⟩ := h
+      have hmall : ∀ m ∈ [(zeroRow, [X86.Arg.reg .rax, X86.Arg.reg .rax])],
+          (X86.desc m.1).stack = .none ∧ (X86.desc m.1).vecSem = none ∧
+          ∀ a ∈ m.2, !a.isMem = true := by
+        intro m hm; simp only [List.mem_singleton] at hm; subst hm
+        refine ⟨rfl, rfl, ?_⟩
+        intro a ha; simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+        rcases ha with rfl | rfl <;> rfl
+      obtain ⟨hcmem, hrun2⟩ := execRows_noMem hmall hrun
+      refine ⟨hcmem, fun mem₂ => ⟨({ core with memory := mem₂ }, fl), ?_, rfl, rfl, rfl⟩⟩
+      exact hrun2 mem₂
+  | op o defs args =>
+      cases defs with
+      | nil => simp [isRegOnlyHoist] at hro
+      | cons d ds =>
+          simp only [isRegOnlyHoist, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
+            List.all_eq_true, Bool.not_eq_true'] at hro
+          obtain ⟨⟨hst, hvc⟩, hargs⟩ := hro
+          have hnm : ∀ a ∈ args, xargNoMem a = true := fun a ha => by
+            have := hargs a ha; cases a <;> simp [isMemArg, xargNoMem] at this ⊢
+          simp only [Inst.execXmm, bind, Option.bind_eq_some_iff,
+            pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+          obtain ⟨bs, hbs, ⟨ρ2, m2, fl2⟩, heb, rfl, rfl, rfl⟩ := h
+          obtain ⟨_, _, hbnm⟩ := bindRow_uses_defs_nomem hbs
+          have hbnm' := hbnm hnm
+          unfold execBound at heb
+          simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at heb
+          obtain ⟨⟨margs, p⟩, hplace, vals, hvals, _, hguard, ⟨core, fl'⟩, hrun, rfl, rfl, rfl⟩ := heb
+          obtain ⟨_, _, hmargs⟩ := placeParts_loads_reads hplace
+          have hmall : ∀ m ∈ margs, (X86.desc m.1).stack = .none ∧ (X86.desc m.1).vecSem = none ∧
+              ∀ a ∈ m.2, !a.isMem = true := by
+            intro m hm
+            rcases hmargs (by intro part hp b hb; simp only [List.mem_singleton] at hp; subst hp; exact hbnm' b hb) m hm with hnil | ⟨hmnm, part, hp, hmo⟩
+            · simp at hnil
+            · simp only [List.mem_singleton] at hp; subst hp
+              rw [hmo]; exact ⟨hst, hvc, hmnm⟩
+          obtain ⟨hcmem, hrun2⟩ := execRows_noMem hmall hrun
+          refine ⟨hcmem, fun mem₂ => ⟨bs, hbs, (readBack core ρ p.reads.reverse, mem₂, fl'), ?_, rfl, rfl, rfl⟩⟩
+          unfold execBound
+          simp only [bind, hplace, Option.bind_some, hvals, hguard]
+          change (margs.foldlM rowStep ({ registers := loadRegisters ctx vals, memory := mem₂ }, {})).bind _ = _
+          rw [hrun2 mem₂]
+          simp [pure, readBack, X86.Core.readReg]
+  | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ => simp [isRegOnlyHoist] at hro
+
+/-- A pure store (`defs = []`) commutes right past a memory-free instruction `i`
+(`isRegOnlyHoist i`) whenever `i.defs` is disjoint from `s.uses`. -/
+theorem commute_store_regOnly {s i : Inst VReg}
+    (hs : isPureStore s = true) (hro : isRegOnlyHoist i = true)
+    (hdisj : regsDisjoint i.defs s.uses = true)
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
+    (h : execXmmSeq ρ xmms mem ctx [s, i] = some (ρ', xmms', mem')) :
+    ∃ ρ'', execXmmSeq ρ xmms mem ctx [i, s] = some (ρ'', xmms', mem') ∧ EnvEq [] ρ' ρ'' := by
+  have hD := regsDisjoint_mem hdisj
+  have hsDefs : s.defs = [] := by
+    cases s with
+    | op o ds as => cases ds <;> simp [isPureStore, Inst.defs] at hs ⊢
+    | _ => simp [isPureStore] at hs
+  simp only [execXmmSeq, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨⟨ρ1, xm1, m1⟩, hs1, ⟨ρ2, xm2, m2⟩, hi1, rfl, rfl, rfl⟩ := h
+  have hρ1 : ∀ (u : VReg), ρ1[u]? = ρ[u]? := by
+    obtain ⟨_, _, _, hfr⟩ := inst_exec_agree_frame (ρ₂ := ρ) (fun _ _ => rfl) hs1
+    intro u; exact (hfr u (by simp [hsDefs])).1
+  obtain ⟨hmem1, himem⟩ := regOnly_exec_mem_indep hro hi1
+  rw [hmem1] at hi1 ⊢
+  have hi_mem : Inst.execXmm ρ1 xm1 mem ctx i = some (ρ2, xm2, mem) := himem mem
+  obtain ⟨ρi, hi2, hidef, hifr⟩ := inst_exec_agree_frame (ρ₂ := ρ) (fun u _ => hρ1 u) hi_mem
+  have hxm1 : xm1 = xmms := by
+    have hnvS : ∀ v, s ≠ .vec v := fun v e => by subst e; simp [isPureStore] at hs
+    have hn16S : ∀ vop d s1 s2, s ≠ .vec16 vop d s1 s2 := fun _ _ _ _ e => by subst e; simp [isPureStore] at hs
+    rw [execXmm_nonvec hnvS hn16S, Option.map_eq_some_iff] at hs1
+    obtain ⟨⟨_, _⟩, _, he⟩ := hs1; simp only [Prod.mk.injEq] at he; exact he.2.1.symm
+  have hxm2 : xm2 = xmms := by
+    have hnvI : ∀ v, i ≠ .vec v := fun v e => by subst e; simp [isRegOnlyHoist] at hro
+    have hn16I : ∀ vop d s1 s2, i ≠ .vec16 vop d s1 s2 := fun _ _ _ _ e => by subst e; simp [isRegOnlyHoist] at hro
+    rw [execXmm_nonvec hnvI hn16I, Option.map_eq_some_iff] at hi2
+    obtain ⟨⟨_, _⟩, _, he⟩ := hi2; simp only [Prod.mk.injEq] at he; exact he.2.1.symm.trans hxm1
+  rw [hxm1] at hs1 hi2
+  rw [hxm2] at hi2 ⊢
+  have hagreeS : ∀ u ∈ s.uses, ρ[u]? = ρi[u]? := fun u hu => by
+    have hni : u ∉ i.defs := fun hm => hD u hm hu
+    exact (hifr u hni).2.symm
+  obtain ⟨ρs, hs2, _, hsfr⟩ := inst_exec_agree_frame (ρ₂ := ρi) hagreeS hs1
+  refine ⟨ρs, ?_, fun u _ => ?_⟩
+  · simp [execXmmSeq, bind, hi2, hs2]
+  · rw [(hsfr u (by simp [hsDefs])).2]
+    rcases hidef u with he | ⟨hia, hib⟩
+    · exact he
+    · rw [hia, hib]; exact hρ1 u
+
+/-- Commute a memory-free instruction `i` (`isRegOnlyHoist i`) left past a list of pure stores
+whose uses are disjoint from `i.defs`. -/
+theorem commute_sink_regOnly {i : Inst VReg} (hro : isRegOnlyHoist i = true) :
+    ∀ {sink : List (Inst VReg)} {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
+      (∀ s ∈ sink, isPureStore s = true) →
+      regsDisjoint i.defs (sink.flatMap Inst.uses) = true →
+      execXmmSeq ρ xmms mem ctx (sink ++ [i]) = some (ρ', xmms', mem') →
+      ∃ ρ'', execXmmSeq ρ xmms mem ctx (i :: sink) = some (ρ'', xmms', mem') ∧ EnvEq [] ρ' ρ''
+  | [], _, ρ', _, _, _, _, _, _, _, h => ⟨ρ', h, EnvEq.refl [] _⟩
+  | s :: rest, ρ, ρ', xmms, xmms', mem, mem', ctx, hst, hdisj, h => by
+      simp only [List.cons_append, execXmmSeq, bind, Option.bind_eq_some_iff] at h
+      obtain ⟨⟨ρ1, xm1, m1⟩, hs1, hrest⟩ := h
+      have hD := regsDisjoint_mem hdisj
+      have hdisjS : regsDisjoint i.defs s.uses = true := by
+        simp only [regsDisjoint, List.all_eq_true, Bool.not_eq_true']
+        intro d hd
+        cases hc : s.uses.contains d with
+        | false => rfl
+        | true => exact absurd (by simp [List.contains_iff_mem.1 hc]) (hD d hd)
+      have hdisjR : regsDisjoint i.defs (rest.flatMap Inst.uses) = true := by
+        simp only [regsDisjoint, List.all_eq_true, Bool.not_eq_true']
+        intro d hd
+        cases hc : (rest.flatMap Inst.uses).contains d with
+        | false => rfl
+        | true => exact absurd (by simp [List.contains_iff_mem.1 hc]) (hD d hd)
+      obtain ⟨ρ2, hrec, heq2⟩ := commute_sink_regOnly hro (fun x hx => hst x (.tail _ hx)) hdisjR hrest
+      have hsplit : (i :: rest : List (Inst VReg)) = [i] ++ rest := rfl
+      rw [hsplit] at hrec
+      obtain ⟨ρm, xmm, mm, hi, hrest2⟩ := execXmmSeq_append_inv hrec
+      have hsi : execXmmSeq ρ xmms mem ctx [s, i] = some (ρm, xmm, mm) := by
+        simp only [execXmmSeq, bind, hs1, Option.bind_some]; exact hi
+      obtain ⟨ρm', his, heqm⟩ := commute_store_regOnly (hst s (.head _)) hro hdisjS hsi
+      simp only [execXmmSeq, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at his
+      obtain ⟨⟨ρi, xmi, mi⟩, hi', ⟨ρs, xms, ms⟩, hs', rfl, rfl, rfl⟩ := his
+      obtain ⟨ρ'', hrest3, heq3⟩ := execXmmSeq_envEq heqm (fun _ _ _ _ => by simp) hrest2
+      exact ⟨ρ'', by simp [execXmmSeq, bind, hi', hs', hrest3], heq2.trans heq3⟩
+
 /-- A memory-free chain commutes right past an independent simple instruction `i`. -/
 private theorem commute_chain_one {parts : List (X86.Op × List VReg × List (XArg VReg))}
     (hok : chainSpliceOk parts = true) {i : Inst VReg}
@@ -3086,8 +3226,13 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
       (inSink = false → sinkRev = []) →
       (∀ i ∈ hoistRev, canHoistBefore c1Uses c1Defs i = true) →
       (∀ s ∈ sinkRev, isPureStore s = true) →
-      hoistRev.reverse ++ sinkRev.reverse ++ rest =
-        m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after ∧
+      (∀ j ∈ m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after,
+        j ∈ hoistRev.reverse ++ sinkRev.reverse ++ rest) ∧
+      (∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
+        execXmmSeq ρ xmms mem ctx (hoistRev.reverse ++ sinkRev.reverse ++ rest) = some (ρ', xmms', mem') →
+        ∃ ρ'', execXmmSeq ρ xmms mem ctx
+          (m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after) = some (ρ'', xmms', mem') ∧
+          EnvEq [] ρ' ρ'') ∧
       (∀ i ∈ m.hoist, canHoistBefore c1Uses c1Defs i = true) ∧
       (∀ s ∈ m.sink, isPureStore s = true) ∧
       trySplice parts1 m.deadZero m.parts2 = some (m.fused, m.deadCarry) ∧
@@ -3098,11 +3243,19 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
   | lim + 1, inSink, hoistRev, sinkRev, i :: rest, m, h, hinv, hH, hS => by
       have hstep : (if !inSink && canHoistBefore c1Uses c1Defs i then
           scanWindow parts1 c1Uses c1Defs lim false (i :: hoistRev) sinkRev rest
+        else if inSink && isRegOnlyHoist i && canHoistBefore c1Uses c1Defs i &&
+                regsDisjoint i.defs (sinkRev.flatMap Inst.uses) then
+          scanWindow parts1 c1Uses c1Defs lim true (i :: hoistRev) sinkRev rest
         else if isPureStore i then
           scanWindow parts1 c1Uses c1Defs lim true hoistRev (i :: sinkRev) rest
         else none) = some m →
-        hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest) =
-          m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after ∧
+        (∀ j ∈ m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after,
+          j ∈ hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest)) ∧
+        (∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
+          execXmmSeq ρ xmms mem ctx (hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest)) = some (ρ', xmms', mem') →
+          ∃ ρ'', execXmmSeq ρ xmms mem ctx
+            (m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after) = some (ρ'', xmms', mem') ∧
+            EnvEq [] ρ' ρ'') ∧
         (∀ j ∈ m.hoist, canHoistBefore c1Uses c1Defs j = true) ∧
         (∀ s ∈ m.sink, isPureStore s = true) ∧
         trySplice parts1 m.deadZero m.parts2 = some (m.fused, m.deadCarry) ∧
@@ -3118,11 +3271,52 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
             (fun j hj => by rcases List.mem_cons.1 hj with rfl | h1; exact hc.2; exact hH j h1) hS
           simpa [List.reverse_cons, List.append_assoc] using ih
         · split at h'
-          · rename_i hst
-            have ih := scanWindow_spec h' (fun hf => nomatch hf) hH
-              (fun s hs => by rcases List.mem_cons.1 hs with rfl | h1; exact hst; exact hS s h1)
-            simpa [List.reverse_cons, List.append_assoc] using ih
-          · cases h'
+          · rename_i hroCond
+            simp only [Bool.and_eq_true] at hroCond
+            obtain ⟨⟨⟨_, hro⟩, hcan⟩, hdisjRev⟩ := hroCond
+            have hdisj : regsDisjoint i.defs (sinkRev.reverse.flatMap Inst.uses) = true := by
+              have h0 := regsDisjoint_mem hdisjRev
+              simp only [regsDisjoint, List.all_eq_true, Bool.not_eq_true']
+              intro d hd
+              cases hc : (sinkRev.reverse.flatMap Inst.uses).contains d with
+              | false => rfl
+              | true =>
+                obtain ⟨s, hs, hu⟩ := List.mem_flatMap.1 (List.contains_iff_mem.1 hc)
+                exact absurd (List.mem_flatMap.2 ⟨s, List.mem_reverse.1 hs, hu⟩) (h0 d hd)
+            obtain ⟨hsub, hex, hH', hS', hsp', hds', hda'⟩ := scanWindow_spec h' (fun hf => nomatch hf)
+              (fun j hj => by rcases List.mem_cons.1 hj with rfl | h1; exact hcan; exact hH j h1) hS
+            refine ⟨fun j hj => ?_, ?_, hH', hS', hsp', hds', hda'⟩
+            · have hm := hsub j hj
+              simp only [List.reverse_cons, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hm ⊢
+              rcases hm with ((h1 | rfl) | h2) | h3
+              · exact .inl (.inl h1)
+              · exact .inr (.inl rfl)
+              · exact .inl (.inr h2)
+              · exact .inr (.inr h3)
+            · intro ρ ρ' xmms xmms' mem mem' ctx hx
+              have hsplit1 : hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest) =
+                  hoistRev.reverse ++ ((sinkRev.reverse ++ [i]) ++ rest) := by simp [List.append_assoc]
+              rw [hsplit1] at hx
+              obtain ⟨ρ1, xm1, m1, hHoist, hRest1⟩ := execXmmSeq_append_inv hx
+              obtain ⟨ρ2, xm2, m2, hSI, hTail⟩ := execXmmSeq_append_inv hRest1
+              obtain ⟨ρ2', hIS, heq1⟩ := commute_sink_regOnly hro (fun s hs => hS s (List.mem_reverse.1 hs)) hdisj hSI
+              obtain ⟨ρ3, hTail', heq2⟩ := execXmmSeq_envEq heq1 (fun _ _ _ _ => by simp) hTail
+              have hnew : execXmmSeq ρ xmms mem ctx ((i :: hoistRev).reverse ++ sinkRev.reverse ++ rest) =
+                  some (ρ3, xmms', mem') := by
+                have hsp : (i :: hoistRev).reverse ++ sinkRev.reverse ++ rest =
+                    hoistRev.reverse ++ ([i] ++ sinkRev.reverse) ++ rest := by simp [List.reverse_cons, List.append_assoc]
+                rw [hsp, List.append_assoc, execXmmSeq_append hHoist]
+                change execXmmSeq ρ1 xm1 m1 ctx ((i :: sinkRev.reverse) ++ rest) = some (ρ3, xmms', mem')
+                rw [execXmmSeq_append hIS]
+                exact hTail'
+              obtain ⟨ρ'', hfin, heq3⟩ := hex hnew
+              exact ⟨ρ'', hfin, heq2.trans heq3⟩
+          · split at h'
+            · rename_i hst
+              have ih := scanWindow_spec h' (fun hf => nomatch hf) hH
+                (fun s hs => by rcases List.mem_cons.1 hs with rfl | h1; exact hst; exact hS s h1)
+              simpa [List.reverse_cons, List.append_assoc] using ih
+            · cases h'
       cases i with
       | zero z =>
         cases rest with
@@ -3139,7 +3333,9 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
               · rename_i hcond
                 simp only [Option.some.injEq] at h; subst h
                 simp only [Bool.and_eq_true] at hcond
-                exact ⟨by simp [List.append_assoc], fun j hj => hH j (List.mem_reverse.1 hj),
+                exact ⟨fun _ hj => by simpa [List.append_assoc] using hj,
+                  fun hx => ⟨_, by simpa [List.append_assoc] using hx, EnvEq.refl [] _⟩,
+                  fun j hj => hH j (List.mem_reverse.1 hj),
                   fun s hs => hS s (List.mem_reverse.1 hs), hsp, hcond.1, hcond.2⟩
               · cases h
           | _ => exact hstep h
@@ -3216,33 +3412,39 @@ private theorem fuseStep_ok :
       cases i with
       | chain parts1 =>
         simp only [fuseStep] at h
-        cases hsc : scanWindow parts1 (Inst.uses (.chain parts1)) (Inst.defs (.chain parts1)) 12 false [] [] rest with
+        cases hsc : scanWindow parts1 (Inst.uses (.chain parts1)) (Inst.defs (.chain parts1)) scanWindowLimit false [] [] rest with
         | none =>
           rw [hsc] at h; exact hrec h
         | some m =>
           rw [hsc] at h
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨hrestEq, hH, hS, hspl, hdisjS, hdisjA⟩ := scanWindow_spec hsc (fun _ => rfl) (by simp) (by simp)
-          simp only [List.reverse_nil, List.nil_append] at hrestEq
+          obtain ⟨hrestSub, hrestExec, hH, hS, hspl, hdisjS, hdisjA⟩ := scanWindow_spec hsc (fun _ => rfl) (by simp) (by simp)
+          simp only [List.reverse_nil, List.nil_append] at hrestSub hrestExec
           obtain ⟨hok1, hok2⟩ := trySplice_ok_parts hspl
           have hnc' : ∀ j ∈ m.hoist ++ (.chain m.fused :: m.sink) ++ m.after, isCallInst j = false := by
             intro j hj
             simp only [List.mem_append, List.mem_cons] at hj
             rcases hj with (hj | h1) | hj
-            · exact hnc j (List.mem_cons_of_mem _ (by rw [hrestEq]; simp [hj]))
+            · exact hnc j (List.mem_cons_of_mem _ (hrestSub j (by simp [hj])))
             · rcases h1 with rfl | hj
               · rfl
-              · exact hnc j (List.mem_cons_of_mem _ (by rw [hrestEq]; simp [hj]))
-            · exact hnc j (List.mem_cons_of_mem _ (by rw [hrestEq]; simp [hj]))
+              · exact hnc j (List.mem_cons_of_mem _ (hrestSub j (by simp [hj])))
+            · exact hnc j (List.mem_cons_of_mem _ (hrestSub j (by simp [hj])))
           refine ⟨hnc', ?_⟩
           intro ρ ρ' xmms xmms' mem mem' ctx hx
-          -- Rewrite source list as `([.chain parts1] ++ m.hoist) ++ (m.sink ++ [.zero z, .chain parts2]) ++ m.after`
-          have hsrc : (Inst.chain parts1 :: rest : List (Inst VReg)) =
-              ((.chain parts1 :: m.hoist) ++ (m.sink ++ [.zero m.deadZero, .chain m.parts2])) ++ m.after := by
-            rw [hrestEq]; simp [List.append_assoc]
-          rw [hsrc] at hx
-          obtain ⟨ρA, xmA, mA, hPre, hAfter⟩ := execXmmSeq_append_inv hx
+          simp only [execXmmSeq, bind, Option.bind_eq_some_iff] at hx
+          obtain ⟨⟨ρC, xmC, mC⟩, hC0, hRest0⟩ := hx
+          obtain ⟨ρR, hRest1, heqR⟩ := hrestExec hRest0
+          have hx' : execXmmSeq ρ xmms mem ctx
+              (((.chain parts1 :: m.hoist) ++ (m.sink ++ [.zero m.deadZero, .chain m.parts2])) ++ m.after) =
+              some (ρR, xmms', mem') := by
+            have hsrc : ((.chain parts1 :: m.hoist) ++ (m.sink ++ [.zero m.deadZero, .chain m.parts2])) ++ m.after =
+                .chain parts1 :: (m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after) := by
+              simp [List.append_assoc]
+            rw [hsrc]; simp only [execXmmSeq, bind, hC0, Option.bind_some]
+            simpa [List.append_assoc] using hRest1
+          obtain ⟨ρA, xmA, mA, hPre, hAfter⟩ := execXmmSeq_append_inv hx'
           obtain ⟨ρ1, xm1, m1, hCH, hSZC⟩ := execXmmSeq_append_inv hPre
           -- Step 1: hoist m.hoist before chain1
           obtain ⟨ρ1', hHC, heq1⟩ := commute_chain_hoist hok1 hH hCH
@@ -3290,7 +3492,7 @@ private theorem fuseStep_ok :
           have heqPre : EnvEq [m.deadCarry, m.deadZero] ρA ρS :=
             ((heq2.trans heq3).mono (by simp)).trans heqS
           obtain ⟨ρ'', hAfter', heqEnd⟩ := execXmmSeq_envEq heqPre hAfterAvoid hAfter
-          refine ⟨ρ'', ?_, heqEnd⟩
+          refine ⟨ρ'', ?_, (heqR.mono (by simp)).trans heqEnd⟩
           rw [execXmmSeq_append (by
             rw [execXmmSeq_append hHoist]
             simp only [execXmmSeq, bind, hFused, Option.bind_some]

@@ -2353,7 +2353,7 @@ private theorem run_ascendM_ext3 (sep : DomainSep) (G : ByteOracleFn) (ds : List
           fun ps => (ps.1.map mapPNodeFlat, ps.2) := by
   intro h nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h m ih =>
+  | ind m ih =>
     intro sup
     have hnp : ∀ (n : Pruned.Node GoldilocksExt3 Digest) (s : Digest) (bs : List (Nat × List Digest)),
         (mapPNodeFlat n).parent (baseHasherOf sep G) (flatDims ds) h s bs =
@@ -2420,7 +2420,7 @@ private theorem runQueries_ascendM_ext3 (sep : DomainSep) (G : ByteOracleFn)
           (nodes.map mapPNodeFlat) sup)).map (merkleQuery sep id) := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h m ih =>
+  | ind m ih =>
     intro sup
     cases nodes with
     | nil => simp [CertiFri.Exec.Stark.ascendM]

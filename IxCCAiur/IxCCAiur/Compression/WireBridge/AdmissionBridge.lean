@@ -793,7 +793,7 @@ theorem verifyRootBytesWithFloor_admission_anti_wraparound
 #guard_msgs (whitespace := lax) in
 #print axioms rowBudgetOk_vectorC
 
-/-- info: 'WireBridge.keyRomWidths_eq_romWidthsOfCircuits' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.keyRomWidths_eq_romWidthsOfCircuits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyRomWidths_eq_romWidthsOfCircuits
 

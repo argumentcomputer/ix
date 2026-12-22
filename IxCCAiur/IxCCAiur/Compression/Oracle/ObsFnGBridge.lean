@@ -42,6 +42,7 @@ concrete:
    for every oracle `G : ByteOracleFn`. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace Oracle.ObsFnGBridge
 

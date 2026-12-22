@@ -142,10 +142,15 @@ theorem xl_func {p : Lir.Program} {q : VProgram} {env : Xl.Env} {outs : List All
   obtain ⟨xf, hxf, hc', hp'⟩ := validate_func hv hvf
   exact ⟨xf, hxf, hc'.trans hc, hp'.trans (by rw [hp])⟩
 
+private theorem schedule_optProgram_getElem? (q : VProgram) (g : Nat) :
+    (Select.Schedule.optProgram q).funcs[g]? = (q.funcs[g]?).map Select.Schedule.optFunc := by
+  simp [Select.Schedule.optProgram]
+
 private theorem selectFor_func_with (t : Select.IsaTarget) {p : Lir.Program} {q : VProgram}
     (h : (do let (funcs, _) ← (Select.selectFuncs false p.funcs.toList.zipIdx).run {}
-             return Select.retarget t (Select.Vec16.optProgramWith t
-               { funcs := funcs.toArray, main := p.main })) = .ok q)
+             return Select.Schedule.optProgram (Select.retarget t
+               (Select.Vec16.optProgramPreSchedWith t
+                 { funcs := funcs.toArray, main := p.main }))) = .ok q)
     {g : Lir.FunId} {f : Lir.Func} (hf : p.funcs[g]? = some f) :
     ∃ vf, q.funcs[g]? = some vf ∧ vf.conv = f.conv ∧ vf.params = f.params := by
   cases hr : (Select.selectFuncs false p.funcs.toList.zipIdx).run ∅ with
@@ -167,18 +172,19 @@ private theorem selectFor_func_with (t : Select.IsaTarget) {p : Lir.Program} {q 
       rw [List.getElem?_eq_getElem hlt] at hxf'
       exact (Option.some.inj hxf').symm.trans hval
     subst hxEq
-    have hopt := Select.Proof.Vec16.optFuncWith_spec t xf
-    have hvf : (Select.retarget t (Select.Vec16.optProgramWith t
-        { funcs := fs.toArray, main := p.main })).funcs[g]? =
-        some (Select.retargetFunc t (Select.Vec16.optFuncWith t xf)) := by
-      rw [Select.Proof.retarget_getElem?]
-      have hlt1 : g < (Select.Vec16.optProgramWith t { funcs := fs.toArray, main := p.main }).funcs.size := by
-        simp [Select.Vec16.optProgramWith, hlt]
+    have hopt := Select.Proof.Vec16.optFuncPreSchedWith_spec t xf
+    have hvf : (Select.Schedule.optProgram (Select.retarget t (Select.Vec16.optProgramPreSchedWith t
+        { funcs := fs.toArray, main := p.main }))).funcs[g]? =
+        some (Select.Schedule.optFunc (Select.retargetFunc t (Select.Vec16.optFuncPreSchedWith t xf))) := by
+      rw [schedule_optProgram_getElem?, Select.Proof.retarget_getElem?]
+      have hlt1 : g < (Select.Vec16.optProgramPreSchedWith t { funcs := fs.toArray, main := p.main }).funcs.size := by
+        simp [Select.Vec16.optProgramPreSchedWith, hlt]
       rw [Array.getElem?_eq_getElem hlt1]
-      simp [Select.Vec16.optProgramWith, hval]
-    exact ⟨Select.retargetFunc t (Select.Vec16.optFuncWith t xf), hvf,
-      (Select.Proof.retargetFunc_conv t _).trans (hopt.conv.trans hc),
-      (Select.Proof.retargetFunc_params t _).trans (hopt.params.trans hsel.params)⟩
+      simp [Select.Vec16.optProgramPreSchedWith, hval]
+    have hsch := Select.Proof.Schedule.optFunc_spec (Select.retargetFunc t (Select.Vec16.optFuncPreSchedWith t xf))
+    exact ⟨Select.Schedule.optFunc (Select.retargetFunc t (Select.Vec16.optFuncPreSchedWith t xf)), hvf,
+      hsch.2.2.trans ((Select.Proof.retargetFunc_conv t _).trans (hopt.conv.trans hc)),
+      hsch.1.trans ((Select.Proof.retargetFunc_params t _).trans (hopt.params.trans hsel.params))⟩
 
 /-- Selection for a target keeps each function's convention and parameters. -/
 theorem selectFor_func {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VProgram}
@@ -186,21 +192,7 @@ theorem selectFor_func {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VP
     ∃ vf, q.funcs[g]? = some vf ∧ vf.conv = f.conv ∧ vf.params = f.params := by
   cases isa with
   | none => exact select_func h hf
-  | some t =>
-    cases t with
-    | base =>
-      simp only [Select.selectFor, Except.map] at h
-      cases hs : Select.select p with
-      | error e => simp [hs] at h
-      | ok q₀ =>
-        simp only [hs, Except.ok.injEq] at h
-        subst h
-        obtain ⟨vf₀, hvf₀, hc, hp⟩ := select_func hs hf
-        refine ⟨Select.retargetFunc .base vf₀, ?_, (Select.Proof.retargetFunc_conv .base vf₀).trans hc,
-          (Select.Proof.retargetFunc_params .base vf₀).trans hp⟩
-        simp [Select.Proof.retarget_getElem?, hvf₀]
-    | modern => exact selectFor_func_with .modern h hf
-    | avx512 => exact selectFor_func_with .avx512 h hf
+  | some t => exact selectFor_func_with t h hf
 
 /-- `xl_func` for selection for a target (`Select.selectFor`). -/
 theorem xl_funcFor {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VProgram} {env : Xl.Env}

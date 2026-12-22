@@ -308,19 +308,19 @@ private def overflowControl : FlatIxvmTables :=
 #guard (fixedRowWeightsWithRom overflowControl).isNone
 #guard !batchRowsOkFixed overflowControl .nil
 
-/-- info: 'WireBridge.fixedWeightsCover_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedWeightsCover_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedWeightsCover_spec
 
-/-- info: 'WireBridge.fixedWeightsCoverBytes_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedWeightsCoverBytes_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedWeightsCoverBytes_iff
 
-/-- info: 'WireBridge.fixedRowWeights_length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRowWeights_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeights_length
 
-/-- info: 'WireBridge.fixedRowWeights_len' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRowWeights_len' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeights_len
 
@@ -336,15 +336,15 @@ private def overflowControl : FlatIxvmTables :=
 #guard_msgs (whitespace := lax) in
 #print axioms batchRowsOk_of_fixed
 
-/-- info: 'WireBridge.fixedRowWeightsWithRom_dominates' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRowWeightsWithRom_dominates' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeightsWithRom_dominates
 
-/-- info: 'WireBridge.fixedRowWeightsWithRom_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRowWeightsWithRom_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeightsWithRom_spec
 
-/-- info: 'WireBridge.fixedRowWeightsWithRom_length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRowWeightsWithRom_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeightsWithRom_length
 

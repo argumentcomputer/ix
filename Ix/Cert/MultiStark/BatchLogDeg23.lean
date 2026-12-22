@@ -1509,59 +1509,85 @@ theorem negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap
 
 section AxiomAudit
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.keyIxVmC2p23ShapeOkB_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.keyIxVmC2p23ShapeOkB_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.keyIxVmC2p23ShapeOkB_eq
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.batchLogDegLeB_implies_BatchLogDegLE' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.batchLogDegLeB_implies_BatchLogDegLE' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.batchLogDegLeB_implies_BatchLogDegLE
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.compactHeaderLogDegLeB_eq_of_decodeCompactWith' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.compactHeaderLogDegLeB_eq_of_decodeCompactWith' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.compactHeaderLogDegLeB_eq_of_decodeCompactWith
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_ixVmC2p23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_ixVmC2p23_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_ixVmC2p23_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_shards_gt4096' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_shards_gt4096' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_shards_gt4096
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_transparent_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_transparent_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_transparent_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_zk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_zk_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_zk_sound
 
@@ -1581,31 +1607,45 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.ep1V6Hop4_logDeg23_stdQro64_uncond
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictLogDeg23_rejects_gt23' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictLogDeg23_rejects_gt23' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictLogDeg23_rejects_gt23
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_transparent_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_transparent_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_transparent_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_zk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_zk_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_zk_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_transparent_rejects_over_cap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_transparent_rejects_over_cap' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_transparent_rejects_over_cap
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap
 

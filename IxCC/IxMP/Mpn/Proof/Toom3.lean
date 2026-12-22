@@ -1035,7 +1035,7 @@ theorem toomNode_post (step : Array UInt64 → Nat → Nat → Nat → Nat → N
 /-! ## The product -/
 
 set_option maxHeartbeats 1000000 in
-private theorem mulTWFuel_post (t2 t3 : Nat) : ∀ (fuel : Nat) (w : Array UInt64) (d a b n m s : Nat),
+theorem mulTWFuel_post (t2 t3 : Nat) : ∀ (fuel : Nat) (w : Array UInt64) (d a b n m s : Nat),
     MulPre w d a b n m s → MulPost w (mulTWFuel t2 t3 fuel w d a b n m s) d a b n m s := by
   intro fuel
   induction fuel with

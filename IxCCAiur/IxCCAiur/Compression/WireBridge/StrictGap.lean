@@ -29,8 +29,11 @@ is an explicit rational/real additive bound strictly absorbed inside the 123-bit
 
 set_option autoImplicit false
 set_option exponentiation.threshold 1300
+set_option maxRecDepth 4000
 
 namespace WireBridge.StrictGap
+
+attribute [local irreducible] npowRec
 
 /- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
 it hold for every profile, so they cover the profile-guided link that ships. -/
@@ -1753,6 +1756,7 @@ open CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedF
   CertiFri.P3.GoldilocksExt3
 open CertiFri.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
 
+set_option maxHeartbeats 800000 in
 /-- **Core ROM-quantified weak-verifier arbitrary-depth `d` 123-bit PCD engine:**
 simultaneously bounds the probability that the root accepts AND EITHER `TreeFails` occurs OR the
 adaptive `ByteAns` ROM rejection-sampling / collision bad event `SampleRomBad` (`HasTwoAllNonCan ∨
@@ -2829,11 +2833,11 @@ theorem fixedBudget_of_strictGap_bits_123 {d : ℕ} {p work : ℝ} {κ : ℕ →
 #guard_msgs (whitespace := lax) in
 #print axioms ext3_sampleBound256_perDraw_lt
 
-/-- info: 'WireBridge.StrictGap.sampleExt3OptFuelC_eq_exec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.StrictGap.sampleExt3OptFuelC_eq_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms sampleExt3OptFuelC_eq_exec
 
-/-- info: 'WireBridge.StrictGap.queryBound_sampleExt3OptFuelC' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.StrictGap.queryBound_sampleExt3OptFuelC' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms queryBound_sampleExt3OptFuelC
 
@@ -2845,11 +2849,11 @@ theorem fixedBudget_of_strictGap_bits_123 {d : ℕ} {p work : ℝ} {κ : ℕ →
 #guard_msgs (whitespace := lax) in
 #print axioms prob_sampleExt3OptFuelC_none_noColl
 
-/-- info: 'WireBridge.StrictGap.queryBound_baseDrawsC' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.StrictGap.queryBound_baseDrawsC' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms queryBound_baseDrawsC
 
-/-- info: 'WireBridge.StrictGap.queryBound_ext3DrawsC' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.StrictGap.queryBound_ext3DrawsC' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms queryBound_ext3DrawsC
 
@@ -2925,7 +2929,7 @@ theorem fixedBudget_of_strictGap_bits_123 {d : ℕ} {p work : ℝ} {κ : ℕ →
 #guard_msgs (whitespace := lax) in
 #print axioms prob_sampleRomBad_le_pow257
 
-/-- info: 'WireBridge.StrictGap.sampleBaseWith_isSome_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.StrictGap.sampleBaseWith_isSome_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms sampleBaseWith_isSome_mono
 

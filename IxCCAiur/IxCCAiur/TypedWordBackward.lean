@@ -2,6 +2,8 @@ import IxCCAiur.TypedBackward
 import IxCCAiur.KernelPrimSpec
 import IxCCAiur.BigNatLower
 
+set_option linter.unusedTactic false
+
 /-! # Word-Primitive Building Blocks for a `wordCoreProgram` Extension (`IxCCAiur.TypedWordBackward`)
 
 `TypedBackward.natCoreProgram` excludes every fixed-width word primitive (`noWordPrims`,

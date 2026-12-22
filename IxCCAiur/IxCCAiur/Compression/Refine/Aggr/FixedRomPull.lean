@@ -226,7 +226,7 @@ private theorem subSign (ok : check s = true) (reads : Reads s tbl)
   cases nd <;> simp only [value, payload, Value.tuple.injEq, List.cons.injEq, and_true] at e <;>
     obtain ⟨rfl, rfl⟩ := e <;> obtain ⟨rfl, _⟩ := fields_is_zero test.erase <;>
     rw [mul_field] at mul <;> cases mul
-  all_goals try simp
+  all_goals simp
   rename_i n _
   have hc := canon n rfl
   by_cases eq : n = 0
@@ -272,7 +272,7 @@ private theorem negative (ok : check s = true) (bound : bounds tbl = true)
     obtain ⟨nd, found, rep⟩ := reads.node canon read
     refine ⟨nd, found, ?_⟩
     subst out
-    cases nd <;> try simp [sign]
+    cases nd <;> simp [sign]
     · exact (notSub _ rfl rep).elim
     · exact (notNeg _ rfl rep).elim
 

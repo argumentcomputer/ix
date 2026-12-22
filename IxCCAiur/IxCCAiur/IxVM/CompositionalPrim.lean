@@ -848,7 +848,6 @@ private theorem litToCtorIfNat_red_ext {env X : Env md} (hext : EnvExtAssumed en
     (d n : Nat) :
     Red X d (.lit (.natVal n)) (litToCtorIfNat env (.lit (.natVal n))) := by
   unfold litToCtorIfNat
-  dsimp only
   by_cases hs : natLitSupported env = true
   · rw [if_pos hs]
     exact .natLit (hext.natLitSupported_mono hs)

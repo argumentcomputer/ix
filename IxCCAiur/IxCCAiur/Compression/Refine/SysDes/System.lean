@@ -3,6 +3,8 @@ import IxCCAiur.Compression.Refine.SysDes.VkHash
 import IxCCAiur.Compression.Refine.SysDes.VkSize
 import IxCCAiur.Compression.Refine.StarkVerifier.OodQd
 
+set_option linter.unusedTactic false
+
 /-! # The verifying key (`Refine.SysDes.System`)
 
 * `read_sys_params_step`: `SystemDeserialize::read_sys_params` reads the seven FRI/STARK

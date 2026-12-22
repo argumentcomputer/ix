@@ -1034,6 +1034,7 @@ def headReadsWith (decl? : CId → Option Decl) (resolve? : CId → Option Resol
       | _ => true
     | _ => true
   | .prim _, _ => true
+  | .word .w64 .divWideQ, i | .word .w64 .divWideR, i => i != 3
   | .word .., _ => true
   | .array .set, i => i != 0 && i != 4
   | .array .getInternal, i => i != 0 && i != 3
@@ -1080,7 +1081,7 @@ def headArityOf (p : Program) : Head → Nat
       | _ => 0
     | _ => 0
   | .prim op => op.arity
-  | .word _ op => op.arity
+  | .word w op => op.srcArity w
   | .array op => op.srcArity
   | .limb op => op.srcArity
 
@@ -1364,6 +1365,8 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
       let (ps, res) := classifyTelescope p [] (d.type.piCount + 1) d.type
       let okPrim := match p.table.resolveOf c with
         | some (.prim op) => cr.result == .rel && cr.params == List.replicate op.arity .rel
+        | some (.word .w64 .divWideQ _) | some (.word .w64 .divWideR _) =>
+          cr.result == .rel && cr.params == [.rel, .rel, .rel, .proof .always]
         | some (.word _ op _) => cr.result == .rel && cr.params == List.replicate op.arity .rel
         | _ => true
       okPrim &&

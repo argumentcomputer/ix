@@ -24,7 +24,7 @@ private theorem level_rep_go :
       ∃ l', RepKLevel h' l' r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro l ls p params r h h' cs hlen hl hp ev
     match Obs.«KernelGuard::level_inst_raw».obs ev with
     | .Zero (he21 := hr) (he22 := hh) .. =>
@@ -86,7 +86,7 @@ private theorem levels_rep_go :
       ∃ ls', RepKLevelList h' ls' r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro ls ps p params r h h' cs hlen hl hp ev
     match Obs.«KernelGuard::levels_inst_raw».obs ev with
     | .Nil (he21 := hr) (he22 := hh) .. =>
@@ -125,7 +125,7 @@ private theorem expr_rep_go (κ : _root_.Address → KKey) :
       ∃ E', Tm κ d Γ h' k E' r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro walk d k Γ E ps p params r h h' cs hlen hE hp ev
     cases walk with
     | false =>

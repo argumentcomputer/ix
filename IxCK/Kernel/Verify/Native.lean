@@ -1486,7 +1486,7 @@ theorem FinalHEnvAgree.of_caps {md : Mode} {env : Env md} {ctx : FinalHEnv md} {
               rfl
           cases tbl; simp only [HProjTable.toProjTable, ProjEntry.mk.injEq, true_and, and_true]; exact hbody
         · simp only [hlt, ↓reduceIte]
-      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ => rfl
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ => rfl
   findProj_wf := fun {T i e} _ hfp => by
     unfold FinalHEnv.findProj? at hfp
     cases hf : ctx.find? (projTableName T) with
@@ -1501,7 +1501,7 @@ theorem FinalHEnvAgree.of_caps {md : Mode} {env : Env md} {ctx : FinalHEnv md} {
         by_cases hlt : Nat.blt i tbl.numFields = true
         · rw [ite_eq_left hlt] at hfp; obtain rfl := Option.some.inj hfp; exact hwf i
         · rw [ite_eq_right hlt] at hfp; exact nomatch hfp
-      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ =>
         exact nomatch hfp
   projFn_of_isSome := fun {T} j his => by
     have hisT : (ctx.indexedFind? limit T).isSome = true := by
@@ -1918,12 +1918,12 @@ theorem hLiftExprIC_spec {md : Mode} {env : Env md} (e : Expr md)
     (hLiftExprIC e lc c).1.toExpr = e ∧
     (hLiftExprIC e lc c).2.1.Sound ∧
     (hLiftExprIC e lc c).2.2.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
   unfold hLiftExprIC; dsimp only
   obtain ⟨hW, hE, hlc1, hic1⟩ := hOfExprMemoIC_spec e lc ic hlc hc.internOk
   rcases h1 : hOfExprMemoIC e lc ic with ⟨h, lc1, ic1⟩
   rw [h1] at hW hE hlc1 hic1; dsimp only at hW hE hlc1 hic1 ⊢
-  exact ⟨hW, hE, hlc1, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  exact ⟨hW, hE, hlc1, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic1⟩⟩
 
 /-- Slotwise soundness for `UnliftCache md`: every occupied slot maps a well-formed `HExpr`
@@ -2194,12 +2194,12 @@ theorem hLiftConstInfoMemo_spec {md : Mode} (ci : ConstantInfo md) {lc : LiftCac
   | ctorInfo cv nP nF =>
     unfold hLiftConstInfoMemo
     obtain ⟨hW, hE, h1⟩ := hOfExprMemo_spec cv.type lc hlc
-    exact ⟨hW, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, hE], h1⟩
+    exact ⟨⟨hW, rfl, rfl⟩, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, hE], h1⟩
   | recInfo cv mI rP rules =>
     unfold hLiftConstInfoMemo
     obtain ⟨htW, htE, h1⟩ := hOfExprMemo_spec cv.type lc hlc
     obtain ⟨hrW, hrE, h2⟩ := hLiftRecRulesMemo_spec rules (hOfExprMemo cv.type lc).2 h1
-    exact ⟨⟨htW, hrW⟩, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, htE, hrE], h2⟩
+    exact ⟨⟨⟨htW, hrW⟩, rfl⟩, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, htE, hrE], h2⟩
   | projInfo tbl =>
     unfold hLiftConstInfoMemo
     have hinitSz : (((Array.emptyWithCapacity tbl.bodies.size).push (HExpr.dummy (md := md))).pop).size = 0 := by simp
@@ -2655,9 +2655,9 @@ theorem hConstsResolveAtC_sound {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {
   · rw [ite_eq_left hsm]
     exact ⟨hConstsResolveAtFlags_sound hag hnat hstr, hc⟩
   · rw [ite_eq_right hsm]
-    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
     obtain ⟨hok, hsm'⟩ := hConstsResolveAtMemoGo_sound hag hnat hstr heW (sm.bump_opOk (ResolveOp env) hc.substOk)
-    exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
       hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.baseInv, hc.internOk⟩⟩
 
 theorem hAllExprsResolveAt_sound {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : Env md}
@@ -2885,13 +2885,13 @@ private theorem hIndShapeBlockResolveC_sound {md : Mode} {ctx : FinalHEnv md} {l
       obtain ⟨htyW, htyE, hlc1, hc1⟩ := hLiftExprIC_spec cv.type hlc hc
       rcases h1 : hLiftExprIC cv.type lc c with ⟨tyH, lc1, c1⟩
       simp only [h1] at htyW htyE hlc1 hc1 ⊢
-      rcases c1 with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+      rcases c1 with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
       obtain ⟨hok, hsm1⟩ := hConstsResolveShapeMemoGo_sound (tag := 0) hag formers htyW
         (sm.bump_opOk (ShapeResolveOp env formers) hc1.substOk)
       rcases h2 : hConstsResolveShapeMemoGo ctx limit 0 formers tyH sm.bump with ⟨ok1, sm1⟩
       simp only [h2] at hok hsm1 ⊢
-      have hc1' : (CheckCache.mk wc wf inf iio ann deq lvl cty cval rb sm1 ic).Ok env :=
-        ⟨hc1.whnfCoreOk, hc1.whnfOk, hc1.inferOk, hc1.inferIOOk, hc1.annotOk,
+      have hc1' : (CheckCache.mk wc wcc wf inf iio ann deq lvl cty cval rb sm1 ic).Ok env :=
+        ⟨hc1.whnfCoreOk, hc1.whnfCoreCheapOk, hc1.whnfOk, hc1.inferOk, hc1.inferIOOk, hc1.annotOk,
          hc1.defeqOk, hc1.lvlEquivOk, hc1.constTyOk, hc1.constValOk, hc1.ruleBodyOk, hsm1.baseInv, hc1.internOk⟩
       cases ok1 with
       | false => exact ⟨(fun h => nomatch h), hc1', hlc1⟩
@@ -3059,7 +3059,7 @@ private theorem hNatOpStoredOk_eq {md : Mode} {ctx : FinalHEnv md} {limit : Nat}
   | some ci =>
     cases ci with
     | defnInfo cv _ _ => simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, hNatOpTyPinned_eq hag]
-    | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ => rfl
+    | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ | projInfo _ => rfl
 
 theorem hAllNatOpStoredOk_eq {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : Env md}
     (hag : HEnvAgree ctx limit env) (ns : List (Key md)) :

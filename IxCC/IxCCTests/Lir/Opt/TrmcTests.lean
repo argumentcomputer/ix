@@ -1,4 +1,5 @@
 import IxCC.Lir.Opt.Trmc
+import IxCC.Lir.Opt.Driver
 import IxCC.Lir.Proof.Opt.Trmc
 import IxCC.Lir.WellFormed
 
@@ -523,5 +524,33 @@ private def aliasHoleProg : Program :=
 
 /-- info: 'IxCC.Lir.Opt.Trmc.trmcProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.Trmc.trmcProgram_sim
+
+/-- info: 'IxCC.Lir.Opt.Trmc.recheckTrmc_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.Trmc.recheckTrmc_ok
+
+/-! ## 8. `isTrivialStub` narrowing & `runWithTrmcChecked` -/
+
+-- Acyclic 0-arg 1602-block startup CAF table builder: skipped by `isTrivialStub` (> 1600).
+private def bigAcyclicCaf : Func :=
+  let chain : Array Block := (List.range 1601).toArray.map fun i =>
+    { params := [], body := #[], term := .jump ⟨i + 1, []⟩ }
+  { params := [], results := 1, blocks := chain.push { params := [], body := #[], term := .ret [.imm 0] } }
+
+-- Looped 0-arg 1602-block function (back-edge to block 0): NOT skipped by `isTrivialStub`!
+private def bigLoopedCaf : Func :=
+  let chain : Array Block := (List.range 1601).toArray.map fun i =>
+    { params := [], body := #[], term := .jump ⟨i + 1, []⟩ }
+  { params := [], results := 1
+    blocks := chain.push { params := [], body := #[], term := .br .eq .w64 (.imm 0) (.imm 0) ⟨0, []⟩ ⟨1601, []⟩ } }
+
+#guard hasBackEdge bigAcyclicCaf == false
+#guard isTrivialStub bigAcyclicCaf == true
+#guard hasBackEdge bigLoopedCaf == true
+#guard isTrivialStub bigLoopedCaf == false
+
+-- `recheckTrmc` rejects a mismatched candidate and accepts `trmcProgram` output
+#guard (recheckTrmc appendProg appendProg).isOk == false
+#guard (recheckTrmc appendProg appendTrmc).isOk == true
+#guard (runWithTrmcChecked appendProg).isOk == true
 
 end IxCCTests.Lir.Opt.TrmcTests

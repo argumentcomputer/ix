@@ -48,7 +48,7 @@ private theorem alias_parameter_head_go (κ : _root_.Address → KKey) (T : KKey
       famHead T E = false := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro d Γ E p pt r h h' cs hlen hbound hE ht ev
     match Obs.«KernelCheck::assert_alias_parameter_head».obs ev with
     | .Forall (cs40 := children) (ld12 := ld) (ev42 := child) (hc59 := hc) .. =>

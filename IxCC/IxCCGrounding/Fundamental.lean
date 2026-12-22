@@ -1041,11 +1041,43 @@ theorem fire_stepK (H : FundHypsKS strict M p κ lpsOf S Ok) {k : Nat}
             exact RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok) (ls := [])
               (ps := []) (fs := []) (Ps := []) (Fs := []) (ρ := ρ) hSc hlv0 hfc rfl rfl .nil .nil
               .nil (.inl hl0)
-  | @word c w op thm _ _ ci hSc hres _ _ _ =>
-    -- F6w: the arguments forced, then `WordFires` (step W)
+  | @word c w op thm _ _ ci hSc hres hfind _ _ =>
+    -- F6w: the arguments forced (excluding `divWideQ`/`divWideR` proof slot 3), then `WordFires`
     rw [IxCC.Src.fire_word] at hrun
-    obtain ⟨vs, hvs, hwv⟩ := Result.bind_eq_ok_iff.mp hrun
-    exact (H.words c w op thm hSc hres).2 φ vs As v (hfa _ _ _ hvs hargs) hwv
+    cases hfs : Program.wordForceSlots w op args with
+    | none => rw [hfs] at hrun; exact absurd hrun (by simp)
+    | some toForce =>
+      rw [hfs] at hrun
+      obtain ⟨vs, hvs, hwv⟩ := Result.bind_eq_ok_iff.mp hrun
+      have hrelF : RelSlotsS strict M p κ lpsOf S Ok toForce
+          (if w == .w64 && op.isDivWide then As.take 3 else As) := by
+        unfold Program.wordForceSlots at hfs
+        by_cases hdw : (w == .w64 && op.isDivWide) = true
+        · simp only [hdw, ↓reduceIte] at hfs ⊢
+          rcases hargs with _ | ⟨h1, hargs2⟩
+          · simp at hfs
+          rcases hargs2 with _ | ⟨h2, hargs3⟩
+          · simp at hfs
+          rcases hargs3 with _ | ⟨h3, hargs4⟩
+          · simp at hfs
+          rcases hargs4 with _ | ⟨h4, hargs5⟩
+          · simp at hfs
+          cases hargs5 with
+          | nil =>
+            simp only [Option.some.injEq] at hfs; subst hfs
+            exact .cons h1 (.cons h2 (.cons h3 .nil))
+          | cons _ _ => simp at hfs
+        · simp only [hdw, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hfs ⊢
+          subst hfs; exact hargs
+      have hAsLen : As.length = op.srcArity w := by
+        have hEq : As.length = args.length := by
+          have go : ∀ {ss Xs}, RelSlotsS strict M p κ lpsOf S Ok ss Xs → Xs.length = ss.length := by
+            intro ss Xs h; induction ss generalizing Xs with
+            | nil => cases h; rfl
+            | cons _ _ ihs => cases h with | cons _ hr => exact congrArg (· + 1) (ihs hr)
+          exact go hargs
+        rw [hEq]; simpa [Program.headArity] using hlen
+      exact (H.words c w op thm hSc hres).2 φ ci ρ σ R As vs v hfind hfit hAsLen (hfa _ _ _ hvs hrelF) hwv
   | @array c op thm ls _ ci hSc hlv hres hfind hlps _ _ hOk =>
     -- F6a: extract type parameter slot and forced slots, then `ArrayFires`
     rw [IxCC.Src.fire_array] at hrun

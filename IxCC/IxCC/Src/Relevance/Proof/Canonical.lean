@@ -713,7 +713,9 @@ def ConstCanon (p : Program) (c : CId) (cr : ConstRel) : Prop :=
     (∀ op, p.table.resolveOf c = some (.prim op) →
       cr.result = .rel ∧ cr.params = List.replicate op.arity .rel) ∧
     (∀ w op thm, p.table.resolveOf c = some (.word w op thm) →
-      cr.result = .rel ∧ cr.params = List.replicate op.arity .rel)
+      cr.result = .rel ∧ cr.params =
+        if w == .w64 && op.isDivWide then [.rel, .rel, .rel, .proof .always]
+        else List.replicate op.arity .rel)
 
 /-- `c` is a constructor of two fields whose record drops field 1 at every instance
 (`dropsProofB`). -/
@@ -1009,7 +1011,8 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
         · exact List.all_eq_true.1 hzip (actual, (b, exp)) (mem_zip_of_getElem? ha hp)
         · cases res <;> simpa using hres
         · rw [hop] at hprim; simpa using hprim
-        · rw [hop] at hprim; simpa using hprim
+        · rw [hop] at hprim
+          cases w <;> cases op <;> simp [WordOp.isDivWide] at hprim ⊢ <;> exact hprim
     -- the constructor records
     · intro c kr hkr
       have hx := hctors (c, kr) (NatMap.mem_toList hkr)

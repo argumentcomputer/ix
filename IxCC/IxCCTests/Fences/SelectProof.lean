@@ -42,19 +42,19 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Placer.use_some' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Placer.use_some
 
-/-- info: 'IxCC.Xv.Placer.amode_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Placer.amode_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Placer.amode_some
 
-/-- info: 'IxCC.Xv.Placer.bound_free' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Placer.bound_free' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Placer.bound_free
 
-/-- info: 'IxCC.Xv.Placer.bound_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Placer.bound_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Placer.bound_some
 
-/-- info: 'IxCC.Xv.Placer.bounds_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Placer.bounds_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Placer.bounds_some
 
-/-- info: 'IxCC.Xv.placeParts_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.placeParts_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.placeParts_some
 
 /-- info: 'IxCC.Xv.loadValues_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -69,16 +69,16 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.guard_vals' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.guard_vals
 
-/-- info: 'IxCC.Xv.Bound.uses_regs_mem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Bound.uses_regs_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Bound.uses_regs_mem
 
-/-- info: 'IxCC.Xv.Bound.fixedUse?_fixed' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Bound.fixedUse?_fixed' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Bound.fixedUse?_fixed
 
-/-- info: 'IxCC.Xv.Bound.uses_regs_nodup' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Bound.uses_regs_nodup' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Bound.uses_regs_nodup
 
-/-- info: 'IxCC.Xv.uses_regs_nodup' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.uses_regs_nodup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.uses_regs_nodup
 
 /-- info: 'IxCC.Xv.scratch_no_rsp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -102,7 +102,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.execSeq_singleton' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.execSeq_singleton
 
-/-- info: 'IxCC.Xv.Amode.regs_length_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Amode.regs_length_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Amode.regs_length_le
 
 /-- info: 'IxCC.Xv.Amode.evalV_toMem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -171,7 +171,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.exec_movImm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.exec_movImm
 
-/-- info: 'IxCC.Xv.aluBind' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.aluBind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.aluBind
 
 /-- info: 'IxCC.Xv.exec_aluR' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -246,10 +246,10 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.test_restrict' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Xv.test_restrict
 
-/-- info: 'IxCC.Xv.jccTaken_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.jccTaken_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.jccTaken_eq
 
-/-- info: 'IxCC.Xv.Prod.bind' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Prod.bind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Prod.bind
 
 /-- info: 'IxCC.Xv.Prod.exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -258,13 +258,13 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.input_loads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.input_loads
 
-/-- info: 'IxCC.Xv.need_input_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.need_input_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.need_input_le
 
 /-- info: 'IxCC.Xv.parts2_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.parts2_run
 
-/-- info: 'IxCC.Xv.slotArgs_two' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.slotArgs_two' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.slotArgs_two
 
 /-- info: 'IxCC.Xv.bound_alu' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -273,10 +273,10 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.execJcc_prod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.execJcc_prod
 
-/-- info: 'IxCC.Xv.input_isSlot' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.input_isSlot' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.input_isSlot
 
-/-- info: 'IxCC.Xv.input_defs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.input_defs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.input_defs
 
 /-- info: 'IxCC.Xv.fused_prod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -306,10 +306,10 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.mergeWrite_wide' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.mergeWrite_wide
 
-/-- info: 'IxCC.Xv.Select.Proof.shiftCount_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.shiftCount_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.shiftCount_eq
 
-/-- info: 'IxCC.Xv.Select.Proof.masked_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.masked_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.masked_lt
 
 /-- info: 'IxCC.Xv.Select.Proof.mod64_of_lt' depends on axioms: [propext] -/
@@ -339,7 +339,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.rotateResult_wide' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.rotateResult_wide
 
-/-- info: 'IxCC.Xv.Select.Proof.xor_two_pow_of_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.xor_two_pow_of_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.xor_two_pow_of_lt
 
 /-- info: 'IxCC.Xv.Select.Proof.sext_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -354,13 +354,13 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.divRem_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.divRem_eq
 
-/-- info: 'IxCC.Xv.Select.Proof.truncate_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.truncate_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.truncate_zero
 
-/-- info: 'IxCC.Xv.Select.Proof.readLittle_bit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.readLittle_bit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.readLittle_bit
 
-/-- info: 'IxCC.Xv.Select.Proof.rangeAllowed_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.rangeAllowed_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.rangeAllowed_le
 
 /-- info: 'IxCC.Xv.Select.Proof.width_bytes_bits' does not depend on any axioms -/
@@ -405,13 +405,13 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.termsVal_scale' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.termsVal_scale
 
-/-- info: 'IxCC.Xv.Select.Proof.dispWord_add' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.dispWord_add' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.dispWord_add
 
-/-- info: 'IxCC.Xv.Select.Proof.dispWord_mul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.dispWord_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.dispWord_mul
 
-/-- info: 'IxCC.Xv.Select.Proof.dispWord_negWord' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.dispWord_negWord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.dispWord_negWord
 
 /-- info: 'IxCC.Xv.Select.Proof.linVal_add' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -441,7 +441,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.termsVal_filter_nonzero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.termsVal_filter_nonzero
 
-/-- info: 'IxCC.Xv.Select.Proof.dispWord_signed64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.dispWord_signed64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.dispWord_signed64
 
 /-- info: 'IxCC.Xv.Select.Proof.disp32_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -501,16 +501,16 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.linLow_ofAddr' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.linLow_ofAddr
 
-/-- info: 'IxCC.Xv.Select.Proof.linLow_rhsLin' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.linLow_rhsLin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.linLow_rhsLin
 
 /-- info: 'IxCC.Xv.Select.Proof.linLow_fold' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.linLow_fold
 
-/-- info: 'IxCC.Xv.Select.Proof.base_mem_regs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.base_mem_regs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.base_mem_regs
 
-/-- info: 'IxCC.Xv.Select.Proof.encodeTerms_regs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.encodeTerms_regs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.encodeTerms_regs
 
 /-- info: 'IxCC.Xv.Select.Proof.mergeStep_regs' depends on axioms: [propext, Quot.sound] -/
@@ -519,10 +519,10 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.foldl_merge_regs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.foldl_merge_regs
 
-/-- info: 'IxCC.Xv.Select.Proof.encode_regs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.encode_regs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.encode_regs
 
-/-- info: 'IxCC.Xv.Select.Proof.encode_low' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.encode_low' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.encode_low
 
 /-- info: 'IxCC.Xv.Select.Proof.evalV_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -675,13 +675,13 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.truncate_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.truncate_mul
 
-/-- info: 'IxCC.Xv.Select.Proof.truncate_and'' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.truncate_and'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.truncate_and'
 
-/-- info: 'IxCC.Xv.Select.Proof.truncate_or' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.truncate_or' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.truncate_or
 
-/-- info: 'IxCC.Xv.Select.Proof.truncate_xor' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.truncate_xor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.truncate_xor
 
 /-- info: 'IxCC.Xv.Select.Proof.alu_trunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -693,7 +693,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.mul_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.mul_congr
 
-/-- info: 'IxCC.Xv.Select.Proof.alu_comm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.alu_comm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.alu_comm
 
 /-- info: 'IxCC.Xv.Select.Proof.truncate_low' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -711,22 +711,22 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.narrow_cases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.narrow_cases
 
-/-- info: 'IxCC.Xv.Select.Proof.aluOf_mnemonic' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.aluOf_mnemonic' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.aluOf_mnemonic
 
-/-- info: 'IxCC.Xv.Select.Proof.aluOf_eval' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.aluOf_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.aluOf_eval
 
-/-- info: 'IxCC.Xv.Select.Proof.aluOf_sub' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.aluOf_sub' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.aluOf_sub
 
-/-- info: 'IxCC.Xv.Select.Proof.readsOf_nil' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.readsOf_nil' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.readsOf_nil
 
-/-- info: 'IxCC.Xv.Select.Proof.readsOf_cons' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.readsOf_cons' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.readsOf_cons
 
-/-- info: 'IxCC.Xv.Select.Proof.readsOf_append' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.readsOf_append' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.readsOf_append
 
 /-- info: 'IxCC.Xv.Select.Proof.Agree.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -783,7 +783,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.exec_truncTo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.exec_truncTo
 
-/-- info: 'IxCC.Xv.Select.Proof.readsOf_truncTo' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.readsOf_truncTo' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.readsOf_truncTo
 
 /-- info: 'IxCC.Xv.Select.Proof.argTrunc_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -852,7 +852,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.tz_flags' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.tz_flags
 
-/-- info: 'IxCC.Xv.Select.Proof.tz_comm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.tz_comm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.tz_comm
 
 /-- info: 'IxCC.Xv.Select.Proof.tz_trunc_left' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -864,7 +864,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.immFull?_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.immFull?_some
 
-/-- info: 'IxCC.Xv.Select.Proof.testWidth_w64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.testWidth_w64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.testWidth_w64
 
 /-- info: 'IxCC.Xv.Select.Proof.testImm_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -900,7 +900,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.signBit_lt' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.signBit_lt
 
-/-- info: 'IxCC.Xv.Select.Proof.norm_signBit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.norm_signBit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.norm_signBit
 
 /-- info: 'IxCC.Xv.Select.Proof.xor_signBit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -984,16 +984,16 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.selectMul_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectMul_ok
 
-/-- info: 'IxCC.Xv.Select.Proof.shiftOf_mnemonic' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.shiftOf_mnemonic' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.shiftOf_mnemonic
 
 /-- info: 'IxCC.Xv.Select.Proof.shift_lir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.shift_lir
 
-/-- info: 'IxCC.Xv.Select.Proof.shiftResult_count' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.shiftResult_count' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.shiftResult_count
 
-/-- info: 'IxCC.Xv.Select.Proof.shiftCount_masked' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.shiftCount_masked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.shiftCount_masked
 
 /-- info: 'IxCC.Xv.Select.Proof.shiftResult_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1014,13 +1014,13 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.selectShift_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectShift_ok
 
-/-- info: 'IxCC.Xv.Select.Proof.rotateOf_mnemonic' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.rotateOf_mnemonic' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.rotateOf_mnemonic
 
 /-- info: 'IxCC.Xv.Select.Proof.rotate_lir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.rotate_lir
 
-/-- info: 'IxCC.Xv.Select.Proof.rotateResult_mod' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.rotateResult_mod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.rotateResult_mod
 
 /-- info: 'IxCC.Xv.Select.Proof.rotateCount_mod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1056,7 +1056,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.byte_trunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.byte_trunc
 
-/-- info: 'IxCC.Xv.Select.Proof.writeLittle_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.writeLittle_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.writeLittle_congr
 
 /-- info: 'IxCC.Xv.Select.Proof.write?_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1092,7 +1092,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.edgeArgs_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.edgeArgs_spec
 
-/-- info: 'IxCC.Xv.Select.Proof.ovf_eval' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.ovf_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.ovf_eval
 
 /-- info: 'IxCC.Xv.Select.Proof.ovf_carry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1143,7 +1143,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.defSites_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.defSites_unique
 
-/-- info: 'IxCC.Xv.Select.Proof.mem_effectSites' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.mem_effectSites' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.mem_effectSites
 
 /-- info: 'IxCC.Xv.Select.Proof.exec_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1158,19 +1158,19 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.Rhs.eval_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.Rhs.eval_congr
 
-/-- info: 'IxCC.Xv.Select.Proof.window_succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.window_succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.window_succ
 
-/-- info: 'IxCC.Xv.Select.Proof.window_ne_nil' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.window_ne_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.window_ne_nil
 
 /-- info: 'IxCC.Xv.Select.Proof.stableFrom_snoc' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.stableFrom_snoc
 
-/-- info: 'IxCC.Xv.Select.Proof.all_avoid' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.all_avoid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.all_avoid
 
-/-- info: 'IxCC.Xv.Select.Proof.stableFrom_single' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.stableFrom_single' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.stableFrom_single
 
 /-- info: 'IxCC.Xv.Select.Proof.PendInv.zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1209,7 +1209,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.selectStmt_ext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectStmt_ext
 
-/-- info: 'IxCC.Xv.Select.Proof.zipIdx_take_succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.zipIdx_take_succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.zipIdx_take_succ
 
 /-- info: 'IxCC.Xv.Select.Proof.selectStmts_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1233,10 +1233,10 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.foldl_blocks_mem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.foldl_blocks_mem
 
-/-- info: 'IxCC.Xv.Select.Proof.maxVReg_params' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.maxVReg_params' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.maxVReg_params
 
-/-- info: 'IxCC.Xv.Select.Proof.maxVReg_block' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.maxVReg_block' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.maxVReg_block
 
 /-- info: 'IxCC.Xv.Select.Proof.ctxLow_block' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1275,25 +1275,25 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.xv_step_term' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.xv_step_term
 
-/-- info: 'IxCC.Xv.Select.Proof.off_succ' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.off_succ' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.off_succ
 
-/-- info: 'IxCC.Xv.Select.Proof.body_split' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.body_split' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.body_split
 
 /-- info: 'IxCC.Xv.Select.Proof.off_len' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.off_len
 
-/-- info: 'IxCC.Xv.Select.Proof.avoids_body' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.avoids_body' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.avoids_body
 
-/-- info: 'IxCC.Xv.Select.Proof.avoids_term' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.avoids_term' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.avoids_term
 
 /-- info: 'IxCC.Xv.Select.Proof.EnvRel.agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.EnvRel.agree
 
-/-- info: 'IxCC.Xv.Select.Proof.readsOf_avoid' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.readsOf_avoid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.readsOf_avoid
 
 /-- info: 'IxCC.Xv.Select.Proof.bindParams_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1326,16 +1326,16 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Select.Proof.entry_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.entry_rel
 
-/-- info: 'IxCC.Xv.Select.Proof.stmt_low' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.stmt_low' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.stmt_low
 
-/-- info: 'IxCC.Xv.Select.Proof.term_low' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.term_low' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.term_low
 
-/-- info: 'IxCC.Xv.Select.Proof.params_low' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Select.Proof.params_low' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.params_low
 
-/-- info: 'IxCC.Xv.Select.Proof.consumed_dead' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.consumed_dead' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.consumed_dead
 
 /-- info: 'IxCC.Xv.Select.Proof.stmt_next' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1397,13 +1397,13 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.parts3_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.parts3_run
 
-/-- info: 'IxCC.Xv.adcFlags_carry64' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.adcFlags_carry64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.adcFlags_carry64
 
-/-- info: 'IxCC.Xv.sbbFlags_carry64' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.sbbFlags_carry64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.sbbFlags_carry64
 
-/-- info: 'IxCC.Xv.ite_and_255' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.ite_and_255' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.ite_and_255
 
 /-- info: 'IxCC.Xv.exec_chainCarry' depends on axioms: [propext, Classical.choice, Quot.sound] -/

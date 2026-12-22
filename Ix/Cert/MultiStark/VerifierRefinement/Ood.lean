@@ -1,5 +1,7 @@
 import Ix.Cert.MultiStark.VerifierRefinement.Basic
 
+set_option maxRecDepth 8000
+
 /-! # Endpoint 1 Verifier Refinement, Part 2: circuit OOD AIR / LogUp / quotient
 
 `checkCircuitOod` (the executable per-circuit OOD check of
@@ -1762,6 +1764,111 @@ theorem recombineQuotient?_refines (rawRow : Array EF) (expectedSlices : Nat) (z
       rw [← hmap, hgo (List.range expectedSlices) (GoldilocksExt3.zero, GoldilocksExt3.one) stF hf]
       rfl
 
+private theorem circuitOk_eval_abstract {F EF : Type} [FieldOps F] [FieldOps EF]
+    [TwoAdicOps F] [ExtensionOps F EF]
+    (c : CertiFri.Stark.Circuit F) (logDeg : Nat)
+    (beta gamma accPrev accNext alpha zeta : EF)
+    (prepArr mainArr s2Arr : Array (Array EF)) (quotRow : Array EF)
+    (prepCur prepNext mainCur mainNext s2Cur s2Next vals : Array EF)
+    (isFirst isLast isTrans invVan comp quot : EF)
+    (hprep0 : prepArr.getD 0 #[] = prepCur) (hprep1 : prepArr.getD 1 #[] = prepNext)
+    (hm0 : mainArr.getD 0 #[] = mainCur) (hm1 : mainArr.getD 1 #[] = mainNext)
+    (hs0 : s2Arr.getD 0 #[] = s2Cur) (hs1 : s2Arr.getD 1 #[] = s2Next)
+    (hsf : (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isFirstRow = isFirst)
+    (hsl : (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isLastRow = isLast)
+    (hst : (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isTransition = isTrans)
+    (hsi : (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).invVanishing = invVan)
+    (hsw : c.graph.sweep
+      { preprocessed := prepCur, preprocessedNext := prepNext,
+        main := mainCur, mainNext := mainNext, stage2 := s2Cur, stage2Next := s2Next,
+        publics := CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext,
+        isFirstRow := isFirst, isLastRow := isLast, isTransition := isTrans } = vals)
+    (hcomp :
+      (c.graph.constraintValues vals ++
+        CertiFri.Stark.logupConstraintValues F c.graph.lookups vals s2Cur s2Next
+          (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext)
+          (Array.ofFn (n := ExtensionOps.degree (F := F) (EF := EF)) fun j =>
+            ((CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (3 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0 -
+              (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (2 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0) *
+              ExtensionOps.embed
+                (CertiFri.fieldOfNat (2 ^ logDeg) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹)
+          isLast c.lookupGroupSize).foldl
+        (fun folded v => folded * alpha + v) 0 = comp)
+    (hq : CertiFri.Stark.quotientValue (F := F) c.quotientDegree
+      (CertiFri.fieldPowTwo zeta logDeg) quotRow = quot) :
+    CertiFri.Stark.circuitOk c logDeg beta gamma accPrev accNext alpha zeta
+      prepArr mainArr s2Arr quotRow = (comp * invVan == quot) := by
+  unfold CertiFri.Stark.circuitOk
+  rw [hprep0, hprep1, hm0, hm1, hs0, hs1]
+  dsimp only
+  rw [hsf, hsl, hst, hsw, hcomp, hsi, hq]
+
+private theorem checkCircuitOod_true_inv (c : SysCircuit) (logDeg : Nat)
+    (prepCur prepNext mainCur mainNext s2Cur s2Next quotRow : Array EF)
+    (beta gamma accPrev accNext alpha zeta : EF)
+    (h : checkCircuitOod c logDeg prepCur prepNext mainCur mainNext s2Cur s2Next quotRow
+      beta gamma accPrev accNext alpha zeta = true) :
+    ∃ (isFirst isLast isTrans invVan : EF) (vals : Array EF) (comp quot : EF),
+      traceSelectors? zeta logDeg = some (isFirst, isLast, isTrans, invVan) ∧
+      sweepGraph? c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
+        #[GoldilocksExt3.embed beta.c0, GoldilocksExt3.embed beta.c1, GoldilocksExt3.embed beta.c2,
+          GoldilocksExt3.embed gamma.c0, GoldilocksExt3.embed gamma.c1, GoldilocksExt3.embed gamma.c2,
+          GoldilocksExt3.embed accPrev.c0, GoldilocksExt3.embed accPrev.c1, GoldilocksExt3.embed accPrev.c2,
+          GoldilocksExt3.embed accNext.c0, GoldilocksExt3.embed accNext.c1, GoldilocksExt3.embed accNext.c2]
+        isFirst isLast isTrans = some vals ∧
+      oodComposition? c vals s2Cur s2Next beta gamma accPrev accNext isLast alpha
+        ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator logDeg)).inv = some comp ∧
+      recombineQuotient? quotRow c.quotientDegree (efPow2 zeta logDeg) = some quot ∧
+      (comp.mul invVan == quot) = true := by
+  have h_abs : ∀ {p : Prop} [Decidable p] {b : Bool}, (if p then false else b) = true → b = true := by
+    intro p _ b hh
+    by_cases hp : p
+    · rw [ite_eq_left hp] at hh; exact absurd hh Bool.false_ne_true
+    · rw [ite_eq_right hp] at hh; exact hh
+  have h_opt_all : ∀ (P : EF → EF → EF → Bool) (F_s : Option (EF × EF × EF × EF))
+      (F_w : EF → EF → EF → Option (Array EF))
+      (F_o : Array EF → EF → Option EF)
+      (F_q : Option EF),
+      (match F_s with
+        | none => false
+        | some (isFirst, isLast, isTrans, invVan) =>
+          match F_w isFirst isLast isTrans with
+          | none => false
+          | some vals =>
+            match F_o vals isLast with
+            | none => false
+            | some comp =>
+              match F_q with
+              | none => false
+              | some quot => P comp invVan quot) = true →
+      ∃ isFirst isLast isTrans invVan vals comp quot,
+        F_s = some (isFirst, isLast, isTrans, invVan) ∧
+        F_w isFirst isLast isTrans = some vals ∧
+        F_o vals isLast = some comp ∧
+        F_q = some quot ∧
+        P comp invVan quot = true := by
+    intro P F_s F_w F_o F_q hh
+    cases F_s with
+    | none => exact absurd hh Bool.false_ne_true
+    | some s =>
+      rcases s with ⟨isFirst, isLast, isTrans, invVan⟩
+      cases h1 : F_w isFirst isLast isTrans with
+      | none => simp only [h1] at hh; exact absurd hh Bool.false_ne_true
+      | some vals =>
+        simp only [h1] at hh
+        cases h2 : F_o vals isLast with
+        | none => simp only [h2] at hh; exact absurd hh Bool.false_ne_true
+        | some comp =>
+          simp only [h2] at hh
+          cases F_q with
+          | none => exact absurd hh Bool.false_ne_true
+          | some quot =>
+            exact ⟨isFirst, isLast, isTrans, invVan, vals, comp, quot, rfl, h1, h2, rfl, hh⟩
+  unfold checkCircuitOod at h
+  exact h_opt_all (fun a b d => a.mul b == d) _ _ _ _ (h_abs (h_abs (h_abs (h_abs (h_abs h)))))
+
 /-- **`checkCircuitOod` refines `CertiFri.Stark.circuitOk`** (and certifies `ζ^(2^logDeg) ≠ 1`). -/
 theorem checkCircuitOod_refines_circuitOk (c : SysCircuit) (logDeg : Nat)
     (prepCur prepNext mainCur mainNext s2Cur s2Next quotRow : Array EF)
@@ -1776,94 +1883,56 @@ theorem checkCircuitOod_refines_circuitOk (c : SysCircuit) (logDeg : Nat)
     !(CertiFri.fieldPowTwo zeta logDeg == 1) = true ∧
       CertiFri.Stark.circuitOk c.toCertiFri logDeg beta gamma accPrev accNext alpha zeta
         prepArr mainArr s2Arr quotRow = true := by
-  unfold checkCircuitOod at h
-  dsimp only at h
-  by_cases h1 : logDeg ≥ 32
-  · simp [h1] at h
-  simp only [h1, ↓reduceIte] at h
-  by_cases h2 : (c.preprocessedHeight != 0 && (1 <<< logDeg != c.preprocessedHeight)) = true
-  · simp [h2] at h
-  simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h3 : (mainCur.size != c.mainWidth || mainNext.size != c.mainWidth) = true
-  · simp [h3] at h
-  simp only [h3, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h4 : (s2Cur.size != c.stage2Width || s2Next.size != c.stage2Width) = true
-  · simp [h4] at h
-  simp only [h4, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h5 : (prepCur.size != c.preprocessedWidth || prepNext.size != c.preprocessedWidth) = true
-  · simp [h5] at h
-  simp only [h5, Bool.false_eq_true, ↓reduceIte] at h
-  cases hsel : traceSelectors? zeta logDeg with
-  | none => simp [hsel] at h
-  | some sels =>
-    obtain ⟨isFirst, isLast, isTrans, invVan⟩ := sels
-    rw [hsel] at h
-    dsimp only at h
-    obtain ⟨_, hne1, hsf, hsl, hst, hsi⟩ := traceSelectors?_refines hsel
-    cases hsw : sweepGraph? c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
-        #[GoldilocksExt3.embed beta.c0, GoldilocksExt3.embed beta.c1, GoldilocksExt3.embed beta.c2,
-          GoldilocksExt3.embed gamma.c0, GoldilocksExt3.embed gamma.c1, GoldilocksExt3.embed gamma.c2,
-          GoldilocksExt3.embed accPrev.c0, GoldilocksExt3.embed accPrev.c1, GoldilocksExt3.embed accPrev.c2,
-          GoldilocksExt3.embed accNext.c0, GoldilocksExt3.embed accNext.c1, GoldilocksExt3.embed accNext.c2]
-        isFirst isLast isTrans with
-    | none => rw [hsw] at h; cases h
-    | some vals =>
-      rw [hsw] at h
-      dsimp only at h
-      cases hood : oodComposition? c vals s2Cur s2Next beta gamma accPrev accNext isLast alpha
-          ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator logDeg)).inv with
-      | none => rw [hood] at h; cases h
-      | some comp =>
-        rw [hood] at h
-        dsimp only at h
-        cases hq : recombineQuotient? quotRow c.quotientDegree (efPow2 zeta logDeg) with
-        | none => rw [hq] at h; cases h
-        | some quot =>
-          rw [hq] at h
-          dsimp only at h
-          refine ⟨hne1, ?_⟩
-          unfold CertiFri.Stark.circuitOk
-          have hsw_ref := sweepGraph?_refines c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
-            (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext) isFirst isLast isTrans hsw
-          have hpow : (1 <<< logDeg : Nat) = 2 ^ logDeg := by
-            rw [Nat.shiftLeft_eq, Nat.one_mul]
-          have hinj_eq :
-              ((CertiFri.fieldOfNat (2 ^ logDeg) : F) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹ =
-              ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator (F := F) logDeg)).inv := by
-            rw [hpow, goldilocks_fieldOfNat_eq_ofNat]; rfl
-          have hood_ref := oodComposition?_refines c vals s2Cur s2Next beta gamma accPrev accNext
-            isLast alpha _ hood
-          have hq_ref := recombineQuotient?_refines quotRow c.quotientDegree (efPow2 zeta logDeg) hq
-          dsimp only at hsw_ref hood_ref ⊢
-          rw [hprep0, hprep1, hm0, hm1, hs0, hs1]
-          have hview_sweep : c.toCertiFri.graph.sweep
-              { preprocessed := prepCur, preprocessedNext := prepNext,
-                main := mainCur, mainNext := mainNext,
-                stage2 := s2Cur, stage2Next := s2Next,
-                publics := CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext,
-                isFirstRow := (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isFirstRow,
-                isLastRow := (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isLastRow,
-                isTransition := (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isTransition } = vals := by
-            rw [← hsf, ← hsl, ← hst]
-            unfold CertiFri.Stark.Graph.sweep SysCircuit.toCertiFri
-            dsimp only
-            exact hsw_ref.symm
-          rw [hview_sweep, hinj_eq, ← hsl]
-          have hcomp_eq : (c.toCertiFri.graph.constraintValues vals ++
-              CertiFri.Stark.logupConstraintValues F c.toCertiFri.graph.lookups vals
-                s2Cur s2Next
-                (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext)
-                (Array.ofFn (n := ExtensionOps.degree (F := F) (EF := EF)) fun j =>
-                  ((CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
-                      (3 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0 -
-                    (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
-                      (2 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0) *
-                    ExtensionOps.embed ((Goldilocks.ofNat (1 <<< logDeg)).mul
-                      (TwoAdicOps.twoAdicGenerator logDeg)).inv)
-                isLast c.toCertiFri.lookupGroupSize).foldl
-              (fun folded v => folded * alpha + v) 0 = comp := hood_ref.symm
-          rw [hcomp_eq, ← hsi, sysCircuit_toCertiFri_quotientDegree, ← efPow2_eq_fieldPowTwo, ← hq_ref]
-          exact h
+  have h_inv := checkCircuitOod_true_inv c logDeg prepCur prepNext mainCur mainNext s2Cur s2Next quotRow beta gamma accPrev accNext alpha zeta h
+  obtain ⟨isFirst, isLast, isTrans, invVan, vals, comp, quot, hsel, hsw, hood, hq, heq⟩ := h_inv
+  obtain ⟨_, hne1, hsf, hsl, hst, hsi⟩ := traceSelectors?_refines hsel
+  have hsw_ref := sweepGraph?_refines c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
+    (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext) isFirst isLast isTrans hsw
+  have hpow : (1 <<< logDeg : Nat) = 2 ^ logDeg := by
+    rw [Nat.shiftLeft_eq, Nat.one_mul]
+  have hinj_eq :
+      ((CertiFri.fieldOfNat (2 ^ logDeg) : F) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹ =
+      ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator (F := F) logDeg)).inv := by
+    rw [hpow, goldilocks_fieldOfNat_eq_ofNat]; rfl
+  have hood_ref := oodComposition?_refines c vals s2Cur s2Next beta gamma accPrev accNext
+    isLast alpha _ hood
+  have hq_ref := recombineQuotient?_refines quotRow c.quotientDegree (efPow2 zeta logDeg) hq
+  dsimp only at hsw_ref hood_ref
+  have hsw_arg : c.toCertiFri.graph.sweep
+      { preprocessed := prepCur, preprocessedNext := prepNext,
+        main := mainCur, mainNext := mainNext, stage2 := s2Cur, stage2Next := s2Next,
+        publics := CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext,
+        isFirstRow := isFirst, isLastRow := isLast, isTransition := isTrans } = vals := by
+    unfold CertiFri.Stark.Graph.sweep SysCircuit.toCertiFri
+    dsimp only
+    exact hsw_ref.symm
+  have hcomp_arg :
+      (c.toCertiFri.graph.constraintValues vals ++
+        CertiFri.Stark.logupConstraintValues F c.toCertiFri.graph.lookups vals s2Cur s2Next
+          (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext)
+          (Array.ofFn (n := ExtensionOps.degree (F := F) (EF := EF)) fun j =>
+            ((CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (3 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0 -
+              (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (2 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0) *
+              ExtensionOps.embed
+                (CertiFri.fieldOfNat (2 ^ logDeg) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹)
+          isLast c.toCertiFri.lookupGroupSize).foldl
+        (fun folded v => folded * alpha + v) 0 = comp := by
+    rw [hinj_eq]
+    exact hood_ref.symm
+  have hq_arg :
+      CertiFri.Stark.quotientValue (F := F) c.toCertiFri.quotientDegree
+        (CertiFri.fieldPowTwo zeta logDeg) quotRow = quot := by
+    rw [sysCircuit_toCertiFri_quotientDegree, ← efPow2_eq_fieldPowTwo]
+    exact hq_ref.symm
+  refine ⟨hne1, ?_⟩
+  have h0 := circuitOk_eval_abstract (F := F) (EF := EF) c.toCertiFri logDeg
+    beta gamma accPrev accNext alpha zeta prepArr mainArr s2Arr quotRow
+    prepCur prepNext mainCur mainNext s2Cur s2Next vals isFirst isLast isTrans invVan comp quot
+    hprep0 hprep1 hm0 hm1 hs0 hs1 hsf.symm hsl.symm hst.symm hsi.symm
+    hsw_arg hcomp_arg hq_arg
+  exact h0.trans heq
 
 end CircuitOodRefinement
 

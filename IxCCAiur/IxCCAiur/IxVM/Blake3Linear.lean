@@ -808,7 +808,7 @@ theorem finishFinalBlock_eq (m : Blake3.Pure.Block) (len blockNo chunkCounter : 
     rw [compressNat_eq_compress, hflagsRoot]
     rfl
   | cons left rest =>
-    rw [List.map_cons, finishFinalBlock, compressNat_eq_compress, hflags]
+    simp only [List.map_cons, finishFinalBlock, compressNat_eq_compress, hflags]
     exact finalizeStack_eq_outputRootCV rest lastOut left
 
 /-- Binary-tree stack invariant: `outputs` decomposes into power-of-two subtrees matching

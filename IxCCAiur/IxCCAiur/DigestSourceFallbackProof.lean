@@ -1,5 +1,6 @@
 import IxCCAiur.BytesPrimLink
 import IxCCAiur.IxVM.WireLift
+import Batteries.Tactic.OpenPrivate
 
 /-! # The checked Lean alternatives to the two digest stream intrinsics
 
@@ -123,17 +124,17 @@ theorem parse_payload_of_accepts {src : Src.Program} {fd : Fir.Fun} {op : BytesP
   · exact ⟨_, _, rfl, rfl, parseAddrWords_prependDigestWords hd .nil⟩
   · exact ⟨_, _, rfl, rfl, parseAddrWords_prependDigestWords hd tail⟩
 
-/-- info: 'IxCC.AiurBackend.BytesPrimLink.source_and_pin_of_accepts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BytesPrimLink.source_and_pin_of_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms source_and_pin_of_accepts
-/-- info: 'IxCC.AiurBackend.BytesPrimLink.lower_keeps_unsupported_source' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BytesPrimLink.lower_keeps_unsupported_source' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lower_keeps_unsupported_source
-/-- info: 'IxCC.AiurBackend.BytesPrimLink.parse_payload_of_accepts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BytesPrimLink.parse_payload_of_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms parse_payload_of_accepts
 
-/-- info: 'IxCC.AiurBackend.BytesPrimLink.unsupported_is_not_resolved' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BytesPrimLink.unsupported_is_not_resolved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms unsupported_is_not_resolved
 

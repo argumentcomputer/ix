@@ -60,7 +60,7 @@ theorem Sound.mono {first second : Ixon.Expr → α → Prop} {cache : ExprCache
 theorem ingestExpr_hit (limits : Limits) (context : ShareCtx) (depth : Nat) (source : Ixon.Expr)
     (before : IngestState) (id : Nat) (found : before.ptrCache.get? (exprKey source) = some id) :
     (ingestExpr limits context depth source).run before = .ok (id, before) := by
-  rw [ingestExpr]
+  rw [ingestExpr.eq_def]
   simp only [StateT.run_bind, StateT.run_get, pure_bind]
   rw [found]
   rfl

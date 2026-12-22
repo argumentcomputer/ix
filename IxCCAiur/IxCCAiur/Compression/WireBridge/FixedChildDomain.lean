@@ -113,7 +113,7 @@ theorem restDerivedBQ_strong_of_log23 {kb pb : ByteArray} {k : Key}
   exact restDerivedBQ_strong_of_domain hweak
     (batchQuotientDomainOk_of_logCap hk hkey (by omega) hdeg)
 
-/-- info: 'WireBridge.restDerivedBQ_strong_of_domain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.restDerivedBQ_strong_of_domain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.restDerivedBQ_strong_of_domain
 

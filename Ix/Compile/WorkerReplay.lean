@@ -161,7 +161,7 @@ Every failure or mismatch reruns the original worker against this wave. -/
 def checkedOutcome (input : FixedInput) (actual : CompileEnv) (key : Ix.Name)
     (members : Ix.Set Ix.Name) (candidate : Candidate input) : AuxBlockOutcome :=
   letI : DecidableEq (Ix.Set Ix.Name) := fun left right =>
-    withPtrEqDecEq left right (fun _ => memberSetDec left right)
+    withPtrEqDecEq (fun _ _ k _ => k ()) (fun _ _ _ _ => rfl) left right (fun _ => memberSetDec left right)
   if candidate.key = key then
     if candidate.members = members then
       match candidate.compiled with

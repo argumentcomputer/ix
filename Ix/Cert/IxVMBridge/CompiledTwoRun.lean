@@ -5,6 +5,7 @@ import Ix.Cert.Aggr.RecursionPcdIx
 import Aiur.Optimized.Depth.Grouped
 
 set_option autoImplicit false
+set_option maxRecDepth 4000
 
 /-! # Probabilistic Single-Run, Two-Run, and `VmChildStatement` Bridge for Compiled IxVM
 

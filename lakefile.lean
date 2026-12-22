@@ -43,6 +43,7 @@ def ixckConfig : Lean.NameMap String := Id.run do
 
 package ix where
   version := v!"0.5.0"
+  allowNonModules := true
   moreLeancArgs := optLeancArgs
   -- CUDA builds load their shared libraries from `.lake/build/lib`. Those
   -- resolve libc against the running system, whose glibc can be newer than
@@ -59,24 +60,26 @@ require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "64a17ec8d298f210850c74394c3092d85d00b8f4"
+  "https://github.com/argumentcomputer/CertiFRI" @ "3664b328978e295f2b909f39a61b449cbef6f2d8"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "64a17ec8d298f210850c74394c3092d85d00b8f4" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "3664b328978e295f2b909f39a61b449cbef6f2d8" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
 
 /- The pinned package supplies the pure Lean hash and host C/Rust
 accelerators. -/
-require Blake3 from git
-  "https://github.com/argumentcomputer/Blake3.lean" @ "3f8b805614a0bae1c033469ff893a8f0ee85f601"
+require Blake3 from "vendor/Blake3"
 
 require Cli from git
-  "https://github.com/leanprover/lean4-cli" @ "v4.34.0"
+  "https://github.com/leanprover/lean4-cli" @ "v4.37.0"
 
 require batteries from git
-  "https://github.com/leanprover-community/batteries" @ "v4.34.0"
+  "https://github.com/leanprover-community/batteries" @ "v4.37.0"
+
+require «batteries-recycling» from git
+  "https://github.com/leanprover-community/batteries-recycling" @ "966bfe1e564821a4681a8cdf4573efdd074b8b63"
 
 require «ix-ck» from "IxCK" with ixckConfig
 

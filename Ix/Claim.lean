@@ -14,6 +14,8 @@
 module
 public import Ix.Ixon
 public import Ix.ElabClaimTypes
+public import Ix.TagRegistry
+public import Ix.Address.Pure
 import all IxCK.Ixon.Codec
 
 public section
@@ -1778,6 +1780,7 @@ private theorem roundTrips_array {p : α → PutM Unit} {g : GetM α} {P : α �
     rw [hfor]
     simpa [Array.toArray_toList] using hr
 
+set_option maxHeartbeats 400000 in
 private theorem revealFieldModes_roundTrips (ms : Array FieldMode) (hsize : ms.size < UInt64.size) :
     RoundTrips (putRevealFieldModes ms) getRevealFieldModes ms := by
   have hLen : ∀ l : List FieldMode,
@@ -2583,5 +2586,380 @@ def de (bytes : ByteArray) : Except String Proof := runGetExact get bytes
 end Proof
 
 end Ixon
+
+/-! ## `Ix 1.0` Claims (`[tag: TagN(4)] [0x01, 0x00] [validator: TagN(0)]`) -/
+
+namespace Ix.ClaimV1
+
+open Ixon
+
+/-- Read-only legacy `v0.5` claim decoder for archive verification and migration. -/
+def deV05ReadOnly (bytes : ByteArray) : Except String Ix.Claim :=
+  Ix.Claim.de bytes
+
+private def putAddrV1 (a : AddressV1) : PutM Unit := putBytes a.hash
+
+private def getAddrV1 : GetM AddressV1 := do
+  let bs ← getBytes 64
+  pure ⟨bs⟩
+
+private def putOptAddrV1 : Option AddressV1 → PutM Unit
+  | none => putU8 0x00
+  | some a => do putU8 0x01; putAddrV1 a
+
+private def getOptAddrV1 : GetM (Option AddressV1) := do
+  match (← getU8) with
+  | 0x00 => return none
+  | 0x01 => return some (← getAddrV1)
+  | b => throw s!"ClaimV1.getOptAddrV1: invalid tag {b}"
+
+private def getBoolV1 : GetM Bool := do
+  match (← getU8) with
+  | 0 => return false
+  | 1 => return true
+  | v => throw s!"ClaimV1: invalid bool byte {v}"
+
+private def getTagN0V1 : GetM UInt64 := return (← getTagN 0).value
+
+private def requireMaskV1 (mask : UInt64) (width : Nat) : GetM Unit :=
+  unless mask.toNat < 2 ^ width do
+    throw s!"ClaimV1: reveal mask {mask} sets bits beyond {width} fields"
+
+private def computeMaskV1 (flags : List Bool) : UInt64 := Id.run do
+  let mut mask : UInt64 := 0
+  let mut i : UInt64 := 0
+  for f in flags do
+    if f then mask := mask ||| (1 <<< i)
+    i := i + 1
+  return mask
+
+private def putDefKindV1 : DefKind → PutM Unit
+  | .defn => putU8 0 | .opaq => putU8 1 | .thm => putU8 2
+
+private def getDefKindV1 : GetM DefKind := do
+  match (← getU8) with
+  | 0 => return .defn | 1 => return .opaq | 2 => return .thm
+  | v => throw s!"ClaimV1: invalid DefKind {v}"
+
+private def putDefSafetyV1 : DefinitionSafety → PutM Unit
+  | .unsaf => putU8 0 | .safe => putU8 1 | .part => putU8 2
+
+private def getDefSafetyV1 : GetM DefinitionSafety := do
+  match (← getU8) with
+  | 0 => return .unsaf | 1 => return .safe | 2 => return .part
+  | v => throw s!"ClaimV1: invalid DefinitionSafety {v}"
+
+private def putQuotKindV1 : QuotKind → PutM Unit
+  | .type => putU8 0 | .ctor => putU8 1 | .lift => putU8 2 | .ind => putU8 3
+
+private def getQuotKindV1 : GetM QuotKind := do
+  match (← getU8) with
+  | 0 => return .type | 1 => return .ctor | 2 => return .lift | 3 => return .ind
+  | v => throw s!"ClaimV1: invalid QuotKind {v}"
+
+private def putDefAssertsV1 (a : DefAsserts) : PutM Unit := do
+  putU8 a.toCode
+  putDefAssertsExt a
+
+private def getDefAssertsV1 : GetM DefAsserts := do
+  let v ← getU8
+  let ext ← getDefAssertsExt v
+  match DefAsserts.ofCodes? v ext with
+  | some a => return a
+  | none => throw s!"ClaimV1: invalid DefAsserts ({v}, {ext})"
+
+/-- Revealed fields of a `ConstantInfo` behind an `Ix 1.0` `CommV1`. -/
+inductive RevealConstantInfoV1 where
+  | defn (kind : Option DefKind) (safety : Option DefinitionSafety)
+         (lvls : Option UInt64) (typ : Option AddressV1) (value : Option AddressV1)
+         (asserts : Option DefAsserts)
+  | axio (isUnsafe : Option Bool) (lvls : Option UInt64) (typ : Option AddressV1)
+  | quot (kind : Option QuotKind) (lvls : Option UInt64) (typ : Option AddressV1)
+  | cPrj (idx : Option UInt64) (cidx : Option UInt64) (block : Option AddressV1)
+  | rPrj (idx : Option UInt64) (block : Option AddressV1)
+  | iPrj (idx : Option UInt64) (block : Option AddressV1)
+  | dPrj (idx : Option UInt64) (block : Option AddressV1)
+  deriving BEq, Repr, Inhabited
+
+def RevealConstantInfoV1.put : RevealConstantInfoV1 → PutM Unit
+  | .defn kind safety lvls typ value asserts => do
+    putU8 0
+    putTagN 0 0 (computeMaskV1 [kind.isSome, safety.isSome, lvls.isSome, typ.isSome, value.isSome, asserts.isSome])
+    match kind with | some k => putDefKindV1 k | none => pure ()
+    match safety with | some s => putDefSafetyV1 s | none => pure ()
+    match lvls with | some n => putTagN 0 0 n | none => pure ()
+    match typ with | some a => putAddrV1 a | none => pure ()
+    match value with | some a => putAddrV1 a | none => pure ()
+    match asserts with | some a => putDefAssertsV1 a | none => pure ()
+  | .axio isUnsafe lvls typ => do
+    putU8 2
+    putTagN 0 0 (computeMaskV1 [isUnsafe.isSome, lvls.isSome, typ.isSome])
+    match isUnsafe with | some b => putU8 (if b then 1 else 0) | none => pure ()
+    match lvls with | some n => putTagN 0 0 n | none => pure ()
+    match typ with | some a => putAddrV1 a | none => pure ()
+  | .quot kind lvls typ => do
+    putU8 3
+    putTagN 0 0 (computeMaskV1 [kind.isSome, lvls.isSome, typ.isSome])
+    match kind with | some k => putQuotKindV1 k | none => pure ()
+    match lvls with | some n => putTagN 0 0 n | none => pure ()
+    match typ with | some a => putAddrV1 a | none => pure ()
+  | .cPrj idx cidx block => do
+    putU8 4
+    putTagN 0 0 (computeMaskV1 [idx.isSome, cidx.isSome, block.isSome])
+    match idx with | some n => putTagN 0 0 n | none => pure ()
+    match cidx with | some n => putTagN 0 0 n | none => pure ()
+    match block with | some a => putAddrV1 a | none => pure ()
+  | .rPrj idx block => do
+    putU8 5
+    putTagN 0 0 (computeMaskV1 [idx.isSome, block.isSome])
+    match idx with | some n => putTagN 0 0 n | none => pure ()
+    match block with | some a => putAddrV1 a | none => pure ()
+  | .iPrj idx block => do
+    putU8 6
+    putTagN 0 0 (computeMaskV1 [idx.isSome, block.isSome])
+    match idx with | some n => putTagN 0 0 n | none => pure ()
+    match block with | some a => putAddrV1 a | none => pure ()
+  | .dPrj idx block => do
+    putU8 7
+    putTagN 0 0 (computeMaskV1 [idx.isSome, block.isSome])
+    match idx with | some n => putTagN 0 0 n | none => pure ()
+    match block with | some a => putAddrV1 a | none => pure ()
+
+def RevealConstantInfoV1.get : GetM RevealConstantInfoV1 := do
+  let variant ← getU8
+  let mask ← getTagN0V1
+  match variant with
+  | 0 => do
+    requireMaskV1 mask 6
+    let kind ← if mask &&& 1 != 0 then some <$> getDefKindV1 else pure none
+    let safety ← if mask &&& 2 != 0 then some <$> getDefSafetyV1 else pure none
+    let lvls ← if mask &&& 4 != 0 then some <$> getTagN0V1 else pure none
+    let typ ← if mask &&& 8 != 0 then some <$> getAddrV1 else pure none
+    let value ← if mask &&& 16 != 0 then some <$> getAddrV1 else pure none
+    let asserts ← if mask &&& 32 != 0 then some <$> getDefAssertsV1 else pure none
+    return .defn kind safety lvls typ value asserts
+  | 2 => do
+    requireMaskV1 mask 3
+    let isUnsafe ← if mask &&& 1 != 0 then some <$> getBoolV1 else pure none
+    let lvls ← if mask &&& 2 != 0 then some <$> getTagN0V1 else pure none
+    let typ ← if mask &&& 4 != 0 then some <$> getAddrV1 else pure none
+    return .axio isUnsafe lvls typ
+  | 3 => do
+    requireMaskV1 mask 3
+    let kind ← if mask &&& 1 != 0 then some <$> getQuotKindV1 else pure none
+    let lvls ← if mask &&& 2 != 0 then some <$> getTagN0V1 else pure none
+    let typ ← if mask &&& 4 != 0 then some <$> getAddrV1 else pure none
+    return .quot kind lvls typ
+  | 4 => do
+    requireMaskV1 mask 3
+    let idx ← if mask &&& 1 != 0 then some <$> getTagN0V1 else pure none
+    let cidx ← if mask &&& 2 != 0 then some <$> getTagN0V1 else pure none
+    let block ← if mask &&& 4 != 0 then some <$> getAddrV1 else pure none
+    return .cPrj idx cidx block
+  | 5 => do
+    requireMaskV1 mask 2
+    let idx ← if mask &&& 1 != 0 then some <$> getTagN0V1 else pure none
+    let block ← if mask &&& 2 != 0 then some <$> getAddrV1 else pure none
+    return .rPrj idx block
+  | 6 => do
+    requireMaskV1 mask 2
+    let idx ← if mask &&& 1 != 0 then some <$> getTagN0V1 else pure none
+    let block ← if mask &&& 2 != 0 then some <$> getAddrV1 else pure none
+    return .iPrj idx block
+  | 7 => do
+    requireMaskV1 mask 2
+    let idx ← if mask &&& 1 != 0 then some <$> getTagN0V1 else pure none
+    let block ← if mask &&& 2 != 0 then some <$> getAddrV1 else pure none
+    return .dPrj idx block
+  | v => throw s!"ClaimV1.RevealConstantInfoV1: unsupported variant {v}"
+
+/-- `Ix 1.0` claim context over 64-byte `B2M16` addresses. -/
+structure ClaimContextV1 where
+  spec : AddressV1
+  binding : AddressV1
+  axioms : Option AddressV1 := none
+  bindingAssumed : Bool := false
+  literalClass : Bool := false
+  deriving BEq, Repr, Inhabited
+
+def putContextV1 (ctx : ClaimContextV1) : PutM Unit := do
+  putAddrV1 ctx.spec
+  putAddrV1 ctx.binding
+  putOptAddrV1 ctx.axioms
+
+def getContextV1 : GetM ClaimContextV1 := do
+  let spec ← getAddrV1
+  let binding ← getAddrV1
+  let axioms ← getOptAddrV1
+  return { spec, binding, axioms }
+
+/-- `Ix 1.0` certified compilation claim (`E8 05`) over 64-byte `B2M16` addresses. -/
+structure CompileClaimV1 where
+  env : AddressV1
+  roleTable : Option AddressV1
+  target : AddressV1
+  policy : Ix.CompilePolicy
+  abiArity : UInt64
+  elfHash : AddressV1
+  deriving BEq, Repr, Inhabited
+
+def CompileClaimV1.put (c : CompileClaimV1) : PutM Unit := do
+  putAddrV1 c.env
+  putOptAddrV1 c.roleTable
+  putAddrV1 c.target
+  Ix.CompilePolicy.put c.policy
+  putTagN 0 0 c.abiArity
+  putAddrV1 c.elfHash
+
+def CompileClaimV1.get : GetM CompileClaimV1 := do
+  let env ← getAddrV1
+  let roleTable ← getOptAddrV1
+  let target ← getAddrV1
+  let policy ← Ix.CompilePolicy.get
+  let abiArity ← getTagN0V1
+  let elfHash ← getAddrV1
+  return { env, roleTable, target, policy, abiArity, elfHash }
+
+/-- `Ix 1.0` claim with wire scope `[tag] [0x01, 0x00] [validator: TagN(0)]`,
+matching `crates/ixon/src/claim_v1.rs` bit-for-bit. -/
+inductive ClaimV1 where
+  | eval (ctx : ClaimContextV1) (input output : AddressV1) (assumptions : Option AddressV1)
+  | check (ctx : ClaimContextV1) (constAddr : AddressV1) (assumptions : Option AddressV1)
+  | checkEnv (ctx : ClaimContextV1) (root : AddressV1) (assumptions : Option AddressV1)
+  | reveal (comm : AddressV1) (info : RevealConstantInfoV1) (binders : Option AddressV1)
+  | contains (tree constAddr : AddressV1)
+  | catalog (members : AddressV1)
+  | binding (spec binding : AddressV1)
+  | compile (c : CompileClaimV1)
+  deriving BEq, Repr, Inhabited
+
+def variantOf : ClaimV1 → UInt64
+  | .eval .. => Ix.Claim.VARIANT_EVAL_CLAIM
+  | .check .. => Ix.Claim.VARIANT_CHECK_CLAIM
+  | .checkEnv .. => Ix.Claim.VARIANT_CHECK_ENV_CLAIM
+  | .reveal .. => Ix.Claim.VARIANT_REVEAL_CLAIM
+  | .contains .. => Ix.Claim.VARIANT_CONTAINS_CLAIM
+  | .catalog .. => Ix.Claim.VARIANT_CATALOG_CLAIM
+  | .binding .. => Ix.Claim.VARIANT_BINDING_CLAIM
+  | .compile .. => Ix.Claim.VARIANT_COMPILE_CLAIM
+
+def validatorOf : ClaimV1 → UInt8
+  | .checkEnv ctx .. =>
+    if ctx.literalClass then Ix.Claim.VALIDATOR_ERASED_LEAN_CLASS
+    else if ctx.bindingAssumed then Ix.Claim.VALIDATOR_ERASED_LEAN_ASSUMED
+    else Ix.Claim.VALIDATOR_ERASED_LEAN
+  | .check ctx .. =>
+    if ctx.bindingAssumed then Ix.Claim.VALIDATOR_ERASED_LEAN_ASSUMED
+    else Ix.Claim.VALIDATOR_ERASED_LEAN
+  | c => Ix.Claim.validatorForVariant (variantOf c)
+
+/-- Write `[major, minor] [validator: TagN(0)]`. -/
+def putScopeV1 (validator : UInt8) (ver : Ix.IxVersion := Ix.IxVersion.current) : PutM Unit := do
+  putBytes ver.toBytes
+  putTagN 0 0 validator.toUInt64
+
+/-- Read and validate `[major, minor] [validator: TagN(0)]` fail-closed. -/
+def getScopeV1 (variant : UInt64) (maxMinor? : Option UInt8 := none) :
+    GetM (Ix.IxVersion × UInt8) := do
+  let verBytes ← getBytes 2
+  let ver ← match Ix.IxVersion.ofBytesAt? verBytes 0 with
+    | .ok v => pure v
+    | .error e => throw s!"ClaimV1: {e.toMessage}"
+  let validVer ← match maxMinor? with
+    | some mm =>
+      match Ix.IxVersion.validateSupported ver mm with
+      | .ok v => pure v
+      | .error e => throw s!"ClaimV1: {e.toMessage}"
+    | none =>
+      match Ix.IxVersion.validateProduction ver with
+      | .ok v => pure v
+      | .error e => throw s!"ClaimV1: {e.toMessage}"
+  let found64 ← getTagN0V1
+  if found64.toNat > 255 then
+    throw s!"ClaimV1: validator {found64} out of UInt8 range"
+  let found := found64.toUInt8
+  if found == Ix.Claim.VALIDATOR_COMPILE_V2 && variant == Ix.Claim.VARIANT_COMPILE_CLAIM then
+    return (validVer, found)
+  if found == Ix.Claim.VALIDATOR_ERASED_LEAN_RETIRED then
+    throw "ClaimV1: validator erased-lean-v1 is retired"
+  if found == Ix.Claim.VALIDATOR_RESOURCE_RETIRED then
+    throw "ClaimV1: validator resource-v1 is retired"
+  if found == Ix.Claim.VALIDATOR_COMPILE_V1_RETIRED ||
+     found == Ix.Claim.VALIDATOR_COMPILE_V2 ||
+     found == Ix.Claim.VALIDATOR_ERASED_LEAN_MODES_RESERVED ||
+     found == Ix.Claim.VALIDATOR_COMPILE_V3_RESERVED then
+    throw s!"ClaimV1: validator {found} is reserved, not read"
+  match Ix.TagRegistry.validateValidatorId found with
+  | .error _ => throw s!"ClaimV1: invalid validator {found}"
+  | .ok _ => pure ()
+  let expected := Ix.Claim.validatorForVariant variant
+  if found == expected ||
+     (found == Ix.Claim.VALIDATOR_ERASED_LEAN_ASSUMED && Ix.Claim.variantMayAssume variant) ||
+     (found == Ix.Claim.VALIDATOR_ERASED_LEAN_CLASS && variant == Ix.Claim.VARIANT_CHECK_ENV_CLAIM) then
+    return (validVer, found)
+  throw s!"ClaimV1: wrong validator {found} for claim variant {variant}"
+
+def put (claim : ClaimV1) (ver : Ix.IxVersion := Ix.IxVersion.current) : PutM Unit := do
+  putTagN 4 Ix.Claim.FLAG_CLAIM (variantOf claim)
+  putScopeV1 (validatorOf claim) ver
+  match claim with
+  | .eval ctx input output asm => do
+    putContextV1 ctx; putAddrV1 input; putAddrV1 output; putOptAddrV1 asm
+  | .check ctx constAddr asm => do
+    putContextV1 ctx; putAddrV1 constAddr; putOptAddrV1 asm
+  | .checkEnv ctx root asm => do
+    putContextV1 ctx; putAddrV1 root; putOptAddrV1 asm
+  | .reveal comm info binders => do
+    putAddrV1 comm; RevealConstantInfoV1.put info; putOptAddrV1 binders
+  | .contains tree constAddr => do
+    putAddrV1 tree; putAddrV1 constAddr
+  | .catalog members => putAddrV1 members
+  | .binding spec bound => do putAddrV1 spec; putAddrV1 bound
+  | .compile cc => CompileClaimV1.put cc
+
+def get (maxMinor? : Option UInt8 := none) : GetM ClaimV1 := do
+  let tag ← getTagN 4
+  if tag.flag != Ix.Claim.FLAG_CLAIM then
+    throw s!"ClaimV1.get: expected flag 0xE, got {tag.flag}"
+  if tag.value == Ix.Claim.VARIANT_RESOURCE_CLAIM_RETIRED then
+    throw s!"ClaimV1: variant {tag.value} (resource claim) is retired"
+  let (_, validator) ← getScopeV1 tag.value maxMinor?
+  let assumed := validator == Ix.Claim.VALIDATOR_ERASED_LEAN_ASSUMED
+  if tag.value == Ix.Claim.VARIANT_EVAL_CLAIM then
+    return .eval (← getContextV1) (← getAddrV1) (← getAddrV1) (← getOptAddrV1)
+  else if tag.value == Ix.Claim.VARIANT_CHECK_CLAIM then
+    let ctx ← getContextV1
+    return .check { ctx with bindingAssumed := assumed } (← getAddrV1) (← getOptAddrV1)
+  else if tag.value == Ix.Claim.VARIANT_CHECK_ENV_CLAIM then
+    let ctx ← getContextV1
+    let literalClass := validator == Ix.Claim.VALIDATOR_ERASED_LEAN_CLASS
+    return .checkEnv { ctx with bindingAssumed := assumed, literalClass } (← getAddrV1) (← getOptAddrV1)
+  else if tag.value == Ix.Claim.VARIANT_REVEAL_CLAIM then
+    return .reveal (← getAddrV1) (← RevealConstantInfoV1.get) (← getOptAddrV1)
+  else if tag.value == Ix.Claim.VARIANT_CONTAINS_CLAIM then
+    return .contains (← getAddrV1) (← getAddrV1)
+  else if tag.value == Ix.Claim.VARIANT_CATALOG_CLAIM then
+    return .catalog (← getAddrV1)
+  else if tag.value == Ix.Claim.VARIANT_BINDING_CLAIM then
+    return .binding (← getAddrV1) (← getAddrV1)
+  else if tag.value == Ix.Claim.VARIANT_COMPILE_CLAIM then
+    return .compile (← CompileClaimV1.get)
+  else
+    throw s!"ClaimV1.get: invalid claim variant {tag.value}"
+
+def ser (c : ClaimV1) (ver : Ix.IxVersion := Ix.IxVersion.current) : ByteArray :=
+  runPut (put c ver)
+
+def de (bytes : ByteArray) (maxMinor? : Option UInt8 := none) : Except String ClaimV1 :=
+  runGetExact (get maxMinor?) bytes
+
+/-- Compute the 64-byte `B2M16` commitment digest of an `Ix 1.0` claim. -/
+def commit (c : ClaimV1) : AddressV1 :=
+  AddressV1.b2m16Pure (ser c)
+
+theorem commit_size (c : ClaimV1) : (commit c).hash.size = 64 :=
+  AddressV1.b2m16Pure_size _
+
+end Ix.ClaimV1
 
 end

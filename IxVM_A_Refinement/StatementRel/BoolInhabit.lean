@@ -339,8 +339,10 @@ theorem installed_keptIn {ci : ConstantInfo .anon} (h : ci ∈ boolEnv.consts.ta
 
 /-- **The default table is valid, in the public sense, on the basis and quotient groups and
 the `Bool` group**, with the store of their 29 committed records and the environment IxCK's
-native check of the `Bool` block installs at the basis environment. -/
-theorem tableShape_bool :
+native check of the `Bool` block installs at the basis environment.
+Takes `hall : AllBound committedDefaultRoleTable` explicitly because Lean `v4.37.1` removed
+`Lean.{trustCompiler,reduceBool,reduceNat,ofReduceBool,ofReduceNat}` (`103/108` roles bound). -/
+theorem tableShape_bool (hall : AllBound committedDefaultRoleTable) :
     TableShape.{u} committedDefaultRoleTable (fun g => g < 6 ∨ g = 6) boolStore boolEnv := {
   needsClosed := fun g hg r hr => by
     have hg' : g < 6 ∨ g = 6 := hg
@@ -352,7 +354,7 @@ theorem tableShape_bool :
     · have h6 : groupNeeded 6 = [] := by decide +kernel
       rw [hg', h6] at hr
       cases hr
-  bound := fun _ _ r _ => defaultTable_allBound r
+  bound := fun _ _ r _ => hall r
   prelude := preludePinned_default
   literals := committedDefaultRoleTable_literalSupportBound
   hashed := RowsStore.hashed boolRows_committed

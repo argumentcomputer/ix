@@ -24,13 +24,13 @@ Every theorem depends strictly on subsets of
 
 /-! ### Layout & Invariant -/
 
-/-- info: 'IxCC.Rt.Rc.Array.classWordsFast_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.classWordsFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.classWordsFast_eq
 
 /-- info: 'IxCC.Rt.Rc.Array.classForFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.classForFast_eq
 
-/-- info: 'IxCC.Rt.Rc.Array.scanTagFixed_or_cls' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.scanTagFixed_or_cls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.scanTagFixed_or_cls
 
 /-- info: 'IxCC.Rt.Rc.Array.LiveArrayCell.dec_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -60,16 +60,16 @@ Every theorem depends strictly on subsets of
 /-- info: 'IxCC.Rt.Rc.Array.LiveArrayCell.pop_inPlace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.LiveArrayCell.pop_inPlace
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataByteArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataByteArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataByteArray
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataLimbArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataLimbArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataLimbArray
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataBoxedArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataBoxedArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticArrayCell.ofRodataBoxedArray
 
-/-- info: 'IxCC.Rt.Rc.Array.allocatorReady_toArrayAllocator' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.allocatorReady_toArrayAllocator' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.allocatorReady_toArrayAllocator
 
 /-! ### Operational Lir Proofs -/
@@ -175,10 +175,10 @@ Every theorem depends strictly on subsets of
 
 /-! ### DR1 / DR3 / DR4 Array & Static String Wiring (`Rt.Proof.ArrayWire`) -/
 
-/-- info: 'IxCC.Rt.Proof.buildStringRodata_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.buildStringRodata_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.buildStringRodata_spec
 
-/-- info: 'IxCC.Rt.Proof.buildStringRodata_staticCell' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.buildStringRodata_staticCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.buildStringRodata_staticCell
 
 /-- info: 'IxCC.Rt.Proof.buildStringRodata_readbackString' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -190,10 +190,10 @@ Every theorem depends strictly on subsets of
 /-- info: 'IxCC.Rt.Proof.rodataStrProc_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.rodataStrProc_eval
 
-/-- info: 'IxCC.Rt.Proof.bytesToWords64_byte_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.bytesToWords64_byte_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.bytesToWords64_byte_eq
 
-/-- info: 'IxCC.Rt.Proof.storeWords_wordAt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.storeWords_wordAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.storeWords_wordAt
 
 /-- info: 'IxCC.Rt.Proof.strLitProc_staticCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -202,16 +202,16 @@ Every theorem depends strictly on subsets of
 /-- info: 'IxCC.Rt.Proof.strLitProc_readbackString' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.strLitProc_readbackString
 
-/-- info: 'IxCC.Rt.Proof.relocateFunc_meta' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Proof.relocateFunc_meta' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.relocateFunc_meta
 
-/-- info: 'IxCC.Rt.Proof.extendedArrayRuntimeFuncs_len' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Proof.extendedArrayRuntimeFuncs_len' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.extendedArrayRuntimeFuncs_len
 
 /-! ### Certified-route array runtime (rt-array-procs): kinds by width, the cell invariant, the one
 release on array cells, the procedures' paths -/
 
-/-- info: 'IxCC.Rt.Rc.Array.ElemKind.template_or_cls' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ElemKind.template_or_cls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ElemKind.template_or_cls
 
 /-- info: 'IxCC.Rt.Rc.Array.ElemKind.header_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -220,10 +220,10 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.ElemKind.capOfClass_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ElemKind.capOfClass_spec
 
-/-- info: 'IxCC.Rt.Rc.Array.ElemKind.payload_eq_classBytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ElemKind.payload_eq_classBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ElemKind.payload_eq_classBytes
 
-/-- info: 'IxCC.Rt.Rc.Array.ElemKind.cellWords_le_max' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ElemKind.cellWords_le_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ElemKind.cellWords_le_max
 
 /-- info: 'IxCC.Rt.Rc.Array.ElemKind.tag_injective' depends on axioms: [propext] -/
@@ -241,7 +241,7 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.ValAt.load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ValAt.load
 
-/-- info: 'IxCC.Rt.Rc.Array.valAt_write' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.valAt_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.valAt_write
 
 /-- info: 'IxCC.Rt.Rc.Array.ArrShell.count_load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -256,7 +256,7 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.ArrCell.elem_load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ArrCell.elem_load
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.arrCell' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.arrCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.arrCell
 
 /-- info: 'IxCC.Rt.Rc.Array.ArrCell.setElem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -271,16 +271,16 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.ArrCell.withCount' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ArrCell.withCount
 
-/-- info: 'IxCC.Rt.Rc.Array.LiveArrayCell.toArrCell' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.LiveArrayCell.toArrCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.LiveArrayCell.toArrCell
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.toStatic' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticArrayCell.toStatic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticArrayCell.toStatic
 
 /-- info: 'IxCC.Rt.Rc.Array.MemFrame.liveArrayCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.liveArrayCell
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.freeChain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.freeChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.freeChain
 
 /-- info: 'IxCC.Rt.Rc.Array.star_call0' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -301,13 +301,13 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.classWords_returns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.classWords_returns
 
-/-- info: 'IxCC.Rt.Rc.Array.ArrayAllocator.frame' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ArrayAllocator.frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ArrayAllocator.frame
 
 /-- info: 'IxCC.Rt.Rc.Array.ArrayAllocator.push_free' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ArrayAllocator.push_free
 
-/-- info: 'IxCC.Rt.Rc.Array.Allocated.not_allocBytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.Allocated.not_allocBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.Allocated.not_allocBytes
 
 /-- info: 'IxCC.Rt.Rc.Array.decArr_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -415,7 +415,7 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.pop_unique_boxed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.pop_unique_boxed
 
-/-- info: 'IxCC.Rt.Rc.Array.AllocDone.arrCell' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.AllocDone.arrCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.AllocDone.arrCell
 
 /-- info: 'IxCC.Rt.Rc.Array.fresh_copy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -439,7 +439,7 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.pop_shared_packed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.pop_shared_packed
 
-/-- info: 'IxCC.Rt.Rc.Array.extractList_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.extractList_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.extractList_eq
 
 /-- info: 'IxCC.Rt.Rc.Array.extract_packed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -505,16 +505,16 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.extract_boxed_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.extract_boxed_refuses
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticApart.not_allocBytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticApart.not_allocBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticApart.not_allocBytes
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticApart.apart_allocated' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticApart.apart_allocated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticApart.apart_allocated
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticArrCell.elem_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticArrCell.elem_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticArrCell.elem_toNat
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.staticArrCell' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.staticArrCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.staticArrCell
 
 /-- info: 'IxCC.Rt.Rc.Array.fresh_copy_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -529,40 +529,40 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.set_static_boxed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.set_static_boxed
 
-/-- info: 'IxCC.Rt.Rc.Array.copySliceList_pieces' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.copySliceList_pieces' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.copySliceList_pieces
 
-/-- info: 'IxCC.Rt.Rc.Array.ArrCell.runSrc' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ArrCell.runSrc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ArrCell.runSrc
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticArrCell.runSrc' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticArrCell.runSrc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticArrCell.runSrc
 
-/-- info: 'IxCC.Rt.Rc.Array.RunSrc.len_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.RunSrc.len_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.RunSrc.len_lt
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.runSrc' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.runSrc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.runSrc
 
-/-- info: 'IxCC.Rt.Rc.Array.Allocated.srcApart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.Allocated.srcApart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.Allocated.srcApart
 
-/-- info: 'IxCC.Rt.Rc.Array.StaticApart.srcApart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.StaticApart.srcApart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.StaticApart.srcApart
 
-/-- info: 'IxCC.Rt.Rc.Array.SrcApart.after' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.SrcApart.after' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.SrcApart.after
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.elemsAt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.elemsAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.elemsAt
 
-/-- info: 'IxCC.Rt.Rc.Array.ElemsAt.append' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ElemsAt.append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ElemsAt.append
 
-/-- info: 'IxCC.Rt.Rc.Array.ArrShell.elem_access' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ArrShell.elem_access' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ArrShell.elem_access
 
-/-- info: 'IxCC.Rt.Rc.Array.elemRange_apart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.elemRange_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.elemRange_apart
 
 /-- info: 'IxCC.Rt.Rc.Array.ArrShell.fill' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -601,10 +601,10 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.copySlice_packed_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.copySlice_packed_refuses
 
-/-- info: 'IxCC.Rt.Rc.Array.ListAt.length_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ListAt.length_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ListAt.length_eq
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.listAt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.listAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.listAt
 
 /-- info: 'IxCC.Rt.Rc.Array.boxImm_shr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -637,13 +637,13 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.toList_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.toList_refuses
 
-/-- info: 'IxCC.Rt.Rc.Array.IncAll.split' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.IncAll.split' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.IncAll.split
 
-/-- info: 'IxCC.Rt.Rc.Array.CountWords.mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.CountWords.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.CountWords.mono
 
-/-- info: 'IxCC.Rt.Rc.Array.ElemsAt.take' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.ElemsAt.take' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ElemsAt.take
 
 /-- info: 'IxCC.Rt.Rc.Array.push_static_packed_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -703,7 +703,7 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.maxImm_toNat' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.maxImm_toNat
 
-/-- info: 'IxCC.Rt.Rc.Array.RunSrc.lt63_of_narrow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.RunSrc.lt63_of_narrow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.RunSrc.lt63_of_narrow
 
 /-- info: 'IxCC.Rt.Rc.Array.imm_check_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -718,19 +718,19 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.ofList_count' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofList_count
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.writeLittle_both' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.writeLittle_both' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.writeLittle_both
 
-/-- info: 'IxCC.Rt.Rc.Array.MemFrame.write_both' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Rc.Array.MemFrame.write_both' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.MemFrame.write_both
 
 /-- info: 'IxCC.Rt.Rc.Array.IncStep.frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.IncStep.frame
 
-/-- info: 'IxCC.Rt.Rc.Array.IncStep.transport' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.IncStep.transport' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.IncStep.transport
 
-/-- info: 'IxCC.Rt.Rc.Array.countWord_apart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.countWord_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.countWord_apart
 
 /-- info: 'IxCC.Rt.Rc.Array.ofList_boxed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -751,8 +751,8 @@ release on array cells, the procedures' paths -/
 /-- info: 'IxCC.Rt.Rc.Array.copySlice_boxed_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.copySlice_boxed_refuses
 
-/-- info: 'IxCC.Rt.Rc.Array.SrcApart.sub' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.SrcApart.sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.SrcApart.sub
 
-/-- info: 'IxCC.Rt.Rc.Array.SrcApart.countWord' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Array.SrcApart.countWord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.SrcApart.countWord

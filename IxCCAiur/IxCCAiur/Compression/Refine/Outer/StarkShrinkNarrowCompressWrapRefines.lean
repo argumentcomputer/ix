@@ -53,7 +53,7 @@ namespace Refine.Outer.NarrowCWElab
 open Lean Elab Command
 open Aiur
 
-private def emitTwoWith [ToExpr MultiStark.F] (ns : Name)
+private def emitTwoWith (instToExpr : ToExpr MultiStark.F) (ns : Name)
     (fStmt fRoot : Generic.Function MultiStark.F) : CommandElabM Unit := do
   let fieldType := mkConst ``MultiStark.F
   let functionType := mkApp (mkConst ``Generic.Function) fieldType
@@ -61,8 +61,8 @@ private def emitTwoWith [ToExpr MultiStark.F] (ns : Name)
     liftCoreM <| addAndCompile (.defnDecl {
       name, levelParams := [], type, value, hints := .regular 0, safety := .safe })
     liftCoreM <| enableRealizationsForConst name
-  emit1 (MultiStarkSource.Elab.functionName ns fStmt.name) functionType (toExpr fStmt)
-  emit1 (MultiStarkSource.Elab.functionName ns fRoot.name) functionType (toExpr fRoot)
+  emit1 (MultiStarkSource.Elab.functionName ns fStmt.name) functionType (@toExpr _ (@Generic.instToExprFunction _ instToExpr) fStmt)
+  emit1 (MultiStarkSource.Elab.functionName ns fRoot.name) functionType (@toExpr _ (@Generic.instToExprFunction _ instToExpr) fRoot)
 
 private def cwStmtFn : Generic.Function MultiStark.F := {
   name := "CompressWrap::statement_bytes"
@@ -143,7 +143,7 @@ private def cwRootFn : Generic.Function MultiStark.F := {
 elab "#narrow_cw_program" : command => Modules.Frontend.uncounted do
   let quoteField ← liftTermElabM
     (Modules.numeralQuoter (mkConst ``MultiStark.F) (fun x : MultiStark.F => x.val))
-  @emitTwoWith quoteField `Refine.Outer.NarrowCW cwStmtFn cwRootFn
+  emitTwoWith quoteField `Refine.Outer.NarrowCW cwStmtFn cwRootFn
 
 end Refine.Outer.NarrowCWElab
 

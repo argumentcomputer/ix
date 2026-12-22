@@ -4240,7 +4240,9 @@ end PolySplitGuardTests
 
 /-! ## 5. Axiom Audit (`#print axioms`) -/
 
-/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.checkCloneProgramExact_implies_checkCloneProgram' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.checkCloneProgramExact_implies_checkCloneProgram' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkCloneProgramExact_implies_checkCloneProgram
 

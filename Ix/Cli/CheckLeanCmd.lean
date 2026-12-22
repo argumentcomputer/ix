@@ -44,6 +44,9 @@ open Ix.Kernel Ix.Kernel.Reader Benchmarks.Kernel.CheckIxeStep
 open Benchmarks.Kernel.CheckIxeMeta
 open Ix.Cli.CheckLeanTargets
 
+-- Lean v4.37.1 requires a closed `Nonempty` witness for `unsafe Runtime.markPersistent`.
+local instance {α : Type} : Nonempty (α → BaseIO α) := ⟨pure⟩
+
 inductive DriverError where
   | usage (message : String)
   | infrastructure (message : String)

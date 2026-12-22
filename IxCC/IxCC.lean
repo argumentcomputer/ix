@@ -412,7 +412,14 @@ import IxCC.X86.EncodeLength
 import IxCC.X86.EncodeMemory
 import IxCC.X86.EncodePatch
 import IxCC.X86.EncodeRegisters
+import IxCC.X86.EncodeSound
 import IxCC.X86.EncodeWord
+import IxCC.X86.Proof.EncodeComplete
+import IxCC.X86.Spec.Syntax
+import IxCC.X86.Spec.Deterministic
+import IxCC.X86.Spec.Bisim
+import IxCC.X86.Spec.NoStuck
+import IxCC.X86.Spec.TsoReadOnly
 import IxCC.X86.Eval
 import IxCC.X86.ExactNat
 import IxCC.X86.Execution

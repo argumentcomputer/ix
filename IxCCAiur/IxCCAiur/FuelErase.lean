@@ -1986,7 +1986,7 @@ theorem evalAlts_step (hProg : eraseProgram? P plan minFuel false = some P')
 termination_by Code.altsSize alts + Code.optSize d + jweight J + 1
 decreasing_by
   all_goals simp_wf
-  all_goals try simp only [Code.altsSize]
+  all_goals simp only [Code.altsSize]
   all_goals omega
 
 end
@@ -2847,7 +2847,7 @@ theorem evalAlts_step_fwd (hProg : eraseProgram? P plan minFuel false = some P')
 termination_by Code.altsSize alts + Code.optSize d + jweight J + 1
 decreasing_by
   all_goals simp_wf
-  all_goals try simp only [Code.altsSize]
+  all_goals simp only [Code.altsSize]
   all_goals omega
 
 end
@@ -4304,7 +4304,7 @@ theorem evalAlts_step_fwd_unbounded (hProg : eraseProgramTrapOnly? P plan minFue
 termination_by Code.altsSize alts + Code.optSize d + jweight J + 1
 decreasing_by
   all_goals simp_wf
-  all_goals try simp only [Code.altsSize]
+  all_goals simp only [Code.altsSize]
   all_goals omega
 
 end
@@ -6566,8 +6566,8 @@ theorem eraseOpt?_mono_minFuel {P : Program} {plan : FuelPlan}
       rfl
 termination_by Code.optSize d + 1
 decreasing_by
-  all_goals simp only [Code.optSize]
-  all_goals omega
+  simp only [Code.optSize]
+  omega
 
 end
 
@@ -7280,7 +7280,7 @@ private theorem testProg_rebound_nonvacuity :
 
 end SelfTests
 
-/-- info: 'IxCC.AiurBackend.FuelErase.eraseProgram?_mono_minFuel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.FuelErase.eraseProgram?_mono_minFuel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eraseProgram?_mono_minFuel
 

@@ -602,6 +602,134 @@ private def checkSchedule : Bool :=
 
 #guard checkSchedule == true
 
+/-! ## 4b. `divWide64` (`div r64`, `hi < d`, memory-load sinking) & `bsr64`/`lzcnt64` -/
+
+private def divWideMemProg : Lir.Program :=
+  let b0 : Lir.Block := {
+    params := []
+    body := #[
+      .assign 10 (.load .w64 .zero { base := some (.v 0), disp := 0 }),
+      .limb 20 21 (.divWide64 (.v 1) (.v 2) (.v 10)),
+      .assign 30 (.bin .xor .w64 (.v 20) (.v 21))
+    ]
+    term := .ret [.v 30]
+  }
+  { funcs := #[{ name := "div_wide_mem", conv := .sysvExport "div_wide_mem",
+                 params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
+
+private def hasDivMemOperand (p : VProgram) : Bool :=
+  p.funcs.toList.any fun f =>
+    f.blocks.toList.any fun b =>
+      b.body.toList.any fun
+        | .op o _ (.m _ :: _) => o == X86.Op.divM .w64
+        | _ => false
+
+private def checkDivWide (hi lo d : Word) (expectOk : Bool) : Bool :=
+  let mem := memFromWords [d]
+  let ref := Lir.eval divWideMemProg 100 [Region.heap, hi, lo] mem Region.ctx
+  match Select.select divWideMemProg with
+  | .error _ => false
+  | .ok vp =>
+      let ev := Xv.eval vp 100 [Region.heap, hi, lo] mem Region.ctx
+      hasDivMemOperand vp &&
+      lowerAndCheck vp 3 &&
+      if expectOk then sameDone ev ref
+      else match ev, ref with | .stuck, .stuck => true | _, _ => false
+
+-- hi = 0, hi = 1 < d, high-bit unsigned hi < d, plus negative controls hi = d and d = 0
+#guard checkDivWide 0 0xFFFFFFFFFFFFFFFF 7 true == true
+#guard checkDivWide 1 0 3 true == true
+#guard checkDivWide 0xFFFFFFFFFFFFFFFE 0x123456789ABCDEF0 0xFFFFFFFFFFFFFFFF true == true
+#guard checkDivWide 7 0 7 false == true
+#guard checkDivWide 0 42 0 false == true
+
+-- `divWide64` with immediate divisor
+private def divWideImmProg : Lir.Program :=
+  let b0 : Lir.Block := {
+    params := []
+    body := #[
+      .limb 20 21 (.divWide64 (.v 0) (.v 1) (.imm 0x100000007)),
+      .assign 30 (.bin .add .w64 (.v 20) (.v 21))
+    ]
+    term := .ret [.v 30]
+  }
+  { funcs := #[{ name := "div_wide_imm", conv := .sysvExport "div_wide_imm",
+                 params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
+
+#guard match Select.select divWideImmProg with
+  | .ok vp =>
+      lowerAndCheck vp 2 &&
+      sameDone (Xv.eval vp 100 [1, 0xABCDEF0123456789] (Region.initial 0) Region.ctx)
+               (Lir.eval divWideImmProg 100 [1, 0xABCDEF0123456789] (Region.initial 0) Region.ctx)
+  | .error _ => false
+
+-- `selectBsr64With` and `selectLzcnt64With` across `.base`, `.modern`, and `.avx512`
+private def mkSingleSelProg (name : String) (sel : Select.SelM (List (Inst VReg))) : Option VProgram :=
+  let ctx : Select.Ctx := { fn := 0, label := 0, size := 0, uses := {}, defs := {}, effects := [] }
+  match sel ctx { next := 10 } with
+  | .error _ => none
+  | .ok (is, _) =>
+      let b0 : Block VReg := { params := [], body := is.toArray, term := .ret [1] }
+      some { funcs := #[{ name, conv := .sysvExport name, params := [0], results := 1, blocks := #[b0] }], main := 0 }
+
+private def checkBsr64Isa (isa : Select.IsaTarget) (expectLzcnt : Bool) : Bool :=
+  match mkSingleSelProg "bsr64_isa" (Select.selectBsr64With isa 1 (.v 0)) with
+  | none => false
+  | some vp =>
+      let nLz := countOp vp (fun o => o.mn == .lzcnt)
+      let nBsr := countOp vp (fun o => o.mn == .bsr)
+      let vals : List (Word × Word) := [
+        (1, 0),
+        (0x0000F00012345678, 47),
+        (0x8000000000000000, 63),
+        (0xFFFFFFFFFFFFFFFF, 63)
+      ]
+      let evalsOk := vals.all fun (inp, exp) =>
+        match Xv.eval vp 50 [inp] (Region.initial 0) Region.ctx with
+        | .ok ([v], _) => v == exp
+        | _ => false
+      let zeroStuck := match Xv.eval vp 50 [0] (Region.initial 0) Region.ctx with
+        | .stuck => !expectLzcnt
+        | .ok _ => expectLzcnt
+        | _ => false
+      progAllowsIsa isa vp &&
+      (if expectLzcnt then nLz == 1 && nBsr == 0 else nLz == 0 && nBsr == 1) &&
+      lowerAndCheck vp 1 &&
+      evalsOk && zeroStuck
+
+#guard checkBsr64Isa .base false == true
+#guard checkBsr64Isa .modern true == true
+#guard checkBsr64Isa .avx512 true == true
+
+private def checkLzcnt64Isa (isa : Select.IsaTarget) (expectLzcnt : Bool) : Bool :=
+  match mkSingleSelProg "lzcnt64_isa" (Select.selectLzcnt64With isa 1 (.v 0)) with
+  | none => false
+  | some vp =>
+      let nLz := countOp vp (fun o => o.mn == .lzcnt)
+      let nBsr := countOp vp (fun o => o.mn == .bsr)
+      let vals : List (Word × Word) := [
+        (1, 63),
+        (0x0000F00012345678, 16),
+        (0x8000000000000000, 0),
+        (0xFFFFFFFFFFFFFFFF, 0)
+      ]
+      let evalsOk := vals.all fun (inp, exp) =>
+        match Xv.eval vp 50 [inp] (Region.initial 0) Region.ctx with
+        | .ok ([v], _) => v == exp
+        | _ => false
+      let zeroOk := match Xv.eval vp 50 [0] (Region.initial 0) Region.ctx with
+        | .ok ([64], _) => expectLzcnt
+        | .stuck => !expectLzcnt
+        | _ => false
+      progAllowsIsa isa vp &&
+      (if expectLzcnt then nLz == 1 && nBsr == 0 else nLz == 0 && nBsr == 1) &&
+      lowerAndCheck vp 1 &&
+      evalsOk && zeroOk
+
+#guard checkLzcnt64Isa .base false == true
+#guard checkLzcnt64Isa .modern true == true
+#guard checkLzcnt64Isa .avx512 true == true
+
 /-! ## 5. Axiom Fences (standard axioms only) -/
 
 /-- info: 'IxCC.Xv.Select.Proof.upgradeBmi2Program_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -615,5 +743,23 @@ private def checkSchedule : Bool :=
 
 /-- info: 'IxCC.Xv.Select.Proof.Schedule.optProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.Schedule.optProgram_sim
+
+/-- info: 'IxCC.Xv.Select.Proof.exec_lzcnt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.exec_lzcnt64
+
+/-- info: 'IxCC.Xv.Select.Proof.selectBsr64With_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectBsr64With_ok
+
+/-- info: 'IxCC.Xv.Select.Proof.selectLzcnt64With_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectLzcnt64With_ok
+
+/-- info: 'IxCC.Xv.Select.Proof.selectLzcnt64With_abm_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectLzcnt64With_abm_ok
+
+/-- info: 'IxCC.Xv.Select.Proof.CarryChain.regOnly_exec_mem_indep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.CarryChain.regOnly_exec_mem_indep
+
+/-- info: 'IxCC.Xv.Select.Proof.CarryChain.commute_sink_regOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.CarryChain.commute_sink_regOnly
 
 end IxCCTests.Xv.AdxBmi2Tests

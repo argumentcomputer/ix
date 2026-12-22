@@ -774,7 +774,7 @@ theorem mmcsVerifyMultiG_keyedDigest (cap : DigestBytesList) (rows : U64List3) (
       mmcsVerifyMulti cap rows lhs indices proof logMax := by
   unfold mmcsVerifyMultiG mmcsVerifyMulti
   simp only [frontierLeavesG_keyedDigest, frontierFoldG_keyedDigest]
-  repeat first | rfl | split
+  rfl
 
 theorem mmcsVerifyMultiG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G₂)
     (cap : DigestBytesList) (rows : U64List3) (lhs : NatList)

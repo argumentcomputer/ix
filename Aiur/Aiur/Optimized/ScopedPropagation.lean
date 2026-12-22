@@ -197,19 +197,20 @@ theorem premises_eq {chip : ScopedChip F} (checked : Control.Certificate (anchor
     (transform chip).premises a = chip.premises a := by
   simp only [ScopedChip.premises, transform, Array.toList_map, List.filterMap_map]
   apply List.filterMap_congr
-  intro call member
-  change (if (chip.activation call.scope).denote a = 1 then _ else _) = _
-  split
-  · rename_i active
-    have nonzero : (chip.activation call.scope).denote a ≠ 0 := by rw [active]; exact one_ne_zero
-    have args : call.args.map (WireValue.map (fun p =>
-        (expression (facts (anchors chip)) call.scope p).denote a)) =
-        call.args.map (WireValue.map (Circuit.ArithExpr.denote a)) := by
-      apply List.map_congr_left
-      intro wire _
-      exact WireValue.map_congr wire (fun p _ => expression_denote checked _ valid nonzero p)
-    simp only [Call.message, List.map_map, WireValue.map_map, Function.comp_def, args]
   · rfl
+  · intro call member
+    change (if (chip.activation call.scope).denote a = 1 then _ else _) = _
+    split
+    · rename_i active
+      have nonzero : (chip.activation call.scope).denote a ≠ 0 := by rw [active]; exact one_ne_zero
+      have args : call.args.map (WireValue.map (fun p =>
+          (expression (facts (anchors chip)) call.scope p).denote a)) =
+          call.args.map (WireValue.map (Circuit.ArithExpr.denote a)) := by
+        apply List.map_congr_left
+        intro wire _
+        exact WireValue.map_congr wire (fun p _ => expression_denote checked _ valid nonzero p)
+      simp only [Call.message, List.map_map, WireValue.map_map, Function.comp_def, args]
+    · rfl
 
 theorem equivalent (chip : ScopedChip F) (checked : Control.Certificate (anchors chip)) :
     chip.Equivalent (transform chip) := by
@@ -425,19 +426,20 @@ private theorem premises_eq_fast {chip : ScopedChip F}
     (transformFast chip tagged anc factMap).premises a = chip.premises a := by
   simp only [ScopedChip.premises, transformFast, Array.toList_map, List.filterMap_map]
   apply List.filterMap_congr
-  intro call _
-  change (if (chip.activation call.scope).denote a = 1 then _ else _) = _
-  split
-  · rename_i active
-    have nonzero : (chip.activation call.scope).denote a ≠ 0 := by rw [active]; exact one_ne_zero
-    have args : call.args.map (WireValue.map (fun p =>
-        (expressionMap anc factMap call.scope p).denote a)) =
-        call.args.map (WireValue.map (Circuit.ArithExpr.denote a)) := by
-      apply List.map_congr_left
-      intro wire _
-      exact WireValue.map_congr wire (fun p _ => expressionMap_denote checked anc factMap valid nonzero p)
-    simp only [Call.message, List.map_map, WireValue.map_map, Function.comp_def, args]
   · rfl
+  · intro call _
+    change (if (chip.activation call.scope).denote a = 1 then _ else _) = _
+    split
+    · rename_i active
+      have nonzero : (chip.activation call.scope).denote a ≠ 0 := by rw [active]; exact one_ne_zero
+      have args : call.args.map (WireValue.map (fun p =>
+          (expressionMap anc factMap call.scope p).denote a)) =
+          call.args.map (WireValue.map (Circuit.ArithExpr.denote a)) := by
+        apply List.map_congr_left
+        intro wire _
+        exact WireValue.map_congr wire (fun p _ => expressionMap_denote checked anc factMap valid nonzero p)
+      simp only [Call.message, List.map_map, WireValue.map_map, Function.comp_def, args]
+    · rfl
 
 private theorem equivalent_fast (chip : ScopedChip F)
     (tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool))

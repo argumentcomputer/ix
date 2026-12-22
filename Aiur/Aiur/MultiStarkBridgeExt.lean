@@ -1247,7 +1247,7 @@ theorem fnRows_memory_valid {source : Circuit.System F} {id : String → Except 
     obtain ⟨u, hu, heq⟩ := Aiur.Tiling.Grouped.exists_of_mapDomain hne
     exact hromMem x u (hboundaryOk u hu) heq.symm
   have hroot0 : trimZeros (encode callableId root) ≠ k := hcallRom root x
-  simp only [hfnSum, htbl0, hbnd0, hroot0, ↓reduceIte, add_zero] at hbalK
+  simp only [hfnSum, htbl0, hbnd0, hroot0, hroot0.symm, ↓reduceIte, add_zero] at hbalK
   have hpushNe : (fnRows.flatMap fun r' => r'.pushVals callableId k).sum ≠ 0 := by
     apply Aiur.Tiling.Bridge.zero_one_sum small
     · intro v hv
@@ -1457,6 +1457,7 @@ theorem fnRows_provider_exists {source : Circuit.System F} {id : String → Exce
     intro h0
     apply hySum
     rw [h0, zero_add] at hbalK
+    simp only [eq_comm (a := k)] at hbalK
     linear_combination hbalK
   obtain ⟨v, hv, hne⟩ := Aiur.Tiling.Bridge.exists_ne_zero_of_sum hrecvNe
   obtain ⟨row, hrow, rfl⟩ := List.mem_map.mp hv
@@ -2984,7 +2985,7 @@ theorem multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
           rw [Aiur.Tiling.Grouped.mapDomain_list_sum]
           simp only [Tiling.System.ledger_list_sum, List.map_map, Function.comp_def,
             Finsupp.mapDomain_add, Finsupp.mapDomain_single, Finsupp.add_apply, Finsupp.single_apply,
-            hpair3]
+            eq_comm (a := k), hpair3]
           by_cases heqW : w' = w
           · subst heqW
             simp only [↓reduceIte, true_and]
@@ -2992,22 +2993,16 @@ theorem multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
             congr 1
             apply List.map_congr_left
             intro iv _
-            have h2' : ((iv.2 : GF) = x) ↔ (x = (iv.2 : GF)) := eq_comm
-            have h1' : ((iv.1 : GF) = x) ↔ (x = (iv.1 : GF)) := eq_comm
-            simp only [h1', h2']
-            have hif : ∀ (P Q : Prop) [Decidable P] [Decidable Q],
-                ((if P then (1 : GF) else 0) + if Q then (-1 : GF) else 0) =
-                (if P then (1 : GF) else 0) - (if Q then (1 : GF) else 0) := by
-              intro P Q _ _
-              by_cases hP : P <;> by_cases hQ : Q <;> simp [hP, hQ]
-            exact hif (x = (iv.2 : GF)) (x = (iv.1 : GF))
+            by_cases hP : (iv.2 : GF) = x <;> by_cases hQ : (iv.1 : GF) = x <;>
+              simp [hP, hQ, show (x = (iv.2 : GF)) ↔ (iv.2 : GF) = x from eq_comm,
+                show (x = (iv.1 : GF)) ↔ (iv.1 : GF) = x from eq_comm] <;> ring
           · have hcastNe : (w' : GF) ≠ (w : GF) := fun h =>
               heqW (goldilocks_smallCast_modulus.inj (hromWidths w' hw') (hromWidths w (List.getElem_mem hi)) h)
-            simp only [heqW, ↓reduceIte, hcastNe, false_and]
+            simp only [heqW, ↓reduceIte, hcastNe, hcastNe.symm, false_and]
             apply List.sum_eq_zero
             intro v hv
             obtain ⟨_, _, rfl⟩ := List.mem_map.mp hv
-            simp
+            simp [hcastNe, hcastNe.symm]
         have hpickW : ∀ (ws : List Nat) (f : Nat → GF), ws.Nodup → w ∈ ws →
             (∀ w' ∈ ws, w' ≠ w → f w' = 0) → (ws.map f).sum = f w := by
           intro ws f hndW hwIn hzeroW
@@ -3028,7 +3023,7 @@ theorem multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
           have := hwidthEval w' hw'; simpa [hne] using this)]
         simpa using hwidthEval w (List.getElem_mem hi)
       rw [hfn0, htbl0, hallMemseg i hi x, hpreEq] at hbalK
-      simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe, ↓reduceIte] at hbalK
+      simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe.symm, ↓reduceIte] at hbalK
       linear_combination hbalK
     have hsumCard : (∑ x : GF, (es.filter fun e => decide (e.1 = x)).length) = es.length := by
       have hcard : ∀ (xs : List (GF × List GF)),
@@ -4887,7 +4882,7 @@ private theorem firstSlot_cancel_sum {α : Type} [DecidableEq α]
       apply List.sum_eq_zero
       intro y hy
       obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hy
-      simp only [Function.comp_apply, Finsupp.single_apply, hno s hs, ↓reduceIte]
+      simp only [Function.comp_apply, Finsupp.single_apply, eq_comm (a := k), hno s hs, ↓reduceIte]
   | some s0 =>
       have hs0 : s0 ∈ slots := List.mem_of_find?_eq_some hf
       have hkey0 : key s0 = k := by simpa using List.find?_some hf
@@ -6732,15 +6727,15 @@ theorem checkMemo_implies_lowerFullSystem_satisfied
                     ((Grouping.activeRules weighed).map fun r =>
                       (if r.1.1 = q then -(r.2 : F) else 0) +
                       (r.1.2.map fun p => if p = q then (1 : F) else 0).sum).sum := by
-                  simp only [callRaw, Finsupp.add_apply, Finsupp.single_apply,
+                  simp only [callRaw, Finsupp.add_apply, Finsupp.single_apply, eq_comm (a := q),
                     finsupp_list_sum_apply, List.map_map]
                   congr 1
                   refine congrArg List.sum (List.map_congr_left fun r _ => ?_)
-                  simp only [Function.comp_apply, Finsupp.add_apply, Finsupp.single_apply,
+                  simp only [Function.comp_apply, Finsupp.add_apply, Finsupp.single_apply, eq_comm (a := q),
                     finsupp_list_sum_apply, List.map_map]
                   congr 1
                   refine congrArg List.sum (List.map_congr_left fun p _ => ?_)
-                  simp [Finsupp.single_apply]
+                  simp [Finsupp.single_apply, eq_comm]
                 exact hqNe0 (hqVal.trans (callLedger_zero_of_dynamic
                   (fun c => decide (source.MapClaim c)) root (Grouping.activeRules weighed) hzero q hdyn))
               exact ⟨q, hstatic, hqk⟩
@@ -7563,7 +7558,7 @@ section AxiomAudit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridge.circuitRowLedger_retuneWithPolicy_compile_eq
 
-/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff
 

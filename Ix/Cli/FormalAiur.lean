@@ -213,42 +213,38 @@ def compiledIxvmU32SpecDepth : Nat := 16
 `tools/ixvm-c.certified-bindings.json` (Wave 18 Finding 47). -/
 def compiledIxvmCanonicalAllowlistCount : Nat := 31
 
-/-- Fallback canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`
-(Wave 18 Finding 47). -/
-def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
-  "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
-
-/-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
-(Wave 18 Finding 47). -/
-def compiledIxvmFallbackRootAddressHex : String :=
-  "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0"
-
-private def parseEmbeddedCompiledPinDigestHex? (key : String) : Option String := do
-  let j ← (Json.parse FormalKeys.compiledIxvmPinText).toOption
-  let hex ← (j.getObjValAs? String key).toOption
-  let addr ← Address.fromString hex
+/-- Strictly extract a validated 64-hex digest from embedded `tools/ixvm-c.pin.json`
+(`FormalKeys.compiledIxvmPinText`) with NO fallback constant. -/
+def embeddedCompiledPinDigestHex (key : String) : Except String String := do
+  let j ← (Json.parse FormalKeys.compiledIxvmPinText).mapError fun e =>
+    s!"tools/ixvm-c.pin.json: invalid JSON: {e}"
+  let hex ← (j.getObjValAs? String key).mapError fun e =>
+    s!"tools/ixvm-c.pin.json: missing or invalid '{key}': {e}"
+  let some addr := Address.fromString hex
+    | throw s!"tools/ixvm-c.pin.json: malformed 64-hex digest for '{key}': '{hex}'"
   pure (toString addr)
 
 -- Fail closed at compile time if embedded `tools/ixvm-c.pin.json` cannot be parsed or lacks
--- valid hex digests, preventing any silent fallback to legacy constants during key rotation.
-#guard (parseEmbeddedCompiledPinDigestHex? "root_address").isSome
-#guard (parseEmbeddedCompiledPinDigestHex? "certified_bindings_allowlist_blake3").isSome
+-- valid hex digests (zero silent fallback literals).
+#guard (embeddedCompiledPinDigestHex "root_address").isOk
+#guard (embeddedCompiledPinDigestHex "certified_bindings_allowlist_blake3").isOk
 
-private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
-  (parseEmbeddedCompiledPinDigestHex? key).getD fallback
-
-/-- Pinned canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`, derived from
-the embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`) so key rotation
-auto-syncs, falling back to `compiledIxvmFallbackRootAddressHex`. -/
+/-- Pinned canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`, derived strictly from
+embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`). -/
 def compiledIxvmPinnedRootAddressHex : String :=
-  embeddedCompiledPinDigestHex "root_address" compiledIxvmFallbackRootAddressHex
+  match embeddedCompiledPinDigestHex "root_address" with
+  | .ok hex => hex
+  | .error _ => ""
 
-/-- Pinned canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`, derived from
-the embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`), falling back to
-`compiledIxvmCanonicalAllowlistBlake3Hex`. -/
+/-- Pinned canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`, derived strictly
+from embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`). -/
 def compiledIxvmPinnedAllowlistBlake3Hex : String :=
-  embeddedCompiledPinDigestHex "certified_bindings_allowlist_blake3"
-    compiledIxvmCanonicalAllowlistBlake3Hex
+  match embeddedCompiledPinDigestHex "certified_bindings_allowlist_blake3" with
+  | .ok hex => hex
+  | .error _ => ""
+
+#guard compiledIxvmPinnedRootAddressHex.length == 64
+#guard compiledIxvmPinnedAllowlistBlake3Hex.length == 64
 
 /-- Canonical count of audited certified bindings pinned in
 `tools/frontend.certified-bindings.json` (`blake3.hash_words`, `ixvm.bytes.digest_words_eq`). -/
@@ -1082,9 +1078,14 @@ def verifyForbiddenFrontendEnvVars : Array (String × String) := #[
   ("IX_FRONTEND_IXON_LITE_ARTIFACT", "--frontend-artifact")
 ]
 
+/-- Outer tiling2 directory override forbidden on all verification paths. -/
+def verifyForbiddenOuterEnvVars : Array (String × String) := #[
+  ("IX_TILING2_OUTER_DIR", "--outer-vk / --outer-meta (ix dev verify only)")
+]
+
 /-- All trust-affecting environment variables forbidden on release verification paths. -/
 def verifyForbiddenEnvVars : Array (String × String) :=
-  verifyForbiddenIxvmEnvVars ++ verifyForbiddenFrontendEnvVars
+  verifyForbiddenIxvmEnvVars ++ verifyForbiddenFrontendEnvVars ++ verifyForbiddenOuterEnvVars
 
 /-- Whether an explicit CLI custom IxVM artifact or verifying-key flag was supplied
 (`--ixvm-compiled`, `--aiur-artifact`, or `--ixvm-vk`), ignoring environment variables. -/
@@ -1137,6 +1138,7 @@ def rejectVerifyEnvVarsWith (p : Cli.Parsed) (getEnv : String → IO (Option Str
   unless verifyAllowsVerifierEnvOverrides p do
     rejectEnvVarListWith getEnv verifyForbiddenVerifierEnvVars
   rejectEnvVarListWith getEnv verifyForbiddenProverRuntimeEnvVars
+  rejectEnvVarListWith getEnv verifyForbiddenOuterEnvVars
   unless verifyAllowsFrontendEnvOverrides p do
     rejectEnvVarListWith getEnv verifyForbiddenFrontendEnvVars
 

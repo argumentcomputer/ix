@@ -216,12 +216,18 @@ theorem readSystem_eq_open (s : ByteList) (hok : (readSystemOpen s).ok = 1)
     simp only []
     generalize readOptIdxN crest 0 rn.val 0 = rIdxs
     obtain ⟨iok, ival, irest⟩ := rIdxs
-    cases irest <;> intro hok hrest <;> split_ifs at hok hrest ⊢ <;> simp_all
+    cases irest <;> intro hok hrest
+    · split_ifs at hok hrest ⊢
+      simp_all
+    · split_ifs at hok hrest ⊢
   | someCommit c =>
     simp only []
     generalize readOptIdxN crest 1 rn.val 0 = rIdxs
     obtain ⟨iok, ival, irest⟩ := rIdxs
-    cases irest <;> intro hok hrest <;> split_ifs at hok hrest ⊢ <;> simp_all
+    cases irest <;> intro hok hrest
+    · split_ifs at hok hrest ⊢
+      simp_all
+    · split_ifs at hok hrest ⊢
 
 /-! ## The claims reader with the deployed counts -/
 

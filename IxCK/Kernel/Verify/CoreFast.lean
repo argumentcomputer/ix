@@ -3080,7 +3080,7 @@ private theorem red_rawNatLit {env : Env md} {d : Nat} {w : Expr md} {n : Nat}
     cases us with
     | cons _ _ => exact nomatch hr
     | nil =>
-      unfold rawNatLit? at hr; dsimp only at hr
+      unfold rawNatLit? at hr
       split at hr
       · rename_i hc; subst hc; obtain rfl := Option.some.inj hr
         exact .natZeroLit hnat

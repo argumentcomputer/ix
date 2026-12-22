@@ -28,7 +28,7 @@ every pass uses (`IxCC/Sem/ValModel.lean`). Expected messages are preserved verb
 /-- info: 'IxCC.Sem.Forall2.dropLast' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Sem.Forall2.dropLast
 
-/-- info: 'IxCC.Sem.Forall2.get_none' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sem.Forall2.get_none' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sem.Forall2.get_none
 
 /-- info: 'IxCC.Sem.Forall2.extractList' depends on axioms: [propext] -/
@@ -40,34 +40,34 @@ every pass uses (`IxCC/Sem/ValModel.lean`). Expected messages are preserved verb
 /-- info: 'IxCC.Sem.SimUpTo.of_refines' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.SimUpTo.of_refines
 
-/-- info: 'IxCC.Src.ArrOp.eval_arity' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.eval_arity' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_arity
 
-/-- info: 'IxCC.Src.ArrOp.eval_ne_timeout' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.eval_ne_timeout' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_ne_timeout
 
-/-- info: 'IxCC.Src.ArrOp.eval_ne_resource' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.eval_ne_resource' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_ne_resource
 
-/-- info: 'IxCC.Src.ArrOp.eval_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.eval_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_cases
 
-/-- info: 'IxCC.Src.ArrOp.eval_trap' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.eval_trap' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_trap
 
-/-- info: 'IxCC.Src.ArrOp.eval_pure' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.eval_pure' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_pure
 
-/-- info: 'IxCC.Src.ArrOp.eval_refines' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.ArrOp.eval_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_refines
 
-/-- info: 'IxCC.Src.ArrOp.sim' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.ArrOp.sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.sim
 
-/-- info: 'IxCC.Src.ArrOp.parametric' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.ArrOp.parametric' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.parametric
 
-/-- info: 'IxCC.Src.ArrOp.neverResource' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.neverResource' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.neverResource
 
 /-! The two representation primitives of `Nat` (`ArrOp.toLimbs`, `ArrOp.ofLimbs`): parametric
@@ -77,16 +77,16 @@ model `ofLimbs` inverts `toLimbs` (`NatRep.LimbsBijection`). -/
 /-- info: 'IxCC.Src.ArrOp.forall2_map_nat' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.forall2_map_nat
 
-/-- info: 'IxCC.Src.ArrOp.limbVals_rel' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.limbVals_rel' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.limbVals_rel
 
-/-- info: 'IxCC.Src.ArrOp.limbVals_map_nat' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.limbVals_map_nat' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.limbVals_map_nat
 
-/-- info: 'IxCC.Src.ArrOp.eval_toLimbs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.ArrOp.eval_toLimbs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_toLimbs
 
-/-- info: 'IxCC.Src.ArrOp.eval_ofLimbs_limbsOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.ArrOp.eval_ofLimbs_limbsOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.eval_ofLimbs_limbsOf
 
 /-! The array value encoding below erasure (decision D1: a constructor value under the reserved
@@ -100,110 +100,110 @@ closure-narrowing proof's array scrutinee case. -/
 /-- info: 'IxCC.Anf.Rel.Pw.ofForall2' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Anf.Rel.Pw.ofForall2
 
-/-- info: 'IxCC.Anf.Rel.Base.modelRel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Rel.Base.modelRel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Rel.Base.modelRel
 
-/-- info: 'IxCC.Anf.Defun.Narrow.Proof.evalAlts_allClo_arr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Defun.Narrow.Proof.evalAlts_allClo_arr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Defun.Narrow.Proof.evalAlts_allClo_arr
 
-/-- info: 'IxCC.Anf.Defun.Proof.DVs.toForall2' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Defun.Proof.DVs.toForall2' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.Defun.Proof.DVs.toForall2
 
-/-- info: 'IxCC.Anf.Defun.Proof.DVs.ofForall2' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Defun.Proof.DVs.ofForall2' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.Defun.Proof.DVs.ofForall2
 
-/-- info: 'IxCC.Anf.Defun.Proof.dv_modelRel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Defun.Proof.dv_modelRel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Defun.Proof.dv_modelRel
 
-/-- info: 'IxCC.Anf.Convert.Proof.VRs.toForall2' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Convert.Proof.VRs.toForall2' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.Convert.Proof.VRs.toForall2
 
-/-- info: 'IxCC.Anf.Convert.Proof.VRs.ofForall2' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Convert.Proof.VRs.ofForall2' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.Convert.Proof.VRs.ofForall2
 
-/-- info: 'IxCC.Anf.Convert.Proof.CloR.lam_clos' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Convert.Proof.CloR.lam_clos' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.Convert.Proof.CloR.lam_clos
 
-/-- info: 'IxCC.Anf.Convert.Proof.vr_modelRel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Convert.Proof.vr_modelRel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Convert.Proof.vr_modelRel
 
 /-! The Anf → Fir lowering declines array primitives (`fir.arrays`); the immortal route that
 lowering feeds is to be retired (design D9), so array primitives reach only the RC route. -/
 
-/-- info: 'IxCC.Fir.Proof.exp_prim_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_prim_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_prim_arr
 
 /-! The Lam and Anf evaluators give the array primitives their meaning (`Src.ArrOp.eval` at the
 level's value model) in `primResult`. -/
 
-/-- info: 'IxCC.Lam.Prim.isArr_eq_true' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lam.Prim.isArr_eq_true' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lam.Prim.isArr_eq_true
 
-/-- info: 'IxCC.Lam.Prim.mayTrap_of_not_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lam.Prim.mayTrap_of_not_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lam.Prim.mayTrap_of_not_arr
 
-/-- info: 'IxCC.Lam.arrResult_of_not_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lam.arrResult_of_not_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lam.arrResult_of_not_arr
 
-/-- info: 'IxCC.Lam.primResult_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lam.primResult_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lam.primResult_arr
 
-/-- info: 'IxCC.Anf.arrResult_of_not_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.arrResult_of_not_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.arrResult_of_not_arr
 
-/-- info: 'IxCC.Anf.primResult_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.primResult_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.primResult_arr
 
 /-! Fir's evaluator gives the array primitives their meaning over `Fir.model` (an array is a
 constructor value under `Fir.arrInfo n`); a lowered body binds none (`Code.arrFree`). -/
 
-/-- info: 'IxCC.Fir.arrResult_of_not_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.arrResult_of_not_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.arrResult_of_not_arr
 
-/-- info: 'IxCC.Fir.primResult_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.primResult_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.primResult_arr
 
-/-- info: 'IxCC.Fir.Rhs.isArrPrim_eq_true' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Rhs.isArrPrim_eq_true' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Rhs.isArrPrim_eq_true
 
-/-- info: 'IxCC.Fir.Proof.projections_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.projections_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.projections_arrFree
 
-/-- info: 'IxCC.Fir.Proof.exp_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_arrFree
 
-/-- info: 'IxCC.Fir.Proof.exps_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exps_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exps_arrFree
 
-/-- info: 'IxCC.Fir.Proof.opt_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.opt_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.opt_arrFree
 
 /-! Own's code evaluator gives an array-primitive binding its meaning (`arrStep`: the operation
 over pending values `pmodel`, then the result placed on the heap); the immortal lock-step
 relation covers it (`arrStep_lock`). -/
 
-/-- info: 'IxCC.Own.Rhs.isArrPrim_eq_true' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Rhs.isArrPrim_eq_true' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Rhs.isArrPrim_eq_true
 
-/-- info: 'IxCC.Own.eval_bindArr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.eval_bindArr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.eval_bindArr
 
-/-- info: 'IxCC.Own.Proof.PDen.ext' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Proof.PDen.ext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.PDen.ext
 
-/-- info: 'IxCC.Own.Proof.PDens.ext' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Proof.PDens.ext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.PDens.ext
 
-/-- info: 'IxCC.Own.Proof.pdens_of_forall2' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Proof.pdens_of_forall2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.pdens_of_forall2
 
-/-- info: 'IxCC.Own.Proof.forall2_of_pdens' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Proof.forall2_of_pdens' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.forall2_of_pdens
 
-/-- info: 'IxCC.Own.Proof.forall2_val_of_dens' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Proof.forall2_val_of_dens' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.forall2_val_of_dens
 
-/-- info: 'IxCC.Own.Proof.modelRel_pden' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Proof.modelRel_pden' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.modelRel_pden
 
 /-- info: 'IxCC.Own.Proof.place_den' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -215,44 +215,44 @@ relation covers it (`arrStep_lock`). -/
 /-- info: 'IxCC.Own.Proof.arrStep_lock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.arrStep_lock
 
-/-- info: 'IxCC.Own.Proof.isArrPrim_immRhs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Proof.isArrPrim_immRhs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.isArrPrim_immRhs
 
-/-- info: 'IxCC.Own.Proof.immCode_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Proof.immCode_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.immCode_arrFree
 
-/-- info: 'IxCC.Own.Proof.immAlts_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Proof.immAlts_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.immAlts_arrFree
 
-/-- info: 'IxCC.Own.Proof.immOpt_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Proof.immOpt_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.immOpt_arrFree
 
 /-! The ownership checker takes a primitive under its signature (`primSig`); the decline of array
 primitives (`own.arrays`) is gone (`arr_step`). -/
 
-/-- info: 'IxCC.Own.Plain.bindStep_prim' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.bindStep_prim' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.bindStep_prim
 
 
 /-! Cfg's instructions run `Own.evalRhs`, which has no array case: the immortal-route
 simulation carries `Code.arrFree` of every body and join body. -/
 
-/-- info: 'IxCC.Cfg.Proof.JArr.lookup' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.JArr.lookup' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.JArr.lookup
 
-/-- info: 'IxCC.Cfg.Proof.JArr.after' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Proof.JArr.after' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Proof.JArr.after
 
 /-! The shape certificate's array rules (`Fir.Shape.ArrOk`, the statement module's) are sound in a
 model whose arrays the reader reads back, and so at Fir's model and reader (`Fir.Shape.arrEnc`). -/
 
-/-- info: 'IxCC.Fir.Proof.Shape.valsOk_cons_inv' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Shape.valsOk_cons_inv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.valsOk_cons_inv
 
-/-- info: 'IxCC.Fir.Proof.Shape.valsOk_nil_inv' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Shape.valsOk_nil_inv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.valsOk_nil_inv
 
-/-- info: 'IxCC.Fir.Proof.Shape.valOk_arr_inv' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Shape.valOk_arr_inv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.valOk_arr_inv
 
 /-- info: 'IxCC.Fir.Proof.Shape.mem_extractList' depends on axioms: [propext] -/
@@ -261,22 +261,22 @@ model whose arrays the reader reads back, and so at Fir's model and reader (`Fir
 /-- info: 'IxCC.Fir.Proof.Shape.mem_copySliceList' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.mem_copySliceList
 
-/-- info: 'IxCC.Fir.Proof.Shape.eval_ok_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Shape.eval_ok_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.eval_ok_arr
 
-/-- info: 'IxCC.Fir.Proof.Shape.arrOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.Shape.arrOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.arrOk_sound
 
-/-- info: 'IxCC.Fir.Proof.Shape.arrOkSound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.Shape.arrOkSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.arrOkSound
 
-/-- info: 'IxCC.Fir.Proof.Shape.model_asArr_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Shape.model_asArr_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.model_asArr_arr
 
-/-- info: 'IxCC.Fir.Proof.Shape.arrOkSound_fir' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.Shape.arrOkSound_fir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.arrOkSound_fir
 
-/-- info: 'IxCC.Fir.Proof.Shape.primResult_arrOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.Shape.primResult_arrOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.primResult_arrOk
 
 /-! The array rules are a rule of `RhsOk` (`RhsOk.arr`), decided by `arrOk` (`arrShape`). -/
@@ -287,7 +287,7 @@ model whose arrays the reader reads back, and so at Fir's model and reader (`Fir
 /-- info: 'IxCC.Fir.Proof.Shape.arrOk_rhsOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.arrOk_rhsOk
 
-/-- info: 'IxCC.Fir.Proof.Shape.primRhsOk_of_not_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Shape.primRhsOk_of_not_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.primRhsOk_of_not_arr
 
 /-! The reference-counted meaning of the array primitives (`Own.Plain.evalArr`, milestone 2-RC):
@@ -303,43 +303,43 @@ the signatures (`arrSig`, `primSig`). -/
 /-- info: 'IxCC.Own.Plain.arrSig_consume_release' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.arrSig_consume_release
 
-/-- info: 'IxCC.Own.Plain.primSig_of_not_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.primSig_of_not_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primSig_of_not_arr
 
-/-- info: 'IxCC.Own.Plain.evalRhs_of_not_arr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.evalRhs_of_not_arr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_of_not_arr
 
-/-- info: 'IxCC.Own.Plain.evalRhs_arr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.evalRhs_arr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_arr
 
-/-- info: 'IxCC.Own.Plain.eval_origin' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.eval_origin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.eval_origin
 
-/-- info: 'IxCC.Own.Plain.eval_arr_vals' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.eval_arr_vals' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.eval_arr_vals
 
-/-- info: 'IxCC.Own.Plain.evalArr_val' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.evalArr_val' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalArr_val
 
-/-- info: 'IxCC.Own.Plain.evalArr_arr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.evalArr_arr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalArr_arr
 
-/-- info: 'IxCC.Own.Plain.evalArr_of_trap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.evalArr_of_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalArr_of_trap
 
-/-- info: 'IxCC.Own.Plain.evalArr_outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.evalArr_outcome' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalArr_outcome
 
 /-- info: 'IxCC.Own.Plain.evalArr_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalArr_shape
 
-/-- info: 'IxCC.Own.Plain.primSig_arr' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.primSig_arr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primSig_arr
 
 /-! The ownership checker takes an array primitive under its signature (`bindStep`, `primSig`):
 the step against the source (`arr_step`) and its parts. -/
 
-/-- info: 'IxCC.Own.Plain.bindStep_prim_scalar' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.bindStep_prim_scalar' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.bindStep_prim_scalar
 
 /-- info: 'IxCC.Own.Plain.takeConsumed_vals' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -348,10 +348,10 @@ the step against the source (`arr_step`) and its parts. -/
 /-- info: 'IxCC.Own.Plain.incList_held' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.incList_held
 
-/-- info: 'IxCC.Own.Plain.inPlace_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.inPlace_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.inPlace_spec
 
-/-- info: 'IxCC.Own.Plain.release_step' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.release_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.release_step
 
 /-- info: 'IxCC.Own.Plain.arr_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -367,14 +367,14 @@ the step against the source (`arr_step`) and its parts. -/
 them no ownership transfer yet, so the canonical route's checks decline array programs
 (`programArrFree`). -/
 
-/-- info: 'IxCC.Own.Plain.programArrFree_body' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.programArrFree_body' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.programArrFree_body
 
-/-- info: 'IxCC.Own.Plain.checkPlainMap_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.checkPlainMap_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkPlainMap_arrFree
 
-/-- info: 'IxCC.Own.Plain.checkContractPlainMap_arrFree' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.checkContractPlainMap_arrFree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkContractPlainMap_arrFree
 
-/-- info: 'IxCC.Own.Plain.programArrFree_normalizeProgramContracts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.programArrFree_normalizeProgramContracts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.programArrFree_normalizeProgramContracts

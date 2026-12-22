@@ -1,5 +1,6 @@
 module
 public import Cli
+public import Ix.Diagnostics.Report
 public import Ix.Cli.Compression
 public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
@@ -25,7 +26,36 @@ public section
 
 namespace Ix.Cli.VerifyCmd
 
-open Ix.Cli.Options
+open Ix.Cli.Options Ix.Diagnostics
+
+/-- Emit a typed `VerifyReport`: canonical `IxON` (`E9 0F 01 00`) raw bytes to stdout when
+`ixonMode = true`, otherwise pure human-readable text via `VerifyReport.formatText`. -/
+def emitVerifyReport (ixonMode : Bool) (report : VerifyReport) : IO UInt32 := do
+  let capped := report.normalize
+  if ixonMode then
+    let stdout ← IO.getStdout
+    stdout.write capped.encode
+    stdout.flush
+  else
+    let text := capped.formatText
+    if capped.exitCode == 0 then
+      IO.println text
+    else
+      IO.eprintln text
+  return capped.exitCode.toUInt32
+
+private def emitVerifyError (ixonMode : Bool) (tool target : String)
+    (code : DiagnosticCode) (exitCode : UInt32) (msg : String)
+    (hint? : Option String := none) : IO UInt32 := do
+  let outcome : VerifyOutcome := if exitCode == exitUsage then .usageError else .rejected
+  let report := VerifyReport.mkCapped outcome exitCode.toUInt8 tool target none "" #[
+    Diagnostic.mkCapped .error code target msg hint?
+  ]
+  if ixonMode then
+    emitVerifyReport true report
+  else
+    IO.eprintln s!"verify: {msg}"
+    return exitCode
 
 private def readBytesInput (input : String) : IO ByteArray := do
   if let some addr := Address.fromString input then
@@ -223,57 +253,64 @@ def devOnlyVerifyFlags : Array String := #[
 ]
 
 private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool := false) : IO UInt32 := do
+  let ixonMode := p.hasFlag "ixon"
+  let toolName :=
+    if devMode then "ix dev verify"
+    else if legacyMode then "ix legacy verify"
+    else "ix verify"
+  let targetLabel :=
+    match (p.variableArgsAs! String).toList with
+    | [] => ""
+    | [one] => one
+    | many => s!"{many.length} inputs"
   if !devMode then
     for flag in devOnlyVerifyFlags do
       if p.hasFlag flag then
-        IO.eprintln s!"verify: --{flag} is not available on release `ix verify`; use `ix dev verify`"
-        return exitUsage
+        return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+          s!"--{flag} is not available on release `ix verify`; use `ix dev verify`"
   try
     FormalAiur.rejectIxvmACompiledConflict p
     FormalAiur.rejectVerifyEnvVars p
   catch err =>
-    IO.eprintln s!"verify: {err}"
-    return exitUsage
+    return ← emitVerifyError ixonMode toolName targetLabel .envOverrideRejected exitUsage (toString err)
   if let .error err := ClaimPolicy.ofParsedChecked p then
-    IO.eprintln s!"verify: {err}"
-    return exitUsage
+    return ← emitVerifyError ixonMode toolName targetLabel .policyRefused exitUsage err
   if p.hasFlag "partition-only" then
     if !(p.variableArgsAs! String).isEmpty || !p.hasFlag "ixe" || !p.hasFlag "ixes" ||
         (["aggregate", "binding-proof", "dynamic-claim", "l3-verifier", "qrom64",
           "require-theorem", "ixc", "rust-verifier"].any p.hasFlag) || AiurCompression.selected p then
-      IO.eprintln "verify: --partition-only requires --ixe and --ixes without any proof or verifier mode"
-      return exitUsage
+      return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+        "--partition-only requires --ixe and --ixes without any proof or verifier mode"
   BatchVerifier.select p
   if p.hasFlag BatchVerifier.qrom64Flag && p.hasFlag BatchVerifier.rustFlag then
-    IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with \
-      --{BatchVerifier.rustFlag} (--{BatchVerifier.qrom64Flag} requires Lean verifier \
-      64.0-bit QROM log-degree caps)"
-    return exitUsage
+    return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+      s!"--{BatchVerifier.qrom64Flag} cannot be combined with --{BatchVerifier.rustFlag} \
+      (--{BatchVerifier.qrom64Flag} requires Lean verifier 64.0-bit QROM log-degree caps)"
   if p.hasFlag BatchVerifier.qrom64Flag &&
       (p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-digest" || AiurCompression.selected p) then
-    IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with legacy pairing \
+    return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+      s!"--{BatchVerifier.qrom64Flag} cannot be combined with legacy pairing \
       flags (pairing endpoints have 0-bit post-quantum security)"
-    return exitUsage
   if p.hasFlag BatchVerifier.qrom64Flag then
     for flag in #["dev-keys", "allow-uncertified-ixvm", "dev-srs"] do
       if p.hasFlag flag then
-        IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with --{flag} \
+        return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+          s!"--{BatchVerifier.qrom64Flag} cannot be combined with --{flag} \
           (--{BatchVerifier.qrom64Flag} requires certified production keys and parameters)"
-        return exitUsage
   if p.hasFlag BatchVerifier.rustFlag && (p.hasFlag "ixvm-vk" || p.hasFlag "aggr-vk") then
-    IO.eprintln s!"verify: --{BatchVerifier.rustFlag} cannot be combined with --ixvm-vk or \
+    return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+      "--rust-verifier cannot be combined with --ixvm-vk or \
       --aggr-vk (the pure-Lean production path runs no Rust verifier)"
-    return exitUsage
   if FormalAiur.compiledIxvmSelected p then
     for flag in #["l3-verifier", "l3-verifier-digest", "aiur-gl", "aiur-chain"] do
       if p.hasFlag flag then
-        IO.eprintln s!"verify: legacy pairing flag --{flag} cannot be combined with the default \
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitUsage
+          s!"legacy pairing flag --{flag} cannot be combined with the default \
           compiled IxVM (IxVM-C) backend; use `ix legacy verify --backend ixvm-a`"
-        return exitUsage
     if AiurCompression.selected p then
-      IO.eprintln "verify: legacy Aiur pairing compression flags cannot be combined with the \
+      return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitUsage
+        "legacy Aiur pairing compression flags cannot be combined with the \
         default compiled IxVM (IxVM-C) backend; use `ix legacy verify --backend ixvm-a`"
-      return exitUsage
   if p.hasFlag "dev-keys" then
     let hasOuterFlags :=
       p.hasFlag "outer-vk" || p.hasFlag "outer-vk-digest" ||
@@ -290,8 +327,26 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     if (← FormalAiur.devKeysForIxvm p) && FormalAiur.compiledIxvmSelected p then
       IO.eprintln "WARNING: --dev-keys: compiled IxVM (IxVM-C) artifact and verifying key pins \
         are not enforced against tools/formal-aiur.keys; not production-secure"
+  let finishCode (rc : UInt32) (msg : String := "") : IO UInt32 := do
+    if ixonMode then
+      let (outcome, diagCode, sev) :=
+        if rc == exitOk then (.accepted, .ok, .info)
+        else if rc == exitPartial then (.partialOk, .devOnlyNotice, .warning)
+        else if rc == exitUsage then (.usageError, .usage, .error)
+        else (.rejected, .verifierRejected, .error)
+      let diagMsg :=
+        if !msg.isEmpty then msg
+        else if rc == exitOk then "verification succeeded"
+        else if rc == exitPartial then "partial/development verification succeeded"
+        else s!"verification failed with exit code {rc}"
+      let report := VerifyReport.mkCapped outcome rc.toUInt8 toolName targetLabel none "" #[
+        Diagnostic.mkCapped sev diagCode targetLabel diagMsg none
+      ]
+      emitVerifyReport true report
+    else
+      return rc
   if p.hasFlag "dynamic-claim" then
-    return ← verifyDynamicInputs p
+    return ← finishCode (← verifyDynamicInputs p)
   -- Detect standalone ElabClaim proofs (when `--elab-proof` is absent) and dispatch directly to
   -- the certified frontend verifier path before loading any IxVM artifact or key.
   let elabProofFlag? := (p.flag? "elab-proof").map (·.as! String)
@@ -309,35 +364,34 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
           allElab := false
       if anyElab then
         if !devMode then
-          IO.eprintln "verify: ElabClaim proofs are not accepted on release `ix verify`; use `ix dev verify --allow-elab-claim`"
-          return exitUsage
+          return ← emitVerifyError ixonMode toolName targetLabel .policyRefused exitUsage
+            "ElabClaim proofs are not accepted on release `ix verify`; use `ix dev verify --allow-elab-claim`"
         if !allElab then
-          IO.eprintln "verify: cannot mix ElabClaim proofs and non-ElabClaim proofs in one command (use --elab-proof <elab.proof> <typing.proof> to pair them)"
-          return exitUsage
-        return ← verifyStandaloneElabInputs p
+          return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+            "cannot mix ElabClaim proofs and non-ElabClaim proofs in one command (use --elab-proof <elab.proof> <typing.proof> to pair them)"
+        return ← finishCode (← verifyStandaloneElabInputs p)
   let pairedElab? : Option (Ixon.ElabClaim × String × String) ← match elabProofFlag? with
     | none => pure none
     | some ep =>
       try
         pure (some (← verifyPairedElabProof p ep))
       catch error =>
-        IO.eprintln s!"verify: {error}"
-        return exitError
+        return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString error)
   let reportPairedElab (code : UInt32) : IO UInt32 := do
-    if code == exitOk then
+    if code == exitOk && !ixonMode then
       if let some (ec, program, stmt) := pairedElab? then
         IO.println s!"ok: paired elab proof ({program}) links source {ec.sourceAddr} -> output {ec.outputAddr}"
         IO.println stmt
-    return code
+    finishCode code
   if p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-digest" then
     unless legacyMode do
-      IO.eprintln "verify: legacy pairing proofs require `ix legacy verify`"
-      return exitError
-    return ← verifyL3Inputs p
+      return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+        "legacy pairing proofs require `ix legacy verify`"
+    return ← finishCode (← verifyL3Inputs p)
   if AiurCompression.selected p then
     unless legacyMode do
-      IO.eprintln "verify: legacy pairing proofs require `ix legacy verify`"
-      return exitError
+      return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+        "legacy pairing proofs require `ix legacy verify`"
     unless p.hasFlag "aggregate" do
       throw (IO.userError "Aiur compression verification requires --aggregate")
     if p.hasFlag "ixc" then
@@ -350,9 +404,9 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
       if FormalAggregate.isL3Proof wrapper.proof then
-        IO.eprintln s!"verify: L3 compressed proof {addr} is a legacy pairing proof; verify via \
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          s!"L3 compressed proof {addr} is a legacy pairing proof; verify via \
           `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`"
-        return exitError
   let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
   let getVerifyCtx : IO FormalAggregate.VerifyContext := do
     match ← vctxRef.get with
@@ -382,6 +436,7 @@ def runLegacyVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   runVerifyCore p true false
 
 private def verifySpecificFlags : Array Cli.Flag := #[
+  ixonFlag,
   strFlag "ixvm-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 IxVM verifying key (file or 64-hex store address).",
   strFlag "aggr-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 aggregation verifying key (file or 64-hex store address).",
   boolFlag "qrom64" "Enforce Lean QRO model key shape, <=4096 shards, row budget, and <=2^23 trace caps on direct IXAIUR2 batches.",
