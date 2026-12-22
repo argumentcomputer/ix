@@ -941,17 +941,17 @@ private def regressionTests (source blakeSource : FilePath) : IO Unit := IO.FS.w
     rejects "new pinned CI action" "CI action inventory drifted" check
   -- the check workflow is pinned in full: narrowing the checks it runs, or
   -- dropping its pin, fails
-  let checkWorkflow := repositoryRoot / ".github/workflows/ixcc.yml"
+  let checkWorkflow := repositoryRoot / ".github/workflows/nix.yml"
   let original ← IO.FS.readFile checkWorkflow
   let narrowed := original.replace "name == \"ixcc-\"" "name == \"ixcc-\" && name != \"ixcc-census\""
-  need (narrowed != original) "test fixture: ixcc.yml no longer selects the ixcc- checks by prefix"
+  need (narrowed != original) "test fixture: nix.yml no longer selects the ixcc- checks by prefix"
   withFile checkWorkflow narrowed do
-    rejects "narrowed check workflow" "repository file .github/workflows/ixcc.yml changed" check
+    rejects "narrowed check workflow" "repository file .github/workflows/nix.yml changed" check
   let integrity ← field originalLedger "integrity"
   let unpinned ← replaceField originalLedger "integrity"
     (integrity.setObjVal! "repository_files" (Json.mkObj []))
   withFile (root / "docs/trusted-externs.json") unpinned.compress do
-    rejects "unpinned check workflow" "ixcc.yml is not pinned in integrity.repository_files" check
+    rejects "unpinned check workflow" "nix.yml is not pinned in integrity.repository_files" check
   -- the required-check inventory is exactly nix/checks.nix's attributes
   let checksNix := root / "nix/checks.nix"
   let checksSource ← IO.FS.readFile checksNix

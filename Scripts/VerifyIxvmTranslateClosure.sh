@@ -38,8 +38,8 @@
 #   --mode ixvm|frontend     Gate mode (default: auto-detected from --root)
 #   --ixe PATH               Reuse an existing exported .ixe closure instead of running ix compile
 #   --hb HEARTBEATS          Per-command maxHeartbeats in All.lean (default: 1000000)
-#   --parts N                Number of Data parts (default: 12)
-#   --jobs N                 Parallel jobs for Data*.lean / C compilation (default: 12)
+#   --parts N                Number of Data parts (default: nproc, capped at 32)
+#   --jobs N                 Parallel jobs for Data*.lean / C compilation (default: nproc)
 #   --interpreted-check-all  Run CheckAll.lean with `lean --run` instead of native link
 #   --skip-check-all         Skip step 6 (CheckAll)
 #   --install-lake           Install generated sources under `IxTranslateClosure.*`
@@ -62,8 +62,16 @@ ROOT_MOD=""
 MODE=""
 PRE_IXE=""
 HB=1000000
-PARTS=12
-JOBS=12
+DEFAULT_JOBS="$(nproc 2>/dev/null || echo 12)"
+if ! [[ "${DEFAULT_JOBS}" =~ ^[0-9]+$ ]] || [ "${DEFAULT_JOBS}" -lt 1 ]; then
+  DEFAULT_JOBS=12
+fi
+DEFAULT_PARTS="${DEFAULT_JOBS}"
+if [ "${DEFAULT_PARTS}" -gt 32 ]; then
+  DEFAULT_PARTS=32
+fi
+PARTS="${DEFAULT_PARTS}"
+JOBS="${DEFAULT_JOBS}"
 INTERPRETED_CHECK_ALL=0
 SKIP_CHECK_ALL=0
 INSTALL_LAKE=0
@@ -127,13 +135,17 @@ fi
 # ---------------------------------------------------------------------------
 IX_BIN="${REPO_ROOT}/.lake/build/bin/ix"
 REQ_LIST=(
-  "${IX_BIN}"
   "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Core.olean"
   "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Gen.olean"
   "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/PureVerifyBridge.olean"
   "${BOX_DIR}/Root.lean.in"
   "${BOX_DIR}/CheckAll.lean.in"
 )
+if [ -n "${PRE_IXE}" ]; then
+  REQ_LIST+=("${PRE_IXE}")
+else
+  REQ_LIST+=("${IX_BIN}")
+fi
 if [ "${MODE}" = "frontend" ]; then
   REQ_LIST+=(
     "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Frontend/Schedule.olean"
@@ -208,11 +220,22 @@ for f in "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur"/*; do
   [ "$b" = "Translate" ] && continue
   ln -sfn "$f" "${WORKDIR}/lib/lean/IxCCAiur/$b"
 done
+IXVM_TRANSLATE_BIN="${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixvm-translate"
+USE_PREBUILT_TRANSLATE=0
+if [ -x "${IXVM_TRANSLATE_BIN}" ] && [ -f "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/Front.olean" ]; then
+  USE_PREBUILT_TRANSLATE=1
+fi
 for f in "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate"/*; do
   b="$(basename "$f")"
-  case "$b" in
-    Front.*|Tool.*|All.*|RootUse.*|CheckAll.*) continue ;;
-  esac
+  if [ "${USE_PREBUILT_TRANSLATE}" = 1 ]; then
+    case "$b" in
+      Tool.*|All.*|RootUse.*|CheckAll.*) continue ;;
+    esac
+  else
+    case "$b" in
+      Front.*|Tool.*|All.*|RootUse.*|CheckAll.*) continue ;;
+    esac
+  fi
   ln -sfn "$f" "${WORKDIR}/lib/lean/IxCCAiur/Translate/$b"
 done
 
@@ -257,26 +280,22 @@ fi
 T1="$(date +%s)"
 echo "      done in $((T1 - T0))s ($(du -sh "${IXE}" | cut -f1) .ixe)"
 
+HAND_SRC="${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Slice/Hand.lean"
+if [ ! -f "${HAND_SRC}" ]; then
+  HAND_SRC="${REPO_ROOT}/IxCC/IxCCTranslate/Slice/Hand.lean"
+fi
+if [ "${MODE}" = "frontend" ]; then
+  ROOT_USE_SRC="${REPO_ROOT}/Scripts/FrontendTranslate/RootUseFrontend.lean.in"
+elif [ -f "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/ClosureRootUse.lean.in" ]; then
+  ROOT_USE_SRC="${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/ClosureRootUse.lean.in"
+else
+  ROOT_USE_SRC="${BOX_DIR}/RootUse.lean.in"
+fi
+
 # ---------------------------------------------------------------------------
 # Stage 2: Build/locate ixvm-translate (in $WORKDIR/bin) and dump closure data
 # ---------------------------------------------------------------------------
 echo "[2/6] Running driver-certified ixvm-translate dump (${PARTS} parts)..."
-LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
-  -R "${REPO_ROOT}/IxCC" \
-  -o "${WORKDIR}/lib/lean/IxCCTranslate/Tools/Dump.olean" \
-  -c "${WORKDIR}/ir/Dump.c" \
-  "${REPO_ROOT}/IxCC/IxCCTranslate/Tools/Dump.lean"
-LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
-  -R "${REPO_ROOT}/IxCCAiur" \
-  -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Front.olean" \
-  -c "${WORKDIR}/ir/Front.c" \
-  "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Front.lean"
-LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
-  -R "${REPO_ROOT}/IxCCAiur" \
-  -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Tool.olean" \
-  -c "${WORKDIR}/ir/Tool.c" \
-  "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Tool.lean"
-
 IXCC_AIUR_RSP="${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixcc-aiur.rsp"
 DUMP_ARGS=(
   --ixe "${IXE}" --root "${ROOT}"
@@ -287,14 +306,34 @@ DUMP_ARGS=(
   --census "${WORKDIR}/census"
 )
 
-if [ -x "${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixvm-translate" ]; then
-  "${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixvm-translate" "${DUMP_ARGS[@]}" \
+if [ "${USE_PREBUILT_TRANSLATE}" = 1 ]; then
+  "${IXVM_TRANSLATE_BIN}" "${DUMP_ARGS[@]}" \
     > "${WORKDIR}/logs/dump.out" 2>&1
-elif [ -f "${IXCC_AIUR_RSP}" ] && [ -x "${CLANG_BIN}" ]; then
-  clang_compile -O3 "${WORKDIR}/ir/Dump.c"  "${WORKDIR}/ir/Dump.c.o"
-  clang_compile -O3 "${WORKDIR}/ir/Front.c" "${WORKDIR}/ir/Front.c.o"
-  clang_compile -O3 "${WORKDIR}/ir/Tool.c"  "${WORKDIR}/ir/Tool.c.o"
-  python3 - "${IXCC_AIUR_RSP}" "${WORKDIR}/ixvm-translate.rsp" "${WORKDIR}" <<'PY'
+else
+  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+    -R "${REPO_ROOT}/IxCC" \
+    -o "${WORKDIR}/lib/lean/IxCCTranslate/Tools/Dump.olean" \
+    -c "${WORKDIR}/ir/Dump.c" \
+    "${REPO_ROOT}/IxCC/IxCCTranslate/Tools/Dump.lean"
+  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+    -R "${REPO_ROOT}/IxCCAiur" \
+    -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Front.olean" \
+    -c "${WORKDIR}/ir/Front.c" \
+    "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Front.lean"
+  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+    -R "${REPO_ROOT}/IxCCAiur" \
+    -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Tool.olean" \
+    -c "${WORKDIR}/ir/Tool.c" \
+    "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Tool.lean"
+
+  if [ -x "${IXVM_TRANSLATE_BIN}" ]; then
+    "${IXVM_TRANSLATE_BIN}" "${DUMP_ARGS[@]}" \
+      > "${WORKDIR}/logs/dump.out" 2>&1
+  elif [ -f "${IXCC_AIUR_RSP}" ] && [ -x "${CLANG_BIN}" ]; then
+    clang_compile -O3 "${WORKDIR}/ir/Dump.c"  "${WORKDIR}/ir/Dump.c.o"
+    clang_compile -O3 "${WORKDIR}/ir/Front.c" "${WORKDIR}/ir/Front.c.o"
+    clang_compile -O3 "${WORKDIR}/ir/Tool.c"  "${WORKDIR}/ir/Tool.c.o"
+    python3 - "${IXCC_AIUR_RSP}" "${WORKDIR}/ixvm-translate.rsp" "${WORKDIR}" <<'PY'
 import sys
 rsp_in, rsp_out, workdir = sys.argv[1], sys.argv[2], sys.argv[3]
 lines = open(rsp_in).read().splitlines()
@@ -312,13 +351,14 @@ if not replaced:
     raise SystemExit("Main.c.o.export not found in ixcc-aiur.rsp")
 open(rsp_out, "w").write("\n".join(out) + "\n")
 PY
-  "${CLANG_BIN}" -o "${WORKDIR}/bin/ixvm-translate" "@${WORKDIR}/ixvm-translate.rsp"
-  "${WORKDIR}/bin/ixvm-translate" "${DUMP_ARGS[@]}" \
-    > "${WORKDIR}/logs/dump.out" 2>&1
-else
-  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" --run \
-    "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Tool.lean" "${DUMP_ARGS[@]}" \
-    > "${WORKDIR}/logs/dump.out" 2>&1
+    "${CLANG_BIN}" -o "${WORKDIR}/bin/ixvm-translate" "@${WORKDIR}/ixvm-translate.rsp"
+    "${WORKDIR}/bin/ixvm-translate" "${DUMP_ARGS[@]}" \
+      > "${WORKDIR}/logs/dump.out" 2>&1
+  else
+    LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" --run \
+      "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Tool.lean" "${DUMP_ARGS[@]}" \
+      > "${WORKDIR}/logs/dump.out" 2>&1
+  fi
 fi
 T2="$(date +%s)"
 ORDER_COUNT="$(wc -l < "${WORKDIR}/data/order.tsv" | tr -d ' ')"
@@ -328,10 +368,6 @@ echo "      done in $((T2 - T1))s (${ORDER_COUNT} functions in order.tsv)"
 # Stage 3: Generate Hand.lean, All.lean, RootUse.lean, CheckAll.lean
 # ---------------------------------------------------------------------------
 echo "[3/6] Generating Hand.lean, All.lean, RootUse.lean, CheckAll.lean..."
-HAND_SRC="${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Slice/Hand.lean"
-if [ ! -f "${HAND_SRC}" ]; then
-  HAND_SRC="${REPO_ROOT}/IxCC/IxCCTranslate/Slice/Hand.lean"
-fi
 sed -e 's/IxccSlice/IxccAll/g' \
     -e 's/import IxCCAiur\.Translate\.Slice\.Data/import IxCCTranslate.Closure.Data/' \
     -e 's/import IxCCTranslate\.Slice\.Data/import IxCCTranslate.Closure.Data/' \
@@ -339,13 +375,10 @@ sed -e 's/IxccSlice/IxccAll/g' \
 
 if [ "${MODE}" = "frontend" ]; then
   sed -e "s/@ROOT@/${ROOT}/g" \
-    "${REPO_ROOT}/Scripts/FrontendTranslate/RootUseFrontend.lean.in" \
+    "${ROOT_USE_SRC}" \
     > "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
-elif [ -f "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/ClosureRootUse.lean.in" ]; then
-  cp "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/ClosureRootUse.lean.in" \
-    "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
 else
-  cp "${BOX_DIR}/RootUse.lean.in" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
+  cp "${ROOT_USE_SRC}" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
 fi
 cp "${BOX_DIR}/CheckAll.lean.in" "${WORKDIR}/src/IxCCAiur/Translate/CheckAll.lean"
 
@@ -467,10 +500,12 @@ roots = [
     os.path.join(repo, "MultiStark", ".lake", "build", "ir"),
     os.path.join(workdir, "ir"),
 ]
-pkgs_dir = os.path.join(repo, ".lake", "packages")
-if os.path.isdir(pkgs_dir):
-    for entry in sorted(os.listdir(pkgs_dir)):
-        roots.append(os.path.realpath(os.path.join(pkgs_dir, entry)))
+for pkg_root in (
+    os.path.join(repo, ".lake", "packages", "Blake3"),
+    os.path.join(repo, "IxCC", ".lake", "packages", "Blake3"),
+):
+    if os.path.isdir(pkg_root):
+        roots.append(os.path.realpath(pkg_root))
 
 c_by_init = {}
 obj_by_c = {}
@@ -536,7 +571,27 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
     compiled = list(ex.map(compile_one, enumerate(sorted(need_compile))))
 
 rsp_in = os.path.join(repo, "IxCCAiur", ".lake", "build", "bin", "ixcc-aiur.rsp")
-flags = [l.strip() for l in open(rsp_in) if l.strip() and not l.strip().endswith('.c.o.export"')]
+covered_c = {os.path.realpath(p) for p in seen}
+seen_obj_real = {os.path.realpath(p) for p in compiled + have_obj}
+flags = []
+rsp_extra_objs = []
+for raw_line in open(rsp_in):
+    line = raw_line.strip()
+    if not line:
+        continue
+    if line.endswith('.c.o.export"'):
+        obj_path = line.strip('"')
+        if obj_path.endswith("/IxCCAiur/Main.c.o.export"):
+            continue
+        src_c = obj_path[:-len(".o.export")]
+        real_obj = os.path.realpath(obj_path)
+        if os.path.realpath(src_c) in covered_c or real_obj in seen_obj_real:
+            continue
+        if os.path.exists(obj_path):
+            seen_obj_real.add(real_obj)
+            rsp_extra_objs.append(obj_path)
+    else:
+        flags.append(line)
 extra_libs = []
 for lib in (
     os.path.join(repo, ".lake", "build", "lib", "libix_ffi_default.a"),
@@ -545,7 +600,11 @@ for lib in (
     if os.path.exists(lib):
         extra_libs.append(f'"{lib}"')
 
-all_objs = [f'"{p}"' for p in compiled + sorted(have_obj) if not p.endswith("/IxCCAiur/Main.c.o.export")]
+all_objs = [
+    f'"{p}"'
+    for p in compiled + sorted(have_obj) + rsp_extra_objs
+    if not p.endswith("/IxCCAiur/Main.c.o.export")
+]
 rsp_out = os.path.join(workdir, "checkall.rsp")
 with open(rsp_out, "w") as f:
     for line in all_objs + extra_libs + flags:

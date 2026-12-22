@@ -31,11 +31,13 @@ roots first (CI does, in the same job). A root or closure module without an
 
 Usage (from the workspace root, inside `lake env`):
 
-  lean --run Scripts/KernelReplay.lean [--jobs N] [--batch N] [--include-deps] [--hash-oleans]
-      [--tree DIR:PREFIX]... [--list] [--self PATH] ROOT...
+  lean --run Scripts/KernelReplay.lean [--jobs N|auto] [--batch N]
+      [--include-deps] [--hash-oleans] [--tree DIR:PREFIX]... [--list] [--self PATH] ROOT...
   lean --run Scripts/KernelReplay.lean --worker MODULE...
 
   ROOT              a module name; its whole import closure is replayed.
+  --jobs N|auto     worker process count (default: auto, from `nproc`, fallback 8).
+  --batch N         modules per worker batch (default: 4).
   --tree DIR:PREFIX every `.lean` file under DIR (skipping `.lake` and
                     `lakefile.lean`) is a root, named PREFIX plus its path
                     below DIR (`--tree IxCK/Kernel:IxCK.Kernel`).
@@ -138,6 +140,37 @@ unsafe def closure (roots : Array Name) (expand : Name → Bool) : IO (Array Nam
           unless seen.contains i do todo := i :: todo
   return out.qsort (·.toString < ·.toString)
 
+/-- Resolve a module's `.olean` and optional `.server` / `.private` sidecars. -/
+private def oleanFiles (m : Name) :
+    IO (System.FilePath × Option System.FilePath × Option System.FilePath) := do
+  let mFile ← findOLean m
+  unless ← mFile.pathExists do
+    throw <| IO.userError s!"object file '{mFile}' of module {m} does not exist (build it first)"
+  let sFile := OLeanLevel.server.adjustFileName mFile
+  let sOpt ← if ← sFile.pathExists then pure (some sFile) else pure none
+  let pFile := OLeanLevel.private.adjustFileName mFile
+  let pOpt ← if ← pFile.pathExists then pure (some pFile) else pure none
+  return (mFile, sOpt, pOpt)
+
+/-- Total byte size of a module's `.olean` and sidecars, used for LPT scheduling. -/
+private def moduleByteSize (m : Name) : IO UInt64 := do
+  let (mFile, sOpt, pOpt) ← oleanFiles m
+  let mut sz := (← mFile.metadata).byteSize
+  if let some s := sOpt then sz := sz + (← s.metadata).byteSize
+  if let some p := pOpt then sz := sz + (← p.metadata).byteSize
+  return sz
+
+/-- Detect available CPU parallelism via `nproc`, falling back to 8. -/
+def detectJobs : IO Nat := do
+  try
+    let out ← IO.Process.output { cmd := "nproc", args := #[] }
+    if out.exitCode == 0 then
+      match out.stdout.trimAscii.toString.toNat? with
+      | some n => if n > 0 then return n
+      | none => pure ()
+  catch _ => pure ()
+  return 8
+
 /-- The non-empty components of a path. -/
 def comps (p : System.FilePath) : List String :=
   p.components.filter (fun c => c != "" && c != ".")
@@ -164,8 +197,8 @@ def treeModules (dir : System.FilePath) (pfx : Name) : IO (Array Name) := do
 structure Options where
   roots : Array Name := #[]
   trees : Array (System.FilePath × Name) := #[]
-  jobs : Nat := 4
-  batch : Nat := 12
+  jobs : Option Nat := none
+  batch : Nat := 4
   includeDeps : Bool := false
   hashOleans : Bool := false
   list : Bool := false
@@ -176,9 +209,10 @@ def parse : List String → Options → Except String Options
   | "--include-deps" :: rest, o => parse rest { o with includeDeps := true }
   | "--hash-oleans" :: rest, o => parse rest { o with hashOleans := true }
   | "--list" :: rest, o => parse rest { o with list := true }
+  | "--jobs" :: "auto" :: rest, o => parse rest { o with jobs := none }
   | "--jobs" :: v :: rest, o =>
     match v.toNat? with
-    | some n => if n == 0 then .error "--jobs must be positive" else parse rest { o with jobs := n }
+    | some n => if n == 0 then .error "--jobs must be positive" else parse rest { o with jobs := some n }
     | none => .error s!"--jobs: not a number: {v}"
   | "--batch" :: v :: rest, o =>
     match v.toNat? with
@@ -260,37 +294,49 @@ unsafe def main (o : Options) : IO UInt32 := do
     unless ← System.FilePath.pathExists o.self do
       IO.eprintln s!"[kernel-replay] cannot find this script at {o.self} (pass --self PATH)"
       return 2
-  -- Batches of `o.batch` modules, handed out to `o.jobs` lanes from a shared queue.
+  let jobs ← match o.jobs with
+    | some n => pure n
+    | none => detectJobs
+  let t0 ← IO.monoMsNow
+  -- Longest-processing-time-first ordering by `.olean`+sidecar byte size descending
+  -- so heavy modules start first instead of bunching at the tail.
+  let sized ← selected.mapM fun m => do
+    let sz ← moduleByteSize m
+    return (m, sz)
+  let scheduled := (sized.qsort fun (m1, s1) (m2, s2) =>
+    if s1 != s2 then s1 > s2 else m1.toString < m2.toString).map (·.1)
+  -- Batches of `o.batch` modules, handed out to `jobs` lanes from a shared queue.
   let mut batches : Array (Array Name) := #[]
   let mut i := 0
-  while i < selected.size do
-    batches := batches.push (selected.extract i (i + o.batch))
+  while i < scheduled.size do
+    batches := batches.push (scheduled.extract i (i + o.batch))
     i := i + o.batch
-  let queue ← IO.mkRef batches.toList
-  let t0 ← IO.monoMsNow
-  let lane : IO (Array BatchResult) := do
-    let mut acc := #[]
-    while true do
-      let next ← queue.modifyGet fun q => (q.head?, q.tail)
-      match next with
-      | none => break
-      | some mods =>
-        let r ← runBatch o.self mods
-        for l in r.lines do
-          if (l.splitOn " ").getD 2 "" != "OK" then IO.println l
-        acc := acc.push r
-    return acc
-  let mut tasks := #[]
-  for _ in [0:o.jobs] do
-    tasks := tasks.push (← IO.asTask lane (prio := .dedicated))
   let mut results : Array BatchResult := #[]
-  for t in tasks do
-    match t.get with
-    | .ok rs => results := results ++ rs
-    | .error e =>
-      IO.eprintln s!"[kernel-replay] a worker lane failed: {e}"
-      return 1
-  -- Every selected module must have printed exactly one `OK` line.
+  if !batches.isEmpty then
+    let queue ← IO.mkRef batches.toList
+    let lane : IO (Array BatchResult) := do
+      let mut acc := #[]
+      while true do
+        let next ← queue.modifyGet fun q => (q.head?, q.tail)
+        match next with
+        | none => break
+        | some mods =>
+          let r ← runBatch o.self mods
+          for l in r.lines do
+            if (l.splitOn " ").getD 2 "" != "OK" then IO.println l
+          acc := acc.push r
+      return acc
+    let workerCount := min jobs batches.size
+    let mut tasks := #[]
+    for _ in [0:workerCount] do
+      tasks := tasks.push (← IO.asTask lane (prio := .dedicated))
+    for t in tasks do
+      match t.get with
+      | .ok rs => results := results ++ rs
+      | .error e =>
+        IO.eprintln s!"[kernel-replay] a worker lane failed: {e}"
+        return 1
+  -- Every module scheduled for replay must have printed exactly one `OK` line.
   let mut ok : NameSet := {}
   let mut failed : Array String := #[]
   let mut consts := 0
@@ -312,7 +358,7 @@ unsafe def main (o : Options) : IO UInt32 := do
   let secs := ((← IO.monoMsNow) - t0) / 1000
   if missing.isEmpty && failed.isEmpty then
     IO.println s!"[kernel-replay] OK: {selected.size} modules, {consts} constants replayed \
-      in {secs}s ({o.jobs} workers)"
+      in {secs}s ({jobs} workers)"
     return 0
   IO.eprintln s!"[kernel-replay] FAILED: {missing.size} of {selected.size} modules not replayed \
     successfully ({secs}s)"

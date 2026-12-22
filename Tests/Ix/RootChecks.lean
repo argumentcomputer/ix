@@ -27,7 +27,8 @@ All use the callable numbering `callableIndexFast`, the same function as `callab
 check. Exits with status 1 when a check fails.
 
 ```
-lake exe root-checks [ixvm | aggregation | verifier]
+lake exe root-checks [ixvm | aggregation | verifier] [--pin-file <pin-file>]
+lake exe root-checks shrinker-pins <pin-file>
 lake exe root-checks retained-names (aggregation | verifier) <out>
 ```
 -/
@@ -49,7 +50,51 @@ def hexBytes (b : ByteArray) : String :=
     let s := String.ofList (Nat.toDigits 16 x.toNat)
     if s.length == 1 then "0" ++ s else s)
 
-def ixvmMain : IO UInt32 := do
+private def isLowerHex64 (s : String) : Bool :=
+  s.length == 64 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+/-- Extract the pinned verifying-key BLAKE3 digest (column 3) for `program` from
+`tools/formal-aiur.keys` (`<program> <art_digest> <vk_digest> [<entry>]`). -/
+private def parseProgramPin (text : String) (program : String) : Except String String := do
+  let mut found : Option String := none
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.isEmpty || line.startsWith "#" then continue
+    let cols := line.splitOn " "
+    if cols.head? != some program then continue
+    let vk ← match cols with
+      | [_, art, vk] =>
+        unless isLowerHex64 art && isLowerHex64 vk do
+          throw s!"malformed pin line `{line}`"
+        pure vk
+      | [_, art, vk, entry] =>
+        unless isLowerHex64 art && isLowerHex64 vk && entry.toNat?.isSome do
+          throw s!"malformed pin line `{line}`"
+        pure vk
+      | _ => throw s!"malformed pin line `{line}`"
+    if found.isSome then
+      throw s!"{program} is pinned twice"
+    found := some vk
+  match found with
+  | some vk => return vk
+  | none => throw s!"pin file pins no `{program}` key"
+
+private def checkPinnedDigest (pinFile program derived : String) : IO Bool := do
+  let text ← IO.FS.readFile pinFile
+  match parseProgramPin text program with
+  | .error e =>
+    IO.eprintln s!"{pinFile}: {e}"
+    return false
+  | .ok pinned =>
+    if derived == pinned then
+      IO.println s!"{program}: the certificate key is the pinned key {pinned}"
+      (← IO.getStdout).flush
+      return true
+    else
+      IO.eprintln s!"{program}: the certificate key {derived} is not the pinned key {pinned}"
+      return false
+
+def ixvmMain (pinFile? : Option String := none) : IO UInt32 := do
   let t0 ← IO.monoMsNow
   match buildExported IxVM_A.functionGroups with
   | .error e => IO.eprintln s!"buildExported failed: {e}"; return 1
@@ -92,10 +137,27 @@ def ixvmMain : IO UInt32 := do
       let _ ← stage "entry index" fun _ => idOf IxVM_A.entry == entryIndex
       let ok ← stage "rootChecksB" fun _ =>
         rootChecksB cert (callableIndexFast (certBytecode cert ex)) entryIndex
-      return if ok then 0 else 1
+      let pinOk ← match pinFile? with
+        | none => pure true
+        | some pinFile => do
+          let tKey ← IO.monoMsNow
+          match ← IO.lazyPure fun _ => formalKeyOfCert cert ex with
+          | .error e =>
+            IO.eprintln s!"formalKeyOfCert failed: {e}"
+            pure false
+          | .ok key =>
+            let bytes := CertiFri.P3.Wire.encodeKey key
+            let derived := hexBytes (Address.blake3Pure bytes).hash
+            IO.println s!"key: {bytes.size} bytes, blake3 {derived} ({(← IO.monoMsNow) - tKey} ms)"
+            IO.println s!"key.toPinnedSystem.isSome = {key.toPinnedSystem.isSome}"
+            (← IO.getStdout).flush
+            let matched ← checkPinnedDigest pinFile "ixvm-a" derived
+            pure (matched && key.toPinnedSystem.isSome)
+      return if ok && pinOk then 0 else 1
 
 open Ix.Cert.ProgramBridge in
-def programMain (s : ProgramSpec) (retainedLit : List String) : IO UInt32 := do
+def programMain (s : ProgramSpec) (retainedLit : List String) (programName : String)
+    (pinFile? : Option String := none) : IO UInt32 := do
   let t0 ← IO.monoMsNow
   let bc ← IO.lazyPure fun _ => s.build
   match bc with
@@ -104,9 +166,13 @@ def programMain (s : ProgramSpec) (retainedLit : List String) : IO UInt32 := do
     let t1 ← IO.monoMsNow
     IO.println s!"buildExportedOf, exportExecution, formalKeyOfCertOf: {t1 - t0} ms"
     let bytes := CertiFri.P3.Wire.encodeKey key
-    IO.println s!"key: {bytes.size} bytes, blake3 {hexBytes (Address.blake3Pure bytes).hash}"
+    let derived := hexBytes (Address.blake3Pure bytes).hash
+    IO.println s!"key: {bytes.size} bytes, blake3 {derived}"
     IO.println s!"key.toPinnedSystem.isSome = {key.toPinnedSystem.isSome}"
     (← IO.getStdout).flush
+    let pinOk ← match pinFile? with
+      | none => pure true
+      | some pinFile => checkPinnedDigest pinFile programName derived
     let idOf := callableIndexFast (certBytecodeOf cert ex)
     let zero := zeroPub s.widths
     let root := rootMessageOf cert zero
@@ -139,7 +205,7 @@ def programMain (s : ProgramSpec) (retainedLit : List String) : IO UInt32 := do
         inl.contains f || (cert.compiled.inlined.program.findFunction? f).isNone
       IO.println s!"not retained: {missing.length} {missing.take 40}"
     let pinned := key.toPinnedSystem.isSome
-    return if ok && retained && exact && pinned then 0 else 1
+    return if ok && retained && exact && pinned && pinOk then 0 else 1
 
 open Ix.Cert.ProgramBridge in
 /-- The names the certificate of `s` retains (functions of the inlined program not in
@@ -160,9 +226,6 @@ def retainedNamesMain (s : ProgramSpec) (defName out : String) : IO UInt32 := do
     IO.println s!"{defName}: {names.length} names, {symbols} instance symbols, \
       {inl.length} inlined; every specialized function inlined or listed: {covered}"
     return if covered then 0 else 1
-
-private def isLowerHex64 (s : String) : Bool :=
-  s.length == 64 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 
 private def parseShrinkerPins (text : String) :
     Except String (List ((String × String × Nat × String) × String)) := do
@@ -191,11 +254,17 @@ private def parseShrinkerPins (text : String) :
 open Ix.Cert.ProgramBridge in
 /-- Evaluate all 6 shrinker pins (`stark`/`stark-zk` × `balanced`/`fast`/`compact`), checking
 Lean-derived `shrinker_vk_digest` against `pinFile` AND evaluating `outerLinkChecksB` /
-`outerZkLinkChecksB` (`IX-3`). -/
+`outerZkLinkChecksB` (`IX-3`). Profile/mode checks run concurrently with deterministic output. -/
 def shrinkerPinsMain (pinFile : String) : IO UInt32 := do
   let text ← IO.FS.readFile pinFile
   let shrinkerPins ← IO.ofExcept (parseShrinkerPins text)
-  let mut failed := false
+  let mut jobs : Array (Ix.Cert.ProgramBridge.OuterProfile × String × String) := #[]
+  for prof in Ix.Cert.ProgramBridge.OuterProfile.all do
+    let some pinnedT := shrinkerPins.lookup ("stark", prof.name, 1, "compiled-trace-v1")
+      | IO.eprintln s!"{pinFile} pins no stark {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
+    let some pinnedZ := shrinkerPins.lookup ("stark-zk", prof.name, 1, "compiled-trace-v1")
+      | IO.eprintln s!"{pinFile} pins no stark-zk {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
+    jobs := jobs.push (prof, pinnedT, pinnedZ)
   let s := Ix.Cert.ProgramBridge.recursionSpec
   let tBuild ← IO.monoMsNow
   let built ← IO.ofExcept (← IO.lazyPure fun _ =>
@@ -205,35 +274,56 @@ def shrinkerPinsMain (pinFile : String) : IO UInt32 := do
   let idOf := callableIndexFast bc
   IO.println s!"shrinker buildExportedOf + exportExecution: {(← IO.monoMsNow) - tBuild} ms"
   (← IO.getStdout).flush
-  for prof in Ix.Cert.ProgramBridge.OuterProfile.all do
+  -- Spawn `stark` and `stark-zk` key derivations concurrently across all profiles;
+  -- each `stark-zk` task awaits its profile's `stark` key only for `outerZkLinkChecksB`.
+  let mut tasks := #[]
+  for (prof, pinnedT, pinnedZ) in jobs do
     let fri := prof.fri
-    let t0 ← IO.monoMsNow
-    let keyT ← IO.ofExcept (← IO.lazyPure fun _ =>
-      outerKeyOfCertOf fri built.2 ex s.entryIndex)
-    let linkOkT := outerLinkChecksB fri bc idOf built.2.plan keyT
-    let derivedT := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerShrinkerVkDigest keyT s.entryIndex)).toArray⟩
-    let some pinnedT := shrinkerPins.lookup ("stark", prof.name, 1, "compiled-trace-v1")
-      | IO.eprintln s!"{pinFile} pins no stark {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
-    let matchT := derivedT == pinnedT
-    IO.println s!"shrinker stark {prof.name} 1 compiled-trace-v1: digest_match={matchT} \
-      outerLinkChecksB={linkOkT} ({(← IO.monoMsNow) - t0} ms)"
+    let tStark ← IO.asTask (prio := .dedicated) do
+      let t0 ← IO.monoMsNow
+      let keyT ← IO.ofExcept (outerKeyOfCertOf fri built.2 ex s.entryIndex)
+      let linkOkT := outerLinkChecksB fri bc idOf built.2.plan keyT
+      let derivedT := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerShrinkerVkDigest keyT s.entryIndex)).toArray⟩
+      let matchT := derivedT == pinnedT
+      let dt := (← IO.monoMsNow) - t0
+      let outLine := s!"shrinker stark {prof.name} 1 compiled-trace-v1: digest_match={matchT} \
+        outerLinkChecksB={linkOkT} ({dt} ms)"
+      let errLine? := if matchT && linkOkT then none
+        else some s!"FAILED shrinker stark {prof.name}: derived={derivedT} pinned={pinnedT} outerLinkChecksB={linkOkT}"
+      return (keyT, outLine, errLine?)
+    let tZk ← IO.asTask (prio := .dedicated) do
+      let t1 ← IO.monoMsNow
+      let keyZ ← IO.ofExcept (outerZkKeyOfCertOf fri built.2 ex s.entryIndex)
+      let (keyT, _, _) ← match tStark.get with
+        | .ok v => pure v
+        | .error e => throw e
+      let linkOkZ := outerZkLinkChecksB fri keyT keyZ
+      let derivedZ := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerZkShrinkerVkDigest keyZ s.entryIndex)).toArray⟩
+      let matchZ := derivedZ == pinnedZ
+      let dt := (← IO.monoMsNow) - t1
+      let outLine := s!"shrinker stark-zk {prof.name} 1 compiled-trace-v1: digest_match={matchZ} \
+        outerZkLinkChecksB={linkOkZ} ({dt} ms)"
+      let errLine? := if matchZ && linkOkZ then none
+        else some s!"FAILED shrinker stark-zk {prof.name}: derived={derivedZ} pinned={pinnedZ} outerZkLinkChecksB={linkOkZ}"
+      return (outLine, errLine?)
+    tasks := tasks.push (tStark, tZk)
+  let mut failed := false
+  for (tStark, tZk) in tasks do
+    let (_, outT, errT?) ← match tStark.get with
+      | .ok v => pure v
+      | .error e => throw e
+    IO.println outT
     (← IO.getStdout).flush
-    unless matchT && linkOkT do
-      IO.eprintln s!"FAILED shrinker stark {prof.name}: derived={derivedT} pinned={pinnedT} outerLinkChecksB={linkOkT}"
+    if let some errT := errT? then
+      IO.eprintln errT
       failed := true
-    let t1 ← IO.monoMsNow
-    let keyZ ← IO.ofExcept (← IO.lazyPure fun _ =>
-      outerZkKeyOfCertOf fri built.2 ex s.entryIndex)
-    let linkOkZ := outerZkLinkChecksB fri keyT keyZ
-    let derivedZ := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerZkShrinkerVkDigest keyZ s.entryIndex)).toArray⟩
-    let some pinnedZ := shrinkerPins.lookup ("stark-zk", prof.name, 1, "compiled-trace-v1")
-      | IO.eprintln s!"{pinFile} pins no stark-zk {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
-    let matchZ := derivedZ == pinnedZ
-    IO.println s!"shrinker stark-zk {prof.name} 1 compiled-trace-v1: digest_match={matchZ} \
-      outerZkLinkChecksB={linkOkZ} ({(← IO.monoMsNow) - t1} ms)"
+    let (outZ, errZ?) ← match tZk.get with
+      | .ok v => pure v
+      | .error e => throw e
+    IO.println outZ
     (← IO.getStdout).flush
-    unless matchZ && linkOkZ do
-      IO.eprintln s!"FAILED shrinker stark-zk {prof.name}: derived={derivedZ} pinned={pinnedZ} outerZkLinkChecksB={linkOkZ}"
+    if let some errZ := errZ? then
+      IO.eprintln errZ
       failed := true
   return if failed then 1 else 0
 
@@ -245,12 +335,19 @@ def main (args : List String) : IO UInt32 :=
     retainedNamesMain Ix.Cert.ProgramBridge.recursionSpec "retainedNamesRec" out
   | ["shrinker-pins", pinFile] =>
     shrinkerPinsMain pinFile
-  | [] | ["ixvm"] => ixvmMain
+  | [] | ["ixvm"] => ixvmMain none
+  | ["--pin-file", pinFile] | ["ixvm", "--pin-file", pinFile] =>
+    ixvmMain (some pinFile)
   | ["aggregation"] =>
-    programMain Ix.Cert.ProgramBridge.aggrSpec Ix.Cert.ProgramBridge.retainedNamesAggr
+    programMain Ix.Cert.ProgramBridge.aggrSpec Ix.Cert.ProgramBridge.retainedNamesAggr "aggregation" none
+  | ["aggregation", "--pin-file", pinFile] =>
+    programMain Ix.Cert.ProgramBridge.aggrSpec Ix.Cert.ProgramBridge.retainedNamesAggr "aggregation" (some pinFile)
   | ["verifier"] =>
-    programMain Ix.Cert.ProgramBridge.recursionSpec Ix.Cert.ProgramBridge.retainedNamesRec
+    programMain Ix.Cert.ProgramBridge.recursionSpec Ix.Cert.ProgramBridge.retainedNamesRec "verifier" none
+  | ["verifier", "--pin-file", pinFile] =>
+    programMain Ix.Cert.ProgramBridge.recursionSpec Ix.Cert.ProgramBridge.retainedNamesRec "verifier" (some pinFile)
   | _ => do
-    IO.eprintln "usage: root-checks [ixvm | aggregation | verifier | \
+    IO.eprintln "usage: root-checks [ixvm [--pin-file <pin-file>] | \
+      aggregation [--pin-file <pin-file>] | verifier [--pin-file <pin-file>] | \
       shrinker-pins <pin-file> | retained-names (aggregation | verifier) <out>]"
     return 2

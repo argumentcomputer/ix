@@ -115,12 +115,12 @@ The tier says where each entry runs:
 
 | Tier | Driver & Where it runs | What it holds |
 | --- | --- | --- |
-| `primary` | `IxTests` (`lake test`): `ci.yml`'s `host-test-primary` | the quick host suites (including pure-host `ixvm-pw-hints`, `ixvm-binder-data`, and `ixvm-differential-attribution`) |
+| `primary` | `IxTests` (`lake test`): `ci.yml`'s `host-test-primary` | the quick host suites (including pure-host `ixvm-pw-hints`, `ixvm-binder-data`, and `ixvm-differential-attribution`), plus host lint, `CheckCiFilters`, `CheckDocs`, `CheckTcbDisjointness`, `CheckNixExeClosure`, and `kernel-trust-surface` |
 | `ci:cli` | `IxTests`: `ci.yml`'s `host-test-cli` | the command-line integration tests |
 | `ci:ixvm` | `IxVMTests`: `ci.yml`'s `ixvm-tier-tests`, on cached IxVM-A and pinned IxVM-C artifacts | PR completeness, FFT cost pins, out-of-scope claims (`eval`, `reveal`, `user-axioms`, `assumed`), the must-reject fixtures of historical `False` acceptances (`ixvm-must-reject`), and Rust-host circuit-verdict smokes (`IX_AIUR_CIRCUIT_VERDICT`; `=0` for plain execution) |
 | `ci:compiler-closures` | `IxTests`: `ci.yml`'s `host-test-closures` | selected closures against the whole environment, auxiliary closure addresses, checker-support grounding, packing, `cert-evidence-agreement`, and the certified checker's pinned subjects and acceleration inputs |
 | `ci:binding-proof` | `IxTests`: `ci.yml`'s `binding-proof-cli`, on the cached `ixvm.ixa` and prebuilt Rust hosts | `ix prove binding`, shard proofs assuming the binding, and composition/refusal checks (64 GiB budget) |
-| `ci:misc` | `IxTests`: `ci.yml`'s `host-test-misc`, with the ZK voting prover | the tutorial, catalog and commit I/O |
+| `ci:misc` | `IxTests`: `ci.yml`'s `host-test-closures` (in parallel with `ci:compiler-closures`), with the ZK voting prover | the tutorial, catalog and commit I/O |
 | `ci:landing-initstd-cli` | `IxTests`: `ci.yml`'s `host-test-landing` | Init+Std through `ix` / `ixck`: `ix compile` with its report checks and reference digest pin (`Tests/Fixtures/initstd-reference.txt`), `ix check kernel` / `ixck check` with bound roles admitted, `ix dev validate-lean` fidelity reusing that artifact (avoiding a second full Init+Std compile), and `ixvm-reader-coverage` |
 | `ci:nightly` | `IxTests`: `nightly.yml` (scheduled daily on `main`) | whole-Init+Std pure-Lean BLAKE3 sweep (`admission-hash-diff-initstd`) and brute-force exact-sharing sweeps (`exact-sharing-full`) |
 | `ci:nightly-ixvm` | `IxVMTests`: `nightly.yml` (scheduled daily on `main`) | full 24-term generated arithmetic `Claim.eval` suite (`ixvm-eval-full`, without a normal-form guarantee) and the full handwritten exploit sweep (`ixvm-exploits-full`) |
@@ -150,9 +150,9 @@ positive execution rows for each of the 17 hand-bound primitive operations.
 Two additional checks use multi-chunk string and natural-number literals.
 
 With `IX_IXVM_HARNESS_BACKEND=ixvm-c`, the job then runs
-`ixvm-must-reject`, `ixvm-exploits-full`, `ixvm-arena-full`,
+`ixvm-must-reject`, `ixvm-exploits`, `ixvm-arena`,
 `ixvm-decision-roles`, `ixvm-io-ingress`, `ixvm-claim-safety` and
-`ixvm-codec`. The compiled checker reports a common claim rejection.
+`ixvm-codec` (`ixvm-exploits-full` and `ixvm-arena-full` run in `nightly.yml`). The compiled checker reports a common claim rejection.
 The harness requires this assertion, except for the deliberate byte-range
 failure in the ingress test, which must reach its table lookup.
 
@@ -216,26 +216,28 @@ in the merge queue, so each must finish well within the queue's status-check
 timeout: split a tier into two jobs before it approaches it.
 
 The primary tier runs incrementally in `ci.yml`'s `host-test-primary` on every
-host PR, while Nix CI evaluates all flake checks and builds the host checks
-(`ix-lib`, `ix-cli`, `dev-shell`, `dev-shell-tools`) on PRs that touch Nix
-packaging, toolchains, or lockfiles (the **4** required `ixcc-*` checks run in
-IxCC's own reusable workflow `ixcc.yml`, below). In `ci.yml`, `host-build`
-builds non-Mathlib host targets once on the dedicated `ci-host` sticky lineage
-and fans out to parallel test/lint jobs (`host-test-primary`, `host-test-cli`,
-`host-audits-lint`, `host-test-landing`, `host-test-closures`, `host-test-misc`);
-`formal-build-export` builds formal packages and Rust hosts once on `ci-formal`,
-restores or exports `{ixvm,recursion,aggregate}.ixa` in parallel into the S3
-cache, and fans out to `formal-unit-tests`, `formal-check`, `ixvm-tier-tests`,
-and `binding-proof-cli`; `ixvm-refinement` and `certified-kernel` run in
-parallel from `t=0` on their own sticky lineages (`ci-refinement`, `ci-kernel`).
-Valgrind runs `ffi-tests` (without Mathlib) whenever Rust/FFI files change. The
-certification statements' freeze, `Ix.Cert.Audit`, is built by `check-kernel`
-and `lake lint`, not by the test binary. `certified-kernel` (through
-`check-kernel`), `ixvm-refinement`, `formal-unit-tests`, `ixcc-kernel-replay`,
-`ixcc-aiur`, and `kernel-bridge` (through `check-kernel-bridge`) re-check every
-project module in their roots' import closure with Lean's kernel
-(`Scripts/KernelReplay.lean`); leaf `leanchecker` calls replay only the
-modules they name.
+host PR, while Nix CI (`nix.yml`) is the sole Nix workflow and checks
+reproducible builds of the packaged CLIs (`.#ix`, `.#ixck`, `.#ixcc`,
+`.#ixcc-cli`), dev shell (`dev-shell`, `dev-shell-tools`), and the
+`ixcc-trusted-extern-ledger` check on PRs that touch Nix packaging,
+toolchains, lockfiles, or package sources. In `ci.yml`, `host-build`
+builds host targets once on the dedicated `ci-host` sticky lineage (staging
+`ix` and `kernel-replay` to S3 cache) and fans out to parallel test jobs
+(`host-test-primary`, `host-test-cli`, `host-test-landing`,
+`host-test-closures`); `formal-build-export` builds formal packages,
+drivers, and Rust hosts once on `ci-formal`, restores or exports
+`{ixvm,recursion,aggregate}.ixa` in parallel into the S3 cache, and fans out
+to `formal-unit-tests`, `formal-check`, `ixvm-tier-tests`, and
+`binding-proof-cli`; `ixvm-refinement` (which also runs `check-formal-modules`)
+and `certified-kernel` run in parallel from `t=0` on their own sticky
+lineages (`ci-refinement`, `ci-kernel`). Valgrind runs `ffi-tests` (without
+Mathlib) whenever Rust/FFI files change. The certification statements'
+freeze, `Ix.Cert.Audit`, is built by `check-kernel` and `lake lint`, not by
+the test binary. `certified-kernel` (through `check-kernel`),
+`ixvm-refinement`, `formal-unit-tests`, `ixcc`, `ixcc-aiur`, and
+`kernel-bridge` (through `check-kernel-bridge`) re-check every project
+module in their roots' import closure with Lean's kernel via the compiled
+`kernel-replay` binary (`Scripts/KernelReplay.lean`).
 
 ## Path filtering, draft PRs, and required checks
 
@@ -250,15 +252,15 @@ five, and a Rust change turns on `host` and `kernel` as well. The `ffi` group
 is the import closure of `ffi-tests` and, with `rust`, gates the Valgrind job.
 On **draft** pull
 requests, `ci.yml` runs only the fast dev loop (`quick-checks`, `lints`,
-`host-build`, `host-test-primary`, `host-test-cli`, `host-audits-lint`,
-`rust-test`, `cuda-compile`); marking a PR **ready for review** runs the full
+`host-build`, `host-test-primary`, `host-test-cli`, `rust-test`,
+`cuda-compile`); marking a PR **ready for review** runs the full
 path-gated parallel DAG including `certified-kernel`, Init+Std & compiler
 closures, `valgrind-ffi`, `ixvm-refinement`, `formal-check`, `ixvm-tier-tests`,
-and `binding-proof-cli`. A merge-queue entry runs that same full DAG. Pushes to
-`main` run build-only cache-warming steps so sticky disks and the S3 `.ixa`
-cache stay fresh without re-running tests; the kernel and refinement jobs also
-replay their closures with Lean's kernel there, and the kernel job runs the
-IxCK bootstrap check.
+`binding-proof-cli`, `ixcc`, `ixcc-aiur`, and `kernel-bridge`. On pull
+requests, `ixcc-aiur` compares the exported `pureVerify.ixe` BLAKE3 against
+`tools/ixvm-c.pin.json`'s `closure_blake3` and skips re-running the heavy
+per-artifact pin / translate-closure checks when unchanged; `merge_group` and
+pushes to `main` run them unconditionally.
 
 Because `runs-on/spot-retry-gate` requires every job in `job_results` to have
 `result == "success"`, a lightweight `check-results` job sits before `ci-gate`
@@ -301,13 +303,14 @@ package beside it (`../IxCK`, importing its Ixon v5 codec, role vocabulary,
 tiered admission entry, executed typing core, host limit resolver, and—in the
 separate `IxCCGrounding` library—the kernel's model statement) and Blake3
 (`Blake3.Pure` only); the root package does not require it. Its
-[CI guide](../IxCC/docs/ci.md) describes its **4 required Nix checks**
-(`ixcc-cli`, `ixcc-lib`, `ixcc-proofs`, `ixcc-trusted-extern-ledger` in
+[CI guide](../IxCC/docs/ci.md) describes its **3 required Nix checks**
+(`ixcc-cli`, `ixcc-lib`, `ixcc-trusted-extern-ledger` in
 `IxCC/nix/checks.nix`), which the root `flake.nix` exposes alongside
-`packages.ixcc` and `apps.ixcc`, selecting `IxCC/`, the pinned `IxCK` closure
-its trust ledger hashes, and (for the ledger check) `flake.lock`,
-`.github/actions`, and `.github/workflows/ixcc.yml`. The host's source sets
-leave `IxCC/` out, so a change on one side rebuilds nothing of the other.
+`packages.ixcc`, `packages.ixcc-cli`, and `apps.ixcc`, selecting `IxCC/`, the
+pinned `IxCK` closure its trust ledger hashes, and (for the ledger check)
+`flake.lock`, `.github/actions`, and `.github/workflows/nix.yml`. The host's
+source sets leave `IxCC/` out, so a change on one side rebuilds nothing of
+the other.
 
 The native x86 differential in `check-x86-hardware` covers 288 instruction
 rows across 34 mnemonics. It compares concrete cases with hardware and
@@ -315,29 +318,23 @@ rows across 34 mnemonics. It compares concrete cases with hardware and
 describes the separate encoder and decoder theorems and the remaining
 hardware fidelity assumption.
 
-The reusable workflow `.github/workflows/ixcc.yml` builds every `ixcc-*`
-check, within a 60-minute job timeout. It first requires the flake's
-evaluated `ixcc-*` checks to be exactly the trust ledger's `required_checks`
-(the attributes of `IxCC/nix/checks.nix`), so a check dropped from or added
-to the flake fails it. CI Jobs calls it when a pull request or `main` push
-changes IxCC's inputs (the `Detect IxCC changes` path filter, covering `IxCC/**`,
-`IxCK/{Ixon,Address,Kernel,Host,Resource}/**`, `IxCK/lakefile.lean`,
-`IxCK/lake-manifest.json`, `IxCK/lean-toolchain`, and shared flake/workflow
-files) and reports to `ci-gate` through `check-results`, which also succeeds
-when the change does not reach IxCC. Beside `ixcc`, `ci.yml` runs
-`ixcc-kernel-replay`, which builds `IxCC`, `IxCCCorrect`, and `IxCCGrounding`
-and replays their full transitive project import closure through Lean's kernel
-(`Scripts/KernelReplay.lean`). Nix CI
-evaluates the `ixcc-*` checks without building them. IxCC's trust ledger pins
-`ixcc.yml` by its SHA-256 and audits the local actions it uses, with every
-remote action pinned to a commit and listed in its `ci_actions`. It does not
-audit ix's other workflows, which track `argumentcomputer/ci-workflows@main`
-and `argumentcomputer/lean-update@dev` by branch. It records `flake.lock`'s
-revisions and `IxCC/lean-toolchain`, and requires the root `lean-toolchain`
-to equal IxCC's. So the weekly Rust update (`update-rust.yml`, which runs
-`nix flake update`), a Lean update (`update.yml`) and a Dependabot bump of
-`ixcc.yml`'s actions each fail `ixcc-trusted-extern-ledger` until the ledger
-is updated in the same pull request: "Routine updates" in
+Nix CI (`.github/workflows/nix.yml`) checks that the flake's evaluated
+`ixcc-*` checks are exactly the trust ledger's `required_checks` (the
+attributes of `IxCC/nix/checks.nix`) and builds `.#ixcc`, `.#ixcc-cli`, and
+`.#checks.x86_64-linux.ixcc-trusted-extern-ledger` alongside `.#ix`, `.#ixck`,
+and the dev shell checks. All IxCC Lake builds, executable test suites (RC,
+compiler, optimizer, x86 hardware differential, grounding), trust-ledger
+audits, and full-closure Lean kernel replay (`Scripts/KernelReplay.lean`) run
+together in `ci.yml`'s unified `ixcc` job on a single Lake build (reusing the
+S3-cached `ix` and `kernel-replay` binaries from `host-build`). IxCC's trust
+ledger pins `nix.yml` by its SHA-256 and audits the local actions it uses,
+with every remote action pinned to a commit and listed in its `ci_actions`.
+It records `flake.lock`'s revisions and `IxCC/lean-toolchain`, and requires
+the root `lean-toolchain` to equal IxCC's. So the weekly Rust update
+(`update-rust.yml`, which runs `nix flake update`), a Lean update
+(`update.yml`) and a Dependabot bump of `nix.yml`'s actions each fail
+`ixcc-trusted-extern-ledger` until the ledger is updated in the same pull
+request: "Routine updates" in
 [IxCC's ledger document](../IxCC/docs/trusted-extern-ledger.md) lists the
 fields and the commands (`check-trusted-externs --record`, then
 `tools/RecordLedgerPins.lean`, from `IxCC/`).
@@ -374,9 +371,9 @@ filter: `IxCC/`'s Lean sources and Lake files, `IxCK/`, the model,
 `lean-toolchain` and `lakefile.lean`, `ci.yml` and the local actions) and
 reports through `check-results`. It shares
 IxCC's package directory, where Lake checks out and builds Blake3, and writes
-IxCK's objects to `.lake/kernel`; both workflows keep `IxCC/.lake` and
-`Models/KernelBridge/.lake` on the shared `ci-lean-test-x86-64-v4-100gb` sticky
-disk. Its toolchain is in the toolchain check, and `update.yml` bumps it.
+IxCK's objects to `.lake/kernel`; `kernel-bridge` keeps `IxCC/.lake` and
+`Models/KernelBridge/.lake` on its dedicated `ci-kernel-bridge-x86-64-v4-100gb`
+sticky disk. Its toolchain is in the toolchain check, and `update.yml` bumps it.
 
 ## Spot recovery
 

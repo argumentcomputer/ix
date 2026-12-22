@@ -17,7 +17,9 @@ program (`StarkShrinker.aiurPinLines`), which builds one outer system per
 admitted profile. `Scripts/CheckFormalKeys.lean` compares the output with the
 committed file. `formal-keys --export <dir> [--ixvm-c <artifact.ixa> | --with-ixvm-c]`
 writes instead each program's key bytes and fixed source (`System.key`,
-`System.fixedSource`) to `<dir>/<program>.rust.{key,source}.bin`. -/
+`System.fixedSource`) to `<dir>/<program>.rust.{key,source}.bin`.
+`formal-keys --export-keys <dir>` writes each selected program's key bytes to
+`<dir>/<program>.rust.key.bin` while still emitting the normal pin-file output on stdout. -/
 
 /-- The entry function index acceptance derives for `target`'s `system`
 (`FormalAggregate.identity`), for the programs whose index is pinned. -/
@@ -34,6 +36,7 @@ def entryIndex (target : Ix.FormalProver.Target) (system : Ix.FormalProver.Syste
 
 private structure KeysArgs where
   exportDir? : Option String := none
+  exportKeysDir? : Option String := none
   ixvmCPath? : Option String := none
   withIxvmC : Bool := false
   aggrCPath? : Option String := none
@@ -46,13 +49,14 @@ where
   go (acc : KeysArgs) : List String → Except String KeysArgs
     | [] => .ok acc
     | "--export" :: dir :: rest => go { acc with exportDir? := some dir } rest
+    | "--export-keys" :: dir :: rest => go { acc with exportKeysDir? := some dir } rest
     | "--ixvm-c" :: path :: rest => go { acc with ixvmCPath? := some path } rest
     | "--with-ixvm-c" :: rest => go { acc with withIxvmC := true } rest
     | "--aggr-c" :: path :: rest => go { acc with aggrCPath? := some path } rest
     | "--with-aggr-c" :: rest => go { acc with withAggrC := true } rest
     | "--aggr-a" :: path :: rest => go { acc with aggrAPath? := some path } rest
     | "--with-aggr-a" :: rest => go { acc with withAggrA := true } rest
-    | other => .error s!"usage: formal-keys [--export <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] [--aggr-c <artifact.ixa> | --with-aggr-c] [--aggr-a <artifact.ixa> | --with-aggr-a] (unexpected: {" ".intercalate other})"
+    | other => .error s!"usage: formal-keys [--export <dir>] [--export-keys <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] [--aggr-c <artifact.ixa> | --with-aggr-c] [--aggr-a <artifact.ixa> | --with-aggr-a] (unexpected: {" ".intercalate other})"
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
@@ -190,9 +194,16 @@ def main (args : List String) : IO UInt32 := do
         (← system.fixedSource)
       IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
     return 0
+  if let some dir := opts.exportKeysDir? then
+    IO.FS.createDirAll dir
+  let maybeWriteKey (name : String) (keyBytes : ByteArray) : IO Unit := do
+    if let some dir := opts.exportKeysDir? then
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") keyBytes
   let mut pins : Array FormalKeys.Pin := #[]
   for (target, s) in targets.zip selected do
     let system ← s.system
+    let keyBytes ← system.key
+    maybeWriteKey (generatedName target) keyBytes
     let entry ← entryIndex target system
     let pinProgram := match target with
       | .ixvm => FormalKeys.ixvmAProgram
@@ -200,39 +211,45 @@ def main (args : List String) : IO UInt32 := do
     pins := pins.push {
       program := pinProgram
       identity := hexOfBytes (← s.program.identity)
-      key := FormalKeys.keyDigest (← system.key)
+      key := FormalKeys.keyDigest keyBytes
       entry
     }
     if target == .ixvm then
       if let some cs := ixvmCSelected? then
         let cSystem ← cs.system
+        let cKeyBytes ← cSystem.key
+        maybeWriteKey FormalKeys.compiledIxvmProgram cKeyBytes
         let cEntry ← entryIndex .ixvm cSystem
         let rawBytes ← IO.FS.readBinFile cs.path
         pins := pins.push {
           program := FormalKeys.compiledIxvmProgram
           identity := toString (Address.blake3 rawBytes)
-          key := FormalKeys.keyDigest (← cSystem.key)
+          key := FormalKeys.keyDigest cKeyBytes
           entry := cEntry
         }
     if target == .aggregation then
       if let some ags := aggrASelected? then
         let aSystem ← ags.system
+        let aKeyBytes ← aSystem.key
+        maybeWriteKey FormalKeys.ixvmAFixedAggrProgram aKeyBytes
         let aEntry ← entryIndex .aggregation aSystem
         let rawBytes ← IO.FS.readBinFile ags.path
         pins := pins.push {
           program := FormalKeys.ixvmAFixedAggrProgram
           identity := toString (Address.blake3 rawBytes)
-          key := FormalKeys.keyDigest (← aSystem.key)
+          key := FormalKeys.keyDigest aKeyBytes
           entry := aEntry
         }
       if let some ags := aggrCSelected? then
         let aSystem ← ags.system
+        let aKeyBytes ← aSystem.key
+        maybeWriteKey FormalKeys.compiledAggrProgram aKeyBytes
         let aEntry ← entryIndex .aggregation aSystem
         let rawBytes ← IO.FS.readBinFile ags.path
         pins := pins.push {
           program := FormalKeys.compiledAggrProgram
           identity := toString (Address.blake3 rawBytes)
-          key := FormalKeys.keyDigest (← aSystem.key)
+          key := FormalKeys.keyDigest aKeyBytes
           entry := aEntry
         }
   let some verifier := (targets.zip selected).find? (·.1 == .verifier)

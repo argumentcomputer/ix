@@ -1,9 +1,10 @@
 # CI builds and required coverage
 
-**Status, reviewed 2026-11-21; CI layout updated 2026-12-05.** IxCC has **4 required Nix
+**Status, reviewed 2026-11-21; CI layout updated.** IxCC has **3 required Nix
 checks** (`nix/checks.nix`, exposed by ix's flake as `ixcc-*` and pinned by
-`docs/trusted-externs.json`), the suites `.github/workflows/ixcc.yml` runs as steps on
-their build (the workflow is pinned by the same ledger), and
+`docs/trusted-externs.json`, verified and built by `.github/workflows/nix.yml`,
+which is pinned by the same ledger), the full Lake test suites and kernel replay
+run by `.github/workflows/ci.yml`, and
 **6,531** exact axiom fences in `IxCCTests.Proofs` plus **450** in
 `IxCCGrounding/Fence.lean` (after the 2026-11-21 pre-v5 cleanup retired the
 legacy Aiur check and model, IxCC's private v4 resource port, and 18 obsolete
@@ -52,26 +53,26 @@ with the checks.
 ## Current surface
 
 [`nix/checks.nix`](../nix/checks.nix) defines IxCC's required Nix checks, and ix's
-flake (`../flake.nix`, which builds IxCC's packages since 2026-12-04) exposes each as
-`ixcc-<name>`; `nix build .#checks.x86_64-linux.ixcc-<name>` runs one. In CI,
-`.github/workflows/ixcc.yml` (60-minute job timeout; from CI Jobs when a pull request or
-a merge-queue entry changes IxCC's inputs) builds the packages and every `ixcc-*` check,
-then runs the other rows of the table below as its own steps, on the `proofs` build's
-programs against the checked-out tree. The set is pinned: the trust ledger's
-`required_checks` lists the attributes of `nix/checks.nix` (the `trusted-extern-ledger`
-check compares the two), `ixcc.yml` fails unless the flake's evaluated `ixcc-*` checks
-are exactly that list, and the ledger pins `ixcc.yml` by hash, so a step cannot be
-dropped or changed without a ledger change ([trust ledger](trusted-extern-ledger.md)).
+flake (`../flake.nix`) exposes each as `ixcc-<name>`;
+`nix build .#checks.x86_64-linux.ixcc-<name>` runs one. In CI,
+`.github/workflows/nix.yml` builds `ixcc`/`ixcc-cli` and every `ixcc-*` check
+(including `ixcc-trusted-extern-ledger`), while `.github/workflows/ci.yml` builds
+and runs all IxCC test suites, proof/fence targets (`IxCCTests.Proofs`,
+`IxCCTests.Checks`, `IxCCGrounding`, `IxCCCorrect`), and full-closure kernel
+replay via Lake. The Nix check set is pinned: the trust ledger's `required_checks`
+lists the attributes of `nix/checks.nix` (the `trusted-extern-ledger` check
+compares the two), `nix.yml` fails unless the flake's evaluated `ixcc-*` checks
+are exactly that list, and the ledger pins `nix.yml` by hash
+([trust ledger](trusted-extern-ledger.md)).
 The Nix checks:
-- **`lib`** is the production library; **`cli`** the command line.
-- **`proofs`** builds every executable, the complete proof and fence
-  collection (`IxCCTests.Proofs`), the grounding library and the target statements
-  once, reusing the library's artifacts; its target list is in `nix/checks.nix`.
-  Every step runs those programs.
-- **`trusted-extern-ledger`** (first row of the table).
+- **`lib`** is the production library (`ixcc`); **`cli`** the command line (`ixcc-cli`).
+- **`trusted-extern-ledger`** builds `check-trusted-externs` and
+  `check-tools-tests` on `lib`'s artifacts and runs the ledger audit, link audit
+  (over `ixcc` and the ledger tools), and tool regression tests (first row of
+  the table).
 
-In the table, every row but `trusted-extern-ledger` is an `ixcc.yml` step (or part of
-one), named after the Nix check it replaced on 2026-12-04.
+In the table, every row except `trusted-extern-ledger` runs via Lake in
+`.github/workflows/ci.yml`.
 
 | Check | Runs |
 | --- | --- |
@@ -80,7 +81,7 @@ one), named after the Nix check it replaced on 2026-12-04.
 | `x86-byte-execution` | `check-x86-bytes` |
 | `x86-stream-objects` | `check-x86-streams` |
 | `x86-elf-object` | `check-x86-object` with readelf and objdump; on x86-64 Linux, the object writer's fixtures linked with the C test harnesses and run, and (`--ixcc`) objects `ixcc compile` writes in the check (eleven: the five K1 programs, `k1.ixe`'s five roots in one object, the real-source RC fixture on the plain-RC route, `gcd` on the zero-RC route, and the ABI, scalar and boundary corpus families' roots, one object per family; 126 exports) linked by the system linker, not run, each export where the object puts it. The one check with a C compiler in its inputs beside `x86-hardware`; after X1 C remains only as these test harnesses, and no gate runs a compiled program through C |
-| `trusted-extern-ledger` | `check-trusted-externs` on IxCC in its workspace (the `IxCK` codec closure at `../IxCK`, ix's `flake.lock`, `lean-toolchain` and `ixcc.yml`), against the pinned Blake3 source and the GMP version: the integrity pins (every file the ledger's rule covers, and `ixcc.yml`), the required-check inventory, the source hygiene scan, the two pure Lean dependencies (the kernel's closure; Blake3's two files, revision and three admitted `native_decide` sites, and IxCC's imports and names under `Blake3`) and the other inventories of the [trust ledger](trusted-extern-ledger.md); `check-trusted-externs --linked`, the link audit: GNU `nm` reads the symbol table of every executable of the shared program build (the grounding suites included), none of which may link the Blake3 package's Rust or C backend; `check-tools-tests`, its rejection paths |
+| `trusted-extern-ledger` | `check-trusted-externs` on IxCC in its workspace (the `IxCK` codec closure at `../IxCK`, ix's `flake.lock`, `lean-toolchain` and `nix.yml`), against the pinned Blake3 source and the GMP version: the integrity pins (every file the ledger's rule covers, and `nix.yml`), the required-check inventory, the source hygiene scan, the two pure Lean dependencies (the kernel's closure; Blake3's two files, revision and three admitted `native_decide` sites, and IxCC's imports and names under `Blake3`) and the other inventories of the [trust ledger](trusted-extern-ledger.md); `check-trusted-externs --linked`, the link audit: GNU `nm` reads the symbol table of the shipped `ixcc` CLI and the ledger tools (and in `ci.yml`, every Lake-built executable), none of which may link the Blake3 package's Rust or C backend; `check-tools-tests`, its rejection paths |
 | `build-graph` | `check-build-graph` (in the step that also runs `check-trusted-externs --hygiene`, the ledger-free source scan, and `--linked`): production-import hygiene (no production module, no program of the shared build and not the proof aggregate imports the grounding library, the target statements (`IxCCCorrect`) or the kernel's model, `IxCK.Kernel.Denotes` and its set theory), and the proof and fence inventory in [`nix/ci-coverage.json`](../nix/ci-coverage.json) (proof modules, and the count and digest of the exact axiom assertions, for the shared proof aggregate and, separately, for the grounding library's fence and for the target statements' fence). Its runtime part is narrow: it counts the `FAIL:` messages of the `IxonV3`, `KernelFront` and `Grounding` suites' `Run` modules (three today) and does not inventory the assertions of the programs `suites`, `rc-runtime` and `rc-native` run; their counts are in those checks' logs |
 | `census` | `census` on the K1 pack and on the five K1 benchmark closures in [`fixtures/ixon-v4/bench-k1`](../fixtures/ixon-v4/bench-k1/README.md); each report must equal its reviewed baseline (for example [`fixtures/ixon-v4/k1/census.json`](../fixtures/ixon-v4/k1/census.json)) |
 | `x86-hardware` | x86-64 Linux only: `check-x86-hardware` enumerates `Op.rows` (243 rows across 31 mnemonics) and runs 63,475 generated cases natively (62,195 prior to adding rotate count-corner sweeps for `.rol`/`.ror`), compares them with `ByteEval`, and checks `llvm-mc` decodes each identically |
@@ -451,8 +452,9 @@ replaces.
 
 ## Rules for returning gates
 
-- **One gate per named check**: a Nix check in `nix/checks.nix` or a step of
-  `.github/workflows/ixcc.yml`, both pinned by the trust ledger. Build shared artifacts once
+- **One gate per named check**: a Nix check in `nix/checks.nix` (built by
+  `.github/workflows/nix.yml`, pinned by the trust ledger) or a Lake suite step
+  in `.github/workflows/ci.yml`. Build shared artifacts once
   and reuse them across checks (`AGENTS.md` at the repository root).
 - **Budget:** required checks stay within 30 minutes cold on the configured
   machine. Record elapsed time and peak memory when a gate returns.

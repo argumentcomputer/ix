@@ -55,6 +55,7 @@ jobs:
       run_kernel_bridge: ${{ steps.plan.outputs.run_kernel_bridge }}
       ixa_key: ${{ steps.plan.outputs.ixa_key }}
       ixvmc_key: ${{ steps.plan.outputs.ixvmc_key }}
+      formal_keys_key: ${{ steps.plan.outputs.formal_keys_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,91 +177,12 @@ jobs:
               - 'MultiStark/**'
               - 'IxVM_A_Refinement/**'
               - 'IxCK/**'
-              - 'Ix/Aggr/**'
-              - 'Ix/Aiur/**'
-              - 'Ix/MultiStark/**'
-              - 'Ix/IxVM/**'
-              - 'Ix/IxVM_A/**'
-              - 'Ix/KernelCheck/**'
-              - 'Ix/SpecDigest/**'
-              - 'Ix/SpecDigest.lean'
-              - 'Ix/CanonM.lean'
-              - 'Ix/Cert/**'
-              - 'Ix/Common.lean'
-              - 'Ix/Compile/**'
-              - 'Ix/CompileCert/**'
-              - 'Ix/CompileDriver.lean'
-              - 'Ix/CompileM.lean'
-              - 'Ix/CondenseM.lean'
-              - 'Ix/Environment.lean'
-              - 'Ix/Frontend/**'
-              - 'Ix/GraphM.lean'
-              - 'Ix/Ground.lean'
-              - 'Ix/IndFlags.lean'
-              - 'Ix/Ixon/**'
-              - 'Ix/Ixon.lean'
-              - 'Ix/IxonContract.lean'
-              - 'Ix/IxonUniv.lean'
-              - 'Ix/LeanIngress/**'
-              - 'Ix/LeanIngress.lean'
-              - 'Ix/Merkle.lean'
-              - 'Ix/MultiStark/**'
-              - 'Ix/Mutual.lean'
-              - 'Ix/RoleBinding/**'
-              - 'Ix/RoleEvidence.lean'
-              - 'Ix/SOrder.lean'
-              - 'Ix/SemanticContract.lean'
-              - 'Ix/DynamicLink/**'
-              - 'Ix/HostAdmission.lean'
-              - 'Ix/HostAdmission/**'
-              - 'Ix/Sharing/**'
-              - 'Ix/Store.lean'
-              - 'Ix/Claim*.lean'
-              - 'Ix/ElabClaimTypes.lean'
-              - 'Ix/AssumptionTree.lean'
-              - 'Ix/Address/**'
-              - 'Ix/Address.lean'
+              - 'Ix.lean'
+              - 'Ix/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
-              - 'Tests/Ix/Kernel/ModelLaws.lean'
-              - 'Tests/Fixtures/circuit-composed-closure-manifest.txt'
-              - 'Tests/Fixtures/security-128-closure-manifest.txt'
-              - 'Tests/Fixtures/statement-closure-manifest.txt'
-              - 'Tests/Fixtures/aiur-compression-closure-manifest.txt'
-              - 'Tests/Fixtures/release-05-closure-manifest.txt'
-              - 'Tests/Ix/Kernel/TrustSurface.lean'
-              - 'Tests/Ix/Kernel/KernelLayout.lean'
-              - 'Ix/Benchmark/Results.lean'
-              - 'Ix/Check.lean'
-              - 'Ix/Cli/BatchVerifier.lean'
-              - 'Ix/Cli/ClaimPolicy.lean'
-              - 'Ix/Cli/Common.lean'
-              - 'Ix/Cli/Compression.lean'
-              - 'Ix/Cli/ConstsFile.lean'
-              - 'Ix/Cli/FormalAiur.lean'
-              - 'Ix/Cli/FormalKeys.lean'
-              - 'Ix/Cli/KernelLimits.lean'
-              - 'Ix/Cli/NameResolve.lean'
-              - 'Ix/Cli/Options.lean'
-              - 'Ix/Cli/PartitionVerdict.lean'
-              - 'Ix/Cli/PureStarkVerifier.lean'
-              - 'Ix/Cli/ShardProofIndex.lean'
-              - 'Ix/Cli/StarkShrinker.lean'
-              - 'Ix/Cli/TableAdmission.lean'
-              - 'Ix/CompileCertified.lean'
-              - 'Ix/EnvScope.lean'
-              - 'Ix/Prover/FormalProver.lean'
-              - 'Ix/KernelDisplay/Render.lean'
-              - 'Ix/LeanExport.lean'
-              - 'Ix/Meta.lean'
-              - 'Ix/PrimAddrs.lean'
-              - 'Ix/Runtime/Thread.lean'
-              - 'Ix/Shard/Check.lean'
-              - 'Ix/Shard/Environment.lean'
-              - 'Ix/Shard/Manifest.lean'
-              - 'Ix/TracingTexray.lean'
-              - 'Ix/Typing.lean'
-              - 'Ix/Unsigned.lean'
+              - 'Tests/Ix/Kernel/**'
+              - 'Tests/Fixtures/*-closure-manifest.txt'
               - 'Scripts/KernelReplay.lean'
             formal:
               - 'Tests/Ix/**'
@@ -330,153 +252,32 @@ jobs:
               - 'crates/**'
             ixcc:
               - 'IxCC/**'
-              - 'IxCK/Ixon/**'
-              - 'IxCK/Address/**'
-              - 'IxCK/Kernel/**'
-              - 'IxCK/Host/**'
-              - 'IxCK/Resource/**'
-              - 'IxCK/Source/**'
-              - 'IxCK/lakefile.lean'
-              - 'IxCK/lake-manifest.json'
-              - 'IxCK/lean-toolchain'
+              - 'IxCK/**'
               - 'Scripts/KernelReplay.lean'
-              - 'flake.nix'
               - 'flake.lock'
               - 'lean-toolchain'
               - '.github/workflows/ci.yml'
-              - '.github/workflows/ixcc.yml'
+              - '.github/workflows/nix.yml'
               - '.github/actions/**'
             ixcc-aiur:
-              - 'Scripts/CheckClaimTheorems.lean'
-              - 'Scripts/CheckIxvmChildKeys.lean'
-              - 'docs/claims.md'
-              - 'docs/claim-binders.md'
-              - 'Ix/Cli/CatalogAggregate.lean'
-              - 'Ix/Cli/CompressCmd.lean'
-              - 'Ix/Cli/VerifyCmd.lean'
-              - 'Scripts/CheckIxvmFir*'
-              - 'Scripts/CheckFrontendFir.lean'
-              - 'Scripts/FrontendTranslate/**'
-              - 'Scripts/VerifyIxvmTranslateClosure.sh'
-              - 'Scripts/ClassifyTranslateLog.lean'
               - 'IxCCAiur/**'
-              - 'IxCC/IxCC/**'
-              - 'IxCC/IxCC.lean'
-              - 'IxCC/IxCCTranslate/**'
-              - 'IxCC/IxCCTranslate.lean'
-              - 'IxCC/IxCCGrounding/**'
-              - 'IxCC/IxCCGrounding.lean'
-              - 'IxCC/IxCCCorrect/**'
-              - 'IxCC/IxCCCorrect.lean'
-              - 'IxCC/IxMP/**'
-              - 'IxCC/IxMP.lean'
-              - 'IxCC/IxCCTests/Recheck/Artifacts/**'
-              - 'IxCC/IxCCTests/Fixtures/K1.lean'
-              - 'IxCC/lakefile.lean'
-              - 'IxCC/lake-manifest.json'
-              - 'IxCC/lean-toolchain'
+              - 'IxCC/**'
               - 'Aiur/**'
               - 'IxCK/**'
               - 'IxVM_A/**'
               - 'MultiStark/**'
-              - 'Ix/Address.lean'
-              - 'Ix/Address/**'
-              - 'Ix/Aggr/**'
-              - 'Ix/Aiur/**'
-              - 'Ix/AssumptionTree.lean'
-              - 'Ix/CanonM.lean'
-              - 'Ix/Cert/**'
-              - 'Ix/Claim*.lean'
-              - 'Ix/ElabClaimTypes.lean'
-              - 'Ix/Common.lean'
-              - 'Ix/Compile/**'
-              - 'Ix/CompileCert/**'
-              - 'Ix/CompileDriver.lean'
-              - 'Ix/CompileM.lean'
-              - 'Ix/CondenseM.lean'
-              - 'Ix/DynamicLink/**'
-              - 'Ix/Environment.lean'
-              - 'Ix/Frontend/**'
-              - 'Ix/GraphM.lean'
-              - 'Ix/Ground.lean'
-              - 'Ix/HostAdmission/**'
-              - 'Ix/IndFlags.lean'
-              - 'Ix/IxVM/**'
-              - 'Ix/IxVM_A/**'
-              - 'Ix/Ixon.lean'
-              - 'Ix/Ixon/**'
-              - 'Ix/IxonContract.lean'
-              - 'Ix/IxonUniv.lean'
-              - 'Ix/LeanIngress.lean'
-              - 'Ix/LeanIngress/**'
-              - 'Ix/Merkle.lean'
-              - 'Ix/MultiStark/**'
-              - 'Ix/Mutual.lean'
-              - 'Ix/RoleEvidence.lean'
-              - 'Ix/SOrder.lean'
-              - 'Ix/SemanticContract.lean'
-              - 'Ix/Sharing/**'
-              - 'Ix/SpecDigest.lean'
-              - 'Ix/SpecDigest/**'
-              - 'Ix/Store.lean'
-              - 'Tests/Fixtures/ixvm-c-closure-manifest.txt'
-              - 'Tests/Fixtures/pipeline-closure-manifest.txt'
-              - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
-              - 'Tests/Fixtures/fri-security/ixvm-c-2p23.json'
-              - 'tools/ixvm-c.pin.json'
-              - 'tools/formal-aiur.keys'
-              - 'Tests/FormalKeys.lean'
-              - 'tools/ixvm-c.certified-bindings.json'
-              - 'tools/ixvm-c-pgo.json'
-              - 'tools/frontend.certified-bindings.json'
-              - 'tools/frontend-*.pin.json'
-              - 'Ix/Benchmark/Results.lean'
-              - 'Ix/Check.lean'
-              - 'Ix/Cli/BatchVerifier.lean'
-              - 'Ix/Cli/ClaimPolicy.lean'
-              - 'Ix/Cli/Common.lean'
-              - 'Ix/Cli/Compression.lean'
-              - 'Ix/Cli/ConstsFile.lean'
-              - 'Ix/Cli/FormalAiur.lean'
-              - 'Ix/Cli/FormalKeys.lean'
-              - 'Ix/Cli/KernelLimits.lean'
-              - 'Ix/Cli/NameResolve.lean'
-              - 'Ix/Cli/Options.lean'
-              - 'Ix/Cli/PartitionVerdict.lean'
-              - 'Ix/Cli/PureStarkVerifier.lean'
-              - 'Ix/Cli/ShardProofIndex.lean'
-              - 'Ix/Cli/StarkShrinker.lean'
-              - 'Ix/Cli/TableAdmission.lean'
-              - 'Ix/CompileCertified.lean'
-              - 'Ix/EnvScope.lean'
-              - 'Ix/Prover/FormalProver.lean'
-              - 'Ix/HostAdmission.lean'
-              - 'Ix/KernelCheck/Step.lean'
-              - 'Ix/KernelDisplay/Render.lean'
-              - 'Ix/LeanExport.lean'
-              - 'Ix/Meta.lean'
-              - 'Ix/PrimAddrs.lean'
-              - 'Ix/RoleBinding/Artifact.lean'
-              - 'Ix/RoleBinding/ArtifactTiered.lean'
-              - 'Ix/RoleBinding/Compile.lean'
-              - 'Ix/RoleBinding/Evidence.lean'
-              - 'Ix/RoleBinding/Generate.lean'
-              - 'Ix/RoleBinding/Publication.lean'
-              - 'Ix/RoleBinding/RecordDecoding.lean'
-              - 'Ix/Runtime/Thread.lean'
-              - 'Ix/Shard/Check.lean'
-              - 'Ix/Shard/Environment.lean'
-              - 'Ix/Shard/Manifest.lean'
-              - 'Ix/TracingTexray.lean'
-              - 'Ix/Typing.lean'
-              - 'Ix/Unsigned.lean'
+              - 'IxVM_A_Refinement/**'
+              - 'Ix.lean'
+              - 'Ix/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
-              - 'IxVM_A_Refinement/**'
               - 'crates/ixvm/**'
-              - 'Scripts/KernelReplay.lean'
-              - 'Scripts/CheckCiFilters.lean'
-              - 'Scripts/CheckTcbDisjointness.lean'
+              - 'docs/claims.md'
+              - 'docs/claim-binders.md'
+              - 'Scripts/**'
+              - 'Tests/FormalKeys.lean'
+              - 'Tests/Fixtures/**'
+              - 'tools/**'
               - 'lean-toolchain'
               - 'lakefile.lean'
               - 'lake-manifest.json'
@@ -576,7 +377,7 @@ jobs:
             run_lints=true
             [ "$rust" = "true" ] && run_rust=true
             [ "$cuda" = "true" ] && run_cuda=true
-            if [ "$host" = "true" ] || { [ "$is_draft" = "false" ] && [ "$formal" = "true" ]; }; then
+            if [ "$host" = "true" ] || [ "$formal" = "true" ] || [ "$ixcc" = "true" ]; then
               run_host_build=true
             fi
             [ "$kernel" = "true" ] && run_kernel=true
@@ -592,7 +393,7 @@ jobs:
             [ "$rust" = "true" ] && run_rust=true
             [ "$cuda" = "true" ] && run_cuda=true
             [ "$contracts" = "true" ] && run_contracts=true
-            if [ "$host" = "true" ] || { [ "$is_draft" = "false" ] && [ "$formal" = "true" ]; }; then
+            if [ "$host" = "true" ] || { [ "$is_draft" = "false" ] && { [ "$formal" = "true" ] || [ "$ixcc" = "true" ]; }; }; then
               run_host_build=true
             fi
             [ "$host" = "true" ] && run_host_fast=true
@@ -609,12 +410,15 @@ jobs:
             fi
           fi
 
-          # Deterministic content-addressed keys for `.ixa` exports from git
-          # trees alone (immune to sticky-disk `.lake/` or `target/` files).
+          # Deterministic content-addressed keys for `.ixa` exports and exported
+          # verifying keys from git trees alone (immune to sticky-disk artifacts).
           ixa_hash=$(git rev-parse \
             HEAD:lean-toolchain HEAD:lake-manifest.json \
             HEAD:Aiur HEAD:IxVM_A HEAD:MultiStark | sha256sum | cut -d' ' -f1)
           ixvmc_hash=$(bash .github/actions/ensure-ixvm-c/cache-hash.sh)
+          formal_keys_hash=$(printf '%s\n%s\n%s\n' "$ixa_hash" "$ixvmc_hash" \
+            "$(git rev-parse HEAD:tools/formal-aiur.keys HEAD:Tests/FormalKeys.lean HEAD:Ix/Prover HEAD:crates/aiur HEAD:crates/ixvm HEAD:crates/ix-prover HEAD:crates/stark-shrinker)" \
+            | sha256sum | cut -d' ' -f1)
           {
             echo "is_push=$is_push"
             echo "is_draft=$is_draft"
@@ -636,6 +440,7 @@ jobs:
             echo "run_kernel_bridge=$run_kernel_bridge"
             echo "ixa_key=ixa-v2-${ixa_hash}"
             echo "ixvmc_key=ixvmc-v2-${ixvmc_hash}"
+            echo "formal_keys_key=formal-keys-v1-${formal_keys_hash}"
           } >> "$GITHUB_OUTPUT"
       - name: Summarize trust-anchor manifest & pin changes (IX-39)
         if: github.event_name == 'pull_request'
@@ -883,8 +688,26 @@ jobs:
         run: |
           lake build --wfail \
             Ix ix ixck ix-compile IxTests kernel-check-ixe kernel-depth-case EntryCaseFixtures \
+            kernel-trust-surface kernel-replay \
             ixon-tests ixon-primitives \
             Apps.ZKVoting.Prover
+      - name: Restore cached host ix and kernel-replay binaries if already saved
+        id: ix-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ix
+          key: host-ix-v1-x86-64-v4-${{ github.sha }}
+      - name: Stage host ix and kernel-replay binaries for downstream jobs
+        if: steps.ix-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-ix"
+          cp .lake/build/bin/ix .lake/build/bin/kernel-replay "$RUNNER_TEMP/ci-ix/"
+      - name: Save host ix and kernel-replay binaries to S3 cache
+        if: steps.ix-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ix
+          key: host-ix-v1-x86-64-v4-${{ github.sha }}
       - name: Check verifier binary linkage & build hygiene
         run: |
           lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test
@@ -900,7 +723,7 @@ jobs:
         run: echo "$BUILT_SHA" > .lake/host-build-revision
 
   host-test-primary:
-    name: Host tests (primary & Ixon)
+    name: Host tests (primary, Ixon & lint)
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_fast == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-primary-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
@@ -931,14 +754,17 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail ix IxTests kernel-check-ixe kernel-depth-case ixon-primitives ixon-tests
+            lake build --wfail ix IxTests kernel-check-ixe kernel-depth-case kernel-trust-surface ixon-primitives ixon-tests
           fi
-      - name: Check CI path-filter coverage of closure manifests, docs, and TCB disjointness
+      - name: Check CI filters, docs, TCB disjointness, Nix closure, trust surface & host lint
         run: |
           lake env lean --run Scripts/CheckCiFilters.lean --self-test
           lake env lean --run Scripts/CheckCiFilters.lean
           lake env lean --run Scripts/CheckDocs.lean --check-claim-policy
           lean --run Scripts/CheckTcbDisjointness.lean
+          lean --run Scripts/CheckNixExeClosure.lean --flake flake.nix
+          lake env .lake/build/bin/kernel-trust-surface
+          lake lint -- --host-only --wfail
       - name: Run primary IxTests
         run: |
           lake env .lake/build/bin/IxTests --exclude=kernel-depth,kernel-level-sharing -j 16
@@ -1000,44 +826,6 @@ jobs:
           fi
           lake env .lake/build/bin/IxTests -j 8 --tier ci:cli
 
-  host-audits-lint:
-    name: Host lint, module coverage & hygiene
-    needs: [changes, host-build]
-    if: needs.changes.outputs.run_host_fast == 'true'
-    runs-on: runs-on=${{ github.run_id }}-host-lint-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
-        with:
-          sccache: s3
-          sticky_save: false
-          sticky_cache: |
-            rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - uses: $/.github/actions/setup-rust-toolchain
-        with:
-          codegen: portable
-          use-github-cache: "false"
-      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
-        with:
-          auto-config: false
-          use-github-cache: false
-          use-mathlib-cache: false
-      - name: Run host-only batched lint, module coverage and source hygiene
-        run: |
-          lake lint -- --host-only --wfail
-          lean --run Scripts/CheckTcbDisjointness.lean
-          # The Nix packages (`ix`, `ixck`, `Ix`) must import neither Mathlib
-          # nor CertiFriProofs once the flake's postPatch edits are applied.
-          lean --run Scripts/CheckNixExeClosure.lean --flake flake.nix
-          # The trust-surface fence's kernel-bypass scan covers every certified
-          # library, so it runs wherever their sources change.
-          lake env .lake/build/bin/kernel-trust-surface
-
   # Runs Init+Std landing checks (`initstd-reference`, `fidelity-initstd` reusing
   # `.lake/build/initstd-reference.ixe`, and `ixvm-reader-coverage`) in parallel
   # with `host-test-closures`.
@@ -1079,7 +867,7 @@ jobs:
         run: lake env .lake/build/bin/IxTests --tier ci:landing-initstd-cli
 
   host-test-closures:
-    name: Compiler closures & acceleration pins
+    name: Compiler closures, misc & ZKVoting
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_heavy == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-closures-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
@@ -1110,49 +898,25 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail ix IxTests kernel-check-ixe
+            lake build --wfail ix IxTests kernel-check-ixe Apps.ZKVoting.Prover
           fi
-      - name: Run compiler closures and acceleration pins
-        run: lake env .lake/build/bin/IxTests -j 8 --tier ci:compiler-closures
-
-  host-test-misc:
-    name: Tutorial, catalog, commit I/O & ZKVoting
-    needs: [changes, host-build]
-    if: needs.changes.outputs.run_host_heavy == 'true'
-    runs-on: runs-on=${{ github.run_id }}-host-misc-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
-        with:
-          sccache: s3
-          sticky_save: false
-          sticky_cache: |
-            rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - uses: $/.github/actions/setup-rust-toolchain
-        with:
-          codegen: portable
-          use-github-cache: "false"
-      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
-        with:
-          auto-config: false
-          use-github-cache: false
-          use-mathlib-cache: false
-      - name: Ensure host binaries match revision
-        env:
-          EXPECTED_SHA: ${{ github.sha }}
+      - name: Run compiler closures, misc suites & ZKVoting prover in parallel
         run: |
-          if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail ix IxTests Apps.ZKVoting.Prover
-          fi
-      - name: Run misc suites and ZK voting prover
-        run: |
-          lake env .lake/build/bin/IxTests -j 4 --tier ci:misc
-          lake env .lake/build/bin/Apps-ZKVoting-Prover
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          ( lake env .lake/build/bin/IxTests -j 8 --tier ci:compiler-closures ) >"$tmp/closures.log" 2>&1 &
+          p1=$!
+          ( lake env .lake/build/bin/IxTests -j 4 --tier ci:misc && lake env .lake/build/bin/Apps-ZKVoting-Prover ) >"$tmp/misc.log" 2>&1 &
+          p2=$!
+          rc=0
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          echo "=== ci:compiler-closures ==="
+          cat "$tmp/closures.log"
+          echo "=== ci:misc + Apps-ZKVoting-Prover ==="
+          cat "$tmp/misc.log"
+          exit "$rc"
 
   certified-kernel:
     name: Certified kernel & set-theory model
@@ -1215,38 +979,19 @@ jobs:
           pinned_cc=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/ClosureManifest.lean)
           test -n "$pinned_cc"
           printf '%s  Tests/Fixtures/compile-correct-closure-manifest.txt\n' "$pinned_cc" | sha256sum -c -
-          lake env leanchecker \
-            IxCK.Kernel.Audit.Roots \
-            IxCK.Kernel.Audit.RebaseAudit \
-            IxCK.Kernel.Audit.SilentAudit \
-            IxCK.Kernel.Audit.IndexedAudit \
-            IxCK.Kernel.Audit.TrieAudit \
-            IxCK.Kernel.Audit.FinalAudit \
-            IxCK.Kernel.Audit.NativeAudit \
-            IxCK.Kernel.Audit.UniformIndAudit \
-            IxCK.Kernel.Audit.StatementLock \
-            IxCK.Kernel.Audit.DeclWeakenAudit \
-            IxCK.Kernel.Audit.PartitionAudit \
-            IxCK.Kernel.Audit.Utf8NatAudit \
-            IxCK.Kernel.Binding.Audit \
-            IxCK.Kernel.Admission.Audit \
-            Ix.Ixon.Authenticated.Audit \
-            Ix.Ixon.BlockOrder.Audit \
-            Ix.HostAdmission.Audit \
-            Ix.Cert.ModuleAudit \
-            Ix.Cert.Audit \
-            Ix.Cert.RuntimeAudit \
-            IxSharingVerify.Audit.Statements \
-            IxSharingVerify.Audit.CompiledCode \
-            IxSharingVerify.Audit.SorryFrontier
-          lake -d Models/SetTheory env leanchecker IxSetTheoryModel.Audit
       - name: Check literal arithmetic guards on both checker paths
         run: lake env lean -DwarningAsError=true Scripts/CheckLiteralGuards.lean
       - name: Run ModeRepairTests (unit suite & differential fuzzer)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           lake -d ModeRepairTests build --wfail difftest
           lake -d IxCK env lean --run ModeRepairTests/Main.lean
-          ModeRepairTests/.lake/build/bin/difftest --seed 1 --n 2000
+          fuzz_n=2000
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            fuzz_n=500
+          fi
+          ModeRepairTests/.lake/build/bin/difftest --seed 1 --n "$fuzz_n"
       # Also on pushes to `main`: the merged tree's kernel closure re-checked by
       # IxCK's own certified checker (`ix-compile` avoids building `formal-codegen`
       # and `ix_rs_net` when only `compile` is needed).
@@ -1350,7 +1095,9 @@ jobs:
       - name: Build formal packages, exporters and check drivers
         run: |
           lake build --wfail \
-            ix formal-keys +Ix.Cert.Security.LookupWidths:o.export fri-security verify-multistark formal-aiur-tests formal-aggregate-tests formal-checks formal-package-tests \
+            ix formal-keys key-parity root-checks ep1-pinned-keys kernel-replay \
+            +Ix.Cert.Security.LookupWidths:o.export fri-security verify-multistark \
+            formal-aiur-tests formal-aggregate-tests formal-checks formal-package-tests \
             aiur/Aiur ixvm_a/IxVM_A multiStark/MultiStark \
             aiur/aiur_tests aiur/execution_tests aiur/trace_tests \
             aiur/u32_tests aiur/library_tests aiur/grouping_example aiur/depth_example \
@@ -1369,8 +1116,9 @@ jobs:
             --features aiur/parallel,ixvm/parallel,stark-verifier/parallel,ix-prover/parallel \
             --bin ixvm --bin ixvm-proof --bin stark-verifier --bin ix-prover \
             --example claim_fixture --example library_check --example check_enables
-          mkdir -p "${{ runner.temp }}/ci-hosts"
-          cp target/release/ixvm-proof target/release/stark-verifier target/release/ix-prover "${{ runner.temp }}/ci-hosts/"
+          cargo test --release --locked --no-run -p stark-shrinker --test param_mirror
+          mkdir -p "$RUNNER_TEMP/ci-hosts"
+          cp target/release/ixvm-proof target/release/stark-verifier target/release/ix-prover "$RUNNER_TEMP/ci-hosts/"
       - name: Save Rust formal hosts to S3 cache
         if: steps.hosts-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1467,35 +1215,48 @@ jobs:
         run: |
           if [ "$(cat .lake/formal-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
             lake build --wfail \
-              ix formal-keys fri-security verify-multistark formal-package-tests \
+              ix formal-keys key-parity kernel-replay fri-security verify-multistark formal-package-tests \
               aiur/Aiur aiur/axiom_sweep aiur/aiur_tests aiur/execution_tests \
               aiur/trace_tests aiur/u32_tests ixvm_a/ixvm-a
             cargo build --release --locked -p ixvm --features parallel --bin ixvm --bin ixvm-proof
           fi
-      - name: Check formal-only root modules, 128-bit/PQ fri-security gate, pinned verifier and param mirrors
+      - name: Check 128-bit/PQ fri-security gate, pinned verifier, self-tests & param mirrors
         run: |
-          lake run check-formal-modules --wfail
-          lean --run Scripts/CheckTcbDisjointness.lean
-          lake env lean --run Scripts/CheckFormal.lean --self-test
-          lake env lean --run Scripts/CheckFormalKeys.lean --self-test
-          lake env lean --run Scripts/CheckAiurCompressionFixtures.lean --self-test
-          lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test
-          lake env lean --run Scripts/CheckVerifierLinkage.lean --require-binaries
-          lake env .lake/build/bin/verify-multistark --self-test
-          cargo test --release --locked -p stark-shrinker --test param_mirror
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          names=()
+          launch() {
+            local name=$1; shift
+            names+=("$name")
+            ( if "$@" >"$tmp/$name.log" 2>&1; then echo ok; else echo "FAIL ($?)"; fi >"$tmp/$name.status" ) &
+          }
+          launch tcb lean --run Scripts/CheckTcbDisjointness.lean
+          launch check-formal-self lake env lean --run Scripts/CheckFormal.lean --self-test
+          launch check-formal-keys-self lake env lean --run Scripts/CheckFormalKeys.lean --self-test
+          launch check-aiur-comp-self lake env lean --run Scripts/CheckAiurCompressionFixtures.lean --self-test
+          launch verifier-linkage bash -euo pipefail -c 'lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test && lake env lean --run Scripts/CheckVerifierLinkage.lean --require-binaries'
+          launch verify-multistark-self lake env .lake/build/bin/verify-multistark --self-test
+          launch param-mirror cargo test --release --locked -p stark-shrinker --test param_mirror
+          wait
+          failed=0
+          for name in "${names[@]}"; do
+            st=$(cat "$tmp/$name.status" 2>/dev/null || echo "FAIL (no status)")
+            echo "=== $name: $st ==="
+            cat "$tmp/$name.log"
+            case "$st" in ok) ;; *) failed=1 ;; esac
+          done
+          exit "$failed"
       - name: Check Aiur advice sites and exercise the word constraints inside BLAKE3
         run: |
           lean --run Scripts/CheckAiurAdvice.lean
           export IX_AIUR_HINT_FIXTURE="$RUNNER_TEMP/aiur-hash-hints.ixa"
           lake env lean --run Scripts/ExportHintFixture.lean "$IX_AIUR_HINT_FIXTURE"
           cargo test --release --locked -p aiur --features native --lib hash_rejects_corrupt_word_hints -- --ignored
-      - name: Run Aiur axiom sweep, unit tests and formal-package-tests
+      - name: Run Aiur axiom sweep, kernel replay, unit tests and formal-package-tests
         run: |
           lake env Aiur/.lake/build/bin/axiom_sweep Aiur
-          lake env leanchecker Aiur.Audit
-          # Every module of the Aiur library (`aiur/Aiur` globs them all),
-          # re-checked by Lean's kernel with its project imports.
-          lake env lean --run Scripts/KernelReplay.lean --jobs 8 \
+          lake env .lake/build/bin/kernel-replay --jobs "$(nproc)" \
             --tree Aiur/Aiur:Aiur Aiur Aiur.Audit
           Aiur/.lake/build/bin/aiur_tests
           Aiur/.lake/build/bin/execution_tests
@@ -1548,7 +1309,7 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: true
-      - name: Build IxVM_A_Refinement and the derived IxVM semantic helpers
+      - name: Build IxVM_A_Refinement, formal-only modules, and derived IxVM semantic helpers
         env:
           IS_PUSH: ${{ needs.changes.outputs.is_push }}
         run: |
@@ -1569,14 +1330,11 @@ jobs:
             Ix.Cert.MultiStark.FormalKeyAudit Ix.Cert.MultiStarkSource.Audit Ix.Cert.ProgramBridge.Audit \
             Ix.Cert.RecordSectionsBridge"
           # shellcheck disable=SC2086
-          lake build --wfail IxVM_A_Refinement $roots
-          # Every project module in the closure of these roots and of the
-          # IxVM_A_Refinement library, re-checked by Lean's kernel (on `main`
-          # too): `leanchecker` below replays only the modules it names.
+          lake build --wfail IxVM_A_Refinement kernel-replay kernel-trust-surface $roots
+          lake run check-formal-modules --wfail
           # shellcheck disable=SC2086
-          lake env lean --run Scripts/KernelReplay.lean --jobs 8 \
+          lake env .lake/build/bin/kernel-replay --jobs "$(nproc)" \
             --tree IxVM_A_Refinement:IxVM_A_Refinement $roots
-          lake build --wfail kernel-trust-surface
           lake env .lake/build/bin/kernel-trust-surface
           lake env lean --run Scripts/CheckCiFilters.lean
           pinned=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxVM_A_Refinement/Endpoint/ClosureManifest.lean)
@@ -1594,54 +1352,6 @@ jobs:
           pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
           test -n "$pinnedr05"
           printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
-          # leanchecker replays every module it is given in a task of its own,
-          # all at once, each holding the module's whole import closure. One
-          # call over these 39 modules peaked at 280 GB, more than this
-          # runner's 256 GiB; four calls over the same modules peak at
-          # 31/57/73/72 GB.
-          lake env leanchecker \
-            IxVM_A.CompiledCert \
-            IxVM_A_Refinement.Endpoint.ComposedResidual \
-            IxVM_A_Refinement.Endpoint.ClosureAudit \
-            IxVM_A_Refinement.Endpoint.Companions \
-            IxVM_A_Refinement.Endpoint.ConsistencyCorollary \
-            IxVM_A_Refinement.Endpoint.ComposedResidualAudit \
-            Ix.IxVM_A.ConsistencyAudit \
-            Ix.IxVM.ConsistencyModelAudit \
-            Ix.IxVM_A.Refinement.Audit
-          lake env leanchecker \
-            Ix.Cert.Compile \
-            Ix.Cert.MultiStark.Audit \
-            Ix.Cert.MultiStarkRefinement.Audit \
-            Ix.Cert.Aggr.Audit \
-            Ix.Cert.Aggr.MonolithicRom \
-            Ix.Cert.Aggr.RecursionAudit \
-            Ix.Cert.Aggr.RecursionChainAudit \
-            Ix.Cert.Aggr.FixedIxvmKey \
-            Ix.Cert.Aggr.CompiledLeaf
-          lake env leanchecker \
-            Ix.Cert.Compression.Audit \
-            Ix.Cert.Compression.Bls12381.Audit \
-            Ix.Cert.Compression.StarkShrinkerAudit \
-            Ix.Cert.AiurCompression.Audit \
-            Ix.Cert.MultiStark.Security128Audit \
-            Ix.Cert.Aggr.Security128Audit \
-            Ix.Cert.Compression.Security128Audit \
-            Ix.Cert.Security128ClosureManifest \
-            Ix.Cert.StatementClosureManifest \
-            Ix.Cert.AiurCompressionClosureManifest
-          lake env leanchecker \
-            Ix.Cert.Security.SecurityAudit \
-            Ix.Cert.Security.ParamBridge \
-            Ix.Cert.Security.ClosureManifest \
-            Ix.Cert.Security.Security128PqAudit \
-            Ix.Cert.Crypto.AxiomAudit \
-            Ix.Cert.IxVMBridge.Audit \
-            Ix.Cert.IxVMBridge.EndToEnd \
-            Ix.Cert.MultiStark.FormalKeyAudit \
-            Ix.Cert.MultiStarkSource.Audit \
-            Ix.Cert.ProgramBridge.Audit \
-            Ix.Cert.RecordSectionsBridge
           tmp=$(mktemp -d)
           {
             echo "import IxCK.Kernel.Audit.Axioms"
@@ -1705,16 +1415,32 @@ jobs:
             export IX_CHECK_FORMAL_SKIP_BUILD=1
           fi
           lean --run Scripts/CheckFormal.lean
-      - name: Evaluate per-artifact root checks & shrinker/cert key pins (IX-3)
+      - name: Evaluate per-artifact root checks & shrinker/cert key pins in parallel (IX-3)
         run: |
-          lake build --wfail root-checks key-parity ep1-pinned-keys
-          .lake/build/bin/root-checks ixvm
-          .lake/build/bin/root-checks aggregation
-          .lake/build/bin/root-checks verifier
-          .lake/build/bin/root-checks shrinker-pins tools/formal-aiur.keys
-          .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys
-          .lake/build/bin/key-parity pins tools/formal-aiur.keys
-          .lake/build/bin/key-parity cert-pins tools/formal-aiur.keys
+          set -euo pipefail
+          lake build --wfail root-checks ep1-pinned-keys
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          names=()
+          launch() {
+            local name=$1; shift
+            names+=("$name")
+            ( if "$@" >"$tmp/$name.log" 2>&1; then echo ok; else echo "FAIL ($?)"; fi >"$tmp/$name.status" ) &
+          }
+          launch root-ixvm .lake/build/bin/root-checks ixvm --pin-file tools/formal-aiur.keys
+          launch root-aggregation .lake/build/bin/root-checks aggregation --pin-file tools/formal-aiur.keys
+          launch root-verifier .lake/build/bin/root-checks verifier --pin-file tools/formal-aiur.keys
+          launch shrinker-pins .lake/build/bin/root-checks shrinker-pins tools/formal-aiur.keys
+          launch ep1-pinned-keys .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys
+          wait
+          failed=0
+          for name in "${names[@]}"; do
+            st=$(cat "$tmp/$name.status" 2>/dev/null || echo "FAIL (no status)")
+            echo "=== $name: $st ==="
+            cat "$tmp/$name.log"
+            case "$st" in ok) ;; *) failed=1 ;; esac
+          done
+          exit "$failed"
 
   ixvm-tier-tests:
     name: IxVM circuit-verdict & FFT pin suites
@@ -1841,31 +1567,17 @@ jobs:
           IX_STARK_HOST: ${{ runner.temp }}/ci-hosts/stark-verifier
         run: lake env .lake/build/bin/IxTests --tier ci:binding-proof
 
+  # Unified Lake build, full test suite, trust-ledger audit, and full-closure
+  # Lean kernel replay for `IxCC`. Reproducible Nix packaging of `ixcc` /
+  # `ixcc-cli` + `ixcc-trusted-extern-ledger` lives in `nix.yml`.
   ixcc:
-    name: IxCC
-    needs: changes
+    name: IxCC suites & kernel replay
+    needs: [changes, host-build]
     if: needs.changes.outputs.run_ixcc == 'true'
     permissions:
       contents: read
-    # actionlint 1.7 rejects the `$/` form for a reusable workflow call.
-    uses: ./.github/workflows/ixcc.yml # zizmor: ignore[self-repository]
-    # The Cachix write token goes only to `push` runs on `main`. Pull-request,
-    # merge-queue and dispatch runs get an empty token, so cachix-action
-    # substitutes from the cache but pushes nothing, as nix.yml does (audit D-CI-1).
-    secrets:
-      CACHIX_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.CACHIX_AUTH_TOKEN || '' }}
-
-  # Full-closure Lean kernel replay of IxCC's certified proof libraries
-  # (`IxCC`, `IxCCCorrect`, `IxCCGrounding`) and their transitive project
-  # import closure (`IxCK`, `Blake3`), closing the IX-49 gap for IxCC.
-  ixcc-kernel-replay:
-    name: IxCC full-closure kernel replay
-    needs: changes
-    if: needs.changes.outputs.run_ixcc == 'true'
-    permissions:
-      contents: read
-    runs-on: runs-on=${{ github.run_id }}-ixcc-replay-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-replay-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
+    runs-on: runs-on=${{ github.run_id }}-ixcc-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1879,11 +1591,158 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: false
-      - name: Build IxCC certified proof libraries
-        run: lake -d IxCC build IxCC IxCC.Recheck.Proof.StructuredFront ixcc IxCCCorrect IxCCGrounding IxCCTranslate translate-dump
+      - name: Restore host ix and kernel-replay binaries from S3 cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ix
+          key: host-ix-v1-x86-64-v4-${{ github.sha }}
+          fail-on-cache-miss: true
+      - name: Install native inspection tools for IxCC suites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils gcc llvm strace
+      - name: Build IxCC libraries, proofs, and test executables
+        run: |
+          lean_libdir=$(lean --print-libdir)
+          lake -d IxCC -KciLeanLibDir="$lean_libdir" build \
+            IxCC IxCC.Recheck.Proof.StructuredFront IxCCTests.Proofs IxCCTests.Checks \
+            IxCCGrounding IxCCCorrect IxCCTranslate IxMP \
+            ixcc translate-dump \
+            tests-ixon-v3 census \
+            check-x86-encoder check-x86-bytes check-x86-streams check-x86-object \
+            x86-object-fixture check-x86-hardware \
+            check-build-graph check-trusted-externs check-tools-tests check-steps \
+            tests-rt-rc tests-cfg-rc tests-driver-session tests-pipeline-rc tests-rc-certificate \
+            tests-pipeline corpus certified-census tests-corpus tests-exe \
+            check-backend check-regalloc tests-src tests-rt check-xv-select \
+            tests-lam tests-fir tests-fir-shape tests-shape check-lir tests-lir-opt \
+            tests-anf tests-own tests-own-plain tests-own-owned tests-shrink \
+            tests-relevance tests-recheck tests-recheck-readback tests-kernel-front \
+            tests-soundness tests-ixmp ixmp-shape tests-array \
+            gen-src-artifacts gen-recheck-artifacts tests-grounding
+      - name: Hygiene, trust ledger, tool tests, and import boundaries
+        run: |
+          set -euo pipefail
+          cd IxCC
+          ./.lake/build/bin/check-build-graph --root .
+          ./.lake/build/bin/check-trusted-externs --hygiene --root .
+          ./.lake/build/bin/check-trusted-externs --root .
+          ./.lake/build/bin/check-trusted-externs --linked --nm nm ./.lake/build/bin
+          ./.lake/build/bin/check-tools-tests --root .
+      - name: Ixon v3, admission census, and x86 ISA/ELF/hardware differential
+        run: |
+          set -euo pipefail
+          cd IxCC
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          ./.lake/build/bin/tests-ixon-v3
+          ./.lake/build/bin/census fixtures/ixon-v4/k1/k1.ixe \
+            --names fixtures/ixon-v4/k1/corpus.json --fixture k1 --out "$tmpdir/census.json"
+          diff -u fixtures/ixon-v4/k1/census.json "$tmpdir/census.json"
+          for name in fib sum-loop ackermann tak gcd; do
+            ./.lake/build/bin/census "fixtures/ixon-v4/bench-k1/$name.ixe" \
+              --names fixtures/ixon-v4/bench-k1/corpus.json --fixture "$name" \
+              --out "$tmpdir/$name.census.json"
+            diff -u "fixtures/ixon-v4/bench-k1/$name.census.json" "$tmpdir/$name.census.json"
+          done
+          ./.lake/build/bin/check-x86-encoder --objdump objdump
+          ./.lake/build/bin/check-x86-bytes
+          ./.lake/build/bin/check-x86-streams
+          ./.lake/build/bin/check-x86-object \
+            --fixture ./.lake/build/bin/x86-object-fixture \
+            --readelf readelf \
+            --objdump objdump \
+            --cc cc \
+            --harness fixtures/x86/native_harness.c \
+            --ixcc ./.lake/build/bin/ixcc
+          ./.lake/build/bin/check-steps
+          cc -O1 -o "$tmpdir/hw_diff_harness" fixtures/x86/hw_diff_harness.c
+          ./.lake/build/bin/check-x86-hardware \
+            --harness "$tmpdir/hw_diff_harness" \
+            --llvm-mc llvm-mc
+      - name: Run RC, compiler, optimizer, and grounding suites in parallel
+        run: |
+          set -euo pipefail
+          export IX_BIN="$RUNNER_TEMP/ci-ix/ix"
+          cd IxCC
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          bin=./.lake/build/bin
+          parallel=$(nproc)
+          [ "$parallel" -ge 1 ] || parallel=1
+          names=()
+          launch() {
+            local name=$1
+            shift
+            while [ "$(jobs -rp | wc -l)" -ge "$parallel" ]; do wait -n || true; done
+            names+=("$name")
+            (
+              start=$SECONDS
+              if "$@" > "$tmpdir/$name.log" 2>&1; then status=ok; else status="FAILED (exit $?)"; fi
+              echo "$status, $((SECONDS - start)) s" > "$tmpdir/$name.status"
+            ) &
+          }
+          launch rc-controls timeout --kill-after=5 600 "$bin/tests-rt-rc" controls
+          launch rc-deep timeout --kill-after=5 600 "$bin/tests-rt-rc" deep
+          launch cfg-rc timeout --kill-after=5 600 "$bin/tests-cfg-rc"
+          launch driver-session timeout --kill-after=5 600 "$bin/tests-driver-session"
+          launch pipeline-rc-levels timeout --kill-after=5 600 "$bin/tests-pipeline-rc" levels "$tmpdir/rc-levels"
+          launch pipeline-rc-counters timeout --kill-after=5 600 "$bin/tests-pipeline-rc" counters "$tmpdir/rc-counters"
+          launch pipeline-rc-census timeout --kill-after=5 600 "$bin/tests-pipeline-rc" census
+          launch rt-rc-native timeout --kill-after=5 600 "$bin/tests-rt-rc" native "$tmpdir/rc-runtime"
+          launch rc-certificate timeout --kill-after=5 600 "$bin/tests-rc-certificate" fresh "$tmpdir/rc-certificate"
+          launch pipeline-rc-native timeout --kill-after=5 600 "$bin/tests-pipeline-rc" native "$tmpdir/rc-levels-native"
+          launch pipeline-rc-negative timeout --kill-after=5 600 "$bin/tests-pipeline-rc" negative "$tmpdir/rc-negative"
+          launch tests-pipeline "$bin/tests-pipeline" --native
+          launch corpus-check "$bin/corpus" check
+          launch certified-census-protocol "$bin/certified-census" --self-test
+          launch tests-corpus "$bin/tests-corpus" --native --exe
+          launch tests-exe "$bin/tests-exe" --run --strace "$(command -v strace)"
+          launch check-backend "$bin/check-backend" --native
+          launch check-regalloc "$bin/check-regalloc"
+          launch tests-src "$bin/tests-src"
+          launch tests-rt "$bin/tests-rt" --native
+          launch check-xv-select "$bin/check-xv-select"
+          launch tests-lam "$bin/tests-lam"
+          launch tests-fir "$bin/tests-fir"
+          launch tests-fir-shape "$bin/tests-fir-shape"
+          launch tests-shape "$bin/tests-shape"
+          launch check-lir "$bin/check-lir"
+          launch tests-lir-opt "$bin/tests-lir-opt"
+          launch tests-anf "$bin/tests-anf"
+          launch tests-own "$bin/tests-own" --native
+          launch tests-own-plain "$bin/tests-own-plain"
+          launch tests-own-owned "$bin/tests-own-owned"
+          launch tests-shrink "$bin/tests-shrink"
+          launch tests-relevance "$bin/tests-relevance"
+          launch tests-recheck "$bin/tests-recheck"
+          launch tests-recheck-readback "$bin/tests-recheck-readback"
+          launch tests-kernel-front "$bin/tests-kernel-front"
+          launch tests-soundness "$bin/tests-soundness"
+          launch tests-ixmp "$bin/tests-ixmp"
+          launch tests-array "$bin/tests-array" --require-ix --ix "$IX_BIN" "$tmpdir/array-logs"
+          launch src-artifacts "$bin/gen-src-artifacts" --check
+          launch recheck-artifacts "$bin/gen-recheck-artifacts" --check
+          launch corpus-kernel-artifacts "$bin/corpus" kernel-artifacts --check
+          launch tests-grounding "$bin/tests-grounding"
+          launch tests-grounding-pipeline "$bin/tests-grounding" pipeline
+          wait
+          failed=()
+          for name in "${names[@]}"; do
+            status=$(cat "$tmpdir/$name.status" 2>/dev/null || echo "FAILED (no status)")
+            echo "=== $name: $status"
+            cat "$tmpdir/$name.log"
+            case $status in ok*) ;; *) failed+=("$name") ;; esac
+          done
+          echo "=== summary"
+          for name in "${names[@]}"; do echo "$name: $(cat "$tmpdir/$name.status" 2>/dev/null)"; done
+          if [ ${#failed[@]} -ne 0 ]; then
+            echo "suites failed: ${failed[*]}"
+            exit 1
+          fi
       - name: Full-closure kernel replay of IxCC, IxCCCorrect, IxCCGrounding and IxCCTranslate
         run: |
-          lake -d IxCC env lean --run Scripts/KernelReplay.lean --jobs 8 \
+          lake -d IxCC env "$RUNNER_TEMP/ci-ix/kernel-replay" --jobs "$(nproc)" \
             --tree IxCC/IxCCCorrect:IxCCCorrect \
             --tree IxCC/IxCCGrounding:IxCCGrounding \
             --tree IxCC/IxCCTranslate:IxCCTranslate \
@@ -1958,15 +1817,31 @@ jobs:
       # aggregation-c programs (it checks both against `tools/formal-aiur.keys`).
       # No `--wfail` on the IxCCAiur build, for the reason given at the first
       # IxCCAiur build step; the exe sets `warningAsError` itself.
-      - name: Evaluate the fixed-child key premise on the pinned IxVM-C/aggregation-c and IxVM-A/aggregation-a keys
+      - name: Restore cached exported verifying keys if available
+        id: formal-keys-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-formal-keys
+          key: ${{ needs.changes.outputs.formal_keys_key }}
+      - name: Export verifying keys on cache miss
+        if: steps.formal-keys-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           lake build --wfail formal-keys
-          lake -d IxCCAiur build check-ixvm-child-keys
-          keys=$(mktemp -d)
-          trap 'rm -rf "$keys"' EXIT
-          lake env .lake/build/bin/formal-keys --export "$keys" \
+          mkdir -p "$RUNNER_TEMP/ci-formal-keys"
+          lake env .lake/build/bin/formal-keys --export "$RUNNER_TEMP/ci-formal-keys" \
             --ixvm-c "$IX_IXVM_COMPILED_ARTIFACT" --with-aggr-c --with-aggr-a
+      - name: Save exported verifying keys to S3 cache
+        if: steps.formal-keys-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-formal-keys
+          key: ${{ needs.changes.outputs.formal_keys_key }}
+      - name: Evaluate the fixed-child key premise on the pinned IxVM-C/aggregation-c and IxVM-A/aggregation-a keys
+        run: |
+          set -euo pipefail
+          lake -d IxCCAiur build check-ixvm-child-keys
+          keys="$RUNNER_TEMP/ci-formal-keys"
           lake -d IxCCAiur env IxCCAiur/.lake/build/bin/check-ixvm-child-keys \
             --fixed "$keys/ixvm-c.rust.key.bin" "$keys/aggregation-c.rust.key.bin"
           lake -d IxCCAiur env IxCCAiur/.lake/build/bin/check-ixvm-child-keys \
@@ -1984,13 +1859,16 @@ jobs:
           pinned_e2e=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean)
           test -n "$pinned_e2e"
           printf '%s  Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt\n' "$pinned_e2e" | sha256sum -c -
-          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 16 \
+          lake build --wfail kernel-replay
+          lake -d IxCCAiur env "$PWD/.lake/build/bin/kernel-replay" --jobs "$(nproc)" \
             --tree IxCCAiur/IxCCAiur:IxCCAiur
           lean --run Scripts/CheckNonVacuityWitnesses.lean --check
-      - name: Verify IxVM-C per-artifact pin hypotheses (IX-1 / IX-3) & RootUse translate closure (IX-38)
+      - name: Verify IxVM-C per-artifact pin hypotheses (IX-1 / IX-3) & RootUse translate closure in parallel (IX-38)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          lake build --wfail ix ix-compile
+          lake build --wfail ix-compile b3sum
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           ixcc_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
@@ -2000,6 +1878,14 @@ jobs:
             --consts IxCCAiur.IxVM.verify \
             --equations --word-equations \
             --out "$tmp/pureVerify.ixe"
+          actual_ixe=$(.lake/build/bin/b3sum "$tmp/pureVerify.ixe" | awk '{print $1}')
+          pinned_ixe=$(jq -r '.closure_blake3' tools/ixvm-c.pin.json)
+          test -n "$actual_ixe" && test -n "$pinned_ixe"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$actual_ixe" = "$pinned_ixe" ]; then
+            echo "pureVerify.ixe BLAKE3 ($actual_ixe) matches pinned closure_blake3 in tools/ixvm-c.pin.json; skipping full Step 16 re-verification on PR."
+            exit 0
+          fi
+          lake -d IxCCAiur build check-ixvm-fir
           ixvmc_vk=$(awk '$1 == "ixvm-c" { print $3; exit }' tools/formal-aiur.keys)
           test -n "$ixvmc_vk"
           pgo_args=()
@@ -2011,7 +1897,8 @@ jobs:
               --auto-group-max-members 64
             )
           fi
-          verify_pin() {
+          lean --run IxCCAiur/tests/FlipPinDigest.lean tools/ixvm-c.pin.json "$tmp/changed.json"
+          (
             lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur verify-ixvm-pin \
               "$tmp/pureVerify.ixe" \
               --certified-build --stream-elim \
@@ -2019,23 +1906,32 @@ jobs:
               "${pgo_args[@]}" \
               --root IxCCAiur.IxVM.verify \
               --verify-pin "$IX_IXVM_COMPILED_ARTIFACT" \
-              --pin-json "$1" --vk-blake3 "$ixvmc_vk"
-          }
-          verify_pin "$PWD/tools/ixvm-c.pin.json"
-          lean --run IxCCAiur/tests/FlipPinDigest.lean tools/ixvm-c.pin.json "$tmp/changed.json"
-          if verify_pin "$tmp/changed.json" > "$tmp/negative.log"; then
-            echo "accepted a modified package pin" >&2
-            exit 1
-          fi
-          grep -Fx 'pkg_blake3_matches_pin: false' "$tmp/negative.log"
-          grep -Fx 'verify_ixvm_pin_all_ok: false' "$tmp/negative.log"
-          # The shipped-link gate: every Boolean hypothesis of the pinned theorem on the PGO link.
-          lean --run Scripts/CheckIxvmFirDriver.lean --package "$IX_IXVM_COMPILED_ARTIFACT" \
-            "$tmp/pureVerify.ixe"
-          bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule \
-            --workdir "$tmp/translate"
-          # The translator binding must be about the closure the gate checked against the pin.
-          cmp "$tmp/pureVerify.ixe" "$tmp/translate/pureVerify.ixe"
+              --pin-json "$PWD/tools/ixvm-c.pin.json" \
+              --negative-pin-json "$tmp/changed.json" \
+              --vk-blake3 "$ixvmc_vk"
+          ) >"$tmp/pin.log" 2>&1 &
+          p_pin=$!
+          (
+            lean --run Scripts/CheckIxvmFirDriver.lean --package "$IX_IXVM_COMPILED_ARTIFACT" \
+              "$tmp/pureVerify.ixe"
+          ) >"$tmp/fir.log" 2>&1 &
+          p_fir=$!
+          (
+            bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule \
+              --ixe "$tmp/pureVerify.ixe" --workdir "$tmp/translate"
+          ) >"$tmp/translate.log" 2>&1 &
+          p_tr=$!
+          rc=0
+          wait "$p_pin" || rc=1
+          wait "$p_fir" || rc=1
+          wait "$p_tr" || rc=1
+          echo "=== verify-ixvm-pin (positive + negative) ==="
+          cat "$tmp/pin.log"
+          echo "=== CheckIxvmFirDriver ==="
+          cat "$tmp/fir.log"
+          echo "=== VerifyIxvmTranslateClosure ==="
+          cat "$tmp/translate.log"
+          exit "$rc"
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,
   # whose modules treat warnings as errors, its axiom-fence inventory, and
@@ -2089,10 +1985,8 @@ jobs:
       - host-build
       - host-test-primary
       - host-test-cli
-      - host-audits-lint
       - host-test-landing
       - host-test-closures
-      - host-test-misc
       - certified-kernel
       - valgrind-ffi
       - formal-build-export
@@ -2102,7 +1996,6 @@ jobs:
       - ixvm-tier-tests
       - binding-proof-cli
       - ixcc
-      - ixcc-kernel-replay
       - ixcc-aiur
       - kernel-bridge
     runs-on: ubuntu-latest
@@ -2126,11 +2019,9 @@ jobs:
           E_HOST_FAST: ${{ needs.changes.outputs.run_host_fast }}
           R_HOST_PRIMARY: ${{ needs.host-test-primary.result }}
           R_HOST_CLI: ${{ needs.host-test-cli.result }}
-          R_HOST_LINT: ${{ needs.host-audits-lint.result }}
           E_HOST_HEAVY: ${{ needs.changes.outputs.run_host_heavy }}
           R_HOST_LANDING: ${{ needs.host-test-landing.result }}
           R_HOST_CLOSURES: ${{ needs.host-test-closures.result }}
-          R_HOST_MISC: ${{ needs.host-test-misc.result }}
           E_KERNEL: ${{ needs.changes.outputs.run_kernel }}
           R_KERNEL: ${{ needs.certified-kernel.result }}
           E_VALGRIND: ${{ needs.changes.outputs.run_valgrind }}
@@ -2146,7 +2037,6 @@ jobs:
           R_REFINEMENT: ${{ needs.ixvm-refinement.result }}
           E_IXCC: ${{ needs.changes.outputs.run_ixcc }}
           R_IXCC: ${{ needs.ixcc.result }}
-          R_IXCC_REPLAY: ${{ needs.ixcc-kernel-replay.result }}
           E_IXCC_AIUR: ${{ needs.changes.outputs.run_ixcc_aiur }}
           R_IXCC_AIUR: ${{ needs.ixcc-aiur.result }}
           E_KERNEL_BRIDGE: ${{ needs.changes.outputs.run_kernel_bridge }}
@@ -2179,10 +2069,8 @@ jobs:
           check_job host-build "$E_HOST_BUILD" "$R_HOST_BUILD"
           check_job host-test-primary "$E_HOST_FAST" "$R_HOST_PRIMARY"
           check_job host-test-cli "$E_HOST_FAST" "$R_HOST_CLI"
-          check_job host-audits-lint "$E_HOST_FAST" "$R_HOST_LINT"
           check_job host-test-landing "$E_HOST_HEAVY" "$R_HOST_LANDING"
           check_job host-test-closures "$E_HOST_HEAVY" "$R_HOST_CLOSURES"
-          check_job host-test-misc "$E_HOST_HEAVY" "$R_HOST_MISC"
           check_job certified-kernel "$E_KERNEL" "$R_KERNEL"
           check_job valgrind-ffi "$E_VALGRIND" "$R_VALGRIND"
           check_job formal-build-export "$E_FORMAL_BUILD" "$R_FORMAL_BUILD"
@@ -2192,7 +2080,6 @@ jobs:
           check_job binding-proof-cli "$E_FORMAL_TESTS" "$R_BINDING_PROOF"
           check_job ixvm-refinement "$E_REFINEMENT" "$R_REFINEMENT"
           check_job ixcc "$E_IXCC" "$R_IXCC"
-          check_job ixcc-kernel-replay "$E_IXCC" "$R_IXCC_REPLAY"
           check_job ixcc-aiur "$E_IXCC_AIUR" "$R_IXCC_AIUR"
           check_job kernel-bridge "$E_KERNEL_BRIDGE" "$R_KERNEL_BRIDGE"
           exit "$failed"

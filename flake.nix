@@ -530,15 +530,7 @@
               runHook postBuild
             '';
           };
-          ixccSrc = pkgs.lib.fileset.toSource {
-            root = ./IxCC;
-            fileset = pkgs.lib.fileset.unions [
-              (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./IxCC))
-              # `IxCCTests.X86.ReferenceModelTests` (imported by `IxCCTests.Checks`)
-              # reads `docs/x86-reference-model.json` at elaboration time.
-              ./IxCC/docs/x86-reference-model.json
-            ];
-          };
+          ixccSrc = lake2nix.cleanLakeSource ./IxCC;
           ixccManifest = builtins.fromJSON (builtins.readFile ./IxCC/lake-manifest.json);
           ixccLakeDeps = lake2nix.buildDeps {
             src = pkgs.lib.fileset.toSource {
@@ -611,21 +603,19 @@
               meta.description = "IxCC certified Lean-to-x86-64 compiler CLI";
             }
           );
-          # IxCC's required checks (IxCC/nix/checks.nix): the library, the CLI, the
-          # shared program and proof build (whose target list the file holds), and
-          # the trust-ledger audit. The ledger records their names
-          # (`required_checks`) and ixcc.yml requires the `ixcc-*` checks below to be
-          # exactly those.
+          # IxCC's required checks (IxCC/nix/checks.nix): the library, the CLI,
+          # and the trust-ledger audit. The ledger records their names
+          # (`required_checks`) and `.github/workflows/nix.yml` requires the
+          # `ixcc-*` checks below to be exactly those.
           ixccChecks = import ./IxCC/nix/checks.nix {
             inherit pkgs lean blake3-lean ixccLib ixccCLI;
             workspace = ./.;
             mkPrograms = mkIxccPrograms;
           };
-          ixccPrograms = ixccChecks.proofs;
           mkIxccPrograms = targets: lake2nix.mkPackage (
             ixccBuildArgs
             // {
-              name = "ixcc-programs";
+              name = "ixcc-ledger-tools";
               prePatch = ''
                 mkdir -p .lake
                 cp -R ${ixccLib}/.lake/build .lake/build
@@ -641,7 +631,7 @@
                 cp -R .lake/build/bin "$out/bin"
               '';
               postInstall = "";
-              meta.description = "IxCC proof/grounding libraries and test/verification binaries";
+              meta.description = "IxCC trust-ledger audit and regression executables";
             }
           );
         in
@@ -652,7 +642,6 @@
             ixck = ixckCLI;
             ixcc = ixccLib;
             ixcc-cli = ixccCLI;
-            ixcc-programs = ixccPrograms;
           };
 
           # The compiler's command line (`IxCC.Cli`): `nix run .#ixcc -- compile ...`.
@@ -662,11 +651,11 @@
             meta.description = "Compile an Ixon closure to an x86-64 ELF object";
           };
 
-          # The Nix build is a compatibility check: the libraries, CLIs, proof/test
-          # binaries, and dev shell build, and the dev shell tools run. The test
-          # suites themselves run in CI (`.github/workflows/ci.yml` and `ixcc.yml`),
-          # not inside the flake. IxCC's required checks are exposed as `ixcc-*`
-          # (IxCC/nix/checks.nix); one of them runs IxCC's trust-ledger audit.
+          # The Nix build is a compatibility check: the libraries, CLIs, and
+          # dev shell build, the dev shell tools run, and IxCC's trust-ledger
+          # audit passes. The test suites and kernel replay run in CI
+          # (`.github/workflows/ci.yml`), not inside the flake. IxCC's required
+          # checks are exposed as `ixcc-*` (`IxCC/nix/checks.nix`).
           checks = {
             ix-lib = ixLib;
             ix-cli = ixCLI;

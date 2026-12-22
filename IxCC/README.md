@@ -140,23 +140,25 @@ The earlier pipeline, the Ixby backend and their measurements are on branch
 (`../IxCK`, importing the Ixon v5 codec, role vocabulary, executable certified
 kernel, resource mode checker, host limits, and—for `IxCCGrounding` and
 `IxCCCorrect` only—the kernel's model statement) and `Blake3.Pure`, and nothing
-of ix's root package. ix's root `flake.nix` builds it and exposes its **4
-required Nix checks** (`ixcc-cli`, `ixcc-lib`, `ixcc-proofs`,
-`ixcc-trusted-extern-ledger` in `nix/checks.nix`):
+of ix's root package. ix's root `flake.nix` builds it and exposes its **3
+required Nix checks** (`ixcc-cli`, `ixcc-lib`, `ixcc-trusted-extern-ledger` in
+`nix/checks.nix`):
 
 ```sh
-nix build .#ixcc                   # production library (ixccLib)
-nix build .#ixcc-cli               # the compiler's command-line binary (ixccCLI)
-nix run .#ixcc -- --help           # run apps.ixcc (invokes ixccCLI)
-nix build .#checks.x86_64-linux.ixcc-proofs  # one required check (docs/ci.md)
-nix develop -c lake build          # local development build, from IxCC/
+nix build .#ixcc                                              # production library (ixccLib)
+nix build .#ixcc-cli                                          # the compiler's command-line binary (ixccCLI)
+nix run .#ixcc -- --help                                      # run apps.ixcc (invokes ixccCLI)
+nix build .#checks.x86_64-linux.ixcc-trusted-extern-ledger    # trust-ledger audit (docs/ci.md)
+nix develop -c lake build                                     # local development build, from IxCC/
 ```
 
 Nix finds ix's `flake.nix` from inside `IxCC/`. `lean-toolchain` must equal
 ix's, and the Nix inputs are ix's `flake.lock`; the trust ledger records
-both. CI runs every `ixcc-*` check from `.github/workflows/ixcc.yml`. See
-[development and validation](docs/development-plan.md) for individual checks
-and build troubleshooting.
+both. `.github/workflows/nix.yml` builds `ixcc`/`ixcc-cli` and verifies every
+`ixcc-*` flake check (including `ixcc-trusted-extern-ledger`), while
+`.github/workflows/ci.yml` builds and runs all IxCC test suites and kernel
+replay via Lake. See [development and validation](docs/development-plan.md) for
+individual checks and build troubleshooting.
 
 ## Documentation
 

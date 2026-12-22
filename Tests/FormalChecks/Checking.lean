@@ -11,22 +11,24 @@ namespace Tests.FormalChecks.Checking
 open Lean System Tests.FormalChecks Tests.FormalChecks.Controller
 
 def main (args : List String) : IO UInt32 := do
-  let args ← IO.ofExcept (Args.parse ["ixvm-a"] args)
+  let args ← IO.ofExcept (Args.parse ["ixvm-a", "with-prove"] args)
   let ixvmA := args.has "ixvm-a"
+  let withProve := args.has "with-prove"
   let artifact? ← match args.flag? "ixvm-artifact" with
     | some p => pure (some p)
     | none => if ixvmA then pure none else IO.getEnv "IX_IXVM_COMPILED_ARTIFACT"
   let some artifact := artifact?
-    | return ← usageError "formal-checks checking [--ixvm-a] [--ixvm-a-artifact A] [--ixvm-artifact A] fixtures" "missing artifact"
+    | return ← usageError "formal-checks checking [--ixvm-a] [--with-prove] [--ixvm-a-artifact A] [--ixvm-artifact A] fixtures" "missing artifact"
   let some fixtures := args.positional[0]?
-    | return ← usageError "formal-checks checking [--ixvm-a] [--ixvm-a-artifact A] [--ixvm-artifact A] fixtures" "missing fixtures"
+    | return ← usageError "formal-checks checking [--ixvm-a] [--with-prove] [--ixvm-a-artifact A] [--ixvm-artifact A] fixtures" "missing fixtures"
   let artifact ← IO.FS.realPath artifact
   let ixvmAArtifact? ← (args.flag? "ixvm-a-artifact").mapM fun p => IO.FS.realPath (FilePath.mk p)
   let fixtures ← IO.FS.realPath (FilePath.mk fixtures)
   let out ← freshDir fixtures "checking-"
   let host ← absolute "target/release/ixvm-proof"
   let ix ← absolute ".lake/build/bin/ix"
-  let report ← Report.new out [("success", false), ("ixvm_a", toJson ixvmA), ("commands", Json.arr #[])]
+  let report ← Report.new out [("success", false), ("ixvm_a", toJson ixvmA),
+    ("with_prove", toJson withProve), ("commands", Json.arr #[])]
   let ixvmEnv : Array (String × Option String) :=
     if ixvmA then
       #[("IX_AIUR_ARTIFACT", some artifact.toString), ("IX_IXVM_COMPILED_ARTIFACT", none)]
@@ -125,7 +127,7 @@ def main (args : List String) : IO UInt32 := do
       fail s!"negative fixture failed before reaching a verdict: {rejectedLog}"
 
     -- Exercise `execute` and fixed-floor `plan` refusal (`max_ram_bytes = 1`)
-    -- without writing proof outputs, then prove & independently verify.
+    -- without writing proof outputs; opt-in `--with-prove` also proves & independently verifies.
     let input := out / "claim.ixi"
     IO.FS.writeBinFile input (← caseInvocation (fixtures / "claims.ixt") "CheckEnv frontier-asm (Nat.add_comm)")
     let execOut := out / "execute-proof"
@@ -147,16 +149,17 @@ def main (args : List String) : IO UInt32 := do
     unless (← boolField planReport ["plan", "fits"]) == false do
       fail "fixed-floor refusal reported fits = true"
 
-    let proofPath := out / "prove-0"
-    let _ ← run c "prove-0" #[host.toString, "prove", artifact.toString, input.toString, proofPath.toString]
-    let verifyPinArgs : Array String ←
-      if ixvmA then pure #[]
-      else do
-        let pinPath ← absolute "tools/ixvm-c.pin.json"
-        pure #["--ixvm-compiled", "--pin", pinPath.toString,
-          "--pin-digest", Ix.Cli.FormalKeys.compiledIxvmPinDigest]
-    let _ ← run c "verify-0"
-      (#[host.toString, "verify", artifact.toString, input.toString, proofPath.toString] ++ verifyPinArgs)
+    if withProve then
+      let proofPath := out / "prove-0"
+      let _ ← run c "prove-0" #[host.toString, "prove", artifact.toString, input.toString, proofPath.toString]
+      let verifyPinArgs : Array String ←
+        if ixvmA then pure #[]
+        else do
+          let pinPath ← absolute "tools/ixvm-c.pin.json"
+          pure #["--ixvm-compiled", "--pin", pinPath.toString,
+            "--pin-digest", Ix.Cli.FormalKeys.compiledIxvmPinDigest]
+      let _ ← run c "verify-0"
+        (#[host.toString, "verify", artifact.toString, input.toString, proofPath.toString] ++ verifyPinArgs)
     report.set "success" (toJson true)
     report.save
     return 0

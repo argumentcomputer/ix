@@ -277,10 +277,11 @@ def main (argv : List String) : IO UInt32 := do
     unless mentions text "cache hit" do fail "the resumed run ignored the aggregate cache"
     report.set "structural_root" (toJson root)
 
-    -- The claims alone: one line per claim, each a verified proof.
+    -- The claims alone: reuse the verified leaf proofs indexed under `out/cache`
+    -- by `structural`, emit one `shard address` line per claim, and verify each.
     let claimsManifest := (out / "claims.ixes").toString
     let text ← run c "claims-only" (#[ix, "prove", "env", tiny] ++ backendFlags ++ #["--ixes", manifest, "--jobs", "2",
-      "--exec-jobs", "2", "--max-ram", "64", "--no-index", "--out-ixes", claimsManifest]) cpuEnv
+      "--exec-jobs", "2", "--max-ram", "64", "--out-ixes", claimsManifest]) cpuEnv
     let claims := claimLines text
     unless claims.size == 2 do
       fail s!"claims-only: expected two `shard address` lines, found {claims.size}"

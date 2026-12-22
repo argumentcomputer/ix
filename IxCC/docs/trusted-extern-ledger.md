@@ -89,7 +89,7 @@ The checker deliberately fails closed on changes to:
   covers, among them IxCC's build-selection files (`lakefile.lean`,
   `lake-manifest.json`, `lean-toolchain`, `nix/*`), its checkers, scripts and
   native harnesses and its fixtures, and of the repository files listed in
-  `integrity.repository_files` (`.github/workflows/ixcc.yml`);
+  `integrity.repository_files` (`.github/workflows/nix.yml`);
 - the revision of every locked Nix flake node of the repository's
   `flake.lock`, and, inside a larger repository, that the repository's
   `lean-toolchain` (whose Lean ix's flake builds IxCC with) equals IxCC's;
@@ -105,11 +105,11 @@ ix's `flake.nix` is not pinned. It selects the toolchain (the repository's
 `lean-toolchain`, checked above), passes ix's Blake3 build (its `blake3` and
 `blake3-lean` nodes are pinned in `flake.lock`, and the `blake3-pure` entry
 below ties `blake3-lean` to the Lake pin) and exposes `nix/checks.nix`'s checks as
-`ixcc-*`. What it exposes is checked by `ixcc.yml` (below), not by this
-audit. Since 2026-12-04 it also holds the recipes of IxCC's packages (`ixckSrc`,
-`ixccLib`, `ixccCLI` and `mkIxccPrograms`, the shared program and proof build); the
-targets that build makes are listed in `nix/checks.nix`, which is pinned, but a recipe
-change that builds less than it is given is caught only by review of `flake.nix`.
+`ixcc-*`. What it exposes is checked by `nix.yml` (below), not by this
+audit. It also holds the recipes of IxCC's Nix packages (`ixckSrc`,
+`ixccLib`, `ixccCLI` and `mkIxccPrograms`, which builds the ledger audit tools);
+the targets `mkIxccPrograms` builds are listed in `nix/checks.nix`, which is
+pinned, while a recipe change in `flake.nix` is caught by review of `flake.nix`.
 
 
 ### Integrity pins
@@ -158,24 +158,25 @@ it).
 
 `integrity.repository_files` pins files of the enclosing repository by path
 relative to its root. Every configured workflow file must be listed, so
-inside ix `.github/workflows/ixcc.yml` is pinned in full, not only its
+inside ix `.github/workflows/nix.yml` is pinned in full, not only its
 `uses:` lines.
 
 ### Required checks
 
-`required_checks` lists IxCC's required checks: exactly the attribute names
+`required_checks` lists IxCC's required Nix checks (`cli`, `lib`, and
+`trusted-extern-ledger`): exactly the attribute names
 `nix/checks.nix` binds in its attribute sets (a lexer for that file's form
 reads them, and refuses a binding it cannot account for). ix's flake exposes
-each as `ixcc-<name>`, and `.github/workflows/ixcc.yml` builds the flake's
-evaluated `ixcc-*` checks only if they are exactly `required_checks` with that
-prefix. So dropping or adding a check in `nix/checks.nix` fails this audit,
-dropping one in ix's `flake.nix` fails `ixcc.yml`, and narrowing what
-`ixcc.yml` runs changes its pinned hash. What remains outside: an edit to
-`ixcc.yml` that also stops it running `ixcc-trusted-extern-ledger` is caught
-only by review of that file, which the ledger's pin makes a ledger change,
-and CI Jobs' call of `ixcc.yml` is ix's and unaudited. Since 2026-12-04 the
-suites run as steps of `ixcc.yml` on the `ixcc-proofs` build, not as Nix checks,
-so they are covered by that file's pinned hash, not by this inventory.
+each as `ixcc-<name>`, and `.github/workflows/nix.yml` verifies that the
+flake's evaluated `ixcc-*` checks are exactly `required_checks` with that
+prefix before building `ixcc`, `ixcc-cli`, and `ixcc-trusted-extern-ledger`.
+So dropping or adding a check in `nix/checks.nix` fails this audit,
+dropping one in ix's `flake.nix` fails `nix.yml`, and narrowing what
+`nix.yml` runs changes its pinned hash. What remains outside: an edit to
+`nix.yml` that also stops it running `ixcc-trusted-extern-ledger` is caught
+by review of that file, which the ledger's pin makes a ledger change. IxCC's
+test suites, proof/fence builds, and full-closure kernel replay run via Lake in
+`.github/workflows/ci.yml`, outside Nix.
 
 Standalone, the project is its repository: its `flake.lock` and
 `.github/workflows` are checked. Inside a larger repository, the optional
@@ -188,10 +189,12 @@ overrides both, for a copy of the project taken out of its repository.
 
 Inside ix the ledger names the repository (`root: ".."`), so ix's
 `flake.lock` is checked, and scopes the workflow audit to
-`.github/workflows/ixcc.yml`, the reusable workflow that runs IxCC's checks
-and that IxCC owns; its three remote actions are pinned and listed in
-`ci_actions`, and its full text is pinned in `integrity.repository_files`.
-ix's other workflows, including the jobs that call `ixcc.yml`, are outside
+`.github/workflows/nix.yml`, the workflow that builds ix and IxCC Nix packages
+and runs `ixcc-trusted-extern-ledger`; its six remote actions are pinned and
+listed in `ci_actions`, and its full text is pinned in
+`integrity.repository_files`.
+ix's other workflows, including `.github/workflows/ci.yml` (which builds and
+runs the Lake test suites and kernel replay), are outside
 the scope: they track `argumentcomputer/ci-workflows@main` and
 `argumentcomputer/lean-update@dev` by branch, by ix's choice, which this audit
 would reject. A change to `flake.lock` (for example a toolchain or
@@ -216,8 +219,8 @@ request:
 | `update-rust.yml` (weekly Rust toolchain; runs `nix flake update`) | `flake.lock` revisions; ix's `flake.nix` (not pinned) | `integrity.flake_nodes`; `seed_and_build_trust` `gmp-seed.version` by hand if nixpkgs' GMP moved (the Nix check passes Nix's GMP version) |
 | `update.yml` (Lean release; moves `lean4-nix`) | the `lean-toolchain` files, `flake.lock`, possibly `lake-manifest.json` | `integrity.flake_nodes`; the hashes of `lean-toolchain` and of any changed `lake-manifest.json`; `seed_and_build_trust` `lean-seed-runtime.version` by hand |
 | A Blake3.lean revision (`lakefile.lean`, `lake-manifest.json` and the flake's `blake3-lean` input moved together) | the package's revision and possibly its two closure files | `lean_dependencies` `blake3-pure`: `pins.lake_rev`, the closure hashes and `native_decide_sites` by hand, after reviewing the two files' diff (`integrity.flake_nodes` and the hash of `lake-manifest.json` by `--record`) |
-| Dependabot `github-actions` bump of `ixcc.yml` | an action commit in `ixcc.yml` | `ci_actions[].commit` (and `.version` by hand, from the `# vX` comment); `integrity.repository_files` for `ixcc.yml` |
-| Any edit of a covered IxCC file or of `ixcc.yml` | its hash | `integrity.tracked_files` or `integrity.repository_files` |
+| Dependabot `github-actions` bump of `nix.yml` | an action commit in `nix.yml` | `ci_actions[].commit` (and `.version` by hand, from the `# vX` comment); `integrity.repository_files` for `nix.yml` |
+| Any edit of a covered IxCC file or of `nix.yml` | its hash | `integrity.tracked_files` or `integrity.repository_files` |
 | A change to the kernel's proof tree that the target statements import (a file of `ix-kernel-proofs`' closure, or which files it holds) | the closure's digest, possibly its file list | `proof_only_dependencies` `closure_files` and `closure_blake3`, by `--record`, after reading the diff of those files (the audit has already refused any hygiene or import violation) |
 
 The mechanical fields (every integrity hash, the flake node revisions, the
@@ -271,7 +274,7 @@ their declarations, unrecognized extern attributes, new executable roots,
 project/dependency extern drift, a C source in the Lake file, imports and
 native entry points, integrity changes, the integrity rule (a covered file
 without a pin, a pin outside the rule, its globs), pinned repository files (an
-edited or unpinned `ixcc.yml`, and a narrowed check filter in it), the
+edited or unpinned `nix.yml`, and a narrowed check filter in it), the
 required-check inventory (a check renamed in `nix/checks.nix`, a listed check
 it lacks, and the Nix lexer's strings, antiquotations and refusals), the
 repository's toolchain, CI action drift (including scoped repository workflows
@@ -320,7 +323,7 @@ refused by a check of its own:
 | a new Lake dependency or import root | the Lake dependency inventory and the external import roots (`validateImports`): every package of `lake-manifest.json` and every import root is a recorded dependency's |
 | a native module of a recorded pure dependency (`Blake3.Rust`, `Blake3.C`), imported by any IxCC module in any spelling of the import command | the dependency's exact imports (`validateLeanDependencies`): IxCC's imports under `Blake3` are exactly `Blake3.Pure` |
 | an extern, or an import of a backend, inside a pure dependency's closure | the closure scan: each file's hash, no native declaration, imports only of closure and toolchain modules |
-| a link of either backend, however it got there | the link audit (`check-trusted-externs --linked`, run by `ixcc-trusted-extern-ledger`): the symbol table of every executable the checks ship or run (the shared program build and the grounding suite, read with GNU `nm`) has no `rs_blake3_`, `c_blake3_` or upstream `blake3_` symbol, no compiled declaration of `Blake3.Rust` or `Blake3.C` (`lp_Blake3_Blake3_Rust_…`, `lp_Blake3_Blake3_C_…`) and neither module's initializer, and lists `main` (so a table that could not be read fails) |
+| a link of either backend, however it got there | the link audit (`check-trusted-externs --linked`, run by `ixcc-trusted-extern-ledger` in `nix.yml` and over the Lake executables in `ci.yml`): the symbol table of the shipped `ixcc` CLI, the ledger tools, and the Lake-built test executables (read with GNU `nm`) has no `rs_blake3_`, `c_blake3_` or upstream `blake3_` symbol, no compiled declaration of `Blake3.Rust` or `Blake3.C` (`lp_Blake3_Blake3_Rust_…`, `lp_Blake3_Blake3_C_…`) and neither module's initializer, and lists `main` (so a table that could not be read fails) |
 
 `check-tools-tests` plants a violation of each: a project extern, a C source
 in the Lake file, an unrecorded import root (also as `public import`), imports
@@ -561,10 +564,9 @@ admitted anything by a ruling. The target statements' exact axiom fences
 (`IxCCCorrect/Fence.lean`) cover the theorems that use them, so an axiom in
 those files would show there as well; and `check-build-graph` keeps the
 target statements out of production and the shared program build, so
-production's import closure is still `ix-kernel`'s recorded closure. Since
-2026-12-04 Nix packages these files with the rest of IxCK's directories for every
-IxCC build (`ixckSrc` in ix's flake), and the shared program and proof build
-(`ixcc-proofs`) compiles them with the target statements; what keeps them out of
+production's import closure is still `ix-kernel`'s recorded closure. Nix packages these files with the rest of IxCK's directories for every
+IxCC Nix build (`ixckSrc` in ix's flake), and `.github/workflows/ci.yml`'s Lake
+build compiles them with the target statements; what keeps them out of
 production is this audit (a production import of a proof-only module fails it)
 and `check-build-graph`. The entry retires when the target statements no
 longer import the kernel's proofs (for instance when `Admits` is discharged by

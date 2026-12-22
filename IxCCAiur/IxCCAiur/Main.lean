@@ -133,6 +133,7 @@ structure Options where
   vecOut : Option String := none
   verifyPin : Option String := none
   pinJson : Option String := none
+  negativePinJson : Option String := none
   vkFile : Option String := none
   vkBlake3 : Option IxCC.Ixon.Address := none
 
@@ -149,7 +150,7 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
 def usage : String :=
   "usage: ixcc-aiur [verify-ixvm-pin] CLOSURE.ixe \
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-[--verify-pin PACKAGE.ixa] [--pin-json PIN.json] [--vk-file VK.bin] [--vk-blake3 64-HEX] \
+[--verify-pin PACKAGE.ixa] [--pin-json PIN.json] [--negative-pin-json NEG_PIN.json] [--vk-file VK.bin] [--vk-blake3 64-HEX] \
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink|gpu] [--auto-group-budget-bps N] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
@@ -536,6 +537,8 @@ def parse : List String → Options → Except String Options
     parse rest { o with verifyPin := some path }
   | "--pin-json" :: path :: rest, o =>
     parse rest { o with pinJson := some path }
+  | "--negative-pin-json" :: path :: rest, o =>
+    parse rest { o with negativePinJson := some path }
   | "--vk-file" :: path :: rest, o =>
     parse rest { o with vkFile := some path }
   | "--vk-blake3" :: hex :: rest, o => do
@@ -1269,7 +1272,90 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println s!"h_depth_cap_ok: {hDepthCapOk}"
       IO.println s!"h_hfuel_ok: {hHfuelOk}"
       IO.println s!"verify_ixvm_pin_all_ok: {allOk}"
-      return if allOk then 0 else 1
+      let mut negControlOk := true
+      if let some negPinPath := o.negativePinJson then
+        let negPinText ← IO.FS.readFile negPinPath
+        let negPinJson ← IO.ofExcept (Lean.Json.parse negPinText)
+        let negPinnedPkgDigest? := parsePinDigest32? negPinJson "package_blake3"
+        let negPinnedVkDigest? :=
+          match o.vkBlake3 with
+          | some a => some a.hash
+          | none => parsePinDigest32? negPinJson "vk_blake3"
+        let negEntry := (negPinJson.getObjValAs? String "entry").toOption.getD linked.entry
+        let negEntryIdx := (negPinJson.getObjValAs? Nat "entry_index").toOption.getD 0
+        let negInlineFuse :=
+          (negPinJson.getObjValAs? Bool "inline_fuse").toOption.getD o.inlineFuse
+        let negConstFold :=
+          (negPinJson.getObjValAs? Bool "const_fold").toOption.getD o.constFold
+        let negFuelEraseMin :=
+          (negPinJson.getObjValAs? Nat "fuel_erase_min").toOption.getD o.fuelEraseMin
+        let negRowCap := (negPinJson.getObjValAs? Nat "row_cap").toOption.getD
+          (o.rowCap.getD CertifiedBuild.goldilocksMaxRowCap)
+        let negBindSlope := (negPinJson.getObjValAs? Nat "bind_slope").toOption.getD 63
+        let negBindSlack := (negPinJson.getObjValAs? Nat "bind_slack").toOption.getD 256
+        let negPtrSlope := (negPinJson.getObjValAs? Nat "ptr_slope").toOption.getD
+          (CertifiedBuild.activePtrEqSlope firLow linked.lowered.cert linked.resolvedSched linked.bigNatPlan)
+        let negPtrSlack := (negPinJson.getObjValAs? Nat "ptr_slack").toOption.getD
+          (CertifiedBuild.activePtrEqSlack firLow linked.lowered.cert linked.resolvedSched linked.bigNatPlan)
+        let negU32D := (negPinJson.getObjValAs? Nat "u32_d").toOption.getD
+          (if negInlineFuse then InlineFuseDriverBridge.u32SpecDepth else 0)
+        let negEntryMatchesLinked :=
+          negEntry == linked.entry && linked.prepared.entries == [linked.entry]
+        let negEntryIdxMatches := negEntryIdx == entryIdx
+        let negPkgDigestMatchesPin :=
+          match negPinnedPkgDigest? with
+          | some d => actualPkgDigest.data == d.data
+          | none => false
+        let negVkDigestMatchesPin :=
+          match negPinnedVkDigest? with
+          | some d => leanVkDigest.data == d.data && actualVkDigest.data == d.data
+          | none => false
+        let negKeyPinPerChipOk :=
+          match negPinnedPkgDigest?, negPinnedVkDigest? with
+          | some dp, some dv =>
+            Ix.Cert.ProgramBridge.checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes
+              sourceBytes dp dv
+          | _, _ => false
+        let negRootChecksFields8Ok :=
+          IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+            (Ix.Cert.IxVMBridge.callableIndexFast bc) negEntryIdx
+        let negHDepthCapOk :=
+          CertifiedBuild.checkGroupedCallDepthCap negRowCap fnCount maxExpand negInlineFuse negU32D
+        let negEffRomDepth :=
+          IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound
+            pc.cert.compiled.system pc.cert.specialized.program.enums negPtrSlope negRowCap
+        let negHHfuelOk :=
+          CertifiedBuild.checkStaticHfuelParametric negInlineFuse negRowCap negFuelEraseMin
+            fnCount maxExpand negBindSlope negBindSlack negPtrSlope negPtrSlack negEffRomDepth
+            negU32D negConstFold
+        let negAllOk :=
+          negEntryMatchesLinked &&
+          negEntryIdxMatches &&
+          negPkgDigestMatchesPin &&
+          negVkDigestMatchesPin &&
+          decodeKeyOk &&
+          toPinnedSystemOk &&
+          packageBytesPerChipOk &&
+          negKeyPinPerChipOk &&
+          negRootChecksFields8Ok &&
+          pinnedKeyOk &&
+          keyedBaseOk &&
+          keyedPlainOk &&
+          noFixedOkFalse &&
+          fixedTraceOkBool &&
+          logBlowupEq2 &&
+          numQueriesGe128 &&
+          queryPowBitsEq20 &&
+          negHDepthCapOk &&
+          negHHfuelOk
+        IO.println s!"negative_pin_pkg_blake3_matches: {negPkgDigestMatchesPin}"
+        IO.println s!"negative_pin_check_compiled_ixvm_key_pin_per_chip: {negKeyPinPerChipOk}"
+        IO.println s!"negative_pin_all_ok: {negAllOk}"
+        if negPkgDigestMatchesPin || negAllOk then
+          IO.eprintln s!"ixcc-aiur: verify-ixvm-pin accepted negative pin '{negPinPath}' \
+            (pkg_blake3_matches={negPkgDigestMatchesPin}, all_ok={negAllOk})"
+          negControlOk := false
+      return if allOk && negControlOk then 0 else 1
 
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
@@ -2086,8 +2172,8 @@ private def testAllowlistDigestHex : String :=
 
 -- Compile-time `--verify-pin` / `verify-ixvm-pin` CLI parsing & policy checks (`IX-3`).
 #guard match parse ["verify-ixvm-pin", "a.ixe", "--verify-pin", "ixvm-c.ixa",
-    "--pin-json", "ixvm-c.pin.json", "--vk-file", "ixvm-c.vk",
-    "--vk-blake3", testAllowlistDigestHex] {} with
+    "--pin-json", "ixvm-c.pin.json", "--negative-pin-json", "changed.pin.json",
+    "--vk-file", "ixvm-c.vk", "--vk-blake3", testAllowlistDigestHex] {} with
   | .ok o =>
     o.preset? == some "ixvm" &&
     o.certifiedBuild == true &&
@@ -2097,6 +2183,7 @@ private def testAllowlistDigestHex : String :=
     o.constFold == true &&
     o.verifyPin == some "ixvm-c.ixa" &&
     o.pinJson == some "ixvm-c.pin.json" &&
+    o.negativePinJson == some "changed.pin.json" &&
     o.vkFile == some "ixvm-c.vk" &&
     o.vkBlake3.isSome &&
     (certifiedPolicyError? o).isNone

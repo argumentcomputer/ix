@@ -103,20 +103,31 @@ def main (args : List String) : IO UInt32 := do
     if checkHash { candidate with round := 13 } ||
         checkHash { candidate with idxCons := candidate.idxNil } then
       throw <| IO.userError "BLAKE3 check accepted a mismatched callee or constructor"
-  -- The groups of the shipped build (`resolveCertifiedGroupsIO` over a first compile).
+  -- The groups of the shipped build (`resolveCertifiedGroupsIO` over the compiled artifact).
   let entry := linked.entry
   let pCfg := ShippedLinkGate.perChipConfig ci
   let specialized ← IO.ofExcept (Aiur.Generic.specialize source [entry])
   let inlined ← IO.ofExcept (Aiur.Inlining.prepareChecked specialized.program
     specialized.valid.1 specialized.inlineNames [entry])
-  let cp ← IO.ofExcept (Aiur.Trace.compileAndReplayParProgram inlined.program inlined.valid.1
-    [entry] pCfg.config pCfg.perChipDegreeBudget pCfg.logBlowup pCfg.extDegree pCfg.isZk)
+  let hcpRes := Aiur.Trace.compileAndReplayParProgram inlined.program inlined.valid.1
+    [entry] pCfg.config pCfg.perChipDegreeBudget pCfg.logBlowup pCfg.extDegree pCfg.isZk
+  let (cp, compiled) ←
+    match hcp : hcpRes with
+    | .error err => throw <| IO.userError err
+    | .ok cp =>
+      let hvalid := (Aiur.Trace.compileAndReplayParProgram_valid hcp).2
+      let compiled : Aiur.Optimized.GenericArtifact specialized :=
+        ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩
+      pure (cp, compiled)
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare cp.artifact)
   let (groups, _) ← Driver.resolveCertifiedGroupsIO linked ci.sched cp.artifact physical
     true shippedAutoGroupMaxMembers none {} false 64 .balanced profile (quiet := true)
   -- `hb`, `hex`, `hk`: the theorem's per-chip build of this link.
-  let ⟨_, pc⟩ ← IO.ofExcept (Ix.Cert.ProgramBridge.buildExportedOfPerChip source entry groups pCfg)
   let ex ← IO.ofExcept (source.exportExecution [entry])
+  let ⟨id, cert⟩ ← IO.ofExcept
+    (Ix.Cert.ProgramBridge.buildFromCompiled specialized compiled groups ex)
+  let pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip source entry id :=
+    { cert, replays := cp.replays, maxChosenDegree := cp.maxChosenDegree }
   let key ← IO.ofExcept
     (Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pc ex ShippedLinkGate.entryIdx)
   -- The committed pins: `tools/ixvm-c.pin.json`, `tools/formal-aiur.keys`, the bindings allowlist

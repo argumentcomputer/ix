@@ -84,7 +84,6 @@
   "required_checks": [
     "cli",
     "lib",
-    "proofs",
     "trusted-extern-ledger"
   ],
   "policy": {
@@ -93,7 +92,7 @@
     "repository": {
       "root": "..",
       "workflows": [
-        ".github/workflows/ixcc.yml"
+        ".github/workflows/nix.yml"
       ]
     },
     "platform_baseline": "x86_64-linux",
@@ -127,7 +126,7 @@
         "replacement": "Admits discharged by an IxVM checkEnv certificate and IxVM's consistency theorem in the composition package (IxCCArgument), rather than by IxCK's acceptance and its proofs"
       },
       "tests": [
-        "ixcc-proofs: building IxCCCorrect (in the shared program and proof build, nix/checks.nix) checks these proofs and the exact axiom fences of the target statements that cite them",
+        "ci.yml (Lake build of IxCCCorrect): building IxCCCorrect checks these proofs and the exact axiom fences of the target statements that cite them",
         "check-tools-tests: an import of a proof-only module from production, an importer removed from the entry, the entry removed, a module recorded that nothing imports, a closure file dropped from the record, a changed closure file, and a closure file holding sorry, admit, partial, unsafe, an axiom declaration, native_decide, an extern, an implemented_by or an import from outside the package are each refused"
       ],
       "trust_basis": [
@@ -135,7 +134,7 @@
         "every file is audited more strictly than ix-kernel's closure, with no ruling admitting anything: no axiom declaration, sorry, admit, native_decide, bv_decide, native-evaluation spelling, unsafe or partial (outside comments and literals), no extern, no implemented_by, no csimp theorem, and no import outside the package's modules and the toolchain",
         "imported_modules are exactly the modules of the package outside ix-kernel's closure that the project imports, each imported by some source, and only sources of the importers (the target statements, IxCCCorrect) import any of them; check-build-graph keeps IxCCCorrect out of production and the shared program build",
         "ix proves these theorems in its own package on Lean's standard axioms, and the target statements' exact axiom fences show the same for every fenced theorem that uses them",
-        "Nix (ixckSrc in the repository flake) packages ix-kernel's Address, Ixon, Kernel, Host and Resource directories, these files included, under the same package name and toolchain for every IxCC build, and the shared program and proof build (ixcc-proofs) compiles them with IxCCCorrect; this audit refuses an import of a proof-only module from production, and check-build-graph keeps the kernel's model and the target statements out of the production library and the shared programs"
+        "Nix (ixckSrc in the repository flake) packages ix-kernel's Address, Ixon, Kernel, Host and Resource directories, these files included, under the same package name and toolchain for Nix builds, and ci.yml's Lake build compiles them with IxCCCorrect; this audit refuses an import of a proof-only module from production, and check-build-graph keeps the kernel's model and the target statements out of the production library and the shared programs"
       ],
       "proof_effect": "No IxCC theorem is weakened. The target statements' theorems that use these files keep their exact axiom fences (IxCCCorrect/Fence.lean) on the standard three axioms, so an axiom, sorry or native-evaluation axiom anywhere in the files they reach would change a fence and fail the grounding build. Production's import closure is unchanged (ix-kernel's recorded closure): check-build-graph refuses an import of the target statements from production or from a program of the shared build, and this audit refuses an import of an imported_modules module from any library but the importers.",
       "closure_blake3": "75727123acdd9a437a4753be5ed8490ab786ec6fc49b84829e40003fd8beb84c",
@@ -2579,7 +2578,7 @@
       "IxCCTests/Fences/RtRcGen/IxCC_Rt_Rc_Gen_Proof_CountPreserve.lean": "074975d6733e6e987b0c0f6e627dc9f83b6400e8c329acdccbb50e109f784f52",
       "fixtures/ixon-v4/reject-parity.txt": "29644d086eabaada147dbc4a8e0027b3628d522218f5a9e8f1eb5edc935f1aa6",
       "IxCC/Src/Relevance/Proof/P1/Delta.lean": "a00568ca0ac5a2acd3999c8098fb38c5d7ce4d8f74979747db32e9d75a6e3ac1",
-      "IxCCTests/Scripts/CheckToolsTests.lean": "699c599845e9930ada1fd84fa538050b171c0322b231c670b654c83691990a74",
+      "IxCCTests/Scripts/CheckToolsTests.lean": "bb95659a0fe25d7670f38436b407a1ae7ab43a86caa84d386de8e027b0bec681",
       "IxCC/Src/KernelFront/Proof.lean": "6bb49fba9f5f659eea320f4f79349cb63ff8b6a1d8c9981e8c38985fa82f6fc6",
       "IxCC/Cfg/Rc/Proof/Physical/AllocationFailure.lean": "39637219c71c51f53e7f9b8d864b6175b528f2882bbd96c525f289a663e1364c",
       "IxCCTests/Fences/RcPromotion/IxCC_Rt_Rc_Proof_PointShared.lean": "2401aebaf2641fc45a7d2a486d69f236a3710d59493212884ddbe12c9c973944",
@@ -2901,7 +2900,7 @@
       "IxCC/X86/Table/Safe.lean": "3c65d90ac7d51e1d573ec40e2a3e19e0415ad522e09840e86a3cf576a70feb7a",
       "IxCC/X86/ByteControl.lean": "c107f6a23e2ed34c97dc9521b6101cb103e4f0a35a9b7f602f0ec27d92c0057a",
       "IxCC/X86/Exe/Plain/Proof/Spec.lean": "57482cc3fad0650d2c9133bf2aacc15798907ec8a5dfa0d64923946ceccba899",
-      "nix/checks.nix": "a46e71953f6b9075e8aad5609306c4f8fb935cd955ecd273c8bfe4ad7e77ec8a",
+      "nix/checks.nix": "9893ec610f04b316dd5d42336ec87bec6b7754fc75a8d02a9aa197781fda802d",
       "IxCC/Xv/Stacking/Emit.lean": "8f9dd46ec81b73fd172400bd86f61f4eaab6600390112590d19df1e2e526454a",
       "IxCC/Cfg/Rc/Proof/Frames.lean": "4749f4acf8128531350884e244205db830dd9119c1287b28718561ac1cb21a1c",
       "IxCC/Ixon/V4/Convert.lean": "98682119fade14033427f0769ea54101cf06e945e17b53c91459878123c08d82",
@@ -3903,7 +3902,7 @@
       "IxCC/Nat/Basic.lean": "0743cc173b1fcc4aebdf6e1386192f8b9873dc7067a49d6ffd1a90350b0345e5"
     },
     "repository_files": {
-      ".github/workflows/ixcc.yml": "f9b0099794a244bebd44e8e7edb1c56aa1cfe7616ecb56b3d57179ae5f4f18e7"
+      ".github/workflows/nix.yml": "17dbfbb06ca8c853cbebd3f0ada45d09709df2aeb5b88db290dd2c4e8e9ed3ce"
     },
     "rule": {
       "include": [
@@ -3964,7 +3963,7 @@
         "census and corpus check: every frozen closure decodes, authenticates and re-reads into the recorded census",
         "tests-src, tests-corpus, tests-own, tests-recheck: every compiled fixture ingested through this codec",
         "check-tools-tests: a listed csimp theorem or implemented_by site dropped from the inventory, an unlisted one added to the closure with its hash re-recorded, a native_decide or a public import outside the closure added to a closure file, each fails the audit",
-        "tests-grounding (built by ixcc-proofs, run by ixcc.yml's grounding step): the grounding check over the kernel's reading of the committed grounding subjects, conjunct by conjunct, with negative controls; building IxCCGrounding and IxCCCorrect (ixcc-proofs) checks their axiom fences"
+        "tests-grounding (built and run via Lake in ci.yml): the grounding check over the kernel's reading of the committed grounding subjects, conjunct by conjunct, with negative controls; building IxCCGrounding and IxCCCorrect checks their axiom fences"
       ],
       "lake_package": "«ix-ck»",
       "retirement": {
@@ -4744,7 +4743,7 @@
       "trust_basis": [
         "one generic encoder over each table row's encoding descriptor (operand-size prefix, REX only when a field needs it, ModRM mod 0/1/2 with SIB and the shortest displacement, immediate), with kernel-evaluated table injectivity, reachability, slot-shape and 15-byte bounds; typed constructors choose the compact imm8 (83 /d, 6B), mov r32, imm32 and mov r/m64, imm32 rows when the value allows",
         "elaboration-time byte-exact goldens in IxCC.X86.EncodeExamples",
-        "GNU objdump 2.44 independently decodes 30 frozen instruction forms, six addressing/REX edges and resolved branch/call streams in the x86 step of .github/workflows/ixcc.yml, which this ledger pins",
+        "GNU objdump independently decodes 30 frozen instruction forms, six addressing/REX edges and resolved branch/call streams in the x86 suite run by .github/workflows/ci.yml",
         "the decoder check script is integrity-pinned by this ledger",
         "the source-native-unique check independently decodes 16 source-produced main/release objects, compares their exact .text bytes, rejects external relocations and non-leaf register/instruction use, and links eight native reversal/reclamation runs",
         "the source-native-runtime check independently decodes each baseline/counter-fold function/release pair, checks exact .text bytes and leaf restrictions, then links each pair once for eight runtime inputs and 203 malformed calls in one process; both variants pass 20 corruption regressions",
@@ -5030,6 +5029,18 @@
       "repository": "actions/checkout"
     },
     {
+      "commit": "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d",
+      "use": "detects Nix-relevant changed paths for the workflow plan",
+      "version": "v4.0.3",
+      "repository": "dorny/paths-filter"
+    },
+    {
+      "commit": "4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670",
+      "use": "configures the RunsOn runner environment",
+      "version": "v2.7.1",
+      "repository": "runs-on/action"
+    },
+    {
       "repository": "cachix/install-nix-action",
       "version": "v31.11.1",
       "use": "installs Nix, which builds and runs the ixcc-* flake checks",
@@ -5040,6 +5051,12 @@
       "use": "substitutes from and pushes to the argumentcomputer binary cache",
       "version": "v17",
       "repository": "cachix/cachix-action"
+    },
+    {
+      "commit": "451eea7c3d2c58d14a1f80f0bbb99eaa347b9471",
+      "use": "reports the merge-queue status gate after workflow results validation",
+      "version": "v1.0.0",
+      "repository": "runs-on/spot-retry-gate/.github/workflows/merge-queue.yml"
     }
   ]
 }

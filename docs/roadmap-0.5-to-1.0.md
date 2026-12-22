@@ -698,10 +698,10 @@ immediately for `0.5.1`:
   `workflow_dispatch` triggers cannot run a PR branch's copy of the workflow
   with repository secrets (require execution from the default-branch workflow
   or enforce strict same-repository and pinned-SHA guards).
-- **Trusted Cachix write-token scoping:** Restrict `CACHIX_AUTH_TOKEN` pushes in
-  [ci.yml](../.github/workflows/ci.yml) and
-  [ixcc.yml](../.github/workflows/ixcc.yml) strictly to `refs/heads/main`,
-  matching [nix.yml](../.github/workflows/nix.yml).
+- **Trusted Cachix write-token scoping:** Keep `CACHIX_AUTH_TOKEN` pushes
+  strictly restricted to `refs/heads/main` in [nix.yml](../.github/workflows/nix.yml)
+  (the sole Nix workflow; [ci.yml](../.github/workflows/ci.yml) runs Lake builds
+  without Nix or Cachix).
 - **Path-filter, build-dependency, and gate coverage:** Watch
   `contracts/groth16/**` in [nix.yml](../.github/workflows/nix.yml) and
   [ci.yml](../.github/workflows/ci.yml) (and include `contracts/` plus
@@ -736,4 +736,4 @@ immediately for `0.5.1`:
 | Elaboration certification (`R24`–`R26`) & `R56` | `ix dev verify` only (`CertifiedFrontendLinked` unconstructed); `finalize` outside `CompileCorrect` | Engineering debt | Construct witnesses, pin frontend VKs, cover `fullCompiler`, promote `R24`–`R26`; fold `finalize`/mutual alignment | [CompiledEndToEnd.lean](../IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean), [VerifyCmd.lean](../Ix/Cli/VerifyCmd.lean), [claims.md](claims.md) |
 | `IxCC` verifier, ISA, opts, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; `verifyThreadExe` disabled; `dispatchWork`/`isTrivialStub`/`Trmc`/`Schedule` ceilings; tagged-`Nat` loop overhead & `checkArrL`/`NatLib` gaps; 17 unfenced theorems; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Harden `verifyThreadExe`/`extractTrailer` & 17 fences; lift `Defun`/`Budget`/`Schedule`/`isTrivialStub` ceilings & wire `Trmc`; tagged-`Nat` unboxing, SIMD/BCE & BMI2/ADX `NatLib`; close `checkArrL`/`natRep.librarySharing`/`NatLib` size gaps; feature bitmask + AVX-512/crypto; `PF_R` split; Sail-x86/LNSym; AArch64/macOS; Gen-1 DDC | [Thread.lean](../IxCC/IxCC/Cli/Thread.lean), [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [Defun.lean](../IxCC/IxCC/Anf/Defun.lean), [NatLib.lean](../IxCC/IxCC/Recheck/NatLib.lean) |
 | Verifier UX, fail-closed pins & packaging | Mandatory `--expected-claim-digest` in `Accept.lean`; `tools/ep1-tiling2-caps/` committed; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores | Engineering debt | Non-zero ELF reject codes; `verifyForbiddenEnvVars` & fail-closed pin/metadata checks; `--json`; Nix executors & RAM reduction; Day-1 + `tiling2` prover bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |
-| CI & supply-chain hardening (`0.5.1`) | `bench-pr.yml` PR-ref dispatch; non-`main` Cachix push in `ci.yml`/`ixcc.yml`; path-filter, `rustInputDeps`, and `nm` pipe gaps | Engineering debt | Lock down `bench-pr.yml`; restrict Cachix push to `refs/heads/main`; close path-filter/build-dep/`CheckVerifierLinkage` gaps | [bench-pr.yml](../.github/workflows/bench-pr.yml), [ci.yml](../.github/workflows/ci.yml), [CheckVerifierLinkage.lean](../Scripts/CheckVerifierLinkage.lean) |
+| CI & supply-chain hardening (`0.5.1`) | `bench-pr.yml` PR-ref dispatch; Cachix write-token scoping; path-filter, `rustInputDeps`, and `nm` pipe gaps | Engineering debt | Lock down `bench-pr.yml`; keep Cachix pushes restricted to `refs/heads/main` in `nix.yml`; close path-filter/build-dep/`CheckVerifierLinkage` gaps | [bench-pr.yml](../.github/workflows/bench-pr.yml), [ci.yml](../.github/workflows/ci.yml), [nix.yml](../.github/workflows/nix.yml), [CheckVerifierLinkage.lean](../Scripts/CheckVerifierLinkage.lean) |

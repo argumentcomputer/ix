@@ -1026,8 +1026,9 @@ inductive ModuleScope where
 
 /-- The module-coverage gate: check `moduleExclusions`, require every covered
 module to be buildable (under a library root or an executable root), then
-`lake build <args> +M…` every selected covered module that is not excluded. -/
-def checkModules (args : List String) (scope : ModuleScope := .all) : ScriptM UInt32 := do
+`lake build <args> <extraTargets> +M…` every selected covered module that is not excluded. -/
+def checkModules (args : List String) (scope : ModuleScope := .all)
+    (extraTargets : Array String := #[]) : ScriptM UInt32 := do
   let ws ← getWorkspace
   let modules ← coveredModules
   let excluded := moduleExclusions.map (·.module)
@@ -1058,11 +1059,17 @@ def checkModules (args : List String) (scope : ModuleScope := .all) : ScriptM UI
     | .all => "all"
     | .hostOnly => "host-only"
     | .formalOnly => "formal-only"
-  IO.println s!"[check-modules] building {selected.size} ({scopeLabel}) of {built.size} modules under \
-    {coveredDirs.toList} and the root files; {excluded.size} left out: {excluded.toList}"
-  if selected.isEmpty then return 0
+  if extraTargets.isEmpty then
+    IO.println s!"[check-modules] building {selected.size} ({scopeLabel}) of {built.size} modules under \
+      {coveredDirs.toList} and the root files; {excluded.size} left out: {excluded.toList}"
+  else
+    IO.println s!"[check-modules] building {extraTargets.size} target(s) {extraTargets.toList} and \
+      {selected.size} ({scopeLabel}) of {built.size} modules under \
+      {coveredDirs.toList} and the root files; {excluded.size} left out: {excluded.toList}"
+  let targets := extraTargets ++ selected.map (s!"+{·}")
+  if targets.isEmpty then return 0
   let child ← IO.Process.spawn {
-    cmd := "lake", args := #["build"] ++ args.toArray ++ selected.map (s!"+{·}")
+    cmd := "lake", args := #["build"] ++ args.toArray ++ targets
     stdout := .inherit, stderr := .inherit }
   let code ← child.wait
   return if code == 0 then 0 else 1
@@ -1185,21 +1192,15 @@ script "check-aiur-compression-fixtures" (args) := do
 runs it too, with the lint arguments. Accepts `--host-only`. -/
 script "check-modules" (args) := do
   let hostOnly := args.contains "--host-only"
-  let buildArgs := args.filter (· != "--host-only")
-  return ← checkModules ("--wfail" :: buildArgs) (if hostOnly then .hostOnly else .all)
+  let rawArgs := args.filter (· != "--host-only")
+  let buildArgs := if rawArgs.contains "--wfail" then rawArgs else "--wfail" :: rawArgs
+  return ← checkModules buildArgs (if hostOnly then .hostOnly else .all)
 
 /-- Build the Mathlib-dependent root executables and covered modules that
-`build-all --host-only` leaves to the formal CI job. -/
+`build-all --host-only` leaves to the formal CI job in a single `lake build`. -/
 script "check-formal-modules" (args) := do
-  let buildArgs := "--wfail" :: args
-  let exes := formalOnlyExes.toArray
-  unless exes.isEmpty do
-    let child ← IO.Process.spawn {
-      cmd := "lake", args := #["build"] ++ buildArgs.toArray ++ exes
-      stdout := .inherit, stderr := .inherit }
-    let code ← child.wait
-    unless code == 0 do return 1
-  return ← checkModules buildArgs .formalOnly
+  let buildArgs := if args.contains "--wfail" then args else "--wfail" :: args
+  return ← checkModules buildArgs .formalOnly formalOnlyExes.toArray
 
 /-- Check the `IxTests` registry against CI workflows and required entries. -/
 script "check-ixtests-registry" := do
@@ -1379,17 +1380,30 @@ def kernelReplayTrees : Array String := #[
   "IxCK/Kernel:IxCK.Kernel", "IxCK/Ixon:IxCK.Ixon", "IxCK/Resource:IxCK.Resource",
   "IxCK/Fixtures:IxCK.Fixtures", "IxSharingVerify:IxSharingVerify"]
 
+/-- Detect available CPU parallelism via `nproc`, falling back to 8. -/
+def detectReplayJobs : IO Nat := do
+  try
+    let out ← IO.Process.output { cmd := "nproc", args := #[] }
+    if out.exitCode == 0 then
+      match out.stdout.trimAscii.toString.toNat? with
+      | some n => if n > 0 then return n
+      | none => pure ()
+  catch _ => pure ()
+  return 8
+
 /-- Build the kernel replay's roots, then replay their closure (and, with the
 model, the set-theory model's) with Lean's kernel (`Scripts/KernelReplay.lean`). -/
 def kernelReplay (withModel : Bool) : IO Unit := do
+  let jobs ← detectReplayJobs
   runChecked "lake" #["-d", "IxCK", "build", "--wfail"]
   runChecked "lake" (#["build", "--wfail", "kernel-replay"] ++ kernelReplayRoots)
   let replayBin := (← IO.currentDir) / ".lake" / "build" / "bin" / "kernel-replay"
-  runChecked "lake" (#["env", replayBin.toString, "--jobs", "8"] ++
+  runChecked "lake" (#["env", replayBin.toString, "--jobs", toString jobs] ++
     (kernelReplayTrees.flatMap fun t => #["--tree", t]) ++ kernelReplayRoots)
   if withModel then
     runChecked "lake" #["-d", "Models/SetTheory", "build", "--wfail"]
-    runChecked "lake" #["-d", "Models/SetTheory", "env", replayBin.toString, "--jobs", "4",
+    runChecked "lake" #["-d", "Models/SetTheory", "env", replayBin.toString,
+      "--jobs", toString jobs,
       "--tree", "Models/SetTheory/IxSetTheoryModel:IxSetTheoryModel",
       "IxSetTheoryModel", "IxSetTheoryModel.Audit"]
 
@@ -1397,10 +1411,13 @@ def kernelReplay (withModel : Bool) : IO Unit := do
 runs it last). CI runs it on pushes to `main`, where the other checks are not
 repeated. Accepts `--with-model`. -/
 script "check-kernel-replay" (args) := do
-  unless args.isEmpty || args == ["--with-model"] do
-    IO.eprintln "usage: lake run check-kernel-replay [--with-model]"
-    return 2
-  kernelReplay (args == ["--with-model"])
+  let withModel ← match args with
+    | [] => pure false
+    | ["--with-model"] => pure true
+    | _ =>
+      IO.eprintln "usage: lake run check-kernel-replay [--with-model]"
+      return 2
+  kernelReplay withModel
   IO.println "Certified kernel replay passed."
   return 0
 
@@ -1411,9 +1428,12 @@ trust-surface fences, the certified entry's host-compiled
 cases, the `.meta` and `.source` names against Lean's, and the full-closure
 kernel replay of the kernel package and its audit roots (`check-kernel-replay`). -/
 script "check-kernel" (args) := do
-  unless args.isEmpty || args == ["--with-model"] do
-    IO.eprintln "usage: lake run check-kernel [--with-model]"
-    return 2
+  let withModel ← match args with
+    | [] => pure false
+    | ["--with-model"] => pure true
+    | _ =>
+      IO.eprintln "usage: lake run check-kernel [--with-model]"
+      return 2
   let run (cmd : String) (args : Array String) : ScriptM Unit := runChecked cmd args
   run "lake" #["-d", "IxCK", "build", "--wfail"]
   -- Batch all root-workspace kernel audit modules, freeze, fences and host-entry
@@ -1427,7 +1447,7 @@ script "check-kernel" (args) := do
     "Tests.Ix.Kernel.Contracts", "Tests.Ix.Kernel.ModelLaws", "Tests.Ix.Kernel.Axioms",
     "Ix.SpecDigest", "Tests.Ix.Kernel.Erasure",
     "kernel-layering", "kernel-trust-surface", "kernel-entry-cases", "kernel-meta-names"]
-  if args == ["--with-model"] then
+  if withModel then
     run "lake" #["-d", "Models/SetTheory", "build", "--wfail"]
   -- The kernel's fences, derived from con-leche's: import layering and the
   -- per-file escape allowlist, with the trust-surface lexer's self-test.
@@ -1446,7 +1466,7 @@ script "check-kernel" (args) := do
   run ".lake/build/bin/kernel-meta-names" #[]
   -- Every project module below the audit roots, and every module of the
   -- kernel package, re-checked by Lean's kernel.
-  kernelReplay (args == ["--with-model"])
+  kernelReplay withModel
   IO.println "Certified kernel checks passed."
   return 0
 
@@ -1496,10 +1516,7 @@ holds the axiom fences, check that the fenced theorems are exactly
 `kernelBridgeFences` with no unguarded `#print axioms`, and replay the full
 project import closure through Lean's kernel (`Scripts/KernelReplay.lean`).
 Run from the repository root. -/
-script "check-kernel-bridge" (args) := do
-  unless args.isEmpty do
-    IO.eprintln "usage: lake run check-kernel-bridge"
-    return 2
+script "check-kernel-bridge" := do
   let child ← IO.Process.spawn {
     cmd := "lake", args := #["-d", "Models/KernelBridge", "build"],
     stdout := .inherit, stderr := .inherit }
@@ -1520,9 +1537,11 @@ script "check-kernel-bridge" (args) := do
       fenced.eraseDups.length == fenced.length do
     IO.eprintln s!"kernel-bridge fence inventory changed: missing {missing}, unlisted {extra}, unguarded {unguarded}, {fenced.length - fenced.eraseDups.length} duplicates"
     return 1
+  let jobs ← detectReplayJobs
   runChecked "lake" #["build", "--wfail", "kernel-replay"]
   let replayBin := (← IO.currentDir) / ".lake" / "build" / "bin" / "kernel-replay"
-  runChecked "lake" #["-d", "Models/KernelBridge", "env", replayBin.toString, "--jobs", "8",
+  runChecked "lake" #["-d", "Models/KernelBridge", "env", replayBin.toString,
+    "--jobs", toString jobs,
     "--tree", "Models/KernelBridge/IxKernelBridge:IxKernelBridge",
     "IxKernelBridge", "IxKernelBridge.Audit"]
   IO.println s!"Kernel bridge checks passed: {fenced.length} exact axiom fences and full-closure kernel replay."

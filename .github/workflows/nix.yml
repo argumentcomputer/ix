@@ -57,6 +57,7 @@ jobs:
               - 'Ix.lean'
               - 'Ix/**'
               - 'IxCK/**'
+              - 'IxCC/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
               - 'Main.lean'
@@ -118,20 +119,43 @@ jobs:
           name: argumentcomputer
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - uses: $/.github/actions/authenticate-github-fetches
-      # Build the packaged CLIs and dev-shell checks in one invocation (sharing
-      # a single Rust + Lake build; test suites run in ci.yml, not in Nix).
-      # `cachix-action` configures the trusted substituter, so
-      # `--accept-flake-config` is never passed.
-      - name: Build Nix binaries and dev shell
+      # The flake's ixcc-* checks must match IxCC's trust ledger required_checks
+      # (IxCC/nix/checks.nix defines them; the ledger check compares that file
+      # against the same list).
+      - name: Verify IxCC flake checks match trust ledger
+        shell: bash
+        run: |
+          system=$(nix eval --impure --raw --expr builtins.currentSystem)
+          names=$(nix eval --json ".#checks.$system" \
+            --apply 'checks: builtins.filter (name: builtins.substring 0 5 name == "ixcc-") (builtins.attrNames checks)' \
+            | jq -r '.[]')
+          expected=$(jq -r '.required_checks | map("ixcc-" + .) | sort | .[]' IxCC/docs/trusted-externs.json)
+          if [ -z "$expected" ]; then
+            echo "::error::IxCC/docs/trusted-externs.json lists no required_checks"
+            exit 1
+          fi
+          if [ "$names" != "$expected" ]; then
+            echo "::error::The flake's ixcc-* checks for $system differ from the trust ledger's required_checks"
+            diff <(printf '%s\n' "$expected") <(printf '%s\n' "$names") || true
+            exit 1
+          fi
+      # Build the packaged libraries/CLIs, dev-shell checks, and IxCC trust
+      # ledger in one invocation (sharing a single Rust + Lake build; test
+      # suites and kernel replay run in ci.yml, not in Nix). `cachix-action`
+      # configures the trusted substituter, so `--accept-flake-config` is never
+      # passed.
+      - name: Build Nix binaries, dev shell, and IxCC trust ledger
         run: |
           nix build --no-link --print-build-logs \
-            .#ix .#ixck \
+            .#ix .#ixck .#ixcc .#ixcc-cli \
             .#checks.x86_64-linux.dev-shell \
-            .#checks.x86_64-linux.dev-shell-tools
+            .#checks.x86_64-linux.dev-shell-tools \
+            .#checks.x86_64-linux.ixcc-trusted-extern-ledger
       - name: Smoke-test packaged CLIs
         run: |
           nix run .#ix -- --help
           nix run .#ixck -- --help
+          nix run .#ixcc -- --help
 
   check-results:
     name: Validate Nix results

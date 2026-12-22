@@ -982,9 +982,16 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
   -- the dynamic artifact for the IxVM-A and independent verifier checks.
   let controllerArgs := if cfg.compiledIxvmArtifact.isSome then
       artifactArgs.push "--pinned-aggregation-c" else artifactArgs
-  steps := push ".lake/build/bin/formal-checks"
-    (#["controller", formalTmp.toString] ++ controllerArgs) env steps
-  steps := push ".lake/build/bin/formal-checks" checkingArgs env steps
+  if cfg.testCuda then
+    steps := push ".lake/build/bin/formal-checks"
+      (#["controller", formalTmp.toString] ++ controllerArgs) env steps
+    steps := push ".lake/build/bin/formal-checks" checkingArgs env steps
+  else
+    steps := steps.push (.parallel #[
+      (".lake/build/bin/formal-checks",
+        #["controller", formalTmp.toString] ++ controllerArgs, env),
+      (".lake/build/bin/formal-checks", checkingArgs, env)
+    ])
 
   -- Optional hardware gate: prove with CUDA and independently verify with CPU
   -- binaries. The separate target directory is the same one the CLI selects.
@@ -1027,12 +1034,12 @@ def formatStep : Step → String
     let vcArgs := " ".intercalate ("verify" :: (verifyArtifactArgs env false).toList)
     let vaArgs := " ".intercalate
       ("verify" :: "--backend" :: "ixvm-a" :: (verifyArtifactArgs env true).toList)
+    s!"parallel [" ++
     s!"{e} .lake/build/bin/ix prove claim Nat.add_comm > {log}; " ++
     s!"{ve} .lake/build/bin/ix {vcArgs} <last-line>; " ++
-    s!"{veLookup} .lake/build/bin/ix {vcArgs} <last-line>; " ++
+    s!"{veLookup} .lake/build/bin/ix {vcArgs} <last-line> | " ++
     s!"{e} .lake/build/bin/ix prove claim --backend ixvm-a Nat.add_comm > {log}.ixvm-a; " ++
-    s!"{ve} .lake/build/bin/ix {vaArgs} <last-line>; " ++
-    s!"{e} lake env .lake/build/bin/formal-aiur-tests pins"
+    s!"{ve} .lake/build/bin/ix {vaArgs} <last-line>]"
   | .security128Gate env =>
     let e := formatEnv env
     let base := s!".lake/build/bin/fri-security {ixvmCGateInstance} + {ixvmGateInstance} ({security128GateCases.size} cases)"
@@ -1074,69 +1081,72 @@ def runExec (cwd : FilePath) (sysroot : String) (cmd : String) (args : Array Str
 
 def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
     (env : Array (String × Option String)) : IO UInt32 := do
-  let child ← IO.Process.spawn {
-    cmd := ".lake/build/bin/ix"
-    args := #["prove", "claim", "Nat.add_comm"]
-    cwd := some cwd
-    env
-    stdout := .piped
-    stderr := .inherit
-  }
-  let out ← child.stdout.readToEnd
-  let code ← child.wait
-  IO.FS.writeFile proveLog out
-  IO.print out
-  (← IO.getStdout).flush
-  unless code == 0 do
-    IO.eprintln s!"[check-formal] command failed (exit {code}): .lake/build/bin/ix prove claim Nat.add_comm"
-    return code
-  let formalProof := lastLine out
-  if formalProof.isEmpty then
-    IO.eprintln s!"[check-formal] empty proof path in {proveLog}"
-    return 1
   let verifyEnv := scrubVerifyEnv env
-  let verifyCArgs := #["verify"] ++ verifyArtifactArgs env false ++ #[formalProof]
-  let t1 ← IO.asTask (prio := .dedicated)
-    (runExec cwd sysroot ".lake/build/bin/ix" verifyCArgs verifyEnv)
-  let t2 ← IO.asTask (prio := .dedicated)
-    (runExec cwd sysroot ".lake/build/bin/ix" verifyCArgs
-      (setEnv verifyEnv "AIUR_TRACE_ONLY_LOOKUPS" (some "1")))
-  let rc1 ← IO.ofExcept (← IO.wait t1)
-  let rc2 ← IO.ofExcept (← IO.wait t2)
-  if rc1 != 0 then return rc1
-  if rc2 != 0 then return rc2
-  -- Isolated Aiur-authored IxVM-A regression check (`--backend ixvm-a`).
-  let ixvmALog := FilePath.mk s!"{proveLog}.ixvm-a"
-  let ixvmAChild ← IO.Process.spawn {
-    cmd := ".lake/build/bin/ix"
-    args := #["prove", "claim", "--backend", "ixvm-a", "Nat.add_comm"]
-    cwd := some cwd
-    env
-    stdout := .piped
-    stderr := .inherit
-  }
-  let ixvmAOut ← ixvmAChild.stdout.readToEnd
-  let ixvmACode ← ixvmAChild.wait
-  IO.FS.writeFile ixvmALog ixvmAOut
-  IO.print ixvmAOut
-  (← IO.getStdout).flush
-  unless ixvmACode == 0 do
-    IO.eprintln s!"[check-formal] command failed (exit {ixvmACode}): .lake/build/bin/ix prove claim --backend ixvm-a Nat.add_comm"
-    return ixvmACode
-  let ixvmAProof := lastLine ixvmAOut
-  if ixvmAProof.isEmpty then
-    IO.eprintln s!"[check-formal] empty IxVM-A proof path in {ixvmALog}"
-    return 1
-  let verifyAArgs := #["verify", "--backend", "ixvm-a"] ++ verifyArtifactArgs env true ++ #[ixvmAProof]
-  let ixvmARc ← runExec cwd sysroot ".lake/build/bin/ix" verifyAArgs verifyEnv
-  if ixvmARc != 0 then return ixvmARc
-  -- Acceptance against the pinned verifying keys and entry indices
-  -- (`tools/formal-aiur.keys`): the pins are accepted, and keys other than the pins and
-  -- other entry indices are refused. `ix prove Nat.add_comm` proves a direct IxVM claim
-  -- (`IXAIUR2`), which `ix verify` checked above against the pinned key; the identity-blob
-  -- half (`formal-aiur-tests pins ROOT`) runs right after the structural `IXAGGR2` aggregate
-  -- root is proved in `formal-checks controller` (`Tests/FormalChecks/Controller.lean`).
-  runExec cwd sysroot "lake" #["env", ".lake/build/bin/formal-aiur-tests", "pins"] env
+  let runIxvmC : IO UInt32 := do
+    let child ← IO.Process.spawn {
+      cmd := ".lake/build/bin/ix"
+      args := #["prove", "claim", "Nat.add_comm"]
+      cwd := some cwd
+      env
+      stdout := .piped
+      stderr := .inherit
+    }
+    let out ← child.stdout.readToEnd
+    let code ← child.wait
+    IO.FS.writeFile proveLog out
+    IO.print out
+    (← IO.getStdout).flush
+    unless code == 0 do
+      IO.eprintln s!"[check-formal] command failed (exit {code}): .lake/build/bin/ix prove claim Nat.add_comm"
+      return code
+    let formalProof := lastLine out
+    if formalProof.isEmpty then
+      IO.eprintln s!"[check-formal] empty proof path in {proveLog}"
+      return 1
+    let verifyCArgs := #["verify"] ++ verifyArtifactArgs env false ++ #[formalProof]
+    let t1 ← IO.asTask (prio := .dedicated)
+      (runExec cwd sysroot ".lake/build/bin/ix" verifyCArgs verifyEnv)
+    let t2 ← IO.asTask (prio := .dedicated)
+      (runExec cwd sysroot ".lake/build/bin/ix" verifyCArgs
+        (setEnv verifyEnv "AIUR_TRACE_ONLY_LOOKUPS" (some "1")))
+    let rc1 ← IO.ofExcept (← IO.wait t1)
+    let rc2 ← IO.ofExcept (← IO.wait t2)
+    if rc1 != 0 then return rc1
+    return rc2
+  -- Isolated Aiur-authored IxVM-A regression leg (`--backend ixvm-a`).
+  -- Both legs share only the content-addressed store and pid-scoped atomic
+  -- shard-proof index writes; key-pin acceptance checks run in
+  -- `formal-checks controller` (`Tests/FormalChecks/Controller.lean`).
+  let runIxvmA : IO UInt32 := do
+    let ixvmALog := FilePath.mk s!"{proveLog}.ixvm-a"
+    let ixvmAChild ← IO.Process.spawn {
+      cmd := ".lake/build/bin/ix"
+      args := #["prove", "claim", "--backend", "ixvm-a", "Nat.add_comm"]
+      cwd := some cwd
+      env
+      stdout := .piped
+      stderr := .inherit
+    }
+    let ixvmAOut ← ixvmAChild.stdout.readToEnd
+    let ixvmACode ← ixvmAChild.wait
+    IO.FS.writeFile ixvmALog ixvmAOut
+    IO.print ixvmAOut
+    (← IO.getStdout).flush
+    unless ixvmACode == 0 do
+      IO.eprintln s!"[check-formal] command failed (exit {ixvmACode}): .lake/build/bin/ix prove claim --backend ixvm-a Nat.add_comm"
+      return ixvmACode
+    let ixvmAProof := lastLine ixvmAOut
+    if ixvmAProof.isEmpty then
+      IO.eprintln s!"[check-formal] empty IxVM-A proof path in {ixvmALog}"
+      return 1
+    let verifyAArgs := #["verify", "--backend", "ixvm-a"] ++ verifyArtifactArgs env true ++ #[ixvmAProof]
+    runExec cwd sysroot ".lake/build/bin/ix" verifyAArgs verifyEnv
+  let tC ← IO.asTask (prio := .dedicated) runIxvmC
+  let tA ← IO.asTask (prio := .dedicated) runIxvmA
+  let rcC ← IO.ofExcept (← IO.wait tC)
+  let rcA ← IO.ofExcept (← IO.wait tA)
+  if rcC != 0 then return rcC
+  return rcA
 
 /-- Run the self-tested 128-bit `fri-security` gate (verifying first that `ixvmCGateInstance`
 (`ixvm-c`) and `ixvmGateInstance` (`ixvm`) match the pinned digests in `tools/formal-aiur.keys` and
@@ -1160,17 +1170,24 @@ def runSecurity128Gate (cwd : FilePath) (sysroot : String)
     if useBin then (binPath.toString, #[])
     else ("lake", #["exe", "fri-security"])
   let env ← sanitizeEnvForCmd sysroot cmd env
-  for (label, expectPass, cliArgs) in security128GateCases do
-    let out ← IO.Process.output {
+  let tasks ← security128GateCases.mapM fun (label, expectPass, cliArgs) => do
+    let t ← IO.asTask (prio := .dedicated) (IO.Process.output {
       cmd, args := baseArgs ++ cliArgs, cwd := some cwd, env
-    }
-    let passed := out.exitCode == 0
-    if passed != expectPass then
-      let want := if expectPass then "PASS (exit 0)" else "FAIL (non-zero exit)"
-      IO.eprintln s!"[check-formal:128b] MISMATCH for '{label}': expected {want}, got exit {out.exitCode}"
-      if !out.stdout.isEmpty then IO.eprintln out.stdout
-      if !out.stderr.isEmpty then IO.eprintln out.stderr
-      return 1
+    })
+    pure (label, expectPass, t)
+  let mut firstFail := false
+  for (label, expectPass, task) in tasks do
+    let out ← IO.ofExcept (← IO.wait task)
+    if !firstFail then
+      let passed := out.exitCode == 0
+      if passed != expectPass then
+        let want := if expectPass then "PASS (exit 0)" else "FAIL (non-zero exit)"
+        IO.eprintln s!"[check-formal:128b] MISMATCH for '{label}': expected {want}, got exit {out.exitCode}"
+        if !out.stdout.isEmpty then IO.eprintln out.stdout
+        if !out.stderr.isEmpty then IO.eprintln out.stderr
+        firstFail := true
+  if firstFail then
+    return 1
   IO.println s!"[check-formal:128b] OK: {security128GateCases.size} 128-bit fri-security gate controls passed."
   return 0
 
@@ -1293,8 +1310,14 @@ def selfTest : IO Unit := do
     plan.any fun
       | .security128Gate .. => true
       | _ => false
-  ensure (cpuPlan.size == 12) s!"unexpected cpu plan length {cpuPlan.size}"
+  ensure (cpuPlan.size == 11) s!"unexpected cpu plan length {cpuPlan.size}"
   ensure (countSubsteps cpuPlan == 31) s!"unexpected cpu substep count {countSubsteps cpuPlan}"
+  let cpuParallelControllerChecking := cpuPlan.any fun
+    | .parallel substeps =>
+      substeps.any (fun (cmd, args, _) => cmd == ".lake/build/bin/formal-checks" && args.contains "controller") &&
+      substeps.any (fun (cmd, args, _) => cmd == ".lake/build/bin/formal-checks" && args.contains "checking")
+    | _ => false
+  ensure cpuParallelControllerChecking "cpu plan runs controller and checking in parallel"
   ensure (compiledPlan.size == cpuPlan.size && countSubsteps compiledPlan == countSubsteps cpuPlan)
     "compiledIxvmArtifact preserves plan shape"
   ensure (hasEnv compiledPlan "IX_IXVM_COMPILED_ARTIFACT" "/a/ixvm-c.ixa")
@@ -1326,7 +1349,8 @@ def selfTest : IO Unit := do
   ensure (hasSubcmd cpuPlan fun cmd args =>
       cmd == ".lake/build/bin/formal-checks" && args.contains "checking")
     "cpu plan runs formal-checks checking gate"
-  ensure (cudaPlan.size == cpuPlan.size + 2) "cuda adds build + device controller"
+  ensure (cudaPlan.size == cpuPlan.size + 3 && countSubsteps cudaPlan == countSubsteps cpuPlan + 2)
+    "cuda runs controller/checking sequentially and adds build + device controller"
   ensure (reusePlan.size == cpuPlan.size && countSubsteps reusePlan == countSubsteps cpuPlan - 3)
     "full artifact reuse skips 3 exports"
   ensure (partialReusePlan.size == cpuPlan.size &&
