@@ -56,7 +56,7 @@ def run (env : Lean.Environment) : IO UInt32 := do
   let constants := Ix.EnvScope.collectSelectedDeps env [leaf]
   let started ← IO.monoMsNow
   let artifact ← match ← Ix.CompileM.compileAndFinalize env constants 8 (allowPartial := false) with
-    | .ok (_, .done artifact _) => pure artifact
+    | .ok (_, .done artifact _) | .ok (_, .written artifact _) => pure artifact
     | .ok (out, .refused) =>
       throw (IO.userError s!"{out.failures.toMap.size} constants failed to compile")
     | .ok (_, .failed e) => throw (IO.userError s!"finalization failed: {e}")

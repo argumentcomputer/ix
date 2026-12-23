@@ -83,22 +83,81 @@ runs, so its reference count is decremented inside `dropAsync`'s task. -/
   pure x
 
 /-- Drop a large arena or environment (`CompileState`, `Ixon.Env`,
-`Ix.Environment`, `Lean.Environment`) on a background dedicated task so that
-recursive Arena/RC teardown does not block the critical compilation path. -/
-private def dropAsync (α : Type) (x : α) : IO (Task (Except IO.Error Unit)) :=
-  IO.asTask (prio := .dedicated) do
+`Ix.Environment`, `Lean.Environment`) on a background dedicated task and await
+teardown so its memory is reclaimed before the next phase allocates. -/
+private def dropSync (α : Type) (x : α) : IO Unit := do
+  let task ← IO.asTask (prio := .dedicated) do
     let _ ← keepAlive α x
     pure ()
+  let _ ← IO.wait task
+
+private def isProofConstant : Lean.ConstantInfo → Bool
+  | .thmInfo _ | .opaqueInfo _ => true
+  | _ => false
 
 /-- **The certified compiler's input**: the canonical environment of a prepared
-list, canonicalized on `workers` tasks over consecutive slices, joined in order. -/
+list. For large inputs with multiple workers, builds a single shared `CanonBase`
+backbone over non-theorem declarations (definitions, inductives, constructors,
+recursors, axioms, quotients) so shared types and combinators are never duplicated
+across workers, then canonicalizes theorem/opaque batches of bounded size in waves
+against that read-only backbone while preserving exact insertion order. -/
 def canonInput (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat) :
-    Ix.Environment :=
-  let size := max 1 ((consts.size + workers - 1) / workers)
-  let tasks := (Ix.CanonM.chunks consts size).map fun part =>
-    Task.spawn fun _ => Ix.CanonM.canonChunk part
-  { consts := tasks.foldl (init := Std.HashMap.emptyWithCapacity consts.size) fun m t =>
-      t.get.foldl (fun m (n, c) => m.insert n c) m }
+    Ix.Environment := Id.run do
+  if consts.size ≤ 4096 || workers ≤ 1 then
+    let items := Ix.CanonM.canonChunk consts
+    let mut m := Std.HashMap.emptyWithCapacity consts.size
+    for (n, c) in items do
+      m := m.insert n c
+    return { consts := m }
+  -- Phase 1: partition into shared code backbone and proof declarations.
+  let mut codePositions : Array Nat := #[]
+  let mut codeConsts : Array (Lean.Name × Lean.ConstantInfo) := #[]
+  let mut proofPositions : Array Nat := #[]
+  let mut proofConsts : Array (Lean.Name × Lean.ConstantInfo) := #[]
+  for h : i in [:consts.size] do
+    let entry := consts[i]
+    if isProofConstant entry.2 then
+      proofPositions := proofPositions.push i
+      proofConsts := proofConsts.push entry
+    else
+      codePositions := codePositions.push i
+      codeConsts := codeConsts.push entry
+  let (codeCanon, codeState) :=
+    Ix.CanonM.canonConstArray codeConsts (Ix.CanonM.CanonState.withCapacity codeConsts.size)
+  let base := codeState.toBase
+  -- Phase 2: canonicalize proof declarations in bounded waves against read-only `base`,
+  -- interleaving already-canonicalized code entries in exact original index order.
+  let mut m := Std.HashMap.emptyWithCapacity consts.size
+  let mut codeIdx := 0
+  let batchSize := 1024
+  let waveWidth := max 1 (min workers 16)
+  let totalProofs := proofConsts.size
+  let mut proofOff := 0
+  while proofOff < totalProofs do
+    let mut tasks : Array (Nat × Task (Array (Ix.Name × Ix.ConstantInfo))) :=
+      Array.emptyWithCapacity waveWidth
+    for _ in [:waveWidth] do
+      if proofOff ≥ totalProofs then break
+      let hi := min totalProofs (proofOff + batchSize)
+      let slice := proofConsts.extract proofOff hi
+      let startOff := proofOff
+      tasks := tasks.push (startOff, Task.spawn fun _ => Ix.CanonM.canonChunkWithBase base slice)
+      proofOff := hi
+    for (startOff, t) in tasks do
+      let canonSlice := t.get
+      for h : j in [:canonSlice.size] do
+        let pos := proofPositions[startOff + j]!
+        while codeIdx < codePositions.size && codePositions[codeIdx]! < pos do
+          if let some (cn, cc) := codeCanon[codeIdx]? then
+            m := m.insert cn cc
+          codeIdx := codeIdx + 1
+        let (pn, pc) := canonSlice[j]
+        m := m.insert pn pc
+  while codeIdx < codeCanon.size do
+    if let some (cn, cc) := codeCanon[codeIdx]? then
+      m := m.insert cn cc
+    codeIdx := codeIdx + 1
+  return { consts := m }
 
 /-- A failure that `failures` reports for a name that is not an input constant. -/
 def failureOutside (env : Ix.Environment) (failures : Ix.Cert.Failures) : Option Ix.Name :=
@@ -190,10 +249,11 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
     (annotated : Bool) (workers : Nat := 32) (log : String → IO Unit := fun _ => pure ())
     (defaultRoles : Bool := true) (binderData : Bool := false) (keepAnnotator : Bool := false)
     (modeCheck : ModeChecker := noModeChecker) (deferModeCheck : Bool := false)
-    (installExtra : List (Lean.Name × Lean.ConstantInfo) := []) :
+    (installExtra : List (Lean.Name × Lean.ConstantInfo) := [])
+    (canonWorkers : Nat := workers) (installWorkers : Nat := workers) :
     IO (Except String CertifiedOut) := do
   let t0 ← IO.monoMsNow
-  let env ← IO.lazyPure fun _ => canonInput prepared.toArray workers
+  let env ← IO.lazyPure fun _ => canonInput prepared.toArray canonWorkers
   let inputs := env.consts.size
   unless inputs == prepared.length do
     return .error s!"source accounting: {prepared.length} prepared constants collapsed to {inputs} input entries"
@@ -208,18 +268,20 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
     | .ok pre =>
       -- the install's environment: the input, with `installExtra` beside it (never compiled)
       let installEnv ← if installExtra.isEmpty then pure env else
-        IO.lazyPure fun _ => canonInput (prepared ++ installExtra).toArray workers
+        IO.lazyPure fun _ =>
+          let extra := canonInput installExtra.toArray canonWorkers
+          { env with consts := extra.consts.fold (fun m n c => m.insert n c) env.consts }
       unless installExtra.isEmpty do
         log s!"binder data: {installExtra.length} recursor(s) and their closure installed beside \
           the input"
-      let task ← Ix.Compile.KernelAnnotate.installTask installEnv pre workers abandon
+      let task ← Ix.Compile.KernelAnnotate.installTask installEnv pre installWorkers abandon
       install? := some task
       env := { env with binderAnnotator? := some (Ix.Compile.KernelAnnotate.annotator env task) }
   else if annotated then
     env := { env with binderAnnotator? := some (Ix.Compile.BinderData.modeOnlyAnnotator env) }
   let t1 ← IO.monoMsNow
   let report ← try
-    (·.1) <$> Ix.Compile.ReadyCompile.reportIO { workers, lookahead := 8192 } env
+    (·.1) <$> Ix.Compile.ReadyCompile.reportIO { workers } env
   catch e =>
     abandon.set true
     throw e
@@ -243,7 +305,7 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
   if let some n := failureOutside env failures then
     return .error s!"source accounting: failure name '{n.pretty}' is outside the original input"
   let annotator? := if keepAnnotator then env.binderAnnotator? else none
-  let _ ← dropAsync _ env
+  dropSync _ env
   let existing ← match Ix.RoleBinding.sourceAddresses ixe with
     | .ok m => pure m
     | .error e => return .error e
@@ -300,7 +362,8 @@ holds, beside the input, the recursors the input lacks (`installRecursors`). -/
 def compileCertified (source : Lean.Environment) (constants : List (Lean.Name × Lean.ConstantInfo))
     (workers : Nat := 32) (log : String → IO Unit := fun _ => pure ())
     (defaultRoles : Bool := true) (binderData : Bool := true) (keepAnnotator : Bool := false)
-    (modeCheck : ModeChecker := noModeChecker) (deferModeCheck : Bool := false) :
+    (modeCheck : ModeChecker := noModeChecker) (deferModeCheck : Bool := false)
+    (canonWorkers : Nat := workers) (installWorkers : Nat := workers) :
     IO (Except String CertifiedOut) := do
   let t0 ← IO.monoMsNow
   let (prepared, annotated) ← match prepareCertified source constants with
@@ -310,7 +373,7 @@ def compileCertified (source : Lean.Environment) (constants : List (Lean.Name ×
 {(← IO.monoMsNow) - t0}ms"
   let installExtra := if binderData then installRecursors source prepared else []
   compileCertifiedPrepared prepared annotated workers log defaultRoles binderData keepAnnotator
-    modeCheck deferModeCheck installExtra
+    modeCheck deferModeCheck installExtra canonWorkers installWorkers
 
 /-- Check that `addr` is a 32-byte address present in `artifact.consts`. -/
 @[expose] def checkCircuitMetaAddr (artifact : Ixon.Env) (ctx : String) (addr : Address) :
@@ -472,6 +535,9 @@ inductive Finalization where
   /-- The finalized artifact, after `strip`, and its serialization (including
   any validated §7 circuit-metadata section). -/
   | done (artifact : Ixon.Env) (bytes : ByteArray)
+  /-- The finalized artifact, after `strip`, streamed atomically to `outPath?`
+  with its written byte count. -/
+  | written (artifact : Ixon.Env) (bytesWritten : Nat)
 
 /-- **The certified compile, finalized**, as the compile commands run it:
 `compileCertified`; then, unless a constant failed and `allowPartial` is false,
@@ -515,7 +581,10 @@ def compileAndFinalize (source : Lean.Environment)
     (modeCheck : ModeChecker := noModeChecker)
     (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits)
     (circuitMeta : CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta) :=
-      fun _ _ => .ok none) :
+      fun _ _ => .ok none)
+    (canonWorkers : Nat := workers)
+    (installWorkers : Nat := workers)
+    (outPath? : Option System.FilePath := none) :
     IO (Except String (CertifiedOut × Finalization)) := do
   let inline := binderData == .inline
   let backend := Ix.RoleBinding.Compile.certifiedBackend workers defaultRoles inline modeCheck
@@ -524,7 +593,8 @@ def compileAndFinalize (source : Lean.Environment)
     else pure none
   let run : IO (Except String (CertifiedOut × Finalization)) := do
     let out ← match ← compileCertified source constants workers log defaultRoles (binderData := inline)
-        (modeCheck := modeCheck) (deferModeCheck := !inline || !defaultRoles) with
+        (modeCheck := modeCheck) (deferModeCheck := !inline || !defaultRoles)
+        (canonWorkers := canonWorkers) (installWorkers := installWorkers) with
       | .ok out => pure out
       | .error e => return .error e
     log s!"rss after the compile: {← Ix.Cli.residentSetSize}"
@@ -578,9 +648,15 @@ def compileAndFinalize (source : Lean.Environment)
       let t1 ← IO.monoMsNow
       let artifact := strip artifact
       IO.ofExcept (checkCircuitMetaAnon artifact cm?)
-      let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
-      log s!"serialize ({bytes.size} bytes): {(← IO.monoMsNow) - t1}ms"
-      return .ok (out, .done artifact bytes)
+      match outPath? with
+      | none =>
+        let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
+        log s!"serialize ({bytes.size} bytes): {(← IO.monoMsNow) - t1}ms"
+        return .ok (out, .done artifact bytes)
+      | some outPath =>
+        let writtenBytes ← IO.ofExcept (← Ix.RoleBinding.Compile.writeEnvAtomic outPath artifact cm? workers)
+        log s!"serialize ({writtenBytes} bytes): {(← IO.monoMsNow) - t1}ms"
+        return .ok (out, .written artifact writtenBytes)
     catch e => return .ok (out, .failed e.toString)
   try run
   finally

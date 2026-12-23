@@ -1329,24 +1329,26 @@ private theorem compileCertifiedPrepared_ok
     {log : String → IO Unit} {defaultRoles binderData keepAnnotator : Bool}
     {modeCheck : Ix.CompileM.ModeChecker} {deferModeCheck : Bool}
     {installExtra : List (Lean.Name × Lean.ConstantInfo)}
+    {canonWorkers installWorkers : Nat}
     {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     (h : Ix.CompileM.compileCertifiedPrepared prepared annotated workers log defaultRoles
-            binderData keepAnnotator modeCheck deferModeCheck installExtra rw =
+            binderData keepAnnotator modeCheck deferModeCheck installExtra
+            canonWorkers installWorkers rw =
           EST.Out.ok (.ok out) rw') :
     out.prepared = prepared ∧
     out.annotated = annotated ∧
     (∃ env : Ix.Environment,
-      env.consts = (Ix.CompileM.canonInput prepared.toArray workers).consts ∧
+      env.consts = (Ix.CompileM.canonInput prepared.toArray canonWorkers).consts ∧
       compileReport env = .ok (out.env, out.failures) ∧
       Ix.CompileM.failureOutside env out.failures = none) ∧
     (annotated = true → out.failures.isEmpty = true) := by
   unfold Ix.CompileM.compileCertifiedPrepared at h
   obtain ⟨_, _, _, h⟩ := io_bind_ok h
   obtain ⟨env₀, _, hEnv₀, h⟩ := io_bind_ok h
-  have hEnv₀Eq : env₀ = Ix.CompileM.canonInput prepared.toArray workers := by cases hEnv₀; rfl
+  have hEnv₀Eq : env₀ = Ix.CompileM.canonInput prepared.toArray canonWorkers := by cases hEnv₀; rfl
   subst hEnv₀Eq
   clear hEnv₀
-  generalize Ix.CompileM.canonInput prepared.toArray workers = canon at h ⊢
+  generalize Ix.CompileM.canonInput prepared.toArray canonWorkers = canon at h ⊢
   rcases io_ite_ok h with ⟨_, h⟩ | ⟨_, h⟩
   · obtain ⟨_, _, _, h⟩ := io_bind_ok h
     obtain ⟨_, _, _, h⟩ := io_bind_ok h
@@ -1387,7 +1389,7 @@ private theorem compileCertifiedPrepared_ok
               cases hs; exact ⟨rfl, rfl, rfl, rfl, fun _ => hfe⟩
         · cases hs
       · cases hs; exact ⟨rfl, rfl, rfl, rfl, fun h' => nomatch (ha.symm.trans h')⟩
-    let afterInstall (drop : Ix.Environment → IO (Task (Except IO.Error Unit)))
+    let afterInstall (drop : Ix.Environment → IO Unit)
         (env1 : Ix.Environment)
         (report : { r : Ix.Compile.ReadyCompile.ReportResult // r = compileReport env1 }) :
         IO (Except String Ix.CompileM.CertifiedOut) := do
@@ -1397,7 +1399,7 @@ private theorem compileCertifiedPrepared_ok
       if let some n := Ix.CompileM.failureOutside env1 failures then
         return .error s!"source accounting: failure name '{n.pretty}' is outside the original input"
       let annotator? := if keepAnnotator then env1.binderAnnotator? else none
-      let _ ← drop env1
+      drop env1
       let existing ← match Ix.RoleBinding.sourceAddresses ixe with
         | .ok m => pure m
         | .error e => return .error e
@@ -1406,7 +1408,7 @@ private theorem compileCertifiedPrepared_ok
           return .error s!"role check failed: the published role {n.pretty} ({repr r}) is at {addr}, \
             not its bound address in the default role table"
       annTail ixe failures annotator? existing
-    have hAfterInstall : ∀ (drop : Ix.Environment → IO (Task (Except IO.Error Unit)))
+    have hAfterInstall : ∀ (drop : Ix.Environment → IO Unit)
         {env1 : Ix.Environment}
         {report : { r : Ix.Compile.ReadyCompile.ReportResult // r = compileReport env1 }}
         {s1 : Void IO.RealWorld},
@@ -1447,7 +1449,7 @@ private theorem compileCertifiedPrepared_ok
             · obtain ⟨hpr, han, hev, hfl, hga⟩ := hAnnStep hs
               exact ⟨hpr, han, ⟨env1, hConsts, by rw [hev, hfl]; exact report.property.symm.trans hrv,
                 by rw [hfl]; exact hfo⟩, hga⟩
-    let runAndFinish (drop : Ix.Environment → IO (Task (Except IO.Error Unit)))
+    let runAndFinish (drop : Ix.Environment → IO Unit)
         (env1 : Ix.Environment)
         (inst1 : Option (Task (Except String Ix.Compile.KernelAnnotate.Installed))) :
         IO (Except String Ix.CompileM.CertifiedOut) := do
@@ -1470,7 +1472,7 @@ private theorem compileCertifiedPrepared_ok
             log s!"binder data: the kernel refused {name}: {(why.replace "\n" " ").take 200}"
         | .error e => return .error s!"binder data: IxCK's environment is not installed: {e}"
       afterInstall drop env1 report
-    have hAfterPrep : ∀ (drop : Ix.Environment → IO (Task (Except IO.Error Unit)))
+    have hAfterPrep : ∀ (drop : Ix.Environment → IO Unit)
         (env1 : Ix.Environment)
         (inst1 : Option (Task (Except String Ix.Compile.KernelAnnotate.Installed)))
         (s1 : Void IO.RealWorld),
@@ -1531,15 +1533,17 @@ theorem compileAndFinalize_done
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {canonWorkers installWorkers : Nat} {outPath? : Option System.FilePath}
     {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     (h : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
             strip defaultRoles prefetch binderData onBinders modeCheck limits
-            circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw') :
+            circuitMeta canonWorkers installWorkers outPath? rw =
+          EST.Out.ok (.ok (out, .done artifact bytes)) rw') :
     Ix.CompileM.prepareCertified source constants = .ok (out.prepared, out.annotated) ∧
     (allowPartial = true ∨ out.failures.isEmpty = true) ∧
     (∃ env : Ix.Environment,
-      env.consts = (Ix.CompileM.canonInput out.prepared.toArray workers).consts ∧
+      env.consts = (Ix.CompileM.canonInput out.prepared.toArray canonWorkers).consts ∧
       compileReport env = .ok (out.env, out.failures) ∧
       Ix.CompileM.failureOutside env out.failures = none) ∧
     (out.annotated = true → out.failures.isEmpty = true) ∧
@@ -1579,11 +1583,20 @@ theorem compileAndFinalize_done
           let t1 ← liftM IO.monoMsNow
           have a := strip preStrip
           IO.ofExcept (Ix.CompileM.checkCircuitMetaAnon a cm?)
-          let bs ← IO.ofExcept (Ixon.serEnvWithCircuitMeta a cm?)
-          let t2 ← liftM IO.monoMsNow
-          log (toString "serialize (" ++ toString bs.size ++ toString " bytes): " ++
-            toString (t2 - t1) ++ toString "ms")
-          EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.done a bs))
+          match outPath? with
+          | none =>
+            let bs ← IO.ofExcept (Ixon.serEnvWithCircuitMeta a cm?)
+            let t2 ← liftM IO.monoMsNow
+            log (toString "serialize (" ++ toString bs.size ++ toString " bytes): " ++
+              toString (t2 - t1) ++ toString "ms")
+            EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.done a bs))
+          | some outPath =>
+            let wr ← liftM (Ix.RoleBinding.Compile.writeEnvAtomic outPath a cm? workers)
+            let n ← IO.ofExcept wr
+            let t2 ← liftM IO.monoMsNow
+            log (toString "serialize (" ++ toString n ++ toString " bytes): " ++
+              toString (t2 - t1) ++ toString "ms")
+            EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.written a n))
         have hPost : ∃ preStrip s1 s2, postFn preStrip s1 = EST.Out.ok er s2 := by
           cases binderData with
           | off =>
@@ -1639,34 +1652,216 @@ theorem compileAndFinalize_done
         obtain ⟨uVal, _, hVal, hp⟩ := io_bind_ok hp; cases uVal
         obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
         obtain ⟨uAnon, _, hAnon, hp⟩ := io_bind_ok hp; cases uAnon
-        obtain ⟨bs, _, hSer, hp⟩ := io_bind_ok hp
-        obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
-        obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
-        have herVal := io_pure_ok hp
-        rcases herEq with h1 | h1
-        · rw [h1] at herVal; cases herVal
-          unfold Ix.CompileM.compileCertified at hCert
-          obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
-          cases hprep : Ix.CompileM.prepareCertified source constants with
-          | error _ => simp only [hprep] at hCert; cases hCert
-          | ok p =>
-            rcases p with ⟨prepared, annotated⟩
-            simp only [hprep] at hCert
-            have hCert := io_bind_pure_ok hCert
+        cases outPath? with
+        | some outPath =>
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          have herVal := io_pure_ok hp
+          rcases herEq with h1 | h1 <;> (rw [h1] at herVal; cases herVal)
+        | none =>
+          obtain ⟨bs, _, hSer, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          have herVal := io_pure_ok hp
+          rcases herEq with h1 | h1
+          · rw [h1] at herVal; cases herVal
+            unfold Ix.CompileM.compileCertified at hCert
             obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
+            cases hprep : Ix.CompileM.prepareCertified source constants with
+            | error _ => simp only [hprep] at hCert; cases hCert
+            | ok p =>
+              rcases p with ⟨prepared, annotated⟩
+              simp only [hprep] at hCert
+              have hCert := io_bind_pure_ok hCert
+              obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
+              obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
+              obtain ⟨hpr, han, henv, hann⟩ := compileCertifiedPrepared_ok hCert
+              subst hpr han
+              have hap : allowPartial = true ∨ out.failures.isEmpty = true := by
+                cases allowPartial with
+                | true => exact .inl rfl
+                | false =>
+                  cases hfe : out.failures.isEmpty with
+                  | true => exact .inr rfl
+                  | false => rw [hfe] at href; cases href
+              exact ⟨rfl, hap, henv, hann, preStrip, cm?,
+                io_ofExcept_ok hCm, io_ofExcept_ok hVal, rfl, io_ofExcept_ok hAnon, io_ofExcept_ok hSer⟩
+          · rw [h1] at herVal; cases herVal
+      · cases hcatch
+        rcases herEq with h1 | h1 <;> cases h1
+
+/-- **Outcome inversion for streamed `Ix.CompileM.compileAndFinalize`**: whenever
+`compileAndFinalize` returns `.ok (out, .written artifact writtenBytes)` (streaming
+directly to `outPath`), it prepared the input, complied with `allowPartial` (or
+zero failures), produced `out.env` and `out.failures` via `compileReport` on an
+environment with the canonicalized input constants, validated optional §7 metadata
+via `validateFinalized` before `strip`, and enforced `checkCircuitMetaAnon` after
+`strip`. -/
+theorem compileAndFinalize_written
+    {source : Lean.Environment} {constants : List (Lean.Name × Lean.ConstantInfo)}
+    {workers : Nat} {allowPartial : Bool} {log : String → IO Unit}
+    {certSource : IO Lean.Environment} {strip : Ixon.Env → Ixon.Env}
+    {defaultRoles prefetch : Bool} {binderData : Ix.CompileM.BinderDataMode}
+    {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
+    {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
+    {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {canonWorkers installWorkers : Nat} {outPath? : Option System.FilePath}
+    {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {artifact : Ixon.Env} {writtenBytes : Nat}
+    (h : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
+            strip defaultRoles prefetch binderData onBinders modeCheck limits
+            circuitMeta canonWorkers installWorkers outPath? rw =
+          EST.Out.ok (.ok (out, .written artifact writtenBytes)) rw') :
+    Ix.CompileM.prepareCertified source constants = .ok (out.prepared, out.annotated) ∧
+    (allowPartial = true ∨ out.failures.isEmpty = true) ∧
+    (∃ env : Ix.Environment,
+      env.consts = (Ix.CompileM.canonInput out.prepared.toArray canonWorkers).consts ∧
+      compileReport env = .ok (out.env, out.failures) ∧
+      Ix.CompileM.failureOutside env out.failures = none) ∧
+    (out.annotated = true → out.failures.isEmpty = true) ∧
+    ∃ preStrip cm?,
+      circuitMeta out preStrip = .ok cm? ∧
+      Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
+      artifact = strip preStrip ∧
+      Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () := by
+  unfold Ix.CompileM.compileAndFinalize at h
+  obtain ⟨_, _, h⟩ := io_prefetch_ok h
+  obtain ⟨_, hrun⟩ := io_tryFinally_ok h
+  obtain ⟨certRes, _, hCert, hrun⟩ := io_bind_ok hrun
+  cases certRes with
+  | error _ => cases hrun
+  | ok out₀ =>
+    have hrun := io_bind_pure_ok hrun
+    obtain ⟨_, _, _, hrun⟩ := io_bind_ok hrun
+    obtain ⟨_, _, _, hrun⟩ := io_bind_ok hrun
+    rcases io_ite_ok hrun with ⟨_, hrun⟩ | ⟨href, hrun⟩
+    · cases hrun
+    · obtain ⟨er, _, htc, her⟩ := io_bind_ok hrun
+      have herEq : er = .error (.ok (out, .written artifact writtenBytes)) ∨
+          er = .ok (.ok (out, .written artifact writtenBytes)) := by
+        cases er <;> (cases her; simp)
+      rcases io_tryCatch_ok htc with hbody | ⟨_, _, _, hcatch⟩
+      · obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+        obtain ⟨art0, _, _, hbody⟩ := io_bind_ok hbody
+        obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+        obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+        obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+        let postFn (preStrip : Ixon.Env) :
+            IO (Except (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))
+              (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))) := do
+          let cm? ← IO.ofExcept (circuitMeta out₀ preStrip)
+          IO.ofExcept (Ix.CompileM.validateFinalized out₀.annotated modeCheck preStrip cm?)
+          let t1 ← liftM IO.monoMsNow
+          have a := strip preStrip
+          IO.ofExcept (Ix.CompileM.checkCircuitMetaAnon a cm?)
+          match outPath? with
+          | none =>
+            let bs ← IO.ofExcept (Ixon.serEnvWithCircuitMeta a cm?)
+            let t2 ← liftM IO.monoMsNow
+            log (toString "serialize (" ++ toString bs.size ++ toString " bytes): " ++
+              toString (t2 - t1) ++ toString "ms")
+            EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.done a bs))
+          | some outPath =>
+            let wr ← liftM (Ix.RoleBinding.Compile.writeEnvAtomic outPath a cm? workers)
+            let n ← IO.ofExcept wr
+            let t2 ← liftM IO.monoMsNow
+            log (toString "serialize (" ++ toString n ++ toString " bytes): " ++
+              toString (t2 - t1) ++ toString "ms")
+            EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.written a n))
+        have hPost : ∃ preStrip s1 s2, postFn preStrip s1 = EST.Out.ok er s2 := by
+          cases binderData with
+          | off =>
+            have hbody := io_bind_pure_ok hbody
+            exact ⟨art0, _, _, hbody⟩
+          | post =>
+            obtain ⟨⟨art1, _⟩, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            have hbody := io_undecided_ok hbody
+            have hbody := io_bind_pure_ok hbody
+            exact ⟨art1, _, _, hbody⟩
+          | inline =>
+            have hInlineDone : ∀ (und : Array String) {s1 s2 : Void IO.RealWorld}
+                (hcont : (do
+                  log (toString "binder data: " ++ toString und.size ++
+                    toString " safe record(s) with an undecided binder")
+                  forIn (und.extract 0 20) PUnit.unit fun names _ => do
+                    log (toString "binder data: undecided binder in safe " ++ toString names)
+                    pure (ForInStep.yield PUnit.unit)
+                  let __jp : Unit → _ := fun _ => (pure art0 : IO Ixon.Env) >>= postFn
+                  if und.isEmpty = true then __jp ()
+                  else (throw (IO.userError (toString "binder data: " ++ toString und.size ++
+                    toString " safe record(s) with an undecided binder")) : IO Unit) >>= __jp) s1 =
+                  EST.Out.ok er s2),
+                ∃ preStrip s1' s2', postFn preStrip s1' = EST.Out.ok er s2' := by
+              intro _ _ _ hcont
+              obtain ⟨_, _, _, hcont⟩ := io_bind_ok hcont
+              obtain ⟨_, _, _, hcont⟩ := io_bind_ok hcont
+              have hcont := io_undecided_ok hcont
+              have hcont := io_bind_pure_ok hcont
+              exact ⟨art0, _, _, hcont⟩
+            rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
+            · cases hrb : art0.roleBinding with
+              | none => simp only [hrb] at hbody; exact hInlineDone _ hbody
+              | some b =>
+                simp only [hrb] at hbody
+                cases ht : Ix.Kernel.RoleTable.ofBytes b.bytes with
+                | none => simp only [ht] at hbody; exact hInlineDone _ hbody
+                | some t =>
+                  simp only [ht] at hbody
+                  rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
+                  · obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                    have hbody := io_undecided_ok hbody
+                    exact hInlineDone _ hbody
+                  · exact hInlineDone _ hbody
+            · exact hInlineDone _ hbody
+        obtain ⟨preStrip, _, _, hp⟩ := hPost
+        dsimp only [postFn] at hp
+        obtain ⟨cm?, _, hCm, hp⟩ := io_bind_ok hp
+        obtain ⟨uVal, _, hVal, hp⟩ := io_bind_ok hp; cases uVal
+        obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+        obtain ⟨uAnon, _, hAnon, hp⟩ := io_bind_ok hp; cases uAnon
+        cases outPath? with
+        | none =>
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          have herVal := io_pure_ok hp
+          rcases herEq with h1 | h1 <;> (rw [h1] at herVal; cases herVal)
+        | some outPath =>
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
+          have herVal := io_pure_ok hp
+          rcases herEq with h1 | h1
+          · rw [h1] at herVal; cases herVal
+            unfold Ix.CompileM.compileCertified at hCert
             obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
-            obtain ⟨hpr, han, henv, hann⟩ := compileCertifiedPrepared_ok hCert
-            subst hpr han
-            have hap : allowPartial = true ∨ out.failures.isEmpty = true := by
-              cases allowPartial with
-              | true => exact .inl rfl
-              | false =>
-                cases hfe : out.failures.isEmpty with
-                | true => exact .inr rfl
-                | false => rw [hfe] at href; cases href
-            exact ⟨rfl, hap, henv, hann, preStrip, cm?,
-              io_ofExcept_ok hCm, io_ofExcept_ok hVal, rfl, io_ofExcept_ok hAnon, io_ofExcept_ok hSer⟩
-        · rw [h1] at herVal; cases herVal
+            cases hprep : Ix.CompileM.prepareCertified source constants with
+            | error _ => simp only [hprep] at hCert; cases hCert
+            | ok p =>
+              rcases p with ⟨prepared, annotated⟩
+              simp only [hprep] at hCert
+              have hCert := io_bind_pure_ok hCert
+              obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
+              obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
+              obtain ⟨hpr, han, henv, hann⟩ := compileCertifiedPrepared_ok hCert
+              subst hpr han
+              have hap : allowPartial = true ∨ out.failures.isEmpty = true := by
+                cases allowPartial with
+                | true => exact .inl rfl
+                | false =>
+                  cases hfe : out.failures.isEmpty with
+                  | true => exact .inr rfl
+                  | false => rw [hfe] at href; cases href
+              exact ⟨rfl, hap, henv, hann, preStrip, cm?,
+                io_ofExcept_ok hCm, io_ofExcept_ok hVal, rfl, io_ofExcept_ok hAnon⟩
+          · rw [h1] at herVal; cases herVal
       · cases hcatch
         rcases herEq with h1 | h1 <;> cases h1
 
@@ -1730,15 +1925,17 @@ theorem compileWritten_sound_anon
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {canonWorkers installWorkers : Nat} {outPath? : Option System.FilePath}
     {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {sub : Ix.Environment} {t : Ix.Kernel.RoleTable}
     {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta canonWorkers installWorkers outPath? rw =
+              EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
-    (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray workers)
+    (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray canonWorkers)
       roots sub out.env t envQ)
     (hnone : NoFailure out.failures sub)
     (hart : artifactCheck t out.env = .ok ())
@@ -1768,15 +1965,17 @@ theorem compileWritten_sound
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {canonWorkers installWorkers : Nat} {outPath? : Option System.FilePath}
     {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {sub : Ix.Environment} {t : Ix.Kernel.RoleTable}
     {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta canonWorkers installWorkers outPath? rw =
+              EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
-    (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray workers)
+    (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray canonWorkers)
       roots sub out.env t envQ)
     (hnone : NoFailure out.failures sub)
     (hart : artifactCheck t out.env = .ok ())
@@ -1813,20 +2012,22 @@ theorem compileWritten_sound_checked (V : Type w) [SetTheory V]
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {canonWorkers installWorkers : Nat} {outPath? : Option System.FilePath}
     {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers false log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta canonWorkers installWorkers outPath? rw =
+              EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (quotient :
-      let canon := Ix.CompileM.canonInput out.prepared.toArray workers
+      let canon := Ix.CompileM.canonInput out.prepared.toArray canonWorkers
       Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t (closure canon roots)
         (blocksOf (closure canon roots)) = .ok envQ)
     (hart : artifactCheck t out.env = .ok ())
     (hfe : Ix.CompileM.finalizedExtends out.env artifact = true) :
-    let sub := closure (Ix.CompileM.canonInput out.prepared.toArray workers) roots
+    let sub := closure (Ix.CompileM.canonInput out.prepared.toArray canonWorkers) roots
     Ix.CompileM.prepareCertified source constants = .ok (out.prepared, out.annotated) ∧
     out.failures.isEmpty = true ∧
     Published artifact sub ∧
@@ -1835,7 +2036,7 @@ theorem compileWritten_sound_checked (V : Type w) [SetTheory V]
     WrittenBytesSpec out modeCheck strip circuitMeta artifact bytes := by
   have hap := (compileAndFinalize_done hdone).2.1
   have hemp : out.failures.isEmpty = true := hap.resolve_left Bool.false_ne_true
-  let canon := Ix.CompileM.canonInput out.prepared.toArray workers
+  let canon := Ix.CompileM.canonInput out.prepared.toArray canonWorkers
   have hsrc := sourceAcceptsQ_of_check V (closureCorrect canon roots) quotient
   obtain ⟨hprep, -, hpub, hext, hpres, hspec⟩ := compileWritten_sound.{w} hdone table hsrc
     (noFailure_of_isEmpty hemp) hart (RoleClosure.roleEvidenceChecks_of_check V evidence) hfe

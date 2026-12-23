@@ -141,8 +141,6 @@ def annotatorMode : Ix.Kernel.CheckMode := .verified
 structure Installed where
   fe : FEnv .source
   core : Ix.Kernel.Cached.CoreFnsI .source
-  /-- the compile's input, for the members' sources -/
-  env : Ix.Environment
   installed : Nat := 0
   /-- the groups or declarations the ingress or the install refused, and why -/
   failures : Array (String × String) := #[]
@@ -160,307 +158,349 @@ structure Installed where
   startMs : Nat := 0
   endMs : Nat := 0
 
-/-- The index of `env` (the newest constant of a key wins), by a loop. -/
-def reindex (env : Ix.Kernel.Env .source) : FEnv .source := Id.run do
-  let n := env.consts.length
-  let mut idx : Std.HashMap (Ix.Kernel.Key .source) (Nat × Ix.Kernel.ConstantInfo .source) :=
-    Std.HashMap.emptyWithCapacity n
-  let mut i := n
-  for ci in env.consts do
-    i := i - 1
-    unless idx.contains ci.name do idx := idx.insert ci.name (i, ci)
-  return ⟨env, idx, n⟩
+/-- Whether `k` occurs anywhere in `e`. -/
+private def exprMentionsConst (k : Ix.Kernel.Key .source) : KExpr → Bool
+  | .const n _ => n == k
+  | .app f a => exprMentionsConst k f || exprMentionsConst k a
+  | .lam t b _ => exprMentionsConst k t || exprMentionsConst k b
+  | .forallE t b _ => exprMentionsConst k t || exprMentionsConst k b
+  | .letE t v b _ => exprMentionsConst k t || exprMentionsConst k v || exprMentionsConst k b
+  | .proj _ _ s => exprMentionsConst k s
+  | _ => false
 
-/-- One declaration through phase A of IxCK's fold; on a failure, the environment
-as it was. -/
-def step (mode : Ix.Kernel.CheckMode) (ev : Ix.Kernel.Evidences .source) (fe : FEnv .source) (pos : Nat)
-    (d : Ix.Kernel.Declaration .source) :
-    FEnv .source × Nat × Option (Ix.Kernel.CheckError .source) :=
-  let before := fe.env
-  match Ix.Kernel.Cached.annotDeclStepWithUserAxioms mode ev (pos, fe, #[]) d {} with
-  | .ok ((pos', fe', _), _) => (fe', pos', none)
-  | .error (e, _) => (reindex before, pos + 1, some e)
+/-- Whether `k` occurs in any of the `nF` field domains of constructor type `cty`
+(skipping `nP` parameters and ignoring the final return type `T p₁ … pₙ`). -/
+private def ctorFieldsMention (k : Ix.Kernel.Key .source) (nP nF : Nat) (cty : KExpr) : Bool :=
+  let rec skipP : Nat → KExpr → KExpr
+    | 0, e => e
+    | n + 1, .forallE _ b _ => skipP n b
+    | _, e => e
+  let rec checkF : Nat → KExpr → Bool
+    | 0, _ => false
+    | n + 1, .forallE dom b _ => exprMentionsConst k dom || checkF n b
+    | _, _ => false
+  checkF nF (skipP nP cty)
 
-/-- A declaration the kernel refuses, entered without its checks: its constant
-with its annotated type (and a definition's annotated value, so that it
-unfolds; a theorem keeps its value, which nothing reduces), as phase A would
-have pushed it. The annotation is IxCK's (`annotConstantValC`, `annotValueC`);
-only the step's policy and checks are skipped. `none` where the annotation
-itself fails. The data are not checked here: the annotator is not trusted. -/
-def lenient (mode : Ix.Kernel.CheckMode) (fe : FEnv .source)
-    (d : Ix.Kernel.Declaration .source) : Option (FEnv .source) :=
-  let run {α : Type} (act : CM α) : Option α := match act.run {} with
-    | .ok (a, _) => some a
-    | .error _ => none
-  match d with
-  | .axiomDecl cv =>
-    (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => fe.push (.axiomInfo r.1)
-  | .opaqueDecl cv _ =>
-    (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => fe.push (.axiomInfo r.1)
-  | .thmDecl cv v =>
-    (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => fe.push (.thmInfo r.1 v)
-  | .defnDecl cv v h =>
-    (run (Ix.Kernel.Cached.annotValueC mode fe cv v)).map fun r =>
-      fe.push (.defnInfo r.1 r.2.2 h)
-  | .indDecl block _ => lenientBlock mode fe block
-  | _ => none
-where
-  /-- An inductive block's constants in order (its types, constructors and
-  recursors), each type and rule right-hand side annotated by IxCK's pass
-  against what is installed before it; no checks, no generated recursors or
-  projection tables (`addTables` adds the tables). -/
-  lenientBlock (mode : Ix.Kernel.CheckMode) (fe : FEnv .source)
-      (block : List (Ix.Kernel.ConstantInfo .source)) : Option (FEnv .source) := Id.run do
-    let mut fe := fe
-    for ci in block do
-      let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
-      let ann (e : KExpr) : Option KExpr := match (core.annotate 0 e).run {} with
-        | .ok (a, _) => some a
-        | .error _ => none
-      let cv := ci.toConstantVal
-      let some ty := ann cv.type | return none
-      let cv' := { cv with type := ty }
-      match ci with
-      | .indInfo _ caps => fe := fe.push (.indInfo cv' caps)
-      | .ctorInfo _ nP nF => fe := fe.push (.ctorInfo cv' nP nF)
-      | .recInfo _ m p rules =>
-        let some rules' := rules.mapM (fun r => (ann r.rhs).map fun rhs => { r with rhs }) | return none
-        fe := fe.push (.recInfo cv' m p rules')
-      | ci => fe := fe.push ci
-    return some fe
+/-- Number of leading `∀` binders in `e`. -/
+private def countPis : KExpr → Nat
+  | .forallE _ b _ => 1 + countPis b
+  | _ => 0
 
-/-- **Projection tables for the structures the install left without one**: every
-one-constructor, index-free inductive of `env` with fields, whose type former
-and constructor are installed and whose projection table is not (a nested or
-mutual structure, which IxCK models rather than installs natively, or a block
-entered by `lenient`). Lean's kernel types `.proj S i e` at every such `S`. The
-table is built as IxCK's native route builds it: the bodies from the
-constructor's annotated type (`structProjBodiesC`), the parent's result sort
-from its type former's type. A propositional structure is left out (its
-guards need the fields' sorts): the count of those is returned too. -/
-def addTables (env : Ix.Environment) (fe : FEnv .source) : FEnv .source × Nat × Nat := Id.run do
-  let mut fe := fe
-  let mut added := 0
-  let mut prop := 0
+/-- Annotate one expression against `core` without kernel verification or `constsResolveFC`. -/
+private def fastAnn (core : Ix.Kernel.Cached.CoreFnsI .source) (e : KExpr) : Option KExpr :=
+  match (core.annotate 0 e).run {} with
+  | .ok (a, _) => some a
+  | .error _ => none
+
+/-- Push a pinned basis block into `fe`, skipping constants already present. -/
+private def pushBasis (fe : FEnv .source) (kind : Ix.Kernel.BasisKind) : FEnv .source :=
+  kind.declsA.foldl (fun fe ci => if (fe.find? ci.name).isNone then fe.push ci else fe) fe
+
+/-- One-constructor, index-free safe structures of `env` as `(typeFormer, ctor)` keys. -/
+def structCandidates (env : Ix.Environment) :
+    Array (Ix.Kernel.Key .source × Ix.Kernel.Key .source) := Id.run do
+  let mut out : Array (Ix.Kernel.Key .source × Ix.Kernel.Key .source) := #[]
   for (_, ci) in env.consts do
     let .inductInfo v := ci | continue
     unless v.numIndices == 0 && v.ctors.size == 1 && !v.isUnsafe do continue
     let some c := v.ctors[0]? | continue
-    let T := ingressKey v.cnst.name
-    let C := ingressKey c
+    out := out.push (ingressKey v.cnst.name, ingressKey c)
+  return out
+
+/-- Field sorts of a single-constructor structure from its constructor's annotated type,
+for building projection-guard levels on propositional structures. -/
+private def structFieldSorts (mode : Ix.Kernel.CheckMode) (fe : FEnv .source)
+    (cty : KExpr) (nP nF : Nat) : Option (List Ix.Kernel.Level) := do
+  let (_, afterP) ← Ix.Kernel.openPisAtFvars nP cty 0
+  let (fvs, _) ← Ix.Kernel.openPisAtFvars nF afterP nP
+  let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+  let act : CM (List Ix.Kernel.Level) := do
+    let mut sorts : Array Ix.Kernel.Level := Array.emptyWithCapacity nF
+    let mut depth := nP
+    for fv in fvs do
+      let .fvar _ dom := fv | throw (.internal "structFieldSorts: expected fvar")
+      let ty ← core.infer depth dom
+      let u ← Ix.Kernel.Cached.ensureSortI core depth ty
+      sorts := sorts.push u
+      depth := depth + 1
+    pure sorts.toList
+  match act.run {} with
+  | .ok (sorts, _) => some sorts
+  | .error _ => none
+
+/-- **Projection tables for the structures the install left without one**: every
+one-constructor, index-free inductive in `cands` with fields, whose type former
+and constructor are installed and whose projection table is not. The table is
+built as IxCK's native route builds it: bodies from `structProjBodiesC`, parent
+result sort from the type former's type, and guard levels from the field sorts
+for propositional structures. -/
+def addTablesFrom (cands : Array (Ix.Kernel.Key .source × Ix.Kernel.Key .source))
+    (fe : FEnv .source) : FEnv .source × Nat × Nat := Id.run do
+  let mut fe := fe
+  let mut added := 0
+  let mut prop := 0
+  for (T, C) in cands do
     if (fe.findProj? T 0).isSome then continue
     let (some (.indInfo cvT _), some (.ctorInfo cvC nP nF)) := (fe.find? T, fe.find? C) | continue
     if nF == 0 then continue
     let some bodies := Ix.Kernel.Cached.structProjBodiesC T nP nF cvC.type | continue
     let .sort u := Ix.Kernel.Expr.piResult cvT.type | continue
     if Ix.Kernel.Level.isEquiv u .zero == some true then
-      prop := prop + 1
+      match structFieldSorts annotatorMode fe cvC.type nP nF with
+      | some sorts =>
+        let guards := Ix.Kernel.structProjGuards cvC.type nP nF sorts
+        fe := fe.push (.projInfo ⟨T, cvT.levelParams, nP, C, nF, u, bodies, guards, 0⟩)
+        added := added + 1
+      | none =>
+        prop := prop + 1
       continue
     fe := fe.push (.projInfo ⟨T, cvT.levelParams, nP, C, nF, u, bodies, List.replicate nF u, 0⟩)
     added := added + 1
   return (fe, added, prop)
 
-/-- What phase A pushes for a separable declaration (a definition other than a
-pinned `Nat` operation, a theorem, an opaque), computed against `fe`:
-`annotStepC`'s install halves (`annotValueC`, `annotConstantValC`) from the
-empty memo state, which every step starts from. `none` for any other
-declaration, or where the annotation fails.
+def addTables (env : Ix.Environment) (fe : FEnv .source) : FEnv .source × Nat × Nat :=
+  addTablesFrom (structCandidates env) fe
 
-Phase A makes it on a worker's environment (`makeOne`), which holds the
-constants of the waves before and may hold more of the same wave: an environment
-that holds more constants answers every lookup the annotation made the same way,
-and a datum is unique, so the push is the step's. Any other declaration takes the
-ordinary step. -/
-def separable (mode : Ix.Kernel.CheckMode) (fe : FEnv .source) (d : CDecl .source) : Option (Ix.Kernel.ConstantInfo .source) :=
-  let run {α : Type} (act : CM α) : Option α := match act.run {} with
-    | .ok (a, _) => some a
-    | .error _ => none
-  if d.anchorMismatch?.isSome then none else
-  match d with
-  | .defnDecl cv v h =>
-    if Ix.Kernel.natOpNames.contains cv.name || Ix.Kernel.natDivModNames.contains cv.name ||
-        cv.name.isCompilerTrust then none
-    else (run (Ix.Kernel.Cached.annotValueC mode fe cv v)).map fun r => .defnInfo r.1 r.2.2 h
-  | .thmDecl cv v =>
-    if cv.name.isCompilerTrust then none
-    else (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => .thmInfo r.1 v
-  | .opaqueDecl cv v =>
-    if cv.name.isCompilerTrust then none
-    else (run (Ix.Kernel.Cached.annotValueC mode fe cv v)).map fun r => .axiomInfo r.1
-  | _ => none
-
-/-- Whether every constant a definition, theorem, opaque or axiom names is
-installed (`constsResolveFC`). One that names a missing constant would fail
-its step, and a failed step rebuilds the index (`reindex`), so it goes to the
-retry list without a step. -/
+/-- Whether every constant a declaration's annotated terms name is installed
+(only called on the rare retry path; never walks theorem proof bodies). -/
 def resolves (fe : FEnv .source) (d : CDecl .source) : Bool :=
   match d with
-  | .defnDecl cv v _ | .thmDecl cv v | .opaqueDecl cv v =>
+  | .defnDecl cv v _ =>
     Ix.Kernel.Cached.constsResolveFC fe cv.type && Ix.Kernel.Cached.constsResolveFC fe v
-  | .axiomDecl cv => Ix.Kernel.Cached.constsResolveFC fe cv.type
+  | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
+    Ix.Kernel.Cached.constsResolveFC fe cv.type
   | _ => true
-
-/-- Whether `d` is one of the five inert compiler-trust declarations (`§7.10`):
-a compiler-trust axiom (`.axiomDecl`) or opaque (`.opaqueDecl`). Handled
-explicitly before `separableKind` so `Lean.reduceBool`/`Lean.reduceNat` never
-bypass inert handling and `Quot.*`/`sorryAx` never misfire into `lenient`. -/
-def isCompilerTrustDecl : CDecl .source → Bool
-  | .axiomDecl cv => cv.name.isCompilerTrust
-  | .opaqueDecl cv _ => cv.name.isCompilerTrust
-  | _ => false
-
-/-- Whether `separable` applies to a declaration's kind: a definition other than a
-pinned `Nat` operation, a theorem, or a non-compiler-trust opaque. -/
-def separableKind : CDecl .source → Bool
-  | .defnDecl cv _ _ =>
-    !(Ix.Kernel.natOpNames.contains cv.name || Ix.Kernel.natDivModNames.contains cv.name) &&
-      !cv.name.isCompilerTrust
-  | .thmDecl cv _ => !cv.name.isCompilerTrust
-  | .opaqueDecl cv _ => !cv.name.isCompilerTrust
-  | _ => false
-
-/-- What a worker made of a declaration of a wave, against its own environment:
-the constants to push (a separable declaration's, annotated against it; an ordinary
-step's pushes, already in that worker's environment), or a retry after the waves (it
-names a constant not installed, or its annotation or step fails). -/
-inductive Made where
-  | pushes (cis : Array (Ix.Kernel.ConstantInfo .source))
-  | retry
-  deriving Inhabited
-
-/-- One declaration on a worker's environment `fe` (`pos`, its fold position): the
-environment after it (an ordinary step's, which pushes; `fe` itself otherwise) and
-what was made. -/
-def makeOne (mode : Ix.Kernel.CheckMode) (ev : Ix.Kernel.Evidences .source) (fe : FEnv .source)
-    (pos : Nat) (d : CDecl .source) : FEnv .source × Made :=
-  if !resolves fe d then (fe, .retry)
-  else if isCompilerTrustDecl d then
-    let vis := fe.visibleBelow
-    let (fe', _, err) := step mode ev fe pos d
-    match err with
-    | none =>
-      -- Inert compiler-trust declarations (`§7.10`) succeed without pushing into `fe`;
-      -- enter them leniently so downstream declarations naming them can still be annotated.
-      match lenient mode fe' d with
-      | some fe'' => (fe'', .pushes (fe''.env.consts.take (fe''.visibleBelow - vis)).reverse.toArray)
-      | none => (fe', .retry)
-    | some _ => (fe', .retry)
-  else if separableKind d then
-    match separable mode fe d with
-    | some ci => (fe, .pushes #[ci])
-    | none => (fe, .retry)
-  else
-    let vis := fe.visibleBelow
-    let (fe', _, err) := step mode ev fe pos d
-    match err with
-    | none =>
-      (fe', .pushes (fe'.env.consts.take (fe'.visibleBelow - vis)).reverse.toArray)
-    | some _ => (fe', .retry)
-
-/-- **Phase A on workers**, each with an environment of its own built by `push`
-(never shared, so every push is in place). The prelude's wave (wave 0, whose
-declarations name each other) is made once sequentially, its constants marked
-persistent and pushed into each worker's fresh environment before the parallel
-waves begin. At every subsequent wave, worker `w` makes the declarations of the
-groups `g` with `g % W = w` (`groupOf`, by position in `prepared`; a group's
-declarations, which may name each other, in order on one worker), each against
-its own environment (`makeOne`) and pushed there at once, publishes them, and
-pushes every other worker's (in worker order, a constant already there skipped).
-The groups of a wave do not name each other, so each declaration is made against
-an environment that answers its lookups as the one-by-one fold's does. The first
-worker's environment, and the declarations to retry (in wave order, then worker
-order). A worker that finds `stop` set at a wave publishes nothing for it and
-the waves after it, and ends: the install is abandoned, and no worker waits for
-it. -/
-def phaseAWorkers (mode : Ix.Kernel.CheckMode) (ev : Ix.Kernel.Evidences .source)
-    (prepared : Array (CDecl .source)) (groupOf : Array Nat) (waves : Array (Array Nat))
-    (workers : Nat) (stop : IO Bool) : IO (FEnv .source × Array Nat) := do
-  if waves.isEmpty then
-    return (Ix.Kernel.mkFEnv Ix.Kernel.Env.empty, #[])
-  -- Wave 0 (the prelude, whose declarations name each other) is made once, not
-  -- repeated on every worker.
-  let mut fe0 : FEnv .source := Ix.Kernel.mkFEnv Ix.Kernel.Env.empty
-  let mut retry0 : Array Nat := #[]
-  for i in waves[0]! do
-    if ← stop then return (fe0, retry0)
-    let (fe', m) := makeOne mode ev fe0 i prepared[i]!
-    fe0 := fe'
-    match m with
-    | .pushes cis =>
-      for ci in cis do
-        if (fe0.find? ci.name).isNone then fe0 := fe0.push ci
-    | .retry =>
-      retry0 := retry0.push i
-  if waves.size ≤ 1 || (← stop) then
-    return (fe0, retry0)
-  let baseCis ← fe0.env.consts.reverse.toArray.mapM fun ci =>
-    (unsafe Runtime.markPersistent ci : BaseIO (Ix.Kernel.ConstantInfo .source))
-  let W := max 1 workers
-  -- worker `w`'s results at wave `k`, at `k * W + w`
-  let mut made : Array (IO.Promise (Array (Nat × Made))) := #[]
-  for _ in [:waves.size * W] do
-    made := made.push (← IO.Promise.new)
-  let outs := made
-  let run (w : Nat) : IO (FEnv .source × Array Nat) := do
-    let mut fe : FEnv .source :=
-      baseCis.foldl (fun fe ci => fe.push ci) (Ix.Kernel.mkFEnv Ix.Kernel.Env.empty)
-    let mut retry : Array Nat := if w == 0 then retry0 else #[]
-    for h : k in [1:waves.size] do
-      if ← stop then
-        for k' in [k:waves.size] do
-          if let some p := outs[k' * W + w]? then p.resolve #[]
-        return (fe, retry)
-      let wave := waves[k]
-      let mut mine : Array (Nat × Made) := #[]
-      for i in wave do
-        unless (groupOf[i]?.getD i) % W == w do continue
-        let (fe', m) := makeOne mode ev fe i prepared[i]!
-        fe := fe'
-        match m with
-        | .pushes cis =>
-          -- read by every worker, written by none: no reference counts
-          let mut ps : Array (Ix.Kernel.ConstantInfo .source) := #[]
-          for ci in cis do
-            let ci ← (unsafe Runtime.markPersistent ci : BaseIO (Ix.Kernel.ConstantInfo .source))
-            if (fe.find? ci.name).isNone then fe := fe.push ci
-            ps := ps.push ci
-          mine := mine.push (i, .pushes ps)
-        | .retry =>
-          mine := mine.push (i, .retry)
-      if let some p := outs[k * W + w]? then p.resolve mine
-      for w' in [:W] do
-        let rs : Array (Nat × Made) ← if w' == w then pure mine else
-          match outs[k * W + w']? with
-          | some p => (monadLift (IO.wait p.result!) : IO (Array (Nat × Made)))
-          | none => pure #[]
-        for (i, m) in rs do
-          match m with
-          | .pushes cis =>
-            if w' != w then
-              for ci in cis do
-                if (fe.find? ci.name).isNone then fe := fe.push ci
-          | .retry => if w == 0 then retry := retry.push i
-    return (fe, retry)
-  let mut tasks := #[]
-  for w in [:W] do
-    tasks := tasks.push (← IO.asTask (run w) (prio := .dedicated))
-  let mut first : Option (FEnv .source × Array Nat) := none
-  for t in tasks do
-    let r ← IO.ofExcept (← IO.wait t)
-    if first.isNone then first := some r
-  match first with
-  | some r => return r
-  | none => return (Ix.Kernel.mkFEnv Ix.Kernel.Env.empty, #[])
-
-def readErrorString : ReadError → String
-  | .malformed m => s!"malformed: {m}"
-  | .declined m => s!"declined: {m}"
 
 /-- The name a declaration is reported under. -/
 def declName (d : Ix.Kernel.Declaration .source) : String :=
   match d.names.head? with
   | some k => toString k
   | none => "?"
+
+/-- Whether `d` is a standalone non-inductive declaration that can be annotated
+purely read-only against a shared `FEnv` without intermediate pushes. -/
+private def isFastStandalone : CDecl .source → Bool
+  | .defnDecl .. | .thmDecl .. | .axiomDecl .. | .opaqueDecl .. => true
+  | _ => false
+
+/-- Annotation-only install of a standalone declaration against read-only `fe`:
+no kernel type-checking, no `constsResolveFC`, no `Nat` equation certification,
+no theorem-value walk. -/
+private def fastAnnotStandalone (mode : Ix.Kernel.CheckMode) (fe : FEnv .source)
+    (d : CDecl .source) : Option (Array (Ix.Kernel.ConstantInfo .source)) :=
+  match d with
+  | .defnDecl cv v h =>
+    if (fe.find? cv.name).isSome then some #[]
+    else
+      let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+      (fastAnn core cv.type).bind fun ty =>
+      (fastAnn core v).map fun val =>
+        #[.defnInfo { cv with type := ty } val h]
+  | .thmDecl cv v =>
+    if (fe.find? cv.name).isSome then some #[]
+    else
+      let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+      (fastAnn core cv.type).map fun ty =>
+        #[.thmInfo { cv with type := ty } v]
+  | .axiomDecl cv | .opaqueDecl cv _ =>
+    if (fe.find? cv.name).isSome then some #[]
+    else
+      let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+      (fastAnn core cv.type).map fun ty =>
+        #[.axiomInfo { cv with type := ty }]
+  | _ => none
+
+/-- Annotation-only install of an inductive block directly into uniquely owned `fe`:
+recognizes pinned basis blocks (`Nat`, `Eq`, `PUnit`, `Empty`, `False`), otherwise
+annotates formers (with syntactic `IndCaps`), constructors, and recursors in order
+without full kernel inductive verification. -/
+private def fastIndBlock (mode : Ix.Kernel.CheckMode) (fe : FEnv .source)
+    (block : List (Ix.Kernel.ConstantInfo .source)) (nP : Nat) : Option (FEnv .source) := Id.run do
+  if let some kind := Ix.Kernel.basisPinHit block then
+    return some (pushBasis fe kind)
+  let inds := block.filter fun | .indInfo .. => true | _ => false
+  let ctors := block.filter fun | .ctorInfo .. => true | _ => false
+  let recs := block.filter fun | .recInfo .. => true | _ => false
+  let indNames := inds.map (·.name)
+  let mut fe := fe
+  -- Single-former, single-constructor structure caps match `nativeCapsAt` syntactically.
+  match inds, ctors with
+  | [.indInfo cvT _], [.ctorInfo cvC nP' nF] =>
+    let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+    let some tyA := fastAnn core cvT.type | return none
+    let nIdx := countPis tyA - nP
+    let resSort := match Ix.Kernel.Expr.piResult tyA with | .sort u => u | _ => .zero
+    let isProp := Ix.Kernel.Level.isEquiv resSort .zero == some true
+    let isRec := ctorFieldsMention cvT.name nP nF cvC.type
+    let caps : Ix.Kernel.IndCaps .source := {
+      eta := nIdx == 0 && !isProp && !isRec
+      etaCtor := some cvC.name
+      etaParams := nP
+      etaFields := nF
+      unitlike := nIdx == 0 && nF == 0
+      unitParams := nP
+      ruleK := nF == 0 && isProp
+      sortZ := Ix.Kernel.piResultZ tyA
+      all := [cvT.name]
+      nparams := nP
+      ctors := [cvC.name] }
+    if (fe.find? cvT.name).isNone then
+      fe := fe.push (.indInfo { cvT with type := tyA } caps)
+    let coreC := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+    let some ctyA := fastAnn coreC cvC.type | return none
+    if (fe.find? cvC.name).isNone then
+      fe := fe.push (.ctorInfo { cvC with type := ctyA } nP' nF)
+    -- Push the structure's projection table inline so downstream `.proj` expressions
+    -- (e.g. `Add.add`, `HAdd.hAdd`, `Prod.fst`) annotate in subsequent waves.
+    if nIdx == 0 && nF > 0 && (fe.findProj? cvT.name 0).isNone then
+      if let some bodies := Ix.Kernel.Cached.structProjBodiesC cvT.name nP nF ctyA then
+        let guards? : Option (List Ix.Kernel.Level) :=
+          match structFieldSorts mode fe ctyA nP nF with
+          | some sorts => some (Ix.Kernel.structProjGuards ctyA nP nF sorts)
+          | none => if isProp then none else some (List.replicate nF resSort)
+        if let some guards := guards? then
+          fe := fe.push (.projInfo ⟨cvT.name, cvT.levelParams, nP, cvC.name, nF, resSort, bodies, guards, 0⟩)
+  | _, _ =>
+    let coreI := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+    for ci in inds do
+      let .indInfo cv _ := ci | continue
+      let some tyA := fastAnn coreI cv.type | return none
+      let caps : Ix.Kernel.IndCaps .source := {
+        sortZ := Ix.Kernel.piResultZ tyA
+        all := indNames
+        nparams := nP }
+      if (fe.find? cv.name).isNone then
+        fe := fe.push (.indInfo { cv with type := tyA } caps)
+    let coreC := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+    for ci in ctors do
+      let .ctorInfo cv nP' nF := ci | continue
+      let some tyA := fastAnn coreC cv.type | return none
+      if (fe.find? cv.name).isNone then
+        fe := fe.push (.ctorInfo { cv with type := tyA } nP' nF)
+  -- Provision recursor headers first so recursive rule RHSs can look them up.
+  let mut provRecs : Array (Ix.Kernel.ConstantVal .source × Nat × Nat × List (Ix.Kernel.RecRule .source)) := #[]
+  for ci in recs do
+    let .recInfo cv m p rules := ci | continue
+    let coreR := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+    let some tyA := fastAnn coreR cv.type | return none
+    let cvA := { cv with type := tyA }
+    fe := fe.push (.recInfo cvA m p [])
+    provRecs := provRecs.push (cvA, m, p, rules)
+  let coreRules := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+  for (cvA, m, p, rules) in provRecs do
+    let some rulesA := rules.mapM fun r => (fastAnn coreRules r.rhs).map fun rhs =>
+      let (ctorNParams, ctorLps) := match fe.find? r.ctor with
+        | some (.ctorInfo cvC cNP _) => (cNP, cvC.levelParams)
+        | _ => (nP, cvA.levelParams)
+      let fire : Ix.Kernel.RecRuleFire .source := match r.fire with
+        | .nested .. => r.fire
+        | _ =>
+          if Ix.Kernel.Expr.recRulePlain cvA.type m p ctorNParams ctorLps then .plain
+          else if p ≤ m then
+            match cvA.type.stripPis m with
+            | some (_, .forallE dom _ _) =>
+              match dom.getAppFn with
+              | .const _ lvls =>
+                let args := dom.getAppArgs
+                let k := m - p
+                let pins := (args.take ctorNParams).map (Ix.Kernel.Expr.lowerBVars k 0)
+                if args.length == ctorNParams + k &&
+                    args.take ctorNParams == pins.map (Ix.Kernel.Expr.liftLooseBVars k 0) &&
+                    args.drop ctorNParams == (List.range k).map (fun i => Ix.Kernel.Expr.bvar (k - 1 - i)) then
+                  .nested lvls pins
+                else .inert
+              | _ => .inert
+            | _ => .inert
+          else .inert
+      Ix.Kernel.recRuleBits fe.find? cvA.name
+        { r with ctorParams := ctorNParams, fire, rhs,
+                 paramsBlind := match fire with | .plain => true | _ => false }
+      | return none
+    fe := fe.push (.recInfo cvA m p rulesA)
+  return some fe
+
+/-- Annotation-only install of any declaration directly into uniquely owned `fe`. -/
+private def fastInstallSeq (mode : Ix.Kernel.CheckMode) (fe : FEnv .source)
+    (d : CDecl .source) : Option (FEnv .source) :=
+  match d with
+  | .basisDecl kind => some (pushBasis fe kind)
+  | .quotDecl k cv =>
+    match k with
+    | .type => some (pushBasis fe .quotK)
+    | _ =>
+      if (fe.find? cv.name).isSome then some fe
+      else
+        let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+        (fastAnn core cv.type).map fun ty => fe.push (.axiomInfo { cv with type := ty })
+  | .indDecl block nP => fastIndBlock mode fe block nP
+  | d =>
+    (fastAnnotStandalone mode fe d).map fun cis =>
+      cis.foldl (fun fe ci => if (fe.find? ci.name).isNone then fe.push ci else fe) fe
+
+/-- **Single-`FEnv` work-stealing Phase A**: maintains one `FEnv` (never replicated
+across workers). Wave 0 runs sequentially; in each subsequent wave, standalone
+single-decl groups run in parallel reading the immutable `fe` from earlier waves
+via dynamic work-stealing (`parMap`, `grain := 4`), then their annotated constants
+are pushed into `fe` in place (`RC = 1`), followed by any inductive/basis/quot or
+multi-decl group in that wave. -/
+def phaseAFast (mode : Ix.Kernel.CheckMode)
+    (prepared : Array (CDecl .source)) (groupOf : Array Nat) (waves : Array (Array Nat))
+    (workers : Nat) (stop : IO Bool) : IO (FEnv .source × Array Nat) := do
+  if waves.isEmpty then
+    return (Ix.Kernel.mkFEnv Ix.Kernel.Env.empty, #[])
+  let mut fe : FEnv .source := Ix.Kernel.mkFEnv Ix.Kernel.Env.empty
+  let mut retry : Array Nat := #[]
+  for i in waves[0]! do
+    if ← stop then return (fe, retry)
+    match fastInstallSeq mode fe prepared[i]! with
+    | some fe' => fe := fe'
+    | none => retry := retry.push i
+  if waves.size ≤ 1 || (← stop) then
+    return (fe, retry)
+  let threads := max 1 workers
+  for h : k in [1:waves.size] do
+    if ← stop then return (fe, retry)
+    let wave := waves[k]
+    if wave.isEmpty then continue
+    -- Declarations in a multi-declaration group may reference each other within the wave.
+    let mut gCount : Std.HashMap Nat Nat := Std.HashMap.emptyWithCapacity wave.size
+    for i in wave do
+      let g := groupOf[i]?.getD i
+      gCount := gCount.insert g (gCount.getD g 0 + 1)
+    let mut parItems : Array Nat := #[]
+    let mut seqItems : Array Nat := #[]
+    for i in wave do
+      let g := groupOf[i]?.getD i
+      if gCount.getD g 0 == 1 && isFastStandalone prepared[i]! then
+        parItems := parItems.push i
+      else
+        seqItems := seqItems.push i
+    if parItems.size ≥ 4 && threads > 1 then
+      let some results ← parMap threads stop
+          (fun i => (i, fastAnnotStandalone mode fe prepared[i]!)) parItems (grain := 4)
+        | return (fe, retry)
+      for (i, res) in results do
+        match res with
+        | some cis =>
+          for ci in cis do
+            if (fe.find? ci.name).isNone then fe := fe.push ci
+        | none => retry := retry.push i
+    else
+      for i in parItems do
+        match fastAnnotStandalone mode fe prepared[i]! with
+        | some cis =>
+          for ci in cis do
+            if (fe.find? ci.name).isNone then fe := fe.push ci
+        | none => retry := retry.push i
+    for i in seqItems do
+      match fastInstallSeq mode fe prepared[i]! with
+      | some fe' => fe := fe'
+      | none => retry := retry.push i
+  return (fe, retry)
+
+def readErrorString : ReadError → String
+  | .malformed m => s!"malformed: {m}"
+  | .declined m => s!"declined: {m}"
 
 private instance : Nonempty (FEnv .source) := ⟨Ix.Kernel.mkFEnv Ix.Kernel.Env.empty⟩
 
@@ -516,20 +556,18 @@ def prelude? : Except String (Ix.Kernel.Reader.Prelude .source) :=
   | .ok p => .ok p
   | .error e => .error s!"binder data: the prelude does not read: {e}"
 
-/-- **Install the compile's input** in Source mode over the prelude `pre`,
-phase A only, and mark the environment and IxCK's core over it persistent; its
-parallel work on `2 * workers` threads of its own (`parMap`, `phaseAWorkers`).
-`abandoned` once `stop` holds. A safe declaration the install leaves out (its ingest fails, or it
-names a constant the install lacks) fails the install: the binders that read it would be
-undecided. One whose check fails enters leniently (`lenient`: a compiler-trust axiom, a
-role whose evidence is another toolchain's, a deliberately ill-typed test case), and the
-records reading it are annotated, so it leaves no datum missing. -/
+/-- **Install the compile's input** in Source mode over the prelude `pre`
+using annotation-only single-`FEnv` `phaseAFast` (no full kernel verification,
+no `W× FEnv` duplication, no `stepTier` / `mkFEnv` rebuilds). `abandoned` once
+`stop` holds. A safe declaration left out (its ingest fails, or it names a
+constant the install lacks) fails the install. -/
 def install (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
     (pre : Ix.Kernel.Reader.Prelude .source) (workers : Nat := 32) (stop : IO Bool := pure false) :
     IO (Except String Installed) := do
   let mode := annotatorMode
-  let threads := 2 * max workers 1
+  let threads := max workers 1
   let t0 ← IO.monoMsNow
+  let structCands := structCandidates env
   let groups ← IO.lazyPure fun _ => groupsOf env blocks
   let tGroups ← IO.monoMsNow
   let some converted ← parMap threads stop convert groups (grain := 16) | return .error abandoned
@@ -543,15 +581,17 @@ def install (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
   if ← stop then return .error abandoned
   let tierConv : Array (Option (Except ReadError (Ix.Kernel.Tier.TierDecl .source))) ←
     IO.lazyPure fun _ => groups.map fun grp => if isTierGroup grp then some (convertTier grp) else none
+  let groupNames : Array String := groups.map fun grp =>
+    match grp.names[0]? with
+    | some n => n.pretty
+    | none => "?"
+  let groupCount := groups.size
   let gT : Graph := { g with converted := g.converted.zipIdx.map fun (c, i) =>
     if (tierConv[i]!).isSome then .ok (.definitions #[]) else c }
   let sched ← IO.lazyPure fun _ => scheduleOf gT
   let t1 ← IO.monoMsNow
-  let groupName (gi : Nat) : String := match (groups[gi]!.names)[0]? with
-    | some n => n.pretty
-    | none => "?"
-  -- each group's depth in the reference graph (`sched` is in dependency order)
-  let mut glevel : Array Nat := Array.replicate groups.size 0
+  let groupName (gi : Nat) : String := groupNames[gi]?.getD "?"
+  let mut glevel : Array Nat := Array.replicate groupCount 0
   for (gi, _) in sched do
     let l := (gT.hard[gi]! ++ gT.literal[gi]!).foldl (fun m j => max m (glevel[j]! + 1)) 0
     glevel := glevel.set! gi l
@@ -561,8 +601,6 @@ def install (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
   let mut groupKey : Std.HashMap (Ix.Kernel.Key .source) Nat := {}
   let mut tiers : Array (Nat × Ix.Kernel.Tier.TierDecl .source) := #[]
   let mut failures : Array (String × String) := #[]
-  -- the safe declarations the install leaves out: their ingest fails, or they name a
-  -- constant the install lacks (an incomplete input); a compile error
   let mut safeRefused : Array (String × String) := #[]
   for (gi, c) in sched do
     if let some t := tierConv[gi]! then
@@ -587,10 +625,6 @@ def install (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
   let tCanon ← IO.monoMsNow
   let prepared ← IO.lazyPure fun _ => Ix.Kernel.Frontend.preparePrelude pre.ix canon
   let tPrep ← IO.monoMsNow
-  let ev ← IO.lazyPure fun _ => Ix.RoleEvidence.bundleEvidence ()
-  let t3 ← IO.monoMsNow
-  -- phase A in waves: the prelude's declarations first (wave 0), then each
-  -- declaration at its group's depth plus one
   let front := pre.ix.decls.size
   let mut waves : Array (Array Nat) := #[]
   for h : i in [:prepared.size] do
@@ -598,109 +632,66 @@ def install (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
       1 + ((prepared[i].names.head?.bind (levelOf[·]?)).getD 0)
     while waves.size ≤ l do waves := waves.push #[]
     waves := waves.modify l (·.push i)
-  -- phase A on workers (`phaseAWorkers`), each declaration's group by position in
-  -- `prepared`
   let mut groupOf : Array Nat := Array.mkEmpty prepared.size
   for h : i in [:prepared.size] do
     groupOf := groupOf.push ((prepared[i].names.head?.bind (groupKey[·]?)).getD i)
-  let (feW, again) ← phaseAWorkers mode ev prepared groupOf waves workers stop
+  let preparedSize := prepared.size
+  let (feW, again) ← phaseAFast mode prepared groupOf waves workers stop
   if ← stop then return .error abandoned
   let mut fe := feW
-  let mut pos := prepared.size
-  let mut ok := prepared.size - again.size
+  let mut ok := preparedSize - again.size
   let retry : Array (CDecl .source) := again.map (prepared[·]!)
   let t4 ← IO.monoMsNow
   let retried := retry.size
   let tiered := tiers.size
-  -- the typing tier, then the declarations that failed before it (those that
-  -- reference a tier constant)
-  let logical := fe
-  for (gi, d) in Benchmarks.Kernel.CheckIxeStep.stageDeferred (·.2) tiers do
-    let (fe', err) := Benchmarks.Kernel.CheckIxeStep.stepTier logical fe d
-    fe := fe'
-    match err with
-    | none => ok := ok + 1
-    | some e =>
-      let why := (Benchmarks.Kernel.CheckIxeStep.tierOutcome d.safety e).2
-      failures := failures.push (groupName gi, why)
-  -- a declaration refused again enters leniently (`lenient`), so that the
-  -- records referencing it are annotated
-  let mut lenientCount := 0
+  -- Install partial/unsafe tier headers only (annotation-only, no `stepTier`/`mkFEnv`).
+  for (_, d) in tiers do
+    if ← stop then return .error abandoned
+    let coreT := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+    for cv in d.headers do
+      if (fe.find? cv.name).isNone then
+        let tyA := (fastAnn coreT cv.type).getD cv.type
+        fe := fe.push (.axiomInfo { cv with type := tyA })
+    ok := ok + 1
+  -- Retry declarations that failed before tiers installed (e.g. referencing a tier constant).
   for d in retry do
     if ← stop then return .error abandoned
     if !resolves fe d then
       failures := failures.push (declName d, "names a constant that is not installed")
       safeRefused := safeRefused.push (declName d, "names a constant that is not installed")
-      pos := pos + 1
       continue
-    -- Inert compiler-trust declarations (`§7.10`) run through `step` and enter leniently
-    -- before `separableKind`, never misfiring on `Quot.*` or `sorryAx`.
-    if isCompilerTrustDecl d then
-      let (fe', pos', err) := step mode ev fe pos d
+    match fastInstallSeq mode fe d with
+    | some fe' =>
       fe := fe'
-      pos := pos'
-      match err with
-      | none =>
-        if let some fe'' := lenient mode fe d then
-          fe := fe''
-          lenientCount := lenientCount + 1
-        ok := ok + 1
-      | some e =>
-        let why := (Benchmarks.Kernel.CheckIxeStep.checkOutcome e).2
-        failures := failures.push (declName d, why)
-        if let some fe'' := lenient mode fe d then
-          fe := fe''
-          lenientCount := lenientCount + 1
-      continue
-    -- a separable declaration's step is its annotation and push (`separable`): made
-    -- without the step, a failure leaves nothing to roll back
-    if separableKind d then
-      pos := pos + 1
-      match separable mode fe d with
-      | some ci =>
-        fe := fe.push ci
-        ok := ok + 1
-      | none =>
-        failures := failures.push (declName d, "its annotation fails")
-        if let some fe' := lenient mode fe d then
-          fe := fe'
-          lenientCount := lenientCount + 1
-      continue
-    let (fe', pos', err) := step mode ev fe pos d
-    fe := fe'
-    pos := pos'
-    match err with
-    | none => ok := ok + 1
-    | some e =>
-      let why := (Benchmarks.Kernel.CheckIxeStep.checkOutcome e).2
-      failures := failures.push (declName d, why)
-      if let some fe' := lenient mode fe d then
-        fe := fe'
-        lenientCount := lenientCount + 1
-  -- a safe declaration left out leaves the binders that read it undecided: the install
-  -- fails. One whose check fails (a compiler-trust axiom, or a role whose evidence is
-  -- another toolchain's) enters leniently above, and the records reading it are annotated.
+      ok := ok + 1
+    | none =>
+      failures := failures.push (declName d, "its annotation fails")
+      -- Lenient header-only fallback so downstream declarations can still resolve.
+      match d with
+      | .defnDecl cv _ _ | .opaqueDecl cv _ | .axiomDecl cv | .thmDecl cv _ =>
+        if (fe.find? cv.name).isNone then
+          let coreL := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+          let tyA := (fastAnn coreL cv.type).getD cv.type
+          fe := fe.push (.axiomInfo { cv with type := tyA })
+      | _ => pure ()
   let refused := safeRefused
   unless refused.isEmpty do
     let shown := (refused.extract 0 5).toList.map fun (n, why) =>
       s!"{n} ({toString ((why.replace "\n" " ").take 160)})"
     return .error s!"binder data: the install left out {refused.size} safe declaration(s): {shown}"
-  -- projection tables for the structures left without one
-  let (feT, tablesAdded, tablesProp) := addTables env fe
+  let (feT, tablesAdded, tablesProp) := addTablesFrom structCands fe
   fe := feT
   let t5 ← IO.monoMsNow
-  -- marked persistent: every worker reads them, none writes them, and their reference
-  -- counts are never touched
-  let shared ← (unsafe Runtime.markPersistent fe : BaseIO (FEnv .source))
-  let core ← (unsafe Runtime.markPersistent (Ix.Kernel.Cached.coreKnotI mode shared Ix.Kernel.checkFuel) :
-    BaseIO (Ix.Kernel.Cached.CoreFnsI .source))
+  let shared := fe
+  let core := Ix.Kernel.Cached.coreKnotI mode shared Ix.Kernel.checkFuel
   let t6 ← IO.monoMsNow
-  return .ok { fe := shared, core, env, installed := ok, failures, lenient := lenientCount,
+  return .ok { fe := shared, core, installed := ok, failures, lenient := 0,
                waves := waves.size, tablesAdded, tablesProp, startMs := t0, endMs := t6,
                times := #[("groups", tGroups - t0), ("convert", tConv - tGroups),
-                 ("graph", tGraph - tConv), ("schedule", t1 - tGraph), ("lower", t2 - t1), ("canon", tCanon - t2), ("prepare", tPrep - tCanon), ("evidence", t3 - tPrep),
-                 ("phaseA", t4 - t3), ("retried (count)", retried), ("tier (count)", tiered),
-                 ("tier+retry", t5 - t4), ("persist", t6 - t5),
+                 ("graph", tGraph - tConv), ("schedule", t1 - tGraph), ("lower", t2 - t1),
+                 ("canon", tCanon - t2), ("prepare", tPrep - tCanon),
+                 ("phaseA", t4 - tPrep), ("retried (count)", retried), ("tier (count)", tiered),
+                 ("tier+retry", t5 - t4), ("core", t6 - t5),
                  ("tables added (count)", tablesAdded), ("tables of propositions (count)", tablesProp)] }
 
 /-! ## The install's restriction -/
@@ -767,29 +758,18 @@ def restrictClosure (env : Ix.Environment) (seeds : Array Ix.Name) (threads : Na
     match env.consts.get? n with
     | some ci => needs whole ci
     | none => {}
-  -- the role constants' closure, whole
-  let roles := env.consts.fold (init := #[]) fun acc n _ => match ingressKey n with
-    | .role _ => acc.push n
-    | _ => acc
-  let mut whole : Std.HashSet Ix.Name := {}
-  for s in roles do whole := whole.insert s
-  let some rolesNeed ← parMap threads stop (needsOf true) roles (grain := 16) | return none
-  let mut level : Array (Std.HashSet Ix.Name) := rolesNeed
-  while !level.isEmpty do
-    let mut next : Array Ix.Name := #[]
-    for refs in level do
-      for r in refs do
-        unless whole.contains r do
-          whole := whole.insert r
-          next := next.push r
-    let some l ← parMap threads stop (needsOf true) next (grain := 16) | return none
-    level := l
-  -- the walked records' closure beside it
-  let mut seen : Std.HashSet Ix.Name := whole
-  let roots := seeds.filter fun s => env.consts.contains s && !whole.contains s
+  -- Seed only from unread records plus the small literal-support constants (`Nat`, `String`, `Char`, `List`).
+  -- Phase A never verifies role evidence or walks theorem bodies, so `keepValue` is empty.
+  let litSupport : Array Ix.Name := env.consts.fold (init := #[]) fun acc n _ =>
+    let k := ingressKey n
+    if Ix.Kernel.Reader.strLitSupportNames.contains k then acc.push n else acc
+  let mut seen : Std.HashSet Ix.Name := {}
+  let roots := seeds.filter fun s => env.consts.contains s
   for s in roots do seen := seen.insert s
+  for s in litSupport do seen := seen.insert s
   let some rootsNeed ← parMap threads stop (needsOf true) roots (grain := 16) | return none
-  level := rootsNeed
+  let some litNeed ← parMap threads stop (needsOf false) litSupport (grain := 16) | return none
+  let mut level : Array (Std.HashSet Ix.Name) := rootsNeed ++ litNeed
   while !level.isEmpty do
     let mut next : Array Ix.Name := #[]
     for refs in level do
@@ -799,7 +779,7 @@ def restrictClosure (env : Ix.Environment) (seeds : Array Ix.Name) (threads : Na
           next := next.push r
     let some l ← parMap threads stop (needsOf false) next (grain := 16) | return none
     level := l
-  return some (seen, whole)
+  return some (seen, {})
 
 /-- `env` restricted to the constants `inClosure` holds, a theorem `keepValue` does not
 hold with a placeholder value (nothing reads a theorem's value). -/
@@ -822,17 +802,27 @@ runs on `2 * workers` threads of its own (`parMap`); `abandoned` once `stop`
 holds. -/
 def installInput (env : Ix.Environment) (pre : Ix.Kernel.Reader.Prelude .source)
     (workers : Nat := 32) (stop : IO Bool := pure false) : IO (Except String Installed) := do
-  let threads := 2 * max workers 1
+  let threads := max workers 1
   let tc0 ← IO.monoMsNow
-  let find : Ix.Compile.BinderRead.Find := fun n => env.consts.get? n
+  let find : Ix.Compile.BinderRead.Find := fun n => env.get? n
   let some unread ← parMap threads stop
       (fun (nc : Ix.Name × Ix.ConstantInfo) =>
         if Ix.Compile.BinderRead.sourceReads find nc.2 then none else some nc.1) env.consts.toArray
+      (grain := 256)
     | return .error abandoned
   let seeds := unread.filterMap id
+  let seedsCount := seeds.size
   let tcP ← IO.monoMsNow
+  if seeds.isEmpty then
+    let emptyFe : FEnv .source := Ix.Kernel.mkFEnv Ix.Kernel.Env.empty
+    let emptyCore := Ix.Kernel.Cached.coreKnotI annotatorMode emptyFe Ix.Kernel.checkFuel
+    return .ok { fe := emptyFe, core := emptyCore, installed := 0, failures := #[], lenient := 0,
+                 waves := 0, tablesAdded := 0, tablesProp := 0, startMs := tc0, endMs := tcP,
+                 times := #[("seeds (count)", 0), ("installed constants (count)", 0),
+                   ("prediction", tcP - tc0)] }
   let some (inClosure, keepValue) ← restrictClosure env seeds threads stop | return .error abandoned
   let envI := restrictEnv env inClosure keepValue
+  let installedConstCount := envI.consts.size
   let tc1 ← IO.monoMsNow
   -- the reference graph as `Ix.Compile.FrontEnd.graph` builds it, then its condensation
   let some refs ← parMap threads stop (fun (nc : Ix.Name × Ix.ConstantInfo) =>
@@ -843,8 +833,8 @@ def installInput (env : Ix.Environment) (pre : Ix.Kernel.Reader.Prelude .source)
   let t1 ← IO.monoMsNow
   if ← stop then return .error abandoned
   return (← install envI blocks pre workers stop).map fun k =>
-    { k with env, startMs := tc0,
-             times := #[("seeds (count)", seeds.size), ("installed constants (count)", envI.consts.size),
+    { k with startMs := tc0,
+             times := #[("seeds (count)", seedsCount), ("installed constants (count)", installedConstCount),
                ("prediction", tcP - tc0), ("restriction", tc1 - tcP),
                ("condense", t1 - tc1)] ++ k.times }
 
@@ -863,11 +853,39 @@ def installTask (env : Ix.Environment) (pre : Ix.Kernel.Reader.Prelude .source) 
 
 /-! ## The walk -/
 
-/-- A context entry: a binder's free variable or a `let`'s annotated value, with
-an identity for the sharing memo. -/
-structure CtxEntry where
-  id : Nat
-  val : KExpr
+/-- Bitmask of exact loose de Bruijn variable indices referenced by `e`,
+transitively through sharing table entries whose masks are in `masks`. -/
+private def exprUsedMask (masks : Array Nat) : Ixon.Expr → Nat
+  | .var i => 1 <<< i.toNat
+  | .app f a => exprUsedMask masks f ||| exprUsedMask masks a
+  | .lam t b | .all t b => exprUsedMask masks t ||| (exprUsedMask masks b >>> 1)
+  | .letE _ _ t v b => exprUsedMask masks t ||| exprUsedMask masks v ||| (exprUsedMask masks b >>> 1)
+  | .prj _ _ v => exprUsedMask masks v
+  | .share n => masks.getD n.toNat 0
+  | _ => 0
+
+/-- Bottom-up loose-variable bitmasks for each sharing table entry. -/
+private def sharingUsedMasks (sharing : Array Ixon.Expr) : Array Nat := Id.run do
+  let mut masks : Array Nat := Array.emptyWithCapacity sharing.size
+  for e in sharing do
+    masks := masks.push (exprUsedMask masks e)
+  return masks
+
+/-- Extract only the `ctx` entries whose de Bruijn index bit is set in `mask`. -/
+private def extractUsedMask (ctx : List KExpr) (mask : Nat) : Array KExpr := Id.run do
+  if mask == 0 then return #[]
+  let mut out : Array KExpr := #[]
+  let mut cur := ctx
+  let mut m := mask
+  while m != 0 do
+    match cur with
+    | [] => break
+    | c :: rest =>
+      if (m &&& 1) == 1 then
+        out := out.push c
+      m := m >>> 1
+      cur := rest
+  return out
 
 /-- What a record's walk reads. `large` and `params` are the root's numbering
 of level parameters (`Ix.LeanIngress.Numbering`): a large eliminator's source
@@ -876,7 +894,7 @@ structure Cx where
   fe : FEnv .source
   core : Ix.Kernel.Cached.CoreFnsI .source
   sharing : Array Ixon.Expr
-  bounds : Array Nat
+  usedMasks : Array Nat
   large : Bool := false
   params : Nat := 0
 
@@ -894,12 +912,11 @@ def Cx.nodeOf (cx : Cx) (pw : PropWhen) : Node :=
 /-- A record's walk state: the sharing entries' variants (by node list) and
 blocks, and the memo of share sites under the same numbering and context. -/
 structure WState where
-  nextId : Nat := 0
   variants : Std.HashMap Nat (Std.HashMap (Array Node) Nat) := {}
   blocks : Array Block := #[]
-  memo : Std.HashMap (Nat × Bool × List Nat × Option PropWhen × KExpr) (KExpr × Nat × Bool) := {}
+  memo : Std.HashMap (Nat × Bool × Array KExpr × Option PropWhen × KExpr) (KExpr × Nat × Bool) := {}
   /-- the stored walk's memo (`walkStored`): the variant of a share site -/
-  memoS : Std.HashMap (Nat × Bool × List Nat) Nat := {}
+  memoS : Std.HashMap (Nat × Bool × KExpr) Nat := {}
 
 abbrev WM := StateT WState CM
 /-- An entry's walk: its nodes' data, by ordinal. -/
@@ -911,9 +928,6 @@ def walkFuel : Nat := 1 <<< 24
 /-- The record and its source differ: the record gets the undecided section. -/
 def mismatch (what : String) : EM α :=
   throw (.internal s!"binder data: the record and its source differ at {what}")
-
-private def freshId : EM Nat :=
-  modifyGetThe WState fun st => (st.nextId, { st with nextId := st.nextId + 1 })
 
 private def reserve : EM Nat :=
   modifyGet fun nodes => (nodes.size, nodes.push (.binder none))
@@ -974,13 +988,13 @@ def sortPwC (cx : Cx) (depth : Nat) (t : KExpr) : CM (Option PropWhen) :=
 (innermost first) at binder depth `depth`, knowing `ex` of its type: the
 annotated opened term, and whether anything in it is undecided. Every numbered
 node of `e` gets its datum at its ordinal. -/
-def walk : Nat → Cx → List CtxEntry → Nat → Expect → Ixon.Expr → KExpr → EM (KExpr × Bool)
+def walk : Nat → Cx → List KExpr → Nat → Expect → Ixon.Expr → KExpr → EM (KExpr × Bool)
   | 0, _, _, _, _, _, _ => mismatch "the walk's depth bound"
   | fuel + 1, cx, ctx, depth, ex, e, x =>
     match e, x with
     | .var i, _ =>
       match ctx[i.toNat]? with
-      | some c => pure (c.val, false)
+      | some v => pure (v, false)
       | none => mismatch "a loose variable"
     | .app f a, .app xf xa => do
       let (f', bf) ← walk fuel cx ctx depth {} f xf
@@ -998,8 +1012,7 @@ def walk : Nat → Cx → List CtxEntry → Nat → Expect → Ixon.Expr → KEx
         ords := ords.push (← reserve)
         let (t', bt) ← walk fuel cx inner (depth + j) {} t ty
         bad := bad || bt
-        let id ← freshId
-        inner := ⟨id, .fvar (depth + j) t'⟩ :: inner
+        inner := .fvar (depth + j) t' :: inner
         stk := (t', mb) :: stk
       let k := bs.size
       let leafEx : Expect := { pw := if !pi then ex.pw else none }
@@ -1023,8 +1036,7 @@ def walk : Nat → Cx → List CtxEntry → Nat → Expect → Ixon.Expr → KEx
           pure { pw := p }
         else pure {}
       let (v', bv) ← walk fuel cx ctx depth vex v val
-      let id ← freshId
-      let (b', bb) ← walk fuel cx (⟨id, v'⟩ :: ctx) depth ex b body
+      let (b', bb) ← walk fuel cx (v' :: ctx) depth ex b body
       pure (b', bt || bv || bb)
     | .prj _ _ v, .proj k i xv => do
       let (v', bv) ← walk fuel cx ctx depth {} v xv
@@ -1032,7 +1044,8 @@ def walk : Nat → Cx → List CtxEntry → Nat → Expect → Ixon.Expr → KEx
     | .share n, _ => do
       let ord ← reserve
       let n := n.toNat
-      let key := (n, cx.large, (ctx.take (cx.bounds[n]?.getD 0)).map (·.id), ex.pw, x)
+      let usedVals := extractUsedMask ctx (cx.usedMasks.getD n 0)
+      let key := (n, cx.large, usedVals, ex.pw, x)
       let hit? ← modifyGetThe WState fun st => (st.memo[key]?, st)
       let (e', variant, bad) ← match hit? with
         | some r => pure r
@@ -1055,31 +1068,30 @@ the datum `k` carries at its place, and nothing is inferred. A node where the
 trees differ is a mismatch, and so is a `let` (the annotation ζ-reduces it, so
 its type's and value's data are not in `k`): the root is then walked by
 `walk`. -/
-def walkStored : Nat → Cx → List Nat → Ixon.Expr → KExpr → EM Unit
-  | 0, _, _, _, _ => mismatch "the stored walk's depth bound"
-  | fuel + 1, cx, ctx, e, k =>
+def walkStored : Nat → Cx → Ixon.Expr → KExpr → EM Unit
+  | 0, _, _, _ => mismatch "the stored walk's depth bound"
+  | fuel + 1, cx, e, k =>
     match e, k with
     | .var _, .bvar _ => pure ()
     | .app f a, .app kf ka => do
-      walkStored fuel cx ctx f kf
-      walkStored fuel cx ctx a ka
+      walkStored fuel cx f kf
+      walkStored fuel cx a ka
     | .lam t b, .lam ty body mb | .all t b, .forallE ty body mb => do
       let ord ← reserve
       setNode ord (cx.nodeOf mb.pw)
-      walkStored fuel cx ctx t ty
-      let id ← freshId
-      walkStored fuel cx (id :: ctx) b body
-    | .prj _ _ v, .proj _ _ kv => walkStored fuel cx ctx v kv
+      walkStored fuel cx t ty
+      walkStored fuel cx b body
+    | .prj _ _ v, .proj _ _ kv => walkStored fuel cx v kv
     | .share n, _ => do
       let ord ← reserve
       let n := n.toNat
-      let key := (n, cx.large, ctx.take (cx.bounds[n]?.getD 0))
+      let key := (n, cx.large, k)
       let hitS ← modifyGetThe WState fun st => (st.memoS[key]?, st)
       let variant ← match hitS with
         | some v => pure v
         | none => do
           let some entry := cx.sharing[n]? | mismatch "a share"
-          let ((), nodes) ← ((walkStored fuel cx ctx entry k).run #[] : WM (Unit × Array Node))
+          let ((), nodes) ← ((walkStored fuel cx entry k).run #[] : WM (Unit × Array Node))
           let v ← variantOf n nodes
           modifyThe WState fun st => { st with memoS := st.memoS.insert key v }
           pure v
@@ -1194,7 +1206,7 @@ def sourceRoots (env : Ix.Environment) (extra : Array (Ix.Name × Ix.ConstantInf
   let ms := members c
   guard (ms.size == names.size)
   let find (n : Ix.Name) : Option Ix.ConstantInfo :=
-    ((extra.find? (·.1 == n)).map (·.2)).orElse fun _ => env.consts.get? n
+    ((extra.find? (·.1 == n)).map (·.2)).orElse fun _ => env.get? n
   let mut items : Array (Numbering × Ix.Expr) := #[]
   for (m, n) in ms.zip names do
     let ci ← find n
@@ -1215,19 +1227,19 @@ def convertRoot (σ : Numbering) (e : Ix.Expr) : Option KExpr := do
 
 /-- **The section of a block record**, from its members' sources: IxCK's pass
 over each root beside its source, against the installed environment. -/
-def annotateWalk (k : Installed) (extra : Array (Ix.Name × Ix.ConstantInfo)) (names : Array Ix.Name)
-    (c : Ixon.Constant) : Array Ixon.BinderBlock :=
+def annotateWalk (env : Ix.Environment) (k : Installed) (extra : Array (Ix.Name × Ix.ConstantInfo))
+    (names : Array Ix.Name) (c : Ixon.Constant) : Array Ixon.BinderBlock :=
   let rs := IxVM.PwHints.roots c
   if rs.isEmpty then #[] else
   let find : Ix.Name → Option Ix.ConstantInfo := fun n =>
-    ((extra.find? (·.1 == n)).map (·.2)).orElse fun _ => k.env.consts.get? n
+    ((extra.find? (·.1 == n)).map (·.2)).orElse fun _ => env.get? n
   let modeSec := Ix.Compile.BinderData.sourceModeSection find names c
   if unsafeOrPartial c then modeSec else
-  match sourceRoots k.env extra names c with
+  match sourceRoots env extra names c with
   | none => modeSec
   | some items =>
     let cx0 : Cx := { fe := k.fe, core := k.core, sharing := c.sharing,
-                      bounds := IxVM.PwHints.bounds c.sharing }
+                      usedMasks := sharingUsedMasks c.sharing }
     let stored : Array (Option KExpr) :=
       ((members c).zip names).foldl (fun acc (m, n) => acc ++ storedItems k.fe n m) #[]
     let tys := IxVM.PwHints.valueTypes c
@@ -1243,7 +1255,7 @@ def annotateWalk (k : Installed) (extra : Array (Ix.Name × Ix.ConstantInfo)) (n
         let read : Option (Array Node) ← match stored[i]? with
           | some (some kx) =>
             tryCatch (do
-                let ((), nodes) ← (walkStored walkFuel cx [] rs[i] kx).run #[]
+                let ((), nodes) ← (walkStored walkFuel cx rs[i] kx).run #[]
                 pure (some nodes))
               (fun _ => pure none)
           | _ => pure none
@@ -1283,13 +1295,13 @@ def annotate (env : Ix.Environment) (installed : Task (Except String Installed))
     (c : Ixon.Constant) : Array Ixon.BinderBlock :=
   if (IxVM.PwHints.roots c).isEmpty then #[] else
   let find : Ix.Compile.BinderRead.Find := fun n =>
-    ((extra.find? (·.1 == n)).map (·.2)).orElse fun _ => env.consts.get? n
+    ((extra.find? (·.1 == n)).map (·.2)).orElse fun _ => env.get? n
   if unsafeOrPartial c then Ix.Compile.BinderData.sourceModeSection find names c else
   match Ix.Compile.BinderRead.section? find names c with
   | some s => s
   | none =>
     match installed.get with
-    | .ok k => annotateWalk k extra names c
+    | .ok k => annotateWalk env k extra names c
     | .error _ => Ix.Compile.BinderData.sourceModeSection find names c
 
 /-- **The annotator of a compile** over its input `env` and the install of it

@@ -2235,6 +2235,133 @@ def putEnv (env : Env) (tasks? : Option PutTasks := none)
   if let some cm := circuitMeta? then
     CircuitMeta.putSection cm
 
+/-- Stream an `Env` (with optional §7 `CircuitMeta`) directly to `handle` in
+bounded parallel chunk batches without materializing a monolithic output
+`ByteArray`. Returns the total number of bytes written. -/
+def writeEnvWithCircuitMeta (handle : IO.FS.Handle) (env : Env)
+    (circuitMeta? : Option CircuitMeta := none) (workers : Nat := 16) :
+    IO (Except String Nat) := do
+  if let some binding := env.roleBinding then
+    if let .error e := checkBinding binding then return .error e
+  let mut totalBytes : Nat := 0
+  let writeChunk (bytes : ByteArray) : IO Unit := do
+    if bytes.size > 0 then
+      handle.write bytes
+  let batchWidth := Nat.max 1 (Nat.min workers 16)
+
+  let consts := qsortByAddrPar env.consts.toArray (·.1) fun a b => addrLt a.1 b.1
+  let root := (Ix.Merkle.merkleRootCanonical (consts.map (·.1))).getD Ix.Merkle.zeroAddress
+  let headerBytes := runPutWithCapacity 256 do
+    putTagN 4 FLAG env.envelopeVersion
+    Serialize.put root
+    match env.main with
+    | none => putU8 0
+    | some addr => do
+      putU8 1
+      Serialize.put addr
+    let assumptions := env.assumptions.toArray.qsort addrLt
+    putTagN 0 0 assumptions.size.toUInt64
+    for addr in assumptions do
+      Serialize.put addr
+    putBindingHeader env.roleBinding
+  writeChunk headerBytes
+  totalBytes := totalBytes + headerBytes.size
+
+  -- Section 1: Blobs
+  let blobsBytes := blobsSection env
+  writeChunk blobsBytes
+  totalBytes := totalBytes + blobsBytes.size
+
+  -- Section 2: Consts (streamed in bounded parallel batches)
+  let constsLenBytes := runPutWithCapacity 16 (putTagN 0 0 consts.size.toUInt64)
+  writeChunk constsLenBytes
+  totalBytes := totalBytes + constsLenBytes.size
+  let constChunk := 2048
+  let constChunks := (consts.size + constChunk - 1) / constChunk
+  let mut ci := 0
+  while ci < constChunks do
+    let batchEnd := Nat.min constChunks (ci + batchWidth)
+    let mut tasks : Array (Task ByteArray) := Array.emptyWithCapacity (batchEnd - ci)
+    for c in [ci:batchEnd] do
+      tasks := tasks.push (Task.spawn fun _ =>
+        encodeConstsChunk consts (c * constChunk) ((c + 1) * constChunk))
+    for t in tasks do
+      let chunkBytes := t.get
+      writeChunk chunkBytes
+      totalBytes := totalBytes + chunkBytes.size
+    ci := batchEnd
+  let constIdx := buildConstIdx consts
+
+  -- Section 3: Anon hints
+  let hintPairs := qsortByAddrPar env.anonHints.toArray (·.1) fun a b => addrLt a.1 b.1
+  let hintsRes : Except String ByteArray :=
+    match ((do
+      putTagN 0 0 hintPairs.size.toUInt64
+      let mut prevRank : UInt64 := 0
+      for (addr, hints) in hintPairs do
+        match constIdx.get? addr with
+        | none => throw s!"putEnv: anon_hints key {reprStr (toString addr)} not \
+                           present in consts — hints must be keyed by stored \
+                           constant addresses"
+        | some rank =>
+          putTagN 0 0 (rank + 1 - prevRank)
+          putFusedHint hints
+          prevRank := rank + 1 : ExceptT String PutM Unit).run).run
+      (ByteArray.emptyWithCapacity (hintPairs.size * 8 + 16)) with
+    | (.ok _, bytes) => .ok bytes
+    | (.error e, _) => .error e
+  let hintsBytes ← match hintsRes with
+    | .ok b => pure b
+    | .error e => return .error e
+  writeChunk hintsBytes
+  totalBytes := totalBytes + hintsBytes.size
+
+  -- Section 4: Names
+  let (sortedNames, nameIdx) := topologicalSortNames env.names
+  let namesBytes := encodeNamesSection sortedNames
+  writeChunk namesBytes
+  totalBytes := totalBytes + namesBytes.size
+
+  -- Section 5: Named (streamed in bounded parallel batches)
+  let named := qsortByAddrPar env.named.toArray (·.1.getHash) fun a b =>
+    addrLt a.1.getHash b.1.getHash
+  let namedLenBytes := runPutWithCapacity 16 (putTagN 0 0 named.size.toUInt64)
+  writeChunk namedLenBytes
+  totalBytes := totalBytes + namedLenBytes.size
+  let namedChunks := (named.size + namedChunk - 1) / namedChunk
+  let mut ni := 0
+  while ni < namedChunks do
+    let batchEnd := Nat.min namedChunks (ni + batchWidth)
+    let mut tasks : Array (Task (Except String ByteArray)) := Array.emptyWithCapacity (batchEnd - ni)
+    for c in [ni:batchEnd] do
+      tasks := tasks.push (Task.spawn fun _ =>
+        match ((putNamedEntries named (c * namedChunk) ((c + 1) * namedChunk) nameIdx
+          constIdx).run).run (ByteArray.emptyWithCapacity (namedChunk * 64)) with
+        | (.ok _, bytes) => Except.ok bytes
+        | (.error e, _) => Except.error e)
+    for t in tasks do
+      match t.get with
+      | .ok chunkBytes =>
+        writeChunk chunkBytes
+        totalBytes := totalBytes + chunkBytes.size
+      | .error e => return .error e
+    ni := batchEnd
+
+  -- Section 6: Comms
+  let commsBytes := commsSection env
+  writeChunk commsBytes
+  totalBytes := totalBytes + commsBytes.size
+
+  -- Section 7: Optional CircuitMeta
+  if let some cm := circuitMeta? then
+    match CircuitMeta.serSection cm with
+    | .ok sec =>
+      writeChunk sec
+      totalBytes := totalBytes + sec.size
+    | .error e => return .error e
+
+  return .ok totalBytes
+
 /-- The most universe constructors one record's universes may expand to when the
     loaders below decode it: the host admission limit
     (`artifactLimits.maxRecordUnivNodes` in `Ix/Cli/CheckLeanCmd.lean`) and the
@@ -3225,6 +3352,14 @@ def serEnvWithCircuitMeta (env : Env) (circuitMeta? : Option CircuitMeta) :
   match (Env.putEnv env (some tasks) circuitMeta?).run.run (ByteArray.emptyWithCapacity cap) with
   | (.ok _, bytes) => .ok bytes
   | (.error e, _) => .error e
+
+/-- Stream an Env (with optional unhashed §7 circuit-metadata section) directly
+    to `handle`, returning the number of bytes written. Produces the exact wire
+    bytes of `serEnvWithCircuitMeta`. -/
+def writeEnvWithCircuitMeta (handle : IO.FS.Handle) (env : Env)
+    (circuitMeta? : Option CircuitMeta := none) (workers : Nat := 16) :
+    IO (Except String Nat) :=
+  Env.writeEnvWithCircuitMeta handle env circuitMeta? workers
 
 /-- Serialize an Env to bytes. Fails when the env is not
     self-contained: §3 hints and §5 named entries are index-keyed on

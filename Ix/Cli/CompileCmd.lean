@@ -308,16 +308,68 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       | .error e => .error s!"circuit metadata export failed: {e}"
       | .ok cm? => .ok cm?
     else .ok none
+  let canonWorkers := match p.flag? "canon-workers" with
+    | some f => max 1 (f.as! Nat)
+    | none => workers
+  let installWorkers := match p.flag? "install-workers" with
+    | some f => max 1 (f.as! Nat)
+    | none => workers
   let (out, finalization) ← match ← Ix.CompileM.compileAndFinalize leanEnv constList workers
       allowPartial log (strip := strip) (prefetch := wholeEnv)
       (modeCheck := fun ixe => Ix.ModeCheck.checkArtifact ixe settings.limits unfoldings)
-      (limits := settings.limits) (circuitMeta := circuitMetaCb) with
+      (limits := settings.limits) (circuitMeta := circuitMetaCb)
+      (canonWorkers := canonWorkers) (installWorkers := installWorkers)
+      (outPath? := some (FilePath.mk outPath)) with
     | .ok r => pure r
     | .error e =>
       match ← decline e with
       | some code => return code
       | none => throw (IO.userError s!"compile refused: {e}")
   let status := statusOf out.env out.failures.toMap
+  let finishWritten (artifact : Ixon.Env) (writtenSize : Nat) : IO Ix.CompileM.CompileEnvStatus := do
+    if out.annotated then
+      IO.println "[compile] mode checking: accepted by IxCK.Resource.check (ModeSafe for the reference evaluator only)"
+    let nameToRawAddr : Std.HashMap Lean.Name Address :=
+      if hasCircuitAttrs || wantCircuitSchedule || wantCircuitGuesses then
+        buildNameToRawAddr out.env
+      else {}
+    if hasCircuitAttrs then
+      if let .ok (some cm) := Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv
+          nameToRawAddr (includeNames := !strictAnon) then
+        IO.println s!"[compile] circuit-meta: embedded §7 binary metadata ({cm.byAddress.size} fn schedule(s), {cm.guesses.size} guess(es))"
+    let nameToAddr : Std.HashMap Lean.Name String :=
+      if wantCircuitSchedule || wantCircuitGuesses then
+        nameToRawAddr.fold (init := {}) fun m k addr =>
+          m.insert k (toString addr)
+      else {}
+    if let some schedPath := (p.flag? "circuit-schedule-out").map (·.as! String) then
+      let schedJson ← match Ix.Compile.CircuitContract.exportScheduleJsonChecked leanEnv nameToAddr with
+        | .ok j => pure j
+        | .error e => throw (IO.userError s!"circuit-schedule export failed: {e}")
+      IO.FS.writeFile schedPath (schedJson.pretty ++ "\n")
+    if let some guessesPath := (p.flag? "circuit-guesses-out").map (·.as! String) then
+      let guessRoots : List Lean.Name :=
+        if !constsSeeds.isEmpty then
+          roots.reverse
+        else
+          let lookupEnv := leanEnv.setExporting false
+          let defRoots := roots.filter fun n =>
+            (unitAuxOwner? leanEnv.constants n).isNone &&
+            match lookupEnv.find? n with
+            | some (.defnInfo d) => d.safety == .safe
+            | _ => false
+          let chosen := if defRoots.isEmpty then roots else defRoots
+          (chosen.toArray.qsort fun a b => a.toString < b.toString).toList
+      let guessesJson ← match Ix.Compile.CircuitContract.emitK1HintsWithGuessesJson
+          leanEnv nameToAddr guessRoots pathStr with
+        | .ok j => pure j
+        | .error e => throw (IO.userError s!"circuit-guesses export failed: {e}")
+      IO.FS.writeFile guessesPath (guessesJson.pretty ++ "\n")
+    pure { status with
+      bytes := writtenSize.toUInt64
+      named := artifact.named.size.toUInt64
+      uniqueAnon := artifact.consts.size.toUInt64
+      root := rootOf artifact }
   let status ← match finalization with
     | .refused => pure status
     | .failed e =>
@@ -325,50 +377,10 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       | some code => return code
       | none => throw (IO.userError e)
     | .done artifact bytes =>
-      if out.annotated then
-        IO.println "[compile] mode checking: accepted by IxCK.Resource.check (ModeSafe for the reference evaluator only)"
-      let nameToRawAddr : Std.HashMap Lean.Name Address :=
-        if hasCircuitAttrs || wantCircuitSchedule || wantCircuitGuesses then
-          buildNameToRawAddr out.env
-        else {}
-      if hasCircuitAttrs then
-        if let .ok (some cm) := Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv
-            nameToRawAddr (includeNames := !strictAnon) then
-          IO.println s!"[compile] circuit-meta: embedded §7 binary metadata ({cm.byAddress.size} fn schedule(s), {cm.guesses.size} guess(es))"
       Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) bytes
-      let nameToAddr : Std.HashMap Lean.Name String :=
-        if wantCircuitSchedule || wantCircuitGuesses then
-          nameToRawAddr.fold (init := {}) fun m k addr =>
-            m.insert k (toString addr)
-        else {}
-      if let some schedPath := (p.flag? "circuit-schedule-out").map (·.as! String) then
-        let schedJson ← match Ix.Compile.CircuitContract.exportScheduleJsonChecked leanEnv nameToAddr with
-          | .ok j => pure j
-          | .error e => throw (IO.userError s!"circuit-schedule export failed: {e}")
-        IO.FS.writeFile schedPath (schedJson.pretty ++ "\n")
-      if let some guessesPath := (p.flag? "circuit-guesses-out").map (·.as! String) then
-        let guessRoots : List Lean.Name :=
-          if !constsSeeds.isEmpty then
-            roots.reverse
-          else
-            let lookupEnv := leanEnv.setExporting false
-            let defRoots := roots.filter fun n =>
-              (unitAuxOwner? leanEnv.constants n).isNone &&
-              match lookupEnv.find? n with
-              | some (.defnInfo d) => d.safety == .safe
-              | _ => false
-            let chosen := if defRoots.isEmpty then roots else defRoots
-            (chosen.toArray.qsort fun a b => a.toString < b.toString).toList
-        let guessesJson ← match Ix.Compile.CircuitContract.emitK1HintsWithGuessesJson
-            leanEnv nameToAddr guessRoots pathStr with
-          | .ok j => pure j
-          | .error e => throw (IO.userError s!"circuit-guesses export failed: {e}")
-        IO.FS.writeFile guessesPath (guessesJson.pretty ++ "\n")
-      pure { status with
-        bytes := bytes.size.toUInt64
-        named := artifact.named.size.toUInt64
-        uniqueAnon := artifact.consts.size.toUInt64
-        root := rootOf artifact }
+      finishWritten artifact bytes.size
+    | .written artifact writtenBytes =>
+      finishWritten artifact writtenBytes
   let size := status.bytes.toNat
   let elapsed := (← IO.monoMsNow) - start
 
@@ -495,6 +507,8 @@ def compileCmd : Cli.Cmd :=
       "no-equations" ;         "Realize no unfolding theorem and add no word equation."
       "word-equations" ;       "Include stored fixed-width word operation equations (default ON whenever equations are enabled)."
       "no-word-equations" ;    "Keep unfolding theorems but add no word equation."
+      "canon-workers"        : Nat;    "Chunk/worker count for canonicalization (default: --workers). Lower values preserve more DAG sharing."
+      "install-workers"      : Nat;    "Worker count for KernelAnnotate phase A (default: --workers)."
       "circuit-schedule-out" : String; "Path for the address-keyed CircuitSchedule sidecar JSON (`ixcc/circuit-schedule/1`)."
       "circuit-guesses-out"  : String; "Path for the address-keyed Tier-2 guess hints sidecar JSON (`ixcc/k1-equations/1`)."
 
