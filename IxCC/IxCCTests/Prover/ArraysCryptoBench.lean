@@ -8,7 +8,7 @@ import IxCCTests.Prover.BenchAndCt
 
 Measures real pure-Lean `IxMP.Crypto.Blake2b512` (128-byte single-block Merkle compression +
 64-byte keyed CSPRNG salt derivation + witness masking) on `john@44.223.49.240` and emits a
-canonical 101-byte **`E9 10 [0x01, 0x00]`** binary `.ixon` report (`BenchReport`, zero JSON).
+canonical 102-byte **`E9 10 [0x00, 0x06]`** binary `.ixon` report (`BenchReport`, zero JSON).
 -/
 
 set_option autoImplicit false

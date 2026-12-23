@@ -24,6 +24,7 @@ public import Ix.Cli.ConstsFile
 public import Ix.Cli.NameResolve
 public import Ix.Cli.Options
 public import Ix.Cli.VerifyCmd
+public import Ix.Diagnostics.Report
 public import Ix.TagRegistry
 
 set_option autoImplicit false
@@ -114,12 +115,13 @@ private def loadIxe (path : String) : IO Ixon.LazyEnvParts := do
   | .ok parts => pure parts
   | .error e => throw <| IO.userError s!"failed to deserialize {path}: {e}"
 
-/-! ## Canonical Binary `IxON` (`E9 0F`) `MarginTable` Codec (Zero JSON) -/
+/-! ## Canonical Binary `IxON` (`E9 0F 00 06 03`) `MarginTable` Codec (Zero JSON) -/
 
-/-- Sub-tag byte inside `0xE9 0x0F 0x01 0x00` identifying a `MarginTable` payload. -/
-def marginTableMsgTag : UInt8 := 0x4D -- 'M'
+/-- Mandatory byte-4 `ToolReportKind.marginReport` tag inside `0xE9 0x0F 0x00 0x06`
+identifying a `MarginTable` payload (replaces legacy colliding `'M' = 0x4D`). -/
+def marginTableMsgTag : UInt8 := Ix.Diagnostics.ToolReportKind.marginReport.toTag -- 0x03
 
-/-- Encode a `MarginTable` as canonical binary `IxON` (`[0xE9, 0x0F, 0x01, 0x00, 0x4D]`). -/
+/-- Encode a `MarginTable` as canonical binary `IxON` (`[0xE9, 0x0F, 0x00, 0x06, 0x03]`). -/
 def encodeMarginTableIxon (table : MarginTable) : ByteArray :=
   let hdr := Ix.TagRegistry.encodeHeader .toolReport Ix.IxVersion.current
   let body := Ixon.runPut do
@@ -139,19 +141,21 @@ def encodeMarginTableIxon (table : MarginTable) : ByteArray :=
         Ixon.putBytes bs
   hdr ++ body
 
-/-- Decode and strictly validate a canonical binary `IxON` `E9 0F` `MarginTable`,
+/-- Decode and strictly validate a canonical binary `IxON` `E9 0F 00 06 03` `MarginTable`,
 recomputing its canonical Merkle root via `MarginTable.build` so tampered roots,
-unsorted/duplicate entries, invalid versions, and trailing bytes fail closed. -/
+wrong byte-4 `ToolReportKind` tags (incl. legacy `0x4D` and `0x52`), unsorted/duplicate
+entries, invalid versions, and trailing bytes fail closed. -/
 def decodeMarginTableIxon (bytes : ByteArray) : Except String MarginTable := do
   if bytes.size < 5 then
     throw "MarginTable: truncated E9 0F header"
-  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false) (maxMinor? := some 0) with
+  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false)
+      (maxMinor? := some Ix.IxVersion.current.minor) with
   | .error e => throw s!"MarginTable: invalid E9 0F header: {repr e}"
   | .ok h =>
     if h.tag != .toolReport then
       throw s!"MarginTable: expected ToolReport E9 0F, got {repr h.tag}"
     if bytes[4]! != marginTableMsgTag then
-      throw s!"MarginTable: expected sub-tag 0x4D, got {bytes[4]!}"
+      throw s!"MarginTable: expected ToolReportKind.marginReport (0x03), got {bytes[4]!}"
     let payload := bytes.extract 5 bytes.size
     let (ver, claimedRoot, proof?, entries) ← Ixon.runGetExact (do
       let ver ← Ixon.getU8
@@ -180,6 +184,12 @@ def decodeMarginTableIxon (bytes : ByteArray) : Except String MarginTable := do
     if rebuilt.root != claimedRoot then
       throw s!"MarginTable: root mismatch (claimed {claimedRoot}, computed {rebuilt.root})"
     return rebuilt
+
+-- Compile-time byte-4 discriminator invariant (cross-variant decoder tests live in `Tests/Ix/Margin.lean` and `Tests/Ix/ToolReportTests.lean`).
+example : marginTableMsgTag = 0x03 := Ix.Diagnostics.ToolReportKind.toTag_marginReport
+example : marginTableMsgTag ≠ 0x4D := by
+  rw [show marginTableMsgTag = 0x03 from Ix.Diagnostics.ToolReportKind.toTag_marginReport]
+  decide
 
 private def loadTableFile (path : String) : IO MarginTable := do
   let bytes ← IO.FS.readBinFile path

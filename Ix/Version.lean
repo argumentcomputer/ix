@@ -1,13 +1,12 @@
 /-
-  Ix 1.0 Unified Wire Version (`IxVersion = [major, minor]`).
+  Ix 0.6.0 "Bourbaki" Wire Version (`IxVersion = [major, minor]`).
 
-  Layer 2 of the three-layer versioning architecture:
-  - `patch` (`1.0.x`) is strictly off-wire and 100% hash-preserving.
-  - `minor` (`0x00..`) bumps only when wire framing or newly added object/suite
-    schemas change newly emitted hashes; Layer 1 RFC 7693 `personal` tags omit
-    `minor`, so unchanged canonical objects keep bit-identical 64-byte digests.
-  - `major` (`0x01`) is the hard cryptographic epoch mandating 64-byte
-    `BLAKE2b-512` `B2M16` addresses and the unified 4-bank `Ix.TagRegistry`.
+  Standard SemVer policy:
+  - During `0.x` (`major = 0x00`), each `0.minor` (`0.5`, `0.6`, `0.7`, ...)
+    is its own breaking epoch (allowed to change `IxON`, `Address`, and verifier
+    keys); `0.minor.patch` (`0.6.x`) is strictly off-wire and non-breaking.
+  - Starting at `1.0` (`major >= 0x01`, reserved until production-ready),
+    `major` is the breaking epoch and `minor <= maxSupported` is backward-compatible.
   - `0xFF.*` is permanently reserved for local dev/experimental branches and is
     rejected fail-closed by production policies.
 -/
@@ -20,7 +19,7 @@ set_option autoImplicit false
 
 namespace Ix
 
-/-- Outer 2-byte `Ix 1.0` wire version `[major, minor]`. -/
+/-- Outer 2-byte `Ix` wire version `[major, minor]`. -/
 structure IxVersion where
   major : UInt8
   minor : UInt8
@@ -28,14 +27,23 @@ structure IxVersion where
 
 namespace IxVersion
 
-/-- Production `Ix 1.0` major epoch byte. -/
+/-- Current production major epoch byte (`0x00` during `0.x`). -/
+def MAJOR_CURRENT : UInt8 := 0x00
+
+/-- Current production minor version byte (`0x06` for `Ix 0.6.0` "Bourbaki"). -/
+def MINOR_CURRENT : UInt8 := 0x06
+
+/-- Release codename for the current wire version. -/
+def CODENAME : String := "Bourbaki"
+
+/-- Future `Ix 1.0` major epoch byte (reserved until production-ready). -/
 def MAJOR_V1 : UInt8 := 0x01
 
 /-- Reserved major byte prefix (`0xFF.*`) for local dev / experimental objects. -/
 def MAJOR_DEV : UInt8 := 0xFF
 
-/-- Current canonical `Ix 1.0` wire version (`[0x01, 0x00]`). -/
-def current : IxVersion := ⟨0x01, 0x00⟩
+/-- Current canonical `Ix 0.6.0` ("Bourbaki") wire version (`[0x00, 0x06]`). -/
+def current : IxVersion := ⟨MAJOR_CURRENT, MINOR_CURRENT⟩
 
 /-- Byte length of an encoded `IxVersion`. -/
 def wireSize : Nat := 2
@@ -55,7 +63,7 @@ def toMessage : VersionError → String
   | .devVersionRejected v =>
     s!"IxVersion: dev/experimental version [{v.major}, {v.minor}] (0xFF.*) rejected in production"
   | .unsupportedMajor v =>
-    s!"IxVersion: unsupported major epoch {v.major} (expected {MAJOR_V1})"
+    s!"IxVersion: unsupported major epoch {v.major} (expected {MAJOR_CURRENT})"
   | .unsupportedMinor v maxMinor =>
     s!"IxVersion: unsupported minor version {v.minor} (max supported {maxMinor})"
   | .versionMismatch expected actual =>
@@ -80,22 +88,31 @@ def ofBytesAt? (bytes : ByteArray) (offset : Nat := 0) : Except VersionError IxV
 @[inline] def isDev (v : IxVersion) : Bool :=
   v.major == MAJOR_DEV
 
-/-- Validate that `v` belongs to the production `0x01.*` epoch, failing closed
-on `0xFF.*` dev versions and any major epoch other than `0x01`. -/
+/-- Validate that `v` matches the current production SemVer epoch, failing closed
+on `0xFF.*` dev versions, wrong major epochs (`0x01.*`, `0x02.*`, legacy `0x04.*`),
+and (during `0.x`) any minor other than `MINOR_CURRENT` (`0x05`, `0x07`, ...). -/
 def validateProduction (v : IxVersion) : Except VersionError IxVersion :=
   if v.major == MAJOR_DEV then
     .error (.devVersionRejected v)
-  else if v.major != MAJOR_V1 then
+  else if v.major != MAJOR_CURRENT then
     .error (.unsupportedMajor v)
+  else if MAJOR_CURRENT == 0x00 && v.minor != MINOR_CURRENT then
+    .error (.versionMismatch current v)
   else
     .ok v
 
-/-- Validate `v` belongs to `0x01.*` and does not exceed `maxMinor`. -/
+/-- Validate `v` belongs to `MAJOR_CURRENT.*`, satisfies `v.minor ≤ maxMinor`,
+and (during `0.x`) rejects older minor epochs (`v.minor < MINOR_CURRENT`). -/
 def validateSupported (v : IxVersion) (maxMinor : UInt8 := current.minor) :
-    Except VersionError IxVersion := do
-  let v ← validateProduction v
-  if v.minor > maxMinor then
+    Except VersionError IxVersion :=
+  if v.major == MAJOR_DEV then
+    .error (.devVersionRejected v)
+  else if v.major != MAJOR_CURRENT then
+    .error (.unsupportedMajor v)
+  else if v.minor > maxMinor then
     .error (.unsupportedMinor v maxMinor)
+  else if MAJOR_CURRENT == 0x00 && v.minor < MINOR_CURRENT then
+    .error (.versionMismatch current v)
   else
     .ok v
 
@@ -111,17 +128,21 @@ def validateExact (v : IxVersion) (expected : IxVersion := current) :
   else
     .error (.versionMismatch expected v)
 
-/-- True iff transitioning from `fromVer` to `toVer` is a valid non-breaking
-`minor` bump within the `0x01` epoch (hash-preserving for unchanged objects
-because Layer 1 RFC 7693 `personal` tags omit `minor`). -/
+/-- Alpha-stage wire compatibility (`0.x`): strict exact-match only
+(`fromVer == toVer` and non-dev `0xFF.*`). Post-`1.0` cross-version compatibility
+rules are deferred until `1.0`. -/
+@[inline] def isCompatibleSemver (fromVer toVer : IxVersion) : Bool :=
+  !fromVer.isDev && fromVer == toVer
+
+/-- Alias for `isCompatibleSemver` (exact-match only during `0.x` alpha). -/
 @[inline] def isCompatibleMinorBump (fromVer toVer : IxVersion) : Bool :=
-  fromVer.major == MAJOR_V1 && toVer.major == MAJOR_V1 && fromVer.minor ≤ toVer.minor
+  isCompatibleSemver fromVer toVer
 
 /-! ## Core Version Properties (Pure Total Proofs) -/
 
-theorem current_is_v1_0 : current = ⟨0x01, 0x00⟩ := rfl
+theorem current_is_v0_6 : current = ⟨0x00, 0x06⟩ := rfl
 
-theorem current_toBytes : current.toBytes.data.toList = [0x01, 0x00] := by
+theorem current_toBytes : current.toBytes.data.toList = [0x00, 0x06] := by
   decide
 
 theorem current_valid_production : validateProduction current = .ok current := by
@@ -131,13 +152,13 @@ theorem dev_always_rejected (m : UInt8) :
     validateProduction ⟨0xFF, m⟩ = .error (.devVersionRejected ⟨0xFF, m⟩) := by
   simp [validateProduction, MAJOR_DEV]
 
-theorem unsupported_major_rejected (maj min : UInt8) (hdev : maj ≠ 0xFF) (hv1 : maj ≠ 0x01) :
+theorem unsupported_major_rejected (maj min : UInt8) (hdev : maj ≠ 0xFF) (hcur : maj ≠ 0x00) :
     validateProduction ⟨maj, min⟩ = .error (.unsupportedMajor ⟨maj, min⟩) := by
-  simp [validateProduction, MAJOR_DEV, MAJOR_V1, hdev, hv1]
+  simp [validateProduction, MAJOR_DEV, MAJOR_CURRENT, hdev, hcur]
 
-theorem minor_bump_valid_production (m : UInt8) :
-    validateProduction ⟨0x01, m⟩ = .ok ⟨0x01, m⟩ := by
-  simp [validateProduction, MAJOR_DEV, MAJOR_V1]
+theorem zero_x_minor_mismatch_rejected (m : UInt8) (hm : m ≠ 0x06) :
+    validateProduction ⟨0x00, m⟩ = .error (.versionMismatch current ⟨0x00, m⟩) := by
+  simp [validateProduction, MAJOR_DEV, MAJOR_CURRENT, MINOR_CURRENT, hm]
 
 theorem toBytes_size (v : IxVersion) : v.toBytes.size = 2 := by
   simp [toBytes, ByteArray.size_push, ByteArray.emptyWithCapacity, ByteArray.empty]

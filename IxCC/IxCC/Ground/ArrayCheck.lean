@@ -840,7 +840,7 @@ def arrayAuxOfEnv? (env : KEnv) (keyAt : Ixon.Address → Option KKey) : Option 
   let kConcat ← key pins.listConcat
   let kDropLast ← key pins.listDropLast
   let kSet ← key pins.listSet
-  let kGetD ← key pins.listGetD
+  let kGetD ← key pins.listGetD <|> key IxCC.Src.Table.ArrayPins.v437.listGetD
   let listRec ← (env.consts.find? fun ci =>
     match ci with
     | .recInfo _ 4 4 [r0, _] => r0.ctor == listNilName

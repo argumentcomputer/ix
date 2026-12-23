@@ -33,7 +33,7 @@ pub enum B2m16Error {
   OutboardTruncated { needed: usize, actual: usize },
   /// Tag prefix is not `[0xE9, 0x08]`.
   WrongTag([u8; 2]),
-  /// Version check failed (`0xFF.*` dev, non-`0x01` major, or future minor).
+  /// Version check failed (`0xFF.*` dev, unsupported major, or `0.x`/future minor mismatch).
   Version(VersionError),
   /// Outboard byte size does not match `12 + (chunk_count(byte_len) - 1) * 128`.
   OutboardLengthMismatch { expected: usize, actual: usize },

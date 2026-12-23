@@ -40,14 +40,16 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Target.VerifyOnly.admitClosure_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Target.VerifyOnly.admitClosure_sound
 
-/-- info: 'IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved
+/-- info: 'IxCC.Recheck.BinaryCert.recheckBodyV1_ct_verified_preserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.BinaryCert.recheckBodyV1_ct_verified_preserved
 
-/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent
+/-- info: 'IxCC.Recheck.BinaryCert.decodeRecheckBodyV1_records_consistent' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.BinaryCert.decodeRecheckBodyV1_records_consistent
 
-/-- info: 'IxCC.Recheck.BinaryCert.decode_encode_binaryCert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.BinaryCert.decode_encode_binaryCert
+/-- info: 'IxCC.Recheck.BinaryCert.decode_encode_recheckBodyV1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.BinaryCert.decode_encode_recheckBodyV1
 
 /-- info: 'IxCC.Recheck.BinaryCert.toCertBackHalf_rejects_mismatch' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.BinaryCert.toCertBackHalf_rejects_mismatch

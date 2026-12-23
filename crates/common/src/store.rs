@@ -15,7 +15,7 @@
 //! - `0xE9 0x02`: `.ixsp` slab index (`IxspSlabIndex`)
 //! - `0xE9 0x03`: Git pointer (`GitPointer`)
 //!
-//! Each header is followed by the 2-byte [`IxVersion`] (`[0x01, 0x00]`).
+//! Each header is followed by the 2-byte [`IxVersion`] (`[0x00, 0x06]`).
 
 use core::fmt;
 use std::fs;
@@ -85,7 +85,7 @@ pub enum StoreError {
     expected: StoreObjectKind,
     actual: StoreObjectKind,
   },
-  /// Version check failed (`0xFF.*` dev, non-`0x01` major, or future minor).
+  /// Version check failed (`0xFF.*` dev, unsupported major, or `0.x`/future minor mismatch).
   Version(VersionError),
   /// Stored bytes did not hash to the requested content address.
   DigestMismatch { expected: String, actual: String },
@@ -140,8 +140,8 @@ pub fn wrap_container(
 }
 
 /// Parse and validate an `E9 00..03` container header, returning
-/// `(kind, version, payload)`. Rejects `0xFF.*` dev versions, non-`0x01`
-/// majors, unknown kinds, and truncated inputs.
+/// `(kind, version, payload)`. Rejects `0xFF.*` dev versions, unsupported
+/// majors, `0.x` minor mismatches, unknown kinds, and truncated inputs.
 pub fn unwrap_container(
   bytes: &[u8],
   max_minor: Option<u8>,
@@ -267,7 +267,7 @@ impl DualStore {
     Self::publish(&path, bytes)
   }
 
-  /// Wrap `payload` in `[0xE9, kind, 0x01, 0x00]` and store it in `v10/`.
+  /// Wrap `payload` in `[0xE9, kind, 0x00, 0x06]` and store it in `v10/`.
   pub fn write_v10_container(
     &self,
     kind: StoreObjectKind,
@@ -391,8 +391,8 @@ mod tests {
     for kind in kinds {
       let payload = b"ixon-v10-payload";
       let framed = wrap_container(kind, IxVersion::CURRENT, payload);
-      assert_eq!(&framed[..4], &[0xE9, kind as u8, 0x01, 0x00]);
-      let (ver, got) = unwrap_container_kind(kind, &framed, Some(0)).unwrap();
+      assert_eq!(&framed[..4], &[0xE9, kind as u8, 0x00, 0x06]);
+      let (ver, got) = unwrap_container_kind(kind, &framed, Some(IxVersion::MINOR_CURRENT)).unwrap();
       assert_eq!(ver, IxVersion::CURRENT);
       assert_eq!(got, payload);
     }
@@ -414,12 +414,12 @@ mod tests {
     ));
     // Invalid tag rejected (e.g. legacy 0xE5).
     assert!(matches!(
-      unwrap_container(&[0xE5, 0x00, 0x01, 0x00], None),
+      unwrap_container(&[0xE5, 0x00, 0x00, 0x06], None),
       Err(StoreError::InvalidContainerTag([0xE5, 0x00]))
     ));
     // Truncated header rejected.
     assert_eq!(
-      unwrap_container(&[0xE9, 0x00, 0x01], None),
+      unwrap_container(&[0xE9, 0x00, 0x00], None),
       Err(StoreError::TruncatedHeader(3))
     );
   }
@@ -459,7 +459,7 @@ mod tests {
       .unwrap();
     assert!(store.path_v10(&v10_addr).starts_with(store.v10_dir()));
     let (ver, payload) = store
-      .read_v10_container(StoreObjectKind::IxeEnv, &v10_addr, Some(0))
+      .read_v10_container(StoreObjectKind::IxeEnv, &v10_addr, Some(IxVersion::MINOR_CURRENT))
       .unwrap();
     assert_eq!(ver, IxVersion::CURRENT);
     assert_eq!(payload, v05_bytes);

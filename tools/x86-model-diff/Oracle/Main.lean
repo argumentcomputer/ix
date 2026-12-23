@@ -9,7 +9,7 @@ Compares `IxCC.X86.Op.rows` (`Encode.encodeOp`, `Decode.decodeAt`,
 `ByteEval.execute`) against the quarantined vendored Apache-2.0 `x86-model`
 slice (`X86.decode`, `X86.encode`, `X86.Instr.dispatch`), prioritizing all 57
 unmapped Sail-x86 rows. Outputs a typed Lean `DiffReport`, canonical `IxON`
-(`[0xE9, 0x0F, 0x01, 0x00]`) binary file (when `--ixon <path>` is passed), and
+(`[0xE9, 0x0F, 0x00, 0x06]`) binary file (when `--ixon <path>` is passed), and
 human-readable text. ZERO JSON. -/
 
 namespace X86ModelDiff
@@ -959,5 +959,5 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeBinFile p encoded
   IO.println (X86ModelDiff.renderText report)
   IO.println ""
-  IO.println s!"IxON E9 0F 01 00 codec self-test passed ({(X86ModelDiff.Codec.encodeReport report).size} bytes)."
+  IO.println s!"IxON E9 0F 00 06 codec self-test passed ({(X86ModelDiff.Codec.encodeReport report).size} bytes)."
   return 0

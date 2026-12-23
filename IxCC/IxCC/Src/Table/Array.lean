@@ -125,6 +125,61 @@ def ArrayPins.fixed : ArrayPins where
   byteArrayGetBang := some 0x16c6c06a0543ca6bf9bf931fb72c5ec1b9cceafe81e83441533a05fa52f83fc6
   byteArraySetBang := some 0x9b309d7b0333eff77b955b0bd4bc26d8a71b7cf9dca98316ae124db5359e9ed7
 
+/-- Companion Lean `v4.37.1` content addresses for `Array`, `ByteArray`, `String`, and `List`.
+Keeps `ArrayPins.fixed` untouched for committed `v4.34.1` fixtures until Wave 5B's atomic refreeze. -/
+def ArrayPins.v437 : ArrayPins :=
+  { ArrayPins.fixed with
+    stringType := some 0xd9619a6766d475be6e1ccd9ad65660411c5e94f17aa38543ae2512ca8d53e272
+    stringOfByteArray := some 0x35e2f4b1e4fb2f61fe2b50a185980c10107b7c72b6718ab3d55a5fc19cc3553b
+    stringToByteArray := some 0xf43d98f99fb78493f4e3c61d2714f542a060e4637ea2e5157098208111eb287e
+    listGetD := some 0x7c00a2103f463892cff5c8f755cf5e2599a43b8f387faee9f05f94786870e4e1
+    arrayOps :=
+      [ (.mk,                0xc356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2),
+        (.emptyWithCapacity, 0xd27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450),
+        (.size,              0x981e548b7f36a9b6af5c5c5f257cb40b2999db0dc3ab103c242d1dc4dd877324),
+        (.getInternal,       0x82bc2b6a0b914596e5e67905c7c377bd65c0e15768a40b0a2abda21c479c1725),
+        (.getD,              0xd113ca74b10aed4d7341b432bfaf635c4cfbe6e498dd37ad351b0201e6d526e4),
+        (.set,               0xf394ca56cbb965b9cbc3b67eff5664be10b244d8a1c3caf7595f8f4dfdfb172d),
+        (.setIfInBounds,     0xaa0b0ec1ae462f3cf56f7d46307fbf6d78d45b7325f1272f2e4a300305c58ec3),
+        (.push,              0xb5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1),
+        (.pop,               0xd0a0c0846201ca3b44f228dc60964fdaecfde5553149dd72f15330779e6cddbe),
+        (.extract,           0xbe672ce5342d3c462670b43710cc941773f2d2d976609473e1851cace6c58ff9),
+        (.swap,              0xd048d648a302d2fd83238c3ffbd1abbcf0d09e20e0236f061b7253f275641d5b),
+        (.toLimbs,           0x00ddd744b95740c72e778e2189c7baf626cd5b055f6171dcdbd8c9c656574713),
+        (.ofLimbs,           0x1ccd6c726e75dcc90d6a7f57c6aa5cb17b5108f9f8e5736e7dfaa077de19387f) ]
+    byteArrayOps :=
+      [ (.emptyWithCapacity, 0x15d22788c97d2dba8589b1b22152c5bbdd4b6e9571d684677f65e851be0a16c6),
+        (.size,              0xbbae44fa0a44e824e6dc66bb671a62d8b9f893471978e831f7a0bfe3a6c3c1bb),
+        (.get,               0xa5e372f178b38320eb7b7f45cc4050c343127c7161c87b4de967023b0046fed1),
+        (.set,               0x6ae6e5aa2eebff6b292db228cba24b3604b333b78b55a4bb50d9a96b97c9267a),
+        (.push,              0x1470babb7696bcd82315672578fcf74412b3e539884e0b1b0ebb5250805a8c9e),
+        (.extract,           0xeb4218522b220986f65321ec2dd8821298e895ac1c53a8f9bad30555a258f6a6),
+        (.copySlice,         0xd89fc704cc51702867c48f40707e213fc37964a314e1c1a6411e03927ae46216) ]
+    stringOps :=
+      [ (.ofByteArray,       0x35e2f4b1e4fb2f61fe2b50a185980c10107b7c72b6718ab3d55a5fc19cc3553b),
+        (.toByteArray,       0xf43d98f99fb78493f4e3c61d2714f542a060e4637ea2e5157098208111eb287e),
+        (.utf8ByteSize,      0x8b9fe10d4c1db6bc6cbe23e43524e90d9e90163de96c5d1ecb624e43509811c0),
+        (.getUTF8Byte,       0x9c4d21f058392df77c4df053d689eb6384efe99fd21632b6d8e739e23da32b34),
+        (.push,              0x51096b3c51e8f1d25d00a826a7bbbd5e4a51f4fc94e4b7e94667283d777ddfde),
+        (.append,            0x807fb1cfd18815263994cdc7d5b2631ab7dfe1974ffc3bb3d89dfec3f1d39bb5) ]
+    arrayUset := some 0x88d54b9394058937b209899efc10d4e30295bf2e74a722ac12c957c2417d5436
+    arraySetBang := some 0x047efe90d38a34477b83017060debf075a6d1ed48bfd9f268466c1af072e1e7f
+    arraySwapIfInBounds := some 0xae36686fc67f667c96307972b783a2c5097379f477943cacb34b2069b9c4cf09
+    byteArrayUget := some 0x833f59ddfd71e50e647e11a59d43aba086846b4ce114d6eaf44d8c280dd17c3f
+    byteArrayUset := some 0x75664815ac8394eb4525ee20ee7e359cb6d1a78bf1828e3bfb67a1183abb9f8d
+    byteArrayGetBang := some 0x2dfde0fe705bb3789ba32d60a980ec9e52c041125543c70bf2def957f22faa3b
+    byteArraySetBang := some 0xd4ff422c7dc9cb2acadfed5d1c3bd75b36e83be3456fb7086f2bada23c9ffef5 }
+
+/-- Whether `p` binds Lean `v4.37.1` pins (vs `v4.34.1` `Pins.fixed`). -/
+def ArrayPins.isV437 (p : Program) : Bool :=
+  p.known.pins.decIsTrue == Pins.v437.decIsTrue ||
+  p.known.pins.decIsFalse == Pins.v437.decIsFalse ||
+  p.known.pins.wordOp? .w64 .ofNat == Pins.v437.wordOp? .w64 .ofNat
+
+/-- Select `ArrayPins.v437` when `p` binds Lean `v4.37.1` pins, otherwise `ArrayPins.fixed`. -/
+def ArrayPins.forProgram (p : Program) : ArrayPins :=
+  if ArrayPins.isV437 p then ArrayPins.v437 else ArrayPins.fixed
+
 def ArrayPins.arrayOp? (pins : ArrayPins) (op : ArrayOp) : Option Nat :=
   (pins.arrayOps.find? (·.1 == op)).map (·.2)
 

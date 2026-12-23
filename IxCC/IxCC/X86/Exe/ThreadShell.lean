@@ -45,12 +45,9 @@ across `N` OS threads (`1 ≤ N ≤ maxThreads`) under the C1/C2 shared-nothing 
        `X86.Driver.CanonicalOk` (`threadDriver_canonicalOk`, `certified_threadDriver_canonicalOk`),
        static AST syscall-block confinement (`threadShell_syscall_blocks_confined`), independent
        multi-phdr ELF & byte-decoder verification (`checkThreadFor_sound`, `Shell.Valid`), and
-       real x86-64 `ByteEval` machine-code simulation for `TB.joinSlot` (`blocks[29]`) and
-       `TB.reduceCombine` (`blocks[38]`).
+       real x86-64 `ByteEval` machine-code simulation for **all 78/78** shell blocks
+       (`all_78_blocks_byteEval_verified` in `IxCC/IxCC/X86/Exe/Thread/Proof.lean:4596`).
    - **Unproved TCB boundary (current):**
-     - Full `ByteEval` control-flow simulation of the remaining 76 shell blocks (startup
-       confinement, `argv` parsing, `clone` spawn loop, `workerRun` dispatch, `futex` join loop,
-       decimal rendering, and error reporting);
      - Concrete instantiation of `LocalThread.writeLocal`/`readLocal` from `X86.LinkedAt` plus
        the Linux kernel ELF loader (`fs/binfmt_elf.c`), `CLONE_CHILD_CLEARTID`/`futex`
        synchronization, and x86-TSO hardware memory model.

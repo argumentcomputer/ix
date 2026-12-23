@@ -1,7 +1,7 @@
 //! Edge, `J4`/`J5` width-wrap, `TagN(4)`, `BinaryCert` (`E9 09`), and
 //! `ArtifactPin` / `StarkShrinker` (`E9 12`) mutation kill-rate harness.
 //!
-//! Zero JSON: emits an optional canonical `IxON` `E9 0F 01 00` (`ToolReport` /
+//! Zero JSON: emits an optional canonical `IxON` `E9 0F 00 06` (`ToolReport` /
 //! `VerifyReport`) binary report matching `Ix.Diagnostics.Report` byte for byte.
 //! Set `IX_W2F_MUTATION_REPORT=<path.ixon>` to persist the report.
 
@@ -17,12 +17,12 @@ use ixon::tag_registry::{
 };
 
 // ---------------------------------------------------------------------------
-// Canonical `IxON` `E9 0F 01 00` (`VerifyReport`) encoder (zero JSON)
+// Canonical `IxON` `E9 0F 00 06` (`VerifyReport`) encoder (zero JSON)
 // ---------------------------------------------------------------------------
 
-const TOOL_REPORT_HEADER: [u8; 4] = [0xE9, 0x0F, 0x01, 0x00];
-const ARTIFACT_PIN_HEADER: [u8; 4] = [0xE9, 0x12, 0x01, 0x00];
-const BINARY_CERT_MAGIC: [u8; 4] = [0xE9, 0x09, 0x01, 0x00];
+const TOOL_REPORT_HEADER: [u8; 4] = [0xE9, 0x0F, 0x00, 0x06];
+const ARTIFACT_PIN_HEADER: [u8; 4] = [0xE9, 0x12, 0x00, 0x06];
+const BINARY_CERT_MAGIC: [u8; 4] = [0xE9, 0x09, 0x00, 0x06];
 const BINARY_CERT_HEADER_SIZE: usize = 20;
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -57,6 +57,7 @@ fn encode_verify_report(
 ) -> Vec<u8> {
   let mut buf = Vec::new();
   buf.extend_from_slice(&TOOL_REPORT_HEADER);
+  buf.push(0x00); // ToolReportKind::VerifyReport
   buf.push(outcome);
   buf.push(exit_code);
   put_str(&mut buf, tool);
@@ -455,17 +456,19 @@ fn w2f_mutation_kill_and_width_wrap_suite() {
     &[0xE0],
     &[0xE8, 0x01],
     &[0xE8, 0x06],
-    &[0xE8, 0x0C],
     &[0xE9],
-    &[0xE9, 0x09, 0x01],
+    &[0xE9, 0x09, 0x00],
     &[0xE9, 0x09, 0x00, 0x00],
+    &[0xE9, 0x09, 0x00, 0x05],
+    &[0xE9, 0x09, 0x00, 0x07],
+    &[0xE9, 0x09, 0x01, 0x00],
     &[0xE9, 0x09, 0x02, 0x00],
     &[0xE9, 0x0F, 0xFF, 0x00],
     &[0xE9, 0x12, 0x03, 0x00],
     &[0xEC, 0x00, 0x00],
     &[0xF6],
-    &[0xF9, 0x11, 0x01, 0x00], // LegacyAkitaCat1 banned in prod
-    &[0xF9, 0x23, 0x01, 0x00], // unallocated
+    &[0xF9, 0x11, 0x00, 0x06], // LegacyAkitaCat1 banned in prod
+    &[0xF9, 0x23, 0x00, 0x06], // unallocated
   ];
   for (i, hdr) in bad_headers.iter().enumerate() {
     record(format!("bad_header_{i}"), peek_header(hdr, false, None).is_err());
@@ -532,7 +535,7 @@ fn w2f_mutation_kill_and_width_wrap_suite() {
     record(format!("tagn_f{f}_max_ovf"), TagN::get(f, &mut max_slice).is_err());
   }
 
-  // 3. BinaryCert (E9 09 01 00) exhaustive single-bit flip mutation sweep.
+  // 3. BinaryCert (E9 09 00 06) exhaustive single-bit flip mutation sweep.
   let cert = encode_sample_binary_cert();
   assert!(decode_binary_cert(&cert).is_ok());
   for byte_idx in 0..cert.len() {
@@ -561,7 +564,7 @@ fn w2f_mutation_kill_and_width_wrap_suite() {
   bad_ct_flag[12..20].copy_from_slice(&h2.to_le_bytes());
   record("bcert_ct_mismatch".into(), decode_binary_cert(&bad_ct_flag).is_err());
 
-  // 4. ArtifactPin / StarkShrinker (E9 12 01 00) pin mutation sweep.
+  // 4. ArtifactPin / StarkShrinker (E9 12 00 06) pin mutation sweep.
   let pin = encode_sample_outer_meta();
   assert_eq!(pin.len(), 103);
   assert!(decode_outer_meta_pin(&pin).is_ok());
@@ -650,7 +653,7 @@ fn w2f_mutation_kill_and_width_wrap_suite() {
     kill_rate_bp % 100
   );
 
-  // Emit canonical IxON E9 0F 01 00 ToolReport if requested.
+  // Emit canonical IxON E9 0F 00 06 ToolReport if requested.
   let rate_str = format!("{}.{:02}%", kill_rate_bp / 100, kill_rate_bp % 100);
   let stmt = format!("killed={killed}; survived={survived}; total={total}; kill_rate={rate_str}");
   let diag_msg = format!("Rust mutation_kill suite: {killed}/{total} killed ({rate_str})");

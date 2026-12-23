@@ -192,12 +192,14 @@ theorem alias_of_other {c ind : CId} {sf : Bool} {lv cidx np nf : Nat} {ty : Src
   apply alias_self
   · intro d hdf e
     subst e
-    obtain ⟨sf', lv', D, np', nf', ty', hdd⟩ := wf.decIsFalse hdf
-    exact hne c _ _ _ _ _ _ _ (.inl hdf) hdd (by rw [hd] at hdd; cases hdd; rfl)
+    rcases wf.decIsFalse hdf with ⟨sf', lv', D, np', nf', ty', hdd⟩ | ⟨lv', ty', v', hdd⟩
+    · exact hne c _ _ _ _ _ _ _ (.inl hdf) hdd (by rw [hd] at hdd; cases hdd; rfl)
+    · rw [hd] at hdd; cases hdd
   · intro d hdt e
     subst e
-    obtain ⟨sf', lv', D, np', nf', ty', hdd⟩ := wf.decIsTrue hdt
-    exact hne c _ _ _ _ _ _ _ (.inr hdt) hdd (by rw [hd] at hdd; cases hdd; rfl)
+    rcases wf.decIsTrue hdt with ⟨sf', lv', D, np', nf', ty', hdd⟩ | ⟨lv', ty', v', hdd⟩
+    · exact hne c _ _ _ _ _ _ _ (.inr hdt) hdd (by rw [hd] at hdd; cases hdd; rfl)
+    · rw [hd] at hdd; cases hdd
 
 /-- A pinned `Bool` constructor, as SrcEval and Lam build it. -/
 theorem vr_bool {c : CId} (hc : S.I.known.boolFalse = some c ∨ S.I.known.boolTrue = some c) :

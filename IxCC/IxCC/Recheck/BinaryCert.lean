@@ -9,15 +9,14 @@ import IxCC.X86.Exe.Cert
 Compact, deterministic, linear-time binary encoding for `IxCC` back-half
 certificates compatible with per-function `Recheck.Split` checking.
 
-## Wire Format (`Ix 1.0`, `TagN(4)` `E9 09`)
+## Top-Level Wire Format (`Ix 1.0`, `TagN(4)` `E9 09`)
 
-Header (20 bytes):
-- `[0..2)`   : magic `0xE9 0x09` (`TagN(4)` binary certificate tag)
-- `[2..4)`   : `IxVersion` `0x01 0x00`
-- `[4..12)`  : `payloadLen : UInt64` (little-endian body byte length)
-- `[12..20)` : `payloadHash : UInt64` (little-endian FNV-1a 64-bit checksum of body)
+`UnifiedBinaryCertV1` is the sole top-level `E9 09 [0x00, 0x06]` wire format:
+the legacy 20-byte FNV-1a top-level header (which overlapped `decodeUnifiedV1`
+at `bytes[4] == 0x01`) is retired.
 
-Body (`payloadLen` bytes):
+`BinaryCert` (`encodeRecheckBodyV1` / `decodeRecheckBodyV1`) encodes the
+internal `PayloadKind.recheckCert` (`0x01`) `innerPayload`:
 - `targetClass : UInt8` (`0x00` = `"native"`, `0x01` = `"verify-only"`)
 - `ctVerified : Bool` (`0x00` / `0x01`)
 - `allowRbp : Bool` (`0x00` / `0x01`)
@@ -26,8 +25,9 @@ Body (`payloadLen` bytes):
 - `order` : `CompactNat`-prefixed layout order (`List (List Nat)`)
 
 Decoding is fail-closed on bad magic, unsupported version, truncated header or
-payload, trailing bytes, checksum mismatch, per-function length mismatch,
-non-canonical integer encoding, invalid tag bytes, or excessive slot counts.
+payload, trailing bytes, `B2M16` digest mismatch, invalid `FpContract`,
+per-function length mismatch, non-canonical integer encoding, invalid tag bytes,
+or excessive slot counts.
 -/
 
 set_option autoImplicit false
@@ -41,11 +41,8 @@ open IxCC.Lir (VReg)
 /-- `Ix 1.0` `TagN(4)` binary certificate magic prefix (`E9 09`). -/
 def magicTag4 : ByteArray := ByteArray.mk #[0xE9, 0x09]
 
-/-- Wire version bytes (`IxVersion = [0x01, 0x00]`). -/
-def ixVersion : ByteArray := ByteArray.mk #[0x01, 0x00]
-
-/-- Fixed binary header length: 2 magic + 2 version + 8 length + 8 checksum. -/
-def headerSize : Nat := 20
+/-- Wire version bytes (`IxVersion = [0x00, 0x06]`). -/
+def ixVersion : ByteArray := ByteArray.mk #[0x00, 0x06]
 
 /-- Exclusive upper bound for 64-bit unsigned wire integers. -/
 def u64Limit : Nat := 2 ^ 64
@@ -55,12 +52,6 @@ def maxAllocSlots : Nat := 4096
 
 /-- Maximum permitted stack frame size and byte offset in a frame layout (1 MiB). -/
 def maxFrameSize : Nat := 1048576
-
-/-- FNV-1a 64-bit offset basis. -/
-def fnvOffsetBasis : UInt64 := 0xcbf29ce484222325
-
-/-- FNV-1a 64-bit prime. -/
-def fnvPrime : UInt64 := 0x100000001b3
 
 /-! ## Certificate types -/
 
@@ -559,74 +550,25 @@ def getBody (bytes : ByteArray) (pos : Nat) : Except String (BinaryCert × Nat) 
   let (order, pos5) ← getListCompact (getListCompact getCompactNat) bytes pos4
   .ok ({ targetClass, ctVerified, allowRbp, functions, order }, pos5)
 
-/-! ## Deterministic FNV-1a 64-bit payload integrity checksum -/
+/-! ## Internal `PayloadKind.recheckCert` body encode / decode
 
-def fnv1aStep (h : UInt64) (b : UInt8) : UInt64 :=
-  (h ^^^ b.toUInt64) * fnvPrime
+The colliding top-level 20-byte FNV-1a `[0xE9, 0x09, 0x00, 0x06]` wrapper is
+retired; `UnifiedBinaryCertV1` is the sole top-level `E9 09 [0x00, 0x06]` wire
+format, carrying this body as `innerPayload` under `PayloadKind.recheckCert` (`0x01`). -/
 
-def fnv1aRangeGo (bytes : ByteArray) (idx : Nat) : Nat → UInt64 → UInt64
-  | 0, acc => acc
-  | n + 1, acc =>
-    let b := if h : idx < bytes.size then bytes.data[idx] else 0
-    fnv1aRangeGo bytes (idx + 1) n (fnv1aStep acc b)
+/-- Serialize a `BinaryCert` record body for `PayloadKind.recheckCert`'s `innerPayload`. -/
+def encodeRecheckBodyV1 (bc : BinaryCert) : ByteArray :=
+  putBody ByteArray.empty bc
 
-def fnv1aRange (bytes : ByteArray) (start len : Nat) : UInt64 :=
-  fnv1aRangeGo bytes start len fnvOffsetBasis
-
-def fnv1aList (xs : List UInt8) : UInt64 :=
-  xs.foldl fnv1aStep fnvOffsetBasis
-
-/-! ## Top-level encode / decode -/
-
-def specBinaryCert (bc : BinaryCert) : List UInt8 :=
-  let body := specBody bc
-  let hash := fnv1aList body
-  [0xE9, 0x09, 0x01, 0x00] ++ natToLEBytes 8 body.length ++ natToLEBytes 8 hash.toNat ++ body
-
-/-- Stream-encode a `BinaryCert` into an `E9 09` binary certificate byte array. -/
-def encodeBinaryCert (bc : BinaryCert) : ByteArray :=
-  let body := putBody ByteArray.empty bc
-  let hash := fnv1aRange body 0 body.size
-  let hdr := putU64LE (putNatLE 8 (appendBytes magicTag4 ixVersion) body.size) hash
-  appendBytes hdr body
-
-/-- Fail-closed linear-time decoder for `E9 09` binary certificates. -/
-def decodeBinaryCert (bytes : ByteArray) : Except String BinaryCert := do
-  if h0 : bytes.size < 2 then
-    .error "binary cert: truncated header"
+/-- Fail-closed linear-time decoder for `PayloadKind.recheckCert`'s inner `BinaryCert` body. -/
+def decodeRecheckBodyV1 (bytes : ByteArray) : Except String BinaryCert := do
+  let (bc, endPos) ← getBody bytes 0
+  if endPos != bytes.size then
+    .error "binary cert: unconsumed bytes inside recheck body"
+  else if !funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions then
+    .error "binary cert: inconsistent function record metadata"
   else
-    have h0' : 0 < bytes.size := by omega
-    have h1' : 1 < bytes.size := by omega
-    if bytes.data[0]'h0' != 0xE9 || bytes.data[1]'h1' != 0x09 then
-      .error "binary cert: bad magic (expected E9 09)"
-    else if h2 : bytes.size < 4 then
-      .error "binary cert: truncated version"
-    else
-      have h2' : 2 < bytes.size := by omega
-      have h3' : 3 < bytes.size := by omega
-      if bytes.data[2]'h2' != 0x01 || bytes.data[3]'h3' != 0x00 then
-        .error "binary cert: unsupported version (expected 01 00)"
-      else if bytes.size < headerSize then
-        .error "binary cert: truncated header"
-      else
-        let (payloadLen, pos1) ← getU64LE bytes 4
-        let (expectedHash, pos2) ← getU64LE bytes pos1
-        if bytes.size < headerSize + payloadLen.toNat then
-          .error "binary cert: truncated payload"
-        else if bytes.size > headerSize + payloadLen.toNat then
-          .error "binary cert: trailing bytes after payload"
-        else
-          let actualHash := fnv1aRange bytes headerSize payloadLen.toNat
-          if actualHash != expectedHash then
-            .error "binary cert: payload checksum mismatch"
-          else
-            let (bc, endPos) ← getBody bytes pos2
-            if endPos != headerSize + payloadLen.toNat then
-              .error "binary cert: unconsumed bytes inside payload"
-            else if !funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions then
-              .error "binary cert: inconsistent function record metadata"
-            else
-              .ok bc
+    .ok bc
 
 /-! ## Wire domain well-formedness -/
 
@@ -721,11 +663,11 @@ def validateBinaryCertCt (bc : BinaryCert) (arts : List CtArtifact) : Except Str
     .error "binary cert: ctVerified header set with no attested functions"
   validateFuncsCtAux arts bc.functions
 
-/-- Decode an `E9 09` `[0x01, 0x00]` binary certificate stream and validate every
+/-- Decode a `PayloadKind.recheckCert` inner `BinaryCert` body and validate every
 `ctVerified` function record against `X86.Ct.checkInvariants`. -/
-def decodeBinaryCertChecked (bytes : ByteArray) (arts : List CtArtifact) :
+def decodeRecheckBodyCheckedV1 (bytes : ByteArray) (arts : List CtArtifact) :
     Except String BinaryCert := do
-  let bc ← decodeBinaryCert bytes
+  let bc ← decodeRecheckBodyV1 bytes
   validateBinaryCertCt bc arts
   .ok bc
 
@@ -782,7 +724,7 @@ theorem validateBinaryCertCt_ok_implies_ct {bc : BinaryCert} {arts : List CtArti
     · intro r hr hct
       exact validateFuncCt_ok_implies_checkInvariants (validateFuncsCtAux_ok_forall hok r hr) hct
 
-/-! ## Unified `Ix 1.0` `E9 09` `[0x01, 0x00]` `B2M16` Certificate & Argument Envelope
+/-! ## Unified `Ix 0.6` `E9 09` `[0x00, 0x06]` `B2M16` Certificate & Argument Envelope
 
 Replaces non-cryptographic 64-bit FNV-1a with a 64-byte `B2M16` (`BLAKE2b-512`)
 body digest and adds an explicit 1-byte payload discriminator eliminating the
@@ -793,17 +735,20 @@ body digest and adds an explicit 1-byte payload discriminator eliminating the
 
 Header (exact 77 bytes):
 - `[0..2)`   : magic `0xE9 0x09`
-- `[2..4)`   : `IxVersion` `0x01 0x00`
+- `[2..4)`   : `IxVersion` `0x00 0x06`
 - `[4]`      : `PayloadKind` byte (`0x01` | `0x02` | `0x03`)
 - `[5..13)`  : `bodyLen : UInt64` (little-endian)
 - `[13..77)` : `bodyDigest : AddressV1` (exact 64-byte `B2M16` of `body`)
 
-Body (`bodyLen` bytes) binds the exact 5-tuple plus optional 64-byte `CommV1`
-(`0xE1`) private-source/witness commitment slot and length-prefixed payload:
+Body (`bodyLen` bytes) binds the exact 6-tuple (including `fpContract`) plus
+optional 64-byte `CommV1` (`0xE1`) private-source/witness commitment slot and
+length-prefixed payload (fixed prefix before `privateComm?` and `innerPayload`
+is 155 bytes):
 - `coreB2m16Root`       (64 B: `B2M16_root(zeroShdr(elf_core))`)
 - `publicPropertyClaim` (64 B: `B2M16` digest of public property claim)
 - `isaFeatureMask`      (8 B LE: Mode `0x04` ISA feature mask)
 - `ctVerified`          (1 B: `0x00` | `0x01`)
+- `fpContract`          (1 B: `0x00` = `noHwFp`, `0x01` = `ieeeRne1f80Det`, `>= 0x02` rejected)
 - `maxStackBytes`       (8 B LE)
 - `seccompEnabled`      (1 B: `0x00` | `0x01`)
 - `allowedSyscallMask`  (8 B LE)
@@ -811,18 +756,18 @@ Body (`bodyLen` bytes) binds the exact 5-tuple plus optional 64-byte `CommV1`
 - `innerPayload`        (`bodyLen` remaining: `u64_le len` ++ `len` bytes;
                          `F9 00` prefix enforced for `0x02`, `F9 02` for `0x03`).
 
-Legacy FNV-1a `encodeBinaryCert`/`decodeBinaryCert` remain intact above for
-backward compatibility with `IxCC.Recheck.Proof.BinaryCert` and
-`IxCC.Target.VerifyOnly`. -/
+This is the sole top-level `E9 09 [0x00, 0x06]` wire format; `BinaryCert`
+(`encodeRecheckBodyV1` / `decodeRecheckBodyV1`) lives strictly inside
+`PayloadKind.recheckCert`'s `innerPayload`. -/
 
-/-- Unified `E9 09` `[0x01, 0x00]` header size:
+/-- Unified `E9 09` `[0x00, 0x06]` header size:
 2 magic + 2 version + 1 kind + 8 length + 64 `B2M16` digest = 77 bytes. -/
 def unifiedHeaderSizeV1 : Nat := 77
 
 /-- `CommV1` wire tag (`Ix.TagRegistry` `0xE1`). -/
 def commV1TagByte : UInt8 := 0xE1
 
-/-- Discriminator for `E9 09` `[0x01, 0x00]` unified trailer payloads. -/
+/-- Discriminator for `E9 09` `[0x00, 0x06]` unified trailer payloads. -/
 inductive PayloadKind where
   | recheckCert
   | transparentPqArg
@@ -848,6 +793,51 @@ theorem PayloadKind.toUInt8_injective {a b : PayloadKind} (h : a.toUInt8 = b.toU
     a = b := by
   cases a <;> cases b <;> first | rfl | cases h
 
+/-- Floating-point determinism contract recorded in a `UnifiedPayloadV1` body.
+Values `>= 0x02` are reserved and rejected fail-closed by `decodeUnifiedBodyV1`. -/
+inductive FpContract where
+  /-- No hardware floating-point instructions permitted (`0x00`). -/
+  | noHwFp
+  /-- Deterministic IEEE-754 round-to-nearest-even with `MXCSR = 0x1F80` (`0x01`). -/
+  | ieeeRne1f80Det
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def FpContract.toUInt8 : FpContract → UInt8
+  | .noHwFp         => 0x00
+  | .ieeeRne1f80Det => 0x01
+
+def FpContract.ofUInt8? : UInt8 → Option FpContract
+  | 0x00 => some .noHwFp
+  | 0x01 => some .ieeeRne1f80Det
+  | _    => none
+
+theorem FpContract.ofUInt8?_toUInt8 (fc : FpContract) :
+    FpContract.ofUInt8? fc.toUInt8 = some fc := by
+  cases fc <;> rfl
+
+theorem FpContract.toUInt8_injective {a b : FpContract} (h : a.toUInt8 = b.toUInt8) :
+    a = b := by
+  cases a <;> cases b <;> first | rfl | cases h
+
+theorem FpContract.ofUInt8?_none_of_ge_two (b : UInt8) (h : b.toNat ≥ 2) :
+    FpContract.ofUInt8? b = none := by
+  unfold FpContract.ofUInt8?
+  split
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · rfl
+
+def specFpContract (fc : FpContract) : List UInt8 := [fc.toUInt8]
+
+def putFpContract (buf : ByteArray) (fc : FpContract) : ByteArray :=
+  buf.push fc.toUInt8
+
+def getFpContract (bytes : ByteArray) (pos : Nat) : Except String (FpContract × Nat) := do
+  let (b, pos') ← getU8 bytes pos
+  match FpContract.ofUInt8? b with
+  | some fc => .ok (fc, pos')
+  | none => .error "binary cert v1: invalid FpContract tag (must be 0x00 or 0x01)"
+
 /-- Runtime stack and seccomp syscall envelope bounds attested by a `v1.0` trailer. -/
 structure StackSeccompBounds where
   maxStackBytes : UInt64 := 0
@@ -855,7 +845,7 @@ structure StackSeccompBounds where
   allowedSyscallMask : UInt64 := 0
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Exact 5-tuple payload + optional `0xE1` `CommV1` private commitment + inner payload. -/
+/-- Exact 6-tuple payload + optional `0xE1` `CommV1` private commitment + inner payload. -/
 structure UnifiedPayloadV1 where
   /-- 64-byte `B2M16` root over `zeroShdr(elf_core)`. -/
   coreB2m16Root : Crypto.B2M16.AddressV1
@@ -865,6 +855,8 @@ structure UnifiedPayloadV1 where
   isaFeatureMask : UInt64 := 0
   /-- Constant-time / `DOIT` verification flag (`X86.Ct.checkInvariants`). -/
   ctVerified : Bool := false
+  /-- Floating-point determinism contract (`0x00` = no HW FP, `0x01` = IEEE RNE `MXCSR=0x1F80`). -/
+  fpContract : FpContract := .noHwFp
   /-- Runtime stack and seccomp bounds. -/
   bounds : StackSeccompBounds := {}
   /-- Optional 64-byte `CommV1` (`0xE1`) commitment digest to private source/witness. -/
@@ -873,7 +865,7 @@ structure UnifiedPayloadV1 where
   innerPayload : ByteArray := ByteArray.empty
   deriving BEq, DecidableEq, Inhabited
 
-/-- Complete unified `Ix 1.0` `E9 09` `[0x01, 0x00]` executable trailer certificate. -/
+/-- Complete unified `Ix 0.6` `E9 09` `[0x00, 0x06]` executable trailer certificate. -/
 structure UnifiedBinaryCertV1 where
   kind : PayloadKind
   payload : UnifiedPayloadV1
@@ -939,6 +931,7 @@ def encodeUnifiedBodyV1 (p : UnifiedPayloadV1) : ByteArray :=
   let buf := putAddressV1 buf p.publicPropertyClaim
   let buf := putU64LE buf p.isaFeatureMask
   let buf := putBool buf p.ctVerified
+  let buf := putFpContract buf p.fpContract
   let buf := putU64LE buf p.bounds.maxStackBytes
   let buf := putBool buf p.bounds.seccompEnabled
   let buf := putU64LE buf p.bounds.allowedSyscallMask
@@ -953,17 +946,18 @@ def decodeUnifiedBodyV1 (kind : PayloadKind) (body : ByteArray) :
   let (publicPropertyClaim, pos2) ← getAddressV1 body pos1
   let (isaFeatureMask, pos3) ← getU64LE body pos2
   let (ctVerified, pos4) ← getBool body pos3
-  let (maxStackBytes, pos5) ← getU64LE body pos4
-  let (seccompEnabled, pos6) ← getBool body pos5
-  let (allowedSyscallMask, pos7) ← getU64LE body pos6
-  let (privateComm?, pos8) ← getOptCommV1 body pos7
-  let (innerLen, pos9) ← getU64LE body pos8
-  if pos9 + innerLen.toNat > body.size then
+  let (fpContract, pos5) ← getFpContract body pos4
+  let (maxStackBytes, pos6) ← getU64LE body pos5
+  let (seccompEnabled, pos7) ← getBool body pos6
+  let (allowedSyscallMask, pos8) ← getU64LE body pos7
+  let (privateComm?, pos9) ← getOptCommV1 body pos8
+  let (innerLen, pos10) ← getU64LE body pos9
+  if pos10 + innerLen.toNat > body.size then
     .error "binary cert v1: truncated inner payload"
-  else if pos9 + innerLen.toNat < body.size then
+  else if pos10 + innerLen.toNat < body.size then
     .error "binary cert v1: trailing bytes after inner payload"
   else
-    let innerPayload := body.extract pos9 (pos9 + innerLen.toNat)
+    let innerPayload := body.extract pos10 (pos10 + innerLen.toNat)
     if !checkInnerPrefixV1 kind innerPayload then
       .error "binary cert v1: inner payload prefix disagrees with E9 09 discriminator"
     else
@@ -972,12 +966,13 @@ def decodeUnifiedBodyV1 (kind : PayloadKind) (body : ByteArray) :
         publicPropertyClaim
         isaFeatureMask
         ctVerified
+        fpContract
         bounds := { maxStackBytes, seccompEnabled, allowedSyscallMask }
         privateComm?
         innerPayload
       }
 
-/-- Encode a `UnifiedBinaryCertV1` with the 77-byte `E9 09 [0x01, 0x00] [kind] [len] [B2M16]` header. -/
+/-- Encode a `UnifiedBinaryCertV1` with the 77-byte `E9 09 [0x00, 0x06] [kind] [len] [B2M16]` header. -/
 def encodeUnifiedV1 (cert : UnifiedBinaryCertV1) : ByteArray :=
   let body := encodeUnifiedBodyV1 cert.payload
   let digest := Crypto.B2M16.AddressV1.b2m16Pure body
@@ -986,7 +981,7 @@ def encodeUnifiedV1 (cert : UnifiedBinaryCertV1) : ByteArray :=
   let hdr := appendBytes hdr1 digest.hash
   appendBytes hdr body
 
-/-- Fail-closed decoder for unified `Ix 1.0` `E9 09 [0x01, 0x00]` `B2M16` trailers. -/
+/-- Fail-closed decoder for unified `Ix 0.6` `E9 09 [0x00, 0x06]` `B2M16` trailers. -/
 def decodeUnifiedV1 (bytes : ByteArray) : Except String UnifiedBinaryCertV1 := do
   if h0 : bytes.size < 2 then
     .error "binary cert v1: truncated magic"
@@ -1000,8 +995,8 @@ def decodeUnifiedV1 (bytes : ByteArray) : Except String UnifiedBinaryCertV1 := d
     else
       have h2' : 2 < bytes.size := by omega
       have h3' : 3 < bytes.size := by omega
-      if bytes.data[2]'h2' != 0x01 || bytes.data[3]'h3' != 0x00 then
-        .error "binary cert v1: unsupported version (expected 01 00)"
+      if bytes.data[2]'h2' != 0x00 || bytes.data[3]'h3' != 0x06 then
+        .error "binary cert v1: unsupported version (expected 00 06)"
       else if h4 : bytes.size < 5 then
         .error "binary cert v1: truncated discriminator"
       else
@@ -1026,6 +1021,21 @@ def decodeUnifiedV1 (bytes : ByteArray) : Except String UnifiedBinaryCertV1 := d
               else
                 let payload ← decodeUnifiedBodyV1 kind body
                 .ok { kind, payload }
+
+/-- Decode a unified `E9 09 [0x00, 0x06]` `PayloadKind.recheckCert` (`0x01`) envelope,
+decode and validate its inner `BinaryCert` body against `X86.Ct.checkInvariants`, and
+reject any `ctVerified` mismatch between the outer envelope and inner body. -/
+def decodeUnifiedRecheckCheckedV1 (bytes : ByteArray) (arts : List CtArtifact) :
+    Except String (UnifiedBinaryCertV1 × BinaryCert) := do
+  let u ← decodeUnifiedV1 bytes
+  if u.kind != .recheckCert then
+    .error "binary cert v1: expected E9 09 kind 0x01 (recheckCert)"
+  else
+    let bc ← decodeRecheckBodyCheckedV1 u.payload.innerPayload arts
+    if u.payload.ctVerified != bc.ctVerified then
+      .error "binary cert v1: envelope ctVerified disagrees with inner recheck body"
+    else
+      .ok (u, bc)
 
 /-- Verify that `image[0..coreSz)` has zeroed ELF section-header pointer bytes,
 hashes under `B2M16` to `expectedCoreRoot`, and carries a strict `0xCC` (`int3`)
@@ -1110,7 +1120,7 @@ private def verifyArtsRxAndCt (image : ByteArray) (coreSz : Nat)
       fun e => s!"binary cert v1: function #{art.funId}: {e}"
     verifyArtsRxAndCt image coreSz programs rest
 
-/-- Decode a unified `E9 09` `[0x01, 0x00]` trailer, verify `B2M16(zeroShdr(elf_core))`
+/-- Decode a unified `E9 09` `[0x00, 0x06]` trailer, verify `B2M16(zeroShdr(elf_core))`
 and the strict `0xCC` RX page-tail sled, and when `ctVerified = true`, bind every
 `CtArtifact`'s `funId` coverage (duplicate-free, contiguous or matching `expectedFunIds?`)
 and exact `text` bytes directly against a non-writable RX `PT_LOAD` segment of
@@ -1131,7 +1141,7 @@ def verifyUnifiedCertAgainstElfV1 (image : ByteArray) (coreSz : Nat)
     verifyArtsRxAndCt image coreSz elfView.programs arts
   pure cert
 
-/-! ## Pure Proofs for Unified `E9 09` `[0x01, 0x00]` `B2M16` Trailers -/
+/-! ## Pure Proofs for Unified `E9 09` `[0x00, 0x06]` `B2M16` Trailers -/
 
 private theorem unified_u8_ofNat_lt {n : Nat} (h : n < 256) :
     (UInt8.ofNat n).toNat = n := by
@@ -1252,6 +1262,13 @@ private theorem unified_getBool_of_toList {bs : ByteArray} {b : Bool}
   · have h1 : bs.data.toList = xs ++ 0x01 :: ys := by simpa [specBool] using h
     unfold getBool; simp [unified_getU8_of_toList h1, bind, Except.bind]
 
+private theorem unified_getFpContract_of_toList {bs : ByteArray} {fc : FpContract}
+    {xs ys : List UInt8} (h : bs.data.toList = xs ++ specFpContract fc ++ ys) :
+    getFpContract bs xs.length = .ok (fc, xs.length + 1) := by
+  have h1 : bs.data.toList = xs ++ fc.toUInt8 :: ys := by simpa [specFpContract] using h
+  unfold getFpContract
+  simp [unified_getU8_of_toList h1, FpContract.ofUInt8?_toUInt8, bind, Except.bind]
+
 private theorem unified_getAddressV1_of_toList {bs : ByteArray} {a : Crypto.B2M16.AddressV1}
     {xs ys : List UInt8} (hsz : a.hash.size = 64)
     (h : bs.data.toList = xs ++ a.hash.data.toList ++ ys) :
@@ -1318,6 +1335,7 @@ theorem decodeUnifiedBodyV1_encodeUnifiedBodyV1 (c : UnifiedBinaryCertV1) (hwf :
   let lProp := p.publicPropertyClaim.hash.data.toList
   let lIsa := natToLEBytes 8 p.isaFeatureMask.toNat
   let lCt := specBool p.ctVerified
+  let lFp := specFpContract p.fpContract
   let lMax := natToLEBytes 8 p.bounds.maxStackBytes.toNat
   let lSec := specBool p.bounds.seccompEnabled
   let lMask := natToLEBytes 8 p.bounds.allowedSyscallMask.toNat
@@ -1325,43 +1343,48 @@ theorem decodeUnifiedBodyV1_encodeUnifiedBodyV1 (c : UnifiedBinaryCertV1) (hwf :
   let lLen := natToLEBytes 8 p.innerPayload.size
   let lInner := p.innerPayload.data.toList
   have hbody : (encodeUnifiedBodyV1 p).data.toList =
-      lCore ++ lProp ++ lIsa ++ lCt ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner := by
-    simp only [encodeUnifiedBodyV1, putAddressV1, putU64LE, putBool, specBool,
+      lCore ++ lProp ++ lIsa ++ lCt ++ lFp ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner := by
+    simp only [encodeUnifiedBodyV1, putAddressV1, putU64LE, putBool, putFpContract,
+      specBool, specFpContract,
       unified_putOptCommV1_toList, unified_appendBytes_toList, unified_putNatLE_toList,
-      lCore, lProp, lIsa, lCt, lMax, lSec, lMask, lComm, specOptCommV1, lLen, lInner,
+      lCore, lProp, lIsa, lCt, lFp, lMax, lSec, lMask, lComm, specOptCommV1, lLen, lInner,
       List.append_assoc, ByteArray.data_push, Array.toList_push, List.singleton_append]
-    cases p.ctVerified <;> cases p.bounds.seccompEnabled <;> simp
+    cases p.ctVerified <;> cases p.fpContract <;> cases p.bounds.seccompEnabled <;> simp
   have h1 := unified_getAddressV1_of_toList (a := p.coreB2m16Root) (xs := [])
-    (ys := lProp ++ lIsa ++ lCt ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner) hcore
+    (ys := lProp ++ lIsa ++ lCt ++ lFp ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner) hcore
     (by rw [hbody]; simp only [List.append_assoc, List.nil_append]; rfl)
   have h2 := unified_getAddressV1_of_toList (a := p.publicPropertyClaim) (xs := lCore)
-    (ys := lIsa ++ lCt ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner) hprop
+    (ys := lIsa ++ lCt ++ lFp ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner) hprop
     (by rw [hbody]; simp only [List.append_assoc]; rfl)
   have h3 := unified_getU64LE_of_toList (v := p.isaFeatureMask) (xs := lCore ++ lProp)
-    (ys := lCt ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner)
+    (ys := lCt ++ lFp ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner)
     (by rw [hbody]; simp only [List.append_assoc]; rfl)
   have h4 := unified_getBool_of_toList (b := p.ctVerified) (xs := lCore ++ lProp ++ lIsa)
+    (ys := lFp ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner)
+    (by rw [hbody]; simp only [List.append_assoc]; rfl)
+  have h5 := unified_getFpContract_of_toList (fc := p.fpContract) (xs := lCore ++ lProp ++ lIsa ++ lCt)
     (ys := lMax ++ lSec ++ lMask ++ lComm ++ lLen ++ lInner)
     (by rw [hbody]; simp only [List.append_assoc]; rfl)
-  have h5 := unified_getU64LE_of_toList (v := p.bounds.maxStackBytes) (xs := lCore ++ lProp ++ lIsa ++ lCt)
+  have h6 := unified_getU64LE_of_toList (v := p.bounds.maxStackBytes) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lFp)
     (ys := lSec ++ lMask ++ lComm ++ lLen ++ lInner)
     (by rw [hbody]; simp only [List.append_assoc]; rfl)
-  have h6 := unified_getBool_of_toList (b := p.bounds.seccompEnabled) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lMax)
+  have h7 := unified_getBool_of_toList (b := p.bounds.seccompEnabled) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lFp ++ lMax)
     (ys := lMask ++ lComm ++ lLen ++ lInner)
     (by rw [hbody]; simp only [List.append_assoc]; rfl)
-  have h7 := unified_getU64LE_of_toList (v := p.bounds.allowedSyscallMask) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lMax ++ lSec)
+  have h8 := unified_getU64LE_of_toList (v := p.bounds.allowedSyscallMask) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lFp ++ lMax ++ lSec)
     (ys := lComm ++ lLen ++ lInner)
     (by rw [hbody]; simp only [List.append_assoc]; rfl)
-  have h8 := unified_getOptCommV1_of_toList (oc := p.privateComm?) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lMax ++ lSec ++ lMask)
+  have h9 := unified_getOptCommV1_of_toList (oc := p.privateComm?) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lFp ++ lMax ++ lSec ++ lMask)
     (ys := lLen ++ lInner) hcomm
     (by rw [hbody]; simp only [List.append_assoc]; rfl)
-  have h9 := unified_getNatLE_of_toList (k := 8) (n := p.innerPayload.size) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lMax ++ lSec ++ lMask ++ lComm)
+  have h10 := unified_getNatLE_of_toList (k := 8) (n := p.innerPayload.size) (xs := lCore ++ lProp ++ lIsa ++ lCt ++ lFp ++ lMax ++ lSec ++ lMask ++ lComm)
     (ys := lInner)
     (by rw [hbody])
   have hlenCore : lCore.length = 64 := by rw [Array.length_toList]; exact hcore
   have hlenProp : lProp.length = 64 := by rw [Array.length_toList]; exact hprop
   have hlenIsa : lIsa.length = 8 := unified_natToLEBytes_len 8 _
   have hlenCt : lCt.length = 1 := by simp [lCt, specBool]
+  have hlenFp : lFp.length = 1 := by simp [lFp, specFpContract]
   have hlenMax : lMax.length = 8 := unified_natToLEBytes_len 8 _
   have hlenSec : lSec.length = 1 := by simp [lSec, specBool]
   have hlenMask : lMask.length = 8 := unified_natToLEBytes_len 8 _
@@ -1376,40 +1399,41 @@ theorem decodeUnifiedBodyV1_encodeUnifiedBodyV1 (c : UnifiedBinaryCertV1) (hwf :
     unified_le_roundtrip 8 p.innerPayload.size (by simpa [u64Limit] using hinnerLt)
   have hu64Round : (UInt64.ofNat p.innerPayload.size).toNat = p.innerPayload.size :=
     unified_u64_ofNat_lt hinnerLt
-  have hpos : (lCore ++ lProp ++ lIsa ++ lCt ++ lMax ++ lSec ++ lMask ++ lComm).length =
-      0 + 64 + 64 + 8 + 1 + 8 + 1 + 8 + lComm.length := by
-    simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenMax, hlenSec, hlenMask]
-  have hget9 : getU64LE (encodeUnifiedBodyV1 p)
-      (0 + 64 + 64 + 8 + 1 + 8 + 1 + 8 + lComm.length) =
+  have hpos : (lCore ++ lProp ++ lIsa ++ lCt ++ lFp ++ lMax ++ lSec ++ lMask ++ lComm).length =
+      0 + 64 + 64 + 8 + 1 + 1 + 8 + 1 + 8 + lComm.length := by
+    simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenFp, hlenMax, hlenSec, hlenMask]
+  have hget10 : getU64LE (encodeUnifiedBodyV1 p)
+      (0 + 64 + 64 + 8 + 1 + 1 + 8 + 1 + 8 + lComm.length) =
       .ok (UInt64.ofNat p.innerPayload.size,
-        (0 + 64 + 64 + 8 + 1 + 8 + 1 + 8 + lComm.length) + 8) := by
+        (0 + 64 + 64 + 8 + 1 + 1 + 8 + 1 + 8 + lComm.length) + 8) := by
     unfold getU64LE
-    rw [← hpos, h9, hlenRound]
+    rw [← hpos, h10, hlenRound]
     simp [bind, Except.bind]
-  have hpos9 : (lCore ++ lProp ++ lIsa ++ lCt ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen).length =
-      (0 + 64 + 64 + 8 + 1 + 8 + 1 + 8 + lComm.length) + 8 := by
+  have hpos10 : (lCore ++ lProp ++ lIsa ++ lCt ++ lFp ++ lMax ++ lSec ++ lMask ++ lComm ++ lLen).length =
+      (0 + 64 + 64 + 8 + 1 + 1 + 8 + 1 + 8 + lComm.length) + 8 := by
     rw [List.length_append, hpos, hlenLen]
   have hbodySz : (encodeUnifiedBodyV1 p).size =
-      ((0 + 64 + 64 + 8 + 1 + 8 + 1 + 8 + lComm.length) + 8) +
+      ((0 + 64 + 64 + 8 + 1 + 1 + 8 + 1 + 8 + lComm.length) + 8) +
         p.innerPayload.size := by
-    rw [ByteArray.size, ← Array.length_toList, hbody, List.length_append, hpos9]
+    rw [ByteArray.size, ← Array.length_toList, hbody, List.length_append, hpos10]
     have : lInner.length = p.innerPayload.size := Array.length_toList
     rw [this]
   have hext : (encodeUnifiedBodyV1 p).extract
-      ((0 + 64 + 64 + 8 + 1 + 8 + 1 + 8 + lComm.length) + 8)
-      (((0 + 64 + 64 + 8 + 1 + 8 + 1 + 8 + lComm.length) + 8) +
+      ((0 + 64 + 64 + 8 + 1 + 1 + 8 + 1 + 8 + lComm.length) + 8)
+      (((0 + 64 + 64 + 8 + 1 + 1 + 8 + 1 + 8 + lComm.length) + 8) +
         p.innerPayload.size) = p.innerPayload := by
-    rw [← hpos9]
+    rw [← hpos10]
     exact unified_extract_eq_of_toList (ys := []) (by simpa [List.append_assoc] using hbody)
   simp only [List.length_nil] at h1
   simp only [hlenCore] at h2
   simp only [List.length_append, hlenCore, hlenProp] at h3
   simp only [List.length_append, hlenCore, hlenProp, hlenIsa] at h4
   simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt] at h5
-  simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenMax] at h6
-  simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenMax, hlenSec] at h7
-  simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenMax, hlenSec, hlenMask] at h8
-  rw [Nat.zero_add] at hget9 hbodySz hext
+  simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenFp] at h6
+  simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenFp, hlenMax] at h7
+  simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenFp, hlenMax, hlenSec] at h8
+  simp only [List.length_append, hlenCore, hlenProp, hlenIsa, hlenCt, hlenFp, hlenMax, hlenSec, hlenMask] at h9
+  rw [Nat.zero_add] at hget10 hbodySz hext
   unfold decodeUnifiedBodyV1
   rw [h1]; dsimp only [bind, Except.bind]
   rw [h2]; dsimp only
@@ -1419,11 +1443,27 @@ theorem decodeUnifiedBodyV1_encodeUnifiedBodyV1 (c : UnifiedBinaryCertV1) (hwf :
   rw [h6]; dsimp only
   rw [h7]; dsimp only
   rw [h8]; dsimp only
-  rw [hget9]; dsimp only
+  rw [h9]; dsimp only
+  rw [hget10]; dsimp only
   rw [hu64Round, hbodySz, ite_eq_right (Nat.lt_irrefl _), ite_eq_right (Nat.lt_irrefl _), hext, hpref]
   rfl
 
-/-- **Lossless round-trip for unified `Ix 1.0` `E9 09` `[0x01, 0x00]` `B2M16` trailers.** -/
+/-- Fail-closed: `decodeUnifiedBodyV1` rejects any reserved/invalid `FpContract` byte (`>= 0x02`). -/
+theorem decodeUnifiedBodyV1_bad_fpContract (kind : PayloadKind) (body : ByteArray)
+    (core prop : Crypto.B2M16.AddressV1) (isa : UInt64) (ct : Bool)
+    (pos1 pos2 pos3 pos4 pos5 : Nat) (b : UInt8)
+    (h1 : getAddressV1 body 0 = .ok (core, pos1))
+    (h2 : getAddressV1 body pos1 = .ok (prop, pos2))
+    (h3 : getU64LE body pos2 = .ok (isa, pos3))
+    (h4 : getBool body pos3 = .ok (ct, pos4))
+    (h5 : getU8 body pos4 = .ok (b, pos5))
+    (hb : b.toNat ≥ 2) :
+    (decodeUnifiedBodyV1 kind body).isOk = false := by
+  unfold decodeUnifiedBodyV1
+  simp only [h1, h2, h3, h4, getFpContract, h5, FpContract.ofUInt8?_none_of_ge_two b hb,
+    bind, Except.bind, Except.isOk, Except.toBool]
+
+/-- **Lossless round-trip for unified `Ix 0.6` `E9 09` `[0x00, 0x06]` `B2M16` trailers.** -/
 theorem decodeUnifiedV1_encodeUnifiedV1 (c : UnifiedBinaryCertV1) (hwf : c.wf)
     (hbodyLt : (encodeUnifiedBodyV1 c.payload).size < u64Limit) :
     decodeUnifiedV1 (encodeUnifiedV1 c) = .ok c := by
@@ -1432,7 +1472,7 @@ theorem decodeUnifiedV1_encodeUnifiedV1 (c : UnifiedBinaryCertV1) (hwf : c.wf)
   have hdSz : digest.hash.size = 64 := Crypto.B2M16.AddressV1.b2m16Pure_size body
   have hdListLen : digest.hash.data.toList.length = 64 := by rw [Array.length_toList]; exact hdSz
   have hEncList : (encodeUnifiedV1 c).data.toList =
-      [0xE9, 0x09, 0x01, 0x00, c.kind.toUInt8] ++
+      [0xE9, 0x09, 0x00, 0x06, c.kind.toUInt8] ++
         natToLEBytes 8 body.size ++ digest.hash.data.toList ++ body.data.toList := by
     unfold encodeUnifiedV1
     change (appendBytes (appendBytes (putNatLE 8 ((appendBytes magicTag4 ixVersion).push c.kind.toUInt8) body.size)
@@ -1447,24 +1487,24 @@ theorem decodeUnifiedV1_encodeUnifiedV1 (c : UnifiedBinaryCertV1) (hwf : c.wf)
       unified_natToLEBytes_len, hdListLen, Array.length_toList, hbSz]
   have hlenEq : getU64LE (encodeUnifiedV1 c) 5 = .ok (UInt64.ofNat body.size, 13) := by
     have h1 := unified_getNatLE_of_toList (k := 8) (n := body.size)
-      (xs := [0xE9, 0x09, 0x01, 0x00, c.kind.toUInt8])
+      (xs := [0xE9, 0x09, 0x00, 0x06, c.kind.toUInt8])
       (ys := digest.hash.data.toList ++ body.data.toList)
       (by rw [hEncList]; simp only [List.append_assoc])
     have hr := unified_le_roundtrip 8 body.size (by simpa only [u64Limit] using hbodyLt)
     unfold getU64LE
-    rw [show (5 : Nat) = ([0xE9, 0x09, 0x01, 0x00, c.kind.toUInt8] : List UInt8).length from rfl, h1]
+    rw [show (5 : Nat) = ([0xE9, 0x09, 0x00, 0x06, c.kind.toUInt8] : List UInt8).length from rfl, h1]
     simp only [hr, bind, Except.bind, List.length_cons, List.length_nil]
   have hdigEq : getAddressV1 (encodeUnifiedV1 c) 13 = .ok (digest, 77) := by
     have h1 := unified_getAddressV1_of_toList (a := digest)
-      (xs := [0xE9, 0x09, 0x01, 0x00, c.kind.toUInt8] ++ natToLEBytes 8 body.size)
+      (xs := [0xE9, 0x09, 0x00, 0x06, c.kind.toUInt8] ++ natToLEBytes 8 body.size)
       (ys := body.data.toList) hdSz
       (by rw [hEncList])
-    have hpx : ([0xE9, 0x09, 0x01, 0x00, c.kind.toUInt8] ++ natToLEBytes 8 body.size).length = 13 := by
+    have hpx : ([0xE9, 0x09, 0x00, 0x06, c.kind.toUInt8] ++ natToLEBytes 8 body.size).length = 13 := by
       simp only [List.length_append, List.length_cons, List.length_nil, unified_natToLEBytes_len]
     rw [hpx] at h1
     exact h1
   have hbodyExt : (encodeUnifiedV1 c).extract unifiedHeaderSizeV1 (unifiedHeaderSizeV1 + body.size) = body := by
-    have hpre : ([0xE9, 0x09, 0x01, 0x00, c.kind.toUInt8] ++
+    have hpre : ([0xE9, 0x09, 0x00, 0x06, c.kind.toUInt8] ++
         natToLEBytes 8 body.size ++ digest.hash.data.toList).length = unifiedHeaderSizeV1 := by
       simp only [unifiedHeaderSizeV1, List.length_append, List.length_cons, List.length_nil,
         unified_natToLEBytes_len, hdListLen]
@@ -1474,7 +1514,7 @@ theorem decodeUnifiedV1_encodeUnifiedV1 (c : UnifiedBinaryCertV1) (hwf : c.wf)
     intro k hk; change k < (encodeUnifiedV1 c).size; rw [hEncSz]; unfold unifiedHeaderSizeV1; omega
   have h0' (k : Nat) (hk : k < 5) :=
     unified_getElem_of_toList (xs := [])
-      (ys := [0xE9, 0x09, 0x01, 0x00, c.kind.toUInt8] ++ (natToLEBytes 8 body.size ++ digest.hash.data.toList ++ body.data.toList))
+      (ys := [0xE9, 0x09, 0x00, 0x06, c.kind.toUInt8] ++ (natToLEBytes 8 body.size ++ digest.hash.data.toList ++ body.data.toList))
       (by rw [hEncList]; simp only [List.nil_append, List.append_assoc]) (k := k)
       (by simp only [List.length_append, List.length_cons, List.length_nil]; omega)
   have h0 : (encodeUnifiedV1 c).data[0]'(hbd 0 (by omega)) = 0xE9 := by
@@ -1485,11 +1525,11 @@ theorem decodeUnifiedV1_encodeUnifiedV1 (c : UnifiedBinaryCertV1) (hwf : c.wf)
     have := h0' 1 (by omega)
     rw [List.getElem_append_left (by simp)] at this
     simpa only [List.length_nil, Nat.zero_add, List.getElem_cons_succ, List.getElem_cons_zero] using this
-  have h2 : (encodeUnifiedV1 c).data[2]'(hbd 2 (by omega)) = 0x01 := by
+  have h2 : (encodeUnifiedV1 c).data[2]'(hbd 2 (by omega)) = 0x00 := by
     have := h0' 2 (by omega)
     rw [List.getElem_append_left (by simp)] at this
     simpa only [List.length_nil, Nat.zero_add, List.getElem_cons_succ, List.getElem_cons_zero] using this
-  have h3 : (encodeUnifiedV1 c).data[3]'(hbd 3 (by omega)) = 0x00 := by
+  have h3 : (encodeUnifiedV1 c).data[3]'(hbd 3 (by omega)) = 0x06 := by
     have := h0' 3 (by omega)
     rw [List.getElem_append_left (by simp)] at this
     simpa only [List.length_nil, Nat.zero_add, List.getElem_cons_succ, List.getElem_cons_zero] using this
@@ -1520,6 +1560,18 @@ theorem decodeUnifiedV1_encodeUnifiedV1 (c : UnifiedBinaryCertV1) (hwf : c.wf)
   rw [show body = encodeUnifiedBodyV1 c.payload from rfl, hdecBody]
   rfl
 
+/-- Injectivity of `encodeUnifiedV1` on well-formed certificates. -/
+theorem encodeUnifiedV1_injective {c₁ c₂ : UnifiedBinaryCertV1}
+    (hwf₁ : c₁.wf) (hwf₂ : c₂.wf)
+    (hlt₁ : (encodeUnifiedBodyV1 c₁.payload).size < u64Limit)
+    (hlt₂ : (encodeUnifiedBodyV1 c₂.payload).size < u64Limit)
+    (heq : encodeUnifiedV1 c₁ = encodeUnifiedV1 c₂) :
+    c₁ = c₂ := by
+  have h := congrArg decodeUnifiedV1 heq
+  rw [decodeUnifiedV1_encodeUnifiedV1 c₁ hwf₁ hlt₁,
+      decodeUnifiedV1_encodeUnifiedV1 c₂ hwf₂ hlt₂] at h
+  exact Except.ok.inj h
+
 /-- Fail-closed: `decodeUnifiedV1` rejects any input shorter than 77 bytes. -/
 theorem decodeUnifiedV1_truncated_header (bytes : ByteArray) (hsz : bytes.size < unifiedHeaderSizeV1) :
     (decodeUnifiedV1 bytes).isOk = false := by
@@ -1534,8 +1586,8 @@ theorem decodeUnifiedV1_truncated_header (bytes : ByteArray) (hsz : bytes.size <
       by_cases h2 : bytes.size < 4
       · rw [dite_eq_left h2]; rfl
       · rw [dite_eq_right h2]
-        by_cases hv : (bytes.data[2]'(by change 2 < bytes.size; omega) != 0x01 ||
-            bytes.data[3]'(by change 3 < bytes.size; omega) != 0x00) = true
+        by_cases hv : (bytes.data[2]'(by change 2 < bytes.size; omega) != 0x00 ||
+            bytes.data[3]'(by change 3 < bytes.size; omega) != 0x06) = true
         · rw [ite_eq_left hv]; rfl
         · rw [ite_eq_right hv]
           by_cases h4 : bytes.size < 5
@@ -1558,8 +1610,8 @@ theorem decodeUnifiedV1_bad_kind (bytes : ByteArray) (hsz : 5 ≤ bytes.size)
       bytes.data[1]'(by change 1 < bytes.size; omega) != 0x09) = true
   · rw [ite_eq_left hm]; rfl
   · rw [ite_eq_right hm, dite_eq_right hn2]
-    by_cases hv : (bytes.data[2]'(by change 2 < bytes.size; omega) != 0x01 ||
-        bytes.data[3]'(by change 3 < bytes.size; omega) != 0x00) = true
+    by_cases hv : (bytes.data[2]'(by change 2 < bytes.size; omega) != 0x00 ||
+        bytes.data[3]'(by change 3 < bytes.size; omega) != 0x06) = true
     · rw [ite_eq_left hv]; rfl
     · rw [ite_eq_right hv, dite_eq_right hn4]; dsimp only; rw [hk]; rfl
 
@@ -1567,8 +1619,8 @@ theorem decodeUnifiedV1_bad_kind (bytes : ByteArray) (hsz : 5 ≤ bytes.size)
 theorem decodeUnifiedV1_digest_mismatch (bytes : ByteArray) (hsz : unifiedHeaderSizeV1 ≤ bytes.size)
     (hm0 : bytes.data[0]'(by show 0 < bytes.size; unfold unifiedHeaderSizeV1 at hsz; omega) = 0xE9)
     (hm1 : bytes.data[1]'(by show 1 < bytes.size; unfold unifiedHeaderSizeV1 at hsz; omega) = 0x09)
-    (hv2 : bytes.data[2]'(by show 2 < bytes.size; unfold unifiedHeaderSizeV1 at hsz; omega) = 0x01)
-    (hv3 : bytes.data[3]'(by show 3 < bytes.size; unfold unifiedHeaderSizeV1 at hsz; omega) = 0x00)
+    (hv2 : bytes.data[2]'(by show 2 < bytes.size; unfold unifiedHeaderSizeV1 at hsz; omega) = 0x00)
+    (hv3 : bytes.data[3]'(by show 3 < bytes.size; unfold unifiedHeaderSizeV1 at hsz; omega) = 0x06)
     (kind : PayloadKind)
     (hk : PayloadKind.ofUInt8? (bytes.data[4]'(by show 4 < bytes.size; unfold unifiedHeaderSizeV1 at hsz; omega)) = some kind)
     (bodyLen : UInt64) (expectedDigest : Crypto.B2M16.AddressV1)

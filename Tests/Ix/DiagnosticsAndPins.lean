@@ -9,18 +9,18 @@ import Ix.Cli.Options
 /-! # Track W1-D Tests: Typed `IxON` Diagnostics, `ArtifactPin` & Fail-Closed CLI Pins
 
 Verifies:
-1. `Ix.Diagnostics.Report`: canonical `E9 0F 01 00` round-trip, generation-time UTF-8-safe
+1. `Ix.Diagnostics.Report`: canonical `E9 0F 00 06` round-trip, generation-time UTF-8-safe
    truncation (`SHOWN_CAP = 4096`, `GOAL_CAP = 65536`) with `abridged := true`, strict
    negative controls (bad header/version, trailing bytes, invalid UTF-8, oversized fields),
    and pure human-text formatting.
-2. `Ix.Cert.MultiStark.OuterTiling2Meta`: canonical `E9 12 01 00` `ArtifactPin` round-trip,
+2. `Ix.Cert.MultiStark.OuterTiling2Meta`: canonical `E9 12 00 06` `ArtifactPin` round-trip,
    bit-for-bit equality against committed `tools/ep1-tiling2/outer-meta.json`,
    `tools/ep1-tiling2/manifest.json`, and real BLAKE3 digests of all 6 `.vk` files +
    `outer-meta.json`.
 3. `Ix.Cli.StarkShrinker`: fail-closed negative tests for missing/`null`/corrupt `hop_pins`
    (`StarkShrinker.lean:438` regression), missing `tiling2_claim_shape`, ragged template rows,
    uppercase hex digests, 9-hop chains, 2-hop non-root entrypoints, `bundledTiling2Pin` without
-   runtime JSON parsing, and `parseTiling2PinnedMetaBytes` preferring `IxON` `E9 12 01 00`.
+   runtime JSON parsing, and `parseTiling2PinnedMetaBytes` preferring `IxON` `E9 12 00 06`.
 4. `Ix.Cli.BatchVerifier` & `Ix.Cli.Options`: R24 banner synchronization and `--ixon` flag. -/
 
 namespace Tests.Ix.DiagnosticsAndPins
@@ -54,7 +54,7 @@ private def checkReportCodec : IO Unit := do
   assertTrue "report isWithinCaps" r.isWithinCaps
   assertTrue "report not abridged" (!r.abridged)
   let enc := r.encode
-  assertTrue "report E9 0F 01 00 header" (isToolReportHeader enc)
+  assertTrue "report E9 0F 00 06 header" (isToolReportHeader enc)
   assertTrue "report decode(encode) == ok" (isOkEq (VerifyReport.decode enc) r)
   assertTrue "report encodeChecked matches encode" (isOkEq r.encodeChecked enc)
   -- Human text formatter over Lean struct (no JSON braces).
@@ -92,24 +92,27 @@ private def checkReportCodec : IO Unit := do
   assertTrue "emoji truncated aligned to 4-byte boundary" (crabCut.toUTF8.size == SHOWN_CAP - 4)
   -- Negative decode controls.
   assertTrue "reject trailing byte" (isErr (VerifyReport.decode (enc.push 0x00)))
-  assertTrue "reject truncated header" (isErr (VerifyReport.decode ⟨#[0xE9, 0x0F, 0x01]⟩))
-  assertTrue "reject wrong tag E9 0E" (isErr (VerifyReport.decode ⟨#[0xE9, 0x0E, 0x01, 0x00]⟩))
-  assertTrue "reject wrong version 01 01" (isErr (VerifyReport.decode ⟨#[0xE9, 0x0F, 0x01, 0x01]⟩))
+  assertTrue "reject truncated header" (isErr (VerifyReport.decode ⟨#[0xE9, 0x0F, 0x00]⟩))
+  assertTrue "reject wrong tag E9 0E" (isErr (VerifyReport.decode ⟨#[0xE9, 0x0E, 0x00, 0x06]⟩))
+  assertTrue "reject wrong version 00 07" (isErr (VerifyReport.decode ⟨#[0xE9, 0x0F, 0x00, 0x07]⟩))
+  assertTrue "reject wrong version 01 00" (isErr (VerifyReport.decode ⟨#[0xE9, 0x0F, 0x01, 0x00]⟩))
+  assertTrue "reject wrong ToolReportKind byte 4"
+    (isErr (VerifyReport.decode (enc.set! 4 1)))
   assertTrue "reject unknown outcome tag"
-    (isErr (VerifyReport.decode (enc.set! 4 9)))
+    (isErr (VerifyReport.decode (enc.set! 5 9)))
   -- Corrupt one byte in `tool` UTF-8 with invalid continuation byte 0xFF.
   let utf8Sample := (VerifyReport.mkCapped .accepted 0 "abcd" "t").encode
-  -- Header(4) + outcome(1) + exitCode(1) + len(4) = offset 10 is first byte of `tool`.
+  -- Header(4) + kind(1) + outcome(1) + exitCode(1) + len(4) = offset 11 is first byte of `tool`.
   assertTrue "reject invalid UTF-8"
-    (isErr (VerifyReport.decode (utf8Sample.set! 10 0xFF)))
+    (isErr (VerifyReport.decode (utf8Sample.set! 11 0xFF)))
 
 private def checkOuterMetaMatchesDisk : IO Unit := do
-  -- 1. ArtifactPin E9 12 01 00 codec round-trip + negative controls.
+  -- 1. ArtifactPin E9 12 00 06 codec round-trip + negative controls.
   let encMeta ← IO.ofExcept (encodeTiling2Meta committedOuterMeta)
-  assertTrue "meta has E9 12 01 00 header" (isArtifactPinHeader encMeta)
+  assertTrue "meta has E9 12 00 06 header" (isArtifactPinHeader encMeta)
   assertTrue "meta round-trip" (isOkEq (decodeTiling2Meta encMeta) committedOuterMeta)
   assertTrue "meta rejects trailing byte" (isErr (decodeTiling2Meta (encMeta.push 0x00)))
-  assertTrue "meta rejects wrong header" (isErr (decodeTiling2Meta ⟨#[0xE9, 0x11, 0x01, 0x00]⟩))
+  assertTrue "meta rejects wrong header" (isErr (decodeTiling2Meta ⟨#[0xE9, 0x11, 0x00, 0x06]⟩))
   let digPin := ArtifactPin.digestPin "ixvm-c" (ByteArray.mk (Array.replicate 32 0xAB)) (some 0)
   let encDig ← IO.ofExcept (encodeArtifactPin digPin)
   assertTrue "digestPin round-trip" (isOkEq (decodeArtifactPin encDig) digPin)
@@ -209,7 +212,7 @@ private def checkFailClosedMetaParser : IO Unit := do
     "\"hop_pins\":[" ++ mkHop z ++ "]}"
   assertTrue "2-hop non-root entrypoint MUST fail closed"
     (isErr (StarkShrinker.parseTiling2PinnedMeta twoHopNonRoot))
-  -- `parseTiling2PinnedMetaBytes` prefers IxON E9 12 01 00 and fails closed on corrupt header.
+  -- `parseTiling2PinnedMetaBytes` prefers IxON E9 12 00 06 and fails closed on corrupt header.
   let encMeta ← IO.ofExcept (encodeTiling2Meta committedOuterMeta)
   match StarkShrinker.parseTiling2PinnedMetaBytes encMeta with
   | .ok (chk, some typed) =>
@@ -218,7 +221,7 @@ private def checkFailClosedMetaParser : IO Unit := do
       (chk == StarkShrinker.toOuterTiling2ClaimCheck committedOuterMeta)
   | _ => throw (IO.userError "[diagnostics-and-pins] FAIL: parseTiling2PinnedMetaBytes rejected valid E9 12")
   assertTrue "corrupt E9 12 header does not fall back to JSON"
-    (isErr (StarkShrinker.parseTiling2PinnedMetaBytes ⟨#[0xE9, 0x12, 0x01, 0x00, 0xFF]⟩))
+    (isErr (StarkShrinker.parseTiling2PinnedMetaBytes ⟨#[0xE9, 0x12, 0x00, 0x06, 0xFF]⟩))
 
 private def checkBannersAndFlags : IO Unit := do
   assertTrue "ixonFlag name is ixon" (Options.ixonFlag.longName == "ixon")

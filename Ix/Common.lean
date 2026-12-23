@@ -9,12 +9,18 @@ import Std.Sync.Mutex
 
 public section
 
+/-- Semantic release version of `ix` (`0.6.0`). -/
+def Ix.releaseVersion : String := "0.6.0"
+
+/-- Release codename (`0.5` Archimedes → `0.6` Bourbaki → `0.7` Gauss → `0.8` Dedekind → `0.9` Euler → ...). -/
+def Ix.releaseCodename : String := "Bourbaki"
+
 /-- The `ix` tool version string, `<lean version>|<ix version>` — e.g.
-    `4.34.1|0.5.0`. Printed by `ix --version` and recorded in
+    `4.37.1|0.6.0`. Printed by `ix --version` and recorded in
     `ix compile --report`; external consumers gate their toolchain match
     on the Lean half, so keep the format stable. -/
 def Ix.versionString : String :=
-  s!"{Lean.versionString}|0.5.0"
+  s!"{Lean.versionString}|{Ix.releaseVersion}"
 
 def compareList [Ord α] : List α -> List α -> Ordering
 | a::as, b::bs => match compare a b with

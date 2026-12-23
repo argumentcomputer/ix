@@ -101,6 +101,7 @@ structure Options where
   signatures : Option FilePath := none
   dumps : List String := []
   stats : Bool := false
+  ixon : Bool := false
   rc : RcMode := .auto
   rcExplicit : Bool := false
   opt : Bool := true
@@ -133,7 +134,7 @@ def usage : String :=
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--root NAME|ADDR|NAME=ADDR]...",
     "      [--cert FILE] [--certified|--grounded|--uncertified|--replay-only]",
     "      [--stack BYTES] [--region BYTES] [--expect-target ADDR] [--expect-env ADDR]",
-    "      [--isa base|modern|avx512] [--stats]",
+    "      [--isa base|modern|avx512] [--stats] [--ixon]",
     "backend: trap-free arbitrary-precision counted-cells (--nat-cells is an idempotent alias);",
     "      certified validated LIR SSA optimization is enabled by default (--no-opt to disable).",
     "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
@@ -206,6 +207,7 @@ def parseRest (o : Options) : List String → Except String Options
     if l == "natcells" then parseRest { o with dumps := l :: o.dumps } rest
     else throw s!"unknown IR level {l} (supported: natcells)"
   | "--stats" :: rest => parseRest { o with stats := true } rest
+  | "--ixon" :: rest => parseRest { o with ixon := true } rest
   | "--max-records" :: v :: rest => parseRest { o with kernel := (.maxRecords, v) :: o.kernel } rest
   | "--max-blobs" :: v :: rest => parseRest { o with kernel := (.maxBlobs, v) :: o.kernel } rest
   | "--max-total-bytes" :: v :: rest => parseRest { o with kernel := (.maxTotalBytes, v) :: o.kernel } rest
@@ -1068,15 +1070,96 @@ def dispatchPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT F
   | some .compile | some .checkCert => compilePlan o limits
   | none => failure .usage (cliErr "cli.args" s!"unknown command {o.command}")
 
+/-- Raw header for `ixcc --ixon` reports, matching `Ix.Diagnostics.ToolReportKind.ixccCompileReport`
+(`[0xE9, 0x0F, 0x00, 0x06, 0x04]`). Emitted inline so `IxCC` remains zero-Mathlib and independent
+of `Ix`. -/
+def ixccCompileReportHeader : ByteArray :=
+  ⟨#[0xE9, 0x0F, 0x00, 0x06, 0x04]⟩
+
+private def reportPushU32LE (buf : ByteArray) (v : UInt32) : ByteArray :=
+  (((buf.push v.toUInt8).push (v >>> 8).toUInt8).push (v >>> 16).toUInt8).push (v >>> 24).toUInt8
+
+private def reportPushStr (buf : ByteArray) (s : String) : ByteArray :=
+  let bs := s.toUTF8
+  let capped := if bs.size ≤ 4096 then bs else bs.extract 0 4096
+  (reportPushU32LE buf (UInt32.ofNat capped.size)).append capped
+
+/-- Encode an `ixcc --ixon` binary report using `[0xE9, 0x0F, 0x00, 0x06, 0x04]`
+(`Ix.Diagnostics.ToolReportKind.ixccCompileReport`). Zero JSON. -/
+def encodeIxccCompileReport (exitCode : UInt8) (command code message : String)
+    (lines : Array String) : ByteArray := Id.run do
+  let mut buf := ixccCompileReportHeader.push exitCode
+  buf := reportPushStr buf command
+  buf := reportPushStr buf code
+  buf := reportPushStr buf message
+  buf := reportPushU32LE buf (UInt32.ofNat lines.size)
+  for line in lines do
+    buf := reportPushStr buf line
+  return buf
+
+private def emitIxonReport (exitCode : UInt8) (command code message : String)
+    (lines : Array String) : IO Unit := do
+  let stdout ← IO.getStdout
+  stdout.write (encodeIxccCompileReport exitCode command code message lines)
+  stdout.flush
+
+private def reportGetU32LE? (bs : ByteArray) (off : Nat) : Option UInt32 :=
+  if off + 4 ≤ bs.size then
+    some <|
+      bs[off]!.toUInt32 |||
+      (bs[off + 1]!.toUInt32 <<< 8) |||
+      (bs[off + 2]!.toUInt32 <<< 16) |||
+      (bs[off + 3]!.toUInt32 <<< 24)
+  else none
+
+private def reportGetStr? (bs : ByteArray) (off : Nat) : Option (String × Nat) := do
+  let len := (← reportGetU32LE? bs off).toNat
+  if len > 4096 || off + 4 + len > bs.size then none
+  let slice := bs.extract (off + 4) (off + 4 + len)
+  let s ← String.fromUTF8? slice
+  return (s, off + 4 + len)
+
+/-- Strict header/byte-4 decoder check for `encodeIxccCompileReport` (rejects other
+`ToolReportKind` tags `0x00..0x03`, legacy `0x4D`/`0x52`, wrong version, and trailing bytes). -/
+def decodeIxccCompileReport? (bs : ByteArray) :
+    Option (UInt8 × String × String × String × Array String) := do
+  if bs.size < 6 then none
+  if bs.extract 0 5 != ixccCompileReportHeader then none
+  let exitCode := bs[5]!
+  let (command, off1) ← reportGetStr? bs 6
+  let (code, off2) ← reportGetStr? bs off1
+  let (message, off3) ← reportGetStr? bs off2
+  let count := (← reportGetU32LE? bs off3).toNat
+  if count > 4096 then none
+  let mut off := off3 + 4
+  let mut lines := Array.mkEmpty count
+  for _ in [0:count] do
+    let (ln, nextOff) ← reportGetStr? bs off
+    lines := lines.push ln
+    off := nextOff
+  if off != bs.size then none
+  return (exitCode, command, code, message, lines)
+
+#guard match decodeIxccCompileReport? (encodeIxccCompileReport 0 "compile" "ok" "" #["line1"]) with
+  | some (0, "compile", "ok", "", #["line1"]) => true
+  | _ => false
+#guard ([0x00, 0x01, 0x02, 0x03, 0x4D, 0x52, 0xFF] : List UInt8).all (fun k =>
+  (decodeIxccCompileReport? ((encodeIxccCompileReport 0 "compile" "ok" "" #[]).set! 4 k)).isNone)
+#guard (decodeIxccCompileReport? ((encodeIxccCompileReport 0 "compile" "ok" "" #[]).push 0x00)).isNone
+
 /-- `compile`, `check-cert`, and `verify-exe`: compute the plan, write outputs atomically,
-and print stdout. A failure leaves pre-existing files untouched. -/
+and print stdout (or raw `[0xE9, 0x0F, 0x00, 0x06, 0x04]` `IxON` bytes when `o.ixon = true`).
+A failure leaves pre-existing files untouched. -/
 def executeWith (o : Options) (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     ExceptT Failure IO Unit := do
   let preExisting ← existingOutputs o
   let plan ← tryCatch (dispatchPlan o limits)
     fun f => do removeOutputs o preExisting; throw f
   commit plan.outputs.toList preExisting
-  for l in plan.stdout do IO.println l
+  if o.ixon then
+    emitIxonReport 0 o.command "ok" "" plan.stdout
+  else
+    for l in plan.stdout do IO.println l
 
 /-- `executeWith`, returning its `Err` directly. -/
 def execute (o : Options) (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
@@ -1112,26 +1195,49 @@ def main (args : List String) : IO UInt32 := do
   | [] => pure ()
   match parse args with
   | .error e =>
-    IO.eprintln s!"ixcc: {e}\n{usage}"
+    if args.contains "--ixon" then
+      emitIxonReport Outcome.usage.exitCode.toUInt8 "" "cli.args" e #[]
+    else
+      IO.eprintln s!"ixcc: {e}\n{usage}"
     return Outcome.usage.exitCode
   | .ok o =>
     let preExisting ← existingOutputs o
     try
       let settings ← match ← settingsOf o with
         | .ok s => pure s
-        | .error e => IO.eprintln s!"ixcc: {e}\n{usage}"; return Outcome.usage.exitCode
-      if let some h := Ix.Kernel.Host.header settings then IO.eprintln s!"ixcc: {h}"
+        | .error e =>
+          if o.ixon then
+            emitIxonReport Outcome.usage.exitCode.toUInt8 o.command "cli.limits" e #[]
+          else
+            IO.eprintln s!"ixcc: {e}\n{usage}"
+          return Outcome.usage.exitCode
+      if let some h := Ix.Kernel.Host.header settings then
+        unless o.ixon do IO.eprintln s!"ixcc: {h}"
       match ← (executeWith o settings.limits).run with
       | .ok () => return 0
       | .error f =>
-        IO.eprintln s!"ixcc: {f.err.render}"
         match limitOfCode f.err.code with
         | some r =>
-          IO.eprintln s!"ixcc: {Ix.Kernel.Host.declineMessage settings r}"
-          return Ix.Kernel.Host.exitDeclined
-        | none => return f.outcome.exitCode
+          let rc := Ix.Kernel.Host.exitDeclined
+          if o.ixon then
+            emitIxonReport rc.toUInt8 o.command f.err.code f.err.render
+              #[Ix.Kernel.Host.declineMessage settings r]
+          else
+            IO.eprintln s!"ixcc: {f.err.render}"
+            IO.eprintln s!"ixcc: {Ix.Kernel.Host.declineMessage settings r}"
+          return rc
+        | none =>
+          if o.ixon then
+            emitIxonReport f.outcome.exitCode.toUInt8 o.command f.err.code f.err.render #[]
+          else
+            IO.eprintln s!"ixcc: {f.err.render}"
+          return f.outcome.exitCode
     catch e =>
-      try IO.eprintln s!"ixcc: internal error: {e}" catch _ => pure ()
+      if o.ixon then
+        try emitIxonReport Outcome.internal.exitCode.toUInt8 o.command "rt.internal" s!"{e}" #[]
+        catch _ => pure ()
+      else
+        try IO.eprintln s!"ixcc: internal error: {e}" catch _ => pure ()
       removeOutputs o preExisting
       return Outcome.internal.exitCode
 

@@ -368,12 +368,12 @@ private structure PinIndex where
   cond? : Option Ixon.Address
   /-- Optional project-local `IxCC.Nat.LimbOps` pins (`discoverWithLimbs`). -/
   limbOps : AddrMap LimbOp
-  /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
-  the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
+  /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`
+  and `Table.ArrayPins.v437`, the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
   arrayOps : List Ixon.Address
   arrayToList? : Option Ixon.Address
-  /-- The pinned representation primitives `toLimbs` and `ofLimbs`. -/
-  natRepTo? : Option Ixon.Address
+  /-- The pinned representation primitives `toLimbs` (both `v4.34.1` and `v4.37.1`) and `ofLimbs`. -/
+  natRepTo : List Ixon.Address
   natRepOf? : Option Ixon.Address
 
 private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIndex :=
@@ -389,13 +389,15 @@ private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIn
   let cond? := some (Pinned.addrOfNat 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0)
   let limbOps := limbPins.ops.foldl (init := (AddrMap.empty : AddrMap LimbOp))
     fun m (op, n) => m.insert (Pinned.addrOfNat n) op
-  let arrayOps := Table.ArrayPins.fixed.arrayOps.filterMap fun (op, n) =>
-    if op == .mk then none else some (Pinned.addrOfNat n)
+  let arrayOps := (Table.ArrayPins.fixed.arrayOps ++ Table.ArrayPins.v437.arrayOps).filterMap
+    fun (op, n) => if op == .mk then none else some (Pinned.addrOfNat n)
   let arrayToList? := Table.ArrayPins.fixed.arrayToList.map Pinned.addrOfNat
-  let natRepTo? := (Table.ArrayPins.fixed.arrayOp? .toLimbs).map Pinned.addrOfNat
+  let natRepTo :=
+    [Table.ArrayPins.fixed.arrayOp? .toLimbs, Table.ArrayPins.v437.arrayOp? .toLimbs].filterMap
+      (·.map Pinned.addrOfNat)
   let natRepOf? := (Table.ArrayPins.fixed.arrayOp? .ofLimbs).map Pinned.addrOfNat
   { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, cond?, limbOps,
-    arrayOps, arrayToList?, natRepTo?, natRepOf? }
+    arrayOps, arrayToList?, natRepTo, natRepOf? }
 
 /-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
 left side is a pinned `Array` operation applied (`Array.size a = …`, `Array.getD a i d = …`) or
@@ -432,7 +434,7 @@ statements. -/
 private def natRepEqnOf? (pidx : PinIndex)
     (resolve : UInt64 → Option _root_.Ixon.Expr)
     (refAt : UInt64 → Option Ixon.Address)
-    (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option (ArrayOp × Nat) := do
+    (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option (ArrayOp × Nat × Ixon.Address) := do
   guard (lvls == 0)
   let eqAddr ← pidx.eqAddr?
   let (k, body) := stripAlls resolve 2048 0 typ
@@ -443,12 +445,13 @@ private def natRepEqnOf? (pidx : PinIndex)
   let .ref fIdx _ := lhsHead | none
   let fAddr ← refAt fIdx
   if pidx.natRepOf? == some fAddr && lhsArgs.size == 1 then
-    return (.ofLimbs, k)
+    return (.ofLimbs, k, fAddr)
   guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
   let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
   let .ref gIdx _ := inner | none
-  guard (pidx.natRepTo?.isSome && pidx.natRepTo? == refAt gIdx)
-  return (.toLimbs, k)
+  let gAddr ← refAt gIdx
+  guard (pidx.natRepTo.contains gAddr)
+  return (.toLimbs, k, gAddr)
 
 /-- Classify one safe level-monomorphic theorem as an `.array` proposal for a representation
 primitive: the successor equation of `toLimbs` (one `∀`) or the `cons` equation of `ofLimbs`
@@ -460,12 +463,10 @@ private def classifyNatRepTheorem (pidx : PinIndex)
     (resolve : UInt64 → Option _root_.Ixon.Expr)
     (refAt : UInt64 → Option Ixon.Address)
     (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Proposal := do
-  let (op, k) ← natRepEqnOf? pidx resolve refAt lvls typ
-  let subject ← match op, k with
-    | .toLimbs, 1 => pidx.natRepTo?
-    | .ofLimbs, 2 => pidx.natRepOf?
-    | _, _ => none
-  return { kind := .array, subject, theorem? := some thmAddr }
+  let (op, k, subject) ← natRepEqnOf? pidx resolve refAt lvls typ
+  match op, k with
+  | .toLimbs, 1 | .ofLimbs, 2 => return { kind := .array, subject, theorem? := some thmAddr }
+  | _, _ => none
 
 /-- Check whether `(k, eqTy, lhsArgs, rhs)` matches the coarse syntactic shape of one of
 `Table.statementWordOps` at width 64 (`mulWideHi` at arity 2; `addCarryLo`, `addCarryOut`,
@@ -1000,7 +1001,8 @@ def discoverNatRepEqns (env : V3.Env) (pins : Pins) : List (ArrayOp × Nat) := I
         let needShare := exprHasShare typ
         let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
         let resolve := if needShare then shareAt bytes offsets else fun _ => none
-        return natRepEqnOf? pidx resolve (refSliceAt bytes refsOffset numRefs) lvls typ
+        return (natRepEqnOf? pidx resolve (refSliceAt bytes refsOffset numRefs) lvls typ).map
+          fun (op, k, _) => (op, k)
       if let .ok (some e) _ := m.run { bytes, idx := 2 } then
         found := e :: found
   return found

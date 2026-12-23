@@ -12,6 +12,7 @@ import Ix.Cert.MultiStark.OuterClaimPinnedSound
 import Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.EndToEnd
+import Ix.Cert.Aggr.IxVMAAggregateSpec
 import Ix.HostAdmission.Theorems
 import Ix.Cert.CompileCorrectProof
 import Ix.Cert.Security.GuardedField

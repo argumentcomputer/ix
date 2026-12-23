@@ -1,6 +1,4 @@
 import IxCC.Xv.Alloc.Driver
-import IxCC.Xv.Alloc.Check
-import IxCC.Xv.Alloc.CheckProof
 import IxCC.Lir.SplitEdges
 import IxCCTests.Xv.Support
 import IxCCTests.Xv.Diff
@@ -100,13 +98,9 @@ private def checkAndCompare (mainFunc : Func VReg) (inputs : List (List Word))
   let baseHelp ← GraphColor.runBaseline env helperFunc
   if let .error e := Validate.func env 0 mainFunc p10Main then
     throw s!"P10 rejected by validator: {e.text}"
-  if let .error e := Alloc.checkAlloc env 0 mainFunc p10Main then
-    throw s!"P10 rejected by checkAlloc: {e.text}"
   if let .error e := Validate.func env 0 mainFunc baseMain then
     throw s!"baseline rejected by validator: {e.text}"
-  if let .error e := Alloc.checkAlloc env 0 mainFunc baseMain then
-    throw s!"baseline rejected by checkAlloc: {e.text}"
-  let xlP10 ← Alloc.checkAllocRun env prog [p10Main, p10Help]
+  let xlP10 ← Validate.run env prog [p10Main, p10Help]
   let xlBase ← Validate.run env prog [baseMain, baseHelp]
   for args in inputs do
     checkDiff prog xlP10 env args 0
@@ -468,9 +462,7 @@ private def checkStandardKernels : Except String Unit := do
     let gc ← GraphColor.run {} q.funcs[0]!
     if let .error e := Validate.func {} 0 q.funcs[0]! gc then
       throw s!"{f.name}: validator rejected P10: {e.text}"
-    if let .error e := Alloc.checkAlloc {} 0 q.funcs[0]! gc then
-      throw s!"{f.name}: checkAlloc rejected P10: {e.text}"
-    let xl ← Alloc.checkAllocRun {} q [gc]
+    let xl ← Validate.run {} q [gc]
     for c in Lir.Kernels.cases.filter (·.kernel == f.name) do
       let args := c.args.map Lir.Kernels.tag
       let mem := Region.initial 0
@@ -512,12 +504,11 @@ private def fuzzCheck (count : Nat) : Except String Unit := do
             match GraphColor.run env q.funcs[fi]! chaos with
             | .error e => throw s!"prog {n} ({tag}) fn {fi}: GraphColor error: {e}"
             | .ok o =>
-                match Alloc.checkAlloc env fi q.funcs[fi]! o, Validate.func env fi q.funcs[fi]! o with
-                | .ok (), .ok () => outs := outs.push o
-                | .error e, _ => throw s!"prog {n} ({tag}) fn {fi}: checkAlloc rejected: {e.text}"
-                | .ok (), .error e => throw s!"prog {n} ({tag}) fn {fi}: Validate disagreed: {e.text}"
-          let xl ← match Alloc.checkAllocRun env q outs.toList with
-            | .error e => throw s!"prog {n} ({tag}): checkAllocRun error: {e}"
+                match Validate.func env fi q.funcs[fi]! o with
+                | .ok () => outs := outs.push o
+                | .error e => throw s!"prog {n} ({tag}) fn {fi}: Validate rejected: {e.text}"
+          let xl ← match Validate.run env q outs.toList with
+            | .error e => throw s!"prog {n} ({tag}): Validate.run error: {e}"
             | .ok xl => pure xl
           match checkDiff q xl env args seed with
           | .error e => throw s!"prog {n} ({tag}): diff error: {e}"
@@ -598,20 +589,20 @@ private def limbLoopCrossCallSplit : Func VReg :=
       loopP10 == 0 && loopP10 ≤ loopBase
   | .error _ => false
 
-/-! ## `checkAlloc` positive & negative (planted-defect) tests -/
+/-! ## `Validate` positive & negative (planted-defect) tests -/
 
 private def expectReject (env : Xl.Env) (f : Func VReg) (o : Output)
     (want : Validate.Code) : Bool :=
-  match Alloc.checkAlloc env 0 f o, Validate.func env 0 f o with
-  | .error e1, .error e2 => e1 == e2 && e1.code == want
-  | _, _ => false
+  match Validate.func env 0 f o with
+  | .error e => e.code == want
+  | .ok () => false
 
 private def expectProgReject (env : Xl.Env) (p : VProgram) (outs : List Output) : Bool :=
-  match Alloc.checkAllocRun env p outs, Validate.run env p outs with
-  | .error _, .error _ => true
-  | _, _ => false
+  match Validate.run env p outs with
+  | .error _ => true
+  | .ok _ => false
 
--- Positive: valid single-block `add` certificate passes `checkAlloc`, `selfCheck`, and `checkAllocRun`.
+-- Positive: valid single-block `add` certificate passes `Validate.func` and `Validate.run`.
 private def goodAddFunc : Func VReg :=
   { name := "goodAdd", params := [0, 1], results := 1, blocks := #[
       { body := #[.op addMR [2] [.r 0, .r 1]]
@@ -627,9 +618,8 @@ private def goodAddOut : Output :=
     ]
     numSlots := 0 }
 
-#guard (Alloc.checkAlloc {} 0 goodAddFunc goodAddOut).toBool &&
-  (Alloc.selfCheck {} 0 goodAddFunc goodAddOut).toBool &&
-  (Alloc.checkAllocRun {} { funcs := #[goodAddFunc], main := 0 } [goodAddOut]).toBool
+#guard (Validate.func {} 0 goodAddFunc goodAddOut).toBool &&
+  (Validate.run {} { funcs := #[goodAddFunc], main := 0 } [goodAddOut]).toBool
 
 -- Negative 1a (bad aliasing): two distinct defs of `mulx` share `.reg .rbx`.
 private def badAliasFunc : Func VReg :=

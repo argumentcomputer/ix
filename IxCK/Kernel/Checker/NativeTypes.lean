@@ -76,12 +76,26 @@ def hHashNatLimbs : Nat → Nat → UInt64 → UInt64
       let lo := UInt64.ofNat n &&& hHashMask63
       hHashNatLimbs fuel (n >>> 63) (hMixHash acc (lo + (1 : UInt64)))
 
-/-- Hash a `Nat` into a non-zero 63-bit `UInt64` (O(1) for `< 2^63`, full-limb for big `Nat`). -/
+/-- Uncapped full-limb hash of all remaining 63-bit limbs of a `Nat`
+(handles arbitrarily large integers beyond 4,032 bits). -/
+def hHashNatLimbsAll (n : Nat) (acc : UInt64) : UInt64 :=
+  if _h : Nat.beq n 0 then hNonZeroHash acc
+  else
+    let lo := UInt64.ofNat n &&& hHashMask63
+    hHashNatLimbsAll (n >>> 63) (hMixHash acc (lo + (1 : UInt64)))
+termination_by n
+decreasing_by
+  have hne : n ≠ 0 := by intro hz; subst hz; simp at _h
+  rw [Nat.shiftRight_eq_div_pow]
+  exact Nat.div_lt_self (Nat.pos_of_ne_zero hne) (by decide)
+
+/-- Hash a `Nat` into a non-zero 63-bit `UInt64` (O(1) for `< 2^63`, uncapped
+full-limb for arbitrarily large `Nat`). -/
 @[inline] def hHashNat (n : Nat) : UInt64 :=
   let lo := UInt64.ofNat n &&& hHashMask63
   let h0 := hMixHash (0x13579bdf2468ace1 : UInt64) lo
   let hi := n >>> 63
-  if Nat.beq hi 0 then h0 else hHashNatLimbs 64 hi h0
+  if Nat.beq hi 0 then h0 else hHashNatLimbsAll hi h0
 
 /-- Zero-allocation byte-array hash reading up to 8 bytes from `bs` (for 32-byte BLAKE3
 addresses, the first 8 bytes are already uniformly random!). -/

@@ -327,10 +327,10 @@ mod tests {
     let big: Vec<u8> = (0..40_000usize).map(|i| u8::try_from(i & 0xFF).unwrap()).collect();
     let (root, ob) = AddressV1::hash_and_outboard(&big);
     assert_eq!(root, AddressV1::hash(&big));
-    assert!(root.verify_with_outboard(&ob, &big, Some(0)).is_ok());
+    assert!(root.verify_with_outboard(&ob, &big, Some(crate::version::IxVersion::MINOR_CURRENT)).is_ok());
     let mut flipped = big.clone();
     flipped[16_384] ^= 0x01;
-    assert!(root.verify_with_outboard(&ob, &flipped, Some(0)).is_err());
+    assert!(root.verify_with_outboard(&ob, &flipped, Some(crate::version::IxVersion::MINOR_CURRENT)).is_err());
   }
 
   #[test]

@@ -76,7 +76,7 @@ def buildReport (target : String) (diags : Array Diagnostic) : VerifyReport :=
   let stmt := s!"ddc10: checks={diags.size}; passed={okCount}; failed={errCount}; lean=v4.37.1; zfc=IxCK"
   VerifyReport.mkCapped outcome exitCode "diverse-double-check-10" target none stmt diags
 
-/-- Encode strictly and verify canonical `E9 0F [0x01, 0x00]` round-trip. -/
+/-- Encode strictly and verify canonical `E9 0F [0x00, 0x06]` round-trip. -/
 def formatReportBytes (r : VerifyReport) : Except String ByteArray := do
   let bytes ← r.encodeChecked
   let roundtrip ← VerifyReport.decode bytes
@@ -122,7 +122,7 @@ theorem selectOutcome_rejected_on_error :
 
 def runTests : IO Unit := do
   -- 0. Canonical header & buildReport outcome checks
-  unless toolReportHeader == ⟨#[0xE9, 0x0F, 0x01, 0x00]⟩ do
+  unless toolReportHeader == ⟨#[0xE9, 0x0F, 0x00, 0x06]⟩ do
     throw <| IO.userError "toolReportHeader mismatch"
 
   -- 1. Canonical E9 0F report encoding round-trip (accepted & rejected)
@@ -130,7 +130,7 @@ def runTests : IO Unit := do
   unless okRep.outcome == .accepted && okRep.exitCode == 0 do
     throw <| IO.userError "accepted report mismatch"
   let raw ← IO.ofExcept (formatReportBytes okRep)
-  unless raw.size ≥ 4 && raw[0]! == 0xE9 && raw[1]! == 0x0F && raw[2]! == 0x01 && raw[3]! == 0x00 do
+  unless raw.size ≥ 4 && raw[0]! == 0xE9 && raw[1]! == 0x0F && raw[2]! == 0x00 && raw[3]! == 0x06 do
     throw <| IO.userError "invalid E9 0F header bytes"
   let rejRep := buildReport "unit-rej" #[
     Diagnostic.mkCapped .info .ok "k1" "ok",

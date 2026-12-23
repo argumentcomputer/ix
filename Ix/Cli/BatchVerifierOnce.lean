@@ -70,7 +70,7 @@ theorem ixVerifyOnce_eq (vk claims proof : ByteArray) :
       rw [verifyBatchBytes_of_pinned hk (keyOk_checks hkey).1]
       simp [fieldHypothesesOk, hkey, Bool.and_assoc]
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.ixVerifyOnce_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.ixVerifyOnce_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms ixVerifyOnce_eq
 end Ix.Cert.MultiStark.Pinned

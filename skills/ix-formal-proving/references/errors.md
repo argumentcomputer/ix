@@ -1,8 +1,8 @@
-# Lean `v4.34.1` & `IxCC` `Recheck` Error Table
+# Lean `v4.37.1` & `IxCC` `Recheck` Error Table
 
 Frequency-ordered stripped error substring → cause → 1-line fix. Search by a plain substring from the first error line (later errors are usually cascades).
 
-## Lean `v4.34.1` Elaboration & Proof Errors
+## Lean `v4.37.1` Elaboration & Proof Errors
 
 | Error Substring | Likely Cause | 1-Line Fix |
 |---|---|---|
@@ -26,18 +26,18 @@ Frequency-ordered stripped error substring → cause → 1-line fix. Search by a
 
 | Error Substring | Likely Cause | 1-Line Fix |
 |---|---|---|
-| `binary cert: bad magic (expected E9 09)` | Stale/wrong header tag before `BinaryCert` payload | Encode via `encodeBinaryCert`; verify `magicTag4 = #[0xE9, 0x09]` |
-| `binary cert: unsupported version (expected 01 00)` | Version bytes mismatch (`ixVersion = #[0x01, 0x00]`) | Regenerate certificate on matching `IxVersion = [0x01, 0x00]` |
-| `binary cert: payload checksum mismatch` | Mutated bytes or header length/checksum mismatch | Re-encode with `encodeBinaryCert` (never patch payload bytes in place) |
+| `binary cert: bad magic (expected E9 09)` | Stale/wrong header tag before `UnifiedBinaryCertV1` payload | Encode via `encodeUnifiedV1` (`encodeRecheckBodyV1` inside `PayloadKind.recheckCert`); verify `magicTag4 = #[0xE9, 0x09]` |
+| `binary cert: unsupported version (expected 00 06)` | Version bytes mismatch (`ixVersion = #[0x00, 0x06]`) | Regenerate certificate on matching `IxVersion = [0x00, 0x06]` |
+| `binary cert: payload checksum mismatch` | Mutated bytes or header length/checksum mismatch | Re-encode with `encodeUnifiedV1` (never patch payload bytes in place) |
 | `binary cert: non-canonical 16-bit compact nat` (or `32-bit` / `64-bit`) | Overlong compact-nat encoding | Use `putCompactNat` (minimal width for `< 253`, `< 2^16`, `< 2^32`) |
 | `binary cert: trailing bytes after payload` / `unconsumed bytes inside payload` | Outer buffer or inner record length mismatch | Decode exact slice; check `putFuncRecord` length prefix matches `specFuncRecordBody` |
 | `binary cert: function #... missing both alloc and frame certificates` / `without frame layout` / `without alloc certificate` | Half-populated `FuncCertRecord` | Emit both `alloc` and `frame` certificates together or omit both |
-| `binary cert: inconsistent function record metadata` | `BinaryCert.wf` failed (duplicate/unsorted `funId`, mismatched counts) | Check record invariants before encoding; verify `decodeBinaryCert_records_consistent` |
+| `binary cert: inconsistent function record metadata` | `BinaryCert.wf` failed (duplicate/unsorted `funId`, mismatched counts) | Check record invariants before encoding; verify `decodeRecheckBodyV1_records_consistent` |
 | `binary cert: slot index exceeds limit` / `alloc numSlots exceeds limit` | Exceeds `maxAllocSlots` (`4096`) | Split large function or raise validated codec constant + round-trip proof together |
 | `binary cert: frame size exceeds limit` / `frame slotOff count exceeds limit` | Exceeds `maxFrameSize` (`1048576`) or offset bound | Shrink stack frame / reduce locals; re-check frame layout certificate |
 | `binary cert: invalid boolean tag` / `target class tag` / `option tag` / `GPR code` / `location tag` | Out-of-range enum byte in wire buffer | Encode through typed `putBool` / `putTargetClass` / `putOption` / `putGpr` / `putLoc` |
 | `binary cert: list count exceeds remaining bytes` | Truncated stream or spoofed count prefix | Verify full buffer size before decoding; check producer length |
-| `binary cert: truncated header` / `truncated payload` / `unexpected end of input` | Short byte slice passed to `decodeBinaryCert` | Read complete artifact before passing to decoder |
+| `binary cert: truncated header` / `truncated payload` / `unexpected end of input` | Short byte slice passed to `decodeUnifiedV1` / `decodeRecheckBodyV1` | Read complete artifact before passing to decoder |
 | `the allocation's function count differs from the program's` | `Recheck.Split.BackHalf` received mismatched alloc/program arity | Regenerate allocation cert from the exact same `Fir.Program` |
 | `required pinned lazy row (arity ... ) is missing` | `FrontSound` table check missing lazy helper row | Include pinned lazy row matching declared arity in table |
 | `signature layout/provenance validation failed` | `Recheck.Readback` layout or provenance check failed | Re-run `discover` on matching `Src.Program`/`Cfg.Program` |

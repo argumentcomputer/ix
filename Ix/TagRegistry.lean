@@ -1,17 +1,18 @@
 /-
-  Ix 1.0 Single 4-Bank `TagN(4)` Registry (`Ix.TagRegistry`).
+  Ix 0.6.0 ("Bourbaki") Single 4-Bank `TagN(4)` Registry (`Ix.TagRegistry`).
 
-  Single source of truth for top-level `Ix 1.0` object tags, outer `IxVersion`
-  framing, validator IDs, and derived `SecurityLevel`:
+  Single source of truth for top-level `Ix 0.6.0` object tags, outer `IxVersion`
+  (`[0x00, 0x06]`) framing, validator IDs, and derived `SecurityLevel`:
   - `0x0..0xB` (Expr) and `0xC..0xD` (Constant `Muts`/`ConstantInfo 0..7`)
     remain frozen and untouched (zero Gratzer `Sig`/`Body` split, zero
     `unfolded_bodies` slots).
   - `0xE` Rung 1 (`E0..E7`): core claims & commitments (eliminating legacy
     `.ixe` `E4`/`E5` collision).
   - `0xE8 xx` (Bank 0): extended claims & preimages (`00..10` incl. live drift
-    fix `E8 0D..10`, plus `20..25` `IxNS` claims).
+    fix `E8 0D..10`, `0C` `RoleTableV6` superseding deprecated migration-only
+    `03`, plus `20..25` `IxNS` claims).
   - `0xE9 xx` (Bank 1): storage, file, container, report, manifest & pin headers
-    (`00..13`, wire `[0xE9, kind, major, minor]`, replacing ASCII magics and
+    (`00..16`, wire `[0xE9, kind, major, minor]`, replacing ASCII magics and
     JSON-first formats).
   - `0xEA xx` (Bank 2): identity, network, RPC & sealed envelopes (`00..0A`,
     `10..14`, wire `[0xEA, kind, major, minor]`).
@@ -84,13 +85,14 @@ inductive ObjectTag where
   | checkEnvClaim             -- E5
   | revealClaim               -- E6
   | containsClaim             -- E7
-  -- 0xE8 xx (Bank 0): Extended Claims & Preimages (E8 01 retired; 06..0A, 0C legacy)
+  -- 0xE8 xx (Bank 0): Extended Claims & Preimages (E8 01 retired; 03 deprecated migration-only; 06..0A legacy)
   | catalogClaim              -- E8 00
   | bindingClaim              -- E8 02
-  | roleTable                 -- E8 03
+  | roleTable                 -- E8 03 (deprecated v0.5 migration-only; use roleTableV6)
   | literalClass              -- E8 04
   | compileClaim              -- E8 05
   | elabClaim                 -- E8 0B
+  | roleTableV6               -- E8 0C (112-slot sparse union RoleTableV6)
   | dynamicLinkStatement      -- E8 0D (drift fix vs proof.rs)
   | evalAssumption            -- E8 0E (drift fix vs proof.rs)
   | linkedCircuitEntry        -- E8 0F (drift fix vs proof.rs)
@@ -122,6 +124,9 @@ inductive ObjectTag where
   | migrationManifest         -- E9 11 (v0.5 [u8;32] -> v1.0 B2M16 [u8;64])
   | artifactPin               -- E9 12 (replaces *.pin.json / outer-meta.json)
   | compileEquations          -- E9 13 (replaces compile-equations JSON)
+  | tensorBlob                -- E9 14 (64B-aligned TensorBlobV1 weights/tensors)
+  | ixhBinderHints            -- E9 15 (.ixh untrusted RLE PropWhen/waveRank sidecar)
+  | ixsplitPlan               -- E9 16 (.ixsplit untrusted sub-declaration sharding plan)
   -- 0xEA xx (Bank 2): Identity, Network, RPC & Sealed Envelopes
   | deviceCertV1              -- EA 00
   | deviceRevocationList      -- EA 01
@@ -187,6 +192,7 @@ def wireBytes : ObjectTag → List UInt8
   | .literalClass             => [0xE8, 0x04]
   | .compileClaim             => [0xE8, 0x05]
   | .elabClaim                => [0xE8, 0x0B]
+  | .roleTableV6              => [0xE8, 0x0C]
   | .dynamicLinkStatement     => [0xE8, 0x0D]
   | .evalAssumption           => [0xE8, 0x0E]
   | .linkedCircuitEntry       => [0xE8, 0x0F]
@@ -217,6 +223,9 @@ def wireBytes : ObjectTag → List UInt8
   | .migrationManifest        => [0xE9, 0x11]
   | .artifactPin              => [0xE9, 0x12]
   | .compileEquations         => [0xE9, 0x13]
+  | .tensorBlob               => [0xE9, 0x14]
+  | .ixhBinderHints           => [0xE9, 0x15]
+  | .ixsplitPlan              => [0xE9, 0x16]
   | .deviceCertV1             => [0xEA, 0x00]
   | .deviceRevocationList     => [0xEA, 0x01]
   | .swarmTicketV1            => [0xEA, 0x02]
@@ -276,14 +285,14 @@ def bank : ObjectTag → TagBank
   | .comm | .assumptionTree | .evalClaim | .checkClaim | .checkEnvClaim
   | .revealClaim | .containsClaim => .eRung1
   | .catalogClaim | .bindingClaim | .roleTable | .literalClass | .compileClaim
-  | .elabClaim | .dynamicLinkStatement | .evalAssumption | .linkedCircuitEntry
+  | .elabClaim | .roleTableV6 | .dynamicLinkStatement | .evalAssumption | .linkedCircuitEntry
   | .circuitMeta | .ixnsAuthClaim | .ixnsDelegationClaim | .ixnsRootClaim
   | .ixnsUpdateEnvelope | .ixnsRevealPredicateClaim | .fsBlob => .e8
   | .ixeEnv | .ixsSlab | .ixspSlabIndex | .gitPointer | .ixcCatalog | .ixesShard
   | .ixprofProfile | .modelAdvice | .b2m16Outboard | .binaryCert
   | .workspaceRevision | .eventsLog | .proxyTranscript | .storedPlan
   | .workerFrame | .toolReport | .benchReport | .migrationManifest
-  | .artifactPin | .compileEquations => .e9
+  | .artifactPin | .compileEquations | .tensorBlob | .ixhBinderHints | .ixsplitPlan => .e9
   | .deviceCertV1 | .deviceRevocationList | .swarmTicketV1 | .nodeCapsV1
   | .jobDescriptorV1 | .endpointRecord | .softReceipt | .epochBundle
   | .hsmRootDelegationCert | .sealedEnvelope | .teeQuote | .rpcBlob
@@ -311,19 +320,33 @@ def isTestOnly (t : ObjectTag) : Bool :=
   | .legacyAkitaCat1 => true
   | _ => false
 
-/-- Complete ordered enumeration of all 85 active allocated `Ix 1.0` tags. -/
+/-- True iff `t` is deprecated and kept strictly for `v0.5 -> v1.0` migration
+(currently legacy `E8 03` `roleTable`, superseded by `E8 0C` `roleTableV6`). -/
+def isDeprecatedMigrationOnly (t : ObjectTag) : Bool :=
+  match t with
+  | .roleTable => true
+  | _ => false
+
+/-- True iff `t` is allowed in fresh `Ix 1.0` production emission/acceptance
+(excludes test-only `F9 11` and deprecated migration-only `E8 03`). -/
+def isProductionAllowed (t : ObjectTag) : Bool :=
+  !t.isTestOnly && !t.isDeprecatedMigrationOnly
+
+/-- Complete ordered enumeration of all 89 allocated `Ix 1.0` enum entries
+(88 non-test-only slots; 88 non-deprecated slots; 87 strict production slots
+excluding test-only `F9 11` and deprecated migration-only `E8 03`). -/
 def all : List ObjectTag := [
   .comm, .assumptionTree, .evalClaim, .checkClaim, .checkEnvClaim,
   .revealClaim, .containsClaim,
   .catalogClaim, .bindingClaim, .roleTable, .literalClass, .compileClaim,
-  .elabClaim, .dynamicLinkStatement, .evalAssumption, .linkedCircuitEntry,
+  .elabClaim, .roleTableV6, .dynamicLinkStatement, .evalAssumption, .linkedCircuitEntry,
   .circuitMeta, .ixnsAuthClaim, .ixnsDelegationClaim, .ixnsRootClaim,
   .ixnsUpdateEnvelope, .ixnsRevealPredicateClaim, .fsBlob,
   .ixeEnv, .ixsSlab, .ixspSlabIndex, .gitPointer, .ixcCatalog, .ixesShard,
   .ixprofProfile, .modelAdvice, .b2m16Outboard, .binaryCert,
   .workspaceRevision, .eventsLog, .proxyTranscript, .storedPlan,
   .workerFrame, .toolReport, .benchReport, .migrationManifest,
-  .artifactPin, .compileEquations,
+  .artifactPin, .compileEquations, .tensorBlob, .ixhBinderHints, .ixsplitPlan,
   .deviceCertV1, .deviceRevocationList, .swarmTicketV1, .nodeCapsV1,
   .jobDescriptorV1, .endpointRecord, .softReceipt, .epochBundle,
   .hsmRootDelegationCert, .sealedEnvelope, .teeQuote, .rpcBlob,
@@ -410,6 +433,7 @@ def decodeE8? : UInt8 → Option ObjectTag
   | 0x04 => some .literalClass
   | 0x05 => some .compileClaim
   | 0x0B => some .elabClaim
+  | 0x0C => some .roleTableV6
   | 0x0D => some .dynamicLinkStatement
   | 0x0E => some .evalAssumption
   | 0x0F => some .linkedCircuitEntry
@@ -444,6 +468,9 @@ def decodeE9? : UInt8 → Option ObjectTag
   | 0x11 => some .migrationManifest
   | 0x12 => some .artifactPin
   | 0x13 => some .compileEquations
+  | 0x14 => some .tensorBlob
+  | 0x15 => some .ixhBinderHints
+  | 0x16 => some .ixsplitPlan
   | _    => none
 
 /-- Map a `0xEA sub` byte to its `ObjectTag`. -/
@@ -501,6 +528,7 @@ inductive HeaderError where
   | retiredTag (b0 : UInt8) (b1? : Option UInt8)
   | legacyContainerSlot (sub : UInt8)
   | testOnlyTagRejected (tag : ObjectTag)
+  | deprecatedMigrationOnlyTag (tag : ObjectTag)
   | unallocatedTag (b0 : UInt8) (b1? : Option UInt8)
   | versionError (err : IxVersion.VersionError)
   | invalidValidator (id : UInt8)
@@ -554,7 +582,7 @@ def peekHeader (bytes : ByteArray) (allowTestOnly : Bool := false)
         let tag? : Except HeaderError ObjectTag :=
           if b0 == 0xE8 then
             if b1 == 0x01 then .error (.retiredTag 0xE8 (some 0x01))
-            else if (0x06 ≤ b1 && b1 ≤ 0x0A) || b1 == 0x0C then .error (.legacyContainerSlot b1)
+            else if 0x06 ≤ b1 && b1 ≤ 0x0A then .error (.legacyContainerSlot b1)
             else match decodeE8? b1 with
               | some t => .ok t
               | none => .error (.unallocatedTag b0 (some b1))
@@ -601,6 +629,19 @@ def peekHeader (bytes : ByteArray) (allowTestOnly : Bool := false)
   else
     .error .emptyInput
 
+/-- Strict fresh-`Ix 1.0` production header decoder: rejects both test-only
+tags (`F9 11`) and deprecated `v0.5` migration-only tags (`E8 03`).
+Use `peekHeader` when reading legacy `v0.5` migration inputs. -/
+def peekHeaderProduction (bytes : ByteArray)
+    (maxMinor? : Option UInt8 := none) : Except HeaderError Header :=
+  match peekHeader bytes (allowTestOnly := false) (maxMinor? := maxMinor?) with
+  | .error e => .error e
+  | .ok h =>
+    if h.tag.isDeprecatedMigrationOnly then
+      .error (.deprecatedMigrationOnlyTag h.tag)
+    else
+      .ok h
+
 /-- Validate a claim scope validator byte (`0..17`).
 Retired/reserved validators (`1, 2, 6, 7, 8, 9`) and `>= 18` fail closed here.
 Note: `7` (`VALIDATOR_COMPILE_V2`) is admitted solely on `VARIANT_COMPILE_CLAIM`
@@ -615,9 +656,35 @@ def allWireBytesDistinct : Bool :=
   let ws := ObjectTag.all.map ObjectTag.wireBytes
   ws.length == ws.eraseDups.length
 
-/-- Kernel-checked: all 85 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
+/-- Kernel-checked: all 89 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
 theorem all_wireBytes_distinct : allWireBytesDistinct = true := by
   decide
+
+/-- Kernel-checked: legacy `E8 03` (`roleTable`) is deprecated migration-only,
+still accepted by `peekHeader` for `v0.5` migration, and rejected by
+`peekHeaderProduction`. -/
+theorem roleTable_deprecated_migration_only :
+    ObjectTag.roleTable.isDeprecatedMigrationOnly = true ∧
+    ObjectTag.roleTable.isProductionAllowed = false ∧
+    ObjectTag.roleTableV6.isDeprecatedMigrationOnly = false ∧
+    ObjectTag.roleTableV6.isProductionAllowed = true ∧
+    peekHeader (ByteArray.mk #[0xE8, 0x03]) = .ok ⟨.roleTable, none, 2, none⟩ ∧
+    peekHeaderProduction (ByteArray.mk #[0xE8, 0x03]) =
+      .error (.deprecatedMigrationOnlyTag .roleTable) ∧
+    peekHeaderProduction (ByteArray.mk #[0xE8, 0x0C]) =
+      .ok ⟨.roleTableV6, none, 2, none⟩ := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Kernel-checked: Wave 5A slots `E8 0C` and `E9 14..16` decode cleanly. -/
+theorem wave5a_new_slots_ok :
+    peekHeader (ByteArray.mk #[0xE8, 0x0C]) = .ok ⟨.roleTableV6, none, 2, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x14, 0x00, 0x06]) =
+      .ok ⟨.tensorBlob, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x15, 0x00, 0x06]) =
+      .ok ⟨.ixhBinderHints, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x16, 0x00, 0x06]) =
+      .ok ⟨.ixsplitPlan, some IxVersion.current, 4, none⟩ := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: every allocated `ObjectTag` round-trips through `encodeHeader` / `peekHeader`. -/
 theorem all_roundtrip_peekHeader :
@@ -655,7 +722,7 @@ theorem core_nibbles_frozen :
 
 /-- Kernel-checked: `F9 11` (`LegacyAkitaCat1`) is rejected in production mode. -/
 theorem legacy_akita_rejected_in_prod :
-    peekHeader (ByteArray.mk #[0xF9, 0x11, 0x01, 0x00]) =
+    peekHeader (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06]) =
       .error (.testOnlyTagRejected .legacyAkitaCat1) := by
   rfl
 
@@ -677,21 +744,21 @@ decode cleanly, and `0xE4`/`0xE5` are exclusively `CheckClaim`/`CheckEnvClaim` (
 theorem drift_and_report_slots_ok :
     peekHeader (ByteArray.mk #[0xE4]) = .ok ⟨.checkClaim, none, 1, none⟩ ∧
     peekHeader (ByteArray.mk #[0xE5]) = .ok ⟨.checkEnvClaim, none, 1, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x00, 0x01, 0x00]) =
+    peekHeader (ByteArray.mk #[0xE9, 0x00, 0x00, 0x06]) =
       .ok ⟨.ixeEnv, some IxVersion.current, 4, none⟩ ∧
     peekHeader (ByteArray.mk #[0xE8, 0x0D]) = .ok ⟨.dynamicLinkStatement, none, 2, none⟩ ∧
     peekHeader (ByteArray.mk #[0xE8, 0x0E]) = .ok ⟨.evalAssumption, none, 2, none⟩ ∧
     peekHeader (ByteArray.mk #[0xE8, 0x0F]) = .ok ⟨.linkedCircuitEntry, none, 2, none⟩ ∧
     peekHeader (ByteArray.mk #[0xE8, 0x10]) = .ok ⟨.circuitMeta, none, 2, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x0F, 0x01, 0x00]) =
+    peekHeader (ByteArray.mk #[0xE9, 0x0F, 0x00, 0x06]) =
       .ok ⟨.toolReport, some IxVersion.current, 4, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x10, 0x01, 0x00]) =
+    peekHeader (ByteArray.mk #[0xE9, 0x10, 0x00, 0x06]) =
       .ok ⟨.benchReport, some IxVersion.current, 4, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x11, 0x01, 0x00]) =
+    peekHeader (ByteArray.mk #[0xE9, 0x11, 0x00, 0x06]) =
       .ok ⟨.migrationManifest, some IxVersion.current, 4, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x12, 0x01, 0x00]) =
+    peekHeader (ByteArray.mk #[0xE9, 0x12, 0x00, 0x06]) =
       .ok ⟨.artifactPin, some IxVersion.current, 4, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x13, 0x01, 0x00]) =
+    peekHeader (ByteArray.mk #[0xE9, 0x13, 0x00, 0x06]) =
       .ok ⟨.compileEquations, some IxVersion.current, 4, none⟩ := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 

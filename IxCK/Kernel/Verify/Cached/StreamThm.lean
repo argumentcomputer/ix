@@ -60,18 +60,15 @@ theorem annotateBodyI_const (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (n : Key 
 returns what the body returns: a bare constant annotates to itself. -/
 theorem annotate_const_of_miss {mode : CheckMode} {fe : FEnv md} {f d : Nat}
     {n : Key md} {ls : List Level} {s₀ s' : CState md} {j : Expr md}
-    (hmiss : s₀.annotC[(Expr.const n ls : Expr md)]? = none)
+    (_hmiss : s₀.annotC[(Expr.const n ls : Expr md)]? = none)
     (h : (coreKnotI mode fe (f + 1)).annotate d (.const n ls) s₀ = .ok (j, s')) :
     j = .const n ls := by
   rw [show (coreKnotI mode fe (f + 1)).annotate d (Expr.const n ls) =
-      memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+      memoAnnotI fe
         (fun d e => annotateBodyI (coreKnotI mode fe f) fe d e)
         d (Expr.const n ls) from rfl] at h
-  simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind, hmiss, annotateBodyI_const, modify, modifyGet,
-    MonadStateOf.modifyGet, StateT.modifyGet, Except.ok.injEq,
-    Prod.mk.injEq] at h
+  simp only [memoAnnotI, pure, StateT.pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq] at h
   exact h.1.symm
 
 /-- The annotation memo of a reset state (`resetC`) is empty. -/

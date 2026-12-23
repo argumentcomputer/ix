@@ -58,7 +58,7 @@ def verboseFlag (description : String := "Print verbose diagnostic output.") : C
 def jsonFlag (description : String := "Print machine-readable JSON to stdout.") : Cli.Flag :=
   boolFlag "json" description
 
-def ixonFlag (description : String := "Emit canonical IxON ToolReport (E9 0F 01 00) to stdout.") : Cli.Flag :=
+def ixonFlag (description : String := "Emit canonical IxON ToolReport (E9 0F 00 06) to stdout.") : Cli.Flag :=
   boolFlag "ixon" description
 
 /-- Benchmark row file output flags (distinct from `--json`, which prints to stdout). -/
@@ -128,7 +128,7 @@ def verifierArtifactFlags : Array Cli.Flag := #[
 def outerVerifyFlags : Array Cli.Flag := #[
   strFlag "outer-vk" "DEV ONLY: explicit compact outer verifying key file or 64-hex store address for custom `lean-tiling2-v1` chains.",
   strFlag "outer-vk-digest" "DEV ONLY: pin the 64-hex BLAKE3 digest of `--outer-vk` bytes.",
-  strFlag "outer-meta" "DEV ONLY: explicit outer metadata IxON ArtifactPin (E9 12 01 00) or legacy JSON file, or 64-hex store address, for custom `lean-tiling2-v1` chains.",
+  strFlag "outer-meta" "DEV ONLY: explicit outer metadata IxON ArtifactPin (E9 12 00 06) or legacy JSON file, or 64-hex store address, for custom `lean-tiling2-v1` chains.",
   strFlag "outer-meta-digest" "DEV ONLY: pin the 64-hex BLAKE3 digest of `--outer-meta` bytes."
 ]
 

@@ -1,8 +1,8 @@
-//! Deterministic `v0.5 -> v1.0` migration manifest (`E9 11`, `IxVersion 1.0`).
+//! Deterministic `v0.5 -> v0.6` migration manifest (`E9 11`, `IxVersion [0x00, 0x06]`).
 //!
 //! Mirrors `Ix/Migrate/V05ToV10.lean` byte-for-byte:
 //! ```text
-//! [0xE9, 0x11, 0x01, 0x00]
+//! [0xE9, 0x11, 0x00, 0x06]
 //! source_env_root : [u8; 32]      (v0.5 BLAKE3 root)
 //! target_env_root : [u8; 64]      (v1.0 B2M16 / MerkleV1 root)
 //! entry_count     : TagN(0)
@@ -307,8 +307,8 @@ mod tests {
     let b1 = m1.encode().unwrap();
     let b2 = m2.encode().unwrap();
     assert_eq!(b1, b2, "manifest must be deterministic regardless of input order");
-    assert_eq!(&b1[..4], &[0xE9, 0x11, 0x01, 0x00]);
-    let decoded = MigrationManifest::decode(&b1, Some(0)).unwrap();
+    assert_eq!(&b1[..4], &[0xE9, 0x11, 0x00, 0x06]);
+    let decoded = MigrationManifest::decode(&b1, Some(IxVersion::MINOR_CURRENT)).unwrap();
     assert_eq!(decoded, m1);
 
     // Trailing byte rejected.

@@ -2587,7 +2587,7 @@ end Proof
 
 end Ixon
 
-/-! ## `Ix 1.0` Claims (`[tag: TagN(4)] [0x01, 0x00] [validator: TagN(0)]`) -/
+/-! ## `Ix 0.6.0` Claims (`[tag: TagN(4)] [0x00, 0x06] [validator: TagN(0)]`) -/
 
 namespace Ix.ClaimV1
 
@@ -2820,7 +2820,7 @@ def CompileClaimV1.get : GetM CompileClaimV1 := do
   let elfHash ← getAddrV1
   return { env, roleTable, target, policy, abiArity, elfHash }
 
-/-- `Ix 1.0` claim with wire scope `[tag] [0x01, 0x00] [validator: TagN(0)]`,
+/-- `Ix 0.6.0` claim with wire scope `[tag] [0x00, 0x06] [validator: TagN(0)]`,
 matching `crates/ixon/src/claim_v1.rs` bit-for-bit. -/
 inductive ClaimV1 where
   | eval (ctx : ClaimContextV1) (input output : AddressV1) (assumptions : Option AddressV1)

@@ -24,8 +24,23 @@ fn find_lean_include_dir() -> PathBuf {
     );
 }
 
+/// Whether `dir` contains a C `libclang` shared library (`libclang.so`, `libclang.so.*`,
+/// or `libclang-<ver>.so*`), ignoring `libclang-cpp*.so*` which bindgen cannot load.
+fn dir_has_libclang_so(dir: &std::path::Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        (s == "libclang.so" || s.starts_with("libclang.so.") || s.starts_with("libclang-"))
+            && !s.starts_with("libclang-cpp")
+            && (s.ends_with(".so") || s.contains(".so."))
+    })
+}
+
 /// The `lib` directory beside the `clang` bindgen takes include paths from
-/// (e.g. `/usr/lib/llvm-21/lib`), if it holds a libclang. Otherwise clang-sys
+/// (e.g. `/usr/lib/llvm-21/lib`), if it holds a `libclang.so`. Otherwise clang-sys
 /// loads the newest libclang it finds, and mixing two LLVM versions' headers
 /// leaves `lean.h`'s C11 atomics undeclared.
 fn libclang_beside_clang() -> Option<PathBuf> {
@@ -34,10 +49,29 @@ fn libclang_beside_clang() -> Option<PathBuf> {
         .canonicalize()
         .ok()?;
     let lib = clang.parent()?.parent()?.join("lib");
-    let mut entries = fs::read_dir(&lib).ok()?.flatten();
-    entries
-        .any(|entry| entry.file_name().to_string_lossy().starts_with("libclang"))
-        .then_some(lib)
+    dir_has_libclang_so(&lib).then_some(lib)
+}
+
+/// System LLVM fallback when `LIBCLANG_PATH` is unset and the active `clang`
+/// (e.g. Lean's bundled toolchain clang) ships no `libclang.so`: prefer
+/// `/usr/lib/llvm-21/lib`, then the highest-versioned `/usr/lib/llvm-*/lib`.
+fn fallback_system_libclang_dir() -> Option<PathBuf> {
+    let preferred = PathBuf::from("/usr/lib/llvm-21/lib");
+    if dir_has_libclang_so(&preferred) {
+        return Some(preferred);
+    }
+    let mut candidates: Vec<(Option<u32>, PathBuf)> = fs::read_dir("/usr/lib")
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ver = name.strip_prefix("llvm-")?.parse::<u32>().ok();
+            let lib = entry.path().join("lib");
+            dir_has_libclang_so(&lib).then_some((ver, lib))
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    candidates.into_iter().next().map(|(_, lib)| lib)
 }
 
 fn main() {
@@ -47,7 +81,7 @@ fn main() {
     let wrapper_c = out_dir.join("lean_static_fns.c");
 
     if env::var_os("LIBCLANG_PATH").is_none()
-        && let Some(lib) = libclang_beside_clang()
+        && let Some(lib) = libclang_beside_clang().or_else(fallback_system_libclang_dir)
     {
         // SAFETY: the build script is single-threaded.
         unsafe { env::set_var("LIBCLANG_PATH", lib) };

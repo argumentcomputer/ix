@@ -240,8 +240,8 @@ def checkGroundReplayCellsAExt (inp : Recheck.Input) (cfg : Recheck.Config)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err IxCC.Correct.FoTyExtP := do
   let () ← checkCellsReplayHygiene inp cfg cert a target limits ll
-  let k' ← (IxCC.Correct.trapFreeKernel inp.env inp.program IxCC.Correct.arrayLtRecord
-      limits).mapError fun msg =>
+  let k' ← (IxCC.Correct.trapFreeKernel inp.env inp.program
+      (IxCC.Correct.arrayLtRecordFor inp.program) limits).mapError fun msg =>
     { stage := .cert, code := "ground.trapFree", message := msg }
   let res ← (IxCC.Correct.groundCheckAExtResRTB inp.kernel k' a.src cert.base.relevance n target
       (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (cellsTys a 0)
@@ -266,8 +266,8 @@ def checkGroundReplayCellsAStr (inp : Recheck.Input) (cfg : Recheck.Config)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Unit := do
   let () ← checkCellsReplayHygiene inp cfg cert a target limits ll
-  let k' ← (IxCC.Correct.trapFreeKernel inp.env inp.program IxCC.Correct.arrayLtRecord
-      limits).mapError fun msg =>
+  let k' ← (IxCC.Correct.trapFreeKernel inp.env inp.program
+      (IxCC.Correct.arrayLtRecordFor inp.program) limits).mapError fun msg =>
     { stage := .cert, code := "ground.trapFree", message := msg }
   let () ← (IxCC.Correct.groundCheckAStrResRTB inp.kernel k' a.src cert.base.relevance n target
       (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (cellsTys a 0)

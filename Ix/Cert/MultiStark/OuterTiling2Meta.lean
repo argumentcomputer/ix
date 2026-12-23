@@ -1,10 +1,13 @@
 module
 
-/-! # Typed `lean-tiling2-v1` Outer Metadata & `IxON` `ArtifactPin` (`E9 12 01 00`)
+public import Ix.Version
+meta import Ix.Version
+
+/-! # Typed `lean-tiling2-v1` Outer Metadata & `IxON` `ArtifactPin` (`E9 12 00 06`)
 
 Compile-time typed Lean constants for the committed `tools/ep1-tiling2/` release pins
 (`outer-meta` and 6-entry `manifest`) plus a canonical `IxON` `ArtifactPin` container codec
-with header `[0xE9, 0x12, 0x01, 0x00]` (`E9 12` + `IxVersion = [0x01, 0x00]`).
+with header `[0xE9, 0x12, 0x00, 0x06]` (`E9 12` + `IxVersion = [0x00, 0x06]`).
 
 Zero `Lean.Data.Json` and zero external imports: release verification consumes these typed
 Lean values and canonical `IxON` binary records directly, eliminating runtime untyped JSON
@@ -68,16 +71,18 @@ private def getBytes (len : Nat) : GetM ByteArray := do
   else
     throw s!"EOF: need {len} bytes at index {st.idx}, but size is {st.bytes.size}"
 
-/-- Canonical 4-byte `IxON` header for `ArtifactPin` (`0xE9 0x12` + `IxVersion 1.0`). -/
-def artifactPinHeader : ByteArray := ⟨#[0xE9, 0x12, 0x01, 0x00]⟩
+/-- Canonical 4-byte `IxON` header for `ArtifactPin` (`0xE9 0x12` + `IxVersion.current`). -/
+def artifactPinHeader : ByteArray :=
+  ⟨#[0xE9, 0x12, Ix.IxVersion.current.major, Ix.IxVersion.current.minor]⟩
 
 /-- Maximum recursion hops supported by `lean-tiling2-v1` chains. -/
 def maxAiurHops : Nat := 8
 
-/-- Check whether `b` begins with the canonical `[0xE9, 0x12, 0x01, 0x00]` `ArtifactPin` header. -/
+/-- Check whether `b` begins with the canonical `[0xE9, 0x12, 0x00, 0x06]` `ArtifactPin` header. -/
 def isArtifactPinHeader (b : ByteArray) : Bool :=
   b.size ≥ 4 &&
-  b[0]! == 0xE9 && b[1]! == 0x12 && b[2]! == 0x01 && b[3]! == 0x00
+  b[0]! == 0xE9 && b[1]! == 0x12 &&
+  b[2]! == Ix.IxVersion.current.major && b[3]! == Ix.IxVersion.current.minor
 
 /-- Allowed `lean-tiling2-v1` verifier entrypoints. -/
 inductive Tiling2Entrypoint where
@@ -227,7 +232,7 @@ def Tiling2Manifest.lookup (m : Tiling2Manifest) (hops : Nat) (isZk : Bool) (pro
     | throw s!"committed tiling2 manifest pins no entry for '{key}'"
   return (entry.vkFile, entry.vkDigest, m.metaFile, m.metaDigest)
 
-/-- Typed payload carried in an `IxON` `ArtifactPin` (`0xE9 0x12 0x01 0x00`) container. -/
+/-- Typed payload carried in an `IxON` `ArtifactPin` (`0xE9 0x12 0x00 0x06`) container. -/
 inductive ArtifactPin where
   | outerTiling2Meta (meta_ : Tiling2OuterMeta)
   | digestPin (label : String) (digest : ByteArray) (entryIndex? : Option Nat := none)
@@ -264,7 +269,7 @@ def decodeLowerHex32? (s : String) : Option ByteArray := Id.run do
     out := out.push (UInt8.ofNat (hi * 16 + lo))
   return some out
 
-/-! ## Canonical `IxON` `[0xE9, 0x12, 0x01, 0x00]` Binary Codec -/
+/-! ## Canonical `IxON` `[0xE9, 0x12, 0x00, 0x06]` Binary Codec -/
 
 private def putU32LE (x : UInt32) : PutM Unit := do
   putU8 x.toUInt8
@@ -424,7 +429,7 @@ private def checkOuterMetaEncodable (m : Tiling2OuterMeta) : Except String Unit 
     if let some sub := hp.tiling2Spec? then
       checkWordFitsU64 s!"hop_pins[{i}].tiling2_claim_shape" sub
 
-/-- Encode an `ArtifactPin` into canonical `IxON` `[0xE9, 0x12, 0x01, 0x00]` bytes. -/
+/-- Encode an `ArtifactPin` into canonical `IxON` `[0xE9, 0x12, 0x00, 0x06]` bytes. -/
 def encodeArtifactPin (pin : ArtifactPin) : Except String ByteArray := do
   match pin with
   | .outerTiling2Meta m =>
@@ -460,13 +465,13 @@ def encodeArtifactPin (pin : ArtifactPin) : Except String ByteArray := do
       putU8 2
       putManifestBody m
 
-/-- Decode an `ArtifactPin` from canonical `IxON` `[0xE9, 0x12, 0x01, 0x00]` bytes,
+/-- Decode an `ArtifactPin` from canonical `IxON` `[0xE9, 0x12, 0x00, 0x06]` bytes,
 rejecting wrong headers, unknown tags, malformed fields, invariant violations, and trailing bytes. -/
 def decodeArtifactPin (bytes : ByteArray) : Except String ArtifactPin :=
   runGetExact (do
     let hdr ← getBytes 4
     unless hdr == artifactPinHeader do
-      throw "ArtifactPin: invalid IxON header (expected E9 12 01 00)"
+      throw "ArtifactPin: invalid IxON header (expected E9 12 00 06)"
     match ← getU8 with
     | 0 => return .outerTiling2Meta (← getOuterMetaBody)
     | 1 =>
@@ -481,11 +486,11 @@ def decodeArtifactPin (bytes : ByteArray) : Except String ArtifactPin :=
     | other => throw s!"ArtifactPin: unknown payload tag {other}"
   ) bytes
 
-/-- Encode a `Tiling2OuterMeta` directly as an `E9 12 01 00` `ArtifactPin`. -/
+/-- Encode a `Tiling2OuterMeta` directly as an `E9 12 00 06` `ArtifactPin`. -/
 def encodeTiling2Meta (m : Tiling2OuterMeta) : Except String ByteArray :=
   encodeArtifactPin (.outerTiling2Meta m)
 
-/-- Decode a `Tiling2OuterMeta` strictly from an `E9 12 01 00` `ArtifactPin`. -/
+/-- Decode a `Tiling2OuterMeta` strictly from an `E9 12 00 06` `ArtifactPin`. -/
 def decodeTiling2Meta (bytes : ByteArray) : Except String Tiling2OuterMeta := do
   match ← decodeArtifactPin bytes with
   | .outerTiling2Meta m => .ok m
@@ -613,7 +618,8 @@ def committedManifest : Tiling2Manifest := {
   | _ => false
 #guard (encodeTiling2Meta committedOuterMeta |>.toOption.map isArtifactPinHeader) == some true
 #guard (encodeTiling2Meta committedOuterMeta >>= fun b => decodeTiling2Meta (b.push 0x00)).isOk == false
-#guard (decodeArtifactPin (⟨#[0xE9, 0x11, 0x01, 0x00]⟩)).isOk == false
+#guard artifactPinHeader == ⟨#[0xE9, 0x12, 0x00, 0x06]⟩
+#guard (decodeArtifactPin (⟨#[0xE9, 0x11, 0x00, 0x06]⟩)).isOk == false
 
 end Ix.Cert.MultiStark.OuterTiling2Meta
 end

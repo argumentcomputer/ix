@@ -436,14 +436,14 @@ def parseTiling2PinnedMeta (metaJson : String) :
   return { spec, statementRoot, hopPins }
 
 /-- Parse `lean-tiling2-v1` outer metadata bytes, preferring canonical `IxON` `ArtifactPin`
-(`0xE9 0x12 0x01 0x00`) over legacy UTF-8 JSON (which also fails closed on missing fields). -/
+(`0xE9 0x12 0x00 0x06`) over legacy UTF-8 JSON (which also fails closed on missing fields). -/
 def parseTiling2PinnedMetaBytes (bytes : ByteArray) :
     Except String (BatchVerifier.OuterTiling2ClaimCheck × Option OuterTiling2Meta.Tiling2OuterMeta) := do
   if OuterTiling2Meta.isArtifactPinHeader bytes then
     let typed ← OuterTiling2Meta.decodeTiling2Meta bytes
     return (toOuterTiling2ClaimCheck typed, some typed)
   let some metaJson := String.fromUTF8? bytes
-    | throw "lean-tiling2-v1 --outer-meta is neither IxON ArtifactPin (E9 12 01 00) nor valid UTF-8"
+    | throw "lean-tiling2-v1 --outer-meta is neither IxON ArtifactPin (E9 12 00 06) nor valid UTF-8"
   return (← parseTiling2PinnedMeta metaJson, none)
 
 /-- What an independent verifier of an accepted `IXSTARK6\0` v3 outer proof reads: whether it

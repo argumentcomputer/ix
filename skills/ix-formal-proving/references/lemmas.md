@@ -106,16 +106,13 @@ IxCC.Correct.correctCellsGroundedShippedStdin_unconditional
 ### `IxCC/IxCC/Recheck/{BinaryCert.lean,Proof/BinaryCert.lean}` (`IxCC.Recheck.BinaryCert`)
 ```lean
 IxCC.Recheck.BinaryCert.magicTag4            -- #[0xE9, 0x09]
-IxCC.Recheck.BinaryCert.ixVersion            -- #[0x01, 0x00]
-IxCC.Recheck.BinaryCert.decode_encode_binaryCert : (bc : BinaryCert) → bc.wf → decodeBinaryCert (encodeBinaryCert bc) = .ok bc
-IxCC.Recheck.BinaryCert.binaryCert_ct_verified_preserved
-IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_magic
-IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_version
-IxCC.Recheck.BinaryCert.decodeBinaryCert_truncated_header
-IxCC.Recheck.BinaryCert.decodeBinaryCert_truncated_payload
-IxCC.Recheck.BinaryCert.decodeBinaryCert_trailing
-IxCC.Recheck.BinaryCert.decodeBinaryCert_bad_checksum
-IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent
+IxCC.Recheck.BinaryCert.ixVersion            -- #[0x00, 0x06]
+IxCC.Recheck.BinaryCert.decode_encode_recheckBodyV1 : (bc : BinaryCert) → bc.wf → decodeRecheckBodyV1 (encodeRecheckBodyV1 bc) = .ok bc
+IxCC.Recheck.BinaryCert.recheckBodyV1_ct_verified_preserved
+IxCC.Recheck.BinaryCert.decodeRecheckBodyV1_truncated
+IxCC.Recheck.BinaryCert.decodeRecheckBodyV1_bad_targetClass
+IxCC.Recheck.BinaryCert.decodeRecheckBodyV1_trailing
+IxCC.Recheck.BinaryCert.decodeRecheckBodyV1_records_consistent
 IxCC.Recheck.BinaryCert.toCertBackHalf_rejects_mismatch
 ```
 

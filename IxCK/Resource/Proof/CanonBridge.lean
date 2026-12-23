@@ -193,7 +193,7 @@ private theorem liftKernel_elim {α : Type} {m : Ix.Kernel.Cached.CheckCM .anon 
   unfold liftKernel at h
   change (match m.run st with
     | Except.ok (a, st₁) => Except.ok (some a, st₁)
-    | Except.error (.internal _) => Except.error "decline: the kernel ran out of fuel"
+    | Except.error (.internal msg) => Except.error (internalDeclineMsg msg)
     | Except.error _ => Except.ok (none, st)) = Except.ok (res, st') at h
   cases hm : m.run st with
   | ok p =>
@@ -532,6 +532,269 @@ theorem memberReader_mk'_read_hasFvar_false
     k.hasFvar = false :=
   convExpr_hasFvar_false (memberReader_mk'_tbl_hasFvar_false cx src param self) h
 
+private theorem hasFvar_liftLooseBVars (amount : Nat) :
+    ∀ (e : KExpr) (cutoff : Nat),
+      e.hasFvar = false → (Ix.Kernel.Expr.liftLooseBVars amount cutoff e).hasFvar = false
+  | .bvar i, cutoff, _ => by
+    simp only [Ix.Kernel.Expr.liftLooseBVars]
+    split <;> rfl
+  | .fvar _ _, _, h => by simp [Expr.hasFvar] at h
+  | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => rfl
+  | .app f a, cutoff, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.liftLooseBVars, Expr.hasFvar,
+      hasFvar_liftLooseBVars amount f cutoff h.1, hasFvar_liftLooseBVars amount a cutoff h.2]
+  | .lam t b _, cutoff, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.liftLooseBVars, Expr.hasFvar,
+      hasFvar_liftLooseBVars amount t cutoff h.1, hasFvar_liftLooseBVars amount b (cutoff + 1) h.2]
+  | .forallE t b _, cutoff, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.liftLooseBVars, Expr.hasFvar,
+      hasFvar_liftLooseBVars amount t cutoff h.1, hasFvar_liftLooseBVars amount b (cutoff + 1) h.2]
+  | .letE t v b _, cutoff, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.liftLooseBVars, Expr.hasFvar,
+      hasFvar_liftLooseBVars amount t cutoff h.1.1,
+      hasFvar_liftLooseBVars amount v cutoff h.1.2,
+      hasFvar_liftLooseBVars amount b (cutoff + 1) h.2]
+  | .proj _ _ e, cutoff, h => by
+    simp only [Expr.hasFvar] at h
+    simp [Ix.Kernel.Expr.liftLooseBVars, Expr.hasFvar,
+      hasFvar_liftLooseBVars amount e cutoff h]
+
+private theorem hasFvar_instantiate1Lift :
+    ∀ (e : KExpr) {v : KExpr} {d : Nat},
+      e.hasFvar = false → v.hasFvar = false → (Ix.Kernel.Expr.instantiate1Lift e v d).hasFvar = false
+  | .bvar i, v, d, _, hv => by
+    simp only [Ix.Kernel.Expr.instantiate1Lift]
+    split
+    · exact hasFvar_liftLooseBVars d v 0 hv
+    · split <;> rfl
+  | .fvar _ _, _, _, h, _ => by simp [Expr.hasFvar] at h
+  | .sort _, _, _, _, _ | .const _ _, _, _, _, _ | .lit _, _, _, _, _ => rfl
+  | .app f a, v, d, h, hv => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.instantiate1Lift, Expr.hasFvar,
+      hasFvar_instantiate1Lift f h.1 hv, hasFvar_instantiate1Lift a h.2 hv]
+  | .lam t b _, v, d, h, hv => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.instantiate1Lift, Expr.hasFvar,
+      hasFvar_instantiate1Lift t h.1 hv, hasFvar_instantiate1Lift b h.2 hv]
+  | .forallE t b _, v, d, h, hv => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.instantiate1Lift, Expr.hasFvar,
+      hasFvar_instantiate1Lift t h.1 hv, hasFvar_instantiate1Lift b h.2 hv]
+  | .letE t val b _, v, d, h, hv => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Ix.Kernel.Expr.instantiate1Lift, Expr.hasFvar,
+      hasFvar_instantiate1Lift t h.1.1 hv,
+      hasFvar_instantiate1Lift val h.1.2 hv,
+      hasFvar_instantiate1Lift b h.2 hv]
+  | .proj _ _ e, v, d, h, hv => by
+    simp only [Expr.hasFvar] at h
+    simp [Ix.Kernel.Expr.instantiate1Lift, Expr.hasFvar,
+      hasFvar_instantiate1Lift e h hv]
+
+private theorem convExprZeta_hasFvar_false {e : Ix.Kernel.Reader.ECx .anon}
+    {tbl : Array (Ix.Kernel.Reader.ReadM KExpr)}
+    (htbl : ∀ (i : Nat) (r : Ix.Kernel.Reader.ReadM KExpr) (k : KExpr),
+      tbl[i]? = some r → r = Except.ok k → k.hasFvar = false) :
+    ∀ {ex : Ixon.Expr} {k : KExpr},
+      convExprZeta e tbl ex = Except.ok k → k.hasFvar = false := by
+  intro ex
+  induction ex with
+  | var i =>
+    intro k h; simp [convExprZeta, pure, Except.pure] at h
+    subst h; simp [Expr.hasFvar]
+  | sort i =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases hl : e.level i with
+    | error _ => rw [hl] at h; cases h
+    | ok u => rw [hl] at h; cases h; rfl
+  | ref i us =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases hk : e.keyAt i with
+    | error _ => rw [hk] at h; cases h
+    | ok key =>
+      rw [hk] at h
+      cases hus : e.levels us with
+      | error _ => rw [hus] at h; cases h
+      | ok ls => rw [hus] at h; cases h; rfl
+  | recur i us =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases hs : e.self i.toNat with
+    | none => rw [hs] at h; simp [Ix.Kernel.Reader.malformed, throw, throwThe, MonadExceptOf.throw] at h
+    | some n =>
+      rw [hs] at h
+      cases hn : n with
+      | error _ => rw [hn] at h; cases h
+      | ok key =>
+        rw [hn] at h
+        cases hus : e.levels us with
+        | error _ => rw [hus] at h; cases h
+        | ok ls => rw [hus] at h; cases h; rfl
+  | prj i field v ih =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases hk : e.keyAt i with
+    | error _ => rw [hk] at h; cases h
+    | ok key =>
+      rw [hk] at h; dsimp only at h
+      cases hv : convExprZeta e tbl v with
+      | error _ => rw [hv] at h; cases h
+      | ok kv =>
+        rw [hv] at h; dsimp only at h; cases h
+        simp [Expr.hasFvar, ih hv]
+  | str i =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases hb : e.blobAt i with
+    | error _ => rw [hb] at h; cases h
+    | ok bytes =>
+      rw [hb] at h; dsimp only at h
+      cases hs : String.fromUTF8? bytes with
+      | none => rw [hs] at h; simp [Ix.Kernel.Reader.malformed, throw, throwThe, MonadExceptOf.throw] at h
+      | some s => rw [hs] at h; dsimp only at h; cases h; rfl
+  | nat i =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases hn : e.natAt i with
+    | error _ => rw [hn] at h; cases h
+    | ok n => rw [hn] at h; dsimp only at h; cases h; rfl
+  | app f a ihf iha =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases hf : convExprZeta e tbl f with
+    | error _ => rw [hf] at h; cases h
+    | ok kf =>
+      rw [hf] at h; dsimp only at h
+      cases ha : convExprZeta e tbl a with
+      | error _ => rw [ha] at h; cases h
+      | ok ka =>
+        rw [ha] at h; dsimp only at h; cases h
+        simp [Expr.hasFvar, ihf hf, iha ha]
+  | lam t b iht ihb =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases ht : convExprZeta e tbl t with
+    | error _ => rw [ht] at h; cases h
+    | ok kt =>
+      rw [ht] at h; dsimp only at h
+      cases hb : convExprZeta e tbl b with
+      | error _ => rw [hb] at h; cases h
+      | ok kb =>
+        rw [hb] at h; dsimp only at h; cases h
+        simp [Expr.hasFvar, iht ht, ihb hb]
+  | all t b iht ihb =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases ht : convExprZeta e tbl t with
+    | error _ => rw [ht] at h; cases h
+    | ok kt =>
+      rw [ht] at h; dsimp only at h
+      cases hb : convExprZeta e tbl b with
+      | error _ => rw [hb] at h; cases h
+      | ok kb =>
+        rw [hb] at h; dsimp only at h; cases h
+        simp [Expr.hasFvar, iht ht, ihb hb]
+  | letE _ _ t v b _ ihv ihb =>
+    intro k h
+    simp only [convExprZeta, Bind.bind, Except.bind, pure, Except.pure] at h
+    cases ht : convExprZeta e tbl t with
+    | error _ => rw [ht] at h; cases h
+    | ok kt =>
+      rw [ht] at h; dsimp only at h
+      cases hv : convExprZeta e tbl v with
+      | error _ => rw [hv] at h; cases h
+      | ok kv =>
+        rw [hv] at h; dsimp only at h
+        cases hb : convExprZeta e tbl b with
+        | error _ => rw [hb] at h; cases h
+        | ok kb =>
+          rw [hb] at h; dsimp only at h; cases h
+          exact hasFvar_instantiate1Lift kb (ihb hb) (ihv hv)
+  | share i =>
+    intro k h
+    simp only [convExprZeta] at h
+    cases hs : tbl[i.toNat]? with
+    | none => rw [hs] at h; simp [Ix.Kernel.Reader.malformed, throw, throwThe, MonadExceptOf.throw] at h
+    | some r => rw [hs] at h; exact htbl i.toNat r k hs h
+
+private theorem mkMemberReaderZeta_tbl_hasFvar_false
+    (cx : Ix.Kernel.Reader.Ctx .anon) (src : Ixon.Constant)
+    (param : Nat → Ix.Kernel.LevelParam)
+    (self : Nat → Option (Ix.Kernel.Reader.ReadM (Key .anon))) :
+    ∀ (i : Nat) (r : Ix.Kernel.Reader.ReadM KExpr) (k : KExpr),
+      (mkMemberReaderZeta cx src param self).tbl[i]? = some r →
+      r = Except.ok k → k.hasFvar = false := by
+  let ecx : Ix.Kernel.Reader.ECx .anon :=
+    ⟨cx, src, src.univs.map (Ix.Kernel.Reader.convUniv param), self⟩
+  have hloop : ∀ (es : List Ixon.Expr) (tbl : Array (Ix.Kernel.Reader.ReadM KExpr)),
+      (∀ (i : Nat) (r : Ix.Kernel.Reader.ReadM KExpr) (k : KExpr),
+        tbl[i]? = some r → r = Except.ok k → k.hasFvar = false) →
+      ∀ (i : Nat) (r : Ix.Kernel.Reader.ReadM KExpr) (k : KExpr),
+        (es.foldl (fun acc entry => acc.push (convExprZeta ecx acc entry)) tbl)[i]? = some r →
+        r = Except.ok k → k.hasFvar = false := by
+    intro es
+    induction es with
+    | nil => intro tbl h; exact h
+    | cons entry rest ih =>
+      intro tbl h
+      simp only [List.foldl_cons]
+      apply ih
+      intro i r k hget hok
+      by_cases hlt : i < tbl.size
+      · rw [Array.getElem?_push_lt hlt] at hget
+        rw [← Array.getElem?_eq_getElem hlt] at hget
+        exact h i r k hget hok
+      · rw [Array.getElem?_push] at hget
+        by_cases heq : i = tbl.size
+        · simp only [heq, ↓reduceIte] at hget
+          injection hget with hEq; subst hEq
+          exact convExprZeta_hasFvar_false h hok
+        · simp only [heq, ↓reduceIte] at hget
+          exact h i r k hget hok
+  have hinit : ∀ (i : Nat) (r : Ix.Kernel.Reader.ReadM KExpr) (k : KExpr),
+      (Array.mkEmpty (α := Ix.Kernel.Reader.ReadM KExpr) src.sharing.size)[i]? = some r →
+      r = Except.ok k → k.hasFvar = false := by
+    intro i r k hget
+    have : i < (Array.mkEmpty (α := Ix.Kernel.Reader.ReadM KExpr) src.sharing.size).size :=
+      (Array.getElem?_eq_some_iff.mp hget).1
+    simp at this
+  have hforInFold : ∀ (l : List Ixon.Expr) (init : Array (Ix.Kernel.Reader.ReadM KExpr)),
+      (forIn (m := Id) l init fun entry s =>
+        ForInStep.yield (s.push (convExprZeta ecx s entry))) =
+      l.foldl (fun acc entry => acc.push (convExprZeta ecx acc entry)) init := by
+    intro l
+    induction l with
+    | nil => intro init; rfl
+    | cons a as ih =>
+      intro init
+      rw [List.forIn_cons]
+      exact ih _
+  have htblEq : (mkMemberReaderZeta cx src param self).tbl =
+      src.sharing.toList.foldl (fun acc entry => acc.push (convExprZeta ecx acc entry))
+        (Array.mkEmpty src.sharing.size) := by
+    unfold mkMemberReaderZeta
+    simp only [Id.run, pure, Bind.bind, ← Array.forIn_toList]
+    exact hforInFold src.sharing.toList (Array.mkEmpty src.sharing.size)
+  rw [htblEq]
+  exact hloop src.sharing.toList (Array.mkEmpty src.sharing.size) hinit
+
+theorem mkMemberReaderZeta_read_hasFvar_false
+    {cx : Ix.Kernel.Reader.Ctx .anon} {src : Ixon.Constant}
+    {param : Nat → Ix.Kernel.LevelParam}
+    {self : Nat → Option (Ix.Kernel.Reader.ReadM (Key .anon))}
+    {ex : Ixon.Expr} {k : KExpr}
+    (h : convExprZeta (mkMemberReaderZeta cx src param self).ecx
+      (mkMemberReaderZeta cx src param self).tbl ex = Except.ok k) :
+    k.hasFvar = false :=
+  convExprZeta_hasFvar_false (mkMemberReaderZeta_tbl_hasFvar_false cx src param self) h
+
 private theorem instantiateList_nil_eq (e : KExpr) : ∀ (n : Nat),
     Expr.instantiateList e [] n = e := by
   induction e <;> intro n <;> simp [Expr.instantiateList, *]
@@ -619,15 +882,19 @@ theorem ctorShapes_WScoped (rd : Reading) : ShapesWScoped (ctorShapes rd) := by
                 injection hrcx with hxEq; subst hxEq
                 unfold RCx.toK at hty
                 simp only [List.map_nil] at hty
-                cases hread : (Ix.Kernel.Reader.MemberReader.mk' rd.cx c0 id
-                    (fun j => (recurOf blk c0 j).map fun ref => rd.cx.memberKey ref)).read ctor.typ with
+                cases hread : convExprZeta
+                    (mkMemberReaderZeta rd.cx c0 id
+                      (fun j => (recurOf blk c0 j).map fun ref => rd.cx.memberKey ref)).ecx
+                    (mkMemberReaderZeta rd.cx c0 id
+                      (fun j => (recurOf blk c0 j).map fun ref => rd.cx.memberKey ref)).tbl
+                    ctor.typ with
                 | error _ => rw [hread] at hty; cases hty
                 | ok k =>
                   rw [hread] at hty
                   simp only [Except.toOption, Option.some.injEq] at hty
                   rw [instantiateList_nil_eq] at hty
                   subst hty
-                  exact Expr.WScoped.of_not_hasFvar (memberReader_mk'_read_hasFvar_false hread)
+                  exact Expr.WScoped.of_not_hasFvar (mkMemberReaderZeta_read_hasFvar_false hread)
 
 /-- Annotated counterpart of `IrrType`: uses `RedA` and `InferA` (`Rules.Annot` +
 `Rules.Red` / `Rules.Infer`) matching `oTypeClassM`'s annotation pass. -/
@@ -1513,12 +1780,13 @@ theorem ClosedDom.univ : ClosedDom (fun _ => True) :=
 theorem ClosedDom.empty : ClosedDom (fun _ => False) :=
   ⟨fun _ _ h => h, fun _ _ _ h _ => h⟩
 
-/-- Every kernel expression read by `MemberReader.mk'` from a record in `s.store` lies in `Dom`. -/
+/-- Every kernel expression read by `mkMemberReaderZeta` from a record in `s.store` lies in `Dom`. -/
 def SubjectDom (s : Subject) (Dom : KExpr → Prop) : Prop :=
   ∀ (r : Ref) (c : Ixon.Constant) (ex : Ixon.Expr) (k : KExpr),
     s.store r.block = some c →
-    (Ix.Kernel.Reader.MemberReader.mk' (Reading.make s).cx c id
-      (fun j => (recurOf r.block c j).map (Reading.make s).cx.memberKey)).read ex = .ok k →
+    let mr := mkMemberReaderZeta (Reading.make s).cx c id
+      (fun j => (recurOf r.block c j).map (Reading.make s).cx.memberKey)
+    convExprZeta mr.ecx mr.tbl ex = .ok k →
     Dom k
 
 theorem SubjectDom.univ (s : Subject) : SubjectDom s (fun _ => True) :=
@@ -1591,16 +1859,16 @@ decreasing_by
     | (apply Prod.Lex.left; simp [List.length_take]; omega)
     | (apply Prod.Lex.right; simp; omega)
 
-/-- A `MemberReader` whose successful reads contain no free variables and lie in `Dom`. -/
+/-- A `MemberReader` whose successful ζ-reduced reads contain no free variables and lie in `Dom`. -/
 def MrOk (Dom : KExpr → Prop) (mr : Ix.Kernel.Reader.MemberReader .anon) : Prop :=
-  ∀ ex k, mr.read ex = .ok k → k.hasFvar = false ∧ Dom k
+  ∀ ex k, convExprZeta mr.ecx mr.tbl ex = .ok k → k.hasFvar = false ∧ Dom k
 
 private theorem toK_Ok {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
     {x : RCx} {ctx : List Local} {e : Ixon.Expr} {k : KExpr}
     (hmr : MrOk Dom x.mr) (hctx : CtxOk Dom ctx) (h : x.toK ctx e = .ok k) :
     Expr.WScoped ctx.length k ∧ Dom k := by
   unfold RCx.toK at h
-  cases hr : x.mr.read e with
+  cases hr : convExprZeta x.mr.ecx x.mr.tbl e with
   | error _ => rw [hr] at h; cases h
   | ok raw =>
     rw [hr] at h
@@ -1633,7 +1901,7 @@ private theorem rcx_withCl_eq {Dom : KExpr → Prop} {s : Subject} (hSubj : Subj
       rw [hrm] at h; dsimp only at h ⊢
       injection h with hEq; subst hEq
       exact ⟨rfl, rfl, fun ex k hr =>
-        ⟨memberReader_mk'_read_hasFvar_false hr, hSubj r c ex k hst hr⟩⟩
+        ⟨mkMemberReaderZeta_read_hasFvar_false hr, hSubj r c ex k hst hr⟩⟩
 
 private theorem cb_Except_bind_elim {α β : Type} {m : Except String α} {f : α → Except String β} {b : β}
     (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
@@ -2746,7 +3014,7 @@ private theorem ctorFieldModes_withCl (rd : Reading) (cl₁ cl₂ : Classifier) 
             dsimp only
             let x : RCx := {
               rd := rd, cl := cl₁, owner := blk, c := c0, rm := rm,
-              mr := Ix.Kernel.Reader.MemberReader.mk' rd.cx c0 id
+              mr := mkMemberReaderZeta rd.cx c0 id
                 (fun j => (recurOf blk c0 j).map rd.cx.memberKey),
               recur := recurOf blk c0
             }
@@ -2789,7 +3057,7 @@ private theorem recRules_withCl (rd : Reading) (cl₁ cl₂ : Classifier) (r : R
         dsimp only
         let x : RCx := {
           rd := rd, cl := cl₁, owner := r.block, c := c0, rm := rm,
-          mr := Ix.Kernel.Reader.MemberReader.mk' rd.cx c0 id
+          mr := mkMemberReaderZeta rd.cx c0 id
             (fun j => (recurOf r.block c0 j).map rd.cx.memberKey),
           recur := recurOf r.block c0
         }
@@ -3347,10 +3615,9 @@ theorem oracle_node_sort (env : Env .anon) (sh : Key .anon → Option (List Ctor
   have hmem : ∀ (e : KExpr), (∅ : Std.HashMap KExpr KExpr)[e]? = none :=
     fun _ => Std.HashMap.getElem?_emptyWithCapacity
   unfold oracleClassifier StateT.run' oNodeClassM oInferM oTypeClassM oWhnfM liftKernel coreKnotI
-  dsimp only [Ix.Kernel.Cached.memoEI, Ix.Kernel.Cached.annotateBodyI, Ix.Kernel.Cached.inferBodyI,
+  dsimp only [Ix.Kernel.Cached.memoAnnotI, Ix.Kernel.Cached.memoEI, Ix.Kernel.Cached.annotateBodyI, Ix.Kernel.Cached.inferBodyI,
     Bind.bind, StateT.bind, Except.bind, pure, Except.pure, Functor.map, Except.map,
     get, getThe, MonadStateOf.get, StateT.get, modify, modifyGet, MonadStateOf.modifyGet, StateT.run]
-  rw [hmem (.sort u)]
   dsimp only [Ix.Kernel.Cached.annotateBodyI, Ix.Kernel.Cached.inferBodyI,
     Bind.bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, Functor.map, Except.map,
     get, getThe, MonadStateOf.get, StateT.get, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.run]

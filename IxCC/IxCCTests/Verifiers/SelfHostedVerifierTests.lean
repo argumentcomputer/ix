@@ -14,13 +14,13 @@ import IxCC.X86.Exe.Bytes
    (strictly subsets of `[propext, Classical.choice, Quot.sound]`).
 2. Full positive + 1-bit tamper negative tests for `IxonVerify`, `BlackQuartzVerify`,
    `CertiFriV7Verify` (`F9 00` transparent & `F9 02` ZK proofs), and `ExeArgVerify`
-   (`ELF64 || 0xCC sled || E9 09 [0x01, 0x00]` with optional `0xE1` `CommV1`).
+   (`ELF64 || 0xCC sled || E9 09 [0x00, 0x06]` with optional `0xE1` `CommV1`).
 3. Emits a real standalone zero-Rust, zero-libc, zero-C, zero-`PT_INTERP` static
    Linux `x86-64` ELF64 verifier binary through `IxCC.Backend.compile` and
    `IxCC.X86.Exe.Bytes.writeChecked` (seccomp-confined `read(0)`, `write(1/2)`, `exit`),
    including an unrolled pure-`Lir` RFC 7693 `BLAKE2b-512` `B2M16` single-block hash
    check on `E9 09` envelopes plus `F9 20` / `F9 00` / `F9 02` `CDHZ25` verification,
-   wraps it with a unified `E9 09 [0x01, 0x00]` `0x03` (`F9 02` ZK + `0xE1` `CommV1`)
+   wraps it with a unified `E9 09 [0x00, 0x06]` `0x03` (`F9 02` ZK + `0xE1` `CommV1`)
    trailer via `ExeArgVerify.attachUnifiedArgTrailer`, checks `readelf -h -l -d`,
    verifies `ExeArgVerify.verifyArgExeBundle`, and executes the emitted ELF64 binary
    natively on valid and 1-bit tampered inputs. -/
@@ -230,11 +230,11 @@ private def buildHonestV7Proof (zk : Bool) (params : V7Params)
 Compiles `cx_init` + `cx_entry` through `IxCC.Backend.compile` and
 `IxCC.X86.Exe.Bytes.writeChecked` (seccomp-confined `read(0)`, `write(1/2)`, `exit`).
 Checks:
-- `F9 20 [0x01, 0x00]`: exact length `29,796` (`4 + 29,792`).
-- `F9 00` / `F9 02 [0x01, 0x00]`: length `>= 141`, `extDeg ∈ {5, 6}`, `(flags &&& 0xFE) == 0`,
+- `F9 20 [0x00, 0x06]`: exact length `29,796` (`4 + 29,792`).
+- `F9 00` / `F9 02 [0x00, 0x06]`: length `>= 141`, `extDeg ∈ {5, 6}`, `(flags &&& 0xFE) == 0`,
   `queryPowBits == 28`, `F9 02` requires `fixedOuterShape = 1 ∧ saltBytes = 64`,
   `F9 00` requires `saltBytes = 0`, exact `CDHZ25` query floor `(3,1,0,>=185) ∨ (4,1,0,>=140) ∨ (4,3,8,>=136)`.
-- `E9 09 [0x01, 0x00]`: length `>= 77`, discriminator `∈ {1, 2, 3}`, `77 + bodyLen == totalLen`,
+- `E9 09 [0x00, 0x06]`: length `>= 77`, discriminator `∈ {1, 2, 3}`, `77 + bodyLen == totalLen`,
   and for `bodyLen <= 128` executes **full unrolled pure-`Lir` RFC 7693 `BLAKE2b-512` `B2M16` leaf hashing**
   (`ix/b2m/leaf/v1\0\0`, `leafSalt 0 bodyLen true`) and verifies all 64 digest bytes in `x86-64`!
 Returns `1` (exit `0`, stdout `1\n`) on valid envelopes; executes `Term.trap` (exit `68`) on reject. -/
@@ -433,16 +433,16 @@ private def buildSelfHostedVerifierLir : Lir.Program := Id.run do
         term := .br .uge .w64 (.v 17) (.imm bufCap) { target := 20 } { target := 1, args := [.v 15, .v 17] } },
       -- b3: dispatch on n >= 4 and header bytes b0, b1, b2, b3
       { term := .br .ult .w64 (.v 11) (.imm 4) { target := 20 } { target := 4 } },
-      -- b4: load b0, b1, b2, b3 and require version [0x01, 0x00]
+      -- b4: load b0, b1, b2, b3 and require version [0x00, 0x06]
       { body := #[
           .assign 20 (.load .w8 .zero (lirMem 5 0)),
           .assign 21 (.load .w8 .zero (lirMem 5 1)),
           .assign 22 (.load .w8 .zero (lirMem 5 2)),
           .assign 23 (.load .w8 .zero (lirMem 5 3))
         ]
-        term := .br .ne .w64 (.v 22) (.imm 1) { target := 20 } { target := 5 } },
-      -- b5: b3 == 0
-      { term := .br .ne .w64 (.v 23) (.imm 0) { target := 20 } { target := 6 } },
+        term := .br .ne .w64 (.v 22) (.imm 0) { target := 20 } { target := 5 } },
+      -- b5: b3 == 6
+      { term := .br .ne .w64 (.v 23) (.imm 6) { target := 20 } { target := 6 } },
       -- b6: dispatch b0 == 0xF9 vs 0xE9
       { term := .br .eq .w64 (.v 20) (.imm 0xF9) { target := 7 } { target := 12 } },
       -- b7: 0xF9 dispatch (0x20 -> b8, else -> b9)
@@ -630,13 +630,15 @@ private def runElfCheck (exe : System.FilePath) (data : ByteArray) (expectAccept
 
 def main : IO Unit := do
   -- A. IxonVerify tests
-  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xE9, 0x09, 0x01, 0x00]))) "IxonVerify E9 09"
-  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x00, 0x01, 0x00]))) "IxonVerify F9 00"
-  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x02, 0x01, 0x00]))) "IxonVerify F9 02"
-  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x20, 0x01, 0x00]))) "IxonVerify F9 20"
-  expect (!isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x01, 0x01, 0x00]))) "reject F9 01"
-  expect (!isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x11, 0x01, 0x00]))) "reject F9 11"
+  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xE9, 0x09, 0x00, 0x06]))) "IxonVerify E9 09"
+  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]))) "IxonVerify F9 00"
+  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x02, 0x00, 0x06]))) "IxonVerify F9 02"
+  expect (isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x20, 0x00, 0x06]))) "IxonVerify F9 20"
+  expect (!isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x01, 0x00, 0x06]))) "reject F9 01"
+  expect (!isOk (decodeHeaderV1 (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06]))) "reject F9 11"
   expect (!isOk (decodeHeaderV1 (ByteArray.mk #[0xE9, 0x09, 0x00, 0x05]))) "reject v0.5"
+  expect (!isOk (decodeHeaderV1 (ByteArray.mk #[0xE9, 0x09, 0x01, 0x00]))) "reject v1.0"
+  expect (!isOk (decodeHeaderV1 (ByteArray.mk #[0xE9, 0x09, 0x00, 0x07]))) "reject v0.7"
   let payload := ByteArray.mk #[1, 2, 3, 4, 5, 6, 7, 8]
   let addr := IxCC.Crypto.B2M16.AddressV1.b2m16Pure payload
   expect (verifyB2M16Content payload addr) "B2M16 content accept"
@@ -652,16 +654,16 @@ def main : IO Unit := do
   let commTagged := encodeCommV1Tagged { secret := sec, payload := pay }
   expect (isOk (verifyCommV1TaggedOpening commDigest commTagged)) "CommV1 tagged accept"
   expect (!isOk (verifyCommV1TaggedOpening commDigest (flipBit commTagged 10))) "CommV1 tamper reject"
-  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x05, 0x01, 0x00, 0x07]))) "ClaimV1 E8 05 compile v7 accept"
-  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x03]))) "ClaimV1 E8 00 catalog v3 accept"
-  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x01, 0x00, 0x03]))) "ClaimV1 E4 check v3 accept"
-  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x01, 0x00, 0x04]))) "ClaimV1 E4 check v4 accept"
-  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE5, 0x01, 0x00, 0x05]))) "ClaimV1 E5 checkEnv v5 accept"
-  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE6, 0x01, 0x00, 0x00]))) "ClaimV1 E6 reveal v0 accept"
-  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x07]))) "ClaimV1 E8 00 v7 reject"
-  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x01, 0x01, 0x00, 0x03]))) "ClaimV1 variant 9 retired reject"
-  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x01, 0x00, 0x05]))) "ClaimV1 E4 check v5 reject"
-  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xED, 0x01, 0x00, 0x07]))) "ClaimV1 bogus 0xED reject"
+  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x05, 0x00, 0x06, 0x07]))) "ClaimV1 E8 05 compile v7 accept"
+  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x03]))) "ClaimV1 E8 00 catalog v3 accept"
+  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x00, 0x06, 0x03]))) "ClaimV1 E4 check v3 accept"
+  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x00, 0x06, 0x04]))) "ClaimV1 E4 check v4 accept"
+  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE5, 0x00, 0x06, 0x05]))) "ClaimV1 E5 checkEnv v5 accept"
+  expect (isOk (decodeClaimV1Scope (ByteArray.mk #[0xE6, 0x00, 0x06, 0x00]))) "ClaimV1 E6 reveal v0 accept"
+  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x07]))) "ClaimV1 E8 00 v7 reject"
+  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x01, 0x00, 0x06, 0x03]))) "ClaimV1 variant 9 retired reject"
+  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x00, 0x06, 0x05]))) "ClaimV1 E4 check v5 reject"
+  expect (!isOk (decodeClaimV1Scope (ByteArray.mk #[0xED, 0x00, 0x06, 0x07]))) "ClaimV1 bogus 0xED reject"
   IO.println "PASS IxonVerify"
 
   -- B. BlackQuartzVerify tests
@@ -806,7 +808,7 @@ def main : IO Unit := do
   -- Construct a compact 8 B-body E9 09 envelope to exercise exact single-block B2M16 in x86-64!
   let rawBody := ByteArray.mk #[0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04]
   let rawDig := IxCC.Crypto.B2M16.AddressV1.b2m16Pure rawBody
-  let e909Compact := (ByteArray.mk #[0xE9, 0x09, 0x01, 0x00, 0x03, 8, 0, 0, 0, 0, 0, 0, 0]) ++ rawDig.hash ++ rawBody
+  let e909Compact := (ByteArray.mk #[0xE9, 0x09, 0x00, 0x06, 0x03, 8, 0, 0, 0, 0, 0, 0, 0]) ++ rawDig.hash ++ rawBody
   let dtE909 ← runElfCheck exePath e909Compact true "x86-64 E9 09 B2M16 single-block valid"
   let _ ← runElfCheck exePath (flipBit e909Compact (e909Compact.size - 1)) false "x86-64 E9 09 B2M16 body 1-bit tamper"
   let _ ← runElfCheck exePath (flipBit e909Compact 20) false "x86-64 E9 09 B2M16 digest 1-bit tamper"

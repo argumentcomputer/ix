@@ -377,20 +377,29 @@ def freezeOne (ix : String) (dir : FilePath) (f : Fixture) : IO Json := do
   IO.FS.createDirAll work
   let anonIxe := dir / s!"{f.name}.ixe"
   let cwd ← IO.FS.realPath fixturesRoot
+  let ixccRoot ← IO.FS.realPath (cwd / ".." / "..")
   -- ix elaborates a source against the Lake workspace it runs in; an annotated source imports
   -- ix's own mode syntax, so it is copied out and compiled from the repository root.
-  let (runDir, srcArg) ← if f.variant == "annotated" then do
+  -- Standard (non-annotated) fixtures bundle `IxCC.Nat.Proof.LibEqns` + `IxCC.NatRep` bridge
+  -- equations so counted-cells `ixcc` finds checked `NatLib` entries without external sidecars.
+  let (runDir, srcArg, constsList) ← if f.variant == "annotated" then do
       let copy := (← IO.FS.realPath work) / s!"{f.name}.lean"
       IO.FS.writeFile copy (← IO.FS.readFile (cwd / f.lean))
-      pure (← IO.FS.realPath (cwd / ".." / ".." / ".."), copy.toString)
-    else pure (cwd, f.lean)
+      pure (← IO.FS.realPath (cwd / ".." / ".." / ".."), copy.toString, [f.entryName])
+    else do
+      let copy := (← IO.FS.realPath work) / s!"{f.name}_bundled.lean"
+      let raw ← IO.FS.readFile (cwd / f.lean)
+      IO.FS.writeFile copy ("import IxCC.Nat.Proof.LibEqns\n" ++ raw)
+      let prims := fixtureNatLibPrims f.name
+      let primConsts := prims.flatMap fun p => [s!"IxCC.NatEntry.{p}", s!"IxCC.NatEntry.{p}_eqn"]
+      pure (ixccRoot, copy.toString, f.entryName :: (primConsts ++ natRepEqnConsts))
   let anonIxe ← if anonIxe.isAbsolute then pure anonIxe
     else pure ((← IO.FS.realPath dir) / s!"{f.name}.ixe")
-  let args := ["compile", "--no-build", "--consts", f.entryName,
+  let args := ["compile", "--no-build", "--consts", ",".intercalate constsList,
     "--equations", "--word-equations",
     "--out", anonIxe.toString, srcArg]
   -- `LEAN_PATH` (set by `lake exe`) would override the search path of the workspace ix runs in.
-  let env := if f.variant == "annotated" then #[("LEAN_PATH", none)] else #[]
+  let env := #[("LEAN_PATH", none)]
   let (o, anonMs) ← timed (exec ix args (cwd := some runDir) (env := env))
   IO.FS.writeFile (work / "anon.log") (o.stdout ++ o.stderr)
   if o.exitCode != 0 then
@@ -587,6 +596,7 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
   unless ← closure.pathExists do
     return [{ base with status := "failed", detail := s!"no frozen closure {closure} (run freeze)" }]
   let rootSpec ← resolveClosureRoot dir f
+  let limitArgs ← closureLimitArgs closure
   let od := objDir c rd.name f
   IO.FS.createDirAll od
   let obj := od / s!"{f.name}.o"
@@ -612,7 +622,7 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
         ["--emit-cert", certFile.toString]
       else []
     ["compile", closure.toString, "--root", rootSpec, "-o", obj.toString] ++
-      exeFlags ++ flags ++ extraFlags ++ levelFlags
+      limitArgs ++ exeFlags ++ flags ++ extraFlags ++ levelFlags
   let runCompile (embed emitCert : Bool) := do
     let args := mkArgs embed emitCert
     let (o, ms) ← timed (exec c.o.ixcc args)

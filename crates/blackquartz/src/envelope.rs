@@ -1,7 +1,7 @@
-//! `Ix 1.0` `F9 20` / `F9 21` signature envelope codec (`[0xF9, 0x20|0x21, 0x01, 0x00] || sig[29792]`).
+//! `Ix 0.6.0` `F9 20` / `F9 21` signature envelope codec (`[0xF9, 0x20|0x21, 0x00, 0x06] || sig[29792]`).
 
 use crate::params::{
-    Algorithm, IX_VERSION_V1_0, SIG_BYTES, Signature, TAG_BLAKE2B_256S, TAG_SHAKE_256S,
+    Algorithm, IX_VERSION_V0_6, SIG_BYTES, Signature, TAG_BLAKE2B_256S, TAG_SHAKE_256S,
 };
 
 /// Wire length of the outer envelope header (`tag[2] || IxVersion[2]`).
@@ -16,7 +16,7 @@ pub enum EnvelopeError {
     TruncatedHeader(usize),
     /// Tag bytes were neither `F9 20` nor `F9 21`.
     InvalidTag([u8; 2]),
-    /// `IxVersion` bytes were not `[0x01, 0x00]`.
+    /// `IxVersion` bytes were not `[0x00, 0x06]`.
     InvalidVersion([u8; 2]),
     /// Algorithm tag did not match the expected algorithm.
     UnexpectedAlgorithm {
@@ -29,7 +29,7 @@ pub enum EnvelopeError {
     TrailingBytes(usize),
 }
 
-/// Encodes `(alg, sig)` as `[0xF9, 0x20|0x21, 0x01, 0x00] || sig[29792]`.
+/// Encodes `(alg, sig)` as `[0xF9, 0x20|0x21, 0x00, 0x06] || sig[29792]`.
 #[must_use]
 pub fn encode(alg: Algorithm, sig: &Signature) -> Vec<u8> {
     let mut out = Vec::with_capacity(ENVELOPE_BYTES);
@@ -52,7 +52,7 @@ pub fn decode(bytes: &[u8]) -> Result<(Algorithm, Signature), EnvelopeError> {
         return Err(EnvelopeError::InvalidTag(tag));
     };
     let ver = [bytes[2], bytes[3]];
-    if ver != IX_VERSION_V1_0 {
+    if ver != IX_VERSION_V0_6 {
         return Err(EnvelopeError::InvalidVersion(ver));
     }
     let payload = &bytes[HEADER_BYTES..];

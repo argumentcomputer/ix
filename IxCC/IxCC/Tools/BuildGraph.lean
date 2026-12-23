@@ -206,23 +206,14 @@ Ratcheted allowlist: any NEW orphaned `.lean` file under `IxCC/` or `IxCCCorrect
 `check-build-graph` immediately. Retire entries here as each file is wired or removed. -/
 def knownOrphanedLeanFiles : List String := [
   "IxCC/Lir/Opt/Audit.lean",
-  "IxCC/Nat/Unit.lean",
   "IxCC/Recheck/Proof/ClockedFront.lean",
   "IxCC/Recheck/Proof/ClockedFrontBounds.lean",
   "IxCC/Recheck/Proof/FrontSound.lean",
   "IxCC/Recheck/Proof/GuessBridge.lean",
-  "IxCC/Verifiers/BlackQuartzVerify.lean",
-  "IxCC/Verifiers/CertiFriV7Verify.lean",
-  "IxCC/Verifiers/ExeArgVerify.lean",
-  "IxCC/Verifiers/IxckVerifySelfHost.lean",
-  "IxCC/Verifiers/IxonVerify.lean",
-  "IxCC/Verifiers/RecheckSelfHost.lean",
   "IxCC/X86/Avx2/Avx512/Decode.lean",
   "IxCC/X86/Avx2/Avx512/Encode.lean",
   "IxCC/X86/Avx2/Avx512/Proof.lean",
-  "IxCC/X86/Avx2/LowerVec.lean",
-  "IxCC/Xv/Alloc/Check.lean",
-  "IxCC/Xv/Alloc/CheckProof.lean"
+  "IxCC/X86/Avx2/LowerVec.lean"
 ]
 
 /-- Check that no unexpected orphaned (unimported) `.lean` file sits under `IxCC/` or

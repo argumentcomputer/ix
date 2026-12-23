@@ -15,7 +15,7 @@ open IxMP.Field IxMP.Prover.V7Zk
 
 /-! ## Header Exactness -/
 
-theorem f902Header_exact : f902Header = ByteArray.mk #[0xF9, 0x02, 0x01, 0x00] := rfl
+theorem f902Header_exact : f902Header = ByteArray.mk #[0xF9, 0x02, 0x00, 0x06] := rfl
 
 theorem f902Header_size : f902Header.size = 4 := rfl
 
@@ -747,7 +747,7 @@ private theorem decodeF902_frame (p : V7ZkProof) (post : ByteArray) (hwf : p.wel
 
 /-! ## Required Wire Codec Theorems -/
 
-/-- Exact canonical `F9 02 [0x01, 0x00]` wire round-trip on every well-formed proof. -/
+/-- Exact canonical `F9 02 [0x00, 0x06]` wire round-trip on every well-formed proof. -/
 theorem decodeF902_encodeF902 (p : V7ZkProof) (hwf : p.wellFormed = true) :
     decodeF902? (encodeF902 p) = some p := by
   have := decodeF902_frame p ByteArray.empty hwf
@@ -786,9 +786,9 @@ theorem decodeF902_rejects_bad_magic (wire : ByteArray)
       simp [hne]
     · simp [hle]
 
-/-- Rejects any wire buffer with version bytes != `[0x01, 0x00]`. -/
+/-- Rejects any wire buffer with version bytes != `[0x00, 0x06]`. -/
 theorem decodeF902_rejects_bad_version (wire : ByteArray)
-    (h : wire.size ≥ 4 ∧ wire.extract 2 4 ≠ ByteArray.mk #[0x01, 0x00]) :
+    (h : wire.size ≥ 4 ∧ wire.extract 2 4 ≠ ByteArray.mk #[0x00, 0x06]) :
     decodeF902? wire = none := by
   unfold decodeF902? readFixedBytes?
   have hle : 0 + 4 ≤ wire.size := by omega
@@ -3056,7 +3056,7 @@ theorem v7ZkVerifyProof_v7ZkProve (H : Hash64) (params : V7ZkParams)
                   · contradiction
   · contradiction
 
-/-- End-to-end prover/verifier completeness over canonical `F9 02 [0x01, 0x00]` wire bytes. -/
+/-- End-to-end prover/verifier completeness over canonical `F9 02 [0x00, 0x06]` wire bytes. -/
 theorem v7ZkVerify_v7ZkProve (H : Hash64) (params : V7ZkParams)
     (trace : Array Goldilocks) (salts : Array ByteArray) (pubInput : ByteArray)
     (proof : V7ZkProof)
@@ -3069,7 +3069,7 @@ theorem v7ZkVerify_v7ZkProve (H : Hash64) (params : V7ZkParams)
 
 /-! ## Certified Parameter Soundness -/
 
-/-- Any wire proof accepted by `v7ZkVerify` carries header `F9 02 [0x01, 0x00]`,
+/-- Any wire proof accepted by `v7ZkVerify` carries header `F9 02 [0x00, 0x06]`,
 `fixedOuterShape = true`, and certified 128-bit parameters (`(3, >=185)` or `(4, >=136)`). -/
 theorem v7ZkVerify_implies_certified_params
     (H : Hash64) (pubInput wire : ByteArray)

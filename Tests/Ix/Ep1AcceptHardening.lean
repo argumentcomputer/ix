@@ -21,7 +21,7 @@ Checks:
    `--allow-unpinned-inner-vk`, `--allow-unpinned-claim-digest` on default/release invocations,
    and duplicate flags — ALL with strict non-zero exit.
 
-Emits zero JSON; optional `--out PATH` writes a canonical `IxON` `E9 0F 01 00` report.
+Emits zero JSON; optional `--out PATH` writes a canonical `IxON` `E9 0F 00 06` report.
 -/
 
 set_option autoImplicit false

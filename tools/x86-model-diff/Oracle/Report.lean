@@ -1,13 +1,14 @@
-/-! # Typed Lean & Canonical `IxON` (`[0xE9, 0x0F, 0x01, 0x00]`) Differential Oracle Report
+/-! # Typed Lean & Canonical `IxON` (`[0xE9, 0x0F, 0x00, 0x06]`) Differential Oracle Report
 
 Self-contained zero-TCB report schema for `tools/x86-model-diff`. Uses typed Lean
 structures and canonical binary `IxON` (`E9 0F` `ToolReport` slot with `IxVersion`
-`[0x01, 0x00]`) with exact trailing-byte rejection and round-trip verification.
+`[0x00, 0x06]`) with exact trailing-byte rejection and round-trip verification.
 Human-readable text is a pure formatter over `DiffReport`. ZERO JSON. -/
 
 namespace X86ModelDiff
 
-def ixonHeader : List UInt8 := [0xE9, 0x0F, 0x01, 0x00]
+def ixonHeader : List UInt8 := [0xE9, 0x0F, 0x00, 0x06]
+/-- Matches `Ix.Diagnostics.ToolReportKind.x86ModelDiffReport` (`0x01`). -/
 def reportKindTag : UInt8 := 0x01
 def maxFieldBytes : Nat := 4096
 
@@ -279,7 +280,7 @@ def decodeReport (bytes : ByteArray) : Except String DiffReport :=
     let h2 ← getU8
     let h3 ← getU8
     unless [h0, h1, h2, h3] == ixonHeader do
-      throw s!"bad IxON header: expected E9 0F 01 00, got {[h0, h1, h2, h3]}"
+      throw s!"bad IxON header: expected E9 0F 00 06, got {[h0, h1, h2, h3]}"
     let kind ← getU8
     unless kind == reportKindTag do
       throw s!"bad report kind tag: expected {reportKindTag}, got {kind}"
@@ -332,13 +333,17 @@ def selfTest (r : DiffReport) : Except String Unit := do
   let badTag := encoded.set! 0 0xE8
   if (decodeReport badTag).isOk then
     throw "negative control failed: accepted tag 0xE8"
+  -- Negative control 5: cross-variant byte-4 ToolReportKind tags (incl. legacy 0x4D / 0x52)
+  for badKind in ([0x00, 0x02, 0x03, 0x04, 0x4D, 0x52, 0xFF] : List UInt8) do
+    if (decodeReport (encoded.set! 4 badKind)).isOk then
+      throw s!"negative control failed: accepted ToolReportKind {badKind}"
   return ()
 
 end Codec
 
 def renderText (r : DiffReport) : String := Id.run do
   let mut lines : Array String := #[]
-  lines := lines.push "=== x86-model Differential Oracle Report (IxON E9 0F 01 00) ==="
+  lines := lines.push "=== x86-model Differential Oracle Report (IxON E9 0F 00 06) ==="
   let unmapExact := (r.rows.filter (fun row => row.isUnmappedSail && row.status == .matchExact)).size
   lines := lines.push s!"total_rows:             {r.totalRows}"
   lines := lines.push s!"unmapped_sail_rows:     {r.unmappedSailRows} (exact={unmapExact}/{r.unmappedSailRows})"

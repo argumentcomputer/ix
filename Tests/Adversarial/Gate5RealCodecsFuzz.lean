@@ -14,14 +14,14 @@ Exercises real production Lean codecs (no local reference copies):
    (`0`, `1`, `127`, `128`, `16383`, `16384`, `16385`, `32769`) + 1-bit data/outboard
    tamper, truncation, and dev-version `0xFF.00` rejection.
 3. `Ix.ClaimV1`: `ser` / `de` round-trips across `eval`, `check`, `checkEnv`,
-   `contains`, `catalog`, `binding`, and `compile` (`E8 05 01 00 07`) with
+   `contains`, `catalog`, `binding`, and `compile` (`E8 05 00 06 07`) with
    boundary `abiArity` values, plus truncation, trailing bytes, legacy `0x04` and
    dev `0xFF` version rejection, and 1-bit tamper checks.
-4. Optional `--ixcc-report PATH`: cross-decodes a canonical `E9 0F 01 00` report
+4. Optional `--ixcc-report PATH`: cross-decodes a canonical `E9 0F 00 06` report
    produced by an `IxCC` real-codec fuzz run covering `UnifiedBinaryCertV1` and
    `CompileClaimV1`.
 
-Emits a canonical `IxON` `E9 0F 01 00` (`VerifyReport`) envelope (zero JSON).
+Emits a canonical `IxON` `E9 0F 00 06` (`VerifyReport`) envelope (zero JSON).
 -/
 
 set_option autoImplicit false

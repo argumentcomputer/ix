@@ -1,6 +1,6 @@
 # `tools/x86-model-diff` — Off-TCB Quarantined `x86-model` Differential Oracle
 
-Isolated, **zero-TCB** Lake package (`leanprover/lean4:v4.34.1`) comparing all
+Isolated, **zero-TCB** Lake package (`leanprover/lean4:v4.37.1`) comparing all
 **345 rows** of `IxCC.X86.Op.rows` (`Encode.encodeOp`, `Decode.decodeAt`,
 `ByteEval.execute`) against a focused Apache-2.0 vendored slice of
 `x86-model/x86/lean` (`Decode`, `Encode`, `Insn` semantics).
@@ -12,7 +12,7 @@ Isolated, **zero-TCB** Lake package (`leanprover/lean4:v4.34.1`) comparing all
   `X86.Decode.Decoder`, `X86.Encode.Encoder`, and `X86.Insn.Instr` (2.1 MB,
   versus 415 files / 3.3 MB for all of `x86/lean`), excluding `Proofs/`, `Virt/`,
   `Theory/`, `Chip/`, `Machine/Step`, and `Exec/`.
-- Toolchain bumped from `v4.33.1` to `v4.34.1` with zero edits to any vendored
+- Toolchain bumped from `v4.33.1` to `v4.37.1` with zero edits to any vendored
   `.lean` file. All upstream attributions and licenses are preserved in
   [`NOTICE`](NOTICE) and `third_party/`.
 - `IxCCX86` compiles the 14 pure `IxCC.X86.*` files directly via
@@ -23,7 +23,7 @@ Isolated, **zero-TCB** Lake package (`leanprover/lean4:v4.34.1`) comparing all
 
 ## Report Format (ZERO JSON)
 - Typed Lean structures in [`Oracle/Report.lean`](Oracle/Report.lean).
-- Canonical binary `IxON` (`[0xE9, 0x0F, 0x01, 0x00]` `ToolReport` header) with
+- Canonical binary `IxON` (`[0xE9, 0x0F, 0x00, 0x06]` `ToolReport` header) with
   exact trailing-byte rejection, `4096`-byte field capping (`abridged`), and
   automated round-trip + negative-control self-tests on every run.
 - Pure human-readable text renderer over `DiffReport`.

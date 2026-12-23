@@ -7,18 +7,18 @@ import IxCC.Crypto.B2M16
 # Self-Hosted `ixcc-recheck` Zero-Rust Verifier Kernel (`W4-C`)
 
 Pure, total, mode-friendly Lean verifier kernel checking hardened static ELF64
-executables carrying unified `Ix 1.0` `E9 09 [0x01, 0x00]` `B2M16` trailers:
+executables carrying unified `Ix 0.6` `E9 09 [0x00, 0x06]` `B2M16` trailers:
 1. Strict `.ix.cert` v1 layout, non-alloc sections, zero padding, flush EOF, and
    `0xCC` RX page-tail sled (`X86.Exe.Cert.extractTrailer`).
 2. Zero `PT_INTERP` (`3`) and zero `PT_DYNAMIC` (`2`) program headers, plus at
    least one non-writable RX (`PF_R | PF_X`, `!PF_W`) `PT_LOAD` (`1`) segment
    (no dynamic linker, no `libc`, no Rust runtime).
-3. Unified `E9 09 [0x01, 0x00]` digest, discriminator (`0x01|0x02|0x03`),
+3. Unified `E9 09 [0x00, 0x06]` digest, discriminator (`0x01|0x02|0x03`),
    `zeroShdr(elf_core)` `B2M16` root, optional `expectedProp?` claim match,
    duplicate-free RX `PT_LOAD` `CtArtifact` binding when `ctVerified = true`, and
    unconditional inner `Recheck` `BinaryCert` decoding + record consistency
    whenever `kind = .recheckCert`.
-4. Canonical `IxON` `E9 0F 01 00` (`VerifyReport`) binary report encoder matching
+4. Canonical `IxON` `E9 0F 00 06` (`VerifyReport`) binary report encoder matching
    `Ix.Diagnostics.VerifyReport.decode` bit-for-bit (zero JSON).
 -/
 
@@ -56,7 +56,7 @@ structure RecheckSummary where
   staticZeroInterpZeroDynamic : Bool
   deriving BEq, DecidableEq, Inhabited
 
-/-- Verify a hardened static ELF64 executable carrying a unified `E9 09 [0x01, 0x00]`
+/-- Verify a hardened static ELF64 executable carrying a unified `E9 09 [0x00, 0x06]`
 `B2M16` trailer. Fail-closed on trailer corruption, `PT_DYNAMIC`/`PT_INTERP`, missing RX
 `PT_LOAD`, digest mismatch, property claim mismatch, invalid `CtArtifact` binding, or
 malformed inner `Recheck` `BinaryCert`. -/
@@ -78,7 +78,7 @@ def verifyRecheckImage (image : ByteArray)
       throw "ixcc-recheck: publicPropertyClaim does not match expected digest"
   | none => pure ()
   if cert.kind == .recheckCert then
-    let inner ← decodeBinaryCert cert.payload.innerPayload
+    let inner ← decodeRecheckBodyV1 cert.payload.innerPayload
     if !funcRecordsConsistent inner.allowRbp inner.ctVerified inner.functions then
       throw "ixcc-recheck: inner Recheck BinaryCert has inconsistent records"
   pure {
@@ -101,7 +101,7 @@ def ixccRecheckExitCode (image : ByteArray)
   | .ok _ => 0
   | .error _ => 1
 
-/-! ## Canonical `IxON` `E9 0F 01 00` (`VerifyReport`) Binary Encoder (Zero JSON) -/
+/-! ## Canonical `IxON` `E9 0F 00 06` (`VerifyReport`) Binary Encoder (Zero JSON) -/
 
 private def pushU32LE (buf : ByteArray) (v : UInt32) : ByteArray :=
   (((buf.push v.toUInt8).push (v >>> 8).toUInt8).push (v >>> 16).toUInt8).push (v >>> 24).toUInt8
@@ -114,12 +114,13 @@ private def pushOptStrU32 (buf : ByteArray) : Option String → ByteArray
   | none => buf.push 0
   | some s => pushStrU32 (buf.push 1) s
 
-/-- Emit a canonical `IxON` `E9 0F 01 00` (`VerifyReport`) binary report matching
-`Ix.Diagnostics.VerifyReport.decode` bit-for-bit (zero JSON).
+/-- Emit a canonical `IxON` `E9 0F 00 06` (`ToolReportKind.verifyReport = 0x00`) binary
+report matching `Ix.Diagnostics.VerifyReport.decode` bit-for-bit (zero JSON).
 Outcome tags: `0` = `accepted`, `1` = `rejected`. -/
 def encodeVerifyReportE90F (accepted : Bool) (exitCode : UInt8)
     (tool target : String) (claimDigestHex? : Option String) (statement : String) : ByteArray :=
-  let out := ByteArray.mk #[0xE9, 0x0F, 0x01, 0x00, if accepted then 0 else 1, exitCode]
+  -- Byte 4 = 0x00 (`Ix.Diagnostics.ToolReportKind.verifyReport`)
+  let out := ByteArray.mk #[0xE9, 0x0F, 0x00, 0x06, 0x00, if accepted then 0 else 1, exitCode]
   let out := pushStrU32 out tool
   let out := pushStrU32 out target
   let out := pushOptStrU32 out claimDigestHex?
@@ -193,7 +194,7 @@ theorem verifyRecheckImage_ok_implies_static_and_unified
       sum.staticZeroInterpZeroDynamic = true ∧
       (∀ exp, expectedProp? = some exp → cert.payload.publicPropertyClaim = exp) ∧
       (cert.kind = .recheckCert →
-        ∃ inner, decodeBinaryCert cert.payload.innerPayload = .ok inner ∧
+        ∃ inner, decodeRecheckBodyV1 cert.payload.innerPayload = .ok inner ∧
           funcRecordsConsistent inner.allowRbp inner.ctVerified inner.functions = true) := by
   unfold verifyRecheckImage at hok
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hok
@@ -227,7 +228,7 @@ theorem verifyRecheckImage_ok_implies_static_and_unified
                 cases heq
                 exact Classical.not_not.mp hne
           have hinnerOk : cert.kind = .recheckCert →
-              ∃ inner, decodeBinaryCert cert.payload.innerPayload = .ok inner ∧
+              ∃ inner, decodeRecheckBodyV1 cert.payload.innerPayload = .ok inner ∧
                 funcRecordsConsistent inner.allowRbp inner.ctVerified inner.functions = true := by
             intro hkind
             cases hexp : expectedProp? with
@@ -235,7 +236,7 @@ theorem verifyRecheckImage_ok_implies_static_and_unified
               simp only [hexp, hkind] at hok
               have hbeq : (PayloadKind.recheckCert == PayloadKind.recheckCert) = true := rfl
               rw [hbeq] at hok; simp only [↓reduceIte] at hok
-              cases hi : decodeBinaryCert cert.payload.innerPayload with
+              cases hi : decodeRecheckBodyV1 cert.payload.innerPayload with
               | error e => simp [hi] at hok
               | ok inner =>
                 simp only [hi] at hok
@@ -247,7 +248,7 @@ theorem verifyRecheckImage_ok_implies_static_and_unified
               simp only [hexp, hp, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hkind] at hok
               have hbeq : (PayloadKind.recheckCert == PayloadKind.recheckCert) = true := rfl
               rw [hbeq] at hok; simp only [↓reduceIte] at hok
-              cases hi : decodeBinaryCert cert.payload.innerPayload with
+              cases hi : decodeRecheckBodyV1 cert.payload.innerPayload with
               | error e => simp [hi] at hok
               | ok inner =>
                 simp only [hi] at hok

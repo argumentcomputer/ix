@@ -611,6 +611,84 @@ def fixed : Pins :=
     stringOfByteArray := some 0x7b66454521da4be88795d96d021b712db573aa0bc848a02b3e9dd0b044bdbc1f
     byteArrayMk := some 0x7b9e02fc85465ac6a3f62c910e4f4d21a95543e0b552dc3c4614e1b2a1363ec9 }
 
+/-- Companion Lean `v4.37.1` auxiliary pin table. Keeps `Pins.fixed` untouched for committed
+`v4.34.1` fixtures until Wave 5B's atomic refreeze; `KernelFront.pinsOfTable` auto-selects
+`Pins.v437` when the admitted role table binds `v4.37.1`'s `Decidable.isTrue`/`isFalse`. -/
+def v437 : Pins :=
+  { fixed with
+    decIsFalse := some 0xc73f49d6c73837c4976d37710f5aafe3c7626eec4d1e893f804f480acd181ac9
+    decIsTrue := some 0xe8cbabcc064bf6132553aa1e8b55968e03c825f8d8cc942df7cbba0925ddb205
+    wordOps :=
+      [ ((.w8, .add), 0xadf2b5b928280f7bd1965d454f457af07af7bf1e454a2b26d3bc7fdbbba9db6d),
+        ((.w8, .sub), 0x66e52fb309b781a42fc8c86cae856fb5bbb722f1a49fe991c18c451770dc3e4a),
+        ((.w8, .mul), 0x10e159359bde3b6da2ecaaaaf04f35dcb7360e8e29313f26f5de170248e73cff),
+        ((.w8, .div), 0x8d33d263ceb868c16ebeb9674072ae5e5112b6a426dddc6beedbace83240389a),
+        ((.w8, .mod), 0xf552bb686e0deb03dcba638391f1d39d824e8f3a6fda3ed0060c4b93095a7648),
+        ((.w8, .land), 0x887b46234edca46070e72699f47ba0928c2fbb4adb4c7cd1f435095195fb723d),
+        ((.w8, .lor), 0x280c69d46761c346a2673cc2fb97412f4691216b168b0802cb7fed67729d8d0d),
+        ((.w8, .xor), 0xd14f6ce992983acb91b2a2c2340b054ccf079eb294922ea9d0df4c8b9e4fe13b),
+        ((.w8, .shiftLeft), 0xde23da224850e86b3dfaf3a897094ff7195619aec16f68b6426f3e69fdd298e7),
+        ((.w8, .shiftRight), 0x57103cf7d0ae42b0a30aa7dcc1815e09960ddab13bc80b4161e27c8eb9d154cb),
+        ((.w8, .complement), 0x405d4e58a4d51f765e102dfe11ffd37a8f1baa08bf71c22c23bdce01def3e190),
+        ((.w8, .neg), 0xc1dc0f34366217ff2eb450dd07901e21bee0b151e7e9ebe73e8e5d9841db1ad4),
+        ((.w8, .ofNat), 0x1177b336d3d3b8ccd0c606d330135db11a86123016fb7c1f70eb5d4c390c478c),
+        ((.w8, .toNat), 0xa0c2c77fb7f42644f635a3d25f914baaa15a5cbfc006815c32d565751fa6c8ed),
+        ((.w8, .convert .w16), 0x4a83b118eaab39f572aa4d0f2066e311987a5c6224a463ccd44def300b563d3c),
+        ((.w8, .convert .w32), 0x75fff9ac204fade029b94c95ae13689ff975df06a9b0245c9e1f18eb9f181b8d),
+        ((.w8, .convert .w64), 0x04d7c33b2a2f6e9d44e699cb4b1509880c2662d9c4b6ec3e39cd117b4b65624c),
+        ((.w16, .add), 0xa4529794f50f37dcf38524c546de47800ed7508172bede03583c849693d127ef),
+        ((.w16, .sub), 0x3d8e85ac3abca429a97ce8d5b9c0301de32aa253a3a697aea4936e91a3654298),
+        ((.w16, .mul), 0x296eb34beaa71d81c86b15361cfa840bfa3d3a061a445bf478cd071dfea513c9),
+        ((.w16, .div), 0x60376d86baa9d079b4e21df1764f7d702e2c1d42f32f901eb13223ab7991c877),
+        ((.w16, .mod), 0x0eb5315ae2255ee549088132ebb0713422a99015fa9df73d3a87adc385a4305e),
+        ((.w16, .land), 0x5224b4d45736153831aff30d4fe7590de1c3d80d2e7463161853972d53fc5f89),
+        ((.w16, .lor), 0x8c5c1b7208032c710bfa3986d72dad7eb5e26696f6554f88eaf71e8c05fdb16a),
+        ((.w16, .xor), 0xf0e70a6963e1fffd08deeedcfa9fd06b8d2f95ce95e4580ab2c942cc203404d1),
+        ((.w16, .shiftLeft), 0xe237071a0cc20bfa273aaf9948a120c3eea66fe78342da7412f92fb84885a984),
+        ((.w16, .shiftRight), 0x7a85d1b3801218878714ba32477bb8d46d1df4bb629dcc42700e83035cc3e6a8),
+        ((.w16, .complement), 0x666c41ea09517d7482b48e0520fafbafd60a1c22c9a512bb289b886a8eae79d8),
+        ((.w16, .neg), 0xa01d018c6c79f8664692ed51dc290f111d07d6f2c3a132a7821daadbddf06992),
+        ((.w16, .ofNat), 0x60565cb57eacc98bce668d5d6b1786bc2c972bf3b37ea43c38d2507d606ff3d0),
+        ((.w16, .toNat), 0xe39b3eacafc58b79d948a708d035ada7fba42628ce9f88ed978fef9a428c773f),
+        ((.w16, .convert .w8), 0xb670f6e4ff33c860fbefd70438f07c7442ee17930b1c2a8278342eaa2e927394),
+        ((.w16, .convert .w32), 0xe7cc05adedf2b88105c30ddd7fe1f44f7422359c18b602775f9cd03496af07d7),
+        ((.w16, .convert .w64), 0x4128383d6b2da56291c7b00ce4e8b9dee6b36766b96e3d3fc0ab6edfbe01a3b4),
+        ((.w32, .add), 0x4e7b0c732c4dcb77cf8dec9345e5409f51c2a05d6860f499377721acbb1374c1),
+        ((.w32, .sub), 0x44e0189041194f9108d72d434c36fb85c6c5ea63e0bc8af7abc26401a98fc789),
+        ((.w32, .mul), 0xd8bd990cc18568513b6e00d84ebacbf423de6490001d8a6d854b476374fb7cea),
+        ((.w32, .div), 0x15a035963bb6be1fcae5ea7b8a045f7c1a947b38bafbf29a63cc702715cf29ce),
+        ((.w32, .mod), 0x5df4d4b29938fcc4c00e050362548bfb88ed79d44361541343c1474a639d4647),
+        ((.w32, .land), 0xfd488898a6dac6bddd53ac927bbffe2bc43f043c9183f3ba1224678449a4411e),
+        ((.w32, .lor), 0xa5795416982beb82cfbd91ef99f13cec7f3ca202d6858d130c727f12efd9771a),
+        ((.w32, .xor), 0x57d6e8b815db4ea3bdeef508ec9fe5fb7648b19c3a4735ca11d2374d5d79549b),
+        ((.w32, .shiftLeft), 0x4c5129def02bcd85bb14d7c62807e1aee77cac53e974a9dcee56b7e3d8891af7),
+        ((.w32, .shiftRight), 0xd79b4f2ba71b8ca0480fbf777c92b6737a21e07993e6bdccfedce0161e55b134),
+        ((.w32, .complement), 0x8f83de0fd5e43ac25a84efb02f4470139ac0bbba542acd439f985376e2135897),
+        ((.w32, .neg), 0x708d9cdbb59dc1dc60c2f9628f02ffa1ed87cd308565410e1285058a11078d76),
+        ((.w32, .ofNat), 0xca6da7f2a8fe8d0157b5cdf58268e289e4b27c2acbca34b34d6e6eda87c99e88),
+        ((.w32, .toNat), 0x5be965ce1a377f2906072c2e3ece076a225492b6494dd03f32104a7ce4d8bbd5),
+        ((.w32, .convert .w8), 0x62d3d29eefc7c27ecc45778150ec2fb65b07d1ab4f64e4d0e0061e3ad4e6fda3),
+        ((.w32, .convert .w16), 0x4e6287a461fa47ccd89348273d350d16c261f498bb416e0c9071f38f2c0cc467),
+        ((.w32, .convert .w64), 0x087a912c680cd49eeeef160e1e3fdfc88b5686e1f665751ea7e821a7fa97e132),
+        ((.w64, .add), 0x7c75a8a01ed1648df955fe141954e7646e020892ba2c9618478a4795ee687da4),
+        ((.w64, .sub), 0x9cef3e56444001abea2a9ce24f9cf958ce31322afc6411799a15a7c255b3cd26),
+        ((.w64, .mul), 0x6409a31a5c74c93abfca0de8253c77d9d4af5cee641ee7a9c89118a4a8730e97),
+        ((.w64, .div), 0xf52a2f0263dc2531c282ede634c89df9f14660de1e748be751d186888cc06af4),
+        ((.w64, .mod), 0x019051828bbdde0351cc466b197b144893f401920c5965f29a5e005c3813612d),
+        ((.w64, .land), 0x1a9806dd8de56cbac2c86b591644dcd31322733db437e26ce9384099718c0a28),
+        ((.w64, .lor), 0xe149887c5a7353503c6111f40e538bce57fc12bccb77f6dba68ad0adae7913db),
+        ((.w64, .xor), 0x651e500ff427e74d8e6520fcaee261ec254875ffd07f084b48af6a35eabf06dc),
+        ((.w64, .shiftLeft), 0x61ca348c0d956c0d0c3625859ff422c515a342a61ba07a10f0b92973d2e3bfea),
+        ((.w64, .shiftRight), 0x85af46c8774dbff4e177e86bb51206c91b933989cc8bab6949d0ea70b0ed7755),
+        ((.w64, .complement), 0x97edadc45dd5029d37c29f023bf125499efc7b5126141e48085c4aba7ff74bcc),
+        ((.w64, .neg), 0x483f28793bfde5a9dea2fe2b9ca237b48127d1c2c74f57a9fc9e474017c76c51),
+        ((.w64, .ofNat), 0xb17308e834e11ae35b6af5d6a44d7460f588a7eb45002cebd3bd1fc31e395dda),
+        ((.w64, .toNat), 0xb15266d22b62aabf5799e9008036bbfcca016b7fee6d5937300e133079471ed2),
+        ((.w64, .convert .w8), 0x80dc3a7852bfd040eab1352306fa6a0e19404687f5ab2eab9dbf8931a5b00627),
+        ((.w64, .convert .w16), 0xc50c9148ea5447c4cf629194e9052b506efa25ad374f1d687b238f8f67f9fd59),
+        ((.w64, .convert .w32), 0xbd97b2b63444c7b9fbfb7398fe02e00c5f8bf4ccd7578e4099a0fb128fac35c5) ]
+    stringOfByteArray := some 0x35e2f4b1e4fb2f61fe2b50a185980c10107b7c72b6718ab3d55a5fc19cc3553b }
+
 
 /-- The pin of a primitive operation, if it has one. -/
 def prim? (p : Pins) (op : PrimOp) : Option Nat := p.prims.lookup op

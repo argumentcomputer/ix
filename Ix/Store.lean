@@ -220,7 +220,7 @@ def writeV10At (addr : AddressV1) (bytes : ByteArray) : StoreIO Unit := do
   let path ← storePathV10 addr (ensureDir := true)
   IO.toEIO .ioError (publish path bytes)
 
-/-- Wrap `payload` in `[0xE9, kind, 0x01, 0x00]` and persist into `v10/`. -/
+/-- Wrap `payload` in `[0xE9, kind, 0x00, 0x06]` and persist into `v10/`. -/
 def writeV10Container (kind : StoreObjectKind) (payload : ByteArray) : StoreIO AddressV1 :=
   writeV10 (wrapContainer kind payload)
 

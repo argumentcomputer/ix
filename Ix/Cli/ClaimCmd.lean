@@ -144,31 +144,57 @@ def claimContainsCmd : Cli.Cmd :=
       target : String; "32-byte hex address claimed to be present as a leaf in the tree."
   ] #[jsonFlag]
 
-/-! ## `ix claim reveal` (Canonical Binary `IxON` `E9 0F` Input, Zero JSON) -/
+/-! ## `ix claim reveal` (Canonical Binary `0xE6` `RevealClaim` Preimage Input, Zero JSON) -/
 
-/-- Sub-tag byte inside `0xE9 0x0F 0x01 0x00` identifying an `Ix.RevealConstantInfo` payload. -/
-def revealInfoMsgTag : UInt8 := 0x52 -- 'R'
+/-- Preimage sub-tag byte inside `[0xE6, 0x00, 0x06, 0x52]` identifying an `Ix.RevealConstantInfo`
+CLI input payload. Deliberately outside `0xE9 0x0F` (`ToolReport`) and distinct from full
+`ClaimV1` (`[0xE6, 0x00, 0x06, 0x00, ...]`, validator `0x00`) and legacy `Claim` v0.5
+(`[0xE6, 0x04, 0x00, ...]`). -/
+def revealInfoPreimageTag : UInt8 := 0x52 -- 'R'
 
-/-- Encode `Ix.RevealConstantInfo` as canonical `IxON` (`[0xE9, 0x0F, 0x01, 0x00, 0x52] || payload`). -/
+/-- Canonical 4-byte header for `RevealConstantInfo` CLI preimage inputs:
+`[0xE6, 0x00, 0x06, 0x52]`. -/
+def revealInfoPreimageHeader : ByteArray :=
+  (Ix.TagRegistry.encodeHeader .revealClaim ++ Ix.IxVersion.current.toBytes).push
+    revealInfoPreimageTag
+
+/-- Encode `Ix.RevealConstantInfo` as canonical `0xE6` preimage bytes
+(`[0xE6, 0x00, 0x06, 0x52] || payload`). -/
 def encodeRevealConstantInfoIxon (info : Ix.RevealConstantInfo) : ByteArray :=
-  let hdr := Ix.TagRegistry.encodeHeader .toolReport Ix.IxVersion.current
-  let body := Ixon.runPut (Ix.RevealConstantInfo.put info)
-  (hdr.push revealInfoMsgTag) ++ body
+  revealInfoPreimageHeader ++ Ixon.runPut (Ix.RevealConstantInfo.put info)
 
-/-- Decode and strictly validate a canonical `IxON` `E9 0F` `Ix.RevealConstantInfo` buffer.
-Rejects wrong tags, non-`0x01` / `0xFF.*` versions, invalid reveal masks, and trailing bytes. -/
+/-- Decode and strictly validate a canonical `0xE6` `Ix.RevealConstantInfo` preimage buffer.
+Explicitly rejects legacy `0xE9 0x0F 0x00 0x06 0x52` (`ToolReport`), full `0xE6` claims
+(`validator = 0x00` / v0.5 `0x04`), wrong / `0xFF.*` versions, invalid reveal masks,
+and trailing bytes. -/
 def decodeRevealConstantInfoIxon (bytes : ByteArray) : Except String Ix.RevealConstantInfo := do
-  if bytes.size < 5 then
-    throw "RevealConstantInfo: truncated E9 0F header"
-  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false) (maxMinor? := some 0) with
-  | .error e => throw s!"RevealConstantInfo: invalid E9 0F header: {repr e}"
+  if bytes.size < 4 then
+    throw "RevealConstantInfo: truncated E6 preimage header"
+  if bytes[0]! == 0xE9 && bytes[1]! == 0x0F then
+    throw "RevealConstantInfo: legacy E9 0F ToolReport framing is rejected; expected E6 00 06 52"
+  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false)
+      (maxMinor? := some Ix.IxVersion.current.minor) with
+  | .error e => throw s!"RevealConstantInfo: invalid E6 header: {repr e}"
   | .ok h =>
-    if h.tag != .toolReport then
-      throw s!"RevealConstantInfo: expected ToolReport E9 0F, got {repr h.tag}"
-    if bytes[4]! != revealInfoMsgTag then
-      throw s!"RevealConstantInfo: expected sub-tag 0x52, got {bytes[4]!}"
-    let payload := bytes.extract 5 bytes.size
-    Ixon.runGetExact Ix.RevealConstantInfo.get payload
+    if h.tag != .revealClaim then
+      throw s!"RevealConstantInfo: expected RevealClaim 0xE6, got {repr h.tag}"
+    match Ix.IxVersion.ofBytesAt? bytes 1 with
+    | .error ve => throw s!"RevealConstantInfo: invalid version: {ve.toMessage}"
+    | .ok ver =>
+      match Ix.IxVersion.validateSupported ver Ix.IxVersion.current.minor with
+      | .error ve => throw s!"RevealConstantInfo: unsupported version: {ve.toMessage}"
+      | .ok _ =>
+        if bytes[3]! != revealInfoPreimageTag then
+          throw s!"RevealConstantInfo: expected preimage tag 0x52, got {bytes[3]!}"
+        let payload := bytes.extract 4 bytes.size
+        Ixon.runGetExact Ix.RevealConstantInfo.get payload
+
+-- Compile-time header invariant: `0xE6 0x00 0x06 0x52` is distinct from `0xE9 0x0F`,
+-- full `ClaimV1` (`0xE6 0x00 0x06 0x00`), and legacy `Claim` v0.5 (`0xE6 0x04 0x00`).
+-- Cross-variant decoder rejection tests live in `Tests/Ix/Margin.lean` and `Tests/Ix/ToolReportTests.lean`.
+example : revealInfoPreimageHeader = ByteArray.mk #[0xE6, 0x00, 0x06, 0x52] := rfl
+example : revealInfoPreimageHeader[0]! ≠ 0xE9 := by decide
+example : revealInfoPreimageHeader[3]! ≠ 0x00 := by decide
 
 def runClaimReveal (p : Cli.Parsed) : IO UInt32 := do
   let some commArg := p.positionalArg? "comm"
@@ -192,10 +218,10 @@ def runClaimReveal (p : Cli.Parsed) : IO UInt32 := do
 def claimRevealCmd : Cli.Cmd :=
   withFlags `[Cli|
     reveal VIA runClaimReveal;
-    "Build and persist a `Reveal` claim: selectively reveal fields of a committed constant <comm-hex> described by a canonical IxON E9 0F file (--info)."
+    "Build and persist a `Reveal` claim: selectively reveal fields of a committed constant <comm-hex> described by a canonical 0xE6 RevealClaim preimage file (--info)."
 
     FLAGS:
-      info : String; "Path to a canonical binary IxON E9 0F file encoding `Ix.RevealConstantInfo` (required)."
+      info : String; "Path to a canonical binary 0xE6 preimage file ([0xE6,0x00,0x06,0x52]) encoding `Ix.RevealConstantInfo` (required)."
       binders : String; "Optional 32-byte hex address of revealed binder data."
 
     ARGS:

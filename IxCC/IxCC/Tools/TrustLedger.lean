@@ -1284,7 +1284,7 @@ def recordPins (root : FilePath) (repositoryRoot flakeLock : Option FilePath := 
     ("ci_actions", object actions.eraseDups),
     ("proof_only", Json.mkObj proofOnly)]
 
-/-! ## Canonical `IxON` `E9 12 01 00` (`ArtifactPin`) Digest Emission -/
+/-! ## Canonical `IxON` `E9 12 00 06` (`ArtifactPin`) Digest Emission -/
 
 private def putU32LEBytes (buf : ByteArray) (v : UInt32) : ByteArray :=
   (((buf.push v.toUInt8).push (v >>> 8).toUInt8).push (v >>> 16).toUInt8).push (v >>> 24).toUInt8
@@ -1313,14 +1313,14 @@ def ledgerPinListing (root : FilePath) (ledger : Json) (repo : Repository) : IO 
   let _ := repo
   return String.join lines.reverse
 
-/-- Encode a canonical `IxON` `E9 12 01 00` `ArtifactPin.digestPin` record binding
+/-- Encode a canonical `IxON` `E9 12 00 06` `ArtifactPin.digestPin` record binding
 the ledger's complete pin digest (wire-identical to
 `Ix.Cert.MultiStark.OuterTiling2Meta.decodeArtifactPin`). -/
 def encodeLedgerPinsIxon (root : FilePath) (ledger : Json) (repo : Repository) : IO ByteArray := do
   let listing ← ledgerPinListing root ledger repo
   let digest := (IxCC.Ixon.Address.blake3Pure listing.toUTF8).hash
   let label := "ixcc-trust-ledger".toUTF8
-  let mut buf : ByteArray := ⟨#[0xE9, 0x12, 0x01, 0x00, 0x01]⟩ -- E9 12 v1.0, tag 1 = digestPin
+  let mut buf : ByteArray := ⟨#[0xE9, 0x12, 0x00, 0x06, 0x01]⟩ -- E9 12 v0.6, tag 1 = digestPin
   buf := putU32LEBytes buf (UInt32.ofNat label.size)
   buf := buf.append label
   buf := buf.append digest
@@ -1622,7 +1622,7 @@ def renderLedgerMarkdown (root : FilePath) (ledger : Json) (repo : Repository)
   lines := lines.push ""
   lines := lines.push "<!-- GENERATED DETERMINISTICALLY BY `check-trusted-externs --sync` (`IxCC/IxCC/Tools/TrustLedger.lean`). DO NOT EDIT BY HAND. -->"
   lines := lines.push ""
-  lines := lines.push s!"The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (schema v{schemaVer}, last reviewed `{lastRev}`); [`IxCCTests/Scripts/CheckTrustedExterns.lean`](../IxCCTests/Scripts/CheckTrustedExterns.lean) validates it fail-closed and `--sync` regenerates this Markdown view (plus optional canonical `IxON` `E9 12 01 00` pin digest via `--emit-ixon`)."
+  lines := lines.push s!"The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (schema v{schemaVer}, last reviewed `{lastRev}`); [`IxCCTests/Scripts/CheckTrustedExterns.lean`](../IxCCTests/Scripts/CheckTrustedExterns.lean) validates it fail-closed and `--sync` regenerates this Markdown view (plus optional canonical `IxON` `E9 12 00 06` pin digest via `--emit-ixon`)."
   lines := lines.push ""
   lines := lines.push "## Summary"
   lines := lines.push ""
@@ -1640,7 +1640,7 @@ def renderLedgerMarkdown (root : FilePath) (ledger : Json) (repo : Repository)
   lines := lines.push s!"| Repository-pinned files | **{repoPins.length}** |"
   lines := lines.push s!"| Locked flake nodes | **{flakes.length}** |"
   lines := lines.push s!"| Pinned CI actions | **{ciActions.size}** |"
-  lines := lines.push s!"| Canonical pin-listing BLAKE3 (`E9 12 01 00`) | `{pinRootHex}` |"
+  lines := lines.push s!"| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `{pinRootHex}` |"
   if let some n := hwCases? then
     lines := lines.push s!"| Live `check-x86-hardware` differential cases | **{formatNatCommas n}** |"
   lines := lines.push ""
@@ -1725,7 +1725,7 @@ def renderLedgerMarkdown (root : FilePath) (ledger : Json) (repo : Repository)
   lines := lines.push "./.lake/build/bin/check-trusted-externs"
   lines := lines.push "```"
   lines := lines.push ""
-  lines := lines.push "`--sync` refuses to mask any hygiene violation, extern, unlisted `native_decide`/`@[csimp]`/`implemented_by`, import outside closure, or missing workflow pin. It updates mechanical hashes preserving JSON key order, updates `lean-seed-runtime` from `lean-toolchain`, regenerates this document deterministically, emits optional canonical `IxON` `E9 12 01 00` pin bytes, and re-runs the full fail-closed `audit`."
+  lines := lines.push "`--sync` refuses to mask any hygiene violation, extern, unlisted `native_decide`/`@[csimp]`/`implemented_by`, import outside closure, or missing workflow pin. It updates mechanical hashes preserving JSON key order, updates `lean-seed-runtime` from `lean-toolchain`, regenerates this document deterministically, emits optional canonical `IxON` `E9 12 00 06` pin bytes, and re-runs the full fail-closed `audit`."
   lines := lines.push ""
   return "\n".intercalate lines.toList
 
@@ -1733,7 +1733,7 @@ def renderLedgerMarkdown (root : FilePath) (ledger : Json) (repo : Repository)
 order), refresh `lean-seed-runtime` from `lean-toolchain`, verify and refresh
 workspace pure-Lean dependency closure hashes (after passing full hygiene/extern/
 csimp/implemented_by/native_decide checks), deterministically regenerate
-`docs/trusted-extern-ledger.md`, optionally write canonical `IxON` `E9 12 01 00`
+`docs/trusted-extern-ledger.md`, optionally write canonical `IxON` `E9 12 00 06`
 pin bytes to `emitIxon`, and run the full fail-closed `audit` at the end. -/
 def sync (root : FilePath) (overrides : List (String × String)) (gmp : Option String)
     (repositoryRoot flakeLock : Option FilePath := none) (emitIxon : Option FilePath := none)
@@ -1899,13 +1899,13 @@ def sync (root : FilePath) (overrides : List (String × String)) (gmp : Option S
   let tmpMd : FilePath := mdPath.toString ++ ".tmp"
   IO.FS.writeFile tmpMd md
   IO.FS.rename tmpMd mdPath
-  -- Optional canonical `IxON` `E9 12 01 00` pin digest output.
+  -- Optional canonical `IxON` `E9 12 00 06` pin digest output.
   if let some outIxon := emitIxon then
     let pinBytes ← encodeLedgerPinsIxon root updatedJson repo
     if let some parent := outIxon.parent then
       if !parent.toString.isEmpty then IO.FS.createDirAll parent
     IO.FS.writeBinFile outIxon pinBytes
-    IO.println s!"wrote IxON ArtifactPin (E9 12 01 00): {outIxon} ({pinBytes.size} bytes)"
+    IO.println s!"wrote IxON ArtifactPin (E9 12 00 06): {outIxon} ({pinBytes.size} bytes)"
   -- Re-run full fail-closed audit to prove the synced ledger passes every gate!
   audit root overrides gmp repositoryRoot flakeLock
 

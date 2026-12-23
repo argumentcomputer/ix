@@ -3,7 +3,7 @@
 //!
 //! Wire header (`141` bytes, exact match with `Ix.Cert.V7.Envelope`):
 //! - `[0..2]`:   `[0xF9, 0x00]` (transparent `v7-128`) or `[0xF9, 0x02]` (`v7-128-zk`)
-//! - `[2..4]`:   `[0x01, 0x00]` (`IxVersion = [0x01, 0x00]`)
+//! - `[2..4]`:   `[0x00, 0x06]` (`IxVersion = [0x00, 0x06]`)
 //! - `[4]`:      `ext_degree` (`5` = `Goldilocks^5`, `6` = `Goldilocks^6`)
 //! - `[5]`:      `log_blowup` (`3` or `4`)
 //! - `[6..8]`:   `num_queries` (`u16` LE: `185`, `140`, `136`)
@@ -40,8 +40,8 @@ pub const V7_128_TAG: [u8; 2] = [0xF9, 0x00];
 /// `Ix 1.0` `TagN(4)` prefix for `CertiFRI v7-128-zk` (zero-knowledge).
 pub const V7_128_ZK_TAG: [u8; 2] = [0xF9, 0x02];
 
-/// `IxVersion = [0x01, 0x00]`.
-pub const IX_VERSION_V1_0: [u8; 2] = [0x01, 0x00];
+/// `IxVersion = [0x00, 0x06]` (`Ix 0.6.0` "Bourbaki").
+pub const IX_VERSION_V0_6: [u8; 2] = [0x00, 0x06];
 
 /// Legacy ASCII prefix rejected fail-closed.
 const LEGACY_IXSTARK7_MAGIC: [u8; 8] = *b"IXSTARK7";
@@ -160,7 +160,7 @@ impl V7EnvelopeHeader {
     check_cdhz25_params(&self.params)?;
     let mut out = [0u8; V7_HEADER_LEN];
     out[0..2].copy_from_slice(if self.zk { &V7_128_ZK_TAG } else { &V7_128_TAG });
-    out[2..4].copy_from_slice(&IX_VERSION_V1_0);
+    out[2..4].copy_from_slice(&IX_VERSION_V0_6);
     out[4] = self.ext_degree;
     out[5] = u8::try_from(self.params.log_blowup)
       .map_err(|error| format!("log_blowup exceeds u8: {error}"))?;
@@ -183,7 +183,8 @@ impl V7EnvelopeHeader {
   pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
     if bytes.starts_with(&LEGACY_IXSTARK7_MAGIC) {
       return Err(
-        "legacy IXSTARK7 header retired in Ix 1.0; use F9 00 / F9 02 (IxVersion 1.0)".into(),
+        "legacy IXSTARK7 header retired in Ix 0.6; use F9 00 / F9 02 (IxVersion [0x00, 0x06])"
+          .into(),
       );
     }
     if bytes.len() < V7_HEADER_LEN {
@@ -202,9 +203,9 @@ impl V7EnvelopeHeader {
         ));
       },
     };
-    if [bytes[2], bytes[3]] != IX_VERSION_V1_0 {
+    if [bytes[2], bytes[3]] != IX_VERSION_V0_6 {
       return Err(format!(
-        "unsupported IxVersion [{:#04x}, {:#04x}] (expected [0x01, 0x00])",
+        "unsupported IxVersion [{:#04x}, {:#04x}] (expected [0x00, 0x06])",
         bytes[2], bytes[3]
       ));
     }
@@ -337,7 +338,7 @@ mod tests {
       let raw = hdr.to_bytes().unwrap();
       assert_eq!(raw.len(), V7_HEADER_LEN);
       assert_eq!(&raw[0..2], if zk { &V7_128_ZK_TAG } else { &V7_128_TAG });
-      assert_eq!(&raw[2..4], &IX_VERSION_V1_0);
+      assert_eq!(&raw[2..4], &IX_VERSION_V0_6);
       assert_eq!(V7EnvelopeHeader::from_bytes(&raw).unwrap(), hdr);
     }
 
@@ -346,10 +347,26 @@ mod tests {
     // F9 01 (v7-100) and F9 11 (legacyAkitaCat1) rejected.
     let mut bad = [0u8; V7_HEADER_LEN];
     bad[0..2].copy_from_slice(&[0xF9, 0x01]);
-    bad[2..4].copy_from_slice(&IX_VERSION_V1_0);
+    bad[2..4].copy_from_slice(&IX_VERSION_V0_6);
     assert!(V7EnvelopeHeader::from_bytes(&bad).is_err());
     bad[1] = 0x11;
     assert!(V7EnvelopeHeader::from_bytes(&bad).is_err());
+    // Wrong IxVersion (0.x minor mismatches, 1.0, dev 0xFF.*) rejected.
+    for bad_ver in [[0x00u8, 0x05], [0x00, 0x07], [0x01, 0x00], [0xFF, 0x00]] {
+      let mut bad_v = V7EnvelopeHeader {
+        zk: false,
+        ext_degree: 5,
+        params: V7_INNER_LB3_PARAMS,
+        fixed_outer_shape: true,
+        salt_bytes: 0,
+        shrinker_vk_digest_64: [0x11; 64],
+        claim_digest_64: [0x22; 64],
+      }
+      .to_bytes()
+      .unwrap();
+      bad_v[2..4].copy_from_slice(&bad_ver);
+      assert!(V7EnvelopeHeader::from_bytes(&bad_v).is_err());
+    }
     // F9 02 without fixed_outer_shape or with 32B salt rejected.
     let mut zk_raw = V7EnvelopeHeader {
       zk: true,

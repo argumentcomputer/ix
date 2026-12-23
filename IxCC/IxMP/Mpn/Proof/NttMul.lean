@@ -2376,6 +2376,9 @@ theorem ditInvStages_spec (eps modU : UInt64) (buf : Array UInt64)
   | succ s' =>
     intro q idx hq hidx
     unfold ditInvStages
+    dsimp only
+    have hhalf : (1 : Nat) <<< s' = 2 ^ s' := by rw [Nat.shiftLeft_eq, Nat.one_mul]
+    simp only [hhalf]
     have hq' : q < (numBlocks * 2 ^ s') / 2 ^ s' := by
       rw [Nat.mul_div_cancel _ (Nat.two_pow_pos s')]; exact hq
     have hpre : ∀ q0 i0, q0 < numBlocks * 2 ^ s' + numBlocks * 2 ^ s' → i0 < 2 ^ 0 →

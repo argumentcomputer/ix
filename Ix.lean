@@ -29,6 +29,12 @@ public import Ix.IxVM.RoleSpecGen
 public import Ix.MultiStark.Wire
 public import Ix.TracingTexray
 public import Ix.Ledger.AcceptPaths
+public import Ix.TagRegistry
+public import Ix.TensorBlobV1
+public import Ix.Diagnostics.Report
+public import Ix.IxonV6.RoleTableV6
+public import Ix.IxonV6.IxeContainerV6
+public import Ix.IxonV6.SidecarsV6
 
 /-! This module serves as the root of the `Ix` library.
 Import modules here that should be built as part of the library. -/

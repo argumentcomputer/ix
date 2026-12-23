@@ -10,19 +10,19 @@ Runs real malformed wire bytes and planted semantic/width-wrap mutants against:
 1. `Ix.TagRegistry.peekHeader` & `Ix.Version.IxVersion` (`TagN(4)` headers,
    retired/legacy/unallocated slots, `LegacyAkitaCat1` production ban,
    dev `0xFF.*` rejection, major bumps, truncation).
-2. `Ix.Cert.MultiStark.OuterTiling2Meta` (`E9 12 01 00` `ArtifactPin` &
+2. `Ix.Cert.MultiStark.OuterTiling2Meta` (`E9 12 00 06` `ArtifactPin` &
    `StarkShrinker` pin validation: header flips, trailing bytes, truncation,
    entrypoint downgrade on `>= 2` hops, `shardWidth = 0`, mismatched row widths,
    `> 8` hops, `vkDigest` corruption, unsafe path names).
-3. `Ix.Diagnostics.VerifyReport` (`E9 0F 01 00` wire codec: header flips,
+3. `Ix.Diagnostics.VerifyReport` (`E9 0F 00 06` wire codec: header flips,
    unknown outcome/severity tags, invalid bool/option tags, invalid UTF-8,
    oversized lengths/counts, truncation, trailing bytes).
-4. `BinaryCert` (`E9 09 01 00`) bit-flip & semantic checksum mutations (mirrors
+4. `BinaryCert` (`E9 09 00 06`) bit-flip & semantic checksum mutations (mirrors
    `IxCC.Recheck.BinaryCert` wire framing).
 5. `UInt8`/`UInt16`/`UInt32`/`UInt64` width-wrap & `J4`/`J5` boundary mutants
    (`0`, `1`, `2^31-1`, `2^31`, `2^32-1`, `2^32`, `2^63-1`, `2^63`, `2^64-1`).
 
-Verifies kill rate `>= 95%` and emits a canonical `IxON` `E9 0F 01 00`
+Verifies kill rate `>= 95%` and emits a canonical `IxON` `E9 0F 00 06`
 `VerifyReport` via `Ix.Diagnostics.VerifyReport.encode` (zero JSON).
 -/
 
@@ -51,7 +51,7 @@ def flipByte (b : ByteArray) (idx : Nat) (mask : UInt8 := 0x01) : ByteArray :=
     b.set idx ((b[idx]'h) ^^^ mask) h
   else b
 
-/-! ## Minimal `BinaryCert` (`E9 09 01 00`) Reference Checker for Bit-Flip Tests -/
+/-! ## Minimal `BinaryCert` (`E9 09 00 06`) Reference Checker for Bit-Flip Tests -/
 
 private def fnvOffsetBasis : UInt64 := 0xcbf29ce484222325
 private def fnvPrime : UInt64 := 0x100000001b3
@@ -89,13 +89,13 @@ private def sampleBinaryCertBody : ByteArray :=
 
 private def encodeSampleBinaryCert : ByteArray :=
   let body := sampleBinaryCertBody
-  let hdr := pushU64LE (pushU64LE ⟨#[0xE9, 0x09, 0x01, 0x00]⟩ (UInt64.ofNat body.size))
+  let hdr := pushU64LE (pushU64LE ⟨#[0xE9, 0x09, 0x00, 0x06]⟩ (UInt64.ofNat body.size))
     (fnv1a body 0 body.size)
   hdr ++ body
 
 private def checkSampleBinaryCert (bs : ByteArray) : Bool :=
   if bs.size < 20 then false
-  else if bs[0]! != 0xE9 || bs[1]! != 0x09 || bs[2]! != 0x01 || bs[3]! != 0x00 then false
+  else if bs[0]! != 0xE9 || bs[1]! != 0x09 || bs[2]! != 0x00 || bs[3]! != 0x06 then false
   else match getU64LE? bs 4, getU64LE? bs 12 with
     | some plen, some wantHash =>
       if bs.size != 20 + plen.toNat then false
@@ -130,26 +130,30 @@ def runTagN4Mutants (t0 : Tally) : Tally := Id.run do
     ("tag.legacy_e8_06", ⟨#[0xE8, 0x06]⟩),
     ("tag.legacy_e8_0c", ⟨#[0xE8, 0x0C]⟩),
     ("tag.trunc_e9", ⟨#[0xE9]⟩),
-    ("tag.trunc_e9_0f", ⟨#[0xE9, 0x0F, 0x01]⟩),
-    ("tag.bad_major_00", ⟨#[0xE9, 0x0F, 0x00, 0x00]⟩),
+    ("tag.trunc_e9_0f", ⟨#[0xE9, 0x0F, 0x00]⟩),
+    ("tag.bad_major_01", ⟨#[0xE9, 0x0F, 0x01, 0x00]⟩),
+    ("tag.bad_minor_00", ⟨#[0xE9, 0x0F, 0x00, 0x00]⟩),
+    ("tag.bad_minor_05", ⟨#[0xE9, 0x0F, 0x00, 0x05]⟩),
+    ("tag.bad_minor_07", ⟨#[0xE9, 0x0F, 0x00, 0x07]⟩),
     ("tag.bad_major_02", ⟨#[0xE9, 0x0F, 0x02, 0x00]⟩),
     ("tag.bad_major_04", ⟨#[0xE9, 0x12, 0x04, 0x00]⟩),
     ("tag.dev_ff_00", ⟨#[0xE9, 0x00, 0xFF, 0x00]⟩),
     ("tag.dev_ff_42", ⟨#[0xE9, 0x08, 0xFF, 0x42]⟩),
     ("tag.retired_f6", ⟨#[0xF6]⟩),
-    ("tag.akita_banned_prod", ⟨#[0xF9, 0x11, 0x01, 0x00]⟩),
-    ("tag.unalloc_f9_23", ⟨#[0xF9, 0x23, 0x01, 0x00]⟩),
-    ("tag.unalloc_f9_30", ⟨#[0xF9, 0x30, 0x01, 0x00]⟩),
+    ("tag.akita_banned_prod", ⟨#[0xF9, 0x11, 0x00, 0x06]⟩),
+    ("tag.unalloc_f9_23", ⟨#[0xF9, 0x23, 0x00, 0x06]⟩),
+    ("tag.unalloc_f9_30", ⟨#[0xF9, 0x30, 0x00, 0x06]⟩),
     ("tag.reserved_ec", ⟨#[0xEC, 0x00, 0x00]⟩)
   ]
   for (name, bytes) in malformed do
     t := t.record name (peekHeader bytes).isOk.not
-  -- Minor-version drift guard when maxMinor? = some 0.
+  -- Minor-version drift guard when maxMinor? = some current.minor.
   t := t.record "tag.minor_above_max"
-    (peekHeader ⟨#[0xE9, 0x0F, 0x01, 0x01]⟩ (maxMinor? := some 0)).isOk.not
-  -- Dev version check.
+    (peekHeader ⟨#[0xE9, 0x0F, 0x00, 0x07]⟩ (maxMinor? := some IxVersion.current.minor)).isOk.not
+  -- Dev and incompatible epoch checks.
   t := t.record "ver.dev_rejected" (IxVersion.validateProduction ⟨0xFF, 0x00⟩).isOk.not
-  t := t.record "ver.major_zero" (IxVersion.validateProduction ⟨0x00, 0x00⟩).isOk.not
+  t := t.record "ver.major_zero_old_minor" (IxVersion.validateProduction ⟨0x00, 0x00⟩).isOk.not
+  t := t.record "ver.major_one" (IxVersion.validateProduction ⟨0x01, 0x00⟩).isOk.not
   t := t.record "ver.major_two" (IxVersion.validateProduction ⟨0x02, 0x00⟩).isOk.not
   t := t.record "ver.akita_not_prod" (SecurityLevel.legacyAkitaCat1.isProductionAllowed == false)
   return t
@@ -168,7 +172,7 @@ def runStarkShrinkerPinMutants (t0 : Tally) : Tally := Id.run do
     t := t.record s!"pin.header_flip_{idx}" (decodeTiling2Meta m).isOk.not
   t := t.record "pin.trailing_byte" (decodeTiling2Meta (validBytes.push 0x00)).isOk.not
   t := t.record "pin.truncated" (decodeTiling2Meta (validBytes.extract 0 (validBytes.size - 1))).isOk.not
-  t := t.record "pin.wrong_tag_e9_11" (decodeArtifactPin ⟨#[0xE9, 0x11, 0x01, 0x00]⟩).isOk.not
+  t := t.record "pin.wrong_tag_e9_11" (decodeArtifactPin ⟨#[0xE9, 0x11, 0x00, 0x06]⟩).isOk.not
   -- Semantic OuterTiling2Meta mutations.
   let nonRootMulti := { committedOuterMeta with entrypoint := .multiStarkVerifyProof }
   t := t.record "pin.non_root_multihop" nonRootMulti.validate.isOk.not
@@ -211,10 +215,10 @@ def runVerifyReportMutants (t0 : Tally) : Tally := Id.run do
   -- Trailing byte and truncation.
   t := t.record "report.trailing" (VerifyReport.decode (enc.push 0x42)).isOk.not
   t := t.record "report.truncated" (VerifyReport.decode (enc.extract 0 (enc.size - 1))).isOk.not
-  -- Invalid outcome tag (0x04).
-  t := t.record "report.bad_outcome" (VerifyReport.decode (flipByte enc 4 0x04)).isOk.not
-  -- Invalid UTF-8 in tool string (first byte after header+outcome+exit+u32 len = offset 10).
-  t := t.record "report.bad_utf8" (VerifyReport.decode (flipByte enc 10 0xFF)).isOk.not
+  -- Invalid outcome tag (0x04) at byte 5 (byte 4 is ToolReportKind.verifyReport = 0x00).
+  t := t.record "report.bad_outcome" (VerifyReport.decode (flipByte enc 5 0x04)).isOk.not
+  -- Invalid UTF-8 in tool string (first byte after header+kind+outcome+exit+u32 len = offset 11).
+  t := t.record "report.bad_utf8" (VerifyReport.decode (flipByte enc 11 0xFF)).isOk.not
   -- Cap enforcement guard: oversized report rejected by encodeChecked.
   let huge := VerifyReport.mkCapped .accepted 0 "t" "x" none "" #[]
   let tooBig : VerifyReport := { huge with tool := String.ofList (List.replicate (SHOWN_CAP + 5) 'z') }

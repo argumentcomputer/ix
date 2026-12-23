@@ -1,17 +1,17 @@
-//! Outer 2-byte `Ix 1.0` wire version (`[major, minor]`).
+//! Outer 2-byte `Ix 0.6.0` ("Bourbaki") wire version (`[major, minor]`).
 //!
-//! Mirrors `Ix/Version.lean` rule for rule:
-//! - `CURRENT = [0x01, 0x00]`.
-//! - `patch` (`1.0.x`) is strictly off-wire and 100% hash-preserving.
-//! - `minor` (`0x00..`) bumps only when wire framing or newly added canonical
-//!   schemas roll newly emitted hashes; Layer 1 RFC 7693 `personal` tags omit
-//!   `minor`, keeping unchanged object digests immutable across `1.0 -> 1.x`.
+//! Mirrors `Ix/Version.lean` rule for rule (standard SemVer):
+//! - `CURRENT = [0x00, 0x06]` (`CODENAME = "Bourbaki"`).
+//! - During `0.x` (`major == 0x00`), each `0.minor` (`0.5`, `0.6`, `0.7`, ...)
+//!   is its own breaking epoch; `0.minor.patch` (`0.6.x`) is strictly off-wire.
+//! - Starting at `1.0` (`major >= 0x01`, reserved until production-ready),
+//!   `major` is the breaking epoch and `minor <= max_supported` is compatible.
 //! - `0xFF.*` is permanently reserved for local dev / experimental objects and
 //!   is rejected fail-closed in production.
 
 use core::fmt;
 
-/// Outer 2-byte `Ix 1.0` wire version `[major, minor]`.
+/// Outer 2-byte `Ix` wire version `[major, minor]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IxVersion {
   pub major: u8,
@@ -23,11 +23,11 @@ pub struct IxVersion {
 pub enum VersionError {
   /// Major byte `0xFF` (dev/experimental) is banned in production.
   DevVersionRejected(IxVersion),
-  /// Major byte is not `0x01`.
+  /// Major byte does not match `MAJOR_CURRENT`.
   UnsupportedMajor(IxVersion),
   /// Minor byte exceeds caller's maximum supported minor version.
   UnsupportedMinor { actual: IxVersion, max_supported: u8 },
-  /// Exact version mismatch.
+  /// Exact version mismatch (including `0.x` minor epoch mismatch).
   VersionMismatch { expected: IxVersion, actual: IxVersion },
   /// Fewer than 2 bytes remained when reading the version header.
   Truncated { available: usize },
@@ -45,7 +45,7 @@ impl fmt::Display for VersionError {
         f,
         "IxVersion: unsupported major epoch {:#04x} (expected {:#04x})",
         v.major,
-        IxVersion::MAJOR_V1
+        IxVersion::MAJOR_CURRENT
       ),
       Self::UnsupportedMinor { actual, max_supported } => write!(
         f,
@@ -67,12 +67,19 @@ impl fmt::Display for VersionError {
 impl std::error::Error for VersionError {}
 
 impl IxVersion {
-  /// Production `Ix 1.0` major epoch byte.
+  /// Current production major epoch byte (`0x00` during `0.x`).
+  pub const MAJOR_CURRENT: u8 = 0x00;
+  /// Current production minor version byte (`0x06` for `Ix 0.6.0` "Bourbaki").
+  pub const MINOR_CURRENT: u8 = 0x06;
+  /// Release codename for the current wire version.
+  pub const CODENAME: &'static str = "Bourbaki";
+  /// Future `Ix 1.0` major epoch byte (reserved until production-ready).
   pub const MAJOR_V1: u8 = 0x01;
   /// Reserved major byte prefix (`0xFF.*`) for local dev / experimental objects.
   pub const MAJOR_DEV: u8 = 0xFF;
-  /// Current canonical `Ix 1.0` wire version (`[0x01, 0x00]`).
-  pub const CURRENT: Self = Self { major: 0x01, minor: 0x00 };
+  /// Current canonical `Ix 0.6.0` ("Bourbaki") wire version (`[0x00, 0x06]`).
+  pub const CURRENT: Self =
+    Self { major: Self::MAJOR_CURRENT, minor: Self::MINOR_CURRENT };
   /// Exact encoded byte width.
   pub const WIRE_SIZE: usize = 2;
 
@@ -104,29 +111,43 @@ impl IxVersion {
     self.major == Self::MAJOR_DEV
   }
 
-  /// Validate that `self` belongs to production epoch `0x01.*`.
+  /// Validate that `self` matches the current production SemVer epoch.
   #[inline]
   pub const fn validate_production(self) -> Result<Self, VersionError> {
     if self.major == Self::MAJOR_DEV {
       Err(VersionError::DevVersionRejected(self))
-    } else if self.major != Self::MAJOR_V1 {
+    } else if self.major != Self::MAJOR_CURRENT {
       Err(VersionError::UnsupportedMajor(self))
+    } else if Self::MAJOR_CURRENT == 0x00 && self.minor != Self::MINOR_CURRENT {
+      Err(VersionError::VersionMismatch {
+        expected: Self::CURRENT,
+        actual: self,
+      })
     } else {
       Ok(self)
     }
   }
 
-  /// Validate `0x01.*` and enforce `minor <= max_supported`.
+  /// Validate `MAJOR_CURRENT.*`, enforce `minor <= max_supported`, and
+  /// (during `0.x`) reject older minor epochs (`minor < MINOR_CURRENT`).
   #[inline]
   pub const fn validate_supported(
     self,
     max_supported: u8,
   ) -> Result<Self, VersionError> {
-    match self.validate_production() {
-      Ok(v) if v.minor > max_supported => {
-        Err(VersionError::UnsupportedMinor { actual: v, max_supported })
-      },
-      other => other,
+    if self.major == Self::MAJOR_DEV {
+      Err(VersionError::DevVersionRejected(self))
+    } else if self.major != Self::MAJOR_CURRENT {
+      Err(VersionError::UnsupportedMajor(self))
+    } else if self.minor > max_supported {
+      Err(VersionError::UnsupportedMinor { actual: self, max_supported })
+    } else if Self::MAJOR_CURRENT == 0x00 && self.minor < Self::MINOR_CURRENT {
+      Err(VersionError::VersionMismatch {
+        expected: Self::CURRENT,
+        actual: self,
+      })
+    } else {
+      Ok(self)
     }
   }
 
@@ -147,12 +168,18 @@ impl IxVersion {
     }
   }
 
-  /// True iff `from -> to` is a valid non-breaking `minor` bump within `0x01`.
+  /// Alpha-stage wire compatibility (`0.x`): strict exact-match only
+  /// (`!from.is_dev() && from.major == to.major && from.minor == to.minor`).
+  /// Post-`1.0` cross-version compatibility rules are deferred until `1.0`.
+  #[inline]
+  pub const fn is_compatible_semver(from: Self, to: Self) -> bool {
+    !from.is_dev() && from.major == to.major && from.minor == to.minor
+  }
+
+  /// Alias for [`Self::is_compatible_semver`] (exact-match only during `0.x` alpha).
   #[inline]
   pub const fn is_compatible_minor_bump(from: Self, to: Self) -> bool {
-    from.major == Self::MAJOR_V1
-      && to.major == Self::MAJOR_V1
-      && from.minor <= to.minor
+    Self::is_compatible_semver(from, to)
   }
 }
 
@@ -162,23 +189,28 @@ mod tests {
 
   #[test]
   fn current_and_roundtrip() {
-    assert_eq!(IxVersion::CURRENT.to_bytes(), [0x01, 0x00]);
+    assert_eq!(IxVersion::CURRENT.to_bytes(), [0x00, 0x06]);
+    assert_eq!(IxVersion::CODENAME, "Bourbaki");
     assert_eq!(
       IxVersion::CURRENT.validate_production(),
       Ok(IxVersion::CURRENT)
     );
     assert_eq!(
-      IxVersion::read_at(&[0xE9, 0x08, 0x01, 0x00], 2),
+      IxVersion::CURRENT.validate_supported(0x06),
       Ok(IxVersion::CURRENT)
     );
     assert_eq!(
-      IxVersion::read_at(&[0x01], 0),
+      IxVersion::read_at(&[0xE9, 0x08, 0x00, 0x06], 2),
+      Ok(IxVersion::CURRENT)
+    );
+    assert_eq!(
+      IxVersion::read_at(&[0x00], 0),
       Err(VersionError::Truncated { available: 1 })
     );
   }
 
   #[test]
-  fn reject_dev_and_non_v1_majors() {
+  fn reject_dev_wrong_majors_and_semver_rules() {
     for minor in 0..=u8::MAX {
       let dev = IxVersion { major: 0xFF, minor };
       assert!(dev.is_dev());
@@ -187,29 +219,61 @@ mod tests {
         Err(VersionError::DevVersionRejected(dev))
       );
     }
-    for maj in [0x00u8, 0x02, 0x04, 0x05, 0xFE] {
+    for maj in [0x01u8, 0x02, 0x04, 0x05, 0xFE] {
       let v = IxVersion { major: maj, minor: 0x00 };
       assert_eq!(
         v.validate_production(),
         Err(VersionError::UnsupportedMajor(v))
       );
     }
-    let future_minor = IxVersion { major: 0x01, minor: 0x01 };
-    assert_eq!(future_minor.validate_production(), Ok(future_minor));
+    let v05 = IxVersion { major: 0x00, minor: 0x05 };
+    let v07 = IxVersion { major: 0x00, minor: 0x07 };
     assert_eq!(
-      future_minor.validate_supported(0x00),
-      Err(VersionError::UnsupportedMinor {
-        actual: future_minor,
-        max_supported: 0x00
+      v05.validate_production(),
+      Err(VersionError::VersionMismatch {
+        expected: IxVersion::CURRENT,
+        actual: v05
       })
     );
-    assert!(IxVersion::is_compatible_minor_bump(
+    assert_eq!(
+      v05.validate_supported(0x06),
+      Err(VersionError::VersionMismatch {
+        expected: IxVersion::CURRENT,
+        actual: v05
+      })
+    );
+    assert_eq!(
+      v07.validate_production(),
+      Err(VersionError::VersionMismatch {
+        expected: IxVersion::CURRENT,
+        actual: v07
+      })
+    );
+    assert_eq!(
+      v07.validate_supported(0x06),
+      Err(VersionError::UnsupportedMinor { actual: v07, max_supported: 0x06 })
+    );
+    assert!(IxVersion::is_compatible_semver(
       IxVersion::CURRENT,
-      future_minor
-    ));
-    assert!(!IxVersion::is_compatible_minor_bump(
-      future_minor,
       IxVersion::CURRENT
+    ));
+    assert!(!IxVersion::is_compatible_semver(IxVersion::CURRENT, v07));
+    assert!(!IxVersion::is_compatible_semver(v05, IxVersion::CURRENT));
+    let v10 = IxVersion { major: 0x01, minor: 0x00 };
+    let v11 = IxVersion { major: 0x01, minor: 0x01 };
+    assert!(!IxVersion::is_compatible_semver(v10, v11));
+    assert!(!IxVersion::is_compatible_semver(v11, v10));
+    assert!(!IxVersion::is_compatible_minor_bump(
+      IxVersion { major: 0x02, minor: 0x00 },
+      IxVersion { major: 0x02, minor: 0x01 }
+    ));
+    assert!(!IxVersion::is_compatible_semver(
+      v10,
+      IxVersion { major: 0x02, minor: 0x00 }
+    ));
+    assert!(!IxVersion::is_compatible_semver(
+      IxVersion { major: 0xFF, minor: 0x00 },
+      IxVersion { major: 0xFF, minor: 0x00 }
     ));
   }
 }

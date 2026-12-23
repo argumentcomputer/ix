@@ -1084,12 +1084,15 @@ def sparseCasesShape (p : Program) (c : CId) : Option (Nat × Nat) := do
 /-- Classification of pinned lazy constants for unconditional-call analysis:
 `(arity, strictArgIndices, branchArgIndicesWithLamCount)`. -/
 def lazyCallSpec (addr : Nat) : Option (Nat × List Nat × List (Nat × Nat)) :=
-  if addr == 0x1c4df88ba829b7b808219c037f304dde11b0c9d8ca752713c15ed5493c5fd1cf then
-    some (5, [2], [(3, 0), (4, 0)]) -- ite
-  else if addr == 0x1d157fb39979a14262b7c96f561a83d326dd2dd707b81691b9428116021fc695 then
-    some (5, [2], [(3, 1), (4, 1)]) -- dite
-  else if addr == 0xc1e85af689a23980e3e15aa8a0783d66bf6098e69c6647c2de7f10b212bf6480 then
-    some (5, [2], [(3, 1), (4, 1)]) -- Decidable.byCases
+  if addr == 0x1c4df88ba829b7b808219c037f304dde11b0c9d8ca752713c15ed5493c5fd1cf ||
+     addr == 0x62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0 then
+    some (5, [2], [(3, 0), (4, 0)]) -- ite (v4.34.1 / v4.37.1)
+  else if addr == 0x1d157fb39979a14262b7c96f561a83d326dd2dd707b81691b9428116021fc695 ||
+          addr == 0xe373d2dbaf8e2acc4dafe88c97f6fc70d0d7aece54c17fdbfaa20135f7c5293d then
+    some (5, [2], [(3, 1), (4, 1)]) -- dite (v4.34.1 / v4.37.1)
+  else if addr == 0xc1e85af689a23980e3e15aa8a0783d66bf6098e69c6647c2de7f10b212bf6480 ||
+          addr == 0x0ddd4bdcb234266204bb7a489dbf34c52d21eba3b3b7c2b5e389bdeb40fe8e86 then
+    some (5, [2], [(3, 1), (4, 1)]) -- Decidable.byCases (v4.34.1 / v4.37.1)
   else if addr == 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0 then
     some (4, [1], [(2, 0), (3, 0)]) -- cond
   else if addr == 0xbdb78fb5445cba0cd32c073163e2639f73a799fb400a18e15d1c5d4b8a96afdd then
@@ -1098,7 +1101,8 @@ def lazyCallSpec (addr : Nat) : Option (Nat × List Nat × List (Nat × Nat)) :=
           addr == 0x207828ca439dbd1ba681a6a52ef9ab12fe87433b00f5ffd2b7bc6c257fe91bfe ||
           addr == 0xa5fdd2b9dda72494da8456a3f5238df464d4c31b508f7d9f63d19b9f660a64f9 ||
           addr == 0xeda55fc8e9ad7ffde288ff95c372dae8d3aaa70428fbe251ac59341db4406472 ||
-          addr == 0xd11d833e8aa2f04019eab97498e7836be293495c96adddee2530fdc5bce5c1ba then
+          addr == 0xd11d833e8aa2f04019eab97498e7836be293495c96adddee2530fdc5bce5c1ba ||
+          addr == 0x61161f5793634266810f8e861297d15ccabbe8079c2e07e55f53a6bcd78f79d7 then
     some (2, [0], []) -- Bool.and, Bool.Internal.and, Bool.or, Bool.Internal.or, Ordering.then
   else if addr == 0x3acceb9f17335493d53a4d0ca61358bc00fce8814b294913dfc4b16f6e2ad5f7 ||
           addr == 0x79144189ad3fa5b35b92ce28f38cbabb61f76d730bd9efcfce139c31ecc071a2 ||
@@ -1108,7 +1112,7 @@ def lazyCallSpec (addr : Nat) : Option (Nat × List Nat × List (Nat × Nat)) :=
           addr == 0x5ff0d608be0093bb13e0ba60b412ea753a1ccfacc7d679223d71ceb1861bb0c2 then
     some (4, [3], []) -- cast, Eq.mp, Eq.mpr
   else
-    match Pinned.lazyPins.find? (·.1 == addr) with
+    match Pinned.allLazyPins.find? (·.1 == addr) with
     | some (_, arity) => some (arity, [], [])
     | none => none
 
@@ -1699,10 +1703,10 @@ def checkSparseCases (p : Program) (f : CId) : Except String Nat := do
 
 /-! ## `lazy`, `inline`, `prim` -/
 
-/-- A pinned `lazy` row (`Pinned.lazyPins`): the constant's address with this
+/-- A pinned `lazy` row (`Pinned.allLazyPins`): the constant's address with this
 arity. Addresses are content hashes, checked when the closure is read. -/
 def pinnedLazy (p : Program) (f : CId) (arity : Nat) : Bool :=
-  Pinned.lazyPins.contains (Pinned.addrNat (p.addr f), arity)
+  Pinned.allLazyPins.contains (Pinned.addrNat (p.addr f), arity)
 
 /-- A `lazy` entry: a safe definition with at least `arity` leading λs that is
 a pinned row (`pinnedLazy`) or a sparse casesOn of `arity` binders

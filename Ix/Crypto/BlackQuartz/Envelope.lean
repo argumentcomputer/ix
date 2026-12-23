@@ -1,6 +1,6 @@
 /-
   `Ix 1.0` `F9 20` / `F9 21` signature envelope codec
-  (`[0xF9, 0x20|0x21, 0x01, 0x00] || sig[29792]`) with pure total
+  (`[0xF9, 0x20|0x21, 0x00, 0x06] || sig[29792]`) with pure total
   `decode_encode` round-trip and fail-closed rejection proofs.
 
   Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `partial`.
@@ -46,9 +46,10 @@ def algByte : Algorithm → UInt8
   | .blake2b256s => 0x20
   | .shake256s   => 0x21
 
-/-- Exact 4-byte envelope header `[0xF9, 0x20|0x21, 0x01, 0x00]`. -/
+/-- Exact 4-byte envelope header `[0xF9, 0x20|0x21, 0x00, 0x06]`. -/
 def header (alg : Algorithm) : ByteArray :=
-  (((ByteArray.emptyWithCapacity 4).push 0xF9).push (algByte alg)).push 0x01 |>.push 0x00
+  (((ByteArray.emptyWithCapacity 4).push 0xF9).push (algByte alg)).push
+    IxVersion.current.major |>.push IxVersion.current.minor
 
 theorem header_matches_tag_registry (alg : Algorithm) :
     (header alg).data.toList = (tagOf alg).wireBytes ++ IxVersion.current.toBytes.data.toList := by
@@ -57,7 +58,7 @@ theorem header_matches_tag_registry (alg : Algorithm) :
 theorem header_size (alg : Algorithm) : (header alg).size = headerBytes := by
   cases alg <;> decide
 
-/-- Encode `(alg, sig)` as `[0xF9, 0x20|0x21, 0x01, 0x00] || sig[29792]`, failing closed
+/-- Encode `(alg, sig)` as `[0xF9, 0x20|0x21, 0x00, 0x06] || sig[29792]`, failing closed
 if `sig.size ≠ 29792`. -/
 def encode (alg : Algorithm) (sig : ByteArray) : Except EnvelopeError ByteArray :=
   if sig.size < sigBytes then
@@ -117,11 +118,11 @@ private theorem header_get_1 (alg : Algorithm) :
   cases alg <;> rfl
 
 private theorem header_get_2 (alg : Algorithm) :
-    (header alg)[2]'(by rw [header_size]; decide) = 0x01 := by
+    (header alg)[2]'(by rw [header_size]; decide) = 0x00 := by
   cases alg <;> rfl
 
 private theorem header_get_3 (alg : Algorithm) :
-    (header alg)[3]'(by rw [header_size]; decide) = 0x00 := by
+    (header alg)[3]'(by rw [header_size]; decide) = 0x06 := by
   cases alg <;> rfl
 
 private theorem extract_append_right_full (a b : ByteArray) :
@@ -141,8 +142,8 @@ private theorem header_append_bytes (alg : Algorithm) (p : ByteArray)
     (h2 : 2 < (header alg ++ p).size) (h3 : 3 < (header alg ++ p).size) :
     (header alg ++ p)[0]'h0 = 0xF9 ∧
     (header alg ++ p)[1]'h1 = algByte alg ∧
-    (header alg ++ p)[2]'h2 = 0x01 ∧
-    (header alg ++ p)[3]'h3 = 0x00 := by
+    (header alg ++ p)[2]'h2 = 0x00 ∧
+    (header alg ++ p)[3]'h3 = 0x06 := by
   have hhsz : (header alg).size = 4 := header_size alg
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [append_get_left _ _ 0 (by omega)]; exact header_get_0 alg
@@ -176,7 +177,7 @@ theorem decode_encode (alg : Algorithm) (sig : ByteArray) (wire : ByteArray)
         have h := extract_append_right_full (header alg) sig
         rwa [hhsz, hsz] at h
       cases alg <;>
-        simp [algByte, IxVersion.current, headerBytes, htot, hex]
+        simp [algByte, IxVersion.current, IxVersion.MAJOR_CURRENT, IxVersion.MINOR_CURRENT, headerBytes, htot, hex]
 
 theorem decodeFor_encode (alg : Algorithm) (sig wire : ByteArray)
     (henc : encode alg sig = .ok wire) :
@@ -214,7 +215,7 @@ theorem decode_rejects_wrong_tag (b0 b1 b2 b3 : UInt8) (rest : ByteArray)
   rw [hnone]
 
 theorem decode_rejects_wrong_version (alg : Algorithm) (maj min : UInt8) (rest : ByteArray)
-    (hbad : maj ≠ 0x01 ∨ min ≠ 0x00) :
+    (hbad : maj ≠ 0x00 ∨ min ≠ 0x06) :
     decode (ByteArray.mk #[0xF9, algByte alg, maj, min] ++ rest) = .error (.invalidVersion maj min) := by
   have hsz4 : (ByteArray.mk #[0xF9, algByte alg, maj, min]).size = 4 := mk4_size 0xF9 (algByte alg) maj min
   have hnotshort : ¬ ((ByteArray.mk #[0xF9, algByte alg, maj, min] ++ rest).size < headerBytes) := by
@@ -232,11 +233,11 @@ theorem decode_rejects_wrong_version (alg : Algorithm) (maj min : UInt8) (rest :
   simp only [h0, h1, h2, h3]
   cases alg
   · rcases hbad with hmaj | hmin
-    · simp [algByte, IxVersion.current, hmaj]
-    · simp [algByte, IxVersion.current, hmin]
+    · simp [algByte, IxVersion.current, IxVersion.MAJOR_CURRENT, IxVersion.MINOR_CURRENT, hmaj]
+    · simp [algByte, IxVersion.current, IxVersion.MAJOR_CURRENT, IxVersion.MINOR_CURRENT, hmin]
   · rcases hbad with hmaj | hmin
-    · simp [algByte, IxVersion.current, hmaj]
-    · simp [algByte, IxVersion.current, hmin]
+    · simp [algByte, IxVersion.current, IxVersion.MAJOR_CURRENT, IxVersion.MINOR_CURRENT, hmaj]
+    · simp [algByte, IxVersion.current, IxVersion.MAJOR_CURRENT, IxVersion.MINOR_CURRENT, hmin]
 
 theorem decode_rejects_truncated_header (bytes : ByteArray) (h : bytes.size < headerBytes) :
     decode bytes = .error (.truncatedHeader bytes.size) := by
@@ -256,7 +257,7 @@ theorem decode_rejects_truncated_payload (alg : Algorithm) (payload : ByteArray)
   obtain ⟨hb0, hb1, hb2, hb3⟩ :=
     header_append_bytes alg payload (by omega) (by omega) (by omega) (by omega)
   simp only [hb0, hb1, hb2, hb3]
-  cases alg <;> simp [algByte, IxVersion.current, headerBytes, htot, h]
+  cases alg <;> simp [algByte, IxVersion.current, IxVersion.MAJOR_CURRENT, IxVersion.MINOR_CURRENT, headerBytes, htot, h]
 
 theorem decode_rejects_trailing_bytes (alg : Algorithm) (payload : ByteArray)
     (h : payload.size > sigBytes) :
@@ -271,6 +272,6 @@ theorem decode_rejects_trailing_bytes (alg : Algorithm) (payload : ByteArray)
   obtain ⟨hb0, hb1, hb2, hb3⟩ :=
     header_append_bytes alg payload (by omega) (by omega) (by omega) (by omega)
   simp only [hb0, hb1, hb2, hb3]
-  cases alg <;> simp [algByte, IxVersion.current, headerBytes, htot, h, Nat.not_lt_of_gt h]
+  cases alg <;> simp [algByte, IxVersion.current, IxVersion.MAJOR_CURRENT, IxVersion.MINOR_CURRENT, headerBytes, htot, h, Nat.not_lt_of_gt h]
 
 end Ix.Crypto.BlackQuartz.Envelope

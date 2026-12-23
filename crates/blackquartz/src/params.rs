@@ -47,12 +47,12 @@ pub const SIG_BYTES: usize = N + SIG_FORS_BYTES + SIG_HT_BYTES; // 29_792
 /// Maximum pure-mode context byte length per FIPS 205 Algorithms 22 & 24.
 pub const MAX_CONTEXT_BYTES: usize = 255;
 
-/// `Ix 1.0` signature tag for `SLH-DSA-BLAKE2b-256s` (`F9 20`).
+/// `Ix 0.6.0` signature tag for `SLH-DSA-BLAKE2b-256s` (`F9 20`).
 pub const TAG_BLAKE2B_256S: [u8; 2] = [0xF9, 0x20];
-/// `Ix 1.0` signature tag for `SLH-DSA-SHAKE-256s` (`F9 21`).
+/// `Ix 0.6.0` signature tag for `SLH-DSA-SHAKE-256s` (`F9 21`).
 pub const TAG_SHAKE_256S: [u8; 2] = [0xF9, 0x21];
-/// Canonical `Ix 1.0` outer wire version `[major = 0x01, minor = 0x00]`.
-pub const IX_VERSION_V1_0: [u8; 2] = [0x01, 0x00];
+/// Canonical `Ix 0.6.0` ("Bourbaki") outer wire version `[major = 0x00, minor = 0x06]`.
+pub const IX_VERSION_V0_6: [u8; 2] = [0x00, 0x06];
 
 /// Exact 16-byte RFC 7693 `personal` domain tags matching `Ix.Crypto.Blake2b512.DomainTag`.
 pub const PERSONAL_SLH_F: &[u8; 16] = b"ix/slh/f/v1\0\0\0\0\0";
@@ -90,11 +90,11 @@ impl Algorithm {
         }
     }
 
-    /// Returns the 4-byte `Ix 1.0` envelope header `[tag0, tag1, 0x01, 0x00]`.
+    /// Returns the 4-byte `Ix 0.6.0` envelope header `[tag0, tag1, 0x00, 0x06]`.
     #[must_use]
     pub const fn header_bytes(self) -> [u8; 4] {
         let tag = self.tag_bytes();
-        [tag[0], tag[1], IX_VERSION_V1_0[0], IX_VERSION_V1_0[1]]
+        [tag[0], tag[1], IX_VERSION_V0_6[0], IX_VERSION_V0_6[1]]
     }
 }
 

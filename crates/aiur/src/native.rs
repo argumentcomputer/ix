@@ -1480,25 +1480,29 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
           }
         },
         CallPolicy::MemoRetained => {
-          let table = &mut self.record.queries.tables[function];
-          match table.lookup_or_start_demand_fixed::<N, M>(
-            args,
-            None,
-            true,
-            true,
-            |_| false,
-          ) {
-            DemandFixedStep::Cached(row) => Step::Cached(row),
-            DemandFixedStep::Started { row, .. } => {
-              demand.depth += 1;
-              if demand.profile {
-                demand.stats.fn_calls[function] += 1;
-              }
-              Step::Started(row)
-            },
-            DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
-            DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
-            DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            let table = &mut self.record.queries.tables[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              None,
+              true,
+              true,
+              |_| false,
+            ) {
+              DemandFixedStep::Cached(row) => Step::Cached(row),
+              DemandFixedStep::Started { row, .. } => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+            }
           }
         },
         CallPolicy::MemoKeep => {
@@ -1674,25 +1678,29 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
           }
         },
         CallPolicy::MemoRetained => {
-          let table = &mut self.record.queries.tables[function];
-          match table.lookup_or_start_demand_fixed::<N, M>(
-            args,
-            Some(output),
-            true,
-            true,
-            |_| false,
-          ) {
-            DemandFixedStep::Cached(_) => Step::Cached,
-            DemandFixedStep::Started { row, .. } => {
-              demand.depth += 1;
-              if demand.profile {
-                demand.stats.fn_calls[function] += 1;
-              }
-              Step::Started(row)
-            },
-            DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
-            DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
-            DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            let table = &mut self.record.queries.tables[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              Some(output),
+              true,
+              true,
+              |_| false,
+            ) {
+              DemandFixedStep::Cached(_) => Step::Cached,
+              DemandFixedStep::Started { row, .. } => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+            }
           }
         },
         CallPolicy::MemoKeep => {

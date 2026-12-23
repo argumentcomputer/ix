@@ -17,7 +17,7 @@
         `header[4] || len(aad)[8 LE] || aad || len(ct)[8 LE] || ct || nonce[24] || commitKey[64]`.
       * Verify tag in constant time (`ctEq`, foldl OR/XOR accumulator, no early exit).
   - Canonical `EA 09` wire envelope:
-      `[0xEA, 0x09, 0x01, 0x00] || nonce[24] || tag[64] || ciphertext[n]`.
+      `[0xEA, 0x09, 0x00, 0x06] || nonce[24] || tag[64] || ciphertext[n]`.
     Fail-closed on wrong tag/header/version, truncated input, or tag mismatch.
 
   Zero `sorry`, `admit`, `axiom`, `native_decide`, `bv_decide`, `unsafe`,
@@ -53,7 +53,7 @@ def envelopeOverhead : Nat := headerSize + nonce24Size + tagSize
 /-- Maximum plaintext length accepted by RFC 8439 ChaCha20 starting at counter `1`. -/
 def maxPlaintextSize : Nat := 0xFFFFFFFE * 64
 
-/-- Frozen `EA 09` header bytes `[0xEA, 0x09, 0x01, 0x00]`. -/
+/-- Frozen `EA 09` header bytes `[0xEA, 0x09, 0x00, 0x06]`. -/
 def envelopeHeader : ByteArray :=
   Ix.TagRegistry.encodeHeader .sealedEnvelope IxVersion.current
 
@@ -265,11 +265,11 @@ structure SealedEnvelope where
   ciphertext : ByteArray
   deriving BEq, DecidableEq, Inhabited
 
-/-- Encode `env` as `[0xEA, 0x09, 0x01, 0x00] || nonce[24] || tag[64] || ciphertext[n]`. -/
+/-- Encode `env` as `[0xEA, 0x09, 0x00, 0x06] || nonce[24] || tag[64] || ciphertext[n]`. -/
 def encodeEnvelope (env : SealedEnvelope) : ByteArray :=
   envelopeHeader ++ env.nonce ++ env.tag.toBytes ++ env.ciphertext
 
-/-- Fail-closed decoder for `[0xEA, 0x09, 0x01, 0x00] || nonce[24] || tag[64] || ciphertext[n]`. -/
+/-- Fail-closed decoder for `[0xEA, 0x09, 0x00, 0x06] || nonce[24] || tag[64] || ciphertext[n]`. -/
 def decodeEnvelope? (bytes : ByteArray) : Option SealedEnvelope :=
   if bytes.size < envelopeOverhead then
     none
@@ -427,12 +427,12 @@ theorem xorWithKeystream_involution (ks input : ByteArray) :
   rw [Array.getElem_mapIdx, Array.getElem_mapIdx]
   exact uint8_xor_cancel (input.data[i]'hi0) (byteOrZero ks i)
 
-/-- Frozen `EA 09` header bytes match `[0xEA, 0x09, 0x01, 0x00]`. -/
+/-- Frozen `EA 09` header bytes match `[0xEA, 0x09, 0x00, 0x06]`. -/
 theorem envelopeHeader_bytes :
-    envelopeHeader.data.toList = [0xEA, 0x09, 0x01, 0x00] := by
+    envelopeHeader.data.toList = [0xEA, 0x09, 0x00, 0x06] := by
   decide
 
-/-- `EA 09` + `IxVersion.current = [0x01, 0x00]` round-trips through `Ix.TagRegistry.peekHeader`. -/
+/-- `EA 09` + `IxVersion.current = [0x00, 0x06]` round-trips through `Ix.TagRegistry.peekHeader`. -/
 theorem header_roundtrip :
     Ix.TagRegistry.peekHeader envelopeHeader =
       .ok ⟨.sealedEnvelope, some IxVersion.current, 4, none⟩ := by
@@ -704,27 +704,28 @@ private theorem peekHeader_envelope (rest : ByteArray) :
     Ix.TagRegistry.peekHeader (envelopeHeader ++ rest) =
       .ok ⟨.sealedEnvelope, some IxVersion.current, 4, none⟩ := by
   have hlist : (envelopeHeader ++ rest).data.toList =
-      [0xEA, 0x09, 0x01, 0x00] ++ rest.data.toList := by
+      [0xEA, 0x09, 0x00, 0x06] ++ rest.data.toList := by
     rw [byteArray_data_toList_append, envelopeHeader_bytes]
   have hsz : 4 ≤ (envelopeHeader ++ rest).size := by
     rw [ByteArray.size, ← Array.length_toList, hlist]; simp
   have hget : ∀ i (hi : i < 4),
-      (envelopeHeader ++ rest)[i]'(by omega) = ([0xEA, 0x09, 0x01, 0x00] : List UInt8)[i]'hi := by
+      (envelopeHeader ++ rest)[i]'(by omega) = ([0xEA, 0x09, 0x00, 0x06] : List UInt8)[i]'hi := by
     intro i hi
     change (envelopeHeader ++ rest).data.toList[i]'(by rw [hlist]; simp; omega) = _
     simp only [hlist]
     rw [List.getElem_append_left (by simp; omega)]
   have h0 : (envelopeHeader ++ rest)[0]'(by omega) = 0xEA := hget 0 (by omega)
   have h1 : (envelopeHeader ++ rest)[1]'(by omega) = 0x09 := hget 1 (by omega)
-  have h2 : (envelopeHeader ++ rest)[2]'(by omega) = 0x01 := hget 2 (by omega)
-  have h3 : (envelopeHeader ++ rest)[3]'(by omega) = 0x00 := hget 3 (by omega)
+  have h2 : (envelopeHeader ++ rest)[2]'(by omega) = 0x00 := hget 2 (by omega)
+  have h3 : (envelopeHeader ++ rest)[3]'(by omega) = 0x06 := hget 3 (by omega)
   unfold Ix.TagRegistry.peekHeader
   have hs0 : 0 < (envelopeHeader ++ rest).size := by omega
   have hs1 : 1 < (envelopeHeader ++ rest).size := by omega
   simp only [hs0, hs1, ↓reduceDIte, h0, h1, isFrozenCoreNibble, decodeEA?,
     ObjectTag.isTestOnly, ObjectTag.carriesIxVersion, IxVersion.ofBytesAt?,
     show (2 : Nat) + 1 < (envelopeHeader ++ rest).size by omega,
-    h2, h3, IxVersion.validateProduction, IxVersion.MAJOR_DEV, IxVersion.MAJOR_V1,
+    h2, h3, IxVersion.validateProduction, IxVersion.MAJOR_DEV, IxVersion.MAJOR_CURRENT,
+    IxVersion.MINOR_CURRENT,
     ObjectTag.securityLevel?, ObjectTag.toCryptoPayloadTag?, IxVersion.current]
   rfl
 

@@ -21,7 +21,7 @@ Suites covered:
    agreement (accounting honestly for owed pre-W2 tagged `natOverflow` on
    `UInt64 >= 2^63` only where both word paths report failure).
 
-Zero JSON: emits a canonical `IxON` `E9 0F 01 00` (`VerifyReport`) binary file
+Zero JSON: emits a canonical `IxON` `E9 0F 00 06` (`VerifyReport`) binary file
 byte-for-byte compatible with `Ix.Diagnostics.VerifyReport.decode`.
 -/
 
@@ -33,7 +33,7 @@ open IxCC IxCC.Recheck IxCCTests.Src IxCCTests.Pipeline
 open IxCC.Sem (Obs)
 open System
 
-/-! ## Canonical `IxON` `E9 0F 01 00` (`VerifyReport`) Encoder (Zero JSON) -/
+/-! ## Canonical `IxON` `E9 0F 00 06` (`VerifyReport`) Encoder (Zero JSON) -/
 
 private def pushU16LE (buf : ByteArray) (v : UInt16) : ByteArray :=
   (buf.push v.toUInt8).push (v >>> 8).toUInt8
@@ -53,7 +53,7 @@ private def pushOptStr (buf : ByteArray) : Option String → ByteArray
 /-- Encode a `VerifyReport` matching `Ix.Diagnostics.Report` wire layout verbatim. -/
 def encodeVerifyReport (ok : Bool) (tool target statement : String)
     (diags : Array (UInt8 × UInt16 × String × String)) : ByteArray := Id.run do
-  let mut buf : ByteArray := ⟨#[0xE9, 0x0F, 0x01, 0x00]⟩
+  let mut buf : ByteArray := ⟨#[0xE9, 0x0F, 0x00, 0x06, 0x00]⟩ -- byte 4 = ToolReportKind.verifyReport
   buf := buf.push (if ok then 0 else 1)   -- outcome: accepted / rejected
   buf := buf.push (if ok then 0 else 1)   -- exitCode
   buf := pushStr buf tool

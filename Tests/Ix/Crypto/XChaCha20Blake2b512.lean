@@ -72,7 +72,7 @@ def hexOfBytes (bs : ByteArray) : String :=
     [Digest64.hexDigit (b >>> 4), Digest64.hexDigit (b &&& 15)]
 
 -- Compile-time checks for frozen EA 09 header and pure KATs.
-example : envelopeHeader.data.toList = [0xEA, 0x09, 0x01, 0x00] := envelopeHeader_bytes
+example : envelopeHeader.data.toList = [0xEA, 0x09, 0x00, 0x06] := envelopeHeader_bytes
 example : peekHeader envelopeHeader = .ok ⟨.sealedEnvelope, some IxVersion.current, 4, none⟩ :=
   header_roundtrip
 
@@ -114,7 +114,7 @@ def runAll : IO Unit := do
     | some env =>
       assertTrue s!"envelope_size_len_{len}" (env.size == 92 + len)
       assertTrue s!"envelope_header_len_{len}"
-        (env.extract 0 4 == ByteArray.mk #[0xEA, 0x09, 0x01, 0x00])
+        (env.extract 0 4 == ByteArray.mk #[0xEA, 0x09, 0x00, 0x06])
       assertTrue s!"open_roundtrip_len_{len}" (open? key1 aad1 env == some pt)
 
   -- 6. Negative tamper matrix on a 130-byte plaintext envelope.
@@ -133,7 +133,7 @@ def runAll : IO Unit := do
   assertTrue "tamper_ct_last" (open? key1 aad1 (flipByte env (env.size - 1) 0x80) == none)
   assertTrue "tamper_aad" (open? key1 aad2 env == none)
   assertTrue "tamper_aad_empty" (open? key1 ByteArray.empty env == none)
-  assertTrue "dev_version_rejected" (open? key1 aad1 (flipByte env 2 0xFE) == none)
+  assertTrue "dev_version_rejected" (open? key1 aad1 (flipByte env 2 0xFF) == none)
 
   -- Truncation and wrong key/nonce length rejections.
   for sz in [0, 3, 4, 27, 28, 91] do

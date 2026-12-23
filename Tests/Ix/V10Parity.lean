@@ -3,15 +3,17 @@
 
   Reads the canonical binary `.ixon` golden vectors in `Tests/Fixtures/IxonV10/`
   (zero JSON!) and verifies bit-exact parity across Lean and Rust for:
-  1. All 84 production `TagN(4)` headers (`headers_prod_valid.ixon`).
-  2. All 20 fail-closed rejected headers (`headers_reject.ixon`).
+  1. All 88 non-test-only `TagN(4)` headers (`headers_prod_valid.ixon`).
+  2. All 22 fail-closed rejected headers (`headers_reject.ixon`).
   3. RFC 7693 `BLAKE2b-512` + `outLen` + `key` + `salt` + `personal` KATs
      (`blake2b_kats.ixon`, incl. `0 B`, `3 B`, `127 B`, `128 B`, `129 B`, `1 KiB`).
   4. `B2M16` streaming roots & pre-order `E9 08` outboards (`b2m16_vectors.ixon`:
      `0`, `1`, `16383`, `16384`, `16385`, `32768`, `65536`) + 1-bit flip mutants
      + trailing-byte rejection + `outboard_sample_32768.ixon`.
   5. All 31 `Ix 1.0` `/v1` + 15 `CertiFRI v7` `personal` tags (`domains_v1.ixon`).
-  6. `minor`-bump IV & digest invariance (`[0x01, 0x00]` -> `[0x01, 0x01]`).
+  6. `0.x` incompatibility (`[0x00, 0x06]` vs `[0x00, 0x05]`/`[0x00, 0x07]`)
+     and `1.x` minor-bump compatibility (`[0x01, 0x00]` -> `[0x01, 0x01]`),
+     plus IV & digest invariance.
   7. Width-wrap mutants (`idx_u64_le`, `len_u32_le`, `is_root_u32_le`,
      `split_bit_u16`, `count_u64`).
   8. `1 MiB` (`1,048,576 B`) `B2M16` generate & chunk-by-chunk verify.
@@ -66,8 +68,8 @@ def checkHeadersProdValid : IO Unit := do
   let mut off ← expectToolReportHeader "headers_prod_valid.ixon" bytes
   let count := readU16LE bytes off
   off := off + 2
-  if count != 84 then
-    throw <| IO.userError s!"headers_prod_valid.ixon: expected 84 tags, got {count}"
+  if count != 88 then
+    throw <| IO.userError s!"headers_prod_valid.ixon: expected 88 tags, got {count}"
   for i in [0:count] do
     let len := (byteOrZero bytes off).toNat
     off := off + 1
@@ -212,19 +214,47 @@ def checkDomainsV1 : IO Unit := do
 
 def checkMinorBumpAndWidthWrapMutants : IO Unit := do
   let data := deterministicBytes 65536
-  let (r10, ob10) := hashAndOutboard data IxVersion.current
-  let (r11, ob11) := hashAndOutboard data ⟨0x01, 0x01⟩
-  if r10 != r11 then
-    throw <| IO.userError "minor bump changed B2M16 root digest"
-  if ob10.extract 4 ob10.size != ob11.extract 4 ob11.size then
-    throw <| IO.userError "minor bump changed B2M16 outboard nodes"
-  match verifyWithOutboard r11 ob11 data with
+  let v05 : IxVersion := ⟨0x00, 0x05⟩
+  let v06 : IxVersion := IxVersion.current
+  let v07 : IxVersion := ⟨0x00, 0x07⟩
+  let v10 : IxVersion := ⟨0x01, 0x00⟩
+  let v11 : IxVersion := ⟨0x01, 0x01⟩
+  let (r06, ob06) := hashAndOutboard data v06
+  let (r05, ob05) := hashAndOutboard data v05
+  let (r07, ob07) := hashAndOutboard data v07
+  let (r10, ob10) := hashAndOutboard data v10
+  let (r11, ob11) := hashAndOutboard data v11
+  if r06 != r05 || r06 != r07 || r06 != r10 || r10 != r11 then
+    throw <| IO.userError "version header changed B2M16 root digest"
+  if ob06.extract 4 ob06.size != ob07.extract 4 ob07.size ||
+      ob10.extract 4 ob10.size != ob11.extract 4 ob11.size then
+    throw <| IO.userError "version header changed B2M16 outboard nodes"
+  match verifyWithOutboard r06 ob06 data with
   | .ok () => pure ()
-  | .error e => throw <| IO.userError s!"minor bump 1.1 verify failed: {repr e}"
-  if (verifyWithOutboard r11 ob11 data (maxMinor? := some 0x00)).isOk then
-    throw <| IO.userError "strict maxMinor=0 accepted 1.1 outboard"
+  | .error e => throw <| IO.userError s!"current 0.6 verify failed: {repr e}"
+  match verifyWithOutboard r06 ob06 data (maxMinor? := some 0x06) with
+  | .ok () => pure ()
+  | .error e => throw <| IO.userError s!"current 0.6 maxMinor=6 verify failed: {repr e}"
+  -- 0.x minor epochs are incompatible.
+  if (verifyWithOutboard r05 ob05 data).isOk then
+    throw <| IO.userError "accepted 0.5 outboard under 0.6 production check"
+  if (verifyWithOutboard r05 ob05 data (maxMinor? := some 0x06)).isOk then
+    throw <| IO.userError "accepted 0.5 outboard under maxMinor=6"
+  if (verifyWithOutboard r07 ob07 data).isOk then
+    throw <| IO.userError "accepted 0.7 outboard under 0.6 production check"
+  if (verifyWithOutboard r07 ob07 data (maxMinor? := some 0x06)).isOk then
+    throw <| IO.userError "accepted 0.7 outboard under maxMinor=6"
+  if (verifyWithOutboard r10 ob10 data).isOk then
+    throw <| IO.userError "accepted 1.0 outboard under 0.6 production check"
+  -- Alpha-stage exact-match compatibility only (post-1.0 rules deferred).
+  if !IxVersion.isCompatibleSemver v06 v06 ||
+      IxVersion.isCompatibleSemver v06 v07 ||
+      IxVersion.isCompatibleSemver v05 v06 ||
+      IxVersion.isCompatibleSemver v10 v11 ||
+      IxVersion.isCompatibleSemver v11 v10 then
+    throw <| IO.userError "alpha exact-match compatibility predicate violated"
   let (_, obDev) := hashAndOutboard data ⟨0xFF, 0x00⟩
-  if (verifyWithOutboard r10 obDev data).isOk then
+  if (verifyWithOutboard r06 obDev data).isOk then
     throw <| IO.userError "accepted 0xFF.00 dev outboard"
 
   -- Width-wrap mutants on leafSalt / nodeSalt.

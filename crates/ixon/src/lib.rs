@@ -51,6 +51,7 @@ pub mod shard_claim;
 pub mod syntax;
 pub mod tag;
 pub mod tag_registry;
+pub mod tensor_blob;
 pub mod univ;
 pub mod witness;
 

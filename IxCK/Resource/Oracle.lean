@@ -31,12 +31,22 @@ structure OracleLimits where
   depth : Nat := 16
   deriving Inhabited
 
+/-- Classify a kernel `.internal` error message: fuel/budget/depth exhaustion
+maps to the standard out-of-fuel decline; other internal errors retain `msg`. -/
+def internalDeclineMsg (msg : Ix.Kernel.Msg .anon) : String :=
+  let s := msg.render toString
+  if (s.splitOn "fuel").length > 1 || (s.splitOn "budget").length > 1 ||
+     (s.splitOn "depth").length > 1 then
+    "decline: the kernel ran out of fuel"
+  else
+    s!"decline: kernel internal error ({s})"
+
 /-- A kernel answer: `some` on success, `none` on a refusal (no positive
-answer), an error for lack of fuel. -/
+answer), an error for lack of fuel or another internal error. -/
 def kernelAnswer {α : Type} (r : Ix.Kernel.CheckM .anon α) : Except String (Option α) :=
   match r with
   | .ok a => .ok (some a)
-  | .error (.internal _) => .error "decline: the kernel ran out of fuel"
+  | .error (.internal msg) => .error (internalDeclineMsg msg)
   | .error _ => .ok none
 
 /-- The oracle's state monad: threads a cached-kernel `CState` across the
@@ -46,11 +56,11 @@ abbrev OracleM := StateT (Ix.Kernel.Cached.CState .anon) (Except String)
 
 /-- Lift a cached-kernel computation into `OracleM`: `some` on success, `none`
 on a refusal (preserving the prior cache state), an error on `.internal`
-(fuel exhaustion). -/
+(fuel exhaustion or another internal error). -/
 def liftKernel {α : Type} (m : Ix.Kernel.Cached.CheckCM .anon α) : OracleM (Option α) :=
   fun st => match m.run st with
     | .ok (a, st') => .ok (some a, st')
-    | .error (.internal _) => .error "decline: the kernel ran out of fuel"
+    | .error (.internal msg) => .error (internalDeclineMsg msg)
     | .error _ => .ok (none, st)
 
 /-- Cached weak-head normalisation for the oracle. Already-WHNF constructors

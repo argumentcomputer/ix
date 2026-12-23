@@ -126,7 +126,7 @@ def runAll : IO Unit := do
     | .ok bs =>
       assertEq "header_len_141" (bs.size == 141)
       assertEq "header_tag" (bs.get! 0 == 0xF9 && bs.get! 1 == (if zk then 0x02 else 0x00))
-      assertEq "header_version" (bs.get! 2 == 0x01 && bs.get! 3 == 0x00)
+      assertEq "header_version" (bs.get! 2 == 0x00 && bs.get! 3 == 0x06)
       match V7Header.decode bs with
       | .error e => throw <| IO.userError s!"FAIL [decode]: {repr e}"
       | .ok dec => assertEq "header_roundtrip" (dec == hdr)
@@ -147,7 +147,11 @@ def runAll : IO Unit := do
   assertEq "reject_f9_11"
     ((V7Header.decode (validZkBytes.set! 1 0x11)).isOk == false)
   assertEq "reject_bad_version"
-    ((V7Header.decode (validZkBytes.set! 2 0x00)).isOk == false)
+    ((V7Header.decode (validZkBytes.set! 2 0x01)).isOk == false)
+  assertEq "reject_bad_minor_05"
+    ((V7Header.decode (validZkBytes.set! 3 0x05)).isOk == false)
+  assertEq "reject_bad_minor_07"
+    ((V7Header.decode (validZkBytes.set! 3 0x07)).isOk == false)
   assertEq "reject_bad_ext_degree_3"
     ((V7Header.decode (validZkBytes.set! 4 0x03)).isOk == false)
   assertEq "reject_reserved_flag_bit"

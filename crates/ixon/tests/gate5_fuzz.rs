@@ -49,7 +49,7 @@ use ixon::tag_registry::{
   ObjectTag, encode_header, peek_header, validate_validator_id,
 };
 
-const TOOL_REPORT_HEADER: [u8; 4] = [0xE9, 0x0F, 0x01, 0x00];
+const TOOL_REPORT_HEADER: [u8; 4] = [0xE9, 0x0F, 0x00, 0x06];
 const DEFAULT_TARGET_TOTAL: u64 = 100_000_000;
 
 const TAGN_CHECKS: u64 = 60_000_000;
@@ -274,16 +274,19 @@ fn fuzz_registry(count: u64, seed: u64) -> u64 {
     if done < count && tag.carries_ix_version() {
       match i % 4 {
         0 => {
-          // Minor bump preserves tag decode when max_minor is None, rejects when max_minor is Some(0).
-          hdr[3] = u8::try_from(1 + (r % 254)).unwrap();
-          let p = peek_header(&hdr, tag.is_test_only(), None).expect("minor bump");
-          assert_eq!(p.tag, tag);
-          assert!(peek_header(&hdr, tag.is_test_only(), Some(0)).is_err());
+          // Under 0.x SemVer, any minor != 0x06 fails closed under both None and Some(0x06).
+          let mut bumped = u8::try_from(r % 255).unwrap();
+          if bumped == IxVersion::MINOR_CURRENT {
+            bumped = IxVersion::MINOR_CURRENT + 1;
+          }
+          hdr[3] = bumped;
+          assert!(peek_header(&hdr, tag.is_test_only(), None).is_err());
+          assert!(peek_header(&hdr, tag.is_test_only(), Some(IxVersion::MINOR_CURRENT)).is_err());
         },
         1 => {
-          // Major bump must fail closed.
+          // Unsupported major (0x01, 0x02..0xFB, dev 0xFF) must fail closed.
           hdr[2] = u8::try_from(match (r >> 8) % 3 {
-            0 => 0,
+            0 => 1,
             1 => 2 + ((r >> 16) % 250),
             _ => 0xFF,
           })
@@ -380,13 +383,17 @@ fn fuzz_claims(count: u64, seed: u64) -> u64 {
       // Major/dev version tamper must fail closed at exact TagN(4) version offset.
       let ver_off = if bytes[0] == 0xE8 { 2 } else { 1 };
       let mut bad_ver = bytes.clone();
-      bad_ver[ver_off] = if i.is_multiple_of(12) { 0x04 } else { 0xFF };
+      bad_ver[ver_off] = match (i / 6) % 3 {
+        0 => 0x04,
+        1 => 0x01,
+        _ => 0xFF,
+      };
       assert!(ClaimV1::from_bytes_v1(&bad_ver, None).is_err());
-      // Minor bump preserves decode when max_minor=None, rejects when max_minor=Some(0).
+      // Under 0.x SemVer, both 0.5 and 0.7 fail closed under None and Some(0x06).
       let mut minor_ver = bytes.clone();
-      minor_ver[ver_off + 1] = 0x01;
-      assert_eq!(ClaimV1::from_bytes_v1(&minor_ver, None).expect("ClaimV1 minor bump"), claim);
-      assert!(ClaimV1::from_bytes_v1(&minor_ver, Some(0)).is_err());
+      minor_ver[ver_off + 1] = if i.is_multiple_of(12) { 0x05 } else { 0x07 };
+      assert!(ClaimV1::from_bytes_v1(&minor_ver, None).is_err());
+      assert!(ClaimV1::from_bytes_v1(&minor_ver, Some(IxVersion::MINOR_CURRENT)).is_err());
       done += 1;
     }
     if done < count && i.is_multiple_of(9) {
@@ -402,9 +409,9 @@ fn fuzz_claims(count: u64, seed: u64) -> u64 {
         let mut tam = bytes.clone();
         tam[idx] ^= 0x01;
         if idx == ver_off + 1 {
-          // Flipping minor 0x00 -> 0x01 stays minor-compatible when max_minor=None, rejected at Some(0).
-          assert_eq!(ClaimV1::from_bytes_v1(&tam, None).expect("minor compat"), claim);
-          assert!(ClaimV1::from_bytes_v1(&tam, Some(0)).is_err());
+          // Flipping minor 0x06 -> 0x07 is breaking under 0.x SemVer and fails closed.
+          assert!(ClaimV1::from_bytes_v1(&tam, None).is_err());
+          assert!(ClaimV1::from_bytes_v1(&tam, Some(IxVersion::MINOR_CURRENT)).is_err());
         } else if let Ok(other) = ClaimV1::from_bytes_v1(&tam, None) {
           assert_ne!(other, claim, "bit flip at {idx} (ver_off={ver_off}) silently ignored");
         }
@@ -624,7 +631,7 @@ fn fuzz_b2m16(count: u64, seed: u64) -> u64 {
     if done < count && i.is_multiple_of(4) {
       ob[2] = 0xFF; // dev version rejected fail-closed
       assert!(verify_with_outboard(&root, &ob, &buf, None).is_err());
-      ob[2] = 0x01;
+      ob[2] = IxVersion::MAJOR_CURRENT;
       ob.pop();
       assert!(verify_with_outboard(&root, &ob, &buf, None).is_err());
       done += 1;

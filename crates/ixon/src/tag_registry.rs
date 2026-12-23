@@ -1,13 +1,15 @@
-//! Single 4-bank `TagN(4)` registry for `Ix 1.0`.
+//! Single 4-bank `TagN(4)` registry for `Ix 0.6.0` ("Bourbaki").
 //!
 //! Mirrors `Ix/TagRegistry.lean` bijectively:
 //! - `0x0..0xB` (`Expr`) and `0xC..0xD` (`ConstantInfo`) are frozen and rejected
 //!   by [`peek_header`] (zero Gratzer `Sig`/`Body` split, zero `unfolded_bodies`).
 //! - `E0..E7` core claims & commitments (`.ixe` moved to `E9 00`).
-//! - `E8 00..25` extended claims & preimages (fixing `E8 0D..10` drift).
-//! - `E9 00..13` containers, manifests, typed reports & pins (incl. `E9 0F`
-//!   `ToolReport`, `E9 10` `BenchReport`, `E9 11` `MigrationManifest`, `E9 12`
-//!   `ArtifactPin`, `E9 13` `CompileEquations`).
+//! - `E8 00..25` extended claims & preimages (fixing `E8 0D..10` drift; `E8 0C`
+//!   `RoleTableV6` superseding deprecated migration-only `E8 03`).
+//! - `E9 00..16` containers, manifests, typed reports, pins, tensor blobs &
+//!   sidecars (incl. `E9 0F` `ToolReport`, `E9 10` `BenchReport`, `E9 11`
+//!   `MigrationManifest`, `E9 12` `ArtifactPin`, `E9 13` `CompileEquations`,
+//!   `E9 14` `TensorBlob`, `E9 15` `IxhBinderHints`, `E9 16` `IxsplitPlan`).
 //! - `EA 00..14` identity, network, RPC & sealed envelopes.
 //! - `F0..F5`/`F7` core proofs (`F6` retired).
 //! - `F8 00..42` extended proofs & `H-CBPT` Merkle proofs.
@@ -69,10 +71,12 @@ pub enum ObjectTag {
   // 0xE8 xx (Bank 0)
   CatalogClaim,
   BindingClaim,
+  /// Deprecated `v0.5` migration-only slot (`E8 03`); use [`ObjectTag::RoleTableV6`].
   RoleTable,
   LiteralClass,
   CompileClaim,
   ElabClaim,
+  RoleTableV6,
   DynamicLinkStatement,
   EvalAssumption,
   LinkedCircuitEntry,
@@ -104,6 +108,9 @@ pub enum ObjectTag {
   MigrationManifest,
   ArtifactPin,
   CompileEquations,
+  TensorBlob,
+  IxhBinderHints,
+  IxsplitPlan,
   // 0xEA xx (Bank 2)
   DeviceCertV1,
   DeviceRevocationList,
@@ -181,8 +188,10 @@ pub const fn security_level_of(tag: CryptoPayloadTag) -> SecurityLevel {
 }
 
 impl ObjectTag {
-  /// Ordered slice of all 85 active allocated `Ix 1.0` tags.
-  pub const ALL: [Self; 85] = [
+  /// Ordered slice of all 89 allocated `Ix 1.0` enum entries
+  /// (88 non-test-only slots; 88 non-deprecated slots; 87 strict production slots
+  /// excluding test-only `F9 11` and deprecated migration-only `E8 03`).
+  pub const ALL: [Self; 89] = [
     Self::Comm,
     Self::AssumptionTree,
     Self::EvalClaim,
@@ -196,6 +205,7 @@ impl ObjectTag {
     Self::LiteralClass,
     Self::CompileClaim,
     Self::ElabClaim,
+    Self::RoleTableV6,
     Self::DynamicLinkStatement,
     Self::EvalAssumption,
     Self::LinkedCircuitEntry,
@@ -226,6 +236,9 @@ impl ObjectTag {
     Self::MigrationManifest,
     Self::ArtifactPin,
     Self::CompileEquations,
+    Self::TensorBlob,
+    Self::IxhBinderHints,
+    Self::IxsplitPlan,
     Self::DeviceCertV1,
     Self::DeviceRevocationList,
     Self::SwarmTicketV1,
@@ -287,6 +300,7 @@ impl ObjectTag {
       Self::LiteralClass => &[0xE8, 0x04],
       Self::CompileClaim => &[0xE8, 0x05],
       Self::ElabClaim => &[0xE8, 0x0B],
+      Self::RoleTableV6 => &[0xE8, 0x0C],
       Self::DynamicLinkStatement => &[0xE8, 0x0D],
       Self::EvalAssumption => &[0xE8, 0x0E],
       Self::LinkedCircuitEntry => &[0xE8, 0x0F],
@@ -317,6 +331,9 @@ impl ObjectTag {
       Self::MigrationManifest => &[0xE9, 0x11],
       Self::ArtifactPin => &[0xE9, 0x12],
       Self::CompileEquations => &[0xE9, 0x13],
+      Self::TensorBlob => &[0xE9, 0x14],
+      Self::IxhBinderHints => &[0xE9, 0x15],
+      Self::IxsplitPlan => &[0xE9, 0x16],
       Self::DeviceCertV1 => &[0xEA, 0x00],
       Self::DeviceRevocationList => &[0xEA, 0x01],
       Self::SwarmTicketV1 => &[0xEA, 0x02],
@@ -388,6 +405,20 @@ impl ObjectTag {
     matches!(self, Self::LegacyAkitaCat1)
   }
 
+  /// True iff deprecated and retained solely for `v0.5 -> v1.0` migration
+  /// (currently legacy `E8 03` `RoleTable`, superseded by `E8 0C` `RoleTableV6`).
+  #[inline]
+  pub const fn is_deprecated_migration_only(self) -> bool {
+    matches!(self, Self::RoleTable)
+  }
+
+  /// True iff allowed in fresh `Ix 1.0` production emission/acceptance
+  /// (excludes test-only `F9 11` and deprecated migration-only `E8 03`).
+  #[inline]
+  pub const fn is_production_allowed(self) -> bool {
+    !self.is_test_only() && !self.is_deprecated_migration_only()
+  }
+
   /// Extract [`CryptoPayloadTag`] when in bank `0xF9`.
   #[inline]
   pub const fn to_crypto_payload_tag(self) -> Option<CryptoPayloadTag> {
@@ -423,6 +454,7 @@ pub enum HeaderError {
   RetiredTag { b0: u8, b1: Option<u8> },
   LegacyContainerSlot(u8),
   TestOnlyTagRejected(ObjectTag),
+  DeprecatedMigrationOnlyTag(ObjectTag),
   UnallocatedTag { b0: u8, b1: Option<u8> },
   Version(VersionError),
   InvalidValidator(u8),
@@ -446,6 +478,9 @@ impl fmt::Display for HeaderError {
       },
       Self::TestOnlyTagRejected(t) => {
         write!(f, "TagRegistry: test-only tag {t:?} rejected in production")
+      },
+      Self::DeprecatedMigrationOnlyTag(t) => {
+        write!(f, "TagRegistry: deprecated migration-only tag {t:?} rejected in production")
       },
       Self::UnallocatedTag { b0, b1 } => {
         write!(f, "TagRegistry: unallocated tag {b0:#04x} {b1:?}")
@@ -512,8 +547,9 @@ const fn decode_e8(sub: u8) -> Result<ObjectTag, HeaderError> {
     0x03 => Ok(ObjectTag::RoleTable),
     0x04 => Ok(ObjectTag::LiteralClass),
     0x05 => Ok(ObjectTag::CompileClaim),
-    0x06..=0x0A | 0x0C => Err(HeaderError::LegacyContainerSlot(sub)),
+    0x06..=0x0A => Err(HeaderError::LegacyContainerSlot(sub)),
     0x0B => Ok(ObjectTag::ElabClaim),
+    0x0C => Ok(ObjectTag::RoleTableV6),
     0x0D => Ok(ObjectTag::DynamicLinkStatement),
     0x0E => Ok(ObjectTag::EvalAssumption),
     0x0F => Ok(ObjectTag::LinkedCircuitEntry),
@@ -550,6 +586,9 @@ const fn decode_e9(sub: u8) -> Result<ObjectTag, HeaderError> {
     0x11 => Ok(ObjectTag::MigrationManifest),
     0x12 => Ok(ObjectTag::ArtifactPin),
     0x13 => Ok(ObjectTag::CompileEquations),
+    0x14 => Ok(ObjectTag::TensorBlob),
+    0x15 => Ok(ObjectTag::IxhBinderHints),
+    0x16 => Ok(ObjectTag::IxsplitPlan),
     _ => Err(HeaderError::UnallocatedTag { b0: 0xE9, b1: Some(sub) }),
   }
 }
@@ -607,7 +646,7 @@ const fn decode_f9(sub: u8) -> Result<ObjectTag, HeaderError> {
   }
 }
 
-/// Decode and validate a top-level `Ix 1.0` `TagN(4)` header fail-closed.
+/// Decode and validate a top-level `Ix 0.6.0` `TagN(4)` header fail-closed.
 pub fn peek_header(
   bytes: &[u8],
   allow_test_only: bool,
@@ -682,6 +721,20 @@ pub fn peek_header(
   Err(HeaderError::UnallocatedTag { b0, b1: None })
 }
 
+/// Strict fresh-`Ix 0.6.0` production header decoder: rejects both test-only
+/// tags (`F9 11`) and deprecated `v0.5` migration-only tags (`E8 03`).
+/// Use [`peek_header`] when reading legacy `v0.5` migration inputs.
+pub fn peek_header_production(
+  bytes: &[u8],
+  max_minor: Option<u8>,
+) -> Result<Header, HeaderError> {
+  let hdr = peek_header(bytes, false, max_minor)?;
+  if hdr.tag.is_deprecated_migration_only() {
+    return Err(HeaderError::DeprecatedMigrationOnlyTag(hdr.tag));
+  }
+  Ok(hdr)
+}
+
 /// Validate a claim scope validator byte (`0..=17`).
 ///
 /// Retired/reserved IDs (`1, 2, 6, 7, 8, 9`) and `>= 18` fail closed here.
@@ -726,5 +779,5 @@ const fn all_wire_bytes_disjoint() -> bool {
   true
 }
 
-// Compile-time check: all 85 active allocated tags have distinct wire bytes.
+// Compile-time check: all 89 allocated tags have distinct wire bytes.
 const _: () = assert!(all_wire_bytes_disjoint());

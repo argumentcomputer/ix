@@ -96,7 +96,7 @@ private def sizingAndRoundtripUnits : LSpec.Spec := do
     | .error _ => true
     | .ok _ => false)
 
-  itBool "table IxON E9 0F round-trips and rejects tampered root" (Id.run do
+  itBool "table IxON E9 0F 00 06 03 round-trips and rejects tampered root or wrong byte-4 kind" (Id.run do
     let fakeProof := mkAddr "agg-proof"
     let .ok tbl := MarginTable.build (mkEntries 16 "js") (proof? := some fakeProof) | return false
     let wire := Ix.Cli.MarginCmd.encodeMarginTableIxon tbl
@@ -105,10 +105,12 @@ private def sizingAndRoundtripUnits : LSpec.Spec := do
     let badRoot := wire.set! 6 (wire[6]! ^^^ 0x01)
     let badHdr := wire.set! 0 0xE5
     let badVer := wire.set! 2 0xFF
+    let badKindLegacy := wire.set! 4 0x4D
     let trailing := wire.push 0x00
     return !(Ix.Cli.MarginCmd.decodeMarginTableIxon badRoot).isOk
       && !(Ix.Cli.MarginCmd.decodeMarginTableIxon badHdr).isOk
       && !(Ix.Cli.MarginCmd.decodeMarginTableIxon badVer).isOk
+      && !(Ix.Cli.MarginCmd.decodeMarginTableIxon badKindLegacy).isOk
       && !(Ix.Cli.MarginCmd.decodeMarginTableIxon trailing).isOk)
 
 private def negativeTamperUnits : LSpec.Spec := do
@@ -187,10 +189,10 @@ private def negativeTamperUnits : LSpec.Spec := do
     if proof.verify (mkAddr "bad-root") then return false
     return true)
 
-/-! ## `ix claim reveal` canonical IxON E9 0F decoder tests -/
+/-! ## `ix claim reveal` canonical `0xE6` preimage decoder tests -/
 
 private def revealIxonUnits : LSpec.Spec := do
-  itBool "RevealConstantInfo IxON E9 0F round-trips all 9 variants through Ix.Claim.ser/de" (Id.run do
+  itBool "RevealConstantInfo 0xE6 preimage round-trips all 9 variants through Ix.Claim.ser/de" (Id.run do
     let a1 := mkAddr "a1"
     let a2 := mkAddr "a2"
     let a3 := mkAddr "a3"
@@ -224,15 +226,17 @@ private def revealIxonUnits : LSpec.Spec := do
       | .error _ => return false
     return true)
 
-  itBool "RevealConstantInfo IxON E9 0F refuses wrong header, dev version, sub-tag, trailing, and bogus variant" (Id.run do
+  itBool "RevealConstantInfo 0xE6 preimage refuses wrong header, legacy E9 0F 52, dev version, sub-tag, trailing, and bogus variant" (Id.run do
     let sample := Ix.Cli.ClaimCmd.encodeRevealConstantInfoIxon (.axio (some false) (some 0) (some (mkAddr "a1")))
     let badHdr := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 0 0xE5)).isOk
-    let badVer := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 2 0xFF)).isOk
-    let badSub := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 4 0x00)).isOk
+    let badVer := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 1 0xFF)).isOk
+    let badSub := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 3 0x00)).isOk
     let badTrail := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.push 0x00)).isOk
-    let badVar := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 5 0x63)).isOk
-    let badTrunc := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.extract 0 4)).isOk
-    return badHdr && badVer && badSub && badTrail && badVar && badTrunc)
+    let badVar := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.set! 4 0x63)).isOk
+    let badTrunc := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon (sample.extract 0 3)).isOk
+    let badLegacyE90F := !(Ix.Cli.ClaimCmd.decodeRevealConstantInfoIxon
+      (ByteArray.mk #[0xE9, 0x0F, 0x00, 0x06, 0x52] ++ sample.extract 4 sample.size)).isOk
+    return badHdr && badVer && badSub && badTrail && badVar && badTrunc && badLegacyE90F)
 
 public def suite : LSpec.Spec := do
   sizingAndRoundtripUnits

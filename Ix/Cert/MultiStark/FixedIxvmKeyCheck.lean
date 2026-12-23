@@ -45,7 +45,7 @@ theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
       cases hk
       exact h
 
-/-- info: 'Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible_iff
 

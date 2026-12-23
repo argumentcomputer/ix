@@ -35,7 +35,7 @@ theorem ctorInfo?_eq {c ind : CId} {i np nf : Nat} :
 theorem progWF_parts (h : I.progWF = true) :
     (∀ c d, I.decl? c = some d → I.declWF c d = true) ∧ I.natPinsOk = true ∧
       I.zeroPinOk = true ∧ I.succPinOk = true ∧ I.boolPinsOk = true ∧ I.decOtherOk = true ∧
-      I.ctorIdxOk I.known.decIsFalse 0 = true ∧ I.ctorIdxOk I.known.decIsTrue 1 = true := by
+      I.decPinOk I.known.decIsFalse 0 = true ∧ I.decPinOk I.known.decIsTrue 1 = true := by
   unfold Input.progWF at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨hall, h1⟩, h2⟩, h7⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h
@@ -171,26 +171,28 @@ theorem progWF_sound (h : I.progWF = true) : ProgWF I := by
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hm
     exact hm.1
   · intro c hc
-    unfold Input.ctorIdxOk at hdf
+    unfold Input.decPinOk at hdf
     rw [hc] at hdf
     dsimp only at hdf
     split at hdf
-    · next D j np nf hj =>
+    · next sf lv D j np nf ty hj =>
       rw [beq_iff_eq] at hdf
       subst hdf
-      obtain ⟨sf, lv, ty, h₁⟩ := ctorInfo?_eq.1 hj
-      exact ⟨sf, lv, D, np, nf, ty, h₁⟩
+      exact .inl ⟨sf, lv, D, np, nf, ty, hj⟩
+    · next lv ty v hj =>
+      exact .inr ⟨lv, ty, v, hj⟩
     · cases hdf
   · intro c hc
-    unfold Input.ctorIdxOk at hdt
+    unfold Input.decPinOk at hdt
     rw [hc] at hdt
     dsimp only at hdt
     split at hdt
-    · next D j np nf hj =>
+    · next sf lv D j np nf ty hj =>
       rw [beq_iff_eq] at hdt
       subst hdt
-      obtain ⟨sf, lv, ty, h₁⟩ := ctorInfo?_eq.1 hj
-      exact ⟨sf, lv, D, np, nf, ty, h₁⟩
+      exact .inl ⟨sf, lv, D, np, nf, ty, hj⟩
+    · next lv ty v hj =>
+      exact .inr ⟨lv, ty, v, hj⟩
     · cases hdt
 
 /-! ## Completeness -/
@@ -300,18 +302,18 @@ theorem progWF_complete (wf : ProgWF I) : I.progWF = true := by
             · exact .inr (.inr (.inr h.symm))
           exact bne_iff_ne.2 (wf.decOther hc'' hd'' h₁ h₂)
     · rfl
-  · unfold Input.ctorIdxOk
+  · unfold Input.decPinOk
     split
     · rfl
     · next c hc =>
-      obtain ⟨sf, lv, D, np, nf, ty, h₁⟩ := wf.decIsFalse hc
-      simp [ctorInfo?_eq.2 ⟨sf, lv, ty, h₁⟩]
-  · unfold Input.ctorIdxOk
+      rcases wf.decIsFalse hc with ⟨sf, lv, D, np, nf, ty, h₁⟩ | ⟨lv, ty, v, h₁⟩ <;>
+        simp [h₁]
+  · unfold Input.decPinOk
     split
     · rfl
     · next c hc =>
-      obtain ⟨sf, lv, D, np, nf, ty, h₁⟩ := wf.decIsTrue hc
-      simp [ctorInfo?_eq.2 ⟨sf, lv, ty, h₁⟩]
+      rcases wf.decIsTrue hc with ⟨sf, lv, D, np, nf, ty, h₁⟩ | ⟨lv, ty, v, h₁⟩ <;>
+        simp [h₁]
 
 theorem progWF_iff : I.progWF = true ↔ ProgWF I := ⟨progWF_sound, progWF_complete⟩
 

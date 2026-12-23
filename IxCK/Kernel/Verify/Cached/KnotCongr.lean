@@ -560,9 +560,13 @@ theorem coreKnotI_congr (hfe : fe₁.find? = fe₂.find?) :
   | zero => rfl
   | succ F ih =>
     unfold coreKnotI
+    have hannot : memoAnnotI fe₁ (fun d e => annotateBodyI (coreKnotI mode fe₂ F) fe₂ d e) =
+        memoAnnotI fe₂ (fun d e => annotateBodyI (coreKnotI mode fe₂ F) fe₂ d e) := by
+      funext d e; unfold memoAnnotI
+      simp only [natLitSupportedF_congr hfe, strLitSupportedF_congr hfe]
     simp only [ih, whnfCoreBodyI_congr hfe, whnfBodyI_congr hfe,
       inferBodyI_congr hfe, defeqBodyI_congr hfe, annotateBodyI_congr hfe,
-      inferBodyIOI_congr hfe]
+      inferBodyIOI_congr hfe, hannot]
 
 /-- `sharedOpsC` reads `fe` only through `find?`. -/
 theorem sharedOpsC_congr (hfe : fe₁.find? = fe₂.find?) :

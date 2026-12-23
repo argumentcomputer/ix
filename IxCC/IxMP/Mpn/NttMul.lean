@@ -447,11 +447,14 @@ def ditInvStages (eps modU : UInt64) (buf : Array UInt64)
   match s with
   | 0 => buf
   | s' + 1 =>
-    have hnb : numBlocks * 2 ^ s' * (1 + 1) = buf.size := by
-      rw [← hsz, Nat.pow_succ, Nat.mul_assoc]
-    have hdiv : s' + 1 = 0 ∨ 2 ^ s' ∣ numBlocks * 2 ^ s' :=
-      Or.inr ⟨numBlocks, Nat.mul_comm _ _⟩
-    ditInvStagesLoop eps modU rootInv buf (s' + 1) (numBlocks * 2 ^ s') 1 hnb hdiv
+    let half := 1 <<< s'
+    have hhalf : half = 2 ^ s' := by
+      dsimp only [half]; rw [Nat.shiftLeft_eq, Nat.one_mul]
+    have hnb : numBlocks * half * (1 + 1) = buf.size := by
+      rw [hhalf, ← hsz, Nat.pow_succ, Nat.mul_assoc]
+    have hdiv : s' + 1 = 0 ∨ 2 ^ s' ∣ numBlocks * half :=
+      Or.inr ⟨numBlocks, by rw [hhalf, Nat.mul_comm]⟩
+    ditInvStagesLoop eps modU rootInv buf (s' + 1) (numBlocks * half) 1 hnb hdiv
 
 theorem ditInvStages_size (eps modU : UInt64) (buf : Array UInt64)
     (s numBlocks : Nat) (rootInv : UInt64) (hsz : numBlocks * 2 ^ s = buf.size) :

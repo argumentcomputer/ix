@@ -240,8 +240,8 @@ theorem wordForceSlots_live {w : Width} {op : WordOp} {ls : Levels} {args : List
     (hfs : Program.wordForceSlots w op args = some toForce) :
     ∀ s ∈ toForce, LiveSlot p ann ch s := by
   have hall := fun i (hi : i < args.length) (hr : headReadsWith p.decl? p.table.resolveOf (.word w op) i = true) =>
-    hfire.slots i (args[i]) (List.getElem?_eq_getElem hi) (by
-      simpa [headReadsWith] using hr)
+    hfire.live i (args[i]) (List.getElem?_eq_getElem hi) (fun ⟨hign, _⟩ => by
+      cases w <;> cases op <;> simp_all [HeadIgnores, headReadsWith])
   unfold Program.wordForceSlots at hfs
   by_cases hdw : (w == .w64 && op.isDivWide) = true
   · simp only [hdw, ↓reduceIte] at hfs

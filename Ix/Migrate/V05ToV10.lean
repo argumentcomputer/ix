@@ -2,10 +2,10 @@
   # Deterministic `v0.5 -> v1.0` Migration & `E9 11` Manifest (`Ix.Migrate.V05ToV10`)
 
   Wire format of `MigrationManifest` (`Ix.TagRegistry.ObjectTag.migrationManifest`,
-  `[0xE9, 0x11, 0x01, 0x00]`), matching `crates/ixon/src/migrate_v05_v10.rs`
+  `[0xE9, 0x11, 0x00, 0x06]`), matching `crates/ixon/src/migrate_v05_v10.rs`
   byte-for-byte:
   ```text
-  [0xE9, 0x11, 0x01, 0x00]
+  [0xE9, 0x11, 0x00, 0x06]
   source_env_root : 32 B     (v0.5 BLAKE3 canonical Merkle root)
   target_env_root : 64 B     (v1.0 B2M16 / MerkleV1 canonical Merkle root)
   entry_count     : TagN(0)

@@ -5,12 +5,12 @@
 //! - `SLH-DSA-BLAKE2b-256s` (`F9 20`) keyGen, hedged/deterministic sign, verify, tamper
 //!   rejection, Lean↔Rust parity vector verification
 //! - Mandatory verify-after-sign fault-injection abort for both `F9 20` and `F9 21`
-//! - `Ix 1.0` `F9 20` / `F9 21` envelope round-trip & fail-closed rejection tests
+//! - `Ix 0.6.0` `F9 20` / `F9 21` envelope round-trip & fail-closed rejection tests
 
 use blackquartz::blake2b_256s;
 use blackquartz::envelope::{self, ENVELOPE_BYTES, EnvelopeError, HEADER_BYTES};
 use blackquartz::params::{
-    Algorithm, IX_VERSION_V1_0, MAX_CONTEXT_BYTES, N, PK_BYTES, SIG_BYTES, SK_BYTES, SignError,
+    Algorithm, IX_VERSION_V0_6, MAX_CONTEXT_BYTES, N, PK_BYTES, SIG_BYTES, SK_BYTES, SignError,
 };
 use blackquartz::shake256::shake256;
 use blackquartz::shake_256s;
@@ -259,7 +259,7 @@ fn envelope_roundtrip_and_fail_closed_rejects() {
         let wire = envelope::encode(alg, &sig);
         assert_eq!(wire.len(), ENVELOPE_BYTES);
         assert_eq!(&wire[0..2], &expected_tag);
-        assert_eq!(&wire[2..4], &IX_VERSION_V1_0);
+        assert_eq!(&wire[2..4], &IX_VERSION_V0_6);
         let (dec_alg, dec_sig) = envelope::decode(&wire).expect("decode ok");
         assert_eq!(dec_alg, alg);
         assert_eq!(dec_sig, sig);
@@ -285,8 +285,16 @@ fn envelope_roundtrip_and_fail_closed_rejects() {
         bad[0..2].copy_from_slice(&bad_tag);
         assert_eq!(envelope::decode(&bad), Err(EnvelopeError::InvalidTag(bad_tag)));
     }
-    // Wrong versions (including dev 0xFF.*)
-    for bad_ver in [[0x01u8, 0x01], [0x02, 0x00], [0xFF, 0x00], [0x00, 0x00]] {
+    // Wrong versions (including 0.x minor mismatches, 1.x major, and dev 0xFF.*)
+    for bad_ver in [
+        [0x00u8, 0x05],
+        [0x00, 0x07],
+        [0x01, 0x00],
+        [0x01, 0x01],
+        [0x02, 0x00],
+        [0xFF, 0x00],
+        [0x00, 0x00],
+    ] {
         let mut bad = b2_wire.clone();
         bad[2..4].copy_from_slice(&bad_ver);
         assert_eq!(envelope::decode(&bad), Err(EnvelopeError::InvalidVersion(bad_ver)));

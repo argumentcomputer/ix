@@ -3,7 +3,7 @@ import IxCC.Crypto.B2M16
 /-! # Self-Hosted `BlackQuartz` (`F9 20` `SLH-DSA-BLAKE2b-256s`) Verifier
 
 Pure, total, `@[no_rc]`-friendly Lean verifier implementing FIPS 205
-`SLH-DSA-BLAKE2b-256s` (`F9 20 [0x01, 0x00] || sig[29792]`, `64 B` public key)
+`SLH-DSA-BLAKE2b-256s` (`F9 20 [0x00, 0x06] || sig[29792]`, `64 B` public key)
 bit-for-bit against `Ix.Crypto.BlackQuartz.Blake2b256s` and `Envelope`,
 using `IxCC.Crypto.B2M16` with zero root `Ix` imports, zero `BLAKE3`,
 zero JSON, zero `partial`, and zero `unsafe`. -/
@@ -103,10 +103,10 @@ def initHmsg : Digest64 := initState 64 0 ByteArray.empty persSlhHmsg
 @[inline] def tweakHmsg (r pkSeed pkRoot msg : ByteArray) : ByteArray :=
   truncM (hashWithInit initHmsg (r ++ pkSeed ++ pkRoot ++ msg))
 
-/-! ## `F9 20 [0x01, 0x00]` Envelope Codec -/
+/-! ## `F9 20 [0x00, 0x06]` Envelope Codec -/
 
 def f920Header : ByteArray :=
-  ByteArray.mk #[0xF9, 0x20, 0x01, 0x00]
+  ByteArray.mk #[0xF9, 0x20, 0x00, 0x06]
 
 theorem f920Header_size : f920Header.size = f920HeaderBytes := rfl
 
@@ -118,7 +118,7 @@ inductive EnvelopeError where
   | trailingBytes (extra : Nat)
   deriving BEq, DecidableEq, Repr
 
-/-- Encode a raw `29,792 B` `SLH-DSA-BLAKE2b-256s` signature as `F9 20 [0x01, 0x00] || sig`. -/
+/-- Encode a raw `29,792 B` `SLH-DSA-BLAKE2b-256s` signature as `F9 20 [0x00, 0x06] || sig`. -/
 def encodeF920Envelope (sig : ByteArray) : Except EnvelopeError ByteArray :=
   if sig.size < sigBytes then
     .error (.truncatedPayload sig.size)
@@ -127,7 +127,7 @@ def encodeF920Envelope (sig : ByteArray) : Except EnvelopeError ByteArray :=
   else
     .ok (f920Header ++ sig)
 
-/-- Strictly decode a `29,796 B` `F9 20 [0x01, 0x00]` signature envelope. -/
+/-- Strictly decode a `29,796 B` `F9 20 [0x00, 0x06]` signature envelope. -/
 def decodeF920Envelope (bytes : ByteArray) : Except EnvelopeError ByteArray :=
   if h : bytes.size < f920HeaderBytes then
     .error (.truncatedHeader bytes.size)
@@ -138,7 +138,7 @@ def decodeF920Envelope (bytes : ByteArray) : Except EnvelopeError ByteArray :=
     let b3 := bytes[3]'(by unfold f920HeaderBytes at h; omega)
     if b0 != 0xF9 || b1 != 0x20 then
       .error (.invalidTag b0 b1)
-    else if b2 != 0x01 || b3 != 0x00 then
+    else if b2 != 0x00 || b3 != 0x06 then
       .error (.invalidVersion b2 b3)
     else
       let payloadLen := bytes.size - f920HeaderBytes
@@ -185,9 +185,9 @@ theorem decodeF920Envelope_encodeF920Envelope {sig env : ByteArray}
         (f920Header_append_get sig 0 (by decide)).trans rfl
       have g1 : (f920Header ++ sig)[1]'(by rw [htot]; decide) = 0x20 :=
         (f920Header_append_get sig 1 (by decide)).trans rfl
-      have g2 : (f920Header ++ sig)[2]'(by rw [htot]; decide) = 0x01 :=
+      have g2 : (f920Header ++ sig)[2]'(by rw [htot]; decide) = 0x00 :=
         (f920Header_append_get sig 2 (by decide)).trans rfl
-      have g3 : (f920Header ++ sig)[3]'(by rw [htot]; decide) = 0x00 :=
+      have g3 : (f920Header ++ sig)[3]'(by rw [htot]; decide) = 0x06 :=
         (f920Header_append_get sig 3 (by decide)).trans rfl
       have hext : (f920Header ++ sig).extract f920HeaderBytes (f920Header ++ sig).size = sig := by
         apply ByteArray.ext
@@ -225,16 +225,16 @@ theorem decodeF920Envelope_rejects_bad_tag {bs : ByteArray} (h : f920HeaderBytes
 theorem decodeF920Envelope_rejects_bad_version {bs : ByteArray} (h : f920HeaderBytes ≤ bs.size)
     (h0 : bs[0]'(by unfold f920HeaderBytes at h; omega) = 0xF9)
     (h1 : bs[1]'(by unfold f920HeaderBytes at h; omega) = 0x20)
-    (hver : bs[2]'(by unfold f920HeaderBytes at h; omega) ≠ 0x01 ∨
-            bs[3]'(by unfold f920HeaderBytes at h; omega) ≠ 0x00) :
+    (hver : bs[2]'(by unfold f920HeaderBytes at h; omega) ≠ 0x00 ∨
+            bs[3]'(by unfold f920HeaderBytes at h; omega) ≠ 0x06) :
     (decodeF920Envelope bs).isOk = false := by
   unfold decodeF920Envelope
   have hnot : ¬ bs.size < f920HeaderBytes := Nat.not_lt.mpr h
   simp only [hnot, ↓reduceDIte, h0, h1, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
   rcases hver with h2 | h3
-  · have hb : (bs[2]'(by unfold f920HeaderBytes at h; omega) != 0x01) = true := by simp [bne, h2]
+  · have hb : (bs[2]'(by unfold f920HeaderBytes at h; omega) != 0x00) = true := by simp [bne, h2]
     simp [hb, Except.isOk, Except.toBool]
-  · have hb : (bs[3]'(by unfold f920HeaderBytes at h; omega) != 0x00) = true := by simp [bne, h3]
+  · have hb : (bs[3]'(by unfold f920HeaderBytes at h; omega) != 0x06) = true := by simp [bne, h3]
     simp [hb, Except.isOk, Except.toBool]
 
 theorem decodeF920Envelope_rejects_trailing {bs : ByteArray} (h : f920EnvelopeBytes < bs.size) :
@@ -502,7 +502,7 @@ def verifyPure (pk ctx msg sig : ByteArray) : Bool :=
     let hdr := ((ByteArray.emptyWithCapacity (2 + ctx.size + msg.size)).push 0x00).push ctx.size.toUInt8
     verifyInternal (hdr ++ ctx ++ msg) sig pk
 
-/-- End-to-end `F9 20 [0x01, 0x00]` envelope + FIPS 205 `SLH-DSA-BLAKE2b-256s` verifier. -/
+/-- End-to-end `F9 20 [0x00, 0x06]` envelope + FIPS 205 `SLH-DSA-BLAKE2b-256s` verifier. -/
 def verifyF920Envelope (pk ctx msg envBytes : ByteArray) : Bool :=
   match decodeF920Envelope envBytes with
   | .error _ => false

@@ -18,10 +18,10 @@ Cross-checks the limit-free reference circuit kernel (`IxCK.Kernel.Checker.Circu
 - Negative controls: ill-typed applications, unbound bvars/fvars, non-defeq pairs,
   universe-arity mismatches, missing constants (both paths must reject identically!).
 
-Also optionally validates an `IxCC` `E9 0F 01 00` binary report produced by
+Also optionally validates an `IxCC` `E9 0F 00 06` binary report produced by
 `IxCC/IxCCTests/Adversarial/PlainWay.lean` using `Ix.Diagnostics.VerifyReport.decode`.
 
-Zero JSON: emits a canonical `IxON` `E9 0F 01 00` `VerifyReport` via
+Zero JSON: emits a canonical `IxON` `E9 0F 00 06` `VerifyReport` via
 `Ix.Diagnostics.VerifyReport.encode`.
 -/
 

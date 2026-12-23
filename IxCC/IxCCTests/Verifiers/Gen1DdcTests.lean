@@ -16,7 +16,7 @@ Proves and verifies:
 3. Fail-closed rejections across 1-bit ELF core tamper, `0xCC` sled smuggling,
    `E9 09` digest tamper, property-claim mismatch, injected `PT_DYNAMIC`/`PT_INTERP`,
    and malformed inner `Recheck` `BinaryCert` & `IxckVerifySelfHost` binding digest.
-4. Canonical `IxON` `E9 0F 01 00` (`VerifyReport`) binary report emission (zero JSON).
+4. Canonical `IxON` `E9 0F 00 06` (`VerifyReport`) binary report emission (zero JSON).
 -/
 
 set_option autoImplicit false
@@ -247,7 +247,7 @@ private def commSlot : IxCC.Crypto.B2M16.AddressV1 :=
   IxCC.Crypto.B2M16.AddressV1.commV1Commit secretClaim propClaim
 
 private def innerLegacyCert : ByteArray :=
-  encodeBinaryCert { targetClass := .native, ctVerified := false, allowRbp := false, functions := [], order := [] }
+  encodeRecheckBodyV1 { targetClass := .native, ctVerified := false, allowRbp := false, functions := [], order := [] }
 
 private def mkUnifiedPayload (core : ByteArray) (kind : PayloadKind := .recheckCert)
     (inner : ByteArray := innerLegacyCert) (comm? : Option IxCC.Crypto.B2M16.AddressV1 := none) :
@@ -294,12 +294,12 @@ def checkAll : IO ByteArray := do
       ixccRecheckExitCode imgA (some propClaim) == 0 do
     throw (IO.userError "verifyRecheckImage failed on valid 0x01 image")
   let imgF900 ← IO.ofExcept ((IxCC.X86.Exe.Cert.attachTrailer core
-    (mkUnifiedPayload core .transparentPqArg (ByteArray.mk #[0xF9, 0x00, 0x01, 0x00]) (some commSlot))).mapError (·.render))
+    (mkUnifiedPayload core .transparentPqArg (ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]) (some commSlot))).mapError (·.render))
   let sum2 ← IO.ofExcept (verifyRecheckImage imgF900 (some propClaim))
   unless sum2.kind == .transparentPqArg && sum2.hasPrivateComm do
     throw (IO.userError "verifyRecheckImage failed on valid 0x02 F9 00 image")
   let imgF902 ← IO.ofExcept ((IxCC.X86.Exe.Cert.attachTrailer core
-    (mkUnifiedPayload core .zkPqArg (ByteArray.mk #[0xF9, 0x02, 0x01, 0x00]) (some commSlot))).mapError (·.render))
+    (mkUnifiedPayload core .zkPqArg (ByteArray.mk #[0xF9, 0x02, 0x00, 0x06]) (some commSlot))).mapError (·.render))
   let sum3 ← IO.ofExcept (verifyRecheckImage imgF902 (some propClaim))
   unless sum3.kind == .zkPqArg && sum3.hasPrivateComm do
     throw (IO.userError "verifyRecheckImage failed on valid 0x03 F9 02 image")

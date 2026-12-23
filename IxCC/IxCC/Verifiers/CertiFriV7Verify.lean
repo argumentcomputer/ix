@@ -10,7 +10,7 @@ bit-for-bit over `IxCC.Crypto.B2M16` (`BLAKE2b-512`), `IxMP.Field.Goldilocks`, a
 and zero `unsafe`.
 
 Verifies:
-1. Exact 141-byte `F9 00` / `F9 02 [0x01, 0x00]` header, rejecting legacy `IXSTARK7`,
+1. Exact 141-byte `F9 00` / `F9 02 [0x00, 0x06]` header, rejecting legacy `IXSTARK7`,
    `F9 01`, `F9 11`, wrong versions, unknown `extDegree`, nonzero reserved flag bits,
    `F9 02` without `fixedOuterShape = true` or `saltBytes ≠ 64`, `F9 00` with nonzero
    `saltBytes`, and any parameter tuple below the `CDHZ25` QROM-Q1 floor.
@@ -105,7 +105,7 @@ theorem locked_presets_meet_cdhz25_floor :
     meetsCdhz25Floor ep1Lb4Params = true := by
   exact ⟨rfl, rfl, rfl⟩
 
-/-! ## Exact 141-Byte `F9 00` / `F9 02 [0x01, 0x00]` Header Codec -/
+/-! ## Exact 141-Byte `F9 00` / `F9 02 [0x00, 0x06]` Header Codec -/
 
 structure V7Header where
   zk : Bool
@@ -183,7 +183,7 @@ def encodeHeader (h : V7Header) : Except HeaderError ByteArray := do
   let flags : UInt8 := if h.fixedOuterShape then flagFixedOuterShape else 0
   let tag1 : UInt8 := if h.zk then 0x02 else 0x00
   let out := (ByteArray.emptyWithCapacity v7HeaderLen)
-    |>.push 0xF9 |>.push tag1 |>.push 0x01 |>.push 0x00
+    |>.push 0xF9 |>.push tag1 |>.push 0x00 |>.push 0x06
     |>.push h.extDegree.byte
     |>.push h.params.logBlowup.toUInt8
   let out := (pushU16LE out h.params.numQueries.toUInt16)
@@ -207,7 +207,7 @@ def decodeHeader (bs : ByteArray) : Except HeaderError V7Header := do
     | _, _ => throw (.invalidTag b0 b1)
   let maj := byteOrZero bs 2
   let min := byteOrZero bs 3
-  if maj != 0x01 || min != 0x00 then
+  if maj != 0x00 || min != 0x06 then
     throw (.invalidVersion maj min)
   let extB := byteOrZero bs 4
   let extDeg ← match ExtDegree.ofByte? extB with

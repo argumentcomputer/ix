@@ -12,7 +12,7 @@ import IxMP.Prover.Proof.Hvzk
 # `W3-B` `E9 10` Benchmark Report Codec, `Backend.compile` CT Verification & Static ELF64
 (`IxCCTests.Prover.BenchAndCt`)
 
-1. Pure-Lean canonical **`E9 10 [0x01, 0x00]`** binary `.ixon` benchmark report codec
+1. Pure-Lean canonical **`E9 10 [0x00, 0x06]`** binary `.ixon` benchmark report codec
    (zero JSON, exact round-trip checks, matches `Ix.TagRegistry.ObjectTag.benchReport`).
 2. Compiles a real pure-`Lir.Program` (`zkArxLirProgram`, witness-masking + RFC 7693
    `BLAKE2b-512` quarter-round `G` mixing) through **`IxCC.Backend.compile`**, runs
@@ -40,11 +40,20 @@ open IxCC.X86.Ct
 open IxMP.Crypto.Blake2b512
 open IxMP.Prover.Proof.Hvzk
 
-/-! ## 1. Pure-Lean `E9 10 [0x01, 0x00]` `.ixon` Benchmark Report Codec (Zero JSON) -/
+/-! ## 1. Pure-Lean `E9 10 [0x00, 0x06]` `.ixon` Benchmark Report Codec (Zero JSON) -/
 
-/-- Canonical header for `Ix.TagRegistry.ObjectTag.benchReport` (`[0xE9, 0x10, 0x01, 0x00]`). -/
+/-- Canonical header for `Ix.TagRegistry.ObjectTag.benchReport` (`[0xE9, 0x10, 0x00, 0x06]`). -/
 def benchReportHeader : ByteArray :=
-  ByteArray.mk #[0xE9, 0x10, 0x01, 0x00]
+  ByteArray.mk #[0xE9, 0x10, 0x00, 0x06]
+
+/-- Mandatory byte-4 discriminators matching `Ix.Diagnostics.BenchReportKind`:
+- `0x00` = `criterionTable` (`Ix.Benchmark` row/table schema)
+- `0x01` = `cryptoMicroBench` (this 102-byte `BLAKE2b-512` / `arrays_crypto` report)
+- `0x02` = `w2h2GmpComparison` (`w2h2-ixcc-gmp` variable-length report; legacy
+  untagged `IxCCTests/Nat/w2h2_bench_report.ixon` predates this discriminator). -/
+def benchReportKindCriterion : UInt8 := 0x00
+def benchReportKindCryptoMicro : UInt8 := 0x01
+def benchReportKindW2h2Gmp : UInt8 := 0x02
 
 /-- Structured binary benchmark report entry (`arrays_crypto` / `BLAKE2b-512` / `v7-128-zk`). -/
 structure BenchReport where
@@ -80,33 +89,36 @@ private def getU64LE? (bs : ByteArray) (off : Nat) : Option UInt64 :=
       (bs[off + 7]!.toUInt64 <<< 56)
   else none
 
-/-- Encode `BenchReport` as canonical 101-byte `E9 10 [0x01, 0x00]` `.ixon` bytes (zero JSON).
-Requires `r.checksum.size == 64`. -/
+/-- Encode `BenchReport` as canonical 102-byte `E9 10 [0x00, 0x06] 0x01` `.ixon` bytes (zero JSON).
+Requires `r.checksum.size == 64`. Matches `Ix.Diagnostics.CryptoMicroBenchReport.encode`. -/
 def encodeBenchReport? (r : BenchReport) : Option ByteArray :=
   if r.checksum.size != 64 then none
   else
-    let bs := benchReportHeader.push r.mode
+    let bs := (benchReportHeader.push benchReportKindCryptoMicro).push r.mode
     let bs := pushU64LE bs r.iters
     let bs := pushU64LE bs r.totalBytes
     let bs := pushU64LE bs r.elapsedNs
     let bs := pushU64LE bs r.mibPerSec
     some (bs ++ r.checksum)
 
-/-- Fail-closed decoder for canonical 101-byte `E9 10 [0x01, 0x00]` `.ixon` benchmark reports. -/
+/-- Fail-closed decoder for canonical 102-byte `E9 10 [0x00, 0x06] 0x01` `.ixon` benchmark reports.
+Rejects legacy undiscriminated `0x04` and `0x0D` (`w2h2_bench_report.ixon`) payloads as well as
+other `BenchReportKind` tags (`0x00`, `0x02`). -/
 def decodeBenchReport? (bs : ByteArray) : Option BenchReport := do
-  if bs.size != 101 then none
-  if bs[0]! != 0xE9 || bs[1]! != 0x10 || bs[2]! != 0x01 || bs[3]! != 0x00 then none
-  let mode := bs[4]!
-  let iters ← getU64LE? bs 5
-  let totalBytes ← getU64LE? bs 13
-  let elapsedNs ← getU64LE? bs 21
-  let mibPerSec ← getU64LE? bs 29
-  let checksum := bs.extract 37 101
+  if bs.size != 102 then none
+  if bs[0]! != 0xE9 || bs[1]! != 0x10 || bs[2]! != 0x00 || bs[3]! != 0x06 then none
+  if bs[4]! != benchReportKindCryptoMicro then none
+  let mode := bs[5]!
+  let iters ← getU64LE? bs 6
+  let totalBytes ← getU64LE? bs 14
+  let elapsedNs ← getU64LE? bs 22
+  let mibPerSec ← getU64LE? bs 30
+  let checksum := bs.extract 38 102
   if checksum.size != 64 then none
   some { mode, iters, totalBytes, elapsedNs, mibPerSec, checksum }
 
 theorem benchReportHeader_exact :
-    benchReportHeader = ByteArray.mk #[0xE9, 0x10, 0x01, 0x00] := rfl
+    benchReportHeader = ByteArray.mk #[0xE9, 0x10, 0x00, 0x06] := rfl
 
 private def sampleReport : BenchReport :=
   { mode := 0x04
@@ -116,10 +128,14 @@ private def sampleReport : BenchReport :=
     mibPerSec := 125
     checksum := ByteArray.mk (Array.replicate 64 0x42) }
 
+#guard ((encodeBenchReport? sampleReport).map (·.size)) == some 102
 #guard (encodeBenchReport? sampleReport).bind decodeBenchReport? == some sampleReport
-#guard (decodeBenchReport? (ByteArray.mk #[0xE9, 0x11, 0x01, 0x00])).isNone
+#guard (decodeBenchReport? (ByteArray.mk #[0xE9, 0x11, 0x00, 0x06])).isNone
 #guard ((encodeBenchReport? sampleReport).map fun b => b.push 0x00).bind decodeBenchReport? |>.isNone
 #guard (encodeBenchReport? { sampleReport with checksum := ByteArray.mk #[1, 2, 3] }).isNone
+-- Cross-variant byte-4 negative guards (reject criterion 0x00, w2h2 0x02, legacy untagged 0x04 / 0x0D).
+#guard ([0x00, 0x02, 0x04, 0x0D, 0xFF] : List UInt8).all (fun k =>
+  ((encodeBenchReport? sampleReport).map fun b => b.set! 4 k).bind decodeBenchReport? |>.isNone)
 
 /-! ## 2. Real `Lir.Program` → `Backend.compile` → `X86.Ct.checkInvariantsE` → `Bytes.writeChecked` -/
 

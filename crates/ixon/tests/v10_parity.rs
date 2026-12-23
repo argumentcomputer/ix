@@ -1,9 +1,9 @@
-//! Cross-language binary `.ixon` parity, `minor`-bump invariance, fail-closed
-//! reject matrix, RFC 7693 `salt`+`key`+`personal` KATs, `B2M16` streaming
-//! bounds, and width-wrap mutant tests for `Ix 1.0` Gate 0.
+//! Cross-language binary `.ixon` parity, SemVer (`0.x` breaking / `1.x` minor-bump)
+//! invariance, fail-closed reject matrix, RFC 7693 `salt`+`key`+`personal` KATs,
+//! `B2M16` streaming bounds, and width-wrap mutant tests for `Ix 0.6.0` ("Bourbaki").
 //!
 //! Zero JSON: all committed fixtures in `Tests/Fixtures/IxonV10/*.ixon` are
-//! canonical binary `TagN(4)` `[0xE9, _, 0x01, 0x00]` files verified directly
+//! canonical binary `TagN(4)` `[0xE9, _, 0x00, 0x06]` files verified directly
 //! by both Rust (`crates/ixon/tests/v10_parity.rs`) and Lean
 //! (`Tests/Ix/V10Parity.lean`).
 
@@ -78,17 +78,19 @@ fn reject_cases() -> Vec<Vec<u8>> {
     vec![0xE0],                         // unallocated E0
     vec![0xE8, 0x01],                   // retired resource claim
     vec![0xE8, 0x06],                   // legacy 0.5 container slot
-    vec![0xE8, 0x0C],                   // legacy 0.5 .ixs slot
     vec![0xE9],                         // truncated 2-byte tag
-    vec![0xE9, 0x00, 0x01],             // truncated IxVersion
+    vec![0xE9, 0x00, 0x00],             // truncated IxVersion
+    vec![0xE9, 0x00, 0x00, 0x05],       // previous 0.x minor epoch (0.5)
+    vec![0xE9, 0x00, 0x00, 0x07],       // future 0.x minor epoch (0.7)
+    vec![0xE9, 0x00, 0x01, 0x00],       // unsupported major 0x01
     vec![0xE9, 0x00, 0x02, 0x00],       // unsupported major 0x02
     vec![0xE9, 0x00, 0x04, 0x00],       // unsupported major 0x04
     vec![0xE9, 0x00, 0xFF, 0x00],       // dev 0xFF.00
     vec![0xE9, 0x08, 0xFF, 0x42],       // dev 0xFF.42
     vec![0xF6],                         // retired resource proof
-    vec![0xF9, 0x11, 0x01, 0x00],       // LegacyAkitaCat1 banned in prod
-    vec![0xF9, 0x23, 0x01, 0x00],       // unallocated (no SLH-DSA-128s/KZG/Ed25519)
-    vec![0xF9, 0x30, 0x01, 0x00],       // unallocated
+    vec![0xF9, 0x11, 0x00, 0x06],       // LegacyAkitaCat1 banned in prod
+    vec![0xF9, 0x23, 0x00, 0x06],       // unallocated (no SLH-DSA-128s/KZG/Ed25519)
+    vec![0xF9, 0x30, 0x00, 0x06],       // unallocated
     vec![0xEC, 0x00, 0x00],             // Rung 3 reserved
   ]
 }
@@ -260,36 +262,79 @@ fn rfc7693_kats_and_b2sum_cross_check() {
 }
 
 #[test]
-fn minor_bump_iv_and_digest_invariance() {
+fn semver_incompatibility_0x_and_minor_bump_1x_invariance() {
   let data = deterministic_bytes(65_536);
-  let (root_10, ob_10) = hash_and_outboard_with_version(&data, IxVersion::CURRENT);
-  let (root_11, ob_11) =
-    hash_and_outboard_with_version(&data, IxVersion { major: 0x01, minor: 0x01 });
+  let v05 = IxVersion { major: 0x00, minor: 0x05 };
+  let v06 = IxVersion::CURRENT;
+  let v07 = IxVersion { major: 0x00, minor: 0x07 };
+  let v10 = IxVersion { major: 0x01, minor: 0x00 };
+  let v11 = IxVersion { major: 0x01, minor: 0x01 };
 
-  // Root digest and all parent chaining values are bit-identical across minor bump.
+  // Root digest and all parent chaining values are bit-identical across versions.
+  let (root_06, ob_06) = hash_and_outboard_with_version(&data, v06);
+  let (root_05, ob_05) = hash_and_outboard_with_version(&data, v05);
+  let (root_07, ob_07) = hash_and_outboard_with_version(&data, v07);
+  let (root_10, ob_10) = hash_and_outboard_with_version(&data, v10);
+  let (root_11, ob_11) = hash_and_outboard_with_version(&data, v11);
+
+  assert_eq!(root_06, root_05);
+  assert_eq!(root_06, root_07);
+  assert_eq!(root_06, root_10);
   assert_eq!(root_10, root_11);
+  assert_eq!(&ob_06[4..], &ob_07[4..]);
   assert_eq!(&ob_10[4..], &ob_11[4..]);
+  assert_eq!(&ob_06[0..4], &[0xE9, 0x08, 0x00, 0x06]);
+  assert_eq!(&ob_07[0..4], &[0xE9, 0x08, 0x00, 0x07]);
   assert_eq!(&ob_10[0..4], &[0xE9, 0x08, 0x01, 0x00]);
   assert_eq!(&ob_11[0..4], &[0xE9, 0x08, 0x01, 0x01]);
 
-  verify_with_outboard(&root_11, &ob_11, &data, None).unwrap();
+  // 0.x SemVer: [0x00, 0x06] accepted; [0x00, 0x05], [0x00, 0x07], [0x01, 0x00] rejected.
+  verify_with_outboard(&root_06, &ob_06, &data, None).unwrap();
+  verify_with_outboard(&root_06, &ob_06, &data, Some(0x06)).unwrap();
   assert!(matches!(
-    verify_with_outboard(&root_11, &ob_11, &data, Some(0x00)),
-    Err(B2m16Error::Version(VersionError::UnsupportedMinor { .. }))
+    verify_with_outboard(&root_05, &ob_05, &data, None),
+    Err(B2m16Error::Version(VersionError::VersionMismatch { expected, actual }))
+      if expected == v06 && actual == v05
   ));
+  assert!(matches!(
+    verify_with_outboard(&root_05, &ob_05, &data, Some(0x06)),
+    Err(B2m16Error::Version(VersionError::VersionMismatch { expected, actual }))
+      if expected == v06 && actual == v05
+  ));
+  assert!(matches!(
+    verify_with_outboard(&root_07, &ob_07, &data, None),
+    Err(B2m16Error::Version(VersionError::VersionMismatch { expected, actual }))
+      if expected == v06 && actual == v07
+  ));
+  assert!(matches!(
+    verify_with_outboard(&root_07, &ob_07, &data, Some(0x06)),
+    Err(B2m16Error::Version(VersionError::UnsupportedMinor { actual, max_supported: 0x06 }))
+      if actual == v07
+  ));
+  assert!(matches!(
+    verify_with_outboard(&root_10, &ob_10, &data, None),
+    Err(B2m16Error::Version(VersionError::UnsupportedMajor(v))) if v == v10
+  ));
+
+  // Alpha-stage exact-match compatibility only (post-1.0 rules deferred).
+  assert!(IxVersion::is_compatible_semver(v06, v06));
+  assert!(!IxVersion::is_compatible_semver(v06, v07));
+  assert!(!IxVersion::is_compatible_semver(v05, v06));
+  assert!(!IxVersion::is_compatible_semver(v10, v11));
+  assert!(!IxVersion::is_compatible_semver(v11, v10));
 
   // Dev version 0xFF.* rejected fail-closed.
   let (_, ob_dev) =
     hash_and_outboard_with_version(&data, IxVersion { major: 0xFF, minor: 0x00 });
   assert!(matches!(
-    verify_with_outboard(&root_10, &ob_dev, &data, None),
+    verify_with_outboard(&root_06, &ob_dev, &data, None),
     Err(B2m16Error::Version(VersionError::DevVersionRejected(_)))
   ));
 }
 
 #[test]
 fn tag_registry_roundtrip_and_reject_matrix() {
-  assert_eq!(ObjectTag::ALL.len(), 85);
+  assert_eq!(ObjectTag::ALL.len(), 89);
   for tag in ObjectTag::ALL {
     let hdr = encode_header(tag, IxVersion::CURRENT);
     let parsed = peek_header(&hdr, true, None)
@@ -301,6 +346,34 @@ fn tag_registry_roundtrip_and_reject_matrix() {
       if tag.carries_ix_version() { 4 } else { tag.wire_bytes().len() }
     );
   }
+  assert_eq!(
+    ObjectTag::ALL.into_iter().filter(|t| !t.is_test_only()).count(),
+    88
+  );
+  assert_eq!(
+    ObjectTag::ALL.into_iter().filter(|t| !t.is_deprecated_migration_only()).count(),
+    88
+  );
+  assert_eq!(
+    ObjectTag::ALL.into_iter().filter(|t| t.is_production_allowed()).count(),
+    87
+  );
+  assert!(ObjectTag::RoleTable.is_deprecated_migration_only());
+  assert!(!ObjectTag::RoleTable.is_production_allowed());
+  assert!(!ObjectTag::RoleTableV6.is_deprecated_migration_only());
+  assert!(ObjectTag::RoleTableV6.is_production_allowed());
+  assert_eq!(
+    peek_header(&[0xE8, 0x03], false, None).unwrap().tag,
+    ObjectTag::RoleTable
+  );
+  assert_eq!(
+    ixon::tag_registry::peek_header_production(&[0xE8, 0x03], None),
+    Err(HeaderError::DeprecatedMigrationOnlyTag(ObjectTag::RoleTable))
+  );
+  assert_eq!(
+    ixon::tag_registry::peek_header_production(&[0xE8, 0x0C], None).unwrap().tag,
+    ObjectTag::RoleTableV6
+  );
   for bad in reject_cases() {
     assert!(
       peek_header(&bad, false, None).is_err(),
@@ -308,7 +381,7 @@ fn tag_registry_roundtrip_and_reject_matrix() {
     );
   }
   assert_eq!(
-    peek_header(&[0xF9, 0x11, 0x01, 0x00], false, None),
+    peek_header(&[0xF9, 0x11, 0x00, 0x06], false, None),
     Err(HeaderError::TestOnlyTagRejected(ObjectTag::LegacyAkitaCat1))
   );
   // Check exact security_level_of mapping.
@@ -343,7 +416,7 @@ fn tag_registry_roundtrip_and_reject_matrix() {
   assert_eq!(peek_header(&[0xE4], false, None).unwrap().tag, ObjectTag::CheckClaim);
   assert_eq!(peek_header(&[0xE5], false, None).unwrap().tag, ObjectTag::CheckEnvClaim);
   assert_eq!(
-    peek_header(&[0xE9, 0x00, 0x01, 0x00], false, None).unwrap().tag,
+    peek_header(&[0xE9, 0x00, 0x00, 0x06], false, None).unwrap().tag,
     ObjectTag::IxeEnv
   );
   assert_eq!(
@@ -363,24 +436,36 @@ fn tag_registry_roundtrip_and_reject_matrix() {
     ObjectTag::CircuitMeta
   );
   assert_eq!(
-    peek_header(&[0xE9, 0x0F, 0x01, 0x00], false, None).unwrap().tag,
+    peek_header(&[0xE9, 0x0F, 0x00, 0x06], false, None).unwrap().tag,
     ObjectTag::ToolReport
   );
   assert_eq!(
-    peek_header(&[0xE9, 0x10, 0x01, 0x00], false, None).unwrap().tag,
+    peek_header(&[0xE9, 0x10, 0x00, 0x06], false, None).unwrap().tag,
     ObjectTag::BenchReport
   );
   assert_eq!(
-    peek_header(&[0xE9, 0x11, 0x01, 0x00], false, None).unwrap().tag,
+    peek_header(&[0xE9, 0x11, 0x00, 0x06], false, None).unwrap().tag,
     ObjectTag::MigrationManifest
   );
   assert_eq!(
-    peek_header(&[0xE9, 0x12, 0x01, 0x00], false, None).unwrap().tag,
+    peek_header(&[0xE9, 0x12, 0x00, 0x06], false, None).unwrap().tag,
     ObjectTag::ArtifactPin
   );
   assert_eq!(
-    peek_header(&[0xE9, 0x13, 0x01, 0x00], false, None).unwrap().tag,
+    peek_header(&[0xE9, 0x13, 0x00, 0x06], false, None).unwrap().tag,
     ObjectTag::CompileEquations
+  );
+  assert_eq!(
+    peek_header(&[0xE9, 0x14, 0x00, 0x06], false, None).unwrap().tag,
+    ObjectTag::TensorBlob
+  );
+  assert_eq!(
+    peek_header(&[0xE9, 0x15, 0x00, 0x06], false, None).unwrap().tag,
+    ObjectTag::IxhBinderHints
+  );
+  assert_eq!(
+    peek_header(&[0xE9, 0x16, 0x00, 0x06], false, None).unwrap().tag,
+    ObjectTag::IxsplitPlan
   );
 }
 

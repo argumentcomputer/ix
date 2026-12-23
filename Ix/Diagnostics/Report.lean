@@ -1,9 +1,12 @@
 module
 
+public import Ix.Version
+meta import Ix.Version
+
 /-! # Typed Diagnostics & Canonical `IxON` `ToolReport` (`Ix.Diagnostics.Report`)
 
 Typed Lean report and diagnostic structures with a canonical `IxON` binary codec
-using container tag `0xE9 0x0F` (`ToolReport`) and `IxVersion = [0x01, 0x00]`.
+using container tag `0xE9 0x0F` (`ToolReport`) and `IxVersion = Ix.IxVersion.current` (`[0x00, 0x06]`).
 
 Design invariants (no JSON anywhere in this module):
 - Lean structs (`VerifyReport`, `Diagnostic`) are the single source of truth.
@@ -13,7 +16,7 @@ Design invariants (no JSON anywhere in this module):
 - Binary decoding rejects truncated inputs, invalid UTF-8, unknown enum tags,
   wrong magic/version headers, oversized arrays or fields, and trailing bytes.
 - Human-readable text is a pure formatter over `VerifyReport` (`formatText`).
-- Self-contained (zero external imports) so compile-time `#guard` checks run cleanly.
+- Lightweight (only `Ix.Version`) so compile-time `#guard` checks run cleanly.
 -/
 
 public section
@@ -63,8 +66,9 @@ private def getBytes (len : Nat) : GetM ByteArray := do
   else
     throw s!"EOF: need {len} bytes at index {st.idx}, but size is {st.bytes.size}"
 
-/-- Canonical 4-byte `IxON` header for `ToolReport` (`0xE9 0x0F` + `IxVersion 1.0`). -/
-def toolReportHeader : ByteArray := ⟨#[0xE9, 0x0F, 0x01, 0x00]⟩
+/-- Canonical 4-byte `IxON` header for `ToolReport` (`0xE9 0x0F` + `IxVersion.current`). -/
+def toolReportHeader : ByteArray :=
+  ⟨#[0xE9, 0x0F, Ix.IxVersion.current.major, Ix.IxVersion.current.minor]⟩
 
 /-- Generation-time byte cap for shown diagnostic fields (`tool`, `target`, `subject`,
 `message`, `hint`, `claimDigestHex`). -/
@@ -76,10 +80,11 @@ def GOAL_CAP : Nat := 65536
 /-- Safety ceiling on the number of diagnostics carried in one report. -/
 def maxDiagnostics : Nat := 4096
 
-/-- Check whether `b` begins with the canonical `[0xE9, 0x0F, 0x01, 0x00]` header. -/
+/-- Check whether `b` begins with the canonical `[0xE9, 0x0F, 0x00, 0x06]` header (`IxVersion.current`). -/
 def isToolReportHeader (b : ByteArray) : Bool :=
   b.size ≥ 4 &&
-  b[0]! == 0xE9 && b[1]! == 0x0F && b[2]! == 0x01 && b[3]! == 0x00
+  b[0]! == 0xE9 && b[1]! == 0x0F &&
+  b[2]! == Ix.IxVersion.current.major && b[3]! == Ix.IxVersion.current.minor
 
 /-- Whether `b` is a UTF-8 continuation byte (`10xxxxxx`). -/
 private def isUtf8Cont (b : UInt8) : Bool :=
@@ -161,6 +166,104 @@ def truncateOptUtf8Bytes (s? : Option String) (cap : Nat) : Option String × Boo
     (some t, ab)
 
 /-! ## Typed Diagnostic & Report Structures -/
+
+/-- Mandatory byte-4 discriminator inside `ToolReport` (`[0xE9, 0x0F, 0x00, 0x06, kind]`).
+Eliminates the 6-way byte-4 collision between `VerifyReport`, `x86-model-diff`,
+`ix catalog` FFI reports, `ix margin` export tables, and `ixcc --ixon` reports.
+CLI input `RevealConstantInfo` (`0x52` / `'R'`) is moved out of `0xE9 0F` into
+canonical `0xE6` `revealClaim` preimage framing (`[0xE6, 0x00, 0x06, 0x52]`). -/
+inductive ToolReportKind where
+  | verifyReport        -- 0x00: `Ix.Diagnostics.VerifyReport`
+  | x86ModelDiffReport  -- 0x01: `X86ModelDiff.DiffReport`
+  | catalogReport       -- 0x02: `ix catalog` / `ix env merge` response (`+ subMsg`)
+  | marginReport        -- 0x03: `ix margin` export table (`MarginTable`)
+  | ixccCompileReport   -- 0x04: `ixcc --ixon` compile/check/verify report
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Wire byte-4 tag for `ToolReportKind`. -/
+@[expose] def ToolReportKind.toTag : ToolReportKind → UInt8
+  | .verifyReport => 0x00
+  | .x86ModelDiffReport => 0x01
+  | .catalogReport => 0x02
+  | .marginReport => 0x03
+  | .ixccCompileReport => 0x04
+
+/-- Decode `ToolReportKind` from wire byte 4 (fail-closed on legacy `0x4D`, `0x52`, etc.). -/
+@[expose] def ToolReportKind.ofTag? : UInt8 → Option ToolReportKind
+  | 0x00 => some .verifyReport
+  | 0x01 => some .x86ModelDiffReport
+  | 0x02 => some .catalogReport
+  | 0x03 => some .marginReport
+  | 0x04 => some .ixccCompileReport
+  | _ => none
+
+theorem ToolReportKind.ofTag?_toTag (k : ToolReportKind) :
+    ToolReportKind.ofTag? k.toTag = some k := by
+  cases k <;> rfl
+
+theorem ToolReportKind.toTag_verifyReport : ToolReportKind.verifyReport.toTag = 0x00 := rfl
+theorem ToolReportKind.toTag_x86ModelDiffReport : ToolReportKind.x86ModelDiffReport.toTag = 0x01 := rfl
+theorem ToolReportKind.toTag_catalogReport : ToolReportKind.catalogReport.toTag = 0x02 := rfl
+theorem ToolReportKind.toTag_marginReport : ToolReportKind.marginReport.toTag = 0x03 := rfl
+theorem ToolReportKind.toTag_ixccCompileReport : ToolReportKind.ixccCompileReport.toTag = 0x04 := rfl
+
+/-- Canonical 5-byte `IxON` header for a specific `ToolReportKind`. -/
+def ToolReportKind.header (k : ToolReportKind) : ByteArray :=
+  toolReportHeader.push k.toTag
+
+/-- Inspect the mandatory byte-4 `ToolReportKind` of a `[0xE9, 0x0F, 0x00, 0x06, ...]` buffer. -/
+def peekToolReportKind? (b : ByteArray) : Option ToolReportKind :=
+  if isToolReportHeader b && b.size ≥ 5 then ToolReportKind.ofTag? b[4]! else none
+
+/-- Canonical 4-byte `IxON` header for `BenchReport` (`0xE9 0x10` + `IxVersion.current`). -/
+def benchReportHeader : ByteArray :=
+  ⟨#[0xE9, 0x10, Ix.IxVersion.current.major, Ix.IxVersion.current.minor]⟩
+
+/-- Mandatory byte-4 discriminator inside `BenchReport` (`[0xE9, 0x10, 0x00, 0x06, kind]`).
+Unifies `Ix` benchmark tables, `IxCCTests.Prover.BenchAndCt` fixed micro-bench reports,
+and `w2h2` GMP comparison reports under one non-colliding `E9 10` schema. -/
+inductive BenchReportKind where
+  | criterionTable     -- 0x00: `Ix.Benchmark` table/row schema (reserved for binary codec)
+  | cryptoMicroBench   -- 0x01: 102-byte `BLAKE2b-512` / `arrays_crypto` micro-bench report
+  | w2h2GmpComparison  -- 0x02: variable-length `w2h2-ixcc-gmp` comparison report
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Wire byte-4 tag for `BenchReportKind`. -/
+@[expose] def BenchReportKind.toTag : BenchReportKind → UInt8
+  | .criterionTable => 0x00
+  | .cryptoMicroBench => 0x01
+  | .w2h2GmpComparison => 0x02
+
+/-- Decode `BenchReportKind` from wire byte 4 (rejects legacy untagged `0x04` and `0x0D`). -/
+@[expose] def BenchReportKind.ofTag? : UInt8 → Option BenchReportKind
+  | 0x00 => some .criterionTable
+  | 0x01 => some .cryptoMicroBench
+  | 0x02 => some .w2h2GmpComparison
+  | _ => none
+
+theorem BenchReportKind.ofTag?_toTag (k : BenchReportKind) :
+    BenchReportKind.ofTag? k.toTag = some k := by
+  cases k <;> rfl
+
+/-- Canonical 5-byte `IxON` header for a specific `BenchReportKind`. -/
+def BenchReportKind.header (k : BenchReportKind) : ByteArray :=
+  benchReportHeader.push k.toTag
+
+/-- Canonical `E9 10 00 06 01` micro-bench report matching
+`IxCCTests.Prover.BenchAndCt.BenchReport` byte-for-byte (102 bytes total). -/
+structure CryptoMicroBenchReport where
+  mode : UInt8
+  iters : UInt64
+  totalBytes : UInt64
+  elapsedNs : UInt64
+  mibPerSec : UInt64
+  checksum : ByteArray
+  deriving BEq, DecidableEq, Inhabited
+
+instance : Repr CryptoMicroBenchReport where
+  reprPrec r _ :=
+    Std.Format.text
+      s!"\{ mode := {r.mode}, iters := {r.iters}, totalBytes := {r.totalBytes}, elapsedNs := {r.elapsedNs}, mibPerSec := {r.mibPerSec}, checksumBytes := {r.checksum.size} }"
 
 /-- Severity level of a structured diagnostic entry. -/
 inductive Severity where
@@ -312,7 +415,7 @@ def Diagnostic.isWithinCaps (d : Diagnostic) : Bool :=
   d.message.toUTF8.size ≤ SHOWN_CAP &&
   (match d.hint with | none => true | some h => h.toUTF8.size ≤ SHOWN_CAP)
 
-/-- Typed verification report emitted as canonical `IxON` (`0xE9 0x0F 0x01 0x00`) or
+/-- Typed verification report emitted as canonical `IxON` (`0xE9 0x0F 0x00 0x06`) or
 formatted into human-readable prose via `formatText`. -/
 structure VerifyReport where
   outcome : VerifyOutcome
@@ -398,7 +501,7 @@ theorem VerifyReport.mkCapped_withinCaps (outcome : VerifyOutcome) (exitCode : U
     simp only [Array.getElem_map]
     exact Diagnostic.mkCapped_withinCaps _ _ _ _ _ _
 
-/-! ## Canonical `IxON` `[0xE9, 0x0F, 0x01, 0x00]` Binary Codec -/
+/-! ## Canonical `IxON` `[0xE9, 0x0F, 0x00, 0x06]` Binary Codec -/
 
 private def putU16LE (x : UInt16) : PutM Unit := do
   putU8 x.toUInt8
@@ -480,6 +583,7 @@ private def getDiagnostic : GetM Diagnostic := do
 
 private def putReportBody (r : VerifyReport) : PutM Unit := do
   putBytes toolReportHeader
+  putU8 ToolReportKind.verifyReport.toTag
   putU8 r.outcome.toTag
   putU8 r.exitCode
   putStrCapped r.tool SHOWN_CAP
@@ -494,7 +598,10 @@ private def putReportBody (r : VerifyReport) : PutM Unit := do
 private def getReportBody : GetM VerifyReport := do
   let hdr ← getBytes 4
   unless hdr == toolReportHeader do
-    throw s!"ToolReport: invalid IxON header (expected E9 0F 01 00)"
+    throw s!"ToolReport: invalid IxON header (expected E9 0F 00 06)"
+  let kind ← getU8
+  unless kind == ToolReportKind.verifyReport.toTag do
+    throw s!"ToolReport: expected ToolReportKind.verifyReport (0x00), got {kind}"
   let outTag ← getU8
   let some outcome := VerifyOutcome.ofTag? outTag
     | throw s!"ToolReport: unknown VerifyOutcome tag {outTag}"
@@ -512,7 +619,7 @@ private def getReportBody : GetM VerifyReport := do
     diags := diags.push (← getDiagnostic)
   return { outcome, exitCode, tool, target, claimDigestHex, statement, diagnostics := diags, abridged }
 
-/-- Encode `r` into canonical `IxON` `[0xE9, 0x0F, 0x01, 0x00]` bytes after enforcing all
+/-- Encode `r` into canonical `IxON` `[0xE9, 0x0F, 0x00, 0x06]` bytes after enforcing all
 generation-time byte caps (`SHOWN_CAP = 4096`, `GOAL_CAP = 65536`) and `abridged`. -/
 def VerifyReport.encode (r : VerifyReport) : ByteArray :=
   runPut (putReportBody r.normalize)
@@ -524,10 +631,66 @@ def VerifyReport.encodeChecked (r : VerifyReport) : Except String ByteArray :=
   else
     .error "ToolReport: report exceeds generation-time caps (SHOWN_CAP=4096 / GOAL_CAP=65536)"
 
-/-- Decode a canonical `IxON` `[0xE9, 0x0F, 0x01, 0x00]` `VerifyReport`, rejecting malformed
+/-- Decode a canonical `IxON` `[0xE9, 0x0F, 0x00, 0x06]` `VerifyReport`, rejecting malformed
 headers, invalid UTF-8, unknown tags, oversized fields/arrays, and trailing bytes. -/
 def VerifyReport.decode (bytes : ByteArray) : Except String VerifyReport :=
   runGetExact getReportBody bytes
+
+/-! ## Canonical `E9 10 00 06 01` `CryptoMicroBenchReport` Codec -/
+
+private def putU64LE (x : UInt64) : PutM Unit := do
+  putU8 x.toUInt8
+  putU8 (x >>> 8).toUInt8
+  putU8 (x >>> 16).toUInt8
+  putU8 (x >>> 24).toUInt8
+  putU8 (x >>> 32).toUInt8
+  putU8 (x >>> 40).toUInt8
+  putU8 (x >>> 48).toUInt8
+  putU8 (x >>> 56).toUInt8
+
+private def getU64LE : GetM UInt64 := do
+  let b0 ← getU8
+  let b1 ← getU8
+  let b2 ← getU8
+  let b3 ← getU8
+  let b4 ← getU8
+  let b5 ← getU8
+  let b6 ← getU8
+  let b7 ← getU8
+  return b0.toUInt64 ||| (b1.toUInt64 <<< 8) ||| (b2.toUInt64 <<< 16) ||| (b3.toUInt64 <<< 24) |||
+    (b4.toUInt64 <<< 32) ||| (b5.toUInt64 <<< 40) ||| (b6.toUInt64 <<< 48) ||| (b7.toUInt64 <<< 56)
+
+/-- Encode a canonical 102-byte `E9 10 00 06 01` `CryptoMicroBenchReport`. -/
+def CryptoMicroBenchReport.encode (r : CryptoMicroBenchReport) : Except String ByteArray :=
+  if r.checksum.size != 64 then
+    .error s!"BenchReport: expected 64-byte BLAKE2b-512 checksum, got {r.checksum.size}"
+  else
+    .ok <| runPut do
+      putBytes benchReportHeader
+      putU8 BenchReportKind.cryptoMicroBench.toTag
+      putU8 r.mode
+      putU64LE r.iters
+      putU64LE r.totalBytes
+      putU64LE r.elapsedNs
+      putU64LE r.mibPerSec
+      putBytes r.checksum
+
+/-- Decode a canonical 102-byte `E9 10 00 06 01` `CryptoMicroBenchReport` fail-closed. -/
+def CryptoMicroBenchReport.decode (bytes : ByteArray) : Except String CryptoMicroBenchReport :=
+  runGetExact (do
+    let hdr ← getBytes 4
+    unless hdr == benchReportHeader do
+      throw "BenchReport: invalid IxON header (expected E9 10 00 06)"
+    let kind ← getU8
+    unless kind == BenchReportKind.cryptoMicroBench.toTag do
+      throw s!"BenchReport: expected BenchReportKind.cryptoMicroBench (0x01), got {kind}"
+    let mode ← getU8
+    let iters ← getU64LE
+    let totalBytes ← getU64LE
+    let elapsedNs ← getU64LE
+    let mibPerSec ← getU64LE
+    let checksum ← getBytes 64
+    return { mode, iters, totalBytes, elapsedNs, mibPerSec, checksum }) bytes
 
 /-! ## Pure Human-Text Formatter -/
 
@@ -569,12 +732,38 @@ private def sampleReport : VerifyReport :=
         "development only" none
     ]
 
+#guard toolReportHeader == ⟨#[0xE9, 0x0F, 0x00, 0x06]⟩
+#guard benchReportHeader == ⟨#[0xE9, 0x10, 0x00, 0x06]⟩
 #guard isToolReportHeader sampleReport.encode
+#guard peekToolReportKind? sampleReport.encode == some .verifyReport
 #guard match VerifyReport.decode sampleReport.encode with
   | .ok r => r == sampleReport
   | .error _ => false
 #guard (VerifyReport.decode (sampleReport.encode.push 0x00)).isOk == false
-#guard (VerifyReport.decode (⟨#[0xE9, 0x0E, 0x01, 0x00]⟩)).isOk == false
+#guard (VerifyReport.decode (⟨#[0xE9, 0x0E, 0x00, 0x06]⟩)).isOk == false
+-- Cross-variant byte-4 negative guards: VerifyReport must reject every other ToolReportKind and legacy tags.
+#guard ([0x01, 0x02, 0x03, 0x04, 0x4D, 0x52, 0xFF] : List UInt8).all (fun k =>
+  (VerifyReport.decode (sampleReport.encode.set! 4 k)).isOk == false)
+-- Legacy RevealConstantInfo (0x52) and MarginTable (0x4D) are not valid ToolReportKind values.
+#guard ToolReportKind.ofTag? 0x4D == none
+#guard ToolReportKind.ofTag? 0x52 == none
+-- Unified E9 10 BenchReportKind round-trip and cross-variant negative guards.
+private def sampleBench : CryptoMicroBenchReport :=
+  { mode := 0x04, iters := 1024, totalBytes := 131072, elapsedNs := 1000000,
+    mibPerSec := 125, checksum := ByteArray.mk (Array.replicate 64 0x42) }
+#guard match CryptoMicroBenchReport.encode sampleBench with
+  | .ok bs =>
+    bs.size == 102 &&
+    match CryptoMicroBenchReport.decode bs with
+    | .ok r => r == sampleBench
+    | .error _ => false
+  | .error _ => false
+#guard match CryptoMicroBenchReport.encode sampleBench with
+  | .ok bs =>
+    ([0x00, 0x02, 0x04, 0x0D, 0xFF] : List UInt8).all (fun k =>
+      (CryptoMicroBenchReport.decode (bs.set! 4 k)).isOk == false) &&
+    (CryptoMicroBenchReport.decode (bs.push 0x00)).isOk == false
+  | .error _ => false
 #guard (truncateUtf8Bytes (String.ofList (List.replicate 5000 'a')) SHOWN_CAP).2 == true
 #guard (truncateUtf8Bytes (String.ofList (List.replicate 5000 'a')) SHOWN_CAP).1.toUTF8.size == SHOWN_CAP
 #guard (truncateUtf8Bytes (String.ofList (List.replicate 70000 'b')) GOAL_CAP).2 == true

@@ -20,7 +20,20 @@ or unpinned-key flags (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`,
 `--outer-vk*`, `--outer-meta*`) are confined strictly to `ix dev verify` (`devVerifyCmd`).
 
 All legacy BN254 / BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`,
-`--aiur-chain`, `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`). -/
+`--aiur-chain`, `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`).
+
+**`F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) dispatch note:** `ix verify` recognizes the
+4-byte `F9 02 [0x00, 0x06]` header via `FormalAggregate.isV7ZkEnvelopeHeader` /
+`Ix.Cert.V7.V7Header.decode` and fails closed until `IxMP.Prover.V7Zk` replaces legacy Rust
+`crates/aiur/src/trace/stark/zk.rs` end-to-end (root `Ix` does not `require` `IxCC`/`IxMP`,
+and ledger row `R30` remains `.zkInProgress`).
+
+**Gen-0↔Gen-1 `verify-exe` verification hook note:** Standalone certified ELF64 (`Mode 0x03` /
+`Mode 0x04` `.ix.cert` and unified `E9 09 [0x00, 0x06]` trailers) verification lives in the
+separate `IxCC` package (`ixcc verify-exe`, `IxCC/IxCC/Verifiers/ExeArgVerify.lean`, and
+`IxCC/IxCCTests/Verifiers/Gen1DdcTests.lean`). Because root `Ix` does not `require` `IxCC`,
+no Gen-0↔Gen-1 `verify-exe` flag is exposed on `ix verify` yet; invoke `ixcc verify-exe`
+directly until Wave 5B/5F wires unified `E9 09` dispatch. -/
 
 public section
 
@@ -28,7 +41,7 @@ namespace Ix.Cli.VerifyCmd
 
 open Ix.Cli.Options Ix.Diagnostics
 
-/-- Emit a typed `VerifyReport`: canonical `IxON` (`E9 0F 01 00`) raw bytes to stdout when
+/-- Emit a typed `VerifyReport`: canonical `IxON` (`E9 0F 00 06`) raw bytes to stdout when
 `ixonMode = true`, otherwise pure human-readable text via `VerifyReport.formatText`. -/
 def emitVerifyReport (ixonMode : Bool) (report : VerifyReport) : IO UInt32 := do
   let capped := report.normalize
@@ -164,6 +177,7 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
     let claimDigest := Address.blake3 claimBytes
     for input in inputs do
       let proofBytes ← readBytesInput input
+      FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" proofBytes
       let isShrunk := StarkShrinker.isShrunk proofBytes
       let isZk := isShrunk && (StarkShrinker.aiurEnvelopeIsZk proofBytes == some true)
       let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
@@ -403,10 +417,21 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     return ← reportPairedElab (← FormalAggregate.verify p legacyMode)
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
+      if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+        try
+          FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {addr}" wrapper.proof
+        catch err =>
+          return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString err)
       if FormalAggregate.isL3Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           s!"L3 compressed proof {addr} is a legacy pairing proof; verify via \
           `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`"
+    else if let .ok rawBytes ← (readBytesInput input).toBaseIO then
+      if FormalAggregate.isV7ZkEnvelopeHeader rawBytes then
+        try
+          FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" rawBytes
+        catch err =>
+          return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString err)
   let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
   let getVerifyCtx : IO FormalAggregate.VerifyContext := do
     match ← vctxRef.get with

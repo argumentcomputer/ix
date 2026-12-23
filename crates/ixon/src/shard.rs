@@ -146,6 +146,47 @@ pub struct BlockEntry {
   pub intern: u64,
 }
 
+/// Multi-signal static cost profile of one block (`dag_nodes`, `max_nat_limbs`,
+/// `est_trace_log2`, plus `log2_tree_size` and `has_reduce`).
+/// Unhashed advisory metadata used for trace-cell-aware sharding and 1-block
+/// mega-declaration auto-isolation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockCostSignals {
+  pub dag_nodes: u32,
+  pub max_nat_limbs: u32,
+  pub log2_tree_size: u8,
+  pub est_trace_log2: u8,
+  pub has_reduce: bool,
+}
+
+/// Default target trace-cell budget per shard for static mega-declaration
+/// isolation (`1 Gi` cells).
+pub const DEFAULT_TARGET_TRACE_CELLS: u64 = 1u64 << 30;
+
+/// Estimated trace cells derived from `sig.est_trace_log2` (saturating at `u64::MAX`).
+pub fn estimated_trace_cells(sig: BlockCostSignals) -> u64 {
+  if sig.est_trace_log2 >= 63 {
+    u64::MAX
+  } else {
+    1u64 << sig.est_trace_log2
+  }
+}
+
+/// Auto-isolate a block into a 1-block singleton shard when any mega-decl
+/// trigger fires:
+/// - `est_trace_cells > 25%` of `target_cells`,
+/// - `max_nat_bits >= 1024 && has_reduce` (`max_nat_limbs >= 16`), or
+/// - `log2_tree_size >= 28`.
+pub fn is_mega_decl_isolated(
+  sig: BlockCostSignals,
+  est_trace_cells: u64,
+  target_cells: u64,
+) -> bool {
+  (target_cells > 0 && est_trace_cells.saturating_mul(4) > target_cells)
+    || (sig.max_nat_limbs >= 16 && sig.has_reduce)
+    || sig.log2_tree_size >= 28
+}
+
 /// A recorded kernel profile over an environment.
 ///
 /// Blocks are indexed by stable id `0..num_blocks`. The delta graph is stored
@@ -159,6 +200,9 @@ pub struct BlockProfile {
   delta_row: Vec<usize>,
   /// CSR column indices: producer block ids, grouped by consumer.
   delta_col: Vec<u32>,
+  /// Multi-signal static cost annotations (populated by `static_block_profile`;
+  /// omitted from `.ixprof` v2 wire bytes for backward compatibility).
+  cost_signals: Vec<BlockCostSignals>,
 }
 
 impl BlockProfile {
@@ -180,6 +224,18 @@ impl BlockProfile {
   /// The entry for block id `i`.
   pub fn block(&self, i: u32) -> &BlockEntry {
     &self.blocks[i as usize]
+  }
+
+  /// Multi-signal static cost vector for block id `i`.
+  pub fn cost_signals(&self, i: u32) -> BlockCostSignals {
+    self.cost_signals.get(i as usize).copied().unwrap_or_default()
+  }
+
+  /// Whether block id `i` triggers 1-block mega-declaration auto-isolation
+  /// against `target_cells`.
+  pub fn is_mega_isolated(&self, i: u32, target_cells: u64) -> bool {
+    let sig = self.cost_signals(i);
+    is_mega_decl_isolated(sig, estimated_trace_cells(sig), target_cells)
   }
 
   /// Producer block ids unfolded by consumer block `c` (sorted, deduped, no
@@ -308,7 +364,12 @@ impl BlockProfile {
         return Err(ProfileError::Corrupt);
       }
     }
-    Ok(BlockProfile { blocks, delta_row, delta_col })
+    Ok(BlockProfile {
+      blocks,
+      delta_row,
+      delta_col,
+      cost_signals: Vec::new(),
+    })
   }
 }
 
@@ -454,7 +515,7 @@ impl ProfileBuilder {
       delta_row.push(delta_col.len());
     }
 
-    BlockProfile { blocks, delta_row, delta_col }
+    BlockProfile { blocks, delta_row, delta_col, cost_signals: Vec::new() }
   }
 }
 
@@ -1037,16 +1098,267 @@ pub fn work_block_addr(env: &IxonEnv, item: &AnonWorkItem) -> Address {
   block_of_addr(env, item.primary())
 }
 
+/// Collect all root expressions of a constant without recursing into children.
+fn push_const_root_exprs<'a>(
+  c: &'a crate::constant::Constant,
+  out: &mut Vec<&'a crate::expr::Expr>,
+) {
+  match &c.info {
+    IxonCI::Defn(d) => {
+      out.push(d.typ.as_ref());
+      out.push(d.value.as_ref());
+    },
+    IxonCI::Recr(r) => {
+      out.push(r.typ.as_ref());
+      for rl in &r.rules {
+        out.push(rl.rhs.as_ref());
+      }
+    },
+    IxonCI::Axio(a) => out.push(a.typ.as_ref()),
+    IxonCI::Quot(q) => out.push(q.typ.as_ref()),
+    IxonCI::Muts(ms) => {
+      for m in ms {
+        match m {
+          crate::constant::MutConst::Defn(d) => {
+            out.push(d.typ.as_ref());
+            out.push(d.value.as_ref());
+          },
+          crate::constant::MutConst::Indc(ind) => {
+            out.push(ind.typ.as_ref());
+            for ctor in &ind.ctors {
+              out.push(ctor.typ.as_ref());
+            }
+          },
+          crate::constant::MutConst::Recr(r) => {
+            out.push(r.typ.as_ref());
+            for rl in &r.rules {
+              out.push(rl.rhs.as_ref());
+            }
+          },
+        }
+      }
+    },
+    IxonCI::IPrj(_) | IxonCI::CPrj(_) | IxonCI::RPrj(_) | IxonCI::DPrj(_) => {},
+  }
+}
+
+fn log2_sum(a: f64, b: f64) -> f64 {
+  let (hi, lo) = if a >= b { (a, b) } else { (b, a) };
+  if hi - lo > 40.0 {
+    hi
+  } else {
+    hi + (1.0 + 2.0_f64.powf(lo - hi)).log2()
+  }
+}
+
+fn expr_cost_iter(
+  env: &IxonEnv,
+  c: &crate::constant::Constant,
+  root: &crate::expr::Expr,
+  share_log2: &[f64],
+  dag_nodes: &mut u64,
+  max_nat_limbs: &mut u32,
+) -> f64 {
+  use crate::expr::Expr;
+  enum Frame<'a> {
+    Enter(&'a Expr),
+    Combine(u8),
+  }
+  let mut work: Vec<Frame<'_>> = vec![Frame::Enter(root)];
+  let mut vals: Vec<f64> = Vec::new();
+  while let Some(frame) = work.pop() {
+    match frame {
+      Frame::Enter(e) => {
+        *dag_nodes = dag_nodes.saturating_add(1);
+        match e {
+          Expr::Nat(idx) => {
+            if let Some(addr) = c.refs.get(*idx as usize)
+              && let Some(blob) = env.blobs.get(addr)
+            {
+              let limbs = ((blob.len().saturating_add(7)) / 8).min(u32::MAX as usize) as u32;
+              if limbs > *max_nat_limbs {
+                *max_nat_limbs = limbs;
+              }
+            }
+            vals.push(0.0);
+          },
+          Expr::Share(idx) => {
+            let l2 = share_log2.get(*idx as usize).copied().unwrap_or(0.0);
+            vals.push(l2);
+          },
+          Expr::Prj(_, _, inner) => {
+            work.push(Frame::Combine(1));
+            work.push(Frame::Enter(inner.as_ref()));
+          },
+          Expr::App(a, b) | Expr::Lam(a, b) | Expr::All(a, b) => {
+            work.push(Frame::Combine(2));
+            work.push(Frame::Enter(b.as_ref()));
+            work.push(Frame::Enter(a.as_ref()));
+          },
+          Expr::Let(_, _, t, v, b) => {
+            work.push(Frame::Combine(3));
+            work.push(Frame::Enter(b.as_ref()));
+            work.push(Frame::Enter(v.as_ref()));
+            work.push(Frame::Enter(t.as_ref()));
+          },
+          Expr::Sort(_)
+          | Expr::Var(_)
+          | Expr::Ref(_, _)
+          | Expr::Rec(_, _)
+          | Expr::Str(_) => vals.push(0.0),
+        }
+      },
+      Frame::Combine(arity) => {
+        let mut acc = 0.0_f64;
+        for _ in 0..arity {
+          if let Some(v) = vals.pop() {
+            acc = log2_sum(acc, v);
+          }
+        }
+        vals.push(acc);
+      },
+    }
+  }
+  vals.pop().unwrap_or(0.0)
+}
+
+fn reduce_role_addrs(env: &IxonEnv) -> FxHashSet<Address> {
+  use crate::role_table::Role;
+  let mut out = FxHashSet::default();
+  let Some(binding) = env.role_binding.as_ref() else {
+    return out;
+  };
+  let Ok(table) = crate::role_table::RoleTable::from_bytes(&binding.bytes) else {
+    return out;
+  };
+  for (role, addr) in table.bound {
+    if matches!(
+      role,
+      Role::NatAdd
+        | Role::NatSub
+        | Role::NatMul
+        | Role::NatPow
+        | Role::NatBeq
+        | Role::NatBle
+        | Role::NatDiv
+        | Role::NatMod
+        | Role::NatGcd
+        | Role::NatLand
+        | Role::NatLor
+        | Role::NatXor
+        | Role::NatShiftLeft
+        | Role::NatShiftRight
+        | Role::NatDecEq
+        | Role::NatDecLe
+        | Role::NatDecLt
+        | Role::DecidableDecide
+        | Role::OfDecideEqTrue
+        | Role::OfDecideEqFalse
+        | Role::IntAdd
+        | Role::IntSub
+        | Role::IntMul
+        | Role::IntEdiv
+        | Role::IntEmod
+        | Role::IntPow
+        | Role::BitVecOfNat
+        | Role::BitVecToNat
+        | Role::BitVecUlt
+    ) {
+      out.insert(addr);
+    }
+  }
+  out
+}
+
+fn analyze_constant_cost(
+  env: &IxonEnv,
+  c: &crate::constant::Constant,
+  reduce_addrs: &FxHashSet<Address>,
+) -> BlockCostSignals {
+  let mut dag_nodes = 0u64;
+  let mut max_nat_limbs = 0u32;
+  let mut share_log2 = vec![0.0_f64; c.sharing.len()];
+  // Compute DAG-expanded log2 tree size in O(|sharing|) (iterate backward/forward
+  // bounded passes to handle both ascending and descending sharing tables without
+  // exponential blowup).
+  let mut tmp_nodes = 0u64;
+  for _pass in 0..4 {
+    let mut changed = false;
+    for i in 0..c.sharing.len() {
+      let l2 = expr_cost_iter(
+        env,
+        c,
+        c.sharing[i].as_ref(),
+        &share_log2,
+        &mut tmp_nodes,
+        &mut max_nat_limbs,
+      )
+      .min(254.0);
+      if l2 > share_log2[i] + 0.01 {
+        share_log2[i] = l2;
+        changed = true;
+      }
+    }
+    if dag_nodes == 0 {
+      dag_nodes = tmp_nodes;
+    }
+    if !changed {
+      break;
+    }
+  }
+  let mut roots = Vec::new();
+  push_const_root_exprs(c, &mut roots);
+  let mut max_tree_l2 = share_log2.iter().copied().fold(0.0_f64, f64::max);
+  for root in roots {
+    let l2 = expr_cost_iter(
+      env,
+      c,
+      root,
+      &share_log2,
+      &mut dag_nodes,
+      &mut max_nat_limbs,
+    );
+    if l2 > max_tree_l2 {
+      max_tree_l2 = l2;
+    }
+  }
+  let has_reduce = c.refs.iter().any(|a| reduce_addrs.contains(a));
+  let log2_tree_size = max_tree_l2.ceil().clamp(0.0, 255.0) as u8;
+  let dag_l2 = if dag_nodes <= 1 {
+    0.0
+  } else {
+    (dag_nodes as f64).log2()
+  };
+  let nat_l2 = if max_nat_limbs == 0 {
+    0.0
+  } else {
+    let bits = (f64::from(max_nat_limbs) * 64.0).max(64.0);
+    (2.0 * bits.log2() - 6.0).max(0.0) + if has_reduce { 6.0 } else { 0.0 }
+  };
+  let est_trace_log2 = max_tree_l2
+    .max(dag_l2)
+    .max(nat_l2)
+    .ceil()
+    .clamp(0.0, 63.0) as u8;
+  BlockCostSignals {
+    dag_nodes: dag_nodes.min(u32::MAX as u64) as u32,
+    max_nat_limbs,
+    log2_tree_size,
+    est_trace_log2,
+    has_reduce,
+  }
+}
+
 /// Build the STATIC block profile of an env — derived from
 /// the serialized constants alone, no kernel run.
 ///
 /// - Vertices: ingress units (a Muts block or a standalone constant),
 ///   `serialized_size` real, `const_count` = member constants,
 ///   `heartbeats` := size (report-only).
-/// - Balance weight: the partitioner's vertex weight is `block_step_cost`
-///   (a linear model over the op counters), so the byte weight is carried
-///   in `subst` — `vweight ∝ size` exactly, matching the measured-best
-///   bisection weight ([`STATIC_OWNED_PER_BYTE`] docs).
+/// - Balance weight: multi-signal `(dag_nodes, max_nat_limbs, est_trace_log2)`
+///   combining byte size, DAG node count, quadratic big-Nat limb weight, and
+///   1-block mega-declaration auto-isolation triggers (`>25%` target cells,
+///   `max_nat_bits >= 1024 && has_reduce`, or `log2_tree_size >= 28`).
 /// - Edges: the claim-walk relation (`crate::shard_claim::walk_edges` —
 ///   positively-used refs + projection block pointers) at block
 ///   granularity, deduped, self-edges dropped. These are exactly the
@@ -1066,8 +1378,10 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
     addr: Address,
     home: Address,
     targets: Vec<Address>,
+    cost: BlockCostSignals,
   }
   let lit_index = crate::shard_claim::LitRoleIndex::of_env(env);
+  let reduce_addrs = reduce_role_addrs(env);
   let rows: Vec<ConstRow> = addrs
     .par_iter()
     .filter_map(|addr| {
@@ -1086,18 +1400,26 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
         &lit_index,
         &mut targets,
       );
-      Some(ConstRow { addr: addr.clone(), home, targets })
+      let cost = analyze_constant_cost(env, &c, &reduce_addrs);
+      Some(ConstRow { addr: addr.clone(), home, targets, cost })
     })
     .collect();
   // Phase 2 (serial, no parsing): addr→home table, per-block member
-  // counts, and block-level edges. A target absent from the table is a
-  // blob payload (or an unparseable constant) — skipped, matching the
-  // claim walk's blob sentinel.
+  // counts, multi-signal costs, and block-level edges. A target absent from
+  // the table is a blob payload (or an unparseable constant) — skipped,
+  // matching the claim walk's blob sentinel.
   let home_of: FxHashMap<&Address, &Address> =
     rows.iter().map(|r| (&r.addr, &r.home)).collect();
   let mut counts: FxHashMap<&Address, u32> = FxHashMap::default();
+  let mut costs: FxHashMap<&Address, BlockCostSignals> = FxHashMap::default();
   for r in &rows {
     *counts.entry(&r.home).or_insert(0) += 1;
+    let entry = costs.entry(&r.home).or_default();
+    entry.dag_nodes = entry.dag_nodes.saturating_add(r.cost.dag_nodes);
+    entry.max_nat_limbs = entry.max_nat_limbs.max(r.cost.max_nat_limbs);
+    entry.log2_tree_size = entry.log2_tree_size.max(r.cost.log2_tree_size);
+    entry.est_trace_log2 = entry.est_trace_log2.max(r.cost.est_trace_log2);
+    entry.has_reduce |= r.cost.has_reduce;
   }
   let mut builder = ProfileBuilder::new();
   for r in &rows {
@@ -1117,10 +1439,35 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
       .get(home)
       .map_or(0, |e| e.value().raw_bytes().len().min(u32::MAX as usize))
       as u32;
-    let ops = OpCounts { subst_nodes: u64::from(size), ..OpCounts::default() };
+    let sig = costs.get(home).copied().unwrap_or_default();
+    let est_cells = estimated_trace_cells(sig);
+    let nat_arith = u64::from(sig.max_nat_limbs).saturating_mul(
+      if sig.has_reduce { u64::from(sig.max_nat_limbs) } else { 1 },
+    );
+    // Boost isolated mega-declarations so the balanced hypergraph bisector
+    // places them in 1-block singleton shards instead of bundling neighbors.
+    let subst_nodes = u64::from(size.max(sig.dag_nodes));
+    let whnf_calls =
+      if is_mega_decl_isolated(sig, est_cells, DEFAULT_TARGET_TRACE_CELLS) {
+        est_cells.max(1 << 28)
+      } else {
+        0
+      };
+    let ops = OpCounts {
+      subst_nodes,
+      whnf_calls,
+      nat_arith,
+      ..OpCounts::default()
+    };
     builder.block(home.clone(), u64::from(size), size, cnt, ops);
   }
-  builder.finish()
+  let mut profile = builder.finish();
+  profile.cost_signals = profile
+    .blocks
+    .iter()
+    .map(|b| costs.get(&b.addr).copied().unwrap_or_default())
+    .collect();
+  profile
 }
 
 /// A weighted hypergraph derived from a [`BlockProfile`]. Vertex ids are block
@@ -6979,5 +7326,108 @@ mod tests {
       profile.producers(u_id).contains(&smk_id),
       "Expr::Str block must depend on String.mk block in static_block_profile"
     );
+  }
+
+  #[test]
+  fn static_block_profile_multi_signal_and_mega_decl_isolation() {
+    use crate::constant::{Axiom, Constant, DefKind, Definition};
+    use crate::env::RoleBinding;
+    use crate::expr::Expr;
+    use crate::role_table::{Role, RoleTable};
+    use ix_common::env::DefinitionSafety;
+    use std::sync::Arc;
+
+    let mut env = IxonEnv::new();
+    let nat_mul = Address::hash(b"mega-nat-mul");
+    env.store_const(
+      nat_mul.clone(),
+      Constant::with_tables(
+        IxonCI::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    let table_bytes = RoleTable {
+      version: 0,
+      bound: vec![(Role::NatMul, nat_mul.clone())],
+      evidence: vec![],
+    }
+    .to_bytes()
+    .expect("encode role table");
+    env.role_binding = Some(RoleBinding {
+      address: Address::hash(&table_bytes),
+      bytes: table_bytes.into(),
+    });
+
+    // 256-byte (32-limb, 2048-bit) Nat literal combined with Nat.mul head.
+    let big_blob = vec![0xFFu8; 256];
+    let blob_addr = env.store_blob(big_blob);
+    let big_decl = Address::hash(b"mega-nat-decl");
+    env.store_const(
+      big_decl.clone(),
+      Constant::with_tables(
+        IxonCI::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: Default::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::App(
+            Arc::new(Expr::Ref(1, vec![])),
+            Arc::new(Expr::Nat(0)),
+          )),
+        }),
+        vec![],
+        vec![blob_addr, nat_mul],
+        vec![],
+      ),
+    );
+
+    // Sharing chain doubling 30 times => log2_tree_size >= 30 >= 28.
+    let mut sharing = vec![Arc::new(Expr::Var(0))];
+    for i in 0..30u64 {
+      sharing.push(Arc::new(Expr::App(
+        Arc::new(Expr::Share(i)),
+        Arc::new(Expr::Share(i)),
+      )));
+    }
+    let deep_decl = Address::hash(b"mega-dag-decl");
+    env.store_const(
+      deep_decl.clone(),
+      Constant::with_tables(
+        IxonCI::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Share(30)),
+        }),
+        sharing,
+        vec![],
+        vec![],
+      ),
+    );
+
+    let profile = static_block_profile(&env);
+    let idx_of = |a: &Address| -> u32 {
+      (0..profile.num_blocks() as u32)
+        .find(|&i| profile.block(i).addr == *a)
+        .expect("block present")
+    };
+    let big_id = idx_of(&big_decl);
+    let deep_id = idx_of(&deep_decl);
+    let big_sig = profile.cost_signals(big_id);
+    let deep_sig = profile.cost_signals(deep_id);
+    assert!(big_sig.max_nat_limbs >= 32);
+    assert!(big_sig.has_reduce);
+    assert!(profile.is_mega_isolated(big_id, DEFAULT_TARGET_TRACE_CELLS));
+    assert!(deep_sig.log2_tree_size >= 28);
+    assert!(deep_sig.est_trace_log2 >= 28);
+    assert!(profile.is_mega_isolated(deep_id, DEFAULT_TARGET_TRACE_CELLS));
+    assert!(profile.block(big_id).nat_arith >= 32 * 32);
+    assert!(profile.block(deep_id).whnf >= 1 << 28);
   }
 }

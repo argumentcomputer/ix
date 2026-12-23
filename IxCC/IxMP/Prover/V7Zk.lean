@@ -5,7 +5,7 @@ import IxMP.Field.Fp5
 # Certified `v7-128-zk` Prover & Verifier (`IxMP.Prover.V7Zk`)
 
 Self-contained pure-Lean `v7-128-zk` FRI prover, verifier, and canonical
-`F9 02 [0x01, 0x00]` binary wire codec over `IxMP.Field.Goldilocks` and
+`F9 02 [0x00, 0x06]` binary wire codec over `IxMP.Field.Goldilocks` and
 `IxMP.Field.Fp5`.
 
 - Parameterized by `Hash64` (`hashBytes`, `hashPair128`), failing closed if any
@@ -13,7 +13,7 @@ Self-contained pure-Lean `v7-128-zk` FRI prover, verifier, and canonical
 - Uses Goldilocks primitive root `g = 7` via `Goldilocks.pow` for radix-2 NTT
   and coset LDE with zero edits to existing field or NTT modules.
 - Uses explicit pure `trace` and `salts` inputs (zero hidden randomness).
-- Enforces `F9 02 [0x01, 0x00]` framing, `fixedOuterShape = true`, certified
+- Enforces `F9 02 [0x00, 0x06]` framing, `fixedOuterShape = true`, certified
   128-bit parameters (`(logBlowup = 3, numQueries >= 185)` or
   `(logBlowup = 4, numQueries >= 136)`), canonical field elements, exact array
   shapes, 64-byte digests/salts, and zero trailing bytes.
@@ -30,8 +30,8 @@ open IxMP.Field
 /-- Digest and salt size in bytes for single-block 128-byte Merkle hashing. -/
 def digestSize : Nat := 64
 
-/-- Canonical `F9 02 [0x01, 0x00]` wire header. -/
-def f902Header : ByteArray := ByteArray.mk #[0xF9, 0x02, 0x01, 0x00]
+/-- Canonical `F9 02 [0x00, 0x06]` wire header. -/
+def f902Header : ByteArray := ByteArray.mk #[0xF9, 0x02, 0x00, 0x06]
 
 /-- Domain tag for `v7-128-zk` Fiat-Shamir transcripts. -/
 def tagTransDomain : ByteArray :=
@@ -404,7 +404,7 @@ def V7ZkProof.wellFormed (proof : V7ZkProof) : Bool :=
   proof.queries.size == p.numQueries &&
   proof.queries.all (queryOpeningWF p)
 
-/-! ## Canonical `F9 02 [0x01, 0x00]` Wire Codec -/
+/-! ## Canonical `F9 02 [0x00, 0x06]` Wire Codec -/
 
 def encDigestInto (buf d : ByteArray) : ByteArray :=
   buf ++ d
@@ -432,7 +432,7 @@ def encQueryOpeningInto (buf : ByteArray) (q : QueryOpening) : ByteArray :=
   let b1 := encLayer0OpeningInto buf q.layer0
   encArrayExact encFriLayerOpeningInto b1 q.friLayers
 
-/-- Encode a `V7ZkProof` in the canonical `F9 02 [0x01, 0x00]` wire format. -/
+/-- Encode a `V7ZkProof` in the canonical `F9 02 [0x00, 0x06]` wire format. -/
 def encodeF902 (proof : V7ZkProof) : ByteArray :=
   let b0 := f902Header ++ encParams proof.params ++ proof.traceRoot
   let b1 := encArrayU32 encDigestInto b0 proof.friRoots
@@ -469,7 +469,7 @@ def readQueryOpening? (p : V7ZkParams) (buf : ByteArray) (off : Nat) :
   let (fls, o2) ← readFriLayersLoop buf (friRestShapes p) o1 #[]
   some ({ layer0 := l0, friLayers := fls }, o2)
 
-/-- Strict decoder for the canonical `F9 02 [0x01, 0x00]` wire format. -/
+/-- Strict decoder for the canonical `F9 02 [0x00, 0x06]` wire format. -/
 def decodeF902? (wire : ByteArray) : Option V7ZkProof := do
   let (hdr, o0) ← readFixedBytes? wire 0 4
   if hdr != f902Header then none
@@ -1145,7 +1145,7 @@ def v7ZkVerifyProof (H : Hash64) (pubInput : ByteArray) (proof : V7ZkProof) : Bo
             verifyQueriesLoop H p proof.traceRoot proof.friRoots alphas proof.finalConst
               qIdxs proof.queries qIdxs.size 0
 
-/-- Verify a canonical `F9 02 [0x01, 0x00]` wire-encoded `v7-128-zk` proof. -/
+/-- Verify a canonical `F9 02 [0x00, 0x06]` wire-encoded `v7-128-zk` proof. -/
 def v7ZkVerify (H : Hash64) (pubInput wire : ByteArray) : Bool :=
   match decodeF902? wire with
   | none => false

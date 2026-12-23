@@ -4,7 +4,7 @@
   Verifies:
   1. Deterministic `E9 11` `MigrationManifest` round-trip over 512 declarations
      (order-independent byte equality, rejects unsorted/duplicate/dev/trailing bytes).
-  2. `ClaimV1` `[tag][0x01, 0x00][validator: TagN(0)]` round-trip across all 8
+  2. `ClaimV1` `[tag][0x00, 0x06][validator: TagN(0)]` round-trip across all 8
      variants, rejection of legacy `0x04`, dev `0xFF.*`, and retired validators.
   3. `CommV05 -> CommV1` and `ClaimV05 -> ClaimV1` strict lookup migration.
   4. `PrimAddrsV1` strict rejection of missing names, duplicates, and zero digests.
@@ -31,7 +31,7 @@ private def makeItems (count : Nat) : Array (MigratedKind × ByteArray) :=
   (Array.range count).map fun i => (.const, s!"decl-{i}".toUTF8)
 
 private def claimV1Units : LSpec.Spec := do
-  itBool "ClaimV1 all 8 variants round-trip with [tag][0x01,0x00][validator:TagN(0)]" (Id.run do
+  itBool "ClaimV1 all 8 variants round-trip with [tag][0x00,0x06][validator:TagN(0)]" (Id.run do
     let a (s : String) : AddressV1 := AddressV1.b2m16Pure s.toUTF8
     let ctx : Ix.ClaimV1.ClaimContextV1 := {
       spec := a "spec", binding := a "binding", axioms := some (a "ax")
@@ -51,14 +51,17 @@ private def claimV1Units : LSpec.Spec := do
     ]
     for c in cases do
       let bytes := Ix.ClaimV1.ser c
-      let .ok decoded := Ix.ClaimV1.de bytes (maxMinor? := some 0) | return false
+      let .ok decoded := Ix.ClaimV1.de bytes (maxMinor? := some Ix.IxVersion.current.minor) | return false
       if decoded != c then return false
       if (Ix.ClaimV1.de (bytes.push 0)).isOk then return false
     let catBytes := Ix.ClaimV1.ser (.catalog (a "m"))
-    if catBytes.extract 0 5 != ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x03] then
+    if catBytes.extract 0 5 != ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x03] then
       return false
-    -- Legacy 0x04 scope rejected by v1 decoder.
+    -- Legacy 0x04 scope and wrong epochs/minors rejected by v1 decoder.
     if (Ix.ClaimV1.de (catBytes.set! 2 0x04)).isOk then return false
+    if (Ix.ClaimV1.de (catBytes.set! 2 0x01)).isOk then return false
+    if (Ix.ClaimV1.de (catBytes.set! 3 0x05)).isOk then return false
+    if (Ix.ClaimV1.de (catBytes.set! 3 0x07)).isOk then return false
     -- Dev 0xFF.* scope rejected.
     if (Ix.ClaimV1.de (catBytes.set! 2 0xFF)).isOk then return false
     -- Retired validators 1, 2, 6, 8, 9 rejected.
@@ -72,9 +75,9 @@ private def manifestUnits : LSpec.Spec := do
     let .ok (m1, w1) := migrateBatch items | return false
     let .ok (m2, w2) := migrateBatch items.reverse | return false
     if w1 != w2 || m1 != m2 then return false
-    if w1.extract 0 4 != ByteArray.mk #[0xE9, 0x11, 0x01, 0x00] then return false
+    if w1.extract 0 4 != ByteArray.mk #[0xE9, 0x11, 0x00, 0x06] then return false
     if m1.entries.size != 512 then return false
-    let .ok decoded := decode w1 (maxMinor? := some 0) | return false
+    let .ok decoded := decode w1 (maxMinor? := some Ix.IxVersion.current.minor) | return false
     if decoded != m1 then return false
     -- Reject trailing byte, dev version, wrong tag, and duplicate entries.
     let badTrail := !(decode (w1.push 0)).isOk
@@ -131,7 +134,7 @@ public def storeSideBySideTest : IO Unit := do
     for kind in #[Store.StoreObjectKind.ixeEnv, .ixsSlab, .ixspSlabIndex, .gitPointer] do
       let payload := s!"container-{repr kind}".toUTF8
       let addr10 ← StoreIO.toIO (Store.writeV10Container kind payload)
-      let (ver, got) ← StoreIO.toIO (Store.readV10Container kind addr10 (maxMinor? := some 0))
+      let (ver, got) ← StoreIO.toIO (Store.readV10Container kind addr10 (maxMinor? := some Ix.IxVersion.current.minor))
       unless ver == Ix.IxVersion.current && got == payload do
         throw (IO.userError s!"v10 container round-trip mismatch for {repr kind}")
 
@@ -139,7 +142,7 @@ public def storeSideBySideTest : IO Unit := do
     let items := makeItems 512
     let (manifest, manifestAddr) ← StoreIO.toIO (migrateIntoStore items)
     let rawManifest ← StoreIO.toIO (Store.readV10Verified manifestAddr)
-    let decoded ← IO.ofExcept (decode rawManifest (maxMinor? := some 0))
+    let decoded ← IO.ofExcept (decode rawManifest (maxMinor? := some Ix.IxVersion.current.minor))
     unless decoded == manifest && decoded.entries.size == 512 do
       throw (IO.userError "persisted E9 11 migration manifest mismatch")
 

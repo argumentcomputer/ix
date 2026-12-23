@@ -3,18 +3,18 @@ import IxCC.Recheck.BinaryCert
 import IxCC.CompileClaim
 
 /-!
-# `W3-A` Tests: Unified `E9 09 [0x01, 0x00]` `B2M16` `BinaryCert` & `CompileClaimV1`
+# `W3-A` Tests: Unified `E9 09 [0x00, 0x06]` `B2M16` `BinaryCert` & `CompileClaimV1`
 
 Covers:
 1. Pure `IxCC.Crypto.B2M16` RFC 7693 KATs (`""`, `"abc"`), `B2M16` chunk boundaries,
    and single-block 128 B `CommV1` (`0xE1`) commitment.
-2. `UnifiedBinaryCertV1` (`E9 09 [0x01, 0x00] [0x01|0x02|0x03] [len] [B2M16]`)
+2. `UnifiedBinaryCertV1` (`E9 09 [0x00, 0x06] [0x01|0x02|0x03] [len] [B2M16]`)
    round-trips, discriminator disjointness, `F9 00` / `F9 02` inner prefix enforcement,
    optional `0xE1` `CommV1` slot, and 1-bit tamper rejections.
 3. `checkCoreAndSledV1` positive test + planted non-`0xCC` RX page-tail smuggling rejection.
-4. `CompileClaimV1` (`#[0xE8, 0x05, 0x01, 0x00, 0x07]` + 64B `B2M16`) round-trips
+4. `CompileClaimV1` (`#[0xE8, 0x05, 0x00, 0x06, 0x07]` + 64B `B2M16`) round-trips
    (unbound 200 B, role-bound 264 B, all `TagN(0)` rungs), legacy `0x04` and dev `0xFF`
-   rejections, and binary `IxON` (`E9 13 01 00`, `CompileEquations`) `Src.Hints` ingress round-trip.
+   rejections, and binary `IxON` (`E9 13 00 06`, `CompileEquations`) `Src.Hints` ingress round-trip.
 5. Exact `#print axioms` fences (strictly standard axioms).
 -/
 
@@ -111,7 +111,7 @@ private def commDig : IxCC.Crypto.B2M16.AddressV1 := AddressV1.commV1Commit secA
 #guard commDig.hash.size == 64
 #guard commDig != AddressV1.b2m16Pure (secAddr.hash ++ payAddr.hash)
 
-/-! ## Unified `E9 09 [0x01, 0x00]` `BinaryCert` checks -/
+/-! ## Unified `E9 09 [0x00, 0x06]` `BinaryCert` checks -/
 
 private def sampleBounds : StackSeccompBounds := {
   maxStackBytes := 65536
@@ -141,7 +141,7 @@ private def certTransPq : UnifiedBinaryCertV1 := {
     ctVerified := false
     bounds := sampleBounds
     privateComm? := some commDig
-    innerPayload := ByteArray.mk #[0xF9, 0x00, 0x01, 0x00, 0xAA, 0xBB]
+    innerPayload := ByteArray.mk #[0xF9, 0x00, 0x00, 0x06, 0xAA, 0xBB]
   }
 }
 
@@ -154,7 +154,7 @@ private def certZkPq : UnifiedBinaryCertV1 := {
     ctVerified := false
     bounds := sampleBounds
     privateComm? := some commDig
-    innerPayload := ByteArray.mk #[0xF9, 0x02, 0x01, 0x00, 0xCC, 0xDD]
+    innerPayload := ByteArray.mk #[0xF9, 0x02, 0x00, 0x06, 0xCC, 0xDD]
   }
 }
 
@@ -168,9 +168,9 @@ private def encTransPq : ByteArray := encodeUnifiedV1 certTransPq
 private def encZkPq : ByteArray := encodeUnifiedV1 certZkPq
 
 -- Exact headers & discriminators (`0x01`, `0x02`, `0x03`)
-#guard encRecheck.extract 0 5 == ByteArray.mk #[0xE9, 0x09, 0x01, 0x00, 0x01]
-#guard encTransPq.extract 0 5 == ByteArray.mk #[0xE9, 0x09, 0x01, 0x00, 0x02]
-#guard encZkPq.extract 0 5 == ByteArray.mk #[0xE9, 0x09, 0x01, 0x00, 0x03]
+#guard encRecheck.extract 0 5 == ByteArray.mk #[0xE9, 0x09, 0x00, 0x06, 0x01]
+#guard encTransPq.extract 0 5 == ByteArray.mk #[0xE9, 0x09, 0x00, 0x06, 0x02]
+#guard encZkPq.extract 0 5 == ByteArray.mk #[0xE9, 0x09, 0x00, 0x06, 0x03]
 #guard encRecheck.size == unifiedHeaderSizeV1 + (encodeUnifiedBodyV1 certRecheck.payload).size
 
 -- Lossless round-trips for all 3 payload kinds (with and without `0xE1` `CommV1`)
@@ -182,6 +182,9 @@ private def encZkPq : ByteArray := encodeUnifiedV1 certZkPq
 #guard !(decodeUnifiedV1 (flipAt encRecheck 0)).isOk
 #guard !(decodeUnifiedV1 (encRecheck.set! 2 0xFF)).isOk
 #guard !(decodeUnifiedV1 (encRecheck.set! 2 0x04)).isOk
+#guard !(decodeUnifiedV1 ((encRecheck.set! 2 0x01).set! 3 0x00)).isOk
+#guard !(decodeUnifiedV1 (encRecheck.set! 3 0x05)).isOk
+#guard !(decodeUnifiedV1 (encRecheck.set! 3 0x07)).isOk
 #guard !(decodeUnifiedV1 (encRecheck.set! 4 0x00)).isOk
 #guard !(decodeUnifiedV1 (encRecheck.set! 4 0x04)).isOk
 #guard !(decodeUnifiedV1 (encRecheck.extract 0 76)).isOk
@@ -279,7 +282,7 @@ private def rxCtCertBytes : ByteArray := encodeUnifiedV1 (rxCtCert rxCoreRoot)
 #guard !(verifyUnifiedCertAgainstElfV1 rxImage rxCore.size rxCtCertBytes [ctRetArt 0] (some [0, 1])).isOk
 #guard !(verifyUnifiedCertAgainstElfV1 rwxImage rwxCore.size (encodeUnifiedV1 (rxCtCert rwxCoreRoot)) [ctRetArt 0]).isOk
 
-/-! ## `CompileClaimV1` (`#[0xE8, 0x05, 0x01, 0x00, 0x07]` + 64B `B2M16`) & Binary `IxON` Hints -/
+/-! ## `CompileClaimV1` (`#[0xE8, 0x05, 0x00, 0x06, 0x07]` + 64B `B2M16`) & Binary `IxON` Hints -/
 
 private def sampleClaimUnbound : CompileClaimV1 := {
   env := secAddr
@@ -302,7 +305,7 @@ private def sampleClaimBound : CompileClaimV1 := {
 private def ccUnboundBytes : ByteArray := sampleClaimUnbound.toClaimBytes
 private def ccBoundBytes : ByteArray := sampleClaimBound.toClaimBytes
 
-#guard ccUnboundBytes.extract 0 5 == ByteArray.mk #[0xE8, 0x05, 0x01, 0x00, 0x07]
+#guard ccUnboundBytes.extract 0 5 == ByteArray.mk #[0xE8, 0x05, 0x00, 0x06, 0x07]
 #guard ccUnboundBytes.size == 200
 #guard ccBoundBytes.size == 266  -- 5 + 64 + 65 + 64 + 1 + 3 + 64 = 266
 #guard ({ sampleClaimBound with abiArity := 5 }.toClaimBytes).size == 264
@@ -314,7 +317,7 @@ private def ccBoundBytes : ByteArray := sampleClaimBound.toClaimBytes
 #guard CompileClaimV1.ofClaimBytes (ByteArray.mk #[0xE8, 0x05, 0xFF, 0x00, 0x07] ++ ccUnboundBytes.extract 5 ccUnboundBytes.size) == none
 #guard (CompileClaimV1.commitV1 sampleClaimUnbound).hash.size == 64
 
--- Binary IxON (`E9 13 01 00`, `CompileEquations`) `Src.Hints` codec round-trip & rejections
+-- Binary IxON (`E9 13 00 06`, `CompileEquations`) `Src.Hints` codec round-trip & rejections
 private def dummyA32 : IxCC.Ixon.Address := ⟨ByteArray.mk (Array.replicate 32 0x11), by simp [ByteArray.size]⟩
 private def sampleHints : IxCC.Src.Hints := {
   roots := #[(dummyA32, some "Main.entry")]
@@ -322,7 +325,7 @@ private def sampleHints : IxCC.Src.Hints := {
 }
 private def hintsBytes : ByteArray := CompileClaimV1.encodeHintsIxon sampleHints
 
-#guard hintsBytes.extract 0 4 == ByteArray.mk #[0xE9, 0x13, 0x01, 0x00]
+#guard hintsBytes.extract 0 4 == ByteArray.mk #[0xE9, 0x13, 0x00, 0x06]
 #guard match CompileClaimV1.decodeHintsIxon hintsBytes with
   | .ok h => h.roots == sampleHints.roots && h.proposals.size == 1 && h.proposals[0]!.name? == some "eq1"
   | .error _ => false

@@ -33,7 +33,7 @@ namespace IxCC.Src.Table
 def validateResolve (cfg : Config) (p : Program) (f : CId) : Resolve → Except String Unit
   | .prim op => checkPrim p f op cfg.prims
   | .word w op thm => checkWord cfg p f w op thm
-  | .array op thm => checkArrayEntry ArrayPins.fixed p f op thm
+  | .array op thm => checkArrayEntry (ArrayPins.forProgram p) p f op thm
   | .limb op thm => checkLimb cfg p cfg.limbPins f op thm
   | .csimp g us thm => do
     let e ← checkCsimp p f g thm
@@ -108,7 +108,7 @@ def pinnedLazyRequiredLoop (p : Program) (lazy : NatMap Nat) : Nat → Except St
     match p.decl? k with
     | some (.defn .defn .safe _ _ _) =>
       let a := Pinned.addrNat (p.addr k)
-      match Pinned.lazyPins.find? (·.1 == a) with
+      match Pinned.allLazyPins.find? (·.1 == a) with
       | some (_, arity) =>
         if lazy.get? k == some arity then
           pinnedLazyRequiredLoop p lazy k

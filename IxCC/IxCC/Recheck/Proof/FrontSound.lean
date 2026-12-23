@@ -407,7 +407,7 @@ theorem ofCert_allRel {cfg : Src.Table.Config} {P : Src.Program} {tc : Src.Table
     | array op thm' =>
       unfold Src.Table.entryOf at he
       simp only [bind, Except.bind, pure, Except.pure] at he
-      cases hck : Src.Table.checkArrayEntry Src.Table.ArrayPins.fixed P c op thm' <;> simp [hck] at he
+      cases hck : Src.Table.checkArrayEntry (Src.Table.ArrayPins.forProgram P) P c op thm' <;> simp [hck] at he
     | limb op thm' =>
       unfold Src.Table.entryOf at he
       simp only [bind, Except.bind, pure, Except.pure] at he
@@ -2014,6 +2014,7 @@ private theorem entryOf_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0
     simp only [Src.Table.entryOf, checkWord_withTable]
   | array op thm =>
     simp only [Src.Table.entryOf, checkArrayEntry_withTable]
+    rfl
   | limb op thm =>
     simp only [Src.Table.entryOf, checkLimb_withTable]
   | csimp g thm => exact checkCsimp_withTable p t0 f g thm
@@ -2102,7 +2103,7 @@ private theorem pinnedLazyRequiredLoop_withTable (p : Src.Program) (t0 : Src.Tab
     change (match p.decl? k with
       | some (.defn .defn .safe _ _ _) =>
         let a := Src.Pinned.addrNat (p.addr k)
-        match Src.Pinned.lazyPins.find? (fun (pair : Nat × Nat) => pair.1 == a) with
+        match Src.Pinned.allLazyPins.find? (fun (pair : Nat × Nat) => pair.1 == a) with
         | some (_, arity) =>
           if lazy.get? k == some arity then
             Src.Table.pinnedLazyRequiredLoop { p with table := t0 } lazy k

@@ -21,6 +21,30 @@ Throughout this document, three distinct security units are kept separate (see
 
 ---
 
+## 0. Release Versioning & Unified 4-Pillar Target Architecture (`Ix 0.6.0` "Bourbaki")
+
+**Standard SemVer Versioning (`IxVersion = [major, minor]`):**
+- **`0.5` Archimedes → `0.6` Bourbaki → `0.7` Gauss → `0.8` Dedekind → `0.9` Euler → `1.0` (reserved until production-ready).**
+- During `0.x` (`major = 0x00`), each `0.minor` is its own breaking epoch (`Ix 0.6.0` "Bourbaki" uses `IxVersion = [0x00, 0x06]` across every versioned wire format, including `RoleTableV6` `0xE8 0C` harmonized to 2-byte `IxVersion` alongside `.ixe`, `.ixh`, `.ixsplit`, `TensorBlobV1`, `BinaryCert`, `ClaimV1`, `ToolReport`, `BenchReport`, `ArtifactPin`, `MigrationManifest`, `B2M16` outboard, `BlackQuartz`, `EA 09`, and `CertiFRI v7`); patch releases (`0.6.x`) are off-wire and non-breaking.
+- Starting at `1.0` (`major >= 0x01`, reserved until production-ready), `major` is the breaking epoch and `minor <= maxSupported` is backward-compatible. `0xFF.*` is permanently reserved for local dev/experimental objects and rejected fail-closed.
+- *(`Akita` refers only to the legacy Cat-1 signature preset `legacyAkitaCat1`, not release `0.5`.)*
+
+`Ix 0.6.0` ("Bourbaki") consolidates the roadmap below into **four cohesive pillars** on Lean `v4.37.1`
+(baseline commit `6d585be75c`, local `CertiFRI@fa2838b410`, zero pushes to `origin`;
+100% standard axioms `[propext, Classical.choice, Quot.sound]`, zero `sorry`/`admit`/`axiom`/`native_decide`/`bv_decide`/`@[implemented_by]`,
+and zero Mathlib in `IxCK`/`IxCC`/`IxMP`/`IxFP`/`IxNN`):
+
+| Pillar | Scope | Key `Ix 0.6.0` → `1.0` Deliverables & Harmonizations |
+| --- | --- | --- |
+| **1. Canonical `IxON v6` & Streaming Compiler** | `ConstantV6`, `NodeV6`, `RoleTableV6`, SoA `.ixe` v6, sidecars | `64 B` `BLAKE2b-512` (`B2M16`) addresses, version-byte-free `0xC`–`0xD` `ConstantV6` (`NAT_IMM` + `serBigNatV6`, zero `PropWhen`), single-block `128 B` `MerkleV1` joins (`192 B` §6 `CommV1`), `89`-entry / `88`-active `TagRegistry` (`0xE8 0C` `RoleTableV6` 112-slot union with 2-byte `IxVersion = [0x00, 0x06]`, `0xE9 00` footer-indexed SoA `.ixe` v6, `0xE9 14` `TensorBlobV1`, `0xE9 15` `.ixh`, `0xE9 16` `.ixsplit`; `0xE8 03` migration-only), deleting `41,191` LOC of `IxSharingVerify/` + eager `KernelAnnotate`, plus `crates/olean-reader` & `--base` `CompileOverlay`. |
+| **2. 128-Bit Post-Quantum Soundness & `4,096`-Shard Recursion** | `CertiFRI v7-128` / `v7-128-zk`, `CDHZ25`, Wave 5B closure | `F9 00` / `F9 02 [0x00, 0x06]` envelopes (`Fp^5`/`Fp^6` + `BLAKE2b-512`, `CDHZ25` `(3,185)`/`(4,140)`/`(4,136)` with `+2`-bit floors reconciled for `≤ 4,096` shards across Shapes `10–12` + Shape 18 Mode 2 `EvalAssumption` `0xE8 0E`), pure-Lean `V7Zk` + ROM HVZK (`≤ 2^-320`), `R24`–`R28`/`R30`/`R34`–`R42`/`R56`/`R79`–`R82` graduation, and **one coordinated key rotation**. *(Note: `ix verify` recognizes `F9 02 [0x00, 0x06]` headers fail-closed while `R30` remains `.zkInProgress` until `IxMP.Prover.V7Zk` replaces Rust `zk.rs` end-to-end.)* |
+| **3. Certified `IxCC` x86-64, `ThreadShell` & `IxCK` Performance** | Zero-libc ELF64, `thread-exe`, `DualArena`, `IxCK`/`Aiur` ceilings | Mode `0x04` (`IsaTarget` + `requiredFeatures` bitmask), `ixcc thread-exe` (`1 TiB` `PF_R` `sharedInputBase = 0x0200_0000_0000`, `4 KiB` guard pages, `78/78` `ByteEval` proved in `Thread/Proof.lean:4596`; `ThreadShell.lean:50-56` docstring stale; `LocalThread`/`clone`/`futex`/TSO boundary open), unified `E9 09 [0x00, 0x06]` `UnifiedBinaryCertV1` (`fpContract` + runtime-guarded `StackSeccompBounds.maxStackBytes`), `DualArena` wiring, full-limb `NatLit` hashing, uncapped `hHashNat`, skew-binary RAL `SubstFast`, `Aiur` `NoMemo` TCO, `W2-I` mode elision, live `aesenc`, and `ldmxcsr 0x1F80`. |
+| **4. Single-Carrier `IxFP` & Batch-Invariant `IxNN`** | Deterministic IEEE-754 & LLM/Transformer batch invariance | Mirrors `IxMP`: `lean_lib IxFP` & `lean_lib IxNN` inside `IxCC` (`IxFP.Spec` `Init`-only, fenced by `IxFPGuards`, zero 2-tier split, zero circular package edges; `IxFPReal` `ℝ` bounds + `IxCCAiur.Float` ZK-ML live in `IxCCAiur` directly over `IxFP.Spec`). 3-phase argument-carrying lifecycle (`fpContract = 0x01`, `0%` hot-loop tax), `0xE9 14` `TensorBlobV1` (`canonicalQNaNOnly=1`, 64B-aligned `PF_R`), Thinking-Machines batch-invariant `RMSNorm` / `MatMul` (`K_TILE=16, C=256` + `FP8 E4M3FN → Int64` & `INT8 → Int32` exact quires) / `Attention`+`RoPE` (`KV_BLOCK=64`), and 3 capstones (`BatchThreadChunkInvariant`, `WholeNetFiniteNoNaN`, `MachineRefinesSpec`). |
+
+**Wave 5 Execution DAG:** `5A` (wire/`TagRegistry`/`IxON v6` Phase 0–1/`BinaryCert` `fpContract`/`v4.37.1` clean-room blockers/ledger & docs) → `{5B (soundness closure + 4,096-shard key rotation) ‖ 5C (IxFP + IxCC FP/SIMD + ThreadShell + IxCK/Aiur perf)}` → `5D` (`IxNN` batch-invariant Transformer + 3 capstones) → `5E` (`IxCCAiur` `B2M16` + ZK-ML + `IxFPReal` + seam assurance) → `5F` (final release 14-gate audit & `Xeon 6975P-C` benchmarks; `1.0.0` reserved until production-ready). *(Cargo note: while `CertiFRI` commit `fa2838b4106d2c2305f9a25b27c3634046c7a250` is local-only prior to upstream push, remote builds pass `--config 'patch."https://github.com/argumentcomputer/CertiFRI.git".multi-stark.path="<certifri-v7>/multi-stark"'` without hardcoding machine paths in tracked config files.)*
+
+---
+
 ## 1. Executive Summary & 0.5.0 Verified Boundary
 
 Release 0.5.0 establishes a working, formally anchored stack across content
@@ -54,7 +78,7 @@ choices and removable engineering debt:
 | **Set-theoretic universes (`[SetTheory V]` / `OmegaUniverses`)** | **Permanent foundation** | Any consistency proof for dependent type theory with a universe hierarchy requires ZF⁻ plus an $\omega$-chain of Grothendieck universes (`carneiro_implies_vset_omegaUniverses` derives `VSet.OmegaUniverses` from $\omega$ inaccessible cardinals). | [Core.lean](../IxCK/Kernel/SetTheory/Core.lean), [FiniteChain.lean](../IxCK/Kernel/SetTheory/FiniteChain.lean), [claims.md](claims.md) |
 | **Ideal-sponge ROM / QROM & hash collision resistance** | **Permanent foundation** (ceiling is a **parameter choice**) | Treating concrete BLAKE3-256 (or 1.0 `BLAKE2b-512`) as an ideal sponge / random oracle is a standard cryptographic assumption. The `127.71b` classical / `~85b` BHT QROM / `Fp^3` ceilings are proved properties of 32-byte digests and `Fp^3`, not proof bugs; reaching `128b` PQ is a parameter upgrade (`v7`/`v7-zk`). | [SecurityAudit.lean](../Ix/Cert/Security/SecurityAudit.lean), [stark-parameters.md](stark-parameters.md) |
 | **FRI proximity & concrete soundness error bounds** | **Permanent foundation** | `CertiFRI` (`64a17ec8`) already proves unconditional Johnson-regime `CurveListCA` / `BatchedLineListCA` (retiring legacy `2^33`/`2^36` `htensor` caps across `kCol + kOpen ≤ 32, logMaxHeight ≤ 32`). Concrete soundness error terms remain inherent to probabilistic proofs (and literature estimates remain distinct from Lean-certified Johnson bounds). | [lake-manifest.json](../lake-manifest.json), [stark-parameters.md](stark-parameters.md) |
-| **Lean 4 meta-kernel, compiler, runtime, OS & hardware** | **Permanent foundation** (surface shrinkable) | Checking `.olean` proofs trusts a root proof checker (in 0.5.0, Lean `v4.34.1`'s kernel); executing any binary trusts CPU silicon and the Linux kernel/ELF loader. Moving `ix`/`ixck` onto `ixcc`-compiled pure Lean shrinks the host/FFI TCB, and diverse double-checking plus diverse double-compilation (DDC) shrink meta-kernel and compiler-bootstrap trust (see below and §6.1), though neither eliminates a root proof checker or physical hardware. | [security.md](security.md), [claims.md](claims.md), [ci.md](ci.md) |
+| **Lean 4 meta-kernel, compiler, runtime, OS & hardware** | **Permanent foundation** (surface shrinkable) | Checking `.olean` proofs trusts a root proof checker (Lean `v4.37.1`'s kernel in `Ix 1.0`, upgraded from `v4.34.1` in Wave 2.0); executing any binary trusts CPU silicon and the Linux kernel/ELF loader. Moving `ix`/`ixck` onto `ixcc`-compiled pure Lean shrinks the host/FFI TCB, and diverse double-checking plus diverse double-compilation (DDC) shrink meta-kernel and compiler-bootstrap trust (see below and §6.1), though neither eliminates a root proof checker or physical hardware. | [security.md](security.md), [claims.md](claims.md), [ci.md](ci.md) |
 | **C driver, `--replay-only` staging, unproved Rust prover, missing `OuterTiling2*Link`, `isaV3`, optional CLI checks** | **Engineering debt** | All are removable by the proof, compiler, and packaging work detailed in Sections 2–6. | Sections 2–6 below |
 
 **Shrinking meta-kernel and bootstrap trust (diverse double-checking & DDC).**
@@ -184,22 +208,24 @@ featuring:
 - an optional strictly read-only frozen shared input segment (`PF_R` at
   `0x0C00_0000`, up to 64 MiB) for zero-copy concurrent worker reads.
 
-Today `thread-exe` is refused at the CLI (exit `2` in
-[Cli.lean](../IxCC/IxCC/Cli.lean)) because only **2 of 78** shell blocks
-(`TB.joinSlot` and `TB.reduceCombine`) have x86-64 `ByteEval` machine-code
-simulation proofs; `LocalThread` instantiation over `X86.LinkedAt`, the Linux
-`clone`/`futex` contract, and x86-TSO remain unproved. Retiring the C driver in
-1.0 therefore reduces to four concrete engineering milestones:
+In Release 0.5.0, `thread-exe` was refused at the CLI (exit `2` in
+[Cli.lean](../IxCC/IxCC/Cli.lean)) with only **2 of 78** shell blocks
+(`TB.joinSlot` and `TB.reduceCombine`) `ByteEval`-proved; in `Ix 1.0`,
+`ixcc thread-exe` is wired in [Cli.lean](../IxCC/IxCC/Cli.lean) and
+`IxCC/IxCC/X86/Exe/Thread/Proof.lean` proves `all_78_blocks_byteEval_verified`
+(78/78 blocks, plus `shellCallEdge_rank_decreases` and
+`shellStackBytes_lt_guardGap`; `ThreadShell.lean`'s 2/78 docstring is stale).
+`LocalThread` instantiation over `X86.LinkedAt`, the Linux `clone`/`futex`
+contract, and x86-TSO remain unproved. Retiring the C driver in 1.0 therefore
+reduces to three remaining engineering milestones:
 
-1. Complete `ByteEval` machine-code simulation proofs for the remaining 76
-   blocks of `ThreadShell.lean`.
-2. Instantiate `LocalThread` over `X86.LinkedAt` and formalize the
+1. Instantiate `LocalThread` over `X86.LinkedAt` and formalize the
    `clone`/`futex` and x86-TSO memory-model assumptions alongside `PF_R`
-   shared-environment freezing.
-3. Certify grounded Mode `0x03` multi-root compilation (removing the current
+   shared-environment freezing (`sharedInputBase = 0x0200_0000_0000`, `1 TiB` window).
+2. Certify grounded Mode `0x03`/`0x04` multi-root compilation (removing the current
    single-root `lib.nUser != 1` restriction in `Cli.lean`) and expose grounded
    `thread-exe`.
-4. Replace `DumpCfkc.lean` and `ixe_loader.c` with certified streaming `.ixe`
+3. Replace `DumpCfkc.lean` and `ixe_loader.c` with certified streaming `.ixe`
    ingress compiled directly into the standalone `ThreadShell` executable.
 
 ---
@@ -423,7 +449,7 @@ abstract Lean model, not on the shipped Rust prover):
   `DeclMatches` alignment stage-isolated. Additionally, [claims.md](claims.md)
   documents alias-fiber collapse under anonymous content addressing, the
   singleton-only `IsRefFalseConst` consumer corollary, and the known ZFC-sound
-  accept-supersets relative to Lean `v4.34.1` (including the tracked legacy
+  accept-supersets relative to Lean `v4.37.1` (including the tracked legacy
   `IxVM-A` modeled-route nested-inductive gap).
 
 ### 5.4 Scaling Fixed-Trace Root Certification (`tiling2-fixed-root-check`, `0.5 → 1.0`)
@@ -554,7 +580,7 @@ next coordinated key rotation:
   [trusted-extern-ledger.md](../IxCC/docs/trusted-extern-ledger.md), which
   should be reconciled prior to publication. 1.0 completes formal Sail-x86/LNSym
   equivalence, pursues Gen-1 self-hosting with address-exact diverse double
-  compilation (DDC) (retiring single-seed trust in Lean `v4.34.1` and the Gen-0
+  compilation (DDC) (retiring single-seed trust in Lean `v4.37.1` and the Gen-0
   host `ixcc` used for `verify-exe`), pairs it with diverse double-checking of
   the meta-level soundness proofs (`IxCK`, `IxCC`, `CertiFRI`/`IxVM`) across
   `leanchecker`, independent Lean kernels (`con-leche`, `con-ron`, `con-agua`),
@@ -697,7 +723,7 @@ immediately for `0.5.1`:
 | Set-theory universes, ROM/QROM, FRI bounds, Lean kernel/OS/HW | Explicit foundational axioms (`leanchecker` CI replay in 0.5.0) | **Permanent foundation** (kernel/seed surface shrinkable) | Retained as roots; shrink meta-kernel & seed TCB via diverse double-checking & Gen-1 DDC | [Core.lean](../IxCK/Kernel/SetTheory/Core.lean), [SecurityAudit.lean](../Ix/Cert/Security/SecurityAudit.lean), [claims.md](claims.md), [ci.md](ci.md) |
 | Standalone `ixcc --exe` (incl. EP1 ELFs) | Zero C shim; Mode `0x03` unconditional soundness | Shipped (expand coverage) | Keep zero-C-shim model; cover all release profiles + multi-root | [CellsGroundedSound.lean](../IxCC/IxCCCorrect/CellsGroundedSound.lean), [CellsShipped.lean](../IxCC/IxCCCorrect/Ep1Bridge/CellsShipped.lean) |
 | Multi-threaded `ixck-native` C driver | 2,709-line C harness + `--replay-only` `.o` + `DumpCfkc.lean` | Engineering debt | Replace with verified `ThreadShell` + streaming `.ixe` ingress | [ixck_native_harness.c](../tools/ixck-native/ixck_native_harness.c), [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean) |
-| `ThreadShell.lean` multi-core ELF64 | `2/78` blocks `ByteEval`-proved; CLI refused | Engineering debt | Prove remaining 76 blocks, `LocalThread`, `clone`/`futex`, TSO | [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean), [Cli.lean](../IxCC/IxCC/Cli.lean) |
+| `ThreadShell.lean` multi-core ELF64 | `0.5.0`: `2/78` proved, CLI refused; `Ix 1.0`: `78/78` `ByteEval` proved (`Thread/Proof.lean`), `thread-exe` wired | Engineering debt | Instantiate `LocalThread`, `clone`/`futex`, TSO; retire stale `ThreadShell.lean` docstring | [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean), [Proof.lean](../IxCC/IxCC/X86/Exe/Thread/Proof.lean), [Cli.lean](../IxCC/IxCC/Cli.lean) |
 | `IxCK` native throughput & FFI retirement | `IxCK.Kernel.Native` certified (full-size slice-steal resets & parallel `indDecl`); `Experimental/X86` unproved; host FFI shims | Engineering debt | Advance `con-ix` pure-Lean SoA/hash-map kernel (Lean 4 + `IxCC` Mode `0x03`/`ThreadShell`) with `StrongModel` proofs; retire host FFI/`unsafe` shims | [NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean), [X86.lean](../IxCK/Experimental/X86.lean), [Roots.lean](../IxCK/Kernel/Audit/Roots.lean) |
 | STARK PQ security profile | Protocol `v6` (`Fp^3`, BLAKE3-256; `61.5b`/`64.0b` QROM) | Parameter upgrade | Migrate default to `v7`/`v7-zk` (`Fp^5`, `BLAKE2b-512`, `IXSTARK7`, `128b` QROM-Q1) | [stark-parameters.md](stark-parameters.md), [security.md](security.md) |
 | ZK prover hiding (`R30`) | Lean-model ROM HVZK only; Rust prover unproved (`zkInProgressNotice`) | Engineering debt | `IxCC`-compiled certified Lean prover (soundness + hiding) + quantum HVZK | [zk.rs](../crates/aiur/src/trace/stark/zk.rs), [Security128Audit.lean](../Ix/Cert/MultiStark/Security128Audit.lean), [BatchVerifier.lean](../Ix/Cli/BatchVerifier.lean) |

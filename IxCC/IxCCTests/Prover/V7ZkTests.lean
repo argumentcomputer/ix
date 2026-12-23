@@ -8,7 +8,7 @@ import IxMP.Prover.Proof.Hvzk
 # End-to-End `v7-128-zk` Prover Integration Tests (`IxCCTests.Prover.V7ZkTests`)
 
 Wires concrete pure-Lean `IxMP.Crypto.Blake2b512` and `IxMP.Crypto.ZkSaltCsprng`
-into `IxMP.Prover.V7Zk` (`Hash64`), exercises real `F9 02 [0x01, 0x00]` proofs
+into `IxMP.Prover.V7Zk` (`Hash64`), exercises real `F9 02 [0x00, 0x06]` proofs
 for both certified 128-bit presets (`logBlowup = 3, numQueries = 185` and
 `logBlowup = 4, numQueries = 136`), tests negative fail-closed rejections, and
 fences axioms for key theorems across all four `W3-B` modules.
@@ -88,8 +88,8 @@ private def testPreset (label : String) (params : V7ZkParams) (seedTag : ByteArr
   | none => throw (IO.userError s!"FAIL: {label}: v7ZkProve returned none")
   | some proof =>
     let wire := encodeF902 proof
-    assertTrue s!"{label}: header is F9 02 01 00"
-      (wire.extract 0 4 == mkBytes #[0xF9, 0x02, 0x01, 0x00])
+    assertTrue s!"{label}: header is F9 02 00 06"
+      (wire.extract 0 4 == mkBytes #[0xF9, 0x02, 0x00, 0x06])
     assertTrue s!"{label}: wellFormed" proof.wellFormed
     assertTrue s!"{label}: decodeF902 round-trip" (decodeF902? wire == some proof)
     assertTrue s!"{label}: v7ZkVerify accepts" (v7ZkVerify blake2b512Hash64 pubInput wire)

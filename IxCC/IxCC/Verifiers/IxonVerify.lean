@@ -7,11 +7,11 @@ Pure, total, `@[no_rc]`-friendly Lean verifier kernel matching `Ix.Address.B2M16
 with zero root `Ix` imports, zero `BLAKE3`, zero JSON, and zero `partial`/`unsafe`.
 
 Covers:
-1. `TagN(4)` / `[tag0, tag1, 0x01, 0x00]` header validation for `0xE9 xx` & `0xF9 xx`.
+1. `TagN(4)` / `[tag0, tag1, 0x00, 0x06]` header validation for `0xE9 xx` & `0xF9 xx`.
 2. `64 B` `B2M16` (`BLAKE2b-512`) content-address verification.
 3. Single-block `128 B` `MerkleV1` inclusion proofs (`ix/mrk/{leaf,node}/v1`).
 4. `CommV1` (`0xE1`) `64 B` secret/payload commitment decoding & opening verification.
-5. `ClaimV1` `[0x01, 0x00][validator: TagN(0)]` scope & validator verification
+5. `ClaimV1` `[0x00, 0x06][validator: TagN(0)]` scope & validator verification
    (allowing `VALIDATOR_COMPILE_V2 = 7` strictly on `VARIANT_COMPILE_CLAIM = 5`). -/
 
 set_option autoImplicit false
@@ -22,8 +22,8 @@ open IxCC.Crypto.B2M16
 
 /-! ## Version & `TagN(4)` Header Verification -/
 
-def ixVersionMajor : UInt8 := 0x01
-def ixVersionMinor : UInt8 := 0x00
+def ixVersionMajor : UInt8 := 0x00
+def ixVersionMinor : UInt8 := 0x06
 
 def byteAt (bs : ByteArray) (i : Nat) : UInt8 :=
   if h : i < bs.size then bs[i]'h else 0
@@ -43,7 +43,7 @@ structure HeaderV1 where
   minor : UInt8
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Parse and strictly validate a 4-byte `IxON v1.0` header (`[0xE9|0xF9, kind, 0x01, 0x00]`). -/
+/-- Parse and strictly validate a 4-byte `IxON` header (`[0xE9|0xF9, kind, 0x00, 0x06]`). -/
 def decodeHeaderV1 (bs : ByteArray) : Except String HeaderV1 :=
   if h : bs.size < 4 then
     .error s!"ixon verify: truncated 4-byte header ({bs.size} bytes)"
@@ -347,7 +347,7 @@ private def checkClaimV1Scope (variant : Nat) (maj min val : UInt8) : Except Str
         .error s!"ixon verify: ClaimV1 wrong validator {val.toNat} for variant {variant}"
 
 /-- Parse and validate a `ClaimV1` header scope (`putTagN 4 0xE variant` +
-`IxVersion = [0x01, 0x00]` + `TagN(0)` validator byte), matching `Ix.ClaimV1.getScopeV1`:
+`IxVersion = [0x00, 0x06]` + `TagN(0)` validator byte), matching `Ix.ClaimV1.getScopeV1`:
 - variants `3..7` (`eval..contains`): 1-byte tag `0xE0 | variant` (4 bytes total);
 - variants `8..263` (e.g. `catalog=8` -> `E8 00`, `compile=13` -> `E8 05`, `elab=19` -> `E8 0B`):
   2-byte tag `[0xE8, variant - 8]` (5 bytes total). -/
@@ -382,32 +382,32 @@ theorem decodeClaimV1Scope_rejects_short {bs : ByteArray} (h : bs.size < 4) :
   unfold decodeClaimV1Scope; simp [h, Except.isOk, Except.toBool]
 
 theorem decodeClaimV1Scope_compile_v2_ok :
-    decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x05, 0x01, 0x00, 0x07]) =
-      .ok { variant := 13, major := 1, minor := 0, validator := 7 } := rfl
+    decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x05, 0x00, 0x06, 0x07]) =
+      .ok { variant := 13, major := 0, minor := 6, validator := 7 } := rfl
 
 theorem decodeClaimV1Scope_catalog_ok :
-    decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x03]) =
-      .ok { variant := 8, major := 1, minor := 0, validator := 3 } := rfl
+    decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x03]) =
+      .ok { variant := 8, major := 0, minor := 6, validator := 3 } := rfl
 
 theorem decodeClaimV1Scope_check_ok :
-    decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x01, 0x00, 0x03]) =
-      .ok { variant := 4, major := 1, minor := 0, validator := 3 } ∧
-    decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x01, 0x00, 0x04]) =
-      .ok { variant := 4, major := 1, minor := 0, validator := 4 } :=
+    decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x00, 0x06, 0x03]) =
+      .ok { variant := 4, major := 0, minor := 6, validator := 3 } ∧
+    decodeClaimV1Scope (ByteArray.mk #[0xE4, 0x00, 0x06, 0x04]) =
+      .ok { variant := 4, major := 0, minor := 6, validator := 4 } :=
   ⟨rfl, rfl⟩
 
 theorem decodeClaimV1Scope_rejects_bad_version :
     (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x05, 0x00, 0x05, 0x07])).isOk = false := rfl
 
 theorem decodeClaimV1Scope_rejects_retired :
-    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x01])).isOk = false ∧
-    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x02])).isOk = false ∧
-    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x06])).isOk = false ∧
-    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x07])).isOk = false ∧
-    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x08])).isOk = false ∧
-    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x01, 0x00, 0x09])).isOk = false ∧
-    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x01, 0x01, 0x00, 0x03])).isOk = false ∧
-    (decodeClaimV1Scope (ByteArray.mk #[0xED, 0x01, 0x00, 0x07])).isOk = false :=
+    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x01])).isOk = false ∧
+    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x02])).isOk = false ∧
+    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x06])).isOk = false ∧
+    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x07])).isOk = false ∧
+    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x08])).isOk = false ∧
+    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x00, 0x00, 0x06, 0x09])).isOk = false ∧
+    (decodeClaimV1Scope (ByteArray.mk #[0xE8, 0x01, 0x00, 0x06, 0x03])).isOk = false ∧
+    (decodeClaimV1Scope (ByteArray.mk #[0xED, 0x00, 0x06, 0x07])).isOk = false :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end IxCC.Verifiers.IxonVerify

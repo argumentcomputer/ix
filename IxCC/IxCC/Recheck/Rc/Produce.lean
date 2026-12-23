@@ -356,12 +356,13 @@ private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
           stats := { stats with arrayAccepted := stats.arrayAccepted.push f }
       | .error msg => diags := diags.push (hintDiag prop msg)
   if cfg.autoArrays then
+    let apins := Src.Table.ArrayPins.forProgram p
     for c in [0:n] do
       if (resolve.get? c).isSome then continue
       let addrN := Src.Pinned.addrNat (p.addr c)
-      if let some (op, _) := Src.Table.ArrayPins.fixed.arrayOps.find? (·.2 == addrN) then
+      if let some (op, _) := apins.arrayOps.find? (·.2 == addrN) then
         if op == .mk then continue
-        match Src.Table.checkArrayPrim Src.Table.ArrayPins.fixed p c op with
+        match Src.Table.checkArrayPrim apins p c op with
         | .ok () =>
           resolve := resolve.insert c (.array op c)
           stats := { stats with arrayAccepted := stats.arrayAccepted.push c }
@@ -369,7 +370,7 @@ private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
     if cfg.nativeArrays || !stats.arrayAccepted.isEmpty then
       if let some cMk := p.known.arrayMk then
         if (resolve.get? cMk).isNone then
-          match Src.Table.checkArrayPrim Src.Table.ArrayPins.fixed p cMk .mk with
+          match Src.Table.checkArrayPrim apins p cMk .mk with
           | .ok () =>
             resolve := resolve.insert cMk (.array .mk cMk)
             stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
@@ -432,7 +433,7 @@ private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
       if explicitCases.contains c then
         diags := diags.push { code := "hint", addr := some (p.addr c), message := msg }
   let mut lazy : Src.NatMap Nat := .leaf
-  let pinnedLazy := Src.Pinned.lazyRows.filterMap fun (name, hex, arity) =>
+  let pinnedLazy := Src.Pinned.allLazyRows.filterMap fun (name, hex, arity) =>
     (lookup (Src.Pinned.addr hex)).map (·, arity, name)
   let hintedLazy := hints.toList.filterMap fun prop =>
     if prop.kind == .lazy then

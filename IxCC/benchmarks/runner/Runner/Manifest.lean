@@ -162,4 +162,63 @@ def resolveClosureRoot (dir : System.FilePath) (fixture : Fixture) : IO String :
     catch _ => pure ()
   return fixture.entryName
 
+/-- Kernel-admission limit overrides when a bundled closure exceeds `defaultLimits` (16 MiB). -/
+def closureLimitArgs (closure : System.FilePath) : IO (List String) := do
+  let sz := (← closure.metadata).byteSize.toNat
+  if sz ≤ 16 * 1024 * 1024 then
+    return []
+  let maxBytes := max (128 * 1024 * 1024) ((sz * 3) / 2 + 1024 * 1024)
+  return ["--max-total-bytes", toString maxBytes,
+    "--max-records", "65536", "--max-blobs", "65536"]
+
+/-- The four canonical `IxCC.NatRep` bridge equations required alongside any `LibEqns` bundle. -/
+def natRepEqnConsts : List String :=
+  [ "IxCC.NatRep.toLimbs_zero_eqn",
+    "IxCC.NatRep.toLimbs_succ_eqn",
+    "IxCC.NatRep.ofLimbs_nil_eqn",
+    "IxCC.NatRep.ofLimbs_cons_eqn" ]
+
+/-- Map a `natlib.missing` primitive name (either `Lam.Prim.name` or suffix) to its canonical
+theorem in `IxCC.Nat.Proof.LibEqns`. -/
+def natLibEqnOfPrim? : String → Option String
+  | "natAdd" | "add" => some "IxCC.NatEntry.add_eqn"
+  | "natSub" | "sub" => some "IxCC.NatEntry.sub_eqn"
+  | "natMul" | "mul" => some "IxCC.NatEntry.mul_eqn"
+  | "natDiv" | "div" => some "IxCC.NatEntry.div_eqn"
+  | "natMod" | "mod" => some "IxCC.NatEntry.mod_eqn"
+  | "natPow" | "pow" => some "IxCC.NatEntry.pow_eqn"
+  | "natGcd" | "gcd" => some "IxCC.NatEntry.gcd_eqn"
+  | "natLand" | "land" => some "IxCC.NatEntry.land_eqn"
+  | "natLor" | "lor" => some "IxCC.NatEntry.lor_eqn"
+  | "natXor" | "xor" => some "IxCC.NatEntry.xor_eqn"
+  | "natShl" | "shiftLeft" => some "IxCC.NatEntry.shiftLeft_eqn"
+  | "natShr" | "shiftRight" => some "IxCC.NatEntry.shiftRight_eqn"
+  | "natPred" | "pred" => some "IxCC.NatEntry.pred_eqn"
+  | "natBeq" | "beq" => some "IxCC.NatEntry.beq_eqn"
+  | "natBle" | "ble" => some "IxCC.NatEntry.ble_eqn"
+  | "natBlt" | "blt" => some "IxCC.NatEntry.blt_eqn"
+  | _ => none
+
+/-- `Nat` library primitives that stay under `10 MB` (no `Barrett`/`Hgcd` proof closure). -/
+def natLibLightPrims : List String :=
+  [ "add", "sub", "pred", "beq", "ble", "blt", "land", "lor", "xor", "shiftLeft", "shiftRight" ]
+
+/-- All 14 `Nat` library primitives excluding `natPow`/`natGcd` (which `NatCells.libraryPrimRefusal`
+declines). Note: on `v4.37.1`, `mul`/`div`/`mod` pull `Barrett`/`Hgcd`/`NttMul` (~67 MB) and,
+after replacing `2 ^ s'` with `1 <<< s'` in `IxMP.Mpn.NttMul.ditInvStages`, still hit a
+pre-existing `natRep.packedStore` refusal on `sfib` (`f12 (constant c2305)`) pending Wave 5C. -/
+def natLibCore14Prims : List String :=
+  natLibLightPrims ++ [ "mul", "div", "mod" ]
+
+/-- Per-fixture `IxCC.NatEntry` primitives to bundle with `import IxCC.Nat.Proof.LibEqns`
+(excludes `pow`/`gcd`; the 8 listed fixtures are verified end-to-end grounded on `v4.37.1`). -/
+def fixtureNatLibPrims (name : String) : List String :=
+  match name with
+  | "fib" => ["pred", "add"]
+  | "sum-loop" => ["blt", "add"]
+  | "ackermann" => ["add", "pred"]
+  | "tak" => ["blt", "pred", "sub"]
+  | "even-odd" | "nqueens" | "queue" | "foldl" => natLibLightPrims
+  | _ => natLibCore14Prims
+
 end Runner

@@ -1238,6 +1238,10 @@ pub fn run<B: Backend>(
   let mut profile = None;
   let mut pool_stats = PoolStats::default();
   let mut admission = AdmissionStats::default();
+  // Proofs verified and persisted during *this* run (claim digests and join
+  // cache keys), so `--fresh` reuses current-run work across dynamic bisection
+  // passes while still ignoring stale prior-run caches.
+  let mut run_completed: FxHashSet<Address> = FxHashSet::default();
   loop {
     let mut measured = FxHashMap::default();
     let outcome = run_manifest(
@@ -1253,6 +1257,7 @@ pub fn run<B: Backend>(
       &mut pool_stats,
       &mut admission,
       &mut measured,
+      &mut run_completed,
     )?;
     let t_trim = Instant::now();
     ix_common::release_host_memory();
@@ -1983,18 +1988,27 @@ struct Resumed<S> {
 fn resume_pass<B: Backend>(
   backend: &B,
   pass: &Pass<B>,
+  run_completed: &FxHashSet<Address>,
 ) -> Resumed<BackendSlot<B>> {
   let count = pass.specs.len();
   let shards = pass.shards();
   let run = pass.run();
   let lane = &pass.lanes[0];
-  // Cached joins from the root down retire their subtrees.
+  // Cached joins from the root down retire their subtrees. Under `--fresh`,
+  // only joins completed in the *current* run (`run_completed`) are eligible.
   let mut slots: Vec<Option<Arc<BackendSlot<B>>>> = vec![None; count];
   let mut retired = vec![false; count];
-  let joins = if pass.claims_only || pass.fresh { 0 } else { pass.root_slot };
+  let joins = if pass.claims_only || (pass.fresh && run_completed.is_empty()) {
+    0
+  } else {
+    pass.root_slot
+  };
   for index in (0..joins).rev() {
     let spec = &pass.specs[index];
-    if retired[index] || spec.kind != ChildKind::Aggr {
+    if retired[index]
+      || spec.kind != ChildKind::Aggr
+      || (pass.fresh && !run_completed.contains(&spec.cache_key))
+    {
       continue;
     }
     let Some((proof, address)) = load_cached(
@@ -2038,7 +2052,11 @@ fn resume_pass<B: Backend>(
     .into_par_iter()
     .map(|shard| {
       if pass.fresh {
-        return None;
+        let digest =
+          Address::hash(&pass.prepared.shards[shard].statement.claim_bytes);
+        if !run_completed.contains(&digest) {
+          return None;
+        }
       }
       let index_dir = pass.index_dir.as_deref()?;
       resume_leaf(backend, lane, run, index_dir, pass.leaf_slot[shard], shard)
@@ -2118,6 +2136,8 @@ struct Scheduler<'a, B: Backend> {
   admission: AdmissionStats,
   /// Measured claim records by manifest shard id.
   measured: FxHashMap<u32, u64>,
+  /// Claim digests and join cache keys proven during the current run.
+  completed_keys: FxHashSet<Address>,
 }
 
 impl<'a, B: Backend> Scheduler<'a, B> {
@@ -2175,6 +2195,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         ..Default::default()
       },
       measured: FxHashMap::default(),
+      completed_keys: FxHashSet::default(),
     }
   }
 
@@ -2504,6 +2525,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
             );
             self.slots[self.pass.leaf_slot[shard]] = Some(slot);
             self.claim_done[shard] = true;
+            self.completed_keys.insert(Address::hash(
+              &self.pass.prepared.shards[shard].statement.claim_bytes,
+            ));
             say(&format!(
               "worker {worker}: claim {} proven at +{}s ({} left)",
               self.pass.prepared.shards[shard].original_id,
@@ -2518,6 +2542,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
               &mut self.join_prove_seeded,
             );
             self.slots[slot] = Some(proof);
+            self.completed_keys.insert(self.pass.specs[slot].cache_key.clone());
             say(&format!(
               "worker {worker}: join {slot} published at +{}s",
               self.elapsed()
@@ -2662,10 +2687,11 @@ fn run_manifest<B: Backend>(
   pool_stats: &mut PoolStats,
   admission: &mut AdmissionStats,
   measured: &mut FxHashMap<u32, u64>,
+  run_completed: &mut FxHashSet<Address>,
 ) -> Result<PassOutcome, String> {
   let pass =
     plan_pass(cfg, backend, env, manifest, cache_root, record_max_bytes)?;
-  let resumed = resume_pass(backend, &pass);
+  let resumed = resume_pass(backend, &pass, run_completed);
   let run = pass.run();
   let _memory_trace =
     memory_trace::MemoryTrace::start(&pass.pool, pass.accounted, started);
@@ -2907,6 +2933,7 @@ fn run_manifest<B: Backend>(
     drop(_shutdown);
     admission.merge(std::mem::take(&mut scheduler.admission));
     measured.extend(scheduler.measured.drain());
+    run_completed.extend(scheduler.completed_keys.drain());
     if let Some(error) = scheduler.failure {
       return Err(format!(
         "{error}; rerun the same command to resume from what was persisted"

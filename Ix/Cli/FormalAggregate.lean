@@ -6,6 +6,7 @@ public import Ix.Cli.AiurCompression
 public import Ix.Cli.ClaimPolicy
 public import Ix.Aggr.Verification
 public import Ix.Aggr.Coverage
+public import Ix.Cert.V7.Envelope
 
 /-! The formal recursive verifier's identity, its trusted acceptance check
 (`verify`, `accept`), and the commands that prove on the aggregate
@@ -1291,14 +1292,44 @@ private def tiling2MetaToFfiEdgeJson (m : Ix.Cert.MultiStark.OuterTiling2Meta.Ti
     ("hop_pins", Json.arr (m.hopPins.map encHop))
   ]).compress
 
+/-- Whether `proof` begins with the canonical 4-byte `CertiFRI v7-128-zk` framing header
+`[0xF9, 0x02, 0x00, 0x06]` (`Ix.TagRegistry.ObjectTag.certifriV7_128Zk`, `IxVersion = [0, 6]`).
+Header recognition only — does NOT imply `IxMP.Prover.V7Zk` verification or retire `R30`. -/
+def isV7ZkEnvelopeHeader (proof : ByteArray) : Bool :=
+  proof.size ≥ 4 &&
+    proof[0]! == 0xF9 &&
+    proof[1]! == 0x02 &&
+    proof[2]! == Ix.IxVersion.current.major &&
+    proof[3]! == Ix.IxVersion.current.minor
+
+/-- Fail-closed dispatch hook for `F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) envelopes.
+Validates the 141-byte `Ix.Cert.V7.V7Header` framing and explicitly refuses verification until
+`IxMP.Prover.V7Zk` replaces legacy Rust `crates/aiur/src/trace/stark/zk.rs` end-to-end (root `Ix`
+does not `require` `IxCC`/`IxMP`; ledger row `R30` remains `.zkInProgress`). -/
+def rejectUnwiredV7ZkEnvelope (label : String) (proof : ByteArray) : IO Unit := do
+  unless isV7ZkEnvelopeHeader proof do return
+  match Ix.Cert.V7.V7Header.decode proof with
+  | .error err =>
+    throw (IO.userError s!"{label}: recognized F9 02 [0x00, 0x06] (CertiFRI v7-128-zk) \
+      envelope header, but 141-byte V7Header decoding failed ({repr err}); \
+      note: IxMP.Prover.V7Zk is not yet wired into `ix verify` (R30 remains .zkInProgress)")
+  | .ok hdr =>
+    throw (IO.userError s!"{label}: recognized valid F9 02 [0x00, 0x06] (CertiFRI v7-128-zk, \
+      ext={repr hdr.extDegree}, lb={hdr.params.logBlowup}, q={hdr.params.numQueries}) envelope, \
+      but end-to-end `v7-128-zk` proof verification is not yet wired in root `ix` (root `Ix` does \
+      not `require` `IxCC`/`IxMP`, and Rust `crates/aiur/src/trace/stark/zk.rs` is not replaced \
+      yet; ledger row R30 remains .zkInProgress — refusing fail-closed)")
+
 /-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
 claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
 `--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
 Lean mode) CertiFRI's strict Lean outer verifier, key checker, and claim binding check
-(including 2-hop wide `--dev-keys` Hop-1 chaining and `1..=8`-hop `lean-tiling2-v1` chains). -/
+(including 2-hop wide `--dev-keys` Hop-1 chaining and `1..=8`-hop `lean-tiling2-v1` chains).
+Recognizes `F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) headers and fails closed cleanly. -/
 def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     (proofBytes outClaimBytes : ByteArray) (statement : String)
     (vctx? : Option VerifyContext := none) : IO UInt32 := do
+  rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {label}" proofBytes
   match StarkShrinker.envelopeVersion proofBytes with
     | some 3 => pure ()
     | some 2 =>
@@ -1376,7 +1407,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
           pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest, true)
       -- Bundled release verification uses typed compile-time `OuterTiling2Meta.committedOuterMeta`
       -- directly (zero runtime JSON parse in Lean). Custom dev `--outer-meta` prefers canonical
-      -- `IxON` `E9 12 01 00` `ArtifactPin`, falling back to strict fail-closed JSON.
+      -- `IxON` `E9 12 00 06` `ArtifactPin`, falling back to strict fail-closed JSON.
       let (tiling2Meta, metaJson) ←
         if usedBundled then
           let typed := Ix.Cert.MultiStark.OuterTiling2Meta.committedOuterMeta
@@ -1569,6 +1600,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   for hex in proofs do
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
+    rejectUnwiredV7ZkEnvelope s!"aggregate proof {addr}" wrapper.proof
     unless expected.all (· == wrapper.claim) do throw (IO.userError "aggregate does not match the requested environment/manifest")
     let isRetiredKzg :=
       wrapper.proof.extract 0 5 == "IXCMP".toUTF8 || wrapper.proof.extract 0 4 == "IXBN".toUTF8

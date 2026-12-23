@@ -2,7 +2,7 @@
 //! `ix env merge`, and `rs_catalog_*_ixon` / `rs_merge_anon_ixon` FFI calls.
 //!
 //! Zero JSON strings cross this boundary. Every message starts with a 4-byte
-//! `TagN(4)` header (`[0xE9, 0x04|0x0F, 0x01, 0x00]`), a 1-byte message kind
+//! `TagN(4)` header (`[0xE9, 0x04|0x0F, 0x00, 0x06]`), a 1-byte message kind
 //! tag, and exact `TagN(0)`-prefixed fields.
 
 use ix_common::address::Address;
@@ -10,6 +10,10 @@ use ix_common::version::IxVersion;
 
 use crate::tag::TagN;
 use crate::tag_registry::{ObjectTag, encode_header};
+
+/// Mandatory byte-4 `ToolReportKind.catalogReport` discriminator for `E9 0F`
+/// responses (`[0xE9, 0x0F, 0x00, 0x06, 0x02, sub_msg, ...]`).
+pub const TOOL_REPORT_KIND_CATALOG: u8 = 0x02;
 
 pub const MSG_CATALOG_ASSEMBLE_REQ: u8 = 0x01;
 pub const MSG_CATALOG_SUMMARY_RESP: u8 = 0x02;
@@ -125,6 +129,36 @@ fn check_header(
     ));
   }
   Ok(&bytes[5..])
+}
+
+fn check_tool_report_header(
+  bytes: &[u8],
+  expected_msg: u8,
+) -> Result<&[u8], String> {
+  let hdr = encode_header(ObjectTag::ToolReport, IxVersion::CURRENT);
+  if bytes.len() < 6 {
+    return Err("catalog_wire: truncated E9 0F ToolReport header".into());
+  }
+  if bytes[..4] != hdr[..] {
+    return Err(format!(
+      "catalog_wire: bad header {:02x?}, expected {:02x?}",
+      &bytes[..4],
+      hdr
+    ));
+  }
+  if bytes[4] != TOOL_REPORT_KIND_CATALOG {
+    return Err(format!(
+      "catalog_wire: expected ToolReportKind::CatalogReport (0x02), got {:#04x}",
+      bytes[4]
+    ));
+  }
+  if bytes[5] != expected_msg {
+    return Err(format!(
+      "catalog_wire: bad catalog report msg {:#04x}, expected {expected_msg:#04x}",
+      bytes[5]
+    ));
+  }
+  Ok(&bytes[6..])
 }
 
 fn finish(cur: &[u8]) -> Result<(), String> {
@@ -302,6 +336,7 @@ pub struct CatalogVerifyResp {
 impl CatalogVerifyResp {
   pub fn encode(&self) -> Vec<u8> {
     let mut out = encode_header(ObjectTag::ToolReport, IxVersion::CURRENT);
+    out.push(TOOL_REPORT_KIND_CATALOG);
     out.push(MSG_CATALOG_VERIFY_RESP);
     put_addr32(&self.members_root, &mut out);
     put_addr32(&self.content_root, &mut out);
@@ -314,7 +349,7 @@ impl CatalogVerifyResp {
   }
 
   pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-    let mut cur = check_header(bytes, ObjectTag::ToolReport, MSG_CATALOG_VERIFY_RESP)?;
+    let mut cur = check_tool_report_header(bytes, MSG_CATALOG_VERIFY_RESP)?;
     let resp = Self {
       members_root: get_addr32(&mut cur)?,
       content_root: get_addr32(&mut cur)?,
@@ -372,6 +407,7 @@ pub struct MergeAnonResp {
 impl MergeAnonResp {
   pub fn encode(&self) -> Vec<u8> {
     let mut out = encode_header(ObjectTag::ToolReport, IxVersion::CURRENT);
+    out.push(TOOL_REPORT_KIND_CATALOG);
     out.push(MSG_MERGE_ANON_RESP);
     put_addr32(&self.root, &mut out);
     TagN::put(0, 0, self.consts, &mut out);
@@ -382,7 +418,7 @@ impl MergeAnonResp {
   }
 
   pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-    let mut cur = check_header(bytes, ObjectTag::ToolReport, MSG_MERGE_ANON_RESP)?;
+    let mut cur = check_tool_report_header(bytes, MSG_MERGE_ANON_RESP)?;
     let resp = Self {
       root: get_addr32(&mut cur)?,
       consts: TagN::get(0, &mut cur)?.value,
@@ -411,7 +447,7 @@ mod tests {
       }],
     };
     let bytes = req.encode();
-    assert_eq!(&bytes[..5], &[0xE9, 0x04, 0x01, 0x00, MSG_CATALOG_ASSEMBLE_REQ]);
+    assert_eq!(&bytes[..5], &[0xE9, 0x04, 0x00, 0x06, MSG_CATALOG_ASSEMBLE_REQ]);
     assert_eq!(CatalogAssembleReq::decode(&bytes).unwrap(), req);
     let mut ext = bytes.clone();
     ext.push(0);
@@ -446,7 +482,14 @@ mod tests {
       is_chunked: false,
       proof_verified: false,
     };
-    assert_eq!(CatalogVerifyResp::decode(&ver.encode()).unwrap(), ver);
+    let vb = ver.encode();
+    assert_eq!(&vb[..6], &[0xE9, 0x0F, 0x00, 0x06, TOOL_REPORT_KIND_CATALOG, MSG_CATALOG_VERIFY_RESP]);
+    assert_eq!(CatalogVerifyResp::decode(&vb).unwrap(), ver);
+    for bad_kind in [0x00u8, 0x01, 0x03, 0x04, 0x4D, 0x52, 0xFF] {
+      let mut bad = vb.clone();
+      bad[4] = bad_kind;
+      assert!(CatalogVerifyResp::decode(&bad).is_err());
+    }
 
     let mreq = MergeAnonReq { pieces: vec!["x.ixe".into(), "y.ixe".into()] };
     assert_eq!(MergeAnonReq::decode(&mreq.encode()).unwrap(), mreq);
@@ -458,6 +501,13 @@ mod tests {
       bytes: 99,
       out: "m.ixe".into(),
     };
-    assert_eq!(MergeAnonResp::decode(&mresp.encode()).unwrap(), mresp);
+    let mb = mresp.encode();
+    assert_eq!(&mb[..6], &[0xE9, 0x0F, 0x00, 0x06, TOOL_REPORT_KIND_CATALOG, MSG_MERGE_ANON_RESP]);
+    assert_eq!(MergeAnonResp::decode(&mb).unwrap(), mresp);
+    for bad_kind in [0x00u8, 0x01, 0x03, 0x04, 0x4D, 0x52, 0xFF] {
+      let mut bad = mb.clone();
+      bad[4] = bad_kind;
+      assert!(MergeAnonResp::decode(&bad).is_err());
+    }
   }
 }

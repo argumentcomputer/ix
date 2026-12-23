@@ -127,9 +127,12 @@ def opaqueByValueRows : List (String × String) :=
 - `mixHash`, `String.hash`, and `System.Platform.getNumBits`, safe Lean `Init` opaques
   reached by `Std.HashSet` (e.g., `Ix.Kernel.evidenceLocal`). -/
 def dr4OpaqueByValuePins : List Nat :=
-  [ 0xc9871db17e796f967e4d675ad2530f0beab143c8a4a277e726494c6955eabe1f, -- String.Internal.append
-    0x20611cd4484cefd4bd83be6d6a592933f39e93173815c2d369ac13d54cfe5643, -- mixHash
-    0xdf7451bf3a9e80699913cc2b5eb3d44addbd7ed2a22e468bcd3513a21e070012, -- String.hash
+  [ 0xc9871db17e796f967e4d675ad2530f0beab143c8a4a277e726494c6955eabe1f, -- String.Internal.append (v4.34.1)
+    0xb22039bbf290cf94f4e556b4f5c5b4c3f3e4038b1620bf198ed972af93a7304a, -- String.Internal.append (v4.37.1)
+    0x20611cd4484cefd4bd83be6d6a592933f39e93173815c2d369ac13d54cfe5643, -- mixHash (v4.34.1)
+    0x716aa08e8979d86e2ccc776102829cd5e042db0af71e09beacbe4c1b6d64710b, -- mixHash (v4.37.1)
+    0xdf7451bf3a9e80699913cc2b5eb3d44addbd7ed2a22e468bcd3513a21e070012, -- String.hash (v4.34.1)
+    0xb3c02a5df202bf12ec14c66273d99d5f208966053305a20d8a6efae5a117271b, -- String.hash (v4.37.1)
     0xe8b0ce9336fdebfe436dc9ef0bf8141a137dce0533ef15d544295567fcae2054 ] -- System.Platform.getNumBits
 
 /-- `word-type`, `word-ctor`, `word-part` and `word` rows of `src-tables.tsv` (stage W1): kind,
@@ -361,6 +364,35 @@ def lazyPins : List (Nat × Nat) :=
     (0xce948c1b65e29bed8a29906edf2c590ba1437fdeb0f05c56a440f04bdf6b7389, 2) ] -- Bool.and
 
 #guard lazyRows.map (fun (_, hex, arity) => (addrNat (addr hex), arity)) == lazyPins
+
+/-- Companion Lean `v4.37.1` `lazy` rows whose content hashes drifted from `v4.34.1`.
+Kept separate from `lazyRows`/`lazyPins` so committed `v4.34.1` `src-tables.tsv` checks stay
+intact until Wave 5B's atomic refreeze. -/
+def lazyRowsV437 : List (String × String × Nat) :=
+  [ ("Decidable.byCases", "0ddd4bdcb234266204bb7a489dbf34c52d21eba3b3b7c2b5e389bdeb40fe8e86", 5),
+    ("Ordering.then", "61161f5793634266810f8e861297d15ccabbe8079c2e07e55f53a6bcd78f79d7", 2),
+    ("dite", "e373d2dbaf8e2acc4dafe88c97f6fc70d0d7aece54c17fdbfaa20135f7c5293d", 5),
+    ("instDecidableAnd", "d959a68ba30a352ac86fbd89b6b19ce3a115ded16f7af969cff37cf2db7f396d", 4),
+    ("instDecidableForall", "25990790fcaad188bd2dd23dabc7a9c22e065b408a0e3dd0f4eb09e9d9645366", 4),
+    ("instDecidableIte", "ed96c701835434ca0d78886938248f9c08e59ae6f2a853b4326540ea92e3cf47", 6),
+    ("instDecidableOr", "5a20f3acf5cb81888b5044ef7e0ccd1a65a786b404687d89c4ca30dcb90e5f09", 4),
+    ("ite", "62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0", 5) ]
+
+def lazyPinsV437 : List (Nat × Nat) :=
+  [ (0x0ddd4bdcb234266204bb7a489dbf34c52d21eba3b3b7c2b5e389bdeb40fe8e86, 5), -- Decidable.byCases
+    (0x61161f5793634266810f8e861297d15ccabbe8079c2e07e55f53a6bcd78f79d7, 2), -- Ordering.then
+    (0xe373d2dbaf8e2acc4dafe88c97f6fc70d0d7aece54c17fdbfaa20135f7c5293d, 5), -- dite
+    (0xd959a68ba30a352ac86fbd89b6b19ce3a115ded16f7af969cff37cf2db7f396d, 4), -- instDecidableAnd
+    (0x25990790fcaad188bd2dd23dabc7a9c22e065b408a0e3dd0f4eb09e9d9645366, 4), -- instDecidableForall
+    (0xed96c701835434ca0d78886938248f9c08e59ae6f2a853b4326540ea92e3cf47, 6), -- instDecidableIte
+    (0x5a20f3acf5cb81888b5044ef7e0ccd1a65a786b404687d89c4ca30dcb90e5f09, 4), -- instDecidableOr
+    (0x62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0, 5) ] -- ite
+
+#guard lazyRowsV437.map (fun (_, hex, arity) => (addrNat (addr hex), arity)) == lazyPinsV437
+
+/-- Union of `v4.34.1` and `v4.37.1` pinned `lazy` rows (disjoint 256-bit content hashes). -/
+def allLazyRows : List (String × String × Nat) := lazyRows ++ lazyRowsV437
+def allLazyPins : List (Nat × Nat) := lazyPins ++ lazyPinsV437
 #guard opaqueByValueRows.map (addrNat ∘ addr ∘ (·.2)) == Pins.fixed.opaqueByValue
 #guard stdAxiomRows.map (addrNat ∘ addr ∘ (·.2)) == Pins.fixed.stdAxioms
 /-- The word rows give exactly `Pins.fixed`'s word pins (and `Nat.le`'s, which ingress takes from

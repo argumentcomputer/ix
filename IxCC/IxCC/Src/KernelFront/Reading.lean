@@ -721,6 +721,9 @@ allowlist and the fixed-width words' constants, which no role names, at their
 fixed addresses. -/
 def pinsOfTable (t : Ix.Kernel.RoleTable) : Pins :=
   let pin := fun (r : Ix.Kernel.Role) => (t.addressOf? r).map addrNatK
+  let isV437 := pin .decidableIsTrue == Pins.v437.decIsTrue ||
+    pin .decidableIsFalse == Pins.v437.decIsFalse
+  let aux := if isV437 then Pins.v437 else Pins.fixed
   { nat := pin .nat, natZero := pin .natZero, natSucc := pin .natSucc, natRec := pin .natRec
     bool := pin .bool, boolTrue := pin .boolTrue, boolFalse := pin .boolFalse, eq := pin .eq
     decIsFalse := pin .decidableIsFalse, decIsTrue := pin .decidableIsTrue
@@ -728,12 +731,12 @@ def pinsOfTable (t : Ix.Kernel.RoleTable) : Pins :=
     stdAxioms := Pinned.stdAxiomRoles.filterMap fun (_, r) => pin r
     opaqueByValue := Pins.fixed.opaqueByValue
     natLe := pin .natLe
-    wordTypes := Pins.fixed.wordTypes, wordCtors := Pins.fixed.wordCtors
-    bitVecOfFin := Pins.fixed.bitVecOfFin, finMk := Pins.fixed.finMk
-    wordOps := Pins.fixed.wordOps
-    arrayMk := Pins.fixed.arrayMk, listNil := Pins.fixed.listNil
-    listCons := Pins.fixed.listCons, prodMk := Pins.fixed.prodMk
-    stringOfByteArray := Pins.fixed.stringOfByteArray, byteArrayMk := Pins.fixed.byteArrayMk }
+    wordTypes := aux.wordTypes, wordCtors := aux.wordCtors
+    bitVecOfFin := aux.bitVecOfFin, finMk := aux.finMk
+    wordOps := aux.wordOps
+    arrayMk := aux.arrayMk, listNil := aux.listNil
+    listCons := aux.listCons, prodMk := aux.prodMk
+    stringOfByteArray := aux.stringOfByteArray, byteArrayMk := aux.byteArrayMk }
 
 /-! ## Strict & structurally verified auxiliary pins (`S1-12`)
 

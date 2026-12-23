@@ -549,7 +549,7 @@ def groundCellsPlain (lib : Recheck.NatLib.Prepared) (art : CellsArtifact)
     pure abi
   else do
     let k' ← (IxCC.Correct.trapFreeKernel lib.input.env lib.input.program
-        IxCC.Correct.arrayLtRecord limits).mapError fun msg =>
+        (IxCC.Correct.arrayLtRecordFor lib.input.program) limits).mapError fun msg =>
       { stage := .cert, code := "ground.trapfree", message := msg }
     let abi ← (IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' art.src art.checked
         cert.base.relevance (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) sc
@@ -1017,7 +1017,7 @@ def groundCellsStdin (lib : Recheck.NatLib.Prepared) (art : CellsArtifact)
     (sc : SrcShape.Cert) (target : Ixon.Address) (limits : Ix.Kernel.Admission.Limits) :
     Except Err IxCC.Correct.Abi := do
   let k' ← (IxCC.Correct.trapFreeKernel lib.input.env lib.input.program
-      IxCC.Correct.arrayLtRecord limits).mapError fun msg =>
+      (IxCC.Correct.arrayLtRecordFor lib.input.program) limits).mapError fun msg =>
     { stage := .cert, code := "ground.trapfree", message := msg }
   let abi ← (IxCC.Correct.groundShapeCheckStdinATB lib.input.kernel k' art.src art.checked
       cert.base.relevance (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) ids sc

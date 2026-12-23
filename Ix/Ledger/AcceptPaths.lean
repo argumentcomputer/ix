@@ -94,6 +94,10 @@ inductive HypClass where
   | hostCompilerRuntime
   deriving BEq, DecidableEq, Repr, Inhabited
 
+instance : LawfulBEq HypClass where
+  eq_of_beq := by intro a b h; cases a <;> cases b <;> first | rfl | cases h
+  rfl := by intro a; cases a <;> rfl
+
 /-- Audit status of exit-0-on-failed-or-skipped-subcheck bugs identified in R20. -/
 inductive ExitZeroStatus where
   | notApplicable
@@ -155,7 +159,7 @@ def expectedIds : Array String :=
   (List.range 84).toArray.map fun i => s!"R{pad2 (i + 1)}"
 
 /-- Complete 84-accept-path ledger (`R01`–`R84`, synchronized with R20). -/
-def acceptPaths : Array AcceptPathEntry := #[
+@[expose] def acceptPaths : Array AcceptPathEntry := #[
   -- =========================================================================
   -- Section 3.1: `ix verify`, direct IXAIUR2 (`R01`–`R14`)
   -- =========================================================================
@@ -516,10 +520,10 @@ def acceptPaths : Array AcceptPathEntry := #[
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .pendingTracks
-      ["IxVM.Refinement.Endpoint.circuitComposed"]
+      ["Ix.Cert.Aggr.IxVMAAggregateSpec.acceptedAggrTree_singleRun_yields_kernel_model"]
       [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
       [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "IxVM-A aggregate verification stays in release (owner direction); Track A/W9 close aggregate soundness." },
+      "IxVM-A aggregate verification stays in release (owner direction); acceptedAggrTree_singleRun_yields_kernel_model composes AcceptedAggrTree with two-run circuitComposed (not unproved VerifyClaimSoundIn, which is a Prop definition false as stated in Ix/IxVM_A/Refinement/Statement.lean); Track A/W9 close aggregate soundness." },
   { id := "R40"
     group := .ixVerifyAggregate
     command := "ix dev verify --dynamic-claim C --dynamic-vk V --allow-dynamic-circuit ... P"
@@ -640,7 +644,7 @@ def acceptPaths : Array AcceptPathEntry := #[
   { id := "R56"
     group := .ixOther
     command := "ix compile F.lean [-o OUT] (and ix-compile)"
-    verdictSite := "Ix/Cli/CompileCmd.lean:runCompile"
+    verdictSite := "Ix/Cli/CompileCmd.lean:compileWith"
     disposition := .release
     theoremStatus := .pendingTracks
       ["Ix.Cert.ReaderStreamsTrace.compileCorrect"]
@@ -650,7 +654,7 @@ def acceptPaths : Array AcceptPathEntry := #[
   { id := "R57"
     group := .ixOther
     command := "ix compile --allow-partial F.lean -o OUT"
-    verdictSite := "Ix/Cli/CompileCmd.lean:runCompile"
+    verdictSite := "Ix/Cli/CompileCmd.lean:compileWith"
     disposition := .dev
     theoremStatus := .nonRelease "Partial compile dropping ungrounded constants; returns exitPartial (4) and JSON `ok: false, partial: true` when ungroundedCount > 0."
     exitZeroBug := .fixedInTrackB "Fixed `ix compile --allow-partial` to exit 4 (exitPartial), print PARTIAL to stderr, and set JSON `ok: false` when constants are dropped." },
@@ -828,7 +832,7 @@ def acceptPaths : Array AcceptPathEntry := #[
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1"]
       [.trackA_recursion, .trackC_offlineCerts]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .x86Model]
+      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .x86Model]
       "1-hop Mode 0x03 claim-binding EP1 ELFs pin outer VK, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C close inner extraction and offline key links." },
   { id := "R80"
     group := .ep1Elf
@@ -840,7 +844,7 @@ def acceptPaths : Array AcceptPathEntry := #[
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1"]
       [.trackA_recursion, .trackC_offlineCerts, .trackE_circuits]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .x86Model]
+      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .x86Model]
       "4-hop Mode 0x03 claim-binding EP1 ELFs pin terminal VK, hop 2/3 pins, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C/E close multi-hop links, offline key links, and L9/M1." },
   { id := "R81"
     group := .ep1Elf
@@ -937,6 +941,8 @@ def validateLedger : Except String LedgerSummary := do
           throw s!"{entry.id}: .proved release path cannot retain HypClass.proverInput"
         if hyps.contains .recursionAssumption then
           throw s!"{entry.id}: .proved release path cannot retain HypClass.recursionAssumption"
+        if hyps.contains .offlineFact then
+          throw s!"{entry.id}: .proved release path cannot retain HypClass.offlineFact"
         provedReleaseCount := provedReleaseCount + 1
       | .pendingTracks _ tracks _ note =>
         if tracks.isEmpty then
@@ -986,6 +992,39 @@ def validateLedger : Except String LedgerSummary := do
     fixedExitZeroCount
     pendingExitZeroCount
   }
+
+/-- Bool predicate ensuring no `.proved` ledger entry retains `.proverInput`,
+`.recursionAssumption`, or `.offlineFact`. -/
+@[expose] def noProvedForbiddenHyps : Bool :=
+  acceptPaths.all fun e =>
+    match e.theoremStatus with
+    | .proved _ hyps =>
+      !hyps.contains .proverInput &&
+      !hyps.contains .recursionAssumption &&
+      !hyps.contains .offlineFact
+    | _ => true
+
+#guard noProvedForbiddenHyps
+
+/-- Machine-checked invariant: zero `.proved` ledger rows retain `.offlineFact`
+(nor `.proverInput` or `.recursionAssumption`). -/
+theorem proved_rows_no_offlineFact :
+    ∀ e ∈ acceptPaths, ∀ thms hyps,
+      e.theoremStatus = .proved thms hyps →
+      .offlineFact ∉ hyps := by
+  have h : noProvedForbiddenHyps = true := by
+    unfold noProvedForbiddenHyps
+    rw [← Array.all_toList]
+    simp [acceptPaths]
+  intro e he thms hyps hst
+  have hall := Array.all_eq_true.mp h
+  obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp he
+  have hrow := hall i hi
+  simp only [hst, Bool.and_eq_true, Bool.not_eq_true'] at hrow
+  intro hmem
+  have : hyps.contains .offlineFact = true := List.contains_iff_mem.mpr hmem
+  rw [this] at hrow
+  cases hrow.2
 
 end Ix.Ledger.AcceptPaths
 

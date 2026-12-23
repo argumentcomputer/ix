@@ -441,7 +441,43 @@ instance : Inhabited LetMeta := ⟨{}⟩
 inductive Literal where
   | natVal (n : Nat)
   | strVal (s : String)
-  deriving DecidableEq, Repr, Inhabited, Hashable
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Full-limb hash of the remaining 64-bit GMP limbs of a `Nat` (never
+truncates to `n mod 2^64`). -/
+def Literal.hashNatLimbs (n : Nat) (acc : UInt64) : UInt64 :=
+  if _h : n = 0 then acc
+  else Literal.hashNatLimbs (n >>> 64) (mixHash acc (UInt64.ofNat n))
+termination_by n
+decreasing_by
+  rw [Nat.shiftRight_eq_div_pow]
+  exact Nat.div_lt_self (Nat.pos_of_ne_zero _h) (by decide)
+
+/-- Full-limb hash of a `Nat` literal: fast single-step for `n < 2^64`,
+mixing every 64-bit limb for arbitrary-precision values. -/
+@[inline] def Literal.hashNat (n : Nat) : UInt64 :=
+  let h0 := mixHash 1 (UInt64.ofNat n)
+  let hi := n >>> 64
+  if hi == 0 then h0 else Literal.hashNatLimbs hi h0
+
+/-- Full-limb structural hash of a `Literal`. -/
+@[inline] def Literal.hash : Literal → UInt64
+  | .natVal n => mixHash 3 (Literal.hashNat n)
+  | .strVal s => mixHash 5 (Hashable.hash s)
+
+instance : Hashable Literal := ⟨Literal.hash⟩
+
+instance : LawfulHashable Literal where
+  hash_eq a b h := by
+    have hab : a = b := eq_of_beq h
+    cases hab
+    rfl
+
+/-- Identity-first decidable equality on literals: short-circuits identical
+pointers in `O(1)` before invoking GMP `__gmpz_cmp`. -/
+@[inline] def Literal.ptrDec (a b : Literal) : Decidable (a = b) :=
+  withPtrEqDecEq (@withPtrEq Literal) (fun _ _ _ _ => rfl) a b
+    (fun _ => instDecidableEqLiteral a b)
 
 /-- Does the level mention a parameter (the official kernel's
 `level.has_param`)?  The specification of the `hasLP` bit of a
@@ -1334,8 +1370,9 @@ requirement"). -/
               r₃.map
     else .mk (isFalse (fun e => h (Expr.letE.inj e).2.2.2)) map
   | .lit l, .lit l' =>
-    .mk (if h : l = l' then isTrue (by subst h; rfl)
-         else isFalse (fun e => h (Expr.lit.inj e))) map
+    .mk (match Literal.ptrDec l l' with
+         | isTrue h => isTrue (by subst h; rfl)
+         | isFalse h => isFalse (fun e => h (Expr.lit.inj e))) map
   | .proj s i e, .proj s' i' e' =>
     if h : s == s' && i == i' then
       Squash.lift (enterBeq map e e' fun mp => beqGoX mp e e') fun r =>

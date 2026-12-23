@@ -397,6 +397,27 @@ lean_exe «check-tools-tests» where
 lean_exe «check-build-graph» where
   root := `IxCCTests.Scripts.CheckBuildGraph
 
+/- Standalone zero-Rust verifier executables (`IxCC.Verifiers.*`).
+Keeping them as standalone `lean_exe` targets keeps `IxCK` (imported by
+`IxCC.Verifiers.IxckVerifySelfHost`) outside the `IxCC` production library closure. -/
+lean_exe «verify-black-quartz» where
+  root := `IxCC.Verifiers.BlackQuartzMain
+
+lean_exe «verify-certifri-v7» where
+  root := `IxCC.Verifiers.CertiFriV7Main
+
+lean_exe «verify-exe-arg» where
+  root := `IxCC.Verifiers.ExeArgMain
+
+lean_exe «verify-ixck-self-host» where
+  root := `IxCC.Verifiers.IxckVerifyMain
+
+lean_exe «verify-ixon» where
+  root := `IxCC.Verifiers.IxonMain
+
+lean_exe «verify-recheck-self-host» where
+  root := `IxCC.Verifiers.RecheckMain
+
 /- Admission census over an Ixon v4 closure: first rejecting stage per constant. -/
 lean_exe census where
   root := `IxCCTests.Scripts.Census

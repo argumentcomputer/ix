@@ -5,7 +5,7 @@ import Ix.Cert.MultiStark.OuterZkSound
 /-!
 # Certified `F9 02` (`v7-128-zk`) Tag-Binding & Arithmetic HVZK Floor (`Ix.Cert.ProverV7Zk.Bridge`)
 
-Binds the canonical `F9 02 [0x01, 0x00]` header to
+Binds the canonical `F9 02 [0x00, 0x06]` header to
 `Ix.TagRegistry.ObjectTag.certifriV7_128Zk` (`SecurityLevel.qrom128HashOnly`), proves the
 arithmetic 512-bit salt union-bound floor (`nRo * unopened * 2^320 ≤ 2^512`), and bundles
 those lemmas with the existing `v6` `OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7`
@@ -30,18 +30,18 @@ open Ix.TagRegistry
 open Ix.Cert.MultiStark.OuterCompact
 open CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire CertiFri.P3.ZkKeyChecksSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed VerifyBytesZkKeyed CompactZkTransfer CertiFri.Exec.Stark
 
-/-- Canonical `F9 02 [0x01, 0x00]` header for `ObjectTag.certifriV7_128Zk`. -/
+/-- Canonical `F9 02 [0x00, 0x06]` header for `ObjectTag.certifriV7_128Zk`. -/
 def f902Header : ByteArray :=
-  ByteArray.mk #[0xF9, 0x02, 0x01, 0x00]
+  ByteArray.mk #[0xF9, 0x02, Ix.IxVersion.current.major, Ix.IxVersion.current.minor]
 
-/-- Return `true` iff `wire` begins with the 4-byte framing header `[0xF9, 0x02, 0x01, 0x00]`.
+/-- Return `true` iff `wire` begins with the 4-byte framing header `[0xF9, 0x02, 0x00, 0x06]`.
 Header framing check only — NOT a cryptographic proof verifier. -/
 def isCertifiedF902Header (wire : ByteArray) : Bool :=
   wire.size ≥ 4 &&
     wire[0]! == 0xF9 &&
     wire[1]! == 0x02 &&
-    wire[2]! == 0x01 &&
-    wire[3]! == 0x00
+    wire[2]! == Ix.IxVersion.current.major &&
+    wire[3]! == Ix.IxVersion.current.minor
 
 /-- Exact salt width in bytes (`64 B = 512` bits) for `v7-128-zk` leaf commitments. -/
 def zkSaltBytes : Nat := 64

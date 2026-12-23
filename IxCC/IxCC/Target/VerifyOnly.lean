@@ -592,13 +592,15 @@ theorem admitClosure_rejects_violation {target : VerifyOnlyTarget} {env : Closur
   | error e =>
     exact ⟨e, rfl, admitClosure_error_code hres⟩
 
-/-! ## Unified `BinaryCert` (`E9 09` `[0x01, 0x00]`) + `X86.Ct` + `VerifyOnly` Gate -/
+/-! ## Unified `E9 09` `[0x00, 0x06]` `B2M16` `Recheck` + `X86.Ct` + `VerifyOnly` Gate -/
 
-/-- Validate an encoded `E9 09` `[0x01, 0x00]` binary certificate stream end-to-end:
-1. Decodes & verifies framing, magic `E9 09`, version `[0x01, 0x00]`, checksum,
-   per-record framing, and metadata consistency (`BinaryCert.decodeBinaryCert`).
-2. Checks `X86.Ct.checkInvariants` for every `ctVerified = true` function record
-   (`BinaryCert.validateBinaryCertCt`), failing closed on missing or invalid attestations.
+/-- Validate an encoded unified `E9 09` `[0x00, 0x06]` `B2M16` `PayloadKind.recheckCert`
+stream end-to-end:
+1. Decodes & verifies the 77-byte `E9 09 [0x00, 0x06] [0x01] [len] [B2M16]` header,
+   body digest, `FpContract`, and rejects non-`0x01` discriminators (`decodeUnifiedV1`).
+2. Decodes & verifies the inner `Recheck` `BinaryCert` body, metadata consistency,
+   and `X86.Ct.checkInvariants` for every `ctVerified = true` function record
+   (`decodeRecheckBodyCheckedV1`), rejecting any envelope/body `ctVerified` mismatch.
 3. Whenever `bc.targetClass = .verifyOnly` OR `verifyOnly? = some (target, env, roots)`:
    - requires closure metadata `verifyOnly? = some (target, env, roots)` (fail-closed),
    - rejects any `ctVerified = true` header or function record with `wasm.verify_only_violation`,
@@ -608,7 +610,7 @@ def admitBinaryCert (bytes : ByteArray)
     (ctArtifacts : List IxCC.Recheck.BinaryCert.CtArtifact := [])
     (verifyOnly? : Option (VerifyOnlyTarget × ClosureEnv × List Nat) := none) :
     Except String (IxCC.Recheck.BinaryCert.BinaryCert × Option ClosureCert) := do
-  let bc ← IxCC.Recheck.BinaryCert.decodeBinaryCertChecked bytes ctArtifacts
+  let (_, bc) ← IxCC.Recheck.BinaryCert.decodeUnifiedRecheckCheckedV1 bytes ctArtifacts
   match bc.targetClass, verifyOnly? with
   | .verifyOnly, none =>
     .error s!"{violationErrorCode}: verify-only certificate requires closure metadata for admission"
@@ -623,52 +625,76 @@ def admitBinaryCert (bytes : ByteArray)
       | .ok cert => .ok (bc, some cert)
 
 /-- **Soundness of `admitBinaryCert` on verify-only targets**: acceptance guarantees
-valid `E9 09` `[0x01, 0x00]` decoding, zero `ctVerified` flags, an admitted `ClosureCert`,
-and `DeclPolicyOk` for every transitively reachable declaration from `roots`. -/
+valid unified `E9 09` `[0x00, 0x06]` `0x01` decoding, matching inner `Recheck` body
+decoding, zero `ctVerified` flags, an admitted `ClosureCert`, and `DeclPolicyOk` for
+every transitively reachable declaration from `roots`. -/
 theorem admitBinaryCert_verifyOnly_sound {bytes : ByteArray}
     {arts : List IxCC.Recheck.BinaryCert.CtArtifact}
     {target : VerifyOnlyTarget} {env : ClosureEnv} {roots : List Nat}
     {bc : IxCC.Recheck.BinaryCert.BinaryCert} {cert? : Option ClosureCert}
     (hok : admitBinaryCert bytes arts (some (target, env, roots)) = .ok (bc, cert?)) :
-    IxCC.Recheck.BinaryCert.decodeBinaryCert bytes = .ok bc ∧
+    (∃ u, IxCC.Recheck.BinaryCert.decodeUnifiedV1 bytes = .ok u ∧
+      u.kind = .recheckCert ∧
+      u.payload.ctVerified = bc.ctVerified ∧
+      IxCC.Recheck.BinaryCert.decodeRecheckBodyV1 u.payload.innerPayload = .ok bc) ∧
     bc.ctVerified = false ∧
     (∀ r ∈ bc.functions, r.ctVerified = false) ∧
     (∃ cert, cert? = some cert ∧ admitClosure target env roots = .ok cert) ∧
     (∀ d, Reachable env roots d → DeclPolicyOk env d) := by
-  unfold admitBinaryCert IxCC.Recheck.BinaryCert.decodeBinaryCertChecked at hok
+  unfold admitBinaryCert IxCC.Recheck.BinaryCert.decodeUnifiedRecheckCheckedV1
+    IxCC.Recheck.BinaryCert.decodeRecheckBodyCheckedV1 at hok
   simp only [bind, Except.bind] at hok
-  cases hdec : IxCC.Recheck.BinaryCert.decodeBinaryCert bytes with
+  cases hdec : IxCC.Recheck.BinaryCert.decodeUnifiedV1 bytes with
   | error e => simp [hdec] at hok
-  | ok bc' =>
+  | ok u =>
     simp only [hdec] at hok
-    cases hct : IxCC.Recheck.BinaryCert.validateBinaryCertCt bc' arts with
-    | error e => simp [hct] at hok
-    | ok _ =>
-      simp only [hct] at hok
-      have hgate : (bc'.ctVerified || bc'.functions.any (·.ctVerified)) = false ∧
-          ∃ cert, cert? = some cert ∧ bc' = bc ∧ admitClosure target env roots = .ok cert := by
-        have hstep : (if (bc'.ctVerified || bc'.functions.any (·.ctVerified)) = true then
-              Except.error s!"{violationErrorCode}: verify-only target {target.toString} cannot carry constant-time attested secret functions"
-            else
-              match admitClosure target env roots with
-              | .error e => .error s!"{e.code}: {e.message}"
-              | .ok cert => .ok (bc', some cert)) = .ok (bc, cert?) := by
-          cases bc'.targetClass <;> exact hok
-        by_cases hflag : (bc'.ctVerified || bc'.functions.any (·.ctVerified)) = true
-        · simp [hflag] at hstep
-        · simp only [hflag, Bool.false_eq_true, ↓reduceIte] at hstep
-          cases hadm : admitClosure target env roots with
-          | error e => simp [hadm] at hstep
-          | ok cert =>
-            simp only [hadm, Except.ok.injEq, Prod.mk.injEq] at hstep
-            exact ⟨by simpa using hflag, cert, hstep.2.symm, hstep.1, rfl⟩
-      rcases hgate with ⟨hflag, cert, hcertEq, hbcEq, hadm⟩
-      subst hbcEq
-      simp only [Bool.or_eq_false_iff, List.any_eq_false] at hflag
-      refine ⟨rfl, hflag.1, ?_, ⟨cert, hcertEq, hadm⟩, admitClosure_sound hadm⟩
-      intro r hr
-      have := hflag.2 r hr
-      cases hrc : r.ctVerified <;> simp [hrc] at this ⊢
+    by_cases hkind : (u.kind != .recheckCert) = true
+    · simp [hkind] at hok
+    · simp only [hkind, Bool.false_eq_true, ↓reduceIte] at hok
+      have hkindEq : u.kind = .recheckCert := by
+        cases hk : u.kind with
+        | recheckCert => rfl
+        | transparentPqArg => rw [hk] at hkind; exact absurd rfl hkind
+        | zkPqArg => rw [hk] at hkind; exact absurd rfl hkind
+      cases hbody : IxCC.Recheck.BinaryCert.decodeRecheckBodyV1 u.payload.innerPayload with
+      | error e => simp [hbody] at hok
+      | ok bc' =>
+        simp only [hbody] at hok
+        cases hct : IxCC.Recheck.BinaryCert.validateBinaryCertCt bc' arts with
+        | error e => simp [hct] at hok
+        | ok _ =>
+          simp only [hct] at hok
+          by_cases hctEq : (u.payload.ctVerified != bc'.ctVerified) = true
+          · simp [hctEq] at hok
+          · simp only [hctEq, Bool.false_eq_true, ↓reduceIte] at hok
+            have hctMatch : u.payload.ctVerified = bc'.ctVerified := by
+              cases ha : u.payload.ctVerified <;> cases hb : bc'.ctVerified <;>
+                first | rfl | (rw [ha, hb] at hctEq; exact absurd rfl hctEq)
+            have hgate : (bc'.ctVerified || bc'.functions.any (·.ctVerified)) = false ∧
+                ∃ cert, cert? = some cert ∧ bc' = bc ∧ admitClosure target env roots = .ok cert := by
+              have hstep : (if (bc'.ctVerified || bc'.functions.any (·.ctVerified)) = true then
+                    Except.error s!"{violationErrorCode}: verify-only target {target.toString} cannot carry constant-time attested secret functions"
+                  else
+                    match admitClosure target env roots with
+                    | .error e => .error s!"{e.code}: {e.message}"
+                    | .ok cert => .ok (bc', some cert)) = .ok (bc, cert?) := by
+                cases bc'.targetClass <;> exact hok
+              by_cases hflag : (bc'.ctVerified || bc'.functions.any (·.ctVerified)) = true
+              · simp [hflag] at hstep
+              · simp only [hflag, Bool.false_eq_true, ↓reduceIte] at hstep
+                cases hadm : admitClosure target env roots with
+                | error e => simp [hadm] at hstep
+                | ok cert =>
+                  simp only [hadm, Except.ok.injEq, Prod.mk.injEq] at hstep
+                  exact ⟨by simpa using hflag, cert, hstep.2.symm, hstep.1, rfl⟩
+            rcases hgate with ⟨hflag, cert, hcertEq, hbcEq, hadm⟩
+            subst hbcEq
+            simp only [Bool.or_eq_false_iff, List.any_eq_false] at hflag
+            refine ⟨⟨u, rfl, hkindEq, hctMatch, hbody⟩, hflag.1, ?_, ⟨cert, hcertEq, hadm⟩,
+              admitClosure_sound hadm⟩
+            intro r hr
+            have := hflag.2 r hr
+            cases hrc : r.ctVerified <;> simp [hrc] at this ⊢
 
 /-- **Fail-closed rejection of secret-bearing closures via `admitBinaryCert`.** -/
 theorem admitBinaryCert_rejects_secret_closure {bytes : ByteArray}
@@ -684,46 +710,78 @@ theorem admitBinaryCert_rejects_secret_closure {bytes : ByteArray}
 /-- **Fail-closed rejection when a `verifyOnly` certificate lacks closure metadata.** -/
 theorem admitBinaryCert_verifyOnly_requires_closure {bytes : ByteArray}
     {arts : List IxCC.Recheck.BinaryCert.CtArtifact}
+    {u : IxCC.Recheck.BinaryCert.UnifiedBinaryCertV1}
     {bc : IxCC.Recheck.BinaryCert.BinaryCert}
-    (hdec : IxCC.Recheck.BinaryCert.decodeBinaryCert bytes = .ok bc)
+    (hdec : IxCC.Recheck.BinaryCert.decodeUnifiedV1 bytes = .ok u)
+    (hbody : IxCC.Recheck.BinaryCert.decodeRecheckBodyV1 u.payload.innerPayload = .ok bc)
     (htc : bc.targetClass = .verifyOnly) :
     ∃ msg : String, admitBinaryCert bytes arts none = .error msg := by
-  unfold admitBinaryCert IxCC.Recheck.BinaryCert.decodeBinaryCertChecked
+  unfold admitBinaryCert IxCC.Recheck.BinaryCert.decodeUnifiedRecheckCheckedV1
+    IxCC.Recheck.BinaryCert.decodeRecheckBodyCheckedV1
   simp only [bind, Except.bind, hdec]
-  cases hct : IxCC.Recheck.BinaryCert.validateBinaryCertCt bc arts with
-  | error e => exact ⟨e, rfl⟩
-  | ok _ =>
-    simp only [htc]
-    exact ⟨_, rfl⟩
+  by_cases hkind : (u.kind != .recheckCert) = true
+  · simp [hkind]
+  · simp only [hkind, Bool.false_eq_true, ↓reduceIte, hbody]
+    cases hct : IxCC.Recheck.BinaryCert.validateBinaryCertCt bc arts with
+    | error e => exact ⟨e, rfl⟩
+    | ok _ =>
+      by_cases hctEq : (u.payload.ctVerified != bc.ctVerified) = true
+      · simp [hctEq]
+      · simp only [hctEq, Bool.false_eq_true, ↓reduceIte, htc]
+        exact ⟨_, rfl⟩
 
 /-- **Soundness of `admitBinaryCert` on native targets**: acceptance guarantees
-`bc.targetClass = .native`, valid `E9 09` `[0x01, 0x00]` decoding, and
+`bc.targetClass = .native`, valid unified `E9 09` `[0x00, 0x06]` `0x01` decoding,
+matching `ctVerified` flag and inner `Recheck` body decoding, and
 `X86.Ct.checkInvariants = true` for every `ctVerified = true` function record. -/
 theorem admitBinaryCert_native_ct_sound {bytes : ByteArray}
     {arts : List IxCC.Recheck.BinaryCert.CtArtifact}
     {bc : IxCC.Recheck.BinaryCert.BinaryCert} {cert? : Option ClosureCert}
     (hok : admitBinaryCert bytes arts none = .ok (bc, cert?)) :
-    IxCC.Recheck.BinaryCert.decodeBinaryCert bytes = .ok bc ∧
+    (∃ u, IxCC.Recheck.BinaryCert.decodeUnifiedV1 bytes = .ok u ∧
+      u.kind = .recheckCert ∧
+      u.payload.ctVerified = bc.ctVerified ∧
+      IxCC.Recheck.BinaryCert.decodeRecheckBodyV1 u.payload.innerPayload = .ok bc) ∧
     bc.targetClass = .native ∧
     cert? = none ∧
     (∀ r ∈ bc.functions, r.ctVerified = true →
       ∃ art ∈ arts, art.funId = r.funId ∧
         IxCC.X86.Ct.checkInvariants art.text art.textBase art.entryOff art.policy art.invariants = true) := by
-  unfold admitBinaryCert IxCC.Recheck.BinaryCert.decodeBinaryCertChecked at hok
+  unfold admitBinaryCert IxCC.Recheck.BinaryCert.decodeUnifiedRecheckCheckedV1
+    IxCC.Recheck.BinaryCert.decodeRecheckBodyCheckedV1 at hok
   simp only [bind, Except.bind] at hok
-  cases hdec : IxCC.Recheck.BinaryCert.decodeBinaryCert bytes with
+  cases hdec : IxCC.Recheck.BinaryCert.decodeUnifiedV1 bytes with
   | error e => simp [hdec] at hok
-  | ok bc' =>
+  | ok u =>
     simp only [hdec] at hok
-    cases hct : IxCC.Recheck.BinaryCert.validateBinaryCertCt bc' arts with
-    | error e => simp [hct] at hok
-    | ok _ =>
-      simp only [hct] at hok
-      cases htc : bc'.targetClass with
-      | verifyOnly => simp [htc] at hok
-      | native =>
-        simp only [htc, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, rfl⟩
-        exact ⟨rfl, htc, rfl, IxCC.Recheck.BinaryCert.validateBinaryCertCt_ok_implies_ct hct⟩
+    by_cases hkind : (u.kind != .recheckCert) = true
+    · simp [hkind] at hok
+    · simp only [hkind, Bool.false_eq_true, ↓reduceIte] at hok
+      have hkindEq : u.kind = .recheckCert := by
+        cases hk : u.kind with
+        | recheckCert => rfl
+        | transparentPqArg => rw [hk] at hkind; exact absurd rfl hkind
+        | zkPqArg => rw [hk] at hkind; exact absurd rfl hkind
+      cases hbody : IxCC.Recheck.BinaryCert.decodeRecheckBodyV1 u.payload.innerPayload with
+      | error e => simp [hbody] at hok
+      | ok bc' =>
+        simp only [hbody] at hok
+        cases hct : IxCC.Recheck.BinaryCert.validateBinaryCertCt bc' arts with
+        | error e => simp [hct] at hok
+        | ok _ =>
+          simp only [hct] at hok
+          by_cases hctEq : (u.payload.ctVerified != bc'.ctVerified) = true
+          · simp [hctEq] at hok
+          · simp only [hctEq, Bool.false_eq_true, ↓reduceIte] at hok
+            have hctMatch : u.payload.ctVerified = bc'.ctVerified := by
+              cases ha : u.payload.ctVerified <;> cases hb : bc'.ctVerified <;>
+                first | rfl | (rw [ha, hb] at hctEq; exact absurd rfl hctEq)
+            cases htc : bc'.targetClass with
+            | verifyOnly => simp [htc] at hok
+            | native =>
+              simp only [htc, Except.ok.injEq, Prod.mk.injEq] at hok
+              rcases hok with ⟨rfl, rfl⟩
+              exact ⟨⟨u, rfl, hkindEq, hctMatch, hbody⟩, htc, rfl,
+                IxCC.Recheck.BinaryCert.validateBinaryCertCt_ok_implies_ct hct⟩
 
 end IxCC.Target.VerifyOnly

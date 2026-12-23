@@ -10,7 +10,7 @@ public import LSpec
 /-!
   Cross-workspace wire parity checks (`Tests/Ix/BinaryCertParity.lean`):
   verifies that root `Ix.Address.B2M16`, `Ixon.CommV1`, and `Ix.ClaimV1`
-  (`#[0xE8, 0x05, 0x01, 0x00, 0x07]`) match the standalone `IxCC.Crypto.B2M16`
+  (`#[0xE8, 0x05, 0x00, 0x06, 0x07]`) match the standalone `IxCC.Crypto.B2M16`
   and `IxCC.CompileClaimV1` wire specifications bit-for-bit.
 -/
 
@@ -23,7 +23,7 @@ open LSpec LSpec.Prop
 /-- Exact `Ix.ClaimV1` wire encoding for a `compile` claim (200 B unbound, 264 B role-bound
 when `abiArity < 128`), matching `IxCC.CompileClaimV1.toClaimBytes`. -/
 def expectedCompileV1Header : ByteArray :=
-  ByteArray.mk #[0xE8, 0x05, 0x01, 0x00, 0x07]
+  ByteArray.mk #[0xE8, 0x05, 0x00, 0x06, 0x07]
 
 public def checkCompileClaimV1Wire : IO Unit := do
   let env := AddressV1.b2m16Pure "ixcc-env".toUTF8
@@ -59,7 +59,7 @@ public def checkCompileClaimV1Wire : IO Unit := do
     throw (IO.userError "BinaryCertParity: CommV1 128 B commit mismatch")
 
 public def suite : LSpec.Spec := do
-  itBool "CompileClaimV1 header E8 05 01 00 07 and sizes (200 B / 266 B @ arity 16512)"
+  itBool "CompileClaimV1 header E8 05 00 06 07 and sizes (200 B / 266 B @ arity 16512)"
     (let env := AddressV1.b2m16Pure "p-env".toUTF8
      let role := AddressV1.b2m16Pure "p-role".toUTF8
      let tgt := AddressV1.b2m16Pure "p-tgt".toUTF8

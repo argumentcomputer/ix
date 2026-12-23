@@ -27,7 +27,7 @@ Blake3 native backend. The full audit above includes the same scans against the 
 [--gmp-version V] [--repository-root DIR] [--flake-lock FILE] [--emit-ixon PATH]
 [--hw-cases N]` updates the ledger's mechanical pins (preserving JSON key order),
 syncs `lean-seed-runtime` from `lean-toolchain`, deterministically regenerates
-`docs/trusted-extern-ledger.md`, optionally emits a canonical `IxON` `E9 12 01 00`
+`docs/trusted-extern-ledger.md`, optionally emits a canonical `IxON` `E9 12 00 06`
 `ArtifactPin` digest to `PATH`, and re-runs the full fail-closed `audit`. -/
 def main (args : List String) : IO UInt32 := cli "trusted-extern check failed" do
   if args.head? == some "--linked" then

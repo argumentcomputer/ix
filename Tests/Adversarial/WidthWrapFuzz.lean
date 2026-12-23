@@ -12,7 +12,7 @@ Executes `>= 10,000,000` (`10^7`) deterministic SplitMix64 + boundary checks acr
 - Little-endian `u16`/`u32`/`u64` and `TagN(0/2/4)` canonical encoding/decoding
   round-trips and overflow / non-canonical rung rejection.
 
-Emits a canonical `IxON` `E9 0F 01 00` (`VerifyReport`) `.ixon` envelope via
+Emits a canonical `IxON` `E9 0F 00 06` (`VerifyReport`) `.ixon` envelope via
 `Ix.Diagnostics.VerifyReport.encode` (zero JSON).
 
 Usage:
@@ -273,13 +273,16 @@ def checkHeaderEdges : Nat × Nat := Id.run do
   for b in #[0x00, 0x04, 0xB0, 0xC0, 0xD0, 0xE0, 0xEC, 0xF6] do
     if (Ix.TagRegistry.peekHeader ⟨#[b]⟩).isOk then bad := bad + 1 else ok := ok + 1
   for sub in #[0x00, 0x09, 0x0F, 0x10, 0x12] do
-    -- Valid v1.0 header
-    if (Ix.TagRegistry.peekHeader ⟨#[0xE9, sub, 0x01, 0x00]⟩).isOk then ok := ok + 1 else bad := bad + 1
+    -- Valid 0.6.0 header
+    if (Ix.TagRegistry.peekHeader ⟨#[0xE9, sub, 0x00, 0x06]⟩).isOk then ok := ok + 1 else bad := bad + 1
     -- Truncated header
-    if (Ix.TagRegistry.peekHeader ⟨#[0xE9, sub, 0x01]⟩).isOk then bad := bad + 1 else ok := ok + 1
+    if (Ix.TagRegistry.peekHeader ⟨#[0xE9, sub, 0x00]⟩).isOk then bad := bad + 1 else ok := ok + 1
     -- Unsupported major versions
-    for maj in #[0x00, 0x02, 0x04, 0xFF] do
-      if (Ix.TagRegistry.peekHeader ⟨#[0xE9, sub, maj, 0x00]⟩).isOk then bad := bad + 1 else ok := ok + 1
+    for maj in #[0x01, 0x02, 0x04, 0xFF] do
+      if (Ix.TagRegistry.peekHeader ⟨#[0xE9, sub, maj, 0x06]⟩).isOk then bad := bad + 1 else ok := ok + 1
+    -- Unsupported 0.x minor versions
+    for min in #[0x00, 0x05, 0x07] do
+      if (Ix.TagRegistry.peekHeader ⟨#[0xE9, sub, 0x00, min]⟩).isOk then bad := bad + 1 else ok := ok + 1
   return (ok, bad)
 
 /-- Run the complete edge + SplitMix64 width-wrap smoke fuzz suite (`>= totalTarget` checks). -/

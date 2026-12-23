@@ -505,46 +505,64 @@ theorem memoEI_annotate_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).annotate d i =
-    memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+    memoAnnotI (mkFEnv env)
       (fun d e => annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e)
       d i from rfl] at hr
-  simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind] at hr
-  cases hl : s₀.annotC[i]? with
-  | some j =>
-    rw [hl] at hr
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-    obtain ⟨F, hall⟩ := hs.annotC i _ hl
-    have hrun := hall d hw.to_wscopedB
-    exact ⟨hs, j,
-      ⟨rfl, annotateCore_WScoped F _ hrun hw⟩, F, hrun⟩
-  | none =>
-    rw [hl] at hr
-    try dsimp only at hr
-    try simp only [StateT.bind] at hr
-    cases hb : annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀
-        with
-    | error err =>
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind] at hr
-      exact nomatch hr
-    | ok pr =>
-      obtain ⟨r, s₁⟩ := pr
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind, modify, modifyGet,
-        MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-        Except.pure, Except.ok.injEq] at hr
+  have hmem :
+      (match i with | .bvar _ | .sort _ | .const .. | .lit _ => True | _ => False) ∨
+      memoAnnotI (mkFEnv env)
+        (fun d e => annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i =
+      memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+        (fun d e => annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i := by
+    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
+  rcases hmem with hatom | hmemo
+  · have hr' : annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀ = .ok (v', s') := by
+      cases i with
+      | bvar _ | sort _ | const _ _ => exact hr
+      | lit l => cases l <;> exact hr
+      | fvar _ _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+    obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
+    rw [annotateBody_atF] at hF
+    rw [← annotateCore_succ] at hF
+    exact ⟨hs₁, v', ⟨rfl, hwv⟩, F + 1, hF⟩
+  · rw [hmemo] at hr
+    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind] at hr
+    cases hl : s₀.annotC[i]? with
+    | some j =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
-      rw [annotateBody_atF] at hF
-      rw [← annotateCore_succ] at hF
-      have hins := hs₁.insertAnnotC
-        ⟨F + 1, fun d' hd' => by
-          rw [annotateCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-          exact hF⟩
-      exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+      obtain ⟨F, hall⟩ := hs.annotC i _ hl
+      have hrun := hall d hw.to_wscopedB
+      exact ⟨hs, j,
+        ⟨rfl, annotateCore_WScoped F _ hrun hw⟩, F, hrun⟩
+    | none =>
+      rw [hl] at hr
+      try dsimp only at hr
+      try simp only [StateT.bind] at hr
+      cases hb : annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀
+          with
+      | error err =>
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind] at hr
+        exact nomatch hr
+      | ok pr =>
+        obtain ⟨r, s₁⟩ := pr
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+          Except.pure, Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
+        rw [annotateBody_atF] at hF
+        rw [← annotateCore_succ] at hF
+        have hins := hs₁.insertAnnotC
+          ⟨F + 1, fun d' hd' => by
+            rw [annotateCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+            exact hF⟩
+        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 theorem memoBI_defeq_sim (henv : EnvWF env)
     (hbody : ∀ {s₀ : CState md} {d : Nat} {i j : Expr md} {a b : Expr md},

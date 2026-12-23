@@ -100,14 +100,17 @@ def decOtherOk : Bool :=
     [I.known.boolFalse, I.known.boolTrue, I.known.natZero, I.known.natSucc].all fun d =>
       I.otherInd c d
 
-/-- An optional pinned constructor is a constructor at index `i`. -/
-def ctorIdxOk (c : Option CId) (i : Nat) : Bool :=
+/-- An optional pinned `Decidable.isFalse`/`isTrue` is either a constructor at
+index `i` (Lean ≤ 4.36) or a safe definition wrapper (Lean ≥ 4.37, where
+`Decidable` is a structure wrapping `Bool`). -/
+def decPinOk (c : Option CId) (i : Nat) : Bool :=
   match c with
   | none => true
   | some c =>
-    match I.ctorInfo? c with
-    | some (_, j, _, _) => j == i
-    | none => false
+    match I.decl? c with
+    | some (.ctor _ _ _ j _ _ _) => j == i
+    | some (.defn .defn .safe _ _ _) => true
+    | _ => false
 
 /-- Decide `Erase.Proof.ProgWF`. -/
 def progWF : Bool :=
@@ -116,7 +119,7 @@ def progWF : Bool :=
     | some d => I.declWF c d
     | none => true) &&
   I.natPinsOk && I.zeroPinOk && I.succPinOk && I.boolPinsOk && I.decOtherOk &&
-  I.ctorIdxOk I.known.decIsFalse 0 && I.ctorIdxOk I.known.decIsTrue 1
+  I.decPinOk I.known.decIsFalse 0 && I.decPinOk I.known.decIsTrue 1
 
 end Input
 

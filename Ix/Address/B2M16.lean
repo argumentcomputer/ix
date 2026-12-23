@@ -8,10 +8,10 @@
   - `IxB2mLeaf` `salt[0..16]`: `idx_u64_le || len_u32_le || is_root_u32_le`.
   - `IxB2mNode` `salt[0..16]`: `is_root_u32_le || 0u96`.
   - Pre-order outboard (`E9 08`):
-      `[0xE9, 0x08, 0x01, 0x00] || byte_len:u64_le || (N - 1) * (left_cv[64] || right_cv[64])`
+      `[0xE9, 0x08, 0x00, 0x06] || byte_len:u64_le || (N - 1) * (left_cv[64] || right_cv[64])`
     overhead `0.78125%` (+ 12-byte header).
   - Chunk-by-chunk verification rejects header/version mismatches (`0xFF.*`,
-    non-`0x01`), length/outboard mismatches, trailing bytes, and any 1-bit flip
+    non-`IxVersion.current`), length/outboard mismatches, trailing bytes, and any 1-bit flip
     in data, leaf salt, parent pair, or root.
 -/
 
@@ -32,7 +32,7 @@ open Ix.Crypto.Blake2b512
 /-- Leaf chunk size in bytes (16 KiB). -/
 def chunkSize : Nat := 16384
 
-/-- Byte length of an `E9 08` outboard header (`[0xE9, 0x08, 0x01, 0x00] || byte_len:u64_le`). -/
+/-- Byte length of an `E9 08` outboard header (`[0xE9, 0x08, 0x00, 0x06] || byte_len:u64_le`). -/
 def outboardHeaderSize : Nat := 12
 
 /-- Byte length of one `(left_cv[64], right_cv[64])` internal node pair. -/

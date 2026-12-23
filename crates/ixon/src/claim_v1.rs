@@ -1,9 +1,10 @@
-//! `Ix 1.0` claim wire format (`[tag: TagN(4)] [0x01, 0x00] [validator: TagN(0)]`).
+//! `Ix 0.6.0` claim wire format (`[tag: TagN(4)] [0x00, 0x06] [validator: TagN(0)]`).
 //!
 //! Mirrors `Ix/Claim.lean` (`ClaimV1`) and `Ix.TagRegistry` (`E3..E7`, `E8 00`,
 //! `E8 02`, `E8 05`, `E8 0B`):
-//! - Scope header is `[major, minor]` (`IxVersion`, rejecting `0xFF.*` and
-//!   non-`0x01` majors including legacy `0x04`) followed by `validator` encoded
+//! - Scope header is `[major, minor]` (`IxVersion`, rejecting `0xFF.*`,
+//!   unsupported majors including `0x01` and legacy `0x04`, and `0.x` minor
+//!   mismatches) followed by `validator` encoded
 //!   as `TagN(0)` (rejecting retired/reserved IDs `1, 2, 6, 8, 9` and `>= 18`;
 //!   ID `7`, `VALIDATOR_COMPILE_V2`, is accepted only on `VARIANT_COMPILE_CLAIM`).
 //! - Every content address inside a `ClaimV1` payload is a 64-byte `B2M16`
@@ -656,9 +657,10 @@ pub fn put_scope_v1(ver: IxVersion, validator: u8, buf: &mut Vec<u8>) {
   TagN::put(0, 0, u64::from(validator), buf);
 }
 
-/// Read and strictly validate the `Ix 1.0` claim scope:
+/// Read and strictly validate the `Ix 0.6.0` claim scope:
 /// `[major, minor] [validator: TagN(0)]`. Rejects `0xFF.*` dev versions,
-/// non-`0x01` majors (including legacy `0x04`), retired/reserved validators,
+/// unsupported majors (including `0x01` and legacy `0x04`), `0.x` minor
+/// mismatches, retired/reserved validators,
 /// and validators invalid for `variant`.
 pub fn get_scope_v1(
   variant: u64,
@@ -783,7 +785,7 @@ impl ClaimV1 {
     }
   }
 
-  /// Serialize as canonical `Ix 1.0` (`[tag][0x01, 0x00][validator: TagN(0)][payload]`).
+  /// Serialize as canonical `Ix 0.6.0` (`[tag][0x00, 0x06][validator: TagN(0)][payload]`).
   pub fn put_v1(&self, buf: &mut Vec<u8>) {
     self.put_with_version(IxVersion::CURRENT, buf);
   }
@@ -951,13 +953,13 @@ mod tests {
 
     for c in &cases {
       let bytes = c.to_bytes_v1();
-      let decoded = ClaimV1::from_bytes_v1(&bytes, Some(0)).unwrap();
+      let decoded = ClaimV1::from_bytes_v1(&bytes, Some(IxVersion::MINOR_CURRENT)).unwrap();
       assert_eq!(&decoded, c);
-      // Verify exact `[tag][0x01, 0x00][validator: TagN(0)]` header.
+      // Verify exact `[tag][0x00, 0x06][validator: TagN(0)]` header.
       let mut cur = bytes.as_slice();
       let tag = TagN::get(4, &mut cur).unwrap();
       assert_eq!(tag.flag, 0xE);
-      assert_eq!(&cur[..2], &[0x01, 0x00]);
+      assert_eq!(&cur[..2], &[0x00, 0x06]);
       assert_eq!(cur[2], c.validator());
       // Trailing byte rejected.
       let mut ext = bytes.clone();
@@ -970,12 +972,24 @@ mod tests {
   fn rejects_legacy_v05_dev_version_and_retired_validators() {
     let c = ClaimV1::Catalog { members: a1(b"m") };
     let bytes = c.to_bytes_v1();
-    assert_eq!(&bytes[..5], &[0xE8, 0x00, 0x01, 0x00, 0x03]);
+    assert_eq!(&bytes[..5], &[0xE8, 0x00, 0x00, 0x06, 0x03]);
 
     // Legacy 0x04 scope rejected by v1 decoder.
     let mut legacy = bytes.clone();
     legacy[2] = 0x04;
     assert!(ClaimV1::from_bytes_v1(&legacy, None).is_err());
+
+    // Unsupported major 0x01 and 0.x minor mismatches (0x05, 0x07) rejected.
+    let mut v10 = bytes.clone();
+    v10[2] = 0x01;
+    v10[3] = 0x00;
+    assert!(ClaimV1::from_bytes_v1(&v10, None).is_err());
+    for bad_minor in [0x05u8, 0x07] {
+      let mut mismatch = bytes.clone();
+      mismatch[3] = bad_minor;
+      assert!(ClaimV1::from_bytes_v1(&mismatch, None).is_err());
+      assert!(ClaimV1::from_bytes_v1(&mismatch, Some(IxVersion::MINOR_CURRENT)).is_err());
+    }
 
     // Dev 0xFF.00 scope rejected.
     let mut dev = bytes.clone();

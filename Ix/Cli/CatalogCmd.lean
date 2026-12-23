@@ -3,6 +3,7 @@ public import Cli
 public import Ix.Common
 public import Ix.Version
 public import Ix.TagRegistry
+public import Ix.Diagnostics.Report
 public import Ix.Cli.Options
 
 /-! # `ix catalog`: Assemble, Verify, and Inspect `.ixc` Catalog Manifests
@@ -61,6 +62,9 @@ def msgCatalogSummaryResp : UInt8 := 0x02
 def msgCatalogVerifyResp  : UInt8 := 0x03
 def msgMergeAnonReq       : UInt8 := 0x04
 def msgMergeAnonResp      : UInt8 := 0x05
+
+/-- Mandatory byte-4 `ToolReportKind` for `E9 0F` catalog/merge responses (`0x02`). -/
+def toolReportCatalogKind : UInt8 := Ix.Diagnostics.ToolReportKind.catalogReport.toTag
 
 structure MemberSpecWire where
   path : String
@@ -221,7 +225,8 @@ private def runGetExact {α : Type} (tag : Ix.TagRegistry.ObjectTag) (msg : UInt
     (bytes : ByteArray) (m : GetM α) : Except String α := do
   if bytes.size < 5 then
     throw "catalog_wire: truncated header"
-  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false) (maxMinor? := some 0) with
+  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false)
+      (maxMinor? := some Ix.IxVersion.current.minor) with
   | .error e => throw s!"catalog_wire: invalid E9 header: {repr e}"
   | .ok h =>
     if h.tag != tag then
@@ -277,8 +282,29 @@ def decodeCatalogSummaryResp (bytes : ByteArray) : Except String CatalogSummaryW
       members := members.push { envRoot, binding, constCount, label, toolchain, sourcePin, deps, preimage }
     return { membersRoot, contentRoot, manifestBytes, isChunked, out, members }
 
+private def runGetExactToolReport {α : Type} (msg : UInt8)
+    (bytes : ByteArray) (m : GetM α) : Except String α := do
+  if bytes.size < 6 then
+    throw "catalog_wire: truncated E9 0F ToolReport header"
+  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false)
+      (maxMinor? := some Ix.IxVersion.current.minor) with
+  | .error e => throw s!"catalog_wire: invalid E9 0F header: {repr e}"
+  | .ok h =>
+    if h.tag != .toolReport then
+      throw s!"catalog_wire: expected toolReport, got {repr h.tag}"
+    if bytes[4]! != toolReportCatalogKind then
+      throw s!"catalog_wire: expected ToolReportKind.catalogReport (0x02), got {bytes[4]!}"
+    if bytes[5]! != msg then
+      throw s!"catalog_wire: expected catalog report msg {msg}, got {bytes[5]!}"
+    let payload := bytes.extract 6 bytes.size
+    match m.run { idx := 0, bytes := payload } with
+    | .ok a st =>
+      if st.idx == payload.size then .ok a
+      else .error s!"catalog_wire: trailing bytes ({st.idx} of {payload.size})"
+    | .error e _ => .error e
+
 def decodeCatalogVerifyResp (bytes : ByteArray) : Except String CatalogVerifyWire :=
-  runGetExact .toolReport msgCatalogVerifyResp bytes do
+  runGetExactToolReport msgCatalogVerifyResp bytes do
     let membersRoot ← getBytes 32
     let contentRoot ← getBytes 32
     let members ← getTagN0
@@ -296,13 +322,16 @@ def encodeMergeAnonReq (pieces : Array String) : ByteArray :=
     for p in pieces do putStr p
 
 def decodeMergeAnonResp (bytes : ByteArray) : Except String MergeAnonRespWire :=
-  runGetExact .toolReport msgMergeAnonResp bytes do
+  runGetExactToolReport msgMergeAnonResp bytes do
     let root ← getBytes 32
     let consts ← getTagN0
     let blobs ← getTagN0
     let byteCount ← getTagN0
     let out ← getStr
     return { root, consts, blobs, bytes := byteCount, out }
+
+-- Compile-time byte-4 discriminator invariant (cross-variant decoder tests live in `Tests/Ix/ToolReportTests.lean`).
+example : toolReportCatalogKind = 0x02 := Ix.Diagnostics.ToolReportKind.toTag_catalogReport
 
 private def hexBytes (bs : ByteArray) : String := Id.run do
   let digits := #['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']

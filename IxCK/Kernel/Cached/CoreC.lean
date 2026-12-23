@@ -2320,6 +2320,24 @@ index pair (`@[inline]` as `memoEI`). -/
         { st with defeqC := mp.insert (a, b) r }
       pure r
 
+/-- Annotation wrapper that short-circuits atoms (`bvar`/`sort`/`const`/`lit`)
+before probing `CState.annotC`, avoiding useless hash-map probes and bucket
+contention while matching `annotateBodyI` on every atom. -/
+@[inline] def memoAnnotI (fe : FEnv md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) :
+    Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .bvar _ | .sort _ | .const .. => pure e
+    | .lit (.natVal _) =>
+      if natLitSupportedF fe then pure e
+      else throw (.invalid "Nat literal without the Nat basis declarations")
+    | .lit (.strVal _) =>
+      if strLitSupportedF fe then pure e
+      else throw (.notImplemented
+        "string literals before the String support declarations")
+    | _ => memoEI (·.annotC) (fun st mp => { st with annotC := mp }) f d e
+
 /-- Tie the bodies at the memoizing state monad (fuel only
 here, as in `coreKnot`; levels built lazily).
 
@@ -2378,7 +2396,7 @@ function at the other mode.  The mode-parametric simulation tower
         (fun d e => inferBodyI mode (prev ()) fe d e)
       defeq := memoBI
         (fun d a b => defeqBodyI mode (prev ()) fe d a b)
-      annotate := memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+      annotate := memoAnnotI fe
         (fun d e => annotateBodyI (prev ()) fe d e)
       -- **The io slot** (task #170 / #172 B4), selected once per knot
       -- level: at `ioGate` the io body under its OWN memo
@@ -2580,7 +2598,7 @@ mutual
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: annotate")
   | fuel + 1, d, e =>
-    memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+    memoAnnotI fe
       (fun d e => annotateBodyI
         { whnfCore := fastWhnfCore fe fuel
           whnf := fastWhnf fe fuel
@@ -2691,7 +2709,7 @@ mutable `FEnv.idx`. -/
         (fun d e => inferBodyI mode prev.get fe d e)
       defeq := memoBI
         (fun d a b => defeqBodyI mode prev.get fe d a b)
-      annotate := memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+      annotate := memoAnnotI fe
         (fun d e => annotateBodyI prev.get fe d e)
       inferIO := if mode.ioGate then
           memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })

@@ -125,10 +125,11 @@ def arrayProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
   let f ← resolveHint index prop.subject "subject"
   let some ta := prop.theorem? | throw "array: missing theorem"
   let thm ← resolveHint index ta "theorem"
+  let apins := ArrayPins.forProgram p
   let n := Pinned.addrNat (p.addr f)
-  let some (op, _) := ArrayPins.fixed.arrayOps.find? (·.2 == n)
+  let some (op, _) := apins.arrayOps.find? (·.2 == n)
     | throw "array: the subject is not a pinned Array operation"
-  checkArrayThm ArrayPins.fixed p f op thm
+  checkArrayThm apins p f op thm
   return (f, .array op thm)
 
 /-- A `limb` proposal: its subject is a pinned `IxCC.Nat.LimbOps` primitive, its theorem
@@ -212,12 +213,13 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
       | .error msg => diags := diags.push (hintDiag prop msg)
   -- autoArrays: pinned `Array` primitives present in the closure (when enabled by `cfg.autoArrays`).
   if cfg.autoArrays then
+    let apins := ArrayPins.forProgram p
     for c in [0:n] do
       if (resolve.get? c).isSome then continue
       let addrN := Pinned.addrNat (p.addr c)
-      if let some (op, _) := ArrayPins.fixed.arrayOps.find? (·.2 == addrN) then
+      if let some (op, _) := apins.arrayOps.find? (·.2 == addrN) then
         if op == .mk then continue
-        match checkArrayPrim ArrayPins.fixed p c op with
+        match checkArrayPrim apins p c op with
         | .ok () =>
           resolve := resolve.insert c (.array op c)
           stats := { stats with arrayAccepted := stats.arrayAccepted.push c }
@@ -229,7 +231,7 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
     if cfg.nativeArrays || !stats.arrayAccepted.isEmpty then
       if let some cMk := p.known.arrayMk then
         if (resolve.get? cMk).isNone then
-          match checkArrayPrim ArrayPins.fixed p cMk .mk with
+          match checkArrayPrim apins p cMk .mk with
           | .ok () =>
             resolve := resolve.insert cMk (.array .mk cMk)
             stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
@@ -302,7 +304,7 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
   -- lazy: pinned rows and hints (a hinted row is refused unless it is pinned
   -- or a sparse casesOn: `checkLazy`).
   let mut lazy : NatMap Nat := .leaf
-  let pinnedLazy := Pinned.lazyRows.filterMap fun (name, hex, arity) =>
+  let pinnedLazy := Pinned.allLazyRows.filterMap fun (name, hex, arity) =>
     (lookup (Pinned.addr hex)).map (·, arity, name)
   let hintedLazy := hints.toList.filterMap fun prop =>
     if prop.kind == .lazy then

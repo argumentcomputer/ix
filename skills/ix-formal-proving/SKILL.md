@@ -1,19 +1,19 @@
 ---
 name: ix-formal-proving
-description: Write, verify, debug, and decompose formal proofs in Ix (Lean v4.34.1, IxCK certified kernel, IxCC certified compiler, CertiFRI STARK soundness). Use for axiom hygiene, typed Lean/IxON interfaces, Recheck/BinaryCert errors, and large proof RSS/heartbeat triage.
+description: Write, verify, debug, and decompose formal proofs in Ix (Lean v4.37.1, IxCK certified kernel, IxCC certified compiler, CertiFRI STARK soundness). Use for axiom hygiene, typed Lean/IxON interfaces, Recheck/BinaryCert errors, and large proof RSS/heartbeat triage.
 license: Apache-2.0
 ---
 
-# Formal Proving in Ix (Lean `v4.34.1` · `IxCK` · `IxCC` · `CertiFRI`)
+# Formal Proving in Ix (Lean `v4.37.1` · `IxCK` · `IxCC` · `CertiFRI`)
 
-Every trust-bearing claim in Ix compiles to a Lean `v4.34.1` theorem audited to depend ONLY on `[propext, Classical.choice, Quot.sound]`. Keep proofs small, linear, single-source, and free of ad-hoc serialization.
+Every trust-bearing claim in Ix compiles to a Lean `v4.37.1` theorem audited to depend ONLY on `[propext, Classical.choice, Quot.sound]`. Keep proofs small, linear, single-source, and free of ad-hoc serialization.
 
 ## Mandatory Rule: Typed Lean Data / Canonical `IxON` Over JSON
 
 Do **not** introduce JSON files, `Lean.Json.parse`, or `--json`-first internal schemas for metadata, pins, diagnostics, certificates, manifests, or Lean↔Rust FFI boundaries.
 
 - **In-repo data & pins:** Use typed Lean structures / `def` constants checked at build time (no silent fallback on missing fields; contrast the historical `hop_pins` bug where `Lean.Json.parse` error collapsed multi-hop metadata silently).
-- **Wire / cross-binary transport:** Use canonical `IxON` codecs with proved round-trip theorems (template: `IxCC.Exe.Cert.CellsGroundedPayload.decode_encode`, `IxCC.Recheck.BinaryCert.decode_encode_binaryCert`).
+- **Wire / cross-binary transport:** Use canonical `IxON` codecs with proved round-trip theorems (template: `IxCC.Exe.Cert.CellsGroundedPayload.decode_encode`, `IxCC.Recheck.BinaryCert.decode_encode_recheckBodyV1`).
 - **Human output:** Format directly from the typed Lean struct; never parse formatted text or JSON back into logic.
 - **Only exception:** Untrusted external third-party CLI/HTTP APIs that mandate JSON — parse once at the outer edge straight into a typed Lean/Rust struct.
 
@@ -78,7 +78,7 @@ Note: `IxCC` checks exact module hygiene via `IxCC.Tools.TrustLedger.auditHygien
 
 | Need | Read |
 |---|---|
-| Lean `v4.34.1` / `IxCC` `Recheck` / `BinaryCert` error string → 1-line fix | [references/errors.md](references/errors.md) |
+| Lean `v4.37.1` / `IxCC` `Recheck` / `BinaryCert` error string → 1-line fix | [references/errors.md](references/errors.md) |
 | Verified signature-only catalog for `IxCK`, `IxCC`, `CertiFRI` | [references/lemmas.md](references/lemmas.md) |
 | 12-step decomposition, validator-over-heuristic, bug-planting & 6-step RSS/heartbeat triage | [references/large.md](references/large.md) |
 | Full `IxCC` trust-ledger rules | [IxCC/IxCC/Tools/TrustLedger.lean](../../IxCC/IxCC/Tools/TrustLedger.lean) |

@@ -4,7 +4,7 @@
 
   Exact 141-byte fixed header:
   - `[0..2]`:   `[0xF9, 0x00]` (transparent `v7-128`) or `[0xF9, 0x02]` (ZK `v7-128-zk`)
-  - `[2..4]`:   `[0x01, 0x00]` (`IxVersion = [0x01, 0x00]`)
+  - `[2..4]`:   `[0x00, 0x06]` (`IxVersion = [0x00, 0x06]`)
   - `[4]`:      `extDegree` (`5` = `Fp^5`, `6` = `Fp^6`)
   - `[5]`:      `logBlowup` (`3` or `4`)
   - `[6..8]`:   `numQueries` (`UInt16` LE)
@@ -80,7 +80,7 @@ def isLegacyIxStark7 (bs : ByteArray) : Bool :=
   byteOrZero bs 4 == 0x41 && byteOrZero bs 5 == 0x52 &&
   byteOrZero bs 6 == 0x4B && byteOrZero bs 7 == 0x37
 
-/-- Encode a `V7Header` into exact 141 canonical wire bytes (`F9 00`/`02` + `IxVersion = [0x01, 0x00]`). -/
+/-- Encode a `V7Header` into exact 141 canonical wire bytes (`F9 00`/`02` + `IxVersion = [0x00, 0x06]`). -/
 def V7Header.encode (h : V7Header) : Except HeaderError ByteArray := do
   if h.zk && !h.fixedOuterShape then
     throw .missingFixedOuterShape
