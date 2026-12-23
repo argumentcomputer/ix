@@ -104,12 +104,15 @@ run_cmd do
 -- equality of the retained expression (Ix.Sharing.Exact.ExprCache.get?).
 -- Check the implementing body itself, including the argument and result,
 -- so this exception cannot cover any other code under the same name.
--- Sparse incremental greedy sharing (`Ix.Sharing.Family{Context,Parallel}`) adds 70 compiled
--- functions to v2 (`14661 -> 14731`); extern, `implemented_by`, `unsafe`, `csimp`, `assumed`,
--- and `computed_field` counts are unchanged.
+-- Sparse incremental greedy sharing (`Ix.Sharing.Family{Context,Parallel}`) added 70 compiled
+-- functions (`14661 -> 14731`); batch-32 UInt32 ancestor/closure passes, O(L+D) stamp Kahn dedup,
+-- lazy O(1) `ReIndex.lookup`, counter-based `pinnedOrderFast`, and RC=1 loop twins in
+-- `Ix.Sharing.*` add 54 compiled functions (`14731 -> 14785`) and 1 `Init` `UInt32` extern
+-- (`136 -> 137`); `implemented_by`, `unsafe`, `csimp`, `assumed`, and `computed_field` counts
+-- are unchanged.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 14731 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 23; ruled assumed 6, computed_field 31, implemented_by 2, csimp 77 -/
+ Ix.HostAdmission.V2.verifyAddressed]: 14785 compiled functions; inherited externs 137, implemented_by 0, unsafe 44, csimp 23; ruled assumed 6, computed_field 31, implemented_by 2, csimp 77 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   let env ← getEnv
