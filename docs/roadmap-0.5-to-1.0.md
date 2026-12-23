@@ -34,7 +34,7 @@ uncertified routes to `ix dev`.
 
 | Subsystem | Proved End-to-End in 0.5.0 | Explicit Assumption / Gap in 0.5.0 | Target in 1.0 |
 | --- | --- | --- | --- |
-| **Ixon & Lean-to-Ixon compiler** | `Ix.Cert.CompileCorrect` covers pure `Ix.Cert.compileReport` (modulo alias-fiber quotienting and standard Lean axioms). | `Ix.RoleBinding.Compile.finalize`, display metadata, and mutual-block `DeclMatches` alignment are stage-isolated outside `CompileCorrect`; anonymous addressing collapses alias fibers. | Fold finalization and mutual-block alignment into `CompileCorrect`; formalize alias-fiber auditing contracts. |
+| **Ixon & Lean-to-Ixon compiler** | `Ix.Cert.CompileCorrect` covers pure `Ix.Cert.compileReport` (modulo alias-fiber quotienting and standard Lean axioms). | `Ix.RoleBinding.Compile.finalize`, display metadata, and mutual-block `DeclMatches` alignment are stage-isolated outside `CompileCorrect`; anonymous addressing collapses alias fibers; strict all-108 `allRolesBoundB` rejects toolchains dropping roles; Tier-2 `compile-export` optimizations (byte-packed `ExprMetaArena`, `Hybrid` on-demand theorem canon, `.olean`/overlay) remain post-0.5.0. | Fold finalization and mutual-block alignment into `CompileCorrect`; formalize alias-fiber auditing contracts; adopt optional/nullifiable union role bindings; ship Tier-2 packed/on-demand `compile-export`. |
 | **Certified kernel (`IxCK`)** | `checkBytesNative_has_model`, `checkBytesFinal_has_model`, `nativeABI_envModelT`, `nativeABICached_envModelT`, and `no_proof_of_False` / `no_proof_of_Empty` under `[SetTheory V]`. | Host `ixck` runs on `leanc`/glibc with `withExclusiveUnsafe`, `Runtime.markPersistent`, and `@[implemented_by Address.blake3]`; fast multi-threaded checking relies on a C driver and replay-only staging. | Run packed SoA `IxCK.Kernel.Native` inside certified zero-libc `ThreadShell` with streaming `.ixe` ingress; reach `con-ron`-class throughput and retire host FFI/`unsafe` helpers. |
 | **Certified x86-64 compiler (`IxCC`)** | Standalone `ixcc --exe --nat-cells` emits zero-C-shim static `ET_EXEC` binaries backed unconditionally by Mode `0x03` `.ix.cert` proofs (`cellsGrounded_shipped_sound_unconditional`, `correctCellsGroundedShippedStdin_unconditional`) and Route D `IxCC.Correct.Ep1Bridge.Cells.verify_sound` (standard Lean axioms, zero native externs). | `x86_64-linux` only; `isaV3 : Bool` blocks `x86_64-avx512 --exe --embed-cert`; single-root `--exe` only; shared RX `PT_LOAD[0]`; partial correctness only; 288/345 x86 rows mapped to Sail-x86 by inspection (57 unmapped); Gen-0 `ixcc` trusted for `verify-exe`. | Multi-core `ThreadShell`, wider ISA trailer + AVX2/AVX-512/crypto lowering, grounded multi-root `--exe`, strict `PF_R` W^X split, AArch64/macOS, Sail-x86/LNSym proofs, Gen-1 self-hosting + diverse double compilation. |
 | **Single-call STARK verifiers (Protocol `v6`)** | Inner and 1-hop Endpoint 1 transparent (`124b` classical byte-ROM) and hiding (`123.7b` classical byte-ROM) outer verifier soundness; `61.5b` full-cap / `64.0b` direct-only (`--qrom64`) ideal-sponge QROM; Lean-model ROM HVZK in CertiFRI; Mode `0x03` key-pinning and claim-binding EP1 ELFs for transparent 1-hop and 4-hop `compact`/`balanced` profiles. | Default `v6` uses `Fp^3` + 32-byte BLAKE3-256 (`≤ 127.71b` classical / `~85b` BHT QROM); `61.5b` QROM leaves fixed columns unconstrained; 4-hop `fixedRoot` is checked offline for transparent `compact-lb5`/`balanced-lb5` (`tiling2-fixed-root-check`, not in PR CI or runtime verify); compiled EP1 ELFs omit `fast`, `fast-lb5`, and `zk`. | Migrate default profile to Protocol `v7`/`v7-zk` (`Fp^5` + `BLAKE2b-512` + `IXSTARK7`) for 128-bit QROM-Q1; certify `fixedRoot` and `fixedRootZk` across all profiles; ship compiled EP1 ELFs for `fast`, `fast-lb5`, and `zk`. |
@@ -133,8 +133,8 @@ with fail-closed `--expected-claim-digest` checking in
 
 By contrast, the high-throughput multi-threaded `IxCK.Kernel.Native` runner in
 `tools/ixck-native/` links the compiled 7-root `NativeABI` object file (`.o`)
-against a small POSIX C driver—`ixck_native_harness.c` (1,595 lines) and
-`ixe_loader.c` (1,114 lines)—**strictly** to provide OS capabilities not yet
+against a small POSIX C driver—`ixck_native_harness.c` (1,630 lines) and
+`ixe_loader.c` (1,118 lines)—**strictly** to provide OS capabilities not yet
 certified inside `ixcc --exe`:
 
 - spawning worker threads via `pthread_create`,
@@ -158,7 +158,7 @@ standalone `ixcc --exe` or Endpoint 1 verifier ELFs):
    `checkSeedClosure`, `checkCanonicalRelevance`, and `NatLib` gates;
    [build_and_bench.sh](../tools/ixck-native/build_and_bench.sh) also exposes an
    opt-in `--allow-uncertified-obj` path.
-2. **POSIX C harness and loader:** The 2,709 lines of
+2. **POSIX C harness and loader:** The 2,748 lines of
    [ixck_native_harness.c](../tools/ixck-native/ixck_native_harness.c) and
    [ixe_loader.c](../tools/ixck-native/ixe_loader.c) are unproved C code.
 3. **Chunk exporter:** [DumpCfkc.lean](../tools/ixck-native-export/DumpCfkc.lean)
@@ -425,6 +425,25 @@ abstract Lean model, not on the shipped Rust prover):
   singleton-only `IsRefFalseConst` consumer corollary, and the known ZFC-sound
   accept-supersets relative to Lean `v4.34.1` (including the tracked legacy
   `IxVM-A` modeled-route nested-inductive gap).
+- **Lean → Ixon lowering & `compile-export` Tier-2 memory optimization (`0.5.1 → 1.0`):**
+  0.5.0 ships the bit-identical Tier-1 compiler stack: single-`FEnv`
+  work-stealing `FastAnnotate`
+  ([KernelAnnotate.lean](../Ix/Compile/KernelAnnotate.lean)), zero
+  `markPersistent` retention with synchronous inter-phase drops and
+  shared-base `CanonM` ([CompileCertified.lean](../Ix/CompileCertified.lean)),
+  streaming atomic `.ixe` serialization ([Ixon.lean](../Ix/Ixon.lean),
+  [RoleBinding/Compile.lean](../Ix/RoleBinding/Compile.lean),
+  [CompileWritten.lean](../Ix/Cert/CompileWritten.lean)), LPT `ReadyQueue`
+  ([ReadyQueue.lean](../Ix/Compile/ReadyQueue.lean)), 3-wave `CheckTasks`
+  ([Compile.lean](../Ix/Cert/Compile.lean)), and RC=1 / batch-32 /
+  `kahnOrderFast` `Ix.Sharing` acceleration. Remaining Tier-2 items for
+  `0.5.1 → 1.0`—byte-packing boxed §5 `ExprMetaArena` metadata on merge
+  ([Ixon.lean](../Ix/Ixon.lean), [CompileM.lean](../Ix/CompileM.lean)),
+  wiring on-demand theorem canonicalization via
+  [Hybrid.lean](../Ix/Cert/Hybrid.lean) (`fallback_spec` / `hybrid_lookups`),
+  and incremental `.olean` / overlay compilation—will further reduce peak RAM
+  on `40–80 GiB` corpora while preserving the single certified
+  `Ix.CompileM.compileAndFinalize` entry point and bit-identical `.ixe` output.
 
 ### 5.4 Scaling Fixed-Trace Root Certification (`tiling2-fixed-root-check`, `0.5 → 1.0`)
 
@@ -502,7 +521,38 @@ next coordinated key rotation:
     definitional-equality regression tests (including lazy structure projection
     cases), refuse `Named.original` records on strict section-5 ingress readers,
     and cache user-axiom lookups in `crates/ixon`'s prover `ClaimContext`.
+- **`IxVM` record ceiling, deep-claim scaling & split re-proving (`0.5.1 → 1.0`):**
+  - *`--fresh` dynamic-split re-proving fix (`0.5.1`, zero key rotation):* In
+    [lanes.rs](../crates/aggregate-controller/src/lanes.rs), dynamic bisection
+    retries keep `fresh: cfg.fresh` across passes even after continuing with
+    completed proofs, causing `--fresh` runs to re-prove already-completed
+    sibling shards on every split. `0.5.1` preserves shards already proved in
+    the current run across dynamic splits.
+  - *Record ceiling & `MAX_DEMAND_FRAME_DEPTH` scaling (`0.5.1 → 1.0`):*
+    Trace-dense multi-split claims (observed on `ConLeche` `claim 10` across
+    five bisections) hit the `128 GiB` sound record ceiling and, under adaptive
+    `fast-demand`, exceed `MAX_DEMAND_FRAME_DEPTH = 2^24` (`16,777,216` active
+    frames in [demand.rs](../crates/aiur/src/execute/demand.rs)) inside
+    `IxCK.Kernel.Checker.SubstFast.listNthOpt`
+    ([SubstFast.lean](../IxCK/Kernel/Checker/SubstFast.lean)). 1.0 replaces
+    deep recursive `listNthOpt` traversal with iterative / bounded-depth
+    lowering (paired with demand-frame compaction or spilling and finer claim
+    bisection) so deep single-claim workloads remain within sound record and
+    frame budgets.
 - **Next key-rotation conformance and cleanup (`0.5.1 / 1.0`, ZFC-sound in `0.5.0`):**
+  - *Optional / "nullifiable" role bindings (union schema with optional
+    members):* In 0.5.0, `verifyBindingStore`
+    ([PureVerify.lean](../IxCCAiur/IxCCAiur/IxVM/PureVerify.lean)) enforces
+    strict all-108-required `allRolesBoundB`
+    ([IxonWire.lean](../IxCCAiur/IxCCAiur/IxVM/IxonWire.lean)), rejecting
+    exports from older or newer Lean toolchains that remove or relocate literal
+    or compiler-trust helpers (for example, Lean `v4.29.0` lacking
+    `String.back`, or Lean `v4.35+`/`v4.36+` moving or dropping 5
+    `String`/`Char` and compiler-trust roles, leaving `103/108` bound roles;
+    see [AggrToolchains.lean](../Tests/AggrToolchains.lean)). 1.0 replaces
+    `allRolesBoundB` with a union role schema supporting optional/nullified
+    members—failing closed only if an omitted role is actually invoked—and
+    eliminates 0.5.0 compatibility shims.
   - *`RoleTable` v4 → v5 wrapper roles:* add dedicated `outParam`, `optParam`,
     and `autoParam` roles with explicit bound-wrapper validation and tighter
     wrapper-unfolding scoping across `Ix/RoleBinding/`, `IxVM-A`, `IxVM-C`,
@@ -687,6 +737,18 @@ release `ix verify`), 1.0 closes five concrete hardening items:
   publishes self-contained Day-1 verification fixture bundles (proof, `.ixe`,
   expected digest, and receipt), distributes prebuilt `tiling2` prover bundles,
   and commits `FIXED.bin` traces / fixed-root checks across all six outer keys.
+- **1.0 full `TruthLib` ecosystem re-benchmark:** In 0.5.0, the 29-library Lean
+  `v4.34.1` `TruthLib` cohort achieved 27/29 compiled and `ixck`-verified
+  libraries (`0` kernel rejections), with `Carleson` (which jumped
+  `v4.34.0-rc2 → v4.35.0-rc4`) and `PrimeGapsLib` (`v4.33.0-rc1`) excluded for
+  `v4.34.1` Mathlib incompatibility, newer toolchains (`v4.35+`) needing
+  role-table compatibility shims, and `40–80 GiB` flagship corpora requiring
+  `~1 TiB`-class build hosts. Once the 1.0 optional/nullifiable role-binding
+  schema (§5.5) and low-memory `compile-export` lowering stack (§5.3) land, 1.0
+  re-runs the full 29+ library `TruthLib` cohort—including `Carleson` and
+  `PrimeGapsLib` once toolchain-aligned, multi-toolchain frontier corpora, and
+  full kernel `sorryAx` auditing across every `.ixe`—end-to-end on the 1.0
+  lowering and optional-role stack.
 
 ### 6.4 CI & Supply-Chain Hardening (`0.5.1`)
 
@@ -726,7 +788,7 @@ immediately for `0.5.1`:
 | --- | --- | --- | --- | --- |
 | Set-theory universes, ROM/QROM, FRI bounds, Lean kernel/OS/HW | Explicit foundational axioms (`leanchecker` CI replay in 0.5.0) | **Permanent foundation** (kernel/seed surface shrinkable) | Retained as roots; shrink meta-kernel & seed TCB via diverse double-checking & Gen-1 DDC | [Core.lean](../IxCK/Kernel/SetTheory/Core.lean), [SecurityAudit.lean](../Ix/Cert/Security/SecurityAudit.lean), [claims.md](claims.md), [ci.md](ci.md) |
 | Standalone `ixcc --exe` (incl. EP1 ELFs) | Zero C shim; Mode `0x03` unconditional soundness | Shipped (expand coverage) | Keep zero-C-shim model; cover all release profiles + multi-root | [CellsGroundedSound.lean](../IxCC/IxCCCorrect/CellsGroundedSound.lean), [CellsShipped.lean](../IxCC/IxCCCorrect/Ep1Bridge/CellsShipped.lean) |
-| Multi-threaded `ixck-native` C driver | 2,709-line C harness + `--replay-only` `.o` + `DumpCfkc.lean` | Engineering debt | Replace with verified `ThreadShell` + streaming `.ixe` ingress | [ixck_native_harness.c](../tools/ixck-native/ixck_native_harness.c), [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean) |
+| Multi-threaded `ixck-native` C driver | 2,748-line C harness + `--replay-only` `.o` + `DumpCfkc.lean` | Engineering debt | Replace with verified `ThreadShell` + streaming `.ixe` ingress | [ixck_native_harness.c](../tools/ixck-native/ixck_native_harness.c), [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean) |
 | `ThreadShell.lean` multi-core ELF64 | `2/78` blocks `ByteEval`-proved; CLI refused | Engineering debt | Prove remaining 76 blocks, `LocalThread`, `clone`/`futex`, TSO | [ThreadShell.lean](../IxCC/IxCC/X86/Exe/ThreadShell.lean), [Cli.lean](../IxCC/IxCC/Cli.lean) |
 | `IxCK` native throughput & FFI retirement | `IxCK.Kernel.Native` certified (full-size slice-steal resets & parallel `indDecl`); `Experimental/X86` unproved; host FFI shims | Engineering debt | Advance `con-ix` pure-Lean SoA/hash-map kernel (Lean 4 + `IxCC` Mode `0x03`/`ThreadShell`) with `StrongModel` proofs; retire host FFI/`unsafe` shims | [NativeABI.lean](../IxCK/Kernel/Checker/NativeABI.lean), [X86.lean](../IxCK/Experimental/X86.lean), [Roots.lean](../IxCK/Kernel/Audit/Roots.lean) |
 | STARK PQ security profile | Protocol `v6` (`Fp^3`, BLAKE3-256; `61.5b`/`64.0b` QROM) | Parameter upgrade | Migrate default to `v7`/`v7-zk` (`Fp^5`, `BLAKE2b-512`, `IXSTARK7`, `128b` QROM-Q1) | [stark-parameters.md](stark-parameters.md), [security.md](security.md) |
@@ -735,6 +797,10 @@ immediately for `0.5.1`:
 | Links 6–7 outer/multi-hop links & framing | `OuterTiling2*Link` unproved; `OuterRelativizedAfter`, `ValidTreeCallsLogged`, key bindings explicit; bare ELF frames | Engineering debt | Construct links + hop-1 theorem; discharge `OracleGateExtract`/`hExec`/`ValidTreeCallsLogged`; certify `fixedRoot` & framing | [OuterTiling2Link.lean](../Ix/Cert/ProgramBridge/OuterTiling2Link.lean), [OuterRelEp1Claim.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/OuterRelEp1Claim.lean), [RelativizedRom.lean](../Ix/Cert/Aggr/RelativizedRom.lean) |
 | EP1 compiled ELF profile coverage | Mode `0x03` key-pinning + claim-binding ELFs for transparent `compact`/`balanced` (1-hop & 4-hop) | Engineering debt | Mode `0x03` claim-binding ELFs for `fast`, `fast-lb5`, and `zk` | [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean), [OuterCompiledPinned.lean](../Ix/Cert/MultiStark/OuterCompiledPinned.lean) |
 | Elaboration certification (`R24`–`R26`) & `R56` | `ix dev verify` only (`CertifiedFrontendLinked` unconstructed); `finalize` outside `CompileCorrect` | Engineering debt | Construct witnesses, pin frontend VKs, cover `fullCompiler`, promote `R24`–`R26`; fold `finalize`/mutual alignment | [CompiledEndToEnd.lean](../IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean), [VerifyCmd.lean](../Ix/Cli/VerifyCmd.lean), [claims.md](claims.md) |
+| Lean → Ixon lowering & `compile-export` Tier-2 RAM | Tier-1 landed in 0.5.0 (`FastAnnotate`, Pass-1/2 RAM, streaming `.ixe`, RC=1/batch-32/`kahnOrderFast` `Ix.Sharing`); boxed §5 `ExprMetaArena`, `Hybrid` theorem canon & `.olean`/overlay remain | Engineering debt | Byte-packed `ExprMetaArena`, `Hybrid` on-demand theorem canonicalization, and incremental `.olean`/overlay lowering (bit-identical `.ixe`) | [KernelAnnotate.lean](../Ix/Compile/KernelAnnotate.lean), [Ixon.lean](../Ix/Ixon.lean), [Hybrid.lean](../Ix/Cert/Hybrid.lean), [CompileWritten.lean](../Ix/Cert/CompileWritten.lean) |
+| Optional / nullifiable role bindings (`allRolesBoundB`) | Strict all-108-required `allRolesBoundB` rejects toolchains dropping or relocating roles (`v4.29.0`, `v4.35+`/`v4.36+` 103-role exports) | Engineering debt | Union role schema with optional/nullified members failing closed only on use; retire 0.5.0 compatibility shims | [PureVerify.lean](../IxCCAiur/IxCCAiur/IxVM/PureVerify.lean), [IxonWire.lean](../IxCCAiur/IxCCAiur/IxVM/IxonWire.lean), [AggrToolchains.lean](../Tests/AggrToolchains.lean) |
+| `IxVM` record ceiling & deep-claim scaling | `128 GiB` sound record ceiling / `MAX_DEMAND_FRAME_DEPTH = 2^24` (`SubstFast.listNthOpt`) hit on `ConLeche` `claim 10`; `lanes.rs` `--fresh` re-proves completed shards on split | Engineering debt | Preserve completed shards across splits under `--fresh` (`0.5.1`); iterative/bounded-depth `listNthOpt` lowering, frame compaction/spilling & finer bisection | [demand.rs](../crates/aiur/src/execute/demand.rs), [SubstFast.lean](../IxCK/Kernel/Checker/SubstFast.lean), [lanes.rs](../crates/aggregate-controller/src/lanes.rs) |
 | `IxCC` verifier, ISA, opts, W^X, Sail-x86, self-hosting | `isaV3 : Bool`; shared RX `PT_LOAD[0]`; `verifyThreadExe` disabled; `dispatchWork`/`isTrivialStub`/`Trmc`/`Schedule` ceilings; tagged-`Nat` loop overhead & `checkArrL`/`NatLib` gaps; 17 unfenced theorems; Gen-0 `verify-exe`; Linux x86-64 only | Engineering debt | Harden `verifyThreadExe`/`extractTrailer` & 17 fences; lift `Defun`/`Budget`/`Schedule`/`isTrivialStub` ceilings & wire `Trmc`; tagged-`Nat` unboxing, SIMD/BCE & BMI2/ADX `NatLib`; close `checkArrL`/`natRep.librarySharing`/`NatLib` size gaps; feature bitmask + AVX-512/crypto; `PF_R` split; Sail-x86/LNSym; AArch64/macOS; Gen-1 DDC | [Thread.lean](../IxCC/IxCC/Cli/Thread.lean), [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean), [Defun.lean](../IxCC/IxCC/Anf/Defun.lean), [NatLib.lean](../IxCC/IxCC/Recheck/NatLib.lean) |
 | Verifier UX, fail-closed pins & packaging | Mandatory `--expected-claim-digest` in `Accept.lean`; `tools/ep1-tiling2-caps/` committed; `R81`–`R82` exit-0; no `--json`; stripped Nix `nativeExecutors`; 3 `deny.toml` ignores | Engineering debt | Non-zero ELF reject codes; `verifyForbiddenEnvVars` & fail-closed pin/metadata checks; `--json`; Nix executors & RAM reduction; Day-1 + `tiling2` prover bundles | [Accept.lean](../Scripts/Ep1/Accept.lean), [flake.nix](../flake.nix), [deny.toml](../deny.toml), [cli.md](cli.md) |
+| 1.0 `TruthLib` ecosystem re-benchmark | 27/29 `v4.34.1` `TruthLib` cohort verified (`Carleson`, `PrimeGapsLib` toolchain-excluded; `v4.35+` needed shims; large corpora needed `~1 TiB` host) | Validation milestone | Re-run full 29+ library `TruthLib` cohort (incl. toolchain-aligned `Carleson` & `PrimeGapsLib` + full kernel `sorryAx` audit) on 1.0 lowering & optional-role stack | [AggrToolchains.lean](../Tests/AggrToolchains.lean), [KernelAnnotate.lean](../Ix/Compile/KernelAnnotate.lean) |
 | CI & supply-chain hardening (`0.5.1`) | `bench-pr.yml` PR-ref dispatch; non-`main` Cachix push in `ci.yml`/`ixcc.yml`; path-filter, `rustInputDeps`, `nm` pipe & `CODEOWNERS` gaps | Engineering debt | Lock down `bench-pr.yml`; restrict Cachix push to `refs/heads/main`; close path-filter/build-dep/`CheckVerifierLinkage`/`CODEOWNERS` gaps | [bench-pr.yml](../.github/workflows/bench-pr.yml), [ci.yml](../.github/workflows/ci.yml), [CheckVerifierLinkage.lean](../Scripts/CheckVerifierLinkage.lean), [CODEOWNERS](../.github/CODEOWNERS) |
