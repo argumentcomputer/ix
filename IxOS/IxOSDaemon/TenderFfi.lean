@@ -88,10 +88,12 @@ opaque tenderSlabProtect (slabIdx protMode : UInt64) (scrub : UInt8) : IO Unit
 
 /-- Allocate a guarded coroutine stack and build the initial `SipFrame` for `sipId` entering
 `entryAddr` with `r15 = regionBase + 64` and initial argument registers `a0..a4`.
+When `entryKind = 2` (`.monadicStep`), bootstraps the native `IxCC.Exe.Machine` / `RtStepMachine`
+runner driving `cx_init` + `step(region, state, event)` with newline-separated `argBlob`.
 Returns `stackBase` (`0` on failure). -/
 @[extern "ixos_tender_prepare_sip"]
 opaque tenderPrepareSip (sipId entryAddr initAddr regionBase stackSize : UInt64)
-    (a0 a1 a2 a3 a4 : UInt64) : IO UInt64
+    (a0 a1 a2 a3 a4 entryKind : UInt64) (argBlob : @& String) : IO UInt64
 
 /-- Mark `sipId` terminated in the tender execution table (stack reclaimed when off-core). -/
 @[extern "ixos_tender_destroy_sip"]

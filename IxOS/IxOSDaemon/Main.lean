@@ -206,13 +206,15 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       match ctx.st.lookupEntry? ta with
       | none => return (ctx, "ERR entrypoint not loaded", false, false)
       | some (mod, entry) =>
-        -- Parse up to 5 optional u64 inline arguments passed to the SIP's rsi..r9 registers.
+        let isStep := entry.kind == .monadicStep
         let mut regArgs : Array UInt64 := #[]
-        for s in argStrs do
-          match s.toNat? with
-          | some n => regArgs := regArgs.push (UInt64.ofNat n)
-          | none => return (ctx, s!"ERR invalid numeric spawn arg '{s}'", false, false)
-        let stackSz : Nat := 65536
+        let argBlob := if isStep then String.intercalate "\n" argStrs else ""
+        if !isStep then
+          for s in argStrs do
+            match s.toNat? with
+            | some n => regArgs := regArgs.push (UInt64.ofNat n)
+            | none => return (ctx, s!"ERR invalid numeric spawn arg '{s}'", false, false)
+        let stackSz : Nat := if isStep then 262144 else 65536
         let (st1, resp1) := ctx.st.step (.spawnEntry none acc ta [] 10000 0 stackSz)
         match resp1 with
         | .sipSpawned childSid =>
@@ -225,7 +227,7 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
             let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
             let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
             let initAddr :=
-              if initOff != entry.textOffset && initOff != 0 then
+              if initOff != entry.textOffset && (isStep || initOff != 0) then
                 mod.codeBase + UInt64.ofNat initOff.toNat
               else 0
             let a0 := regArgs[0]?.getD 0
@@ -233,8 +235,9 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
             let a2 := regArgs[2]?.getD 0
             let a3 := regArgs[3]?.getD 0
             let a4 := regArgs[4]?.getD 0
+            let kindTag : UInt64 := if isStep then 2 else 0
             let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
-              (UInt64.ofNat stackSz) a0 a1 a2 a3 a4
+              (UInt64.ofNat stackSz) a0 a1 a2 a3 a4 kindTag argBlob
             if stBase == 0 then
               let (stRoll, _) := st2.step (.killSip childSid .oom)
               syncFreedSlabs st2 stRoll
@@ -280,9 +283,9 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
                 let sInit := if sInitOff != sEntry.textOffset && sInitOff != 0 then sMod.codeBase + UInt64.ofNat sInitOff.toNat else 0
                 let rInit := if rInitOff != rEntry.textOffset && rInitOff != 0 then rMod.codeBase + UInt64.ofNat rInitOff.toNat else 0
                 let sb1 ← tenderPrepareSip (UInt64.ofNat sSid) sEntryAddr sInit sBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat rSid) 0 0 0
+                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat rSid) 0 0 0 0 ""
                 let sb2 ← tenderPrepareSip (UInt64.ofNat rSid) rEntryAddr rInit rBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat sSid) 0 0 0
+                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat sSid) 0 0 0 0 ""
                 if sb1 == 0 || sb2 == 0 then
                   let (stK1, _) := st5.step (.killSip sSid .oom)
                   let (stK2, _) := stK1.step (.killSip rSid .oom)
@@ -344,9 +347,9 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
                 let aInit := if aInitOff != aEntry.textOffset && aInitOff != 0 then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
                 let bInit := if bInitOff != bEntry.textOffset && bInitOff != 0 then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
                 let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
                 let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
                 if sb1 == 0 || sb2 == 0 then
                   let (stK1, _) := st6.step (.killSip aSid .oom)
                   let (stK2, _) := stK1.step (.killSip bSid .oom)
@@ -570,7 +573,8 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       | none =>
         tenderReply req.reqId (-2) 0 0 0 "" 0 -- ENOENT
       | some (mod, entry) =>
-        let stackSz : Nat := 65536
+        let isStep := entry.kind == .monadicStep
+        let stackSz : Nat := if isStep then 262144 else 65536
         let (st1, resp1) := ctx.st.step (.spawnEntry (some req.sipId.toNat) acc ta [] 10000 0 stackSz)
         match resp1 with
         | .sipSpawned childSid =>
@@ -582,11 +586,20 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
             let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
             let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
             let initAddr :=
-              if initOff != entry.textOffset && initOff != 0 then
+              if initOff != entry.textOffset && (isStep || initOff != 0) then
                 mod.codeBase + UInt64.ofNat initOff.toNat
               else 0
+            let kindTag : UInt64 := if isStep then 2 else 0
+            let argBlob : String :=
+              if !isStep then ""
+              else
+                let parts : List String :=
+                  (if req.a3 != 0 then [toString req.a1.toNat, toString req.a2.toNat, toString req.a3.toNat]
+                   else if req.a2 != 0 then [toString req.a1.toNat, toString req.a2.toNat]
+                   else [toString req.a1.toNat])
+                String.intercalate "\n" parts
             let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
-              (UInt64.ofNat stackSz) req.a1 req.a2 req.a3 0 0
+              (UInt64.ofNat stackSz) req.a1 req.a2 req.a3 0 0 kindTag argBlob
             if stBase == 0 then
               let (stRoll, _) := st2.step (.killSip childSid .oom)
               syncFreedSlabs st2 stRoll

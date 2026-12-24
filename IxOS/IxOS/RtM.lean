@@ -326,6 +326,269 @@ theorem head_usesOnly {allowed : RtOpTag → Prop} {α : Type} :
           | inl s' => exact hp
           | inr g  => exact hp.2.2 g)
 
+/-! ## 6. Universe-0 (`Type 0`) `RtStepMachine` & `RtPureStep` (`IxCC` Compilation Layer)
+
+Mirrors `IxCC.Sys.Prog`'s universe-0 `StepMachine` / `PureStep` compilation architecture:
+`RtM` lives in `Type 1` (for ergonomic higher-order `do`-notation continuations), while
+`RtStepMachine S` and `RtPureStep S` live strictly in `Type 0` (zero closures, zero `Type 1`),
+making them directly compilable by `IxCC` with an empty SIP stack at every yield point. -/
+
+/-- Universe-0 platform answer delivered by the living IxOS runtime to an `RtStepMachine`. -/
+inductive RtAnswer where
+  | sipId     (sid : SipId)
+  | unit
+  | okArena   (aid : ArenaId)
+  | okChan    (cid : ChanId)
+  | okPayload (p : Payload)
+  | okCode    (cid : CodeId)
+  | okEntry   (found : Option (CodeId × EntrySpec))
+  | okBytes   (bs : List UInt8)
+  | err       (msg : RtErr)
+  deriving BEq, DecidableEq, Repr
+
+/-- Decode a first-order `RtAnswer` into the typed response `RtRes op` expected by `op`. -/
+def RtAnswer.decode : (op : RtOp) → RtAnswer → Option (RtRes op)
+  | .self,              .sipId sid   => some sid
+  | .yield,             .unit        => some ()
+  | .exit _,            _            => none
+  | .freeze _ _,        .okArena a   => some (.ok a)
+  | .freeze _ _,        .err e       => some (.error e)
+  | .dropFrozen _,      .unit        => some (.ok ())
+  | .dropFrozen _,      .err e       => some (.error e)
+  | .openChan _ _ _,    .okChan c    => some (.ok c)
+  | .openChan _ _ _,    .err e       => some (.error e)
+  | .sendWord _ _ _,    .unit        => some (.ok ())
+  | .sendWord _ _ _,    .err e       => some (.error e)
+  | .sendFrozen _ _ _ _,.unit        => some (.ok ())
+  | .sendFrozen _ _ _ _,.err e       => some (.error e)
+  | .sendOwned _ _ _ _, .unit        => some (.ok ())
+  | .sendOwned _ _ _ _, .err e       => some (.error e)
+  | .recv _ _,          .okPayload p => some (.ok p)
+  | .recv _ _,          .err e       => some (.error e)
+  | .closeChan _,       .unit        => some (.ok ())
+  | .closeChan _,       .err e       => some (.error e)
+  | .lookupEntry _ _,   .okEntry res => some res
+  | .loadCode _ _,      .okCode cid  => some (.ok cid)
+  | .loadCode _ _,      .err e       => some (.error e)
+  | .spawn _ _ _ _ _ _, .sipId sid   => some (.ok sid)
+  | .spawn _ _ _ _ _ _, .err e       => some (.error e)
+  | .kill _ _ _,        .unit        => some (.ok ())
+  | .kill _ _ _,        .err e       => some (.error e)
+  | .io _ _ _,          .okBytes bs  => some (.ok bs)
+  | .io _ _ _,          .err e       => some (.error e)
+  | _,                  _            => none
+
+/-- Observable universe-0 action emitted by an `RtM Unit` trace or `RtStepMachine`. -/
+inductive RtAction where
+  | done
+  | request   (op : RtOp)
+  | badAnswer (op : RtOp) (got : RtAnswer)
+  deriving BEq, DecidableEq, Repr
+
+/-- Exact kernel-pure trace semantics of `RtM Unit` over a list of runtime answers. -/
+def next (p : RtM Unit) : List RtAnswer → RtAction
+  | [] =>
+      match head p with
+      | .done () => .done
+      | .request op _ => .request op
+  | ans :: rest =>
+      match head p with
+      | .done () => .done
+      | .request op k =>
+          match RtAnswer.decode op ans with
+          | some r => next (k r) rest
+          | none   => .badAnswer op ans
+
+/-- **Universe-0 (`Type 0`) IxOS StepMachine** over an algebraic heap state `S : Type`.
+Zero `Type 1` quantifiers and zero closures in `S`, so `observe` and `step` compile
+directly through `IxCC` with an empty SIP stack between yields. -/
+structure RtStepMachine (S : Type) : Type where
+  init    : S
+  observe : S → RtAction
+  step    : S → RtAnswer → Option S
+
+/-- Run a universe-0 `RtStepMachine S` over a list of runtime answers. -/
+def RtStepMachine.run {S : Type} (m : RtStepMachine S) (s : S) : List RtAnswer → RtAction
+  | [] => m.observe s
+  | ans :: rest =>
+      match m.observe s with
+      | .done => .done
+      | .badAnswer op got => .badAnswer op got
+      | .request op =>
+          match m.step s ans with
+          | some s' => m.run s' rest
+          | none    => .badAnswer op ans
+
+/-- **General bisimulation theorem (`RtStepMachine.simulates_next`)**:
+any simulation relation `R : S → RtM Unit → Prop` preserved by one head step guarantees
+that `m.run s answers = RtM.next p answers` for EVERY answer list `answers`. -/
+theorem RtStepMachine.simulates_next {S : Type} (m : RtStepMachine S) (R : S → RtM Unit → Prop)
+    (hDone : ∀ s p, R s p → RtM.head p = .done () → m.observe s = .done)
+    (hReq : ∀ s p op k, R s p → RtM.head p = .request op k →
+      m.observe s = .request op ∧
+      ∀ ans,
+        match RtAnswer.decode op ans with
+        | some r => ∃ s', m.step s ans = some s' ∧ R s' (k r)
+        | none   => m.step s ans = none)
+    {s : S} {p : RtM Unit} (hR : R s p) (answers : List RtAnswer) :
+    m.run s answers = RtM.next p answers := by
+  induction answers generalizing s p with
+  | nil =>
+      simp only [RtStepMachine.run, RtM.next]
+      cases hh : RtM.head p with
+      | done u =>
+          cases u
+          exact hDone s p hR hh
+      | request op k =>
+          exact (hReq s p op k hR hh).1
+  | cons ans rest ih =>
+      simp only [RtStepMachine.run, RtM.next]
+      cases hh : RtM.head p with
+      | done u =>
+          cases u
+          rw [hDone s p hR hh]
+      | request op k =>
+          have ⟨hobs, hstep⟩ := hReq s p op k hR hh
+          rw [hobs]
+          have hs := hstep ans
+          cases hd : RtAnswer.decode op ans with
+          | none =>
+              simp only [hd] at hs ⊢
+              simp [hs]
+          | some r =>
+              simp only [hd] at hs ⊢
+              obtain ⟨s', hs', hR'⟩ := hs
+              simp only [hs']
+              exact ih hR'
+
+/-- Universe-0 (`Type 0`) sans-IO step system over `RtOp` that canonically generates BOTH
+a directly `IxCC`-compilable `RtStepMachine S` and an equivalent `RtM Unit` program. -/
+structure RtPureStep (S : Type) : Type where
+  init    : S
+  isDone  : S → Bool
+  nextOp  : S → RtOp
+  advance : (s : S) → RtRes (nextOp s) → S
+
+/-- Lower an `RtPureStep S` into a universe-0 `RtStepMachine S`. -/
+def RtPureStep.toStepMachine {S : Type} (ps : RtPureStep S) : RtStepMachine S where
+  init := ps.init
+  observe s := if ps.isDone s then .done else .request (ps.nextOp s)
+  step s ans :=
+    if ps.isDone s then none
+    else (RtAnswer.decode (ps.nextOp s) ans).map (ps.advance s)
+
+/-- Embed an `RtPureStep S` into `RtM Unit` via productive `RtM.loop`. -/
+def RtPureStep.toRtMFrom {S : Type} (ps : RtPureStep S) (s : S) : RtM Unit :=
+  .loop s
+    (fun st => if ps.isDone st then some () else none)
+    ps.nextOp
+    (fun st r => .ret (.inl (ps.advance st r)))
+    .ret
+
+def RtPureStep.toRtM {S : Type} (ps : RtPureStep S) : RtM Unit :=
+  ps.toRtMFrom ps.init
+
+/-- **Canonical Lowering Correctness (`RtPureStep.toStepMachine_eq_next`)**:
+every universe-0 `RtPureStep S` step machine produces the exact same `RtAction` trace as
+`RtM.next ps.toRtM` on every answer sequence. -/
+theorem RtPureStep.toStepMachine_eq_next {S : Type} (ps : RtPureStep S)
+    (answers : List RtAnswer) :
+    ps.toStepMachine.run ps.init answers = RtM.next ps.toRtM answers := by
+  let R : S → RtM Unit → Prop := fun s p => p = ps.toRtMFrom s
+  apply RtStepMachine.simulates_next ps.toStepMachine R
+  · intro s p hR hh
+    subst hR
+    simp only [RtPureStep.toRtMFrom, RtM.head] at hh
+    cases hd : ps.isDone s with
+    | true => simp [RtPureStep.toStepMachine, hd]
+    | false => simp [hd] at hh
+  · intro s p op k hR hh
+    subst hR
+    simp only [RtPureStep.toRtMFrom, RtM.head] at hh
+    cases hd : ps.isDone s with
+    | true => simp [hd] at hh
+    | false =>
+        simp only [hd] at hh
+        cases hh
+        refine ⟨by simp [RtPureStep.toStepMachine, hd], fun ans => ?_⟩
+        simp only [RtPureStep.toStepMachine, hd]
+        cases hdec : RtAnswer.decode (ps.nextOp s) ans with
+        | none => rfl
+        | some r =>
+            refine ⟨ps.advance s r, rfl, ?_⟩
+            rfl
+  · rfl
+
+/-! ## 7. Packed Numeric `StepMachine` ABI (`IxCC.Exe.Machine` Compatible + IxOS Extensions)
+
+Matches `IxCC.Exe.Machine`'s packed word ABI (`w = nextState * 2048 + req`, with tagged odd
+`Nat` word `2 * w + 1` returned in `rdx`) bit-for-bit on request kinds `0..3` (`arg`, `write 1`,
+`write 2`, `exit`), and assigns the reserved kinds `4..5` to IxOS `read` and cooperative `yield`.
+This lets any `ixcc`-compiled Lean numeric `StepMachine` (`step : Nat → Nat → Nat`) execute
+natively as an `.monadicStep` `.ixsip` inside `ixosd` without modifying `IxCC`. -/
+
+/-- Packed request span (`2048 = 8 kinds × 256 payload bytes`), matching `IxCC.Exe.Machine`. -/
+def stepRequestSpan : Nat := 2048
+
+/-- First-order requests encoded in the low 11 bits of a `.monadicStep` result word. -/
+inductive StepReq where
+  | arg
+  | write (fd byte : Nat)
+  | exit  (code : Nat)
+  | read
+  | yield
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Encode a `StepReq` into `[0, 2048)`. -/
+def StepReq.encode : StepReq → Nat
+  | .arg        => 0
+  | .write fd b => (if fd = 2 then 2 else 1) + 8 * b
+  | .exit c     => 3 + 8 * c
+  | .read       => 4
+  | .yield      => 5
+
+/-- Decode the low 11-bit request field `r < 2048` into a `StepReq`. -/
+def StepReq.decode (r : Nat) : Option StepReq :=
+  match r % 8 with
+  | 0 => if r / 8 = 0 then some .arg else none
+  | 1 => some (.write 1 (r / 8))
+  | 2 => some (.write 2 (r / 8))
+  | 3 => some (.exit (r / 8))
+  | 4 => if r / 8 = 0 then some .read else none
+  | 5 => if r / 8 = 0 then some .yield else none
+  | _ => none
+
+/-- Validity predicate for packed `StepReq` payloads. -/
+def StepReq.Valid : StepReq → Prop
+  | .arg        => True
+  | .write fd b => (fd = 1 ∨ fd = 2) ∧ b < 256
+  | .exit c     => c < 256
+  | .read       => True
+  | .yield      => True
+
+theorem StepReq.decode_encode {q : StepReq} (hq : q.Valid) :
+    StepReq.decode q.encode = some q := by
+  cases q with
+  | arg   => rfl
+  | read  => rfl
+  | yield => rfl
+  | write fd b =>
+      obtain ⟨hfd | hfd, _⟩ := hq <;> subst hfd <;> simp [encode, decode] <;> omega
+  | exit c =>
+      simp [encode, decode]; omega
+
+theorem StepReq.encode_lt {q : StepReq} (hq : q.Valid) :
+    q.encode < stepRequestSpan := by
+  cases q with
+  | arg   => decide
+  | read  => decide
+  | yield => decide
+  | write fd b =>
+      obtain ⟨hfd | hfd, hb⟩ := hq <;> subst hfd <;> simp [encode, stepRequestSpan] <;> omega
+  | exit c =>
+      simp only [Valid] at hq
+      simp only [encode, stepRequestSpan]; omega
+
 end RtM
 
 end IxOS

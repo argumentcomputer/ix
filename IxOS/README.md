@@ -260,7 +260,7 @@ never an unverified shadow copy of the OS logic:
 | --- | --- |
 | `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, `PrincipalId` / `Account`, explicit capabilities (`LookupCap`, `LoadCap`, `SpawnCap`, `KillCap`, `IoCap`), multi-entrypoint `EntryKind` / `ParamSpec` / `EntrySpec` / `SpawnArg`, 71-class size table, `CodeModule`, `Payload` |
 | `IxOS.Format` | Multi-entrypoint `.ixsip` binary codec (`encodeImage`/`decodeImage`), structural validator (`validateImage` with pure-module stub restriction), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
-| `IxOS.RtM` | Primitive kernel-pure runtime-interaction monad (`RtOp`, `RtRes`, `RtM`, `Monad`, `LawfulMonad`, productive `loop`, static `UsesOnly` confinement + `head_usesOnly`) |
+| `IxOS.RtM` | Primitive kernel-pure runtime-interaction monad (`RtOp`, `RtRes`, `RtM`, `Monad`, `LawfulMonad`, productive `loop`, static `UsesOnly` confinement + `head_usesOnly`), plus universe-0 `IxCC`-compilable `RtStepMachine` / `RtPureStep` (`simulates_next`, `toStepMachine_eq_next`) and packed numeric `StepReq` ABI (`decode_encode`, `encode_lt`) |
 | `IxOS.Memory` | Unified OS slab pool (`allocPrivateSlab`, `setSlabUsedCells`, `releasePrivateSlab`, `transferPrivateSlab`, `freezeSlabToArena`, `addArenaRef`, `releaseArenaRef`, `moveArenaRef`, `detachForChannel`, `attachFromChannel`, `reclaimChannel`, `reclaimSip`) |
 | `IxOS.Ipc` | Content-addressed typed channels (`Channel`, `ChannelTable`, `openChannel`, `enqueue`, `dequeue`, `closeChannel`, `closeSipChannels`) |
 | `IxOS.Scheduler` | Cooperative M:N round-robin fuel scheduler (`SipState`, `SipRecord` with `account`/`entryAddr`, `spawnInAccount`, `CoreExclusive`) |
@@ -273,7 +273,7 @@ never an unverified shadow copy of the OS logic:
 | `ixos-compile` (`IxOSCompile.Main`) | Pure-Lean CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--standalone-elf <out.elf>]`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
 | `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--socket PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads run native `.ixsip` code |
 | `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
-| `IxOS/demos/` | Live Stage 1 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC (`run_demos.sh`), and interactive/scripted **Shell SIP + Catalog SIP** searching by name/tag/prefix/hash and spawning child SIPs via `ixos_spawn` (`run_shell_demo.sh [--interactive]`) |
+| `IxOS/demos/` | Live Stage 1 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC (`run_demos.sh`), **zero-C Lean → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean` + `run_lean_ixcc_demo.sh`), and interactive/scripted **Shell SIP + Catalog SIP** searching by name/tag/prefix/hash and spawning child SIPs including `ixcc`-compiled `leanfib` (`run_shell_demo.sh [--interactive]`) |
 | `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
 ## 5. Build, Test & Run Live Demos
@@ -292,10 +292,16 @@ nix develop --command lake -d IxOS exe ixos-tests
 #     6 concurrent cooperative spinners across 4 cores, and isolated forcible kill with 0 leaked slabs
 nix develop --command bash IxOS/demos/run_demos.sh
 
+# Run the ZERO-C Lean -> ix -> ixcc (grounded) -> .ixsip -> 4-core ixosd demo:
+#   - compiles IxOS/demos/LeanStepApps.lean (`fibStep`, `echoStep`) directly to x86-64
+#     with grounded IxCC certification (no C compiler), packs to .ixsip, and executes live
+nix develop --command bash IxOS/demos/run_lean_ixcc_demo.sh
+
 # Run the Shell SIP + Catalog SIP name-search and process-spawning demo:
 #   - Shell SIP talks to an unprivileged Catalog SIP over zero-copy IPC (FROZEN req / OWNED resp)
 #   - searches by name, tag, summary, unique prefix, or raw 64-hex hash; checks live Monitor
-#     Function Registry status via `ixos_lookup_entry`; spawns child SIPs directly via `ixos_spawn`
+#     Function Registry status via `ixos_lookup_entry`; spawns child SIPs (including IxCC-compiled
+#     `leanfib` when `ix` and `ixcc` are built) directly via `ixos_spawn`
 nix develop --command bash IxOS/demos/run_shell_demo.sh
 # Or sit directly at the live interactive `ixos>` prompt in your terminal:
 nix develop --command bash IxOS/demos/run_shell_demo.sh --interactive

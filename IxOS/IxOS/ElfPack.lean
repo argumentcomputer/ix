@@ -368,9 +368,10 @@ def packElfObject (objBytes : ByteArray) (opts : PackOptions) :
         resolvedNames := resolvedNames ++ [(req.symbol, req.targetAddr)]
   else
     for sym in syms do
-      -- Global (STB_GLOBAL = 1) function (STT_FUNC = 2) in `.text`, excluding `cx_init`.
+      -- Global (STB_GLOBAL = 1) function (STT_FUNC = 2) in `.text`, excluding IxCC runtime helpers.
       if sym.shndx == textIdx && sym.bind == 1 && sym.symType == 2 &&
-         sym.name != "" && sym.name != "cx_init" then
+         sym.name != "" && sym.name != "cx_init" && sym.name != "cx_drop" &&
+         !sym.name.endsWith ".placed" then
         let ta := devDigestOfName sym.name
         let kind : EntryKind :=
           if stubRelocs.all (fun r => r.stub.isPureAllowed) then .pure else .monadic

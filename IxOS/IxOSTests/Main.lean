@@ -92,6 +92,18 @@ open IxOS
 /-- info: 'IxOS.RtM.stepRtM_preserves_wellFormed_and_slabs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.RtM.stepRtM_preserves_wellFormed_and_slabs
 
+/-- info: 'IxOS.RtM.RtStepMachine.simulates_next' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.RtM.RtStepMachine.simulates_next
+
+/-- info: 'IxOS.RtM.RtPureStep.toStepMachine_eq_next' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.RtM.RtPureStep.toStepMachine_eq_next
+
+/-- info: 'IxOS.RtM.StepReq.decode_encode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.RtM.StepReq.decode_encode
+
+/-- info: 'IxOS.RtM.StepReq.encode_lt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.RtM.StepReq.encode_lt
+
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
 /-- Concrete upper-half Ring-0 pool: 4 slabs of 64 KiB starting at `0xFFFF888000000000`. -/
@@ -434,6 +446,27 @@ def runAll : IO Unit := do
   let (sKillAcc, rKillAcc) := rtSt.step (.killAccount 0 .monitorKill)
   check "killAccount 0 tears down entire Alice subtree and reclaims all 4 slabs"
     (rKillAcc == .ok && sKillAcc.mem.freeSlabCount == 4 && sKillAcc.mem.arenas.isEmpty)
+
+  -- Universe-0 `RtPureStep` -> `RtStepMachine` matches `RtM.next` identically on concrete traces
+  let yieldTwice : RtM.RtPureStep Nat :=
+    { init := 2
+      isDone := fun n => n == 0
+      nextOp := fun _ => .yield
+      advance := fun n _ => n - 1 }
+  check "RtPureStep yields twice then completes identically to RtM.next"
+    (yieldTwice.toStepMachine.run 2 [] == .request .yield &&
+     yieldTwice.toStepMachine.run 2 [.unit] == .request .yield &&
+     yieldTwice.toStepMachine.run 2 [.unit, .unit] == .done &&
+     yieldTwice.toStepMachine.run 2 [.unit, .unit] == RtM.next yieldTwice.toRtM [.unit, .unit])
+
+  -- Numeric `StepReq` ABI codec (IxCC.Exe.Machine kinds 0..3 + IxOS kinds 4..5)
+  check "StepReq encode/decode roundtrips arg, write stdout/stderr, exit, read, yield"
+    (RtM.StepReq.decode (RtM.StepReq.arg.encode) == some .arg &&
+     RtM.StepReq.decode ((RtM.StepReq.write 1 65).encode) == some (.write 1 65) &&
+     RtM.StepReq.decode ((RtM.StepReq.write 2 10).encode) == some (.write 2 10) &&
+     RtM.StepReq.decode ((RtM.StepReq.exit 0).encode) == some (.exit 0) &&
+     RtM.StepReq.decode (RtM.StepReq.read.encode) == some .read &&
+     RtM.StepReq.decode (RtM.StepReq.yield.encode) == some .yield)
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 

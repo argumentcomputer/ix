@@ -265,6 +265,10 @@ uint64_t catalog(void *region_base, uint64_t req_chan, uint64_t resp_chan, uint6
                "Background worker holding a slab until killed",
                0x3333333333333333ULL, 0x3333333333333333ULL,
                0x3333333333333333ULL, 0x3333333333330004ULL);
+    seed_entry(&table[n_entries++], "leanfib", "lean ixcc math certified",
+               "Grounded IxCC-compiled Lean StepMachine fib(n) (zero C!)",
+               0x5555555555555555ULL, 0x5555555555555555ULL,
+               0x5555555555555555ULL, 0x5555555555550001ULL);
     seed_entry(&table[n_entries++], "unloaded", "demo missing test",
                "Catalog entry NOT loaded in Monitor (tests lookup miss)",
                0x9999999999999999ULL, 0x9999999999999999ULL,

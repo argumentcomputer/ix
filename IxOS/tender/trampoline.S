@@ -165,4 +165,48 @@ ixos_sip_bootstrap_trampoline:
     ud2
     .size ixos_sip_bootstrap_trampoline, . - ixos_sip_bootstrap_trampoline
 
+    .align 16
+    .globl ixos_call_ixcc_init
+    .type  ixos_call_ixcc_init, @function
+/* uint64_t ixos_call_ixcc_init(uint64_t fn [%rdi], uint64_t region [%rsi],
+ *                              uint64_t size [%rdx], uint64_t budget [%rcx]) */
+ixos_call_ixcc_init:
+    pushq %rbx
+    movq %rdi, %r10
+    movq %rsi, %rdi
+    movq %rdx, %rsi
+    movq %rcx, %rdx
+    xorl %ecx, %ecx
+    xorl %r8d, %r8d
+    xorl %r9d, %r9d
+    call *%r10
+    popq %rbx
+    ret
+    .size ixos_call_ixcc_init, . - ixos_call_ixcc_init
+
+    .align 16
+    .globl ixos_call_ixcc_step
+    .type  ixos_call_ixcc_step, @function
+/* uint64_t ixos_call_ixcc_step(uint64_t fn [%rdi], uint64_t region [%rsi],
+ *                              uint64_t state [%rdx], uint64_t event [%rcx],
+ *                              uint64_t *out_word [%r8])
+ * Invokes an IxCC-compiled `step : Nat -> Nat -> Nat` root with exact Driver ABI
+ * (`rdi=region, rsi=state, rdx=event, rcx=r8=r9=0`), stores returned `%rdx` into
+ * `*out_word`, and returns `%rax` (wrapper status: 0 = ok). */
+ixos_call_ixcc_step:
+    pushq %rbx
+    movq %r8, %rbx
+    movq %rdi, %r10
+    movq %rsi, %rdi
+    movq %rdx, %rsi
+    movq %rcx, %rdx
+    xorl %ecx, %ecx
+    xorl %r8d, %r8d
+    xorl %r9d, %r9d
+    call *%r10
+    movq %rdx, 0(%rbx)
+    popq %rbx
+    ret
+    .size ixos_call_ixcc_step, . - ixos_call_ixcc_step
+
     .section .note.GNU-stack,"",@progbits

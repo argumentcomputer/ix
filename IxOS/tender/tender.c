@@ -49,6 +49,9 @@ extern void ixos_trampoline_stub_9(void);
 extern void ixos_trampoline_stub_10(void);
 extern void ixos_trampoline_stub_11(void);
 extern void ixos_sip_bootstrap_trampoline(void);
+extern uint64_t ixos_call_ixcc_init(uint64_t fn, uint64_t region, uint64_t size, uint64_t budget);
+extern uint64_t ixos_call_ixcc_step(uint64_t fn, uint64_t region, uint64_t state, uint64_t event,
+                                    uint64_t *out_word);
 
 #define CODE_WINDOW_BYTES (2ULL * 1024ULL * 1024ULL * 1024ULL) /* 2 GiB */
 #define SLAB_BYTES        65536ULL
@@ -100,6 +103,7 @@ typedef struct {
     uint64_t saved_rsp;
     void    *stack_mmap;     /* includes 4 KiB bottom guard page */
     size_t   stack_mmap_len;
+    char    *arg_blob;       /* optional NUL/newline-delimited args for .monadicStep SIPs */
     uint64_t recv_chan;
     uint64_t recv_cls;
     uint64_t recv_out_ptr;
@@ -789,11 +793,159 @@ LEAN_EXPORT lean_obj_res ixos_tender_slab_protect(uint64_t slab_idx, uint64_t pr
     return lean_io_result_mk_ok(lean_box(0));
 }
 
+/*
+ * Native `.monadicStep` coroutine runner for IxCC-compiled Lean `StepMachine` roots
+ * (`step : Nat -> Nat -> Nat`, exact `IxCC.Exe.Machine` ABI + IxOS `read`/`yield` kinds 4..5).
+ * Runs ON the SIP's own coroutine stack so every `io` / `yield` / `exit` transitions through
+ * the normal trampoline into the verified Lean Monitor reactor loop.
+ */
+static void step_flush_buf(uint64_t fd, char *buf, size_t *len) {
+    if (*len > 0) {
+        typedef int64_t (*io_stub_fn)(uint64_t, uint64_t, const void *, uint64_t);
+        ((io_stub_fn)ixos_trampoline_stub_7)(IXOS_IO_WRITE, fd, buf, (uint64_t)(*len));
+        *len = 0;
+    }
+}
+
+static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
+                                        uint64_t init_addr, uint64_t sip_id,
+                                        uint64_t stack_budget) {
+    typedef void (*yield_stub_fn)(void);
+    typedef int64_t (*io_stub_fn)(uint64_t, uint64_t, const void *, uint64_t);
+    yield_stub_fn do_yield = (yield_stub_fn)ixos_trampoline_stub_0;
+    io_stub_fn do_io = (io_stub_fn)ixos_trampoline_stub_7;
+
+    uint64_t region_base = (uint64_t)(uintptr_t)region_ptr;
+
+    /* Copy newline-delimited argument list onto this SIP's coroutine stack. */
+    char arg_storage[512];
+    const char *argv_ptrs[16];
+    uint64_t argc = 0;
+    arg_storage[0] = '\0';
+    pthread_mutex_lock(&G.sip_lock);
+    const char *blob = (sip_id < MAX_SIPS) ? G.sips[sip_id].arg_blob : NULL;
+    if (blob && blob[0] != '\0') {
+        snprintf(arg_storage, sizeof(arg_storage), "%s", blob);
+    }
+    pthread_mutex_unlock(&G.sip_lock);
+
+    if (arg_storage[0] != '\0') {
+        char *p = arg_storage;
+        while (*p != '\0' && argc < 16) {
+            argv_ptrs[argc++] = p;
+            while (*p != '\0' && *p != '\n') p++;
+            if (*p == '\n') *p++ = '\0';
+        }
+    }
+
+    uint64_t cur_arg = 0;
+    uint64_t cur_pos = 0;
+    uint64_t state = 0;
+    uint64_t event = argc;
+    uint64_t steps = 0;
+
+    char out_buf[256], err_buf[256];
+    size_t out_len = 0, err_len = 0;
+
+    for (;;) {
+        /* Store stack budget at region + 16 (`ctx - 48`), matching IxCC.X86.Driver. */
+        *((uint64_t *)(uintptr_t)(region_base + 16)) = stack_budget;
+        if (init_addr != 0) {
+            uint64_t ist = ixos_call_ixcc_init(init_addr, region_base, SLAB_BYTES, stack_budget);
+            if (ist != 0) {
+                step_flush_buf(1, out_buf, &out_len);
+                step_flush_buf(2, err_buf, &err_len);
+                return (ist <= 4) ? (64ULL + ist) : 70ULL;
+            }
+        }
+
+        uint64_t raw_word = 0;
+        uint64_t st = ixos_call_ixcc_step(entry_addr, region_base, state, event, &raw_word);
+        if (st != 0) {
+            step_flush_buf(1, out_buf, &out_len);
+            step_flush_buf(2, err_buf, &err_len);
+            return (st <= 4) ? (64ULL + st) : 70ULL;
+        }
+        if ((raw_word & 1ULL) == 0ULL) {
+            step_flush_buf(1, out_buf, &out_len);
+            step_flush_buf(2, err_buf, &err_len);
+            return 71ULL; /* statusNotValue */
+        }
+
+        uint64_t w = raw_word >> 1;
+        state = w >> 11;
+        uint64_t req = w & 2047ULL;
+        uint64_t kind = req & 7ULL;
+        uint64_t payload = req >> 3;
+
+        if (kind == 0ULL) { /* arg */
+            if (payload != 0ULL) {
+                step_flush_buf(1, out_buf, &out_len);
+                step_flush_buf(2, err_buf, &err_len);
+                return 72ULL;
+            }
+            if (cur_arg >= argc) {
+                event = 257ULL; /* endOfArguments */
+            } else {
+                uint8_t ch = (uint8_t)argv_ptrs[cur_arg][cur_pos];
+                if (ch == 0) {
+                    cur_arg++;
+                    cur_pos = 0;
+                    event = 256ULL; /* endOfArgument */
+                } else {
+                    cur_pos++;
+                    event = (uint64_t)ch;
+                }
+            }
+        } else if (kind == 1ULL) { /* write stdout */
+            out_buf[out_len++] = (char)(payload & 0xFFULL);
+            if (out_len >= sizeof(out_buf) || payload == '\n') {
+                step_flush_buf(1, out_buf, &out_len);
+            }
+            event = 0ULL;
+        } else if (kind == 2ULL) { /* write stderr */
+            err_buf[err_len++] = (char)(payload & 0xFFULL);
+            if (err_len >= sizeof(err_buf) || payload == '\n') {
+                step_flush_buf(2, err_buf, &err_len);
+            }
+            event = 0ULL;
+        } else if (kind == 3ULL) { /* exit */
+            step_flush_buf(1, out_buf, &out_len);
+            step_flush_buf(2, err_buf, &err_len);
+            return payload & 0xFFULL;
+        } else if (kind == 4ULL && payload == 0ULL) { /* IxOS extension: read 1 byte from stdin */
+            uint8_t ch = 0;
+            for (;;) {
+                int64_t rn = do_io(IXOS_IO_READ, 0, &ch, 1);
+                if (rn == -EAGAIN) {
+                    do_yield();
+                    continue;
+                }
+                event = (rn == 1) ? (uint64_t)ch : 256ULL;
+                break;
+            }
+        } else if (kind == 5ULL && payload == 0ULL) { /* IxOS extension: cooperative yield */
+            do_yield();
+            event = 0ULL;
+        } else {
+            step_flush_buf(1, out_buf, &out_len);
+            step_flush_buf(2, err_buf, &err_len);
+            return 72ULL; /* statusRequest */
+        }
+
+        if ((++steps & 63ULL) == 0ULL) {
+            do_yield();
+        }
+    }
+}
+
 LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry_addr,
                                                  uint64_t init_addr, uint64_t region_base,
                                                  uint64_t stack_size,
                                                  uint64_t a0, uint64_t a1, uint64_t a2,
-                                                 uint64_t a3, uint64_t a4) {
+                                                 uint64_t a3, uint64_t a4,
+                                                 uint64_t entry_kind,
+                                                 b_lean_obj_arg arg_blob_obj) {
     if (sip_id >= MAX_SIPS) return lean_io_result_mk_ok(lean_box_uint64(0));
     size_t ssz = align_up_sz((size_t)(stack_size < 16384 ? 16384 : stack_size), 4096);
     size_t total = ssz + 4096; /* bottom 4 KiB PROT_NONE guard page */
@@ -803,27 +955,43 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
     (void)mprotect(mem, 4096, PROT_NONE);
 
     /* Initialize IxCC.Rt.Layout ctx block at `region_base + 64`. */
+    uint64_t stack_budget = (ssz > 16384) ? (uint64_t)(ssz - 16384) : 8192ULL;
     if (region_base != 0) {
         uint64_t *ctx = (uint64_t *)(uintptr_t)(region_base + 64);
-        ctx[-6] = ssz;                   /* ctx - 48: stackBudget */
+        ctx[-6] = stack_budget;          /* ctx - 48: stackBudget */
         ctx[-5] = region_base + 640;     /* ctx - 40: bump */
         ctx[-4] = region_base + SLAB_BYTES; /* ctx - 32: limit */
         ctx[-3] = region_base;           /* ctx - 24: regionBase */
         ctx[-2] = 10000;                 /* ctx - 16: fuelRemaining */
     }
 
+    const char *blob_cstr = lean_string_cstr(arg_blob_obj);
+    char *blob_dup = (blob_cstr && blob_cstr[0] != '\0') ? strdup(blob_cstr) : NULL;
+
     /* Build initial 128-byte SipFrame at top of coroutine stack. */
     uint8_t *stack_top = mem + total;
     SipFrame *f = (SipFrame *)(stack_top - sizeof(SipFrame));
     memset(f, 0, sizeof(SipFrame));
-    f->rdi = region_base;
-    f->rsi = a0;
-    f->rdx = a1;
-    f->rcx = a2;
-    f->r8  = a3;
-    f->r9  = a4;
-    f->r12 = entry_addr;
-    f->r13 = init_addr;
+    if (entry_kind == 2ULL) {
+        /* `.monadicStep`: run IxCC StepMachine loop on this SIP's coroutine stack! */
+        f->rdi = region_base;
+        f->rsi = entry_addr;
+        f->rdx = init_addr;
+        f->rcx = sip_id;
+        f->r8  = stack_budget;
+        f->r9  = 0;
+        f->r12 = (uint64_t)(uintptr_t)ixos_step_machine_entry;
+        f->r13 = 0; /* runner invokes cx_init before every step call */
+    } else {
+        f->rdi = region_base;
+        f->rsi = a0;
+        f->rdx = a1;
+        f->rcx = a2;
+        f->r8  = a3;
+        f->r9  = a4;
+        f->r12 = entry_addr;
+        f->r13 = init_addr;
+    }
     f->r14 = region_base;
     f->r15 = region_base + 64;
     f->stub_or_ret = 0;
@@ -831,11 +999,13 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
 
     pthread_mutex_lock(&G.sip_lock);
     SipExecSlot *slot = &G.sips[sip_id];
+    if (slot->arg_blob) free(slot->arg_blob);
     slot->active = true;
     slot->pending_recv = false;
     slot->saved_rsp = (uint64_t)(uintptr_t)f;
     slot->stack_mmap = mem;
     slot->stack_mmap_len = total;
+    slot->arg_blob = blob_dup;
     pthread_mutex_unlock(&G.sip_lock);
 
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(uintptr_t)(mem + 4096)));
@@ -901,6 +1071,10 @@ LEAN_EXPORT lean_obj_res ixos_tender_stop(lean_obj_arg u) {
             munmap(G.sips[i].stack_mmap, G.sips[i].stack_mmap_len);
             G.sips[i].stack_mmap = NULL;
             G.sips[i].stack_mmap_len = 0;
+        }
+        if (G.sips[i].arg_blob) {
+            free(G.sips[i].arg_blob);
+            G.sips[i].arg_blob = NULL;
         }
     }
     if (G.socket_path[0] != '\0') unlink(G.socket_path);

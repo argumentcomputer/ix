@@ -37,8 +37,14 @@ SLEEP_ADDR="3333333333333333333333333333333333333333333333333333333333330004"
 
 SHELL_ADDR="4444444444444444444444444444444444444444444444444444444444440001"
 CATALOG_ADDR="4444444444444444444444444444444444444444444444444444444444440002"
+LEANFIB_ADDR="5555555555555555555555555555555555555555555555555555555555550001"
 CAT_REQ_TYPE="000000000000c001000000000000000000000000000000000000000000000001"
 CAT_RESP_TYPE="000000000000c002000000000000000000000000000000000000000000000002"
+
+REPO_ROOT="$(cd "$ROOT/.." && pwd)"
+IX_BIN="$REPO_ROOT/.lake/build/bin/ix"
+IXCC_BIN="$REPO_ROOT/IxCC/.lake/build/bin/ixcc"
+HAVE_LEANFIB=0
 
 echo "=== Compiling hello.ixsip, apps.ixsip, and shell_demo.ixsip ==="
 cc -c $CFLAGS "$ROOT/demos/hello_sip.c" -o "$TMP/hello.o"
@@ -57,12 +63,26 @@ cc -c $CFLAGS "$ROOT/demos/shell_demo_sip.c" -o "$TMP/shell_demo.o"
     --entry "shell=$SHELL_ADDR:monadic" \
     --entry "catalog=$CATALOG_ADDR:monadic" >/dev/null
 
+if [[ -x "$IX_BIN" && -x "$IXCC_BIN" ]]; then
+    echo "=== Compiling LeanStepApps.fibStep directly via ix -> ixcc (ZERO C!) ==="
+    "$IX_BIN" compile --no-build --consts LeanStepApps.fibStep --equations \
+        --out "$TMP/lean_fib.ixe" "$ROOT/demos/LeanStepApps.lean" >/dev/null
+    "$IXCC_BIN" compile "$TMP/lean_fib.ixe" --root LeanStepApps.fibStep \
+        -o "$TMP/lean_fib.o" >/dev/null
+    "$BIN/ixos-compile" pack "$TMP/lean_fib.o" -o "$TMP/lean_fib.ixsip" \
+        --entry "cx_LeanStepApps_fibStep=$LEANFIB_ADDR:step" --init cx_init >/dev/null
+    HAVE_LEANFIB=1
+fi
+
 bootstrap_runtime() {
     for _ in $(seq 1 50); do [[ -S "$SOCK" ]] && break; sleep 0.05; done
     "$BIN/ixosctl" --socket "$SOCK" account 1000 48 100 >/dev/null
     "$BIN/ixosctl" --socket "$SOCK" load "$TMP/hello.ixsip" >/dev/null
     "$BIN/ixosctl" --socket "$SOCK" load "$TMP/apps.ixsip" >/dev/null
     "$BIN/ixosctl" --socket "$SOCK" load "$TMP/shell_demo.ixsip" >/dev/null
+    if [[ "$HAVE_LEANFIB" -eq 1 ]]; then
+        "$BIN/ixosctl" --socket "$SOCK" load "$TMP/lean_fib.ixsip" >/dev/null
+    fi
     "$BIN/ixosctl" --socket "$SOCK" spawn-bidir 0 \
         "$SHELL_ADDR" "$CATALOG_ADDR" "$CAT_REQ_TYPE" "$CAT_RESP_TYPE" 8 >/dev/null
 }
@@ -107,6 +127,10 @@ send_cmd "fib 15"
 send_cmd "pri 1000"
 send_cmd "$FIB_ADDR 12"
 send_cmd "hello"
+if [[ "$HAVE_LEANFIB" -eq 1 ]]; then
+    send_cmd "search certified"
+    send_cmd "leanfib 50"
+fi
 send_cmd "unloaded"
 send_cmd "alias f fib"
 send_cmd "f 20"
@@ -116,9 +140,8 @@ send_cmd "sleeper 42"
 sleep 0.15
 echo "--- Checking live sleeper slab usage before killing it from inside the Shell SIP ---"
 "$BIN/ixosctl" --socket "$SOCK" memstat
-# sip=0 shell, sip=1 catalog, sip=2 fib, sip=3 pri(primes), sip=4 raw-hash fib,
-# sip=5 hello, sip=6 f(20), sip=7 countdown#1, sip=8 countdown#2, sip=9 sleeper!
-send_cmd "kill 9"
+SLEEPER_SID=$(( HAVE_LEANFIB == 1 ? 10 : 9 ))
+send_cmd "kill $SLEEPER_SID"
 send_cmd "wait"
 send_cmd "quit"
 exec 3>&-
