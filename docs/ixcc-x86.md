@@ -29,7 +29,7 @@ Cfg ─► Lir (Lir.Opt: GVN, LICM, BCE, 4× strip-mine unroll, structural inlin
 X86 (345-row table, RelaxShortK rel8, 16B loop alignment, StreamCompact)
   │
   ▼  ELF64 writer + self-contained .ix.cert trailer (zero as / ld / libc)
-Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc verify-exe / check-cert
+Static ET_EXEC (--exe / --stdin) or ET_REL (-o)  ──►  ixcc verify-exe / check-cert
 ```
 
 ---
@@ -62,7 +62,7 @@ Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc ver
 - **Refused at CLI (exit 2):** Retired `--rc off`, `--shape-only`, `--cert-mode`, `--machine`, `--dump-ir fir`, `--bignat` / `--bignat-lib` (superseded by built-in certified `IxMP.Nat`), `thread-exe` / `--threads`, and `--isa avx512 --exe` without `--no-embed-cert` (the `.ix.cert` trailer currently encodes `x86_64-base` and `x86_64-modern` only).
 - **Root / type boundaries:** Direct `String` parameters are refused at the binary entry boundary (no x86-64 shell UTF-8 validator to justify `String`'s erased `IsValidUTF8` proof), **however UTF-8 string input works end-to-end at `--grounded`** by taking `ByteArray` on `--exe --stdin` and calling standard Lean `String.fromUTF8?` (which `ix compile --equations` backs with the kernel-checked `IxStringEquations.ByteArray_validateUTF8` equation). `String` and general constructor-tree results are grounded for `.o` objects only (refused for `--exe`); arbitrary host IO remains outside the certified fragment.
 - **Experimental / advisory (outside the claim):** `--experimental --check-ct` (constant-time taint checker; no constant-time claim is made for IxCC or IxMP) and `--experimental --split-recheck`.
-- **1.0 Crypto & ZK library (`sb/ixmp-crypto` branch):** An optional companion branch adds `IxMP.Crypto` — 60 verified, axiom-fenced Lean modules (Goldilocks/Fp5 STARKs & FRI, Poseidon2, SHA-2, Keccak/SHA-3, BLAKE3, X25519/Ed25519, secp256k1/BIP-340, BLS12-381 pairings/KZG10/Groth16/aggregate signatures, ChaCha20-Poly1305, AES-GCM, RFC 9180 HPKE, FrodoKEM-1344, ML-KEM-768, ML-DSA-44) built on `IxMP`.
+- **1.0 Crypto & ZK library (post-0.5 companion work):** Companion work outside the 0.5.0 cut adds `IxMP.Crypto` — 60 verified, axiom-fenced Lean modules (Goldilocks/Fp5 STARKs & FRI, Poseidon2, SHA-2, Keccak/SHA-3, BLAKE3, X25519/Ed25519, secp256k1/BIP-340, BLS12-381 pairings/KZG10/Groth16/aggregate signatures, ChaCha20-Poly1305, AES-GCM, RFC 9180 HPKE, FrodoKEM-1344, ML-KEM-768, ML-DSA-44) built on `IxMP`.
 
 ---
 
@@ -148,7 +148,7 @@ Unifying onto tagged arbitrary-precision counted-cells `Nat` eliminates 64-bit `
 
 ### 1. `.ix.cert` Trailer ISA Encoding Upgrade
 
-Today, `--isa avx512` is formally proved through instruction selection, optimization, and object verification (`check-cert --isa avx512`), and emits the same proved instruction set as `--isa modern`. However, `--isa avx512 --exe --embed-cert` is refused because the `.ix.cert` header currently packs the replay ISA into a single boolean bit (`isaV3 : Bool` in [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean#L378-L379)), which can only distinguish `x86_64-base` from `x86_64-modern`.
+Today, `--isa avx512` is formally proved through instruction selection, optimization, and object verification (`check-cert --isa avx512`), and emits the same proved instruction set as `--isa modern`. However, `--isa avx512 --exe --embed-cert` is refused because the `.ix.cert` header currently packs the replay ISA into a single boolean bit (`isaV3 : Bool` in [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean#L346-L347)), which can only distinguish `x86_64-base` from `x86_64-modern`.
 
 - [ ] **Widen trailer ISA field (`isaV3 : Bool` → `IsaTarget` / `FeatureSet` tag)** in [X86/Exe/Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean) and [CellsGrounded.lean](../IxCC/IxCC/Exe/Cert/CellsGrounded.lean) so `base`, `modern`, and `avx512` (or an explicit feature bitmask) all round-trip cleanly.
 - [ ] **Update trailer roundtrip and verifier proofs** in [CellsGrounded.lean](../IxCC/IxCC/Exe/Cert/CellsGrounded.lean) and [X86/Exe/Cert/TrailerProof.lean](../IxCC/IxCC/X86/Exe/Cert/TrailerProof.lean) (removing the `.avx512` refusal branch in `CellsGrounded.lean` and `Cli.lean`).

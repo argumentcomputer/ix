@@ -10,7 +10,7 @@
 
   <p>
     <a href="https://github.com/argumentcomputer/ix-paper/blob/main/ix_paper.pdf">Paper</a> &middot;
-    <a href="https://argument.xyz/blog/ix-0-5">Blog</a> &middot;
+    <a href="https://argument.xyz/blog/ix-0-5/">Blog</a> &middot;
     <a href="docs/README.md">Docs</a> &middot;
     <a href="docs/quickstart.md">Quickstart</a> &middot;
     <a href="docs/security.md">Security</a> &middot;
@@ -108,12 +108,12 @@ standalone zero-`libc` STARK verifier binaries (`OuterCompiled`).
   </picture>
 </p>
 
-- **Whole-library & multi-toolchain proving:** One 96 GiB workstation GPU proves and compresses all `684,691` safe Mathlib constants into a `~402–465 KiB` post-quantum STARK in `60m 15s` on default `IxVM-C` (`45m 46s` on `IxVM-A`, `~31m` wall / `21m 34s` lanes across 4 GPUs, `+~4%` for zero-knowledge), verifiable in `~3.0 ms` in Rust or **`40–50 ms`** in a standalone zero-`libc` `IxCC`-compiled x86-64 binary. Across 5 Lean toolchains, Ix proves 12 complete libraries (`8.65M` unique constants — including Anthropic's `1.32M`-constant Fermat's Last Theorem) and folds them into a single `409 KiB` `TruthLib` catalog STARK, with per-theorem `Ix.Margin` BLAKE3 Merkle inclusion proofs of `257 B` (`≤ 256` theorems) or `< 2 KiB` (`2,032 B` catalog / `2,056 B` depth-64) verified in microseconds.
+- **Whole-library & multi-toolchain proving:** One 96 GiB workstation GPU proves and compresses all `684,691` safe Mathlib constants into a `~402–465 KiB` post-quantum STARK in `60m 15s` on default `IxVM-C` (`45m 46s` on `IxVM-A`, `~31m` wall / `21m 34s` lanes across 4 GPUs, `+~4%` on Mathlib for zero-knowledge), verifiable in `~3.0 ms` in Rust or **`40–50 ms`** in a standalone zero-`libc` `IxCC`-compiled x86-64 binary. Across 5 Lean toolchains, Ix proves 12 complete libraries (`8.65M` constants — including Anthropic's `1.32M`-constant Fermat's Last Theorem) and folds them into a single `409 KiB` `TruthLib` catalog STARK, with per-theorem `Ix.Margin` BLAKE3 Merkle inclusion proofs of `257 B` (`≤ 256` theorems) or `< 2 KiB` (`2,032 B` catalog / `2,056 B` depth-64) verified in microseconds.
 - **Certified native x86-64 compilation (`IxCC`):** Across 28 non-GMP reference-counted benchmarks (34 total including pure-Lean `NatLib` bignums), zero-`libc` `IxCC` executables outrun `Lean 4` (`1.51×`, tying `1.00×` across all 34 against `libgmp`), `OCaml` (`1.22×`), `OxCaml` (`1.05×`), and `CakeML` (`2.16×`, and `14.7×` on arbitrary-precision `Nat`), land within `~5%` of `CompCert` (`0.95×`), beat `Rust -O3` on symbolic tree rewriting (`1.19×`) and `Clang -O3` on scalars (`1.01×`), and scale `22.7–23.8×` across 24 cores on 5 of 6 parallel kernels.
-- **Out-of-circuit kernel checking & compact `IxON` serialization:** Outside the zkVM, `ixck --anon` checks Mathlib directly from authenticated `2.24 GiB` `.ixe` bytes (`2.33×` smaller raw and `1.24×` smaller `zstd -19` than `.olean`; `3.15×` smaller on the `1.26 GB` anonymous checking prefix) in `4m 40s` on 32 cores — or **`2m 55s`** (`20.0 GiB` RSS at 32 cores; `8m 01s` in `15.1 GiB` RSS at 4 cores) via `IxCC`-compiled `ixck-native`, expending less total CPU work than C++ `leanchecker` (`33.7m`) and `lean4lean` (`40.1m`).
+- **Out-of-circuit kernel checking & compact `IxON` serialization:** Outside the zkVM, `ixck --anon` checks Mathlib directly from authenticated `2.24 GiB` `.ixe` bytes (`2.33×` smaller raw and `1.24×` smaller `zstd -19` than `.olean`; `3.15×` smaller `zstd -19` on the `1.26 GB` anonymous checking prefix) in `4m 40s` on 32 cores — or **`2m 55s`** (`20.0 GiB` RSS at 32 cores; `8m 01s` in `15.1 GiB` RSS at 4 cores) via `IxCC`-compiled `ixck-native`, expending less total CPU work than C++ `leanchecker` (`33.7m`) and `lean4lean` (`40.1m`).
 
 For full benchmark tables, methodology, and interactive in-browser proof verification,
-see the **[benchmark write-up](https://argument.xyz/blog/ix-0-5)**,
+see the **[benchmark write-up](https://argument.xyz/blog/ix-0-5/)**,
 **[docs/ixcc-bench-results.md](docs/ixcc-bench-results.md)**, and the
 **[Ix system paper](https://github.com/argumentcomputer/ix-paper/blob/main/ix_paper.pdf)** ([repository](https://github.com/argumentcomputer/ix-paper)).
 
@@ -214,7 +214,7 @@ to ask questions, discuss open problems, and coordinate before tackling larger c
 
 Ix is dual-licensed under either of:
 
-- **Apache License, Version 2.0** (`Apache-2.0`, http://www.apache.org/licenses/LICENSE-2.0)
+- **Apache License, Version 2.0** (`Apache-2.0`, https://www.apache.org/licenses/LICENSE-2.0)
 - **MIT License** (`MIT`, https://opensource.org/license/mit)
 
 at your option.

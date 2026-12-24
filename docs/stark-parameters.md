@@ -253,8 +253,8 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `L = 1` on the full bounds when it reaches 128 unique-decoding bits. The
    number of shards a batch may have follows from the budgets and the heights
    its headers state, never from the largest supported trace height.
-   An earlier IxVM-A artifact (`d3e932a7…`; the pinned `ixvm-a` is `cb9e77c9…`, also
-   247 circuits, and the default IxVM-C artifact has 560) has 247 circuits, 3,871 lookups and a longest
+   An earlier IxVM-A artifact (`d3e932a7…`; the pinned `ixvm-a` is `fb6c954f…` with
+   243 circuits, and the default `ixvm-c` artifact `1bce568f…` has 315 circuits) had 247 circuits, 3,871 lookups and a longest
    lookup message of 140 field elements. Its lookup-row budget is
    49,410,921,591,297,989. A shard with every circuit at `2^23` rows accounts
    for 32,472,301,568 lookup rows, so this check admits at most 1,521,632 such
@@ -450,9 +450,8 @@ Usage:
 
 ```sh
 target/release/stark-verifier statistics key.bin proof.bin > stats.json
-# Or derive production Endpoint 1 circuit statistics directly from aggregate.ixa + root-layout.ixl:
-cargo run --release --locked -p stark-shrinker --features parallel --example ep1_statistics -- \
-  aggregate.ixa crates/proof-compression/verifying-keys/0.6/root-layout.ixl > ep1.json
+# Or derive circuit statistics directly from an .ixa artifact:
+cargo run --release -p aiur --features stark --example artifact_statistics -- <artifact>.ixa 23 > stats.json
 lake exe fri-security stats.json
 lake exe fri-security stats.json --table \
   --parameters 2,128,0,20 --parameters 2,128,0,28 \
@@ -540,7 +539,7 @@ The earlier measurements:
 - **Recursion (`2^22`):** `stark-export` (`808269dc…`, VK `874eb75d…`, 53 circuits, trees `[30, 3865, 1422, 360]`, 10,994 evals).
 - **Endpoint 1 (`IXSTARK6` v2 Plonkish):** `ep1_statistics` on `7234e606…` + `root-layout.ixl` (`baf7e4f0…`) lowers deterministically in **4 hops**:
   - Hop 1 (`2^24`, 16 circuits, `lb=2, q=128, qpow=20`), Hop 2 (`2^25`, 1 circuit, `lb=2, q=128, qpow=20`), Hop 3 (`2^24`, 1 circuit, `lb=4, q=58, qpow=28, mla=1, lfp=0`), and
-  - **Hop 4 (final EP1 1-circuit outer STARK, `2^23`):** `v6` has `pre=79, main=50, s2=24, q=24` (`330` evals, `43` constraints, `60` lookups, `max_deg=9`); `v6-zk` (`2×` blinding → committed degree `2^24`) has `pre=79+2, main=50+2, s2=27+2, q=52+2` (`364` evals, `46` constraints, `60` lookups, `max_deg=8`, `W_R=4`, 16B leaf salts). *(Earlier `soundcalc-ix` measurements at `2^20`, `322/334 KiB` came from a synthetic `3332d5e` audit fixture, not the pinned 0.6 production root.)*
+  - **Hop 4 (final EP1 1-circuit outer STARK, `2^23`):** `v6` has `pre=79, main=50, s2=24, q=24` (`330` evals, `43` constraints, `60` lookups, `max_deg=9`); `v6-zk` (`2×` blinding → committed degree `2^24`) has `pre=79+2, main=50+2, s2=27+2, q=52+2` (`364` evals, `46` constraints, `60` lookups, `max_deg=8`, `W_R=4`, 16B leaf salts). *(Earlier `soundcalc-ix` measurements at `2^20`, `322/334 KiB` came from a synthetic `3332d5e` audit fixture, not the earlier pre-0.5 production root.)*
 
 | Production Layer (pinned shape) | Profile `(lb, q, cpow, qpow)` | `soundcalc` UDR | `soundcalc` JBR default / tuned gap | `fri-security` Tensor BCHKS25 | `CertiFRI 64a17ec8` proven Johnson | Non-Interactive ROM (`c=3/2`) 32B BLAKE3 / 64B BLAKE2b-512 | Proof size exp / worst @256b | Proof size exp / worst @512b |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -820,7 +819,7 @@ unconditionally proved Tier-2 domain, and also clears `GoldilocksExt3JohnsonStar
 explicit `hC` / `hZ` system-size bounds ($\le \frac{3}{4} p^3 / 2^{128} \approx 2^{63.58}$)
 by more than 34 bits:
 
-| Production Layer (pinned 0.6 artifacts) | `kCol` | `kOpen` | `kCol + kOpen` (≤ 32) | `logMaxHeight` (≤ 32) | Legacy `e815d47` `htensor` (`2^(k+H)`) | `CertiFRI 64a17ec8` Tier-2 `tensorCapOk` |
+| Production Layer (earlier pre-0.5 artifacts) | `kCol` | `kOpen` | `kCol + kOpen` (≤ 32) | `logMaxHeight` (≤ 32) | Legacy `e815d47` `htensor` (`2^(k+H)`) | `CertiFRI 64a17ec8` Tier-2 `tensorCapOk` |
 | --- | ---: | ---: | ---: | ---: | --- | --- |
 | IxVM leaf (`2^23`, 247 circuits, `5d099cad…`) | 10 | 11 | **21** | **25** | $2^{46}$ *(exceeded $2^{36}$)* | **Covered** (`21 ≤ 32, 25 ≤ 32`) |
 | Aggregation (`2^22`, 60 circuits, `7234e606…`) | 10 | 9 | **19** | **24** | $2^{43}$ *(exceeded $2^{36}$)* | **Covered** (`19 ≤ 32, 24 ≤ 32`) |

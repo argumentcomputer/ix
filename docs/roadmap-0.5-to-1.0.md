@@ -162,7 +162,7 @@ standalone `ixcc --exe` or Endpoint 1 verifier ELFs):
    [ixck_native_harness.c](../tools/ixck-native/ixck_native_harness.c) and
    [ixe_loader.c](../tools/ixck-native/ixe_loader.c) are unproved C code.
 3. **Chunk exporter:** [DumpCfkc.lean](../tools/ixck-native-export/DumpCfkc.lean)
-   (980 lines, converting `.ixe` to `CFKC` containers) is outside the certified
+   (1,452 lines, converting `.ixe` to `CFKC` containers) is outside the certified
    kernel closure and exposes `--allow-unverified-partial` (which relaxes
    typing-tier, record-read, and prefix-cap refusals).
 
@@ -464,25 +464,25 @@ At hop-4 scale—dominated by a single width-20 periodic shard with
 `Periodic.fixedWidth 20 = 105` fixed columns
 ([Periodic.lean](../Aiur/Aiur/Tiling/Periodic.lean)) extended from $2^{24}$ to
 $2^{29}$ rows ($56.37\text{B}$ LDE elements, $536.9\text{M}$ 840-byte leaf
-hashes / $8.05\text{B}$ `Blake3.compress` calls)—the 0.5.0 baseline requires
-**~9.4 hours** and **~232 GiB peak RSS** (`--cols 5 --rows 2 --ntt 0`) and
-covers transparent keys only (omitting `KeygenZk.fixedRootZk` for hiding
-`zk-*-lb5` keys, whose doubled $2^{30}$ coset would exceed 450 GiB under the
-current layout). Peak memory and runtime are dominated by out-of-place recursive
+hashes / $8.05\text{B}$ `Blake3.compress` calls)—the initial monolithic baseline required
+**~9.4 hours** and **~232 GiB peak RSS** (`--cols 5 --rows 2 --ntt 0`); Release `0.5.0`
+already ships Tier-1 coset-factored DIF subtree streaming (`tiling2-fixed-root-check`),
+cutting hop-4 verification to **`16m 12s` wall** and **`27.2 GiB` peak RSS** (`34.8×`
+faster, `8.5×` less RAM) for transparent keys only (omitting `KeygenZk.fixedRootZk` for hiding
+`zk-*-lb5` keys, whose doubled $2^{30}$ coset awaits Tier-1 ZK extension). Peak memory and runtime of the original monolithic layout were dominated by out-of-place recursive
 `nttGo` allocations (`CertiFriP3/FixedKeygen.lean`), boxed `Array Goldilocks`
 (`24 B/elem`), per-task `ownCopy` duplicates of the $2^{29}$-entry `twFwd`
 table (`4 GiB` each), doubled boxed `Array RowState` (`~72–88 GiB`), and
 bit-reversed random-stride gathers (`reverseBitsLen j 29`) across 32 GiB of
 packed columns.
 
-Release 1.0 executes a staged four-tier upgrade path while preserving standard
+Release 0.5 → 1.0 executes a staged upgrade path while preserving standard
 Lean axioms (`[propext, Classical.choice, Quot.sound]`):
 
-| Tier | Architecture | Est. Hop-4 Time | Est. Peak RAM | TCB & Coverage Impact | Target |
+| Tier | Architecture | Hop-4 Time | Peak RAM | TCB & Coverage Impact | Status / Target |
 | --- | --- | ---: | ---: | --- | --- |
-| **0.5.0 Baseline** | Monolithic $2^{29}$ `nttGo` + 8-col `RowState` streaming | ~9.4 h | ~232 GiB | Trusts `leanc`/glibc; transparent only | Shipped |
-| **Tier 0** | Solo `--cols 7 --rows 4`, `ByteArray` twiddles (no `ownCopy`), parallel `nodeFromLevels` | ~3.5–4.5 h | ~195–280 GiB | Unchanged (~30 LOC proof diff) | `0.5.x` |
-| **Tier 1** | **Coset-factored DIF subtree streaming** + **unboxed in-place `ByteArray` NTT & flat BLAKE3** | **~10–25 min** | **~6–20 GiB** (~1.6 GiB w/ spill) | **0 TCB change**; extends cleanly to `KeygenZk.fixedRootZk` (64 cosets) and `v7` `BLAKE2b-512` | `0.6–0.7` |
+| **Pre-opt Baseline** | Monolithic $2^{29}$ `nttGo` + 8-col `RowState` streaming | ~9.4 h | ~232 GiB | Trusts `leanc`/glibc; transparent only | Superseded |
+| **Tier 1 (0.5.0 Shipped)** | **Coset-factored DIF subtree streaming** + **unboxed in-place `ByteArray` NTT & flat BLAKE3** | **16m 12s** | **27.2 GiB** | **0 TCB change** (`34.8×` faster / `8.5×` less RAM); extends to `KeygenZk.fixedRootZk` (64 cosets) and `v7` `BLAKE2b-512` in `0.6–0.7` | **Shipped (Tr)** / `0.6–0.7` (ZK) |
 | **Tier 2** | **`IxCC` Mode `0x03` native ELF + verified `ThreadShell`** + AVX2/AVX-512 (`Cert.lean` ISA bitmask) | **~0.5–3 min** | **~6–20 GiB** | **Smaller TCB**: retires `leanc`, C runtime, and `glibc`; CI-runnable on key rotations | `0.8–1.0` |
 | **Tier 3** | **Proof-carrying keygen** (coset-sharded STARK/GKR or proximity-certified RS commitment) | **`< 1 s` verify** | **`< 100 MiB`** verify | Cryptographically sound (unlike naive spot-checking, which misses 1-cell AIR backdoors & selective leaf tampering); covers transparent + `fixedRootZk` | `1.0` |
 
@@ -586,8 +586,9 @@ next coordinated key rotation:
   `lib.nUser != 1` (`ground.multiroot`), word-parameter roots (`word.w64-root`),
   and direct `String`/data results ([release-0.5-claim.md](../IxCC/docs/release-0.5-claim.md)).
   1.0 adds grounded multi-root linking, entry ABI width masking, and validated
-  UTF-8/`String`/data shells, and retires legacy `--cert-mode 01|02` and
-  `--shape-only` CLI routes in favor of Mode `0x03`.
+  UTF-8/`String`/data shells (legacy `--cert-mode 01|02`, `--shape-only`,
+  `--rc off`, and `--machine` CLI routes are already retired in 0.5.0 in favor
+  of unified Mode `0x03`).
 - **Strict W^X segment layout:** Plain and `--stdin` ELFs place headers,
   `.rodata`, `.note.ixcc`, and shell data in RX `PT_LOAD[0]` (never RWX). 1.0
   splits read-only sections into a `PF_R`-only `PT_LOAD` (matching
@@ -599,10 +600,10 @@ next coordinated key rotation:
   288 of 345 rows are mapped by source inspection to Sail-x86
   ([x86-reference-model.json](../IxCC/docs/x86-reference-model.json)) and 57
   newer rows remain unmapped, with no formal Sail-x86/LNSym equivalence proof;
-  additionally, [ixcc-x86.md](ixcc-x86.md) reports `78,416+` differential tests
-  versus `63,475` cases in
+  additionally, [ixcc-x86.md](ixcc-x86.md) reports `80,408 / 80,408` live Xeon
+  6975P-C differential tests versus `63,475` baseline cases in
   [trusted-extern-ledger.md](../IxCC/docs/trusted-extern-ledger.md), which
-  should be reconciled prior to publication. 1.0 completes formal Sail-x86/LNSym
+  should be reconciled in the ledger. 1.0 completes formal Sail-x86/LNSym
   equivalence, pursues Gen-1 self-hosting with address-exact diverse double
   compilation (DDC) (retiring single-seed trust in Lean `v4.34.1` and the Gen-0
   host `ixcc` used for `verify-exe`), pairs it with diverse double-checking of
