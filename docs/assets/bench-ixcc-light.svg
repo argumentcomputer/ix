@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 424" width="860" height="424" font-family="'Paper Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" role="img" aria-labelledby="ixcc-title ixcc-desc">
+  <title id="ixcc-title">IxCC Native x86-64 Performance</title>
+  <desc id="ixcc-desc">Geometric-mean relative execution time across 28 non-GMP certified reference-counted benchmarks on an isolated 32-core Xeon CPU (1.0x = IxCC, shorter is faster). Bars are color-coded by compiler family: uncertified systems compilers GCC -O3 (0.61x), Clang -O3 (0.66x), and Rust -O3 (0.73x) in orange; uncertified functional compiler Koka 3.2.2 (0.91x on 7 paired benchmarks; 1.05x across 9 process fixtures) in blue; certified systems compiler CompCert 3.16 (0.95x) in red; certified zero-libc IxCC (1.00x) in green; uncertified functional compilers OxCaml (1.05x), OCaml 5.4 + flambda (1.22x), and Lean 4 leanc -O3 (1.51x; 1.00x across all 34 incl. GMP bignums) in blue; and certified functional compiler CakeML v3479 (2.16x; 14.7x across 4/6 completed arbitrary-precision bignums) in cyan.</desc>
+  <rect x="1" y="1" width="858" height="422" rx="8" fill="#fbf3db" stroke="#cfc6ae" stroke-width="1.5"/>
+  <text x="24" y="30" font-size="13" font-weight="700" fill="#1d2b30" letter-spacing="0.01em">IxCC Native x86-64 Performance</text>
+  <text x="24" y="48" font-size="10" fill="#53676d">Peer runtime across 28 non-GMP reference-counted benchmarks (peer / IxCC; &lt; 1.0× peer faster, &gt; 1.0× IxCC faster)</text>
+  <rect x="20" y="60" width="820" height="304" rx="6" fill="#fffdf7" stroke="#cfc6ae" stroke-width="1"/>
+  <line x1="204" y1="68" x2="204" y2="342" stroke="#e5dec8" stroke-width="1"/>
+  <text x="204" y="356" text-anchor="middle" font-size="9.5" fill="#53676d">0.0×</text>
+  <line x1="324" y1="68" x2="324" y2="342" stroke="#e5dec8" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="324" y="356" text-anchor="middle" font-size="9.5" fill="#53676d">0.5×</text>
+  <line x1="564" y1="68" x2="564" y2="342" stroke="#e5dec8" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="564" y="356" text-anchor="middle" font-size="9.5" fill="#53676d">1.5×</text>
+  <line x1="684" y1="68" x2="684" y2="342" stroke="#e5dec8" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="684" y="356" text-anchor="middle" font-size="9.5" fill="#53676d">2.0×</text>
+  <line x1="804" y1="68" x2="804" y2="342" stroke="#e5dec8" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="804" y="356" text-anchor="middle" font-size="9.5" fill="#53676d">2.5×</text>
+  <line x1="444" y1="66" x2="444" y2="343" stroke="#3c7d00" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <text x="444" y="356" text-anchor="middle" font-size="9.5" font-weight="700" fill="#2f6b00">1.0× IxCC</text>
+  <text x="192" y="85.5" text-anchor="end" font-size="10.2" font-weight="400" fill="#28373c">GCC -O3</text>
+  <rect x="204" y="74" width="147.2" height="16" rx="3" fill="#c25d1e"/>
+  <line x1="355.2" y1="82" x2="440" y2="82" stroke="#53676d" stroke-width="0.9" stroke-opacity="0.55"/>
+  <text x="454" y="85.8" font-size="9.5" font-weight="400" fill="#53676d">0.61×</text>
+  <text x="192" y="112.5" text-anchor="end" font-size="10.2" font-weight="400" fill="#28373c">Clang -O3</text>
+  <rect x="204" y="101" width="157.8" height="16" rx="3" fill="#c25d1e"/>
+  <line x1="365.8" y1="109" x2="440" y2="109" stroke="#53676d" stroke-width="0.9" stroke-opacity="0.55"/>
+  <text x="454" y="112.8" font-size="9.5" font-weight="400" fill="#53676d">0.66×</text>
+  <text x="192" y="139.5" text-anchor="end" font-size="10.2" font-weight="400" fill="#28373c">Rust -O3</text>
+  <rect x="204" y="128" width="175.3" height="16" rx="3" fill="#c25d1e"/>
+  <line x1="383.3" y1="136" x2="440" y2="136" stroke="#53676d" stroke-width="0.9" stroke-opacity="0.55"/>
+  <text x="454" y="139.8" font-size="9.5" font-weight="400" fill="#53676d">0.73×</text>
+  <text x="192" y="166.5" text-anchor="end" font-size="10.2" font-weight="400" fill="#28373c">Koka</text>
+  <rect x="204" y="155" width="219.4" height="16" rx="3" fill="#0072d4"/>
+  <line x1="427.4" y1="163" x2="440" y2="163" stroke="#53676d" stroke-width="0.9" stroke-opacity="0.55"/>
+  <text x="454" y="166.8" font-size="9.5" font-weight="400" fill="#53676d">0.91× (7 paired · 1.05× process)</text>
+  <text x="192" y="193.5" text-anchor="end" font-size="10.2" font-weight="400" fill="#28373c">CompCert</text>
+  <rect x="204" y="182" width="226.8" height="16" rx="3" fill="#d2212d"/>
+  <line x1="434.8" y1="190" x2="440" y2="190" stroke="#53676d" stroke-width="0.9" stroke-opacity="0.55"/>
+  <text x="454" y="193.8" font-size="9.5" font-weight="400" fill="#53676d">0.95×</text>
+  <rect x="26" y="205" width="808" height="24" rx="4" fill="#e8efcf"/>
+  <text x="192" y="220.5" text-anchor="end" font-size="10.2" font-weight="700" fill="#2f6b00">IxCC</text>
+  <rect x="204" y="209" width="240" height="16" rx="3" fill="#489100"/>
+  <text x="454" y="220.8" font-size="9.5" font-weight="700" fill="#2f6b00">1.00× baseline (certified, zero-libc)</text>
+  <text x="192" y="247.5" text-anchor="end" font-size="10.2" font-weight="600" fill="#1d2b30">OxCaml</text>
+  <rect x="204" y="236" width="251.2" height="16" rx="3" fill="#0072d4"/>
+  <text x="464.2" y="247.8" font-size="9.5" font-weight="600" fill="#1d2b30">1.05×</text>
+  <text x="192" y="274.5" text-anchor="end" font-size="10.2" font-weight="600" fill="#1d2b30">OCaml (flambda)</text>
+  <rect x="204" y="263" width="291.7" height="16" rx="3" fill="#0072d4"/>
+  <text x="504.7" y="274.8" font-size="9.5" font-weight="600" fill="#1d2b30">1.22×</text>
+  <text x="192" y="301.5" text-anchor="end" font-size="10.2" font-weight="600" fill="#1d2b30">Lean 4 (leanc -O3)</text>
+  <rect x="204" y="290" width="362.4" height="16" rx="3" fill="#0072d4"/>
+  <text x="575.4" y="301.8" font-size="9.5" font-weight="600" fill="#1d2b30">1.51× (1.00× all 34 incl. GMP)</text>
+  <text x="192" y="328.5" text-anchor="end" font-size="10.2" font-weight="700" fill="#1d2b30">CakeML</text>
+  <rect x="204" y="317" width="517.2" height="16" rx="3" fill="#009c8f"/>
+  <text x="730.2" y="328.8" font-size="9.5" font-weight="700" fill="#1d2b30">2.16×</text>
+  <rect x="20" y="372" width="820" height="36" rx="6" fill="#ece3cc" stroke="#cfc6ae" stroke-width="1"/>
+  <rect x="70" y="384.5" width="11" height="11" rx="2" fill="#489100"/>
+  <text x="87" y="393.5" font-size="9.3" font-weight="700" fill="#2f6b00">IxCC</text>
+  <rect x="142" y="384.5" width="11" height="11" rx="2" fill="#c25d1e"/>
+  <text x="159" y="393.5" font-size="9.3" fill="#28373c">Systems (uncertified)</text>
+  <rect x="309" y="384.5" width="11" height="11" rx="2" fill="#d2212d"/>
+  <text x="326" y="393.5" font-size="9.3" fill="#28373c">Systems (certified)</text>
+  <rect x="465" y="384.5" width="11" height="11" rx="2" fill="#0072d4"/>
+  <text x="482" y="393.5" font-size="9.3" fill="#28373c">Functional (uncertified)</text>
+  <rect x="649" y="384.5" width="11" height="11" rx="2" fill="#009c8f"/>
+  <text x="666" y="393.5" font-size="9.3" fill="#28373c">Functional (certified)</text>
+</svg>
