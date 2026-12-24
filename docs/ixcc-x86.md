@@ -40,14 +40,13 @@ Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc ver
 
 - **Language & types:**
   - First-order and closed-world higher-order Lean 4 programs (via P8 defunctionalisation, inlining, and specialisation).
-  - `Nat` (63-bit tagged fixnums on default routes; arbitrary-precision arithmetic through the certified pure-Lean `IxMP` numeric library with Karatsuba, Toom-3, Burnikel-Ziegler division, and Lehmer GCD).
+  - `Nat` (unified arbitrary-precision counted-cells Mode `0x03`, combining 63-bit tagged fixnum fast paths with the certified pure-Lean `IxMP.Nat` numeric library for Karatsuba, Toom-3, Burnikel-Ziegler division, and Lehmer GCD).
   - Fixed-width machine words (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `USize`).
   - General inductive types (constructors up to 254 scanned fields), monomorphic unboxed scalar arrays, and `ByteArray`.
   - Recursion and library replacements through kernel-checked equation theorems (`ix/compile-equations/2`).
 - **Memory management & ownership:**
   - **Certified Perceus-style RC + FBIP (`--rc on`, `--rc auto`):** Deterministic, pause-free single-threaded reference counting with in-place cell reuse, O1 written contracts, O2 deep-unique count-free static deallocation (`freeDeep`/`freeLeaf`/`resetD`), and Pareto cost-gate dispatch.
   - **Counted-cells (`Mode 0x03`):** Self-contained grounded counted-cells verifier with `below63` RC count-marker elision, `CellsAsserts`, and unconditional `OutsideSegments` trailer preservation (`IxCC.Exe.Cells.Kept`).
-  - **Immortal bump arena (`--rc off`):** Zero-free region allocation for short-lived pure workloads.
 - **Verified optimizations & x86-64 code generation:**
   - `Lir.Opt` (certified via `OptReplay`): GVN, LICM, loop bounds-check elimination (BCE), post-BCE 4× strip-mine unrolling, if-conversion (`cmov`), helper/tail/self inlining, and odd-loop versioning.
   - 14-GPR iterated register coalescing (`allowRbp`), multi-block shrink-wrapping, 16-byte loop alignment, and compact `rel8` jump relaxation (`RelaxShortK`).
@@ -60,7 +59,7 @@ Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc ver
 
 ### Explicitly Refused or Outside the 0.5 Claim
 
-- **Refused at CLI (exit 2):** Retired `--bignat` / `--bignat-lib` (superseded by certified `IxMP`), `thread-exe` / `--threads`, and `--isa avx512 --exe` without `--no-embed-cert` (the `.ix.cert` trailer currently encodes `x86_64-base` and `x86_64-modern` only).
+- **Refused at CLI (exit 2):** Retired `--rc off`, `--shape-only`, `--cert-mode`, `--machine`, `--dump-ir fir`, `--bignat` / `--bignat-lib` (superseded by built-in certified `IxMP.Nat`), `thread-exe` / `--threads`, and `--isa avx512 --exe` without `--no-embed-cert` (the `.ix.cert` trailer currently encodes `x86_64-base` and `x86_64-modern` only).
 - **Root / type boundaries:** Direct `String` parameters are refused at the binary entry boundary (no x86-64 shell UTF-8 validator to justify `String`'s erased `IsValidUTF8` proof), **however UTF-8 string input works end-to-end at `--grounded`** by taking `ByteArray` on `--exe --stdin` and calling standard Lean `String.fromUTF8?` (which `ix compile --equations` backs with the kernel-checked `IxStringEquations.ByteArray_validateUTF8` equation). `String` and general constructor-tree results are grounded for `.o` objects only (refused for `--exe`); arbitrary host IO remains outside the certified fragment.
 - **Experimental / advisory (outside the claim):** `--experimental --check-ct` (constant-time taint checker; no constant-time claim is made for IxCC or IxMP) and `--experimental --split-recheck`.
 - **1.0 Crypto & ZK library (`sb/ixmp-crypto` branch):** An optional companion branch adds `IxMP.Crypto` — 60 verified, axiom-fenced Lean modules (Goldilocks/Fp5 STARKs & FRI, Poseidon2, SHA-2, Keccak/SHA-3, BLAKE3, X25519/Ed25519, secp256k1/BIP-340, BLS12-381 pairings/KZG10/Groth16/aggregate signatures, ChaCha20-Poly1305, AES-GCM, RFC 9180 HPKE, FrodoKEM-1344, ML-KEM-768, ML-DSA-44) built on `IxMP`.
@@ -83,12 +82,12 @@ Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc ver
 
 ### Honest TCB & Open Soundness Boundaries
 
-Every formal claim is **partial correctness and safety only** (`tiers.total := false`): no theorem claims termination or absence of bounded resource failures (`.heap`, `.stack`, `.natOverflow` at $\ge 2^{63}$ on default fixnum routes).
+Every formal claim is **partial correctness and safety only** (`tiers.total := false`): no theorem claims termination or absence of bounded resource failures (`.heap`, `.stack`).
 
 | TCB Component | Current Status | Notes / Retirement Path |
 |---|---|---|
 | **Lean 4.34.1 kernel & set-theory universe** | Trusted | Standard kernel soundness + existence of a set-theoretic universe chain (required by `IxCK`'s consistency theorem). |
-| **x86-64 ISA semantics (`x86-v0-local-semantics`)** | **Primary technical TCB gap** | IxCC's 345-row instruction model defines `ByteEval` and `Unspecified`. 288 rows are mapped by source inspection to pinned Sail-x86 entry points (`IxCC/docs/x86-reference-model.json`); 57 newer rows (BMI2, ADX, SSSE3, POPCNT, LZCNT, AES-NI, PCLMULQDQ) are unmapped; **no formal Sail-x86 / LNSym equivalence proof is completed yet**. Hardware fidelity is validated empirically by **78,416+ differential tests** against live Ryzen 9 7900 silicon and LLVM 21.1.2 `llvm-mc`. |
+| **x86-64 ISA semantics (`x86-v0-local-semantics`)** | **Primary technical TCB gap** | IxCC's 345-row instruction model defines `ByteEval` and `Unspecified`. 288 rows are mapped by source inspection to pinned Sail-x86 entry points (`IxCC/docs/x86-reference-model.json`); 57 newer rows (BMI2, ADX, SSSE3, POPCNT, LZCNT, AES-NI, PCLMULQDQ) are unmapped; **no formal Sail-x86 / LNSym equivalence proof is completed yet**. Hardware fidelity is validated empirically by **80,408 / 80,408 differential tests** against live Intel Xeon 6975P-C silicon and LLVM 21.1.2 `llvm-mc`. |
 | **Linux ELF loader & syscall envelope** | Modeled (`Loaded`, `Syscall`, `Step`) | Captures single-threaded static `ET_EXEC` startup and minimal syscalls; assumes Linux kernel ABI fidelity. |
 | **W^X segment layout** | Shared RX `PT_LOAD[0]` | `.rodata`, `.note.ixcc`, and shell data share read+execute `PT_LOAD[0]` (never writable+executable). Splitting headers/`.rodata` into a `PF_R`-only `PT_LOAD` is planned. |
 | **Host `ixcc` binary (Gen-0)** | Untrusted for compilation; trusted only to run `verify-exe` | Compilation is translation-validated on Mode `0x03` (Modes `0x01`/`0x02` have been removed). Retiring Gen-0 host trust waits on a future self-hosted or cryptographically proved verifier. |
@@ -111,34 +110,37 @@ Rather than exposing the 2020 psABI levels (`x86-64-v1`..`v4`) — whose feature
 
 ## 5. Performance Summary
 
-All measurements below are from [docs/ixcc-bench-results.md](ixcc-bench-results.md) on AMD Ryzen 9 7900 (Zen 4, pinned core, Linux x86-64) with certified `ixcc compile --rc on --opt --embed-cert` (**100% `verify-exe` / `check-cert` pass**). Values are geometric means of **`peer time / IxCC time`** (`> 1.00×` means certified IxCC is faster).
+All measurements below are from [docs/ixcc-bench-results.md](ixcc-bench-results.md) on Release `0.5.0` unified Mode `0x03` (`1f917e75` / benchmark snapshot `c4a3bcaaef`), measured on a dedicated idle AWS `r8i.16xlarge` (Intel Xeon 6975P-C, isolated pinned core `CPU 2`, `6,470 / 6,470` valid Suite 1 samples, `0` disturbed attempts, `80,408 / 80,408` live silicon hardware tests PASS) with certified `ixcc compile --rc on --opt --embed-cert` (**`34 / 34` built & verified**: `28 / 34` full grounded Mode `0x03` including all `6 / 6` K5 arbitrary-precision `Nat` benchmarks, `6 / 34` `--replay-only`). Values are geometric means of **`peer time / IxCC time`** (`> 1.00×` means certified IxCC is faster; `sum-loop` is excluded from Clang/GCC/Rust geomeans).
 
-### Headline Comparison vs. Certified & Unverified Compilers (28 Standard RC Fixtures + 6 K5 Bignums)
+### Headline Comparison vs. Certified & Unverified Compilers (28 Non-GMP RC + 6 K5 Arbitrary-Precision `Nat`)
 
-| Workload Category | Fixtures | vs **CompCert 3.16** *(C99 + RC)* | vs **CakeML v3479** *(verified ML)* | vs **Lean 4** *(`leanc -O3`)* | vs **OCaml 5.4** | vs **Koka 3.2.2** | vs **Rust `-O3`** | vs **Clang 21 `-O3`** | vs **GCC 14 `-O3`** |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **K1: Scalar & Loops** *(entry)* | 9 | **1.57× faster** | **3.44× faster** | **2.88× faster** | **1.62× faster** | — | 1.04× slower | 1.03× slower | 1.11× slower |
-| **K2: Lists & Reuse** *(process)* | 5 | **1.43× faster** | **3.42× faster** | **2.81× faster** | **4.63× faster** | **1.46× faster** | **1.38× faster** | **1.27× faster** | **1.21× faster** |
-| **K3: Trees & Rewriting** *(process)* | 8 | **1.94× faster** | **2.12× faster** | **1.59× faster** | **1.38× faster** | **1.18× faster** | **1.98× faster** | **1.38× faster** | **1.15× faster** |
-| **K4: Arrays & Crypto** *(process)* | 6 | 1.20× slower | **5.57× faster** | **1.94× faster** | **1.16× faster** | — | 2.50× slower | 2.50× slower | 2.33× slower |
-| **All Certified RC Combined** | **28** | **1.39× faster** | **3.32× faster** | **2.22× faster** | **1.74× faster** | **1.33× faster** | **1.05× faster** | 1.08× slower | 1.15× slower |
-| **K5: Bignums (Pure vs Pure)** | 6 | *(uses GMP)* | **62.0× faster** | *(uses GMP)* | *(uses GMP)* | — | *(uses GMP)* | *(uses GMP)* | *(uses GMP)* |
+| Workload Category | Fixtures | vs **CakeML v3479** *(verified ML)* | vs **Lean 4** *(`leanc -O3`)* | vs **OCaml 5.4** | vs **OxCaml 5.4** | vs **Koka 3.2.2** | vs **CompCert 3.16** *(C99 + RC)* | vs **Rust `-O3`** | vs **Clang 21 `-O3`** | vs **GCC 14 `-O3`** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **K1: Scalar & Loops** *(entry, 20 blks)* | 9 | **3.04×** | **3.18×** | **1.61×** | **1.62×** | — | **1.57×** | 0.96× | **1.01×** | 0.86× |
+| **K2: Lists & Reuse** *(process, 10 blks)* | 5 | **1.86×** | **1.66×** | **2.82×** | **1.60×** | 0.83× *(4/5)* | 0.94× | 0.97× | 0.87× | 0.85× |
+| **K3: Trees & Rewriting** *(process, 10 blks)* | 8 | **1.35×** | 0.84× | 0.91× | 0.79× | **1.05×** *(3/8)* | 0.99× *(6/8)* | **1.19×** | 0.87× | 0.77× |
+| **K4: Arrays & Crypto** *(process, 10 blks)* | 6 | **2.71×** | **1.00×** | 0.58× | 0.56× | — | 0.42× | 0.21× | 0.20× | 0.22× |
+| **All 28 Non-GMP RC Combined** | **28** | **2.16×** | **1.51×** | **1.22×** | **1.05×** | 0.91× *(7; 1.05× proc.)* | 0.95× *(26)* | 0.73× *(27)* | 0.66× *(27)* | 0.61× *(27)* |
+| **K5: Arbitrary-Precision `Nat`** *(pure `NatLib`)* | 6 | **14.72×** *(4/6\*)* | 0.15× | 0.13× | 0.13× | — | 0.11× | 0.11× | 0.11× | 0.11× |
+| **All 34 Rungs Combined** | **34** | **2.74×** *(32)* | **1.00×** | 0.82× | 0.73× | 0.91× *(7)* | 0.63× *(32)* | 0.52× *(33)* | 0.48× *(33)* | 0.45× *(33)* |
+
+*\*CakeML timed out past 600 s on `big-fib` and `factorial` (IxCC: `399.8 ms` and `521.2 ms`); K5 peers below `1.00×` FFI-call hand-written `libgmp 6.3.0` assembly.*
 
 ### Key Performance Highlights
 
-- **Certified compilers:** Beats **CompCert 3.16** by **1.39×** overall (sweeping K1 `1.57×`, K2 `1.43×`, K3 `1.94×`, and `aes` `1.88×`; trailing only on flat C array loops in K4) and **CakeML v3479** by **3.32×** across K1–K4 (27/28 wins) and **62.0×** (up to `345×`) on pure verified bignums.
-- **Unverified peers:** **28/28 clean sweep over Lean 4 (`2.22×`)**, **4/4 category sweep over OCaml 5.4 (`1.74×`)**, beats **Rust `-O3` (`1.05×`)** overall, and beats **Clang `-O3` and GCC `-O3`** on both K2 (`1.21–1.27×`) and K3 (`1.15–1.38×`), landing within 3–4% of Clang/Rust on K1 scalar loops.
-- **#1 overall across all 9–10 compilers on 9 fixtures:** `even-odd`, `prime-count`, `nqueens`, `queue`, `foldl`, `rbmap_fbip`, `const_fold`, `boyer`, and `msg-loop` (`43.45 ms`, `396 KiB` flat RSS — `1.81×` faster than Clang and `2.79×` faster than Rust).
-- **Certified `IxMP` vs. hand-tuned GMP 6.3.0 assembly:** With BMI2 `mulx`, hardware `adc`/`sbb` carry chains, proof-indexed loops, and 4× strip-mining, certified pure-Lean `IxMP` reaches **1.76–3.73× of GMP assembly** (`mul-2to1` 16-limb `1.76×`, `cmp-full` `1.97×`, `divRem1` `2.38×`, `subMul1` `2.68×`) while beating Lean 4 + GMP on `cmp-full` (`2.7×`), `subMul1` (`5.6×`), `addMul1` (`1.54×`), and `toDecimal` (`~80×`).
-- **Live verified SIMD:** `RegSimd` emits 62 verified `user_xmm` SSE2 instructions with optimal `pshufd` count (`6`) in `chacha20` (`2.08×` speedup, `1.40×` faster than Lean 4).
-- **Startup & footprint:** Standalone static zero-libc ELFs start in ~0.2–0.4 ms with ~400 KiB baseline RSS (4–5× lower than dynamic C/Rust binaries and 10–50× smaller than `leanc`).
+- **Certified compilers:** Across 28 non-GMP RC workloads, certified zero-`libc` Mode `0x03` IxCC beats **CakeML v3479 by `2.16×`** (and **`14.72×`** across 4/6 completed arbitrary-precision `Nat` workloads, `2.74×` across all 32/34 combined) and lands within **`~5%` of CompCert 3.16 (`0.95×`)** while beating CompCert `1.57×` on K1 scalar recursion and tying `0.99×` on K3 symbolic trees.
+- **Unverified functional & systems peers:** Beats **Lean 4 (`1.51×`)**, **OCaml 5.4 (`1.22×`)**, and **OxCaml (`1.05×`)** across all 28 non-GMP benchmarks, ties **Lean 4 (`1.00×`)** across all 34 benchmarks combined without linking `libc` or `libgmp`, beats **Rust `-O3` (`1.19×`)** on K3 symbolic trees and **Clang `-O3` (`1.01×`)** on K1 scalars, and places **`#1` overall across all 11 peers** on `deriv` (`18.09 ms`) and `foldl` (`2.077 s`).
+- **Hardware-aligned `--isa modern` uplift:** All `34 / 34` fixtures emit distinct `.o` under `--isa modern` (BMI2/ADX/LZCNT/POPCNT in `NatLib`), accelerating **all `6 / 6` K5 bignum benchmarks (`1.0267×` geomean**, led by `big-mul` `+5.4%` and `big-fib` `+4.3%`) as well as `rbmap` (`+6.1%`), `boyer` (`+3.9%`), and `deriv` (`+2.5%`).
+- **Certified `IxMP` word primitives & multi-core `ThreadShell`:** Grounded Mode `0x03` `ixmp-word` outruns Lean 4 by **`56–121×`** (`subBorrowLo` `121.3×`, `addCarryLo` `112.6×`, `mulWideLo` `87.9×`). Across 24 cores, grounded zero-`libc` `ThreadShell` (`6 / 6` PASS, `648 / 648` parity, `Seccomp: 2`, `0.5 MiB` RSS on 4/6) scales **`22.7–23.8×`** on 5/6 kernels and beats **OCaml 5 (`1.23×`)** and **Lean 4 (`1.21×`)** (`mt_nqueens` `#1` overall at `283.2 ms`; `mt_prime_count` ties Clang/Rust `1.00×`; `mt_binarytrees` `2.82–3.34×` faster than C/Rust/OCaml).
+- **Standalone zero-`libc` verifier ELF (`OuterCompiled`):** Mode `0x03`-compiled `ep1-claim-tiling2-compact.elf` verifies 4-hop `<500 KiB` Mathlib and frontier proofs in **`40–53 ms`** (`23–30 MiB` RSS) — **`55–72×` faster** than in-process Lean `outerAcceptsStrict` (`2,860.2 ms`).
+- **Startup & footprint:** Standalone static zero-`libc` ELFs run in `~530 KiB` baseline RSS on scalar workloads (vs. `8.5–14.5 MiB` for `leanc` and `1.6–2.1 MiB` for dynamic C/Rust).
 
 ### Where the Remaining Performance Gap Lives
 
-Almost the entire remaining gap vs. Clang/GCC/Rust sits in **K4 arrays & crypto (`2.33–2.50×` slower)** — specifically `aes` (`4.6–4.9×` slower), `stark-key-validate` (`3.6–5.2×`), and `blake3` (`2.2–2.5×`). Closing this gap maps directly onto three concrete levers:
-1. **Verified `x86_64-modern` & `x86_64-avx512` vector/crypto codegen** to unlock **AES-NI**, **PCLMULQDQ**, **256-bit AVX2**, and **512-bit AVX-512** for crypto and STARK/NTT loops.
-2. **K4 scalar/array codegen:** Stack-SROA for fixed small states (e.g., `blake3` `st[16]`), immutable-load LICM, broader BCE, and multi-value `Prod` returns in `rax:rdx`.
-3. **Code-size hygiene under RC:** Pruning/sharing specialized `dec`/`reset`/`reuse` routines (which currently inflate `.text` on heavy tree workloads like `rbmap_checkpoint` and `deriv`).
+Unifying onto tagged arbitrary-precision counted-cells `Nat` eliminates 64-bit `Nat` overflow unsoundness and unlocks grounded K5 bignums, while adding tag/overflow checks in tight `Nat`-indexed byte/array loops (K4 `0.20–0.22×` vs. C/Rust `-O3`, K5 `0.11–0.15×` vs. hand-written `libgmp` assembly). Closing this gap toward 1.0 maps onto three concrete levers tracked in [docs/roadmap-0.5-to-1.0.md](roadmap-0.5-to-1.0.md):
+1. **Statically bounded `Nat` loop-index unboxing & range elimination** to remove per-iteration tag/overflow checks in K4 byte/array loops and multi-core kernels.
+2. **Verified `x86_64-modern` & `x86_64-avx512` vector/crypto codegen** (AVX2, AES-NI, PCLMULQDQ, AVX-512) plus BMI2/ADX limb-loop specialization for `NatLib` / `IxMP`.
+3. **K4 scalar/array codegen & code-size hygiene:** Stack-SROA for fixed small states, immutable-load LICM, broader BCE, and sharing specialized `dec`/`reset`/`reuse` routines.
 
 ---
 

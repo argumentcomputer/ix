@@ -94,7 +94,7 @@ soundness bug go unreported.
 ## Licensing
 
 All code and documentation contributed to Ix must be licensed to the public under dual
-**MIT / Apache-2.0** terms ([MIT](http://opensource.org/licenses/MIT) and
+**MIT / Apache-2.0** terms ([MIT](https://opensource.org/license/mit) and
 [Apache-2.0](http://www.apache.org/licenses/LICENSE-2.0)), matching the repository
 license so downstream libre software can compose cleanly with Ix.
 
