@@ -66,6 +66,11 @@ Returns `(windowBase, poolBase)`. -/
 opaque tenderStart (numCores numSlabs : UInt64) (socketPath : @& String)
     (storeDir : @& String) : IO (UInt64 × UInt64)
 
+/-- Configure the cooperative fuel quantum refilled into `[r15 - 16]` (`fuelRemaining`) on
+SIP startup and every compiler-inserted `ixos_yield` safepoint. -/
+@[extern "ixos_tender_set_fuel_quantum"]
+opaque tenderSetFuelQuantum (quantum : UInt64) : IO Unit
+
 /-- Block until a worker core or `ixosctl` client posts a request to the Monitor mailbox. -/
 @[extern "ixos_tender_next_req"]
 opaque tenderNextReq : Unit → IO TenderReq

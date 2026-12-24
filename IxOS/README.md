@@ -288,7 +288,7 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | --- | --- | --- |
 | **Stage 0** | Pure-Lean `IxOS` monitor state machine (`Types`, `Memory`, `Ipc`, `Scheduler`, `Monitor`), `.ixsip` wire codec / `rel32` patcher / admission cache (`Format`), `RtM` monad, and machine-checked proofs (`Proof`, `FormatProof`, `RtMBridge`) | **Implemented** (`IxOS/IxOS/`) |
 | **Stage 1** | `.ixsip` compiler & optional standalone static Linux ELF64 emitter (`ixos-compile`), plus living multi-core runtime daemon (`ixosd`, 1 worker pthread per CPU core, cooperative M:N scheduling, 2 GiB W^X code window, hardware `mprotect` slabs, zero-copy typed IPC) + control CLI (`ixosctl`) backed directly by the verified Lean `MonitorState.step` | **Implemented** (`IxOS/IxOS/{ElfPack,StandaloneElf}.lean`, `IxOS/IxOSCompile/`, `IxOS/IxOSDaemon/`, `IxOS/IxOSCtl/`, `IxOS/tender/`, `IxOS/demos/`) |
-| **Stage 2** | Compiler-inserted fuel/yield safepoints and direct `.ixsip` emission in `IxCC` (zero Linux `syscall` shell), canonical cross-SIP type ABI validator in `CompileClaim`, and native `Ring0Sip` admission | Planned |
+| **Stage 2** | Compiler-inserted fuel/yield safepoints (`IxCC.X86.FuelSafepoint`, `ixcc compile --ixos-fuel`, XMM context save + `--fuel-quantum` refill in `ixosd`), direct `.ixsip` emission in `IxCC` (zero Linux `syscall` shell), canonical cross-SIP type ABI validator in `CompileClaim`, and native `Ring0Sip` admission | **In Progress** (`IxCC.X86.FuelSafepoint` + `--ixos-fuel` live!) |
 | **Stage 3** | Pinned EP1 STARK verifier admission SIP + authenticated persistent admission cache, then swap the Linux-syscall tender for a KVM/VirtIO/bare-metal x86-64 Ring-0 tender over `IxCC.Ring0.UpperHalf` — zero Linux | Planned |
 
 ---
@@ -311,9 +311,9 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `IxOS.ElfPack` | Pure-Lean ELF64 `ET_REL` `.o` → `.ixsip` packager (`packElfObject`): canonicalizes `ixos_*` calls to `E8 00 00 00 00` + sorted `StubReloc`s, resolves internal `.text`/`.rodata` PC32 relocs with page-aligned `.rodata`, rejects forbidden symbols, validates via `validateImage` |
 | `IxOS.StandaloneElf` | Pure-Lean zero-libc static Linux x86-64 ELF64 writer (`emitStandaloneElf`) reusing verified `patchImageText` so any `.ixsip` can also run directly on Linux |
 | `ixos-compile` (`IxOSCompile.Main`) | Pure-Lean CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--param <word\|frozen\|owned\|chan-send\|chan-recv>:<hex64>] [--ret <hex64>] [--standalone-elf <out.elf>]`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
-| `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--socket PATH`, `--store-dir PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
+| `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--fuel-quantum N`, `--socket PATH`, `--store-dir PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads save/restore full GPR + XMM (`xmm0..xmm15`) context and run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
 | `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
-| `IxOS/demos/` | Live Stage 1 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC + typed `ixos_spawn_typed` / dynamic `ixos_open_chan` (`run_demos.sh`), **zero-C Lean → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean`, `LeanIpcApps.lean`, `run_lean_ixcc_demo.sh`), **real zero-copy Lean-to-Lean typed heap object sharing + Perceus FBIP in-place mutation across separately compiled `EntryKind.pure` SIPs** via `ixos_call_typed` / `IXOS_SELF_SIP` (`ExprProducer.lean`, `ExprConsumer.lean`, `BadConsumer.lean`, `run_lean_typed_obj_demo.sh`), **100% zero-C persistent-heap pure-Lean typed actors + FBIP** (`AstCacheService.lean`, `TypedOrchestrator.lean`, `run_lean_actors_demo.sh`), and interactive/scripted **Shell SIP + Catalog/Store SIP** with on-demand `ixos_load_code` (`run_shell_demo.sh [--interactive]`) |
+| `IxOS/demos/` | Live Stage 1/2 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC + typed `ixos_spawn_typed` / dynamic `ixos_open_chan` (`run_demos.sh`), **zero-C Lean → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean`, `LeanIpcApps.lean`, `run_lean_ixcc_demo.sh`), **real zero-copy Lean-to-Lean typed heap object sharing + Perceus FBIP in-place mutation across separately compiled `EntryKind.pure` SIPs** via `ixos_call_typed` / `IXOS_SELF_SIP` (`ExprProducer.lean`, `ExprConsumer.lean`, `BadConsumer.lean`, `run_lean_typed_obj_demo.sh`), **100% zero-C persistent-heap pure-Lean typed actors + FBIP** (`AstCacheService.lean`, `TypedOrchestrator.lean`, `run_lean_actors_demo.sh`), **100% zero-C compiler-inserted fuel/yield preemption & runaway kill** via `ixcc --ixos-fuel` (`PreemptDemo.lean`, `run_lean_preempt_demo.sh`), and interactive/scripted **Shell SIP + Catalog/Store SIP** with on-demand `ixos_load_code` (`run_shell_demo.sh [--interactive]`) |
 | `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
 ## 5. Build, Test & Run Live Demos
@@ -359,6 +359,15 @@ nix develop --command bash IxOS/demos/run_lean_typed_obj_demo.sh
 #     isolated `.pure` calls via `IXOS_SELF_SIP`, fail-closed adversarial hash rejection,
 #     Perceus FBIP in-place mutation (`fbipOk == 1`), and 64/64 slab reclamation
 nix develop --command bash IxOS/demos/run_lean_actors_demo.sh
+
+# Run the 100% ZERO-C compiler-inserted fuel/yield preemption & runaway kill demo:
+#   - compiles tight pure-Lean loops (`PreemptDemo.lean`, ZERO manual `yield`s!) via
+#     `ix` -> replay-verified `ixcc --ixos-fuel` (`IxCC.X86.FuelSafepoint`) -> `.ixsip`
+#   - verifies 1-core fairness (`fastActor` overtakes `heavyActor` on `--cores 1` with
+#     thousands of automatic fuel yields), immediate mid-loop `ixosctl kill` of a 5-billion-
+#     iteration runaway pure-Lean loop with 64/64 slab reclamation, and 6 concurrent tight
+#     Lean loops preempting & migrating across 4 cores
+nix develop --command bash IxOS/demos/run_lean_preempt_demo.sh
 
 # Run the Shell SIP + Catalog/Store SIP name-search, dynamic load, and spawning demo:
 #   - Shell SIP talks to an unprivileged Catalog/Store SIP over zero-copy IPC

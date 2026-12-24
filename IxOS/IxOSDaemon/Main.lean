@@ -10,7 +10,7 @@ and `IxOS.Format` state machine** on the main Monitor thread while `K` OS worker
 concurrently inside a shared 2 GiB W^X code window and shared `mmap`/`mprotect` slab pool.
 
 Usage:
-  ixosd [--cores N] [--slabs N] [--sip-quota N] [--socket PATH] [--dev-allow-unsigned]
+  ixosd [--cores N] [--slabs N] [--sip-quota N] [--fuel-quantum N] [--socket PATH] [--store-dir PATH] [--dev-allow-unsigned]
 -/
 
 set_option autoImplicit false
@@ -794,6 +794,7 @@ def main (args : List String) : IO UInt32 := do
   let mut numCores : Nat := max 1 nproc.toNat
   let mut numSlabs : Nat := 256
   let mut sipQuota : Nat := 16
+  let mut fuelQuantum : Nat := 4096
   let mut socketPath : String := "/tmp/ixosd.sock"
   let mut storeDir : String := ""
   let mut devUnsigned : Bool := false
@@ -813,6 +814,10 @@ def main (args : List String) : IO UInt32 := do
       match n.toNat? with
       | some k => sipQuota := max 2 k; rem := tl
       | none => IO.eprintln s!"invalid --sip-quota '{n}'"; return 2
+    | "--fuel-quantum" :: n :: tl =>
+      match n.toNat? with
+      | some k => fuelQuantum := max 1 k; rem := tl
+      | none => IO.eprintln s!"invalid --fuel-quantum '{n}'"; return 2
     | "--socket" :: p :: tl =>
       socketPath := p; rem := tl
     | "--store-dir" :: p :: tl =>
@@ -830,6 +835,7 @@ def main (args : List String) : IO UInt32 := do
   if windowBase == 0 || poolBase == 0 then
     IO.eprintln "[ixosd] FATAL: failed to initialize platform tender"
     return 1
+  IxOSDaemon.tenderSetFuelQuantum (UInt64.ofNat fuelQuantum)
 
   let mem := IxOS.MemPool.mkUniform poolBase 65536 numSlabs sipQuota
   let initSt := IxOS.MonitorState.init numCores mem

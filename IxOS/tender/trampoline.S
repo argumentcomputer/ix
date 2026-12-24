@@ -49,7 +49,26 @@ ixos_trampoline_stub_\idx:
     .align 16
     .type ixos_stub_common, @function
 ixos_stub_common:
-    /* Save SIP registers onto SIP stack (14 * 8 = 112B; + stub_id + ret_rip = 128B). */
+    /* Save all 16 XMM registers (256B, unaligned-safe movdqu) + 14 GPRs (112B);
+     * + stub_id + ret_rip = 384B (`SipFrame` in `tender.c`). */
+    subq $256, %rsp
+    movdqu %xmm0,    0(%rsp)
+    movdqu %xmm1,   16(%rsp)
+    movdqu %xmm2,   32(%rsp)
+    movdqu %xmm3,   48(%rsp)
+    movdqu %xmm4,   64(%rsp)
+    movdqu %xmm5,   80(%rsp)
+    movdqu %xmm6,   96(%rsp)
+    movdqu %xmm7,  112(%rsp)
+    movdqu %xmm8,  128(%rsp)
+    movdqu %xmm9,  144(%rsp)
+    movdqu %xmm10, 160(%rsp)
+    movdqu %xmm11, 176(%rsp)
+    movdqu %xmm12, 192(%rsp)
+    movdqu %xmm13, 208(%rsp)
+    movdqu %xmm14, 224(%rsp)
+    movdqu %xmm15, 240(%rsp)
+
     pushq %r15
     pushq %r14
     pushq %r13
@@ -65,8 +84,8 @@ ixos_stub_common:
     pushq %rsi
     pushq %rdi
 
-    /* Load `stub_id` into %rax before switching stacks. */
-    movq 112(%rsp), %rax
+    /* Load `stub_id` into %rax before switching stacks (112 + 256 = 368). */
+    movq 368(%rsp), %rax
 
     /* Fetch worker-private TLS `WorkerCtx *ixos_tls_worker` (PIE-safe initial-exec TLS). */
     movq ixos_tls_worker@GOTTPOFF(%rip), %rcx
@@ -106,7 +125,7 @@ ixos_ctx_enter:
     /* Switch onto SIP stack (`SipFrame *`). */
     movq %rsi, %rsp
 
-    /* Restore SIP registers + return value (`stub_or_ret` -> %rax) and `ret` into SIP. */
+    /* Restore SIP GPRs, XMM0..15, and return value (`stub_or_ret` -> %rax), then `ret`. */
     popq %rdi
     popq %rsi
     popq %rdx
@@ -121,6 +140,25 @@ ixos_ctx_enter:
     popq %r13
     popq %r14
     popq %r15
+
+    movdqu   0(%rsp), %xmm0
+    movdqu  16(%rsp), %xmm1
+    movdqu  32(%rsp), %xmm2
+    movdqu  48(%rsp), %xmm3
+    movdqu  64(%rsp), %xmm4
+    movdqu  80(%rsp), %xmm5
+    movdqu  96(%rsp), %xmm6
+    movdqu 112(%rsp), %xmm7
+    movdqu 128(%rsp), %xmm8
+    movdqu 144(%rsp), %xmm9
+    movdqu 160(%rsp), %xmm10
+    movdqu 176(%rsp), %xmm11
+    movdqu 192(%rsp), %xmm12
+    movdqu 208(%rsp), %xmm13
+    movdqu 224(%rsp), %xmm14
+    movdqu 240(%rsp), %xmm15
+    addq $256, %rsp
+
     popq %rax
     ret
     .size ixos_ctx_enter, . - ixos_ctx_enter
@@ -140,17 +178,23 @@ ixos_sip_bootstrap_trampoline:
     testq %r13, %r13
     jz .Lcall_entry
 
-    /* Preserve entry arguments across optional `cx_init(region_base, 65536, 65536)`. */
+    /* Preserve entry arguments & initial `fuelRemaining` across `cx_init` (which zeroes `[r15-16]`). */
     pushq %rdi
     pushq %rsi
     pushq %rdx
     pushq %rcx
     pushq %r8
     pushq %r9
+    movq -16(%r15), %rax
+    pushq %rax
+    subq $8, %rsp
     movq %r14, %rdi
     movq $65536, %rsi
     movq $65536, %rdx
     call *%r13
+    addq $8, %rsp
+    popq %rax
+    movq %rax, -16(%r15)
     popq %r9
     popq %r8
     popq %rcx

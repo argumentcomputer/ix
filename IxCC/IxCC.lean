@@ -527,6 +527,7 @@ import IxCC.Recheck.Rc.Produce
 import IxCC.Recheck.Rc.Linked
 import IxCC.Recheck.Rc.Bytes
 import IxCC.X86.DriverSession
+import IxCC.X86.FuelSafepoint
 import IxCC.Recheck.Proof.Parts
 import IxCC.Recheck.Proof.Back
 import IxCC.Recheck.Proof.Object

@@ -1,0 +1,95 @@
+/-!
+# Zero-Manual-Yield Cooperative Preemption & Runaway Kill Demo (`PreemptDemo.lean`)
+
+Compiled **100% from Lean to native x86-64 `.ixsip`** via
+`ix` -> replay-verified `ixcc --ixos-fuel` -> `ixos-compile pack` (ZERO C compiler!).
+
+Notice NONE of `spinSum`, `heavyActor`, `fastActor`, or `runawayActor` contain a single
+manual `yield`! Every loop back-edge and recursive call receives a compiler-inserted 11-byte
+fuel safepoint (`sub qword ptr [r15 - 16], 1; jle .Lslow_yield`) emitted by
+`IxCC.X86.FuelSafepoint`, enabling:
+  1. True single-core fairness (`fastActor` overtakes `heavyActor` on `--cores 1`!);
+  2. Immediate forcible kill (`ixosctl kill`) of a 5-billion-iteration runaway pure-Lean loop
+     with 0 leaked slabs;
+  3. Multi-core concurrent preemption & core migration (6 tight pure-Lean loops on 4 cores)
+     preserving all GPRs + XMMs across thousands of automatic yields.
+-/
+
+namespace PreemptMod
+
+inductive ActorEvent (A B : Type) where
+  | init
+  | okWord  (val : UInt64)
+  | okObj   (obj : A) (info : UInt64)
+  | err     (code : UInt64)
+  | okReply (rep : B) (info : UInt64)
+
+inductive ActorStep (S Out : Type) where
+  | exit       (code : UInt64)
+  | yield      (next : S)
+  | log        (code v0 v1 : UInt64) (next : S)
+  | sendFrozen (chanIdx : UInt64) (val : Out) (next : S)
+  | sendOwned  (chanIdx : UInt64) (val : Out) (next : S)
+  | recv       (chanIdx : UInt64) (next : S)
+  | callWord   (slotIdx arg retOwned : UInt64) (next : S)
+  | callFrozen (slotIdx : UInt64) (val : Out) (retOwned : UInt64) (next : S)
+  | callOwned  (slotIdx : UInt64) (val : Out) (retOwned : UInt64) (next : S)
+
+inductive TaskState where
+  | init
+  | done
+
+/-- Pure-Lean tight tail-recursive loop with ZERO manual yields:
+computes `1 + 2 + ... + n = n * (n + 1) / 2` in `UInt64` (exact for `n ≤ 2^31`). -/
+private def spinLoop (n acc : UInt64) : UInt64 :=
+  match _ : n.toNat with
+  | 0 => acc
+  | _ + 1 => spinLoop (n - 1) (acc + n)
+termination_by n.toNat
+decreasing_by
+  have hle : (1 : UInt64) ≤ n := by
+    change (1 : UInt64).toNat ≤ n.toNat
+    simp; omega
+  have hsub : (n - 1).toNat = n.toNat - 1 := by
+    rw [UInt64.toNat_sub_of_le n 1 hle]
+    simp
+  omega
+
+/-- Standalone `EntryKind.pure` compute kernel (`Nat -> Nat`), compiled with `--ixos-fuel`. -/
+def spinSum (n : Nat) : Nat :=
+  (spinLoop n.toUInt64 0).toNat
+
+/-- Heavy pure-Lean actor (`2,000,000` tight loop iterations, ZERO manual yields).
+Logs `tag=202 v0=2000001000000 v1=0`. -/
+def heavyActor (st : TaskState) (_ev : ActorEvent UInt64 UInt64) :
+    ActorStep TaskState UInt64 :=
+  match st with
+  | TaskState.init =>
+    let total := spinLoop 2000000 0
+    ActorStep.log 202 total 0 TaskState.done
+  | TaskState.done =>
+    ActorStep.exit 0
+
+/-- Fast pure-Lean actor (`100` iterations, ZERO manual yields).
+Logs `tag=201 v0=5050 v1=0`. On `--cores 1`, overtakes `heavyActor`! -/
+def fastActor (st : TaskState) (_ev : ActorEvent UInt64 UInt64) :
+    ActorStep TaskState UInt64 :=
+  match st with
+  | TaskState.init =>
+    let total := spinLoop 100 0
+    ActorStep.log 201 total 0 TaskState.done
+  | TaskState.done =>
+    ActorStep.exit 0
+
+/-- Runaway pure-Lean actor (`5,000,000,000` iterations, ZERO manual yields).
+Demonstrates immediate mid-loop forcible kill (`ixosctl kill`) via compiler-inserted safepoints! -/
+def runawayActor (st : TaskState) (_ev : ActorEvent UInt64 UInt64) :
+    ActorStep TaskState UInt64 :=
+  match st with
+  | TaskState.init =>
+    let total := spinLoop 5000000000 0
+    ActorStep.log 299 total 0 TaskState.done
+  | TaskState.done =>
+    ActorStep.exit 0
+
+end PreemptMod

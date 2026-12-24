@@ -83,10 +83,11 @@ extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region, const uint64_t
 #define REQ_CTL_LINE     100u
 #define REQ_SHUTDOWN     255u
 
-/* Exact layout matching `trampoline.S`! */
+/* Exact layout matching `trampoline.S`! (384 bytes: 14 GPRs + 16 XMMs + stub_or_ret + ret_rip) */
 typedef struct {
     uint64_t rdi, rsi, rdx, rcx, r8, r9, r10, r11;
     uint64_t rbx, rbp, r12, r13, r14, r15;
+    uint64_t xmm[32];
     uint64_t stub_or_ret;
     uint64_t ret_rip;
 } SipFrame;
@@ -145,6 +146,7 @@ static struct {
     uint8_t        *slab_pool;
     uint64_t        num_slabs;
     uint64_t        num_cores;
+    uint64_t        fuel_quantum;
     char            socket_path[256];
     char            store_dir[256];
     int             listen_fd;
@@ -429,6 +431,15 @@ static void *worker_thread_main(void *arg) {
 
             switch (stub_id) {
             case 0: { /* ixos_yield() */
+                /* Refill `[r15 - 16]` (`fuelRemaining`) to `G.fuel_quantum` on cooperative yield! */
+                if (frame->r15 >= 64ULL) {
+                    uint64_t ctx_base = frame->r15 - 64ULL;
+                    uint64_t pool_lo  = (uint64_t)(uintptr_t)G.slab_pool;
+                    uint64_t pool_hi  = pool_lo + G.num_slabs * SLAB_BYTES;
+                    if (ctx_base >= pool_lo && ctx_base + SLAB_BYTES <= pool_hi) {
+                        *(int64_t *)(uintptr_t)(frame->r15 - 16ULL) = (int64_t)G.fuel_quantum;
+                    }
+                }
                 pthread_mutex_lock(&G.sip_lock);
                 slot->saved_rsp = sip_rsp;
                 pthread_mutex_unlock(&G.sip_lock);
@@ -701,6 +712,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slab
     if (num_cores > MAX_CORES) num_cores = MAX_CORES;
     G.num_cores = num_cores;
     G.num_slabs = num_slabs;
+    G.fuel_quantum = 4096ULL;
     G.listen_fd = -1;
     const char *sdir = lean_string_cstr(store_dir_obj);
     if (sdir && sdir[0] != '\0') {
@@ -764,6 +776,11 @@ fail: ;
     lean_ctor_set(z, 0, lean_box_uint64(0));
     lean_ctor_set(z, 1, lean_box_uint64(0));
     return lean_io_result_mk_ok(z);
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_fuel_quantum(uint64_t quantum) {
+    G.fuel_quantum = (quantum > 0ULL) ? quantum : 1ULL;
+    return lean_io_result_mk_ok(lean_box(0));
 }
 
 LEAN_EXPORT lean_obj_res ixos_tender_next_req(lean_obj_arg u) {
@@ -1097,6 +1114,7 @@ static uint64_t ixos_pure_entry(void *region_ptr, uint64_t entry_addr,
             *(uint64_t *)(work_region + 16) = stack_budget;
         }
     }
+    *(int64_t *)(work_region + 48) = (int64_t)G.fuel_quantum; /* ctx - 16: fuelRemaining */
 
     /* Marshal arguments for `.placed` entry: tag `.inlineWord` as `2*n+1`, pass pointers raw! */
     uint64_t call_args[4] = {0, 0, 0, 0};
@@ -1526,6 +1544,7 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
     } else {
         *(uint64_t *)(region + 16) = stack_budget;
     }
+    *(int64_t *)(region + 48) = (int64_t)G.fuel_quantum; /* ctx - 16: fuelRemaining */
 
     /* Copy spawn metadata & capability call slots onto coroutine stack. */
     char arg_storage[2048];
@@ -1988,6 +2007,7 @@ static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
             uint64_t ist = ixos_call_ixcc_init(init_addr, region_base, SLAB_BYTES, stack_budget);
             if (ist != 0) { exit_code = (ist <= 4) ? (64ULL + ist) : 70ULL; break; }
         }
+        *((int64_t *)(uintptr_t)(region_base + 48)) = (int64_t)G.fuel_quantum;
 
         uint64_t raw_word = 0;
         uint64_t st = ixos_call_ixcc_step(entry_addr, region_base, state, event, &raw_word);
@@ -2227,7 +2247,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
         ctx[-5] = region_base + 640;     /* ctx - 40: bump */
         ctx[-4] = region_base + SLAB_BYTES; /* ctx - 32: limit */
         ctx[-3] = region_base;           /* ctx - 24: regionBase */
-        ctx[-2] = 10000;                 /* ctx - 16: fuelRemaining */
+        ctx[-2] = G.fuel_quantum;        /* ctx - 16: fuelRemaining */
     }
 
     const char *blob_cstr = lean_string_cstr(arg_blob_obj);
