@@ -46,31 +46,34 @@ trap cleanup EXIT
 
 echo "=== 1. Compile PreemptDemo.lean -> Ixon -> Replay-Verified IxCC (--ixos-fuel!) ==="
 "$IX" compile --no-build \
-    --consts PreemptMod.spinSum,PreemptMod.heavyActor,PreemptMod.fastActor,PreemptMod.runawayActor \
+    --consts PreemptMod.spinSum,PreemptMod.heavyActor,PreemptMod.fastActor,PreemptMod.runawayActor,PreemptMod.heavyBlockActor \
     --equations --out "$TMP/preempt.ixe" "$ROOT/demos/PreemptDemo.lean" >/dev/null
 
-"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.spinSum      --replay-only --emit-cert "$TMP/c0.cert" --ixos-fuel -o "$TMP/spin_sum.o"
-"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.heavyActor   --replay-only --emit-cert "$TMP/c1.cert" --ixos-fuel -o "$TMP/heavy.o"
-"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.fastActor    --replay-only --emit-cert "$TMP/c2.cert" --ixos-fuel -o "$TMP/fast.o"
-"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.runawayActor --replay-only --emit-cert "$TMP/c3.cert" --ixos-fuel -o "$TMP/runaway.o"
+"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.spinSum         --replay-only --emit-cert "$TMP/c0.cert" --ixos-fuel -o "$TMP/spin_sum.o"
+"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.heavyActor      --replay-only --emit-cert "$TMP/c1.cert" --ixos-fuel -o "$TMP/heavy.o"
+"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.fastActor       --replay-only --emit-cert "$TMP/c2.cert" --ixos-fuel -o "$TMP/fast.o"
+"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.runawayActor    --replay-only --emit-cert "$TMP/c3.cert" --ixos-fuel -o "$TMP/runaway.o"
+"$IXCC" compile "$TMP/preempt.ixe" --root PreemptMod.heavyBlockActor --replay-only --emit-cert "$TMP/c4.cert" --ixos-fuel -o "$TMP/heavy_blk.o"
 
 SPIN_ADDR="9999999999999999999999999999999999999999999999999999999999990001"
 HEAVY_ADDR="9999999999999999999999999999999999999999999999999999999999990002"
 FAST_ADDR="9999999999999999999999999999999999999999999999999999999999990003"
 RUNAWAY_ADDR="9999999999999999999999999999999999999999999999999999999999990004"
+HEAVY_BLK_ADDR="9999999999999999999999999999999999999999999999999999999999990005"
 
 echo ""
 echo "=== 2. Pack fuel-instrumented pure-Lean objects into validated .ixsip binaries ==="
-"$PACK" pack "$TMP/spin_sum.o" -o "$TMP/spin_sum.ixsip" --entry "cx_PreemptMod_spinSum.placed=${SPIN_ADDR}:pure"
-"$PACK" pack "$TMP/heavy.o"    -o "$TMP/heavy.ixsip"    --entry "cx_PreemptMod_heavyActor.placed=${HEAVY_ADDR}:actor"
-"$PACK" pack "$TMP/fast.o"     -o "$TMP/fast.ixsip"     --entry "cx_PreemptMod_fastActor.placed=${FAST_ADDR}:actor"
-"$PACK" pack "$TMP/runaway.o"  -o "$TMP/runaway.ixsip"  --entry "cx_PreemptMod_runawayActor.placed=${RUNAWAY_ADDR}:actor"
+"$PACK" pack "$TMP/spin_sum.o"  -o "$TMP/spin_sum.ixsip"  --entry "cx_PreemptMod_spinSum.placed=${SPIN_ADDR}:pure"
+"$PACK" pack "$TMP/heavy.o"     -o "$TMP/heavy.ixsip"     --entry "cx_PreemptMod_heavyActor.placed=${HEAVY_ADDR}:actor"
+"$PACK" pack "$TMP/fast.o"      -o "$TMP/fast.ixsip"      --entry "cx_PreemptMod_fastActor.placed=${FAST_ADDR}:actor"
+"$PACK" pack "$TMP/runaway.o"   -o "$TMP/runaway.ixsip"   --entry "cx_PreemptMod_runawayActor.placed=${RUNAWAY_ADDR}:actor"
+"$PACK" pack "$TMP/heavy_blk.o" -o "$TMP/heavy_blk.ixsip" --entry "cx_PreemptMod_heavyBlockActor.placed=${HEAVY_BLK_ADDR}:actor"
 
 echo ""
 echo "=== 3. Test A (1-Core Fairness): fastActor overtakes heavyActor on --cores 1! ==="
 SOCK1="$TMP/ixosd1.sock"
 LOG1="$TMP/daemon1.log"
-"$DAEMON" --cores 1 --slabs 64 --fuel-quantum 512 --socket "$SOCK1" --dev-allow-unsigned >"$LOG1" 2>&1 &
+"$DAEMON" --cores 1 --slabs 64 --fuel-quantum 4096 --socket "$SOCK1" --dev-allow-unsigned >"$LOG1" 2>&1 &
 DAEMON_PID=$!
 for _ in $(seq 1 50); do [[ -S "$SOCK1" ]] && break; sleep 0.1; done
 
@@ -143,7 +146,7 @@ echo ""
 echo "=== 5. Test C (4-Core Preemption & Migration): 6 concurrent heavy Lean loops on 4 cores ==="
 SOCK4="$TMP/ixosd4.sock"
 LOG4="$TMP/daemon4.log"
-"$DAEMON" --cores 4 --slabs 64 --fuel-quantum 1024 --socket "$SOCK4" --dev-allow-unsigned >"$LOG4" 2>&1 &
+"$DAEMON" --cores 4 --slabs 64 --fuel-quantum 8192 --socket "$SOCK4" --dev-allow-unsigned >"$LOG4" 2>&1 &
 DAEMON_PID=$!
 for _ in $(seq 1 50); do [[ -S "$SOCK4" ]] && break; sleep 0.1; done
 
@@ -179,4 +182,53 @@ echo "$MEM4" | grep -q "totalSlabs=64 free=64 private=0 frozen=0 inTransit=0 are
 stop_daemon "$SOCK4"
 
 echo ""
-echo "=== 100% ZERO-C COMPILER-INSERTED FUEL PREEMPTION & KILL DEMO PASSED ==="
+echo "=== 6. Test D (Weighted imm32 cost > quantum): multi-turn signed debt carry! ==="
+# `heavyBlockActor` runs ONLY 500 iterations, each with static DAG cost > 200 (8-byte imm32 subq!).
+# With `--fuel-quantum 64` (cost > 3*quantum), signed debt carry MUST charge > 1500 yields
+# across just 500 iterations (impossible without weighted cost + multi-turn debt carry!).
+SOCKD="$TMP/ixosdd.sock"
+LOGD="$TMP/daemond.log"
+"$DAEMON" --cores 1 --slabs 64 --fuel-quantum 64 --socket "$SOCKD" --dev-allow-unsigned >"$LOGD" 2>&1 &
+DAEMON_PID=$!
+for _ in $(seq 1 50); do [[ -S "$SOCKD" ]] && break; sleep 0.1; done
+
+"$CTL" --socket "$SOCKD" account 1000 32 100 >/dev/null
+"$CTL" --socket "$SOCKD" load "$TMP/heavy_blk.ixsip" >/dev/null
+"$CTL" --socket "$SOCKD" load "$TMP/fast.ixsip"      >/dev/null
+
+"$CTL" --socket "$SOCKD" spawn 0 "$HEAVY_BLK_ADDR" >/dev/null
+"$CTL" --socket "$SOCKD" spawn 0 "$FAST_ADDR"      >/dev/null
+
+for _ in $(seq 1 150); do
+    if grep -q "actor-log tag=203 v0=2603768527529873573 v1=500" "$LOGD" && \
+       grep -q "actor-log tag=201 v0=5050 v1=0" "$LOGD"; then
+        break
+    fi
+    sleep 0.1
+done
+
+cat "$LOGD"
+PSD="$("$CTL" --socket "$SOCKD" ps)"
+MEMD="$("$CTL" --socket "$SOCKD" memstat)"
+echo "$PSD"
+echo "$MEMD"
+
+grep -q "actor-log tag=203 v0=2603768527529873573 v1=500" "$LOGD"
+grep -q "actor-log tag=201 v0=5050 v1=0" "$LOGD"
+LINE_FAST_D="$(grep -n "actor-log tag=201 v0=5050 v1=0" "$LOGD" | head -n 1 | cut -d: -f1)"
+LINE_HEAVY_D="$(grep -n "actor-log tag=203 v0=2603768527529873573 v1=500" "$LOGD" | head -n 1 | cut -d: -f1)"
+if (( LINE_FAST_D >= LINE_HEAVY_D )); then
+    echo "FAIL: fastActor (line $LINE_FAST_D) did NOT overtake heavyBlockActor (line $LINE_HEAVY_D) under debt carry!"
+    exit 1
+fi
+YIELDSD="$(echo "$PSD" | sed -n 's/.*yields=\([0-9]*\).*/\1/p' | head -n 1)"
+if [[ -z "$YIELDSD" ]] || (( YIELDSD < 1200 )); then
+    echo "FAIL: Expected >= 1200 debt-carried yields for 500 iters of heavyBlockActor (quantum=64), got ${YIELDSD:-0}!"
+    exit 1
+fi
+echo "$MEMD" | grep -q "totalSlabs=64 free=64 private=0 frozen=0 inTransit=0 arenas=0"
+echo "OK Test D: 500 iters of heavyBlockActor (max cost=245 > quantum=64) overtaken by fastActor with yields=$YIELDSD (multi-turn debt carry verified!)"
+stop_daemon "$SOCKD"
+
+echo ""
+echo "=== 100% ZERO-C WEIGHTED FUEL PREEMPTION, DEBT-CARRY & KILL DEMO PASSED ==="

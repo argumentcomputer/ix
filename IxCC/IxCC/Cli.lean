@@ -951,10 +951,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       if o.ixosFuel then
         let prov := cfg.provenance.getD
           (.ixir1Policy ((inp.program.roots.head?.map (·.1)).getD default) 3 Recheck.optPassPolicy)
-        let (fuelBytes, nSp) ← phase .declined (lift fun _ =>
+        let (fuelBytes, stats) ← phase .declined (lift fun _ =>
           (X86.FuelSafepoint.instrumentObject p.backend prov).mapError (cliErr "cli.ixosFuel"))
         outputs := outputs.push { path := f, bytes := fuelBytes }
-        stdout := stdout.push s!"ixos-fuel: instrumented {nSp} safepoints (ixos_yield)"
+        stdout := stdout.push
+          s!"ixos-fuel: instrumented {stats.safepoints} safepoints (ixos_yield, cost min={stats.minCost} max={stats.maxCost})"
       else
         outputs := outputs.push { path := f, bytes := p.backend.object }
     if let some f := o.exe then
@@ -975,10 +976,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     if o.ixosFuel then
       let prov := if isOpt then RcReplay.cellsOptProvenance cfg art.front
         else RcReplay.cellsProvenance cfg art.front
-      let (fuelBytes, nSp) ← phase .declined (lift fun _ =>
+      let (fuelBytes, stats) ← phase .declined (lift fun _ =>
         (X86.FuelSafepoint.instrumentObject art.backend prov).mapError (cliErr "cli.ixosFuel"))
       outputs := outputs.push { path := f, bytes := fuelBytes }
-      fuelLine? := some s!"ixos-fuel: instrumented {nSp} safepoints (ixos_yield)"
+      fuelLine? := some
+        s!"ixos-fuel: instrumented {stats.safepoints} safepoints (ixos_yield, cost min={stats.minCost} max={stats.maxCost})"
     else
       outputs := outputs.push { path := f, bytes := art.object }
   if let (some f, some eb) := (o.exe, exeBytes?) then

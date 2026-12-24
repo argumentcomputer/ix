@@ -360,13 +360,14 @@ nix develop --command bash IxOS/demos/run_lean_typed_obj_demo.sh
 #     Perceus FBIP in-place mutation (`fbipOk == 1`), and 64/64 slab reclamation
 nix develop --command bash IxOS/demos/run_lean_actors_demo.sh
 
-# Run the 100% ZERO-C compiler-inserted fuel/yield preemption & runaway kill demo:
-#   - compiles tight pure-Lean loops (`PreemptDemo.lean`, ZERO manual `yield`s!) via
-#     `ix` -> replay-verified `ixcc --ixos-fuel` (`IxCC.X86.FuelSafepoint`) -> `.ixsip`
-#   - verifies 1-core fairness (`fastActor` overtakes `heavyActor` on `--cores 1` with
-#     thousands of automatic fuel yields), immediate mid-loop `ixosctl kill` of a 5-billion-
-#     iteration runaway pure-Lean loop with 64/64 slab reclamation, and 6 concurrent tight
-#     Lean loops preempting & migrating across 4 cores
+# Run the 100% ZERO-C op-weighted fuel/yield preemption, debt-carry & runaway kill demo:
+#   - compiles tight & heavy unrolled pure-Lean loops (`PreemptDemo.lean`, ZERO manual `yield`s!)
+#     via `ix` -> replay-verified `ixcc --ixos-fuel` (`IxCC.X86.FuelSafepoint`: static op-weighted
+#     DAG cost `subq $cost, -16(%r15); jbe slow`, 5B `imm8` for `1..127` / 8B `imm32` for `>127`)
+#   - verifies 1-core fairness (`fastActor` overtakes `heavyActor` on `--cores 1`), immediate
+#     mid-loop `ixosctl kill` of a 5-billion-iteration runaway loop with 64/64 slab reclamation,
+#     6 concurrent tight loops migrating across 4 cores, and multi-turn signed debt-carry when
+#     a heavy unrolled block (`cost > quantum`) overshoots multiple quanta
 nix develop --command bash IxOS/demos/run_lean_preempt_demo.sh
 
 # Run the Shell SIP + Catalog/Store SIP name-search, dynamic load, and spawning demo:

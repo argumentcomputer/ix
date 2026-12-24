@@ -92,4 +92,42 @@ def runawayActor (st : TaskState) (_ev : ActorEvent UInt64 UInt64) :
   | TaskState.done =>
     ActorStep.exit 0
 
+private def mix1 (x k : UInt64) : UInt64 :=
+  let a := (x ^^^ (x >>> 7)) * 1664525 + 1013904223
+  ((a ^^^ (a >>> 11)) * 2654435761) ^^^ (k + 1315423911)
+
+private def mix4 (x k : UInt64) : UInt64 :=
+  mix1 (mix1 (mix1 (mix1 x k) (k + 1)) (k + 2)) (k + 3)
+
+private def mix12 (x k : UInt64) : UInt64 :=
+  mix4 (mix4 (mix4 x k) (k + 4)) (k + 8)
+
+/-- Heavy unrolled multi-op pure-Lean loop (12 `mix1`s inlined into the loop body = 24 `imul` +
+shifts/xors per iteration, producing a large static DAG cost `> 128` so `FuelSafepoint` emits
+8-byte `subq $imm32, -16(%r15); jbe` and `--fuel-quantum 32` exercises multi-turn debt carry!). -/
+private def heavyMixLoop (n acc : UInt64) : UInt64 :=
+  match _ : n.toNat with
+  | 0 => acc
+  | _ + 1 => heavyMixLoop (n - 1) (mix12 acc n)
+termination_by n.toNat
+decreasing_by
+  have hle : (1 : UInt64) ≤ n := by
+    change (1 : UInt64).toNat ≤ n.toNat
+    simp; omega
+  have hsub : (n - 1).toNat = n.toNat - 1 := by
+    rw [UInt64.toNat_sub_of_le n 1 hle]
+    simp
+  omega
+
+/-- Heavy-block actor (`500` iterations of 12 `mix1`s, static DAG cost `> 128`).
+Logs `tag=203 v0=(result >>> 1) v1=500`. -/
+def heavyBlockActor (st : TaskState) (_ev : ActorEvent UInt64 UInt64) :
+    ActorStep TaskState UInt64 :=
+  match st with
+  | TaskState.init =>
+    let h := heavyMixLoop 500 1
+    ActorStep.log 203 (h >>> 1) 500 TaskState.done
+  | TaskState.done =>
+    ActorStep.exit 0
+
 end PreemptMod

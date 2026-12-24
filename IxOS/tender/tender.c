@@ -109,6 +109,7 @@ __thread WorkerCtx *ixos_tls_worker __attribute__((tls_model("initial-exec"))) =
 typedef struct {
     bool     active;
     bool     pending_recv;
+    bool     fuel_debt_pending;
     uint64_t saved_rsp;
     void    *stack_mmap;     /* includes 4 KiB bottom guard page */
     size_t   stack_mmap_len;
@@ -380,10 +381,37 @@ static void *worker_thread_main(void *arg) {
         }
         uint64_t sip_rsp = slot->saved_rsp;
         bool retry_recv = slot->pending_recv;
+        bool debt_pending = slot->fuel_debt_pending;
         uint64_t r_chan = slot->recv_chan;
         uint64_t r_cls  = slot->recv_cls;
         uint64_t r_out  = slot->recv_out_ptr;
         pthread_mutex_unlock(&G.sip_lock);
+
+        /* Deficit round-robin debt carry: if a heavy block overshot multiple quanta
+         * (`fuel - cost + quantum <= 0`), pay down one quantum per turn before resuming! */
+        if (debt_pending) {
+            SipFrame *df = (SipFrame *)(uintptr_t)sip_rsp;
+            bool still_debt = false;
+            if (df->r15 >= 64ULL) {
+                uint64_t ctx_base = df->r15 - 64ULL;
+                uint64_t pool_lo  = (uint64_t)(uintptr_t)G.slab_pool;
+                uint64_t pool_hi  = pool_lo + G.num_slabs * SLAB_BYTES;
+                if (ctx_base >= pool_lo && ctx_base + SLAB_BYTES <= pool_hi) {
+                    int64_t *fuel_ptr = (int64_t *)(uintptr_t)(df->r15 - 16ULL);
+                    int64_t next = *fuel_ptr + (int64_t)G.fuel_quantum;
+                    *fuel_ptr = next;
+                    if (next <= 0) still_debt = true;
+                }
+            }
+            pthread_mutex_lock(&G.sip_lock);
+            slot->fuel_debt_pending = still_debt;
+            pthread_mutex_unlock(&G.sip_lock);
+            if (still_debt) {
+                rpc_call(REQ_YIELD, w->core_id, sip_id, 0, 0, 0, 0, 0, 0, NULL, 0,
+                         NULL, NULL, NULL, NULL, NULL);
+                continue;
+            }
+        }
 
         /* If SIP was parked in blockedRecv and just woke up, transparently retry recvMsg! */
         if (retry_recv) {
@@ -431,17 +459,30 @@ static void *worker_thread_main(void *arg) {
 
             switch (stub_id) {
             case 0: { /* ixos_yield() */
-                /* Refill `[r15 - 16]` (`fuelRemaining`) to `G.fuel_quantum` on cooperative yield! */
+                /* Signed debt-carrying fuel refill on `[r15 - 16]` (`fuelRemaining`):
+                 *   - fuel-exhausted safepoint (`rem <= 0`): carry negative overshoot debt
+                 *     forward (`next = rem + quantum`), skipping turns while `next <= 0`;
+                 *   - manual voluntary yield (`rem > 0`): grant a fresh quantum. */
+                bool debt_pending = false;
                 if (frame->r15 >= 64ULL) {
                     uint64_t ctx_base = frame->r15 - 64ULL;
                     uint64_t pool_lo  = (uint64_t)(uintptr_t)G.slab_pool;
                     uint64_t pool_hi  = pool_lo + G.num_slabs * SLAB_BYTES;
                     if (ctx_base >= pool_lo && ctx_base + SLAB_BYTES <= pool_hi) {
-                        *(int64_t *)(uintptr_t)(frame->r15 - 16ULL) = (int64_t)G.fuel_quantum;
+                        int64_t *fuel_ptr = (int64_t *)(uintptr_t)(frame->r15 - 16ULL);
+                        int64_t rem = *fuel_ptr;
+                        if (rem <= 0) {
+                            int64_t next = rem + (int64_t)G.fuel_quantum;
+                            *fuel_ptr = next;
+                            if (next <= 0) debt_pending = true;
+                        } else {
+                            *fuel_ptr = (int64_t)G.fuel_quantum;
+                        }
                     }
                 }
                 pthread_mutex_lock(&G.sip_lock);
                 slot->saved_rsp = sip_rsp;
+                slot->fuel_debt_pending = debt_pending;
                 pthread_mutex_unlock(&G.sip_lock);
                 frame->stub_or_ret = 0;
                 rpc_call(REQ_YIELD, w->core_id, sip_id, 0, 0, 0, 0, 0, 0, NULL, 0,
@@ -2307,6 +2348,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
     if (slot->arg_blob) free(slot->arg_blob);
     slot->active = true;
     slot->pending_recv = false;
+    slot->fuel_debt_pending = false;
     slot->saved_rsp = (uint64_t)(uintptr_t)f;
     slot->stack_mmap = mem;
     slot->stack_mmap_len = total;
@@ -2325,6 +2367,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_destroy_sip(uint64_t sip_id) {
         pthread_mutex_lock(&G.sip_lock);
         G.sips[sip_id].active = false;
         G.sips[sip_id].pending_recv = false;
+        G.sips[sip_id].fuel_debt_pending = false;
         pthread_mutex_unlock(&G.sip_lock);
     }
     return lean_io_result_mk_ok(lean_box(0));
