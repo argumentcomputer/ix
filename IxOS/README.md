@@ -103,28 +103,105 @@ state machine itself stays within the fragment compilable by `IxCC`.
 
 ---
 
-## 2. Staged Roadmap ("Eating Linux From the Inside Out")
+## 2. `.ixsip` Binary Format & Stage 1 Living-Runtime Host Blueprint
 
-| Stage | Deliverable | Status |
-| --- | --- | --- |
-| **Stage 0** | Pure-Lean `IxOS` monitor state machine (`Types`, `Memory`, `Ipc`, `Scheduler`, `Monitor`) + machine-checked safety, isolation, conservation, and defragmentation proofs (`Proof`) | **Implemented here** (`IxOS/`) |
-| **Stage 1** | Living multi-SIP Linux daemon (`ixos` process): W^X `.text` loader, `mmap`-backed shared slab pool, `clone`/`futex` M:N worker cores, running 2+ real `ixcc`-compiled SIPs exchanging zero-copy typed pointers | Planned |
-| **Stage 2** | Compiler-inserted fuel/yield safepoints in `IxCC` (`IxOS-1` codegen), canonical cross-SIP type ABI validator in `CompileClaim`, and self-hosted `CompileClaim.verifyBytes` admission SIP (`IxOS-3`) | Planned |
-| **Stage 3** | Swap the Linux-syscall tender for a KVM/VirtIO/bare-metal x86-64 Ring-0 tender over `IxCC.Ring0.UpperHalf` — zero Linux | Planned |
+Rather than wrapping compiled programs in Linux ELF64 executables with a `0F 05` (`syscall`)
+shell (`IxCC.X86.Exe.Shell`), `IxOS` loads a minimal custom position-independent image format
+**`.ixsip`** (executable codec, validator, relocation patcher, and admission cache in
+`IxOS.Format`; machine-checked proofs in `IxOS.FormatProof`).
+
+### 2.1 Position-Independent `.ixsip` Image & Load-Time `rel32` Patching
+
+- **Canonical pre-relocation bytes (`canonicalImageBytes`)**: Contains the 96-byte fixed header
+  (`"IXSP"` magic, `version = 1`, `isa`, `policy`, `entryOffset`, `minStackBytes`, `envRoot`,
+  `targetAddr`, section lengths) followed by `.text`, `.rodata`, strictly sorted non-overlapping
+  `relocs`, and first-order `boundaryTypes`. Every stub call in `.text` is encoded as the
+  canonical 5-byte placeholder `E8 00 00 00 00` (`call rel32`).
+- **Proof independence from `loadBase`**: `codeHash = BLAKE3(canonicalImageBytes)` deliberately
+  excludes the `AdmissionProof` envelope and depends on zero load-time addresses, so one proof
+  remains valid at any `loadBase` in the 2 GiB code window on any compatible machine.
+- **Load-time patch (`patchImageText`)**: While newly mapped `.text` pages are `RW`, the tender
+  checks `validateImage`, confirms `E8 00 00 00 00` at every `StubReloc`, checks that
+  `stubAddr - (loadBase + off + 5)` fits in signed `Int32`, writes **only** bytes
+  `[off + 1 .. off + 4]`, and immediately flips pages to `PROT_READ | PROT_EXEC` (W^X).
+
+### 2.2 Tagged `AdmissionProof` & Content-Addressed Admission Cache
+
+| Tag | Variant | When Used | Cached? |
+| --- | --- | --- | --- |
+| `0` | `.devUnsigned` | Stage 1 prototyping (`allowDevUnsigned = true` only; refused in prod) | **Never** (prevents dev→prod cache pollution) |
+| `1` | `.recheckCert` | Local / trusted-source builds via native `IxCC.CompileClaim` / `Ring0Sip` check | Yes, keyed by `(codeHash, pinnedVkHash, isa, policy)` |
+| `2` | `.starkProof` | Untrusted remote binaries via pinned EP1 STARK verifier (`vkHash == pinnedVkHash`) | Yes, keyed by `(codeHash, pinnedVkHash, isa, policy)` |
+
+- **In-RAM cache (zero extra trust assumptions)**: Both `AdmissionCache` and
+  `MonitorState.codeModules` (`findCodeByHash?`) deduplicate by `codeHash`. Spawning 10,000
+  instances of the same `.ixsip` checks the proof once and maps one shared `RX` copy of `.text`.
+- **Authenticated persistent cache (Stage 3)**: Persisting `AdmissionCache` across reboots uses
+  the exact same `(codeHash, pinnedVkHash, isa, policy)` key authenticated under a runtime-only
+  MAC/signing key (or read-only dm-verity/TPM-sealed store) so disk tampering cannot forge
+  admission.
+
+### 2.3 Stage 1 Living-Runtime Host Tender (`ixosd` + `ixosctl`)
+
+The Stage 1 Linux host daemon (`ixosd`) is a single long-lived process that hosts the pure-Lean
+`IxOS.Monitor` + `IxOS.Format` logic over a thin, swappable OS tender:
+
+1. **2 GiB W^X Code Window (`mmap`)**: One contiguous `PROT_NONE` 2 GiB virtual reservation
+   holding:
+   - `[windowBase .. windowBase + 4 KiB)`: fixed `RX` trampoline table for the 9 runtime
+     service stubs (`StubId` 0..8: `yield`, `slabAlloc`, `slabFree`, `ipcSend`, `ipcRecv`,
+     `freezeArena`, `dropArena`, `io`, `exit`). Placing stubs at the start of the 2 GiB window
+     guarantees every SIP `call rel32` displacement fits in signed `Int32`.
+   - `[windowBase + 4 KiB .. )`: page-aligned `RX` `.text` + `R` `.rodata` slices for each
+     admitted `CodeModule`, deduplicated by `codeHash`.
+2. **SIP Context Block (`r15 = ctx`, exact `IxCC.Rt.Layout` compatibility)**:
+   - Reuses `IxCC`'s exact 640-byte context block (`r15 = region + 64`):
+     - `ctx - 64` `entrySp`, `ctx - 56` `stackLimit`, `ctx - 48` `stackBudget`,
+     - `ctx - 40` `bump`, `ctx - 32` `limit`, `ctx - 24` `regionBase`,
+     - `ctx - 16` `fuelRemaining` (currently reserved in `IxCC.Rt.Layout`; decremented at
+       prologue/back-edge safepoints, calling `StubId.yield` when `≤ 0`),
+     - `ctx + 8c` (`c = 1..71`) per-class free-list heads matching `IxCC.Rt.Rc.Classes`.
+   - **Anti-spoofing rule**: `currentSipId` is **never** read from SIP-writable memory (`ctx`);
+     each worker OS thread stores `currentSipId` in monitor-private thread-local storage outside
+     all SIP slabs, so a SIP cannot forge another SIP's identity when calling a stub.
+3. **Shared Slab Pool (`mmap` + `mprotect`)**: One pre-reserved slab arena managed by
+   `IxOS.Memory`. Freezing a slab (`StubId.freezeArena`) flips its backing pages `PROT_READ`
+   (`PF_R`) and marks `rc = INT32_MIN` (`0x80000000`); returning a slab to `.free` zeroes/resets
+   it before handing it to any other SIP or size class.
+4. **M:N Cooperative Worker Pool (`clone` / `futex` + `epoll`)**: $K$ OS worker threads dispatch
+   runnable SIPs via `MonitorReq.dispatch`, enter/resume SIP stacks through the single indirect
+   context-switch trampoline, yield back to `MonitorReq.yieldFuel` on fuel exhaustion, and park
+   in `MonitorReq.blockRecv` on empty channels.
+5. **Control Plane (`ixosctl` over Unix domain socket)**: Thin CLI talking to the living
+   `ixosd` daemon (`load <.ixsip>`, `spawn <codeId>`, `open-chan <src> <dst> <typeAddr>`,
+   `ps`, `memstat`, `kill <sipId>`, `shutdown`).
 
 ---
 
-## 3. Modules & Proved Guarantees
+## 3. Staged Roadmap ("Eating Linux From the Inside Out")
+
+| Stage | Deliverable | Status |
+| --- | --- | --- |
+| **Stage 0** | Pure-Lean `IxOS` monitor state machine (`Types`, `Memory`, `Ipc`, `Scheduler`, `Monitor`), `.ixsip` wire codec / `rel32` patcher / admission cache (`Format`), and machine-checked proofs (`Proof`, `FormatProof`) | **Implemented here** (`IxOS/`) |
+| **Stage 1** | Living multi-SIP Linux daemon (`ixosd` + `ixosctl`): 2 GiB W^X `.ixsip` loader, `mmap`-backed shared slab pool, `clone`/`futex` M:N worker cores, running 2+ real `ixcc`-compiled SIPs exchanging zero-copy typed pointers | Designed above; next to build |
+| **Stage 2** | Compiler-inserted fuel/yield safepoints and direct `.ixsip` emission in `IxCC` (zero Linux `syscall` shell), canonical cross-SIP type ABI validator in `CompileClaim`, and native `Ring0Sip` admission | Planned |
+| **Stage 3** | Pinned EP1 STARK verifier admission SIP + authenticated persistent admission cache, then swap the Linux-syscall tender for a KVM/VirtIO/bare-metal x86-64 Ring-0 tender over `IxCC.Ring0.UpperHalf` — zero Linux | Planned |
+
+---
+
+## 4. Modules & Proved Guarantees
 
 | Module | Contents |
 | --- | --- |
-| `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, 71-class size table, `CodeModule`, `Payload` (`.frozen`, `.owned`, `.inlineWord`) |
+| `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, 71-class size table, `CanonicalTypeAbi`, `CodeModule`, `Payload` (`.frozen`, `.owned`, `.inlineWord`) |
+| `IxOS.Format` | `.ixsip` binary image codec (`encodeImage`/`decodeImage`), structural validator (`validateImage`), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
 | `IxOS.Memory` | Unified OS slab pool (`allocPrivateSlab`, `setSlabUsedCells`, `releasePrivateSlab`, `freezeSlabToArena`, `addArenaRef`, `releaseArenaRef`, `moveArenaRef`, `detachForChannel`, `attachFromChannel`, `reclaimChannel`, `reclaimSip`) |
 | `IxOS.Ipc` | Content-addressed typed channels (`Channel`, `ChannelTable`, `openChannel`, `enqueue`, `dequeue`, `closeChannel`, `closeSipChannels`) |
 | `IxOS.Scheduler` | Cooperative M:N round-robin fuel scheduler (`SipState`, `SipRecord`, `CoreExclusive`) |
 | `IxOS.Monitor` | Complete pure-Lean monitor transition function `MonitorState.step` + `MonitorState.WellFormed` |
-| `IxOS.Proof` | Machine-checked theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `killSip_reclaims_all`, `unadmitted_code_refused`, `init_mkUniform_wellFormed` |
-| `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), and live multi-SIP positive/adversarial test scenarios |
+| `IxOS.Proof` | Machine-checked monitor theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `killSip_reclaims_all`, `unadmitted_code_refused`, `init_mkUniform_wellFormed` |
+| `IxOS.FormatProof` | Machine-checked `.ixsip` loader theorems (standard Lean axioms only): `decodeImage_encodeImage`, `patchImageText_preserves_length`, `patchImageText_only_writes_disp_slots`, `admitImage_prod_rejects_devUnsigned`, `admitImage_rejects_wrong_vkHash`, `admitImage_cache_hit_skips_verifier`, `admitImage_stark_caches_for_reuse` |
+| `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), and live multi-SIP & `.ixsip` positive/adversarial test scenarios |
 
 ## Build & Test
 

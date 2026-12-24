@@ -59,6 +59,27 @@ open IxOS
 /-- info: 'IxOS.init_mkUniform_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.init_mkUniform_wellFormed
 
+/-- info: 'IxOS.Format.decodeImage_encodeImage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Format.decodeImage_encodeImage
+
+/-- info: 'IxOS.Format.patchImageText_preserves_length' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Format.patchImageText_preserves_length
+
+/-- info: 'IxOS.Format.patchImageText_only_writes_disp_slots' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Format.patchImageText_only_writes_disp_slots
+
+/-- info: 'IxOS.Format.admitImage_prod_rejects_devUnsigned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Format.admitImage_prod_rejects_devUnsigned
+
+/-- info: 'IxOS.Format.admitImage_rejects_wrong_vkHash' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Format.admitImage_rejects_wrong_vkHash
+
+/-- info: 'IxOS.Format.admitImage_cache_hit_skips_verifier' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Format.admitImage_cache_hit_skips_verifier
+
+/-- info: 'IxOS.Format.admitImage_stark_caches_for_reuse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Format.admitImage_stark_caches_for_reuse
+
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
 /-- Concrete upper-half Ring-0 pool: 4 slabs of 64 KiB starting at `0xFFFF888000000000`. -/
@@ -217,6 +238,100 @@ def runAll : IO Unit := do
   (st, resp) := st.step (.exitSip 1 0)
   check "exit SIP 1 returns all 4 slabs to global .free pool (0 leaks)"
     (resp == .ok && st.mem.freeSlabCount == 4 && st.mem.slabs.length == 4 && st.mem.arenas.isEmpty)
+
+  -- 11. `.ixsip` binary codec roundtrip, load-time `rel32` patching, and content-addressed cache.
+  let vkPinned : Digest := Digest.ofNats 0x51 0x52 0x53 0x54
+  let vkWrong  : Digest := Digest.ofNats 0x99 0x98 0x97 0x96
+  let imgCodeHash : Digest := Digest.ofNats 0x71 0x72 0x73 0x74
+  -- Synthetic `.text`: `nop` (0x90), `call rel32` placeholder at off 1, `nop`, `call rel32` at off 7, `ret` (0xC3)
+  let sampleText : List UInt8 :=
+    [0x90, 0xE8, 0, 0, 0, 0, 0x90, 0xE8, 0, 0, 0, 0, 0xC3]
+  let sampleImg : Format.IxSipImage :=
+    { version := Format.currentVersion
+      isa := .x86_64_base
+      policy := .plainRc
+      entryOffset := 0
+      minStackBytes := 4096
+      envRoot := Digest.ofNats 10 20 30 40
+      targetAddr := Digest.ofNats 50 60 70 80
+      text := sampleText
+      rodata := [0xDE, 0xAD, 0xBE, 0xEF]
+      relocs :=
+        [ { textOffset := 1, stub := .slabAlloc }
+        , { textOffset := 7, stub := .ipcSend } ]
+      boundaryTypes := [{ typeAddr := typePacket, firstOrder := true, abiVersion := 1 }]
+      proof := .starkProof [1, 2, 3] vkPinned [9, 8, 7, 6] }
+  let encoded := Format.encodeImage sampleImg
+  check ".ixsip encode/decode exact roundtrip" (Format.decodeImage encoded == some sampleImg)
+  check ".ixsip rejects trailing bytes" (Format.decodeImage (encoded ++ [0]) == none)
+  check ".ixsip rejects corrupted magic" (Format.decodeImage (0x00 :: encoded.tail) == none)
+  check ".ixsip structural validation succeeds" (Format.validateImage sampleImg == true)
+
+  -- Load-time `call rel32` patching into a 2 GiB code window (stubs BEFORE loadBase -> negative rel32!)
+  let windowBase : UInt64 := UInt64.ofNat 0xFFFFFFFFC0000000
+  let loadBase : UInt64 := windowBase + UInt64.ofNat 0x1000
+  let stubTable : Format.StubId → UInt64 := fun s =>
+    windowBase + UInt64.ofNat (16 * s.toUInt8.toNat)
+  let patched? := Format.patchImageText loadBase stubTable sampleImg
+  check ".ixsip load-time rel32 patch succeeds inside 2 GiB window" patched?.isSome
+  match patched? with
+  | none => throw <| IO.userError "unreachable"
+  | some patched =>
+    check ".ixsip patch preserves length and non-disp bytes (nop, 0xE8, ret)"
+      (patched.length == sampleText.length &&
+       patched[0]? == some 0x90 && patched[1]? == some 0xE8 &&
+       patched[6]? == some 0x90 && patched[7]? == some 0xE8 &&
+       patched[12]? == some 0xC3)
+    -- Off 1 (`slabAlloc` = stub 1 -> windowBase + 16), nextRip = windowBase + 0x1006 -> delta = -0xFF6 = 0xFFFFF00A
+    check ".ixsip patch writes exact negative two's-complement rel32 for slabAlloc"
+      (patched[2]? == some 0x0A && patched[3]? == some 0xF0 &&
+       patched[4]? == some 0xFF && patched[5]? == some 0xFF)
+  -- Adversarial: stub > 2 GiB away must fail closed
+  let farStubTable : Format.StubId → UInt64 := fun _ => UInt64.ofNat 0x1000
+  check ".ixsip patch rejects out-of-range (>2 GiB) stub displacement"
+    (Format.patchImageText loadBase farStubTable sampleImg == none)
+  -- Adversarial: non-zero pre-relocation displacement must fail validation
+  let dirtyImg := { sampleImg with text := sampleText.set 2 0x01 }
+  check ".ixsip rejects non-zero pre-relocation displacement bytes"
+    (Format.validateImage dirtyImg == false)
+
+  -- Content-addressed admission cache + fail-closed prod vs dev policy
+  let prodPol : Format.AdmissionPolicy :=
+    { allowDevUnsigned := false, pinnedVkHash := vkPinned, hostIsa := .x86_64_avx2 }
+  let devPol : Format.AdmissionPolicy :=
+    { allowDevUnsigned := true, pinnedVkHash := vkPinned, hostIsa := .x86_64_avx2 }
+  let acceptStark : Format.AdmissionVerifiers :=
+    { verifyRecheck := fun _ _ _ => false
+      verifyStark := fun h _ vk _ => h == imgCodeHash && vk == vkPinned }
+  let rejectAll : Format.AdmissionVerifiers :=
+    { verifyRecheck := fun _ _ _ => false
+      verifyStark := fun _ _ _ _ => false }
+  let devImg := { sampleImg with proof := .devUnsigned }
+  let wrongVkImg := { sampleImg with proof := .starkProof [1, 2, 3] vkWrong [9, 8, 7, 6] }
+  let cache0 := Format.AdmissionCache.empty
+
+  match Format.admitImage prodPol acceptStark cache0 imgCodeHash loadBase devImg with
+  | .rejected _ => check "prod policy rejects .devUnsigned .ixsip" true
+  | _ => check "prod policy rejects .devUnsigned .ixsip" false
+  match Format.admitImage devPol rejectAll cache0 imgCodeHash loadBase devImg with
+  | .admittedVerified _ cacheDev =>
+    check "dev policy accepts .devUnsigned without polluting verified cache"
+      (cacheDev == cache0)
+  | _ => check "dev policy accepts .devUnsigned without polluting verified cache" false
+  match Format.admitImage prodPol acceptStark cache0 imgCodeHash loadBase wrongVkImg with
+  | .rejected _ => check "prod policy rejects mismatched STARK vkHash" true
+  | _ => check "prod policy rejects mismatched STARK vkHash" false
+  match Format.admitImage prodPol acceptStark cache0 imgCodeHash loadBase sampleImg with
+  | .admittedVerified mod1 cache1 =>
+    check "first STARK admission succeeds and populates cache"
+      (mod1.ring0Admitted && mod1.elfHash == imgCodeHash)
+    -- Second admission with REJECT-ALL verifiers hits cache without re-checking STARK!
+    match Format.admitImage prodPol rejectAll cache1 imgCodeHash (loadBase + 0x2000) sampleImg with
+    | .admittedFromCache mod2 _ =>
+      check "repeat admission hits cache and skips STARK verifier"
+        (mod2.elfHash == imgCodeHash && mod2.codeBase == loadBase + 0x2000)
+    | _ => check "repeat admission hits cache and skips STARK verifier" false
+  | _ => check "first STARK admission succeeds and populates cache" false
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 
