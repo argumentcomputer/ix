@@ -90,7 +90,8 @@ DAEMON_PID=""
 
 echo ""
 echo "=== 6. Start living multi-core ixosd daemon (4 CPU cores, 64 slabs) ==="
-"$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --dev-allow-unsigned &
+DAEMON_LOG="$TMP/daemon.log"
+"$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --dev-allow-unsigned > >(tee "$DAEMON_LOG") 2>&1 &
 DAEMON_PID=$!
 for _ in $(seq 1 50); do [[ -S "$SOCK" ]] && break; sleep 0.05; done
 
@@ -123,7 +124,23 @@ echo "--- Live PS snapshot while spinners are running/runnable across 4 cores --
 sleep 0.8
 
 echo ""
-echo "=== 10. Test forcible ixosctl kill + isolated slab reclamation ==="
+echo "=== 10. Test typed ixos_spawn_typed (positive + adversarial) & dynamic ixos_open_chan ==="
+TPARENT_ADDR="6666666666666666666666666666666666666666666666666666666666660001"
+TWORKER_ADDR="6666666666666666666666666666666666666666666666666666666666660002"
+CFG_TYPE="000000000000d001000000000000000000000000000000000000000000000001"
+U64_TYPE="000000000000d002000000000000000000000000000000000000000000000002"
+cc -c $CFLAGS "$ROOT/demos/typed_spawn_sip.c" -o "$TMP/typed_spawn.o"
+"$BIN/ixos-compile" pack "$TMP/typed_spawn.o" -o "$TMP/typed_spawn.ixsip" \
+    --entry "typed_parent=$TPARENT_ADDR:monadic" \
+    --entry "typed_worker=$TWORKER_ADDR:monadic" \
+    --param "frozen:$CFG_TYPE" \
+    --param "word:$U64_TYPE"
+"$BIN/ixosctl" --socket "$SOCK" load "$TMP/typed_spawn.ixsip"
+"$BIN/ixosctl" --socket "$SOCK" spawn 0 "$TPARENT_ADDR" 0
+sleep 0.25
+
+echo ""
+echo "=== 11. Test forcible ixosctl kill + isolated slab reclamation ==="
 HOLD_OUT=$("$BIN/ixosctl" --socket "$SOCK" spawn 0 "$HOLD_ADDR")
 echo "$HOLD_OUT"
 HOLD_SID=$(echo "$HOLD_OUT" | sed -n 's/.*sip=\([0-9]*\).*/\1/p')
@@ -134,7 +151,7 @@ echo "--- MEMSTAT while holder holds 3 slabs (1 ctx + 2 allocated) ---"
 sleep 0.1
 
 echo ""
-echo "=== 11. Final PS & MEMSTAT (asserting 0 leaked slabs and 0 live arenas!) ==="
+echo "=== 12. Final PS & MEMSTAT (asserting 0 leaked slabs and 0 live arenas!) ==="
 "$BIN/ixosctl" --socket "$SOCK" ps
 MEM=$("$BIN/ixosctl" --socket "$SOCK" memstat)
 echo "$MEM"
@@ -144,8 +161,20 @@ if [[ "$MEM" != *"totalSlabs=64 free=64 private=0 frozen=0 inTransit=0 arenas=0"
 fi
 
 echo ""
-echo "=== 12. Clean daemon shutdown ==="
+echo "=== 13. Clean daemon shutdown & output assertions ==="
 "$BIN/ixosctl" --socket "$SOCK" shutdown
 wait "$DAEMON_PID"
 DAEMON_PID=""
+
+for expected in \
+    'text="ZERO-COPY FROZEN DATA (PF_R)"' \
+    'mutated="!UNIQUE OWNED SLAB TRANSFER"' \
+    "typed_parent: rejected wrong-type & wrong-arity" \
+    'text="ZERO-COPY TYPED SPAWN CONFIG (PF_R)" word=42' \
+    "dynamic ixos_open_chan="; do
+    if ! grep -Fq "$expected" "$DAEMON_LOG"; then
+        echo "FAIL: missing expected output: $expected"
+        exit 1
+    fi
+done
 echo "=== ALL LIVE STAGE 1 DEMOS & NEGATIVE CONTROLS PASSED ==="

@@ -42,6 +42,9 @@ def reqExitSip     : UInt32 := 9
 def reqLookupEntry : UInt32 := 10
 def reqSpawn       : UInt32 := 11
 def reqKillSip     : UInt32 := 12
+def reqLoadCode    : UInt32 := 13
+def reqOpenChan    : UInt32 := 14
+def reqSpawnTyped  : UInt32 := 15
 def reqCtlLine     : UInt32 := 100
 def reqShutdown    : UInt32 := 255
 
@@ -54,12 +57,14 @@ def protRW   : UInt64 := 2 -- `.sipPrivate` / `.free`
 @[extern "ixos_tender_nproc"]
 opaque tenderNproc : Unit → IO UInt64
 
-/-- Start the living-runtime platform tender: reserve 2 GiB W^X code window + 9 fixed `RX`
+/-- Start the living-runtime platform tender: reserve 2 GiB W^X code window + 15 fixed `RX`
 stub trampolines, reserve `numSlabs × 65536` shared slab pool, start `numCores` worker
 pthreads (one per core), and start the Unix domain socket server at `socketPath`.
+`storeDir` optionally confines `IXOS_IO_READ_STORE` lookups to flat files in one directory.
 Returns `(windowBase, poolBase)`. -/
 @[extern "ixos_tender_start"]
-opaque tenderStart (numCores numSlabs : UInt64) (socketPath : @& String) : IO (UInt64 × UInt64)
+opaque tenderStart (numCores numSlabs : UInt64) (socketPath : @& String)
+    (storeDir : @& String) : IO (UInt64 × UInt64)
 
 /-- Block until a worker core or `ixosctl` client posts a request to the Monitor mailbox. -/
 @[extern "ixos_tender_next_req"]

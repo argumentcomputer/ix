@@ -114,6 +114,7 @@ private def buildStandaloneStubs : List UInt8 :=
   emitStubSlot s0 ++ emitStubSlot s1Compact ++ emitStubSlot s2 ++
   emitStubSlot sEnosys ++ emitStubSlot sEnosys ++ emitStubSlot sEnosys ++ emitStubSlot sEnosys ++
   emitStubSlot s7 ++ emitStubSlot s8 ++
+  emitStubSlot sEnosys ++ emitStubSlot sEnosys ++ emitStubSlot sEnosys ++
   emitStubSlot sEnosys ++ emitStubSlot sEnosys ++ emitStubSlot sEnosys
 
 /-- Build `_start` at `0x400100` (fits inside `[0x400100 .. 0x400180)` = 128 bytes):

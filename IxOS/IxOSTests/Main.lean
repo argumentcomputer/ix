@@ -459,14 +459,16 @@ def runAll : IO Unit := do
      yieldTwice.toStepMachine.run 2 [.unit, .unit] == .done &&
      yieldTwice.toStepMachine.run 2 [.unit, .unit] == RtM.next yieldTwice.toRtM [.unit, .unit])
 
-  -- Numeric `StepReq` ABI codec (IxCC.Exe.Machine kinds 0..3 + IxOS kinds 4..5)
-  check "StepReq encode/decode roundtrips arg, write stdout/stderr, exit, read, yield"
+  -- Numeric `StepReq` ABI codec (IxCC.Exe.Machine kinds 0..3 + IxOS kinds 4..7)
+  check "StepReq encode/decode roundtrips arg, write, exit, read, yield, rtOp, bufPut"
     (RtM.StepReq.decode (RtM.StepReq.arg.encode) == some .arg &&
      RtM.StepReq.decode ((RtM.StepReq.write 1 65).encode) == some (.write 1 65) &&
      RtM.StepReq.decode ((RtM.StepReq.write 2 10).encode) == some (.write 2 10) &&
      RtM.StepReq.decode ((RtM.StepReq.exit 0).encode) == some (.exit 0) &&
      RtM.StepReq.decode (RtM.StepReq.read.encode) == some .read &&
-     RtM.StepReq.decode (RtM.StepReq.yield.encode) == some .yield)
+     RtM.StepReq.decode (RtM.StepReq.yield.encode) == some .yield &&
+     RtM.StepReq.decode ((RtM.StepReq.rtOp 6).encode) == some (.rtOp 6) &&
+     RtM.StepReq.decode ((RtM.StepReq.bufPut 72).encode) == some (.bufPut 72))
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 

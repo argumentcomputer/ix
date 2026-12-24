@@ -77,6 +77,29 @@ private def parseEntryArg (spec : String) : Except String ExportRequest := do
     | none => throw s!"invalid 64-hex targetAddr '{hex}' in --entry {spec}"
   | _ => throw s!"invalid --entry syntax '{spec}'"
 
+/-- Parse `--param <word|frozen|owned|chan-send|chan-recv>:<hex64>` for the previous `--entry`. -/
+private def parseParamArg (spec : String) : Except String ParamSpec := do
+  match spec.splitOn ":" with
+  | [kindStr, hex] =>
+    let some d := parseDigestHex? hex
+      | throw s!"invalid 64-hex typeAddr '{hex}' in --param {spec}"
+    match kindStr with
+    | "word"      => return .inlineWord d
+    | "frozen"    => return .frozen d
+    | "owned"     => return .owned d
+    | "chan-send" => return .chanSend d
+    | "chan-recv" => return .chanRecv d
+    | _ => throw s!"unknown param kind '{kindStr}' (expected word|frozen|owned|chan-send|chan-recv)"
+  | _ => throw s!"invalid --param syntax '{spec}' (expected <kind>:<hex64>)"
+
+private def appendParamToLast (ps : List ExportRequest) (p : ParamSpec) :
+    Except String (List ExportRequest) :=
+  match ps.reverse with
+  | [] => throw "--param must follow an --entry flag"
+  | last :: revInit =>
+    let last' := { last with params := last.params ++ [p] }
+    return (last' :: revInit).reverse
+
 private def chmodExec (path : System.FilePath) : IO Unit := do
   let _ ← IO.Process.output { cmd := "chmod", args := #["0755", path.toString] }
 
@@ -100,6 +123,13 @@ private def cmdPack (args : List String) : IO UInt32 := do
         match parseEntryArg spec with
         | .ok req => opts := { opts with exports := opts.exports ++ [req] }; rem := tl
         | .error e => IO.eprintln s!"error: {e}"; return 2
+      | "--param" :: spec :: tl =>
+        match parseParamArg spec with
+        | .error e => IO.eprintln s!"error: {e}"; return 2
+        | .ok p =>
+          match appendParamToLast opts.exports p with
+          | .ok ex' => opts := { opts with exports := ex' }; rem := tl
+          | .error e => IO.eprintln s!"error: {e}"; return 2
       | "--init" :: sym :: tl =>
         opts := { opts with initSymbol? := some sym }; rem := tl
       | "--min-stack" :: nStr :: tl =>

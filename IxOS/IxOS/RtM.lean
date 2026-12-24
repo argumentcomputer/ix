@@ -530,13 +530,23 @@ natively as an `.monadicStep` `.ixsip` inside `ixosd` without modifying `IxCC`. 
 /-- Packed request span (`2048 = 8 kinds × 256 payload bytes`), matching `IxCC.Exe.Machine`. -/
 def stepRequestSpan : Nat := 2048
 
-/-- First-order requests encoded in the low 11 bits of a `.monadicStep` result word. -/
+/-- First-order requests encoded in the low 11 bits of a `.monadicStep` result word:
+- `0`: `arg` (next spawn argument byte)
+- `1`: `write 1 byte` (stdout)
+- `2`: `write 2 byte` (stderr)
+- `3`: `exit code`
+- `4`: `read` (next stdin byte; yields on `-EAGAIN`)
+- `5`: `yield` (cooperative `ixos_yield`)
+- `6`: `rtOp op` (zero-copy IPC / lookup / spawn / load / kill sub-command `op < 256`)
+- `7`: `bufPut byte` (append `byte < 256` into this SIP's 64 KiB outbound staging slab) -/
 inductive StepReq where
   | arg
-  | write (fd byte : Nat)
-  | exit  (code : Nat)
+  | write  (fd byte : Nat)
+  | exit   (code : Nat)
   | read
   | yield
+  | rtOp   (op : Nat)
+  | bufPut (byte : Nat)
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Encode a `StepReq` into `[0, 2048)`. -/
@@ -546,6 +556,8 @@ def StepReq.encode : StepReq → Nat
   | .exit c     => 3 + 8 * c
   | .read       => 4
   | .yield      => 5
+  | .rtOp op    => 6 + 8 * op
+  | .bufPut b   => 7 + 8 * b
 
 /-- Decode the low 11-bit request field `r < 2048` into a `StepReq`. -/
 def StepReq.decode (r : Nat) : Option StepReq :=
@@ -556,6 +568,8 @@ def StepReq.decode (r : Nat) : Option StepReq :=
   | 3 => some (.exit (r / 8))
   | 4 => if r / 8 = 0 then some .read else none
   | 5 => if r / 8 = 0 then some .yield else none
+  | 6 => some (.rtOp (r / 8))
+  | 7 => some (.bufPut (r / 8))
   | _ => none
 
 /-- Validity predicate for packed `StepReq` payloads. -/
@@ -565,6 +579,8 @@ def StepReq.Valid : StepReq → Prop
   | .exit c     => c < 256
   | .read       => True
   | .yield      => True
+  | .rtOp op    => op < 256
+  | .bufPut b   => b < 256
 
 theorem StepReq.decode_encode {q : StepReq} (hq : q.Valid) :
     StepReq.decode q.encode = some q := by
@@ -576,6 +592,10 @@ theorem StepReq.decode_encode {q : StepReq} (hq : q.Valid) :
       obtain ⟨hfd | hfd, _⟩ := hq <;> subst hfd <;> simp [encode, decode] <;> omega
   | exit c =>
       simp [encode, decode]; omega
+  | rtOp op =>
+      simp [encode, decode]; omega
+  | bufPut b =>
+      simp [encode, decode]; omega
 
 theorem StepReq.encode_lt {q : StepReq} (hq : q.Valid) :
     q.encode < stepRequestSpan := by
@@ -586,6 +606,12 @@ theorem StepReq.encode_lt {q : StepReq} (hq : q.Valid) :
   | write fd b =>
       obtain ⟨hfd | hfd, hb⟩ := hq <;> subst hfd <;> simp [encode, stepRequestSpan] <;> omega
   | exit c =>
+      simp only [Valid] at hq
+      simp only [encode, stepRequestSpan]; omega
+  | rtOp op =>
+      simp only [Valid] at hq
+      simp only [encode, stepRequestSpan]; omega
+  | bufPut b =>
       simp only [Valid] at hq
       simp only [encode, stepRequestSpan]; omega
 

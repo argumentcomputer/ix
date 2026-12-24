@@ -28,11 +28,21 @@ static const uint64_t CATALOG_RESP_TYPE[4] = {
     0x000000000000c002ULL, 0ULL, 0ULL, 0x0000000000000002ULL
 };
 
-#define CAT_OP_LIST    1ULL
-#define CAT_OP_SEARCH  2ULL
-#define CAT_OP_RESOLVE 3ULL
-#define CAT_OP_ALIAS   4ULL
-#define CAT_OP_QUIT    5ULL
+#define CAT_OP_LIST        1ULL
+#define CAT_OP_SEARCH      2ULL
+#define CAT_OP_RESOLVE     3ULL
+#define CAT_OP_ALIAS       4ULL
+#define CAT_OP_QUIT        5ULL
+#define CAT_OP_FETCH_IMAGE 6ULL
+
+#define STORE_BLOB_MAGIC 0x53544F5245424C4BULL
+
+struct store_image_blob {
+    uint64_t magic;
+    uint64_t byte_len;
+    int64_t  status;
+    uint8_t  bytes[65500];
+};
 
 #define MAX_CATALOG_ENTRIES 32
 #define MAX_REPLY_ENTRIES   16
@@ -41,6 +51,7 @@ struct catalog_entry {
     char     name[32];
     char     tags[64];
     char     summary[96];
+    char     store_file[32];
     uint64_t target_addr[4];
     int64_t  code_id; /* >= 0 if loaded in Monitor Function Registry, < 0 if not loaded */
 };
@@ -216,19 +227,22 @@ static void copy_entry(struct catalog_entry *dst, const struct catalog_entry *sr
     str_copy(dst->name, sizeof(dst->name), src->name);
     str_copy(dst->tags, sizeof(dst->tags), src->tags);
     str_copy(dst->summary, sizeof(dst->summary), src->summary);
+    str_copy(dst->store_file, sizeof(dst->store_file), src->store_file);
     for (int i = 0; i < 4; i++) dst->target_addr[i] = src->target_addr[i];
     dst->code_id = src->code_id;
 }
 
 /* ============================================================================
- * 1. CATALOG SIP (Unprivileged Name/Tag Discovery Service)
+ * 1. CATALOG + STORE SIP (Unprivileged Name/Tag Discovery & Image Store)
  * ============================================================================ */
 
 static void seed_entry(struct catalog_entry *e, const char *name, const char *tags,
-                       const char *summary, uint64_t w0, uint64_t w1, uint64_t w2, uint64_t w3) {
+                       const char *summary, const char *store_file,
+                       uint64_t w0, uint64_t w1, uint64_t w2, uint64_t w3) {
     str_copy(e->name, sizeof(e->name), name);
     str_copy(e->tags, sizeof(e->tags), tags);
     str_copy(e->summary, sizeof(e->summary), summary);
+    str_copy(e->store_file, sizeof(e->store_file), store_file ? store_file : "");
     e->target_addr[0] = w0;
     e->target_addr[1] = w1;
     e->target_addr[2] = w2;
@@ -246,31 +260,31 @@ uint64_t catalog(void *region_base, uint64_t req_chan, uint64_t resp_chan, uint6
 
     uint64_t n_entries = 0;
     seed_entry(&table[n_entries++], "hello", "demo slab intro",
-               "Allocate, read back, and free a 64 KiB slab",
+               "Allocate, read back, and free a 64 KiB slab", "",
                0x1111111111111111ULL, 0x1111111111111111ULL,
                0x1111111111111111ULL, 0x1111111111111111ULL);
     seed_entry(&table[n_entries++], "fib", "math compute fibonacci",
-               "Compute Fibonacci(n) natively (arg: n)",
+               "Compute Fibonacci(n) natively (arg: n)", "",
                0x3333333333333333ULL, 0x3333333333333333ULL,
                0x3333333333333333ULL, 0x3333333333330001ULL);
     seed_entry(&table[n_entries++], "primes", "math compute sieve",
-               "Count primes <= limit cooperatively (arg: limit)",
+               "Count primes <= limit cooperatively (arg: limit)", "",
                0x3333333333333333ULL, 0x3333333333333333ULL,
                0x3333333333333333ULL, 0x3333333333330002ULL);
     seed_entry(&table[n_entries++], "countdown", "sched multicore timer",
-               "Multi-core cooperative countdown (args: id ticks)",
+               "Multi-core cooperative countdown (args: id ticks)", "",
                0x3333333333333333ULL, 0x3333333333333333ULL,
                0x3333333333333333ULL, 0x3333333333330003ULL);
     seed_entry(&table[n_entries++], "sleeper", "sched daemon kill",
-               "Background worker holding a slab until killed",
+               "Background worker holding a slab until killed", "",
                0x3333333333333333ULL, 0x3333333333333333ULL,
                0x3333333333333333ULL, 0x3333333333330004ULL);
-    seed_entry(&table[n_entries++], "leanfib", "lean ixcc math certified",
-               "Grounded IxCC-compiled Lean StepMachine fib(n) (zero C!)",
+    seed_entry(&table[n_entries++], "leanfib", "lean ixcc math certified store",
+               "Grounded IxCC-compiled Lean StepMachine fib(n) (on-demand load!)", "lean_fib.ixsip",
                0x5555555555555555ULL, 0x5555555555555555ULL,
                0x5555555555555555ULL, 0x5555555555550001ULL);
     seed_entry(&table[n_entries++], "unloaded", "demo missing test",
-               "Catalog entry NOT loaded in Monitor (tests lookup miss)",
+               "Catalog entry NOT loaded and NOT in Store (tests miss)", "",
                0x9999999999999999ULL, 0x9999999999999999ULL,
                0x9999999999999999ULL, 0x9999999999999999ULL);
 
@@ -281,6 +295,35 @@ uint64_t catalog(void *region_base, uint64_t req_chan, uint64_t resp_chan, uint6
         if (msg.kind != IXOS_MSG_FROZEN) break;
 
         const struct catalog_req *req = (const struct catalog_req *)(uintptr_t)msg.value;
+
+        /* Special Store SIP path: fetch `.ixsip` bytes from `--store-dir` into a 64 KiB slab! */
+        if (req->op == CAT_OP_FETCH_IMAGE) {
+            struct store_image_blob *blob = (struct store_image_blob *)ixos_slab_alloc(4);
+            if (!blob) {
+                (void)ixos_drop_arena(msg.handle);
+                break;
+            }
+            blob->magic = STORE_BLOB_MAGIC;
+            blob->byte_len = 0;
+            blob->status = -2;
+            if (req->arg1[0] != '\0') {
+                int64_t got = ixos_io(IXOS_IO_READ_STORE, (uint64_t)(uintptr_t)req->arg1,
+                                      blob->bytes, sizeof(blob->bytes));
+                if (got > 0) {
+                    blob->byte_len = (uint64_t)got;
+                    blob->status = 0;
+                } else {
+                    blob->status = got;
+                }
+            }
+            (void)ixos_drop_arena(msg.handle);
+            if (ixos_ipc_send(resp_chan, IXOS_MSG_OWNED, (uint64_t)(uintptr_t)blob, 0,
+                              CATALOG_RESP_TYPE) != 0) {
+                (void)ixos_slab_free(blob);
+                break;
+            }
+            continue;
+        }
 
         /* Build zero-copy owned response slab. */
         struct catalog_resp *resp = (struct catalog_resp *)ixos_slab_alloc(4);
@@ -654,6 +697,8 @@ uint64_t shell(void *region_base, uint64_t req_chan, uint64_t resp_chan, uint64_
             /* Resolve command (either raw 64-hex targetAddr OR Catalog lookup by name/prefix). */
             uint64_t target[4];
             char resolved_name[32];
+            char store_file[32];
+            store_file[0] = '\0';
             int have_target = 0;
 
             if (parse_digest_hex(cmd, target)) {
@@ -668,6 +713,7 @@ uint64_t shell(void *region_base, uint64_t req_chan, uint64_t resp_chan, uint64_
                     if (r->status == 0 && r->count == 1) {
                         for (int i = 0; i < 4; i++) target[i] = r->entries[0].target_addr[i];
                         str_copy(resolved_name, sizeof(resolved_name), r->entries[0].name);
+                        str_copy(store_file, sizeof(store_file), r->entries[0].store_file);
                         have_target = 1;
                     } else {
                         ob_str(&ob, "  unknown command '");
@@ -688,12 +734,43 @@ uint64_t shell(void *region_base, uint64_t req_chan, uint64_t resp_chan, uint64_
             if (have_target) {
                 /* Verify the target is loaded in the Monitor's Function Registry! */
                 int64_t cid = ixos_lookup_entry(target);
+                if (cid < 0 && store_file[0] != '\0') {
+                    /* Dynamic on-demand load: fetch `.ixsip` from Store SIP over zero-copy IPC
+                       and admit directly via `ixos_load_code`! */
+                    ob_str(&ob, "  '");
+                    ob_str(&ob, resolved_name);
+                    ob_str(&ob, "' not loaded yet — fetching '");
+                    ob_str(&ob, store_file);
+                    ob_str(&ob, "' from Store SIP...\n");
+                    ob_flush(&ob);
+
+                    struct store_image_blob *blob =
+                        (struct store_image_blob *)query_catalog(req_chan, resp_chan,
+                                                                 CAT_OP_FETCH_IMAGE, store_file, "");
+                    if (blob) {
+                        if (blob->magic == STORE_BLOB_MAGIC && blob->status == 0 && blob->byte_len > 0) {
+                            int64_t loaded_cid = ixos_load_code(blob->bytes, blob->byte_len);
+                            if (loaded_cid >= 0) {
+                                ob_str(&ob, "  dynamically loaded '");
+                                ob_str(&ob, resolved_name);
+                                ob_str(&ob, "' (");
+                                ob_u64(&ob, blob->byte_len);
+                                ob_str(&ob, "B) via ixos_load_code -> code=");
+                                ob_u64(&ob, (uint64_t)loaded_cid);
+                                ob_str(&ob, "\n");
+                                ob_flush(&ob);
+                                cid = ixos_lookup_entry(target);
+                            }
+                        }
+                        (void)ixos_slab_free(blob);
+                    }
+                }
                 if (cid < 0) {
                     ob_str(&ob, "  '");
                     ob_str(&ob, resolved_name);
                     ob_str(&ob, "' resolved to ");
                     ob_digest_short(&ob, target);
-                    ob_str(&ob, ", but is NOT loaded in the Monitor (use 'ixosctl load')\n");
+                    ob_str(&ob, ", but is NOT loaded in the Monitor or Store\n");
                     ob_flush(&ob);
                 } else {
                     uint64_t a0 = 0, a1 = 0, a2 = 0;

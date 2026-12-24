@@ -59,14 +59,21 @@ private def u64ToHex16 (v : UInt64) : String := Id.run do
 private def digestToHex (d : Digest) : String :=
   u64ToHex16 d.w0 ++ u64ToHex16 d.w1 ++ u64ToHex16 d.w2 ++ u64ToHex16 d.w3
 
+private def readU64LE (bs : ByteArray) (off : Nat) : UInt64 := Id.run do
+  let mut acc : UInt64 := 0
+  for i in List.range 8 do
+    if off + i < bs.size then
+      acc := acc ||| ((bs.get! (off + i)).toUInt64 <<< UInt64.ofNat (8 * i))
+  return acc
+
+private def bytesToDigestAt (bs : ByteArray) (off : Nat) : Digest :=
+  { w0 := readU64LE bs off
+    w1 := readU64LE bs (off + 8)
+    w2 := readU64LE bs (off + 16)
+    w3 := readU64LE bs (off + 24) }
+
 private def bytesToDigest (bs : ByteArray) : Digest :=
-  let getU64 (off : Nat) : UInt64 := Id.run do
-    let mut acc : UInt64 := 0
-    for i in List.range 8 do
-      if off + i < bs.size then
-        acc := acc ||| ((bs.get! (off + i)).toUInt64 <<< UInt64.ofNat (8 * i))
-    return acc
-  { w0 := getU64 0, w1 := getU64 8, w2 := getU64 16, w3 := getU64 24 }
+  bytesToDigestAt bs 0
 
 private def slabIdOfAddr (poolBase : UInt64) (numSlabs : Nat) (addr : UInt64) : Option SlabId :=
   if addr.toNat < poolBase.toNat then none
@@ -120,6 +127,44 @@ private def prodVerifiers : AdmissionVerifiers :=
   { verifyRecheck := fun _ _ _ => false
     verifyStark   := fun _ _ _ _ => false }
 
+/-- Single shared verified admission + W^X mapping path used by BOTH `ixosctl load`
+and the `ixos_load_code` runtime stub (`StubId 12`). -/
+private def admitAndMapBytes (ctx : DaemonCtx) (raw : ByteArray) :
+    IO (Except String (DaemonCtx × CodeId × Bool × UInt64 × List EntrySpec)) := do
+  match decodeImage raw.data.toList with
+  | none => return .error "invalid .ixsip wire format"
+  | some img =>
+    let canon := ByteArray.mk (canonicalImageBytes img).toArray
+    let (w0, w1, w2, w3) ← tenderBlake3 canon
+    let codeHash : Digest := { w0, w1, w2, w3 }
+    match ctx.st.findCodeByHash? codeHash with
+    | some existing =>
+      return .ok (ctx, existing.id, true, existing.codeBase, existing.entries)
+    | none =>
+      let loadBase ← tenderNextLoadBase ()
+      match admitImage ctx.policy prodVerifiers ctx.cache codeHash loadBase img with
+      | .rejected reason => return .error s!"admission rejected: {reason}"
+      | .admittedFromCache mod cache' | .admittedVerified mod cache' =>
+        match patchImageText loadBase (stubAddr ctx.windowBase) img with
+        | none => return .error "patchImageText failed (rel32 overflow or bad reloc)"
+        | some patchedList =>
+          let patchedBytes := ByteArray.mk patchedList.toArray
+          let rodataBytes := ByteArray.mk img.rodata.toArray
+          let mapped ← tenderMapModule loadBase patchedBytes rodataBytes
+          if mapped == 0 then
+            return .error "failed to map code window slice"
+          let (st', resp) := ctx.st.step (.admitCode mod)
+          match resp with
+          | .codeAdmitted cid dedup =>
+            let ctx' :=
+              { ctx with
+                st := st'
+                cache := cache'
+                initOffsets := (cid, img.initOffset) :: ctx.initOffsets }
+            return .ok (ctx', cid, dedup, loadBase, mod.entries)
+          | .rejected reason => return .error s!"monitor admitCode rejected: {reason}"
+          | _ => return .error "unexpected admitCode response"
+
 /-- Handle an `ixosctl` control-plane command line on the Monitor thread. -/
 private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × String × Bool × Bool) := do
   let parts := (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
@@ -130,42 +175,14 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
   | ["LOAD", path] =>
     try
       let raw ← IO.FS.readBinFile path
-      match decodeImage raw.data.toList with
-      | none => return (ctx, s!"ERR invalid .ixsip wire format: {path}", false, false)
-      | some img =>
-        let canon := ByteArray.mk (canonicalImageBytes img).toArray
-        let (w0, w1, w2, w3) ← tenderBlake3 canon
-        let codeHash : Digest := { w0, w1, w2, w3 }
-        -- Check deduplication BEFORE allocating code window space.
-        match ctx.st.findCodeByHash? codeHash with
-        | some existing =>
-          let entryStrs := existing.entries.map fun e => digestToHex e.targetAddr
-          return (ctx, s!"OK LOADED codeId={existing.id} dedup=true entries={String.intercalate "," entryStrs}", false, false)
-        | none =>
-          let loadBase ← tenderNextLoadBase ()
-          match admitImage ctx.policy prodVerifiers ctx.cache codeHash loadBase img with
-          | .rejected reason => return (ctx, s!"ERR admission rejected: {reason}", false, false)
-          | .admittedFromCache mod cache' | .admittedVerified mod cache' =>
-            match patchImageText loadBase (stubAddr ctx.windowBase) img with
-            | none => return (ctx, "ERR patchImageText failed (rel32 overflow or bad reloc)", false, false)
-            | some patchedList =>
-              let patchedBytes := ByteArray.mk patchedList.toArray
-              let rodataBytes := ByteArray.mk img.rodata.toArray
-              let mapped ← tenderMapModule loadBase patchedBytes rodataBytes
-              if mapped == 0 then
-                return (ctx, "ERR failed to map code window slice", false, false)
-              let (st', resp) := ctx.st.step (.admitCode mod)
-              match resp with
-              | .codeAdmitted cid dedup =>
-                let entryStrs := mod.entries.map fun e => digestToHex e.targetAddr
-                let ctx' :=
-                  { ctx with
-                    st := st'
-                    cache := cache'
-                    initOffsets := (cid, img.initOffset) :: ctx.initOffsets }
-                return (ctx', s!"OK LOADED codeId={cid} dedup={dedup} loadBase=0x{u64ToHex16 loadBase} entries={String.intercalate "," entryStrs}", false, false)
-              | .rejected reason => return (ctx, s!"ERR monitor admitCode rejected: {reason}", false, false)
-              | _ => return (ctx, "ERR unexpected admitCode response", false, false)
+      match ← admitAndMapBytes ctx raw with
+      | .error e => return (ctx, s!"ERR {e}", false, false)
+      | .ok (ctx', cid, dedup, loadBase, entries) =>
+        let entryStrs := entries.map fun e => digestToHex e.targetAddr
+        if dedup then
+          return (ctx', s!"OK LOADED codeId={cid} dedup=true entries={String.intercalate "," entryStrs}", false, false)
+        else
+          return (ctx', s!"OK LOADED codeId={cid} dedup=false loadBase=0x{u64ToHex16 loadBase} entries={String.intercalate "," entryStrs}", false, false)
     catch e =>
       return (ctx, s!"ERR reading {path}: {e}", false, false)
 
@@ -232,7 +249,7 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
               else 0
             let a0 := regArgs[0]?.getD 0
             let a1 := regArgs[1]?.getD 0
-            let a2 := regArgs[2]?.getD 0
+            let a2 := if isStep then UInt64.ofNat acc else regArgs[2]?.getD 0
             let a3 := regArgs[3]?.getD 0
             let a4 := regArgs[4]?.getD 0
             let kindTag : UInt64 := if isStep then 2 else 0
@@ -258,11 +275,14 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
     | some acc, some sTa, some rTa, some chanTa, some cap =>
       match ctx.st.lookupEntry? sTa, ctx.st.lookupEntry? rTa with
       | some (sMod, sEntry), some (rMod, rEntry) =>
-        let stackSz : Nat := 65536
-        let (st1, resp1) := ctx.st.step (.spawnEntry none acc sTa [] 10000 0 stackSz)
+        let sStep := sEntry.kind == .monadicStep
+        let rStep := rEntry.kind == .monadicStep
+        let sStackSz : Nat := if sStep then 262144 else 65536
+        let rStackSz : Nat := if rStep then 262144 else 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc sTa [] 10000 0 sStackSz)
         match resp1 with
         | .sipSpawned sSid =>
-          let (st2, resp2) := st1.step (.spawnEntry none acc rTa [] 10000 0 stackSz)
+          let (st2, resp2) := st1.step (.spawnEntry none acc rTa [] 10000 0 rStackSz)
           match resp2 with
           | .sipSpawned rSid =>
             let (st3, resp3) := st2.step (.openChannel sSid rSid chanTa cap)
@@ -280,12 +300,14 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
                 let rEntryAddr := rMod.codeBase + UInt64.ofNat rEntry.textOffset.toNat
                 let sInitOff := (ctx.initOffsets.find? (fun p => p.1 == sMod.id)).map (·.2) |>.getD 0
                 let rInitOff := (ctx.initOffsets.find? (fun p => p.1 == rMod.id)).map (·.2) |>.getD 0
-                let sInit := if sInitOff != sEntry.textOffset && sInitOff != 0 then sMod.codeBase + UInt64.ofNat sInitOff.toNat else 0
-                let rInit := if rInitOff != rEntry.textOffset && rInitOff != 0 then rMod.codeBase + UInt64.ofNat rInitOff.toNat else 0
+                let sInit := if sInitOff != sEntry.textOffset && (sStep || sInitOff != 0) then sMod.codeBase + UInt64.ofNat sInitOff.toNat else 0
+                let rInit := if rInitOff != rEntry.textOffset && (rStep || rInitOff != 0) then rMod.codeBase + UInt64.ofNat rInitOff.toNat else 0
                 let sb1 ← tenderPrepareSip (UInt64.ofNat sSid) sEntryAddr sInit sBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat rSid) 0 0 0 0 ""
+                  (UInt64.ofNat sStackSz) (UInt64.ofNat cid) (UInt64.ofNat rSid) (UInt64.ofNat acc) 0 0
+                  (if sStep then 2 else 0) (if sStep then digestToHex chanTa else "")
                 let sb2 ← tenderPrepareSip (UInt64.ofNat rSid) rEntryAddr rInit rBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat sSid) 0 0 0 0 ""
+                  (UInt64.ofNat rStackSz) (UInt64.ofNat cid) (UInt64.ofNat sSid) (UInt64.ofNat acc) 0 0
+                  (if rStep then 2 else 0) (if rStep then digestToHex chanTa else "")
                 if sb1 == 0 || sb2 == 0 then
                   let (stK1, _) := st5.step (.killSip sSid .oom)
                   let (stK2, _) := stK1.step (.killSip rSid .oom)
@@ -321,11 +343,14 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
     | some acc, some aTa, some bTa, some reqTa, some respTa, some cap =>
       match ctx.st.lookupEntry? aTa, ctx.st.lookupEntry? bTa with
       | some (aMod, aEntry), some (bMod, bEntry) =>
-        let stackSz : Nat := 65536
-        let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 stackSz)
+        let aStep := aEntry.kind == .monadicStep
+        let bStep := bEntry.kind == .monadicStep
+        let aStackSz : Nat := if aStep then 262144 else 65536
+        let bStackSz : Nat := if bStep then 262144 else 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
         match resp1 with
         | .sipSpawned aSid =>
-          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 stackSz)
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 bStackSz)
           match resp2 with
           | .sipSpawned bSid =>
             let (st3, resp3) := st2.step (.openChannel aSid bSid reqTa cap)
@@ -344,12 +369,15 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
                 let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
                 let aInitOff := (ctx.initOffsets.find? (fun p => p.1 == aMod.id)).map (·.2) |>.getD 0
                 let bInitOff := (ctx.initOffsets.find? (fun p => p.1 == bMod.id)).map (·.2) |>.getD 0
-                let aInit := if aInitOff != aEntry.textOffset && aInitOff != 0 then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
-                let bInit := if bInitOff != bEntry.textOffset && bInitOff != 0 then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                let aInit := if aInitOff != aEntry.textOffset && (aStep || aInitOff != 0) then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
+                let bInit := if bInitOff != bEntry.textOffset && (bStep || bInitOff != 0) then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                let bidirBlob := digestToHex reqTa ++ "\n" ++ digestToHex respTa
                 let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
+                  (UInt64.ofNat aStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                  (if aStep then 2 else 0) (if aStep then bidirBlob else "")
                 let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
-                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
+                  (UInt64.ofNat bStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                  (if bStep then 2 else 0) (if bStep then bidirBlob else "")
                 if sb1 == 0 || sb2 == 0 then
                   let (stK1, _) := st6.step (.killSip aSid .oom)
                   let (stK2, _) := stK1.step (.killSip bSid .oom)
@@ -592,6 +620,8 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
             let kindTag : UInt64 := if isStep then 2 else 0
             let argBlob : String :=
               if !isStep then ""
+              else if req.payload.size > 32 then
+                String.fromUTF8! (req.payload.extract 32 req.payload.size)
               else
                 let parts : List String :=
                   (if req.a3 != 0 then [toString req.a1.toNat, toString req.a2.toNat, toString req.a3.toNat]
@@ -599,7 +629,8 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
                    else [toString req.a1.toNat])
                 String.intercalate "\n" parts
             let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
-              (UInt64.ofNat stackSz) req.a1 req.a2 req.a3 0 0 kindTag argBlob
+              (UInt64.ofNat stackSz) req.a1 req.a2 (if isStep then UInt64.ofNat acc else req.a3)
+              0 0 kindTag argBlob
             if stBase == 0 then
               let (stRoll, _) := st2.step (.killSip childSid .oom)
               syncFreedSlabs st2 stRoll
@@ -625,6 +656,100 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
         tenderReply req.reqId 0 0 0 0 "" 1
       | _ =>
         tenderReply req.reqId (-3) 0 0 0 "" 0 -- ESRCH
+    else if req.kind == reqLoadCode then
+      match ← admitAndMapBytes ctx req.payload with
+      | .ok (ctx', cid, _, _, _) =>
+        ctx := ctx'
+        tenderReply req.reqId 0 (UInt64.ofNat cid) 0 0 "" 0
+      | .error _ =>
+        tenderReply req.reqId (-13) 0 0 0 "" 0 -- EACCES / EINVAL
+    else if req.kind == reqOpenChan then
+      let receiver := req.a0.toNat
+      let cap := req.a1.toNat
+      let ta := bytesToDigest req.payload
+      let (st', resp) := ctx.st.step (.openChannel req.sipId.toNat receiver ta cap)
+      match resp with
+      | .chanOpened cid =>
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 0 (UInt64.ofNat cid) 0 0 "" 0
+      | _ =>
+        tenderReply req.reqId (-22) 0 0 0 "" 0
+    else if req.kind == reqSpawnTyped then
+      let acc := req.a0.toNat
+      let nargs := req.a1.toNat
+      let ta := bytesToDigestAt req.payload 0
+      match ctx.st.lookupEntry? ta with
+      | none => tenderReply req.reqId (-2) 0 0 0 "" 0
+      | some (mod, entry) =>
+        -- Deserialize `nargs × 64B` `struct ixos_spawn_arg` entries starting at byte 32.
+        let mut parseOk := req.payload.size ≥ 32 + nargs * 64 && nargs ≤ 5
+        let mut sargs : List SpawnArg := []
+        for i in List.range nargs do
+          let base := 32 + i * 64
+          let k := (readU64LE req.payload base).toNat
+          let a0 := readU64LE req.payload (base + 8)
+          let off := (readU64LE req.payload (base + 16)).toNat
+          let cls := (readU64LE req.payload (base + 24)).toNat
+          let argTa := bytesToDigestAt req.payload (base + 32)
+          if k == 0 then
+            sargs := sargs ++ [.inlineWord a0 argTa]
+          else if k == 1 then
+            sargs := sargs ++ [.frozen a0.toNat off argTa]
+          else if k == 2 then
+            match slabIdOfAddr ctx.poolBase ctx.numSlabs a0 with
+            | some sid => sargs := sargs ++ [.owned sid off argTa (if cls == 0 then 1 else cls)]
+            | none => parseOk := false
+          else if k == 3 then
+            sargs := sargs ++ [.chanSend a0.toNat]
+          else if k == 4 then
+            sargs := sargs ++ [.chanRecv a0.toNat]
+          else
+            parseOk := false
+        if !parseOk then
+          tenderReply req.reqId (-22) 0 0 0 "" 0
+        else
+          let stackSz : Nat := 65536
+          let (st1, resp1) := ctx.st.step (.spawnEntry (some req.sipId.toNat) acc ta sargs 10000 0 stackSz)
+          match resp1 with
+          | .sipSpawned childSid =>
+            let (st2, resp2) := st1.step (.allocSlab childSid 1)
+            match resp2 with
+            | .slabAllocated ctxSlabId =>
+              tenderSlabProtect (UInt64.ofNat ctxSlabId) protRW 1
+              let regionBase := slabAddrOfId ctx.poolBase ctxSlabId
+              let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
+              let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
+              let initAddr :=
+                if initOff != entry.textOffset && initOff != 0 then
+                  mod.codeBase + UInt64.ofNat initOff.toNat
+                else 0
+              -- Materialize each verified typed SpawnArg into child's entry registers `rsi..r9`!
+              let regVals : Array UInt64 := (sargs.map fun sa =>
+                match sa with
+                | .inlineWord val _   => val
+                | .frozen aid off _   => arenaBaseAddr st2 ctx.poolBase aid + UInt64.ofNat off
+                | .owned sid off _ _  => slabAddrOfId ctx.poolBase sid + UInt64.ofNat off
+                | .chanSend cid       => UInt64.ofNat cid
+                | .chanRecv cid       => UInt64.ofNat cid).toArray
+              let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
+                (UInt64.ofNat stackSz)
+                (regVals[0]?.getD 0) (regVals[1]?.getD 0) (regVals[2]?.getD 0)
+                (regVals[3]?.getD 0) (regVals[4]?.getD 0) 0 ""
+              if stBase == 0 then
+                let (stRoll, _) := st2.step (.killSip childSid .oom)
+                syncFreedSlabs st2 stRoll
+                ctx := { ctx with st := stRoll }
+                tenderReply req.reqId (-12) 0 0 0 "" 0
+              else
+                ctx := { ctx with st := st2, ctxSlabs := (childSid, ctxSlabId) :: ctx.ctxSlabs }
+                tenderReply req.reqId 0 (UInt64.ofNat childSid) 0 0 "" 1
+            | _ =>
+              let (stRoll, _) := st1.step (.killSip childSid .oom)
+              syncFreedSlabs st1 stRoll
+              ctx := { ctx with st := stRoll }
+              tenderReply req.reqId (-12) 0 0 0 "" 0
+          | _ =>
+            tenderReply req.reqId (-22) 0 0 0 "" 0 -- type or capability mismatch
     else
       tenderReply req.reqId (-38) 0 0 0 "" 0
 
@@ -636,6 +761,7 @@ def main (args : List String) : IO UInt32 := do
   let mut numSlabs : Nat := 256
   let mut sipQuota : Nat := 16
   let mut socketPath : String := "/tmp/ixosd.sock"
+  let mut storeDir : String := ""
   let mut devUnsigned : Bool := false
 
   let mut rem := args
@@ -655,6 +781,8 @@ def main (args : List String) : IO UInt32 := do
       | none => IO.eprintln s!"invalid --sip-quota '{n}'"; return 2
     | "--socket" :: p :: tl =>
       socketPath := p; rem := tl
+    | "--store-dir" :: p :: tl =>
+      storeDir := p; rem := tl
     | "--dev-allow-unsigned" :: tl =>
       devUnsigned := true; rem := tl
     | flag :: _ =>
@@ -664,7 +792,7 @@ def main (args : List String) : IO UInt32 := do
   if devUnsigned then
     IO.eprintln "[ixosd] WARNING: --dev-allow-unsigned enabled (Stage 1 dev mode; NOT a production verification build)"
 
-  let (windowBase, poolBase) ← IxOSDaemon.tenderStart (UInt64.ofNat numCores) (UInt64.ofNat numSlabs) socketPath
+  let (windowBase, poolBase) ← IxOSDaemon.tenderStart (UInt64.ofNat numCores) (UInt64.ofNat numSlabs) socketPath storeDir
   if windowBase == 0 || poolBase == 0 then
     IO.eprintln "[ixosd] FATAL: failed to initialize platform tender"
     return 1

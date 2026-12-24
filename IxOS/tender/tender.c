@@ -48,6 +48,9 @@ extern void ixos_trampoline_stub_8(void);
 extern void ixos_trampoline_stub_9(void);
 extern void ixos_trampoline_stub_10(void);
 extern void ixos_trampoline_stub_11(void);
+extern void ixos_trampoline_stub_12(void);
+extern void ixos_trampoline_stub_13(void);
+extern void ixos_trampoline_stub_14(void);
 extern void ixos_sip_bootstrap_trampoline(void);
 extern uint64_t ixos_call_ixcc_init(uint64_t fn, uint64_t region, uint64_t size, uint64_t budget);
 extern uint64_t ixos_call_ixcc_step(uint64_t fn, uint64_t region, uint64_t state, uint64_t event,
@@ -72,6 +75,9 @@ extern uint64_t ixos_call_ixcc_step(uint64_t fn, uint64_t region, uint64_t state
 #define REQ_LOOKUP_ENTRY 10u
 #define REQ_SPAWN        11u
 #define REQ_KILL_SIP     12u
+#define REQ_LOAD_CODE    13u
+#define REQ_OPEN_CHAN    14u
+#define REQ_SPAWN_TYPED  15u
 #define REQ_CTL_LINE     100u
 #define REQ_SHUTDOWN     255u
 
@@ -103,7 +109,11 @@ typedef struct {
     uint64_t saved_rsp;
     void    *stack_mmap;     /* includes 4 KiB bottom guard page */
     size_t   stack_mmap_len;
-    char    *arg_blob;       /* optional NUL/newline-delimited args for .monadicStep SIPs */
+    char    *arg_blob;       /* optional NUL/newline-delimited args / channel types for .monadicStep */
+    char    *pending_spawn_blob; /* optional argBlob passed by .monadicStep spawnBuf */
+    uint64_t step_a0;        /* chan0 (SPAWNPAIR/SPAWNBIDIR) */
+    uint64_t step_a1;        /* chan1 (SPAWNBIDIR) */
+    uint64_t step_a2;        /* accountId */
     uint64_t recv_chan;
     uint64_t recv_cls;
     uint64_t recv_out_ptr;
@@ -133,6 +143,7 @@ static struct {
     uint64_t        num_slabs;
     uint64_t        num_cores;
     char            socket_path[256];
+    char            store_dir[256];
     int             listen_fd;
     pthread_t       ctl_thread;
     volatile bool   shutting_down;
@@ -283,6 +294,38 @@ static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         return (int64_t)((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
+    } else if (op == IXOS_IO_READ_STORE) {
+        /* Read a flat filename strictly inside `G.store_dir` (no '/', no '..'). */
+        if (G.store_dir[0] == '\0' || fd == 0 || buf_ptr == 0 || len == 0) return -ENOENT;
+        const char *rel = (const char *)(uintptr_t)fd;
+        size_t rlen = 0;
+        while (rlen < 128 && rel[rlen] != '\0') {
+            char c = rel[rlen];
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+            if (!ok) return -EINVAL;
+            rlen++;
+        }
+        if (rlen == 0 || rlen >= 128 || strstr(rel, "..") != NULL) return -EINVAL;
+        char full[512];
+        int n = snprintf(full, sizeof(full), "%s/%s", G.store_dir, rel);
+        if (n <= 0 || (size_t)n >= sizeof(full)) return -ENAMETOOLONG;
+        int f = open(full, O_RDONLY);
+        if (f < 0) return -errno;
+        if (len > SLAB_BYTES) len = SLAB_BYTES;
+        size_t got = 0;
+        while (got < (size_t)len) {
+            ssize_t r = read(f, (uint8_t *)(uintptr_t)buf_ptr + got, (size_t)len - got);
+            if (r < 0) {
+                int e = errno;
+                close(f);
+                return -e;
+            }
+            if (r == 0) break;
+            got += (size_t)r;
+        }
+        close(f);
+        return (int64_t)got;
     }
     return -ENOSYS;
 }
@@ -484,10 +527,28 @@ static void *worker_thread_main(void *arg) {
                 int64_t st_code = -EINVAL;
                 uint64_t child_sid = 0;
                 if (frame->rsi != 0) {
-                    rpc_call(REQ_SPAWN, w->core_id, sip_id,
-                             frame->rdi, frame->rdx, frame->rcx, frame->r8, 0, 0,
-                             (const uint8_t *)(uintptr_t)frame->rsi, 32,
-                             &st_code, &child_sid, NULL, NULL, NULL);
+                    char *sblob = NULL;
+                    pthread_mutex_lock(&G.sip_lock);
+                    sblob = slot->pending_spawn_blob;
+                    slot->pending_spawn_blob = NULL;
+                    pthread_mutex_unlock(&G.sip_lock);
+                    if (sblob && sblob[0] != '\0') {
+                        size_t blen = strlen(sblob);
+                        uint8_t *tmp = (uint8_t *)malloc(32 + blen);
+                        memcpy(tmp, (const uint8_t *)(uintptr_t)frame->rsi, 32);
+                        memcpy(tmp + 32, sblob, blen);
+                        rpc_call(REQ_SPAWN, w->core_id, sip_id,
+                                 frame->rdi, frame->rdx, frame->rcx, frame->r8, 0, 0,
+                                 tmp, 32 + blen,
+                                 &st_code, &child_sid, NULL, NULL, NULL);
+                        free(tmp);
+                    } else {
+                        rpc_call(REQ_SPAWN, w->core_id, sip_id,
+                                 frame->rdi, frame->rdx, frame->rcx, frame->r8, 0, 0,
+                                 (const uint8_t *)(uintptr_t)frame->rsi, 32,
+                                 &st_code, &child_sid, NULL, NULL, NULL);
+                    }
+                    if (sblob) free(sblob);
                 }
                 frame->stub_or_ret = (st_code == 0) ? child_sid : (uint64_t)st_code;
                 break;
@@ -497,6 +558,49 @@ static void *worker_thread_main(void *arg) {
                 rpc_call(REQ_KILL_SIP, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0, NULL, 0,
                          &st_code, NULL, NULL, NULL, NULL);
                 frame->stub_or_ret = (uint64_t)st_code;
+                break;
+            }
+            case 12: { /* ixos_load_code(ixsip_bytes_ptr, len) */
+                int64_t st_code = -EINVAL;
+                uint64_t code_id = 0;
+                if (frame->rdi != 0 && frame->rsi > 0 && frame->rsi <= (1024ULL * 1024ULL)) {
+                    rpc_call(REQ_LOAD_CODE, w->core_id, sip_id, 0, 0, 0, 0, 0, 0,
+                             (const uint8_t *)(uintptr_t)frame->rdi, (size_t)frame->rsi,
+                             &st_code, &code_id, NULL, NULL, NULL);
+                }
+                frame->stub_or_ret = (st_code == 0) ? code_id : (uint64_t)st_code;
+                break;
+            }
+            case 13: { /* ixos_open_chan(receiver_sip, type_addr_ptr, cap) */
+                int64_t st_code = -EINVAL;
+                uint64_t chan_id = 0;
+                if (frame->rsi != 0) {
+                    rpc_call(REQ_OPEN_CHAN, w->core_id, sip_id,
+                             frame->rdi, frame->rdx, 0, 0, 0, 0,
+                             (const uint8_t *)(uintptr_t)frame->rsi, 32,
+                             &st_code, &chan_id, NULL, NULL, NULL);
+                }
+                frame->stub_or_ret = (st_code == 0) ? chan_id : (uint64_t)st_code;
+                break;
+            }
+            case 14: { /* ixos_spawn_typed(account, target_addr_ptr, args_ptr, nargs) */
+                int64_t st_code = -EINVAL;
+                uint64_t child_sid = 0;
+                uint64_t nargs = frame->rcx;
+                if (frame->rsi != 0 && nargs <= 5 && (nargs == 0 || frame->rdx != 0)) {
+                    size_t plen = 32 + (size_t)nargs * sizeof(struct ixos_spawn_arg);
+                    uint8_t *tmp = (uint8_t *)malloc(plen);
+                    memcpy(tmp, (const uint8_t *)(uintptr_t)frame->rsi, 32);
+                    if (nargs > 0) {
+                        memcpy(tmp + 32, (const void *)(uintptr_t)frame->rdx,
+                               (size_t)nargs * sizeof(struct ixos_spawn_arg));
+                    }
+                    rpc_call(REQ_SPAWN_TYPED, w->core_id, sip_id,
+                             frame->rdi, nargs, 0, 0, 0, 0,
+                             tmp, plen, &st_code, &child_sid, NULL, NULL, NULL);
+                    free(tmp);
+                }
+                frame->stub_or_ret = (st_code == 0) ? child_sid : (uint64_t)st_code;
                 break;
             }
             case 8: /* ixos_exit(code) */
@@ -557,14 +661,15 @@ static void *ctl_thread_main(void *arg) {
 }
 
 static void populate_trampoline_page(uint8_t *page) {
-    void (*targets[12])(void) = {
+    void (*targets[15])(void) = {
         ixos_trampoline_stub_0, ixos_trampoline_stub_1, ixos_trampoline_stub_2,
         ixos_trampoline_stub_3, ixos_trampoline_stub_4, ixos_trampoline_stub_5,
         ixos_trampoline_stub_6, ixos_trampoline_stub_7, ixos_trampoline_stub_8,
-        ixos_trampoline_stub_9, ixos_trampoline_stub_10, ixos_trampoline_stub_11
+        ixos_trampoline_stub_9, ixos_trampoline_stub_10, ixos_trampoline_stub_11,
+        ixos_trampoline_stub_12, ixos_trampoline_stub_13, ixos_trampoline_stub_14
     };
     memset(page, 0x90, 4096);
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 15; i++) {
         uint8_t *slot = page + 16 * i;
         uint64_t addr = (uint64_t)(uintptr_t)targets[i];
         /* movabs rax, addr (48 B8 <8B>); jmp rax (FF E0) */
@@ -585,7 +690,8 @@ LEAN_EXPORT lean_obj_res ixos_tender_nproc(lean_obj_arg u) {
 }
 
 LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slabs,
-                                           b_lean_obj_arg sock_path_obj) {
+                                           b_lean_obj_arg sock_path_obj,
+                                           b_lean_obj_arg store_dir_obj) {
     signal(SIGPIPE, SIG_IGN);
     memset(&G, 0, sizeof(G));
     if (num_cores == 0) num_cores = 1;
@@ -593,6 +699,10 @@ LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slab
     G.num_cores = num_cores;
     G.num_slabs = num_slabs;
     G.listen_fd = -1;
+    const char *sdir = lean_string_cstr(store_dir_obj);
+    if (sdir && sdir[0] != '\0') {
+        snprintf(G.store_dir, sizeof(G.store_dir), "%s", sdir);
+    }
 
     pthread_mutex_init(&G.sip_lock, NULL);
     pthread_mutex_init(&G.mbox_lock, NULL);
@@ -795,9 +905,9 @@ LEAN_EXPORT lean_obj_res ixos_tender_slab_protect(uint64_t slab_idx, uint64_t pr
 
 /*
  * Native `.monadicStep` coroutine runner for IxCC-compiled Lean `StepMachine` roots
- * (`step : Nat -> Nat -> Nat`, exact `IxCC.Exe.Machine` ABI + IxOS `read`/`yield` kinds 4..5).
- * Runs ON the SIP's own coroutine stack so every `io` / `yield` / `exit` transitions through
- * the normal trampoline into the verified Lean Monitor reactor loop.
+ * (`step : Nat -> Nat -> Nat`, exact `IxCC.Exe.Machine` ABI + IxOS `read`/`yield`/`rtOp`/`bufPut`
+ * kinds 4..7). Runs ON the SIP's own coroutine stack so every slab/IPC/lookup/spawn/load/kill
+ * call transitions cleanly through the normal trampolines into the verified Lean Monitor.
  */
 static void step_flush_buf(uint64_t fd, char *buf, size_t *len) {
     if (*len > 0) {
@@ -807,25 +917,80 @@ static void step_flush_buf(uint64_t fd, char *buf, size_t *len) {
     }
 }
 
+static uint64_t step_parse_u64(const char *s) {
+    uint64_t acc = 0;
+    if (!s) return 0;
+    while (*s >= '0' && *s <= '9') {
+        acc = acc * 10ULL + (uint64_t)(*s - '0');
+        s++;
+    }
+    return acc;
+}
+
+static int step_parse_hex64(const char *s, uint64_t out[4]) {
+    if (!s || strlen(s) < 64) return 0;
+    for (int w = 0; w < 4; w++) {
+        uint64_t acc = 0;
+        for (int i = 0; i < 16; i++) {
+            char c = s[w * 16 + i];
+            int nib = -1;
+            if (c >= '0' && c <= '9') nib = c - '0';
+            else if (c >= 'a' && c <= 'f') nib = 10 + (c - 'a');
+            else if (c >= 'A' && c <= 'F') nib = 10 + (c - 'A');
+            if (nib < 0) return 0;
+            acc = (acc << 4) | (uint64_t)nib;
+        }
+        out[w] = acc;
+    }
+    return 1;
+}
+
 static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
                                         uint64_t init_addr, uint64_t sip_id,
                                         uint64_t stack_budget) {
-    typedef void (*yield_stub_fn)(void);
-    typedef int64_t (*io_stub_fn)(uint64_t, uint64_t, const void *, uint64_t);
-    yield_stub_fn do_yield = (yield_stub_fn)ixos_trampoline_stub_0;
-    io_stub_fn do_io = (io_stub_fn)ixos_trampoline_stub_7;
+    typedef void     (*yield_fn)(void);
+    typedef void    *(*alloc_fn)(uint64_t);
+    typedef int64_t  (*free_fn)(void *);
+    typedef int64_t  (*send_fn)(uint64_t, uint64_t, uint64_t, uint64_t, const uint64_t[4]);
+    typedef int64_t  (*recv_fn)(uint64_t, uint64_t, struct ixos_msg *);
+    typedef int64_t  (*freeze_fn)(void *, const uint64_t[4]);
+    typedef int64_t  (*drop_fn)(uint64_t);
+    typedef int64_t  (*io_fn)(uint64_t, uint64_t, const void *, uint64_t);
+    typedef int64_t  (*lookup_fn)(const uint64_t[4]);
+    typedef int64_t  (*spawn_fn)(uint64_t, const uint64_t[4], uint64_t, uint64_t, uint64_t);
+    typedef int64_t  (*kill_fn)(uint64_t);
+    typedef int64_t  (*load_fn)(const void *, uint64_t);
+
+    yield_fn  do_yield  = (yield_fn)ixos_trampoline_stub_0;
+    alloc_fn  do_alloc  = (alloc_fn)ixos_trampoline_stub_1;
+    free_fn   do_free   = (free_fn)ixos_trampoline_stub_2;
+    send_fn   do_send   = (send_fn)ixos_trampoline_stub_3;
+    recv_fn   do_recv   = (recv_fn)ixos_trampoline_stub_4;
+    freeze_fn do_freeze = (freeze_fn)ixos_trampoline_stub_5;
+    drop_fn   do_drop   = (drop_fn)ixos_trampoline_stub_6;
+    io_fn     do_io     = (io_fn)ixos_trampoline_stub_7;
+    lookup_fn do_lookup = (lookup_fn)ixos_trampoline_stub_9;
+    spawn_fn  do_spawn  = (spawn_fn)ixos_trampoline_stub_10;
+    kill_fn   do_kill   = (kill_fn)ixos_trampoline_stub_11;
+    load_fn   do_load   = (load_fn)ixos_trampoline_stub_12;
 
     uint64_t region_base = (uint64_t)(uintptr_t)region_ptr;
 
-    /* Copy newline-delimited argument list onto this SIP's coroutine stack. */
+    /* Copy newline-delimited argument list + channel metadata onto this SIP's coroutine stack. */
     char arg_storage[512];
     const char *argv_ptrs[16];
     uint64_t argc = 0;
+    uint64_t chan0 = 0, chan1 = 0, account = 0;
     arg_storage[0] = '\0';
     pthread_mutex_lock(&G.sip_lock);
-    const char *blob = (sip_id < MAX_SIPS) ? G.sips[sip_id].arg_blob : NULL;
-    if (blob && blob[0] != '\0') {
-        snprintf(arg_storage, sizeof(arg_storage), "%s", blob);
+    if (sip_id < MAX_SIPS) {
+        const char *blob = G.sips[sip_id].arg_blob;
+        if (blob && blob[0] != '\0') {
+            snprintf(arg_storage, sizeof(arg_storage), "%s", blob);
+        }
+        chan0 = G.sips[sip_id].step_a0;
+        chan1 = G.sips[sip_id].step_a1;
+        account = G.sips[sip_id].step_a2;
     }
     pthread_mutex_unlock(&G.sip_lock);
 
@@ -838,39 +1003,42 @@ static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
         }
     }
 
+    /* Optional channel typeAddr digests parsed from argv[0] / argv[1] when 64-hex. */
+    uint64_t chan0_type[4] = {0, 0, 0, 0};
+    uint64_t chan1_type[4] = {0, 0, 0, 0};
+    if (argc >= 1) (void)step_parse_hex64(argv_ptrs[0], chan0_type);
+    if (argc >= 2) (void)step_parse_hex64(argv_ptrs[1], chan1_type);
+
     uint64_t cur_arg = 0;
     uint64_t cur_pos = 0;
     uint64_t state = 0;
     uint64_t event = argc;
     uint64_t steps = 0;
 
+    /* Zero-copy IPC & control scratchpad owned by this SIP. */
+    uint8_t *tx_slab = NULL;
+    size_t   tx_len  = 0;
+    uint64_t rx_ptr  = 0;
+    uint64_t rx_kind = 0;
+    uint64_t rx_handle = 0;
+    size_t   rx_pos  = 0;
+    uint64_t last_ptr = 0;
+
     char out_buf[256], err_buf[256];
     size_t out_len = 0, err_len = 0;
+    uint64_t exit_code = 0;
 
     for (;;) {
-        /* Store stack budget at region + 16 (`ctx - 48`), matching IxCC.X86.Driver. */
         *((uint64_t *)(uintptr_t)(region_base + 16)) = stack_budget;
         if (init_addr != 0) {
             uint64_t ist = ixos_call_ixcc_init(init_addr, region_base, SLAB_BYTES, stack_budget);
-            if (ist != 0) {
-                step_flush_buf(1, out_buf, &out_len);
-                step_flush_buf(2, err_buf, &err_len);
-                return (ist <= 4) ? (64ULL + ist) : 70ULL;
-            }
+            if (ist != 0) { exit_code = (ist <= 4) ? (64ULL + ist) : 70ULL; break; }
         }
 
         uint64_t raw_word = 0;
         uint64_t st = ixos_call_ixcc_step(entry_addr, region_base, state, event, &raw_word);
-        if (st != 0) {
-            step_flush_buf(1, out_buf, &out_len);
-            step_flush_buf(2, err_buf, &err_len);
-            return (st <= 4) ? (64ULL + st) : 70ULL;
-        }
-        if ((raw_word & 1ULL) == 0ULL) {
-            step_flush_buf(1, out_buf, &out_len);
-            step_flush_buf(2, err_buf, &err_len);
-            return 71ULL; /* statusNotValue */
-        }
+        if (st != 0) { exit_code = (st <= 4) ? (64ULL + st) : 70ULL; break; }
+        if ((raw_word & 1ULL) == 0ULL) { exit_code = 71ULL; break; }
 
         uint64_t w = raw_word >> 1;
         state = w >> 11;
@@ -879,64 +1047,207 @@ static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
         uint64_t payload = req >> 3;
 
         if (kind == 0ULL) { /* arg */
-            if (payload != 0ULL) {
-                step_flush_buf(1, out_buf, &out_len);
-                step_flush_buf(2, err_buf, &err_len);
-                return 72ULL;
-            }
+            if (payload != 0ULL) { exit_code = 72ULL; break; }
             if (cur_arg >= argc) {
-                event = 257ULL; /* endOfArguments */
+                event = 257ULL;
             } else {
                 uint8_t ch = (uint8_t)argv_ptrs[cur_arg][cur_pos];
                 if (ch == 0) {
-                    cur_arg++;
-                    cur_pos = 0;
-                    event = 256ULL; /* endOfArgument */
+                    cur_arg++; cur_pos = 0; event = 256ULL;
                 } else {
-                    cur_pos++;
-                    event = (uint64_t)ch;
+                    cur_pos++; event = (uint64_t)ch;
                 }
             }
         } else if (kind == 1ULL) { /* write stdout */
             out_buf[out_len++] = (char)(payload & 0xFFULL);
-            if (out_len >= sizeof(out_buf) || payload == '\n') {
-                step_flush_buf(1, out_buf, &out_len);
-            }
+            if (out_len >= sizeof(out_buf) || payload == '\n') step_flush_buf(1, out_buf, &out_len);
             event = 0ULL;
         } else if (kind == 2ULL) { /* write stderr */
             err_buf[err_len++] = (char)(payload & 0xFFULL);
-            if (err_len >= sizeof(err_buf) || payload == '\n') {
-                step_flush_buf(2, err_buf, &err_len);
-            }
+            if (err_len >= sizeof(err_buf) || payload == '\n') step_flush_buf(2, err_buf, &err_len);
             event = 0ULL;
         } else if (kind == 3ULL) { /* exit */
-            step_flush_buf(1, out_buf, &out_len);
-            step_flush_buf(2, err_buf, &err_len);
-            return payload & 0xFFULL;
-        } else if (kind == 4ULL && payload == 0ULL) { /* IxOS extension: read 1 byte from stdin */
+            exit_code = payload & 0xFFULL;
+            break;
+        } else if (kind == 4ULL && payload == 0ULL) { /* read stdin byte */
             uint8_t ch = 0;
             for (;;) {
                 int64_t rn = do_io(IXOS_IO_READ, 0, &ch, 1);
-                if (rn == -EAGAIN) {
-                    do_yield();
-                    continue;
-                }
+                if (rn == -EAGAIN) { do_yield(); continue; }
                 event = (rn == 1) ? (uint64_t)ch : 256ULL;
                 break;
             }
-        } else if (kind == 5ULL && payload == 0ULL) { /* IxOS extension: cooperative yield */
+        } else if (kind == 5ULL && payload == 0ULL) { /* cooperative yield */
             do_yield();
             event = 0ULL;
+        } else if (kind == 7ULL) { /* bufPut(byte): append to 64 KiB staging slab */
+            if (!tx_slab) {
+                tx_slab = (uint8_t *)do_alloc(4);
+                tx_len = 0;
+                if (tx_slab) last_ptr = (uint64_t)(uintptr_t)tx_slab;
+            }
+            if (tx_slab && tx_len + 1 < SLAB_BYTES) {
+                tx_slab[tx_len++] = (uint8_t)(payload & 0xFFULL);
+                tx_slab[tx_len] = 0;
+                event = 0ULL;
+            } else {
+                event = 1ULL;
+            }
+        } else if (kind == 6ULL) { /* rtOp(op): zero-copy IPC / lookup / spawn / load / kill */
+            if (payload == 0ULL || payload == 10ULL) { /* sendFrozen on chan0 / chan1 */
+                uint64_t ch = (payload == 10ULL) ? chan1 : chan0;
+                const uint64_t *ta = (payload == 10ULL) ? chan1_type : chan0_type;
+                if (!tx_slab) { tx_slab = (uint8_t *)do_alloc(4); tx_len = 0; }
+                if (!tx_slab) {
+                    event = 1ULL;
+                } else {
+                    last_ptr = (uint64_t)(uintptr_t)tx_slab;
+                    int64_t aid = do_freeze(tx_slab, ta);
+                    if (aid < 0) {
+                        event = 1ULL;
+                    } else {
+                        int64_t rc = do_send(ch, IXOS_MSG_FROZEN, (uint64_t)aid, 0, ta);
+                        (void)do_drop((uint64_t)aid);
+                        tx_slab = NULL;
+                        tx_len = 0;
+                        event = (rc == 0) ? 0ULL : 1ULL;
+                    }
+                }
+            } else if (payload == 1ULL || payload == 11ULL) { /* sendOwned on chan0 / chan1 */
+                uint64_t ch = (payload == 11ULL) ? chan1 : chan0;
+                const uint64_t *ta = (payload == 11ULL) ? chan1_type : chan0_type;
+                if (!tx_slab) { tx_slab = (uint8_t *)do_alloc(4); tx_len = 0; }
+                if (!tx_slab) {
+                    event = 1ULL;
+                } else {
+                    last_ptr = (uint64_t)(uintptr_t)tx_slab;
+                    int64_t rc = do_send(ch, IXOS_MSG_OWNED, (uint64_t)(uintptr_t)tx_slab, 0, ta);
+                    if (rc == 0) { tx_slab = NULL; tx_len = 0; event = 0ULL; }
+                    else { event = 1ULL; }
+                }
+            } else if (payload == 2ULL || payload == 12ULL) { /* recv on chan0 / chan1 */
+                uint64_t ch = (payload == 12ULL) ? chan1 : chan0;
+                struct ixos_msg m = {0, 0, 0};
+                int64_t rc = do_recv(ch, 4, &m);
+                if (rc == 0) {
+                    rx_kind = m.kind;
+                    rx_ptr = m.value;
+                    rx_handle = m.handle;
+                    rx_pos = 0;
+                    last_ptr = m.value;
+                    event = m.kind + 1ULL;
+                } else {
+                    rx_kind = 0;
+                    rx_ptr = 0;
+                    rx_handle = 0;
+                    rx_pos = 0;
+                    last_ptr = 0;
+                    event = 0ULL;
+                }
+            } else if (payload == 3ULL) { /* recvByte from zero-copy rx_ptr */
+                if (!rx_ptr || rx_pos >= SLAB_BYTES) {
+                    event = 256ULL;
+                } else {
+                    uint8_t b = ((const uint8_t *)(uintptr_t)rx_ptr)[rx_pos];
+                    if (b == 0) { event = 256ULL; }
+                    else { rx_pos++; event = (uint64_t)b; }
+                }
+            } else if (payload == 4ULL) { /* dropRx */
+                if (rx_ptr != 0) {
+                    if (rx_kind == IXOS_MSG_FROZEN) (void)do_drop(rx_handle);
+                    else if (rx_kind == IXOS_MSG_OWNED) (void)do_free((void *)(uintptr_t)rx_ptr);
+                    rx_ptr = 0; rx_kind = 0; rx_handle = 0; rx_pos = 0;
+                }
+                event = 0ULL;
+            } else if (payload == 5ULL) { /* lookupBuf (64-hex targetAddr in tx_slab) */
+                uint64_t ta[4];
+                if (tx_slab && step_parse_hex64((const char *)tx_slab, ta)) {
+                    int64_t cid = do_lookup(ta);
+                    event = (cid >= 0) ? (uint64_t)(cid + 1) : 0ULL;
+                } else {
+                    event = 0ULL;
+                }
+                tx_len = 0;
+                if (tx_slab) tx_slab[0] = 0;
+            } else if (payload == 6ULL) { /* spawnBuf ("<64-hex>[ <args...>]") */
+                uint64_t ta[4];
+                if (tx_slab && step_parse_hex64((const char *)tx_slab, ta)) {
+                    const char *rest = (const char *)tx_slab + 64;
+                    while (*rest == ' ' || *rest == '\t' || *rest == '\n') rest++;
+                    uint64_t a0 = 0;
+                    if (*rest != '\0') {
+                        /* Convert space-delimited args to newline-delimited argBlob for .monadicStep! */
+                        char *dup = strdup(rest);
+                        for (char *q = dup; *q; q++) {
+                            if (*q == ' ') *q = '\n';
+                        }
+                        a0 = step_parse_u64(rest);
+                        pthread_mutex_lock(&G.sip_lock);
+                        if (sip_id < MAX_SIPS) {
+                            if (G.sips[sip_id].pending_spawn_blob) free(G.sips[sip_id].pending_spawn_blob);
+                            G.sips[sip_id].pending_spawn_blob = dup;
+                        } else {
+                            free(dup);
+                        }
+                        pthread_mutex_unlock(&G.sip_lock);
+                    }
+                    int64_t child = do_spawn(account, ta, a0, 0, 0);
+                    event = (child >= 0) ? (uint64_t)(child + 1) : 0ULL;
+                } else {
+                    event = 0ULL;
+                }
+                tx_len = 0;
+                if (tx_slab) tx_slab[0] = 0;
+            } else if (payload == 7ULL) { /* killBuf */
+                if (tx_slab && tx_len > 0) {
+                    uint64_t sid = step_parse_u64((const char *)tx_slab);
+                    event = (do_kill(sid) == 0) ? 0ULL : 1ULL;
+                } else {
+                    event = 1ULL;
+                }
+                tx_len = 0;
+                if (tx_slab) tx_slab[0] = 0;
+            } else if (payload == 8ULL) { /* loadBuf */
+                if (tx_slab && tx_len > 0) {
+                    int64_t cid = do_load(tx_slab, tx_len);
+                    event = (cid >= 0) ? (uint64_t)(cid + 1) : 0ULL;
+                } else {
+                    event = 0ULL;
+                }
+                tx_len = 0;
+                if (tx_slab) tx_slab[0] = 0;
+            } else if (payload == 9ULL) { /* printPtr: format 64-bit zero-copy pointer into stdout */
+                uint64_t pval = rx_ptr ? rx_ptr : (tx_slab ? (uint64_t)(uintptr_t)tx_slab : last_ptr);
+                char hbuf[24];
+                int hlen = snprintf(hbuf, sizeof(hbuf), "0x%016llx", (unsigned long long)pval);
+                for (int i = 0; i < hlen; i++) {
+                    out_buf[out_len++] = hbuf[i];
+                    if (out_len >= sizeof(out_buf)) step_flush_buf(1, out_buf, &out_len);
+                }
+                event = 0ULL;
+            } else {
+                exit_code = 72ULL;
+                break;
+            }
         } else {
-            step_flush_buf(1, out_buf, &out_len);
-            step_flush_buf(2, err_buf, &err_len);
-            return 72ULL; /* statusRequest */
+            exit_code = 72ULL;
+            break;
         }
 
         if ((++steps & 63ULL) == 0ULL) {
             do_yield();
         }
     }
+
+    /* Cleanly reclaim any scratchpad slab / rx arena before exit. */
+    if (tx_slab) (void)do_free(tx_slab);
+    if (rx_ptr != 0) {
+        if (rx_kind == IXOS_MSG_FROZEN) (void)do_drop(rx_handle);
+        else if (rx_kind == IXOS_MSG_OWNED) (void)do_free((void *)(uintptr_t)rx_ptr);
+    }
+    step_flush_buf(1, out_buf, &out_len);
+    step_flush_buf(2, err_buf, &err_len);
+    return exit_code;
 }
 
 LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry_addr,
@@ -1006,6 +1317,9 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
     slot->stack_mmap = mem;
     slot->stack_mmap_len = total;
     slot->arg_blob = blob_dup;
+    slot->step_a0 = a0;
+    slot->step_a1 = a1;
+    slot->step_a2 = a2;
     pthread_mutex_unlock(&G.sip_lock);
 
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(uintptr_t)(mem + 4096)));
@@ -1075,6 +1389,10 @@ LEAN_EXPORT lean_obj_res ixos_tender_stop(lean_obj_arg u) {
         if (G.sips[i].arg_blob) {
             free(G.sips[i].arg_blob);
             G.sips[i].arg_blob = NULL;
+        }
+        if (G.sips[i].pending_spawn_blob) {
+            free(G.sips[i].pending_spawn_blob);
+            G.sips[i].pending_spawn_blob = NULL;
         }
     }
     if (G.socket_path[0] != '\0') unlink(G.socket_path);

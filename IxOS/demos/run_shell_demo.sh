@@ -63,13 +63,14 @@ cc -c $CFLAGS "$ROOT/demos/shell_demo_sip.c" -o "$TMP/shell_demo.o"
     --entry "shell=$SHELL_ADDR:monadic" \
     --entry "catalog=$CATALOG_ADDR:monadic" >/dev/null
 
+mkdir -p "$TMP/store"
 if [[ -x "$IX_BIN" && -x "$IXCC_BIN" ]]; then
-    echo "=== Compiling LeanStepApps.fibStep directly via ix -> ixcc (ZERO C!) ==="
+    echo "=== Compiling LeanStepApps.fibStep directly via ix -> ixcc (ZERO C!) into Store dir ==="
     "$IX_BIN" compile --no-build --consts LeanStepApps.fibStep --equations \
         --out "$TMP/lean_fib.ixe" "$ROOT/demos/LeanStepApps.lean" >/dev/null
     "$IXCC_BIN" compile "$TMP/lean_fib.ixe" --root LeanStepApps.fibStep \
         -o "$TMP/lean_fib.o" >/dev/null
-    "$BIN/ixos-compile" pack "$TMP/lean_fib.o" -o "$TMP/lean_fib.ixsip" \
+    "$BIN/ixos-compile" pack "$TMP/lean_fib.o" -o "$TMP/store/lean_fib.ixsip" \
         --entry "cx_LeanStepApps_fibStep=$LEANFIB_ADDR:step" --init cx_init >/dev/null
     HAVE_LEANFIB=1
 fi
@@ -80,17 +81,16 @@ bootstrap_runtime() {
     "$BIN/ixosctl" --socket "$SOCK" load "$TMP/hello.ixsip" >/dev/null
     "$BIN/ixosctl" --socket "$SOCK" load "$TMP/apps.ixsip" >/dev/null
     "$BIN/ixosctl" --socket "$SOCK" load "$TMP/shell_demo.ixsip" >/dev/null
-    if [[ "$HAVE_LEANFIB" -eq 1 ]]; then
-        "$BIN/ixosctl" --socket "$SOCK" load "$TMP/lean_fib.ixsip" >/dev/null
-    fi
+    # Deliberately do NOT pre-load lean_fib.ixsip: the Shell SIP fetches it on demand
+    # from the Store SIP over zero-copy IPC and loads it via `ixos_load_code`!
     "$BIN/ixosctl" --socket "$SOCK" spawn-bidir 0 \
         "$SHELL_ADDR" "$CATALOG_ADDR" "$CAT_REQ_TYPE" "$CAT_RESP_TYPE" 8 >/dev/null
 }
 
 if [[ "$INTERACTIVE" -eq 1 ]]; then
-    echo "=== Starting interactive 4-core IxOS runtime + Shell SIP + Catalog SIP ==="
+    echo "=== Starting interactive 4-core IxOS runtime + Shell SIP + Catalog/Store SIP ==="
     bootstrap_runtime &
-    "$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --dev-allow-unsigned &
+    "$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --store-dir "$TMP/store" --dev-allow-unsigned &
     DAEMON_PID=$!
     # Wait until the Shell SIP exits (`quit` or Ctrl-D), then shut down ixosd cleanly.
     sleep 0.5
@@ -104,10 +104,11 @@ if [[ "$INTERACTIVE" -eq 1 ]]; then
     exit 0
 fi
 
-echo "=== Starting 4-core ixosd with Shell SIP (sip=0) + Catalog SIP (sip=1) ==="
+echo "=== Starting 4-core ixosd with Shell SIP (sip=0) + Catalog/Store SIP (sip=1) ==="
+DAEMON_LOG="$TMP/daemon.log"
 mkfifo "$TMP/in.fifo"
 # Keep FIFO open for writing on fd 3 while ixosd reads from it as stdin.
-"$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --dev-allow-unsigned < "$TMP/in.fifo" &
+"$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --store-dir "$TMP/store" --dev-allow-unsigned < "$TMP/in.fifo" > >(tee "$DAEMON_LOG") 2>&1 &
 DAEMON_PID=$!
 exec 3>"$TMP/in.fifo"
 
@@ -130,6 +131,7 @@ send_cmd "hello"
 if [[ "$HAVE_LEANFIB" -eq 1 ]]; then
     send_cmd "search certified"
     send_cmd "leanfib 50"
+    send_cmd "leanfib 20"
 fi
 send_cmd "unloaded"
 send_cmd "alias f fib"
@@ -140,7 +142,7 @@ send_cmd "sleeper 42"
 sleep 0.15
 echo "--- Checking live sleeper slab usage before killing it from inside the Shell SIP ---"
 "$BIN/ixosctl" --socket "$SOCK" memstat
-SLEEPER_SID=$(( HAVE_LEANFIB == 1 ? 10 : 9 ))
+SLEEPER_SID=$(( HAVE_LEANFIB == 1 ? 11 : 9 ))
 send_cmd "kill $SLEEPER_SID"
 send_cmd "wait"
 send_cmd "quit"
@@ -160,4 +162,27 @@ fi
 "$BIN/ixosctl" --socket "$SOCK" shutdown
 wait "$DAEMON_PID"
 DAEMON_PID=""
+
+for expected in \
+    "fib(15) = 610" \
+    "primes(<= 1000) = 168" \
+    "NOT loaded in the Monitor or Store" \
+    "killed sip=$SLEEPER_SID"; do
+    if ! grep -Fq "$expected" "$DAEMON_LOG"; then
+        echo "FAIL: missing expected shell output: $expected"
+        exit 1
+    fi
+done
+if [[ "$HAVE_LEANFIB" -eq 1 ]]; then
+    for expected in \
+        "fetching 'lean_fib.ixsip' from Store SIP..." \
+        "dynamically loaded 'leanfib'" \
+        "lean-fib = 12586269025" \
+        "lean-fib = 6765"; do
+        if ! grep -Fq "$expected" "$DAEMON_LOG"; then
+            echo "FAIL: missing expected dynamic leanfib output: $expected"
+            exit 1
+        fi
+    done
+fi
 echo "=== SHELL + CATALOG SEARCH-AND-SPAWN DEMO PASSED ==="
