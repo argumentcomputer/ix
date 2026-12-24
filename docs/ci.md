@@ -50,7 +50,7 @@ that only run them.
 
 ## Review and dependency gates
 
-The release and integration branches (`release/**`, `jcb/ixcc`)
+Release branches (`release/**`)
 use the ready-PR job plan. Root and shared-package manifests must agree
 about checkouts, and the CertiFRI revision must agree with Cargo. The
 IxVM-C cache key comes from `.github/actions/ensure-ixvm-c/cache-hash.sh`
@@ -248,9 +248,9 @@ only trigger the subsystems they affect (with conservative global triggers on
 toolchains, `lakefile.lean`, `Cargo.*`, and workflow files). A filter group
 lists what its jobs build from, not only what they test. `Main.lean` imports
 the formal compiler, so the `ix` executable is built from `Ix/`, `IxCK/`,
-`Aiur/`, `IxVM/` and `MultiStark/` and links the Rust archive: the `host`,
-`kernel` and `formal` groups, whose jobs build or run `ix`, each list all
-five, and a Rust change turns on `host` and `kernel` as well. The `ffi` group
+`Aiur/`, `IxVM_A/`, `IxVM_A_Refinement/`, and `MultiStark/` and links the Rust archive: the `host`,
+`kernel` and `formal` groups, whose jobs build or run `ix`, each list these
+directories, and a Rust change turns on `host` and `kernel` as well. The `ffi` group
 is the import closure of `ffi-tests` and, with `rust`, gates the Valgrind job.
 On **draft** pull
 requests, `ci.yml` runs only the fast dev loop (`quick-checks`, `lints`,
