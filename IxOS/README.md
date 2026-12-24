@@ -244,6 +244,37 @@ never an unverified shadow copy of the OS logic:
   - *Stage 3 (bare metal):* swap **only** Part B for a KVM / x86-64 Ring-0 tender
     (4-level page tables, APIC SMP, VirtIO rings) over `IxCC.Ring0.UpperHalf`.
 
+### 2.7 Filesystem & Persistent Storage Architecture (Planned)
+
+To preserve zero ambient authority, single-address-space memory safety, and backend
+flexibility, IxOS deliberately avoids both a POSIX ambient `/` tree in the Monitor Core
+and raw persistent-memory (`mmap`-of-live-pointers) storage:
+
+- **Filesystem as an unprivileged SIP (FS-agnostic Monitor):** Normal SIPs have no kernel
+  filesystem syscalls; they talk over zero-copy typed IPC channels (`Chan FsReq` / `Chan FsResp`)
+  to a Filesystem SIP. Only one isolated storage/driver SIP holds a narrow `IoCap`
+  (Stage 1: explicit host `--mount` subtrees via Linux `openat2(RESOLVE_BENEATH)`;
+  Stage 3: VirtIO-blk / NVMe DMA directly into slabs).
+- **Hard RAM ↔ Disk safety boundary (bytes on disk, typed zero-copy in RAM):**
+  - *Storage layer (bytes + capabilities):* Disk stores **pointer-free, copy-on-write,
+    BLAKE3-verified byte blobs** (`StoreCap`) plus **capability-scoped mutable directories**
+    (`DirCap` with subtree attenuation and no `..` escape). Storage never hardcodes Lean/Ix
+    heap layout, catches bit flips / torn writes fail-closed via hashing, and interoperates
+    cleanly with plain files and external media.
+  - *Optional typed object layer (library/service on top):* Persists `(typeAddr, canonicalBytes)`
+    in a pointer-free wire encoding. On cold read, a validator verifies the hash and structural
+    validity once and materializes a `FrozenArena` (`PF_R`) in RAM; warm reads across any number
+    of SIPs share that exact `FrozenArena` pointer zero-copy. Generic tools can still inspect
+    typed blobs by resolving `typeAddr` in the Ixon environment, and schema changes change
+    `typeAddr` so stale bytes are never silently misinterpreted.
+- **Whole-file & streaming modes:** Small/medium files return a single zero-copy `FrozenArena`
+  (`readFrozen`) or writable `OwnedSlab` (`readOwned`); large files stream `FrozenArena` /
+  `OwnedSlab` chunks across bounded channels with automatic backpressure.
+- **Delegation primitive:** Extending `MonitorState.step (.spawnEntry ...)` with **transferable
+  channel endpoints** (`.chanSend` / `.chanRecv`) lets a parent SIP (such as a Shell) mint an
+  attenuated `DirCap(subtree, RO)` from the FS SIP and hand it directly to a child SIP—solving
+  delegation uniformly for filesystems, console/PTYs, network, and databases.
+
 ---
 
 ## 3. Staged Roadmap ("Eating Linux From the Inside Out")
